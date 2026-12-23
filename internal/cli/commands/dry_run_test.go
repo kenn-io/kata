@@ -7,6 +7,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/kata/internal/cli"
+	"go.kenn.io/kata/internal/cli/setupcmd"
 )
 
 func TestResolveDryRunFlags(t *testing.T) {
@@ -55,10 +56,10 @@ func TestDryRunHelpBooleanValues(t *testing.T) {
 	}{
 		{"close", newCloseCmd()},
 		{"move", newMoveCmd()},
-		{"instructions install", newAgentInstructionsActionCmd("install")},
-		{"instructions uninstall", newAgentInstructionsActionCmd("uninstall")},
-		{"native install", newNativeAgentHooksMutationCmd(false)},
-		{"native uninstall", newNativeAgentHooksMutationCmd(true)},
+		{"instructions install", setupcmd.NewAgentInstructionsActionCmd("install")},
+		{"instructions uninstall", setupcmd.NewAgentInstructionsActionCmd("uninstall")},
+		{"native install", setupcmd.NewNativeAgentHooksMutationCmd(false)},
+		{"native uninstall", setupcmd.NewNativeAgentHooksMutationCmd(true)},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			require.Contains(t, tc.cmd.Flags().FlagUsages(), "--dry-run[=true|false]")

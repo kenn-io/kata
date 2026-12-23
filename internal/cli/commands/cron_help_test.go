@@ -198,10 +198,10 @@ func cronHelpRequests(t *testing.T, help string) []cronHelpRequest {
 		decoder := jsontext.NewDecoder(strings.NewReader(help[start[0]:]))
 		body, err := decoder.ReadValue()
 		require.NoError(t, err)
-		commands, err := helpCommandLines(help[start[0]+int(decoder.InputOffset()):], false)
+		commands, err := clitest.HelpCommandLines(help[start[0]+int(decoder.InputOffset()):], false)
 		require.NoError(t, err)
 		require.NotEmpty(t, commands, "each body needs its command")
-		args, err := splitHelpWords(commands[0])
+		args, err := clitest.SplitHelpWords(commands[0])
 		require.NoError(t, err)
 		requests = append(requests, cronHelpRequest{body: body, args: args})
 	}

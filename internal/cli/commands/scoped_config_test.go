@@ -15,12 +15,10 @@ import (
 	"go.kenn.io/kata/internal/cli/clitest"
 )
 
-const untrustedWebConfig = "[web]\npublic_origin = \"http://daemon.example\"\n"
-
 func TestDaemonStartRejectsInvalidServerConfig(t *testing.T) {
 	home := clitest.SetupKataEnv(t)
 	t.Setenv("KATA_TRUST_PRIVATE_NETWORK", "")
-	require.NoError(t, os.WriteFile(filepath.Join(home, "config.toml"), []byte(untrustedWebConfig), 0600))
+	require.NoError(t, os.WriteFile(filepath.Join(home, "config.toml"), []byte(clitest.UntrustedWebConfig), 0600))
 	_, err := preflightDaemonStartup(t.Context(), "", false, false)
 	require.ErrorContains(t, err, "web.public_origin")
 }
@@ -43,7 +41,7 @@ func TestFederationSpokeAuthIgnoresInvalidServerConfig(t *testing.T) {
 				w.WriteHeader(http.StatusNoContent)
 			}))
 			t.Cleanup(spoke.Close)
-			data := fmt.Sprintf("active_daemon = \"spoke\"\n[[daemon]]\nname = \"spoke\"\nurl = %q\ntoken = \"spoke-token\"\n", spoke.URL) + untrustedWebConfig
+			data := fmt.Sprintf("active_daemon = \"spoke\"\n[[daemon]]\nname = \"spoke\"\nurl = %q\ntoken = \"spoke-token\"\n", spoke.URL) + clitest.UntrustedWebConfig
 			require.NoError(t, os.WriteFile(filepath.Join(home, "config.toml"), []byte(data), 0600))
 			if named {
 				cli.Flags.Daemon = "spoke"

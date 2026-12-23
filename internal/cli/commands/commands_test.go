@@ -128,7 +128,7 @@ func TestExitCodeFor_PureMapping(t *testing.T) {
 // TestRunEEntered_FalseOnUnknownCommand verifies cobra rejects an unknown
 // command before PersistentPreRunE fires.
 func TestRunEEntered_FalseOnUnknownCommand(t *testing.T) {
-	resetRunEEntered(t)
+	clitest.ResetRunEEntered(t)
 	_, _, err := clitest.ExecuteRootCapture(t, t.Context(), "this-command-does-not-exist")
 	require.Error(t, err)
 	assert.False(t, cli.RunEEntered, "PersistentPreRunE must not fire on unknown command")
@@ -138,7 +138,7 @@ func TestRunEEntered_FalseOnUnknownCommand(t *testing.T) {
 // TestRunEEntered_FalseOnNoArgsViolation confirms the cobra.NoArgs validator
 // on whoami short-circuits before PersistentPreRunE.
 func TestRunEEntered_FalseOnNoArgsViolation(t *testing.T) {
-	resetRunEEntered(t)
+	clitest.ResetRunEEntered(t)
 	_, _, err := clitest.ExecuteRootCapture(t, t.Context(), "whoami", "unexpected-positional-arg")
 	require.Error(t, err)
 	assert.False(t, cli.RunEEntered, "NoArgs rejection must short-circuit before PersistentPreRunE")
@@ -148,7 +148,7 @@ func TestRunEEntered_FalseOnNoArgsViolation(t *testing.T) {
 // TestRunEEntered_TrueOnSuccessfulRunE confirms PersistentPreRunE fires when
 // args/flags are valid. whoami needs no daemon, so it's a clean witness.
 func TestRunEEntered_TrueOnSuccessfulRunE(t *testing.T) {
-	resetRunEEntered(t)
+	clitest.ResetRunEEntered(t)
 	clitest.ResetFlags(t)
 	_, _, err := clitest.ExecuteRootCapture(t, t.Context(), "whoami", "--as", "test-actor")
 	require.NoError(t, err)
@@ -186,15 +186,6 @@ func TestHelp_RefFlagsDoNotAdvertiseLegacyNumbers(t *testing.T) {
 		assert.Contains(t, stdout, "short_id")
 		assert.Contains(t, stdout, "kata#abc4")
 	}
-}
-
-// resetRunEEntered restores the package-level sentinel via t.Cleanup so tests
-// don't leak state across the shuffled order.
-func resetRunEEntered(t *testing.T) {
-	t.Helper()
-	saved := cli.RunEEntered
-	cli.RunEEntered = false
-	t.Cleanup(func() { cli.RunEEntered = saved })
 }
 
 // TestEmitError_JSONMode_ProducesParseableEnvelope confirms that under
@@ -244,7 +235,7 @@ func TestEmitError_AgentMode_CommandError(t *testing.T) {
 }
 
 func TestEmitError_AgentMode_ParseErrorSingleLine(t *testing.T) {
-	resetRunEEntered(t)
+	clitest.ResetRunEEntered(t)
 	clitest.ResetFlags(t)
 	_, stderr, err := clitest.ExecuteRootCapture(t, t.Context(), "--agent", "cretae")
 	require.Error(t, err)
@@ -255,7 +246,7 @@ func TestEmitError_AgentMode_ParseErrorSingleLine(t *testing.T) {
 }
 
 func TestEmitError_OutputModeErrorPrecedesUnknownCommand(t *testing.T) {
-	resetRunEEntered(t)
+	clitest.ResetRunEEntered(t)
 	clitest.ResetFlags(t)
 	_, stderr, err := clitest.ExecuteRootCapture(t, t.Context(), "--format", "xml", "cretae")
 	require.Error(t, err)
@@ -264,7 +255,7 @@ func TestEmitError_OutputModeErrorPrecedesUnknownCommand(t *testing.T) {
 }
 
 func TestEmitError_AgentAliasWithInvalidFormatStillUsesAgent(t *testing.T) {
-	resetRunEEntered(t)
+	clitest.ResetRunEEntered(t)
 	clitest.ResetFlags(t)
 	_, stderr, err := clitest.ExecuteRootCapture(t, t.Context(), "--agent", "--format", "xml", "version")
 	require.Error(t, err)
@@ -274,7 +265,7 @@ func TestEmitError_AgentAliasWithInvalidFormatStillUsesAgent(t *testing.T) {
 }
 
 func TestEmitError_OutputModeConflictPrecedesUnknownCommand(t *testing.T) {
-	resetRunEEntered(t)
+	clitest.ResetRunEEntered(t)
 	clitest.ResetFlags(t)
 	_, stderr, err := clitest.ExecuteRootCapture(t, t.Context(), "--json", "--agent", "cretae")
 	require.Error(t, err)
@@ -283,7 +274,7 @@ func TestEmitError_OutputModeConflictPrecedesUnknownCommand(t *testing.T) {
 }
 
 func TestOutputMode_RepeatedFormatConflicts(t *testing.T) {
-	resetRunEEntered(t)
+	clitest.ResetRunEEntered(t)
 	clitest.ResetFlags(t)
 	stdout, stderr, err := clitest.ExecuteRootCapture(t, t.Context(),
 		"--format", "human", "--format", "json", "version")
@@ -295,7 +286,7 @@ func TestOutputMode_RepeatedFormatConflicts(t *testing.T) {
 func TestOutputMode_ContractAcceptedOnlyForQuickstart(t *testing.T) {
 	for _, command := range []string{"quickstart", "agent-instructions"} {
 		t.Run(command, func(t *testing.T) {
-			resetRunEEntered(t)
+			clitest.ResetRunEEntered(t)
 			clitest.ResetFlags(t)
 			stdout, stderr, err := clitest.ExecuteRootCapture(t, t.Context(),
 				"--format", "contract", command)
@@ -312,7 +303,7 @@ func TestOutputMode_ContractRejectedForUnrelatedCommands(t *testing.T) {
 		{"--format", "contract", "list"},
 		{"--format", "contract"},
 	} {
-		resetRunEEntered(t)
+		clitest.ResetRunEEntered(t)
 		clitest.ResetFlags(t)
 		stdout, stderr, err := clitest.ExecuteRootCapture(t, t.Context(), args...)
 		require.Error(t, err)
@@ -322,7 +313,7 @@ func TestOutputMode_ContractRejectedForUnrelatedCommands(t *testing.T) {
 }
 
 func TestOutputMode_QuickstartUsageListsContractFormat(t *testing.T) {
-	resetRunEEntered(t)
+	clitest.ResetRunEEntered(t)
 	clitest.ResetFlags(t)
 	stdout, stderr, err := clitest.ExecuteRootCapture(t, t.Context(),
 		"--format", "bogus", "quickstart")
@@ -334,7 +325,7 @@ func TestOutputMode_QuickstartUsageListsContractFormat(t *testing.T) {
 func TestOutputMode_ContractConflictsWithAgentAndJSON(t *testing.T) {
 	for _, flag := range []string{"--agent", "--json"} {
 		t.Run(flag, func(t *testing.T) {
-			resetRunEEntered(t)
+			clitest.ResetRunEEntered(t)
 			clitest.ResetFlags(t)
 			stdout, stderr, err := clitest.ExecuteRootCapture(t, t.Context(),
 				"--format", "contract", flag, "quickstart")
@@ -346,7 +337,7 @@ func TestOutputMode_ContractConflictsWithAgentAndJSON(t *testing.T) {
 }
 
 func TestEmitError_QuickstartContractConflictUsesAgentFallback(t *testing.T) {
-	resetRunEEntered(t)
+	clitest.ResetRunEEntered(t)
 	clitest.ResetFlags(t)
 	stdout, stderr, err := clitest.ExecuteRootCapture(t, t.Context(),
 		"quickstart", "--agent", "--format", "contract")
@@ -358,7 +349,7 @@ func TestEmitError_QuickstartContractConflictUsesAgentFallback(t *testing.T) {
 }
 
 func TestEmitError_QuickstartContractConflictUsesJSONFallback(t *testing.T) {
-	resetRunEEntered(t)
+	clitest.ResetRunEEntered(t)
 	clitest.ResetFlags(t)
 	stdout, stderr, err := clitest.ExecuteRootCapture(t, t.Context(),
 		"quickstart", "--format", "contract", "--format", "json")
@@ -371,7 +362,7 @@ func TestEmitError_QuickstartContractConflictUsesJSONFallback(t *testing.T) {
 }
 
 func TestEmitError_RawModeScanParsesJSONTrueValue(t *testing.T) {
-	resetRunEEntered(t)
+	clitest.ResetRunEEntered(t)
 	clitest.ResetFlags(t)
 	_, stderr, err := clitest.ExecuteRootCapture(t, t.Context(), "--json=true", "cretae")
 	require.Error(t, err)
@@ -381,7 +372,7 @@ func TestEmitError_RawModeScanParsesJSONTrueValue(t *testing.T) {
 }
 
 func TestEmitError_RawModeScanParsesAgentTrueValue(t *testing.T) {
-	resetRunEEntered(t)
+	clitest.ResetRunEEntered(t)
 	clitest.ResetFlags(t)
 	_, stderr, err := clitest.ExecuteRootCapture(t, t.Context(), "--agent=true", "cretae")
 	require.Error(t, err)
@@ -390,7 +381,7 @@ func TestEmitError_RawModeScanParsesAgentTrueValue(t *testing.T) {
 }
 
 func TestEmitError_RawModeScanParsesJSONFalseValue(t *testing.T) {
-	resetRunEEntered(t)
+	clitest.ResetRunEEntered(t)
 	clitest.ResetFlags(t)
 	_, stderr, err := clitest.ExecuteRootCapture(t, t.Context(), "--json=false", "cretae")
 	require.Error(t, err)
@@ -398,7 +389,7 @@ func TestEmitError_RawModeScanParsesJSONFalseValue(t *testing.T) {
 }
 
 func TestEmitError_RawModeScanParsesAgentFalseValue(t *testing.T) {
-	resetRunEEntered(t)
+	clitest.ResetRunEEntered(t)
 	clitest.ResetFlags(t)
 	_, stderr, err := clitest.ExecuteRootCapture(t, t.Context(), "--agent=false", "cretae")
 	require.Error(t, err)
@@ -406,7 +397,7 @@ func TestEmitError_RawModeScanParsesAgentFalseValue(t *testing.T) {
 }
 
 func TestEmitError_RawModeScanSkipsWorkspaceFormatValue(t *testing.T) {
-	resetRunEEntered(t)
+	clitest.ResetRunEEntered(t)
 	clitest.ResetFlags(t)
 	_, stderr, err := clitest.ExecuteRootCapture(t, t.Context(), "--workspace", "--format", "show")
 	require.Error(t, err)
@@ -415,7 +406,7 @@ func TestEmitError_RawModeScanSkipsWorkspaceFormatValue(t *testing.T) {
 }
 
 func TestEmitError_RawModeScanSkipsWorkspaceAgentValue(t *testing.T) {
-	resetRunEEntered(t)
+	clitest.ResetRunEEntered(t)
 	clitest.ResetFlags(t)
 	_, stderr, err := clitest.ExecuteRootCapture(t, t.Context(), "--workspace", "--agent", "show")
 	require.Error(t, err)
@@ -424,7 +415,7 @@ func TestEmitError_RawModeScanSkipsWorkspaceAgentValue(t *testing.T) {
 }
 
 func TestEmitError_RawModeScanSkipsCreateBodyJSONValue(t *testing.T) {
-	resetRunEEntered(t)
+	clitest.ResetRunEEntered(t)
 	clitest.ResetFlags(t)
 	_, stderr, err := clitest.ExecuteRootCapture(t, t.Context(), "create", "--body", "--json")
 	require.Error(t, err)
@@ -433,7 +424,7 @@ func TestEmitError_RawModeScanSkipsCreateBodyJSONValue(t *testing.T) {
 }
 
 func TestEmitError_InvalidCommandPathDoesNotSwallowJSON(t *testing.T) {
-	resetRunEEntered(t)
+	clitest.ResetRunEEntered(t)
 	clitest.ResetFlags(t)
 	_, stderr, err := clitest.ExecuteRootCapture(t, t.Context(), "typo", "create", "--body", "--json")
 	require.Error(t, err)
@@ -443,7 +434,7 @@ func TestEmitError_InvalidCommandPathDoesNotSwallowJSON(t *testing.T) {
 }
 
 func TestEmitError_RawModeScanSkipsCreateBodyAgentValue(t *testing.T) {
-	resetRunEEntered(t)
+	clitest.ResetRunEEntered(t)
 	clitest.ResetFlags(t)
 	_, stderr, err := clitest.ExecuteRootCapture(t, t.Context(), "create", "--body", "--agent")
 	require.Error(t, err)
@@ -452,7 +443,7 @@ func TestEmitError_RawModeScanSkipsCreateBodyAgentValue(t *testing.T) {
 }
 
 func TestEmitError_AgentMode_CommandArgErrorUsesLeafCommand(t *testing.T) {
-	resetRunEEntered(t)
+	clitest.ResetRunEEntered(t)
 	clitest.ResetFlags(t)
 	_, stderr, err := clitest.ExecuteRootCapture(t, t.Context(), "--agent", "show")
 	require.Error(t, err)
@@ -466,7 +457,7 @@ func TestEmitError_AgentMode_CommandArgErrorUsesLeafCommand(t *testing.T) {
 // recovered from argv. Without that, an --agent caller gets a human-shaped
 // error it cannot parse.
 func TestEmitError_AgentMode_FlagParseErrorUsesLeafCommand(t *testing.T) {
-	resetRunEEntered(t)
+	clitest.ResetRunEEntered(t)
 	clitest.ResetFlags(t)
 	_, stderr, err := clitest.ExecuteRootCapture(t, t.Context(), "--agent", "show", "--nonexistent-flag")
 	require.Error(t, err)

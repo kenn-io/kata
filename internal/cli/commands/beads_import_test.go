@@ -79,7 +79,7 @@ func TestImportBeadsAgentMissingProjectDoesNotPrompt(t *testing.T) {
 
 func TestImportBeadsFromLiveBD(t *testing.T) {
 	env, dir, pid := clitest.SetupCLIWorkspace(t)
-	installFakeBD(t)
+	clitest.InstallFakeBD(t)
 
 	out, err := clitest.RunCLICapture(t, env, dir, "import", "--source-format", "beads", "--as", "importer")
 	require.NoError(t, err)
@@ -129,7 +129,7 @@ func TestImportBeadsFromLegacyBD(t *testing.T) {
 
 func TestImportBeadsJSONSummaryFromLiveBD(t *testing.T) {
 	env, dir, _ := clitest.SetupCLIWorkspace(t)
-	installFakeBD(t)
+	clitest.InstallFakeBD(t)
 
 	out, err := clitest.RunCLICapture(t, env, dir, "import", "--source-format", "beads", "--json", "--as", "importer")
 	require.NoError(t, err)
@@ -155,7 +155,7 @@ func TestImportBeadsJSONSummaryFromLiveBD(t *testing.T) {
 
 func TestImportBeadsAgentSummaryFromLiveBD(t *testing.T) {
 	env, dir, pid := clitest.SetupCLIWorkspace(t)
-	installFakeBD(t)
+	clitest.InstallFakeBD(t)
 
 	out, err := clitest.RunCLICapture(t, env, dir, "import", "--source-format", "beads", "--agent", "--as", "importer")
 	require.NoError(t, err)
@@ -170,7 +170,7 @@ func TestImportBeadsAgentSummaryFromLiveBD(t *testing.T) {
 // the per-item JSON output.
 func TestBeadsImport_AssignsShortIDs(t *testing.T) {
 	env, dir, _ := clitest.SetupCLIWorkspace(t)
-	installFakeBD(t)
+	clitest.InstallFakeBD(t)
 
 	out, err := clitest.RunCLICapture(t, env, dir, "import", "--source-format", "beads", "--json", "--as", "importer")
 	require.NoError(t, err)
@@ -198,7 +198,7 @@ func TestImportBeadsPromptsInitAndRetries(t *testing.T) {
 	dir := t.TempDir()
 	clitest.RunGit(t, dir, "init", "--quiet")
 	clitest.RunGit(t, dir, "remote", "add", "origin", "https://github.com/wesm/kata.git")
-	installFakeBD(t)
+	clitest.InstallFakeBD(t)
 
 	out, stderr, err := runAtTerminal(t, env, dir, "y\n", "import", "--source-format", "beads", "--as", "importer")
 	require.NoError(t, err)
@@ -218,7 +218,7 @@ func TestImportBeadsInitializesWithSelectedProfileCredential(t *testing.T) {
 	t.Setenv("KATA_DSN", "")
 	t.Setenv("KATA_SERVER", "")
 	t.Setenv("KATA_AUTH_TOKEN", "personal-token")
-	installFakeBD(t)
+	clitest.InstallFakeBD(t)
 
 	uid := env.DB.InstanceUID()
 	require.NoError(t, os.WriteFile(filepath.Join(env.Home, "config.toml"),
@@ -261,32 +261,6 @@ func TestImportBeadsPromptNoReturnsInitValidation(t *testing.T) {
 	ce := clitest.RequireCLIError(t, err, cli.ExitValidation)
 	assert.Contains(t, ce.Message, "run kata init first")
 	assert.Contains(t, stderr, "No Kata project here. Run kata init now? [y/N]")
-}
-
-func installFakeBD(t *testing.T) {
-	t.Helper()
-	if runtime.GOOS == "windows" {
-		t.Skip("fake bd is a POSIX shell script; beads-from-live-bd import isn't exercised on Windows")
-	}
-	bin := t.TempDir()
-	path := filepath.Join(bin, "bd")
-	script := `#!/bin/sh
-set -eu
-if [ "$1" = "export" ] && [ "$2" = "--no-memories" ]; then
-cat <<'JSONL'
-{"id":"b1","title":"Live bead","description":"Body from beads","status":"open","priority":1,"issue_type":"task","owner":"alice","created_at":"2026-05-01T10:00:00Z","created_by":"Alice","updated_at":"2026-05-01T10:00:00Z","labels":["Needs Review"],"comment_count":1}
-JSONL
-elif [ "$1" = "comments" ] && [ "$2" = "b1" ] && [ "$3" = "--json" ]; then
-cat <<'JSON'
-[{"id":"c1","issue_id":"b1","author":"Bob","text":"Comment body from beads","created_at":"2026-05-01T11:00:00Z"}]
-JSON
-else
-	echo "unexpected bd args: $*" >&2
-	exit 2
-fi
-`
-	require.NoError(t, os.WriteFile(path, []byte(script), 0o755)) //nolint:gosec // test fixture: fake bd script needs executable bit
-	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
 }
 
 func installLegacyFakeBD(t *testing.T) {

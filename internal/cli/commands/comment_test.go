@@ -69,7 +69,7 @@ func TestComment_EditUpdatesExistingCommentByUID(t *testing.T) {
 }
 
 func TestComment_RelationshipFlagSuggestsEditCommentComposition(t *testing.T) {
-	resetRunEEntered(t)
+	clitest.ResetRunEEntered(t)
 	clitest.ResetFlags(t)
 
 	_, stderr, err := clitest.ExecuteRootCapture(t, t.Context(),

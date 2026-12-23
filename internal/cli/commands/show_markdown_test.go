@@ -15,13 +15,14 @@ import (
 	"go.kenn.io/kit/tui/markdownrender"
 
 	"go.kenn.io/kata/internal/cli"
+	"go.kenn.io/kata/internal/cli/clitest"
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/textsafe"
 )
 
 func helperRenderer(t *testing.T, mode string, extra ...string) *cli.ExternalShowMarkdownRenderer {
 	t.Helper()
-	argv := []string{externalFixtureBinary(t, "show-markdown-renderer"), "--", mode}
+	argv := []string{clitest.ExternalFixtureBinary(t, "show-markdown-renderer"), "--", mode}
 	argv = append(argv, extra...)
 	// The default timeout only guards against hangs; it must leave the
 	// spawn-descendant helper room to signal readiness under parallel test

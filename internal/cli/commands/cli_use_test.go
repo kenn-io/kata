@@ -227,7 +227,7 @@ func TestCLIUseSkipsAgentCallers(t *testing.T) {
 					require.Empty(t, capture.recorded(), args)
 				}
 				settledCLIUse(t, func(t *testing.T) {
-					_, _, err := executeAgentHook(t, strings.NewReader(`{}`), "agent-hook", "attention-native", "claude", "start")
+					_, _, err := clitest.ExecuteAgentHook(t, strings.NewReader(`{}`), "agent-hook", "attention-native", "claude", "start")
 					require.NoError(t, err)
 				})
 				require.Nil(t, cli.UseTarget.Load())
@@ -236,7 +236,7 @@ func TestCLIUseSkipsAgentCallers(t *testing.T) {
 			t.Setenv("KATA_REF", clitest.CreateIssue(t, env, pid, "launcher-tracked work"))
 
 			settledCLIUse(t, func(t *testing.T) {
-				require.NoError(t, runAttnHook(t, env, dir, args...))
+				require.NoError(t, clitest.RunAttnHook(t, env, dir, args...))
 			})
 
 			require.NotNil(t, cli.UseTarget.Load(), "the hook resolved a daemon")

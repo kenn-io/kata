@@ -34,20 +34,20 @@ func TestEditBodySources(t *testing.T) {
 	} {
 		t.Run(tc.args[0], func(t *testing.T) {
 			clitest.RunCLI(t, env, dir, "edit", issue, "--body", "old")
-			_, _, err := executeRootCaptureWithInput(ctx, t, tc.stdin, append([]string{"--workspace", dir, "edit", issue}, tc.args...)...)
+			_, _, err := clitest.ExecuteRootCaptureWithInput(ctx, t, tc.stdin, append([]string{"--workspace", dir, "edit", issue}, tc.args...)...)
 			require.NoError(t, err)
 			assert.Equal(t, "first `command`\nsecond", clitest.FetchIssueViaHTTP(t, env, pid, issue).Issue.Body)
 		})
 	}
 	t.Run("conflict", func(t *testing.T) {
 		clitest.RunCLI(t, env, dir, "edit", issue, "--body", "old")
-		_, _, err := executeRootCaptureWithInput(ctx, t, "", "--workspace", dir, "edit", issue, "--body", "", "--body-file", path)
+		_, _, err := clitest.ExecuteRootCaptureWithInput(ctx, t, "", "--workspace", dir, "edit", issue, "--body", "", "--body-file", path)
 		require.ErrorContains(t, err, "exactly one")
 		assert.Equal(t, "old", clitest.FetchIssueViaHTTP(t, env, pid, issue).Issue.Body)
 	})
 	t.Run("empty-stdin", func(t *testing.T) {
 		clitest.RunCLI(t, env, dir, "edit", issue, "--body", "old")
-		_, _, err := executeRootCaptureWithInput(ctx, t, "", "--workspace", dir, "edit", issue, "--body-stdin")
+		_, _, err := clitest.ExecuteRootCaptureWithInput(ctx, t, "", "--workspace", dir, "edit", issue, "--body-stdin")
 		require.ErrorContains(t, err, `--body ""`)
 		_ = clitest.RequireCLIError(t, err, cli.ExitValidation)
 		assert.Equal(t, "old", clitest.FetchIssueViaHTTP(t, env, pid, issue).Issue.Body)

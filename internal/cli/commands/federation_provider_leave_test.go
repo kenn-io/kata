@@ -49,7 +49,7 @@ func TestFederationLeaveUsesProviderAndRetainsOfflineCleanup(t *testing.T) {
 	env := testenv.New(t)
 	t.Setenv("KATA_TEST_LEAVE_PROVIDER", "1")
 	t.Setenv("KATA_TEST_LEAVE_DECISION", "unavailable")
-	executable := externalFixtureBinary(t, "leave-provider")
+	executable := clitest.ExternalFixtureBinary(t, "leave-provider")
 	var hubCalls atomic.Int32
 	hub := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		hubCalls.Add(1)

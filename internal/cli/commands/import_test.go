@@ -69,7 +69,7 @@ func TestImportLegacyFormatConflictsWithSourceFormat(t *testing.T) {
 }
 
 func TestImportLegacyFormatBeadsAllowsAgentOutputMode(t *testing.T) {
-	resetRunEEntered(t)
+	clitest.ResetRunEEntered(t)
 	clitest.ResetFlags(t)
 	clitest.SetupKataEnv(t)
 
@@ -82,7 +82,7 @@ func TestImportLegacyFormatBeadsAllowsAgentOutputMode(t *testing.T) {
 }
 
 func TestImportLegacyFormatBeadsParseErrorPreservesAgentMode(t *testing.T) {
-	resetRunEEntered(t)
+	clitest.ResetRunEEntered(t)
 	clitest.ResetFlags(t)
 	clitest.SetupKataEnv(t)
 
@@ -94,7 +94,7 @@ func TestImportLegacyFormatBeadsParseErrorPreservesAgentMode(t *testing.T) {
 }
 
 func TestImportLegacyFormatBeadsParseErrorPreservesJSONMode(t *testing.T) {
-	resetRunEEntered(t)
+	clitest.ResetRunEEntered(t)
 	clitest.ResetFlags(t)
 	clitest.SetupKataEnv(t)
 

@@ -80,10 +80,10 @@ func daemonLifecycle(t *testing.T) func(*testing.T, string) *daemonLifecycleFixt
 	overlayPath := filepath.Join(t.TempDir(), "overlay.json")
 	require.NoError(t, os.WriteFile(overlayPath, overlay, 0600))
 	binaries := map[string]string{
-		"v0.1.0": kataTestBinary(t),
+		"v0.1.0": clitest.KataTestBinary(t),
 		// The fixture tag keeps the settings helper from finding an embedding
 		// service on the host.
-		"v0.2.0": testBinary(t, "kata-v0.2.0-future-setting", "-buildvcs=false", "-tags=kata_browser_fixture", "-overlay="+overlayPath, "-ldflags", "-X go.kenn.io/kata/internal/version.Version=v0.2.0", "go.kenn.io/kata/cmd/kata"),
+		"v0.2.0": clitest.TestBinary(t, "kata-v0.2.0-future-setting", "-buildvcs=false", "-tags=kata_browser_fixture", "-overlay="+overlayPath, "-ldflags", "-X go.kenn.io/kata/internal/version.Version=v0.2.0", "go.kenn.io/kata/cmd/kata"),
 	}
 	childEnv := daemonLifecycleEnvironment(t)
 	workspace := t.TempDir()
@@ -345,7 +345,7 @@ func testUpdateInstallDaemonLifecycle(t *testing.T, fixture func(*testing.T, str
 					_, _, err := clitest.ExecuteRootCapture(t, t.Context(), "update", "--check")
 					require.NoError(t, err)
 				} else {
-					_, _, err := executeRootCaptureWithInput(t.Context(), t, "n\n", "update")
+					_, _, err := clitest.ExecuteRootCaptureWithInput(t.Context(), t, "n\n", "update")
 					assert.Equal(t, cli.KindConfirm, clitest.RequireCLIError(t, err, cli.ExitConfirm).Kind)
 				}
 				assert.Empty(t, fake.installed)

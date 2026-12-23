@@ -7,6 +7,6 @@ import (
 )
 
 func init() {
-	clitest.NewRootCmd = newRootCmd
+	clitest.NewRootCmd = NewRootCmd
 	testenv.NewServer = daemon.NewServer
 }

@@ -10,10 +10,12 @@ import (
 	"github.com/spf13/cobra"
 
 	"go.kenn.io/kata/internal/cli"
+	"go.kenn.io/kata/internal/cli/setupcmd"
 	"go.kenn.io/kata/internal/gctune"
 )
 
-func newRootCmd() *cobra.Command { return cli.NewRootCmd(commands) }
+// NewRootCmd builds the complete kata command.
+func NewRootCmd() *cobra.Command { return cli.NewRootCmd(commands) }
 
 func commands() []*cobra.Command {
 	return []*cobra.Command{
@@ -22,7 +24,7 @@ func commands() []*cobra.Command {
 		newBridgeCmd(),
 		newMCPCmd(),
 		newStorageCmd(),
-		newInitCmd(),
+		setupcmd.NewInitCmd(),
 		newCreateCmd(),
 		newShowCmd(),
 		newBriefCmd(),
@@ -48,10 +50,10 @@ func commands() []*cobra.Command {
 		newAssignCmd(),
 		newUnassignCmd(),
 		newClaimCmd(),
-		newAgentHooksCmd(),
-		newAgentCmd(),
-		newAttentionHookCmd(),
-		newAgentContractHookCmd(),
+		setupcmd.NewAgentHooksCmd(),
+		setupcmd.NewAgentCmd(),
+		setupcmd.NewAttentionHookCmd(),
+		setupcmd.NewAgentContractHookCmd(),
 		newReadyCmd(),
 		newNextCmd(),
 		newWaitCmd(),
@@ -64,10 +66,10 @@ func commands() []*cobra.Command {
 		newImportCmd(),
 		newDigestCmd(),
 		newAuditCmd(),
-		newQuickstartCmd(),
+		setupcmd.NewQuickstartCmd(),
 		newWhoamiCmd(),
 		newHealthCmd(),
-		newDoctorCmd(),
+		setupcmd.NewDoctorCmd(),
 		newOpenAPICmd(),
 		newProjectsCmd(),
 		newTokensCmd(),
@@ -119,7 +121,7 @@ func Main() {
 		<-ctx.Done()
 		stop()
 	}()
-	cmd = newRootCmd()
+	cmd = NewRootCmd()
 	if code := cli.ExecuteRootCmd(ctx, cmd, os.Args[1:], os.Stderr); code != 0 {
 		os.Exit(code)
 	}
