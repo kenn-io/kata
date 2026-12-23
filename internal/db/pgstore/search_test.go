@@ -2,6 +2,7 @@ package pgstore_test
 
 import (
 	"context"
+	"strings"
 	"testing"
 
 	"go.kenn.io/kata/internal/db/pgstore/pgstoretest"
@@ -10,6 +11,29 @@ import (
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/pgstore"
 )
+
+func TestSearchFTSPastPositionLimit(t *testing.T) {
+	if testing.Short() {
+		t.Skip("requires isolated PostgreSQL")
+	}
+	ctx := t.Context()
+	store, _ := openConformanceStore(t)
+	t.Cleanup(func() { require.NoError(t, store.Close()) })
+	project, err := store.CreateProject(ctx, "example-project")
+	require.NoError(t, err)
+	body := strings.Repeat("log ", 17_000) + "https://example.com/api/users alpha-beta session of the go"
+	issue, _, err := store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: "log", Body: body, Author: "tester"})
+	require.NoError(t, err)
+	for _, query := range []string{"https://example.com/api/users", "alpha-beta", "session_go"} {
+		t.Run(query, func(t *testing.T) {
+			hits, err := store.SearchFTS(ctx, db.SearchFTSParams{ProjectID: project.ID, Query: query})
+			require.NoError(t, err)
+			require.Len(t, hits, 1)
+			require.Equal(t, issue.ID, hits[0].Issue.ID)
+			require.Equal(t, []string{"body"}, hits[0].MatchedIn)
+		})
+	}
+}
 
 func TestSearchFTSScopeFiltersAndTieBreak(t *testing.T) {
 	if testing.Short() {

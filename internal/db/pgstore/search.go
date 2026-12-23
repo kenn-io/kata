@@ -117,10 +117,10 @@ func (s *Store) searchFTS(ctx context.Context, request searchFTSRequest) ([]db.S
 		order = "i.created_at ASC, i.id ASC"
 		pageOrder = "(SELECT i.created_at FROM issues i WHERE i.id = candidates.doc_key) ASC, doc_key ASC"
 	}
-	// Keep each typed word together as a phrase, even when punctuation
-	// splits it into several lexemes.
+	// Match split words as a phrase. Original lexemes have no positions,
+	// so require all of them without checking their order.
 	query := fmt.Sprintf(`WITH words AS (
- SELECT phraseto_tsquery('kata_simple_unaccent', kata_search_text(value)) || phraseto_tsquery('kata_simple_unaccent', value) AS q
+ SELECT phraseto_tsquery('kata_simple_unaccent', kata_search_text(value)) || plainto_tsquery('kata_simple_unaccent', value) AS q
  FROM jsonb_array_elements_text($1::jsonb)
 ), terms AS (
  SELECT DISTINCT q::text AS word, q, NULL::text AS needle FROM words WHERE numnode(q) > 0%s
