@@ -155,6 +155,13 @@ Kata 0.28.0 and earlier did not import the design, acceptance criteria, notes,
 external reference, due date, or defer date. Re-importing with a later version
 adds them only to issues whose Beads copy is newer than the Kata issue.
 
+To fill in one of the other issues, edit it in Beads so that its `updated_at` is
+later than the Kata issue's, then re-import. This replaces the title, body,
+status, close reason, owner, and priority in Kata with the Beads values, so any
+edits you made to them in Kata are lost. An issue you closed in Kata reopens if
+it is still open in Beads. Copy any edits you want to keep into Beads first.
+Comments, labels, and links you added in Kata stay.
+
 ## Not the same as a kata backup
 
 `kata import --source-format beads` is a migration path. The plain
