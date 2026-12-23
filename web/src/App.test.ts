@@ -138,6 +138,9 @@ describe('App', () => {
         for (const element of expected()) expect(element).not.toBeNull()
         expect(location.search).toBe(search)
       })
+      expect(sessionStorage.getItem('kata.web.daemon.v1')).toBe(
+        status ? 'example-remote' : 'example-local',
+      )
       if (!status) {
         const strip = await screen.findByRole('status', { name: 'Active connection' })
         await waitFor(() => expect(strip.textContent).toContain('Connection unavailable'))
@@ -3235,7 +3238,7 @@ describe('App', () => {
     await waitFor(() => expect(document.title).toBe('Kata'))
   })
 
-  it('keeps the requested daemon selected across transparent authentication recovery', async () => {
+  it.each(['automatic', 'manual'])('keeps the daemon after %s sign-in and reload', async (signIn) => {
     history.replaceState(null, '', '/kata?view=all-open')
     sessionStorage.setItem(
       'kata.web.session.v1',
@@ -3244,7 +3247,8 @@ describe('App', () => {
     const local = snapshot()
     const remote = structuredClone(local)
     remote.collection[0]!.title = 'Remote issue'
-    let remoteRejected = false
+    let signedIn = false
+    let refuseSession = signIn === 'manual'
     const snapshotDaemons: Array<string | null> = []
     vi.stubGlobal(
       'fetch',
@@ -3269,6 +3273,11 @@ describe('App', () => {
           })
         }
         if (path === '/api/v1/ui/session/local') {
+          if (refuseSession) {
+            refuseSession = false
+            return new Response('', { status: 404 })
+          }
+          signedIn = true
           return Response.json({
             session: 'renewed-session',
             csrf: 'renewed-csrf',
@@ -3284,8 +3293,7 @@ describe('App', () => {
         if (path.endsWith('/api/v1/ui/snapshot')) {
           const daemon = request.headers.get('X-Kata-Web-Daemon')
           snapshotDaemons.push(daemon)
-          if (daemon === 'example-remote' && !remoteRejected) {
-            remoteRejected = true
+          if (daemon === 'example-remote' && !signedIn) {
             return new Response('', {
               status: 401,
               headers: { 'X-Kata-Web-Authentication': 'loopback' },
@@ -3304,6 +3312,11 @@ describe('App', () => {
     await fireEvent.click(screen.getByRole('button', { name: 'Switch Kata daemon: example-local' }))
     await fireEvent.click(screen.getByRole('menuitemradio', { name: /example-remote/ }))
 
+    if (signIn === 'manual') {
+      const button = await screen.findByRole('button', { name: 'Sign in' })
+      expect(sessionStorage.getItem('kata.web.daemon.v1')).toBe('example-remote')
+      await fireEvent.click(button)
+    }
     expect(await screen.findByRole('button', { name: /Remote issue/ })).not.toBeNull()
     expect(
       screen.getByRole('button', { name: 'Switch Kata daemon: example-remote' }),

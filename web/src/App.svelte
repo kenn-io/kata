@@ -1769,6 +1769,7 @@
     referenceAbort?.abort()
     references = undefined
     activeDaemonID = id
+    saveDaemonSelection(id)
     explicitDaemonID = id
     linkUpgradeRequired = false
     route = restored
@@ -1782,7 +1783,6 @@
     const recovery = authenticationRecoveryCompletion as Promise<boolean> | undefined
     const recovered = !accepted && recovery ? await recovery : false
     if ((accepted || recovered) && activeDaemonID === id) {
-      saveDaemonSelection(id)
       saveDaemonRoute(id, serializeRoute(restored))
       daemonSwitching = false
       if (authenticationRecoveryCompletion === recovery)
@@ -1804,6 +1804,7 @@
     daemonError = `Could not connect to ${id}`
     if (sourceDaemon && sourceRoute) {
       activeDaemonID = sourceDaemon
+      saveDaemonSelection(sourceDaemon)
       explicitDaemonID = sourceExplicitDaemon
       route = sourceRoute
       acceptedRoute = undefined
