@@ -48,7 +48,11 @@ docker run --rm --platform linux/amd64 --network none --user "$(id -u):$(id -g)"
 
 The pinned Docker `--check` is the authoritative byte-for-byte verification.
 For verification, append `--check` to the second command and mount the
-checkout read-only with `--volume "$PWD:/work:ro"`.
+checkout read-only with `--volume "$PWD:/work:ro"`. Pull request CI runs the
+same check when the SVG, generated assets, or generator scripts change. The
+`icon-assets` pre-commit hook runs `scripts/generate-icons.sh --check` when those
+paths are staged; committing generated files without the SVG fails unless the
+bytes match the current SVG.
 
 Release binaries are pure Go (`CGO_ENABLED=0`): `modernc.org/sqlite` provides
 the database driver and `modernc.org/sqlite/vec` provides the sqlite-vec
@@ -157,8 +161,9 @@ prek install
 ```
 
 [prek.toml](https://github.com/kenn-io/kata/blob/main/prek.toml) lists the
-hooks for each stage. The commit hooks are fast. The push hooks run the API,
-lint, and nil-safety checks that CI also runs.
+hooks for each stage. The commit hooks are fast. `icon-assets` runs only when
+icon-related paths are staged. The push hooks run the API, lint, and
+nil-safety checks that CI also runs.
 
 To run the push hooks without pushing, commit your work and run:
 
