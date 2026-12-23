@@ -20,6 +20,8 @@ import (
 	"go.kenn.io/kata/internal/shellquote"
 )
 
+const pathProjectResolve = "/api/v1/projects/resolve"
+
 // activeProjectByID resolves a project by rowid for surface API handlers
 // that should treat archived projects as not-found. Returns the api.NewError
 // envelope directly so call sites can `return nil, err`.
@@ -148,7 +150,7 @@ func registerProjectsHandlers(humaAPI huma.API, cfg ServerConfig) {
 	huma.Register(humaAPI, huma.Operation{
 		OperationID: "readProjectByName",
 		Method:      "GET",
-		Path:        "/api/v1/projects/resolve",
+		Path:        pathProjectResolve,
 	}, func(ctx context.Context, in *api.ReadProjectByNameRequest) (*api.ResolveProjectResponse, error) {
 		out, err := resolveByName(ctx, cfg.DB, in.Name)
 		if err != nil {
@@ -163,7 +165,7 @@ func registerProjectsHandlers(humaAPI huma.API, cfg ServerConfig) {
 	huma.Register(humaAPI, huma.Operation{
 		OperationID: "resolveProject",
 		Method:      "POST",
-		Path:        "/api/v1/projects/resolve",
+		Path:        pathProjectResolve,
 	}, func(ctx context.Context, in *api.ResolveProjectRequest) (*api.ResolveProjectResponse, error) {
 		if issueScopeFromContext(ctx) != nil {
 			if strings.TrimSpace(in.Body.Name) == "" {
@@ -201,7 +203,14 @@ func registerProjectsHandlers(humaAPI huma.API, cfg ServerConfig) {
 			}
 			return &api.ResolveProjectResponse{Body: *out}, nil
 		}
-		allowAttach := !authenticated || !principal.readOnly()
+		// Remote clients resolve by name or alias. Never walk the daemon's
+		// filesystem or attach a first-seen alias for anonymous readers.
+		readonly := insecureReadonlyRequest(ctx)
+		if readonly && strings.TrimSpace(in.Body.StartPath) != "" {
+			return nil, api.NewError(http.StatusUnauthorized, "auth_required",
+				"project lookup by server path requires authentication", "", nil)
+		}
+		allowAttach := !readonly && (!authenticated || !principal.readOnly())
 		if allowAttach && resolveProjectRequestCanMutate(in) {
 			if err := ensureAttributedWriteAllowed(ctx); err != nil {
 				return nil, err

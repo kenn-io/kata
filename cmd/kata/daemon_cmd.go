@@ -330,7 +330,7 @@ func daemonStartCmd() *cobra.Command {
 			"Falls back to $KATA_HOME/config.toml's `listen` value when "+
 			"unset. Default with neither: Unix socket on Unix; loopback TCP on Windows.")
 	cmd.Flags().BoolVar(&insecureReadonly, "insecure-readonly", false,
-		"permit unauthenticated GETs on non-loopback TCP when no token "+
+		"permit unauthenticated reads on non-loopback TCP when no token "+
 			"is configured (DEV ONLY — production must use a token).")
 	return cmd
 }
@@ -1056,7 +1056,7 @@ func daemonRestartCmd() *cobra.Command {
 		"bind the replacement daemon to host:port (overrides config.toml)")
 	cmd.Flags().BoolVar(&noAutoToken, "no-auto-token", false, "disable creating a persisted daemon token; eligible existing tokens are still reused")
 	cmd.Flags().BoolVar(&insecureReadonly, "insecure-readonly", false,
-		"permit unauthenticated GETs on non-loopback TCP when no token is configured (DEV ONLY)")
+		"permit unauthenticated reads on non-loopback TCP when no token is configured (DEV ONLY)")
 	cmd.Flags().StringVar(&generation, "generation", "", "restart only this daemon generation")
 	_ = cmd.Flags().MarkHidden("generation")
 	return cmd
