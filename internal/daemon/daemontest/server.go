@@ -114,7 +114,7 @@ func IssueShortIDFromCreate(t *testing.T, bs []byte) string {
 // for git/init behavior should use NewServerWithGitWorkspace directly.
 func BootstrapProject(t *testing.T, opts ...ServerOption) (*HttptestServerHandle, int64) {
 	t.Helper()
-	h, projectID := newServerWithLocalWorkspace(t, "kata", opts...)
+	h, projectID := NewServerWithLocalWorkspace(t, "kata", opts...)
 	// Register the handle so IssueURL can look up issue.short_id at request
 	// time without each test passing the handle in. Tests in this package
 	// don't run in parallel, so a single pointer is enough; t.Cleanup
@@ -204,7 +204,9 @@ func NewServerWithGitWorkspace(t *testing.T, originURL string, opts ...ServerOpt
 	return &HttptestServerHandle{Ts: ts, Dir: dir, db: d.Db}
 }
 
-func newServerWithLocalWorkspace(
+// NewServerWithLocalWorkspace starts a server with one project, bound to a new
+// folder by its .kata.toml and a local alias.
+func NewServerWithLocalWorkspace(
 	t *testing.T, projectName string, opts ...ServerOption,
 ) (*HttptestServerHandle, int64) {
 	t.Helper()

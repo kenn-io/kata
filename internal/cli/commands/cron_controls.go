@@ -3,7 +3,6 @@ package commands
 import (
 	"context"
 	"encoding/json/jsontext"
-	"fmt"
 	"slices"
 	"strings"
 
@@ -11,6 +10,7 @@ import (
 
 	"go.kenn.io/kata/internal/cli"
 	"go.kenn.io/kata/internal/cron"
+	"go.kenn.io/kata/internal/recurrence/recurrenceclient"
 	kataclient "go.kenn.io/kata/pkg/client"
 	"go.kenn.io/kata/pkg/client/generated"
 )
@@ -82,7 +82,7 @@ func newCronProjectPauseCmd(paused bool) *cobra.Command {
 					return nil, err
 				}
 				options.Query = &generated.ResumeCronProjectQuery{DiscardMissed: &discard}
-				options.Header = &generated.ResumeCronProjectHeaders{IfMatch: new(fmt.Sprintf("rev-%d", revision))}
+				options.Header = &generated.ResumeCronProjectHeaders{IfMatch: new(recurrenceclient.ETag(revision))}
 			}
 			wire, err := c.ResumeCronProjectWithResponse(ctx, options)
 			if wire == nil {
