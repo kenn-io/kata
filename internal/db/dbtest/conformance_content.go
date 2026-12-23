@@ -1695,25 +1695,24 @@ func checkSearchCJK(t *testing.T, store db.Storage, backend Backend) error {
 }
 
 func checkSearchPaths(t *testing.T, store db.Storage) error {
-	ctx := t.Context()
-	project, err := store.CreateProject(ctx, "example-project")
+	project, err := store.CreateProject(t.Context(), "example-project")
 	require.NoError(t, err)
 	create := func(title, body string) int64 {
 		t.Helper()
-		issue, _, err := store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: title, Body: body, Author: "tester"})
+		issue, _, err := store.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: project.ID, Title: title, Body: body, Author: "tester"})
 		require.NoError(t, err)
 		return issue.ID
 	}
 	auth := create("Fix auth/session.go", "com.example.MenuService.save")
-	_, _, err = store.CreateComment(ctx, db.CreateCommentParams{IssueID: auth, Author: "tester", Body: "web/src/App.svelte"})
+	_, _, err = store.CreateComment(t.Context(), db.CreateCommentParams{IssueID: auth, Author: "tester", Body: "web/src/App.svelte"})
 	require.NoError(t, err)
 	api := create("GET /api/v1/users", "session-2.go")
-	create("auth/obsession.gopher", "")
-	create("session of the go", "")
+	create("auth/obsession.gopher", "go ... ends in session")
+	trace := create("session of the go", strings.Repeat("go ", 300)+"trace/frame.go")
 	create("ends in session", "go starts here")
 	check := func(query string, id int64, field string) {
 		t.Helper()
-		hits, err := store.SearchFTS(ctx, db.SearchFTSParams{ProjectID: project.ID, Query: query})
+		hits, err := store.SearchFTS(t.Context(), db.SearchFTSParams{ProjectID: project.ID, Query: query})
 		require.NoError(t, err, query)
 		require.Len(t, hits, 1, query)
 		assert.Equal(t, id, hits[0].Issue.ID, query)
@@ -1726,7 +1725,8 @@ func checkSearchPaths(t *testing.T, store db.Storage) error {
 	check("App.svelte", auth, "comments")
 	check("users", api, "title")
 	check("2.go", api, "body")
-	hits, err := store.SearchFTSAny(ctx, db.SearchFTSParams{ProjectID: project.ID, Query: "session.go"})
+	check("trace/frame.go", trace, "body")
+	hits, err := store.SearchFTSAny(t.Context(), db.SearchFTSParams{ProjectID: project.ID, Query: "session.go"})
 	require.NoError(t, err)
 	require.Len(t, hits, 1)
 	assert.Equal(t, auth, hits[0].Issue.ID)

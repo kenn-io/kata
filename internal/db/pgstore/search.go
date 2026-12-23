@@ -84,9 +84,9 @@ func (s *Store) searchFTS(ctx context.Context, request searchFTSRequest) ([]db.S
 	if !request.any {
 		commentHits = fmt.Sprintf(`
  UNION ALL
- SELECT i.id, terms.word, ts_rank_cd(to_tsvector('kata_simple_unaccent', kata_search_text(c.body)), terms.q), true
+ SELECT i.id, terms.word, ts_rank_cd((to_tsvector('kata_simple_unaccent', kata_search_text(c.body)) || strip(to_tsvector('kata_simple_unaccent', c.body))), terms.q), true
  FROM terms CROSS JOIN comments c JOIN issues i ON i.id = c.issue_id
- WHERE to_tsvector('kata_simple_unaccent', kata_search_text(c.body)) @@ terms.q AND %s`, rowFilter.String())
+ WHERE (to_tsvector('kata_simple_unaccent', kata_search_text(c.body)) || strip(to_tsvector('kata_simple_unaccent', c.body))) @@ terms.q AND %s`, rowFilter.String())
 		if len(runs) > 0 {
 			input, err := json.Marshal(runs)
 			if err != nil {
@@ -94,7 +94,7 @@ func (s *Store) searchFTS(ctx context.Context, request searchFTSRequest) ([]db.S
 			}
 			phraseTerms = `
  UNION ALL
- SELECT DISTINCT lower(value), phraseto_tsquery('kata_simple_unaccent', kata_search_text(value)), lower(public.unaccent(value))
+ SELECT DISTINCT lower(value), phraseto_tsquery('kata_simple_unaccent', kata_search_text(value)) || plainto_tsquery('kata_simple_unaccent', value), lower(public.unaccent(value))
  FROM jsonb_array_elements_text(` + bind(string(input)) + `::jsonb)`
 			// Give title substrings a small lead over unranked body and comment hits.
 			commentHits += fmt.Sprintf(`
@@ -119,7 +119,7 @@ func (s *Store) searchFTS(ctx context.Context, request searchFTSRequest) ([]db.S
 	// Keep each typed word together as a phrase, even when punctuation
 	// splits it into several lexemes.
 	query := fmt.Sprintf(`WITH words AS (
- SELECT phraseto_tsquery('kata_simple_unaccent', kata_search_text(value)) AS q
+ SELECT phraseto_tsquery('kata_simple_unaccent', kata_search_text(value)) || plainto_tsquery('kata_simple_unaccent', value) AS q
  FROM jsonb_array_elements_text($1::jsonb)
 ), terms AS (
  SELECT DISTINCT q::text AS word, q, NULL::text AS needle FROM words WHERE numnode(q) > 0%s
@@ -127,8 +127,8 @@ func (s *Store) searchFTS(ctx context.Context, request searchFTSRequest) ([]db.S
  SELECT i.id AS issue_id, terms.word, ts_rank_cd(h.tsv, terms.q) AS score, false AS in_comments
  FROM terms CROSS JOIN issues_search h JOIN issues i ON i.id = h.issue_id
  WHERE h.tsv @@ terms.q AND %s
-   AND (numnode(terms.q) = 1 OR to_tsvector('kata_simple_unaccent', kata_search_text(i.title)) @@ terms.q
-        OR to_tsvector('kata_simple_unaccent', kata_search_text(i.body)) @@ terms.q)%s
+   AND (numnode(terms.q) = 1 OR (to_tsvector('kata_simple_unaccent', kata_search_text(i.title)) || strip(to_tsvector('kata_simple_unaccent', i.title))) @@ terms.q
+        OR (to_tsvector('kata_simple_unaccent', kata_search_text(i.body)) || strip(to_tsvector('kata_simple_unaccent', i.body))) @@ terms.q)%s
 ), word_hits AS (
  SELECT issue_id, word, max(score) AS score, bool_or(in_comments) AS in_comments
  FROM hits GROUP BY issue_id, word
@@ -140,8 +140,8 @@ func (s *Store) searchFTS(ctx context.Context, request searchFTSRequest) ([]db.S
 )
 SELECT `+issueColumns+`,
        candidates.score,
-       EXISTS (SELECT 1 FROM terms WHERE to_tsvector('kata_simple_unaccent', kata_search_text(i.title)) @@ terms.q OR (terms.needle IS NOT NULL AND strpos(lower(public.unaccent(i.title)), terms.needle) > 0)) AS in_title,
-       EXISTS (SELECT 1 FROM terms WHERE to_tsvector('kata_simple_unaccent', kata_search_text(i.body)) @@ terms.q OR (terms.needle IS NOT NULL AND strpos(lower(public.unaccent(i.body)), terms.needle) > 0)) AS in_body,
+       EXISTS (SELECT 1 FROM terms WHERE (to_tsvector('kata_simple_unaccent', kata_search_text(i.title)) || strip(to_tsvector('kata_simple_unaccent', i.title))) @@ terms.q OR (terms.needle IS NOT NULL AND strpos(lower(public.unaccent(i.title)), terms.needle) > 0)) AS in_title,
+       EXISTS (SELECT 1 FROM terms WHERE (to_tsvector('kata_simple_unaccent', kata_search_text(i.body)) || strip(to_tsvector('kata_simple_unaccent', i.body))) @@ terms.q OR (terms.needle IS NOT NULL AND strpos(lower(public.unaccent(i.body)), terms.needle) > 0)) AS in_body,
        candidates.in_comments
  FROM page AS candidates
  JOIN issues i ON i.id = candidates.doc_key

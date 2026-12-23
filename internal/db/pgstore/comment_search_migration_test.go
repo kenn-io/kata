@@ -31,7 +31,7 @@ func TestCommentSearchMigrationUpgradesVersion39(t *testing.T) {
 	require.Empty(t, hits, "the migration must remove comment text from the issue search document")
 	var indexDefinition string
 	require.NoError(t, admin.QueryRowContext(ctx, `SELECT indexdef FROM pg_indexes WHERE schemaname='search_upgrade' AND indexname='idx_comments_search'`).Scan(&indexDefinition))
-	require.Contains(t, indexDefinition, "USING gin (to_tsvector(")
+	require.Contains(t, indexDefinition, "USING gin (((to_tsvector('search_upgrade.kata_simple_unaccent'::regconfig, search_upgrade.kata_search_text(body)) || strip(to_tsvector('search_upgrade.kata_simple_unaccent'::regconfig, body)))))")
 }
 
 func prepareSearchMigration(t *testing.T, version int) (string, *sql.DB, *sql.Tx) {

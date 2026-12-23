@@ -695,7 +695,7 @@ $$;
 CREATE OR REPLACE FUNCTION rebuild_issue_search(p_issue_id BIGINT) RETURNS void LANGUAGE plpgsql AS $$
 BEGIN
   INSERT INTO issues_search (issue_id, tsv)
-    SELECT id, to_tsvector('kata_simple_unaccent', kata_search_text(title || ' ' || coalesce(body, '')))
+    SELECT id, to_tsvector('kata_simple_unaccent', kata_search_text(title || ' ' || coalesce(body, ''))) || strip(to_tsvector('kata_simple_unaccent', title || ' ' || coalesce(body, '')))
     FROM issues WHERE id = p_issue_id
     ON CONFLICT (issue_id) DO UPDATE SET tsv = EXCLUDED.tsv;
 END $$;
@@ -713,7 +713,7 @@ CREATE TRIGGER issues_search_after_issue_update
   AFTER UPDATE OF title, body ON issues
   FOR EACH ROW EXECUTE FUNCTION issues_search_trigger_on_issue();
 
-CREATE INDEX idx_comments_search ON comments USING GIN (to_tsvector('kata_simple_unaccent', kata_search_text(body)));
+CREATE INDEX idx_comments_search ON comments USING GIN ((to_tsvector('kata_simple_unaccent', kata_search_text(body)) || strip(to_tsvector('kata_simple_unaccent', body))));
 
 -- ----------------------------------------------------------------------
 -- import_mappings: cross-source ID map, last (no FK targets above it).
