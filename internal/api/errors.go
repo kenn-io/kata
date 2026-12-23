@@ -125,7 +125,7 @@ var ErrShuttingDown = fmt.Errorf("server is shutting down: %w", context.Canceled
 func NewRequestCanceledError(ctx context.Context) *APIError {
 	if context.Cause(ctx) == ErrShuttingDown {
 		return NewError(http.StatusServiceUnavailable, CodeShuttingDown,
-			"Kata stopping; check any change saved", "", nil)
+			"stopping; check any change was saved", "", nil)
 	}
 	return NewError(StatusClientClosedRequest, CodeClientClosed, "client closed request", "", nil)
 }

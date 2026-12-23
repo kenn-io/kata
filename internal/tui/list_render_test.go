@@ -578,12 +578,12 @@ func TestShutdownErrorTellsUserToCheckAt80Columns(t *testing.T) {
 		t.Run(kind, func(t *testing.T) {
 			lm, _ := listModel{}.applyMutation(
 				mutationDoneMsg{origin: "list", kind: kind, err: shutdown}, nil, scope{})
-			assert.Contains(t, renderListInfoLine(80, viewChrome{}, lm, 10), "check any change saved")
+			assert.Contains(t, renderListInfoLine(80, viewChrome{}, lm, 10), "check any change was saved")
 
 			dm, applied := detailModel{}.applyMutationState(
 				mutationDoneMsg{origin: "detail", kind: kind, err: shutdown})
 			require.True(t, applied)
-			assert.Contains(t, dm.renderInfoLine(80, viewChrome{}, 0, 0, 0), "check any change saved")
+			assert.Contains(t, dm.renderInfoLine(80, viewChrome{}, 0, 0, 0), "check any change was saved")
 		})
 	}
 }
