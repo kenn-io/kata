@@ -10,7 +10,8 @@ import (
 	"go.kenn.io/kata/internal/issuesync"
 )
 
-// StatusTarget carries the last import, observed status and pending event time.
+// StatusTarget carries a task's last import, last recorded raw status, and the
+// time of its pending local close or reopen.
 type StatusTarget struct {
 	ID        string
 	Imported  TaskVersion
@@ -57,13 +58,18 @@ func statusReadError(err error) error {
 	return blocked("TickTick status source is unavailable or outside the selected project")
 }
 
+// supersedesClose reports whether the pending close was for an earlier
+// occurrence than the one just read. A cleared date does not show that the task
+// advanced, so it keeps the close.
 func (target StatusTarget) supersedesClose(task Task, raw string) (bool, error) {
 	_, previous, _ := strings.Cut(target.Observed, "#")
 	_, fresh, _ := strings.Cut(raw, "#")
 	if fresh == previous || taskDue(task).IsZero() {
 		return false, nil
 	}
-	// The import may have shown the new date before the status read succeeded.
+	// The import may have shown the new date before a status read recorded it.
+	// Keep a close made since that import unless the task's content has changed
+	// again; the checkpoint cannot tell a date change from any other edit.
 	if target.PendingAt.Before(target.Imported.Version) {
 		return true, nil
 	}

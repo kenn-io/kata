@@ -171,12 +171,18 @@ next occurrence. It checks the due date and time, or the start date and time if
 the task has no due date. If TickTick creates a task with a new ID instead, Kata
 imports it as a separate issue.
 
-- **Earlier closes do not carry over.** If you close the issue before a sync
-  sees the new date, that close counts for the previous occurrence. In two-way
-  mode, Kata drops the pending close without sending it to TickTick.
+- **Earlier closes do not carry over.** A close made before a sync sees the new
+  date counts for the previous occurrence. In two-way mode, Kata drops it
+  without sending it to TickTick. A close made after the issue shows the new
+  date is kept.
+- **A later edit can drop a kept close once.** In two-way mode, the status check
+  can lag behind the import after a failed read or in a project with more than
+  100 linked issues. Until it records the new date, editing the task in TickTick
+  can drop your close and reopen the issue. Close it again and it stays closed.
 - **Rescheduling also reopens the issue.** Kata cannot tell a postponed task
-  from a new occurrence, even if the task later stops repeating. In one-way
-  mode, clearing a date that has changed before can also reopen the issue.
+  from a new occurrence. A task that once repeated still reopens its issue on a
+  date change after it stops repeating. In one-way mode, clearing a date that
+  has changed before can also reopen the issue.
 - **An unchanged date goes unnoticed.** If the next occurrence has the same date
   and time, or the task never had a date, the issue stays closed.
 - **Returning tasks may reopen.** If a task leaves the project and comes back,
