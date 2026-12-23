@@ -398,7 +398,7 @@ func TestMoveBatchCommentsRunWithBoundedConcurrency(t *testing.T) {
 		release := make(chan struct{})
 		requests := make(chan *http.Request, 8)
 		bodies := make(chan string, 8)
-		client := &http.Client{Transport: clitest.RuntimeNotionRoundTripper(func(r *http.Request) (*http.Response, error) {
+		client := &http.Client{Transport: clitest.RoundTripFunc(func(r *http.Request) (*http.Response, error) {
 			body, err := io.ReadAll(r.Body)
 			if err != nil {
 				return nil, err

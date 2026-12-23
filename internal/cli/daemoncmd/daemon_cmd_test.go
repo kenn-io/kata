@@ -3950,7 +3950,7 @@ func TestNotionWorkerDrainAndShutdown(t *testing.T) {
 		fetcher := notionsync.NewClient(notionsync.ClientConfig{TokenEnv: "EXAMPLE_NOTION_TOKEN", LookupEnv: func(key string) (string, bool) {
 			assert.Equal(t, "EXAMPLE_NOTION_TOKEN", key)
 			return "example-token", true
-		}, Transport: clitest.RuntimeNotionRoundTripper(func(*http.Request) (*http.Response, error) {
+		}, Transport: clitest.RoundTripFunc(func(*http.Request) (*http.Response, error) {
 			return &http.Response{StatusCode: 429, Header: http.Header{"Retry-After": []string{"600"}}, Body: io.NopCloser(strings.NewReader(`{}`))}, nil
 		}), Wait: func(ctx context.Context, d time.Duration) error {
 			if d > 9*time.Minute {
@@ -4002,7 +4002,7 @@ func TestDaemonNotionConfigFileClientSharedByEnableAndScheduling(t *testing.T) {
 	originalClient, originalRunner := newNotionSyncClient, newNotionSyncDaemonRunner
 	newNotionSyncClient = func(cfg notionsync.ClientConfig) *notionsync.Client {
 		assert.Equal(t, "EXAMPLE_NOTION_TOKEN", cfg.TokenEnv)
-		cfg.Transport = clitest.RuntimeNotionRoundTripper(func(req *http.Request) (*http.Response, error) {
+		cfg.Transport = clitest.RoundTripFunc(func(req *http.Request) (*http.Response, error) {
 			if req.Header.Get("Authorization") != "Bearer configured-example-token" {
 				return nil, errors.New("wrong configured credential")
 			}
