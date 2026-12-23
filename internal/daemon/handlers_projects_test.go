@@ -2028,7 +2028,7 @@ func TestMergeProject_CronRepairHintUsesSourceID(t *testing.T) {
 	_, err := env.DB.RenameProject(t.Context(), source.ID, "review notes")
 	require.NoError(t, err)
 	target := seedProject(t, env, "target")
-	for key, command := range map[string]string{
+	for key, command := range map[string]string{ // #nosec G101 -- cron.passover keys map to CLI commands, not credentials.
 		"cron.passover":            "kata cron resume",
 		"cron.passover." + job.UID: "kata cron job resume " + job.UID,
 	} {
