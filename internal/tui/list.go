@@ -3,6 +3,8 @@ package tui
 import (
 	"context"
 	"fmt"
+	"maps"
+	"reflect"
 	"strings"
 	"time"
 
@@ -48,6 +50,7 @@ type listAPI interface {
 // covers `n`. All input flows now live on Model.input.
 type listModel struct {
 	issues            []Issue
+	rows              *queueRowsCache
 	inboxOnly         bool
 	cursor            int
 	selectedUID       string
@@ -293,6 +296,21 @@ func (lm listModel) targetQueueRow() (queueRow, bool) {
 	return rows[idx], true
 }
 
+// Copies of the list share a working set. Compare the filter and snapshot
+// the mutable expansion map so changes in either copy force a rebuild.
+type queueRowsCache struct {
+	filter    ListFilter
+	expanded  expansionSet
+	childSort childSortMode
+	viewMode  issueListViewMode
+	rows      []queueRow
+}
+
+func (cache *queueRowsCache) matches(lm listModel, filter ListFilter) bool {
+	return cache != nil && cache.rows != nil && cache.childSort == lm.childSort && cache.viewMode == lm.viewMode &&
+		reflect.DeepEqual(cache.filter, filter) && maps.Equal(cache.expanded, lm.expanded)
+}
+
 func (lm listModel) visibleRows() []queueRow {
 	if lm.rankedShown() {
 		return lm.rankedRows()
@@ -302,7 +320,15 @@ func (lm listModel) visibleRows() []queueRow {
 		// The typed text is a question for the daemon, not a row filter.
 		filter.Search = ""
 	}
-	return buildQueueRowsWithView(lm.issues, filter, lm.expanded, lm.childSort, lm.viewMode)
+	cache := lm.rows
+	if cache.matches(lm, filter) {
+		return cache.rows
+	}
+	rows := buildQueueRowsWithView(lm.issues, filter, lm.expanded, lm.childSort, lm.viewMode)
+	if cache != nil {
+		*cache = queueRowsCache{filter: filter, expanded: maps.Clone(lm.expanded), childSort: lm.childSort, viewMode: lm.viewMode, rows: rows}
+	}
+	return rows
 }
 
 // projectIDForRow picks the right project_id for the row's mutation.
@@ -908,12 +934,14 @@ func (lm listModel) storeFetched(msg tea.Msg) listModel {
 		lm.err = m.err
 		if m.err == nil {
 			lm.issues, lm.truncated = lm.trimWorkingSet(m.issues)
+			lm.rows = &queueRowsCache{}
 			lm = lm.narrowRanked()
 		}
 	case refetchedMsg:
 		lm.err = m.err
 		if m.err == nil {
 			lm.issues, lm.truncated = lm.trimWorkingSet(m.issues)
+			lm.rows = &queueRowsCache{}
 			lm = lm.narrowRanked()
 		}
 	}

@@ -1115,18 +1115,38 @@ command keeps your scope, output, and filter flags and omits `--as` and
 `--cursor`. Retry commands use POSIX syntax on Unix and PowerShell syntax on
 Windows.
 
-Lexical search returns only issues whose title, body, or comments contain every
-query word. If the first page of a multi-word lexical search finds nothing,
+Lexical search matches every query word across an issue's title, body,
+comments, and close messages. For example, `kata search "retry timeout"` can
+match `retry` in the title and `timeout` in an earlier close message. Reopening
+an issue keeps its close messages searchable. Status filters use the current
+status. JSON results include `close_message` in `matched_in` when a close
+message matches a query word. Close evidence is excluded. After an issue moves
+to another project, close messages written before the move match only if you can
+access the project they were written in. Under a host access controller, they
+never match.
+
+In a lexical search, an issue scores zero if any query word appears only in its
+close messages, and an extra match in a close message leaves an existing
+match's score unchanged. In ranked results for a project, issues that need a
+close message to match rank last, after all matches found through titles,
+bodies, and comments alone. On a
+direct spoke, that order holds within the local results and within the hub
+results, which Kata then interleaves. Cursor pages use creation order.
+
+If the first page of a multi-word lexical search finds nothing,
 `kata search` prints
 `Hint: no issue contains every word; search again with fewer words` to stderr,
 even when status or label filters are set. `--quiet` suppresses this hint. JSON
 output adds a `hints` entry with code `every_word_required` and that message.
 
-Search for parts of paths and dotted names in titles, bodies, and comments.
+Search for parts of paths and dotted names in titles, bodies, comments, and close
+messages.
 For example, `session.go` finds `auth/session.go`, and `MenuService` finds
 `com.example.MenuService.save`. The words in `session.go` must be adjacent.
 
 On PostgreSQL, a part of a path or dotted name may not be found after 256 occurrences of a word, past 16,383 words, or in text with too many distinct paths to index their parts. Search for the full path instead.
+
+On PostgreSQL, only words in the first 100,000 characters of a close message are guaranteed to match.
 
 Lexical search finds Chinese, Japanese, Korean, Thai, Lao, Khmer, and Burmese
 words inside unspaced text. For example, `kata search 登录` finds `修复登录页面崩溃问题`,
@@ -1292,13 +1312,18 @@ and `payload.from_short_id` identify where the issue came from.
 Pass `--dry-run` to ask the daemon to validate the same move restrictions without
 changing issues, claims, comments, or the event cursor. The preview lists every
 issue that would move and ignores `--comment`. The daemon assigns the target
-short ID only during the real move. Like a real move, a preview rejects
-recurrence-pinned issues, archived projects, incompatible federation bindings,
-active external root claims, and import mapping or issue-sync ownership
-conflicts. If any descendant fails a rule, the whole move fails and the error
-names that descendant. A descendant in an archived project fails the move with
+short ID only during the real move. Like a real move, a preview rejects issues
+that repeat or have repeated, archived projects, incompatible federation
+bindings, active external root claims, and import mapping or issue-sync
+ownership conflicts. An issue's repeat history stays in its project even after
+you stop the repeat, so create a new issue in the other project instead. To move
+the parent of such an issue, remove the parent link first. If any descendant
+fails a rule, the whole move fails and the error names that descendant. A
+descendant in an archived project fails the move with
 `issue_move_descendant_archived`; restore its project or remove its parent link
 first. A preview validates the current state, and a later move checks it again.
+Issues synced with an external service can't move, even while that sync is
+disabled.
 Because a preview is a move request, it requires the same write authority as a
 real move; read-only tokens and `--insecure-readonly` clients cannot preview.
 
@@ -1542,6 +1567,9 @@ kata close <ref> --audit-no-change \
 For `--duplicate-of` and `--superseded-by`, use `project#short_id` or a full
 issue ULID to point to a target you can access in another project. A bare
 short ID resolves in the project selected for the close command.
+Kata refuses either close if it would leave issues pointing at each other in a
+loop. For example, if B is already closed as a duplicate of A, you can't close
+A as a duplicate of B. `--dry-run` reports the same error.
 
 Setting `verify.required` to JSON `true` (`kata meta set <ref> verify.required true --json-value`)
 requires at least one `--confirmed` citation on `--done`. Cite the claim
@@ -2448,11 +2476,25 @@ keeping the binding's history.
 ## Events and audit
 
 ```sh
-kata events [--after N] [--limit N] [--project-id N | --all]
-kata events --tail [--last-event-id N] [--project-id N | --all]
+kata events [--after N] [--limit N] [--project-id N | --all] [--type PREFIX ...] [--exclude-type PREFIX ...]
+kata events --tail [--last-event-id N] [--project-id N | --all] [--type PREFIX ...] [--exclude-type PREFIX ...]
 kata digest --since 24h [--until ...] [--project-id N | --all] [--actor NAME ...]
 kata audit closes [--actor NAME] [--reason done|wontfix|duplicate|superseded|audit-no-change]
 ```
+
+Use `kata events --exclude-type cron.run.` to hide cron run events.
+One-shot polling and `--tail` both accept repeatable `--type` and
+`--exclude-type` flags with daemon API `0.154.0` or newer; the CLI refuses to
+filter against older daemons, which ignore these parameters. Each value
+matches a literal, case-sensitive prefix. For example,
+`kata events --tail --type issue. --type project.` follows either family.
+Exclusions win. See [event type filters](http-api.md#event-type-filters) for
+cursor behavior.
+
+When a filtered poll advances the cursor past the last displayed event, or
+returns an empty page with a newer cursor, human output prints a command to
+resume with the new cursor, scope, and filters. Use it even when the page is
+empty.
 
 When `--after` predates a purge or scope reset, or sits past the daemon's
 current head, one-shot `kata events` sets `reset_required`, returns no events,
@@ -2460,7 +2502,7 @@ and advances `next_after_id` to `reset_after_id`. Reload current state, then run
 `--after <reset_after_id>`. Human output prints that command, `--agent` appends
 `next="..."` to the `OK events` line, and `--json` adds a `reset_required`
 entry to `hints` with `message` and `next`. Each follow-up command keeps your
-scope, output, and `--limit` flags and omits `--as`.
+scope, type filters, output, and `--limit` flags and omits `--as`.
 
 `kata events --tail` follows live events over SSE. When `--last-event-id` falls
 behind a purge or sits past the daemon's current head, the stream emits a reset
@@ -2472,6 +2514,7 @@ close discipline and find lazy or duplicate closes.
 In `--agent` output, pass an `actor_filter` from an audit row to `--actor`.
 Digest rows contain `actor_filters` as a JSON array encoded as an agent field;
 pass individual values to `--actor`. Quote values containing spaces in a shell.
+To include several people in a digest, repeat the flag: `--actor a --actor b`.
 
 ## Projects
 

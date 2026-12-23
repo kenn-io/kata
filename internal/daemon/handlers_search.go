@@ -91,7 +91,7 @@ func registerSearchHandlers(humaAPI huma.API, cfg ServerConfig) {
 		remoteURLs := map[string]string{}
 		var hubMode, hubDegradedReason string
 		if stable {
-			params := db.SearchFTSParams{ProjectID: in.ProjectID, Query: in.Query, Status: in.Status, IncludeDeleted: in.IncludeDeleted, Labels: in.Labels, ExcludeLabels: in.ExcludeLabels, IssueScope: issueScopeFromContext(ctx), StableOrder: true}
+			params := db.SearchFTSParams{ProjectID: in.ProjectID, Query: in.Query, Status: in.Status, IncludeDeleted: in.IncludeDeleted, Labels: in.Labels, ExcludeLabels: in.ExcludeLabels, IssueScope: issueScopeFromContext(ctx), StableOrder: true, CurrentProjectClosesOnly: hostAccessGoverns(ctx)}
 			normalized := params
 			normalized.Labels = normalizePageStrings(in.Labels, true)
 			normalized.ExcludeLabels = normalizePageStrings(in.ExcludeLabels, true)

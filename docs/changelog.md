@@ -9,6 +9,11 @@ All notable changes to kata, grouped by release. Versioned releases start with
 
 ## Unreleased
 
+- See why a task that repeats, or once did, can't move to another project, and
+  that creating a new task there is the way to get it into that project. If the
+  task is a subtask, removing its parent link lets the parent move. The
+  TUI and `kata move`, including `--dry-run`, used to suggest unpinning the
+  task, which Kata has no way to do, and the web Move dialog gave no next step.
 - On SQLite, requests with an API token wait less time for busy writers
   when recording the token's last use.
 - Run daemon hooks when an issue moves to another project. `hooks.toml` now
@@ -89,6 +94,11 @@ All notable changes to kata, grouped by release. Versioned releases start with
 
     A numeric name that is no project's ID now works alone.
     See [Projects](reference/cli.md#projects).
+
+- `kata digest --actor "Lee, Morgan"` now shows that person's work. Before, the
+  comma split the name in two. Scripts that pass two people as `--actor a,b`
+  must now use `--actor a --actor b`, and scripts that kept a name whole with
+  `--actor '"Lee, Morgan"'` must drop the inner quotes.
 
 ## 0.28.0
 <small>2026-12-23</small>

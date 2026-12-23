@@ -271,7 +271,13 @@ adds `idx_issue_claims_issue` and `idx_pending_claim_requests_issue`.
 Schema 68 splits PostgreSQL search text at ASCII punctuation and rebuilds
 issue and comment search data. SQLite needs only the version change.
 
-Changes to existing tables, triggers, or FTS use JSONL cutover. Kata exports the current
+Schema 69 adds the independent FTS5 index `close_messages_fts` for close
+messages. SQLite creates the index and its insert and delete triggers, then
+backfills it from existing `issue.closed` events in the same transaction. The
+index keys each message by event ID, so earlier close messages stay searchable
+after a reopen.
+
+Changes to existing tables, triggers, or FTS indexes use JSONL cutover. Kata exports the current
 database to JSONL exactly as stored, imports that JSONL
 into a fresh database at the binary's current schema, applies deterministic fill
 rules for anything an older export version lacked, validates, and atomically
