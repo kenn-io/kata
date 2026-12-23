@@ -735,3 +735,9 @@ Stop daemons and imports, back up the database, and run
 the table while the migration reads events and updates matching rows. Existing runtime grants suffice.
 Restart with the schema 66 binary. To roll back, restore the backup and
 restart the matching older binary.
+
+## Schema 67: Import owner snapshots
+
+The 66→67 migration records the current owner for non-GitHub issues when the last assignment came from the importer and no snapshot exists. It reads issue events and updates import mappings. No new grants are required.
+
+Stop daemons and imports, back up the database, and run `kata storage postgres migrate` as the schema owner. Restart with the schema 67 binary. To roll back, restore the backup and the matching older binary.

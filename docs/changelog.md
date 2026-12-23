@@ -7,6 +7,21 @@ last_edited: 2026-12-22
 All notable changes to kata, grouped by release. Versioned releases start with
 0.5.0; earlier entries are a retroactive project history grouped by ISO week.
 
+## Unreleased
+
+- Receive upstream edits and closes from Linear, Notion, Plane, Todoist, Twenty,
+  GitLab, the import API, and `kata import --source-format beads` after someone
+  comments on or labels the issue in Kata. A field changed only in Kata keeps
+  its value, including a local priority that Notion, Twenty, or GitLab never
+  sends, except that a newer version still sets a Linear issue's owner and a
+  Beads issue's body. If both sides changed a field, upstream wins. An issue
+  published to Linear or Todoist keeps its Kata priority and owner until they're
+  set there. After upgrading, a sync that finds an issue unchanged protects its
+  local edits from the next upstream update. If the first sync already sees a
+  newer version, that version can replace them. Todoist title and label changes
+  arrive even when Todoist reports no update time. See
+  [schema 67](development/postgres-migrations.md#schema-67-import-owner-snapshots).
+
 ## 0.28.0
 <small>2026-12-23</small>
 
