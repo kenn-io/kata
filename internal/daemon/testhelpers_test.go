@@ -225,21 +225,6 @@ func newServerWithLocalWorkspace(
 	return &httptestServerHandle{ts: ts, dir: dir, db: d.db}, project.ID
 }
 
-// resolveProjectID posts /api/v1/projects/resolve for the given workspace dir
-// and returns the resolved project rowid. Saves callers from declaring an
-// anonymous struct just to extract the ID.
-func resolveProjectID(t *testing.T, ts *httptest.Server, dir string) int64 {
-	t.Helper()
-	_, bs := daemontest.PostJSON(t, ts, "/api/v1/projects/resolve", map[string]any{"start_path": dir})
-	var rbody struct {
-		Project struct {
-			ID int64 `json:"id"`
-		} `json:"project"`
-	}
-	require.NoError(t, json.Unmarshal(bs, &rbody), string(bs))
-	return rbody.Project.ID
-}
-
 // newTestServer is a thin convenience wrapper over startDefaultTestServer for
 // tests that don't need access to the underlying *sqlitestore.Store.
 func newTestServer(t *testing.T) *httptest.Server {

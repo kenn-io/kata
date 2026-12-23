@@ -2023,3 +2023,18 @@ func TestInit_RestrictedCallerSkipsHiddenProjectName(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, created.ID, bound.ProjectID)
 }
+
+// resolveProjectID posts /api/v1/projects/resolve for the given workspace dir
+// and returns the resolved project rowid. Saves callers from declaring an
+// anonymous struct just to extract the ID.
+func resolveProjectID(t *testing.T, ts *httptest.Server, dir string) int64 {
+	t.Helper()
+	_, bs := daemontest.PostJSON(t, ts, "/api/v1/projects/resolve", map[string]any{"start_path": dir})
+	var rbody struct {
+		Project struct {
+			ID int64 `json:"id"`
+		} `json:"project"`
+	}
+	require.NoError(t, json.Unmarshal(bs, &rbody), string(bs))
+	return rbody.Project.ID
+}

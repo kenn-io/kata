@@ -65,7 +65,7 @@ func TestIssueScopedRestoredLinkResetsPollAndSSE(t *testing.T) {
 			require.NotContains(t, string(body), hidden.UID)
 			require.NotRegexp(t, `\b`+hidden.ShortID+`\b`, string(body))
 
-			stream := openSSE(t, env, query, http.Header{"Authorization": {"Bearer worker-token"}})
+			stream := openStream(t, env, "/api/v1/events/stream?"+query, http.Header{"Authorization": {"Bearer worker-token"}})
 			defer func() { _ = stream.Body.Close() }()
 			frame, ok := daemontest.NewSSEFramer(stream.Body).Next(t, 2*time.Second)
 			require.True(t, ok)
@@ -100,7 +100,7 @@ func TestIssueScopedEventsResetForHiddenInitialLinks(t *testing.T) {
 			newScopedTokens(t, env, project, root)
 			afterID, err := env.DB.MaxEventID(t.Context())
 			require.NoError(t, err)
-			stream := openSSE(t, env, "after_id="+strconv.FormatInt(afterID, 10),
+			stream := openStream(t, env, "/api/v1/events/stream?after_id="+strconv.FormatInt(afterID, 10),
 				http.Header{"Authorization": {"Bearer worker-token"}})
 			defer func() { _ = stream.Body.Close() }()
 			framer := daemontest.NewSSEFramer(stream.Body)
@@ -176,7 +176,7 @@ func TestIssueScopedCompoundLinksResetPollAndSSE(t *testing.T) {
 	afterID, err := env.DB.MaxEventID(t.Context())
 	require.NoError(t, err)
 	query := "after_id=" + strconv.FormatInt(afterID, 10)
-	stream := openSSE(t, env, query, http.Header{"Authorization": {"Bearer worker-token"}})
+	stream := openStream(t, env, "/api/v1/events/stream?"+query, http.Header{"Authorization": {"Bearer worker-token"}})
 	defer func() { _ = stream.Body.Close() }()
 	resp, body := daemontest.EnvDoRaw(t, env, http.MethodPatch,
 		daemontest.ScopedProjectPath(project.ID, "issues/"+root.ShortID), map[string]any{
@@ -205,7 +205,7 @@ func TestIssueScopedCompoundLinksResetPollAndSSE(t *testing.T) {
 		t.Run(phase, func(t *testing.T) {
 			response := stream
 			if phase == "replay" {
-				response = openSSE(t, env, query, http.Header{"Authorization": {"Bearer worker-token"}})
+				response = openStream(t, env, "/api/v1/events/stream?"+query, http.Header{"Authorization": {"Bearer worker-token"}})
 				defer func() { _ = response.Body.Close() }()
 			}
 			frame, ok := daemontest.NewSSEFramer(response.Body).Next(t, 2*time.Second)
@@ -329,8 +329,8 @@ func TestIssueScopedPollAndLiveSSEUseTypedProjection(t *testing.T) {
 	require.NoError(t, err)
 
 	workerHeaders := map[string]string{"Authorization": "Bearer worker-token"}
-	stream := openSSE(t, env,
-		"after_id="+strconv.FormatInt(afterID, 10),
+	stream := openStream(t, env,
+		"/api/v1/events/stream?after_id="+strconv.FormatInt(afterID, 10),
 		http.Header{"Authorization": []string{"Bearer worker-token"}})
 	defer func() { _ = stream.Body.Close() }()
 	framer := daemontest.NewSSEFramer(stream.Body)

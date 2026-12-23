@@ -65,7 +65,7 @@ func TestFederationConcurrentMoveResetsActualDeparture(t *testing.T) {
 			readHeaders[daemontest.RequestProjectScopeHeader] = daemontest.RequestScopeValue(t, projects[1].UID)
 			var framer *daemontest.SSEFramer
 			if kind == "live" {
-				response := openSSE(t, env, fmt.Sprintf("project_id=%d&after_id=%d", projects[1].ID, before-1), http.Header{"Authorization": {"Bearer owner-token"}, daemontest.RequestProjectScopeHeader: {readHeaders[daemontest.RequestProjectScopeHeader]}})
+				response := openStream(t, env, "/api/v1/events/stream?"+fmt.Sprintf("project_id=%d&after_id=%d", projects[1].ID, before-1), http.Header{"Authorization": {"Bearer owner-token"}, daemontest.RequestProjectScopeHeader: {readHeaders[daemontest.RequestProjectScopeHeader]}})
 				defer func() { _ = response.Body.Close() }()
 				require.Equal(t, http.StatusOK, response.StatusCode)
 				framer = daemontest.NewSSEFramer(response.Body)
@@ -96,7 +96,7 @@ func TestFederationConcurrentMoveResetsActualDeparture(t *testing.T) {
 				return
 			}
 			if kind == "resume" {
-				response := openSSE(t, env, fmt.Sprintf("project_id=%d", projects[1].ID), http.Header{"Authorization": {"Bearer owner-token"}, daemontest.RequestProjectScopeHeader: {readHeaders[daemontest.RequestProjectScopeHeader]}, "Last-Event-Id": {strconv.FormatInt(before, 10)}})
+				response := openStream(t, env, "/api/v1/events/stream?"+fmt.Sprintf("project_id=%d", projects[1].ID), http.Header{"Authorization": {"Bearer owner-token"}, daemontest.RequestProjectScopeHeader: {readHeaders[daemontest.RequestProjectScopeHeader]}, "Last-Event-Id": {strconv.FormatInt(before, 10)}})
 				defer func() { _ = response.Body.Close() }()
 				require.Equal(t, http.StatusOK, response.StatusCode)
 				framer = daemontest.NewSSEFramer(response.Body)
@@ -150,7 +150,7 @@ func TestFederationPulledConcurrentMoveResetsActualDeparture(t *testing.T) {
 			readHeaders[daemontest.RequestProjectScopeHeader] = daemontest.RequestScopeValue(t, local[1].UID)
 			var framer *daemontest.SSEFramer
 			if kind == "live" {
-				response := openSSE(t, spoke, fmt.Sprintf("project_id=%d&after_id=%d", local[1].ID, before-1), http.Header{"Authorization": {"Bearer owner-token"}, daemontest.RequestProjectScopeHeader: {readHeaders[daemontest.RequestProjectScopeHeader]}})
+				response := openStream(t, spoke, "/api/v1/events/stream?"+fmt.Sprintf("project_id=%d&after_id=%d", local[1].ID, before-1), http.Header{"Authorization": {"Bearer owner-token"}, daemontest.RequestProjectScopeHeader: {readHeaders[daemontest.RequestProjectScopeHeader]}})
 				defer func() { _ = response.Body.Close() }()
 				require.Equal(t, http.StatusOK, response.StatusCode)
 				framer = daemontest.NewSSEFramer(response.Body)
@@ -175,7 +175,7 @@ func TestFederationPulledConcurrentMoveResetsActualDeparture(t *testing.T) {
 				return
 			}
 			if kind == "resume" {
-				response := openSSE(t, spoke, fmt.Sprintf("project_id=%d", local[1].ID), http.Header{"Authorization": {"Bearer owner-token"}, daemontest.RequestProjectScopeHeader: {readHeaders[daemontest.RequestProjectScopeHeader]}, "Last-Event-Id": {strconv.FormatInt(before, 10)}})
+				response := openStream(t, spoke, "/api/v1/events/stream?"+fmt.Sprintf("project_id=%d", local[1].ID), http.Header{"Authorization": {"Bearer owner-token"}, daemontest.RequestProjectScopeHeader: {readHeaders[daemontest.RequestProjectScopeHeader]}, "Last-Event-Id": {strconv.FormatInt(before, 10)}})
 				defer func() { _ = response.Body.Close() }()
 				require.Equal(t, http.StatusOK, response.StatusCode)
 				framer = daemontest.NewSSEFramer(response.Body)

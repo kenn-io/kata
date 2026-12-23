@@ -104,7 +104,7 @@ func TestGzip_SSEStreamNotCompressedAndStillStreams(t *testing.T) {
 
 	hwm, err := env.DB.MaxEventID(t.Context())
 	require.NoError(t, err)
-	resp := openSSE(t, env, "after_id="+strconv.FormatInt(hwm-1, 10), http.Header{
+	resp := openStream(t, env, "/api/v1/events/stream?after_id="+strconv.FormatInt(hwm-1, 10), http.Header{
 		"Accept":          {"text/event-stream"},
 		"Accept-Encoding": {"gzip"},
 	})

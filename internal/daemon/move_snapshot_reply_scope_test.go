@@ -60,7 +60,7 @@ func TestMovedSnapshotReplyProjectScope(t *testing.T) {
 					require.NotContains(t, string(body), `reply_kind`)
 					return
 				}
-				response := openSSE(t, env, fmt.Sprintf("project_id=%d&after_id=%d", target.ID, moved.EventID-1), http.Header{"Authorization": {"Bearer owner-token"}, daemontest.RequestProjectScopeHeader: {scope}})
+				response := openStream(t, env, "/api/v1/events/stream?"+fmt.Sprintf("project_id=%d&after_id=%d", target.ID, moved.EventID-1), http.Header{"Authorization": {"Bearer owner-token"}, daemontest.RequestProjectScopeHeader: {scope}})
 				defer func() { _ = response.Body.Close() }()
 				require.Equal(t, http.StatusOK, response.StatusCode)
 				frame, ok := daemontest.NewSSEFramer(response.Body).Next(t, 2*time.Second)

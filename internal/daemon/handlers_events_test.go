@@ -79,7 +79,7 @@ func setupLiveSSE(t *testing.T, env *testenv.Env) (int64, db.Issue, *daemontest.
 
 	hwm, err := env.DB.MaxEventID(t.Context())
 	require.NoError(t, err)
-	resp := openSSE(t, env, "after_id="+strconv.FormatInt(hwm-1, 10), nil)
+	resp := openStream(t, env, "/api/v1/events/stream?after_id="+strconv.FormatInt(hwm-1, 10), nil)
 	t.Cleanup(func() { _ = resp.Body.Close() })
 	require.Equal(t, 200, resp.StatusCode)
 
@@ -511,10 +511,10 @@ func readSSEFramesUntilN(t *testing.T, body interface {
 	return frames
 }
 
-func openSSE(t *testing.T, env *testenv.Env, query string, header http.Header) *http.Response {
+func openStream(t *testing.T, env *testenv.Env, path string, header http.Header) *http.Response {
 	t.Helper()
 	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet,
-		env.URL+"/api/v1/events/stream?"+query, nil)
+		env.URL+path, nil)
 	require.NoError(t, err)
 	maps.Copy(req.Header, header)
 	if req.Header.Get("Accept") == "" {
@@ -539,13 +539,13 @@ func TestSSE_AcceptNegotiation(t *testing.T) {
 	assert.Equal(t, 406, resp.StatusCode)
 
 	// Right Accept → 200
-	sseResp := openSSE(t, env, "", http.Header{"Accept": []string{"text/event-stream"}})
+	sseResp := openStream(t, env, "/api/v1/events/stream?", http.Header{"Accept": []string{"text/event-stream"}})
 	defer func() { _ = sseResp.Body.Close() }()
 	assert.Equal(t, 200, sseResp.StatusCode)
 	assert.Equal(t, "text/event-stream", sseResp.Header.Get("Content-Type"))
 
 	// */* → 200
-	sseResp2 := openSSE(t, env, "", http.Header{"Accept": []string{"*/*"}})
+	sseResp2 := openStream(t, env, "/api/v1/events/stream?", http.Header{"Accept": []string{"*/*"}})
 	defer func() { _ = sseResp2.Body.Close() }()
 	assert.Equal(t, 200, sseResp2.StatusCode)
 }
@@ -588,7 +588,7 @@ func TestSSE_NonGETReturnsAllowHeader(t *testing.T) {
 
 func TestSSE_HandshakeWritesConnectedComment(t *testing.T) {
 	env := testenv.New(t)
-	resp := openSSE(t, env, "", nil)
+	resp := openStream(t, env, "/api/v1/events/stream?", nil)
 	defer func() { _ = resp.Body.Close() }()
 	require.Equal(t, 200, resp.StatusCode)
 	assert.Equal(t, "text/event-stream", resp.Header.Get("Content-Type"))
@@ -608,7 +608,7 @@ func TestSSE_DrainEmitsExistingEventsInOrder(t *testing.T) {
 	mkIssue(t, env, pid, "second")
 	mkIssue(t, env, pid, "third")
 
-	resp := openSSE(t, env, "after_id=0", nil)
+	resp := openStream(t, env, "/api/v1/events/stream?after_id=0", nil)
 	defer func() { _ = resp.Body.Close() }()
 	require.Equal(t, 200, resp.StatusCode)
 
@@ -632,7 +632,7 @@ func TestSSE_DrainOmitsTokenEvents(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	resp := openSSE(t, env, "after_id=0", nil)
+	resp := openStream(t, env, "/api/v1/events/stream?after_id=0", nil)
 	defer func() { _ = resp.Body.Close() }()
 	require.Equal(t, 200, resp.StatusCode)
 	framer := daemontest.NewSSEFramer(resp.Body)
@@ -654,7 +654,7 @@ func TestSSE_PerProjectFilterExcludesOtherProjects(t *testing.T) {
 	mkIssue(t, env, pa, "a1")
 	mkIssue(t, env, pb, "b1")
 
-	resp := openSSE(t, env, "project_id="+strconv.FormatInt(pa, 10)+"&after_id=0", nil)
+	resp := openStream(t, env, "/api/v1/events/stream?project_id="+strconv.FormatInt(pa, 10)+"&after_id=0", nil)
 	defer func() { _ = resp.Body.Close() }()
 	frames := readSSEFramesUntilN(t, resp.Body, 2, 2*time.Second)
 	require.Len(t, frames, 2)
@@ -669,7 +669,7 @@ func TestSSE_ResetWhenCursorInsidePurgeGap(t *testing.T) {
 	_, err := env.DB.PurgeIssue(t.Context(), is.ID, "tester", nil)
 	require.NoError(t, err)
 
-	resp := openSSE(t, env, "after_id=0", nil)
+	resp := openStream(t, env, "/api/v1/events/stream?after_id=0", nil)
 	defer func() { _ = resp.Body.Close() }()
 
 	frames := readSSEFramesUntilN(t, resp.Body, 1, 2*time.Second)
@@ -684,7 +684,7 @@ func TestSSE_DrainFollowedByLiveBroadcast(t *testing.T) {
 	pid := mkProject(t, env, "github.com/test/a", "a")
 	mkIssue(t, env, pid, "first")
 
-	resp := openSSE(t, env, "after_id=0", nil)
+	resp := openStream(t, env, "/api/v1/events/stream?after_id=0", nil)
 	defer func() { _ = resp.Body.Close() }()
 	framer := daemontest.NewSSEFramer(resp.Body)
 
@@ -782,8 +782,8 @@ func TestSSE_ProjectMergeBetweenValidationAndSubscriptionResetsAndCloses(t *test
 	maxID, err := env.DB.MaxEventID(t.Context())
 	require.NoError(t, err)
 
-	response := openSSE(t, env,
-		"project_id="+strconv.FormatInt(sourceID, 10)+"&after_id="+strconv.FormatInt(maxID, 10), nil)
+	response := openStream(t, env,
+		"/api/v1/events/stream?project_id="+strconv.FormatInt(sourceID, 10)+"&after_id="+strconv.FormatInt(maxID, 10), nil)
 	defer func() { _ = response.Body.Close() }()
 	select {
 	case <-gated.entered:
@@ -811,7 +811,7 @@ func TestSSE_LivePhaseOmitsTokenEvents(t *testing.T) {
 	env := testenv.New(t)
 	pid := mkProject(t, env, "github.com/test/a", "a")
 
-	resp := openSSE(t, env, "after_id=1", nil)
+	resp := openStream(t, env, "/api/v1/events/stream?after_id=1", nil)
 	defer func() { _ = resp.Body.Close() }()
 	framer := daemontest.NewSSEFramer(resp.Body)
 
@@ -847,7 +847,7 @@ func TestSSE_UnscopedDBTokenExpiryClosesStream(t *testing.T) {
 	afterID, err := env.DB.MaxEventID(t.Context())
 	require.NoError(t, err)
 
-	resp := openSSE(t, env, "after_id="+strconv.FormatInt(afterID, 10),
+	resp := openStream(t, env, "/api/v1/events/stream?after_id="+strconv.FormatInt(afterID, 10),
 		http.Header{"Authorization": {"Bearer " + token}})
 	defer func() { _ = resp.Body.Close() }()
 	require.Equal(t, http.StatusOK, resp.StatusCode)
@@ -891,7 +891,7 @@ func TestSSE_LiveResetClosesStream(t *testing.T) {
 	pid := mkProject(t, env, "github.com/test/a", "a")
 	is := mkIssue(t, env, pid, "doomed")
 
-	resp := openSSE(t, env, "after_id=0", nil)
+	resp := openStream(t, env, "/api/v1/events/stream?after_id=0", nil)
 	defer func() { _ = resp.Body.Close() }()
 	framer := daemontest.NewSSEFramer(resp.Body)
 
@@ -942,7 +942,7 @@ func TestSSE_ParentReplaceEmitsTwoFrames(t *testing.T) {
 	// Subscribe AFTER the initial link so we don't see its frame in the drain.
 	maxID, err := env.DB.MaxEventID(t.Context())
 	require.NoError(t, err)
-	sseResp := openSSE(t, env, "after_id="+strconv.FormatInt(maxID, 10), nil)
+	sseResp := openStream(t, env, "/api/v1/events/stream?after_id="+strconv.FormatInt(maxID, 10), nil)
 	defer func() { _ = sseResp.Body.Close() }()
 
 	// Re-parent child → second with replace.
@@ -978,7 +978,7 @@ func TestSSE_LiveHeartbeatKeepsConnectionAlive(t *testing.T) {
 	// We don't wait for a 25s heartbeat; we only verify the stream isn't
 	// immediately torn down.
 	env := testenv.New(t)
-	resp := openSSE(t, env, "after_id=0", nil)
+	resp := openStream(t, env, "/api/v1/events/stream?after_id=0", nil)
 	defer func() { _ = resp.Body.Close() }()
 
 	// Read the : connected\n\n preamble.
@@ -1002,7 +1002,7 @@ func TestSSE_CursorAheadOfHeadResetsAndCloses(t *testing.T) {
 		require.NoError(t, err)
 		require.Positive(t, head)
 
-		resp := openSSE(t, env, "project_id="+strconv.FormatInt(pid, 10), http.Header{
+		resp := openStream(t, env, "/api/v1/events/stream?project_id="+strconv.FormatInt(pid, 10), http.Header{
 			"Last-Event-ID": {strconv.FormatInt(head+1000, 10)},
 		})
 		defer func() { _ = resp.Body.Close() }()
@@ -1021,7 +1021,7 @@ func TestSSE_CursorAheadOfHeadResetsAndCloses(t *testing.T) {
 		}
 
 		// Reconnecting at the returned reset cursor stays live and receives new events.
-		resp2 := openSSE(t, env, "project_id="+strconv.FormatInt(pid, 10), http.Header{
+		resp2 := openStream(t, env, "/api/v1/events/stream?project_id="+strconv.FormatInt(pid, 10), http.Header{
 			"Last-Event-ID": {strconv.FormatInt(head, 10)},
 		})
 		defer func() { _ = resp2.Body.Close() }()
@@ -1036,7 +1036,7 @@ func TestSSE_CursorAheadOfHeadResetsAndCloses(t *testing.T) {
 
 	t.Run("empty_database", func(t *testing.T) {
 		env := testenv.New(t)
-		resp := openSSE(t, env, "after_id=1000", nil)
+		resp := openStream(t, env, "/api/v1/events/stream?after_id=1000", nil)
 		defer func() { _ = resp.Body.Close() }()
 		require.Equal(t, http.StatusOK, resp.StatusCode)
 
@@ -1065,7 +1065,7 @@ func TestSSE_CursorAheadOfHeadResetsAndCloses(t *testing.T) {
 		require.NoError(t, err)
 		require.Greater(t, purgeCursor, maxEventID, "precondition: purge reset cursor sits above max event row")
 
-		resp := openSSE(t, env, "project_id="+strconv.FormatInt(pid, 10), http.Header{
+		resp := openStream(t, env, "/api/v1/events/stream?project_id="+strconv.FormatInt(pid, 10), http.Header{
 			"Last-Event-ID": {strconv.FormatInt(purgeCursor+1000, 10)},
 		})
 		defer func() { _ = resp.Body.Close() }()
@@ -1082,7 +1082,7 @@ func TestSSE_CursorAheadOfHeadResetsAndCloses(t *testing.T) {
 		}
 
 		// Reconnecting at purgeCursor must not trigger another reset and must deliver new events.
-		resp2 := openSSE(t, env, "project_id="+strconv.FormatInt(pid, 10), http.Header{
+		resp2 := openStream(t, env, "/api/v1/events/stream?project_id="+strconv.FormatInt(pid, 10), http.Header{
 			"Last-Event-ID": {strconv.FormatInt(purgeCursor, 10)},
 		})
 		defer func() { _ = resp2.Body.Close() }()
@@ -1107,7 +1107,7 @@ func TestSSE_CursorAheadOfHeadResetsAndCloses(t *testing.T) {
 		require.NotNil(t, purgeLog.PurgeResetAfterEventID)
 		purgeCursor := *purgeLog.PurgeResetAfterEventID
 
-		resp := openSSE(t, env, "project_id="+strconv.FormatInt(pid, 10), http.Header{
+		resp := openStream(t, env, "/api/v1/events/stream?project_id="+strconv.FormatInt(pid, 10), http.Header{
 			"Last-Event-ID": {strconv.FormatInt(purgeCursor+1000, 10)},
 		})
 		defer func() { _ = resp.Body.Close() }()
@@ -1117,7 +1117,7 @@ func TestSSE_CursorAheadOfHeadResetsAndCloses(t *testing.T) {
 		assert.Equal(t, "sync.reset_required", reset.Event)
 		assert.Equal(t, strconv.FormatInt(purgeCursor, 10), reset.ID)
 
-		resp2 := openSSE(t, env, "project_id="+strconv.FormatInt(pid, 10), http.Header{
+		resp2 := openStream(t, env, "/api/v1/events/stream?project_id="+strconv.FormatInt(pid, 10), http.Header{
 			"Last-Event-ID": {strconv.FormatInt(purgeCursor, 10)},
 		})
 		defer func() { _ = resp2.Body.Close() }()

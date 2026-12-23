@@ -739,7 +739,7 @@ func TestMoveIssueWakesLiveFormerProjectStream(t *testing.T) {
 	source, target, issue := seedMovePair(t, env)
 	cursor, err := env.DB.MaxEventID(t.Context())
 	require.NoError(t, err)
-	response := openSSE(t, env, fmt.Sprintf("project_id=%d&after_id=%d", source.ID, cursor-1), nil)
+	response := openStream(t, env, "/api/v1/events/stream?"+fmt.Sprintf("project_id=%d&after_id=%d", source.ID, cursor-1), nil)
 	defer func() { _ = response.Body.Close() }()
 	framer := daemontest.NewSSEFramer(response.Body)
 	initial, ok := framer.Next(t, 2*time.Second)
@@ -786,7 +786,7 @@ func TestProjectStreamIgnoresUnrelatedEventWakeups(t *testing.T) {
 	counter.projectID = source.ID
 	cursor, err := env.DB.MaxEventID(t.Context())
 	require.NoError(t, err)
-	response := openSSE(t, env, fmt.Sprintf("project_id=%d&after_id=%d", source.ID, cursor-1), nil)
+	response := openStream(t, env, "/api/v1/events/stream?"+fmt.Sprintf("project_id=%d&after_id=%d", source.ID, cursor-1), nil)
 	defer func() { _ = response.Body.Close() }()
 	framer := daemontest.NewSSEFramer(response.Body)
 	initial, ok := framer.Next(t, 2*time.Second)

@@ -1059,8 +1059,8 @@ func TestIssueScopedSSELiveResetsWhenHiddenBlockerChangesReadiness(t *testing.T)
 
 	headers := http.Header{}
 	headers.Set("Authorization", "Bearer worker-token")
-	stream := openSSE(t, env,
-		"project_id="+strconv.FormatInt(project.ID, 10)+"&after_id="+strconv.FormatInt(afterID, 10),
+	stream := openStream(t, env,
+		"/api/v1/events/stream?project_id="+strconv.FormatInt(project.ID, 10)+"&after_id="+strconv.FormatInt(afterID, 10),
 		headers)
 	defer func() { _ = stream.Body.Close() }()
 	framer := daemontest.NewSSEFramer(stream.Body)

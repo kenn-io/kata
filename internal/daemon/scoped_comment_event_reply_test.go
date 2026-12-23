@@ -40,7 +40,7 @@ func TestIssueScopedReplyEventDeliveredWithoutTarget(t *testing.T) {
 			query := "after_id=" + strconv.FormatInt(afterID, 10)
 			var framer *daemontest.SSEFramer
 			if surface == "SSE" {
-				stream := openSSE(t, env, query, http.Header{"Authorization": {"Bearer worker-token"}})
+				stream := openStream(t, env, "/api/v1/events/stream?"+query, http.Header{"Authorization": {"Bearer worker-token"}})
 				t.Cleanup(func() { _ = stream.Body.Close() })
 				framer = daemontest.NewSSEFramer(stream.Body)
 			}
@@ -150,7 +150,7 @@ func TestIssueScopedPollAndSnapshotRedactCrossProjectReplyTarget(t *testing.T) {
 	newScopedTokens(t, env, project, root)
 	afterID, err := env.DB.MaxEventID(t.Context())
 	require.NoError(t, err)
-	stream := openSSE(t, env, "after_id="+strconv.FormatInt(afterID, 10),
+	stream := openStream(t, env, "/api/v1/events/stream?after_id="+strconv.FormatInt(afterID, 10),
 		http.Header{"Authorization": {"Bearer worker-token"}})
 	defer func() { _ = stream.Body.Close() }()
 	framer := daemontest.NewSSEFramer(stream.Body)
