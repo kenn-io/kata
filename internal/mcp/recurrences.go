@@ -96,7 +96,7 @@ func (h toolHandlers) recurrenceUpdate(ctx context.Context, _ *sdkmcp.CallToolRe
 		}
 		initialIssueRef := optionalString(input.InitialIssueRef)
 		if initialIssueRef == nil {
-			return nil, RecurrenceUpdateOutput{}, errors.New("a repeating task needs a first issue. Create it and pass its ref as initial_issue_ref")
+			return nil, RecurrenceUpdateOutput{}, errors.New("a repeating task needs a first issue. The template fills only later ones, so create it with the same fields and pass its ref as initial_issue_ref")
 		}
 		response, createErr := h.options.Client.CreateRecurrence(ctx, &generated.CreateRecurrenceRequestOptions{
 			PathParams: &generated.CreateRecurrencePath{ProjectID: project.ID},
