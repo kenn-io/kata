@@ -4,48 +4,29 @@ import (
 	"encoding/hex"
 	"encoding/json/v2"
 	"net/http"
-	"net/http/httptest"
-	"net/http/httputil"
-	"net/url"
 	"strconv"
 	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/cli/clitest"
-	"go.kenn.io/kata/internal/db"
-	"go.kenn.io/kata/internal/testenv"
+	"go.kenn.io/kata/internal/commentref"
 )
 
 func checkCommentIdempotencyHeader(t *testing.T, data []byte) {
 	t.Helper()
 	t.Setenv("KATA_TEAMMATE", "")
+	d := newBoundFakeDaemon(t)
+	respondComment(t, d, commentPath, "")
+	args := []string{"comment", "abc4", "--body", "Evidence"}
 	key := hex.EncodeToString(data[:min(len(data), 8)])
-	env, dir, pid := clitest.SetupCLIWorkspaceOptions(t, testenv.WithAuthToken("comment-proxy-test-token"))
-	issue, _, err := env.DB.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: pid, Title: "Finding", Author: "tester"})
-	require.NoError(t, err)
-	ref := issue.ShortID
-	target, err := url.Parse(env.URL)
-	require.NoError(t, err)
-	proxy := httputil.NewSingleHostReverseProxy(target)
-	seen := make(chan []string, 1)
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/comments") {
-			seen <- append([]string(nil), r.Header.Values("Idempotency-Key")...)
-		}
-		r.Host = target.Host
-		proxy.ServeHTTP(w, r)
-	}))
-	t.Cleanup(server.Close)
-	proxied := *env
-	proxied.URL = server.URL
-	args := []string{"comment", ref, "--body", "Evidence"}
 	if key != "" {
 		args = append(args, "--idempotency-key", key)
 	}
-	clitest.RunCLIAs(t, &proxied, dir, "example-agent", args...)
-	values := <-seen
+	d.Output(args...)
+	values := d.Request(http.MethodPost, commentPath).Header.Values("Idempotency-Key")
 	if key == "" {
 		require.Empty(t, values, "plain comments must omit the optional idempotency header")
 	} else {
@@ -70,103 +51,6 @@ func TestPartialBacklinkEvidenceIsVisibleInHumanAndAgentOutput(t *testing.T) {
 	require.Contains(t, agent.String(), "backlinks_truncated=true")
 }
 
-func TestShowAgentAuthorFilterInbound(t *testing.T) {
-	env, dir, pid := clitest.SetupCLIWorkspace(t)
-	const actor = "Ana [member:11111111-1111-4111-8111-111111111111; enrollment:11111111-1111-4111-8111-111111111111]"
-	issue, _, err := env.DB.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: pid, Title: "Discussion", Author: "tester"})
-	require.NoError(t, err)
-	root, _, err := env.DB.CreateComment(t.Context(), db.CreateCommentParams{IssueID: issue.ID, Author: actor, Body: "Question"})
-	require.NoError(t, err)
-	_, _, err = env.DB.CreateComment(t.Context(), db.CreateCommentParams{IssueID: issue.ID, Author: "responder", Body: "Answer", ReplyToUID: root.UID, ReplyKind: "reply"})
-	require.NoError(t, err)
-	shown := clitest.RunCLI(t, env, dir, "--agent", "show", issue.ShortID)
-	require.Contains(t, shown, "author=Ana")
-	require.Contains(t, shown, "author_filter="+strconv.Quote(actor))
-	_, value, found := strings.Cut(shown, "author_filter=")
-	require.True(t, found)
-	value, _, _ = strings.Cut(value, "\n")
-	filter, err := strconv.Unquote(value)
-	require.NoError(t, err)
-	inbound := clitest.RunCLI(t, env, dir, "--agent", "show", issue.ShortID, "--inbound="+filter)
-	require.Contains(t, inbound, "Answer")
-}
-
-func TestCommentTypedReplyCLI(t *testing.T) {
-	env, dir, pid := clitest.SetupCLIWorkspace(t)
-	ref := clitest.CreateIssue(t, env, pid, "Finding")
-	clitest.RunCLI(t, env, dir, "comment", ref, "-m", "Finding")
-	shown := clitest.FetchIssueViaHTTPWithComments(t, env, pid, ref)
-	target := shown.Comments[0].UID
-	handle := "c:" + strings.ToLower(target[len(target)-6:])
-	clitest.RunCLI(t, env, dir, "comment", ref, "--reply", handle, "--idempotency-key", "reply-key", "-m", "Answer")
-	clitest.RunCLI(t, env, dir, "comment", ref, "--reply", target, "--idempotency-key", "reply-key", "-m", "Answer")
-	require.Len(t, clitest.FetchIssueViaHTTPWithComments(t, env, pid, ref).Comments, 2)
-	human := clitest.RunCLI(t, env, dir, "show", ref, "--thread", handle, "--kind", "reply")
-	require.Contains(t, human, "↳ reply "+handle)
-	require.Contains(t, human, "← reply")
-	agent := clitest.RunCLI(t, env, dir, "--agent", "show", ref, "--inbound", "--kind", "reply")
-	require.Contains(t, agent, "reply")
-	require.Contains(t, agent, target)
-}
-
-func TestShowInboundDefaultsToAuthenticatedActor(t *testing.T) {
-	checkShowInboundActor(t, "daemon-operator", "workspace-agent")
-}
-
-func checkShowInboundActor(t *testing.T, authActor, workspaceActor string) {
-	t.Helper()
-	env, dir, pid := clitest.SetupCLIWorkspaceOptions(t,
-		testenv.WithAuthToken("bootstrap-token"),
-		testenv.WithRequireTokenIdentity(),
-	)
-	const operatorToken = "operator-bearer"
-	_, _, err := env.DB.CreateAPIToken(t.Context(), db.CreateAPITokenParams{ //nolint:gosec // test-only bearer credential
-		PlaintextToken: operatorToken,
-		Actor:          authActor,
-		AdminActor:     db.BootstrapActor,
-	})
-	require.NoError(t, err)
-	t.Setenv("KATA_AUTH_TOKEN", operatorToken)
-	t.Setenv("KATA_AUTHOR", workspaceActor)
-	t.Setenv("KATA_TEAMMATE", "")
-	t.Setenv("KATA_INBOX_USER", "")
-
-	issue, _, err := env.DB.CreateIssue(t.Context(), db.CreateIssueParams{
-		ProjectID: pid, Title: "Inbound actor", Author: "issue-author",
-	})
-	require.NoError(t, err)
-	operatorRoot, _, err := env.DB.CreateComment(t.Context(), db.CreateCommentParams{
-		IssueID: issue.ID, Author: authActor, Body: "operator target",
-	})
-	require.NoError(t, err)
-	_, _, err = env.DB.CreateComment(t.Context(), db.CreateCommentParams{
-		IssueID: issue.ID, Author: "responder", Body: "operator reply",
-		ReplyToUID: operatorRoot.UID, ReplyKind: "reply",
-	})
-	require.NoError(t, err)
-	workspaceRoot, _, err := env.DB.CreateComment(t.Context(), db.CreateCommentParams{
-		IssueID: issue.ID, Author: workspaceActor, Body: "workspace target",
-	})
-	require.NoError(t, err)
-	_, _, err = env.DB.CreateComment(t.Context(), db.CreateCommentParams{
-		IssueID: issue.ID, Author: "responder", Body: "workspace reply",
-		ReplyToUID: workspaceRoot.UID, ReplyKind: "reply",
-	})
-	require.NoError(t, err)
-
-	out := clitest.RunCLI(t, env, dir, "--json", "show", issue.ShortID, "--inbound")
-	require.Contains(t, out, "operator reply")
-	require.NotContains(t, out, "workspace reply")
-
-	explicit := clitest.RunCLI(t, env, dir, "--json", "show", issue.ShortID, "--inbound=workspace-agent")
-	require.Contains(t, explicit, "workspace reply")
-	require.NotContains(t, explicit, "operator reply")
-
-	explicitAs := clitest.RunCLIAs(t, env, dir, workspaceActor, "--json", "show", issue.ShortID, "--inbound")
-	require.Contains(t, explicitAs, "workspace reply")
-	require.NotContains(t, explicitAs, "operator reply")
-}
-
 func TestCommentTypedFlagsMutuallyExclusive(t *testing.T) {
 	clitest.ResetRunEEntered(t)
 	clitest.ResetFlags(t)
@@ -183,4 +67,91 @@ func TestAgentCrossIssueThreadHandle(t *testing.T) {
 	var out strings.Builder
 	require.NoError(t, printShowAgent(&out, b, "example-project", "show", showView{}))
 	require.Contains(t, out.String(), "abcd:bbbbbb", "thread comment's advertised handle must resolve from shown issue")
+}
+
+// The agent output shortens an author, so it must also print the full value that
+// --inbound needs.
+func TestShowAgentAuthorFilterInbound(t *testing.T) {
+	const actor = "Ana [member:11111111-1111-4111-8111-111111111111; enrollment:11111111-1111-4111-8111-111111111111]"
+	d := newBoundFakeDaemon(t)
+	path := fakeIssuePath("abc4", "")
+	d.Respond("GET "+path, fakeShow(fakeIssue("abc4", "Discussion"), func(b *api.ShowIssueResponseBody) {
+		b.Comments = []api.CommentOut{{UID: fakeCommentUID, Author: actor, Body: "Question"}}
+	}))
+	d.Respond("GET /api/v1/instance", api.InstanceResponse{})
+	shown := d.Output("--agent", "show", "abc4")
+	require.Contains(t, shown, "author=Ana ")
+	_, value, found := strings.Cut(shown, "author_filter=")
+	require.True(t, found)
+	value, _, _ = strings.Cut(value, "\n")
+	filter, err := strconv.Unquote(value)
+	require.NoError(t, err)
+	d.Output("--agent", "show", "abc4", "--inbound="+filter)
+	requests := d.Requests(http.MethodGet, path)
+	require.Equal(t, actor, requests[len(requests)-1].Query.Get("inbound"))
+}
+
+func TestCommentTypedReplySendsItsTarget(t *testing.T) {
+	for _, kind := range []string{"reply", "confirm", "refute", "supersede"} {
+		t.Run(kind, func(t *testing.T) {
+			d := newBoundFakeDaemon(t)
+			respondComment(t, d, commentPath, "")
+			d.Output("--as", "worker", "comment", "abc4", "--"+kind, "c:abc123", "--idempotency-key", "reply-key", "-m", "Answer")
+			sent := d.Request(http.MethodPost, commentPath)
+			var got, want api.CommentRequest
+			sent.Decode(t, &got.Body)
+			want.Body.Actor, want.Body.Body, want.Body.ReplyTo, want.Body.Kind = "worker", "Answer", "c:abc123", kind
+			require.Equal(t, want.Body, got.Body)
+			require.Equal(t, "reply-key", sent.Header.Get("Idempotency-Key"))
+		})
+	}
+}
+
+func TestShowPrintsTypedReplies(t *testing.T) {
+	const answerUID = "01HZNQ7VFPK1XGD8R5MABCD4AN"
+	d := newBoundFakeDaemon(t)
+	path := fakeIssuePath("abc4", "")
+	d.Respond("GET /api/v1/instance", api.InstanceResponse{})
+	d.Respond("GET "+path, fakeShow(fakeIssue("abc4", "Finding"), func(b *api.ShowIssueResponseBody) {
+		b.Comments = []api.CommentOut{
+			{UID: fakeCommentUID, Author: "tester", Body: "Finding", Handle: "c:abcd4cm", Backlinks: []commentref.Link{{UID: answerUID, Handle: "c:abcd4an", Kind: "reply"}}},
+			{UID: answerUID, Author: "worker", Body: "Answer", Handle: "c:abcd4an", Reply: &commentref.Link{UID: fakeCommentUID, Handle: "c:abcd4cm", Kind: "reply", Author: "tester"}},
+		}
+	}))
+	human := d.Output("show", "abc4", "--thread", "c:abcd4cm", "--kind", "reply")
+	require.Contains(t, human, "↳ reply c:abcd4cm (tester)\n")
+	require.Contains(t, human, "← reply c:abcd4an\n")
+	agent := d.Output("--agent", "show", "abc4", "--inbound=tester", "--kind", "reply")
+	require.Contains(t, agent, "\nreply - kind=reply uid="+fakeCommentUID+" handle=c:abcd4cm author=tester")
+	require.Contains(t, agent, "\nbacklink - kind=reply uid="+answerUID+" handle=c:abcd4an\n")
+
+	requests := d.Requests(http.MethodGet, path)
+	require.Len(t, requests, 2)
+	require.Equal(t, []string{"c:abcd4cm", "", "reply"}, []string{requests[0].Query.Get("thread"), requests[0].Query.Get("inbound"), requests[0].Query.Get("kind")})
+	require.Equal(t, []string{"", "tester", "reply"}, []string{requests[1].Query.Get("thread"), requests[1].Query.Get("inbound"), requests[1].Query.Get("kind")})
+}
+
+func TestShowInboundDefaultsToAuthenticatedActor(t *testing.T) {
+	t.Setenv("KATA_AUTHOR", "workspace-agent")
+	for _, tc := range []struct {
+		name, authActor string
+		args            []string
+		want            string
+	}{
+		{"token actor", "daemon-operator", []string{"--inbound"}, "daemon-operator"},
+		{"no token actor", "", []string{"--inbound"}, "workspace-agent"},
+		{"named author", "daemon-operator", []string{"--inbound=someone-else"}, "someone-else"},
+		{"--as", "daemon-operator", []string{"--inbound", "--as", "explicit-agent"}, "explicit-agent"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			d := newBoundFakeDaemon(t)
+			var instance api.InstanceResponse
+			instance.Body.Auth.Actor = tc.authActor
+			d.Respond("GET /api/v1/instance", instance)
+			path := fakeIssuePath("abc4", "")
+			d.Respond("GET "+path, fakeShow(fakeIssue("abc4", "Inbound actor")))
+			d.Output(append([]string{"--json", "show", "abc4"}, tc.args...)...)
+			require.Equal(t, tc.want, d.Request(http.MethodGet, path).Query.Get("inbound"))
+		})
+	}
 }
