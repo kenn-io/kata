@@ -5210,13 +5210,14 @@ func TestFederatedSpokeRejectsRecurrence(t *testing.T) {
 				})
 				require.NoError(t, err)
 			}
-			upsertTestSpokeFederationBindingWithPush(ctx, t, d, p, true, true)
+			unsupported := name == "create recurrence" || name == "patch recurrence"
+			upsertTestSpokeFederationBindingWithPush(ctx, t, d, p, true, unsupported)
 
 			err = run(ctx, d, p, rec)
 
 			require.Error(t, err)
 			assert.ErrorIs(t, err, db.ErrFederatedReadOnly)
-			assert.ErrorIs(t, err, db.ErrFederatedSpokeUnsupported)
+			assert.Equal(t, unsupported, errors.Is(err, db.ErrFederatedSpokeUnsupported))
 		})
 	}
 }

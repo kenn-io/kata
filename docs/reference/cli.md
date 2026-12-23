@@ -1750,7 +1750,9 @@ Run `kata schedule <ref> --repeat -` to stop a recurrence. Occurrences that
 already exist stay. Stopping an issue with no active recurrence fails and writes
 nothing. Because a stopped recurrence leaves the issue linked to it, that issue
 cannot start another recurrence; start a new recurrence from a new issue
-instead. Spokes and issue-scoped tokens receive a refusal from the daemon.
+instead. The daemon refuses issue-scoped tokens. A federated spoke can
+[stop a recurrence it held before joining](../operations/federation.md), but not
+start or change one.
 
 Kata refuses an issue that parents a recurring cron job, one with
 `cron.progress.*` keys in its metadata, because closing it as done would pause
