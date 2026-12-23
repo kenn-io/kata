@@ -1120,9 +1120,9 @@ match `retry` in the title and `timeout` in an earlier close message. Reopening
 an issue keeps its close messages searchable. Status filters use the current
 status. JSON results include `close_message` in `matched_in` when a close
 message matches a query word. Close evidence is excluded. After an issue moves
-to another project, close messages written before the move no longer match.
-PostgreSQL searches only the first 100,000 characters of a close message;
-SQLite searches the full message.
+to another project, close messages written before the move match only if you can
+access the project they were written in. Under a host access controller, they
+never match.
 
 In a lexical search, an issue scores zero if any query word appears only in its
 close messages, and an extra match in a close message leaves an existing
