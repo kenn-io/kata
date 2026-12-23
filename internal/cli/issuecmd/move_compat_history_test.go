@@ -1,7 +1,8 @@
 package issuecmd
 
 import (
-	"encoding/json"
+	"encoding/json/v2"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -9,6 +10,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/cli/clitest"
 	"go.kenn.io/kata/internal/db"
 )
@@ -33,7 +35,7 @@ func TestMoveCLI_LegacyDaemonContract(t *testing.T) {
 					case "/api/v1/projects/1/issues/abc1/actions/move":
 						moves++
 						var body map[string]any
-						require.NoError(t, json.NewDecoder(r.Body).Decode(&body))
+						require.NoError(t, json.UnmarshalRead(r.Body, &body))
 						assert.NotContains(t, body, "single", "legacy daemons reject this property")
 						_, _ = w.Write([]byte(`{"issue":{"id":1,"project_id":1,"short_id":"abc1"},"changed":true,"new_short_id":"abc1"}`))
 					default:
@@ -62,42 +64,41 @@ func TestMoveCLI_LegacyDaemonContract(t *testing.T) {
 	}
 }
 
+// An old reference still finds an issue that moved. The output must then name the
+// project that holds the issue now, not the project of the reference.
 func TestMoveCLI_HistoricalReferenceUsesCurrentProject(t *testing.T) {
-	for _, mode := range []string{"human", "agent", "json"} {
+	const nextUID = "01HZNQ7VFPK1XGD8R5MABCD4NX"
+	issue := fakeStoredIssue("gabc4", "moving task", func(i *db.Issue) { i.ProjectID = fakeTargetID })
+	for _, mode := range []string{"--format=human", "--agent", "--json"} {
 		for _, dry := range []bool{false, true} {
-			t.Run(mode+map[bool]string{false: "_write", true: "_dry"}[dry], func(t *testing.T) {
-				env, dir, source, current, _ := setupMoveCLIProjects(t)
-				issue, _, err := env.DB.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: source.ID, UID: "01HZNQ7VFPK1XGD8R5MABXD4EX", Title: "moving task", Author: "worker"})
-				require.NoError(t, err)
-				_, _, err = env.DB.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: current.ID, UID: "01HZNQ7VFPK1XGD8R5MABCD4EX", Title: "collision", Author: "worker"})
-				require.NoError(t, err)
-				_, err = env.DB.MoveIssueProject(t.Context(), db.MoveIssueProjectIn{IssueID: issue.ID, FromProjectID: source.ID, ToProjectID: current.ID, IfMatchRev: issue.Revision, Actor: "worker"})
-				require.NoError(t, err)
-				moved, err := env.DB.IssueByID(t.Context(), issue.ID)
-				require.NoError(t, err)
-				require.NotEqual(t, issue.ShortID, moved.ShortID)
-				target, err := env.DB.CreateProject(t.Context(), "next-project")
-				require.NoError(t, err)
-				args := []string{"move", source.Name + "#" + issue.ShortID, target.Name}
+			t.Run(fmt.Sprintf("%s dry=%t", mode, dry), func(t *testing.T) {
+				d := newBoundFakeDaemon(t)
+				// The last project has the ID of the current one as its name.
+				respondProjects(d, fakeProject(9, nextUID, "next-project"), fakeProject(10, "01HZNQ7VFPK1XGD8R5MABCD4NM", fmt.Sprint(fakeTargetID)))
+				var reply api.MoveIssueResponse
+				args := []string{"move", "example-project#abc4", "next-project", mode}
 				if dry {
 					args = append(args, "--dry")
-				}
-				if mode == "agent" {
-					args = append(args, "--agent")
-				}
-				if mode == "json" {
-					args = append(args, "--json")
-				}
-				out := clitest.RunCLI(t, env, dir, args...)
-				if mode != "json" || dry {
-					assert.Contains(t, out, current.Name+"#"+moved.ShortID)
-					assert.NotContains(t, out, source.Name+"#"+moved.ShortID)
+					reply.Body.Issue, reply.Body.Issues = issue, []db.Issue{issue}
 				} else {
+					d.Respond("GET "+fakeIssuePath(fakeProjectID, "abc4"), fakeShow(issue))
+					reply = movedReply(issue, "gabc4")
+					reply.Body.Issue.ProjectID = 9
+				}
+				d.Respond("POST "+movePath("abc4"), reply)
+				out := d.Output(args...)
+				var sent api.MoveIssueRequest
+				d.Request("POST", movePath("abc4")).Decode(t, &sent.Body)
+				assert.Equal(t, nextUID, sent.Body.ToProjectUID)
+				if mode == "--json" && !dry {
 					var response moveResponseWire
 					require.NoError(t, json.Unmarshal([]byte(out), &response))
-					assert.Equal(t, target.ID, response.Issue.ProjectID)
+					assert.Equal(t, int64(9), response.Issue.ProjectID)
 					assert.Equal(t, issue.UID, response.Issue.UID)
+					return
 				}
+				assert.Contains(t, out, "target-project#gabc4")
+				assert.NotContains(t, out, "example-project#gabc4")
 			})
 		}
 	}

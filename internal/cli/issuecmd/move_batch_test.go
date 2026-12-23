@@ -3,13 +3,9 @@ package issuecmd
 import (
 	"bytes"
 	"context"
-	"encoding/json/v2"
 	"fmt"
 	"io"
 	"net/http"
-	"net/http/httptest"
-	"net/http/httputil"
-	"net/url"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -18,102 +14,77 @@ import (
 	"testing"
 	"testing/synctest"
 
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/cli"
 	"go.kenn.io/kata/internal/cli/clitest"
 	"go.kenn.io/kata/internal/cli/projectcmd"
+	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/db"
-	"go.kenn.io/kata/internal/testenv"
 	kataclient "go.kenn.io/kata/pkg/client"
 )
 
 func TestMoveBatchUnknownStopsNewRowsAndFinishesInflight(t *testing.T) {
-	env, _, source, target, first := setupMoveCLIProjects(t)
-	second, _, err := env.DB.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: source.ID, Title: "second", Author: "tester"})
-	require.NoError(t, err)
-	third, _, err := env.DB.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: source.ID, Title: "third", Author: "tester"})
-	require.NoError(t, err)
+	first, second, third := fakeStoredIssue("aaa1", "first"), fakeStoredIssue("bbb2", "second"), fakeStoredIssue("ccc3", "third")
 	started := make(chan struct{})
 	release := make(chan struct{})
-	upstream, err := url.Parse(env.URL)
-	require.NoError(t, err)
-	proxy := &httputil.ReverseProxy{Rewrite: func(r *httputil.ProxyRequest) {
-		r.SetURL(upstream)
-	}, ModifyResponse: func(r *http.Response) error {
-		if strings.HasSuffix(r.Request.URL.Path, "/actions/move") && strings.Contains(r.Request.URL.Path, first.ShortID) {
-			_ = r.Body.Close()
-			r.StatusCode = http.StatusRequestTimeout
-			r.Body = io.NopCloser(strings.NewReader("gateway timeout"))
-			r.ContentLength = -1
-			r.Header.Del("Content-Length")
-		}
-		return nil
-	}}
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if strings.HasSuffix(r.URL.Path, "/actions/move") && strings.Contains(r.URL.Path, second.ShortID) {
+	d := newBatchFakeDaemon(t, map[string]http.HandlerFunc{
+		"POST " + movePath("aaa1"): func(w http.ResponseWriter, _ *http.Request) {
+			http.Error(w, "gateway timeout", http.StatusRequestTimeout)
+		},
+		"POST " + movePath("bbb2"): func(w http.ResponseWriter, _ *http.Request) {
 			close(started)
 			<-release
-		}
-		proxy.ServeHTTP(w, r)
-	}))
-	t.Cleanup(server.Close)
-	baseURL := server.URL
-	a := cli.DaemonAPI{Ctx: t.Context(), BaseURL: baseURL, Client: http.DefaultClient}
-	client, err := kataclient.NewWithHTTPClient(baseURL, a.Client)
+			clitest.WriteJSON(w, http.StatusOK, movedReply(second, "gbbb2").Body)
+		},
+	}, first, second, third)
+	a := cli.DaemonAPI{Ctx: t.Context(), BaseURL: "http://daemon.example", Client: http.DefaultClient}
+	client, err := kataclient.NewWithHTTPClient(a.BaseURL, a.Client)
 	require.NoError(t, err)
 	projects, err := projectcmd.LoadProjectRefs(a)
 	require.NoError(t, err)
 	var halt atomic.Bool
-	row := func(shortID string) moveBatchRow {
-		return moveBatchRow{Ref: source.Name + "#" + shortID, Target: target.Name}
+	prepare := func(issue db.Issue, result *moveBatchResult) *moveBatchPrepared {
+		*result = moveBatchResult{Result: "unattempted"}
+		prepared := resolveMoveBatchOne(a, client, projects, "", nil, moveBatchRow{Ref: fakeProjectName + "#" + issue.ShortID, Target: fakeTargetName}, result, &halt)
+		require.NotNil(t, prepared)
+		return prepared
 	}
-	inflight := moveBatchResult{Result: "unattempted"}
-	unknown := moveBatchResult{Result: "unattempted"}
-	next := moveBatchResult{Result: "unattempted"}
-	preparedSecond := resolveMoveBatchOne(a, client, projects, cli.Flags.Project, nil, row(second.ShortID), &inflight, &halt)
-	preparedFirst := resolveMoveBatchOne(a, client, projects, cli.Flags.Project, nil, row(first.ShortID), &unknown, &halt)
-	preparedThird := resolveMoveBatchOne(a, client, projects, cli.Flags.Project, nil, row(third.ShortID), &next, &halt)
-	require.NotNil(t, preparedSecond)
-	require.NotNil(t, preparedFirst)
-	require.NotNil(t, preparedThird)
+	var inflight, unknown, next moveBatchResult
+	preparedSecond, preparedFirst, preparedThird := prepare(second, &inflight), prepare(first, &unknown), prepare(third, &next)
 	ready := make(chan struct{}, 5)
 	var scheduledAfterHalt atomic.Int32
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		runMoveBatchJobs(a, &halt, 8, func(i int) {
-			switch i {
-			case 0:
-				for range 5 {
-					<-ready
-				}
-				<-started
-				moveBatchOne(a, client, preparedFirst, &unknown, "tester", true, &halt)
-				close(release)
-			case 1:
-				ready <- struct{}{}
-				moveBatchOne(a, client, preparedSecond, &inflight, "tester", true, &halt)
-			case 2, 3, 4, 5:
-				ready <- struct{}{}
-				<-release
-			case 7:
-				scheduledAfterHalt.Add(1)
-				moveBatchOne(a, client, preparedThird, &next, "tester", true, &halt)
+	runMoveBatchJobs(a, &halt, 8, func(i int) {
+		switch i {
+		case 0:
+			for range 5 {
+				<-ready
 			}
-		})
-	}()
-	<-done
+			<-started
+			moveBatchOne(a, client, preparedFirst, &unknown, "tester", true, &halt)
+			close(release)
+		case 1:
+			ready <- struct{}{}
+			moveBatchOne(a, client, preparedSecond, &inflight, "tester", true, &halt)
+		case 2, 3, 4, 5:
+			ready <- struct{}{}
+			<-release
+		case 7:
+			scheduledAfterHalt.Add(1)
+			moveBatchOne(a, client, preparedThird, &next, "tester", true, &halt)
+		}
+	})
 	require.Zero(t, scheduledAfterHalt.Load())
 	require.Equal(t, "unknown", unknown.Result)
 	require.Equal(t, "unattempted", next.Result)
 	require.Equal(t, "moved", inflight.Result)
-	stored, err := env.DB.IssueByID(t.Context(), first.ID)
-	require.NoError(t, err)
-	require.Equal(t, target.ID, stored.ProjectID)
-	stored, err = env.DB.IssueByID(t.Context(), third.ID)
-	require.NoError(t, err)
-	require.Equal(t, source.ID, stored.ProjectID)
+	// A row that a worker already holds is not sent after the halt either.
+	moveBatchOne(a, client, preparedThird, &next, "tester", true, &halt)
+	require.Equal(t, "unattempted", next.Result)
+	require.Len(t, moveRequests(d, first), 1)
+	require.Empty(t, moveRequests(d, third))
 }
 
 func TestMoveBatchMovesOnlyListedIssues(t *testing.T) {
@@ -153,43 +124,32 @@ func TestMoveBatchMovesOnlyListedIssues(t *testing.T) {
 }
 
 func TestMoveBatchCancelMarksOnlyDispatchedMovesUnknown(t *testing.T) {
-	env, dir, source, target, first := setupMoveCLIProjects(t)
-	refs := []string{first.UID}
-	for range 11 {
-		issue, _, err := env.DB.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: source.ID, Title: "issue", Author: "tester"})
-		require.NoError(t, err)
-		refs = append(refs, issue.UID)
-	}
 	started := make(chan struct{}, 12)
 	release := make(chan struct{})
-	baseURL := interceptingProxy(t, env, func(_ http.ResponseWriter, r *http.Request) bool {
-		if strings.HasSuffix(r.URL.Path, "/actions/move") {
+	t.Cleanup(func() { close(release) })
+	var issues []db.Issue
+	var refs []string
+	hold := map[string]http.HandlerFunc{}
+	for i := range 12 {
+		issue := fakeStoredIssue(fmt.Sprintf("aa%02d", i), "issue")
+		issues, refs = append(issues, issue), append(refs, issue.UID)
+		hold["POST "+movePath(issue.UID)] = func(http.ResponseWriter, *http.Request) {
 			started <- struct{}{}
 			<-release
-			return true
 		}
-		return false
-	})
-	ctx, cancel := context.WithCancel(clitest.ContextWithBaseURL(t.Context(), baseURL))
+	}
+	d := newBatchFakeDaemon(t, hold, issues...)
+	ctx, cancel := context.WithCancel(d.Context())
 	defer cancel()
-	done := make(chan struct{})
 	go func() {
 		select {
 		case <-started:
 			cancel()
-		case <-done:
+		case <-ctx.Done():
 		}
 	}()
-	path := filepath.Join(t.TempDir(), "refs")
-	require.NoError(t, os.WriteFile(path, []byte(strings.Join(refs, "\n")), 0600))
-	out, _, err := clitest.ExecuteRootCapture(t, ctx, "--workspace", dir, "move", target.Name, "--refs-from", path, "--json")
-	close(done)
-	close(release)
+	reply, _, err := runMoveBatchJSONIn(ctx, t, fakeTargetName, "--refs-from", writeRefs(t, refs...))
 	require.Error(t, err)
-	var reply struct {
-		Results []moveBatchResult `json:"results"`
-	}
-	require.NoError(t, json.Unmarshal([]byte(out), &reply))
 	require.Len(t, reply.Results, len(refs))
 	var unknown, unattempted int
 	for _, r := range reply.Results {
@@ -220,175 +180,123 @@ func TestMoveBatchFileParsingLimit(t *testing.T) {
 
 func TestMoveBatchGatewayAndResponseOutcomes(t *testing.T) {
 	for _, tc := range []struct {
-		name   string
-		status int
-		body   string
+		name  string
+		reply http.HandlerFunc
 	}{
-		{"lost response", 0, ""},
-		{"gateway envelope", 500, `{"error":{"code":"unavailable","message":"try later"}}`},
-		{"malformed success", 200, `<html>gateway</html>`},
+		{"lost response", dropConnection},
+		{"gateway envelope", jsonReply(http.StatusInternalServerError, fakeError(http.StatusInternalServerError, "unavailable", "try later"))},
+		{"malformed success", func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, `<html>gateway</html>`) }},
+		{"another issue", jsonReply(http.StatusOK, movedReply(fakeStoredIssue("def5", "other"), "def5").Body)},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			env, dir, source, target, issue := setupMoveCLIProjects(t)
-			body := tc.body
-			upstream, err := url.Parse(env.URL)
-			require.NoError(t, err)
-			var comments atomic.Int32
-			proxy := &httputil.ReverseProxy{Rewrite: func(r *httputil.ProxyRequest) {
-				if strings.HasSuffix(r.In.URL.Path, "/comments") {
-					comments.Add(1)
-				}
-				r.SetURL(upstream)
-			}, ModifyResponse: func(r *http.Response) error {
-				if strings.HasSuffix(r.Request.URL.Path, "/actions/move") {
-					if tc.status == 0 {
-						return fmt.Errorf("drop response")
-					}
-					_ = r.Body.Close()
-					r.StatusCode = tc.status
-					r.Body = io.NopCloser(strings.NewReader(body))
-					r.ContentLength = int64(len(body))
-					r.Header.Set("Content-Length", strconv.Itoa(len(body)))
-				}
-				return nil
-			}, ErrorHandler: func(w http.ResponseWriter, _ *http.Request, _ error) {
-				if c, _, err := w.(http.Hijacker).Hijack(); err == nil {
-					_ = c.Close()
-				}
-			}}
-			server := httptest.NewServer(proxy)
-			t.Cleanup(server.Close)
-			path := filepath.Join(t.TempDir(), "refs")
-			require.NoError(t, os.WriteFile(path, []byte(source.Name+"#"+issue.ShortID+"\n"), 0600))
-			out, _, _ := clitest.ExecuteRootCapture(t, clitest.ContextWithBaseURL(t.Context(), server.URL), "--workspace", dir, "move", target.Name, "--refs-from", path, "--comment", "moved", "--json")
-			var reply struct {
-				Results []moveBatchResult `json:"results"`
+			issue := fakeStoredIssue("abc4", "issue")
+			d := newBatchFakeDaemon(t, map[string]http.HandlerFunc{"POST " + movePath("abc4"): tc.reply}, issue)
+			// The fake daemon fails the test if the command posts the comment.
+			reply, _, err := runMoveBatchJSON(t, d, "--workspace", d.Dir, fakeTargetName, "--refs-from", writeRefs(t, "example-project#abc4"), "--comment", "moved")
+			require.Equal(t, cli.ExitDaemonUnavail, cli.ExitCodeForErr(err, true))
+			show := func(projectID int64) string {
+				return fmt.Sprintf("kata show %s --project %d --json --workspace %s", issue.UID, projectID, cli.ShellQuote(d.Dir))
 			}
-			require.NoError(t, json.Unmarshal([]byte(out), &reply))
-			require.Len(t, reply.Results, 1)
-			stored, err := env.DB.IssueByID(t.Context(), issue.ID)
-			require.NoError(t, err)
-			require.Equal(t, target.ID, stored.ProjectID)
-			require.Equal(t, "unknown", reply.Results[0].Result)
-			require.Equal(t, issue.UID, reply.Results[0].UID)
-			require.Equal(t, target.Name, reply.Results[0].Target)
-			require.Contains(t, reply.Results[0].Hint, "outcome unconfirmed")
-			require.Contains(t, reply.Results[0].Hint, "kata show "+issue.UID+" --project "+strconv.FormatInt(target.ID, 10)+" --json --workspace "+cli.ShellQuote(dir))
-			require.Contains(t, reply.Results[0].Hint, "kata show "+issue.UID+" --project "+strconv.FormatInt(source.ID, 10)+" --json --workspace "+cli.ShellQuote(dir))
-			require.Contains(t, reply.Results[0].Hint, "Check move history before retrying")
-			require.Zero(t, comments.Load())
+			assert.Equal(t, []moveBatchResult{{
+				Ref: "example-project#abc4", UID: issue.UID, Target: fakeTargetName, Result: "unknown",
+				Hint: "outcome unconfirmed; inspect the target with " + show(fakeTargetID) + " and the source with " + show(fakeProjectID) +
+					". Check move history before retrying if the issue may have moved more than once.",
+			}}, reply.Results)
 		})
 	}
 }
 
+// A project can have a number as its name. The number before # is that name, not
+// the ID of another project.
 func TestMoveBatchNumericSourceName(t *testing.T) {
-	env, dir, source, target, issue := setupMoveCLIProjects(t)
-	source, err := env.DB.RenameProject(t.Context(), source.ID, strconv.FormatInt(target.ID, 10))
+	issue := fakeStoredIssue("abc4", "issue")
+	var list api.ListProjectsResponse
+	list.Body.Projects = []api.ProjectOut{
+		fakeProject(fakeProjectID, "01HZNQ7VFPK1XGD8R5MABCD4PR", strconv.FormatInt(fakeTargetID, 10)),
+		fakeProject(fakeTargetID, fakeTargetUID, fakeTargetName),
+	}
+	d := newBatchFakeDaemon(t, map[string]http.HandlerFunc{"GET /api/v1/projects": jsonReply(http.StatusOK, list.Body)}, issue)
+	reply, _, err := runMoveBatchJSON(t, d, fakeTargetName, "--refs-from", writeRefs(t, strconv.FormatInt(fakeTargetID, 10)+"#abc4"))
 	require.NoError(t, err)
-	path := filepath.Join(t.TempDir(), "refs")
-	require.NoError(t, os.WriteFile(path, []byte(source.Name+"#"+issue.ShortID+"\n"), 0600))
-	out, _, err := clitest.ExecuteRootCapture(t, clitest.ContextWithBaseURL(t.Context(), env.URL), "--workspace", dir, "move", target.Name, "--refs-from", path, "--json")
-	require.NoError(t, err, out)
-	stored, err := env.DB.IssueByID(t.Context(), issue.ID)
+	require.Equal(t, moveBatchSummary{Moved: 1}, reply.Summary)
+	require.Len(t, d.Requests("POST", movePath("abc4")), 1)
+}
+
+func TestMoveBatchSendsEachIssueAlone(t *testing.T) {
+	first, second := fakeStoredIssue("aaa1", "first"), fakeStoredIssue("bbb2", "second", func(i *db.Issue) { i.Revision = 4 })
+	d := newBatchFakeDaemon(t, nil, first, second)
+	reply, _, err := runMoveBatchJSON(t, d, "--as", "worker", first.UID, "example-project#bbb2", fakeTargetName)
 	require.NoError(t, err)
-	require.Equal(t, target.ID, stored.ProjectID)
+	assert.Equal(t, moveBatchReply{Summary: moveBatchSummary{Moved: 2}, Results: []moveBatchResult{
+		{Ref: first.UID, UID: first.UID, Target: fakeTargetName, Result: "moved", To: "target-project#gaaa1", EventID: 41},
+		{Ref: "example-project#bbb2", UID: second.UID, Target: fakeTargetName, Result: "moved", To: "target-project#gbbb2", EventID: 41},
+	}}, reply)
+	for path, ifMatch := range map[string]string{movePath(first.UID): `"rev-1"`, movePath("bbb2"): `"rev-4"`} {
+		sent := d.Request("POST", path)
+		assert.JSONEq(t, `{"actor":"worker","single":true,"to_project_uid":"`+fakeTargetUID+`"}`, string(sent.Body))
+		assert.Equal(t, ifMatch, sent.Header.Get("If-Match"))
+	}
 }
 
 func TestMoveBatchDuplicateUIDAndLookupOutage(t *testing.T) {
-	for _, scenario := range []string{"duplicate", "conflict", "transport"} {
-		t.Run(scenario, func(t *testing.T) {
-			env, dir, source, target, issue := setupMoveCLIProjects(t)
-			other, err := env.DB.CreateProject(t.Context(), "other-project")
-			require.NoError(t, err)
-			secondTarget := target.Name
-			if scenario != "duplicate" {
-				secondTarget = other.Name
-			}
-			var posts atomic.Int32
-			baseURL := interceptingProxy(t, env, func(w http.ResponseWriter, r *http.Request) bool {
-				if r.URL.Path == "/api/v1/issues/"+issue.UID && scenario == "transport" {
-					c, _, err := w.(http.Hijacker).Hijack()
-					if err == nil {
-						_ = c.Close()
-					}
-					return true
-				}
-				if strings.HasSuffix(r.URL.Path, "/actions/move") {
-					posts.Add(1)
-				}
-				return false
-			})
-			path := filepath.Join(t.TempDir(), "refs")
-			input := issue.UID + "\t" + target.Name + "\n" + source.Name + "#" + issue.ShortID + "\t" + secondTarget + "\n"
-			require.NoError(t, os.WriteFile(path, []byte(input), 0600))
-			out, _, err := clitest.ExecuteRootCapture(t, clitest.ContextWithBaseURL(t.Context(), baseURL), "--workspace", dir, "move", "--refs-from", path, "--json")
+	issue := fakeStoredIssue("abc4", "issue")
+	for _, tc := range []struct {
+		name, secondTarget string
+		overrides          map[string]http.HandlerFunc
+		results            [2]string
+		moves              int
+	}{
+		{"duplicate", fakeTargetName, nil, [2]string{"moved", "refused"}, 1},
+		{"conflict", "other-project", nil, [2]string{"refused", "refused"}, 0},
+		{"transport", "other-project", map[string]http.HandlerFunc{"GET /api/v1/issues/" + issue.UID: dropConnection}, [2]string{"unattempted", "unattempted"}, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			d := newBatchFakeDaemon(t, tc.overrides, issue)
+			reply, _, err := runMoveBatchJSON(t, d, "--refs-from", writeRefs(t, issue.UID+"\t"+fakeTargetName, "example-project#abc4\t"+tc.secondTarget))
 			require.Error(t, err)
-			var reply struct {
-				Results []moveBatchResult `json:"results"`
-			}
-			require.NoError(t, json.Unmarshal([]byte(out), &reply))
 			require.Len(t, reply.Results, 2)
-			stored, err := env.DB.IssueByID(t.Context(), issue.ID)
-			require.NoError(t, err)
-			switch scenario {
-			case "transport":
-				require.Zero(t, posts.Load())
-				require.Equal(t, source.ID, stored.ProjectID)
-				require.Equal(t, "unattempted", reply.Results[0].Result)
-				require.NotEmpty(t, reply.Results[0].Message)
-				require.Equal(t, "not sent; safe to rerun", reply.Results[0].Hint)
-				require.Equal(t, "unattempted", reply.Results[1].Result)
-			case "conflict":
-				require.Zero(t, posts.Load())
-				require.Equal(t, source.ID, stored.ProjectID)
-				require.Equal(t, "refused", reply.Results[0].Result)
-				require.Equal(t, "refused", reply.Results[1].Result)
-			default:
-				require.EqualValues(t, 1, posts.Load())
-				require.Equal(t, target.ID, stored.ProjectID)
-				require.Equal(t, "moved", reply.Results[0].Result)
-				require.Equal(t, "refused", reply.Results[1].Result)
+			assert.Equal(t, tc.results, [2]string{reply.Results[0].Result, reply.Results[1].Result})
+			assert.Len(t, moveRequests(d, issue), tc.moves)
+			if tc.name == "transport" {
+				assert.NotEmpty(t, reply.Results[0].Message)
+				assert.Equal(t, "not sent; safe to rerun", reply.Results[0].Hint)
+			} else {
+				assert.Equal(t, "duplicate_ref", reply.Results[1].Code)
 			}
 		})
 	}
 }
 
 func TestMoveBatchCommentFailureVisibleInRowAndQuiet(t *testing.T) {
+	issue := fakeStoredIssue("abc4", "issue")
+	comments := fakeIssuePath(fakeTargetID, issue.UID) + "/comments"
 	for _, quiet := range []bool{false, true} {
 		t.Run(strconv.FormatBool(quiet), func(t *testing.T) {
-			env, dir, _, target, issue := setupMoveCLIProjects(t)
-			var commentKey string
-			baseURL := interceptingProxy(t, env, func(w http.ResponseWriter, r *http.Request) bool {
-				if r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/comments") {
-					commentKey = r.Header.Get("Idempotency-Key")
-					http.Error(w, "unavailable", http.StatusInternalServerError)
-					return true
-				}
-				return false
-			})
-			path := filepath.Join(t.TempDir(), "refs")
-			require.NoError(t, os.WriteFile(path, []byte(issue.UID+"\n"), 0600))
-			args := []string{"--workspace", dir, "--as", "test-actor", "move", strconv.FormatInt(target.ID, 10), "--refs-from", path, "--comment", "routed", "--teammate", "test-teammate"}
+			d := newBatchFakeDaemon(t, nil, issue)
+			d.RespondStatus("POST "+comments, http.StatusInternalServerError, fakeError(http.StatusInternalServerError, "unavailable", "unavailable"))
+			args := []string{"--workspace", d.Dir, "--as", "test-actor", strconv.FormatInt(fakeTargetID, 10), "--refs-from", writeRefs(t, issue.UID), "--comment", "routed", "--teammate", "test-teammate"}
+			var stderr string
+			var err error
+			var reply moveBatchReply
 			if quiet {
-				args = append(args, "--quiet")
+				_, stderr, err = clitest.ExecuteRootCapture(t, d.Context(), append([]string{"--quiet", "move"}, args...)...)
 			} else {
-				args = append(args, "--json")
+				reply, _, err = runMoveBatchJSON(t, d, args...)
 			}
-			out, stderr, err := clitest.ExecuteRootCapture(t, clitest.ContextWithBaseURL(t.Context(), baseURL), args...)
 			require.Error(t, err)
-			require.NotEmpty(t, commentKey)
-			retry := "kata comment " + issue.UID + " --project " + strconv.FormatInt(target.ID, 10) + " --body ... --idempotency-key " + cli.ShellQuote(commentKey) + " --workspace " + cli.ShellQuote(dir) + " --as test-actor --teammate test-teammate"
+			sent := d.Request("POST", comments)
+			assert.JSONEq(t, `{"actor":"test-actor","body":"routed","teammate":"test-teammate"}`, string(sent.Body))
+			key := sent.Header.Get("Idempotency-Key")
+			require.NotEmpty(t, key)
+			retry := fmt.Sprintf("kata comment %s --project %d --body ... --idempotency-key %s --workspace %s --as test-actor --teammate test-teammate", issue.UID, fakeTargetID, key, cli.ShellQuote(d.Dir))
 			if quiet {
-				require.Contains(t, stderr, retry)
-			} else {
-				var reply struct {
-					Results []moveBatchResult `json:"results"`
-				}
-				require.NoError(t, json.Unmarshal([]byte(out), &reply))
-				require.Equal(t, "moved", reply.Results[0].Result)
-				require.Contains(t, reply.Results[0].Message, "comment")
-				require.Contains(t, reply.Results[0].Hint, retry)
+				assert.Contains(t, stderr, retry)
+				return
 			}
+			require.Len(t, reply.Results, 1)
+			assert.Equal(t, "moved", reply.Results[0].Result)
+			assert.Contains(t, reply.Results[0].Message, "comment failed")
+			assert.Equal(t, "retry with: "+retry, reply.Results[0].Hint)
 		})
 	}
 }
@@ -437,143 +345,121 @@ func TestMoveBatchCommentsRunWithBoundedConcurrency(t *testing.T) {
 }
 
 func TestMoveBatchInvalidDefaultTargetWithRowOverrides(t *testing.T) {
-	env, dir, _, target, issue := setupMoveCLIProjects(t)
-	path := filepath.Join(t.TempDir(), "refs")
-	require.NoError(t, os.WriteFile(path, []byte(issue.UID+"\t"+target.Name+"\n"), 0600))
-	_, _, err := clitest.ExecuteRootCapture(t, clitest.ContextWithBaseURL(t.Context(), env.URL), "--workspace", dir, "move", "missing-project", "--refs-from", path, "--json")
+	issue := fakeStoredIssue("abc4", "issue")
+	d := newBatchFakeDaemon(t, nil, issue)
+	_, _, err := runMoveBatchJSON(t, d, "missing-project", "--refs-from", writeRefs(t, issue.UID+"\t"+fakeTargetName))
 	require.NoError(t, err)
-	stored, err := env.DB.IssueByID(t.Context(), issue.ID)
-	require.NoError(t, err)
-	require.Equal(t, target.ID, stored.ProjectID)
+	var sent api.MoveIssueRequest
+	d.Request("POST", movePath(issue.UID)).Decode(t, &sent.Body)
+	require.Equal(t, fakeTargetUID, sent.Body.ToProjectUID)
 }
 
+// The folder still has an old name, which another project may use by now. The
+// daemon finds the project by the folder's alias, and the command must use the
+// name that it returns.
 func TestMoveBatchBareRefFollowsWorkspaceAlias(t *testing.T) {
-	for _, change := range []string{"rename", "merge"} {
-		t.Run(change, func(t *testing.T) {
-			env := testenv.New(t)
-			dir, pid := clitest.InitLocalBoundWorkspace(t, env, "old-project")
-			issue, _, err := env.DB.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: pid, Title: "Example task", Author: "tester"})
-			require.NoError(t, err)
-			if change == "rename" {
-				_, err = env.DB.RenameProject(t.Context(), pid, "current-project")
-				require.NoError(t, err)
-				_, err = env.DB.CreateProject(t.Context(), "old-project")
+	d := newBatchFakeDaemon(t, nil, fakeStoredIssue("abc4", "issue"))
+	require.NoError(t, config.WriteProjectConfig(d.Dir, "other-project"))
+	respondResolve(d, fakeProjectName)
+	_, _, err := runMoveBatchJSON(t, d, "--workspace", d.Dir, fakeTargetName, "--refs-from", writeRefs(t, "abc4"))
+	require.NoError(t, err)
+	var sent api.ResolveProjectRequest
+	d.Request("POST", "/api/v1/projects/resolve").Decode(t, &sent.Body)
+	assert.Equal(t, "other-project", sent.Body.Name)
+	require.NotNil(t, sent.Body.Alias)
+	assert.Equal(t, "local", sent.Body.Alias.Kind)
+	assert.Len(t, d.Requests("POST", movePath("abc4")), 1)
+}
+
+func TestMoveBatchRefusalOutput(t *testing.T) {
+	issue := fakeStoredIssue("abc4", "issue")
+	const refusal = `code=invalid_ref message="use project#id or the issue UID; bare short IDs require --project or a bound workspace"`
+	moved := "- ref=" + issue.UID + " result=moved uid=" + issue.UID + " target=target-project to=target-project#gabc4\n"
+	for _, tc := range []struct{ flag, stdout, stderr string }{
+		{"--agent", "OK move-batch requested=2 moved=1 refused=1 unknown=0 unattempted=0 includes_descendants=false\n" + moved + "- ref=invalid result=refused " + refusal + "\n", "some issues were refused"},
+		{"--quiet", "Move batch (listed issues only; descendants excluded): 1 moved, 1 refused, 0 unknown, 0 unattempted\n- ref=invalid result=refused " + refusal + "\n", ""},
+	} {
+		t.Run(tc.flag, func(t *testing.T) {
+			d := newBatchFakeDaemon(t, nil, issue)
+			out, stderr, err := clitest.ExecuteRootCapture(t, d.Context(), "move", fakeTargetName, "--refs-from", writeRefs(t, issue.UID, "invalid"), tc.flag)
+			assert.Equal(t, cli.ExitConflict, cli.ExitCodeForErr(err, true))
+			assert.Equal(t, tc.stdout, out)
+			if tc.stderr == "" {
+				assert.Empty(t, stderr)
 			} else {
-				var project db.Project
-				project, err = env.DB.CreateProject(t.Context(), "current-project")
-				require.NoError(t, err)
-				_, err = env.DB.MergeProjects(t.Context(), db.MergeProjectsParams{SourceProjectID: pid, TargetProjectID: project.ID})
+				assert.Contains(t, stderr, tc.stderr)
 			}
-			require.NoError(t, err)
-			target, err := env.DB.CreateProject(t.Context(), "target-project")
-			require.NoError(t, err)
-			path := filepath.Join(t.TempDir(), "refs")
-			require.NoError(t, os.WriteFile(path, []byte(issue.ShortID+"\n"), 0600))
-			_, _, err = clitest.ExecuteRootCapture(t, clitest.ContextWithBaseURL(t.Context(), env.URL), "--workspace", dir, "move", target.Name, "--refs-from", path, "--json")
-			require.NoError(t, err)
-			stored, err := env.DB.IssueByID(t.Context(), issue.ID)
-			require.NoError(t, err)
-			require.Equal(t, target.ID, stored.ProjectID)
+		})
+	}
+	t.Run("--json", func(t *testing.T) {
+		reply, stderr, err := runMoveBatchJSON(t, newBatchFakeDaemon(t, nil, issue), fakeTargetName, "--refs-from", writeRefs(t, issue.UID, "invalid"))
+		assert.Equal(t, cli.ExitConflict, cli.ExitCodeForErr(err, true))
+		assert.Equal(t, moveBatchSummary{Moved: 1, Refused: 1}, reply.Summary)
+		require.Len(t, reply.Results, 2)
+		assert.Equal(t, "refused", reply.Results[1].Result)
+		assert.Contains(t, stderr, "some issues were refused")
+	})
+	t.Run("--quiet without a refusal", func(t *testing.T) {
+		out, stderr, err := clitest.ExecuteRootCapture(t, newBatchFakeDaemon(t, nil, issue).Context(), "move", fakeTargetName, "--refs-from", writeRefs(t, issue.UID), "--quiet")
+		require.NoError(t, err)
+		assert.Empty(t, out)
+		assert.Empty(t, stderr)
+	})
+}
+
+func TestMoveBatchLookupOutageOutput(t *testing.T) {
+	issue := fakeStoredIssue("abc4", "issue")
+	for _, cancelled := range []bool{false, true} {
+		t.Run("cancelled="+strconv.FormatBool(cancelled), func(t *testing.T) {
+			var cancel context.CancelFunc
+			d := newBatchFakeDaemon(t, map[string]http.HandlerFunc{"GET /api/v1/issues/" + issue.UID: func(w http.ResponseWriter, _ *http.Request) {
+				if cancelled {
+					cancel()
+				}
+				http.Error(w, "unavailable", http.StatusServiceUnavailable)
+			}}, issue)
+			ctx, stop := context.WithCancel(d.Context())
+			defer stop()
+			cancel = stop
+			out, stderr, err := clitest.ExecuteRootCapture(t, ctx, "move", fakeTargetName, "--refs-from", writeRefs(t, issue.UID))
+			assert.Equal(t, cli.ExitDaemonUnavail, cli.ExitCodeForErr(err, true))
+			assert.Contains(t, out, "0 unknown, 1 unattempted")
+			// The printed summary already says how many rows were not sent.
+			assert.NotContains(t, stderr, "1 rows not attempted")
+			if cancelled {
+				assert.Contains(t, stderr, "batch move cancelled")
+			}
+			assert.Empty(t, moveRequests(d, issue))
 		})
 	}
 }
 
-func TestMoveBatchRefusalOutputModes(t *testing.T) {
-	for _, mode := range []string{"json", "agent", "quiet", "quiet-all-moved", "write-error", "unsent", "unsent-cancelled", "unsent-write-error"} {
-		t.Run(mode, func(t *testing.T) {
-			env, dir, source, target, issue := setupMoveCLIProjects(t)
-			path := filepath.Join(t.TempDir(), "refs")
-			input := issue.UID + "\ninvalid\n"
-			if mode == "quiet-all-moved" || strings.HasPrefix(mode, "unsent") {
-				input = issue.UID + "\n"
-			}
-			require.NoError(t, os.WriteFile(path, []byte(input), 0600))
-			args := []string{"--workspace", dir, "move", target.Name, "--refs-from", path}
-			baseURL := env.URL
-			ctx, cancel := context.WithCancel(t.Context())
-			defer cancel()
-			var moves atomic.Int32
-			if strings.HasPrefix(mode, "unsent") {
-				baseURL = interceptingProxy(t, env, func(w http.ResponseWriter, r *http.Request) bool {
-					if r.URL.Path == "/api/v1/issues/"+issue.UID {
-						if mode == "unsent-cancelled" {
-							cancel()
-						}
-						http.Error(w, "unavailable", http.StatusServiceUnavailable)
-						return true
-					}
-					if strings.HasSuffix(r.URL.Path, "/actions/move") {
-						moves.Add(1)
-					}
-					return false
-				})
-			}
-			if mode == "write-error" || mode == "unsent-write-error" {
-				clitest.ResetFlags(t)
-				cmd := clitest.NewRootCmd()
-				cmd.SetOut(clitest.CLISearchErrorWriter{})
-				cmd.SetArgs(args)
-				err := cmd.ExecuteContext(clitest.ContextWithBaseURL(t.Context(), baseURL))
-				require.ErrorIs(t, err, clitest.ErrCLISearchWrite)
-				var stderr bytes.Buffer
-				cli.EmitRootError(&stderr, cmd, args, err, cli.RunEEntered)
-				if mode == "unsent-write-error" {
-					require.Equal(t, cli.ExitDaemonUnavail, cli.ExitCodeForErr(err, true))
-					require.Contains(t, stderr.String(), "1 rows not attempted")
-				} else {
-					require.Contains(t, stderr.String(), clitest.ErrCLISearchWrite.Error())
-				}
-				return
-			}
-			if mode == "unsent" || mode == "unsent-cancelled" {
-				out, stderr, err := clitest.ExecuteRootCapture(t, clitest.ContextWithBaseURL(ctx, baseURL), args...)
-				require.Error(t, err)
-				require.Equal(t, cli.ExitDaemonUnavail, cli.ExitCodeForErr(err, true))
-				require.Contains(t, out, "0 unknown, 1 unattempted")
-				if mode == "unsent-cancelled" {
-					require.Contains(t, stderr, "batch move cancelled")
-				}
-				require.Zero(t, moves.Load())
-				stored, err := env.DB.IssueByID(t.Context(), issue.ID)
-				require.NoError(t, err)
-				require.Equal(t, source.ID, stored.ProjectID)
-				require.NotContains(t, stderr, "1 rows not attempted")
-				return
-			}
-			flag := mode
-			if mode == "quiet-all-moved" {
-				flag = "quiet"
-			}
-			args = append(args, "--"+flag)
-			out, stderr, err := clitest.ExecuteRootCapture(t, clitest.ContextWithBaseURL(t.Context(), env.URL), args...)
-			if mode == "quiet-all-moved" {
-				require.NoError(t, err)
-				require.Empty(t, out)
-				require.Empty(t, stderr)
-				return
-			}
-			require.Error(t, err)
-			require.Equal(t, cli.ExitConflict, cli.ExitCodeForErr(err, true))
-			switch mode {
-			case "quiet":
-				require.Empty(t, stderr)
-				require.Contains(t, out, "1 moved, 1 refused")
-				require.Contains(t, out, "result=refused")
-			case "agent":
-				require.Contains(t, out, "refused=1")
-				require.Contains(t, out, "result=refused")
-				require.Contains(t, stderr, "some issues were refused")
-			case "json":
-				var result struct {
-					Summary moveBatchSummary  `json:"summary"`
-					Results []moveBatchResult `json:"results"`
-				}
-				require.NoError(t, json.Unmarshal([]byte(out), &result))
-				require.Equal(t, 1, result.Summary.Refused)
-				require.Len(t, result.Results, 2)
-				require.Equal(t, "refused", result.Results[1].Result)
-				require.Contains(t, stderr, "some issues were refused")
-			}
+func TestMoveBatchReportsAFailedWrite(t *testing.T) {
+	issue := fakeStoredIssue("abc4", "issue")
+	for _, tc := range []struct {
+		name, want string
+		exit       int
+		overrides  map[string]http.HandlerFunc
+	}{
+		{"refused", clitest.ErrCLISearchWrite.Error(), cli.ExitConflict, nil},
+		// Without a summary on screen, the error has to give the count.
+		{"unsent", "1 rows not attempted", cli.ExitDaemonUnavail, map[string]http.HandlerFunc{
+			"GET /api/v1/issues/" + issue.UID: jsonReply(http.StatusServiceUnavailable, fakeError(http.StatusServiceUnavailable, "unavailable", "unavailable")),
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			d := newBatchFakeDaemon(t, tc.overrides, issue)
+			args := []string{"move", fakeTargetName, "--refs-from", writeRefs(t, issue.UID, "invalid")}
+			cmd := clitest.NewRootCmd()
+			cmd.SetOut(clitest.CLISearchErrorWriter{})
+			cmd.SetErr(io.Discard)
+			cmd.SetArgs(args)
+			err := cmd.ExecuteContext(d.Context())
+			require.ErrorIs(t, err, clitest.ErrCLISearchWrite)
+			assert.Equal(t, tc.exit, cli.ExitCodeForErr(err, true))
+			var stderr bytes.Buffer
+			cli.EmitRootError(&stderr, cmd, args, err, cli.RunEEntered)
+			assert.Contains(t, stderr.String(), tc.want)
 		})
 	}
 }

@@ -2,136 +2,105 @@ package issuecmd
 
 import (
 	"encoding/json/v2"
+	"net/http"
 	"testing"
-	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/kata/internal/api"
+	"go.kenn.io/kata/internal/cli"
 	"go.kenn.io/kata/internal/cli/clitest"
 	"go.kenn.io/kata/internal/db"
 )
 
-func TestMoveCLI_PreviewRejectsFederationWithoutRefreshingClaims(t *testing.T) {
-	for _, role := range []db.FederationRole{db.FederationRoleHub, db.FederationRoleSpoke} {
-		for _, sourceBound := range []bool{true, false} {
-			t.Run(string(role)+map[bool]string{true: "-source", false: "-target"}[sourceBound], func(t *testing.T) {
-				env, dir, source, target, issue := setupMoveCLIProjects(t)
-				bound := target
-				if sourceBound {
-					bound = source
-				}
-				_, err := env.DB.UpsertFederationBinding(t.Context(), db.FederationBinding{
-					ProjectID: bound.ID, Role: role, HubURL: "https://hub.example", HubProjectID: bound.ID, HubProjectUID: bound.UID, Enabled: true, PushEnabled: true, Actor: "tester",
-				})
-				require.NoError(t, err)
-				if role == db.FederationRoleHub && sourceBound {
-					_, err = env.DB.AcquireClaim(t.Context(), db.AcquireClaimParams{
-						ProjectID: source.ID, IssueRef: issue.UID, Principal: db.ClaimPrincipal{HolderInstanceUID: env.DB.InstanceUID(), Holder: "tester", ClientKind: "cli"},
-						ClaimKind: "timed", TTL: time.Minute, Now: time.Now().UTC().Add(-time.Hour),
-					})
-					require.NoError(t, err)
-				}
-				cursor, err := env.DB.MaxEventID(t.Context())
-				require.NoError(t, err)
-				out, stderr, err := clitest.RunCLIWithErr(t, env, dir, "--project", source.Name, "move", issue.ShortID, target.Name, "--dry")
-				require.Error(t, err)
-				assert.Empty(t, out)
-				assert.Contains(t, stderr, "cross-project moves involving a federated project are unsupported")
-				after, err := env.DB.MaxEventID(t.Context())
-				require.NoError(t, err)
-				assert.Equal(t, cursor, after, "preview must not refresh claims")
-				stored, err := env.DB.IssueByID(t.Context(), issue.ID)
-				require.NoError(t, err)
-				assert.Equal(t, issue, stored)
-			})
-		}
-	}
-}
-
-func TestMoveCLI_PreviewRejectsSameProject(t *testing.T) {
-	env, dir, source, _, issue := setupMoveCLIProjects(t)
-	_, _, err := clitest.RunCLIWithErr(t, env, dir, "--project", source.Name, "move", issue.ShortID, source.Name, "--dry")
-	require.Error(t, err)
-}
-
-func TestMoveCLI_PreviewOutputAndNoComment(t *testing.T) {
-	for _, mode := range []string{"human", "agent", "json", "quiet"} {
-		t.Run(mode, func(t *testing.T) {
-			env, dir, source, target, issue := setupMoveCLIProjects(t)
-			cursor, err := env.DB.MaxEventID(t.Context())
-			require.NoError(t, err)
-			args := []string{"--project", source.Name, "move", issue.ShortID, target.Name, "--dry", "--comment", "preview only"}
-			if mode != "human" {
-				args = append([]string{"--" + mode}, args...)
+// A preview must not read the issue first, because that read can refresh a
+// federation claim. The fake daemon fails the test if a preview reads the issue
+// or posts the comment.
+func TestMovePreviewOutput(t *testing.T) {
+	root := fakeStoredIssue("abc4", "root")
+	child := fakeStoredIssue("bbb2", "child elsewhere", func(i *db.Issue) { i.ProjectID, i.ProjectUID = 9, "01HZNQ7VFPK1XGD8R5MABCD4TH" })
+	for _, tc := range []struct{ mode, want string }{
+		{"", "dry-run: would move example-project#abc4 to project target-project; target short_id will be assigned by the daemon\n" +
+			"  example-project#abc4 root\n  other-project#bbb2 child elsewhere\n"},
+		{"--agent", "OK move example-project#abc4 changed=false dry_run=true\n" +
+			"- uid=" + root.UID + ` ref=example-project#abc4 short_id=abc4 project_uid="" title=root` + "\n" +
+			"- uid=" + child.UID + ` ref=other-project#bbb2 short_id=bbb2 project_uid=01HZNQ7VFPK1XGD8R5MABCD4TH title="child elsewhere"` + "\n" +
+			"- from=example-project#abc4 to_project=target-project\n"},
+		{"--quiet", ""},
+		{"--json", ""},
+	} {
+		t.Run(tc.mode, func(t *testing.T) {
+			d := newBoundFakeDaemon(t)
+			respondProjects(d, fakeProject(9, "01HZNQ7VFPK1XGD8R5MABCD4TH", "other-project"))
+			var preview api.MoveIssueResponse
+			preview.Body.Issue, preview.Body.Issues = root, []db.Issue{root, child}
+			d.Respond("POST "+movePath("abc4"), preview)
+			args := []string{"--as", "worker", "move", "abc4", fakeTargetName, "--dry", "--comment", "preview only"}
+			if tc.mode != "" {
+				args = append(args, tc.mode)
 			}
-			out := clitest.RunCLI(t, env, dir, args...)
-			switch mode {
-			case "human":
-				assert.Contains(t, out, "dry-run: would move "+source.Name+"#"+issue.ShortID)
-			case "agent":
-				assert.Contains(t, out, "changed=false dry_run=true")
-			case "json":
-				var preview map[string]any
-				require.NoError(t, json.Unmarshal([]byte(out), &preview))
-				assert.Equal(t, true, preview["dry_run"])
-				assert.Equal(t, false, preview["changed"])
-				assert.Equal(t, source.Name+"#"+issue.ShortID, preview["from"])
-			case "quiet":
-				assert.Empty(t, out)
+			out := d.Output(args...)
+			if tc.mode == "--json" {
+				var got struct {
+					DryRun    bool            `json:"dry_run"`
+					Changed   bool            `json:"changed"`
+					From      string          `json:"from"`
+					ToProject string          `json:"to_project"`
+					Issues    []moveIssueWire `json:"issues"`
+				}
+				require.NoError(t, json.Unmarshal([]byte(out), &got))
+				assert.True(t, got.DryRun)
+				assert.False(t, got.Changed)
+				assert.Equal(t, "example-project#abc4", got.From)
+				assert.Equal(t, fakeTargetName, got.ToProject)
+				require.Len(t, got.Issues, 2)
+				assert.Equal(t, child.UID, got.Issues[1].UID)
+			} else {
+				assert.Equal(t, tc.want, out)
 			}
-			after, err := env.DB.MaxEventID(t.Context())
-			require.NoError(t, err)
-			assert.Equal(t, cursor, after)
-			comments, err := env.DB.CommentsByIssue(t.Context(), issue.ID)
-			require.NoError(t, err)
-			assert.Empty(t, comments)
+			sent := d.Request("POST", movePath("abc4"))
+			assert.JSONEq(t, `{"actor":"worker","dry_run":true,"to_project_uid":"`+fakeTargetUID+`"}`, string(sent.Body))
+			assert.Empty(t, sent.Header.Values("If-Match"))
 		})
 	}
 }
 
-func TestMoveCLI_PreviewRejectsRecurrence(t *testing.T) {
-	env, dir, source, target, issue := setupMoveCLIProjects(t)
-	recurrence, _, err := env.DB.CreateRecurrence(t.Context(), db.CreateRecurrenceIn{
-		ProjectID: source.ID, Actor: "tester", Rule: "FREQ=WEEKLY", DTStart: "2026-09-28", Timezone: "UTC",
-		Template: db.RecurrenceTemplate{Title: "recurring"},
-	})
-	require.NoError(t, err)
-	_, err = env.DB.ExecContext(t.Context(), `UPDATE issues SET recurrence_id=?, occurrence_key='2026-09-28' WHERE id=?`, recurrence.ID, issue.ID)
-	require.NoError(t, err)
-	_, stderr, err := clitest.RunCLIWithErr(t, env, dir, "--project", source.Name, "move", issue.ShortID, target.Name, "--dry")
-	require.Error(t, err)
-	assert.Contains(t, stderr, "recurrence")
+func TestMovePreviewReportsARefusal(t *testing.T) {
+	d := newBoundFakeDaemon(t)
+	respondProjects(d)
+	const message = "cross-project moves involving a federated project are unsupported"
+	d.RespondStatus("POST "+movePath("abc4"), http.StatusConflict, fakeError(http.StatusConflict, "federated_project", message))
+	out, _, err := d.Run("move", "abc4", fakeTargetName, "--dry")
+	assert.Equal(t, message, clitest.RequireCLIError(t, err, cli.ExitConflict).Message)
+	assert.Empty(t, out)
 }
 
-func TestMoveCLI_DryRunAliasPreview(t *testing.T) {
-	env, dir, source, target, issue := setupMoveCLIProjects(t)
-	out := clitest.RunCLI(t, env, dir, "--project", source.Name, "move", issue.ShortID, target.Name, "--dry-run", "--dry-run=true")
-	assert.Contains(t, out, "dry-run: would move")
-
-	stored, err := env.DB.IssueByID(t.Context(), issue.ID)
-	require.NoError(t, err)
-	assert.Equal(t, issue, stored)
+func TestMoveDryRunFlagWithSingle(t *testing.T) {
+	d := newBoundFakeDaemon(t)
+	respondProjects(d)
+	var preview api.MoveIssueResponse
+	preview.Body.Issue = fakeStoredIssue("abc4", "root")
+	d.Respond("POST "+movePath("abc4"), preview)
+	assert.Contains(t, d.Output("--as", "worker", "move", "abc4", fakeTargetName, "--single", "--dry-run", "--dry-run=true"), "dry-run: would move")
+	assert.JSONEq(t, `{"actor":"worker","dry_run":true,"single":true,"to_project_uid":"`+fakeTargetUID+`"}`, string(d.Request("POST", movePath("abc4")).Body))
 }
 
-func TestMoveCLI_DryRunFlagsConflictBeforeResolution(t *testing.T) {
-	env, dir, source, target, issue := setupMoveCLIProjects(t)
-	_, stderr, err := clitest.RunCLIWithErr(t, env, dir, "--project", source.Name, "move", issue.ShortID, target.Name, "--dry-run=false", "--dry=true")
-	require.Error(t, err)
-	assert.Contains(t, stderr, "flag conflict")
-	assert.Contains(t, stderr, "--dry-run")
-	assert.Contains(t, stderr, "--dry")
-	stored, readErr := env.DB.IssueByID(t.Context(), issue.ID)
-	require.NoError(t, readErr)
-	assert.Equal(t, issue, stored)
-}
-
-func TestMoveCLI_DryRunSingleAndBatchValidation(t *testing.T) {
-	env, dir, source, target, issue := setupMoveCLIProjects(t)
-	preview := clitest.RunCLI(t, env, dir, "--project", source.Name, "move", issue.ShortID, target.Name, "--single", "--dry-run")
-	assert.Contains(t, preview, "dry-run: would move")
-
-	_, stderr, err := clitest.RunCLIWithErr(t, env, dir, "--project", source.Name, "move", issue.ShortID, issue.ShortID, target.Name, "--dry-run")
-	require.Error(t, err)
-	assert.Contains(t, stderr, "--dry-run accepts one issue ref and a target project")
+func TestMoveRejectsBadArgumentsBeforeAnyRequest(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		args []string
+		want []string
+	}{
+		{"conflicting dry run flags", []string{"abc4", fakeTargetName, "--dry-run=false", "--dry=true"}, []string{"flag conflict", "--dry-run", "--dry"}},
+		{"dry run of a batch", []string{"abc4", "def5", fakeTargetName, "--dry-run"}, []string{"--dry-run accepts one issue ref and a target project"}},
+		{"empty file name", []string{"--refs-from", "", "example-project#abc4", fakeTargetName}, []string{"--refs-from requires a file path"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, _, err := clitest.NewFakeDaemon(t).Run(append([]string{"--project", fakeProjectName, "move"}, tc.args...)...)
+			for _, want := range tc.want {
+				assert.ErrorContains(t, err, want)
+			}
+		})
+	}
 }
