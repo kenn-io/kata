@@ -247,7 +247,7 @@ func (c *Client) readCronParent(ctx context.Context, projectID int64, parentUID 
 	if err != nil {
 		return cronParent{}, err
 	}
-	parent, err := recurrenceclient.ReadCronParent(ctx, client, projectID, parentUID)
+	parent, err := recurrenceclient.ReadIssueState(ctx, client, projectID, parentUID)
 	if status, ok := errors.AsType[*recurrenceclient.StatusError](err); ok {
 		return cronParent{}, decodeError(status.Body, status.Status, status.Method, status.URI)
 	}
