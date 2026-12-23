@@ -43,7 +43,19 @@ const closeWordHits = `
  UNION ALL
  SELECT i.id, terms.word, NULL, false, true
  FROM terms` + closeMessages + `
-   AND kata_search_vector(left(e.payload::jsonb ->> 'message', 100000)) @@ terms.q`
+   AND length(e.payload::jsonb ->> 'message') <= 100000
+   AND kata_search_vector(CASE WHEN length(e.payload::jsonb ->> 'message') <= 100000 THEN e.payload::jsonb ->> 'message' END) @@ terms.q
+ UNION ALL
+ SELECT i.id, terms.word, NULL, false, true
+ FROM terms` + closeMessages + `
+   AND length(e.payload::jsonb ->> 'message') > 100000
+   AND EXISTS (
+     SELECT 1 FROM generate_series(1, length(e.payload::jsonb ->> 'message'), 50000) AS offsets(pos)
+     -- Overlap windows and discard partial words at both edges. Padding
+     -- protects the first and last words of the actual message.
+     CROSS JOIN LATERAL (SELECT substr(' ' || (e.payload::jsonb ->> 'message') || ' ', pos, 100000) AS chunk) parts
+     WHERE kata_search_vector(regexp_replace(chunk, '^[^[:space:][:punct:]]+|[^[:space:][:punct:]]+$', '', 'g')) @@ terms.q
+   )`
 
 // substringHits matches words inside unspaced text. Titles rank above bodies
 // and comments, which keep a positive score because zero marks an issue that
@@ -62,7 +74,7 @@ const substringHits = `
  SELECT i.id, terms.word, NULL, false, true
  FROM terms` + closeMessages + `
    AND terms.needle IS NOT NULL
-   AND strpos(lower(public.unaccent(left(e.payload::jsonb ->> 'message', 100000))), terms.needle) > 0`
+   AND strpos(lower(public.unaccent(e.payload::jsonb ->> 'message')), terms.needle) > 0`
 
 func (s *Store) searchFTS(ctx context.Context, request searchFTSRequest) ([]db.SearchCandidate, error) {
 	queryText := strings.TrimSpace(request.params.Query)
@@ -124,11 +136,11 @@ func (s *Store) searchFTS(ctx context.Context, request searchFTSRequest) ([]db.S
 	historyHits := ""
 	phraseTerms := ""
 	if !request.any {
-		// A close stays in the project it was written in when its issue moves,
-		// so only closes from the issue's current project match. Access to that
-		// project does not grant access to the earlier one.
-		// Apply the same structured reference checks as event history.
-		eventFilter := "e.project_id = i.project_id AND " + authorizedEventPredicate(ctx, &predicateArgs)
+		eventFilter := authorizedEventPredicate(ctx, &predicateArgs)
+		if request.params.CurrentProjectClosesOnly {
+			eventFilter += " AND e.project_id = i.project_id"
+		}
+		// Federation can supply a related issue even on a close event.
 		if scopeFilter.Len() != 0 {
 			eventFilter += ` AND ((e.related_issue_id IS NULL AND coalesce(e.related_issue_uid,'') = '')
  OR EXISTS (SELECT 1 FROM issues i WHERE i.id = e.related_issue_id` + scopeFilter.String() + "))"

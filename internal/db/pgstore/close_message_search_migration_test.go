@@ -33,10 +33,11 @@ func TestCloseMessageSearchMigrationUpgradesVersion68(t *testing.T) {
 	// Without a prefix, or with one of 200,000 characters, these distinct
 	// hyphenated words exceed the 1 MiB tsvector limit.
 	var message strings.Builder
-	message.WriteString("formatter")
+	message.WriteString("formatter " + strings.Repeat(" ", 99986) + "bluebird")
 	for n := range 600 {
 		message.WriteString(" " + strings.Repeat(string(rune(0x4e00+n)), 200) + "-" + strings.Repeat(string(rune(0x5e00+n)), 200))
 	}
+	message.WriteString(" suffix 修复登录页面")
 	_, _, _, err = store.CloseIssue(ctx, issue.ID, "wontfix", "tester", message.String(), nil)
 	require.NoError(t, err)
 	require.NoError(t, store.Close())
@@ -47,7 +48,10 @@ func TestCloseMessageSearchMigrationUpgradesVersion68(t *testing.T) {
 	version, err := upgraded.SchemaVersion(ctx)
 	require.NoError(t, err)
 	require.Equal(t, db.CurrentSchemaVersion(), version)
-	hits, err := upgraded.SearchFTS(ctx, db.SearchFTSParams{ProjectID: project.ID, Query: "formatter"})
+	hits, err := upgraded.SearchFTS(ctx, db.SearchFTSParams{ProjectID: project.ID, Query: "blue"})
+	require.NoError(t, err)
+	require.Empty(t, hits)
+	hits, err = upgraded.SearchFTS(ctx, db.SearchFTSParams{ProjectID: project.ID, Query: "formatter bluebird suffix 登录"})
 	require.NoError(t, err)
 	require.Len(t, hits, 1)
 	require.Equal(t, issue.UID, hits[0].Issue.UID)

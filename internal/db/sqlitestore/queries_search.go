@@ -83,7 +83,7 @@ func (d *Store) searchFTS(ctx context.Context, r searchFTSReq) ([]db.SearchCandi
 	// Label predicates mirror ListIssues (AND across Labels, exclusion for
 	// ExcludeLabels) and live in the candidate row selection, so they narrow
 	// the result set before LIMIT rather than after.
-	filterArgs := []any{}
+	var filterArgs []any
 	if r.params.Status != "" {
 		rowFilter += "\n\t\t  AND i.status = ?"
 		filterArgs = append(filterArgs, r.params.Status)
@@ -296,19 +296,19 @@ func (d *Store) searchFTS(ctx context.Context, r searchFTSReq) ([]db.SearchCandi
 			args = append(args, string(cjk), r.params.ProjectID)
 			args = append(args, filterArgs...)
 		}
-		// A close stays in the project it was written in when its issue moves,
-		// so only closes from the issue's current project match. Access to that
-		// project does not grant access to the earlier one.
-		// Apply the same structured reference checks as event history.
 		closeArgs := append([]any{r.params.ProjectID}, filterArgs...)
-		closeFilter := "i.project_id = ? " + rowFilter + " AND e.project_id = i.project_id AND " + authorizedEventPredicate(ctx, &closeArgs)
+		closeFilter := "i.project_id = ? " + rowFilter + " AND " + authorizedEventPredicate(ctx, &closeArgs)
+		if r.params.CurrentProjectClosesOnly {
+			closeFilter += " AND e.project_id = i.project_id"
+		}
+		// Federation can supply a related issue even on a close event.
 		if scopeFilter.Len() != 0 {
 			closeFilter += ` AND ((e.related_issue_id IS NULL AND coalesce(e.related_issue_uid,'') = '')
  OR EXISTS (SELECT 1 FROM issues i WHERE i.id = e.related_issue_id` + scopeFilter.String() + "))"
 			closeArgs = append(closeArgs, scopeArgs...)
 		}
 		args = append(args, closeArgs...)
-		args = append(args, string(cjk), r.params.ProjectID)
+		args = append(args, string(cjk))
 		args = append(args, closeArgs...)
 		args = append(args, len(phrases))
 		// Title substrings rank above body and comment substrings, which keep a
@@ -349,10 +349,10 @@ func (d *Store) searchFTS(ctx context.Context, r searchFTSReq) ([]db.SearchCandi
   WHERE close_messages_fts MATCH terms.word%s AND %s
   UNION ALL
   SELECT i.id, phrase.key, NULL, 0, 1
-  FROM json_each(?) phrase CROSS JOIN events e
-  `+closeIssueJoin+`
+  FROM json_each(?) phrase CROSS JOIN issues i
+  CROSS JOIN events e ON e.issue_id = i.id OR (e.issue_id IS NULL AND e.issue_uid = i.uid)
   CROSS JOIN projects p ON p.id = e.project_id
-  WHERE e.project_id = ? AND e.type = 'issue.closed' AND json_type(e.payload, '$.message') = 'text'
+  WHERE e.type = 'issue.closed' AND json_type(e.payload, '$.message') = 'text'
    AND instr(lower(json_extract(e.payload, '$.message')), lower(phrase.value)) > 0 AND %s
  ), word_hits AS (
   SELECT issue_id, word, max(score) AS score, max(in_comments) AS in_comments, max(in_close) AS in_close

@@ -726,12 +726,15 @@ CREATE TRIGGER issues_search_after_issue_update
 ALTER TABLE comments ADD COLUMN tsv tsvector GENERATED ALWAYS AS (kata_search_vector(body)) STORED;
 CREATE INDEX idx_comments_search ON comments USING GIN (tsv);
 
--- Index a prefix, since a message over PostgreSQL's 1 MiB tsvector limit would
--- fail the close. Hyphenated words are stored whole and in parts, so 200,000
--- characters can still exceed it.
+-- Keep large messages out of the GIN expression: a single tsvector is
+-- limited to 1 MiB. The second index locates just those events at query time.
 CREATE INDEX idx_events_close_message_search ON events
-  USING GIN (kata_search_vector(left(payload::jsonb ->> 'message', 100000)))
-  WHERE type = 'issue.closed' AND jsonb_typeof(payload::jsonb -> 'message') = 'string';
+  USING GIN (kata_search_vector(CASE WHEN length(payload::jsonb ->> 'message') <= 100000 THEN payload::jsonb ->> 'message' END))
+  WHERE type = 'issue.closed' AND jsonb_typeof(payload::jsonb -> 'message') = 'string'
+    AND length(payload::jsonb ->> 'message') <= 100000;
+CREATE INDEX idx_events_large_close_message ON events (issue_id)
+  WHERE type = 'issue.closed' AND jsonb_typeof(payload::jsonb -> 'message') = 'string'
+    AND length(payload::jsonb ->> 'message') > 100000;
 
 -- ----------------------------------------------------------------------
 -- import_mappings: cross-source ID map, last (no FK targets above it).

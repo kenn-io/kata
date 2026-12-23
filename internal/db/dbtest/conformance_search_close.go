@@ -2,6 +2,7 @@ package dbtest
 
 import (
 	"context"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -100,10 +101,12 @@ func checkSearchCloseMessages(t *testing.T, store db.Storage, backend Backend) e
 	hits, err = store.SearchFTS(ctx, params)
 	require.NoError(t, err)
 	require.Empty(t, hits)
-	// The earlier closes stay in the source project. They must not match in
-	// the target, even for a caller who can read both projects.
 	params.ProjectID = target.ID
 	hits, err = store.SearchFTS(ctx, params)
+	require.NoError(t, err)
+	require.Equal(t, []int64{history.ID}, searchCandidateIDs(hits))
+	require.Contains(t, hits[0].MatchedIn, "close_message")
+	hits, err = store.SearchFTS(db.WithAuthorizedProjects(ctx, []string{target.UID}), params)
 	require.NoError(t, err)
 	require.Empty(t, hits)
 	_, _, _, err = store.ReopenIssue(ctx, history.ID, "tester")
@@ -210,7 +213,7 @@ func checkCloseMessageWords(t *testing.T, store db.Storage) error {
 	_, _, err = store.CreateComment(ctx, db.CreateCommentParams{IssueID: inComment.ID, Author: "tester", Body: "修复登录页面"})
 	require.NoError(t, err)
 	closed := create("closed", "")
-	_, _, _, err = store.CloseIssue(ctx, closed.ID, "done", "tester", "修复登录页面崩溃 in auth/session.go", nil)
+	_, _, _, err = store.CloseIssue(ctx, closed.ID, "done", "tester", strings.Repeat("pad ", 24999)+"bluebird suffix 修复登录页面崩溃 in auth/session.go", nil)
 	require.NoError(t, err)
 	search := func(ctx context.Context, projectID int64, query string) []db.SearchCandidate {
 		t.Helper()
@@ -218,7 +221,8 @@ func checkCloseMessageWords(t *testing.T, store db.Storage) error {
 		require.NoError(t, err, query)
 		return hits
 	}
-	for _, query := range []string{"session.go", "崩溃", "closed 崩溃 session.go"} {
+	require.Empty(t, search(ctx, project.ID, "blue"))
+	for _, query := range []string{"bluebird suffix", "session.go", "崩溃", "closed 崩溃 session.go"} {
 		hits := search(ctx, project.ID, query)
 		require.Equal(t, []int64{closed.ID}, searchCandidateIDs(hits), query)
 		require.Contains(t, hits[0].MatchedIn, "close_message", query)
@@ -247,7 +251,8 @@ func checkCloseMessageWords(t *testing.T, store db.Storage) error {
 	require.NoError(t, err)
 	for _, query := range []string{"session.go", "崩溃"} {
 		require.Empty(t, search(ctx, project.ID, query), query)
-		require.Empty(t, search(ctx, target.ID, query), query)
+		require.Equal(t, []int64{closed.ID}, searchCandidateIDs(search(ctx, target.ID, query)), query)
+		require.Empty(t, search(db.WithAuthorizedProjects(ctx, []string{target.UID}), target.ID, query), query)
 	}
 	return nil
 }
