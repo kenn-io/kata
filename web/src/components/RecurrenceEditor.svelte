@@ -44,21 +44,29 @@
   let { mode, actor, onCreate, onPatch, onSaved }: Props = $props()
 
   // --- Schedule state (Common mode) -------------------------------
-  // Compute defaults from the initial dtstart once. Subsequent state
-  // initializers consume the plain constant rather than reading the
-  // reactive `dtstart` (which would trigger `state_referenced_locally`).
+  // Compute the initial dtstart once. Subsequent state initializers
+  // consume the plain constant rather than reading the reactive
+  // `dtstart` (which would trigger `state_referenced_locally`).
   const INITIAL_DTSTART = initialDtstart()
   let dtstart: string = $state(INITIAL_DTSTART)
   let timezone: string = $state('System default')
   let freq = $state<CommonRule['freq']>('WEEKLY')
   let interval = $state<number | null>(1)
-  let byDay = $state<Weekday[]>([weekdayFor(INITIAL_DTSTART)])
+  // Weekday, day of month and month follow the start date until the
+  // user or a loaded rule sets them.
+  let pickedByDay = $state<Weekday[]>()
+  let byDay = $derived(pickedByDay ?? [weekdayFor(dtstart)])
   let dayInMonthMode = $state<'dayOfMonth' | 'nthWeekday'>('dayOfMonth')
-  let dayInMonthDay = $state<number | null>(1)
+  let pickedDayInMonthDay = $state<number | null>()
+  let dayInMonthDay = $derived(
+    pickedDayInMonthDay === undefined ? dayOfMonth(dtstart) : pickedDayInMonthDay,
+  )
   let dayInMonthLastDay: boolean = $state(false)
   let dayInMonthOrdinal = $state<Ordinal>(1)
-  let dayInMonthWeekday = $state<Weekday>(weekdayFor(INITIAL_DTSTART))
-  let yearMonth: number = $state(monthOf(INITIAL_DTSTART))
+  let pickedDayInMonthWeekday = $state<Weekday>()
+  let dayInMonthWeekday = $derived(pickedDayInMonthWeekday ?? weekdayFor(dtstart))
+  let pickedYearMonth = $state<number>()
+  let yearMonth = $derived(pickedYearMonth ?? monthOf(dtstart))
   let yearlyDayMode = $state<'none' | 'dayOfMonth' | 'nthWeekday'>('none')
   let endMode = $state<'never' | 'until' | 'count'>('never')
   let endDate: string = $state(INITIAL_DTSTART)
@@ -190,17 +198,17 @@
   function applyCommonRuleToForm(c: CommonRule, rawRrule: string | undefined = undefined): void {
     freq = c.freq
     interval = c.interval
-    byDay = c.byDay ?? [weekdayFor(dtstart)]
+    pickedByDay = c.byDay ?? [weekdayFor(dtstart)]
     dayInMonthMode = c.dayInMonth?.kind ?? 'dayOfMonth'
     dayInMonthLastDay = c.dayInMonth?.kind === 'dayOfMonth' && c.dayInMonth.day === -1
-    dayInMonthDay =
+    pickedDayInMonthDay =
       c.dayInMonth?.kind === 'dayOfMonth' && c.dayInMonth.day > 0
         ? c.dayInMonth.day
         : dayOfMonth(dtstart)
     dayInMonthOrdinal = c.dayInMonth?.kind === 'nthWeekday' ? c.dayInMonth.ordinal : 1
-    dayInMonthWeekday =
+    pickedDayInMonthWeekday =
       c.dayInMonth?.kind === 'nthWeekday' ? c.dayInMonth.weekday : weekdayFor(dtstart)
-    yearMonth = c.byMonth ?? monthOf(dtstart)
+    pickedYearMonth = c.byMonth ?? monthOf(dtstart)
     yearlyDayMode =
       c.freq === 'YEARLY'
         ? c.dayInMonth === undefined
@@ -462,6 +470,12 @@
   function toCommonOrStay() {
     const r = parseRRule(advancedText)
     if (r.kind !== 'common') return // advanced/invalid → stay in advanced
+    // Text the user never edited adds nothing to the form, and applying
+    // it would stop the form from following the start date.
+    if (advancedText === serializeRRule(currentCommonRule)) {
+      mode_ = 'common'
+      return
+    }
     // Delegate to the canonical reset helper so omitted optional
     // fields (e.g. parsing FREQ=WEEKLY with no BYDAY) don't leave
     // stale values from the previous form state.
@@ -480,7 +494,7 @@
     // equal but JSON.stringify-different from [MO,WE,FR], producing a
     // spurious `rrule` field in the edit-mode PATCH diff.
     const next = byDay.includes(d) ? byDay.filter((x) => x !== d) : [...byDay, d]
-    byDay = WEEKDAYS.filter((w) => next.includes(w))
+    pickedByDay = WEEKDAYS.filter((w) => next.includes(w))
   }
 
   // --- Helpers ---------------------------------------------------
@@ -622,7 +636,9 @@
             ariaLabel="Day of month"
             min={1}
             max={31}
-            bind:value={dayInMonthDay}
+            bind:value={
+              () => dayInMonthDay, (value: number | null) => (pickedDayInMonthDay = value)
+            }
             disabled={dayInMonthMode !== 'dayOfMonth' || dayInMonthLastDay}
           />
           <span>of the month</span>
@@ -649,7 +665,7 @@
             options={weekdayOptions}
             disabled={dayInMonthMode !== 'nthWeekday'}
             onchange={(value) => {
-              dayInMonthWeekday = value as Weekday
+              pickedDayInMonthWeekday = value as Weekday
             }}
           />
         </div>
@@ -664,7 +680,7 @@
           value={String(yearMonth)}
           options={monthOptions}
           onchange={(value) => {
-            yearMonth = Number(value)
+            pickedYearMonth = Number(value)
           }}
         />
       </label>
@@ -688,7 +704,7 @@
           ariaLabel="Day of month"
           min={1}
           max={31}
-          bind:value={dayInMonthDay}
+          bind:value={() => dayInMonthDay, (value: number | null) => (pickedDayInMonthDay = value)}
           disabled={yearlyDayMode !== 'dayOfMonth'}
         />
         <div class="row">
@@ -707,7 +723,7 @@
             options={weekdayOptions}
             disabled={yearlyDayMode !== 'nthWeekday'}
             onchange={(value) => {
-              dayInMonthWeekday = value as Weekday
+              pickedDayInMonthWeekday = value as Weekday
             }}
           />
         </div>

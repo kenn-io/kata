@@ -347,6 +347,86 @@ describe('RecurrenceEditor — mode toggle', () => {
   })
 })
 
+describe('RecurrenceEditor — create mode follows the start date', () => {
+  afterEach(() => vi.useRealTimers())
+
+  function renderCreate() {
+    // Wednesday
+    vi.useFakeTimers({ toFake: ['Date'], now: new Date(2026, 11, 23, 12) })
+    const onCreate = vi.fn<CreateRecurrence>().mockResolvedValue(undefined)
+    render(RecurrenceEditorDialog, {
+      props: {
+        open: true,
+        mode: createMode,
+        actor: 'user-a',
+        onClose: vi.fn(),
+        onCreate,
+        onPatch: vi.fn(),
+      },
+    })
+    return onCreate
+  }
+
+  async function save(onCreate: ReturnType<typeof renderCreate>): Promise<string> {
+    await fireEvent.input(screen.getByLabelText(/Title/i), { target: { value: 'x' } })
+    await fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+    return onCreate.mock.calls[0]![1].rrule
+  }
+
+  // Monday
+  const pickMonday = () => pickStartDate('January 18, 2027', 1)
+
+  test.each([
+    ['week', 'FREQ=WEEKLY;INTERVAL=1;BYDAY=MO'],
+    ['month', 'FREQ=MONTHLY;INTERVAL=1;BYMONTHDAY=18'],
+    ['year', 'FREQ=YEARLY;INTERVAL=1;BYMONTH=1'],
+  ])('%s rule takes its day from the picked date', async (frequency, rrule) => {
+    const onCreate = renderCreate()
+    await chooseDropdown('Frequency', frequency)
+    await pickMonday()
+    expect(await save(onCreate)).toBe(rrule)
+  })
+
+  test('nth-weekday takes its weekday from the picked date', async () => {
+    const onCreate = renderCreate()
+    await chooseDropdown('Frequency', 'month')
+    await fireEvent.click(screen.getByLabelText(/On the/i))
+    await pickMonday()
+    expect(await save(onCreate)).toBe('FREQ=MONTHLY;INTERVAL=1;BYDAY=1MO')
+  })
+
+  test('keeps weekdays the user chose', async () => {
+    const onCreate = renderCreate()
+    await fireEvent.click(screen.getByRole('button', { name: 'Fri' }))
+    await pickMonday()
+    expect(await save(onCreate)).toBe('FREQ=WEEKLY;INTERVAL=1;BYDAY=WE,FR')
+  })
+
+  test('keeps a day of month the user chose', async () => {
+    const onCreate = renderCreate()
+    await chooseDropdown('Frequency', 'month')
+    await fireEvent.input(screen.getByLabelText('Day of month'), { target: { value: '5' } })
+    await pickMonday()
+    expect(await save(onCreate)).toBe('FREQ=MONTHLY;INTERVAL=1;BYMONTHDAY=5')
+  })
+
+  test('keeps a month the user chose', async () => {
+    const onCreate = renderCreate()
+    await chooseDropdown('Frequency', 'year')
+    await chooseDropdown('Month', 'March')
+    await pickMonday()
+    expect(await save(onCreate)).toBe('FREQ=YEARLY;INTERVAL=1;BYMONTH=3')
+  })
+
+  test('still follows the date after an untouched visit to Advanced', async () => {
+    const onCreate = renderCreate()
+    await fireEvent.click(screen.getByRole('button', { name: /Advanced/i }))
+    await fireEvent.click(screen.getByRole('button', { name: /Use Common mode/i }))
+    await pickMonday()
+    expect(await save(onCreate)).toBe('FREQ=WEEKLY;INTERVAL=1;BYDAY=MO')
+  })
+})
+
 describe('RecurrenceEditor (via dialog) — submit create', () => {
   test('happy path: builds {actor, rrule, dtstart, timezone, template} and calls onCreate; onClose fires on success', async () => {
     const onCreate = vi.fn<CreateRecurrence>().mockResolvedValue(undefined)
