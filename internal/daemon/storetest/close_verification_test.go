@@ -177,12 +177,12 @@ func TestCloseVerification_ConfirmationPredatesClaimEdit(t *testing.T) {
 		resp, raw := daemontest.EnvDoRaw(t, env, http.MethodPost, closeURL, payload, nil)
 		refusal := daemontest.AssertAPIError(t, resp.StatusCode, raw, http.StatusBadRequest, "validation")
 		assert.Contains(t, refusal.Error.Message, claim.Handle)
-		guidance := strings.ToLower(refusal.Error.Message + " " + refusal.Error.Hint)
-		assert.Contains(t, guidance, "no qualifying confirmation newer than the claim's last edit")
-		assert.Contains(t, guidance, "recheck")
-		assert.Contains(t, guidance, "new confirmation")
-		assert.Contains(t, refusal.Error.Hint, `--confirm `+claim.Handle+` -m "<what you rechecked>"`)
-		assert.Contains(t, guidance, "--force")
+		assert.Contains(t, refusal.Error.Message, "no qualifying confirmation newer than the claim's last edit")
+		assert.Contains(t, refusal.Error.Message, "recheck")
+		assert.Contains(t, refusal.Error.Message, "new confirmation")
+		assert.Contains(t, refusal.Error.Message, "own teammate name")
+		assert.Contains(t, refusal.Error.Message, "kata comment "+iss.ShortID+" --confirm "+claim.Handle+` -m "<what you rechecked>"`)
+		assert.Contains(t, refusal.Error.Message, "--force")
 	}
 
 	_, _, changed, err := env.DB.EditComment(t.Context(), db.EditCommentParams{
