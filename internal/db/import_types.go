@@ -125,11 +125,12 @@ type ImportBatchParams struct {
 	// to refresh only when observation, mapping, and issue timestamps match.
 	// Newer local edits remain authoritative. The public import API omits it.
 	ReconcileStatusForUnchanged bool
-	// SourceOwnsOwner marks the owner as source-owned: a source version newer
-	// than the mapping's last observation sets the owner even when a later local
-	// write, such as a comment, made the row newer. Other local scalars stay. The
-	// public import API omits it.
+	// SourceOwnsOwner reapplies the upstream assignee on each new source version,
+	// even when a local claim replaced an unchanged assignee.
 	SourceOwnsOwner bool
+	// SourceOwnsContent compares each field with its last imported value so local
+	// activity cannot hide upstream edits.
+	SourceOwnsContent bool `json:"-"`
 	// ImportStatusObservations atomically acknowledges source status observations
 	// with their issue import so retries cannot replay them over a later local
 	// status change.
@@ -158,22 +159,32 @@ type IssueSyncImportGuard struct {
 // source-side identifier used for upsert via import_mappings; CreatedAt and
 // UpdatedAt drive timestamp fidelity and source-vs-local conflict resolution.
 type ImportItem struct {
-	ExternalID string
+	ClearAssignmentExpiry bool `json:"-"`
+	ExternalID            string
 	// LegacyExternalIDs are alternate keys a prior version may have used for
 	// this same object. When no mapping exists under ExternalID, import upsert
 	// adopts a mapping found under one of these and re-keys it onto ExternalID,
 	// so a canonical-key change does not duplicate already-imported issues.
-	LegacyExternalIDs      []string
-	Title                  string
-	Body                   string
-	Author                 string
-	Owner                  *string
-	Priority               *int64
-	Status                 string
-	ClosedReason           *string
-	CreatedAt              time.Time
-	UpdatedAt              time.Time
-	ClosedAt               *time.Time
+	LegacyExternalIDs []string
+	Title             string
+	// SourceTitle and SourceBody omit presentation added by the importer.
+	// Nil uses Title and Body as supplied.
+	SourceTitle *string `json:"-"`
+	SourceBody  *string `json:"-"`
+	// TitlePrefix lets older GitHub snapshots recognize unedited titles.
+	TitlePrefix  string `json:"-"`
+	Body         string
+	Author       string
+	Owner        *string
+	Priority     *int64
+	Status       string
+	ClosedReason *string
+	CreatedAt    time.Time
+	UpdatedAt    time.Time
+	ClosedAt     *time.Time
+	// ClosedAtFromEdit marks an edit timestamp used in place of a missing close time.
+	ClosedAtFromEdit       bool `json:"-"`
+	UpdatedAtUnknown       bool `json:"-"`
 	Labels                 []string
 	Comments               []ImportComment
 	Links                  []ImportLink
@@ -224,17 +235,18 @@ type ImportItemResult struct {
 
 // ImportMapping mirrors a row in import_mappings.
 type ImportMapping struct {
-	ID              int64      `json:"id"`
-	Source          string     `json:"source"`
-	ExternalID      string     `json:"external_id"`
-	ObjectType      string     `json:"object_type"`
-	ProjectID       int64      `json:"project_id"`
-	IssueID         *int64     `json:"issue_id,omitempty"`
-	CommentID       *int64     `json:"comment_id,omitempty"`
-	LinkID          *int64     `json:"link_id,omitempty"`
-	Label           *string    `json:"label,omitempty"`
-	SourceUpdatedAt *time.Time `json:"source_updated_at,omitempty"`
-	ImportedAt      time.Time  `json:"imported_at"`
+	ID              int64           `json:"id"`
+	Source          string          `json:"source"`
+	ExternalID      string          `json:"external_id"`
+	ObjectType      string          `json:"object_type"`
+	ProjectID       int64           `json:"project_id"`
+	IssueID         *int64          `json:"issue_id,omitempty"`
+	CommentID       *int64          `json:"comment_id,omitempty"`
+	LinkID          *int64          `json:"link_id,omitempty"`
+	Label           *string         `json:"label,omitempty"`
+	SourceSnapshot  *SourceSnapshot `json:"-"`
+	SourceUpdatedAt *time.Time      `json:"source_updated_at,omitempty"`
+	ImportedAt      time.Time       `json:"imported_at"`
 }
 
 // ImportMappingParams carries values for inserting or updating a source
@@ -248,5 +260,6 @@ type ImportMappingParams struct {
 	CommentID       *int64
 	LinkID          *int64
 	Label           *string
+	SourceSnapshot  *SourceSnapshot `json:"-"`
 	SourceUpdatedAt *time.Time
 }

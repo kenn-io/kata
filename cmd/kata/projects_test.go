@@ -197,7 +197,7 @@ func TestProjectsShowArchivedProjectCarriesRestoreHint(t *testing.T) {
 	_, _, err = env.DB.RemoveProject(t.Context(), db.RemoveProjectParams{ProjectID: p.ID, Actor: "tester"})
 	require.NoError(t, err)
 
-	for _, selector := range []string{itoa(p.ID), "retired-project"} {
+	for _, selector := range []string{itoa(p.ID), "retired-project", "id:" + itoa(p.ID)} {
 		_, err = runCmdOutput(t, env, "projects", "show", selector)
 
 		ce := requireCLIError(t, err, ExitNotFound)
@@ -265,28 +265,79 @@ func TestProjects_ShowAgentDoesNotFetchStats(t *testing.T) {
 	assert.Equal(t, 0, statsRequests)
 }
 
-func TestProjects_ShowNumericIDDoesNotListProjects(t *testing.T) {
-	var listRequests int
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		switch r.URL.Path {
-		case "/api/v1/projects":
-			listRequests++
-			http.Error(w, "unexpected list request", http.StatusTeapot)
-		case "/api/v1/projects/1":
-			_, _ = w.Write([]byte(`{"project":{"id":1,"name":"kata"},"aliases":[]}`))
-		default:
-			http.NotFound(w, r)
+func TestProjectsNumericCollision(t *testing.T) {
+	for _, archived := range []string{"neither", "name"} {
+		t.Run(archived, func(t *testing.T) {
+			env := testenv.New(t)
+			ctx := t.Context()
+			orchard, err := env.DB.CreateProject(ctx, "orchard")
+			require.NoError(t, err)
+			n := itoa(orchard.ID)
+			numeric, err := env.DB.CreateProject(ctx, n)
+			require.NoError(t, err)
+			check := func(args ...string) {
+				t.Helper()
+				_, err := runCmdOutput(t, env, args...)
+				e := requireCLIError(t, err, ExitValidation)
+				assert.Contains(t, e.Message, "#"+n+" orchard")
+				assert.Contains(t, e.Message, "#"+itoa(numeric.ID)+" "+n)
+				assert.Contains(t, e.Message, "pass id:<ID> or name:<name>")
+			}
+			if archived == "name" {
+				_, _, err = env.DB.RemoveProject(ctx, db.RemoveProjectParams{ProjectID: numeric.ID, Actor: "tester"})
+				require.NoError(t, err)
+			}
+			check("projects", "rename", n, "garden")
+			check("projects", "show", n)
+			if archived != "neither" {
+				return
+			}
+			for _, project := range []db.Project{orchard, numeric} {
+				got, err := env.DB.ProjectByID(ctx, project.ID)
+				require.NoError(t, err)
+				assert.Equal(t, project.Name, got.Name)
+			}
+			requireCmdOutput(t, env, "projects", "rename", "id:"+n, "garden")
+			requireCmdOutput(t, env, "projects", "rename", "name:"+n, "grove")
+			garden, err := env.DB.ProjectByName(ctx, "garden")
+			require.NoError(t, err)
+			assert.Equal(t, orchard.ID, garden.ID)
+			grove, err := env.DB.ProjectByName(ctx, "grove")
+			require.NoError(t, err)
+			assert.Equal(t, numeric.ID, grove.ID)
+		})
+	}
+}
+
+func TestProjectsLiteralPrefixes(t *testing.T) {
+	projects := []projectRef{
+		{ID: 1, Name: "x"},
+		{ID: 2, Name: "id:1"},
+		{ID: 3, Name: "name:x"},
+		{ID: 4, Name: "999999", Aliases: []projectAliasRef{{AliasIdentity: "github.com/example/123"}}},
+		{ID: 5, Name: "id:999999"},
+	}
+	for _, tc := range []struct {
+		selector string
+		want     *projectRef
+	}{
+		{"id:1", &projects[0]},
+		{"name:x", &projects[0]},
+		{"id:2", &projects[1]},
+		{"id:999999", nil},
+		{"name:id:1", &projects[1]},
+		{"name:name:x", &projects[2]},
+		{"999999", &projects[3]},
+		{"123", nil},
+	} {
+		got, err := resolveProjectSelectorFromRefs(tc.selector, projects)
+		if tc.want == nil {
+			_ = requireCLIError(t, err, ExitNotFound)
+			continue
 		}
-	}))
-	t.Cleanup(srv.Close)
-
-	resetFlags(t)
-	stdout, _, err := executeRootCapture(t, contextWithBaseURL(t.Context(), srv.URL),
-		"--agent", "projects", "show", "1")
-	require.NoError(t, err)
-
-	assert.Equal(t, "OK projects count=1\n- project=kata id=1\n", stdout)
-	assert.Equal(t, 0, listRequests)
+		require.NoError(t, err, tc.selector)
+		assert.Equal(t, *tc.want, got, tc.selector)
+	}
 }
 
 func TestProjects_RestoreArchivedProjectByName(t *testing.T) {

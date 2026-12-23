@@ -2050,8 +2050,10 @@ an `issue.published` event naming the actor, provider, and remote identity.
 Repeating a completed adoption records nothing. Ordinary imports then manage
 its content using that provider's existing formatting and source-newer rules.
 Publishing does not change the status-sync mode, add a binding, or enable later
-outbound title/body edits. Assignees, labels, comments,
-parents, dates, and custom fields are not copied.
+outbound title/body edits. Priority, assignees, labels, comments,
+parents, dates, and custom fields are not copied. Except on TickTick, later
+imports keep the issue's Kata priority until it changes in the provider, and its
+owner until the provider assigns someone.
 
 If a create response was lost and you edited the native issue while publication
 was in flight, an upstream edit made before adoption is not imported. The local
@@ -2149,9 +2151,10 @@ unknown.
 Notion completion maps to closed/done, and other statuses map to open. Local
 changes update Notion status only through explicit close and reopen events
 accepted while `--status-sync=two-way` is configured; other local fields stay in
-Kata. Equal or older source observations preserve local scalar edits, while
-newer Notion imports can overwrite those fields and clear local priority because
-Notion supplies nil priority. Deletion and archive reconciliation, dates,
+Kata. A field you changed only in Kata keeps your value, and Notion wins when
+both sides change the same field. A local comment or label doesn't block a
+Notion edit or close, and a local priority stays because Notion sync sends none.
+Deletion and archive reconciliation, dates,
 comments, relations, and outbound fields other than status are outside v1. For
 setup, limits, and recovery, see the
 [Notion sync operating guide](../operations/notion-sync.md).
@@ -2451,6 +2454,32 @@ kata projects purge <project> --force --confirm "PURGE <project>" [--reason TEXT
 kata projects detach <alias-identity>
 kata projects rewrite-author [<project>] --from <old-author> --to <new-author>
 ```
+
+In these commands, `<project>`, `<source>`, and `<target>` accept a name, numeric
+ID, or alias. If a number is one project's ID and another project's name, the
+command stops before changing anything and lists both. Pass `id:2` for the
+project whose ID is 2, or `name:2` for the project named `2`:
+
+```text
+project selector "2" is ambiguous: #2 orchard, #5 2; pass id:<ID> or name:<name>
+```
+
+Archived projects count when Kata checks a bare number for this conflict.
+
+The same rules apply to the project you pass to:
+
+- `kata move`, including `--refs-from` targets
+- `kata projects access`
+- `kata cron access`, `kata cron copy --to-project`, and `kata cron` commands
+  that use `--project`
+- `--map-issue` targets in `kata cron import` and `copy`, such as `2#abc4`
+- `kata federation enable <project>` and `kata federation enroll <project>`, as
+  an argument only
+- `kata federation leave`, as an argument or with `--project`
+
+`kata federation enable --project` and `kata federation enroll --project` take a
+literal project name, so `--project 2` means the project named `2`, never the
+project whose ID is 2.
 
 `projects create` creates or returns an active daemon project by name without
 writing workspace files, attaching aliases, or changing `.kata.toml`. Use it for

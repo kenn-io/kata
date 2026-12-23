@@ -143,6 +143,9 @@ func linearPublicationObservation(cfg Config, schema statusSchema, raw jsontext.
 	if err != nil {
 		return remote, err
 	}
+	if issue.AssigneeID == "" {
+		remote.SourceSnapshot = &db.SourceSnapshot{KeepPublishedOwner: true}
+	}
 	remote.Status = obs.Status
 	remote.RawStatus = obs.RawStatus
 	remote.ClosedReason = obs.ClosedReason

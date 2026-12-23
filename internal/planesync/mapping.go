@@ -30,7 +30,7 @@ func BuildImportBatch(sourceKey string, c Config, project Project, states []Stat
 	if err != nil {
 		return db.ImportBatchParams{}, err
 	}
-	batch := db.ImportBatchParams{Source: sourceKey, Actor: "plane-sync", ReconcileLabelsForUnchanged: map[string][]string{}, ReconcileStatusForUnchanged: true, Items: make([]db.ImportItem, 0, len(items))}
+	batch := db.ImportBatchParams{Source: sourceKey, Actor: "plane-sync", SourceOwnsContent: true, ReconcileLabelsForUnchanged: map[string][]string{}, ReconcileStatusForUnchanged: true, Items: make([]db.ImportItem, 0, len(items))}
 	bytes := 0
 	for _, row := range items {
 		id, err := CanonicalID(row.ID)
@@ -65,6 +65,7 @@ func BuildImportBatch(sourceKey string, c Config, project Project, states []Stat
 			title = "(untitled)"
 		}
 		item := db.ImportItem{ExternalID: "work-item:" + id, Title: title, Body: body + "\n---\nImported from Plane: " + link, Author: "plane-unknown", Status: "open", Priority: row.Priority, CreatedAt: row.CreatedAt.UTC().Truncate(time.Millisecond), UpdatedAt: row.UpdatedAt.UTC().Truncate(time.Millisecond)}
+		item.SourceTitle, item.SourceBody = &row.Name, &body
 		if c.UseTitlePrefix() {
 			item.Title = fmt.Sprintf("[Plane %s-%d] %s", project.Identifier, row.SequenceID, title)
 		} else {
@@ -94,6 +95,7 @@ func BuildImportBatch(sourceKey string, c Config, project Project, states []Stat
 			}
 			item.ClosedReason = &reason
 			item.ClosedAt = new(item.UpdatedAt)
+			item.ClosedAtFromEdit = true
 		}
 		raw, err := json.Marshal(item)
 		if err != nil {

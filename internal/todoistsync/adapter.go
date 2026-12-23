@@ -86,11 +86,9 @@ func (a *Adapter) Prepare(ctx context.Context, binding db.IssueSyncBinding, star
 	return prepared, nil
 }
 
-// versionUnknownUpdates keeps a task whose updated_at Todoist reports as null
-// at its imported issue's source version instead of an older fallback. At that
-// version, import still applies a status change or a title-prefix change while
-// the issue has no newer local edit. It applies only once the issue has
-// reached that version.
+// versionUnknownUpdates keeps tasks with a null updated_at at their last
+// imported source version. Once the issue reaches that version, imports can
+// apply title, label, status, and title-prefix changes.
 func (a *Adapter) versionUnknownUpdates(ctx context.Context, binding db.IssueSyncBinding, batch *db.ImportBatchParams, tasks []Task) error {
 	unknown := map[string]bool{}
 	for _, t := range tasks {

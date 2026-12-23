@@ -9921,6 +9921,9 @@ components:
         from_status:
           description: Current status of the from_issue_uid issue.
           type: string
+        from_title:
+          description: Current title of the from_issue_uid issue. Present only in selected.links.
+          type: string
         id:
           format: int64
           type: integer
@@ -9933,6 +9936,9 @@ components:
           type: string
         to_status:
           description: Current status of the to_issue_uid issue.
+          type: string
+        to_title:
+          description: Current title of the to_issue_uid issue. Present only in selected.links.
           type: string
         type:
           type: string
@@ -10189,7 +10195,7 @@ components:
       type: object
 info:
   title: kata
-  version: 0.152.0
+  version: 0.153.0
 openapi: 3.1.0
 paths:
   /api/v1/audit/closes:

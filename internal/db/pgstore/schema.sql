@@ -697,7 +697,7 @@ LANGUAGE plpgsql IMMUTABLE STRICT SET search_path FROM CURRENT AS $$
 BEGIN
   RETURN to_tsvector('kata_simple_unaccent', kata_search_text(value)) || strip(to_tsvector('kata_simple_unaccent', value));
 EXCEPTION WHEN program_limit_exceeded THEN
-  -- Keep documents that fit before schema 66 searchable by their original words.
+  -- Keep documents that fit before schema 68 searchable by their original words.
   RETURN to_tsvector('kata_simple_unaccent', value);
 END $$;
 
@@ -745,6 +745,7 @@ CREATE TABLE import_mappings (
   observed_status_at TEXT,
   pending_event_uid  TEXT,
   remote_locator     TEXT,
+  source_snapshot       TEXT,
   UNIQUE(source, external_id, object_type, project_id),
   CHECK (length(trim(source)) > 0),
   CHECK (length(trim(external_id)) > 0),
