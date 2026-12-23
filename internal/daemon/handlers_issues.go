@@ -111,6 +111,13 @@ func parseMetaFilters(raw []string) ([]db.MetaFilter, error) {
 	return out, nil
 }
 
+func validateOptionalOwner(owner *string) error {
+	if owner != nil && *owner != "" && strings.TrimSpace(*owner) == "" {
+		return api.NewError(400, "validation", "owner must be non-empty", "", nil)
+	}
+	return nil
+}
+
 func validateIssueTitle(title string) error {
 	if strings.TrimSpace(title) == "" {
 		return api.NewError(400, "validation",
@@ -182,6 +189,9 @@ func registerIssuesHandlers(humaAPI huma.API, cfg ServerConfig) {
 			return nil, err
 		}
 		if err := validateIssueTitle(in.Body.Title); err != nil {
+			return nil, err
+		}
+		if err := validateOptionalOwner(in.Body.Owner); err != nil {
 			return nil, err
 		}
 		reportLookalikes := in.Body.Lookalikes == "report"
@@ -607,6 +617,9 @@ func editIssueHandler(cfg ServerConfig) func(context.Context, *api.EditIssueRequ
 				"choose one", nil)
 		}
 		if err := validatePriorityRange(in.Body.SetPriority); err != nil {
+			return nil, err
+		}
+		if err := validateOptionalOwner(in.Body.Owner); err != nil {
 			return nil, err
 		}
 		if in.Body.Title != nil {
