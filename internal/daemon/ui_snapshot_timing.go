@@ -79,7 +79,7 @@ func recordUpstreamSnapshotTimings(ctx context.Context, headers []string) {
 	}
 	seen := make(map[string]bool)
 	for _, header := range headers {
-		for _, field := range strings.Split(header, ",") {
+		for field := range strings.SplitSeq(header, ",") {
 			parts := strings.Split(strings.TrimSpace(field), ";")
 			if len(parts) != 2 || !strings.HasPrefix(parts[1], "dur=") {
 				continue
