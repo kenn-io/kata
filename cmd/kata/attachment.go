@@ -15,12 +15,14 @@ import (
 	"strings"
 
 	"github.com/spf13/cobra"
+	"go.kenn.io/kit/atomicfile"
+
 	"go.kenn.io/kata/internal/metadata"
 	"go.kenn.io/kata/internal/textsafe"
-	"go.kenn.io/kit/atomicfile"
 )
 
-func newAttachmentCmd() *cobra.Command {
+// newAttachmentCmd adds setup, which prepares the daemon that stores the files.
+func newAttachmentCmd(setup *cobra.Command) *cobra.Command {
 	root := &cobra.Command{Use: "attachments", Short: "attach and download issue files"}
 	for _, action := range []string{"add", "ls", "get", "rm"} {
 		var output string
@@ -104,7 +106,7 @@ func newAttachmentCmd() *cobra.Command {
 	}
 	root.AddCommand(newAttachmentLinkCmd())
 	parent := &cobra.Command{Use: "docbank", Short: "work with Docbank files"}
-	parent.AddCommand(root, newDocbankSetupCmd())
+	parent.AddCommand(root, setup)
 	return parent
 }
 func resolveAttachmentSuffix(ids []string, suffix string) (string, error) {

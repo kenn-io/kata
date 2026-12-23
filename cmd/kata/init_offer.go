@@ -2,6 +2,7 @@ package main
 
 import (
 	"bufio"
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -10,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/spf13/cobra"
+
 	"go.kenn.io/kata/internal/config"
 	kataclient "go.kenn.io/kata/pkg/client"
 	"go.kenn.io/kata/pkg/client/generated"
@@ -51,6 +53,12 @@ func canOfferInit(cmd *cobra.Command, start string) bool {
 	return err == nil
 }
 
+// linkFolder runs kata init for start and returns what init printed. The init
+// command sets it, because init depends on the code that offers it.
+var linkFolder = func(context.Context, string, string) (string, error) {
+	return "", errors.New("kata init is not part of this command")
+}
+
 // askToInit asks on stderr and, on yes, runs kata init for start with the
 // --workspace limits and --as actor. It reports whether init ran.
 func askToInit(cmd *cobra.Command, a daemonAPI, start string) (bool, error) {
@@ -64,12 +72,7 @@ func askToInit(cmd *cobra.Command, a daemonAPI, start string) (bool, error) {
 	if !isYes(line) {
 		return false, nil
 	}
-	var opts initOptions
-	if err := checkExplicitWorkspaceBinding(start, &opts); err != nil {
-		return false, err
-	}
-	actor, _ := resolveActor(a.ctx, flags.As, nil)
-	out, err := callInit(a.ctx, a.baseURL, start, callInitOpts{Actor: actor, SkipLocalWrites: opts.SkipLocalWrites})
+	out, err := linkFolder(a.ctx, a.baseURL, start)
 	if err != nil {
 		return false, err
 	}

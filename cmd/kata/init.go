@@ -13,16 +13,18 @@ import (
 	"strings"
 
 	"github.com/spf13/cobra"
+
 	kataclient "go.kenn.io/kata/pkg/client"
 	"go.kenn.io/kata/pkg/client/generated"
+
+	"go.kenn.io/kit/atomicfile"
+	"go.kenn.io/kit/fslink"
+	"go.kenn.io/kit/pathresolve"
 
 	"go.kenn.io/kata/internal/agentguide"
 	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/textsafe"
-	"go.kenn.io/kit/atomicfile"
-	"go.kenn.io/kit/fslink"
-	"go.kenn.io/kit/pathresolve"
 )
 
 // initOptions holds the flags specific to `kata init`.
@@ -89,17 +91,17 @@ func (e *cliError) Unwrap() error { return e.cause }
 type errKind string
 
 const (
-	kindUsage         errKind = "usage"
-	kindValidation    errKind = "validation"
-	kindNotFound      errKind = "not_found"
-	kindConflict      errKind = "conflict"
-	kindConfirm       errKind = "confirm"
+	kindUsage             errKind = "usage"
+	kindValidation        errKind = "validation"
+	kindNotFound          errKind = "not_found"
+	kindConflict          errKind = "conflict"
+	kindConfirm           errKind = "confirm"
 	kindDaemonUnavail     errKind = "daemon_unavailable"
 	kindServerBusy        errKind = "server_busy"
 	kindFederationOffline errKind = "federation_offline"
 	kindClaimPending      errKind = "claim_pending"
 	kindInternal          errKind = "internal"
-	kindChecksFailed  errKind = "checks_failed"
+	kindChecksFailed      errKind = "checks_failed"
 )
 
 // kindForExit maps an exit code to the conventional errKind. Used when
@@ -137,6 +139,18 @@ func kindForStatus(status int) errKind {
 		return kindConfirm
 	}
 	return kindInternal
+}
+
+func init() { linkFolder = initForOffer }
+
+// initForOffer runs kata init with the --workspace limits and --as actor.
+func initForOffer(ctx context.Context, baseURL, start string) (string, error) {
+	var opts initOptions
+	if err := checkExplicitWorkspaceBinding(start, &opts); err != nil {
+		return "", err
+	}
+	actor, _ := resolveActor(ctx, flags.As, nil)
+	return callInit(ctx, baseURL, start, callInitOpts{Actor: actor, SkipLocalWrites: opts.SkipLocalWrites})
 }
 
 // checkExplicitWorkspaceBinding refuses an explicit --workspace whose binding

@@ -15,6 +15,7 @@ import (
 	"syscall"
 
 	"github.com/spf13/cobra"
+
 	"go.kenn.io/kata/internal/gctune"
 )
 
@@ -43,7 +44,9 @@ var errorCommandName string
 // Foreground daemons retain the runtime's panic handling, including its stack.
 var daemonProcessEntered bool
 
-func newRootCmd() *cobra.Command {
+// newRoot builds the kata command around the subcommands that build returns. It
+// calls build after it clears the global flags.
+func newRoot(build func() []*cobra.Command) *cobra.Command {
 	flags = globalFlags{}
 	runEEntered = false
 	errorCommandName = ""
@@ -120,7 +123,16 @@ func newRootCmd() *cobra.Command {
 	// FlagErrorFunc is inherited from the root.
 	cmd.SetFlagErrorFunc(translateFlagError)
 
-	subs := []*cobra.Command{
+	cmd.AddCommand(build()...)
+	cmd.AddCommand(newCLICmd(cmd))
+	applyRootHelp(cmd)
+	return cmd
+}
+
+func newRootCmd() *cobra.Command { return newRoot(commands) }
+
+func commands() []*cobra.Command {
+	return []*cobra.Command{
 		newDaemonCmd(),
 		newConnectorCmd(),
 		newBridgeCmd(),
@@ -162,7 +174,7 @@ func newRootCmd() *cobra.Command {
 		newSyncCmd(),
 		newFederationCmd(),
 		newCronCmd(),
-		newAttachmentCmd(),
+		newAttachmentCmd(newDocbankSetupCmd()),
 		newEventsCmd(),
 		newExportCmd(),
 		newImportCmd(),
@@ -182,10 +194,6 @@ func newRootCmd() *cobra.Command {
 		newVersionCmd(),
 		newWebAssetsCheckCmd(),
 	}
-	cmd.AddCommand(subs...)
-	cmd.AddCommand(newCLICmd(cmd))
-	applyRootHelp(cmd)
-	return cmd
 }
 
 // init restores the collector that internal/gctune switched off for package
