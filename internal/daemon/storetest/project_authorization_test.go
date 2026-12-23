@@ -2043,18 +2043,18 @@ func TestProjectAccessCloseHintConcealsPrivateParent(t *testing.T) {
 
 func TestProjectAccessCloseHintConcealsPrivateDependent(t *testing.T) {
 	projectAccessBackends(t, func(t *testing.T, store db.Storage) {
-		f := newProjectAccessFixture(t, store)
-		next, _, err := store.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: f.public.ID, Title: "Replacement", Author: "member"})
+		f := daemontest.NewProjectAccessFixture(t, store)
+		next, _, err := store.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: f.Public.ID, Title: "Replacement", Author: "member"})
 		require.NoError(t, err)
-		_, err = store.CreateLink(t.Context(), db.CreateLinkParams{FromIssueID: f.visible.ID, ToIssueID: f.issue.ID, Type: "blocks", Author: "member"})
+		_, err = store.CreateLink(t.Context(), db.CreateLinkParams{FromIssueID: f.Visible.ID, ToIssueID: f.Issue.ID, Type: "blocks", Author: "member"})
 		require.NoError(t, err)
-		path := fmt.Sprintf("/api/v1/projects/%d/issues/%s/actions/close", f.public.ID, f.visible.ShortID)
+		path := fmt.Sprintf("/api/v1/projects/%d/issues/%s/actions/close", f.Public.ID, f.Visible.ShortID)
 		body := map[string]any{"reason": "duplicate", "message": "Completed the requested behavior with concrete review evidence.", "evidence": []map[string]string{{"type": "duplicate-of", "issue_ref": next.ShortID}}}
-		status, _, response := f.request(t, http.MethodPost, path, "nonmember", body, nil)
+		status, _, response := f.Request(t, http.MethodPost, path, "nonmember", body, nil)
 		require.Equal(t, http.StatusOK, status, string(response))
 		assert.NotContains(t, string(response), `"unblocked"`)
-		assert.NotContains(t, string(response), f.issue.UID)
-		assert.NotContains(t, string(response), f.private.Name)
+		assert.NotContains(t, string(response), f.Issue.UID)
+		assert.NotContains(t, string(response), f.Private.Name)
 	})
 }
 
