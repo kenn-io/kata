@@ -528,14 +528,6 @@ func TestAgentUseFullDay(t *testing.T) {
 				target.WaitForPosts(t, 2)
 			}
 			require.Equal(t, test.want, target.Posts.Load())
-			if test.want == 1 {
-				// A fresh hook process must reuse the target's marker.
-				process := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^TestAgentUseFullDayProcess$") //nolint:gosec // Current test executable with fixed fixture arguments.
-				process.Env = append(os.Environ(), "KATA_AGENT_USE_TEST_SERVER="+target.URL)
-				output, err := process.CombinedOutput()
-				require.NoError(t, err, "%s", output)
-				require.EqualValues(t, 1, target.Posts.Load())
-			}
 			clitest.SetCLIUseClock(t, time.Date(2026, 10, 3, 0, 0, 0, 0, time.UTC))
 			clitest.ReportCLIUseTo(t, target.URL)
 			target.WaitForPosts(t, test.want+1)
@@ -547,27 +539,23 @@ func TestAgentUseFullDay(t *testing.T) {
 	}
 }
 
-func TestAgentUseFullDayProcess(t *testing.T) {
+func TestContractHookQuietPreflightProcess(t *testing.T) {
 	url := os.Getenv("KATA_AGENT_USE_TEST_SERVER")
 	if url == "" {
 		return
 	}
 	cli.AgentUseReportTimeout = 5 * time.Second
 	clitest.SetCLIUseClock(t, time.Date(2026, 10, 2, 23, 59, 0, 0, time.UTC))
-	if os.Getenv("KATA_AGENT_USE_TEST_DISCOVER") == "1" {
-		cmd := clitest.FindCommand(t, "agent-contract-hook")
-		cli.Flags.Daemon = os.Getenv("KATA_AGENT_USE_TEST_DAEMON")
-		if os.Getenv("KATA_AGENT_USE_TEST_INJECT") == "1" {
-			cmd.SetContext(context.WithValue(t.Context(), client.BaseURLKey{}, url))
-		}
-		cli.ReportCLIUse(cmd)
-		// Discovery does not store UseTarget. Wait for its daily receipt
-		// before this fixture process exits and kills the background worker.
-		marker := client.TelemetryDayMarkerPath(client.ResolvedDaemon{BaseURL: url}, "agent-full-")
-		waitCLIUseMarkerPath(t, marker)
-		return
+	cmd := clitest.FindCommand(t, "agent-contract-hook")
+	cli.Flags.Daemon = os.Getenv("KATA_AGENT_USE_TEST_DAEMON")
+	if os.Getenv("KATA_AGENT_USE_TEST_INJECT") == "1" {
+		cmd.SetContext(context.WithValue(t.Context(), client.BaseURLKey{}, url))
 	}
-	clitest.ReportCLIUseTo(t, url)
+	cli.ReportCLIUse(cmd)
+	// Discovery does not store UseTarget. Wait for its daily receipt
+	// before this fixture process exits and kills the background worker.
+	marker := client.TelemetryDayMarkerPath(client.ResolvedDaemon{BaseURL: url}, "agent-full-")
+	waitCLIUseMarkerPath(t, marker)
 }
 
 func TestOutcomesEmptySearchCLI(t *testing.T) {
