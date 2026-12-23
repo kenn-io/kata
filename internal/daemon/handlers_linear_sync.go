@@ -27,7 +27,7 @@ func linearSyncEnableRemoteError(err error, message string) error {
 		return api.NewError(http.StatusGatewayTimeout, "linear_timeout", context.DeadlineExceeded.Error(), "", nil)
 	}
 	if status, ok := errors.AsType[*issuesync.StatusError](err); ok && status.HTTPStatus == http.StatusUnauthorized {
-		return linearSyncValidation("Linear rejected the API key or token (HTTP 401)")
+		return linearSyncValidation("Linear rejected the API key or token (HTTP 401); give the daemon a valid one that matches [linear_sync].auth_type, then restart it")
 	}
 	return linearSyncValidation(message)
 }
@@ -124,7 +124,7 @@ func linearSyncEnableParams(ctx context.Context, cfg ServerConfig, in *api.Enabl
 	defer cancel()
 	session, err := linearSyncFetcher(cfg).ForRun(ctx, resolved)
 	if err != nil {
-		return empty, linearSyncEnableRemoteError(err, "Linear credentials are unavailable; configure the daemon token environment variable")
+		return empty, linearSyncEnableRemoteError(err, "Linear API key or token is missing or malformed; set KATA_LINEAR_TOKEN (or the variable named by [linear_sync].token_env) in the daemon's environment, then restart the daemon")
 	}
 	if resolved.StatusSync == "two-way" {
 		if _, ok := session.(linearsync.StatusSession); !ok {

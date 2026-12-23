@@ -199,7 +199,7 @@ func TestNotionEnablePreservesContextErrors(t *testing.T) {
 			require.Equal(t, status, resp.StatusCode, string(raw))
 			require.Contains(t, string(raw), tc.want.Error())
 			require.NotContains(t, string(raw), "private")
-			require.NotContains(t, string(raw), "credentials are unavailable")
+			require.NotContains(t, string(raw), "token is missing")
 			require.NotContains(t, string(raw), "cannot access Notion")
 			require.Zero(t, h.wakes.Load())
 		})
@@ -302,7 +302,7 @@ func TestNotionEnableForeignBindingPrecedesCredentialResolution(t *testing.T) {
 			h.fetcher.credentialErr = errors.New("credentials unavailable")
 			resp, body := postJSON(t, h.server, issueSyncEndpoint(h.project.ID, "notion", "enable"), notionEnableBody())
 			assertAPIError(t, resp.StatusCode, body, http.StatusBadRequest, "validation")
-			require.NotContains(t, string(body), "credentials are unavailable")
+			require.NotContains(t, string(body), "token is missing")
 			require.Zero(t, h.fetcher.forRunCalls.Load())
 			require.Zero(t, h.fetcher.databaseCalls.Load())
 			require.Zero(t, h.fetcher.sourceCalls.Load())
@@ -607,8 +607,8 @@ func TestNotionRouteAuthority(t *testing.T) {
 func TestNotionEnableProviderErrors(t *testing.T) {
 	h := newNotionLifecycleHarness(t, nil)
 	for status, want := range map[int]string{
-		http.StatusUnauthorized: "Notion rejected the token (HTTP 401)",
-		http.StatusNotFound:     "share the database with the integration",
+		http.StatusUnauthorized: "Notion rejected the token (HTTP 401); give the daemon a valid token, then restart it",
+		http.StatusNotFound:     "cannot access Notion data source (HTTP 404); share the database with the Notion integration that owns the token, or correct the ID",
 	} {
 		h.fetcher.schemaErr = fmt.Errorf("private-token: %w", &issuesync.StatusError{HTTPStatus: status, Message: "private-response"})
 		resp, raw := postJSON(t, h.server, issueSyncEndpoint(h.project.ID, "notion", "enable"), notionEnableBody())
@@ -627,7 +627,7 @@ func TestNotionEnableDefaultClientUsesDaemonTokenEnv(t *testing.T) {
 	})
 	resp, raw := postJSON(t, h.server, issueSyncEndpoint(h.project.ID, "notion", "enable"), notionEnableBody())
 	require.Equal(t, 400, resp.StatusCode, string(raw))
-	require.Contains(t, string(raw), "credentials are unavailable")
+	require.Contains(t, string(raw), "Notion token is missing; set KATA_NOTION_TOKEN")
 	require.NotContains(t, string(raw), "unrelated-default-secret")
 	require.Zero(t, h.wakes.Load())
 }

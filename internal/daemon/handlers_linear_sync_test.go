@@ -176,7 +176,7 @@ func TestLinearEnableRemoteFailureAndIdentity(t *testing.T) {
 			require.Equal(t, want, resp.StatusCode, string(raw))
 			require.NotContains(t, string(raw), "example-secret")
 			if kind == "unauthorized" {
-				require.Contains(t, string(raw), "Linear rejected the API key or token (HTTP 401)")
+				require.Contains(t, string(raw), "Linear rejected the API key or token (HTTP 401); give the daemon a valid one that matches [linear_sync].auth_type, then restart it")
 			}
 			_, err = d.db.IssueSyncBindingByProject(t.Context(), p.ID)
 			require.ErrorIs(t, err, db.ErrNotFound)

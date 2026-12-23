@@ -29,9 +29,9 @@ func notionSyncEnableRemoteError(err error, validationMessage string) error {
 	if status, ok := errors.AsType[*issuesync.StatusError](err); ok {
 		switch status.HTTPStatus {
 		case http.StatusUnauthorized:
-			return notionSyncValidation("Notion rejected the token (HTTP 401)")
+			return notionSyncValidation("Notion rejected the token (HTTP 401); give the daemon a valid token, then restart it")
 		case http.StatusNotFound:
-			return notionSyncValidation(validationMessage + " (HTTP 404); check the ID and share the database with the integration")
+			return notionSyncValidation(validationMessage + " (HTTP 404); share the database with the Notion integration that owns the token, or correct the ID")
 		}
 	}
 	return notionSyncValidation(validationMessage)
@@ -172,7 +172,7 @@ func notionSyncEnableParams(ctx context.Context, cfg ServerConfig, in *api.Enabl
 	}
 	session, err := notionSyncFetcher(cfg).ForRun(ctx)
 	if err != nil {
-		return empty, notionSyncEnableRemoteError(err, "Notion credentials are unavailable; configure the daemon token environment variable")
+		return empty, notionSyncEnableRemoteError(err, "Notion token is missing; set KATA_NOTION_TOKEN (or the variable named by [notion_sync].token_env) in the daemon's environment, then restart the daemon")
 	}
 	if hasDatabase {
 		container, err := session.Database(ctx, database)
@@ -193,7 +193,7 @@ func notionSyncEnableParams(ctx context.Context, cfg ServerConfig, in *api.Enabl
 	}
 	schema, err := session.DataSource(ctx, source)
 	if err != nil {
-		return empty, notionSyncEnableRemoteError(err, "cannot access Notion data source schema")
+		return empty, notionSyncEnableRemoteError(err, "cannot access Notion data source")
 	}
 	selectors.StatusProperty = stringsIn["status_property"]
 	selectors.AssigneeProperty = stringsIn["assignee_property"]
