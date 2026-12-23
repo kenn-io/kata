@@ -175,10 +175,10 @@ imports it as a separate issue.
   date counts for the previous occurrence. In two-way mode, Kata drops it
   without sending it to TickTick. A close made after the issue shows the new
   date is kept.
-- **A later edit can drop a kept close once.** In two-way mode, the status check
-  can lag behind the import after a failed read or in a project with more than
-  100 linked issues. If you close before it records the new date, a TickTick edit
-  can drop the close and reopen the issue. Close it again and it stays closed.
+- **A later edit can drop a kept close once.** In two-way mode, an issue can show
+  a new date before the status check records it. If you close the issue in
+  between, a TickTick edit can drop the close and reopen the issue. Close it
+  again and it stays closed.
 - **Rescheduling also reopens the issue.** Kata cannot tell a postponed task
   from a new occurrence. A task synced while open and repeating still does this
   after it stops repeating.
