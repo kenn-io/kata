@@ -115,3 +115,41 @@ func TestSearchFTS_PunctuationLexemes(t *testing.T) {
 		})
 	}
 }
+
+// Building a comment's search vector is most of the cost of matching comments,
+// so adding search words must not build it again.
+func TestSearchFTSCommentVectorCostIgnoresWordCount(t *testing.T) {
+	ctx := t.Context()
+	dsn, cleanup := pgstoretest.NewDatabase(t, ctx)
+	t.Cleanup(cleanup)
+	store, err := pgstore.Open(ctx, dsn)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, store.Close()) })
+	project, err := store.CreateProject(ctx, "example-project")
+	require.NoError(t, err)
+	issue, _, err := store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: "example", Author: "tester"})
+	require.NoError(t, err)
+	_, _, err = store.CreateComment(ctx, db.CreateCommentParams{IssueID: issue.ID, Body: "server error request counted", Author: "tester"})
+	require.NoError(t, err)
+	// Count the search-text calls made for the comment body.
+	_, err = store.ExecContext(ctx, `CREATE SEQUENCE comment_reads;
+CREATE OR REPLACE FUNCTION kata_search_text(value text) RETURNS text LANGUAGE plpgsql IMMUTABLE AS $$
+BEGIN
+  IF value LIKE '%counted' THEN PERFORM nextval('comment_reads'); END IF;
+  RETURN value;
+END $$`)
+	require.NoError(t, err)
+	reads := func(query string) (count int) {
+		_, err := store.ExecContext(ctx, "ALTER SEQUENCE comment_reads RESTART")
+		require.NoError(t, err)
+		hits, err := store.SearchFTS(ctx, db.SearchFTSParams{ProjectID: project.ID, Query: query})
+		require.NoError(t, err)
+		require.Len(t, hits, 1)
+		require.NoError(t, store.QueryRowContext(ctx,
+			"SELECT CASE WHEN is_called THEN last_value ELSE 0 END FROM comment_reads").Scan(&count))
+		return count
+	}
+	one := reads("server")
+	require.Positive(t, one)
+	require.Equal(t, one, reads("server error request"))
+}

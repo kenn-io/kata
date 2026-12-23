@@ -25,6 +25,15 @@ type searchFTSRequest struct {
 	any    bool
 }
 
+// commentWordHits matches and ranks comments for each term. A comment's search
+// vector is costly to build, so matching comments keep theirs for every term.
+const commentWordHits = `
+ UNION ALL (WITH comment_vectors AS MATERIALIZED (
+ SELECT i.id AS issue_id, to_tsvector('kata_simple_unaccent', kata_search_text(c.body)) || strip(to_tsvector('kata_simple_unaccent', c.body)) AS tsv
+ FROM comments c JOIN issues i ON i.id = c.issue_id
+ WHERE (to_tsvector('kata_simple_unaccent', kata_search_text(c.body)) || strip(to_tsvector('kata_simple_unaccent', c.body))) @@ ANY(ARRAY(SELECT q FROM terms)) AND %s
+ ) SELECT v.issue_id, terms.word, ts_rank_cd(v.tsv, terms.q), true FROM terms JOIN comment_vectors v ON v.tsv @@ terms.q)`
+
 func (s *Store) searchFTS(ctx context.Context, request searchFTSRequest) ([]db.SearchCandidate, error) {
 	queryText := strings.TrimSpace(request.params.Query)
 	if queryText == "" {
@@ -78,11 +87,7 @@ func (s *Store) searchFTS(ctx context.Context, request searchFTSRequest) ([]db.S
 	commentHits := ""
 	phraseTerms := ""
 	if !request.any {
-		commentHits = fmt.Sprintf(`
- UNION ALL
- SELECT i.id, terms.word, ts_rank_cd((to_tsvector('kata_simple_unaccent', kata_search_text(c.body)) || strip(to_tsvector('kata_simple_unaccent', c.body))), terms.q), true
- FROM terms CROSS JOIN comments c JOIN issues i ON i.id = c.issue_id
- WHERE (to_tsvector('kata_simple_unaccent', kata_search_text(c.body)) || strip(to_tsvector('kata_simple_unaccent', c.body))) @@ terms.q AND %s`, rowFilter.String())
+		commentHits = fmt.Sprintf(commentWordHits, rowFilter.String())
 		if len(runs) > 0 {
 			input, err := json.Marshal(runs)
 			if err != nil {
