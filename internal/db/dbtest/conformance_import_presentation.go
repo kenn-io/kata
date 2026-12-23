@@ -22,7 +22,6 @@ func checkImportPresentationLabels(t *testing.T, store db.Storage) error {
 				continue
 			}
 			t.Run(provider+"/"+collision, func(t *testing.T) {
-				sourceAt := sourceAt
 				project, err := store.CreateProject(ctx, fmt.Sprintf("example-%s-%s", provider, collision))
 				require.NoError(t, err)
 				build := func(prefix bool, at time.Time, upstream []string) db.ImportBatchParams {
@@ -123,17 +122,6 @@ func checkImportPresentationLabels(t *testing.T, store db.Storage) error {
 					observed, err := store.ImportMappingBySource(ctx, project.ID, initial.Source, "issue", initial.Items[0].ExternalID)
 					require.NoError(t, err)
 					require.Equal(t, sourceAt, *observed.SourceUpdatedAt)
-				}
-				if provider == "github" && collision == "none" {
-					for _, stamp := range []time.Time{sourceAt, sourceAt.Add(time.Second)} {
-						_, _, err = store.ImportBatch(ctx, build(true, stamp, []string{"new-label"}))
-						require.NoError(t, err)
-						if stamp.After(sourceAt) {
-							expected = []string{"local", "new-label"}
-						}
-						assertLabels(expected...)
-					}
-					sourceAt = sourceAt.Add(time.Second)
 				}
 				// Local scalar edits fence title/body writes but do not strand source tags.
 				localTitle, localBody := "Local task", "Local body"

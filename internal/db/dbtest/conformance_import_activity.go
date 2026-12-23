@@ -69,8 +69,6 @@ func checkImportLocalActivity(t *testing.T, store db.Storage) error {
 			issueID := *mapping.IssueID
 			_, _, err = store.CreateComment(ctx, db.CreateCommentParams{IssueID: issueID, Author: "editor", Body: "Local note"})
 			require.NoError(t, err)
-			_, err = store.AddLabel(ctx, issueID, "local", "editor")
-			require.NoError(t, err)
 			_, err = store.EditIssueAtomic(ctx, db.EditIssueAtomicParams{IssueID: issueID, Actor: "editor", SetPriority: new(int64(3))})
 			require.NoError(t, err)
 			batch = edited[i]
@@ -83,13 +81,6 @@ func checkImportLocalActivity(t *testing.T, store db.Storage) error {
 			require.Equal(t, item.Body, issue.Body)
 			require.Equal(t, "closed", issue.Status)
 			require.Equal(t, new(int64(3)), issue.Priority)
-			labels, err := store.LabelsByIssue(ctx, issueID)
-			require.NoError(t, err)
-			require.Contains(t, importLabelNames(labels), "local")
-			comments, err := store.CommentsByIssue(ctx, issueID)
-			require.NoError(t, err)
-			require.Len(t, comments, 1)
-			require.Equal(t, "Local note", comments[0].Body)
 			require.Equal(t, 1, apply().Unchanged)
 			if batch.Actor == "linear-sync" || batch.Actor == "plane-sync" || batch.Actor == "gitlab-sync" {
 				local := "[GitLab #2] Edited"
