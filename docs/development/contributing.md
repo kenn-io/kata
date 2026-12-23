@@ -88,9 +88,9 @@ Documentation pages, web source, and npm dependency updates do not start the Pos
 
 The PostgreSQL and federation Docker tests run in the merge queue and on `main`. A pull request runs them only when it changes `internal/db/pgstore`, the federation Docker files, or `test.yml`. Run the PostgreSQL tests locally before you queue a change to shared storage behavior, because a failure there removes the pull request from the queue.
 
-The Windows tests run on `main`. A pull request runs them only when it changes a file with `windows` in its name or `test.yml`. Lint and `go vet` for Windows still run on every Go pull request and in the merge queue, but a test that fails only on Windows is found after merge.
+The Windows tests run on `main`. A pull request runs them only when it changes a file with `windows` in its name or `test.yml`. Lint and `go vet` for Windows still run on every Go pull request, but a test that fails only on Windows is found after merge.
 
-The merge queue runs a smaller set, because each pull request has already passed its own checks. It keeps the Linux tests, PostgreSQL tests, lint, and the API and schema checks, to catch pull requests that pass alone but break together. Federation stress, first paint, and released-command checks run on pull requests and on `main` only. `CI gate` fails a merge group if any job listed in the `queue-results` output of `test.yml` did not succeed, so add a job there when the queue should run it.
+The merge queue runs a smaller set, because each pull request has already passed its own checks. It keeps the Linux tests, PostgreSQL tests, lint, and the API and schema checks, to catch pull requests that pass alone but break together. The Windows lint pass, federation stress, first paint, and released-command checks run on pull requests and on `main` only. `CI gate` fails a merge group if any job listed in the `queue-results` output of `test.yml` did not succeed, so add a job there when the queue should run it.
 
 ### PostgreSQL tests
 

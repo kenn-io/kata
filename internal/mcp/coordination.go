@@ -3,6 +3,7 @@ package mcpserver
 import (
 	"context"
 	"errors"
+	"strconv"
 	"strings"
 	"time"
 
@@ -16,8 +17,9 @@ import (
 // AssignInput names the issue and its new owner.
 type AssignInput struct {
 	ContributionInput
-	Ref   string `json:"ref"`
-	Owner string `json:"owner" jsonschema:"Actor that will own the issue"`
+	Ref      string `json:"ref"`
+	Owner    string `json:"owner" jsonschema:"Actor that will own the issue"`
+	Revision *int64 `json:"revision,omitempty" jsonschema:"Current positive issue revision from kata_status or kata_show for a conditional assignment"`
 }
 
 // UnassignInput names the issue whose owner to clear.
@@ -91,7 +93,7 @@ type StatusOutput struct {
 func registerCoordinationTools(server *sdkmcp.Server, handlers toolHandlers) {
 	read := toolHints(true, false, false)
 	mutating := toolHints(false, true, false)
-	addContributionTool(server, handlers, "kata.assign", "Assign issue", "Make another actor the owner of an issue.", mutating, handlers.assign)
+	addContributionTool(server, handlers, "kata.assign", "Assign issue", "Make another actor the owner of an issue. Pass revision to reject stale assignments.", mutating, handlers.assign)
 	addTool(server, "kata.inbox", "Read inbox", "List open issues that ask an exact recipient for attention. Follow next_cursor until absent, including empty pages. Reading does not clear them. Native Events can signal changes.", read, handlers.inbox)
 	addContributionTool(server, handlers, "kata.notify", "Request attention", "Send or clear an exact-recipient inbox signal. Optional re requests a comment answer; broadcasts use the daemon's bounded audience and rate limit. Identical targeted retries are no-ops unless no_replace is true, which returns a conflict. This does not change work.attention.", mutating, handlers.notify)
 	addTool(server, "kata.status", "Issue status", "Show who owns or holds an issue and which actor this server writes as.", read, handlers.status)
@@ -103,6 +105,14 @@ func (h toolHandlers) assign(ctx context.Context, _ *sdkmcp.CallToolRequest, inp
 	if owner == "" {
 		return nil, MutationOutput{}, errors.New("owner must not be empty")
 	}
+	var headers *generated.AssignIssueHeaders
+	if input.Revision != nil {
+		if *input.Revision < 1 {
+			return nil, MutationOutput{}, errors.New("revision must be positive")
+		}
+		ifMatch := `"rev-` + strconv.FormatInt(*input.Revision, 10) + `"`
+		headers = &generated.AssignIssueHeaders{IfMatch: &ifMatch}
+	}
 	project, ref, err := h.options.Scope.IssueTarget(ctx, h.options.Client, input.Ref, true)
 	if err != nil {
 		return nil, MutationOutput{}, err
@@ -110,6 +120,7 @@ func (h toolHandlers) assign(ctx context.Context, _ *sdkmcp.CallToolRequest, inp
 	response, err := h.options.Client.AssignIssue(ctx, &generated.AssignIssueRequestOptions{
 		PathParams: &generated.AssignIssuePath{ProjectID: project.ID, Ref: ref},
 		Body:       &generated.AssignIssueBody{Actor: &h.options.Actor, Owner: owner},
+		Header:     headers,
 	})
 	if err != nil {
 		return nil, MutationOutput{}, err

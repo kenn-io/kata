@@ -182,9 +182,11 @@ custom-gcl: $(CUSTOM_GCL)
 $(CUSTOM_GCL): .custom-gcl.yml go.mod
 	go run go.kenn.io/fastgcl@$(FASTGCL_VERSION) -destination "$(GOLANGCI_LINT_DIR)" -name "$(notdir $(CUSTOM_GCL))"
 
-# LINT_GOOS=linux,windows lints for several systems in one run.
+# LINT_GOOS=linux,windows lints for several systems in one run. Each system is a
+# process of its own, with its own memory limit.
 LINT_RUN := $(if $(LINT_GOOS),platforms --goos $(LINT_GOOS) --,run)
 
+# Leave room for the OS and Go tools on 8 GiB queue runners when linting ./... cold.
 lint: $(CUSTOM_GCL) lint-workflow-retries
 	@if [ "$${GITHUB_ACTIONS:-}" = true ] && [ "$$(git rev-parse --is-shallow-repository)" = true ]; then \
 		git fetch --no-tags --unshallow origin main:refs/remotes/origin/main; \
@@ -193,7 +195,7 @@ lint: $(CUSTOM_GCL) lint-workflow-retries
 	if [ -z "$$packages" ]; then base=$$(git merge-base origin/main HEAD); packages=$$(LINT_GOOS="$(LINT_GOOS)" scripts/lint-packages.sh "$$base"); fi; \
 	if [ -z "$$packages" ]; then echo 'No changed Go packages to lint.'; exit 0; fi; \
 	echo "Linting:" $$packages; \
-	GOLANGCI_LINT_CACHE="$(GOLANGCI_LINT_DIR)" "$(CUSTOM_GCL)" $(LINT_RUN) --config .golangci.yml $(LINT_NEW_FLAGS) $$packages
+	GOMEMLIMIT="$${GOMEMLIMIT:-5GiB}" GOLANGCI_LINT_CACHE="$(GOLANGCI_LINT_DIR)" "$(CUSTOM_GCL)" $(LINT_RUN) --config .golangci.yml $(LINT_NEW_FLAGS) $$packages
 
 vet:
 	go vet ./...

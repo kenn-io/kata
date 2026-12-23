@@ -1069,8 +1069,10 @@ jobs:
           find .cache/golangci-lint -maxdepth 1 -name 'custom-gcl-*' -exec touch {} +
           kit-retry 3 5 make custom-gcl
 
-      - name: Run golangci-lint for Linux and Windows
-        run: make lint LINT_GOOS=linux,windows
+      # Both systems at once do not fit in the 8 GB of a queue runner. The vet step
+      # below still type-checks the Windows build there.
+      - name: Run golangci-lint
+        run: make lint LINT_GOOS=${{ github.event_name == 'merge_group' && 'linux' || 'linux,windows' }}
 
       # Report its findings beside those of the other linters.
       - name: Run nilaway
