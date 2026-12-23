@@ -18,11 +18,15 @@ import (
 
 func normalizeLabelFilters(labels, noLabels []string) error {
 	for _, filters := range [][]string{labels, noLabels} {
+		if err := validateCreateLabels(filters); err != nil {
+			return err
+		}
 		for i, label := range filters {
 			filters[i] = strings.ToLower(strings.TrimSpace(label))
 			if !db.ValidLabel(filters[i]) {
 				return &cliError{
-					Message:  "label must match charset [a-z0-9._:-] and length 1..64",
+					Message:  db.InvalidLabelMessage,
+					Code:     "validation",
 					Kind:     kindValidation,
 					ExitCode: ExitValidation,
 				}
