@@ -12,7 +12,7 @@
 --   x NOT GLOB '*pat*'                 -> x NOT LIKE '%pat%'
 --   x NOT GLOB '*[^...]*'              -> x !~ '[^...]'                     (POSIX regex)
 --   json_extract(p, '$.k')             -> (p::jsonb ->> 'k')
---   FTS5 tables + triggers            -> issue search table + 2 triggers, comment expression index
+--   FTS5 tables + triggers            -> issue search table + 2 triggers, comment and close message expression indexes
 --   SQLite RAISE(ABORT, msg) trigger   -> PL/pgSQL function + trigger
 --
 -- Table order is FK-dependency: parents before children. recurrences appears
@@ -693,7 +693,7 @@ CREATE OR REPLACE FUNCTION kata_search_text(value text) RETURNS text LANGUAGE sq
 $$;
 
 CREATE OR REPLACE FUNCTION kata_search_vector(value text) RETURNS tsvector
-LANGUAGE plpgsql IMMUTABLE STRICT SET search_path FROM CURRENT AS $$
+LANGUAGE plpgsql COST 10000 IMMUTABLE STRICT SET search_path FROM CURRENT AS $$
 BEGIN
   RETURN to_tsvector('kata_simple_unaccent', kata_search_text(value)) || strip(to_tsvector('kata_simple_unaccent', value));
 EXCEPTION WHEN program_limit_exceeded THEN
@@ -725,6 +725,11 @@ CREATE TRIGGER issues_search_after_issue_update
 -- Stored so a search doesn't rebuild the vector of every matching comment.
 ALTER TABLE comments ADD COLUMN tsv tsvector GENERATED ALWAYS AS (kata_search_vector(body)) STORED;
 CREATE INDEX idx_comments_search ON comments USING GIN (tsv);
+
+-- Pad complete messages so trimming the cut word preserves the last whole word.
+CREATE INDEX idx_events_close_message_search ON events
+  USING GIN (kata_search_vector(regexp_replace(left((payload::jsonb ->> 'message') || ' ', 100001), '[^[:space:][:punct:]]*$', '')))
+  WHERE type = 'issue.closed' AND jsonb_typeof(payload::jsonb -> 'message') = 'string';
 
 -- ----------------------------------------------------------------------
 -- import_mappings: cross-source ID map, last (no FK targets above it).

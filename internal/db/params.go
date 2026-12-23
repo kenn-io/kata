@@ -315,8 +315,9 @@ type ReadyIssuesFilter struct {
 // status and label filters run inside the backend's SQL, before LIMIT, so a narrow
 // filter still fills the requested number of rows.
 type SearchFTSParams struct {
-	StableOrder bool // creation ascending, before candidate LIMIT
-	After       *pagination.Position
+	CurrentProjectClosesOnly bool `json:",omitempty"`
+	StableOrder              bool // creation ascending, before candidate LIMIT
+	After                    *pagination.Position
 
 	Status          string // "open" | "closed" | "" (any)
 	ProjectID       int64

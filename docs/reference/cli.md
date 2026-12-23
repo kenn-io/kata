@@ -1115,18 +1115,38 @@ command keeps your scope, output, and filter flags and omits `--as` and
 `--cursor`. Retry commands use POSIX syntax on Unix and PowerShell syntax on
 Windows.
 
-Lexical search returns only issues whose title, body, or comments contain every
-query word. If the first page of a multi-word lexical search finds nothing,
+Lexical search matches every query word across an issue's title, body,
+comments, and close messages. For example, `kata search "retry timeout"` can
+match `retry` in the title and `timeout` in an earlier close message. Reopening
+an issue keeps its close messages searchable. Status filters use the current
+status. JSON results include `close_message` in `matched_in` when a close
+message matches a query word. Close evidence is excluded. After an issue moves
+to another project, close messages written before the move match only if you can
+access the project they were written in. Under a host access controller, they
+never match.
+
+In a lexical search, an issue scores zero if any query word appears only in its
+close messages, and an extra match in a close message leaves an existing
+match's score unchanged. In ranked results for a project, issues that need a
+close message to match rank last, after all matches found through titles,
+bodies, and comments alone. On a
+direct spoke, that order holds within the local results and within the hub
+results, which Kata then interleaves. Cursor pages use creation order.
+
+If the first page of a multi-word lexical search finds nothing,
 `kata search` prints
 `Hint: no issue contains every word; search again with fewer words` to stderr,
 even when status or label filters are set. `--quiet` suppresses this hint. JSON
 output adds a `hints` entry with code `every_word_required` and that message.
 
-Search for parts of paths and dotted names in titles, bodies, and comments.
+Search for parts of paths and dotted names in titles, bodies, comments, and close
+messages.
 For example, `session.go` finds `auth/session.go`, and `MenuService` finds
 `com.example.MenuService.save`. The words in `session.go` must be adjacent.
 
 On PostgreSQL, a part of a path or dotted name may not be found after 256 occurrences of a word, past 16,383 words, or in text with too many distinct paths to index their parts. Search for the full path instead.
+
+On PostgreSQL, only words in the first 100,000 characters of a close message are guaranteed to match.
 
 Lexical search finds Chinese, Japanese, and Korean words inside unspaced text:
 `kata search 登录` finds `修复登录页面崩溃问题`. These limits apply:

@@ -7,8 +7,8 @@ last_edited: 2026-12-22
 # Semantic search
 
 By default, `kata search` is lexical and matches the words you type against
-issue titles, bodies, and comments. Word matching misses issues that describe
-the same problem in different terms, which matters most when an agent searches
+issue titles, bodies, comments, and close messages. Word matching misses
+issues that describe the same problem in different terms, which matters most when an agent searches
 before creating a duplicate. Semantic search adds a vector (embedding) leg so
 a query like "auth redirect duplicates" can find an issue titled "Login
 callback double-submits on Safari" even though they share no keywords.
@@ -371,8 +371,8 @@ skips those records and the reconciler rebuilds the vectors.
 ## Scope and limits
 
 - **Title and body only.** Kata embeds only issue titles and bodies today.
-  Comments remain searchable lexically, and a paraphrase that lives only in a
-  comment does not vector-match.
+  Comments and close messages contribute only to lexical matches, including
+  the lexical part of hybrid search.
 - **PostgreSQL requirements.** PostgreSQL semantic search requires pgvector 0.7
   or later, while core task and lexical-search storage do not. Its first
   implementation uses bounded exact cosine scans, and SQLite uses sqlite-vec
