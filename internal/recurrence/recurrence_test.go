@@ -76,3 +76,37 @@ func TestWalk_StripsSubDailyOccurrences(t *testing.T) {
 	require.NotNil(t, next2)
 	assert.Equal(t, "2026-05-16", *next2, "25th hourly occurrence crosses into the next day")
 }
+
+func TestNext_MissingMidnight(t *testing.T) {
+	next, err := Next("FREQ=DAILY;COUNT=3", "2027-09-05", "America/Santiago")
+	require.NoError(t, err)
+	require.NotNil(t, next)
+	assert.Equal(t, "2027-09-05", *next)
+}
+
+func TestWalk_MissingMidnight(t *testing.T) {
+	for _, c := range []struct{ rule, start, after, want string }{
+		{"FREQ=DAILY", "2027-09-01", "2027-09-04", "2027-09-05"},
+		{"FREQ=DAILY", "2027-09-01", "2027-09-05", "2027-09-06"},
+		{"FREQ=WEEKLY", "2027-09-05", "2027-09-05", "2027-09-12"},
+	} {
+		t.Run(c.rule+"/"+c.after, func(t *testing.T) {
+			next, err := Walk(c.rule, c.start, "America/Santiago", c.after)
+			require.NoError(t, err)
+			require.NotNil(t, next)
+			assert.Equal(t, c.want, *next)
+		})
+	}
+}
+
+func TestWalk_LocalUNTIL(t *testing.T) {
+	const rule = "FREQ=DAILY;UNTIL=20261001T035959Z"
+	next, err := Walk(rule, "2026-09-29", "America/New_York", "2026-09-29")
+	require.NoError(t, err)
+	require.NotNil(t, next)
+	assert.Equal(t, "2026-09-30", *next)
+
+	next, err = Walk(rule, "2026-09-29", "America/New_York", "2026-09-30")
+	require.NoError(t, err)
+	assert.Nil(t, next)
+}

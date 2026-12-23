@@ -20,11 +20,11 @@ func Walk(rule, dtstart, tz, after string) (*string, error) {
 	if err != nil {
 		return nil, fmt.Errorf("load timezone %q: %w", tz, err)
 	}
-	dt, err := time.ParseInLocation(dateFmt, dtstart, loc)
+	dt, err := time.Parse(dateFmt, dtstart)
 	if err != nil {
 		return nil, fmt.Errorf("parse dtstart %q: %w", dtstart, err)
 	}
-	afterDate, err := time.ParseInLocation(dateFmt, after, loc)
+	afterDate, err := time.Parse(dateFmt, after)
 	if err != nil {
 		return nil, fmt.Errorf("parse after %q: %w", after, err)
 	}
@@ -33,7 +33,14 @@ func Walk(rule, dtstart, tz, after string) (*string, error) {
 	if err != nil {
 		return nil, fmt.Errorf("parse rrule %q: %w", rule, err)
 	}
+	// Use UTC as a calendar so a missing local midnight cannot shift a date.
+	// rrule compares instants, so put UNTIL's local wall clock on that same
+	// calendar, preserving the cutoff even for rules with BYHOUR.
 	opt.Dtstart = dt
+	if !opt.Until.IsZero() {
+		_, offset := opt.Until.In(loc).Zone()
+		opt.Until = opt.Until.UTC().Add(time.Duration(offset) * time.Second)
+	}
 	r, err := rrule.NewRRule(*opt)
 	if err != nil {
 		return nil, fmt.Errorf("build rrule: %w", err)
@@ -47,7 +54,7 @@ func Walk(rule, dtstart, tz, after string) (*string, error) {
 	afterFormatted := afterDate.Format(dateFmt)
 	n := r.After(afterDate, false)
 	for !n.IsZero() {
-		cand := n.In(loc).Format(dateFmt)
+		cand := n.Format(dateFmt)
 		if cand > afterFormatted {
 			// cand > afterFormatted is a safe lexicographic comparison for
 			// YYYY-MM-DD strings — equivalent to a calendar-date comparison.
@@ -62,11 +69,7 @@ func Walk(rule, dtstart, tz, after string) (*string, error) {
 // Next returns the first occurrence on or after dtstart — useful when
 // materializing the initial instance of a fresh recurrence.
 func Next(rule, dtstart, tz string) (*string, error) {
-	loc, err := time.LoadLocation(tz)
-	if err != nil {
-		return nil, err
-	}
-	dt, err := time.ParseInLocation(dateFmt, dtstart, loc)
+	dt, err := time.Parse(dateFmt, dtstart)
 	if err != nil {
 		return nil, err
 	}
