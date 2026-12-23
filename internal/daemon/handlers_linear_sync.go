@@ -26,6 +26,9 @@ func linearSyncEnableRemoteError(err error, message string) error {
 	if errors.Is(err, context.DeadlineExceeded) {
 		return api.NewError(http.StatusGatewayTimeout, "linear_timeout", context.DeadlineExceeded.Error(), "", nil)
 	}
+	if status, ok := errors.AsType[*issuesync.StatusError](err); ok && status.HTTPStatus == http.StatusUnauthorized {
+		return linearSyncValidation("Linear rejected the API key or token (HTTP 401)")
+	}
 	return linearSyncValidation(message)
 }
 func linearSyncEnableParams(ctx context.Context, cfg ServerConfig, in *api.EnableIssueSyncRequest) (db.UpsertIssueSyncBindingParams, error) {

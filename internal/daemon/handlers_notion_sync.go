@@ -26,6 +26,14 @@ func notionSyncEnableRemoteError(err error, validationMessage string) error {
 	if errors.Is(err, context.DeadlineExceeded) {
 		return api.NewError(http.StatusGatewayTimeout, "notion_timeout", context.DeadlineExceeded.Error(), "", nil)
 	}
+	if status, ok := errors.AsType[*issuesync.StatusError](err); ok {
+		switch status.HTTPStatus {
+		case http.StatusUnauthorized:
+			return notionSyncValidation("Notion rejected the token (HTTP 401)")
+		case http.StatusNotFound:
+			return notionSyncValidation(validationMessage + " (HTTP 404); check the ID and share the database with the integration")
+		}
+	}
 	return notionSyncValidation(validationMessage)
 }
 

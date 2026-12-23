@@ -27,6 +27,12 @@ func todoistSyncRemoteError(err error, message string) error {
 	if errors.Is(err, context.DeadlineExceeded) {
 		return api.NewError(http.StatusGatewayTimeout, "todoist_timeout", context.DeadlineExceeded.Error(), "", nil)
 	}
+	if errors.Is(err, todoistsync.ErrTokenUnset) {
+		return todoistSyncValidation("Todoist credentials are unavailable; configure the daemon token environment variable")
+	}
+	if status, ok := errors.AsType[*issuesync.StatusError](err); ok && status.HTTPStatus == http.StatusUnauthorized {
+		return todoistSyncValidation("Todoist rejected the token (HTTP 401)")
+	}
 	return todoistSyncValidation(message)
 }
 func todoistSyncEnableParams(ctx context.Context, cfg ServerConfig, in *api.EnableIssueSyncRequest) (db.UpsertIssueSyncBindingParams, error) {
@@ -165,7 +171,7 @@ func todoistSyncVerifySource(ctx context.Context, fetcher todoistsync.Fetcher, c
 	defer cancel()
 	account, err := fetcher.Account(ctx)
 	if err != nil {
-		return nil, "", todoistSyncRemoteError(err, "Todoist credentials are unavailable; configure the daemon token environment variable")
+		return nil, "", todoistSyncRemoteError(err, "cannot validate Todoist account")
 	}
 	if c.AccountID != "" && c.AccountID != account {
 		return nil, "", todoistSyncValidation("Todoist credential account differs from the saved binding")

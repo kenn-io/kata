@@ -151,7 +151,7 @@ func TestLinearEnableRejectsBeforeCredentials(t *testing.T) {
 	}
 }
 func TestLinearEnableRemoteFailureAndIdentity(t *testing.T) {
-	for _, kind := range []string{"credentials", "timeout", "project", "states"} {
+	for _, kind := range []string{"credentials", "unauthorized", "timeout", "project", "states"} {
 		t.Run(kind, func(t *testing.T) {
 			d := openTestDB(t)
 			p, err := d.db.CreateProject(t.Context(), "example-project")
@@ -161,6 +161,8 @@ func TestLinearEnableRemoteFailureAndIdentity(t *testing.T) {
 			switch kind {
 			case "credentials":
 				f.failure = errors.New("example-secret")
+			case "unauthorized":
+				f.failure = &issuesync.StatusError{HTTPStatus: 401, Message: "example-secret"}
 			case "timeout":
 				f.failure = context.DeadlineExceeded
 				want = 504
@@ -173,6 +175,9 @@ func TestLinearEnableRemoteFailureAndIdentity(t *testing.T) {
 			resp, raw := postJSON(t, server, issueSyncEndpoint(p.ID, "linear", "enable"), linearEnableBody())
 			require.Equal(t, want, resp.StatusCode, string(raw))
 			require.NotContains(t, string(raw), "example-secret")
+			if kind == "unauthorized" {
+				require.Contains(t, string(raw), "Linear rejected the API key or token (HTTP 401)")
+			}
 			_, err = d.db.IssueSyncBindingByProject(t.Context(), p.ID)
 			require.ErrorIs(t, err, db.ErrNotFound)
 		})

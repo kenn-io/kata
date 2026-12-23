@@ -12,11 +12,14 @@ import (
 	"go.kenn.io/kata/internal/todoistsync"
 )
 
-type lifecycleTodoist struct{ calls atomic.Int32 }
+type lifecycleTodoist struct {
+	calls      atomic.Int32
+	accountErr error
+}
 
 func (f *lifecycleTodoist) Account(context.Context) (string, error) {
 	f.calls.Add(1)
-	return "1234567", nil
+	return "1234567", f.accountErr
 }
 func (f *lifecycleTodoist) ForRun(context.Context, todoistsync.Config) (todoistsync.Session, error) {
 	f.calls.Add(1)
@@ -35,6 +38,22 @@ func (f *lifecycleTodoist) ReadStatus(context.Context, todoistsync.Config, todoi
 func (f *lifecycleTodoist) WriteStatus(context.Context, todoistsync.Config, todoistsync.StatusTarget, string, func() error) (issuesync.StatusObservation, error) {
 	return issuesync.StatusObservation{}, &issuesync.StatusError{Message: "fixture read-only", Blocked: true}
 }
+func TestTodoistEnableAccountErrors(t *testing.T) {
+	d := openTestDB(t)
+	p, err := d.db.CreateProject(t.Context(), "example-project")
+	require.NoError(t, err)
+	f := &lifecycleTodoist{}
+	s := startTestServer(t, daemon.ServerConfig{DB: d.db, TodoistSyncFetcher: f})
+	for status, want := range map[int]string{401: "Todoist rejected the token (HTTP 401)", 503: "cannot validate Todoist account"} {
+		f.accountErr = &issuesync.StatusError{HTTPStatus: status, Message: "private-response"}
+		resp, raw := postJSON(t, s, issueSyncEndpoint(p.ID, "todoist", "enable"), map[string]any{"config": map[string]any{"project_id": "project123"}})
+		require.Equal(t, 400, resp.StatusCode)
+		require.Contains(t, string(raw), want)
+		require.NotContains(t, string(raw), "private-response")
+		require.NotContains(t, string(raw), "configure")
+	}
+}
+
 func TestTodoistSyncLifecycle(t *testing.T) {
 	d := openTestDB(t)
 	ctx := t.Context()

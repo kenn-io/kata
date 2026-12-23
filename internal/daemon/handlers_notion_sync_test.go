@@ -604,6 +604,20 @@ func TestNotionRouteAuthority(t *testing.T) {
 	})
 }
 
+func TestNotionEnableProviderErrors(t *testing.T) {
+	h := newNotionLifecycleHarness(t, nil)
+	for status, want := range map[int]string{
+		http.StatusUnauthorized: "Notion rejected the token (HTTP 401)",
+		http.StatusNotFound:     "share the database with the integration",
+	} {
+		h.fetcher.schemaErr = fmt.Errorf("private-token: %w", &issuesync.StatusError{HTTPStatus: status, Message: "private-response"})
+		resp, raw := postJSON(t, h.server, issueSyncEndpoint(h.project.ID, "notion", "enable"), notionEnableBody())
+		require.Equal(t, http.StatusBadRequest, resp.StatusCode)
+		require.Contains(t, string(raw), want)
+		require.NotContains(t, string(raw), "private-")
+	}
+}
+
 func TestNotionEnableDefaultClientUsesDaemonTokenEnv(t *testing.T) {
 	t.Setenv("KATA_NOTION_TOKEN", "unrelated-default-secret")
 	t.Setenv("EXAMPLE_NOTION_TOKEN", "")
