@@ -35,6 +35,7 @@ type CLIUseDaemon struct {
 	Receipt atomic.Value
 }
 
+// NewCLIUseDaemon starts a CLIUseDaemon that accepts every report.
 func NewCLIUseDaemon(t *testing.T) *CLIUseDaemon {
 	t.Helper()
 	d := &CLIUseDaemon{}
