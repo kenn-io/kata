@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/textsafe"
 	"go.kenn.io/kata/pkg/client/generated"
 )
 
@@ -48,15 +49,34 @@ func ParentsCronJob[V any](metadata map[string]V) bool {
 
 // View is a daemon recurrence row as clients read it, and the block
 // `kata show --json` adds under "recurrence". NextOccurrenceKey is the date
-// after the issue's own occurrence; it is null once the rule is exhausted.
+// after the latest occurrence; it is null once the rule is exhausted, and in
+// `kata show --json` when the shown task stopped the series.
 type View struct {
-	ID                int64   `json:"id"`
-	UID               string  `json:"uid"`
-	RRule             string  `json:"rrule"`
-	DTStart           string  `json:"dtstart"`
-	Timezone          string  `json:"timezone"`
-	NextOccurrenceKey *string `json:"next_occurrence_key"`
-	Revision          int64   `json:"revision"`
+	ID                  int64   `json:"id"`
+	UID                 string  `json:"uid"`
+	RRule               string  `json:"rrule"`
+	DTStart             string  `json:"dtstart"`
+	Timezone            string  `json:"timezone"`
+	LastMaterializedUID *string `json:"-"`
+	NextOccurrenceKey   *string `json:"next_occurrence_key"`
+	Revision            int64   `json:"revision"`
+}
+
+// Stopped reports whether this close left the series without a successor.
+func (r *View) Stopped(uid, status string, reason *string) bool {
+	return r != nil && r.NextOccurrenceKey != nil && r.LastMaterializedUID != nil && *r.LastMaterializedUID == uid &&
+		status == "closed" && reason != nil && *reason != "" && *reason != "done"
+}
+
+// NextText describes when the series continues.
+func (r *View) NextText(uid, status string, reason *string) string {
+	if r.NextOccurrenceKey == nil {
+		return "next none"
+	}
+	if r.Stopped(uid, status, reason) {
+		return "stopped: closed as " + textsafe.Line(*reason) + "; reopen this task and close it as done to resume"
+	}
+	return "next " + textsafe.Line(*r.NextOccurrenceKey) + " once the latest task is done"
 }
 
 // Zone is the recurrence's zone, or "" when there is no recurrence yet.
@@ -245,7 +265,7 @@ func List(ctx context.Context, api *generated.Client, projectID int64) ([]View, 
 	for _, rec := range response.JSON200.Recurrences {
 		rows = append(rows, View{
 			ID: rec.ID, UID: rec.UID, RRule: rec.Rrule, DTStart: rec.Dtstart,
-			Timezone: rec.Timezone, NextOccurrenceKey: rec.NextOccurrenceKey, Revision: rec.Revision,
+			LastMaterializedUID: rec.LastMaterializedUID, Timezone: rec.Timezone, NextOccurrenceKey: rec.NextOccurrenceKey, Revision: rec.Revision,
 		})
 	}
 	return rows, nil

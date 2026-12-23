@@ -23,6 +23,7 @@ import (
 	"go.kenn.io/kata/internal/commentref"
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/recurrence/recurrenceclient"
 	"go.kenn.io/kata/internal/shortid"
 	"go.kenn.io/kata/internal/textsafe"
 	kataclient "go.kenn.io/kata/pkg/client"
@@ -167,7 +168,7 @@ func runShow(cmd *cobra.Command, issueRef, agentOperation string, opts showRunOp
 		}
 		opts.Selectors.Inbound = actor
 	}
-	_, bs, err := fetchMetaIssue(ctx, client, baseURL, pid, ref.RefForAPI, opts.Selectors)
+	issue, bs, err := fetchMetaIssue(ctx, client, baseURL, pid, ref.RefForAPI, opts.Selectors)
 	if ce, ok := errors.AsType[*cliError](err); ok && opts.Comment != "" && (ce.Code == "comment_not_found" || ce.Code == "ambiguous_comment") {
 		ce.Message = fmt.Sprintf("--comment %q: %s", opts.Comment, ce.Message)
 	}
@@ -178,7 +179,8 @@ func runShow(cmd *cobra.Command, issueRef, agentOperation string, opts showRunOp
 	if err != nil {
 		return err
 	}
-	recurrence := showRecurrenceFor(ctx, apiClient, bs)
+	// Best effort: a token that may not list recurrences still gets the issue.
+	recurrence, _ := recurrenceclient.Active(ctx, apiClient.Client, issue.ProjectID, issue.RecurrenceID)
 	var packet *brief.Context
 	var displayRef string
 	// displayProject is "" when the issue's current project could not be shown
@@ -207,7 +209,7 @@ func runShow(cmd *cobra.Command, issueRef, agentOperation string, opts showRunOp
 	mode := currentOutputMode()
 	if mode == outputJSON {
 		if recurrence != nil || packet != nil {
-			if bs, err = withShowContext(bs, recurrence, packet); err != nil {
+			if bs, err = withShowContext(bs, recurrenceForJSON(recurrence, issue), packet); err != nil {
 				return err
 			}
 		}
@@ -423,7 +425,7 @@ func printShowHuman(
 		return err
 	}
 	if b.Recurrence != nil {
-		if _, err := fmt.Fprintln(out, recurrenceLine(b.Recurrence)); err != nil {
+		if _, err := fmt.Fprintln(out, recurrenceLine(b.Recurrence, b.Issue.UID, b.Issue.Status, b.Issue.ClosedReason)); err != nil {
 			return err
 		}
 	}
@@ -825,7 +827,7 @@ func printShowAgent(out io.Writer, b showResponseForCLI, subjectProject, operati
 		}
 	}
 	if b.Recurrence != nil {
-		if err := writeAgentField(w, "Repeat", agentValue(recurrenceLine(b.Recurrence))); err != nil {
+		if err := writeAgentField(w, "Repeat", agentValue(recurrenceLine(b.Recurrence, b.Issue.UID, b.Issue.Status, b.Issue.ClosedReason))); err != nil {
 			return err
 		}
 	}
