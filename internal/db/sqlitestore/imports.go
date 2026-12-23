@@ -347,10 +347,7 @@ func (d *Store) importIssue(ctx context.Context, tx *sql.Tx, p db.ImportBatchPar
 		return nil, nil, err
 	}
 	presentationLabels, observedPresentation := p.ReconcileLabelsForUnchanged[item.ExternalID]
-	var incoming *db.SourceSnapshot
-	if p.SourceOwnsContent && observedPresentation {
-		incoming = db.SnapshotImport(item, presentationLabels)
-	}
+	incoming := db.SnapshotImport(p, item)
 	if !found {
 		issue, evt, err := d.insertImportedIssue(ctx, tx, p, item, projectName, projectUID)
 		if err != nil {
@@ -370,7 +367,7 @@ func (d *Store) importIssue(ctx context.Context, tx *sql.Tx, p db.ImportBatchPar
 	if mapping.IssueID == nil {
 		return nil, nil, fmt.Errorf("%w: issue mapping missing issue_id", db.ErrNotFound)
 	}
-	existing, reopenedAt, err := importTarget(ctx, tx, *mapping.IssueID, incoming != nil && item.Status == "closed")
+	existing, reopenedAt, err := importTarget(ctx, tx, *mapping.IssueID, db.ImportNeedsReopenTime(mapping, item, incoming))
 	if err != nil {
 		return nil, nil, err
 	}
@@ -398,7 +395,7 @@ func (d *Store) importIssue(ctx context.Context, tx *sql.Tx, p db.ImportBatchPar
 		(mapping.SourceUpdatedAt.After(sourceUpdatedAt) || (p.ReconcileLabelsForUnchanged != nil && !observedPresentation)))) {
 		sourceUpdatedAt = *mapping.SourceUpdatedAt
 	}
-	var record *db.SourceSnapshot
+	record := db.ImportBaseline(mapping, item, incoming)
 	updateMapping := func(issueID int64) error {
 		params := db.ImportMappingParams{Source: p.Source, ExternalID: item.ExternalID, ObjectType: "issue", ProjectID: p.ProjectID, IssueID: &issueID, SourceSnapshot: record, SourceUpdatedAt: &sourceUpdatedAt}
 		if mapping.IssueID != nil && *mapping.IssueID == issueID && mapping.CommentID == nil && mapping.LinkID == nil && mapping.Label == nil &&
@@ -422,7 +419,7 @@ func (d *Store) importIssue(ctx context.Context, tx *sql.Tx, p db.ImportBatchPar
 		}
 		return &importIssueState{item: item, issue: updated, presentationUpdated: true, sourceCurrent: sourceCurrent, revisionBumped: updated.Revision != existing.Revision}, &evt, nil
 	}
-	if content, newer := db.ImportedContent(mapping, existing, item, incoming, reopenedAt); !sourceBehind && newer {
+	if content, newer := db.ImportedContent(p, mapping, existing, item, incoming, reopenedAt); newer {
 		record = incoming
 		updated, evt, err := d.updateImportedIssue(ctx, tx, p, content, existing, projectName)
 		if err != nil {
@@ -434,21 +431,18 @@ func (d *Store) importIssue(ctx context.Context, tx *sql.Tx, p db.ImportBatchPar
 		}
 		return &importIssueState{item: item, issue: updated, sourceNewer: true, revisionBumped: updated.Revision != existing.Revision, changedLabels: db.ImportChangedLabels(mapping.SourceSnapshot, incoming, presentationLabels)}, &evt, nil
 	}
-	if db.ImportOwnsNewerSourceVersionOwner(p, mapping, existing, item) {
-		updated, evt, err := d.updateImportedIssue(ctx, tx, p, db.ImportedOwnerOnlyItem(existing, item), existing, projectName)
-		if err != nil {
-			return nil, nil, err
-		}
-		_, err = upsertImportMapping(ctx, tx, db.ImportMappingParams{Source: p.Source, ExternalID: item.ExternalID, ObjectType: "issue", ProjectID: p.ProjectID, IssueID: &updated.ID, SourceUpdatedAt: &sourceUpdatedAt})
-		if err != nil {
-			return nil, nil, err
-		}
-		return &importIssueState{item: item, issue: updated, presentationUpdated: true, sourceCurrent: sourceCurrent, revisionBumped: updated.Revision != existing.Revision}, &evt, nil
-	}
-	if db.ImportOwnsSameSourceVersionStatus(p, mapping, existing, item) {
+	if db.ImportOwnsSameSourceVersionStatus(p, mapping, existing, item, reopenedAt) {
 		updated, evt, err := d.updateImportedIssue(ctx, tx, p, db.ImportedStatusOnlyItem(existing, item), existing, projectName)
 		if err != nil {
 			return nil, nil, err
+		}
+		if record == nil {
+			record = mapping.SourceSnapshot.WithImportedState(incoming)
+		}
+		if record != nil {
+			if err := updateMapping(updated.ID); err != nil {
+				return nil, nil, err
+			}
 		}
 		return &importIssueState{item: item, issue: updated, presentationUpdated: true, sourceCurrent: sourceCurrent, revisionBumped: updated.Revision != existing.Revision}, &evt, nil
 	}
@@ -468,6 +462,9 @@ func (d *Store) importIssue(ctx context.Context, tx *sql.Tx, p db.ImportBatchPar
 		return &importIssueState{item: item, issue: healed, healed: true, sourceCurrent: sourceCurrent}, &evt, nil
 	}
 	if db.ImportPresentationTitle(mapping, existing, item, incoming) {
+		if record == nil {
+			record = mapping.SourceSnapshot.WithPresentationTitle(item.Title)
+		}
 		updated, evt, err := d.updateImportedPresentationTitle(ctx, tx, p, item, existing, projectName)
 		if err != nil {
 			return nil, nil, err

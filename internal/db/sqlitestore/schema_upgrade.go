@@ -60,6 +60,17 @@ WHERE m.issue_id = i.id AND m.object_type = 'issue' AND m.source LIKE 'github:%'
          e.type IN ('issue.created', 'issue.assigned', 'issue.assignment_renewed', 'issue.unassigned')
          OR (e.type = 'issue.updated' AND json_type(e.payload, '$.owner') IS NOT NULL))
        ORDER BY e.id DESC LIMIT 1)`}, nil},
+	{66, 67, nil, nil, nil, []string{`UPDATE import_mappings AS m
+SET source_snapshot = json_object('assignee', i.owner)
+FROM issues AS i
+WHERE m.issue_id = i.id AND m.object_type = 'issue' AND m.source_snapshot IS NULL AND m.source NOT LIKE 'github:%'
+  AND i.owner IS NOT NULL AND i.assignment_expires_on IS NULL
+  AND (SELECT e.type IN ('issue.created', 'issue.updated') AND json_extract(e.payload, '$.source') = m.source
+       FROM events AS e
+       WHERE e.issue_id = i.id AND (
+         e.type IN ('issue.created', 'issue.assigned', 'issue.assignment_renewed', 'issue.unassigned')
+         OR (e.type = 'issue.updated' AND json_type(e.payload, '$.owner') IS NOT NULL))
+       ORDER BY e.id DESC LIMIT 1)`}, nil},
 }
 
 // UpgradesInPlace reports whether in-place steps reach the current schema.

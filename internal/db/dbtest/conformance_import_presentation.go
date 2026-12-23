@@ -128,7 +128,7 @@ func checkImportPresentationLabels(t *testing.T, store db.Storage) error {
 				_, _, _, err = store.EditIssue(ctx, db.EditIssueParams{IssueID: issueID, Actor: "editor", Title: &localTitle, Body: &localBody})
 				require.NoError(t, err)
 				for _, prefix := range []bool{true, false, true} {
-					batch := build(prefix, sourceAt, []string{"stale-remote"})
+					batch := build(prefix, sourceAt, []string{"same-time"})
 					// Preserve the current upstream github label even in the same-version
 					// payload; the source tag and that upstream label share one identity.
 					if collision == "upstream" {
@@ -178,13 +178,8 @@ func checkImportPresentationLabels(t *testing.T, store db.Storage) error {
 				require.Equal(t, 1, result.Updated)
 				refreshed, err := store.IssueByID(ctx, issueID)
 				require.NoError(t, err)
-				if provider == "github" {
-					require.Equal(t, localTitle, refreshed.Title)
-					require.Equal(t, localBody, refreshed.Body)
-				} else {
-					require.Equal(t, "Source task", refreshed.Title)
-					require.Equal(t, newer.Items[0].Body, refreshed.Body)
-				}
+				require.Equal(t, localTitle, refreshed.Title)
+				require.Equal(t, localBody, refreshed.Body)
 				want := []string{"local", provider}
 				if provider == "github" {
 					want = append(want, "new-remote")

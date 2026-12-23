@@ -153,7 +153,7 @@ func runMoveBatch(cmd *cobra.Command, args []string, refsFrom string) error {
 			}
 		}
 	}
-	projects, err := loadProjectRefs(a)
+	projects, err := loadProjectRefsIncludingArchived(a)
 	if err != nil {
 		return errors.Join(err, printMoveBatch(cmd, results))
 	}
@@ -291,7 +291,9 @@ func refuseDuplicateMoveBatchRows(prepared []*moveBatchPrepared, results []moveB
 }
 
 func moveBatchSourceProject(selector string, projects []projectRef) (projectRef, error) {
-	source, found, err := uniqueProjectMatch(selector, projects, projectNameExact)
+	source, found, err := uniqueProjectMatch(selector, projects, func(project projectRef, value string) bool {
+		return project.DeletedAt == nil && projectNameExact(project, value)
+	})
 	if err == nil && !found {
 		err = fmt.Errorf("project selector %q did not match any project", selector)
 	}
@@ -339,7 +341,7 @@ func resolveMoveBatchOne(a daemonAPI, client *kataclient.Client, projects []proj
 		refuse("invalid_ref", errors.New("use project#id or the issue UID; bare short IDs require --project or a bound workspace"))
 		return nil
 	}
-	target, err := resolveProjectSelectorFromRefs(strings.TrimSpace(row.Target), projects)
+	target, err := resolveActiveProjectFromRefs(strings.TrimSpace(row.Target), projects)
 	if err != nil {
 		refuse("invalid_target", err)
 		return nil
