@@ -350,7 +350,7 @@ func printScheduleRepeat(cmd *cobra.Command, r scheduleRepeatResult, issue metaI
 
 // recurrenceForJSON drops the next date when the issue's close stopped the series.
 func recurrenceForJSON(rec *recurrenceView, issue metaIssueWire) *recurrenceView {
-	if !rec.Stopped(issue.UID, issue.Status, issue.ClosedReason) {
+	if rec == nil || !rec.Stopped(issue.UID, issue.Status, issue.ClosedReason) {
 		return rec
 	}
 	stopped := *rec
