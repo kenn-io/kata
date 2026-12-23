@@ -54,6 +54,14 @@ All notable changes to kata, grouped by release. Versioned releases start with
 
     A numeric name that is no project's ID now works alone.
     See [Projects](reference/cli.md#projects).
+- Run Kata in a smaller container with no shell or package manager. The image is
+  now distroless, still runs as UID and GID `1000`, and opens existing volumes
+  without changes. **Before upgrading**, check for anything that relied on
+  Alpine. `docker exec kata sh`, hooks or connectors written as shell scripts,
+  and images that add packages with `apk` no longer work on this base. Run Kata
+  commands directly, such as `docker exec kata kata health`, or
+  [build your own image](operations/containers.md#add-your-own-programs) from
+  the published binary.
 
 ## 0.28.0
 <small>2026-12-23</small>
