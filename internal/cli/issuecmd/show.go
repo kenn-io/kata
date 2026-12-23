@@ -184,6 +184,7 @@ func runShow(cmd *cobra.Command, issueRef, agentOperation string, opts showRunOp
 	}
 	// Best effort: a token that may not list recurrences still gets the issue.
 	recurrence, _ := recurrenceclient.Active(ctx, apiClient.Client, issue.ProjectID, issue.RecurrenceID)
+	setRestoreCommand(cmd, cli.DaemonAPI{Ctx: ctx, BaseURL: baseURL, Client: client}, apiClient, recurrence, issue, pid, ref.ProjectName)
 	var packet *brief.Context
 	var displayRef string
 	// displayProject is "" when the issue's current project could not be shown
