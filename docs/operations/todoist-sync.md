@@ -26,7 +26,7 @@ kata sync todoist status
 The binding must be enabled for a new publication. Only the initial title and
 body are sent. Todoist then owns the imported content: the next ordinary sync
 updates the same Kata issue UID, with the existing source formatting and
-source-newer rules. The first newer Todoist version can replace local edits; see the [recovery exception](../reference/cli.md#publish-a-native-issue). Kata keeps the issue's priority until it changes in Todoist, and its owner until Todoist assigns someone. Publishing preserves
+source-newer rules. Local edits stay until Todoist changes the same field; see the [recovery exception](../reference/cli.md#publish-a-native-issue). Kata keeps the issue's priority until it changes in Todoist, and its owner until Todoist assigns someone. Publishing preserves
 the binding's one-way or two-way status setting and adds no second binding.
 
 The daemon token needs task-create access to the bound account and project. The project must be active.
@@ -115,7 +115,7 @@ broadening an existing binding.
 
 Kata compares the title, description, labels, priority, assignee, and one-way status with the last values it saw in Todoist. A field you changed only in Kata keeps your value. A local comment or label doesn't block a Todoist edit or close. If both sides change the same field, Todoist wins, except that a reopen in Kata made after Todoist closed the issue keeps the issue open.
 
-After upgrading to schema 66, the first newer Todoist version supplies the title, description, labels, priority, assignee, and one-way status, including any changes missed before the upgrade. It can replace local edits to those fields.
+After upgrading to schema 66, one sync that finds an issue unchanged saves Todoist's current values, so the next Todoist update keeps your edits to fields it didn't change. If the first sync already finds a newer version, that version supplies the title, description, labels, priority, assignee, and one-way status, and can replace local edits to them.
 
 Todoist priority 4 maps to Kata priority 1, and Todoist priority 1 maps to Kata
 priority 4. Imported labels use Kata's canonical import spelling: lowercase
@@ -166,10 +166,9 @@ configured floor.
 Todoist sometimes reports unknown, `null`, creation or update times. When that
 happens, Kata uses the task's other known timestamps instead, or falls back to
 the history floor if none are known. Two-way status scans and imports never move
-such a task behind the version Kata already stored. While no one has edited the
-issue in Kata, its status and title still follow Todoist. Other fields update
-only when a newer timestamp, such as a later completion time, moves the task
-past that version.
+such a task behind the version Kata already stored. When `updated_at` is `null`,
+Kata compares the task with the values it saved at the last import or when you
+published the issue, so title, label, and other field changes still arrive.
 
 An active task always wins over historical completions with the same ID,
 including old recurring occurrences. Kata never treats a missing task as

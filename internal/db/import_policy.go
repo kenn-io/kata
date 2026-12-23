@@ -301,9 +301,6 @@ func ImportBaseline(mapping ImportMapping, item ImportItem, incoming *SourceSnap
 	baseline := *incoming
 	if previous != nil {
 		baseline.KeepPublishedOwner = previous.KeepPublishedOwner
-		if previous.Priority != nil {
-			baseline.Priority = previous.Priority
-		}
 	}
 	return &baseline
 }

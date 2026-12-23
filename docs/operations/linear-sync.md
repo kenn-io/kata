@@ -25,7 +25,7 @@ kata sync linear status
 The binding must be enabled for a new publication. Only the initial title and
 body are sent. Linear then owns the imported content: the next ordinary sync
 updates the same Kata issue UID, with the existing source formatting and
-source-newer rules. The first newer Linear version can replace local edits; see the [recovery exception](../reference/cli.md#publish-a-native-issue). Kata keeps the issue's priority until you set one in Linear, and its owner until Linear assigns someone. Publishing preserves
+source-newer rules. The first newer Linear version can replace local edits unless a sync has already read the issue unchanged; see the [recovery exception](../reference/cli.md#publish-a-native-issue). Kata keeps the issue's priority until you set one in Linear, and its owner until Linear assigns someone. Publishing preserves
 the binding's one-way or two-way status setting and adds no second binding.
 
 The daemon API key needs issue-create access to the bound team and optional project. The team must expose an active open workflow state.
@@ -164,7 +164,7 @@ Kata compares the title, body, priority, and one-way status with the last values
 
 The link back to Linear in the body updates only when the Linear description changes.
 
-After upgrading to schema 66, the first newer Linear version supplies the title, body, priority, and one-way status, including any changes missed before the upgrade. It can replace local edits to those fields. If that version has no priority, Kata keeps the issue's current priority.
+After upgrading to schema 66, one sync that finds an issue unchanged saves Linear's current values, so the next Linear update keeps your edits to fields it didn't change. If the first sync already finds a newer version, that version supplies the title, body, priority, and one-way status, and can replace local edits to them. If it has no priority, Kata keeps the issue's current priority.
 
 ## Recovery and limits
 

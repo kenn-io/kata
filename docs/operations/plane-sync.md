@@ -25,7 +25,7 @@ kata sync plane status
 The binding must be enabled for a new publication. Only the initial title and
 body are sent. Plane then owns the imported content: the next ordinary sync
 updates the same Kata issue UID, with the existing source formatting and
-source-newer rules. The first newer Plane version can replace local edits; see the [recovery exception](../reference/cli.md#publish-a-native-issue). Publishing preserves
+source-newer rules. The first newer Plane version can replace local edits unless a sync has already read the issue unchanged; see the [recovery exception](../reference/cli.md#publish-a-native-issue). Publishing preserves
 the binding's one-way or two-way status setting and adds no second binding.
 
 The daemon API key needs work-item create access to the bound project. Publishing selects an open workflow state and sends the Markdown body as escaped readable HTML; it does not execute embedded HTML.
@@ -151,7 +151,7 @@ cycles, and modules are outside this import.
 
 Kata compares the title, body, owner, priority, and one-way status with the last values it saw in Plane. A field you changed only in Kata keeps your value. A local comment or label doesn't block a Plane edit or close. If both sides change the same field, Plane wins, except that a reopen in Kata made after Plane closed the issue keeps the issue open. Changing a Plane priority to `none` clears it in Kata. In one-way mode, editing a completed work item in Plane after you reopen its issue in Kata leaves the issue open, unless the work item moves between the completed and cancelled groups.
 
-After upgrading to schema 66, the first newer Plane version supplies the title, body, owner, priority, and one-way status, including any changes missed before the upgrade. It can replace local edits to those fields. If that version has no priority, Kata keeps the issue's current priority.
+After upgrading to schema 66, one sync that finds an issue unchanged saves Plane's current values, so the next Plane update keeps your edits to fields it didn't change. If the first sync already finds a newer version, that version supplies the title, body, owner, priority, and one-way status, and can replace local edits to them. If it has no priority, Kata keeps the issue's current priority.
 
 A state-group edit can leave a work item's timestamp unchanged, and
 status alone reconciles through independent workflow observations. Those

@@ -15,8 +15,10 @@ All notable changes to kata, grouped by release. Versioned releases start with
   sends, except that a newer version still sets a Linear issue's owner and a
   Beads issue's body. If both sides changed a field, upstream wins. An issue
   published to Linear or Todoist keeps its Kata priority and owner until they're
-  set there. After upgrading, the
-  first upstream update to an issue can replace local edits. See
+  set there. After upgrading, a sync that finds an issue unchanged protects its
+  local edits from the next upstream update. If the first sync already sees a
+  newer version, that version can replace them. Todoist title and label changes
+  arrive even when Todoist reports no update time. See
   [schema 66](development/postgres-migrations.md#schema-66-import-source-snapshots).
 
 - Preview a close, move, or agent hook or instruction change with `--dry-run`.

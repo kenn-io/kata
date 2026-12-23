@@ -728,7 +728,7 @@ matching schema 65 binary after migration. Older binaries cannot open schema
 ## Schema 66: Import source snapshots
 
 The 65→66 migration adds a nullable `source_snapshot` column to `import_mappings`.
-For every import source, the migration checks owner events and records the first assignee when that source last set the current owner and the assignment has no expiry. The first newer version from the source fills in the other fields and can replace local edits. SQLite upgrades in place.
+For every import source, the migration checks owner events and records the first assignee when that source last set the current owner and the assignment has no expiry. The first sync that finds an issue unchanged fills in the other fields without changing the issue. If the first sync already sees a newer version, that version fills them in and can replace local edits. SQLite upgrades in place.
 
 Stop daemons and imports, back up the database, and run
 `kata storage postgres migrate` as the schema owner. Adding the column locks

@@ -298,8 +298,7 @@ the issue open. The status comparison ignores `closed_at`, which is only
 a reopened issue open. Local activity such as
 a comment does not block a Notion change. Notion supplies nil priority, so a
 local priority stays. Versions older than the last imported one change no
-content. After the schema 66 upgrade, the first newer version can replace local
-edits because the earlier values were not recorded. Local comments, metadata, dates,
+content. Local comments, metadata, dates,
 labels, and relationships remain local. The adapter imports no arbitrary upstream
 labels or links, but manages the plain `notion` presentation label when title
 prefixing is disabled. GitHub uses the equivalent plain `github` label.

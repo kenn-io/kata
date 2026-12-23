@@ -26,7 +26,7 @@ kata sync twenty status
 The binding must be enabled for a new publication. Only the initial title and
 body are sent. Twenty then owns the imported content: the next ordinary sync
 updates the same Kata issue UID, with the existing source formatting and
-source-newer rules. The first newer Twenty version can replace local edits; see the [recovery exception](../reference/cli.md#publish-a-native-issue). Publishing preserves
+source-newer rules. The first newer Twenty version can replace local edits unless a sync has already read the issue unchanged; see the [recovery exception](../reference/cli.md#publish-a-native-issue). Publishing preserves
 the binding's one-way or two-way status setting and adds no second binding.
 
 The daemon API key needs task-create access in the bound workspace. The live task schema must accept the configured open status and `bodyV2` Markdown. Required custom fields without defaults prevent publishing because this command does not supply custom fields.
@@ -147,7 +147,7 @@ Kata does not map external member identities to local users automatically.
 
 Kata compares the title, body, owner, and one-way status with the last values it saw in Twenty. A field you changed only in Kata keeps your value. A local comment or label doesn't block a Twenty edit or close. If both sides change the same field, Twenty wins, except that a reopen in Kata made after Twenty closed the issue keeps the issue open. In one-way mode, editing a completed task in Twenty after you reopen its issue in Kata leaves the issue open.
 
-After upgrading to schema 66, the first newer Twenty version supplies the title, body, owner, and one-way status, including any changes missed before the upgrade. It can replace local edits to those fields.
+After upgrading to schema 66, one sync that finds an issue unchanged saves Twenty's current values, so the next Twenty update keeps your edits to fields it didn't change. If the first sync already finds a newer version, that version supplies the title, body, owner, and one-way status, and can replace local edits to them.
 
 Twenty sync sends no priority, so a priority you set in Kata stays.
 Changing the title prefix refreshes source-owned titles at the same source

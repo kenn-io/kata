@@ -2132,8 +2132,7 @@ accepted while `--status-sync=two-way` is configured; other local fields stay in
 Kata. A field you changed only in Kata keeps your value, and Notion wins when
 both sides change the same field. A local comment or label doesn't block a
 Notion edit or close, and a local priority stays because Notion sync sends none.
-After upgrading to schema 66, the first newer Notion version can replace local
-edits. Deletion and archive reconciliation, dates,
+Deletion and archive reconciliation, dates,
 comments, relations, and outbound fields other than status are outside v1. For
 setup, limits, and recovery, see the
 [Notion sync operating guide](../operations/notion-sync.md).
@@ -2312,7 +2311,7 @@ to the existing GitHub issue as `closed` or `open`, and enabling it does not
 send historical local closures. Status observations use their own baseline, so
 an unrelated upstream body edit does not undo a local closure. Treat other
 GitHub-owned fields as read-mostly in Kata. Kata does not write local edits
-back, and a GitHub change to the same field replaces them. Only the first GitHub assignee
+back, and newer GitHub state can overwrite them. Only the first GitHub assignee
 maps to the Kata owner.
 
 `disable` stops polling while keeping the binding and import mappings. `status`

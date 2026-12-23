@@ -1710,8 +1710,8 @@ The shared response body contains:
 | `import` | Present only on `once`; reports created, updated, unchanged, comment, and link counts from the import run. |
 
 GitHub owns the title, body, state, labels, owner, and imported GitHub comments
-on synced issues. Treat those fields as read-mostly in Kata: a GitHub change to
-the same field replaces a local edit. Explicit close and reopen
+on synced issues. Treat those fields as read-mostly in Kata: newer GitHub
+updates can overwrite local edits to them. Explicit close and reopen
 write back when `status_sync` is `two-way`; other fields stay incoming-only.
 
 V1 does not support outbound fields other than status, timeline events, pull

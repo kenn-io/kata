@@ -196,7 +196,7 @@ parent never overwrites a local parent you set outside sync.
 
 Kata compares the title, description, labels, first assignee, and one-way status with the last values it saw in GitLab. A field you changed only in Kata keeps your value. A local comment or label doesn't block a GitLab edit or close. If both sides change the same field, GitLab wins, except that a reopen in Kata made after GitLab closed the issue keeps the issue open. GitLab sync sends no priority, so a priority you set in Kata stays.
 
-After upgrading to schema 66, the first newer GitLab version supplies the title, description, labels, first assignee, and one-way status, including any changes missed before the upgrade. It can replace local edits to those fields.
+After upgrading to schema 66, one sync that finds an issue unchanged saves GitLab's current values, so the next GitLab update keeps your edits to fields it didn't change. If the first sync already finds a newer version, that version supplies the title, description, labels, first assignee, and one-way status, and can replace local edits to them. The rescan that runs every 24 hours covers issues that haven't changed recently.
 
 Kata reads parents through GraphQL `workItems(iids:)` and its hierarchy widget,
 in batches of at most 100 issues. GitLab does not advance a child's

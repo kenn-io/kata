@@ -92,8 +92,9 @@ func responseErrorOrEmpty(err error) error {
 func todoistPublicationObservation(c Config, row Task) db.IssuePublicationRemote {
 	obs := observation(row)
 	r := db.IssuePublicationRemote{ExternalID: "task:" + row.ID, URL: "https://app.todoist.com/app/task/" + row.ID, Status: obs.Status, RawStatus: obs.RawStatus, ClosedReason: obs.ClosedReason, Version: obs.Version}
-	batch := taskBatch(c, []Task{row})
-	r.SourceSnapshot = db.SnapshotImport(batch, batch.Items[0])
+	if batch, err := BuildImportBatch(c, []Task{row}); err == nil {
+		r.SourceSnapshot = db.SnapshotImport(batch, batch.Items[0])
+	}
 	if !row.UpdatedAtUnknown {
 		r.SourceUpdatedAt = &obs.Version
 	}
