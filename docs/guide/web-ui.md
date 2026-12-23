@@ -162,6 +162,12 @@ Filter menu omits Project. The **Display** menu controls which columns appear
 and whether an issue opens beside or below the list. Collection, scope, filter,
 and selected-issue state stays in the URL, so you can bookmark the current view.
 
+Search lists tasks that have every word you type in the title, description,
+short ID, or comments, in any order and in capital or small letters. You may
+need to type a Greek word ending in sigma in the same case as the task's text.
+On PostgreSQL, ignoring case for non-English letters needs a database with a
+UTF-8 locale.
+
 With **Search by meaning** on, when the words you type in this computer's
 browser match no task, the search box lists tasks that match what you describe,
 up to 20 from each project on this computer. Typing there widens the list to all
@@ -312,6 +318,11 @@ linked issue references open the referenced issue. The panel also supports:
 
 The project header lists its repeating tasks. Open the count to edit a rule or
 select **Stop repeating**. Tasks the rule already created stay in the project.
+
+Kata creates the next task only when you complete the latest one as **Done**.
+If you choose another reason, such as **Won't do**, no next task appears, and
+**Repeats** on that task says the series has stopped. To continue, reopen the
+task and complete it as **Done**.
 
 When a close saves a
 [closing-session reference](../reference/configuration.md#closing-session-transcripts),

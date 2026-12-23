@@ -222,6 +222,24 @@ func (d *Store) IssueSyncStatusByProject(ctx context.Context, projectID int64) (
 	return issueSyncStatusByProject(ctx, d, projectID)
 }
 
+// NextIssueSyncDue returns the earliest claimable deadline, or zero when idle.
+func (d *Store) NextIssueSyncDue(ctx context.Context, provider string, staleBefore time.Time) (time.Time, error) {
+	var millis sql.NullInt64
+	err := d.QueryRowContext(ctx, `SELECT CAST(MIN(COALESCE(round(unixepoch(s.last_attempt_at, 'subsec') * 1000) + b.interval_seconds * 1000, 0)) AS INTEGER)
+		  FROM issue_sync_bindings b
+		  JOIN issue_sync_status s ON s.binding_id = b.id
+		  JOIN projects p ON p.id = b.project_id
+		 WHERE b.provider = ? AND b.enabled = 1 AND p.deleted_at IS NULL
+		   AND (s.sync_started_at IS NULL OR s.sync_started_at < ?)`, provider, staleBefore.UTC().Format(sqliteTimeFormat)).Scan(&millis)
+	if err != nil {
+		return time.Time{}, fmt.Errorf("next issue sync deadline: %w", err)
+	}
+	if !millis.Valid {
+		return time.Time{}, nil
+	}
+	return time.UnixMilli(millis.Int64).UTC(), nil
+}
+
 // ListDueIssueSyncBindings returns enabled, non-archived provider bindings whose
 // attempt interval has elapsed and whose in-flight claim is either absent or
 // stale enough for recovery.
@@ -243,7 +261,7 @@ func (d *Store) ListDueIssueSyncBindings(ctx context.Context, provider string, n
 		   AND (s.sync_started_at IS NULL OR s.sync_started_at < ?)
 		   AND (
 		       s.last_attempt_at IS NULL
-		       OR ((julianday(?) - julianday(s.last_attempt_at)) * 86400.0) >= b.interval_seconds
+		       OR round(unixepoch(?, 'subsec') * 1000) >= round(unixepoch(s.last_attempt_at, 'subsec') * 1000) + b.interval_seconds * 1000
 		   )
 		 ORDER BY COALESCE(s.last_attempt_at, ''), b.id
 		 LIMIT ?`, provider, staleBefore.UTC().Format(sqliteTimeFormat), now.UTC().Format(sqliteTimeFormat), limit)

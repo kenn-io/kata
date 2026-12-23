@@ -70,10 +70,19 @@ func TestAdministrationToolsRoundTripAgainstDaemon(t *testing.T) {
 	updated := callAdministrationTool(t, session, "kata_project_update", map[string]any{"project": "created-project", "action": "rename", "name": "renamed-project"})
 	require.Equal(t, "renamed-project", updated["project"].(map[string]any)["name"])
 
-	recurrence := callAdministrationTool(t, session, "kata_recurrence_update", map[string]any{
+	createRecurrence := map[string]any{
 		"project": "renamed-project", "action": "create", "dtstart": "2026-09-01", "rrule": "FREQ=WEEKLY", "timezone": "UTC",
 		"template": map[string]any{"title": "Weekly review", "owner": "example-agent"},
-	})["recurrence"].(map[string]any)
+	}
+	refused, err := session.CallTool(t.Context(), &sdkmcp.CallToolParams{Name: "kata_recurrence_update", Arguments: createRecurrence})
+	require.NoError(t, err)
+	require.True(t, refused.IsError)
+	require.Contains(t, refused.Content[0].(*sdkmcp.TextContent).Text, "initial_issue_ref")
+	require.Empty(t, callAdministrationTool(t, session, "kata_recurrences", map[string]any{"project": "renamed-project"})["recurrences"])
+
+	first := callAdministrationTool(t, session, "kata_create", map[string]any{"project": "renamed-project", "title": "Weekly review", "idempotency_key": "first-review"})
+	createRecurrence["initial_issue_ref"] = first["issue"].(map[string]any)["ref"]
+	recurrence := callAdministrationTool(t, session, "kata_recurrence_update", createRecurrence)["recurrence"].(map[string]any)
 	uid := recurrence["uid"].(string)
 	require.Equal(t, "example-agent", recurrence["template_owner"])
 	cleared := callAdministrationTool(t, session, "kata_recurrence_update", map[string]any{
