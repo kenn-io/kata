@@ -281,14 +281,6 @@ func beadsInitRequiredError() error {
 
 func printBeadsImportResult(cmd *cobra.Command, bs []byte, projectID int64, skipped int) error {
 	if currentOutputMode() == outputJSON {
-		if skipped > 0 {
-			var result map[string]jsontext.Value
-			if err := json.Unmarshal(bs, &result); err != nil {
-				return err
-			}
-			result["skipped_external_dependencies"] = jsontext.Value(fmt.Sprint(skipped))
-			return json.MarshalWrite(cmd.OutOrStdout(), result)
-		}
 		_, err := cmd.OutOrStdout().Write(bs)
 		return err
 	}

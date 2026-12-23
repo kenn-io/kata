@@ -134,14 +134,13 @@ func TestImportBeadsJSONSummaryFromLiveBD(t *testing.T) {
 	require.NoError(t, err)
 
 	var summary struct {
-		Source                      string   `json:"source"`
-		Created                     int      `json:"created"`
-		Updated                     int      `json:"updated"`
-		Unchanged                   int      `json:"unchanged"`
-		Comments                    int      `json:"comments"`
-		Links                       int      `json:"links"`
-		SkippedExternalDependencies int      `json:"skipped_external_dependencies"`
-		Errors                      []string `json:"errors"`
+		Source    string   `json:"source"`
+		Created   int      `json:"created"`
+		Updated   int      `json:"updated"`
+		Unchanged int      `json:"unchanged"`
+		Comments  int      `json:"comments"`
+		Links     int      `json:"links"`
+		Errors    []string `json:"errors"`
 	}
 	require.NoError(t, json.Unmarshal([]byte(out), &summary), "json output: %s", out)
 	assert.Equal(t, "beads", summary.Source)
@@ -150,7 +149,6 @@ func TestImportBeadsJSONSummaryFromLiveBD(t *testing.T) {
 	assert.Equal(t, 0, summary.Unchanged)
 	assert.Equal(t, 1, summary.Comments)
 	assert.Equal(t, 0, summary.Links)
-	assert.Equal(t, 2, summary.SkippedExternalDependencies)
 	assert.Empty(t, summary.Errors)
 }
 

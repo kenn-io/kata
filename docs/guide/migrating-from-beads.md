@@ -1,7 +1,7 @@
 ---
 title: Migrating from Beads
 description: Compare Kata with Beads and migrate Beads projects while preserving supported issue data.
-last_edited: 2026-11-20
+last_edited: 2026-12-23
 ---
 
 # Migrating from Beads
@@ -124,11 +124,10 @@ issue becomes an open issue tagged `beads-status:in_progress`.
   snapshot.
 - **Beads memories.** Excluded with `--no-memories`; versions without that flag
   predate memories.
-- **External dependencies.** Kata skips links to targets starting with
-  `external:` and records each target on a `beads_external_dependency` line
-  in the dependent issue’s footer. The import summary counts skipped links
-  (`skipped_external_dependencies` in `--agent` and `--json` output).
-  A missing local target still stops the import.
+- **External dependencies.** Human and `--agent` summaries count every
+  `external:` link skipped on this run. Kata adds a `beads_external_dependency`
+  footer line per target only when it creates the issue or updates it from
+  a newer Beads version. A missing local target still stops the import.
 - **Dependency types.** Every local dependency becomes a `blocks` link; `parent` and
   `related` are not generated.
 - **In-progress states.** Kept as `beads-status:` labels, not as a Kata status.
