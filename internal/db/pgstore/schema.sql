@@ -12,7 +12,7 @@
 --   x NOT GLOB '*pat*'                 -> x NOT LIKE '%pat%'
 --   x NOT GLOB '*[^...]*'              -> x !~ '[^...]'                     (POSIX regex)
 --   json_extract(p, '$.k')             -> (p::jsonb ->> 'k')
---   FTS5 tables + triggers            -> issue search table + 2 triggers, comment expression index
+--   FTS5 tables + triggers            -> issue search table + 2 triggers, comment and close message expression indexes
 --   SQLite RAISE(ABORT, msg) trigger   -> PL/pgSQL function + trigger
 --
 -- Table order is FK-dependency: parents before children. recurrences appears
@@ -725,6 +725,13 @@ CREATE TRIGGER issues_search_after_issue_update
 -- Stored so a search doesn't rebuild the vector of every matching comment.
 ALTER TABLE comments ADD COLUMN tsv tsvector GENERATED ALWAYS AS (kata_search_vector(body)) STORED;
 CREATE INDEX idx_comments_search ON comments USING GIN (tsv);
+
+-- Index a prefix, since a message over PostgreSQL's 1 MiB tsvector limit would
+-- fail the close. Hyphenated words are stored whole and in parts, so 200,000
+-- characters can still exceed it.
+CREATE INDEX idx_events_close_message_search ON events
+  USING GIN (kata_search_vector(left(payload::jsonb ->> 'message', 100000)))
+  WHERE type = 'issue.closed' AND jsonb_typeof(payload::jsonb -> 'message') = 'string';
 
 -- ----------------------------------------------------------------------
 -- import_mappings: cross-source ID map, last (no FK targets above it).

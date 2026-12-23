@@ -754,3 +754,21 @@ Back up the database, stop daemons and imports, and run
 `kata storage postgres migrate` as the schema owner. No new grants are needed.
 Restart with a schema 68 binary. To roll back, restore the backup and use
 the matching older binary.
+
+## Schema 69: close message search
+
+`kata search` can find words that appear only in the message written when an
+issue was closed. The 68→69 migration builds the partial GIN index
+`idx_events_close_message_search` on the messages of `issue.closed` events and
+runs `ANALYZE events`. Fresh installs build the same index. PostgreSQL indexes
+and searches only the first 100,000 characters of a message so each message
+stays under its 1 MiB limit for one search document.
+
+Stop daemons and imports, back up the database, and run
+`kata storage postgres migrate` with schema-owner credentials. Building the
+index scans the event log and blocks event writes, so allow an offline window
+that fits the table's size. Existing runtime grants remain sufficient; runtime
+credentials cannot migrate. Start the matching schema 69 binary after
+migration. Older binaries cannot open schema 69; rollback requires the
+pre-upgrade backup and matching older binary. SQLite upgrades
+[in place](../operations/backup-restore.md#slow-or-interrupted-upgrade-startup).
