@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"syscall"
@@ -117,15 +118,55 @@ func stagedPaths(ctx context.Context) ([]string, error) {
 }
 
 func defaultGenerateCheck(ctx context.Context, root string) error {
-	script := filepath.Join(root, generateScript)
-	cmd := exec.CommandContext(ctx, script, "--check")
-	cmd.Dir = root
-	cmd.Stdout = os.Stdout
-	cmd.Stderr = os.Stderr
+	shell, err := posixShell()
+	if err != nil {
+		return err
+	}
+	cmd := generateCheckCommand(ctx, root, shell)
 	if err := cmd.Run(); err != nil {
 		return err
 	}
 	return nil
+}
+
+func generateCheckCommand(ctx context.Context, root, shell string) *exec.Cmd {
+	cmd := exec.CommandContext(ctx, shell, filepath.ToSlash(generateScript), "--check")
+	cmd.Dir = root
+	cmd.Stdout = os.Stdout
+	cmd.Stderr = os.Stderr
+	return cmd
+}
+
+func posixShell() (string, error) {
+	if shell, err := exec.LookPath("sh"); err == nil {
+		return shell, nil
+	}
+	if runtime.GOOS != "windows" {
+		return "", fmt.Errorf("POSIX shell (sh) not found in PATH")
+	}
+	for _, shell := range windowsPOSIXShells() {
+		info, err := os.Stat(shell)
+		if err != nil || info.IsDir() {
+			continue
+		}
+		return shell, nil
+	}
+	return "", fmt.Errorf("POSIX shell not found (install Git for Windows or commit from Git Bash)")
+}
+
+func windowsPOSIXShells() []string {
+	var shells []string
+	for _, base := range []string{
+		os.Getenv("ProgramFiles"),
+		os.Getenv("ProgramFiles(x86)"),
+		filepath.Join(os.Getenv("LocalAppData"), "Programs"),
+	} {
+		if base == "" {
+			continue
+		}
+		shells = append(shells, filepath.Join(base, "Git", "usr", "bin", "sh.exe"))
+	}
+	return shells
 }
 
 func writef(w io.Writer, format string, args ...any) {
