@@ -125,7 +125,7 @@ var ErrShuttingDown = fmt.Errorf("server is shutting down: %w", context.Canceled
 func NewRequestCanceledError(ctx context.Context) *APIError {
 	if context.Cause(ctx) == ErrShuttingDown {
 		return NewError(http.StatusServiceUnavailable, CodeShuttingDown,
-			"server is shutting down; if this request made a change, check whether it was saved before you repeat it", "", nil)
+			"server stopping; check if change was saved", "", nil)
 	}
 	return NewError(StatusClientClosedRequest, CodeClientClosed, "client closed request", "", nil)
 }

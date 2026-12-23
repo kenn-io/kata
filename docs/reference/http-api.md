@@ -114,6 +114,8 @@ HTTP 503 with code `shutting_down` means Kata ended the request because it is
 shutting down. A write that gets this response may already have been saved, so
 check before you repeat it.
 
+When Kata cannot find a project, the error looks like this:
+
 ```json
 {"error":{"code":"project_not_initialized","message":"no .kata.toml ancestor and no git ancestor","hint":"run \"kata init --project <name>\" in the workspace root, or pass --project <name>"}}
 ```
