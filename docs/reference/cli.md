@@ -1128,8 +1128,9 @@ For example, `session.go` finds `auth/session.go`, and `MenuService` finds
 
 On PostgreSQL, a part of a path or dotted name may not be found after 256 occurrences of a word, past 16,383 words, or in text with too many distinct paths to index their parts. Search for the full path instead.
 
-Lexical search finds Chinese, Japanese, and Korean words inside unspaced text:
-`kata search 登录` finds `修复登录页面崩溃问题`. These limits apply:
+Lexical search finds Chinese, Japanese, Korean, Thai, Lao, Khmer, and Burmese
+words inside unspaced text. For example, `kata search 登录` finds `修复登录页面崩溃问题`,
+and `kata search เข้าสู่ระบบ` finds `แก้ไขข้อผิดพลาดในการเข้าสู่ระบบ`. These limits apply:
 
 - An English word joined to such text isn't found on its own. `API超时` and
   `超时` find `修复API超时`, but `API` doesn't.
@@ -1137,6 +1138,7 @@ Lexical search finds Chinese, Japanese, and Korean words inside unspaced text:
   Japanese sentence punctuation separate words. `注册，api` searches for `注册`
   and the whole word `api`. The comma in `1,000元` doesn't separate it.
 - Quotes, brackets, and closing punctuation around a query word are ignored.
+  This includes trailing Khmer (`។`, `៕`) and Burmese (`၊`, `။`) punctuation.
   Other punctuation must match as typed within unspaced text: `C#中` finds
   `学习C#中文`. Between separate words it is ignored, so
   `C#中` also finds `C 中`.
