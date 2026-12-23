@@ -49,6 +49,17 @@ var inPlaceUpgrades = []struct {
 	{62, 63, nil, []string{"idx_events_claim_violated"}, nil, nil, nil},
 	{63, 64, nil, nil, nil, []string{`ALTER TABLE api_tokens ADD COLUMN access TEXT NOT NULL DEFAULT 'write'`}, nil},
 	{64, 65, nil, []string{"idx_issue_claims_issue", "idx_pending_claim_requests_issue"}, nil, nil, nil},
+	{65, 66, nil, nil, nil, []string{"ALTER TABLE import_mappings ADD COLUMN source_snapshot TEXT", `UPDATE import_mappings AS m
+SET source_snapshot = json_object('assignee', i.owner)
+FROM issues AS i
+WHERE m.issue_id = i.id AND m.object_type = 'issue' AND m.source LIKE 'github:%'
+  AND i.owner IS NOT NULL AND i.assignment_expires_on IS NULL
+  AND (SELECT e.type IN ('issue.created', 'issue.updated') AND json_extract(e.payload, '$.source') = m.source
+       FROM events AS e
+       WHERE e.issue_id = i.id AND (
+         e.type IN ('issue.created', 'issue.assigned', 'issue.assignment_renewed', 'issue.unassigned')
+         OR (e.type = 'issue.updated' AND json_type(e.payload, '$.owner') IS NOT NULL))
+       ORDER BY e.id DESC LIMIT 1)`}, nil},
 }
 
 // UpgradesInPlace reports whether in-place steps reach the current schema.

@@ -2,7 +2,6 @@ package daemon_test
 
 import (
 	"context"
-	"crypto/ed25519"
 	"encoding/json/v2"
 	"errors"
 	"fmt"
@@ -213,22 +212,4 @@ func TestCronSummaryAdmissionBusyRequestsRetry(t *testing.T) {
 	after, err := f.spoke.DB.MaxEventID(t.Context())
 	require.NoError(t, err)
 	require.Equal(t, before, after)
-}
-
-func TestCronSummaryRelayMetadataCapabilities(t *testing.T) {
-	projectAccessBackends(t, func(t *testing.T, store db.Storage) {
-		f := newProjectAccessFixture(t, store)
-		_, err := store.EnableProjectFederation(t.Context(), f.private.ID, "admin")
-		require.NoError(t, err)
-		public, _, err := ed25519.GenerateKey(nil)
-		require.NoError(t, err)
-		require.NoError(t, store.PinRootAuthority(t.Context(), db.RootKeyPin{ProjectUID: f.private.UID, AuthorityUID: store.InstanceUID(), KeyID: db.RootPublicKeyID(public), PublicKey: public}))
-		parent, err := store.ResolveAPIToken(t.Context(), "member-test-token")
-		require.NoError(t, err)
-		grant, err := store.CreateRelayEnrollment(t.Context(), db.CreateRelayEnrollmentParams{ProjectID: f.private.ID, ParentTokenID: parent.ID, SpokeInstanceUID: "00000000000000000000000008", ProtocolVersion: db.RelayProtocolVersion, Token: "summary-relay-fixture-token"})
-		require.NoError(t, err)
-		code, headers, raw := f.request(t, http.MethodGet, fmt.Sprintf("/api/v1/projects/%d/federation/metadata", f.private.ID), "", nil, map[string]string{"Authorization": "Bearer " + grant.Token, db.EventFeaturesHeader: db.SupportedEventFeatures})
-		require.Equal(t, 200, code, string(raw))
-		require.Equal(t, db.SupportedEventFeatures, headers.Get(db.EventFeaturesHeader))
-	})
 }

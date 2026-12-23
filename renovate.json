@@ -138,7 +138,7 @@
   "customManagers": [
     {
       "description": [
-        "The PostgreSQL CI matrix and test containers pin pgvector images by version and digest."
+        "The PostgreSQL CI job and test containers pin pgvector images by version and digest."
       ],
       "customType": "regex",
       "managerFilePatterns": ["/^\\.github/workflows/test\\.yml$/", "/^internal/testenv/pgenv\\.go$/"],

@@ -55,6 +55,7 @@ export interface KataOpenBlocker extends KataLinkPeer {
 
 export interface KataTaskLinkPeer extends KataLinkPeer {
   qualified_id: string
+  title?: string | undefined
   status: 'open' | 'closed'
 }
 

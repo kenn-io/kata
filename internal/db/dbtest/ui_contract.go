@@ -521,6 +521,49 @@ func RunUISnapshotChildLinkContract(t *testing.T, open func(*testing.T) db.Stora
 	})
 }
 
+// RunUISnapshotSelectedLinkTitleContract verifies that the selected issue's
+// links name peers the collection's status filter omits, within the caller's
+// authorized issues.
+func RunUISnapshotSelectedLinkTitleContract(t *testing.T, open func(*testing.T) db.Storage) {
+	t.Helper()
+	store := open(t)
+	uiStore, ok := store.(db.UIStore)
+	require.True(t, ok, "storage backend must implement db.UIStore")
+	ctx := t.Context()
+	project := createCursorProject(ctx, t, store)
+	selected := createCursorIssue(ctx, t, store, project.ID, "Selected issue")
+	closed := createCursorIssue(ctx, t, store, project.ID, "Closed peer")
+	hidden := createCursorIssue(ctx, t, store, project.ID, "Hidden peer")
+	createCursorLink(ctx, t, store, closed, selected, "blocks")
+	createCursorLink(ctx, t, store, selected, hidden, "related")
+	_, _, _, err := store.CloseIssue(ctx, closed.ID, "done", "user-a", "Finished the example work", nil)
+	require.NoError(t, err)
+
+	type titles struct{ from, to string }
+	for _, tc := range []struct {
+		name    string
+		allowed []int64
+		want    []titles
+	}{
+		{"unrestricted", nil, []titles{{"Closed peer", "Selected issue"}, {"Selected issue", "Hidden peer"}}},
+		{"allowlist", []int64{selected.ID, closed.ID}, []titles{{"Closed peer", "Selected issue"}}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			snapshot, err := uiStore.ReadUISnapshot(ctx, db.UISnapshotQuery{
+				View: "all-open", Statuses: []string{"open"},
+				SelectedIssueUID: selected.UID, AllowedIssueIDs: tc.allowed,
+			})
+			require.NoError(t, err)
+			require.NotContains(t, uiIssueUIDs(snapshot.Issues), closed.UID)
+			got := make([]titles, 0, len(snapshot.SelectedLinks))
+			for _, link := range snapshot.SelectedLinks {
+				got = append(got, titles{link.FromTitle, link.ToTitle})
+			}
+			require.ElementsMatch(t, tc.want, got)
+		})
+	}
+}
+
 // RunUISnapshotDescendantsContract verifies that IncludeDescendants adds every
 // readable descendant of the returned collection issues, at any depth and in
 // any project, whatever the collection's filters, with the parent link of each.

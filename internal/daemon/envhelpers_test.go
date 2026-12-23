@@ -52,35 +52,6 @@ func envDoJSON(t *testing.T, env *testenv.Env, method, path string, body, out an
 	return resp
 }
 
-// envDoRaw is the raw-body counterpart to envDoJSON. It builds an arbitrary
-// request (optional JSON body, optional headers), executes it, and returns the
-// response paired with the buffered body bytes. Use this when the test needs
-// to assert on the raw payload (substring checks, error envelopes) instead of
-// decoding into a typed struct. resp.Body is closed before return.
-func envDoRaw(t *testing.T, env *testenv.Env, method, path string, body any, headers map[string]string) (*http.Response, []byte) {
-	t.Helper()
-	var bodyReader io.Reader
-	if body != nil {
-		js, err := json.Marshal(body)
-		require.NoError(t, err)
-		bodyReader = bytes.NewReader(js)
-	}
-	req, err := http.NewRequestWithContext(t.Context(), method, env.URL+path, bodyReader)
-	require.NoError(t, err)
-	if body != nil {
-		req.Header.Set("Content-Type", "application/json")
-	}
-	for k, v := range headers {
-		req.Header.Set(k, v)
-	}
-	resp, err := env.HTTP.Do(req) //nolint:gosec // test request to loopback URL
-	require.NoError(t, err)
-	defer func() { _ = resp.Body.Close() }()
-	bs, err := io.ReadAll(resp.Body)
-	require.NoError(t, err)
-	return resp, bs
-}
-
 // envGetRaw is the GET shorthand for envDoRaw — no body, no extra headers.
 func envGetRaw(t *testing.T, env *testenv.Env, path string) (*http.Response, []byte) {
 	t.Helper()
@@ -108,11 +79,6 @@ func rfc3339Offset(d time.Duration) string {
 	return time.Now().Add(d).UTC().Format(time.RFC3339)
 }
 
-// projectPath returns the URL prefix for resources scoped to a project rowid.
-func projectPath(projectID int64) string {
-	return "/api/v1/projects/" + strconv.FormatInt(projectID, 10)
-}
-
 // issuePath returns the URL for a specific issue under a project. The int64
 // parameter is the issue's row id (as returned by createIssueAs); the helper
 // resolves it to the issue's short_id via the env-scoped registry below.
@@ -127,16 +93,6 @@ func issuePath(projectID, issueID int64, suffix string) string {
 		}
 	}
 	return issuePathRef(projectID, ref, suffix)
-}
-
-// issuePathRef builds the issue resource URL from a string ref. Use this
-// from tests that hold the issue's short_id or UID directly.
-func issuePathRef(projectID int64, ref, suffix string) string {
-	base := projectPath(projectID) + "/issues/" + ref
-	if suffix == "" {
-		return base
-	}
-	return base + "/" + suffix
 }
 
 // currentEnvForIssuePath mirrors currentHandleForIssueURL for env-based

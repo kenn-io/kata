@@ -1437,6 +1437,11 @@ var storageScenarios = []scenario{
 		run: checkExternalImportAssignmentExpiry,
 	},
 	{
+		name:    "github local activity",
+		methods: []string{"CreateProject", "ImportBatch", "ImportMappingBySource", "IssueByID", "CreateComment", "AddLabel", "CommentsByIssue", "LabelsByIssue", "EventsAfter", "ClaimOwner", "CloseIssue", "ReopenIssue", "EditIssueAtomic"},
+		run:     checkGitHubLocalActivity,
+	},
+	{
 		name: "external import source owns owner",
 		methods: []string{
 			"ClaimOwner", "CreateComment", "CreateProject", "EventsAfter",
