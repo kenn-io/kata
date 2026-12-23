@@ -87,7 +87,7 @@ func notifiedIssue(metadata string) db.Issue {
 func newNotifyDaemon(t *testing.T, issue db.Issue) *clitest.FakeDaemon {
 	t.Helper()
 	d := newBoundFakeDaemon(t)
-	respondShow(d, issue)
+	respondShow(d, fakeShow(issue))
 	d.Respond("GET /api/v1/instance", api.InstanceResponse{})
 	respondMetadataPatch(d, issue)
 	return d

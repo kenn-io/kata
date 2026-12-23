@@ -73,7 +73,7 @@ func respondMetaPatch(d *clitest.FakeDaemon) {
 	var patched api.PatchIssueMetadataResponse
 	patched.Body.Issue = fakeStoredIssue("abc4", "metadata issue", func(i *db.Issue) { i.Revision, i.Metadata = 2, `{"work.attention":"ok"}` })
 	patched.Body.Changed = true
-	d.Respond("POST "+fakeIssuePath(fakeProjectID, "abc4")+"/metadata", patched)
+	d.Respond("POST "+fakeIssuePathIn(fakeProjectID, "abc4")+"/metadata", patched)
 }
 
 func TestMetaPatchRequest(t *testing.T) {
@@ -98,7 +98,7 @@ func TestMetaPatchRequest(t *testing.T) {
 			d := newBoundFakeDaemon(t)
 			respondMetaPatch(d)
 			d.Output(append([]string{"--as", "worker", "meta"}, tc.args...)...)
-			sent := d.Request("POST", fakeIssuePath(fakeProjectID, "abc4")+"/metadata")
+			sent := d.Request("POST", fakeIssuePathIn(fakeProjectID, "abc4")+"/metadata")
 			assert.JSONEq(t, strings.Replace(tc.body, "{", `{"actor":"worker",`, 1), string(sent.Body))
 			assert.Equal(t, tc.ifMatch, sent.Header.Get("If-Match"))
 		})
@@ -142,7 +142,7 @@ func TestMetaPatchReportsARefusal(t *testing.T) {
 		for _, args := range [][]string{{"meta", "set", "abc4", "work.attention", "working"}, {"meta", "unset", "abc4", "work.attention"}} {
 			t.Run(tc.code+" "+args[1], func(t *testing.T) {
 				d := newBoundFakeDaemon(t)
-				d.RespondStatus("POST "+fakeIssuePath(fakeProjectID, "abc4")+"/metadata", tc.status, fakeError(tc.status, tc.code, tc.message))
+				d.RespondStatus("POST "+fakeIssuePathIn(fakeProjectID, "abc4")+"/metadata", tc.status, fakeError(tc.status, tc.code, tc.message))
 				out, _, err := d.Run(args...)
 				assert.Empty(t, out)
 				ce := clitest.RequireCLIError(t, err, tc.exit)
@@ -203,7 +203,7 @@ func TestMetaGetOutput(t *testing.T) {
 			d := newBoundFakeDaemon(t)
 			var read api.GetIssueMetadataResponse
 			read.Body.Issue = api.IssueMetadataOut{ShortID: "abc4", Metadata: api.JSONRawObject(tc.metadata), Revision: 1}
-			d.Respond("GET "+fakeIssuePath(fakeProjectID, "abc4")+"/metadata", read)
+			d.Respond("GET "+fakeIssuePathIn(fakeProjectID, "abc4")+"/metadata", read)
 			out := d.Output(append([]string{"meta", "get", "abc4"}, tc.args...)...)
 			if strings.HasPrefix(tc.want, "{") {
 				assert.JSONEq(t, tc.want, out)
@@ -216,7 +216,7 @@ func TestMetaGetOutput(t *testing.T) {
 
 func TestMetaGetReportsAMissingIssue(t *testing.T) {
 	d := newBoundFakeDaemon(t)
-	d.RespondStatus("GET "+fakeIssuePath(fakeProjectID, "zzzz")+"/metadata", http.StatusNotFound, fakeError(http.StatusNotFound, "issue_not_found", "issue not found"))
+	d.RespondStatus("GET "+fakeIssuePathIn(fakeProjectID, "zzzz")+"/metadata", http.StatusNotFound, fakeError(http.StatusNotFound, "issue_not_found", "issue not found"))
 	_, _, err := d.Run("meta", "get", "zzzz", "work.missing")
 	assert.Equal(t, cli.KindNotFound, clitest.RequireCLIError(t, err, cli.ExitNotFound).Kind)
 }

@@ -12,7 +12,7 @@ import (
 
 func TestShowPlanningDatesJSON(t *testing.T) {
 	d := newBoundFakeDaemon(t)
-	d.Respond("GET "+fakeIssuePath(fakeProjectID, "abc4")+"/planning-dates", api.IssuePlanningDatesResponse{Body: api.IssuePlanningDates{ProjectID: fakeProjectID, IssueUID: fakeUID("abc4"), Revision: 3}})
+	d.Respond("GET "+fakeIssuePathIn(fakeProjectID, "abc4")+"/planning-dates", api.IssuePlanningDatesResponse{Body: api.IssuePlanningDates{ProjectID: fakeProjectID, IssueUID: fakeUID("abc4"), Revision: 3}})
 	require.JSONEq(t, `{"kata_api_version":1,"project_id":7,"issue_uid":"`+fakeUID("abc4")+`","revision":3,"scheduled_on":null,"deadline_on":null}`,
 		d.Output("show", "abc4", "--planning-dates", "--json"))
 }

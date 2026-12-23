@@ -19,15 +19,13 @@ const (
 	otherProjectName = "team-project"
 )
 
-// newVersionedFakeDaemon is newBoundFakeDaemon for a daemon that reports an API
-// version. It knows a second project, team-project, and answers for the project
-// that a command names.
-func newVersionedFakeDaemon(t *testing.T, version string) *clitest.FakeDaemon {
+// newTwoProjectFakeDaemon is newBoundFakeDaemon for commands that name another
+// project. It also knows team-project, and answers for the project that a
+// command names.
+func newTwoProjectFakeDaemon(t *testing.T, health ...func(*api.HealthResponse)) *clitest.FakeDaemon {
 	t.Helper()
-	d := clitest.NewFakeDaemon(t)
-	t.Chdir(d.Dir)
+	d := newFakeDaemon(t, health...)
 	require.NoError(t, config.WriteProjectConfig(d.Dir, fakeProjectName))
-	respondHealth(d, version)
 	projects := map[string]api.ProjectOut{}
 	for id, name := range map[int64]string{fakeProjectID: fakeProjectName, otherProjectID: otherProjectName} {
 		projects[name] = api.ProjectOut{ID: id, UID: fmt.Sprintf("01HZNQ7VFPK1XGD8R5MABCD4P%d", id), Name: name, Active: true}
@@ -66,7 +64,7 @@ func fakeNamedIssuePath(ref, below string) string {
 }
 
 // fakeEvent is the event of a change to issue. A nil payload is an empty one.
-func fakeEvent(t *testing.T, issue api.IssueOut, payload any) *db.Event {
+func fakeEventWith(t *testing.T, issue api.IssueOut, payload any) *db.Event {
 	t.Helper()
 	if payload == nil {
 		payload = map[string]any{}
@@ -76,22 +74,14 @@ func fakeEvent(t *testing.T, issue api.IssueOut, payload any) *db.Event {
 	return &db.Event{ProjectID: issue.ProjectID, ProjectName: fakeProjectName, Payload: string(raw)}
 }
 
-func fakeMutation(t *testing.T, issue api.IssueOut, payload any) api.MutationResponse {
+func fakeMutationWith(t *testing.T, issue api.IssueOut, payload any) api.MutationResponse {
 	t.Helper()
 	var out api.MutationResponse
-	out.Body.Issue, out.Body.Changed, out.Body.Event = issue.Issue, true, fakeEvent(t, issue, payload)
+	out.Body.Issue, out.Body.Changed, out.Body.Event = issue.Issue, true, fakeEventWith(t, issue, payload)
 	return out
 }
 
-func fakeShow(issue api.IssueOut, edit ...func(*api.ShowIssueResponseBody)) api.ShowIssueResponse {
-	out := api.ShowIssueResponse{Body: api.ShowIssueResponseBody{Issue: api.ShowIssueOut{Issue: issue.Issue}}}
-	for _, e := range edit {
-		e(&out.Body)
-	}
-	return out
-}
-
-func fakeError(code, message, hint string) api.ErrorEnvelope {
+func fakeErrorHint(code, message, hint string) api.ErrorEnvelope {
 	return api.ErrorEnvelope{Error: api.ErrorBody{Code: code, Message: message, Hint: hint}}
 }
 

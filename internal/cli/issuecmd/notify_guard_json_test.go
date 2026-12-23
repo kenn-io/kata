@@ -15,7 +15,7 @@ import (
 func TestNotifyClearIfFromMismatchJSONMutationResult(t *testing.T) {
 	issue := notifiedIssue(`{"` + inboxReviewerKey + `":{"from":"agent-a","message":"look"}}`)
 	d := newBoundFakeDaemon(t)
-	respondShow(d, issue)
+	respondShow(d, fakeShow(issue))
 	out := d.Output("--json", "notify", "aaa1", "--to", "reviewer", "--clear", "--if-from", "agent-b")
 	var got struct {
 		Issue   db.Issue `json:"issue"`

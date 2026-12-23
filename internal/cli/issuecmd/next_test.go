@@ -101,7 +101,7 @@ func TestNextFull(t *testing.T) {
 	readyScopes(t, []api.IssueOut{nextFixture}, func(t *testing.T, d *clitest.FakeDaemon, prefix string, args ...string) {
 		t.Setenv("KATA_TEAMMATE", "")
 		if prefix != "" {
-			respondProject(d)
+			respondResolve(d, fakeProjectName)
 		}
 		show := fakeShow(nextFixture)
 		show.Body.Labels = []db.IssueLabel{{Label: "bug"}, {Label: "ready"}}

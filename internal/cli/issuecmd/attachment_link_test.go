@@ -25,7 +25,7 @@ const cliOldLinkVersion = "6f1c2e8a-2222-4222-8222-222222222223"
 
 // respondAttachments accepts uploads and links to abc4.
 func respondAttachments(d *clitest.FakeDaemon) (upload, link string) {
-	upload = fakeIssuePath(fakeProjectID, "abc4") + "/attachments"
+	upload = fakeIssuePathIn(fakeProjectID, "abc4") + "/attachments"
 	link = upload + "/links"
 	saved := api.AddAttachmentResponse{Body: api.AddAttachmentResponseBody{ID: "01ATTACHMENT", Attachment: metadata.Attachment{
 		Name: "report.pdf", MediaType: "application/pdf", Size: 7, DocbankVersion: uuid.MustParse(cliLinkVersion),
@@ -74,7 +74,7 @@ func TestAttachmentCLIReuseAPIVersion(t *testing.T) {
 		{"add reuse supported", "0.47.0", "", []string{"add", "abc4", "upload.txt", "--reuse-existing"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			d := newBoundFakeDaemonAt(t, tc.version)
+			d := newBoundFakeDaemon(t, withAPIVersion(tc.version))
 			upload, link := respondAttachments(d)
 			require.NoError(t, os.WriteFile(filepath.Join(d.Dir, "upload.txt"), []byte("upload bytes"), 0o600))
 			_, _, err := d.Run(append([]string{"--as", "worker", "docbank", "attachments"}, tc.args...)...)
@@ -113,7 +113,7 @@ func TestAttachmentLinkCLIInvalidSelector(t *testing.T) {
 
 func TestAttachmentReuseCLIReportsAnUnreadableReference(t *testing.T) {
 	d := newBoundFakeDaemon(t)
-	d.RespondStatus("POST "+fakeIssuePath(fakeProjectID, "abc4")+"/attachments", http.StatusBadRequest,
+	d.RespondStatus("POST "+fakeIssuePathIn(fakeProjectID, "abc4")+"/attachments", http.StatusBadRequest,
 		fakeError(http.StatusBadRequest, "attachment_invalid", "attachment BAD1 cannot be read"))
 	require.NoError(t, os.WriteFile(filepath.Join(d.Dir, "report.pdf"), []byte("sample bytes"), 0o600))
 	_, _, err := d.Run("docbank", "attachments", "add", "abc4", "report.pdf", "--reuse-existing")
@@ -128,6 +128,6 @@ func TestAttachmentRemoveAcceptsAnUnreadableReference(t *testing.T) {
 	respondMetaPatch(d)
 	d.Output("docbank", "attachments", "rm", "abc4", "BAD1")
 	var sent api.PatchIssueMetadataRequest
-	d.Request("POST", fakeIssuePath(fakeProjectID, "abc4")+"/metadata").Decode(t, &sent.Body)
+	d.Request("POST", fakeIssuePathIn(fakeProjectID, "abc4")+"/metadata").Decode(t, &sent.Body)
 	assert.Equal(t, api.JSONRawMap{"attachment.BAD1": []byte("null")}, sent.Body.Patch)
 }

@@ -89,8 +89,8 @@ func TestTeammateCloseFollowupContribution(t *testing.T) {
 			closed.Body.Changed = true
 			tc.edit(&closed)
 			closed.Body.Changed = !closed.Body.Reused
-			d.Respond("POST "+fakeIssuePath(fakeProjectID, "abc4")+"/actions/close", closed)
-			comments := fakeIssuePath(tc.projectID, closed.Body.Issue.UID) + "/comments"
+			d.Respond("POST "+fakeIssuePathIn(fakeProjectID, "abc4")+"/actions/close", closed)
+			comments := fakeIssuePathIn(tc.projectID, closed.Body.Issue.UID) + "/comments"
 			d.Respond("POST "+comments, api.CommentResponse{})
 			d.Output("--as", "worker", "close", "abc4", "--done", "--message", "Implemented the requested behavior and ran focused tests.",
 				"--test", "go test ./internal/example", "--idempotency-key", "retained-close", "--comment", "Recovered followup")
@@ -107,8 +107,8 @@ func TestTeammateCloseFollowupReportsAKeyConflict(t *testing.T) {
 	d := newBoundFakeDaemon(t)
 	var closed api.MutationResponse
 	closed.Body.Issue, closed.Body.Reused = fakeStoredIssue("abc4", "Retry work"), true
-	d.Respond("POST "+fakeIssuePath(fakeProjectID, "abc4")+"/actions/close", closed)
-	d.RespondStatus("POST "+fakeIssuePath(fakeProjectID, closed.Body.Issue.UID)+"/comments", http.StatusConflict,
+	d.Respond("POST "+fakeIssuePathIn(fakeProjectID, "abc4")+"/actions/close", closed)
+	d.RespondStatus("POST "+fakeIssuePathIn(fakeProjectID, closed.Body.Issue.UID)+"/comments", http.StatusConflict,
 		fakeError(http.StatusConflict, "idempotency_mismatch", "key was used with a different fingerprint"))
 	_, _, err := d.Run("close", "abc4", "--done", "--message", "Implemented the requested behavior and ran focused tests.",
 		"--test", "go test ./internal/example", "--idempotency-key", "retained-close", "--comment", "check retries")

@@ -27,7 +27,7 @@ func respondEdit(t *testing.T, d *clitest.FakeDaemon, changes *api.LinkChanges) 
 	t.Helper()
 	issue := fakeIssue("abc4", "subject")
 	var response api.EditIssueResponse
-	response.Body.Issue, response.Body.Event, response.Body.Changed, response.Body.Changes = issue.Issue, fakeEvent(t, issue, nil), true, changes
+	response.Body.Issue, response.Body.Event, response.Body.Changed, response.Body.Changes = issue.Issue, fakeEventWith(t, issue, nil), true, changes
 	d.Respond("PATCH "+editPath, response)
 	d.Respond("PATCH "+editLinkPath, response)
 }
@@ -183,7 +183,7 @@ func TestEditRejectsBadValuesBeforeTheRequest(t *testing.T) {
 }
 
 func TestEditContentPreconditionOldDaemon(t *testing.T) {
-	_, _, err := newVersionedFakeDaemon(t, "0.52.0").Run("edit", "abc4", "--body", "unsafe", "--expected-content-revision", "0")
+	_, _, err := newTwoProjectFakeDaemon(t, withAPIVersion("0.52.0")).Run("edit", "abc4", "--body", "unsafe", "--expected-content-revision", "0")
 	require.ErrorContains(t, err, "requires daemon API 0.53.0")
 }
 
@@ -195,8 +195,8 @@ func TestEditReportsARefusal(t *testing.T) {
 		status, exit int
 		refusal      api.ErrorEnvelope
 	}{
-		{[]string{"--body", "x", "--expected-content-revision", "0"}, editPath, http.StatusPreconditionFailed, cli.ExitConfirm, fakeError("revision_conflict", "content revision is 1", "")},
-		{[]string{"--remove-parent", "d4ex"}, editLinkPath, http.StatusConflict, cli.ExitConflict, fakeError("parent_mismatch", "the current parent does not match #d4ex", "read the current parent")},
+		{[]string{"--body", "x", "--expected-content-revision", "0"}, editPath, http.StatusPreconditionFailed, cli.ExitConfirm, fakeErrorHint("revision_conflict", "content revision is 1", "")},
+		{[]string{"--remove-parent", "d4ex"}, editLinkPath, http.StatusConflict, cli.ExitConflict, fakeErrorHint("parent_mismatch", "the current parent does not match #d4ex", "read the current parent")},
 	} {
 		t.Run(tc.refusal.Error.Code, func(t *testing.T) {
 			d := newBoundFakeDaemon(t)
@@ -251,7 +251,7 @@ func TestEditOutput(t *testing.T) {
 			var response api.EditIssueResponse
 			response.Body.Issue, response.Body.Changed, response.Body.Changes = issue.Issue, !tc.unchanged, tc.changes
 			if !tc.unchanged {
-				response.Body.Event = fakeEvent(t, issue, nil)
+				response.Body.Event = fakeEventWith(t, issue, nil)
 			}
 			d.Respond("PATCH "+editLinkPath, response)
 			args := append([]string{"edit", "abc4"}, tc.args...)

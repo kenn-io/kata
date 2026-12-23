@@ -269,7 +269,7 @@ func TestMoveBatchDuplicateUIDAndLookupOutage(t *testing.T) {
 
 func TestMoveBatchCommentFailureVisibleInRowAndQuiet(t *testing.T) {
 	issue := fakeStoredIssue("abc4", "issue")
-	comments := fakeIssuePath(fakeTargetID, issue.UID) + "/comments"
+	comments := fakeIssuePathIn(fakeTargetID, issue.UID) + "/comments"
 	for _, quiet := range []bool{false, true} {
 		t.Run(strconv.FormatBool(quiet), func(t *testing.T) {
 			d := newBatchFakeDaemon(t, nil, issue)

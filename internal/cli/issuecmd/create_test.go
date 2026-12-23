@@ -686,7 +686,7 @@ func TestCreateDefaultPriorityValidationBeforeNetwork(t *testing.T) {
 func TestCreate_LookalikeFlagsNeedACurrentDaemon(t *testing.T) {
 	for _, flag := range [][]string{{"--boilerplate-body"}, {"--lookalike-exclude-label", "kata-plan"}, {"--lookalikes", "report"}} {
 		t.Run(flag[0], func(t *testing.T) {
-			_, _, err := newBoundFakeDaemonVersion(t, "0.151.0").Run(append([]string{"create", "fix login race"}, flag...)...)
+			_, _, err := newBoundFakeDaemon(t, withAPIVersion("0.151.0")).Run(append([]string{"create", "fix login race"}, flag...)...)
 			cliErr := clitest.RequireCLIError(t, err, cli.ExitValidation)
 			assert.Equal(t, "daemon_api_too_old", cliErr.Code)
 			assert.Contains(t, cliErr.Message, "requires daemon API 0.152.0")
@@ -708,7 +708,7 @@ func TestCreate_RejectsInvalidLookalikeFlags(t *testing.T) {
 }
 
 func TestCreate_LookalikeOptions(t *testing.T) {
-	d := newBoundFakeDaemonVersion(t, "0.152.0")
+	d := newBoundFakeDaemon(t, withAPIVersion("0.152.0"))
 	response := fakeMutation(fakeIssue("abc4", "fix login race"))
 	response.Body.Lookalikes = []api.LookalikeCandidate{
 		{ShortID: "aaa1", QualifiedID: "example-project#aaa1", Status: "open", Metadata: "{}"},

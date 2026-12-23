@@ -57,7 +57,7 @@ var deletePath = fakeIssuePath("abc4", "/actions/delete")
 func TestDeleteSendsItsConfirmationAndReason(t *testing.T) {
 	d := newBoundFakeDaemon(t)
 	d.Respond("GET "+fakeIssuePath("abc4", ""), fakeShow(fakeIssue("abc4", "to be deleted")))
-	d.Respond("POST "+deletePath, fakeMutation(t, fakeIssue("abc4", "to be deleted"), nil))
+	d.Respond("POST "+deletePath, fakeMutationWith(t, fakeIssue("abc4", "to be deleted"), nil))
 	args := []string{"--as", "worker", "delete", "abc4", "--force", "--confirm", "DELETE example-project#abc4", "--reason", "duplicate of the import task"}
 
 	assert.Equal(t, "example-project#abc4 deleted (use `kata restore example-project#abc4` to undo)\n", d.Output(args...))
@@ -87,7 +87,7 @@ func TestDeleteStopsBeforeTheRequest(t *testing.T) {
 		{"old daemon cannot record a reason", "0.72.0", []string{"--force", "--confirm", "DELETE example-project#abc4", "--reason", "duplicate"}, cli.ExitValidation, "daemon_api_too_old", "requires daemon API 0.73.0"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			d := newVersionedFakeDaemon(t, tc.version)
+			d := newTwoProjectFakeDaemon(t, withAPIVersion(tc.version))
 			d.Respond("GET "+fakeIssuePath("abc4", ""), fakeShow(fakeIssue("abc4", "to be deleted")))
 			_, _, err := d.Run(append([]string{"delete", "abc4"}, tc.args...)...)
 			got := clitest.RequireCLIError(t, err, tc.exit)
@@ -101,7 +101,7 @@ func TestDeleteStopsBeforeTheRequest(t *testing.T) {
 func TestDeleteReportsAConfirmationMismatch(t *testing.T) {
 	d := newBoundFakeDaemon(t)
 	d.Respond("GET "+fakeIssuePath("abc4", ""), fakeShow(fakeIssue("abc4", "to be deleted")))
-	d.RespondStatus("POST "+deletePath, http.StatusPreconditionFailed, fakeError("confirm_mismatch", "confirmation does not match", ""))
+	d.RespondStatus("POST "+deletePath, http.StatusPreconditionFailed, fakeErrorHint("confirm_mismatch", "confirmation does not match", ""))
 	_, _, err := d.Run("delete", "abc4", "--force", "--confirm", "DELETE wrong")
 	assert.Equal(t, "confirm_mismatch", clitest.RequireCLIError(t, err, cli.ExitConfirm).Code)
 	assert.Equal(t, "DELETE wrong", d.Request(http.MethodPost, deletePath).Header.Get("X-Kata-Confirm"))

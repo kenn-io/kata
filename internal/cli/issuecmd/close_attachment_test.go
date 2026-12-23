@@ -116,7 +116,7 @@ func TestCloseDocbankPartialFailureNamesTheLinkedFiles(t *testing.T) {
 	d := newBoundFakeDaemon(t)
 	d.Handle("POST "+attachmentLinkPath, func(w http.ResponseWriter, _ *http.Request) {
 		if len(d.Requests(http.MethodPost, attachmentLinkPath)) == 2 {
-			clitest.WriteJSON(w, http.StatusNotFound, fakeError("docbank_node_not_found", "node not found", ""))
+			clitest.WriteJSON(w, http.StatusNotFound, fakeErrorHint("docbank_node_not_found", "node not found", ""))
 			return
 		}
 		clitest.WriteJSON(w, http.StatusOK, api.AddAttachmentResponseBody{ID: fakeAttachmentID, Attachment: fakeAttachment})
@@ -133,7 +133,7 @@ func TestCloseDocbankPartialFailureNamesTheLinkedFiles(t *testing.T) {
 
 func TestCloseAttachmentOldDaemon(t *testing.T) {
 	for _, args := range [][]string{{"--docbank", "42"}, {"--evidence", "attachment:" + fakeAttachmentID}} {
-		_, _, err := newVersionedFakeDaemon(t, "0.38.0").Run(append(closeAttachmentArgs, args...)...)
+		_, _, err := newTwoProjectFakeDaemon(t, withAPIVersion("0.38.0")).Run(append(closeAttachmentArgs, args...)...)
 		require.ErrorContains(t, err, "requires daemon API 0.39.0")
 	}
 }

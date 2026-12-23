@@ -11,7 +11,6 @@ import (
 
 	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/cli/clitest"
-	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/db"
 )
 
@@ -42,17 +41,6 @@ func fakeStoredIssue(shortID, title string, edit ...func(*db.Issue)) db.Issue {
 	return issue
 }
 
-// newBoundFakeDaemonAt is newBoundFakeDaemon with an API version.
-func newBoundFakeDaemonAt(t *testing.T, version string) *clitest.FakeDaemon {
-	t.Helper()
-	d := clitest.NewFakeDaemon(t)
-	t.Chdir(d.Dir)
-	respondHealth(d, version)
-	require.NoError(t, config.WriteProjectConfig(d.Dir, fakeProjectName))
-	respondResolve(d, fakeProjectName)
-	return d
-}
-
 // respondResolve finds the bound project under a name.
 func respondResolve(d *clitest.FakeDaemon, name string) {
 	d.Respond("POST /api/v1/projects/resolve", api.ResolveProjectResponse{Body: api.ProjectResolveBody{
@@ -60,23 +48,8 @@ func respondResolve(d *clitest.FakeDaemon, name string) {
 	}})
 }
 
-func fakeIssuePath(projectID int64, ref string) string {
+func fakeIssuePathIn(projectID int64, ref string) string {
 	return fmt.Sprintf("/api/v1/projects/%d/issues/%s", projectID, ref)
-}
-
-// respondShow answers a read of an issue, by its short ID and by its UID.
-func respondShow(d *clitest.FakeDaemon, body api.ShowIssueResponseBody) {
-	for _, ref := range []string{body.Issue.ShortID, body.Issue.UID} {
-		d.Respond("GET "+fakeIssuePath(fakeProjectID, ref), body)
-	}
-}
-
-func fakeShow(issue db.Issue, edit ...func(*api.ShowIssueResponseBody)) api.ShowIssueResponseBody {
-	body := api.ShowIssueResponseBody{Issue: api.ShowIssueOut{Issue: issue, Labels: []string{}}, Comments: []api.CommentOut{}, Links: []api.LinkOut{}, Labels: []db.IssueLabel{}}
-	for _, e := range edit {
-		e(&body)
-	}
-	return body
 }
 
 // fakeComment returns the nth comment of an issue. Its handle is in UID order.
@@ -110,10 +83,6 @@ func respondProjects(d *clitest.FakeDaemon, others ...api.ProjectOut) {
 		show.Body.Project, show.Body.Aliases = project, []db.ProjectAlias{}
 		d.Respond(fmt.Sprintf("GET /api/v1/projects/%d", project.ID), show)
 	}
-}
-
-func fakeError(status int, code, message string) api.ErrorEnvelope {
-	return api.ErrorEnvelope{Status: status, Error: api.ErrorBody{Code: code, Message: message}}
 }
 
 // dropConnection ends a request without a response.

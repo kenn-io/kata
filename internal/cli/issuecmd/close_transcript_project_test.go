@@ -32,7 +32,7 @@ func transcriptSettings(t *testing.T, text string) {
 // accepts a close of it.
 func newTranscriptFakeDaemon(t *testing.T, projectID int64) *clitest.FakeDaemon {
 	t.Helper()
-	d := newVersionedFakeDaemon(t, "999.0.0")
+	d := newTwoProjectFakeDaemon(t)
 	issue := fakeIssue("abc4", "Complete example work", func(i *api.IssueOut) { i.ProjectID = projectID })
 	d.Respond("GET "+fakeIssuePath("abc4", ""), fakeShow(issue))
 	d.Respond("POST "+closePath, fakeClosed(t))
@@ -107,7 +107,7 @@ agentsview_url="https://team.example/archive"
 		{"UID", nil, uid, uid, fakeProjectID, fakeProjectID},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			d := newVersionedFakeDaemon(t, "999.0.0")
+			d := newTwoProjectFakeDaemon(t)
 			respondOtherProject(d)
 			path := "/api/v1/projects/" + clitest.Itoa(tc.pathProject) + "/issues/" + tc.pathRef
 			d.Respond("GET "+path, fakeShow(fakeIssue("abc4", "Complete project work", func(i *api.IssueOut) { i.ProjectID = tc.issueProject })))
@@ -149,7 +149,7 @@ func TestCloseTranscriptProjectLookupFailure(t *testing.T) {
 		{"keyed", "", false, []string{"--idempotency-key", "lookup-retry"}, sessionOne(""), false, omits},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			d := newVersionedFakeDaemon(t, "999.0.0")
+			d := newTwoProjectFakeDaemon(t)
 			unavailable := func(w http.ResponseWriter, _ *http.Request) {
 				http.Error(w, "unavailable", http.StatusServiceUnavailable)
 			}

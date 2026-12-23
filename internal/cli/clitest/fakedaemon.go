@@ -92,19 +92,20 @@ func (d *FakeDaemon) Respond(pattern string, response any) {
 // RespondStatus is Respond with a status code, for errors.
 func (d *FakeDaemon) RespondStatus(pattern string, status int, response any) {
 	d.t.Helper()
+	d.Handle(pattern, func(w http.ResponseWriter, _ *http.Request) { WriteJSON(w, status, response) })
+}
+
+// WriteJSON sends a JSON response, for use in a FakeDaemon handler. Of a response
+// type from internal/api it sends only the Body, as the daemon does.
+func WriteJSON(w http.ResponseWriter, status int, response any) {
 	if v := reflect.Indirect(reflect.ValueOf(response)); v.Kind() == reflect.Struct {
 		if body := v.FieldByName("Body"); body.IsValid() {
 			response = body.Interface()
 		}
 	}
-	d.Handle(pattern, func(w http.ResponseWriter, _ *http.Request) { WriteJSON(w, status, response) })
-}
-
-// WriteJSON sends a JSON response, for use in a FakeDaemon handler.
-func WriteJSON(w http.ResponseWriter, status int, body any) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
-	if err := json.MarshalWrite(w, body); err != nil {
+	if err := json.MarshalWrite(w, response); err != nil {
 		panic(err)
 	}
 }

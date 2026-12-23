@@ -81,7 +81,7 @@ func TestMoveCLI_HistoricalReferenceUsesCurrentProject(t *testing.T) {
 					args = append(args, "--dry")
 					reply.Body.Issue, reply.Body.Issues = issue, []db.Issue{issue}
 				} else {
-					d.Respond("GET "+fakeIssuePath(fakeProjectID, "abc4"), fakeShow(issue))
+					d.Respond("GET "+fakeIssuePathIn(fakeProjectID, "abc4"), fakeShow(issue))
 					reply = movedReply(issue, "gabc4")
 					reply.Body.Issue.ProjectID = 9
 				}

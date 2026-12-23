@@ -34,6 +34,6 @@ func TestBriefNumericProjectIDWithUID(t *testing.T) {
 	d := newFakeDaemon(t)
 	respondProjects(d, fakeProject(9, "01HZNQ7VFPK1XGD8R5MABCD4NM", fmt.Sprint(fakeTargetID)))
 	issue := fakeStoredIssue("abc4", "target issue", func(i *db.Issue) { i.ProjectID = fakeTargetID })
-	d.Respond("GET "+fakeIssuePath(fakeTargetID, issue.UID), fakeShow(issue))
+	d.Respond("GET "+fakeIssuePathIn(fakeTargetID, issue.UID), fakeShow(issue))
 	require.Contains(t, d.Output("brief", issue.UID, "--project", fmt.Sprint(fakeTargetID)), "target issue")
 }

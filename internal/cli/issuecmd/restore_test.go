@@ -23,7 +23,7 @@ func TestRestore_ClearsDeletedAt(t *testing.T) {
 func TestRestoreOutput(t *testing.T) {
 	d := newBoundFakeDaemon(t)
 	path := fakeIssuePath("abc4", "/actions/restore")
-	d.Respond("POST "+path, fakeMutation(t, fakeIssue("abc4", "delete me"), nil))
+	d.Respond("POST "+path, fakeMutationWith(t, fakeIssue("abc4", "delete me"), nil))
 	assert.Equal(t, "abc4 restored\n", d.Output("--as", "worker", "restore", "abc4"))
 	var got api.RestoreRequest
 	d.Request(http.MethodPost, path).Decode(t, &got.Body)

@@ -34,8 +34,9 @@ func createShowFlagsIssue(t *testing.T, env *testenv.Env, pid int64, body string
 
 // respondThreads answers reads of abc4 with every comment. A thread read
 // returns the comment that it names and a reply to it, as the daemon does.
-func respondThreads(d *clitest.FakeDaemon, body api.ShowIssueResponseBody, reply api.CommentOut) {
-	d.Handle("GET "+fakeIssuePath(fakeProjectID, "abc4"), func(w http.ResponseWriter, r *http.Request) {
+func respondThreads(d *clitest.FakeDaemon, show api.ShowIssueResponse, reply api.CommentOut) {
+	body := show.Body
+	d.Handle("GET "+fakeIssuePathIn(fakeProjectID, "abc4"), func(w http.ResponseWriter, r *http.Request) {
 		thread := r.URL.Query().Get("thread")
 		if thread == "" {
 			clitest.WriteJSON(w, http.StatusOK, body)
@@ -126,7 +127,7 @@ func TestShowAgentIndexHintForAMovedIssueWhoseProjectCannotBeShown(t *testing.T)
 				b.Comments = []api.CommentOut{fakeComment(moved, 1, "first comment"), fakeComment(moved, 2, "second comment")}
 			})
 			for _, ref := range []string{"abc4", uid} {
-				d.Respond("GET "+fakeIssuePath(fakeProjectID, ref), body)
+				d.Respond("GET "+fakeIssuePathIn(fakeProjectID, ref), body)
 			}
 			d.RespondStatus(fmt.Sprintf("GET /api/v1/projects/%d", fakeTargetID), http.StatusServiceUnavailable, fakeError(http.StatusServiceUnavailable, "unavailable", "unavailable"))
 

@@ -16,7 +16,7 @@ import (
 	"go.kenn.io/kata/internal/db"
 )
 
-func movePath(ref string) string { return fakeIssuePath(fakeProjectID, ref) + "/actions/move" }
+func movePath(ref string) string { return fakeIssuePathIn(fakeProjectID, ref) + "/actions/move" }
 
 // movedReply is the answer to a move of an issue to the target project, where it
 // gets a new short ID.
@@ -49,7 +49,7 @@ func newBatchFakeDaemon(t *testing.T, overrides map[string]http.HandlerFunc, iss
 	for _, issue := range issues {
 		shown := jsonReply(http.StatusOK, fakeShow(issue))
 		respond("GET /api/v1/issues/"+issue.UID, shown)
-		respond("GET "+fakeIssuePath(fakeProjectID, issue.ShortID), shown)
+		respond("GET "+fakeIssuePathIn(fakeProjectID, issue.ShortID), shown)
 		moved := jsonReply(http.StatusOK, movedReply(issue, "g"+issue.ShortID).Body)
 		respond("POST "+movePath(issue.ShortID), moved)
 		respond("POST "+movePath(issue.UID), moved)

@@ -34,7 +34,7 @@ func TestNotifyStoresTheSenderTeammate(t *testing.T) {
 			respondMetaPatch(d)
 			d.Output(append([]string{"--as", "coordinator", "notify", "abc4", "--to", tc.recipient, "--message", "Check this"}, tc.args...)...)
 			var sent api.PatchIssueMetadataRequest
-			d.Request("POST", fakeIssuePath(fakeProjectID, "abc4")+"/metadata").Decode(t, &sent.Body)
+			d.Request("POST", fakeIssuePathIn(fakeProjectID, "abc4")+"/metadata").Decode(t, &sent.Body)
 			require.Len(t, sent.Body.Patch, 1)
 			assert.JSONEq(t, tc.want, string(sent.Body.Patch[notificationMetadataKey(tc.recipient)]))
 		})
@@ -48,19 +48,13 @@ func TestNotifyWithAnInvalidDefaultTeammate(t *testing.T) {
 	respondMetaPatch(d)
 	_, _, err := d.Run("notify", "abc4", "--to", "coordinator/teammate-2", "--message", "Must not replace")
 	assert.Contains(t, clitest.RequireCLIError(t, err, cli.ExitValidation).Message, "teammate")
-	path := fakeIssuePath(fakeProjectID, "abc4") + "/metadata"
+	path := fakeIssuePathIn(fakeProjectID, "abc4") + "/metadata"
 	require.Empty(t, d.Requests("POST", path))
 
 	d.Output("notify", "abc4", "--to", "coordinator/teammate-1", "--clear")
 	var sent api.PatchIssueMetadataRequest
 	d.Request("POST", path).Decode(t, &sent.Body)
 	assert.Equal(t, api.JSONRawMap{notificationMetadataKey("coordinator/teammate-1"): []byte("null")}, sent.Body.Patch)
-}
-
-func respondInbox(d *clitest.FakeDaemon, issues ...api.IssueOut) {
-	var list api.ListIssuesResponse
-	list.Body.Complete, list.Body.Issues = true, issues
-	d.Respond("GET /api/v1/projects/7/issues", list)
 }
 
 func fakeInboxIssue(title string, requests map[string]string) api.IssueOut {

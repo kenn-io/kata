@@ -275,7 +275,7 @@ func TestScheduleRepeatZoneSources(t *testing.T) {
 			if tc.metadata == "" {
 				tc.metadata = `{}`
 			}
-			d := newBoundFakeDaemonWithHealth(t, func(h *api.HealthResponse) { h.Body.DefaultTimezone = tc.daemonZone })
+			d := newBoundFakeDaemon(t, func(h *api.HealthResponse) { h.Body.DefaultTimezone = tc.daemonZone })
 			respondRepeat(d, repeatState{issue: repeatIssue(tc.metadata)}, weeklyInParis(), nil)
 			d.Output(append([]string{"schedule", "aaa1", "2026-11-02", "--repeat", "FREQ=DAILY"}, tc.args...)...)
 			assert.Equal(t, tc.want, startedZone(t, d))
@@ -432,13 +432,13 @@ func TestScheduleRepeatHonorsIfMatch(t *testing.T) {
 // always checked the one of the recurrence, which guards a change.
 func TestScheduleRepeatIfMatchOnAnOlderDaemonOnlyBlocksStarting(t *testing.T) {
 	isolateCallerZone(t)
-	d := newBoundFakeDaemonWithHealth(t, withAPIVersion("0.36.0"))
+	d := newBoundFakeDaemon(t, withAPIVersion("0.36.0"))
 	respondRepeat(d, repeatState{issue: repeatIssue(`{}`)}, weeklyInParis(), nil)
 	_, _, err := d.Run("schedule", "--if-match", "1", "aaa1", "2026-11-02", "--repeat", "FREQ=DAILY", "--timezone", "UTC")
 	require.ErrorContains(t, err, "--if-match when starting a recurrence requires daemon API 0.37.0")
 	requireNoRecurrenceWrites(t, d)
 
-	d = newBoundFakeDaemonWithHealth(t, withAPIVersion("0.36.0"))
+	d = newBoundFakeDaemon(t, withAPIVersion("0.36.0"))
 	respondRepeat(d, weeklyInParis(), dailyInTokyo(), nil)
 	d.Output("schedule", "--if-match", "1", "aaa1", "2026-11-09", "--repeat", "FREQ=DAILY")
 	d.Request(http.MethodPatch, fakeRecurrencesPath+"/"+fakeSeriesUID)

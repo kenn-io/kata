@@ -238,7 +238,7 @@ func TestShowOutput(t *testing.T) {
 	for _, tc := range []struct {
 		name string
 		args []string
-		body api.ShowIssueResponseBody
+		body api.ShowIssueResponse
 		want string
 	}{
 		{"plain", nil, plain, "abc4  plain issue  [open]  by tester\n"},
@@ -355,7 +355,7 @@ func TestShowResolvesTheReference(t *testing.T) {
 			var sent api.ResolveProjectRequest
 			d.Request("POST", "/api/v1/projects/resolve").Decode(t, &sent.Body)
 			assert.Equal(t, tc.project, sent.Body.Name)
-			d.Request("GET", fakeIssuePath(fakeProjectID, tc.ref))
+			d.Request("GET", fakeIssuePathIn(fakeProjectID, tc.ref))
 		})
 	}
 }

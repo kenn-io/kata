@@ -89,7 +89,7 @@ func TestMoveSingleWithComment(t *testing.T) {
 	issue := fakeStoredIssue("abc4", "misfiled issue")
 	respondShow(d, fakeShow(issue))
 	d.Respond("POST "+movePath("abc4"), movedReply(issue, "gabc4"))
-	comments := fakeIssuePath(fakeTargetID, "gabc4") + "/comments"
+	comments := fakeIssuePathIn(fakeTargetID, "gabc4") + "/comments"
 	d.Respond("POST "+comments, api.CommentResponse{})
 	t.Setenv("KATA_TEAMMATE", "reviewer-7")
 	d.Output("--as", "worker", "move", "abc4", fakeTargetName, "--single", "--comment", "relocated to the target project")
@@ -111,7 +111,7 @@ func TestShowAndBriefOfAMovedIssueUseItsCurrentProject(t *testing.T) {
 		respondResolve(d, fakeProjectName)
 		respondProjects(d)
 		self := fakeLinkPeer("gabc4", fakeTargetName)
-		d.Respond("GET "+fakeIssuePath(fakeProjectID, "abc4"), fakeShow(moved, func(b *api.ShowIssueResponseBody) {
+		d.Respond("GET "+fakeIssuePathIn(fakeProjectID, "abc4"), fakeShow(moved, func(b *api.ShowIssueResponseBody) {
 			b.Links = []api.LinkOut{
 				{Type: "related", From: self, To: fakeLinkPeer("ppp1", fakeTargetName)},
 				{Type: "related", From: self, To: fakeLinkPeer("sss2", fakeProjectName)},

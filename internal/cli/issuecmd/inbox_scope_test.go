@@ -30,9 +30,9 @@ func TestInboxShowsTheCurrentHandleOfAComment(t *testing.T) {
 	d := newBoundFakeDaemon(t)
 	issue := fakeIssue("aaa1", "Finding", withRequest(notification.Value{From: "worker", Message: "latest: refute c:9g5fav by worker", Kind: "refute", Re: uid}))
 	respondInbox(d, issue)
-	respondShow(d, issue.Issue, func(b *api.ShowIssueResponseBody) {
+	respondShow(d, fakeShow(issue.Issue, func(b *api.ShowIssueResponseBody) {
 		b.Comments = []api.CommentOut{{UID: "01ARZ3NDEKTSV4RRFFQ60G5FAV", Handle: "c:0g5fav"}, {UID: uid, Handle: "c:69g5fav"}}
-	})
+	}))
 	assert.Equal(t, "aaa1  Finding\n  from worker: latest: refute c:69g5fav by worker\n", d.Output("inbox", "--for", "reviewer"))
 	assert.Equal(t, uid, d.Request(http.MethodGet, fakeIssuesPath+"/aaa1").Query.Get("thread"))
 }

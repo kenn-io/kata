@@ -42,7 +42,7 @@ func TestNotifyRejectsOldDaemonBeforeItWrites(t *testing.T) {
 			if tc.value != "" {
 				args = append(args, tc.value)
 			}
-			_, _, err := newBoundFakeDaemonWithHealth(t, withAPIVersion(tc.version)).Run(args...)
+			_, _, err := newBoundFakeDaemon(t, withAPIVersion(tc.version)).Run(args...)
 			ce := clitest.RequireCLIError(t, err, cli.ExitValidation)
 			assert.Equal(t, "daemon_api_too_old", ce.Code)
 			assert.Contains(t, ce.Message, tc.want)
@@ -102,7 +102,7 @@ func TestNotifyClearIfFrom(t *testing.T) {
 
 func TestNotifyClearIfFromReportsARequestThatChangedMeanwhile(t *testing.T) {
 	d := newBoundFakeDaemon(t)
-	respondShow(d, notifiedIssue(`{"`+inboxReviewerKey+`":{"from":"lead","message":"look"}}`))
+	respondShow(d, fakeShow(notifiedIssue(`{"`+inboxReviewerKey+`":{"from":"lead","message":"look"}}`)))
 	respondError(d, "POST "+fakeIssuesPath+"/aaa1/metadata", http.StatusConflict, api.ErrorBody{Code: "metadata_guard_failed", Message: "value changed"})
 	assert.Equal(t, "left unchanged aaa1 for reviewer\n", d.Output("notify", "aaa1", "--to", "reviewer", "--clear", "--if-from", "lead"))
 }

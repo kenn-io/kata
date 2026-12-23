@@ -74,7 +74,7 @@ func TestNotifySendsOneNarrowPatch(t *testing.T) {
 func TestNotifyUsesAuthenticatedActor(t *testing.T) {
 	d := newBoundFakeDaemon(t)
 	issue := notifiedIssue(`{}`)
-	respondShow(d, issue)
+	respondShow(d, fakeShow(issue))
 	respondMetadataPatch(d, issue)
 	var instance api.InstanceResponse
 	instance.Body.Auth.Actor = "operator"
@@ -89,7 +89,7 @@ func TestNotifyRejectsClosedButClearIsAllowed(t *testing.T) {
 	closed.Status = "closed"
 
 	d := newBoundFakeDaemon(t)
-	respondShow(d, closed)
+	respondShow(d, fakeShow(closed))
 	_, _, err := d.Run("notify", "aaa1", "--to", "reviewer", "--message", "too late")
 	assert.Equal(t, "cannot notify on a closed issue", clitest.RequireCLIError(t, err, cli.ExitValidation).Message)
 

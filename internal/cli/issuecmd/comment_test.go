@@ -145,7 +145,7 @@ func TestCommentOutput(t *testing.T) {
 			var response api.CommentResponse
 			response.Body.Issue, response.Body.Changed, response.Body.Comment.UID = issue.Issue, tc.changed, fakeCommentUID
 			if tc.changed {
-				response.Body.Event = fakeEvent(t, issue, nil)
+				response.Body.Event = fakeEventWith(t, issue, nil)
 			}
 			d.Respond("POST "+commentPath, response)
 			args := []string{"comment", "abc4", "-m", "Original note", "--idempotency-key", "note-1"}
@@ -165,7 +165,7 @@ func TestCommentEditSendsTheNewBody(t *testing.T) {
 	path := fakeIssuePath("abc4", "/comments/"+fakeCommentUID)
 	issue := fakeIssue("abc4", "Review task")
 	var response api.CommentResponse
-	response.Body.Issue, response.Body.Changed, response.Body.Event = issue.Issue, true, fakeEvent(t, issue, nil)
+	response.Body.Issue, response.Body.Changed, response.Body.Event = issue.Issue, true, fakeEventWith(t, issue, nil)
 	d.Respond("PATCH "+path, response)
 	assert.Equal(t, "comment edited\n", d.Output("--as", "worker", "comment", "edit", "abc4", fakeCommentUID, "--message", "final"))
 	var got api.EditCommentRequest

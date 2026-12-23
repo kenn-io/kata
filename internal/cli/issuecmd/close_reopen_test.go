@@ -94,7 +94,7 @@ var closePath = fakeIssuePath("abc4", "/actions/close")
 func fakeClosed(t *testing.T, evidence ...api.Evidence) api.MutationResponse {
 	t.Helper()
 	issue := fakeIssue("abc4", "test issue", func(i *api.IssueOut) { i.Status, i.ClosedReason = "closed", new("done") })
-	return fakeMutation(t, issue, map[string]any{"evidence": evidence})
+	return fakeMutationWith(t, issue, map[string]any{"evidence": evidence})
 }
 
 // sentClose returns the body of the only close request.
@@ -196,7 +196,7 @@ func TestCloseAndReopenOutput(t *testing.T) {
 		api.Evidence{Type: api.EvidenceCommit, SHA: "abc1234"},
 		api.Evidence{Type: api.EvidenceExternal, Account: "arranged by email; calendar hold sent"}))
 	reopenPath := fakeIssuePath("abc4", "/actions/reopen")
-	d.Respond("POST "+reopenPath, fakeMutation(t, fakeIssue("abc4", "test issue"), nil))
+	d.Respond("POST "+reopenPath, fakeMutationWith(t, fakeIssue("abc4", "test issue"), nil))
 	args := []string{"close", "abc4", "--done", "-m", closeMessage, "--commit", "abc1234"}
 
 	assert.Equal(t, "abc4 test issue [closed]\nReminder: "+closeReminder+"\n", d.Output(args...))
@@ -240,12 +240,12 @@ func TestClosePrintsARefusal(t *testing.T) {
 	}{
 		{
 			"open children", http.StatusConflict, cli.ExitConflict,
-			fakeError("parent_has_open_children", "refusing — issue has 1 open children:\n  d4ex  Check labels\nClose children first, or scope this issue differently", "Close open children first: 'example-project#d4ex'"),
+			fakeErrorHint("parent_has_open_children", "refusing — issue has 1 open children:\n  d4ex  Check labels\nClose children first, or scope this issue differently", "Close open children first: 'example-project#d4ex'"),
 			"kata: refusing — issue has 1 open children:\n  d4ex  Check labels\nClose children first, or scope this issue differently\n",
 			"ERR close conflict: refusing — issue has 1 open children:\nHint: Close open children first: 'example-project#d4ex'\n",
 		},
 		{
-			"validation", http.StatusBadRequest, cli.ExitValidation, fakeError("validation", "evidence required for reason=done", ""),
+			"validation", http.StatusBadRequest, cli.ExitValidation, fakeErrorHint("validation", "evidence required for reason=done", ""),
 			"kata: evidence required for reason=done\n", "ERR close validation: evidence required for reason=done\n",
 		},
 	} {
@@ -298,7 +298,7 @@ func TestCloseAndReopenPostTheirComment(t *testing.T) {
 	d = newBoundFakeDaemon(t)
 	reopenPath := fakeIssuePath("abc4", "/actions/reopen")
 	respondComment(t, d, comments, reopenPath)
-	d.Respond("POST "+reopenPath, fakeMutation(t, fakeIssue("abc4", "test issue"), nil))
+	d.Respond("POST "+reopenPath, fakeMutationWith(t, fakeIssue("abc4", "test issue"), nil))
 	d.Output("reopen", "abc4", "--comment", "regressed")
 	assert.Equal(t, []string{"regressed"}, commentBodies(t, d, comments))
 }
@@ -308,7 +308,7 @@ func TestCloseAndReopenPostTheirComment(t *testing.T) {
 func TestCloseRetrySendsTheCommentWithTheSameKey(t *testing.T) {
 	for _, project := range []int64{fakeProjectID, otherProjectID} {
 		t.Run(fmt.Sprintf("project %d", project), func(t *testing.T) {
-			d := newVersionedFakeDaemon(t, "999.0.0")
+			d := newTwoProjectFakeDaemon(t)
 			respondOtherProject(d)
 			first := fakeClosed(t)
 			uid := first.Body.Issue.UID

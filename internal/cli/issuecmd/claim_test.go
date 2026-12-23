@@ -181,8 +181,8 @@ func TestClaimReportsARefusal(t *testing.T) {
 		kind         cli.ErrKind
 		refusal      api.ErrorEnvelope
 	}{
-		{http.StatusConflict, cli.ExitConflict, cli.KindConflict, fakeError("already_claimed", "issue is already assigned to other-worker", "choose another issue")},
-		{http.StatusServiceUnavailable, cli.ExitDaemonUnavail, cli.KindFederationOffline, fakeError("federation_offline", "failed to push pending events for project spoke-project; claim was not sent", "retry once federation sync catches up")},
+		{http.StatusConflict, cli.ExitConflict, cli.KindConflict, fakeErrorHint("already_claimed", "issue is already assigned to other-worker", "choose another issue")},
+		{http.StatusServiceUnavailable, cli.ExitDaemonUnavail, cli.KindFederationOffline, fakeErrorHint("federation_offline", "failed to push pending events for project spoke-project; claim was not sent", "retry once federation sync catches up")},
 	} {
 		t.Run(tc.refusal.Error.Code, func(t *testing.T) {
 			d := newBoundFakeDaemon(t)
