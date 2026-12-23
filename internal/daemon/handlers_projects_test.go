@@ -418,12 +418,12 @@ func TestResolve_NotInitializedHint(t *testing.T) {
 					if state == "archived" {
 						_, _, err = h.db.RemoveProject(t.Context(), db.RemoveProjectParams{ProjectID: project.ID, Actor: "tester"})
 						require.NoError(t, err)
-						hint = fmt.Sprintf(`run "kata projects restore %d", then run "kata init" in this workspace`, project.ID)
+						hint = fmt.Sprintf(`run "kata projects restore id:%d", then run "kata init" in this workspace`, project.ID)
 						switch shape {
 						case "name":
-							hint = fmt.Sprintf(`run "kata projects restore %d"`, project.ID)
+							hint = fmt.Sprintf(`run "kata projects restore id:%d"`, project.ID)
 						case "alias with name":
-							hint = fmt.Sprintf(`run "kata projects restore %d", then run "kata init" with --project set to %q in this workspace`, project.ID, name)
+							hint = fmt.Sprintf(`run "kata projects restore id:%d", then run "kata init" with --project set to %q in this workspace`, project.ID, name)
 						}
 					}
 				}
@@ -2038,6 +2038,6 @@ func TestMergeProject_CronRepairHintUsesSourceID(t *testing.T) {
 			"source_project_id": source.ID, "actor": "tester",
 		})
 		envelope := assertAPIError(t, status, body, 409, "project_merge_cron_passover")
-		assert.Contains(t, envelope.Error.Hint, fmt.Sprintf("%s --discard-missed --project %d,", command, source.ID))
+		assert.Contains(t, envelope.Error.Hint, fmt.Sprintf("%s --discard-missed --project id:%d,", command, source.ID))
 	}
 }

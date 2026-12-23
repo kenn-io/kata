@@ -72,7 +72,7 @@ func TestPurgeProjectHandler_PurgesArchived(t *testing.T) {
 			map[string]string{"X-Kata-Confirm": "PURGE review notes"},
 			map[string]any{"actor": "tester"})
 		envelope := assertAPIError(t, resp.status, resp.body, 409, "project_not_archived")
-		require.Contains(t, envelope.Error.Hint, fmt.Sprintf("`kata projects remove %d`", pid))
+		require.Contains(t, envelope.Error.Hint, fmt.Sprintf("`kata projects remove id:%d`", pid))
 	})
 
 	t.Run("missing confirm header returns 412", func(t *testing.T) {
@@ -119,7 +119,7 @@ func TestPurgeProjectHandler_PurgesArchived(t *testing.T) {
 			envelope := assertAPIError(t, resp.status, resp.body, 409, "project_federated")
 			assert.Equal(t, tc.role, envelope.Error.Data["role"])
 			if tc.role == "spoke" {
-				require.Contains(t, envelope.Error.Hint, fmt.Sprintf("`kata federation leave %d`", pid))
+				require.Contains(t, envelope.Error.Hint, fmt.Sprintf("`kata federation leave id:%d`", pid))
 			}
 		})
 	}

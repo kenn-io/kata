@@ -1564,7 +1564,7 @@ func TestProjectAccessArchivedProjectHintFollowsReadAccess(t *testing.T) {
 		status, _, body := f.Request(t, http.MethodGet, path, "member", nil, nil)
 		assert.Equal(t, http.StatusNotFound, status, string(body))
 		assert.Contains(t, string(body), `"code":"project_not_found"`)
-		assert.Contains(t, string(body), fmt.Sprintf("kata projects restore %d", f.Private.ID))
+		assert.Contains(t, string(body), fmt.Sprintf("kata projects restore id:%d", f.Private.ID))
 
 		status, _, body = f.Request(t, http.MethodGet, path, "nonmember", nil, nil)
 		assert.Equal(t, http.StatusNotFound, status, string(body))

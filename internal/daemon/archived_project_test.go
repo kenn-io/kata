@@ -68,7 +68,7 @@ func TestActiveProjectByIDHintsRestoreOnlyForCallersWhoMayReadIt(t *testing.T) {
 			assert.Equal(t, 404, apiErr.Status)
 			assert.Equal(t, "project_not_found", apiErr.Code)
 			if tc.archived {
-				assert.Equal(t, fmt.Sprintf("project 2 is archived; run 'kata projects restore %d' to bring it back", archived.ID), apiErr.Hint)
+				assert.Equal(t, fmt.Sprintf("project 2 is archived; run 'kata projects restore id:%d' to bring it back", archived.ID), apiErr.Hint)
 				return
 			}
 			assert.Empty(t, apiErr.Hint)
