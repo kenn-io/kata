@@ -36,15 +36,15 @@ type historicalBridgeFixture struct {
 
 func newHistoricalBridgeFixture(t *testing.T) historicalBridgeFixture {
 	t.Helper()
-	database := openTestDB(t)
-	source, err := database.db.CreateProject(t.Context(), "original-project")
+	database := daemontest.OpenTestDB(t)
+	source, err := database.Db.CreateProject(t.Context(), "original-project")
 	require.NoError(t, err)
-	target, err := database.db.CreateProject(t.Context(), "current-project")
+	target, err := database.Db.CreateProject(t.Context(), "current-project")
 	require.NoError(t, err)
-	issue, _, err := database.db.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: source.ID, Title: "Moved task", Author: "operator"})
+	issue, _, err := database.Db.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: source.ID, Title: "Moved task", Author: "operator"})
 	require.NoError(t, err)
 	path := fmt.Sprintf("/api/v1/projects/%d/issues/%s/bridge", source.ID, issue.ShortID)
-	moved, err := database.db.MoveIssueProject(t.Context(), db.MoveIssueProjectIn{IssueID: issue.ID, FromProjectID: source.ID, ToProjectID: target.ID, IfMatchRev: issue.Revision, Actor: "operator"})
+	moved, err := database.Db.MoveIssueProject(t.Context(), db.MoveIssueProjectIn{IssueID: issue.ID, FromProjectID: source.ID, ToProjectID: target.ID, IfMatchRev: issue.Revision, Actor: "operator"})
 	require.NoError(t, err)
 	now := time.Now().UTC().Truncate(time.Millisecond)
 	client := &daemonExternalRootClient{
@@ -55,13 +55,13 @@ func newHistoricalBridgeFixture(t *testing.T) historicalBridgeFixture {
 	}
 	registry, err := rootbridge.NewRegistry(t.Context(), []config.ConnectorConfig{{ID: "example-connector", Command: testExternalRootCommand(t)}}, func(config.ConnectorConfig) connectorclient.Client { return client })
 	require.NoError(t, err)
-	reconciler := rootbridge.NewReconciler(database.db, registry, rootbridge.ReconcilerConfig{})
-	service := rootbridge.NewService(database.db, registry, func(ctx context.Context, id int64, token string) ([]db.Event, error) {
+	reconciler := rootbridge.NewReconciler(database.Db, registry, rootbridge.ReconcilerConfig{})
+	service := rootbridge.NewService(database.Db, registry, func(ctx context.Context, id int64, token string) ([]db.Event, error) {
 		result, err := reconciler.Run(ctx, id, rootbridge.RunOptions{ClaimToken: token})
 		return result.Events, err
 	})
-	server := daemontest.StartTestServer(t, httpd.Config{DB: database.db, ExternalRootService: service, ExternalRootRegistry: registry, ExternalRootReconciler: reconciler})
-	return historicalBridgeFixture{store: database.db, target: target, issue: moved.Issue, path: path, client: client, service: service, registry: registry, server: server}
+	server := daemontest.StartTestServer(t, httpd.Config{DB: database.Db, ExternalRootService: service, ExternalRootRegistry: registry, ExternalRootReconciler: reconciler})
+	return historicalBridgeFixture{store: database.Db, target: target, issue: moved.Issue, path: path, client: client, service: service, registry: registry, server: server}
 }
 
 func (f historicalBridgeFixture) bind(t *testing.T) db.ExternalRootBinding {
@@ -105,7 +105,7 @@ func (f historicalBridgeFixture) fieldConflict(t *testing.T, binding db.External
 
 func TestExternalRootHistoricalRouteCreation(t *testing.T) {
 	f := newHistoricalBridgeFixture(t)
-	status, body := requestExternalRootJSON(t, f.server.URL, http.MethodPost, f.path, map[string]any{"actor": "operator", "connector": "example-connector", "external": "opaque-locator"})
+	status, body := daemontest.RequestExternalRootJSON(t, f.server.URL, http.MethodPost, f.path, map[string]any{"actor": "operator", "connector": "example-connector", "external": "opaque-locator"})
 	require.Equal(t, http.StatusOK, status, string(body))
 	binding, err := f.store.ExternalRootBindingByIssue(t.Context(), f.issue.ID)
 	require.NoError(t, err)
@@ -145,7 +145,7 @@ func TestExternalRootHistoricalRouteActions(t *testing.T) {
 				_, _, err := f.store.RemoveProject(t.Context(), db.RemoveProjectParams{ProjectID: f.target.ID, Actor: "operator", Force: true})
 				require.NoError(t, err)
 			}
-			status, raw := requestExternalRootJSON(t, f.server.URL, method, path, body)
+			status, raw := daemontest.RequestExternalRootJSON(t, f.server.URL, method, path, body)
 			require.Equal(t, http.StatusOK, status, string(raw))
 			current, err := f.store.ExternalRootBindingByID(t.Context(), binding.ID)
 			require.NoError(t, err)
@@ -205,7 +205,7 @@ func TestExternalRootHistoricalRouteCurrentProjectAuthorization(t *testing.T) {
 				path += "?actor=operator"
 				body = nil
 			}
-			status, raw := requestExternalRootJSON(t, ts.URL, method, path, body)
+			status, raw := daemontest.RequestExternalRootJSON(t, ts.URL, method, path, body)
 			daemontest.AssertAPIError(t, status, raw, http.StatusNotFound, "not_found")
 			current, err := f.store.ExternalRootBindingByIssue(t.Context(), f.issue.ID)
 			if action == "bind" {

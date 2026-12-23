@@ -37,11 +37,11 @@ func TestCronRunListStatusFilter(t *testing.T) {
 		} else {
 			body["started_at"] = ended
 		}
-		status, raw := cronHTTP(t, env, http.MethodPut, fmt.Sprintf("%s/%s", runs, id), body)
+		status, raw := daemontest.CronHTTP(t, env, http.MethodPut, fmt.Sprintf("%s/%s", runs, id), body)
 		require.Equalf(t, http.StatusOK, status, "%s", raw)
 	}
 	listed := func(query string) (int, []string, string) {
-		status, raw := cronHTTP(t, env, http.MethodGet, runs+query, nil)
+		status, raw := daemontest.CronHTTP(t, env, http.MethodGet, runs+query, nil)
 		var page struct {
 			Runs []struct {
 				UID    string `json:"uid"`

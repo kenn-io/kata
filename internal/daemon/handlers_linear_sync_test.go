@@ -58,13 +58,13 @@ func linearEnableBody() map[string]any {
 	return map[string]any{"config": map[string]any{"workspace_id": linearWorkspaceID, "team_id": linearProjectID}}
 }
 func TestLinearSyncLifecycle(t *testing.T) {
-	d := openTestDB(t)
+	d := daemontest.OpenTestDB(t)
 	ctx := t.Context()
-	p, err := d.db.CreateProject(ctx, "example-project")
+	p, err := d.Db.CreateProject(ctx, "example-project")
 	require.NoError(t, err)
 	f := newLifecycleLinearFetcher()
 	var wakes, otherWakes atomic.Int32
-	server := daemontest.StartTestServer(t, httpd.Config{DB: d.db, StartedAt: d.now, LinearSyncFetcher: f, LinearSyncWake: func() { wakes.Add(1) }, NotionSyncWake: func() { otherWakes.Add(1) }})
+	server := daemontest.StartTestServer(t, httpd.Config{DB: d.Db, StartedAt: d.Now, LinearSyncFetcher: f, LinearSyncWake: func() { wakes.Add(1) }, NotionSyncWake: func() { otherWakes.Add(1) }})
 	enable := func(body map[string]any, want int) issueSyncResponseBody {
 		t.Helper()
 		resp, raw := daemontest.PostJSON(t, server, issueSyncEndpoint(p.ID, "linear", "enable"), body)
@@ -100,15 +100,15 @@ func TestLinearSyncLifecycle(t *testing.T) {
 	resp, raw := daemontest.PostJSON(t, server, issueSyncEndpoint(p.ID, "linear", "once"), map[string]any{})
 	require.Equal(t, 200, resp.StatusCode, string(raw))
 	require.Contains(t, string(raw), "\"created\":1")
-	mapping, err := d.db.ImportMappingBySource(ctx, p.ID, out.Binding.SourceKey, "issue", "issue:"+linearItemID)
+	mapping, err := d.Db.ImportMappingBySource(ctx, p.ID, out.Binding.SourceKey, "issue", "issue:"+linearItemID)
 	require.NoError(t, err)
-	issue, err := d.db.IssueByID(ctx, *mapping.IssueID)
+	issue, err := d.Db.IssueByID(ctx, *mapping.IssueID)
 	require.NoError(t, err)
 	require.Equal(t, "Example task", issue.Title)
 	resp, raw = daemontest.PostJSON(t, server, issueSyncEndpoint(p.ID, "linear", "once"), map[string]any{})
 	require.Equal(t, 200, resp.StatusCode, string(raw))
 	require.Contains(t, string(raw), "\"unchanged\":1")
-	resp, raw = getStatusBody(t, server, issueSyncEndpoint(p.ID, "linear", "status"))
+	resp, raw = daemontest.GetStatusBody(t, server, issueSyncEndpoint(p.ID, "linear", "status"))
 	require.Equal(t, 200, resp.StatusCode, string(raw))
 	require.Contains(t, string(raw), "last_success_at")
 	resp, raw = daemontest.PostJSON(t, server, issueSyncEndpoint(p.ID, "linear", "disable"), map[string]any{})
@@ -119,22 +119,22 @@ func TestLinearSyncLifecycle(t *testing.T) {
 func TestLinearEnableRejectsBeforeCredentials(t *testing.T) {
 	for _, kind := range []string{"federation", "foreign provider", "bad origin", "unknown config"} {
 		t.Run(kind, func(t *testing.T) {
-			d := openTestDB(t)
+			d := daemontest.OpenTestDB(t)
 			ctx := t.Context()
-			p, err := d.db.CreateProject(ctx, "example-project")
+			p, err := d.Db.CreateProject(ctx, "example-project")
 			require.NoError(t, err)
 			f := newLifecycleLinearFetcher()
 			f.failure = errors.New("example-secret")
-			cfg := httpd.Config{DB: d.db, LinearSyncFetcher: f}
+			cfg := httpd.Config{DB: d.Db, LinearSyncFetcher: f}
 			body := linearEnableBody()
 			want := 400
 			switch kind {
 			case "federation":
-				_, err = d.db.UpsertFederationBinding(ctx, db.FederationBinding{ProjectID: p.ID, Role: db.FederationRoleSpoke, HubURL: "http://127.0.0.1:7373", HubProjectID: 42, HubProjectUID: p.UID, ReplayHorizonEventID: 1, Enabled: true})
+				_, err = d.Db.UpsertFederationBinding(ctx, db.FederationBinding{ProjectID: p.ID, Role: db.FederationRoleSpoke, HubURL: "http://127.0.0.1:7373", HubProjectID: 42, HubProjectUID: p.UID, ReplayHorizonEventID: 1, Enabled: true})
 				require.NoError(t, err)
 				want = 409
 			case "foreign provider":
-				_, err = d.db.UpsertIssueSyncBinding(ctx, db.UpsertIssueSyncBindingParams{ProjectID: p.ID, Provider: "notion", SourceKey: "notion:" + notionSourceID, RemoteID: notionSourceID, DisplayName: "Example tasks", Config: []byte("{}"), IntervalSeconds: 300})
+				_, err = d.Db.UpsertIssueSyncBinding(ctx, db.UpsertIssueSyncBindingParams{ProjectID: p.ID, Provider: "notion", SourceKey: "notion:" + notionSourceID, RemoteID: notionSourceID, DisplayName: "Example tasks", Config: []byte("{}"), IntervalSeconds: 300})
 				require.NoError(t, err)
 			case "bad origin":
 				cfg.LinearSyncConfig = config.LinearSyncConfig{AuthType: "unsupported"}
@@ -155,8 +155,8 @@ func TestLinearEnableRejectsBeforeCredentials(t *testing.T) {
 func TestLinearEnableRemoteFailureAndIdentity(t *testing.T) {
 	for _, kind := range []string{"credentials", "timeout", "project", "states"} {
 		t.Run(kind, func(t *testing.T) {
-			d := openTestDB(t)
-			p, err := d.db.CreateProject(t.Context(), "example-project")
+			d := daemontest.OpenTestDB(t)
+			p, err := d.Db.CreateProject(t.Context(), "example-project")
 			require.NoError(t, err)
 			f := newLifecycleLinearFetcher()
 			want := 400
@@ -171,22 +171,22 @@ func TestLinearEnableRemoteFailureAndIdentity(t *testing.T) {
 			case "states":
 				f.states[0].Type = "unknown"
 			}
-			server := daemontest.StartTestServer(t, httpd.Config{DB: d.db, LinearSyncFetcher: f})
+			server := daemontest.StartTestServer(t, httpd.Config{DB: d.Db, LinearSyncFetcher: f})
 			resp, raw := daemontest.PostJSON(t, server, issueSyncEndpoint(p.ID, "linear", "enable"), linearEnableBody())
 			require.Equal(t, want, resp.StatusCode, string(raw))
 			require.NotContains(t, string(raw), "example-secret")
-			_, err = d.db.IssueSyncBindingByProject(t.Context(), p.ID)
+			_, err = d.Db.IssueSyncBindingByProject(t.Context(), p.ID)
 			require.ErrorIs(t, err, db.ErrNotFound)
 		})
 	}
 }
 func TestLinearEnableConcurrentChangeAndOnceProgress(t *testing.T) {
-	d := openTestDB(t)
+	d := daemontest.OpenTestDB(t)
 	ctx := t.Context()
-	p, err := d.db.CreateProject(ctx, "example-project")
+	p, err := d.Db.CreateProject(ctx, "example-project")
 	require.NoError(t, err)
 	f := newLifecycleLinearFetcher()
-	server := daemontest.StartTestServer(t, httpd.Config{DB: d.db, LinearSyncFetcher: f})
+	server := daemontest.StartTestServer(t, httpd.Config{DB: d.Db, LinearSyncFetcher: f})
 	resp, raw := daemontest.PostJSON(t, server, issueSyncEndpoint(p.ID, "linear", "enable"), linearEnableBody())
 	require.Equal(t, 200, resp.StatusCode, string(raw))
 	entered, release := make(chan struct{}), make(chan struct{})
@@ -222,7 +222,7 @@ func TestLinearEnableConcurrentChangeAndOnceProgress(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("run not reached")
 	}
-	resp, raw = getStatusBody(t, server, issueSyncEndpoint(p.ID, "linear", "status"))
+	resp, raw = daemontest.GetStatusBody(t, server, issueSyncEndpoint(p.ID, "linear", "status"))
 	require.Equal(t, 200, resp.StatusCode, string(raw))
 	var out issueSyncResponseBody
 	decodeJSON(t, raw, &out)
@@ -237,28 +237,28 @@ func TestLinearEnableConcurrentChangeAndOnceProgress(t *testing.T) {
 
 // Re-enable must retain the provider-neutral private cursor while public APIs hide it.
 func TestLinearReenablePreservesPrivateStatusCheckpoint(t *testing.T) {
-	d := openTestDB(t)
+	d := daemontest.OpenTestDB(t)
 	ctx := t.Context()
-	p, err := d.db.CreateProject(ctx, "example-project")
+	p, err := d.Db.CreateProject(ctx, "example-project")
 	require.NoError(t, err)
 	f := newLifecycleLinearFetcher()
-	server := daemontest.StartTestServer(t, httpd.Config{DB: d.db, LinearSyncFetcher: f})
+	server := daemontest.StartTestServer(t, httpd.Config{DB: d.Db, LinearSyncFetcher: f})
 	resp, raw := daemontest.PostJSON(t, server, issueSyncEndpoint(p.ID, "linear", "enable"), linearEnableBody())
 	require.Equal(t, 200, resp.StatusCode, string(raw))
-	b, err := d.db.IssueSyncBindingByProject(ctx, p.ID)
+	b, err := d.Db.IssueSyncBindingByProject(ctx, p.ID)
 	require.NoError(t, err)
 	at := time.Now().UTC().Truncate(time.Millisecond)
-	_, ok, err := d.db.ClaimIssueSyncBinding(ctx, b.ID, "linear", at, at.Add(-time.Hour))
+	_, ok, err := d.Db.ClaimIssueSyncBinding(ctx, b.ID, "linear", at, at.Add(-time.Hour))
 	require.NoError(t, err)
 	require.True(t, ok)
-	_, err = d.db.UpdateIssueStatusScan(ctx, db.IssueSyncImportGuard{BindingID: b.ID, Provider: "linear", StartedAt: at}, db.IssueStatusScanState{Pending: db.IssueStatusScanCursor{Through: 7}})
+	_, err = d.Db.UpdateIssueStatusScan(ctx, db.IssueSyncImportGuard{BindingID: b.ID, Provider: "linear", StartedAt: at}, db.IssueStatusScanState{Pending: db.IssueStatusScanCursor{Through: 7}})
 	require.NoError(t, err)
-	_, err = d.db.RecordIssueSyncSuccess(ctx, db.IssueSyncSuccessParams{BindingID: b.ID, StartedAt: at, At: at.Add(time.Second), CursorAt: at})
+	_, err = d.Db.RecordIssueSyncSuccess(ctx, db.IssueSyncSuccessParams{BindingID: b.ID, StartedAt: at, At: at.Add(time.Second), CursorAt: at})
 	require.NoError(t, err)
 	resp, raw = daemontest.PostJSON(t, server, issueSyncEndpoint(p.ID, "linear", "enable"), map[string]any{"interval": "2m"})
 	require.Equal(t, 200, resp.StatusCode, string(raw))
 	require.NotContains(t, string(raw), "_status_sync")
-	b, err = d.db.IssueSyncBindingByProject(ctx, p.ID)
+	b, err = d.Db.IssueSyncBindingByProject(ctx, p.ID)
 	require.NoError(t, err)
 	scan, err := db.DecodeIssueStatusScan(b.Config)
 	require.NoError(t, err)
@@ -273,12 +273,12 @@ func (f *lifecycleLinearFetcher) WriteStatus(context.Context, linearsync.Config,
 }
 
 func TestLinearEnableValidatesTargetsAndCanReturnToOneWay(t *testing.T) {
-	d := openTestDB(t)
+	d := daemontest.OpenTestDB(t)
 	ctx := t.Context()
-	p, err := d.db.CreateProject(ctx, "example-project")
+	p, err := d.Db.CreateProject(ctx, "example-project")
 	require.NoError(t, err)
 	f := newLifecycleLinearFetcher()
-	server := daemontest.StartTestServer(t, httpd.Config{DB: d.db, LinearSyncFetcher: f})
+	server := daemontest.StartTestServer(t, httpd.Config{DB: d.Db, LinearSyncFetcher: f})
 	body := linearEnableBody()
 	body["status_sync"] = "two-way"
 	resp, raw := daemontest.PostJSON(t, server, issueSyncEndpoint(p.ID, "linear", "enable"), body)

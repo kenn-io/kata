@@ -29,7 +29,7 @@ func TestFederationFreshCurrentProjectHostAuthority(t *testing.T) {
 		t.Run(tc.mode, func(t *testing.T) {
 			access := &moveSourceHostAccess{mode: tc.mode}
 			env := testenv.New(t, func(cfg *httpd.Config) { cfg.HostFederationAccess = access })
-			source, target, issue := seedMovePair(t, env)
+			source, target, issue := daemontest.SeedMovePair(t, env)
 			for _, project := range []db.Project{source, target} {
 				_, err := env.DB.EnableProjectFederation(t.Context(), project.ID, "tester")
 				require.NoError(t, err)
@@ -102,7 +102,7 @@ func TestFederationFreshCurrentProjectHostAuthority(t *testing.T) {
 func TestFederationIngestPartialNotEnrolledHTTP(t *testing.T) {
 	ctx := t.Context()
 	env := testenv.New(t)
-	source, target, moved := seedMovePair(t, env)
+	source, target, moved := daemontest.SeedMovePair(t, env)
 	for _, project := range []db.Project{source, target} {
 		_, err := env.DB.EnableProjectFederation(ctx, project.ID, "tester")
 		require.NoError(t, err)

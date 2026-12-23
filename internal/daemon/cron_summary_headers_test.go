@@ -49,7 +49,7 @@ func TestCronSummaryRequiredFeatureHeadersAreExact(t *testing.T) {
 			{"metadata", http.MethodGet, daemontest.ProjectPath(project.ID) + "/federation/metadata", nil},
 			{"poll", http.MethodGet, daemontest.ProjectPath(project.ID) + "/federation/events?after_id=0&limit=100", nil},
 			{"no-change poll", http.MethodGet, fmt.Sprintf("%s/federation/events?after_id=%d&limit=100", daemontest.ProjectPath(project.ID), newest), nil},
-			{"ingest negotiation", http.MethodPost, daemontest.ProjectPath(project.ID) + "/federation/events:ingest", federationIngestBody()},
+			{"ingest negotiation", http.MethodPost, daemontest.ProjectPath(project.ID) + "/federation/events:ingest", daemontest.FederationIngestBody()},
 		}
 	}
 	peers := []struct{ name, features string }{

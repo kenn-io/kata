@@ -63,7 +63,7 @@ func TestPatchIssueMetadataBoundsStalledHubLeaseRefresh(t *testing.T) {
 				if heldByOther {
 					at := time.Now().UTC()
 					require.NoError(t, env.DB.ApplyClaimStatus(t.Context(), project.ID, issue.UID, db.ClaimStatus{
-						Held: true, Claim: showIssueCachedClaim(issue, "other-holder", at), HubNow: at,
+						Held: true, Claim: daemontest.ShowIssueCachedClaim(issue, "other-holder", at), HubNow: at,
 						Holder: db.ClaimPrincipal{
 							Holder: "other-holder", HolderInstanceUID: "01HZNQ7VFPK1XGD8R5MABCD4CD", ClientKind: "cli",
 						},

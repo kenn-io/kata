@@ -33,14 +33,14 @@ func observeCronFleetRun(t *testing.T, env *testenv.Env, projectID int64, job db
 	id := daemontest.CronHTTPUID(t)
 	body := map[string]any{"actor": "operator", "job_uid": job.UID, "definition_event_uid": job.DefinitionEventUID, "summary": map[string]any{"version": 1}, "expected_revision": 0}
 	maps.Copy(body, fields)
-	code, raw := cronHTTP(t, env, http.MethodPut, fmt.Sprintf("/api/v1/projects/%d/cron/runs/%s", projectID, id), body)
+	code, raw := daemontest.CronHTTP(t, env, http.MethodPut, fmt.Sprintf("/api/v1/projects/%d/cron/runs/%s", projectID, id), body)
 	require.Equalf(t, 200, code, "%s", raw)
 	return id
 }
 
 func readCronFleetRuns(t *testing.T, env *testenv.Env, path string) cronFleetRunPage {
 	t.Helper()
-	code, raw := cronHTTP(t, env, http.MethodGet, path, nil)
+	code, raw := daemontest.CronHTTP(t, env, http.MethodGet, path, nil)
 	require.Equalf(t, 200, code, "%s", raw)
 	var out cronFleetRunPage
 	require.NoError(t, json.Unmarshal(raw, &out))
@@ -129,7 +129,7 @@ func TestCronFleetRunReads(t *testing.T) {
 		projectPath + "?before_uid=" + foreign,
 		fmt.Sprintf("/api/v1/cron/runs?project_ids=%d&before_uid=%s", project.ID, foreign),
 	} {
-		code, raw := cronHTTP(t, env, http.MethodGet, target, nil)
+		code, raw := daemontest.CronHTTP(t, env, http.MethodGet, target, nil)
 		require.Equalf(t, 404, code, "%s: %s", target, raw)
 		require.Containsf(t, string(raw), `"not_found"`, "%s", target)
 	}

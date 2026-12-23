@@ -73,7 +73,7 @@ func TestCronWriteHonorsOrdinaryTokenExpiry(t *testing.T) {
 			request.Header.Set("Content-Type", "application/json")
 			response, err := httpServer.Client().Do(request)
 			require.NoError(t, err)
-			body := readClose(t, response)
+			body := daemontest.ReadClose(t, response)
 			if tc.want == http.StatusOK {
 				require.Truef(t, response.StatusCode >= 200 && response.StatusCode < 300, "status %d: %s", response.StatusCode, body)
 			} else {

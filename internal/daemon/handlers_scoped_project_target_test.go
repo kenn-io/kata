@@ -8,6 +8,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/kata/internal/daemon/daemontest"
 	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/testenv"
@@ -50,11 +51,11 @@ func TestIssueScopedTokenCannotAttachAliasThroughProjectResolution(t *testing.T)
 	t.Cleanup(ts.Close)
 
 	aliasIdentity := "https://daemon.example/example-workspace.git"
-	resp := postWithHeader(t, ts, "/api/v1/projects/name:other-project/issues", map[string]string{
+	resp := daemontest.PostWithHeader(t, ts, "/api/v1/projects/name:other-project/issues", map[string]string{
 		"X-Kata-Project-Alias":      aliasIdentity,
 		"X-Kata-Project-Alias-Kind": "git",
 	}, map[string]string{"actor": "worker-a", "title": "never created"})
-	require.Equal(t, http.StatusForbidden, resp.status, string(resp.body))
+	require.Equal(t, http.StatusForbidden, resp.Status, string(resp.Body))
 
 	_, err = env.DB.AliasByIdentity(t.Context(), aliasIdentity)
 	require.ErrorIs(t, err, db.ErrNotFound,
@@ -66,11 +67,11 @@ func TestIssueScopedTokenCannotAttachAliasThroughProjectResolution(t *testing.T)
 	// The grant itself still resolves its own project through the same
 	// wrapper without an alias.
 	numeric := "/api/v1/projects/" + nameSelector("example-project") + "/issues"
-	resp = postWithHeader(t, ts, numeric, nil, map[string]any{
+	resp = daemontest.PostWithHeader(t, ts, numeric, nil, map[string]any{
 		"actor": "worker-a", "title": "in-scope child",
 		"links": []map[string]any{{"type": "parent", "to_ref": root.ShortID}},
 	})
-	require.Equal(t, http.StatusOK, resp.status, string(resp.body))
+	require.Equal(t, http.StatusOK, resp.Status, string(resp.Body))
 }
 
 func nameSelector(name string) string { return "name:" + name }

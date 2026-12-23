@@ -35,7 +35,7 @@ func TestGeneratedClientAttachmentRoundTrip(t *testing.T) {
 		t.Run(method, func(t *testing.T) {
 			env, _ := daemontest.AttachmentEnv(t)
 			project, issue := daemontest.SeedProjectAndIssue(t, env)
-			apiClient, err := runtime.NewAPIClient(env.URL, runtime.WithHTTPClient(contextHTTPClient{client: env.HTTP}))
+			apiClient, err := runtime.NewAPIClient(env.URL, runtime.WithHTTPClient(daemontest.ContextHTTPClient{Client: env.HTTP}))
 			require.NoError(t, err)
 			client := generated.NewClient(apiClient)
 			var body generated.AddAttachmentBody

@@ -65,7 +65,7 @@ func TestFederationConcurrentMoveResetsActualDeparture(t *testing.T) {
 			readHeaders[daemontest.RequestProjectScopeHeader] = daemontest.RequestScopeValue(t, projects[1].UID)
 			var framer *daemontest.SSEFramer
 			if kind == "live" {
-				response := openStream(t, env, "/api/v1/events/stream?"+fmt.Sprintf("project_id=%d&after_id=%d", projects[1].ID, before-1), http.Header{"Authorization": {"Bearer owner-token"}, daemontest.RequestProjectScopeHeader: {readHeaders[daemontest.RequestProjectScopeHeader]}})
+				response := daemontest.OpenStream(t, env, "/api/v1/events/stream?"+fmt.Sprintf("project_id=%d&after_id=%d", projects[1].ID, before-1), http.Header{"Authorization": {"Bearer owner-token"}, daemontest.RequestProjectScopeHeader: {readHeaders[daemontest.RequestProjectScopeHeader]}})
 				defer func() { _ = response.Body.Close() }()
 				require.Equal(t, http.StatusOK, response.StatusCode)
 				framer = daemontest.NewSSEFramer(response.Body)
@@ -75,7 +75,7 @@ func TestFederationConcurrentMoveResetsActualDeparture(t *testing.T) {
 			}
 			headers := daemontest.Bearer(token)
 			headers[db.EventFeaturesHeader] = db.SupportedEventFeatures
-			response, raw := daemontest.EnvDoRaw(t, env, http.MethodPost, daemontest.ProjectPath(projects[2].ID)+"/federation/events:ingest", federationIngestBody(federationIngestEnvelope(t, 2, move)), headers)
+			response, raw := daemontest.EnvDoRaw(t, env, http.MethodPost, daemontest.ProjectPath(projects[2].ID)+"/federation/events:ingest", daemontest.FederationIngestBody(daemontest.FederationIngestEnvelope(t, 2, move)), headers)
 			require.Equal(t, http.StatusOK, response.StatusCode, string(raw))
 			stored, err := env.DB.EventsByUIDs(t.Context(), projects[2].ID, []string{move.EventUID})
 			require.NoError(t, err)
@@ -96,7 +96,7 @@ func TestFederationConcurrentMoveResetsActualDeparture(t *testing.T) {
 				return
 			}
 			if kind == "resume" {
-				response := openStream(t, env, "/api/v1/events/stream?"+fmt.Sprintf("project_id=%d", projects[1].ID), http.Header{"Authorization": {"Bearer owner-token"}, daemontest.RequestProjectScopeHeader: {readHeaders[daemontest.RequestProjectScopeHeader]}, "Last-Event-Id": {strconv.FormatInt(before, 10)}})
+				response := daemontest.OpenStream(t, env, "/api/v1/events/stream?"+fmt.Sprintf("project_id=%d", projects[1].ID), http.Header{"Authorization": {"Bearer owner-token"}, daemontest.RequestProjectScopeHeader: {readHeaders[daemontest.RequestProjectScopeHeader]}, "Last-Event-Id": {strconv.FormatInt(before, 10)}})
 				defer func() { _ = response.Body.Close() }()
 				require.Equal(t, http.StatusOK, response.StatusCode)
 				framer = daemontest.NewSSEFramer(response.Body)
@@ -150,7 +150,7 @@ func TestFederationPulledConcurrentMoveResetsActualDeparture(t *testing.T) {
 			readHeaders[daemontest.RequestProjectScopeHeader] = daemontest.RequestScopeValue(t, local[1].UID)
 			var framer *daemontest.SSEFramer
 			if kind == "live" {
-				response := openStream(t, spoke, "/api/v1/events/stream?"+fmt.Sprintf("project_id=%d&after_id=%d", local[1].ID, before-1), http.Header{"Authorization": {"Bearer owner-token"}, daemontest.RequestProjectScopeHeader: {readHeaders[daemontest.RequestProjectScopeHeader]}})
+				response := daemontest.OpenStream(t, spoke, "/api/v1/events/stream?"+fmt.Sprintf("project_id=%d&after_id=%d", local[1].ID, before-1), http.Header{"Authorization": {"Bearer owner-token"}, daemontest.RequestProjectScopeHeader: {readHeaders[daemontest.RequestProjectScopeHeader]}})
 				defer func() { _ = response.Body.Close() }()
 				require.Equal(t, http.StatusOK, response.StatusCode)
 				framer = daemontest.NewSSEFramer(response.Body)
@@ -160,7 +160,7 @@ func TestFederationPulledConcurrentMoveResetsActualDeparture(t *testing.T) {
 			}
 			headers := daemontest.Bearer(token)
 			headers[db.EventFeaturesHeader] = db.SupportedEventFeatures
-			response, raw := daemontest.EnvDoRaw(t, hub, http.MethodPost, daemontest.ProjectPath(projects[2].ID)+"/federation/events:ingest", federationIngestBody(federationIngestEnvelope(t, 2, move)), headers)
+			response, raw := daemontest.EnvDoRaw(t, hub, http.MethodPost, daemontest.ProjectPath(projects[2].ID)+"/federation/events:ingest", daemontest.FederationIngestBody(daemontest.FederationIngestEnvelope(t, 2, move)), headers)
 			require.Equal(t, http.StatusOK, response.StatusCode, string(raw))
 			sync(2)
 			if kind == "poll" {
@@ -175,7 +175,7 @@ func TestFederationPulledConcurrentMoveResetsActualDeparture(t *testing.T) {
 				return
 			}
 			if kind == "resume" {
-				response := openStream(t, spoke, "/api/v1/events/stream?"+fmt.Sprintf("project_id=%d", local[1].ID), http.Header{"Authorization": {"Bearer owner-token"}, daemontest.RequestProjectScopeHeader: {readHeaders[daemontest.RequestProjectScopeHeader]}, "Last-Event-Id": {strconv.FormatInt(before, 10)}})
+				response := daemontest.OpenStream(t, spoke, "/api/v1/events/stream?"+fmt.Sprintf("project_id=%d", local[1].ID), http.Header{"Authorization": {"Bearer owner-token"}, daemontest.RequestProjectScopeHeader: {readHeaders[daemontest.RequestProjectScopeHeader]}, "Last-Event-Id": {strconv.FormatInt(before, 10)}})
 				defer func() { _ = response.Body.Close() }()
 				require.Equal(t, http.StatusOK, response.StatusCode)
 				framer = daemontest.NewSSEFramer(response.Body)

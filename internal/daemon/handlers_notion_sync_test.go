@@ -72,11 +72,11 @@ type notionLifecycleHarness struct {
 
 func newNotionLifecycleHarness(t *testing.T, customize func(*httpd.Config)) *notionLifecycleHarness {
 	t.Helper()
-	d := openTestDB(t)
-	project, err := d.db.CreateProject(t.Context(), "example-project")
+	d := daemontest.OpenTestDB(t)
+	project, err := d.Db.CreateProject(t.Context(), "example-project")
 	require.NoError(t, err)
-	h := &notionLifecycleHarness{store: d.db, project: project, fetcher: newLifecycleNotionFetcher()}
-	cfg := httpd.Config{DB: d.db, StartedAt: d.now, NotionSyncFetcher: h.fetcher, NotionSyncWake: func() { h.wakes.Add(1) }, GitHubSyncWake: func() { h.githubWakes.Add(1) }}
+	h := &notionLifecycleHarness{store: d.Db, project: project, fetcher: newLifecycleNotionFetcher()}
+	cfg := httpd.Config{DB: d.Db, StartedAt: d.Now, NotionSyncFetcher: h.fetcher, NotionSyncWake: func() { h.wakes.Add(1) }, GitHubSyncWake: func() { h.githubWakes.Add(1) }}
 	if customize != nil {
 		customize(&cfg)
 	}
@@ -294,7 +294,7 @@ func TestNotionEnableForeignBindingPrecedesCredentialResolution(t *testing.T) {
 			binding, err := h.store.UpsertIssueSyncBinding(t.Context(), db.UpsertIssueSyncBindingParams{
 				ProjectID: h.project.ID, Provider: "github", SourceKey: "github:R_exampleNode",
 				RemoteID: "R_exampleNode", DisplayName: "example-owner/example-repo",
-				Config: mustDaemonGitHubSyncConfig(t, "github.com", "example-owner", "example-repo", 12345), IntervalSeconds: 300,
+				Config: daemontest.MustDaemonGitHubSyncConfig(t, "github.com", "example-owner", "example-repo", 12345), IntervalSeconds: 300,
 			})
 			require.NoError(t, err)
 			if !enabled {
@@ -498,7 +498,7 @@ func TestNotionOnceUsesOnlyNotionRunnerAndDefaultProgress(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("run did not start")
 	}
-	resp, raw := getStatusBody(t, h.server, issueSyncEndpoint(h.project.ID, "notion", "status"))
+	resp, raw := daemontest.GetStatusBody(t, h.server, issueSyncEndpoint(h.project.ID, "notion", "status"))
 	require.Equal(t, 200, resp.StatusCode, string(raw))
 	var out issueSyncResponseBody
 	decodeJSON(t, raw, &out)
@@ -523,12 +523,12 @@ func TestNotionStatusSelectsProviderProgress(t *testing.T) {
 	require.True(t, claimed)
 	notionProgress.BeginWithPhase(out.Binding.ID, started, "content")
 	githubProgress.Begin(out.Binding.ID, started)
-	resp, raw := getStatusBody(t, h.server, issueSyncEndpoint(h.project.ID, "notion", "status"))
+	resp, raw := daemontest.GetStatusBody(t, h.server, issueSyncEndpoint(h.project.ID, "notion", "status"))
 	require.Equal(t, 200, resp.StatusCode, string(raw))
 	decodeJSON(t, raw, &out)
 	require.NotNil(t, out.Status.Progress)
 	require.Equal(t, "content", out.Status.Progress.Phase)
-	resp, raw = getStatusBody(t, h.server, issueSyncEndpoint(h.project.ID, "github", "status"))
+	resp, raw = daemontest.GetStatusBody(t, h.server, issueSyncEndpoint(h.project.ID, "github", "status"))
 	require.Equal(t, 200, resp.StatusCode, string(raw))
 	out = issueSyncResponseBody{}
 	decodeJSON(t, raw, &out)
@@ -564,10 +564,10 @@ func TestNotionRouteAuthority(t *testing.T) {
 		})
 	}
 	t.Run("project scope", func(t *testing.T) {
-		d := openTestDB(t)
-		project, err := d.db.CreateProject(t.Context(), "example-project")
+		d := daemontest.OpenTestDB(t)
+		project, err := d.Db.CreateProject(t.Context(), "example-project")
 		require.NoError(t, err)
-		server := testenv.NewServer(httpd.Config{DB: d.db, HostAccess: daemontest.CommentProjectHostAccess{DeniedProjectID: project.ID}, NotionSyncFetcher: newLifecycleNotionFetcher()})
+		server := testenv.NewServer(httpd.Config{DB: d.Db, HostAccess: daemontest.CommentProjectHostAccess{DeniedProjectID: project.ID}, NotionSyncFetcher: newLifecycleNotionFetcher()})
 		t.Cleanup(func() { _ = server.Close() })
 		ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			server.Handler().ServeHTTP(w, r.WithContext(httpd.WithPrincipal(r.Context(), httpd.Principal{Kind: httpd.PrincipalHost, Actor: "agent", Subject: "example-user"})))
@@ -577,19 +577,19 @@ func TestNotionRouteAuthority(t *testing.T) {
 			resp, raw := daemontest.PostJSON(t, ts, issueSyncEndpoint(project.ID, "notion", action), notionEnableBody())
 			require.Equal(t, 404, resp.StatusCode, string(raw))
 		}
-		resp, raw := getStatusBody(t, ts, issueSyncEndpoint(project.ID, "notion", "status"))
+		resp, raw := daemontest.GetStatusBody(t, ts, issueSyncEndpoint(project.ID, "notion", "status"))
 		require.Equal(t, 404, resp.StatusCode, string(raw))
 	})
 	t.Run("browser local", func(t *testing.T) {
-		d := openTestDB(t)
-		project, err := d.db.CreateProject(t.Context(), "example-project")
+		d := daemontest.OpenTestDB(t)
+		project, err := d.Db.CreateProject(t.Context(), "example-project")
 		require.NoError(t, err)
 		const origin = "http://127.0.0.1:27123"
-		manager, err := httpd.NewWebSessionManager(httpd.WebSessionManagerConfig{Origin: origin, InstanceID: "instance_a", Writable: true, DB: d.db})
+		manager, err := httpd.NewWebSessionManager(httpd.WebSessionManagerConfig{Origin: origin, InstanceID: "instance_a", Writable: true, DB: d.Db})
 		require.NoError(t, err)
 		issued, err := manager.IssueSession(httpd.Principal{Kind: httpd.PrincipalWebLocal}, "/")
 		require.NoError(t, err)
-		server := testenv.NewServer(httpd.Config{DB: d.db, WebSessions: manager, NotionSyncFetcher: newLifecycleNotionFetcher()})
+		server := testenv.NewServer(httpd.Config{DB: d.Db, WebSessions: manager, NotionSyncFetcher: newLifecycleNotionFetcher()})
 		t.Cleanup(func() { _ = server.Close() })
 		handler, err := server.HandlerFor(httpd.ListenerPolicy{Kind: httpd.ListenerBrowser, Origin: origin, RequireBrowserSession: true, AllowLocalSession: true})
 		require.NoError(t, err)

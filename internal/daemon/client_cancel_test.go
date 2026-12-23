@@ -142,7 +142,7 @@ type cancelFixture struct {
 
 func newCancelFixture(t *testing.T) cancelFixture {
 	t.Helper()
-	store := openTestDB(t).db
+	store := daemontest.OpenTestDB(t).Db
 	project, err := store.CreateProject(t.Context(), "hub-project")
 	require.NoError(t, err)
 	_, err = store.EnableProjectFederation(t.Context(), project.ID, "tester")

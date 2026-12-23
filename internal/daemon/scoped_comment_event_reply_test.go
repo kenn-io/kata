@@ -34,13 +34,13 @@ func TestIssueScopedReplyEventDeliveredWithoutTarget(t *testing.T) {
 				IssueID: outside.ID, Author: "coordinator", Body: "Target comment",
 			})
 			require.NoError(t, err)
-			newScopedTokens(t, env, project, root)
+			daemontest.NewScopedTokens(t, env, project, root)
 			afterID, err := env.DB.MaxEventID(t.Context())
 			require.NoError(t, err)
 			query := "after_id=" + strconv.FormatInt(afterID, 10)
 			var framer *daemontest.SSEFramer
 			if surface == "SSE" {
-				stream := openStream(t, env, "/api/v1/events/stream?"+query, http.Header{"Authorization": {"Bearer worker-token"}})
+				stream := daemontest.OpenStream(t, env, "/api/v1/events/stream?"+query, http.Header{"Authorization": {"Bearer worker-token"}})
 				t.Cleanup(func() { _ = stream.Body.Close() })
 				framer = daemontest.NewSSEFramer(stream.Body)
 			}
@@ -109,7 +109,7 @@ func TestIssueScopedPollAndSnapshotKeepAccessibleReplyTarget(t *testing.T) {
 		IssueID: targetIssue.ID, Author: "worker-a", Body: "Target comment",
 	})
 	require.NoError(t, err)
-	newScopedTokens(t, env, project, root)
+	daemontest.NewScopedTokens(t, env, project, root)
 	afterID, err := env.DB.MaxEventID(t.Context())
 	require.NoError(t, err)
 	reply, event, err := env.DB.CreateComment(t.Context(), db.CreateCommentParams{
@@ -147,10 +147,10 @@ func TestIssueScopedPollAndSnapshotRedactCrossProjectReplyTarget(t *testing.T) {
 		IssueID: targetIssue.ID, Author: "coordinator", Body: "Target comment",
 	})
 	require.NoError(t, err)
-	newScopedTokens(t, env, project, root)
+	daemontest.NewScopedTokens(t, env, project, root)
 	afterID, err := env.DB.MaxEventID(t.Context())
 	require.NoError(t, err)
-	stream := openStream(t, env, "/api/v1/events/stream?after_id="+strconv.FormatInt(afterID, 10),
+	stream := daemontest.OpenStream(t, env, "/api/v1/events/stream?after_id="+strconv.FormatInt(afterID, 10),
 		http.Header{"Authorization": {"Bearer worker-token"}})
 	defer func() { _ = stream.Body.Close() }()
 	framer := daemontest.NewSSEFramer(stream.Body)
@@ -183,7 +183,7 @@ func TestIssueScopedPollAndSnapshotRecheckLateReplyTargetArrival(t *testing.T) {
 	root := testfix.CreateIssue(t, env.DB, project.ID, "Allowed root", nil)
 	source := testfix.CreateIssue(t, env.DB, project.ID, "Reply source", &root)
 	outside := testfix.CreateIssue(t, env.DB, project.ID, "Outside target", nil)
-	newScopedTokens(t, env, project, root)
+	daemontest.NewScopedTokens(t, env, project, root)
 	afterID, err := env.DB.MaxEventID(t.Context())
 	require.NoError(t, err)
 	targetUID := "01EEEEEEEEEEEEEEEEEEEEEEEE"

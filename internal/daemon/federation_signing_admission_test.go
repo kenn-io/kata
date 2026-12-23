@@ -136,7 +136,7 @@ func TestFederationSigningUploadAdmissionPreservesControlRequests(t *testing.T) 
 		ProjectID: &project.ID, Capabilities: "pull,push,claim", Actor: "example-actor",
 	})
 	require.NoError(t, err)
-	raw, err := json.Marshal(federationIngestBody())
+	raw, err := json.Marshal(daemontest.FederationIngestBody())
 	require.NoError(t, err)
 	synctest.Test(t, func(t *testing.T) {
 		state := filepath.Join(t.TempDir(), "replay.state")
@@ -251,7 +251,7 @@ func TestSignedUploadHoldsIdleForegroundDuringVerification(t *testing.T) {
 		ProjectID: &project.ID, Capabilities: "pull,push", Actor: "example-actor",
 	})
 	require.NoError(t, err)
-	raw, err := json.Marshal(federationIngestBody())
+	raw, err := json.Marshal(daemontest.FederationIngestBody())
 	require.NoError(t, err)
 	synctest.Test(t, func(t *testing.T) {
 		state := filepath.Join(t.TempDir(), "replay.state")
@@ -331,7 +331,7 @@ func TestFederationSigningTransfersDoNotBlockIngest(t *testing.T) {
 		for range 2 {
 			<-entered
 		}
-		raw, err := json.Marshal(federationIngestBody())
+		raw, err := json.Marshal(daemontest.FederationIngestBody())
 		require.NoError(t, err)
 		w := httptest.NewRecorder()
 		ingress.ServeHTTP(w, request(daemontest.ProjectPath(project.ID)+"/federation/events:ingest", raw, "application/json"))

@@ -1140,7 +1140,7 @@ func TestClaim_TimedAssignmentRelayNamespacesAttemptsPerDownstreamSpoke(t *testi
 
 	// Configure f.spoke as a downstream-serving relay and enroll two downstream
 	// spokes that share actor "tester".
-	configureClaimRelayBinding(t, f.spokeDB, f.project, f.hub.DB.InstanceUID(), "tester", "tester")
+	daemontest.ConfigureClaimRelayBinding(t, f.spokeDB, f.project, f.hub.DB.InstanceUID(), "tester", "tester")
 	//nolint:gosec // G101: synthetic fixture credential for isolated relay test.
 	parent, _, err := f.spokeDB.CreateAPIToken(ctx, db.CreateAPITokenParams{
 		PlaintextToken: "relay-claim-parent-test-token",

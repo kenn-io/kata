@@ -13,40 +13,16 @@ import (
 	"go.kenn.io/kata/internal/daemon/httpd"
 )
 
-// drainBroadcastIDs collects the event ids of every event frame already queued
-// on ch, stopping when the channel goes quiet for idle. Reset frames are
-// recorded as 0 so a stray reset is visible in the comparison.
-func drainBroadcastIDs(t *testing.T, ch <-chan httpd.StreamMsg, idle time.Duration) []int64 {
-	t.Helper()
-	var ids []int64
-	for {
-		select {
-		case msg, ok := <-ch:
-			if !ok {
-				return ids
-			}
-			if msg.Kind == httpd.StreamKindEvent {
-				require.NotNil(t, msg.Event, "event frame must carry an event")
-				ids = append(ids, msg.Event.ID)
-				continue
-			}
-			ids = append(ids, 0)
-		case <-time.After(idle):
-			return ids
-		}
-	}
-}
-
 // TestMutationRoutesPublishToBothSinks drives representative mutation routes
 // against a live broadcaster subscription and a recording hook sink, and
 // asserts the same event ids arrive on both, in the same order. That pairing
 // is the invariant EventPublisher owns; before it existed, dropping the hook
 // enqueue at a single call site was invisible to every other test.
 func TestMutationRoutesPublishToBothSinks(t *testing.T) {
-	sink := &recordingSink{}
+	sink := &daemontest.RecordingSink{}
 	broadcaster := httpd.NewEventBroadcaster()
-	h, pid := bootstrapProject(t, withHooksSink(sink), withBroadcaster(broadcaster))
-	ts := h.ts.(*httptest.Server)
+	h, pid := daemontest.BootstrapProject(t, daemontest.WithHooksSink(sink), daemontest.WithBroadcaster(broadcaster))
+	ts := h.Ts.(*httptest.Server)
 	sub := broadcaster.Subscribe(httpd.SubFilter{ProjectID: pid})
 	defer sub.Unsub()
 
@@ -73,14 +49,14 @@ func TestMutationRoutesPublishToBothSinks(t *testing.T) {
 
 	// The edit route emits several events in one call; their order is the
 	// DB.EditIssueAtomic emission-order contract documented by editIssueHandler.
-	resp, body = patchJSON(t, ts, daemontest.IssueURLRef(pid, ref, ""),
+	resp, body = daemontest.PatchJSON(t, ts, daemontest.IssueURLRef(pid, ref, ""),
 		map[string]any{"actor": "agent-1", "title": "parity edited", "set_priority": 1})
 	require.Equalf(t, 200, resp.StatusCode, "edit issue: %s", string(body))
 
-	broadcastIDs := drainBroadcastIDs(t, sub.Ch, 250*time.Millisecond)
+	broadcastIDs := daemontest.DrainBroadcastIDs(t, sub.Ch, 250*time.Millisecond)
 
 	var hookIDs []int64
-	for _, evt := range sink.snapshot() {
+	for _, evt := range sink.Snapshot() {
 		hookIDs = append(hookIDs, evt.ID)
 	}
 

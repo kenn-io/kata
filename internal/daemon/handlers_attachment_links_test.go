@@ -83,7 +83,7 @@ func TestAttachmentWritesRefreshStaleFederatedClaimDenials(t *testing.T) {
 					uuid.MustParse(daemontest.LinkVersion): []byte("sample bytes"),
 				})
 			}
-			hub, spoke, hubProject, spokeProject, issue, token := createClaimForwardingPair(t, "claim,push,pull", func(cfg *httpd.Config) {
+			hub, spoke, hubProject, spokeProject, issue, token := daemontest.CreateClaimForwardingPair(t, "claim,push,pull", func(cfg *httpd.Config) {
 				cfg.Docbank = docbank.NewClient(f.Server.URL, func() (string, error) { return "test-key", nil })
 				cfg.DocbankFolder = "/kata"
 			})
@@ -92,7 +92,7 @@ func TestAttachmentWritesRefreshStaleFederatedClaimDenials(t *testing.T) {
 			}))
 
 			ctx := t.Context()
-			holder := db.ClaimPrincipal{HolderInstanceUID: claimTestOtherSpokeUID, Holder: "other-spoke", ClientKind: "cli"}
+			holder := db.ClaimPrincipal{HolderInstanceUID: daemontest.ClaimTestOtherSpokeUID, Holder: "other-spoke", ClientKind: "cli"}
 			_, err := hub.DB.AcquireClaim(ctx, db.AcquireClaimParams{
 				ProjectID: hubProject.ID, IssueRef: issue.UID, Principal: holder, ClaimKind: "hard", Now: time.Now().UTC(),
 			})
@@ -126,7 +126,7 @@ func TestAttachmentWritesRefreshStaleFederatedClaimDenials(t *testing.T) {
 
 func TestFederatedAttachmentUploadPreservesBodyLimitError(t *testing.T) {
 	f := docbanktest.New(t)
-	hub, spoke, hubProject, spokeProject, issue, token := createClaimForwardingPair(t, "claim,push,pull", func(cfg *httpd.Config) {
+	hub, spoke, hubProject, spokeProject, issue, token := daemontest.CreateClaimForwardingPair(t, "claim,push,pull", func(cfg *httpd.Config) {
 		cfg.Docbank = docbank.NewClient(f.Server.URL, func() (string, error) { return "test-key", nil })
 		cfg.DocbankFolder = "/kata"
 	})

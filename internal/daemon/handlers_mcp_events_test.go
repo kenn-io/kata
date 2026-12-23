@@ -169,7 +169,7 @@ func newMCPEventsFixture(t *testing.T, opts ...testenv.Option) mcpEventsFixture 
 	require.NoError(t, err)
 	root := testfix.CreateIssue(t, env.DB, project.ID, "Root", nil)
 	sibling := testfix.CreateIssue(t, env.DB, project.ID, "Sibling", nil)
-	newScopedTokens(t, env, project, root)
+	daemontest.NewScopedTokens(t, env, project, root)
 	return mcpEventsFixture{env: env, project: project, other: other, root: root, sibling: sibling}
 }
 

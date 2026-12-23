@@ -16,6 +16,7 @@ import (
 
 	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/config"
+	"go.kenn.io/kata/internal/daemon/daemontest"
 	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/sqlitestore"
@@ -26,7 +27,7 @@ import (
 func TestClaimGateHelperBypassesProjectsWithoutEnabledFederation(t *testing.T) {
 	ctx := t.Context()
 	store := testfix.OpenStore(t)
-	project, issue := createClaimGateHelperIssue(t, store)
+	project, issue := daemontest.CreateClaimGateHelperIssue(t, store)
 
 	err := requireFederatedIssueClaim(ctx, httpd.Config{DB: store}, project.ID, issue, "agent")
 
@@ -36,8 +37,8 @@ func TestClaimGateHelperBypassesProjectsWithoutEnabledFederation(t *testing.T) {
 func TestClaimGateHelperHubAllowsUnclaimedIssue(t *testing.T) {
 	ctx := t.Context()
 	store := testfix.OpenStore(t)
-	project, issue := createClaimGateHelperIssue(t, store)
-	enableClaimGateHelperHub(t, store, project.ID)
+	project, issue := daemontest.CreateClaimGateHelperIssue(t, store)
+	daemontest.EnableClaimGateHelperHub(t, store, project.ID)
 
 	err := requireFederatedIssueClaim(ctx, httpd.Config{DB: store}, project.ID, issue, "agent")
 	require.NoError(t, err)
@@ -46,8 +47,8 @@ func TestClaimGateHelperHubAllowsUnclaimedIssue(t *testing.T) {
 func TestClaimGateHelperHubDeniesOtherLiveClaimHolder(t *testing.T) {
 	ctx := t.Context()
 	store := testfix.OpenStore(t)
-	project, issue := createClaimGateHelperIssue(t, store)
-	enableClaimGateHelperHub(t, store, project.ID)
+	project, issue := daemontest.CreateClaimGateHelperIssue(t, store)
+	daemontest.EnableClaimGateHelperHub(t, store, project.ID)
 
 	_, err := store.AcquireClaim(ctx, db.AcquireClaimParams{
 		ProjectID: project.ID,
@@ -69,8 +70,8 @@ func TestClaimGateHelperHubDeniesOtherLiveClaimHolder(t *testing.T) {
 func TestClaimGateHelperPendingClaimDoesNotBlockUnclaimedIssue(t *testing.T) {
 	ctx := t.Context()
 	store := testfix.OpenStore(t)
-	project, issue := createClaimGateHelperIssue(t, store)
-	enableClaimGateHelperHub(t, store, project.ID)
+	project, issue := daemontest.CreateClaimGateHelperIssue(t, store)
+	daemontest.EnableClaimGateHelperHub(t, store, project.ID)
 	_, err := store.EnqueuePendingClaim(ctx, db.PendingClaimParams{
 		ProjectID: project.ID,
 		IssueRef:  issue.ShortID,
@@ -92,7 +93,7 @@ func TestClaimGateHelperPendingClaimDoesNotBlockUnclaimedIssue(t *testing.T) {
 func TestClaimGateHelperSpokeRefreshesHubStatusBeforeCheckingCache(t *testing.T) {
 	ctx := t.Context()
 	store := testfix.OpenStore(t)
-	project, issue := createClaimGateHelperIssue(t, store)
+	project, issue := daemontest.CreateClaimGateHelperIssue(t, store)
 	claimUID := newClaimGateHelperUID(t)
 	called := false
 	hub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -136,7 +137,7 @@ func TestClaimGateHelperSpokeRefreshesHubStatusBeforeCheckingCache(t *testing.T)
 func TestClaimGateHelperSpokeTransportFailureFallsBackToCachedClaim(t *testing.T) {
 	ctx := t.Context()
 	store := testfix.OpenStore(t)
-	project, issue := createClaimGateHelperIssue(t, store)
+	project, issue := daemontest.CreateClaimGateHelperIssue(t, store)
 	enableClaimGateHelperSpoke(t, store, project, "http://127.0.0.1:1", 99)
 	require.NoError(t, store.ApplyClaimStatus(ctx, project.ID, issue.UID, db.ClaimStatus{
 		Held: true,
@@ -167,7 +168,7 @@ func TestClaimGateHelperSpokeTransportFailureFallsBackToCachedClaim(t *testing.T
 func TestClaimGateHelperRelayOfflineResponseFallsBackToCachedClaim(t *testing.T) {
 	ctx := t.Context()
 	store := testfix.OpenStore(t)
-	project, issue := createClaimGateHelperIssue(t, store)
+	project, issue := daemontest.CreateClaimGateHelperIssue(t, store)
 	hub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		require.Equal(t, "/api/v1/projects/99/issues/"+issue.UID+"/lease", r.URL.Path)
 		w.WriteHeader(http.StatusServiceUnavailable)
@@ -223,11 +224,11 @@ func TestClaimGateHelperTwoRelaysPreserveOfflineFallbackAndErrors(t *testing.T) 
 		t.Run(tt.name, func(t *testing.T) {
 			ctx := t.Context()
 			leafStore := testfix.OpenStore(t)
-			leafProject, issue := createClaimGateHelperIssue(t, leafStore)
+			leafProject, issue := daemontest.CreateClaimGateHelperIssue(t, leafStore)
 			relay2Store := testfix.OpenStore(t)
-			relay2Project, _ := createClaimGateHelperIssue(t, relay2Store)
+			relay2Project, _ := daemontest.CreateClaimGateHelperIssue(t, relay2Store)
 			relay1Store := testfix.OpenStore(t)
-			relay1Project, _ := createClaimGateHelperIssue(t, relay1Store)
+			relay1Project, _ := daemontest.CreateClaimGateHelperIssue(t, relay1Store)
 
 			var rootURL string
 			if tt.offline {
@@ -283,7 +284,7 @@ func TestClaimGateHelperTwoRelaysPreserveOfflineFallbackAndErrors(t *testing.T) 
 
 func TestShowClaimActorThroughRelay(t *testing.T) {
 	relay := testfix.OpenStore(t)
-	relayProject, issue := createClaimGateHelperIssue(t, relay)
+	relayProject, issue := daemontest.CreateClaimGateHelperIssue(t, relay)
 	root := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		require.NoError(t, json.NewEncoder(w).Encode(api.ClaimStatusBody{TimedClaimActor: "alice", HubNow: time.Now().UTC()}))
 	}))
@@ -323,7 +324,7 @@ func TestClaimGateHelperSpokeHubNotFoundFallsBackForPendingPushIssue(t *testing.
 		t.Run(fmt.Sprintf("kept=%t", keptLocal), func(t *testing.T) {
 			ctx := t.Context()
 			store := testfix.OpenStore(t)
-			project, issue := createClaimGateHelperIssue(t, store)
+			project, issue := daemontest.CreateClaimGateHelperIssue(t, store)
 			hub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				require.Equal(t, "/api/v1/projects/99/issues/"+issue.UID+"/lease", r.URL.Path)
 				w.WriteHeader(http.StatusNotFound)
@@ -356,7 +357,7 @@ func TestClaimGateHelperSpokeHubNotFoundFallsBackForPendingPushIssue(t *testing.
 func TestClaimGateHelperSpokeHubNotFoundStillFailsAfterIssuePushed(t *testing.T) {
 	ctx := t.Context()
 	store := testfix.OpenStore(t)
-	project, issue := createClaimGateHelperIssue(t, store)
+	project, issue := daemontest.CreateClaimGateHelperIssue(t, store)
 	hub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		require.Equal(t, "/api/v1/projects/99/issues/"+issue.UID+"/lease", r.URL.Path)
 		w.WriteHeader(http.StatusNotFound)
@@ -383,7 +384,7 @@ func TestClaimGateHelperSpokeHubNotFoundStillFailsAfterIssuePushed(t *testing.T)
 func TestClaimGateHelperSpokeHubProjectNotFoundStillFailsForPendingPushIssue(t *testing.T) {
 	ctx := t.Context()
 	store := testfix.OpenStore(t)
-	project, issue := createClaimGateHelperIssue(t, store)
+	project, issue := daemontest.CreateClaimGateHelperIssue(t, store)
 	hub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		require.Equal(t, "/api/v1/projects/99/issues/"+issue.UID+"/lease", r.URL.Path)
 		w.WriteHeader(http.StatusNotFound)
@@ -406,7 +407,7 @@ func TestClaimGateHelperSpokeHubProjectNotFoundStillFailsForPendingPushIssue(t *
 func TestClaimGateHelperPushSpokeUsesBoundActorForGate(t *testing.T) {
 	ctx := t.Context()
 	store := testfix.OpenStore(t)
-	project, issue := createClaimGateHelperIssue(t, store)
+	project, issue := daemontest.CreateClaimGateHelperIssue(t, store)
 	enableClaimGateHelperSpoke(t, store, project, "http://127.0.0.1:1", 99)
 	require.NoError(t, store.ApplyClaimStatus(ctx, project.ID, issue.UID, db.ClaimStatus{
 		Held: true,
@@ -437,7 +438,7 @@ func TestClaimGateHelperPushSpokeUsesBoundActorForGate(t *testing.T) {
 func TestClaimGateHelperPullOnlySpokeRejectsEvenWithCachedClaim(t *testing.T) {
 	ctx := t.Context()
 	store := testfix.OpenStore(t)
-	project, issue := createClaimGateHelperIssue(t, store)
+	project, issue := daemontest.CreateClaimGateHelperIssue(t, store)
 	enableClaimGateHelperSpokeWithPush(t, store, project, "http://127.0.0.1:1", 99, false)
 	require.NoError(t, store.ApplyClaimStatus(ctx, project.ID, issue.UID, db.ClaimStatus{
 		Held: true,
@@ -463,25 +464,6 @@ func TestClaimGateHelperPullOnlySpokeRejectsEvenWithCachedClaim(t *testing.T) {
 	err := requireFederatedIssueClaim(ctx, httpd.Config{DB: store}, project.ID, issue, "agent")
 
 	assertClaimGateHelperAPIError(t, err, http.StatusConflict, "federated_read_only")
-}
-
-func createClaimGateHelperIssue(t *testing.T, store *sqlitestore.Store) (db.Project, db.Issue) {
-	t.Helper()
-	project, err := store.CreateProject(t.Context(), "claim-helper")
-	require.NoError(t, err)
-	issue, _, err := store.CreateIssue(t.Context(), db.CreateIssueParams{
-		ProjectID: project.ID,
-		Title:     "claim helper",
-		Author:    "tester",
-	})
-	require.NoError(t, err)
-	return project, issue
-}
-
-func enableClaimGateHelperHub(t *testing.T, store *sqlitestore.Store, projectID int64) {
-	t.Helper()
-	_, err := store.EnableProjectFederation(t.Context(), projectID, "tester")
-	require.NoError(t, err)
 }
 
 func enableClaimGateHelperSpoke(t *testing.T, store *sqlitestore.Store, project db.Project, hubURL string, hubProjectID int64) {
@@ -548,7 +530,7 @@ func TestRequireDeletedHistoryAccessMapsRefusalsToNotFoundAndKeepsHubErrors(t *t
 			ctx := t.Context()
 			ctx = context.WithValue(ctx, httpd.HubBusyKey{}, true)
 			store := testfix.OpenStore(t)
-			project, issue := createClaimGateHelperIssue(t, store)
+			project, issue := daemontest.CreateClaimGateHelperIssue(t, store)
 			if tt.hubStatus == 0 {
 				enableClaimGateHelperSpokeWithPush(t, store, project, "http://127.0.0.1:1", 99, false)
 			} else {

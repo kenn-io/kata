@@ -26,7 +26,7 @@ func TestCronSummaryReplaySurvivesUnavailableUpstream(t *testing.T) {
 	for _, mode := range []string{"offline", "unsupported", "busy"} {
 		t.Run(mode, func(t *testing.T) {
 			available, calls := true, 0
-			f := newCronForwardFixture(t, func(_ *cronForwardFixture, cfg *httpd.Config) {
+			f := daemontest.NewCronForwardFixture(t, func(_ *daemontest.CronForwardFixture, cfg *httpd.Config) {
 				// Spokes record fresh runs only after opting in to local execution.
 				cfg.CronExecution = config.CronConfig{ReplicaExecute: "all"}
 				cfg.FederationHubClient = func(context.Context, config.FederationCredential) (*http.Client, error) {
@@ -43,25 +43,25 @@ func TestCronSummaryReplaySurvivesUnavailableUpstream(t *testing.T) {
 					})}, nil
 				}
 			})
-			job, _, err := f.spoke.DB.PutCronJob(t.Context(), db.PutCronJob{ProjectID: f.sp.ID, Actor: "tester", Name: "Review", Definition: daemontest.CronHTTPDefinition(t)})
+			job, _, err := f.Spoke.DB.PutCronJob(t.Context(), db.PutCronJob{ProjectID: f.Sp.ID, Actor: "tester", Name: "Review", Definition: daemontest.CronHTTPDefinition(t)})
 			require.NoError(t, err)
 			id := daemontest.CronHTTPUID(t)
 			summary := map[string]any{"version": 1, "reason": "failed"}
 			body := map[string]any{"actor": "tester", "job_uid": job.UID, "definition_event_uid": job.DefinitionEventUID, "status": "failed", "summary": summary, "expected_revision": 0}
 			request := func(uid string) (int, []byte) {
-				return cronHTTP(t, f.target, http.MethodPut, fmt.Sprintf("/api/v1/projects/%d/cron/runs/%s", f.sp.ID, uid), body)
+				return daemontest.CronHTTP(t, f.Target, http.MethodPut, fmt.Sprintf("/api/v1/projects/%d/cron/runs/%s", f.Sp.ID, uid), body)
 			}
 			status, raw := request(id)
 			require.Equal(t, 200, status, string(raw))
 			var first api.ObserveCronRunResponse
 			require.NoError(t, json.Unmarshal(raw, &first.Body))
 			require.EqualValues(t, 1, first.Body.Run.Revision)
-			before, err := f.spoke.DB.MaxEventID(t.Context())
+			before, err := f.Spoke.DB.MaxEventID(t.Context())
 			require.NoError(t, err)
 			available = false
 			var release func()
 			if mode == "busy" {
-				release, err = federationcoord.BeginRebind(t.Context(), federationcoord.Key(f.spoke.DB.InstanceUID(), f.sp.ID), f.spoke.DB, f.sp.ID)
+				release, err = federationcoord.BeginRebind(t.Context(), federationcoord.Key(f.Spoke.DB.InstanceUID(), f.Sp.ID), f.Spoke.DB, f.Sp.ID)
 				require.NoError(t, err)
 				defer func() {
 					if release != nil {
@@ -88,7 +88,7 @@ func TestCronSummaryReplaySurvivesUnavailableUpstream(t *testing.T) {
 			body["expected_revision"] = 0
 			status, raw = request(daemontest.CronHTTPUID(t))
 			require.Equal(t, expected, status, string(raw))
-			after, err := f.spoke.DB.MaxEventID(t.Context())
+			after, err := f.Spoke.DB.MaxEventID(t.Context())
 			require.NoError(t, err)
 			require.Equal(t, before, after)
 			// Immutable identity conflicts must never become an unauthenticated replay.
@@ -124,7 +124,7 @@ func TestCronSummaryReplaySurvivesUnavailableUpstream(t *testing.T) {
 
 func TestCronSummaryConcurrentEvidenceBetweenAdmissionPasses(t *testing.T) {
 	var inject func()
-	f := newCronForwardFixture(t, func(_ *cronForwardFixture, cfg *httpd.Config) {
+	f := daemontest.NewCronForwardFixture(t, func(_ *daemontest.CronForwardFixture, cfg *httpd.Config) {
 		// Spokes record fresh runs only after opting in to local execution.
 		cfg.CronExecution = config.CronConfig{ReplicaExecute: "all"}
 		cfg.FederationHubClient = func(context.Context, config.FederationCredential) (*http.Client, error) {
@@ -136,22 +136,22 @@ func TestCronSummaryConcurrentEvidenceBetweenAdmissionPasses(t *testing.T) {
 			})}, nil
 		}
 	})
-	job, _, err := f.spoke.DB.PutCronJob(t.Context(), db.PutCronJob{ProjectID: f.sp.ID, Actor: "tester", Name: "Review", Definition: daemontest.CronHTTPDefinition(t)})
+	job, _, err := f.Spoke.DB.PutCronJob(t.Context(), db.PutCronJob{ProjectID: f.Sp.ID, Actor: "tester", Name: "Review", Definition: daemontest.CronHTTPDefinition(t)})
 	require.NoError(t, err)
 	id := daemontest.CronHTTPUID(t)
-	in := db.ObserveCronRun{ProjectID: f.sp.ID, UID: id, Actor: "tester", JobUID: &job.UID, DefinitionEventUID: &job.DefinitionEventUID, Status: "failed", Summary: cron.Summary{Version: 1}}
-	first, err := f.spoke.DB.ObserveCronRun(t.Context(), in)
+	in := db.ObserveCronRun{ProjectID: f.Sp.ID, UID: id, Actor: "tester", JobUID: &job.UID, DefinitionEventUID: &job.DefinitionEventUID, Status: "failed", Summary: cron.Summary{Version: 1}}
+	first, err := f.Spoke.DB.ObserveCronRun(t.Context(), in)
 	require.NoError(t, err)
 	inject = func() {
 		in.ExpectedRevision = first.Run.Revision
 		in.Summary.Message = "concurrent v1 update"
-		_, err := f.spoke.DB.ObserveCronRun(t.Context(), in)
+		_, err := f.Spoke.DB.ObserveCronRun(t.Context(), in)
 		require.NoError(t, err)
 	}
-	status, raw := cronHTTP(t, f.target, http.MethodPut, fmt.Sprintf("/api/v1/projects/%d/cron/runs/%s", f.sp.ID, id), map[string]any{"actor": "tester", "job_uid": job.UID, "definition_event_uid": job.DefinitionEventUID, "status": "failed", "summary": map[string]any{"version": 1, "reason": "failed"}, "expected_revision": first.Run.Revision})
+	status, raw := daemontest.CronHTTP(t, f.Target, http.MethodPut, fmt.Sprintf("/api/v1/projects/%d/cron/runs/%s", f.Sp.ID, id), map[string]any{"actor": "tester", "job_uid": job.UID, "definition_event_uid": job.DefinitionEventUID, "status": "failed", "summary": map[string]any{"version": 1, "reason": "failed"}, "expected_revision": first.Run.Revision})
 	require.Equal(t, 409, status, string(raw))
 	require.Contains(t, string(raw), "cron_conflict")
-	saved, err := f.spoke.DB.CronRun(t.Context(), f.sp.ID, id)
+	saved, err := f.Spoke.DB.CronRun(t.Context(), f.Sp.ID, id)
 	require.NoError(t, err)
 	require.EqualValues(t, 2, saved.Revision)
 	require.Equal(t, "concurrent v1 update", saved.Summary.Message)
@@ -161,16 +161,16 @@ func TestCronSummaryConcurrentEvidenceBetweenAdmissionPasses(t *testing.T) {
 func TestCronSummaryForwardingPreservesSharedHubClient(t *testing.T) {
 	marker := errors.New("original redirect policy")
 	var shared *http.Client
-	f := newCronForwardFixture(t, func(f *cronForwardFixture, cfg *httpd.Config) {
+	f := daemontest.NewCronForwardFixture(t, func(f *daemontest.CronForwardFixture, cfg *httpd.Config) {
 		// Spokes record fresh runs only after opting in to local execution.
 		cfg.CronExecution = config.CronConfig{ReplicaExecute: "all"}
 		var err error
-		shared, err = cfg.FederationHubClient(t.Context(), f.credential)
+		shared, err = cfg.FederationHubClient(t.Context(), f.Credential)
 		require.NoError(t, err)
 		shared.CheckRedirect = func(*http.Request, []*http.Request) error { return marker }
 		cfg.FederationHubClient = func(context.Context, config.FederationCredential) (*http.Client, error) { return shared, nil }
 	})
-	resp, raw := f.put(t, daemontest.CronHTTPUID(t), "")
+	resp, raw := f.Put(t, daemontest.CronHTTPUID(t), "")
 	require.Equal(t, 200, resp.StatusCode, string(raw))
 	require.ErrorIs(t, shared.CheckRedirect(nil, nil), marker, "forwarding must clone a caller-owned HTTP client")
 }
@@ -182,7 +182,7 @@ func (s summaryFinalizationStore) ObserveCronRun(context.Context, db.ObserveCron
 }
 func TestCronSummaryFinalizationFailureDoesNotAdmit(t *testing.T) {
 	calls := 0
-	f := newCronForwardFixture(t, func(_ *cronForwardFixture, cfg *httpd.Config) {
+	f := daemontest.NewCronForwardFixture(t, func(_ *daemontest.CronForwardFixture, cfg *httpd.Config) {
 		// Spokes record fresh runs only after opting in to local execution.
 		cfg.CronExecution = config.CronConfig{ReplicaExecute: "all"}
 		cfg.DB = summaryFinalizationStore{cfg.DB}
@@ -191,9 +191,9 @@ func TestCronSummaryFinalizationFailureDoesNotAdmit(t *testing.T) {
 			return nil, errors.New("admission must not start")
 		}
 	})
-	job, _, err := f.spoke.DB.PutCronJob(t.Context(), db.PutCronJob{ProjectID: f.sp.ID, Actor: "tester", Name: "Review", Definition: daemontest.CronHTTPDefinition(t)})
+	job, _, err := f.Spoke.DB.PutCronJob(t.Context(), db.PutCronJob{ProjectID: f.Sp.ID, Actor: "tester", Name: "Review", Definition: daemontest.CronHTTPDefinition(t)})
 	require.NoError(t, err)
-	status, raw := cronHTTP(t, f.target, http.MethodPut, fmt.Sprintf("/api/v1/projects/%d/cron/runs/%s", f.sp.ID, daemontest.CronHTTPUID(t)), map[string]any{"actor": "tester", "job_uid": job.UID, "definition_event_uid": job.DefinitionEventUID, "status": "failed", "summary": map[string]any{"version": 1, "reason": "failed"}, "expected_revision": 0})
+	status, raw := daemontest.CronHTTP(t, f.Target, http.MethodPut, fmt.Sprintf("/api/v1/projects/%d/cron/runs/%s", f.Sp.ID, daemontest.CronHTTPUID(t)), map[string]any{"actor": "tester", "job_uid": job.UID, "definition_event_uid": job.DefinitionEventUID, "status": "failed", "summary": map[string]any{"version": 1, "reason": "failed"}, "expected_revision": 0})
 	require.Equal(t, http.StatusServiceUnavailable, status, string(raw))
 	require.Contains(t, string(raw), "access_unavailable")
 	require.Zero(t, calls)
@@ -226,7 +226,7 @@ func TestCronSummaryAdmissionBindingReadFailure(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			calls := 0
 			var wrapped *summaryBindingReadFailureStore
-			f := newCronForwardFixture(t, func(_ *cronForwardFixture, cfg *httpd.Config) {
+			f := daemontest.NewCronForwardFixture(t, func(_ *daemontest.CronForwardFixture, cfg *httpd.Config) {
 				// Spokes record fresh runs only after opting in to local execution.
 				cfg.CronExecution = config.CronConfig{ReplicaExecute: "all"}
 				wrapped = &summaryBindingReadFailureStore{Storage: cfg.DB, failure: tc.failure}
@@ -236,22 +236,22 @@ func TestCronSummaryAdmissionBindingReadFailure(t *testing.T) {
 					return nil, errors.New("must not probe")
 				}
 			})
-			job, _, err := f.spoke.DB.PutCronJob(t.Context(), db.PutCronJob{ProjectID: f.sp.ID, Actor: "tester", Name: "Review", Definition: daemontest.CronHTTPDefinition(t)})
+			job, _, err := f.Spoke.DB.PutCronJob(t.Context(), db.PutCronJob{ProjectID: f.Sp.ID, Actor: "tester", Name: "Review", Definition: daemontest.CronHTTPDefinition(t)})
 			require.NoError(t, err)
 			uid := daemontest.CronHTTPUID(t)
-			before, err := f.spoke.DB.MaxEventID(t.Context())
+			before, err := f.Spoke.DB.MaxEventID(t.Context())
 			require.NoError(t, err)
-			status, raw := cronHTTP(t, f.target, http.MethodPut, fmt.Sprintf("/api/v1/projects/%d/cron/runs/%s", f.sp.ID, uid), map[string]any{"actor": "tester", "job_uid": job.UID, "definition_event_uid": job.DefinitionEventUID, "status": "failed", "summary": map[string]any{"version": 1, "reason": "failed"}, "expected_revision": 0})
+			status, raw := daemontest.CronHTTP(t, f.Target, http.MethodPut, fmt.Sprintf("/api/v1/projects/%d/cron/runs/%s", f.Sp.ID, uid), map[string]any{"actor": "tester", "job_uid": job.UID, "definition_event_uid": job.DefinitionEventUID, "status": "failed", "summary": map[string]any{"version": 1, "reason": "failed"}, "expected_revision": 0})
 			require.Equal(t, tc.status, status, string(raw))
 			require.Contains(t, string(raw), `"code":"`+tc.code+`"`)
 			require.Equal(t, 3, wrapped.reads)
 			require.Zero(t, calls)
-			_, err = f.spoke.DB.CronRun(t.Context(), f.sp.ID, uid)
+			_, err = f.Spoke.DB.CronRun(t.Context(), f.Sp.ID, uid)
 			require.ErrorIs(t, err, db.ErrNotFound)
-			after, err := f.spoke.DB.MaxEventID(t.Context())
+			after, err := f.Spoke.DB.MaxEventID(t.Context())
 			require.NoError(t, err)
 			require.Equal(t, before, after)
-			release, err := federationcoord.BeginRebind(t.Context(), federationcoord.Key(f.spoke.DB.InstanceUID(), f.sp.ID), f.spoke.DB, f.sp.ID)
+			release, err := federationcoord.BeginRebind(t.Context(), federationcoord.Key(f.Spoke.DB.InstanceUID(), f.Sp.ID), f.Spoke.DB, f.Sp.ID)
 			require.NoError(t, err)
 			release()
 		})
@@ -268,7 +268,7 @@ func TestCronSummaryAndSessionsCombinedAdmission(t *testing.T) {
 		{"hub lacks summary v2", db.CronEventFeature + "," + db.CronRunSessionsEventFeature, http.StatusConflict},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			f := newCronForwardFixture(t, func(_ *cronForwardFixture, cfg *httpd.Config) {
+			f := daemontest.NewCronForwardFixture(t, func(_ *daemontest.CronForwardFixture, cfg *httpd.Config) {
 				cfg.CronExecution = config.CronConfig{ReplicaExecute: "all"}
 				base := cfg.FederationHubClient
 				cfg.FederationHubClient = func(ctx context.Context, cred config.FederationCredential) (*http.Client, error) {
@@ -290,7 +290,7 @@ func TestCronSummaryAndSessionsCombinedAdmission(t *testing.T) {
 					return client, nil
 				}
 			})
-			job, _, err := f.spoke.DB.PutCronJob(t.Context(), db.PutCronJob{ProjectID: f.sp.ID, Actor: "tester", Name: "Review", Definition: daemontest.CronHTTPDefinition(t)})
+			job, _, err := f.Spoke.DB.PutCronJob(t.Context(), db.PutCronJob{ProjectID: f.Sp.ID, Actor: "tester", Name: "Review", Definition: daemontest.CronHTTPDefinition(t)})
 			require.NoError(t, err)
 			id := daemontest.CronHTTPUID(t)
 			body := map[string]any{
@@ -305,16 +305,16 @@ func TestCronSummaryAndSessionsCombinedAdmission(t *testing.T) {
 				},
 				"expected_revision": 0,
 			}
-			status, raw := cronHTTP(t, f.target, http.MethodPut, fmt.Sprintf("/api/v1/projects/%d/cron/runs/%s", f.sp.ID, id), body)
+			status, raw := daemontest.CronHTTP(t, f.Target, http.MethodPut, fmt.Sprintf("/api/v1/projects/%d/cron/runs/%s", f.Sp.ID, id), body)
 			require.Equal(t, tc.wantStatus, status, string(raw))
 			if tc.wantStatus == http.StatusOK {
-				saved, err := f.spoke.DB.CronRun(t.Context(), f.sp.ID, id)
+				saved, err := f.Spoke.DB.CronRun(t.Context(), f.Sp.ID, id)
 				require.NoError(t, err)
 				require.Equal(t, "agent_quota", saved.Summary.Reason)
 				require.True(t, saved.Summary.HasSessions())
 			} else {
 				require.Contains(t, string(raw), "unsupported_event_features")
-				_, err := f.spoke.DB.CronRun(t.Context(), f.sp.ID, id)
+				_, err := f.Spoke.DB.CronRun(t.Context(), f.Sp.ID, id)
 				require.ErrorIs(t, err, db.ErrNotFound)
 			}
 		})

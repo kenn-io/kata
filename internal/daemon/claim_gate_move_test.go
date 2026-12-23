@@ -13,6 +13,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/kata/internal/config"
+	"go.kenn.io/kata/internal/daemon/daemontest"
 	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/testenv"
@@ -23,7 +24,7 @@ func TestClaimGatePendingMoveUsesCachedLease(t *testing.T) {
 	for _, competing := range []bool{false, true} {
 		t.Run(map[bool]string{false: "unclaimed", true: "competing lease"}[competing], func(t *testing.T) {
 			store := testfix.OpenStore(t)
-			source, issue := createClaimGateHelperIssue(t, store)
+			source, issue := daemontest.CreateClaimGateHelperIssue(t, store)
 			target, err := store.CreateProject(t.Context(), "target-project")
 			require.NoError(t, err)
 			hub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -52,7 +53,7 @@ func TestClaimGatePendingMoveUsesCachedLease(t *testing.T) {
 
 func TestFederatedMovedIssueLeaseForwardsCurrentBindingAndUID(t *testing.T) {
 	store := testfix.OpenStore(t)
-	source, issue := createClaimGateHelperIssue(t, store)
+	source, issue := daemontest.CreateClaimGateHelperIssue(t, store)
 	target, err := store.CreateProject(t.Context(), "target-project")
 	require.NoError(t, err)
 	claimUID := newClaimGateHelperUID(t)

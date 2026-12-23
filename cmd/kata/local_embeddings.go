@@ -782,7 +782,7 @@ func (s *localEmbeddingsSetup) Restart(_ context.Context) error {
 	}
 	if s.restart == nil || s.job == nil || s.job.State != "restart" {
 		s.mu.Unlock()
-		return daemon.ErrLocalEmbeddingsBusy
+		return httpd.ErrLocalEmbeddingsBusy
 	}
 	s.restarting, s.job.Error = true, ""
 	s.mu.Unlock()
@@ -812,14 +812,14 @@ func (s *localEmbeddingsSetup) TurnOff(ctx context.Context) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.job != nil {
-		return daemon.ErrLocalEmbeddingsBusy
+		return httpd.ErrLocalEmbeddingsBusy
 	}
 	canTurnOff, err := s.canTurnOff(ctx)
 	if err != nil {
 		return err
 	}
 	if !canTurnOff {
-		return daemon.ErrLocalEmbeddingsOff
+		return httpd.ErrLocalEmbeddingsOff
 	}
 	path, err := config.DaemonConfigPath()
 	if err != nil {
@@ -844,7 +844,7 @@ func (s *localEmbeddingsSetup) TurnOn(_ context.Context) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.job != nil && s.job.State != "failed" {
-		return daemon.ErrLocalEmbeddingsBusy
+		return httpd.ErrLocalEmbeddingsBusy
 	}
 	if s.embeddings.Enabled() {
 		return daemon.ErrLocalEmbeddingsConfigured

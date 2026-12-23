@@ -20,6 +20,7 @@ import (
 
 	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/config"
+	"go.kenn.io/kata/internal/daemon/daemontest"
 	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/federationcoord"
@@ -35,7 +36,7 @@ func (docbankBusySyncError) HTTPRetryAfter() time.Duration { return 5 * time.Sec
 
 func TestDocbankPendingSyncBusy(t *testing.T) {
 	store := testfix.OpenStore(t)
-	project, issue := createClaimGateHelperIssue(t, store)
+	project, issue := daemontest.CreateClaimGateHelperIssue(t, store)
 	binding := db.FederationBinding{ProjectID: project.ID, Role: db.FederationRoleSpoke, HubURL: "https://hub.example", HubProjectID: 1, HubProjectUID: project.UID, Enabled: true, PushEnabled: true, Actor: "operator"}
 	_, err := store.UpsertFederationBinding(t.Context(), binding)
 	require.NoError(t, err)
@@ -49,7 +50,7 @@ func TestDocbankPendingSyncBusy(t *testing.T) {
 		{"offline", errors.New("unavailable"), 503, "federation_offline"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			cfg := httpd.Config{DB: store, FederationCredentials: uiCapabilityCredentials{credential: config.FederationCredential{HubURL: binding.HubURL, HubProjectID: 1, Token: "fixture"}}, FederationSyncOnce: func(context.Context, db.FederationBinding, config.FederationCredential) error { return tc.err }}
+			cfg := httpd.Config{DB: store, FederationCredentials: daemontest.UICapabilityCredentials{Credential: config.FederationCredential{HubURL: binding.HubURL, HubProjectID: 1, Token: "fixture"}}, FederationSyncOnce: func(context.Context, db.FederationBinding, config.FederationCredential) error { return tc.err }}
 			err := ensureDocbankIssueUpstream(t.Context(), cfg, project, binding, issue, &claimRefreshResult{binding: binding, known: true, missing: true})
 			var apiErr *api.APIError
 			require.ErrorAs(t, err, &apiErr)
@@ -67,7 +68,7 @@ func TestDocbankPendingSyncBusy(t *testing.T) {
 
 func TestDocbankForwardMapsHubCredentialRejection(t *testing.T) {
 	store := testfix.OpenStore(t)
-	project, _ := createClaimGateHelperIssue(t, store)
+	project, _ := daemontest.CreateClaimGateHelperIssue(t, store)
 	var status int
 	var code string
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -79,7 +80,7 @@ func TestDocbankForwardMapsHubCredentialRejection(t *testing.T) {
 	binding := db.FederationBinding{ProjectID: project.ID, Role: db.FederationRoleSpoke, HubURL: upstream.URL, HubProjectID: 1, HubProjectUID: project.UID, Enabled: true, PushEnabled: true, Actor: "operator", AllowInsecure: true}
 	_, err := store.UpsertFederationBinding(t.Context(), binding)
 	require.NoError(t, err)
-	cfg := httpd.Config{DB: store, FederationCredentials: uiCapabilityCredentials{credential: config.FederationCredential{HubURL: upstream.URL, HubProjectID: 1, Token: "fixture", AllowInsecure: true}}}
+	cfg := httpd.Config{DB: store, FederationCredentials: daemontest.UICapabilityCredentials{Credential: config.FederationCredential{HubURL: upstream.URL, HubProjectID: 1, Token: "fixture", AllowInsecure: true}}}
 	for _, tc := range []struct {
 		suffix, method string
 		status         int
@@ -116,7 +117,7 @@ func TestDocbankForwardMapsHubCredentialRejection(t *testing.T) {
 
 func TestForwardDocbankDescriptorRejectsReadOnlyBeforeProbe(t *testing.T) {
 	store := testfix.OpenStore(t)
-	project, issue := createClaimGateHelperIssue(t, store)
+	project, issue := daemontest.CreateClaimGateHelperIssue(t, store)
 	var calls atomic.Int32
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		calls.Add(1)
@@ -126,7 +127,7 @@ func TestForwardDocbankDescriptorRejectsReadOnlyBeforeProbe(t *testing.T) {
 	binding := db.FederationBinding{ProjectID: project.ID, Role: db.FederationRoleSpoke, HubURL: upstream.URL, HubProjectID: 1, HubProjectUID: project.UID, Enabled: true, Actor: "operator", AllowInsecure: true}
 	_, err := store.UpsertFederationBinding(t.Context(), binding)
 	require.NoError(t, err)
-	cfg := httpd.Config{DB: store, FederationCredentials: uiCapabilityCredentials{credential: config.FederationCredential{HubURL: upstream.URL, HubProjectID: 1, Token: "fixture", AllowInsecure: true}}}
+	cfg := httpd.Config{DB: store, FederationCredentials: daemontest.UICapabilityCredentials{Credential: config.FederationCredential{HubURL: upstream.URL, HubProjectID: 1, Token: "fixture", AllowInsecure: true}}}
 	_, err = forwardDocbankDescriptor(t.Context(), cfg, project, &binding, issue, nil, "", "file.pdf", nil, strings.NewReader("file"))
 	var apiErr *api.APIError
 	require.ErrorAs(t, err, &apiErr)
@@ -137,7 +138,7 @@ func TestForwardDocbankDescriptorRejectsReadOnlyBeforeProbe(t *testing.T) {
 
 func TestForwardDocbankDescriptorRejectsUnexpectedOrigin(t *testing.T) {
 	store := testfix.OpenStore(t)
-	project, issue := createClaimGateHelperIssue(t, store)
+	project, issue := daemontest.CreateClaimGateHelperIssue(t, store)
 	origin := store.InstanceUID()
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = fmt.Fprintf(w, `{"project_uid":%q,"attachment":{"name":"file.pdf","media_type":"application/pdf","size":12,"docbank_version":"6f1c2e8a-2222-4222-8222-222222222222","origin":%q}}`, project.UID, origin)
@@ -146,7 +147,7 @@ func TestForwardDocbankDescriptorRejectsUnexpectedOrigin(t *testing.T) {
 	binding := db.FederationBinding{ProjectID: project.ID, Role: db.FederationRoleSpoke, HubURL: upstream.URL, HubProjectID: 1, HubProjectUID: project.UID, Enabled: true, PushEnabled: true, Actor: "operator", AllowInsecure: true}
 	_, err := store.UpsertFederationBinding(t.Context(), binding)
 	require.NoError(t, err)
-	cfg := httpd.Config{DB: store, FederationCredentials: uiCapabilityCredentials{credential: config.FederationCredential{HubURL: upstream.URL, HubProjectID: 1, Token: "fixture", AllowInsecure: true}}}
+	cfg := httpd.Config{DB: store, FederationCredentials: daemontest.UICapabilityCredentials{Credential: config.FederationCredential{HubURL: upstream.URL, HubProjectID: 1, Token: "fixture", AllowInsecure: true}}}
 	result := &claimRefreshResult{known: true, binding: binding}
 	_, err = forwardDocbankDescriptor(t.Context(), cfg, project, &binding, issue, result, store.InstanceUID(), "file.pdf", nil, strings.NewReader("data"))
 	require.NoError(t, err)
@@ -160,7 +161,7 @@ func TestForwardDocbankDescriptorRejectsUnexpectedOrigin(t *testing.T) {
 
 func TestDocbankUploadDoesNotBlockRebindOrLaterForwards(t *testing.T) {
 	store := testfix.OpenStore(t)
-	project, issue := createClaimGateHelperIssue(t, store)
+	project, issue := daemontest.CreateClaimGateHelperIssue(t, store)
 	uploadStarted := make(chan struct{})
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if strings.HasSuffix(r.URL.Path, "/uploads") {
@@ -175,7 +176,7 @@ func TestDocbankUploadDoesNotBlockRebindOrLaterForwards(t *testing.T) {
 	binding := db.FederationBinding{ProjectID: project.ID, Role: db.FederationRoleSpoke, HubURL: upstream.URL, HubProjectID: 1, HubProjectUID: project.UID, Enabled: true, PushEnabled: true, Actor: "operator", AllowInsecure: true}
 	_, err := store.UpsertFederationBinding(t.Context(), binding)
 	require.NoError(t, err)
-	cfg := httpd.Config{DB: store, FederationCredentials: uiCapabilityCredentials{credential: config.FederationCredential{HubURL: upstream.URL, HubProjectID: 1, Token: "fixture", AllowInsecure: true}}}
+	cfg := httpd.Config{DB: store, FederationCredentials: daemontest.UICapabilityCredentials{Credential: config.FederationCredential{HubURL: upstream.URL, HubProjectID: 1, Token: "fixture", AllowInsecure: true}}}
 	reader, writer := io.Pipe()
 	t.Cleanup(func() { _ = writer.Close(); _ = reader.Close() })
 	uploadDone := make(chan error, 1)
@@ -203,7 +204,7 @@ func TestDocbankUploadDoesNotBlockRebindOrLaterForwards(t *testing.T) {
 	}
 	current := binding
 	current.HubProjectID = 2
-	cfg.FederationCredentials = uiCapabilityCredentials{credential: config.FederationCredential{HubURL: upstream.URL, HubProjectID: 2, Token: "fixture", AllowInsecure: true}}
+	cfg.FederationCredentials = daemontest.UICapabilityCredentials{Credential: config.FederationCredential{HubURL: upstream.URL, HubProjectID: 2, Token: "fixture", AllowInsecure: true}}
 	_, err = docbankOriginCapabilities(t.Context(), cfg, project, &current, "")
 	require.NoError(t, err)
 	require.NoError(t, writer.Close())
@@ -215,7 +216,7 @@ func TestDocbankUploadDoesNotBlockRebindOrLaterForwards(t *testing.T) {
 
 func TestDocbankForwardRejectsFormerRouteAfterRebind(t *testing.T) {
 	store := testfix.OpenStore(t)
-	project, issue := createClaimGateHelperIssue(t, store)
+	project, issue := daemontest.CreateClaimGateHelperIssue(t, store)
 	var received []string
 	var replacementReceived []string
 	former := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -231,7 +232,7 @@ func TestDocbankForwardRejectsFormerRouteAfterRebind(t *testing.T) {
 	old := db.FederationBinding{ProjectID: project.ID, Role: db.FederationRoleSpoke, HubURL: former.URL, HubProjectID: 1, HubProjectUID: project.UID, Enabled: true, PushEnabled: true, Actor: "operator", AllowInsecure: true}
 	_, err := store.UpsertFederationBinding(t.Context(), old)
 	require.NoError(t, err)
-	cfg := httpd.Config{DB: store, FederationCredentials: uiCapabilityCredentials{credential: config.FederationCredential{HubURL: former.URL, HubProjectID: 1, Token: "old-token", AllowInsecure: true}}}
+	cfg := httpd.Config{DB: store, FederationCredentials: daemontest.UICapabilityCredentials{Credential: config.FederationCredential{HubURL: former.URL, HubProjectID: 1, Token: "old-token", AllowInsecure: true}}}
 	_, err = docbankOriginCapabilities(t.Context(), cfg, project, &old, "")
 	require.NoError(t, err)
 	require.Equal(t, []string{"Bearer old-token"}, received)
@@ -264,7 +265,7 @@ func TestDocbankForwardRejectsFormerRouteAfterRebind(t *testing.T) {
 	release()
 	require.Error(t, <-done)
 	cfg.DB = store
-	cfg.FederationCredentials = uiCapabilityCredentials{credential: config.FederationCredential{HubURL: replacement.URL, HubProjectID: 2, Token: "new-token", AllowInsecure: true}}
+	cfg.FederationCredentials = daemontest.UICapabilityCredentials{Credential: config.FederationCredential{HubURL: replacement.URL, HubProjectID: 2, Token: "new-token", AllowInsecure: true}}
 	resp, err := docbankForwardRequest(t.Context(), cfg, old, http.MethodPost, "issues/test/uploads", nil, strings.NewReader("file"))
 	if resp != nil {
 		_ = resp.Body.Close()

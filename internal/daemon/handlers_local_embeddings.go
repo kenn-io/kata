@@ -11,14 +11,8 @@ import (
 	"go.kenn.io/kata/internal/daemon/httpd"
 )
 
-// ErrLocalEmbeddingsBusy reports an already active setup job.
-var ErrLocalEmbeddingsBusy = errors.New("local embeddings setup is already running")
-
 // ErrLocalEmbeddingsConfigured reports a daemon already running with a provider.
 var ErrLocalEmbeddingsConfigured = errors.New("search by meaning is already configured")
-
-// ErrLocalEmbeddingsOff reports a daemon with no active provider.
-var ErrLocalEmbeddingsOff = errors.New("search by meaning is already off")
 
 func redactLocalEmbeddingsProvider(snapshot *api.LocalEmbeddingsStatus) {
 	snapshot.Endpoint, snapshot.Model, snapshot.Dimensions = "", "", 0
@@ -73,7 +67,7 @@ func registerLocalEmbeddingsHandlers(humaAPI huma.API, cfg httpd.Config) {
 			return nil, api.NewError(403, "forbidden", "local embeddings setup requires daemon administration", "", nil)
 		}
 		if err := cfg.LocalEmbeddings.TurnOn(ctx); err != nil {
-			if errors.Is(err, ErrLocalEmbeddingsBusy) || errors.Is(err, ErrLocalEmbeddingsConfigured) {
+			if errors.Is(err, httpd.ErrLocalEmbeddingsBusy) || errors.Is(err, ErrLocalEmbeddingsConfigured) {
 				return nil, api.NewError(409, "conflict", err.Error(), "", nil)
 			}
 			return nil, httpd.InternalAPIError(err)
@@ -88,7 +82,7 @@ func registerLocalEmbeddingsHandlers(humaAPI huma.API, cfg httpd.Config) {
 			return nil, api.NewError(403, "forbidden", "local embeddings setup requires daemon administration", "", nil)
 		}
 		if err := cfg.LocalEmbeddings.TurnOff(ctx); err != nil {
-			if errors.Is(err, ErrLocalEmbeddingsBusy) || errors.Is(err, ErrLocalEmbeddingsOff) {
+			if errors.Is(err, httpd.ErrLocalEmbeddingsBusy) || errors.Is(err, httpd.ErrLocalEmbeddingsOff) {
 				return nil, api.NewError(409, "conflict", err.Error(), "", nil)
 			}
 			return nil, httpd.InternalAPIError(err)
@@ -103,7 +97,7 @@ func registerLocalEmbeddingsHandlers(humaAPI huma.API, cfg httpd.Config) {
 			return nil, api.NewError(403, "forbidden", "local embeddings setup requires daemon administration", "", nil)
 		}
 		if err := cfg.LocalEmbeddings.Restart(ctx); err != nil {
-			if errors.Is(err, ErrLocalEmbeddingsBusy) {
+			if errors.Is(err, httpd.ErrLocalEmbeddingsBusy) {
 				return nil, api.NewError(409, "conflict", err.Error(), "", nil)
 			}
 			return nil, httpd.InternalAPIError(err)

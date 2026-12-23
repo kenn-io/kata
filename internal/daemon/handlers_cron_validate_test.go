@@ -20,7 +20,7 @@ import (
 
 // Invalid definitions are preflight results; malformed envelopes are requests.
 func TestCronValidateHTTP(t *testing.T) {
-	env, project, _, native := nativeCronEnrollmentFixture(t, testenv.WithAuthToken("tok"))
+	env, project, _, native := daemontest.NativeCronEnrollmentFixture(t, testenv.WithAuthToken("tok"))
 	t.Run("collision wire", func(t *testing.T) {
 		definition := daemontest.CronHTTPDefinition(t)
 		definition.Trigger = cron.Trigger{Kind: "cron", Cron: "0 9 * * *", Timezone: "UTC"}
@@ -28,7 +28,7 @@ func TestCronValidateHTTP(t *testing.T) {
 		require.NoError(t, err)
 		definition.Enabled = false
 		path := fmt.Sprintf("/api/v1/projects/%d/cron/jobs/validate?count=1&from=2026-11-03T00:00:00Z", project.ID)
-		status, raw := cronHTTP(t, env, http.MethodPost, path, map[string]any{"name": "Candidate", "definition": definition})
+		status, raw := daemontest.CronHTTP(t, env, http.MethodPost, path, map[string]any{"name": "Candidate", "definition": definition})
 		require.Equal(t, http.StatusOK, status, string(raw))
 		var out map[string]any
 		require.NoError(t, json.Unmarshal(raw, &out))
@@ -56,7 +56,7 @@ func TestCronValidateHTTP(t *testing.T) {
 			definition := daemontest.CronHTTPDefinition(t)
 			definition.Trigger = trigger
 			path := fmt.Sprintf("/api/v1/projects/%d/cron/jobs/validate?count=3&from=2026-11-03T00:00:00Z", project.ID)
-			status, raw := cronHTTP(t, env, http.MethodPost, path, map[string]any{"name": "LocalZone", "definition": definition})
+			status, raw := daemontest.CronHTTP(t, env, http.MethodPost, path, map[string]any{"name": "LocalZone", "definition": definition})
 			require.Equal(t, http.StatusOK, status, string(raw))
 			var out db.CronValidation
 			require.NoError(t, json.Unmarshal(raw, &out))
@@ -69,24 +69,24 @@ func TestCronValidateHTTP(t *testing.T) {
 	t.Run("size is judged on the stored document as on create", func(t *testing.T) {
 		padded := `{"name":"Padded","definition":{` + strings.Repeat(" ", cron.DefinitionLimit+1) + `"version":1,"kind":"job","enabled":true,"trigger":{"kind":"interval","interval_seconds":60},"action":{"kind":"execute","prompt":"Inspect"},"issue":{"kind":"per-run","title":"Inspection"},"overlap":"forbid","catchup":"all"}}`
 		require.Greater(t, len(padded), cron.DefinitionLimit)
-		response := doReqEnv(t, env, http.MethodPost, env.URL+fmt.Sprintf("/api/v1/projects/%d/cron/jobs/validate", project.ID), padded, "")
+		response := daemontest.DoReqEnv(t, env, http.MethodPost, env.URL+fmt.Sprintf("/api/v1/projects/%d/cron/jobs/validate", project.ID), padded, "")
 		var out db.CronValidation
-		require.NoError(t, json.Unmarshal(readClose(t, response), &out))
+		require.NoError(t, json.Unmarshal(daemontest.ReadClose(t, response), &out))
 		require.True(t, out.Valid, "%v", out.Errors)
-		response = doReqEnv(t, env, http.MethodPost, env.URL+fmt.Sprintf("/api/v1/projects/%d/cron/jobs", project.ID), strings.Replace(padded, `{"name":"Padded",`, `{"actor":"operator","name":"Padded",`, 1), "")
-		require.Equal(t, http.StatusCreated, response.StatusCode, string(readClose(t, response)))
+		response = daemontest.DoReqEnv(t, env, http.MethodPost, env.URL+fmt.Sprintf("/api/v1/projects/%d/cron/jobs", project.ID), strings.Replace(padded, `{"name":"Padded",`, `{"actor":"operator","name":"Padded",`, 1), "")
+		require.Equal(t, http.StatusCreated, response.StatusCode, string(daemontest.ReadClose(t, response)))
 	})
 	t.Run("enabled is required as on create", func(t *testing.T) {
 		definition := map[string]any{"version": 1, "kind": "job", "trigger": map[string]any{"kind": "manual"}, "action": map[string]any{"kind": "execute", "prompt": "Inspect"}, "issue": map[string]any{"kind": "per-run", "title": "Inspection"}, "overlap": "forbid", "catchup": "all"}
 		body := map[string]any{"name": "Inspect", "definition": definition}
-		status, raw := cronHTTP(t, env, http.MethodPost, fmt.Sprintf("/api/v1/projects/%d/cron/jobs/validate", project.ID), body)
+		status, raw := daemontest.CronHTTP(t, env, http.MethodPost, fmt.Sprintf("/api/v1/projects/%d/cron/jobs/validate", project.ID), body)
 		require.Equal(t, http.StatusOK, status, string(raw))
 		var out db.CronValidation
 		require.NoError(t, json.Unmarshal(raw, &out))
 		require.False(t, out.Valid)
 		require.Equal(t, "document", out.Errors[0].Stage)
 		body["actor"] = "operator"
-		status, _ = cronHTTP(t, env, http.MethodPost, fmt.Sprintf("/api/v1/projects/%d/cron/jobs", project.ID), body)
+		status, _ = daemontest.CronHTTP(t, env, http.MethodPost, fmt.Sprintf("/api/v1/projects/%d/cron/jobs", project.ID), body)
 		require.Equal(t, http.StatusBadRequest, status, "create refuses the same document")
 	})
 	t.Run("raw HTTP null members match create admission", func(t *testing.T) {
@@ -112,8 +112,8 @@ func TestCronValidateHTTP(t *testing.T) {
 			{"job opaque option value null", "jobs", `{"name":"OpaqueJobOptions","definition":{"version":1,"kind":"job","enabled":true,"trigger":{"kind":"manual"},"action":{"kind":"execute","prompt":"Inspect"},"issue":{"kind":"per-run","title":"Inspection"},"overlap":"forbid","catchup":"all","options":{"executor":null}}}`, true},
 		} {
 			t.Run(tc.name, func(t *testing.T) {
-				resp := doReqEnv(t, env, http.MethodPost, env.URL+fmt.Sprintf("/api/v1/projects/%d/cron/%s/validate", project.ID, tc.resource), tc.raw, "")
-				raw := readClose(t, resp)
+				resp := daemontest.DoReqEnv(t, env, http.MethodPost, env.URL+fmt.Sprintf("/api/v1/projects/%d/cron/%s/validate", project.ID, tc.resource), tc.raw, "")
+				raw := daemontest.ReadClose(t, resp)
 				require.Equal(t, http.StatusOK, resp.StatusCode, string(raw))
 				var out db.CronValidation
 				require.NoError(t, json.Unmarshal(raw, &out))
@@ -122,8 +122,8 @@ func TestCronValidateHTTP(t *testing.T) {
 					require.Equal(t, "document", out.Errors[0].Stage)
 				}
 				createBody := strings.Replace(tc.raw, `{"name":`, `{"actor":"operator","name":`, 1)
-				createResp := doReqEnv(t, env, http.MethodPost, env.URL+fmt.Sprintf("/api/v1/projects/%d/cron/%s", project.ID, tc.resource), createBody, "")
-				createRaw := readClose(t, createResp)
+				createResp := daemontest.DoReqEnv(t, env, http.MethodPost, env.URL+fmt.Sprintf("/api/v1/projects/%d/cron/%s", project.ID, tc.resource), createBody, "")
+				createRaw := daemontest.ReadClose(t, createResp)
 				if tc.valid {
 					require.Equal(t, http.StatusCreated, createResp.StatusCode, "raw HTTP create must accept %s: %s", tc.name, string(createRaw))
 				} else {
@@ -140,7 +140,7 @@ func TestCronValidateHTTP(t *testing.T) {
 		if resource == "workflows" {
 			definition = map[string]any{"version": 1, "steps": []any{map[string]any{"key": "inspect", "kind": "prompt", "prompt": "Inspect"}}}
 		}
-		status, raw := cronHTTP(t, env, http.MethodPost, path+"?count=2&from=2026-11-03T00:00:00Z", map[string]any{"name": "Inspect", "definition": definition})
+		status, raw := daemontest.CronHTTP(t, env, http.MethodPost, path+"?count=2&from=2026-11-03T00:00:00Z", map[string]any{"name": "Inspect", "definition": definition})
 		require.Equalf(t, 200, status, "%s", raw)
 		var result db.CronValidation
 		require.NoError(t, json.Unmarshal(raw, &result))
@@ -153,8 +153,8 @@ func TestCronValidateHTTP(t *testing.T) {
 			require.Nil(t, result.Schedule)
 		}
 		{
-			response := doReqEnv(t, env, http.MethodPost, env.URL+path, `{"name":"Inspect","definition":[]}`, "")
-			raw := readClose(t, response)
+			response := daemontest.DoReqEnv(t, env, http.MethodPost, env.URL+path, `{"name":"Inspect","definition":[]}`, "")
+			raw := daemontest.ReadClose(t, response)
 			require.Equalf(t, 200, response.StatusCode, "%s", raw)
 			result = db.CronValidation{}
 			require.NoError(t, json.Unmarshal(raw, &result))
@@ -167,8 +167,8 @@ func TestCronValidateHTTP(t *testing.T) {
 			bodies = []string{`null`, `[]`, `1`, `{`, `{"name":1}`, `{"name":"Inspect","extra":true}`, `{"name":null}`, `{"uid":null}`, `{"expected_event_uid":null}`, `{"actor":null}`}
 		}
 		for _, body := range bodies {
-			response := doReqEnv(t, env, http.MethodPost, env.URL+path, body, "")
-			raw := readClose(t, response)
+			response := daemontest.DoReqEnv(t, env, http.MethodPost, env.URL+path, body, "")
+			raw := daemontest.ReadClose(t, response)
 			require.Equalf(t, 400, response.StatusCode, "body %s: %s", body, raw)
 		}
 	}
@@ -177,12 +177,12 @@ func TestCronValidateHTTP(t *testing.T) {
 	require.Equal(t, before, after)
 	path := fmt.Sprintf("/api/v1/projects/%d/cron/jobs/validate", project.ID)
 	for _, query := range []string{"?count=bad"} {
-		status, raw := cronHTTP(t, env, http.MethodPost, path+query, map[string]any{"name": "Inspect", "definition": daemontest.CronHTTPDefinition(t)})
+		status, raw := daemontest.CronHTTP(t, env, http.MethodPost, path+query, map[string]any{"name": "Inspect", "definition": daemontest.CronHTTPDefinition(t)})
 		require.Equalf(t, 400, status, "%s", raw)
 	}
-	response := doReqEnv(t, env, http.MethodPost, env.URL+path, `{"name":"`+strings.Repeat("x", 1<<20)+`"}`, "")
-	require.Equalf(t, 413, response.StatusCode, "%s", readClose(t, response))
-	status, raw := cronHTTP(t, env, http.MethodPost, "/api/v1/projects/999999/cron/jobs/validate", map[string]any{"name": "Inspect", "definition": daemontest.CronHTTPDefinition(t)})
+	response := daemontest.DoReqEnv(t, env, http.MethodPost, env.URL+path, `{"name":"`+strings.Repeat("x", 1<<20)+`"}`, "")
+	require.Equalf(t, 413, response.StatusCode, "%s", daemontest.ReadClose(t, response))
+	status, raw := daemontest.CronHTTP(t, env, http.MethodPost, "/api/v1/projects/999999/cron/jobs/validate", map[string]any{"name": "Inspect", "definition": daemontest.CronHTTPDefinition(t)})
 	require.Equalf(t, 404, status, "%s", raw)
 }
 
@@ -192,7 +192,7 @@ func TestCronValidateInvalidFromPrecedesDocument(t *testing.T) {
 	for _, from := range []string{"bad", "0000-01-01T00:00:00+14:00", "9999-12-31T23:59:59-12:00"} {
 		t.Run("jobs/"+from, func(t *testing.T) {
 			path := fmt.Sprintf("/api/v1/projects/%d/cron/jobs/validate?from=%s", project.ID, url.QueryEscape(from))
-			status, raw := cronHTTP(t, env, http.MethodPost, path, map[string]any{"name": "Inspect", "definition": jsontext.Value(`[]`)})
+			status, raw := daemontest.CronHTTP(t, env, http.MethodPost, path, map[string]any{"name": "Inspect", "definition": jsontext.Value(`[]`)})
 			require.Equal(t, http.StatusBadRequest, status, "%s", raw)
 		})
 	}
@@ -206,7 +206,7 @@ func TestCronValidateInputParityAndArchivedProject(t *testing.T) {
 
 	validateJob := func(body map[string]any) db.CronValidation {
 		t.Helper()
-		status, raw := cronHTTP(t, env, http.MethodPost, fmt.Sprintf("/api/v1/projects/%d/cron/jobs/validate", project.ID), body)
+		status, raw := daemontest.CronHTTP(t, env, http.MethodPost, fmt.Sprintf("/api/v1/projects/%d/cron/jobs/validate", project.ID), body)
 		require.Equal(t, http.StatusOK, status, string(raw))
 		var out db.CronValidation
 		require.NoError(t, json.Unmarshal(raw, &out))
@@ -214,7 +214,7 @@ func TestCronValidateInputParityAndArchivedProject(t *testing.T) {
 	}
 	validateWorkflow := func(body map[string]any) db.CronValidation {
 		t.Helper()
-		status, raw := cronHTTP(t, env, http.MethodPost, fmt.Sprintf("/api/v1/projects/%d/cron/workflows/validate", project.ID), body)
+		status, raw := daemontest.CronHTTP(t, env, http.MethodPost, fmt.Sprintf("/api/v1/projects/%d/cron/workflows/validate", project.ID), body)
 		require.Equal(t, http.StatusOK, status, string(raw))
 		var out db.CronValidation
 		require.NoError(t, json.Unmarshal(raw, &out))
@@ -234,7 +234,7 @@ func TestCronValidateInputParityAndArchivedProject(t *testing.T) {
 	require.False(t, wfRes.Valid)
 	require.Equal(t, "inputs", wfRes.Errors[0].Stage)
 	badWorkflow["actor"] = "operator"
-	status, raw := cronHTTP(t, env, http.MethodPost, fmt.Sprintf("/api/v1/projects/%d/cron/workflows", project.ID), badWorkflow)
+	status, raw := daemontest.CronHTTP(t, env, http.MethodPost, fmt.Sprintf("/api/v1/projects/%d/cron/workflows", project.ID), badWorkflow)
 	require.Equal(t, http.StatusBadRequest, status, string(raw))
 
 	// Valid workflow with a declared integer input.
@@ -262,7 +262,7 @@ func TestCronValidateInputParityAndArchivedProject(t *testing.T) {
 	require.False(t, res.Valid)
 	require.Equal(t, "inputs", res.Errors[0].Stage)
 	notifyJob["actor"] = "operator"
-	status, raw = cronHTTP(t, env, http.MethodPost, fmt.Sprintf("/api/v1/projects/%d/cron/jobs", project.ID), notifyJob)
+	status, raw = daemontest.CronHTTP(t, env, http.MethodPost, fmt.Sprintf("/api/v1/projects/%d/cron/jobs", project.ID), notifyJob)
 	require.Equal(t, http.StatusBadRequest, status, string(raw))
 
 	// Workflow job declaring its own inputs or wrong/undeclared input_values fails both validate and save.
@@ -290,7 +290,7 @@ func TestCronValidateInputParityAndArchivedProject(t *testing.T) {
 			require.False(t, res.Valid, tc.name)
 			require.Equal(t, "inputs", res.Errors[0].Stage)
 			body["actor"] = "operator"
-			status, raw := cronHTTP(t, env, http.MethodPost, fmt.Sprintf("/api/v1/projects/%d/cron/jobs", project.ID), body)
+			status, raw := daemontest.CronHTTP(t, env, http.MethodPost, fmt.Sprintf("/api/v1/projects/%d/cron/jobs", project.ID), body)
 			require.Equal(t, http.StatusBadRequest, status, "%s: %s", tc.name, string(raw))
 		})
 	}
@@ -318,7 +318,7 @@ func TestCronValidateInputParityAndArchivedProject(t *testing.T) {
 	res = validateJob(map[string]any{"uid": savedJob.UID, "expected_event_uid": savedJob.DefinitionEventUID, "name": savedJob.Name, "definition": jobDef})
 	require.False(t, res.Valid)
 	require.Equal(t, "inputs", res.Errors[0].Stage)
-	status, raw = cronHTTP(t, env, http.MethodPut, fmt.Sprintf("/api/v1/projects/%d/cron/jobs/%s", project.ID, savedJob.UID), map[string]any{"actor": "operator", "expected_event_uid": savedJob.DefinitionEventUID, "name": savedJob.Name, "definition": disabledDef})
+	status, raw = daemontest.CronHTTP(t, env, http.MethodPut, fmt.Sprintf("/api/v1/projects/%d/cron/jobs/%s", project.ID, savedJob.UID), map[string]any{"actor": "operator", "expected_event_uid": savedJob.DefinitionEventUID, "name": savedJob.Name, "definition": disabledDef})
 	require.Equal(t, http.StatusOK, status, string(raw))
 
 	// Re-enabling a job with invalidated inputs fails both validate and save.
@@ -331,13 +331,13 @@ func TestCronValidateInputParityAndArchivedProject(t *testing.T) {
 	res = validateJob(map[string]any{"uid": savedJob.UID, "expected_event_uid": updated.Job.DefinitionEventUID, "name": savedJob.Name, "definition": jobDef})
 	require.False(t, res.Valid)
 	require.Equal(t, "inputs", res.Errors[0].Stage)
-	status, raw = cronHTTP(t, env, http.MethodPut, fmt.Sprintf("/api/v1/projects/%d/cron/jobs/%s", project.ID, savedJob.UID), map[string]any{"actor": "operator", "expected_event_uid": updated.Job.DefinitionEventUID, "name": savedJob.Name, "definition": jobDef})
+	status, raw = daemontest.CronHTTP(t, env, http.MethodPut, fmt.Sprintf("/api/v1/projects/%d/cron/jobs/%s", project.ID, savedJob.UID), map[string]any{"actor": "operator", "expected_event_uid": updated.Job.DefinitionEventUID, "name": savedJob.Name, "definition": jobDef})
 	require.Equal(t, http.StatusBadRequest, status, string(raw))
 
 	// Archived project returns 404 project_not_found, matching every other cron route.
 	_, _, err = env.DB.RemoveProject(t.Context(), db.RemoveProjectParams{ProjectID: project.ID, Actor: "operator", Force: true})
 	require.NoError(t, err)
-	status, raw = cronHTTP(t, env, http.MethodPost, fmt.Sprintf("/api/v1/projects/%d/cron/jobs/validate", project.ID), map[string]any{"name": "Inspect", "definition": daemontest.CronHTTPDefinition(t)})
+	status, raw = daemontest.CronHTTP(t, env, http.MethodPost, fmt.Sprintf("/api/v1/projects/%d/cron/jobs/validate", project.ID), map[string]any{"name": "Inspect", "definition": daemontest.CronHTTPDefinition(t)})
 	require.Equal(t, http.StatusNotFound, status, string(raw))
 	require.Contains(t, string(raw), "project_not_found")
 }

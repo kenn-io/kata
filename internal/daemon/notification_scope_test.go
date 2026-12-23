@@ -31,7 +31,7 @@ func (a notificationProjectAccess) Authorize(_ context.Context, r httpd.HostAcce
 func TestNotifyDiscoveryRespectsHostProjectScope(t *testing.T) {
 	for _, mode := range []string{"broadcast", "confirm"} {
 		t.Run(mode, func(t *testing.T) {
-			h, _, pid, sourceID := bootstrapProjectWithIssue(t)
+			h, _, pid, sourceID := daemontest.BootstrapProjectWithIssue(t)
 			store := h.DB()
 			secret, err := store.CreateProject(t.Context(), "hidden-project")
 			require.NoError(t, err)
@@ -52,10 +52,10 @@ func TestNotifyDiscoveryRespectsHostProjectScope(t *testing.T) {
 				d.Handler().ServeHTTP(w, r)
 			}))
 			t.Cleanup(ts.Close)
-			path := issueURL(pid, sourceID, "notifications")
+			path := daemontest.IssueURL(pid, sourceID, "notifications")
 			body := map[string]any{"broadcast": true, "message": "Inspect finding"}
 			if mode == "confirm" {
-				path = issueURL(pid, sourceID, "comments")
+				path = daemontest.IssueURL(pid, sourceID, "comments")
 				body = map[string]any{"reply_to": target.UID, "kind": "confirm", "body": "Confirmed through a full independent reproduction of the finding."}
 			}
 			resp, raw := daemontest.PostJSON(t, ts, path, body)

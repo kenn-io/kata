@@ -1,9 +1,7 @@
 package daemon_test
 
 import (
-	"crypto/ed25519"
 	"encoding/json"
-	"encoding/json/jsontext"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -18,12 +16,9 @@ import (
 	"go.kenn.io/kata/internal/daemon/daemontest"
 	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
-	"go.kenn.io/kata/internal/db/sqlitestore"
 	"go.kenn.io/kata/internal/testenv"
 	katauid "go.kenn.io/kata/internal/uid"
 )
-
-const claimTestOtherSpokeUID = "01HZNQ7VFPK1XGD8R5MABCD4EY"
 
 func TestClaimAuthLocalDaemonBearerCanClaimHubProject(t *testing.T) {
 	env := testenv.New(t, testenv.WithAuthToken("admin-token"))
@@ -38,7 +33,7 @@ func TestClaimAuthLocalDaemonBearerCanClaimHubProject(t *testing.T) {
 	require.NoError(t, err)
 
 	var out daemontest.ClaimResponseBody
-	resp := claimPost(t, env, project.ID, issue.ShortID, "claim", map[string]any{
+	resp := daemontest.ClaimPost(t, env, project.ID, issue.ShortID, "claim", map[string]any{
 		"holder":      "local-cli",
 		"client_kind": "cli",
 		"claim_kind":  "hard",
@@ -55,7 +50,7 @@ func TestClaimAuthLocalDaemonMissingBearerRedactsPlaceholder(t *testing.T) {
 	env := testenv.New(t, testenv.WithAuthToken("admin-token"))
 	project, issue := daemontest.CreateClaimHubIssue(t, env)
 
-	resp, raw := daemontest.EnvDoRaw(t, env, http.MethodGet, claimStatusPath(project.ID, issue.ShortID), nil, nil)
+	resp, raw := daemontest.EnvDoRaw(t, env, http.MethodGet, daemontest.ClaimStatusPath(project.ID, issue.ShortID), nil, nil)
 
 	assert.Equal(t, http.StatusUnauthorized, resp.StatusCode, string(raw))
 	assert.Contains(t, string(raw), "auth_required")
@@ -72,7 +67,7 @@ func TestInsecureReadonlyRejectsLeaseMutation(t *testing.T) {
 	project, issue := daemontest.CreateClaimHubIssue(t, env)
 
 	resp, raw := daemontest.EnvDoRaw(t, env, http.MethodPost,
-		issuePath(project.ID, issue.ID, "lease/actions/acquire"),
+		daemontest.IssuePath(project.ID, issue.ID, "lease/actions/acquire"),
 		map[string]any{"holder": "tester"}, nil)
 
 	require.Equal(t, http.StatusUnauthorized, resp.StatusCode, "acquire response: %s", raw)
@@ -90,14 +85,14 @@ func TestClaimRoutesRejectArchivedFederatedProject(t *testing.T) {
 	require.NoError(t, err)
 
 	headers := daemontest.Bearer("admin-token")
-	resp := claimPost(t, env, project.ID, issue.ShortID, "claim", map[string]any{
+	resp := daemontest.ClaimPost(t, env, project.ID, issue.ShortID, "claim", map[string]any{
 		"holder":      "local-cli",
 		"client_kind": "cli",
 		"claim_kind":  "hard",
 	}, headers, nil)
 	assert.Equal(t, http.StatusNotFound, resp.StatusCode)
 
-	resp, raw := daemontest.EnvDoRaw(t, env, http.MethodGet, claimStatusPath(project.ID, issue.ShortID), nil, headers)
+	resp, raw := daemontest.EnvDoRaw(t, env, http.MethodGet, daemontest.ClaimStatusPath(project.ID, issue.ShortID), nil, headers)
 	assert.Equal(t, http.StatusNotFound, resp.StatusCode, string(raw))
 }
 
@@ -118,24 +113,24 @@ func TestClaimAuthIdentityTokenCanUseLocalLeaseRoutes(t *testing.T) {
 		"claim_kind":  "hard",
 	}
 	var acquired daemontest.ClaimResponseBody
-	resp := claimPost(t, env, project.ID, issue.ShortID, "claim", body, headers, &acquired)
+	resp := daemontest.ClaimPost(t, env, project.ID, issue.ShortID, "claim", body, headers, &acquired)
 	require.Equal(t, http.StatusOK, resp.StatusCode)
 	assert.True(t, acquired.Granted)
 	assert.Equal(t, env.DB.InstanceUID(), acquired.Holder.HolderInstanceUID)
 	assert.Equal(t, "alice", acquired.Holder.Holder)
 
-	resp, raw := daemontest.EnvDoRaw(t, env, http.MethodGet, claimStatusPath(project.ID, issue.ShortID), nil, headers)
+	resp, raw := daemontest.EnvDoRaw(t, env, http.MethodGet, daemontest.ClaimStatusPath(project.ID, issue.ShortID), nil, headers)
 	require.Equal(t, http.StatusOK, resp.StatusCode, string(raw))
 
 	var released daemontest.ClaimResponseBody
-	resp = claimPost(t, env, project.ID, issue.ShortID, "release", body, headers, &released)
+	resp = daemontest.ClaimPost(t, env, project.ID, issue.ShortID, "release", body, headers, &released)
 	require.Equal(t, http.StatusOK, resp.StatusCode)
 	assert.True(t, released.Granted)
 
-	resp = claimPost(t, env, project.ID, issue.ShortID, "claim", body, headers, nil)
+	resp = daemontest.ClaimPost(t, env, project.ID, issue.ShortID, "claim", body, headers, nil)
 	require.Equal(t, http.StatusOK, resp.StatusCode)
 	var forced daemontest.ClaimResponseBody
-	resp = claimPost(t, env, project.ID, issue.ShortID, "force_release",
+	resp = daemontest.ClaimPost(t, env, project.ID, issue.ShortID, "force_release",
 		map[string]any{"actor": "alice", "reason": "operator"}, headers, &forced)
 	require.Equal(t, http.StatusOK, resp.StatusCode)
 	assert.True(t, forced.Granted)
@@ -148,7 +143,7 @@ func TestClaimAuthIdentityModeBootstrapTokenCannotMutateLeases(t *testing.T) {
 
 	for _, action := range []string{"claim", "renew", "release", "force_release"} {
 		t.Run(action, func(t *testing.T) {
-			resp, raw := daemontest.EnvDoRaw(t, env, http.MethodPost, claimActionPath(project.ID, issue.ShortID, action),
+			resp, raw := daemontest.EnvDoRaw(t, env, http.MethodPost, daemontest.ClaimActionPath(project.ID, issue.ShortID, action),
 				map[string]any{
 					"holder":      "bootstrap-cli",
 					"client_kind": "cli",
@@ -166,7 +161,7 @@ func TestClaimAuthEnrollmentTokenWithClaimCanClaimHubProject(t *testing.T) {
 	created := daemontest.CreateClaimEnrollment(t, env, project.ID, daemontest.FederationTestSpokeUID, "claim")
 
 	var out daemontest.ClaimResponseBody
-	resp := claimPost(t, env, project.ID, issue.ShortID, "claim", map[string]any{
+	resp := daemontest.ClaimPost(t, env, project.ID, issue.ShortID, "claim", map[string]any{
 		"holder":      "spoke-cli",
 		"client_kind": "cli",
 		"claim_kind":  "hard",
@@ -185,7 +180,7 @@ func TestClaimAuthEnrollmentTokenWinsBeforeAuthDisabledLocalFallback(t *testing.
 	created := daemontest.CreateClaimEnrollment(t, env, project.ID, daemontest.FederationTestSpokeUID, "claim")
 
 	var out daemontest.ClaimResponseBody
-	resp := claimPost(t, env, project.ID, issue.ShortID, "claim", map[string]any{
+	resp := daemontest.ClaimPost(t, env, project.ID, issue.ShortID, "claim", map[string]any{
 		"holder":      "spoke-cli",
 		"client_kind": "cli",
 		"claim_kind":  "hard",
@@ -204,7 +199,7 @@ func TestClaimAuthInsecureReadonlyEnrollmentTokenCanClaimHubProject(t *testing.T
 	created := daemontest.CreateClaimEnrollment(t, env, project.ID, daemontest.FederationTestSpokeUID, "claim")
 
 	var out daemontest.ClaimResponseBody
-	resp := claimPost(t, env, project.ID, issue.ShortID, "claim", map[string]any{
+	resp := daemontest.ClaimPost(t, env, project.ID, issue.ShortID, "claim", map[string]any{
 		"holder":      "spoke-cli",
 		"client_kind": "cli",
 		"claim_kind":  "hard",
@@ -221,7 +216,7 @@ func TestClaimAuthEnrollmentTokenWithoutClaimIsForbidden(t *testing.T) {
 	project, issue := daemontest.CreateClaimHubIssue(t, env)
 	created := daemontest.CreateClaimEnrollment(t, env, project.ID, daemontest.FederationTestSpokeUID, "pull")
 
-	resp, raw := daemontest.EnvDoRaw(t, env, http.MethodPost, claimActionPath(project.ID, issue.ShortID, "claim"),
+	resp, raw := daemontest.EnvDoRaw(t, env, http.MethodPost, daemontest.ClaimActionPath(project.ID, issue.ShortID, "claim"),
 		map[string]any{"holder": "spoke-cli", "client_kind": "cli", "claim_kind": "hard"}, daemontest.Bearer(created.Token))
 
 	assert.Equal(t, http.StatusForbidden, resp.StatusCode, string(raw))
@@ -233,23 +228,23 @@ func TestClaimAuthCallerSuppliedHolderInstanceUIDIsIgnored(t *testing.T) {
 	project, issue := daemontest.CreateClaimHubIssue(t, env)
 
 	var out daemontest.ClaimResponseBody
-	resp := claimPost(t, env, project.ID, issue.ShortID, "claim", map[string]any{
+	resp := daemontest.ClaimPost(t, env, project.ID, issue.ShortID, "claim", map[string]any{
 		"holder":              "local-cli",
-		"holder_instance_uid": claimTestOtherSpokeUID,
+		"holder_instance_uid": daemontest.ClaimTestOtherSpokeUID,
 		"client_kind":         "cli",
 		"claim_kind":          "hard",
 	}, daemontest.Bearer("admin-token"), &out)
 
 	require.Equal(t, http.StatusOK, resp.StatusCode)
 	assert.Equal(t, env.DB.InstanceUID(), out.Holder.HolderInstanceUID)
-	assert.NotEqual(t, claimTestOtherSpokeUID, out.Holder.HolderInstanceUID)
+	assert.NotEqual(t, daemontest.ClaimTestOtherSpokeUID, out.Holder.HolderInstanceUID)
 }
 
 func TestClaimAuthInsecureReadonlyRejectsUnauthenticatedClaimPost(t *testing.T) {
 	env := testenv.New(t, testenv.WithInsecureReadonly())
 	project, issue := daemontest.CreateClaimHubIssue(t, env)
 
-	resp, raw := daemontest.EnvDoRaw(t, env, http.MethodPost, claimActionPath(project.ID, issue.ShortID, "claim"),
+	resp, raw := daemontest.EnvDoRaw(t, env, http.MethodPost, daemontest.ClaimActionPath(project.ID, issue.ShortID, "claim"),
 		map[string]any{"holder": "local-cli", "client_kind": "cli", "claim_kind": "hard"}, nil)
 
 	assert.Equal(t, http.StatusUnauthorized, resp.StatusCode, string(raw))
@@ -272,7 +267,7 @@ func TestClaimAuthInsecureReadonlyRejectsUnauthenticatedClaimStatusRead(t *testi
 	})
 	require.NoError(t, err)
 
-	resp, raw := daemontest.EnvDoRaw(t, env, http.MethodGet, claimStatusPath(project.ID, issue.ShortID), nil, nil)
+	resp, raw := daemontest.EnvDoRaw(t, env, http.MethodGet, daemontest.ClaimStatusPath(project.ID, issue.ShortID), nil, nil)
 	assert.Equal(t, http.StatusUnauthorized, resp.StatusCode, string(raw))
 	assert.Contains(t, string(raw), "auth_required")
 }
@@ -293,7 +288,7 @@ func TestClaimAuthInsecureReadonlyClaimStatusRejectsStaleAuthorizationHeader(t *
 	})
 	require.NoError(t, err)
 
-	resp, raw := daemontest.EnvDoRaw(t, env, http.MethodGet, claimStatusPath(project.ID, issue.ShortID), nil, daemontest.Bearer("stale-token"))
+	resp, raw := daemontest.EnvDoRaw(t, env, http.MethodGet, daemontest.ClaimStatusPath(project.ID, issue.ShortID), nil, daemontest.Bearer("stale-token"))
 	assert.Equal(t, http.StatusForbidden, resp.StatusCode, string(raw))
 	assert.Contains(t, string(raw), "auth_invalid")
 }
@@ -301,14 +296,14 @@ func TestClaimAuthInsecureReadonlyClaimStatusRejectsStaleAuthorizationHeader(t *
 func TestClaimAuthStatusEndpointReturnsLiveClaimAndHubNow(t *testing.T) {
 	env := testenv.New(t, testenv.WithAuthToken("admin-token"))
 	project, issue := daemontest.CreateClaimHubIssue(t, env)
-	claimPost(t, env, project.ID, issue.ShortID, "claim", map[string]any{
+	daemontest.ClaimPost(t, env, project.ID, issue.ShortID, "claim", map[string]any{
 		"holder":      "local-cli",
 		"client_kind": "cli",
 		"claim_kind":  "hard",
 	}, daemontest.Bearer("admin-token"), nil)
 
 	var out daemontest.ClaimStatusBody
-	resp, raw := daemontest.EnvDoRaw(t, env, http.MethodGet, claimStatusPath(project.ID, issue.ShortID), nil, daemontest.Bearer("admin-token"))
+	resp, raw := daemontest.EnvDoRaw(t, env, http.MethodGet, daemontest.ClaimStatusPath(project.ID, issue.ShortID), nil, daemontest.Bearer("admin-token"))
 	require.Equal(t, http.StatusOK, resp.StatusCode, string(raw))
 	require.NoError(t, json.Unmarshal(raw, &out))
 
@@ -340,11 +335,11 @@ func TestClaimAuthForceReleaseRejectsEnrollmentAndUsesAdminAuth(t *testing.T) {
 		})
 		require.NoError(t, err)
 
-		resp, raw := daemontest.EnvDoRaw(t, env, http.MethodPost, claimActionPath(project.ID, issue.ShortID, "force_release"),
+		resp, raw := daemontest.EnvDoRaw(t, env, http.MethodPost, daemontest.ClaimActionPath(project.ID, issue.ShortID, "force_release"),
 			map[string]any{"actor": "admin"}, nil)
 		assert.Equal(t, http.StatusOK, resp.StatusCode, string(raw))
 
-		resp, raw = daemontest.EnvDoRaw(t, env, http.MethodPost, claimActionPath(project.ID, issue.ShortID, "force_release"),
+		resp, raw = daemontest.EnvDoRaw(t, env, http.MethodPost, daemontest.ClaimActionPath(project.ID, issue.ShortID, "force_release"),
 			map[string]any{"actor": "admin"}, daemontest.Bearer(created.Token))
 		assert.Equal(t, http.StatusConflict, resp.StatusCode, "after release should reach handler, not auth: %s", raw)
 	})
@@ -366,15 +361,15 @@ func TestClaimAuthForceReleaseRejectsEnrollmentAndUsesAdminAuth(t *testing.T) {
 		})
 		require.NoError(t, err)
 
-		resp, raw := daemontest.EnvDoRaw(t, env, http.MethodPost, claimActionPath(project.ID, issue.ShortID, "force_release"),
+		resp, raw := daemontest.EnvDoRaw(t, env, http.MethodPost, daemontest.ClaimActionPath(project.ID, issue.ShortID, "force_release"),
 			map[string]any{"actor": "admin"}, nil)
 		assert.Equal(t, http.StatusUnauthorized, resp.StatusCode, string(raw))
 
-		resp, raw = daemontest.EnvDoRaw(t, env, http.MethodPost, claimActionPath(project.ID, issue.ShortID, "force_release"),
+		resp, raw = daemontest.EnvDoRaw(t, env, http.MethodPost, daemontest.ClaimActionPath(project.ID, issue.ShortID, "force_release"),
 			map[string]any{"actor": "admin"}, daemontest.Bearer(created.Token))
 		assert.Equal(t, http.StatusForbidden, resp.StatusCode, string(raw))
 
-		resp, raw = daemontest.EnvDoRaw(t, env, http.MethodPost, claimActionPath(project.ID, issue.ShortID, "force_release"),
+		resp, raw = daemontest.EnvDoRaw(t, env, http.MethodPost, daemontest.ClaimActionPath(project.ID, issue.ShortID, "force_release"),
 			map[string]any{"actor": "admin"}, daemontest.Bearer("admin-token"))
 		assert.Equal(t, http.StatusOK, resp.StatusCode, string(raw))
 	})
@@ -384,23 +379,23 @@ func TestClaimAuthStatusReadsStillRequireAuthPolicyOrClaimEnrollment(t *testing.
 	env := testenv.New(t, testenv.WithAuthToken("admin-token"))
 	project, issue := daemontest.CreateClaimHubIssue(t, env)
 	claimToken := daemontest.CreateClaimEnrollment(t, env, project.ID, daemontest.FederationTestSpokeUID, "claim")
-	pullToken := daemontest.CreateClaimEnrollment(t, env, project.ID, claimTestOtherSpokeUID, "pull")
+	pullToken := daemontest.CreateClaimEnrollment(t, env, project.ID, daemontest.ClaimTestOtherSpokeUID, "pull")
 	otherProject := daemontest.CreateFederatedHubProject(t, env, "other")
-	otherToken := daemontest.CreateClaimEnrollment(t, env, otherProject.ID, claimTestOtherSpokeUID, "claim")
+	otherToken := daemontest.CreateClaimEnrollment(t, env, otherProject.ID, daemontest.ClaimTestOtherSpokeUID, "claim")
 
-	resp, raw := daemontest.EnvDoRaw(t, env, http.MethodGet, claimStatusPath(project.ID, issue.ShortID), nil, nil)
+	resp, raw := daemontest.EnvDoRaw(t, env, http.MethodGet, daemontest.ClaimStatusPath(project.ID, issue.ShortID), nil, nil)
 	assert.Equal(t, http.StatusUnauthorized, resp.StatusCode, string(raw))
 
-	resp, raw = daemontest.EnvDoRaw(t, env, http.MethodGet, claimStatusPath(project.ID, issue.ShortID), nil, daemontest.Bearer(pullToken.Token))
+	resp, raw = daemontest.EnvDoRaw(t, env, http.MethodGet, daemontest.ClaimStatusPath(project.ID, issue.ShortID), nil, daemontest.Bearer(pullToken.Token))
 	assert.Equal(t, http.StatusForbidden, resp.StatusCode, string(raw))
 
-	resp, raw = daemontest.EnvDoRaw(t, env, http.MethodGet, claimStatusPath(project.ID, issue.ShortID), nil, daemontest.Bearer(otherToken.Token))
+	resp, raw = daemontest.EnvDoRaw(t, env, http.MethodGet, daemontest.ClaimStatusPath(project.ID, issue.ShortID), nil, daemontest.Bearer(otherToken.Token))
 	assert.Equal(t, http.StatusForbidden, resp.StatusCode, string(raw))
 
-	resp, raw = daemontest.EnvDoRaw(t, env, http.MethodGet, claimStatusPath(project.ID, issue.ShortID), nil, daemontest.Bearer(claimToken.Token))
+	resp, raw = daemontest.EnvDoRaw(t, env, http.MethodGet, daemontest.ClaimStatusPath(project.ID, issue.ShortID), nil, daemontest.Bearer(claimToken.Token))
 	assert.Equal(t, http.StatusOK, resp.StatusCode, string(raw))
 
-	resp, raw = daemontest.EnvDoRaw(t, env, http.MethodGet, claimStatusPath(project.ID, issue.ShortID), nil, daemontest.Bearer("admin-token"))
+	resp, raw = daemontest.EnvDoRaw(t, env, http.MethodGet, daemontest.ClaimStatusPath(project.ID, issue.ShortID), nil, daemontest.Bearer("admin-token"))
 	assert.Equal(t, http.StatusOK, resp.StatusCode, string(raw))
 }
 
@@ -421,7 +416,7 @@ func TestClaimActionGrantDenyRenewReleaseAndStatus(t *testing.T) {
 	project, issue := daemontest.CreateClaimHubIssue(t, env)
 
 	var acquired daemontest.ClaimResponseBody
-	resp := claimPost(t, env, project.ID, issue.ShortID, "claim", map[string]any{
+	resp := daemontest.ClaimPost(t, env, project.ID, issue.ShortID, "claim", map[string]any{
 		"holder":      "agent-a",
 		"client_kind": "cli",
 		"claim_kind":  "timed",
@@ -438,7 +433,7 @@ func TestClaimActionGrantDenyRenewReleaseAndStatus(t *testing.T) {
 	assert.Equal(t, "claim.acquired", acquired.Event.Type)
 
 	var denied daemontest.ClaimResponseBody
-	resp = claimPost(t, env, project.ID, issue.ShortID, "claim",
+	resp = daemontest.ClaimPost(t, env, project.ID, issue.ShortID, "claim",
 		map[string]any{"holder": "agent-b", "client_kind": "cli", "claim_kind": "hard"}, nil, &denied)
 	require.Equal(t, http.StatusOK, resp.StatusCode)
 	assert.False(t, denied.Granted)
@@ -447,19 +442,19 @@ func TestClaimActionGrantDenyRenewReleaseAndStatus(t *testing.T) {
 	assert.Equal(t, acquired.Claim.ClaimUID, denied.Claim.ClaimUID)
 
 	var status daemontest.ClaimStatusBody
-	resp, raw := daemontest.EnvDoRaw(t, env, http.MethodGet, claimStatusPath(project.ID, issue.ShortID), nil, nil)
+	resp, raw := daemontest.EnvDoRaw(t, env, http.MethodGet, daemontest.ClaimStatusPath(project.ID, issue.ShortID), nil, nil)
 	require.Equal(t, http.StatusOK, resp.StatusCode, string(raw))
 	require.NoError(t, json.Unmarshal(raw, &status))
 	assert.True(t, status.Held)
 	assert.Equal(t, "agent-a", status.Holder.Holder)
 	assert.False(t, status.HubNow.IsZero())
 
-	resp, raw = daemontest.EnvDoRaw(t, env, http.MethodPost, claimActionPath(project.ID, issue.ShortID, "renew"),
+	resp, raw = daemontest.EnvDoRaw(t, env, http.MethodPost, daemontest.ClaimActionPath(project.ID, issue.ShortID, "renew"),
 		map[string]any{"holder": "agent-b", "client_kind": "cli", "ttl_seconds": int64(300)}, nil)
 	daemontest.AssertAPIError(t, resp.StatusCode, raw, http.StatusConflict, "claim_not_held")
 
 	var renewed daemontest.ClaimResponseBody
-	resp = claimPost(t, env, project.ID, issue.ShortID, "renew", map[string]any{
+	resp = daemontest.ClaimPost(t, env, project.ID, issue.ShortID, "renew", map[string]any{
 		"holder":      "agent-a",
 		"client_kind": "cli",
 		"ttl_seconds": int64(300),
@@ -471,12 +466,12 @@ func TestClaimActionGrantDenyRenewReleaseAndStatus(t *testing.T) {
 	assert.True(t, renewed.Claim.ExpiresAt.After(*acquired.Claim.ExpiresAt))
 	assert.Nil(t, renewed.Event, "renew is response-only state and intentionally does not emit claim.renewed")
 
-	resp, raw = daemontest.EnvDoRaw(t, env, http.MethodPost, claimActionPath(project.ID, issue.ShortID, "release"),
+	resp, raw = daemontest.EnvDoRaw(t, env, http.MethodPost, daemontest.ClaimActionPath(project.ID, issue.ShortID, "release"),
 		map[string]any{"holder": "agent-b", "client_kind": "cli"}, nil)
 	daemontest.AssertAPIError(t, resp.StatusCode, raw, http.StatusConflict, "claim_not_held")
 
 	var released daemontest.ClaimResponseBody
-	resp = claimPost(t, env, project.ID, issue.ShortID, "release", map[string]any{
+	resp = daemontest.ClaimPost(t, env, project.ID, issue.ShortID, "release", map[string]any{
 		"holder":      "agent-a",
 		"client_kind": "cli",
 		"reason":      "done",
@@ -487,7 +482,7 @@ func TestClaimActionGrantDenyRenewReleaseAndStatus(t *testing.T) {
 	require.NotNil(t, released.Event)
 	assert.Equal(t, "claim.released", released.Event.Type)
 
-	resp, raw = daemontest.EnvDoRaw(t, env, http.MethodGet, claimStatusPath(project.ID, issue.ShortID), nil, nil)
+	resp, raw = daemontest.EnvDoRaw(t, env, http.MethodGet, daemontest.ClaimStatusPath(project.ID, issue.ShortID), nil, nil)
 	require.Equal(t, http.StatusOK, resp.StatusCode, string(raw))
 	status = daemontest.ClaimStatusBody{}
 	require.NoError(t, json.Unmarshal(raw, &status))
@@ -500,7 +495,7 @@ func TestClaimActionValidationAndExpiredErrors(t *testing.T) {
 	env := testenv.New(t)
 	project, issue := daemontest.CreateClaimHubIssue(t, env)
 
-	resp, raw := daemontest.EnvDoRaw(t, env, http.MethodPost, claimActionPath(project.ID, issue.ShortID, "claim"),
+	resp, raw := daemontest.EnvDoRaw(t, env, http.MethodPost, daemontest.ClaimActionPath(project.ID, issue.ShortID, "claim"),
 		map[string]any{"holder": "agent-a", "client_kind": "cli", "claim_kind": "timed", "ttl_seconds": int64(59)}, nil)
 	daemontest.AssertAPIError(t, resp.StatusCode, raw, http.StatusBadRequest, "validation")
 
@@ -518,7 +513,7 @@ func TestClaimActionValidationAndExpiredErrors(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	resp, raw = daemontest.EnvDoRaw(t, env, http.MethodPost, claimActionPath(project.ID, issue.ShortID, "renew"),
+	resp, raw = daemontest.EnvDoRaw(t, env, http.MethodPost, daemontest.ClaimActionPath(project.ID, issue.ShortID, "renew"),
 		map[string]any{"holder": "agent-a", "client_kind": "cli", "ttl_seconds": int64(300)}, nil)
 	daemontest.AssertAPIError(t, resp.StatusCode, raw, http.StatusConflict, "claim_expired")
 }
@@ -543,7 +538,7 @@ func TestClaimActionAcquireBroadcastsOpportunisticExpiryBeforeAcquire(t *testing
 	require.NoError(t, err)
 
 	var out daemontest.ClaimResponseBody
-	resp := claimPost(t, env, project.ID, issue.ShortID, "claim",
+	resp := daemontest.ClaimPost(t, env, project.ID, issue.ShortID, "claim",
 		map[string]any{"holder": "agent-b", "client_kind": "cli", "claim_kind": "hard"}, nil, &out)
 
 	require.Equal(t, http.StatusOK, resp.StatusCode)
@@ -579,7 +574,7 @@ func TestClaimActionBroadcastsOpportunisticExpiryOnExpiredClaimProject(t *testin
 	require.NoError(t, err)
 
 	var out daemontest.ClaimResponseBody
-	resp := claimPost(t, env, projectA.ID, issueA.ShortID, "claim",
+	resp := daemontest.ClaimPost(t, env, projectA.ID, issueA.ShortID, "claim",
 		map[string]any{"holder": "agent-a", "client_kind": "cli", "claim_kind": "hard"}, nil, &out)
 
 	require.Equal(t, http.StatusOK, resp.StatusCode)
@@ -627,7 +622,7 @@ func TestClaimActionDoesNotBroadcastRolledBackOpportunisticExpiry(t *testing.T) 
 	})
 	require.NoError(t, err)
 
-	resp := claimPost(t, env, projectA.ID, issueA.ShortID, "claim",
+	resp := daemontest.ClaimPost(t, env, projectA.ID, issueA.ShortID, "claim",
 		map[string]any{"holder": "agent-denied", "client_kind": "cli", "claim_kind": "hard"}, nil, nil)
 
 	require.Equal(t, http.StatusOK, resp.StatusCode)
@@ -654,7 +649,7 @@ func TestClaimStatusBroadcastsOpportunisticExpiry(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	resp, raw := daemontest.EnvDoRaw(t, env, http.MethodGet, claimStatusPath(project.ID, issue.ShortID), nil, nil)
+	resp, raw := daemontest.EnvDoRaw(t, env, http.MethodGet, daemontest.ClaimStatusPath(project.ID, issue.ShortID), nil, nil)
 
 	require.Equal(t, http.StatusOK, resp.StatusCode, string(raw))
 	msg := daemontest.ReceiveMsg(t, sub.Ch, time.Second, "claim expired broadcast")
@@ -697,7 +692,7 @@ func TestClaimActionForceReleaseDefaultAndExplicitReasons(t *testing.T) {
 			require.NoError(t, err)
 
 			var out daemontest.ClaimResponseBody
-			resp := claimPost(t, env, project.ID, issue.ShortID, "force_release", tc.body, nil, &out)
+			resp := daemontest.ClaimPost(t, env, project.ID, issue.ShortID, "force_release", tc.body, nil, &out)
 			require.Equal(t, http.StatusOK, resp.StatusCode)
 			require.NotNil(t, out.Claim)
 			assert.NotNil(t, out.Claim.ReleasedAt)
@@ -716,20 +711,20 @@ func TestClaimActionForceReleaseDefaultAndExplicitReasons(t *testing.T) {
 }
 
 func TestClaimActionEmittedEventsBroadcastAndEnqueueHooks(t *testing.T) {
-	hooksSink := &recordingSink{}
+	hooksSink := &daemontest.RecordingSink{}
 	bcast := httpd.NewEventBroadcaster()
-	d := openTestDB(t)
+	d := daemontest.OpenTestDB(t)
 	ts := daemontest.StartTestServer(t, httpd.Config{
-		DB:          d.db,
-		StartedAt:   d.now,
+		DB:          d.Db,
+		StartedAt:   d.Now,
 		Broadcaster: bcast,
 		Hooks:       hooksSink,
 	})
-	project, issue := createClaimHubIssueInDB(t, d.db)
+	project, issue := daemontest.CreateClaimHubIssueInDB(t, d.Db)
 	sub := bcast.Subscribe(httpd.SubFilter{ProjectID: project.ID})
 	defer sub.Unsub()
 
-	resp, raw := daemontest.DoReq(t, ts, http.MethodPost, claimActionPath(project.ID, issue.ShortID, "claim"),
+	resp, raw := daemontest.DoReq(t, ts, http.MethodPost, daemontest.ClaimActionPath(project.ID, issue.ShortID, "claim"),
 		map[string]any{"holder": "agent-a", "client_kind": "cli", "claim_kind": "hard"}, nil)
 	require.Equal(t, http.StatusOK, resp.StatusCode, string(raw))
 
@@ -738,25 +733,25 @@ func TestClaimActionEmittedEventsBroadcastAndEnqueueHooks(t *testing.T) {
 	assert.Equal(t, "claim.acquired", msg.Event.Type)
 	assert.Equal(t, project.ID, msg.ProjectID)
 
-	captured := hooksSink.snapshot()
+	captured := hooksSink.Snapshot()
 	require.Len(t, captured, 1)
 	assert.Equal(t, "claim.acquired", captured[0].Type)
 
-	resp, raw = daemontest.DoReq(t, ts, http.MethodPost, claimActionPath(project.ID, issue.ShortID, "release"),
+	resp, raw = daemontest.DoReq(t, ts, http.MethodPost, daemontest.ClaimActionPath(project.ID, issue.ShortID, "release"),
 		map[string]any{"holder": "agent-a", "client_kind": "cli", "reason": "done"}, nil)
 	require.Equal(t, http.StatusOK, resp.StatusCode, string(raw))
 
 	msg = daemontest.ReceiveMsg(t, sub.Ch, time.Second, "claim released broadcast")
 	require.NotNil(t, msg.Event)
 	assert.Equal(t, "claim.released", msg.Event.Type)
-	captured = hooksSink.snapshot()
+	captured = hooksSink.Snapshot()
 	require.Len(t, captured, 2)
 	assert.Equal(t, "claim.released", captured[1].Type)
 }
 
 func TestClaimForwardAcquireAndReleaseUpdatesSpokeCache(t *testing.T) {
 	ctx := t.Context()
-	hub, spoke, hubProject, spokeProject, issue, token := createClaimForwardingPair(t, "claim")
+	hub, spoke, hubProject, spokeProject, issue, token := daemontest.CreateClaimForwardingPair(t, "claim")
 
 	require.NoError(t, config.WriteFederationCredential(spokeProject.UID, config.FederationCredential{
 		HubURL:       hub.URL,
@@ -766,7 +761,7 @@ func TestClaimForwardAcquireAndReleaseUpdatesSpokeCache(t *testing.T) {
 	}))
 
 	var acquired daemontest.ClaimResponseBody
-	resp := claimPost(t, spoke, spokeProject.ID, issue.ShortID, "claim", map[string]any{
+	resp := daemontest.ClaimPost(t, spoke, spokeProject.ID, issue.ShortID, "claim", map[string]any{
 		"holder":      "spoke-cli",
 		"client_kind": "cli",
 		"claim_kind":  "hard",
@@ -783,7 +778,7 @@ func TestClaimForwardAcquireAndReleaseUpdatesSpokeCache(t *testing.T) {
 	assert.Equal(t, spoke.DB.InstanceUID(), cached.Holder.HolderInstanceUID)
 
 	var released daemontest.ClaimResponseBody
-	resp = claimPost(t, spoke, spokeProject.ID, issue.ShortID, "release", map[string]any{
+	resp = daemontest.ClaimPost(t, spoke, spokeProject.ID, issue.ShortID, "release", map[string]any{
 		"holder":      "spoke-cli",
 		"client_kind": "cli",
 		"reason":      "done",
@@ -798,7 +793,7 @@ func TestClaimForwardAcquireAndReleaseUpdatesSpokeCache(t *testing.T) {
 
 func TestClaimStatusForwardRefreshesSpokeCache(t *testing.T) {
 	ctx := t.Context()
-	hub, spoke, hubProject, spokeProject, issue, token := createClaimForwardingPair(t, "claim")
+	hub, spoke, hubProject, spokeProject, issue, token := daemontest.CreateClaimForwardingPair(t, "claim")
 	require.NoError(t, config.WriteFederationCredential(spokeProject.UID, config.FederationCredential{
 		HubURL:       hub.URL,
 		HubProjectID: hubProject.ID,
@@ -809,7 +804,7 @@ func TestClaimStatusForwardRefreshesSpokeCache(t *testing.T) {
 		ProjectID: hubProject.ID,
 		IssueRef:  issue.ShortID,
 		Principal: db.ClaimPrincipal{
-			HolderInstanceUID: claimTestOtherSpokeUID,
+			HolderInstanceUID: daemontest.ClaimTestOtherSpokeUID,
 			Holder:            "other-spoke",
 			ClientKind:        "cli",
 		},
@@ -819,7 +814,7 @@ func TestClaimStatusForwardRefreshesSpokeCache(t *testing.T) {
 	require.NoError(t, err)
 
 	var status daemontest.ClaimStatusBody
-	resp, raw := daemontest.EnvDoRaw(t, spoke, http.MethodGet, claimStatusPath(spokeProject.ID, issue.ShortID), nil, nil)
+	resp, raw := daemontest.EnvDoRaw(t, spoke, http.MethodGet, daemontest.ClaimStatusPath(spokeProject.ID, issue.ShortID), nil, nil)
 	require.Equal(t, http.StatusOK, resp.StatusCode, string(raw))
 	require.NoError(t, json.Unmarshal(raw, &status))
 	require.True(t, status.Held)
@@ -829,26 +824,26 @@ func TestClaimStatusForwardRefreshesSpokeCache(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, cached.Held)
 	assert.Equal(t, "other-spoke", cached.Holder.Holder)
-	assert.Equal(t, claimTestOtherSpokeUID, cached.Holder.HolderInstanceUID)
+	assert.Equal(t, daemontest.ClaimTestOtherSpokeUID, cached.Holder.HolderInstanceUID)
 }
 
 func TestClaimStatusForwardDoesNotExpireLocallyStaleLeaseBeforeApplyingRenewal(t *testing.T) {
 	ctx := t.Context()
-	_, spoke, hubProject, spokeProject, issue, token := createClaimForwardingPair(t, "claim")
+	_, spoke, hubProject, spokeProject, issue, token := daemontest.CreateClaimForwardingPair(t, "claim")
 	now := time.Now().UTC()
 	claimUID, err := katauid.New()
 	require.NoError(t, err)
 	oldHubNow := now.Add(-2 * time.Minute)
 	expiredAt := now.Add(-time.Minute)
-	localClaim := showIssueCachedClaim(issue, "remote-holder", oldHubNow.Add(-time.Minute))
+	localClaim := daemontest.ShowIssueCachedClaim(issue, "remote-holder", oldHubNow.Add(-time.Minute))
 	localClaim.ClaimUID = claimUID
 	localClaim.ClaimKind = "timed"
-	localClaim.HolderInstanceUID = claimTestOtherSpokeUID
+	localClaim.HolderInstanceUID = daemontest.ClaimTestOtherSpokeUID
 	localClaim.ExpiresAt = &expiredAt
 	require.NoError(t, spoke.DB.ApplyClaimStatus(ctx, spokeProject.ID, issue.UID, db.ClaimStatus{
 		Held: true,
 		Holder: db.ClaimPrincipal{
-			HolderInstanceUID: claimTestOtherSpokeUID,
+			HolderInstanceUID: daemontest.ClaimTestOtherSpokeUID,
 			Holder:            "remote-holder",
 			ClientKind:        "cli",
 		},
@@ -861,13 +856,13 @@ func TestClaimStatusForwardDoesNotExpireLocallyStaleLeaseBeforeApplyingRenewal(t
 		require.NoError(t, json.NewEncoder(w).Encode(api.ClaimStatusBody{
 			Held: true,
 			Holder: api.ClaimPrincipalOut{
-				HolderInstanceUID: claimTestOtherSpokeUID,
+				HolderInstanceUID: daemontest.ClaimTestOtherSpokeUID,
 				Holder:            "remote-holder",
 				ClientKind:        "cli",
 			},
 			Claim: &api.IssueClaimOut{
 				ClaimUID: claimUID, ProjectID: hubProject.ID, IssueUID: issue.UID,
-				Holder: "remote-holder", HolderInstanceUID: claimTestOtherSpokeUID,
+				Holder: "remote-holder", HolderInstanceUID: daemontest.ClaimTestOtherSpokeUID,
 				ClientKind: "cli", ClaimKind: "timed", AcquiredAt: oldHubNow.Add(-time.Minute),
 				ExpiresAt: &freshExpiresAt, Revision: 2, UpdatedAt: remoteHubNow,
 			},
@@ -878,9 +873,9 @@ func TestClaimStatusForwardDoesNotExpireLocallyStaleLeaseBeforeApplyingRenewal(t
 	require.NoError(t, config.WriteFederationCredential(spokeProject.UID, config.FederationCredential{
 		HubURL: hubMock.URL, HubProjectID: hubProject.ID, Token: token, Capabilities: "claim",
 	}))
-	setClaimBindingHubURL(t, spoke, spokeProject.ID, hubMock.URL)
+	daemontest.SetClaimBindingHubURL(t, spoke, spokeProject.ID, hubMock.URL)
 
-	resp, raw := daemontest.EnvDoRaw(t, spoke, http.MethodGet, claimStatusPath(spokeProject.ID, issue.ShortID), nil, nil)
+	resp, raw := daemontest.EnvDoRaw(t, spoke, http.MethodGet, daemontest.ClaimStatusPath(spokeProject.ID, issue.ShortID), nil, nil)
 	require.Equal(t, http.StatusOK, resp.StatusCode, string(raw))
 	cached, err := spoke.DB.ClaimStatusReadOnly(ctx, spokeProject.ID, issue.UID, time.Now().UTC())
 	require.NoError(t, err)
@@ -896,7 +891,7 @@ func TestClaimStatusForwardDoesNotExpireLocallyStaleLeaseBeforeApplyingRenewal(t
 }
 
 func TestShowIssueClaimRefreshPreservesDownstreamHolder(t *testing.T) {
-	hub, spoke, hubProject, spokeProject, issue, token := createClaimForwardingPair(t, "claim")
+	hub, spoke, hubProject, spokeProject, issue, token := daemontest.CreateClaimForwardingPair(t, "claim")
 	claimUID, err := katauid.New()
 	require.NoError(t, err)
 	leafUID, err := katauid.New()
@@ -904,7 +899,7 @@ func TestShowIssueClaimRefreshPreservesDownstreamHolder(t *testing.T) {
 	cachedAt := time.Now().UTC().Add(-time.Minute)
 	cachedExpiresAt := cachedAt.Add(10 * time.Minute)
 	leafHolder := db.ClaimPrincipal{HolderInstanceUID: leafUID, Holder: "leaf-agent", ClientKind: "cli"}
-	localClaim := showIssueCachedClaim(issue, leafHolder.Holder, cachedAt)
+	localClaim := daemontest.ShowIssueCachedClaim(issue, leafHolder.Holder, cachedAt)
 	localClaim.ClaimUID = claimUID
 	localClaim.ClaimKind = "timed"
 	localClaim.ExpiresAt = &cachedExpiresAt
@@ -930,12 +925,12 @@ func TestShowIssueClaimRefreshPreservesDownstreamHolder(t *testing.T) {
 		}))
 	}))
 	t.Cleanup(hubMock.Close)
-	setClaimBindingHubURL(t, spoke, spokeProject.ID, hubMock.URL)
-	configureClaimRelayBinding(t, spoke.DB, spokeProject, hub.DB.InstanceUID(), "tester", "tester")
+	daemontest.SetClaimBindingHubURL(t, spoke, spokeProject.ID, hubMock.URL)
+	daemontest.ConfigureClaimRelayBinding(t, spoke.DB, spokeProject, hub.DB.InstanceUID(), "tester", "tester")
 	require.NoError(t, config.WriteFederationCredential(spokeProject.UID, config.FederationCredential{
 		HubURL: hubMock.URL, HubProjectID: hubProject.ID, Token: token, Capabilities: "claim",
 	}))
-	shown := getShowIssueClaimBody(t, spoke, spokeProject.ID, issue.ShortID)
+	shown := daemontest.GetShowIssueClaimBody(t, spoke, spokeProject.ID, issue.ShortID)
 	require.NotNil(t, shown.Claim)
 	assert.Equal(t, leafHolder.Holder, shown.Claim.Holder)
 	assert.Equal(t, leafHolder.HolderInstanceUID, shown.Claim.HolderInstanceUID)
@@ -947,7 +942,7 @@ func TestShowIssueClaimRefreshPreservesDownstreamHolder(t *testing.T) {
 }
 
 func TestDeniedClaimAcquirePreservesDownstreamHolder(t *testing.T) {
-	hub, spoke, hubProject, spokeProject, issue, token := createClaimForwardingPair(t, "claim")
+	hub, spoke, hubProject, spokeProject, issue, token := daemontest.CreateClaimForwardingPair(t, "claim")
 	claimUID, err := katauid.New()
 	require.NoError(t, err)
 	leafUID, err := katauid.New()
@@ -955,7 +950,7 @@ func TestDeniedClaimAcquirePreservesDownstreamHolder(t *testing.T) {
 	cachedAt := time.Now().UTC().Add(-time.Minute)
 	cachedExpiresAt := cachedAt.Add(10 * time.Minute)
 	leafHolder := db.ClaimPrincipal{HolderInstanceUID: leafUID, Holder: "leaf-agent", ClientKind: "cli"}
-	localClaim := showIssueCachedClaim(issue, leafHolder.Holder, cachedAt)
+	localClaim := daemontest.ShowIssueCachedClaim(issue, leafHolder.Holder, cachedAt)
 	localClaim.ClaimUID = claimUID
 	localClaim.ClaimKind = "timed"
 	localClaim.ExpiresAt = &cachedExpiresAt
@@ -981,13 +976,13 @@ func TestDeniedClaimAcquirePreservesDownstreamHolder(t *testing.T) {
 		}))
 	}))
 	t.Cleanup(hubMock.Close)
-	setClaimBindingHubURL(t, spoke, spokeProject.ID, hubMock.URL)
-	configureClaimRelayBinding(t, spoke.DB, spokeProject, hub.DB.InstanceUID(), "tester", "tester")
+	daemontest.SetClaimBindingHubURL(t, spoke, spokeProject.ID, hubMock.URL)
+	daemontest.ConfigureClaimRelayBinding(t, spoke.DB, spokeProject, hub.DB.InstanceUID(), "tester", "tester")
 	require.NoError(t, config.WriteFederationCredential(spokeProject.UID, config.FederationCredential{
 		HubURL: hubMock.URL, HubProjectID: hubProject.ID, Token: token, Capabilities: "claim",
 	}))
 	var denied daemontest.ClaimResponseBody
-	resp := claimPost(t, spoke, spokeProject.ID, issue.ShortID, "claim", map[string]any{
+	resp := daemontest.ClaimPost(t, spoke, spokeProject.ID, issue.ShortID, "claim", map[string]any{
 		"holder": "other-leaf-agent", "client_kind": "cli", "claim_kind": "hard",
 	}, nil, &denied)
 	require.Equal(t, http.StatusOK, resp.StatusCode)
@@ -1003,7 +998,7 @@ func TestDeniedClaimAcquirePreservesDownstreamHolder(t *testing.T) {
 
 func TestClaimForwardDeniedAcquireCachesHubHolder(t *testing.T) {
 	ctx := t.Context()
-	hub, spoke, hubProject, spokeProject, issue, token := createClaimForwardingPair(t, "claim")
+	hub, spoke, hubProject, spokeProject, issue, token := daemontest.CreateClaimForwardingPair(t, "claim")
 	require.NoError(t, config.WriteFederationCredential(spokeProject.UID, config.FederationCredential{
 		HubURL:       hub.URL,
 		HubProjectID: hubProject.ID,
@@ -1014,7 +1009,7 @@ func TestClaimForwardDeniedAcquireCachesHubHolder(t *testing.T) {
 		ProjectID: hubProject.ID,
 		IssueRef:  issue.ShortID,
 		Principal: db.ClaimPrincipal{
-			HolderInstanceUID: claimTestOtherSpokeUID,
+			HolderInstanceUID: daemontest.ClaimTestOtherSpokeUID,
 			Holder:            "other-spoke",
 			ClientKind:        "cli",
 		},
@@ -1024,7 +1019,7 @@ func TestClaimForwardDeniedAcquireCachesHubHolder(t *testing.T) {
 	require.NoError(t, err)
 
 	var denied daemontest.ClaimResponseBody
-	resp := claimPost(t, spoke, spokeProject.ID, issue.ShortID, "claim", map[string]any{
+	resp := daemontest.ClaimPost(t, spoke, spokeProject.ID, issue.ShortID, "claim", map[string]any{
 		"holder":      "spoke-cli",
 		"client_kind": "cli",
 		"claim_kind":  "hard",
@@ -1037,11 +1032,11 @@ func TestClaimForwardDeniedAcquireCachesHubHolder(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, cached.Held)
 	assert.Equal(t, "other-spoke", cached.Holder.Holder)
-	assert.Equal(t, claimTestOtherSpokeUID, cached.Holder.HolderInstanceUID)
+	assert.Equal(t, daemontest.ClaimTestOtherSpokeUID, cached.Holder.HolderInstanceUID)
 }
 
 func TestClaimForwardCrossOriginRedirectDoesNotReachRedirectTarget(t *testing.T) {
-	_, spoke, hubProject, spokeProject, issue, token := createClaimForwardingPair(t, "claim")
+	_, spoke, hubProject, spokeProject, issue, token := daemontest.CreateClaimForwardingPair(t, "claim")
 	var (
 		redirectTargetHit  bool
 		redirectTargetAuth string
@@ -1063,10 +1058,10 @@ func TestClaimForwardCrossOriginRedirectDoesNotReachRedirectTarget(t *testing.T)
 		Token:        token,
 		Capabilities: "claim",
 	}))
-	setClaimBindingHubURL(t, spoke, spokeProject.ID, redirector.URL)
+	daemontest.SetClaimBindingHubURL(t, spoke, spokeProject.ID, redirector.URL)
 
 	var out daemontest.ClaimResponseBody
-	resp := claimPost(t, spoke, spokeProject.ID, issue.ShortID, "claim", map[string]any{
+	resp := daemontest.ClaimPost(t, spoke, spokeProject.ID, issue.ShortID, "claim", map[string]any{
 		"holder":      "redirect-cli",
 		"client_kind": "cli",
 		"claim_kind":  "hard",
@@ -1080,8 +1075,8 @@ func TestClaimForwardCrossOriginRedirectDoesNotReachRedirectTarget(t *testing.T)
 
 func TestPendingClaimOfflineAcquireEnqueuesAndReleaseDoesNotClearCache(t *testing.T) {
 	ctx := t.Context()
-	hub, spoke, hubProject, spokeProject, issue, token := createClaimForwardingPair(t, "claim")
-	offlineHubURL := fastFailClaimHubURL(t)
+	hub, spoke, hubProject, spokeProject, issue, token := daemontest.CreateClaimForwardingPair(t, "claim")
+	offlineHubURL := daemontest.FastFailClaimHubURL(t)
 	require.NoError(t, config.WriteFederationCredential(spokeProject.UID, config.FederationCredential{
 		HubURL:       hub.URL,
 		HubProjectID: hubProject.ID,
@@ -1090,7 +1085,7 @@ func TestPendingClaimOfflineAcquireEnqueuesAndReleaseDoesNotClearCache(t *testin
 	}))
 
 	var acquired daemontest.ClaimResponseBody
-	resp := claimPost(t, spoke, spokeProject.ID, issue.ShortID, "claim", map[string]any{
+	resp := daemontest.ClaimPost(t, spoke, spokeProject.ID, issue.ShortID, "claim", map[string]any{
 		"holder":      "spoke-cli",
 		"client_kind": "cli",
 		"claim_kind":  "hard",
@@ -1104,8 +1099,8 @@ func TestPendingClaimOfflineAcquireEnqueuesAndReleaseDoesNotClearCache(t *testin
 		Token:        token,
 		Capabilities: "claim",
 	}))
-	setClaimBindingHubURL(t, spoke, spokeProject.ID, offlineHubURL)
-	resp, raw := daemontest.EnvDoRaw(t, spoke, http.MethodPost, claimActionPath(spokeProject.ID, issue.ShortID, "release"),
+	daemontest.SetClaimBindingHubURL(t, spoke, spokeProject.ID, offlineHubURL)
+	resp, raw := daemontest.EnvDoRaw(t, spoke, http.MethodPost, daemontest.ClaimActionPath(spokeProject.ID, issue.ShortID, "release"),
 		map[string]any{"holder": "spoke-cli", "client_kind": "cli", "reason": "done"}, nil)
 	require.Equal(t, http.StatusServiceUnavailable, resp.StatusCode, string(raw))
 	cached, err := spoke.DB.ClaimStatus(ctx, spokeProject.ID, issue.ShortID, time.Now().UTC())
@@ -1113,7 +1108,7 @@ func TestPendingClaimOfflineAcquireEnqueuesAndReleaseDoesNotClearCache(t *testin
 	require.True(t, cached.Held)
 
 	var pending daemontest.ClaimResponseBody
-	resp = claimPost(t, spoke, spokeProject.ID, issue.ShortID, "claim", map[string]any{
+	resp = daemontest.ClaimPost(t, spoke, spokeProject.ID, issue.ShortID, "claim", map[string]any{
 		"holder":      "offline-cli",
 		"client_kind": "cli",
 		"claim_kind":  "hard",
@@ -1134,15 +1129,15 @@ func TestPendingClaimOfflineAcquireEnqueuesAndReleaseDoesNotClearCache(t *testin
 
 func TestPendingClaimOfflineAcquireDuplicateReturnsExistingRequest(t *testing.T) {
 	ctx := t.Context()
-	_, spoke, hubProject, spokeProject, issue, token := createClaimForwardingPair(t, "claim")
-	offlineHubURL := fastFailClaimHubURL(t)
+	_, spoke, hubProject, spokeProject, issue, token := daemontest.CreateClaimForwardingPair(t, "claim")
+	offlineHubURL := daemontest.FastFailClaimHubURL(t)
 	require.NoError(t, config.WriteFederationCredential(spokeProject.UID, config.FederationCredential{
 		HubURL:       offlineHubURL,
 		HubProjectID: hubProject.ID,
 		Token:        token,
 		Capabilities: "claim",
 	}))
-	setClaimBindingHubURL(t, spoke, spokeProject.ID, offlineHubURL)
+	daemontest.SetClaimBindingHubURL(t, spoke, spokeProject.ID, offlineHubURL)
 	body := map[string]any{
 		"holder":      "offline-cli",
 		"client_kind": "cli",
@@ -1150,13 +1145,13 @@ func TestPendingClaimOfflineAcquireDuplicateReturnsExistingRequest(t *testing.T)
 	}
 
 	var first daemontest.ClaimResponseBody
-	resp := claimPost(t, spoke, spokeProject.ID, issue.ShortID, "claim", body, nil, &first)
+	resp := daemontest.ClaimPost(t, spoke, spokeProject.ID, issue.ShortID, "claim", body, nil, &first)
 	require.Equal(t, http.StatusOK, resp.StatusCode)
 	require.True(t, first.Pending)
 	require.NotEmpty(t, first.RequestUID)
 
 	var second daemontest.ClaimResponseBody
-	resp = claimPost(t, spoke, spokeProject.ID, issue.ShortID, "claim", body, nil, &second)
+	resp = daemontest.ClaimPost(t, spoke, spokeProject.ID, issue.ShortID, "claim", body, nil, &second)
 	require.Equal(t, http.StatusOK, resp.StatusCode)
 	assert.True(t, second.Pending)
 	assert.Equal(t, first.RequestUID, second.RequestUID)
@@ -1174,13 +1169,13 @@ func TestPendingClaimAcquireMarksUpstreamAcceptance(t *testing.T) {
 	for _, legacy := range []bool{false, true} {
 		t.Run(fmt.Sprintf("legacy=%t", legacy), func(t *testing.T) {
 			ctx := t.Context()
-			_, spoke, hubProject, spokeProject, issue, token := createClaimForwardingPair(t, "claim")
-			offlineHubURL := fastFailClaimHubURL(t)
+			_, spoke, hubProject, spokeProject, issue, token := daemontest.CreateClaimForwardingPair(t, "claim")
+			offlineHubURL := daemontest.FastFailClaimHubURL(t)
 			require.NoError(t, config.WriteFederationCredential(spokeProject.UID, config.FederationCredential{HubURL: offlineHubURL, HubProjectID: hubProject.ID, Token: token, Capabilities: "claim"}))
-			setClaimBindingHubURL(t, spoke, spokeProject.ID, offlineHubURL)
+			daemontest.SetClaimBindingHubURL(t, spoke, spokeProject.ID, offlineHubURL)
 			body := map[string]any{"holder": "offline-cli", "client_kind": "cli", "claim_kind": "hard"}
 			var first daemontest.ClaimResponseBody
-			resp := claimPost(t, spoke, spokeProject.ID, issue.ShortID, "claim", body, nil, &first)
+			resp := daemontest.ClaimPost(t, spoke, spokeProject.ID, issue.ShortID, "claim", body, nil, &first)
 			require.Equal(t, http.StatusOK, resp.StatusCode)
 			require.True(t, first.Pending)
 			require.NotEmpty(t, first.RequestUID)
@@ -1196,9 +1191,9 @@ func TestPendingClaimAcquireMarksUpstreamAcceptance(t *testing.T) {
 			t.Cleanup(hub.Close)
 			creds := config.FederationCredential{HubURL: hub.URL, HubProjectID: hubProject.ID, Token: token, Capabilities: "claim"}
 			require.NoError(t, config.WriteFederationCredential(spokeProject.UID, creds))
-			setClaimBindingHubURL(t, spoke, spokeProject.ID, hub.URL)
+			daemontest.SetClaimBindingHubURL(t, spoke, spokeProject.ID, hub.URL)
 			var third daemontest.ClaimResponseBody
-			resp = claimPost(t, spoke, spokeProject.ID, issue.ShortID, "claim", body, nil, &third)
+			resp = daemontest.ClaimPost(t, spoke, spokeProject.ID, issue.ShortID, "claim", body, nil, &third)
 			require.Equal(t, http.StatusOK, resp.StatusCode)
 			require.True(t, third.Pending)
 			queued, err := spoke.DB.ListPendingClaimRequests(ctx, spokeProject.ID, 0)
@@ -1212,17 +1207,17 @@ func TestPendingClaimAcquireMarksUpstreamAcceptance(t *testing.T) {
 
 func TestPendingClaimUnixHubOfflineAcquireEnqueues(t *testing.T) {
 	ctx := t.Context()
-	_, spoke, hubProject, spokeProject, issue, token := createClaimForwardingPair(t, "claim")
+	_, spoke, hubProject, spokeProject, issue, token := daemontest.CreateClaimForwardingPair(t, "claim")
 	require.NoError(t, config.WriteFederationCredential(spokeProject.UID, config.FederationCredential{
 		HubURL:       "http://kata.invalid",
 		HubProjectID: hubProject.ID,
 		Token:        token,
 		Capabilities: "claim",
 	}))
-	setClaimBindingHubURL(t, spoke, spokeProject.ID, "http://kata.invalid")
+	daemontest.SetClaimBindingHubURL(t, spoke, spokeProject.ID, "http://kata.invalid")
 
 	var pending daemontest.ClaimResponseBody
-	resp := claimPost(t, spoke, spokeProject.ID, issue.ShortID, "claim", map[string]any{
+	resp := daemontest.ClaimPost(t, spoke, spokeProject.ID, issue.ShortID, "claim", map[string]any{
 		"holder":      "offline-cli",
 		"client_kind": "cli",
 		"claim_kind":  "hard",
@@ -1240,161 +1235,14 @@ func TestPendingClaimUnixHubOfflineAcquireEnqueues(t *testing.T) {
 	assert.Equal(t, 1, n)
 }
 
-func createClaimHubIssueInDB(t *testing.T, store *sqlitestore.Store) (db.Project, db.Issue) {
-	t.Helper()
-	ctx := t.Context()
-	project, err := store.CreateProject(ctx, "hub")
-	require.NoError(t, err)
-	_, err = store.EnableProjectFederation(ctx, project.ID, "tester")
-	require.NoError(t, err)
-	issue, _, err := store.CreateIssue(ctx, db.CreateIssueParams{
-		ProjectID: project.ID,
-		Title:     "claim target",
-		Author:    "tester",
-	})
-	require.NoError(t, err)
-	return project, issue
-}
-
-func createClaimForwardingPair(
-	t *testing.T,
-	capabilities string,
-	hubOptions ...testenv.Option,
-) (*testenv.Env, *testenv.Env, db.Project, db.Project, db.Issue, string) {
-	t.Helper()
-	ctx := t.Context()
-	hub := testenv.New(t, hubOptions...)
-	hubProject, issue := daemontest.CreateClaimHubIssue(t, hub)
-	spoke := testenv.New(t)
-	spokeProject, err := spoke.DB.CreateProjectWithUID(ctx, hubProject.Name, hubProject.UID)
-	require.NoError(t, err)
-	_, err = spoke.DB.UpsertFederationBinding(ctx, db.FederationBinding{
-		ProjectID:            spokeProject.ID,
-		Role:                 db.FederationRoleSpoke,
-		HubURL:               hub.URL,
-		HubProjectID:         hubProject.ID,
-		HubProjectUID:        hubProject.UID,
-		ReplayHorizonEventID: 1,
-		Actor:                "tester",
-		Enabled:              true,
-		PushEnabled:          true,
-	})
-	require.NoError(t, err)
-	// The spoke replica comes from pulling the hub's issue.created, as it does
-	// in production. A separate spoke-side create would be concurrent with the
-	// hub's later writes, and within one millisecond the HLC may fold it after
-	// them.
-	hubCreated, err := hub.DB.EventsAfter(ctx, db.EventsAfterParams{
-		ProjectID: hubProject.ID, IssueUID: issue.UID, Types: []string{"issue.created"}, Limit: 1,
-	})
-	require.NoError(t, err)
-	require.Len(t, hubCreated, 1)
-	created := hubCreated[0]
-	inserted, err := spoke.DB.InsertRemoteEvent(ctx, spokeProject.ID, db.RemoteEvent{
-		EventUID: created.UID, OriginInstanceUID: created.OriginInstanceUID,
-		ProjectUID: created.ProjectUID, ProjectName: created.ProjectName,
-		IssueUID: created.IssueUID, RelatedIssueUID: created.RelatedIssueUID,
-		Type: created.Type, Actor: created.Actor,
-		HLCPhysicalMS: created.HLCPhysicalMS, HLCCounter: created.HLCCounter,
-		ContentHash: created.ContentHash, Payload: jsontext.Value(created.Payload), CreatedAt: created.CreatedAt,
-	})
-	require.NoError(t, err)
-	require.True(t, inserted)
-	if err := spoke.DB.MaterializeFederatedProject(ctx, spokeProject.ID); err != nil {
-		require.NoError(t, err)
-	}
-	enrollment := daemontest.CreateClaimEnrollment(t, hub, hubProject.ID, spoke.DB.InstanceUID(), capabilities)
-	return hub, spoke, hubProject, spokeProject, issue, enrollment.Token
-}
-
-func configureClaimRelayBinding(t *testing.T, store db.Storage, project db.Project, rootUID, upstreamActor, localActor string) {
-	t.Helper()
-	binding, err := store.FederationBindingByProject(t.Context(), project.ID)
-	require.NoError(t, err)
-	binding.Actor = upstreamActor
-	_, err = store.UpsertFederationBinding(t.Context(), binding)
-	require.NoError(t, err)
-	public, _, err := ed25519.GenerateKey(nil)
-	require.NoError(t, err)
-	require.NoError(t, store.PinRootAuthority(t.Context(), db.RootKeyPin{
-		ProjectUID: project.UID, AuthorityUID: rootUID,
-		KeyID: db.RootPublicKeyID(public), PublicKey: public,
-	}))
-	bindingUID, err := katauid.New()
-	require.NoError(t, err)
-	_, err = store.SetRelayBindingConfig(t.Context(), project.ID, db.RelayBindingConfig{
-		ProtocolVersion: db.RelayProtocolVersion, BindingUID: bindingUID,
-		UpstreamInstanceUID: rootUID, AuthorityUID: rootUID,
-		HubPath: []string{rootUID, store.InstanceUID()}, LocalActor: localActor,
-		ServeDownstream: true, ResetEpoch: 1,
-	})
-	require.NoError(t, err)
-}
-
-func setClaimBindingHubURL(t *testing.T, spoke *testenv.Env, projectID int64, hubURL string) {
-	t.Helper()
-	binding, err := spoke.DB.FederationBindingByProject(t.Context(), projectID)
-	require.NoError(t, err)
-	binding.HubURL = hubURL
-	_, err = spoke.DB.UpsertFederationBinding(t.Context(), binding)
-	require.NoError(t, err)
-}
-
-func claimPost(
-	t *testing.T,
-	env *testenv.Env,
-	projectID int64,
-	ref string,
-	action string,
-	body any,
-	headers map[string]string,
-	out any,
-) *http.Response {
-	t.Helper()
-	resp, raw := daemontest.EnvDoRaw(t, env, http.MethodPost, claimActionPath(projectID, ref, action), body, headers)
-	if out != nil && resp.StatusCode >= 200 && resp.StatusCode < 300 {
-		require.NoError(t, json.Unmarshal(raw, out), string(raw))
-	}
-	return resp
-}
-
-func claimActionPath(projectID int64, ref, action string) string {
-	if action == "claim" {
-		action = "acquire"
-	}
-	return daemontest.IssuePathRef(projectID, ref, "lease/actions/"+action)
-}
-
-func fastFailClaimHubURL(t *testing.T) string {
-	t.Helper()
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		hijacker, ok := w.(http.Hijacker)
-		if !ok {
-			http.Error(w, "hijacking unsupported", http.StatusInternalServerError)
-			return
-		}
-		conn, _, err := hijacker.Hijack()
-		if err != nil {
-			return
-		}
-		_ = conn.Close()
-	}))
-	t.Cleanup(srv.Close)
-	return srv.URL
-}
-
-func claimStatusPath(projectID int64, ref string) string {
-	return daemontest.IssuePathRef(projectID, ref, "lease")
-}
-
 func TestExpiredQueuedClaimIsNotGrantedOrForwarded(t *testing.T) {
 	for _, target := range []string{"hub", "spoke"} {
 		t.Run(target, func(t *testing.T) {
-			hub, spoke, hubProject, spokeProject, issue, token := createClaimForwardingPair(t, "claim")
+			hub, spoke, hubProject, spokeProject, issue, token := daemontest.CreateClaimForwardingPair(t, "claim")
 			hubURL := hub.URL
 			if target == "spoke" {
-				hubURL = fastFailClaimHubURL(t)
-				setClaimBindingHubURL(t, spoke, spokeProject.ID, hubURL)
+				hubURL = daemontest.FastFailClaimHubURL(t)
+				daemontest.SetClaimBindingHubURL(t, spoke, spokeProject.ID, hubURL)
 			}
 			require.NoError(t, config.WriteFederationCredential(spokeProject.UID, config.FederationCredential{
 				HubURL: hubURL, HubProjectID: hubProject.ID, Token: token, Capabilities: "claim",
@@ -1403,7 +1251,7 @@ func TestExpiredQueuedClaimIsNotGrantedOrForwarded(t *testing.T) {
 			if target == "spoke" {
 				env, projectID = spoke, spokeProject.ID
 			}
-			resp := claimPost(t, env, projectID, issue.ShortID, "claim", map[string]any{
+			resp := daemontest.ClaimPost(t, env, projectID, issue.ShortID, "claim", map[string]any{
 				"holder": "agent", "client_kind": "cli", "claim_kind": "timed", "ttl_seconds": 300, "queued_age_seconds": 360,
 			}, nil, nil)
 			require.Equal(t, http.StatusConflict, resp.StatusCode)

@@ -27,7 +27,7 @@ func TestFederationSupplementalAuthorityPreservesRequestScope(t *testing.T) {
 						options = append(options, func(cfg *httpd.Config) { cfg.HostFederationAccess = access })
 					}
 					env := testenv.New(t, options...)
-					source, target, issue := seedMovePair(t, env)
+					source, target, issue := daemontest.SeedMovePair(t, env)
 					for _, project := range []db.Project{source, target} {
 						_, err := env.DB.EnableProjectFederation(t.Context(), project.ID, "tester")
 						require.NoError(t, err)
@@ -63,7 +63,7 @@ func TestFederationSupplementalAuthorityPreservesRequestScope(t *testing.T) {
 					remote := db.RemoteEvent{EventUID: eventUID, OriginInstanceUID: origin, ProjectUID: route.UID, ProjectName: route.Name, IssueUID: &issue.UID, Type: eventType, Actor: "tester", Payload: encoded, HLCPhysicalMS: at.UnixMilli(), CreatedAt: at}
 					remote.ContentHash, err = db.RemoteEventContentHash(remote)
 					require.NoError(t, err)
-					body := federationIngestBody(federationIngestEnvelope(t, 1, remote))
+					body := daemontest.FederationIngestBody(daemontest.FederationIngestEnvelope(t, 1, remote))
 					body["move_source_tokens"] = map[string]string{supplemental.UID: supplementalToken}
 					headers := daemontest.Bearer(routeToken)
 					headers[db.EventFeaturesHeader] = db.SupportedEventFeatures

@@ -13,6 +13,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/kata/internal/daemon/daemontest"
 	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/testenv"
 	"go.kenn.io/kata/internal/testfix"
@@ -31,7 +32,7 @@ func TestWebLocalFolders(t *testing.T) {
 		}
 	}
 	require.NoError(t, os.WriteFile(filepath.Join(root, "file"), nil, 0o600))
-	manager := newUISessionManager(t, "http://127.0.0.1:27123", "instance_a")
+	manager := daemontest.NewUISessionManager(t, "http://127.0.0.1:27123", "instance_a")
 	server := testenv.NewServer(httpd.Config{DB: testfix.OpenStore(t), StartedAt: time.Now().UTC(), WebSessions: manager})
 	defer func() { _ = server.Close() }()
 	handler, err := server.HandlerFor(httpd.ListenerPolicy{Kind: httpd.ListenerBrowser, Origin: "http://127.0.0.1:27123", RequireBrowserSession: true, AllowLocalSession: true})

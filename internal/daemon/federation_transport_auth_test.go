@@ -63,7 +63,7 @@ func TestFederationIngestAuthorizesOncePerRequest(t *testing.T) {
 
 	resp, raw := daemontest.EnvDoRaw(t, env, http.MethodPost,
 		daemontest.ProjectPath(project.ID)+"/federation/events:ingest",
-		federationIngestBody(), daemontest.Bearer(created.Token))
+		daemontest.FederationIngestBody(), daemontest.Bearer(created.Token))
 	require.Equal(t, http.StatusOK, resp.StatusCode, "ingest response: %s", raw)
 
 	evaluated := access.snapshot()

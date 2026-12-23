@@ -33,16 +33,16 @@ func (s ambiguousUILaunchStore) IssueUIDPrefixMatch(
 }
 
 func TestReadUILaunchTargetReturnsConfiguredBrowserRoute(t *testing.T) {
-	dbh := openTestDB(t)
-	project, err := dbh.db.CreateProject(t.Context(), "alpha-project")
+	dbh := daemontest.OpenTestDB(t)
+	project, err := dbh.Db.CreateProject(t.Context(), "alpha-project")
 	require.NoError(t, err)
-	issue, _, err := dbh.db.CreateIssue(t.Context(), db.CreateIssueParams{
+	issue, _, err := dbh.Db.CreateIssue(t.Context(), db.CreateIssueParams{
 		ProjectID: project.ID, Title: "Example task", Author: "user-a",
 	})
 	require.NoError(t, err)
 	manager := newUILaunchTestManager(t, dbh, "https://kata.example")
 	ts := daemontest.StartTestServer(t, httpd.Config{
-		DB: dbh.db, StartedAt: dbh.now, WebSessions: manager,
+		DB: dbh.Db, StartedAt: dbh.Now, WebSessions: manager,
 		ActiveWebDaemon: "example-remote",
 		WebDaemons: []config.CatalogDaemonConfig{
 			{Name: "example-local", Local: true},
@@ -65,10 +65,10 @@ func TestReadUILaunchTargetReturnsConfiguredBrowserRoute(t *testing.T) {
 }
 
 func TestReadUILaunchTargetRequiresExactUID(t *testing.T) {
-	dbh := openTestDB(t)
-	project, err := dbh.db.CreateProject(t.Context(), "alpha-project")
+	dbh := daemontest.OpenTestDB(t)
+	project, err := dbh.Db.CreateProject(t.Context(), "alpha-project")
 	require.NoError(t, err)
-	issue, _, err := dbh.db.CreateIssue(t.Context(), db.CreateIssueParams{
+	issue, _, err := dbh.Db.CreateIssue(t.Context(), db.CreateIssueParams{
 		ProjectID: project.ID, Title: "Example task", Author: "user-a",
 	})
 	require.NoError(t, err)
@@ -78,8 +78,8 @@ func TestReadUILaunchTargetRequiresExactUID(t *testing.T) {
 		{UID: "01J00000000000000000000002", ShortID: "secret-b", ProjectID: 8484},
 	}
 	ts := daemontest.StartTestServer(t, httpd.Config{
-		DB:        ambiguousUILaunchStore{Storage: dbh.db, matches: leakingMatches},
-		StartedAt: dbh.now, WebSessions: manager,
+		DB:        ambiguousUILaunchStore{Storage: dbh.Db, matches: leakingMatches},
+		StartedAt: dbh.Now, WebSessions: manager,
 	})
 
 	padding := strings.Repeat(" ", 9)
@@ -114,16 +114,16 @@ func TestReadUILaunchTargetRejectsUnsafeBrowserOrigins(t *testing.T) {
 	}
 	for _, origin := range unsafeOrigins {
 		t.Run(origin, func(t *testing.T) {
-			dbh := openTestDB(t)
-			project, err := dbh.db.CreateProject(t.Context(), "alpha-project")
+			dbh := daemontest.OpenTestDB(t)
+			project, err := dbh.Db.CreateProject(t.Context(), "alpha-project")
 			require.NoError(t, err)
-			issue, _, err := dbh.db.CreateIssue(t.Context(), db.CreateIssueParams{
+			issue, _, err := dbh.Db.CreateIssue(t.Context(), db.CreateIssueParams{
 				ProjectID: project.ID, Title: "Example task", Author: "user-a",
 			})
 			require.NoError(t, err)
 			manager := newUILaunchTestManager(t, dbh, origin)
 			ts := daemontest.StartTestServer(t, httpd.Config{
-				DB: dbh.db, StartedAt: dbh.now, WebSessions: manager,
+				DB: dbh.Db, StartedAt: dbh.Now, WebSessions: manager,
 			})
 
 			resp, body := getUILaunchTarget(t, ts, issue.UID)
@@ -143,14 +143,14 @@ func TestReadUILaunchTargetRejectsUnsafeBrowserOrigins(t *testing.T) {
 }
 
 func TestReadUILaunchTargetUnavailableWithoutBrowserOrigin(t *testing.T) {
-	dbh := openTestDB(t)
-	project, err := dbh.db.CreateProject(t.Context(), "alpha-project")
+	dbh := daemontest.OpenTestDB(t)
+	project, err := dbh.Db.CreateProject(t.Context(), "alpha-project")
 	require.NoError(t, err)
-	issue, _, err := dbh.db.CreateIssue(t.Context(), db.CreateIssueParams{
+	issue, _, err := dbh.Db.CreateIssue(t.Context(), db.CreateIssueParams{
 		ProjectID: project.ID, Title: "Example task", Author: "user-a",
 	})
 	require.NoError(t, err)
-	ts := daemontest.StartTestServer(t, httpd.Config{DB: dbh.db, StartedAt: dbh.now})
+	ts := daemontest.StartTestServer(t, httpd.Config{DB: dbh.Db, StartedAt: dbh.Now})
 
 	resp, body := getUILaunchTarget(t, ts, issue.UID)
 
@@ -167,10 +167,10 @@ func TestReadUILaunchTargetUnavailableWithoutBrowserOrigin(t *testing.T) {
 }
 
 func TestReadUILaunchTargetRequiresAnActiveIssue(t *testing.T) {
-	dbh := openTestDB(t)
+	dbh := daemontest.OpenTestDB(t)
 	manager := newUILaunchTestManager(t, dbh, "https://kata.example")
 	ts := daemontest.StartTestServer(t, httpd.Config{
-		DB: dbh.db, StartedAt: dbh.now, WebSessions: manager,
+		DB: dbh.Db, StartedAt: dbh.Now, WebSessions: manager,
 	})
 	missingUID, err := uid.New()
 	require.NoError(t, err)
@@ -183,24 +183,24 @@ func TestReadUILaunchTargetRequiresAnActiveIssue(t *testing.T) {
 func TestReadUILaunchTargetHidesDeletedAndArchivedIssues(t *testing.T) {
 	for _, lifecycle := range []string{"deleted-issue", "archived-project"} {
 		t.Run(lifecycle, func(t *testing.T) {
-			dbh := openTestDB(t)
-			project, err := dbh.db.CreateProject(t.Context(), "alpha-project")
+			dbh := daemontest.OpenTestDB(t)
+			project, err := dbh.Db.CreateProject(t.Context(), "alpha-project")
 			require.NoError(t, err)
-			issue, _, err := dbh.db.CreateIssue(t.Context(), db.CreateIssueParams{
+			issue, _, err := dbh.Db.CreateIssue(t.Context(), db.CreateIssueParams{
 				ProjectID: project.ID, Title: "Example task", Author: "user-a",
 			})
 			require.NoError(t, err)
 			if lifecycle == "deleted-issue" {
-				_, _, _, err = dbh.db.SoftDeleteIssue(t.Context(), issue.ID, "user-a", "")
+				_, _, _, err = dbh.Db.SoftDeleteIssue(t.Context(), issue.ID, "user-a", "")
 			} else {
-				_, _, err = dbh.db.RemoveProject(t.Context(), db.RemoveProjectParams{
+				_, _, err = dbh.Db.RemoveProject(t.Context(), db.RemoveProjectParams{
 					ProjectID: project.ID, Actor: "user-a", Force: true,
 				})
 			}
 			require.NoError(t, err)
 			manager := newUILaunchTestManager(t, dbh, "https://kata.example")
 			ts := daemontest.StartTestServer(t, httpd.Config{
-				DB: dbh.db, StartedAt: dbh.now, WebSessions: manager,
+				DB: dbh.Db, StartedAt: dbh.Now, WebSessions: manager,
 			})
 
 			resp, body := getUILaunchTarget(t, ts, issue.UID)
@@ -210,24 +210,18 @@ func TestReadUILaunchTargetHidesDeletedAndArchivedIssues(t *testing.T) {
 	}
 }
 
-type denyingUILaunchHostAccess struct{}
-
-func (denyingUILaunchHostAccess) Authorize(context.Context, httpd.HostAccessRequest) (httpd.HostAccessDecision, error) {
-	return httpd.HostAccessDecision{}, httpd.ErrHostAccessDenied
-}
-
 func TestReadUILaunchTargetHidesHostAccessDenial(t *testing.T) {
-	dbh := openTestDB(t)
-	project, err := dbh.db.CreateProject(t.Context(), "alpha-project")
+	dbh := daemontest.OpenTestDB(t)
+	project, err := dbh.Db.CreateProject(t.Context(), "alpha-project")
 	require.NoError(t, err)
-	issue, _, err := dbh.db.CreateIssue(t.Context(), db.CreateIssueParams{
+	issue, _, err := dbh.Db.CreateIssue(t.Context(), db.CreateIssueParams{
 		ProjectID: project.ID, Title: "Example task", Author: "user-a",
 	})
 	require.NoError(t, err)
 	manager := newUILaunchTestManager(t, dbh, "https://kata.example")
 	server := testenv.NewServer(httpd.Config{
-		DB: dbh.db, StartedAt: dbh.now, WebSessions: manager,
-		HostAccess: denyingUILaunchHostAccess{},
+		DB: dbh.Db, StartedAt: dbh.Now, WebSessions: manager,
+		HostAccess: daemontest.DenyingUILaunchHostAccess{},
 	})
 	ts := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
 		ctx := httpd.WithPrincipal(request.Context(), httpd.Principal{
@@ -257,28 +251,28 @@ func (a scopedUILaunchHostAccess) Authorize(
 }
 
 func TestReadUILaunchTargetConcealsHostResourceState(t *testing.T) {
-	dbh := openTestDB(t)
-	activeProject, err := dbh.db.CreateProject(t.Context(), "active-project")
+	dbh := daemontest.OpenTestDB(t)
+	activeProject, err := dbh.Db.CreateProject(t.Context(), "active-project")
 	require.NoError(t, err)
-	deniedProject, err := dbh.db.CreateProject(t.Context(), "denied-project")
+	deniedProject, err := dbh.Db.CreateProject(t.Context(), "denied-project")
 	require.NoError(t, err)
-	archivedProject, err := dbh.db.CreateProject(t.Context(), "archived-project")
+	archivedProject, err := dbh.Db.CreateProject(t.Context(), "archived-project")
 	require.NoError(t, err)
-	deletedIssue, _, err := dbh.db.CreateIssue(t.Context(), db.CreateIssueParams{
+	deletedIssue, _, err := dbh.Db.CreateIssue(t.Context(), db.CreateIssueParams{
 		ProjectID: activeProject.ID, Title: "Deleted task", Author: "user-a",
 	})
 	require.NoError(t, err)
-	_, _, _, err = dbh.db.SoftDeleteIssue(t.Context(), deletedIssue.ID, "user-a", "")
+	_, _, _, err = dbh.Db.SoftDeleteIssue(t.Context(), deletedIssue.ID, "user-a", "")
 	require.NoError(t, err)
-	deniedIssue, _, err := dbh.db.CreateIssue(t.Context(), db.CreateIssueParams{
+	deniedIssue, _, err := dbh.Db.CreateIssue(t.Context(), db.CreateIssueParams{
 		ProjectID: deniedProject.ID, Title: "Denied task", Author: "user-a",
 	})
 	require.NoError(t, err)
-	archivedIssue, _, err := dbh.db.CreateIssue(t.Context(), db.CreateIssueParams{
+	archivedIssue, _, err := dbh.Db.CreateIssue(t.Context(), db.CreateIssueParams{
 		ProjectID: archivedProject.ID, Title: "Archived task", Author: "user-a",
 	})
 	require.NoError(t, err)
-	_, _, err = dbh.db.RemoveProject(t.Context(), db.RemoveProjectParams{
+	_, _, err = dbh.Db.RemoveProject(t.Context(), db.RemoveProjectParams{
 		ProjectID: archivedProject.ID, Actor: "user-a", Force: true,
 	})
 	require.NoError(t, err)
@@ -287,7 +281,7 @@ func TestReadUILaunchTargetConcealsHostResourceState(t *testing.T) {
 
 	manager := newUILaunchTestManager(t, dbh, "https://kata.example")
 	server := testenv.NewServer(httpd.Config{
-		DB: dbh.db, StartedAt: dbh.now, WebSessions: manager,
+		DB: dbh.Db, StartedAt: dbh.Now, WebSessions: manager,
 		HostAccess: scopedUILaunchHostAccess{deniedProjectID: deniedProject.ID},
 	})
 	ts := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
@@ -314,11 +308,11 @@ func TestReadUILaunchTargetConcealsHostResourceState(t *testing.T) {
 	}
 }
 
-func newUILaunchTestManager(t *testing.T, dbh testDBHandle, origin string) *httpd.WebSessionManager {
+func newUILaunchTestManager(t *testing.T, dbh daemontest.TestDBHandle, origin string) *httpd.WebSessionManager {
 	t.Helper()
 	manager, err := httpd.NewWebSessionManager(httpd.WebSessionManagerConfig{
 		Origin: origin, OriginStable: true, InstanceID: "launch_test",
-		Auth: config.AuthConfig{}, DB: dbh.db,
+		Auth: config.AuthConfig{}, DB: dbh.Db,
 	})
 	require.NoError(t, err)
 	return manager

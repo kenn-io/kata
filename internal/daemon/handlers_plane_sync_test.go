@@ -53,13 +53,13 @@ func planeEnableBody() map[string]any {
 	return map[string]any{"config": map[string]any{"workspace": "example-workspace", "project_id": planeProjectID}}
 }
 func TestPlaneSyncLifecycle(t *testing.T) {
-	d := openTestDB(t)
+	d := daemontest.OpenTestDB(t)
 	ctx := t.Context()
-	p, err := d.db.CreateProject(ctx, "example-project")
+	p, err := d.Db.CreateProject(ctx, "example-project")
 	require.NoError(t, err)
 	f := newLifecyclePlaneFetcher()
 	var wakes, otherWakes atomic.Int32
-	server := daemontest.StartTestServer(t, httpd.Config{DB: d.db, StartedAt: d.now, PlaneSyncFetcher: f, PlaneSyncWake: func() { wakes.Add(1) }, NotionSyncWake: func() { otherWakes.Add(1) }})
+	server := daemontest.StartTestServer(t, httpd.Config{DB: d.Db, StartedAt: d.Now, PlaneSyncFetcher: f, PlaneSyncWake: func() { wakes.Add(1) }, NotionSyncWake: func() { otherWakes.Add(1) }})
 	enable := func(body map[string]any, want int) issueSyncResponseBody {
 		t.Helper()
 		resp, raw := daemontest.PostJSON(t, server, issueSyncEndpoint(p.ID, "plane", "enable"), body)
@@ -95,15 +95,15 @@ func TestPlaneSyncLifecycle(t *testing.T) {
 	resp, raw := daemontest.PostJSON(t, server, issueSyncEndpoint(p.ID, "plane", "once"), map[string]any{})
 	require.Equal(t, 200, resp.StatusCode, string(raw))
 	require.Contains(t, string(raw), "\"created\":1")
-	mapping, err := d.db.ImportMappingBySource(ctx, p.ID, out.Binding.SourceKey, "issue", "work-item:"+planeItemID)
+	mapping, err := d.Db.ImportMappingBySource(ctx, p.ID, out.Binding.SourceKey, "issue", "work-item:"+planeItemID)
 	require.NoError(t, err)
-	issue, err := d.db.IssueByID(ctx, *mapping.IssueID)
+	issue, err := d.Db.IssueByID(ctx, *mapping.IssueID)
 	require.NoError(t, err)
 	require.Equal(t, "Example task", issue.Title)
 	resp, raw = daemontest.PostJSON(t, server, issueSyncEndpoint(p.ID, "plane", "once"), map[string]any{})
 	require.Equal(t, 200, resp.StatusCode, string(raw))
 	require.Contains(t, string(raw), "\"unchanged\":1")
-	resp, raw = getStatusBody(t, server, issueSyncEndpoint(p.ID, "plane", "status"))
+	resp, raw = daemontest.GetStatusBody(t, server, issueSyncEndpoint(p.ID, "plane", "status"))
 	require.Equal(t, 200, resp.StatusCode, string(raw))
 	require.Contains(t, string(raw), "last_success_at")
 	resp, raw = daemontest.PostJSON(t, server, issueSyncEndpoint(p.ID, "plane", "disable"), map[string]any{})
@@ -114,22 +114,22 @@ func TestPlaneSyncLifecycle(t *testing.T) {
 func TestPlaneEnableRejectsBeforeCredentials(t *testing.T) {
 	for _, kind := range []string{"federation", "foreign provider", "bad origin", "unknown config"} {
 		t.Run(kind, func(t *testing.T) {
-			d := openTestDB(t)
+			d := daemontest.OpenTestDB(t)
 			ctx := t.Context()
-			p, err := d.db.CreateProject(ctx, "example-project")
+			p, err := d.Db.CreateProject(ctx, "example-project")
 			require.NoError(t, err)
 			f := newLifecyclePlaneFetcher()
 			f.failure = errors.New("example-secret")
-			cfg := httpd.Config{DB: d.db, PlaneSyncFetcher: f}
+			cfg := httpd.Config{DB: d.Db, PlaneSyncFetcher: f}
 			body := planeEnableBody()
 			want := 400
 			switch kind {
 			case "federation":
-				_, err = d.db.UpsertFederationBinding(ctx, db.FederationBinding{ProjectID: p.ID, Role: db.FederationRoleSpoke, HubURL: "http://127.0.0.1:7373", HubProjectID: 42, HubProjectUID: p.UID, ReplayHorizonEventID: 1, Enabled: true})
+				_, err = d.Db.UpsertFederationBinding(ctx, db.FederationBinding{ProjectID: p.ID, Role: db.FederationRoleSpoke, HubURL: "http://127.0.0.1:7373", HubProjectID: 42, HubProjectUID: p.UID, ReplayHorizonEventID: 1, Enabled: true})
 				require.NoError(t, err)
 				want = 409
 			case "foreign provider":
-				_, err = d.db.UpsertIssueSyncBinding(ctx, db.UpsertIssueSyncBindingParams{ProjectID: p.ID, Provider: "notion", SourceKey: "notion:" + notionSourceID, RemoteID: notionSourceID, DisplayName: "Example tasks", Config: []byte("{}"), IntervalSeconds: 300})
+				_, err = d.Db.UpsertIssueSyncBinding(ctx, db.UpsertIssueSyncBindingParams{ProjectID: p.ID, Provider: "notion", SourceKey: "notion:" + notionSourceID, RemoteID: notionSourceID, DisplayName: "Example tasks", Config: []byte("{}"), IntervalSeconds: 300})
 				require.NoError(t, err)
 			case "bad origin":
 				cfg.PlaneSyncConfig = config.PlaneSyncConfig{APIOrigin: "http://daemon.example"}
@@ -150,8 +150,8 @@ func TestPlaneEnableRejectsBeforeCredentials(t *testing.T) {
 func TestPlaneEnableRemoteFailureAndIdentity(t *testing.T) {
 	for _, kind := range []string{"credentials", "timeout", "project", "states"} {
 		t.Run(kind, func(t *testing.T) {
-			d := openTestDB(t)
-			p, err := d.db.CreateProject(t.Context(), "example-project")
+			d := daemontest.OpenTestDB(t)
+			p, err := d.Db.CreateProject(t.Context(), "example-project")
 			require.NoError(t, err)
 			f := newLifecyclePlaneFetcher()
 			want := 400
@@ -166,22 +166,22 @@ func TestPlaneEnableRemoteFailureAndIdentity(t *testing.T) {
 			case "states":
 				f.states[0].Group = "unknown"
 			}
-			server := daemontest.StartTestServer(t, httpd.Config{DB: d.db, PlaneSyncFetcher: f})
+			server := daemontest.StartTestServer(t, httpd.Config{DB: d.Db, PlaneSyncFetcher: f})
 			resp, raw := daemontest.PostJSON(t, server, issueSyncEndpoint(p.ID, "plane", "enable"), planeEnableBody())
 			require.Equal(t, want, resp.StatusCode, string(raw))
 			require.NotContains(t, string(raw), "example-secret")
-			_, err = d.db.IssueSyncBindingByProject(t.Context(), p.ID)
+			_, err = d.Db.IssueSyncBindingByProject(t.Context(), p.ID)
 			require.ErrorIs(t, err, db.ErrNotFound)
 		})
 	}
 }
 func TestPlaneEnableConcurrentChangeAndOnceProgress(t *testing.T) {
-	d := openTestDB(t)
+	d := daemontest.OpenTestDB(t)
 	ctx := t.Context()
-	p, err := d.db.CreateProject(ctx, "example-project")
+	p, err := d.Db.CreateProject(ctx, "example-project")
 	require.NoError(t, err)
 	f := newLifecyclePlaneFetcher()
-	server := daemontest.StartTestServer(t, httpd.Config{DB: d.db, PlaneSyncFetcher: f})
+	server := daemontest.StartTestServer(t, httpd.Config{DB: d.Db, PlaneSyncFetcher: f})
 	resp, raw := daemontest.PostJSON(t, server, issueSyncEndpoint(p.ID, "plane", "enable"), planeEnableBody())
 	require.Equal(t, 200, resp.StatusCode, string(raw))
 	entered, release := make(chan struct{}), make(chan struct{})
@@ -217,7 +217,7 @@ func TestPlaneEnableConcurrentChangeAndOnceProgress(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("run not reached")
 	}
-	resp, raw = getStatusBody(t, server, issueSyncEndpoint(p.ID, "plane", "status"))
+	resp, raw = daemontest.GetStatusBody(t, server, issueSyncEndpoint(p.ID, "plane", "status"))
 	require.Equal(t, 200, resp.StatusCode, string(raw))
 	var out issueSyncResponseBody
 	decodeJSON(t, raw, &out)

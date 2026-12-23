@@ -173,7 +173,7 @@ func TestSignedFederationRestrictedIngressRoundTrip(t *testing.T) {
 		require.Equal(t, http.StatusPreconditionRequired, headResponse.Code, "HEAD must not bypass required federation signing")
 		// Signed main-listener ingest shares the verified authorization instead of
 		// charging the native host federation admission policy a second time.
-		mainPayload, err := json.Marshal(federationIngestBody())
+		mainPayload, err := json.Marshal(daemontest.FederationIngestBody())
 		require.NoError(t, err)
 		mainPath := daemontest.ProjectPath(project.ID) + "/federation/events:ingest"
 		mainRequest, err := http.NewRequestWithContext(t.Context(), http.MethodPost, base+mainPath, bytes.NewReader(mainPayload))
@@ -499,7 +499,7 @@ func TestOptionalSigningRejectsEmptySignatureHeader(t *testing.T) {
 // Required signing applies to enrollment writes on both listeners, while
 // ordinary daemon authority still authors jobs without a federation signature.
 func TestSignedNativeCronEnrollment(t *testing.T) {
-	env, project, _, definition := nativeCronEnrollmentFixture(t, testenv.WithAuthToken("owner-token"))
+	env, project, _, definition := daemontest.NativeCronEnrollmentFixture(t, testenv.WithAuthToken("owner-token"))
 	synctest.Test(t, func(t *testing.T) {
 		enrollment := daemontest.CreateClaimEnrollment(t, env, project.ID, daemontest.CronHTTPUID(t), "push")
 		t.Setenv("TEST_CRON_SIGNING_KEY", strings.Repeat("c", 64))

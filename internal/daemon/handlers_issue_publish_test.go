@@ -104,7 +104,7 @@ func TestIssuePublishStatusConflictAndResolution(t *testing.T) {
 	default:
 		t.Fatal("resolution audit event was not broadcast")
 	}
-	require.Contains(t, eventTypesFromSink(h.hooks.snapshot()), "issue.publication_resolved")
+	require.Contains(t, daemontest.EventTypesFromSink(h.hooks.Snapshot()), "issue.publication_resolved")
 }
 
 func TestIssuePublishRequiresAttributedPrincipal(t *testing.T) {

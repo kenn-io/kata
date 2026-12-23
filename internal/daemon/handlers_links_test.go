@@ -77,13 +77,13 @@ func (s *relayBoundaryAfterCheckStore) ReplaceParentAndEvents(
 
 func TestCreateLink_HappyPath(t *testing.T) {
 	env := testenv.New(t)
-	pid, a, b := setupTwoIssues(t, env)
+	pid, a, b := daemontest.SetupTwoIssues(t, env)
 	from, err := env.DB.IssueByID(t.Context(), a)
 	require.NoError(t, err)
 	to, err := env.DB.IssueByID(t.Context(), b)
 	require.NoError(t, err)
 
-	out := postLink(t, env, pid, a, "blocks", b)
+	out := daemontest.PostLink(t, env, pid, a, "blocks", b)
 	assert.Equal(t, "blocks", out.Link.Type)
 	assert.Equal(t, from.ShortID, out.Link.From.ShortID)
 	assert.Equal(t, to.ShortID, out.Link.To.ShortID)
@@ -103,22 +103,22 @@ func TestCreateLink_HappyPath(t *testing.T) {
 
 func TestCreateLink_DuplicateIsNoop(t *testing.T) {
 	env := testenv.New(t)
-	pid, a, b := setupTwoIssues(t, env)
-	postLink(t, env, pid, a, "blocks", b)
+	pid, a, b := daemontest.SetupTwoIssues(t, env)
+	daemontest.PostLink(t, env, pid, a, "blocks", b)
 
-	out := postLink(t, env, pid, a, "blocks", b)
+	out := daemontest.PostLink(t, env, pid, a, "blocks", b)
 	assert.Nil(t, out.Event, "duplicate link is no-op (event:null)")
 	assert.False(t, out.Changed)
 }
 
 func TestCreateLink_RelatedCanonicalizesOrder(t *testing.T) {
 	env := testenv.New(t)
-	pid, a, b := setupTwoIssues(t, env) // a < b
+	pid, a, b := daemontest.SetupTwoIssues(t, env) // a < b
 	aIss, err := env.DB.IssueByID(t.Context(), a)
 	require.NoError(t, err)
 	bIss, err := env.DB.IssueByID(t.Context(), b)
 	require.NoError(t, err)
-	out := postLink(t, env, pid, b, "related", a) // user passes b → a
+	out := daemontest.PostLink(t, env, pid, b, "related", a) // user passes b → a
 	assert.Equal(t, "related", out.Link.Type)
 	assert.Equal(t, aIss.ShortID, out.Link.From.ShortID, "canonical: from is lower-numbered side")
 	assert.Equal(t, bIss.ShortID, out.Link.To.ShortID)
@@ -131,14 +131,14 @@ func TestCreateLink_RelatedCanonicalizesOrder(t *testing.T) {
 // canonical relationship; the event records the user's action.
 func TestCreateLink_RelatedEventAttributionIsURLIssue(t *testing.T) {
 	env := testenv.New(t)
-	pid, a, b := setupTwoIssues(t, env) // a < b
+	pid, a, b := daemontest.SetupTwoIssues(t, env) // a < b
 	aIss, err := env.DB.IssueByID(t.Context(), a)
 	require.NoError(t, err)
 	bIss, err := env.DB.IssueByID(t.Context(), b)
 	require.NoError(t, err)
 	// POST from b (higher-numbered) targeting a. Storage canonicalizes
 	// to (a→b), but the event must still be attributed to issue b.
-	out := postLink(t, env, pid, b, "related", a)
+	out := daemontest.PostLink(t, env, pid, b, "related", a)
 	require.NotNil(t, out.Event)
 	assert.Equal(t, "issue.linked", out.Event.Type)
 
@@ -168,12 +168,12 @@ func TestCreateLink_RelatedEventAttributionIsURLIssue(t *testing.T) {
 
 func TestCreateLink_ParentAlreadySetIs409(t *testing.T) {
 	env := testenv.New(t)
-	pid, child, p1 := setupTwoIssues(t, env)
-	p2 := createIssueViaHTTP(t, env, pid, "p2")
-	postLink(t, env, pid, child, "parent", p1)
+	pid, child, p1 := daemontest.SetupTwoIssues(t, env)
+	p2 := daemontest.CreateIssueViaHTTP(t, env, pid, "p2")
+	daemontest.PostLink(t, env, pid, child, "parent", p1)
 
-	p2Ref := refForIssue(t, env, p2)
-	resp, _ := postLinkRaw(t, env, pid, child, map[string]any{
+	p2Ref := daemontest.RefForIssue(t, env, p2)
+	resp, _ := daemontest.PostLinkRaw(t, env, pid, child, map[string]any{
 		"actor":  "tester",
 		"type":   "parent",
 		"to_ref": p2Ref,
@@ -183,13 +183,13 @@ func TestCreateLink_ParentAlreadySetIs409(t *testing.T) {
 
 func TestCreateLink_ParentReplaceSwapsParent(t *testing.T) {
 	env := testenv.New(t)
-	pid, child, p1 := setupTwoIssues(t, env)
-	p2 := createIssueViaHTTP(t, env, pid, "p2")
-	postLink(t, env, pid, child, "parent", p1)
+	pid, child, p1 := daemontest.SetupTwoIssues(t, env)
+	p2 := daemontest.CreateIssueViaHTTP(t, env, pid, "p2")
+	daemontest.PostLink(t, env, pid, child, "parent", p1)
 
 	p2Iss, err := env.DB.IssueByID(t.Context(), p2)
 	require.NoError(t, err)
-	resp, out := postLinkRaw(t, env, pid, child, map[string]any{
+	resp, out := daemontest.PostLinkRaw(t, env, pid, child, map[string]any{
 		"actor":   "tester",
 		"type":    "parent",
 		"to_ref":  p2Iss.ShortID,
@@ -201,23 +201,23 @@ func TestCreateLink_ParentReplaceSwapsParent(t *testing.T) {
 
 func TestCreateLink_ParentReplaceKeepsOldParentWhenRelayBoundaryRejectsNewParent(t *testing.T) {
 	env := testenv.New(t)
-	projectID, childID, oldParentID := setupTwoIssues(t, env)
+	projectID, childID, oldParentID := daemontest.SetupTwoIssues(t, env)
 	project, err := env.DB.ProjectByID(t.Context(), projectID)
 	require.NoError(t, err)
 	enableTestRelayBoundary(t, env, project)
 	newProject, err := env.DB.CreateProject(t.Context(), "unshared-project")
 	require.NoError(t, err)
-	newParentID := createIssueViaHTTP(t, env, newProject.ID, "unshared parent")
+	newParentID := daemontest.CreateIssueViaHTTP(t, env, newProject.ID, "unshared parent")
 	oldParent, err := env.DB.IssueByID(t.Context(), oldParentID)
 	require.NoError(t, err)
 	newParent, err := env.DB.IssueByID(t.Context(), newParentID)
 	require.NoError(t, err)
-	postLink(t, env, projectID, childID, "parent", oldParentID)
+	daemontest.PostLink(t, env, projectID, childID, "parent", oldParentID)
 	var beforeUnlinks int
 	require.NoError(t, env.DB.QueryRowContext(t.Context(),
 		`SELECT COUNT(*) FROM events WHERE project_id=? AND type='issue.unlinked'`, projectID).Scan(&beforeUnlinks))
 
-	resp, raw := daemontest.EnvDoRaw(t, env, http.MethodPost, issuePath(projectID, childID, "links"), map[string]any{
+	resp, raw := daemontest.EnvDoRaw(t, env, http.MethodPost, daemontest.IssuePath(projectID, childID, "links"), map[string]any{
 		"actor": "tester", "type": "parent",
 		"to_ref": newProject.Name + "#" + newParent.ShortID, "replace": true,
 	}, nil)
@@ -234,15 +234,15 @@ func TestCreateLink_ParentReplaceKeepsOldParentWhenRelayBoundaryRejectsNewParent
 
 func TestCreateLink_ParentReplaceKeepsOldParentWhenRelayBoundaryChangesAfterPreflight(t *testing.T) {
 	env := testenv.New(t)
-	projectID, childID, oldParentID := setupTwoIssues(t, env)
+	projectID, childID, oldParentID := daemontest.SetupTwoIssues(t, env)
 	project, err := env.DB.ProjectByID(t.Context(), projectID)
 	require.NoError(t, err)
 	newProject, err := env.DB.CreateProject(t.Context(), "unshared-project")
 	require.NoError(t, err)
-	newParentID := createIssueViaHTTP(t, env, newProject.ID, "unshared parent")
+	newParentID := daemontest.CreateIssueViaHTTP(t, env, newProject.ID, "unshared parent")
 	newParent, err := env.DB.IssueByID(t.Context(), newParentID)
 	require.NoError(t, err)
-	postLink(t, env, projectID, childID, "parent", oldParentID)
+	daemontest.PostLink(t, env, projectID, childID, "parent", oldParentID)
 
 	rootUID, err := katauid.New()
 	require.NoError(t, err)
@@ -279,7 +279,7 @@ func TestCreateLink_ParentReplaceKeepsOldParentWhenRelayBoundaryChangesAfterPref
 	t.Cleanup(httpServer.Close)
 	raceEnv := *env
 	raceEnv.URL = httpServer.URL
-	resp, raw := daemontest.EnvDoRaw(t, &raceEnv, http.MethodPost, issuePath(projectID, childID, "links"), map[string]any{
+	resp, raw := daemontest.EnvDoRaw(t, &raceEnv, http.MethodPost, daemontest.IssuePath(projectID, childID, "links"), map[string]any{
 		"actor": "tester", "type": "parent",
 		"to_ref": newProject.Name + "#" + newParent.ShortID, "replace": true,
 	}, nil)
@@ -297,12 +297,12 @@ func TestCreateLink_ParentReplaceKeepsOldParentWhenRelayBoundaryChangesAfterPref
 
 func TestCreateLink_ParentReplaceUnlinkEventPointsToOldParent(t *testing.T) {
 	env := testenv.New(t)
-	pid, child, p1 := setupTwoIssues(t, env)
-	p2 := createIssueViaHTTP(t, env, pid, "p2")
-	postLink(t, env, pid, child, "parent", p1)
+	pid, child, p1 := daemontest.SetupTwoIssues(t, env)
+	p2 := daemontest.CreateIssueViaHTTP(t, env, pid, "p2")
+	daemontest.PostLink(t, env, pid, child, "parent", p1)
 
-	p2Ref := refForIssue(t, env, p2)
-	resp, _ := postLinkRaw(t, env, pid, child, map[string]any{
+	p2Ref := daemontest.RefForIssue(t, env, p2)
+	resp, _ := daemontest.PostLinkRaw(t, env, pid, child, map[string]any{
 		"actor":   "tester",
 		"type":    "parent",
 		"to_ref":  p2Ref,
@@ -318,7 +318,7 @@ func TestCreateLink_ParentReplaceUnlinkEventPointsToOldParent(t *testing.T) {
 	var pl struct {
 		ToShortID string `json:"to_short_id"`
 	}
-	require.NoError(t, json.Unmarshal([]byte(lastEventPayload(t, env, pid, "issue.unlinked")), &pl))
+	require.NoError(t, json.Unmarshal([]byte(daemontest.LastEventPayload(t, env, pid, "issue.unlinked")), &pl))
 	assert.Equal(t, p1Iss.ShortID, pl.ToShortID, "unlink event must reference the old parent's short_id")
 }
 
@@ -330,11 +330,11 @@ func TestCreateLink_ParentReplaceUnlinkEventPointsToOldParent(t *testing.T) {
 // event exists, and the original parent link is still attached.
 func TestCreateLink_ParentReplaceSelfLinkLeavesNoMutation(t *testing.T) {
 	env := testenv.New(t)
-	pid, child, p1 := setupTwoIssues(t, env)
-	postLink(t, env, pid, child, "parent", p1)
+	pid, child, p1 := daemontest.SetupTwoIssues(t, env)
+	daemontest.PostLink(t, env, pid, child, "parent", p1)
 
-	childRef := refForIssue(t, env, child)
-	resp, _ := postLinkRaw(t, env, pid, child, map[string]any{
+	childRef := daemontest.RefForIssue(t, env, child)
+	resp, _ := daemontest.PostLinkRaw(t, env, pid, child, map[string]any{
 		"actor":   "tester",
 		"type":    "parent",
 		"to_ref":  childRef,
@@ -371,8 +371,8 @@ func TestCreateLink_ParentReplaceSelfLinkLeavesNoMutation(t *testing.T) {
 // c's parent is still p1.
 func TestCreateLink_ParentReplaceCycleLeavesNoMutation(t *testing.T) {
 	env := testenv.New(t)
-	pid, c, p1 := setupTwoIssues(t, env)
-	d := createIssueViaHTTP(t, env, pid, "d")
+	pid, c, p1 := daemontest.SetupTwoIssues(t, env)
+	d := daemontest.CreateIssueViaHTTP(t, env, pid, "d")
 	cIss, err := env.DB.IssueByID(t.Context(), c)
 	require.NoError(t, err)
 	p1Iss, err := env.DB.IssueByID(t.Context(), p1)
@@ -380,8 +380,8 @@ func TestCreateLink_ParentReplaceCycleLeavesNoMutation(t *testing.T) {
 	dIss, err := env.DB.IssueByID(t.Context(), d)
 	require.NoError(t, err)
 
-	postLink(t, env, pid, c, "parent", p1) // c's parent = p1
-	postLink(t, env, pid, d, "parent", c)  // d's parent = c (d descends from c)
+	daemontest.PostLink(t, env, pid, c, "parent", p1) // c's parent = p1
+	daemontest.PostLink(t, env, pid, d, "parent", c)  // d's parent = c (d descends from c)
 
 	resp, raw := daemontest.EnvDoRaw(t, env, http.MethodPost,
 		daemontest.IssuePathRef(pid, cIss.ShortID, "links"), map[string]any{
@@ -419,9 +419,9 @@ func TestCreateLink_ParentReplaceCycleLeavesNoMutation(t *testing.T) {
 
 func TestCreateLink_BlankActorIs400(t *testing.T) {
 	env := testenv.New(t)
-	pid, a, b := setupTwoIssues(t, env)
-	bRef := refForIssue(t, env, b)
-	resp, _ := postLinkRaw(t, env, pid, a, map[string]any{
+	pid, a, b := daemontest.SetupTwoIssues(t, env)
+	bRef := daemontest.RefForIssue(t, env, b)
+	resp, _ := daemontest.PostLinkRaw(t, env, pid, a, map[string]any{
 		"actor":  "   ",
 		"type":   "blocks",
 		"to_ref": bRef,
@@ -431,17 +431,17 @@ func TestCreateLink_BlankActorIs400(t *testing.T) {
 
 func TestDeleteLink_BlankActorIs400(t *testing.T) {
 	env := testenv.New(t)
-	pid, a, b := setupTwoIssues(t, env)
-	created := postLink(t, env, pid, a, "blocks", b)
-	resp, _ := deleteLinkAs(t, env, pid, a, "  ", created.Link.ID)
+	pid, a, b := daemontest.SetupTwoIssues(t, env)
+	created := daemontest.PostLink(t, env, pid, a, "blocks", b)
+	resp, _ := daemontest.DeleteLinkAs(t, env, pid, a, "  ", created.Link.ID)
 	assert.Equal(t, 400, resp.StatusCode)
 }
 
 func TestCreateLink_SelfLinkIs400(t *testing.T) {
 	env := testenv.New(t)
-	pid, a, _ := setupTwoIssues(t, env)
-	aRef := refForIssue(t, env, a)
-	resp, _ := postLinkRaw(t, env, pid, a, map[string]any{
+	pid, a, _ := daemontest.SetupTwoIssues(t, env)
+	aRef := daemontest.RefForIssue(t, env, a)
+	resp, _ := daemontest.PostLinkRaw(t, env, pid, a, map[string]any{
 		"actor":  "tester",
 		"type":   "blocks",
 		"to_ref": aRef,
@@ -451,10 +451,10 @@ func TestCreateLink_SelfLinkIs400(t *testing.T) {
 
 func TestDeleteLink_RemovesAndEmitsUnlink(t *testing.T) {
 	env := testenv.New(t)
-	pid, a, b := setupTwoIssues(t, env)
-	created := postLink(t, env, pid, a, "blocks", b)
+	pid, a, b := daemontest.SetupTwoIssues(t, env)
+	created := daemontest.PostLink(t, env, pid, a, "blocks", b)
 
-	resp, out := deleteLink(t, env, pid, a, created.Link.ID)
+	resp, out := daemontest.DeleteLink(t, env, pid, a, created.Link.ID)
 	require.Equal(t, 200, resp.StatusCode)
 	require.NotNil(t, out.Event)
 	assert.Equal(t, "issue.unlinked", out.Event.Type)
@@ -467,18 +467,18 @@ func TestDeleteLink_RemovesAndEmitsUnlink(t *testing.T) {
 // emitting a misattributed unlink event.
 func TestDeleteLink_NotAttachedToURLIssueIs404(t *testing.T) {
 	env := testenv.New(t)
-	pid, a, b := setupTwoIssues(t, env)
-	c := createIssueViaHTTP(t, env, pid, "c")
-	created := postLink(t, env, pid, a, "blocks", b)
+	pid, a, b := daemontest.SetupTwoIssues(t, env)
+	c := daemontest.CreateIssueViaHTTP(t, env, pid, "c")
+	created := daemontest.PostLink(t, env, pid, a, "blocks", b)
 
-	resp, _ := deleteLink(t, env, pid, c, created.Link.ID)
+	resp, _ := daemontest.DeleteLink(t, env, pid, c, created.Link.ID)
 	assert.Equal(t, 404, resp.StatusCode)
 }
 
 func TestDeleteLink_AbsentIs200NoOp(t *testing.T) {
 	env := testenv.New(t)
-	pid, a, _ := setupTwoIssues(t, env)
-	resp, out := deleteLink(t, env, pid, a, 9999)
+	pid, a, _ := daemontest.SetupTwoIssues(t, env)
+	resp, out := daemontest.DeleteLink(t, env, pid, a, 9999)
 	require.Equal(t, 200, resp.StatusCode)
 	assert.Nil(t, out.Event)
 	assert.False(t, out.Changed)
@@ -491,20 +491,20 @@ func TestDeleteLink_AbsentIs200NoOp(t *testing.T) {
 // regardless of which side the stored link row's columns hold.
 func TestDeleteLink_EventPayloadOrientsFromURLIssue(t *testing.T) {
 	env := testenv.New(t)
-	pid, a, b := setupTwoIssues(t, env)
+	pid, a, b := daemontest.SetupTwoIssues(t, env)
 	aIss, err := env.DB.IssueByID(t.Context(), a)
 	require.NoError(t, err)
 	bIss, err := env.DB.IssueByID(t.Context(), b)
 	require.NoError(t, err)
 
 	// Create link A→B (blocks). Stored as from=A, to=B in the link row.
-	created := postLink(t, env, pid, a, "blocks", b)
+	created := daemontest.PostLink(t, env, pid, a, "blocks", b)
 
 	// DELETE from B's URL. Even though the stored link has from=A, the
 	// event payload must orient from the URL issue (B), so:
 	//   from_short_id == B (URL)
 	//   to_short_id   == A (peer)
-	resp, _ := deleteLink(t, env, pid, b, created.Link.ID)
+	resp, _ := daemontest.DeleteLink(t, env, pid, b, created.Link.ID)
 	require.Equal(t, 200, resp.StatusCode)
 
 	var pl struct {
@@ -515,7 +515,7 @@ func TestDeleteLink_EventPayloadOrientsFromURLIssue(t *testing.T) {
 		LinkFromUID string `json:"link_from_uid"`
 		LinkToUID   string `json:"link_to_uid"`
 	}
-	require.NoError(t, json.Unmarshal([]byte(lastEventPayload(t, env, pid, "issue.unlinked")), &pl))
+	require.NoError(t, json.Unmarshal([]byte(daemontest.LastEventPayload(t, env, pid, "issue.unlinked")), &pl))
 	assert.Equal(t, bIss.ShortID, pl.FromShortID, "from_short_id must be the URL issue (B)")
 	assert.Equal(t, aIss.ShortID, pl.ToShortID, "to_short_id must be the peer (A)")
 	assert.Equal(t, bIss.UID, pl.FromUID, "from_uid must be the URL issue (B)")
@@ -571,7 +571,7 @@ func TestCreateLink_ArchivedPeerIs409(t *testing.T) {
 // message (a is the child whose parent is being set).
 func TestCreateLink_SameProjectParentCycleParity(t *testing.T) {
 	env := testenv.New(t)
-	pid, a, b := setupTwoIssues(t, env)
+	pid, a, b := daemontest.SetupTwoIssues(t, env)
 	aIss, err := env.DB.IssueByID(t.Context(), a)
 	require.NoError(t, err)
 	bIss, err := env.DB.IssueByID(t.Context(), b)
@@ -654,16 +654,16 @@ func TestHTTPLinkServerBoundary(t *testing.T) {
 	to, _, err := env.DB.CreateIssue(ctx, db.CreateIssueParams{ProjectID: b.ID, Title: "B", Author: "tester"})
 	require.NoError(t, err)
 	payload := map[string]any{"actor": "tester", "type": "blocks", "to_ref": to.UID}
-	var first linkResp
-	resp := envDoJSON(t, env, http.MethodPost, daemontest.IssuePathRef(a.ID, from.ShortID, "links"), payload, &first)
+	var first daemontest.LinkResp
+	resp := daemontest.EnvDoJSON(t, env, http.MethodPost, daemontest.IssuePathRef(a.ID, from.ShortID, "links"), payload, &first)
 	require.Equal(t, http.StatusOK, resp.StatusCode)
 	require.True(t, first.Changed)
 	_, err = env.DB.UpsertFederationBinding(ctx, db.FederationBinding{ProjectID: b.ID, Role: db.FederationRoleSpoke, HubURL: "https://hub.example", HubProjectID: b.ID, HubProjectUID: b.UID, Actor: "tester", Enabled: true, PushEnabled: true})
 	require.NoError(t, err)
 	before, err := env.DB.EventsAfter(ctx, db.EventsAfterParams{ProjectID: a.ID, Limit: 100})
 	require.NoError(t, err)
-	var duplicate linkResp
-	resp = envDoJSON(t, env, http.MethodPost, daemontest.IssuePathRef(a.ID, from.ShortID, "links"), payload, &duplicate)
+	var duplicate daemontest.LinkResp
+	resp = daemontest.EnvDoJSON(t, env, http.MethodPost, daemontest.IssuePathRef(a.ID, from.ShortID, "links"), payload, &duplicate)
 	require.Equal(t, http.StatusOK, resp.StatusCode)
 	require.False(t, duplicate.Changed)
 	require.Equal(t, first.Link.ID, duplicate.Link.ID)
@@ -748,13 +748,13 @@ func TestHTTPLinkServerBoundaryEditAndParentReplace(t *testing.T) {
 
 func TestCreateIssueWithLinks_RelayBoundaryRefusalCode(t *testing.T) {
 	env := testenv.New(t)
-	projectID, _, _ := setupTwoIssues(t, env)
+	projectID, _, _ := daemontest.SetupTwoIssues(t, env)
 	project, err := env.DB.ProjectByID(t.Context(), projectID)
 	require.NoError(t, err)
 	enableTestRelayBoundary(t, env, project)
 	other, err := env.DB.CreateProject(t.Context(), "unshared-project")
 	require.NoError(t, err)
-	otherIssueID := createIssueViaHTTP(t, env, other.ID, "unshared")
+	otherIssueID := daemontest.CreateIssueViaHTTP(t, env, other.ID, "unshared")
 	otherIssue, err := env.DB.IssueByID(t.Context(), otherIssueID)
 	require.NoError(t, err)
 
@@ -779,17 +779,17 @@ func linkErrorCode(t *testing.T, raw []byte) string {
 
 func TestCreateLink_RelayBoundaryRefusalCode(t *testing.T) {
 	env := testenv.New(t)
-	projectID, childID, _ := setupTwoIssues(t, env)
+	projectID, childID, _ := daemontest.SetupTwoIssues(t, env)
 	project, err := env.DB.ProjectByID(t.Context(), projectID)
 	require.NoError(t, err)
 	enableTestRelayBoundary(t, env, project)
 	other, err := env.DB.CreateProject(t.Context(), "unshared-project")
 	require.NoError(t, err)
-	otherIssueID := createIssueViaHTTP(t, env, other.ID, "unshared")
+	otherIssueID := daemontest.CreateIssueViaHTTP(t, env, other.ID, "unshared")
 	otherIssue, err := env.DB.IssueByID(t.Context(), otherIssueID)
 	require.NoError(t, err)
 
-	resp, raw := daemontest.EnvDoRaw(t, env, http.MethodPost, issuePath(projectID, childID, "links"), map[string]any{
+	resp, raw := daemontest.EnvDoRaw(t, env, http.MethodPost, daemontest.IssuePath(projectID, childID, "links"), map[string]any{
 		"actor": "tester", "type": "related", "to_ref": other.Name + "#" + otherIssue.ShortID,
 	}, nil)
 	require.Equal(t, http.StatusConflict, resp.StatusCode, string(raw))

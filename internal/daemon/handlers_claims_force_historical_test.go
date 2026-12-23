@@ -16,7 +16,7 @@ import (
 func movedForceReleaseFixture(t *testing.T, sourceFederated bool) (*testenv.Env, db.Project, db.Project, db.Issue) {
 	t.Helper()
 	env := testenv.New(t, testenv.WithAuthToken("owner-token"))
-	source, target, issue := seedMovePair(t, env)
+	source, target, issue := daemontest.SeedMovePair(t, env)
 	_, err := env.DB.MoveIssueProject(t.Context(), db.MoveIssueProjectIn{IssueID: issue.ID, FromProjectID: source.ID, ToProjectID: target.ID, IfMatchRev: issue.Revision, Actor: "worker"})
 	require.NoError(t, err)
 	projects := []db.Project{target}
@@ -27,7 +27,7 @@ func movedForceReleaseFixture(t *testing.T, sourceFederated bool) (*testenv.Env,
 		_, err := env.DB.EnableProjectFederation(t.Context(), project.ID, "worker")
 		require.NoError(t, err)
 	}
-	_, err = env.DB.AcquireClaim(t.Context(), db.AcquireClaimParams{ProjectID: target.ID, IssueRef: issue.UID, Principal: claimGatePrincipal(env, "other-holder"), ClaimKind: "hard", Now: time.Now()})
+	_, err = env.DB.AcquireClaim(t.Context(), db.AcquireClaimParams{ProjectID: target.ID, IssueRef: issue.UID, Principal: daemontest.ClaimGatePrincipal(env, "other-holder"), ClaimKind: "hard", Now: time.Now()})
 	require.NoError(t, err)
 	return env, source, target, issue
 }
@@ -48,7 +48,7 @@ func TestMovedIssueForceReleaseUsesCurrentHub(t *testing.T) {
 					ref = issue.UID
 				}
 				var result daemontest.ClaimResponseBody
-				response := claimPost(t, env, source.ID, ref, "force_release", map[string]any{"actor": "administrator", "reason": "handoff"}, daemontest.Bearer("owner-token"), &result)
+				response := daemontest.ClaimPost(t, env, source.ID, ref, "force_release", map[string]any{"actor": "administrator", "reason": "handoff"}, daemontest.Bearer("owner-token"), &result)
 				require.Equal(t, http.StatusOK, response.StatusCode)
 				require.True(t, result.Granted)
 				require.NotNil(t, result.Claim)
@@ -70,10 +70,10 @@ func TestMovedIssueForceReleaseUsesCurrentHub(t *testing.T) {
 
 func TestMovedIssueLeaseStealThroughHistoricalRef(t *testing.T) {
 	env, source, target, issue := movedForceReleaseFixture(t, false)
-	response := claimPost(t, env, source.ID, issue.ShortID, "force_release", map[string]any{"actor": "new-holder", "reason": "handoff"}, daemontest.Bearer("owner-token"), nil)
+	response := daemontest.ClaimPost(t, env, source.ID, issue.ShortID, "force_release", map[string]any{"actor": "new-holder", "reason": "handoff"}, daemontest.Bearer("owner-token"), nil)
 	require.Equal(t, http.StatusOK, response.StatusCode)
 	var result daemontest.ClaimResponseBody
-	response = claimPost(t, env, source.ID, issue.ShortID, "claim", map[string]any{"holder": "new-holder", "claim_kind": "hard"}, daemontest.Bearer("owner-token"), &result)
+	response = daemontest.ClaimPost(t, env, source.ID, issue.ShortID, "claim", map[string]any{"holder": "new-holder", "claim_kind": "hard"}, daemontest.Bearer("owner-token"), &result)
 	require.Equal(t, http.StatusOK, response.StatusCode)
 	require.True(t, result.Granted)
 	status, err := env.DB.ClaimStatusReadOnly(t.Context(), target.ID, issue.UID, time.Now())
@@ -95,7 +95,7 @@ func TestMovedIssueForceReleaseRecoversSoftDeletedHardLease(t *testing.T) {
 		map[string]string{"actor": "new-holder"}, daemontest.Bearer("owner-token"))
 	daemontest.AssertAPIError(t, response.StatusCode, raw, http.StatusConflict, "claim_denied")
 
-	response, raw = daemontest.EnvDoRaw(t, env, http.MethodPost, claimActionPath(source.ID, issue.ShortID, "force_release"),
+	response, raw = daemontest.EnvDoRaw(t, env, http.MethodPost, daemontest.ClaimActionPath(source.ID, issue.ShortID, "force_release"),
 		map[string]string{"actor": "administrator", "reason": "unavailable holder recovery"}, daemontest.Bearer("owner-token"))
 	require.Equal(t, http.StatusOK, response.StatusCode, string(raw))
 	response, raw = daemontest.EnvDoRaw(t, env, http.MethodPost, restorePath,

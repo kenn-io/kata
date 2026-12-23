@@ -32,7 +32,7 @@ func cronTombstoneDefinition(t *testing.T, env *testenv.Env, tc cronTombstoneCas
 	t.Helper()
 	project := daemontest.SeedProject(t, env, "example-project")
 	path := fmt.Sprintf("/api/v1/projects/%d/cron/%s", project.ID, tc.kind)
-	status, raw := cronHTTP(t, env, http.MethodPost, path, map[string]any{"actor": "worker", "name": "Inspect", "definition": tc.definition})
+	status, raw := daemontest.CronHTTP(t, env, http.MethodPost, path, map[string]any{"actor": "worker", "name": "Inspect", "definition": tc.definition})
 	require.Equalf(t, http.StatusCreated, status, "%s", raw)
 	created := decodeCronTombstone(t, tc, raw)
 	return path + "/" + created.UID, created
@@ -61,13 +61,13 @@ func requireCronStateConflict(t *testing.T, env *testenv.Env, tc cronTombstoneCa
 	before, err := env.DB.MaxEventID(t.Context())
 	require.NoError(t, err)
 	action := map[string]any{"actor": "worker", "expected_event_uid": current.DefinitionEventUID}
-	status, raw := cronHTTP(t, env, method, actionPath, action)
+	status, raw := daemontest.CronHTTP(t, env, method, actionPath, action)
 	require.Equalf(t, http.StatusConflict, status, "%s", raw)
 	require.Contains(t, string(raw), "cron_conflict")
 	after, err := env.DB.MaxEventID(t.Context())
 	require.NoError(t, err)
 	require.Equal(t, before, after, "a refused lifecycle change emits no event")
-	status, raw = cronHTTP(t, env, http.MethodGet, itemPath, nil)
+	status, raw = daemontest.CronHTTP(t, env, http.MethodGet, itemPath, nil)
 	require.Equalf(t, http.StatusOK, status, "%s", raw)
 	require.Equal(t, current, decodeCronTombstone(t, tc, raw), "a refused lifecycle change leaves the definition unchanged")
 }
@@ -91,7 +91,7 @@ func TestCronDeleteDeletedDefinitionConflicts(t *testing.T) {
 		t.Run(tc.field, func(t *testing.T) {
 			env := testenv.New(t, testenv.WithAuthToken("tok"))
 			path, live := cronTombstoneDefinition(t, env, tc)
-			status, raw := cronHTTP(t, env, http.MethodDelete, path, map[string]any{"actor": "worker", "expected_event_uid": live.DefinitionEventUID})
+			status, raw := daemontest.CronHTTP(t, env, http.MethodDelete, path, map[string]any{"actor": "worker", "expected_event_uid": live.DefinitionEventUID})
 			require.Equalf(t, http.StatusOK, status, "%s", raw)
 			deleted := decodeCronTombstone(t, tc, raw)
 			require.NotNil(t, deleted.DeletedAt)

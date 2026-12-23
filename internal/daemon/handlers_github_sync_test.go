@@ -243,7 +243,7 @@ func TestGitHubSyncHandlers_EnableValidatesStoresStableSourceAndWakesRunner(t *t
 	assert.Equal(t, out.Binding.DisplayName, stored.DisplayName)
 	assert.JSONEq(t, `{"host":"github.com","owner":"example-owner","repo":"example-repo-renamed","repo_id":12345,"title_prefix":true}`, string(stored.Config))
 	daemontest.AssertNoReceive(t, sub.Ch, 50*time.Millisecond, "enable should not broadcast normal events") //nolint:kennlint // deadlinetest: bounded absence checks that enable should not broadcast normal events
-	assert.Empty(t, h.hooks.snapshot(), "enable should not enqueue hook events")
+	assert.Empty(t, h.hooks.Snapshot(), "enable should not enqueue hook events")
 }
 
 func TestIssueSyncHandlers_EnableGitHubUsesProviderNeutralContract(t *testing.T) {
@@ -393,7 +393,7 @@ func TestGitHubSyncHandlers_StatusReturnsDisabledAndMissingStates(t *testing.T) 
 		_, err := h.store.DisableIssueSyncBinding(t.Context(), h.project.ID)
 		require.NoError(t, err)
 
-		resp, body := getStatusBody(t, h.server, githubSyncEndpoint(h.project.ID, "status"))
+		resp, body := daemontest.GetStatusBody(t, h.server, githubSyncEndpoint(h.project.ID, "status"))
 		require.Equalf(t, http.StatusOK, resp.StatusCode, "status: %s", string(body))
 
 		var out issueSyncResponseBody
@@ -408,7 +408,7 @@ func TestGitHubSyncHandlers_StatusReturnsDisabledAndMissingStates(t *testing.T) 
 	t.Run("missing binding reports not enabled", func(t *testing.T) {
 		h := newGitHubSyncHandlerHarness(t)
 
-		resp, body := getStatusBody(t, h.server, githubSyncEndpoint(h.project.ID, "status"))
+		resp, body := daemontest.GetStatusBody(t, h.server, githubSyncEndpoint(h.project.ID, "status"))
 		require.Equalf(t, http.StatusOK, resp.StatusCode, "status: %s", string(body))
 
 		var out issueSyncResponseBody
@@ -473,7 +473,7 @@ func TestGitHubSyncHandlers_OnceRunsSyncAndBroadcastsImportEvents(t *testing.T) 
 	assert.Equal(t, []string{"issue.created", "issue.commented"}, []string{first.Event.Type, second.Event.Type})
 	assert.Equal(t, []string{"github-sync", "github-sync"}, []string{first.Event.Actor, second.Event.Actor})
 
-	hookEvents := h.hooks.snapshot()
+	hookEvents := h.hooks.Snapshot()
 	require.Len(t, hookEvents, 2)
 	assert.Equal(t, []string{"issue.created", "issue.commented"}, []string{hookEvents[0].Type, hookEvents[1].Type})
 	assert.Equal(t, []string{"github-sync", "github-sync"}, []string{hookEvents[0].Actor, hookEvents[1].Actor})
@@ -619,7 +619,7 @@ type gitHubSyncHandlerHarness struct {
 	project       db.Project
 	fetcher       *fakeGitHubSyncFetcher
 	broadcaster   *httpd.EventBroadcaster
-	hooks         *recordingSink
+	hooks         *daemontest.RecordingSink
 	mu            sync.Mutex
 	wakes         int
 	runnerRuns    int
@@ -652,15 +652,15 @@ func newGitHubSyncHandlerHarnessWithFakeRunner(t *testing.T) *gitHubSyncHandlerH
 
 func newGitHubSyncHandlerHarnessWithOpts(t *testing.T, opts gitHubSyncHarnessOpts) *gitHubSyncHandlerHarness {
 	t.Helper()
-	d := openTestDB(t)
-	project, err := d.db.CreateProject(t.Context(), "spoke-project")
+	d := daemontest.OpenTestDB(t)
+	project, err := d.Db.CreateProject(t.Context(), "spoke-project")
 	require.NoError(t, err)
 	h := &gitHubSyncHandlerHarness{
-		store:       d.db,
+		store:       d.Db,
 		project:     project,
 		fetcher:     &fakeGitHubSyncFetcher{},
 		broadcaster: httpd.NewEventBroadcaster(),
-		hooks:       &recordingSink{},
+		hooks:       &daemontest.RecordingSink{},
 	}
 	h.fetcher.repo = githubsync.Repository{
 		NodeID:   "R_exampleNode",
@@ -669,8 +669,8 @@ func newGitHubSyncHandlerHarnessWithOpts(t *testing.T, opts gitHubSyncHarnessOpt
 	}
 	cfg := httpd.Config{
 		GitHubSyncProgress:       opts.progress,
-		DB:                       d.db,
-		StartedAt:                d.now,
+		DB:                       d.Db,
+		StartedAt:                d.Now,
 		Broadcaster:              h.broadcaster,
 		Hooks:                    h.hooks,
 		GitHubSyncWake:           h.wake,
@@ -747,7 +747,7 @@ func (h *gitHubSyncHandlerHarness) mustUpsertBinding(t *testing.T, enabled bool)
 		SourceKey:       "github:R_exampleNode",
 		RemoteID:        "R_exampleNode",
 		DisplayName:     "example-owner/example-repo",
-		Config:          mustDaemonGitHubSyncConfig(t, "github.com", "example-owner", "example-repo", 12345),
+		Config:          daemontest.MustDaemonGitHubSyncConfig(t, "github.com", "example-owner", "example-repo", 12345),
 		IntervalSeconds: 300,
 	})
 	require.NoError(t, err)
@@ -756,18 +756,6 @@ func (h *gitHubSyncHandlerHarness) mustUpsertBinding(t *testing.T, enabled bool)
 		require.NoError(t, err)
 	}
 	return binding
-}
-
-func mustDaemonGitHubSyncConfig(t testing.TB, host, owner, repo string, repoID int64) []byte {
-	t.Helper()
-	config, err := githubsync.EncodeConfig(githubsync.Config{
-		Host:   host,
-		Owner:  owner,
-		Repo:   repo,
-		RepoID: repoID,
-	})
-	require.NoError(t, err)
-	return config
 }
 
 func githubSyncEndpoint(projectID int64, action string) string {
@@ -941,7 +929,7 @@ func TestGitHubSyncProgressStatusFencesDurableClaim(t *testing.T) {
 	require.True(t, claimed)
 	tracker.Begin(binding.ID, at)
 	tracker.Update(binding.ID, at, "comments", 2, 10, at)
-	_, body := getStatusBody(t, h.server, githubSyncEndpoint(h.project.ID, "status"))
+	_, body := daemontest.GetStatusBody(t, h.server, githubSyncEndpoint(h.project.ID, "status"))
 	var out struct {
 		Status struct {
 			State    string
@@ -959,7 +947,7 @@ func TestGitHubSyncProgressStatusFencesDurableClaim(t *testing.T) {
 	assert.Equal(t, 2, out.Status.Progress.Completed)
 	assert.Equal(t, 10, out.Status.Progress.Total)
 	tracker.Begin(binding.ID, at.Add(time.Second))
-	_, body = getStatusBody(t, h.server, githubSyncEndpoint(h.project.ID, "status"))
+	_, body = daemontest.GetStatusBody(t, h.server, githubSyncEndpoint(h.project.ID, "status"))
 	decodeJSON(t, body, &out)
 	// Unmarshal into a fresh object, since absent fields retain old values.
 	out.Status.Progress = nil
@@ -968,7 +956,7 @@ func TestGitHubSyncProgressStatusFencesDurableClaim(t *testing.T) {
 	assert.Nil(t, out.Status.Progress)
 	_, err = h.store.DisableIssueSyncBinding(t.Context(), h.project.ID)
 	require.NoError(t, err)
-	_, body = getStatusBody(t, h.server, githubSyncEndpoint(h.project.ID, "status"))
+	_, body = daemontest.GetStatusBody(t, h.server, githubSyncEndpoint(h.project.ID, "status"))
 	decodeJSON(t, body, &out)
 	assert.Equal(t, "disabled", out.Status.State)
 	assert.Nil(t, out.Status.Progress)
@@ -990,7 +978,7 @@ func TestGitHubSyncProgressVisibleWhileOnceIsFetching(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("once did not reach issue fetch")
 	}
-	_, body := getStatusBody(t, h.server, githubSyncEndpoint(h.project.ID, "status"))
+	_, body := daemontest.GetStatusBody(t, h.server, githubSyncEndpoint(h.project.ID, "status"))
 	var out struct {
 		Status struct {
 			State    string
@@ -1007,7 +995,7 @@ func TestGitHubSyncProgressVisibleWhileOnceIsFetching(t *testing.T) {
 	require.NoError(t, err)
 	assert.Nil(t, status.SyncStartedAt)
 	assert.Nil(t, tracker.Snapshot(binding.ID, time.Now()))
-	_, body = getStatusBody(t, h.server, githubSyncEndpoint(h.project.ID, "status"))
+	_, body = daemontest.GetStatusBody(t, h.server, githubSyncEndpoint(h.project.ID, "status"))
 	out.Status.Progress = nil
 	decodeJSON(t, body, &out)
 	assert.Equal(t, "enabled", out.Status.State)

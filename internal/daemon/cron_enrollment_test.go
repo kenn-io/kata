@@ -19,22 +19,10 @@ import (
 	"go.kenn.io/kata/internal/testenv"
 )
 
-func nativeCronEnrollmentFixture(t *testing.T, options ...testenv.Option) (*testenv.Env, db.Project, db.Issue, cron.JobDefinition) {
-	t.Helper()
-	env := testenv.New(t, options...)
-	project := daemontest.SeedProject(t, env, "hub-project")
-	parent, _, err := env.DB.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: project.ID, Title: "Periodic work", Author: "tester"})
-	require.NoError(t, err)
-	_, err = env.DB.EnableProjectFederation(t.Context(), project.ID, "tester")
-	require.NoError(t, err)
-	definition := cron.JobDefinition{Version: 1, Kind: "job", Enabled: true, Trigger: cron.Trigger{Kind: "interval", IntervalSeconds: 7200}, Action: cron.Action{Kind: "notify", Recipient: "current-owner-or-author"}, Issue: &cron.IssuePolicy{Kind: "per-run", ParentUID: parent.UID, Title: "Review service"}, Overlap: "allow", Catchup: "all"}
-	return env, project, parent, definition
-}
-
 // The push enrollment must reach the real job transaction and retain the
 // original progress anchor through replacement, archive, and restore.
 func TestCronPushEnrollmentLifecycle(t *testing.T) {
-	env, project, parent, definition := nativeCronEnrollmentFixture(t, testenv.WithAuthToken("owner-token"))
+	env, project, parent, definition := daemontest.NativeCronEnrollmentFixture(t, testenv.WithAuthToken("owner-token"))
 	enrollment := daemontest.CreateClaimEnrollment(t, env, project.ID, daemontest.CronHTTPUID(t), "push")
 	headers := map[string]string{"Authorization": "Bearer " + enrollment.Token}
 	path := fmt.Sprintf("/api/v1/projects/%d/cron/jobs", project.ID)
@@ -108,7 +96,7 @@ func TestCronEnrollmentWriteBoundaries(t *testing.T) {
 			if kind == "invalid-keyless" {
 				options = nil
 			}
-			env, project, _, definition := nativeCronEnrollmentFixture(t, options...)
+			env, project, _, definition := daemontest.NativeCronEnrollmentFixture(t, options...)
 			caps := "push"
 			if kind == "missing-push" {
 				caps = "pull,claim"
@@ -192,7 +180,7 @@ func TestCronEnrollmentWriteBoundaries(t *testing.T) {
 func TestCronEnrollmentMetadataCapability(t *testing.T) {
 	for _, kind := range []string{"enabled-hub", "disabled-hub", "spoke"} {
 		t.Run(kind, func(t *testing.T) {
-			env, project, _, _ := nativeCronEnrollmentFixture(t, testenv.WithAuthToken("owner-token"))
+			env, project, _, _ := daemontest.NativeCronEnrollmentFixture(t, testenv.WithAuthToken("owner-token"))
 			if kind != "enabled-hub" {
 				binding, err := env.DB.FederationBindingByProject(t.Context(), project.ID)
 				require.NoError(t, err)
@@ -228,7 +216,7 @@ func TestCronEnrollmentMetadataCapability(t *testing.T) {
 func TestCronJobWriteRevalidatesAuthority(t *testing.T) {
 	for _, kind := range []string{"enrollment", "identity", "membership"} {
 		t.Run(kind, func(t *testing.T) {
-			env, project, _, definition := nativeCronEnrollmentFixture(t)
+			env, project, _, definition := daemontest.NativeCronEnrollmentFixture(t)
 			enrollment := daemontest.CreateClaimEnrollment(t, env, project.ID, daemontest.CronHTTPUID(t), "push")
 			actorToken, _, err := env.DB.CreateAPIToken(t.Context(), db.CreateAPITokenParams{PlaintextToken: "actor-token", Actor: "tester", AdminActor: "admin"})
 			require.NoError(t, err)
@@ -267,7 +255,7 @@ func TestCronJobWriteRevalidatesAuthority(t *testing.T) {
 }
 
 func TestCronKeylessOrdinaryWrite(t *testing.T) {
-	env, project, _, definition := nativeCronEnrollmentFixture(t)
+	env, project, _, definition := daemontest.NativeCronEnrollmentFixture(t)
 	response, raw := daemontest.EnvDoRaw(t, env, http.MethodPost, fmt.Sprintf("/api/v1/projects/%d/cron/jobs", project.ID), map[string]any{"actor": "tester", "name": "Review", "definition": definition}, nil)
 	require.Equalf(t, http.StatusCreated, response.StatusCode, "%s", raw)
 }
@@ -280,7 +268,7 @@ func TestCronKeylessOrdinaryWrite(t *testing.T) {
 func TestCronEnrollmentCannotConvertAdapterJob(t *testing.T) {
 	for _, kind := range []string{"adapter-target", "adapter-submission"} {
 		t.Run(kind, func(t *testing.T) {
-			env, project, _, definition := nativeCronEnrollmentFixture(t, testenv.WithAuthToken("owner-token"))
+			env, project, _, definition := daemontest.NativeCronEnrollmentFixture(t, testenv.WithAuthToken("owner-token"))
 			enrollment := daemontest.CreateClaimEnrollment(t, env, project.ID, daemontest.CronHTTPUID(t), "push")
 			headers := map[string]string{"Authorization": "Bearer " + enrollment.Token}
 			owner := map[string]string{"Authorization": "Bearer owner-token"}
@@ -336,7 +324,7 @@ func TestCronEnrollmentWriteRootReceipts(t *testing.T) {
 		t.Run(kind, func(t *testing.T) {
 			public, key, err := ed25519.GenerateKey(nil)
 			require.NoError(t, err)
-			env, project, _, definition := nativeCronEnrollmentFixture(t,
+			env, project, _, definition := daemontest.NativeCronEnrollmentFixture(t,
 				testenv.WithAuthToken("owner-token"), testenv.WithRootSigning(key))
 			headers := map[string]string{"Authorization": "Bearer owner-token", "X-Forwarded-For": "203.0.113.10"}
 			if kind == "enrollment" {
@@ -385,7 +373,7 @@ func TestCronEnabledEnrollmentBoundaries(t *testing.T) {
 	for _, action := range []string{"pause", "resume"} {
 		for _, kind := range []string{"pull-only", "adapter"} {
 			t.Run(action+"/"+kind, func(t *testing.T) {
-				env, project, _, definition := nativeCronEnrollmentFixture(t, testenv.WithAuthToken("owner-token"))
+				env, project, _, definition := daemontest.NativeCronEnrollmentFixture(t, testenv.WithAuthToken("owner-token"))
 				caps := "pull"
 				if kind == "adapter" {
 					definition, caps = daemontest.CronHTTPDefinition(t), "push"

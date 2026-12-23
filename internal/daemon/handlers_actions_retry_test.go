@@ -94,37 +94,37 @@ func (s *lostCloseResponseStore) IssueByID(ctx context.Context, id int64) (db.Is
 }
 
 func TestClose_RetryControlsRequireProtocolMarker(t *testing.T) {
-	_, ts, projectID, issueID := bootstrapProjectWithIssue(t)
-	response := postWithHeader(t, ts, issueURL(projectID, issueID, "actions/close"),
+	_, ts, projectID, issueID := daemontest.BootstrapProjectWithIssue(t)
+	response := daemontest.PostWithHeader(t, ts, daemontest.IssueURL(projectID, issueID, "actions/close"),
 		map[string]string{"Idempotency-Key": "close-without-protocol"}, map[string]any{
 			"actor":   "agent-one",
 			"reason":  "wontfix",
 			"message": "Reviewed the request and recorded why the work should stop here.",
 		})
-	daemontest.AssertAPIError(t, response.status, response.body,
+	daemontest.AssertAPIError(t, response.Status, response.Body,
 		http.StatusBadRequest, "retry_protocol_required")
 }
 
 func TestClose_RetryProtocolMarkerIsCloseOnly(t *testing.T) {
-	_, ts, projectID, issueID := bootstrapProjectWithIssue(t)
+	_, ts, projectID, issueID := daemontest.BootstrapProjectWithIssue(t)
 	body := map[string]any{
 		"actor":          "agent-one",
 		"reason":         "wontfix",
 		"message":        "Reviewed the request and recorded why the work should stop here.",
 		"retry_protocol": "close-v1",
 	}
-	response := postWithHeader(t, ts, issueURL(projectID, issueID, "actions/close"),
+	response := daemontest.PostWithHeader(t, ts, daemontest.IssueURL(projectID, issueID, "actions/close"),
 		map[string]string{"Idempotency-Key": "close-with-protocol"}, body)
-	requireOK(t, response)
+	daemontest.RequireOK(t, response)
 
-	reopen := postWithHeader(t, ts, issueURL(projectID, issueID, "actions/reopen"), nil,
+	reopen := daemontest.PostWithHeader(t, ts, daemontest.IssueURL(projectID, issueID, "actions/reopen"), nil,
 		map[string]any{"actor": "agent-one", "retry_protocol": "close-v1"})
-	assert.Equal(t, http.StatusBadRequest, reopen.status, string(reopen.body))
-	assert.Contains(t, string(reopen.body), "retry_protocol")
+	assert.Equal(t, http.StatusBadRequest, reopen.Status, string(reopen.Body))
+	assert.Contains(t, string(reopen.Body), "retry_protocol")
 }
 
 func TestClose_IdempotencyReplaysCommittedReceipt(t *testing.T) {
-	h, ts, projectID, issueID := bootstrapProjectWithIssue(t)
+	h, ts, projectID, issueID := daemontest.BootstrapProjectWithIssue(t)
 	issue, err := h.DB().IssueByID(t.Context(), issueID)
 	require.NoError(t, err)
 	path := daemontest.IssueURLRef(projectID, issue.ShortID, "actions/close")
@@ -142,18 +142,18 @@ func TestClose_IdempotencyReplaysCommittedReceipt(t *testing.T) {
 		}},
 	}
 
-	first := postWithHeader(t, ts, path, headers, body)
-	requireOK(t, first)
+	first := daemontest.PostWithHeader(t, ts, path, headers, body)
+	daemontest.RequireOK(t, first)
 	var firstOut api.MutationResponse
-	require.NoError(t, json.Unmarshal(first.body, &firstOut.Body))
+	require.NoError(t, json.Unmarshal(first.Body, &firstOut.Body))
 	require.True(t, firstOut.Body.Changed)
 	require.NotNil(t, firstOut.Body.Event)
 	assert.False(t, firstOut.Body.Reused)
 
-	second := postWithHeader(t, ts, path, headers, body)
-	requireOK(t, second)
+	second := daemontest.PostWithHeader(t, ts, path, headers, body)
+	daemontest.RequireOK(t, second)
 	var secondOut api.MutationResponse
-	require.NoError(t, json.Unmarshal(second.body, &secondOut.Body))
+	require.NoError(t, json.Unmarshal(second.Body, &secondOut.Body))
 	assert.False(t, secondOut.Body.Changed)
 	assert.True(t, secondOut.Body.Reused)
 	assert.Nil(t, secondOut.Body.Event)
@@ -175,7 +175,7 @@ func TestClose_IdempotencyReplaysCommittedReceipt(t *testing.T) {
 }
 
 func TestClose_IdempotencyReplaysReceiptAfterSoftDelete(t *testing.T) {
-	h, ts, projectID, issueID := bootstrapProjectWithIssue(t)
+	h, ts, projectID, issueID := daemontest.BootstrapProjectWithIssue(t)
 	issue, err := h.DB().IssueByID(t.Context(), issueID)
 	require.NoError(t, err)
 	path := daemontest.IssueURLRef(projectID, issue.ShortID, "actions/close")
@@ -187,20 +187,20 @@ func TestClose_IdempotencyReplaysReceiptAfterSoftDelete(t *testing.T) {
 		"retry_protocol": "close-v1",
 	}
 
-	first := postWithHeader(t, ts, path, headers, body)
-	requireOK(t, first)
+	first := daemontest.PostWithHeader(t, ts, path, headers, body)
+	daemontest.RequireOK(t, first)
 	var firstOut api.MutationResponse
-	require.NoError(t, json.Unmarshal(first.body, &firstOut.Body))
+	require.NoError(t, json.Unmarshal(first.Body, &firstOut.Body))
 	require.NotNil(t, firstOut.Body.Event)
 
 	_, _, changed, err := h.DB().SoftDeleteIssue(t.Context(), issueID, "agent-one", "")
 	require.NoError(t, err)
 	require.True(t, changed)
 
-	retry := postWithHeader(t, ts, path, headers, body)
-	requireOK(t, retry)
+	retry := daemontest.PostWithHeader(t, ts, path, headers, body)
+	daemontest.RequireOK(t, retry)
 	var retryOut api.MutationResponse
-	require.NoError(t, json.Unmarshal(retry.body, &retryOut.Body))
+	require.NoError(t, json.Unmarshal(retry.Body, &retryOut.Body))
 	assert.False(t, retryOut.Body.Changed)
 	assert.True(t, retryOut.Body.Reused)
 	require.NotNil(t, retryOut.Body.OriginalEvent)
@@ -209,7 +209,7 @@ func TestClose_IdempotencyReplaysReceiptAfterSoftDelete(t *testing.T) {
 }
 
 func TestClose_IdempotencyReplaysReceiptAfterMove(t *testing.T) {
-	h, ts, projectID, issueID := bootstrapProjectWithIssue(t)
+	h, ts, projectID, issueID := daemontest.BootstrapProjectWithIssue(t)
 	issue, err := h.DB().IssueByID(t.Context(), issueID)
 	require.NoError(t, err)
 	path := daemontest.IssueURLRef(projectID, issue.ShortID, "actions/close")
@@ -221,10 +221,10 @@ func TestClose_IdempotencyReplaysReceiptAfterMove(t *testing.T) {
 		"retry_protocol": "close-v1",
 	}
 
-	first := postWithHeader(t, ts, path, headers, body)
-	requireOK(t, first)
+	first := daemontest.PostWithHeader(t, ts, path, headers, body)
+	daemontest.RequireOK(t, first)
 	var firstOut api.MutationResponse
-	require.NoError(t, json.Unmarshal(first.body, &firstOut.Body))
+	require.NoError(t, json.Unmarshal(first.Body, &firstOut.Body))
 	require.NotNil(t, firstOut.Body.Event)
 
 	target, err := h.DB().CreateProject(t.Context(), "target")
@@ -237,10 +237,10 @@ func TestClose_IdempotencyReplaysReceiptAfterMove(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	retry := postWithHeader(t, ts, path, headers, body)
-	requireOK(t, retry)
+	retry := daemontest.PostWithHeader(t, ts, path, headers, body)
+	daemontest.RequireOK(t, retry)
 	var retryOut api.MutationResponse
-	require.NoError(t, json.Unmarshal(retry.body, &retryOut.Body))
+	require.NoError(t, json.Unmarshal(retry.Body, &retryOut.Body))
 	assert.False(t, retryOut.Body.Changed)
 	assert.True(t, retryOut.Body.Reused)
 	require.NotNil(t, retryOut.Body.OriginalEvent)
@@ -249,15 +249,15 @@ func TestClose_IdempotencyReplaysReceiptAfterMove(t *testing.T) {
 }
 
 func TestClose_RejectsKeyWhenAnotherCloseWinsBeforeWrite(t *testing.T) {
-	database := openTestDB(t)
-	project, err := database.db.CreateProject(t.Context(), "kata")
+	database := daemontest.OpenTestDB(t)
+	project, err := database.Db.CreateProject(t.Context(), "kata")
 	require.NoError(t, err)
-	issue, _, err := database.db.CreateIssue(t.Context(), db.CreateIssueParams{
+	issue, _, err := database.Db.CreateIssue(t.Context(), db.CreateIssueParams{
 		ProjectID: project.ID, Title: "race", Author: "agent-one",
 	})
 	require.NoError(t, err)
-	store := &closeRaceStore{Storage: database.db, raceNext: true}
-	ts := daemontest.StartTestServer(t, httpd.Config{DB: store, StartedAt: database.now})
+	store := &closeRaceStore{Storage: database.Db, raceNext: true}
+	ts := daemontest.StartTestServer(t, httpd.Config{DB: store, StartedAt: database.Now})
 	path := daemontest.IssueURLRef(project.ID, issue.ShortID, "actions/close")
 	headers := map[string]string{"Idempotency-Key": "close-race-1"}
 	body := map[string]any{
@@ -267,34 +267,34 @@ func TestClose_RejectsKeyWhenAnotherCloseWinsBeforeWrite(t *testing.T) {
 		"retry_protocol": "close-v1",
 	}
 
-	first := postWithHeader(t, ts, path, headers, body)
-	daemontest.AssertAPIError(t, first.status, first.body, http.StatusConflict, "issue_already_closed")
+	first := daemontest.PostWithHeader(t, ts, path, headers, body)
+	daemontest.AssertAPIError(t, first.Status, first.Body, http.StatusConflict, "issue_already_closed")
 
-	_, _, changed, err := database.db.ReopenIssue(t.Context(), issue.ID, "coordinator")
+	_, _, changed, err := database.Db.ReopenIssue(t.Context(), issue.ID, "coordinator")
 	require.NoError(t, err)
 	require.True(t, changed)
 
-	retry := postWithHeader(t, ts, path, headers, body)
-	requireOK(t, retry)
+	retry := daemontest.PostWithHeader(t, ts, path, headers, body)
+	daemontest.RequireOK(t, retry)
 	var retryOut api.MutationResponse
-	require.NoError(t, json.Unmarshal(retry.body, &retryOut.Body))
+	require.NoError(t, json.Unmarshal(retry.Body, &retryOut.Body))
 	assert.True(t, retryOut.Body.Changed)
 	assert.False(t, retryOut.Body.Reused)
 }
 
 func TestClose_RejectsMoveThatWinsBeforeGuardedWrite(t *testing.T) {
-	database := openTestDB(t)
-	source, err := database.db.CreateProject(t.Context(), "source")
+	database := daemontest.OpenTestDB(t)
+	source, err := database.Db.CreateProject(t.Context(), "source")
 	require.NoError(t, err)
-	target, err := database.db.CreateProject(t.Context(), "target")
+	target, err := database.Db.CreateProject(t.Context(), "target")
 	require.NoError(t, err)
-	issue, _, err := database.db.CreateIssue(t.Context(), db.CreateIssueParams{
+	issue, _, err := database.Db.CreateIssue(t.Context(), db.CreateIssueParams{
 		ProjectID: source.ID, Title: "move race", Author: "agent-one",
 	})
 	require.NoError(t, err)
-	store := &closeMoveRaceStore{Storage: database.db, toProjectID: target.ID, moveNext: true}
-	ts := daemontest.StartTestServer(t, httpd.Config{DB: store, StartedAt: database.now})
-	response := postWithHeader(t, ts,
+	store := &closeMoveRaceStore{Storage: database.Db, toProjectID: target.ID, moveNext: true}
+	ts := daemontest.StartTestServer(t, httpd.Config{DB: store, StartedAt: database.Now})
+	response := daemontest.PostWithHeader(t, ts,
 		daemontest.IssueURLRef(source.ID, issue.ShortID, "actions/close"),
 		map[string]string{"Idempotency-Key": "close-move-race-1"}, map[string]any{
 			"actor":          "agent-one",
@@ -302,33 +302,33 @@ func TestClose_RejectsMoveThatWinsBeforeGuardedWrite(t *testing.T) {
 			"message":        "Reviewed the request and recorded why the work should stop here.",
 			"retry_protocol": "close-v1",
 		})
-	daemontest.AssertAPIError(t, response.status, response.body, http.StatusConflict, "issue_moved")
+	daemontest.AssertAPIError(t, response.Status, response.Body, http.StatusConflict, "issue_moved")
 
-	current, err := database.db.IssueByID(t.Context(), issue.ID)
+	current, err := database.Db.IssueByID(t.Context(), issue.ID)
 	require.NoError(t, err)
 	assert.Equal(t, target.ID, current.ProjectID)
 	assert.Equal(t, "open", current.Status)
 }
 
 func TestClose_RecoversCommittedReceiptAndPublishesEventsOnce(t *testing.T) {
-	database := openTestDB(t)
-	project, issue := createClaimHubIssueInDB(t, database.db)
-	_, err := database.db.AcquireClaim(t.Context(), db.AcquireClaimParams{
+	database := daemontest.OpenTestDB(t)
+	project, issue := daemontest.CreateClaimHubIssueInDB(t, database.Db)
+	_, err := database.Db.AcquireClaim(t.Context(), db.AcquireClaimParams{
 		ProjectID: project.ID, IssueRef: issue.ShortID,
 		Principal: db.ClaimPrincipal{
-			HolderInstanceUID: database.db.InstanceUID(), Holder: "agent-one", ClientKind: "cli",
+			HolderInstanceUID: database.Db.InstanceUID(), Holder: "agent-one", ClientKind: "cli",
 		},
 		ClaimKind: "hard", Now: time.Now().UTC(),
 	})
 	require.NoError(t, err)
-	store := &lostCloseResponseStore{Storage: database.db, failNext: true}
-	reporter := &scopedAgentReporter{}
-	sink := &recordingSink{}
+	store := &lostCloseResponseStore{Storage: database.Db, failNext: true}
+	reporter := &daemontest.ScopedAgentReporter{}
+	sink := &daemontest.RecordingSink{}
 	broadcaster := httpd.NewEventBroadcaster()
 	subscription := broadcaster.Subscribe(httpd.SubFilter{ProjectID: project.ID})
 	defer subscription.Unsub()
 	ts := daemontest.StartTestServer(t, httpd.Config{
-		DB: store, StartedAt: database.now, Hooks: sink, Broadcaster: broadcaster, Telemetry: reporter,
+		DB: store, StartedAt: database.Now, Hooks: sink, Broadcaster: broadcaster, Telemetry: reporter,
 	})
 	path := daemontest.IssueURLRef(project.ID, issue.ShortID, "actions/close")
 	headers := map[string]string{"Idempotency-Key": "close-lost-response-1", "X-Kata-Surface": "cli"}
@@ -339,47 +339,47 @@ func TestClose_RecoversCommittedReceiptAndPublishesEventsOnce(t *testing.T) {
 		"retry_protocol": "close-v1",
 	}
 
-	first := postWithHeader(t, ts, path, headers, body)
-	requireOK(t, first)
+	first := daemontest.PostWithHeader(t, ts, path, headers, body)
+	daemontest.RequireOK(t, first)
 	var firstOut api.MutationResponse
-	require.NoError(t, json.Unmarshal(first.body, &firstOut.Body))
+	require.NoError(t, json.Unmarshal(first.Body, &firstOut.Body))
 	assert.False(t, firstOut.Body.Changed)
 	assert.True(t, firstOut.Body.Reused)
-	assert.Equal(t, []string{"issue_closed"}, reporter.events)
+	assert.Equal(t, []string{"issue_closed"}, reporter.Events)
 	require.Len(t, store.committedEvents, 2)
 	assert.Equal(t, []string{"issue.closed", "claim.released"}, []string{
 		store.committedEvents[0].Type, store.committedEvents[1].Type,
 	})
-	assert.Equal(t, store.committedEvents, sink.snapshot())
+	assert.Equal(t, store.committedEvents, sink.Snapshot())
 	assert.Equal(t, []int64{store.committedEvents[0].ID, store.committedEvents[1].ID},
-		drainBroadcastIDs(t, subscription.Ch, 50*time.Millisecond))
+		daemontest.DrainBroadcastIDs(t, subscription.Ch, 50*time.Millisecond))
 
-	second := postWithHeader(t, ts, path, headers, body)
-	requireOK(t, second)
-	assert.Equal(t, store.committedEvents, sink.snapshot(), "an exact retry must not publish twice")
-	assert.Empty(t, drainBroadcastIDs(t, subscription.Ch, 50*time.Millisecond))
+	second := daemontest.PostWithHeader(t, ts, path, headers, body)
+	daemontest.RequireOK(t, second)
+	assert.Equal(t, store.committedEvents, sink.Snapshot(), "an exact retry must not publish twice")
+	assert.Empty(t, daemontest.DrainBroadcastIDs(t, subscription.Ch, 50*time.Millisecond))
 }
 
 func TestClose_LostResponsePublishesOnceWhenReceiptReadFails(t *testing.T) {
-	database := openTestDB(t)
-	project, issue := createClaimHubIssueInDB(t, database.db)
-	_, err := database.db.AcquireClaim(t.Context(), db.AcquireClaimParams{
+	database := daemontest.OpenTestDB(t)
+	project, issue := daemontest.CreateClaimHubIssueInDB(t, database.Db)
+	_, err := database.Db.AcquireClaim(t.Context(), db.AcquireClaimParams{
 		ProjectID: project.ID, IssueRef: issue.ShortID,
 		Principal: db.ClaimPrincipal{
-			HolderInstanceUID: database.db.InstanceUID(), Holder: "agent-one", ClientKind: "cli",
+			HolderInstanceUID: database.Db.InstanceUID(), Holder: "agent-one", ClientKind: "cli",
 		},
 		ClaimKind: "hard", Now: time.Now().UTC(),
 	})
 	require.NoError(t, err)
 	store := &lostCloseResponseStore{
-		Storage: database.db, failNext: true, failIssueReadOnce: true,
+		Storage: database.Db, failNext: true, failIssueReadOnce: true,
 	}
-	sink := &recordingSink{}
+	sink := &daemontest.RecordingSink{}
 	broadcaster := httpd.NewEventBroadcaster()
 	subscription := broadcaster.Subscribe(httpd.SubFilter{ProjectID: project.ID})
 	defer subscription.Unsub()
 	ts := daemontest.StartTestServer(t, httpd.Config{
-		DB: store, StartedAt: database.now, Hooks: sink, Broadcaster: broadcaster,
+		DB: store, StartedAt: database.Now, Hooks: sink, Broadcaster: broadcaster,
 	})
 	path := daemontest.IssueURLRef(project.ID, issue.ShortID, "actions/close")
 	headers := map[string]string{"Idempotency-Key": "close-delivery-retry-1"}
@@ -390,26 +390,26 @@ func TestClose_LostResponsePublishesOnceWhenReceiptReadFails(t *testing.T) {
 		"retry_protocol": "close-v1",
 	}
 
-	first := postWithHeader(t, ts, path, headers, body)
-	daemontest.AssertAPIError(t, first.status, first.body, http.StatusInternalServerError, "internal")
+	first := daemontest.PostWithHeader(t, ts, path, headers, body)
+	daemontest.AssertAPIError(t, first.Status, first.Body, http.StatusInternalServerError, "internal")
 	require.Len(t, store.committedEvents, 2)
-	assert.Equal(t, store.committedEvents, sink.snapshot(),
+	assert.Equal(t, store.committedEvents, sink.Snapshot(),
 		"the committed batch is published even when the receipt response fails")
 	assert.Equal(t, []int64{store.committedEvents[0].ID, store.committedEvents[1].ID},
-		drainBroadcastIDs(t, subscription.Ch, 50*time.Millisecond))
+		daemontest.DrainBroadcastIDs(t, subscription.Ch, 50*time.Millisecond))
 
-	second := postWithHeader(t, ts, path, headers, body)
-	requireOK(t, second)
+	second := daemontest.PostWithHeader(t, ts, path, headers, body)
+	daemontest.RequireOK(t, second)
 	var secondOut api.MutationResponse
-	require.NoError(t, json.Unmarshal(second.body, &secondOut.Body))
+	require.NoError(t, json.Unmarshal(second.Body, &secondOut.Body))
 	assert.True(t, secondOut.Body.Reused)
-	assert.Equal(t, store.committedEvents, sink.snapshot(), "a replay must not publish twice")
-	assert.Empty(t, drainBroadcastIDs(t, subscription.Ch, 50*time.Millisecond))
+	assert.Equal(t, store.committedEvents, sink.Snapshot(), "a replay must not publish twice")
+	assert.Empty(t, daemontest.DrainBroadcastIDs(t, subscription.Ch, 50*time.Millisecond))
 }
 
 func TestClose_IdempotencyRejectsDifferentRequest(t *testing.T) {
-	_, ts, projectID, issueID := bootstrapProjectWithIssue(t)
-	path := issueURL(projectID, issueID, "actions/close")
+	_, ts, projectID, issueID := daemontest.BootstrapProjectWithIssue(t)
+	path := daemontest.IssueURL(projectID, issueID, "actions/close")
 	headers := map[string]string{"Idempotency-Key": "close-request-1"}
 	body := map[string]any{
 		"actor":          "agent-one",
@@ -417,15 +417,15 @@ func TestClose_IdempotencyRejectsDifferentRequest(t *testing.T) {
 		"message":        "Reviewed the request and recorded why the work should stop here.",
 		"retry_protocol": "close-v1",
 	}
-	requireOK(t, postWithHeader(t, ts, path, headers, body))
+	daemontest.RequireOK(t, daemontest.PostWithHeader(t, ts, path, headers, body))
 
 	body["message"] = "A different explanation must not reuse the original close receipt."
-	retry := postWithHeader(t, ts, path, headers, body)
-	daemontest.AssertAPIError(t, retry.status, retry.body, http.StatusConflict, "idempotency_mismatch")
+	retry := daemontest.PostWithHeader(t, ts, path, headers, body)
+	daemontest.AssertAPIError(t, retry.Status, retry.Body, http.StatusConflict, "idempotency_mismatch")
 }
 
 func TestClose_IdempotencyRejectsDifferentIssueWithSameBody(t *testing.T) {
-	h, ts, projectID, firstID := bootstrapProjectWithIssue(t)
+	h, ts, projectID, firstID := daemontest.BootstrapProjectWithIssue(t)
 	first, err := h.DB().IssueByID(t.Context(), firstID)
 	require.NoError(t, err)
 	second, _, err := h.DB().CreateIssue(t.Context(), db.CreateIssueParams{
@@ -439,19 +439,19 @@ func TestClose_IdempotencyRejectsDifferentIssueWithSameBody(t *testing.T) {
 		"message":        "Reviewed the request and recorded why the work should stop here.",
 		"retry_protocol": "close-v1",
 	}
-	requireOK(t, postWithHeader(t, ts,
+	daemontest.RequireOK(t, daemontest.PostWithHeader(t, ts,
 		daemontest.IssueURLRef(projectID, first.ShortID, "actions/close"), headers, body))
 
-	retry := postWithHeader(t, ts,
+	retry := daemontest.PostWithHeader(t, ts,
 		daemontest.IssueURLRef(projectID, second.ShortID, "actions/close"), headers, body)
-	daemontest.AssertAPIError(t, retry.status, retry.body, http.StatusConflict, "idempotency_mismatch")
+	daemontest.AssertAPIError(t, retry.Status, retry.Body, http.StatusConflict, "idempotency_mismatch")
 	current, err := h.DB().IssueByID(t.Context(), second.ID)
 	require.NoError(t, err)
 	assert.Equal(t, "open", current.Status)
 }
 
 func TestClose_IfMatchRejectsStaleRevision(t *testing.T) {
-	h, ts, projectID, issueID := bootstrapProjectWithIssue(t)
+	h, ts, projectID, issueID := daemontest.BootstrapProjectWithIssue(t)
 	_, err := h.DB().PatchIssueMetadata(t.Context(), db.PatchIssueMetadataIn{
 		IssueID: issueID,
 		Actor:   "coordinator",
@@ -470,9 +470,9 @@ func TestClose_IfMatchRejectsStaleRevision(t *testing.T) {
 			"type": "test", "command": "go test ./internal/daemon",
 		}},
 	}
-	response := postWithHeader(t, ts, issueURL(projectID, issueID, "actions/close"),
+	response := daemontest.PostWithHeader(t, ts, daemontest.IssueURL(projectID, issueID, "actions/close"),
 		map[string]string{"If-Match": `"rev-1"`}, body)
-	daemontest.AssertAPIError(t, response.status, response.body,
+	daemontest.AssertAPIError(t, response.Status, response.Body,
 		http.StatusPreconditionFailed, "revision_conflict")
 
 	issue, err := h.DB().IssueByID(t.Context(), issueID)
@@ -481,15 +481,15 @@ func TestClose_IfMatchRejectsStaleRevision(t *testing.T) {
 }
 
 func TestClose_PresentEmptyIfMatchRejectsRequest(t *testing.T) {
-	h, ts, projectID, issueID := bootstrapProjectWithIssue(t)
+	h, ts, projectID, issueID := daemontest.BootstrapProjectWithIssue(t)
 	body := map[string]any{
 		"actor":   "agent-one",
 		"reason":  "wontfix",
 		"message": "Reviewed the request and recorded why the work should stop here.",
 	}
-	response := postWithHeader(t, ts, issueURL(projectID, issueID, "actions/close"),
+	response := daemontest.PostWithHeader(t, ts, daemontest.IssueURL(projectID, issueID, "actions/close"),
 		map[string]string{"If-Match": ""}, body)
-	daemontest.AssertAPIError(t, response.status, response.body,
+	daemontest.AssertAPIError(t, response.Status, response.Body,
 		http.StatusBadRequest, "validation")
 
 	issue, err := h.DB().IssueByID(t.Context(), issueID)
@@ -498,7 +498,7 @@ func TestClose_PresentEmptyIfMatchRejectsRequest(t *testing.T) {
 }
 
 func TestClose_IfMatchRejectsStaleRevisionAfterAnotherClose(t *testing.T) {
-	h, ts, projectID, issueID := bootstrapProjectWithIssue(t)
+	h, ts, projectID, issueID := daemontest.BootstrapProjectWithIssue(t)
 	_, err := h.DB().PatchIssueMetadata(t.Context(), db.PatchIssueMetadataIn{
 		IssueID: issueID,
 		Actor:   "coordinator",
@@ -507,23 +507,23 @@ func TestClose_IfMatchRejectsStaleRevisionAfterAnotherClose(t *testing.T) {
 		},
 	})
 	require.NoError(t, err)
-	path := issueURL(projectID, issueID, "actions/close")
+	path := daemontest.IssueURL(projectID, issueID, "actions/close")
 	body := map[string]any{
 		"actor":   "agent-one",
 		"reason":  "wontfix",
 		"message": "Reviewed the request and recorded why the work should stop here.",
 	}
-	requireOK(t, postWithHeader(t, ts, path, nil, body))
+	daemontest.RequireOK(t, daemontest.PostWithHeader(t, ts, path, nil, body))
 
 	body["retry_protocol"] = "close-v1"
-	response := postWithHeader(t, ts, path,
+	response := daemontest.PostWithHeader(t, ts, path,
 		map[string]string{"If-Match": `"rev-1"`}, body)
-	daemontest.AssertAPIError(t, response.status, response.body,
+	daemontest.AssertAPIError(t, response.Status, response.Body,
 		http.StatusPreconditionFailed, "revision_conflict")
 }
 
 func TestClose_ReplayRejectsArchivedCurrentProject(t *testing.T) {
-	h, ts, projectID, issueID := bootstrapProjectWithIssue(t)
+	h, ts, projectID, issueID := daemontest.BootstrapProjectWithIssue(t)
 	issue, err := h.DB().IssueByID(t.Context(), issueID)
 	require.NoError(t, err)
 	path := daemontest.IssueURLRef(projectID, issue.UID, "actions/close")
@@ -534,7 +534,7 @@ func TestClose_ReplayRejectsArchivedCurrentProject(t *testing.T) {
 		"message":        "Reviewed the request and recorded why the work should stop here.",
 		"retry_protocol": "close-v1",
 	}
-	requireOK(t, postWithHeader(t, ts, path, headers, body))
+	daemontest.RequireOK(t, daemontest.PostWithHeader(t, ts, path, headers, body))
 
 	target, err := h.DB().CreateProject(t.Context(), "archived-target")
 	require.NoError(t, err)
@@ -545,8 +545,8 @@ func TestClose_ReplayRejectsArchivedCurrentProject(t *testing.T) {
 		IfMatchRev: issue.Revision, Actor: "coordinator",
 	})
 	require.NoError(t, err)
-	archiveProject(t, h, target.ID, true)
+	daemontest.ArchiveProject(t, h, target.ID, true)
 
-	retry := postWithHeader(t, ts, path, headers, body)
-	daemontest.AssertAPIError(t, retry.status, retry.body, http.StatusNotFound, "project_not_found")
+	retry := daemontest.PostWithHeader(t, ts, path, headers, body)
+	daemontest.AssertAPIError(t, retry.Status, retry.Body, http.StatusNotFound, "project_not_found")
 }

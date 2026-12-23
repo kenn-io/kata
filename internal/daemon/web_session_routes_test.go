@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/kata/internal/config"
+	"go.kenn.io/kata/internal/daemon/daemontest"
 	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/testfix"
@@ -60,7 +61,7 @@ func TestBrowserSessionsRemainIndependentAcrossTabs(t *testing.T) {
 }
 
 func TestEffectiveUIPolicyUsesBrowserSessionPrincipal(t *testing.T) {
-	manager := newUISessionManager(t, "http://127.0.0.1:27123", "instance_a")
+	manager := daemontest.NewUISessionManager(t, "http://127.0.0.1:27123", "instance_a")
 	cfg := httpd.Config{WebSessions: manager}
 
 	bootstrap := httpd.EffectiveUIPolicy(httpd.WithPrincipal(t.Context(), httpd.Principal{
@@ -73,7 +74,7 @@ func TestEffectiveUIPolicyUsesBrowserSessionPrincipal(t *testing.T) {
 	}), cfg, false)
 	assert.True(t, local.Capabilities.Writable)
 	assert.False(t, local.Capabilities.DaemonSettings)
-	cfg.DaemonSettings = &daemonSettingsFixture{}
+	cfg.DaemonSettings = &daemontest.DaemonSettingsFixture{}
 	local = httpd.EffectiveUIPolicy(httpd.WithPrincipal(t.Context(), httpd.Principal{Kind: httpd.PrincipalWebLocal}), cfg, false)
 	assert.True(t, local.Capabilities.DaemonSettings)
 	remote := httpd.EffectiveUIPolicy(httpd.WithPrincipal(t.Context(), httpd.Principal{Kind: httpd.PrincipalDBToken}), cfg, false)
@@ -81,7 +82,7 @@ func TestEffectiveUIPolicyUsesBrowserSessionPrincipal(t *testing.T) {
 }
 
 func TestBrowserSessionLogoutInvalidatesPairAndHasNoRefresh(t *testing.T) {
-	manager := newUISessionManager(t, "http://127.0.0.1:27123", "instance_a")
+	manager := daemontest.NewUISessionManager(t, "http://127.0.0.1:27123", "instance_a")
 	issued, err := manager.IssueSession(httpd.Principal{}, "/views/inbox")
 	require.NoError(t, err)
 	mux := http.NewServeMux()
@@ -153,7 +154,7 @@ func TestBrowserSessionLogoutAllowsReadOnlyAndBootstrapPrincipals(t *testing.T) 
 
 func TestBrowserEventStreamRevalidatesSessionAuthority(t *testing.T) {
 	t.Run("logout", func(t *testing.T) {
-		manager := newUISessionManager(t, "http://127.0.0.1:27123", "instance_a")
+		manager := daemontest.NewUISessionManager(t, "http://127.0.0.1:27123", "instance_a")
 		issued, err := manager.IssueSession(httpd.Principal{Kind: httpd.PrincipalWebLocal}, "/views/inbox")
 		require.NoError(t, err)
 		ctx := httpd.WithWebSessionRevalidation(t.Context(), manager, issued.Cookie, issued.Session)
@@ -202,19 +203,6 @@ func TestBrowserEventStreamRevalidatesSessionAuthority(t *testing.T) {
 		require.NoError(t, err)
 		assertStreamRejectsInvalidatedSession(ctx, t)
 	})
-}
-
-func newUISessionManager(t *testing.T, origin, instance string) *httpd.WebSessionManager {
-	t.Helper()
-	manager, err := httpd.NewWebSessionManager(httpd.WebSessionManagerConfig{
-		Origin:     origin,
-		InstanceID: instance,
-		Entropy:    bytes.NewReader(bytes.Repeat([]byte{0x61}, 32*20)),
-		Writable:   true,
-		Updates:    "sse",
-	})
-	require.NoError(t, err)
-	return manager
 }
 
 func assertStreamRejectsInvalidatedSession(ctx context.Context, t *testing.T) {

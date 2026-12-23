@@ -9,34 +9,35 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/kata/internal/api"
+	"go.kenn.io/kata/internal/daemon/daemontest"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/testenv"
 )
 
 func TestRequestDisplayContribution(t *testing.T) {
-	h, ts, pid, ref := bootstrapProjectWithIssue(t)
-	path := issueURL(pid, ref, "comments")
+	h, ts, pid, ref := daemontest.BootstrapProjectWithIssue(t)
+	path := daemontest.IssueURL(pid, ref, "comments")
 	body := map[string]any{"actor": "coordinator", "body": "progress"}
-	first := postWithHeader(t, ts, path, map[string]string{"X-Kata-Teammate": "worker-1", "Idempotency-Key": "display-request"}, body)
-	requireOK(t, first)
+	first := daemontest.PostWithHeader(t, ts, path, map[string]string{"X-Kata-Teammate": "worker-1", "Idempotency-Key": "display-request"}, body)
+	daemontest.RequireOK(t, first)
 	var initial api.CommentResponse
-	require.NoError(t, json.Unmarshal(first.body, &initial.Body))
+	require.NoError(t, json.Unmarshal(first.Body, &initial.Body))
 	require.NotNil(t, initial.Body.Comment.AttributedTeammate)
 	require.Equal(t, "worker-1", *initial.Body.Comment.AttributedTeammate)
 	require.Contains(t, initial.Body.Event.Payload, `"attributed_teammate":"worker-1"`)
-	require.NotContains(t, string(first.body), `"teammate":"worker-1"`, "display must not become comment identity")
-	replay := postWithHeader(t, ts, path, map[string]string{"X-Kata-Teammate": "worker-2", "Idempotency-Key": "display-request"}, body)
-	requireOK(t, replay)
+	require.NotContains(t, string(first.Body), `"teammate":"worker-1"`, "display must not become comment identity")
+	replay := daemontest.PostWithHeader(t, ts, path, map[string]string{"X-Kata-Teammate": "worker-2", "Idempotency-Key": "display-request"}, body)
+	daemontest.RequireOK(t, replay)
 	var retried api.CommentResponse
-	require.NoError(t, json.Unmarshal(replay.body, &retried.Body))
+	require.NoError(t, json.Unmarshal(replay.Body, &retried.Body))
 	require.NotNil(t, retried.Body.Comment.AttributedTeammate)
 	require.Equal(t, "worker-1", *retried.Body.Comment.AttributedTeammate)
 	require.Nil(t, retried.Body.Event, "replay remains a no-op response")
 	retained, err := h.DB().EventsByUIDs(t.Context(), pid, []string{initial.Body.Event.UID})
 	require.NoError(t, err)
 	require.Equal(t, []db.Event{*initial.Body.Event}, retained)
-	invalid := postWithHeader(t, ts, path, map[string]string{"X-Kata-Teammate": "bad/handle"}, body)
-	require.Equal(t, 400, invalid.status)
+	invalid := daemontest.PostWithHeader(t, ts, path, map[string]string{"X-Kata-Teammate": "bad/handle"}, body)
+	require.Equal(t, 400, invalid.Status)
 }
 
 func TestRequestContributionAuthenticatesFirst(t *testing.T) {
@@ -72,8 +73,8 @@ func TestRequestContributionAuthenticatesFirst(t *testing.T) {
 }
 
 func TestReadIgnoresInvalidContributionHeader(t *testing.T) {
-	_, ts, pid, ref := bootstrapProjectWithIssue(t)
-	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, ts.URL+issueURL(pid, ref, ""), nil)
+	_, ts, pid, ref := daemontest.BootstrapProjectWithIssue(t)
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, ts.URL+daemontest.IssueURL(pid, ref, ""), nil)
 	require.NoError(t, err)
 	req.Header.Set("X-Kata-Teammate", "bad/handle")
 	resp, err := ts.Client().Do(req)

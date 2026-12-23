@@ -109,15 +109,15 @@ func TestCronReapConflictsAndForce(t *testing.T) {
 	now = r.Run.UpdatedAt
 	path := fmt.Sprintf("/api/v1/projects/%d/cron/runs/%s/reap", p.ID, r.Run.UID)
 	body := map[string]any{"actor": "operator", "expected_revision": r.Run.Revision}
-	status, raw := cronHTTP(t, env, http.MethodPost, path, body)
+	status, raw := daemontest.CronHTTP(t, env, http.MethodPost, path, body)
 	require.Equalf(t, 409, status, "%s", raw)
 	require.Contains(t, string(raw), "cron_run_not_stale")
 	require.Contains(t, string(raw), now.Add(24*time.Hour).Format(time.RFC3339Nano))
 	body["force"] = true
-	status, raw = cronHTTP(t, env, http.MethodPost, path, body)
+	status, raw = daemontest.CronHTTP(t, env, http.MethodPost, path, body)
 	require.Equalf(t, 200, status, "%s", raw)
 	body["expected_revision"] = r.Run.Revision + 1
-	status, raw = cronHTTP(t, env, http.MethodPost, path, body)
+	status, raw = daemontest.CronHTTP(t, env, http.MethodPost, path, body)
 	require.Equalf(t, 409, status, "%s", raw)
 	require.Contains(t, string(raw), "cron_run_not_running")
 }
@@ -127,9 +127,9 @@ func TestCronReapMalformedRunMatchesShow(t *testing.T) {
 	env := testenv.New(t, testenv.WithAuthToken("tok"))
 	p := daemontest.SeedProject(t, env, "example-project")
 	path := fmt.Sprintf("/api/v1/projects/%d/cron/runs/not-a-uid", p.ID)
-	status, raw := cronHTTP(t, env, http.MethodGet, path, nil)
+	status, raw := daemontest.CronHTTP(t, env, http.MethodGet, path, nil)
 	require.Equalf(t, 404, status, "%s", raw)
-	status, raw = cronHTTP(t, env, http.MethodPost, path+"/reap", map[string]any{"actor": "operator", "expected_revision": 1})
+	status, raw = daemontest.CronHTTP(t, env, http.MethodPost, path+"/reap", map[string]any{"actor": "operator", "expected_revision": 1})
 	require.Equalf(t, 404, status, "%s", raw)
 }
 
@@ -145,15 +145,15 @@ func TestCronReapUndecodableJobRequiresForce(t *testing.T) {
 	require.NoError(t, err)
 	now = r.Run.UpdatedAt.Add(25 * time.Hour)
 	runPath := fmt.Sprintf("/api/v1/projects/%d/cron/runs/%s", p.ID, r.Run.UID)
-	status, raw := cronHTTP(t, env, http.MethodGet, runPath, nil)
+	status, raw := daemontest.CronHTTP(t, env, http.MethodGet, runPath, nil)
 	require.Equalf(t, 200, status, "%s", raw)
 	require.NotContains(t, string(raw), `"staleness"`)
 	body := map[string]any{"actor": "operator", "expected_revision": r.Run.Revision}
-	status, raw = cronHTTP(t, env, http.MethodPost, runPath+"/reap", body)
+	status, raw = daemontest.CronHTTP(t, env, http.MethodPost, runPath+"/reap", body)
 	require.Equalf(t, 409, status, "%s", raw)
 	require.Contains(t, string(raw), "cron_run_unevaluated")
 	body["force"] = true
-	status, raw = cronHTTP(t, env, http.MethodPost, runPath+"/reap", body)
+	status, raw = daemontest.CronHTTP(t, env, http.MethodPost, runPath+"/reap", body)
 	require.Equalf(t, 200, status, "%s", raw)
 	require.Contains(t, string(raw), `"status":"unknown"`)
 }
@@ -227,7 +227,7 @@ func TestCronReapFederationFeatureAdmission(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			f := newCronForwardFixture(t, func(_ *cronForwardFixture, cfg *httpd.Config) {
+			f := daemontest.NewCronForwardFixture(t, func(_ *daemontest.CronForwardFixture, cfg *httpd.Config) {
 				base := cfg.FederationHubClient
 				cfg.FederationHubClient = func(ctx context.Context, cred config.FederationCredential) (*http.Client, error) {
 					client, err := base(ctx, cred)
@@ -251,42 +251,42 @@ func TestCronReapFederationFeatureAdmission(t *testing.T) {
 					return client, nil
 				}
 			})
-			job, _, err := f.spoke.DB.PutCronJob(t.Context(), db.PutCronJob{
-				ProjectID: f.sp.ID, Actor: "starter", Name: "Review", Definition: daemontest.CronHTTPDefinition(t),
+			job, _, err := f.Spoke.DB.PutCronJob(t.Context(), db.PutCronJob{
+				ProjectID: f.Sp.ID, Actor: "starter", Name: "Review", Definition: daemontest.CronHTTPDefinition(t),
 			})
 			require.NoError(t, err)
-			binding, err := f.spoke.DB.FederationBindingByProject(t.Context(), f.sp.ID)
+			binding, err := f.Spoke.DB.FederationBindingByProject(t.Context(), f.Sp.ID)
 			require.NoError(t, err)
 			seedCtx := db.WithCronSummaryBinding(t.Context(), &binding)
 			id := daemontest.CronHTTPUID(t)
-			observed, err := f.spoke.DB.ObserveCronRun(seedCtx, db.ObserveCronRun{
-				ProjectID: f.sp.ID, UID: id, JobUID: &job.UID, DefinitionEventUID: &job.DefinitionEventUID,
+			observed, err := f.Spoke.DB.ObserveCronRun(seedCtx, db.ObserveCronRun{
+				ProjectID: f.Sp.ID, UID: id, JobUID: &job.UID, DefinitionEventUID: &job.DefinitionEventUID,
 				Actor: "starter", Status: "running", Summary: tc.summary,
 			})
 			require.NoError(t, err)
-			before, err := f.spoke.DB.MaxEventID(t.Context())
+			before, err := f.Spoke.DB.MaxEventID(t.Context())
 			require.NoError(t, err)
 
 			// Force only bypasses staleness; it never bypasses hub feature checks.
-			path := fmt.Sprintf("/api/v1/projects/%d/cron/runs/%s/reap", f.sp.ID, id)
-			status, raw := cronHTTP(t, f.target, http.MethodPost, path, map[string]any{
+			path := fmt.Sprintf("/api/v1/projects/%d/cron/runs/%s/reap", f.Sp.ID, id)
+			status, raw := daemontest.CronHTTP(t, f.Target, http.MethodPost, path, map[string]any{
 				"actor":             "operator",
 				"expected_revision": observed.Run.Revision,
 				"force":             true,
 			})
 			require.Equalf(t, tc.wantStatus, status, "%s", raw)
 			if tc.wantStatus == http.StatusOK {
-				saved, err := f.spoke.DB.CronRun(t.Context(), f.sp.ID, id)
+				saved, err := f.Spoke.DB.CronRun(t.Context(), f.Sp.ID, id)
 				require.NoError(t, err)
 				require.Equal(t, "unknown", saved.Status)
 				require.Equal(t, observed.Run.Actor, saved.Actor)
 				require.Equal(t, tc.summary, saved.Summary)
 			} else {
 				require.Contains(t, string(raw), `"code":"`+tc.wantCode+`"`)
-				saved, err := f.spoke.DB.CronRun(t.Context(), f.sp.ID, id)
+				saved, err := f.Spoke.DB.CronRun(t.Context(), f.Sp.ID, id)
 				require.NoError(t, err)
 				require.Equal(t, observed.Run, saved)
-				after, err := f.spoke.DB.MaxEventID(t.Context())
+				after, err := f.Spoke.DB.MaxEventID(t.Context())
 				require.NoError(t, err)
 				require.Equal(t, before, after)
 			}

@@ -171,7 +171,7 @@ func TestClaim_EnrollmentRenewalReplayCarriesOnlyAssignmentEvents(t *testing.T) 
 }
 
 func TestClaim_TimedAssignmentForwardingSpokeRepairsWithoutIssueContent(t *testing.T) {
-	hub, spoke, hubProject, spokeProject, issue, token := createClaimForwardingPair(t, "claim")
+	hub, spoke, hubProject, spokeProject, issue, token := daemontest.CreateClaimForwardingPair(t, "claim")
 	require.NoError(t, config.WriteFederationCredential(spokeProject.UID, config.FederationCredential{
 		HubURL: hub.URL, HubProjectID: hubProject.ID, Token: token, Capabilities: "claim",
 	}))

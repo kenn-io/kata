@@ -35,12 +35,12 @@ func newStatusLifecyclePlaneFetcher() *statusLifecyclePlaneFetcher {
 }
 
 func TestPlaneEnableStatusModeAndOverridesPreserve(t *testing.T) {
-	d := openTestDB(t)
+	d := daemontest.OpenTestDB(t)
 	ctx := t.Context()
-	p, err := d.db.CreateProject(ctx, "example-project")
+	p, err := d.Db.CreateProject(ctx, "example-project")
 	require.NoError(t, err)
 	f := newStatusLifecyclePlaneFetcher()
-	server := daemontest.StartTestServer(t, httpd.Config{DB: d.db, PlaneSyncFetcher: f})
+	server := daemontest.StartTestServer(t, httpd.Config{DB: d.Db, PlaneSyncFetcher: f})
 	body := planeEnableBody()
 	body["status_sync"] = "two-way"
 	body["config"].(map[string]any)["closed_state_id"] = planeClosedStateID
@@ -67,12 +67,12 @@ func TestPlaneEnableStatusModeAndOverridesPreserve(t *testing.T) {
 func TestPlaneEnableStatusValidationLeavesBindingAbsent(t *testing.T) {
 	for _, kind := range []string{"invalid mode", "invalid UUID", "non-string override", "unknown override", "wrong closed group", "wrong open group", "missing completed", "missing unstarted", "read-only session"} {
 		t.Run(kind, func(t *testing.T) {
-			d := openTestDB(t)
+			d := daemontest.OpenTestDB(t)
 			ctx := t.Context()
-			p, err := d.db.CreateProject(ctx, "example-project")
+			p, err := d.Db.CreateProject(ctx, "example-project")
 			require.NoError(t, err)
 			f := newStatusLifecyclePlaneFetcher()
-			cfg := httpd.Config{DB: d.db, PlaneSyncFetcher: f}
+			cfg := httpd.Config{DB: d.Db, PlaneSyncFetcher: f}
 			body := planeEnableBody()
 			body["status_sync"] = "two-way"
 			c := body["config"].(map[string]any)
@@ -106,17 +106,17 @@ func TestPlaneEnableStatusValidationLeavesBindingAbsent(t *testing.T) {
 			if beforeRemote {
 				require.Zero(t, f.calls.Load())
 			}
-			_, err = d.db.IssueSyncBindingByProject(ctx, p.ID)
+			_, err = d.Db.IssueSyncBindingByProject(ctx, p.ID)
 			require.ErrorIs(t, err, db.ErrNotFound)
 		})
 	}
 }
 
 func TestPlaneEnableOneWayDoesNotRequireStatusTargets(t *testing.T) {
-	d := openTestDB(t)
-	p, err := d.db.CreateProject(t.Context(), "example-project")
+	d := daemontest.OpenTestDB(t)
+	p, err := d.Db.CreateProject(t.Context(), "example-project")
 	require.NoError(t, err)
-	server := daemontest.StartTestServer(t, httpd.Config{DB: d.db, PlaneSyncFetcher: newLifecyclePlaneFetcher()})
+	server := daemontest.StartTestServer(t, httpd.Config{DB: d.Db, PlaneSyncFetcher: newLifecyclePlaneFetcher()})
 	resp, raw := daemontest.PostJSON(t, server, issueSyncEndpoint(p.ID, "plane", "enable"), planeEnableBody())
 	require.Equal(t, 200, resp.StatusCode, string(raw))
 	var out issueSyncResponseBody
@@ -127,26 +127,26 @@ func TestPlaneEnableOneWayDoesNotRequireStatusTargets(t *testing.T) {
 func TestPlaneEnableOneWayCancelsPendingWithStaleSavedTargets(t *testing.T) {
 	for _, change := range []string{"removed", "moved"} {
 		t.Run(change, func(t *testing.T) {
-			d := openTestDB(t)
+			d := daemontest.OpenTestDB(t)
 			ctx := t.Context()
-			p, err := d.db.CreateProject(ctx, "example-project")
+			p, err := d.Db.CreateProject(ctx, "example-project")
 			require.NoError(t, err)
 			f := newStatusLifecyclePlaneFetcher()
-			server := daemontest.StartTestServer(t, httpd.Config{DB: d.db, PlaneSyncFetcher: f})
+			server := daemontest.StartTestServer(t, httpd.Config{DB: d.Db, PlaneSyncFetcher: f})
 			body := planeEnableBody()
 			body["status_sync"] = "two-way"
 			body["config"].(map[string]any)["closed_state_id"] = planeClosedStateID
 			resp, raw := daemontest.PostJSON(t, server, issueSyncEndpoint(p.ID, "plane", "enable"), body)
 			require.Equal(t, 200, resp.StatusCode, string(raw))
-			binding, err := d.db.IssueSyncBindingByProject(ctx, p.ID)
+			binding, err := d.Db.IssueSyncBindingByProject(ctx, p.ID)
 			require.NoError(t, err)
-			issue, _, err := d.db.CreateIssue(ctx, db.CreateIssueParams{ProjectID: p.ID, Title: "Example task", Author: "worker"})
+			issue, _, err := d.Db.CreateIssue(ctx, db.CreateIssueParams{ProjectID: p.ID, Title: "Example task", Author: "worker"})
 			require.NoError(t, err)
-			_, err = d.db.UpsertImportMapping(ctx, db.ImportMappingParams{ProjectID: p.ID, Source: binding.SourceKey, ExternalID: "work-item:" + planeItemID, ObjectType: "issue", IssueID: &issue.ID})
+			_, err = d.Db.UpsertImportMapping(ctx, db.ImportMappingParams{ProjectID: p.ID, Source: binding.SourceKey, ExternalID: "work-item:" + planeItemID, ObjectType: "issue", IssueID: &issue.ID})
 			require.NoError(t, err)
-			_, _, _, err = d.db.CloseIssue(ctx, issue.ID, "done", "worker", "Completed example task", nil)
+			_, _, _, err = d.Db.CloseIssue(ctx, issue.ID, "done", "worker", "Completed example task", nil)
 			require.NoError(t, err)
-			pending, err := d.db.CountPendingIssueStatuses(ctx, binding.ID)
+			pending, err := d.Db.CountPendingIssueStatuses(ctx, binding.ID)
 			require.NoError(t, err)
 			require.Equal(t, 1, pending)
 			if change == "removed" {
@@ -156,7 +156,7 @@ func TestPlaneEnableOneWayCancelsPendingWithStaleSavedTargets(t *testing.T) {
 			}
 			resp, raw = daemontest.PostJSON(t, server, issueSyncEndpoint(p.ID, "plane", "enable"), map[string]any{"status_sync": "two-way"})
 			require.Equal(t, 400, resp.StatusCode, string(raw))
-			pending, err = d.db.CountPendingIssueStatuses(ctx, binding.ID)
+			pending, err = d.Db.CountPendingIssueStatuses(ctx, binding.ID)
 			require.NoError(t, err)
 			require.Equal(t, 1, pending)
 			resp, raw = daemontest.PostJSON(t, server, issueSyncEndpoint(p.ID, "plane", "enable"), map[string]any{"status_sync": "one-way"})
@@ -166,7 +166,7 @@ func TestPlaneEnableOneWayCancelsPendingWithStaleSavedTargets(t *testing.T) {
 			require.Equal(t, "one-way", out["status"].(map[string]any)["status_sync"])
 			require.Equal(t, float64(0), out["status"].(map[string]any)["pending_count"])
 			require.Equal(t, planeClosedStateID, out["binding"].(map[string]any)["config"].(map[string]any)["closed_state_id"])
-			pending, err = d.db.CountPendingIssueStatuses(ctx, binding.ID)
+			pending, err = d.Db.CountPendingIssueStatuses(ctx, binding.ID)
 			require.NoError(t, err)
 			require.Zero(t, pending)
 		})

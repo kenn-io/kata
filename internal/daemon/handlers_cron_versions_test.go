@@ -29,7 +29,7 @@ func TestCronDefinitionVersionsRoutes(t *testing.T) {
 	require.NoError(t, err)
 	for _, tc := range []struct{ kind, uid string }{{"jobs", job.UID}, {"workflows", workflow.UID}} {
 		path := fmt.Sprintf("/api/v1/projects/%d/cron/%s/%s/versions", project.ID, tc.kind, tc.uid)
-		status, raw := cronHTTP(t, env, http.MethodGet, path, nil)
+		status, raw := daemontest.CronHTTP(t, env, http.MethodGet, path, nil)
 		require.Equalf(t, http.StatusOK, status, "%s", raw)
 		var page struct {
 			Versions []struct {
@@ -47,12 +47,12 @@ func TestCronDefinitionVersionsRoutes(t *testing.T) {
 		require.Equal(t, "operator", page.Versions[0].Actor)
 		require.Empty(t, page.Next)
 		for _, suffix := range []string{"?limit=-1", "?limit=101", "?before_event_uid=invalid", "?before_event_uid=" + daemontest.CronHTTPUID(t)} {
-			status, _ := cronHTTP(t, env, http.MethodGet, path+suffix, nil)
+			status, _ := daemontest.CronHTTP(t, env, http.MethodGet, path+suffix, nil)
 			require.Equal(t, http.StatusBadRequest, status, suffix)
 		}
-		status, raw = cronHTTP(t, env, http.MethodGet, fmt.Sprintf("/api/v1/projects/%d/cron/%s/%s/versions", other.ID, tc.kind, tc.uid), nil)
+		status, raw = daemontest.CronHTTP(t, env, http.MethodGet, fmt.Sprintf("/api/v1/projects/%d/cron/%s/%s/versions", other.ID, tc.kind, tc.uid), nil)
 		require.Equalf(t, http.StatusNotFound, status, "%s", raw)
-		status, _ = cronHTTP(t, env, http.MethodGet, fmt.Sprintf("/api/v1/projects/%d/cron/%s/%s/versions", project.ID, tc.kind, daemontest.CronHTTPUID(t)), nil)
+		status, _ = daemontest.CronHTTP(t, env, http.MethodGet, fmt.Sprintf("/api/v1/projects/%d/cron/%s/%s/versions", project.ID, tc.kind, daemontest.CronHTTPUID(t)), nil)
 		require.Equal(t, http.StatusNotFound, status)
 	}
 	job, _, err = env.DB.PutCronJob(t.Context(), db.PutCronJob{ProjectID: project.ID, UID: job.UID, Name: job.Name, Actor: "archiver", Definition: job.Definition, ExpectedEventUID: job.DefinitionEventUID, Deleted: true})
@@ -60,7 +60,7 @@ func TestCronDefinitionVersionsRoutes(t *testing.T) {
 	workflow, _, err = env.DB.PutCronWorkflow(t.Context(), db.PutCronWorkflow{ProjectID: project.ID, UID: workflow.UID, Name: workflow.Name, Actor: "archiver", Definition: workflow.Definition, ExpectedEventUID: workflow.DefinitionEventUID, Deleted: true})
 	require.NoError(t, err)
 	for _, tc := range []struct{ kind, uid string }{{"jobs", job.UID}, {"workflows", workflow.UID}} {
-		status, raw := cronHTTP(t, env, http.MethodGet, fmt.Sprintf("/api/v1/projects/%d/cron/%s/%s/versions", project.ID, tc.kind, tc.uid), nil)
+		status, raw := daemontest.CronHTTP(t, env, http.MethodGet, fmt.Sprintf("/api/v1/projects/%d/cron/%s/%s/versions", project.ID, tc.kind, tc.uid), nil)
 		require.Equal(t, http.StatusOK, status)
 		var page db.CronVersionPage
 		require.NoError(t, json.Unmarshal(raw, &page))
@@ -72,7 +72,7 @@ func TestCronDefinitionVersionsRoutes(t *testing.T) {
 	_, _, err = env.DB.RemoveProject(t.Context(), db.RemoveProjectParams{ProjectID: project.ID, Actor: "operator", Force: true})
 	require.NoError(t, err)
 	for _, tc := range []struct{ kind, uid string }{{"jobs", job.UID}, {"workflows", workflow.UID}} {
-		status, raw := cronHTTP(t, env, http.MethodGet, fmt.Sprintf("/api/v1/projects/%d/cron/%s/%s/versions", project.ID, tc.kind, tc.uid), nil)
+		status, raw := daemontest.CronHTTP(t, env, http.MethodGet, fmt.Sprintf("/api/v1/projects/%d/cron/%s/%s/versions", project.ID, tc.kind, tc.uid), nil)
 		require.Equal(t, http.StatusNotFound, status)
 		var envelope struct {
 			Error struct {
@@ -149,7 +149,7 @@ func TestCronDefinitionVersionsAllowsNullWorkflowDefinition(t *testing.T) {
 	require.NoError(t, jsonl.Import(t.Context(), &rewritten, restored.DB))
 
 	path := fmt.Sprintf("/api/v1/projects/%d/cron/workflows/%s/versions", project.ID, workflow.UID)
-	status, raw := cronHTTP(t, restored, http.MethodGet, path, nil)
+	status, raw := daemontest.CronHTTP(t, restored, http.MethodGet, path, nil)
 	require.Equalf(t, http.StatusOK, status, "%s", raw)
 	var page struct {
 		Versions []struct {

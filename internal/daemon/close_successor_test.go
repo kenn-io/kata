@@ -31,7 +31,7 @@ func TestFullAccessTokenReadsCrossProjectSuccessor(t *testing.T) {
 	require.NoError(t, err)
 	old := testfix.CreateIssue(t, env.DB, project.ID, "Zebrafish ledger", nil)
 	replacement := testfix.CreateIssue(t, env.DB, other.ID, "Replacement plan", nil)
-	newScopedTokens(t, env, project, old)
+	daemontest.NewScopedTokens(t, env, project, old)
 	_, _, changed, err := env.DB.CloseIssueWithEvents(t.Context(), old.ID, "superseded", "tester",
 		"Replaced by a plan in another project.", []db.Evidence{{Type: "superseded-by", IssueRef: replacement.UID}})
 	require.NoError(t, err)
@@ -78,7 +78,7 @@ func TestClosedIssueReadsCarrySuccessor(t *testing.T) {
 	old := testfix.CreateIssue(t, env.DB, project.ID, "Zebrafish ledger", nil)
 	replacement := testfix.CreateIssue(t, env.DB, project.ID, "Replacement plan", nil)
 	finished := testfix.CreateIssue(t, env.DB, project.ID, "Zebrafish finished", nil)
-	newScopedTokens(t, env, project, old)
+	daemontest.NewScopedTokens(t, env, project, old)
 	_, _, changed, err := env.DB.CloseIssueWithEvents(t.Context(), old.ID, "superseded", "tester",
 		"Replaced by a newer plan.", []db.Evidence{{Type: "superseded-by", IssueRef: replacement.UID}})
 	require.NoError(t, err)

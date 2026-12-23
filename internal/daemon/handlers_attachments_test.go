@@ -99,7 +99,7 @@ func TestAttachmentUploadRechecksAuthority(t *testing.T) {
 			var p db.Project
 			var iss db.Issue
 			if tc.claim {
-				p, iss, _ = setupClaimGateProject(t, env, true)
+				p, iss, _ = daemontest.SetupClaimGateProject(t, env, true)
 			} else {
 				p, iss = daemontest.SeedProjectAndIssue(t, env)
 			}
@@ -122,7 +122,7 @@ func TestAttachmentUploadRechecksAuthority(t *testing.T) {
 				t.Fatal("upload did not reach Docbank")
 			}
 			if tc.claim {
-				acquireClaimGateIssue(t, env, p, iss, "other")
+				daemontest.AcquireClaimGateIssue(t, env, p, iss, "other")
 			} else {
 				_, _, err = env.DB.RemoveProject(t.Context(), db.RemoveProjectParams{
 					ProjectID: p.ID, Actor: "tester", Force: true,

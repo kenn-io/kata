@@ -23,41 +23,41 @@ import (
 func TestClosedIssueReadsOmitSuccessorHostDenied(t *testing.T) {
 	for _, allowed := range []bool{false, true} {
 		t.Run(map[bool]string{false: "denied", true: "allowed"}[allowed], func(t *testing.T) {
-			dbh := openTestDB(t)
-			source, err := dbh.db.CreateProject(t.Context(), "source-project")
+			dbh := daemontest.OpenTestDB(t)
+			source, err := dbh.Db.CreateProject(t.Context(), "source-project")
 			require.NoError(t, err)
-			target, err := dbh.db.CreateProject(t.Context(), "target-project")
+			target, err := dbh.Db.CreateProject(t.Context(), "target-project")
 			require.NoError(t, err)
-			closing, _, err := dbh.db.CreateIssue(t.Context(), db.CreateIssueParams{
+			closing, _, err := dbh.Db.CreateIssue(t.Context(), db.CreateIssueParams{
 				ProjectID: source.ID, Title: "Zebrafish ledger", Author: "agent",
 			})
 			require.NoError(t, err)
-			peer, _, err := dbh.db.CreateIssue(t.Context(), db.CreateIssueParams{
+			peer, _, err := dbh.Db.CreateIssue(t.Context(), db.CreateIssueParams{
 				ProjectID: target.ID, Title: "Replacement plan", Author: "agent",
 			})
 			require.NoError(t, err)
-			_, _, changed, err := dbh.db.CloseIssueWithEvents(t.Context(), closing.ID, "superseded", "agent",
+			_, _, changed, err := dbh.Db.CloseIssueWithEvents(t.Context(), closing.ID, "superseded", "agent",
 				"Replaced by a newer plan.", []db.Evidence{{Type: "superseded-by", IssueRef: peer.UID}})
 			require.NoError(t, err)
 			require.True(t, changed)
-			sibling, _, err := dbh.db.CreateIssue(t.Context(), db.CreateIssueParams{
+			sibling, _, err := dbh.Db.CreateIssue(t.Context(), db.CreateIssueParams{
 				ProjectID: source.ID, Title: "Sibling plan", Author: "agent",
 			})
 			require.NoError(t, err)
-			inProject, _, err := dbh.db.CreateIssue(t.Context(), db.CreateIssueParams{
+			inProject, _, err := dbh.Db.CreateIssue(t.Context(), db.CreateIssueParams{
 				ProjectID: source.ID, Title: "Narwhal ledger", Author: "agent",
 			})
 			require.NoError(t, err)
-			_, _, changed, err = dbh.db.CloseIssueWithEvents(t.Context(), inProject.ID, "superseded", "agent",
+			_, _, changed, err = dbh.Db.CloseIssueWithEvents(t.Context(), inProject.ID, "superseded", "agent",
 				"Replaced by the sibling plan.", []db.Evidence{{Type: "superseded-by", IssueRef: sibling.UID}})
 			require.NoError(t, err)
 			require.True(t, changed)
 
-			access := closeEvidenceHostAccess{}
+			access := daemontest.CloseEvidenceHostAccess{}
 			if !allowed {
-				access.deniedProjectID = target.ID
+				access.DeniedProjectID = target.ID
 			}
-			server := testenv.NewServer(httpd.Config{DB: dbh.db, StartedAt: dbh.now, HostAccess: access})
+			server := testenv.NewServer(httpd.Config{DB: dbh.Db, StartedAt: dbh.Now, HostAccess: access})
 			t.Cleanup(func() { _ = server.Close() })
 			ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				ctx := httpd.WithPrincipal(r.Context(), httpd.Principal{
@@ -120,35 +120,35 @@ func TestClosedIssueReadsOmitSuccessorHostDenied(t *testing.T) {
 // the host may deny while allowing the new one. The read succeeds without a
 // successor.
 func TestClosedIssueReadsOmitSuccessorWhenHostDeniesCloseProject(t *testing.T) {
-	dbh := openTestDB(t)
-	oldProject, err := dbh.db.CreateProject(t.Context(), "old-project")
+	dbh := daemontest.OpenTestDB(t)
+	oldProject, err := dbh.Db.CreateProject(t.Context(), "old-project")
 	require.NoError(t, err)
-	newProject, err := dbh.db.CreateProject(t.Context(), "new-project")
+	newProject, err := dbh.Db.CreateProject(t.Context(), "new-project")
 	require.NoError(t, err)
-	closing, _, err := dbh.db.CreateIssue(t.Context(), db.CreateIssueParams{
+	closing, _, err := dbh.Db.CreateIssue(t.Context(), db.CreateIssueParams{
 		ProjectID: oldProject.ID, Title: "Zebrafish ledger", Author: "agent",
 	})
 	require.NoError(t, err)
-	peer, _, err := dbh.db.CreateIssue(t.Context(), db.CreateIssueParams{
+	peer, _, err := dbh.Db.CreateIssue(t.Context(), db.CreateIssueParams{
 		ProjectID: oldProject.ID, Title: "Replacement plan", Author: "agent",
 	})
 	require.NoError(t, err)
-	_, _, changed, err := dbh.db.CloseIssueWithEvents(t.Context(), closing.ID, "superseded", "agent",
+	_, _, changed, err := dbh.Db.CloseIssueWithEvents(t.Context(), closing.ID, "superseded", "agent",
 		"Replaced by a newer plan.", []db.Evidence{{Type: "superseded-by", IssueRef: peer.UID}})
 	require.NoError(t, err)
 	require.True(t, changed)
 	for _, id := range []int64{closing.ID, peer.ID} {
-		current, err := dbh.db.IssueByID(t.Context(), id)
+		current, err := dbh.Db.IssueByID(t.Context(), id)
 		require.NoError(t, err)
-		_, err = dbh.db.MoveIssueProject(t.Context(), db.MoveIssueProjectIn{
+		_, err = dbh.Db.MoveIssueProject(t.Context(), db.MoveIssueProjectIn{
 			IssueID: id, FromProjectID: oldProject.ID, ToProjectID: newProject.ID,
 			IfMatchRev: current.Revision, Actor: "agent", Single: true,
 		})
 		require.NoError(t, err)
 	}
 
-	server := testenv.NewServer(httpd.Config{DB: dbh.db, StartedAt: dbh.now,
-		HostAccess: closeEvidenceHostAccess{deniedProjectID: oldProject.ID}})
+	server := testenv.NewServer(httpd.Config{DB: dbh.Db, StartedAt: dbh.Now,
+		HostAccess: daemontest.CloseEvidenceHostAccess{DeniedProjectID: oldProject.ID}})
 	t.Cleanup(func() { _ = server.Close() })
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		ctx := httpd.WithPrincipal(r.Context(), httpd.Principal{

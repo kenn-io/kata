@@ -27,7 +27,7 @@ func TestIssueScopedProjectLookupHidesMetadata(t *testing.T) {
 	})
 	require.NoError(t, err)
 	root := testfix.CreateIssue(t, env.DB, project.ID, "Root", nil)
-	newScopedTokens(t, env, project, root)
+	daemontest.NewScopedTokens(t, env, project, root)
 	headers := map[string]string{"Authorization": "Bearer worker-token"}
 
 	ownerResp, ownerBody := daemontest.EnvDoRaw(t, env, http.MethodGet, "/api/v1/projects/resolve?name=example-project", nil, map[string]string{"Authorization": "Bearer bootstrap-token"})
@@ -46,12 +46,12 @@ func TestIssueScopedProjectLookupHidesMetadata(t *testing.T) {
 }
 
 func TestReadProjectByNameHostScope(t *testing.T) {
-	dbh := openTestDB(t)
-	allowed, err := dbh.db.CreateProject(t.Context(), "allowed-project")
+	dbh := daemontest.OpenTestDB(t)
+	allowed, err := dbh.Db.CreateProject(t.Context(), "allowed-project")
 	require.NoError(t, err)
-	denied, err := dbh.db.CreateProject(t.Context(), "denied-project")
+	denied, err := dbh.Db.CreateProject(t.Context(), "denied-project")
 	require.NoError(t, err)
-	server := testenv.NewServer(httpd.Config{DB: dbh.db, StartedAt: dbh.now, HostAccess: historicalUIReferenceHostAccess{deniedProjectID: denied.ID}})
+	server := testenv.NewServer(httpd.Config{DB: dbh.Db, StartedAt: dbh.Now, HostAccess: daemontest.HistoricalUIReferenceHostAccess{DeniedProjectID: denied.ID}})
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		ctx := httpd.WithPrincipal(r.Context(), httpd.Principal{Kind: httpd.PrincipalHost, Subject: "host-user", Actor: "worker"})
 		server.Handler().ServeHTTP(w, r.WithContext(ctx))
@@ -87,7 +87,7 @@ func TestReadProjectByNameHostScope(t *testing.T) {
 func TestReviewScopedLookupDoesNotRevealOtherProjectNames(t *testing.T) {
 	env := testenv.New(t)
 	f := daemontest.NewProjectAccessFixture(t, env.DB)
-	newScopedTokens(t, env, f.Public, f.Visible)
+	daemontest.NewScopedTokens(t, env, f.Public, f.Visible)
 	for _, tc := range []struct {
 		name, actor string
 		headers     map[string]string

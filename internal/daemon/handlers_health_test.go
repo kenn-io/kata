@@ -24,7 +24,7 @@ import (
 )
 
 func TestHealth_ReportsSchemaAndUptime(t *testing.T) {
-	ts, _ := startDefaultTestServer(t)
+	ts, _ := daemontest.StartDefaultTestServer(t)
 
 	var body struct {
 		OK               bool   `json:"ok"`
@@ -45,11 +45,11 @@ func TestHealth_ReportsSchemaAndUptime(t *testing.T) {
 }
 
 func TestHealthIncludesEffectiveIdleShutdownCapability(t *testing.T) {
-	d := openTestDB(t)
+	d := daemontest.OpenTestDB(t)
 	deadline := time.Date(2026, 8, 17, 17, 15, 0, 0, time.UTC)
 	ts := daemontest.StartTestServer(t, httpd.Config{
-		DB:        d.db,
-		StartedAt: d.now,
+		DB:        d.Db,
+		StartedAt: d.Now,
 		Auth:      config.AuthConfig{Token: "operator-token"},
 		IdleShutdownHealth: func() httpd.IdleSnapshot {
 			return httpd.IdleSnapshot{
@@ -77,35 +77,35 @@ func TestHealthIncludesEffectiveIdleShutdownCapability(t *testing.T) {
 }
 
 func TestHealthOmitsIdleShutdownWhenIneffective(t *testing.T) {
-	ts, _ := startDefaultTestServer(t)
+	ts, _ := daemontest.StartDefaultTestServer(t)
 
 	var body struct {
 		IdleShutdown *api.IdleShutdownHealth `json:"idle_shutdown"`
 	}
-	getAndUnmarshal(t, ts, "/api/v1/health", http.StatusOK, &body)
+	daemontest.GetAndUnmarshal(t, ts, "/api/v1/health", http.StatusOK, &body)
 	assert.Nil(t, body.IdleShutdown)
 }
 
 func TestHealth_OmitsEmbeddingsWhenUnconfigured(t *testing.T) {
-	ts, _ := startDefaultTestServer(t)
+	ts, _ := daemontest.StartDefaultTestServer(t)
 
 	var body struct {
 		Embeddings *api.EmbeddingsHealth `json:"embeddings"`
 	}
-	getAndUnmarshal(t, ts, "/api/v1/health", http.StatusOK, &body)
+	daemontest.GetAndUnmarshal(t, ts, "/api/v1/health", http.StatusOK, &body)
 	assert.Nil(t, body.Embeddings, "embeddings health must be absent when no ReconcilerHealth is wired")
 }
 
 func TestHealth_IncludesEmbeddingsWhenConfigured(t *testing.T) {
-	d := openTestDB(t)
+	d := daemontest.OpenTestDB(t)
 	last := time.Date(2026, 6, 22, 10, 0, 0, 0, time.UTC)
 	started := last.Add(-time.Minute)
 	lastProgress := last.Add(-time.Second)
 	rate := 2.5
 	eta := int64(2)
 	ts := daemontest.StartTestServer(t, httpd.Config{
-		DB:        d.db,
-		StartedAt: d.now,
+		DB:        d.Db,
+		StartedAt: d.Now,
 		Auth:      config.AuthConfig{Token: "operator-token"},
 		ReconcilerHealth: func() httpd.ReconcilerHealth {
 			return httpd.ReconcilerHealth{
@@ -150,11 +150,11 @@ func TestHealth_IncludesEmbeddingsWhenConfigured(t *testing.T) {
 }
 
 func TestHealth_DoesNotExposeProviderDiagnosticsToPublicProbes(t *testing.T) {
-	d := openTestDB(t)
+	d := daemontest.OpenTestDB(t)
 	keyFile := filepath.Join(t.TempDir(), "missing", "docbank.key")
 	ts := daemontest.StartTestServer(t, httpd.Config{
-		DB:        d.db,
-		StartedAt: d.now,
+		DB:        d.Db,
+		StartedAt: d.Now,
 		ReconcilerHealth: func() httpd.ReconcilerHealth {
 			return httpd.ReconcilerHealth{
 				Configured:      true,
@@ -180,7 +180,7 @@ func TestHealth_DoesNotExposeProviderDiagnosticsToPublicProbes(t *testing.T) {
 }
 
 func TestHealth_KeylessDaemonRejectsExplicitInvalidAuthorizationBeforeDiagnostics(t *testing.T) {
-	ts, _ := startDefaultTestServer(t)
+	ts, _ := daemontest.StartDefaultTestServer(t)
 
 	resp, body := daemontest.DoReq(t, ts, http.MethodGet, "/api/v1/health", nil,
 		map[string]string{"Authorization": "Bearer unknown-token"})
@@ -191,8 +191,8 @@ func TestHealth_KeylessDaemonRejectsExplicitInvalidAuthorizationBeforeDiagnostic
 }
 
 func TestHealthReportsEmbeddingTransportErrorWithoutDetails(t *testing.T) {
-	d := openTestDB(t)
-	ts := daemontest.StartTestServer(t, httpd.Config{DB: d.db, StartedAt: d.now,
+	d := daemontest.OpenTestDB(t)
+	ts := daemontest.StartTestServer(t, httpd.Config{DB: d.Db, StartedAt: d.Now,
 		ReconcilerHealth: func() httpd.ReconcilerHealth {
 			return httpd.ReconcilerHealth{Configured: true, LastError: "secret-token transport failure"}
 		},
@@ -208,22 +208,22 @@ func TestHealthReportsEmbeddingTransportErrorWithoutDetails(t *testing.T) {
 }
 
 func TestHealthFederationConfigOmitsBlockWhenUnconfigured(t *testing.T) {
-	ts, _ := startDefaultTestServer(t)
+	ts, _ := daemontest.StartDefaultTestServer(t)
 
 	var body struct {
 		FederationConfig *api.FederationConfigHealth `json:"federation_config"`
 	}
-	getAndUnmarshal(t, ts, "/api/v1/health", http.StatusOK, &body)
+	daemontest.GetAndUnmarshal(t, ts, "/api/v1/health", http.StatusOK, &body)
 	assert.Nil(t, body.FederationConfig)
 }
 
 func TestHealthFederationConfigIncludesSanitizedAggregate(t *testing.T) {
-	d := openTestDB(t)
+	d := daemontest.OpenTestDB(t)
 	lastAttempt := time.Date(2026, 7, 23, 4, 0, 0, 0, time.UTC)
 	lastSuccess := lastAttempt.Add(-time.Second)
 	ts := daemontest.StartTestServer(t, httpd.Config{
-		DB:        d.db,
-		StartedAt: d.now,
+		DB:        d.Db,
+		StartedAt: d.Now,
 		Auth:      config.AuthConfig{Token: "operator-token"},
 		FederationConfigHealth: func() api.FederationConfigHealth {
 			return api.FederationConfigHealth{
@@ -289,12 +289,12 @@ func mapKeys(values map[string]jsontext.Value) []string {
 }
 
 func TestHealthIncludesSafeEmbeddingCredentialWarning(t *testing.T) {
-	d := openTestDB(t)
+	d := daemontest.OpenTestDB(t)
 	emb, err := embedding.New(embedding.Config{BaseURL: "http://127.0.0.1:9", Model: "m", Dims: 2})
 	require.NoError(t, err)
 	emb.SetCredential(config.EmbeddingCredential{Source: "env:EXAMPLE_KEY", Reason: "no embedding API key (env EXAMPLE_KEY is unset)"})
 	last := time.Date(2026, 6, 22, 10, 0, 0, 0, time.UTC)
-	ts := daemontest.StartTestServer(t, httpd.Config{DB: d.db, StartedAt: d.now, Embedder: emb, ReconcilerHealth: func() httpd.ReconcilerHealth {
+	ts := daemontest.StartTestServer(t, httpd.Config{DB: d.Db, StartedAt: d.Now, Embedder: emb, ReconcilerHealth: func() httpd.ReconcilerHealth {
 		return httpd.ReconcilerHealth{Configured: true, LastSuccessAt: &last}
 	}})
 	resp, raw := daemontest.DoReq(t, ts, http.MethodGet, "/api/v1/health", nil, nil)
@@ -332,15 +332,15 @@ func TestHealthReportsDocbankKeySource(t *testing.T) {
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			d := openTestDB(t)
+			d := daemontest.OpenTestDB(t)
 			fake := docbanktest.New(t)
-			ts := daemontest.StartTestServer(t, httpd.Config{DB: d.db, StartedAt: d.now, Docbank: docbank.NewClient(fake.Server.URL, tc.key)})
+			ts := daemontest.StartTestServer(t, httpd.Config{DB: d.Db, StartedAt: d.Now, Docbank: docbank.NewClient(fake.Server.URL, tc.key)})
 			var body struct {
 				OK      bool               `json:"ok"`
 				Docbank *api.DocbankHealth `json:"docbank"`
 				Config  jsontext.Value     `json:"docbank_config"`
 			}
-			getAndUnmarshal(t, ts, "/api/v1/health", http.StatusOK, &body)
+			daemontest.GetAndUnmarshal(t, ts, "/api/v1/health", http.StatusOK, &body)
 			require.True(t, body.OK, "a Docbank key problem is advisory")
 			require.NotNil(t, body.Docbank)
 			assert.Equal(t, tc.want, *body.Docbank)
@@ -351,24 +351,24 @@ func TestHealthReportsDocbankKeySource(t *testing.T) {
 }
 
 func TestHealthOmitsDocbankKeyStateForLocalDocbank(t *testing.T) {
-	d := openTestDB(t)
-	ts := daemontest.StartTestServer(t, httpd.Config{DB: d.db, StartedAt: d.now, Docbank: docbank.NewLocalClient(docbank.Local{})})
+	d := daemontest.OpenTestDB(t)
+	ts := daemontest.StartTestServer(t, httpd.Config{DB: d.Db, StartedAt: d.Now, Docbank: docbank.NewLocalClient(docbank.Local{})})
 	var body map[string]jsontext.Value
-	getAndUnmarshal(t, ts, "/api/v1/health", http.StatusOK, &body)
+	daemontest.GetAndUnmarshal(t, ts, "/api/v1/health", http.StatusOK, &body)
 	assert.JSONEq(t, `{"configured":true,"state":"local"}`, string(body["docbank_config"]))
 	assert.NotContains(t, body, "docbank", "the local Docbank's key comes from its runtime record, not a key source")
 }
 
 func TestHealthReportsUnconfiguredDocbank(t *testing.T) {
-	ts, _ := startDefaultTestServer(t)
+	ts, _ := daemontest.StartDefaultTestServer(t)
 	var body map[string]jsontext.Value
-	getAndUnmarshal(t, ts, "/api/v1/health", http.StatusOK, &body)
+	daemontest.GetAndUnmarshal(t, ts, "/api/v1/health", http.StatusOK, &body)
 	assert.JSONEq(t, `{"configured":false,"state":"unconfigured"}`, string(body["docbank_config"]))
 	assert.NotContains(t, body, "docbank")
 }
 
 func TestHealthSerializesSanitizedEmbeddingRejection(t *testing.T) {
-	d := openTestDB(t)
+	d := daemontest.OpenTestDB(t)
 	provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusUnauthorized)
 		_, _ = w.Write([]byte("provider echoed example-key"))
@@ -378,14 +378,14 @@ func TestHealthSerializesSanitizedEmbeddingRejection(t *testing.T) {
 	require.NoError(t, err)
 	_, err = emb.Embed(t.Context(), []string{"query"})
 	require.Error(t, err)
-	ts := daemontest.StartTestServer(t, httpd.Config{DB: d.db, StartedAt: d.now, Embedder: emb, ReconcilerHealth: func() httpd.ReconcilerHealth {
+	ts := daemontest.StartTestServer(t, httpd.Config{DB: d.Db, StartedAt: d.Now, Embedder: emb, ReconcilerHealth: func() httpd.ReconcilerHealth {
 		return httpd.ReconcilerHealth{Configured: true}
 	}})
 	var body struct {
 		OK         bool                  `json:"ok"`
 		Embeddings *api.EmbeddingsHealth `json:"embeddings"`
 	}
-	getAndUnmarshal(t, ts, "/api/v1/health", http.StatusOK, &body)
+	daemontest.GetAndUnmarshal(t, ts, "/api/v1/health", http.StatusOK, &body)
 	require.True(t, body.OK)
 	require.NotNil(t, body.Embeddings)
 	assert.Contains(t, body.Embeddings.LastError, "rejected the API key (401)")
@@ -417,13 +417,13 @@ func TestDocbankProbeReportsWhatDocbankAnswered(t *testing.T) {
 			if tc.setup != nil {
 				tc.setup(fake)
 			}
-			d := openTestDB(t)
+			d := daemontest.OpenTestDB(t)
 			ts := daemontest.StartTestServer(t, httpd.Config{
-				DB: d.db, StartedAt: d.now,
+				DB: d.Db, StartedAt: d.Now,
 				Docbank: docbank.NewClient(fake.Server.URL, func() (string, error) { return tc.key, nil }),
 			})
 			var body api.DocbankProbe
-			getAndUnmarshal(t, ts, docbankProbePath, http.StatusOK, &body)
+			daemontest.GetAndUnmarshal(t, ts, docbankProbePath, http.StatusOK, &body)
 			assert.Equal(t, tc.want, body)
 		})
 	}
@@ -431,9 +431,9 @@ func TestDocbankProbeReportsWhatDocbankAnswered(t *testing.T) {
 
 func TestDocbankProbeSendsNoRequestWithoutResolvableKey(t *testing.T) {
 	fake := docbanktest.New(t)
-	d := openTestDB(t)
-	ts := daemontest.StartTestServer(t, httpd.Config{DB: d.db, StartedAt: d.now, Docbank: docbank.NewClient(fake.Server.URL, func() (string, error) { return "", errors.New("unset") })})
-	resp, bs := getStatusBody(t, ts, docbankProbePath)
+	d := daemontest.OpenTestDB(t)
+	ts := daemontest.StartTestServer(t, httpd.Config{DB: d.Db, StartedAt: d.Now, Docbank: docbank.NewClient(fake.Server.URL, func() (string, error) { return "", errors.New("unset") })})
+	resp, bs := daemontest.GetStatusBody(t, ts, docbankProbePath)
 	assert.Equal(t, http.StatusServiceUnavailable, resp.StatusCode, string(bs))
 	assert.Contains(t, string(bs), "docbank_key_unavailable")
 	assert.Empty(t, fake.Requests())
@@ -441,16 +441,16 @@ func TestDocbankProbeSendsNoRequestWithoutResolvableKey(t *testing.T) {
 
 func TestDocbankProbeIsHiddenFromCallersWithoutHealthDocbankDiagnostics(t *testing.T) {
 	fake := docbanktest.New(t)
-	d := openTestDB(t)
+	d := daemontest.OpenTestDB(t)
 	docbankClient := docbank.NewClient(fake.Server.URL, func() (string, error) { return "test-key", nil })
 	for _, tc := range []struct {
 		name    string
 		cfg     httpd.Config
 		headers map[string]string
 	}{
-		{"public caller", httpd.Config{DB: d.db, StartedAt: d.now, Docbank: docbankClient}, map[string]string{"Forwarded": "for=198.51.100.1"}},
-		{"docbank not configured", httpd.Config{DB: d.db, StartedAt: d.now}, nil},
-		{"local docbank has no key source", httpd.Config{DB: d.db, StartedAt: d.now, Docbank: docbank.NewLocalClient(docbank.Local{})}, nil},
+		{"public caller", httpd.Config{DB: d.Db, StartedAt: d.Now, Docbank: docbankClient}, map[string]string{"Forwarded": "for=198.51.100.1"}},
+		{"docbank not configured", httpd.Config{DB: d.Db, StartedAt: d.Now}, nil},
+		{"local docbank has no key source", httpd.Config{DB: d.Db, StartedAt: d.Now, Docbank: docbank.NewLocalClient(docbank.Local{})}, nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ts := daemontest.StartTestServer(t, tc.cfg)

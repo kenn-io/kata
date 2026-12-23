@@ -19,6 +19,7 @@ import (
 	"go.kenn.io/kit/stacktest"
 
 	"go.kenn.io/kata/internal/api"
+	"go.kenn.io/kata/internal/daemon/daemontest"
 	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/daemonruntime"
 	"go.kenn.io/kata/internal/db"
@@ -56,7 +57,7 @@ func TestBoundSpokeClaimPrincipalKeepsLegacyClientIdentity(t *testing.T) {
 func TestApplyForwardedPendingClaimResponsePreservesCachedLease(t *testing.T) {
 	ctx := t.Context()
 	store := testfix.OpenStore(t)
-	project, issue := createClaimGateHelperIssue(t, store)
+	project, issue := daemontest.CreateClaimGateHelperIssue(t, store)
 	now := time.Now().UTC()
 	claimUID := newClaimGateHelperUID(t)
 	holder := db.ClaimPrincipal{

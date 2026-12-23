@@ -163,7 +163,7 @@ func TestScopedAuditRejectsParentMovedDuringHydration(t *testing.T) {
 	root := testfix.CreateIssue(t, env.DB, project.ID, "Root", nil)
 	parent := testfix.CreateIssue(t, env.DB, project.ID, "Parent", &root)
 	child := testfix.CreateIssue(t, env.DB, project.ID, "Child", &parent)
-	newScopedTokens(t, env, project, root)
+	daemontest.NewScopedTokens(t, env, project, root)
 	resp, body := daemontest.EnvDoRaw(t, env, http.MethodPost,
 		daemontest.ScopedProjectPath(project.ID, "issues/"+child.ShortID+"/actions/close"), map[string]any{
 			"actor": "coordinator", "reason": "done",

@@ -38,13 +38,13 @@ func (f *lifecycleTodoist) WriteStatus(context.Context, todoistsync.Config, todo
 	return issuesync.StatusObservation{}, &issuesync.StatusError{Message: "fixture read-only", Blocked: true}
 }
 func TestTodoistSyncLifecycle(t *testing.T) {
-	d := openTestDB(t)
+	d := daemontest.OpenTestDB(t)
 	ctx := t.Context()
-	p, err := d.db.CreateProject(ctx, "example-project")
+	p, err := d.Db.CreateProject(ctx, "example-project")
 	require.NoError(t, err)
 	f := &lifecycleTodoist{}
 	var wakes atomic.Int32
-	s := daemontest.StartTestServer(t, httpd.Config{DB: d.db, TodoistSyncFetcher: f, TodoistSyncWake: func() { wakes.Add(1) }})
+	s := daemontest.StartTestServer(t, httpd.Config{DB: d.Db, TodoistSyncFetcher: f, TodoistSyncWake: func() { wakes.Add(1) }})
 	enable := func(body map[string]any, want int) issueSyncResponseBody {
 		t.Helper()
 		resp, raw := daemontest.PostJSON(t, s, issueSyncEndpoint(p.ID, "todoist", "enable"), body)
@@ -71,22 +71,22 @@ func TestTodoistSyncLifecycle(t *testing.T) {
 	}
 	resp, raw := daemontest.PostJSON(t, s, issueSyncEndpoint(p.ID, "todoist", "once"), map[string]any{})
 	require.Equal(t, 200, resp.StatusCode, string(raw))
-	mapping, err := d.db.ImportMappingBySource(ctx, p.ID, out.Binding.SourceKey, "issue", "task:task123")
+	mapping, err := d.Db.ImportMappingBySource(ctx, p.ID, out.Binding.SourceKey, "issue", "task:task123")
 	require.NoError(t, err)
-	issue, err := d.db.IssueByID(ctx, *mapping.IssueID)
+	issue, err := d.Db.IssueByID(ctx, *mapping.IssueID)
 	require.NoError(t, err)
 	require.Equal(t, "Example task", issue.Title)
 	resp, raw = daemontest.PostJSON(t, s, issueSyncEndpoint(p.ID, "todoist", "once"), map[string]any{})
 	require.Equal(t, 200, resp.StatusCode, string(raw))
 	require.Contains(t, string(raw), `"unchanged":1`)
-	resp, raw = getStatusBody(t, s, issueSyncEndpoint(p.ID, "todoist", "status"))
+	resp, raw = daemontest.GetStatusBody(t, s, issueSyncEndpoint(p.ID, "todoist", "status"))
 	require.Equal(t, 200, resp.StatusCode, string(raw))
 	require.Contains(t, string(raw), "last_success_at")
 	resp, raw = daemontest.PostJSON(t, s, issueSyncEndpoint(p.ID, "todoist", "disable"), map[string]any{})
 	require.Equal(t, 200, resp.StatusCode, string(raw))
-	binding, err := d.db.IssueSyncBindingByProject(ctx, p.ID)
+	binding, err := d.Db.IssueSyncBindingByProject(ctx, p.ID)
 	require.NoError(t, err)
 	require.False(t, binding.Enabled)
-	_, err = d.db.IssueByID(ctx, *mapping.IssueID)
+	_, err = d.Db.IssueByID(ctx, *mapping.IssueID)
 	require.NoError(t, err)
 }

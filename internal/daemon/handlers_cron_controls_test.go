@@ -23,7 +23,7 @@ import (
 // Contract: project policy is attributed, idempotent, visible to readers, and
 // publishes exactly the committed event to streams and hooks.
 func TestCronProjectPauseHTTP(t *testing.T) {
-	sink := &recordingSink{}
+	sink := &daemontest.RecordingSink{}
 	env := testenv.New(t, testenv.WithAuthToken("tok"), func(c *httpd.Config) { c.Hooks = sink })
 	project := daemontest.SeedProject(t, env, "example-project")
 	path := fmt.Sprintf("/api/v1/projects/%d/cron", project.ID)
@@ -37,7 +37,7 @@ func TestCronProjectPauseHTTP(t *testing.T) {
 	} {
 		before, err := env.DB.MaxEventID(t.Context())
 		require.NoError(t, err)
-		status, raw := cronHTTP(t, env, step.method, path+"/pause", map[string]any{"actor": "operator", "reason": "Maintenance"})
+		status, raw := daemontest.CronHTTP(t, env, step.method, path+"/pause", map[string]any{"actor": "operator", "reason": "Maintenance"})
 		require.Equalf(t, 200, status, "%s", raw)
 		var out struct {
 			Pause   *db.CronProjectPause `json:"project_pause"`
@@ -56,7 +56,7 @@ func TestCronProjectPauseHTTP(t *testing.T) {
 			require.Len(t, events, 1)
 			require.Equal(t, "operator", events[0].Actor)
 			require.Equal(t, events[0], *daemontest.ReceiveMsg(t, sub.Ch, time.Second, "project pause event").Event)
-			captured := sink.snapshot()
+			captured := sink.Snapshot()
 			require.Equal(t, events[0], captured[len(captured)-1])
 		} else {
 			require.Empty(t, events)
@@ -68,7 +68,7 @@ func TestCronProjectPauseHTTP(t *testing.T) {
 			}
 		}
 		for _, route := range []string{"/capabilities", "/jobs"} {
-			status, raw = cronHTTP(t, env, http.MethodGet, path+route, nil)
+			status, raw = daemontest.CronHTTP(t, env, http.MethodGet, path+route, nil)
 			require.Equalf(t, 200, status, "%s", raw)
 			var read struct {
 				Pause    *db.CronProjectPause `json:"project_pause"`
@@ -95,7 +95,7 @@ func TestCronControlsOnReplicaAreForwardableOnly(t *testing.T) {
 	_, err = env.DB.UpsertFederationBinding(ctx, db.FederationBinding{ProjectID: project.ID, Role: db.FederationRoleSpoke, HubURL: "http://127.0.0.1:1", HubProjectID: 42, HubProjectUID: hubUID, ReplayHorizonEventID: 1, Enabled: true})
 	require.NoError(t, err)
 	for _, route := range []string{"/capabilities", "/jobs"} {
-		status, raw := cronHTTP(t, env, http.MethodGet, fmt.Sprintf("/api/v1/projects/%d/cron%s", project.ID, route), nil)
+		status, raw := daemontest.CronHTTP(t, env, http.MethodGet, fmt.Sprintf("/api/v1/projects/%d/cron%s", project.ID, route), nil)
 		require.Equalf(t, 200, status, "%s", raw)
 		var read struct {
 			Controls []string `json:"controls"`
@@ -109,7 +109,7 @@ func TestCronControlsOnReplicaAreForwardableOnly(t *testing.T) {
 // (pause and resume need no body), refuse enrollment credentials, and refuse
 // spoke writes with an owning-hub hint.
 func TestCronControlRouteBoundaries(t *testing.T) {
-	env, project, _, _ := nativeCronEnrollmentFixture(t, testenv.WithAuthToken("tok"))
+	env, project, _, _ := daemontest.NativeCronEnrollmentFixture(t, testenv.WithAuthToken("tok"))
 	job, _, err := env.DB.PutCronJob(t.Context(), db.PutCronJob{ProjectID: project.ID, Actor: "operator", Name: "Execute review", Definition: daemontest.CronHTTPDefinition(t)})
 	require.NoError(t, err)
 	other := daemontest.SeedProject(t, env, "other-project")
@@ -117,7 +117,7 @@ func TestCronControlRouteBoundaries(t *testing.T) {
 	otherJob, _, err := env.DB.PutCronJob(t.Context(), db.PutCronJob{ProjectID: other.ID, Actor: "operator", Name: "Execute review", Definition: daemontest.CronHTTPDefinition(t)})
 	require.NoError(t, err)
 	jobs := map[int64]string{project.ID: job.UID, other.ID: otherJob.UID}
-	server := testenv.NewServer(httpd.Config{DB: env.DB, HostAccess: closeEvidenceHostAccess{deniedProjectID: other.ID}})
+	server := testenv.NewServer(httpd.Config{DB: env.DB, HostAccess: daemontest.CloseEvidenceHostAccess{DeniedProjectID: other.ID}})
 	t.Cleanup(func() { require.NoError(t, server.Close()) })
 	for _, pid := range []int64{project.ID, other.ID} {
 		base := fmt.Sprintf("/api/v1/projects/%d/cron", pid)
@@ -168,7 +168,7 @@ func TestCronControlRouteBoundaries(t *testing.T) {
 		{http.MethodPut, base + "/pause", map[string]any{"actor": "operator"}}, {http.MethodDelete, base + "/pause", map[string]any{"actor": "operator"}},
 		{http.MethodPost, base + "/jobs/" + spokeJob.UID + "/requests", map[string]any{"uid": daemontest.CronHTTPUID(t), "actor": "operator"}},
 	} {
-		status, raw := cronHTTP(t, env, route.method, route.path, route.body)
+		status, raw := daemontest.CronHTTP(t, env, route.method, route.path, route.body)
 		require.Equalf(t, 409, status, "%s", raw)
 		require.Contains(t, string(raw), "owning hub")
 	}
@@ -178,7 +178,7 @@ func TestCronControlRouteBoundaries(t *testing.T) {
 // committed policy events reach subscribers before the enabled definition. The
 // cutoff sits beside the strict job record in action, show, and list envelopes.
 func TestCronDiscardResumeHTTP(t *testing.T) {
-	sink := &recordingSink{}
+	sink := &daemontest.RecordingSink{}
 	env := testenv.New(t, testenv.WithAuthToken("tok"), func(c *httpd.Config) { c.Hooks = sink })
 	p := daemontest.SeedProject(t, env, "discard-project")
 	definition := daemontest.CronHTTPDefinition(t)
@@ -188,24 +188,24 @@ func TestCronDiscardResumeHTTP(t *testing.T) {
 	path := fmt.Sprintf("/api/v1/projects/%d/cron", p.ID)
 	sub := env.Broadcaster.Subscribe(httpd.SubFilter{})
 	defer sub.Unsub()
-	status, raw := cronHTTP(t, env, http.MethodPost, path+"/jobs/"+job.UID+"/resume", map[string]any{"actor": "operator", "discard_missed": true})
+	status, raw := daemontest.CronHTTP(t, env, http.MethodPost, path+"/jobs/"+job.UID+"/resume", map[string]any{"actor": "operator", "discard_missed": true})
 	require.Equalf(t, 400, status, "%s", raw)
-	status, raw = cronHTTP(t, env, http.MethodPost, path+"/jobs/"+job.UID+"/resume", map[string]any{"actor": "operator", "discard_missed": true, "expected_event_uid": job.DefinitionEventUID})
+	status, raw = daemontest.CronHTTP(t, env, http.MethodPost, path+"/jobs/"+job.UID+"/resume", map[string]any{"actor": "operator", "discard_missed": true, "expected_event_uid": job.DefinitionEventUID})
 	require.Equalf(t, 200, status, "%s", raw)
 	first := daemontest.ReceiveMsg(t, sub.Ch, time.Second, "passover")
 	second := daemontest.ReceiveMsg(t, sub.Ch, time.Second, "enable")
 	require.Equal(t, "project.metadata_updated", first.Event.Type)
 	require.Equal(t, "cron.job.updated", second.Event.Type)
-	hooks := sink.snapshot()
+	hooks := sink.Snapshot()
 	require.Equal(t, []db.Event{*first.Event, *second.Event}, hooks[len(hooks)-2:])
 
 	var cutoff *db.CronPassoverState
 	for _, route := range []string{"action", "show", "list"} {
 		switch route {
 		case "show":
-			status, raw = cronHTTP(t, env, http.MethodGet, path+"/jobs/"+job.UID, nil)
+			status, raw = daemontest.CronHTTP(t, env, http.MethodGet, path+"/jobs/"+job.UID, nil)
 		case "list":
-			status, raw = cronHTTP(t, env, http.MethodGet, path+"/jobs", nil)
+			status, raw = daemontest.CronHTTP(t, env, http.MethodGet, path+"/jobs", nil)
 		}
 		require.Equal(t, 200, status)
 		var wire struct {
@@ -232,7 +232,7 @@ func TestCronDiscardResumeHTTP(t *testing.T) {
 		require.True(t, strict.Definition.Enabled)
 	}
 
-	status, raw = cronHTTP(t, env, http.MethodGet, path+"/capabilities", nil)
+	status, raw = daemontest.CronHTTP(t, env, http.MethodGet, path+"/capabilities", nil)
 	require.Equal(t, 200, status)
 	var caps struct {
 		Revision int64 `json:"project_revision"`

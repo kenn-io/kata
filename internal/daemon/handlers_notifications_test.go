@@ -24,12 +24,12 @@ import (
 )
 
 func TestNotifyCommentAndBroadcastWritePath(t *testing.T) {
-	h, ts, pid, id := bootstrapProjectWithIssue(t)
+	h, ts, pid, id := daemontest.BootstrapProjectWithIssue(t)
 	c, _, e := h.DB().CreateComment(t.Context(), db.CreateCommentParams{IssueID: id, Author: "reader", Teammate: "review", Body: "Finding"})
 	require.NoError(t, e)
 	_, _, _, e = h.DB().UpdateOwner(t.Context(), id, new("owner"), "worker")
 	require.NoError(t, e)
-	path := issueURL(pid, id, "notifications")
+	path := daemontest.IssueURL(pid, id, "notifications")
 	resp, body := daemontest.PostJSON(t, ts, path, map[string]any{"actor": "worker", "to": "reader", "broadcast": true, "message": "inspect"})
 	require.Equal(t, http.StatusBadRequest, resp.StatusCode, string(body))
 	require.Contains(t, string(body), "mutually exclusive")
@@ -188,7 +188,7 @@ type notificationMoveBeforeWriteStore struct {
 	moved       bool
 }
 
-func withNotificationMoveBeforeWriteStore(target **notificationMoveBeforeWriteStore) serverOption {
+func withNotificationMoveBeforeWriteStore(target **notificationMoveBeforeWriteStore) daemontest.ServerOption {
 	return func(cfg *httpd.Config) {
 		wrapped := &notificationMoveBeforeWriteStore{Storage: cfg.DB}
 		*target = wrapped
@@ -236,7 +236,7 @@ func TestNotifyPublishesCommittedProjectAfterConcurrentMove(t *testing.T) {
 	const message = "Inspect the finding"
 	broadcaster := httpd.NewEventBroadcaster()
 	var wrapped *notificationMoveBeforeWriteStore
-	h, projectAID := bootstrapProject(t, withBroadcaster(broadcaster), withNotificationMoveBeforeWriteStore(&wrapped))
+	h, projectAID := daemontest.BootstrapProject(t, daemontest.WithBroadcaster(broadcaster), withNotificationMoveBeforeWriteStore(&wrapped))
 	source, _, err := h.DB().CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: projectAID, Title: "Movable issue", Author: "worker"})
 	require.NoError(t, err)
 	projectB, err := h.DB().CreateProject(t.Context(), "hub-project")
@@ -245,7 +245,7 @@ func TestNotifyPublishesCommittedProjectAfterConcurrentMove(t *testing.T) {
 	sub := broadcaster.Subscribe(httpd.SubFilter{ProjectID: projectB.ID})
 	defer sub.Unsub()
 
-	resp, body := daemontest.PostJSON(t, h.ts.(*httptest.Server), daemontest.IssueURLRef(projectAID, source.ShortID, "notifications"),
+	resp, body := daemontest.PostJSON(t, h.Ts.(*httptest.Server), daemontest.IssueURLRef(projectAID, source.ShortID, "notifications"),
 		map[string]any{"actor": "worker", "to": "reader", "message": message})
 	require.Equalf(t, http.StatusOK, resp.StatusCode, "notify: %s", body)
 	require.True(t, wrapped.moved)
@@ -263,7 +263,7 @@ func TestNotifyPublishesCommittedProjectAfterConcurrentMove(t *testing.T) {
 func TestCommentPublishesRetainedEventsByCommittedProjectAfterMove(t *testing.T) {
 	broadcaster := httpd.NewEventBroadcaster()
 	var wrapped *notificationMoveBeforeWriteStore
-	h, projectAID := bootstrapProject(t, withBroadcaster(broadcaster), withNotificationMoveBeforeWriteStore(&wrapped))
+	h, projectAID := daemontest.BootstrapProject(t, daemontest.WithBroadcaster(broadcaster), withNotificationMoveBeforeWriteStore(&wrapped))
 	source, _, err := h.DB().CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: projectAID, Title: "Movable issue", Author: "worker"})
 	require.NoError(t, err)
 	target, _, err := h.DB().CreateComment(t.Context(), db.CreateCommentParams{IssueID: source.ID, Author: "reviewer", Body: "Finding"})
@@ -281,7 +281,7 @@ func TestCommentPublishesRetainedEventsByCommittedProjectAfterMove(t *testing.T)
 	sub := broadcaster.Subscribe(httpd.SubFilter{ProjectID: projectB.ID})
 	defer sub.Unsub()
 
-	resp, body := daemontest.PostJSON(t, h.ts.(*httptest.Server), daemontest.IssueURLRef(projectAID, source.ShortID, "comments"),
+	resp, body := daemontest.PostJSON(t, h.Ts.(*httptest.Server), daemontest.IssueURLRef(projectAID, source.ShortID, "comments"),
 		map[string]any{"actor": "reader", "body": "Answer", "reply_to": target.UID, "kind": "reply"})
 	require.Equalf(t, http.StatusOK, resp.StatusCode, "reply: %s", body)
 	require.True(t, wrapped.moved)

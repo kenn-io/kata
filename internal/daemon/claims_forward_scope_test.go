@@ -25,7 +25,7 @@ func TestForwardedClaimPreservesFixedProjectScope(t *testing.T) {
 	} {
 		t.Run(tc.action+"/"+tc.scope, func(t *testing.T) {
 			ctx := t.Context()
-			hub, spoke, source, replica, issue, _ := createClaimForwardingPair(t, "claim")
+			hub, spoke, source, replica, issue, _ := daemontest.CreateClaimForwardingPair(t, "claim")
 			target, err := hub.DB.CreateProject(ctx, "scope-forward-target")
 			require.NoError(t, err)
 			_, err = hub.DB.EnableProjectFederation(ctx, target.ID, "tester")
@@ -62,11 +62,11 @@ func TestForwardedClaimPreservesFixedProjectScope(t *testing.T) {
 				require.NoError(t, err)
 				headers[projectscope.Header] = string(raw)
 			}
-			method, path := http.MethodPost, claimActionPath(replica.ID, issue.UID, tc.action)
+			method, path := http.MethodPost, daemontest.ClaimActionPath(replica.ID, issue.UID, tc.action)
 			var body any = map[string]any{"holder": "local-agent", "client_kind": "cli", "claim_kind": "timed", "ttl_seconds": 600}
 			switch tc.action {
 			case "status":
-				method, path, body = http.MethodGet, claimStatusPath(replica.ID, issue.UID), nil
+				method, path, body = http.MethodGet, daemontest.ClaimStatusPath(replica.ID, issue.UID), nil
 			case "assignment":
 				path = fmt.Sprintf("/api/v1/projects/%d/issues/%s/actions/claim", replica.ID, issue.UID)
 				body = map[string]any{"actor": "tester", "ttl_seconds": 600}

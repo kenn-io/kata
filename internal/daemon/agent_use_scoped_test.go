@@ -14,20 +14,8 @@ import (
 	"go.kenn.io/kata/internal/testfix"
 )
 
-type scopedAgentReporter struct{ events []string }
-
-func (*scopedAgentReporter) Enabled() bool            { return true }
-func (*scopedAgentReporter) EventAllowed(string) bool { return true }
-func (*scopedAgentReporter) SanitizeProperties(string, map[string]any) (map[string]any, error) {
-	return nil, nil
-}
-func (r *scopedAgentReporter) Capture(event string, _ map[string]any) error {
-	r.events = append(r.events, event)
-	return nil
-}
-
 func TestScopedAgentTelemetryAdmission(t *testing.T) {
-	r := &scopedAgentReporter{}
+	r := &daemontest.ScopedAgentReporter{}
 	env := testenv.New(t, testenv.WithAuthToken("bootstrap-token"), testenv.WithRequireTokenIdentity(), func(cfg *httpd.Config) { cfg.Telemetry = r })
 	project, err := env.DB.CreateProject(t.Context(), "example-project")
 	require.NoError(t, err)
@@ -48,5 +36,5 @@ func TestScopedAgentTelemetryAdmission(t *testing.T) {
 		resp, body := daemontest.EnvDoRaw(t, env, http.MethodPost, "/api/v1/ui/telemetry", map[string]any{"event": test.event, "properties": map[string]any{"call_count_bucket": "over-100"}}, map[string]string{"Authorization": "Bearer worker-token"})
 		require.Equal(t, test.status, resp.StatusCode, string(body))
 	}
-	require.Equal(t, []string{"agent_active"}, r.events)
+	require.Equal(t, []string{"agent_active"}, r.Events)
 }

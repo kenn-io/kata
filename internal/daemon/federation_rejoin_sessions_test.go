@@ -198,18 +198,18 @@ func TestFederationReplicaProbeHoldsAdmissionOutsideReplicaMutex(t *testing.T) {
 	}
 }
 
-func requireRetainedObservationsPushed(t *testing.T, f *cronForwardFixture) {
+func requireRetainedObservationsPushed(t *testing.T, f *daemontest.CronForwardFixture) {
 	t.Helper()
-	binding, err := f.spoke.DB.FederationBindingByProject(t.Context(), f.sp.ID)
+	binding, err := f.Spoke.DB.FederationBindingByProject(t.Context(), f.Sp.ID)
 	require.NoError(t, err)
-	pending, err := f.spoke.DB.PendingFederationPushEvents(t.Context(), f.sp.ID, f.spoke.DB.InstanceUID(), 0, 100)
+	pending, err := f.Spoke.DB.PendingFederationPushEvents(t.Context(), f.Sp.ID, f.Spoke.DB.InstanceUID(), 0, 100)
 	require.NoError(t, err)
 	require.NotEmpty(t, pending)
-	require.NoError(t, federation.SyncFederationOnce(t.Context(), f.spoke.DB, binding, f.credential))
-	binding, err = f.spoke.DB.FederationBindingByProject(t.Context(), f.sp.ID)
+	require.NoError(t, federation.SyncFederationOnce(t.Context(), f.Spoke.DB, binding, f.Credential))
+	binding, err = f.Spoke.DB.FederationBindingByProject(t.Context(), f.Sp.ID)
 	require.NoError(t, err)
 	require.GreaterOrEqual(t, binding.PushCursorEventID, pending[len(pending)-1].ID)
-	hubEvents, err := f.hub.DB.EventsAfter(t.Context(), db.EventsAfterParams{ProjectID: f.hp.ID, Limit: 100})
+	hubEvents, err := f.Hub.DB.EventsAfter(t.Context(), db.EventsAfterParams{ProjectID: f.Hp.ID, Limit: 100})
 	require.NoError(t, err)
 	remote := make(map[string]string, len(hubEvents))
 	for _, event := range hubEvents {
@@ -231,31 +231,31 @@ func requireRetainedObservationsPushed(t *testing.T, f *cronForwardFixture) {
 // The refusal on an unsupporting hub shares this credential selection and is
 // covered by TestRejoinRetainedSessionFeatures and the adoption preflight tests.
 func TestRejoinEmptyTokenUsesSavedCredential(t *testing.T) {
-	f := newCronForwardFixture(t, nil)
-	_, err := f.spoke.DB.LeaveFederationReplica(t.Context(), f.sp.ID)
+	f := daemontest.NewCronForwardFixture(t, nil)
+	_, err := f.Spoke.DB.LeaveFederationReplica(t.Context(), f.Sp.ID)
 	require.NoError(t, err)
-	daemontest.AdoptionRunAs(t, f.spoke.DB, f.sp, true, f.credential.Actor)
-	params := daemontest.RejoinParams(f.sp, f.credential.HubURL)
-	params.HubProjectID = f.hp.ID
-	params.Credential = f.credential
+	daemontest.AdoptionRunAs(t, f.Spoke.DB, f.Sp, true, f.Credential.Actor)
+	params := daemontest.RejoinParams(f.Sp, f.Credential.HubURL)
+	params.HubProjectID = f.Hp.ID
+	params.Credential = f.Credential
 	params.Credential.Token = ""
 	params.ReplayHorizonEventID = 1
 	credentials := daemontest.NewReplicaCredentialStore()
-	credentials.Put(f.sp.UID, f.credential)
+	credentials.Put(f.Sp.UID, f.Credential)
 	calls := 0
 	params.HubClientFactory = func(ctx context.Context, c config.FederationCredential) (*http.Client, error) {
 		calls++
-		require.Equal(t, f.credential, c)
+		require.Equal(t, f.Credential, c)
 		return federation.CredentialHTTPClient(ctx, c)
 	}
-	_, err = replica.EnsureFederationReplica(t.Context(), f.spoke.DB, credentials, nil, params)
+	_, err = replica.EnsureFederationReplica(t.Context(), f.Spoke.DB, credentials, nil, params)
 	require.NoError(t, err)
 	requireRetainedObservationsPushed(t, f)
 	require.Equal(t, 1, calls)
-	credential, found, err := credentials.FederationCredential(t.Context(), f.sp.UID)
+	credential, found, err := credentials.FederationCredential(t.Context(), f.Sp.UID)
 	require.NoError(t, err)
 	require.True(t, found)
-	require.Equal(t, f.credential, credential)
+	require.Equal(t, f.Credential, credential)
 	require.Zero(t, credentials.StoreCalls)
 	require.Zero(t, credentials.RekeyCalls)
 }

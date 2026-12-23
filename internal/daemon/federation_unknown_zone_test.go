@@ -31,7 +31,7 @@ func TestFederationUnknownZoneSender(t *testing.T) {
 	require.NoError(t, err)
 	headers := daemontest.Bearer(created.Token)
 	headers[db.EventFeaturesHeader] = db.SupportedEventFeatures
-	resp, raw := daemontest.EnvDoRaw(t, env, http.MethodPost, daemontest.ProjectPath(project.ID)+"/federation/events:ingest", federationIngestBody(federationIngestEnvelope(t, 1, ev)), headers)
+	resp, raw := daemontest.EnvDoRaw(t, env, http.MethodPost, daemontest.ProjectPath(project.ID)+"/federation/events:ingest", daemontest.FederationIngestBody(daemontest.FederationIngestEnvelope(t, 1, ev)), headers)
 	require.Equal(t, http.StatusBadRequest, resp.StatusCode, string(raw))
 	require.Contains(t, string(raw), "Example/SenderOnly")
 }

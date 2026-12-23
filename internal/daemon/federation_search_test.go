@@ -64,7 +64,7 @@ func TestDirectSpokeSearchUnpulledReferenceCannotResolveCollision(t *testing.T) 
 	require.NoError(t, err)
 	grant := daemontest.CreateClaimEnrollment(t, hub, project.ID, spoke.DB.InstanceUID(), "pull")
 	require.NoError(t, config.WriteFederationCredential(replica.UID, config.FederationCredential{HubURL: hub.URL, HubProjectID: project.ID, Token: grant.Token}))
-	resp, raw := envGetRaw(t, spoke, fmt.Sprintf("/api/v1/projects/%d/search?q=concept&mode=semantic", replica.ID))
+	resp, raw := daemontest.EnvGetRaw(t, spoke, fmt.Sprintf("/api/v1/projects/%d/search?q=concept&mode=semantic", replica.ID))
 	require.Equal(t, http.StatusOK, resp.StatusCode, string(raw))
 	var result struct {
 		Results []struct {
@@ -121,7 +121,7 @@ func newDirectSpokeSearchFixtureWithHub(t *testing.T) (*testenv.Env, *testenv.En
 
 func TestDirectSpokeSearchUsesHubResults(t *testing.T) {
 	spoke, replica, issue, unpulled := newDirectSpokeSearchFixture(t)
-	resp, raw := envGetRaw(t, spoke, fmt.Sprintf("/api/v1/projects/%d/search?q=concept&mode=semantic", replica.ID))
+	resp, raw := daemontest.EnvGetRaw(t, spoke, fmt.Sprintf("/api/v1/projects/%d/search?q=concept&mode=semantic", replica.ID))
 	require.Equal(t, http.StatusOK, resp.StatusCode, string(raw))
 	var body struct {
 		Results []struct {
@@ -144,7 +144,7 @@ func TestDirectSpokeSearchUsesHubResults(t *testing.T) {
 	}
 	require.True(t, seen[issue.UID])
 	require.True(t, seen[unpulled.UID])
-	resp, raw = envGetRaw(t, spoke, fmt.Sprintf("/api/v1/projects/%d/search?q=concept&mode=semantic&status=closed", replica.ID))
+	resp, raw = daemontest.EnvGetRaw(t, spoke, fmt.Sprintf("/api/v1/projects/%d/search?q=concept&mode=semantic&status=closed", replica.ID))
 	require.Equal(t, http.StatusOK, resp.StatusCode, string(raw))
 	require.NoError(t, json.Unmarshal(raw, &body))
 	require.Empty(t, body.Results)
@@ -152,13 +152,13 @@ func TestDirectSpokeSearchUsesHubResults(t *testing.T) {
 
 func TestDirectSpokeSearchHubWithoutEmbeddings(t *testing.T) {
 	ctx := t.Context()
-	hub, spoke, project, replica, _, token := createClaimForwardingPair(t, "pull")
+	hub, spoke, project, replica, _, token := daemontest.CreateClaimForwardingPair(t, "pull")
 	issue, _, err := hub.DB.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: "unpulled zebra", Author: "tester"})
 	require.NoError(t, err)
 	require.NoError(t, config.WriteFederationCredential(replica.UID, config.FederationCredential{HubURL: hub.URL, HubProjectID: project.ID, Token: token}))
 
 	for _, mode := range []string{"", "&mode=auto"} {
-		resp, raw := envGetRaw(t, spoke, fmt.Sprintf("/api/v1/projects/%d/search?q=zebra%s", replica.ID, mode))
+		resp, raw := daemontest.EnvGetRaw(t, spoke, fmt.Sprintf("/api/v1/projects/%d/search?q=zebra%s", replica.ID, mode))
 		require.Equal(t, http.StatusOK, resp.StatusCode, string(raw))
 		var body struct {
 			Mode           string `json:"mode"`
@@ -242,7 +242,7 @@ func TestOffSpokeUsesLocalWordSearch(t *testing.T) {
 	_, err = spoke.DB.UpsertFederationBinding(t.Context(), db.FederationBinding{ProjectID: project.ID, Role: db.FederationRoleSpoke, HubURL: hub.URL, HubProjectID: 1, HubProjectUID: project.UID, Enabled: true})
 	require.NoError(t, err)
 	require.NoError(t, config.WriteFederationCredential(project.UID, config.FederationCredential{HubURL: hub.URL, HubProjectID: 1, Token: "test-token", AllowInsecure: true}))
-	resp, raw := envGetRaw(t, spoke, fmt.Sprintf("/api/v1/projects/%d/search?q=zebra", project.ID))
+	resp, raw := daemontest.EnvGetRaw(t, spoke, fmt.Sprintf("/api/v1/projects/%d/search?q=zebra", project.ID))
 	require.Equal(t, http.StatusOK, resp.StatusCode, string(raw))
 	require.Contains(t, string(raw), "pending zebra")
 	require.Equal(t, "false", resp.Header.Get("X-Kata-Embeddings-Configured"))
@@ -254,7 +254,7 @@ func TestDirectSpokeSearchLocalWords(t *testing.T) {
 	spoke, replica, _, _ := newDirectSpokeSearchFixture(t)
 	local, _, err := spoke.DB.CreateIssue(ctx, db.CreateIssueParams{ProjectID: replica.ID, Title: "pending zebra", Author: "tester"})
 	require.NoError(t, err)
-	resp, raw := envGetRaw(t, spoke, fmt.Sprintf("/api/v1/projects/%d/search?q=zebra", replica.ID))
+	resp, raw := daemontest.EnvGetRaw(t, spoke, fmt.Sprintf("/api/v1/projects/%d/search?q=zebra", replica.ID))
 	require.Equal(t, http.StatusOK, resp.StatusCode, string(raw))
 	var body struct {
 		Results []struct {
@@ -348,7 +348,7 @@ func TestDirectSpokeSearchMCPLocalAndHubSemantic(t *testing.T) {
 }
 
 func TestDirectSpokeSearchReportsUnavailableHub(t *testing.T) {
-	hub, spoke, hubProject, replica, _, token := createClaimForwardingPair(t, "pull")
+	hub, spoke, hubProject, replica, _, token := daemontest.CreateClaimForwardingPair(t, "pull")
 	require.NoError(t, config.WriteFederationCredential(replica.UID, config.FederationCredential{
 		HubURL: hub.URL, HubProjectID: hubProject.ID, Token: token, Actor: "tester", Capabilities: "pull",
 	}))
@@ -360,18 +360,18 @@ func TestDirectSpokeSearchReportsUnavailableHub(t *testing.T) {
 		_, _ = w.Write([]byte(`{"hits":[],"bounded":false}`))
 	}))
 	t.Cleanup(slow.Close)
-	setClaimBindingHubURL(t, spoke, replica.ID, slow.URL)
+	daemontest.SetClaimBindingHubURL(t, spoke, replica.ID, slow.URL)
 	for _, mode := range []string{"semantic", "hybrid"} {
-		resp, body := envGetRaw(t, spoke, fmt.Sprintf("/api/v1/projects/%d/search?q=claim&mode=%s", replica.ID, mode))
+		resp, body := daemontest.EnvGetRaw(t, spoke, fmt.Sprintf("/api/v1/projects/%d/search?q=claim&mode=%s", replica.ID, mode))
 		require.Equal(t, http.StatusOK, resp.StatusCode, string(body))
 	}
-	resp, body := envGetRaw(t, spoke, fmt.Sprintf("/api/v1/projects/%d/search?q=claim", replica.ID))
+	resp, body := daemontest.EnvGetRaw(t, spoke, fmt.Sprintf("/api/v1/projects/%d/search?q=claim", replica.ID))
 	require.Equal(t, http.StatusOK, resp.StatusCode, string(body))
 	require.Contains(t, string(body), `"mode":"lexical"`)
 	require.Contains(t, string(body), `"degraded":true`)
 	require.Contains(t, string(body), "claim target")
-	setClaimBindingHubURL(t, spoke, replica.ID, hub.URL)
-	resp, body = envGetRaw(t, spoke, fmt.Sprintf("/api/v1/projects/%d/search?q=claim&mode=semantic", replica.ID))
+	daemontest.SetClaimBindingHubURL(t, spoke, replica.ID, hub.URL)
+	resp, body = daemontest.EnvGetRaw(t, spoke, fmt.Sprintf("/api/v1/projects/%d/search?q=claim&mode=semantic", replica.ID))
 	require.Equal(t, http.StatusServiceUnavailable, resp.StatusCode, string(body))
 	require.Contains(t, string(body), `"code":"hub_search_failed"`)
 	require.NotContains(t, string(body), "hub unreachable")
@@ -381,16 +381,16 @@ func TestDirectSpokeSearchReportsUnavailableHub(t *testing.T) {
 		http.Error(w, "Rate exceeded.", http.StatusTooManyRequests)
 	}))
 	t.Cleanup(busy.Close)
-	setClaimBindingHubURL(t, spoke, replica.ID, busy.URL)
-	resp, body = envGetRaw(t, spoke, fmt.Sprintf("/api/v1/projects/%d/search?q=claim&mode=semantic", replica.ID))
+	daemontest.SetClaimBindingHubURL(t, spoke, replica.ID, busy.URL)
+	resp, body = daemontest.EnvGetRaw(t, spoke, fmt.Sprintf("/api/v1/projects/%d/search?q=claim&mode=semantic", replica.ID))
 	daemontest.AssertAPIError(t, resp.StatusCode, body, http.StatusTooManyRequests, "server_busy")
-	resp, body = envGetRaw(t, spoke, fmt.Sprintf("/api/v1/projects/%d/search?q=claim", replica.ID))
+	resp, body = daemontest.EnvGetRaw(t, spoke, fmt.Sprintf("/api/v1/projects/%d/search?q=claim", replica.ID))
 	require.Equal(t, http.StatusOK, resp.StatusCode, string(body))
 	require.Contains(t, string(body), `"degraded":true`)
 	require.Contains(t, string(body), "claim target")
 	stalled := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) { <-r.Context().Done() }))
 	t.Cleanup(stalled.Close)
-	setClaimBindingHubURL(t, spoke, replica.ID, stalled.URL)
+	daemontest.SetClaimBindingHubURL(t, spoke, replica.ID, stalled.URL)
 	ctx, cancel := context.WithTimeout(t.Context(), 8*time.Second)
 	defer cancel()
 	path := fmt.Sprintf("%s/api/v1/projects/%d/search?q=claim&mode=semantic", spoke.URL, replica.ID)
@@ -404,13 +404,13 @@ func TestDirectSpokeSearchReportsUnavailableHub(t *testing.T) {
 	require.Contains(t, string(body), `"code":"hub_unreachable"`)
 	older := httptest.NewServer(http.NotFoundHandler())
 	t.Cleanup(older.Close)
-	setClaimBindingHubURL(t, spoke, replica.ID, older.URL)
+	daemontest.SetClaimBindingHubURL(t, spoke, replica.ID, older.URL)
 	path = fmt.Sprintf("/api/v1/projects/%d/search?q=claim", replica.ID)
 	for _, mode := range []string{"semantic", "hybrid"} {
-		resp, body = envGetRaw(t, spoke, path+"&mode="+mode)
+		resp, body = daemontest.EnvGetRaw(t, spoke, path+"&mode="+mode)
 		require.Equal(t, http.StatusServiceUnavailable, resp.StatusCode, string(body))
 	}
-	resp, body = envGetRaw(t, spoke, path)
+	resp, body = daemontest.EnvGetRaw(t, spoke, path)
 	require.Equal(t, http.StatusOK, resp.StatusCode, string(body))
 	require.Contains(t, string(body), `"mode":"lexical"`)
 	require.Contains(t, string(body), `"degraded":true`)
@@ -418,7 +418,7 @@ func TestDirectSpokeSearchReportsUnavailableHub(t *testing.T) {
 }
 
 func TestDirectSpokeSearchWaitsForHubFallback(t *testing.T) {
-	_, spoke, project, replica, issue, token := createClaimForwardingPair(t, "pull")
+	_, spoke, project, replica, issue, token := daemontest.CreateClaimForwardingPair(t, "pull")
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		select {
 		case <-time.After(3200 * time.Millisecond):
@@ -427,45 +427,45 @@ func TestDirectSpokeSearchWaitsForHubFallback(t *testing.T) {
 		}
 	}))
 	t.Cleanup(server.Close)
-	setClaimBindingHubURL(t, spoke, replica.ID, server.URL)
+	daemontest.SetClaimBindingHubURL(t, spoke, replica.ID, server.URL)
 	require.NoError(t, config.WriteFederationCredential(replica.UID, config.FederationCredential{HubURL: server.URL, HubProjectID: project.ID, Token: token}))
-	resp, raw := envGetRaw(t, spoke, fmt.Sprintf("/api/v1/projects/%d/search?q=concept", replica.ID))
+	resp, raw := daemontest.EnvGetRaw(t, spoke, fmt.Sprintf("/api/v1/projects/%d/search?q=concept", replica.ID))
 	require.Equal(t, http.StatusOK, resp.StatusCode, string(raw))
 	require.Contains(t, string(raw), issue.UID)
 	require.Contains(t, string(raw), "keyword-only")
 }
 
 func TestDirectSpokeSearchRejectsUnknownHubMode(t *testing.T) {
-	hub, spoke, project, replica, _, token := createClaimForwardingPair(t, "pull")
+	hub, spoke, project, replica, _, token := daemontest.CreateClaimForwardingPair(t, "pull")
 	remote, _, err := hub.DB.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: project.ID, Title: "unpulled claim", Author: "tester"})
 	require.NoError(t, err)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		assert.NoError(t, json.MarshalWrite(w, map[string]any{"hits": []any{map[string]any{"issue": remote, "score": 1}}, "mode": "future"}))
 	}))
 	t.Cleanup(server.Close)
-	setClaimBindingHubURL(t, spoke, replica.ID, server.URL)
+	daemontest.SetClaimBindingHubURL(t, spoke, replica.ID, server.URL)
 	require.NoError(t, config.WriteFederationCredential(replica.UID, config.FederationCredential{HubURL: server.URL, HubProjectID: project.ID, Token: token}))
 	path := fmt.Sprintf("/api/v1/projects/%d/search?q=claim", replica.ID)
-	resp, raw := envGetRaw(t, spoke, path)
+	resp, raw := daemontest.EnvGetRaw(t, spoke, path)
 	require.Equal(t, http.StatusOK, resp.StatusCode, string(raw))
 	require.Contains(t, string(raw), `"degraded":true`)
 	require.Contains(t, string(raw), "unsupported hub search mode")
 	require.NotContains(t, string(raw), remote.UID)
-	resp, raw = envGetRaw(t, spoke, path+"&mode=semantic")
+	resp, raw = daemontest.EnvGetRaw(t, spoke, path+"&mode=semantic")
 	require.Equal(t, http.StatusServiceUnavailable, resp.StatusCode, string(raw))
 	require.Contains(t, string(raw), `"code":"hub_search_failed"`)
 }
 
 func TestDirectSpokeSearchOlderHubLabelsSemantic(t *testing.T) {
-	_, spoke, project, replica, issue, token := createClaimForwardingPair(t, "pull")
+	_, spoke, project, replica, issue, token := daemontest.CreateClaimForwardingPair(t, "pull")
 	older := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		assert.Equal(t, "true", r.URL.Query().Get("auto"))
 		assert.NoError(t, json.MarshalWrite(w, map[string]any{"hits": []any{map[string]any{"issue": issue, "score": 1}}, "bounded": false}))
 	}))
 	t.Cleanup(older.Close)
-	setClaimBindingHubURL(t, spoke, replica.ID, older.URL)
+	daemontest.SetClaimBindingHubURL(t, spoke, replica.ID, older.URL)
 	require.NoError(t, config.WriteFederationCredential(replica.UID, config.FederationCredential{HubURL: older.URL, HubProjectID: project.ID, Token: token}))
-	resp, raw := envGetRaw(t, spoke, fmt.Sprintf("/api/v1/projects/%d/search?q=concept", replica.ID))
+	resp, raw := daemontest.EnvGetRaw(t, spoke, fmt.Sprintf("/api/v1/projects/%d/search?q=concept", replica.ID))
 	require.Equal(t, http.StatusOK, resp.StatusCode, string(raw))
 	var body struct {
 		Results []struct {
@@ -480,7 +480,7 @@ func TestDirectSpokeSearchOlderHubLabelsSemantic(t *testing.T) {
 }
 
 func TestFederationSearchRequiresPullEnrollment(t *testing.T) {
-	hub, spoke, project, _, _, _ := createClaimForwardingPair(t, "pull")
+	hub, spoke, project, _, _, _ := daemontest.CreateClaimForwardingPair(t, "pull")
 	path := fmt.Sprintf("/api/v1/projects/%d/federation/search?q=claim", project.ID)
 	push := daemontest.CreateClaimEnrollment(t, hub, project.ID, spoke.DB.InstanceUID(), "push")
 	resp, body := daemontest.EnvDoRaw(t, hub, http.MethodGet, path, nil, map[string]string{"Authorization": "Bearer " + push.Token})
@@ -524,7 +524,7 @@ func TestDirectSpokeSearchProjectAccessPrecedesHub(t *testing.T) {
 // A local caller with the default 5 s budget still gets the lexical fallback
 // when the spoke's remote hub accepts the search and never answers.
 func TestDirectSpokeSearchFallsBackBeforeLocalCallerTimesOutOnSilentRemoteHub(t *testing.T) {
-	hub, spoke, hubProject, replica, _, token := createClaimForwardingPair(t, "pull")
+	hub, spoke, hubProject, replica, _, token := daemontest.CreateClaimForwardingPair(t, "pull")
 	require.NoError(t, config.WriteFederationCredential(replica.UID, config.FederationCredential{
 		HubURL: hub.URL, HubProjectID: hubProject.ID, Token: token, Actor: "tester", Capabilities: "pull",
 	}))
@@ -587,7 +587,7 @@ func TestDirectSpokeSearchSuccessorOnlyForLocalRows(t *testing.T) {
 
 	search := func(query string) map[string]*struct{ ShortID string } {
 		t.Helper()
-		resp, raw := envGetRaw(t, spoke, fmt.Sprintf("/api/v1/projects/%d/search?%s", replica.ID, query))
+		resp, raw := daemontest.EnvGetRaw(t, spoke, fmt.Sprintf("/api/v1/projects/%d/search?%s", replica.ID, query))
 		require.Equal(t, http.StatusOK, resp.StatusCode, string(raw))
 		var body struct {
 			Results []struct {

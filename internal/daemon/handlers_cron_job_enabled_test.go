@@ -35,7 +35,7 @@ func TestCronJobPauseResume(t *testing.T) {
 	path := fmt.Sprintf("/api/v1/projects/%d/cron/jobs/%s", project.ID, job.UID)
 	original := job.DefinitionEventUID
 	for _, action := range []string{"pause", "resume"} {
-		status, raw := cronHTTP(t, env, http.MethodPost, path+"/"+action, map[string]any{"actor": "operator"})
+		status, raw := daemontest.CronHTTP(t, env, http.MethodPost, path+"/"+action, map[string]any{"actor": "operator"})
 		require.Equalf(t, 200, status, "%s", raw)
 		out := decodeCronJobResponse(t, raw)
 		require.Len(t, out.Body.Events, 1)
@@ -44,7 +44,7 @@ func TestCronJobPauseResume(t *testing.T) {
 		current := out.Body.Job.DefinitionEventUID
 		before, err := env.DB.MaxEventID(t.Context())
 		require.NoError(t, err)
-		status, raw = cronHTTP(t, env, http.MethodPost, path+"/"+action, map[string]any{"actor": "operator", "expected_event_uid": current})
+		status, raw = daemontest.CronHTTP(t, env, http.MethodPost, path+"/"+action, map[string]any{"actor": "operator", "expected_event_uid": current})
 		require.Equalf(t, 200, status, "%s", raw)
 		out = decodeCronJobResponse(t, raw)
 		require.Empty(t, out.Body.Events)
@@ -52,7 +52,7 @@ func TestCronJobPauseResume(t *testing.T) {
 		after, err := env.DB.MaxEventID(t.Context())
 		require.NoError(t, err)
 		require.Equal(t, before, after)
-		status, raw = cronHTTP(t, env, http.MethodPost, path+"/"+action, map[string]any{"actor": "operator", "expected_event_uid": original})
+		status, raw = daemontest.CronHTTP(t, env, http.MethodPost, path+"/"+action, map[string]any{"actor": "operator", "expected_event_uid": original})
 		require.Equalf(t, 409, status, "%s", raw)
 		require.Contains(t, string(raw), `"code":"cron_conflict"`)
 		require.Contains(t, string(raw), current)
@@ -63,7 +63,7 @@ func TestCronJobPauseResume(t *testing.T) {
 	_, _, err = env.DB.PutCronJob(t.Context(), db.PutCronJob{ProjectID: project.ID, UID: job.UID, ExpectedEventUID: stored.DefinitionEventUID, Name: job.Name, Actor: "operator", Definition: stored.Definition, Deleted: true})
 	require.NoError(t, err)
 	for _, action := range []string{"pause", "resume"} {
-		status, raw := cronHTTP(t, env, http.MethodPost, path+"/"+action, map[string]any{"actor": "operator"})
+		status, raw := daemontest.CronHTTP(t, env, http.MethodPost, path+"/"+action, map[string]any{"actor": "operator"})
 		require.Equalf(t, 409, status, "%s", raw)
 	}
 }
@@ -71,7 +71,7 @@ func TestCronJobPauseResume(t *testing.T) {
 // Contract: the actions rewrite only enabled, preserving every other stored
 // definition field, including exact opaque option numbers.
 func TestCronJobEnabledPreservesDefinition(t *testing.T) {
-	env, project, _, native := nativeCronEnrollmentFixture(t, testenv.WithAuthToken("tok"))
+	env, project, _, native := daemontest.NativeCronEnrollmentFixture(t, testenv.WithAuthToken("tok"))
 	offset := int64(-86400)
 	adapter := cron.JobDefinition{
 		Version: 1, Kind: "job", Enabled: true,
@@ -86,7 +86,7 @@ func TestCronJobEnabledPreservesDefinition(t *testing.T) {
 		job, _, err := env.DB.PutCronJob(t.Context(), db.PutCronJob{ProjectID: project.ID, Name: "Inspect", Actor: "operator", Definition: definition})
 		require.NoError(t, err)
 		for _, action := range []string{"pause", "resume"} {
-			status, raw := cronHTTP(t, env, http.MethodPost, fmt.Sprintf("/api/v1/projects/%d/cron/jobs/%s/%s", project.ID, job.UID, action), map[string]any{"actor": "operator"})
+			status, raw := daemontest.CronHTTP(t, env, http.MethodPost, fmt.Sprintf("/api/v1/projects/%d/cron/jobs/%s/%s", project.ID, job.UID, action), map[string]any{"actor": "operator"})
 			require.Equalf(t, 200, status, "%s", raw)
 			want := job.Definition
 			want.Enabled = action == "resume"
@@ -128,7 +128,7 @@ func TestCronJobPauseLosesConcurrentEdit(t *testing.T) {
 // Contract: credentials with a bound actor may omit the optional action body
 // and may discard a native job's backlog under a retained revision.
 func TestCronJobEnabledEnrollment(t *testing.T) {
-	env, project, _, definition := nativeCronEnrollmentFixture(t, testenv.WithAuthToken("tok"))
+	env, project, _, definition := daemontest.NativeCronEnrollmentFixture(t, testenv.WithAuthToken("tok"))
 	job, _, err := env.DB.PutCronJob(t.Context(), db.PutCronJob{ProjectID: project.ID, Name: "Review", Actor: "tester", Definition: definition})
 	require.NoError(t, err)
 	enrollment := daemontest.CreateClaimEnrollment(t, env, project.ID, daemontest.CronHTTPUID(t), "push")

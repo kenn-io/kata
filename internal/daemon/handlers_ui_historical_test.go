@@ -1,37 +1,32 @@
 package daemon_test
 
 import (
-	"context"
 	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
-	"slices"
 	"testing"
 
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/kata/internal/daemon/daemontest"
 	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/testenv"
 )
 
-type historicalUIReferenceHostAccess struct {
-	deniedProjectID int64
-}
-
 func TestUIIssueReferenceProjectSelector(t *testing.T) {
-	dbh := openTestDB(t)
-	project, err := dbh.db.CreateProject(t.Context(), "example")
+	dbh := daemontest.OpenTestDB(t)
+	project, err := dbh.Db.CreateProject(t.Context(), "example")
 	require.NoError(t, err)
-	issue, _, err := dbh.db.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: project.ID, Title: "Target", Author: "worker"})
+	issue, _, err := dbh.Db.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: project.ID, Title: "Target", Author: "worker"})
 	require.NoError(t, err)
-	collision, err := dbh.db.CreateProject(t.Context(), project.UID)
+	collision, err := dbh.Db.CreateProject(t.Context(), project.UID)
 	require.NoError(t, err)
-	collisionIssue, _, err := dbh.db.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: collision.ID, Title: "Collision", Author: "worker"})
+	collisionIssue, _, err := dbh.Db.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: collision.ID, Title: "Collision", Author: "worker"})
 	require.NoError(t, err)
-	server := httptest.NewServer(testenv.NewServer(httpd.Config{DB: dbh.db, StartedAt: dbh.now}).Handler())
+	server := httptest.NewServer(testenv.NewServer(httpd.Config{DB: dbh.Db, StartedAt: dbh.Now}).Handler())
 	t.Cleanup(server.Close)
 	found := func(scope string, issue db.Issue, projectUID string) string {
 		return fmt.Sprintf(`{"scope_project_uid":%q,"issue":{"uid":%q,"project_uid":%q}}`, scope, issue.UID, projectUID)
@@ -65,13 +60,6 @@ func TestUIIssueReferenceProjectSelector(t *testing.T) {
 	require.Equal(t, http.StatusNotFound, status, body)
 }
 
-func (a historicalUIReferenceHostAccess) Authorize(_ context.Context, request httpd.HostAccessRequest) (httpd.HostAccessDecision, error) {
-	if request.Operation.AllProjects || slices.Contains(request.Operation.ProjectIDs, a.deniedProjectID) {
-		return httpd.HostAccessDecision{}, httpd.ErrHostAccessDenied
-	}
-	return httpd.HostAccessDecision{}, nil
-}
-
 func getUIIssueReference(t *testing.T, server *httptest.Server, query url.Values) (int, string) {
 	t.Helper()
 	request, err := http.NewRequestWithContext(t.Context(), http.MethodGet, server.URL+"/api/v1/ui/issue-reference?"+query.Encode(), nil)
@@ -87,37 +75,37 @@ func getUIIssueReference(t *testing.T, server *httptest.Server, query url.Values
 func TestUIIssueReferenceHistoricalCurrentProject(t *testing.T) {
 	for _, state := range []string{"active", "archived", "host-active", "host-denied", "host-source-denied", "host-source-allowed", "same-project-denied", "scope-denied"} {
 		t.Run(state, func(t *testing.T) {
-			dbh := openTestDB(t)
-			source, err := dbh.db.CreateProject(t.Context(), "source-project")
+			dbh := daemontest.OpenTestDB(t)
+			source, err := dbh.Db.CreateProject(t.Context(), "source-project")
 			require.NoError(t, err)
-			target, err := dbh.db.CreateProject(t.Context(), "target-project")
+			target, err := dbh.Db.CreateProject(t.Context(), "target-project")
 			require.NoError(t, err)
-			issue, _, err := dbh.db.CreateIssue(t.Context(), db.CreateIssueParams{
+			issue, _, err := dbh.Db.CreateIssue(t.Context(), db.CreateIssueParams{
 				ProjectID: source.ID, Title: "Moved browser target", Author: "worker",
 			})
 			require.NoError(t, err)
 			if state != "same-project-denied" {
-				_, err = dbh.db.MoveIssueProject(t.Context(), db.MoveIssueProjectIn{
+				_, err = dbh.Db.MoveIssueProject(t.Context(), db.MoveIssueProjectIn{
 					IssueID: issue.ID, FromProjectID: source.ID, ToProjectID: target.ID,
 					IfMatchRev: issue.Revision, Actor: "worker",
 				})
 				require.NoError(t, err)
 			}
 			if state == "archived" {
-				_, _, err = dbh.db.RemoveProject(t.Context(), db.RemoveProjectParams{
+				_, _, err = dbh.Db.RemoveProject(t.Context(), db.RemoveProjectParams{
 					ProjectID: target.ID, Actor: "worker", Force: true,
 				})
 				require.NoError(t, err)
 			}
-			cfg := httpd.Config{DB: dbh.db, StartedAt: dbh.now}
+			cfg := httpd.Config{DB: dbh.Db, StartedAt: dbh.Now}
 			host := state == "host-active" || state == "host-denied" || state == "host-source-denied" || state == "host-source-allowed" || state == "same-project-denied"
 			if host {
-				access := historicalUIReferenceHostAccess{}
+				access := daemontest.HistoricalUIReferenceHostAccess{}
 				switch state {
 				case "host-denied":
-					access.deniedProjectID = target.ID
+					access.DeniedProjectID = target.ID
 				case "same-project-denied", "host-source-denied":
-					access.deniedProjectID = source.ID
+					access.DeniedProjectID = source.ID
 				}
 				cfg.HostAccess = access
 			}

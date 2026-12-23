@@ -44,7 +44,7 @@ func TestCronSummaryIngestValidation(t *testing.T) {
 				CreatedAt: event.CreatedAt.UTC().Format("2006-01-02T15:04:05.000Z"), Payload: event.Payload,
 			})
 			require.NoError(t, err)
-			body := federationIngestBody(federationIngestEnvelope(t, 17, event))
+			body := daemontest.FederationIngestBody(daemontest.FederationIngestEnvelope(t, 17, event))
 			before, err := env.DB.MaxEventID(ctx)
 			require.NoError(t, err)
 			headers := daemontest.Bearer(created.Token)

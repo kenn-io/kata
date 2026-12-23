@@ -71,9 +71,9 @@ func (s *lifecycleGitLabSession) Locators(context.Context, gitlabsync.Config, in
 }
 
 func TestGitLabSyncLifecycle(t *testing.T) {
-	d := openTestDB(t)
+	d := daemontest.OpenTestDB(t)
 	ctx := t.Context()
-	p, err := d.db.CreateProject(ctx, "example-project")
+	p, err := d.Db.CreateProject(ctx, "example-project")
 	require.NoError(t, err)
 	at := time.Date(2026, 11, 1, 0, 0, 0, 0, time.UTC)
 	f := &lifecycleGitLabFetcher{
@@ -84,7 +84,7 @@ func TestGitLabSyncLifecycle(t *testing.T) {
 		issues: []gitlabsync.Issue{{ID: 900001, IID: 1, ProjectID: 4242, Title: "Example issue", State: "opened", WebURL: "https://gitlab.com/example-group/sub-group/example-project/-/issues/1", CreatedAt: &at, UpdatedAt: &at}},
 	}
 	var wakes, otherWakes atomic.Int32
-	server := daemontest.StartTestServer(t, httpd.Config{DB: d.db, StartedAt: d.now, GitLabSyncFetcher: f, GitLabSyncWake: func() { wakes.Add(1) }, GitHubSyncWake: func() { otherWakes.Add(1) }})
+	server := daemontest.StartTestServer(t, httpd.Config{DB: d.Db, StartedAt: d.Now, GitLabSyncFetcher: f, GitLabSyncWake: func() { wakes.Add(1) }, GitHubSyncWake: func() { otherWakes.Add(1) }})
 	enable := func(body map[string]any, want int) (issueSyncResponseBody, string) {
 		t.Helper()
 		resp, raw := daemontest.PostJSON(t, server, issueSyncEndpoint(p.ID, "gitlab", "enable"), body)

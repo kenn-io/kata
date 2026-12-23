@@ -120,7 +120,7 @@ func TestCronCapabilitiesPullOnlySpoke(t *testing.T) {
 		binding.PushEnabled = push
 		_, err = env.DB.UpsertFederationBinding(t.Context(), binding)
 		require.NoError(t, err)
-		code, raw := cronHTTP(t, env, http.MethodGet, fmt.Sprintf("/api/v1/projects/%d/cron/capabilities", project.ID), nil)
+		code, raw := daemontest.CronHTTP(t, env, http.MethodGet, fmt.Sprintf("/api/v1/projects/%d/cron/capabilities", project.ID), nil)
 		require.Equal(t, 200, code, string(raw))
 		var capabilities api.CronCapabilitiesResponse
 		require.NoError(t, json.Unmarshal(raw, &capabilities.Body))

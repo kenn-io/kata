@@ -76,7 +76,7 @@ func TestCronDispatchExplanationProjectScopedRead(t *testing.T) {
 		require.NoError(t, err)
 		job, _, err := env.DB.PutCronJob(t.Context(), db.PutCronJob{ProjectID: p.ID, Name: "Inspect", Actor: "operator", Definition: daemontest.CronHTTPDefinition(t)})
 		require.NoError(t, err)
-		status, raw := cronHTTP(t, env, http.MethodGet, fmt.Sprintf("/api/v1/projects/%d/cron/jobs/%s/dispatch", p.ID, strings.ToLower(job.UID)), nil)
+		status, raw := daemontest.CronHTTP(t, env, http.MethodGet, fmt.Sprintf("/api/v1/projects/%d/cron/jobs/%s/dispatch", p.ID, strings.ToLower(job.UID)), nil)
 		require.Equalf(t, 200, status, "%s", raw)
 		require.Contains(t, string(raw), job.UID)
 	})

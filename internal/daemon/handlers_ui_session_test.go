@@ -21,6 +21,7 @@ import (
 
 	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/config"
+	"go.kenn.io/kata/internal/daemon/daemontest"
 	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/docbank"
@@ -57,8 +58,8 @@ func TestBrowserAttachmentRequestsMapRemoteAuthenticationFailure(t *testing.T) {
 	t.Cleanup(upstream.Close)
 	_, err = store.UpsertFederationBinding(t.Context(), db.FederationBinding{ProjectID: project.ID, Role: db.FederationRoleSpoke, HubURL: upstream.URL, HubProjectID: 1, HubProjectUID: project.UID, Enabled: true, PushEnabled: true, Actor: "operator", AllowInsecure: true})
 	require.NoError(t, err)
-	manager := newUISessionManager(t, "http://127.0.0.1:27123", "instance_a")
-	server := testenv.NewServer(httpd.Config{DB: store, WebSessions: manager, FederationCredentials: uiCapabilityCredentials{credential: config.FederationCredential{HubURL: upstream.URL, HubProjectID: 1, Token: "fixture", AllowInsecure: true}}})
+	manager := daemontest.NewUISessionManager(t, "http://127.0.0.1:27123", "instance_a")
+	server := testenv.NewServer(httpd.Config{DB: store, WebSessions: manager, FederationCredentials: daemontest.UICapabilityCredentials{Credential: config.FederationCredential{HubURL: upstream.URL, HubProjectID: 1, Token: "fixture", AllowInsecure: true}}})
 	t.Cleanup(func() { _ = server.Close() })
 	handler, err := server.HandlerFor(httpd.ListenerPolicy{Kind: httpd.ListenerBrowser, Origin: "http://127.0.0.1:27123", RequireBrowserSession: true, AllowLocalSession: true})
 	require.NoError(t, err)
@@ -157,7 +158,7 @@ func TestUIAttachmentCapabilityWithoutLocalVault(t *testing.T) {
 
 func TestIssueLocalUISession(t *testing.T) {
 	store := testfix.OpenStore(t)
-	manager := newUISessionManager(t, "http://127.0.0.1:27123", "instance_a")
+	manager := daemontest.NewUISessionManager(t, "http://127.0.0.1:27123", "instance_a")
 	server := testenv.NewServer(httpd.Config{
 		DB: store, StartedAt: time.Now().UTC(), WebSessions: manager,
 	})
@@ -188,7 +189,7 @@ func TestIssueLocalUISession(t *testing.T) {
 }
 
 func TestBootstrapUISessionAdvertisesCredentialAuditWithoutIssueWrites(t *testing.T) {
-	manager := newUISessionManager(t, "https://daemon.example", "instance_a")
+	manager := daemontest.NewUISessionManager(t, "https://daemon.example", "instance_a")
 	issued, err := manager.IssueSession(httpd.Principal{Kind: httpd.PrincipalBootstrap}, "/kata?view=credentials")
 	require.NoError(t, err)
 	response := httptest.NewRecorder()
@@ -204,7 +205,7 @@ func TestBootstrapUISessionAdvertisesCredentialAuditWithoutIssueWrites(t *testin
 
 func TestIssueTrustedProxyUISession(t *testing.T) {
 	store := testfix.OpenStore(t)
-	manager := newUISessionManager(t, "https://daemon.example", "instance_a")
+	manager := daemontest.NewUISessionManager(t, "https://daemon.example", "instance_a")
 	server := testenv.NewServer(httpd.Config{
 		DB: store, StartedAt: time.Now().UTC(), WebSessions: manager,
 		Auth: config.AuthConfig{Proxy: config.ProxyConfig{
@@ -240,7 +241,7 @@ func TestIssueTrustedProxyUISession(t *testing.T) {
 
 func TestWebLocalSessionProjectInitPath(t *testing.T) {
 	store := testfix.OpenStore(t)
-	manager := newUISessionManager(t, "http://127.0.0.1:27123", "instance_a")
+	manager := daemontest.NewUISessionManager(t, "http://127.0.0.1:27123", "instance_a")
 	server := testenv.NewServer(httpd.Config{DB: store, StartedAt: time.Now().UTC(), WebSessions: manager})
 	defer func() { _ = server.Close() }()
 	handler, err := server.HandlerFor(httpd.ListenerPolicy{Kind: httpd.ListenerBrowser, Origin: "http://127.0.0.1:27123", RequireBrowserSession: true, AllowLocalSession: true})
@@ -525,15 +526,6 @@ func TestWebLocalSessionProjectInitPath(t *testing.T) {
 			})
 		}
 	})
-}
-
-type uiCapabilityCredentials struct {
-	config.FederationCredentialStore
-	credential config.FederationCredential
-}
-
-func (c uiCapabilityCredentials) FederationCredential(context.Context, string) (config.FederationCredential, bool, error) {
-	return c.credential, true, nil
 }
 
 func TestUIAttachmentCapabilityBindingChangeInvalidatesSnapshot(t *testing.T) {

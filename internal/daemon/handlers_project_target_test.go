@@ -34,7 +34,7 @@ func TestIssueMutationsResolveProjectName(t *testing.T) {
 				require.NoError(t, json.Unmarshal(raw, &created))
 				require.Equal(t, project.ID, created.Issue.ProjectID)
 			})
-			issueID := createIssueViaHTTP(t, env, project.ID, "fixture issue")
+			issueID := daemontest.CreateIssueViaHTTP(t, env, project.ID, "fixture issue")
 			fixture, err := env.DB.IssueByID(t.Context(), issueID)
 			require.NoError(t, err)
 			path := base + "/issues/" + fixture.ShortID
@@ -156,7 +156,7 @@ func TestIssueMutationAliasAttachmentRespectsAuthority(t *testing.T) {
 			require.NoError(t, err)
 			cfg := httpd.Config{DB: env.DB}
 			if principal == httpd.PrincipalHost {
-				cfg.HostAccess = denyingUILaunchHostAccess{}
+				cfg.HostAccess = daemontest.DenyingUILaunchHostAccess{}
 			}
 			server := testenv.NewServer(cfg)
 			t.Cleanup(func() { require.NoError(t, server.Close()) })
@@ -165,14 +165,14 @@ func TestIssueMutationAliasAttachmentRespectsAuthority(t *testing.T) {
 				server.Handler().ServeHTTP(w, r.WithContext(ctx))
 			}))
 			t.Cleanup(ts.Close)
-			resp := postWithHeader(t, ts, "/api/v1/projects/name:example-project/issues", map[string]string{
+			resp := daemontest.PostWithHeader(t, ts, "/api/v1/projects/name:example-project/issues", map[string]string{
 				"X-Kata-Project-Alias": "example.com/team/example-project", "X-Kata-Project-Alias-Kind": "git",
 			}, map[string]string{"actor": "user-a", "title": "not created"})
 			want := http.StatusForbidden
 			if principal == httpd.PrincipalHost {
 				want = http.StatusNotFound
 			}
-			require.Equal(t, want, resp.status, string(resp.body))
+			require.Equal(t, want, resp.Status, string(resp.Body))
 			aliases, err := env.DB.ProjectAliases(t.Context(), project.ID)
 			require.NoError(t, err)
 			require.Empty(t, aliases)

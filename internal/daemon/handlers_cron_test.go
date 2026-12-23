@@ -19,18 +19,6 @@ import (
 	"go.kenn.io/kata/internal/testenv"
 )
 
-func cronHTTP(t *testing.T, env *testenv.Env, method, path string, body any) (int, []byte) {
-	t.Helper()
-	raw := ""
-	if body != nil {
-		encoded, err := json.Marshal(body)
-		require.NoError(t, err)
-		raw = string(encoded)
-	}
-	response := doReqEnv(t, env, method, env.URL+path, raw, "")
-	return response.StatusCode, readClose(t, response)
-}
-
 func TestCronNativePushDisabledSpokeWriteHint(t *testing.T) {
 	for _, operation := range []string{"create", "update", "delete", "restore"} {
 		t.Run(operation, func(t *testing.T) {
@@ -73,7 +61,7 @@ func TestCronNativePushDisabledSpokeWriteHint(t *testing.T) {
 			require.NoError(t, err)
 			before, err := env.DB.MaxEventID(t.Context())
 			require.NoError(t, err)
-			status, raw := cronHTTP(t, env, method, path, body)
+			status, raw := daemontest.CronHTTP(t, env, method, path, body)
 			require.Equalf(t, http.StatusConflict, status, "%s", raw)
 			var response api.ErrorEnvelope
 			require.NoError(t, json.Unmarshal(raw, &response))
@@ -87,7 +75,7 @@ func TestCronNativePushDisabledSpokeWriteHint(t *testing.T) {
 			binding.PushEnabled = true
 			_, err = env.DB.UpsertFederationBinding(t.Context(), binding)
 			require.NoError(t, err)
-			status, raw = cronHTTP(t, env, http.MethodPost, fmt.Sprintf("/api/v1/projects/%d/cron/jobs", project.ID),
+			status, raw = daemontest.CronHTTP(t, env, http.MethodPost, fmt.Sprintf("/api/v1/projects/%d/cron/jobs", project.ID),
 				map[string]any{"actor": "operator", "name": "Adapter job", "definition": daemontest.CronHTTPDefinition(t)})
 			require.Equalf(t, http.StatusCreated, status, "%s", raw)
 		})
@@ -110,7 +98,7 @@ func TestCronNativeHubCreate(t *testing.T) {
 				Trigger: cron.Trigger{Kind: "interval", IntervalSeconds: 7200},
 				Action:  cron.Action{Kind: "notify", Recipient: "current-owner-or-author"},
 				Issue:   &cron.IssuePolicy{Kind: "per-run", ParentUID: parent.UID, Title: "Review service"}, Overlap: "allow", Catchup: "all"}
-			status, raw := cronHTTP(t, env, http.MethodPost, fmt.Sprintf("/api/v1/projects/%d/cron/jobs", project.ID),
+			status, raw := daemontest.CronHTTP(t, env, http.MethodPost, fmt.Sprintf("/api/v1/projects/%d/cron/jobs", project.ID),
 				map[string]any{"actor": "operator", "name": "Periodic review", "definition": definition})
 			if enabled {
 				require.Equalf(t, http.StatusCreated, status, "%s", raw)
@@ -134,7 +122,7 @@ func TestCronDefinitionAPI(t *testing.T) {
 	defer sub.Unsub()
 	definition := daemontest.CronHTTPDefinition(t)
 	body := map[string]any{"actor": "worker", "name": "Inspect", "definition": definition}
-	status, raw := cronHTTP(t, env, http.MethodPost, path, body)
+	status, raw := daemontest.CronHTTP(t, env, http.MethodPost, path, body)
 	require.Equalf(t, http.StatusCreated, status, "%s", raw)
 	var created struct {
 		Job    db.CronJob `json:"job"`
@@ -144,14 +132,14 @@ func TestCronDefinitionAPI(t *testing.T) {
 	require.NotEmpty(t, created.Job.UID)
 	require.Len(t, created.Events, 1)
 	require.JSONEq(t, string(definition.Options), string(created.Job.Definition.Options))
-	require.Equal(t, []int64{created.Events[0].ID}, drainBroadcastIDs(t, sub.Ch, 50*time.Millisecond))
+	require.Equal(t, []int64{created.Events[0].ID}, daemontest.DrainBroadcastIDs(t, sub.Ch, 50*time.Millisecond))
 	path += "/" + created.Job.UID
-	status, raw = cronHTTP(t, env, http.MethodGet, path, nil)
+	status, raw = daemontest.CronHTTP(t, env, http.MethodGet, path, nil)
 	require.Equalf(t, 200, status, "%s", raw)
 	definition.Action.Prompt = "Updated content"
 	body["definition"] = definition
 	body["expected_event_uid"] = created.Job.DefinitionEventUID
-	status, raw = cronHTTP(t, env, http.MethodPut, path, body)
+	status, raw = daemontest.CronHTTP(t, env, http.MethodPut, path, body)
 	require.Equalf(t, 200, status, "%s", raw)
 	var updated struct {
 		Job    db.CronJob `json:"job"`
@@ -159,21 +147,21 @@ func TestCronDefinitionAPI(t *testing.T) {
 	}
 	require.NoError(t, json.Unmarshal(raw, &updated))
 	require.Len(t, updated.Events, 1)
-	status, raw = cronHTTP(t, env, http.MethodPut, path, body)
+	status, raw = daemontest.CronHTTP(t, env, http.MethodPut, path, body)
 	require.Equalf(t, 409, status, "%s", raw)
 	require.Contains(t, string(raw), updated.Job.DefinitionEventUID, "conflict includes current definition")
 	before, err := env.DB.MaxEventID(t.Context())
 	require.NoError(t, err)
 	other := daemontest.SeedProject(t, env, "other-cron")
-	status, raw = cronHTTP(t, env, http.MethodGet, fmt.Sprintf("/api/v1/projects/%d/cron/jobs/%s", other.ID, created.Job.UID), nil)
+	status, raw = daemontest.CronHTTP(t, env, http.MethodGet, fmt.Sprintf("/api/v1/projects/%d/cron/jobs/%s", other.ID, created.Job.UID), nil)
 	require.Equalf(t, 404, status, "%s", raw)
 	action := map[string]any{"actor": "worker", "expected_event_uid": updated.Job.DefinitionEventUID}
-	status, raw = cronHTTP(t, env, http.MethodDelete, path, action)
+	status, raw = daemontest.CronHTTP(t, env, http.MethodDelete, path, action)
 	require.Equalf(t, 200, status, "%s", raw)
 	require.NoError(t, json.Unmarshal(raw, &updated))
 	require.NotNil(t, updated.Job.DeletedAt)
 	action["expected_event_uid"] = updated.Job.DefinitionEventUID
-	status, raw = cronHTTP(t, env, http.MethodPost, path+"/restore", action)
+	status, raw = daemontest.CronHTTP(t, env, http.MethodPost, path+"/restore", action)
 	require.Equalf(t, 200, status, "%s", raw)
 	require.NotContains(t, string(raw), `"deleted_at"`)
 	updated.Job = db.CronJob{} // Decode each response independently; absent fields do not clear reused structs.
@@ -183,7 +171,7 @@ func TestCronDefinitionAPI(t *testing.T) {
 	require.NoError(t, err)
 	require.Greater(t, after, before)
 	malformed := map[string]any{"actor": "worker", "name": "Invalid", "definition": map[string]any{"version": 99}}
-	status, _ = cronHTTP(t, env, http.MethodPost, fmt.Sprintf("/api/v1/projects/%d/cron/jobs", project.ID), malformed)
+	status, _ = daemontest.CronHTTP(t, env, http.MethodPost, fmt.Sprintf("/api/v1/projects/%d/cron/jobs", project.ID), malformed)
 	require.Contains(t, []int{400, 422}, status)
 }
 
@@ -193,7 +181,7 @@ func TestCronWorkflowAPI(t *testing.T) {
 	path := fmt.Sprintf("/api/v1/projects/%d/cron/workflows", project.ID)
 	definition := cron.WorkflowDefinition{Version: 1, Steps: []cron.WorkflowStep{{Key: "inspect", Kind: "command", Command: "true"}}}
 	body := map[string]any{"actor": "worker", "name": "Inspect workflow", "definition": definition}
-	status, raw := cronHTTP(t, env, http.MethodPost, path, body)
+	status, raw := daemontest.CronHTTP(t, env, http.MethodPost, path, body)
 	require.Equalf(t, 201, status, "%s", raw)
 	var response struct {
 		Workflow db.CronWorkflow `json:"workflow"`
@@ -201,22 +189,22 @@ func TestCronWorkflowAPI(t *testing.T) {
 	}
 	require.NoError(t, json.Unmarshal(raw, &response))
 	require.Len(t, response.Events, 1)
-	status, raw = cronHTTP(t, env, http.MethodGet, path, nil)
+	status, raw = daemontest.CronHTTP(t, env, http.MethodGet, path, nil)
 	require.Equalf(t, 200, status, "%s", raw)
 	require.Contains(t, string(raw), response.Workflow.UID)
 	path += "/" + response.Workflow.UID
 	body["expected_event_uid"] = response.Workflow.DefinitionEventUID
 	body["name"] = "Edited workflow"
-	status, raw = cronHTTP(t, env, http.MethodPut, path, body)
+	status, raw = daemontest.CronHTTP(t, env, http.MethodPut, path, body)
 	require.Equalf(t, 200, status, "%s", raw)
 	require.NoError(t, json.Unmarshal(raw, &response))
 	action := map[string]any{"actor": "worker", "expected_event_uid": response.Workflow.DefinitionEventUID}
-	status, raw = cronHTTP(t, env, http.MethodDelete, path, action)
+	status, raw = daemontest.CronHTTP(t, env, http.MethodDelete, path, action)
 	require.Equalf(t, 200, status, "%s", raw)
 	require.NoError(t, json.Unmarshal(raw, &response))
 	require.NotNil(t, response.Workflow.DeletedAt)
 	action["expected_event_uid"] = response.Workflow.DefinitionEventUID
-	status, raw = cronHTTP(t, env, http.MethodPost, path+"/restore", action)
+	status, raw = daemontest.CronHTTP(t, env, http.MethodPost, path+"/restore", action)
 	require.Equalf(t, 200, status, "%s", raw)
 	require.NotContains(t, string(raw), `"deleted_at"`)
 	response.Workflow = db.CronWorkflow{}
@@ -290,17 +278,17 @@ func TestCronInputPayloadWorkflowChangeAndProjectScope(t *testing.T) {
 		definition := daemontest.CronHTTPDefinition(t)
 		definition.Options = []byte(`{"inputs":{"batch":{"type":"int","min":1,"max":5}},"input_values":{"batch":8}}`)
 		body := map[string]any{"actor": "worker", "name": "Inspect", "definition": definition}
-		status, raw := cronHTTP(t, env, http.MethodPost, path, body)
+		status, raw := daemontest.CronHTTP(t, env, http.MethodPost, path, body)
 		require.Equalf(t, 400, status, "%s", raw)
 		definition.Options = []byte(`{"inputs":{"batch":{"type":"int","min":1,"max":5},"empty_default":{"type":"string","default":""},"empty_fixed":{"type":"string"},"flag":{"type":"bool","default":true},"unset":{"type":"string"}},"input_values":{"batch":3,"empty_fixed":""}}`)
 		body["definition"] = definition
-		status, raw = cronHTTP(t, env, http.MethodPost, path, body)
+		status, raw = daemontest.CronHTTP(t, env, http.MethodPost, path, body)
 		require.Equalf(t, 201, status, "%s", raw)
 		var response struct {
 			Job db.CronJob `json:"job"`
 		}
 		require.NoError(t, json.Unmarshal(raw, &response))
-		status, raw = cronHTTP(t, env, http.MethodGet, path+"/"+response.Job.UID+"/inputs", nil)
+		status, raw = daemontest.CronHTTP(t, env, http.MethodGet, path+"/"+response.Job.UID+"/inputs", nil)
 		require.Equalf(t, 200, status, "%s", raw)
 		var resolved struct {
 			DeclaredBy string           `json:"declared_by"`
@@ -322,7 +310,7 @@ func TestCronInputPayloadWorkflowChangeAndProjectScope(t *testing.T) {
 	workflows := fmt.Sprintf("/api/v1/projects/%d/cron/workflows", project.ID)
 	definition := cron.WorkflowDefinition{Version: 1, Steps: []cron.WorkflowStep{{Key: "inspect", Kind: "command", Command: "true"}}, Options: []byte(`{"inputs":{"target":{"type":"enum","values":["staging","production"]}}}`)}
 	body := map[string]any{"actor": "worker", "name": "Inspect", "definition": definition}
-	status, raw := cronHTTP(t, env, http.MethodPost, workflows, body)
+	status, raw := daemontest.CronHTTP(t, env, http.MethodPost, workflows, body)
 	require.Equalf(t, 201, status, "%s", raw)
 	var created struct {
 		Workflow db.CronWorkflow `json:"workflow"`
@@ -332,7 +320,7 @@ func TestCronInputPayloadWorkflowChangeAndProjectScope(t *testing.T) {
 	job.Action = cron.Action{Kind: "execute", WorkflowUID: created.Workflow.UID}
 	jobs := fmt.Sprintf("/api/v1/projects/%d/cron/jobs", project.ID)
 	job.Options = []byte(`{"input_values":{"target":"production"},"adapter":{"large":9007199254740993,"number":1}}`)
-	status, raw = cronHTTP(t, env, http.MethodPost, jobs, map[string]any{"actor": "worker", "name": "Inspect", "definition": job})
+	status, raw = daemontest.CronHTTP(t, env, http.MethodPost, jobs, map[string]any{"actor": "worker", "name": "Inspect", "definition": job})
 	require.Equalf(t, 201, status, "%s", raw)
 	var result struct {
 		Job api.CronJob `json:"job"`
@@ -341,14 +329,14 @@ func TestCronInputPayloadWorkflowChangeAndProjectScope(t *testing.T) {
 	definition.Options = []byte(`{"inputs":{"target":{"type":"enum","values":["staging"]}}}`)
 	body["definition"] = definition
 	body["expected_event_uid"] = created.Workflow.DefinitionEventUID
-	status, raw = cronHTTP(t, env, http.MethodPut, workflows+"/"+created.Workflow.UID, body)
+	status, raw = daemontest.CronHTTP(t, env, http.MethodPut, workflows+"/"+created.Workflow.UID, body)
 	require.Equalf(t, 200, status, "%s", raw)
-	status, raw = cronHTTP(t, env, http.MethodGet, jobs+"/"+result.Job.UID+"/inputs", nil)
+	status, raw = daemontest.CronHTTP(t, env, http.MethodGet, jobs+"/"+result.Job.UID+"/inputs", nil)
 	require.Equalf(t, 200, status, "%s", raw)
 	require.Contains(t, string(raw), "invalid_value")
 	job.Enabled = false
 	putJob := func(name string, def cron.JobDefinition, revision string) (int, []byte) {
-		return cronHTTP(t, env, http.MethodPut, jobs+"/"+result.Job.UID, map[string]any{"actor": "worker", "name": name, "definition": def, "expected_event_uid": revision})
+		return daemontest.CronHTTP(t, env, http.MethodPut, jobs+"/"+result.Job.UID, map[string]any{"actor": "worker", "name": name, "definition": def, "expected_event_uid": revision})
 	}
 	changed := job
 	changed.Options = []byte(`{"adapter":{"number":1.0,"large":9007199254740993},"input_values":{"target":"production"}}`)
@@ -393,13 +381,13 @@ func TestCronInputPayloadWorkflowChangeAndProjectScope(t *testing.T) {
 	require.Equal(t, 400, status)
 	job.Enabled = false
 	action := map[string]any{"actor": "worker", "expected_event_uid": result.Job.DefinitionEventUID}
-	status, raw = cronHTTP(t, env, http.MethodDelete, jobs+"/"+result.Job.UID, action)
+	status, raw = daemontest.CronHTTP(t, env, http.MethodDelete, jobs+"/"+result.Job.UID, action)
 	require.Equalf(t, 200, status, "%s", raw)
 	require.NoError(t, json.Unmarshal(raw, &result))
 	action["expected_event_uid"] = result.Job.DefinitionEventUID
-	status, raw = cronHTTP(t, env, http.MethodPost, jobs+"/"+result.Job.UID+"/restore", action)
+	status, raw = daemontest.CronHTTP(t, env, http.MethodPost, jobs+"/"+result.Job.UID+"/restore", action)
 	require.Equalf(t, 200, status, "%s", raw)
-	status, _ = cronHTTP(t, env, http.MethodGet, fmt.Sprintf("/api/v1/projects/%d/cron/jobs/%s/inputs", other.ID, result.Job.UID), nil)
+	status, _ = daemontest.CronHTTP(t, env, http.MethodGet, fmt.Sprintf("/api/v1/projects/%d/cron/jobs/%s/inputs", other.ID, result.Job.UID), nil)
 	require.Equal(t, 404, status)
 }
 
@@ -409,11 +397,11 @@ func TestCronInputWorkflowWriteValidation(t *testing.T) {
 	path := fmt.Sprintf("/api/v1/projects/%d/cron/workflows", project.ID)
 	definition := cron.WorkflowDefinition{Version: 1, Steps: []cron.WorkflowStep{{Key: "inspect", Kind: "command", Command: "true"}}, Options: []byte(`{"inputs":42}`)}
 	body := map[string]any{"actor": "worker", "name": "Inspect", "definition": definition}
-	status, _ := cronHTTP(t, env, http.MethodPost, path, body)
+	status, _ := daemontest.CronHTTP(t, env, http.MethodPost, path, body)
 	require.Equal(t, 400, status)
 	definition.Options = []byte(`{}`)
 	body["definition"] = definition
-	status, raw := cronHTTP(t, env, http.MethodPost, path, body)
+	status, raw := daemontest.CronHTTP(t, env, http.MethodPost, path, body)
 	require.Equalf(t, 201, status, "%s", raw)
 	var created struct {
 		Workflow db.CronWorkflow `json:"workflow"`
@@ -422,7 +410,7 @@ func TestCronInputWorkflowWriteValidation(t *testing.T) {
 	definition.Options = []byte(`{"inputs":42}`)
 	body["definition"] = definition
 	body["expected_event_uid"] = created.Workflow.DefinitionEventUID
-	status, _ = cronHTTP(t, env, http.MethodPut, path+"/"+created.Workflow.UID, body)
+	status, _ = daemontest.CronHTTP(t, env, http.MethodPut, path+"/"+created.Workflow.UID, body)
 	require.Equal(t, 400, status)
 }
 
@@ -436,7 +424,7 @@ func TestCronNotifyInputWrites(t *testing.T) {
 	require.NoError(t, err)
 	definition.Issue = &cron.IssuePolicy{Kind: "existing", UID: issue.UID}
 	body := map[string]any{"actor": "worker", "name": "Notify", "definition": definition}
-	status, raw := cronHTTP(t, env, http.MethodPost, path, body)
+	status, raw := daemontest.CronHTTP(t, env, http.MethodPost, path, body)
 	require.Equalf(t, 201, status, "%s", raw)
 	var created struct {
 		Job db.CronJob `json:"job"`
@@ -445,10 +433,10 @@ func TestCronNotifyInputWrites(t *testing.T) {
 	for _, options := range []string{`{"inputs":{"x":{"type":"bool"}}}`, `{"input_values":{"x":true}}`} {
 		definition.Options = []byte(options)
 		body["definition"] = definition
-		status, _ = cronHTTP(t, env, http.MethodPost, path, body)
+		status, _ = daemontest.CronHTTP(t, env, http.MethodPost, path, body)
 		require.Equal(t, 400, status)
 		body["expected_event_uid"] = created.Job.DefinitionEventUID
-		status, _ = cronHTTP(t, env, http.MethodPut, path+"/"+created.Job.UID, body)
+		status, _ = daemontest.CronHTTP(t, env, http.MethodPut, path+"/"+created.Job.UID, body)
 		require.Equal(t, 400, status)
 		delete(body, "expected_event_uid")
 	}
@@ -461,7 +449,7 @@ func TestCronNotifyInputWrites(t *testing.T) {
 			path := fmt.Sprintf("/api/v1/projects/%d/cron/jobs/%s", project.ID, job.UID)
 			definition.Enabled = false
 			put := func(def cron.JobDefinition, revision string) (int, []byte) {
-				return cronHTTP(t, env, http.MethodPut, path, map[string]any{"actor": "worker", "name": job.Name, "definition": def, "expected_event_uid": revision})
+				return daemontest.CronHTTP(t, env, http.MethodPut, path, map[string]any{"actor": "worker", "name": job.Name, "definition": def, "expected_event_uid": revision})
 			}
 			status, raw := put(definition, job.DefinitionEventUID)
 			require.Equalf(t, http.StatusOK, status, "%s", raw)
@@ -490,7 +478,7 @@ func TestCronInputsArchivedWorkflowContract(t *testing.T) {
 	require.NoError(t, err)
 	workflow, _, err = env.DB.PutCronWorkflow(t.Context(), db.PutCronWorkflow{ProjectID: project.ID, UID: workflow.UID, Name: workflow.Name, Actor: "worker", Definition: workflow.Definition, ExpectedEventUID: workflow.DefinitionEventUID, Deleted: true})
 	require.NoError(t, err)
-	status, raw := cronHTTP(t, env, http.MethodGet, fmt.Sprintf("/api/v1/projects/%d/cron/jobs/%s/inputs", project.ID, job.UID), nil)
+	status, raw := daemontest.CronHTTP(t, env, http.MethodGet, fmt.Sprintf("/api/v1/projects/%d/cron/jobs/%s/inputs", project.ID, job.UID), nil)
 	require.Equalf(t, 200, status, "%s", raw)
 	require.Contains(t, string(raw), "declaration_invalid")
 	var resolved struct {
@@ -499,7 +487,7 @@ func TestCronInputsArchivedWorkflowContract(t *testing.T) {
 	require.NoError(t, json.Unmarshal(raw, &resolved))
 	require.Equal(t, workflow.DefinitionEventUID, resolved.WorkflowDefinitionEventUID)
 	definition.Options = []byte(`{"input_values":{"target":"ok"}}`)
-	status, raw = cronHTTP(t, env, http.MethodPut, fmt.Sprintf("/api/v1/projects/%d/cron/jobs/%s", project.ID, job.UID), map[string]any{"actor": "worker", "name": job.Name, "definition": definition, "expected_event_uid": job.DefinitionEventUID})
+	status, raw = daemontest.CronHTTP(t, env, http.MethodPut, fmt.Sprintf("/api/v1/projects/%d/cron/jobs/%s", project.ID, job.UID), map[string]any{"actor": "worker", "name": job.Name, "definition": definition, "expected_event_uid": job.DefinitionEventUID})
 	require.Equalf(t, 400, status, "%s", raw)
 	require.Contains(t, string(raw), "referenced workflow not found")
 }
@@ -509,7 +497,7 @@ func TestCronJobCreateExplainsUnsupportedCron(t *testing.T) {
 	project := daemontest.SeedProject(t, env, "example-project")
 	definition := daemontest.CronHTTPDefinition(t)
 	definition.Trigger = cron.Trigger{Kind: "cron", Cron: "0 9 L * *"}
-	status, raw := cronHTTP(t, env, http.MethodPost, fmt.Sprintf("/api/v1/projects/%d/cron/jobs", project.ID), map[string]any{"actor": "operator", "name": "Periodic review", "definition": definition})
+	status, raw := daemontest.CronHTTP(t, env, http.MethodPost, fmt.Sprintf("/api/v1/projects/%d/cron/jobs", project.ID), map[string]any{"actor": "operator", "name": "Periodic review", "definition": definition})
 	require.Equal(t, http.StatusBadRequest, status)
 	var response api.ErrorEnvelope
 	require.NoError(t, json.Unmarshal(raw, &response))
@@ -523,7 +511,7 @@ func TestCronWorkflowListReportsHeldUIDsWithoutChangingWorkflows(t *testing.T) {
 	path := fmt.Sprintf("/api/v1/projects/%d/cron/workflows", project.ID)
 	definition := cron.WorkflowDefinition{Version: 1, Steps: []cron.WorkflowStep{{Key: "inspect", Kind: "command", Command: "true"}}}
 	create := func(name string) db.CronWorkflow {
-		status, raw := cronHTTP(t, env, http.MethodPost, path, map[string]any{"actor": "worker", "name": name, "definition": definition})
+		status, raw := daemontest.CronHTTP(t, env, http.MethodPost, path, map[string]any{"actor": "worker", "name": name, "definition": definition})
 		require.Equalf(t, 201, status, "%s", raw)
 		var response struct {
 			Workflow db.CronWorkflow `json:"workflow"`
@@ -532,14 +520,14 @@ func TestCronWorkflowListReportsHeldUIDsWithoutChangingWorkflows(t *testing.T) {
 		return response.Workflow
 	}
 	supported, held := create("Supported"), create("Held")
-	status, raw := cronHTTP(t, env, http.MethodGet, path, nil)
+	status, raw := daemontest.CronHTTP(t, env, http.MethodGet, path, nil)
 	require.Equalf(t, 200, status, "%s", raw)
 	require.NotContains(t, string(raw), "held_workflow_uids")
 
 	// Test-local row fixture: an older daemon stored the reserved argv step kind.
 	_, err := env.DB.ExecContext(t.Context(), `UPDATE cron_workflows SET definition_json=$1 WHERE uid=$2`, `{"version":1,"steps":[{"key":"reserved","kind":"argv"}]}`, held.UID)
 	require.NoError(t, err)
-	status, raw = cronHTTP(t, env, http.MethodGet, path, nil)
+	status, raw = daemontest.CronHTTP(t, env, http.MethodGet, path, nil)
 	require.Equalf(t, 200, status, "%s", raw)
 	var listed struct {
 		Workflows        []db.CronWorkflow `json:"workflows"`
@@ -569,7 +557,7 @@ func TestCronJobDeliveryResponses(t *testing.T) {
 	base := fmt.Sprintf("/api/v1/projects/%d/cron/jobs", p.ID)
 	path := base + "/" + j.UID
 	t.Run("show", func(t *testing.T) {
-		status, raw := cronHTTP(t, env, http.MethodGet, path+"?include=unknown,delivery", nil)
+		status, raw := daemontest.CronHTTP(t, env, http.MethodGet, path+"?include=unknown,delivery", nil)
 		require.Equalf(t, 200, status, "%s", raw)
 		var out struct {
 			Job struct {
@@ -582,7 +570,7 @@ func TestCronJobDeliveryResponses(t *testing.T) {
 		require.Equal(t, now, out.Job.Delivery.EvaluatedAt)
 	})
 	t.Run("list", func(t *testing.T) {
-		status, raw := cronHTTP(t, env, http.MethodGet, base+"?include=delivery", nil)
+		status, raw := daemontest.CronHTTP(t, env, http.MethodGet, base+"?include=delivery", nil)
 		require.Equalf(t, 200, status, "%s", raw)
 		var out struct {
 			Jobs []map[string]jsontext.Value `json:"jobs"`
@@ -599,7 +587,7 @@ func TestCronJobDeliveryResponses(t *testing.T) {
 	})
 	t.Run("omitted by default", func(t *testing.T) {
 		for _, url := range []string{base, path, path + "?include=unknown"} {
-			status, raw := cronHTTP(t, env, http.MethodGet, url, nil)
+			status, raw := daemontest.CronHTTP(t, env, http.MethodGet, url, nil)
 			require.Equalf(t, 200, status, "%s", raw)
 			require.NotContains(t, string(raw), `"delivery"`)
 		}
@@ -610,30 +598,30 @@ func TestCronDeliveryRequiresHostAllProjects(t *testing.T) {
 	now := time.Now().UTC().Add(5 * time.Hour)
 	for _, allowed := range []bool{false, true} {
 		t.Run(fmt.Sprintf("allowed=%t", allowed), func(t *testing.T) {
-			dbh := openTestDB(t)
-			source, err := dbh.db.CreateProject(t.Context(), "allowed-project")
+			dbh := daemontest.OpenTestDB(t)
+			source, err := dbh.Db.CreateProject(t.Context(), "allowed-project")
 			require.NoError(t, err)
-			hidden, err := dbh.db.CreateProject(t.Context(), "hidden-project")
+			hidden, err := dbh.Db.CreateProject(t.Context(), "hidden-project")
 			require.NoError(t, err)
-			parent, _, err := dbh.db.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: source.ID, Title: "Recurring parent", Author: "worker"})
+			parent, _, err := dbh.Db.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: source.ID, Title: "Recurring parent", Author: "worker"})
 			require.NoError(t, err)
-			job, _, err := dbh.db.PutCronJob(t.Context(), db.PutCronJob{ProjectID: source.ID, Name: "Recurring work", Actor: "worker", Definition: cron.JobDefinition{Version: 1, Kind: "job", Enabled: true, Trigger: cron.Trigger{Kind: "interval", IntervalSeconds: 7200}, Action: cron.Action{Kind: "notify", Recipient: "current-owner-or-author"}, Issue: &cron.IssuePolicy{Kind: "per-run", ParentUID: parent.UID, Title: "Recurring work"}, Overlap: "allow", Catchup: "latest"}})
+			job, _, err := dbh.Db.PutCronJob(t.Context(), db.PutCronJob{ProjectID: source.ID, Name: "Recurring work", Actor: "worker", Definition: cron.JobDefinition{Version: 1, Kind: "job", Enabled: true, Trigger: cron.Trigger{Kind: "interval", IntervalSeconds: 7200}, Action: cron.Action{Kind: "notify", Recipient: "current-owner-or-author"}, Issue: &cron.IssuePolicy{Kind: "per-run", ParentUID: parent.UID, Title: "Recurring work"}, Overlap: "allow", Catchup: "latest"}})
 			require.NoError(t, err)
-			_, err = dbh.db.DispatchRecurringCron(t.Context(), db.DispatchRecurringCronIn{ProjectID: source.ID, JobUID: job.UID, ExpectedEventUID: job.DefinitionEventUID, Now: now})
+			_, err = dbh.Db.DispatchRecurringCron(t.Context(), db.DispatchRecurringCronIn{ProjectID: source.ID, JobUID: job.UID, ExpectedEventUID: job.DefinitionEventUID, Now: now})
 			require.NoError(t, err)
-			children, err := dbh.db.ChildrenOfIssue(t.Context(), parent.ID)
+			children, err := dbh.Db.ChildrenOfIssue(t.Context(), parent.ID)
 			require.NoError(t, err)
 			require.Len(t, children, 1)
 			child := children[0]
-			_, err = dbh.db.MoveIssueProject(t.Context(), db.MoveIssueProjectIn{IssueID: child.ID, FromProjectID: source.ID, ToProjectID: hidden.ID, IfMatchRev: child.Revision, Actor: "worker"})
+			_, err = dbh.Db.MoveIssueProject(t.Context(), db.MoveIssueProjectIn{IssueID: child.ID, FromProjectID: source.ID, ToProjectID: hidden.ID, IfMatchRev: child.Revision, Actor: "worker"})
 			require.NoError(t, err)
 
-			access := closeEvidenceHostAccess{}
+			access := daemontest.CloseEvidenceHostAccess{}
 			if !allowed {
-				access.deniedProjectID = hidden.ID
+				access.DeniedProjectID = hidden.ID
 			}
 			server := testenv.NewServer(httpd.Config{
-				DB: dbh.db, StartedAt: dbh.now, UIClock: func() time.Time { return now }, HostAccess: access,
+				DB: dbh.Db, StartedAt: dbh.Now, UIClock: func() time.Time { return now }, HostAccess: access,
 			})
 			t.Cleanup(func() { _ = server.Close() })
 			ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -650,7 +638,7 @@ func TestCronDeliveryRequiresHostAllProjects(t *testing.T) {
 				require.NoError(t, err)
 				resp, err := ts.Client().Do(req)
 				require.NoError(t, err)
-				return resp.StatusCode, readClose(t, resp)
+				return resp.StatusCode, daemontest.ReadClose(t, resp)
 			}
 
 			base := fmt.Sprintf("/api/v1/projects/%d/cron/jobs", source.ID)

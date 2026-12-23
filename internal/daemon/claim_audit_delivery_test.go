@@ -1,7 +1,6 @@
 package daemon_test
 
 import (
-	"encoding/json/jsontext"
 	"net/http"
 	"testing"
 	"time"
@@ -17,21 +16,21 @@ import (
 
 func TestClaimCloseReleaseBroadcastsAndEnqueuesGeneratedClaimAudit(t *testing.T) {
 	ctx := t.Context()
-	hooksSink := &recordingSink{}
+	hooksSink := &daemontest.RecordingSink{}
 	bcast := httpd.NewEventBroadcaster()
-	d := openTestDB(t)
+	d := daemontest.OpenTestDB(t)
 	ts := daemontest.StartTestServer(t, httpd.Config{
-		DB:          d.db,
-		StartedAt:   d.now,
+		DB:          d.Db,
+		StartedAt:   d.Now,
 		Broadcaster: bcast,
 		Hooks:       hooksSink,
 	})
-	project, issue := createClaimHubIssueInDB(t, d.db)
-	_, err := d.db.AcquireClaim(ctx, db.AcquireClaimParams{
+	project, issue := daemontest.CreateClaimHubIssueInDB(t, d.Db)
+	_, err := d.Db.AcquireClaim(ctx, db.AcquireClaimParams{
 		ProjectID: project.ID,
 		IssueRef:  issue.ShortID,
 		Principal: db.ClaimPrincipal{
-			HolderInstanceUID: d.db.InstanceUID(),
+			HolderInstanceUID: d.Db.InstanceUID(),
 			Holder:            "agent",
 			ClientKind:        "cli",
 		},
@@ -54,7 +53,7 @@ func TestClaimCloseReleaseBroadcastsAndEnqueuesGeneratedClaimAudit(t *testing.T)
 	assert.Equal(t, "claim.released", second.Event.Type)
 	assert.Greater(t, second.Event.ID, first.Event.ID)
 
-	captured := hooksSink.snapshot()
+	captured := hooksSink.Snapshot()
 	require.Len(t, captured, 2)
 	assert.Equal(t, "issue.closed", captured[0].Type)
 	assert.Equal(t, "claim.released", captured[1].Type)
@@ -63,18 +62,18 @@ func TestClaimCloseReleaseBroadcastsAndEnqueuesGeneratedClaimAudit(t *testing.T)
 
 func TestIngestClaimViolationBroadcastsAndEnqueuesGeneratedClaimAudit(t *testing.T) {
 	ctx := t.Context()
-	hooksSink := &recordingSink{}
+	hooksSink := &daemontest.RecordingSink{}
 	bcast := httpd.NewEventBroadcaster()
-	d := openTestDB(t)
+	d := daemontest.OpenTestDB(t)
 	ts := daemontest.StartTestServer(t, httpd.Config{
-		DB:          d.db,
-		StartedAt:   d.now,
+		DB:          d.Db,
+		StartedAt:   d.Now,
 		Broadcaster: bcast,
 		Hooks:       hooksSink,
 	})
-	project, issue := createClaimHubIssueInDB(t, d.db)
-	enrollment := createClaimAuditDeliveryEnrollment(t, d.db, project.ID)
-	_, err := d.db.AcquireClaim(ctx, db.AcquireClaimParams{
+	project, issue := daemontest.CreateClaimHubIssueInDB(t, d.Db)
+	enrollment := createClaimAuditDeliveryEnrollment(t, d.Db, project.ID)
+	_, err := d.Db.AcquireClaim(ctx, db.AcquireClaimParams{
 		ProjectID: project.ID,
 		IssueRef:  issue.ShortID,
 		Principal: db.ClaimPrincipal{
@@ -87,12 +86,12 @@ func TestIngestClaimViolationBroadcastsAndEnqueuesGeneratedClaimAudit(t *testing
 	})
 	require.NoError(t, err)
 
-	ev := claimAuditDeliveryRemoteEvent(t, project, daemontest.FederationTestSpokeUID, issue.UID,
+	ev := daemontest.ClaimAuditDeliveryRemoteEvent(t, project, daemontest.FederationTestSpokeUID, issue.UID,
 		"01HZNQ7VFPK1XGD8R5MABCD4ED", "issue.updated", "tester", 101)
 	sub := bcast.Subscribe(httpd.SubFilter{ProjectID: project.ID})
 	defer sub.Unsub()
 	resp, raw := daemontest.DoReq(t, ts, http.MethodPost, daemontest.ProjectPath(project.ID)+"/federation/events:ingest",
-		federationIngestBody(federationIngestEnvelope(t, 1, ev)), daemontest.Bearer(enrollment.Token))
+		daemontest.FederationIngestBody(daemontest.FederationIngestEnvelope(t, 1, ev)), daemontest.Bearer(enrollment.Token))
 	require.Equal(t, http.StatusOK, resp.StatusCode, string(raw))
 
 	first := daemontest.ReceiveMsg(t, sub.Ch, time.Second, "ingested issue.updated broadcast")
@@ -104,7 +103,7 @@ func TestIngestClaimViolationBroadcastsAndEnqueuesGeneratedClaimAudit(t *testing
 	assert.Equal(t, "claim.violated", second.Event.Type)
 	assert.Greater(t, second.Event.ID, first.Event.ID)
 
-	captured := hooksSink.snapshot()
+	captured := hooksSink.Snapshot()
 	require.Len(t, captured, 2)
 	assert.Equal(t, "issue.updated", captured[0].Type)
 	assert.Equal(t, "claim.violated", captured[1].Type)
@@ -113,18 +112,18 @@ func TestIngestClaimViolationBroadcastsAndEnqueuesGeneratedClaimAudit(t *testing
 
 func TestIngestClaimCloseReleaseBroadcastsAndEnqueuesGeneratedClaimAudit(t *testing.T) {
 	ctx := t.Context()
-	hooksSink := &recordingSink{}
+	hooksSink := &daemontest.RecordingSink{}
 	bcast := httpd.NewEventBroadcaster()
-	d := openTestDB(t)
+	d := daemontest.OpenTestDB(t)
 	ts := daemontest.StartTestServer(t, httpd.Config{
-		DB:          d.db,
-		StartedAt:   d.now,
+		DB:          d.Db,
+		StartedAt:   d.Now,
 		Broadcaster: bcast,
 		Hooks:       hooksSink,
 	})
-	project, issue := createClaimHubIssueInDB(t, d.db)
-	enrollment := createClaimAuditDeliveryEnrollment(t, d.db, project.ID)
-	_, err := d.db.AcquireClaim(ctx, db.AcquireClaimParams{
+	project, issue := daemontest.CreateClaimHubIssueInDB(t, d.Db)
+	enrollment := createClaimAuditDeliveryEnrollment(t, d.Db, project.ID)
+	_, err := d.Db.AcquireClaim(ctx, db.AcquireClaimParams{
 		ProjectID: project.ID,
 		IssueRef:  issue.ShortID,
 		Principal: db.ClaimPrincipal{
@@ -137,12 +136,12 @@ func TestIngestClaimCloseReleaseBroadcastsAndEnqueuesGeneratedClaimAudit(t *test
 	})
 	require.NoError(t, err)
 
-	ev := claimAuditDeliveryRemoteEvent(t, project, daemontest.FederationTestSpokeUID, issue.UID,
+	ev := daemontest.ClaimAuditDeliveryRemoteEvent(t, project, daemontest.FederationTestSpokeUID, issue.UID,
 		"01HZNQ7VFPK1XGD8R5MABCD4EE", "issue.closed", "tester", 102)
 	sub := bcast.Subscribe(httpd.SubFilter{ProjectID: project.ID})
 	defer sub.Unsub()
 	resp, raw := daemontest.DoReq(t, ts, http.MethodPost, daemontest.ProjectPath(project.ID)+"/federation/events:ingest",
-		federationIngestBody(federationIngestEnvelope(t, 1, ev)), daemontest.Bearer(enrollment.Token))
+		daemontest.FederationIngestBody(daemontest.FederationIngestEnvelope(t, 1, ev)), daemontest.Bearer(enrollment.Token))
 	require.Equal(t, http.StatusOK, resp.StatusCode, string(raw))
 
 	first := daemontest.ReceiveMsg(t, sub.Ch, time.Second, "ingested issue.closed broadcast")
@@ -154,7 +153,7 @@ func TestIngestClaimCloseReleaseBroadcastsAndEnqueuesGeneratedClaimAudit(t *test
 	assert.Equal(t, "claim.released", second.Event.Type)
 	assert.Greater(t, second.Event.ID, first.Event.ID)
 
-	captured := hooksSink.snapshot()
+	captured := hooksSink.Snapshot()
 	require.Len(t, captured, 2)
 	assert.Equal(t, "issue.closed", captured[0].Type)
 	assert.Equal(t, "claim.released", captured[1].Type)
@@ -172,51 +171,4 @@ func createClaimAuditDeliveryEnrollment(t *testing.T, store *sqlitestore.Store, 
 	})
 	require.NoError(t, err)
 	return created
-}
-
-func claimAuditDeliveryRemoteEvent(
-	t *testing.T,
-	project db.Project,
-	spokeUID string,
-	issueUID string,
-	eventUID string,
-	eventType string,
-	actor string,
-	hlcPhysicalMS int64,
-) db.RemoteEvent {
-	t.Helper()
-	payload := jsontext.Value(`{"issue_uid":"` + issueUID + `","title":"remote title"}`)
-	if eventType == "issue.closed" {
-		payload = jsontext.Value(`{"issue_uid":"` + issueUID + `","reason":"done","closed_at":"2026-05-23T12:00:00.000Z"}`)
-	}
-	ev := db.RemoteEvent{
-		EventUID:          eventUID,
-		OriginInstanceUID: spokeUID,
-		ProjectUID:        project.UID,
-		ProjectName:       project.Name,
-		IssueUID:          &issueUID,
-		Type:              eventType,
-		Actor:             actor,
-		HLCPhysicalMS:     hlcPhysicalMS,
-		HLCCounter:        0,
-		Payload:           payload,
-		CreatedAt:         time.Date(2026, 5, 23, 12, 0, 0, 0, time.UTC),
-	}
-	hash, err := db.EventContentHash(db.EventHashInput{
-		UID:               ev.EventUID,
-		OriginInstanceUID: ev.OriginInstanceUID,
-		ProjectUID:        ev.ProjectUID,
-		ProjectName:       ev.ProjectName,
-		IssueUID:          ev.IssueUID,
-		RelatedIssueUID:   ev.RelatedIssueUID,
-		Type:              ev.Type,
-		Actor:             ev.Actor,
-		HLCPhysicalMS:     ev.HLCPhysicalMS,
-		HLCCounter:        ev.HLCCounter,
-		CreatedAt:         ev.CreatedAt.UTC().Format("2006-01-02T15:04:05.000Z"),
-		Payload:           ev.Payload,
-	})
-	require.NoError(t, err)
-	ev.ContentHash = hash
-	return ev
 }

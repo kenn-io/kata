@@ -186,7 +186,7 @@ func TestPatchMetadata_HappyPath_200(t *testing.T) {
 			url, rev := c.subject.setup(t, env)
 			ifMatch := fmt.Sprintf(`"rev-%d"`, rev)
 			body := fmt.Sprintf(`{"actor":"tester","patch":%s}`, c.patch)
-			resp := doPostWithIfMatch(t, env, url, body, ifMatch)
+			resp := daemontest.DoPostWithIfMatch(t, env, url, body, ifMatch)
 			defer func() { _ = resp.Body.Close() }()
 			raw, _ := io.ReadAll(resp.Body)
 			require.Equalf(t, http.StatusOK, resp.StatusCode, "body: %s", raw)
@@ -241,7 +241,7 @@ func TestPatchMetadata_NullTopLevelPatchRejected(t *testing.T) {
 			env := testenv.New(t, testenv.WithAuthToken("tok"))
 			url, rev := subject.setup(t, env)
 			ifMatch := fmt.Sprintf(`"rev-%d"`, rev)
-			resp := doPostWithIfMatch(t, env, url, `{"actor":"tester","patch":null}`, ifMatch)
+			resp := daemontest.DoPostWithIfMatch(t, env, url, `{"actor":"tester","patch":null}`, ifMatch)
 			defer func() { _ = resp.Body.Close() }()
 			assert.Equal(t, http.StatusBadRequest, resp.StatusCode)
 		})
@@ -262,7 +262,7 @@ func TestPatchMetadata_StaleIfMatch_412(t *testing.T) {
 			env := testenv.New(t, testenv.WithAuthToken("tok"))
 			url, _ := c.subject.setup(t, env)
 			body := fmt.Sprintf(`{"actor":"tester","patch":%s}`, c.patch)
-			resp := doPostWithIfMatch(t, env, url, body, `"rev-99"`)
+			resp := daemontest.DoPostWithIfMatch(t, env, url, body, `"rev-99"`)
 			defer func() { _ = resp.Body.Close() }()
 			assert.Equal(t, http.StatusPreconditionFailed, resp.StatusCode)
 		})
@@ -286,7 +286,7 @@ func TestPatchMetadata_InvalidValueOnKnownKey_400(t *testing.T) {
 			url, rev := c.subject.setup(t, env)
 			ifMatch := fmt.Sprintf(`"rev-%d"`, rev)
 			body := fmt.Sprintf(`{"actor":"tester","patch":%s}`, c.patch)
-			resp := doPostWithIfMatch(t, env, url, body, ifMatch)
+			resp := daemontest.DoPostWithIfMatch(t, env, url, body, ifMatch)
 			defer func() { _ = resp.Body.Close() }()
 			assert.Equal(t, http.StatusBadRequest, resp.StatusCode)
 		})
@@ -302,7 +302,7 @@ func TestPatchIssueMetadata_UnknownKey_Accepted(t *testing.T) {
 
 	url := fmt.Sprintf("%s/api/v1/projects/%d/issues/%s/metadata", env.URL, p.ID, iss.ShortID)
 	ifMatch := fmt.Sprintf(`"rev-%d"`, iss.Revision)
-	resp := doPostWithIfMatch(t, env, url, `{"actor":"tester","patch":{"definitely_not_a_key":"yellow"}}`, ifMatch)
+	resp := daemontest.DoPostWithIfMatch(t, env, url, `{"actor":"tester","patch":{"definitely_not_a_key":"yellow"}}`, ifMatch)
 	defer func() { _ = resp.Body.Close() }()
 	raw, _ := io.ReadAll(resp.Body)
 	require.Equalf(t, http.StatusOK, resp.StatusCode, "body: %s", raw)
@@ -354,9 +354,9 @@ func TestPatchIssueMetadata_GuardFailureReturnsConflictWithoutMutation(t *testin
 	require.NoError(t, err)
 
 	url := fmt.Sprintf("%s/api/v1/projects/%d/issues/%s/metadata", env.URL, p.ID, iss.ShortID)
-	resp := doPostWithIfMatch(t, env, url,
+	resp := daemontest.DoPostWithIfMatch(t, env, url,
 		`{"actor":"tester","patch":{"deck.rank":"replacement"},"guard":{"key":"deck.rank","if_value":"\"stale\""}}`, "")
-	raw := readClose(t, resp)
+	raw := daemontest.ReadClose(t, resp)
 	require.Equalf(t, http.StatusConflict, resp.StatusCode, "body: %s", raw)
 	assert.Contains(t, string(raw), `"code":"metadata_guard_failed"`)
 
@@ -388,8 +388,8 @@ func TestPatchIssueMetadata_GuardRejectsInvalidGuards(t *testing.T) {
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			resp := doPostWithIfMatch(t, env, url, tc.body, "")
-			raw := readClose(t, resp)
+			resp := daemontest.DoPostWithIfMatch(t, env, url, tc.body, "")
+			raw := daemontest.ReadClose(t, resp)
 			require.Equalf(t, http.StatusBadRequest, resp.StatusCode, "body: %s", raw)
 			assert.Contains(t, string(raw), `"code":"invalid_metadata_guard"`)
 		})
@@ -411,15 +411,15 @@ func TestPatchMetadata_NoIfMatch_UnconditionalWrite(t *testing.T) {
 
 			// Advance the revision with a conditional patch so the follow-up
 			// unconditional write cannot accidentally match the initial rev.
-			resp := doPostWithIfMatch(t, env, url,
+			resp := daemontest.DoPostWithIfMatch(t, env, url,
 				`{"actor":"tester","patch":{"advance_marker":"one"}}`,
 				fmt.Sprintf(`"rev-%d"`, rev))
-			raw := readClose(t, resp)
+			raw := daemontest.ReadClose(t, resp)
 			require.Equalf(t, http.StatusOK, resp.StatusCode, "setup patch body: %s", raw)
 
-			resp = doPostWithIfMatch(t, env, url,
+			resp = daemontest.DoPostWithIfMatch(t, env, url,
 				`{"actor":"tester","patch":{"work.attention":"needs-human"}}`, "")
-			raw = readClose(t, resp)
+			raw = daemontest.ReadClose(t, resp)
 			require.Equalf(t, http.StatusOK, resp.StatusCode, "body: %s", raw)
 			assert.Equal(t, fmt.Sprintf(`"rev-%d"`, rev+2), resp.Header.Get("ETag"))
 
@@ -442,7 +442,7 @@ func TestPatchProjectMetadata_UnknownKey_Accepted(t *testing.T) {
 
 	url := fmt.Sprintf("%s/api/v1/projects/%d/metadata", env.URL, p.ID)
 	ifMatch := fmt.Sprintf(`"rev-%d"`, p.Revision)
-	resp := doPostWithIfMatch(t, env, url, `{"actor":"tester","patch":{"definitely_not_a_key":"yellow"}}`, ifMatch)
+	resp := daemontest.DoPostWithIfMatch(t, env, url, `{"actor":"tester","patch":{"definitely_not_a_key":"yellow"}}`, ifMatch)
 	defer func() { _ = resp.Body.Close() }()
 	raw, _ := io.ReadAll(resp.Body)
 	require.Equalf(t, http.StatusOK, resp.StatusCode, "body: %s", raw)
@@ -480,10 +480,10 @@ func TestPatchIssueMetadata_Broadcasts(t *testing.T) {
 	defer sub.Unsub()
 
 	url := fmt.Sprintf("%s/api/v1/projects/%d/issues/%s/metadata", env.URL, p.ID, iss.ShortID)
-	resp := doPostWithIfMatch(t, env, url,
+	resp := daemontest.DoPostWithIfMatch(t, env, url,
 		`{"actor":"tester","patch":{"scheduled_on":"2026-05-20"}}`,
 		fmt.Sprintf(`"rev-%d"`, iss.Revision))
-	require.Equalf(t, http.StatusOK, resp.StatusCode, "body: %s", readClose(t, resp))
+	require.Equalf(t, http.StatusOK, resp.StatusCode, "body: %s", daemontest.ReadClose(t, resp))
 
 	msg := daemontest.ReceiveMsg(t, sub.Ch, time.Second, "issue metadata patch broadcast")
 	require.NotNil(t, msg.Event)
@@ -491,9 +491,9 @@ func TestPatchIssueMetadata_Broadcasts(t *testing.T) {
 	assert.Equal(t, p.ID, msg.ProjectID)
 
 	// A no-op patch (deleting an absent key) must not broadcast.
-	resp = doPostWithIfMatch(t, env, url,
+	resp = daemontest.DoPostWithIfMatch(t, env, url,
 		`{"actor":"tester","patch":{"nonexistent_key":null}}`, "")
-	raw := readClose(t, resp)
+	raw := daemontest.ReadClose(t, resp)
 	require.Equalf(t, http.StatusOK, resp.StatusCode, "no-op body: %s", raw)
 	assert.Contains(t, string(raw), `"changed":false`, "no-op patch must report changed=false")
 	daemontest.AssertNoReceive(t, sub.Ch, 200*time.Millisecond, "no-op issue metadata patch must not broadcast") //nolint:kennlint // deadlinetest: bounded absence checks that no-op issue metadata patch must not broadcast
@@ -509,19 +509,19 @@ func TestPatchProjectMetadata_Broadcasts(t *testing.T) {
 	defer sub.Unsub()
 
 	url := fmt.Sprintf("%s/api/v1/projects/%d/metadata", env.URL, p.ID)
-	resp := doPostWithIfMatch(t, env, url,
+	resp := daemontest.DoPostWithIfMatch(t, env, url,
 		`{"actor":"tester","patch":{"area":"Work"}}`,
 		fmt.Sprintf(`"rev-%d"`, p.Revision))
-	require.Equalf(t, http.StatusOK, resp.StatusCode, "body: %s", readClose(t, resp))
+	require.Equalf(t, http.StatusOK, resp.StatusCode, "body: %s", daemontest.ReadClose(t, resp))
 
 	msg := daemontest.ReceiveMsg(t, sub.Ch, time.Second, "project metadata patch broadcast")
 	require.NotNil(t, msg.Event)
 	assert.Equal(t, "project.metadata_updated", msg.Event.Type)
 	assert.Equal(t, p.ID, msg.ProjectID)
 
-	resp = doPostWithIfMatch(t, env, url,
+	resp = daemontest.DoPostWithIfMatch(t, env, url,
 		`{"actor":"tester","patch":{"nonexistent_key":null}}`, "")
-	raw := readClose(t, resp)
+	raw := daemontest.ReadClose(t, resp)
 	require.Equalf(t, http.StatusOK, resp.StatusCode, "no-op body: %s", raw)
 	assert.Contains(t, string(raw), `"changed":false`, "no-op patch must report changed=false")
 	daemontest.AssertNoReceive(t, sub.Ch, 200*time.Millisecond, "no-op project metadata patch must not broadcast") //nolint:kennlint // deadlinetest: bounded absence checks that no-op project metadata patch must not broadcast
@@ -541,10 +541,10 @@ func TestPatchProjectMetadata_DesignatesInboxAtomically(t *testing.T) {
 	defer sub.Unsub()
 
 	url := fmt.Sprintf("%s/api/v1/projects/%d/metadata", env.URL, target.ID)
-	resp := doPostWithIfMatch(t, env, url,
+	resp := daemontest.DoPostWithIfMatch(t, env, url,
 		`{"actor":"user-a","patch":{"role":"inbox"}}`,
 		fmt.Sprintf(`"rev-%d"`, target.Revision))
-	require.Equalf(t, http.StatusOK, resp.StatusCode, "body: %s", readClose(t, resp))
+	require.Equalf(t, http.StatusOK, resp.StatusCode, "body: %s", daemontest.ReadClose(t, resp))
 
 	projectIDs := map[int64]bool{}
 	for range 2 {
@@ -573,10 +573,10 @@ func TestPatchProjectMetadata_RejectsCombinedInboxDesignation(t *testing.T) {
 	require.NoError(t, err)
 
 	url := fmt.Sprintf("%s/api/v1/projects/%d/metadata", env.URL, target.ID)
-	resp := doPostWithIfMatch(t, env, url,
+	resp := daemontest.DoPostWithIfMatch(t, env, url,
 		`{"actor":"user-a","patch":{"role":"inbox","area":"Work"}}`,
 		fmt.Sprintf(`"rev-%d"`, target.Revision))
-	require.Equalf(t, http.StatusBadRequest, resp.StatusCode, "body: %s", readClose(t, resp))
+	require.Equalf(t, http.StatusBadRequest, resp.StatusCode, "body: %s", daemontest.ReadClose(t, resp))
 
 	previous, err = env.DB.ProjectByID(t.Context(), previous.ID)
 	require.NoError(t, err)

@@ -30,28 +30,19 @@ import (
 	"go.kenn.io/kata/internal/testfix"
 )
 
-type showIssueClaimBody struct {
-	TimedClaimActor     string                  `json:"timed_claim_actor,omitempty"`
-	Claim               *api.IssueClaimOut      `json:"claim,omitempty"`
-	PendingClaims       []api.PendingClaimOut   `json:"pending_claims,omitempty"`
-	ClaimHubNow         *time.Time              `json:"claim_hub_now,omitempty"`
-	ClaimViolations     []api.ClaimViolationOut `json:"claim_violations,omitempty"`
-	ClaimViolationCount *int64                  `json:"claim_violation_count,omitempty"`
-}
-
 func TestShowIssueClaimIncludesLiveHubClaimAndHubNow(t *testing.T) {
 	hub := testenv.New(t)
 	project, issue := daemontest.CreateClaimHubIssue(t, hub)
 
 	var acquired daemontest.ClaimResponseBody
-	resp := claimPost(t, hub, project.ID, issue.ShortID, "claim", map[string]any{
+	resp := daemontest.ClaimPost(t, hub, project.ID, issue.ShortID, "claim", map[string]any{
 		"holder":      "hub-cli",
 		"client_kind": "cli",
 		"claim_kind":  "hard",
 	}, nil, &acquired)
 	require.Equal(t, http.StatusOK, resp.StatusCode)
 
-	body := getShowIssueClaimBody(t, hub, project.ID, issue.ShortID)
+	body := daemontest.GetShowIssueClaimBody(t, hub, project.ID, issue.ShortID)
 	require.NotNil(t, body.Claim)
 	assert.Equal(t, acquired.Claim.ClaimUID, body.Claim.ClaimUID)
 	assert.Equal(t, "hub-cli", body.Claim.Holder)
@@ -64,7 +55,7 @@ func TestShowIssueClaimHubReturnsWhileSQLiteWriterIsHeld(t *testing.T) {
 	hub := testenv.New(t)
 	project, issue := daemontest.CreateClaimHubIssue(t, hub)
 	var acquired daemontest.ClaimResponseBody
-	resp := claimPost(t, hub, project.ID, issue.ShortID, "claim", map[string]any{
+	resp := daemontest.ClaimPost(t, hub, project.ID, issue.ShortID, "claim", map[string]any{
 		"holder":      "hub-cli",
 		"client_kind": "cli",
 		"claim_kind":  "hard",
@@ -108,7 +99,7 @@ func TestShowIssueClaimInsecureReadonlyOmitsUnauthenticatedClaimHydration(t *tes
 		Now:       time.Now().UTC(),
 	})
 	require.NoError(t, err)
-	offending := claimAuditDeliveryRemoteEvent(t, project, daemontest.FederationTestSpokeUID, issue.UID,
+	offending := daemontest.ClaimAuditDeliveryRemoteEvent(t, project, daemontest.FederationTestSpokeUID, issue.UID,
 		"01HZNQ7VFPK1XGD8R5MABCD4VV", "issue.updated", "remote-agent", time.Now().UTC().UnixMilli())
 	_, err = hub.DB.IngestFederationEvents(ctx, db.FederationIngestParams{
 		ProjectID:        project.ID,
@@ -135,20 +126,20 @@ func TestShowIssueClaimInsecureReadonlyOmitsUnauthenticatedClaimHydration(t *tes
 func TestShowIssueClaimOmitsReleasedHubClaim(t *testing.T) {
 	hub := testenv.New(t)
 	project, issue := daemontest.CreateClaimHubIssue(t, hub)
-	resp := claimPost(t, hub, project.ID, issue.ShortID, "claim", map[string]any{
+	resp := daemontest.ClaimPost(t, hub, project.ID, issue.ShortID, "claim", map[string]any{
 		"holder":      "hub-cli",
 		"client_kind": "cli",
 		"claim_kind":  "hard",
 	}, nil, nil)
 	require.Equal(t, http.StatusOK, resp.StatusCode)
-	resp = claimPost(t, hub, project.ID, issue.ShortID, "release", map[string]any{
+	resp = daemontest.ClaimPost(t, hub, project.ID, issue.ShortID, "release", map[string]any{
 		"holder":      "hub-cli",
 		"client_kind": "cli",
 		"reason":      "done",
 	}, nil, nil)
 	require.Equal(t, http.StatusOK, resp.StatusCode)
 
-	body := getShowIssueClaimBody(t, hub, project.ID, issue.ShortID)
+	body := daemontest.GetShowIssueClaimBody(t, hub, project.ID, issue.ShortID)
 	assert.Nil(t, body.Claim)
 	assert.Nil(t, body.ClaimHubNow)
 	assert.Empty(t, body.PendingClaims)
@@ -157,7 +148,7 @@ func TestShowIssueClaimOmitsReleasedHubClaim(t *testing.T) {
 func TestShowIssueClaimIncludesTimedClaimExpiresAt(t *testing.T) {
 	hub := testenv.New(t)
 	project, issue := daemontest.CreateClaimHubIssue(t, hub)
-	resp := claimPost(t, hub, project.ID, issue.ShortID, "claim", map[string]any{
+	resp := daemontest.ClaimPost(t, hub, project.ID, issue.ShortID, "claim", map[string]any{
 		"holder":      "hub-cli",
 		"client_kind": "cli",
 		"claim_kind":  "timed",
@@ -165,7 +156,7 @@ func TestShowIssueClaimIncludesTimedClaimExpiresAt(t *testing.T) {
 	}, nil, nil)
 	require.Equal(t, http.StatusOK, resp.StatusCode)
 
-	body := getShowIssueClaimBody(t, hub, project.ID, issue.ShortID)
+	body := daemontest.GetShowIssueClaimBody(t, hub, project.ID, issue.ShortID)
 	require.NotNil(t, body.Claim)
 	require.NotNil(t, body.Claim.ExpiresAt)
 	assert.True(t, body.Claim.ExpiresAt.After(body.Claim.AcquiredAt))
@@ -190,7 +181,7 @@ func TestShowIssueClaimKeepsViolationsUntilTimedClaimIsSwept(t *testing.T) {
 	})
 	require.NoError(t, err)
 	offendingSpokeUID := "01HZNQ7VFPK1XGD8R5MABCD4EX"
-	offending := claimAuditDeliveryRemoteEvent(t, project, offendingSpokeUID, issue.UID,
+	offending := daemontest.ClaimAuditDeliveryRemoteEvent(t, project, offendingSpokeUID, issue.UID,
 		"01HZNQ7VFPK1XGD8R5MABCD4VW", "issue.updated", "remote-agent", now.Add(time.Minute).UnixMilli())
 	_, err = hub.DB.IngestFederationEvents(ctx, db.FederationIngestParams{
 		ProjectID:        project.ID,
@@ -207,7 +198,7 @@ func TestShowIssueClaimKeepsViolationsUntilTimedClaimIsSwept(t *testing.T) {
 		now.Add(-time.Minute).Format("2006-01-02T15:04:05.000Z"), issue.UID)
 	require.NoError(t, err)
 
-	body := getShowIssueClaimBody(t, hub, project.ID, issue.ShortID)
+	body := daemontest.GetShowIssueClaimBody(t, hub, project.ID, issue.ShortID)
 
 	require.NotNil(t, body.Claim)
 	require.NotNil(t, body.Claim.ExpiresAt)
@@ -229,7 +220,7 @@ func TestShowIssueClaimKeepsViolationsUntilTimedClaimIsSwept(t *testing.T) {
 	assertShowLiveClaimCount(t, hub.DB, issue.UID, 0)
 	assertShowEventCount(t, hub.DB, "claim.expired", 1)
 
-	body = getShowIssueClaimBody(t, hub, project.ID, issue.ShortID)
+	body = daemontest.GetShowIssueClaimBody(t, hub, project.ID, issue.ShortID)
 	assert.Nil(t, body.Claim)
 	assert.Nil(t, body.ClaimViolationCount)
 	assert.Empty(t, body.ClaimViolations)
@@ -256,7 +247,7 @@ func TestShowIssueClaimHubDefersTimedExpiryToExplicitStatus(t *testing.T) {
 	sub := hub.Broadcaster.Subscribe(httpd.SubFilter{ProjectID: project.ID})
 	defer sub.Unsub()
 
-	body := getShowIssueClaimBody(t, hub, project.ID, issue.ShortID)
+	body := daemontest.GetShowIssueClaimBody(t, hub, project.ID, issue.ShortID)
 
 	require.NotNil(t, body.Claim)
 	require.NotNil(t, body.Claim.ExpiresAt)
@@ -271,7 +262,7 @@ func TestShowIssueClaimHubDefersTimedExpiryToExplicitStatus(t *testing.T) {
 	}
 
 	// Explicit status remains authoritative even before a sweeper pass.
-	resp, raw := daemontest.EnvDoRaw(t, hub, http.MethodGet, claimStatusPath(project.ID, issue.ShortID), nil, nil)
+	resp, raw := daemontest.EnvDoRaw(t, hub, http.MethodGet, daemontest.ClaimStatusPath(project.ID, issue.ShortID), nil, nil)
 	require.Equal(t, http.StatusOK, resp.StatusCode, string(raw))
 	var status daemontest.ClaimStatusBody
 	require.NoError(t, json.Unmarshal(raw, &status))
@@ -280,7 +271,7 @@ func TestShowIssueClaimHubDefersTimedExpiryToExplicitStatus(t *testing.T) {
 	assert.False(t, status.HubNow.IsZero())
 	assertShowLiveClaimCount(t, hub.DB, issue.UID, 0)
 	assertShowEventCount(t, hub.DB, "claim.expired", 1)
-	body = getShowIssueClaimBody(t, hub, project.ID, issue.ShortID)
+	body = daemontest.GetShowIssueClaimBody(t, hub, project.ID, issue.ShortID)
 	assert.Nil(t, body.Claim)
 	msg := daemontest.ReceiveMsg(t, sub.Ch, time.Second, "explicit status should broadcast claim expiry")
 	require.NotNil(t, msg.Event)
@@ -316,9 +307,9 @@ func TestShowIssueClaimSpokeFallbackDoesNotExpireCachedTimedClaim(t *testing.T) 
 		},
 		HubNow: cachedAt,
 	}))
-	writeShowClaimSpokeBinding(t, spoke, project, fastFailClaimHubURL(t), "claim-token", "claim")
+	writeShowClaimSpokeBinding(t, spoke, project, daemontest.FastFailClaimHubURL(t), "claim-token", "claim")
 
-	body := getShowIssueClaimBody(t, spoke, project.ID, issue.ShortID)
+	body := daemontest.GetShowIssueClaimBody(t, spoke, project.ID, issue.ShortID)
 
 	require.NotNil(t, body.Claim)
 	assert.Equal(t, "cached-holder", body.Claim.Holder)
@@ -338,7 +329,7 @@ func TestShowIssueClaimIncludesPendingClaimsNewestFirst(t *testing.T) {
 	newest := enqueueShowPendingClaim(t, hub.DB, project.ID, issue.ShortID, "newest-cli", newestAt)
 	require.NoError(t, hub.DB.RejectPendingClaim(ctx, rejected.RequestUID, "not needed", rejectedAt))
 
-	body := getShowIssueClaimBody(t, hub, project.ID, issue.ShortID)
+	body := daemontest.GetShowIssueClaimBody(t, hub, project.ID, issue.ShortID)
 	assert.Nil(t, body.Claim)
 	require.Len(t, body.PendingClaims, 2)
 	assert.Equal(t, newest.RequestUID, body.PendingClaims[0].RequestUID)
@@ -486,7 +477,7 @@ func TestShowIssueClaimRefreshCallsHubAndReturnsFreshClaim(t *testing.T) {
 	t.Cleanup(hub.Close)
 	writeShowClaimSpokeBinding(t, spoke, project, hub.URL, "claim-token", "claim")
 
-	body := getShowIssueClaimBody(t, spoke, project.ID, issue.ShortID)
+	body := daemontest.GetShowIssueClaimBody(t, spoke, project.ID, issue.ShortID)
 	assert.Equal(t, 1, calls)
 	require.NotNil(t, body.Claim)
 	assert.Equal(t, "hub-holder", body.Claim.Holder)
@@ -522,7 +513,7 @@ func TestShowIssueTimedClaimActor(t *testing.T) {
 			binding.Enabled, binding.PushEnabled, binding.Actor = tc.enabled, tc.push, "charlie"
 			_, err = spoke.DB.UpsertFederationBinding(t.Context(), binding)
 			require.NoError(t, err)
-			body := getShowIssueClaimBody(t, spoke, project.ID, issue.ShortID)
+			body := daemontest.GetShowIssueClaimBody(t, spoke, project.ID, issue.ShortID)
 			assert.Equal(t, tc.want, body.TimedClaimActor)
 		})
 	}
@@ -540,13 +531,13 @@ func TestShowIssueClaimRefreshHubUnreachableFallsBackToCachedClaimAndPending(t *
 			Holder:            "cached-holder",
 			ClientKind:        "cli",
 		},
-		Claim:  showIssueCachedClaim(issue, "cached-holder", cachedAt),
+		Claim:  daemontest.ShowIssueCachedClaim(issue, "cached-holder", cachedAt),
 		HubNow: cachedAt,
 	}))
 	pending := enqueueShowPendingClaim(t, spoke.DB, project.ID, issue.ShortID, "pending-cli", cachedAt.Add(time.Minute))
-	writeShowClaimSpokeBinding(t, spoke, project, fastFailClaimHubURL(t), "claim-token", "claim")
+	writeShowClaimSpokeBinding(t, spoke, project, daemontest.FastFailClaimHubURL(t), "claim-token", "claim")
 
-	body := getShowIssueClaimBody(t, spoke, project.ID, issue.ShortID)
+	body := daemontest.GetShowIssueClaimBody(t, spoke, project.ID, issue.ShortID)
 	require.NotNil(t, body.Claim)
 	assert.Equal(t, "cached-holder", body.Claim.Holder)
 	require.Len(t, body.PendingClaims, 1)
@@ -607,7 +598,7 @@ func TestShowIssueClaimSpokeTimeoutSuppressesImmediateRetryWithoutPendingClaim(t
 				Holder:            "cached-holder",
 				ClientKind:        "cli",
 			},
-			Claim:  showIssueCachedClaim(issue, "cached-holder", cachedAt),
+			Claim:  daemontest.ShowIssueCachedClaim(issue, "cached-holder", cachedAt),
 			HubNow: cachedAt,
 		}))
 		hub := newBlockingClaimStatusHub(t, false)
@@ -651,7 +642,7 @@ func TestShowIssueClaimRefreshPreservesPendingAttempt(t *testing.T) {
 	t.Cleanup(hub.Close)
 	writeShowClaimSpokeBinding(t, spoke, project, hub.URL, "claim-token", "")
 
-	body := getShowIssueClaimBody(t, spoke, project.ID, issue.ShortID)
+	body := daemontest.GetShowIssueClaimBody(t, spoke, project.ID, issue.ShortID)
 	require.Len(t, body.PendingClaims, 1)
 	assert.Equal(t, pending.RequestUID, body.PendingClaims[0].RequestUID)
 	require.NotNil(t, body.PendingClaims[0].LastError)
@@ -687,7 +678,7 @@ func TestShowIssueClaimRefreshTransportFailureWithoutPendingDoesNotHotLoop(t *te
 			Holder:            "cached-holder",
 			ClientKind:        "cli",
 		},
-		Claim:  showIssueCachedClaim(issue, "cached-holder", cachedAt),
+		Claim:  daemontest.ShowIssueCachedClaim(issue, "cached-holder", cachedAt),
 		HubNow: cachedAt,
 	}))
 	var calls int
@@ -702,22 +693,13 @@ func TestShowIssueClaimRefreshTransportFailureWithoutPendingDoesNotHotLoop(t *te
 	t.Cleanup(hub.Close)
 	writeShowClaimSpokeBinding(t, spoke, project, hub.URL, "claim-token", "claim")
 
-	body := getShowIssueClaimBody(t, spoke, project.ID, issue.ShortID)
+	body := daemontest.GetShowIssueClaimBody(t, spoke, project.ID, issue.ShortID)
 	require.NotNil(t, body.Claim)
 	assert.Equal(t, "cached-holder", body.Claim.Holder)
-	body = getShowIssueClaimBody(t, spoke, project.ID, issue.ShortID)
+	body = daemontest.GetShowIssueClaimBody(t, spoke, project.ID, issue.ShortID)
 	require.NotNil(t, body.Claim)
 	assert.Equal(t, "cached-holder", body.Claim.Holder)
 	assert.Equal(t, 1, calls)
-}
-
-func getShowIssueClaimBody(t *testing.T, env *testenv.Env, projectID int64, ref string) showIssueClaimBody {
-	t.Helper()
-	resp, raw := daemontest.EnvDoRaw(t, env, http.MethodGet, daemontest.IssuePathRef(projectID, ref, ""), nil, nil)
-	require.Equal(t, http.StatusOK, resp.StatusCode, string(raw))
-	var body showIssueClaimBody
-	require.NoError(t, json.Unmarshal(raw, &body))
-	return body
 }
 
 func getShowIssueClaimBodyWithTimeout(
@@ -726,7 +708,7 @@ func getShowIssueClaimBodyWithTimeout(
 	projectID int64,
 	ref string,
 	timeout time.Duration,
-) showIssueClaimBody {
+) daemontest.ShowIssueClaimBody {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), timeout)
 	defer cancel()
@@ -738,7 +720,7 @@ func getShowIssueClaimBodyWithTimeout(
 	raw, err := io.ReadAll(resp.Body)
 	require.NoError(t, err)
 	require.Equal(t, http.StatusOK, resp.StatusCode, string(raw))
-	var body showIssueClaimBody
+	var body daemontest.ShowIssueClaimBody
 	require.NoError(t, json.Unmarshal(raw, &body))
 	return body
 }
@@ -841,7 +823,7 @@ func newShowClaimTimeoutSpoke(
 			Holder:            "cached-holder",
 			ClientKind:        "cli",
 		},
-		Claim:  showIssueCachedClaim(issue, "cached-holder", cachedAt),
+		Claim:  daemontest.ShowIssueCachedClaim(issue, "cached-holder", cachedAt),
 		HubNow: cachedAt,
 	}))
 	pending := enqueueShowPendingClaim(t, spoke.DB, project.ID, issue.ShortID, "pending-cli", cachedAt.Add(time.Minute))
@@ -861,7 +843,7 @@ func testShowIssueClaimRefreshStatusErrorWithoutPendingDoesNotHotLoop(t *testing
 			Holder:            "cached-holder",
 			ClientKind:        "cli",
 		},
-		Claim:  showIssueCachedClaim(issue, "cached-holder", cachedAt),
+		Claim:  daemontest.ShowIssueCachedClaim(issue, "cached-holder", cachedAt),
 		HubNow: cachedAt,
 	}))
 	var calls int
@@ -872,10 +854,10 @@ func testShowIssueClaimRefreshStatusErrorWithoutPendingDoesNotHotLoop(t *testing
 	t.Cleanup(hub.Close)
 	writeShowClaimSpokeBinding(t, spoke, project, hub.URL, "claim-token", "")
 
-	body := getShowIssueClaimBody(t, spoke, project.ID, issue.ShortID)
+	body := daemontest.GetShowIssueClaimBody(t, spoke, project.ID, issue.ShortID)
 	require.NotNil(t, body.Claim)
 	assert.Equal(t, "cached-holder", body.Claim.Holder)
-	body = getShowIssueClaimBody(t, spoke, project.ID, issue.ShortID)
+	body = daemontest.GetShowIssueClaimBody(t, spoke, project.ID, issue.ShortID)
 	require.NotNil(t, body.Claim)
 	assert.Equal(t, "cached-holder", body.Claim.Holder)
 	assert.Equal(t, 1, calls)
@@ -970,22 +952,6 @@ func showIssueClaimOut(issue db.Issue, holder string, at time.Time) *api.IssueCl
 		IssueUID:          issue.UID,
 		Holder:            holder,
 		HolderInstanceUID: "01HZNQ7VFPK1XGD8R5MABCD4EA",
-		ClientKind:        "cli",
-		ClaimKind:         "hard",
-		AcquiredAt:        at,
-		Revision:          1,
-		UpdatedAt:         at,
-	}
-}
-
-func showIssueCachedClaim(issue db.Issue, holder string, at time.Time) *db.IssueClaim {
-	return &db.IssueClaim{
-		ClaimUID:          "01HZNQ7VFPK1XGD8R5MABCD4CC",
-		ProjectID:         issue.ProjectID,
-		IssueID:           issue.ID,
-		IssueUID:          issue.UID,
-		Holder:            holder,
-		HolderInstanceUID: "01HZNQ7VFPK1XGD8R5MABCD4CD",
 		ClientKind:        "cli",
 		ClaimKind:         "hard",
 		AcquiredAt:        at,

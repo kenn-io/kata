@@ -15,15 +15,15 @@ import (
 )
 
 func TestServer_PingReturnsOK(t *testing.T) {
-	ts, _ := startDefaultTestServer(t)
+	ts, _ := daemontest.StartDefaultTestServer(t)
 
-	resp, body := getStatusBody(t, ts, "/api/v1/ping")
+	resp, body := daemontest.GetStatusBody(t, ts, "/api/v1/ping")
 	assert.Equal(t, http.StatusOK, resp.StatusCode)
 	assert.Contains(t, string(body), `"ok":true`)
 }
 
 func TestServer_ExposesStandardPprofHandlers(t *testing.T) {
-	ts, _ := startDefaultTestServer(t)
+	ts, _ := daemontest.StartDefaultTestServer(t)
 
 	for _, tc := range []struct {
 		path               string
@@ -91,7 +91,7 @@ func TestServer_ExposesStandardPprofHandlers(t *testing.T) {
 }
 
 func TestServer_RejectsNonEmptyOrigin(t *testing.T) {
-	ts, _ := startDefaultTestServer(t)
+	ts, _ := daemontest.StartDefaultTestServer(t)
 
 	resp, _ := daemontest.DoReq(t, ts, http.MethodGet, "/api/v1/ping", nil, map[string]string{
 		"Origin": "https://attacker.example.com",
@@ -100,7 +100,7 @@ func TestServer_RejectsNonEmptyOrigin(t *testing.T) {
 }
 
 func TestServer_MutationRequiresJSON(t *testing.T) {
-	ts, _ := startDefaultTestServer(t)
+	ts, _ := daemontest.StartDefaultTestServer(t)
 
 	req, reqErr := http.NewRequestWithContext(t.Context(), http.MethodPost, ts.URL+"/api/v1/projects/resolve", strings.NewReader(`{"start_path":"/x"}`))
 	require.NoError(t, reqErr)
@@ -118,8 +118,8 @@ func TestAttributedWriteDoesNotApplyFederationTokenActorPolicy(t *testing.T) {
 
 func createIssueWithActor(t *testing.T, actor string) *http.Response {
 	t.Helper()
-	ts, handle := startDefaultTestServer(t)
-	project, err := handle.db.CreateProject(t.Context(), "spoke-project")
+	ts, handle := daemontest.StartDefaultTestServer(t)
+	project, err := handle.Db.CreateProject(t.Context(), "spoke-project")
 	require.NoError(t, err)
 	resp, _ := daemontest.DoReq(t, ts, http.MethodPost, daemontest.IssuesURL(project.ID), map[string]any{
 		"actor": actor,

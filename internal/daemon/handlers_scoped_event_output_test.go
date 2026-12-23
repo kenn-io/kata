@@ -28,7 +28,7 @@ func TestIssueScopedRestoredLinkResetsPollAndSSE(t *testing.T) {
 	require.NoError(t, err)
 	root := testfix.CreateIssue(t, source.DB, project.ID, "Root", nil)
 	hidden := testfix.CreateIssue(t, source.DB, hiddenProject.ID, "Hidden peer", nil)
-	newScopedTokens(t, source, project, root)
+	daemontest.NewScopedTokens(t, source, project, root)
 	resp, body := daemontest.EnvDoRaw(t, source, http.MethodPost,
 		daemontest.ScopedProjectPath(project.ID, "issues/"+root.ShortID+"/links"),
 		map[string]any{"actor": "coordinator", "type": "blocks", "to_ref": hidden.UID},
@@ -49,7 +49,7 @@ func TestIssueScopedRestoredLinkResetsPollAndSSE(t *testing.T) {
 	require.NoError(t, err)
 	restoredProject, err := target.DB.ProjectByID(t.Context(), project.ID)
 	require.NoError(t, err)
-	newScopedTokens(t, target, restoredProject, restoredRoot)
+	daemontest.NewScopedTokens(t, target, restoredProject, restoredRoot)
 
 	for name, env := range map[string]*testenv.Env{"original": source, "restored": target} {
 		t.Run(name, func(t *testing.T) {
@@ -65,7 +65,7 @@ func TestIssueScopedRestoredLinkResetsPollAndSSE(t *testing.T) {
 			require.NotContains(t, string(body), hidden.UID)
 			require.NotRegexp(t, `\b`+hidden.ShortID+`\b`, string(body))
 
-			stream := openStream(t, env, "/api/v1/events/stream?"+query, http.Header{"Authorization": {"Bearer worker-token"}})
+			stream := daemontest.OpenStream(t, env, "/api/v1/events/stream?"+query, http.Header{"Authorization": {"Bearer worker-token"}})
 			defer func() { _ = stream.Body.Close() }()
 			frame, ok := daemontest.NewSSEFramer(stream.Body).Next(t, 2*time.Second)
 			require.True(t, ok)
@@ -97,10 +97,10 @@ func TestIssueScopedEventsResetForHiddenInitialLinks(t *testing.T) {
 			other, err := env.DB.CreateProject(t.Context(), "other-project")
 			require.NoError(t, err)
 			root := testfix.CreateIssue(t, env.DB, project.ID, "Root", nil)
-			newScopedTokens(t, env, project, root)
+			daemontest.NewScopedTokens(t, env, project, root)
 			afterID, err := env.DB.MaxEventID(t.Context())
 			require.NoError(t, err)
-			stream := openStream(t, env, "/api/v1/events/stream?after_id="+strconv.FormatInt(afterID, 10),
+			stream := daemontest.OpenStream(t, env, "/api/v1/events/stream?after_id="+strconv.FormatInt(afterID, 10),
 				http.Header{"Authorization": {"Bearer worker-token"}})
 			defer func() { _ = stream.Body.Close() }()
 			framer := daemontest.NewSSEFramer(stream.Body)
@@ -143,7 +143,7 @@ func TestIssueScopedPollResetsForItsProjectRename(t *testing.T) {
 	other, err := env.DB.CreateProject(t.Context(), "other-project")
 	require.NoError(t, err)
 	root := testfix.CreateIssue(t, env.DB, project.ID, "Root", nil)
-	newScopedTokens(t, env, project, root)
+	daemontest.NewScopedTokens(t, env, project, root)
 	afterID, err := env.DB.MaxEventID(t.Context())
 	require.NoError(t, err)
 	for _, tc := range []struct {
@@ -172,11 +172,11 @@ func TestIssueScopedCompoundLinksResetPollAndSSE(t *testing.T) {
 	root := testfix.CreateIssue(t, env.DB, project.ID, "Root", nil)
 	first := testfix.CreateIssue(t, env.DB, project.ID, "First peer", &root)
 	second := testfix.CreateIssue(t, env.DB, project.ID, "Second peer", &root)
-	newScopedTokens(t, env, project, root)
+	daemontest.NewScopedTokens(t, env, project, root)
 	afterID, err := env.DB.MaxEventID(t.Context())
 	require.NoError(t, err)
 	query := "after_id=" + strconv.FormatInt(afterID, 10)
-	stream := openStream(t, env, "/api/v1/events/stream?"+query, http.Header{"Authorization": {"Bearer worker-token"}})
+	stream := daemontest.OpenStream(t, env, "/api/v1/events/stream?"+query, http.Header{"Authorization": {"Bearer worker-token"}})
 	defer func() { _ = stream.Body.Close() }()
 	resp, body := daemontest.EnvDoRaw(t, env, http.MethodPatch,
 		daemontest.ScopedProjectPath(project.ID, "issues/"+root.ShortID), map[string]any{
@@ -205,7 +205,7 @@ func TestIssueScopedCompoundLinksResetPollAndSSE(t *testing.T) {
 		t.Run(phase, func(t *testing.T) {
 			response := stream
 			if phase == "replay" {
-				response = openStream(t, env, "/api/v1/events/stream?"+query, http.Header{"Authorization": {"Bearer worker-token"}})
+				response = daemontest.OpenStream(t, env, "/api/v1/events/stream?"+query, http.Header{"Authorization": {"Bearer worker-token"}})
 				defer func() { _ = response.Body.Close() }()
 			}
 			frame, ok := daemontest.NewSSEFramer(response.Body).Next(t, 2*time.Second)
@@ -229,7 +229,7 @@ func TestIssueScopedLifecycleEventsSurvivePollHistoryAndDigest(t *testing.T) {
 	require.NoError(t, err)
 	root := testfix.CreateIssue(t, env.DB, project.ID, "Root", nil)
 	child := testfix.CreateIssue(t, env.DB, other.ID, "Incoming child", &root)
-	newScopedTokens(t, env, project, root)
+	daemontest.NewScopedTokens(t, env, project, root)
 	afterID, err := env.DB.MaxEventID(t.Context())
 	require.NoError(t, err)
 	_, err = env.DB.MoveIssueProject(t.Context(), db.MoveIssueProjectIn{
@@ -292,22 +292,6 @@ func TestIssueScopedLifecycleEventsSurvivePollHistoryAndDigest(t *testing.T) {
 	require.Equal(t, 1, digest.Body.Totals.Restored)
 }
 
-func newScopedTokens(t *testing.T, env *testenv.Env, project db.Project, root db.Issue) {
-	t.Helper()
-	expiresAt := time.Now().UTC().Add(time.Hour)
-	_, _, err := env.DB.CreateAPIToken(t.Context(), db.CreateAPITokenParams{
-		PlaintextToken: "worker-token", Actor: "worker-a", AdminActor: db.BootstrapActor,
-		Scope: &db.APITokenScope{
-			Kind: db.APITokenScopeIssueSubtree, ProjectUID: project.UID, RootIssueUID: root.UID,
-		}, ExpiresAt: &expiresAt,
-	})
-	require.NoError(t, err)
-	_, _, err = env.DB.CreateAPIToken(t.Context(), db.CreateAPITokenParams{
-		PlaintextToken: "coordinator-token", Actor: "coordinator", AdminActor: db.BootstrapActor,
-	})
-	require.NoError(t, err)
-}
-
 func requireScopedEnvelopeRedacted(t *testing.T, event scopedEnvelope) {
 	t.Helper()
 	require.Empty(t, event.ContentHash, "scoped events must not carry content_hash")
@@ -324,12 +308,12 @@ func TestIssueScopedPollAndLiveSSEUseTypedProjection(t *testing.T) {
 	require.NoError(t, err)
 	root := testfix.CreateIssue(t, env.DB, project.ID, "Root", nil)
 	child := testfix.CreateIssue(t, env.DB, project.ID, "Child", &root)
-	newScopedTokens(t, env, project, root)
+	daemontest.NewScopedTokens(t, env, project, root)
 	afterID, err := env.DB.MaxEventID(t.Context())
 	require.NoError(t, err)
 
 	workerHeaders := map[string]string{"Authorization": "Bearer worker-token"}
-	stream := openStream(t, env,
+	stream := daemontest.OpenStream(t, env,
 		"/api/v1/events/stream?after_id="+strconv.FormatInt(afterID, 10),
 		http.Header{"Authorization": []string{"Bearer worker-token"}})
 	defer func() { _ = stream.Body.Close() }()
@@ -381,7 +365,7 @@ func TestIssueScopedPollResetsOnUnprojectableEvent(t *testing.T) {
 	require.NoError(t, err)
 	root := testfix.CreateIssue(t, env.DB, project.ID, "Root", nil)
 	child := testfix.CreateIssue(t, env.DB, project.ID, "Child", &root)
-	newScopedTokens(t, env, project, root)
+	daemontest.NewScopedTokens(t, env, project, root)
 	afterID, err := env.DB.MaxEventID(t.Context())
 	require.NoError(t, err)
 
@@ -420,7 +404,7 @@ func TestIssueScopedMutationResponsesProjectEvents(t *testing.T) {
 	require.NoError(t, err)
 	root := testfix.CreateIssue(t, env.DB, project.ID, "Root", nil)
 	child := testfix.CreateIssue(t, env.DB, project.ID, "Child", &root)
-	newScopedTokens(t, env, project, root)
+	daemontest.NewScopedTokens(t, env, project, root)
 	workerHeaders := map[string]string{"Authorization": "Bearer worker-token"}
 
 	// Assignment is a separate ownership handler and must obey the same
@@ -541,7 +525,7 @@ func TestIssueScopedTimedAssignmentEventsRemainVisible(t *testing.T) {
 	project, err := env.DB.CreateProject(t.Context(), "example-project")
 	require.NoError(t, err)
 	issue := testfix.CreateIssue(t, env.DB, project.ID, "Timed work", nil)
-	newScopedTokens(t, env, project, issue)
+	daemontest.NewScopedTokens(t, env, project, issue)
 	headers := map[string]string{"Authorization": "Bearer worker-token"}
 
 	for _, wantType := range []string{"issue.assigned", "issue.assignment_renewed"} {
@@ -606,7 +590,7 @@ func TestIssueScopedLifecycleAndMoveEventsReachScopedClients(t *testing.T) {
 	root := testfix.CreateIssue(t, env.DB, project.ID, "Root", nil)
 	child := testfix.CreateIssue(t, env.DB, project.ID, "Child", &root)
 	arrival := testfix.CreateIssue(t, env.DB, hub.ID, "Arrival", nil)
-	newScopedTokens(t, env, project, root)
+	daemontest.NewScopedTokens(t, env, project, root)
 	workerHeaders := map[string]string{"Authorization": "Bearer worker-token"}
 	coordinatorHeaders := map[string]string{"Authorization": "Bearer coordinator-token"}
 
@@ -785,7 +769,7 @@ func TestIssueScopedReportsPreserveAuthorizedLinkContext(t *testing.T) {
 	root := testfix.CreateIssue(t, env.DB, project.ID, "Root", nil)
 	child := testfix.CreateIssue(t, env.DB, project.ID, "Child", &root)
 	outside := testfix.CreateIssue(t, env.DB, project.ID, "Outside peer", nil)
-	newScopedTokens(t, env, project, root)
+	daemontest.NewScopedTokens(t, env, project, root)
 	coordinatorHeaders := map[string]string{"Authorization": "Bearer coordinator-token"}
 
 	// Compound link edit mixing an authorized edge (child→root) with a hidden

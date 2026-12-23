@@ -32,12 +32,12 @@ func TestCronJobLastRunAndStatusFilter(t *testing.T) {
 	for _, status := range []string{"succeeded", "failed"} {
 		latest = daemontest.CronHTTPUID(t)
 		body := map[string]any{"actor": "worker", "job_uid": failing.UID, "definition_event_uid": failing.DefinitionEventUID, "status": status, "summary": map[string]any{"version": 1}, "expected_revision": 0}
-		code, raw := cronHTTP(t, env, http.MethodPut, base+"/runs/"+latest, body)
+		code, raw := daemontest.CronHTTP(t, env, http.MethodPut, base+"/runs/"+latest, body)
 		require.Equalf(t, http.StatusOK, code, "%s", raw)
 	}
 
 	show := func(uid string) map[string]jsontext.Value {
-		code, raw := cronHTTP(t, env, http.MethodGet, base+"/jobs/"+uid, nil)
+		code, raw := daemontest.CronHTTP(t, env, http.MethodGet, base+"/jobs/"+uid, nil)
 		require.Equalf(t, http.StatusOK, code, "%s", raw)
 		var body map[string]jsontext.Value
 		require.NoError(t, json.Unmarshal(raw, &body))
@@ -66,7 +66,7 @@ func TestCronJobLastRunAndStatusFilter(t *testing.T) {
 		} `json:"projects"`
 	}
 	list := func(path string) (int, []string, listed) {
-		code, raw := cronHTTP(t, env, http.MethodGet, path, nil)
+		code, raw := daemontest.CronHTTP(t, env, http.MethodGet, path, nil)
 		var page listed
 		if code == http.StatusOK {
 			require.NoError(t, json.Unmarshal(raw, &page))
@@ -130,7 +130,7 @@ func TestCronJobRunningLastRunIncludesStaleness(t *testing.T) {
 		fmt.Sprintf("/api/v1/projects/%d/cron/jobs?status=running", project.ID),
 		"/api/v1/cron/jobs?status=running",
 	} {
-		code, raw := cronHTTP(t, env, http.MethodGet, target, nil)
+		code, raw := daemontest.CronHTTP(t, env, http.MethodGet, target, nil)
 		require.Equalf(t, http.StatusOK, code, "%s: %s", target, raw)
 		var page struct {
 			LastRuns map[string]struct {

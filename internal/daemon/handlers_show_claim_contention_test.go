@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/kata/internal/api"
+	"go.kenn.io/kata/internal/daemon/daemontest"
 	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/federationcoord"
@@ -30,7 +31,7 @@ func TestShowIssueClaimSpokeReturnsWhileSQLiteWriterIsHeld(t *testing.T) {
 				holder = "cached-0"
 				now := time.Now().UTC()
 				require.NoError(t, spoke.DB.ApplyClaimStatus(t.Context(), project.ID, issue.UID, db.ClaimStatus{
-					Held: true, Claim: showIssueCachedClaim(issue, holder, now), HubNow: now,
+					Held: true, Claim: daemontest.ShowIssueCachedClaim(issue, holder, now), HubNow: now,
 				}))
 			}
 			hub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -99,7 +100,7 @@ func TestShowIssueClaimSpokeKeepsCommittedRefreshWhenClearingTimesOut(t *testing
 	project, issue := createShowClaimSpokeProject(t, spoke)
 	now := time.Now().UTC()
 	require.NoError(t, spoke.DB.ApplyClaimStatus(t.Context(), project.ID, issue.UID, db.ClaimStatus{
-		Held: true, Claim: showIssueCachedClaim(issue, "old-holder", now), HubNow: now,
+		Held: true, Claim: daemontest.ShowIssueCachedClaim(issue, "old-holder", now), HubNow: now,
 	}))
 	require.NoError(t, spoke.DB.MarkClaimStatusRefreshError(t.Context(), project.ID, issue.UID,
 		http.StatusServiceUnavailable, "old failure", now.Add(-time.Hour)))
@@ -154,7 +155,7 @@ func TestShowIssueClaimSpokeKeepsHubClockWhenClearingTimesOut(t *testing.T) {
 
 func TestShowIssueClaimSpokeReturnsDuringRebind(t *testing.T) {
 	spoke, project, issue, _ := newShowClaimTimeoutSpoke(t)
-	writeShowClaimSpokeBinding(t, spoke, project, fastFailClaimHubURL(t), "claim-token", "claim")
+	writeShowClaimSpokeBinding(t, spoke, project, daemontest.FastFailClaimHubURL(t), "claim-token", "claim")
 	release, err := federationcoord.BeginRebind(t.Context(),
 		federationcoord.Key(spoke.DB.InstanceUID(), project.ID), spoke.DB, project.ID)
 	require.NoError(t, err)

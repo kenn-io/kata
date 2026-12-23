@@ -27,7 +27,7 @@ func executionBinding(t *testing.T, store db.Storage, project db.Project, role d
 	_, err := store.UpsertFederationBinding(t.Context(), db.FederationBinding{ProjectID: project.ID, Role: role, HubURL: "https://daemon.example", HubProjectID: 42, HubProjectUID: project.UID, Actor: "company-member", Enabled: enabled, PushEnabled: true})
 	require.NoError(t, err)
 	if relay {
-		configureClaimRelayBinding(t, store, project, daemontest.CronHTTPUID(t), "company-member", "local-member")
+		daemontest.ConfigureClaimRelayBinding(t, store, project, daemontest.CronHTTPUID(t), "company-member", "local-member")
 	}
 }
 
@@ -54,7 +54,7 @@ func TestCronExecutionCapabilities(t *testing.T) {
 			}
 			before, err := env.DB.MaxEventID(t.Context())
 			require.NoError(t, err)
-			status, raw := cronHTTP(t, env, http.MethodGet, fmt.Sprintf("/api/v1/projects/%d/cron/capabilities", project.ID), nil)
+			status, raw := daemontest.CronHTTP(t, env, http.MethodGet, fmt.Sprintf("/api/v1/projects/%d/cron/capabilities", project.ID), nil)
 			require.Equalf(t, 200, status, "%s", raw)
 			var body struct {
 				Execution api.CronExecutionPolicy `json:"execution"`
@@ -186,7 +186,7 @@ func TestCronExecutionNewRunPolicy(t *testing.T) {
 			before, err := env.DB.MaxEventID(t.Context())
 			require.NoError(t, err)
 			runUID := daemontest.CronHTTPUID(t)
-			status, raw := cronHTTP(t, env, http.MethodPut, fmt.Sprintf("/api/v1/projects/%d/cron/runs/%s", project.ID, runUID), body)
+			status, raw := daemontest.CronHTTP(t, env, http.MethodPut, fmt.Sprintf("/api/v1/projects/%d/cron/runs/%s", project.ID, runUID), body)
 			require.Equalf(t, tc.want, status, "%s", raw)
 			if tc.want == 403 {
 				var problem api.ErrorEnvelope
@@ -231,12 +231,12 @@ func TestCronExecutionExistingRun(t *testing.T) {
 	id := daemontest.CronHTTPUID(t)
 	path := fmt.Sprintf("/api/v1/projects/%d/cron/runs/%s", project.ID, id)
 	body := map[string]any{"actor": "observer", "job_uid": job.UID, "definition_event_uid": job.DefinitionEventUID, "status": "running", "summary": map[string]any{"version": 1}, "expected_revision": 0}
-	status, raw := cronHTTP(t, env, http.MethodPut, path, body)
+	status, raw := daemontest.CronHTTP(t, env, http.MethodPut, path, body)
 	require.Equalf(t, 200, status, "%s", raw)
 	executionBinding(t, env.DB, project, db.FederationRoleSpoke, true, false)
 	before, err := env.DB.MaxEventID(t.Context())
 	require.NoError(t, err)
-	status, raw = cronHTTP(t, env, http.MethodPut, path, body)
+	status, raw = daemontest.CronHTTP(t, env, http.MethodPut, path, body)
 	require.Equalf(t, 200, status, "replay: %s", raw)
 	var replay struct {
 		Replayed bool `json:"replayed"`
@@ -247,7 +247,7 @@ func TestCronExecutionExistingRun(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, before, after, "replaying after opt-out creates no event")
 	body["status"], body["expected_revision"] = "succeeded", 1
-	status, raw = cronHTTP(t, env, http.MethodPut, path, body)
+	status, raw = daemontest.CronHTTP(t, env, http.MethodPut, path, body)
 	require.Equalf(t, 200, status, "finish: %s", raw)
 	finished, err := env.DB.CronRun(t.Context(), project.ID, id)
 	require.NoError(t, err)
@@ -256,7 +256,7 @@ func TestCronExecutionExistingRun(t *testing.T) {
 	before, err = env.DB.MaxEventID(t.Context())
 	require.NoError(t, err)
 	body["job_uid"] = daemontest.CronHTTPUID(t)
-	status, raw = cronHTTP(t, env, http.MethodPut, path, body)
+	status, raw = daemontest.CronHTTP(t, env, http.MethodPut, path, body)
 	require.Equalf(t, 409, status, "identity: %s", raw)
 	after, err = env.DB.MaxEventID(t.Context())
 	require.NoError(t, err)
@@ -304,7 +304,7 @@ func TestCronExecutionHeldLegacyWorkflow(t *testing.T) {
 
 			// First completion report for the member's own held legacy workflow succeeds.
 			doneRun := daemontest.CronHTTPUID(t)
-			status, raw := cronHTTP(t, env, http.MethodPut, fmt.Sprintf("/api/v1/projects/%d/cron/runs/%s", project.ID, doneRun), map[string]any{
+			status, raw := daemontest.CronHTTP(t, env, http.MethodPut, fmt.Sprintf("/api/v1/projects/%d/cron/runs/%s", project.ID, doneRun), map[string]any{
 				"actor": "observer", "workflow_uid": ownedWF.UID, "workflow_definition_event_uid": ownedWF.DefinitionEventUID,
 				"status": "succeeded", "summary": map[string]any{"version": 1}, "expected_revision": 0,
 			})
@@ -312,7 +312,7 @@ func TestCronExecutionHeldLegacyWorkflow(t *testing.T) {
 
 			// A fresh start for the held legacy workflow is still rejected by storage as unsupported.
 			startRun := daemontest.CronHTTPUID(t)
-			status, raw = cronHTTP(t, env, http.MethodPut, fmt.Sprintf("/api/v1/projects/%d/cron/runs/%s", project.ID, startRun), map[string]any{
+			status, raw = daemontest.CronHTTP(t, env, http.MethodPut, fmt.Sprintf("/api/v1/projects/%d/cron/runs/%s", project.ID, startRun), map[string]any{
 				"actor": "observer", "workflow_uid": ownedWF.UID, "workflow_definition_event_uid": ownedWF.DefinitionEventUID,
 				"status": "running", "summary": map[string]any{"version": 1}, "expected_revision": 0,
 			})
@@ -320,7 +320,7 @@ func TestCronExecutionHeldLegacyWorkflow(t *testing.T) {
 
 			// Another member's held legacy workflow remains refused with 403.
 			foreignRun := daemontest.CronHTTPUID(t)
-			status, raw = cronHTTP(t, env, http.MethodPut, fmt.Sprintf("/api/v1/projects/%d/cron/runs/%s", project.ID, foreignRun), map[string]any{
+			status, raw = daemontest.CronHTTP(t, env, http.MethodPut, fmt.Sprintf("/api/v1/projects/%d/cron/runs/%s", project.ID, foreignRun), map[string]any{
 				"actor": "observer", "workflow_uid": foreignWF.UID, "workflow_definition_event_uid": foreignWF.DefinitionEventUID,
 				"status": "succeeded", "summary": map[string]any{"version": 1}, "expected_revision": 0,
 			})
@@ -357,7 +357,7 @@ func TestCronExecutionStaleJobRevision(t *testing.T) {
 
 	existingRun := daemontest.CronHTTPUID(t)
 	existingPath := fmt.Sprintf("/api/v1/projects/%d/cron/runs/%s", project.ID, existingRun)
-	status, raw := cronHTTP(t, env, http.MethodPut, existingPath, map[string]any{
+	status, raw := daemontest.CronHTTP(t, env, http.MethodPut, existingPath, map[string]any{
 		"actor": "observer", "job_uid": existingJob.UID, "definition_event_uid": existingJob.DefinitionEventUID,
 		"status": "running", "summary": map[string]any{"version": 1}, "expected_revision": 0,
 	})
@@ -368,7 +368,7 @@ func TestCronExecutionStaleJobRevision(t *testing.T) {
 	// Reporting the older job revision without workflow_uid must be refused for both starts and first completion reports.
 	for _, runStatus := range []string{"running", "succeeded"} {
 		runUID := daemontest.CronHTTPUID(t)
-		status, raw = cronHTTP(t, env, http.MethodPut, fmt.Sprintf("/api/v1/projects/%d/cron/runs/%s", project.ID, runUID), map[string]any{
+		status, raw = daemontest.CronHTTP(t, env, http.MethodPut, fmt.Sprintf("/api/v1/projects/%d/cron/runs/%s", project.ID, runUID), map[string]any{
 			"actor": "observer", "job_uid": job.UID, "definition_event_uid": staleEventUID,
 			"status": runStatus, "summary": map[string]any{"version": 1}, "expected_revision": 0,
 		})
@@ -380,14 +380,14 @@ func TestCronExecutionStaleJobRevision(t *testing.T) {
 	}
 
 	// After refreshing to the current prompt revision, a fresh start succeeds.
-	status, raw = cronHTTP(t, env, http.MethodPut, fmt.Sprintf("/api/v1/projects/%d/cron/runs/%s", project.ID, daemontest.CronHTTPUID(t)), map[string]any{
+	status, raw = daemontest.CronHTTP(t, env, http.MethodPut, fmt.Sprintf("/api/v1/projects/%d/cron/runs/%s", project.ID, daemontest.CronHTTPUID(t)), map[string]any{
 		"actor": "observer", "job_uid": job.UID, "definition_event_uid": job.DefinitionEventUID,
 		"status": "running", "summary": map[string]any{"version": 1}, "expected_revision": 0,
 	})
 	require.Equalf(t, 200, status, "%s", raw)
 
 	// An existing run started on the earlier revision can still finish after the job is edited.
-	status, raw = cronHTTP(t, env, http.MethodPut, existingPath, map[string]any{
+	status, raw = daemontest.CronHTTP(t, env, http.MethodPut, existingPath, map[string]any{
 		"actor": "observer", "job_uid": existingJob.UID, "definition_event_uid": existingJob.DefinitionEventUID,
 		"status": "succeeded", "summary": map[string]any{"version": 1}, "expected_revision": 1,
 	})
@@ -401,7 +401,7 @@ func TestCronExecutionOverrideFollowsCurrentName(t *testing.T) {
 	project := daemontest.SeedProject(t, env, "company-project")
 	executionBinding(t, env.DB, project, db.FederationRoleSpoke, true, false)
 	readMode := func(id int64, want string) {
-		status, raw := cronHTTP(t, env, http.MethodGet, fmt.Sprintf("/api/v1/projects/%d/cron/capabilities", id), nil)
+		status, raw := daemontest.CronHTTP(t, env, http.MethodGet, fmt.Sprintf("/api/v1/projects/%d/cron/capabilities", id), nil)
 		require.Equal(t, 200, status)
 		require.Contains(t, string(raw), `"mode":"`+want+`"`)
 	}

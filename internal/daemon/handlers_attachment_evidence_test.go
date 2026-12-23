@@ -78,7 +78,7 @@ func TestMovedIssueHistoryRetainsAttachmentEvidence(t *testing.T) {
 	require.NoError(t, err)
 	_, err = env.DB.MoveIssueProject(t.Context(), db.MoveIssueProjectIn{IssueID: issue.ID, FromProjectID: project.ID, ToProjectID: destination.ID, IfMatchRev: current.Revision, Actor: "operator"})
 	require.NoError(t, err)
-	resp, raw = envGetRaw(t, env, fmt.Sprintf("/api/v1/projects/%d/events?issue=%s", destination.ID, issue.UID))
+	resp, raw = daemontest.EnvGetRaw(t, env, fmt.Sprintf("/api/v1/projects/%d/events?issue=%s", destination.ID, issue.UID))
 	require.Equal(t, http.StatusOK, resp.StatusCode, string(raw))
 	require.Equal(t, issue.UID, resp.Header.Get("X-Kata-Events-Issue-UID"))
 	var page api.PollEventsBody

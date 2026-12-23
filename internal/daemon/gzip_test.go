@@ -42,7 +42,7 @@ func mkLargeIssue(t *testing.T, env *testenv.Env, projectID int64, title string)
 
 func TestGzip_CompressesLargeJSONWhenRequested(t *testing.T) {
 	env := testenv.New(t)
-	pid := mkProject(t, env, "github.com/test/a", "a")
+	pid := daemontest.MakeProject(t, env, "github.com/test/a", "a")
 	mkLargeIssue(t, env, pid, "compressible")
 
 	resp, bs := daemontest.EnvDoRaw(t, env, http.MethodGet, "/api/v1/issues?status=open", nil,
@@ -68,7 +68,7 @@ func TestGzip_CompressesLargeJSONWhenRequested(t *testing.T) {
 
 func TestGzip_IdentityWhenClientDoesNotAcceptGzip(t *testing.T) {
 	env := testenv.New(t)
-	pid := mkProject(t, env, "github.com/test/a", "a")
+	pid := daemontest.MakeProject(t, env, "github.com/test/a", "a")
 	mkLargeIssue(t, env, pid, "plain")
 
 	resp, bs := daemontest.EnvDoRaw(t, env, http.MethodGet, "/api/v1/issues?status=open", nil,
@@ -99,12 +99,12 @@ func TestGzip_SmallResponsesStayUncompressed(t *testing.T) {
 
 func TestGzip_SSEStreamNotCompressedAndStillStreams(t *testing.T) {
 	env := testenv.New(t)
-	pid := mkProject(t, env, "github.com/test/a", "a")
-	_, sentinelEvt := mkIssueWithEvent(t, env, pid, "sentinel")
+	pid := daemontest.MakeProject(t, env, "github.com/test/a", "a")
+	_, sentinelEvt := daemontest.MakeIssueWithEvent(t, env, pid, "sentinel")
 
 	hwm, err := env.DB.MaxEventID(t.Context())
 	require.NoError(t, err)
-	resp := openStream(t, env, "/api/v1/events/stream?after_id="+strconv.FormatInt(hwm-1, 10), http.Header{
+	resp := daemontest.OpenStream(t, env, "/api/v1/events/stream?after_id="+strconv.FormatInt(hwm-1, 10), http.Header{
 		"Accept":          {"text/event-stream"},
 		"Accept-Encoding": {"gzip"},
 	})

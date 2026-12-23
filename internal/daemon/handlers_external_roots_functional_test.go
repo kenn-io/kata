@@ -3,7 +3,6 @@ package daemon_test
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"encoding/json/jsontext"
 	"errors"
 	"fmt"
@@ -43,20 +42,20 @@ func TestExternalRootIdentityAdministrationRequiresOptIn(t *testing.T) {
 		{name: "opted in", enabled: true, want: http.StatusOK},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			database := openTestDB(t)
-			_, _, err := database.db.CreateAPIToken(t.Context(), db.CreateAPITokenParams{
+			database := daemontest.OpenTestDB(t)
+			_, _, err := database.Db.CreateAPIToken(t.Context(), db.CreateAPITokenParams{
 				PlaintextToken: "identity-token", Actor: "operator", AdminActor: db.BootstrapActor,
 			})
 			require.NoError(t, err)
 			ts := daemontest.StartTestServer(t, httpd.Config{
-				DB: database.db,
+				DB: database.Db,
 				Auth: config.AuthConfig{
 					Token: "bootstrap-token", RequireTokenIdentity: true,
 					AllowIdentityConnectorAdministration: test.enabled,
 				},
 			})
 
-			status, body := requestExternalRootJSONWithBearer(
+			status, body := daemontest.RequestExternalRootJSONWithBearer(
 				t, ts.URL, http.MethodGet, "/api/v1/connectors", nil, "identity-token",
 			)
 			assert.Equal(t, test.want, status, string(body))
@@ -68,23 +67,23 @@ func TestExternalRootIdentityAdministrationRequiresOptIn(t *testing.T) {
 }
 
 func TestExternalRootIdentityAdministrationUsesTokenActor(t *testing.T) {
-	database := openTestDB(t)
-	project, err := database.db.CreateProject(t.Context(), "example-project")
+	database := daemontest.OpenTestDB(t)
+	project, err := database.Db.CreateProject(t.Context(), "example-project")
 	require.NoError(t, err)
-	issue, _, err := database.db.CreateIssue(t.Context(), db.CreateIssueParams{
+	issue, _, err := database.Db.CreateIssue(t.Context(), db.CreateIssueParams{
 		ProjectID: project.ID, Title: "Local title", Author: "tester",
 	})
 	require.NoError(t, err)
-	_, _, err = database.db.CreateAPIToken(t.Context(), db.CreateAPITokenParams{
+	_, _, err = database.Db.CreateAPIToken(t.Context(), db.CreateAPITokenParams{
 		PlaintextToken: "identity-token", Actor: "operator", AdminActor: db.BootstrapActor,
 	})
 	require.NoError(t, err)
 
-	team, _, err := database.db.CreateTeam(t.Context(), "connector-team", "admin")
+	team, _, err := database.Db.CreateTeam(t.Context(), "connector-team", "admin")
 	require.NoError(t, err)
-	_, err = database.db.SetTeamMembership(t.Context(), team.UID, "operator", true, "admin")
+	_, err = database.Db.SetTeamMembership(t.Context(), team.UID, "operator", true, "admin")
 	require.NoError(t, err)
-	_, _, err = database.db.SetProjectAccessPolicy(t.Context(), db.ProjectAccessPolicy{ProjectUID: project.UID, Visibility: "teams", TeamUIDs: []string{team.UID}}, "admin")
+	_, _, err = database.Db.SetProjectAccessPolicy(t.Context(), db.ProjectAccessPolicy{ProjectUID: project.UID, Visibility: "teams", TeamUIDs: []string{team.UID}}, "admin")
 	require.NoError(t, err)
 	now := time.Date(2026, 8, 28, 12, 0, 0, 0, time.UTC)
 	client := &daemonExternalRootClient{
@@ -101,14 +100,14 @@ func TestExternalRootIdentityAdministrationUsesTokenActor(t *testing.T) {
 		ID: "example-connector", Command: testExternalRootCommand(t),
 	}}, func(config.ConnectorConfig) connectorclient.Client { return client })
 	require.NoError(t, err)
-	reconciler := rootbridge.NewReconciler(database.db, registry, rootbridge.ReconcilerConfig{Now: func() time.Time { return now }})
-	service := rootbridge.NewService(database.db, registry,
+	reconciler := rootbridge.NewReconciler(database.Db, registry, rootbridge.ReconcilerConfig{Now: func() time.Time { return now }})
+	service := rootbridge.NewService(database.Db, registry,
 		func(ctx context.Context, bindingID int64, claimToken string) ([]db.Event, error) {
 			result, reconcileErr := reconciler.Run(ctx, bindingID, rootbridge.RunOptions{ClaimToken: claimToken})
 			return result.Events, reconcileErr
 		})
 	ts := daemontest.StartTestServer(t, httpd.Config{
-		DB: database.db, StartedAt: now, ExternalRootRegistry: registry,
+		DB: database.Db, StartedAt: now, ExternalRootRegistry: registry,
 		ExternalRootService: service, ExternalRootReconciler: reconciler,
 		Auth: config.AuthConfig{
 			Token: "bootstrap-token", RequireTokenIdentity: true,
@@ -117,16 +116,16 @@ func TestExternalRootIdentityAdministrationUsesTokenActor(t *testing.T) {
 	})
 
 	bridgePath := fmt.Sprintf("/api/v1/projects/%d/issues/%s/bridge", project.ID, issue.ShortID)
-	status, body := requestExternalRootJSONWithBearer(t, ts.URL, http.MethodPost, bridgePath, map[string]any{
+	status, body := daemontest.RequestExternalRootJSONWithBearer(t, ts.URL, http.MethodPost, bridgePath, map[string]any{
 		"connector": "example-connector", "external": "opaque-locator", "actor": "mallory",
 	}, "identity-token")
 	require.Equal(t, http.StatusOK, status, string(body))
-	_, err = database.db.SetTeamMembership(t.Context(), team.UID, "operator", false, "admin")
+	_, err = database.Db.SetTeamMembership(t.Context(), team.UID, "operator", false, "admin")
 	require.NoError(t, err)
-	status, body = requestExternalRootJSONWithBearer(t, ts.URL, http.MethodPost, bridgePath, map[string]any{"connector": "example-connector", "external": "opaque-locator", "actor": "operator"}, "identity-token")
+	status, body = daemontest.RequestExternalRootJSONWithBearer(t, ts.URL, http.MethodPost, bridgePath, map[string]any{"connector": "example-connector", "external": "opaque-locator", "actor": "operator"}, "identity-token")
 	require.Equal(t, http.StatusNotFound, status, string(body), "connector opt-in never bypasses current project membership")
 
-	events, err := database.db.EventsAfter(t.Context(), db.EventsAfterParams{ProjectID: project.ID, Limit: 100})
+	events, err := database.Db.EventsAfter(t.Context(), db.EventsAfterParams{ProjectID: project.ID, Limit: 100})
 	require.NoError(t, err)
 	for _, event := range events {
 		if event.Type == "issue.external_root_bound" {
@@ -138,10 +137,10 @@ func TestExternalRootIdentityAdministrationUsesTokenActor(t *testing.T) {
 }
 
 func TestExternalRootHandlersFullLifecycleAndDelivery(t *testing.T) {
-	database := openTestDB(t)
-	project, err := database.db.CreateProject(t.Context(), "example-project")
+	database := daemontest.OpenTestDB(t)
+	project, err := database.Db.CreateProject(t.Context(), "example-project")
 	require.NoError(t, err)
-	issue, _, err := database.db.CreateIssue(t.Context(), db.CreateIssueParams{
+	issue, _, err := database.Db.CreateIssue(t.Context(), db.CreateIssueParams{
 		ProjectID: project.ID, Title: "Local title", Body: "Local body", Author: "tester",
 	})
 	require.NoError(t, err)
@@ -172,17 +171,17 @@ func TestExternalRootHandlersFullLifecycleAndDelivery(t *testing.T) {
 		Settings: map[string]any{"token": "private-setting"}, Env: map[string]string{"TOKEN": "PRIVATE_ENV"},
 	}}, func(config.ConnectorConfig) connectorclient.Client { return client })
 	require.NoError(t, err)
-	reconciler := rootbridge.NewReconciler(database.db, registry, rootbridge.ReconcilerConfig{Now: func() time.Time { return now }})
+	reconciler := rootbridge.NewReconciler(database.Db, registry, rootbridge.ReconcilerConfig{Now: func() time.Time { return now }})
 	broadcaster := httpd.NewEventBroadcaster()
 	sub := broadcaster.Subscribe(httpd.SubFilter{ProjectID: project.ID})
 	t.Cleanup(sub.Unsub)
-	hookSink := &recordingSink{}
+	hookSink := &daemontest.RecordingSink{}
 	eventSink := func(event db.Event) {
 		broadcaster.Broadcast(httpd.StreamMsg{Kind: "event", Event: &event, ProjectID: event.ProjectID})
 		hookSink.Enqueue(event)
 	}
 	service := rootbridge.NewServiceWithEventSink(
-		database.db,
+		database.Db,
 		registry,
 		func(ctx context.Context, bindingID int64, claimToken string) ([]db.Event, error) {
 			result, err := reconciler.Run(ctx, bindingID, rootbridge.RunOptions{
@@ -200,18 +199,18 @@ func TestExternalRootHandlersFullLifecycleAndDelivery(t *testing.T) {
 		wakeMu.Lock()
 		defer wakeMu.Unlock()
 		wakes = append(wakes, bindingID)
-		binding, readErr := database.db.ExternalRootBindingByID(t.Context(), bindingID)
+		binding, readErr := database.Db.ExternalRootBindingByID(t.Context(), bindingID)
 		if readErr != nil || binding.ClaimToken != "" {
 			committedAtWake = false
 		}
 	}
 	ts := daemontest.StartTestServer(t, httpd.Config{
-		DB: database.db, StartedAt: now, Broadcaster: broadcaster, Hooks: hookSink,
+		DB: database.Db, StartedAt: now, Broadcaster: broadcaster, Hooks: hookSink,
 		ExternalRootRegistry: registry, ExternalRootService: service,
 		ExternalRootReconciler: reconciler, ExternalRootWake: wake,
 	})
 
-	status, body := requestExternalRootJSON(t, ts.URL, http.MethodGet, "/api/v1/connectors", nil)
+	status, body := daemontest.RequestExternalRootJSON(t, ts.URL, http.MethodGet, "/api/v1/connectors", nil)
 	require.Equal(t, http.StatusOK, status, string(body))
 	assert.Contains(t, string(body), `"instance_id":"example-connector"`)
 	assert.Contains(t, string(body), `"connector_id":"example.connector"`)
@@ -219,35 +218,35 @@ func TestExternalRootHandlersFullLifecycleAndDelivery(t *testing.T) {
 	assert.NotContains(t, string(body), "private-setting")
 	assert.NotContains(t, string(body), "private-arg")
 	assert.NotContains(t, string(body), "PRIVATE_ENV")
-	status, body = requestExternalRootJSON(t, ts.URL, http.MethodGet, "/api/v1/connectors/example-connector", nil)
+	status, body = daemontest.RequestExternalRootJSON(t, ts.URL, http.MethodGet, "/api/v1/connectors/example-connector", nil)
 	require.Equal(t, http.StatusOK, status, string(body))
 	assert.Contains(t, string(body), `"connector_id":"example.connector"`)
 	assert.NotContains(t, string(body), "private-setting")
 	assert.NotContains(t, string(body), "private-arg")
 	assert.NotContains(t, string(body), "PRIVATE_ENV")
-	status, body = requestExternalRootJSON(t, ts.URL, http.MethodGet, "/api/v1/connectors/example-connector/fields", nil)
+	status, body = daemontest.RequestExternalRootJSON(t, ts.URL, http.MethodGet, "/api/v1/connectors/example-connector/fields", nil)
 	require.Equal(t, http.StatusOK, status, string(body))
 	assert.Contains(t, string(body), `"id":"start-date"`)
 
-	status, body = requestExternalRootJSON(t, ts.URL, http.MethodPut, "/api/v1/connectors/example-connector/fields/scheduled_on", map[string]any{"external_field": "start-date"})
+	status, body = daemontest.RequestExternalRootJSON(t, ts.URL, http.MethodPut, "/api/v1/connectors/example-connector/fields/scheduled_on", map[string]any{"external_field": "start-date"})
 	require.Equal(t, http.StatusOK, status, string(body))
-	status, body = requestExternalRootJSON(t, ts.URL, http.MethodDelete, "/api/v1/connectors/example-connector/fields/scheduled_on", nil)
+	status, body = daemontest.RequestExternalRootJSON(t, ts.URL, http.MethodDelete, "/api/v1/connectors/example-connector/fields/scheduled_on", nil)
 	require.Equal(t, http.StatusOK, status, string(body))
 
 	bridgePath := fmt.Sprintf("/api/v1/projects/%d/issues/%s/bridge", project.ID, issue.ShortID)
-	status, body = requestExternalRootJSON(t, ts.URL, http.MethodPost, bridgePath, map[string]any{
+	status, body = daemontest.RequestExternalRootJSON(t, ts.URL, http.MethodPost, bridgePath, map[string]any{
 		"connector": "example-connector", "external": "opaque-locator", "actor": "operator", "publish_comments": true,
 	})
 	require.Equal(t, http.StatusOK, status, string(body))
 	assert.NotContains(t, string(body), "account-1")
 	assert.NotContains(t, string(body), "root-1")
-	binding, err := database.db.ExternalRootBindingByIssue(t.Context(), issue.ID)
+	binding, err := database.Db.ExternalRootBindingByIssue(t.Context(), issue.ID)
 	require.NoError(t, err)
 	wakeMu.Lock()
 	assert.Contains(t, wakes, binding.ID)
 	assert.True(t, committedAtWake)
 	wakeMu.Unlock()
-	assert.Contains(t, eventTypesFromSink(hookSink.snapshot()), "issue.external_root_bound")
+	assert.Contains(t, daemontest.EventTypesFromSink(hookSink.Snapshot()), "issue.external_root_bound")
 	require.Eventually(t, func() bool {
 		select {
 		case msg := <-sub.Ch:
@@ -257,7 +256,7 @@ func TestExternalRootHandlersFullLifecycleAndDelivery(t *testing.T) {
 		}
 	}, time.Second, 10*time.Millisecond)
 
-	status, body = requestExternalRootJSON(t, ts.URL, http.MethodGet, bridgePath, nil)
+	status, body = daemontest.RequestExternalRootJSON(t, ts.URL, http.MethodGet, bridgePath, nil)
 	require.Equal(t, http.StatusOK, status, string(body))
 	client.readStarted = make(chan struct{})
 	client.readRelease = make(chan struct{})
@@ -300,37 +299,37 @@ func TestExternalRootHandlersFullLifecycleAndDelivery(t *testing.T) {
 	require.Equal(t, http.StatusOK, manual.status, string(manual.body))
 	client.readStarted = nil
 	client.readRelease = nil
-	status, body = requestExternalRootJSON(t, ts.URL, http.MethodPost, "/api/v1/connectors/example-connector/actions/reconcile-root", map[string]any{"root_key": "root-1"})
+	status, body = daemontest.RequestExternalRootJSON(t, ts.URL, http.MethodPost, "/api/v1/connectors/example-connector/actions/reconcile-root", map[string]any{"root_key": "root-1"})
 	require.Equal(t, http.StatusOK, status, string(body))
-	status, missingBody := requestExternalRootJSON(t, ts.URL, http.MethodPost, "/api/v1/connectors/other/actions/reconcile-root", map[string]any{"root_key": "root-1"})
+	status, missingBody := daemontest.RequestExternalRootJSON(t, ts.URL, http.MethodPost, "/api/v1/connectors/other/actions/reconcile-root", map[string]any{"root_key": "root-1"})
 	require.Equal(t, http.StatusNotFound, status, string(missingBody))
-	status, otherMissingBody := requestExternalRootJSON(t, ts.URL, http.MethodPost, "/api/v1/connectors/example-connector/actions/reconcile-root", map[string]any{"root_key": "missing-root"})
+	status, otherMissingBody := daemontest.RequestExternalRootJSON(t, ts.URL, http.MethodPost, "/api/v1/connectors/example-connector/actions/reconcile-root", map[string]any{"root_key": "missing-root"})
 	require.Equal(t, http.StatusNotFound, status, string(otherMissingBody))
 	assert.Equal(t, string(missingBody), string(otherMissingBody))
 
-	status, body = requestExternalRootJSON(t, ts.URL, http.MethodPut, "/api/v1/connectors/example-connector/fields/scheduled_on", map[string]any{"external_field": "start-date"})
+	status, body = daemontest.RequestExternalRootJSON(t, ts.URL, http.MethodPut, "/api/v1/connectors/example-connector/fields/scheduled_on", map[string]any{"external_field": "start-date"})
 	require.Equal(t, http.StatusOK, status, string(body))
-	beforeRetained := len(hookSink.snapshot())
+	beforeRetained := len(hookSink.Snapshot())
 	client.root.Title = "External title after retry"
 	client.root.Revision = "revision-2"
 	client.listFieldsErr = errors.New("opaque connector diagnostic")
-	status, body = requestExternalRootJSON(t, ts.URL, http.MethodPost, bridgePath+"/actions/reconcile", map[string]any{"actor": "operator"})
+	status, body = daemontest.RequestExternalRootJSON(t, ts.URL, http.MethodPost, bridgePath+"/actions/reconcile", map[string]any{"actor": "operator"})
 	require.Equal(t, http.StatusBadGateway, status, string(body))
 	assert.NotContains(t, string(body), "opaque connector diagnostic")
-	require.Greater(t, len(hookSink.snapshot()), beforeRetained, "committed projection events must survive a later connector error")
+	require.Greater(t, len(hookSink.Snapshot()), beforeRetained, "committed projection events must survive a later connector error")
 	client.listFieldsErr = nil
-	_, err = database.db.PatchIssueMetadata(t.Context(), db.PatchIssueMetadataIn{
+	_, err = database.Db.PatchIssueMetadata(t.Context(), db.PatchIssueMetadataIn{
 		IssueID: issue.ID, Actor: "operator", Patch: map[string]jsontext.Value{"scheduled_on": jsontext.Value(`"2026-08-21"`)},
 	})
 	require.NoError(t, err)
 	client.fieldValues["start-date"] = connector.FieldValue{Kind: "date", Value: "2026-08-22"}
-	mappings, err := database.db.ListExternalFieldMappings(t.Context(), "example-connector")
+	mappings, err := database.Db.ListExternalFieldMappings(t.Context(), "example-connector")
 	require.NoError(t, err)
 	activeMapping := mappings[len(mappings)-1]
-	claimed, ok, err := database.db.ClaimExternalRootBindingForManualReconcile(t.Context(), binding.ID, "field-claim", now, now.Add(-5*time.Minute))
+	claimed, ok, err := database.Db.ClaimExternalRootBindingForManualReconcile(t.Context(), binding.ID, "field-claim", now, now.Add(-5*time.Minute))
 	require.NoError(t, err)
 	require.True(t, ok)
-	_, _, err = database.db.UpsertExternalFieldState(t.Context(), db.ExternalFieldStateParams{
+	_, _, err = database.Db.UpsertExternalFieldState(t.Context(), db.ExternalFieldStateParams{
 		BindingID: binding.ID, MappingID: activeMapping.ID, ClaimToken: claimed.ClaimToken,
 		Baseline:         jsontext.Value(`{"kind":"date","value":"2026-08-20"}`),
 		ConflictKata:     jsontext.Value(`{"kind":"date","value":"2026-08-21"}`),
@@ -338,29 +337,29 @@ func TestExternalRootHandlersFullLifecycleAndDelivery(t *testing.T) {
 		Conflicted:       true, At: now, Actor: "connector:example-connector",
 	})
 	require.NoError(t, err)
-	_, err = database.db.ReleaseExternalRootClaim(t.Context(), binding.ID, claimed.ClaimToken)
+	_, err = database.Db.ReleaseExternalRootClaim(t.Context(), binding.ID, claimed.ClaimToken)
 	require.NoError(t, err)
-	status, body = requestExternalRootJSON(t, ts.URL, http.MethodGet, bridgePath, nil)
+	status, body = daemontest.RequestExternalRootJSON(t, ts.URL, http.MethodGet, bridgePath, nil)
 	require.Equal(t, http.StatusOK, status, string(body))
 	assert.Contains(t, string(body), `"kata_candidate":{"kind":"date","value":"2026-08-21"}`)
 	assert.Contains(t, string(body), `"external_candidate":{"kind":"date","value":"2026-08-22"}`)
-	status, body = requestExternalRootJSON(t, ts.URL, http.MethodDelete, "/api/v1/connectors/example-connector/fields/scheduled_on", nil)
+	status, body = daemontest.RequestExternalRootJSON(t, ts.URL, http.MethodDelete, "/api/v1/connectors/example-connector/fields/scheduled_on", nil)
 	require.Equal(t, http.StatusOK, status, string(body))
-	status, body = requestExternalRootJSON(t, ts.URL, http.MethodGet, bridgePath, nil)
+	status, body = daemontest.RequestExternalRootJSON(t, ts.URL, http.MethodGet, bridgePath, nil)
 	require.Equal(t, http.StatusOK, status, string(body))
 	assert.NotContains(t, string(body), `"field_conflicts"`, "unmapping must hide historical conflicts")
-	status, body = requestExternalRootJSON(t, ts.URL, http.MethodPut, "/api/v1/connectors/example-connector/fields/scheduled_on", map[string]any{"external_field": "start-date"})
+	status, body = daemontest.RequestExternalRootJSON(t, ts.URL, http.MethodPut, "/api/v1/connectors/example-connector/fields/scheduled_on", map[string]any{"external_field": "start-date"})
 	require.Equal(t, http.StatusOK, status, string(body))
-	status, body = requestExternalRootJSON(t, ts.URL, http.MethodGet, bridgePath, nil)
+	status, body = daemontest.RequestExternalRootJSON(t, ts.URL, http.MethodGet, bridgePath, nil)
 	require.Equal(t, http.StatusOK, status, string(body))
 	assert.NotContains(t, string(body), `"field_conflicts"`, "remapping must not expose a prior revision's conflict")
-	mappings, err = database.db.ListExternalFieldMappings(t.Context(), "example-connector")
+	mappings, err = database.Db.ListExternalFieldMappings(t.Context(), "example-connector")
 	require.NoError(t, err)
 	activeMapping = mappings[len(mappings)-1]
-	claimed, ok, err = database.db.ClaimExternalRootBindingForManualReconcile(t.Context(), binding.ID, "remapped-field-claim", now, now.Add(-5*time.Minute))
+	claimed, ok, err = database.Db.ClaimExternalRootBindingForManualReconcile(t.Context(), binding.ID, "remapped-field-claim", now, now.Add(-5*time.Minute))
 	require.NoError(t, err)
 	require.True(t, ok)
-	_, _, err = database.db.UpsertExternalFieldState(t.Context(), db.ExternalFieldStateParams{
+	_, _, err = database.Db.UpsertExternalFieldState(t.Context(), db.ExternalFieldStateParams{
 		BindingID: binding.ID, MappingID: activeMapping.ID, ClaimToken: claimed.ClaimToken,
 		Baseline:         jsontext.Value(`{"kind":"date","value":"2026-08-20"}`),
 		ConflictKata:     jsontext.Value(`{"kind":"date","value":"2026-08-21"}`),
@@ -368,55 +367,55 @@ func TestExternalRootHandlersFullLifecycleAndDelivery(t *testing.T) {
 		Conflicted:       true, At: now, Actor: "connector:example-connector",
 	})
 	require.NoError(t, err)
-	_, err = database.db.ReleaseExternalRootClaim(t.Context(), binding.ID, claimed.ClaimToken)
+	_, err = database.Db.ReleaseExternalRootClaim(t.Context(), binding.ID, claimed.ClaimToken)
 	require.NoError(t, err)
-	status, body = requestExternalRootJSON(t, ts.URL, http.MethodPost, bridgePath+"/actions/resolve-field", map[string]any{
+	status, body = daemontest.RequestExternalRootJSON(t, ts.URL, http.MethodPost, bridgePath+"/actions/resolve-field", map[string]any{
 		"kata_field": "scheduled_on", "use": "kata", "actor": "operator",
 	})
 	require.Equal(t, http.StatusOK, status, string(body))
 	assert.Equal(t, "2026-08-21", client.fieldValues["start-date"].Value)
 
-	local, _, err := database.db.CreateComment(t.Context(), db.CreateCommentParams{IssueID: issue.ID, Author: "operator", Body: "Adopt me"})
+	local, _, err := database.Db.CreateComment(t.Context(), db.CreateCommentParams{IssueID: issue.ID, Author: "operator", Body: "Adopt me"})
 	require.NoError(t, err)
-	claimed, ok, err = database.db.ClaimExternalRootBindingForManualReconcile(t.Context(), binding.ID, "pending-claim", now, now.Add(-5*time.Minute))
+	claimed, ok, err = database.Db.ClaimExternalRootBindingForManualReconcile(t.Context(), binding.ID, "pending-claim", now, now.Add(-5*time.Minute))
 	require.NoError(t, err)
 	require.True(t, ok)
-	_, err = database.db.SetPendingExternalComment(t.Context(), db.SetPendingExternalCommentParams{
+	_, err = database.Db.SetPendingExternalComment(t.Context(), db.SetPendingExternalCommentParams{
 		BindingID: binding.ID, ClaimToken: claimed.ClaimToken, CommentUID: local.UID, At: now,
 	})
 	require.NoError(t, err)
-	_, _, err = database.db.PauseExternalRootBinding(t.Context(), db.ExternalRootActionParams{BindingID: binding.ID, Actor: "operator", Reason: "operator_pause"})
+	_, _, err = database.Db.PauseExternalRootBinding(t.Context(), db.ExternalRootActionParams{BindingID: binding.ID, Actor: "operator", Reason: "operator_pause"})
 	require.NoError(t, err)
 	client.comments = []connector.Comment{{
 		ID: "external-comment-1", Revision: "comment-revision-1", Body: local.Body,
 		Author:    connector.Actor{ID: "self-1"},
 		CreatedAt: now.Add(time.Second), UpdatedAt: now.Add(time.Second),
 	}}
-	status, body = requestExternalRootJSON(t, ts.URL, http.MethodPost, bridgePath+"/actions/resolve-comment", map[string]any{
+	status, body = daemontest.RequestExternalRootJSON(t, ts.URL, http.MethodPost, bridgePath+"/actions/resolve-comment", map[string]any{
 		"action": "adopt", "external_comment_id": "external-comment-1", "actor": "operator",
 	})
 	require.Equal(t, http.StatusOK, status, string(body))
 	assert.Contains(t, string(body), `"enabled":false`)
-	status, body = requestExternalRootJSON(t, ts.URL, http.MethodPost, bridgePath+"/actions/resume", map[string]any{"actor": "operator"})
+	status, body = daemontest.RequestExternalRootJSON(t, ts.URL, http.MethodPost, bridgePath+"/actions/resume", map[string]any{"actor": "operator"})
 	require.Equal(t, http.StatusOK, status, string(body))
-	status, body = requestExternalRootJSON(t, ts.URL, http.MethodPost, bridgePath+"/actions/pause", map[string]any{"actor": "operator", "reason": "operator_pause"})
+	status, body = daemontest.RequestExternalRootJSON(t, ts.URL, http.MethodPost, bridgePath+"/actions/pause", map[string]any{"actor": "operator", "reason": "operator_pause"})
 	require.Equal(t, http.StatusOK, status, string(body))
-	status, body = requestExternalRootJSON(t, ts.URL, http.MethodPost, bridgePath+"/actions/resume", map[string]any{"actor": "operator"})
+	status, body = daemontest.RequestExternalRootJSON(t, ts.URL, http.MethodPost, bridgePath+"/actions/resume", map[string]any{"actor": "operator"})
 	require.Equal(t, http.StatusOK, status, string(body))
-	_, _, err = database.db.RemoveProject(t.Context(), db.RemoveProjectParams{
+	_, _, err = database.Db.RemoveProject(t.Context(), db.RemoveProjectParams{
 		ProjectID: project.ID, Actor: "operator", Force: true,
 	})
 	require.NoError(t, err)
-	status, body = requestExternalRootJSON(t, ts.URL, http.MethodDelete, bridgePath+"?actor=operator", nil)
+	status, body = daemontest.RequestExternalRootJSON(t, ts.URL, http.MethodDelete, bridgePath+"?actor=operator", nil)
 	require.Equal(t, http.StatusOK, status, string(body))
 	assert.Contains(t, string(body), `"active":false`)
 }
 
 func TestExternalRootHandlersClassifyFieldAndPublishingErrors(t *testing.T) {
-	database := openTestDB(t)
-	project, err := database.db.CreateProject(t.Context(), "example-project")
+	database := daemontest.OpenTestDB(t)
+	project, err := database.Db.CreateProject(t.Context(), "example-project")
 	require.NoError(t, err)
-	issue, _, err := database.db.CreateIssue(t.Context(), db.CreateIssueParams{
+	issue, _, err := database.Db.CreateIssue(t.Context(), db.CreateIssueParams{
 		ProjectID: project.ID, Title: "Local title", Author: "tester",
 	})
 	require.NoError(t, err)
@@ -446,30 +445,30 @@ func TestExternalRootHandlersClassifyFieldAndPublishingErrors(t *testing.T) {
 		ID: "example-connector", Command: testExternalRootCommand(t),
 	}}, func(config.ConnectorConfig) connectorclient.Client { return client })
 	require.NoError(t, err)
-	reconciler := rootbridge.NewReconciler(database.db, registry, rootbridge.ReconcilerConfig{Now: func() time.Time { return now }})
-	service := rootbridge.NewService(database.db, registry,
+	reconciler := rootbridge.NewReconciler(database.Db, registry, rootbridge.ReconcilerConfig{Now: func() time.Time { return now }})
+	service := rootbridge.NewService(database.Db, registry,
 		func(ctx context.Context, bindingID int64, claimToken string) ([]db.Event, error) {
 			result, err := reconciler.Run(ctx, bindingID, rootbridge.RunOptions{ClaimToken: claimToken})
 			return result.Events, err
 		})
 	ts := daemontest.StartTestServer(t, httpd.Config{
-		DB: database.db, StartedAt: now, ExternalRootRegistry: registry,
+		DB: database.Db, StartedAt: now, ExternalRootRegistry: registry,
 		ExternalRootService: service, ExternalRootReconciler: reconciler,
 	})
 
-	status, body := requestExternalRootJSON(t, ts.URL, http.MethodPut,
+	status, body := daemontest.RequestExternalRootJSON(t, ts.URL, http.MethodPut,
 		"/api/v1/connectors/example-connector/fields/scheduled_on", map[string]any{"external_field": "missing-private-selector"})
 	assert.Equal(t, http.StatusNotFound, status, string(body))
 	assert.Contains(t, string(body), `"code":"external_field_not_found"`)
 	assert.NotContains(t, string(body), "missing-private-selector")
 
-	status, body = requestExternalRootJSON(t, ts.URL, http.MethodPut,
+	status, body = daemontest.RequestExternalRootJSON(t, ts.URL, http.MethodPut,
 		"/api/v1/connectors/example-connector/fields/unsupported_field", map[string]any{"external_field": "start-date"})
 	assert.Equal(t, http.StatusBadRequest, status, string(body))
 	assert.Contains(t, string(body), `"code":"validation"`)
 	assert.NotContains(t, string(body), "unsupported_field")
 
-	status, body = requestExternalRootJSON(t, ts.URL, http.MethodPut,
+	status, body = daemontest.RequestExternalRootJSON(t, ts.URL, http.MethodPut,
 		"/api/v1/connectors/example-connector/fields/scheduled_on", map[string]any{"external_field": "readonly-text"})
 	assert.Equal(t, http.StatusBadRequest, status, string(body))
 	assert.Contains(t, string(body), `"code":"validation"`)
@@ -480,7 +479,7 @@ func TestExternalRootHandlersClassifyFieldAndPublishingErrors(t *testing.T) {
 		connector.CapabilityFields,
 		connector.CapabilityConditionalFields,
 	}
-	status, body = requestExternalRootJSON(t, ts.URL, http.MethodPost, bridgePath, map[string]any{
+	status, body = daemontest.RequestExternalRootJSON(t, ts.URL, http.MethodPost, bridgePath, map[string]any{
 		"connector": "example-connector", "external": "opaque-private-locator", "actor": "operator", "publish_comments": true,
 	})
 	assert.Equal(t, http.StatusConflict, status, string(body))
@@ -492,11 +491,11 @@ func TestExternalRootHandlersClassifyFieldAndPublishingErrors(t *testing.T) {
 		connector.CapabilityFields,
 		connector.CapabilityConditionalFields,
 	}
-	status, body = requestExternalRootJSON(t, ts.URL, http.MethodPost, bridgePath, map[string]any{
+	status, body = daemontest.RequestExternalRootJSON(t, ts.URL, http.MethodPost, bridgePath, map[string]any{
 		"connector": "example-connector", "external": "opaque-locator", "actor": "operator", "publish_comments": true,
 	})
 	require.Equal(t, http.StatusOK, status, string(body))
-	status, body = requestExternalRootJSON(t, ts.URL, http.MethodPost, bridgePath+"/actions/pause", map[string]any{
+	status, body = daemontest.RequestExternalRootJSON(t, ts.URL, http.MethodPost, bridgePath+"/actions/pause", map[string]any{
 		"actor": "operator", "reason": "operator_pause",
 	})
 	require.Equal(t, http.StatusOK, status, string(body))
@@ -504,7 +503,7 @@ func TestExternalRootHandlersClassifyFieldAndPublishingErrors(t *testing.T) {
 		connector.CapabilityFields,
 		connector.CapabilityConditionalFields,
 	}
-	status, body = requestExternalRootJSON(t, ts.URL, http.MethodPost, bridgePath+"/actions/resume", map[string]any{"actor": "operator"})
+	status, body = daemontest.RequestExternalRootJSON(t, ts.URL, http.MethodPost, bridgePath+"/actions/resume", map[string]any{"actor": "operator"})
 	assert.Equal(t, http.StatusConflict, status, string(body))
 	assert.Contains(t, string(body), `"code":"external_root_conflict"`)
 }
@@ -538,7 +537,7 @@ func TestExternalRootHandlersClassifyConnectorAndInternalFailures(t *testing.T) 
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			database := openTestDB(t)
+			database := daemontest.OpenTestDB(t)
 			client := &daemonExternalRootClient{
 				description: connector.Description{
 					ConnectorID: "example.connector", DisplayName: "Example connector",
@@ -555,10 +554,10 @@ func TestExternalRootHandlersClassifyConnectorAndInternalFailures(t *testing.T) 
 			}}, func(config.ConnectorConfig) connectorclient.Client { return client })
 			require.NoError(t, err)
 			ts := daemontest.StartTestServer(t, httpd.Config{
-				DB: database.db, StartedAt: database.now, ExternalRootRegistry: registry,
+				DB: database.Db, StartedAt: database.Now, ExternalRootRegistry: registry,
 			})
 
-			status, body := requestExternalRootJSON(t, ts.URL, http.MethodGet, "/api/v1/connectors/example-connector/fields", nil)
+			status, body := daemontest.RequestExternalRootJSON(t, ts.URL, http.MethodGet, "/api/v1/connectors/example-connector/fields", nil)
 			daemontest.AssertAPIError(t, status, body, http.StatusBadGateway, "connector_error")
 			assert.Contains(t, string(body), `"message":"`+tc.message+`"`)
 			assert.NotContains(t, string(body), rawDiagnostic)
@@ -584,22 +583,22 @@ func TestExternalRootHandlersClassifyConnectorAndInternalFailures(t *testing.T) 
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			database := openTestDB(t)
-			project, err := database.db.CreateProject(t.Context(), "example-project")
+			database := daemontest.OpenTestDB(t)
+			project, err := database.Db.CreateProject(t.Context(), "example-project")
 			require.NoError(t, err)
-			issue, _, err := database.db.CreateIssue(t.Context(), db.CreateIssueParams{
+			issue, _, err := database.Db.CreateIssue(t.Context(), db.CreateIssueParams{
 				ProjectID: project.ID, Title: "Local title", Author: "tester",
 			})
 			require.NoError(t, err)
-			binding, _, err := database.db.CreateExternalRootBinding(t.Context(), db.CreateExternalRootBindingParams{
+			binding, _, err := database.Db.CreateExternalRootBinding(t.Context(), db.CreateExternalRootBindingParams{
 				ProjectID: project.ID, IssueID: issue.ID, ConnectorInstance: "example-connector",
 				ExternalRootKey: "root-1", ExternalAccountKey: "account-1", Actor: "tester",
-				ReceiveCommentsAfter: database.now,
+				ReceiveCommentsAfter: database.Now,
 			})
 			require.NoError(t, err)
 			states := append([]db.ExternalFieldState(nil), tc.states...)
 			if len(states) > 0 {
-				mapping, mapErr := database.db.UpsertExternalFieldMapping(t.Context(), db.ExternalFieldMappingParams{
+				mapping, mapErr := database.Db.UpsertExternalFieldMapping(t.Context(), db.ExternalFieldMappingParams{
 					ConnectorInstance: "example-connector", KataField: "scheduled_on",
 					ExternalFieldID: "schedule", ExternalFieldName: "Schedule",
 					AcceptedKinds: []string{"date"}, Nullable: true, Writable: true, SchemaRevision: "schema-1",
@@ -613,54 +612,18 @@ func TestExternalRootHandlersClassifyConnectorAndInternalFailures(t *testing.T) 
 				states[i].BindingID = binding.ID
 			}
 			store := &externalRootProjectionFailureStore{
-				Storage: database.db, states: states, err: tc.statesErr,
+				Storage: database.Db, states: states, err: tc.statesErr,
 			}
-			ts := daemontest.StartTestServer(t, httpd.Config{DB: store, StartedAt: database.now})
+			ts := daemontest.StartTestServer(t, httpd.Config{DB: store, StartedAt: database.Now})
 			path := fmt.Sprintf("/api/v1/projects/%d/issues/%s/bridge", project.ID, issue.ShortID)
 
-			status, body := requestExternalRootJSON(t, ts.URL, http.MethodGet, path, nil)
+			status, body := daemontest.RequestExternalRootJSON(t, ts.URL, http.MethodGet, path, nil)
 			daemontest.AssertAPIError(t, status, body, http.StatusInternalServerError, "internal")
 			if tc.private != "" {
 				assert.NotContains(t, string(body), tc.private)
 			}
 		})
 	}
-}
-
-func requestExternalRootJSON(t *testing.T, baseURL, method, path string, body any) (int, []byte) {
-	return requestExternalRootJSONWithBearer(t, baseURL, method, path, body, "")
-}
-
-func requestExternalRootJSONWithBearer(t *testing.T, baseURL, method, path string, body any, bearer string) (int, []byte) {
-	t.Helper()
-	var reader io.Reader
-	if body != nil {
-		encoded, err := json.Marshal(body)
-		require.NoError(t, err)
-		reader = bytes.NewReader(encoded)
-	}
-	request, err := http.NewRequestWithContext(t.Context(), method, baseURL+path, reader)
-	require.NoError(t, err)
-	if body != nil {
-		request.Header.Set("Content-Type", "application/json")
-	}
-	if bearer != "" {
-		request.Header.Set("Authorization", "Bearer "+bearer)
-	}
-	response, err := http.DefaultClient.Do(request)
-	require.NoError(t, err)
-	defer func() { require.NoError(t, response.Body.Close()) }()
-	responseBody, err := io.ReadAll(response.Body)
-	require.NoError(t, err)
-	return response.StatusCode, responseBody
-}
-
-func eventTypesFromSink(events []db.Event) []string {
-	types := make([]string, len(events))
-	for i := range events {
-		types[i] = events[i].Type
-	}
-	return types
 }
 
 type daemonExternalRootClient struct {
@@ -742,14 +705,14 @@ func (c *daemonExternalRootClient) WriteFields(_ context.Context, params connect
 // resolvable, the bridge unbindable, and the project purgeable, all without
 // restoring the project.
 func TestArchivedProjectPendingCommentCleanupCoversPurge(t *testing.T) {
-	database := openTestDB(t)
-	project, err := database.db.CreateProject(t.Context(), "archived-cleanup")
+	database := daemontest.OpenTestDB(t)
+	project, err := database.Db.CreateProject(t.Context(), "archived-cleanup")
 	require.NoError(t, err)
-	issue, _, err := database.db.CreateIssue(t.Context(), db.CreateIssueParams{
+	issue, _, err := database.Db.CreateIssue(t.Context(), db.CreateIssueParams{
 		ProjectID: project.ID, Title: "Archived cleanup", Author: "tester",
 	})
 	require.NoError(t, err)
-	comment, _, err := database.db.CreateComment(t.Context(), db.CreateCommentParams{
+	comment, _, err := database.Db.CreateComment(t.Context(), db.CreateCommentParams{
 		IssueID: issue.ID, Author: "tester", Body: "Pending publication",
 	})
 	require.NoError(t, err)
@@ -767,7 +730,7 @@ func TestArchivedProjectPendingCommentCleanupCoversPurge(t *testing.T) {
 	}}, func(config.ConnectorConfig) connectorclient.Client { return client })
 	require.NoError(t, err)
 	service := rootbridge.NewServiceWithEventSink(
-		database.db,
+		database.Db,
 		registry,
 		func(_ context.Context, _ int64, _ string) ([]db.Event, error) {
 			return nil, nil
@@ -775,11 +738,11 @@ func TestArchivedProjectPendingCommentCleanupCoversPurge(t *testing.T) {
 		func(db.Event) {},
 	)
 	ts := daemontest.StartTestServer(t, httpd.Config{
-		DB: database.db, StartedAt: now,
+		DB: database.Db, StartedAt: now,
 		ExternalRootRegistry: registry, ExternalRootService: service,
 	})
 
-	binding, _, err := database.db.CreateExternalRootBinding(t.Context(), db.CreateExternalRootBindingParams{
+	binding, _, err := database.Db.CreateExternalRootBinding(t.Context(), db.CreateExternalRootBindingParams{
 		ProjectID: project.ID, IssueID: issue.ID,
 		ConnectorInstance: "example-connector",
 		ExternalRootKey:   "root-1", ExternalAccountKey: "account-1",
@@ -787,31 +750,31 @@ func TestArchivedProjectPendingCommentCleanupCoversPurge(t *testing.T) {
 		PublishComments: true, PublishCommentsAfter: &now,
 	})
 	require.NoError(t, err)
-	claimed, ok, err := database.db.ClaimExternalRootBinding(
+	claimed, ok, err := database.Db.ClaimExternalRootBinding(
 		t.Context(), binding.ID, "cleanup-claim", now, now.Add(-time.Minute),
 	)
 	require.NoError(t, err)
 	require.True(t, ok)
-	_, err = database.db.SetPendingExternalComment(t.Context(), db.SetPendingExternalCommentParams{
+	_, err = database.Db.SetPendingExternalComment(t.Context(), db.SetPendingExternalCommentParams{
 		BindingID: binding.ID, ClaimToken: claimed.ClaimToken,
 		CommentUID: comment.UID, At: now,
 	})
 	require.NoError(t, err)
 
-	_, _, err = database.db.RemoveProject(t.Context(), db.RemoveProjectParams{
+	_, _, err = database.Db.RemoveProject(t.Context(), db.RemoveProjectParams{
 		ProjectID: project.ID, Actor: "tester", Force: true,
 	})
 	require.NoError(t, err)
 
 	resolvePath := fmt.Sprintf("/api/v1/projects/%d/issues/%s/bridge/actions/resolve-comment",
 		project.ID, issue.ShortID)
-	status, body := requestExternalRootJSON(t, ts.URL, http.MethodPost, resolvePath, map[string]any{
+	status, body := daemontest.RequestExternalRootJSON(t, ts.URL, http.MethodPost, resolvePath, map[string]any{
 		"action": "skip", "actor": "tester",
 	})
 	require.Equalf(t, http.StatusOK, status, "archived resolve-comment: %s", string(body))
 
 	unbindPath := fmt.Sprintf("/api/v1/projects/%d/issues/%s/bridge", project.ID, issue.ShortID)
-	status, body = requestExternalRootJSON(t, ts.URL, http.MethodDelete, unbindPath+"?actor=tester", nil)
+	status, body = daemontest.RequestExternalRootJSON(t, ts.URL, http.MethodDelete, unbindPath+"?actor=tester", nil)
 	require.Equalf(t, http.StatusOK, status, "archived unbind: %s", string(body))
 
 	purgePath := fmt.Sprintf("/api/v1/projects/%d/actions/purge", project.ID)

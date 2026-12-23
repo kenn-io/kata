@@ -35,7 +35,7 @@ func TestUIIssueReferenceHidesRestrictedProjectName(t *testing.T) {
 		Scope: &db.APITokenScope{Kind: db.APITokenScopeIssueSubtree, ProjectUID: allowed.UID, RootIssueUID: root.UID}, ExpiresAt: &expires,
 	})
 	require.NoError(t, err)
-	server := testenv.NewServer(httpd.Config{DB: env.DB, StartedAt: time.Now(), HostAccess: historicalUIReferenceHostAccess{deniedProjectID: restricted.ID}})
+	server := testenv.NewServer(httpd.Config{DB: env.DB, StartedAt: time.Now(), HostAccess: daemontest.HistoricalUIReferenceHostAccess{DeniedProjectID: restricted.ID}})
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		ctx := httpd.WithPrincipal(r.Context(), httpd.Principal{Kind: httpd.PrincipalHost, Subject: "host-user", Actor: "worker"})
 		server.Handler().ServeHTTP(w, r.WithContext(ctx))
@@ -1059,7 +1059,7 @@ func TestIssueScopedSSELiveResetsWhenHiddenBlockerChangesReadiness(t *testing.T)
 
 	headers := http.Header{}
 	headers.Set("Authorization", "Bearer worker-token")
-	stream := openStream(t, env,
+	stream := daemontest.OpenStream(t, env,
 		"/api/v1/events/stream?project_id="+strconv.FormatInt(project.ID, 10)+"&after_id="+strconv.FormatInt(afterID, 10),
 		headers)
 	defer func() { _ = stream.Body.Close() }()

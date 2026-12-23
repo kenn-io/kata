@@ -30,13 +30,13 @@ func (f *lifecycleTickTick) Task(context.Context, string) (tickticksync.Task, er
 	return f.data.Tasks[0], nil
 }
 func TestTickTickSyncOperatorLifecycle(t *testing.T) {
-	d := openTestDB(t)
+	d := daemontest.OpenTestDB(t)
 	ctx := t.Context()
-	p, err := d.db.CreateProject(ctx, "example-project")
+	p, err := d.Db.CreateProject(ctx, "example-project")
 	require.NoError(t, err)
 	f := &lifecycleTickTick{data: tickticksync.ProjectData{Project: tickticksync.Project{ID: "project-1", Name: "Example tasks", Kind: "TASK"}, Tasks: []tickticksync.Task{{ID: "task-1", ProjectID: "project-1", Title: "Task", Status: new(0)}}}}
 	wakes := 0
-	server := daemontest.StartTestServer(t, httpd.Config{DB: d.db, StartedAt: d.now, TickTickSyncFetcher: f, TickTickSyncWake: func() { wakes++ }})
+	server := daemontest.StartTestServer(t, httpd.Config{DB: d.Db, StartedAt: d.Now, TickTickSyncFetcher: f, TickTickSyncWake: func() { wakes++ }})
 	enable := func(body map[string]any, want int) issueSyncResponseBody {
 		t.Helper()
 		res, raw := daemontest.PostJSON(t, server, issueSyncEndpoint(p.ID, "ticktick", "enable"), body)
@@ -59,7 +59,7 @@ func TestTickTickSyncOperatorLifecycle(t *testing.T) {
 	res, raw := daemontest.PostJSON(t, server, issueSyncEndpoint(p.ID, "ticktick", "once"), map[string]any{})
 	require.Equal(t, 200, res.StatusCode, string(raw))
 	require.NotContains(t, string(raw), "_provider_checkpoint")
-	saved, err := d.db.IssueSyncBindingByProject(ctx, p.ID)
+	saved, err := d.Db.IssueSyncBindingByProject(ctx, p.ID)
 	require.NoError(t, err)
 	cp, err := tickticksync.DecodeCheckpoint(saved.Config)
 	require.NoError(t, err)
@@ -69,7 +69,7 @@ func TestTickTickSyncOperatorLifecycle(t *testing.T) {
 	out = enable(map[string]any{}, 200)
 	require.Equal(t, false, out.Binding.Config["title_prefix"])
 	require.Equal(t, 120, out.Binding.IntervalSeconds)
-	saved, err = d.db.IssueSyncBindingByProject(ctx, p.ID)
+	saved, err = d.Db.IssueSyncBindingByProject(ctx, p.ID)
 	require.NoError(t, err)
 	again, err := tickticksync.DecodeCheckpoint(saved.Config)
 	require.NoError(t, err)

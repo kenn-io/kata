@@ -19,7 +19,7 @@ import (
 )
 
 func TestClaimGateCloseBusyHub(t *testing.T) {
-	env, project, issue := setupClaimGateIssue(t, false)
+	env, project, issue := daemontest.SetupClaimGateIssue(t, false)
 	hub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Retry-After", "60")
 		w.WriteHeader(http.StatusTooManyRequests)
@@ -85,11 +85,11 @@ func TestClaimGateLinkLabelAssignUnassignMetadataDeleteRestoreAllowsUnclaimedFed
 
 func TestClaimGateStableDenialCodes(t *testing.T) {
 	t.Run("pending claim does not block unclaimed issue", func(t *testing.T) {
-		env, project, issue := setupClaimGateIssue(t, true)
+		env, project, issue := daemontest.SetupClaimGateIssue(t, true)
 		_, err := env.DB.EnqueuePendingClaim(t.Context(), db.PendingClaimParams{
 			ProjectID: project.ID,
 			IssueRef:  issue.ShortID,
-			Principal: claimGatePrincipal(env, "agent"),
+			Principal: daemontest.ClaimGatePrincipal(env, "agent"),
 			ClaimKind: "hard",
 			Now:       time.Now().UTC(),
 		})
@@ -102,11 +102,11 @@ func TestClaimGateStableDenialCodes(t *testing.T) {
 	})
 
 	t.Run("other live holder denies", func(t *testing.T) {
-		env, project, issue := setupClaimGateIssue(t, true)
+		env, project, issue := daemontest.SetupClaimGateIssue(t, true)
 		_, err := env.DB.AcquireClaim(t.Context(), db.AcquireClaimParams{
 			ProjectID: project.ID,
 			IssueRef:  issue.ShortID,
-			Principal: claimGatePrincipal(env, "other"),
+			Principal: daemontest.ClaimGatePrincipal(env, "other"),
 			ClaimKind: "hard",
 			Now:       time.Now().UTC(),
 		})
@@ -119,11 +119,11 @@ func TestClaimGateStableDenialCodes(t *testing.T) {
 	})
 
 	t.Run("matching timed claim expired is treated as absent", func(t *testing.T) {
-		env, project, issue := setupClaimGateIssue(t, true)
+		env, project, issue := daemontest.SetupClaimGateIssue(t, true)
 		_, err := env.DB.AcquireClaim(t.Context(), db.AcquireClaimParams{
 			ProjectID: project.ID,
 			IssueRef:  issue.ShortID,
-			Principal: claimGatePrincipal(env, "agent"),
+			Principal: daemontest.ClaimGatePrincipal(env, "agent"),
 			ClaimKind: "timed",
 			TTL:       time.Minute,
 			Now:       time.Now().Add(-2 * time.Minute).UTC(),
@@ -139,8 +139,8 @@ func TestClaimGateStableDenialCodes(t *testing.T) {
 
 func TestClaimGateLinkCreateAllowsUnclaimedPeer(t *testing.T) {
 	env := testenv.New(t)
-	project, issue, peer := setupClaimGateProject(t, env, true)
-	acquireClaimGateIssue(t, env, project, issue, "agent")
+	project, issue, peer := daemontest.SetupClaimGateProject(t, env, true)
+	daemontest.AcquireClaimGateIssue(t, env, project, issue, "agent")
 
 	resp, raw := daemontest.EnvDoRaw(t, env, http.MethodPost, daemontest.IssuePathRef(project.ID, issue.ShortID, "links"), map[string]string{
 		"actor":  "agent",
@@ -153,9 +153,9 @@ func TestClaimGateLinkCreateAllowsUnclaimedPeer(t *testing.T) {
 
 func TestClaimGateLinkCreateDeniesOtherPeerClaimHolder(t *testing.T) {
 	env := testenv.New(t)
-	project, issue, peer := setupClaimGateProject(t, env, true)
-	acquireClaimGateIssue(t, env, project, issue, "agent")
-	acquireClaimGateIssue(t, env, project, peer, "other")
+	project, issue, peer := daemontest.SetupClaimGateProject(t, env, true)
+	daemontest.AcquireClaimGateIssue(t, env, project, issue, "agent")
+	daemontest.AcquireClaimGateIssue(t, env, project, peer, "other")
 
 	resp, raw := daemontest.EnvDoRaw(t, env, http.MethodPost, daemontest.IssuePathRef(project.ID, issue.ShortID, "links"), map[string]string{
 		"actor":  "agent",
@@ -179,7 +179,7 @@ func TestClaimGateLinkCreateDeniesOtherPeerClaimHolder(t *testing.T) {
 // gate: a safe retry of an issue that already exists must not 409 claim_denied.
 func TestClaimGateCreateIdempotentRetryReusesDespiteChangedPeerClaim(t *testing.T) {
 	env := testenv.New(t)
-	project, _, peer := setupClaimGateProject(t, env, true)
+	project, _, peer := daemontest.SetupClaimGateProject(t, env, true)
 	body := map[string]any{
 		"actor": "agent",
 		"title": "links to a federated peer",
@@ -194,7 +194,7 @@ func TestClaimGateCreateIdempotentRetryReusesDespiteChangedPeerClaim(t *testing.
 
 	// A different actor now holds the peer's claim — a fresh claim gate for
 	// "agent" would be denied.
-	acquireClaimGateIssue(t, env, project, peer, "other")
+	daemontest.AcquireClaimGateIssue(t, env, project, peer, "other")
 
 	// Retry with the same key + body: must reuse, not re-run the claim gate.
 	second, raw2 := daemontest.EnvDoRaw(t, env, http.MethodPost, daemontest.IssuesURL(project.ID), body, headers)
@@ -264,8 +264,8 @@ func TestClaimGateLinkCreateEvaluatesTargetAgainstItsOwnProject(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	tgt, peer, _ := setupClaimGateProject(t, env, true)
-	acquireClaimGateIssue(t, env, tgt, peer, "other")
+	tgt, peer, _ := daemontest.SetupClaimGateProject(t, env, true)
+	daemontest.AcquireClaimGateIssue(t, env, tgt, peer, "other")
 
 	resp, raw := daemontest.EnvDoRaw(t, env, http.MethodPost,
 		daemontest.IssuePathRef(src.ID, subject.ShortID, "links"), map[string]string{
@@ -279,7 +279,7 @@ func TestClaimGateLinkCreateEvaluatesTargetAgainstItsOwnProject(t *testing.T) {
 
 func TestClaimGateDuplicateLinkCreateDoesNotRequirePeerClaim(t *testing.T) {
 	env := testenv.New(t)
-	project, issue, peer := setupClaimGateProject(t, env, true)
+	project, issue, peer := daemontest.SetupClaimGateProject(t, env, true)
 	_, err := env.DB.CreateLink(t.Context(), db.CreateLinkParams{
 		FromIssueID: issue.ID,
 		ToIssueID:   peer.ID,
@@ -287,7 +287,7 @@ func TestClaimGateDuplicateLinkCreateDoesNotRequirePeerClaim(t *testing.T) {
 		Author:      "tester",
 	})
 	require.NoError(t, err)
-	acquireClaimGateIssue(t, env, project, issue, "agent")
+	daemontest.AcquireClaimGateIssue(t, env, project, issue, "agent")
 
 	resp, raw := daemontest.EnvDoRaw(t, env, http.MethodPost, daemontest.IssuePathRef(project.ID, issue.ShortID, "links"), map[string]string{
 		"actor":  "agent",
@@ -307,7 +307,7 @@ func TestClaimGateDuplicateLinkCreateDoesNotRequirePeerClaim(t *testing.T) {
 
 func TestClaimGateLinkDeleteAllowsUnclaimedPeer(t *testing.T) {
 	env := testenv.New(t)
-	project, issue, peer := setupClaimGateProject(t, env, true)
+	project, issue, peer := daemontest.SetupClaimGateProject(t, env, true)
 	link, err := env.DB.CreateLink(t.Context(), db.CreateLinkParams{
 		FromIssueID: issue.ID,
 		ToIssueID:   peer.ID,
@@ -315,7 +315,7 @@ func TestClaimGateLinkDeleteAllowsUnclaimedPeer(t *testing.T) {
 		Author:      "tester",
 	})
 	require.NoError(t, err)
-	acquireClaimGateIssue(t, env, project, issue, "agent")
+	daemontest.AcquireClaimGateIssue(t, env, project, issue, "agent")
 
 	resp, raw := daemontest.EnvDoRaw(t, env, http.MethodDelete,
 		daemontest.IssuePathRef(project.ID, issue.ShortID, "links/"+strconv.FormatInt(link.ID, 10))+"?actor=agent", nil, nil)
@@ -325,7 +325,7 @@ func TestClaimGateLinkDeleteAllowsUnclaimedPeer(t *testing.T) {
 
 func TestClaimGateLinkDeleteDeniesOtherPeerClaimHolder(t *testing.T) {
 	env := testenv.New(t)
-	project, issue, peer := setupClaimGateProject(t, env, true)
+	project, issue, peer := daemontest.SetupClaimGateProject(t, env, true)
 	link, err := env.DB.CreateLink(t.Context(), db.CreateLinkParams{
 		FromIssueID: issue.ID,
 		ToIssueID:   peer.ID,
@@ -333,8 +333,8 @@ func TestClaimGateLinkDeleteDeniesOtherPeerClaimHolder(t *testing.T) {
 		Author:      "tester",
 	})
 	require.NoError(t, err)
-	acquireClaimGateIssue(t, env, project, issue, "agent")
-	acquireClaimGateIssue(t, env, project, peer, "other")
+	daemontest.AcquireClaimGateIssue(t, env, project, issue, "agent")
+	daemontest.AcquireClaimGateIssue(t, env, project, peer, "other")
 
 	resp, raw := daemontest.EnvDoRaw(t, env, http.MethodDelete,
 		daemontest.IssuePathRef(project.ID, issue.ShortID, "links/"+strconv.FormatInt(link.ID, 10))+"?actor=agent", nil, nil)
@@ -344,7 +344,7 @@ func TestClaimGateLinkDeleteDeniesOtherPeerClaimHolder(t *testing.T) {
 
 func TestClaimGateLinkDeleteSkipsSoftDeletedPeerClaim(t *testing.T) {
 	env := testenv.New(t)
-	project, issue, peer := setupClaimGateProject(t, env, true)
+	project, issue, peer := daemontest.SetupClaimGateProject(t, env, true)
 	link, err := env.DB.CreateLink(t.Context(), db.CreateLinkParams{
 		FromIssueID: issue.ID,
 		ToIssueID:   peer.ID,
@@ -354,7 +354,7 @@ func TestClaimGateLinkDeleteSkipsSoftDeletedPeerClaim(t *testing.T) {
 	require.NoError(t, err)
 	_, _, _, err = env.DB.SoftDeleteIssue(t.Context(), peer.ID, "tester", "")
 	require.NoError(t, err)
-	acquireClaimGateIssue(t, env, project, issue, "agent")
+	daemontest.AcquireClaimGateIssue(t, env, project, issue, "agent")
 
 	resp, raw := daemontest.EnvDoRaw(t, env, http.MethodDelete,
 		daemontest.IssuePathRef(project.ID, issue.ShortID, "links/"+strconv.FormatInt(link.ID, 10))+"?actor=agent", nil, nil)
@@ -364,7 +364,7 @@ func TestClaimGateLinkDeleteSkipsSoftDeletedPeerClaim(t *testing.T) {
 
 func TestClaimGateParentReplaceAllowsUnclaimedOldParent(t *testing.T) {
 	env := testenv.New(t)
-	project, child, oldParent := setupClaimGateProject(t, env, true)
+	project, child, oldParent := daemontest.SetupClaimGateProject(t, env, true)
 	newParent, _, err := env.DB.CreateIssue(t.Context(), db.CreateIssueParams{
 		ProjectID: project.ID,
 		Title:     "new parent",
@@ -378,8 +378,8 @@ func TestClaimGateParentReplaceAllowsUnclaimedOldParent(t *testing.T) {
 		Author:      "tester",
 	})
 	require.NoError(t, err)
-	acquireClaimGateIssue(t, env, project, child, "agent")
-	acquireClaimGateIssue(t, env, project, newParent, "agent")
+	daemontest.AcquireClaimGateIssue(t, env, project, child, "agent")
+	daemontest.AcquireClaimGateIssue(t, env, project, newParent, "agent")
 
 	resp, raw := daemontest.EnvDoRaw(t, env, http.MethodPost, daemontest.IssuePathRef(project.ID, child.ShortID, "links"), map[string]any{
 		"actor":   "agent",
@@ -393,7 +393,7 @@ func TestClaimGateParentReplaceAllowsUnclaimedOldParent(t *testing.T) {
 
 func TestClaimGateParentReplaceDeniesOtherOldParentClaimHolder(t *testing.T) {
 	env := testenv.New(t)
-	project, child, oldParent := setupClaimGateProject(t, env, true)
+	project, child, oldParent := daemontest.SetupClaimGateProject(t, env, true)
 	newParent, _, err := env.DB.CreateIssue(t.Context(), db.CreateIssueParams{
 		ProjectID: project.ID,
 		Title:     "new parent",
@@ -407,9 +407,9 @@ func TestClaimGateParentReplaceDeniesOtherOldParentClaimHolder(t *testing.T) {
 		Author:      "tester",
 	})
 	require.NoError(t, err)
-	acquireClaimGateIssue(t, env, project, child, "agent")
-	acquireClaimGateIssue(t, env, project, newParent, "agent")
-	acquireClaimGateIssue(t, env, project, oldParent, "other")
+	daemontest.AcquireClaimGateIssue(t, env, project, child, "agent")
+	daemontest.AcquireClaimGateIssue(t, env, project, newParent, "agent")
+	daemontest.AcquireClaimGateIssue(t, env, project, oldParent, "other")
 
 	resp, raw := daemontest.EnvDoRaw(t, env, http.MethodPost, daemontest.IssuePathRef(project.ID, child.ShortID, "links"), map[string]any{
 		"actor":   "agent",
@@ -423,7 +423,7 @@ func TestClaimGateParentReplaceDeniesOtherOldParentClaimHolder(t *testing.T) {
 
 func TestClaimGateParentReplaceSkipsSoftDeletedOldParentClaim(t *testing.T) {
 	env := testenv.New(t)
-	project, child, oldParent := setupClaimGateProject(t, env, true)
+	project, child, oldParent := daemontest.SetupClaimGateProject(t, env, true)
 	newParent, _, err := env.DB.CreateIssue(t.Context(), db.CreateIssueParams{
 		ProjectID: project.ID,
 		Title:     "new parent",
@@ -439,8 +439,8 @@ func TestClaimGateParentReplaceSkipsSoftDeletedOldParentClaim(t *testing.T) {
 	require.NoError(t, err)
 	_, _, _, err = env.DB.SoftDeleteIssue(t.Context(), oldParent.ID, "tester", "")
 	require.NoError(t, err)
-	acquireClaimGateIssue(t, env, project, child, "agent")
-	acquireClaimGateIssue(t, env, project, newParent, "agent")
+	daemontest.AcquireClaimGateIssue(t, env, project, child, "agent")
+	daemontest.AcquireClaimGateIssue(t, env, project, newParent, "agent")
 
 	resp, raw := daemontest.EnvDoRaw(t, env, http.MethodPost, daemontest.IssuePathRef(project.ID, child.ShortID, "links"), map[string]any{
 		"actor":   "agent",
@@ -454,8 +454,8 @@ func TestClaimGateParentReplaceSkipsSoftDeletedOldParentClaim(t *testing.T) {
 
 func TestClaimGateEditLinksDeltaAllowsUnclaimedPeer(t *testing.T) {
 	env := testenv.New(t)
-	project, issue, peer := setupClaimGateProject(t, env, true)
-	acquireClaimGateIssue(t, env, project, issue, "agent")
+	project, issue, peer := daemontest.SetupClaimGateProject(t, env, true)
+	daemontest.AcquireClaimGateIssue(t, env, project, issue, "agent")
 
 	resp, raw := daemontest.EnvDoRaw(t, env, http.MethodPatch, daemontest.IssuePathRef(project.ID, issue.ShortID, ""), map[string]any{
 		"actor":       "agent",
@@ -467,9 +467,9 @@ func TestClaimGateEditLinksDeltaAllowsUnclaimedPeer(t *testing.T) {
 
 func TestClaimGateEditLinksDeltaDeniesOtherPeerClaimHolder(t *testing.T) {
 	env := testenv.New(t)
-	project, issue, peer := setupClaimGateProject(t, env, true)
-	acquireClaimGateIssue(t, env, project, issue, "agent")
-	acquireClaimGateIssue(t, env, project, peer, "other")
+	project, issue, peer := daemontest.SetupClaimGateProject(t, env, true)
+	daemontest.AcquireClaimGateIssue(t, env, project, issue, "agent")
+	daemontest.AcquireClaimGateIssue(t, env, project, peer, "other")
 
 	resp, raw := daemontest.EnvDoRaw(t, env, http.MethodPatch, daemontest.IssuePathRef(project.ID, issue.ShortID, ""), map[string]any{
 		"actor":       "agent",
@@ -481,7 +481,7 @@ func TestClaimGateEditLinksDeltaDeniesOtherPeerClaimHolder(t *testing.T) {
 
 func TestClaimGateEditLinksDeltaRemoveSkipsSoftDeletedPeerClaim(t *testing.T) {
 	env := testenv.New(t)
-	project, child, parent := setupClaimGateProject(t, env, true)
+	project, child, parent := daemontest.SetupClaimGateProject(t, env, true)
 	_, err := env.DB.CreateLink(t.Context(), db.CreateLinkParams{
 		FromIssueID: child.ID,
 		ToIssueID:   parent.ID,
@@ -491,7 +491,7 @@ func TestClaimGateEditLinksDeltaRemoveSkipsSoftDeletedPeerClaim(t *testing.T) {
 	require.NoError(t, err)
 	_, _, _, err = env.DB.SoftDeleteIssue(t.Context(), parent.ID, "tester", "")
 	require.NoError(t, err)
-	acquireClaimGateIssue(t, env, project, child, "agent")
+	daemontest.AcquireClaimGateIssue(t, env, project, child, "agent")
 
 	resp, raw := daemontest.EnvDoRaw(t, env, http.MethodPatch, daemontest.IssuePathRef(project.ID, child.ShortID, ""), map[string]any{
 		"actor":       "agent",
@@ -503,7 +503,7 @@ func TestClaimGateEditLinksDeltaRemoveSkipsSoftDeletedPeerClaim(t *testing.T) {
 
 func TestClaimGateEditLinksDeltaParentReplaceAllowsUnclaimedOldParent(t *testing.T) {
 	env := testenv.New(t)
-	project, child, oldParent := setupClaimGateProject(t, env, true)
+	project, child, oldParent := daemontest.SetupClaimGateProject(t, env, true)
 	newParent, _, err := env.DB.CreateIssue(t.Context(), db.CreateIssueParams{
 		ProjectID: project.ID,
 		Title:     "new parent",
@@ -517,8 +517,8 @@ func TestClaimGateEditLinksDeltaParentReplaceAllowsUnclaimedOldParent(t *testing
 		Author:      "tester",
 	})
 	require.NoError(t, err)
-	acquireClaimGateIssue(t, env, project, child, "agent")
-	acquireClaimGateIssue(t, env, project, newParent, "agent")
+	daemontest.AcquireClaimGateIssue(t, env, project, child, "agent")
+	daemontest.AcquireClaimGateIssue(t, env, project, newParent, "agent")
 
 	resp, raw := daemontest.EnvDoRaw(t, env, http.MethodPatch, daemontest.IssuePathRef(project.ID, child.ShortID, ""), map[string]any{
 		"actor":       "agent",
@@ -530,7 +530,7 @@ func TestClaimGateEditLinksDeltaParentReplaceAllowsUnclaimedOldParent(t *testing
 
 func TestClaimGateEditLinksDeltaParentReplaceDeniesOtherOldParentClaimHolder(t *testing.T) {
 	env := testenv.New(t)
-	project, child, oldParent := setupClaimGateProject(t, env, true)
+	project, child, oldParent := daemontest.SetupClaimGateProject(t, env, true)
 	newParent, _, err := env.DB.CreateIssue(t.Context(), db.CreateIssueParams{
 		ProjectID: project.ID,
 		Title:     "new parent",
@@ -544,9 +544,9 @@ func TestClaimGateEditLinksDeltaParentReplaceDeniesOtherOldParentClaimHolder(t *
 		Author:      "tester",
 	})
 	require.NoError(t, err)
-	acquireClaimGateIssue(t, env, project, child, "agent")
-	acquireClaimGateIssue(t, env, project, newParent, "agent")
-	acquireClaimGateIssue(t, env, project, oldParent, "other")
+	daemontest.AcquireClaimGateIssue(t, env, project, child, "agent")
+	daemontest.AcquireClaimGateIssue(t, env, project, newParent, "agent")
+	daemontest.AcquireClaimGateIssue(t, env, project, oldParent, "other")
 
 	resp, raw := daemontest.EnvDoRaw(t, env, http.MethodPatch, daemontest.IssuePathRef(project.ID, child.ShortID, ""), map[string]any{
 		"actor":       "agent",
@@ -558,10 +558,10 @@ func TestClaimGateEditLinksDeltaParentReplaceDeniesOtherOldParentClaimHolder(t *
 
 func TestClaimGateRestoreCanAcquireLeaseAfterSoftDelete(t *testing.T) {
 	env := testenv.New(t)
-	project, issue, _ := setupClaimGateProject(t, env, true)
+	project, issue, _ := daemontest.SetupClaimGateProject(t, env, true)
 	_, _, _, err := env.DB.SoftDeleteIssue(t.Context(), issue.ID, "tester", "")
 	require.NoError(t, err)
-	acquireClaimGateIssue(t, env, project, issue, "agent")
+	daemontest.AcquireClaimGateIssue(t, env, project, issue, "agent")
 
 	resp, raw := daemontest.EnvDoRaw(t, env, http.MethodPost, daemontest.IssuePathRef(project.ID, issue.ShortID, "actions/restore"),
 		map[string]string{"actor": "agent"}, nil)
@@ -571,7 +571,7 @@ func TestClaimGateRestoreCanAcquireLeaseAfterSoftDelete(t *testing.T) {
 
 func TestClaimGateUsesResolvedTokenActorForFederatedMutation(t *testing.T) {
 	env := testenv.New(t, testenv.WithAuthToken("bootstrap-token"), testenv.WithRequireTokenIdentity())
-	project, issue, _ := setupClaimGateProject(t, env, true)
+	project, issue, _ := daemontest.SetupClaimGateProject(t, env, true)
 	_, _, err := env.DB.CreateAPIToken(t.Context(), db.CreateAPITokenParams{
 		PlaintextToken: "alice-token",
 		Actor:          "alice",
@@ -581,7 +581,7 @@ func TestClaimGateUsesResolvedTokenActorForFederatedMutation(t *testing.T) {
 	_, err = env.DB.AcquireClaim(t.Context(), db.AcquireClaimParams{
 		ProjectID: project.ID,
 		IssueRef:  issue.ShortID,
-		Principal: claimGatePrincipal(env, "alice"),
+		Principal: daemontest.ClaimGatePrincipal(env, "alice"),
 		ClaimKind: "hard",
 		Now:       time.Now().UTC(),
 	})
@@ -604,7 +604,7 @@ func TestClaimGateUsesResolvedTokenActorForFederatedMutation(t *testing.T) {
 
 func TestClaimGateCommentsCreateAndNonFederatedProjects(t *testing.T) {
 	t.Run("comments bypass claim gate on federated project", func(t *testing.T) {
-		env, project, issue := setupClaimGateIssue(t, true)
+		env, project, issue := daemontest.SetupClaimGateIssue(t, true)
 
 		resp, raw := daemontest.EnvDoRaw(t, env, http.MethodPost, daemontest.IssuePathRef(project.ID, issue.ShortID, "comments"),
 			map[string]string{"actor": "agent", "body": "comment without claim"}, nil)
@@ -613,11 +613,11 @@ func TestClaimGateCommentsCreateAndNonFederatedProjects(t *testing.T) {
 	})
 
 	t.Run("comments bypass other live holder on federated project", func(t *testing.T) {
-		env, project, issue := setupClaimGateIssue(t, true)
+		env, project, issue := daemontest.SetupClaimGateIssue(t, true)
 		_, err := env.DB.AcquireClaim(t.Context(), db.AcquireClaimParams{
 			ProjectID: project.ID,
 			IssueRef:  issue.ShortID,
-			Principal: claimGatePrincipal(env, "other"),
+			Principal: daemontest.ClaimGatePrincipal(env, "other"),
 			ClaimKind: "hard",
 			Now:       time.Now().UTC(),
 		})
@@ -633,7 +633,7 @@ func TestClaimGateCommentsCreateAndNonFederatedProjects(t *testing.T) {
 		env := testenv.New(t)
 		project := daemontest.CreateFederatedHubProject(t, env, "claim-gate-create")
 
-		resp := envDoJSON(t, env, http.MethodPost, daemontest.ProjectPath(project.ID)+"/issues",
+		resp := daemontest.EnvDoJSON(t, env, http.MethodPost, daemontest.ProjectPath(project.ID)+"/issues",
 			map[string]string{"actor": "agent", "title": "new issue without claim"}, nil)
 
 		require.Equal(t, http.StatusOK, resp.StatusCode)
@@ -682,59 +682,8 @@ type claimGateHTTPRequest struct {
 	headers map[string]string
 }
 
-func setupClaimGateIssue(t *testing.T, federated bool) (*testenv.Env, db.Project, db.Issue) {
-	t.Helper()
-	env := testenv.New(t)
-	project, issue, _ := setupClaimGateProject(t, env, federated)
-	return env, project, issue
-}
-
-func setupClaimGateProject(t *testing.T, env *testenv.Env, federated bool) (db.Project, db.Issue, db.Issue) {
-	t.Helper()
-	ctx := t.Context()
-	project, err := env.DB.CreateProject(ctx, "claim-gate-"+strconv.FormatInt(time.Now().UnixNano(), 10))
-	require.NoError(t, err)
-	issue, _, err := env.DB.CreateIssue(ctx, db.CreateIssueParams{
-		ProjectID: project.ID,
-		Title:     "claim target",
-		Author:    "tester",
-	})
-	require.NoError(t, err)
-	peer, _, err := env.DB.CreateIssue(ctx, db.CreateIssueParams{
-		ProjectID: project.ID,
-		Title:     "claim peer",
-		Author:    "tester",
-	})
-	require.NoError(t, err)
-	if federated {
-		_, err = env.DB.EnableProjectFederation(ctx, project.ID, "tester")
-		require.NoError(t, err)
-	}
-	return project, issue, peer
-}
-
-func claimGatePrincipal(env *testenv.Env, actor string) db.ClaimPrincipal {
-	return db.ClaimPrincipal{
-		HolderInstanceUID: env.DB.InstanceUID(),
-		Holder:            actor,
-		ClientKind:        "",
-	}
-}
-
-func acquireClaimGateIssue(t *testing.T, env *testenv.Env, project db.Project, issue db.Issue, actor string) {
-	t.Helper()
-	_, err := env.DB.AcquireClaim(t.Context(), db.AcquireClaimParams{
-		ProjectID: project.ID,
-		IssueRef:  issue.ShortID,
-		Principal: claimGatePrincipal(env, actor),
-		ClaimKind: "hard",
-		Now:       time.Now().UTC(),
-	})
-	require.NoError(t, err)
-}
-
 func claimGateEditTitleRequest(t *testing.T, federated bool) (*testenv.Env, claimGateHTTPRequest) {
-	env, project, issue := setupClaimGateIssue(t, federated)
+	env, project, issue := daemontest.SetupClaimGateIssue(t, federated)
 	return env, claimGateEditTitleRequestFor(project, issue)
 }
 
@@ -747,7 +696,7 @@ func claimGateEditTitleRequestFor(project db.Project, issue db.Issue) claimGateH
 }
 
 func claimGateEditBodyRequest(t *testing.T, federated bool) (*testenv.Env, claimGateHTTPRequest) {
-	env, project, issue := setupClaimGateIssue(t, federated)
+	env, project, issue := daemontest.SetupClaimGateIssue(t, federated)
 	return env, claimGateHTTPRequest{
 		method: http.MethodPatch,
 		path:   daemontest.IssuePathRef(project.ID, issue.ShortID, ""),
@@ -756,7 +705,7 @@ func claimGateEditBodyRequest(t *testing.T, federated bool) (*testenv.Env, claim
 }
 
 func claimGateEditOwnerRequest(t *testing.T, federated bool) (*testenv.Env, claimGateHTTPRequest) {
-	env, project, issue := setupClaimGateIssue(t, federated)
+	env, project, issue := daemontest.SetupClaimGateIssue(t, federated)
 	return env, claimGateHTTPRequest{
 		method: http.MethodPatch,
 		path:   daemontest.IssuePathRef(project.ID, issue.ShortID, ""),
@@ -765,7 +714,7 @@ func claimGateEditOwnerRequest(t *testing.T, federated bool) (*testenv.Env, clai
 }
 
 func claimGateEditPriorityRequest(t *testing.T, federated bool) (*testenv.Env, claimGateHTTPRequest) {
-	env, project, issue := setupClaimGateIssue(t, federated)
+	env, project, issue := daemontest.SetupClaimGateIssue(t, federated)
 	return env, claimGateHTTPRequest{
 		method: http.MethodPatch,
 		path:   daemontest.IssuePathRef(project.ID, issue.ShortID, ""),
@@ -775,7 +724,7 @@ func claimGateEditPriorityRequest(t *testing.T, federated bool) (*testenv.Env, c
 
 func claimGateEditLinkDeltaRequest(t *testing.T, federated bool) (*testenv.Env, claimGateHTTPRequest) {
 	env := testenv.New(t)
-	project, issue, peer := setupClaimGateProject(t, env, federated)
+	project, issue, peer := daemontest.SetupClaimGateProject(t, env, federated)
 	return env, claimGateHTTPRequest{
 		method: http.MethodPatch,
 		path:   daemontest.IssuePathRef(project.ID, issue.ShortID, ""),
@@ -787,7 +736,7 @@ func claimGateEditLinkDeltaRequest(t *testing.T, federated bool) (*testenv.Env, 
 }
 
 func claimGateAssignRequest(t *testing.T, federated bool) (*testenv.Env, claimGateHTTPRequest) {
-	env, project, issue := setupClaimGateIssue(t, federated)
+	env, project, issue := daemontest.SetupClaimGateIssue(t, federated)
 	return env, claimGateHTTPRequest{
 		method: http.MethodPost,
 		path:   daemontest.IssuePathRef(project.ID, issue.ShortID, "actions/assign"),
@@ -796,7 +745,7 @@ func claimGateAssignRequest(t *testing.T, federated bool) (*testenv.Env, claimGa
 }
 
 func claimGateClaimOwnerRequest(t *testing.T, federated bool) (*testenv.Env, claimGateHTTPRequest) {
-	env, project, issue := setupClaimGateIssue(t, federated)
+	env, project, issue := daemontest.SetupClaimGateIssue(t, federated)
 	return env, claimGateHTTPRequest{
 		method: http.MethodPost,
 		path:   daemontest.IssuePathRef(project.ID, issue.ShortID, "actions/claim"),
@@ -806,7 +755,7 @@ func claimGateClaimOwnerRequest(t *testing.T, federated bool) (*testenv.Env, cla
 
 func claimGateUnassignRequest(t *testing.T, federated bool) (*testenv.Env, claimGateHTTPRequest) {
 	env := testenv.New(t)
-	project, issue, _ := setupClaimGateProject(t, env, false)
+	project, issue, _ := daemontest.SetupClaimGateProject(t, env, false)
 	owner := "owner-a"
 	_, _, _, err := env.DB.EditIssue(t.Context(), db.EditIssueParams{
 		IssueID: issue.ID,
@@ -826,7 +775,7 @@ func claimGateUnassignRequest(t *testing.T, federated bool) (*testenv.Env, claim
 }
 
 func claimGatePriorityRequest(t *testing.T, federated bool) (*testenv.Env, claimGateHTTPRequest) {
-	env, project, issue := setupClaimGateIssue(t, federated)
+	env, project, issue := daemontest.SetupClaimGateIssue(t, federated)
 	return env, claimGateHTTPRequest{
 		method: http.MethodPost,
 		path:   daemontest.IssuePathRef(project.ID, issue.ShortID, "actions/priority"),
@@ -835,7 +784,7 @@ func claimGatePriorityRequest(t *testing.T, federated bool) (*testenv.Env, claim
 }
 
 func claimGateLabelAddRequest(t *testing.T, federated bool) (*testenv.Env, claimGateHTTPRequest) {
-	env, project, issue := setupClaimGateIssue(t, federated)
+	env, project, issue := daemontest.SetupClaimGateIssue(t, federated)
 	return env, claimGateHTTPRequest{
 		method: http.MethodPost,
 		path:   daemontest.IssuePathRef(project.ID, issue.ShortID, "labels"),
@@ -844,7 +793,7 @@ func claimGateLabelAddRequest(t *testing.T, federated bool) (*testenv.Env, claim
 }
 
 func claimGateLabelSwapRequest(t *testing.T, federated bool) (*testenv.Env, claimGateHTTPRequest) {
-	env, project, issue := setupClaimGateIssue(t, federated)
+	env, project, issue := daemontest.SetupClaimGateIssue(t, federated)
 	return env, claimGateHTTPRequest{
 		method: http.MethodPatch,
 		path:   daemontest.IssuePathRef(project.ID, issue.ShortID, "labels"),
@@ -854,7 +803,7 @@ func claimGateLabelSwapRequest(t *testing.T, federated bool) (*testenv.Env, clai
 
 func claimGateLabelRemoveRequest(t *testing.T, federated bool) (*testenv.Env, claimGateHTTPRequest) {
 	env := testenv.New(t)
-	project, issue, _ := setupClaimGateProject(t, env, false)
+	project, issue, _ := daemontest.SetupClaimGateProject(t, env, false)
 	_, _, err := env.DB.AddLabelAndEvent(t.Context(), issue.ID, db.LabelEventParams{
 		EventType: "issue.labeled",
 		Label:     "area:db",
@@ -873,7 +822,7 @@ func claimGateLabelRemoveRequest(t *testing.T, federated bool) (*testenv.Env, cl
 }
 
 func claimGateMetadataRequest(t *testing.T, federated bool) (*testenv.Env, claimGateHTTPRequest) {
-	env, project, issue := setupClaimGateIssue(t, federated)
+	env, project, issue := daemontest.SetupClaimGateIssue(t, federated)
 	return env, claimGateHTTPRequest{
 		method:  http.MethodPost,
 		path:    daemontest.IssuePathRef(project.ID, issue.ShortID, "metadata"),
@@ -886,7 +835,7 @@ func claimGateMetadataRequest(t *testing.T, federated bool) (*testenv.Env, claim
 }
 
 func claimGateCloseRequest(t *testing.T, federated bool) (*testenv.Env, claimGateHTTPRequest) {
-	env, project, issue := setupClaimGateIssue(t, federated)
+	env, project, issue := daemontest.SetupClaimGateIssue(t, federated)
 	return env, claimGateHTTPRequest{
 		method: http.MethodPost,
 		path:   daemontest.IssuePathRef(project.ID, issue.ShortID, "actions/close"),
@@ -904,7 +853,7 @@ func claimGateCloseRequest(t *testing.T, federated bool) (*testenv.Env, claimGat
 
 func claimGateReopenRequest(t *testing.T, federated bool) (*testenv.Env, claimGateHTTPRequest) {
 	env := testenv.New(t)
-	project, issue, _ := setupClaimGateProject(t, env, false)
+	project, issue, _ := daemontest.SetupClaimGateProject(t, env, false)
 	_, _, _, err := env.DB.CloseIssue(t.Context(), issue.ID, "done", "tester", "", nil)
 	require.NoError(t, err)
 	if federated {
@@ -919,7 +868,7 @@ func claimGateReopenRequest(t *testing.T, federated bool) (*testenv.Env, claimGa
 }
 
 func claimGateDeleteRequest(t *testing.T, federated bool) (*testenv.Env, claimGateHTTPRequest) {
-	env, project, issue := setupClaimGateIssue(t, federated)
+	env, project, issue := daemontest.SetupClaimGateIssue(t, federated)
 	return env, claimGateHTTPRequest{
 		method:  http.MethodPost,
 		path:    daemontest.IssuePathRef(project.ID, issue.ShortID, "actions/delete"),
@@ -930,7 +879,7 @@ func claimGateDeleteRequest(t *testing.T, federated bool) (*testenv.Env, claimGa
 
 func claimGateRestoreRequest(t *testing.T, federated bool) (*testenv.Env, claimGateHTTPRequest) {
 	env := testenv.New(t)
-	project, issue, _ := setupClaimGateProject(t, env, federated)
+	project, issue, _ := daemontest.SetupClaimGateProject(t, env, federated)
 	_, _, _, err := env.DB.SoftDeleteIssue(t.Context(), issue.ID, "tester", "")
 	require.NoError(t, err)
 	return env, claimGateHTTPRequest{
@@ -942,7 +891,7 @@ func claimGateRestoreRequest(t *testing.T, federated bool) (*testenv.Env, claimG
 
 func claimGateLinkCreateRequest(t *testing.T, federated bool) (*testenv.Env, claimGateHTTPRequest) {
 	env := testenv.New(t)
-	project, issue, peer := setupClaimGateProject(t, env, federated)
+	project, issue, peer := daemontest.SetupClaimGateProject(t, env, federated)
 	return env, claimGateHTTPRequest{
 		method: http.MethodPost,
 		path:   daemontest.IssuePathRef(project.ID, issue.ShortID, "links"),
@@ -956,7 +905,7 @@ func claimGateLinkCreateRequest(t *testing.T, federated bool) (*testenv.Env, cla
 
 func claimGateLinkDeleteRequest(t *testing.T, federated bool) (*testenv.Env, claimGateHTTPRequest) {
 	env := testenv.New(t)
-	project, issue, peer := setupClaimGateProject(t, env, false)
+	project, issue, peer := daemontest.SetupClaimGateProject(t, env, false)
 	link, err := env.DB.CreateLink(t.Context(), db.CreateLinkParams{
 		FromIssueID: issue.ID,
 		ToIssueID:   peer.ID,

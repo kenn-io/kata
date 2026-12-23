@@ -76,7 +76,7 @@ func TestFederatedDelayedSourceEventNotifiesCurrentProject(t *testing.T) {
 				require.NoError(t, err)
 				headers := daemontest.Bearer(token)
 				headers[db.EventFeaturesHeader] = db.SupportedEventFeatures
-				response, raw := daemontest.EnvDoRaw(t, hub, http.MethodPost, daemontest.ProjectPath(projects[0].ID)+"/federation/events:ingest", federationIngestBody(federationIngestEnvelope(t, 2, event)), headers)
+				response, raw := daemontest.EnvDoRaw(t, hub, http.MethodPost, daemontest.ProjectPath(projects[0].ID)+"/federation/events:ingest", daemontest.FederationIngestBody(daemontest.FederationIngestEnvelope(t, 2, event)), headers)
 				require.Equal(t, http.StatusOK, response.StatusCode, string(raw))
 				if pull != nil {
 					pull()
@@ -102,7 +102,7 @@ func TestFederatedDelayedSourceEventNotifiesCurrentProject(t *testing.T) {
 					event.CreatedAt = event.CreatedAt.Add(time.Millisecond)
 					event.ContentHash, err = db.RemoteEventContentHash(event)
 					require.NoError(t, err)
-					response, raw = daemontest.EnvDoRaw(t, hub, http.MethodPost, daemontest.ProjectPath(projects[0].ID)+"/federation/events:ingest", federationIngestBody(federationIngestEnvelope(t, 3, event)), headers)
+					response, raw = daemontest.EnvDoRaw(t, hub, http.MethodPost, daemontest.ProjectPath(projects[0].ID)+"/federation/events:ingest", daemontest.FederationIngestBody(daemontest.FederationIngestEnvelope(t, 3, event)), headers)
 					require.Equal(t, http.StatusOK, response.StatusCode, string(raw))
 					pull()
 				}

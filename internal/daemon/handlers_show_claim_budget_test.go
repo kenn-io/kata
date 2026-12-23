@@ -15,6 +15,7 @@ import (
 
 	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/config"
+	"go.kenn.io/kata/internal/daemon/daemontest"
 	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/testfix"
@@ -48,7 +49,7 @@ func TestShowClaimRefreshSetupFailureTimingProperty(t *testing.T) {
 	require.NoError(t, flag.Set("rapid.checks", "1000"))
 	defer func() { require.NoError(t, flag.Set("rapid.checks", previousChecks)) }()
 	store := testfix.OpenStore(t)
-	project, issue := createClaimGateHelperIssue(t, store)
+	project, issue := daemontest.CreateClaimGateHelperIssue(t, store)
 	_, err := store.UpsertFederationBinding(t.Context(), db.FederationBinding{
 		ProjectID: project.ID, Role: db.FederationRoleSpoke, Enabled: true,
 		HubURL: "https://daemon.example", HubProjectID: 1,

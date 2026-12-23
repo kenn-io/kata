@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/kata/internal/daemon/daemontest"
 	"go.kenn.io/kata/internal/db"
 )
 
@@ -224,13 +225,13 @@ func TestReachableGraph_TransitiveBlockPruningForLayoutOnlyAndStableOrdering(t *
 	}, graphEdgeKeys(graph))
 }
 
-func graphProject(t *testing.T) (*httptestServerHandle, *httptest.Server, int64) {
+func graphProject(t *testing.T) (*daemontest.HttptestServerHandle, *httptest.Server, int64) {
 	t.Helper()
-	h, pid := bootstrapProject(t)
-	return h, h.ts.(*httptest.Server), pid
+	h, pid := daemontest.BootstrapProject(t)
+	return h, h.Ts.(*httptest.Server), pid
 }
 
-func graphIssue(t *testing.T, h *httptestServerHandle, projectID int64, uid, title string) db.Issue {
+func graphIssue(t *testing.T, h *daemontest.HttptestServerHandle, projectID int64, uid, title string) db.Issue {
 	t.Helper()
 	issue, _, err := h.DB().CreateIssue(t.Context(), db.CreateIssueParams{
 		ProjectID: projectID,
@@ -242,7 +243,7 @@ func graphIssue(t *testing.T, h *httptestServerHandle, projectID int64, uid, tit
 	return issue
 }
 
-func graphLink(t *testing.T, h *httptestServerHandle, _ int64, fromID, toID int64, kind string) {
+func graphLink(t *testing.T, h *daemontest.HttptestServerHandle, _ int64, fromID, toID int64, kind string) {
 	t.Helper()
 	_, err := h.DB().CreateLink(t.Context(), db.CreateLinkParams{
 		FromIssueID: fromID,
@@ -253,7 +254,7 @@ func graphLink(t *testing.T, h *httptestServerHandle, _ int64, fromID, toID int6
 	require.NoError(t, err)
 }
 
-func graphRelated(t *testing.T, h *httptestServerHandle, projectID, aID, bID int64) {
+func graphRelated(t *testing.T, h *daemontest.HttptestServerHandle, projectID, aID, bID int64) {
 	t.Helper()
 	if aID > bID {
 		aID, bID = bID, aID
@@ -263,7 +264,7 @@ func graphRelated(t *testing.T, h *httptestServerHandle, projectID, aID, bID int
 
 func insertUnresolvedGraphLink(
 	t *testing.T,
-	h *httptestServerHandle,
+	h *daemontest.HttptestServerHandle,
 	_ int64, fromID, toID int64,
 	fromUID, toUID, kind string,
 ) {
@@ -279,7 +280,7 @@ func insertUnresolvedGraphLink(
 
 func getGraph(t *testing.T, ts *httptest.Server, projectID int64, ref, query string) graphResponseTest {
 	t.Helper()
-	resp, bs := getStatusBody(t, ts, "/api/v1/projects/"+
+	resp, bs := daemontest.GetStatusBody(t, ts, "/api/v1/projects/"+
 		strconv.FormatInt(projectID, 10)+"/issues/"+ref+"/graph"+query)
 	require.Equalf(t, http.StatusOK, resp.StatusCode, "body: %s", string(bs))
 	var graph graphResponseTest

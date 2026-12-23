@@ -49,7 +49,7 @@ func TestCronRunStalenessReads(t *testing.T) {
 			beforeRead, err := env.DB.MaxEventID(t.Context())
 			require.NoError(t, err)
 			for _, route := range []string{path + "/" + input.UID, path, "/api/v1/cron/runs"} {
-				status, raw := cronHTTP(t, env, http.MethodGet, route, nil)
+				status, raw := daemontest.CronHTTP(t, env, http.MethodGet, route, nil)
 				require.Equalf(t, 200, status, "%s", raw)
 				var response struct {
 					Run  map[string]any   `json:"run"`
@@ -83,7 +83,7 @@ func TestCronRunStalenessReads(t *testing.T) {
 		input.Status, input.ExpectedRevision = "succeeded", result.Run.Revision
 		_, err = env.DB.ObserveCronRun(t.Context(), input)
 		require.NoError(t, err)
-		status, raw := cronHTTP(t, env, http.MethodGet, path+"/"+input.UID, nil)
+		status, raw := daemontest.CronHTTP(t, env, http.MethodGet, path+"/"+input.UID, nil)
 		require.Equalf(t, 200, status, "%s", raw)
 		require.NotContains(t, string(raw), `"staleness"`)
 		// All reads above left the original evidence unchanged.
@@ -110,11 +110,11 @@ func TestCronRunStalenessReads(t *testing.T) {
 			return nil
 		})
 		base := fmt.Sprintf("/api/v1/projects/%d/cron/runs", project.ID)
-		status, raw := cronHTTP(t, env, http.MethodGet, base+"/"+badRun.Run.UID, nil)
+		status, raw := daemontest.CronHTTP(t, env, http.MethodGet, base+"/"+badRun.Run.UID, nil)
 		require.Equalf(t, 200, status, "%s", raw)
 		require.NotContains(t, string(raw), `"staleness"`)
 
-		status, raw = cronHTTP(t, env, http.MethodGet, base, nil)
+		status, raw = daemontest.CronHTTP(t, env, http.MethodGet, base, nil)
 		require.Equalf(t, 200, status, "%s", raw)
 		var response struct {
 			Runs []map[string]any `json:"runs"`
@@ -138,7 +138,7 @@ func TestCronRunStalenessReads(t *testing.T) {
 		setFault(func(string) error { return errors.New("storage unavailable") })
 		base := fmt.Sprintf("/api/v1/projects/%d/cron/runs", project.ID)
 		for _, route := range []string{base, base + "/" + result.Run.UID} {
-			status, raw := cronHTTP(t, env, http.MethodGet, route, nil)
+			status, raw := daemontest.CronHTTP(t, env, http.MethodGet, route, nil)
 			require.Equalf(t, 500, status, "%s", raw)
 		}
 	})
@@ -151,7 +151,7 @@ func TestCronRunStalenessReads(t *testing.T) {
 		require.NoError(t, err)
 		*now = r.Run.UpdatedAt.Add(25 * time.Hour)
 		for _, suffix := range []string{"", "/" + r.Run.UID} {
-			status, raw := cronHTTP(t, env, http.MethodGet, fmt.Sprintf("/api/v1/projects/%d/cron/runs%s", project.ID, suffix), nil)
+			status, raw := daemontest.CronHTTP(t, env, http.MethodGet, fmt.Sprintf("/api/v1/projects/%d/cron/runs%s", project.ID, suffix), nil)
 			require.Equalf(t, 200, status, "%s", raw)
 			require.Contains(t, string(raw), `"basis":"default"`)
 			require.Contains(t, string(raw), `"stale":true`)
@@ -175,7 +175,7 @@ func TestCronRunStalenessReads(t *testing.T) {
 		*calls, *scans = nil, 0
 		before, err := env.DB.MaxEventID(t.Context())
 		require.NoError(t, err)
-		status, raw := cronHTTP(t, env, http.MethodGet, fmt.Sprintf("/api/v1/projects/%d/cron/runs", project.ID), nil)
+		status, raw := daemontest.CronHTTP(t, env, http.MethodGet, fmt.Sprintf("/api/v1/projects/%d/cron/runs", project.ID), nil)
 		require.Equalf(t, 200, status, "%s", raw)
 		var response struct {
 			Runs []map[string]any `json:"runs"`

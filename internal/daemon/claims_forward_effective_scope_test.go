@@ -86,11 +86,11 @@ func TestForwardedClaimPreservesIdentityProjectAuthority(t *testing.T) {
 				}
 				headers[projectscope.Header] = daemontest.RequestScopeValue(t, limit...)
 			}
-			method, path := http.MethodPost, claimActionPath(replicas[0].ID, issue.UID, tc.action)
+			method, path := http.MethodPost, daemontest.ClaimActionPath(replicas[0].ID, issue.UID, tc.action)
 			var body any = map[string]any{"holder": "ignored", "client_kind": "cli", "claim_kind": "timed", "ttl_seconds": 600}
 			switch tc.action {
 			case "status":
-				method, path, body = http.MethodGet, claimStatusPath(replicas[0].ID, issue.UID), nil
+				method, path, body = http.MethodGet, daemontest.ClaimStatusPath(replicas[0].ID, issue.UID), nil
 			case "assignment":
 				path = fmt.Sprintf("/api/v1/projects/%d/issues/%s/actions/claim", replicas[0].ID, issue.UID)
 				body = map[string]any{"actor": "ignored", "ttl_seconds": 600}

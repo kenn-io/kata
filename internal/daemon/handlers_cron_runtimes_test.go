@@ -31,20 +31,20 @@ func TestCronRuntimeHTTP(t *testing.T) {
 	other := daemontest.SeedProject(t, env, "other-project")
 	path := fmt.Sprintf("/api/v1/projects/%d/cron/runtimes", p.ID)
 	id := daemontest.CronHTTPUID(t)
-	status, raw := cronHTTP(t, env, http.MethodGet, path, nil)
+	status, raw := daemontest.CronHTTP(t, env, http.MethodGet, path, nil)
 	require.Equalf(t, 200, status, "%s", raw)
 	require.Contains(t, string(raw), `"runtimes":[]`)
 	before, err := env.DB.MaxEventID(t.Context())
 	require.NoError(t, err)
-	status, raw = cronHTTP(t, env, http.MethodPut, path+"/"+id, runtimeHTTPBody())
+	status, raw = daemontest.CronHTTP(t, env, http.MethodPut, path+"/"+id, runtimeHTTPBody())
 	require.Equalf(t, 200, status, "%s", raw)
 	var response api.BeatCronRuntimeResponse
 	require.NoError(t, json.Unmarshal(raw, &response.Body))
 	require.Equal(t, "live", response.Body.Runtime.Status)
-	status, raw = cronHTTP(t, env, http.MethodGet, path, nil)
+	status, raw = daemontest.CronHTTP(t, env, http.MethodGet, path, nil)
 	require.Equal(t, 200, status)
 	require.Contains(t, string(raw), id)
-	status, raw = cronHTTP(t, env, http.MethodGet, fmt.Sprintf("/api/v1/projects/%d/cron/runtimes", other.ID), nil)
+	status, raw = daemontest.CronHTTP(t, env, http.MethodGet, fmt.Sprintf("/api/v1/projects/%d/cron/runtimes", other.ID), nil)
 	require.Equal(t, 200, status)
 	require.NotContains(t, string(raw), id)
 	after, err := env.DB.MaxEventID(t.Context())
@@ -74,7 +74,7 @@ func TestCronRuntimeHTTPValidationAndCapacity(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			body := runtimeHTTPBody()
 			maps.Copy(body, tc.patch)
-			status, raw := cronHTTP(t, env, http.MethodPut, path+daemontest.CronHTTPUID(t), body)
+			status, raw := daemontest.CronHTTP(t, env, http.MethodPut, path+daemontest.CronHTTPUID(t), body)
 			require.Equal(t, http.StatusBadRequest, status, string(raw))
 			var response api.ErrorEnvelope
 			require.NoError(t, json.Unmarshal(raw, &response))
@@ -86,7 +86,7 @@ func TestCronRuntimeHTTPValidationAndCapacity(t *testing.T) {
 	canonicalBody["interval_seconds"] = 60
 	canonicalBody["state"] = "active"
 	for _, id := range []string{strings.ToLower(daemontest.CronHTTPUID(t)), "invalid"} {
-		status, raw := cronHTTP(t, env, http.MethodPut, path+id, canonicalBody)
+		status, raw := daemontest.CronHTTP(t, env, http.MethodPut, path+id, canonicalBody)
 		require.Equal(t, http.StatusBadRequest, status, string(raw))
 		var response api.ErrorEnvelope
 		require.NoError(t, json.Unmarshal(raw, &response))
@@ -97,7 +97,7 @@ func TestCronRuntimeHTTPValidationAndCapacity(t *testing.T) {
 		_, err := registry.Beat(p.ID, daemontest.CronHTTPUID(t), "operator", cron.RuntimeBeat{Label: "worker", Adapter: "example"})
 		require.NoError(t, err)
 	}
-	status, raw := cronHTTP(t, env, http.MethodPut, path+daemontest.CronHTTPUID(t), runtimeHTTPBody())
+	status, raw := daemontest.CronHTTP(t, env, http.MethodPut, path+daemontest.CronHTTPUID(t), runtimeHTTPBody())
 	require.Equal(t, http.StatusTooManyRequests, status, string(raw))
 	var response api.ErrorEnvelope
 	require.NoError(t, json.Unmarshal(raw, &response))
@@ -111,12 +111,12 @@ func TestCronRuntimeHTTPBodyLimit(t *testing.T) {
 	raw, err := json.Marshal(runtimeHTTPBody())
 	require.NoError(t, err)
 	body := string(raw) + strings.Repeat(" ", cron.RuntimeBeatLimit-len(raw))
-	response := doReqEnv(t, env, http.MethodPut, url, body, "")
-	responseBody := readClose(t, response)
+	response := daemontest.DoReqEnv(t, env, http.MethodPut, url, body, "")
+	responseBody := daemontest.ReadClose(t, response)
 	require.Equal(t, http.StatusOK, response.StatusCode, string(responseBody))
 
-	response = doReqEnv(t, env, http.MethodPut, url, body+" ", "")
-	responseBody = readClose(t, response)
+	response = daemontest.DoReqEnv(t, env, http.MethodPut, url, body+" ", "")
+	responseBody = daemontest.ReadClose(t, response)
 	require.Equal(t, http.StatusRequestEntityTooLarge, response.StatusCode, string(responseBody))
 }
 

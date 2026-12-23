@@ -49,7 +49,7 @@ func TestCronWorkflowArgvHTTPRoundTripAndRejections(t *testing.T) {
 	}
 
 	// Validate route accepts valid argv workflow and preserves exact argv.
-	status, raw := cronHTTP(t, env, http.MethodPost, base+"/validate", createBody)
+	status, raw := daemontest.CronHTTP(t, env, http.MethodPost, base+"/validate", createBody)
 	require.Equalf(t, http.StatusOK, status, "%s", raw)
 	var validation api.CronValidationResult
 	require.NoError(t, json.Unmarshal(raw, &validation))
@@ -57,7 +57,7 @@ func TestCronWorkflowArgvHTTPRoundTripAndRejections(t *testing.T) {
 	require.Empty(t, validation.Errors)
 
 	// Create via stable-UID PUT, read back via show and list, then archive and restore.
-	status, raw = cronHTTP(t, env, http.MethodPut, base+"/"+wfUID, createBody)
+	status, raw = daemontest.CronHTTP(t, env, http.MethodPut, base+"/"+wfUID, createBody)
 	require.Equalf(t, http.StatusOK, status, "%s", raw)
 	var created struct {
 		Workflow api.CronWorkflow `json:"workflow"`
@@ -66,7 +66,7 @@ func TestCronWorkflowArgvHTTPRoundTripAndRejections(t *testing.T) {
 	require.Equal(t, wantArgv, created.Workflow.Definition.Steps[0].Argv)
 	require.Equal(t, []string{"sh", "-c", `printf '%s' "$1"`, "--", "ok"}, created.Workflow.Definition.Steps[1].Argv)
 
-	status, raw = cronHTTP(t, env, http.MethodGet, base+"/"+wfUID, nil)
+	status, raw = daemontest.CronHTTP(t, env, http.MethodGet, base+"/"+wfUID, nil)
 	require.Equalf(t, http.StatusOK, status, "%s", raw)
 	var shown struct {
 		Workflow api.CronWorkflow `json:"workflow"`
@@ -74,7 +74,7 @@ func TestCronWorkflowArgvHTTPRoundTripAndRejections(t *testing.T) {
 	require.NoError(t, json.Unmarshal(raw, &shown))
 	require.Equal(t, wantArgv, shown.Workflow.Definition.Steps[0].Argv)
 
-	status, raw = cronHTTP(t, env, http.MethodGet, base, nil)
+	status, raw = daemontest.CronHTTP(t, env, http.MethodGet, base, nil)
 	require.Equalf(t, http.StatusOK, status, "%s", raw)
 	var listed struct {
 		Workflows []api.CronWorkflow `json:"workflows"`
@@ -84,7 +84,7 @@ func TestCronWorkflowArgvHTTPRoundTripAndRejections(t *testing.T) {
 	require.Equal(t, wantArgv, listed.Workflows[0].Definition.Steps[0].Argv)
 
 	// Archive and restore preserve literal argv.
-	status, raw = cronHTTP(t, env, http.MethodDelete, base+"/"+wfUID, map[string]any{"actor": "operator", "expected_event_uid": created.Workflow.DefinitionEventUID})
+	status, raw = daemontest.CronHTTP(t, env, http.MethodDelete, base+"/"+wfUID, map[string]any{"actor": "operator", "expected_event_uid": created.Workflow.DefinitionEventUID})
 	require.Equalf(t, http.StatusOK, status, "%s", raw)
 	var archived struct {
 		Workflow api.CronWorkflow `json:"workflow"`
@@ -93,7 +93,7 @@ func TestCronWorkflowArgvHTTPRoundTripAndRejections(t *testing.T) {
 	require.NotNil(t, archived.Workflow.DeletedAt)
 	require.Equal(t, wantArgv, archived.Workflow.Definition.Steps[0].Argv)
 
-	status, raw = cronHTTP(t, env, http.MethodPost, base+"/"+wfUID+"/restore", map[string]any{"actor": "operator", "expected_event_uid": archived.Workflow.DefinitionEventUID})
+	status, raw = daemontest.CronHTTP(t, env, http.MethodPost, base+"/"+wfUID+"/restore", map[string]any{"actor": "operator", "expected_event_uid": archived.Workflow.DefinitionEventUID})
 	require.Equalf(t, http.StatusOK, status, "%s", raw)
 	var restored struct {
 		Workflow api.CronWorkflow `json:"workflow"`
@@ -119,13 +119,13 @@ func TestCronWorkflowArgvHTTPRoundTripAndRejections(t *testing.T) {
 		{"prompt with argv", `{"actor":"operator","name":"Bad","definition":{"version":1,"steps":[{"key":"a","kind":"prompt","prompt":"hi","argv":["true"]}]}}`, http.StatusBadRequest},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			resp := doReqEnv(t, env, http.MethodPost, env.URL+base, tc.rawBody, "")
-			body := readClose(t, resp)
+			resp := daemontest.DoReqEnv(t, env, http.MethodPost, env.URL+base, tc.rawBody, "")
+			body := daemontest.ReadClose(t, resp)
 			require.Equalf(t, tc.wantStatus, resp.StatusCode, "%s", body)
 
 			// Validate endpoint must also report valid:false at document stage.
-			vResp := doReqEnv(t, env, http.MethodPost, env.URL+base+"/validate", tc.rawBody, "")
-			vBody := readClose(t, vResp)
+			vResp := daemontest.DoReqEnv(t, env, http.MethodPost, env.URL+base+"/validate", tc.rawBody, "")
+			vBody := daemontest.ReadClose(t, vResp)
 			require.Equalf(t, http.StatusOK, vResp.StatusCode, "%s", vBody)
 			var vr api.CronValidationResult
 			require.NoError(t, json.Unmarshal(vBody, &vr))
@@ -182,7 +182,7 @@ func TestCronWorkflowArgvSpokeAdmission(t *testing.T) {
 
 			before, err := env.DB.MaxEventID(t.Context())
 			require.NoError(t, err)
-			status, raw := cronHTTP(t, env, http.MethodPost, fmt.Sprintf("/api/v1/projects/%d/cron/workflows", project.ID), argvBody)
+			status, raw := daemontest.CronHTTP(t, env, http.MethodPost, fmt.Sprintf("/api/v1/projects/%d/cron/workflows", project.ID), argvBody)
 			require.Equalf(t, tc.wantStatus, status, "%s", raw)
 			after, err := env.DB.MaxEventID(t.Context())
 			require.NoError(t, err)
@@ -207,7 +207,7 @@ func TestCronWorkflowArgvSpokeAdmission(t *testing.T) {
 			Enabled: true, PushEnabled: false, Actor: "operator",
 		})
 		require.NoError(t, err)
-		status, raw := cronHTTP(t, env, http.MethodPost, fmt.Sprintf("/api/v1/projects/%d/cron/workflows", project.ID), map[string]any{
+		status, raw := daemontest.CronHTTP(t, env, http.MethodPost, fmt.Sprintf("/api/v1/projects/%d/cron/workflows", project.ID), map[string]any{
 			"actor": "operator",
 			"name":  "Invalid spoke argv",
 			"definition": map[string]any{

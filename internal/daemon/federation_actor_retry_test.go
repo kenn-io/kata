@@ -29,7 +29,7 @@ func TestFederationIngestActorRecoveryUsesSeparateGrant(t *testing.T) {
 	})
 	require.NoError(t, err)
 	historical := daemontest.FederationRemoteIssueCreatedEvent(t, project, daemontest.FederationTestSpokeUID)
-	body := federationIngestBody(federationIngestEnvelope(t, 17, historical))
+	body := daemontest.FederationIngestBody(daemontest.FederationIngestEnvelope(t, 17, historical))
 	path := daemontest.ProjectPath(project.ID) + "/federation/events:ingest"
 	beforeCount := countEvents(t, env.DB)
 

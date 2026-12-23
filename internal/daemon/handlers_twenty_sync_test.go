@@ -57,12 +57,12 @@ func newLifecycleTwentyFetcher() *lifecycleTwentyFetcher {
 }
 
 func TestTwentySyncAPILifecycle(t *testing.T) {
-	d := openTestDB(t)
-	p, err := d.db.CreateProject(t.Context(), "example-project")
+	d := daemontest.OpenTestDB(t)
+	p, err := d.Db.CreateProject(t.Context(), "example-project")
 	require.NoError(t, err)
 	f := newLifecycleTwentyFetcher()
 	var wakes, otherWakes atomic.Int32
-	server := daemontest.StartTestServer(t, httpd.Config{DB: d.db, TwentySyncFetcher: f, TwentySyncWake: func() { wakes.Add(1) }, PlaneSyncWake: func() { otherWakes.Add(1) }})
+	server := daemontest.StartTestServer(t, httpd.Config{DB: d.Db, TwentySyncFetcher: f, TwentySyncWake: func() { wakes.Add(1) }, PlaneSyncWake: func() { otherWakes.Add(1) }})
 	enable := func(body map[string]any, want int) issueSyncResponseBody {
 		t.Helper()
 		resp, raw := daemontest.PostJSON(t, server, issueSyncEndpoint(p.ID, "twenty", "enable"), body)
@@ -96,12 +96,12 @@ func TestTwentySyncAPILifecycle(t *testing.T) {
 	resp, raw := daemontest.PostJSON(t, server, issueSyncEndpoint(p.ID, "twenty", "once"), map[string]any{})
 	require.Equal(t, 200, resp.StatusCode, string(raw))
 	require.Contains(t, string(raw), `"created":1`)
-	mapping, err := d.db.ImportMappingBySource(t.Context(), p.ID, out.Binding.SourceKey, "issue", "task:"+twentyTaskID)
+	mapping, err := d.Db.ImportMappingBySource(t.Context(), p.ID, out.Binding.SourceKey, "issue", "task:"+twentyTaskID)
 	require.NoError(t, err)
-	issue, err := d.db.IssueByID(t.Context(), *mapping.IssueID)
+	issue, err := d.Db.IssueByID(t.Context(), *mapping.IssueID)
 	require.NoError(t, err)
 	require.Equal(t, "Example task", issue.Title)
-	resp, raw = getStatusBody(t, server, issueSyncEndpoint(p.ID, "twenty", "status"))
+	resp, raw = daemontest.GetStatusBody(t, server, issueSyncEndpoint(p.ID, "twenty", "status"))
 	require.Equal(t, 200, resp.StatusCode, string(raw))
 	require.Contains(t, string(raw), "last_success_at")
 	out = enable(map[string]any{"status_sync": "two-way"}, 200)
@@ -117,8 +117,8 @@ func TestTwentySyncAPILifecycle(t *testing.T) {
 func TestTwentyEnableSelfHostedOriginsAndErrors(t *testing.T) {
 	for _, scenario := range []string{"self-hosted", "credentials", "timeout", "unknown-option"} {
 		t.Run(scenario, func(t *testing.T) {
-			d := openTestDB(t)
-			p, err := d.db.CreateProject(t.Context(), "example-project")
+			d := daemontest.OpenTestDB(t)
+			p, err := d.Db.CreateProject(t.Context(), "example-project")
 			require.NoError(t, err)
 			f := newLifecycleTwentyFetcher()
 			want := 200
@@ -133,7 +133,7 @@ func TestTwentyEnableSelfHostedOriginsAndErrors(t *testing.T) {
 				f.schema.StatusOptions = append(f.schema.StatusOptions, "CUSTOM")
 				want = 400
 			}
-			server := daemontest.StartTestServer(t, httpd.Config{DB: d.db, TwentySyncConfig: config.TwentySyncConfig{APIOrigin: "https://twenty.example", WebOrigin: "https://ui.example"}, TwentySyncFetcher: f})
+			server := daemontest.StartTestServer(t, httpd.Config{DB: d.Db, TwentySyncConfig: config.TwentySyncConfig{APIOrigin: "https://twenty.example", WebOrigin: "https://ui.example"}, TwentySyncFetcher: f})
 			resp, raw := daemontest.PostJSON(t, server, issueSyncEndpoint(p.ID, "twenty", "enable"), map[string]any{})
 			require.Equal(t, want, resp.StatusCode, string(raw))
 			require.NotContains(t, string(raw), "example-secret")
@@ -141,7 +141,7 @@ func TestTwentyEnableSelfHostedOriginsAndErrors(t *testing.T) {
 				require.Contains(t, string(raw), "twenty:https://twenty.example/")
 				require.Contains(t, string(raw), "https://ui.example")
 			} else {
-				_, err := d.db.IssueSyncBindingByProject(t.Context(), p.ID)
+				_, err := d.Db.IssueSyncBindingByProject(t.Context(), p.ID)
 				require.ErrorIs(t, err, db.ErrNotFound)
 			}
 		})
@@ -149,12 +149,12 @@ func TestTwentyEnableSelfHostedOriginsAndErrors(t *testing.T) {
 }
 
 func TestTwentyEnableCustomStatusMappings(t *testing.T) {
-	d := openTestDB(t)
-	p, err := d.db.CreateProject(t.Context(), "example-project")
+	d := daemontest.OpenTestDB(t)
+	p, err := d.Db.CreateProject(t.Context(), "example-project")
 	require.NoError(t, err)
 	f := newLifecycleTwentyFetcher()
 	f.schema.StatusOptions = []string{"READY", "ACTIVE", "COMPLETE"}
-	server := daemontest.StartTestServer(t, httpd.Config{DB: d.db, TwentySyncFetcher: f})
+	server := daemontest.StartTestServer(t, httpd.Config{DB: d.Db, TwentySyncFetcher: f})
 	body := map[string]any{"status_sync": "two-way", "config": map[string]any{"open_status": "READY", "closed_status": "COMPLETE", "open_statuses": []string{"READY", "ACTIVE"}}}
 	resp, raw := daemontest.PostJSON(t, server, issueSyncEndpoint(p.ID, "twenty", "enable"), body)
 	require.Equal(t, 200, resp.StatusCode, string(raw))
@@ -171,17 +171,17 @@ func TestTwentyEnableCustomStatusMappings(t *testing.T) {
 func TestTwentyEnableRejectsEmptyStatusMappings(t *testing.T) {
 	for _, key := range []string{"closed_status", "open_status"} {
 		t.Run(key, func(t *testing.T) {
-			d := openTestDB(t)
-			p, err := d.db.CreateProject(t.Context(), "example-project")
+			d := daemontest.OpenTestDB(t)
+			p, err := d.Db.CreateProject(t.Context(), "example-project")
 			require.NoError(t, err)
 			f := newLifecycleTwentyFetcher()
 			f.schema.StatusOptions = []string{"TODO", "IN_PROGRESS", "DONE", "READY"}
-			server := daemontest.StartTestServer(t, httpd.Config{DB: d.db, TwentySyncFetcher: f})
+			server := daemontest.StartTestServer(t, httpd.Config{DB: d.Db, TwentySyncFetcher: f})
 			body := map[string]any{"status_sync": "two-way", "config": map[string]any{"open_status": "READY", "open_statuses": []string{"TODO", "IN_PROGRESS", "READY"}}}
 			resp, raw := daemontest.PostJSON(t, server, issueSyncEndpoint(p.ID, "twenty", "enable"), body)
 			require.Equal(t, 200, resp.StatusCode, string(raw))
 
-			before, err := d.db.IssueSyncBindingByProject(t.Context(), p.ID)
+			before, err := d.Db.IssueSyncBindingByProject(t.Context(), p.ID)
 			require.NoError(t, err)
 			fetchCalls := f.calls.Load()
 
@@ -190,7 +190,7 @@ func TestTwentyEnableRejectsEmptyStatusMappings(t *testing.T) {
 			require.Contains(t, string(raw), "nonempty")
 			require.Equal(t, fetchCalls, f.calls.Load())
 
-			after, err := d.db.IssueSyncBindingByProject(t.Context(), p.ID)
+			after, err := d.Db.IssueSyncBindingByProject(t.Context(), p.ID)
 			require.NoError(t, err)
 			require.Equal(t, before.Config, after.Config)
 		})
@@ -198,37 +198,37 @@ func TestTwentyEnableRejectsEmptyStatusMappings(t *testing.T) {
 }
 
 func TestTwentyEnablePreservesOnlyOutboundStatusCursor(t *testing.T) {
-	d := openTestDB(t)
-	p, err := d.db.CreateProject(t.Context(), "example-project")
+	d := daemontest.OpenTestDB(t)
+	p, err := d.Db.CreateProject(t.Context(), "example-project")
 	require.NoError(t, err)
 	f := newLifecycleTwentyFetcher()
-	server := daemontest.StartTestServer(t, httpd.Config{DB: d.db, TwentySyncFetcher: f})
+	server := daemontest.StartTestServer(t, httpd.Config{DB: d.Db, TwentySyncFetcher: f})
 	resp, raw := daemontest.PostJSON(t, server, issueSyncEndpoint(p.ID, "twenty", "enable"), map[string]any{})
 	require.Equal(t, 200, resp.StatusCode, string(raw))
 	resp, raw = daemontest.PostJSON(t, server, issueSyncEndpoint(p.ID, "twenty", "once"), map[string]any{})
 	require.Equal(t, 200, resp.StatusCode, string(raw))
-	before, err := d.db.IssueSyncBindingByProject(t.Context(), p.ID)
+	before, err := d.Db.IssueSyncBindingByProject(t.Context(), p.ID)
 	require.NoError(t, err)
 	require.NotNil(t, before.LastCursorAt)
 	resp, raw = daemontest.PostJSON(t, server, issueSyncEndpoint(p.ID, "twenty", "enable"), map[string]any{"status_sync": "two-way", "config": map[string]any{"open_status": "IN_PROGRESS"}})
 	require.Equal(t, 200, resp.StatusCode, string(raw))
-	after, err := d.db.IssueSyncBindingByProject(t.Context(), p.ID)
+	after, err := d.Db.IssueSyncBindingByProject(t.Context(), p.ID)
 	require.NoError(t, err)
 	require.Equal(t, before.LastCursorAt, after.LastCursorAt)
 	f.schema.StatusOptions = []string{"TODO", "IN_PROGRESS", "COMPLETE"}
 	resp, raw = daemontest.PostJSON(t, server, issueSyncEndpoint(p.ID, "twenty", "enable"), map[string]any{"config": map[string]any{"closed_status": "COMPLETE"}})
 	require.Equal(t, 200, resp.StatusCode, string(raw))
-	after, err = d.db.IssueSyncBindingByProject(t.Context(), p.ID)
+	after, err = d.Db.IssueSyncBindingByProject(t.Context(), p.ID)
 	require.NoError(t, err)
 	require.Nil(t, after.LastCursorAt)
 }
 
 func TestTwentyEnableConcurrentBindingChangeIsFenced(t *testing.T) {
-	d := openTestDB(t)
-	p, err := d.db.CreateProject(t.Context(), "example-project")
+	d := daemontest.OpenTestDB(t)
+	p, err := d.Db.CreateProject(t.Context(), "example-project")
 	require.NoError(t, err)
 	f := newLifecycleTwentyFetcher()
-	server := daemontest.StartTestServer(t, httpd.Config{DB: d.db, TwentySyncFetcher: f})
+	server := daemontest.StartTestServer(t, httpd.Config{DB: d.Db, TwentySyncFetcher: f})
 	resp, raw := daemontest.PostJSON(t, server, issueSyncEndpoint(p.ID, "twenty", "enable"), map[string]any{})
 	require.Equal(t, 200, resp.StatusCode, string(raw))
 	var calls atomic.Int32
@@ -236,14 +236,14 @@ func TestTwentyEnableConcurrentBindingChangeIsFenced(t *testing.T) {
 		if calls.Add(1) != 1 {
 			return
 		}
-		b, err := d.db.IssueSyncBindingByProject(t.Context(), p.ID)
+		b, err := d.Db.IssueSyncBindingByProject(t.Context(), p.ID)
 		require.NoError(t, err)
-		_, err = d.db.UpsertIssueSyncBinding(t.Context(), db.UpsertIssueSyncBindingParams{ProjectID: p.ID, Provider: b.Provider, SourceKey: b.SourceKey, RemoteID: b.RemoteID, DisplayName: b.DisplayName, Config: b.Config, IntervalSeconds: 17})
+		_, err = d.Db.UpsertIssueSyncBinding(t.Context(), db.UpsertIssueSyncBindingParams{ProjectID: p.ID, Provider: b.Provider, SourceKey: b.SourceKey, RemoteID: b.RemoteID, DisplayName: b.DisplayName, Config: b.Config, IntervalSeconds: 17})
 		require.NoError(t, err)
 	}
 	resp, raw = daemontest.PostJSON(t, server, issueSyncEndpoint(p.ID, "twenty", "enable"), map[string]any{"interval": "2m"})
 	require.Equal(t, 409, resp.StatusCode, string(raw))
-	b, err := d.db.IssueSyncBindingByProject(t.Context(), p.ID)
+	b, err := d.Db.IssueSyncBindingByProject(t.Context(), p.ID)
 	require.NoError(t, err)
 	require.Equal(t, 17, b.IntervalSeconds)
 }
