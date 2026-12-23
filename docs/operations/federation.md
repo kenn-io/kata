@@ -1,7 +1,7 @@
 ---
 title: Federation
 description: Configure and operate trusted Kata hub-and-spoke federation across SQLite or PostgreSQL daemons.
-last_edited: 2026-12-22
+last_edited: 2026-12-23
 ---
 
 # Federation
@@ -69,8 +69,6 @@ Roles apply to a single project, not an entire daemon.
 
 You can move an issue and its active descendants between projects on the same
 hub:
-
-The examples use `--dry-run` from unreleased main. On Kata 0.27.0, use `--dry`.
 
 ```sh
 kata move intake-project#abc4 repository-project --dry-run

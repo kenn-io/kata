@@ -100,6 +100,8 @@ var storageScenarios = []scenario{
 	{name: "recurring delivery evidence", runWithBackend: checkRecurringDeliveryEvidence},
 	{name: "attachment close evidence", methods: []string{"CloseIssueGuarded", "PatchIssueMetadata", "EventsByUIDs"}, run: checkAttachmentCloseEvidence},
 	{name: "close verification fence", methods: []string{"CloseIssueGuarded", "PatchIssueMetadata", "CreateComment", "SoftDeleteIssue", "PurgeIssue", "PurgeResetCheck", "MoveIssueProject", "RewriteAuthorIdentity", "CreateLinkAndEvent", "AddLabel", "EnableProjectFederation", "IngestFederationEvents"}, run: checkCloseVerificationFence},
+	{name: "search paths", methods: []string{"CreateProject", "CreateIssue", "CreateComment", "SearchFTS", "SearchFTSAny"}, run: checkSearchPaths},
+	{name: "search CJK", methods: []string{"CreateProject", "CreateIssue", "CreateComment", "CloseIssue", "SearchFTS"}, runWithBackend: checkSearchCJK},
 	{name: "search tokenizer words", methods: []string{"CreateProject", "CreateIssue", "SearchFTS", "SearchFTSAny"}, runWithBackend: checkSearchTokenizerWords},
 	{name: "cron definition versions", methods: []string{"ListCronJobVersions", "ListCronWorkflowVersions"}, run: checkCronDefinitionVersions},
 	{name: "cron definition versions snapshots", run: checkCronDefinitionVersionsSnapshots},
@@ -149,6 +151,7 @@ var storageScenarios = []scenario{
 	{name: "IssuePublishDisabledAdoption", runWithBackend: checkIssuePublishDisabledAdoption},
 
 	{name: "IssuePublishAttach", runWithBackend: checkIssuePublishAttach},
+	{name: "IssuePublishRemoteClose", runWithBackend: checkIssuePublishRemoteClose},
 	{name: "IssuePublishFederatedMove", runWithBackend: checkIssuePublishFederatedMove},
 	{name: "IssuePublishUnrelatedFederatedEdit", runWithBackend: checkIssuePublishUnrelatedFederatedEdit},
 	{name: "IssuePublishLegacyAliasCollision", runWithBackend: checkIssuePublishLegacyAliasCollision},
@@ -556,6 +559,7 @@ var storageScenarios = []scenario{
 	{name: "issue status settings keep content cursor", methods: []string{"CreateProject", "UpsertIssueSyncBinding"}, run: checkIssueStatusSettingsKeepContentCursor},
 	{name: "issue status page isolates invalid mapping", methods: []string{"CreateProject", "CreateIssue", "ClaimIssueSyncBinding", "UpsertIssueSyncBinding", "UpsertImportMapping"}, run: checkIssueStatusPageIsolatesInvalidMapping},
 	{name: "issue status claim recovery", methods: []string{"CreateProject", "ClaimIssueSyncBinding", "UpsertIssueSyncBinding", "DisableIssueSyncBinding"}, run: checkIssueStatusClaimRecovery},
+	{name: "external import local activity", methods: []string{"CreateProject", "ImportBatch", "ImportMappingBySource", "IssueByID", "CreateComment", "EditIssueAtomic", "EditIssue", "ReopenIssue"}, run: checkImportLocalActivity},
 	{name: "external import presentation labels stale replay", methods: []string{"CreateProject", "ImportBatch", "ImportMappingBySource", "IssueByID", "LabelsByIssue", "EditIssue"}, run: checkImportPresentationLabelStaleReplay},
 	{name: "external import presentation labels", methods: []string{"CreateProject", "ImportBatch", "ImportMappingBySource", "IssueByID", "LabelsByIssue", "AddLabel", "RemoveLabelAndEvent", "EditIssue"}, run: checkImportPresentationLabels},
 	{
@@ -933,16 +937,16 @@ var storageScenarios = []scenario{
 	{
 		name: "issue relationships",
 		methods: []string{
-			"CreateIssue", "CreateLink", "CreateProject", "RelationshipsByIssues",
-			"RemoveProject", "SoftDeleteIssue",
+			"CreateIssue", "CreateLink", "CreateProject", "LinkedChildrenByIssues", "LinkedIssuesByIDs",
+			"RelationshipsByIssues", "RemoveProject", "SoftDeleteIssue",
 		},
 		run: checkIssueRelationships,
 	},
 	{
 		name: "restricted relationship reads",
 		methods: []string{
-			"ChildrenOfIssue", "CreateIssue", "CreateLink", "CreateProject", "ParentShortIDsByIssues",
-			"ReadyIssues", "ReadyIssuesGlobal", "RelationshipsByIssues",
+			"ChildrenOfIssue", "CreateIssue", "CreateLink", "CreateProject", "LinkedChildrenByIssues",
+			"LinkedIssuesByIDs", "ParentShortIDsByIssues", "ReadyIssues", "ReadyIssuesGlobal", "RelationshipsByIssues",
 		},
 		run: checkRestrictedRelationshipReads,
 	},
@@ -991,6 +995,11 @@ var storageScenarios = []scenario{
 		name:    "legacy attention recurrence",
 		methods: []string{"CreateProject", "CreateIssue", "CreateRecurrence", "CreateRecurrenceForIssue", "PatchRecurrence", "MaterializeNext", "IssueByID"},
 		run:     checkLegacyAttentionRecurrence,
+	},
+	{
+		name:    "reclosing an earlier occurrence",
+		methods: []string{"CreateProject", "CreateIssue", "CreateRecurrenceForIssue", "CloseIssueWithEvents", "ReopenIssue", "PatchRecurrence", "GetRecurrenceByID", "ListRecurrencesByProject", "IssueByUID", "ListIssues"},
+		run:     checkReclosingEarlierOccurrence,
 	},
 	{
 		name: "recurrences",
@@ -1434,6 +1443,11 @@ var storageScenarios = []scenario{
 			"ImportBatch", "ImportMappingBySource", "IssueByID",
 		},
 		run: checkExternalImportAssignmentExpiry,
+	},
+	{
+		name:    "github local activity",
+		methods: []string{"CreateProject", "ImportBatch", "ImportMappingBySource", "IssueByID", "CreateComment", "AddLabel", "CommentsByIssue", "LabelsByIssue", "EventsAfter", "ClaimOwner", "CloseIssue", "ReopenIssue", "EditIssueAtomic"},
+		run:     checkGitHubLocalActivity,
 	},
 	{
 		name: "external import source owns owner",

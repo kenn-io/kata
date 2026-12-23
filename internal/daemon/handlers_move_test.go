@@ -743,7 +743,7 @@ func TestMoveIssueWakesLiveFormerProjectStream(t *testing.T) {
 	framer := newSSEFramer(response.Body)
 	initial, ok := framer.Next(t, 2*time.Second)
 	require.True(t, ok, "initial source event must finish draining before the move")
-	require.Equal(t, "issue.created", initial.event)
+	require.Equal(t, "issue.created", initial.Event)
 
 	// A global wakeup may cover unrelated data, but the durable project filter
 	// must still omit that event from this source stream.
@@ -757,9 +757,9 @@ func TestMoveIssueWakesLiveFormerProjectStream(t *testing.T) {
 	require.Equal(t, http.StatusOK, moved.StatusCode, string(raw))
 	frame, ok := framer.Next(t, 2*time.Second)
 	require.True(t, ok, "former-project live stream must observe the move without another source mutation")
-	require.Equal(t, "issue.moved", frame.event)
-	require.Contains(t, frame.data, issue.UID)
-	require.NotContains(t, frame.data, unrelated.UID)
+	require.Equal(t, "issue.moved", frame.Event)
+	require.Contains(t, frame.Data, issue.UID)
+	require.NotContains(t, frame.Data, unrelated.UID)
 }
 
 type projectEventReadCounter struct {
@@ -790,7 +790,7 @@ func TestProjectStreamIgnoresUnrelatedEventWakeups(t *testing.T) {
 	framer := newSSEFramer(response.Body)
 	initial, ok := framer.Next(t, 2*time.Second)
 	require.True(t, ok)
-	require.Equal(t, "issue.created", initial.event)
+	require.Equal(t, "issue.created", initial.Event)
 	before := counter.reads.Load()
 
 	_, foreign, err := env.DB.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: target.ID, Title: "unrelated", Author: "tester"})
@@ -802,8 +802,8 @@ func TestProjectStreamIgnoresUnrelatedEventWakeups(t *testing.T) {
 	require.Equal(t, http.StatusOK, own.StatusCode, string(raw))
 	frame, ok := framer.Next(t, 2*time.Second)
 	require.True(t, ok, "source stream must remain available for its own events")
-	require.Equal(t, "issue.created", frame.event)
-	require.Contains(t, frame.data, "source update")
+	require.Equal(t, "issue.created", frame.Event)
+	require.Contains(t, frame.Data, "source update")
 	require.Equal(t, int64(1), counter.reads.Load()-before, "unrelated wakeups must not trigger durable source-event reads")
 }
 

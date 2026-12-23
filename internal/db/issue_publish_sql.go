@@ -368,8 +368,25 @@ func (a IssuePublicationSQL) AttachIssuePublication(ctx context.Context, in Issu
 			return err
 		}
 		if !found {
-			if _, err = tx.ExecContext(ctx, `INSERT INTO import_mappings(source,external_id,object_type,project_id,issue_id,source_updated_at) VALUES($1,$2,'issue',$3,$4,$5) ON CONFLICT(source,external_id,object_type,project_id) DO NOTHING`,
-				b.SourceKey, remote.ExternalID, g.ProjectID, g.IssueID, publishedSourceVersion(p, issue, remote)); err != nil {
+			// A retry may read edits made since creation. Compare the first import
+			// against the text we sent while we can still recover it.
+			if p != nil && p.ContentRevision == issue.ContentRevision && remote.SourceSnapshot != nil && remote.SourceSnapshot.Title != nil {
+				snapshot := *remote.SourceSnapshot
+				snapshot.Title, snapshot.Body = &issue.Title, &issue.Body
+				remote.SourceSnapshot = &snapshot
+			}
+			// The object was created open, so its close is a change to import.
+			// Observation-only providers leave the status unobserved below.
+			if p != nil && !remote.ObservationOnly && remote.Status == "closed" && issue.Status == "open" {
+				snapshot := SourceSnapshot{}
+				if remote.SourceSnapshot != nil {
+					snapshot = *remote.SourceSnapshot
+				}
+				snapshot.ClosedBeforeAttach, snapshot.State = true, nil
+				remote.SourceSnapshot = &snapshot
+			}
+			if _, err = tx.ExecContext(ctx, `INSERT INTO import_mappings(source,external_id,object_type,project_id,issue_id,source_updated_at,source_snapshot) VALUES($1,$2,'issue',$3,$4,$5,$6) ON CONFLICT(source,external_id,object_type,project_id) DO NOTHING`,
+				b.SourceKey, remote.ExternalID, g.ProjectID, g.IssueID, publishedSourceVersion(p, issue, remote), remote.SourceSnapshot); err != nil {
 				return err
 			}
 			if mapping, err = a.MappingBySource(ctx, tx, g.ProjectID, b.SourceKey, remote.ExternalID); err != nil {

@@ -1,7 +1,7 @@
 ---
 title: CLI reference
 description: Reference Kata's command-line flags, issue relationships, output modes, and administration workflows.
-last_edited: 2026-12-21
+last_edited: 2026-12-23
 ---
 
 # CLI reference
@@ -13,9 +13,9 @@ codes.
 
 ## Preview changes
 
-On unreleased main, use `--dry-run` with `close`, `move`, and the install and
-uninstall commands under `agent-hook` and `agent-hook instructions`. Kata 0.27.0
-uses `--dry`, which still works on main. If you repeat a flag or use both
+Use `--dry-run` (or `--dry`) with `close`, `move`, and the install and
+uninstall commands under `agent-hook` and `agent-hook instructions`. Kata
+0.27.0 and earlier accept only `--dry`. If you repeat a flag or use both
 spellings, all values must agree. For example, `--dry --dry-run=false` exits
 with code 2 before the command runs.
 
@@ -1018,10 +1018,12 @@ successor in an archived project or on a search hit whose row comes from a
 shared server. Older daemons and those callers show the reason alone.
 
 If an issue belongs to a recurrence, `kata show` prints a `repeat:` line with
-the rule, start, timezone, and next occurrence, and `kata show --json` returns
-the same fields under `.recurrence` (`id`, `uid`, `rrule`, `dtstart`,
-`timezone`, `next_occurrence_key`, `revision`). Once the rule is exhausted,
-`next_occurrence_key` is `null`. For an issue with no recurrence, the
+the rule, start, timezone, and next date. The next task appears only
+[once the latest task is closed as done](#resume-a-stopped-series); if
+the latest task was closed for another reason, its line says `stopped` and how
+to resume. `kata show --json` returns the recurrence under `.recurrence` (`id`, `uid`, `rrule`, `dtstart`,
+`timezone`, `next_occurrence_key`, `revision`). A `null`
+`next_occurrence_key` means the rule is used up or the series is stopped. For an issue with no recurrence, the
 `.recurrence` key is absent.
 
 On daemon API `0.28.0` or newer, comments include copyable handles, typed reply
@@ -1118,6 +1120,28 @@ query word. If the first page of a multi-word lexical search finds nothing,
 `Hint: no issue contains every word; search again with fewer words` to stderr,
 even when status or label filters are set. `--quiet` suppresses this hint. JSON
 output adds a `hints` entry with code `every_word_required` and that message.
+
+Search for parts of paths and dotted names in titles, bodies, and comments.
+For example, `session.go` finds `auth/session.go`, and `MenuService` finds
+`com.example.MenuService.save`. The words in `session.go` must be adjacent.
+
+On PostgreSQL, a part of a path or dotted name may not be found after 256 occurrences of a word, past 16,383 words, or in text with too many distinct paths to index their parts. Search for the full path instead.
+
+Lexical search finds Chinese, Japanese, and Korean words inside unspaced text:
+`kata search 登录` finds `修复登录页面崩溃问题`. These limits apply:
+
+- An English word joined to such text isn't found on its own. `API超时` and
+  `超时` find `修复API超时`, but `API` doesn't.
+- In a query word that contains such text, commas, semicolons, and Chinese or
+  Japanese sentence punctuation separate words. `注册，api` searches for `注册`
+  and the whole word `api`. The comma in `1,000元` doesn't separate it.
+- Quotes, brackets, and closing punctuation around a query word are ignored.
+  Other punctuation must match as typed within unspaced text: `C#中` finds
+  `学习C#中文`. Between separate words it is ignored, so
+  `C#中` also finds `C 中`.
+- On SQLite, type accents and the case of non-ASCII letters as they appear in
+  the unspaced text. PostgreSQL ignores both.
+- The duplicate check in `kata create` doesn't look inside unspaced text.
 
 `--status` takes `open`, `closed` or `all`. When you omit it, `kata search` uses
 `[search].default_status` from your config and otherwise searches both statuses;
@@ -1729,6 +1753,23 @@ Kata refuses an issue that parents a recurring cron job, one with
 the job. Put the repeating work under the issue with
 `kata cron job create --parent` instead.
 
+#### Resume a stopped series
+
+Only closing the latest task as done creates the next one. If you close it with
+`--wontfix`, `--duplicate-of`, `--superseded-by`, or `--audit-no-change`, the
+series stops, and the CLI prints a hint on stderr with the missing date and the
+reopen command. JSON output includes the hint in `hints` with code
+`recurrence_stopped`; `--quiet` hides it on stderr. MCP does not return this hint.
+
+To resume a series that stopped, reopen its latest task and close it as done, with
+evidence:
+
+```sh
+kata reopen abc4
+kata close abc4 --done --message "Finished this week's review and recorded the outcome." \
+  --reviewed docs/weekly-review.md
+```
+
 ## Teammate requests
 
 ```sh
@@ -2030,8 +2071,10 @@ an `issue.published` event naming the actor, provider, and remote identity.
 Repeating a completed adoption records nothing. Ordinary imports then manage
 its content using that provider's existing formatting and source-newer rules.
 Publishing does not change the status-sync mode, add a binding, or enable later
-outbound title/body edits. Assignees, labels, comments,
-parents, dates, and custom fields are not copied.
+outbound title/body edits. Priority, assignees, labels, comments,
+parents, dates, and custom fields are not copied. Except on TickTick, later
+imports keep the issue's Kata priority until it changes in the provider, and its
+owner until the provider assigns someone.
 
 If a create response was lost and you edited the native issue while publication
 was in flight, an upstream edit made before adoption is not imported. The local
@@ -2129,9 +2172,10 @@ unknown.
 Notion completion maps to closed/done, and other statuses map to open. Local
 changes update Notion status only through explicit close and reopen events
 accepted while `--status-sync=two-way` is configured; other local fields stay in
-Kata. Equal or older source observations preserve local scalar edits, while
-newer Notion imports can overwrite those fields and clear local priority because
-Notion supplies nil priority. Deletion and archive reconciliation, dates,
+Kata. A field you changed only in Kata keeps your value, and Notion wins when
+both sides change the same field. A local comment or label doesn't block a
+Notion edit or close, and a local priority stays because Notion sync sends none.
+Deletion and archive reconciliation, dates,
 comments, relations, and outbound fields other than status are outside v1. For
 setup, limits, and recovery, see the
 [Notion sync operating guide](../operations/notion-sync.md).
@@ -2431,6 +2475,32 @@ kata projects purge <project> --force --confirm "PURGE <project>" [--reason TEXT
 kata projects detach <alias-identity>
 kata projects rewrite-author [<project>] --from <old-author> --to <new-author>
 ```
+
+In these commands, `<project>`, `<source>`, and `<target>` accept a name, numeric
+ID, or alias. If a number is one project's ID and another project's name, the
+command stops before changing anything and lists both. Pass `id:2` for the
+project whose ID is 2, or `name:2` for the project named `2`:
+
+```text
+project selector "2" is ambiguous: #2 orchard, #5 2; pass id:<ID> or name:<name>
+```
+
+Archived projects count when Kata checks a bare number for this conflict.
+
+The same rules apply to the project you pass to:
+
+- `kata move`, including `--refs-from` targets
+- `kata projects access`
+- `kata cron access`, `kata cron copy --to-project`, and `kata cron` commands
+  that use `--project`
+- `--map-issue` targets in `kata cron import` and `copy`, such as `2#abc4`
+- `kata federation enable <project>` and `kata federation enroll <project>`, as
+  an argument only
+- `kata federation leave`, as an argument or with `--project`
+
+`kata federation enable --project` and `kata federation enroll --project` take a
+literal project name, so `--project 2` means the project named `2`, never the
+project whose ID is 2.
 
 `projects create` creates or returns an active daemon project by name without
 writing workspace files, attaching aliases, or changing `.kata.toml`. Use it for
@@ -3149,7 +3219,8 @@ refreshes, press `Esc`, then `O`. If the issue belongs to a recurrence that
 cannot be read or has stopped, `O` shows a message instead of opening the form.
 An issue that parents a recurring cron job is refused on save, exactly as the
 CLI refuses it. The issue detail shows a `repeats:` line with the rule, the next
-occurrence, and the zone. A recurrence change clears the undo history, because
+date, and the zone. If closing the latest task for a reason other than done
+stopped the series, the line shows how to resume it instead of the next date. A recurrence change clears the undo history, because
 `u` cannot reverse it.
 
 In the issue list, press `v` to toggle between nested and flat views. Nested

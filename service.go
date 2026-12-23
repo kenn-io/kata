@@ -20,6 +20,7 @@ import (
 	"sync"
 	"time"
 
+	"go.kenn.io/kata/internal/api"
 	clientpkg "go.kenn.io/kata/internal/client"
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/daemon"
@@ -863,11 +864,11 @@ func (s *Service) serveHTTP(w http.ResponseWriter, r *http.Request) {
 	s.mu.Unlock()
 	defer s.handlerWG.Done()
 
-	requestCtx, cancel := context.WithCancel(r.Context())
-	stopLifetimeCancel := context.AfterFunc(lifetimeCtx, cancel)
+	requestCtx, cancel := context.WithCancelCause(r.Context())
+	stopLifetimeCancel := context.AfterFunc(lifetimeCtx, func() { cancel(api.ErrShuttingDown) })
 	defer func() {
 		stopLifetimeCancel()
-		cancel()
+		cancel(nil)
 	}()
 	if principal, ok := principalFromContext(requestCtx); s.hostAccessEnabled && ok {
 		requestCtx = daemon.WithPrincipal(requestCtx, daemon.Principal{

@@ -167,7 +167,7 @@ func TestCronWorkflowArgvSpokeAdmission(t *testing.T) {
 				_, _ = fmt.Fprintf(w, `{"project_id":42,"project_uid":%q,"replay_horizon_event_id":1,"baseline_through_event_id":1}`, project.UID)
 			}))
 			t.Cleanup(hub.Close)
-			credStore.put(project.UID, config.FederationCredential{
+			credStore.Put(project.UID, config.FederationCredential{
 				HubURL: hub.URL, HubProjectID: 42, Token: "hub-tok", Capabilities: "pull,push", AllowInsecure: true,
 			})
 			_, err := env.DB.UpsertFederationBinding(t.Context(), db.FederationBinding{

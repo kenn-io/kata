@@ -565,7 +565,7 @@ func TestNotionRouteAuthority(t *testing.T) {
 		d := openTestDB(t)
 		project, err := d.db.CreateProject(t.Context(), "example-project")
 		require.NoError(t, err)
-		server := daemon.NewServer(daemon.ServerConfig{DB: d.db, HostAccess: commentProjectHostAccess{deniedProjectID: project.ID}, NotionSyncFetcher: newLifecycleNotionFetcher()})
+		server := daemon.NewServer(daemon.ServerConfig{DB: d.db, HostAccess: commentProjectHostAccess{DeniedProjectID: project.ID}, NotionSyncFetcher: newLifecycleNotionFetcher()})
 		t.Cleanup(func() { _ = server.Close() })
 		ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			server.Handler().ServeHTTP(w, r.WithContext(daemon.WithPrincipal(r.Context(), daemon.Principal{Kind: daemon.PrincipalHost, Actor: "agent", Subject: "example-user"})))

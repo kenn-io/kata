@@ -1,7 +1,7 @@
 ---
 title: Configuration
 description: Reference Kata environment variables, workspace files, daemon settings, authentication, and integrations.
-last_edited: 2026-12-16
+last_edited: 2026-12-23
 ---
 
 # Configuration
@@ -185,7 +185,7 @@ when the candidate session is unchanged. Retrying from another chat with
 different automatic context conflicts; set `KATA_TRANSCRIPT_SESSION_ID` to the
 original session ID and `KATA_TRANSCRIPT_AGENT` to the original agent. If the
 original close turned attachment on with `KATA_CLOSE_TRANSCRIPT_ENABLED`, set
-it again for the retry. Passing `--dry-run` (`--dry` on Kata 0.27.0) validates without writing an event or
+it again for the retry. Passing `--dry-run` (or `--dry`) validates without writing an event or
 attaching persistent provenance.
 
 You can open the session link in the web issue's **Events** history, or
@@ -228,8 +228,8 @@ object as the parsed event stream.
 | `KATA_WEB_LISTEN` | Overrides `[web].listen`, the separate browser listener used with a Unix-socket API. |
 | `KATA_WEB_PUBLIC_ORIGIN` | Overrides `[web].public_origin`, the exact root browser origin. Non-loopback plain HTTP requires private-network trust. |
 | `KATA_MCP_ENABLED` | Overrides `[mcp].enabled`. Takes a boolean; an invalid value stops startup. |
-| `KATA_AGENT_LINE_WIDTH` | Overrides `[agent_output].line_width` for `kata show --agent`. See [Agent output layout](#agent-output-layout). |
-| `KATA_AGENT_INDEX_THRESHOLD` | Overrides `[agent_output].index_threshold` for `kata show --agent`. See [Agent output layout](#agent-output-layout). |
+| `KATA_AGENT_LINE_WIDTH` | Overrides `[agent_output].line_width` for `kata show --agent`, `kata next --full --agent`, and `kata brief --agent`. See [Agent output layout](#agent-output-layout). |
+| `KATA_AGENT_INDEX_THRESHOLD` | Overrides `[agent_output].index_threshold` for `kata show --agent`, `kata next --full --agent`, and `kata brief --agent`. See [Agent output layout](#agent-output-layout). |
 | `KATA_MCP_ACTOR` | Overrides `[mcp].actor`, the actor for daemon MCP mutations. |
 | `KATA_MCP_ALL_PROJECTS` | Overrides `[mcp].all_projects`. Takes a boolean; an invalid value stops startup. |
 | `KATA_MCP_PROJECTS` | Overrides `[mcp].projects` with comma-separated project names. Names are trimmed and resolve at startup. Missing or archived listed projects disable `/mcp` (503, reason logged); REST and the web UI keep serving. Create or restore the project, then restart. |
@@ -592,8 +592,9 @@ common config parsing.
 
 ## Agent output layout
 
-`kata show --agent` and `kata next --full --agent` print the whole issue in one
-output. Two client settings shape it for the agent harness that reads it:
+`kata show --agent`, `kata next --full --agent`, and `kata brief --agent` print
+the whole issue in one output. Two client settings shape it for the agent
+harness that reads it:
 
 ```toml
 [agent_output]

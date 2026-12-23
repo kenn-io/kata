@@ -17,6 +17,7 @@ func TestPublishRoundTrip(t *testing.T) {
 	creates := 0
 
 	store, b, f := newRunnerFixture(t, "one-way")
+	f.row.Priority = 1
 	f.server.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodPost && r.URL.Path == "/api/v1/tasks" {
 			creates++
@@ -27,7 +28,7 @@ func TestPublishRoundTrip(t *testing.T) {
 	})
 	adapter := NewAdapter(store, f.client())
 
-	native, _, err := store.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: b.ProjectID, Title: "Native", Body: "Body", Author: "worker"})
+	native, _, err := store.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: b.ProjectID, Title: "Native", Body: "Body", Author: "worker", Priority: new(int64(1)), Owner: new("alice")})
 	require.NoError(t, err)
 	now := time.Now().UTC()
 	publisher := issuesync.NewPublisher(issuesync.PublisherConfig{Store: store, Adapter: adapter, Clock: func() time.Time { return now }})
@@ -56,6 +57,8 @@ func TestPublishRoundTrip(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, native.UID, updated.UID)
 	require.Contains(t, updated.Title, "Upstream edit")
+	require.Equal(t, native.Priority, updated.Priority)
+	require.Equal(t, native.Owner, updated.Owner)
 }
 
 // Contract: a title or body edited in Kata while the create is in flight stays

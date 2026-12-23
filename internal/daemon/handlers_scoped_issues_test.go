@@ -1073,8 +1073,8 @@ func TestIssueScopedSSELiveResetsWhenHiddenBlockerChangesReadiness(t *testing.T)
 
 	reset, ok := framer.Next(t, 2*time.Second)
 	require.True(t, ok, "hidden blocker close should produce a terminal refresh signal")
-	require.Equal(t, "sync.reset_required", reset.event)
-	require.NotContains(t, reset.data, outside.UID)
+	require.Equal(t, "sync.reset_required", reset.Event)
+	require.NotContains(t, reset.Data, outside.UID)
 }
 
 func uiIssueUIDs(issues []db.UIIssue) []string {
