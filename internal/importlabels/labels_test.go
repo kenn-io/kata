@@ -61,3 +61,12 @@ func TestAppendNormalizedPreservesDistinctUnicodeLabels(t *testing.T) {
 		t.Fatalf("want seven distinct labels, got %v", got)
 	}
 }
+
+func TestNormalizeDecomposedAccents(t *testing.T) {
+	if Normalize("cafe\u0301") == Normalize("cafe") {
+		t.Error("accented and unaccented labels merged")
+	}
+	if Normalize("Bu\u0308ro") != Normalize("Büro") {
+		t.Error("equivalent spellings of Büro produced different labels")
+	}
+}
