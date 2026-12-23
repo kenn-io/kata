@@ -42,10 +42,13 @@ structure:
 - In non-quiet agent mode, the first token is always `OK` on success or `ERR`
   on failure. Success output goes to stdout, and failures go to stderr with a
   nonzero exit code.
-- `kata daemon status` is the one exception. It always writes its `OK daemon`
+- `kata daemon status` is an exception. It always writes its `OK daemon`
   report to stdout, and if the selected daemon is not ready, it also writes an
   `ERR status` line to stderr and exits nonzero. Check its exit code rather
   than its first token to tell whether the daemon is ready.
+- `kata docbank attachments add` and `kata federation rebind --all` are also
+  exceptions. If any item fails, they still write the per-item rows to stdout,
+  but with no `OK` line. The `ERR` line goes to stderr with a nonzero exit code.
 - The second token names the command or record kind, such as `create`,
   `comment`, `list`, `show`, or `event`. You see the literal `kata` only on a
   top-level parse error before a subcommand runs.
