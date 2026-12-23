@@ -155,7 +155,7 @@ func resolveProjectIDAndNameForRef(
 	if !errors.As(err, &cliErr) || cliErr.Kind != kindNotFound {
 		return 0, "", err
 	}
-	project, err := resolveProjectSelectorIncludingArchived(a, refProjectName)
+	project, err := resolveArchivedRefProject(a, refProjectName)
 	if err != nil {
 		return 0, "", err
 	}

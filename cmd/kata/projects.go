@@ -579,6 +579,18 @@ func resolveProjectSelectorIncludingArchived(a daemonAPI, selector string) (proj
 	return resolveProjectSelectorFromRefs(selector, projects)
 }
 
+func resolveArchivedRefProject(a daemonAPI, name string) (projectRef, error) {
+	projects, err := loadProjectRefsIncludingArchived(a)
+	if err != nil {
+		return projectRef{}, err
+	}
+	matcher := projectMatchesSelector
+	if _, err := strconv.ParseInt(name, 10, 64); err == nil {
+		matcher = projectNameExact
+	}
+	return matchProjectName(name, projects, true, matcher)
+}
+
 func resolveActiveProjectFromRefs(selector string, projects []projectRef) (projectRef, error) {
 	return matchProjectSelector(selector, projects, false)
 }
@@ -623,6 +635,10 @@ func matchProjectSelector(selector string, projects []projectRef, includeArchive
 	if name, ok := strings.CutPrefix(selector, "name:"); ok {
 		matcher = func(project projectRef, _ string) bool { return projectNameExact(project, name) }
 	}
+	return matchProjectName(selector, projects, includeArchived, matcher)
+}
+
+func matchProjectName(selector string, projects []projectRef, includeArchived bool, matcher projectSelectorMatcher) (projectRef, error) {
 	if match, ok, err := uniqueProjectMatch(selector, projects, func(project projectRef, value string) bool {
 		return (includeArchived || project.DeletedAt == nil) && matcher(project, value)
 	}); err != nil {
