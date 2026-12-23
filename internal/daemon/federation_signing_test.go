@@ -417,7 +417,7 @@ func TestFederationIngressServesMemberPastSixteenConnections(t *testing.T) {
 	t.Cleanup(func() { _ = verifier.Close() })
 	verifier.SkipStartupForTest()
 	reads := newFederationReadProbe(env.DB)
-	srv := daemon.NewServer(daemon.ServerConfig{DB: reads.storage(), FederationSigning: verifier})
+	srv := daemon.NewServer(daemon.ServerConfig{DB: reads.HubStore(), FederationSigning: verifier})
 	t.Cleanup(func() { _ = srv.Close() })
 	listener, err := new(net.ListenConfig).Listen(t.Context(), "tcp", "127.0.0.1:0")
 	require.NoError(t, err)
@@ -450,7 +450,7 @@ func TestFederationIngressServesMemberPastSixteenConnections(t *testing.T) {
 			}
 			polls <- err
 		}()
-		reads.waitForReads(t, i+1)
+		reads.WaitForReads(t, i+1)
 		select {
 		case err := <-polls:
 			t.Fatalf("poll %d answered before the next event: %v", i+1, err)

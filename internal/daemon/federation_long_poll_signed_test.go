@@ -118,7 +118,7 @@ func (f signedPollFixture) serve(t *testing.T, keyLife time.Duration, wakeBus ..
 	}
 	reads := newFederationReadProbe(store)
 	broadcaster := daemon.NewEventBroadcaster()
-	server := daemon.NewServer(daemon.ServerConfig{DB: reads.storage(), FederationSigning: verifier, Broadcaster: broadcaster})
+	server := daemon.NewServer(daemon.ServerConfig{DB: reads.HubStore(), FederationSigning: verifier, Broadcaster: broadcaster})
 	t.Cleanup(func() { require.NoError(t, server.Close()) })
 	ingress, err := server.HandlerFor(daemon.ListenerPolicy{Kind: daemon.ListenerFederation})
 	require.NoError(t, err)
@@ -205,7 +205,7 @@ func TestFederationPollRechecksAuthorizationAfterItsRead(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				h := f.serve(t, 0)
 				cursor := h.cursor(t)
-				h.reads.beforeRead(func(int) error {
+				h.reads.BeforeRead(func(int) error {
 					if err := revocation.revoke(h, t); err != nil {
 						return err
 					}
@@ -234,14 +234,14 @@ func TestFederationPollWaitReturnsSavedPageWhenItExpires(t *testing.T) {
 				h := f.serve(t, 0, bus)
 				cursor := h.cursor(t)
 				done := h.startHeldPoll(t, cursor, "30")
-				reads := h.reads.readsReturned()
-				initial := h.reads.lastResult()
+				reads := h.reads.ReadsReturned()
+				initial := h.reads.LastResult()
 				_, event, err := h.store.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: source.ID, Title: "Other project event", Author: "admin"})
 				require.NoError(t, err)
 				require.NotNil(t, event)
 				require.Greater(t, event.ID, initial.NextAfterID)
 				if tc.slow {
-					h.reads.beforeRead(func(int) error {
+					h.reads.BeforeRead(func(int) error {
 						time.Sleep(31 * time.Second)
 						return h.revokeProjectAccess(t)
 					})
@@ -251,8 +251,8 @@ func TestFederationPollWaitReturnsSavedPageWhenItExpires(t *testing.T) {
 					time.Sleep(31 * time.Second)
 				}
 				synctest.Wait()
-				require.Equal(t, reads+1, h.reads.readsReturned())
-				assert.Greater(t, h.reads.lastResult().NextAfterID, initial.NextAfterID)
+				require.Equal(t, reads+1, h.reads.ReadsReturned())
+				assert.Greater(t, h.reads.LastResult().NextAfterID, initial.NextAfterID)
 				reads++
 				if !tc.slow {
 					require.NoError(t, h.revokeProjectAccess(t))
@@ -263,7 +263,7 @@ func TestFederationPollWaitReturnsSavedPageWhenItExpires(t *testing.T) {
 				require.NoError(t, json.Unmarshal(response.Body.Bytes(), &page))
 				assert.Empty(t, page.Events)
 				assert.Equal(t, initial.NextAfterID, page.NextAfterID)
-				assert.Equal(t, reads, h.reads.readsReturned(), "the timeout must not read again")
+				assert.Equal(t, reads, h.reads.ReadsReturned(), "the timeout must not read again")
 				// The next poll authorizes and reads from the returned cursor.
 				response = h.send(h.request(t, page.NextAfterID, ""))
 				assert.Equal(t, http.StatusNotFound, response.Code, response.Body.String())
@@ -277,8 +277,8 @@ func TestFederationPollWaitEndsBeforeTheRequestDeadlineAfterASlowRead(t *testing
 	synctest.Test(t, func(t *testing.T) {
 		h := f.serve(t, 0)
 		cursor := h.cursor(t)
-		slowRead := h.reads.readsReturned() + 1
-		h.reads.beforeRead(func(read int) error {
+		slowRead := h.reads.ReadsReturned() + 1
+		h.reads.BeforeRead(func(read int) error {
 			if read == slowRead {
 				time.Sleep(46 * time.Second)
 				return h.revokeProjectAccess(t)
@@ -304,7 +304,7 @@ func TestFederationPollWaitRejectsARetiredSigningKey(t *testing.T) {
 			h := f.serve(t, 20*time.Second)
 			cursor := h.cursor(t)
 			h.commit(t, canary, false)
-			h.reads.beforeRead(func(int) error { time.Sleep(25 * time.Second); return nil })
+			h.reads.BeforeRead(func(int) error { time.Sleep(25 * time.Second); return nil })
 			response := h.send(h.request(t, cursor, "0"))
 			assert.Equal(t, http.StatusUnauthorized, response.Code, response.Body.String())
 			assert.NotContains(t, response.Body.String(), canary)
@@ -319,7 +319,7 @@ func TestFederationPollWaitRejectsARetiredSigningKey(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				h := f.serve(t, 20*time.Second)
 				done := h.startHeldPoll(t, h.cursor(t), "30")
-				reads := h.reads.readsReturned()
+				reads := h.reads.ReadsReturned()
 				time.Sleep(25 * time.Second)
 				h.commit(t, canary, tc.wake)
 				response := <-done
@@ -328,12 +328,12 @@ func TestFederationPollWaitRejectsARetiredSigningKey(t *testing.T) {
 					var page pollBodyForTest
 					require.NoError(t, json.Unmarshal(response.Body.Bytes(), &page))
 					assert.Empty(t, page.Events)
-					assert.Equal(t, reads, h.reads.readsReturned())
+					assert.Equal(t, reads, h.reads.ReadsReturned())
 					response = h.send(h.request(t, page.NextAfterID, ""))
 				}
 				assert.Equal(t, http.StatusUnauthorized, response.Code, response.Body.String())
 				assert.NotContains(t, response.Body.String(), canary)
-				assert.Equal(t, reads, h.reads.readsReturned())
+				assert.Equal(t, reads, h.reads.ReadsReturned())
 			})
 		})
 	}
@@ -344,8 +344,8 @@ func TestFederationPollWaitRejectsARetiredSigningKey(t *testing.T) {
 			done := h.startHeldPoll(t, h.cursor(t), "30")
 			// The poll passes its recheck when it wakes, then its read waits
 			// past the key's deadline before taking its snapshot.
-			slowRead := h.reads.readsReturned() + 1
-			h.reads.beforeRead(func(read int) error {
+			slowRead := h.reads.ReadsReturned() + 1
+			h.reads.BeforeRead(func(read int) error {
 				if read == slowRead {
 					time.Sleep(25 * time.Second)
 				}

@@ -2,10 +2,8 @@ package daemon_test
 
 import (
 	"encoding/json"
-	"maps"
 	"net/http"
 	"net/http/httptest"
-	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -749,31 +747,6 @@ func TestImportEndpoint_InvalidImportMapsToValidation(t *testing.T) {
 			assertAPIError(t, resp.StatusCode, body, http.StatusBadRequest, "validation")
 		})
 	}
-}
-
-func importEndpointItem(overrides map[string]any) map[string]any {
-	item := map[string]any{
-		"external_id": "beads-invalid",
-		"title":       "Imported",
-		"body":        "body",
-		"author":      "alice",
-		"status":      "open",
-		"created_at":  "2026-05-01T10:00:00Z",
-		"updated_at":  "2026-05-01T10:00:00Z",
-	}
-	maps.Copy(item, overrides)
-	return item
-}
-
-func importEndpointPath(projectID int64) string {
-	return "/api/v1/projects/" + strconv.FormatInt(projectID, 10) + "/imports"
-}
-
-func createImportTestProject(t *testing.T, env *testenv.Env, _ string, name string) db.Project {
-	t.Helper()
-	p, err := env.DB.CreateProject(t.Context(), name)
-	require.NoError(t, err)
-	return p
 }
 
 // TestImportEndpoint_AcceptsLargeBody guards against regressing to huma's
