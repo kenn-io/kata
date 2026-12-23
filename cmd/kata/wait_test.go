@@ -1129,6 +1129,8 @@ func TestWaitRecheck(t *testing.T) {
 			assert.Equal(t, fmt.Sprintf("OK wait %s reason=closed\nOK wait %s reason=closed\n", a, b), stdout)
 			if !tc.remember {
 				require.GreaterOrEqual(t, readsA.Load(), int32(3))
+			} else {
+				assert.Equal(t, int32(1), readsA.Load())
 			}
 		})
 	}
