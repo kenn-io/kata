@@ -2515,6 +2515,18 @@ exactly the same teams; otherwise, the merge fails with
 can merge into any target. You cannot merge projects that have a federation
 binding or an issue sync binding.
 
+The target also takes over the source's project metadata, including the Inbox
+role, for each key it does not have. If both projects have a key with different
+values, the target keeps its own value and the command prints the source's
+value. With `--json`, compare `source.metadata`, which holds the source's old
+values, with `target.metadata`. A project-wide cron pause, pending cron run
+requests, and the `federation_embedding` setting are never copied; the command
+prints them too.
+
+`--rename-target` and `projects rename` fail with `project_name_exists` if
+another project, active or archived, already has the name. A merge can give the
+target the source's name.
+
 `projects remove` archives a project, which you can reverse with `restore`. Its
 name stays reserved while it is archived. If you pass an archived project's name
 or ID to `projects show`, Kata reports that it is archived and names the

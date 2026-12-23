@@ -199,6 +199,15 @@ func (d *Store) IsFederationRetainedProject(ctx context.Context, uid string) (bo
 	return db.IsFederationRetainedProject(ctx, d, uid)
 }
 
+// projectNameError names a taken project name in place of the raw constraint
+// error. projects.name is the only UNIQUE column a rename writes.
+func projectNameError(err error) error {
+	if isUniqueConstraint(err) {
+		return db.ErrProjectNameExists
+	}
+	return err
+}
+
 // RenameProject updates a project's canonical name without changing aliases or
 // issue numbering.
 func (d *Store) RenameProject(ctx context.Context, id int64, name string) (db.Project, error) {
@@ -235,7 +244,7 @@ func (d *Store) renameProject(ctx context.Context, id int64, name, actor string)
 	}
 	res, err := tx.ExecContext(ctx, `UPDATE projects SET name = ? WHERE id = ?`, name, id)
 	if err != nil {
-		return db.Project{}, nil, false, fmt.Errorf("rename project: %w", err)
+		return db.Project{}, nil, false, fmt.Errorf("rename project: %w", projectNameError(err))
 	}
 	n, err := res.RowsAffected()
 	if err != nil {

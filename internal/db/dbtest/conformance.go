@@ -1168,6 +1168,11 @@ var storageScenarios = []scenario{
 		run: checkProjectMerge,
 	},
 	{
+		name:    "project merge metadata",
+		methods: []string{"CreateProject", "MergeProjects", "PatchProjectMetadata", "ProjectByID", "SetCronProjectPause"},
+		run:     checkProjectMergeMetadata,
+	},
+	{
 		name: "active projection exports",
 		methods: []string{
 			"AddLabel", "AttachAlias", "CreateComment", "CreateIssue", "CreateLink", "CreateProject",

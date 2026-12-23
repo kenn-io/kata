@@ -50,14 +50,30 @@ func activeProjectByID(ctx context.Context, store db.Storage, id int64) (db.Proj
 // the caller cannot read exists.
 func archivedProjectError(ctx context.Context, p db.Project) error {
 	plain := api.NewError(404, "project_not_found", "project not found", "", nil)
-	if !canSeeArchived(ctx, p) {
+	if !canSeeProject(ctx, p) {
 		return plain
 	}
 	return api.NewError(404, "project_not_found", "project not found",
 		"project "+p.Name+" is archived; run 'kata projects restore "+p.Name+"' to bring it back", nil)
 }
 
-func canSeeArchived(ctx context.Context, p db.Project) bool {
+// projectNameExistsError reports a rename to a taken name. It identifies the
+// project that holds the name only to a caller who may read that project.
+func projectNameExistsError(ctx context.Context, store db.Storage, name string) error {
+	owner, hint := "another project", ""
+	p, err := store.ProjectByNameIncludingArchived(ctx, name)
+	if err == nil && canSeeProject(ctx, p) {
+		owner = fmt.Sprintf("project #%d", p.ID)
+		if p.DeletedAt != nil {
+			owner = "archived " + owner
+			hint = "an archived project keeps its name until it is purged; pick a different name"
+		}
+	}
+	return api.NewError(409, "project_name_exists",
+		fmt.Sprintf("project name %q is already used by %s", name, owner), hint, nil)
+}
+
+func canSeeProject(ctx context.Context, p db.Project) bool {
 	if authorizeProjectTarget(ctx, p.UID) != nil {
 		return false
 	}
@@ -373,6 +389,9 @@ func registerProjectsHandlers(humaAPI huma.API, cfg ServerConfig) {
 				"source and target have overlapping import mappings",
 				"resolve import mapping collisions before merging", map[string]any{"mappings": mappingCollision.Mappings})
 		}
+		if errors.Is(err, db.ErrProjectNameExists) {
+			return nil, projectNameExistsError(ctx, cfg.DB, targetName)
+		}
 		if errors.Is(err, db.ErrProjectMergeArchivedSource) {
 			return nil, api.NewError(409, "project_merge_archived_source",
 				"source project is archived", "", nil)
@@ -420,8 +439,8 @@ func registerProjectsHandlers(humaAPI huma.API, cfg ServerConfig) {
 		if err != nil {
 			return nil, internalAPIError(err)
 		}
-		if merged.CronEvent != nil {
-			deliverProjectMutation(cfg, merged.CronEvent)
+		if merged.MetadataEvent != nil {
+			deliverProjectMutation(cfg, merged.MetadataEvent)
 		}
 		deliverProjectMutation(cfg, &merged.Event)
 		cfg.Publish().Reset(in.Body.SourceProjectID, merged.Event.ID)
@@ -624,6 +643,9 @@ func registerProjectsHandlers(humaAPI huma.API, cfg ServerConfig) {
 			return nil, err
 		}
 		p, event, _, err := cfg.DB.RenameProjectAndEvent(ctx, in.ProjectID, name, actor)
+		if errors.Is(err, db.ErrProjectNameExists) {
+			return nil, projectNameExistsError(ctx, cfg.DB, name)
+		}
 		if errors.Is(err, db.ErrNotFound) {
 			return nil, api.NewError(404, "project_not_found", "project not found", "", nil)
 		}
@@ -1001,7 +1023,7 @@ func projectNotInitialized(ctx context.Context, store db.Storage, message, name,
 		if err != nil && !errors.Is(err, db.ErrNotFound) {
 			return internalAPIError(err)
 		}
-		if err == nil && project.DeletedAt != nil && canSeeArchived(ctx, project) {
+		if err == nil && project.DeletedAt != nil && canSeeProject(ctx, project) {
 			hint = fmt.Sprintf(`run "kata projects restore %d"`, project.ID)
 			if initCommand != "" {
 				hint += fmt.Sprintf(`, then %s in this workspace`, initCommand)

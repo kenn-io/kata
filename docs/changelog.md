@@ -37,6 +37,12 @@ All notable changes to kata, grouped by release. Versioned releases start with
   newer version, that version can replace them. Todoist title and label changes
   arrive even when Todoist reports no update time. See
   [schema 67](development/postgres-migrations.md#schema-67-import-owner-snapshots).
+- Keep the source project's metadata, including the Inbox role, when you run
+  `kata projects merge`. The target keeps its own value when both projects have
+  a key, and the command prints the value it dropped. `--rename-target` now
+  accepts the source's name. Renaming a project to a taken name says which
+  project has it instead of showing a database error. See
+  [Projects](reference/cli.md#projects).
 - **Numbers no longer pick the wrong project.** When a number is one project's
   ID and another's name, commands could change the wrong one.
   `kata projects rename 2 garden` used to rename the project
