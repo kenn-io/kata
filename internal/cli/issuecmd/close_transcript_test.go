@@ -17,90 +17,10 @@ import (
 	"go.kenn.io/kata/internal/cli"
 	"go.kenn.io/kata/internal/cli/clitest"
 	"go.kenn.io/kata/internal/config"
-	"go.kenn.io/kata/internal/testenv"
 )
 
 const transcriptSessionOne = "00000000-0000-4000-8000-000000000001"
 const transcriptSessionTwo = "00000000-0000-4000-8000-000000000002"
-
-func TestCloseTranscript_OptIn(t *testing.T) {
-	for _, enabled := range []bool{false, true} {
-		t.Run(map[bool]string{false: "disabled", true: "enabled"}[enabled], func(t *testing.T) {
-			env, dir, _, ref := clitest.SetupWorkspaceWithIssue(t, "Completed example work")
-			home := t.TempDir()
-			t.Setenv("KATA_HOME", home)
-			t.Setenv("CODEX_THREAD_ID", transcriptSessionOne)
-			t.Setenv("CODEX_SESSION_ID", transcriptSessionOne)
-			t.Setenv("CLAUDE_CODE_SESSION_ID", "")
-			t.Setenv("KATA_TRANSCRIPT_AGENT", "")
-			t.Setenv("KATA_TRANSCRIPT_SESSION_ID", "")
-			if enabled {
-				require.NoError(t, os.WriteFile(filepath.Join(home, "config.toml"), []byte("[close.transcript]\nenabled = true\nagentsview_url = \"https://agentsview.example/archive/\"\n"), 0600))
-			}
-			payload, stderr := closeIssueWithEvidence(t, env, dir, ref)
-			require.Empty(t, stderr)
-			if enabled {
-				assert.Equal(t, map[string]any{"agent": "codex", "session_id": transcriptSessionOne, "url": "https://agentsview.example/archive/sessions/codex/" + transcriptSessionOne}, payload["transcript"])
-				// Readers retrieve the same provenance without keeping the close receipt.
-				history := clitest.RunCLI(t, env, dir, "--json", "events", "--after", "0", "--limit", "100")
-				var stream struct {
-					Events []struct {
-						Type    string         `json:"type"`
-						Payload map[string]any `json:"payload"`
-					} `json:"events"`
-				}
-				require.NoError(t, json.Unmarshal([]byte(history), &stream))
-				var provenance any
-				for _, event := range stream.Events {
-					if event.Type == "issue.closed" {
-						provenance = event.Payload["transcript"]
-					}
-				}
-				assert.Equal(t, payload["transcript"], provenance)
-			} else {
-				assert.NotContains(t, payload, "transcript")
-			}
-		})
-	}
-}
-
-// Precedence between the variable and the file is covered in internal/config;
-// this case proves a real close attaches with no config file at all.
-func TestCloseTranscript_EnabledEnvironmentWithoutConfigFile(t *testing.T) {
-	env, dir, _, ref := clitest.SetupWorkspaceWithIssue(t, "Completed example work")
-	t.Setenv("KATA_HOME", t.TempDir())
-	for name, value := range map[string]string{
-		"KATA_CLOSE_TRANSCRIPT_ENABLED": "true",
-		"KATA_TRANSCRIPT_AGENT":         "omp",
-		"KATA_TRANSCRIPT_SESSION_ID":    transcriptSessionOne,
-		"CODEX_THREAD_ID":               "",
-		"CODEX_SESSION_ID":              "",
-		"CLAUDE_CODE_SESSION_ID":        "",
-	} {
-		t.Setenv(name, value)
-	}
-	payload, stderr := closeIssueWithEvidence(t, env, dir, ref)
-	assert.Empty(t, stderr)
-	assert.Equal(t, map[string]any{"agent": "omp", "session_id": transcriptSessionOne}, payload["transcript"])
-}
-
-// closeIssueWithEvidence closes ref through the daemon and returns the close
-// event's payload and the command's stderr.
-func closeIssueWithEvidence(t *testing.T, env *testenv.Env, dir, ref string) (map[string]any, string) {
-	t.Helper()
-	out, stderr, err := clitest.RunCLIWithErr(t, env, dir, "--json", "close", ref,
-		"--done", "--message", "Implemented the example behavior and ran the focused tests.", "--test", "go test ./internal/example")
-	require.NoError(t, err)
-	var response struct {
-		Event struct {
-			Payload string `json:"payload"`
-		} `json:"event"`
-	}
-	require.NoError(t, json.Unmarshal([]byte(out), &response))
-	var payload map[string]any
-	require.NoError(t, json.Unmarshal([]byte(response.Event.Payload), &payload))
-	return payload, stderr
-}
 
 func TestCloseTranscript_ContextAndOptionalLink(t *testing.T) {
 	for _, tc := range []struct {

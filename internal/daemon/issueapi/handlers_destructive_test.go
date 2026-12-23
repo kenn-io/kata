@@ -2,6 +2,7 @@ package issueapi_test
 
 import (
 	"context"
+	"encoding/json/v2"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -79,6 +80,34 @@ func TestDelete_AcceptsCorrectConfirmAndSoftDeletes(t *testing.T) {
 	// show without include_deleted now 404s.
 	respShow, bs := daemontest.GetStatusBody(t, ts, daemontest.IssueURL(pid, num, ""))
 	require.Equal(t, 404, respShow.StatusCode, string(bs))
+}
+
+func TestDestructiveActionsRecordTheReason(t *testing.T) {
+	const reason = "duplicate of the import task"
+	t.Run("delete", func(t *testing.T) {
+		h, ts, pid, issueID := daemontest.BootstrapProjectWithIssue(t)
+		daemontest.RequireOK(t, daemontest.PostWithHeader(t, ts, daemontest.IssueURL(pid, issueID, "actions/delete"),
+			map[string]string{"X-Kata-Confirm": confirmHeader(t, h, pid, issueID, "DELETE")},
+			map[string]any{"actor": "agent", "reason": reason}))
+		events, err := h.DB().EventsAfter(t.Context(), db.EventsAfterParams{ProjectID: pid, Types: []string{"issue.soft_deleted"}, Limit: 10})
+		require.NoError(t, err)
+		require.Len(t, events, 1)
+		var payload struct {
+			Reason string `json:"reason"`
+		}
+		require.NoError(t, json.Unmarshal([]byte(events[0].Payload), &payload))
+		assert.Equal(t, reason, payload.Reason)
+	})
+	t.Run("purge", func(t *testing.T) {
+		h, ts, pid, issueID := daemontest.BootstrapProjectWithIssue(t)
+		daemontest.RequireOK(t, daemontest.PostWithHeader(t, ts, daemontest.IssueURL(pid, issueID, "actions/purge"),
+			map[string]string{"X-Kata-Confirm": confirmHeader(t, h, pid, issueID, "PURGE")},
+			map[string]any{"actor": "agent", "reason": reason}))
+		var stored *string
+		require.NoError(t, h.DB().QueryRowContext(t.Context(), `SELECT reason FROM purge_log`).Scan(&stored))
+		require.NotNil(t, stored)
+		assert.Equal(t, reason, *stored)
+	})
 }
 
 func TestDelete_RequiresAdministratorToUnbindExternalRootFirst(t *testing.T) {
