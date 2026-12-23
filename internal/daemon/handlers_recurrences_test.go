@@ -843,3 +843,34 @@ func TestPatchRecurrenceLocalFutureRevisionInterleaving(t *testing.T) {
 		})
 	}
 }
+
+func TestRecurrenceWritableSpoke(t *testing.T) {
+	env := testenv.New(t, testenv.WithAuthToken("tok"))
+	p := seedProject(t, env, "spoke-project")
+	rec := seedRecurrence(t, env, p.ID, "FREQ=WEEKLY", "2027-02-01", "UTC", "Weekly review")
+	_, err := env.DB.UpsertFederationBinding(t.Context(), db.FederationBinding{
+		ProjectID: p.ID, Role: db.FederationRoleSpoke, HubURL: "https://daemon.example",
+		HubProjectID: 42, HubProjectUID: p.UID, Enabled: true, PushEnabled: true, Actor: "tester",
+	})
+	require.NoError(t, err)
+
+	path := projectPath(p.ID) + "/recurrences"
+	headers := map[string]string{"Authorization": "Bearer tok", "If-Match": `"rev-1"`}
+	check := func(resp *http.Response, raw []byte) {
+		t.Helper()
+		require.Equalf(t, http.StatusConflict, resp.StatusCode, "%s", raw)
+		var response api.ErrorEnvelope
+		require.NoError(t, json.Unmarshal(raw, &response))
+		assert.Equal(t, "federated_read_only", response.Error.Code)
+		assert.Equal(t, "repeating tasks are set up and changed on the project's owning hub", response.Error.Message)
+		assert.Contains(t, response.Error.Hint, "--daemon <hub-name>")
+	}
+	check(envDoRaw(t, env, http.MethodPost, path, map[string]any{
+		"actor": "tester", "rrule": "FREQ=WEEKLY", "dtstart": "2027-02-01", "timezone": "UTC",
+		"template": map[string]string{"title": "Weekly report"},
+	}, map[string]string{"Authorization": "Bearer tok"}))
+	path += "/" + rec.UID
+	check(envDoRaw(t, env, http.MethodPatch, path, map[string]string{"actor": "tester", "rrule": "FREQ=DAILY"}, headers))
+	resp, raw := envDoRaw(t, env, http.MethodDelete, path+"?actor=tester", nil, headers)
+	require.Equalf(t, http.StatusNoContent, resp.StatusCode, "%s", raw)
+}

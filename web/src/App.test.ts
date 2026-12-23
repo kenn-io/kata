@@ -5552,6 +5552,32 @@ describe('App', () => {
     },
   )
 
+  it('shows where to set up a repeating task on a spoke', async () => {
+    const accepted = recurrenceDeletionSetup()
+    vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
+      const request = requestOf(input, init)
+      if (request.url.endsWith('/health')) return Response.json({ default_timezone: 'UTC' })
+      if (request.method === 'POST' && request.url.includes('/recurrences'))
+        return Response.json(
+          {
+            error: {
+              code: 'federated_read_only',
+              message: 'Use the owning hub',
+              hint: 'Run with --daemon <hub-name>.',
+            },
+          },
+          { status: 409 },
+        )
+      return Response.json(accepted, { headers: { ETag: '"snapshot-1"' } })
+    })
+    render(App)
+    await fireEvent.click(await screen.findByRole('button', { name: 'Repeats…' }))
+    await fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+    expect(
+      await screen.findAllByText('Use the owning hub. Run with --daemon <hub-name>.'),
+    ).toBeTruthy()
+  })
+
   it('omits a client actor from temporary claims in identity mode', async () => {
     history.replaceState(null, '', '/kata?issue=01J00000000000000000000001#direct=1')
     sessionStorage.setItem(

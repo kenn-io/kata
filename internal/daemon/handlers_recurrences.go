@@ -104,6 +104,14 @@ func activeRecurrenceByUID(
 	return rec, nil
 }
 
+func recurrenceWriteError(err error) error {
+	if errors.Is(err, db.ErrFederatedSpokeUnsupported) {
+		return api.NewError(409, "federated_read_only", "repeating tasks are set up and changed on the project's owning hub",
+			owningHubHint, nil)
+	}
+	return federationReadOnlyError(err)
+}
+
 func createRecurrenceHandler(cfg ServerConfig) func(context.Context, *api.CreateRecurrenceRequest) (*api.CreateRecurrenceResponse, error) {
 	return func(ctx context.Context, in *api.CreateRecurrenceRequest) (*api.CreateRecurrenceResponse, error) {
 		actor, err := attributedActor(ctx, in.Body.Actor)
@@ -184,7 +192,7 @@ func createRecurrenceHandler(cfg ServerConfig) func(context.Context, *api.Create
 			return nil, api.NewError(400, "validation", err.Error(), "", nil)
 		}
 		if errors.Is(err, db.ErrFederatedReadOnly) {
-			return nil, federationReadOnlyError(err)
+			return nil, recurrenceWriteError(err)
 		}
 		if err != nil {
 			return nil, internalAPIError(err)
@@ -293,7 +301,7 @@ func patchRecurrenceHandler(cfg ServerConfig) func(context.Context, *api.PatchRe
 			return nil, api.NewError(400, "validation", err.Error(), "", nil)
 		}
 		if errors.Is(err, db.ErrFederatedReadOnly) {
-			return nil, federationReadOnlyError(err)
+			return nil, recurrenceWriteError(err)
 		}
 		if err != nil {
 			return nil, internalAPIError(err)
