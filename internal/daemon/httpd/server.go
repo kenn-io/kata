@@ -424,7 +424,7 @@ func New(cfg Config, register RegisterRoutes) *Server {
 	}
 	humaConfig.OpenAPIPath = "" // Plan 1: no /openapi.json served at runtime; see `kata openapi` + OpenAPIDocument
 	humaConfig.DocsPath = ""
-	humaConfig.Transformers = append(humaConfig.Transformers, api.TransformHumaError, scopedNotificationTransformer(cfg.DB))
+	humaConfig.Transformers = append(humaConfig.Transformers, api.TransformHumaError, omitEventTranscripts, scopedNotificationTransformer(cfg.DB))
 	// Drop DefaultConfig's SchemaLinkTransformer: it rebuilds response structs
 	// via reflection (adding a $schema field), which silently bypasses any
 	// MarshalJSON. Our APIError relies on MarshalJSON to emit the wire-spec
