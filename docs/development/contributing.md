@@ -182,7 +182,7 @@ If another change takes your version, move your marker and any feature minimum c
 
 ### Native agent plugins
 
-The `native-agent-plugins` job in
+The `go-checks` job in
 [test.yml](https://github.com/kenn-io/kata/blob/main/.github/workflows/test.yml)
 installs pinned published packages into a temporary directory and runs the
 native loader and SDK checks. Use the same install and test commands locally.
