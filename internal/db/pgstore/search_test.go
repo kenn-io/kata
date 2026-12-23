@@ -2,6 +2,7 @@ package pgstore_test
 
 import (
 	"context"
+	"strings"
 	"testing"
 
 	"go.kenn.io/kata/internal/db/pgstore/pgstoretest"
@@ -10,6 +11,29 @@ import (
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/pgstore"
 )
+
+func TestSearchFTSPastPositionLimit(t *testing.T) {
+	if testing.Short() {
+		t.Skip("requires isolated PostgreSQL")
+	}
+	ctx := t.Context()
+	store, _ := openConformanceStore(t)
+	t.Cleanup(func() { require.NoError(t, store.Close()) })
+	project, err := store.CreateProject(ctx, "example-project")
+	require.NoError(t, err)
+	body := strings.Repeat("log ", 17_000) + "https://example.com/api/users alpha-beta session of the go"
+	issue, _, err := store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: "log", Body: body, Author: "tester"})
+	require.NoError(t, err)
+	for _, query := range []string{"https://example.com/api/users", "alpha-beta", "session_go"} {
+		t.Run(query, func(t *testing.T) {
+			hits, err := store.SearchFTS(ctx, db.SearchFTSParams{ProjectID: project.ID, Query: query})
+			require.NoError(t, err)
+			require.Len(t, hits, 1)
+			require.Equal(t, issue.ID, hits[0].Issue.ID)
+			require.Equal(t, []string{"body"}, hits[0].MatchedIn)
+		})
+	}
+}
 
 func TestSearchFTSScopeFiltersAndTieBreak(t *testing.T) {
 	if testing.Short() {
@@ -114,4 +138,57 @@ func TestSearchFTS_PunctuationLexemes(t *testing.T) {
 			require.Equal(t, tc.fields, hits[0].MatchedIn)
 		})
 	}
+}
+
+func TestSearchFTSAnyFindsReorderedPunctuatedWords(t *testing.T) {
+	ctx := t.Context()
+	store, _ := openConformanceStore(t)
+	t.Cleanup(func() { require.NoError(t, store.Close()) })
+	project, err := store.CreateProject(ctx, "example-project")
+	require.NoError(t, err)
+	issue, _, err := store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: "alpha beta", Body: "gamma delta", Author: "tester"})
+	require.NoError(t, err)
+	for _, query := range []string{"beta-alpha delta-gamma", "beta/alpha", "delta.gamma"} {
+		hits, err := store.SearchFTSAny(ctx, db.SearchFTSParams{ProjectID: project.ID, Query: query})
+		require.NoError(t, err)
+		require.Len(t, hits, 1, query)
+		require.Equal(t, issue.ID, hits[0].Issue.ID)
+	}
+}
+
+// Building a comment's search vector is most of the cost of matching comments,
+// so a search must read the stored one.
+func TestSearchFTSUsesStoredCommentVectors(t *testing.T) {
+	ctx := t.Context()
+	dsn, cleanup := pgstoretest.NewDatabase(t, ctx)
+	t.Cleanup(cleanup)
+	store, err := pgstore.Open(ctx, dsn)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, store.Close()) })
+	project, err := store.CreateProject(ctx, "example-project")
+	require.NoError(t, err)
+	issue, _, err := store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: "example", Author: "tester"})
+	require.NoError(t, err)
+	_, _, err = store.CreateComment(ctx, db.CreateCommentParams{IssueID: issue.ID, Body: "server error request counted", Author: "tester"})
+	require.NoError(t, err)
+	// Count the search-text calls made for the comment body.
+	_, err = store.ExecContext(ctx, `CREATE SEQUENCE comment_reads;
+CREATE OR REPLACE FUNCTION kata_search_text(value text) RETURNS text LANGUAGE plpgsql IMMUTABLE AS $$
+BEGIN
+  IF value LIKE '%counted' THEN PERFORM nextval('comment_reads'); END IF;
+  RETURN value;
+END $$`)
+	require.NoError(t, err)
+	reads := func(query string) (count int) {
+		_, err := store.ExecContext(ctx, "ALTER SEQUENCE comment_reads RESTART")
+		require.NoError(t, err)
+		hits, err := store.SearchFTS(ctx, db.SearchFTSParams{ProjectID: project.ID, Query: query})
+		require.NoError(t, err)
+		require.Len(t, hits, 1)
+		require.NoError(t, store.QueryRowContext(ctx,
+			"SELECT CASE WHEN is_called THEN last_value ELSE 0 END FROM comment_reads").Scan(&count))
+		return count
+	}
+	require.Zero(t, reads("server"))
+	require.Zero(t, reads("server error request"))
 }

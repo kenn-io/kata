@@ -1,7 +1,7 @@
 ---
 title: HTTP API schema
 description: Generate clients and inspect Kata's versioned OpenAPI schema, compatibility rules, and authentication.
-last_edited: 2026-12-22
+last_edited: 2026-12-23
 ---
 
 # HTTP API schema
@@ -109,6 +109,12 @@ HTTP 499 with code `client_closed` means the caller canceled the HTTP request
 before the daemon finished answering (for example, disconnecting a held
 federation watch or long poll). Deadlines, custom cancel causes, and real
 server errors keep their own error status instead of returning `499`.
+
+HTTP 503 with code `shutting_down` means Kata ended the request because it is
+shutting down. A write that gets this response may already have been saved, so
+check before you repeat it.
+
+When Kata cannot find a project, the error looks like this:
 
 ```json
 {"error":{"code":"project_not_initialized","message":"no .kata.toml ancestor and no git ancestor","hint":"run \"kata init --project <name>\" in the workspace root, or pass --project <name>"}}
@@ -367,6 +373,17 @@ and refuse to render issue detail.
 
 API contract versions advance independently of Kata release versions:
 
+- Kata 0.28.0 includes API `0.153.0` (the changes from `0.131.0` through
+  `0.153.0` below; `0.137.0`–`0.145.0` and `0.147.0`–`0.150.0` were skipped).
+  `include_descendants` on UI snapshots requires `0.131.0`, turning off search
+  by meaning (`DELETE /api/v1/embeddings/local`) requires `0.132.0`,
+  `name_candidates` for same-named local repositories requires `0.133.0`,
+  relay-offered root key transitions require `0.134.0`, `timed_claim_actor`
+  status reporting requires `0.135.0`, rebuilt browser `transcript_url` history
+  links require `0.136.0`, `docbank_config` health diagnostics require
+  `0.146.0`, read-only identity tokens require `0.151.0`, look-alike create
+  options and enriched candidates require `0.152.0`, and `from_title` /
+  `to_title` on `selected.links` require `0.153.0`.
 - Kata 0.27.0 includes API `0.130.0` (the changes from `0.109.0` through
   `0.130.0` below; `0.111.0` was skipped). Cross-project cron fleet reads and
   run filters require `0.109.0`, link server and relay refusal codes require
@@ -479,12 +496,30 @@ the committed event's attribution. Older daemons ignore the header with no
 version preflight required; see the [CLI](cli.md) and [MCP](mcp.md) references
 for client flags and tool inputs.
 
+### Request session provenance
+
+Issue mutations other than close accept an optional `X-Kata-Transcript`
+header holding a JSON transcript of at most 1 KiB, for example
+`{"agent":"claude","session_id":"00000000-0000-4000-8000-000000000001","project":"example-project"}`,
+with an optional `url`. The daemon adds it as `transcript` to the
+[listed content events](configuration.md#sessions-on-other-issue-events) before
+hashing, when the payload has none. When the value names a `project`, the
+daemon skips events in any other project; the project name is never stored. A
+missing, malformed, oversized, or repeated header records nothing and the
+request proceeds. The header is not part of idempotency, so a keyed retry keeps
+the first committed session. Older daemons ignore it.
+
+Responses to issue mutations other than close omit `transcript` from every
+returned event (`event`, `original_event`, `events`, `replay_events`) while preserving the stored `content_hash`. The hash corresponds to the stored
+event; read the full event from the events API.
+
 ### Version history
 
 This table highlights notable changes. Marker history starts at `0.44.0`.
 
 | Version | Change |
 | --- | --- |
+| `0.153.0` | `GET /api/v1/ui/snapshot` reports `from_title` and `to_title` on `selected.links`, so a client can name a linked issue that its filters omit. Links elsewhere in the snapshot omit both fields. |
 | `0.152.0` | Issue create accepts `lookalike_body: "ignore"`, which compares titles only with order-preserving unstemmed word overlap, and `lookalike_exclude_labels`, which leaves issues with those labels out of the look-alike check. An existing issue with the same normalized title, as the linked reference defines it, now matches whatever the bodies say, though a closed one does not cause a conflict unless its text is similar too, and a single ASCII word no longer matches without body overlap unless `lookalike_body` is `ignore`. A `duplicate_candidates` conflict lists its `candidates` by score, then last update, and each one adds `exact_title`, `status`, `closed_reason`, `owner`, `metadata`, `labels`, `holder`, and `close_message`. With `lookalikes: "report"` the create succeeds and returns the same list as `lookalikes`; combining it with `force_new` is a `validation` error. See [issue lifecycle](cli.md#issue-lifecycle) for the rule, including what counts as a word, and the fields. |
 | `0.151.0` | Adds the token access level: `POST /api/v1/tokens` accepts `access: "read"`, token listings report `access`, and `GET /api/v1/instance` reports `auth.access`. Mutations made with a read-only token return `403 token_read_only`. See [Read-only tokens](#read-only-tokens). |
 | `0.146.0` | Health diagnostics report Docbank configuration separately from key health. |

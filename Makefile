@@ -176,6 +176,7 @@ CUSTOM_GCL := $(GOLANGCI_LINT_DIR)/custom-gcl
 $(CUSTOM_GCL): .custom-gcl.yml go.mod
 	golangci-lint custom --destination "$(GOLANGCI_LINT_DIR)" --name custom-gcl --version v2.14.0
 
+# Leave room for the OS and Go tools on 8 GiB queue runners when linting ./... cold.
 lint: $(CUSTOM_GCL) lint-workflow-retries
 	@if [ "$${GITHUB_ACTIONS:-}" = true ] && [ "$$(git rev-parse --is-shallow-repository)" = true ]; then \
 		git fetch --no-tags --unshallow origin main:refs/remotes/origin/main; \
@@ -184,7 +185,7 @@ lint: $(CUSTOM_GCL) lint-workflow-retries
 	if [ -z "$$packages" ]; then base=$$(git merge-base origin/main HEAD); packages=$$(scripts/lint-packages.sh "$$base"); fi; \
 	if [ -z "$$packages" ]; then echo 'No changed Go packages to lint.'; exit 0; fi; \
 	echo "Linting:" $$packages; \
-	GOLANGCI_LINT_CACHE="$(GOLANGCI_LINT_DIR)" "$(CUSTOM_GCL)" run --config .golangci.yml $(LINT_NEW_FLAGS) $$packages
+	GOMEMLIMIT="$${GOMEMLIMIT:-5GiB}" GOLANGCI_LINT_CACHE="$(GOLANGCI_LINT_DIR)" "$(CUSTOM_GCL)" run --config .golangci.yml $(LINT_NEW_FLAGS) $$packages
 
 vet:
 	go vet ./...
@@ -213,10 +214,17 @@ tui-demo:
 	KATA_HOME="$$tmp/home" "$$tmp/kata" --workspace "$$tmp/ws" --as alice create "purge stale tokens" --label cleanup >/dev/null; \
 	KATA_HOME="$$tmp/home" KATA_COLOR_MODE=dark "$$tmp/kata" --workspace "$$tmp/ws" tui
 
-clean:
+.PHONY: clean-build clean-worktree
+clean-build:
 	rm -f kata kata.exe coverage.out
 	rm -rf dist site docs/site web/dist
+
+clean: clean-build
 	cd web && bun run scripts/embed-assets.ts --restore-stub
+
+# Restoring the embed stub requires installed web dependencies.
+clean-worktree: clean-build
+	rm -rf node_modules packages/*/node_modules web/node_modules .venv docs/.venv .cache/golangci-lint
 
 # Workflow actions run at the commits in .github/workflows/actions.lock,
 # including actions that other actions call. The organization requires
