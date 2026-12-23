@@ -445,9 +445,12 @@ To run an unauthenticated read-only experiment on a private network:
 kata daemon start --foreground --listen 100.64.0.5:7777 --insecure-readonly
 ```
 
-This permits GET requests only; mutations and the event stream still require
-authentication. In this development mode, network ACLs, VPNs, or tailnet policy
-are your access boundary.
+Anyone who can reach this address can read your issues without a token, using
+`kata list`, `ready`, `next`, `show`, and `search`.
+
+For them, the daemon refuses changes, the live event stream, semantic search,
+and administration. Use network ACLs, a VPN, or tailnet policy to control who
+can connect.
 
 Clients of a plaintext private-network daemon must opt into the same trust as
 the server, even when no token is configured:

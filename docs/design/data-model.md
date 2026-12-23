@@ -277,6 +277,8 @@ backfills it from existing `issue.closed` events in the same transaction. The
 index keys each message by event ID, so earlier close messages stay searchable
 after a reopen.
 
+Schema 70 adds `idx_events_link_history` to SQLite for federation link replay.
+
 Changes to existing tables, triggers, or FTS indexes use JSONL cutover. Kata exports the current
 database to JSONL exactly as stored, imports that JSONL
 into a fresh database at the binary's current schema, applies deterministic fill

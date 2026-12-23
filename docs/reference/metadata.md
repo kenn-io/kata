@@ -133,10 +133,15 @@ through ordinary `notify.*` metadata, addressing the current owner or falling
 back to the author when the issue is unowned. A reached `scheduled_on` last changed
 as `kata-web`, the web UI's actor without sign-in, raises no request, since the
 date already puts the task in Today. Setting the same date again doesn't restore
-the reminder. Existing manual inbox content
-wins until cleared. Clearing a generated request acknowledges that exact date
-and recipient, while a changed date or assignment can surface again. Kata
-stores no separate reminder record. A reached `scheduled_on` also records an
+the reminder. Existing manual inbox content wins until cleared.
+
+When you clear a reminder, you acknowledge that exact date and recipient.
+A changed date or assignment can trigger a new reminder. If Kata withdraws
+an unread reminder, it can return. For example, if changing the issue timezone
+moves the date into the future, Kata sends the reminder again at the new time
+once the inbox slot is free.
+
+Kata stores no separate reminder record. A reached `scheduled_on` also records an
 `issue.scheduled_reached` event for adapters; see
 [Reached schedules](cron.md#reached-schedules).
 

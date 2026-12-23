@@ -14,6 +14,8 @@ All notable changes to kata, grouped by release. Versioned releases start with
   tool, and the browser's **Needs attention** list and task editor now hide the
   notice at once instead of showing it for up to about 30 seconds more. See
   [Metadata](reference/metadata.md#reserved-keys-vs-opaque-pass-through).
+- See which issues are blocked in `kata list --agent`: their rows end with
+  `blocked=true`.
 - See why a task that repeats, or once did, can't move to another project, and
   that creating a new task there is the way to get it into that project. If the
   task is a subtask, removing its parent link lets the parent move. The
@@ -99,6 +101,11 @@ All notable changes to kata, grouped by release. Versioned releases start with
 
     A numeric name that is no project's ID now works alone.
     See [Projects](reference/cli.md#projects).
+- Handle a repeated issue title without leaving the tool you're in. When
+  `kata_create` is refused over MCP, the error names the existing issues. In the
+  TUI, `Ctrl+f` creates the issue anyway. Create also recognizes a repeated
+  Korean or Japanese title that you paste in decomposed Unicode form, as macOS
+  file names often are.
 
 - `kata digest --actor "Lee, Morgan"` now shows that person's work. Before, the
   comma split the name in two. Scripts that pass two people as `--actor a,b`

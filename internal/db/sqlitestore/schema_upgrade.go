@@ -79,6 +79,7 @@ WHERE m.issue_id = i.id AND m.object_type = 'issue' AND m.source_snapshot IS NUL
  WHERE type = 'issue.closed' AND json_type(payload, '$.message') = 'text'
    AND json_extract(payload, '$.message') <> ''`},
 	},
+	{69, 70, nil, []string{"idx_events_link_history"}, nil, nil, nil},
 }
 
 // UpgradesInPlace reports whether in-place steps reach the current schema.

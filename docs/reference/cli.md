@@ -161,9 +161,10 @@ Assistants without a shell can get the same managed text and a client-side edit
 plan from [`kata_skills` setup](mcp.md#install-mcp-only-instructions).
 
 If you are migrating from Beads and an existing `AGENTS.md` or real `CLAUDE.md`
-still has a Beads integration block, Kata leaves that file untouched and writes
-a `<file>.kata-proposed` sidecar with the Beads block removed and Kata guidance
-added. Review the sidecar before replacing the original file.
+has a Beads integration or Codex setup block, Kata leaves the original untouched
+and writes a `<file>.kata-proposed` sidecar with the Beads blocks removed and
+Kata guidance added. If the sidecar still mentions `bd`, Kata prints the line or
+range of lines to check. Review the sidecar before replacing the original file.
 
 Kata refuses a symlinked `AGENTS.md` before reading it; replace it with a
 regular file before using `--with-agents`. Kata skips a symlinked `CLAUDE.md`.
@@ -857,6 +858,9 @@ upgrade and creates no issue.
 
 Kata scores a search page of up to 20 issues and returns at most 20 matches.
 Full-text ranking can use words in stored bodies even with `--boilerplate-body`.
+The search uses the title's composed Unicode form, so a Korean or Japanese title
+pasted in decomposed form, as macOS file names often are, still finds the issue.
+It can miss an issue whose own title was saved in decomposed form.
 A title that differs only in case or punctuation can fall off that page.
 Search can also miss titles like `Load test` and `loading tests` that share
 words only after removing endings.
@@ -939,6 +943,10 @@ kata search <query> [--limit N] [--include-deleted]
 kata search <query> [--lexical [--cursor CURSOR] | --hybrid | --semantic]
 kata search <query> [--status open|closed|all] [--label LABEL] [--no-label LABEL]
 ```
+
+In `kata list`, `ready`, `next` and `search`, a `--label` or `--no-label` value
+can list several labels separated by commas, and Kata ignores spaces around each
+one. An invalid label fails with a validation error.
 
 Use `kata brief abc4 --agent` to hand an issue to someone without the
 conversation history. It adds the parent specification, blocker status and
@@ -3084,6 +3092,10 @@ run from these pages shows that loaded observation, and going back keeps the
 pages. Leaving the job detail drops them, so reopening it reads the newest page.
 Run details distinguish the recorded definition revision from the current job or
 workflow, including definitions that have changed or disappeared.
+
+When a look-alike stops a new issue, press `Ctrl+f` in the form to create it
+anyway. If you change the title or body, the warning goes away and Kata checks
+the issue again when you save it.
 
 In the detail **Comments** tab, press `R` to reply to the selected comment.
 Press `Ctrl+r` to change the reply kind and `Ctrl+o` to submit. After a

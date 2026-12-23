@@ -444,6 +444,10 @@ func TestLocalNameCandidates(t *testing.T) {
 		assert.Equal(t, []string{"api", "work-api", "t-work-api"}, config.LocalNameCandidates("/t/ work / api "))
 	}
 
+	hashRoot := filepath.Join(string(filepath.Separator), "fix-#12", "c#")
+	assert.Equal(t, []string{"c_", "fix-_12-c_"}, config.LocalNameCandidates(hashRoot))
+	assert.Equal(t, []string{"_12"}, config.LocalNameCandidates("#12"))
+
 	controlRoot := filepath.Join(string(filepath.Separator), "work\nspace", "api")
 	candidates := config.LocalNameCandidates(controlRoot)
 	require.GreaterOrEqual(t, len(candidates), 2)
