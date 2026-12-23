@@ -569,6 +569,7 @@ func RequireCLIError(t *testing.T, err error, expectedCode int) *cli.Error {
 	require.Error(t, err)
 	var ce *cli.Error
 	require.ErrorAs(t, err, &ce)
+	require.NotNil(t, ce)
 	assert.Equal(t, expectedCode, ce.ExitCode)
 	return ce
 }
