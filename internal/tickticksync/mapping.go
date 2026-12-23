@@ -128,7 +128,7 @@ func buildImportBatchWithLimit(c Config, data ProjectData, old Checkpoint, at ti
 		// even when another mode already saved this status in the checkpoint.
 		if c.StatusSync == "one-way" {
 			statusOnly = !advance
-			rawStatus := taskStatusRaw(task, v.FirstDue)
+			rawStatus := v.oneWayStatusRaw(task)
 			batch.ImportStatusObservations["task:"+task.ID] = db.IssueStatusObservation{Raw: &rawStatus, Version: taskAt}
 		}
 		v.Hash, v.Status, v.CompletedTime = contentHash, *task.Status, task.CompletedTime
@@ -229,11 +229,18 @@ func taskDue(task Task) time.Time {
 	return due.UTC()
 }
 
+func (v *TaskVersion) oneWayStatusRaw(task Task) string {
+	if due := taskDue(task); !v.FirstDue.IsZero() && !due.IsZero() {
+		v.LastDue = due
+	}
+	return taskStatusRaw(task, v.FirstDue, v.LastDue)
+}
+
 // taskStatusRaw is the observed_status value for one TickTick status. Both the
 // one-way import and the two-way status pass record it, so a retry of the same
 // observation is idempotent while a new completion time, or a date that differs
 // from firstDue, is a new observation.
-func taskStatusRaw(task Task, firstDue time.Time) string {
+func taskStatusRaw(task Task, firstDue, due time.Time) string {
 	raw := strconv.Itoa(*task.Status)
 	if task.CompletedTime != "" {
 		raw += "@" + task.CompletedTime
@@ -241,7 +248,7 @@ func taskStatusRaw(task Task, firstDue time.Time) string {
 	// Omit the baseline date so the value matches what older builds recorded;
 	// otherwise the first sync after an upgrade would reopen closed issues.
 	if *task.Status == 0 && !firstDue.IsZero() {
-		if due := taskDue(task); !due.IsZero() && !due.Equal(firstDue) {
+		if !due.IsZero() && !due.Equal(firstDue) {
 			raw += "#" + due.Format(time.RFC3339)
 		}
 	}

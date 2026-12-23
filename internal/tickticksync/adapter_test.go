@@ -1340,14 +1340,23 @@ func TestRepeatOccurrence(t *testing.T) {
 				closeLocal()
 				timePart = "T01:00:00-0800" // Same instant in another offset.
 				poll(mode == "two-way")
-				if mode == "two-way" {
-					require.True(t, pending())
-					day = "" // Clearing the date cannot supersede a close.
-					poll(true)
-				}
-				require.Equal(t, "closed", mappedIssue(t, s, b, id).Status)
+				day = "" // Clearing the date cannot supersede a close.
+				checkClearedDate(t, mode, poll, func() string { return mappedIssue(t, s, b, id).Status }, &day)
 				require.Equal(t, mode == "two-way", pending())
 			})
 		}
+	}
+}
+
+func checkClearedDate(t *testing.T, mode string, poll func(bool), status func() string, day *string) {
+	t.Helper()
+	for range 2 {
+		poll(mode == "two-way")
+		require.Equal(t, "closed", status())
+	}
+	if mode == "one-way" {
+		*day = "22"
+		poll(false)
+		require.Equal(t, "open", status())
 	}
 }

@@ -78,7 +78,9 @@ type TaskVersion struct {
 	// FirstDue is the first date seen while the task was open and repeating. It
 	// never advances, so the status pass and the import, which run at different
 	// times, encode the same date the same way.
-	FirstDue      time.Time `json:"first_due,omitzero"`
+	FirstDue time.Time `json:"first_due,omitzero"`
+	// LastDue preserves the one-way status suffix when TickTick clears the date.
+	LastDue       time.Time `json:"last_due,omitzero"`
 	Hash          string    `json:"hash"`
 	Status        int       `json:"status,omitzero"`
 	CompletedTime string    `json:"completed_time,omitempty"`

@@ -29,7 +29,7 @@ func statusObservation(t Task, firstDue, at time.Time) (issuesync.StatusObservat
 	if t.Status == nil || (*t.Status != 0 && *t.Status != 2) || t.Kind == "NOTE" {
 		return issuesync.StatusObservation{}, blocked("TickTick task is abandoned or unavailable")
 	}
-	raw := taskStatusRaw(t, firstDue)
+	raw := taskStatusRaw(t, firstDue, taskDue(t))
 	obs := issuesync.StatusObservation{RawStatus: &raw, Status: "open", Version: at.UTC().Truncate(time.Millisecond)}
 	if *t.Status == 2 {
 		obs.Status = "closed"

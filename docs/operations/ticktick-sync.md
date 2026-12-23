@@ -181,8 +181,7 @@ imports it as a separate issue.
   can drop the close and reopen the issue. Close it again and it stays closed.
 - **Rescheduling also reopens the issue.** Kata cannot tell a postponed task
   from a new occurrence. A task synced while open and repeating still does this
-  after it stops repeating. In one-way mode, clearing a date that has changed
-  before can also reopen the issue.
+  after it stops repeating.
 - **An unchanged date goes unnoticed.** If the next occurrence has the same date
   and time, or the task never had a date, the issue stays closed.
 - **Returning tasks may reopen.** If a task leaves the project and comes back,
