@@ -178,7 +178,7 @@ func TestExternalRootHistoricalRouteCurrentProjectAuthorization(t *testing.T) {
 			if action == "resolve-comment" {
 				f.pendingComment(t, binding)
 			}
-			server := daemon.NewServer(daemon.ServerConfig{DB: f.store, ExternalRootService: f.service, ExternalRootRegistry: f.registry, HostAccess: commentProjectHostAccess{deniedProjectID: f.target.ID}})
+			server := daemon.NewServer(daemon.ServerConfig{DB: f.store, ExternalRootService: f.service, ExternalRootRegistry: f.registry, HostAccess: commentProjectHostAccess{DeniedProjectID: f.target.ID}})
 			t.Cleanup(func() { require.NoError(t, server.Close()) })
 			ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				ctx := daemon.WithPrincipal(r.Context(), daemon.Principal{Kind: daemon.PrincipalHost, Subject: "host-user", Actor: "operator"})

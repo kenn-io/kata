@@ -69,7 +69,7 @@ func TestFederationConcurrentMoveResetsActualDeparture(t *testing.T) {
 				framer = newSSEFramer(response.Body)
 				frame, ok := framer.Next(t, 2*time.Second)
 				require.True(t, ok)
-				require.Equal(t, strconv.FormatInt(before, 10), frame.id)
+				require.Equal(t, strconv.FormatInt(before, 10), frame.ID)
 			}
 			headers := bearer(token)
 			headers[db.EventFeaturesHeader] = db.SupportedEventFeatures
@@ -104,11 +104,11 @@ func TestFederationConcurrentMoveResetsActualDeparture(t *testing.T) {
 			}
 			frame, ok := framer.Next(t, 2*time.Second)
 			require.True(t, ok, "actual departure must invalidate B before any heartbeat")
-			require.Equal(t, "sync.reset_required", frame.event)
-			require.Equal(t, strconv.FormatInt(cursor, 10), frame.id)
-			require.JSONEq(t, fmt.Sprintf(`{"event_id":%d,"reset_after_id":%d}`, cursor, cursor), frame.data)
-			require.NotContains(t, frame.data, *move.IssueUID)
-			require.NotContains(t, frame.data, projects[2].UID)
+			require.Equal(t, "sync.reset_required", frame.Event)
+			require.Equal(t, strconv.FormatInt(cursor, 10), frame.ID)
+			require.JSONEq(t, fmt.Sprintf(`{"event_id":%d,"reset_after_id":%d}`, cursor, cursor), frame.Data)
+			require.NotContains(t, frame.Data, *move.IssueUID)
+			require.NotContains(t, frame.Data, projects[2].UID)
 		})
 	}
 }
@@ -154,7 +154,7 @@ func TestFederationPulledConcurrentMoveResetsActualDeparture(t *testing.T) {
 				framer = newSSEFramer(response.Body)
 				frame, ok := framer.Next(t, 2*time.Second)
 				require.True(t, ok)
-				require.Equal(t, strconv.FormatInt(before, 10), frame.id)
+				require.Equal(t, strconv.FormatInt(before, 10), frame.ID)
 			}
 			headers := bearer(token)
 			headers[db.EventFeaturesHeader] = db.SupportedEventFeatures
@@ -183,12 +183,12 @@ func TestFederationPulledConcurrentMoveResetsActualDeparture(t *testing.T) {
 			}
 			frame, ok := framer.Next(t, 2*time.Second)
 			require.True(t, ok, "trusted materialization must invalidate its actual source immediately")
-			require.Equal(t, "sync.reset_required", frame.event)
-			cursor, err := strconv.ParseInt(frame.id, 10, 64)
+			require.Equal(t, "sync.reset_required", frame.Event)
+			cursor, err := strconv.ParseInt(frame.ID, 10, 64)
 			require.NoError(t, err)
 			require.Greater(t, cursor, before)
-			require.JSONEq(t, fmt.Sprintf(`{"event_id":%d,"reset_after_id":%d}`, cursor, cursor), frame.data)
-			require.NotContains(t, frame.data, local[2].UID)
+			require.JSONEq(t, fmt.Sprintf(`{"event_id":%d,"reset_after_id":%d}`, cursor, cursor), frame.Data)
+			require.NotContains(t, frame.Data, local[2].UID)
 		})
 	}
 }
@@ -204,5 +204,5 @@ func TestEventPublisherMaterializationResetSkipsHooks(t *testing.T) {
 	require.Equal(t, daemon.StreamKindReset, message.Kind)
 	require.Equal(t, int64(42), message.ResetID)
 	require.Nil(t, message.Event, "control publication carries only project and cursor")
-	require.Empty(t, sink.ids(), "reset controls are not hook mutations")
+	require.Empty(t, sink.IDs(), "reset controls are not hook mutations")
 }

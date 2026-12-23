@@ -945,20 +945,26 @@ func (d *Store) IssuesByUIDs(ctx context.Context, issueUIDs []string, include db
 	const chunk = 500
 	for start := 0; start < len(issueUIDs); start += chunk {
 		slice := issueUIDs[start:min(start+chunk, len(issueUIDs))]
-		args := make([]any, 0, len(slice))
-		for _, uid := range slice {
-			args = append(args, uid)
-		}
-		q := issueSelect + ` WHERE i.uid IN (` + strings.TrimSuffix(strings.Repeat("?,", len(slice)), ",") + `)`
-		if include == db.IncludeDeletedNo {
-			q += ` AND i.deleted_at IS NULL`
-		}
-		q += " AND " + authorizedIssuePredicate(ctx, "i.project_id", &args)
+		q, args := issuesByUIDsQuery(ctx, slice, include)
 		if err := d.scanIssuesByUID(ctx, out, q, args); err != nil {
 			return nil, err
 		}
 	}
 	return out, nil
+}
+
+func issuesByUIDsQuery(ctx context.Context, issueUIDs []string, include db.IncludeDeleted) (string, []any) {
+	args := make([]any, 0, len(issueUIDs))
+	for _, uid := range issueUIDs {
+		args = append(args, uid)
+	}
+	q := issueSelect + ` WHERE i.uid IN (` + strings.TrimSuffix(strings.Repeat("?,", len(issueUIDs)), ",") + `)`
+	if include == db.IncludeDeletedNo {
+		q += ` AND i.deleted_at IS NULL`
+	}
+	// Keep SQLite on the UID index instead of scanning the authorized project for each batch.
+	q += " AND " + authorizedIssuePredicate(ctx, "+i.project_id", &args)
+	return q, args
 }
 
 func (d *Store) scanIssuesByUID(ctx context.Context, out map[string]db.Issue, q string, args []any) error {

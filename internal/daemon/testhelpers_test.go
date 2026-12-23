@@ -13,11 +13,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kit/stacktest"
 
-	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/daemon"
 	"go.kenn.io/kata/internal/db"
@@ -59,11 +57,6 @@ func withBroadcaster(b *daemon.EventBroadcaster) serverOption {
 	return func(c *daemon.ServerConfig) { c.Broadcaster = b }
 }
 
-// issuesURL returns the issues collection URL for the given project rowid.
-func issuesURL(projectID int64) string {
-	return fmt.Sprintf("/api/v1/projects/%d/issues", projectID)
-}
-
 // issueURL returns the URL for a specific issue under a project. The int64
 // parameter is the issue's row id (e.g. from bootstrapProjectWithIssue);
 // the helper resolves it to the issue's short_id via the active
@@ -80,15 +73,6 @@ func issueURL(projectID int64, issueID int64, suffix string) string {
 		}
 	}
 	return issueURLRef(projectID, ref, suffix)
-}
-
-// issueURLRef builds the per-issue URL from a string ref. Use this for new
-// tests that hold a short_id or UID directly.
-func issueURLRef(projectID int64, ref, suffix string) string {
-	if suffix == "" {
-		return fmt.Sprintf("/api/v1/projects/%d/issues/%s", projectID, ref)
-	}
-	return fmt.Sprintf("/api/v1/projects/%d/issues/%s/%s", projectID, ref, suffix)
 }
 
 // issueRefByID returns the short_id of an issue by its row id. Helper for
@@ -172,18 +156,6 @@ func bootstrapProjectWithIssue(t *testing.T) (*httptestServerHandle, *httptest.S
 // after each test so the global never leaks between tests.
 var currentHandleForIssueURL *httptestServerHandle
 
-// assertAPIError asserts the response carries the standard error envelope
-// shape with the given HTTP status and error.code. The raw body is surfaced
-// in failure messages so debugging doesn't require rerunning with -v.
-func assertAPIError(t *testing.T, status int, body []byte, wantStatus int, wantCode string) api.ErrorEnvelope {
-	t.Helper()
-	require.Equalf(t, wantStatus, status, "status: got %d, body: %s", status, string(body))
-	var envelope api.ErrorEnvelope
-	require.NoError(t, json.Unmarshal(body, &envelope), string(body))
-	assert.Equal(t, wantCode, envelope.Error.Code, string(body))
-	return envelope
-}
-
 // testDBHandle bundles a fresh *sqlitestore.Store and a started-at timestamp for daemon
 // server tests.
 type testDBHandle struct {
@@ -201,19 +173,6 @@ func openTestDB(t *testing.T) testDBHandle {
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = d.Close() })
 	return testDBHandle{db: d, now: time.Now().UTC()}
-}
-
-// startTestServer wires a daemon server with the given config, mounts it on
-// an httptest.Server, and registers cleanups for both. Tests that need a
-// custom ServerConfig (read-only DB, hooks sink, etc.) use this directly;
-// callers that just need a default server should use startDefaultTestServer.
-func startTestServer(t *testing.T, cfg daemon.ServerConfig) *httptest.Server {
-	t.Helper()
-	srv := daemon.NewServer(cfg)
-	t.Cleanup(func() { _ = srv.Close() })
-	ts := httptest.NewServer(srv.Handler())
-	t.Cleanup(ts.Close)
-	return ts
 }
 
 // startDefaultTestServer opens a fresh test DB and starts an httptest.Server
@@ -278,26 +237,6 @@ func resolveProjectID(t *testing.T, ts *httptest.Server, dir string) int64 {
 	}
 	require.NoError(t, json.Unmarshal(bs, &rbody), string(bs))
 	return rbody.Project.ID
-}
-
-// postJSON issues a POST with a JSON body and returns the response plus the
-// fully-drained body. The shared default for POST tests in this package.
-func postJSON(t interface {
-	require.TestingT
-	Helper()
-	Context() context.Context
-}, ts *httptest.Server, path string, body any) (*http.Response, []byte) {
-	t.Helper()
-	js, err := json.Marshal(body)
-	require.NoError(t, err)
-	req, reqErr := http.NewRequestWithContext(t.Context(), http.MethodPost, ts.URL+path, bytes.NewReader(js))
-	require.NoError(t, reqErr)
-	req.Header.Set("Content-Type", "application/json")
-	resp, err := http.DefaultClient.Do(req)
-	require.NoError(t, err)
-	defer func() { _ = resp.Body.Close() }()
-	bs, _ := io.ReadAll(resp.Body)
-	return resp, bs
 }
 
 // newTestServer is a thin convenience wrapper over startDefaultTestServer for
@@ -366,21 +305,6 @@ func archiveProject(t *testing.T, h *httptestServerHandle, projectID int64, forc
 	require.NoError(t, err)
 }
 
-// getBody runs a GET against the test server and asserts a 2xx status. Returns
-// the body as a string for easy substring assertions.
-func getBody(t *testing.T, ts *httptest.Server, path string) string {
-	t.Helper()
-	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, ts.URL+path, nil)
-	require.NoError(t, err)
-	resp, err := ts.Client().Do(req) //nolint:gosec // G704: test request to httptest server URL
-	require.NoError(t, err)
-	defer func() { _ = resp.Body.Close() }()
-	bs, err := io.ReadAll(resp.Body)
-	require.NoError(t, err)
-	require.Equal(t, http.StatusOK, resp.StatusCode, string(bs))
-	return string(bs)
-}
-
 // getAndUnmarshal performs a GET against ts, asserts the response status
 // matches wantStatus, and decodes the body into target. The raw body is
 // surfaced in failure messages so debugging doesn't require rerunning.
@@ -438,21 +362,6 @@ func postWithHeader(t *testing.T, ts *httptest.Server, path string, headers map[
 func requireOK(t *testing.T, r httpResp) {
 	t.Helper()
 	require.Equalf(t, 200, r.status, "expected 200, got %d: %s", r.status, string(r.body))
-}
-
-// receiveMsg blocks until a StreamMsg arrives on ch or timeout fires; on
-// timeout it calls t.Fatalf with the supplied label so failures identify the
-// site without a custom select block.
-func receiveMsg(t *testing.T, ch <-chan daemon.StreamMsg, timeout time.Duration, label string) daemon.StreamMsg {
-	t.Helper()
-	select {
-	case got := <-ch:
-		return got
-	case <-time.After(timeout):
-		stacktest.Dump(t)
-		t.Fatalf("%s: did not receive within %s", label, timeout)
-		return daemon.StreamMsg{}
-	}
 }
 
 // assertNoReceive asserts that no StreamMsg arrives on ch within the timeout.
@@ -549,16 +458,6 @@ func readClose(t *testing.T, resp *http.Response) []byte {
 	bs, err := io.ReadAll(resp.Body)
 	require.NoError(t, err)
 	return bs
-}
-
-// seedProject creates a project named name via the DB and asserts no error.
-// Lives here instead of per-file so handler tests in different domains share
-// the same fixture.
-func seedProject(t *testing.T, env *testenv.Env, name string) db.Project {
-	t.Helper()
-	p, err := env.DB.CreateProject(t.Context(), name)
-	require.NoError(t, err)
-	return p
 }
 
 func TestBootstrapProjectUsesFastLocalBinding(t *testing.T) {
