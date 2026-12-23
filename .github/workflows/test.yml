@@ -57,12 +57,13 @@ jobs:
               # Keep aligned with the go:embed directive in docs/docs.go.
               - 'docs/index.md'
               - 'docs/{get-started,guide,workflows,reference,operations}/*.md'
-            frontend:
-              - 'assets/icons/**'
+            icons:
               - 'docs/website/favicon.svg'
+              - 'assets/icons/**'
               - 'internal/mcpicon/assets/icon.png'
               - 'scripts/generate-icons.sh'
               - 'scripts/icons.Dockerfile'
+            frontend:
               - 'web/**'
               - 'packages/**'
               - '.github/**'
@@ -95,6 +96,8 @@ jobs:
 
   icons:
     name: Generated icons
+    needs: changes
+    if: ${{ !cancelled() && github.event_name == 'pull_request' && needs.changes.result == 'success' && (needs.changes.outputs.all == 'true' || contains(fromJSON(needs.changes.outputs.groups), 'icons')) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
