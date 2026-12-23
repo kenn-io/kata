@@ -138,9 +138,6 @@ func requireFederatedImportClaims(
 				return err
 			}
 		}
-		if !state.reconcilesLinks() {
-			continue
-		}
 		peers, err := importItemLinkClaimPeers(ctx, cfg.DB, projectID, source, item, state, states)
 		if err != nil {
 			return err
@@ -205,6 +202,26 @@ func importItemLinkClaimPeers(
 	state importClaimItemState,
 	states map[string]importClaimItemState,
 ) ([]db.Issue, error) {
+	if !state.reconcilesLinks() {
+		links := db.ImportNewBlockerLinks(source, item, func(id string) bool {
+			target, ok := states[id]
+			return ok && target.reconcilesLinks()
+		})
+		var peers []db.Issue
+		for _, link := range links {
+			target := states[link.TargetExternalID]
+			if target.mapped {
+				if _, err := store.LinkByEndpoints(ctx, state.issue.ID, target.issue.ID, link.Type); err == nil {
+					continue
+				} else if !errors.Is(err, db.ErrNotFound) {
+					return nil, internalAPIError(err)
+				}
+				peers = append(peers, target.issue)
+			}
+			peers = append(peers, state.issue)
+		}
+		return peers, nil
+	}
 	peers, err := importItemLinkAddClaimPeers(ctx, store, projectID, source, item, state, states)
 	if err != nil {
 		return nil, err

@@ -395,6 +395,9 @@ func checkExternalImportEdgeCases(t *testing.T, store db.Storage) error {
 	if err := checkImportCorrectedCreationTime(ctx, t, store); err != nil {
 		return err
 	}
+	if err := checkBeadsBlockerLinks(ctx, t, store); err != nil {
+		return err
+	}
 	if err := checkImportLocalLinkOwnership(ctx, t, store); err != nil {
 		return err
 	}
@@ -1043,4 +1046,53 @@ func pointerInt64(value *int64) int64 {
 		return 0
 	}
 	return *value
+}
+
+func checkBeadsBlockerLinks(ctx context.Context, t *testing.T, store db.Storage) error {
+	project, err := store.CreateProject(ctx, "external-import-blockers")
+	if err != nil {
+		return err
+	}
+	at := time.Date(2026, 5, 1, 10, 0, 0, 0, time.UTC)
+	blocker := db.ImportItem{ExternalID: "base", Title: "Base", Author: "alice", Status: "open", CreatedAt: at, UpdatedAt: at}
+	waiting := blocker
+	waiting.ExternalID, waiting.Title = "walls", "Walls"
+	run := func(source string, want int, items ...db.ImportItem) {
+		t.Helper()
+		result, _, err := store.ImportBatch(ctx, db.ImportBatchParams{ProjectID: project.ID, Source: source, Actor: "importer", Items: items})
+		require.NoError(t, err)
+		require.Equal(t, want, result.Links)
+	}
+	run("tracker", 0, blocker)
+	run("beads", 0, blocker)
+	blocker.Links = []db.ImportLink{{Type: "blocks", TargetExternalID: "walls"}}
+	waiting.UpdatedAt = at.Add(2 * time.Hour)
+	run("tracker", 0, blocker, waiting)
+	run("beads", 1, blocker, waiting)
+	linkID := func() int64 {
+		t.Helper()
+		mapping, err := store.ImportMappingBySource(ctx, project.ID, "beads", "link", "base:blocks:walls")
+		require.NoError(t, err)
+		require.NotNil(t, mapping.LinkID)
+		return *mapping.LinkID
+	}
+	id := linkID()
+	require.NoError(t, store.DeleteLinkByID(ctx, id))
+	run("beads", 0, blocker, waiting)
+	waiting.UpdatedAt = at.Add(3 * time.Hour)
+	run("beads", 1, blocker, waiting)
+	id = linkID()
+	blocker.Title, blocker.UpdatedAt = "Foundation", at.Add(time.Hour)
+	run("beads", 0, blocker, waiting)
+	mapping, err := store.ImportMappingBySource(ctx, project.ID, "beads", "issue", "base")
+	require.NoError(t, err)
+	require.NotNil(t, mapping.IssueID)
+	issue, err := store.IssueByID(ctx, *mapping.IssueID)
+	require.NoError(t, err)
+	assert.Equal(t, blocker.Title, issue.Title)
+	blocker.Links, blocker.UpdatedAt = nil, at.Add(4*time.Hour)
+	run("beads", 0, blocker, waiting)
+	_, err = store.LinkByID(ctx, id)
+	assert.ErrorIs(t, err, db.ErrNotFound)
+	return nil
 }

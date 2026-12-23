@@ -669,15 +669,6 @@ func TestImportBeadsReimportDependencies(t *testing.T) {
 		assert.Contains(t, ready, "Foundation")
 		assert.NotContains(t, ready, "Walls")
 	})
-	t.Run("quiet still adds links", func(t *testing.T) {
-		env, dir := setup(t, foundation)
-		t.Setenv("KATA_TEST_BD_EXPORT", dependent(""))
-		out, warn, err := runCLIWithErr(t, env, dir, "import", "--source-format", "beads", "--quiet")
-		require.NoError(t, err)
-		assert.Empty(t, out)
-		assert.Empty(t, warn)
-		assert.NotContains(t, runCLI(t, env, dir, "ready"), "Walls")
-	})
 	t.Run("updated waiting issue", func(t *testing.T) {
 		env, dir := setup(t, both)
 		t.Setenv("KATA_TEST_BD_EXPORT", strings.Replace(dependent("conditional-blocks"), "10:30:00Z", "11:00:00Z", 1))
@@ -693,7 +684,7 @@ func TestImportBeadsReimportDependencies(t *testing.T) {
 	})
 	t.Run("dependency only", func(t *testing.T) {
 		env, dir := setup(t, both)
-		t.Setenv("KATA_TEST_BD_EXPORT", dependent("waits-for"))
+		t.Setenv("KATA_TEST_BD_EXPORT", dependent(" waits-for "))
 		out, warn, err := runCLIWithErr(t, env, dir, "import", "--source-format", "beads")
 		require.NoError(t, err)
 		assert.Contains(t, out, "links 0")
@@ -711,47 +702,47 @@ func TestImportBeadsReimportDependencies(t *testing.T) {
 		assert.Contains(t, out, "links 0")
 		assert.Empty(t, warn)
 	})
-	for _, tc := range []struct{ name, initial, refuse, warning string }{
-		{"identical", dependent("blocks"), "", ""},
-		{"refused link", foundation, "/links", "but Kata could not add that dependency"},
-		{"failed list", foundation, "/issues", "could not check for missing Beads dependencies"},
+	for _, tc := range []struct{ name, initial string }{
+		{"identical", dependent("blocks")},
+		{"failed list", both},
+		{"quiet", foundation},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			env, dir, _ := setupCLIWorkspace(t)
 			installFakeBD(t)
-			var lists, posts atomic.Int32
+			var lists atomic.Int32
 			env.URL = interceptingProxy(t, env, func(w http.ResponseWriter, r *http.Request) bool {
-				switch {
-				case r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/issues"):
-					lists.Add(1)
-				case r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/links"):
-					posts.Add(1)
-				}
-				if tc.refuse != "" && strings.HasSuffix(r.URL.Path, tc.refuse) {
-					http.Error(w, "refused", http.StatusForbidden)
-					return true
+				if r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/issues") {
+					assert.Equal(t, "open", r.URL.Query().Get("status"))
+					assert.Equal(t, "true", r.URL.Query().Get("compact"))
+					if lists.Add(1) == 1 && tc.name == "failed list" {
+						http.Error(w, "refused", http.StatusForbidden)
+						return true
+					}
 				}
 				return false
 			})
 			t.Setenv("KATA_TEST_BD_EXPORT", tc.initial)
 			runCLI(t, env, dir, "import", "--source-format", "beads")
 			assert.Zero(t, lists.Load())
-			assert.Zero(t, posts.Load())
 			t.Setenv("KATA_TEST_BD_EXPORT", dependent("blocks"))
+			if tc.name == "quiet" {
+				runCLI(t, env, dir, "import", "--source-format", "beads", "--quiet")
+				assert.Zero(t, lists.Load())
+				assert.NotContains(t, runCLI(t, env, dir, "ready"), "Walls")
+				return
+			}
 			out, warn, err := runCLIWithErr(t, env, dir, "import", "--source-format", "beads", "--agent")
 			require.NoError(t, err)
 			assert.Contains(t, out, "links=0")
 			assert.Equal(t, int32(1), lists.Load())
-			if tc.refuse == "/links" {
-				assert.Equal(t, int32(1), posts.Load())
+			if tc.name == "failed list" {
+				assert.Contains(t, warn, "could not check for missing Beads dependencies")
+				_, warn, err = runCLIWithErr(t, env, dir, "import", "--source-format", "beads")
+				require.NoError(t, err)
 				assert.Contains(t, warn, "kata edit --blocked-by")
 			} else {
-				assert.Zero(t, posts.Load())
-			}
-			if tc.warning == "" {
 				assert.Empty(t, warn)
-			} else {
-				assert.Contains(t, warn, tc.warning)
 			}
 		})
 	}

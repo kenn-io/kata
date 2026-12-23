@@ -83,8 +83,7 @@ The data is live right away, with no restart. Inspect it with `kata list` and
 
 For each Beads issue, the importer runs `bd comments <id> --json` to pull
 comments, then upserts the issue, its comments, labels, and dependency links
-into the current project in one all-or-nothing transaction. Missing links
-on previously imported blockers follow in separate requests. Large migrations
+into the current project in one all-or-nothing transaction. Large migrations
 are supported: the daemon accepts import bodies up to 64 MiB, roughly 25k
 issues. On SQLite, the import holds other writes until it commits, so run a
 large migration when nothing else is writing.
@@ -146,18 +145,20 @@ last import. If you edited an issue in Kata after its last change in Beads,
 Kata keeps your edits.
 
 **New dependencies.** When an import creates or updates an issue, it also adds
-any missing links to the issues that block it, even if those blockers have not
-changed. This brings back a link you removed in Kata if the waiting issue later
-changes in Beads.
+any missing links to the issues that block it in the same transaction, even if
+those blockers have not changed. This brings back a link you removed in Kata if
+the waiting issue later changes in Beads.
 
 **Dependencies you need to check.** If you add only a dependency in Beads, the
 waiting issue may not count as changed. Kata then can't tell a new dependency
 from a link you removed in Kata, so it does not add the link. If both issues
-are open in Beads, it prints a warning with the command to add it. The warning
-repeats on each import while the link is missing. Use `--quiet` to hide it.
+are open in Beads and Kata, it prints a warning with the command to add it.
+The warning repeats on each import while the link is missing. Use `--quiet` to
+hide it.
 
-**Dependencies you remove in Beads.** A link added this way stays in Kata even
-if you later drop the dependency in Beads. To remove it, run
+**Dependencies you remove in Beads.** A link added this way is removed only
+when the blocking issue itself changes in Beads and no longer has the dependency.
+To remove it yourself, run
 `kata edit <waiting-issue> --remove-blocked-by <blocker>`.
 
 ## Not the same as a kata backup

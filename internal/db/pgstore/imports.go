@@ -147,6 +147,13 @@ func (s *Store) ImportBatch(
 				attemptParams, item, state.created, state.sourceNewer,
 			)
 			if !reconcile {
+				desired := db.ImportNewBlockerLinks(attemptParams.Source, item, func(id string) bool {
+					target := states[id]
+					return target != nil && target.sourceNewer
+				})
+				if len(desired) != 0 {
+					linkPlans = append(linkPlans, plannedLinks{state: state, item: item, plan: importLinkPlan{desired: desired}})
+				}
 				continue
 			}
 			linkEvents, plan, err := s.pruneImportLinks(

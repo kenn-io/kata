@@ -296,6 +296,24 @@ func ImportItemLinkTypeAuthoritative(item ImportItem, linkType string) bool {
 	return true
 }
 
+// ImportNewBlockerLinks returns the blocks links an unchanged Beads blocker
+// gains to waiting items this batch creates or updates, keyed by external ID.
+func ImportNewBlockerLinks(source string, item ImportItem, changed func(externalID string) bool) map[string]ImportLink {
+	if source != "beads" {
+		return nil
+	}
+	var desired map[string]ImportLink
+	for _, link := range item.Links {
+		if link.Type == "blocks" && changed(link.TargetExternalID) {
+			if desired == nil {
+				desired = make(map[string]ImportLink)
+			}
+			desired[ImportLinkExternalID(item.ExternalID, link)] = link
+		}
+	}
+	return desired
+}
+
 // ImportLinkReconcileFilter selects link types eligible for this import pass.
 func ImportLinkReconcileFilter(
 	params ImportBatchParams,

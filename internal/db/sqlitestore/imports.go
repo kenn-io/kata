@@ -161,6 +161,13 @@ func (d *Store) importBatch(ctx context.Context, p db.ImportBatchParams) (db.Imp
 		}
 		linkTypeFilter, reconcileLinks := db.ImportLinkReconcileFilter(p, item, state.created, state.sourceNewer)
 		if !reconcileLinks {
+			desired := db.ImportNewBlockerLinks(p.Source, item, func(id string) bool {
+				target := states[id]
+				return target != nil && target.sourceNewer
+			})
+			if len(desired) != 0 {
+				linkPlans = append(linkPlans, plannedLinks{state: state, item: item, plan: importLinkPlan{desired: desired}})
+			}
 			continue
 		}
 		linkEvents, plan, err := d.pruneImportLinks(ctx, tx, p, state.issue, item, states, projectName, linkTypeFilter)

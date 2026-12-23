@@ -772,3 +772,38 @@ func TestImportEndpoint_AcceptsLargeBody(t *testing.T) {
 	require.Equalf(t, http.StatusOK, resp.StatusCode,
 		"large import body rejected (status=%d body=%s)", resp.StatusCode, string(raw))
 }
+
+func TestImportEndpoint_FederatedBeadsBlockerClaim(t *testing.T) {
+	ctx := t.Context()
+	env := testenv.New(t)
+	project := createImportTestProject(t, env, "github.com/example/project", "project")
+	item := func(id string) map[string]any {
+		return map[string]any{"external_id": id, "title": id, "author": "alice", "status": "open", "created_at": "2026-05-01T10:00:00Z", "updated_at": "2026-05-01T10:00:00Z"}
+	}
+	base := item("base")
+	base["links"] = []map[string]string{{"type": "blocks", "target_external_id": "first"}}
+	items := []map[string]any{base, item("first")}
+	body := map[string]any{"actor": "importer", "source": "beads", "items": items}
+	path := importEndpointPath(project.ID)
+	envPostJSON(t, env, path, body, &struct{}{})
+	mapping, err := env.DB.ImportMappingBySource(ctx, project.ID, "beads", "issue", "base")
+	require.NoError(t, err)
+	require.NotNil(t, mapping.IssueID)
+	issue, err := env.DB.IssueByID(ctx, *mapping.IssueID)
+	require.NoError(t, err)
+	_, err = env.DB.EnableProjectFederation(ctx, project.ID, "tester")
+	require.NoError(t, err)
+	_, err = env.DB.AcquireClaim(ctx, db.AcquireClaimParams{
+		ProjectID: project.ID, IssueRef: issue.ShortID,
+		Principal: db.ClaimPrincipal{HolderInstanceUID: env.DB.InstanceUID(), Holder: "other", ClientKind: "cli"},
+		ClaimKind: "hard", Now: time.Now().UTC(),
+	})
+	require.NoError(t, err)
+	envPostJSON(t, env, path, body, &struct{}{})
+	base["links"] = []map[string]string{{"type": "blocks", "target_external_id": "first"}, {"type": "blocks", "target_external_id": "second"}}
+	body["items"] = append(items, item("second"))
+	resp, raw := envDoRaw(t, env, http.MethodPost, path, body, nil)
+	assertAPIError(t, resp.StatusCode, raw, http.StatusConflict, "claim_denied")
+	_, err = env.DB.ImportMappingBySource(ctx, project.ID, "beads", "issue", "second")
+	assert.ErrorIs(t, err, db.ErrNotFound)
+}
