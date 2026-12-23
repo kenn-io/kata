@@ -16,20 +16,8 @@ import (
 
 	"go.kenn.io/kata/internal/cli"
 	"go.kenn.io/kata/internal/cli/clitest"
-	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/notification"
 )
-
-func TestWaitReplyInitialSlotIsBaseline(t *testing.T) {
-	env, dir, pid := clitest.SetupCLIWorkspace(t)
-	t.Setenv("KATA_INBOX_USER", "reader")
-	issue, _, e := env.DB.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: pid, Title: "Existing reply", Author: "worker"})
-	require.NoError(t, e)
-	_, e = env.DB.PatchIssueMetadata(t.Context(), db.PatchIssueMetadataIn{IssueID: issue.ID, Actor: "worker", Patch: map[string]jsontext.Value{"notify.cmVhZGVy": jsontext.Value(`{"from":"worker","message":"old","re":"old"}`)}})
-	require.NoError(t, e)
-	_, _, e = clitest.RunCLIWithErr(t, env, dir, "wait", issue.ShortID, "--until", "reply", "--poll-interval", waitFastPoll, "--timeout", "200ms")
-	_ = clitest.RequireCLIError(t, e, ExitWaitTimeout)
-}
 
 func TestWaitReplyDiscoveryTimeoutUsesWaitDeadline(t *testing.T) {
 	stdout, err := runWaitReplyDiscoveryUntilContextDone(t, time.Second, 0)

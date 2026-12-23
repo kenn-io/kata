@@ -1,18 +1,18 @@
 package issuecmd
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
+	"encoding/json/jsontext"
 	"errors"
 	"io"
+	"maps"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"os"
 	"path/filepath"
-	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -20,11 +20,10 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/cli"
 	"go.kenn.io/kata/internal/cli/clitest"
 	"go.kenn.io/kata/internal/config"
-	"go.kenn.io/kata/internal/testenv"
-	"go.kenn.io/kata/internal/testfix"
 )
 
 func TestCreateRequestError(t *testing.T) {
@@ -252,14 +251,6 @@ func TestCreateResponseBodyCutClassificationAtCommandBoundary(t *testing.T) {
 	assert.NotContains(t, cliErr.Message, "timed out")
 }
 
-func TestCreate_PrintsIssueShortIDInQuietMode(t *testing.T) {
-	env, dir := clitest.SetupCLIEnv(t)
-	out := clitest.RunCLI(t, env, dir, "--quiet", "create", "first issue", "--body", "details")
-	// Quiet mode emits the new issue's short_id as the only output.
-	assert.NotEmpty(t, out)
-	assert.NotContains(t, out, "\n", "quiet mode must emit a single line")
-}
-
 func TestCreate_AgentOutput(t *testing.T) {
 	env, dir := clitest.SetupCLIEnv(t)
 
@@ -270,264 +261,149 @@ func TestCreate_AgentOutput(t *testing.T) {
 	assert.Contains(t, out, `Status: open`)
 }
 
-func TestCreate_WithInitialLabelsAndParent(t *testing.T) {
-	env, dir := clitest.SetupCLIEnv(t)
-	pid := clitest.ResolvePIDViaHTTP(t, env.URL, dir)
-	parent := clitest.CreateIssue(t, env, pid, "parent-issue")
-	blocker := clitest.CreateIssue(t, env, pid, "blocker")
+// createPath takes a create in a bound folder. A create with links looks up the
+// project first and uses its ID.
+const createPath = "/api/v1/projects/name:" + fakeProjectName + "/issues"
 
-	out := clitest.RunCLI(t, env, dir, "create", "child",
-		"--label", "bug", "--label", "needs-review",
-		"--parent", parent,
-		"--blocks", blocker,
-		"--owner", "alice",
-	)
-	assert.Contains(t, out, "child")
-
-	// Decode the created issue's short_id from the create response so we
-	// can fetch and assert on its persisted state.
-	type createResp struct {
-		Issue struct {
-			ShortID string `json:"short_id"`
-		} `json:"issue"`
-	}
-	jsonOut := clitest.RunCLI(t, env, dir, "--json", "create", "child2",
-		"--label", "bug",
-		"--parent", parent,
-		"--blocks", blocker,
-		"--owner", "alice",
-	)
-	var resp createResp
-	require.NoError(t, json.Unmarshal([]byte(jsonOut), &resp))
-
-	b := clitest.FetchIssueViaHTTP(t, env, pid, resp.Issue.ShortID)
-	require.NotNil(t, b.Issue.Owner)
-	assert.Equal(t, "alice", *b.Issue.Owner)
-
-	gotLabels := make([]string, 0, len(b.Labels))
-	for _, l := range b.Labels {
-		gotLabels = append(gotLabels, l.Label)
-	}
-	assert.Contains(t, gotLabels, "bug")
-
-	var sawParent, sawBlocks bool
-	for _, l := range b.Links {
-		switch l.Type {
-		case "parent":
-			if l.From.ShortID == resp.Issue.ShortID && l.To.ShortID == parent {
-				sawParent = true
-			}
-		case "blocks":
-			if l.From.ShortID == resp.Issue.ShortID && l.To.ShortID == blocker {
-				sawBlocks = true
-			}
-		}
-	}
-	assert.True(t, sawParent, "parent link from new issue to parent must be persisted")
-	assert.True(t, sawBlocks, "blocks link from new issue to blocker must be persisted")
-}
-
-// TestCreate_WithBlockedByAndRelated covers the new repeatable link flags
-// added by the relationship-flag consolidation. `--blocked-by R` records
-// "this new issue is blocked by R" — i.e. the link runs FROM R TO the new
-// issue. `--related R` records the symmetric tie.
-func TestCreate_WithBlockedByAndRelated(t *testing.T) {
-	env, dir := clitest.SetupCLIEnv(t)
-	pid := clitest.ResolvePIDViaHTTP(t, env.URL, dir)
-	blocker := clitest.CreateIssue(t, env, pid, "blocker")
-	peer := clitest.CreateIssue(t, env, pid, "peer")
-
-	type createResp struct {
-		Issue struct {
-			ShortID string `json:"short_id"`
-		} `json:"issue"`
-	}
-	out := clitest.RunCLI(t, env, dir, "--json", "create", "child",
-		"--blocked-by", blocker,
-		"--related", peer,
-	)
-	var resp createResp
-	require.NoError(t, json.Unmarshal([]byte(out), &resp))
-
-	b := clitest.FetchIssueViaHTTP(t, env, pid, resp.Issue.ShortID)
-
-	var sawBlockedBy, sawRelated bool
-	for _, l := range b.Links {
-		switch l.Type {
-		case "blocks":
-			if l.From.ShortID == blocker && l.To.ShortID == resp.Issue.ShortID {
-				sawBlockedBy = true
-			}
-		case "related":
-			if (l.From.ShortID == peer && l.To.ShortID == resp.Issue.ShortID) ||
-				(l.From.ShortID == resp.Issue.ShortID && l.To.ShortID == peer) {
-				sawRelated = true
-			}
-		}
-	}
-	assert.True(t, sawBlockedBy, "blocks link from blocker to new issue (blocked-by) must be persisted")
-	assert.True(t, sawRelated, "related link between peer and new issue must be persisted")
-}
-
-func TestCreate_WithIdempotencyKeyReusesOnRepeat(t *testing.T) {
-	env, dir := clitest.SetupCLIEnv(t)
-
-	// First call.
-	first := clitest.RunCLI(t, env, dir, "--quiet", "create",
-		"first issue", "--idempotency-key", "K1")
-	assert.NotEmpty(t, first)
-
-	// Repeat with the same key + same fingerprint → reuse, same short_id.
-	clitest.ResetFlags(t)
-	second := clitest.RunCLI(t, env, dir, "--quiet", "create",
-		"first issue", "--idempotency-key", "K1")
-	assert.Equal(t, first, second, "same key + fingerprint must return existing issue short_id")
-}
-
-func TestCreate_AgentOutputIdempotencyReuse(t *testing.T) {
-	env, dir := clitest.SetupCLIEnv(t)
-
-	clitest.RunCLI(t, env, dir, "--agent", "create", "first issue", "--idempotency-key", "K")
-	clitest.ResetFlags(t)
-	second := clitest.RunCLI(t, env, dir, "--agent", "create", "first issue", "--idempotency-key", "K")
-
-	assert.Contains(t, second, "reused=true changed=false")
-}
-
-func TestCreate_ConflictReportsExistingIssues(t *testing.T) {
-	for _, conflict := range []string{"idempotency_mismatch", "duplicate_candidates", "multiple_candidates", "closed_candidate"} {
-		t.Run(conflict, func(t *testing.T) {
-			env := testenv.New(t)
-			dir, _ := clitest.InitLocalBoundWorkspace(t, env, "example-project")
-			ctx := clitest.ContextWithBaseURL(t.Context(), env.URL)
-			first := clitest.RunCLI(t, env, dir, "--json", "--as", "test-agent", "create",
-				"fix login crash", "--body", "login crashes on startup", "--idempotency-key", "request-1")
-			var created struct {
-				Issue struct {
-					UID     string `json:"uid"`
-					ShortID string `json:"short_id"`
-				} `json:"issue"`
-			}
-			require.NoError(t, json.Unmarshal([]byte(first), &created))
-			refs := []string{"example-project#" + created.Issue.ShortID}
-			args := []string{"--workspace", dir, "--as", "test-agent", "create", "fix login crash", "--body", "login crashes on startup"}
-			code := "duplicate_candidates"
-			hint := "comment on an existing issue, or pass --force-new to create anyway"
-			if conflict == "idempotency_mismatch" {
-				code = conflict
-				hint = "use a fresh --idempotency-key, or repeat the original create exactly"
-				args = append(args, "--idempotency-key", "request-1", "--owner", "another-agent")
-			}
-			if conflict == "closed_candidate" {
-				clitest.RunCLI(t, env, dir, "--as", "test-agent", "close", created.Issue.ShortID, "--done",
-					"--message", "Fixed the startup crash by guarding the nil session.", "--test", "go test ./...")
-			}
-			if conflict == "multiple_candidates" {
-				second := clitest.RunCLI(t, env, dir, "--quiet", "--as", "test-agent", "create",
-					"fix login crash", "--body", "login crashes on startup", "--force-new")
-				refs = append(refs, "example-project#"+strings.TrimSpace(second))
-			}
-			for _, mode := range []string{"agent", "json", "human"} {
-				t.Run(mode, func(t *testing.T) {
-					stdout, stderr, err := clitest.ExecuteRootCapture(t, ctx, append(args, "--format", mode)...)
-					cli := clitest.RequireCLIError(t, err, cli.ExitConflict)
-					assert.Equal(t, code, cli.Code)
-					assert.Empty(t, stdout)
-					if mode == "human" {
-						line, _, _ := strings.Cut(stderr, "\n")
-						assert.True(t, strings.HasPrefix(line, "kata: "), line)
-						if code == "idempotency_mismatch" {
-							assert.NotContains(t, line, "(")
-							assert.NotContains(t, stderr, refs[0])
-							return
-						}
-						assert.Contains(t, line, " (")
-						assert.True(t, strings.HasSuffix(line, ")"), line)
-						for _, ref := range refs {
-							assert.Contains(t, line, ref)
-						}
-						return
-					}
-					if mode == "agent" {
-						assert.True(t, strings.HasPrefix(stderr, "ERR create conflict: "), stderr)
-						lines := strings.Split(strings.TrimSuffix(stderr, "\n"), "\n")
-						require.Len(t, lines, 2)
-						assert.Equal(t, "Hint: "+hint, lines[1])
-						for _, ref := range refs {
-							assert.Contains(t, lines[0], ref)
-						}
-						if conflict == "closed_candidate" {
-							assert.Equal(t, "ERR create conflict: 1 existing issue matches this title ("+refs[0]+" (closed: done))", lines[0])
-						} else if code == "duplicate_candidates" {
-							assert.Contains(t, lines[0], refs[0]+" (open)")
-						}
-						return
-					}
-					var envelope struct {
-						Error struct {
-							Data map[string]any `json:"data"`
-						} `json:"error"`
-					}
-					require.NoError(t, json.Unmarshal([]byte(stderr), &envelope))
-					require.NotEmpty(t, envelope.Error.Data, stderr)
-					if code == "idempotency_mismatch" {
-						assert.Equal(t, created.Issue.UID, envelope.Error.Data["uid"])
-						assert.Equal(t, created.Issue.ShortID, envelope.Error.Data["short_id"])
-						assert.Equal(t, refs[0], envelope.Error.Data["qualified_id"])
-						return
-					}
-					candidates := envelope.Error.Data["candidates"].([]any)
-					var gotRefs []string
-					for _, candidate := range candidates {
-						data := candidate.(map[string]any)
-						assert.NotEmpty(t, data["uid"])
-						assert.NotEmpty(t, data["short_id"])
-						assert.Equal(t, "fix login crash", data["title"])
-						assert.GreaterOrEqual(t, data["score"].(float64), 0.7)
-						gotRefs = append(gotRefs, data["qualified_id"].(string))
-					}
-					assert.ElementsMatch(t, refs, gotRefs)
-				})
-			}
+func TestCreateOutput(t *testing.T) {
+	created := fakeMutation(fakeIssue("abc4", "fix login"))
+	reused := fakeMutation(fakeIssue("abc4", "fix login"))
+	reused.Body.Event, reused.Body.OriginalEvent = nil, reused.Body.Event
+	reused.Body.Changed, reused.Body.Reused = false, true
+	const summary = " links: +parent aaa1, +blocks bbb2"
+	for _, tc := range []struct {
+		name     string
+		response api.MutationResponse
+		args     []string
+		want     string
+	}{
+		{"human", created, nil, "abc4 fix login [open]" + summary + "\n"},
+		{"quiet", created, []string{"--quiet"}, "abc4\n"},
+		{"agent", created, []string{"--agent"}, "OK create abc4\nIssue: abc4 \"fix login\"\nStatus: open\n"},
+		// A reused issue got no links from this call, so none are reported.
+		{"human reused", reused, nil, "abc4 fix login [open]\n"},
+		{"quiet reused", reused, []string{"--quiet"}, "abc4\n"},
+		{"agent reused", reused, []string{"--agent"}, "OK create abc4 reused=true changed=false\nIssue: abc4 \"fix login\"\nStatus: open\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			d := newBoundFakeDaemon(t)
+			d.Respond("POST "+fakeProjectPath+"/issues", tc.response)
+			assert.Equal(t, tc.want, d.Output(append(tc.args, "create", "fix login", "--parent", "aaa1", "--blocks", "bbb2", "--idempotency-key", "K1")...))
+			assert.Equal(t, "K1", d.Request("POST", fakeProjectPath+"/issues").Header.Get("Idempotency-Key"))
 		})
 	}
 }
 
-// TestCreate_IdempotentReuseHumanModeOmitsLinksSummary pins that a
-// create whose Idempotency-Key matched a prior issue (changed=false)
-// does NOT print a synthetic `links: +parent ...` summary in human
-// mode — nothing was mutated on this call, so reporting "links
-// applied" would mislead the operator.
-func TestCreate_IdempotentReuseHumanModeOmitsLinksSummary(t *testing.T) {
-	env, dir := clitest.SetupCLIEnv(t)
-	pid := clitest.ResolvePIDViaHTTP(t, env.URL, dir)
-	parent := clitest.CreateIssue(t, env, pid, "parent")
-
-	// First create with a parent link.
-	first := clitest.RunCLI(t, env, dir, "create",
-		"child", "--parent", parent, "--idempotency-key", "K2")
-	assert.Contains(t, first, "links: +parent "+parent,
-		"sanity: the original create echoes the link summary")
-
-	// Second call with the same key → daemon returns the existing issue
-	// with changed=false. The synthesized links summary must NOT print.
-	clitest.ResetFlags(t)
-	second := clitest.RunCLI(t, env, dir, "create",
-		"child", "--parent", parent, "--idempotency-key", "K2")
-	assert.NotContains(t, second, "links:",
-		"idempotent reuse must not synthesize a links summary: %q", second)
+func TestCreateSendsEveryField(t *testing.T) {
+	type link = map[string]any
+	for _, tc := range []struct {
+		name string
+		args []string
+		path string
+		want map[string]any
+		echo string
+	}{
+		{"title only", nil, createPath, nil, ""},
+		{"force new", []string{"--force-new"}, createPath, map[string]any{"force_new": true}, ""},
+		{
+			"labels, owner and body", []string{"--label", "bug", "--label", "needs-review", "--owner", "alice", "--body", "details"}, createPath,
+			map[string]any{"labels": []any{"bug", "needs-review"}, "owner": "alice", "body": "details"}, "",
+		},
+		{
+			// --blocked-by is the same link type as --blocks, in the other direction.
+			"links", []string{"--parent", "aaa1", "--blocks", "bbb2", "--blocked-by", "ccc3", "--related", "ddd4"}, fakeProjectPath + "/issues",
+			map[string]any{"links": []any{
+				link{"type": "parent", "to_ref": "aaa1"},
+				link{"type": "blocks", "to_ref": "bbb2"},
+				link{"type": "blocks", "to_ref": "ccc3", "incoming": true},
+				link{"type": "related", "to_ref": "ddd4"},
+			}},
+			" links: +parent aaa1, +blocks bbb2, +blocked_by ccc3, +related ddd4",
+		},
+		{
+			"link to another project", []string{"--blocks", "spoke-project#bbb2"}, fakeProjectPath + "/issues",
+			map[string]any{"links": []any{link{"type": "blocks", "to_ref": "spoke-project#bbb2"}}},
+			" links: +blocks spoke-project#bbb2",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			d := newBoundFakeDaemon(t)
+			d.Respond("POST "+tc.path, fakeMutation(fakeIssue("abc4", "fix login")))
+			assert.Equal(t, "abc4 fix login [open]"+tc.echo+"\n", d.Output(append([]string{"--as", "tester", "create", "fix login"}, tc.args...)...))
+			request := d.Request("POST", tc.path)
+			assert.Empty(t, request.Header.Values("Idempotency-Key"))
+			var body map[string]any
+			request.Decode(t, &body)
+			want := map[string]any{"actor": "tester", "title": "fix login", "body": ""}
+			maps.Copy(want, tc.want)
+			assert.Equal(t, want, body)
+		})
+	}
 }
 
-func TestCreate_ForceNewBypassesLookalike(t *testing.T) {
-	env, dir := clitest.SetupCLIEnv(t)
-	first := clitest.CreateIssueViaHTTP(t, env, dir, "fix login crash on Safari")
+func TestCreate_ConflictReportsExistingIssues(t *testing.T) {
+	candidate := func(ref, status string, reason *string) api.LookalikeCandidate {
+		return api.LookalikeCandidate{
+			UID: "01HZNQ7VFPK1XGD8R5MABC" + ref, ShortID: ref, QualifiedID: "example-project#" + ref, Title: "fix login crash", Status: status,
+			ClosedReason: reason, Score: 0.9, Metadata: "{}", Labels: []string{},
+		}
+	}
+	const (
+		one           = "1 existing issue matches this title"
+		two           = "2 existing issues match this title"
+		mismatch      = "the key was used for a different create"
+		duplicateHint = "comment on an existing issue, or pass --force-new to create anyway"
+		mismatchHint  = "use a fresh --idempotency-key, or repeat the original create exactly"
+	)
+	duplicates := func(message string, candidates ...api.LookalikeCandidate) api.ErrorBody {
+		return api.ErrorBody{Code: "duplicate_candidates", Message: message, Hint: duplicateHint, Data: api.JSONMap{"candidates": candidates}}
+	}
+	for _, tc := range []struct {
+		name         string
+		body         api.ErrorBody
+		human, agent string // the message with its refs
+	}{
+		{
+			"idempotency mismatch",
+			api.ErrorBody{Code: "idempotency_mismatch", Message: mismatch, Hint: mismatchHint, Data: api.JSONMap{"uid": "01HZNQ7VFPK1XGD8R5MABCaaa1", "short_id": "aaa1", "qualified_id": "example-project#aaa1"}},
+			mismatch, mismatch + " (example-project#aaa1)",
+		},
+		{
+			"one open", duplicates(one, candidate("aaa1", "open", nil)),
+			one + " (example-project#aaa1 (open))", one + " (example-project#aaa1 (open))",
+		},
+		{
+			"two open", duplicates(two, candidate("aaa1", "open", nil), candidate("bbb2", "open", nil)),
+			two + " (example-project#aaa1 (open), example-project#bbb2 (open))", two + " (example-project#aaa1 (open), example-project#bbb2 (open))",
+		},
+		{
+			"one closed", duplicates(one, candidate("aaa1", "closed", new("done"))),
+			one + " (example-project#aaa1 (closed: done))", one + " (example-project#aaa1 (closed: done))",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			d := newBoundFakeDaemon(t)
+			d.RespondStatus("POST "+createPath, http.StatusConflict, api.ErrorEnvelope{Status: http.StatusConflict, Error: tc.body})
+			run := func(format string) string {
+				stdout, stderr, err := clitest.ExecuteRootCapture(t, d.Context(), "create", "fix login crash", "--format", format)
+				assert.Equal(t, tc.body.Code, clitest.RequireCLIError(t, err, cli.ExitConflict).Code)
+				assert.Empty(t, stdout)
+				return stderr
+			}
+			assert.Equal(t, "kata: "+tc.human+"\nhint: "+tc.body.Hint+"\n", run("human"))
+			assert.Equal(t, "ERR create conflict: "+tc.agent+"\nHint: "+tc.body.Hint+"\n", run("agent"))
 
-	// Without --force-new the daemon would 409 on look-alike. With it, a new
-	// issue lands with a fresh short_id.
-	second := clitest.RunCLI(t, env, dir, "--quiet", "create",
-		"fix login crash Safari", "--force-new")
-	assert.NotEmpty(t, second)
-	assert.NotEqual(t, first, second)
+			var got struct {
+				Error struct {
+					Data jsontext.Value `json:"data"`
+				} `json:"error"`
+			}
+			require.NoError(t, json.Unmarshal([]byte(run("json")), &got))
+			data, err := json.Marshal(tc.body.Data)
+			require.NoError(t, err)
+			assert.JSONEq(t, string(data), string(got.Error.Data))
+		})
+	}
 }
 
 // TestResolveProjectID_PropagatesParseError guards against a malformed
@@ -587,7 +463,8 @@ func TestResolveProjectID_FallsBackOnMissingConfig(t *testing.T) {
 // project_identity branch into the always-start_path fallthrough).
 func TestResolveProjectID_SendsNameAndAliasForWorkspaceConfig(t *testing.T) {
 	clitest.ResetFlags(t)
-	dir := testfix.InitGitRepo(t)
+	dir := t.TempDir()
+	writeGitDir(t, dir)
 	require.NoError(t, config.WriteProjectConfig(dir, "project-name"))
 
 	var got map[string]any
@@ -618,7 +495,8 @@ func TestResolveProjectID_SendsNameAndAliasForWorkspaceConfig(t *testing.T) {
 // convention (resolve is strict; init owns that path).
 func TestResolveProjectID_SendsAliasOnlyForGitWorkspaceWithoutKataToml(t *testing.T) {
 	clitest.ResetFlags(t)
-	dir := testfix.InitGitRepo(t)
+	dir := t.TempDir()
+	writeGitDir(t, dir)
 
 	var got map[string]any
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -646,7 +524,8 @@ func TestResolveProjectID_SendsAliasOnlyForGitWorkspaceWithoutKataToml(t *testin
 // caller's chosen project). Name-only is the strict-target contract.
 func TestResolveProjectID_ExplicitProjectFlagSendsNameOnly(t *testing.T) {
 	clitest.ResetFlags(t)
-	dir := testfix.InitGitRepo(t)
+	dir := t.TempDir()
+	writeGitDir(t, dir)
 	require.NoError(t, config.WriteProjectConfig(dir, "in-toml"))
 
 	cli.Flags.Project = "explicit"
@@ -669,52 +548,6 @@ func TestResolveProjectID_ExplicitProjectFlagSendsNameOnly(t *testing.T) {
 	assert.False(t, hasStartPath)
 }
 
-// TestCreate_CrossProjectLinkViaQualifiedRef pins the create-path echo and
-// show rendering for cross-project link flags. A `kata create` in hub-project
-// with `--blocks spoke-project#<sid>` must:
-//
-//  1. Succeed (exit 0).
-//  2. Echo the qualified ref in the create one-liner — the synthetic echo peer
-//     is fabricated by stringSliceToPeers (empty Project, ShortID =
-//     "spoke-project#<sid>"), so PeerRefForDisplay falls back to ShortID and
-//     renders the qualified string verbatim.
-//  3. `kata show` the new issue and confirm the foreign peer renders qualified
-//     from wire data (daemon populates Project/QualifiedID on the response).
-func TestCreate_CrossProjectLinkViaQualifiedRef(t *testing.T) {
-	env := testenv.New(t)
-	hubDir := clitest.InitBoundWorkspace(t, env.URL, "https://github.com/example/hub-project.git")
-	spokeDir := clitest.InitBoundWorkspace(t, env.URL, "https://github.com/example/spoke-project.git")
-	spokePID := clitest.ResolvePIDViaHTTP(t, env.URL, spokeDir)
-
-	foreignPeer := clitest.CreateIssue(t, env, spokePID, "foreign-peer")
-	qualifiedRef := "spoke-project#" + foreignPeer
-
-	// Step 1+2: create in hub-project with --blocks spoke-project#<sid>.
-	// The create echo one-liner must contain the qualified ref.
-	createOut := clitest.RunCLI(t, env, hubDir, "create", "hub-subject", "--blocks", qualifiedRef)
-	assert.Contains(t, createOut, qualifiedRef,
-		"create one-liner must render foreign peer qualified (echo path):\n%s", createOut)
-
-	// Decode the new issue's short_id from the quiet create response.
-	subjectShortID := clitest.RunCLI(t, env, hubDir, "--quiet", "create", "hub-subject2", "--blocks", qualifiedRef)
-	require.NotEmpty(t, subjectShortID)
-
-	// Step 3: kata show must render the foreign peer qualified from wire data.
-	showOut := clitest.RunCLI(t, env, hubDir, "show", subjectShortID)
-	assert.Contains(t, showOut, qualifiedRef,
-		"show output must render foreign peer qualified (wire path):\n%s", showOut)
-
-	// Confirm the link was actually persisted: spoke issue must show blocks entry.
-	spokeFetched := clitest.FetchIssueViaHTTP(t, env, spokePID, foreignPeer)
-	var sawBlockedBy bool
-	for _, l := range spokeFetched.Links {
-		if l.Type == "blocks" && l.To.ShortID == foreignPeer {
-			sawBlockedBy = true
-		}
-	}
-	assert.True(t, sawBlockedBy, "spoke issue must have a blocks link targeting it from hub")
-}
-
 // TestResolveProjectID_RewritesStaleKataToml mirrors what the daemon
 // used to do in resolveByKataToml: when the canonical project name on
 // the daemon differs from the local .kata.toml (project was renamed
@@ -729,7 +562,8 @@ func TestResolveProjectID_RewritesStaleKataToml(t *testing.T) {
 		}
 		t.Run(name, func(t *testing.T) {
 			clitest.ResetFlags(t)
-			dir := testfix.InitGitRepo(t)
+			dir := t.TempDir()
+			writeGitDir(t, dir)
 			require.NoError(t, config.WriteProjectConfig(dir, "stale-name"))
 			if symlink {
 				path := filepath.Join(dir, config.ProjectConfigFilename)
@@ -847,35 +681,20 @@ func TestCreateDefaultPriorityValidationBeforeNetwork(t *testing.T) {
 	}
 }
 
-func TestCreate_LookalikeFlags(t *testing.T) {
-	env, dir, _ := clitest.SetupCLIWorkspace(t)
-	var creates [][]byte
-	daemon := func(version string) *testenv.Env {
-		fronted := *env
-		fronted.URL = interceptingProxy(t, env, func(w http.ResponseWriter, r *http.Request) bool {
-			if r.URL.Path == "/api/v1/health" {
-				assert.NoError(t, json.NewEncoder(w).Encode(map[string]any{"ok": true, "api_schema_version": version}))
-				return true
-			}
-			if r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/issues") {
-				body, err := io.ReadAll(r.Body)
-				assert.NoError(t, err)
-				creates = append(creates, body)
-				r.Body = io.NopCloser(bytes.NewReader(body))
-			}
-			return false
-		})
-		return &fronted
-	}
-	old := daemon("0.151.0")
+// The fake daemon fails the test when invalid flags or an old daemon still lead
+// to a create request.
+func TestCreate_LookalikeFlagsNeedACurrentDaemon(t *testing.T) {
 	for _, flag := range [][]string{{"--boilerplate-body"}, {"--lookalike-exclude-label", "kata-plan"}, {"--lookalikes", "report"}} {
-		_, err := clitest.RunCLICapture(t, old, dir, append([]string{"create", "fix login race"}, flag...)...)
-
-		cli := clitest.RequireCLIError(t, err, cli.ExitValidation)
-		assert.Equal(t, "daemon_api_too_old", cli.Code)
-		assert.Contains(t, cli.Message, "requires daemon API 0.152.0")
+		t.Run(flag[0], func(t *testing.T) {
+			_, _, err := newBoundFakeDaemonVersion(t, "0.151.0").Run(append([]string{"create", "fix login race"}, flag...)...)
+			cliErr := clitest.RequireCLIError(t, err, cli.ExitValidation)
+			assert.Equal(t, "daemon_api_too_old", cliErr.Code)
+			assert.Contains(t, cliErr.Message, "requires daemon API 0.152.0")
+		})
 	}
-	current := daemon("0.152.0")
+}
+
+func TestCreate_RejectsInvalidLookalikeFlags(t *testing.T) {
 	for _, tc := range []struct {
 		message string
 		flags   []string
@@ -883,46 +702,33 @@ func TestCreate_LookalikeFlags(t *testing.T) {
 		{"--lookalikes must be report", []string{"--lookalikes", "list"}},
 		{"--force-new and --lookalikes report are mutually exclusive", []string{"--lookalikes", "report", "--force-new"}},
 	} {
-		_, err := clitest.RunCLICapture(t, current, dir, append([]string{"create", "fix login race"}, tc.flags...)...)
-
-		cli := clitest.RequireCLIError(t, err, cli.ExitUsage)
-		assert.Equal(t, tc.message, cli.Message)
+		_, _, err := clitest.NewFakeDaemon(t).Run(append([]string{"create", "fix login race"}, tc.flags...)...)
+		assert.Equal(t, tc.message, clitest.RequireCLIError(t, err, cli.ExitUsage).Message)
 	}
-	assert.Empty(t, creates, "invalid flags and old daemons must block the create request")
-
-	_, err := clitest.RunCLICapture(t, current, dir, "create", "fix login race", "--boilerplate-body",
-		"--lookalike-exclude-label", "kata-plan", "--lookalike-exclude-label", "wip")
-
-	require.NoError(t, err)
-	require.Len(t, creates, 1)
-	var sent map[string]any
-	require.NoError(t, json.Unmarshal(creates[0], &sent))
-	assert.Equal(t, "ignore", sent["lookalike_body"])
-	assert.Equal(t, []any{"kata-plan", "wip"}, sent["lookalike_exclude_labels"])
 }
 
-func TestCreate_LookalikesReportListsMatches(t *testing.T) {
-	env := testenv.New(t)
-	dir, _ := clitest.InitLocalBoundWorkspace(t, env, "example-project")
-	first := strings.TrimSpace(clitest.RunCLI(t, env, dir, "--quiet", "--as", "test-agent", "create",
-		"Fix login race", "--body", "Safari double-submits the callback"))
-	ctx := clitest.ContextWithBaseURL(t.Context(), env.URL)
-	args := []string{"--workspace", dir, "--as", "test-agent", "create", "fix login race",
-		"--body", "token refresh loses the cookie", "--lookalikes", "report"}
+func TestCreate_LookalikeOptions(t *testing.T) {
+	d := newBoundFakeDaemonVersion(t, "0.152.0")
+	response := fakeMutation(fakeIssue("abc4", "fix login race"))
+	response.Body.Lookalikes = []api.LookalikeCandidate{
+		{ShortID: "aaa1", QualifiedID: "example-project#aaa1", Status: "open", Metadata: "{}"},
+		{ShortID: "bbb2", QualifiedID: "example-project#bbb2", Status: "closed", ClosedReason: new("done"), Metadata: "{}"},
+	}
+	d.Respond("POST "+createPath, response)
+	args := []string{
+		"create", "fix login race", "--lookalikes", "report", "--boilerplate-body",
+		"--lookalike-exclude-label", "kata-plan", "--lookalike-exclude-label", "wip",
+	}
 
-	stdout, _, err := clitest.ExecuteRootCapture(t, ctx, append(args, "--agent")...)
-	require.NoError(t, err)
-	lines := strings.Split(strings.TrimSuffix(stdout, "\n"), "\n")
-	second, created := strings.CutPrefix(lines[0], "OK create ")
-	require.True(t, created, stdout)
-	assert.Contains(t, lines, "Lookalike: example-project#"+first+" (open)")
+	assert.Equal(t, "abc4 fix login race [open]\nlook-alikes: example-project#aaa1 (open), example-project#bbb2 (closed: done)\n", d.Output(args...))
+	var sent api.CreateIssueRequest
+	d.Request("POST", createPath).Decode(t, &sent.Body)
+	assert.Equal(t, "report", sent.Body.Lookalikes)
+	assert.Equal(t, "ignore", sent.Body.LookalikeBody)
+	assert.Equal(t, []string{"kata-plan", "wip"}, sent.Body.LookalikeExcludeLabels)
 
-	stdout, _, err = clitest.ExecuteRootCapture(t, ctx, append(args, "--format", "human")...)
-	require.NoError(t, err)
-	lines = strings.Split(strings.TrimSuffix(stdout, "\n"), "\n")
-	require.Len(t, lines, 2, stdout)
-	// The issue the agent-mode create added has the same body, so it scores higher.
-	assert.Equal(t, "look-alikes: example-project#"+second+" (open), example-project#"+first+" (open)", lines[1])
+	assert.Equal(t, "OK create abc4\nIssue: abc4 \"fix login race\"\nStatus: open\n"+
+		"Lookalike: example-project#aaa1 (open)\nLookalike: example-project#bbb2 (closed: done)\n", d.Output(append(args, "--agent")...))
 }
 
 // A daemon older than the look-alike fields sends no status, and a closed

@@ -166,22 +166,37 @@ func TestSearchEndpointRepeatedLabelFiltersRequireEveryLabel(t *testing.T) {
 	assert.NotContains(t, body, `"title":"zzzlabeltoken plain issue"`)
 }
 
-// TestSearchEndpointExcludeLabel pins ?exclude_label= passthrough: an issue
-// carrying the excluded label is omitted while an unlabeled sibling matching
-// the same query token still surfaces.
+// An issue that carries any excluded label is left out, not only one that
+// carries them all. Rows name an issue by its short ID, never by a number.
 func TestSearchEndpointExcludeLabel(t *testing.T) {
 	env := testenv.New(t)
-	pid := daemontest.InitLocalWorkspace(t, env, "kata")
-	urgent := daemontest.CreateIssueViaHTTP(t, env, pid, "zzzexcludetoken urgent issue")
-	plain := daemontest.CreateIssueViaHTTP(t, env, pid, "zzzexcludetoken plain issue")
-	daemontest.PostLabel(t, env, pid, urgent, "urgent")
-	_ = plain
+	pid := daemontest.MakeProject(t, env, "", "example-project")
+	plain := daemontest.MakeIssue(t, env, pid, "zzzexcludetoken plain issue")
+	for _, label := range []string{"urgent", "parked"} {
+		issue := daemontest.CreateIssueViaHTTP(t, env, pid, "zzzexcludetoken "+label+" issue")
+		daemontest.PostLabel(t, env, pid, issue, label)
+	}
 
-	resp, bs := daemontest.EnvGetRaw(t, env, daemontest.ProjectPath(pid)+"/search?q=zzzexcludetoken&exclude_label=urgent")
-	require.Equal(t, 200, resp.StatusCode)
-	body := string(bs)
-	assert.NotContains(t, body, `"title":"zzzexcludetoken urgent issue"`)
-	assert.Contains(t, body, `"title":"zzzexcludetoken plain issue"`)
+	for query, want := range map[string][]string{
+		"&exclude_label=urgent":                      {"zzzexcludetoken plain issue", "zzzexcludetoken parked issue"},
+		"&exclude_label=urgent&exclude_label=parked": {"zzzexcludetoken plain issue"},
+	} {
+		var out struct {
+			Results []struct {
+				Issue map[string]any `json:"issue"`
+			} `json:"results"`
+		}
+		daemontest.EnvGetJSON(t, env, daemontest.ProjectPath(pid)+"/search?q=zzzexcludetoken"+query, &out)
+		var titles []string
+		for _, hit := range out.Results {
+			titles = append(titles, hit.Issue["title"].(string))
+			assert.NotContains(t, hit.Issue, "number")
+			if hit.Issue["title"] == plain.Title {
+				assert.Equal(t, plain.ShortID, hit.Issue["short_id"])
+			}
+		}
+		assert.ElementsMatch(t, want, titles, query)
+	}
 }
 
 // TestSearchEndpoint_EmptyResultsIsArrayNotNull pins the wire shape: a
