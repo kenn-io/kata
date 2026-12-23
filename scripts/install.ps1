@@ -52,6 +52,8 @@ function Invoke-WebRequestCompat {
     }
 
     if ($OutFile) {
+        # Rendering download progress dominates install time on Windows PowerShell 5.1.
+        $ProgressPreference = 'SilentlyContinue'
         Invoke-WebRequest @params
     } else {
         Invoke-RestMethod @params
@@ -227,6 +229,32 @@ function Add-ToPath($dir) {
     return $true
 }
 
+function Install-KataBinary($source, $installDir) {
+    $directory = (Get-Item -LiteralPath $installDir).FullName
+    $destination = Join-Path $directory $binaryName
+    $staged = Join-Path $directory ".kata-install-$([guid]::NewGuid()).exe"
+    $previous = $null
+    try {
+        Copy-Item -LiteralPath $source -Destination $staged
+        # Windows can rename a running executable but can't overwrite it.
+        if ([IO.File]::Exists($destination)) {
+            [IO.File]::Move($destination, "$staged.old")
+            $previous = "$staged.old"
+        }
+        [IO.File]::Move($staged, $destination)
+    } catch {
+        if ($previous) { [IO.File]::Move($previous, $destination) }
+        throw "Could not replace ${destination}: $_"
+    } finally {
+        Remove-Item -LiteralPath $staged -Force -ErrorAction SilentlyContinue
+    }
+
+    # Retry cleanup on later installs once the old daemon has exited.
+    Get-ChildItem -LiteralPath $directory -Filter '.kata-install-*.exe.old' -File -Force -ErrorAction SilentlyContinue |
+        Where-Object { $_.Name -match '^\.kata-install-[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}\.exe\.old$' } |
+        Remove-Item -Force -ErrorAction SilentlyContinue
+}
+
 function Install-Kata {
     Write-Info "Installing kata..."
     Write-Host ""
@@ -317,13 +345,7 @@ function Install-Kata {
             exit 1
         }
 
-        $destPath = Join-Path $installDir $binaryName
-
-        if (Test-Path $destPath) {
-            Remove-Item $destPath -Force
-        }
-
-        Move-Item $binaryFile.FullName $destPath -Force
+        Install-KataBinary $binaryFile.FullName $installDir
 
         Write-Host ""
         Write-Info "Installation complete!"

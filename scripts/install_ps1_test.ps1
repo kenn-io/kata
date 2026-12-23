@@ -169,7 +169,47 @@ function Test-AssertReleaseBinaryRejectsNoncanonicalLegacyVersions {
     }
 }
 
+function Test-DownloadSuppressesProgress {
+    $ProgressPreference = 'Continue'
+    function Invoke-WebRequest {
+        Assert-Equal 'SilentlyContinue' $ProgressPreference 'download progress'
+    }
+    Invoke-WebRequestCompat -Uri 'https://example.com/archive.zip' -OutFile 'archive.zip'
+    Assert-Equal 'Continue' $ProgressPreference 'caller progress'
+}
+
+function Test-UpgradeMappedBinary {
+    $tmp = Join-Path ([IO.Path]::GetTempPath()) "kata-install-$(Get-Random)"
+    New-Item -ItemType Directory -Path $tmp | Out-Null
+    $source = Join-Path $tmp 'release.exe'
+    $dest = Join-Path $tmp 'kata.exe'
+    try {
+        Set-Content -LiteralPath $source -Value 'old'
+        Install-KataBinary $source $tmp
+        Set-Content -LiteralPath $source -Value 'new'
+        # Like a running executable, a mapped file on Windows can be renamed but not deleted.
+        $stream = [IO.File]::Open($dest, 'Open', 'Read', 'Read, Delete')
+        try {
+            $mapping = [IO.MemoryMappedFiles.MemoryMappedFile]::CreateFromFile($stream, [NullString]::Value, 0, 'Read', 'None', $true)
+        } finally {
+            $stream.Dispose()
+        }
+        try {
+            Install-KataBinary $source $tmp
+            Assert-Equal 'new' (Get-Content -LiteralPath $dest) 'upgrade while mapped'
+        } finally {
+            $mapping.Dispose()
+        }
+        Install-KataBinary $source $tmp
+        Assert-Equal 2 @(Get-ChildItem -LiteralPath $tmp -Force).Count 'cleanup after upgrade'
+    } finally {
+        Remove-Item -LiteralPath $tmp -Recurse -Force
+    }
+}
+
 Test-DotSourceLoadsHelpersWithoutInstalling
+Test-DownloadSuppressesProgress
+Test-UpgradeMappedBinary
 Test-ResolveReleaseArchUsesDetectedWindowsArm64Asset
 Test-ResolveReleaseArchDoesNotFallbackFromArm64ToAmd64
 Test-VerifyChecksumAcceptsMatchingHash
