@@ -293,8 +293,9 @@ preserves the existing import/event behavior. Each import compares title, body,
 one-way status, and owner with the last values imported from Notion. A field
 changed only in Kata keeps its local value. When both sides change a field,
 Notion wins, except that a reopen in Kata made after the Notion close time keeps
-the issue open. Because `closed_at` is `last_edited_time`, a later edit to a
-completed page closes that issue again in one-way mode. Local activity such as
+the issue open. The status comparison ignores `closed_at`, which is only
+`last_edited_time`, so in one-way mode a later edit to a completed page leaves
+a reopened issue open. Local activity such as
 a comment does not block a Notion change. Notion supplies nil priority, so a
 local priority stays. Versions older than the last imported one change no
 content. After the schema 66 upgrade, the first newer version can replace local

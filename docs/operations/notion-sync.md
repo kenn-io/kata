@@ -217,7 +217,7 @@ user is listed. The page creator becomes the author in the same stable ID
 format, or `notion-unknown` when absent. Kata does not automatically map these
 external identities to local users.
 
-Kata compares the title, body, owner, and one-way status with the last values it saw in Notion. A field you changed only in Kata keeps your value. A local comment or label doesn't block a Notion edit or close. If both sides change the same field, Notion wins, except that a reopen in Kata made after Notion closed the issue keeps the issue open. In one-way mode, editing a completed page in Notion after you reopen its issue in Kata closes the issue again.
+Kata compares the title, body, owner, and one-way status with the last values it saw in Notion. A field you changed only in Kata keeps your value. A local comment or label doesn't block a Notion edit or close. If both sides change the same field, Notion wins, except that a reopen in Kata made after Notion closed the issue keeps the issue open. In one-way mode, editing a completed page in Notion after you reopen its issue in Kata leaves the issue open.
 
 After upgrading to schema 66, the first newer Notion version supplies the title, body, owner, and one-way status, including any changes missed before the upgrade. It can replace local edits to those fields.
 

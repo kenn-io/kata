@@ -145,7 +145,7 @@ polling rather than an atomic Twenty snapshot.
 
 Kata does not map external member identities to local users automatically.
 
-Kata compares the title, body, owner, and one-way status with the last values it saw in Twenty. A field you changed only in Kata keeps your value. A local comment or label doesn't block a Twenty edit or close. If both sides change the same field, Twenty wins, except that a reopen in Kata made after Twenty closed the issue keeps the issue open. In one-way mode, editing a completed task in Twenty after you reopen its issue in Kata closes the issue again.
+Kata compares the title, body, owner, and one-way status with the last values it saw in Twenty. A field you changed only in Kata keeps your value. A local comment or label doesn't block a Twenty edit or close. If both sides change the same field, Twenty wins, except that a reopen in Kata made after Twenty closed the issue keeps the issue open. In one-way mode, editing a completed task in Twenty after you reopen its issue in Kata leaves the issue open.
 
 After upgrading to schema 66, the first newer Twenty version supplies the title, body, owner, and one-way status, including any changes missed before the upgrade. It can replace local edits to those fields.
 

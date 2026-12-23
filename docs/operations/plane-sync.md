@@ -149,7 +149,7 @@ names, colors, and ordering do not affect completion, and unknown state groups
 or references fail preparation. Upstream dates, labels, comments, relationships,
 cycles, and modules are outside this import.
 
-Kata compares the title, body, owner, priority, and one-way status with the last values it saw in Plane. A field you changed only in Kata keeps your value. A local comment or label doesn't block a Plane edit or close. If both sides change the same field, Plane wins, except that a reopen in Kata made after Plane closed the issue keeps the issue open. Changing a Plane priority to `none` clears it in Kata. In one-way mode, editing a completed work item in Plane after you reopen its issue in Kata closes the issue again.
+Kata compares the title, body, owner, priority, and one-way status with the last values it saw in Plane. A field you changed only in Kata keeps your value. A local comment or label doesn't block a Plane edit or close. If both sides change the same field, Plane wins, except that a reopen in Kata made after Plane closed the issue keeps the issue open. Changing a Plane priority to `none` clears it in Kata. In one-way mode, editing a completed work item in Plane after you reopen its issue in Kata leaves the issue open, unless the work item moves between the completed and cancelled groups.
 
 After upgrading to schema 66, the first newer Plane version supplies the title, body, owner, priority, and one-way status, including any changes missed before the upgrade. It can replace local edits to those fields. If that version has no priority, Kata keeps the issue's current priority.
 
