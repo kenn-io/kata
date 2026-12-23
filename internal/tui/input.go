@@ -381,6 +381,7 @@ type formTarget struct {
 	replyKind      string
 	forceReply     bool
 	idempotencyKey string
+	submittedTitle string
 	submittedBody  string
 	submittedKind  string
 	projectID      int64
@@ -760,7 +761,7 @@ func (s inputState) advanceField(delta int) inputState {
 // call is a no-op for that kind.
 func (s inputState) delegateToField(msg tea.Msg) (inputState, inputAction) {
 	f := s.activeField()
-	if f == nil {
+	if f == nil || f.locked {
 		return s, actionNone
 	}
 	switch f.kind {

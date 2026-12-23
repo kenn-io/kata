@@ -171,6 +171,10 @@ var storageScenarios = []scenario{
 	{name: "recurring feature probe candidates", runWithBackend: checkRecurringFeatureProbeCandidates},
 	{name: "recurring recovery", runWithBackend: checkRecurringRecovery},
 	{name: "recurring parent project move", methods: []string{"CreateProject", "CreateIssue", "PutCronJob", "IssueByID", "IssueByUID", "CronJob", "MaxEventID", "MoveIssueProject"}, run: checkRecurringParentProjectMove},
+	{name: "adopted recurrence", methods: []string{"UpsertFederationBinding", "CloseIssueWithEvents", "SoftDeleteRecurrence"}, run: checkAdoptedRecurrence},
+	{name: "relayed recurrence", methods: []string{"AcceptRelayDeliveries", "CreateRelayEnrollment"}, run: checkRelayedRecurrence},
+	{name: "pushed recurrence", methods: []string{"IngestFederationEvents", "MaterializeNext"}, run: checkPushedRecurrence},
+	{name: "pushed recurrence close before snapshot", methods: []string{"IngestFederationEvents", "EnableProjectFederation"}, run: checkPushedCloseBeforeSnapshot},
 	{name: "recurring metadata attachment", methods: []string{"CreateProject", "CreateIssue", "PutCronJob", "IssueByID", "IssueByUID", "DispatchRecurringCron", "CreateRecurrenceForIssue"}, runWithBackend: checkRecurringMetadataAttachment},
 	{name: "recurring owner race and fence", runWithBackend: checkRecurringOwnerRaceAndFence},
 	{name: "recurring spoke authority", run: checkRecurringSpokeAuthority},
@@ -623,9 +627,12 @@ var storageScenarios = []scenario{
 		methods: []string{"CreateIssue", "CreateProject", "IssueByID", "UpdatePriorityGuarded"},
 		run:     checkIssueRevisionCreateInitialLinks,
 	},
+	{name: "search close message ranking", methods: []string{"SearchFTS"}, run: checkCloseMessageRanking},
+	{name: "search close message words", methods: []string{"SearchFTS", "CloseIssue", "MoveIssueProject"}, run: checkCloseMessageWords},
+	{name: "search close messages", methods: []string{"SearchFTS", "SearchFTSAny"}, runWithBackend: checkSearchCloseMessages},
 	{name: "search status", methods: []string{"SearchFTS", "SearchFTSAny"}, run: checkSearchStatus},
 	{name: "lookalike keeps rewritten body duplicate", methods: []string{"CreateProject", "CreateIssue", "SearchFTSAny"}, run: checkLookalikeKeepsRewrittenBodyDuplicate},
-	{name: "lookalike finds title in another case", methods: []string{"CreateProject", "CreateIssue", "SearchFTSAny"}, run: checkLookalikeFindsTitleInAnotherCase},
+	{name: "lookalike finds equivalent title", methods: []string{"CreateProject", "CreateIssue", "SearchFTSAny"}, run: checkLookalikeFindsEquivalentTitle},
 	{name: "duplicate survives higher word count distractors", methods: []string{"CreateProject", "CreateIssue", "SearchFTSAny"}, run: checkDuplicateSurvivesHigherWordCountDistractors},
 	{name: "restricted search reads", methods: []string{"AddLabel", "CreateComment", "CreateIssue", "CreateProject", "SearchFTS", "SearchFTSAny"}, run: checkRestrictedSearchReads},
 	{
@@ -807,7 +814,7 @@ var storageScenarios = []scenario{
 		name: "event reference project scope",
 		methods: []string{
 			"CloseIssueWithEvents", "CreateIssue", "CreateLink", "CreateProject", "EventsAfter", "MoveIssueProject",
-			"EventsInWindow", "InsertCloseThrottledEvent", "InsertRemoteEvent",
+			"EventsInWindow", "InsertCloseThrottledEvent", "InsertRemoteEvent", "SearchFTS",
 		},
 		run: func(t *testing.T, store db.Storage) error {
 			RunEventReferenceProjectScope(t, store)
@@ -1343,6 +1350,11 @@ var storageScenarios = []scenario{
 		run: checkFederationAdoptionIngestLifecycle,
 	},
 	{
+		name:    "federation link history",
+		methods: []string{"CreateProject", "EnableProjectFederation", "IngestFederationEvents", "IssueByUID", "LinksByIssue", "MaterializeFederatedProject"},
+		run:     checkFederationLinkHistory,
+	},
+	{
 		name: "federation snapshot link dates",
 		methods: []string{
 			"CreateProject", "CreateIssue", "CreateLink", "EnableProjectFederation",
@@ -1413,6 +1425,11 @@ var storageScenarios = []scenario{
 			"UpsertFederationBinding",
 		},
 		run: checkExternalImportEdgeCases,
+	},
+	{
+		name:    "beads reimport",
+		methods: []string{"CreateProject", "ImportBatch", "ImportMappingBySource", "CreateLink", "LinkByEndpoints", "DeleteLinkByID", "LinkByID", "ParentOf"},
+		run:     checkBeadsReimport,
 	},
 	{
 		name: "external import parent cycle",

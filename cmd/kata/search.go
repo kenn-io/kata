@@ -34,9 +34,10 @@ func newSearchCmd() *cobra.Command {
 	var labels, noLabels []string
 	cmd := &cobra.Command{
 		Use:   "search <query>...",
-		Short: "search issues by title/body/comments",
-		Long: `Find issues whose title, body, or comments contain every word. Run this before
-kata create and reuse an open match; one or two distinctive words find the most.
+		Short: "search issue titles, bodies, comments, and close messages",
+		Long: `Find every query word across an issue's title, body, comments, and close
+messages. Run this before kata create and reuse an open match. Start with
+one or two distinctive words.
 Searches the bound project (or --project), open and closed unless --status or
 [search].default_status in <KATA_HOME>/config.toml narrows it.
 Mode is auto by default: hybrid when embeddings are configured, else
@@ -111,6 +112,9 @@ per match.`,
 			// sees what actually happened.
 			if limit <= 0 {
 				return &cliError{Message: "--limit must be a positive integer", Kind: kindValidation, ExitCode: ExitValidation}
+			}
+			if err := normalizeLabelFilters(labels, noLabels); err != nil {
+				return err
 			}
 			ctx := cmd.Context()
 			start, err := resolveStartPath(flags.Workspace)

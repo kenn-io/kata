@@ -20,6 +20,8 @@ import (
 	"go.kenn.io/kata/internal/shellquote"
 )
 
+const pathProjectResolve = "/api/v1/projects/resolve"
+
 // activeProjectByID resolves a project by rowid for surface API handlers
 // that should treat archived projects as not-found. Returns the api.NewError
 // envelope directly so call sites can `return nil, err`.
@@ -54,7 +56,7 @@ func archivedProjectError(ctx context.Context, p db.Project) error {
 		return plain
 	}
 	return api.NewError(404, "project_not_found", "project not found",
-		"project "+p.Name+" is archived; run 'kata projects restore "+p.Name+"' to bring it back", nil)
+		fmt.Sprintf("project %s is archived; run 'kata projects restore id:%d' to bring it back", p.Name, p.ID), nil)
 }
 
 // projectNameExistsError reports a rename to a taken name. It identifies the
@@ -148,7 +150,7 @@ func registerProjectsHandlers(humaAPI huma.API, cfg ServerConfig) {
 	huma.Register(humaAPI, huma.Operation{
 		OperationID: "readProjectByName",
 		Method:      "GET",
-		Path:        "/api/v1/projects/resolve",
+		Path:        pathProjectResolve,
 	}, func(ctx context.Context, in *api.ReadProjectByNameRequest) (*api.ResolveProjectResponse, error) {
 		out, err := resolveByName(ctx, cfg.DB, in.Name)
 		if err != nil {
@@ -163,7 +165,7 @@ func registerProjectsHandlers(humaAPI huma.API, cfg ServerConfig) {
 	huma.Register(humaAPI, huma.Operation{
 		OperationID: "resolveProject",
 		Method:      "POST",
-		Path:        "/api/v1/projects/resolve",
+		Path:        pathProjectResolve,
 	}, func(ctx context.Context, in *api.ResolveProjectRequest) (*api.ResolveProjectResponse, error) {
 		if issueScopeFromContext(ctx) != nil {
 			if strings.TrimSpace(in.Body.Name) == "" {
@@ -201,7 +203,14 @@ func registerProjectsHandlers(humaAPI huma.API, cfg ServerConfig) {
 			}
 			return &api.ResolveProjectResponse{Body: *out}, nil
 		}
-		allowAttach := !authenticated || !principal.readOnly()
+		// Remote clients resolve by name or alias. Never walk the daemon's
+		// filesystem or attach a first-seen alias for anonymous readers.
+		readonly := insecureReadonlyRequest(ctx)
+		if readonly && strings.TrimSpace(in.Body.StartPath) != "" {
+			return nil, api.NewError(http.StatusUnauthorized, "auth_required",
+				"project lookup by server path requires authentication", "", nil)
+		}
+		allowAttach := !readonly && (!authenticated || !principal.readOnly())
 		if allowAttach && resolveProjectRequestCanMutate(in) {
 			if err := ensureAttributedWriteAllowed(ctx); err != nil {
 				return nil, err
@@ -427,9 +436,9 @@ func registerProjectsHandlers(humaAPI huma.API, cfg ServerConfig) {
 				"give the target the same teams-only access policy as the source, then merge", nil)
 		}
 		if passover, ok := errors.AsType[*db.CronPassoverMergeError](err); ok {
-			hint := fmt.Sprintf("repair it with kata cron job resume %s --discard-missed --project %s, then merge; this also resumes the job if it is paused", passover.JobUID, passover.SourceProject)
+			hint := fmt.Sprintf("repair it with kata cron job resume %s --discard-missed --project id:%d, then merge; this also resumes the job if it is paused", passover.JobUID, in.Body.SourceProjectID)
 			if passover.ProjectWide {
-				hint = fmt.Sprintf("repair it with kata cron resume --discard-missed --project %s, then merge; this resumes the project if it is paused and discards missed runs for every job in it", passover.SourceProject)
+				hint = fmt.Sprintf("repair it with kata cron resume --discard-missed --project id:%d, then merge; this resumes the project if it is paused and discards missed runs for every job in it", in.Body.SourceProjectID)
 			}
 			return nil, api.NewError(409, "project_merge_cron_passover", err.Error(), hint, nil)
 		}
@@ -535,14 +544,14 @@ func registerProjectsHandlers(humaAPI huma.API, cfg ServerConfig) {
 		case errors.Is(err, db.ErrProjectNotArchived):
 			return nil, api.NewError(409, "project_not_archived",
 				"project is not archived",
-				"run `kata projects remove "+project.Name+"` first", nil)
+				fmt.Sprintf("run `kata projects remove id:%d` first", project.ID), nil)
 		}
 		if errors.Is(err, db.ErrFederationProjectIdentityRequired) {
 			return nil, api.NewError(409, "federation_project_identity_required", err.Error(),
 				"leave the joined projects that still expose this move history before purging or merging the former project", nil)
 		}
 		if fedErr, ok := errors.AsType[*db.ProjectFederatedError](err); ok {
-			hint := "run `kata federation leave " + project.Name + "` first"
+			hint := fmt.Sprintf("run `kata federation leave id:%d` first", project.ID)
 			if fedErr.Role == db.FederationRoleHub {
 				hint = "remove federation before purging (hub teardown is not yet supported)"
 			}
@@ -1024,7 +1033,7 @@ func projectNotInitialized(ctx context.Context, store db.Storage, message, name,
 			return internalAPIError(err)
 		}
 		if err == nil && project.DeletedAt != nil && canSeeProject(ctx, project) {
-			hint = fmt.Sprintf(`run "kata projects restore %d"`, project.ID)
+			hint = fmt.Sprintf(`run "kata projects restore id:%d"`, project.ID)
 			if initCommand != "" {
 				hint += fmt.Sprintf(`, then %s in this workspace`, initCommand)
 			}
@@ -1447,7 +1456,7 @@ func upsertProject(ctx context.Context, store db.Storage, name, actor string) (d
 		}
 		return db.Project{}, nil, false, api.NewError(409, "project_archived",
 			"project with this name was archived via `kata projects remove`",
-			`run "kata projects restore `+name+`" or pick a different name`,
+			fmt.Sprintf("run `kata projects restore id:%d` or pick a different name", archived.ID),
 			map[string]any{"name": name, "deleted_at": archived.DeletedAt})
 	}
 	created, event, err := store.CreateProjectAndEvent(ctx, name, actor)
