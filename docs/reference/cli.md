@@ -1750,7 +1750,9 @@ Run `kata schedule <ref> --repeat -` to stop a recurrence. Occurrences that
 already exist stay. Stopping an issue with no active recurrence fails and writes
 nothing. Because a stopped recurrence leaves the issue linked to it, that issue
 cannot start another recurrence; start a new recurrence from a new issue
-instead. Spokes and issue-scoped tokens receive a refusal from the daemon.
+instead. The daemon refuses issue-scoped tokens. A federated spoke can
+[stop a recurrence it held before joining](../operations/federation.md), but not
+start or change one.
 
 Kata refuses an issue that parents a recurring cron job, one with
 `cron.progress.*` keys in its metadata, because closing it as done would pause
@@ -3643,7 +3645,8 @@ See the
 `kata federation root-key repin --project <project>` pins a hub project that
 this daemon roots to the daemon's loaded `federation-root.key`, and creates the
 key file when it is missing. Use it to restore signed writes after the key is
-lost or replaced. Without `--previous-key-file`, the command retires the old
+lost or replaced. Pass the exact project name or its local ID, such as
+`--project id:42`. Recovery hints use the ID. Without `--previous-key-file`, the command retires the old
 pin, and downstream relays that pinned the old key can no longer sync the
 project. While the project has active relay enrollments, the command refuses a
 repin without `--previous-key-file` unless you pass `--strand-relays`.

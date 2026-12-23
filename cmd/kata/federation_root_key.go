@@ -36,8 +36,11 @@ func federationRootKeyRepinCmd() *cobra.Command {
 			if project == "" {
 				return federationRebindSelectorError("root-key repin requires --project")
 			}
-			if err := config.ValidateProjectName(project); err != nil {
-				return federationRebindSelectorError(err.Error())
+			byID := strings.HasPrefix(project, "id:")
+			if !byID {
+				if err := config.ValidateProjectName(project); err != nil {
+					return federationRebindSelectorError(err.Error())
+				}
 			}
 			body := &generated.RepinFederationRootKeyBody{Preflight: &preflight}
 			if strandRelays {
@@ -50,6 +53,13 @@ func federationRootKeyRepinCmd() *cobra.Command {
 			a, err := cli.DialDaemon(cmd.Context())
 			if err != nil {
 				return err
+			}
+			if byID {
+				ref, err := cli.ResolveProjectSelector(a, project)
+				if err != nil {
+					return err
+				}
+				project = ref.Name
 			}
 			apiClient, err := kataclient.NewWithHTTPClient(a.BaseURL, a.Client)
 			if err != nil {

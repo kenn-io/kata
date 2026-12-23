@@ -180,31 +180,34 @@ func TestProjectsCreateRejectsWhitespaceNameBeforeRequest(t *testing.T) {
 func TestProjectsCreatePreservesArchivedNameConflict(t *testing.T) {
 	env := testenv.New(t)
 	ctx := t.Context()
-	p, err := env.DB.CreateProject(ctx, "archived-project")
+	p, err := env.DB.CreateProject(ctx, "review notes")
+	require.NoError(t, err)
+	_, err = env.DB.CreateProject(ctx, "org/review notes")
 	require.NoError(t, err)
 	_, _, err = env.DB.RemoveProject(ctx, db.RemoveProjectParams{ProjectID: p.ID, Actor: "tester"})
 	require.NoError(t, err)
 
-	_, err = runCmdOutput(t, env, "projects", "create", "archived-project")
+	_, err = runCmdOutput(t, env, "projects", "create", "review notes")
 
 	ce := requireCLIError(t, err, cli.ExitConflict)
 	assert.Equal(t, "project_archived", ce.Code)
 	assert.Contains(t, ce.Message, "archived")
+	assert.Contains(t, ce.Hint, "kata projects restore id:"+itoa(p.ID))
 }
 
 func TestProjectsShowArchivedProjectCarriesRestoreHint(t *testing.T) {
 	env := testenv.New(t)
-	p, err := env.DB.CreateProject(t.Context(), "retired-project")
+	p, err := env.DB.CreateProject(t.Context(), "retired project")
 	require.NoError(t, err)
 	_, _, err = env.DB.RemoveProject(t.Context(), db.RemoveProjectParams{ProjectID: p.ID, Actor: "tester"})
 	require.NoError(t, err)
 
-	for _, selector := range []string{itoa(p.ID), "retired-project", "id:" + itoa(p.ID)} {
+	for _, selector := range []string{itoa(p.ID), "retired project", "id:" + itoa(p.ID)} {
 		_, err = runCmdOutput(t, env, "projects", "show", selector)
 
 		ce := requireCLIError(t, err, cli.ExitNotFound)
 		assert.Equal(t, "project_not_found", ce.Code, selector)
-		assert.Contains(t, ce.Hint, "kata projects restore retired-project", selector)
+		assert.Contains(t, ce.Hint, "kata projects restore id:"+itoa(p.ID), selector)
 	}
 }
 
