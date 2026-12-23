@@ -480,23 +480,21 @@ func TestForm_IgnoresEditsWhileSaving(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			m := tc.open(formFixture())
 			m.input.activeField().setValue("draft")
-			out, cmd := m.Update(tea.KeyPressMsg{Code: 'o', Mod: tea.ModCtrl})
-			m = out.(Model)
+			m, cmd := stepModel(m, ctrlKey('o'))
 			if cmd == nil || !m.input.saving {
 				t.Fatal("expected save to start")
 			}
 			if rows := inputHelpRows(m.input, daemonSearchHint{}); len(rows) != 0 {
 				t.Errorf("unexpected hints while saving: %v", rows)
 			}
-			if _, cmd := m.Update(tea.KeyPressMsg{Code: 'e', Mod: tea.ModCtrl}); cmd != nil {
+			if _, cmd := stepModel(m, ctrlKey('e')); cmd != nil {
 				t.Error("ctrl+e requested editor while saving")
 			}
 			for _, msg := range []tea.Msg{
-				tea.KeyPressMsg{Code: 'x', Text: "x"},
+				runeKey('x'),
 				tea.PasteMsg{Content: "more text"},
 			} {
-				out, _ = m.Update(msg)
-				m = out.(Model)
+				m, _ = stepModel(m, msg)
 				if got := m.input.activeField().value(); got != "draft" {
 					t.Errorf("after %T while saving, got %q, want unchanged draft", msg, got)
 				}

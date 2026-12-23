@@ -546,17 +546,17 @@ func (s inputState) handleSuggestKey(msg tea.KeyPressMsg) (inputState, bool) {
 // can use tab natively. The cycling only triggers for the single-line
 // fields on a multi-field form.
 //
-// While saving=true, ctrl+o and ctrl+s are absorbed (no duplicate dispatches).
+// While saving, only esc gets through.
 //
 // The filter form (Plan 8 commit 5a) honors ctrl+r as a reset gesture
 // (zeros every field; preFilter intact for esc) and routes ←/→/space
 // through the radio when the Status field is active.
 func (s inputState) updateForm(msg tea.KeyPressMsg) (inputState, inputAction) {
+	if s.saving && msg.String() != "esc" {
+		return s, actionNone
+	}
 	if next, action, handled := s.handleFormControlKey(msg); handled {
 		return next, action
-	}
-	if s.saving {
-		return s, actionNone
 	}
 	if next, handled := s.handleFormNavKey(msg); handled {
 		return next, actionNone
@@ -574,7 +574,7 @@ func (s inputState) updateForm(msg tea.KeyPressMsg) (inputState, inputAction) {
 // (canonical ctrl+o, compatible ctrl+s, esc, ctrl+e, ctrl+r).
 // handled=true means the key was
 // consumed (the action may still be actionNone for absorbed gestures
-// like ctrl+r and the saving=true commit gate).
+// like ctrl+r).
 func (s inputState) handleFormControlKey(
 	msg tea.KeyPressMsg,
 ) (inputState, inputAction, bool) {
@@ -585,14 +585,8 @@ func (s inputState) handleFormControlKey(
 		if s.kind != inputDeleteForm {
 			return s, actionNone, false
 		}
-		if s.saving {
-			return s, actionNone, true
-		}
 		return s, actionCommit, true
 	case "ctrl+o", "ctrl+s":
-		if s.saving {
-			return s, actionNone, true
-		}
 		return s, actionCommit, true
 	case "esc":
 		return s, actionCancel, true
@@ -693,13 +687,10 @@ func (s inputState) resetFilterFields() inputState {
 
 // ctrlEAllowed reports whether the current form should treat ctrl+e
 // as an $EDITOR handoff. Single-field forms (edit-body, comment) are
-// allowed until saving starts; the multi-field new-issue form only honors ctrl+e
+// always allowed; the multi-field new-issue form only honors ctrl+e
 // when the body textarea owns focus; the filter form has no body
 // field at all so $EDITOR is never offered.
 func (s inputState) ctrlEAllowed() bool {
-	if s.saving {
-		return false
-	}
 	switch s.kind {
 	case inputFilterForm, inputDatesForm, inputDeleteForm, inputRecurrenceForm:
 		return false
