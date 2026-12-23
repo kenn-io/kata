@@ -2909,13 +2909,21 @@ func setupHooks(
 		Now:             time.Now,
 		GraceWindow:     5 * time.Second,
 		AcquireDrain:    acquireDrain,
-		Environment:     environment,
+		Environment:     hookEnvironment(environment),
 	}
 	disp, err := hooks.New(loaded, deps)
 	if err != nil {
 		return nil, nil, fmt.Errorf("hooks: %w", err)
 	}
 	return disp, daemonLog, nil
+}
+
+func hookEnvironment(environment []string) []string {
+	cfg, _ := config.ReadCloseTranscriptConfig()
+	for _, key := range cfg.SessionIDEnv {
+		environment = withoutEnvironmentKey(environment, key)
+	}
+	return environment
 }
 
 func withoutEnvironmentKey(environment []string, key string) []string {

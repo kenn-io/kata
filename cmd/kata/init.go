@@ -89,17 +89,17 @@ func (e *cliError) Unwrap() error { return e.cause }
 type errKind string
 
 const (
-	kindUsage         errKind = "usage"
-	kindValidation    errKind = "validation"
-	kindNotFound      errKind = "not_found"
-	kindConflict      errKind = "conflict"
-	kindConfirm       errKind = "confirm"
+	kindUsage             errKind = "usage"
+	kindValidation        errKind = "validation"
+	kindNotFound          errKind = "not_found"
+	kindConflict          errKind = "conflict"
+	kindConfirm           errKind = "confirm"
 	kindDaemonUnavail     errKind = "daemon_unavailable"
 	kindServerBusy        errKind = "server_busy"
 	kindFederationOffline errKind = "federation_offline"
 	kindClaimPending      errKind = "claim_pending"
 	kindInternal          errKind = "internal"
-	kindChecksFailed  errKind = "checks_failed"
+	kindChecksFailed      errKind = "checks_failed"
 )
 
 // kindForExit maps an exit code to the conventional errKind. Used when
