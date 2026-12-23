@@ -27,17 +27,17 @@ func NewCLIUseEnv(t *testing.T, reporter httpd.TelemetryReporter) *testenv.Env {
 	return testenv.New(t, func(cfg *httpd.Config) { cfg.Telemetry = reporter })
 }
 
-// cliUseDaemon counts telemetry posts and returns the configured status and receipt.
-type cliUseDaemon struct {
+// CLIUseDaemon counts telemetry posts and returns the configured status and receipt.
+type CLIUseDaemon struct {
 	URL     string
 	Status  atomic.Int32
 	Posts   atomic.Int32
 	Receipt atomic.Value
 }
 
-func NewCLIUseDaemon(t *testing.T) *cliUseDaemon {
+func NewCLIUseDaemon(t *testing.T) *CLIUseDaemon {
 	t.Helper()
-	d := &cliUseDaemon{}
+	d := &CLIUseDaemon{}
 	d.Status.Store(http.StatusAccepted)
 	d.Receipt.Store("queued")
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -57,12 +57,14 @@ func NewCLIUseDaemon(t *testing.T) *cliUseDaemon {
 	return d
 }
 
-func (d *cliUseDaemon) WaitForPosts(t *testing.T, want int32) {
+// WaitForPosts waits until the daemon has received this many reports.
+func (d *CLIUseDaemon) WaitForPosts(t *testing.T, want int32) {
 	t.Helper()
 	//nolint:kennlint // sleeptest: Wait for real HTTP handlers before asserting counts or changing their response.
 	require.Eventually(t, func() bool { return d.Posts.Load() == want }, 5*time.Second, time.Millisecond)
 }
 
+// SetCLIUseClock fixes the time that CLI use reports see until the test ends.
 func SetCLIUseClock(t *testing.T, now time.Time) {
 	t.Helper()
 	saved := cli.CLIUseNow

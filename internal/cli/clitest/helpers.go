@@ -960,6 +960,8 @@ func StubDistribution(t *testing.T, distribution string) {
 	t.Cleanup(func() { version.Distribution = orig })
 }
 
+// DeploymentHome creates an owner-only KATA_HOME and clears the settings that
+// would override it.
 func DeploymentHome(t *testing.T) string {
 	t.Helper()
 	home := t.TempDir()
@@ -974,6 +976,8 @@ func DeploymentHome(t *testing.T) string {
 	return home
 }
 
+// StoppedProfileCLI creates a workspace bound to a named local daemon that is
+// not running.
 func StoppedProfileCLI(t *testing.T) (home, workspace, instanceUID, projectUID string) {
 	t.Helper()
 	personal := t.TempDir()

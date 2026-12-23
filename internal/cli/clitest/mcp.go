@@ -14,6 +14,8 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+// AssertMCPHTTPPublicIcon checks that the server describes its website and
+// icon, and serves the icon.
 func AssertMCPHTTPPublicIcon(t *testing.T, client *http.Client, endpoint, host string, info *sdkmcp.Implementation) {
 	t.Helper()
 	require.Equal(t, "https://katatracker.com", info.WebsiteURL)
@@ -71,6 +73,7 @@ func AssertMCPHTTPPublicIcon(t *testing.T, client *http.Client, endpoint, host s
 	require.Contains(t, []int{http.StatusBadRequest, http.StatusForbidden}, response.StatusCode, "public icons must retain listener Host validation")
 }
 
+// NewMCPHTTPTestClient returns an MCP client with a fixed test name.
 func NewMCPHTTPTestClient() *sdkmcp.Client {
 	return sdkmcp.NewClient(&sdkmcp.Implementation{
 		Name:    "kata-http-test",
@@ -78,6 +81,8 @@ func NewMCPHTTPTestClient() *sdkmcp.Client {
 	}, nil)
 }
 
+// NewAuthenticatedMCPHTTPTestTransport returns an MCP transport that sends the
+// fixture bearer token.
 func NewAuthenticatedMCPHTTPTestTransport(endpoint string) *sdkmcp.StreamableClientTransport {
 	httpClient := &http.Client{Transport: RoundTripFunc(func(request *http.Request) (*http.Response, error) {
 		clone := request.Clone(request.Context())
@@ -91,4 +96,6 @@ func NewAuthenticatedMCPHTTPTestTransport(endpoint string) *sdkmcp.StreamableCli
 	}
 }
 
+// CurrentMCPProtocolVersion is the newest MCP protocol version that the tests
+// request.
 const CurrentMCPProtocolVersion = "2026-07-28"

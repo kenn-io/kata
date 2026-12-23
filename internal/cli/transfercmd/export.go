@@ -100,6 +100,9 @@ Export refuses --daemon, workspace profiles, and remote daemon targets.`,
 	return cmd
 }
 
+// InspectHostLocalStorage refuses to export when the settings select a remote
+// daemon, or a source that is ambiguous. It returns the home folder of a
+// selected local profile, or nothing when no profile is selected.
 func InspectHostLocalStorage(ctx context.Context, cliExport bool) (string, error) {
 	if cli.Flags.Daemon != "" {
 		message := "export is a host-local storage operation and does not accept --daemon"
@@ -150,6 +153,8 @@ func InspectHostLocalStorage(ctx context.Context, cliExport bool) (string, error
 	return profileHome, nil
 }
 
+// WriteExportOutput exports to a file. It replaces an existing file only when
+// the export is complete.
 func WriteExportOutput(ctx context.Context, d db.Storage, output string, opts jsonl.ExportOptions) error {
 	f, err := atomicfile.Create(output)
 	if err != nil {
