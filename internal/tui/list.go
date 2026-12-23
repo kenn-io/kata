@@ -159,6 +159,7 @@ func (lm listModel) applyNavKey(
 		if ok {
 			return next, cmd
 		}
+		lm = next
 	}
 	if next, ok := lm.applyCursorKey(msg, km); ok {
 		return next, nil

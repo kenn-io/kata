@@ -234,3 +234,26 @@ func TestMouseSearchVisibilityGuards(t *testing.T) {
 		})
 	}
 }
+
+func TestListNavigationCancelsPriority(t *testing.T) {
+	for name, msg := range map[string]tea.Msg{
+		"j":     runeKey('j'),
+		"down":  tea.KeyPressMsg{Code: tea.KeyDown},
+		"click": mouseLeftClick(4, 5),
+		"wheel": mouseWheelDown(),
+	} {
+		t.Run(name, func(t *testing.T) {
+			m := resizeModel(newTestModel(), 120, 30)
+			m.opts.Mouse = true
+			m.list.issues = makeTestIssues(2)
+			m = sendRune(m, '!')
+			require.True(t, m.list.pendingPriority)
+
+			m, _ = updateModel(m, msg)
+			require.Equal(t, 1, m.list.cursor)
+			require.Empty(t, m.list.status)
+			_, cmd := updateModel(m, runeKey('0'))
+			require.Nil(t, cmd)
+		})
+	}
+}
