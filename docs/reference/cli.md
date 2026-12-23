@@ -1771,8 +1771,8 @@ kata close abc4 --done --message "Finished this week's review and recorded the o
 
 Deleting the latest task also stops the series, because a deleted task still
 counts as the latest and closing older tasks creates nothing. `kata show` on
-those older tasks names the `kata restore` command. Restore the task, then close
-it as done to resume. A purged task can't be restored, so Kata never suggests it.
+those older tasks names the `kata restore` command. Restore the task, reopen it
+if it was closed before you deleted it, then close it as done to resume. A purged task can't be restored, so Kata never suggests it.
 The TUI and web UI don't show that the latest task was deleted.
 
 ## Teammate requests
