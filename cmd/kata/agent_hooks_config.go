@@ -8,7 +8,6 @@ import (
 	"encoding/json/v2"
 	"errors"
 	"fmt"
-	"maps"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -605,13 +604,10 @@ func ownedAgentHookEntriesMatch(current, desired []agentHookEntry, kind agentHoo
 	return true
 }
 
-// Group fields that change whether or how a group's handlers run.
-var agentHookGroupBehaviorFields = []string{"if", "condition", "enabled", "disabled", "async", "once", "_managedBy"}
-
 // Inert group metadata stays in place when a built-in handler matches.
 // Conditions and ownership tags require repair to the requested default.
 func sameAgentHookGroupBehavior(before, after map[string]any) bool {
-	for _, key := range agentHookGroupBehaviorFields {
+	for _, key := range []string{"if", "condition", "enabled", "disabled", "async", "once", "_managedBy"} {
 		if !reflect.DeepEqual(before[key], after[key]) {
 			return false
 		}
@@ -848,7 +844,23 @@ func protectAgentHookCommands(agent agenthook.Agent, data []byte, entries, desir
 			}
 		}
 	}
-	detachOwnedAgentHooks(hooks, entries, kind)
+	// Kit retains group fields during reinstall. Move owned handlers out of
+	// conditional or managed groups so the requested registration can run.
+	for _, entry := range slices.Backward(entries) {
+		if entry.GroupIndex < 0 || classifyAgentHookHandlerFromEntry(entry) != kind || sameAgentHookGroupBehavior(entry.GroupFields, nil) {
+			continue
+		}
+		groups := hooks[entry.Event].([]any)
+		group := groups[entry.GroupIndex].(map[string]any)
+		handlers := group["hooks"].([]any)
+		handlers = append(handlers[:entry.HandlerIndex], handlers[entry.HandlerIndex+1:]...)
+		if len(handlers) == 0 {
+			groups = append(groups[:entry.GroupIndex], groups[entry.GroupIndex+1:]...)
+			hooks[entry.Event] = groups
+		} else {
+			group["hooks"] = handlers
+		}
+	}
 	staged, err := marshalAgentHookJSON(document)
 	restore := func(planned []byte) ([]byte, error) {
 		var root map[string]any
@@ -860,36 +872,6 @@ func protectAgentHookCommands(agent agenthook.Agent, data []byte, entries, desir
 	}
 	return staged, restore, err
 }
-
-// Kit retains group fields during reinstall. Move owned handlers out of
-// conditional or managed groups so the requested registration can run. Each
-// moves into a copy of its group, not away, so kit can carry over its label.
-func detachOwnedAgentHooks(hooks map[string]any, entries []agentHookEntry, kind agentHookKind) {
-	blocked := slices.DeleteFunc(slices.Clone(entries), func(entry agentHookEntry) bool {
-		return entry.GroupIndex < 0 || classifyAgentHookHandlerFromEntry(entry) != kind || sameAgentHookGroupBehavior(entry.GroupFields, nil)
-	})
-	// Copies go in first, in order: kit fills its registration from the first.
-	for _, entry := range blocked {
-		groups := hooks[entry.Event].([]any)
-		group := maps.Clone(groups[entry.GroupIndex].(map[string]any))
-		for _, field := range agentHookGroupBehaviorFields {
-			delete(group, field)
-		}
-		group["hooks"] = []any{group["hooks"].([]any)[entry.HandlerIndex]}
-		hooks[entry.Event] = append(groups, group)
-	}
-	for _, entry := range slices.Backward(blocked) {
-		groups := hooks[entry.Event].([]any)
-		group := groups[entry.GroupIndex].(map[string]any)
-		handlers := slices.Delete(group["hooks"].([]any), entry.HandlerIndex, entry.HandlerIndex+1)
-		if len(handlers) == 0 {
-			hooks[entry.Event] = slices.Delete(groups, entry.GroupIndex, entry.GroupIndex+1)
-		} else {
-			group["hooks"] = handlers
-		}
-	}
-}
-
 func marshalAgentHookJSON(value any) ([]byte, error) {
 	data, err := json.Marshal(value, jsontext.WithIndent("  "), json.Deterministic(true))
 	return append(data, '\n'), err

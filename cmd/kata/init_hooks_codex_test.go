@@ -246,15 +246,6 @@ func TestApplyCodexHooksTerminalLifecyclePreservesStartIdentity(t *testing.T) {
 }
 
 func TestApplyCodexHooks_PreservesNameDuringTimeoutRepair(t *testing.T) {
-	assertCodexRepairKeepsName(t, func(_, handler map[string]any) { handler["timeout"] = 5 })
-}
-
-func TestApplyCodexHooks_PreservesNameDuringGroupRepair(t *testing.T) {
-	assertCodexRepairKeepsName(t, func(group, _ map[string]any) { group["async"] = true })
-}
-
-func assertCodexRepairKeepsName(t *testing.T, damage func(group, handler map[string]any)) {
-	t.Helper()
 	dir := t.TempDir()
 	_, _, err := applyCodexHooks(t.Context(), dir)
 	require.NoError(t, err)
@@ -262,7 +253,7 @@ func assertCodexRepairKeepsName(t *testing.T, damage func(group, handler map[str
 	group := config["hooks"].(map[string]any)["SessionStart"].([]any)[0].(map[string]any)
 	handler := group["hooks"].([]any)[0].(map[string]any)
 	handler["statusMessage"] = "My session start"
-	damage(group, handler)
+	handler["timeout"] = 5
 	data, err := json.Marshal(config)
 	require.NoError(t, err)
 	require.NoError(t, os.WriteFile(filepath.Join(dir, ".codex", "hooks.json"), data, 0o600))
