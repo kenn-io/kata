@@ -155,7 +155,7 @@ func TestLinearEnableRejectsBeforeCredentials(t *testing.T) {
 	}
 }
 func TestLinearEnableRemoteFailureAndIdentity(t *testing.T) {
-	for _, kind := range []string{"credentials", "malformed", "unauthorized", "timeout", "project", "states"} {
+	for _, kind := range []string{"credentials", "malformed", "unauthorized", "forbidden", "timeout", "project", "states"} {
 		t.Run(kind, func(t *testing.T) {
 			d := openTestDB(t)
 			p, err := d.db.CreateProject(t.Context(), "example-project")
@@ -172,6 +172,8 @@ func TestLinearEnableRemoteFailureAndIdentity(t *testing.T) {
 				cfg.LinearSyncFetcher = linearsync.NewClient(linearsync.ClientConfig{LookupEnv: func(string) (string, bool) { return token, true }})
 			case "unauthorized":
 				f.scopeErr = &issuesync.StatusError{HTTPStatus: 401, Message: "example-secret"}
+			case "forbidden":
+				f.scopeErr = &issuesync.StatusError{HTTPStatus: 403, Message: "example-secret"}
 			case "timeout":
 				f.failure = context.DeadlineExceeded
 				want = 504
@@ -189,6 +191,9 @@ func TestLinearEnableRemoteFailureAndIdentity(t *testing.T) {
 			}
 			if kind == "malformed" {
 				require.Contains(t, string(raw), "Linear API key or token is malformed; set it to a single-line value, then stop and start the daemon from an environment that has it (`kata daemon restart` keeps the old one)")
+			}
+			if kind == "forbidden" {
+				require.Contains(t, string(raw), "cannot access Linear scope (HTTP 403)")
 			}
 			if kind == "unauthorized" {
 				require.Contains(t, string(raw), "Linear rejected the API key or token (HTTP 401); get a valid one that matches [linear_sync].auth_type, then stop and start the daemon from an environment that has it (`kata daemon restart` keeps the old one)")

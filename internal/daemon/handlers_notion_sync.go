@@ -34,7 +34,16 @@ func notionSyncEnableRemoteError(err error, validationMessage string) error {
 			return notionSyncValidation(validationMessage + " (HTTP 404); share the database with the Notion integration that owns the token, or correct the ID")
 		}
 	}
-	return notionSyncValidation(validationMessage)
+	return notionSyncValidation(validationMessage + providerHTTPStatus(err))
+}
+
+// providerHTTPStatus returns the HTTP status a sync provider refused a request
+// with, such as " (HTTP 403)", or nothing when it gave none.
+func providerHTTPStatus(err error) string {
+	if status, ok := errors.AsType[*issuesync.StatusError](err); ok && status.HTTPStatus >= 400 {
+		return fmt.Sprintf(" (HTTP %d)", status.HTTPStatus)
+	}
+	return ""
 }
 
 func notionSyncEnableParams(ctx context.Context, cfg ServerConfig, in *api.EnableIssueSyncRequest) (db.UpsertIssueSyncBindingParams, error) {

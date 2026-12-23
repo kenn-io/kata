@@ -29,7 +29,7 @@ func linearSyncEnableRemoteError(err error, message string) error {
 	if status, ok := errors.AsType[*issuesync.StatusError](err); ok && status.HTTPStatus == http.StatusUnauthorized {
 		return linearSyncValidation("Linear rejected the API key or token (HTTP 401); get a valid one that matches [linear_sync].auth_type, then stop and start the daemon from an environment that has it (`kata daemon restart` keeps the old one)")
 	}
-	return linearSyncValidation(message)
+	return linearSyncValidation(message + providerHTTPStatus(err))
 }
 func linearSyncEnableParams(ctx context.Context, cfg ServerConfig, in *api.EnableIssueSyncRequest) (db.UpsertIssueSyncBindingParams, error) {
 	var empty db.UpsertIssueSyncBindingParams

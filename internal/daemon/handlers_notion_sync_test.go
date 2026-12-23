@@ -608,6 +608,7 @@ func TestNotionEnableProviderErrors(t *testing.T) {
 	h := newNotionLifecycleHarness(t, nil)
 	for status, want := range map[int]string{
 		http.StatusUnauthorized: "Notion rejected the token (HTTP 401); get a valid token, then stop and start the daemon from an environment that has it (`kata daemon restart` keeps the old one)",
+		http.StatusForbidden:    "cannot access Notion data source (HTTP 403)",
 		http.StatusNotFound:     "cannot access Notion data source (HTTP 404); share the database with the Notion integration that owns the token, or correct the ID",
 	} {
 		h.fetcher.schemaErr = fmt.Errorf("private-token: %w", &issuesync.StatusError{HTTPStatus: status, Message: "private-response"})

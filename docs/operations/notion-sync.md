@@ -52,7 +52,8 @@ different environment variable, configure it in `<KATA_HOME>/config.toml`:
 token_env = "EXAMPLE_NOTION_TOKEN"
 ```
 
-After you change the configuration or service environment, restart the daemon.
+After you change the configuration or service environment, stop and start the
+daemon. `kata daemon restart` keeps the old environment.
 Kata resolves the token for each run, shares it across bindings, and never
 stores it in binding config, JSONL exports, or command output. All upstream
 requests go to fixed `https://api.notion.com:443` with `Notion-Version: 2026-03-11`,

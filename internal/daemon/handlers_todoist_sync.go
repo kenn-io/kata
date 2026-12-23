@@ -33,7 +33,7 @@ func todoistSyncRemoteError(err error, message string) error {
 	if status, ok := errors.AsType[*issuesync.StatusError](err); ok && status.HTTPStatus == http.StatusUnauthorized {
 		return todoistSyncValidation("Todoist rejected the token (HTTP 401); get a valid token, then stop and start the daemon from an environment that has it (`kata daemon restart` keeps the old one)")
 	}
-	return todoistSyncValidation(message)
+	return todoistSyncValidation(message + providerHTTPStatus(err))
 }
 func todoistSyncEnableParams(ctx context.Context, cfg ServerConfig, in *api.EnableIssueSyncRequest) (db.UpsertIssueSyncBindingParams, error) {
 	var empty db.UpsertIssueSyncBindingParams
