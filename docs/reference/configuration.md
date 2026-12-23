@@ -1678,10 +1678,11 @@ checks this during daemon startup before Kata processes documents.
 Configuring an endpoint sends issue titles and bodies to it on every embed.
 That is the privacy consent boundary: the operator who writes this section
 authorizes the data flow. For sensitive projects, prefer a local endpoint (for
-example Ollama on loopback) so issue text never leaves the host. Embeddings are
-local derived state and **do not federate**. Direct spokes use their hub to
-search shared projects and do not embed those projects locally, and no vectors
-are sent to or pulled from federated hubs.
+example Ollama on loopback) so issue text never leaves the host. Each daemon
+embeds its own private, unshared projects. Direct spokes use their hub to
+search shared projects and do not embed those projects locally. Relays can
+reuse vectors from one selected producer; see
+[Sharing embedding vectors](../operations/federation.md#sharing-embedding-vectors).
 
 ### Index freshness
 
@@ -1703,8 +1704,10 @@ to the main database (`kata.vectors.db` for the default `kata.db`). With
 PostgreSQL, they live in `halfvec` tables in the selected Kata schema when the
 optional pgvector extension is installed; core PostgreSQL storage works without
 pgvector. See [PostgreSQL operations](../operations/postgres.md) for extension
-and role requirements. Both forms are derived state rebuilt by re-embedding,
-and portable JSONL exports do not include vectors.
+and role requirements. Both forms are derived state and stay out of JSONL
+exports. The exports do include vectors, as portable embedding artifacts that a
+restored daemon can reuse; see
+[Privacy and federation](../guide/semantic-search.md#privacy-and-federation).
 
 When you upgrade to a Kata version that changes embedding storage, Kata
 re-embeds every issue from scratch on the first daemon start after the upgrade.

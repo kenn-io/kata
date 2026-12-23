@@ -344,8 +344,9 @@ prefer a local endpoint such as Ollama on loopback so issue text never leaves
 the host. Kata sends the embedding API key only to the configured `base_url`
 origin.
 
-The search index is local derived state, and it is not copied to a direct
-spoke. A direct spoke searches shared projects by meaning through its hub and
+Each daemon embeds its own private, unshared projects. The search index is
+local derived state, and it is not copied to a direct spoke. A direct spoke
+searches shared projects by meaning through its hub and
 embeds only its local projects. The spoke sends the query text to the hub,
 which sends it to its configured embedding provider. Each search costs the hub
 one query embedding. If the hub is unavailable or too old, automatic search

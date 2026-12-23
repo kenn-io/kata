@@ -1,5 +1,5 @@
 ---
-last_edited: 2026-12-16
+last_edited: 2026-12-22
 ---
 
 # Semantic search technical notes
@@ -321,8 +321,9 @@ daemon's runtime role needs DML only. Generations carry `id`, `gen_key`,
 `fingerprint`, `dimension`, and `state`; stamps and chunks use `generation_id`
 and `doc_key`. The mirror has no `embed_gen` column. Chunk embeddings use
 unbounded `public.halfvec` so model dimensions can change without runtime DDL.
-Both forms are derived state and portable JSONL restore deliberately rebuilds
-them from issue content.
+Both forms are derived state, and portable JSONL restore deliberately rebuilds
+them from issue content and any matching embedding artifacts (see "JSONL
+export/import" below).
 
 Every PostgreSQL reconciler polls for a database/schema-scoped advisory lease
 on a dedicated connection before touching this derived state and holds it for
@@ -358,8 +359,15 @@ never exposes a partially-filled index to queries.
 
 ### JSONL export/import
 
-Vectors are not exported. JSONL export dropped the `issue_embedding` record
-kind kata's earlier single-table embeddings design used to emit; the
+The search index is not exported, but JSONL exports carry vectors as portable
+embedding artifacts (`federation_embedding_artifact` records). After a restore,
+the reconciler reuses an artifact whose input and recipe match and requests new
+embeddings only for issues without one. See
+[Full backup](../operations/backup-restore.md#full-backup) for what each backup
+form keeps.
+
+JSONL export dropped the `issue_embedding` record kind
+kata's earlier single-table embeddings design used to emit; the
 sidecar is treated the same as SQLite's FTS index: cheap, trigger- or
 reconciler-rebuilt derived state that does not earn export cost. Import
 still recognizes the `issue_embedding` kind for archives written by older
