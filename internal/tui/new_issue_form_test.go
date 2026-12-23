@@ -864,8 +864,8 @@ func TestNewIssueForm_EditorHandoffFollowsBodyIdentity(t *testing.T) {
 	}
 }
 
-// Ctrl+f forces only the draft the daemon warned about. An edited draft is
-// checked again, and a second press while the create is in flight does nothing.
+// Ctrl+f forces only the draft the daemon warned about. In an edited draft it
+// moves the cursor, and a second press while the create is in flight does nothing.
 func TestNewIssueForm_ForceCreateAppliesToWarnedDraft(t *testing.T) {
 	ctrlF := tea.KeyPressMsg{Code: 'f', Mod: tea.ModCtrl}
 	var forced []bool
@@ -898,13 +898,22 @@ func TestNewIssueForm_ForceCreateAppliesToWarnedDraft(t *testing.T) {
 		require.NotContains(t, m.input.err, "--force-new")
 	}
 
-	press(tea.KeyPressMsg{Code: 'o', Mod: tea.ModCtrl})
+	submit := tea.KeyPressMsg{Code: 'o', Mod: tea.ModCtrl}
+	edited := func() {
+		t.Helper()
+		require.Empty(t, m.input.err, "the warning was about the earlier draft")
+		m, _ = stepModel(m, ctrlF)
+		require.False(t, m.input.saving, "an edited draft is not submitted")
+	}
+
+	press(submit)
 	press(ctrlF)
 	m = typeString(m, " two")
-	press(ctrlF)
+	edited()
+	press(submit)
 	press(ctrlF)
 	m = typeString(pressTabN(m, 1), "Another body")
-	press(ctrlF)
+	edited()
 
-	require.Equal(t, []bool{false, true, false, true, false}, forced)
+	require.Equal(t, []bool{false, true, false, true}, forced)
 }

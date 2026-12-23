@@ -857,8 +857,9 @@ upgrade and creates no issue.
 
 Kata scores a search page of up to 20 issues and returns at most 20 matches.
 Full-text ranking can use words in stored bodies even with `--boilerplate-body`.
-The search looks for the title in both its composed and decomposed Unicode
-forms, so it finds a Korean or Japanese title stored in either one.
+The search uses the title's composed Unicode form, so a Korean or Japanese title
+pasted in decomposed form, as macOS file names often are, still finds the issue.
+It can miss an issue whose own title was saved in decomposed form.
 A title that differs only in case or punctuation can fall off that page.
 Search can also miss titles like `Load test` and `loading tests` that share
 words only after removing endings.
@@ -3019,8 +3020,8 @@ Run details distinguish the recorded definition revision from the current job or
 workflow, including definitions that have changed or disappeared.
 
 When a look-alike stops a new issue, press `Ctrl+f` in the form to create it
-anyway. If you change the title or body after the warning, Kata checks the issue
-again first.
+anyway. If you change the title or body, the warning goes away and Kata checks
+the issue again when you save it.
 
 In the detail **Comments** tab, press `R` to reply to the selected comment.
 Press `Ctrl+r` to change the reply kind and `Ctrl+o` to submit. After a

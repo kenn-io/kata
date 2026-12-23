@@ -1470,8 +1470,7 @@ func (m Model) routeInputKey(msg tea.KeyPressMsg) (Model, tea.Cmd) {
 			return m.commitFormInput(inputCommentForm)
 		}
 	}
-	if m.input.kind == inputNewIssueForm && !m.input.saving && msg.String() == "ctrl+f" &&
-		strings.Contains(m.input.err, "duplicate_candidates") {
+	if msg.String() == "ctrl+f" && !m.input.saving && m.input.isRefusedDuplicate() {
 		return m.commitNewIssueForm(true)
 	}
 
@@ -1494,6 +1493,9 @@ func (m Model) routeInputKey(msg tea.KeyPressMsg) (Model, tea.Cmd) {
 	m.input = next
 	if prevKind == inputCommentForm && m.input.fieldValue(fieldComment) != m.input.target.submittedBody {
 		m.input.target.forceReply = false
+	}
+	if prevKind == inputNewIssueForm && strings.Contains(m.input.err, "duplicate_candidates") && !m.input.isRefusedDuplicate() {
+		m.input.err = "" // the warning was about the draft before this edit
 	}
 	switch action {
 	case actionCommit:
@@ -2371,8 +2373,8 @@ func (m Model) commitFormInput(kind inputKind) (Model, tea.Cmd) {
 // view's "n" handler is gated against all-projects scope, so this is
 // non-zero in that path).
 //
-// force creates the issue in spite of a duplicate warning. It counts only for
-// the title and body the daemon warned about; an edited draft is checked again.
+// force creates the issue in spite of a duplicate warning. Callers pass it only
+// for the draft the daemon warned about; see isRefusedDuplicate.
 func (m Model) commitNewIssueForm(force bool) (Model, tea.Cmd) {
 	title := m.input.fieldValue(fieldTitle)
 	if strings.TrimSpace(title) == "" {
@@ -2384,7 +2386,7 @@ func (m Model) commitNewIssueForm(force bool) (Model, tea.Cmd) {
 		m.input.err = err.Error()
 		return m, m.reportShownError("create")
 	}
-	body.ForceNew = force && body.Title == m.input.target.submittedTitle && body.Body == m.input.target.submittedBody
+	body.ForceNew = force
 	m.input.target.submittedTitle, m.input.target.submittedBody = body.Title, body.Body
 	m.input.saving = true
 	m.input.err = ""
@@ -2397,6 +2399,13 @@ func (m Model) commitNewIssueForm(force bool) (Model, tea.Cmd) {
 		pid = m.detail.scopePID
 	}
 	return m, withConnGen(dispatchFormCreateIssue(m.api, pid, body, m.input.formGen), m.connGen)
+}
+
+// isRefusedDuplicate reports whether the new-issue form still holds the title
+// and body the daemon refused as a duplicate.
+func (s inputState) isRefusedDuplicate() bool {
+	return s.kind == inputNewIssueForm && strings.Contains(s.err, "duplicate_candidates") &&
+		s.fieldValue(fieldTitle) == s.target.submittedTitle && s.fieldValue(fieldBody) == s.target.submittedBody
 }
 
 func newIssueBodyFromForm(fields []inputField, actor string) (CreateIssueBody, error) {

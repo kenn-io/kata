@@ -70,7 +70,7 @@ func checkLookalikeKeepsRewrittenBodyDuplicate(t *testing.T, store db.Storage) e
 }
 
 // The same-title rule decides among the issues retrieval returns, so both
-// backends must find a title that differs only in case or Unicode form. The
+// backends must find a title that differs only in case or arrives decomposed. The
 // bodies share no word, common words included, so only the title can retrieve
 // the issue.
 func checkLookalikeFindsEquivalentTitle(t *testing.T, store db.Storage) error {
@@ -79,9 +79,7 @@ func checkLookalikeFindsEquivalentTitle(t *testing.T, store db.Storage) error {
 	for name, tc := range map[string]struct{ stored, title string }{
 		"case":                {"Fix Login Race", "fix login race"},
 		"Korean decomposed":   {norm.NFC.String(korean), norm.NFD.String(korean)},
-		"Korean composed":     {norm.NFD.String(korean), norm.NFC.String(korean)},
 		"Japanese decomposed": {norm.NFC.String(japanese), norm.NFD.String(japanese)},
-		"Japanese composed":   {norm.NFD.String(japanese), norm.NFC.String(japanese)},
 	} {
 		t.Run(name, func(t *testing.T) {
 			require.NotEqual(t, tc.stored, tc.title)

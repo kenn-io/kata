@@ -56,9 +56,9 @@ All notable changes to kata, grouped by release. Versioned releases start with
     See [Projects](reference/cli.md#projects).
 - Handle a repeated issue title without leaving the tool you're in. When
   `kata_create` is refused over MCP, the error names the existing issues. In the
-  TUI, `Ctrl+f` creates the issue anyway. Create also recognizes a Korean or
-  Japanese title that was saved in another Unicode form, as macOS file names
-  often are.
+  TUI, `Ctrl+f` creates the issue anyway. Create also recognizes a repeated
+  Korean or Japanese title that you paste in decomposed Unicode form, as macOS
+  file names often are.
 
 ## 0.28.0
 <small>2026-12-23</small>
