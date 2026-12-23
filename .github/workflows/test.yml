@@ -98,7 +98,7 @@ jobs:
     if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.all == 'true' || contains(fromJSON(needs.changes.outputs.groups), 'frontend') || contains(fromJSON(needs.changes.outputs.groups), 'docs-javascript') || contains(fromJSON(needs.changes.outputs.groups), 'embedded-docs')) }}
     name: Web static checks
     # Merge queue jobs run on Namespace so a hosted-runner backlog cannot stall the queue.
-    runs-on: &linux-runner ${{ github.event_name == 'merge_group' && 'namespace-profile-linux-4cpu' || 'ubuntu-latest' }}
+    runs-on: &linux-runner ${{ github.event_name == 'merge_group' && 'namespace-profile-linux-4cpu' || 'ubuntu-26.04' }}
     timeout-minutes: 10
 
     steps:
@@ -285,7 +285,7 @@ jobs:
   first-paint:
     if: github.event_name != 'merge_group'
     name: First paint
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     timeout-minutes: 30
 
     steps:
