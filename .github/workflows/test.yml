@@ -1072,8 +1072,10 @@ jobs:
         name: Build custom Go linter
         run: |
           # The key matches .custom-gcl.yml and go.mod; checkout only made them look newer.
-          touch -c "$PWD/.cache/golangci-lint/custom-gcl"
-          kit-retry 3 5 make "$PWD/.cache/golangci-lint/custom-gcl"
+          # The binary's name holds the fastgcl version, so an outdated one is not reused.
+          mkdir -p .cache/golangci-lint
+          find .cache/golangci-lint -maxdepth 1 -name 'custom-gcl-*' -exec touch {} +
+          kit-retry 3 5 make custom-gcl
 
       - name: Run golangci-lint
         run: make lint

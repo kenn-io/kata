@@ -168,13 +168,19 @@ else
 LINT_PACKAGES ?= ./...
 endif
 
-# custom-gcl is golangci-lint built with the plugins in .custom-gcl.yml. Its
-# directory also holds the per-package results that lint and nilaway reuse.
+# fastgcl builds custom-gcl: golangci-lint with the plugins in .custom-gcl.yml and
+# a faster engine. Each fastgcl release supports exactly one golangci-lint
+# version, so update both together. The directory also holds the per-package
+# results that lint and nilaway reuse.
+FASTGCL_VERSION := v0.0.2
 GOLANGCI_LINT_DIR := $(CURDIR)/.cache/golangci-lint
-CUSTOM_GCL := $(GOLANGCI_LINT_DIR)/custom-gcl
+CUSTOM_GCL := $(GOLANGCI_LINT_DIR)/custom-gcl-$(FASTGCL_VERSION)
+
+.PHONY: custom-gcl
+custom-gcl: $(CUSTOM_GCL)
 
 $(CUSTOM_GCL): .custom-gcl.yml go.mod
-	golangci-lint custom --destination "$(GOLANGCI_LINT_DIR)" --name custom-gcl --version v2.14.0
+	go run go.kenn.io/fastgcl@$(FASTGCL_VERSION) -destination "$(GOLANGCI_LINT_DIR)" -name "$(notdir $(CUSTOM_GCL))"
 
 lint: $(CUSTOM_GCL) lint-workflow-retries
 	@if [ "$${GITHUB_ACTIONS:-}" = true ] && [ "$$(git rev-parse --is-shallow-repository)" = true ]; then \
