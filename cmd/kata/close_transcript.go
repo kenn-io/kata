@@ -59,43 +59,19 @@ func prepareCloseTranscript(ctx context.Context, cmd *cobra.Command, baseURL str
 
 func closeTranscript(cmd *cobra.Command, cfg config.CloseTranscriptConfig) *transcript.Transcript {
 	warn := func(message string) { _, _ = fmt.Fprintln(cmd.ErrOrStderr(), "close: transcript: "+message) }
-	agent, id := os.Getenv("KATA_TRANSCRIPT_AGENT"), os.Getenv("KATA_TRANSCRIPT_SESSION_ID")
-	var source string
-	if agent == "" && id == "" {
-		variables := []struct{ agent, name string }{
-			{"claude", "CLAUDE_CODE_SESSION_ID"},
-			{"codex", "CODEX_THREAD_ID"},
-			{"codex", "CODEX_SESSION_ID"},
-		}
-		for configuredAgent, name := range cfg.SessionIDEnv {
-			variables = append(variables, struct{ agent, name string }{configuredAgent, name})
-		}
-		for _, variable := range variables {
-			value := os.Getenv(variable.name)
-			if value == "" {
-				continue
-			}
-			if id != "" && (agent != variable.agent || id != value) {
-				warn("ambiguous current session; skipping attachment")
-				return nil
-			}
-			if id == "" {
-				agent, id = variable.agent, value
-				source = variable.name
-			}
-		}
-	}
-	if !cfg.AnyOn() && agent == "" && id == "" {
-		return nil
-	}
-	ref := &transcript.Transcript{Agent: agent, SessionID: id}
-	if err := ref.Validate(); err != nil {
-		if source != "" {
+	ref, source, err := transcript.Discover(os.Getenv, cfg.SessionIDEnv)
+	if err != nil {
+		if errors.Is(err, transcript.ErrAmbiguousSession) {
+			warn("ambiguous current session; skipping attachment")
+		} else if source != "" {
 			warn(fmt.Sprintf("current session from %s invalid; skipping attachment", source))
 		} else {
 			warn("current session unavailable or invalid; skipping attachment")
 		}
 		return nil
+	}
+	if ref == nil && cfg.AnyOn() {
+		warn("current session unavailable or invalid; skipping attachment")
 	}
 	return ref
 }

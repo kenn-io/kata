@@ -199,6 +199,15 @@ func (d *Store) IsFederationRetainedProject(ctx context.Context, uid string) (bo
 	return db.IsFederationRetainedProject(ctx, d, uid)
 }
 
+// projectNameError names a taken project name in place of the raw constraint
+// error. projects.name is the only UNIQUE column a rename writes.
+func projectNameError(err error) error {
+	if isUniqueConstraint(err) {
+		return db.ErrProjectNameExists
+	}
+	return err
+}
+
 // RenameProject updates a project's canonical name without changing aliases or
 // issue numbering.
 func (d *Store) RenameProject(ctx context.Context, id int64, name string) (db.Project, error) {
@@ -235,7 +244,7 @@ func (d *Store) renameProject(ctx context.Context, id int64, name, actor string)
 	}
 	res, err := tx.ExecContext(ctx, `UPDATE projects SET name = ? WHERE id = ?`, name, id)
 	if err != nil {
-		return db.Project{}, nil, false, fmt.Errorf("rename project: %w", err)
+		return db.Project{}, nil, false, fmt.Errorf("rename project: %w", projectNameError(err))
 	}
 	n, err := res.RowsAffected()
 	if err != nil {
@@ -945,20 +954,26 @@ func (d *Store) IssuesByUIDs(ctx context.Context, issueUIDs []string, include db
 	const chunk = 500
 	for start := 0; start < len(issueUIDs); start += chunk {
 		slice := issueUIDs[start:min(start+chunk, len(issueUIDs))]
-		args := make([]any, 0, len(slice))
-		for _, uid := range slice {
-			args = append(args, uid)
-		}
-		q := issueSelect + ` WHERE i.uid IN (` + strings.TrimSuffix(strings.Repeat("?,", len(slice)), ",") + `)`
-		if include == db.IncludeDeletedNo {
-			q += ` AND i.deleted_at IS NULL`
-		}
-		q += " AND " + authorizedIssuePredicate(ctx, "i.project_id", &args)
+		q, args := issuesByUIDsQuery(ctx, slice, include)
 		if err := d.scanIssuesByUID(ctx, out, q, args); err != nil {
 			return nil, err
 		}
 	}
 	return out, nil
+}
+
+func issuesByUIDsQuery(ctx context.Context, issueUIDs []string, include db.IncludeDeleted) (string, []any) {
+	args := make([]any, 0, len(issueUIDs))
+	for _, uid := range issueUIDs {
+		args = append(args, uid)
+	}
+	q := issueSelect + ` WHERE i.uid IN (` + strings.TrimSuffix(strings.Repeat("?,", len(issueUIDs)), ",") + `)`
+	if include == db.IncludeDeletedNo {
+		q += ` AND i.deleted_at IS NULL`
+	}
+	// Keep SQLite on the UID index instead of scanning the authorized project for each batch.
+	q += " AND " + authorizedIssuePredicate(ctx, "+i.project_id", &args)
+	return q, args
 }
 
 func (d *Store) scanIssuesByUID(ctx context.Context, out map[string]db.Issue, q string, args []any) error {
@@ -1904,7 +1919,7 @@ func (d *Store) closeIssueGuarded(
 	}
 	if p.Reason == "done" && issue.RecurrenceID != nil && issue.OccurrenceKey != nil {
 		if _, err := d.materializeNextTx(db.WithoutEventTeammate(ctx), tx, *issue.RecurrenceID,
-			*issue.OccurrenceKey, p.Actor); err != nil {
+			*issue.OccurrenceKey, true, p.Actor); err != nil {
 			return db.Issue{}, nil, false, fmt.Errorf("materialize next recurrence: %w", err)
 		}
 		generated, err := eventsAfterTx(ctx, tx, lastEventID)
@@ -2797,14 +2812,6 @@ func scheduleDefaultTimezone(recurrenceTimezone, daemonTimezone string) string {
 }
 
 func (d *Store) insertEventTx(ctx context.Context, tx *sql.Tx, in eventInsert) (db.Event, error) {
-	// Explicit event identity belongs to replay/ingest; never rewrite its bytes.
-	if in.UID == "" && in.OriginInstanceUID == "" && in.ContentHash == "" {
-		payload, err := db.StampEventTeammate(ctx, in.Type, in.Payload)
-		if err != nil {
-			return db.Event{}, err
-		}
-		in.Payload = payload
-	}
 	eventUID := in.UID
 	var err error
 	if eventUID == "" {
@@ -2834,6 +2841,17 @@ func (d *Store) insertEventTx(ctx context.Context, tx *sql.Tx, in eventInsert) (
 	projectUID, projectName, err := eventProjectIdentityTx(ctx, tx, in.ProjectID, in.ProjectUID, in.ProjectName)
 	if err != nil {
 		return db.Event{}, err
+	}
+	// Explicit event identity belongs to replay/ingest; never rewrite its bytes.
+	if in.UID == "" && in.OriginInstanceUID == "" && in.ContentHash == "" {
+		in.Payload, err = db.StampEventTeammate(ctx, in.Type, in.Payload)
+		if err != nil {
+			return db.Event{}, err
+		}
+		in.Payload, err = db.StampEventTranscript(ctx, in.Type, projectName, in.Payload)
+		if err != nil {
+			return db.Event{}, err
+		}
 	}
 	issueUID, err := eventIssueUIDTx(ctx, tx, in.IssueID, in.IssueUID)
 	if err != nil {

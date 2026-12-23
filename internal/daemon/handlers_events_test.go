@@ -1,9 +1,7 @@
 package daemon_test
 
 import (
-	"bufio"
 	"context"
-	"io"
 	"maps"
 	"net/http"
 	"strconv"
@@ -86,7 +84,7 @@ func setupLiveSSE(t *testing.T, env *testenv.Env) (int64, db.Issue, *sseFramer) 
 	framer := newSSEFramer(resp.Body)
 	first, ok := framer.Next(t, 2*time.Second)
 	require.True(t, ok, "sentinel drain frame should arrive")
-	require.Equal(t, strconv.FormatInt(sentinelEvt.ID, 10), first.id)
+	require.Equal(t, strconv.FormatInt(sentinelEvt.ID, 10), first.ID)
 	return pid, sentinelIssue, framer
 }
 
@@ -486,68 +484,6 @@ func TestPollEvents_PerProject_SystemProjectIs404(t *testing.T) {
 	assertAPIError(t, resp.StatusCode, bs, 404, "not_found")
 }
 
-type sseFrame struct {
-	id    string
-	event string
-	data  string
-}
-
-// sseFramer streams SSE frames from a single response body. Use Next() to
-// pull one frame at a time so tests can synchronize between frames (e.g.,
-// "wait for the drain frame before issuing the live mutation"). A single
-// long-lived goroutine owns the bufio.Reader; concurrent ReadString on the
-// same reader is undefined behavior.
-type sseFramer struct {
-	framesCh chan sseFrame
-	doneCh   chan struct{}
-}
-
-func newSSEFramer(body io.Reader) *sseFramer {
-	f := &sseFramer{
-		framesCh: make(chan sseFrame, 8),
-		doneCh:   make(chan struct{}),
-	}
-	go func() {
-		defer close(f.framesCh)
-		defer close(f.doneCh)
-		rd := bufio.NewReader(body)
-		cur := sseFrame{}
-		for {
-			s, err := rd.ReadString('\n')
-			if err != nil {
-				return
-			}
-			line := strings.TrimRight(s, "\r\n")
-			switch {
-			case line == "":
-				if cur.id != "" || cur.event != "" || cur.data != "" {
-					f.framesCh <- cur
-					cur = sseFrame{}
-				}
-			case strings.HasPrefix(line, ":"):
-				// comment / heartbeat — ignore
-			case strings.HasPrefix(line, "id: "):
-				cur.id = strings.TrimPrefix(line, "id: ")
-			case strings.HasPrefix(line, "event: "):
-				cur.event = strings.TrimPrefix(line, "event: ")
-			case strings.HasPrefix(line, "data: "):
-				cur.data = strings.TrimPrefix(line, "data: ")
-			}
-		}
-	}()
-	return f
-}
-
-func (f *sseFramer) Next(t *testing.T, timeout time.Duration) (sseFrame, bool) {
-	t.Helper()
-	select {
-	case fr, ok := <-f.framesCh:
-		return fr, ok
-	case <-time.After(timeout):
-		return sseFrame{}, false
-	}
-}
-
 // readSSEFramesUntilN is kept for tests that don't need per-frame
 // synchronization (e.g., simple drain assertions). Internally it builds an
 // sseFramer and pulls n frames or until the deadline.
@@ -676,11 +612,11 @@ func TestSSE_DrainEmitsExistingEventsInOrder(t *testing.T) {
 
 	frames := readSSEFramesUntilN(t, resp.Body, 4, 2*time.Second)
 	require.Len(t, frames, 4)
-	assert.Equal(t, "1", frames[0].id)
-	assert.Equal(t, "project.created", frames[0].event)
-	assert.Equal(t, "2", frames[1].id)
-	assert.Equal(t, "issue.created", frames[1].event)
-	assert.Equal(t, "4", frames[3].id)
+	assert.Equal(t, "1", frames[0].ID)
+	assert.Equal(t, "project.created", frames[0].Event)
+	assert.Equal(t, "2", frames[1].ID)
+	assert.Equal(t, "issue.created", frames[1].Event)
+	assert.Equal(t, "4", frames[3].ID)
 }
 
 func TestSSE_DrainOmitsTokenEvents(t *testing.T) {
@@ -701,10 +637,10 @@ func TestSSE_DrainOmitsTokenEvents(t *testing.T) {
 
 	first, ok := framer.Next(t, 2*time.Second)
 	require.True(t, ok, "project frame should arrive")
-	assert.Equal(t, "project.created", first.event)
+	assert.Equal(t, "project.created", first.Event)
 	second, ok := framer.Next(t, 2*time.Second)
 	require.True(t, ok, "issue frame should arrive")
-	assert.Equal(t, "issue.created", second.event)
+	assert.Equal(t, "issue.created", second.Event)
 	_, ok = framer.Next(t, 150*time.Millisecond) //nolint:kennlint // deadlinetest: bounded absence checks that token creation produces no replay frame
 	assert.False(t, ok, "token.created must not be emitted as a drain frame")
 }
@@ -720,8 +656,8 @@ func TestSSE_PerProjectFilterExcludesOtherProjects(t *testing.T) {
 	defer func() { _ = resp.Body.Close() }()
 	frames := readSSEFramesUntilN(t, resp.Body, 2, 2*time.Second)
 	require.Len(t, frames, 2)
-	assert.Equal(t, "1", frames[0].id)
-	assert.Equal(t, "3", frames[1].id, "should see only project A events")
+	assert.Equal(t, "1", frames[0].ID)
+	assert.Equal(t, "3", frames[1].ID, "should see only project A events")
 }
 
 func TestSSE_ResetWhenCursorInsidePurgeGap(t *testing.T) {
@@ -736,9 +672,9 @@ func TestSSE_ResetWhenCursorInsidePurgeGap(t *testing.T) {
 
 	frames := readSSEFramesUntilN(t, resp.Body, 1, 2*time.Second)
 	require.Len(t, frames, 1)
-	assert.Equal(t, "sync.reset_required", frames[0].event)
-	assert.NotEmpty(t, frames[0].id)
-	assert.Contains(t, frames[0].data, `"reset_after_id":`+frames[0].id)
+	assert.Equal(t, "sync.reset_required", frames[0].Event)
+	assert.NotEmpty(t, frames[0].ID)
+	assert.Contains(t, frames[0].Data, `"reset_after_id":`+frames[0].ID)
 }
 
 func TestSSE_DrainFollowedByLiveBroadcast(t *testing.T) {
@@ -756,12 +692,12 @@ func TestSSE_DrainFollowedByLiveBroadcast(t *testing.T) {
 	// the live broadcast path.
 	first, ok := framer.Next(t, 2*time.Second)
 	require.True(t, ok, "project drain frame should arrive")
-	assert.Equal(t, "1", first.id)
-	assert.Equal(t, "project.created", first.event)
+	assert.Equal(t, "1", first.ID)
+	assert.Equal(t, "project.created", first.Event)
 	second, ok := framer.Next(t, 2*time.Second)
 	require.True(t, ok, "issue drain frame should arrive")
-	assert.Equal(t, "2", second.id)
-	assert.Equal(t, "issue.created", second.event)
+	assert.Equal(t, "2", second.ID)
+	assert.Equal(t, "issue.created", second.Event)
 
 	// Now create a second issue via HTTP so the handler fires a live broadcast.
 	envPostJSON(t, env, projectPath(pid)+"/issues",
@@ -769,8 +705,8 @@ func TestSSE_DrainFollowedByLiveBroadcast(t *testing.T) {
 
 	third, ok := framer.Next(t, 2*time.Second)
 	require.True(t, ok, "live frame should arrive after the broadcast")
-	assert.Equal(t, "3", third.id)
-	assert.Equal(t, "issue.created", third.event)
+	assert.Equal(t, "3", third.ID)
+	assert.Equal(t, "issue.created", third.Event)
 }
 
 func TestProjectCreateBroadcastsLiveEvent(t *testing.T) {
@@ -861,9 +797,9 @@ func TestSSE_ProjectMergeBetweenValidationAndSubscriptionResetsAndCloses(t *test
 	framer := newSSEFramer(response.Body)
 	reset, ok := framer.Next(t, 2*time.Second)
 	require.True(t, ok, "source stream should receive a terminal reset")
-	assert.Equal(t, "sync.reset_required", reset.event)
+	assert.Equal(t, "sync.reset_required", reset.Event)
 	select {
-	case <-framer.doneCh:
+	case <-framer.DoneCh:
 	case <-time.After(2 * time.Second):
 		t.Fatal("source stream remained open after its project merged")
 	}
@@ -893,7 +829,7 @@ func TestSSE_LivePhaseOmitsTokenEvents(t *testing.T) {
 		map[string]string{"title": "visible", "actor": "tester"}, nil)
 	visible, ok := framer.Next(t, 2*time.Second)
 	require.True(t, ok, "normal live event should still arrive")
-	assert.Equal(t, "issue.created", visible.event)
+	assert.Equal(t, "issue.created", visible.Event)
 }
 
 func TestSSE_UnscopedDBTokenExpiryClosesStream(t *testing.T) {
@@ -925,7 +861,7 @@ func TestSSE_UnscopedDBTokenExpiryClosesStream(t *testing.T) {
 	env.Broadcaster.Broadcast(daemon.NewEventMsg(projectID, event))
 
 	select {
-	case <-framer.doneCh:
+	case <-framer.DoneCh:
 	case <-time.After(2 * time.Second):
 		t.Fatal("event stream stayed open after its database token expired")
 	}
@@ -943,9 +879,9 @@ func TestSSE_SettingsResetKeepsStreamCursor(t *testing.T) {
 	env.Broadcaster.Broadcast(daemon.NewResetMsg(0, 0))
 	reset, ok := framer.Next(t, 2*time.Second)
 	require.True(t, ok)
-	assert.Equal(t, "sync.reset_required", reset.event)
-	assert.Equal(t, strconv.FormatInt(cursor, 10), reset.id)
-	assert.Contains(t, reset.data, `"reset_after_id":`+strconv.FormatInt(cursor, 10))
+	assert.Equal(t, "sync.reset_required", reset.Event)
+	assert.Equal(t, strconv.FormatInt(cursor, 10), reset.ID)
+	assert.Contains(t, reset.Data, `"reset_after_id":`+strconv.FormatInt(cursor, 10))
 }
 
 func TestSSE_LiveResetClosesStream(t *testing.T) {
@@ -963,10 +899,10 @@ func TestSSE_LiveResetClosesStream(t *testing.T) {
 	// sees the reset frame instead of the documented {drain, reset} pair.
 	first, ok := framer.Next(t, 2*time.Second)
 	require.True(t, ok, "project drain frame should arrive")
-	assert.Equal(t, "project.created", first.event)
+	assert.Equal(t, "project.created", first.Event)
 	second, ok := framer.Next(t, 2*time.Second)
 	require.True(t, ok, "issue drain frame should arrive")
-	assert.Equal(t, "issue.created", second.event)
+	assert.Equal(t, "issue.created", second.Event)
 
 	project, perr := env.DB.ProjectByID(t.Context(), pid)
 	require.NoError(t, perr)
@@ -978,13 +914,13 @@ func TestSSE_LiveResetClosesStream(t *testing.T) {
 
 	reset, ok := framer.Next(t, 2*time.Second)
 	require.True(t, ok, "reset frame should arrive after purge")
-	assert.Equal(t, "sync.reset_required", reset.event)
+	assert.Equal(t, "sync.reset_required", reset.Event)
 
 	// Reset frames are terminal: the handler returns and the body must EOF.
 	// Without this assertion, a regression that keeps the SSE connection open
 	// after sync.reset_required would still pass.
 	select {
-	case <-framer.doneCh:
+	case <-framer.DoneCh:
 	case <-time.After(2 * time.Second):
 		t.Fatal("stream did not close after reset frame")
 	}
@@ -1014,8 +950,8 @@ func TestSSE_ParentReplaceEmitsTwoFrames(t *testing.T) {
 	// Live phase delivers two frames in order: issue.unlinked then issue.linked.
 	frames := readSSEFramesUntilN(t, sseResp.Body, 2, 2*time.Second)
 	require.Len(t, frames, 2)
-	assert.Equal(t, "issue.unlinked", frames[0].event)
-	assert.Equal(t, "issue.linked", frames[1].event)
+	assert.Equal(t, "issue.unlinked", frames[0].Event)
+	assert.Equal(t, "issue.linked", frames[1].Event)
 }
 
 func TestSSE_UnknownProjectIDReturns404(t *testing.T) {
@@ -1073,11 +1009,11 @@ func TestSSE_CursorAheadOfHeadResetsAndCloses(t *testing.T) {
 		framer := newSSEFramer(resp.Body)
 		reset, ok := framer.Next(t, 2*time.Second)
 		require.True(t, ok, "ahead-of-head cursor must receive sync.reset_required")
-		assert.Equal(t, "sync.reset_required", reset.event)
-		assert.Equal(t, strconv.FormatInt(head, 10), reset.id)
-		assert.Contains(t, reset.data, `"reset_after_id":`+strconv.FormatInt(head, 10))
+		assert.Equal(t, "sync.reset_required", reset.Event)
+		assert.Equal(t, strconv.FormatInt(head, 10), reset.ID)
+		assert.Contains(t, reset.Data, `"reset_after_id":`+strconv.FormatInt(head, 10))
 		select {
-		case <-framer.doneCh:
+		case <-framer.DoneCh:
 		case <-time.After(2 * time.Second):
 			t.Fatal("stream did not close after ahead-of-head reset frame")
 		}
@@ -1092,8 +1028,8 @@ func TestSSE_CursorAheadOfHeadResetsAndCloses(t *testing.T) {
 			map[string]string{"title": "probe", "actor": "tester"}, nil)
 		live, ok := framer2.Next(t, 2*time.Second)
 		require.True(t, ok, "live event should arrive after reconnecting at reset cursor")
-		assert.Equal(t, "issue.created", live.event)
-		assert.Equal(t, strconv.FormatInt(head+1, 10), live.id)
+		assert.Equal(t, "issue.created", live.Event)
+		assert.Equal(t, strconv.FormatInt(head+1, 10), live.ID)
 	})
 
 	t.Run("empty_database", func(t *testing.T) {
@@ -1105,11 +1041,11 @@ func TestSSE_CursorAheadOfHeadResetsAndCloses(t *testing.T) {
 		framer := newSSEFramer(resp.Body)
 		reset, ok := framer.Next(t, 2*time.Second)
 		require.True(t, ok, "ahead-of-head cursor on empty database must receive sync.reset_required")
-		assert.Equal(t, "sync.reset_required", reset.event)
-		assert.Equal(t, "0", reset.id)
-		assert.Contains(t, reset.data, `"reset_after_id":0`)
+		assert.Equal(t, "sync.reset_required", reset.Event)
+		assert.Equal(t, "0", reset.ID)
+		assert.Contains(t, reset.Data, `"reset_after_id":0`)
 		select {
-		case <-framer.doneCh:
+		case <-framer.DoneCh:
 		case <-time.After(2 * time.Second):
 			t.Fatal("stream did not close after empty-database ahead-of-head reset")
 		}
@@ -1134,11 +1070,11 @@ func TestSSE_CursorAheadOfHeadResetsAndCloses(t *testing.T) {
 		framer := newSSEFramer(resp.Body)
 		reset, ok := framer.Next(t, 2*time.Second)
 		require.True(t, ok, "ahead-of-head cursor after purge must receive sync.reset_required")
-		assert.Equal(t, "sync.reset_required", reset.event)
-		assert.Equal(t, strconv.FormatInt(purgeCursor, 10), reset.id)
-		assert.Contains(t, reset.data, `"reset_after_id":`+strconv.FormatInt(purgeCursor, 10))
+		assert.Equal(t, "sync.reset_required", reset.Event)
+		assert.Equal(t, strconv.FormatInt(purgeCursor, 10), reset.ID)
+		assert.Contains(t, reset.Data, `"reset_after_id":`+strconv.FormatInt(purgeCursor, 10))
 		select {
-		case <-framer.doneCh:
+		case <-framer.DoneCh:
 		case <-time.After(2 * time.Second):
 			t.Fatal("stream did not close after post-purge ahead-of-head reset")
 		}
@@ -1153,8 +1089,8 @@ func TestSSE_CursorAheadOfHeadResetsAndCloses(t *testing.T) {
 			map[string]string{"title": "after-purge", "actor": "tester"}, nil)
 		live, ok := framer2.Next(t, 2*time.Second)
 		require.True(t, ok, "live event should arrive after reconnecting at purge reset cursor")
-		assert.Equal(t, "issue.created", live.event)
-		assert.Equal(t, strconv.FormatInt(purgeCursor+1, 10), live.id)
+		assert.Equal(t, "issue.created", live.Event)
+		assert.Equal(t, strconv.FormatInt(purgeCursor+1, 10), live.ID)
 	})
 
 	t.Run("storage_without_ui_store_respects_purge_head", func(t *testing.T) {
@@ -1176,8 +1112,8 @@ func TestSSE_CursorAheadOfHeadResetsAndCloses(t *testing.T) {
 		framer := newSSEFramer(resp.Body)
 		reset, ok := framer.Next(t, 2*time.Second)
 		require.True(t, ok)
-		assert.Equal(t, "sync.reset_required", reset.event)
-		assert.Equal(t, strconv.FormatInt(purgeCursor, 10), reset.id)
+		assert.Equal(t, "sync.reset_required", reset.Event)
+		assert.Equal(t, strconv.FormatInt(purgeCursor, 10), reset.ID)
 
 		resp2 := openSSE(t, env, "project_id="+strconv.FormatInt(pid, 10), http.Header{
 			"Last-Event-ID": {strconv.FormatInt(purgeCursor, 10)},
@@ -1188,6 +1124,6 @@ func TestSSE_CursorAheadOfHeadResetsAndCloses(t *testing.T) {
 			map[string]string{"title": "probe", "actor": "tester"}, nil)
 		live, ok := framer2.Next(t, 2*time.Second)
 		require.True(t, ok)
-		assert.Equal(t, "issue.created", live.event)
+		assert.Equal(t, "issue.created", live.Event)
 	})
 }

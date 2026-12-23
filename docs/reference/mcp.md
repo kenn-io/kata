@@ -1,7 +1,7 @@
 ---
 title: Model Context Protocol server
 description: Configure Kata's MCP server and use its typed issue, administration, and event tools.
-last_edited: 2026-12-16
+last_edited: 2026-12-22
 ---
 
 # Model Context Protocol server
@@ -187,6 +187,11 @@ To limit the sidecar's project scope, replace `--all` with `--projects <names>`.
 
 ## Client configuration
 
+For Claude Code and Codex, run `kata agent setup --mcp` from a Kata workspace
+to register the user-level `kata` entry for `kata mcp serve` alongside hooks
+(and `kata agent setup --mcp --check` to verify it). See
+[Agent setup](cli.md#agent-setup) for workspace and scope details.
+
 A typical stdio client configuration looks like this:
 
 ```json
@@ -238,6 +243,12 @@ modes. On a local stdio connection started in a linked repository, issue creatio
 defaults to that repository's project when it's in scope. Otherwise, issue
 creation requires an explicit `project` in multi-project mode. Other
 project-selected writes also require an explicit `project` in multi-project mode.
+In multi-project mode, `tools/list` and `kata_search_tools` mark `project` as
+required in the input schemas of project-scoped tools, while cross-project
+tools keep `project` optional. Local stdio servers with repository resolution
+enabled still advertise `kata_create`'s `project` input as optional; omitting
+it succeeds only when issue creation resolves a linked repository's project
+that is in scope, and callers must supply `project` otherwise.
 Project administration (create, rename,
 metadata, merge, archive, restore, and purge) requires the `--all` daemon-wide
 scope; a scoped server can read its projects, but cannot alter or destroy the
@@ -271,6 +282,18 @@ one MCP process so one participant's handle cannot leak into another call. Comme
 `metadata.teammate`; comments store it in their dedicated field. Request
 contribution appears as `attributed_teammate` in existing native issue and
 live claim event payloads. Lease renewal does not create a history event.
+
+`kata_edit`, `kata_move`, `kata_set_label`, `kata_set_metadata`,
+`kata_set_deadline`, `kata_set_schedule`, `kata_delete`, `kata_reopen`,
+`kata_restore`, and `kata_notify` accept an optional `transcript: {agent, session_id}` that
+records the calling session on the events they write, under the
+[close transcript settings](configuration.md#sessions-on-other-issue-events).
+Over HTTP, only a per-call value records a session. Over stdio, if the call omits
+`transcript`, `kata mcp serve` uses its own environment, such as `CLAUDE_CODE_SESSION_ID`.
+It reads that session and the close transcript settings once at
+startup, so after the agent session is resumed or cleared it keeps recording the
+earlier session until restarted, unless a call passes `transcript`.
+Tool results omit the recorded `transcript`.
 
 The MCP server still starts against its documented baseline daemon. When a
 `kata_comment` call includes a nonempty teammate, the server checks for API
@@ -431,6 +454,12 @@ require startup flags and fall outside these default catalogs.
 `kata_connector_field_unmap`, and `kata_bridge_bind` require the `--all`
 daemon-wide scope. The remaining bridge tools work on already-bound issues
 inside the startup project scope.
+
+On `main`, pass a positive `revision` from `kata_status` or `kata_show` to
+`kata_assign` to set the owner only if the issue still has that revision.
+If the issue changed since you read it, the assignment fails without changing
+the owner or recording an assignment event. Read the issue again before deciding
+whether to retry. Omit `revision` to assign without this guard.
 
 `kata_inbox` lists open issues that carry a request for one recipient's
 attention, the same requests `kata inbox` shows, and never clears them. It

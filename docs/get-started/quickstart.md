@@ -1,5 +1,5 @@
 ---
-last_edited: 2026-12-16
+last_edited: 2026-12-23
 ---
 
 # Quickstart
@@ -146,8 +146,6 @@ with a regular file before using `--with-agents`.
 
 Consumer Muse can use a standing instruction block, a skill, and a recurring
 poll specification. Preview the bundle before installing it:
-
-The examples use `--dry-run` from unreleased main. On Kata 0.27.0, use `--dry`.
 
 ```sh
 kata agent-hook instructions install muse --home /path/to/muse-home --actor example-agent --dry-run --json

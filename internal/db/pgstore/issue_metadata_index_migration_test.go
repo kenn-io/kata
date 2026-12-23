@@ -27,16 +27,28 @@ func rewindSchema55(ctx context.Context, t *testing.T, admin *sql.DB, schema str
 	require.NoError(t, err)
 }
 
-// stampSchemaVersion marks schema as at version. Below 64 it drops the
-// api_tokens.access column, below 63 the claim violation index, below 62 the
-// close idempotency index, below 61 the cron access tables, below 60 the
-// schema 60 cron summary indexes, and below 59 it returns cron_runs to its shape
-// before schema 59 (the status constraint a fresh schema no longer has, and no
+// stampSchemaVersion marks schema as at version. Below 68 it drops comments.tsv,
+// below 66 source_snapshot, below 65 the claim issue indexes, below 64 the api_tokens.access column, below 63 the claim
+// violation index, below 62 the close idempotency index, below 61 the cron
+// access tables, below 60 the schema 60 cron summary indexes, and below 59 it
+// returns cron_runs to its shape before schema 59 (the status constraint a fresh schema no longer has, and no
 // skipped-run index), so a fixture cannot leave a newer shape behind an older
 // stamp. Every fixture that downgrades a schema stamps through here. The
 // api_tokens and cron_runs steps are skipped when the table is gone.
 func stampSchemaVersion(ctx context.Context, t *testing.T, admin *sql.DB, schema, version string) {
 	t.Helper()
+	if n, err := strconv.Atoi(version); err != nil || n < 68 {
+		_, err := admin.ExecContext(ctx, fmt.Sprintf(`ALTER TABLE IF EXISTS %s.comments DROP COLUMN IF EXISTS tsv`, schema)) // #nosec G201 -- schema is a fixed test identifier.
+		require.NoError(t, err)
+	}
+	if n, err := strconv.Atoi(version); err != nil || n < 66 {
+		_, err := admin.ExecContext(ctx, fmt.Sprintf("ALTER TABLE IF EXISTS %s.import_mappings DROP COLUMN IF EXISTS source_snapshot", schema)) // #nosec G201 -- schema is a fixed test identifier.
+		require.NoError(t, err)
+	}
+	if n, err := strconv.Atoi(version); err != nil || n < 65 {
+		_, err := admin.ExecContext(ctx, fmt.Sprintf(`DROP INDEX IF EXISTS %[1]s.idx_issue_claims_issue, %[1]s.idx_pending_claim_requests_issue`, schema)) // #nosec G201 -- schema is a fixed test identifier.
+		require.NoError(t, err)
+	}
 	if n, err := strconv.Atoi(version); err != nil || n < 64 {
 		_, err := admin.ExecContext(ctx, fmt.Sprintf(`ALTER TABLE IF EXISTS %s.api_tokens DROP COLUMN IF EXISTS access`, schema)) // #nosec G201 -- schema is a fixed test identifier.
 		require.NoError(t, err)

@@ -22,22 +22,22 @@ func TestRelayDownstreamEnrollmentRequiresBridgeConnector(t *testing.T) {
 		_, _, err := store.CreateAPIToken(t.Context(), db.CreateAPITokenParams{Actor: actor, AdminActor: "admin", PlaintextToken: actor + "-test-token"})
 		require.NoError(t, err)
 	}
-	server := daemon.NewServer(daemon.ServerConfig{DB: store, Auth: config.AuthConfig{Token: "local-owner-test-token", RequireTokenIdentity: true}, FederationCredentials: config.DefaultFederationCredentialStore(), FederationCatalog: hub.catalog(hub.root.server.URL)})
+	server := daemon.NewServer(daemon.ServerConfig{DB: store, Auth: config.AuthConfig{Token: "local-owner-test-token", RequireTokenIdentity: true}, FederationCredentials: config.DefaultFederationCredentialStore(), FederationCatalog: hub.catalog(hub.root.Server.URL)})
 	t.Cleanup(func() { require.NoError(t, server.Close()) })
 	endpoint := httptest.NewServer(server.Handler())
 	t.Cleanup(endpoint.Close)
-	local := projectAccessFixture{store: store, server: endpoint}
-	body := bridgeConnectBody(hub.root.private.Name, false)
+	local := projectAccessFixture{Store: store, Server: endpoint}
+	body := bridgeConnectBody(hub.root.Private.Name, false)
 	body["serve_downstream"] = true
-	code, _, raw := local.request(t, http.MethodPost, "/api/v1/federation/bridges", "", body, bridgeOwnerHeaders)
+	code, _, raw := local.Request(t, http.MethodPost, "/api/v1/federation/bridges", "", body, bridgeOwnerHeaders)
 	require.Equal(t, http.StatusOK, code, string(raw))
-	project, err := store.ProjectByUID(t.Context(), hub.root.private.UID)
+	project, err := store.ProjectByUID(t.Context(), hub.root.Private.UID)
 	require.NoError(t, err)
 
 	enroll := func(actor, token, peer string, serveDownstream bool) (int, []byte) {
 		t.Helper()
 		request := map[string]any{"spoke_instance_uid": peer, "project_id": project.ID, "capabilities": "claim,pull,push", "token": token, "relay": map[string]any{"protocol_version": 1, "serve_downstream": serveDownstream}}
-		code, _, raw := local.request(t, http.MethodPost, "/api/v1/federation/enrollments", actor, request, nil)
+		code, _, raw := local.Request(t, http.MethodPost, "/api/v1/federation/enrollments", actor, request, nil)
 		return code, raw
 	}
 	//nolint:gosec // These are deterministic fixture credentials, never operational secrets.

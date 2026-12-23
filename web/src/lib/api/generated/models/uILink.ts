@@ -10,12 +10,16 @@ export interface UILink {
   from_qualified_id: string
   /** Current status of the from_issue_uid issue. */
   from_status: string
+  /** Current title of the from_issue_uid issue. Present only in selected.links. */
+  from_title?: string
   id: number
   to_issue_id: number
   to_issue_uid: string
   to_qualified_id: string
   /** Current status of the to_issue_uid issue. */
   to_status: string
+  /** Current title of the to_issue_uid issue. Present only in selected.links. */
+  to_title?: string
   type: string
   [key: string]: unknown
 }

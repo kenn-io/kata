@@ -15,6 +15,7 @@ import (
 
 	"github.com/spf13/cobra"
 	"go.kenn.io/kata/internal/shortid"
+	"go.kenn.io/kata/internal/teammate/selection"
 	"go.kenn.io/kata/internal/uid"
 	kataclient "go.kenn.io/kata/pkg/client"
 )
@@ -153,7 +154,7 @@ func runMoveBatch(cmd *cobra.Command, args []string, refsFrom string) error {
 			}
 		}
 	}
-	projects, err := loadProjectRefs(a)
+	projects, err := loadProjectRefsIncludingArchived(a)
 	if err != nil {
 		return errors.Join(err, printMoveBatch(cmd, results))
 	}
@@ -291,7 +292,9 @@ func refuseDuplicateMoveBatchRows(prepared []*moveBatchPrepared, results []moveB
 }
 
 func moveBatchSourceProject(selector string, projects []projectRef) (projectRef, error) {
-	source, found, err := uniqueProjectMatch(selector, projects, projectNameExact)
+	source, found, err := uniqueProjectMatch(selector, projects, func(project projectRef, value string) bool {
+		return project.DeletedAt == nil && projectNameExact(project, value)
+	})
 	if err == nil && !found {
 		err = fmt.Errorf("project selector %q did not match any project", selector)
 	}
@@ -339,7 +342,7 @@ func resolveMoveBatchOne(a daemonAPI, client *kataclient.Client, projects []proj
 		refuse("invalid_ref", errors.New("use project#id or the issue UID; bare short IDs require --project or a bound workspace"))
 		return nil
 	}
-	target, err := resolveProjectSelectorFromRefs(strings.TrimSpace(row.Target), projects)
+	target, err := resolveActiveProjectFromRefs(strings.TrimSpace(row.Target), projects)
 	if err != nil {
 		refuse("invalid_target", err)
 		return nil
@@ -385,7 +388,7 @@ func moveBatchOne(a daemonAPI, client *kataclient.Client, prepared *moveBatchPre
 		return
 	}
 	request := moveRequest(pid, ref, actor, target.UID, issue.Revision, false, subtreeSupported)
-	response, callErr := client.MoveIssueWithResponse(a.ctx, request)
+	response, callErr := client.MoveIssueWithResponse(selection.WithTranscriptProject(a.ctx, target.Name), request)
 	unknown := func() {
 		halt.Store(true)
 		result.Result = "unknown"
