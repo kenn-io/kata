@@ -267,6 +267,10 @@ func mergeUndoIssue(current, updated *Issue, entry undoEntry) *Issue {
 			merged.Labels = append(slices.Clone(merged.Labels), entry.label)
 			slices.Sort(merged.Labels)
 		}
+	default:
+		// No field to merge, so the view keeps its old revision: a confirmation
+		// made before the refetch is refused instead of acting on stale fields.
+		return current
 	}
 	return &merged
 }

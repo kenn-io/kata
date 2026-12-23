@@ -235,7 +235,7 @@ func (m Model) closeReplaceParentConfirm() Model {
 
 // renderReplaceParentModal asks before the parent prompt swaps a parent.
 func renderReplaceParentModal(current, typed string) string {
-	next := strings.TrimPrefix(strings.TrimSpace(typed), "#")
+	next, _ := normalizeParentRef(typed)
 	if !strings.Contains(next, "#") {
 		next = "#" + next
 	}

@@ -3114,9 +3114,9 @@ TUI cannot read the jobs, it reopens the issue without a prompt.
 In the issue list or detail view, press `u` to undo the latest eligible issue
 edit from this TUI session. Repeated presses walk back through up to 20 edits,
 including close, reopen, owner, priority, label, body, dates, delete, and newly
-added parent, blocker, or related links. Undo follows the recorded issue across
-navigation and projects rather than targeting whichever row is currently
-selected. It makes a new attributed change, so the original audit event remains.
+added parent, blocker, or related links. Undoing a parent swap restores the
+previous parent. Undo follows the recorded issue across navigation and projects
+rather than targeting whichever row is currently selected. It makes a new attributed change, so the original audit event remains.
 Undoing a reopen may open the normal completion form when the daemon requires
 evidence. There is no redo. If you undo by mistake, repeat the action manually.
 Issue edits run one at a time, and quick successive edits wait for the current

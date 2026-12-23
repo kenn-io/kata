@@ -286,6 +286,11 @@ func (c *undoClient) undo(ctx context.Context, entry undoEntry, opts undoOptions
 				out.conflict = "issue changed since the action"
 				return out
 			}
+			if isLinkTargetGone(out.err) {
+				out.err = nil
+				out.conflict = "previous parent is no longer available"
+				return out
+			}
 			break
 		}
 		remover, ok := c.KataAPI.(interface {
@@ -375,6 +380,14 @@ func ambiguousWriteError(err error) bool {
 		return false
 	}
 	return err != nil
+}
+
+// isLinkTargetGone reports a link refused because its target was deleted or
+// its project archived.
+func isLinkTargetGone(err error) bool {
+	apiErr, ok := errors.AsType[*APIError](err)
+	// A mounted daemon answers a missing target with the generic not_found.
+	return ok && (apiErr.Code == "issue_not_found" || apiErr.Code == "not_found" || apiErr.Code == "link_target_archived")
 }
 
 var dateKeys = []string{api.MetadataKeyScheduledOn, api.MetadataKeyDeadlineOn}

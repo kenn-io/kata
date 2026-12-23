@@ -355,7 +355,7 @@ func changesParent(parent *IssueRef, typed string) bool {
 	if parent == nil {
 		return false
 	}
-	ref := strings.TrimPrefix(strings.TrimSpace(typed), "#")
+	ref, _ := normalizeParentRef(typed)
 	return ref != "" && ref != parent.ShortID && ref != parent.QualifiedID && ref != parent.UID
 }
 
