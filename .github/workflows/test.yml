@@ -157,7 +157,7 @@ jobs:
 
   web-browser:
     needs: changes
-    if: &go-frontend-changes ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.all == 'true' || contains(fromJSON(needs.changes.outputs.groups), 'go') || contains(fromJSON(needs.changes.outputs.groups), 'frontend') || contains(fromJSON(needs.changes.outputs.groups), 'embedded-docs')) }}
+    if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.all == 'true' || contains(fromJSON(needs.changes.outputs.groups), 'go') || contains(fromJSON(needs.changes.outputs.groups), 'frontend') || contains(fromJSON(needs.changes.outputs.groups), 'embedded-docs')) }}
     name: Web browser tests
     runs-on: *linux-runner
     timeout-minutes: 15
@@ -319,7 +319,11 @@ jobs:
         run: kit-retry 3 5 make web-install
 
       - name: Build kata with the embedded web UI
-        run: make build
+        run: |
+          version=$(git describe --tags --always --dirty)
+          make build
+          ./kata version --json
+          test "$(./kata version --json | jq -r .version)" = "$version"
 
       - name: Build the docs site
         run: make docs-install docs-build
@@ -357,7 +361,7 @@ jobs:
 
   go:
     needs: changes
-    if: *go-frontend-changes
+    if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.all == 'true' || contains(fromJSON(needs.changes.outputs.groups), 'go') || contains(fromJSON(needs.changes.outputs.groups), 'embedded-docs')) }}
     name: Go tests
     runs-on: *linux-runner
     timeout-minutes: 24
@@ -411,26 +415,15 @@ jobs:
         with:
           node-version: 26.12.1
 
-      - name: Set up Bun
-        uses: step-security/setup-bun@v2.1.3
-        with:
-          bun-version: 1.4.4
-
       - uses: kenn-io/kit/.github/actions/kit-retry@v0.69.1
 
-      - name: Install frozen web dependencies
-        run: kit-retry 3 5 make web-install
-
-      # A web-only change can only affect the e2e tests, which build the embedded UI.
       - name: Check Huma API conventions
-        if: &go-tests-needed ${{ needs.changes.result != 'success' || needs.changes.outputs.all == 'true' || contains(fromJSON(needs.changes.outputs.groups), 'go') || contains(fromJSON(needs.changes.outputs.groups), 'embedded-docs') }}
         run: |
           huma=go.kenn.io/kit/cmd/huma-check@b1f14b1ca30b680f023dff9467bde0eb70768c68
           kit-retry 3 5 go run -n "$huma"
           go run "$huma" ./...
 
       - name: Install Freeze for docs TUI screenshot tests
-        if: *go-tests-needed
         run: |
           case "${{ runner.arch }}" in
             ARM64)
@@ -453,14 +446,12 @@ jobs:
           "$RUNNER_TEMP/freeze-bin/freeze" --version
 
       - name: Test ANSI screenshot normalizer
-        if: *go-tests-needed
         run: python3 -m unittest discover -s docs/screenshots -p test_normalize_ansi.py
 
       # Tests in a package run one at a time, so cmd/kata alone would set the length
       # of this step. Run it in two processes beside the other packages.
       - name: Run tests
-        if: *go-tests-needed
-        env: &go-test-env
+        env:
           KATA_TEST_FAST_SQLITE: "1"
           # The PostgreSQL job runs POSTGRES_PACKAGES and POSTGRES_TESTS, and this job
           # runs everything else. A test here that needs PostgreSQL fails.
@@ -522,7 +513,7 @@ jobs:
           cli_package=$(go list ./cmd/kata)
           # shellcheck disable=SC2086 # POSTGRES_PACKAGES holds several arguments.
           postgres_packages=$(go list $POSTGRES_PACKAGES)
-          packages=$(go list ./... | grep -v '/e2e$' | grep -vxF -e "$cli_package" -e "$postgres_packages")
+          packages=$(go list ./... | grep -vxF -e "$cli_package" -e "$postgres_packages")
           shard='^Test[G-S]'
           run_tests go-cli-1 ./cmd/kata -run "$shard" -skip "Postgres|$POSTGRES_TESTS" > "$RUNNER_TEMP/go-cli-1.log" 2>&1 & cli_1=$!
           run_tests go-cli-2 ./cmd/kata -skip "$shard|Postgres|$POSTGRES_TESTS" > "$RUNNER_TEMP/go-cli-2.log" 2>&1 & cli_2=$!
@@ -545,24 +536,15 @@ jobs:
           retention-days: 14
           if-no-files-found: ignore
 
-      # e2e runs alone because it rebuilds the embedded web assets other packages compile against.
-      - name: Run e2e tests
-        env: *go-test-env
-        run: >-
-          env -u KATA_AUTH_TOKEN
-          go tool gotestsum --format pkgname-and-test-fails --format-icons text
-          --jsonfile "gotestsum/go-e2e.json" --rerun-fails=2
-          --rerun-fails-report "gotestsum/go-e2e-reruns.txt"
-          --packages ./e2e -- -count=1 -p 1 -skip "$POSTGRES_TESTS"
-
-      - name: Upload e2e test results
-        if: failure() || github.run_attempt > 1 || hashFiles('gotestsum/go-e2e-reruns.txt') != ''
-        uses: actions/upload-artifact@v7.0.2
+      - name: Set up Bun
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.restore-go-cache.outputs.cache-hit != 'true'
+        uses: step-security/setup-bun@v2.1.3
         with:
-          name: gotestsum-go-e2e-attempt-${{ github.run_attempt }}
-          path: gotestsum/go-e2e.json
-          retention-days: 14
-          if-no-files-found: ignore
+          bun-version: 1.4.4
+
+      - name: Install frozen web dependencies
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.restore-go-cache.outputs.cache-hit != 'true'
+        run: kit-retry 3 5 make web-install
 
       - name: Build release targets
         if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.restore-go-cache.outputs.cache-hit != 'true'
@@ -751,20 +733,7 @@ jobs:
         uses: actions/cache/restore@v6.1.0
         with: *linux-go-cache
 
-      - name: Set up Node
-        uses: actions/setup-node@v7.1.0
-        with:
-          node-version: 26.12.1
-
-      - name: Set up Bun
-        uses: step-security/setup-bun@v2.1.3
-        with:
-          bun-version: 1.4.4
-
       - uses: kenn-io/kit/.github/actions/kit-retry@v0.69.1
-
-      - name: Install frozen web dependencies
-        run: kit-retry 3 5 make web-install
 
       - name: Configure Docker Hub mirror
         uses: ./.github/actions/configure-docker-mirror
@@ -821,7 +790,7 @@ jobs:
           --jsonfile "gotestsum/postgres-pg17-cli.json" --rerun-fails=2
           --rerun-fails-report "gotestsum/postgres-pg17-cli-reruns.txt"
           --packages "./cmd/kata ./internal/client ./internal/daemon ./internal/federation
-          ./internal/mcp ./internal/rootbridge" -- -count=1 -p 4 -run "Postgres|$POSTGRES_TESTS"
+          ./internal/mcp ./internal/rootbridge ./e2e" -- -count=1 -p 4 -run "Postgres|$POSTGRES_TESTS"
 
       - name: Upload PostgreSQL CLI test results
         if: failure() || github.run_attempt > 1 || hashFiles('gotestsum/postgres-pg17-cli-reruns.txt') != ''
@@ -829,25 +798,6 @@ jobs:
         with:
           name: gotestsum-postgres-pg17-cli-attempt-${{ github.run_attempt }}
           path: gotestsum/postgres-pg17-cli.json
-          retention-days: 14
-          if-no-files-found: ignore
-
-      # e2e runs alone because it rebuilds the embedded web assets other packages compile against.
-      - name: Run PostgreSQL e2e tests
-        env: *postgres-test-env
-        run: >-
-          env -u KATA_AUTH_TOKEN
-          go tool gotestsum --format pkgname-and-test-fails --format-icons text
-          --jsonfile "gotestsum/postgres-pg17-e2e.json" --rerun-fails=2
-          --rerun-fails-report "gotestsum/postgres-pg17-e2e-reruns.txt"
-          --packages ./e2e -- -count=1 -p 1 -run "$POSTGRES_TESTS"
-
-      - name: Upload PostgreSQL e2e test results
-        if: failure() || github.run_attempt > 1 || hashFiles('gotestsum/postgres-pg17-e2e-reruns.txt') != ''
-        uses: actions/upload-artifact@v7.0.2
-        with:
-          name: gotestsum-postgres-pg17-e2e-attempt-${{ github.run_attempt }}
-          path: gotestsum/postgres-pg17-e2e.json
           retention-days: 14
           if-no-files-found: ignore
 

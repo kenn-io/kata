@@ -84,7 +84,7 @@ configuration or to `go.mod` analyzes every package, and so does each push to
 
 Pull requests select checks based on the changed files. See the filters and job conditions in [test.yml](https://github.com/kenn-io/kata/blob/main/.github/workflows/test.yml) for the selection rules. Pushes to `main` run every check except the API and schema history comparison, which needs a base commit.
 
-Documentation pages, web source, and npm dependency updates do not start the PostgreSQL, Windows, lint, or API jobs. Pages that the binary embeds still run the full Go tests job, and web changes run only its e2e tests. The release builds in [release-validation.yml](https://github.com/kenn-io/kata/blob/main/.github/workflows/release-validation.yml) run on pull requests that change release definitions or dependencies. They also run on `main` after any web change.
+Documentation pages, web source, and npm dependency updates do not start the PostgreSQL, Windows, lint, or API jobs. Pages that the binary embeds still run the Go tests job. The release builds in [release-validation.yml](https://github.com/kenn-io/kata/blob/main/.github/workflows/release-validation.yml) run on pull requests that change release definitions or dependencies. They also run on `main` after any web change.
 
 The PostgreSQL and federation Docker tests run in the merge queue and on `main`. A pull request runs them only when it changes `internal/db/pgstore`, the federation Docker files, or `test.yml`. Run the PostgreSQL tests locally before you queue a change to shared storage behavior, because a failure there removes the pull request from the queue.
 
