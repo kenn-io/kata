@@ -1275,6 +1275,9 @@ most one. An empty file or stdin is rejected; pass `--body ""` to clear the body
 
 Use `--expected-content-revision N` with the `content_revision` from `kata show --json`, or the `Content-Revision:` line from `kata show --agent` (omitted when an older daemon sends none), to prevent overwriting a newer title or body. Zero is valid. A stale revision rejects the entire edit; omitting the flag leaves the edit unconditional. This guard requires daemon API 0.53.0 or newer. A stale revision returns `revision_conflict` (exit 6); re-read and compare before retrying, since a previous attempt may have succeeded even if its response was lost.
 
+`--owner` makes a timed claim permanent, even if the owner is unchanged. To
+restore the time limit, claim the issue again with `--ttl`.
+
 Link flags (`--parent`, `--blocks`, `--blocked-by`, `--related`, and their
 `--remove-*` counterparts) accept a same-project `short_id`, a
 `project#short_id`, or a full ULID. Cross-project peers appear as
@@ -1663,8 +1666,10 @@ claiming again with `--ttl`, without `--if-unowned`. A new claim leaves the
 attention state and message unchanged.
 
 To make an existing temporary assignment permanent, run
-`kata assign <ref> <owner>`. Closing an issue also removes the expiry while
-keeping its owner, and reopening does not restart the timer.
+`kata assign <ref> <owner>`. `kata edit <ref> --owner <owner>` does the same.
+Closing an issue also removes the expiry while keeping its owner, and reopening
+does not restart the timer. The `reopen` result shows the owner and that the
+assignment has no expiry.
 
 On a push-enabled federated spoke, timed claims use the enrollment's bound actor
 as the owner. People sharing that enrollment share one claim identity, and their

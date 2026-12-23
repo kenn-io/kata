@@ -11,6 +11,14 @@ All notable changes to kata, grouped by release. Versioned releases start with
 
 - Keep creating, commenting on, and completing tasks in the browser while
   Kata reloads the current list during a sync.
+- See what `kata edit` and `kata reopen` did to an issue. `kata edit --agent`
+  lists only the fields that changed, including a body read from a file or
+  stdin. Setting `--owner` on a timed claim makes it permanent even if the
+  owner is unchanged, and the result now says so. `kata reopen` shows the owner
+  it kept and that the assignment has no expiry. See
+  [Mutations](reference/agent-output.md#mutations).
+- See which issues are blocked in `kata list --agent`: their rows end with
+  `blocked=true`.
 - See why a task that repeats, or once did, can't move to another project, and
   that creating a new task there is the way to get it into that project. If the
   task is a subtask, removing its parent link lets the parent move. The

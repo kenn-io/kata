@@ -74,7 +74,7 @@ func registerIssueSyncHandlers(humaAPI huma.API, cfg ServerConfig) {
 				return nil, issueSyncStorageError(statusErr, issueSyncProviderGitHub)
 			}
 			if status.SyncStartedAt == nil && status.LastErrorAt != nil && (status.LastSuccessAt == nil || status.LastErrorAt.After(*status.LastSuccessAt)) {
-				if _, runErr := githubSyncRunner(cfg).RunOnce(ctx, existing.ID); runErr != nil && !errors.Is(runErr, db.ErrIssueSyncAlreadyRunning) && !issuesync.IsBlockedStatusWarning(runErr) {
+				if runErr := retryGitHubImport(ctx, cfg, existing.ID); runErr != nil && !errors.Is(runErr, db.ErrIssueSyncAlreadyRunning) && !issuesync.IsBlockedStatusWarning(runErr) {
 					return nil, api.NewError(http.StatusBadRequest, "validation", runErr.Error(), "", nil)
 				}
 			}
@@ -276,6 +276,8 @@ func registerIssueSyncHandlers(humaAPI huma.API, cfg ServerConfig) {
 			runner = githubSyncRunner(cfg)
 		}
 		result, err := runner.RunOnce(ctx, binding.ID)
+		// The scheduler may have skipped this binding while the manual run held it.
+		wakeIssueSync(cfg, provider)
 		if err != nil && !issuesync.IsBlockedStatusWarning(err) {
 			return nil, issueSyncRunError(err)
 		}
@@ -296,6 +298,13 @@ func registerIssueSyncHandlers(humaAPI huma.API, cfg ServerConfig) {
 	})
 }
 
+// retryGitHubImport wakes the scheduler, which may have skipped the binding while the retry held it.
+func retryGitHubImport(ctx context.Context, cfg ServerConfig, bindingID int64) error {
+	_, err := githubSyncRunner(cfg).RunOnce(ctx, bindingID)
+	wakeIssueSync(cfg, issueSyncProviderGitHub)
+	return err
+}
+
 func upsertIssueSync(ctx context.Context, cfg ServerConfig, provider string, params db.UpsertIssueSyncBindingParams) (db.IssueSyncBinding, error) {
 	binding, err := cfg.DB.UpsertIssueSyncBinding(ctx, params)
 	if err != nil {
@@ -309,6 +318,11 @@ func upsertAndWakeIssueSync(ctx context.Context, cfg ServerConfig, provider stri
 	if err != nil {
 		return db.IssueSyncBinding{}, err
 	}
+	wakeIssueSync(cfg, provider)
+	return binding, nil
+}
+
+func wakeIssueSync(cfg ServerConfig, provider string) {
 	wake := cfg.GitHubSyncWake
 	switch provider {
 	case issueSyncProviderNotion:
@@ -329,7 +343,6 @@ func upsertAndWakeIssueSync(ctx context.Context, cfg ServerConfig, provider stri
 	if wake != nil {
 		wake()
 	}
-	return binding, nil
 }
 
 func validateIssueSyncProvider(provider string) (string, error) {

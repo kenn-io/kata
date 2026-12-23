@@ -330,7 +330,7 @@ func acknowledgeImportStatusObservationTx(
 
 // importTarget loads a mapped issue and its last reopen time when needed, zero if it was never reopened.
 func importTarget(ctx context.Context, tx *sql.Tx, issueID int64, needReopen bool) (db.Issue, time.Time, error) {
-	issue, err := scanIssue(ctx, tx.QueryRowContext(ctx, issueSelect+` WHERE i.id = ? AND i.deleted_at IS NULL`, issueID))
+	issue, err := lookupIssueByIDTxIncludingDeleted(ctx, tx, issueID)
 	if err != nil || !needReopen {
 		return issue, time.Time{}, err
 	}
@@ -1089,7 +1089,7 @@ func resolveImportLinkTarget(ctx context.Context, tx *sql.Tx, p db.ImportBatchPa
 	if mapping.IssueID == nil {
 		return db.Issue{}, fmt.Errorf("%w: import link target %q", db.ErrNotFound, externalID)
 	}
-	issue, err := scanIssue(ctx, tx.QueryRowContext(ctx, issueSelect+` WHERE i.id = ? AND i.deleted_at IS NULL`, *mapping.IssueID))
+	issue, err := lookupIssueByIDTxIncludingDeleted(ctx, tx, *mapping.IssueID)
 	if err != nil {
 		if errors.Is(err, db.ErrNotFound) {
 			return db.Issue{}, fmt.Errorf("%w: import link target %q", db.ErrNotFound, externalID)
