@@ -292,7 +292,7 @@ func (p *statusPass) service(m db.IssueStatusMapping, pending bool) error {
 	}
 	if !pending {
 		obs, err := p.run.ReadStatus(p.statusCtx, m)
-		if err != nil || obs.Archived {
+		if err != nil {
 			return err
 		}
 		return p.observe(m, obs, "")

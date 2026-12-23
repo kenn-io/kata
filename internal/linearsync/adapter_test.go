@@ -266,16 +266,7 @@ func TestClientRunnerImportAndStateOnlyWriteback(t *testing.T) {
 	archived, current, version = true, closedStateID, "2026-01-05T00:00:00Z"
 	_, err = runner.RunOnce(ctx, b.ID)
 	require.NoError(t, err)
-	require.Equal(t, "open", mappedIssue(t, store, b, issueID).Status)
-
-	_, _, _, err = store.CloseIssueWithEvents(ctx, local.ID, "done", "worker", "Completed mapped task", nil)
-	require.NoError(t, err)
-	require.Equal(t, 1, pendingCount(t, store, b))
-	_, err = runner.RunOnce(ctx, b.ID)
-	require.NoError(t, err)
-	require.Zero(t, pendingCount(t, store, b))
-	_, err = runner.RunOnce(ctx, b.ID)
-	require.NoError(t, err)
+	require.Equal(t, "closed", mappedIssue(t, store, b, issueID).Status)
 
 	_, _, _, err = store.ReopenIssue(ctx, local.ID, "worker")
 	require.NoError(t, err)
@@ -283,6 +274,12 @@ func TestClientRunnerImportAndStateOnlyWriteback(t *testing.T) {
 	require.ErrorContains(t, err, "status change for "+local.ShortID+" not sent: linked Linear issue is archived; unarchive it in Linear to sync")
 	require.Contains(t, result.Status.LastError, local.ShortID)
 	require.Equal(t, 1, pendingCount(t, store, b))
+
+	_, _, _, err = store.CloseIssueWithEvents(ctx, local.ID, "done", "worker", "Completed mapped task", nil)
+	require.NoError(t, err)
+	_, err = runner.RunOnce(ctx, b.ID)
+	require.NoError(t, err)
+	require.Zero(t, pendingCount(t, store, b))
 	require.Equal(t, 2, writes)
 }
 

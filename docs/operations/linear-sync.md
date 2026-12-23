@@ -199,11 +199,11 @@ with content imports and follow `--since`. Disabling sync pauses polling while
 keeping your mappings and pending intent, and re-enabling resumes it.
 
 If a Linear issue is archived, trashed, missing, or moved out of scope, Kata
-keeps its last imported local copy, including status, and blocks outbound updates until the issue
-is available in the same scope again. In either mode, archived issues sync without error unless
-a pending close or reopen in Kata differs from Linear’s status, in which case
-Kata keeps the change pending and reports an error until you unarchive the issue.
-Kata never infers deletion, purges the
+keeps its last imported local copy and blocks outbound updates until the issue
+is available in the same scope again. Archived issues sync without error, and
+two-way sync still applies their Linear status. If a pending close or reopen in
+Kata differs from that status, Kata keeps the change pending and reports an
+error until you unarchive the issue. Kata never infers deletion, purges the
 local issue, restores a remote issue, or unarchives it. A trashed Linear project
 also blocks its selected scope. See
 [Linear deletion and archives](https://linear.app/docs/delete-archive-issues)
