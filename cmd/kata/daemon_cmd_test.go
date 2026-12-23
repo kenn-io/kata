@@ -3637,7 +3637,9 @@ func TestDaemonWithoutConnectorsStartsExternalRootRunnerForDurableBindings(t *te
 		return statErr == nil
 	}, 3*time.Second, 10*time.Millisecond)
 
-	inspect := openKataTestDB(t, dbPath)
+	// Only the daemon should checkpoint the database during shutdown.
+	inspect, err := sqlitestore.Open(t.Context(), dbPath, db.ReadOnly())
+	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, inspect.Close()) })
 	require.Eventually(t, func() bool {
 		stored, readErr := inspect.ExternalRootBindingByID(t.Context(), binding.ID)
