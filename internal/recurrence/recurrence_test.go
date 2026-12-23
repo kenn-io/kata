@@ -100,13 +100,16 @@ func TestWalk_MissingMidnight(t *testing.T) {
 }
 
 func TestWalk_LocalUNTIL(t *testing.T) {
-	const rule = "FREQ=DAILY;UNTIL=20261001T035959Z"
-	next, err := Walk(rule, "2026-09-29", "America/New_York", "2026-09-29")
-	require.NoError(t, err)
-	require.NotNil(t, next)
-	assert.Equal(t, "2026-09-30", *next)
+	for _, rule := range []string{"FREQ=DAILY;UNTIL=20261001T035959Z", "FREQ=DAILY;UNTIL=20260930"} {
+		t.Run(rule, func(t *testing.T) {
+			next, err := Walk(rule, "2026-09-29", "America/New_York", "2026-09-29")
+			require.NoError(t, err)
+			require.NotNil(t, next)
+			assert.Equal(t, "2026-09-30", *next)
 
-	next, err = Walk(rule, "2026-09-29", "America/New_York", "2026-09-30")
-	require.NoError(t, err)
-	assert.Nil(t, next)
+			next, err = Walk(rule, "2026-09-29", "America/New_York", "2026-09-30")
+			require.NoError(t, err)
+			assert.Nil(t, next)
+		})
+	}
 }

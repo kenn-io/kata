@@ -5,6 +5,7 @@ package recurrence
 
 import (
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/teambition/rrule-go"
@@ -34,10 +35,12 @@ func Walk(rule, dtstart, tz, after string) (*string, error) {
 		return nil, fmt.Errorf("parse rrule %q: %w", rule, err)
 	}
 	// Use UTC as a calendar so a missing local midnight cannot shift a date.
-	// rrule compares instants, so put UNTIL's local wall clock on that same
-	// calendar, preserving the cutoff even for rules with BYHOUR.
 	opt.Dtstart = dt
-	if !opt.Until.IsZero() {
+	// Only UTC instants need conversion to local wall time. Zone-less UNTIL
+	// values already sit on the UTC calendar.
+	_, rest, _ := strings.Cut(strings.TrimSpace(rule), "UNTIL=")
+	until, _, _ := strings.Cut(rest, ";")
+	if strings.HasSuffix(until, "Z") {
 		_, offset := opt.Until.In(loc).Zone()
 		opt.Until = opt.Until.UTC().Add(time.Duration(offset) * time.Second)
 	}
