@@ -194,6 +194,30 @@ func TestMetaGetEmptyAndMissingKey(t *testing.T) {
 	assert.Equal(t, cli.KindNotFound, ce.Kind)
 }
 
+func TestMetaSetBooleanHint(t *testing.T) {
+	env, dir, _, ref := clitest.SetupWorkspaceWithIssue(t, "boolean metadata")
+	for _, tc := range []struct{ key, value string }{
+		{"someday", "true"},
+		{"notify_on_unblock", "false"},
+		{"someday", "yes"},
+	} {
+		_, stderr, err := clitest.RunCLIWithErr(t, env, dir, "meta", "set", ref, tc.key, tc.value)
+		ce := clitest.RequireCLIError(t, err, cli.ExitValidation)
+		assert.Equal(t, "invalid_metadata_value", ce.Code)
+		assert.Contains(t, stderr, "use true --json-value or false --json-value\n")
+	}
+
+	for _, args := range [][]string{
+		{ref, "work.attention", "true"},
+		{ref, "someday", "1", "--json-value"},
+	} {
+		_, stderr, err := clitest.RunCLIWithErr(t, env, dir, append([]string{"meta", "set"}, args...)...)
+		ce := clitest.RequireCLIError(t, err, cli.ExitValidation)
+		assert.Equal(t, "invalid_metadata_value", ce.Code)
+		assert.NotContains(t, stderr, "--json-value")
+	}
+}
+
 func TestMetaReservedKeyRejectionSurfacesValidation(t *testing.T) {
 	env, dir, pid := clitest.SetupCLIWorkspace(t)
 	ref := clitest.CreateIssue(t, env, pid, "reserved metadata issue")
