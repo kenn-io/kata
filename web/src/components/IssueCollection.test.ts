@@ -1417,15 +1417,15 @@ describe('IssueCollection', () => {
     expect(visibleRowTitles()).toEqual(['Review example project', 'Prepare summary'])
   })
 
-  it('uses a visible sort when the saved sort column is hidden in Logbook', () => {
+  it('lists the last closed task first when the saved sort column is hidden in Logbook', async () => {
     const oldDue = task({
       uid: 'zebra-task',
       short_id: 'zebra-task',
       qualified_id: 'example-project#zebra-task',
       title: 'Zebra task',
       status: 'closed',
-      closed_at: new Date(2026, 4, 16, 12).toISOString(),
-      updated_at: '2026-05-16T08:00:00Z',
+      closed_at: new Date(2026, 4, 16, 13).toISOString(),
+      updated_at: '2026-05-15T08:00:00Z',
       metadata: { deadline_on: '2026-05-01' },
     })
     const noDue = task({
@@ -1435,12 +1435,12 @@ describe('IssueCollection', () => {
       title: 'Apple task',
       status: 'closed',
       closed_at: new Date(2026, 4, 16, 12).toISOString(),
-      updated_at: '2026-05-15T08:00:00Z',
+      updated_at: '2026-05-16T08:00:00Z',
     })
     const logbookView: KataCurrentView = {
       name: 'logbook',
       fetched_at: currentView.fetched_at,
-      groups: [{ id: '2026-05-16', title: 'May 16', issues: [oldDue, noDue] }],
+      groups: [{ id: '2026-05-16', title: 'May 16', issues: [noDue, oldDue] }],
     }
 
     for (const savedSort of [null, JSON.stringify({ key: 'due', direction: 'asc' })]) {
@@ -1456,14 +1456,57 @@ describe('IssueCollection', () => {
         },
       })
 
+      expect(visibleRowTitles()).toEqual(['Zebra task', 'Apple task'])
+      expect(screen.getByText('Sorted by Closed, newest first')).toBeTruthy()
+      const title = screen.getByRole('button', { name: /Sort by Title/ })
+      expect(title.getAttribute('aria-pressed')).toBe('false')
+      await fireEvent.click(title)
       expect(visibleRowTitles()).toEqual(['Apple task', 'Zebra task'])
-      expect(
-        screen
-          .getByRole('button', { name: /Sort by Title, currently ascending/ })
-          .getAttribute('aria-pressed'),
-      ).toBe('true')
+      expect(screen.queryByText('Sorted by Closed, newest first')).toBeNull()
       unmount()
     }
+  })
+
+  it('gives a subtask closed after its same-day parent its own Logbook row', async () => {
+    const parent = task({
+      uid: 'parent-task',
+      short_id: 'parent-task',
+      qualified_id: 'example-project#parent-task',
+      title: 'Parent task',
+      status: 'closed',
+      closed_at: new Date(2026, 4, 16, 12).toISOString(),
+    })
+    const child = task({
+      uid: 'child-task',
+      short_id: 'child-task',
+      qualified_id: 'example-project#child-task',
+      title: 'Child task',
+      parent_short_id: 'parent-task',
+      status: 'closed',
+      closed_at: new Date(2026, 4, 16, 13).toISOString(),
+    })
+    const props = {
+      currentView: {
+        name: 'logbook' as const,
+        fetched_at: currentView.fetched_at,
+        groups: [{ id: '2026-05-16', title: 'May 16', issues: [parent, child] }],
+      },
+      issueCatalog: [parent, child],
+      selectedIssueUID: null,
+      loading: false,
+      onSelect: () => {},
+    }
+    const view = render(IssueCollection, { props })
+    const titles = () =>
+      visibleRows().map((row) => row.querySelector('.title-text')?.textContent?.trim())
+
+    expect(titles()).toEqual(['Child task', 'Parent task'])
+    await view.rerender({
+      revealRequest: { uid: child.uid, chain: [parent, child], generation: 1 },
+    })
+    await tick()
+
+    expect(titles()).toEqual(['Child task', 'Parent task'])
   })
 
   it('keeps grouped headings when sorting inside visible groups', async () => {
