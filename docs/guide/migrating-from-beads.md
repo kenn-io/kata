@@ -1,7 +1,7 @@
 ---
 title: Migrating from Beads
 description: Compare Kata with Beads and migrate Beads projects while preserving supported issue data.
-last_edited: 2026-11-20
+last_edited: 2026-12-23
 ---
 
 # Migrating from Beads
@@ -144,6 +144,11 @@ run updates issues whose Beads copy changed since the last import and leaves
 the rest alone. Issues you edited in Kata after importing are not overwritten
 when the Beads copy is older. You can run a staged migration safely: import,
 keep working in Beads, and re-import to catch up.
+
+Issues imported by an earlier Kata version may have the Beads creator as owner.
+Re-running the import keeps that owner unless the Beads copy is newer than the
+Kata copy, so correct it with `kata assign <issue-ref> <owner>` or
+`kata unassign <issue-ref>`.
 
 ## Not the same as a kata backup
 
