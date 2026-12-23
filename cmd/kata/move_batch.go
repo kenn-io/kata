@@ -15,6 +15,7 @@ import (
 
 	"github.com/spf13/cobra"
 	"go.kenn.io/kata/internal/shortid"
+	"go.kenn.io/kata/internal/teammate/selection"
 	"go.kenn.io/kata/internal/uid"
 	kataclient "go.kenn.io/kata/pkg/client"
 )
@@ -387,7 +388,7 @@ func moveBatchOne(a daemonAPI, client *kataclient.Client, prepared *moveBatchPre
 		return
 	}
 	request := moveRequest(pid, ref, actor, target.UID, issue.Revision, false, subtreeSupported)
-	response, callErr := client.MoveIssueWithResponse(a.ctx, request)
+	response, callErr := client.MoveIssueWithResponse(selection.WithTranscriptProject(a.ctx, target.Name), request)
 	unknown := func() {
 		halt.Store(true)
 		result.Result = "unknown"
