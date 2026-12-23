@@ -129,6 +129,19 @@
     creatingProject = false
   }
 
+  function handleCreateFieldFocusOut(event: FocusEvent): void {
+    const field = event.currentTarget
+    if (!(field instanceof HTMLElement)) return
+    const next = event.relatedTarget
+    if (next instanceof Node && field.contains(next)) return
+    // AppShell keeps a hidden desktop sidebar mounted beside the mobile drawer.
+    if (next instanceof Element && next.closest('.project-create-field')) return
+    queueMicrotask(() => {
+      if (field.contains(document.activeElement)) return
+      if (!createDraft.trim()) cancelCreatingProject()
+    })
+  }
+
   async function submitCreateProject(): Promise<void> {
     const name = createDraft.trim()
     if (!name || createSaving || projectCreationBlockedReason) return
@@ -233,22 +246,33 @@
             void submitCreateProject()
           }}
         >
-          <input
-            bind:this={createInput}
-            aria-label="New project name"
-            placeholder="Project name"
-            bind:value={createDraft}
-            onkeydown={(event) => {
-              if (event.key === 'Enter') {
-                event.preventDefault()
-                void submitCreateProject()
-              } else if (event.key === 'Escape') {
-                event.preventDefault()
-                cancelCreatingProject()
-              }
-            }}
-            disabled={createSaving || projectCreationBlockedReason !== undefined}
-          />
+          <div class="project-create-field" onfocusout={handleCreateFieldFocusOut}>
+            <button
+              type="submit"
+              class="project-create-leading"
+              aria-label="Create project"
+              disabled={createSaving || projectCreationBlockedReason !== undefined}
+            >
+              <span class="nav-icon"><PlusIcon size={16} aria-hidden="true" /></span>
+            </button>
+            <input
+              bind:this={createInput}
+              class="project-create-input"
+              aria-label="New project name"
+              placeholder="Project name"
+              bind:value={createDraft}
+              onkeydown={(event) => {
+                if (event.key === 'Enter') {
+                  event.preventDefault()
+                  void submitCreateProject()
+                } else if (event.key === 'Escape') {
+                  event.preventDefault()
+                  cancelCreatingProject()
+                }
+              }}
+              disabled={createSaving || projectCreationBlockedReason !== undefined}
+            />
+          </div>
         </form>
       {:else if projectCreationBlockedReason}
         <Tooltip text={projectCreationBlockedReason}>
@@ -344,6 +368,12 @@
     cursor: not-allowed;
   }
 
+  /* Reserve the field border so swapping button ↔ input does not nudge the icon. */
+  .project-create-button {
+    box-sizing: border-box;
+    border: var(--border-width, 1px) solid transparent;
+  }
+
   .kata-nav button.active,
   .project-select-button.active {
     background: var(--selected-list-bg, var(--bg-inset));
@@ -398,21 +428,88 @@
     border-radius: 3px;
   }
 
-  .project-create-form input {
+  .project-create-form {
     width: 100%;
-    min-height: var(--nav-subitem-h);
-    border: 1px solid var(--border-default);
-    border-radius: var(--radius-md);
-    background: var(--bg-primary);
-    color: var(--text-primary);
-    font: inherit;
-    font-size: var(--font-size-sm);
-    padding: 3px 8px;
   }
 
-  .project-create-form input:focus {
+  .project-create-field {
+    width: 100%;
+    min-height: var(--nav-item-h);
+    box-sizing: border-box;
+    border: var(--border-width, 1px) solid var(--edge-control, var(--border-default));
+    border-radius: var(--radius-md);
+    background: transparent;
+    color: var(--text-secondary);
+    display: grid;
+    grid-template-columns: 16px minmax(0, 1fr);
+    align-items: center;
+    gap: var(--space-4);
+    padding: 0 8px;
+  }
+
+  .project-create-field:focus-within {
+    position: relative;
+    z-index: 1;
+    border-color: var(--accent-blue);
+    box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent-blue) 18%, transparent);
+  }
+
+  /* Keyboard focus on + uses its own ring; don't double-outline the wrapper. */
+  .project-create-field:focus-within:has(.project-create-leading:focus-visible) {
+    border-color: var(--edge-control, var(--border-default));
+    box-shadow: none;
+  }
+
+  .project-create-leading {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    box-sizing: border-box;
+    width: 16px;
+    height: 16px;
+    padding: 0;
+    border: var(--border-width, 1px) solid transparent;
+    border-radius: var(--radius-sm);
+    background: transparent;
+    color: inherit;
+    cursor: pointer;
+  }
+
+  .project-create-leading:disabled {
+    opacity: var(--opacity-disabled);
+    cursor: not-allowed;
+  }
+
+  .project-create-leading .nav-icon {
+    color: var(--text-muted);
+  }
+
+  .project-create-leading:focus:not(:focus-visible) {
+    outline: none;
+    box-shadow: none;
+  }
+
+  .project-create-leading:focus-visible {
     outline: none;
     border-color: var(--accent-blue);
     box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent-blue) 18%, transparent);
   }
+
+  .project-create-input {
+    width: 100%;
+    min-width: 0;
+    min-height: 0;
+    border: 0;
+    border-radius: 0;
+    background: transparent;
+    color: inherit;
+    font: inherit;
+    font-size: var(--font-size-md);
+    padding: 0;
+  }
+
+  .project-create-input:focus {
+    outline: none;
+  }
+
 </style>

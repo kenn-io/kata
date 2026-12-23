@@ -318,6 +318,31 @@ describe('Sidebar', () => {
     expect(onCreateProject).not.toHaveBeenCalled()
   })
 
+  it('dismisses an empty new-project draft on blur', async () => {
+    renderSidebar()
+    await fireEvent.click(screen.getByRole('button', { name: 'New project' }))
+    const input = screen.getByRole('textbox', { name: 'New project name' })
+    await waitFor(() => expect(input).toBe(document.activeElement))
+    input.blur()
+    await waitFor(() =>
+      expect(screen.queryByRole('textbox', { name: 'New project name' })).toBeNull(),
+    )
+    expect(screen.getByRole('button', { name: 'New project' })).not.toBeNull()
+  })
+
+  it('keeps a non-empty new-project draft visible on blur', async () => {
+    renderSidebar()
+    await fireEvent.click(screen.getByRole('button', { name: 'New project' }))
+    const input = screen.getByRole('textbox', { name: 'New project name' })
+    await fireEvent.input(input, { target: { value: 'draft-name' } })
+    input.blur()
+    await waitFor(() => expect(document.activeElement).not.toBe(input))
+    expect(screen.getByRole('textbox', { name: 'New project name' })).not.toBeNull()
+    expect(screen.getByRole<HTMLInputElement>('textbox', { name: 'New project name' }).value).toBe(
+      'draft-name',
+    )
+  })
+
   it('offers Add repository under New project only when linking is available', async () => {
     const view = renderSidebar()
     expect(screen.queryByRole('button', { name: 'Add repository' })).toBeNull()
