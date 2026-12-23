@@ -202,13 +202,7 @@ func initialScopeDirective(opts Options) (string, bool, error) {
 }
 
 func connectDaemonTarget(ctx context.Context, target daemonTarget) (daemonConnection, error) {
-	var resolved client.ResolvedDaemon
-	var err error
-	if target.Local && target.Implicit {
-		resolved, err = ensureDefaultLocalForTUI(ctx)
-	} else {
-		resolved, err = ensureResolvedNamedForTUI(ctx, target.Name)
-	}
+	resolved, err := resolveDaemonTarget(ctx, target)
 	if err != nil {
 		return daemonConnection{}, err
 	}
@@ -219,6 +213,15 @@ func connectDaemonTarget(ctx context.Context, target daemonTarget) (daemonConnec
 		target.URL = resolvedDaemonTargetURL(resolved)
 	}
 	return connectResolvedDaemonTarget(ctx, target, resolved.BaseURL)
+}
+
+// resolveDaemonTarget reaches a picker entry. The added local entry is not in
+// the catalog, so it resolves to the current home's default daemon.
+func resolveDaemonTarget(ctx context.Context, target daemonTarget) (client.ResolvedDaemon, error) {
+	if target.Local && target.Implicit {
+		return ensureDefaultLocalForTUI(ctx)
+	}
+	return ensureResolvedNamedForTUI(ctx, target.Name)
 }
 
 func connectResolvedDaemonTarget(ctx context.Context, target daemonTarget, endpoint string) (daemonConnection, error) {

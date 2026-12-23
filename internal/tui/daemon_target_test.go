@@ -1263,30 +1263,33 @@ func TestLocalProfileAPIAndSSEUseSameSocketAndCredentialAfterReconnect(t *testin
 	}
 }
 
-func TestBootDaemonConnectionOffersDefaultLocalDaemonBesideRemotes(t *testing.T) {
-	oldRead := readDaemonConfigForTUI
-	oldEnsure := ensureResolvedForTUI
-	oldConnect := connectDaemonTargetForTUI
+// stubDaemonHTTPAndScope lets a test connect to a daemon target without a server.
+func stubDaemonHTTPAndScope(t *testing.T) {
+	t.Helper()
 	oldNewClient := newHTTPClientForTUI
 	oldBootScope := bootResolveScopeForTUI
 	t.Cleanup(func() {
-		readDaemonConfigForTUI = oldRead
-		ensureResolvedForTUI = oldEnsure
-		connectDaemonTargetForTUI = oldConnect
 		newHTTPClientForTUI = oldNewClient
 		bootResolveScopeForTUI = oldBootScope
 	})
-	ensureResolvedForTUI = func(context.Context, string) (clientpkg.ResolvedDaemon, error) {
-		return clientpkg.ResolvedDaemon{Source: clientpkg.DaemonSourceLocalRuntime, BaseURL: clientpkg.UnixBase}, nil
-	}
-	connectDaemonTargetForTUI = func(_ context.Context, target daemonTarget) (daemonConnection, error) {
-		return daemonConnection{target: target}, nil
-	}
 	newHTTPClientForTUI = func(context.Context, string, daemonTarget, clientOptsKind) (*http.Client, error) {
 		return bootNotFoundClient(), nil
 	}
 	bootResolveScopeForTUI = func(context.Context, *Client, string) (bootInit, error) {
 		return bootInit{view: viewEmpty, scope: scope{empty: true}}, nil
+	}
+}
+
+func TestBootDaemonConnectionOffersDefaultLocalDaemonBesideRemotes(t *testing.T) {
+	stubDaemonHTTPAndScope(t)
+	oldRead := readDaemonConfigForTUI
+	oldEnsure := ensureResolvedForTUI
+	t.Cleanup(func() {
+		readDaemonConfigForTUI = oldRead
+		ensureResolvedForTUI = oldEnsure
+	})
+	ensureResolvedForTUI = func(context.Context, string) (clientpkg.ResolvedDaemon, error) {
+		return clientpkg.ResolvedDaemon{Source: clientpkg.DaemonSourceLocalRuntime, BaseURL: clientpkg.UnixBase}, nil
 	}
 	team := config.CatalogDaemonConfig{Name: "team", URL: "https://team.example"}
 
@@ -1337,28 +1340,19 @@ func TestBootDaemonConnectionOffersDefaultLocalDaemonBesideRemotes(t *testing.T)
 	}
 }
 
-func TestSwitchToAddedLocalDaemonIgnoresConfiguredServers(t *testing.T) {
+func TestAddedLocalDaemonIgnoresConfiguredServers(t *testing.T) {
+	stubDaemonHTTPAndScope(t)
 	oldNamed := ensureResolvedNamedForTUI
 	oldDefault := ensureDefaultLocalForTUI
-	oldNewClient := newHTTPClientForTUI
-	oldBootScope := bootResolveScopeForTUI
 	t.Cleanup(func() {
 		ensureResolvedNamedForTUI = oldNamed
 		ensureDefaultLocalForTUI = oldDefault
-		newHTTPClientForTUI = oldNewClient
-		bootResolveScopeForTUI = oldBootScope
 	})
 	ensureResolvedNamedForTUI = func(_ context.Context, name string) (clientpkg.ResolvedDaemon, error) {
 		return clientpkg.ResolvedDaemon{}, fmt.Errorf("%w: %q", clientpkg.ErrNamedDaemonNotFound, name)
 	}
 	ensureDefaultLocalForTUI = func(context.Context) (clientpkg.ResolvedDaemon, error) {
 		return clientpkg.ResolvedDaemon{Source: clientpkg.DaemonSourceLocalRuntime, BaseURL: "http://kata.invalid"}, nil
-	}
-	newHTTPClientForTUI = func(context.Context, string, daemonTarget, clientOptsKind) (*http.Client, error) {
-		return bootNotFoundClient(), nil
-	}
-	bootResolveScopeForTUI = func(context.Context, *Client, string) (bootInit, error) {
-		return bootInit{view: viewEmpty, scope: scope{empty: true}}, nil
 	}
 	cfg := &config.DaemonConfig{Daemons: []config.CatalogDaemonConfig{{Name: "team", URL: "https://team.example"}}}
 	targets := withDefaultLocalTarget(daemonTargetsFromConfig(cfg.Daemons), cfg)
@@ -1371,4 +1365,11 @@ func TestSwitchToAddedLocalDaemonIgnoresConfiguredServers(t *testing.T) {
 	assert.Equal(t, "http://kata.invalid", msg.conn.endpoint)
 	assert.True(t, msg.conn.target.Local)
 	assert.Empty(t, msg.conn.target.URL)
+
+	_, hub, err := newHubAdminClient(t.Context(), targets[1])
+
+	require.NoError(t, err)
+	assert.Equal(t, "http://kata.invalid", hub.resolved.BaseURL)
+	assert.True(t, hub.Local)
+	assert.Empty(t, hub.URL)
 }
