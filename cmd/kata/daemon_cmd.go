@@ -34,6 +34,7 @@ import (
 	"go.kenn.io/kata/internal/daemonruntime"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/pgstore"
+	"go.kenn.io/kata/internal/db/sqlitestore"
 	"go.kenn.io/kata/internal/db/storeopen"
 	"go.kenn.io/kata/internal/docbank"
 	"go.kenn.io/kata/internal/embedding"
@@ -1350,6 +1351,45 @@ func redactRuntimeDSN(dsn string) string {
 	return dsn
 }
 
+var autostartPathInterval = 5 * time.Second
+
+func autostartPathCheck(paths []string) func() string {
+	originals := make(map[string]os.FileInfo, len(paths))
+	return func() string {
+		for _, path := range paths {
+			current, err := os.Stat(path)
+			if errors.Is(err, os.ErrNotExist) || errors.Is(err, syscall.ENOTDIR) {
+				return path
+			}
+			if err != nil {
+				continue
+			}
+			// A new SQLite connection can recreate a deleted database between checks.
+			if original, ok := originals[path]; ok && !os.SameFile(original, current) {
+				return path
+			}
+			originals[path] = current
+		}
+		return ""
+	}
+}
+
+func watchAutostartPaths(ctx context.Context, check func() string, shutdown func(string)) {
+	ticker := time.NewTicker(autostartPathInterval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			if path := check(); path != "" {
+				shutdown(path)
+				return
+			}
+		}
+	}
+}
+
 func newAutostartIdleController(
 	dcfg config.DaemonConfig,
 	autostart bool,
@@ -1594,9 +1634,10 @@ func runDaemonProcess(
 			restart.webAddr = webEndpoint.Endpoint.Address
 		}
 	}
+	autostarted := os.Getenv(daemonruntime.AutoStartMarkerEnv) == "1"
 	idleController, idleIneligible, err := newAutostartIdleController(
 		*dcfg,
-		os.Getenv(daemonruntime.AutoStartMarkerEnv) == "1",
+		autostarted,
 		runtimeEndpoint,
 		webEndpoint,
 		func(timeout time.Duration) {
@@ -1704,7 +1745,7 @@ func runDaemonProcess(
 	rec := kitdaemon.NewRuntimeRecord("kata", version.Version, runtimeEndpoint)
 	rec.Address = runtimeEndpoint.ConfigAddress()
 	rec.Metadata = map[string]string{"db_path": redactRuntimeDSN(dbPath)}
-	if os.Getenv(daemonruntime.AutoStartMarkerEnv) == "1" {
+	if autostarted {
 		rec.Metadata[daemonruntime.RuntimeAutoStartKey] = "1"
 	}
 	for key, source := range dcfg.Sources {
@@ -1747,6 +1788,22 @@ func runDaemonProcess(
 		daemonLog.Printf("using Nomic until the shared project's embedding producer moves to Granite")
 	}
 	workers.Hold()
+	if autostarted {
+		paths := []string{startup.KataHome}
+		if sqlite, ok := store.(*sqlitestore.Store); ok {
+			paths = append(paths, sqlite.Path())
+		}
+		check := autostartPathCheck(paths)
+		shutdown := func(path string) {
+			daemonLog.Printf("%s was removed or replaced; shutting down", path)
+			shutdownTrigger.Call()
+		}
+		if path := check(); path != "" {
+			shutdown(path)
+		} else {
+			workers.Go(func() { watchAutostartPaths(ctx, check, shutdown) })
+		}
+	}
 	workers.Go(func() { disp.SeedPruner(ctx) })
 	broadcaster := daemon.NewEventBroadcaster()
 	publisher := daemon.NewEventPublisher(broadcaster, disp)
