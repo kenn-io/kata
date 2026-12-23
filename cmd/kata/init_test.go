@@ -1036,6 +1036,15 @@ func TestStripBeadsBlocks(t *testing.T) {
 			assert.Equal(t, keep, stripBeadsBlocks(keep+tc.block))
 			assert.Equal(t, "Between blocks.\n\nAfter blocks.\n",
 				stripBeadsBlocks(tc.block+"Between blocks.\n"+tc.block+"After blocks.\n"))
+			closer = "<!-- END" + closer
+			for _, notes := range []string{
+				strings.TrimSuffix(opener, " -->") + "\nMy rules.\n" + closer + "\n",
+				opener + "\nMy rules.\n" + closer + " is how Beads ends its block.\n",
+			} {
+				assert.Equal(t, notes, stripBeadsBlocks(notes))
+			}
+			crlf := strings.ReplaceAll("Before.\n\n"+tc.block+"\nAfter.\n", "\n", "\r\n")
+			assert.Equal(t, "Before.\n\nAfter.\r\n", stripBeadsBlocks(crlf))
 		})
 	}
 }

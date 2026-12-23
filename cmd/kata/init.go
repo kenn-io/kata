@@ -1074,18 +1074,23 @@ func stripBeadsBlocks(content string) string {
 	return stripBeadsBlock(content, "<!-- BEGIN BEADS CODEX SETUP", "<!-- END BEADS CODEX SETUP -->")
 }
 
+// stripBeadsBlock removes each block whose markers fill their own lines. Text
+// that only starts like a marker is the user's, so it never opens or closes one.
 func stripBeadsBlock(content, beginPrefix, endMarker string) string {
-	start := strings.Index("\n"+content, "\n"+beginPrefix)
-	if start < 0 {
+	begin := regexp.MustCompile(`(?m)^` + regexp.QuoteMeta(beginPrefix) + `.*-->[ \t\r]*$`)
+	end := regexp.MustCompile(`(?m)^` + regexp.QuoteMeta(endMarker) + `[ \t\r]*$`)
+	first := begin.FindStringIndex(content)
+	if first == nil {
 		return content
 	}
-	before, after, found := strings.Cut(content[start:], "\n"+endMarker)
-	if !found {
+	closer := end.FindStringIndex(content[first[1]:])
+	if closer == nil {
 		return content
 	}
-	start += strings.LastIndex("\n"+before, "\n"+beginPrefix)
-	prefix := strings.TrimRight(content[:start], "\n")
-	suffix := strings.TrimLeft(stripBeadsBlock(after, beginPrefix, endMarker), "\n")
+	openers := begin.FindAllStringIndex(content[:first[1]+closer[0]], -1)
+	start := openers[len(openers)-1][0]
+	prefix := strings.TrimRight(content[:start], "\r\n")
+	suffix := strings.TrimLeft(stripBeadsBlock(content[first[1]+closer[1]:], beginPrefix, endMarker), "\r\n")
 	switch {
 	case prefix == "":
 		return suffix
