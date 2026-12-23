@@ -138,9 +138,9 @@ func bootDaemonConnection(ctx context.Context, opts Options) (daemonConnection, 
 			return daemonConnection{}, err
 		}
 		conn.catalog = catalog
-		// Show the name of the picker row marked as current.
+		// Name a local connection after its row; remotes keep matching by URL.
 		if i := slices.IndexFunc(catalog, func(t daemonTarget) bool {
-			return daemonTargetsMatch(t, conn.target)
+			return conn.target.Local && daemonTargetsMatch(t, conn.target)
 		}); i >= 0 {
 			conn.target.Name = catalog[i].Name
 		}

@@ -1340,7 +1340,7 @@ func TestBootDaemonConnectionOffersDefaultLocalDaemonBesideRemotes(t *testing.T)
 			cfg:      config.DaemonConfig{Daemons: []config.CatalogDaemonConfig{team}},
 			resolved: envRemote,
 			want:     []string{"team", "local"},
-			header:   "team",
+			header:   "team.example",
 		},
 		"env remote alone": {
 			resolved: envRemote,
@@ -1430,4 +1430,36 @@ func TestBootDaemonConnectionKeepsAddedLocalDaemonPickerOnly(t *testing.T) {
 	require.Len(t, conn.catalog, 2)
 	assert.Equal(t, "team", conn.target.Name)
 	assert.Equal(t, "local", conn.catalog[1].Name)
+}
+
+func TestImplicitRemoteKeepsEveryRowForItsURLCurrent(t *testing.T) {
+	stubDaemonHTTPAndScope(t)
+	oldRead := readDaemonConfigForTUI
+	oldEnsure := ensureResolvedForTUI
+	oldPathFree := bootResolveScopePathFreeForTUI
+	t.Cleanup(func() {
+		readDaemonConfigForTUI = oldRead
+		ensureResolvedForTUI = oldEnsure
+		bootResolveScopePathFreeForTUI = oldPathFree
+	})
+	bootResolveScopePathFreeForTUI = bootResolveScopeForTUI
+	readDaemonConfigForTUI = func() (*config.DaemonConfig, error) {
+		return &config.DaemonConfig{Daemons: []config.CatalogDaemonConfig{
+			{Name: "reader", URL: "https://team.example"},
+			{Name: "writer", URL: "https://team.example"},
+		}}, nil
+	}
+	ensureResolvedForTUI = func(context.Context, string) (clientpkg.ResolvedDaemon, error) {
+		return clientpkg.ResolvedDaemon{Source: clientpkg.DaemonSourceServerEnv, BaseURL: "https://team.example"}, nil
+	}
+
+	conn, err := bootDaemonConnection(t.Context(), Options{})
+	require.NoError(t, err)
+	require.Len(t, conn.catalog, 3)
+
+	rows := daemonRows(conn.catalog, conn.target)
+	assert.True(t, rows[0].current)
+	assert.True(t, rows[1].current)
+	m, _ := Model{activeDaemon: conn.target}.selectFederationHub(conn.catalog[1])
+	require.EqualError(t, m.federation.op.err, "active daemon cannot be selected as hub")
 }
