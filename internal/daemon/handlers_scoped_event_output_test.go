@@ -67,10 +67,10 @@ func TestIssueScopedRestoredLinkResetsPollAndSSE(t *testing.T) {
 			defer func() { _ = stream.Body.Close() }()
 			frame, ok := newSSEFramer(stream.Body).Next(t, 2*time.Second)
 			require.True(t, ok)
-			require.Equal(t, "sync.reset_required", frame.event)
-			require.Equal(t, strconv.FormatInt(linkCursor, 10), frame.id)
-			require.NotContains(t, frame.data, hidden.UID)
-			require.NotRegexp(t, `\b`+hidden.ShortID+`\b`, frame.data)
+			require.Equal(t, "sync.reset_required", frame.Event)
+			require.Equal(t, strconv.FormatInt(linkCursor, 10), frame.ID)
+			require.NotContains(t, frame.Data, hidden.UID)
+			require.NotRegexp(t, `\b`+hidden.ShortID+`\b`, frame.Data)
 		})
 	}
 }
@@ -128,8 +128,8 @@ func TestIssueScopedEventsResetForHiddenInitialLinks(t *testing.T) {
 			}
 			frame, ok := framer.Next(t, 2*time.Second)
 			require.True(t, ok, "live stream must reset for the initial link")
-			require.Equal(t, "sync.reset_required", frame.event)
-			require.NotContains(t, frame.data, created.Issue.UID)
+			require.Equal(t, "sync.reset_required", frame.Event)
+			require.NotContains(t, frame.Data, created.Issue.UID)
 		})
 	}
 }
@@ -208,13 +208,13 @@ func TestIssueScopedCompoundLinksResetPollAndSSE(t *testing.T) {
 			}
 			frame, ok := newSSEFramer(response.Body).Next(t, 2*time.Second)
 			require.True(t, ok)
-			require.Equal(t, "sync.reset_required", frame.event)
+			require.Equal(t, "sync.reset_required", frame.Event)
 			var reset api.EventReset
-			require.NoError(t, json.Unmarshal([]byte(frame.data), &reset))
+			require.NoError(t, json.Unmarshal([]byte(frame.Data), &reset))
 			require.Equal(t, mutation.Event.ID, reset.ResetAfterID)
-			require.NotContains(t, frame.data, root.UID)
-			require.NotContains(t, frame.data, first.UID)
-			require.NotContains(t, frame.data, second.UID)
+			require.NotContains(t, frame.Data, root.UID)
+			require.NotContains(t, frame.Data, first.UID)
+			require.NotContains(t, frame.Data, second.UID)
 		})
 	}
 }
@@ -306,10 +306,6 @@ func newScopedTokens(t *testing.T, env *testenv.Env, project db.Project, root db
 	require.NoError(t, err)
 }
 
-func scopedProjectPath(projectID int64, suffix string) string {
-	return "/api/v1/projects/" + strconv.FormatInt(projectID, 10) + "/" + suffix
-}
-
 func requireScopedEnvelopeRedacted(t *testing.T, event scopedEnvelope) {
 	t.Helper()
 	require.Empty(t, event.ContentHash, "scoped events must not carry content_hash")
@@ -347,9 +343,9 @@ func TestIssueScopedPollAndLiveSSEUseTypedProjection(t *testing.T) {
 	// as catch-up.
 	frame, ok := framer.Next(t, 2*time.Second)
 	require.True(t, ok, "live scoped stream should deliver the comment event")
-	require.Equal(t, "issue.commented", frame.event)
+	require.Equal(t, "issue.commented", frame.Event)
 	var liveEnvelope scopedEnvelope
-	require.NoError(t, json.Unmarshal([]byte(frame.data), &liveEnvelope))
+	require.NoError(t, json.Unmarshal([]byte(frame.Data), &liveEnvelope))
 	requireScopedEnvelopeRedacted(t, liveEnvelope)
 	var livePayload map[string]any
 	require.NoError(t, json.Unmarshal(liveEnvelope.Payload, &livePayload))

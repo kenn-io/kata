@@ -6,7 +6,6 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
-	"sync/atomic"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -15,14 +14,6 @@ import (
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/diagnostics"
 )
-
-type doctorSink struct{ reads atomic.Int32 }
-
-func (*doctorSink) Enqueue(db.Event) {}
-func (s *doctorSink) Diagnostics() diagnostics.Hooks {
-	s.reads.Add(1)
-	return diagnostics.Hooks{Available: true, Hooks: []diagnostics.Hook{}}
-}
 
 func TestDoctorEndpointRequiresOperatorAuthorityBeforeCollection(t *testing.T) {
 	for _, tc := range []struct {
@@ -61,9 +52,9 @@ func TestDoctorEndpointRequiresOperatorAuthorityBeforeCollection(t *testing.T) {
 				}
 				require.NoError(t, json.Unmarshal(rr.Body.Bytes(), &body))
 				require.True(t, body.Hooks.Available)
-				require.EqualValues(t, 1, sink.reads.Load())
+				require.EqualValues(t, 1, sink.Reads.Load())
 			} else {
-				require.Zero(t, sink.reads.Load(), "denied callers must not collect operator diagnostics")
+				require.Zero(t, sink.Reads.Load(), "denied callers must not collect operator diagnostics")
 			}
 		})
 	}
@@ -107,7 +98,7 @@ func TestAnonymousReadonlyBrowserCannotReadDoctorDiagnostics(t *testing.T) {
 			handler.ServeHTTP(rr, req)
 
 			require.Equal(t, http.StatusUnauthorized, rr.Code, rr.Body.String())
-			require.Zero(t, sink.reads.Load(), "anonymous browser requests must not collect operator diagnostics")
+			require.Zero(t, sink.Reads.Load(), "anonymous browser requests must not collect operator diagnostics")
 		})
 	}
 }
@@ -138,7 +129,7 @@ func TestDoctorBrowserListenerAllowsConfiguredOperatorBearer(t *testing.T) {
 	handler.ServeHTTP(rr, req)
 
 	require.Equal(t, http.StatusOK, rr.Code, rr.Body.String())
-	require.EqualValues(t, 1, sink.reads.Load())
+	require.EqualValues(t, 1, sink.Reads.Load())
 }
 
 func TestDoctorAllowsOwnerLocalRequestWithTokenlessPrivateWritesEnabled(t *testing.T) {
@@ -153,7 +144,7 @@ func TestDoctorAllowsOwnerLocalRequestWithTokenlessPrivateWritesEnabled(t *testi
 	rr := httptest.NewRecorder()
 	ts.Config.Handler.ServeHTTP(rr, req)
 	require.Equal(t, http.StatusOK, rr.Code, rr.Body.String())
-	require.EqualValues(t, 1, sink.reads.Load())
+	require.EqualValues(t, 1, sink.Reads.Load())
 }
 
 func TestDoctorAllowsOwnerLocalRequestInInsecureReadonlyMode(t *testing.T) {
@@ -179,7 +170,7 @@ func TestDoctorAllowsOwnerLocalRequestInInsecureReadonlyMode(t *testing.T) {
 			rr := httptest.NewRecorder()
 			ts.Config.Handler.ServeHTTP(rr, req)
 			require.Equal(t, http.StatusOK, rr.Code, rr.Body.String())
-			require.EqualValues(t, 1, sink.reads.Load())
+			require.EqualValues(t, 1, sink.Reads.Load())
 		})
 	}
 }

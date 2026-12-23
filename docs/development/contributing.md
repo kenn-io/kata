@@ -77,13 +77,32 @@ which enables NilAway alone. Both targets cache each package's results in the
 same directory, so a later run analyzes only the packages your edits affect.
 Delete `.cache/golangci-lint/` to start from scratch.
 
+`make lint` reports only issues on lines changed since `origin/main`, so it
+analyzes only the packages that contain those lines. A change to the linter
+configuration or to `go.mod` analyzes every package, and so does each push to
+`main`. Run `make lint LINT_PACKAGES=./...` to do the same locally.
+
 Pull requests select checks based on the changed files. See the filters and job conditions in [test.yml](https://github.com/kenn-io/kata/blob/main/.github/workflows/test.yml) for the selection rules. Pushes to `main` run every check except the API and schema history comparison, which needs a base commit.
 
-The merge queue runs a smaller set, because each pull request has already passed its own checks. It keeps the Linux tests, PostgreSQL tests, lint, and the API and schema checks, to catch pull requests that pass alone but break together. The Windows tests, Windows lint pass, federation stress, first paint, and released-command checks run on pull requests and on `main` only. `CI gate` fails a merge group if any job listed in the `queue-results` output of `test.yml` did not succeed, so add a job there when the queue should run it.
+Documentation pages, web source, and npm dependency updates do not start the PostgreSQL, Windows, lint, or API jobs. Pages that the binary embeds still run the full Go tests job, and web changes run only its e2e tests. The release builds in [release-validation.yml](https://github.com/kenn-io/kata/blob/main/.github/workflows/release-validation.yml) run on pull requests that change release definitions or dependencies. They also run on `main` after any web change.
+
+The PostgreSQL and federation Docker tests run in the merge queue and on `main`. A pull request runs them only when it changes `internal/db/pgstore`, the federation Docker files, or `test.yml`. Run the PostgreSQL tests locally before you queue a change to shared storage behavior, because a failure there removes the pull request from the queue.
+
+The Windows tests run on `main`. A pull request runs them only when it changes a file with `windows` in its name or `test.yml`. Lint and `go vet` for Windows still run on every Go pull request, but a test that fails only on Windows is found after merge.
+
+The merge queue runs a smaller set, because each pull request has already passed its own checks. It keeps the Linux tests, PostgreSQL tests, lint, and the API and schema checks, to catch pull requests that pass alone but break together. The Windows lint pass, federation stress, first paint, and released-command checks run on pull requests and on `main` only. `CI gate` fails a merge group if any job listed in the `queue-results` output of `test.yml` did not succeed, so add a job there when the queue should run it.
+
+### PostgreSQL tests
+
+Put tests that need a PostgreSQL database in a package of their own, so the PostgreSQL CI job does not repeat every other test. Daemon tests go in `internal/daemon/storetest` and federation tests in `internal/federation/storetest`. The fixtures they share with the general tests are in `internal/daemon/daemontest` and `internal/federation/federationtest`. Keep the SQLite and PostgreSQL cases of one test together there.
+
+`POSTGRES_PACKAGES` in [test.yml](https://github.com/kenn-io/kata/blob/main/.github/workflows/test.yml) lists the packages that the PostgreSQL job runs and the Go job leaves out. `POSTGRES_TESTS` does the same for single tests that remain in other packages, and `cmd/kata` tests with `Postgres` in their name are included too. Any other test that asks `internal/testenv` for PostgreSQL fails in the Go job, because it would run in no job. The Windows job has no database. It runs the SQLite cases in every package.
+
+On your machine these tests start a container, or use the server in `KATA_TEST_POSTGRES_DSN`. They skip when neither is available.
 
 ### CI runners
 
-CI test jobs use GitHub-hosted runners: `ubuntu-latest` for Linux and `windows-2025` for Windows. Merge queue runs are the exception: every job that runs on `merge_group` uses a Namespace profile, because one job waiting for a hosted runner can hold the queue past its time limit. Give each new queue job the same `runs-on` expression. Pull request checks do not exercise the Namespace path. Pull requests call the reusable test workflow (`test-pr.yml` → `test.yml`) from the same commit so workflow changes are exercised before merge.
+CI test jobs use GitHub-hosted runners: `ubuntu-26.04` for Linux and `windows-2025` for Windows. Use the versioned label for new Linux jobs. Jobs in this repository that asked for `ubuntu-latest`, which was the same image, waited for hours while `ubuntu-26.04` jobs started at once. Merge queue runs are the exception: every job that runs on `merge_group` uses a Namespace profile, because one job waiting for a hosted runner can hold the queue past its time limit. Give each new queue job the same `runs-on` expression. Pull request checks do not exercise the Namespace path. Pull requests call the reusable test workflow (`test-pr.yml` → `test.yml`) from the same commit so workflow changes are exercised before merge.
 
 Lightweight coordination jobs (`CI gate` in `test-pr.yml`, `changes` in `test.yml`, and `sibling-pins.yml`) run on the Namespace profile `namespace-profile-linux-1cpu` so they do not wait in the GitHub-hosted queue. That profile uses Namespace's [Restricted access level](https://namespace.so/docs/solutions/github-actions/runner-controls/access-levels), which disables workload access to Namespace features and APIs. GitHub fork approvals, token permissions, and secrets are separate controls.
 
@@ -177,7 +196,7 @@ If another change takes your version, move your marker and any feature minimum c
 
 ### Native agent plugins
 
-The `native-agent-plugins` job in
+The `go-checks` job in
 [test.yml](https://github.com/kenn-io/kata/blob/main/.github/workflows/test.yml)
 installs pinned published packages into a temporary directory and runs the
 native loader and SDK checks. Use the same install and test commands locally.

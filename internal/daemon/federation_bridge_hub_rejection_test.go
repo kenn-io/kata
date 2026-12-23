@@ -13,10 +13,10 @@ import (
 func TestFederationBridgeConnectReportsHubCredentialRejection(t *testing.T) {
 	t.Setenv("KATA_HOME", t.TempDir())
 	hub := newBridgeHubFixture(t)
-	catalog := hub.catalog(hub.root.server.URL)
+	catalog := hub.catalog(hub.root.Server.URL)
 	catalog[0].Token = "unknown-member-test-token"
 	local := newBridgeLocalDaemon(t, openReplicaServiceStore(t), catalog)
-	code, _, raw := local.request(t, http.MethodPost, "/api/v1/federation/bridges", "", bridgeConnectBody(hub.root.private.Name, true), bridgeOwnerHeaders)
+	code, _, raw := local.Request(t, http.MethodPost, "/api/v1/federation/bridges", "", bridgeConnectBody(hub.root.Private.Name, true), bridgeOwnerHeaders)
 	require.Equal(t, http.StatusBadGateway, code, string(raw))
 	var failure struct {
 		Error struct {
@@ -34,8 +34,8 @@ func TestFederationBridgeConnectReportsHubCredentialRejection(t *testing.T) {
 func TestFederationBridgeConnectReportsMissingHubProject(t *testing.T) {
 	t.Setenv("KATA_HOME", t.TempDir())
 	hub := newBridgeHubFixture(t)
-	local := newBridgeLocalDaemon(t, openReplicaServiceStore(t), hub.catalog(hub.root.server.URL))
-	code, _, raw := local.request(t, http.MethodPost, "/api/v1/federation/bridges", "", bridgeConnectBody("no-such-hub-project", true), bridgeOwnerHeaders)
+	local := newBridgeLocalDaemon(t, openReplicaServiceStore(t), hub.catalog(hub.root.Server.URL))
+	code, _, raw := local.Request(t, http.MethodPost, "/api/v1/federation/bridges", "", bridgeConnectBody("no-such-hub-project", true), bridgeOwnerHeaders)
 	require.Equal(t, http.StatusBadGateway, code, string(raw))
 	var failure struct {
 		Error struct {
