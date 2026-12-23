@@ -125,7 +125,7 @@ func TestClaim_AgentGuardedConflict(t *testing.T) {
 		t.Run(tc.actor, func(t *testing.T) {
 			_, stderr, err := executeRootCapture(t, ctx, "--workspace", dir, "--agent",
 				"--as", tc.actor, "claim", issue.ShortID, "--if-unowned", "--ttl", "5m")
-			requireCLIError(t, err, ExitConflict)
+			_ = requireCLIError(t, err, ExitConflict)
 			assert.Contains(t, stderr, "already assigned to alice until "+stored.AssignmentExpiresOn.Format(time.RFC3339Nano))
 			assert.Contains(t, stderr, "\nHint: "+tc.hint+"\n")
 		})
@@ -141,7 +141,7 @@ func TestClaim_AgentGuardedConflictPermanent(t *testing.T) {
 	ctx := contextWithBaseURL(t.Context(), env.URL)
 	_, stderr, err := executeRootCapture(t, ctx, "--workspace", dir, "--agent",
 		"--as", owner, "claim", issue.ShortID, "--if-unowned", "--ttl", "5m")
-	requireCLIError(t, err, ExitConflict)
+	_ = requireCLIError(t, err, ExitConflict)
 	assert.Contains(t, stderr, "already assigned to alice\nHint: choose another issue or check kata status <ref>\n")
 }
 
