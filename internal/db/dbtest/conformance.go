@@ -935,16 +935,16 @@ var storageScenarios = []scenario{
 	{
 		name: "issue relationships",
 		methods: []string{
-			"CreateIssue", "CreateLink", "CreateProject", "RelationshipsByIssues",
-			"RemoveProject", "SoftDeleteIssue",
+			"CreateIssue", "CreateLink", "CreateProject", "LinkedChildrenByIssues", "LinkedIssuesByIDs",
+			"RelationshipsByIssues", "RemoveProject", "SoftDeleteIssue",
 		},
 		run: checkIssueRelationships,
 	},
 	{
 		name: "restricted relationship reads",
 		methods: []string{
-			"ChildrenOfIssue", "CreateIssue", "CreateLink", "CreateProject", "ParentShortIDsByIssues",
-			"ReadyIssues", "ReadyIssuesGlobal", "RelationshipsByIssues",
+			"ChildrenOfIssue", "CreateIssue", "CreateLink", "CreateProject", "LinkedChildrenByIssues",
+			"LinkedIssuesByIDs", "ParentShortIDsByIssues", "ReadyIssues", "ReadyIssuesGlobal", "RelationshipsByIssues",
 		},
 		run: checkRestrictedRelationshipReads,
 	},

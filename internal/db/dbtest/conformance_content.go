@@ -130,6 +130,39 @@ func checkIssueRelationships(t *testing.T, store db.Storage) error {
 	assert.Equal(t, []int64{peer.ID}, subjectRel.Related)
 	assert.Equal(t, db.ChildCounts{Open: 1, Total: 1}, byID[parent.ID].Children)
 
+	// Children leave the batch when they are deleted or their project is
+	// archived, as in ChildCounts; the other linked issues stay readable.
+	deletedChild, err := newIssue(home.ID, "deleted child")
+	if err != nil {
+		return fmt.Errorf("create deleted child: %w", err)
+	}
+	for _, child := range []db.Issue{deletedChild, archivedBlocker} {
+		if _, linkErr := store.CreateLink(ctx, db.CreateLinkParams{
+			FromIssueID: child.ID, ToIssueID: parent.ID, Type: "parent", Author: "relationship-author",
+		}); linkErr != nil {
+			return fmt.Errorf("create child link: %w", linkErr)
+		}
+	}
+	if _, _, _, deleteErr := store.SoftDeleteIssue(ctx, deletedChild.ID, "relationship-author", ""); deleteErr != nil {
+		return fmt.Errorf("soft delete child: %w", deleteErr)
+	}
+	linkedSubject := db.LinkedIssue{
+		ID: subject.ID, UID: subject.UID, ProjectID: home.ID, ShortID: subject.ShortID, Status: "open",
+	}
+	children, err := store.LinkedChildrenByIssues(ctx, []int64{parent.ID, peer.ID})
+	if err != nil {
+		return fmt.Errorf("linked children: %w", err)
+	}
+	assert.Equal(t, map[int64][]db.LinkedIssue{parent.ID: {linkedSubject}}, children)
+	linked, err := store.LinkedIssuesByIDs(ctx, []int64{subject.ID, deletedChild.ID, archivedBlocker.ID, 1 << 40})
+	if err != nil {
+		return fmt.Errorf("linked issues: %w", err)
+	}
+	assert.Len(t, linked, 3, "only the unknown ID is omitted")
+	assert.Equal(t, linkedSubject, linked[subject.ID])
+	assert.Equal(t, away.ID, linked[archivedBlocker.ID].ProjectID)
+	assert.Equal(t, deletedChild.UID, linked[deletedChild.ID].UID)
+
 	// A soft-deleted parent is still a parent: the parent query deliberately
 	// has no deleted_at filter on the peer, unlike blocks and related.
 	if _, _, _, deleteErr := store.SoftDeleteIssue(ctx, parent.ID, "relationship-author", ""); deleteErr != nil {
@@ -154,6 +187,16 @@ func checkIssueRelationships(t *testing.T, store db.Storage) error {
 		return fmt.Errorf("relationships for empty input: %w", err)
 	}
 	assert.Empty(t, empty)
+	linked, err = store.LinkedIssuesByIDs(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("linked issues for empty input: %w", err)
+	}
+	assert.Empty(t, linked)
+	children, err = store.LinkedChildrenByIssues(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("linked children for empty input: %w", err)
+	}
+	assert.Empty(t, children)
 	return nil
 }
 

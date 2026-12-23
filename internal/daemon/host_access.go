@@ -245,6 +245,14 @@ func positiveProjectID(raw string) (int64, bool) {
 	return projectID, err == nil && projectID > 0
 }
 
+// accessControlled reports whether project policy or a host access controller
+// limits this request. authorizeHostProjectScope does nothing without one.
+func accessControlled(ctx context.Context) bool {
+	decision, _ := ctx.Value(projectAccessContextKey{}).(*ProjectAccessDecision)
+	_, hosted := ctx.Value(hostAccessStateContextKey{}).(*hostAccessState)
+	return decision != nil || hosted
+}
+
 func authorizeHostProjectScope(
 	ctx context.Context,
 	projectIDs []int64,
