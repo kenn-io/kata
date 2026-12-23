@@ -127,7 +127,8 @@ func bootDaemonConnection(ctx context.Context, opts Options) (daemonConnection, 
 	if strings.TrimSpace(opts.DaemonName) != "" {
 		targetName = strings.TrimSpace(opts.DaemonName)
 	}
-	target, ok := activeDaemonTarget(catalog, targetName)
+	// The added local row is picker-only; --daemon names configured entries.
+	target, ok := activeDaemonTarget(catalog[:len(cfg.Daemons)], targetName)
 	if !ok {
 		if targetName != "" {
 			return daemonConnection{}, fmt.Errorf("daemon %q is not in daemon catalog", targetName)

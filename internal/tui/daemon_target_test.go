@@ -1403,3 +1403,31 @@ func TestAddedLocalDaemonIgnoresConfiguredServers(t *testing.T) {
 	assert.True(t, hub.Local)
 	assert.Empty(t, hub.URL)
 }
+
+func TestBootDaemonConnectionKeepsAddedLocalDaemonPickerOnly(t *testing.T) {
+	oldRead := readDaemonConfigForTUI
+	oldConnect := connectDaemonTargetForTUI
+	t.Cleanup(func() {
+		readDaemonConfigForTUI = oldRead
+		connectDaemonTargetForTUI = oldConnect
+	})
+	readDaemonConfigForTUI = func() (*config.DaemonConfig, error) {
+		return &config.DaemonConfig{Daemons: []config.CatalogDaemonConfig{
+			{Name: "team", URL: "https://team.example"},
+		}}, nil
+	}
+	connectDaemonTargetForTUI = func(_ context.Context, target daemonTarget) (daemonConnection, error) {
+		return daemonConnection{target: target}, nil
+	}
+
+	_, err := bootDaemonConnection(t.Context(), Options{DaemonName: "local"})
+
+	require.EqualError(t, err, `daemon "local" is not in daemon catalog`)
+
+	conn, err := bootDaemonConnection(t.Context(), Options{DaemonName: "team"})
+
+	require.NoError(t, err)
+	require.Len(t, conn.catalog, 2)
+	assert.Equal(t, "team", conn.target.Name)
+	assert.Equal(t, "local", conn.catalog[1].Name)
+}
