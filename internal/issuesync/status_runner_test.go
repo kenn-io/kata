@@ -495,3 +495,28 @@ func TestStatusRunnerPrefetchExcludesPendingMappings(t *testing.T) {
 	_, err = NewRunner(RunnerConfig{Store: s, Adapter: statusAdapter(b, run), Clock: func() time.Time { return at }}).RunOnce(t.Context(), b.ID)
 	require.NoError(t, err)
 }
+
+func TestStatusRunnerArchivedIssueOnlyBlocksPendingChange(t *testing.T) {
+	s, b, ms, at := statusFixture(t, 1)
+	archived := &StatusError{Message: "remote issue is archived", Blocked: true, Archived: true}
+	run := &statusTestRun{
+		read: func(context.Context, db.IssueStatusMapping) (StatusObservation, error) {
+			return StatusObservation{}, archived
+		},
+		write: func(context.Context, db.IssueStatusMapping, string, func() error) (StatusObservation, error) {
+			return StatusObservation{}, archived
+		},
+	}
+	r := NewRunner(RunnerConfig{Store: s, Adapter: statusAdapter(b, run), Clock: func() time.Time { return at }})
+	result, err := r.RunOnce(t.Context(), b.ID)
+	require.NoError(t, err)
+	require.NotNil(t, result.Status.LastSuccessAt)
+	require.Zero(t, result.StatusUpdated)
+
+	issue, event, _, err := s.CloseIssue(t.Context(), *ms[0].Mapping.IssueID, "done", "worker", "Completed task", nil)
+	require.NoError(t, err)
+	result, err = r.RunOnce(t.Context(), b.ID)
+	require.ErrorContains(t, err, issue.ShortID)
+	require.Contains(t, result.Status.LastError, "remote issue is archived")
+	require.Equal(t, event.UID, *privateMapping(t, s, ms[0]).PendingEventUID)
+}

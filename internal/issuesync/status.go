@@ -24,6 +24,7 @@ type StatusError struct {
 	AuthFailure bool
 	Ambiguous   bool
 	Blocked     bool
+	Archived    bool
 	Cause       error
 }
 

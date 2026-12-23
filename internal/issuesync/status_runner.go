@@ -292,6 +292,9 @@ func (p *statusPass) service(m db.IssueStatusMapping, pending bool) error {
 	}
 	if !pending {
 		obs, err := p.run.ReadStatus(p.statusCtx, m)
+		if status, ok := err.(*StatusError); ok && status.Archived {
+			return nil
+		}
 		if err != nil {
 			return err
 		}
@@ -305,6 +308,9 @@ func (p *statusPass) service(m db.IssueStatusMapping, pending bool) error {
 		desired = "closed"
 	}
 	obs, err := p.run.WriteStatus(p.statusCtx, m, desired, p.admission(m))
+	if status, ok := err.(*StatusError); ok && status.Archived && m.PendingEvent.IssueShortID != nil {
+		return fmt.Errorf("%s: %w", *m.PendingEvent.IssueShortID, err)
+	}
 	if err != nil {
 		return err
 	}
