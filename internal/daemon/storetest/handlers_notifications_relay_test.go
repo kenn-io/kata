@@ -14,6 +14,7 @@ import (
 	"go.kenn.io/kata/internal/daemon"
 	"go.kenn.io/kata/internal/daemon/daemontest"
 	"go.kenn.io/kata/internal/daemon/httpd"
+	"go.kenn.io/kata/internal/daemon/replica"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/notification"
 )
@@ -26,7 +27,7 @@ func TestNotifyRelayPreservesSourceActor(t *testing.T) {
 		params := daemontest.RelayReplicaParams(t, store)
 		params.HubURL = "http://127.0.0.1:1"
 		params.Credential.HubURL = params.HubURL
-		replica, err := daemon.EnsureFederationReplica(ctx, store, credentials, nil, params)
+		replica, err := replica.EnsureFederationReplica(ctx, store, credentials, nil, params)
 		require.NoError(t, err)
 		issue, _, err := store.CreateIssue(ctx, db.CreateIssueParams{
 			ProjectID: replica.Project.ID, Title: "Review finding", Author: "source-assistant", Owner: new("sync-agent"),

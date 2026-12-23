@@ -14,6 +14,7 @@ import (
 	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/cron"
 	"go.kenn.io/kata/internal/daemon/httpd"
+	"go.kenn.io/kata/internal/daemon/replica"
 	"go.kenn.io/kata/internal/db"
 )
 
@@ -33,7 +34,7 @@ func cronAPIError(ctx context.Context, cfg httpd.Config, err error, projectID in
 	}
 	switch {
 	case errors.Is(err, db.ErrUnsupportedEventFeatures):
-		return federationFeatureError(err)
+		return replica.FederationFeatureError(err)
 	case errors.Is(err, db.ErrCronPermissionDenied):
 		return httpd.CronPermissionAPIError(err, http.StatusForbidden)
 	case errors.Is(err, db.ErrNotFound):

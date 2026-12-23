@@ -35,6 +35,8 @@ import (
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/daemon"
 	"go.kenn.io/kata/internal/daemon/httpd"
+	"go.kenn.io/kata/internal/daemon/search"
+	"go.kenn.io/kata/internal/daemon/sweep"
 	"go.kenn.io/kata/internal/daemonruntime"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/pgstore"
@@ -2202,7 +2204,7 @@ func startDueNotificationSweeper(
 	daemonLog *log.Logger,
 	cronRecorder *httpd.CronDispatchRecorder,
 ) {
-	sweeper := daemon.NewDueNotificationSweeper(store, publisher, "")
+	sweeper := sweep.NewDueNotificationSweeper(store, publisher, "")
 	sweeper.LiveDefaultTimezone = defaultTimezone
 	sweeper.CronRecorder = cronRecorder
 	sweeper.IdleAdmission = drainAdmission
@@ -2224,7 +2226,7 @@ func startAssignmentSweeper(
 	publisher httpd.EventPublisher,
 	daemonLog *log.Logger,
 ) {
-	sweeper := daemon.NewAssignmentSweeper(store, publisher)
+	sweeper := sweep.NewAssignmentSweeper(store, publisher)
 	sweeper.IdleAdmission = drainAdmission
 	sweeper.OnError = func(err error) {
 		daemonLog.Printf("assignment sweeper: %v", err)
@@ -2429,7 +2431,7 @@ func startFederationRunner(
 			daemonLog.Printf("federation: %v", err)
 		}
 	})
-	sweeper := daemon.NewTimedClaimSweeper(store, publisher)
+	sweeper := sweep.NewTimedClaimSweeper(store, publisher)
 	sweeper.IdleAdmission = drainAdmission
 	sweeper.OnError = func(err error) {
 		daemonLog.Printf("claim sweeper: %v", err)
@@ -2538,7 +2540,7 @@ func startEmbeddingReconciler(
 	if len(publishers) > 0 {
 		publisher = publishers[0]
 	}
-	reconciler := daemon.NewConfiguredEmbeddingReconciler(store, idx, embedder, ec, publisher, drainAdmission, config.DefaultFederationCredentialStore(), federation.EmbeddingProducerConnected, federation.EmbeddingProducerAuthorized, nil)
+	reconciler := search.NewConfiguredEmbeddingReconciler(store, idx, embedder, ec, publisher, drainAdmission, config.DefaultFederationCredentialStore(), federation.EmbeddingProducerConnected, federation.EmbeddingProducerAuthorized, nil)
 	workers.Go(func() {
 		if err := reconciler.Run(ctx); err != nil && !errors.Is(err, context.Canceled) {
 			daemonLog.Printf("reconciler: %v", err)
@@ -2557,7 +2559,7 @@ func startEmbeddingNudge(
 	ctx context.Context,
 	workers *daemonWorkerGroup,
 	bcast *httpd.EventBroadcaster,
-	r *daemon.Reconciler,
+	r *search.Reconciler,
 ) {
 	sub := bcast.Subscribe(httpd.SubFilter{})
 	workers.Go(func() {

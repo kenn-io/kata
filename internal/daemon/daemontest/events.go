@@ -16,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/diagnostics"
 	"go.kenn.io/kata/internal/mcpevents"
@@ -185,4 +186,25 @@ func (*DoctorSink) Enqueue(db.Event) {}
 func (s *DoctorSink) Diagnostics() diagnostics.Hooks {
 	s.Reads.Add(1)
 	return diagnostics.Hooks{Available: true, Hooks: []diagnostics.Hook{}}
+}
+
+// CaptureHookSink records the events that would run hooks.
+type CaptureHookSink struct {
+	Events []db.Event
+}
+
+// Enqueue records evt.
+func (s *CaptureHookSink) Enqueue(evt db.Event) {
+	s.Events = append(s.Events, evt)
+}
+
+// AssertNoReceive asserts that no StreamMsg arrives on ch within the timeout.
+// A delivery is reported via t.Fatalf, surfacing the offending message.
+func AssertNoReceive(t *testing.T, ch <-chan httpd.StreamMsg, timeout time.Duration, label string) {
+	t.Helper()
+	select {
+	case got := <-ch:
+		t.Fatalf("%s: unexpected delivery %+v", label, got)
+	case <-time.After(timeout):
+	}
 }

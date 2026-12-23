@@ -15,8 +15,8 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"go.kenn.io/kata/internal/daemon"
 	"go.kenn.io/kata/internal/daemon/httpd"
+	"go.kenn.io/kata/internal/daemon/sweep"
 	"go.kenn.io/kata/internal/db"
 )
 
@@ -95,7 +95,7 @@ func TestNotifyFollowUpDueReminder(t *testing.T) {
 				recipient = "waiting-owner"
 			}
 			runCLIAs(t, env, dir, "sender", "notify", ref, "--to", "alex-outside", "--message", "Please respond", "--follow-up", "2099-11-10T09:30")
-			sweeper := daemon.NewDueNotificationSweeper(env.DB, httpd.NewEventPublisher(env.Broadcaster, nil), "UTC")
+			sweeper := sweep.NewDueNotificationSweeper(env.DB, httpd.NewEventPublisher(env.Broadcaster, nil), "UTC")
 			require.NoError(t, sweeper.RunOnce(t.Context(), time.Date(2099, 11, 10, 9, 29, 0, 0, time.UTC)))
 			require.Empty(t, strings.TrimSpace(runCLI(t, env, dir, "inbox", "--for", recipient, "--context")))
 			require.NoError(t, sweeper.RunOnce(t.Context(), time.Date(2099, 11, 10, 9, 30, 0, 0, time.UTC)))

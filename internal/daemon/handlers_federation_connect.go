@@ -17,6 +17,7 @@ import (
 	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/daemon/httpd"
+	"go.kenn.io/kata/internal/daemon/replica"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/federationsigning/signingpolicy"
 	"go.kenn.io/kata/internal/httpurl"
@@ -170,7 +171,7 @@ func registerFederationBridgeConnect(humaAPI huma.API, cfg httpd.Config) {
 		}
 		expectedCredential := credential
 		credential.RelayEnrollmentPending = false
-		result, err := EnsureFederationReplica(ctx, cfg.DB, credentials, cfg.FederationWake, EnsureFederationReplicaParams{
+		result, err := replica.EnsureFederationReplica(ctx, cfg.DB, credentials, cfg.FederationWake, replica.EnsureFederationReplicaParams{
 			HubClientFactory: cfg.FederationHubClient,
 			HubURL:           hubURL, HubProjectID: metadata.ProjectID, HubProjectUID: metadata.ProjectUID,
 			ProjectName: in.Body.ProjectName, ReplayHorizonEventID: metadata.ReplayHorizonEventID,
@@ -180,7 +181,7 @@ func registerFederationBridgeConnect(humaAPI huma.API, cfg httpd.Config) {
 			ProjectResetSink: cfg.Publish().Reset,
 		})
 		if err != nil {
-			return nil, federationReplicaAPIError(err)
+			return nil, replica.FederationReplicaAPIError(err)
 		}
 		body.Status = "connected"
 		body.ProjectID = result.Project.ID
@@ -195,12 +196,12 @@ func beginFederationBridgeEnrollment(
 	projectName, projectUID string,
 	expected config.FederationCredential,
 ) (func(), error) {
-	key := federationReplicaOperationKey(store, projectName, expected)
-	ensureFederationReplicaMu.Lock()
-	defer ensureFederationReplicaMu.Unlock()
-	state := federationReplicaTransitions.state(key)
-	if state == federationReplicaLeavePending {
-		return nil, federationReplicaAPIError(federationReplicaTransitions.leaveBlockedError(key))
+	key := replica.FederationReplicaOperationKey(store, projectName, expected)
+	replica.EnsureFederationReplicaMu.Lock()
+	defer replica.EnsureFederationReplicaMu.Unlock()
+	state := replica.FederationReplicaTransitions.State(key)
+	if state == replica.FederationReplicaLeavePending {
+		return nil, replica.FederationReplicaAPIError(replica.FederationReplicaTransitions.LeaveBlockedError(key))
 	}
 	current, found, err := credentials.FederationCredential(ctx, projectUID)
 	if err != nil {
@@ -209,16 +210,16 @@ func beginFederationBridgeEnrollment(
 	if !found || !current.Equal(expected) {
 		return nil, api.NewError(http.StatusConflict, "federation_credential_conflict", "bridge credential changed before enrollment", "retry after resolving the current bridge state", nil)
 	}
-	if state == federationReplicaLeft {
+	if state == replica.FederationReplicaLeft {
 		// An explicit connect is the operator action that rejoins a completed
 		// leave. Clear that terminal state only after the fresh reservation was
 		// verified, then register the hub request under the same mutex.
-		federationReplicaTransitions.clearLeave(key)
+		replica.FederationReplicaTransitions.ClearLeave(key)
 	}
-	finish := federationReplicaTransitions.registerHubOperationLocked(key)
+	finish := replica.FederationReplicaTransitions.RegisterHubOperationLocked(key)
 	return func() {
-		ensureFederationReplicaMu.Lock()
-		defer ensureFederationReplicaMu.Unlock()
+		replica.EnsureFederationReplicaMu.Lock()
+		defer replica.EnsureFederationReplicaMu.Unlock()
 		finish()
 	}, nil
 }
@@ -270,11 +271,11 @@ func reserveFederationBridgeCredential(ctx context.Context, store db.Storage, cr
 	if credentials == nil {
 		return config.FederationCredential{}, api.NewError(503, "federation_credentials_unavailable", "federation credential storage is unavailable", "", nil)
 	}
-	ensureFederationReplicaMu.Lock()
-	defer ensureFederationReplicaMu.Unlock()
-	key := federationReplicaTransitionKey(store, body.ProjectName)
-	if federationReplicaTransitions.state(key) == federationReplicaLeavePending {
-		return config.FederationCredential{}, federationReplicaAPIError(federationReplicaTransitions.leaveBlockedError(key))
+	replica.EnsureFederationReplicaMu.Lock()
+	defer replica.EnsureFederationReplicaMu.Unlock()
+	key := replica.FederationReplicaTransitionKey(store, body.ProjectName)
+	if replica.FederationReplicaTransitions.State(key) == replica.FederationReplicaLeavePending {
+		return config.FederationCredential{}, replica.FederationReplicaAPIError(replica.FederationReplicaTransitions.LeaveBlockedError(key))
 	}
 	if _, err := federationBridgeProjectCollision(ctx, store, body.HubProjectUID, body.ProjectName); err != nil {
 		return config.FederationCredential{}, err

@@ -13,6 +13,7 @@ import (
 
 	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/daemon/httpd"
+	"go.kenn.io/kata/internal/daemon/replica"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/federationcoord"
 	"go.kenn.io/kata/internal/federationsigning"
@@ -111,7 +112,7 @@ func registerRelayHandlers(humaAPI huma.API, cfg httpd.Config) {
 			return nil, relayTransportError(err)
 		}
 		if err := db.RequireEventFeatures(in.EventFeatures, required); err != nil {
-			return nil, federationFeatureError(err)
+			return nil, replica.FederationFeatureError(err)
 		}
 		return &api.RelayResetResponse{Body: checkpoint, EventFeatures: db.SupportedEventFeatures, RequiredEventFeatures: required}, nil
 	})
@@ -148,7 +149,7 @@ func registerRelayHandlers(humaAPI huma.API, cfg httpd.Config) {
 			return nil, relayTransportError(err)
 		}
 		if err := db.RequireEventFeatures(in.EventFeatures, required); err != nil {
-			return nil, federationFeatureError(err)
+			return nil, replica.FederationFeatureError(err)
 		}
 		return &api.RelayOfferResponse{Body: batch, EventFeatures: db.SupportedEventFeatures, RequiredEventFeatures: required}, nil
 	})
@@ -205,12 +206,12 @@ func authorizeRelayRequest(ctx context.Context, cfg httpd.Config, auth string, p
 
 func relayTransportError(err error) error {
 	if errors.Is(err, db.ErrUnsupportedEventFeatures) {
-		return federationFeatureError(err)
+		return replica.FederationFeatureError(err)
 	}
 	if errors.Is(err, db.ErrCronPermissionDenied) {
 		return httpd.CronPermissionAPIError(err, http.StatusBadRequest)
 	}
-	if apiErr := relayCrossProjectLinksAPIError(err); apiErr != nil {
+	if apiErr := replica.RelayCrossProjectLinksAPIError(err); apiErr != nil {
 		return apiErr
 	}
 	if apiErr := httpd.RootSigningKeyAPIError(err); apiErr != nil {
@@ -254,19 +255,10 @@ func relayTransportError(err error) error {
 	return apiErr
 }
 
-// relayCrossProjectLinksAPIError intentionally omits endpoints: a project
-// member may not be allowed to see the other project involved in a link.
-func relayCrossProjectLinksAPIError(err error) *api.APIError {
-	if !errors.Is(err, db.ErrFederationCrossProjectBoundary) {
-		return nil
-	}
-	return api.NewRelayCrossProjectLinksError("local")
-}
-
 // relayProjectLinksCheckError maps a read-only link check outside relay
 // transport. A project archived since its lookup is not a credential failure.
 func relayProjectLinksCheckError(err error) error {
-	if apiErr := relayCrossProjectLinksAPIError(err); apiErr != nil {
+	if apiErr := replica.RelayCrossProjectLinksAPIError(err); apiErr != nil {
 		return apiErr
 	}
 	if errors.Is(err, db.ErrNotFound) {
@@ -380,7 +372,7 @@ func relayHandshake(ctx context.Context, store db.Storage, signing *httpd.RootSi
 	binding, err := store.FederationBindingByProject(ctx, projectID)
 	if err != nil {
 		if errors.Is(err, db.ErrNotFound) {
-			return nil, federationError(err)
+			return nil, replica.FederationError(err)
 		}
 		return nil, relayTransportError(err)
 	}
@@ -405,7 +397,7 @@ func relayHandshake(ctx context.Context, store db.Storage, signing *httpd.RootSi
 	}
 	if err != nil {
 		if errors.Is(err, db.ErrNotFound) {
-			return nil, federationError(err)
+			return nil, replica.FederationError(err)
 		}
 		return nil, relayTransportError(err)
 	}

@@ -5,8 +5,9 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
-	"go.kenn.io/kata/internal/daemon"
+
 	"go.kenn.io/kata/internal/daemon/daemontest"
+	"go.kenn.io/kata/internal/daemon/replica"
 	"go.kenn.io/kata/internal/db"
 )
 
@@ -57,8 +58,8 @@ func TestEnsureFederationReplicaCandidateChangedBeforeDrain(t *testing.T) {
 				params.ExpectedCredential = &expected
 				require.NoError(t, credentials.StoreFederationCredential(t.Context(), params.HubProjectUID, expected))
 				wrapped := bridgeCandidateChangedAtBindingStore{Storage: store, credentials: credentials, projectUID: params.HubProjectUID, activation: boundary == "activation"}
-				_, err := daemon.EnsureFederationReplica(t.Context(), wrapped, credentials, nil, params)
-				require.ErrorIs(t, err, daemon.ErrFederationReplicaReservationChanged)
+				_, err := replica.EnsureFederationReplica(t.Context(), wrapped, credentials, nil, params)
+				require.ErrorIs(t, err, replica.ErrFederationReplicaReservationChanged)
 				retained, found, err := credentials.FederationCredential(t.Context(), params.HubProjectUID)
 				require.NoError(t, err)
 				require.True(t, found)

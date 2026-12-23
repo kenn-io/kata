@@ -33,7 +33,7 @@ func TestHealth_ReportsSchemaAndUptime(t *testing.T) {
 		Uptime           string `json:"uptime"`
 		DBPath           string `json:"db_path"`
 	}
-	resp, raw := doReq(t, ts, http.MethodGet, "/api/v1/health", nil, nil)
+	resp, raw := daemontest.DoReq(t, ts, http.MethodGet, "/api/v1/health", nil, nil)
 	require.Equal(t, http.StatusOK, resp.StatusCode, string(raw))
 	require.NoError(t, json.Unmarshal(raw, &body))
 	assert.True(t, body.OK)
@@ -64,7 +64,7 @@ func TestHealthIncludesEffectiveIdleShutdownCapability(t *testing.T) {
 		IdleShutdown *api.IdleShutdownHealth `json:"idle_shutdown"`
 		LegacyIdle   jsontext.Value          `json:"idle"`
 	}
-	resp, raw := doReq(t, ts, http.MethodGet, "/api/v1/health", nil,
+	resp, raw := daemontest.DoReq(t, ts, http.MethodGet, "/api/v1/health", nil,
 		map[string]string{"Authorization": "Bearer operator-token"})
 	require.Equal(t, http.StatusOK, resp.StatusCode, string(raw))
 	require.NoError(t, json.Unmarshal(raw, &body))
@@ -127,7 +127,7 @@ func TestHealth_IncludesEmbeddingsWhenConfigured(t *testing.T) {
 	var body struct {
 		Embeddings *api.EmbeddingsHealth `json:"embeddings"`
 	}
-	resp, raw := doReq(t, ts, http.MethodGet, "/api/v1/health", nil,
+	resp, raw := daemontest.DoReq(t, ts, http.MethodGet, "/api/v1/health", nil,
 		map[string]string{"Authorization": "Bearer operator-token"})
 	require.Equal(t, http.StatusOK, resp.StatusCode, string(raw))
 	require.NoError(t, json.Unmarshal(raw, &body))
@@ -166,7 +166,7 @@ func TestHealth_DoesNotExposeProviderDiagnosticsToPublicProbes(t *testing.T) {
 		Docbank: docbank.NewClient("http://127.0.0.1:9", config.DocbankConfig{APIKeyFile: keyFile}.ResolveKey),
 	})
 
-	resp, bs := doReq(t, ts, http.MethodGet, "/api/v1/health", nil,
+	resp, bs := daemontest.DoReq(t, ts, http.MethodGet, "/api/v1/health", nil,
 		map[string]string{"Forwarded": "for=198.51.100.1"})
 	require.Equal(t, http.StatusOK, resp.StatusCode, string(bs))
 	assert.NotContains(t, string(bs), "reflected issue title")
@@ -182,7 +182,7 @@ func TestHealth_DoesNotExposeProviderDiagnosticsToPublicProbes(t *testing.T) {
 func TestHealth_KeylessDaemonRejectsExplicitInvalidAuthorizationBeforeDiagnostics(t *testing.T) {
 	ts, _ := startDefaultTestServer(t)
 
-	resp, body := doReq(t, ts, http.MethodGet, "/api/v1/health", nil,
+	resp, body := daemontest.DoReq(t, ts, http.MethodGet, "/api/v1/health", nil,
 		map[string]string{"Authorization": "Bearer unknown-token"})
 	require.Equal(t, http.StatusForbidden, resp.StatusCode, string(body))
 	assert.Contains(t, string(body), `"token_invalid"`)
@@ -197,7 +197,7 @@ func TestHealthReportsEmbeddingTransportErrorWithoutDetails(t *testing.T) {
 			return httpd.ReconcilerHealth{Configured: true, LastError: "secret-token transport failure"}
 		},
 	})
-	resp, bs := doReq(t, ts, http.MethodGet, "/api/v1/health", nil, nil)
+	resp, bs := daemontest.DoReq(t, ts, http.MethodGet, "/api/v1/health", nil, nil)
 	require.Equal(t, http.StatusOK, resp.StatusCode)
 	require.NotContains(t, string(bs), "secret-token")
 	var body struct {
@@ -239,7 +239,7 @@ func TestHealthFederationConfigIncludesSanitizedAggregate(t *testing.T) {
 		},
 	})
 
-	resp, bs := doReq(t, ts, http.MethodGet, "/api/v1/health", nil,
+	resp, bs := daemontest.DoReq(t, ts, http.MethodGet, "/api/v1/health", nil,
 		map[string]string{"Authorization": "Bearer operator-token"})
 	require.Equal(t, http.StatusOK, resp.StatusCode, string(bs))
 	var body struct {
@@ -297,7 +297,7 @@ func TestHealthIncludesSafeEmbeddingCredentialWarning(t *testing.T) {
 	ts := daemontest.StartTestServer(t, httpd.Config{DB: d.db, StartedAt: d.now, Embedder: emb, ReconcilerHealth: func() httpd.ReconcilerHealth {
 		return httpd.ReconcilerHealth{Configured: true, LastSuccessAt: &last}
 	}})
-	resp, raw := doReq(t, ts, http.MethodGet, "/api/v1/health", nil, nil)
+	resp, raw := daemontest.DoReq(t, ts, http.MethodGet, "/api/v1/health", nil, nil)
 	require.Equal(t, http.StatusOK, resp.StatusCode, string(raw))
 	var body struct {
 		OK         bool                  `json:"ok"`
@@ -454,7 +454,7 @@ func TestDocbankProbeIsHiddenFromCallersWithoutHealthDocbankDiagnostics(t *testi
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ts := daemontest.StartTestServer(t, tc.cfg)
-			resp, bs := doReq(t, ts, http.MethodGet, docbankProbePath, nil, tc.headers)
+			resp, bs := daemontest.DoReq(t, ts, http.MethodGet, docbankProbePath, nil, tc.headers)
 			assert.Equal(t, http.StatusNotFound, resp.StatusCode, string(bs))
 		})
 	}

@@ -27,6 +27,7 @@ import (
 	"go.kenn.io/kata/internal/daemon"
 	"go.kenn.io/kata/internal/daemon/daemontest"
 	"go.kenn.io/kata/internal/daemon/httpd"
+	"go.kenn.io/kata/internal/daemon/replica"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/sqlitestore"
 	"go.kenn.io/kata/internal/federation"
@@ -210,7 +211,7 @@ func TestSignedFederationRestrictedIngressRoundTrip(t *testing.T) {
 		require.NoError(t, err)
 
 		credential := config.FederationCredential{HubURL: base, HubProjectID: project.ID, Token: enrollment.Token, Capabilities: "pull,push,claim", Actor: "enrolled-actor", Signing: &source}
-		replica, err := daemon.EnsureFederationReplica(t.Context(), spoke.DB, credentials, nil, daemon.EnsureFederationReplicaParams{HubURL: base, HubProjectID: project.ID, HubProjectUID: project.UID, ProjectName: "spoke-project", ReplayHorizonEventID: metadata.ReplayHorizonEventID, Credential: credential, PushEnabled: true})
+		replica, err := replica.EnsureFederationReplica(t.Context(), spoke.DB, credentials, nil, replica.EnsureFederationReplicaParams{HubURL: base, HubProjectID: project.ID, HubProjectUID: project.UID, ProjectName: "spoke-project", ReplayHorizonEventID: metadata.ReplayHorizonEventID, Credential: credential, PushEnabled: true})
 		require.NoError(t, err)
 		require.NoError(t, federation.SyncFederationOnce(t.Context(), spoke.DB, replica.Binding, credential))
 		mirrored, err := spoke.DB.IssueByUID(t.Context(), issue.UID, db.IncludeDeletedNo)

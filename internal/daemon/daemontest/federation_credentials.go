@@ -10,7 +10,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/kata/internal/config"
-	"go.kenn.io/kata/internal/daemon"
+	"go.kenn.io/kata/internal/daemon/replica"
 	"go.kenn.io/kata/internal/db/sqlitestore"
 	"go.kenn.io/kata/internal/testfix"
 )
@@ -282,8 +282,8 @@ func (s *ReplicaCredentialStore) DeleteCallCount() int {
 }
 
 // ReplicaServiceParams returns valid parameters for a new push and pull replica.
-func ReplicaServiceParams() daemon.EnsureFederationReplicaParams {
-	return daemon.EnsureFederationReplicaParams{
+func ReplicaServiceParams() replica.EnsureFederationReplicaParams {
+	return replica.EnsureFederationReplicaParams{
 		HubURL:               "http://hub.example",
 		HubProjectID:         42,
 		HubProjectUID:        ReplicaHubProjectUID,
@@ -325,4 +325,81 @@ func unsetReplicaAuthToken(t *testing.T) {
 		}
 		require.NoError(t, os.Unsetenv("KATA_AUTH_TOKEN"))
 	})
+}
+
+// ReplicaCredentialStoreBarrier holds saves until ReleaseStore, so a test can
+// act while a join is saving.
+type ReplicaCredentialStoreBarrier struct {
+	*ReplicaCredentialStore
+	StoreStarted chan struct{}
+	storeRelease chan struct{}
+	startOnce    sync.Once
+	releaseOnce  sync.Once
+}
+
+// NewReplicaCredentialStoreBarrier returns an empty store that holds saves.
+func NewReplicaCredentialStoreBarrier() *ReplicaCredentialStoreBarrier {
+	return &ReplicaCredentialStoreBarrier{
+		ReplicaCredentialStore: NewReplicaCredentialStore(),
+		StoreStarted:           make(chan struct{}),
+		storeRelease:           make(chan struct{}),
+	}
+}
+
+// StoreFederationCredential signals StoreStarted, then waits for ReleaseStore
+// before it saves.
+func (s *ReplicaCredentialStoreBarrier) StoreFederationCredential(
+	ctx context.Context, projectUID string, credential config.FederationCredential,
+) error {
+	s.startOnce.Do(func() { close(s.StoreStarted) })
+	select {
+	case <-s.storeRelease:
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+	return s.ReplicaCredentialStore.StoreFederationCredential(ctx, projectUID, credential)
+}
+
+// ReleaseStore lets waiting and later saves continue.
+func (s *ReplicaCredentialStoreBarrier) ReleaseStore() {
+	s.releaseOnce.Do(func() { close(s.storeRelease) })
+}
+
+// ManagedCleanupConflictCredentialStore swaps in Replacement during a managed
+// delete, so the caller sees a conflict.
+type ManagedCleanupConflictCredentialStore struct {
+	*ReplicaCredentialStore
+	Replacement        config.FederationCredential
+	ConflictOnDelete   bool
+	managedDeleteCalls int
+}
+
+// DeleteManagedFederationCredential counts the call and reports a conflict
+// once when ConflictOnDelete is set.
+func (s *ManagedCleanupConflictCredentialStore) DeleteManagedFederationCredential(
+	_ context.Context, reservation config.FederationManagedCredentialReservation,
+) error {
+	s.Mu.Lock()
+	defer s.Mu.Unlock()
+	s.managedDeleteCalls++
+	if s.ConflictOnDelete {
+		s.ConflictOnDelete = false
+		s.Credentials[reservation.ProjectUID] = s.Replacement
+	}
+	current, found := s.Credentials[reservation.ProjectUID]
+	if !found {
+		return nil
+	}
+	if current != reservation.Credential || !current.ManagedByConfig {
+		return config.ErrFederationCredentialConflict
+	}
+	delete(s.Credentials, reservation.ProjectUID)
+	return nil
+}
+
+// ManagedDeleteCallCount returns how many managed deletes ran.
+func (s *ManagedCleanupConflictCredentialStore) ManagedDeleteCallCount() int {
+	s.Mu.Lock()
+	defer s.Mu.Unlock()
+	return s.managedDeleteCalls
 }

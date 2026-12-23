@@ -12,32 +12,20 @@ import (
 
 	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/daemon/httpd"
+	"go.kenn.io/kata/internal/daemon/search"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/pagination"
 )
 
-type hubSearchError struct {
-	err         error
-	unreachable bool
-}
-
-func (e *hubSearchError) Error() string {
-	if e.unreachable {
-		return "hub unreachable: " + e.err.Error()
-	}
-	return "hub search failed: " + e.err.Error()
-}
-func (e *hubSearchError) Unwrap() error { return e.err }
-
 func wrapHubSearchError(err error) error {
 	_, transport := errors.AsType[*url.Error](err)
-	return &hubSearchError{err: err, unreachable: transport || errors.Is(err, errClaimHubTransportUnavailable)}
+	return &search.HubSearchError{Err: err, Unreachable: transport || errors.Is(err, errClaimHubTransportUnavailable)}
 }
 
 // registerSearchHandlers installs GET /api/v1/projects/{id}/search. Returns the
 // spec §4.10 envelope: query echo, effective mode, optional degraded fields,
 // and ranked results with mode-scoped score + matched_in. The lexical and
-// vector legs run concurrently; see hybridSearch.
+// vector legs run concurrently; see Hybrid.
 func registerSearchHandlers(humaAPI huma.API, cfg httpd.Config) {
 	huma.Register(humaAPI, huma.Operation{
 		OperationID: "searchIssues",
@@ -87,7 +75,7 @@ func registerSearchHandlers(humaAPI huma.API, cfg httpd.Config) {
 		if err != nil {
 			return nil, err
 		}
-		var res hybridResult
+		var res search.HybridResult
 		hash := ""
 		remoteURLs := map[string]string{}
 		var hubMode, hubDegradedReason string
@@ -106,9 +94,9 @@ func registerSearchHandlers(humaAPI huma.API, cfg httpd.Config) {
 			}
 			params.Limit = probeLimit
 			res.Hits, err = cfg.DB.SearchFTS(ctx, params)
-			res.Mode = modeLexical
+			res.Mode = search.ModeLexical
 		} else {
-			params := hybridParams{
+			params := search.HybridParams{
 				ProjectID: in.ProjectID, Query: in.Query, Limit: limit, ProbeLimit: probeLimit,
 				IncludeDeleted: in.IncludeDeleted, Requested: mode,
 				Labels: in.Labels, ExcludeLabels: in.ExcludeLabels, Status: in.Status,
@@ -117,7 +105,7 @@ func registerSearchHandlers(humaAPI huma.API, cfg httpd.Config) {
 			}
 			if direct {
 				params.HubMode = &hubMode
-				params.Hub = func(ctx context.Context, p hybridParams, fetch int) ([]api.FederationSearchHit, bool, error) {
+				params.Hub = func(ctx context.Context, p search.HybridParams, fetch int) ([]api.FederationSearchHit, bool, error) {
 					// Stay under the 5 s local caller budget so the lexical fallback reaches the caller.
 					ctx, cancel := context.WithTimeout(ctx, 4*time.Second)
 					defer cancel()
@@ -136,33 +124,33 @@ func registerSearchHandlers(humaAPI huma.API, cfg httpd.Config) {
 					return body.Hits, body.Bounded, nil
 				}
 			}
-			res, err = hybridSearch(ctx, cfg.DB, cfg.VectorIndex, cfg.Embedder, params)
+			res, err = search.Hybrid(ctx, cfg.DB, cfg.VectorIndex, cfg.Embedder, params)
 		}
 		if err != nil {
 			if busy := httpd.ForwardedHubBusy(err); busy != nil {
 				return nil, busy
 			}
-			if me, ok := errors.AsType[*modeError](err); ok {
+			if me, ok := errors.AsType[*search.ModeError](err); ok {
 				kind := "validation"
 				if me.Status() == 503 {
 					kind = "unavailable"
 				}
-				if me.code != "" {
-					kind = me.code
+				if me.Code != "" {
+					kind = me.Code
 				}
 				return nil, api.NewError(me.Status(), kind, me.Error(), "", nil)
 			}
 			return nil, httpd.InternalAPIError(err)
 		}
 		if !direct {
-			markEmbeddingUnavailable(&res, cfg.EmbeddingUnavailableReason, mode)
+			search.MarkEmbeddingUnavailable(&res, cfg.EmbeddingUnavailableReason, mode)
 		}
 		if hubDegradedReason != "" {
 			res.Degraded, res.DegradedReason = true, "hub search: "+hubDegradedReason
 		}
 		more := len(res.Hits) > limit
 		page := api.PageMetadata{Complete: !more, Truncated: more}
-		if !stable && (res.Mode != modeLexical || res.Degraded || len(res.Hits) >= 200) {
+		if !stable && (res.Mode != search.ModeLexical || res.Degraded || len(res.Hits) >= 200) {
 			page.Complete = false
 			page.Truncated = true
 		}
@@ -206,13 +194,4 @@ func registerSearchHandlers(humaAPI huma.API, cfg httpd.Config) {
 		}
 		return out, nil
 	})
-}
-
-// markEmbeddingUnavailable labels an auto search that ran lexically because
-// the embedding index cannot be opened. Explicit modes are rejected earlier.
-func markEmbeddingUnavailable(res *hybridResult, reason, mode string) {
-	if reason != "" && (mode == "" || mode == "auto") {
-		res.Degraded = true
-		res.DegradedReason = reason
-	}
 }

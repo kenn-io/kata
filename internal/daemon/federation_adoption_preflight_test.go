@@ -10,8 +10,8 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/kata/internal/config"
-	"go.kenn.io/kata/internal/daemon"
 	"go.kenn.io/kata/internal/daemon/daemontest"
+	"go.kenn.io/kata/internal/daemon/replica"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/sqlitestore"
 	"go.kenn.io/kata/internal/federationsigning/signingpolicy"
@@ -40,7 +40,7 @@ func TestAdoptionPreflightBeforeRekeyRefusesUnsupportedHub(t *testing.T) {
 		require.Equal(t, params.Credential.Token, c.Token)
 		return server.Client(), nil
 	}
-	_, err = daemon.EnsureFederationReplica(t.Context(), store, credentials, nil, params)
+	_, err = replica.EnsureFederationReplica(t.Context(), store, credentials, nil, params)
 	require.ErrorIs(t, err, db.ErrUnsupportedEventFeatures)
 	require.Contains(t, err.Error(), "cron_run_sessions_v1")
 	require.Equal(t, 1, gets)
@@ -93,10 +93,10 @@ func TestAdoptionLateSessionRefusesAndCompatibleRetry(t *testing.T) {
 	// The store's own refusal reaches the service. That the refusal leaves the
 	// project, binding, events and cursor untouched is owned by the dbtest
 	// conformance check, on both backends.
-	_, err = daemon.EnsureFederationReplica(t.Context(), wrapped, credentials, nil, params)
+	_, err = replica.EnsureFederationReplica(t.Context(), wrapped, credentials, nil, params)
 	require.ErrorIs(t, err, db.ErrUnsupportedEventFeatures)
 	require.Contains(t, err.Error(), "unsupported event features")
-	_, err = daemon.EnsureFederationReplica(t.Context(), wrapped, credentials, nil, params)
+	_, err = replica.EnsureFederationReplica(t.Context(), wrapped, credentials, nil, params)
 	require.NoError(t, err)
 }
 
@@ -110,10 +110,10 @@ func TestAdoptionRelaySessionsRefusedWithoutHubProbe(t *testing.T) {
 	params.AdoptExisting = true
 	calls := 0
 	params.HubClientFactory = func(context.Context, config.FederationCredential) (*http.Client, error) { calls++; return nil, nil }
-	_, err = daemon.EnsureFederationReplica(t.Context(), store, daemontest.NewReplicaCredentialStore(), nil, params)
-	require.ErrorIs(t, err, daemon.ErrFederationReplicaBindingConflict)
+	_, err = replica.EnsureFederationReplica(t.Context(), store, daemontest.NewReplicaCredentialStore(), nil, params)
+	require.ErrorIs(t, err, replica.ErrFederationReplicaBindingConflict)
 	require.Contains(t, err.Error(), "session evidence")
-	var classified *daemon.FederationReplicaError
+	var classified *replica.FederationReplicaError
 	require.ErrorAs(t, err, &classified)
 	require.Contains(t, classified.Hint(), "compatible direct hub")
 	require.Zero(t, calls)
@@ -144,8 +144,8 @@ func TestAdoptionPreflightUsesEffectiveSigningAndChecksIdentity(t *testing.T) {
 		require.Equal(t, existing.Token, c.Token)
 		return server.Client(), nil
 	}
-	_, err = daemon.EnsureFederationReplica(t.Context(), store, credentials, nil, params)
-	require.ErrorIs(t, err, daemon.ErrFederationReplicaBindingConflict)
+	_, err = replica.EnsureFederationReplica(t.Context(), store, credentials, nil, params)
+	require.ErrorIs(t, err, replica.ErrFederationReplicaBindingConflict)
 	require.Equal(t, 1, calls)
 	require.Zero(t, credentials.RekeyCalls)
 	require.Zero(t, credentials.StoreCalls)
@@ -166,11 +166,11 @@ func TestAdoptionSameUIDSessionBaselineAndBoundRejoin(t *testing.T) {
 	params := daemontest.AdoptionParams(project, server.URL)
 	params.HubClientFactory = func(context.Context, config.FederationCredential) (*http.Client, error) { return server.Client(), nil }
 	credentials := daemontest.NewReplicaCredentialStore()
-	result, err := daemon.EnsureFederationReplica(t.Context(), store, credentials, nil, params)
+	result, err := replica.EnsureFederationReplica(t.Context(), store, credentials, nil, params)
 	require.NoError(t, err)
 	require.True(t, result.Adopted)
 	require.Equal(t, 1, gets)
-	_, err = daemon.EnsureFederationReplica(t.Context(), store, credentials, nil, params)
+	_, err = replica.EnsureFederationReplica(t.Context(), store, credentials, nil, params)
 	require.NoError(t, err)
 	require.Equal(t, 1, gets)
 }

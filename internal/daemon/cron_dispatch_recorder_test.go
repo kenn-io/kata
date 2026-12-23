@@ -10,8 +10,9 @@ import (
 
 	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/cron"
-	"go.kenn.io/kata/internal/daemon"
+	"go.kenn.io/kata/internal/daemon/daemontest"
 	"go.kenn.io/kata/internal/daemon/httpd"
+	"go.kenn.io/kata/internal/daemon/sweep"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/testenv"
 )
@@ -46,11 +47,11 @@ func TestCronSweeperRetainsCommittedBatchBeforeLaterError(t *testing.T) {
 	job := nativeDispatchJob(t, env.DB, p.ID)
 
 	r := httpd.NewCronDispatchRecorder()
-	sink := &captureHookSink{}
-	s := daemon.NewDueNotificationSweeper(&failingRecurringStore{Storage: env.DB}, httpd.NewEventPublisher(httpd.NewEventBroadcaster(), sink), "UTC")
+	sink := &daemontest.CaptureHookSink{}
+	s := sweep.NewDueNotificationSweeper(&failingRecurringStore{Storage: env.DB}, httpd.NewEventPublisher(httpd.NewEventBroadcaster(), sink), "UTC")
 	s.CronRecorder = r
 	require.ErrorContains(t, s.RunOnce(ctx, time.Now().Add(61*time.Minute)), "second batch failed")
-	require.Len(t, sink.events, 51)
+	require.Len(t, sink.Events, 51)
 	require.Equal(t, cron.DispatchError, recorderLast(r, p.ID, job.UID).Reason)
 }
 

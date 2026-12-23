@@ -14,7 +14,7 @@ import (
 	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/cron"
-	"go.kenn.io/kata/internal/daemon"
+	"go.kenn.io/kata/internal/daemon/replica"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/testenv"
 	"go.kenn.io/kata/internal/uid"
@@ -48,7 +48,7 @@ func AdoptionRunAs(t *testing.T, store db.Storage, project db.Project, sessions 
 }
 
 // AdoptionParams returns replica parameters that adopt an existing project.
-func AdoptionParams(project db.Project, hubURL string) daemon.EnsureFederationReplicaParams {
+func AdoptionParams(project db.Project, hubURL string) replica.EnsureFederationReplicaParams {
 	params := ReplicaServiceParams()
 	params.ProjectName = project.Name
 	params.AdoptExisting = true
@@ -94,7 +94,7 @@ type StorageWithTx interface {
 
 // RejoinParams returns replica parameters that rejoin a project the store already
 // has.
-func RejoinParams(project db.Project, endpoint string) daemon.EnsureFederationReplicaParams {
+func RejoinParams(project db.Project, endpoint string) replica.EnsureFederationReplicaParams {
 	p := AdoptionParams(project, endpoint)
 	p.AdoptExisting = false
 	p.HubProjectUID = project.UID
@@ -103,7 +103,7 @@ func RejoinParams(project db.Project, endpoint string) daemon.EnsureFederationRe
 
 // RelayReplicaParams returns replica parameters for a relay that serves
 // downstream spokes.
-func RelayReplicaParams(t *testing.T, store db.Storage) daemon.EnsureFederationReplicaParams {
+func RelayReplicaParams(t *testing.T, store db.Storage) replica.EnsureFederationReplicaParams {
 	t.Helper()
 	p := ReplicaServiceParams()
 	public, _, err := ed25519.GenerateKey(nil)

@@ -13,8 +13,8 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/kata/internal/config"
-	"go.kenn.io/kata/internal/daemon"
 	"go.kenn.io/kata/internal/daemon/daemontest"
+	"go.kenn.io/kata/internal/daemon/replica"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/federation"
 	"go.kenn.io/kata/internal/federationcoord"
@@ -60,7 +60,7 @@ func TestRejoinOuterPushGateOrSessionFreeDoesNotProbeMetadata(t *testing.T) {
 				calls.Add(1)
 				return nil, fmt.Errorf("unexpected metadata request")
 			}
-			_, err = daemon.EnsureFederationReplica(t.Context(), store, daemontest.NewReplicaCredentialStore(), nil, params)
+			_, err = replica.EnsureFederationReplica(t.Context(), store, daemontest.NewReplicaCredentialStore(), nil, params)
 			require.NoError(t, err)
 			require.Zero(t, calls.Load())
 		})
@@ -78,7 +78,7 @@ func TestFederationReplicaWaitsForCommittedObservation(t *testing.T) {
 			store := daemontest.OpenReplicaServiceStore(t)
 			var project db.Project
 			var err error
-			var params daemon.EnsureFederationReplicaParams
+			var params replica.EnsureFederationReplicaParams
 			if mode == "adopt" {
 				project, err = store.CreateProject(t.Context(), "spoke-project")
 				require.NoError(t, err)
@@ -94,7 +94,7 @@ func TestFederationReplicaWaitsForCommittedObservation(t *testing.T) {
 			t.Cleanup(release)
 			done := make(chan error, 1)
 			go func() {
-				_, e := daemon.EnsureFederationReplica(t.Context(), wrapped, daemontest.NewReplicaCredentialStore(), nil, params)
+				_, e := replica.EnsureFederationReplica(t.Context(), wrapped, daemontest.NewReplicaCredentialStore(), nil, params)
 				done <- e
 			}()
 			select {
@@ -108,7 +108,7 @@ func TestFederationReplicaWaitsForCommittedObservation(t *testing.T) {
 			release()
 			select {
 			case err := <-done:
-				require.ErrorIs(t, err, daemon.ErrFederationReplicaHubUnavailable, "the preflight must inspect the observation committed before admission released")
+				require.ErrorIs(t, err, replica.ErrFederationReplicaHubUnavailable, "the preflight must inspect the observation committed before admission released")
 			case <-time.After(5 * time.Second):
 				t.Fatal("replica service did not proceed after observation")
 			}
@@ -149,7 +149,7 @@ func TestFederationReplicaProbeHoldsAdmissionOutsideReplicaMutex(t *testing.T) {
 			finished := make(chan struct{})
 			go func() {
 				defer close(finished)
-				_, e := daemon.EnsureFederationReplica(t.Context(), store, daemontest.NewReplicaCredentialStore(), nil, params)
+				_, e := replica.EnsureFederationReplica(t.Context(), store, daemontest.NewReplicaCredentialStore(), nil, params)
 				done <- e
 			}()
 			t.Cleanup(func() {
@@ -181,7 +181,7 @@ func TestFederationReplicaProbeHoldsAdmissionOutsideReplicaMutex(t *testing.T) {
 			other.Credential.HubProjectID = 43
 			completed := make(chan error, 1)
 			go func() {
-				_, e := daemon.EnsureFederationReplica(t.Context(), store, daemontest.NewReplicaCredentialStore(), nil, other)
+				_, e := replica.EnsureFederationReplica(t.Context(), store, daemontest.NewReplicaCredentialStore(), nil, other)
 				completed <- e
 			}()
 			select {
@@ -248,7 +248,7 @@ func TestRejoinEmptyTokenUsesSavedCredential(t *testing.T) {
 		require.Equal(t, f.credential, c)
 		return federation.CredentialHTTPClient(ctx, c)
 	}
-	_, err = daemon.EnsureFederationReplica(t.Context(), f.spoke.DB, credentials, nil, params)
+	_, err = replica.EnsureFederationReplica(t.Context(), f.spoke.DB, credentials, nil, params)
 	require.NoError(t, err)
 	requireRetainedObservationsPushed(t, f)
 	require.Equal(t, 1, calls)

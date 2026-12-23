@@ -8,6 +8,7 @@ import (
 	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/daemon/httpd"
+	"go.kenn.io/kata/internal/daemon/replica"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/federationcoord"
 )
@@ -31,7 +32,7 @@ func disconnectFederationBridgeLocally(ctx context.Context, cfg httpd.Config, na
 	validate := func() error {
 		current, found, err := credentials.FederationCredential(ctx, target.projectUID)
 		if err != nil {
-			return credentialIOError("read bridge credential before local disconnect")
+			return replica.CredentialIOError("read bridge credential before local disconnect")
 		}
 		if found != credentialFound || (found && !current.Equal(credential)) {
 			return config.ErrFederationCredentialConflict
@@ -46,7 +47,7 @@ func disconnectFederationBridgeLocally(ctx context.Context, cfg httpd.Config, na
 			return err
 		}
 		if currentProject.Name != name {
-			return ErrFederationReplicaBindingConflict
+			return replica.ErrFederationReplicaBindingConflict
 		}
 		if enrollmentPending && currentProject.DeletedAt != nil {
 			return errFederationBridgePendingProjectArchived
@@ -60,12 +61,12 @@ func disconnectFederationBridgeLocally(ctx context.Context, cfg httpd.Config, na
 			return err
 		}
 		if binding.Role != db.FederationRoleSpoke || binding.HubURL != target.hubURL || binding.HubProjectID != target.hubProjectID {
-			return ErrFederationReplicaBindingConflict
+			return replica.ErrFederationReplicaBindingConflict
 		}
 		return federationBridgeDownstreamCheck(ctx, cfg.DB, project.ID)
 	}
-	key := federationReplicaTransitionKey(cfg.DB, name)
-	ensureFederationReplicaMu.Lock()
+	key := replica.FederationReplicaTransitionKey(cfg.DB, name)
+	replica.EnsureFederationReplicaMu.Lock()
 	err := validate()
 	if err == nil && !preflight && credentialFound && !credential.LeavePending {
 		replacement := credential
@@ -76,9 +77,9 @@ func disconnectFederationBridgeLocally(ctx context.Context, cfg httpd.Config, na
 		}
 	}
 	if err == nil && !preflight {
-		federationReplicaTransitions.markLeavePending(key, newFederationReplicaPreparation(cfg.DB, project.ID, ""))
+		replica.FederationReplicaTransitions.MarkLeavePending(key, replica.NewFederationReplicaPreparation(cfg.DB, project.ID, ""))
 	}
-	ensureFederationReplicaMu.Unlock()
+	replica.EnsureFederationReplicaMu.Unlock()
 	if err != nil {
 		return nil, federationBridgeLocalDisconnectAPIError(err)
 	}
@@ -86,7 +87,7 @@ func disconnectFederationBridgeLocally(ctx context.Context, cfg httpd.Config, na
 	if preflight {
 		return result, nil
 	}
-	if err := waitFederationReplicaOperations(ctx, key); err != nil {
+	if err := replica.WaitFederationReplicaOperations(ctx, key); err != nil {
 		return nil, federationBridgeLocalDisconnectAPIError(err)
 	}
 	if project.ID != 0 {
@@ -96,7 +97,7 @@ func disconnectFederationBridgeLocally(ctx context.Context, cfg httpd.Config, na
 		}
 		defer finish()
 	}
-	ensureFederationReplicaMu.Lock()
+	replica.EnsureFederationReplicaMu.Lock()
 	err = validate()
 	if err == nil && project.ID != 0 {
 		_, err = detacher.DetachRelayReplicaLocally(ctx, project.ID)
@@ -105,9 +106,9 @@ func disconnectFederationBridgeLocally(ctx context.Context, cfg httpd.Config, na
 		err = remover.DeleteFederationCredentialIfUnchanged(ctx, target.projectUID, credential)
 	}
 	if err == nil {
-		federationReplicaTransitions.markLeft(key)
+		replica.FederationReplicaTransitions.MarkLeft(key)
 	}
-	ensureFederationReplicaMu.Unlock()
+	replica.EnsureFederationReplicaMu.Unlock()
 	if err != nil {
 		return nil, federationBridgeLocalDisconnectAPIError(err)
 	}

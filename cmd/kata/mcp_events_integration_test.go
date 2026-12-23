@@ -23,6 +23,7 @@ import (
 
 	"go.kenn.io/kata/internal/daemon"
 	"go.kenn.io/kata/internal/daemon/httpd"
+	"go.kenn.io/kata/internal/daemon/sweep"
 	"go.kenn.io/kata/internal/mcpevents"
 	"go.kenn.io/kata/internal/testenv"
 )
@@ -253,7 +254,7 @@ func TestMCPServeCronNotificationDeliversSignedWebhookThroughTheDaemon(t *testin
 	boundAt, err := time.Parse(time.RFC3339Nano, created["created_at"].(string))
 	require.NoError(t, err)
 	due := boundAt.Add(61 * time.Second)
-	require.NoError(t, daemon.NewDueNotificationSweeper(env.DB, httpd.NewEventPublisher(nil, nil), "UTC").RunOnce(t.Context(), due))
+	require.NoError(t, sweep.NewDueNotificationSweeper(env.DB, httpd.NewEventPublisher(nil, nil), "UTC").RunOnce(t.Context(), due))
 
 	// The cron run's request wakes the recipient with a ping that names only
 	// the recipient.

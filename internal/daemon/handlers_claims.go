@@ -22,6 +22,7 @@ import (
 	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/daemon/httpd"
+	"go.kenn.io/kata/internal/daemon/search"
 	"go.kenn.io/kata/internal/daemonruntime"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/federationcoord"
@@ -957,7 +958,7 @@ type claimHubClient struct {
 	transportErr error
 }
 
-func (c *claimHubClient) SearchShared(ctx context.Context, projectID int64, p hybridParams, limit int) (api.FederationSearchResponseBody, error) {
+func (c *claimHubClient) SearchShared(ctx context.Context, projectID int64, p search.HybridParams, limit int) (api.FederationSearchResponseBody, error) {
 	if c.transportErr != nil {
 		return api.FederationSearchResponseBody{}, c.transportErr
 	}
@@ -984,7 +985,7 @@ func (c *claimHubClient) SearchShared(ctx context.Context, projectID int64, p hy
 		return api.FederationSearchResponseBody{}, err
 	}
 	switch body.Body.Mode {
-	case "", string(modeLexical), string(modeSemantic), string(modeHybrid):
+	case "", string(search.ModeLexical), string(search.ModeSemantic), string(search.ModeHybrid):
 	default:
 		return api.FederationSearchResponseBody{}, fmt.Errorf("unsupported hub search mode %q", body.Body.Mode)
 	}

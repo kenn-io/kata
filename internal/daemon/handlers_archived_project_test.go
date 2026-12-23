@@ -73,7 +73,7 @@ func TestArchivedProject_SurfaceHandlersReturn404(t *testing.T) {
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			resp, bs := doReq(t, ts, tc.method, tc.path, tc.body, nil)
+			resp, bs := daemontest.DoReq(t, ts, tc.method, tc.path, tc.body, nil)
 			daemontest.AssertAPIError(t, resp.StatusCode, bs, http.StatusNotFound, "project_not_found")
 		})
 	}
@@ -168,7 +168,7 @@ func TestArchivedProject_IssueScopedHandlersReturn404(t *testing.T) {
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			resp, bs := doReq(t, ts, tc.method, tc.path, tc.body, tc.headers)
+			resp, bs := daemontest.DoReq(t, ts, tc.method, tc.path, tc.body, tc.headers)
 			daemontest.AssertAPIError(t, resp.StatusCode, bs, http.StatusNotFound, "project_not_found")
 		})
 	}
@@ -233,7 +233,7 @@ func TestArchivedProject_SSEStreamRejects(t *testing.T) {
 	archiveProject(t, h, projectID, false)
 
 	pid := strconv.FormatInt(projectID, 10)
-	resp, bs := doReq(t, ts, http.MethodGet,
+	resp, bs := daemontest.DoReq(t, ts, http.MethodGet,
 		"/api/v1/events/stream?project_id="+pid, nil,
 		map[string]string{"Accept": "text/event-stream"})
 

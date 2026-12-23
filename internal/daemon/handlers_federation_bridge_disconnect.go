@@ -12,6 +12,7 @@ import (
 	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/daemon/httpd"
+	"go.kenn.io/kata/internal/daemon/replica"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/federationcoord"
 	"go.kenn.io/kata/internal/federationsigning"
@@ -63,7 +64,7 @@ func registerFederationBridgeDisconnect(humaAPI huma.API, cfg httpd.Config) {
 		validate := func() error {
 			current, found, err := credentials.FederationCredential(ctx, projectUID)
 			if err != nil {
-				return credentialIOError("read bridge credential before disconnect")
+				return replica.CredentialIOError("read bridge credential before disconnect")
 			}
 			if !found || !current.Equal(credential) {
 				return config.ErrFederationCredentialConflict
@@ -77,7 +78,7 @@ func registerFederationBridgeDisconnect(humaAPI huma.API, cfg httpd.Config) {
 				return err
 			}
 			if currentProject.Name != in.ProjectName {
-				return ErrFederationReplicaBindingConflict
+				return replica.ErrFederationReplicaBindingConflict
 			}
 			if credential.RelayEnrollmentPending && currentProject.DeletedAt != nil {
 				return errFederationBridgePendingProjectArchived
@@ -103,10 +104,10 @@ func registerFederationBridgeDisconnect(humaAPI huma.API, cfg httpd.Config) {
 				return err
 			}
 			if binding.Role != db.FederationRoleSpoke || (binding.RelayConfig == nil && !credential.RelayEnrollmentPending) || binding.HubURL != hubURL || binding.HubProjectID != credential.HubProjectID {
-				return ErrFederationReplicaBindingConflict
+				return replica.ErrFederationReplicaBindingConflict
 			}
 			if credential.RelayEnrollmentPending && (binding.HubProjectUID != projectUID || strings.TrimSpace(binding.Actor) != strings.TrimSpace(credential.Actor)) {
-				return ErrFederationReplicaBindingConflict
+				return replica.ErrFederationReplicaBindingConflict
 			}
 			if !credential.RelayEnrollmentPending {
 				if err := validateLifecycle(); err != nil {
@@ -115,7 +116,7 @@ func registerFederationBridgeDisconnect(humaAPI huma.API, cfg httpd.Config) {
 			}
 			return nil
 		}
-		ensureFederationReplicaMu.Lock()
+		replica.EnsureFederationReplicaMu.Lock()
 		err = validate()
 		if err == nil && !in.Body.Preflight && !credential.LeavePending {
 			replacement := credential
@@ -126,9 +127,9 @@ func registerFederationBridgeDisconnect(humaAPI huma.API, cfg httpd.Config) {
 			}
 		}
 		if err == nil && !in.Body.Preflight {
-			federationReplicaTransitions.markLeavePending(federationReplicaTransitionKey(cfg.DB, in.ProjectName), newFederationReplicaPreparation(cfg.DB, project.ID, ""))
+			replica.FederationReplicaTransitions.MarkLeavePending(replica.FederationReplicaTransitionKey(cfg.DB, in.ProjectName), replica.NewFederationReplicaPreparation(cfg.DB, project.ID, ""))
 		}
-		ensureFederationReplicaMu.Unlock()
+		replica.EnsureFederationReplicaMu.Unlock()
 		if err != nil {
 			return nil, federationBridgeDisconnectAPIError(err)
 		}
@@ -136,7 +137,7 @@ func registerFederationBridgeDisconnect(humaAPI huma.API, cfg httpd.Config) {
 		if in.Body.Preflight {
 			return result, nil
 		}
-		if err := waitFederationReplicaOperations(ctx, federationReplicaTransitionKey(cfg.DB, in.ProjectName)); err != nil {
+		if err := replica.WaitFederationReplicaOperations(ctx, replica.FederationReplicaTransitionKey(cfg.DB, in.ProjectName)); err != nil {
 			return nil, federationBridgeDisconnectAPIError(err)
 		}
 		if project.ID != 0 {
@@ -150,7 +151,7 @@ func registerFederationBridgeDisconnect(humaAPI huma.API, cfg httpd.Config) {
 		// network I/O. Keeping the spoke enabled makes the shared write gate reject
 		// ordinary project mutations until the upstream grant has been revoked and
 		// local detachment completes. A pending leave remains recoverable on retry.
-		ensureFederationReplicaMu.Lock()
+		replica.EnsureFederationReplicaMu.Lock()
 		err = validate()
 		if err == nil && project.ID != 0 {
 			fencer, ok := cfg.DB.(db.RelayDisconnectFenceStore)
@@ -160,7 +161,7 @@ func registerFederationBridgeDisconnect(humaAPI huma.API, cfg httpd.Config) {
 				err = fencer.FenceRelayDisconnect(ctx, project.ID)
 			}
 		}
-		ensureFederationReplicaMu.Unlock()
+		replica.EnsureFederationReplicaMu.Unlock()
 		if err != nil {
 			return nil, federationBridgeDisconnectAPIError(err)
 		}
@@ -190,7 +191,7 @@ func registerFederationBridgeDisconnect(humaAPI huma.API, cfg httpd.Config) {
 		if !grantResolved {
 			return nil, api.NewError(409, "invalid_relay_grant", "hub did not confirm grant revocation", "retry disconnect with the retained credential", nil)
 		}
-		ensureFederationReplicaMu.Lock()
+		replica.EnsureFederationReplicaMu.Lock()
 		err = validate()
 		if err == nil && project.ID != 0 {
 			_, err = cfg.DB.LeaveFederationReplica(ctx, project.ID)
@@ -199,9 +200,9 @@ func registerFederationBridgeDisconnect(humaAPI huma.API, cfg httpd.Config) {
 			err = remover.DeleteFederationCredentialIfUnchanged(ctx, projectUID, credential)
 		}
 		if err == nil {
-			federationReplicaTransitions.markLeft(federationReplicaTransitionKey(cfg.DB, in.ProjectName))
+			replica.FederationReplicaTransitions.MarkLeft(replica.FederationReplicaTransitionKey(cfg.DB, in.ProjectName))
 		}
-		ensureFederationReplicaMu.Unlock()
+		replica.EnsureFederationReplicaMu.Unlock()
 		if err != nil {
 			return nil, federationBridgeDisconnectAPIError(err)
 		}
@@ -319,11 +320,11 @@ func federationBridgeDisconnectAPIError(err error) error {
 	if errors.Is(err, config.ErrFederationCredentialConflict) {
 		return api.NewError(409, "federation_credential_conflict", "bridge credential changed during disconnect", "resolve the retained credential before retrying", nil)
 	}
-	if errors.Is(err, ErrFederationReplicaBindingConflict) {
+	if errors.Is(err, replica.ErrFederationReplicaBindingConflict) {
 		return api.NewError(409, "federation_binding_conflict", "bridge binding changed during disconnect", "retry after resolving the current binding", nil)
 	}
 	if errors.Is(err, db.ErrNotFound) {
 		return api.NewError(404, "not_found", "bridge no longer exists", "", nil)
 	}
-	return federationReplicaAPIError(err)
+	return replica.FederationReplicaAPIError(err)
 }

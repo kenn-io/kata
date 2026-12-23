@@ -825,7 +825,7 @@ When triaging security findings against this boundary:
   For example, a hub "forging" a project UID it already knows is not a defended
   attack—UIDs are unguessable ULIDs, so UID equality means the same project.
   Document the boundary inline where reviews re-flag it (see the rejoin note in
-  `internal/daemon/federation_replica_service.go`).
+  `internal/daemon/replica/federation_replica_service.go`).
 - **In scope (fix these): credential misrouting and partial/stranded state.**
   A bearer token must reach only the origin it was configured for: the local
   daemon's global token must never go to a hub, and a catalog entry's admin

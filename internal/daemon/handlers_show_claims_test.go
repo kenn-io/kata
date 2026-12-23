@@ -23,6 +23,7 @@ import (
 	"go.kenn.io/kata/internal/daemon"
 	"go.kenn.io/kata/internal/daemon/daemontest"
 	"go.kenn.io/kata/internal/daemon/httpd"
+	"go.kenn.io/kata/internal/daemon/sweep"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/sqlitestore"
 	"go.kenn.io/kata/internal/testenv"
@@ -220,7 +221,7 @@ func TestShowIssueClaimKeepsViolationsUntilTimedClaimIsSwept(t *testing.T) {
 
 	sub := hub.Broadcaster.Subscribe(httpd.SubFilter{ProjectID: project.ID})
 	defer sub.Unsub()
-	sweeper := daemon.NewTimedClaimSweeper(hub.DB, httpd.NewEventPublisher(hub.Broadcaster, nil))
+	sweeper := sweep.NewTimedClaimSweeper(hub.DB, httpd.NewEventPublisher(hub.Broadcaster, nil))
 	require.NoError(t, sweeper.RunOnce(ctx, time.Now().UTC()))
 	msg := daemontest.ReceiveMsg(t, sub.Ch, time.Second, "sweeper should broadcast claim expiry")
 	require.NotNil(t, msg.Event)

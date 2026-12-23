@@ -463,7 +463,7 @@ func TestListProjects_IncludeArchived(t *testing.T) {
 	_, _, err = h.db.RemoveProject(t.Context(), db.RemoveProjectParams{ProjectID: archived.ID, Actor: "tester"})
 	require.NoError(t, err)
 
-	resp, bs := doReq(t, ts, http.MethodGet, "/api/v1/projects?include=archived", nil, nil)
+	resp, bs := daemontest.DoReq(t, ts, http.MethodGet, "/api/v1/projects?include=archived", nil, nil)
 	require.Equal(t, http.StatusOK, resp.StatusCode, string(bs))
 
 	var body struct {
@@ -1300,7 +1300,7 @@ func TestRemoveProject_ArchivesAndDropsAliases(t *testing.T) {
 	_, err = store.AttachAlias(ctx, p.ID, "github.com/wesm/proj-rm", "git")
 	require.NoError(t, err)
 
-	resp, bs := doReq(t, ts, http.MethodDelete,
+	resp, bs := daemontest.DoReq(t, ts, http.MethodDelete,
 		"/api/v1/projects/"+strconv.FormatInt(p.ID, 10)+"?actor=tester", nil, nil)
 	require.Equal(t, http.StatusOK, resp.StatusCode, string(bs))
 
@@ -1335,7 +1335,7 @@ func TestRemoveProject_RefusesWithOpenIssues(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	resp, bs := doReq(t, ts, http.MethodDelete,
+	resp, bs := daemontest.DoReq(t, ts, http.MethodDelete,
 		"/api/v1/projects/"+strconv.FormatInt(p.ID, 10)+"?actor=tester", nil, nil)
 	daemontest.AssertAPIError(t, resp.StatusCode, bs, http.StatusConflict, "project_has_open_issues")
 }
@@ -1354,7 +1354,7 @@ func TestRemoveProject_ForceOverridesOpenIssues(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	resp, bs := doReq(t, ts, http.MethodDelete,
+	resp, bs := daemontest.DoReq(t, ts, http.MethodDelete,
 		"/api/v1/projects/"+strconv.FormatInt(p.ID, 10)+"?actor=tester&force=true", nil, nil)
 	assert.Equal(t, http.StatusOK, resp.StatusCode, string(bs))
 }
@@ -1374,7 +1374,7 @@ func TestDetachProjectAlias_DropsOneAndEmitsEvent(t *testing.T) {
 	a2, err := store.AttachAlias(ctx, p.ID, "local:///tmp/aliased", "local")
 	require.NoError(t, err)
 
-	resp, bs := doReq(t, ts, http.MethodDelete,
+	resp, bs := daemontest.DoReq(t, ts, http.MethodDelete,
 		"/api/v1/projects/"+strconv.FormatInt(p.ID, 10)+
 			"/aliases/"+strconv.FormatInt(a2.ID, 10)+"?actor=tester", nil, nil)
 	require.Equal(t, http.StatusOK, resp.StatusCode, string(bs))
@@ -1409,7 +1409,7 @@ func TestDetachProjectAlias_LastRefuses(t *testing.T) {
 	a, err := store.AttachAlias(ctx, p.ID, "github.com/wesm/proj-only-http", "git")
 	require.NoError(t, err)
 
-	resp, bs := doReq(t, ts, http.MethodDelete,
+	resp, bs := daemontest.DoReq(t, ts, http.MethodDelete,
 		"/api/v1/projects/"+strconv.FormatInt(p.ID, 10)+
 			"/aliases/"+strconv.FormatInt(a.ID, 10)+"?actor=tester", nil, nil)
 	daemontest.AssertAPIError(t, resp.StatusCode, bs, http.StatusConflict, "alias_is_last")
@@ -1432,7 +1432,7 @@ func TestDetachProjectAlias_RejectsCrossProject(t *testing.T) {
 	a2, err := store.AttachAlias(ctx, p2.ID, "github.com/wesm/p2", "git")
 	require.NoError(t, err)
 
-	resp, bs := doReq(t, ts, http.MethodDelete,
+	resp, bs := daemontest.DoReq(t, ts, http.MethodDelete,
 		"/api/v1/projects/"+strconv.FormatInt(p1.ID, 10)+
 			"/aliases/"+strconv.FormatInt(a2.ID, 10)+"?actor=tester", nil, nil)
 	daemontest.AssertAPIError(t, resp.StatusCode, bs, http.StatusNotFound, "alias_not_found")

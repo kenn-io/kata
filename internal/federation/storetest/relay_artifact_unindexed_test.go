@@ -16,6 +16,7 @@ import (
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/daemon"
 	"go.kenn.io/kata/internal/daemon/httpd"
+	"go.kenn.io/kata/internal/daemon/search"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/pgstore"
 	"go.kenn.io/kata/internal/embedding"
@@ -87,7 +88,7 @@ func checkPostgresRelayArtifact(t *testing.T, dims int, wantState string) {
 	ix, err := vector.OpenPostgres(ctx, relay.Store.(*pgstore.Store).DB)
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, ix.Close()) })
-	worker := daemon.NewReconciler(relay.Store, ix, client, daemon.ReconcilerConfig{SweepEvery: time.Hour})
+	worker := search.NewReconciler(relay.Store, ix, client, search.ReconcilerConfig{SweepEvery: time.Hour})
 	runCtx, stop := context.WithCancel(ctx)
 	done := make(chan error, 1)
 	go func() { done <- worker.Run(runCtx) }()

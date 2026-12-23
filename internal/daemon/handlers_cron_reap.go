@@ -9,6 +9,7 @@ import (
 
 	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/daemon/httpd"
+	"go.kenn.io/kata/internal/daemon/replica"
 	"go.kenn.io/kata/internal/db"
 )
 
@@ -36,7 +37,7 @@ func registerCronReapHandler(h huma.API, cfg httpd.Config) {
 			defer release()
 			result, err = cfg.DB.ReapCronRun(ctx, reapIn)
 			if admitErr.Sessions && !admitErr.SummaryV2 && errors.Is(err, db.ErrUnsupportedEventFeatures) {
-				return nil, federationFeatureError(db.RequireEventFeatures("", db.CronRunSessionsEventFeature))
+				return nil, replica.FederationFeatureError(db.RequireEventFeatures("", db.CronRunSessionsEventFeature))
 			}
 		}
 		if errors.Is(err, db.ErrCronRunNotRunning) {

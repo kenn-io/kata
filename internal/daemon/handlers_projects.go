@@ -17,6 +17,7 @@ import (
 	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/daemon/httpd"
+	"go.kenn.io/kata/internal/daemon/replica"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/shellquote"
 )
@@ -368,7 +369,7 @@ func registerProjectsHandlers(humaAPI huma.API, cfg httpd.Config) {
 			return nil, api.NewError(409, "project_already_archived",
 				"project is already archived", "", nil)
 		case errors.Is(err, db.ErrFederationResetBlockedByPendingPush), errors.Is(err, db.ErrFederationResetBlockedByDownstream):
-			return nil, federationReplicaAPIError(err)
+			return nil, replica.FederationReplicaAPIError(err)
 		}
 		if openErr, ok := errors.AsType[*db.ProjectHasOpenIssuesError](err); ok {
 			return nil, api.NewError(409, "project_has_open_issues",

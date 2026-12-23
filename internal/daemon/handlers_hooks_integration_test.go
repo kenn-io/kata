@@ -254,7 +254,7 @@ func TestRecurrenceMutationsBroadcastAndEnqueueCommittedEvents(t *testing.T) {
 	assert.Equal(t, "recurrence.created", createdMsg.Event.Type)
 
 	recurrencePath := path + "/" + created.Recurrence.UID
-	response, body = doReq(t, ts, http.MethodPatch, recurrencePath,
+	response, body = daemontest.DoReq(t, ts, http.MethodPatch, recurrencePath,
 		map[string]any{"actor": "user-a", "template": map[string]any{"title": "Updated review"}},
 		map[string]string{"If-Match": `"rev-1"`})
 	require.Equal(t, http.StatusOK, response.StatusCode, string(body))
@@ -262,7 +262,7 @@ func TestRecurrenceMutationsBroadcastAndEnqueueCommittedEvents(t *testing.T) {
 	require.NotNil(t, updatedMsg.Event)
 	assert.Equal(t, "recurrence.updated", updatedMsg.Event.Type)
 
-	response, body = doReq(t, ts, http.MethodDelete, recurrencePath+"?actor=user-a", nil,
+	response, body = daemontest.DoReq(t, ts, http.MethodDelete, recurrencePath+"?actor=user-a", nil,
 		map[string]string{"If-Match": `"rev-2"`})
 	require.Equal(t, http.StatusNoContent, response.StatusCode, string(body))
 	deletedMsg := daemontest.ReceiveMsg(t, subscription.Ch, time.Second, "recurrence delete")

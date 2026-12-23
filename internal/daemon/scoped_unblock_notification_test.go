@@ -9,9 +9,9 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"go.kenn.io/kata/internal/daemon"
 	"go.kenn.io/kata/internal/daemon/daemontest"
 	"go.kenn.io/kata/internal/daemon/httpd"
+	"go.kenn.io/kata/internal/daemon/sweep"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/testenv"
 )
@@ -58,8 +58,8 @@ func TestUnblockRequestHiddenFromReadersDeniedABlocker(t *testing.T) {
 			require.NoError(t, err)
 			_, _, _, err = env.DB.CloseIssue(ctx, blocker.ID, "done", "coordinator", "", nil)
 			require.NoError(t, err)
-			sweeper := daemon.NewDueNotificationSweeper(
-				env.DB, httpd.NewEventPublisher(httpd.NewEventBroadcaster(), &captureHookSink{}), "UTC",
+			sweeper := sweep.NewDueNotificationSweeper(
+				env.DB, httpd.NewEventPublisher(httpd.NewEventBroadcaster(), &daemontest.CaptureHookSink{}), "UTC",
 			)
 			require.NoError(t, sweeper.RunOnce(ctx, time.Date(2026, 9, 16, 10, 0, 0, 0, time.UTC)))
 			stored, err := env.DB.IssueByID(ctx, blocked.ID)

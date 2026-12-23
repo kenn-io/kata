@@ -34,6 +34,7 @@ import (
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/daemon"
 	"go.kenn.io/kata/internal/daemon/httpd"
+	"go.kenn.io/kata/internal/daemon/replica"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/httpurl"
 	"go.kenn.io/kata/internal/testenv"
@@ -2709,7 +2710,7 @@ func TestFederationLeaveHubUnreachableAbortsWithoutLocalOnly(t *testing.T) {
 	require.NoError(t, bindErr, "binding should still be present after hub-unreachable abort")
 	// The failed leave releases its preparation, so rebind and join work
 	// again without restarting the daemon.
-	assert.False(t, daemon.FederationReplicaMappingSuppressed(env.DB, project.Name),
+	assert.False(t, replica.FederationReplicaMappingSuppressed(env.DB, project.Name),
 		"a leave that failed before local teardown must not stay pending")
 
 	// With --local-only: should succeed and tear down the local binding.
@@ -2773,7 +2774,7 @@ func TestFederationLeaveReleasesPreparationWhoseResponseWasLost(t *testing.T) {
 		_, _, err := runCmdCapture(t, &viaProxy, "federation", "leave",
 			"--project", "spoke-project", "--yes")
 		require.Error(t, err)
-		assert.False(t, daemon.FederationReplicaMappingSuppressed(env.DB, project.Name),
+		assert.False(t, replica.FederationReplicaMappingSuppressed(env.DB, project.Name),
 			"a preparation whose response was lost must not keep the mapping pending")
 	}
 

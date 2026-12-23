@@ -378,7 +378,7 @@ sqlite-vec extension through `modernc.org/sqlite`'s pure-Go `vec_f32(?)`
 literal path, so kata's no-cgo build carries no native extension dependency.
 `Index.Query` (`internal/vector/query.go`) issues the KNN query, then
 `kitvec.RollupByDocument` collapses per-chunk hits to one score per issue
-(best chunk wins). The search handler (`internal/daemon/hybrid_search.go`)
+(best chunk wins). The search handler (`internal/daemon/search/hybrid_search.go`)
 resolves each hit's issue UID against the live `issues` table before
 returning it: project scope, `deleted_at` filtering, and all returned
 fields come from that query, so sidecar staleness can affect ranking only,
