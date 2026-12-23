@@ -1,7 +1,9 @@
 package daemon_test
 
 import (
+	"bytes"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"strings"
 	"testing"
@@ -81,4 +83,49 @@ func TestReadIgnoresInvalidContributionHeader(t *testing.T) {
 	require.NoError(t, err)
 	defer func() { require.NoError(t, resp.Body.Close()) }()
 	require.Equal(t, http.StatusOK, resp.StatusCode)
+}
+
+func TestEventTranscriptStoredButNotReturned(t *testing.T) {
+	h, ts, pid, ref := daemontest.BootstrapProjectWithIssue(t)
+	response := daemontest.PostWithHeader(t, ts, daemontest.IssueURL(pid, ref, "labels"), map[string]string{"X-Kata-Transcript": `{"agent":"worker","session_id":"session-1"}`}, map[string]any{"actor": "tester", "label": "example"})
+	daemontest.RequireOK(t, response)
+	require.NotContains(t, string(response.Body), "transcript")
+	var body struct {
+		Event *db.Event `json:"event"`
+	}
+	require.NoError(t, json.Unmarshal(response.Body, &body))
+	require.NotNil(t, body.Event)
+	require.NotEmpty(t, body.Event.ContentHash)
+	events, err := h.DB().EventsByUIDs(t.Context(), pid, []string{body.Event.UID})
+	require.NoError(t, err)
+	require.Len(t, events, 1)
+	require.Contains(t, events[0].Payload, `"session_id":"session-1"`)
+	require.Equal(t, events[0].ContentHash, body.Event.ContentHash)
+}
+
+func TestStampedWriteResponseKeyOrder(t *testing.T) {
+	_, ts, pid, ref := daemontest.BootstrapProjectWithIssue(t)
+	keys := func(body []byte) []string {
+		d := json.NewDecoder(bytes.NewReader(body))
+		_, err := d.Token()
+		require.NoError(t, err)
+		var keys []string
+		for d.More() {
+			key, err := d.Token()
+			require.NoError(t, err)
+			keys = append(keys, key.(string))
+			var value json.RawMessage
+			require.NoError(t, d.Decode(&value))
+		}
+		return keys
+	}
+	path := daemontest.IssueURL(pid, ref, "labels")
+	plain := daemontest.PostWithHeader(t, ts, path, nil, map[string]any{"actor": "tester", "label": "plain"})
+	daemontest.RequireOK(t, plain)
+	for i := range 20 {
+		stamped := daemontest.PostWithHeader(t, ts, path, map[string]string{"X-Kata-Transcript": `{"agent":"worker","session_id":"session-1"}`}, map[string]any{"actor": "tester", "label": fmt.Sprintf("stamped-%d", i)})
+		daemontest.RequireOK(t, stamped)
+		require.NotContains(t, string(stamped.Body), "transcript")
+		require.Equal(t, keys(plain.Body), keys(stamped.Body))
+	}
 }

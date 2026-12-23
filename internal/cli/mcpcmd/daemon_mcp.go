@@ -61,9 +61,11 @@ func NewDaemonMCPHandler(ctx context.Context, store db.Storage, cfg config.MCPCo
 	observe, stopReporting := startMCPAgentUseReporter(ctx, apiClient, resolved, false)
 	// Token administration remains an explicit sidecar-only capability.
 	admission := mcpserver.NewToolAdmission()
+	transcriptConfig, _ := config.ReadCloseTranscriptConfig()
 	newServer := func(events bool) (*sdkmcp.Server, error) {
 		return mcpserver.New(mcpserver.Options{
-			Client: apiClient, LongRunningClient: longRunningClient,
+			TranscriptConfig: transcriptConfig,
+			Client:           apiClient, LongRunningClient: longRunningClient,
 			Scope: scope, Actor: cfg.Actor, Version: version.Version,
 			StartupSections: cfg.StartupSections, ObserveToolCall: observe,
 			Events: events, Admission: admission,
