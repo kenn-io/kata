@@ -15,6 +15,7 @@ import (
 	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/testenv"
+	"go.kenn.io/kata/internal/testfix"
 )
 
 func TestIssueScopedProjectLookupHidesMetadata(t *testing.T) {
@@ -25,7 +26,7 @@ func TestIssueScopedProjectLookupHidesMetadata(t *testing.T) {
 		ProjectID: project.ID, Actor: "owner", Patch: map[string]jsontext.Value{"private": jsontext.Value(`"hidden-value"`)},
 	})
 	require.NoError(t, err)
-	root := createScopedHTTPTestIssue(t, env, project.ID, "Root", nil)
+	root := testfix.CreateIssue(t, env.DB, project.ID, "Root", nil)
 	newScopedTokens(t, env, project, root)
 	headers := map[string]string{"Authorization": "Bearer worker-token"}
 

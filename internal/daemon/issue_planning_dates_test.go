@@ -15,6 +15,7 @@ import (
 	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/testenv"
+	"go.kenn.io/kata/internal/testfix"
 )
 
 func TestIssuePlanningDatesNativeResolution(t *testing.T) {
@@ -45,9 +46,9 @@ func TestIssuePlanningDatesNativeResolution(t *testing.T) {
 func TestIssuePlanningDatesScopedReadBoundary(t *testing.T) {
 	env := testenv.New(t, testenv.WithAuthToken("bootstrap-token"), testenv.WithRequireTokenIdentity())
 	project := daemontest.SeedProject(t, env, "example-project")
-	root := createScopedHTTPTestIssue(t, env, project.ID, "Root", nil)
-	child := createScopedHTTPTestIssue(t, env, project.ID, "Child", &root)
-	outside := createScopedHTTPTestIssue(t, env, project.ID, "Outside", nil)
+	root := testfix.CreateIssue(t, env.DB, project.ID, "Root", nil)
+	child := testfix.CreateIssue(t, env.DB, project.ID, "Child", &root)
+	outside := testfix.CreateIssue(t, env.DB, project.ID, "Outside", nil)
 	expiry := time.Now().Add(time.Hour)
 	_, _, err := env.DB.CreateAPIToken(t.Context(), db.CreateAPITokenParams{PlaintextToken: "planning-reader", Actor: "worker", AdminActor: db.BootstrapActor, Scope: &db.APITokenScope{Kind: db.APITokenScopeIssueSubtree, ProjectUID: project.UID, RootIssueUID: root.UID}, ExpiresAt: &expiry})
 	require.NoError(t, err)

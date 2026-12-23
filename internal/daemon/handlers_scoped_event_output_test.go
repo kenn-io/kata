@@ -17,6 +17,7 @@ import (
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/jsonl"
 	"go.kenn.io/kata/internal/testenv"
+	"go.kenn.io/kata/internal/testfix"
 )
 
 func TestIssueScopedRestoredLinkResetsPollAndSSE(t *testing.T) {
@@ -25,8 +26,8 @@ func TestIssueScopedRestoredLinkResetsPollAndSSE(t *testing.T) {
 	require.NoError(t, err)
 	hiddenProject, err := source.DB.CreateProject(t.Context(), "hidden-project")
 	require.NoError(t, err)
-	root := createScopedHTTPTestIssue(t, source, project.ID, "Root", nil)
-	hidden := createScopedHTTPTestIssue(t, source, hiddenProject.ID, "Hidden peer", nil)
+	root := testfix.CreateIssue(t, source.DB, project.ID, "Root", nil)
+	hidden := testfix.CreateIssue(t, source.DB, hiddenProject.ID, "Hidden peer", nil)
 	newScopedTokens(t, source, project, root)
 	resp, body := daemontest.EnvDoRaw(t, source, http.MethodPost,
 		daemontest.ScopedProjectPath(project.ID, "issues/"+root.ShortID+"/links"),
@@ -95,7 +96,7 @@ func TestIssueScopedEventsResetForHiddenInitialLinks(t *testing.T) {
 			require.NoError(t, err)
 			other, err := env.DB.CreateProject(t.Context(), "other-project")
 			require.NoError(t, err)
-			root := createScopedHTTPTestIssue(t, env, project.ID, "Root", nil)
+			root := testfix.CreateIssue(t, env.DB, project.ID, "Root", nil)
 			newScopedTokens(t, env, project, root)
 			afterID, err := env.DB.MaxEventID(t.Context())
 			require.NoError(t, err)
@@ -141,7 +142,7 @@ func TestIssueScopedPollResetsForItsProjectRename(t *testing.T) {
 	require.NoError(t, err)
 	other, err := env.DB.CreateProject(t.Context(), "other-project")
 	require.NoError(t, err)
-	root := createScopedHTTPTestIssue(t, env, project.ID, "Root", nil)
+	root := testfix.CreateIssue(t, env.DB, project.ID, "Root", nil)
 	newScopedTokens(t, env, project, root)
 	afterID, err := env.DB.MaxEventID(t.Context())
 	require.NoError(t, err)
@@ -168,9 +169,9 @@ func TestIssueScopedCompoundLinksResetPollAndSSE(t *testing.T) {
 	env := testenv.New(t, testenv.WithAuthToken("bootstrap-token"), testenv.WithRequireTokenIdentity())
 	project, err := env.DB.CreateProject(t.Context(), "example-project")
 	require.NoError(t, err)
-	root := createScopedHTTPTestIssue(t, env, project.ID, "Root", nil)
-	first := createScopedHTTPTestIssue(t, env, project.ID, "First peer", &root)
-	second := createScopedHTTPTestIssue(t, env, project.ID, "Second peer", &root)
+	root := testfix.CreateIssue(t, env.DB, project.ID, "Root", nil)
+	first := testfix.CreateIssue(t, env.DB, project.ID, "First peer", &root)
+	second := testfix.CreateIssue(t, env.DB, project.ID, "Second peer", &root)
 	newScopedTokens(t, env, project, root)
 	afterID, err := env.DB.MaxEventID(t.Context())
 	require.NoError(t, err)
@@ -226,8 +227,8 @@ func TestIssueScopedLifecycleEventsSurvivePollHistoryAndDigest(t *testing.T) {
 	require.NoError(t, err)
 	other, err := env.DB.CreateProject(t.Context(), "other-project")
 	require.NoError(t, err)
-	root := createScopedHTTPTestIssue(t, env, project.ID, "Root", nil)
-	child := createScopedHTTPTestIssue(t, env, other.ID, "Incoming child", &root)
+	root := testfix.CreateIssue(t, env.DB, project.ID, "Root", nil)
+	child := testfix.CreateIssue(t, env.DB, other.ID, "Incoming child", &root)
 	newScopedTokens(t, env, project, root)
 	afterID, err := env.DB.MaxEventID(t.Context())
 	require.NoError(t, err)
@@ -321,8 +322,8 @@ func TestIssueScopedPollAndLiveSSEUseTypedProjection(t *testing.T) {
 	env := testenv.New(t, testenv.WithAuthToken("bootstrap-token"), testenv.WithRequireTokenIdentity())
 	project, err := env.DB.CreateProject(t.Context(), "example-project")
 	require.NoError(t, err)
-	root := createScopedHTTPTestIssue(t, env, project.ID, "Root", nil)
-	child := createScopedHTTPTestIssue(t, env, project.ID, "Child", &root)
+	root := testfix.CreateIssue(t, env.DB, project.ID, "Root", nil)
+	child := testfix.CreateIssue(t, env.DB, project.ID, "Child", &root)
 	newScopedTokens(t, env, project, root)
 	afterID, err := env.DB.MaxEventID(t.Context())
 	require.NoError(t, err)
@@ -378,8 +379,8 @@ func TestIssueScopedPollResetsOnUnprojectableEvent(t *testing.T) {
 	env := testenv.New(t, testenv.WithAuthToken("bootstrap-token"), testenv.WithRequireTokenIdentity())
 	project, err := env.DB.CreateProject(t.Context(), "example-project")
 	require.NoError(t, err)
-	root := createScopedHTTPTestIssue(t, env, project.ID, "Root", nil)
-	child := createScopedHTTPTestIssue(t, env, project.ID, "Child", &root)
+	root := testfix.CreateIssue(t, env.DB, project.ID, "Root", nil)
+	child := testfix.CreateIssue(t, env.DB, project.ID, "Child", &root)
 	newScopedTokens(t, env, project, root)
 	afterID, err := env.DB.MaxEventID(t.Context())
 	require.NoError(t, err)
@@ -417,8 +418,8 @@ func TestIssueScopedMutationResponsesProjectEvents(t *testing.T) {
 	env := testenv.New(t, testenv.WithAuthToken("bootstrap-token"), testenv.WithRequireTokenIdentity())
 	project, err := env.DB.CreateProject(t.Context(), "example-project")
 	require.NoError(t, err)
-	root := createScopedHTTPTestIssue(t, env, project.ID, "Root", nil)
-	child := createScopedHTTPTestIssue(t, env, project.ID, "Child", &root)
+	root := testfix.CreateIssue(t, env.DB, project.ID, "Root", nil)
+	child := testfix.CreateIssue(t, env.DB, project.ID, "Child", &root)
 	newScopedTokens(t, env, project, root)
 	workerHeaders := map[string]string{"Authorization": "Bearer worker-token"}
 
@@ -539,7 +540,7 @@ func TestIssueScopedTimedAssignmentEventsRemainVisible(t *testing.T) {
 	env := testenv.New(t, testenv.WithAuthToken("bootstrap-token"), testenv.WithRequireTokenIdentity())
 	project, err := env.DB.CreateProject(t.Context(), "example-project")
 	require.NoError(t, err)
-	issue := createScopedHTTPTestIssue(t, env, project.ID, "Timed work", nil)
+	issue := testfix.CreateIssue(t, env.DB, project.ID, "Timed work", nil)
 	newScopedTokens(t, env, project, issue)
 	headers := map[string]string{"Authorization": "Bearer worker-token"}
 
@@ -602,9 +603,9 @@ func TestIssueScopedLifecycleAndMoveEventsReachScopedClients(t *testing.T) {
 	require.NoError(t, err)
 	hub, err := env.DB.CreateProject(t.Context(), "hub-project")
 	require.NoError(t, err)
-	root := createScopedHTTPTestIssue(t, env, project.ID, "Root", nil)
-	child := createScopedHTTPTestIssue(t, env, project.ID, "Child", &root)
-	arrival := createScopedHTTPTestIssue(t, env, hub.ID, "Arrival", nil)
+	root := testfix.CreateIssue(t, env.DB, project.ID, "Root", nil)
+	child := testfix.CreateIssue(t, env.DB, project.ID, "Child", &root)
+	arrival := testfix.CreateIssue(t, env.DB, hub.ID, "Arrival", nil)
 	newScopedTokens(t, env, project, root)
 	workerHeaders := map[string]string{"Authorization": "Bearer worker-token"}
 	coordinatorHeaders := map[string]string{"Authorization": "Bearer coordinator-token"}
@@ -781,9 +782,9 @@ func TestIssueScopedReportsPreserveAuthorizedLinkContext(t *testing.T) {
 	env := testenv.New(t, testenv.WithAuthToken("bootstrap-token"), testenv.WithRequireTokenIdentity())
 	project, err := env.DB.CreateProject(t.Context(), "example-project")
 	require.NoError(t, err)
-	root := createScopedHTTPTestIssue(t, env, project.ID, "Root", nil)
-	child := createScopedHTTPTestIssue(t, env, project.ID, "Child", &root)
-	outside := createScopedHTTPTestIssue(t, env, project.ID, "Outside peer", nil)
+	root := testfix.CreateIssue(t, env.DB, project.ID, "Root", nil)
+	child := testfix.CreateIssue(t, env.DB, project.ID, "Child", &root)
+	outside := testfix.CreateIssue(t, env.DB, project.ID, "Outside peer", nil)
 	newScopedTokens(t, env, project, root)
 	coordinatorHeaders := map[string]string{"Authorization": "Bearer coordinator-token"}
 

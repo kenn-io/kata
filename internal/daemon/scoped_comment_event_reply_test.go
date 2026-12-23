@@ -15,6 +15,7 @@ import (
 	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/testenv"
+	"go.kenn.io/kata/internal/testfix"
 )
 
 // A reply on a granted issue is an ordinary comment for a scoped reader. The
@@ -26,9 +27,9 @@ func TestIssueScopedReplyEventDeliveredWithoutTarget(t *testing.T) {
 			env := testenv.New(t, testenv.WithAuthToken("bootstrap-token"), testenv.WithRequireTokenIdentity())
 			project, err := env.DB.CreateProject(t.Context(), "example-project")
 			require.NoError(t, err)
-			root := createScopedHTTPTestIssue(t, env, project.ID, "Allowed root", nil)
-			source := createScopedHTTPTestIssue(t, env, project.ID, "Reply source", &root)
-			outside := createScopedHTTPTestIssue(t, env, project.ID, "Outside target", nil)
+			root := testfix.CreateIssue(t, env.DB, project.ID, "Allowed root", nil)
+			source := testfix.CreateIssue(t, env.DB, project.ID, "Reply source", &root)
+			outside := testfix.CreateIssue(t, env.DB, project.ID, "Outside target", nil)
 			target, _, err := env.DB.CreateComment(t.Context(), db.CreateCommentParams{
 				IssueID: outside.ID, Author: "coordinator", Body: "Target comment",
 			})
@@ -101,9 +102,9 @@ func TestIssueScopedPollAndSnapshotKeepAccessibleReplyTarget(t *testing.T) {
 	env := testenv.New(t, testenv.WithAuthToken("bootstrap-token"), testenv.WithRequireTokenIdentity())
 	project, err := env.DB.CreateProject(t.Context(), "example-project")
 	require.NoError(t, err)
-	root := createScopedHTTPTestIssue(t, env, project.ID, "Allowed root", nil)
-	source := createScopedHTTPTestIssue(t, env, project.ID, "Reply source", &root)
-	targetIssue := createScopedHTTPTestIssue(t, env, project.ID, "Allowed target", &root)
+	root := testfix.CreateIssue(t, env.DB, project.ID, "Allowed root", nil)
+	source := testfix.CreateIssue(t, env.DB, project.ID, "Reply source", &root)
+	targetIssue := testfix.CreateIssue(t, env.DB, project.ID, "Allowed target", &root)
 	target, _, err := env.DB.CreateComment(t.Context(), db.CreateCommentParams{
 		IssueID: targetIssue.ID, Author: "worker-a", Body: "Target comment",
 	})
@@ -139,9 +140,9 @@ func TestIssueScopedPollAndSnapshotRedactCrossProjectReplyTarget(t *testing.T) {
 	require.NoError(t, err)
 	otherProject, err := env.DB.CreateProject(t.Context(), "other-project")
 	require.NoError(t, err)
-	root := createScopedHTTPTestIssue(t, env, project.ID, "Allowed root", nil)
-	source := createScopedHTTPTestIssue(t, env, project.ID, "Reply source", &root)
-	targetIssue := createScopedHTTPTestIssue(t, env, otherProject.ID, "Cross-project target", nil)
+	root := testfix.CreateIssue(t, env.DB, project.ID, "Allowed root", nil)
+	source := testfix.CreateIssue(t, env.DB, project.ID, "Reply source", &root)
+	targetIssue := testfix.CreateIssue(t, env.DB, otherProject.ID, "Cross-project target", nil)
 	target, _, err := env.DB.CreateComment(t.Context(), db.CreateCommentParams{
 		IssueID: targetIssue.ID, Author: "coordinator", Body: "Target comment",
 	})
@@ -179,9 +180,9 @@ func TestIssueScopedPollAndSnapshotRecheckLateReplyTargetArrival(t *testing.T) {
 	env := testenv.New(t, testenv.WithAuthToken("bootstrap-token"), testenv.WithRequireTokenIdentity())
 	project, err := env.DB.CreateProject(t.Context(), "example-project")
 	require.NoError(t, err)
-	root := createScopedHTTPTestIssue(t, env, project.ID, "Allowed root", nil)
-	source := createScopedHTTPTestIssue(t, env, project.ID, "Reply source", &root)
-	outside := createScopedHTTPTestIssue(t, env, project.ID, "Outside target", nil)
+	root := testfix.CreateIssue(t, env.DB, project.ID, "Allowed root", nil)
+	source := testfix.CreateIssue(t, env.DB, project.ID, "Reply source", &root)
+	outside := testfix.CreateIssue(t, env.DB, project.ID, "Outside target", nil)
 	newScopedTokens(t, env, project, root)
 	afterID, err := env.DB.MaxEventID(t.Context())
 	require.NoError(t, err)

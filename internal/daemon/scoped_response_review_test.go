@@ -13,6 +13,7 @@ import (
 	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/testenv"
+	"go.kenn.io/kata/internal/testfix"
 )
 
 func TestScopedCommentResponseRejectsPostCommitOutsideContent(t *testing.T) {
@@ -24,8 +25,8 @@ func TestScopedCommentResponseRejectsPostCommitOutsideContent(t *testing.T) {
 		})
 	project, err := env.DB.CreateProject(t.Context(), "example-project")
 	require.NoError(t, err)
-	root := createScopedHTTPTestIssue(t, env, project.ID, "Root", nil)
-	child := createScopedHTTPTestIssue(t, env, project.ID, "Child", &root)
+	root := testfix.CreateIssue(t, env.DB, project.ID, "Root", nil)
+	child := testfix.CreateIssue(t, env.DB, project.ID, "Child", &root)
 	_, _, err = env.DB.CreateAPIToken(t.Context(), db.CreateAPITokenParams{
 		PlaintextToken: "worker-token", Actor: "worker", AdminActor: db.BootstrapActor,
 		Scope: &db.APITokenScope{Kind: db.APITokenScopeIssueSubtree,
@@ -68,8 +69,8 @@ func TestScopedCollectionsRejectOutsideContentDuringHydration(t *testing.T) {
 				})
 			project, err := env.DB.CreateProject(t.Context(), "example-project")
 			require.NoError(t, err)
-			root := createScopedHTTPTestIssue(t, env, project.ID, "Root", nil)
-			child := createScopedHTTPTestIssue(t, env, project.ID, "Child", &root)
+			root := testfix.CreateIssue(t, env.DB, project.ID, "Root", nil)
+			child := testfix.CreateIssue(t, env.DB, project.ID, "Child", &root)
 			_, _, err = env.DB.CreateAPIToken(t.Context(), db.CreateAPITokenParams{
 				PlaintextToken: "worker-token", Actor: "worker", AdminActor: db.BootstrapActor,
 				Scope: &db.APITokenScope{Kind: db.APITokenScopeIssueSubtree,
@@ -159,9 +160,9 @@ func TestScopedAuditRejectsParentMovedDuringHydration(t *testing.T) {
 	require.NoError(t, err)
 	hidden, err := env.DB.CreateProject(t.Context(), "hidden-project")
 	require.NoError(t, err)
-	root := createScopedHTTPTestIssue(t, env, project.ID, "Root", nil)
-	parent := createScopedHTTPTestIssue(t, env, project.ID, "Parent", &root)
-	child := createScopedHTTPTestIssue(t, env, project.ID, "Child", &parent)
+	root := testfix.CreateIssue(t, env.DB, project.ID, "Root", nil)
+	parent := testfix.CreateIssue(t, env.DB, project.ID, "Parent", &root)
+	child := testfix.CreateIssue(t, env.DB, project.ID, "Child", &parent)
 	newScopedTokens(t, env, project, root)
 	resp, body := daemontest.EnvDoRaw(t, env, http.MethodPost,
 		daemontest.ScopedProjectPath(project.ID, "issues/"+child.ShortID+"/actions/close"), map[string]any{

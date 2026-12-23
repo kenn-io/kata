@@ -11,8 +11,10 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/testenv"
+	"go.kenn.io/kata/internal/testfix"
 )
 
 type discoveryPage struct {
@@ -239,9 +241,9 @@ func TestHTTPPaginationAuthorizationScope(t *testing.T) {
 	env := testenv.New(t, testenv.WithAuthToken("bootstrap-token"), testenv.WithRequireTokenIdentity())
 	p, err := env.DB.CreateProject(t.Context(), "example-project")
 	require.NoError(t, err)
-	root := createScopedHTTPTestIssue(t, env, p.ID, "matching needle", nil)
-	createScopedHTTPTestIssue(t, env, p.ID, "matching needle child", &root)
-	hidden := createScopedHTTPTestIssue(t, env, p.ID, "matching needle hidden", nil)
+	root := testfix.CreateIssue(t, env.DB, p.ID, "matching needle", nil)
+	testfix.CreateIssue(t, env.DB, p.ID, "matching needle child", &root)
+	hidden := testfix.CreateIssue(t, env.DB, p.ID, "matching needle hidden", nil)
 	expires := time.Now().UTC().Add(time.Hour)
 	for _, tc := range []struct{ token, root string }{{"root-token", root.UID}, {"hidden-token", hidden.UID}} {
 		_, _, err := env.DB.CreateAPIToken(t.Context(), db.CreateAPITokenParams{PlaintextToken: tc.token, Actor: "example-agent", AdminActor: db.BootstrapActor, ExpiresAt: &expires, Scope: &db.APITokenScope{Kind: db.APITokenScopeIssueSubtree, ProjectUID: p.UID, RootIssueUID: tc.root}})

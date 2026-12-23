@@ -14,6 +14,7 @@ import (
 	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/testenv"
+	"go.kenn.io/kata/internal/testfix"
 )
 
 // projectionCountingUIStore instruments the browser read store so a test can
@@ -73,8 +74,8 @@ func TestIssueScopedSnapshotETagReturns304WithoutProjectionReads(t *testing.T) {
 	)
 	project, err := env.DB.CreateProject(t.Context(), "example-project")
 	require.NoError(t, err)
-	root := createScopedHTTPTestIssue(t, env, project.ID, "Root", nil)
-	child := createScopedHTTPTestIssue(t, env, project.ID, "Child", &root)
+	root := testfix.CreateIssue(t, env.DB, project.ID, "Root", nil)
+	child := testfix.CreateIssue(t, env.DB, project.ID, "Child", &root)
 	expiresAt := time.Now().UTC().Add(time.Hour)
 	_, _, err = env.DB.CreateAPIToken(t.Context(), db.CreateAPITokenParams{
 		PlaintextToken: "worker-token", Actor: "worker-a", AdminActor: db.BootstrapActor,
@@ -114,7 +115,7 @@ func TestIssueScopedSnapshotETagReturns304WithoutProjectionReads(t *testing.T) {
 	// A broad validator cannot authorize selecting an issue outside the token scope.
 	other, err := env.DB.CreateProject(t.Context(), "other-project")
 	require.NoError(t, err)
-	otherIssue := createScopedHTTPTestIssue(t, env, other.ID, "Other issue", nil)
+	otherIssue := testfix.CreateIssue(t, env.DB, other.ID, "Other issue", nil)
 	otherQuery := "/api/v1/ui/snapshot?view=all-open&selected_issue_uid=" + otherIssue.UID
 	wideResp, wideBody = daemontest.EnvDoRaw(t, env, http.MethodGet, otherQuery, nil, map[string]string{"Authorization": "Bearer bootstrap-token"})
 	require.Equalf(t, http.StatusOK, wideResp.StatusCode, "body: %s", wideBody)
@@ -150,7 +151,7 @@ func TestUISnapshotSpokeETagReturns304WithoutProjectionReads(t *testing.T) {
 	}))
 	project, err := env.DB.CreateProject(t.Context(), "example-project")
 	require.NoError(t, err)
-	issue := createScopedHTTPTestIssue(t, env, project.ID, "Issue", nil)
+	issue := testfix.CreateIssue(t, env.DB, project.ID, "Issue", nil)
 	_, err = env.DB.UpsertFederationBinding(t.Context(), db.FederationBinding{ProjectID: project.ID, Role: db.FederationRoleSpoke, HubURL: "https://hub.example", HubProjectID: 1, HubProjectUID: project.UID, Enabled: true, PushEnabled: true, Actor: "operator"})
 	require.NoError(t, err)
 	query := "/api/v1/ui/snapshot?view=all-open&selected_issue_uid=" + issue.UID

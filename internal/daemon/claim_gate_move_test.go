@@ -16,12 +16,13 @@ import (
 	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/testenv"
+	"go.kenn.io/kata/internal/testfix"
 )
 
 func TestClaimGatePendingMoveUsesCachedLease(t *testing.T) {
 	for _, competing := range []bool{false, true} {
 		t.Run(map[bool]string{false: "unclaimed", true: "competing lease"}[competing], func(t *testing.T) {
-			store := openClaimGateHelperDB(t)
+			store := testfix.OpenStore(t)
 			source, issue := createClaimGateHelperIssue(t, store)
 			target, err := store.CreateProject(t.Context(), "target-project")
 			require.NoError(t, err)
@@ -50,7 +51,7 @@ func TestClaimGatePendingMoveUsesCachedLease(t *testing.T) {
 }
 
 func TestFederatedMovedIssueLeaseForwardsCurrentBindingAndUID(t *testing.T) {
-	store := openClaimGateHelperDB(t)
+	store := testfix.OpenStore(t)
 	source, issue := createClaimGateHelperIssue(t, store)
 	target, err := store.CreateProject(t.Context(), "target-project")
 	require.NoError(t, err)

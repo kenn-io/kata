@@ -334,7 +334,7 @@ func TestAttachmentScopeBeforeOutbound(t *testing.T) {
 		cfg.DocbankFolder = "/kata"
 	})
 	p, root := daemontest.SeedProjectAndIssue(t, env)
-	hidden := createScopedHTTPTestIssue(t, env, p.ID, "Hidden", nil)
+	hidden := testfix.CreateIssue(t, env.DB, p.ID, "Hidden", nil)
 	expires := time.Now().Add(time.Hour)
 	_, _, err := env.DB.CreateAPIToken(t.Context(), db.CreateAPITokenParams{PlaintextToken: "worker-token", Actor: "operator", AdminActor: db.BootstrapActor, Scope: &db.APITokenScope{Kind: db.APITokenScopeIssueSubtree, ProjectUID: p.UID, RootIssueUID: root.UID}, ExpiresAt: &expires})
 	require.NoError(t, err)

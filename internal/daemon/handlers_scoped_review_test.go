@@ -11,13 +11,14 @@ import (
 	"go.kenn.io/kata/internal/daemon/daemontest"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/testenv"
+	"go.kenn.io/kata/internal/testfix"
 )
 
 func TestScopedProjectResolveIgnoresAliasWithExplicitName(t *testing.T) {
 	env := testenv.New(t, testenv.WithAuthToken("bootstrap-token"), testenv.WithRequireTokenIdentity())
 	project, err := env.DB.CreateProject(t.Context(), "example-project")
 	require.NoError(t, err)
-	root := createScopedHTTPTestIssue(t, env, project.ID, "Root", nil)
+	root := testfix.CreateIssue(t, env.DB, project.ID, "Root", nil)
 	_, _, err = env.DB.CreateAPIToken(t.Context(), db.CreateAPITokenParams{
 		PlaintextToken: "worker-token", Actor: "worker", AdminActor: db.BootstrapActor,
 		Scope: &db.APITokenScope{Kind: db.APITokenScopeIssueSubtree,
@@ -39,8 +40,8 @@ func TestScopedLinkDeletionHidesOutsideParent(t *testing.T) {
 	env := testenv.New(t, testenv.WithAuthToken("bootstrap-token"), testenv.WithRequireTokenIdentity())
 	project, err := env.DB.CreateProject(t.Context(), "example-project")
 	require.NoError(t, err)
-	outside := createScopedHTTPTestIssue(t, env, project.ID, "Outside", nil)
-	root := createScopedHTTPTestIssue(t, env, project.ID, "Root", &outside)
+	outside := testfix.CreateIssue(t, env.DB, project.ID, "Outside", nil)
+	root := testfix.CreateIssue(t, env.DB, project.ID, "Root", &outside)
 	link, err := env.DB.ParentOf(t.Context(), root.ID)
 	require.NoError(t, err)
 	_, _, err = env.DB.CreateAPIToken(t.Context(), db.CreateAPITokenParams{

@@ -23,6 +23,7 @@ import (
 	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/federationcoord"
+	"go.kenn.io/kata/internal/testfix"
 )
 
 type docbankBusySyncError struct{}
@@ -33,7 +34,7 @@ func (docbankBusySyncError) HTTPBody() string              { return `{"error":{"
 func (docbankBusySyncError) HTTPRetryAfter() time.Duration { return 5 * time.Second }
 
 func TestDocbankPendingSyncBusy(t *testing.T) {
-	store := openClaimGateHelperDB(t)
+	store := testfix.OpenStore(t)
 	project, issue := createClaimGateHelperIssue(t, store)
 	binding := db.FederationBinding{ProjectID: project.ID, Role: db.FederationRoleSpoke, HubURL: "https://hub.example", HubProjectID: 1, HubProjectUID: project.UID, Enabled: true, PushEnabled: true, Actor: "operator"}
 	_, err := store.UpsertFederationBinding(t.Context(), binding)
@@ -65,7 +66,7 @@ func TestDocbankPendingSyncBusy(t *testing.T) {
 }
 
 func TestDocbankForwardMapsHubCredentialRejection(t *testing.T) {
-	store := openClaimGateHelperDB(t)
+	store := testfix.OpenStore(t)
 	project, _ := createClaimGateHelperIssue(t, store)
 	var status int
 	var code string
@@ -114,7 +115,7 @@ func TestDocbankForwardMapsHubCredentialRejection(t *testing.T) {
 }
 
 func TestForwardDocbankDescriptorRejectsReadOnlyBeforeProbe(t *testing.T) {
-	store := openClaimGateHelperDB(t)
+	store := testfix.OpenStore(t)
 	project, issue := createClaimGateHelperIssue(t, store)
 	var calls atomic.Int32
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -135,7 +136,7 @@ func TestForwardDocbankDescriptorRejectsReadOnlyBeforeProbe(t *testing.T) {
 }
 
 func TestForwardDocbankDescriptorRejectsUnexpectedOrigin(t *testing.T) {
-	store := openClaimGateHelperDB(t)
+	store := testfix.OpenStore(t)
 	project, issue := createClaimGateHelperIssue(t, store)
 	origin := store.InstanceUID()
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -158,7 +159,7 @@ func TestForwardDocbankDescriptorRejectsUnexpectedOrigin(t *testing.T) {
 }
 
 func TestDocbankUploadDoesNotBlockRebindOrLaterForwards(t *testing.T) {
-	store := openClaimGateHelperDB(t)
+	store := testfix.OpenStore(t)
 	project, issue := createClaimGateHelperIssue(t, store)
 	uploadStarted := make(chan struct{})
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -213,7 +214,7 @@ func TestDocbankUploadDoesNotBlockRebindOrLaterForwards(t *testing.T) {
 }
 
 func TestDocbankForwardRejectsFormerRouteAfterRebind(t *testing.T) {
-	store := openClaimGateHelperDB(t)
+	store := testfix.OpenStore(t)
 	project, issue := createClaimGateHelperIssue(t, store)
 	var received []string
 	var replacementReceived []string

@@ -7,10 +7,11 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/kata/internal/daemon/httpd"
+	"go.kenn.io/kata/internal/testfix"
 )
 
 func TestRefreshFederationBaselineAfterPurgeIgnoresCanceledRequestContext(t *testing.T) {
-	store := openClaimGateHelperDB(t)
+	store := testfix.OpenStore(t)
 	project, _ := createClaimGateHelperIssue(t, store)
 	enableClaimGateHelperHub(t, store, project.ID)
 	ctx, cancel := context.WithCancel(t.Context())

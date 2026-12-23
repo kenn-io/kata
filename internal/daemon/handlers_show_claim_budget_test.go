@@ -17,6 +17,7 @@ import (
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/testfix"
 )
 
 // Inject an I/O failure at the binding lookup to exercise deadline races
@@ -46,7 +47,7 @@ func TestShowClaimRefreshSetupFailureTimingProperty(t *testing.T) {
 	previousChecks := flag.Lookup("rapid.checks").Value.String()
 	require.NoError(t, flag.Set("rapid.checks", "1000"))
 	defer func() { require.NoError(t, flag.Set("rapid.checks", previousChecks)) }()
-	store := openClaimGateHelperDB(t)
+	store := testfix.OpenStore(t)
 	project, issue := createClaimGateHelperIssue(t, store)
 	_, err := store.UpsertFederationBinding(t.Context(), db.FederationBinding{
 		ProjectID: project.ID, Role: db.FederationRoleSpoke, Enabled: true,

@@ -14,6 +14,7 @@ import (
 	"go.kenn.io/kata/internal/daemon/sweep"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/testenv"
+	"go.kenn.io/kata/internal/testfix"
 )
 
 // An unblock request appears when a blocker closes, so a reader who may not
@@ -32,13 +33,13 @@ func TestUnblockRequestHiddenFromReadersDeniedABlocker(t *testing.T) {
 			env := testenv.New(t, testenv.WithAuthToken("bootstrap-token"), testenv.WithRequireTokenIdentity())
 			project, err := env.DB.CreateProject(ctx, "example-project")
 			require.NoError(t, err)
-			root := createScopedHTTPTestIssue(t, env, project.ID, "Allowed root", nil)
-			blocked := createScopedHTTPTestIssue(t, env, project.ID, "Waiting work", &root)
+			root := testfix.CreateIssue(t, env.DB, project.ID, "Allowed root", nil)
+			blocked := testfix.CreateIssue(t, env.DB, project.ID, "Waiting work", &root)
 			parent := &root
 			if tc.blockerOutside {
 				parent = nil
 			}
-			blocker := createScopedHTTPTestIssue(t, env, project.ID, "Prerequisite", parent)
+			blocker := testfix.CreateIssue(t, env.DB, project.ID, "Prerequisite", parent)
 			_, err = env.DB.CreateLink(ctx, db.CreateLinkParams{
 				FromIssueID: blocker.ID, ToIssueID: blocked.ID, Type: "blocks", Author: "coordinator",
 			})

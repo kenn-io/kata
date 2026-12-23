@@ -11,6 +11,7 @@ import (
 	"go.kenn.io/kata/internal/daemon/daemontest"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/testenv"
+	"go.kenn.io/kata/internal/testfix"
 )
 
 func TestIssueScopedShowKeepsReplyWithinSubtree(t *testing.T) {
@@ -76,13 +77,13 @@ func scopedReplyFixture(t *testing.T, targetOutsideSubtree bool) (
 	env := testenv.New(t, testenv.WithAuthToken("bootstrap-token"), testenv.WithRequireTokenIdentity())
 	project, err := env.DB.CreateProject(t.Context(), "example-project")
 	require.NoError(t, err)
-	root := createScopedHTTPTestIssue(t, env, project.ID, "Allowed root", nil)
-	source := createScopedHTTPTestIssue(t, env, project.ID, "Reply source", &root)
+	root := testfix.CreateIssue(t, env.DB, project.ID, "Allowed root", nil)
+	source := testfix.CreateIssue(t, env.DB, project.ID, "Reply source", &root)
 	var target db.Issue
 	if targetOutsideSubtree {
-		target = createScopedHTTPTestIssue(t, env, project.ID, "Outside target", nil)
+		target = testfix.CreateIssue(t, env.DB, project.ID, "Outside target", nil)
 	} else {
-		target = createScopedHTTPTestIssue(t, env, project.ID, "Inside target", &root)
+		target = testfix.CreateIssue(t, env.DB, project.ID, "Inside target", &root)
 	}
 	targetComment, _, err := env.DB.CreateComment(t.Context(), db.CreateCommentParams{
 		IssueID: target.ID, Author: "coordinator", Body: "Target comment",

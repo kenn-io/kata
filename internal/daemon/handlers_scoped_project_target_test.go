@@ -11,6 +11,7 @@ import (
 	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/testenv"
+	"go.kenn.io/kata/internal/testfix"
 )
 
 // TestIssueScopedTokenCannotAttachAliasThroughProjectResolution pins the
@@ -24,7 +25,7 @@ func TestIssueScopedTokenCannotAttachAliasThroughProjectResolution(t *testing.T)
 	require.NoError(t, err)
 	otherProject, err := env.DB.CreateProject(t.Context(), "other-project")
 	require.NoError(t, err)
-	root := createScopedHTTPTestIssue(t, env, project.ID, "Root", nil)
+	root := testfix.CreateIssue(t, env.DB, project.ID, "Root", nil)
 
 	expiresAt := time.Now().UTC().Add(time.Hour)
 	token, _, err := env.DB.CreateAPIToken(t.Context(), db.CreateAPITokenParams{

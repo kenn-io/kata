@@ -22,6 +22,7 @@ import (
 	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/testenv"
+	"go.kenn.io/kata/internal/testfix"
 )
 
 type countingEventStore struct {
@@ -43,7 +44,7 @@ func TestUISnapshotCachesEffectiveCloseEvent(t *testing.T) {
 	}))
 	project, err := env.DB.CreateProject(t.Context(), "example-project")
 	require.NoError(t, err)
-	issue := createScopedHTTPTestIssue(t, env, project.ID, "Closed task", nil)
+	issue := testfix.CreateIssue(t, env.DB, project.ID, "Closed task", nil)
 	newScopedTokens(t, env, project, issue)
 	_, closed, changed, err := env.DB.CloseIssueWithEvents(t.Context(), issue.ID, "done", "tester", "Finished", nil)
 	require.NoError(t, err)
@@ -88,7 +89,7 @@ func TestUISnapshotProjectsEffectiveCloseEventAndRequiresHistory(t *testing.T) {
 	env := testenv.New(t, testenv.WithAuthToken("bootstrap-token"), testenv.WithRequireTokenIdentity())
 	project, err := env.DB.CreateProject(t.Context(), "example-project")
 	require.NoError(t, err)
-	issue := createScopedHTTPTestIssue(t, env, project.ID, "Closed task", nil)
+	issue := testfix.CreateIssue(t, env.DB, project.ID, "Closed task", nil)
 	newScopedTokens(t, env, project, issue)
 	_, closed, changed, err := env.DB.CloseIssueWithEvents(t.Context(), issue.ID, "done", "tester", "Finished", nil)
 	require.NoError(t, err)
@@ -159,7 +160,7 @@ func TestUISnapshotDoesNotReuseOmittedCloseAfterConcurrentCursorAdvance(t *testi
 	}))
 	project, err := env.DB.CreateProject(t.Context(), "example-project")
 	require.NoError(t, err)
-	issue := createScopedHTTPTestIssue(t, env, project.ID, "Concurrent close", nil)
+	issue := testfix.CreateIssue(t, env.DB, project.ID, "Concurrent close", nil)
 	_, closed, changed, err := env.DB.CloseIssueWithEvents(t.Context(), issue.ID, "done", "tester", "Completed", nil)
 	require.NoError(t, err)
 	require.True(t, changed)
@@ -280,9 +281,9 @@ func TestPollProjectEventsIssueScopedHistory(t *testing.T) {
 	env := testenv.New(t, testenv.WithAuthToken("bootstrap-token"), testenv.WithRequireTokenIdentity())
 	project, err := env.DB.CreateProject(t.Context(), "example-project")
 	require.NoError(t, err)
-	root := createScopedHTTPTestIssue(t, env, project.ID, "Root", nil)
-	hidden := createScopedHTTPTestIssue(t, env, project.ID, "Hidden", nil)
-	other := createScopedHTTPTestIssue(t, env, project.ID, "Other hidden peer", nil)
+	root := testfix.CreateIssue(t, env.DB, project.ID, "Root", nil)
+	hidden := testfix.CreateIssue(t, env.DB, project.ID, "Hidden", nil)
+	other := testfix.CreateIssue(t, env.DB, project.ID, "Other hidden peer", nil)
 	newScopedTokens(t, env, project, root)
 	headers := map[string]string{"Authorization": "Bearer worker-token"}
 	resp, body := daemontest.EnvDoRaw(t, env, http.MethodGet, daemontest.ScopedProjectPath(project.ID, "events")+"?issue="+hidden.UID, nil, headers)
@@ -292,7 +293,7 @@ func TestPollProjectEventsIssueScopedHistory(t *testing.T) {
 	// Each hidden-peer link is omitted from history. A visible comment after
 	// multiple omitted pages must still fill this limit=1 response.
 	for range 2 {
-		peer := createScopedHTTPTestIssue(t, env, project.ID, "Hidden peer", nil)
+		peer := testfix.CreateIssue(t, env.DB, project.ID, "Hidden peer", nil)
 		resp, body = daemontest.EnvDoRaw(t, env, http.MethodPost, daemontest.ScopedProjectPath(project.ID, "issues/"+root.ShortID+"/links"),
 			map[string]any{"actor": "coordinator", "type": "blocks", "to_ref": peer.UID}, map[string]string{"Authorization": "Bearer coordinator-token"})
 		require.Equal(t, http.StatusOK, resp.StatusCode, string(body))
@@ -331,7 +332,7 @@ func TestPollProjectEventsIssueReturnsEffectiveCloseEvent(t *testing.T) {
 		env := testenv.New(t, testenv.WithAuthToken("bootstrap-token"), testenv.WithRequireTokenIdentity())
 		project, err := env.DB.CreateProject(t.Context(), "example-project")
 		require.NoError(t, err)
-		issue := createScopedHTTPTestIssue(t, env, project.ID, "Close evidence", nil)
+		issue := testfix.CreateIssue(t, env.DB, project.ID, "Close evidence", nil)
 		newScopedTokens(t, env, project, issue)
 		_, closedEvents, changed, err := env.DB.CloseIssueWithEvents(t.Context(), issue.ID, "done", "tester", "Completed with a source close event.", nil)
 		require.NoError(t, err)
@@ -370,7 +371,7 @@ func TestPollProjectEventsIssueReturnsEffectiveCloseEvent(t *testing.T) {
 		env := testenv.New(t, testenv.WithAuthToken("bootstrap-token"), testenv.WithRequireTokenIdentity())
 		project, err := env.DB.CreateProject(t.Context(), "example-project")
 		require.NoError(t, err)
-		issue := createScopedHTTPTestIssue(t, env, project.ID, "Provider status", nil)
+		issue := testfix.CreateIssue(t, env.DB, project.ID, "Provider status", nil)
 		newScopedTokens(t, env, project, issue)
 		_, closedEvents, changed, err := env.DB.CloseIssueWithEvents(t.Context(), issue.ID, "done", "tester", "Completed with evidence.", nil)
 		require.NoError(t, err)
@@ -406,7 +407,7 @@ func TestPollProjectEventsIssueReturnsEffectiveCloseEvent(t *testing.T) {
 			ProjectUID: hidden.UID, Visibility: "teams", TeamUIDs: []string{hiddenTeam.UID},
 		}, db.BootstrapActor)
 		require.NoError(t, err)
-		issue := createScopedHTTPTestIssue(t, env, visible.ID, "Moved close evidence", nil)
+		issue := testfix.CreateIssue(t, env.DB, visible.ID, "Moved close evidence", nil)
 		newScopedTokens(t, env, visible, issue)
 		_, closedEvents, changed, err := env.DB.CloseIssueWithEvents(t.Context(), issue.ID, "done", "tester", "Closed before moving.", nil)
 		require.NoError(t, err)
@@ -618,7 +619,7 @@ func TestUISnapshotFormerTranscriptURL(t *testing.T) {
 	env := testenv.New(t, testenv.Option(func(cfg *httpd.Config) { cfg.AgentsView = svc }))
 	project, err := env.DB.CreateProject(t.Context(), "example-project")
 	require.NoError(t, err)
-	issue := createScopedHTTPTestIssue(t, env, project.ID, "Closed task", nil)
+	issue := testfix.CreateIssue(t, env.DB, project.ID, "Closed task", nil)
 	_, closed, _, err := env.DB.CloseIssueWithEvents(t.Context(), issue.ID, "done", "tester", "Completed", nil)
 	require.NoError(t, err)
 	payload := `{"transcript":{"agent":"pi","session_id":"session-1","url":"https://old.example/base/sessions/pi/session-1"}}`

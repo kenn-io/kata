@@ -13,6 +13,7 @@ import (
 	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/testenv"
+	"go.kenn.io/kata/internal/testfix"
 )
 
 type snapshotCommentLookupStore struct {
@@ -36,9 +37,9 @@ func TestScopedSnapshotAvoidsLegacyCommentProjection(t *testing.T) {
 		})
 	project, err := env.DB.CreateProject(t.Context(), "example-project")
 	require.NoError(t, err)
-	root := createScopedHTTPTestIssue(t, env, project.ID, "Root", nil)
-	child := createScopedHTTPTestIssue(t, env, project.ID, "Response", &root)
-	outside := createScopedHTTPTestIssue(t, env, project.ID, "Outside", nil)
+	root := testfix.CreateIssue(t, env.DB, project.ID, "Root", nil)
+	child := testfix.CreateIssue(t, env.DB, project.ID, "Response", &root)
+	outside := testfix.CreateIssue(t, env.DB, project.ID, "Outside", nil)
 	target, _, err := env.DB.CreateComment(t.Context(), db.CreateCommentParams{IssueID: outside.ID, Author: "finder", Body: "Hidden finding"})
 	require.NoError(t, err)
 	_, _, err = env.DB.CreateComment(t.Context(), db.CreateCommentParams{IssueID: child.ID, Author: "worker", Body: "Visible response", ReplyToUID: target.UID, ReplyKind: "reply"})
