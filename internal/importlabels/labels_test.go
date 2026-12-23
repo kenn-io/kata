@@ -17,6 +17,7 @@ func TestNormalize(t *testing.T) {
 		{"empty fallback", "!!!", "imported"},
 		{"emoji prefix", "🐛 bug", "bug"},
 		{"emoji variation selector", "❤️ bug", "bug"},
+		{"non-Latin", "работа", "imported-4913b122"},
 		{"unicode punctuation", "needs—review", "needs-review"},
 		{"allowed punctuation preserved", "source:beads.release_1", "source:beads.release_1"},
 	}
@@ -57,9 +58,9 @@ func TestAppendNormalizedDeduplicates(t *testing.T) {
 }
 
 func TestAppendNormalizedPreservesDistinctUnicodeLabels(t *testing.T) {
-	got := AppendNormalized(nil, map[string]struct{}{}, "работа", "покупки", "重要", " РАБОТА ", "Büro", "BÜRO", "Bäro", "b-ro", "b２ro")
-	if len(got) != 7 {
-		t.Fatalf("want seven distinct labels, got %v", got)
+	got := AppendNormalized(nil, map[string]struct{}{}, "работа", "покупки", "重要", " РАБОТА ", "Büro", "BÜRO", "Bäro", "b-ro", "b２ro", "🐛", "🎉", "два слова", "два  слова")
+	if len(got) != 10 {
+		t.Fatalf("want ten distinct labels, got %v", got)
 	}
 }
 

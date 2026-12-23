@@ -39,7 +39,7 @@ func NormalizeMax(s string, maxLen int) string {
 	}
 	digestInput := normalized
 	if lostName {
-		digestInput = cases.Fold().String(s)
+		digestInput = cases.Fold().String(strings.Join(strings.Fields(s), " "))
 	} else if len(normalized) <= maxLen {
 		return normalized
 	}
