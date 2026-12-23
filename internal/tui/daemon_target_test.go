@@ -1262,3 +1262,113 @@ func TestLocalProfileAPIAndSSEUseSameSocketAndCredentialAfterReconnect(t *testin
 		assert.Contains(t, string(body), "heartbeat")
 	}
 }
+
+func TestBootDaemonConnectionOffersDefaultLocalDaemonBesideRemotes(t *testing.T) {
+	oldRead := readDaemonConfigForTUI
+	oldEnsure := ensureResolvedForTUI
+	oldConnect := connectDaemonTargetForTUI
+	oldNewClient := newHTTPClientForTUI
+	oldBootScope := bootResolveScopeForTUI
+	t.Cleanup(func() {
+		readDaemonConfigForTUI = oldRead
+		ensureResolvedForTUI = oldEnsure
+		connectDaemonTargetForTUI = oldConnect
+		newHTTPClientForTUI = oldNewClient
+		bootResolveScopeForTUI = oldBootScope
+	})
+	ensureResolvedForTUI = func(context.Context, string) (clientpkg.ResolvedDaemon, error) {
+		return clientpkg.ResolvedDaemon{Source: clientpkg.DaemonSourceLocalRuntime, BaseURL: clientpkg.UnixBase}, nil
+	}
+	connectDaemonTargetForTUI = func(_ context.Context, target daemonTarget) (daemonConnection, error) {
+		return daemonConnection{target: target}, nil
+	}
+	newHTTPClientForTUI = func(context.Context, string, daemonTarget, clientOptsKind) (*http.Client, error) {
+		return bootNotFoundClient(), nil
+	}
+	bootResolveScopeForTUI = func(context.Context, *Client, string) (bootInit, error) {
+		return bootInit{view: viewEmpty, scope: scope{empty: true}}, nil
+	}
+	team := config.CatalogDaemonConfig{Name: "team", URL: "https://team.example"}
+
+	for name, tc := range map[string]struct {
+		cfg  config.DaemonConfig
+		want []string
+	}{
+		"remote only": {
+			cfg:  config.DaemonConfig{Daemons: []config.CatalogDaemonConfig{team}},
+			want: []string{"team", "local"},
+		},
+		"remote named local": {
+			cfg: config.DaemonConfig{Daemons: []config.CatalogDaemonConfig{
+				{Name: "local", URL: "https://team.example"},
+			}},
+			want: []string{"local", "local-local"},
+		},
+		"another home's profile": {
+			cfg: config.DaemonConfig{Daemons: []config.CatalogDaemonConfig{
+				{Name: "other", Local: true, Home: "/srv/other"},
+			}},
+			want: []string{"other", "local"},
+		},
+		"local entry": {
+			cfg: config.DaemonConfig{Daemons: []config.CatalogDaemonConfig{
+				{Name: "mine", Local: true}, team,
+			}},
+			want: []string{"mine", "team"},
+		},
+		"active daemon": {
+			cfg:  config.DaemonConfig{ActiveDaemon: "team", Daemons: []config.CatalogDaemonConfig{team}},
+			want: []string{"team"},
+		},
+		"empty catalog": {want: []string{}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			readDaemonConfigForTUI = func() (*config.DaemonConfig, error) { return &tc.cfg, nil }
+
+			conn, err := bootDaemonConnection(t.Context(), Options{})
+
+			require.NoError(t, err)
+			names := []string{}
+			for _, target := range conn.catalog {
+				names = append(names, target.Name)
+			}
+			assert.Equal(t, tc.want, names)
+		})
+	}
+}
+
+func TestSwitchToAddedLocalDaemonIgnoresConfiguredServers(t *testing.T) {
+	oldNamed := ensureResolvedNamedForTUI
+	oldDefault := ensureDefaultLocalForTUI
+	oldNewClient := newHTTPClientForTUI
+	oldBootScope := bootResolveScopeForTUI
+	t.Cleanup(func() {
+		ensureResolvedNamedForTUI = oldNamed
+		ensureDefaultLocalForTUI = oldDefault
+		newHTTPClientForTUI = oldNewClient
+		bootResolveScopeForTUI = oldBootScope
+	})
+	ensureResolvedNamedForTUI = func(_ context.Context, name string) (clientpkg.ResolvedDaemon, error) {
+		return clientpkg.ResolvedDaemon{}, fmt.Errorf("%w: %q", clientpkg.ErrNamedDaemonNotFound, name)
+	}
+	ensureDefaultLocalForTUI = func(context.Context) (clientpkg.ResolvedDaemon, error) {
+		return clientpkg.ResolvedDaemon{Source: clientpkg.DaemonSourceLocalRuntime, BaseURL: "http://kata.invalid"}, nil
+	}
+	newHTTPClientForTUI = func(context.Context, string, daemonTarget, clientOptsKind) (*http.Client, error) {
+		return bootNotFoundClient(), nil
+	}
+	bootResolveScopeForTUI = func(context.Context, *Client, string) (bootInit, error) {
+		return bootInit{view: viewEmpty, scope: scope{empty: true}}, nil
+	}
+	cfg := &config.DaemonConfig{Daemons: []config.CatalogDaemonConfig{{Name: "team", URL: "https://team.example"}}}
+	targets := withDefaultLocalTarget(daemonTargetsFromConfig(cfg.Daemons), cfg)
+	require.Len(t, targets, 2)
+
+	msg, ok := switchDaemonCmd(targets[1], 1, Options{})().(daemonSwitchResultMsg)
+
+	require.True(t, ok)
+	require.NoError(t, msg.err)
+	assert.Equal(t, "http://kata.invalid", msg.conn.endpoint)
+	assert.True(t, msg.conn.target.Local)
+	assert.Empty(t, msg.conn.target.URL)
+}

@@ -346,6 +346,12 @@ func discoverResolved(ctx context.Context, dataDir string, scan liveDaemonScanne
 	return ResolvedDaemon{}, false, unreachable
 }
 
+// EnsureResolvedDefaultLocal reaches the current home's default daemon, starting
+// it when needed, whatever KATA_SERVER, workspace config, or active_daemon say.
+func EnsureResolvedDefaultLocal(ctx context.Context) (ResolvedDaemon, error) {
+	return ensureLocalResolved(ctx)
+}
+
 func ensureLocalResolved(ctx context.Context) (ResolvedDaemon, error) {
 	running, err := ensureLocalRunningTarget(ctx)
 	if err != nil {

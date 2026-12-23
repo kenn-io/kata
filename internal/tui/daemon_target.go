@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"slices"
 	"strings"
 
 	"go.kenn.io/kata/internal/client"
@@ -48,6 +49,7 @@ var (
 	ensureResolvedForTUI           = client.EnsureResolvedInWorkspaceForTUI
 	ensureLocalRunningTargetForTUI = client.EnsureLocalRunningTarget
 	ensureResolvedNamedForTUI      = client.EnsureResolvedNamed
+	ensureDefaultLocalForTUI       = client.EnsureResolvedDefaultLocal
 	normalizeRemoteURLForTUI       = func(v string, allowInsecure bool) (string, error) {
 		return client.NormalizeRemoteURL(v, allowInsecure)
 	}
@@ -85,6 +87,18 @@ func daemonTargetsFromConfig(daemons []config.CatalogDaemonConfig) []daemonTarge
 	return out
 }
 
+// withDefaultLocalTarget keeps the default local daemon in the picker when the
+// TUI starts on it implicitly and no catalog entry leads back to it. The added
+// target is Implicit and Local: it has no catalog entry to resolve by name.
+func withDefaultLocalTarget(targets []daemonTarget, cfg *config.DaemonConfig) []daemonTarget {
+	if cfg.ActiveDaemon != "" || len(targets) == 0 ||
+		slices.ContainsFunc(targets, func(t daemonTarget) bool { return t.Local && t.Home == "" }) {
+		return targets
+	}
+	name := config.LocalFallbackDaemon(cfg.Daemons).Name
+	return append(targets, daemonTarget{Name: name, Local: true, Implicit: true})
+}
+
 func activeDaemonTarget(targets []daemonTarget, active string) (daemonTarget, bool) {
 	if active == "" {
 		return daemonTarget{}, false
@@ -107,7 +121,7 @@ func bootDaemonConnection(ctx context.Context, opts Options) (daemonConnection, 
 		return daemonConnection{}, err
 	}
 	catalog := daemonTargetsWithLaunchSelectors(
-		daemonTargetsFromConfig(cfg.Daemons), opts,
+		withDefaultLocalTarget(daemonTargetsFromConfig(cfg.Daemons), cfg), opts,
 	)
 	targetName := ""
 	if strings.TrimSpace(opts.DaemonName) != "" {
@@ -188,7 +202,13 @@ func initialScopeDirective(opts Options) (string, bool, error) {
 }
 
 func connectDaemonTarget(ctx context.Context, target daemonTarget) (daemonConnection, error) {
-	resolved, err := ensureResolvedNamedForTUI(ctx, target.Name)
+	var resolved client.ResolvedDaemon
+	var err error
+	if target.Local && target.Implicit {
+		resolved, err = ensureDefaultLocalForTUI(ctx)
+	} else {
+		resolved, err = ensureResolvedNamedForTUI(ctx, target.Name)
+	}
 	if err != nil {
 		return daemonConnection{}, err
 	}
