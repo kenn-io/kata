@@ -10,10 +10,27 @@ import (
 	"strings"
 
 	"github.com/spf13/cobra"
+	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/textsafe"
 	kataclient "go.kenn.io/kata/pkg/client"
 	"go.kenn.io/kata/pkg/client/generated"
 )
+
+func normalizeLabelFilters(labels, noLabels []string) error {
+	for _, filters := range [][]string{labels, noLabels} {
+		for i, label := range filters {
+			filters[i] = strings.ToLower(strings.TrimSpace(label))
+			if !db.ValidLabel(filters[i]) {
+				return &cliError{
+					Message:  "label must match charset [a-z0-9._:-] and length 1..64",
+					Kind:     kindValidation,
+					ExitCode: ExitValidation,
+				}
+			}
+		}
+	}
+	return nil
+}
 
 func newLabelCmd() *cobra.Command {
 	cmd := &cobra.Command{

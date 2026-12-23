@@ -112,6 +112,9 @@ per match.`,
 			if limit <= 0 {
 				return &cliError{Message: "--limit must be a positive integer", Kind: kindValidation, ExitCode: ExitValidation}
 			}
+			if err := normalizeLabelFilters(labels, noLabels); err != nil {
+				return err
+			}
 			ctx := cmd.Context()
 			start, err := resolveStartPath(flags.Workspace)
 			if err != nil {

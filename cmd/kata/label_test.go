@@ -115,3 +115,24 @@ func TestCreate_RejectsWhitespaceLabel(t *testing.T) {
 	ce := requireCLIError(t, err, ExitValidation)
 	assert.Contains(t, ce.Message, "label must not be empty")
 }
+
+func TestLabelFilters(t *testing.T) {
+	env, dir, pid := setupCLIWorkspace(t)
+	held := createIssue(t, env, pid, "candidate held")
+	runCLI(t, env, dir, "label", "add", held, "hold")
+	for _, command := range []string{"list", "ready", "next", "search"} {
+		t.Run(command, func(t *testing.T) {
+			args := []string{command}
+			if command == "search" {
+				args = append(args, "candidate")
+			}
+			assert.Contains(t, runCLI(t, env, dir, append(args, "--label", " HOLD ")...), held)
+			assert.NotContains(t, runCLI(t, env, dir, append(args, "--no-label", "parked, hold")...), held)
+			for _, flag := range []string{"--label", "--no-label"} {
+				_, err := runCmdOutput(t, env, append(args, flag, "bug, on hold")...)
+				got := requireCLIError(t, err, ExitValidation)
+				assert.Equal(t, "label must match charset [a-z0-9._:-] and length 1..64", got.Message)
+			}
+		})
+	}
+}
