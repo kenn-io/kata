@@ -1,7 +1,7 @@
 ---
 title: Federation
 description: Configure and operate trusted Kata hub-and-spoke federation across SQLite or PostgreSQL daemons.
-last_edited: 2026-12-16
+last_edited: 2026-12-23
 ---
 
 # Federation
@@ -37,7 +37,26 @@ and durable offline queues. Each participant can use SQLite or PostgreSQL
 independently, without backend-specific federation flags.
 
 Workspace aliases and per-issue recurrence schedules stay local, while issues
-created by a recurrence synchronize as ordinary content.
+created by a recurrence synchronize as ordinary content. The daemon holding a
+recurrence creates its next occurrence:
+
+- If the hub holds it, closing the current occurrence as done on a push-enabled
+  spoke makes the hub create the next one when the close arrives, directly or
+  through a relay. Only a new close that determines the final status of the
+  latest occurrence advances the rule.
+- If a spoke held it before joining with `--adopt-existing`, closing the current
+  occurrence as done on that spoke creates the next one there and pushes it to
+  the hub. Closing it elsewhere won't advance the spoke's rule. A relay
+  forwards a close to the hub without creating another occurrence.
+
+A push-enabled spoke can stop a recurrence it held before joining with
+`kata schedule <ref> --repeat -`. Spokes cannot start or change one.
+
+The hub does not show a recurrence that a spoke holds. Starting another on the
+same issue at the hub makes both daemons create the next occurrence. Stop the
+spoke's recurrence first. A close made while a spoke was detached does not
+advance the hub's rule when the spoke rejoins with `--adopt-existing`.
+
 [Cron](../reference/cron.md) job and workflow definitions and run evidence
 synchronize, and only the owning hub delivers their recurring child issues.
 Local catalog, scheduling, and claim audit records stay on their source daemon.
@@ -69,8 +88,6 @@ Roles apply to a single project, not an entire daemon.
 
 You can move an issue and its active descendants between projects on the same
 hub:
-
-The examples use `--dry-run` from unreleased main. On Kata 0.27.0, use `--dry`.
 
 ```sh
 kata move intake-project#abc4 repository-project --dry-run

@@ -7,6 +7,7 @@ import (
 	"encoding/json/v2"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"slices"
 	"sort"
@@ -1389,6 +1390,12 @@ func (c *projectNames) name(ctx context.Context, id int64) (string, error) {
 // linkPeerFor resolves a db.Issue into a fully-populated api.LinkPeer using a
 // per-request projectNames cache. Project and QualifiedID are always set.
 func linkPeerFor(ctx context.Context, names *projectNames, iss db.Issue) (api.LinkPeer, error) {
+	return linkPeerForLinked(ctx, names, db.LinkedIssue{
+		ID: iss.ID, UID: iss.UID, ProjectID: iss.ProjectID, ShortID: iss.ShortID, Status: iss.Status,
+	})
+}
+
+func linkPeerForLinked(ctx context.Context, names *projectNames, iss db.LinkedIssue) (api.LinkPeer, error) {
 	db.RecordIssueScopeTarget(ctx, iss.ID)
 	project, err := names.name(ctx, iss.ProjectID)
 	if err != nil {
@@ -1411,34 +1418,31 @@ func collectLinkPeers(
 	names *projectNames,
 	relationships map[int64]db.IssueRelationships,
 ) (map[int64]api.LinkPeer, error) {
-	cache := map[int64]api.LinkPeer{}
-	collect := func(id int64) error {
-		if _, ok := cache[id]; ok {
-			return nil
-		}
-		peerIss, err := store.IssueByID(ctx, id)
-		if err != nil {
-			return err
-		}
-		lp, err := linkPeerFor(ctx, names, peerIss)
-		if err != nil {
-			return err
-		}
-		cache[id] = lp
-		return nil
-	}
+	wanted := map[int64]struct{}{}
 	for _, rel := range relationships {
-		for _, family := range [][]int64{rel.Blocks, rel.BlockedBy, rel.Related} {
-			for _, id := range family {
-				if err := collect(id); err != nil {
-					return nil, err
-				}
-			}
+		for _, id := range slices.Concat(rel.Blocks, rel.BlockedBy, rel.Related) {
+			wanted[id] = struct{}{}
 		}
 		if rel.ParentIssueID != nil {
-			if err := collect(*rel.ParentIssueID); err != nil {
-				return nil, err
-			}
+			wanted[*rel.ParentIssueID] = struct{}{}
+		}
+	}
+	ids := slices.Sorted(maps.Keys(wanted))
+	issues, err := store.LinkedIssuesByIDs(ctx, ids)
+	if err != nil {
+		return nil, err
+	}
+	cache := make(map[int64]api.LinkPeer, len(ids))
+	for _, id := range ids {
+		issue, ok := issues[id]
+		if !ok {
+			// The peer was purged, or moved out of the caller's projects, after
+			// the relationships were read.
+			return nil, db.ErrNotFound
+		}
+		cache[id], err = linkPeerForLinked(ctx, names, issue)
+		if err != nil {
+			return nil, err
 		}
 	}
 	return cache, nil
@@ -1470,6 +1474,34 @@ func hydrateIssueOuts(ctx context.Context, store db.Storage, defaultTimezone str
 	if err != nil {
 		return nil, err
 	}
+	// A limited caller's counts come from the child rows, because the check
+	// before release covers those rows and not the earlier counts. A caller
+	// without limits keeps the counts.
+	children := map[int64][]db.LinkedIssue{}
+	if scoped || accessControlled(ctx) {
+		parentIDs := slices.DeleteFunc(slices.Clone(ids), func(id int64) bool {
+			return relationships[id].Children.Total == 0
+		})
+		children, err = store.LinkedChildrenByIssues(ctx, parentIDs)
+		if err != nil {
+			return nil, err
+		}
+		for _, id := range parentIDs {
+			rel := relationships[id]
+			rel.Children = db.ChildCounts{}
+			for _, child := range children[id] {
+				if _, ok := allowed[child.ID]; scoped && !ok {
+					continue
+				}
+				db.RecordIssueScopeTarget(ctx, child.ID)
+				rel.Children.Total++
+				if child.Status == "open" {
+					rel.Children.Open++
+				}
+			}
+			relationships[id] = rel
+		}
+	}
 	if scoped {
 		for _, issue := range issues {
 			rel := relationships[issue.ID]
@@ -1481,25 +1513,10 @@ func hydrateIssueOuts(ctx context.Context, store db.Storage, defaultTimezone str
 					rel.ParentIssueID = nil
 				}
 			}
-			children, err := store.ChildrenOfIssue(ctx, issue.ID)
-			if err != nil {
-				return nil, err
-			}
-			rel.Children = db.ChildCounts{}
-			for _, child := range children {
-				if _, ok := allowed[child.ID]; !ok {
-					continue
-				}
-				db.RecordIssueScopeTarget(ctx, child.ID)
-				rel.Children.Total++
-				if child.Status == "open" {
-					rel.Children.Open++
-				}
-			}
 			relationships[issue.ID] = rel
 		}
 	}
-	if err := authorizeHostChildProjects(ctx, store, issues, relationships); err != nil {
+	if err := authorizeHostChildProjects(ctx, issues, relationships, children); err != nil {
 		return nil, err
 	}
 	// Gather peer ids referenced by any relationship so we can resolve each
@@ -1552,20 +1569,16 @@ func hydrateIssueOuts(ctx context.Context, store db.Storage, defaultTimezone str
 // boundaries even though the list itself is project-scoped.
 func authorizeHostChildProjects(
 	ctx context.Context,
-	store db.Storage,
 	issues []db.Issue,
 	relationships map[int64]db.IssueRelationships,
+	children map[int64][]db.LinkedIssue,
 ) error {
 	projectIDs := make([]int64, 0)
 	for _, issue := range issues {
 		if relationships[issue.ID].Children.Total == 0 {
 			continue
 		}
-		children, err := store.ChildrenOfIssue(ctx, issue.ID)
-		if err != nil {
-			return err
-		}
-		for _, child := range children {
+		for _, child := range children[issue.ID] {
 			projectIDs = appendUniqueInt64(projectIDs, child.ProjectID)
 		}
 	}

@@ -111,9 +111,11 @@ func makeAgentHookEntry(agent agenthook.Agent, event string, groupIndex, handler
 			entry.GroupFields[key] = value
 		}
 	}
-	// Every handler field participates: fields such as args and if change
-	// execution semantics even when the command and timeout are unchanged.
+	// Codex labels are display-only. Keep execution fields such as args and if.
 	maps.Copy(entry.Fields, handler)
+	if _, ok := handler["statusMessage"].(string); agent == agenthook.AgentCodex && ok {
+		delete(entry.Fields, "statusMessage")
+	}
 	if matcher != nil {
 		entry.Fields["matcher"] = matcher
 	}

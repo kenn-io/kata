@@ -1,7 +1,7 @@
 ---
 title: CLI reference
 description: Reference Kata's command-line flags, issue relationships, output modes, and administration workflows.
-last_edited: 2026-12-22
+last_edited: 2026-12-23
 ---
 
 # CLI reference
@@ -13,9 +13,9 @@ codes.
 
 ## Preview changes
 
-On unreleased main, use `--dry-run` with `close`, `move`, and the install and
-uninstall commands under `agent-hook` and `agent-hook instructions`. Kata 0.27.0
-uses `--dry`, which still works on main. If you repeat a flag or use both
+Use `--dry-run` (or `--dry`) with `close`, `move`, and the install and
+uninstall commands under `agent-hook` and `agent-hook instructions`. Kata
+0.27.0 and earlier accept only `--dry`. If you repeat a flag or use both
 spellings, all values must agree. For example, `--dry --dry-run=false` exits
 with code 2 before the command runs.
 
@@ -1018,10 +1018,13 @@ successor in an archived project or on a search hit whose row comes from a
 shared server. Older daemons and those callers show the reason alone.
 
 If an issue belongs to a recurrence, `kata show` prints a `repeat:` line with
-the rule, start, timezone, and next occurrence, and `kata show --json` returns
-the same fields under `.recurrence` (`id`, `uid`, `rrule`, `dtstart`,
-`timezone`, `next_occurrence_key`, `revision`). Once the rule is exhausted,
-`next_occurrence_key` is `null`. For an issue with no recurrence, the
+the rule, start, timezone, and next date. The next task appears only
+[once the latest task is closed as done](#resume-a-stopped-series); if
+the latest task was closed for another reason, its line says `stopped` and how
+to resume. If the latest task was deleted, the line on the other tasks says
+`stopped` and names the `kata restore` command. `kata show --json` returns the recurrence under `.recurrence` (`id`, `uid`, `rrule`, `dtstart`,
+`timezone`, `next_occurrence_key`, `revision`). A `null`
+`next_occurrence_key` means the rule is used up or the series is stopped. For an issue with no recurrence, the
 `.recurrence` key is absent.
 
 On daemon API `0.28.0` or newer, comments include copyable handles, typed reply
@@ -1118,6 +1121,28 @@ query word. If the first page of a multi-word lexical search finds nothing,
 `Hint: no issue contains every word; search again with fewer words` to stderr,
 even when status or label filters are set. `--quiet` suppresses this hint. JSON
 output adds a `hints` entry with code `every_word_required` and that message.
+
+Search for parts of paths and dotted names in titles, bodies, and comments.
+For example, `session.go` finds `auth/session.go`, and `MenuService` finds
+`com.example.MenuService.save`. The words in `session.go` must be adjacent.
+
+On PostgreSQL, a part of a path or dotted name may not be found after 256 occurrences of a word, past 16,383 words, or in text with too many distinct paths to index their parts. Search for the full path instead.
+
+Lexical search finds Chinese, Japanese, and Korean words inside unspaced text:
+`kata search 登录` finds `修复登录页面崩溃问题`. These limits apply:
+
+- An English word joined to such text isn't found on its own. `API超时` and
+  `超时` find `修复API超时`, but `API` doesn't.
+- In a query word that contains such text, commas, semicolons, and Chinese or
+  Japanese sentence punctuation separate words. `注册，api` searches for `注册`
+  and the whole word `api`. The comma in `1,000元` doesn't separate it.
+- Quotes, brackets, and closing punctuation around a query word are ignored.
+  Other punctuation must match as typed within unspaced text: `C#中` finds
+  `学习C#中文`. Between separate words it is ignored, so
+  `C#中` also finds `C 中`.
+- On SQLite, type accents and the case of non-ASCII letters as they appear in
+  the unspaced text. PostgreSQL ignores both.
+- The duplicate check in `kata create` doesn't look inside unspaced text.
 
 `--status` takes `open`, `closed` or `all`. When you omit it, `kata search` uses
 `[search].default_status` from your config and otherwise searches both statuses;
@@ -1255,6 +1280,11 @@ them. Purging history or merging a former project ends that compatibility; use
 the current reference returned by the move instead. When an old reference
 resolves a moved issue, human and agent output from `show`, `edit`, and label
 commands qualifies its current project.
+
+[Daemon event hooks](../design/architecture.md#hooks-local-automation-with-a-hard-boundary)
+subscribed to `issue.moved`, `issue.*`, or `*` receive one event for each moved
+issue. The hook's `project` is the target project; `payload.from_project_uid`
+and `payload.from_short_id` identify where the issue came from.
 
 Pass `--dry-run` to ask the daemon to validate the same move restrictions without
 changing issues, claims, comments, or the event cursor. The preview lists every
@@ -1720,12 +1750,37 @@ Run `kata schedule <ref> --repeat -` to stop a recurrence. Occurrences that
 already exist stay. Stopping an issue with no active recurrence fails and writes
 nothing. Because a stopped recurrence leaves the issue linked to it, that issue
 cannot start another recurrence; start a new recurrence from a new issue
-instead. Spokes and issue-scoped tokens receive a refusal from the daemon.
+instead. The daemon refuses issue-scoped tokens. A federated spoke can
+[stop a recurrence it held before joining](../operations/federation.md), but not
+start or change one.
 
 Kata refuses an issue that parents a recurring cron job, one with
 `cron.progress.*` keys in its metadata, because closing it as done would pause
 the job. Put the repeating work under the issue with
 `kata cron job create --parent` instead.
+
+#### Resume a stopped series
+
+Only closing the latest task as done creates the next one. If you close it with
+`--wontfix`, `--duplicate-of`, `--superseded-by`, or `--audit-no-change`, the
+series stops, and the CLI prints a hint on stderr with the missing date and the
+reopen command. JSON output includes the hint in `hints` with code
+`recurrence_stopped`; `--quiet` hides it on stderr. MCP does not return this hint.
+
+To resume a series that stopped, reopen its latest task and close it as done, with
+evidence:
+
+```sh
+kata reopen abc4
+kata close abc4 --done --message "Finished this week's review and recorded the outcome." \
+  --reviewed docs/weekly-review.md
+```
+
+Deleting the latest task also stops the series, because a deleted task still
+counts as the latest and closing older tasks creates nothing. `kata show` on
+those older tasks names the `kata restore` command. Restore the task, reopen it
+if it was closed before you deleted it, then close it as done to resume. A purged task can't be restored, so Kata never suggests it.
+The TUI and web UI don't show that the latest task was deleted.
 
 ## Teammate requests
 
@@ -2474,6 +2529,18 @@ exactly the same teams; otherwise, the merge fails with
 can merge into any target. You cannot merge projects that have a federation
 binding or an issue sync binding.
 
+The target also takes over the source's project metadata, including the Inbox
+role, for each key it does not have. If both projects have a key with different
+values, the target keeps its own value and the command prints the source's
+value. With `--json`, compare `source.metadata`, which holds the source's old
+values, with `target.metadata`. A project-wide cron pause, pending cron run
+requests, and the `federation_embedding` setting are never copied; the command
+prints them too.
+
+`--rename-target` and `projects rename` fail with `project_name_exists` if
+another project, active or archived, already has the name. A merge can give the
+target the source's name.
+
 `projects remove` archives a project, which you can reverse with `restore`. Its
 name stays reserved while it is archived. If you pass an archived project's name
 or ID to `projects show`, Kata reports that it is archived and names the
@@ -3176,7 +3243,8 @@ refreshes, press `Esc`, then `O`. If the issue belongs to a recurrence that
 cannot be read or has stopped, `O` shows a message instead of opening the form.
 An issue that parents a recurring cron job is refused on save, exactly as the
 CLI refuses it. The issue detail shows a `repeats:` line with the rule, the next
-occurrence, and the zone. A recurrence change clears the undo history, because
+date, and the zone. If closing the latest task for a reason other than done
+stopped the series, the line shows how to resume it instead of the next date. A recurrence change clears the undo history, because
 `u` cannot reverse it.
 
 In the issue list, press `v` to toggle between nested and flat views. Nested

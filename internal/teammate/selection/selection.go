@@ -9,6 +9,7 @@ import (
 
 	"go.kenn.io/kata/internal/httpurl"
 	"go.kenn.io/kata/internal/lazyre"
+	"go.kenn.io/kata/internal/transcript"
 )
 
 // Header carries display contribution independently of comment addressing.
@@ -45,7 +46,16 @@ func EditRequest(ctx context.Context, req *http.Request, origin string) error {
 	target, targetErr := httpurl.CanonicalHTTPOrigin(req.URL.String())
 	if !mutation || (!strings.Contains(req.URL.Path, "/issues/") && !strings.HasSuffix(req.URL.Path, "/issues")) || originErr != nil || targetErr != nil || selected != target {
 		req.Header.Del(Header)
+		req.Header.Del(transcript.Header)
 		return nil
+	}
+	if !strings.HasSuffix(req.URL.Path, "/actions/close") {
+		if policy, ok := ctx.Value(transcriptPolicyKey{}).(func(string) string); ok && policy != nil {
+			project, _ := ctx.Value(transcriptProjectKey{}).(string)
+			if value := policy(project); value != "" {
+				req.Header.Set(transcript.Header, value)
+			}
+		}
 	}
 	handle, present := FromRequest(ctx)
 	if !present {
@@ -91,4 +101,17 @@ func (t requestTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 		return nil, err
 	}
 	return t.RoundTripper.RoundTrip(request)
+}
+
+type transcriptPolicyKey struct{}
+type transcriptProjectKey struct{}
+
+// WithTranscriptPolicy installs a per-process selection evaluated per project.
+func WithTranscriptPolicy(ctx context.Context, policy func(string) string) context.Context {
+	return context.WithValue(ctx, transcriptPolicyKey{}, policy)
+}
+
+// WithTranscriptProject selects the project used by the transcript policy.
+func WithTranscriptProject(ctx context.Context, project string) context.Context {
+	return context.WithValue(ctx, transcriptProjectKey{}, project)
 }
