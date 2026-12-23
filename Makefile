@@ -156,25 +156,46 @@ docs-assets-branch:
 	bash docs/screenshots/update-assets-branch.sh
 
 # Kit's sleeptest has an existing backlog (fy7j); check new findings until it is cleared.
+# Pushes to main lint every package, which also fills the cache that pull
+# requests restore. Other runs lint only the packages the change touches, unless
+# the caller sets LINT_NEW_FLAGS and so chooses another baseline.
 ifeq ($(GITHUB_EVENT_NAME),push)
 LINT_NEW_FLAGS ?= --new-from-rev=HEAD^
+endif
+ifeq ($(origin LINT_NEW_FLAGS),undefined)
+LINT_NEW_FLAGS := --new-from-merge-base=origin/main
 else
-LINT_NEW_FLAGS ?= --new-from-merge-base=origin/main
+LINT_PACKAGES ?= ./...
 endif
 
-# custom-gcl is golangci-lint built with the plugins in .custom-gcl.yml. Its
-# directory also holds the per-package results that lint and nilaway reuse.
+# fastgcl builds custom-gcl: golangci-lint with the plugins in .custom-gcl.yml and
+# a faster engine. Each fastgcl release supports exactly one golangci-lint
+# version, so update both together. The directory also holds the per-package
+# results that lint and nilaway reuse.
+FASTGCL_VERSION := v0.0.3
 GOLANGCI_LINT_DIR := $(CURDIR)/.cache/golangci-lint
-CUSTOM_GCL := $(GOLANGCI_LINT_DIR)/custom-gcl
+CUSTOM_GCL := $(GOLANGCI_LINT_DIR)/custom-gcl-$(FASTGCL_VERSION)
+
+.PHONY: custom-gcl
+custom-gcl: $(CUSTOM_GCL)
 
 $(CUSTOM_GCL): .custom-gcl.yml go.mod
-	golangci-lint custom --destination "$(GOLANGCI_LINT_DIR)" --name custom-gcl --version v2.14.0
+	go run go.kenn.io/fastgcl@$(FASTGCL_VERSION) -destination "$(GOLANGCI_LINT_DIR)" -name "$(notdir $(CUSTOM_GCL))"
 
+# LINT_GOOS=linux,windows lints for several systems in one run. Each system is a
+# process of its own, with its own memory limit.
+LINT_RUN := $(if $(LINT_GOOS),platforms --goos $(LINT_GOOS) --,run)
+
+# Leave room for the OS and Go tools on 8 GiB queue runners when linting ./... cold.
 lint: $(CUSTOM_GCL) lint-workflow-retries
 	@if [ "$${GITHUB_ACTIONS:-}" = true ] && [ "$$(git rev-parse --is-shallow-repository)" = true ]; then \
 		git fetch --no-tags --unshallow origin main:refs/remotes/origin/main; \
 	fi
-	GOLANGCI_LINT_CACHE="$(GOLANGCI_LINT_DIR)" "$(CUSTOM_GCL)" run --config .golangci.yml $(LINT_NEW_FLAGS)
+	@set -e; packages="$(LINT_PACKAGES)"; \
+	if [ -z "$$packages" ]; then base=$$(git merge-base origin/main HEAD); packages=$$(LINT_GOOS="$(LINT_GOOS)" scripts/lint-packages.sh "$$base"); fi; \
+	if [ -z "$$packages" ]; then echo 'No changed Go packages to lint.'; exit 0; fi; \
+	echo "Linting:" $$packages; \
+	GOMEMLIMIT="$${GOMEMLIMIT:-5GiB}" GOLANGCI_LINT_CACHE="$(GOLANGCI_LINT_DIR)" "$(CUSTOM_GCL)" $(LINT_RUN) --config .golangci.yml $(LINT_NEW_FLAGS) $$packages
 
 vet:
 	go vet ./...
@@ -203,10 +224,17 @@ tui-demo:
 	KATA_HOME="$$tmp/home" "$$tmp/kata" --workspace "$$tmp/ws" --as alice create "purge stale tokens" --label cleanup >/dev/null; \
 	KATA_HOME="$$tmp/home" KATA_COLOR_MODE=dark "$$tmp/kata" --workspace "$$tmp/ws" tui
 
-clean:
+.PHONY: clean-build clean-worktree
+clean-build:
 	rm -f kata kata.exe coverage.out
 	rm -rf dist site docs/site web/dist
+
+clean: clean-build
 	cd web && bun run scripts/embed-assets.ts --restore-stub
+
+# Restoring the embed stub requires installed web dependencies.
+clean-worktree: clean-build
+	rm -rf node_modules packages/*/node_modules web/node_modules .venv docs/.venv .cache/golangci-lint
 
 # Workflow actions run at the commits in .github/workflows/actions.lock,
 # including actions that other actions call. The organization requires

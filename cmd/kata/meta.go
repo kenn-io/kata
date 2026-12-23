@@ -149,6 +149,7 @@ func newMetaGetCmd() *cobra.Command {
 // lifecycle status through the same struct instead of anonymous copies. The
 // content fields, ProjectID and RecurrenceID are read by kata schedule --repeat.
 type metaIssueWire struct {
+	ClosedReason *string                   `json:"closed_reason"`
 	ProjectID    int64                     `json:"project_id"`
 	UID          string                    `json:"uid"`
 	ShortID      string                    `json:"short_id"`
@@ -387,7 +388,11 @@ func runMetaPatchGuarded(
 		return callErr
 	}
 	if response.StatusCode >= 400 {
-		return metaAPIError(response.StatusCode, response.Body)
+		err := metaAPIError(response.StatusCode, response.Body)
+		if err.Code == "invalid_metadata_value" && metadata.IssueRegistry[key].Type == metadata.TypeBool && value.Kind() == '"' {
+			err.Hint = "use true --json-value or false --json-value"
+		}
+		return err
 	}
 	if callErr != nil {
 		return callErr

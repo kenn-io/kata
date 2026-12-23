@@ -86,12 +86,12 @@ calls per task. At 4ms each that costs half a second.
   hooks for Claude Code and Codex so the ledger knows which issues have an
   agent on them right now.
 
-In 0.27.0, search by meaning from the web search box with faster built-in
-Granite embeddings, sync GitLab projects and publish native issues upstream,
-cite verified claims and local files when closing work, and run cross-project
-cron fleet reads, portable bundles, run pruning, and team grants. See the
-[release notes](https://katatracker.com/docs/changelog/#0270) for setup links
-and the schema 62 upgrade requirements.
+In 0.28.0, mint read-only identity tokens, hand off issues in one step with
+`kata brief`, register MCP servers with `kata agent setup --mcp`, tune
+duplicate checks on `kata create`, and browse large workspaces faster with
+paged Web UI Logbook and schema 63–65 database indexes. See the
+[release notes](https://katatracker.com/docs/changelog/#0280) for setup links
+and the schema 65 upgrade requirements.
 
 ## 04 / Discipline: a close is a completion claim
 

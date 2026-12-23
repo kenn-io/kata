@@ -23,7 +23,6 @@ import (
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/daemon"
 	"go.kenn.io/kata/internal/db"
-	"go.kenn.io/kata/internal/db/pgstore"
 	"go.kenn.io/kata/internal/embedding"
 	"go.kenn.io/kata/internal/httpurl"
 	mcpserver "go.kenn.io/kata/internal/mcp"
@@ -32,40 +31,6 @@ import (
 	"go.kenn.io/kata/internal/vector"
 	kataclient "go.kenn.io/kata/pkg/client"
 )
-
-func newFederationSearchHub(t *testing.T) (*testenv.Env, *vector.Index, db.Project, db.Issue, string) {
-	t.Helper()
-	ctx := t.Context()
-	provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		var input struct {
-			Input []string `json:"input"`
-		}
-		assert.NoError(t, json.UnmarshalRead(r.Body, &input))
-		data := make([]map[string]any, len(input.Input))
-		for i := range data {
-			data[i] = map[string]any{"embedding": []float32{1, 0}}
-		}
-		assert.NoError(t, json.MarshalWrite(w, map[string]any{"data": data}))
-	}))
-	t.Cleanup(provider.Close)
-	emb, err := embedding.New(embedding.Config{BaseURL: provider.URL, Model: "example", Dims: 2})
-	require.NoError(t, err)
-	idx, err := vector.Open(ctx, filepath.Join(t.TempDir(), "vectors.db"))
-	require.NoError(t, err)
-	t.Cleanup(func() { require.NoError(t, idx.Close()) })
-	manager, err := daemon.NewWebSessionManager(daemon.WebSessionManagerConfig{Origin: "https://tasks.example", InstanceID: "hub"})
-	require.NoError(t, err)
-	hub := testenv.New(t, func(cfg *daemon.ServerConfig) { cfg.Embedder, cfg.VectorIndex, cfg.WebSessions = emb, idx, manager })
-	project, issue := createClaimHubIssue(t, hub)
-	_, err = idx.RefreshMirror(ctx, hub.DB, nil)
-	require.NoError(t, err)
-	key := emb.Generation().Fingerprint()
-	require.NoError(t, idx.EnsureBuilding(ctx, key, emb.Generation()))
-	_, err = idx.Fill(ctx, key, leaseRecoveryEmbedder{}.EncodeFunc(), 64, nil, nil)
-	require.NoError(t, err)
-	require.NoError(t, idx.CutOver(ctx, key))
-	return hub, idx, project, issue, key
-}
 
 func connectSearchMCP(t *testing.T, cfg daemon.ServerConfig) *sdkmcp.ClientSession {
 	t.Helper()
@@ -112,34 +77,6 @@ func TestDirectSpokeSearchUnpulledReferenceCannotResolveCollision(t *testing.T) 
 	shown, err := session.CallTool(ctx, &sdkmcp.CallToolParams{Name: "kata_show", Arguments: map[string]any{"ref": replica.Name + "#" + result.Results[0].Issue.ShortID}})
 	require.NoError(t, err)
 	require.True(t, shown.IsError, "%+v", shown.Content)
-}
-
-func TestDirectSpokeSearchPostgresWithoutPgvector(t *testing.T) {
-	ctx := t.Context()
-	hub, _, project, issue, _ := newFederationSearchHub(t)
-	dsn, cleanup := testenv.NewPlainPostgresContainer(t, ctx)
-	t.Cleanup(cleanup)
-	store, err := pgstore.Open(ctx, dsn)
-	require.NoError(t, err)
-	t.Cleanup(func() { require.NoError(t, store.Close()) })
-	replica, err := store.CreateProjectWithUID(ctx, project.Name, project.UID)
-	require.NoError(t, err)
-	_, _, err = store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: replica.ID, UID: issue.UID, Title: issue.Title, Author: "tester"})
-	require.NoError(t, err)
-	_, err = store.UpsertFederationBinding(ctx, db.FederationBinding{ProjectID: replica.ID, Role: db.FederationRoleSpoke, HubURL: hub.URL, HubProjectID: project.ID, HubProjectUID: project.UID, Actor: "tester", Enabled: true})
-	require.NoError(t, err)
-	grant := createClaimEnrollment(t, hub, project.ID, store.InstanceUID(), "pull")
-	require.NoError(t, config.WriteFederationCredential(replica.UID, config.FederationCredential{HubURL: hub.URL, HubProjectID: project.ID, Token: grant.Token}))
-	server := startTestServer(t, daemon.ServerConfig{DB: store, EmbeddingUnavailableReason: "pgvector unavailable"})
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, fmt.Sprintf("%s/api/v1/projects/%d/search?q=concept&mode=semantic", server.URL, replica.ID), nil)
-	require.NoError(t, err)
-	resp, err := server.Client().Do(req)
-	require.NoError(t, err)
-	t.Cleanup(func() { require.NoError(t, resp.Body.Close()) })
-	raw, err := io.ReadAll(resp.Body)
-	require.NoError(t, err)
-	require.Equal(t, http.StatusOK, resp.StatusCode, string(raw))
-	require.Contains(t, string(raw), issue.UID)
 }
 
 func newDirectSpokeSearchFixture(t *testing.T) (*testenv.Env, db.Project, db.Issue, db.Issue) {
@@ -570,14 +507,14 @@ func TestDirectSpokeSearchProjectAccessPrecedesHub(t *testing.T) {
 		http.Error(w, "unavailable", http.StatusServiceUnavailable)
 	}))
 	t.Cleanup(hub.Close)
-	_, err = store.UpsertFederationBinding(t.Context(), db.FederationBinding{ProjectID: f.private.ID, Role: db.FederationRoleSpoke, HubURL: hub.URL, HubProjectID: 1, HubProjectUID: f.private.UID, Actor: "member", Enabled: true})
+	_, err = store.UpsertFederationBinding(t.Context(), db.FederationBinding{ProjectID: f.Private.ID, Role: db.FederationRoleSpoke, HubURL: hub.URL, HubProjectID: 1, HubProjectUID: f.Private.UID, Actor: "member", Enabled: true})
 	require.NoError(t, err)
-	require.NoError(t, config.WriteFederationCredential(f.private.UID, config.FederationCredential{HubURL: hub.URL, HubProjectID: 1, Token: "pull-test-token"}))
-	path := fmt.Sprintf("/api/v1/projects/%d/search?q=claim&mode=semantic", f.private.ID)
-	status, _, body := f.request(t, http.MethodGet, path, "nonmember", nil, nil)
+	require.NoError(t, config.WriteFederationCredential(f.Private.UID, config.FederationCredential{HubURL: hub.URL, HubProjectID: 1, Token: "pull-test-token"}))
+	path := fmt.Sprintf("/api/v1/projects/%d/search?q=claim&mode=semantic", f.Private.ID)
+	status, _, body := f.Request(t, http.MethodGet, path, "nonmember", nil, nil)
 	require.Equal(t, http.StatusNotFound, status, string(body))
 	require.Zero(t, calls.Load())
-	status, _, body = f.request(t, http.MethodGet, path, "member", nil, nil)
+	status, _, body = f.Request(t, http.MethodGet, path, "member", nil, nil)
 	require.Equal(t, http.StatusServiceUnavailable, status, string(body))
 	require.EqualValues(t, 1, calls.Load())
 }

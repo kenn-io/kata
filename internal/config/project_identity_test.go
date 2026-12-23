@@ -183,11 +183,16 @@ func TestNormalizeRemoteURL(t *testing.T) {
 		// Percent-encoded paths (Azure DevOps, spaces in org/project names)
 		{"rtstnz@vs-ssh.visualstudio.com:v3/rtstnz/AI%20Experiments/AI%20Experiments", "vs-ssh.visualstudio.com/v3/rtstnz/AI-Experiments/AI-Experiments"},
 		{"https://dev.azure.com/org/My%20Project/_git/My%20Repo.git", "dev.azure.com/org/My-Project/_git/My-Repo"},
+		{"git@git.sr.ht:~someone/tool", "git.sr.ht/~someone/tool"},
+		{"https://dev.azure.com/org/Caf%C3%A9/_git/tool", "dev.azure.com/org/Caf\u00e9/_git/tool"},
+		// Same look, different bytes: a different path on the server.
+		{"https://dev.azure.com/org/Cafe%CC%81/_git/tool", "dev.azure.com/org/Cafe\u0301/_git/tool"},
 	}
 	for _, tc := range cases {
 		got, err := config.NormalizeRemoteURL(tc.in)
 		require.NoError(t, err, tc.in)
 		assert.Equal(t, tc.want, got, tc.in)
+		assert.NoError(t, config.ValidateIdentity(got), tc.in)
 	}
 }
 
@@ -247,6 +252,9 @@ func TestValidateIdentity(t *testing.T) {
 		{"  spaces in middle  ", false, "whitespace"},
 		{"has space", false, "whitespace"},
 		{"https://u:p@host/x", false, "credential"},
+		{"u:p@host/x", false, "disallowed"},
+		{"host/a$(id)", false, "disallowed"},
+		{"host/a\u202eb", false, "disallowed"}, // bidi override
 	}
 	for _, tc := range cases {
 		err := config.ValidateIdentity(tc.in)

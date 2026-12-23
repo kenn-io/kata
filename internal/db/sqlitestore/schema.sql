@@ -519,6 +519,7 @@ CREATE TABLE issue_claims (
 CREATE UNIQUE INDEX uniq_issue_claims_live_issue
   ON issue_claims(issue_uid)
   WHERE released_at IS NULL;
+CREATE INDEX idx_issue_claims_issue ON issue_claims(issue_id);
 CREATE INDEX idx_issue_claims_project_issue
   ON issue_claims(project_id, issue_id, released_at);
 CREATE INDEX idx_issue_claims_timed_expiry
@@ -550,6 +551,7 @@ CREATE TABLE pending_claim_requests (
 CREATE UNIQUE INDEX uniq_pending_claim_active
   ON pending_claim_requests(issue_uid, holder_instance_uid, holder, client_kind)
   WHERE rejected_at IS NULL AND resolved_at IS NULL;
+CREATE INDEX idx_pending_claim_requests_issue ON pending_claim_requests(issue_id);
 
 CREATE TABLE meta (
   key   TEXT PRIMARY KEY,
@@ -606,6 +608,7 @@ CREATE TABLE import_mappings (
   observed_status_at DATETIME,
   pending_event_uid  TEXT,
   remote_locator     TEXT,
+  source_snapshot       TEXT,
   UNIQUE(source, external_id, object_type, project_id),
   CHECK (length(trim(source)) > 0),
   CHECK (length(trim(external_id)) > 0),

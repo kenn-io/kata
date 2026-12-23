@@ -8,6 +8,7 @@ import (
 	"encoding/json/v2"
 	"errors"
 	"fmt"
+	"maps"
 	"net"
 	"net/url"
 	"slices"
@@ -3568,44 +3569,56 @@ func pruneFederatedIssues(ctx context.Context, tx *sql.Tx, projectID int64, issu
 }
 
 // deleteUnreferencedFederatedIssues removes stale projection rows, keyed by
-// issue UID, that no stored event still references.
+// issue UID, that no stored event or claim still references.
 func deleteUnreferencedFederatedIssues(ctx context.Context, tx *sql.Tx, candidates map[string]int64) error {
+	if len(candidates) == 0 {
+		return nil
+	}
+	encoded, err := json.Marshal(slices.Collect(maps.Values(candidates)))
+	if err != nil {
+		return fmt.Errorf("encode stale federated issues: %w", err)
+	}
+	// A reset can replay the issue in a later batch while a claim still references it.
+	rows, err := tx.QueryContext(ctx, `
+		SELECT i.id, p.id, p.uid, p.name
+		  FROM issues i JOIN projects p ON p.id = i.project_id
+		 WHERE i.id IN (SELECT value FROM json_each(?))
+		   AND NOT EXISTS (SELECT 1 FROM events e WHERE e.issue_id = i.id)
+		   AND NOT EXISTS (SELECT 1 FROM events e WHERE e.related_issue_id = i.id)
+		   AND NOT EXISTS (
+		     SELECT 1 FROM pending_claim_requests r
+		      WHERE r.issue_id = i.id AND r.rejected_at IS NULL AND r.resolved_at IS NULL)
+		   AND NOT EXISTS (SELECT 1 FROM issue_claims c WHERE c.issue_id = i.id)`, string(encoded))
+	if err != nil {
+		return fmt.Errorf("list unreferenced federated issues: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	var unreferenced []int64
 	projects := map[int64]db.Project{}
-	for uid, id := range candidates {
-		var refs int
-		if err := tx.QueryRowContext(ctx, `
-			SELECT count(*)
-			  FROM events
-			 WHERE issue_id = ? OR related_issue_id = ?`, id, id).Scan(&refs); err != nil {
-			return fmt.Errorf("count federated issue event refs %s: %w", uid, err)
-		}
-		if refs > 0 {
-			continue
-		}
-		// A reset can replay the issue in a later batch while a claim still references it.
-		if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM pending_claim_requests WHERE issue_id = ? AND rejected_at IS NULL AND resolved_at IS NULL`, id).Scan(&refs); err != nil {
-			return fmt.Errorf("count pending claims for federated issue %s: %w", uid, err)
-		}
-		if refs > 0 {
-			continue
-		}
-		if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM issue_claims WHERE issue_id = ?`, id).Scan(&refs); err != nil {
-			return fmt.Errorf("count claims for federated issue %s: %w", uid, err)
-		}
-		if refs > 0 {
-			continue
-		}
+	for rows.Next() {
+		var id int64
 		var project db.Project
-		if err := tx.QueryRowContext(ctx, `SELECT p.id,p.uid,p.name FROM projects p JOIN issues i ON i.project_id=p.id WHERE i.id=?`, id).Scan(&project.ID, &project.UID, &project.Name); err != nil {
-			return err
+		if err := rows.Scan(&id, &project.ID, &project.UID, &project.Name); err != nil {
+			return fmt.Errorf("scan unreferenced federated issue: %w", err)
 		}
-		if _, err := tx.ExecContext(ctx, `DELETE FROM pending_claim_requests WHERE issue_id = ?`, id); err != nil {
-			return fmt.Errorf("delete terminal claims for federated issue %s: %w", uid, err)
-		}
-		if _, err := tx.ExecContext(ctx, `DELETE FROM issues WHERE id = ?`, id); err != nil {
-			return fmt.Errorf("delete stale federated issue %s: %w", uid, err)
-		}
+		unreferenced = append(unreferenced, id)
 		projects[project.ID] = project
+	}
+	if err := rows.Err(); err != nil {
+		return fmt.Errorf("iterate unreferenced federated issues: %w", err)
+	}
+	if len(unreferenced) == 0 {
+		return nil
+	}
+	encoded, err = json.Marshal(unreferenced)
+	if err != nil {
+		return fmt.Errorf("encode unreferenced federated issues: %w", err)
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM pending_claim_requests WHERE issue_id IN (SELECT value FROM json_each(?))`, string(encoded)); err != nil {
+		return fmt.Errorf("delete terminal claims for stale federated issues: %w", err)
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM issues WHERE id IN (SELECT value FROM json_each(?))`, string(encoded)); err != nil {
+		return fmt.Errorf("delete stale federated issues: %w", err)
 	}
 	for _, project := range projects {
 		cursor, err := reserveEventSequence(ctx, tx, true)

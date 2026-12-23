@@ -1,0 +1,32 @@
+package sqlitestore_test
+
+import (
+	"context"
+	"testing"
+
+	"github.com/stretchr/testify/require"
+	"go.kenn.io/kata/internal/db/sqlitestore"
+)
+
+// stampSchemaVersion marks a store as at version after removing what schemas 63
+// and later added, so an upgrade fixture cannot keep a newer shape behind an
+// older stamp. Fixtures older than schema 62 remove earlier objects themselves.
+func stampSchemaVersion(ctx context.Context, t *testing.T, store *sqlitestore.Store, version int) {
+	t.Helper()
+	for _, step := range []struct {
+		to   int
+		undo string
+	}{
+		{66, "ALTER TABLE import_mappings DROP COLUMN source_snapshot"},
+		{65, `DROP INDEX idx_issue_claims_issue; DROP INDEX idx_pending_claim_requests_issue`},
+		{64, `ALTER TABLE api_tokens DROP COLUMN access`},
+		{63, `DROP INDEX idx_events_claim_violated`},
+	} {
+		if version < step.to {
+			_, err := store.ExecContext(ctx, step.undo)
+			require.NoError(t, err)
+		}
+	}
+	_, err := store.ExecContext(ctx, `UPDATE meta SET value=? WHERE key='schema_version'`, version)
+	require.NoError(t, err)
+}

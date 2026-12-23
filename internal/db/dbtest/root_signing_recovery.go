@@ -4,6 +4,7 @@ import (
 	"crypto/ed25519"
 	"crypto/rand"
 	"errors"
+	"fmt"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -50,7 +51,7 @@ func RunRootSigningKeyUnavailable(t *testing.T, store db.Storage) {
 			keyErr, ok := errors.AsType[*db.RootSigningKeyError](err)
 			require.True(t, ok, "want RootSigningKeyError, got %v", err)
 			require.Equal(t, "hub-project", keyErr.Project)
-			require.ErrorContains(t, err, "kata federation root-key repin --project hub-project")
+			require.ErrorContains(t, err, fmt.Sprintf("kata federation root-key repin --project id:%d", hub.ID))
 			after, err := store.MaxEventID(ctx)
 			require.NoError(t, err)
 			require.Equal(t, before, after, "a refused receipt must not leave its source event committed")
