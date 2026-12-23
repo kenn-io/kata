@@ -18,6 +18,7 @@ type MemoryServer struct {
 	server    *http.Server
 	listener  *pipeListener
 	served    chan struct{}
+	handlers  sync.WaitGroup
 	closeOnce sync.Once
 }
 
@@ -37,16 +38,23 @@ func NewMemoryServer(t testing.TB, handler http.Handler) *MemoryServer {
 	if len(memoryServers.byAddress) == 0 {
 		memoryServers.byAddress = map[string]*pipeListener{}
 		memoryServers.real = http.DefaultTransport
-		http.DefaultTransport = &http.Transport{DialContext: dialMemoryServer}
+		transport := &http.Transport{}
+		if t, ok := http.DefaultTransport.(*http.Transport); ok {
+			transport = t.Clone() // Keep the timeouts that a test has set.
+		}
+		transport.Proxy, transport.DialContext = nil, dialMemoryServer
+		http.DefaultTransport = transport
 	}
 	memoryServers.next++
 	l.address = pipeAddr(fmt.Sprintf("127.0.0.1:%d", memoryServers.next%65535+1))
 	memoryServers.byAddress[l.address.String()] = l
 	memoryServers.Unlock()
-	s := &MemoryServer{
-		URL: "http://" + l.address.String(), listener: l, served: make(chan struct{}),
-		server: &http.Server{Handler: handler}, //nolint:gosec // G112: only this test process can connect.
-	}
+	s := &MemoryServer{URL: "http://" + l.address.String(), listener: l, served: make(chan struct{})}
+	s.server = &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { //nolint:gosec // G112: only this test process can connect.
+		s.handlers.Add(1)
+		defer s.handlers.Done()
+		handler.ServeHTTP(w, r)
+	})}
 	go func() { defer close(s.served); _ = s.server.Serve(l) }()
 	t.Cleanup(s.Close)
 	return s
@@ -55,11 +63,13 @@ func NewMemoryServer(t testing.TB, handler http.Handler) *MemoryServer {
 // Client returns a client that can reach the server.
 func (s *MemoryServer) Client() *http.Client { return &http.Client{Transport: http.DefaultTransport} }
 
-// Close stops the server and ends its connections. It is safe to call twice.
+// Close stops the server, ends its connections, and waits for its handlers. It is
+// safe to call twice.
 func (s *MemoryServer) Close() {
 	s.closeOnce.Do(func() {
 		_ = s.server.Close()
 		<-s.served
+		s.handlers.Wait()
 		memoryServers.Lock()
 		defer memoryServers.Unlock()
 		delete(memoryServers.byAddress, s.listener.address.String())

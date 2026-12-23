@@ -125,17 +125,15 @@ func TestMoveBatchMovesOnlyListedIssues(t *testing.T) {
 
 func TestMoveBatchCancelMarksOnlyDispatchedMovesUnknown(t *testing.T) {
 	started := make(chan struct{}, 12)
-	release := make(chan struct{})
-	t.Cleanup(func() { close(release) })
 	var issues []db.Issue
 	var refs []string
 	hold := map[string]http.HandlerFunc{}
 	for i := range 12 {
 		issue := fakeStoredIssue(fmt.Sprintf("aa%02d", i), "issue")
 		issues, refs = append(issues, issue), append(refs, issue.UID)
-		hold["POST "+movePath(issue.UID)] = func(http.ResponseWriter, *http.Request) {
+		hold["POST "+movePath(issue.UID)] = func(_ http.ResponseWriter, r *http.Request) {
 			started <- struct{}{}
-			<-release
+			<-r.Context().Done()
 		}
 	}
 	d := newBatchFakeDaemon(t, hold, issues...)
