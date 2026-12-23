@@ -143,6 +143,7 @@ func checkIssuePublishRemoteClose(t *testing.T, _ db.Storage, backend Backend) e
 		t.Run(tc.name, func(t *testing.T) {
 			ctx := t.Context()
 			store := backend.Open(t)
+			t.Cleanup(func() { require.NoError(t, store.Close()) })
 			p, claim, pending := publicationFixture(t, store, `{}`)
 			title := claim.Issue.Title
 			if tc.editing {
