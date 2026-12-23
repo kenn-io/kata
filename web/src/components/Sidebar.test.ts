@@ -327,7 +327,74 @@ describe('Sidebar', () => {
     await waitFor(() =>
       expect(screen.queryByRole('textbox', { name: 'New project name' })).toBeNull(),
     )
-    expect(screen.getByRole('button', { name: 'New project' })).not.toBeNull()
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: 'New project' })).toBe(document.activeElement),
+    )
+  })
+
+  it('returns focus to New project when escape cancels an empty draft', async () => {
+    renderSidebar()
+    await fireEvent.click(screen.getByRole('button', { name: 'New project' }))
+    const input = screen.getByRole('textbox', { name: 'New project name' })
+    await waitFor(() => expect(input).toBe(document.activeElement))
+    await fireEvent.keyDown(input, { key: 'Escape' })
+    await waitFor(() =>
+      expect(screen.queryByRole('textbox', { name: 'New project name' })).toBeNull(),
+    )
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: 'New project' })).toBe(document.activeElement),
+    )
+  })
+
+  it('places the name field before create in tab order', async () => {
+    renderSidebar()
+    await fireEvent.click(screen.getByRole('button', { name: 'New project' }))
+    const input = screen.getByRole('textbox', { name: 'New project name' })
+    const create = screen.getByRole('button', {
+      name: 'Create new project',
+      description: 'Enter a project name first.',
+    })
+    expect(input.compareDocumentPosition(create)).toBe(Node.DOCUMENT_POSITION_FOLLOWING)
+    expect(create.getAttribute('aria-disabled')).toBe('true')
+  })
+
+  it('does not create a project from an empty draft', async () => {
+    const onCreateProject = vi.fn(async () => ({ changed: true }))
+    renderSidebar({ onCreateProject })
+    await fireEvent.click(screen.getByRole('button', { name: 'New project' }))
+    await fireEvent.click(
+      screen.getByRole('button', {
+        name: 'Create new project',
+        description: 'Enter a project name first.',
+      }),
+    )
+    expect(onCreateProject).not.toHaveBeenCalled()
+  })
+
+  it('returns focus to New project after a successful create', async () => {
+    const onCreateProject = vi.fn(async () => ({ changed: true }))
+    renderSidebar({ onCreateProject })
+    await fireEvent.click(screen.getByRole('button', { name: 'New project' }))
+    const input = screen.getByRole('textbox', { name: 'New project name' })
+    await fireEvent.input(input, { target: { value: 'Created Project' } })
+    await fireEvent.submit(input.closest('form')!)
+    await waitFor(() => expect(onCreateProject).toHaveBeenCalledWith('Created Project'))
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: 'New project' })).toBe(document.activeElement),
+    )
+  })
+
+  it('cancels the draft with Escape from the create button', async () => {
+    renderSidebar()
+    await fireEvent.click(screen.getByRole('button', { name: 'New project' }))
+    const input = screen.getByRole('textbox', { name: 'New project name' })
+    await waitFor(() => expect(input).toBe(document.activeElement))
+    const create = screen.getByRole('button', { name: 'Create new project' })
+    create.focus()
+    await fireEvent.keyDown(create, { key: 'Escape' })
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: 'New project' })).toBe(document.activeElement),
+    )
   })
 
   it('keeps a non-empty new-project draft visible on blur', async () => {

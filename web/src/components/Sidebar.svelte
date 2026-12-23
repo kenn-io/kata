@@ -57,6 +57,8 @@
 
   const controlID = $props.id()
   const createReasonID = `${controlID}-create-reason`
+  const createEmptyHintID = `${controlID}-create-empty-hint`
+  const createEmptyHint = 'Enter a project name first.'
 
   const systemViews: Array<{
     name: KataTaskViewName
@@ -78,6 +80,7 @@
   let createDraft = $state('')
   let createSaving = $state(false)
   let createInput: HTMLInputElement | null = $state(null)
+  let createProjectButtonEl: HTMLButtonElement | null = $state(null)
   let collapsedAreas = $state<string[]>([])
   let lastDraftFenceGeneration = $state<number | null>(null)
   $effect(() => {
@@ -88,7 +91,7 @@
     }
     if (nextGeneration === lastDraftFenceGeneration) return
     lastDraftFenceGeneration = nextGeneration
-    cancelCreatingProject()
+    cancelCreatingProject(false)
   })
 
   function toggleArea(name: string): void {
@@ -125,8 +128,16 @@
     creatingProject = true
   }
 
-  function cancelCreatingProject(): void {
+  function cancelCreatingProject(restoreFocus: boolean | 'auto' = 'auto'): void {
     creatingProject = false
+    const shouldRestore =
+      restoreFocus === true ||
+      (restoreFocus === 'auto' &&
+        (document.activeElement === document.body ||
+          document.activeElement === document.documentElement))
+    if (shouldRestore) {
+      queueMicrotask(() => createProjectButtonEl?.focus())
+    }
   }
 
   function handleCreateFieldFocusOut(event: FocusEvent): void {
@@ -138,17 +149,26 @@
     if (next instanceof Element && next.closest('.project-create-field')) return
     queueMicrotask(() => {
       if (field.contains(document.activeElement)) return
-      if (!createDraft.trim()) cancelCreatingProject()
+      if (!createDraft.trim()) cancelCreatingProject('auto')
     })
   }
 
+  function createNameDraft(): string {
+    return createDraft.trim()
+  }
+
+  function requestCreateProject(): void {
+    if (!createNameDraft() || createSaving || projectCreationBlockedReason) return
+    void submitCreateProject()
+  }
+
   async function submitCreateProject(): Promise<void> {
-    const name = createDraft.trim()
+    const name = createNameDraft()
     if (!name || createSaving || projectCreationBlockedReason) return
     createSaving = true
     try {
       await onCreateProject(name)
-      creatingProject = false
+      cancelCreatingProject(true)
     } catch (err) {
       showFlash(err instanceof Error ? err.message : 'Could not create project.', {
         tone: 'danger',
@@ -162,13 +182,14 @@
 {#snippet createProjectButton()}
   <!-- aria-disabled keeps the blocked button focusable so keyboard users reach its reason. -->
   <button
+    bind:this={createProjectButtonEl}
     type="button"
     class="project-create-button"
     aria-disabled={projectCreationBlockedReason ? 'true' : undefined}
     aria-describedby={projectCreationBlockedReason ? createReasonID : undefined}
     onclick={startCreatingProject}
   >
-    <span class="nav-icon"><PlusIcon size={16} /></span>
+    <span class="nav-icon"><PlusIcon size={16} aria-hidden="true" /></span>
     <span>New project</span>
   </button>
 {/snippet}
@@ -243,18 +264,10 @@
           class="project-create-form"
           onsubmit={(event) => {
             event.preventDefault()
-            void submitCreateProject()
+            requestCreateProject()
           }}
         >
           <div class="project-create-field" onfocusout={handleCreateFieldFocusOut}>
-            <button
-              type="submit"
-              class="project-create-leading"
-              aria-label="Create project"
-              disabled={createSaving || projectCreationBlockedReason !== undefined}
-            >
-              <span class="nav-icon"><PlusIcon size={16} aria-hidden="true" /></span>
-            </button>
             <input
               bind:this={createInput}
               class="project-create-input"
@@ -264,14 +277,34 @@
               onkeydown={(event) => {
                 if (event.key === 'Enter') {
                   event.preventDefault()
-                  void submitCreateProject()
+                  requestCreateProject()
                 } else if (event.key === 'Escape') {
                   event.preventDefault()
-                  cancelCreatingProject()
+                  cancelCreatingProject(true)
                 }
               }}
               disabled={createSaving || projectCreationBlockedReason !== undefined}
             />
+            <button
+              type="submit"
+              class="project-create-leading"
+              aria-label="Create new project"
+              aria-disabled={!createNameDraft() ? 'true' : undefined}
+              aria-describedby={!createNameDraft() ? createEmptyHintID : undefined}
+              disabled={createSaving || projectCreationBlockedReason !== undefined}
+              onclick={(event) => {
+                if (!createNameDraft()) event.preventDefault()
+              }}
+              onkeydown={(event) => {
+                if (event.key === 'Escape') {
+                  event.preventDefault()
+                  cancelCreatingProject(true)
+                }
+              }}
+            >
+              <span class="nav-icon"><PlusIcon size={16} aria-hidden="true" /></span>
+            </button>
+            <span id={createEmptyHintID} class="kit-sr-only">{createEmptyHint}</span>
           </div>
         </form>
       {:else if projectCreationBlockedReason}
@@ -461,13 +494,17 @@
   }
 
   .project-create-leading {
+    grid-column: 1;
+    grid-row: 1;
+    justify-self: center;
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    box-sizing: border-box;
+    box-sizing: content-box;
     width: 16px;
     height: 16px;
-    padding: 0;
+    padding: 4px;
+    margin: -4px;
     border: var(--border-width, 1px) solid transparent;
     border-radius: var(--radius-sm);
     background: transparent;
@@ -475,7 +512,8 @@
     cursor: pointer;
   }
 
-  .project-create-leading:disabled {
+  .project-create-leading:disabled,
+  .project-create-leading[aria-disabled='true'] {
     opacity: var(--opacity-disabled);
     cursor: not-allowed;
   }
@@ -496,6 +534,8 @@
   }
 
   .project-create-input {
+    grid-column: 2;
+    grid-row: 1;
     width: 100%;
     min-width: 0;
     min-height: 0;
@@ -511,5 +551,4 @@
   .project-create-input:focus {
     outline: none;
   }
-
 </style>
