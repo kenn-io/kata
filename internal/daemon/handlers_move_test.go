@@ -13,6 +13,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/cron"
 	"go.kenn.io/kata/internal/daemon"
 	"go.kenn.io/kata/internal/db"
@@ -312,21 +313,12 @@ func TestMoveIssue_RecurrencePinned_409(t *testing.T) {
 	body := fmt.Sprintf(`{"actor":"tester","to_project_uid":%q}`, tgt.UID)
 	ifMatch := fmt.Sprintf(`"rev-%d"`, iss.Revision)
 	resp := doPostWithIfMatch(t, env, moveURL(env, src.ID, iss.ShortID), body, ifMatch)
-	defer func() { _ = resp.Body.Close() }()
-	raw, _ := io.ReadAll(resp.Body)
-	require.Equalf(t, http.StatusConflict, resp.StatusCode, "body: %s", raw)
-
-	var env409 struct {
-		Error struct {
-			Code    string `json:"code"`
-			Message string `json:"message"`
-			Hint    string `json:"hint"`
-		} `json:"error"`
-	}
-	require.NoError(t, json.Unmarshal(raw, &env409))
-	assert.Equal(t, "recurrence_pinned", env409.Error.Code)
-	assert.Equal(t, "cannot move a repeating issue: create a new one in the other project instead. To move its parent, remove the parent link. Repeat history stays in this project even after the repeat stops", env409.Error.Message)
-	assert.Empty(t, env409.Error.Hint)
+	raw := readClose(t, resp)
+	assertAPIError(t, resp.StatusCode, raw, http.StatusConflict, "recurrence_pinned")
+	var envelope api.ErrorEnvelope
+	require.NoError(t, json.Unmarshal(raw, &envelope))
+	assert.Equal(t, "cannot move a repeating issue: create one in the other project, or unlink this one to move its parent. Repeat history stays here even if stopped", envelope.Error.Message)
+	assert.Empty(t, envelope.Error.Hint)
 }
 
 func TestMoveIssue_RecurringParentPinned_409(t *testing.T) {

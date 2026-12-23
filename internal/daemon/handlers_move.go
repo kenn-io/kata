@@ -153,7 +153,7 @@ func moveIssueRuleAPIError(err error) *api.APIError {
 	if _, ok := errors.AsType[*db.RecurrencePinnedError](err); ok {
 		// The web dialog shows only the message, and a small terminal cuts its end, so the next steps come first.
 		return api.NewError(409, "recurrence_pinned",
-			"cannot move a repeating issue: create a new one in the other project instead. To move its parent, remove the parent link. Repeat history stays in this project even after the repeat stops", "", nil)
+			"cannot move a repeating issue: create one in the other project, or unlink this one to move its parent. Repeat history stays here even if stopped", "", nil)
 	}
 	if parentErr, ok := errors.AsType[*db.NativeRecurringParentPinnedError](err); ok {
 		return api.NewError(409, "recurring_parent_pinned",
