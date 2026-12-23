@@ -43,12 +43,13 @@ func (r APIRequest) Decode(t testing.TB, out any) {
 	require.NoError(t, json.Unmarshal(r.Body, out), string(r.Body))
 }
 
-// NewFakeDaemon starts a FakeDaemon that answers no requests yet. Commands reach
-// it until the test ends.
+// NewFakeDaemon moves the test into a new folder and starts a FakeDaemon that
+// answers no requests yet. Commands reach it until the test ends.
 func NewFakeDaemon(t testing.TB) *FakeDaemon {
 	t.Helper()
 	ResetFlags(t)
 	d := &FakeDaemon{Dir: t.TempDir(), t: t, mux: http.NewServeMux()}
+	t.Chdir(d.Dir)
 	d.mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		t.Errorf("unexpected request: %s %s", r.Method, r.URL)
 		w.WriteHeader(http.StatusNotImplemented)

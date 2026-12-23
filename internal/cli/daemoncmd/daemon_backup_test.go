@@ -15,6 +15,7 @@ import (
 	"go.kenn.io/kit/safefileio"
 
 	"go.kenn.io/kata/internal/cli/clitest"
+	"go.kenn.io/kata/internal/cli/realdaemon"
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
@@ -25,7 +26,7 @@ import (
 func TestDaemonScheduledBackupRestoresAllProjectsAndDeletedIssues(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		home := clitest.DeploymentHome(t)
-		store := clitest.OpenKataTestDB(t, filepath.Join(home, "source.db"))
+		store := realdaemon.OpenKataTestDB(t, filepath.Join(home, "source.db"))
 		defer func() { _ = store.Close() }()
 		var originals []db.Issue
 		for _, name := range []string{"first-project", "second-project"} {
@@ -67,7 +68,7 @@ func TestDaemonScheduledBackupRestoresAllProjectsAndDeletedIssues(t *testing.T) 
 			require.NoError(t, err)
 			require.Equal(t, os.FileMode(0o600), info.Mode().Perm())
 		}
-		restored := clitest.OpenKataTestDB(t, filepath.Join(home, "restored.db"))
+		restored := realdaemon.OpenKataTestDB(t, filepath.Join(home, "restored.db"))
 		defer func() { _ = restored.Close() }()
 		require.NoError(t, jsonl.Import(t.Context(), file, restored))
 		projects, err := restored.ListProjects(t.Context())
@@ -90,7 +91,7 @@ func TestDaemonScheduledBackupRestoresAllProjectsAndDeletedIssues(t *testing.T) 
 func TestDaemonBackupsApplyReplacesSchedule(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		home := clitest.DeploymentHome(t)
-		store := clitest.OpenKataTestDB(t, filepath.Join(home, "source.db"))
+		store := realdaemon.OpenKataTestDB(t, filepath.Join(home, "source.db"))
 		defer func() { _ = store.Close() }()
 		ctx, cancel := context.WithCancel(t.Context())
 		defer cancel()

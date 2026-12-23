@@ -3,6 +3,7 @@ package realdaemon
 import (
 	"encoding/json/jsontext"
 	"net/http"
+	"net/http/httptest"
 	"testing"
 	"time"
 
@@ -44,7 +45,7 @@ func EnableHubClaims(t *testing.T, env *testenv.Env, pid int64) {
 // EnableSpokeClaims makes a project a spoke of a hub that always fails fast.
 func EnableSpokeClaims(t *testing.T, env *testenv.Env, pid int64) {
 	t.Helper()
-	EnableSpokeClaimsTo(t, env, pid, clitest.FastFailCLIHubURL(t), 42)
+	EnableSpokeClaimsTo(t, env, pid, FastFailCLIHubURL(t), 42)
 }
 
 // EnableSpokeClaimsTo makes a project a spoke of the given hub project, with
@@ -172,4 +173,24 @@ func AcquireLease(t *testing.T, env *testenv.Env, projectID int64, ref, holder s
 	})
 	require.NoError(t, err)
 	require.Equal(t, http.StatusOK, resp.StatusCode, string(resp.Body))
+}
+
+// FastFailCLIHubURL returns the address of a hub that refuses every request at
+// once.
+func FastFailCLIHubURL(t *testing.T) string {
+	t.Helper()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		hijacker, ok := w.(http.Hijacker)
+		if !ok {
+			http.Error(w, "hijacking unsupported", http.StatusInternalServerError)
+			return
+		}
+		conn, _, err := hijacker.Hijack()
+		if err != nil {
+			return
+		}
+		_ = conn.Close()
+	}))
+	t.Cleanup(srv.Close)
+	return srv.URL
 }

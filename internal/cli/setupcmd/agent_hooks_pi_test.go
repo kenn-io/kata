@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"go.kenn.io/kata/internal/cli/clitest"
+	"go.kenn.io/kata/internal/cli/realdaemon"
 )
 
 // These tests catch writing outside the selected native root, deleting an
@@ -632,7 +632,7 @@ func TestPiNativeRealKataTransport(t *testing.T) {
 	opts.Attention = true
 	opts.SourceSet = true
 	opts.Source = "contract '$;`.txt"
-	opts.Executable = clitest.KataTestBinary(t)
+	opts.Executable = realdaemon.KataTestBinary(t)
 	plan, err := planPiAgentHooks(opts, false)
 	if err != nil {
 		t.Fatal(err)

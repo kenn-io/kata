@@ -36,7 +36,7 @@ func TestE2E_InitWithAgents_ThenBeadsImport(t *testing.T) {
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "AGENTS.md"), //nolint:gosec // test fixture under TempDir
 		[]byte("# Agent guidance\n\nLegacy notes from the Beads era.\n"), 0o644))
 
-	clitest.InstallFakeBD(t)
+	realdaemon.InstallFakeBD(t)
 
 	realdaemon.RunCLI(t, env, dir, "init", "--with-agents")
 
@@ -63,7 +63,7 @@ func TestImportBeadsPromptsInitAndRetries(t *testing.T) {
 	dir := t.TempDir()
 	clitest.RunGit(t, dir, "init", "--quiet")
 	clitest.RunGit(t, dir, "remote", "add", "origin", "https://github.com/wesm/kata.git")
-	clitest.InstallFakeBD(t)
+	realdaemon.InstallFakeBD(t)
 
 	out, stderr, err := realdaemon.RunAtTerminal(t, env, dir, "y\n", "import", "--source-format", "beads", "--as", "importer")
 	require.NoError(t, err)
@@ -83,7 +83,7 @@ func TestImportBeadsInitializesWithSelectedProfileCredential(t *testing.T) {
 	t.Setenv("KATA_DSN", "")
 	t.Setenv("KATA_SERVER", "")
 	t.Setenv("KATA_AUTH_TOKEN", "personal-token")
-	clitest.InstallFakeBD(t)
+	realdaemon.InstallFakeBD(t)
 
 	uid := env.DB.InstanceUID()
 	require.NoError(t, os.WriteFile(filepath.Join(env.Home, "config.toml"),

@@ -15,6 +15,7 @@ import (
 
 	"go.kenn.io/kata/internal/agentsview"
 	"go.kenn.io/kata/internal/cli/clitest"
+	"go.kenn.io/kata/internal/cli/realdaemon"
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/cron"
 )
@@ -76,7 +77,7 @@ func TestAgentsViewDaemonStartupAndReloadLogs(t *testing.T) {
 	if testing.Short() {
 		t.Skip("runs an isolated daemon")
 	}
-	binary := clitest.KataTestBinary(t)
+	binary := realdaemon.KataTestBinary(t)
 	childEnv := daemonLifecycleEnvironment(t)
 	for _, tc := range []struct{ name, initial, startup string }{
 		{"off", "", "AgentsView usage: off"},

@@ -193,7 +193,7 @@ func TestCLIUseNeverStartsDaemon(t *testing.T) {
 		t.Setenv("KATA_HOME", t.TempDir())
 		t.Setenv("KATA_AUTH_TOKEN", "")
 		t.Setenv(hooks.HookVersionEnv, "")
-		t.Setenv("KATA_SERVER", "http://"+clitest.ClosedLoopbackAddr(t))
+		t.Setenv("KATA_SERVER", "http://"+realdaemon.ClosedLoopbackAddr(t))
 
 		_, err := realdaemon.RunCmdOutput(t, nil, "projects", "list")
 
@@ -212,7 +212,7 @@ func TestCLIUseNeverStartsDaemon(t *testing.T) {
 		t.Setenv(hooks.HookVersionEnv, "")
 		clitest.StubIsTTY(t, true)
 		cmd := clitest.FindCommand(t, "projects", "list")
-		cli.UseTarget.Store(&client.ResolvedDaemon{BaseURL: "http://" + clitest.ClosedLoopbackAddr(t)})
+		cli.UseTarget.Store(&client.ResolvedDaemon{BaseURL: "http://" + realdaemon.ClosedLoopbackAddr(t)})
 		t.Cleanup(func() { cli.UseTarget.Store(nil) })
 		var stdout, stderr bytes.Buffer
 		cmd.SetOut(&stdout)
@@ -230,7 +230,7 @@ func TestCLIUseNeverStartsDaemon(t *testing.T) {
 	})
 	t.Run("contract hook discovery", func(t *testing.T) {
 		t.Setenv("KATA_HOME", t.TempDir())
-		t.Setenv("KATA_SERVER", "http://"+clitest.ClosedLoopbackAddr(t))
+		t.Setenv("KATA_SERVER", "http://"+realdaemon.ClosedLoopbackAddr(t))
 		t.Setenv("KATA_AUTH_TOKEN", "")
 		output, stderr, err := realdaemon.RunCmdCapture(t, nil, "agent-contract-hook")
 		require.NoError(t, err)

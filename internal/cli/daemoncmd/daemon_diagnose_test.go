@@ -23,6 +23,7 @@ import (
 
 	"go.kenn.io/kata/internal/cli"
 	"go.kenn.io/kata/internal/cli/clitest"
+	"go.kenn.io/kata/internal/cli/realdaemon"
 	"go.kenn.io/kata/internal/client"
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/daemonruntime"
@@ -32,7 +33,7 @@ import (
 )
 
 func TestDaemonDiagnoseStoppedProfileReadOnly(t *testing.T) {
-	home, _, uid, projectUID := clitest.StoppedProfileCLI(t)
+	home, _, uid, projectUID := realdaemon.StoppedProfileCLI(t)
 	marker := filepath.Join(home, "kata.db.import.lock")
 	for _, mode := range []string{"--json", "--agent", ""} {
 		args := []string{"daemon", "diagnose"}
@@ -62,7 +63,7 @@ func TestDaemonDiagnoseStoppedProfileReadOnly(t *testing.T) {
 func TestDaemonDiagnoseReportsLivePrincipalCapabilities(t *testing.T) {
 	for _, writable := range []bool{false, true} {
 		t.Run(fmt.Sprint(writable), func(t *testing.T) {
-			home, _, uid, _ := clitest.StoppedProfileCLI(t)
+			home, _, uid, _ := realdaemon.StoppedProfileCLI(t)
 			require.NoError(t, os.WriteFile(filepath.Join(home, "config.toml"), []byte("[auth]\ntoken=\"profile-token\"\n"), 0600))
 			policy := "bootstrap"
 			if writable {
@@ -108,7 +109,7 @@ func TestDaemonDiagnoseReportsLivePrincipalCapabilities(t *testing.T) {
 }
 
 func TestDaemonDiagnoseRefusesWrongProjectRecovery(t *testing.T) {
-	home, _, _, _ := clitest.StoppedProfileCLI(t)
+	home, _, _, _ := realdaemon.StoppedProfileCLI(t)
 	out, _, err := clitest.ExecuteRootCapture(t, t.Context(), "daemon", "diagnose", "--expect-project-uid", "01HZZZZZZZZZZZZZZZZZZZZZ01", "--json")
 	require.NoError(t, err)
 	assertDiagnosticState(t, out, "wrong_project")
@@ -145,7 +146,7 @@ func TestDaemonDiagnoseNeverAcceptsAnUnverifiedProjectAssertion(t *testing.T) {
 }
 
 func TestDaemonDiagnoseUnknownLoopbackStaysPinned(t *testing.T) {
-	home, _, _, _ := clitest.StoppedProfileCLI(t)
+	home, _, _, _ := realdaemon.StoppedProfileCLI(t)
 	t.Setenv("KATA_SERVER", "http://127.0.0.1:1/secret-path?token=remote-secret")
 	out, _, err := clitest.ExecuteRootCapture(t, t.Context(), "daemon", "diagnose", "--json")
 	require.NoError(t, err)
@@ -159,7 +160,7 @@ func TestDaemonDiagnoseUnknownLoopbackStaysPinned(t *testing.T) {
 }
 
 func TestDaemonStatusSelectedProfileDoesNotReportPersonalReady(t *testing.T) {
-	home, _, _, _ := clitest.StoppedProfileCLI(t)
+	home, _, _, _ := realdaemon.StoppedProfileCLI(t)
 	personal := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = fmt.Fprintf(w, `{"ok":true,"service":"kata","version":%q,"pid":%d}`, version.Version, os.Getpid())
 	}))
@@ -182,7 +183,7 @@ func TestDaemonStatusSelectedProfileDoesNotReportPersonalReady(t *testing.T) {
 }
 
 func TestDaemonStatusHumanScopesCurrentHomeAbsenceWithReadyProfile(t *testing.T) {
-	home, _, uid, _ := clitest.StoppedProfileCLI(t)
+	home, _, uid, _ := realdaemon.StoppedProfileCLI(t)
 	require.NoError(t, os.WriteFile(filepath.Join(home, "config.toml"), []byte("[auth]\ntoken=\"profile-token\"\n"), 0o600))
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/api/v1/ping" {
@@ -208,7 +209,7 @@ func TestDaemonStatusHumanScopesCurrentHomeAbsenceWithReadyProfile(t *testing.T)
 }
 
 func TestDaemonStatusKeepsCurrentHomeListWhenSelectionIsInvalid(t *testing.T) {
-	_, _, _, _ = clitest.StoppedProfileCLI(t)
+	_, _, _, _ = realdaemon.StoppedProfileCLI(t)
 	t.Setenv("KATA_HOME", t.TempDir())
 	ns, err := daemonruntime.NewNamespace()
 	require.NoError(t, err)
@@ -255,7 +256,7 @@ func TestDaemonDiagnoseBoundsCurrentHomeStorageProbe(t *testing.T) {
 }
 
 func TestDaemonHomeCommandsRejectDaemonSelectorBeforeEffects(t *testing.T) {
-	home, _, _, _ := clitest.StoppedProfileCLI(t)
+	home, _, _, _ := realdaemon.StoppedProfileCLI(t)
 	for _, command := range []string{"start", "stop", "restart", "reload", "logs"} {
 		_, _, err := clitest.ExecuteRootCapture(t, t.Context(), "--daemon", "work", "daemon", command)
 		require.Error(t, err)
@@ -266,7 +267,7 @@ func TestDaemonHomeCommandsRejectDaemonSelectorBeforeEffects(t *testing.T) {
 }
 
 func TestDaemonDiagnoseMissingProfileStorage(t *testing.T) {
-	home, _, _, _ := clitest.StoppedProfileCLI(t)
+	home, _, _, _ := realdaemon.StoppedProfileCLI(t)
 	require.NoError(t, os.Remove(filepath.Join(home, "kata.db")))
 	out, _, err := clitest.ExecuteRootCapture(t, t.Context(), "daemon", "diagnose", "--json")
 	require.NoError(t, err)
@@ -283,7 +284,7 @@ func assertDiagnosticState(t *testing.T, body, state string) {
 }
 
 func TestDaemonLocateStoppedProfileDoesNotStart(t *testing.T) {
-	home, _, _, _ := clitest.StoppedProfileCLI(t)
+	home, _, _, _ := realdaemon.StoppedProfileCLI(t)
 	_, _, err := clitest.ExecuteRootCapture(t, t.Context(), "daemon", "locate", "--json")
 	require.Error(t, err)
 	var target *cli.Error
@@ -294,7 +295,7 @@ func TestDaemonLocateStoppedProfileDoesNotStart(t *testing.T) {
 }
 
 func TestHealthSelectedProfileDoesNotUsePersonalRuntime(t *testing.T) {
-	home, _, _, _ := clitest.StoppedProfileCLI(t)
+	home, _, _, _ := realdaemon.StoppedProfileCLI(t)
 	personal := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/api/v1/ping" {
 			_, _ = fmt.Fprintf(w, `{"ok":true,"service":"kata","version":%q,"pid":%d}`, version.Version, os.Getpid())
@@ -346,7 +347,7 @@ func TestDaemonStatusEmptyHomeDoesNotInitialize(t *testing.T) {
 }
 
 func TestHealthReadyProfileIncludesSelectedIdentity(t *testing.T) {
-	home, _, uid, _ := clitest.StoppedProfileCLI(t)
+	home, _, uid, _ := realdaemon.StoppedProfileCLI(t)
 	require.NoError(t, os.WriteFile(filepath.Join(home, "config.toml"), []byte("[auth]\ntoken = \"work-token\"\n"), 0600))
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
@@ -392,7 +393,7 @@ func TestHealthReadyProfileIncludesSelectedIdentity(t *testing.T) {
 }
 
 func TestDaemonDiagnoseWrongDatabaseRetainsObservedUID(t *testing.T) {
-	home, _, observed, _ := clitest.StoppedProfileCLI(t)
+	home, _, observed, _ := realdaemon.StoppedProfileCLI(t)
 	//nolint:gosec // KATA_HOME is the fixture temporary home.
 	require.NoError(t, os.WriteFile(filepath.Join(os.Getenv("KATA_HOME"), "config.toml"), []byte(fmt.Sprintf(`[[daemon]]
 name = "work"
@@ -413,7 +414,7 @@ instance_uid = "01HZZZZZZZZZZZZZZZZZZZZZ01"
 }
 
 func TestDaemonDiagnoseMissingProjectDoesNotCreate(t *testing.T) {
-	home, workspace, _, _ := clitest.StoppedProfileCLI(t)
+	home, workspace, _, _ := realdaemon.StoppedProfileCLI(t)
 	require.NoError(t, os.WriteFile(filepath.Join(workspace, ".kata.toml"), []byte("version = 1\n[project]\nname = \"missing-project\"\n"), 0600))
 	out, _, err := clitest.ExecuteRootCapture(t, t.Context(), "daemon", "diagnose", "--json")
 	require.NoError(t, err)
@@ -436,7 +437,7 @@ func TestDaemonDiagnoseMissingProjectDoesNotCreate(t *testing.T) {
 }
 
 func TestDaemonDiagnoseProjectReadFailureIsUnreadableStorage(t *testing.T) {
-	home, _, _, _ := clitest.StoppedProfileCLI(t)
+	home, _, _, _ := realdaemon.StoppedProfileCLI(t)
 	store, err := sqlitestore.Open(t.Context(), filepath.Join(home, "kata.db"))
 	require.NoError(t, err)
 	_, err = store.ExecContext(t.Context(), "ALTER TABLE projects RENAME TO unavailable_projects")
@@ -449,7 +450,7 @@ func TestDaemonDiagnoseProjectReadFailureIsUnreadableStorage(t *testing.T) {
 }
 
 func TestDaemonDiagnoseUnsupportedSchemaCannotRecover(t *testing.T) {
-	home, _, _, _ := clitest.StoppedProfileCLI(t)
+	home, _, _, _ := realdaemon.StoppedProfileCLI(t)
 	store, err := sqlitestore.Open(t.Context(), filepath.Join(home, "kata.db"))
 	require.NoError(t, err)
 	_, err = store.ExecContext(t.Context(), "UPDATE meta SET value=? WHERE key='schema_version'", fmt.Sprint(db.CurrentSchemaVersion()+1))
@@ -561,7 +562,7 @@ func TestHealthRespondingUnhealthyRemote(t *testing.T) {
 }
 
 func TestDaemonDiagnoseLiveVersionMismatchDoesNotStop(t *testing.T) {
-	home, _, uid, _ := clitest.StoppedProfileCLI(t)
+	home, _, uid, _ := realdaemon.StoppedProfileCLI(t)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/api/v1/instance" {
 			_, _ = fmt.Fprintf(w, `{"instance_uid":%q}`, uid)
@@ -587,7 +588,7 @@ func TestDaemonDiagnoseLiveVersionMismatchDoesNotStop(t *testing.T) {
 }
 
 func TestDaemonDiagnoseWrongLiveDatabaseReportsLiveUID(t *testing.T) {
-	home, _, _, _ := clitest.StoppedProfileCLI(t)
+	home, _, _, _ := realdaemon.StoppedProfileCLI(t)
 	observed := "01HZZZZZZZZZZZZZZZZZZZZZ01"
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/api/v1/instance" {
@@ -633,7 +634,7 @@ func TestDaemonInspectionDoesNotRepairCurrentHomeRuntimePermissions(t *testing.T
 }
 
 func TestLocalProfileLocateRetainsConfiguredSource(t *testing.T) {
-	home, _, uid, _ := clitest.StoppedProfileCLI(t)
+	home, _, uid, _ := realdaemon.StoppedProfileCLI(t)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/api/v1/ping" {
 			_, _ = fmt.Fprintf(w, `{"ok":true,"service":"kata","version":%q,"pid":%d}`, version.Version, os.Getpid())
@@ -688,7 +689,7 @@ func TestDaemonLocateDoesNotRequireCurrentHomeStorage(t *testing.T) {
 			} else {
 				require.NoError(t, os.WriteFile(filepath.Join(home, "kata.db"), []byte("not a sqlite database"), 0600))
 			}
-			addr, cleanup := clitest.PipeServer(t)
+			addr, cleanup := realdaemon.PipeServer(t)
 			t.Cleanup(cleanup)
 			require.NoError(t, clitest.WriteRuntimeFor(home, addr))
 			out, _, err := clitest.ExecuteRootCapture(t, t.Context(), "daemon", "locate", "--json")
@@ -723,7 +724,7 @@ func TestDaemonDefaultVersionDifferenceIsInformational(t *testing.T) {
 }
 
 func TestDaemonSelectionErrorExplainsRoutingFailure(t *testing.T) {
-	clitest.StoppedProfileCLI(t)
+	realdaemon.StoppedProfileCLI(t)
 	t.Setenv("KATA_HOME", t.TempDir())
 	for _, mode := range []string{"--json", "--agent", "--format=human"} {
 		out, _, err := clitest.ExecuteRootCapture(t, t.Context(), "daemon", "diagnose", mode)
@@ -741,7 +742,7 @@ func TestDaemonSelectionErrorExplainsRoutingFailure(t *testing.T) {
 }
 
 func TestDaemonDiagnoseFederationReadFailureIsUnreadableStorage(t *testing.T) {
-	home, _, _, _ := clitest.StoppedProfileCLI(t)
+	home, _, _, _ := realdaemon.StoppedProfileCLI(t)
 	store, err := sqlitestore.Open(t.Context(), filepath.Join(home, "kata.db"))
 	require.NoError(t, err)
 	_, err = store.ExecContext(t.Context(), "ALTER TABLE federation_bindings RENAME TO unavailable_bindings")
@@ -754,7 +755,7 @@ func TestDaemonDiagnoseFederationReadFailureIsUnreadableStorage(t *testing.T) {
 }
 
 func TestDaemonRunningProfileDoesNotRequireProject(t *testing.T) {
-	home, workspace, uid, _ := clitest.StoppedProfileCLI(t)
+	home, workspace, uid, _ := realdaemon.StoppedProfileCLI(t)
 	require.NoError(t, os.WriteFile(filepath.Join(workspace, ".kata.toml"), []byte("version=1\n[project]\nname=\"missing-project\"\n"), 0600))
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/api/v1/ping" {
@@ -788,7 +789,7 @@ func TestDaemonRunningProfileDoesNotRequireProject(t *testing.T) {
 // service manager restarts it. Recover must wait through that gap once the
 // storage, schema, and project checks pass.
 func TestDaemonRecoverWaitsThroughSupervisedRestartGap(t *testing.T) {
-	home, _, uid, _ := clitest.StoppedProfileCLI(t)
+	home, _, uid, _ := realdaemon.StoppedProfileCLI(t)
 	var pings atomic.Int32
 	supervisedProfileDaemon(t, home, uid, func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/api/v1/ping" {
@@ -809,7 +810,7 @@ func TestDaemonRecoverWaitsThroughSupervisedRestartGap(t *testing.T) {
 
 // Waiting through a restart gap must not hide a credential failure.
 func TestDaemonRecoverRejectsSupervisedAuthFailureWithoutWaiting(t *testing.T) {
-	home, _, uid, _ := clitest.StoppedProfileCLI(t)
+	home, _, uid, _ := realdaemon.StoppedProfileCLI(t)
 	supervisedProfileDaemon(t, home, uid, func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/api/v1/ping" {
 			_, _ = fmt.Fprintf(w, `{"ok":true,"service":"kata","version":%q,"pid":%d}`, version.Version, os.Getpid())
@@ -853,7 +854,7 @@ func TestDaemonDiagnoseSecondPing(t *testing.T) {
 			home := ""
 			uid := ""
 			if tc.profile {
-				home, _, uid, _ = clitest.StoppedProfileCLI(t)
+				home, _, uid, _ = realdaemon.StoppedProfileCLI(t)
 			} else {
 				home = clitest.SetupKataEnv(t)
 			}
@@ -925,7 +926,7 @@ func TestDaemonDiagnoseSecondPing(t *testing.T) {
 }
 
 func TestDaemonDiagnoseStorageBusy(t *testing.T) {
-	home, _, _, _ := clitest.StoppedProfileCLI(t)
+	home, _, _, _ := realdaemon.StoppedProfileCLI(t)
 	path := filepath.Join(home, "kata.db")
 	store, err := sqlitestore.Open(t.Context(), path)
 	require.NoError(t, err)
@@ -963,7 +964,7 @@ func TestDaemonDiagnoseStorageBusy(t *testing.T) {
 }
 
 func TestDaemonDiagnoseMissingSymlinkTargetStorageBusy(t *testing.T) {
-	home, _, _, _ := clitest.StoppedProfileCLI(t)
+	home, _, _, _ := realdaemon.StoppedProfileCLI(t)
 	path := filepath.Join(home, "kata.db")
 	target := filepath.Join(t.TempDir(), "kata.db")
 	require.NoError(t, os.Remove(path))
@@ -1023,7 +1024,7 @@ func TestDaemonDiagnoseUpgradeBeginsDuringDiscovery(t *testing.T) {
 		t.Run(fmt.Sprintf("profile=%t/unreachable=%t", tc.profile, tc.unreachable), func(t *testing.T) {
 			var home, uid string
 			if tc.profile {
-				home, _, uid, _ = clitest.StoppedProfileCLI(t)
+				home, _, uid, _ = realdaemon.StoppedProfileCLI(t)
 			} else {
 				home = clitest.SetupKataEnv(t)
 				t.Setenv("KATA_DSN", "")
@@ -1074,7 +1075,7 @@ func TestDaemonDiagnoseUpgradeBeginsDuringDiscovery(t *testing.T) {
 }
 
 func TestDaemonDiagnoseIgnoresOtherDatabaseCutover(t *testing.T) {
-	clitest.StoppedProfileCLI(t)
+	realdaemon.StoppedProfileCLI(t)
 	path, err := config.KataDSN(t.Context())
 	require.NoError(t, err)
 	store, err := sqlitestore.Open(t.Context(), path)

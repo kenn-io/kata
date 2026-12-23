@@ -1052,7 +1052,7 @@ token = "hub-token"
 `), 0600))
 			address := strings.TrimPrefix(spoke.URL, "http://")
 			if network == "unix" {
-				socket, _ := clitest.UnixConsumerEndpoint(t, spoke.URL)
+				socket, _ := realdaemon.UnixConsumerEndpoint(t, spoke.URL)
 				address = "unix://" + socket
 			}
 			require.NoError(t, clitest.WriteRuntimeFor(clientHome, address))
@@ -3628,7 +3628,7 @@ func TestFederationEnrollCLISignedJoinBindsSpoke(t *testing.T) {
 	if _, err := exec.LookPath("sh"); err != nil {
 		t.Skip("shell command requires a POSIX shell")
 	}
-	binary := clitest.KataTestBinary(t)
+	binary := realdaemon.KataTestBinary(t)
 	t.Setenv("KATA_AUTH_TOKEN", "admin-token")
 	t.Setenv("TEST_HUB_TOKEN", "admin-token")
 	var hubServer *httpd.Server
@@ -3638,7 +3638,7 @@ func TestFederationEnrollCLISignedJoinBindsSpoke(t *testing.T) {
 	base := "https://" + external.Listener.Addr().String()
 	const keyID = "spoke'$HOME"
 	verifier, key := testenv.FederationSigning(t, base, keyID)
-	hubDB := clitest.OpenKataTestDB(t, filepath.Join(t.TempDir(), "hub.db"))
+	hubDB := realdaemon.OpenKataTestDB(t, filepath.Join(t.TempDir(), "hub.db"))
 	t.Cleanup(func() { require.NoError(t, hubDB.Close()) })
 	hubServer = daemon.NewServer(httpd.Config{DB: hubDB, FederationSigningRequired: true, FederationSigning: verifier, Auth: config.AuthConfig{Token: "admin-token"}})
 	t.Cleanup(func() { require.NoError(t, hubServer.Close()) })

@@ -1,14 +1,19 @@
-package clitest
+package realdaemon
 
 import (
+	"context"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"sync"
 	"testing"
 
 	"github.com/stretchr/testify/require"
+
+	"go.kenn.io/kata/internal/cli/clitest"
 )
 
 // InstallFakeBD puts a fake bd program first on PATH. It skips the test on
@@ -91,4 +96,35 @@ func cleanupExternalFixtures() error {
 		return nil
 	}
 	return os.RemoveAll(externalFixtures.dir)
+}
+
+// useSelectedNode puts the Node executable a version manager selects first
+// on PATH. The tests run Node under a temporary HOME, where the manager's
+// shim can no longer find its own configuration. Without Node on PATH the
+// tests that need it skip.
+func useSelectedNode() error {
+	output, err := exec.CommandContext(context.Background(), "node", "-p", "process.execPath").Output()
+	if err != nil {
+		return nil
+	}
+	executable := strings.TrimSpace(string(output))
+	if !filepath.IsAbs(executable) {
+		return nil
+	}
+	return os.Setenv("PATH", filepath.Dir(executable)+string(os.PathListSeparator)+os.Getenv("PATH"))
+}
+
+// RunTests is clitest.RunTests for a package whose tests start Node
+// or a program that TestBinary builds.
+func RunTests(m *testing.M) int {
+	if err := useSelectedNode(); err != nil {
+		fmt.Fprintf(os.Stderr, "select test Node executable: %v\n", err)
+		return 1
+	}
+	code := clitest.RunTests(m)
+	if err := cleanupExternalFixtures(); err != nil {
+		fmt.Fprintf(os.Stderr, "remove external test fixtures: %v\n", err)
+		code = 1
+	}
+	return code
 }

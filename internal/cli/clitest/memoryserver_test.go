@@ -43,3 +43,19 @@ func TestMemoryServerRunsNoHandlerAfterClose(t *testing.T) {
 	s.server.Handler.ServeHTTP(httptest.NewRecorder(), httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil))
 	assert.False(t, ran.Load())
 }
+
+// A test can start the server first and run only the command with a fake clock.
+func TestMemoryServerAnswersARequestWithAFakeClock(t *testing.T) {
+	s := NewMemoryServer(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Connection", "close")
+		w.WriteHeader(http.StatusAccepted)
+	}))
+	synctest.Test(t, func(t *testing.T) {
+		req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, s.URL, nil)
+		require.NoError(t, err)
+		resp, err := s.Client().Do(req)
+		require.NoError(t, err)
+		require.NoError(t, resp.Body.Close())
+		assert.Equal(t, http.StatusAccepted, resp.StatusCode)
+	})
+}

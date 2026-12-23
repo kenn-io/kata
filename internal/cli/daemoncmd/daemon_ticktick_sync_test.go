@@ -15,7 +15,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"go.kenn.io/kata/internal/cli/clitest"
+	"go.kenn.io/kata/internal/cli/realdaemon"
 	"go.kenn.io/kata/internal/daemon"
 	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
@@ -81,7 +81,7 @@ func ticktickRuntimePost(ctx context.Context, id int64, action string, body io.R
 func TestDaemonTickTickScheduledProgress(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
-	store := newRuntimeNotionRecordingStore(clitest.OpenKataTestDB(t, filepath.Join(t.TempDir(), "runtime.db")), make(chan db.IssueSyncStatus, 1))
+	store := newRuntimeNotionRecordingStore(realdaemon.OpenKataTestDB(t, filepath.Join(t.TempDir(), "runtime.db")), make(chan db.IssueSyncStatus, 1))
 	defer func() { require.NoError(t, store.Close()) }()
 	p, err := store.CreateProject(ctx, "example-project")
 	require.NoError(t, err)

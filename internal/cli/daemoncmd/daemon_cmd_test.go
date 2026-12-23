@@ -130,7 +130,7 @@ func TestDaemonStatusReadinessExit(t *testing.T) {
 				t.Setenv("KATA_DSN", "")
 				t.Setenv("KATA_SERVER", "")
 				if ready {
-					addr, cleanup := clitest.PipeServer(t)
+					addr, cleanup := realdaemon.PipeServer(t)
 					t.Cleanup(cleanup)
 					t.Setenv("KATA_SERVER", "http://"+addr)
 				}
@@ -186,7 +186,7 @@ func TestDaemonStatusMalformedServerURLExitsInternal(t *testing.T) {
 func TestDaemonLocate_JSONReportsConfiguredRemoteWithoutSecrets(t *testing.T) {
 	clitest.ResetFlags(t)
 	clitest.SetupKataEnv(t)
-	addr, cleanup := clitest.PipeServer(t)
+	addr, cleanup := realdaemon.PipeServer(t)
 	t.Cleanup(cleanup)
 	t.Setenv("KATA_SERVER", "http://"+addr)
 	t.Setenv("KATA_AUTH_TOKEN", "secret-that-must-not-be-emitted")
@@ -216,7 +216,7 @@ func TestDaemonLocate_JSONReportsConfiguredRemoteWithoutSecrets(t *testing.T) {
 func TestDaemonLocate_JSONReportsNamedRemoteWithoutCatalogToken(t *testing.T) {
 	clitest.ResetFlags(t)
 	home := clitest.SetupKataEnv(t)
-	addr, cleanup := clitest.PipeServer(t)
+	addr, cleanup := realdaemon.PipeServer(t)
 	t.Cleanup(cleanup)
 	t.Setenv("KATA_EXAMPLE_REMOTE_TOKEN", "catalog-secret-that-must-not-be-emitted")
 	require.NoError(t, os.WriteFile(filepath.Join(home, "config.toml"), []byte(fmt.Sprintf(`
@@ -244,7 +244,7 @@ func TestDaemonLocate_JSONReportsNamedLocalEntryAsDaemonFlag(t *testing.T) {
 	clitest.ResetFlags(t)
 	home := clitest.SetupKataEnv(t)
 	t.Setenv("KATA_SERVER", "")
-	addr, cleanup := clitest.PipeServer(t)
+	addr, cleanup := realdaemon.PipeServer(t)
 	t.Cleanup(cleanup)
 	require.NoError(t, clitest.WriteRuntimeFor(home, addr))
 	require.NoError(t, os.WriteFile(filepath.Join(home, "config.toml"), []byte(`
@@ -267,7 +267,7 @@ func TestDaemonLocate_JSONReportsBlankDaemonFlagAsDaemonFlag(t *testing.T) {
 	clitest.ResetFlags(t)
 	home := clitest.SetupKataEnv(t)
 	t.Setenv("KATA_SERVER", "")
-	addr, cleanup := clitest.PipeServer(t)
+	addr, cleanup := realdaemon.PipeServer(t)
 	t.Cleanup(cleanup)
 	require.NoError(t, clitest.WriteRuntimeFor(home, addr))
 
@@ -283,7 +283,7 @@ func TestDaemonLocate_JSONReportsBlankDaemonFlagAsDaemonFlag(t *testing.T) {
 func TestDaemonLocate_JSONReportsActiveRemoteWithoutResolvingCatalogToken(t *testing.T) {
 	clitest.ResetFlags(t)
 	home := clitest.SetupKataEnv(t)
-	addr, cleanup := clitest.PipeServer(t)
+	addr, cleanup := realdaemon.PipeServer(t)
 	t.Cleanup(cleanup)
 	t.Setenv("KATA_MISSING_REMOTE_TOKEN", "")
 	require.NoError(t, os.WriteFile(filepath.Join(home, "config.toml"), []byte(fmt.Sprintf(`
@@ -351,7 +351,7 @@ func TestDaemonLocate_JSONReportsLocalTCPConfigAddress(t *testing.T) {
 	clitest.ResetFlags(t)
 	home := clitest.SetupKataEnv(t)
 	t.Setenv("KATA_SERVER", "")
-	addr, cleanup := clitest.PipeServer(t)
+	addr, cleanup := realdaemon.PipeServer(t)
 	t.Cleanup(cleanup)
 	require.NoError(t, clitest.WriteRuntimeFor(home, addr))
 
@@ -418,7 +418,7 @@ func TestDaemonLocate_JSONReportsLocalUnixConfigAddress(t *testing.T) {
 func TestDaemonLocate_HumanAndAgentOutput(t *testing.T) {
 	clitest.ResetFlags(t)
 	clitest.SetupKataEnv(t)
-	addr, cleanup := clitest.PipeServer(t)
+	addr, cleanup := realdaemon.PipeServer(t)
 	t.Cleanup(cleanup)
 	t.Setenv("KATA_SERVER", "http://"+addr)
 
@@ -2297,7 +2297,7 @@ func TestDaemonStart_FlagWinsOverConfigFile(t *testing.T) {
 
 func TestNewDaemonTelemetryReporterUsesInstanceUID(t *testing.T) {
 	tmp := t.TempDir()
-	store := clitest.OpenKataTestDB(t, filepath.Join(tmp, "kata.db"))
+	store := realdaemon.OpenKataTestDB(t, filepath.Join(tmp, "kata.db"))
 	defer func() { _ = store.Close() }()
 
 	var got telemetry.Options
@@ -2322,11 +2322,11 @@ func TestNewDaemonTelemetryReporterUsesInstanceUID(t *testing.T) {
 
 func TestNewDaemonTelemetryReporterSendsUnstampedInstanceWithoutAge(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "kata.db")
-	store := clitest.OpenKataTestDB(t, path)
+	store := realdaemon.OpenKataTestDB(t, path)
 	_, err := store.ExecContext(t.Context(), `DELETE FROM meta WHERE key=?`, db.MetaKeyInstanceCreatedAt)
 	require.NoError(t, err)
 	require.NoError(t, store.Close())
-	store = clitest.OpenKataTestDB(t, path)
+	store = realdaemon.OpenKataTestDB(t, path)
 	defer func() { _ = store.Close() }()
 
 	var got telemetry.Options
@@ -2344,7 +2344,7 @@ func TestNewDaemonTelemetryReporterSendsUnstampedInstanceWithoutAge(t *testing.T
 }
 
 func TestNewDaemonTelemetryReporterSendsWithoutAgeWhenCreationTimeUnreadable(t *testing.T) {
-	store := clitest.OpenKataTestDB(t, filepath.Join(t.TempDir(), "kata.db"))
+	store := realdaemon.OpenKataTestDB(t, filepath.Join(t.TempDir(), "kata.db"))
 	defer func() { _ = store.Close() }()
 	_, err := store.ExecContext(t.Context(), `UPDATE meta SET value='not-a-time' WHERE key=?`, db.MetaKeyInstanceCreatedAt)
 	require.NoError(t, err)
@@ -2368,7 +2368,7 @@ func TestNewDaemonTelemetryReporterSendsWithoutAgeWhenCreationTimeUnreadable(t *
 
 func TestDaemonTelemetryProducersIncludeProjectCount(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		store := clitest.OpenKataTestDB(t, filepath.Join(t.TempDir(), "kata.db"))
+		store := realdaemon.OpenKataTestDB(t, filepath.Join(t.TempDir(), "kata.db"))
 		defer func() { _ = store.Close() }()
 		for i := range 37 {
 			_, err := store.CreateProject(t.Context(), fmt.Sprintf("example-project-%d", i))
@@ -2621,7 +2621,7 @@ private_key_path = "/secure/example.pem"
 func TestDaemonStartGitHubSyncRunnerCreatesOneRunnerWithDaemonDBAndFetcher(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		t.Setenv("KATA_GITHUB_SYNC_INTERVAL_MS", "25")
-		store := clitest.OpenKataTestDB(t, filepath.Join(t.TempDir(), "kata.db"))
+		store := realdaemon.OpenKataTestDB(t, filepath.Join(t.TempDir(), "kata.db"))
 		defer func() { _ = store.Close() }()
 		fetcher := &daemonGitHubSyncFetcher{}
 		bcast := httpd.NewEventBroadcaster()
@@ -2659,7 +2659,7 @@ func TestDaemonStartGitHubSyncRunnerCreatesOneRunnerWithDaemonDBAndFetcher(t *te
 func TestDaemonStartGitHubSyncRunnerNilFetcherUsesHTTPFetcher(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		t.Setenv("KATA_GITHUB_SYNC_INTERVAL_MS", "25")
-		store := clitest.OpenKataTestDB(t, filepath.Join(t.TempDir(), "kata.db"))
+		store := realdaemon.OpenKataTestDB(t, filepath.Join(t.TempDir(), "kata.db"))
 		defer func() { _ = store.Close() }()
 		runner := &recordingGitHubSyncDaemonRunner{runCalled: make(chan struct{})}
 		var configs []githubsync.RunnerConfig
@@ -3019,7 +3019,7 @@ func TestEnsureDaemon_ReturnsExistingURL(t *testing.T) {
 	}
 	tmp := clitest.SetupKataEnv(t)
 
-	addr, cleanup := clitest.PipeServer(t)
+	addr, cleanup := realdaemon.PipeServer(t)
 	t.Cleanup(cleanup)
 	require.NoError(t, clitest.WriteRuntimeFor(tmp, addr))
 
@@ -3053,7 +3053,7 @@ func (r *recordingGitHubSyncDaemonRunner) wasRun() bool {
 
 func newDaemonGitHubSyncStore(t *testing.T) (*sqlitestore.Store, db.Project, db.IssueSyncBinding) {
 	t.Helper()
-	store := clitest.OpenKataTestDB(t, filepath.Join(t.TempDir(), "kata.db"))
+	store := realdaemon.OpenKataTestDB(t, filepath.Join(t.TempDir(), "kata.db"))
 	t.Cleanup(func() { _ = store.Close() })
 	ctx := t.Context()
 	project, err := store.CreateProject(ctx, "spoke-project")
@@ -3542,7 +3542,7 @@ func TestDaemonWithoutConnectorsStartsExternalRootRunnerForDurableBindings(t *te
 	t.Cleanup(func() { newTelemetryReporter = originalTelemetry })
 
 	dbPath := filepath.Join(home, "kata.db")
-	seed := clitest.OpenKataTestDB(t, dbPath)
+	seed := realdaemon.OpenKataTestDB(t, dbPath)
 	project, err := seed.CreateProject(t.Context(), "example-project")
 	require.NoError(t, err)
 	issue, _, err := seed.CreateIssue(t.Context(), db.CreateIssueParams{
@@ -3581,7 +3581,7 @@ func TestDaemonWithoutConnectorsStartsExternalRootRunnerForDurableBindings(t *te
 		return statErr == nil
 	}, 3*time.Second, 10*time.Millisecond)
 
-	inspect := clitest.OpenKataTestDB(t, dbPath)
+	inspect := realdaemon.OpenKataTestDB(t, dbPath)
 	t.Cleanup(func() { require.NoError(t, inspect.Close()) })
 	require.Eventually(t, func() bool {
 		stored, readErr := inspect.ExternalRootBindingByID(t.Context(), binding.ID)
@@ -3653,7 +3653,7 @@ command = %q
 func TestDaemonGitHubSyncProgressTrackerReachesScheduledRunner(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		t.Setenv("KATA_GITHUB_SYNC_INTERVAL_MS", "25")
-		store := clitest.OpenKataTestDB(t, filepath.Join(t.TempDir(), "kata.db"))
+		store := realdaemon.OpenKataTestDB(t, filepath.Join(t.TempDir(), "kata.db"))
 		defer func() { _ = store.Close() }()
 		fetcher := &daemonGitHubSyncFetcher{}
 		runner := &recordingGitHubSyncDaemonRunner{runCalled: make(chan struct{})}
@@ -3689,7 +3689,7 @@ func TestDaemonGitHubSyncProgressTrackerReachesScheduledRunner(t *testing.T) {
 func TestDaemonNotionScheduledProgress(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
-	store := newRuntimeNotionRecordingStore(clitest.OpenKataTestDB(t, filepath.Join(t.TempDir(), "runtime.db")), make(chan db.IssueSyncStatus, 1))
+	store := newRuntimeNotionRecordingStore(realdaemon.OpenKataTestDB(t, filepath.Join(t.TempDir(), "runtime.db")), make(chan db.IssueSyncStatus, 1))
 	defer func() { require.NoError(t, store.Close()) }()
 	project, err := store.CreateProject(ctx, "example-project")
 	require.NoError(t, err)
@@ -3768,7 +3768,7 @@ func TestDaemonNotionScheduledProgress(t *testing.T) {
 	}
 }
 func TestDaemonNotionScheduledFactorySharesDependencies(t *testing.T) {
-	store := clitest.OpenKataTestDB(t, filepath.Join(t.TempDir(), "runtime.db"))
+	store := realdaemon.OpenKataTestDB(t, filepath.Join(t.TempDir(), "runtime.db"))
 	defer func() { require.NoError(t, store.Close()) }()
 	fetcher := newRuntimeNotionFetcher()
 	tracker := issuesync.NewProgressTracker()
@@ -3883,7 +3883,7 @@ func waitRuntimeNotion(t *testing.T, started <-chan struct{}) {
 func TestNotionWorkerDrainAndShutdown(t *testing.T) {
 	t.Run("admitted events fork during drain", func(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
-			store := clitest.OpenKataTestDB(t, filepath.Join(t.TempDir(), "runtime.db"))
+			store := realdaemon.OpenKataTestDB(t, filepath.Join(t.TempDir(), "runtime.db"))
 			defer func() { require.NoError(t, store.Close()) }()
 			ctx, cancel := context.WithCancel(t.Context())
 			workers := NewDaemonWorkerGroup()
@@ -3932,7 +3932,7 @@ func TestNotionWorkerDrainAndShutdown(t *testing.T) {
 		})
 	})
 	t.Run("Retry-After canceled by shutdown", func(t *testing.T) {
-		store := clitest.OpenKataTestDB(t, filepath.Join(t.TempDir(), "runtime.db"))
+		store := realdaemon.OpenKataTestDB(t, filepath.Join(t.TempDir(), "runtime.db"))
 		defer func() { require.NoError(t, store.Close()) }()
 		ctx, cancel := context.WithCancel(t.Context())
 		workers := NewDaemonWorkerGroup()
@@ -4151,7 +4151,7 @@ func TestDaemonWiresSetupFinished(t *testing.T) {
 	home := clitest.SetupKataEnv(t)
 	t.Setenv("PORT", "")
 	t.Setenv(daemonruntime.AutoStartMarkerEnv, "1")
-	store := clitest.OpenKataTestDB(t, filepath.Join(home, "kata.db"))
+	store := realdaemon.OpenKataTestDB(t, filepath.Join(home, "kata.db"))
 	project, err := store.CreateProject(t.Context(), "example-project")
 	require.NoError(t, err)
 	_, _, err = store.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: project.ID, Title: "First issue", Author: "tester"})
@@ -4201,7 +4201,7 @@ func writeUnknownRuntimePID(t *testing.T, pid int) string {
 	path, err := (kitdaemon.RuntimeStore{Dir: ns.DataDir}).Write(kitdaemon.RuntimeRecord{
 		PID: pid, ProcessIdentityV2: "unverifiable", StartedAt: time.Now().UTC(),
 		// Discovery probes this record, so name an address nothing listens on.
-		Network: "tcp", Address: clitest.ClosedLoopbackAddr(t),
+		Network: "tcp", Address: realdaemon.ClosedLoopbackAddr(t),
 	})
 	require.NoError(t, err)
 	return path
@@ -4365,7 +4365,7 @@ func TestDaemonDefersEmbeddingReconcilerAndTelemetryUntilReady(t *testing.T) {
 	t.Setenv("PORT", "")
 	t.Setenv("KATA_AUTH_TOKEN", "")
 
-	store := clitest.OpenKataTestDB(t, filepath.Join(home, "kata.db"))
+	store := realdaemon.OpenKataTestDB(t, filepath.Join(home, "kata.db"))
 	project, err := store.CreateProject(t.Context(), "example-project")
 	require.NoError(t, err)
 	_, _, err = store.CreateIssue(t.Context(), db.CreateIssueParams{
@@ -4456,7 +4456,7 @@ func TestSetupHooksDefersPrunerSeedUntilExplicitCall(t *testing.T) {
 		t.Skip("shell hook fixture requires POSIX /bin/sh")
 	}
 	home := clitest.SetupKataEnv(t)
-	store := clitest.OpenKataTestDB(t, filepath.Join(home, "kata.db"))
+	store := realdaemon.OpenKataTestDB(t, filepath.Join(home, "kata.db"))
 	t.Cleanup(func() { require.NoError(t, store.Close()) })
 
 	const dbHash = "deferhook01"
@@ -4524,7 +4524,7 @@ func TestSetupHooksDropsConfiguredSession(t *testing.T) {
 	require.NoError(t, os.WriteFile(path, fmt.Appendf(nil, "[[hook]]\nevent = \"issue.created\"\ncommand = %q\nworking_dir = %q\n", script, home), 0o600))
 	loaded, err := hooks.LoadStartup(path)
 	require.NoError(t, err)
-	store := clitest.OpenKataTestDB(t, filepath.Join(home, "kata.db"))
+	store := realdaemon.OpenKataTestDB(t, filepath.Join(home, "kata.db"))
 	t.Cleanup(func() { require.NoError(t, store.Close()) })
 	disp, _, err := setupHooks(store, "sessionhook", home, loaded, nil, os.Environ(), io.Discard)
 	require.NoError(t, err)

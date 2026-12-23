@@ -21,7 +21,7 @@ import (
 func TestImportAsStandaloneDetachesCopyOnSQLiteAndPostgres(t *testing.T) {
 	home := clitest.SetupKataEnv(t)
 	ctx := t.Context()
-	source := clitest.OpenKataTestDB(t, filepath.Join(home, "source.db"))
+	source := realdaemon.OpenKataTestDB(t, filepath.Join(home, "source.db"))
 	t.Cleanup(func() { require.NoError(t, source.Close()) })
 	project, err := source.CreateProject(ctx, "hub-project")
 	require.NoError(t, err)

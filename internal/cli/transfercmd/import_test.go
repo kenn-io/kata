@@ -38,7 +38,7 @@ func TestImportCreatesTargetDB(t *testing.T) {
 	out, err := realdaemon.RunCmdOutput(t, nil, "import", "--input", input, "--target", target)
 	require.NoError(t, err)
 
-	d := clitest.OpenKataTestDB(t, target)
+	d := realdaemon.OpenKataTestDB(t, target)
 	t.Cleanup(func() { _ = d.Close() })
 	got, err := d.ProjectByName(t.Context(), "kata")
 	require.NoError(t, err)
@@ -52,7 +52,7 @@ func TestImportFormatAgentSelectsOutputMode(t *testing.T) {
 	out, err := realdaemon.RunCmdOutput(t, nil, "import", "--format", "agent", "--source-format", "kata", "--input", input, "--target", target)
 	require.NoError(t, err)
 
-	d := clitest.OpenKataTestDB(t, target)
+	d := realdaemon.OpenKataTestDB(t, target)
 	t.Cleanup(func() { _ = d.Close() })
 	got, err := d.ProjectByName(t.Context(), "kata")
 	require.NoError(t, err)
@@ -109,7 +109,7 @@ func TestImportLegacyFormatBeadsParseErrorPreservesJSONMode(t *testing.T) {
 
 func TestImportRejectsExistingTargetWithoutForce(t *testing.T) {
 	_, input, target := setupImportTest(t)
-	d := clitest.OpenKataTestDB(t, target)
+	d := realdaemon.OpenKataTestDB(t, target)
 	_, err := d.CreateProject(t.Context(), "existing")
 	require.NoError(t, err)
 	require.NoError(t, d.Close())
@@ -144,7 +144,7 @@ func TestImportMergeRejectsUninitializedSQLiteTargetsWithoutMutation(t *testing.
 		t.Run(tt.name, func(t *testing.T) {
 			home := clitest.SetupKataEnv(t)
 			ctx := t.Context()
-			source := clitest.OpenKataTestDB(t, filepath.Join(home, "source.db"))
+			source := realdaemon.OpenKataTestDB(t, filepath.Join(home, "source.db"))
 			project, err := source.CreateProject(ctx, "spoke-project")
 			require.NoError(t, err)
 			var snapshot bytes.Buffer
@@ -177,7 +177,7 @@ func TestImportMergeAfterPurgeAddsOneProjectWithoutChangingExistingProject(t *te
 	ctx := t.Context()
 
 	sourcePath := filepath.Join(home, "source.db")
-	source := clitest.OpenKataTestDB(t, sourcePath)
+	source := realdaemon.OpenKataTestDB(t, sourcePath)
 	importedProject, err := source.CreateProject(ctx, "spoke-project")
 	require.NoError(t, err)
 	importedIssue, _, err := source.CreateIssue(ctx, db.CreateIssueParams{
@@ -213,7 +213,7 @@ func TestImportMergeAfterPurgeAddsOneProjectWithoutChangingExistingProject(t *te
 	require.NoError(t, os.WriteFile(input, snapshot.Bytes(), 0o600))
 
 	target := filepath.Join(home, "target.db")
-	targetStore := clitest.OpenKataTestDB(t, target)
+	targetStore := realdaemon.OpenKataTestDB(t, target)
 	existingProject, err := targetStore.CreateProject(ctx, "spoke-project")
 	require.NoError(t, err)
 	existingIssue, _, err := targetStore.CreateIssue(ctx, db.CreateIssueParams{
@@ -243,7 +243,7 @@ func TestImportMergeAfterPurgeAddsOneProjectWithoutChangingExistingProject(t *te
 	require.NoError(t, err)
 	assert.Contains(t, out, target)
 
-	merged := clitest.OpenKataTestDB(t, target)
+	merged := realdaemon.OpenKataTestDB(t, target)
 	t.Cleanup(func() { _ = merged.Close() })
 	gotExisting, err := merged.ProjectByUID(ctx, existingProject.UID)
 	require.NoError(t, err)
@@ -356,7 +356,7 @@ func requireProjectMergeUIDConflict(t *testing.T, input, target, uid string) {
 func TestImportMergeRefusesMultiProjectSnapshotWithoutMutation(t *testing.T) {
 	_, input, target := setupImportTest(t)
 	ctx := t.Context()
-	targetStore := clitest.OpenKataTestDB(t, target)
+	targetStore := realdaemon.OpenKataTestDB(t, target)
 	existing, err := targetStore.CreateProject(ctx, "existing-project")
 	require.NoError(t, err)
 	require.NoError(t, targetStore.Close())
@@ -366,7 +366,7 @@ func TestImportMergeRefusesMultiProjectSnapshotWithoutMutation(t *testing.T) {
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "project merge requires one non-system project")
 
-	unchanged := clitest.OpenKataTestDB(t, target)
+	unchanged := realdaemon.OpenKataTestDB(t, target)
 	t.Cleanup(func() { _ = unchanged.Close() })
 	got, err := unchanged.ProjectByUID(ctx, existing.UID)
 	require.NoError(t, err)
@@ -387,7 +387,7 @@ func mergeCrossProjectLinkFixture(t *testing.T) (db.Storage, int64, int64) {
 	t.Helper()
 	home := clitest.SetupKataEnv(t)
 	ctx := t.Context()
-	source := clitest.OpenKataTestDB(t, filepath.Join(home, "source-links.db"))
+	source := realdaemon.OpenKataTestDB(t, filepath.Join(home, "source-links.db"))
 	importedProject, err := source.CreateProject(ctx, "spoke-project")
 	require.NoError(t, err)
 	peerProject, err := source.CreateProject(ctx, "hub-project")
@@ -415,7 +415,7 @@ func mergeCrossProjectLinkFixture(t *testing.T) (db.Storage, int64, int64) {
 	require.NoError(t, source.Close())
 
 	target := filepath.Join(home, "target-links.db")
-	targetStore := clitest.OpenKataTestDB(t, target)
+	targetStore := realdaemon.OpenKataTestDB(t, target)
 	require.NoError(t, jsonl.ImportWithOptions(ctx, bytes.NewReader(peerSnapshot.Bytes()), targetStore,
 		jsonl.ImportOptions{RequireFreshTarget: true}))
 	require.NoError(t, targetStore.Close())
@@ -425,7 +425,7 @@ func mergeCrossProjectLinkFixture(t *testing.T) (db.Storage, int64, int64) {
 	_, err = realdaemon.RunCmdOutput(t, nil, "import", "--merge", "--input", input, "--target", target)
 	require.NoError(t, err)
 
-	merged := clitest.OpenKataTestDB(t, target)
+	merged := realdaemon.OpenKataTestDB(t, target)
 	t.Cleanup(func() { _ = merged.Close() })
 	gotImported, err := merged.IssueByUID(ctx, importedIssue.UID, db.IncludeDeletedNo)
 	require.NoError(t, err)
@@ -480,7 +480,7 @@ func TestImportForcePreservesExistingTargetOnFailure(t *testing.T) {
 	require.NoError(t, os.WriteFile(input, []byte(`{"kind":"issue","data":{}}`+"\n"), 0o600))
 	target := filepath.Join(home, "target.db")
 	ctx := t.Context()
-	d := clitest.OpenKataTestDB(t, target)
+	d := realdaemon.OpenKataTestDB(t, target)
 	_, err := d.CreateProject(ctx, "existing")
 	require.NoError(t, err)
 	require.NoError(t, d.Close())
@@ -488,7 +488,7 @@ func TestImportForcePreservesExistingTargetOnFailure(t *testing.T) {
 	_, err = realdaemon.RunCmdOutput(t, nil, "import", "--force", "--input", input, "--target", target)
 	require.Error(t, err)
 
-	d = clitest.OpenKataTestDB(t, target)
+	d = realdaemon.OpenKataTestDB(t, target)
 	t.Cleanup(func() { _ = d.Close() })
 	_, err = d.ProjectByName(ctx, "existing")
 	require.NoError(t, err)
@@ -533,9 +533,9 @@ func TestMoveSQLiteFileSetRollsBackAlreadyMovedSidecarOnError(t *testing.T) {
 func TestImportRefusesDaemon(t *testing.T) {
 	home, input, target := setupImportTest(t)
 	dbPath := filepath.Join(home, "kata.db")
-	d := clitest.OpenKataTestDB(t, dbPath)
+	d := realdaemon.OpenKataTestDB(t, dbPath)
 	require.NoError(t, d.Close())
-	addr, cleanup := clitest.PipeServer(t)
+	addr, cleanup := realdaemon.PipeServer(t)
 	t.Cleanup(cleanup)
 	require.NoError(t, clitest.WriteRuntimeFor(home, addr))
 
@@ -557,7 +557,7 @@ func TestImportRefusesDaemon(t *testing.T) {
 func writeExportFixture(t *testing.T, home string) string {
 	t.Helper()
 	srcPath := filepath.Join(home, "source.db")
-	src := clitest.OpenKataTestDB(t, srcPath)
+	src := realdaemon.OpenKataTestDB(t, srcPath)
 	p, err := src.CreateProject(t.Context(), "kata")
 	require.NoError(t, err)
 	_, _, err = src.CreateIssue(t.Context(), db.CreateIssueParams{

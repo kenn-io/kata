@@ -35,7 +35,6 @@ func withAPIVersion(version string) func(*api.HealthResponse) {
 func newFakeDaemon(t *testing.T, edit ...func(*api.HealthResponse)) *clitest.FakeDaemon {
 	t.Helper()
 	d := clitest.NewFakeDaemon(t)
-	t.Chdir(d.Dir)
 	var health api.HealthResponse
 	health.Body.OK, health.Body.APISchemaVersion = true, "999.0.0"
 	for _, e := range edit {

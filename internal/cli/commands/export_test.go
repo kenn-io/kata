@@ -17,7 +17,7 @@ func TestExportActiveLocalProfile(t *testing.T) {
 	home := clitest.SetupKataEnv(t)
 	t.Setenv("KATA_SERVER", "")
 	t.Chdir(t.TempDir())
-	profile := clitest.OpenKataTestDB(t, filepath.Join(home, "kata.db"))
+	profile := realdaemon.OpenKataTestDB(t, filepath.Join(home, "kata.db"))
 	_, err := profile.CreateProject(t.Context(), "profile-project")
 	require.NoError(t, err)
 	uid := profile.InstanceUID()
@@ -25,7 +25,7 @@ func TestExportActiveLocalProfile(t *testing.T) {
 	clitest.WriteActiveExportProfile(t, home, home, uid)
 
 	path := filepath.Join(t.TempDir(), "requested.db")
-	requested := clitest.OpenKataTestDB(t, path)
+	requested := realdaemon.OpenKataTestDB(t, path)
 	_, err = requested.CreateProject(t.Context(), "requested-project")
 	require.NoError(t, err)
 	require.NoError(t, requested.Close())

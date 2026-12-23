@@ -631,11 +631,11 @@ func TestMCPServeDefaultRequiresWorkspaceBinding(t *testing.T) {
 
 func TestMCPStorageRootRejectsExplicitLocalProfileBeforeStorageSetup(t *testing.T) {
 	home := clitest.SetupKataEnv(t)
-	currentDB := clitest.OpenKataTestDB(t, filepath.Join(home, "kata.db"))
+	currentDB := realdaemon.OpenKataTestDB(t, filepath.Join(home, "kata.db"))
 	require.NoError(t, currentDB.Close())
 
 	profileHome := t.TempDir()
-	profileDB := clitest.OpenKataTestDB(t, filepath.Join(profileHome, "kata.db"))
+	profileDB := realdaemon.OpenKataTestDB(t, filepath.Join(profileHome, "kata.db"))
 	profileUID := profileDB.InstanceUID()
 	require.NoError(t, profileDB.Close())
 	require.NoError(t, os.WriteFile(filepath.Join(home, "config.toml"), []byte(fmt.Sprintf(`[[daemon]]

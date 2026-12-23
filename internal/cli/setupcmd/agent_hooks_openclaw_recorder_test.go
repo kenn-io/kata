@@ -9,7 +9,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"go.kenn.io/kata/internal/cli/clitest"
+	"go.kenn.io/kata/internal/cli/realdaemon"
 )
 
 // Compile a small native recorder so these tests exercise execFile directly on
@@ -19,7 +19,7 @@ func openClawInstallRecorder(t *testing.T, target string) string {
 	if runtime.GOOS == "windows" && filepath.Ext(target) != ".exe" {
 		target += ".exe"
 	}
-	openClawCopyRecorder(t, clitest.TestBinary(t, "openclaw-recorder", "./testdata/openclaw/recorder"), target)
+	openClawCopyRecorder(t, realdaemon.TestBinary(t, "openclaw-recorder", "./testdata/openclaw/recorder"), target)
 	return target
 }
 

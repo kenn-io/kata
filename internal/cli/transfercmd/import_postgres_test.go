@@ -28,7 +28,7 @@ func TestImportPostgresMergeAfterPurgeAddsOneProjectWithoutChangingExistingProje
 	}
 	home := clitest.SetupKataEnv(t)
 	ctx := t.Context()
-	source := clitest.OpenKataTestDB(t, filepath.Join(home, "source-merge.db"))
+	source := realdaemon.OpenKataTestDB(t, filepath.Join(home, "source-merge.db"))
 	importedProject, err := source.CreateProject(ctx, "spoke-project")
 	require.NoError(t, err)
 	importedIssue, _, err := source.CreateIssue(ctx, db.CreateIssueParams{

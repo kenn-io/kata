@@ -75,7 +75,7 @@ func TestImportBeadsAgentMissingProjectDoesNotPrompt(t *testing.T) {
 
 func TestImportBeadsFromLiveBD(t *testing.T) {
 	env, dir, pid := realdaemon.SetupCLIWorkspace(t)
-	clitest.InstallFakeBD(t)
+	realdaemon.InstallFakeBD(t)
 
 	out, err := realdaemon.RunCLICapture(t, env, dir, "import", "--source-format", "beads", "--as", "importer")
 	require.NoError(t, err)
@@ -127,7 +127,7 @@ func TestImportBeadsFromLegacyBD(t *testing.T) {
 
 func TestImportBeadsJSONSummaryFromLiveBD(t *testing.T) {
 	env, dir, _ := realdaemon.SetupCLIWorkspace(t)
-	clitest.InstallFakeBD(t)
+	realdaemon.InstallFakeBD(t)
 
 	out, err := realdaemon.RunCLICapture(t, env, dir, "import", "--source-format", "beads", "--json", "--as", "importer")
 	require.NoError(t, err)
@@ -153,7 +153,7 @@ func TestImportBeadsJSONSummaryFromLiveBD(t *testing.T) {
 
 func TestImportBeadsAgentSummaryFromLiveBD(t *testing.T) {
 	env, dir, pid := realdaemon.SetupCLIWorkspace(t)
-	clitest.InstallFakeBD(t)
+	realdaemon.InstallFakeBD(t)
 
 	out, err := realdaemon.RunCLICapture(t, env, dir, "import", "--source-format", "beads", "--agent", "--as", "importer")
 	require.NoError(t, err)
@@ -168,7 +168,7 @@ func TestImportBeadsAgentSummaryFromLiveBD(t *testing.T) {
 // the per-item JSON output.
 func TestBeadsImport_AssignsShortIDs(t *testing.T) {
 	env, dir, _ := realdaemon.SetupCLIWorkspace(t)
-	clitest.InstallFakeBD(t)
+	realdaemon.InstallFakeBD(t)
 
 	out, err := realdaemon.RunCLICapture(t, env, dir, "import", "--source-format", "beads", "--json", "--as", "importer")
 	require.NoError(t, err)

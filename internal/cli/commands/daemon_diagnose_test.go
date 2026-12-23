@@ -13,12 +13,13 @@ import (
 
 	"go.kenn.io/kata/internal/cli"
 	"go.kenn.io/kata/internal/cli/clitest"
+	"go.kenn.io/kata/internal/cli/realdaemon"
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/daemonruntime"
 )
 
 func TestDaemonUnreachableProfileRecoveryAdvice(t *testing.T) {
-	home, _, uid, _ := clitest.StoppedProfileCLI(t)
+	home, _, uid, _ := realdaemon.StoppedProfileCLI(t)
 	profile, err := config.ResolveLocalProfile(config.CatalogDaemonConfig{Name: "work", Local: true, Home: home, InstanceUID: uid})
 	require.NoError(t, err)
 	ns, err := daemonruntime.NewNamespaceForHome(home, profile.StorageID)

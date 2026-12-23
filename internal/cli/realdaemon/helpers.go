@@ -3,6 +3,8 @@ package realdaemon
 import (
 	"bytes"
 	"encoding/json/v2"
+	"fmt"
+	"net"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -16,7 +18,10 @@ import (
 	"go.kenn.io/kata/internal/cli/clitest"
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/sqlitestore"
 	"go.kenn.io/kata/internal/testenv"
+	"go.kenn.io/kata/internal/testfix"
+	"go.kenn.io/kata/internal/version"
 	"go.kenn.io/kata/pkg/client/generated"
 )
 
@@ -367,4 +372,75 @@ func RunWithStdin(t *testing.T, env *testenv.Env, dir string, stdin *os.File, ar
 	es, readErr := os.ReadFile(stderrPath) //nolint:gosec // test-controlled path
 	require.NoError(t, readErr)
 	return string(bs), string(es), runErr
+}
+
+// OpenKataTestDB opens a SQLite store at path.
+func OpenKataTestDB(t *testing.T, path string) *sqlitestore.Store {
+	t.Helper()
+	ctx := t.Context()
+	d, err := testfix.OpenSQLite(ctx, path)
+	require.NoError(t, err)
+	return d
+}
+
+// PipeServer starts a TCP listener on a random loopback port, registers
+// GET /api/v1/ping, and returns the host:port address and a cleanup function.
+func PipeServer(t *testing.T) (addr string, cleanup func()) {
+	t.Helper()
+	l, err := new(net.ListenConfig).Listen(t.Context(), "tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("pipeServer: listen: %v", err)
+	}
+	mux := http.NewServeMux()
+	mux.HandleFunc("/api/v1/ping", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.MarshalWrite(w, map[string]any{
+			"ok":      true,
+			"service": "kata",
+			"version": version.Version,
+			"pid":     os.Getpid(),
+		})
+	})
+	go func() { _ = http.Serve(l, mux) }() //nolint:gosec // test-only, loopback only
+	return l.Addr().String(), func() { _ = l.Close() }
+}
+
+// ClosedLoopbackAddr returns a loopback address that nothing listens on.
+func ClosedLoopbackAddr(t *testing.T) string {
+	t.Helper()
+	listener, err := new(net.ListenConfig).Listen(t.Context(), "tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	addr := listener.Addr().String()
+	require.NoError(t, listener.Close())
+	return addr
+}
+
+// StoppedProfileCLI creates a workspace bound to a named local daemon that is
+// not running.
+func StoppedProfileCLI(t *testing.T) (home, workspace, instanceUID, projectUID string) {
+	t.Helper()
+	personal := t.TempDir()
+	home, workspace = t.TempDir(), t.TempDir()
+	t.Setenv("KATA_HOME", personal)
+	t.Setenv("KATA_DB", "")
+	t.Setenv("KATA_DSN", "")
+	t.Setenv("KATA_SERVER", "")
+	t.Setenv("KATA_AUTH_TOKEN", "personal-token")
+	t.Chdir(workspace)
+	store, err := sqlitestore.Open(t.Context(), filepath.Join(home, "kata.db"))
+	require.NoError(t, err)
+	instanceUID = store.InstanceUID()
+	project, err := store.CreateProject(t.Context(), "spoke-project")
+	require.NoError(t, err)
+	projectUID = project.UID
+	require.NoError(t, store.Close())
+	require.NoError(t, os.WriteFile(filepath.Join(personal, "config.toml"), []byte(fmt.Sprintf(`[[daemon]]
+name = "work"
+local = true
+home = %q
+instance_uid = %q
+`, home, instanceUID)), 0600))
+	require.NoError(t, os.WriteFile(filepath.Join(workspace, ".kata.toml"), []byte("version = 1\n[project]\nname = \"spoke-project\"\n"), 0600))
+	require.NoError(t, os.WriteFile(filepath.Join(workspace, ".kata.local.toml"), []byte("version = 1\n[server]\ndaemon = \"work\"\n"), 0600))
+	return
 }

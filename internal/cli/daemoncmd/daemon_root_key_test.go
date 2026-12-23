@@ -36,7 +36,7 @@ func TestDaemonStartsWithPinnedProjectAndMissingRootKey(t *testing.T) {
 	t.Cleanup(func() { newTelemetryReporter = orig })
 
 	ctx := t.Context()
-	store := clitest.OpenKataTestDB(t, filepath.Join(home, "kata.db"))
+	store := realdaemon.OpenKataTestDB(t, filepath.Join(home, "kata.db"))
 	hub, err := store.CreateProject(ctx, "hub-project")
 	require.NoError(t, err)
 	_, err = store.UpsertFederationBinding(ctx, db.FederationBinding{ProjectID: hub.ID, Role: db.FederationRoleHub, HubProjectID: hub.ID, HubProjectUID: hub.UID, Enabled: true})

@@ -18,6 +18,7 @@ import (
 	"go.kenn.io/kit/embedlocal"
 
 	"go.kenn.io/kata/internal/cli/clitest"
+	"go.kenn.io/kata/internal/cli/realdaemon"
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
@@ -30,7 +31,7 @@ func TestStartEmbeddingReconcilerPublishesProducerSelection(t *testing.T) {
 	home := clitest.SetupKataEnv(t)
 	ctx, cancel := context.WithCancel(t.Context())
 	t.Cleanup(cancel)
-	store := clitest.OpenKataTestDB(t, filepath.Join(home, "kata.db"))
+	store := realdaemon.OpenKataTestDB(t, filepath.Join(home, "kata.db"))
 	t.Cleanup(func() { require.NoError(t, store.Close()) })
 	project, err := store.CreateProject(ctx, "root-producer-project")
 	require.NoError(t, err)
@@ -87,7 +88,7 @@ func TestStartEmbeddingReconcilerPublishesProducerSelection(t *testing.T) {
 func TestSharedNomicFallback(t *testing.T) {
 	home := clitest.SetupKataEnv(t)
 	ctx := t.Context()
-	store := clitest.OpenKataTestDB(t, filepath.Join(home, "kata.db"))
+	store := realdaemon.OpenKataTestDB(t, filepath.Join(home, "kata.db"))
 	t.Cleanup(func() { require.NoError(t, store.Close()) })
 	current := config.EmbeddingsConfig{Local: true, BuiltInDefault: true, Model: embedlocal.Granite30MModel, Dims: 384}
 	nomic := current

@@ -35,7 +35,7 @@ var memoryServers struct {
 // runs, a request to another address fails.
 func NewMemoryServer(t testing.TB, handler http.Handler) *MemoryServer {
 	t.Helper()
-	l := &pipeListener{accept: make(chan net.Conn), closed: make(chan struct{})}
+	l := &pipeListener{dial: make(chan net.Conn), closed: make(chan struct{})}
 	memoryServers.Lock()
 	if len(memoryServers.byAddress) == 0 {
 		memoryServers.byAddress = map[string]*pipeListener{}
@@ -100,9 +100,8 @@ func dialMemoryServer(ctx context.Context, network, address string) (net.Conn, e
 	if l == nil {
 		return nil, refused
 	}
-	client, server := net.Pipe()
 	select {
-	case l.accept <- server:
+	case client := <-l.dial:
 		return client, nil
 	case <-l.closed:
 		return nil, refused
@@ -112,16 +111,19 @@ func dialMemoryServer(ctx context.Context, network, address string) (net.Conn, e
 }
 
 type pipeListener struct {
-	accept  chan net.Conn
+	dial    chan net.Conn // the client ends of accepted connections
 	closed  chan struct{}
 	once    sync.Once
 	address pipeAddr
 }
 
+// Accept makes the connection, because a server outside a synctest bubble cannot
+// use a pipe that a client made inside it.
 func (l *pipeListener) Accept() (net.Conn, error) {
+	client, server := net.Pipe()
 	select {
-	case c := <-l.accept:
-		return c, nil
+	case l.dial <- client:
+		return server, nil
 	case <-l.closed:
 		return nil, net.ErrClosed
 	}
