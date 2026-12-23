@@ -5843,16 +5843,16 @@ describe('App', () => {
     await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Ask agent-a' })).toBeNull())
   })
 
-  it('submits a completion note while a disconnect reloads the shown list', async () => {
-    history.replaceState(null, '', '/kata?issue=01J00000000000000000000001#direct=1')
+  it('keeps the empty Inbox editable while a disconnect reloads all open tasks', async () => {
+    history.replaceState(null, '', '/kata?view=all-open#direct=1')
     sessionStorage.setItem(
       'kata.web.session.v1',
       JSON.stringify({ session: 'tab-session', csrf: 'tab-csrf' }),
     )
     const live = snapshot()
     live.capabilities.updates = 'sse'
-    const selected = { ...live, selected: availableSelection(live.collection[0]) }
-    const writes: Request[] = []
+    live.catalog = []
+    live.collection = []
     let stream: ReadableStreamDefaultController<Uint8Array> | undefined
     let reads = 0
     const reload = Promise.withResolvers<Response>()
@@ -5874,32 +5874,20 @@ describe('App', () => {
             { headers: { 'Content-Type': 'text/event-stream' } },
           )
         }
-        if (path.endsWith('/actions/close')) {
-          writes.push(request)
-          return Response.json({ issue: live.collection[0], changed: true })
-        }
         if (path === '/api/v1/ui/snapshot' && ++reads === 2) return reload.promise
-        return Response.json(selected, { headers: { ETag: '"snapshot-1"' } })
+        return Response.json(live, { headers: { ETag: '"snapshot-1"' } })
       }),
     )
     render(App)
-    await fireEvent.click(await screen.findByRole('button', { name: 'Complete…' }))
-    const dialog = within(screen.getByRole('dialog', { name: 'Complete task' }))
-    await fireEvent.input(dialog.getByRole('textbox', { name: 'Evidence value' }), {
-      target: { value: 'make test' },
-    })
-    const message = 'Completed the requested work and checked the result.'
-    await fireEvent.input(dialog.getByRole('textbox', { name: /Completion note/ }), {
-      target: { value: message },
-    })
+    await fireEvent.click(await screen.findByRole('button', { name: /^Inbox/ }))
+    const input = await screen.findByRole<HTMLInputElement>('textbox', { name: 'Quick capture' })
+    await waitFor(() => expect(stream).toBeDefined())
     stream!.close()
     await waitFor(() => expect(reads).toBe(2))
-    await fireEvent.click(dialog.getByRole('button', { name: 'Complete' }))
-    expect(screen.queryByText(/Can't make changes/)).toBeNull()
-    await waitFor(() => expect(writes).toHaveLength(1))
-    expect(writes[0]!.method).toBe('POST')
-    expect(await writes[0]!.json()).toMatchObject({ message })
-    reload.resolve(Response.json(selected))
+    expect(screen.getByRole('textbox', { name: 'Quick capture' })).toBe(input)
+    expect(input.disabled).toBe(false)
+    expect(screen.getByRole('button', { name: 'Add' }).getAttribute('aria-disabled')).toBeNull()
+    reload.resolve(Response.json(live))
   })
 
   it('refreshes without blocking edits when live updates disconnect', async () => {

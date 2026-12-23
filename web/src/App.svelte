@@ -683,7 +683,7 @@
       }),
     )
     const request = activeDaemonID ? { ...intent, daemonID: activeDaemonID } : intent
-    return reuseOpenSnapshotIntent(request, usableAcceptedIntent())
+    return reuseOpenSnapshotIntent(request, snapshots.state.intent)
   }
 
   async function createProject(name: string, makeInbox = false): Promise<KataCreatedProject> {
@@ -1480,8 +1480,8 @@
 
   async function refreshMutationAuthority(): Promise<boolean> {
     const accepted = await refreshSnapshot(true)
-    // A live update can replace this reload or queue another behind it.
-    // Wait for the final snapshot so the first task's project is available.
+    // A live update can replace this reload or queue another behind it, which
+    // leaves authority withdrawn until the last one finishes.
     do await snapshots.settled()
     while (await invalidations.settled())
     return accepted && authority?.stale === false && authority.canMutate

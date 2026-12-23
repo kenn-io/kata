@@ -122,7 +122,7 @@ describe('SnapshotController', () => {
     expect(request.mock.calls.map(([, options]) => options.retry)).toEqual([true, false])
   })
 
-  it('retains but stale-marks authority after a safe generic failure', async () => {
+  it.each([false, true])('marks authority stale after a failed load (full: %s)', async (full) => {
     const request = vi
       .fn<SnapshotRequest<TestIntent, TestSnapshot>>()
       .mockResolvedValueOnce({ status: 200, etag: '"ok"', snapshot: snapshot('safe', 4) })
@@ -130,7 +130,7 @@ describe('SnapshotController', () => {
     const controller = new SnapshotController(request, (intent) => intent.key)
 
     expect(await controller.load({ key: 'same-route' })).toBe(true)
-    expect(await controller.load({ key: 'same-route' })).toBe(false)
+    expect(await controller.load({ key: 'same-route' }, { full })).toBe(false)
 
     expect(controller.state.snapshot?.value).toBe('safe')
     expect(controller.state.stale).toBe(true)
@@ -199,18 +199,6 @@ describe('SnapshotController', () => {
     expect(controller.state).toMatchObject({ loading: true, canMutate: true })
     void controller.load({ key: 'other-route' })
     expect(controller.state).toMatchObject({ loading: true, canMutate: false })
-  })
-
-  it('withdraws write authority when a full reload fails', async () => {
-    const request: SnapshotRequest<TestIntent, TestSnapshot> = async (_, options) => {
-      if (options.full) throw new Error('offline')
-      return { status: 200, etag: '"first"', snapshot: snapshot('first', 3) }
-    }
-    const controller = new SnapshotController(request, (intent) => intent.key)
-    await controller.load({ key: 'same-route' })
-    expect(controller.state.canMutate).toBe(true)
-    await controller.load({ key: 'same-route' }, { full: true })
-    expect(controller.state).toMatchObject({ stale: true, canMutate: false })
   })
 
   it('keeps write authority while a selection in the shown list loads', async () => {

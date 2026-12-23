@@ -856,7 +856,7 @@
       !readOnly &&
       snapshot.capabilities.writable &&
       !scopedAuthority &&
-      ((!loading && emptyInbox) || firstDraft.trim() !== ''),
+      (((!loading || canMutate) && emptyInbox) || firstDraft.trim() !== ''),
   )
   let lastFirstDraftFence: number | undefined
   $effect(() => {
@@ -1116,7 +1116,7 @@
             inline
             bind:draft={firstDraft}
             {mutationMessage}
-            disabled={mutationPending || loading || writeBlockedReason !== undefined}
+            disabled={mutationPending || writeBlockedReason !== undefined}
             {draftFenceGeneration}
             onClose={() => {}}
             onSubmit={writeFirstTask}
@@ -1152,7 +1152,7 @@
               <Button
                 size="sm"
                 label="Add"
-                disabled={mutationPending || loading || writeBlockedReason !== undefined}
+                disabled={mutationPending || writeBlockedReason !== undefined}
                 onclick={() => void onShowAround()}
               />
             </div>
