@@ -339,6 +339,9 @@ func printSearchResults(cmd *cobra.Command, bs []byte, subjectProject string) er
 				agentOptionalRowField("excerpt", &excerpt),
 				agentOptionalRowField("web_url", &r.WebURL),
 			}
+			if b.Mode == "hybrid" {
+				fields = append(fields, agentRowFloatField("relative", r.Score/b.Results[0].Score))
+			}
 			if err := writeAgentKVRow(out, fields...); err != nil {
 				return err
 			}

@@ -758,3 +758,21 @@ func TestSearch_DefaultStatusHintRequests(t *testing.T) {
 		})
 	}
 }
+
+func TestSearchAgentHybridRelativeScore(t *testing.T) {
+	body := `{"mode":"hybrid","results":[
+		{"score":0.032787,"web_url":"https://example.com/a"},
+		{"score":0.032258}]}`
+	out := renderSearch(t, outputAgent, body)
+	assert.Equal(t, 2, strings.Count(out, "score=0.03"))
+	assert.Contains(t, out, "web_url=https://example.com/a relative=1.00\n")
+	assert.Contains(t, out, " relative=0.98\n")
+
+	out = renderSearch(t, outputAgent, `{"mode":"hybrid","results":[{"score":0.0164},{"score":0.0325}]}`)
+	assert.Contains(t, out, " relative=1.98\n")
+
+	for _, mode := range []string{"semantic", "lexical"} {
+		out = renderSearch(t, outputAgent, strings.Replace(body, "hybrid", mode, 1))
+		assert.NotContains(t, out, " relative=")
+	}
+}
