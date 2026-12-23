@@ -110,7 +110,7 @@ func TestDaemonStartsWithPinnedProjectAndMissingRootKey(t *testing.T) {
 	}
 	status, body := create(hub.ID)
 	require.Equal(t, http.StatusConflict, status, body)
-	require.Contains(t, body, "kata federation root-key repin --project hub-project")
+	require.Contains(t, body, fmt.Sprintf("kata federation root-key repin --project id:%d", hub.ID))
 	status, body = create(standalone.ID)
 	require.Equal(t, http.StatusOK, status, body)
 
