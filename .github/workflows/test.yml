@@ -322,8 +322,11 @@ jobs:
         run: |
           version=$(git describe --tags --always --dirty)
           make build
-          ./kata version --json
-          test "$(./kata version --json | jq -r .version)" = "$version"
+          ./kata version --json | tee "$RUNNER_TEMP/version.json"
+          jq -e --arg version "$version" --arg commit "$(git rev-parse --short=7 HEAD)" \
+            --arg built "$(git show -s --format=%cI HEAD)" \
+            '.version == $version and .commit == $commit and .built == $built and .distribution == ""' \
+            "$RUNNER_TEMP/version.json"
 
       - name: Build the docs site
         run: make docs-install docs-build
