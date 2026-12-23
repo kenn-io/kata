@@ -137,11 +137,17 @@ func ImportOwnsSameSourceVersionTitle(mapping ImportMapping, existing Issue, ite
 		SameImportTimestamp(existing.UpdatedAt, item.UpdatedAt)
 }
 
+// ImportClosesPublished reports whether an import still has to apply a close
+// that happened upstream before the publication was recorded.
+func ImportClosesPublished(mapping ImportMapping, existing Issue, item ImportItem) bool {
+	return mapping.SourceSnapshot != nil && mapping.SourceSnapshot.ClosedBeforeAttach && item.Status == "closed" && existing.Status == "open"
+}
+
 // ImportOwnsSameSourceVersionStatus permits derived workflow changes only
 // while the provider owns the exact stored scalar version. It cannot override
 // a newer local edit or give an older replay current-version authority.
 func ImportOwnsSameSourceVersionStatus(params ImportBatchParams, mapping ImportMapping, existing Issue, item ImportItem, reopenedAt time.Time) bool {
-	if mapping.SourceSnapshot != nil && mapping.SourceSnapshot.ClosedBeforeAttach && item.Status == "closed" && existing.Status == "open" {
+	if ImportClosesPublished(mapping, existing, item) {
 		return !reopenedAt.After(*item.ClosedAt)
 	}
 	if (mapping.SourceSnapshot != nil && mapping.SourceSnapshot.Title != nil) ||

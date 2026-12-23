@@ -358,6 +358,32 @@ func TestImportEndpoint_FederatedExistingIssueDeniesOtherLeaseHolder(t *testing.
 	assert.Equal(t, "Old title", unchanged.Title)
 }
 
+func TestImportEndpoint_FederatedPublishedCloseDeniesOtherLeaseHolder(t *testing.T) {
+	ctx := t.Context()
+	env := testenv.New(t)
+	project := createImportTestProject(t, env, "github.com/wesm/kata", "kata")
+	issue, _, err := env.DB.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: "Published", Author: "alice"})
+	require.NoError(t, err)
+	recorded := time.Date(2026, 5, 1, 11, 0, 0, 0, time.UTC)
+	_, err = env.DB.UpsertImportMapping(ctx, db.ImportMappingParams{ProjectID: project.ID, Source: "beads", ObjectType: "issue", ExternalID: "beads-1", IssueID: &issue.ID, SourceUpdatedAt: &recorded, SourceSnapshot: &db.SourceSnapshot{ClosedBeforeAttach: true}})
+	require.NoError(t, err)
+	_, err = env.DB.EnableProjectFederation(ctx, project.ID, "tester")
+	require.NoError(t, err)
+	_, err = env.DB.AcquireClaim(ctx, db.AcquireClaimParams{ProjectID: project.ID, IssueRef: issue.ShortID, Principal: db.ClaimPrincipal{HolderInstanceUID: env.DB.InstanceUID(), Holder: "other", ClientKind: "cli"}, ClaimKind: "hard", Now: time.Now().UTC()})
+	require.NoError(t, err)
+	closed := map[string]any{"actor": "importer", "source": "beads", "items": []map[string]any{{
+		"external_id": "beads-1", "title": "Published", "author": "alice", "status": "closed", "closed_reason": "done",
+		"created_at": "2026-05-01T10:00:00Z", "updated_at": "2026-05-01T10:30:00Z", "closed_at": "2026-05-01T10:30:00Z",
+	}}}
+
+	resp, raw := envDoRaw(t, env, http.MethodPost, importEndpointPath(project.ID), closed, nil)
+
+	assertAPIError(t, resp.StatusCode, raw, http.StatusConflict, "claim_denied")
+	unchanged, err := env.DB.IssueByID(ctx, issue.ID)
+	require.NoError(t, err)
+	assert.Equal(t, "open", unchanged.Status)
+}
+
 func TestImportEndpoint_FederatedCommentOnlyImportBypassesOtherLeaseHolder(t *testing.T) {
 	ctx := t.Context()
 	env := testenv.New(t)

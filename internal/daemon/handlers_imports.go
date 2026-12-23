@@ -130,7 +130,7 @@ func requireFederatedImportClaims(
 	}
 	for _, item := range items {
 		state := states[item.ExternalID]
-		if state.mapped && state.sourceNewer {
+		if state.mapped && (state.sourceNewer || state.closesPublished) {
 			if err := requireFederatedIssueClaim(ctx, cfg, projectID, state.issue, actor); err != nil {
 				return err
 			}
@@ -150,9 +150,10 @@ func requireFederatedImportClaims(
 }
 
 type importClaimItemState struct {
-	issue       db.Issue
-	mapped      bool
-	sourceNewer bool
+	issue           db.Issue
+	mapped          bool
+	sourceNewer     bool
+	closesPublished bool
 }
 
 func (s importClaimItemState) reconcilesLinks() bool {
@@ -186,9 +187,10 @@ func importItemFederatedClaimState(
 		return importClaimItemState{}, api.NewError(404, "issue_not_found", "mapped import issue is deleted", "", nil)
 	}
 	return importClaimItemState{
-		issue:       issue,
-		mapped:      true,
-		sourceNewer: db.ImportSourceNewer(mapping, issue, item, db.SnapshotImport(params, item)),
+		issue:           issue,
+		mapped:          true,
+		sourceNewer:     db.ImportSourceNewer(mapping, issue, item, db.SnapshotImport(params, item)),
+		closesPublished: db.ImportClosesPublished(mapping, issue, item),
 	}, nil
 }
 
