@@ -19,6 +19,7 @@ import (
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/sqlitestore"
 	"go.kenn.io/kata/internal/embedding"
+	"go.kenn.io/kata/internal/testfix"
 	"go.kenn.io/kata/internal/vector"
 )
 
@@ -129,7 +130,7 @@ type uiSemanticFixture struct {
 func newUISemanticFixture(t *testing.T) uiSemanticFixture {
 	t.Helper()
 	ctx := t.Context()
-	store := newReconcilerTestStore(t)
+	store := testfix.OpenStore(t)
 	login, err := store.CreateProject(ctx, "spoke-project")
 	require.NoError(t, err)
 	other, err := store.CreateProject(ctx, "example-workspace")
@@ -149,7 +150,7 @@ func (f uiSemanticFixture) create(t *testing.T, projectID int64, title string) d
 
 func (f uiSemanticFixture) fill(t *testing.T) {
 	t.Helper()
-	fillGeneration(t.Context(), t, f.store, f.idx, f.emb)
+	fillSearchGeneration(t.Context(), t, f.store, f.idx, f.emb)
 }
 
 func (f uiSemanticFixture) config() httpd.Config {
@@ -313,4 +314,10 @@ func TestUISnapshotSearchByMeaningIsForThisComputersBrowser(t *testing.T) {
 		require.Equal(t, http.StatusOK, got.status)
 		assert.Empty(t, got.titles)
 	})
+}
+
+// fillSearchGeneration runs one reconciler cycle, so emb's vectors are searchable.
+func fillSearchGeneration(ctx context.Context, t *testing.T, store db.Storage, idx *vector.Index, emb *embedding.Client) {
+	t.Helper()
+	require.NoError(t, NewReconciler(store, idx, emb, ReconcilerConfig{BatchSize: 64}).reconcileOnce(ctx))
 }

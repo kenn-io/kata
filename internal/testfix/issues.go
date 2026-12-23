@@ -12,10 +12,13 @@ import (
 )
 
 // OpenStore opens a fresh SQLite store with KATA_HOME set to its own empty
-// directory. The store closes when the test ends.
+// directory. It does not flush commits to disk, because fixtures that seed a
+// thousand issues spend most of their time there. The store closes when the
+// test ends.
 func OpenStore(t *testing.T) *sqlitestore.Store {
 	t.Helper()
 	t.Setenv("KATA_HOME", t.TempDir())
+	t.Setenv("KATA_TEST_FAST_SQLITE", "1")
 	store, err := OpenSQLite(t.Context(), filepath.Join(t.TempDir(), "kata.db"))
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = store.Close() })

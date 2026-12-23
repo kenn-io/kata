@@ -19,6 +19,7 @@ import (
 	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/embedding"
+	"go.kenn.io/kata/internal/testfix"
 	"go.kenn.io/kata/internal/vector"
 )
 
@@ -1301,13 +1302,13 @@ func TestSearchLabelCeilingHonorsModeStrictness(t *testing.T) {
 
 func TestSearchEndpointReturnsAvailablePageAtCandidateCeiling(t *testing.T) {
 	ctx := t.Context()
-	store := newReconcilerTestStore(t)
+	store := testfix.OpenStore(t)
 	project, err := store.CreateProject(ctx, "spoke-project")
 	require.NoError(t, err)
 	seedLabelCeilingCorpus(ctx, t, store, project.ID)
 
 	idx := openTestVectorIndex(t)
-	fillGeneration(ctx, t, store, idx, labelAxisEmbedClient(t))
+	fillSearchGeneration(ctx, t, store, idx, labelAxisEmbedClient(t))
 	srv := NewServer(httpd.Config{DB: store, VectorIndex: idx, Embedder: fixedVectorEmbedClient(t, []float32{1, 0, 0, 0})})
 	server := httptest.NewServer(srv.Handler())
 	t.Cleanup(func() {
@@ -1345,7 +1346,7 @@ func TestSearchEndpointReturnsAvailablePageAtCandidateCeiling(t *testing.T) {
 
 func TestSearchEndpointHybridHonorsRequestedLimitAboveCandidateCap(t *testing.T) {
 	ctx := t.Context()
-	store := newReconcilerTestStore(t)
+	store := testfix.OpenStore(t)
 	project, err := store.CreateProject(ctx, "example-project")
 	require.NoError(t, err)
 
@@ -1371,7 +1372,7 @@ func TestSearchEndpointHybridHonorsRequestedLimitAboveCandidateCap(t *testing.T)
 		}
 		return []float32{1, 0, 0, 0}
 	})
-	fillGeneration(ctx, t, store, idx, emb)
+	fillSearchGeneration(ctx, t, store, idx, emb)
 
 	srv := NewServer(httpd.Config{DB: store, VectorIndex: idx, Embedder: emb})
 	server := httptest.NewServer(srv.Handler())
