@@ -709,3 +709,48 @@ matching schema 64 binary after migration. Older binaries cannot open schema
 read-only token is stored under the v1 restricted-token digest that an older
 daemon still running during the rollout does not look up, so that daemon
 refuses it instead of granting write access.
+
+## Schema 65: claim issue indexes
+
+Deleting an issue checks `issue_claims` and `pending_claim_requests` for rows
+that reference it. The 64→65 migration adds `idx_issue_claims_issue` and
+`idx_pending_claim_requests_issue`, both on `issue_id`, so each check seeks
+instead of scanning the table. Fresh PostgreSQL and SQLite databases include the
+same indexes; SQLite upgrades in place. Claim data is unchanged.
+
+Stop serving daemons and imports, back up the database, and run
+`kata storage postgres migrate` with schema-owner credentials. Building the
+indexes reads both tables once and blocks writes to them. Existing runtime
+grants remain sufficient; runtime credentials cannot migrate. Start the
+matching schema 65 binary after migration. Older binaries cannot open schema
+65; rollback requires the pre-upgrade backup and matching older binary.
+
+## Schema 66: GitHub issue snapshots
+
+The 65→66 migration adds a nullable `source_snapshot` column to `import_mappings`.
+The migration checks owner events and records the first assignee when GitHub last set the current owner and the assignment has no expiry. SQLite upgrades in place.
+
+Stop daemons and imports, back up the database, and run
+`kata storage postgres migrate` as the schema owner. Adding the column locks
+the table while the migration reads events and updates matching rows. Existing runtime grants suffice.
+Restart with the schema 66 binary. To roll back, restore the backup and
+restart the matching older binary.
+
+## Schema 67: Import owner snapshots
+
+The 66→67 migration records the current owner for non-GitHub issues when the last assignment came from the importer and no snapshot exists. It reads issue events and updates import mappings. No new grants are required.
+
+Stop daemons and imports, back up the database, and run `kata storage postgres migrate` as the schema owner. Restart with the schema 67 binary. To roll back, restore the backup and the matching older binary.
+
+## Schema 68: file name search
+
+The 67→68 migration replaces ASCII punctuation with spaces when indexing
+titles, bodies, and comments. It stores comment search data in a new `tsv`
+column, which rewrites the comments table, rebuilds the comment index, and
+updates every issue search document. Allow time for both scans and the index
+build.
+
+Back up the database, stop daemons and imports, and run
+`kata storage postgres migrate` as the schema owner. No new grants are needed.
+Restart with a schema 68 binary. To roll back, restore the backup and use
+the matching older binary.

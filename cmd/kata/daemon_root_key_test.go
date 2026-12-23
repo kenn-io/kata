@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/daemonruntime"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/telemetry"
@@ -108,7 +109,7 @@ func TestDaemonStartsWithPinnedProjectAndMissingRootKey(t *testing.T) {
 	}
 	status, body := create(hub.ID)
 	require.Equal(t, http.StatusConflict, status, body)
-	require.Contains(t, body, "kata federation root-key repin --project hub-project")
+	require.Contains(t, body, fmt.Sprintf("kata federation root-key repin --project id:%d", hub.ID))
 	status, body = create(standalone.ID)
 	require.Equal(t, http.StatusOK, status, body)
 
@@ -118,4 +119,9 @@ func TestDaemonStartsWithPinnedProjectAndMissingRootKey(t *testing.T) {
 	require.Contains(t, out, "root signing key "+filepath.Join(ns.DataDir, "federation-root.key")+" is unavailable (key file is missing)")
 	require.Contains(t, out, "signed writes to hub-project fail")
 	require.Contains(t, out, "kata federation root-key repin --project <name>")
+}
+
+func TestRootKeyRepinUsesProjectID(t *testing.T) {
+	status := api.FederationProjectStatus{ProjectID: 42, ProjectName: "review notes", RootSigningKey: "unavailable"}
+	require.Contains(t, formatRootSigningKeyStatus(status), `kata federation root-key repin --project id:42`)
 }

@@ -67,8 +67,8 @@ func TestIssueScopedReplyEventDeliveredWithoutTarget(t *testing.T) {
 			case "SSE":
 				frame, ok := framer.Next(t, 2*time.Second)
 				require.True(t, ok, "live scoped stream should deliver the source comment")
-				require.Equal(t, "issue.commented", frame.event)
-				delivered = frame.data
+				require.Equal(t, "issue.commented", frame.Event)
+				delivered = frame.Data
 			default:
 				path := "/api/v1/ui/snapshot?view=all-open&selected_issue_uid=" + source.UID + "&include_history=true"
 				resp, body := envDoRaw(t, env, http.MethodGet, path, nil,
@@ -167,10 +167,10 @@ func TestIssueScopedPollAndSnapshotRedactCrossProjectReplyTarget(t *testing.T) {
 
 	frame, ok := framer.Next(t, 2*time.Second)
 	require.True(t, ok, "live scoped stream should deliver the source comment")
-	require.Equal(t, "issue.commented", frame.event)
-	require.NotContains(t, frame.data, target.UID)
-	require.NotContains(t, frame.data, `"reply_to_uid"`)
-	require.NotContains(t, frame.data, `"reply_kind"`)
+	require.Equal(t, "issue.commented", frame.Event)
+	require.NotContains(t, frame.Data, target.UID)
+	require.NotContains(t, frame.Data, `"reply_to_uid"`)
+	require.NotContains(t, frame.Data, `"reply_kind"`)
 	assertScopedCommentEventReplyRedacted(t, env, source, reply, target.UID, afterID)
 }
 

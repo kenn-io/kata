@@ -15,6 +15,7 @@ import (
 )
 
 type importIssueState struct {
+	prunedBlocks        map[int64]bool
 	item                db.ImportItem
 	issue               db.Issue
 	created             bool
@@ -23,6 +24,7 @@ type importIssueState struct {
 	presentationUpdated bool
 	sourceCurrent       bool
 	revisionBumped      bool
+	changedLabels       map[string]bool
 }
 
 // ImportBatch imports external issues atomically. Issues and comments are
@@ -123,7 +125,7 @@ func (d *Store) importBatch(ctx context.Context, p db.ImportBatchParams) (db.Imp
 		}
 		events = append(events, commentEvents...)
 		result.Comments += n
-		if filter, reconcile := db.ImportLabelReconcileFilter(p, item, state.created, state.sourceNewer, state.sourceCurrent); reconcile {
+		if filter, reconcile := db.ImportLabelReconcileFilter(p, item, state.created, state.sourceNewer, state.sourceCurrent, state.changedLabels); reconcile {
 			labelEvents, err := d.reconcileImportLabels(ctx, tx, p, state.issue, item, projectName, filter)
 			if err != nil {
 				return db.ImportBatchResult{}, nil, err
@@ -159,7 +161,7 @@ func (d *Store) importBatch(ctx context.Context, p db.ImportBatchParams) (db.Imp
 		if state == nil {
 			continue
 		}
-		linkTypeFilter, reconcileLinks := db.ImportLinkReconcileFilter(p, item, state.created, state.sourceNewer)
+		linkTypeFilter, reconcileLinks := db.ImportLinkReconcileFilter(p, item, state.created, state.sourceNewer, state.sourceCurrent)
 		if !reconcileLinks {
 			continue
 		}
@@ -326,17 +328,33 @@ func acknowledgeImportStatusObservationTx(
 	return true, nil
 }
 
+// importTarget loads a mapped issue and its last reopen time when needed, zero if it was never reopened.
+func importTarget(ctx context.Context, tx *sql.Tx, issueID int64, needReopen bool) (db.Issue, time.Time, error) {
+	issue, err := scanIssue(ctx, tx.QueryRowContext(ctx, issueSelect+` WHERE i.id = ? AND i.deleted_at IS NULL`, issueID))
+	if err != nil || !needReopen {
+		return issue, time.Time{}, err
+	}
+	var reopenedAt time.Time
+	err = tx.QueryRowContext(ctx, `SELECT created_at FROM events WHERE issue_id = ? AND type = 'issue.reopened' ORDER BY created_at DESC LIMIT 1`, issueID).Scan(&reopenedAt)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return db.Issue{}, time.Time{}, fmt.Errorf("load last reopen: %w", err)
+	}
+	return issue, reopenedAt, nil
+}
+
 func (d *Store) importIssue(ctx context.Context, tx *sql.Tx, p db.ImportBatchParams, item db.ImportItem, projectName, projectUID string) (*importIssueState, *db.Event, error) {
 	mapping, found, err := adoptImportMapping(ctx, tx, p.ProjectID, p.Source, "issue", item.ExternalID, item.LegacyExternalIDs)
 	if err != nil {
 		return nil, nil, err
 	}
+	presentationLabels, observedPresentation := p.ReconcileLabelsForUnchanged[item.ExternalID]
+	incoming := db.SnapshotImport(p, item)
 	if !found {
 		issue, evt, err := d.insertImportedIssue(ctx, tx, p, item, projectName, projectUID)
 		if err != nil {
 			return nil, nil, err
 		}
-		createdMapping, err := upsertImportMapping(ctx, tx, db.ImportMappingParams{Source: p.Source, ExternalID: item.ExternalID, ObjectType: "issue", ProjectID: p.ProjectID, IssueID: &issue.ID, SourceUpdatedAt: &item.UpdatedAt})
+		createdMapping, err := upsertImportMapping(ctx, tx, db.ImportMappingParams{Source: p.Source, ExternalID: item.ExternalID, ObjectType: "issue", ProjectID: p.ProjectID, IssueID: &issue.ID, SourceSnapshot: incoming, SourceUpdatedAt: &item.UpdatedAt})
 		if err != nil {
 			return nil, nil, err
 		}
@@ -350,7 +368,7 @@ func (d *Store) importIssue(ctx context.Context, tx *sql.Tx, p db.ImportBatchPar
 	if mapping.IssueID == nil {
 		return nil, nil, fmt.Errorf("%w: issue mapping missing issue_id", db.ErrNotFound)
 	}
-	existing, err := scanIssue(ctx, tx.QueryRowContext(ctx, issueSelect+` WHERE i.id = ? AND i.deleted_at IS NULL`, *mapping.IssueID))
+	existing, reopenedAt, err := importTarget(ctx, tx, *mapping.IssueID, db.ImportNeedsReopenTime(mapping, item, incoming))
 	if err != nil {
 		return nil, nil, err
 	}
@@ -368,21 +386,20 @@ func (d *Store) importIssue(ctx context.Context, tx *sql.Tx, p db.ImportBatchPar
 			item.Status, item.ClosedReason, item.ClosedAt = existing.Status, existing.ClosedReason, existing.ClosedAt
 		}
 	}
-	sourceCurrent := mapping.SourceUpdatedAt != nil &&
-		(db.SameImportTimestamp(*mapping.SourceUpdatedAt, item.UpdatedAt) || item.UpdatedAt.After(*mapping.SourceUpdatedAt))
+	sourceCurrent := db.ImportSourceCurrent(mapping.SourceUpdatedAt, item.UpdatedAt)
 	// Keep older observations from gaining current-version label authority on
 	// their next replay. The source timestamp is independent of local edits.
 	sourceBehind := mapping.SourceUpdatedAt != nil && mapping.SourceUpdatedAt.After(item.UpdatedAt)
 	sourceUpdatedAt := item.UpdatedAt
-	_, observedPresentation := p.ReconcileLabelsForUnchanged[item.ExternalID]
 	if mapping.SourceUpdatedAt != nil && (sourceBehind || ((p.ReconcileLabelsForUnchanged != nil || p.ReconcileStatusForUnchanged) &&
 		(mapping.SourceUpdatedAt.After(sourceUpdatedAt) || (p.ReconcileLabelsForUnchanged != nil && !observedPresentation)))) {
 		sourceUpdatedAt = *mapping.SourceUpdatedAt
 	}
+	record := db.ImportBaseline(mapping, item, incoming)
 	updateMapping := func(issueID int64) error {
-		params := db.ImportMappingParams{Source: p.Source, ExternalID: item.ExternalID, ObjectType: "issue", ProjectID: p.ProjectID, IssueID: &issueID, SourceUpdatedAt: &sourceUpdatedAt}
+		params := db.ImportMappingParams{Source: p.Source, ExternalID: item.ExternalID, ObjectType: "issue", ProjectID: p.ProjectID, IssueID: &issueID, SourceSnapshot: record, SourceUpdatedAt: &sourceUpdatedAt}
 		if mapping.IssueID != nil && *mapping.IssueID == issueID && mapping.CommentID == nil && mapping.LinkID == nil && mapping.Label == nil &&
-			mapping.SourceUpdatedAt != nil && mapping.SourceUpdatedAt.Equal(sourceUpdatedAt) {
+			mapping.SourceUpdatedAt != nil && mapping.SourceUpdatedAt.Equal(sourceUpdatedAt) && record == nil {
 			return validateImportMappingAccess(ctx, tx, params, false)
 		}
 		_, err := upsertImportMapping(ctx, tx, params)
@@ -402,8 +419,9 @@ func (d *Store) importIssue(ctx context.Context, tx *sql.Tx, p db.ImportBatchPar
 		}
 		return &importIssueState{item: item, issue: updated, presentationUpdated: true, sourceCurrent: sourceCurrent, revisionBumped: updated.Revision != existing.Revision}, &evt, nil
 	}
-	if !sourceBehind && item.UpdatedAt.After(existing.UpdatedAt) {
-		updated, evt, err := d.updateImportedIssue(ctx, tx, p, item, existing, projectName)
+	if content, newer := db.ImportedContent(p, mapping, existing, item, incoming, reopenedAt); newer {
+		record = incoming
+		updated, evt, err := d.updateImportedIssue(ctx, tx, p, content, existing, projectName)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -411,23 +429,20 @@ func (d *Store) importIssue(ctx context.Context, tx *sql.Tx, p db.ImportBatchPar
 		if err != nil {
 			return nil, nil, err
 		}
-		return &importIssueState{item: item, issue: updated, sourceNewer: true, revisionBumped: updated.Revision != existing.Revision}, &evt, nil
+		return &importIssueState{item: item, issue: updated, sourceNewer: true, revisionBumped: updated.Revision != existing.Revision, changedLabels: db.ImportChangedLabels(mapping.SourceSnapshot, incoming, presentationLabels)}, &evt, nil
 	}
-	if db.ImportOwnsNewerSourceVersionOwner(p, mapping, existing, item) {
-		updated, evt, err := d.updateImportedIssue(ctx, tx, p, db.ImportedOwnerOnlyItem(existing, item), existing, projectName)
-		if err != nil {
-			return nil, nil, err
-		}
-		_, err = upsertImportMapping(ctx, tx, db.ImportMappingParams{Source: p.Source, ExternalID: item.ExternalID, ObjectType: "issue", ProjectID: p.ProjectID, IssueID: &updated.ID, SourceUpdatedAt: &sourceUpdatedAt})
-		if err != nil {
-			return nil, nil, err
-		}
-		return &importIssueState{item: item, issue: updated, presentationUpdated: true, sourceCurrent: sourceCurrent, revisionBumped: updated.Revision != existing.Revision}, &evt, nil
-	}
-	if db.ImportOwnsSameSourceVersionStatus(p, mapping, existing, item) {
+	if db.ImportOwnsSameSourceVersionStatus(p, mapping, existing, item, reopenedAt) {
 		updated, evt, err := d.updateImportedIssue(ctx, tx, p, db.ImportedStatusOnlyItem(existing, item), existing, projectName)
 		if err != nil {
 			return nil, nil, err
+		}
+		if record == nil {
+			record = mapping.SourceSnapshot.WithImportedState(incoming)
+		}
+		if record != nil {
+			if err := updateMapping(updated.ID); err != nil {
+				return nil, nil, err
+			}
 		}
 		return &importIssueState{item: item, issue: updated, presentationUpdated: true, sourceCurrent: sourceCurrent, revisionBumped: updated.Revision != existing.Revision}, &evt, nil
 	}
@@ -446,7 +461,10 @@ func (d *Store) importIssue(ctx context.Context, tx *sql.Tx, p db.ImportBatchPar
 		}
 		return &importIssueState{item: item, issue: healed, healed: true, sourceCurrent: sourceCurrent}, &evt, nil
 	}
-	if db.ImportOwnsSameSourceVersionTitle(mapping, existing, item) {
+	if db.ImportPresentationTitle(mapping, existing, item, incoming) {
+		if record == nil {
+			record = mapping.SourceSnapshot.WithPresentationTitle(item.Title)
+		}
 		updated, evt, err := d.updateImportedPresentationTitle(ctx, tx, p, item, existing, projectName)
 		if err != nil {
 			return nil, nil, err
@@ -544,17 +562,16 @@ func (d *Store) updateImportedIssue(ctx context.Context, tx *sql.Tx, p db.Import
 		bump = `, content_revision = content_revision + 1`
 	}
 	owner := db.NormalizeImportOwner(item.Owner)
-	if item.Status != existing.Status || !ownerEqual(owner, existing.Owner) || !priorityEqual(item.Priority, existing.Priority) || (item.Status == "closed" && existing.AssignmentExpiresOn != nil) {
+	if item.Status != existing.Status || !ownerEqual(owner, existing.Owner) || !priorityEqual(item.Priority, existing.Priority) || ((item.ClearAssignmentExpiry || item.Status == "closed") && existing.AssignmentExpiresOn != nil) {
 		bump += `, revision = revision + 1`
 	}
-	// Preserve a timed owner while it is open, but make ownership permanent
-	// when the source closes the issue. `owner` in the CASE reads the
-	// pre-update value.
+	// A new source assignment can make the current claimant permanent
+	// even when the owner name stays the same.
 	_, err := tx.ExecContext(ctx, `UPDATE issues
 		SET title = ?, body = ?, status = ?, closed_reason = ?, owner = ?,
-		    assignment_expires_on = CASE WHEN owner IS NOT ? OR ? = 'closed' THEN NULL ELSE assignment_expires_on END,
+		    assignment_expires_on = CASE WHEN owner IS NOT ? OR ? = 'closed' OR ? THEN NULL ELSE assignment_expires_on END,
 		    created_at = ?, updated_at = ?, closed_at = ?, priority = ?`+bump+`
-		WHERE id = ?`, item.Title, item.Body, item.Status, item.ClosedReason, owner, owner, item.Status, createdAt, item.UpdatedAt, item.ClosedAt, item.Priority, existing.ID)
+		WHERE id = ?`, item.Title, item.Body, item.Status, item.ClosedReason, owner, owner, item.Status, item.ClearAssignmentExpiry, createdAt, item.UpdatedAt, item.ClosedAt, item.Priority, existing.ID)
 	if err != nil {
 		return db.Issue{}, db.Event{}, fmt.Errorf("update imported issue: %w", err)
 	}
@@ -783,6 +800,10 @@ type importLinkPlan struct {
 // pruneImportLinks removes an item's imported links that its source no longer
 // lists, and returns the links still to add.
 func (d *Store) pruneImportLinks(ctx context.Context, tx *sql.Tx, p db.ImportBatchParams, issue db.Issue, item db.ImportItem, states map[string]*importIssueState, projectName string, linkTypeFilter map[string]bool) ([]db.Event, importLinkPlan, error) {
+	state := states[item.ExternalID]
+	if state == nil {
+		return nil, importLinkPlan{}, fmt.Errorf("import item %q has no issue", item.ExternalID)
+	}
 	events := []db.Event{}
 	desired := map[string]db.ImportLink{}
 	for _, l := range item.Links {
@@ -836,6 +857,15 @@ func (d *Store) pruneImportLinks(ctx context.Context, tx *sql.Tx, p db.ImportBat
 			}
 			continue
 		}
+		if !db.ImportLinkCanPrune(p.Source, state.sourceNewer, item.ExternalID, m.externalID, func(target string) (db.ImportItem, bool) {
+			peer := states[target]
+			if peer == nil {
+				return db.ImportItem{}, false
+			}
+			return peer.item, peer.sourceCurrent || peer.sourceNewer
+		}) {
+			continue
+		}
 		if m.linkID.Valid {
 			link, err := scanLink(tx.QueryRowContext(ctx, linkSelect+` WHERE id = ?`, m.linkID.Int64))
 			if err == nil {
@@ -855,6 +885,12 @@ func (d *Store) pruneImportLinks(ctx context.Context, tx *sql.Tx, p db.ImportBat
 				if err != nil {
 					return nil, importLinkPlan{}, err
 				}
+				if link.Type == "blocks" && p.Source == "beads" {
+					if state.prunedBlocks == nil {
+						state.prunedBlocks = make(map[int64]bool)
+					}
+					state.prunedBlocks[link.ToIssueID] = true
+				}
 				events = append(events, evt)
 			} else if !errors.Is(err, db.ErrNotFound) {
 				return nil, importLinkPlan{}, err
@@ -871,12 +907,29 @@ func (d *Store) pruneImportLinks(ctx context.Context, tx *sql.Tx, p db.ImportBat
 
 // addImportLinks adds the links pruneImportLinks left to add.
 func (d *Store) addImportLinks(ctx context.Context, tx *sql.Tx, p db.ImportBatchParams, issue db.Issue, item db.ImportItem, states map[string]*importIssueState, projectName string, plan importLinkPlan) ([]db.Event, int, error) {
+	state := states[item.ExternalID]
+	if state == nil {
+		return nil, 0, fmt.Errorf("import item %q has no issue", item.ExternalID)
+	}
 	events := []db.Event{}
 	created := 0
 	desired, mappedLinks := plan.desired, plan.mapped
-	for externalID, importLink := range desired {
+	// Preserve export order when multiple links compete for the one parent slot.
+	for _, importLink := range item.Links {
+		externalID := db.ImportLinkExternalID(item.ExternalID, importLink)
+		if _, ok := desired[externalID]; !ok {
+			continue
+		}
+		delete(desired, externalID)
 		if _, ok := mappedLinks[externalID]; ok {
 			continue
+		}
+		// The old importer put the blocker on the opposite end of the link.
+		if p.Source == "beads" && !state.created && !state.sourceNewer {
+			blocker := states[importLink.TargetExternalID]
+			if importLink.Type == "blocks" || blocker == nil || !blocker.prunedBlocks[issue.ID] {
+				continue
+			}
 		}
 		fromID, toID, err := importLinkEndpoints(ctx, tx, p, issue, importLink, states)
 		if err != nil {

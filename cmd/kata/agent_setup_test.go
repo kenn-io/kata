@@ -382,6 +382,14 @@ func TestAgentSetupAndAgentHookInstallKeepCodexHooks(t *testing.T) {
 	before, err := os.ReadFile(path) //nolint:gosec // G304: isolated hook fixture under TempDir.
 	require.NoError(t, err)
 
+	for _, name := range []string{"Kata instructions", "Kata session start", "Kata session end"} {
+		require.Contains(t, string(before), name)
+	}
+	before = []byte(strings.Replace(string(before), "Kata instructions", "My instructions", 1))
+	require.NoError(t, os.WriteFile(path, before, 0o600)) //nolint:gosec // G703: the hook fixture stays inside the isolated test home.
+	report, err = runAgentSetup(t, "codex", "--check")
+	require.NoError(t, err, report.Rows)
+	require.Equal(t, "ok", report.Rows[0].State)
 	out, stderr, err := executeAgentHook(t, unreadableHookInput{}, "agent-hook", "install", "codex")
 	require.NoError(t, err, stderr)
 	after, err := os.ReadFile(path) //nolint:gosec // G304: isolated hook fixture under TempDir.
@@ -1405,4 +1413,25 @@ func TestOfflineSetupReportsForeignEndWhenStartMissing(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, agentsetup.StateForeign, status.State, status.Reason)
 	require.Contains(t, status.NextStep, "--replace")
+}
+
+func TestAgentSetupRepairsBlockedGroupWithMetadata(t *testing.T) {
+	installCodexAgentFixture(t, "normal")
+	t.Setenv("TEST_HOOK_TRUST", "trusted")
+	for agent, file := range map[string]string{"codex": "hooks.json", "claude": "settings.json"} {
+		t.Run(agent, func(t *testing.T) {
+			path := filepath.Join(isolateAgentHookHomes(t), agent, file)
+			require.NoError(t, os.MkdirAll(filepath.Dir(path), 0700))
+			data := `{"hooks":{"SessionStart":[{"async":true,"description":"custom","hooks":[{"type":"command","command":"kata agent-hook contract ` + agent + `"}]}]}}`
+			require.NoError(t, os.WriteFile(path, []byte(data), 0600))
+			opts := nativeAgentHookOptions{Agent: agent, ConfigPath: path, Executable: os.Args[0], Contract: true}
+			plan, err := planKitAgentHooks(opts, false)
+			require.NoError(t, err)
+			_, err = publishNativeAgentHookPlan(plan)
+			require.NoError(t, err)
+			status, err := checkAgentSetupWithOptions(t.Context(), agent, t.TempDir(), opts, []agentHookKind{contractHook})
+			require.NoError(t, err)
+			require.Equal(t, "ok", string(status.State), status.Reason)
+		})
+	}
 }

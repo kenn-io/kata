@@ -1,7 +1,7 @@
 ---
 title: GitHub sync
 description: Configure GitHub issue synchronization, optional two-way status, credentials, mappings, and operational recovery.
-last_edited: 2026-12-10
+last_edited: 2026-12-22
 ---
 
 # GitHub sync
@@ -32,7 +32,7 @@ kata sync github status
 The binding must be enabled for a new publication. Only the initial title and
 body are sent. GitHub then owns the imported content: the next ordinary sync
 updates the same Kata issue UID, with the existing source formatting and
-source-newer rules. Upstream changes normally replace local edits; see the [recovery exception](../reference/cli.md#publish-a-native-issue). Publishing preserves
+source-newer rules. The first newer GitHub version can replace local edits unless a sync has already read the issue unchanged; see the [recovery exception](../reference/cli.md#publish-a-native-issue). Publishing preserves
 the binding's one-way or two-way status setting and adds no second binding.
 
 The daemon credential needs **Issues: write** permission in the bound
@@ -410,8 +410,9 @@ Because GitHub parent changes can happen without advancing a child issue's
 scanned children even when the incremental issue fetch does not return the issue
 body itself.
 
-Only the first GitHub assignee maps to the Kata owner; additional GitHub
-assignees are not represented in v1.
+Kata compares the title, body, one-way status, first assignee, and labels with the last values it saw on GitHub. Once Kata has imported those values, a GitHub comment leaves a local retitle, close, claim, or removed label in place. A local comment or label doesn’t block a GitHub edit or close. If both sides change the same field, GitHub wins, except that a reopen in Kata made after GitHub closed the issue keeps the issue open.
+
+After upgrading to schema 67, one sync that finds an issue unchanged saves GitHub's current values, so the next GitHub update keeps your edits to fields it didn't change. If the first sync already finds a newer version, that version supplies the title, body, and one-way status, and can replace local edits to them. Ordinary syncs read only recently updated issues, so an older issue's next update is usually the first version Kata sees. If you claimed an issue over a GitHub assignee before upgrading, that version can restore the GitHub assignee.
 
 To pause polling without deleting the binding, cursor, or import mappings, run:
 

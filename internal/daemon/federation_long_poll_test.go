@@ -1,12 +1,9 @@
 package daemon_test
 
 import (
-	"context"
 	"encoding/json/v2"
 	"fmt"
-	"io"
 	"net/http"
-	"sync"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -18,106 +15,11 @@ import (
 	"go.kenn.io/kata/internal/testenv"
 )
 
-// federationReadProbe wraps a hub store to count the ReadFederation calls that
-// have returned and to run a hook before a chosen call. Polls read on server
-// goroutines while the test watches, so mu guards every field.
-type federationReadProbe struct {
-	db.Storage
-	mu       sync.Mutex
-	started  int
-	returned int
-	last     db.FederationReadResult
-	changed  chan struct{}
-	before   func(read int) error
-}
-
-func newFederationReadProbe(store db.Storage) *federationReadProbe {
-	return &federationReadProbe{Storage: store, changed: make(chan struct{})}
-}
-
-// storage returns the probe as the hub's store. A store shared by several hub
-// processes must stay a wake bus, or the server never starts the bridge that
-// carries their wakeups.
-type pollWakeSecretBus interface {
-	db.FederationPollWakeBus
-	FederationPollWakeSecret(context.Context) ([]byte, error)
-}
-
-func (p *federationReadProbe) storage() db.Storage {
-	if bus, ok := p.Storage.(pollWakeSecretBus); ok {
-		return struct {
-			*federationReadProbe
-			pollWakeSecretBus
-		}{p, bus}
-	}
-	return p
-}
-
-// beforeRead runs hook before each later ReadFederation call, with the call's
-// 1-based number.
-func (p *federationReadProbe) beforeRead(hook func(read int) error) {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	p.before = hook
-}
-
-func (p *federationReadProbe) ReadFederation(ctx context.Context, params db.FederationReadParams) (db.FederationReadResult, error) {
-	p.mu.Lock()
-	p.started++
-	read, before := p.started, p.before
-	p.mu.Unlock()
-	if before != nil {
-		if err := before(read); err != nil {
-			return db.FederationReadResult{}, err
-		}
-	}
-	result, err := p.Storage.ReadFederation(ctx, params)
-	p.mu.Lock()
-	p.returned++
-	p.last = result
-	close(p.changed)
-	p.changed = make(chan struct{})
-	p.mu.Unlock()
-	return result, err
-}
-
-func (p *federationReadProbe) readsReturned() int {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	return p.returned
-}
-
-func (p *federationReadProbe) lastResult() db.FederationReadResult {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	return p.last
-}
-
-// waitForReads blocks until n ReadFederation calls have returned.
-func (p *federationReadProbe) waitForReads(t testing.TB, n int) {
-	t.Helper()
-	//nolint:kennlint // deadlinetest: bounds a read made by a hub handler reached over real HTTP.
-	deadline := time.After(10 * time.Second)
-	for {
-		p.mu.Lock()
-		returned, changed := p.returned, p.changed
-		p.mu.Unlock()
-		if returned >= n {
-			return
-		}
-		select {
-		case <-changed:
-		case <-deadline:
-			t.Fatalf("the hub returned %d federation reads, want %d", returned, n)
-		}
-	}
-}
-
 // withFederationReadProbe installs a probe around the test daemon's store.
 func withFederationReadProbe(probe **federationReadProbe) testenv.Option {
 	return func(cfg *daemon.ServerConfig) {
 		*probe = newFederationReadProbe(cfg.DB)
-		cfg.DB = (*probe).storage()
+		cfg.DB = (*probe).HubStore()
 	}
 }
 
@@ -144,26 +46,6 @@ func newLongPollFixture(t *testing.T) longPollFixture {
 	return longPollFixture{env: env, reads: reads, project: project, enrollment: enrollment}
 }
 
-type longPollResult struct {
-	// err is set when the request itself failed; the other fields are then
-	// empty.
-	err     error
-	status  int
-	header  http.Header
-	body    pollBodyForTest
-	raw     []byte
-	elapsed time.Duration
-}
-
-type pollBodyForTest struct {
-	Events []struct {
-		EventID int64  `json:"event_id"`
-		Type    string `json:"type"`
-	} `json:"events"`
-	NextAfterID   int64 `json:"next_after_id"`
-	ResetRequired bool  `json:"reset_required"`
-}
-
 func (f longPollFixture) poll(t *testing.T, afterID int64, wait string) longPollResult {
 	t.Helper()
 	path := fmt.Sprintf("%s/federation/events?after_id=%d", projectPath(f.project.ID), afterID)
@@ -176,9 +58,9 @@ func (f longPollFixture) poll(t *testing.T, afterID int64, wait string) longPoll
 
 func longPollResultFrom(t testing.TB, resp *http.Response, raw []byte) longPollResult {
 	t.Helper()
-	out := longPollResult{status: resp.StatusCode, header: resp.Header, raw: raw}
+	out := longPollResult{Status: resp.StatusCode, Header: resp.Header, Raw: raw}
 	if resp.StatusCode == http.StatusOK {
-		require.NoError(t, json.Unmarshal(raw, &out.body), "%s", raw)
+		require.NoError(t, json.Unmarshal(raw, &out.Body), "%s", raw)
 	}
 	return out
 }
@@ -186,28 +68,8 @@ func longPollResultFrom(t testing.TB, resp *http.Response, raw []byte) longPollR
 func (f longPollFixture) cursor(t *testing.T) int64 {
 	t.Helper()
 	result := f.poll(t, 0, "")
-	require.Equal(t, http.StatusOK, result.status, "%s", result.raw)
-	return result.body.NextAfterID
-}
-
-func sendLongPoll(ctx context.Context, client *http.Client, url string) longPollResult {
-	request, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
-	if err != nil {
-		return longPollResult{err: err}
-	}
-	request.Header.Set("Authorization", "Bearer long-poll-token")
-	started := time.Now()
-	response, err := client.Do(request) //nolint:gosec // test-owned loopback daemon
-	if err != nil {
-		return longPollResult{err: err}
-	}
-	defer func() { _ = response.Body.Close() }()
-	raw, err := io.ReadAll(response.Body)
-	out := longPollResult{err: err, status: response.StatusCode, header: response.Header, raw: raw, elapsed: time.Since(started)}
-	if err == nil && response.StatusCode == http.StatusOK {
-		out.err = json.Unmarshal(raw, &out.body)
-	}
-	return out
+	require.Equal(t, http.StatusOK, result.Status, "%s", result.Raw)
+	return result.Body.NextAfterID
 }
 
 // The tests that depend on how long a poll is held run on synctest's clock,
@@ -222,9 +84,9 @@ func TestFederationPollWithoutWaitAnswersAtOnce(t *testing.T) {
 		response := h.send(h.request(t, cursor, ""))
 		assert.Zero(t, time.Since(started))
 		result := longPollResultFrom(t, response.Result(), response.Body.Bytes())
-		require.Equal(t, http.StatusOK, result.status, "%s", result.raw)
-		assert.Empty(t, result.body.Events)
-		assert.Equal(t, "45", result.header.Get("X-Kata-Federation-Poll-Wait-Max"))
+		require.Equal(t, http.StatusOK, result.Status, "%s", result.Raw)
+		assert.Empty(t, result.Body.Events)
+		assert.Equal(t, "45", result.Header.Get("X-Kata-Federation-Poll-Wait-Max"))
 	})
 }
 
@@ -237,10 +99,10 @@ func TestFederationPollWaitHoldsUntilProjectEventCommits(t *testing.T) {
 		h.commit(t, "Wakes the held poll", true)
 		response := <-done
 		result := longPollResultFrom(t, response.Result(), response.Body.Bytes())
-		require.Equal(t, http.StatusOK, result.status, "%s", result.raw)
-		require.NotEmpty(t, result.body.Events)
-		assert.Equal(t, "issue.created", result.body.Events[0].Type)
-		assert.Greater(t, result.body.NextAfterID, cursor)
+		require.Equal(t, http.StatusOK, result.Status, "%s", result.Raw)
+		require.NotEmpty(t, result.Body.Events)
+		assert.Equal(t, "issue.created", result.Body.Events[0].Type)
+		assert.Greater(t, result.Body.NextAfterID, cursor)
 	})
 }
 
@@ -253,8 +115,8 @@ func TestFederationPollWaitReturnsEmptyWhenWaitExpires(t *testing.T) {
 		response := h.send(h.request(t, cursor, "1"))
 		assert.Equal(t, time.Second, time.Since(started))
 		result := longPollResultFrom(t, response.Result(), response.Body.Bytes())
-		require.Equal(t, http.StatusOK, result.status, "%s", result.raw)
-		assert.Empty(t, result.body.Events)
+		require.Equal(t, http.StatusOK, result.Status, "%s", result.Raw)
+		assert.Empty(t, result.Body.Events)
 	})
 }
 
@@ -268,8 +130,8 @@ func TestFederationPollWaitAnswersAtOnceWhenEventsArePending(t *testing.T) {
 		response := h.send(h.request(t, 0, "30"))
 		assert.Zero(t, time.Since(started))
 		result := longPollResultFrom(t, response.Result(), response.Body.Bytes())
-		require.Equal(t, http.StatusOK, result.status, "%s", result.raw)
-		assert.NotEmpty(t, result.body.Events)
+		require.Equal(t, http.StatusOK, result.Status, "%s", result.Raw)
+		assert.NotEmpty(t, result.Body.Events)
 	})
 }
 
@@ -280,13 +142,13 @@ func TestFederationPollWaitReauthorizesAfterWake(t *testing.T) {
 		cursor := h.cursor(t)
 		started := time.Now()
 		done := h.startHeldPoll(t, cursor, "30")
-		reads := h.reads.readsReturned()
+		reads := h.reads.ReadsReturned()
 		require.NoError(t, h.revokeEnrollment(t))
 		h.commit(t, "Committed after revocation", true)
 		response := <-done
 		assert.Zero(t, time.Since(started), "the commit did not wake the poll")
 		assert.Equal(t, http.StatusForbidden, response.Code, response.Body.String())
 		assert.NotContains(t, response.Body.String(), "Committed after revocation")
-		assert.Equal(t, reads, h.reads.readsReturned())
+		assert.Equal(t, reads, h.reads.ReadsReturned())
 	})
 }

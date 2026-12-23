@@ -140,6 +140,9 @@ func (s *Store) ProjectByUIDTx(ctx context.Context, tx db.Transaction, uid strin
 	return visibleProject(scanProject(tx.QueryRowContext(ctx, projectSelect+` WHERE uid = $1`, uid)))
 }
 
+// projectNameConstraint maps the unique project name to its domain error.
+var projectNameConstraint = map[string]error{"projects_name_key": db.ErrProjectNameExists}
+
 // RenameProject changes only the canonical name.
 func (s *Store) RenameProject(ctx context.Context, id int64, name string) (db.Project, error) {
 	project, _, _, err := s.RenameProjectAndEvent(ctx, id, name, db.SystemActor)
@@ -176,7 +179,7 @@ func (s *Store) RenameProjectAndEvent(ctx context.Context, id int64, name, actor
 			`UPDATE projects SET name = $1 WHERE id = $2 `+
 				`RETURNING id, uid, name, metadata, revision, created_at, deleted_at`, name, id))
 		if err != nil {
-			return err
+			return mapSQLError(err, projectNameConstraint)
 		}
 		payload, err := json.Marshal(struct {
 			From string `json:"from"`
