@@ -2144,9 +2144,16 @@
     min-height: 0;
     flex: 1;
     display: flex;
+    /* Shell stacking: navigation (1) above the content pane (0). Issue list
+       sticky/header z-index values stay inside .kata-main and must not set nav. */
+    /* TODO: define and document global z-index layers for the entire UI. */
+    --z-kata-pane: 0;
+    --z-kata-chrome: 1;
   }
 
   .desktop-navigation {
+    position: relative;
+    z-index: var(--z-kata-chrome);
     flex: none;
     min-height: 0;
     display: flex;
@@ -2190,11 +2197,12 @@
   }
 
   .kata-main {
+    position: relative;
+    z-index: var(--z-kata-pane);
     flex: 1;
     min-width: 0;
     min-height: 0;
     display: flex;
-    position: relative;
     overflow: hidden;
   }
 
