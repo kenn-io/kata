@@ -31,7 +31,8 @@ func NormalizeMax(s string, maxLen int) string {
 	normalized = repeatedDash.ReplaceAllString(normalized, "-")
 	normalized = strings.Trim(normalized, "-._:")
 	lostName := strings.ContainsFunc(s, func(r rune) bool {
-		return r > unicode.MaxASCII && (normalized == "" || unicode.IsLetter(r) || unicode.IsNumber(r))
+		accent := unicode.Is(unicode.Mn, r) && !unicode.Is(unicode.Variation_Selector, r)
+		return r > unicode.MaxASCII && (normalized == "" || unicode.IsLetter(r) || unicode.IsNumber(r) || accent)
 	})
 	if normalized == "" {
 		normalized = "imported"

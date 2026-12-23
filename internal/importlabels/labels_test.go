@@ -16,6 +16,7 @@ func TestNormalize(t *testing.T) {
 		{"invalid characters replaced", "Bad Label! @#$ ok", "bad-label-ok"},
 		{"empty fallback", "!!!", "imported"},
 		{"emoji prefix", "🐛 bug", "bug"},
+		{"emoji variation selector", "❤️ bug", "bug"},
 		{"unicode punctuation", "needs—review", "needs-review"},
 		{"allowed punctuation preserved", "source:beads.release_1", "source:beads.release_1"},
 	}
@@ -65,6 +66,9 @@ func TestAppendNormalizedPreservesDistinctUnicodeLabels(t *testing.T) {
 func TestNormalizeDecomposedAccents(t *testing.T) {
 	if Normalize("cafe\u0301") == Normalize("cafe") {
 		t.Error("accented and unaccented labels merged")
+	}
+	if Normalize("m\u0300") == Normalize("m") {
+		t.Error("an accent with no single-character form was dropped")
 	}
 	if Normalize("Bu\u0308ro") != Normalize("Büro") {
 		t.Error("equivalent spellings of Büro produced different labels")
