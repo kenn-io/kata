@@ -10,7 +10,7 @@ import (
 // Keep punctuation within identifiers such as C#中, .NET版, and 1,000元.
 func SearchWords(query string, matchUnspaced bool) (ordinary, cjk []string) {
 	scripts := lexical.EnableCharacterPhrase()
-	for _, field := range strings.Fields(query) {
+	for _, field := range strings.FieldsSeq(query) {
 		for _, word := range splitSearchField(field) {
 			if matchUnspaced && scripts.IndexFor(word) == lexical.IndexCJK {
 				word = strings.TrimLeft(word, searchBrackets)
