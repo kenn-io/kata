@@ -13,11 +13,6 @@ import (
 	"go.kenn.io/kata/internal/testenv"
 )
 
-// TestIssueScopedTokenCannotAttachAliasThroughProjectResolution pins the
-// scoped project-resolution boundary: alias-bearing project selectors are an
-// unsupported operation for issue-scoped credentials and must be rejected
-// before any domain resolution, so a rejected request cannot leave a
-// first-seen alias attached to an out-of-scope project.
 func TestIssueScopedTokenCannotAttachAliasThroughProjectResolution(t *testing.T) {
 	env := testenv.New(t, testenv.WithAuthToken("bootstrap-token"), testenv.WithRequireTokenIdentity())
 	project, err := env.DB.CreateProject(t.Context(), "example-project")
@@ -49,11 +44,20 @@ func TestIssueScopedTokenCannotAttachAliasThroughProjectResolution(t *testing.T)
 	t.Cleanup(ts.Close)
 
 	aliasIdentity := "https://daemon.example/example-workspace.git"
-	resp := postWithHeader(t, ts, "/api/v1/projects/name:other-project/issues", map[string]string{
+	headers := map[string]string{
 		"X-Kata-Project-Alias":      aliasIdentity,
 		"X-Kata-Project-Alias-Kind": "git",
-	}, map[string]string{"actor": "worker-a", "title": "never created"})
-	require.Equal(t, http.StatusForbidden, resp.status, string(resp.body))
+	}
+	comments := "/api/v1/projects/name:example-project/issues/" + root.ShortID + "/comments"
+	body := map[string]string{"actor": "worker-a", "body": "progress"}
+	resp := postWithHeader(t, ts, comments, headers, body)
+	require.Equal(t, http.StatusOK, resp.status, string(resp.body))
+	_, err = env.DB.AliasByIdentity(t.Context(), aliasIdentity)
+	require.ErrorIs(t, err, db.ErrNotFound)
+
+	resp = postWithHeader(t, ts, "/api/v1/projects/name:other-project/issues", headers,
+		map[string]string{"actor": "worker-a", "title": "never created"})
+	require.Equal(t, http.StatusNotFound, resp.status, string(resp.body))
 
 	_, err = env.DB.AliasByIdentity(t.Context(), aliasIdentity)
 	require.ErrorIs(t, err, db.ErrNotFound,
@@ -61,6 +65,12 @@ func TestIssueScopedTokenCannotAttachAliasThroughProjectResolution(t *testing.T)
 	aliases, err := env.DB.ProjectAliases(t.Context(), otherProject.ID)
 	require.NoError(t, err)
 	require.Empty(t, aliases)
+
+	// A registered alias takes precedence even when the name is in scope.
+	_, err = env.DB.AttachAlias(t.Context(), otherProject.ID, aliasIdentity, "git")
+	require.NoError(t, err)
+	resp = postWithHeader(t, ts, comments, headers, body)
+	require.Equal(t, http.StatusNotFound, resp.status, string(resp.body))
 
 	// The grant itself still resolves its own project through the same
 	// wrapper without an alias.
