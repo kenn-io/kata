@@ -251,6 +251,7 @@ function Install-KataBinary($source, $installDir) {
 
     # Retry cleanup on later installs once the old daemon has exited.
     Get-ChildItem -LiteralPath $directory -Filter '.kata-install-*.exe.old' -File -Force -ErrorAction SilentlyContinue |
+        Where-Object { $_.Name -cmatch '^\.kata-install-[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}\.exe\.old\z' } |
         Remove-Item -Force -ErrorAction SilentlyContinue
 }
 

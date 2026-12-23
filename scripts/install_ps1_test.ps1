@@ -190,6 +190,42 @@ function Test-HiddenInstallDirectory {
     }
 }
 
+function Test-UpgradeRestoresPreviousBinary {
+    $tmp = Join-Path ([IO.Path]::GetTempPath()) "kata-install-$(Get-Random)"
+    New-Item -ItemType Directory -Path $tmp | Out-Null
+    $dest = Join-Path $tmp 'kata.exe'
+    try {
+        Set-Content -LiteralPath $dest -Value 'old'
+        # Make the staged file disappear before the installer tries to move it.
+        function Copy-Item($LiteralPath, $Destination) {
+            Microsoft.PowerShell.Management\Copy-Item -LiteralPath $LiteralPath -Destination $Destination
+            Remove-Item -LiteralPath $Destination -Force
+        }
+        Assert-Throws 'Could not replace' {
+            Install-KataBinary $script:InstallerPath $tmp
+        } 'missing staged binary'
+        Assert-Equal 'old' (Get-Content -LiteralPath $dest) 'restored binary'
+    } finally {
+        Remove-Item -LiteralPath $tmp -Recurse -Force
+    }
+}
+
+function Test-InstallCleansOnlyInstallerBackups {
+    $tmp = Join-Path ([IO.Path]::GetTempPath()) "kata-install-$(Get-Random)"
+    New-Item -ItemType Directory -Path $tmp | Out-Null
+    try {
+        $manual = Join-Path $tmp '.kata-install-manual.exe.old'
+        $backup = Join-Path $tmp ".kata-install-$([guid]::NewGuid()).exe.old"
+        Set-Content -LiteralPath $manual -Value 'saved'
+        Set-Content -LiteralPath $backup -Value 'old'
+        Install-KataBinary $script:InstallerPath $tmp
+        Assert-True ([IO.File]::Exists($manual)) 'preserve manual backup'
+        Assert-True (-not [IO.File]::Exists($backup)) 'remove installer backup'
+    } finally {
+        Remove-Item -LiteralPath $tmp -Recurse -Force
+    }
+}
+
 function Test-UpgradeMappedBinary {
     $tmp = Join-Path ([IO.Path]::GetTempPath()) "kata-install-$(Get-Random)"
     New-Item -ItemType Directory -Path $tmp | Out-Null
@@ -222,6 +258,8 @@ function Test-UpgradeMappedBinary {
 Test-DotSourceLoadsHelpersWithoutInstalling
 Test-DownloadSuppressesProgress
 Test-HiddenInstallDirectory
+Test-UpgradeRestoresPreviousBinary
+Test-InstallCleansOnlyInstallerBackups
 Test-UpgradeMappedBinary
 Test-ResolveReleaseArchUsesDetectedWindowsArm64Asset
 Test-ResolveReleaseArchDoesNotFallbackFromArm64ToAmd64
