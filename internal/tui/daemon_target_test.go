@@ -1284,49 +1284,78 @@ func TestBootDaemonConnectionOffersDefaultLocalDaemonBesideRemotes(t *testing.T)
 	stubDaemonHTTPAndScope(t)
 	oldRead := readDaemonConfigForTUI
 	oldEnsure := ensureResolvedForTUI
+	oldPathFree := bootResolveScopePathFreeForTUI
 	t.Cleanup(func() {
 		readDaemonConfigForTUI = oldRead
 		ensureResolvedForTUI = oldEnsure
+		bootResolveScopePathFreeForTUI = oldPathFree
 	})
-	ensureResolvedForTUI = func(context.Context, string) (clientpkg.ResolvedDaemon, error) {
-		return clientpkg.ResolvedDaemon{Source: clientpkg.DaemonSourceLocalRuntime, BaseURL: clientpkg.UnixBase}, nil
-	}
+	bootResolveScopePathFreeForTUI = bootResolveScopeForTUI
+	local := clientpkg.ResolvedDaemon{Source: clientpkg.DaemonSourceLocalRuntime, BaseURL: clientpkg.UnixBase}
+	envRemote := clientpkg.ResolvedDaemon{Source: clientpkg.DaemonSourceServerEnv, BaseURL: "https://team.example"}
 	team := config.CatalogDaemonConfig{Name: "team", URL: "https://team.example"}
 
 	for name, tc := range map[string]struct {
-		cfg  config.DaemonConfig
-		want []string
+		cfg      config.DaemonConfig
+		resolved clientpkg.ResolvedDaemon
+		want     []string
+		header   string
 	}{
 		"remote only": {
-			cfg:  config.DaemonConfig{Daemons: []config.CatalogDaemonConfig{team}},
-			want: []string{"team", "local"},
+			cfg:    config.DaemonConfig{Daemons: []config.CatalogDaemonConfig{team}},
+			want:   []string{"team", "local"},
+			header: "local",
 		},
 		"remote named local": {
 			cfg: config.DaemonConfig{Daemons: []config.CatalogDaemonConfig{
 				{Name: "local", URL: "https://team.example"},
 			}},
-			want: []string{"local", "local-local"},
+			want:   []string{"local", "local-local"},
+			header: "local-local",
 		},
 		"another home's profile": {
 			cfg: config.DaemonConfig{Daemons: []config.CatalogDaemonConfig{
 				{Name: "other", Local: true, Home: "/srv/other"},
 			}},
-			want: []string{"other", "local"},
+			want:   []string{"other", "local"},
+			header: "local",
 		},
 		"local entry": {
 			cfg: config.DaemonConfig{Daemons: []config.CatalogDaemonConfig{
 				{Name: "mine", Local: true}, team,
 			}},
-			want: []string{"mine", "team"},
+			want:   []string{"mine", "team"},
+			header: "mine",
 		},
 		"active daemon": {
-			cfg:  config.DaemonConfig{ActiveDaemon: "team", Daemons: []config.CatalogDaemonConfig{team}},
-			want: []string{"team"},
+			cfg: config.DaemonConfig{ActiveDaemon: "team", Daemons: []config.CatalogDaemonConfig{team}},
+			resolved: clientpkg.ResolvedDaemon{
+				Source: clientpkg.DaemonSourceActiveDaemon, Name: "team", BaseURL: "https://team.example",
+			},
+			want:   []string{"team"},
+			header: "team",
 		},
-		"empty catalog": {want: []string{}},
+		"empty catalog": {want: []string{}, header: "local"},
+		"env remote in the catalog": {
+			cfg:      config.DaemonConfig{Daemons: []config.CatalogDaemonConfig{team}},
+			resolved: envRemote,
+			want:     []string{"team", "local"},
+			header:   "team",
+		},
+		"env remote alone": {
+			resolved: envRemote,
+			want:     []string{},
+			header:   "team.example",
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			readDaemonConfigForTUI = func() (*config.DaemonConfig, error) { return &tc.cfg, nil }
+			ensureResolvedForTUI = func(context.Context, string) (clientpkg.ResolvedDaemon, error) {
+				if tc.resolved.BaseURL != "" {
+					return tc.resolved, nil
+				}
+				return local, nil
+			}
 
 			conn, err := bootDaemonConnection(t.Context(), Options{})
 
@@ -1336,6 +1365,7 @@ func TestBootDaemonConnectionOffersDefaultLocalDaemonBesideRemotes(t *testing.T)
 				names = append(names, target.Name)
 			}
 			assert.Equal(t, tc.want, names)
+			assert.Equal(t, tc.header, activeDaemonDisplay(conn.target))
 		})
 	}
 }
