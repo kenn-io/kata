@@ -189,13 +189,15 @@ func ImportedCreatedAtHealedPayload(source, externalID string, existing Issue, i
 // SourceSnapshot records the last observed values, including an empty assignee
 // for unassigned issues. Labels omit the provider's own presentation labels.
 type SourceSnapshot struct {
-	ImportedTitle *string  `json:"imported_title,omitzero"`
-	Title         *string  `json:"title,omitzero"`
-	Body          *string  `json:"body,omitzero"`
-	State         *string  `json:"state,omitzero"`
-	Priority      *int64   `json:"priority,omitzero"`
-	Assignee      *string  `json:"assignee,omitzero"`
-	Labels        []string `json:"labels,omitzero"`
+	// KeepPublishedOwner retains the native owner until the tracker assigns someone.
+	KeepPublishedOwner bool     `json:"keep_published_owner,omitzero"`
+	ImportedTitle      *string  `json:"imported_title,omitzero"`
+	Title              *string  `json:"title,omitzero"`
+	Body               *string  `json:"body,omitzero"`
+	State              *string  `json:"state,omitzero"`
+	Priority           *int64   `json:"priority,omitzero"`
+	Assignee           *string  `json:"assignee,omitzero"`
+	Labels             []string `json:"labels,omitzero"`
 }
 
 // Value encodes the snapshot as JSON text for storage.
@@ -336,7 +338,8 @@ func ImportedContent(params ImportBatchParams, mapping ImportMapping, existing I
 	if equalImportOptionalString(previous.State, incoming.State) || (item.Status == "closed" && reopenedAt.After(*item.ClosedAt)) {
 		item.Status, item.ClosedReason, item.ClosedAt = existing.Status, existing.ClosedReason, existing.ClosedAt
 	}
-	if !params.SourceOwnsOwner && (equalImportOptionalString(previous.Assignee, incoming.Assignee) || (previous.Assignee == nil && *incoming.Assignee == "")) {
+	incoming.KeepPublishedOwner = previous.KeepPublishedOwner && *incoming.Assignee == ""
+	if incoming.KeepPublishedOwner || !params.SourceOwnsOwner && (equalImportOptionalString(previous.Assignee, incoming.Assignee) || (previous.Assignee == nil && *incoming.Assignee == "")) {
 		item.Owner = existing.Owner
 	} else {
 		item.ClearAssignmentExpiry = true

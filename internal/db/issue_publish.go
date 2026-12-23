@@ -43,6 +43,8 @@ type IssuePublicationRemote struct {
 	ClosedReason      string     `json:"closed_reason,omitempty"`
 	Version           time.Time  `json:"version"`
 	SourceUpdatedAt   *time.Time `json:"source_updated_at,omitempty"`
+	// SourceSnapshot records provider defaults for fields publication didn't send.
+	SourceSnapshot *SourceSnapshot `json:"source_snapshot,omitempty"`
 	// ObservationOnly marks a provider whose imports compare repeated
 	// observations instead of a modification clock. Attachment then records the
 	// published content revision so the first import can tell whether the

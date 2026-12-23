@@ -92,6 +92,7 @@ func responseErrorOrEmpty(err error) error {
 func todoistPublicationObservation(row Task) db.IssuePublicationRemote {
 	obs := observation(row)
 	r := db.IssuePublicationRemote{ExternalID: "task:" + row.ID, URL: "https://app.todoist.com/app/task/" + row.ID, Status: obs.Status, RawStatus: obs.RawStatus, ClosedReason: obs.ClosedReason, Version: obs.Version}
+	r.SourceSnapshot = &db.SourceSnapshot{Priority: taskPriority(row)}
 	if !row.UpdatedAtUnknown {
 		r.SourceUpdatedAt = &obs.Version
 	}
