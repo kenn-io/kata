@@ -1463,7 +1463,6 @@ describe('IssueCollection', () => {
       expect(visibleRowTitles()).toEqual(['Zebra task', 'Apple task'])
       expect(screen.getByText('Sorted by Closed, newest first')).toBeTruthy()
       expect(screen.queryByRole('button', { name: /Sort by (Title|Owner|ID)/ })).toBeNull()
-      expect(localStorage.getItem('kata:issue-sort/v1')).toBe(savedSort)
       unmount()
     }
   })

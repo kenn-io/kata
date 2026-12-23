@@ -131,9 +131,7 @@
   const restoredColumnWidths = loadKataTaskColumnWidths()
   const sortPreference = sortSetting()
   const restoredSort = sortPreference.value
-  // Logbook has its own order, so opening it leaves the saved sort alone.
   const initialSort =
-    untrack(() => currentView.name === 'logbook') ||
     restoredSort.key === 'id' ||
     (restoredSort.key === 'due' &&
       untrack(() => currentView.name === 'today' || currentView.name === 'scheduled'))
@@ -560,7 +558,7 @@
   function setColumnVisibility(next: KataTaskColumnVisibility): void {
     const activeSortColumn = optionalColumnForSort(sort.key)
     const nextSort =
-      !logbookView && activeSortColumn && columnVisibility[activeSortColumn]
+      activeSortColumn && columnVisibility[activeSortColumn]
         ? sortForColumnVisibility(sort, next)
         : sort
     if (nextSort !== sort) {
