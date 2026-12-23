@@ -65,7 +65,13 @@ func BenchmarkRefreshMirrorPrune(b *testing.B) {
 			for b.Loop() {
 				b.StopTimer()
 				require.NoError(b, removeSidecar(path))
-				require.NoError(b, os.WriteFile(path, seeded, 0o600)) //nolint:gosec // The benchmark owns this path.
+				// Sync the copy so that the first timed commit does not pay for it.
+				file, err := os.Create(path) //nolint:gosec // The benchmark owns this path.
+				require.NoError(b, err)
+				_, err = file.Write(seeded)
+				require.NoError(b, err)
+				require.NoError(b, file.Sync())
+				require.NoError(b, file.Close())
 				ix, err := Open(ctx, path)
 				require.NoError(b, err)
 				b.StartTimer()
