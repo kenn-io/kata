@@ -795,6 +795,7 @@ kata create <title> \
   [--blocked-by <ref>] \
   [--related <ref>] \
   [--meta key=value] \
+  [--someday] \
   [--idempotency-key KEY] \
   [--force-new] \
   [--boilerplate-body] \
@@ -809,6 +810,8 @@ changing your configured default, pass `--priority none`. Without a flag or a
 configured default, priority stays unset.
 
 You can repeat `--meta` to set string-valued metadata when you create an issue.
+Pass `--someday` to park the issue with no date as it is created, so `ready`
+and `next` skip it from the start.
 
 Before creating an issue, the daemon compares it with the project's existing
 non-deleted issues, closed ones included, over the first 500 Unicode code

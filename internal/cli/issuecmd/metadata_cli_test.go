@@ -20,11 +20,22 @@ func TestCreateSendsMetadata(t *testing.T) {
 	var created api.MutationResponse
 	created.Body.Issue, created.Body.Changed = fakeStoredIssue("abc4", "meta issue"), true
 	d.Respond("POST "+fakeCreatePath, created)
-	assert.Equal(t, "abc4\n", d.Output("--quiet", "create", "meta issue", "--meta", "work.branch=feature/x", "--meta", "work.attention=stuck"))
+	assert.Equal(t, "abc4\n", d.Output("--quiet", "create", "meta issue", "--someday", "--meta", "tier=true", "--meta", "work.attention=stuck"))
 	var sent api.CreateIssueRequest
 	d.Request("POST", fakeCreatePath).Decode(t, &sent.Body)
 	assert.Equal(t, "meta issue", sent.Body.Title)
-	assert.Equal(t, api.JSONRawMap{"work.branch": []byte(`"feature/x"`), "work.attention": []byte(`"stuck"`)}, sent.Body.Metadata)
+	assert.Equal(t, api.JSONRawMap{"someday": []byte(`true`), "tier": []byte(`"true"`), "work.attention": []byte(`"stuck"`)}, sent.Body.Metadata)
+}
+
+func TestCreateSomedayPreservesExplicitMetadata(t *testing.T) {
+	d := newBoundFakeDaemon(t)
+	const message = "someday must be a JSON boolean"
+	d.RespondStatus("POST "+fakeCreatePath, http.StatusBadRequest, fakeError(http.StatusBadRequest, "invalid_metadata_value", message))
+	_, _, err := d.Run("create", "invalid follow-up", "--someday", "--meta", "someday=false")
+	assert.Contains(t, clitest.RequireCLIError(t, err, cli.ExitValidation).Message, message)
+	var sent api.CreateIssueRequest
+	d.Request("POST", fakeCreatePath).Decode(t, &sent.Body)
+	assert.Equal(t, []byte(`"false"`), []byte(sent.Body.Metadata["someday"]))
 }
 
 func TestCreateReportsRefusedMetadata(t *testing.T) {
