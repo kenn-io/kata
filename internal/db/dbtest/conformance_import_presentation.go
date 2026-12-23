@@ -178,13 +178,8 @@ func checkImportPresentationLabels(t *testing.T, store db.Storage) error {
 				require.Equal(t, 1, result.Updated)
 				refreshed, err := store.IssueByID(ctx, issueID)
 				require.NoError(t, err)
-				if provider == "github" {
-					require.Equal(t, localTitle, refreshed.Title)
-					require.Equal(t, localBody, refreshed.Body)
-				} else {
-					require.Equal(t, "Source task", refreshed.Title)
-					require.Equal(t, newer.Items[0].Body, refreshed.Body)
-				}
+				require.Equal(t, localTitle, refreshed.Title)
+				require.Equal(t, localBody, refreshed.Body)
 				want := []string{"local", provider}
 				if provider == "github" {
 					want = append(want, "new-remote")

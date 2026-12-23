@@ -326,10 +326,7 @@ func (s *Store) importIssue(
 		return nil, nil, err
 	}
 	presentationLabels, observedPresentation := params.ReconcileLabelsForUnchanged[item.ExternalID]
-	var incoming *db.SourceSnapshot
-	if params.SourceOwnsContent && observedPresentation {
-		incoming = db.SnapshotImport(item, presentationLabels)
-	}
+	incoming := db.SnapshotImport(params, item)
 	if !found {
 		issue, event, err := s.insertImportedIssue(ctx, tx, params, item, project)
 		if err != nil {
@@ -406,7 +403,7 @@ func (s *Store) importIssue(
 		}
 		return &importIssueState{item: item, issue: updated, presentationUpdated: true, sourceCurrent: sourceCurrent, revisionBumped: updated.Revision != existing.Revision}, &event, nil
 	}
-	if content, newer := db.ImportedContent(mapping, existing, item, incoming, reopenedAt); !sourceBehind && newer {
+	if content, newer := db.ImportedContent(params, mapping, existing, item, incoming, reopenedAt); newer {
 		record = incoming
 		updated, event, err := s.updateImportedIssue(ctx, tx, params, content, existing, project)
 		if err != nil {
@@ -416,19 +413,6 @@ func (s *Store) importIssue(
 			return nil, nil, err
 		}
 		return &importIssueState{item: item, issue: updated, sourceNewer: true, revisionBumped: updated.Revision != existing.Revision, changedLabels: db.ImportChangedLabels(mapping.SourceSnapshot, incoming, presentationLabels)}, &event, nil
-	}
-	if db.ImportOwnsNewerSourceVersionOwner(params, mapping, existing, item) {
-		updated, event, err := s.updateImportedIssue(ctx, tx, params, db.ImportedOwnerOnlyItem(existing, item), existing, project)
-		if err != nil {
-			return nil, nil, err
-		}
-		if _, err := upsertImportMappingTx(ctx, tx, db.ImportMappingParams{
-			Source: params.Source, ExternalID: item.ExternalID, ObjectType: "issue",
-			ProjectID: params.ProjectID, IssueID: &updated.ID, SourceUpdatedAt: &sourceUpdatedAt,
-		}); err != nil {
-			return nil, nil, err
-		}
-		return &importIssueState{item: item, issue: updated, presentationUpdated: true, sourceCurrent: sourceCurrent, revisionBumped: updated.Revision != existing.Revision}, &event, nil
 	}
 	if db.ImportOwnsSameSourceVersionStatus(params, mapping, existing, item) {
 		updated, event, err := s.updateImportedIssue(ctx, tx, params, db.ImportedStatusOnlyItem(existing, item), existing, project)

@@ -52,7 +52,7 @@ var inPlaceUpgrades = []struct {
 	{65, 66, nil, nil, nil, []string{"ALTER TABLE import_mappings ADD COLUMN source_snapshot TEXT", `UPDATE import_mappings AS m
 SET source_snapshot = json_object('assignee', i.owner)
 FROM issues AS i
-WHERE m.issue_id = i.id AND m.object_type = 'issue' AND m.source LIKE 'github:%'
+WHERE m.issue_id = i.id AND m.object_type = 'issue'
   AND i.owner IS NOT NULL AND i.assignment_expires_on IS NULL
   AND (SELECT e.type IN ('issue.created', 'issue.updated') AND json_extract(e.payload, '$.source') = m.source
        FROM events AS e

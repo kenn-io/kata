@@ -254,6 +254,8 @@ func TestImportEndpoint_FederatedExistingIssueAllowsUnclaimedUpdate(t *testing.T
 	require.Len(t, first.Items, 1)
 	issue, err := env.DB.IssueByShortID(ctx, project.ID, first.Items[0].IssueShortID, db.IncludeDeletedNo)
 	require.NoError(t, err)
+	_, _, err = env.DB.CreateComment(ctx, db.CreateCommentParams{IssueID: issue.ID, Author: "editor", Body: "Local note"})
+	require.NoError(t, err)
 	_, err = env.DB.UpsertFederationBinding(ctx, db.FederationBinding{
 		ProjectID:            project.ID,
 		Role:                 db.FederationRoleHub,
@@ -314,6 +316,8 @@ func TestImportEndpoint_FederatedExistingIssueDeniesOtherLeaseHolder(t *testing.
 	envPostJSON(t, env, importEndpointPath(project.ID), initial, &first)
 	require.Len(t, first.Items, 1)
 	issue, err := env.DB.IssueByShortID(ctx, project.ID, first.Items[0].IssueShortID, db.IncludeDeletedNo)
+	require.NoError(t, err)
+	_, _, err = env.DB.CreateComment(ctx, db.CreateCommentParams{IssueID: issue.ID, Author: "editor", Body: "Local note"})
 	require.NoError(t, err)
 	_, err = env.DB.UpsertFederationBinding(ctx, db.FederationBinding{
 		ProjectID:            project.ID,

@@ -15,6 +15,7 @@ func BuildImportBatch(sourceKey string, cfg Config, issues []Issue, notes map[in
 	batch := db.ImportBatchParams{
 		Source:                      sourceKey,
 		Actor:                       actorGitLab,
+		SourceOwnsContent:           true,
 		ReconcileLabelsForUnchanged: map[string][]string{},
 		Items:                       make([]db.ImportItem, 0, len(issues)),
 	}
@@ -22,16 +23,17 @@ func BuildImportBatch(sourceKey string, cfg Config, issues []Issue, notes map[in
 	for _, issue := range issues {
 		createdAt, updatedAt := normalizedTimes(issue, syncStartedAt)
 		item := db.ImportItem{
-			ExternalID: IssueExternalID(issue.ID),
-			Title:      issueTitle(issue, prefix),
-			Body:       issueBody(issue),
-			Author:     username(issue.Author),
-			Owner:      firstAssignee(issue.Assignees),
-			Status:     issueStatus(issue),
-			CreatedAt:  createdAt,
-			UpdatedAt:  updatedAt,
-			Comments:   importNotes(notes[issue.IID], updatedAt, syncStartedAt),
+			ExternalID:  IssueExternalID(issue.ID),
+			TitlePrefix: fmt.Sprintf("[GitLab #%d] ", issue.IID),
+			Body:        issueBody(issue),
+			Author:      username(issue.Author),
+			Owner:       firstAssignee(issue.Assignees),
+			Status:      issueStatus(issue),
+			CreatedAt:   createdAt,
+			UpdatedAt:   updatedAt,
+			Comments:    importNotes(notes[issue.IID], updatedAt, syncStartedAt),
 		}
+		item.Title = issueTitle(issue, prefix, item.TitlePrefix)
 		seen := map[string]struct{}{}
 		item.Labels = importlabels.AppendNormalized(nil, seen, issue.Labels...)
 		if !prefix {
@@ -70,13 +72,13 @@ func IssueExternalID(id int64) string { return fmt.Sprintf("issue-id:%d", id) }
 // NoteExternalID is the canonical import key for an issue note.
 func NoteExternalID(id int64) string { return fmt.Sprintf("note-id:%d", id) }
 
-func issueTitle(issue Issue, prefix bool) string {
+func issueTitle(issue Issue, prefix bool, titlePrefix string) string {
 	title := strings.TrimSpace(issue.Title)
 	if prefix {
 		if title == "" {
 			title = "(untitled)"
 		}
-		return fmt.Sprintf("[GitLab #%d] %s", issue.IID, title)
+		return titlePrefix + title
 	}
 	if title == "" {
 		return fmt.Sprintf("(untitled GitLab issue #%d)", issue.IID)

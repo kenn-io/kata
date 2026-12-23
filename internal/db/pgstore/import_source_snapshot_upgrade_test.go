@@ -25,7 +25,7 @@ func TestImportSourceSnapshotMigrationUpgradesVersion65(t *testing.T) {
 	project, err := store.CreateProject(ctx, "upgrade")
 	require.NoError(t, err)
 	at := time.Now().UTC().Truncate(time.Second)
-	batch := db.ImportBatchParams{ProjectID: project.ID, Actor: "sync", Source: "github:example", Items: []db.ImportItem{
+	batch := db.ImportBatchParams{ProjectID: project.ID, Actor: "sync", Source: "linear:example", Items: []db.ImportItem{
 		{Author: "worker", ExternalID: "created", Title: "Created", Status: "open", Owner: new("first"), CreatedAt: at, UpdatedAt: at},
 		{Author: "worker", ExternalID: "updated", Title: "Updated", Status: "open", CreatedAt: at, UpdatedAt: at},
 		{Author: "worker", ExternalID: "local", Title: "Local", Status: "open", CreatedAt: at, UpdatedAt: at},

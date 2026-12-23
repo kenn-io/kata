@@ -13,7 +13,7 @@ const todoistTitlePrefix = "[Todoist] "
 
 // BuildImportBatch converts tasks into one Kata import batch.
 func BuildImportBatch(c Config, tasks []Task) (db.ImportBatchParams, error) {
-	b := db.ImportBatchParams{Source: c.SourceKey(), Actor: "todoist-sync", ReconcileStatusForUnchanged: true, ReconcileLabelsForUnchanged: map[string][]string{}}
+	b := db.ImportBatchParams{Source: c.SourceKey(), Actor: "todoist-sync", ReconcileStatusForUnchanged: true, SourceOwnsContent: true, ReconcileLabelsForUnchanged: map[string][]string{}}
 	for _, t := range tasks {
 		title := t.Content
 		if strings.TrimSpace(title) == "" {
@@ -32,8 +32,9 @@ func BuildImportBatch(c Config, tasks []Task) (db.ImportBatchParams, error) {
 			CreatedAt: t.AddedAt.Truncate(time.Millisecond),
 			UpdatedAt: t.UpdatedAt.Truncate(time.Millisecond),
 		}
+		item.TitlePrefix = todoistTitlePrefix
 		if c.UseTitlePrefix() {
-			item.Title = todoistTitlePrefix + title
+			item.Title = item.TitlePrefix + title
 		} else {
 			item.Labels = importlabels.AppendNormalized(item.Labels, seenLabels, "todoist")
 		}

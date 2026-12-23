@@ -121,7 +121,7 @@ func BuildImportBatch(source string, c Config, scope Scope, states []State, issu
 	if err != nil {
 		return db.ImportBatchParams{}, err
 	}
-	batch := db.ImportBatchParams{Source: source, Actor: "linear-sync", ReconcileLabelsForUnchanged: map[string][]string{}, ReconcileStatusForUnchanged: true, SourceOwnsOwner: true, Items: make([]db.ImportItem, 0, len(issues))}
+	batch := db.ImportBatchParams{Source: source, Actor: "linear-sync", SourceOwnsContent: true, ReconcileLabelsForUnchanged: map[string][]string{}, ReconcileStatusForUnchanged: true, SourceOwnsOwner: true, Items: make([]db.ImportItem, 0, len(issues))}
 	seen := map[string]bool{}
 	size := 0
 	for _, i := range issues {
@@ -154,8 +154,9 @@ func BuildImportBatch(source string, c Config, scope Scope, states []State, issu
 			title = "(untitled)"
 		}
 		item := db.ImportItem{ExternalID: "issue:" + id, Title: title, Body: i.Description + "\n\n---\nImported from Linear: " + i.URL, Author: "linear-unknown", CreatedAt: i.CreatedAt.UTC().Truncate(time.Millisecond), UpdatedAt: i.UpdatedAt.UTC().Truncate(time.Millisecond)}
+		item.TitlePrefix = "[Linear " + i.Identifier + "] "
 		if c.UseTitlePrefix() {
-			item.Title = "[Linear " + i.Identifier + "] " + title
+			item.Title = item.TitlePrefix + title
 		} else {
 			item.Labels = []string{"linear"}
 		}
