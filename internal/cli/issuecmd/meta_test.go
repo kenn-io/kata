@@ -133,6 +133,29 @@ func TestMetaPatchReportsARefusal(t *testing.T) {
 	}
 }
 
+func TestMetaSetBooleanHint(t *testing.T) {
+	const hint = "use true --json-value or false --json-value"
+	for _, tc := range []struct {
+		args []string
+		want string
+	}{
+		{[]string{"someday", "true"}, hint},
+		{[]string{"notify_on_unblock", "false"}, hint},
+		{[]string{"someday", "yes"}, hint},
+		{[]string{"work.attention", "true"}, ""},
+		{[]string{"someday", "1", "--json-value"}, ""},
+	} {
+		t.Run(strings.Join(tc.args, " "), func(t *testing.T) {
+			d := newBoundFakeDaemon(t)
+			d.RespondStatus("POST "+fakeIssuePathIn(fakeProjectID, "abc4")+"/metadata", http.StatusBadRequest, fakeError(http.StatusBadRequest, "invalid_metadata_value", "refused"))
+			_, _, err := d.Run(append([]string{"meta", "set", "abc4"}, tc.args...)...)
+			ce := clitest.RequireCLIError(t, err, cli.ExitValidation)
+			assert.Equal(t, "invalid_metadata_value", ce.Code)
+			assert.Equal(t, tc.want, ce.Hint)
+		})
+	}
+}
+
 func TestMetaRejectsBadArgumentsBeforeAnyRequest(t *testing.T) {
 	const useUnset = "null is not allowed with --json-value; use `kata meta unset` to clear a key"
 	for _, tc := range []struct {
