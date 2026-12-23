@@ -656,7 +656,7 @@ func autoStartWithMigration(ctx context.Context, dataDir string, ownerLocks, env
 		}
 		return RunningDaemon{}, fmt.Errorf("auto-start daemon: cannot write Kata state directory %s: %w", dataDir, err)
 	}
-	var logStart int64
+	logStart := int64(-1)
 	if logw := daemonLogWriter(dataDir); logw != nil {
 		defer func() { _ = logw.Close() }() // child keeps its own handle after Start
 		if info, err := logw.Stat(); err == nil {
@@ -691,9 +691,7 @@ func autoStartWithMigration(ctx context.Context, dataDir string, ownerLocks, env
 		return RunningDaemon{}, unreachable
 	}
 	if err != nil && childExited.Load() {
-		if tail := DaemonLogTail(dataDir, logStart); tail != "" {
-			err = fmt.Errorf("%w\n%s", err, tail)
-		}
+		err = WithDaemonLog(err, dataDir, logStart)
 	}
 	return running, err
 }
@@ -741,18 +739,28 @@ func DaemonLogWriter(dataDir string) *os.File {
 	return daemonLogWriter(dataDir)
 }
 
-// DaemonLogTail returns the end of what was written to daemon.log after byte
-// offset start, so a failed launch can show the daemon's own error without
-// output from earlier runs. It returns "" when the log cannot be read.
-func DaemonLogTail(dataDir string, start int64) string {
-	body, err := os.ReadFile(filepath.Join(dataDir, "daemon.log")) //nolint:gosec // G304: dataDir is the daemon namespace, filename is fixed.
-	if err != nil || start > int64(len(body)) {
-		return ""
+// WithDaemonLog adds what a failed daemon wrote to daemon.log after byte offset
+// start, so output from earlier runs is left out. The last line, normally the
+// daemon's own error, joins err's first line because agent output shows only
+// that. A negative start means the daemon could not write to the log.
+func WithDaemonLog(err error, dataDir string, start int64) error {
+	body, readErr := os.ReadFile(filepath.Join(dataDir, "daemon.log")) //nolint:gosec // G304: dataDir is the daemon namespace, filename is fixed.
+	if readErr != nil || start < 0 || start > int64(len(body)) {
+		return err
 	}
 	body = body[start:]
 	const maxTail = 4096
 	if len(body) > maxTail {
 		body = body[len(body)-maxTail:]
 	}
-	return strings.TrimSpace(string(body))
+	tail := strings.TrimSpace(string(body))
+	if tail == "" {
+		return err
+	}
+	newline := strings.LastIndexByte(tail, '\n')
+	last := strings.TrimPrefix(strings.TrimSpace(tail[newline+1:]), "kata: ")
+	if newline < 0 {
+		return fmt.Errorf("%w: %s", err, last)
+	}
+	return fmt.Errorf("%w: %s\n%s", err, last, tail)
 }

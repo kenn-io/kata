@@ -519,7 +519,7 @@ func defaultLaunchDetachedDaemon(
 		Env:             os.Environ(),
 		RefuseEphemeral: true,
 	}
-	var logStart int64
+	logStart := int64(-1)
 	if logw := client.DaemonLogWriter(dataDir); logw != nil {
 		if info, err := logw.Stat(); err == nil {
 			logStart = info.Size()
@@ -561,10 +561,7 @@ func defaultLaunchDetachedDaemon(
 		return ok, nil
 	})
 	if err != nil {
-		if tail := client.DaemonLogTail(dataDir, logStart); tail != "" {
-			err = fmt.Errorf("%w\n%s", err, tail)
-		}
-		return daemonStartOutput{}, cliDaemonTargetError(err)
+		return daemonStartOutput{}, cliDaemonTargetError(client.WithDaemonLog(err, dataDir, logStart))
 	}
 	action := "started"
 	if adoptedConcurrentDaemon {
