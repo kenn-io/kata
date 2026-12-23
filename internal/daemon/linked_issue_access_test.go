@@ -2,12 +2,14 @@ package daemon_test
 
 import (
 	"context"
+	"encoding/json/v2"
 	"fmt"
 	"net/http"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/db"
 )
 
@@ -43,6 +45,35 @@ func linkedIssuePaths(f projectAccessFixture) []string {
 	}
 }
 
+// listedLinkedUIDs returns the linked issues that each listed issue names,
+// keyed by the listed issue's UID and the kind of link.
+func listedLinkedUIDs(t *testing.T, body []byte) map[string][]string {
+	t.Helper()
+	var listed struct {
+		Issues []struct {
+			UID     string         `json:"uid"`
+			Parent  *api.LinkPeer  `json:"parent"`
+			Blocks  []api.LinkPeer `json:"blocks"`
+			Related []api.LinkPeer `json:"related"`
+		} `json:"issues"`
+	}
+	require.NoError(t, json.Unmarshal(body, &listed))
+	linked := map[string][]string{}
+	for _, issue := range listed.Issues {
+		linked[issue.UID+" parent"] = []string{}
+		if issue.Parent != nil {
+			linked[issue.UID+" parent"] = []string{issue.Parent.UID}
+		}
+		for _, peer := range issue.Blocks {
+			linked[issue.UID+" blocked"] = append(linked[issue.UID+" blocked"], peer.UID)
+		}
+		for _, peer := range issue.Related {
+			linked[issue.UID+" related"] = append(linked[issue.UID+" related"], peer.UID)
+		}
+	}
+	return linked
+}
+
 func TestProjectAccessListsShowOnlyVisibleLinkedIssues(t *testing.T) {
 	projectAccessBackends(t, func(t *testing.T, store db.Storage) {
 		f := newProjectAccessFixture(t, store)
@@ -68,22 +99,31 @@ func TestProjectAccessListsShowOnlyVisibleLinkedIssues(t *testing.T) {
 		for _, path := range linkedIssuePaths(f) {
 			t.Run(path, func(t *testing.T) {
 				for actor, want := range map[string]struct {
-					hidden bool
-					counts db.ChildCounts
+					projects []db.Project
+					counts   db.ChildCounts
 				}{
-					"member":    {true, db.ChildCounts{Open: 2, Total: 2}},
-					"nonmember": {false, db.ChildCounts{Open: 1, Total: 1}},
+					"member":    {[]db.Project{f.public, f.private}, db.ChildCounts{Open: 2, Total: 2}},
+					"nonmember": {[]db.Project{f.public}, db.ChildCounts{Open: 1, Total: 1}},
 				} {
 					status, _, body := f.request(t, http.MethodGet, path, actor, nil, nil)
 					require.Equal(t, http.StatusOK, status, string(body))
 					assert.Equal(t, want.counts, listedChildCounts(t, body, f.visible.UID), actor)
-					for _, kind := range []string{"parent", "blocked", "related"} {
-						assert.Contains(t, string(body), peers[f.public.Name+" "+kind].UID, "%s sees the visible %s", actor, kind)
-						uid := peers[f.private.Name+" "+kind].UID
-						if want.hidden {
-							assert.Contains(t, string(body), uid, "%s sees the restricted %s", actor, kind)
-						} else {
-							assert.NotContains(t, string(body), uid, "%s must not see the restricted %s", actor, kind)
+					uids := func(kind string) []string {
+						var out []string
+						for _, project := range want.projects {
+							out = append(out, peers[project.Name+" "+kind].UID)
+						}
+						return out
+					}
+					linked := listedLinkedUIDs(t, body)
+					assert.Equal(t, []string{peers[f.public.Name+" parent"].UID}, linked[f.visible.UID+" parent"], "%s: parent", actor)
+					assert.ElementsMatch(t, uids("blocked"), linked[f.visible.UID+" blocked"], "%s: blocked", actor)
+					assert.ElementsMatch(t, uids("related"), linked[f.visible.UID+" related"], "%s: related", actor)
+					// The first project is the public one, and this parent is private.
+					assert.Equal(t, uids("parent")[1:], linked[hiddenChild.UID+" parent"], "%s: restricted parent", actor)
+					if actor == "nonmember" {
+						for _, kind := range []string{"parent", "child", "blocked", "related"} {
+							assert.NotContains(t, string(body), peers[f.private.Name+" "+kind].UID, "nonmember must not see the restricted %s", kind)
 						}
 					}
 				}
