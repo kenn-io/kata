@@ -871,7 +871,7 @@ func TestRecurrenceWritableSpoke(t *testing.T) {
 		"template": map[string]string{"title": "Weekly report"},
 	}, map[string]string{"Authorization": "Bearer tok"},
 		"repeating tasks are set up and changed on the project's owning hub",
-		"Run the same command against the project's owning hub, for example with --daemon <hub-name>.")
+		"If this issue already repeats on this computer, stop that first with kata schedule <ref> --repeat - here. Then set up the repeat on the project's owning hub with --daemon <hub-name>.")
 	path += "/" + rec.UID
 	check(http.MethodPatch, path, map[string]string{"actor": "tester", "rrule": "FREQ=DAILY"}, headers,
 		"this repeat is held on this computer; stop it here first, then set it up on the project's owning hub",

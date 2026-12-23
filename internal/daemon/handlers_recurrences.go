@@ -107,7 +107,7 @@ func activeRecurrenceByUID(
 func recurrenceWriteError(err error) error {
 	if errors.Is(err, db.ErrFederatedSpokeUnsupported) {
 		return api.NewError(409, "federated_read_only", "repeating tasks are set up and changed on the project's owning hub",
-			owningHubHint, nil)
+			"If this issue already repeats on this computer, stop that first with kata schedule <ref> --repeat - here. Then set up the repeat on the project's owning hub with --daemon <hub-name>.", nil)
 	}
 	return federationReadOnlyError(err)
 }
