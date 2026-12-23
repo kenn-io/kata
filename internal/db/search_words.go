@@ -14,7 +14,7 @@ func SearchWords(query string, matchUnspaced bool) (ordinary, cjk []string) {
 		for _, word := range splitSearchField(field) {
 			if matchUnspaced && scripts.IndexFor(word) == lexical.IndexCJK {
 				word = strings.TrimLeft(word, searchBrackets)
-				cjk = append(cjk, strings.TrimRight(word, searchBrackets+".:!?"))
+				cjk = append(cjk, strings.TrimRight(word, searchBrackets+".:!?…．｡"))
 			} else {
 				ordinary = append(ordinary, word)
 			}
