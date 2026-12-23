@@ -185,7 +185,23 @@ func newRootCmd() *cobra.Command {
 	cmd.AddCommand(subs...)
 	cmd.AddCommand(newCLICmd(cmd))
 	applyRootHelp(cmd)
+	cmd.InitDefaultCompletionCmd()
+	validateCommandGroups(cmd)
 	return cmd
+}
+
+// Cobra skips argument validation on non-runnable groups. Give them a
+// help action so unknown subcommands fail before PersistentPreRunE.
+func validateCommandGroups(cmd *cobra.Command) {
+	if cmd.HasSubCommands() && !cmd.Runnable() {
+		cmd.Args = cobra.NoArgs
+		cmd.RunE = func(cmd *cobra.Command, _ []string) error {
+			return cmd.Help()
+		}
+	}
+	for _, child := range cmd.Commands() {
+		validateCommandGroups(child)
+	}
 }
 
 // init restores the collector that internal/gctune switched off for package

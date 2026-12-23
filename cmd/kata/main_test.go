@@ -762,3 +762,21 @@ func FuzzRootActorOverride(f *testing.F) {
 		}
 	})
 }
+
+func TestRoot_CommandGroupArguments(t *testing.T) {
+	for _, group := range []string{"label", "projects", "tokens", "teams members", "completion"} {
+		t.Run(group, func(t *testing.T) {
+			args := strings.Fields(group)
+			out, stderr, err := executeRootCapture(t, t.Context(), append(args, "delete", "demo")...)
+			require.Error(t, err)
+			assert.Equal(t, ExitUsage, exitCodeForErr(err, runEEntered))
+			assert.Empty(t, out)
+			assert.Contains(t, stderr, `kata: unknown command "delete" for "kata `+group+`"`)
+
+			out, stderr, err = executeRootCapture(t, t.Context(), args...)
+			require.NoError(t, err)
+			assert.Empty(t, stderr)
+			assert.Contains(t, out, "Usage:")
+		})
+	}
+}
