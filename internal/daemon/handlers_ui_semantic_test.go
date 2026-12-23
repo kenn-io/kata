@@ -153,7 +153,7 @@ func (f uiSemanticFixture) create(t *testing.T, projectID int64, title string) d
 
 func (f uiSemanticFixture) fill(t *testing.T) {
 	t.Helper()
-	fillSearchGeneration(t.Context(), t, f.store, f.idx, f.emb)
+	require.NoError(t, search.NewReconciler(f.store, f.idx, f.emb, search.ReconcilerConfig{BatchSize: 64}).ReconcileOnce(t.Context()))
 }
 
 func (f uiSemanticFixture) config() httpd.Config {
@@ -317,10 +317,4 @@ func TestUISnapshotSearchByMeaningIsForThisComputersBrowser(t *testing.T) {
 		require.Equal(t, http.StatusOK, got.status)
 		assert.Empty(t, got.titles)
 	})
-}
-
-// fillSearchGeneration runs one reconciler cycle, so emb's vectors are searchable.
-func fillSearchGeneration(ctx context.Context, t *testing.T, store db.Storage, idx *vector.Index, emb *embedding.Client) {
-	t.Helper()
-	require.NoError(t, search.NewReconciler(store, idx, emb, search.ReconcilerConfig{BatchSize: 64}).ReconcileOnce(ctx))
 }

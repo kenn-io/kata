@@ -26,7 +26,7 @@ func TestSearchEndpointReturnsAvailablePageAtCandidateCeiling(t *testing.T) {
 	daemontest.SeedLabelCeilingCorpus(ctx, t, store, project.ID, search.KnnDeepLimit)
 
 	idx := daemontest.OpenTestVectorIndex(t)
-	fillSearchGeneration(ctx, t, store, idx, daemontest.LabelAxisEmbedClient(t))
+	require.NoError(t, search.NewReconciler(store, idx, daemontest.LabelAxisEmbedClient(t), search.ReconcilerConfig{BatchSize: 64}).ReconcileOnce(ctx))
 	srv := testenv.NewServer(httpd.Config{DB: store, VectorIndex: idx, Embedder: daemontest.FixedVectorEmbedClient(t, []float32{1, 0, 0, 0})})
 	server := httptest.NewServer(srv.Handler())
 	t.Cleanup(func() {
@@ -90,7 +90,7 @@ func TestSearchEndpointHybridHonorsRequestedLimitAboveCandidateCap(t *testing.T)
 		}
 		return []float32{1, 0, 0, 0}
 	})
-	fillSearchGeneration(ctx, t, store, idx, emb)
+	require.NoError(t, search.NewReconciler(store, idx, emb, search.ReconcilerConfig{BatchSize: 64}).ReconcileOnce(ctx))
 
 	srv := testenv.NewServer(httpd.Config{DB: store, VectorIndex: idx, Embedder: emb})
 	server := httptest.NewServer(srv.Handler())
