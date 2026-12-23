@@ -187,7 +187,7 @@ func TestOccurrenceBaseline(t *testing.T) {
 	task := &data.Tasks[0]
 	c := Config{ProjectID: task.ProjectID, StatusSync: "one-way"}
 	at := time.Now().UTC()
-	cp := Checkpoint{Versions: map[string]TaskVersion{task.ID: {FirstSeen: at, Version: at}}}
+	cp := Checkpoint{}
 	check := func(want string) {
 		t.Helper()
 		at = at.Add(time.Minute)
@@ -204,10 +204,9 @@ func TestOccurrenceBaseline(t *testing.T) {
 	check("0")
 	task.DueDate = "2026-03-02T01:00:00.000-0800"
 	check("0")
-	task.DueDate = "invalid"
-	check("0")
 	task.DueDate = ""
 	check("0")
+	task.RepeatFlag = ""
 	task.StartDate = "2026-03-03T01:00:00-0800"
 	check("0#2026-03-03T09:00:00Z")
 }

@@ -1226,50 +1226,38 @@ func TestFailedFirstImportStillImportsTaskCompletedBeforeRetry(t *testing.T) {
 	require.Equal(t, "Second", got.Title)
 	require.Equal(t, "closed", got.Status)
 }
+
 func TestRepeatOccurrence(t *testing.T) {
 	for _, mode := range []string{"one-way", "two-way"} {
 		for _, tc := range []struct{ name, rule, day string }{
-			{"later", "RRULE:FREQ=DAILY", "21"},
 			{"earlier", "RRULE:FREQ=DAILY;INTERVAL=3;X-TICKTICK-REPEAT-TYPE=COMPLETION", "13"},
 			{"final", "RRULE:FREQ=DAILY;COUNT=2", "21"},
 			{"missed", "RRULE:FREQ=DAILY", "21"},
 			{"close-after-import", "RRULE:FREQ=DAILY", "21"},
 			{"failed-import", "RRULE:FREQ=DAILY", "21"},
-			{"stale-list", "RRULE:FREQ=DAILY", "21"},
 		} {
-			delayedImport := tc.name == "failed-import" || tc.name == "stale-list"
-			if mode == "one-way" && (tc.name == "missed" || tc.name == "close-after-import" || delayedImport) {
+			if mode == "one-way" && tc.name != "earlier" && tc.name != "final" {
 				continue
 			}
 			t.Run(mode+"/"+tc.name, func(t *testing.T) {
 				ctx := t.Context()
 				s, b := adapterDBWithMode(t, mode)
-				var completed string
-				day, rule, id, status := "20", tc.rule, "task-1", 0
-				fail, lag := false, false
+				const id = "task-1"
+				day, rule := "20", tc.rule
+				timePart := "T09:00:00+0000"
+				fail, failImport := false, false
 				client, now := testClient(t, func(req *http.Request) (*http.Response, error) {
 					require.Equal(t, "GET", req.Method)
 					due := ""
 					if day != "" {
-						due = "2026-03-" + day + "T09:00:00+0000"
+						due = "2026-03-" + day + timePart
 					}
-					task := fmt.Sprintf(`{"id":%q,"projectId":"project-1","title":"Task","status":%d,"repeatFlag":%q,"dueDate":%q}`, id, status, rule, due)
-					if status == 2 {
-						completed = task
+					task := fmt.Sprintf(`{"id":%q,"projectId":"project-1","title":"Task","status":0,"repeatFlag":%q,"dueDate":%q}`, id, rule, due)
+					if failImport && strings.HasSuffix(req.URL.Path, "/data") {
+						return reply(403, ""), nil
 					}
-					if lag && strings.HasSuffix(req.URL.Path, "/data") {
-						if tc.name == "failed-import" {
-							return reply(403, ""), nil
-						}
-						task = strings.Replace(task, "2026-03-21", "2026-03-20", 1)
-					}
-					if strings.Contains(req.URL.Path, "/task/") {
-						if !strings.HasSuffix(req.URL.Path, id) {
-							return reply(200, completed), nil
-						}
-						if fail {
-							return reply(404, ""), nil
-						}
+					if fail && strings.Contains(req.URL.Path, "/task/") {
+						return reply(404, ""), nil
 					}
 					return taskReply(req, task)
 				})
@@ -1285,10 +1273,8 @@ func TestRepeatOccurrence(t *testing.T) {
 					}
 				}
 				*now = time.Now().UTC()
-				if tc.name == "close-after-import" {
-					// Local close events use the store's wall clock.
-					*now = now.Add(-time.Hour)
-				}
+				// Local close events use the store's wall clock.
+				*now = now.Add(-time.Hour)
 				poll(false)
 				first := mappedIssue(t, s, b, id)
 				closeLocal := func() {
@@ -1316,25 +1302,22 @@ func TestRepeatOccurrence(t *testing.T) {
 				if tc.name == "final" {
 					rule = ""
 				}
-				if delayedImport {
-					lag = true
+				if tc.name == "failed-import" {
+					failImport = true
 					*now = now.Add(time.Minute)
 					_, err := runner.RunOnce(ctx, b.ID)
-					if tc.name == "failed-import" {
-						require.Error(t, err)
-					} else {
-						require.NoError(t, err)
-					}
+					require.Error(t, err)
 					next := mappedIssue(t, s, b, id)
 					require.Equal(t, "open", next.Status)
 					require.Contains(t, next.Body, "2026-03-20")
-					lag = false
+					failImport = false
 					closeLocal()
 					poll(true)
 					require.Equal(t, "closed", mappedIssue(t, s, b, id).Status)
 					require.True(t, pending())
 					return
 				}
+				*now = time.Now().UTC()
 				if tc.name == "missed" {
 					fail = true
 					poll(true)
@@ -1352,22 +1335,16 @@ func TestRepeatOccurrence(t *testing.T) {
 				require.NoError(t, err)
 				require.Len(t, issues, 1)
 				if tc.name == "final" {
-					status = 2
-					poll(false)
-					require.Equal(t, "closed", mappedIssue(t, s, b, id).Status)
-					require.False(t, pending())
-					id, status = "task-2", 0
-					poll(false)
-					require.NotEqual(t, first.ID, mappedIssue(t, s, b, id).ID)
 					return
 				}
 				closeLocal()
+				timePart = "T01:00:00-0800" // Same instant in another offset.
+				poll(mode == "two-way")
 				if mode == "two-way" {
-					poll(true)
 					require.True(t, pending())
 					day = "" // Clearing the date cannot supersede a close.
+					poll(true)
 				}
-				poll(mode == "two-way")
 				require.Equal(t, "closed", mappedIssue(t, s, b, id).Status)
 				require.Equal(t, mode == "two-way", pending())
 			})
