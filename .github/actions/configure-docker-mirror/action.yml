@@ -5,6 +5,11 @@ runs:
   steps:
     - shell: bash
       run: |
+        # Namespace runners already have a mirror, and no systemd to restart Docker with.
+        if [ "$(docker info --format '{{len .RegistryConfig.Mirrors}}')" != 0 ]; then
+          echo 'Docker already has a registry mirror.'
+          exit 0
+        fi
         config=$(mktemp)
         if sudo test -f /etc/docker/daemon.json; then
           sudo cat /etc/docker/daemon.json > "$config"

@@ -74,12 +74,12 @@ func newSigningBridgeFixture(t *testing.T) signingBridgeFixture {
 	localHTTP := httptest.NewTestServer(t, localServer.Handler())
 	// The in-memory test server has no address; its client reaches it by any name.
 	localHTTP.URL = "http://local.example"
-	return signingBridgeFixture{hubStore: hubStore, hubProject: hubProject, local: projectAccessFixture{store: localStore, server: localHTTP}, localStore: localStore, source: source}
+	return signingBridgeFixture{hubStore: hubStore, hubProject: hubProject, local: projectAccessFixture{Store: localStore, Server: localHTTP}, localStore: localStore, source: source}
 }
 
 func (f signingBridgeFixture) bridgeState(t *testing.T) string {
 	t.Helper()
-	code, _, raw := f.local.request(t, http.MethodGet, "/api/v1/federation/bridges/shared-replica", "", nil, bridgeOwnerHeaders)
+	code, _, raw := f.local.Request(t, http.MethodGet, "/api/v1/federation/bridges/shared-replica", "", nil, bridgeOwnerHeaders)
 	require.Equal(t, http.StatusOK, code, string(raw))
 	var status map[string]any
 	require.NoError(t, json.Unmarshal(raw, &status))
@@ -93,7 +93,7 @@ func TestFederationBridgeConnectRefusesUnsignedBridgeToSigningHub(t *testing.T) 
 	synctest.Test(t, func(t *testing.T) {
 		f := newSigningBridgeFixture(t)
 		for _, preflight := range []bool{true, false} {
-			code, _, raw := f.local.request(t, http.MethodPost, "/api/v1/federation/bridges", "", bridgeConnectBody(f.hubProject.Name, preflight), bridgeOwnerHeaders)
+			code, _, raw := f.local.Request(t, http.MethodPost, "/api/v1/federation/bridges", "", bridgeConnectBody(f.hubProject.Name, preflight), bridgeOwnerHeaders)
 			require.Equal(t, http.StatusConflict, code, "preflight=%v: %s", preflight, raw)
 			var failure struct {
 				Error struct {
@@ -129,7 +129,7 @@ func TestFederationBridgeSignedRelayAndSignatureRejection(t *testing.T) {
 		require.NoError(t, atomicfile.WriteFile(filepath.Join(keyHome, "bridge.key"), []byte(strings.Repeat("b", 64)), atomicfile.WithPrivate()))
 		body["signing_key_id"] = f.source.KeyID
 		body["signing_key_file"] = "~/bridge.key"
-		code, _, raw := f.local.request(t, http.MethodPost, "/api/v1/federation/bridges", "", body, bridgeOwnerHeaders)
+		code, _, raw := f.local.Request(t, http.MethodPost, "/api/v1/federation/bridges", "", body, bridgeOwnerHeaders)
 		require.Equal(t, http.StatusOK, code, string(raw))
 		grants, err := f.hubStore.ListFederationEnrollments(t.Context())
 		require.NoError(t, err)

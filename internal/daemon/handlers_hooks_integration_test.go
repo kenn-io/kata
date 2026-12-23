@@ -175,7 +175,7 @@ func TestRenameProjectDeliversCommittedEventWhenAliasReadFails(t *testing.T) {
 func TestFederationReplicaDeliversCreatedEventWhenCredentialWriteFails(t *testing.T) {
 	database := openTestDB(t)
 	credentials := newReplicaCredentialStore()
-	credentials.storeErr = errors.New("forced credential write failure")
+	credentials.StoreErr = errors.New("forced credential write failure")
 	sink := &recordingSink{}
 	broadcaster := daemon.NewEventBroadcaster()
 	subscription := broadcaster.Subscribe(daemon.SubFilter{})

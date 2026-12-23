@@ -116,7 +116,7 @@ func TestGzip_SSEStreamNotCompressedAndStillStreams(t *testing.T) {
 	framer := newSSEFramer(resp.Body)
 	first, ok := framer.Next(t, 2*time.Second)
 	require.True(t, ok, "drain frame must arrive promptly over the uncompressed stream")
-	assert.Equal(t, strconv.FormatInt(sentinelEvt.ID, 10), first.id)
+	assert.Equal(t, strconv.FormatInt(sentinelEvt.ID, 10), first.ID)
 }
 
 func TestGzip_WebHandlerCompressesHTML(t *testing.T) {

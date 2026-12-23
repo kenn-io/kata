@@ -84,27 +84,27 @@ func TestReadProjectByNameHostScope(t *testing.T) {
 func TestReviewScopedLookupDoesNotRevealOtherProjectNames(t *testing.T) {
 	env := testenv.New(t)
 	f := newProjectAccessFixture(t, env.DB)
-	newScopedTokens(t, env, f.public, f.visible)
+	newScopedTokens(t, env, f.Public, f.Visible)
 	for _, tc := range []struct {
 		name, actor string
 		headers     map[string]string
 	}{
 		{"issue scope", "", map[string]string{"Authorization": "Bearer worker-token"}},
 		{"nonmember", "nonmember", nil},
-		{"narrowed owner", "admin", map[string]string{requestProjectScopeHeader: requestScopeValue(t, f.public.UID)}},
+		{"narrowed owner", "admin", map[string]string{requestProjectScopeHeader: requestScopeValue(t, f.Public.UID)}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			status, _, body := f.request(t, http.MethodGet, "/api/v1/projects/resolve?name="+f.public.Name, tc.actor, nil, tc.headers)
+			status, _, body := f.Request(t, http.MethodGet, "/api/v1/projects/resolve?name="+f.Public.Name, tc.actor, nil, tc.headers)
 			require.Equal(t, http.StatusOK, status, string(body))
-			require.Contains(t, string(body), f.public.Name)
-			denied, _, deniedBody := f.request(t, http.MethodGet, "/api/v1/projects/resolve?name="+f.private.Name, tc.actor, nil, tc.headers)
-			missing, _, missingBody := f.request(t, http.MethodGet, "/api/v1/projects/resolve?name=missing-project", tc.actor, nil, tc.headers)
+			require.Contains(t, string(body), f.Public.Name)
+			denied, _, deniedBody := f.Request(t, http.MethodGet, "/api/v1/projects/resolve?name="+f.Private.Name, tc.actor, nil, tc.headers)
+			missing, _, missingBody := f.Request(t, http.MethodGet, "/api/v1/projects/resolve?name=missing-project", tc.actor, nil, tc.headers)
 			require.Equal(t, http.StatusNotFound, denied, string(deniedBody))
 			require.Equal(t, http.StatusNotFound, missing, string(missingBody))
 			require.Equal(t, string(deniedBody), string(missingBody))
 		})
 	}
-	status, _, body := f.request(t, http.MethodGet, "/api/v1/projects/resolve?name=missing-project", "admin", nil, nil)
+	status, _, body := f.Request(t, http.MethodGet, "/api/v1/projects/resolve?name=missing-project", "admin", nil, nil)
 	require.Equal(t, http.StatusNotFound, status, string(body))
 	require.Contains(t, string(body), "project_not_initialized")
 }
@@ -118,23 +118,23 @@ func TestResolveHiddenArchivedMatchesMissing(t *testing.T) {
 	}
 	var missingBodies [][]byte
 	for _, request := range requests {
-		missing, _, body := f.request(t, http.MethodPost, "/api/v1/projects/resolve", "nonmember", request, nil)
+		missing, _, body := f.Request(t, http.MethodPost, "/api/v1/projects/resolve", "nonmember", request, nil)
 		require.Equal(t, http.StatusNotFound, missing, string(body))
 		missingBodies = append(missingBodies, body)
 	}
 
 	project, err := env.DB.CreateProject(t.Context(), "target-project")
 	require.NoError(t, err)
-	_, _, err = env.DB.SetProjectAccessPolicy(t.Context(), db.ProjectAccessPolicy{ProjectUID: project.UID, Visibility: "teams", TeamUIDs: []string{f.team.UID}}, "admin")
+	_, _, err = env.DB.SetProjectAccessPolicy(t.Context(), db.ProjectAccessPolicy{ProjectUID: project.UID, Visibility: "teams", TeamUIDs: []string{f.Team.UID}}, "admin")
 	require.NoError(t, err)
 	_, _, err = env.DB.RemoveProject(t.Context(), db.RemoveProjectParams{ProjectID: project.ID, Actor: "admin", Force: true})
 	require.NoError(t, err)
 
 	for i, request := range requests {
-		denied, _, deniedBody := f.request(t, http.MethodPost, "/api/v1/projects/resolve", "nonmember", request, nil)
+		denied, _, deniedBody := f.Request(t, http.MethodPost, "/api/v1/projects/resolve", "nonmember", request, nil)
 		require.Equal(t, http.StatusNotFound, denied, string(deniedBody))
 		require.JSONEq(t, string(missingBodies[i]), string(deniedBody))
-		owner, _, ownerBody := f.request(t, http.MethodPost, "/api/v1/projects/resolve", "admin", request, nil)
+		owner, _, ownerBody := f.Request(t, http.MethodPost, "/api/v1/projects/resolve", "admin", request, nil)
 		require.Equal(t, http.StatusNotFound, owner, string(ownerBody))
 		require.Contains(t, string(ownerBody), fmt.Sprintf("kata projects restore %d", project.ID))
 	}

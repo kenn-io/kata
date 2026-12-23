@@ -375,10 +375,12 @@ func TestHeldPollSendsItsBearerInsideTheEndpointGate(t *testing.T) {
 	key := federationcoord.Key(h.spokeDB.InstanceUID(), h.spokeProject.ID)
 	finishRebind, err := federationcoord.BeginRebind(t.Context(), key, h.spokeDB, h.spokeProject.ID)
 	require.NoError(t, err)
-	h.startWatcher(t, time.Hour)
+	polls := h.startWatcher(t, time.Hour)
 	//nolint:kennlint // sleeptest: gives a watcher that ignores the gate time to reach the old hub over real HTTP.
 	time.Sleep(300 * time.Millisecond)
 	moved := h.newFront(t)
+	// Closing the new front waits for requests in flight, so end the held poll first.
+	t.Cleanup(polls.stopAll)
 	h.moveTo(t, moved)
 	finishRebind()
 	//nolint:kennlint // sleeptest: the watcher holds its poll over real HTTP.

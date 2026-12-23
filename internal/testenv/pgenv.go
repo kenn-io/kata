@@ -47,6 +47,11 @@ type sharedPostgresServer struct {
 const pgvectorImage = "pgvector/pgvector:1.0.0-pg17@sha256:5b07d56d9dff59b4dcfa6bb385f1870c9c4a2f30389bab4444e8d361e0739061"
 
 const postgresAutoContainerEnv = "KATA_TEST_POSTGRES_AUTO_CONTAINER"
+
+// failWithoutPostgres is the postgresAutoContainerEnv value that fails a test
+// that needs PostgreSQL. The Go CI job sets it, because a skipped test there
+// would run in no job.
+const failWithoutPostgres = "fail"
 const plainPostgresDSNEnv = "KATA_TEST_PLAIN_POSTGRES_DSN"
 
 // NewPostgresContainer returns a DSN for an isolated database on a
@@ -63,8 +68,10 @@ const plainPostgresDSNEnv = "KATA_TEST_PLAIN_POSTGRES_DSN"
 // go test timeout.
 //
 // Skips with t.Skip when docker/podman is not reachable, so the suite runs
-// cleanly in environments without a container runtime. -short callers should
-// gate this helper themselves; the helper does not consult testing.Short().
+// cleanly in environments without a container runtime. With
+// KATA_TEST_POSTGRES_AUTO_CONTAINER=fail it fails the test instead. -short
+// callers should gate this helper themselves; the helper does not consult
+// testing.Short().
 //
 // Signature note: ctx follows t to keep the parameter order ergonomic for
 // table-driven tests; revive's context-first rule is silenced for this
@@ -117,6 +124,10 @@ func postgresServerDSN(ctx context.Context, t testing.TB, image, baseDSN string)
 	t.Helper()
 	if baseDSN != "" {
 		return baseDSN
+	}
+	if os.Getenv(postgresAutoContainerEnv) == failWithoutPostgres {
+		t.Fatal("this test needs PostgreSQL, but this CI job has none and the PostgreSQL job does not run it. " +
+			"Move it to a package in POSTGRES_PACKAGES, or add it to POSTGRES_TESTS if it needs private code; both are in .github/workflows/test.yml")
 	}
 	if skipAutomaticPostgresContainer(runtime.GOOS, os.Getenv(postgresAutoContainerEnv)) {
 		t.Skip("automatic PostgreSQL testcontainers are disabled; use KATA_TEST_POSTGRES_DSN to run PostgreSQL tests")
