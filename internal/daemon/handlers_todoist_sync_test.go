@@ -38,6 +38,17 @@ func (f *lifecycleTodoist) ReadStatus(context.Context, todoistsync.Config, todoi
 func (f *lifecycleTodoist) WriteStatus(context.Context, todoistsync.Config, todoistsync.StatusTarget, string, func() error) (issuesync.StatusObservation, error) {
 	return issuesync.StatusObservation{}, &issuesync.StatusError{Message: "fixture read-only", Blocked: true}
 }
+func TestTodoistEnableMissingToken(t *testing.T) {
+	t.Setenv("KATA_TODOIST_TOKEN", "")
+	d := openTestDB(t)
+	p, err := d.db.CreateProject(t.Context(), "example-project")
+	require.NoError(t, err)
+	s := startTestServer(t, daemon.ServerConfig{DB: d.db})
+	resp, raw := postJSON(t, s, issueSyncEndpoint(p.ID, "todoist", "enable"), map[string]any{"config": map[string]any{"project_id": "project123"}})
+	require.Equal(t, 400, resp.StatusCode, string(raw))
+	require.Contains(t, string(raw), "Todoist token is missing; set KATA_TODOIST_TOKEN (or the variable named by [todoist_sync].token_env), then stop and start the daemon from an environment that has it (`kata daemon restart` keeps the old one)")
+}
+
 func TestTodoistEnableAccountErrors(t *testing.T) {
 	d := openTestDB(t)
 	p, err := d.db.CreateProject(t.Context(), "example-project")

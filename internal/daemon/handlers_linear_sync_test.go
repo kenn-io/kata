@@ -25,6 +25,7 @@ type lifecycleLinearFetcher struct {
 	states      []linearsync.State
 	items       []linearsync.Issue
 	failure     error
+	scopeErr    error
 	beforeScope func()
 	calls       atomic.Int32
 }
@@ -36,6 +37,9 @@ func (f *lifecycleLinearFetcher) ForRun(_ context.Context, _ linearsync.Config) 
 func (f *lifecycleLinearFetcher) Scope(ctx context.Context, _ linearsync.Config) (linearsync.Scope, error) {
 	if f.beforeScope != nil {
 		f.beforeScope()
+	}
+	if f.scopeErr != nil {
+		return linearsync.Scope{}, f.scopeErr
 	}
 	return f.scope, ctx.Err()
 }
@@ -162,7 +166,7 @@ func TestLinearEnableRemoteFailureAndIdentity(t *testing.T) {
 			case "credentials":
 				f.failure = errors.New("example-secret")
 			case "unauthorized":
-				f.failure = &issuesync.StatusError{HTTPStatus: 401, Message: "example-secret"}
+				f.scopeErr = &issuesync.StatusError{HTTPStatus: 401, Message: "example-secret"}
 			case "timeout":
 				f.failure = context.DeadlineExceeded
 				want = 504
