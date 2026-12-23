@@ -1,0 +1,80 @@
+name: Go checks trial
+on:
+  push:
+    branches:
+    - ci/go-checks-memory-trial
+permissions:
+  contents: read
+env:
+  GOPROXY: https://proxy.golang.org|direct
+  GOFLAGS: -trimpath
+  GOTRACEBACK: all
+jobs:
+  go-checks:
+    name: Go checks trial ${{ matrix.attempt }}
+    runs-on: namespace-profile-linux-4cpu
+    timeout-minutes: 20
+    steps:
+    - name: Check out repository
+      uses: actions/checkout@v7.0.1
+      with:
+        persist-credentials: false
+        fetch-depth: 0
+    - name: Set up Go
+      id: setup-go
+      uses: actions/setup-go@v7.0.0
+      with:
+        go-version-file: go.mod
+        cache: false
+    - name: Restore Linux Go cache
+      uses: actions/cache/restore@v6.1.0
+      with:
+        path: '~/.cache/go-build
+
+          ~/go/pkg/mod
+
+          '
+        key: linux-go-${{ runner.os }}-${{ runner.arch }}-go-${{ steps.setup-go.outputs.go-version }}-${{ github.sha }}
+        restore-keys: 'linux-go-${{ runner.os }}-${{ runner.arch }}-go-${{ steps.setup-go.outputs.go-version }}-
+
+          '
+    - name: Set up Node
+      uses: actions/setup-node@v7.1.0
+      with:
+        node-version: 26.12.1
+    - uses: kenn-io/kit/.github/actions/kit-retry@v0.69.1
+    - name: Install published native APIs
+      env:
+        KATA_NATIVE_PLUGIN_SDK_ROOT: ${{ runner.temp }}/native-agent-sdk
+      run: "kit-retry 3 5 npm install --prefix \"$KATA_NATIVE_PLUGIN_SDK_ROOT\" --ignore-scripts --no-audit --no-fund \\\n  typescript@7.0.2 @types/node@26.6.4 \\\n  @earendil-works/pi-coding-agent@0.99.1 \\\n  @ampcode/plugin@0.0.0-20260526003443-g9106a62 \\\n  @opencode-ai/plugin@1.0.154 @opencode/plugin@2.0.0 \\\n  openclaw@2026.9.7\n"
+    - name: Fetch OpenAPI client generator
+      run: kit-retry 3 5 go run -n github.com/doordash-oss/oapi-codegen-dd/v3/cmd/oapi-codegen@v3.76.5
+    - name: Prepare API and schema history
+      env:
+        BASE_REF: origin/main
+        PR_HEAD: ''
+      run: "base_sha=$(git rev-parse --verify \"$BASE_REF^{commit}\")\ntree=$GITHUB_WORKSPACE\nif [[ \"$GITHUB_EVENT_NAME\" == pull_request && \"$(git rev-parse HEAD^1)\" != \"$base_sha\" ]]; then\n  tree=\"$RUNNER_TEMP/api-history\"\n  git worktree add --detach \"$tree\" \"$base_sha\"\n  git -C \"$tree\" -c user.name=github-actions -c user.email=github-actions@github.com \\\n    merge --no-commit --no-ff \"$PR_HEAD\"\nfi\necho \"API_HISTORY_BASE=$base_sha\" >> \"$GITHUB_ENV\"\necho \"API_HISTORY_TREE=$tree\" >> \"$GITHUB_ENV\"\n"
+    - name: Compile shared test packages
+      run: "mkdir -p \"$RUNNER_TEMP/shared-tests\"\nfor package in ./internal/daemon ./internal/db/pgstore ./cmd/kata; do\n  go test -c -o \"$RUNNER_TEMP/shared-tests/\" \"$package\"\ndone\n"
+    - name: Run Go checks
+      env:
+        KATA_NATIVE_PLUGIN_SDK_ROOT: ${{ runner.temp }}/native-agent-sdk
+        KATA_PI_TEST_RUNTIME: ${{ runner.temp }}/native-agent-sdk/node_modules/@earendil-works/pi-coding-agent/dist
+        KATA_OPENCLAW_TEST_RUNTIME: ${{ runner.temp }}/native-agent-sdk/node_modules/openclaw
+        GITHUB_EVENT_NAME_FOR_CHECKS: merge_group
+      run: "(while sleep 2; do free -m | awk '/Mem/{print $3\" of \"$2\" MB used\"}'; done > \"$RUNNER_TEMP/mem.log\") &\nmkdir -p gotestsum\nnames=() pids=()\ncheck() {\n  local name=$1\n  shift\n  \"$@\" > \"$RUNNER_TEMP/$name.log\" 2>&1 &\n  names+=(\"$name\") pids+=(\"$!\")\n}\nnative_tests='^Test(PiNative(InstalledRunner|RealKataTransport|InstalledRuntimeReplacement)|NativePlugins(Runtime|PublishedDeclarations)|OpenClawPublishedNativeLoader)$'\ncheck openapi-artifacts make api-check\nif [ -n \"${API_HISTORY_BASE:-}\" ]; then\n  check api-and-schema-history make -C \"$API_HISTORY_TREE\" api-breaking BASE_REF=\"$API_HISTORY_BASE\"\nfi\ncheck native-agent-plugins go tool gotestsum --format pkgname-and-test-fails --format-icons text \\\n  --jsonfile gotestsum/native-agent-plugins.json --rerun-fails=2 \\\n  --rerun-fails-report gotestsum/native-agent-plugins-reruns.txt \\\n  --packages ./cmd/kata -- -count=1 -v -run \"$native_tests\"\n# The merge queue leaves the stress tests to pull requests\
+        \ and main.\n# Cold CLI compilation inside the harness shares Go's package timeout.\nif [ \"$GITHUB_EVENT_NAME_FOR_CHECKS\" != merge_group ]; then\n  check federation-stress env -u KATA_AUTH_TOKEN make test-stress FEDERATION_STRESS_TIMEOUT=4m\nfi\nfailed=0\nfor i in \"${!pids[@]}\"; do\n  result=passed\n  wait \"${pids[$i]}\" || { result=failed failed=1; }\n  echo \"::group::${names[$i]} $result\"\n  cat \"$RUNNER_TEMP/${names[$i]}.log\"\n  echo '::endgroup::'\n  if [ \"$result\" = failed ]; then echo \"::error::${names[$i]} failed\"; fi\ndone\nsort -n \"$RUNNER_TEMP/mem.log\" | tail -1; exit \"$failed\"\n"
+    - name: Upload Go check test results
+      if: failure() || github.run_attempt > 1 || hashFiles('gotestsum/*-reruns.txt') != ''
+      uses: actions/upload-artifact@v7.0.2
+      with:
+        name: gotestsum-go-checks-attempt-${{ github.run_attempt }}
+        path: gotestsum/*.json
+        retention-days: 14
+        if-no-files-found: ignore
+    strategy:
+      fail-fast: false
+      matrix:
+        attempt:
+        - 1
+        - 2
