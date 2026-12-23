@@ -151,7 +151,7 @@ func (r *Runner) Run(ctx context.Context) error {
 	if err := r.validate(); err != nil {
 		return err
 	}
-	for {
+	for start := r.now(); ; start = r.now() {
 		retry, denied, err := r.runDue(ctx)
 		if err != nil {
 			if ctx.Err() != nil {
@@ -186,8 +186,8 @@ func (r *Runner) Run(ctx context.Context) error {
 			r.config.Logger.Warn("issue sync scheduling failed", "error", scheduleErr)
 		} else if !next.IsZero() {
 			delay = min(delay, next.Sub(r.now()))
-			if delay <= 0 && err != nil {
-				// A failed claim can leave the same binding due indefinitely.
+			if delay <= 0 && err != nil && !next.After(start) {
+				// A failed claim leaves a binding due since before this pass.
 				delay = min(r.config.Interval, 30*time.Second)
 			}
 		}
