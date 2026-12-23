@@ -308,6 +308,8 @@ type LinkBody struct {
 	ToRef string `json:"to_ref"`
 	// Replace swaps an existing parent (type=parent only).
 	Replace bool `json:"replace,omitempty"`
+	// IfMatchRevision refuses the write if the issue has since changed.
+	IfMatchRevision int64 `json:"-"`
 }
 
 // MutationResp mirrors the §4.5 mutation envelope.

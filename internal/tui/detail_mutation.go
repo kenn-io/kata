@@ -93,7 +93,7 @@ func (dm detailModel) handleModalOpenKey(
 // even though no dm field is mutated (the dispatch is purely a
 // command).
 func (dm detailModel) dispatchPanelPromptCommit(
-	api detailAPI, kind inputKind, buf string,
+	api detailAPI, kind inputKind, buf string, replaceRevision int64,
 ) (detailModel, tea.Cmd) {
 	switch kind {
 	case inputLabelPrompt:
@@ -105,11 +105,11 @@ func (dm detailModel) dispatchPanelPromptCommit(
 	case inputAssignmentTTLPrompt:
 		return dm, dm.dispatchTimedAssignment(api, buf)
 	case inputParentPrompt:
-		return dm, dm.dispatchLink(api, "parent", buf)
+		return dm, dm.dispatchLink(api, "parent", buf, replaceRevision)
 	case inputBlockerPrompt:
-		return dm, dm.dispatchLink(api, "blocks", buf)
+		return dm, dm.dispatchLink(api, "blocks", buf, 0)
 	case inputLinkPrompt:
-		return dm, dm.dispatchLink(api, "related", buf)
+		return dm, dm.dispatchLink(api, "related", buf, 0)
 	case inputPriorityPrompt:
 		return dm, dm.dispatchSetPriority(api, buf)
 	}
@@ -323,7 +323,7 @@ func (dm detailModel) dispatchTimedAssignment(api detailAPI, value string) tea.C
 // and the ref shape, so we don't pre-validate the short_id format
 // here.
 func (dm detailModel) dispatchLink(
-	api detailAPI, linkType, target string,
+	api detailAPI, linkType, target string, replaceRevision int64,
 ) tea.Cmd {
 	if dm.issue == nil {
 		return nil
@@ -337,8 +337,8 @@ func (dm detailModel) dispatchLink(
 	if linkType == "related" {
 		kind = "link.relates"
 	}
-	// commitInput has confirmed the swap by now when a parent is known.
-	body := LinkBody{Type: linkType, ToRef: toRef, Replace: linkType == "parent" && dm.parent != nil}
+	// A non-zero replaceRevision is a parent swap the user confirmed.
+	body := LinkBody{Type: linkType, ToRef: toRef, Replace: replaceRevision != 0, IfMatchRevision: replaceRevision}
 	return func() tea.Msg {
 		ctx, cancel := requestContext(api)
 		defer cancel()
@@ -347,6 +347,16 @@ func (dm detailModel) dispatchLink(
 			origin: "detail", gen: gen, kind: kind, resp: resp, err: err,
 		}
 	}
+}
+
+// changesParent reports whether typed names something other than the current
+// parent. A bare "#" names nothing.
+func changesParent(parent *IssueRef, typed string) bool {
+	if parent == nil {
+		return false
+	}
+	ref := strings.TrimPrefix(strings.TrimSpace(typed), "#")
+	return ref != "" && ref != parent.ShortID && ref != parent.QualifiedID && ref != parent.UID
 }
 
 // dispatchSetPriority parses the priority prompt buffer. "-" clears,

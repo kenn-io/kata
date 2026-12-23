@@ -219,11 +219,7 @@ func (m Model) renderActiveConfirmModal() string {
 		return renderCronActionModal(m.cron.action)
 	}
 	if m.modal == modalReplaceParent {
-		current := "its parent"
-		if m.detail.parent != nil {
-			current = "#" + m.detail.parent.ShortID
-		}
-		return renderReplaceParentModal(current, m.input.fieldValue(fieldPrompt))
+		return renderReplaceParentModal(m.input.replaceParent, m.input.fieldValue(fieldPrompt))
 	}
 	return renderConfirmModal(m.modal, m.reopenPrompt)
 }
@@ -240,5 +236,8 @@ func (m Model) closeReplaceParentConfirm() Model {
 // renderReplaceParentModal asks before the parent prompt swaps a parent.
 func renderReplaceParentModal(current, typed string) string {
 	next := strings.TrimPrefix(strings.TrimSpace(typed), "#")
-	return modalBoxStyle.Render(fmt.Sprintf("Replace parent %s with #%s?", current, sanitizeForLine(next)))
+	if !strings.Contains(next, "#") {
+		next = "#" + next
+	}
+	return modalBoxStyle.Render(fmt.Sprintf("Replace parent #%s with %s?", current, sanitizeForLine(next)))
 }

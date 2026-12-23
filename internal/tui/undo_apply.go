@@ -280,7 +280,12 @@ func (c *undoClient) undo(ctx context.Context, entry undoEntry, opts undoOptions
 		}
 		if entry.priorParent != "" {
 			out.resp, out.err = c.KataAPI.AddLink(ctx, entry.projectID, entry.uid,
-				LinkBody{Type: "parent", ToRef: entry.priorParent, Replace: true}, entry.actor)
+				LinkBody{Type: "parent", ToRef: entry.priorParent, Replace: true, IfMatchRevision: entry.revision}, entry.actor)
+			if isRevisionConflict(out.err) {
+				out.err = nil
+				out.conflict = "issue changed since the action"
+				return out
+			}
 			break
 		}
 		remover, ok := c.KataAPI.(interface {

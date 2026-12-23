@@ -2157,12 +2157,16 @@ func (m Model) commitInput() (Model, tea.Cmd) {
 		if isAttachmentPrompt(kind) {
 			return m.commitAttachmentPrompt(trimmed)
 		}
-		if kind == inputParentPrompt && m.detail.parent != nil && m.modal != modalReplaceParent {
-			m.modal = modalReplaceParent
-			return m, nil
+		if kind == inputParentPrompt && m.modal != modalReplaceParent {
+			m.input.replaceParent, m.input.replaceRevision = "", 0
+			if m.detail.issue != nil && changesParent(m.detail.parent, trimmed) {
+				m.input.replaceParent, m.input.replaceRevision = m.detail.parent.ShortID, m.detail.issue.Revision
+				m.modal = modalReplaceParent
+				return m, nil
+			}
 		}
 		var cmd tea.Cmd
-		m.detail, cmd = m.detail.dispatchPanelPromptCommit(m.api, kind, trimmed)
+		m.detail, cmd = m.detail.dispatchPanelPromptCommit(m.api, kind, trimmed, m.input.replaceRevision)
 		if cmd != nil {
 			m.input.saving = true
 			m.input.err = ""

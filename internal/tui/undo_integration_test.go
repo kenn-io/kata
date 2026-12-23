@@ -215,9 +215,16 @@ func TestModelRealDaemonReplaceParentAndUndo(t *testing.T) {
 	}
 	oldParent, newParent, child := create("Old parent"), create("New parent"), create("Child")
 	client := newConnectedUndoClient(t, NewClient(env.URL, env.HTTP))
+	m := initialModel(Options{})
+	m.api = client
+	m.view = viewDetail
+	priority := int64(1)
+	edited, err := client.SetPriority(ctx, project.ID, oldParent.UID, &priority, "alice")
+	require.NoError(t, err)
+	m = recordMutation(m, edited)
 	linked, err := client.AddLink(ctx, project.ID, child.UID, LinkBody{Type: "parent", ToRef: oldParent.UID}, "alice")
 	require.NoError(t, err)
-	linked.undo.complete()
+	m = recordMutation(m, linked)
 	parentUID := func() string {
 		detail, err := client.GetIssueDetail(ctx, project.ID, child.UID)
 		require.NoError(t, err)
@@ -225,9 +232,6 @@ func TestModelRealDaemonReplaceParentAndUndo(t *testing.T) {
 		return detail.Parent.UID
 	}
 
-	m := initialModel(Options{})
-	m.api = client
-	m.view = viewDetail
 	detail, err := client.GetIssueDetail(ctx, project.ID, child.UID)
 	require.NoError(t, err)
 	m.detail.issue, m.detail.parent = detail.Issue, detail.Parent
@@ -252,6 +256,101 @@ func TestModelRealDaemonReplaceParentAndUndo(t *testing.T) {
 	m = runUndoKey(t, m)
 	require.Contains(t, m.toast.text, "undid link.add")
 	require.Equal(t, oldParent.UID, parentUID())
+
+	// The restored link has a new ID; the older entry must still undo it.
+	m = runUndoKey(t, m)
+	require.Contains(t, m.toast.text, "undid link.add")
+	detail, err = client.GetIssueDetail(ctx, project.ID, child.UID)
+	require.NoError(t, err)
+	require.Nil(t, detail.Parent)
+
+	m = runUndoKey(t, m)
+	require.Contains(t, m.toast.text, "undid priority.set")
+}
+
+// reparentingAPI lets another client move the issue just before a write lands.
+type reparentingAPI struct {
+	*Client
+	before func()
+}
+
+func (a *reparentingAPI) AddLink(ctx context.Context, projectID int64, ref string, body LinkBody, actor string) (*MutationResp, error) {
+	if a.before != nil {
+		a.before()
+		a.before = nil
+	}
+	return a.Client.AddLink(ctx, projectID, ref, body, actor)
+}
+
+func TestModelRealDaemonReplaceParentKeepsConcurrentChange(t *testing.T) {
+	ctx := t.Context()
+	env := testenv.New(t)
+	project, err := env.DB.CreateProject(ctx, "example-project")
+	require.NoError(t, err)
+	create := func(title string) db.Issue {
+		issue, _, err := env.DB.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: title, Author: "alice"})
+		require.NoError(t, err)
+		return issue
+	}
+	first, second, other, child := create("First"), create("Second"), create("Other"), create("Child")
+	base := NewClient(env.URL, env.HTTP)
+	api := &reparentingAPI{Client: base}
+	client := newConnectedUndoClient(t, api)
+	_, err = base.AddLink(ctx, project.ID, child.UID, LinkBody{Type: "parent", ToRef: first.UID}, "alice")
+	require.NoError(t, err)
+	otherClientMoves := func(to db.Issue) {
+		_, err := base.AddLink(ctx, project.ID, child.UID, LinkBody{Type: "parent", ToRef: to.UID, Replace: true}, "bob")
+		require.NoError(t, err)
+	}
+	read := func() *IssueDetail {
+		detail, err := base.GetIssueDetail(ctx, project.ID, child.UID)
+		require.NoError(t, err)
+		require.NotNil(t, detail.Parent)
+		return detail
+	}
+	m := initialModel(Options{})
+	m.api = client
+	m.view = viewDetail
+	m.detail.scopePID, m.detail.actor = project.ID, "alice"
+	replaceWith := func(ref string) tea.Cmd {
+		detail := read()
+		m.detail.issue, m.detail.parent = detail.Issue, detail.Parent
+		var cmd tea.Cmd
+		m, cmd = updateModel(m, runeKey('p'))
+		m, _ = updateModel(m, cmd())
+		for _, r := range ref {
+			m, _ = updateModel(m, runeKey(r))
+		}
+		m, cmd = updateModel(m, tea.KeyPressMsg{Code: tea.KeyEnter})
+		return cmd
+	}
+
+	// Retyping the current parent asks nothing and changes nothing.
+	cmd := replaceWith(first.ShortID)
+	require.NotNil(t, cmd)
+	require.Equal(t, modalNone, m.modal)
+	m, _ = updateModel(m, cmd())
+	require.Equal(t, first.UID, read().Parent.UID)
+
+	require.Nil(t, replaceWith(second.ShortID))
+	otherClientMoves(other)
+	m, cmd = updateModel(m, runeKey('y'))
+	require.NotNil(t, cmd)
+	m, _ = updateModel(m, cmd())
+	require.Equal(t, other.UID, read().Parent.UID)
+	require.NotEmpty(t, m.input.err)
+	m.input = inputState{}
+
+	require.Nil(t, replaceWith(second.ShortID))
+	m, cmd = updateModel(m, runeKey('y'))
+	m, _ = updateModel(m, cmd())
+	require.Equal(t, second.UID, read().Parent.UID)
+
+	// The other client moves the issue between undo's check and its write.
+	api.before = func() { otherClientMoves(first) }
+	m = runUndoKey(t, m)
+	require.Contains(t, m.toast.text, "issue changed since the action")
+	require.Equal(t, first.UID, read().Parent.UID)
 }
 
 func TestUndoClientRealDaemonScopedReopenRequiresEvidence(t *testing.T) {
