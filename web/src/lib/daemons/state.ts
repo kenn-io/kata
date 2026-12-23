@@ -6,7 +6,7 @@ const daemonSelectionKey = 'kata.web.daemon.v1'
 export function loadDaemonSelection(): string | undefined {
   try {
     const id = sessionStorage.getItem(daemonSelectionKey)
-    return id && /^[ -~]+$/.test(id) ? id : undefined
+    return id && /^[\t -~]+$/.test(id) ? id : undefined
   } catch {
     return undefined
   }
