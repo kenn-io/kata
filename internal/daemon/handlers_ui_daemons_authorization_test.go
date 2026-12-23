@@ -212,7 +212,11 @@ func TestWebDaemonRosterListsRecoveredHubAndKeepsLocalFallback(t *testing.T) {
 		_, _ = io.WriteString(w, "local snapshot")
 	})
 	gateway := &webDaemonGateway{
-		catalog:  []config.CatalogDaemonConfig{{Name: "hub", URL: hub.URL, AllowInsecure: true}},
+		active: "socket",
+		catalog: []config.CatalogDaemonConfig{
+			{Name: "socket", URL: "unix:///tmp/kata.sock"},
+			{Name: "hub", URL: hub.URL, AllowInsecure: true},
+		},
 		syncHubs: map[string]bool{"hub": true},
 		localMux: localMux,
 		health:   make(map[string]webDaemonHealthEntry),
@@ -247,9 +251,9 @@ func TestWebDaemonRosterListsRecoveredHubAndKeepsLocalFallback(t *testing.T) {
 	require.Len(t, recovered, 2)
 	assert.Equal(t, "hub", recovered[0].ID)
 	assert.Equal(t, "connected", recovered[0].Health)
-	assert.False(t, recovered[0].Default)
+	assert.True(t, recovered[0].Default)
 	assert.Equal(t, "local", recovered[1].ID)
-	assert.True(t, recovered[1].Default)
+	assert.False(t, recovered[1].Default)
 	readLocal()
 }
 
