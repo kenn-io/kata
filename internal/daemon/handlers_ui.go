@@ -1077,9 +1077,7 @@ func uiHistoryEvents(events []db.Event, service *agentsview.Service) []api.UIHis
 	out := make([]api.UIHistoryEvent, 0, len(events))
 	for _, event := range events {
 		history := api.UIHistoryEvent{Event: event, AttributedTeammate: db.DisplayContribution(event.Type, []byte(event.Payload))}
-		if event.Type == "issue.closed" {
-			history.TranscriptURL = service.CloseHistoryURL(event.Payload)
-		}
+		history.TranscriptURL = service.HistoryURL(event.Payload)
 		out = append(out, history)
 	}
 	return out

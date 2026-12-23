@@ -51,6 +51,7 @@ func newDaemonMCPIdentityHandler(ctx context.Context, store db.Storage, cfg conf
 	// Each legacy session or modern request owns its clients and reporter.
 	// The daemon's Unix listener never times out idle connections, so a
 	// session that kept its pool would hold them forever.
+	transcriptConfig, _ := config.ReadCloseTranscriptConfig()
 	newServer := func(reqCtx context.Context, bearer, actor string, modern bool, admission *mcpserver.ToolAdmission, loaded *mcpserver.LoadedSections) (*sdkmcp.Server, func(), error) {
 		resolved := client.ResolvedDaemon{
 			Address: endpoint.Address, Network: endpoint.Network, BaseURL: endpoint.BaseURL(),
@@ -85,7 +86,8 @@ func newDaemonMCPIdentityHandler(ctx context.Context, store db.Storage, cfg conf
 			longRunningHTTPClient.CloseIdleConnections()
 		}
 		server, err := mcpserver.New(mcpserver.Options{
-			Client: apiClient, LongRunningClient: longRunningClient,
+			TranscriptConfig: transcriptConfig,
+			Client:           apiClient, LongRunningClient: longRunningClient,
 			Scope: scope, Actor: actor, Version: version.Version,
 			StartupSections: cfg.StartupSections,
 			ObserveToolCall: observe, Events: modern, Admission: admission, LoadedSections: loaded,
