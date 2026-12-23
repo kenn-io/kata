@@ -231,21 +231,23 @@ func TestResolveAPITokenEnforcesExpiry(t *testing.T) {
 	assert.ErrorIs(t, err, db.ErrNotFound)
 }
 
-func TestResolveAPITokenSkipsBusyWriter(t *testing.T) {
+func TestResolveAPITokenBoundsWriterWait(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
-		name  string
-		fresh bool
-		conns int
+		name     string
+		fresh    bool
+		conns    int
+		external bool
 	}{
-		{"fresh", true, 2},
-		{"unused", false, 2},
-		{"full writer pool", false, 1},
+		{name: "fresh", fresh: true, conns: 2},
+		{name: "unused", conns: 2},
+		{name: "full writer pool", conns: 1},
+		{name: "external writer", external: true, conns: 2},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			ctx := t.Context()
-			d := openTestDB(t)
+			d, path := openTestDBWithPath(t)
 			d.SetMaxOpenConns(tc.conns)
 			tok, _, err := d.CreateAPIToken(ctx, db.CreateAPITokenParams{
 				PlaintextToken: "secret-token",
@@ -259,10 +261,20 @@ func TestResolveAPITokenSkipsBusyWriter(t *testing.T) {
 				require.NotNil(t, tok.LastUsedAt)
 			}
 
-			tx, err := d.BeginTx(ctx, nil)
-			require.NoError(t, err)
-			defer func() { _ = tx.Rollback() }()
-			deadline, cancel := context.WithTimeout(ctx, time.Second)
+			var release func() error
+			if tc.external {
+				conn := holdSQLiteWriteLock(ctx, t, path)
+				release = func() error {
+					_, err := conn.ExecContext(ctx, "ROLLBACK")
+					return err
+				}
+			} else {
+				tx, err := d.BeginTx(ctx, nil)
+				require.NoError(t, err)
+				defer func() { _ = tx.Rollback() }()
+				release = tx.Rollback
+			}
+			deadline, cancel := context.WithTimeout(ctx, 500*time.Millisecond)
 			defer cancel()
 			got, err := d.ResolveAPIToken(deadline, "secret-token")
 			require.NoError(t, err)
@@ -270,7 +282,7 @@ func TestResolveAPITokenSkipsBusyWriter(t *testing.T) {
 			require.Equal(t, tok.ID, got.ID)
 			require.Equal(t, tok.LastUsedAt, got.LastUsedAt)
 
-			require.NoError(t, tx.Rollback())
+			require.NoError(t, release())
 			got, err = d.ResolveAPIToken(ctx, "secret-token")
 			require.NoError(t, err)
 			require.NotNil(t, got.LastUsedAt)

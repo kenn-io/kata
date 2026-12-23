@@ -9,8 +9,8 @@ All notable changes to kata, grouped by release. Versioned releases start with
 
 ## Unreleased
 
-- On SQLite, requests with an API token no longer wait behind queued writes
-  to record when the token was last used.
+- On SQLite, requests with an API token wait less time for busy writers
+  when recording the token's last use.
 - Find issues by file name, path component, or part of a dotted name on
   PostgreSQL as well as SQLite. The PostgreSQL upgrade rebuilds search data
   for existing issues and comments.
