@@ -25,8 +25,8 @@ func Normalize(s string) string {
 // NormalizeMax converts an external label into kata's import label alphabet
 // and bounds it to maxLen bytes.
 func NormalizeMax(s string, maxLen int) string {
-	s = norm.NFC.String(strings.ToLower(strings.TrimSpace(s)))
-	normalized := strings.Join(strings.Fields(s), "-")
+	s = norm.NFC.String(strings.TrimSpace(s))
+	normalized := strings.Join(strings.Fields(strings.ToLower(s)), "-")
 	normalized = invalidChar.ReplaceAllString(normalized, "-")
 	normalized = repeatedDash.ReplaceAllString(normalized, "-")
 	normalized = strings.Trim(normalized, "-._:")

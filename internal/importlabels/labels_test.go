@@ -76,3 +76,10 @@ func TestNormalizeGreekFinalSigma(t *testing.T) {
 		t.Error("uppercase and lowercase Greek labels produced different digests")
 	}
 }
+
+func TestAppendNormalizedPreservesDottedI(t *testing.T) {
+	got := AppendNormalized(nil, map[string]struct{}{}, "İş", "Iş")
+	if len(got) != 2 {
+		t.Fatalf("want two distinct labels, got %v", got)
+	}
+}
