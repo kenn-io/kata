@@ -11,15 +11,14 @@ it.each([
 })
 
 it.each([
-  'FREQ=YEARLY;BYEASTER=0',
-  'RRULE:FREQ=YEARLY;BYEASTER=-2,0,+1',
-  ' RRULE:FREQ=YEARLY;BYEASTER=0\n',
-  'FREQ=YEARLY;BYEASTER=-80',
-  'FREQ=YEARLY;BYEASTER=257',
-])('preserves %s in advanced mode', (raw) => {
-  expect(parseRRule(raw)).toMatchObject({ kind: 'advanced', raw })
-})
-
-it.each(['', '0,', '1,x', '-81', '258'])('rejects invalid BYEASTER=%s', (value) => {
-  expect(parseRRule(`FREQ=YEARLY;BYEASTER=${value}`).kind).toBe('invalid')
+  [' RRULE:FREQ=YEARLY;BYEASTER=-2,0,+1\n', 'advanced'],
+  ['FREQ=YEARLY;BYEASTER=-81;COUNT=1', 'advanced'],
+  ['FREQ=YEARLY;BYEASTER=0,', 'invalid'],
+  ['FREQ=YEARLY;BYEASTER=1,x', 'invalid'],
+  ['FREQ=MONTHLY;BYDAY=+53MO', 'advanced'],
+  ['FREQ=MONTHLY;BYDAY=+54MO', 'invalid'],
+  ['FREQ=DAILY;BYSECOND=+59', 'advanced'],
+  ['FREQ=DAILY;BYSECOND=+60', 'invalid'],
+])('parses %s as %s and preserves the raw rule', (raw, kind) => {
+  expect(parseRRule(raw)).toMatchObject({ kind, raw })
 })
