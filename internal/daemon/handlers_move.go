@@ -150,9 +150,10 @@ func moveIssueRuleAPIError(err error) *api.APIError {
 		return api.NewError(412, "revision_conflict",
 			fmt.Sprintf("issue revision is %d", conflict.CurrentRevision), "", nil)
 	}
-	if rpErr, ok := errors.AsType[*db.RecurrencePinnedError](err); ok {
+	if _, ok := errors.AsType[*db.RecurrencePinnedError](err); ok {
+		// The web dialog shows only the message, and a small terminal cuts a longer one.
 		return api.NewError(409, "recurrence_pinned",
-			rpErr.Error(), "unpin the issue from its recurrence before moving", nil)
+			"can't move: repeat history stays here even if repeats stop. Create a new issue in the other project. To move a parent, unlink repeating subtasks", "", nil)
 	}
 	if parentErr, ok := errors.AsType[*db.NativeRecurringParentPinnedError](err); ok {
 		return api.NewError(409, "recurring_parent_pinned",

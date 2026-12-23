@@ -1289,11 +1289,14 @@ and `payload.from_short_id` identify where the issue came from.
 Pass `--dry-run` to ask the daemon to validate the same move restrictions without
 changing issues, claims, comments, or the event cursor. The preview lists every
 issue that would move and ignores `--comment`. The daemon assigns the target
-short ID only during the real move. Like a real move, a preview rejects
-recurrence-pinned issues, archived projects, incompatible federation bindings,
-active external root claims, and import mapping or issue-sync ownership
-conflicts. If any descendant fails a rule, the whole move fails and the error
-names that descendant. A descendant in an archived project fails the move with
+short ID only during the real move. Like a real move, a preview rejects issues
+that repeat or have repeated, archived projects, incompatible federation
+bindings, active external root claims, and import mapping or issue-sync
+ownership conflicts. An issue's repeat history stays in its project even after
+you stop the repeat, so create a new issue in the other project instead. To move
+the parent of such an issue, remove the parent link first. If any descendant
+fails a rule, the whole move fails and the error names that descendant. A
+descendant in an archived project fails the move with
 `issue_move_descendant_archived`; restore its project or remove its parent link
 first. A preview validates the current state, and a later move checks it again.
 Issues synced with an external service can't move, even while that sync is
