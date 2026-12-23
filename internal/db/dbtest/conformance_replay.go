@@ -130,11 +130,12 @@ func checkSnapshotReplayCore(t *testing.T, target db.Storage, backend Backend) e
 		return err
 	}
 	if _, err := source.UpsertImportMapping(ctx, db.ImportMappingParams{
-		Source:     "example-tracker",
-		ExternalID: "issue-42",
-		ObjectType: "issue",
-		ProjectID:  project.ID,
-		IssueID:    &first.ID,
+		Source:         "example-tracker",
+		ExternalID:     "issue-42",
+		SourceSnapshot: &db.SourceSnapshot{Assignee: new("agent")},
+		ObjectType:     "issue",
+		ProjectID:      project.ID,
+		IssueID:        &first.ID,
 	}); err != nil {
 		return err
 	}
@@ -249,6 +250,7 @@ func checkSnapshotReplayCore(t *testing.T, target db.Storage, backend Backend) e
 	}
 	require.NotNil(t, mapping.IssueID)
 	assert.Equal(t, first.ID, *mapping.IssueID)
+	assert.Equal(t, new("agent"), mapping.SourceSnapshot.Assignee)
 
 	projectEventUIDs := replayEventUIDs(records, project.ID)
 	events, err := target.EventsByUIDs(ctx, project.ID, projectEventUIDs)

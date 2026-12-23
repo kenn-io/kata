@@ -64,6 +64,13 @@ func TestUISnapshotAuthorityReuseContract(t *testing.T) {
 	})
 }
 
+func TestUISnapshotSelectedLinkTitleContract(t *testing.T) {
+	t.Parallel()
+	dbtest.RunUISnapshotSelectedLinkTitleContract(t, func(t *testing.T) db.Storage {
+		return openUIStore(t)
+	})
+}
+
 func TestUISnapshotScopedAuthorityContract(t *testing.T) {
 	t.Parallel()
 	dbtest.RunUISnapshotScopedAuthorityContract(t, func(t *testing.T) db.Storage {
