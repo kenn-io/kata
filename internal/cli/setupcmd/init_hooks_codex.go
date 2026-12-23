@@ -14,6 +14,12 @@ import (
 	"go.kenn.io/kata/internal/jsonutil"
 )
 
+const (
+	codexInstructionsName = "Kata instructions"
+	codexStartName        = "Kata session start"
+	codexEndName          = "Kata session end"
+)
+
 // Codex caps SessionEnd hooks at three seconds.
 const codexSessionEndTimeout = 3 * time.Second
 
@@ -159,9 +165,10 @@ func installCodexWorkspaceHooks(configPath string, warnings []string) (bool, []s
 		Arguments:  []string{"agent-contract-hook"},
 		Marker:     "agent-contract-hook",
 		Hooks: []agenthook.Hook{{
-			Event:   agenthook.EventSessionStart,
-			Matcher: codexContractSessionStartMatcher,
-			Timeout: codexDefaultContractTimeoutSecs * time.Second,
+			Event:         agenthook.EventSessionStart,
+			StatusMessage: codexInstructionsName,
+			Matcher:       codexContractSessionStartMatcher,
+			Timeout:       codexDefaultContractTimeoutSecs * time.Second,
 		}},
 	})
 	if err != nil {
@@ -177,9 +184,10 @@ func installCodexAttentionHook(configPath string, before map[string]any) (bool, 
 		Arguments:  []string{"attention-hook", "start"},
 		Marker:     "attention-hook start",
 		Hooks: []agenthook.Hook{{
-			Event:   agenthook.EventSessionStart,
-			Matcher: codexSessionStartMatcher,
-			Timeout: 10 * time.Second,
+			Event:         agenthook.EventSessionStart,
+			StatusMessage: codexStartName,
+			Matcher:       codexSessionStartMatcher,
+			Timeout:       10 * time.Second,
 		}},
 	}
 	var attentionResult agenthook.Result
@@ -192,7 +200,7 @@ func installCodexAttentionHook(configPath string, before map[string]any) (bool, 
 	}
 	endResult, err := installOwnedAgentHooks(agenthook.AgentCodex, agenthook.InstallOptions{
 		ConfigPath: configPath, Executable: "kata", Arguments: []string{"attention-hook", "end"}, Marker: "attention-hook end",
-		Hooks: []agenthook.Hook{{Event: agenthook.EventSessionEnd, Timeout: codexSessionEndTimeout}},
+		Hooks: []agenthook.Hook{{Event: agenthook.EventSessionEnd, Timeout: codexSessionEndTimeout, StatusMessage: codexEndName}},
 	})
 	return attentionResult.Changed || endResult.Changed, err
 }

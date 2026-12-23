@@ -13,6 +13,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"go.kenn.io/kata/internal/cli"
+	"go.kenn.io/kata/internal/teammate/selection"
 	"go.kenn.io/kata/internal/textsafe"
 	kataclient "go.kenn.io/kata/pkg/client"
 	"go.kenn.io/kata/pkg/client/generated"
@@ -140,7 +141,7 @@ func runMove(cmd *cobra.Command, rawRef, targetProject string, dryRun, single bo
 		return err
 	}
 	request := moveRequest(pid, ref.RefForAPI, actor, target.UID, sourceIssue.Revision, dryRun, single && subtreeSupported)
-	response, callErr := apiClient.MoveIssueWithResponse(ctx, request)
+	response, callErr := apiClient.MoveIssueWithResponse(selection.WithTranscriptProject(ctx, target.Name), request)
 	if response == nil {
 		return cli.ExternalCLITransportError(response, callErr)
 	}

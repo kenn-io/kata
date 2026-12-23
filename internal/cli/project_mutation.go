@@ -11,6 +11,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"go.kenn.io/kata/internal/teammate/selection"
 	kataclient "go.kenn.io/kata/pkg/client"
 )
 
@@ -102,6 +103,8 @@ func prepareIssueMutationWith(cmd *cobra.Command, a DaemonAPI, start, ref string
 		if err != nil {
 			return nil, ResolvedIssueRef{}, err
 		}
+		//nolint:fatcontext // This request context must carry the resolved workspace project.
+		p.API.Ctx = selection.WithTranscriptProject(p.API.Ctx, p.Name)
 		return p, ResolvedIssueRef{RefForAPI: parsed.RefForAPI, ProjectName: p.Name}, nil
 	}
 	// A qualified ref or --project names its project, which init can't create.
@@ -112,6 +115,7 @@ func prepareIssueMutationWith(cmd *cobra.Command, a DaemonAPI, start, ref string
 	}
 	if numeric {
 		p.ID, p.Name, p.Selector = selected.ID, selected.Name, strconv.FormatInt(selected.ID, 10)
+		p.API.Ctx = selection.WithTranscriptProject(p.API.Ctx, p.Name)
 		return p, ResolvedIssueRef{RefForAPI: parsed.RefForAPI, ProjectName: p.Name}, nil
 	}
 	if resolveNow {
@@ -121,6 +125,7 @@ func prepareIssueMutationWith(cmd *cobra.Command, a DaemonAPI, start, ref string
 		}
 		p.Selector = strconv.FormatInt(p.ID, 10)
 	}
+	p.API.Ctx = selection.WithTranscriptProject(p.API.Ctx, p.Name)
 	return p, ResolvedIssueRef{RefForAPI: parsed.RefForAPI, ProjectName: p.Name}, nil
 }
 

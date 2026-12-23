@@ -17,6 +17,7 @@ import (
 
 	"go.kenn.io/kata/internal/cli"
 	"go.kenn.io/kata/internal/shortid"
+	"go.kenn.io/kata/internal/teammate/selection"
 	"go.kenn.io/kata/internal/uid"
 	kataclient "go.kenn.io/kata/pkg/client"
 )
@@ -389,7 +390,7 @@ func moveBatchOne(a cli.DaemonAPI, client *kataclient.Client, prepared *moveBatc
 		return
 	}
 	request := moveRequest(pid, ref, actor, target.UID, issue.Revision, false, subtreeSupported)
-	response, callErr := client.MoveIssueWithResponse(a.Ctx, request)
+	response, callErr := client.MoveIssueWithResponse(selection.WithTranscriptProject(a.Ctx, target.Name), request)
 	unknown := func() {
 		halt.Store(true)
 		result.Result = "unknown"

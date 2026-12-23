@@ -11,6 +11,7 @@ import (
 
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/teammate/selection"
+	"go.kenn.io/kata/internal/transcript"
 )
 
 func TestScopedEventDisplayContribution(t *testing.T) {
@@ -81,6 +82,42 @@ func TestEventTeammateShadowsParent(t *testing.T) {
 				cancel()
 				require.ErrorIs(t, r.Context().Err(), context.Canceled)
 			}), selfAuthenticatedRouteMatcher{}).ServeHTTP(httptest.NewRecorder(), req)
+			require.True(t, called)
+		})
+	}
+}
+
+func TestEventTranscriptHeaderValidation(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		values []string
+		want   string
+	}{
+		{"valid", []string{`{"agent":"worker","session_id":"one"}`}, "one"},
+		{"invalid", []string{`{"agent":"!"}`}, ""},
+		{"repeated", []string{`{"agent":"worker","session_id":"one"}`, `{"agent":"worker","session_id":"two"}`}, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			called := false
+			next := http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+				called = true
+				got, err := db.StampEventTranscript(r.Context(), "issue.updated", "example", `{}`)
+				if err != nil {
+					t.Fatal(err)
+				}
+				var payload map[string]any
+				require.NoError(t, json.Unmarshal([]byte(got), &payload))
+				if tc.want == "" {
+					require.NotContains(t, payload, "transcript")
+				} else {
+					require.Equal(t, tc.want, payload["transcript"].(map[string]any)["session_id"])
+				}
+			})
+			req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/", nil)
+			for _, v := range tc.values {
+				req.Header.Add(transcript.Header, v)
+			}
+			withEventTeammate(next, selfAuthenticatedRouteMatcher{}).ServeHTTP(httptest.NewRecorder(), req)
 			require.True(t, called)
 		})
 	}

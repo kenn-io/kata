@@ -119,6 +119,59 @@ func callToolError(t *testing.T, session *sdkmcp.ClientSession, name string, arg
 	}
 }
 
+func TestAssignWithRevisionRejectsStaleHandoff(t *testing.T) {
+	session, store := newCoordinationSession(t)
+	created := callAdministrationTool(t, session, "kata_create", map[string]any{"title": "Hand off review", "idempotency_key": "guarded-handoff"})
+	issue := created["issue"].(map[string]any)
+	ref := issue["ref"].(string)
+	status := callAdministrationTool(t, session, "kata_status", map[string]any{"ref": ref})
+	observedRevision := status["revision"]
+	require.Equal(t, "unassigned", status["hold"])
+
+	assigned := callAdministrationTool(t, session, "kata_assign", map[string]any{"ref": ref, "owner": "first-reviewer", "revision": observedRevision})
+	require.Equal(t, true, assigned["changed"])
+	assignedIssue := assigned["issue"].(map[string]any)
+	require.Equal(t, "first-reviewer", assignedIssue["owner"])
+	require.NotEqual(t, observedRevision, assignedIssue["revision"])
+
+	eventQuery := db.EventsAfterParams{IssueUID: issue["uid"].(string), Limit: 10}
+	events, err := store.EventsAfter(t.Context(), eventQuery)
+	require.NoError(t, err)
+	require.Len(t, events, 2)
+	require.Equal(t, "issue.assigned", events[1].Type)
+	require.Equal(t, "example-agent", events[1].Actor)
+
+	result, err := session.CallTool(t.Context(), &sdkmcp.CallToolParams{Name: "kata_assign", Arguments: map[string]any{
+		"ref": ref, "owner": "second-reviewer", "revision": observedRevision,
+	}})
+	require.NoError(t, err)
+	require.True(t, result.IsError)
+	require.Contains(t, result.Content[0].(*sdkmcp.TextContent).Text, "issue revision is")
+
+	status = callAdministrationTool(t, session, "kata_status", map[string]any{"ref": ref})
+	require.Equal(t, "first-reviewer", status["owner"])
+	require.Equal(t, assignedIssue["revision"], status["revision"])
+	afterConflict, err := store.EventsAfter(t.Context(), eventQuery)
+	require.NoError(t, err)
+	require.Equal(t, events, afterConflict)
+}
+
+func TestAssignRejectsNonpositiveRevision(t *testing.T) {
+	session, _ := newCoordinationSession(t)
+	created := callAdministrationTool(t, session, "kata_create", map[string]any{"title": "Hand off review", "idempotency_key": "invalid-handoff"})
+	ref := created["issue"].(map[string]any)["ref"].(string)
+	for _, revision := range []int{0, -1} {
+		result, err := session.CallTool(t.Context(), &sdkmcp.CallToolParams{Name: "kata_assign", Arguments: map[string]any{
+			"ref": ref, "owner": "reviewer-agent", "revision": revision,
+		}})
+		require.NoError(t, err)
+		require.True(t, result.IsError, "revision %d", revision)
+		require.Contains(t, result.Content[0].(*sdkmcp.TextContent).Text, "revision must be positive")
+	}
+	status := callAdministrationTool(t, session, "kata_status", map[string]any{"ref": ref})
+	require.Equal(t, "unassigned", status["hold"])
+}
+
 func TestAssignStatusAndUnassignRoundTripAgainstDaemon(t *testing.T) {
 	session, _ := newCoordinationSession(t)
 	created := callAdministrationTool(t, session, "kata_create", map[string]any{"title": "Hand off review", "idempotency_key": "handoff-1"})
@@ -142,7 +195,11 @@ func TestAssignStatusAndUnassignRoundTripAgainstDaemon(t *testing.T) {
 	status = callAdministrationTool(t, session, "kata_status", map[string]any{"ref": ref})
 	require.Equal(t, "reviewer-agent", status["owner"], "a failed guard must keep the owner")
 
-	cleared := callAdministrationTool(t, session, "kata_unassign", map[string]any{"ref": ref, "expected_owner": "reviewer-agent"})
+	reassigned := callAdministrationTool(t, session, "kata_assign", map[string]any{"ref": ref, "owner": "next-reviewer"})
+	require.Equal(t, true, reassigned["changed"])
+	require.Equal(t, "next-reviewer", reassigned["issue"].(map[string]any)["owner"])
+
+	cleared := callAdministrationTool(t, session, "kata_unassign", map[string]any{"ref": ref, "expected_owner": "next-reviewer"})
 	require.Equal(t, true, cleared["changed"])
 	require.NotContains(t, cleared["issue"].(map[string]any), "owner")
 	status = callAdministrationTool(t, session, "kata_status", map[string]any{"ref": ref})

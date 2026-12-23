@@ -27,6 +27,7 @@ func expectedCodexHandler() map[string]any {
 	return map[string]any{
 		"type":           "command",
 		"command":        "kata attention-hook start",
+		"statusMessage":  "Kata session start",
 		"commandWindows": expectedCodexWindowsCommand("attention-hook", "start"),
 		"timeout":        json.Number("10"),
 	}
@@ -41,13 +42,14 @@ func expectedCodexWindowsCommand(args ...string) string {
 }
 
 func expectedCodexSessionEndGroups() []any {
-	return []any{map[string]any{"hooks": []any{map[string]any{"type": "command", "command": "kata attention-hook end", "commandWindows": expectedCodexWindowsCommand("attention-hook", "end"), "timeout": json.Number("3")}}}}
+	return []any{map[string]any{"hooks": []any{map[string]any{"type": "command", "command": "kata attention-hook end", "statusMessage": "Kata session end", "commandWindows": expectedCodexWindowsCommand("attention-hook", "end"), "timeout": json.Number("3")}}}}
 }
 
 func expectedCodexContractHandler() map[string]any {
 	return map[string]any{
 		"type":           "command",
 		"command":        "kata agent-contract-hook",
+		"statusMessage":  "Kata instructions",
 		"commandWindows": expectedCodexWindowsCommand("agent-contract-hook"),
 		"timeout":        json.Number("10"),
 	}
@@ -56,6 +58,7 @@ func expectedCodexContractHandler() map[string]any {
 func expectedCodexContractHandlerWithLegacyMarker() map[string]any {
 	return map[string]any{
 		"type":           "command",
+		"statusMessage":  "Kata instructions",
 		"command":        "kata agent-contract-hook --source kata-agent-contract-hook",
 		"commandWindows": "& 'kata' 'agent-contract-hook' '--source' 'kata-agent-contract-hook'",
 		"timeout":        json.Number("10"),
@@ -240,4 +243,31 @@ func TestApplyCodexHooksTerminalLifecyclePreservesStartIdentity(t *testing.T) {
 	after, err := os.ReadFile(filepath.Join(dir, ".codex", "hooks.json")) //nolint:gosec // G304: fixture file is created by the test under its temporary home or SDK setup.
 	require.NoError(t, err)
 	require.Equal(t, before, after)
+}
+
+func TestApplyCodexHooks_PreservesNameDuringTimeoutRepair(t *testing.T) {
+	dir := t.TempDir()
+	_, _, err := applyCodexHooks(t.Context(), dir)
+	require.NoError(t, err)
+	config := readCodexHooks(t, dir)
+	group := config["hooks"].(map[string]any)["SessionStart"].([]any)[0].(map[string]any)
+	handler := group["hooks"].([]any)[0].(map[string]any)
+	handler["statusMessage"] = "My session start"
+	handler["timeout"] = 5
+	data, err := json.Marshal(config)
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(filepath.Join(dir, ".codex", "hooks.json"), data, 0o600))
+
+	_, _, err = applyCodexHooks(t.Context(), dir)
+	require.NoError(t, err)
+	var names []any
+	for _, raw := range readCodexHooks(t, dir)["hooks"].(map[string]any)["SessionStart"].([]any) {
+		repaired := raw.(map[string]any)
+		assert.NotContains(t, repaired, "async")
+		for _, h := range repaired["hooks"].([]any) {
+			assert.Equal(t, json.Number("10"), h.(map[string]any)["timeout"])
+			names = append(names, h.(map[string]any)["statusMessage"])
+		}
+	}
+	assert.ElementsMatch(t, []any{"My session start", "Kata instructions"}, names)
 }
