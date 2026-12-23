@@ -1680,8 +1680,10 @@ That is the privacy consent boundary: the operator who writes this section
 authorizes the data flow. For sensitive projects, prefer a local endpoint (for
 example Ollama on loopback) so issue text never leaves the host. Each daemon
 embeds its own private, unshared projects. Direct spokes use their hub to
-search shared projects and do not embed those projects locally. Relays can
-reuse vectors from one selected producer; see
+search shared projects and do not embed those projects locally. The root
+and daemons joined with `kata federation bridge connect` reuse vectors from one
+selected producer when the recipe matches, and only that producer generates
+missing shared vectors; see
 [Sharing embedding vectors](../operations/federation.md#sharing-embedding-vectors).
 
 ### Index freshness
@@ -1709,8 +1711,9 @@ exports. The exports do include vectors, as portable embedding artifacts that a
 restored daemon can reuse; see
 [Privacy and federation](../guide/semantic-search.md#privacy-and-federation).
 
-When you upgrade to a Kata version that changes embedding storage, Kata
-re-embeds every issue from scratch on the first daemon start after the upgrade.
+When you upgrade to a Kata version that resets the SQLite sidecar, Kata rebuilds
+the index on the first daemon start after the upgrade, re-embedding only issues
+without a matching embedding artifact.
 The rebuilt index starts serving immediately, so search returns partial
 semantic results while the backfill drains; the `embeddings` backlog in
 `/health` reports the remaining coverage. An ordinary reconciler backlog with
