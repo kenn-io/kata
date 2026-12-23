@@ -26,7 +26,7 @@ const (
 // bearer auth; TrustPrivateNetwork is the explicit operator opt-in that allows
 // token auth on non-loopback private-network TCP; AllowUnauthenticatedPrivateNetworkWrites
 // moves the local no-token trust model onto a literal private IP bind; InsecureReadonly
-// is the dev escape hatch that allows GETs on non-loopback TCP without a token.
+// is the dev escape hatch that allows reads on non-loopback TCP without a token.
 // These fields are also surfaced through ServerConfig; this struct exists so
 // the middleware itself does not depend on ServerConfig.
 type authPolicy struct {
@@ -225,7 +225,7 @@ func isTokenAdminPath(path string) bool {
 //	Token != "" && TrustPrivateNetwork                 -> permit (operator accepts private-network confidentiality)
 //	Token != "" && !TrustPrivateNetwork                -> REFUSE (token would travel in cleartext)
 //	Token == "" && AllowUnauthenticatedPrivateNetworkWrites -> permit only on literal private IP binds
-//	Token == "" &&  InsecureReadonly                   -> permit (dev-only GET access)
+//	Token == "" &&  InsecureReadonly                   -> permit (dev-only read access)
 //	Token == "" && TrustedProxySession && TrustPrivateNetwork -> permit for its dedicated browser listener
 //	Token == "" && !InsecureReadonly                   -> REFUSE (would expose mutations to the LAN)
 //
@@ -277,7 +277,7 @@ func checkAuthStartup(listen string, p authPolicy) error {
 	}
 	return fmt.Errorf("non-loopback TCP listen %q is not supported — "+
 		"bind to a Unix socket or 127.0.0.1, or pass --insecure-readonly "+
-		"for dev-only GET access (no mutations)", listen)
+		"for dev-only read access (no mutations)", listen)
 }
 
 // CheckAuthStartup is the exported form used by the CLI entry point.

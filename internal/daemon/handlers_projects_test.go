@@ -14,6 +14,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/cron"
 	"go.kenn.io/kata/internal/daemon"
@@ -200,25 +201,23 @@ func TestResolveProject_InsecureReadonly(t *testing.T) {
 	require.NoError(t, err)
 
 	const path = "/api/v1/projects/resolve"
-	alias := map[string]any{"identity": "github.com/example/target", "kind": "git"}
+	registered, err := env.DB.AttachAlias(t.Context(), project.ID, "github.com/example/target", "git")
+	require.NoError(t, err)
+
 	for _, body := range []map[string]any{
 		{"name": "target"},
-		{"name": "target", "alias": alias},
+		{"name": "target", "alias": map[string]any{"identity": "github.com/example/new", "kind": "git"}},
+		{"alias": map[string]any{"identity": registered.AliasIdentity, "kind": registered.AliasKind}},
 	} {
-		resp, bs := envDoRaw(t, env, http.MethodPost, path, body, nil)
-		require.Equalf(t, http.StatusOK, resp.StatusCode, "body: %s", bs)
-		var resolved struct {
-			Project struct {
-				ID int64 `json:"id"`
-			} `json:"project"`
-		}
-		require.NoError(t, json.Unmarshal(bs, &resolved))
+		var resolved api.ProjectResolveBody
+		envPostJSON(t, env, path, body, &resolved)
 		assert.Equal(t, project.ID, resolved.Project.ID)
 	}
 
 	aliases, err := env.DB.ProjectAliases(t.Context(), project.ID)
 	require.NoError(t, err)
-	assert.Empty(t, aliases)
+	require.Len(t, aliases, 1)
+	assert.Equal(t, registered.ID, aliases[0].ID)
 
 	resp, bs := envDoRaw(t, env, http.MethodPost, path, map[string]any{"start_path": t.TempDir()}, nil)
 	assertAPIError(t, resp.StatusCode, bs, http.StatusUnauthorized, "auth_required")

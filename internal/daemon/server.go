@@ -184,7 +184,7 @@ type ServerConfig struct {
 	WebSyncHubs     []string
 	ActiveWebDaemon string
 
-	// InsecureReadonly permits unauthenticated GETs on non-loopback TCP
+	// InsecureReadonly permits unauthenticated reads on non-loopback TCP
 	// even when Auth.Token == "". DEV ONLY — not for production.
 	InsecureReadonly bool
 
