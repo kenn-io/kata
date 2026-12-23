@@ -743,10 +743,11 @@
   }
 
   async function importGitHubIssues(repository: string): Promise<void> {
-    const accepted = await runMutation({}, (context) =>
+    const result = await mutations.execute({}, (context) =>
       importGitHubProject(context.body({ repository }, requestActor)),
     )
-    if (!accepted)
+    mutationState = { ...mutations.state }
+    if (result === false)
       throw new Error(
         actionFailure(
           (detail) => detail.includes('no GitHub credentials for '),

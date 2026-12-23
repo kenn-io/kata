@@ -4783,7 +4783,8 @@ describe('App', () => {
     expect(window.location.search).toBe('?view=settings&section=attachments')
   })
 
-  it('shows an imported GitHub issue in Inbox after an event', async () => {
+  it('keeps Quick capture enabled during GitHub import and shows the issue after an event', async () => {
+    const importing = Promise.withResolvers<void>()
     history.replaceState(null, '', '/kata#direct=1')
     sessionStorage.setItem(
       'kata.web.session.v1',
@@ -4826,6 +4827,7 @@ describe('App', () => {
           )
         if (request.method === 'POST' && url.pathname === '/api/v1/ui/github-import') {
           writes.push((await request.json()) as unknown)
+          await importing.promise
           current.catalog.push({
             project: imported,
             stats: { Open: 0, Closed: 0, LastEventAt: '2026-08-01T12:00:00Z' },
@@ -4843,6 +4845,9 @@ describe('App', () => {
     await fireEvent.input(field, { target: { value: 'dana/site' } })
     await fireEvent.click(screen.getByRole('button', { name: 'Bring in' }))
     await waitFor(() => expect(writes).toEqual([{ repository: 'dana/site', actor: 'kata-web' }]))
+    const capture = screen.getByRole<HTMLInputElement>('textbox', { name: 'Quick capture' })
+    expect(capture.disabled).toBe(false)
+    importing.resolve()
     current.collection = [issue]
     stream!.enqueue(new TextEncoder().encode('id: 13\nevent: issue.created\ndata: {}\n\n'))
     expect(await screen.findByText('Imported GitHub issue')).toBeTruthy()
