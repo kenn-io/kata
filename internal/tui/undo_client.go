@@ -207,6 +207,9 @@ func (c *undoClient) edit(ctx context.Context, projectID int64, ref, actor, kind
 		}
 		link := *resp.Link
 		entry.link = &link
+		if link.Type == "parent" && before.Parent != nil {
+			entry.priorParent = before.Parent.UID
+		}
 	}
 	attempt.entry = entry
 	return resp, nil

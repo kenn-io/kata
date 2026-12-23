@@ -306,6 +306,8 @@ type CreateIssueBody struct {
 type LinkBody struct {
 	Type  string `json:"type"`
 	ToRef string `json:"to_ref"`
+	// Replace swaps an existing parent (type=parent only).
+	Replace bool `json:"replace,omitempty"`
 }
 
 // MutationResp mirrors the §4.5 mutation envelope.

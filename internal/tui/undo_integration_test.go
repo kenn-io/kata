@@ -203,6 +203,57 @@ func TestUndoClientRealDaemonCloseAndParentLink(t *testing.T) {
 	require.Empty(t, links)
 }
 
+func TestModelRealDaemonReplaceParentAndUndo(t *testing.T) {
+	ctx := t.Context()
+	env := testenv.New(t)
+	project, err := env.DB.CreateProject(ctx, "example-project")
+	require.NoError(t, err)
+	create := func(title string) db.Issue {
+		issue, _, err := env.DB.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: title, Author: "alice"})
+		require.NoError(t, err)
+		return issue
+	}
+	oldParent, newParent, child := create("Old parent"), create("New parent"), create("Child")
+	client := newConnectedUndoClient(t, NewClient(env.URL, env.HTTP))
+	linked, err := client.AddLink(ctx, project.ID, child.UID, LinkBody{Type: "parent", ToRef: oldParent.UID}, "alice")
+	require.NoError(t, err)
+	linked.undo.complete()
+	parentUID := func() string {
+		detail, err := client.GetIssueDetail(ctx, project.ID, child.UID)
+		require.NoError(t, err)
+		require.NotNil(t, detail.Parent)
+		return detail.Parent.UID
+	}
+
+	m := initialModel(Options{})
+	m.api = client
+	m.view = viewDetail
+	detail, err := client.GetIssueDetail(ctx, project.ID, child.UID)
+	require.NoError(t, err)
+	m.detail.issue, m.detail.parent = detail.Issue, detail.Parent
+	m.detail.scopePID, m.detail.actor = project.ID, "alice"
+	m, cmd := updateModel(m, runeKey('p'))
+	require.NotNil(t, cmd)
+	m, _ = updateModel(m, cmd())
+	for _, r := range newParent.ShortID {
+		m, _ = updateModel(m, runeKey(r))
+	}
+	m, cmd = updateModel(m, tea.KeyPressMsg{Code: tea.KeyEnter})
+	require.Nil(t, cmd, "nothing is written until the user confirms")
+	view := stripANSI(m.renderActiveConfirmModal())
+	require.Contains(t, view, "#"+oldParent.ShortID)
+	require.Contains(t, view, "#"+newParent.ShortID)
+
+	m, cmd = updateModel(m, runeKey('y'))
+	require.NotNil(t, cmd)
+	m, _ = updateModel(m, cmd())
+	require.Equal(t, newParent.UID, parentUID())
+
+	m = runUndoKey(t, m)
+	require.Contains(t, m.toast.text, "undid link.add")
+	require.Equal(t, oldParent.UID, parentUID())
+}
+
 func TestUndoClientRealDaemonScopedReopenRequiresEvidence(t *testing.T) {
 	ctx := t.Context()
 	env := testenv.New(t, testenv.WithAuthToken("bootstrap-token"), testenv.WithRequireTokenIdentity())

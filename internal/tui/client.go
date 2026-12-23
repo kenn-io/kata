@@ -705,7 +705,7 @@ func (c *Client) AddLink(ctx context.Context, projectID int64, ref string, body 
 	if err != nil {
 		return nil, err
 	}
-	wire, callErr := apiClient.CreateLinkWithResponse(ctx, &generated.CreateLinkRequestOptions{PathParams: &generated.CreateLinkPath{ProjectID: projectID, Ref: ref}, Body: &generated.CreateLinkBody{Actor: &actor, Type: generated.CreateLinkRequestBodyType(body.Type), ToRef: body.ToRef}})
+	wire, callErr := apiClient.CreateLinkWithResponse(ctx, &generated.CreateLinkRequestOptions{PathParams: &generated.CreateLinkPath{ProjectID: projectID, Ref: ref}, Body: &generated.CreateLinkBody{Actor: &actor, Type: generated.CreateLinkRequestBodyType(body.Type), ToRef: body.ToRef, Replace: &body.Replace}})
 	if wire == nil {
 		return nil, callErr
 	}

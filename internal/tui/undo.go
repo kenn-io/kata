@@ -68,6 +68,8 @@ type undoEntry struct {
 	after       Issue
 	revision    int64
 	link        *LinkEntry
+	// priorParent is the UID of the parent a new parent link replaced.
+	priorParent string
 	label       string
 }
 

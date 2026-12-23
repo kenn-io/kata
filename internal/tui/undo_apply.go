@@ -263,7 +263,7 @@ func (c *undoClient) undo(ctx context.Context, entry undoEntry, opts undoOptions
 			}
 		}
 		if !found && !replaced {
-			if entry.link.Type == "parent" && detail.Parent != nil {
+			if entry.link.Type == "parent" && parentUID(detail.Parent) != entry.priorParent {
 				out.conflict = "issue parent changed since the action"
 			} else {
 				out.already = true
@@ -277,6 +277,11 @@ func (c *undoClient) undo(ctx context.Context, entry undoEntry, opts undoOptions
 		if current.Revision != entry.revision {
 			out.conflict = "issue changed since the action"
 			return out
+		}
+		if entry.priorParent != "" {
+			out.resp, out.err = c.KataAPI.AddLink(ctx, entry.projectID, entry.uid,
+				LinkBody{Type: "parent", ToRef: entry.priorParent, Replace: true}, entry.actor)
+			break
 		}
 		remover, ok := c.KataAPI.(interface {
 			RemoveLink(context.Context, int64, string, int64, string) (*MutationResp, error)
@@ -351,7 +356,7 @@ func (c *undoClient) restoredAfterNoop(ctx context.Context, entry undoEntry) (bo
 				return false, nil
 			}
 		}
-		return entry.link != nil && (entry.link.Type != "parent" || detail.Parent == nil), nil
+		return entry.link != nil && (entry.link.Type != "parent" || parentUID(detail.Parent) == entry.priorParent), nil
 	}
 	return false, fmt.Errorf("unsupported undo action %q", entry.kind)
 }
@@ -407,6 +412,13 @@ func equalInt64Ptr(a, b *int64) bool {
 
 func sameLinkEndpoints(a, b *LinkEntry) bool {
 	return a != nil && b != nil && a.Type == b.Type && a.From.UID == b.From.UID && a.To.UID == b.To.UID
+}
+
+func parentUID(parent *IssueRef) string {
+	if parent == nil {
+		return ""
+	}
+	return parent.UID
 }
 
 func sameStatus(a, b *Issue) bool {

@@ -337,7 +337,8 @@ func (dm detailModel) dispatchLink(
 	if linkType == "related" {
 		kind = "link.relates"
 	}
-	body := LinkBody{Type: linkType, ToRef: toRef}
+	// commitInput has confirmed the swap by now when a parent is known.
+	body := LinkBody{Type: linkType, ToRef: toRef, Replace: linkType == "parent" && dm.parent != nil}
 	return func() tea.Msg {
 		ctx, cancel := requestContext(api)
 		defer cancel()
