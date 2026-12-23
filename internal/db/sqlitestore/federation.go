@@ -2295,7 +2295,7 @@ func federationFoldEventsForProjectsQuery(projectIDs []int64, eventTypes []strin
 	if linksOnly {
 		payload, order = linkHistoryPayload, "" // FoldEvents sorts by logical clock.
 		// SQLite matches the partial index only with literal event types.
-		types := " IN ('" + strings.Join(db.FederationLinkAffectingEventTypes(), "','") + "')"
+		types := " IN (" + db.FederationLinkAffectingEventTypesSQL() + ")"
 		typeFilter = " AND e.type" + types
 		// Seek by issue or event UID, then read clocks past payload from the covering index.
 		external = "events h ON h.issue_uid = u.uid CROSS JOIN events e INDEXED BY idx_events_link_history ON e.project_id = h.project_id AND e.id = h.id"
