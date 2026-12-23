@@ -70,15 +70,16 @@ func ActiveProjectByID(ctx context.Context, store db.Storage, id int64) (db.Proj
 // the caller cannot read exists.
 func archivedProjectError(ctx context.Context, p db.Project) error {
 	plain := api.NewError(404, "project_not_found", "project not found", "", nil)
-	if !CanSeeArchived(ctx, p) {
+	if !CanSeeProject(ctx, p) {
 		return plain
 	}
 	return api.NewError(404, "project_not_found", "project not found",
 		"project "+p.Name+" is archived; run 'kata projects restore "+p.Name+"' to bring it back", nil)
 }
 
-// CanSeeArchived reports whether the caller could read p while it was active.
-func CanSeeArchived(ctx context.Context, p db.Project) bool {
+// CanSeeProject reports whether the caller may read p, or could while it was
+// active.
+func CanSeeProject(ctx context.Context, p db.Project) bool {
 	if AuthorizeProjectTarget(ctx, p.UID) != nil {
 		return false
 	}
