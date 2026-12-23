@@ -1136,10 +1136,7 @@
     if (revealRequest.generation === lastRevealGeneration) return
     clearTemporaryReveal()
     lastRevealGeneration = revealRequest.generation
-    // A target that already has its own row in closed order stays there.
-    const listed =
-      effectiveSort === null && ordinaryRootIssues.some((issue) => issue.uid === revealRequest.uid)
-    const revealChain = listed ? [] : revealChainForStatus(revealRequest.chain)
+    const revealChain = revealChainForStatus(revealRequest.chain)
     const restoreFocusedTarget =
       revealRequest.restoreFocus === true ||
       (typeof document !== 'undefined' &&

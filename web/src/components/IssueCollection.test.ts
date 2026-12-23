@@ -1497,17 +1497,11 @@ describe('IssueCollection', () => {
       loading: false,
       onSelect: () => {},
     }
-    const view = render(IssueCollection, { props })
-    const titles = () =>
-      visibleRows().map((row) => row.querySelector('.title-text')?.textContent?.trim())
+    render(IssueCollection, { props })
 
-    expect(titles()).toEqual(['Child task', 'Parent task'])
-    await view.rerender({
-      revealRequest: { uid: child.uid, chain: [parent, child], generation: 1 },
-    })
-    await tick()
-
-    expect(titles()).toEqual(['Child task', 'Parent task'])
+    expect(
+      visibleRows().map((row) => row.querySelector('.title-text')?.textContent?.trim()),
+    ).toEqual(['Child task', 'Parent task'])
   })
 
   it('keeps grouped headings when sorting inside visible groups', async () => {
