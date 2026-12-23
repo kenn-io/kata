@@ -6,12 +6,16 @@ package recurrence
 
 import (
 	"fmt"
+	"regexp"
 	"time"
 
 	"github.com/teambition/rrule-go"
 )
 
 const dateFmt = "2006-01-02"
+
+// dateUntil matches an UNTIL given as a plain date, with no time of day.
+var dateUntil = regexp.MustCompile(`(UNTIL=\d{8})(;|\s*$)`)
 
 // Walk returns the next occurrence date strictly after `after`.
 // Returns (nil, nil) when the series is exhausted (UNTIL/COUNT reached).
@@ -69,11 +73,12 @@ func Walk(rule, dtstart, tz, after string) (*string, error) {
 }
 
 // parseRule parses rule on a calendar without clock changes, so a missing local
-// midnight cannot shift a date. A UTC UNTIL is returned as cutoff, and the rule
-// is bounded by the end of the cutoff's date in loc.
+// midnight cannot shift a date. A plain-date UNTIL runs through the end of that
+// day. A UTC UNTIL is returned as cutoff, and the rule is bounded by the end of
+// the cutoff's date in loc.
 func parseRule(rule string, loc *time.Location) (*rrule.ROption, time.Time, error) {
 	floating := time.FixedZone("floating", 0)
-	opt, err := rrule.StrToROptionInLocation(rule, floating)
+	opt, err := rrule.StrToROptionInLocation(dateUntil.ReplaceAllString(rule, "${1}T235959${2}"), floating)
 	if err != nil || opt.Until.IsZero() || opt.Until.Location() == floating {
 		return opt, time.Time{}, err
 	}
