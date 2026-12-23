@@ -5843,18 +5843,15 @@ describe('App', () => {
     await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Ask agent-a' })).toBeNull())
   })
 
-  it('keeps the empty Inbox editable while a disconnect reloads all open tasks', async () => {
+  function renderReloadableAllOpen(live: ReturnType<typeof snapshot>) {
     history.replaceState(null, '', '/kata?view=all-open#direct=1')
     sessionStorage.setItem(
       'kata.web.session.v1',
       JSON.stringify({ session: 'tab-session', csrf: 'tab-csrf' }),
     )
-    const live = snapshot()
     live.capabilities.updates = 'sse'
-    live.catalog = []
-    live.collection = []
     let stream: ReadableStreamDefaultController<Uint8Array> | undefined
-    let reads = 0
+    let fullReads = 0
     const reload = Promise.withResolvers<Response>()
     vi.stubGlobal(
       'fetch',
@@ -5874,16 +5871,47 @@ describe('App', () => {
             { headers: { 'Content-Type': 'text/event-stream' } },
           )
         }
-        if (path === '/api/v1/ui/snapshot' && ++reads === 2) return reload.promise
+        if (path === '/api/v1/ui/snapshot') {
+          if (request.headers.has('If-None-Match')) return new Response(null, { status: 304 })
+          if (++fullReads >= 2) return reload.promise
+        }
         return Response.json(live, { headers: { ETag: '"snapshot-1"' } })
       }),
     )
     render(App)
+    return {
+      reload,
+      fullReads: () => fullReads,
+      async disconnect() {
+        await waitFor(() => expect(stream).toBeDefined())
+        stream!.close()
+        await waitFor(() => expect(fullReads).toBe(2))
+      },
+    }
+  }
+
+  it('keeps New task enabled when switching from All open to Today during a full reload', async () => {
+    const live = snapshot()
+    const { disconnect, reload, fullReads } = renderReloadableAllOpen(live)
+    await screen.findByRole('button', { name: /Example issue/ })
+    await disconnect()
+    history.pushState(null, '', '/kata?view=today')
+    window.dispatchEvent(new PopStateEvent('popstate'))
+    await waitFor(() => expect(fullReads()).toBe(3))
+    expect(
+      screen.getByRole('button', { name: 'New task' }).getAttribute('aria-disabled'),
+    ).toBeNull()
+    reload.resolve(Response.json(live))
+  })
+
+  it('keeps the empty Inbox editable while a disconnect reloads all open tasks', async () => {
+    const live = snapshot()
+    live.catalog = []
+    live.collection = []
+    const { disconnect, reload } = renderReloadableAllOpen(live)
     await fireEvent.click(await screen.findByRole('button', { name: /^Inbox/ }))
     const input = await screen.findByRole<HTMLInputElement>('textbox', { name: 'Quick capture' })
-    await waitFor(() => expect(stream).toBeDefined())
-    stream!.close()
-    await waitFor(() => expect(reads).toBe(2))
+    await disconnect()
     expect(screen.getByRole('textbox', { name: 'Quick capture' })).toBe(input)
     expect(input.disabled).toBe(false)
     expect(screen.getByRole('button', { name: 'Add' }).getAttribute('aria-disabled')).toBeNull()
