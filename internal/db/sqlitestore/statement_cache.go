@@ -135,15 +135,9 @@ type cachedRows struct {
 }
 
 func (r *cachedRows) Close() error {
-	err := r.sqliteRows.Close()
-	if r.stmt == nil {
+	if err := r.sqliteRows.Close(); err != nil {
+		_ = r.stmt.Close()
 		return err
 	}
-	stmt := r.stmt
-	r.stmt = nil
-	if err != nil {
-		_ = stmt.Close()
-		return err
-	}
-	return r.cache.put(r.query, stmt)
+	return r.cache.put(r.query, r.stmt)
 }
