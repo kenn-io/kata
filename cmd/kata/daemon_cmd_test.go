@@ -4582,6 +4582,7 @@ func TestSetupHooksDropsConfiguredSession(t *testing.T) {
 	require.NoError(t, err)
 	disp.Enqueue(db.Event{ID: 1, Type: "issue.created", ProjectID: 1, ProjectName: "example-project"})
 	require.NoError(t, disp.Shutdown(t.Context()))
+	//nolint:gosec // Test reads a file under its own temporary directory.
 	data, err := os.ReadFile(filepath.Join(home, "session"))
 	require.NoError(t, err)
 	require.Empty(t, string(data))
