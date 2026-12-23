@@ -1030,6 +1030,7 @@ describe('App', () => {
     async (down) => {
       vi.useFakeTimers()
       const id = down ? 'hub-a' : 'example-remote'
+      sessionStorage.setItem('kata.web.daemon.v1', 'example-local')
       history.replaceState(null, '', `/kata#daemon=${id}`)
       sessionStorage.setItem(
         'kata.web.session.v1',
@@ -3305,6 +3306,18 @@ describe('App', () => {
       screen.getByRole('button', { name: 'Switch Kata daemon: example-remote' }),
     ).not.toBeNull()
     expect(snapshotDaemons.at(-1)).toBe('example-remote')
+    await waitFor(() => expect(localStorage.getItem('kata.web.daemon.v1')).toBe('example-remote'))
+
+    cleanup()
+    sessionStorage.clear()
+    history.replaceState(null, '', '/kata')
+    render(App)
+    expect(await screen.findByRole('button', { name: /Remote issue/ })).not.toBeNull()
+
+    cleanup()
+    localStorage.setItem('kata.web.daemon.v1', 'example-local')
+    render(App)
+    expect(await screen.findByRole('button', { name: /Remote issue/ })).not.toBeNull()
   })
 
   it('offers daemon switching when the default snapshot is unavailable', async () => {

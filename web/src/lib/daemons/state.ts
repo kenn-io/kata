@@ -1,6 +1,25 @@
 import { parseRoute, serializeRoute } from '../router'
 
 export const daemonWorkspaceStorageKey = 'kata.web.workspace-state.v1'
+const daemonSelectionKey = 'kata.web.daemon.v1'
+
+export function loadDaemonSelection(): string | undefined {
+  try {
+    const id = sessionStorage.getItem(daemonSelectionKey) ?? localStorage.getItem(daemonSelectionKey)
+    return id && /^[ -~]+$/.test(id) ? id : undefined
+  } catch {
+    return undefined
+  }
+}
+
+export function saveDaemonSelection(id: string, shared = false): void {
+  try {
+    sessionStorage.setItem(daemonSelectionKey, id)
+    if (shared) localStorage.setItem(daemonSelectionKey, id)
+  } catch {
+    // Storage may be unavailable; keep the in-memory selection.
+  }
+}
 
 interface StoredRoutes {
   version: 1

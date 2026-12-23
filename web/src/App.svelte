@@ -72,7 +72,12 @@
     type WebDaemonInfo,
     type WebDaemonRoster,
   } from './lib/daemons/client'
-  import { loadDaemonRoute, saveDaemonRoute } from './lib/daemons/state'
+  import {
+    loadDaemonRoute,
+    loadDaemonSelection,
+    saveDaemonRoute,
+    saveDaemonSelection,
+  } from './lib/daemons/state'
   import {
     AuthenticationRequiredError,
     clearSessionCredentials,
@@ -137,7 +142,7 @@
     history.replaceState(null, '', `/kata${window.location.search}${window.location.hash}`)
   }
   const launch = consumeLaunchFragment(window.location, history.replaceState.bind(history))
-  const launchDaemonID = launch.daemonID
+  const launchDaemonID = launch.daemonID ?? loadDaemonSelection()
   const directDaemonTarget = launch.directTarget === true || mountedApplication
   const selectedAuthentication = selectAuthenticationMode(launch)
   const initialRoute = parseRoute(new URL(window.location.href))
@@ -1687,6 +1692,7 @@
         return false
       }
       daemonError = undefined
+      if (!daemonSwitching) saveDaemonSelection(activeDaemonID)
       if (activeDaemonID && window.location.pathname === routePath && !window.location.search) {
         const persisted = loadDaemonRoute(activeDaemonID)
         if (persisted) {
@@ -1776,6 +1782,7 @@
     const recovery = authenticationRecoveryCompletion as Promise<boolean> | undefined
     const recovered = !accepted && recovery ? await recovery : false
     if ((accepted || recovered) && activeDaemonID === id) {
+      saveDaemonSelection(id, true)
       saveDaemonRoute(id, serializeRoute(restored))
       daemonSwitching = false
       if (authenticationRecoveryCompletion === recovery)
