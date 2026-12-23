@@ -77,8 +77,13 @@ func (s *Store) searchFTS(ctx context.Context, request searchFTSRequest) ([]db.S
 	if after := request.params.After; after != nil {
 		rowFilter.WriteString("\n   AND (i.created_at,i.id) > (" + bind(formatStoredTime(after.CreatedAt)) + "," + bind(after.ID) + ")")
 	}
+	// Match split words as a phrase. Original lexemes have no positions,
+	// so require all of them without checking their order.
+	termQuery := "phraseto_tsquery('kata_simple_unaccent', kata_search_text(value)) || plainto_tsquery('kata_simple_unaccent', value)"
 	minimum := "(SELECT count(*) FROM terms)"
 	if request.any {
+		// Similarity ignores word order, so any single word retrieves a candidate.
+		termQuery = "quote_literal(unnest(tsvector_to_array(kata_search_vector(value))))::tsquery"
 		minimum = "1"
 	}
 	commentHits := ""
@@ -114,10 +119,8 @@ func (s *Store) searchFTS(ctx context.Context, request searchFTSRequest) ([]db.S
 		order = "i.created_at ASC, i.id ASC"
 		pageOrder = "(SELECT i.created_at FROM issues i WHERE i.id = candidates.doc_key) ASC, doc_key ASC"
 	}
-	// Match split words as a phrase. Original lexemes have no positions,
-	// so require all of them without checking their order.
 	query := fmt.Sprintf(`WITH words AS (
- SELECT phraseto_tsquery('kata_simple_unaccent', kata_search_text(value)) || plainto_tsquery('kata_simple_unaccent', value) AS q
+ SELECT %s AS q
  FROM jsonb_array_elements_text($1::jsonb)
 ), terms AS (
  SELECT DISTINCT q::text AS word, q, NULL::text AS needle FROM words WHERE numnode(q) > 0%s
@@ -144,7 +147,7 @@ SELECT `+issueColumns+`,
  FROM page AS candidates
  JOIN issues i ON i.id = candidates.doc_key
  JOIN projects p ON p.id = i.project_id
- ORDER BY %s`, phraseTerms, rowFilter.String(), commentHits, minimum, pageOrder, bind(limit), order)
+ ORDER BY %s`, termQuery, phraseTerms, rowFilter.String(), commentHits, minimum, pageOrder, bind(limit), order)
 	args := predicateArgs
 
 	rows, err := s.QueryContext(ctx, query, args...)

@@ -140,6 +140,22 @@ func TestSearchFTS_PunctuationLexemes(t *testing.T) {
 	}
 }
 
+func TestSearchFTSAnyFindsReorderedPunctuatedWords(t *testing.T) {
+	ctx := t.Context()
+	store, _ := openConformanceStore(t)
+	t.Cleanup(func() { require.NoError(t, store.Close()) })
+	project, err := store.CreateProject(ctx, "example-project")
+	require.NoError(t, err)
+	issue, _, err := store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: "alpha beta", Body: "gamma delta", Author: "tester"})
+	require.NoError(t, err)
+	for _, query := range []string{"beta-alpha delta-gamma", "beta/alpha", "delta.gamma"} {
+		hits, err := store.SearchFTSAny(ctx, db.SearchFTSParams{ProjectID: project.ID, Query: query})
+		require.NoError(t, err)
+		require.Len(t, hits, 1, query)
+		require.Equal(t, issue.ID, hits[0].Issue.ID)
+	}
+}
+
 // Building a comment's search vector is most of the cost of matching comments,
 // so a search must read the stored one.
 func TestSearchFTSUsesStoredCommentVectors(t *testing.T) {

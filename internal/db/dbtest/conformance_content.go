@@ -1731,7 +1731,10 @@ func checkSearchPaths(t *testing.T, store db.Storage) error {
 	assert.Equal(t, auth, hits[0].Issue.ID)
 	hits, err = store.SearchFTSAny(t.Context(), db.SearchFTSParams{ProjectID: project.ID, Query: "session.go,absent"})
 	require.NoError(t, err)
-	require.Len(t, hits, 1)
-	assert.Equal(t, auth, hits[0].Issue.ID)
+	ids := make([]int64, 0, len(hits))
+	for _, hit := range hits {
+		ids = append(ids, hit.Issue.ID)
+	}
+	assert.Contains(t, ids, auth)
 	return nil
 }
