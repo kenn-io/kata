@@ -8,6 +8,7 @@ import (
 	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/commentref"
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/shellquote"
 )
 
 func projectNameForRecords(records []commentref.Record, issueUID string) string {
@@ -84,7 +85,7 @@ func checkCloseVerification(ctx context.Context, cfg ServerConfig, issue db.Issu
 			if verdict.HasStaleConfirmation {
 				detail = fmt.Sprintf("%s has no qualifying confirmation newer than the claim's last edit. Editing an old one does not count. "+
 					"Ask the reviewer to recheck the claim and post a new confirmation, under their own teammate name if they share the author's account: "+
-					"kata comment %s --confirm %s -m \"<what you rechecked>\". Add --force if they already confirmed it.", handle, issue.ShortID, handle)
+					"kata comment %s --confirm %s -m \"<what you rechecked>\". Add --force if they already confirmed it.", handle, shellquote.Quote(qualifiedID(projectName, issue.ShortID)), handle)
 			} else {
 				detail = missingVerdictEvidence(handle, "confirmation")
 			}

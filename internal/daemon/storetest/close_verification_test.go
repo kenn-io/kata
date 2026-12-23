@@ -181,7 +181,7 @@ func TestCloseVerification_ConfirmationPredatesClaimEdit(t *testing.T) {
 		assert.Contains(t, refusal.Error.Message, "recheck")
 		assert.Contains(t, refusal.Error.Message, "new confirmation")
 		assert.Contains(t, refusal.Error.Message, "own teammate name")
-		assert.Contains(t, refusal.Error.Message, "kata comment "+iss.ShortID+" --confirm "+claim.Handle+` -m "<what you rechecked>"`)
+		assert.Contains(t, refusal.Error.Message, "kata comment '"+p.Name+"#"+iss.ShortID+"' --confirm "+claim.Handle+` -m "<what you rechecked>"`)
 		assert.Contains(t, refusal.Error.Message, "--force")
 	}
 
