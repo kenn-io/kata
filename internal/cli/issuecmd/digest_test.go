@@ -2,55 +2,47 @@ package issuecmd
 
 import (
 	"bytes"
-	"encoding/json"
-	"strings"
+	"encoding/json/v2"
 	"testing"
+	"time"
 
 	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/cli"
 	"go.kenn.io/kata/internal/cli/clitest"
-	"go.kenn.io/kata/internal/testenv"
 )
 
-func TestDigest_AllIncludesMultipleProjects(t *testing.T) {
-	env := testenv.New(t)
-	spokeDir, _ := clitest.InitLocalBoundWorkspace(t, env, "spoke-project")
-	hubDir, _ := clitest.InitLocalBoundWorkspace(t, env, "hub-project")
-	spokeRef := clitest.CreateIssueViaHTTP(t, env, spokeDir, "spoke issue")
-	hubRef := clitest.CreateIssueViaHTTP(t, env, hubDir, "hub issue")
+func fakeDigest(projectID int64, issues ...api.DigestIssueActions) api.DigestResponse {
+	var digest api.DigestResponse
+	digest.Body.Since, digest.Body.Until = fakeTime.Add(-time.Hour), fakeTime
+	digest.Body.ProjectID, digest.Body.EventCount = projectID, 3
+	digest.Body.Totals = api.DigestTotals{Created: 2, Closed: 1}
+	digest.Body.Actors = []api.DigestActorEntry{{Actor: "tester", Totals: digest.Body.Totals, Issues: issues}}
+	return digest
+}
 
-	// Global reads work without a workspace binding.
-	t.Chdir(t.TempDir())
-	out, err := clitest.RunCmdOutput(t, env, "digest", "--all", "--since", "1h", "--json")
-	require.NoError(t, err)
-	var got struct {
-		Actors []struct {
-			Issues []struct {
-				Project string `json:"project_name"`
-				Ref     string `json:"issue_short_id"`
-			} `json:"issues"`
-		} `json:"actors"`
-	}
-	require.NoError(t, json.Unmarshal([]byte(out), &got))
-	var refs []string
-	for _, actor := range got.Actors {
-		for _, issue := range actor.Issues {
-			refs = append(refs, issue.Project+"#"+issue.Ref)
-		}
-	}
-	assert.ElementsMatch(t, []string{"spoke-project#" + spokeRef, "hub-project#" + hubRef}, refs)
+var (
+	fakeDigestIssue = api.DigestIssueActions{ProjectID: fakeProjectID, ProjectName: fakeProjectName, IssueUID: fakeUID("abc4"), IssueShortID: "abc4", Actions: []string{"created", "closed:done"}}
+	fakeDigestOther = api.DigestIssueActions{ProjectID: fakeTargetID, ProjectName: fakeTargetName, IssueUID: fakeUID("def5"), IssueShortID: "def5", Actions: []string{"created"}}
+)
 
-	for _, args := range [][]string{
-		{"digest", "--all", "--project-id", "1", "--since", "1h"},
-		{"--project", "spoke-project", "digest", "--all", "--since", "1h"},
-	} {
-		_, err := clitest.RunCmdOutput(t, env, args...)
-		cli := clitest.RequireCLIError(t, err, cli.ExitUsage)
-		assert.Contains(t, cli.Message, "--all")
-	}
+const fakeDigestHeader = "digest 2026-05-24T11:00:00Z → 2026-05-24T12:00:00Z  (3 events)\n" +
+	"  totals: created=2 closed=1 reopened=0 commented=0 unblocked=0\n" +
+	"\ntester — created=2 closed=1 reopened=0 commented=0 unblocked=0\n"
+
+// Global reads work in a folder without a project, and name each project.
+func TestDigestAll(t *testing.T) {
+	d := newFakeDaemon(t)
+	d.Respond("GET /api/v1/digest", fakeDigest(0, fakeDigestIssue, fakeDigestOther))
+	assert.Equal(t, fakeDigestHeader+"  example-project#abc4 created, closed:done\n  target-project#def5 created\n",
+		d.Output("digest", "--all", "--since", "2026-05-24T11:00:00Z", "--until", "2026-05-24T12:00:00Z", "--actor", "tester", "--actor", "worker"))
+	sent := d.Request("GET", "/api/v1/digest").Query
+	assert.Equal(t, "2026-05-24T11:00:00Z", sent.Get("since"))
+	assert.Equal(t, "2026-05-24T12:00:00Z", sent.Get("until"))
+	assert.Equal(t, []string{"tester", "worker"}, sent["actor"])
 }
 
 func TestDigest_HumanRender(t *testing.T) {
@@ -68,52 +60,37 @@ func TestDigest_HumanRender(t *testing.T) {
 	assert.Contains(t, out, "created")
 }
 
-func TestDigest_AgentOutputShape(t *testing.T) {
-	env, dir := clitest.SetupCLIEnv(t)
-	short := clitest.CreateIssueViaHTTP(t, env, dir, "first")
-
-	out := clitest.RunCLI(t, env, dir, "--agent", "digest", "--since", "1h")
-
-	lines := strings.Split(strings.TrimSpace(out), "\n")
-	require.GreaterOrEqual(t, len(lines), 2, "agent digest should include header and rows: %q", out)
-	assert.Regexp(t, `^OK digest count=\d+`, lines[0])
-	assert.Contains(t, lines[1], "actor=tester")
-	assert.Contains(t, lines[1], "issue="+short)
-	assert.Contains(t, lines[1], "actions=created")
-	assert.NotContains(t, out, "\x1b", "agent output must not contain ANSI escape bytes")
-}
-
-// TestDigest_OutputShape pins the JSON wire shape: per-issue rows carry
-// issue_short_id and issue_uid; the legacy issue_number field is gone.
-func TestDigest_OutputShape(t *testing.T) {
-	f := clitest.NewFixture(t)
-	clitest.CreateIssueViaHTTP(t, f.Env, f.Dir, "alpha")
-
-	require.NoError(t, f.Execute("--json", "digest", "--since", "1h"))
+func TestDigestProjectOutput(t *testing.T) {
+	d := newBoundFakeDaemon(t)
+	d.Respond("GET /api/v1/projects/7/digest", fakeDigest(fakeProjectID, fakeDigestIssue))
+	assert.Equal(t, fakeDigestHeader+"  abc4           created, closed:done\n", d.Output("digest", "--since", "1h"))
+	assert.Equal(t, "OK digest count=1 events=3 since=2026-05-24T11:00:00Z until=2026-05-24T12:00:00Z\n"+
+		`- actor=tester issue=abc4 actions=created,closed:done project=example-project actor_filters="[\"tester\"]"`+"\n",
+		d.Output("--agent", "digest", "--since", "1h"))
 	var got struct {
-		Actors []struct {
-			Issues []map[string]any `json:"issues"`
-		} `json:"actors"`
+		Actors []api.DigestActorEntry `json:"actors"`
 	}
-	require.NoError(t, json.Unmarshal(f.Buf.Bytes(), &got))
-	require.NotEmpty(t, got.Actors)
-	require.NotEmpty(t, got.Actors[0].Issues)
-	row := got.Actors[0].Issues[0]
-	_, hasShort := row["issue_short_id"]
-	_, hasUID := row["issue_uid"]
-	_, hasNumber := row["issue_number"]
-	assert.True(t, hasShort, "issue_short_id missing from digest row: %v", row)
-	assert.True(t, hasUID, "issue_uid missing from digest row: %v", row)
-	assert.False(t, hasNumber, "issue_number still present in digest row: %v", row)
+	require.NoError(t, json.Unmarshal([]byte(d.Output("--json", "digest", "--since", "1h")), &got))
+	assert.Equal(t, fakeDigest(fakeProjectID, fakeDigestIssue).Body.Actors, got.Actors)
 }
 
-func TestDigest_RejectsBadSince(t *testing.T) {
-	f := clitest.NewFixture(t)
-
-	err := f.Execute("digest", "--since", "blarg")
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "invalid time spec")
+func TestDigestRejectsBadArgumentsBeforeAnyRequest(t *testing.T) {
+	for _, tc := range []struct {
+		args []string
+		exit int
+		want string
+	}{
+		{[]string{"digest", "--all", "--project-id", "1", "--since", "1h"}, cli.ExitUsage, "--all and --project-id are mutually exclusive"},
+		{[]string{"--project", "example-project", "digest", "--all", "--since", "1h"}, cli.ExitUsage, "--project cannot be combined with --all or --project-id"},
+		{[]string{"digest", "--since", "blarg"}, cli.ExitValidation, "invalid time spec"},
+	} {
+		t.Run(tc.want, func(t *testing.T) {
+			_, _, err := clitest.NewFakeDaemon(t).Run(tc.args...)
+			assert.Contains(t, clitest.RequireCLIError(t, err, tc.exit).Message, tc.want)
+		})
+	}
 }
+
 func TestDigestFederatedAuthors(t *testing.T) {
 	const actor = "Ana [member:11111111-1111-4111-8111-111111111111; enrollment:11111111-1111-4111-8111-111111111111]"
 	body := []byte(`{"since":"2026-08-11T00:00:00Z","until":"2026-08-12T00:00:00Z","actors":[{"actor":"` + actor + `","totals":{"created":1},"issues":[{"issue_uid":"issue-one","issue_short_id":"one","actions":["created"]}]},{"actor":"Ana","totals":{"created":2},"issues":[{"issue_uid":"issue-two","issue_short_id":"two","actions":["created"]}]}]}`)

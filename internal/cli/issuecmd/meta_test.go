@@ -3,7 +3,6 @@ package issuecmd
 import (
 	"encoding/json"
 	"encoding/json/jsontext"
-	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -13,6 +12,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/cli"
 	"go.kenn.io/kata/internal/cli/clitest"
 	"go.kenn.io/kata/internal/db"
@@ -68,383 +68,157 @@ func TestMetaSetStoresJSONStringAndGetReturnsValue(t *testing.T) {
 	assert.Equal(t, "needs-human", getOut)
 }
 
-func TestMetaAttentionValues(t *testing.T) {
-	env, dir, pid := clitest.SetupCLIWorkspace(t)
-	ref := clitest.CreateIssue(t, env, pid, "attention issue")
-	_, stderr, err := clitest.RunCLIWithErr(t, env, dir, "meta", "set", ref, "work.attention", "working")
-	_ = clitest.RequireCLIError(t, err, cli.ExitValidation)
-	assert.Contains(t, stderr, "ok, needs-human, stuck")
-	issue := fetchMetaIssueViaHTTP(t, env, pid, ref)
-	assert.JSONEq(t, `{}`, string(issue.Issue.Metadata))
-
-	_, stderr, err = clitest.RunCLIWithErr(t, env, dir, "create", "invalid attention", "--meta", "work.attention=working")
-	_ = clitest.RequireCLIError(t, err, cli.ExitValidation)
-	assert.Contains(t, stderr, "ok, needs-human, stuck")
-	issues, err := env.DB.ListIssues(t.Context(), db.ListIssuesParams{ProjectID: pid})
-	require.NoError(t, err)
-	assert.Len(t, issues, 1)
+// respondMetaPatch answers a metadata write with the issue at revision 2.
+func respondMetaPatch(d *clitest.FakeDaemon) {
+	var patched api.PatchIssueMetadataResponse
+	patched.Body.Issue = fakeStoredIssue("abc4", "metadata issue", func(i *db.Issue) { i.Revision, i.Metadata = 2, `{"work.attention":"ok"}` })
+	patched.Body.Changed = true
+	d.Respond("POST "+fakeIssuePath(fakeProjectID, "abc4")+"/metadata", patched)
 }
 
-func TestMetaPRState(t *testing.T) {
-	env, dir, pid := clitest.SetupCLIWorkspace(t)
-	ref := clitest.CreateIssue(t, env, pid, "pull request")
-	for _, args := range [][]string{
-		{"create", "invalid state", "--meta", "work.pr_state=approved"},
-		{"meta", "set", ref, "work.pr_state", "approved"},
-		{"meta", "set", ref, "work.pr_state", "null", "--json-value"},
+func TestMetaPatchRequest(t *testing.T) {
+	for _, tc := range []struct {
+		name, ifMatch string
+		args          []string
+		body          string // without the actor
+	}{
+		{"string", "", []string{"set", "abc4", "work.attention", "ok"}, `{"patch":{"work.attention":"ok"}}`},
+		{"JSON", "", []string{"set", "--json-value", "abc4", "work.state", `{"attention":"ok","count":2}`}, `{"patch":{"work.state":{"attention":"ok","count":2}}}`},
+		{"unset", "", []string{"unset", "abc4", "work.branch"}, `{"patch":{"work.branch":null}}`},
+		{"set at a revision", `"rev-1"`, []string{"set", "--if-match", "1", "abc4", "work.attention", "ok"}, `{"patch":{"work.attention":"ok"}}`},
+		{"set at a named revision", `"rev-99"`, []string{"set", "--if-match", "rev-99", "abc4", "work.attention", "ok"}, `{"patch":{"work.attention":"ok"}}`},
+		{"unset at a revision", `"rev-2"`, []string{"unset", "--if-match", "2", "abc4", "work.branch"}, `{"patch":{"work.branch":null}}`},
+		{"set if absent", "", []string{"set", "--if-absent", "abc4", "deck.rank", "first"}, `{"patch":{"deck.rank":"first"},"guard":{"key":"deck.rank","if_absent":true}}`},
+		{"set if value", "", []string{"set", "--if-value", "first", "abc4", "deck.rank", "second"}, `{"patch":{"deck.rank":"second"},"guard":{"key":"deck.rank","if_value":"\"first\""}}`},
+		{"unset if value", "", []string{"unset", "--if-value", "current", "abc4", "deck.rank"}, `{"patch":{"deck.rank":null},"guard":{"key":"deck.rank","if_value":"\"current\""}}`},
+		{"set if JSON value", "", []string{"set", "--json-value", "--if-value", "1", "abc4", "deck.rank", "2"}, `{"patch":{"deck.rank":2},"guard":{"key":"deck.rank","if_value":"1"}}`},
+		{"unset if JSON value", "", []string{"unset", "--json-value", "--if-value", "2", "abc4", "deck.rank"}, `{"patch":{"deck.rank":null},"guard":{"key":"deck.rank","if_value":"2"}}`},
 	} {
-		_, stderr, err := clitest.RunCLIWithErr(t, env, dir, args...)
-		_ = clitest.RequireCLIError(t, err, cli.ExitValidation)
-		assert.Contains(t, stderr, "open, merged, closed")
+		t.Run(tc.name, func(t *testing.T) {
+			d := newBoundFakeDaemon(t)
+			respondMetaPatch(d)
+			d.Output(append([]string{"--as", "worker", "meta"}, tc.args...)...)
+			sent := d.Request("POST", fakeIssuePath(fakeProjectID, "abc4")+"/metadata")
+			assert.JSONEq(t, strings.Replace(tc.body, "{", `{"actor":"worker",`, 1), string(sent.Body))
+			assert.Equal(t, tc.ifMatch, sent.Header.Get("If-Match"))
+		})
 	}
-
-	clitest.RunCLI(t, env, dir, "meta", "set", ref, "work.pr_url", "opaque")
-	clitest.RunCLI(t, env, dir, "meta", "set", ref, "work.pr_state", "merged")
-	assert.Contains(t, clitest.RunCLI(t, env, dir, "list", "--status", "open", "--meta", "work.pr_state=merged"), ref)
-	clitest.RunCLI(t, env, dir, "meta", "unset", ref, "work.pr_state")
-	issue := fetchMetaIssueViaHTTP(t, env, pid, ref)
-	assert.JSONEq(t, `{"work.pr_url":"opaque"}`, string(issue.Issue.Metadata))
 }
 
-func TestMetaSetJSONValueObjectRoundTrips(t *testing.T) {
-	env, dir, pid := clitest.SetupCLIWorkspace(t)
-	ref := clitest.CreateIssue(t, env, pid, "metadata object issue")
-
-	clitest.RunCLI(t, env, dir, "meta", "set", "--json-value", ref, "work.state", `{"attention":"ok","count":2}`)
-
-	issue := fetchMetaIssueViaHTTP(t, env, pid, ref)
-	require.JSONEq(t, `{"work.state":{"attention":"ok","count":2}}`, string(issue.Issue.Metadata))
-
-	out := clitest.RunCLI(t, env, dir, "meta", "get", "--json", ref, "work.state")
-	assert.JSONEq(t, fmt.Sprintf(
-		`{"kata_api_version":1,"ref":%q,"revision":2,"key":"work.state","value":{"attention":"ok","count":2}}`,
-		ref), out)
+func TestMetaPatchOutput(t *testing.T) {
+	d := newBoundFakeDaemon(t)
+	respondMetaPatch(d)
+	assert.Equal(t, "meta set abc4 work.attention rev-2\n", d.Output("meta", "set", "abc4", "work.attention", "ok"))
+	assert.Equal(t, "meta unset abc4 work.branch rev-2\n", d.Output("meta", "unset", "abc4", "work.branch"))
+	assert.Equal(t, "OK meta set abc4 key=work.attention revision=rev-2 changed=true\n- ref=abc4 key=work.attention revision=rev-2 changed=true\n",
+		d.Output("--agent", "meta", "set", "abc4", "work.attention", "ok"))
+	var got struct {
+		KataAPIVersion int `json:"kata_api_version"`
+		Changed        bool
+		Issue          struct {
+			ShortID  string `json:"short_id"`
+			Revision int64
+		}
+	}
+	require.NoError(t, json.Unmarshal([]byte(d.Output("--json", "meta", "set", "abc4", "work.attention", "ok")), &got))
+	assert.Equal(t, 1, got.KataAPIVersion)
+	assert.True(t, got.Changed)
+	assert.Equal(t, "abc4", got.Issue.ShortID)
+	assert.Equal(t, int64(2), got.Issue.Revision)
 }
 
-func TestMetaSetJSONValueRejectsInvalidJSONClientSide(t *testing.T) {
-	env, dir, pid := clitest.SetupCLIWorkspace(t)
-	ref := clitest.CreateIssue(t, env, pid, "invalid json metadata issue")
-
-	_, stderr, err := clitest.RunCLIWithErr(t, env, dir, "meta", "set", "--json-value", ref, "work.state", `{"broken"`)
-	ce := clitest.RequireCLIError(t, err, cli.ExitValidation)
-	assert.Equal(t, cli.KindValidation, ce.Kind)
-	assert.Contains(t, stderr, "invalid JSON")
-
-	issue := fetchMetaIssueViaHTTP(t, env, pid, ref)
-	assert.JSONEq(t, `{}`, string(issue.Issue.Metadata))
+func TestMetaPatchReportsARefusal(t *testing.T) {
+	for _, tc := range []struct {
+		status        int
+		code, message string
+		kind          cli.ErrKind
+		exit          int
+		want          string
+	}{
+		{http.StatusBadRequest, "invalid_metadata_value", "must be one of: ok, needs-human, stuck", cli.KindValidation, cli.ExitValidation, "invalid_metadata_value: must be one of: ok, needs-human, stuck"},
+		{http.StatusPreconditionFailed, "revision_conflict", "current revision is 1", cli.KindConfirm, cli.ExitConfirm, "revision_conflict: revision conflict: current revision is 1"},
+		{http.StatusConflict, "metadata_guard_failed", "the value changed", cli.KindConflict, cli.ExitConflict, "metadata_guard_failed: the value changed"},
+	} {
+		for _, args := range [][]string{{"meta", "set", "abc4", "work.attention", "working"}, {"meta", "unset", "abc4", "work.attention"}} {
+			t.Run(tc.code+" "+args[1], func(t *testing.T) {
+				d := newBoundFakeDaemon(t)
+				d.RespondStatus("POST "+fakeIssuePath(fakeProjectID, "abc4")+"/metadata", tc.status, fakeError(tc.status, tc.code, tc.message))
+				out, _, err := d.Run(args...)
+				assert.Empty(t, out)
+				ce := clitest.RequireCLIError(t, err, tc.exit)
+				assert.Equal(t, tc.kind, ce.Kind)
+				assert.Equal(t, tc.want, ce.Message)
+			})
+		}
+	}
 }
 
-func TestMetaSetJSONValueRejectsNullWithUnsetHint(t *testing.T) {
-	env, dir, pid := clitest.SetupCLIWorkspace(t)
-	ref := clitest.CreateIssue(t, env, pid, "null metadata issue")
-
-	_, stderr, err := clitest.RunCLIWithErr(t, env, dir, "meta", "set", "--json-value", ref, "work.state", `null`)
-	ce := clitest.RequireCLIError(t, err, cli.ExitValidation)
-	assert.Equal(t, cli.KindValidation, ce.Kind)
-	assert.Contains(t, stderr, "use `kata meta unset`")
-
-	_, stderr, err = clitest.RunCLIWithErr(t, env, dir, "meta", "set", "--json-value", ref, "work.attention", `null`)
-	_ = clitest.RequireCLIError(t, err, cli.ExitValidation)
-	assert.Contains(t, stderr, "ok, needs-human, stuck")
-	assert.Contains(t, stderr, "use `kata meta unset`")
+func TestMetaRejectsBadArgumentsBeforeAnyRequest(t *testing.T) {
+	const useUnset = "null is not allowed with --json-value; use `kata meta unset` to clear a key"
+	for _, tc := range []struct {
+		name string
+		args []string
+		want string
+	}{
+		{"broken JSON", []string{"set", "--json-value", "abc4", "work.state", `{"broken"`}, "invalid JSON"},
+		{"null", []string{"set", "--json-value", "abc4", "work.state", "null"}, useUnset},
+		{"null attention", []string{"set", "--json-value", "abc4", "work.attention", "null"}, "ok, needs-human, stuck; " + useUnset},
+		{"null PR state", []string{"set", "--json-value", "abc4", "work.pr_state", "null"}, "open, merged, closed; " + useUnset},
+		{"empty revision", []string{"set", "--if-match", "", "abc4", "work.attention", "ok"}, "--if-match"},
+		{"blank revision", []string{"set", "--if-match", "   ", "abc4", "work.attention", "ok"}, "--if-match"},
+		{"empty unset revision", []string{"unset", "--if-match", "", "abc4", "work.branch"}, "--if-match"},
+		{"false guard", []string{"set", "--if-absent=false", "abc4", "deck.rank", "first"}, "--if-absent=false is not allowed"},
+		{"two guards", []string{"set", "--if-value", "current", "--if-absent", "abc4", "deck.rank", "next"}, "--if-value and --if-absent are mutually exclusive"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, _, err := clitest.NewFakeDaemon(t).Run(append([]string{"meta"}, tc.args...)...)
+			ce := clitest.RequireCLIError(t, err, cli.ExitValidation)
+			assert.Equal(t, cli.KindValidation, ce.Kind)
+			assert.Contains(t, ce.Message, tc.want)
+		})
+	}
 }
 
-func TestMetaUnsetRemovesKey(t *testing.T) {
-	env, dir, pid := clitest.SetupCLIWorkspace(t)
-	ref := clitest.CreateIssue(t, env, pid, "unset metadata issue")
-
-	clitest.RunCLI(t, env, dir, "meta", "set", ref, "work.branch", "feature/example")
-	out := clitest.RunCLI(t, env, dir, "meta", "unset", ref, "work.branch")
-	assert.Contains(t, out, "unset")
-	assert.Contains(t, out, "work.branch")
-	assert.Contains(t, out, "rev-3")
-
-	issue := fetchMetaIssueViaHTTP(t, env, pid, ref)
-	assert.JSONEq(t, `{}`, string(issue.Issue.Metadata))
-}
-
-func TestMetaGetEmptyAndMissingKey(t *testing.T) {
-	env, dir, pid := clitest.SetupCLIWorkspace(t)
-	ref := clitest.CreateIssue(t, env, pid, "empty metadata issue")
-
-	out := clitest.RunCLI(t, env, dir, "meta", "get", ref)
-	assert.Contains(t, out, "no metadata")
-
-	for _, mode := range []string{"human", "agent", "json"} {
-		t.Run(mode, func(t *testing.T) {
-			args := []string{"meta", "get", ref, "work.missing"}
-			if mode != "human" {
-				args = append(args, "--"+mode)
-			}
-			stdout, stderr, err := clitest.RunCLIWithErr(t, env, dir, args...)
-			require.NoError(t, err, stderr)
-			switch mode {
-			case "human":
-				assert.Empty(t, stdout)
-			case "agent":
-				assert.Equal(t, fmt.Sprintf("OK meta get %s count=0 revision=rev-1\n", ref), stdout)
-			case "json":
-				assert.JSONEq(t, fmt.Sprintf(`{"kata_api_version":1,"ref":%q,"revision":1,"key":"work.missing","value":null}`, ref), stdout)
+func TestMetaGetOutput(t *testing.T) {
+	const stored = `{"work.attention":"stuck","work.note":"hello world","work.state":{"attention":"ok","count":2}}`
+	for _, tc := range []struct {
+		name, metadata string
+		args           []string
+		want           string
+	}{
+		{"all", stored, nil, "work.attention = \"stuck\"\nwork.note = \"hello world\"\nwork.state = {\"attention\":\"ok\",\"count\":2}\n"},
+		// A value with spaces must stay one token for a parser that splits at spaces.
+		{"all for agents", stored, []string{"--agent"}, "OK meta get abc4 count=3 revision=rev-1\n" +
+			`- key=work.attention value="\"stuck\""` + "\n" +
+			`- key=work.note value="\"hello world\""` + "\n" +
+			`- key=work.state value="{\"attention\":\"ok\",\"count\":2}"` + "\n"},
+		{"all as JSON", stored, []string{"--json"}, `{"kata_api_version":1,"ref":"abc4","revision":1,"metadata":` + stored + `}`},
+		{"none", `{}`, nil, "no metadata\n"},
+		{"key as JSON", stored, []string{"work.state", "--json"}, `{"kata_api_version":1,"ref":"abc4","revision":1,"key":"work.state","value":{"attention":"ok","count":2}}`},
+		{"missing key", `{}`, []string{"work.missing"}, ""},
+		{"missing key for agents", `{}`, []string{"work.missing", "--agent"}, "OK meta get abc4 count=0 revision=rev-1\n"},
+		{"missing key as JSON", `{}`, []string{"work.missing", "--json"}, `{"kata_api_version":1,"ref":"abc4","revision":1,"key":"work.missing","value":null}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			d := newBoundFakeDaemon(t)
+			var read api.GetIssueMetadataResponse
+			read.Body.Issue = api.IssueMetadataOut{ShortID: "abc4", Metadata: api.JSONRawObject(tc.metadata), Revision: 1}
+			d.Respond("GET "+fakeIssuePath(fakeProjectID, "abc4")+"/metadata", read)
+			out := d.Output(append([]string{"meta", "get", "abc4"}, tc.args...)...)
+			if strings.HasPrefix(tc.want, "{") {
+				assert.JSONEq(t, tc.want, out)
+			} else {
+				assert.Equal(t, tc.want, out)
 			}
 		})
 	}
-
-	_, _, err := clitest.RunCLIWithErr(t, env, dir, "meta", "get", "zzzz", "work.missing")
-	ce := clitest.RequireCLIError(t, err, cli.ExitNotFound)
-	assert.Equal(t, cli.KindNotFound, ce.Kind)
 }
 
-func TestMetaReservedKeyRejectionSurfacesValidation(t *testing.T) {
-	env, dir, pid := clitest.SetupCLIWorkspace(t)
-	ref := clitest.CreateIssue(t, env, pid, "reserved metadata issue")
-
-	_, stderr, err := clitest.RunCLIWithErr(t, env, dir, "meta", "set", ref, "scheduled_on", "not-a-date")
-	ce := clitest.RequireCLIError(t, err, cli.ExitValidation)
-	assert.Equal(t, cli.KindValidation, ce.Kind)
-	assert.Contains(t, stderr, "invalid_metadata_value")
-}
-
-func TestMetaIfMatchStaleRevisionConflictsAndCorrectRevisionSucceeds(t *testing.T) {
-	env, dir, pid := clitest.SetupCLIWorkspace(t)
-	ref := clitest.CreateIssue(t, env, pid, "if match metadata issue")
-
-	_, stderr, err := clitest.RunCLIWithErr(t, env, dir, "meta", "set", "--if-match", "rev-99", ref, "work.attention", "ok")
-	ce := clitest.RequireCLIError(t, err, cli.ExitConfirm)
-	assert.Equal(t, cli.KindConfirm, ce.Kind)
-	assert.Contains(t, stderr, "revision conflict")
-
-	out := clitest.RunCLI(t, env, dir, "meta", "set", "--if-match", "1", ref, "work.attention", "ok")
-	assert.Contains(t, out, "rev-2")
-}
-
-func TestMetaIfMatchRejectsOwnerHandoffAfterStatusRead(t *testing.T) {
-	env, dir, pid := clitest.SetupCLIWorkspace(t)
-	ref := clitest.CreateIssue(t, env, pid, "dispatcher work")
-	statusJSON := clitest.RunCLI(t, env, dir, "--json", "status", ref)
-	var status struct {
-		Revision int64 `json:"revision"`
-	}
-	require.NoError(t, json.Unmarshal([]byte(statusJSON), &status))
-	require.Positive(t, status.Revision)
-
-	clitest.RunCLIAs(t, env, dir, "worker-a", "claim", ref)
-	clitest.RunCLIAs(t, env, dir, "worker-b", "claim", "--force", ref)
-	clitest.RunCLIAs(t, env, dir, "worker-a", "claim", "--force", ref)
-	before, err := env.DB.EventsAfter(t.Context(), db.EventsAfterParams{ProjectID: pid, Limit: 100})
-	require.NoError(t, err)
-
-	_, stderr, err := clitest.RunCLIWithErr(t, env, dir, "meta", "set", "--if-match",
-		fmt.Sprint(status.Revision), ref, "work.attention", "ok")
-	ce := clitest.RequireCLIError(t, err, cli.ExitConfirm)
-	assert.Equal(t, cli.KindConfirm, ce.Kind)
-	assert.Contains(t, stderr, "revision conflict")
-	issue := fetchMetaIssueViaHTTP(t, env, pid, ref)
-	assert.JSONEq(t, `{}`, string(issue.Issue.Metadata))
-	after, err := env.DB.EventsAfter(t.Context(), db.EventsAfterParams{ProjectID: pid, Limit: 100})
-	require.NoError(t, err)
-	assert.Len(t, after, len(before))
-}
-
-func TestMetaSetIfMatchEmptyValueRejectedAsMalformed(t *testing.T) {
-	env, dir, pid := clitest.SetupCLIWorkspace(t)
-	ref := clitest.CreateIssue(t, env, pid, "if match empty value issue")
-
-	_, stderr, err := clitest.RunCLIWithErr(t, env, dir, "meta", "set", "--if-match", "", ref, "work.attention", "ok")
-	ce := clitest.RequireCLIError(t, err, cli.ExitValidation)
-	assert.Equal(t, cli.KindValidation, ce.Kind)
-	assert.Contains(t, stderr, "--if-match")
-
-	issue := fetchMetaIssueViaHTTP(t, env, pid, ref)
-	assert.JSONEq(t, `{}`, string(issue.Issue.Metadata))
-}
-
-func TestMetaSetIfMatchWhitespaceValueRejectedAsMalformed(t *testing.T) {
-	env, dir, pid := clitest.SetupCLIWorkspace(t)
-	ref := clitest.CreateIssue(t, env, pid, "if match whitespace value issue")
-
-	_, stderr, err := clitest.RunCLIWithErr(t, env, dir, "meta", "set", "--if-match", "   ", ref, "work.attention", "ok")
-	ce := clitest.RequireCLIError(t, err, cli.ExitValidation)
-	assert.Equal(t, cli.KindValidation, ce.Kind)
-	assert.Contains(t, stderr, "--if-match")
-
-	issue := fetchMetaIssueViaHTTP(t, env, pid, ref)
-	assert.JSONEq(t, `{}`, string(issue.Issue.Metadata))
-}
-
-func TestMetaUnsetIfMatchEmptyValueRejectedAsMalformed(t *testing.T) {
-	env, dir, pid := clitest.SetupCLIWorkspace(t)
-	ref := clitest.CreateIssue(t, env, pid, "if match empty value unset issue")
-	clitest.RunCLI(t, env, dir, "meta", "set", ref, "work.branch", "feature/example")
-
-	_, stderr, err := clitest.RunCLIWithErr(t, env, dir, "meta", "unset", "--if-match", "", ref, "work.branch")
-	ce := clitest.RequireCLIError(t, err, cli.ExitValidation)
-	assert.Equal(t, cli.KindValidation, ce.Kind)
-	assert.Contains(t, stderr, "--if-match")
-
-	issue := fetchMetaIssueViaHTTP(t, env, pid, ref)
-	require.JSONEq(t, `{"work.branch":"feature/example"}`, string(issue.Issue.Metadata))
-}
-
-func TestMetaSetIfMatchAbsentStillUnconditional(t *testing.T) {
-	env, dir, pid := clitest.SetupCLIWorkspace(t)
-	ref := clitest.CreateIssue(t, env, pid, "if match absent issue")
-
-	out := clitest.RunCLI(t, env, dir, "meta", "set", ref, "work.attention", "ok")
-	assert.Contains(t, out, "rev-2")
-
-	issue := fetchMetaIssueViaHTTP(t, env, pid, ref)
-	require.JSONEq(t, `{"work.attention":"ok"}`, string(issue.Issue.Metadata))
-}
-
-func TestMetaSetIfAbsentUsesConflictExitAndPreservesCurrentValue(t *testing.T) {
-	env, dir, pid := clitest.SetupCLIWorkspace(t)
-	ref := clitest.CreateIssue(t, env, pid, "metadata absent guard issue")
-
-	clitest.RunCLI(t, env, dir, "meta", "set", "--if-absent", ref, "deck.rank", "first")
-	_, stderr, err := clitest.RunCLIWithErr(t, env, dir,
-		"meta", "set", "--if-absent", ref, "deck.rank", "second")
-	ce := clitest.RequireCLIError(t, err, cli.ExitConflict)
-	assert.Equal(t, cli.KindConflict, ce.Kind)
-	assert.Contains(t, stderr, "metadata_guard_failed")
-
-	issue := fetchMetaIssueViaHTTP(t, env, pid, ref)
-	require.JSONEq(t, `{"deck.rank":"first"}`, string(issue.Issue.Metadata))
-}
-
-func TestMetaSetRejectsExplicitFalseIfAbsent(t *testing.T) {
-	env, dir, pid := clitest.SetupCLIWorkspace(t)
-	ref := clitest.CreateIssue(t, env, pid, "metadata false absent guard issue")
-
-	_, stderr, err := clitest.RunCLIWithErr(t, env, dir,
-		"meta", "set", "--if-absent=false", ref, "deck.rank", "first")
-	ce := clitest.RequireCLIError(t, err, cli.ExitValidation)
-	assert.Equal(t, cli.KindValidation, ce.Kind)
-	assert.Contains(t, stderr, "--if-absent=false")
-
-	issue := fetchMetaIssueViaHTTP(t, env, pid, ref)
-	require.JSONEq(t, `{}`, string(issue.Issue.Metadata))
-}
-
-func TestMetaSetIfValueRejectsStaleWriterAndAcceptsCurrentWriter(t *testing.T) {
-	env, dir, pid := clitest.SetupCLIWorkspace(t)
-	ref := clitest.CreateIssue(t, env, pid, "metadata value guard issue")
-
-	clitest.RunCLI(t, env, dir, "meta", "set", ref, "deck.rank", "first")
-	clitest.RunCLI(t, env, dir, "meta", "set", "--if-value", "first", ref, "deck.rank", "second")
-
-	_, _, err := clitest.RunCLIWithErr(t, env, dir,
-		"meta", "set", "--if-value", "first", ref, "deck.rank", "stale-write")
-	_ = clitest.RequireCLIError(t, err, cli.ExitConflict)
-
-	issue := fetchMetaIssueViaHTTP(t, env, pid, ref)
-	require.JSONEq(t, `{"deck.rank":"second"}`, string(issue.Issue.Metadata))
-}
-
-func TestMetaUnsetIfValueRejectsStaleWriterAndAcceptsCurrentWriter(t *testing.T) {
-	env, dir, pid := clitest.SetupCLIWorkspace(t)
-	ref := clitest.CreateIssue(t, env, pid, "metadata unset guard issue")
-
-	clitest.RunCLI(t, env, dir, "meta", "set", ref, "deck.rank", "current")
-	_, _, err := clitest.RunCLIWithErr(t, env, dir,
-		"meta", "unset", "--if-value", "stale", ref, "deck.rank")
-	_ = clitest.RequireCLIError(t, err, cli.ExitConflict)
-
-	clitest.RunCLI(t, env, dir, "meta", "unset", "--if-value", "current", ref, "deck.rank")
-	issue := fetchMetaIssueViaHTTP(t, env, pid, ref)
-	require.JSONEq(t, `{}`, string(issue.Issue.Metadata))
-}
-
-func TestMetaValueGuardSupportsRawJSON(t *testing.T) {
-	env, dir, pid := clitest.SetupCLIWorkspace(t)
-	ref := clitest.CreateIssue(t, env, pid, "metadata json guard issue")
-
-	clitest.RunCLI(t, env, dir, "meta", "set", "--json-value", ref, "deck.rank", `1`)
-	clitest.RunCLI(t, env, dir, "meta", "set", "--json-value", "--if-value", `1`, ref, "deck.rank", `2`)
-	clitest.RunCLI(t, env, dir, "meta", "unset", "--json-value", "--if-value", `2`, ref, "deck.rank")
-
-	issue := fetchMetaIssueViaHTTP(t, env, pid, ref)
-	require.JSONEq(t, `{}`, string(issue.Issue.Metadata))
-}
-
-func TestMetaSetRejectsConflictingValueGuards(t *testing.T) {
-	env, dir, pid := clitest.SetupCLIWorkspace(t)
-	ref := clitest.CreateIssue(t, env, pid, "metadata conflicting guard issue")
-
-	_, stderr, err := clitest.RunCLIWithErr(t, env, dir,
-		"meta", "set", "--if-value", "current", "--if-absent", ref, "deck.rank", "next")
-	ce := clitest.RequireCLIError(t, err, cli.ExitValidation)
-	assert.Equal(t, cli.KindValidation, ce.Kind)
-	assert.Contains(t, stderr, "mutually exclusive")
-}
-
-func TestMetaSetAndGetAgentOutput(t *testing.T) {
-	env, dir, pid := clitest.SetupCLIWorkspace(t)
-	ref := clitest.CreateIssue(t, env, pid, "agent metadata issue")
-
-	setOut := clitest.RunCLI(t, env, dir, "--agent", "meta", "set", ref, "work.attention", "stuck")
-	assert.Contains(t, setOut, "OK meta set")
-	assert.Contains(t, setOut, "key=work.attention")
-	assert.Contains(t, setOut, "revision=rev-2")
-
-	getOut := clitest.RunCLI(t, env, dir, "--agent", "meta", "get", ref)
-	assert.Contains(t, getOut, "OK meta get")
-	assert.Contains(t, getOut, "key=work.attention")
-	assert.Contains(t, getOut, `value="\"stuck\""`)
-}
-
-// TestMetaGetAgentQuotesValueWithSpaces: a metadata value containing spaces
-// must be emitted as a single agent-quoted token so a whitespace-splitting
-// parser cannot break the value= field apart. textsafe.Line alone leaves the
-// space bare; agent quoting wraps the whole JSON value.
-func TestMetaGetAgentQuotesValueWithSpaces(t *testing.T) {
-	env, dir, pid := clitest.SetupCLIWorkspace(t)
-	ref := clitest.CreateIssue(t, env, pid, "agent metadata spaces")
-
-	clitest.RunCLI(t, env, dir, "meta", "set", ref, "work.note", "hello world")
-
-	getOut := clitest.RunCLI(t, env, dir, "--agent", "meta", "get", ref)
-	assert.Contains(t, getOut, "OK meta get")
-	assert.Contains(t, getOut, "key=work.note")
-	assert.Contains(t, getOut, `value="\"hello world\""`)
-}
-
-func TestMetaSetAndGetJSONOutput(t *testing.T) {
-	env, dir, pid := clitest.SetupCLIWorkspace(t)
-	ref := clitest.CreateIssue(t, env, pid, "json metadata issue")
-
-	setOut := clitest.RunCLI(t, env, dir, "--json", "meta", "set", ref, "work.attention", "ok")
-	var setPayload map[string]jsontext.Value
-	require.NoError(t, json.Unmarshal([]byte(setOut), &setPayload))
-	assert.Contains(t, string(setPayload["issue"]), `"short_id":"`+ref+`"`)
-	assert.Contains(t, string(setPayload["issue"]), `"revision":2`)
-
-	getOut := clitest.RunCLI(t, env, dir, "--json", "meta", "get", ref)
-	assert.JSONEq(t, fmt.Sprintf(
-		`{"kata_api_version":1,"ref":%q,"revision":2,"metadata":{"work.attention":"ok"}}`,
-		ref), getOut)
-}
-
-func TestMetaUnsetIfMatchStaleRevisionConflictsAndCorrectRevisionSucceeds(t *testing.T) {
-	env, dir, pid := clitest.SetupCLIWorkspace(t)
-	ref := clitest.CreateIssue(t, env, pid, "if match unset metadata issue")
-
-	clitest.RunCLI(t, env, dir, "meta", "set", ref, "work.branch", "feature/example")
-
-	_, stderr, err := clitest.RunCLIWithErr(t, env, dir, "meta", "unset", "--if-match", "rev-99", ref, "work.branch")
-	ce := clitest.RequireCLIError(t, err, cli.ExitConfirm)
-	assert.Equal(t, cli.KindConfirm, ce.Kind)
-	assert.Contains(t, stderr, "revision conflict")
-
-	issue := fetchMetaIssueViaHTTP(t, env, pid, ref)
-	require.JSONEq(t, `{"work.branch":"feature/example"}`, string(issue.Issue.Metadata))
-
-	out := clitest.RunCLI(t, env, dir, "meta", "unset", "--if-match", "2", ref, "work.branch")
-	assert.Contains(t, out, "unset")
-	assert.Contains(t, out, "work.branch")
-	assert.Contains(t, out, "rev-3")
-
-	issue = fetchMetaIssueViaHTTP(t, env, pid, ref)
-	assert.JSONEq(t, `{}`, string(issue.Issue.Metadata))
+func TestMetaGetReportsAMissingIssue(t *testing.T) {
+	d := newBoundFakeDaemon(t)
+	d.RespondStatus("GET "+fakeIssuePath(fakeProjectID, "zzzz")+"/metadata", http.StatusNotFound, fakeError(http.StatusNotFound, "issue_not_found", "issue not found"))
+	_, _, err := d.Run("meta", "get", "zzzz", "work.missing")
+	assert.Equal(t, cli.KindNotFound, clitest.RequireCLIError(t, err, cli.ExitNotFound).Kind)
 }
 
 type metaIssueResponse struct {
