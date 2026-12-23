@@ -72,7 +72,7 @@ func (d *Store) mergeProjects(ctx context.Context, p db.MergeProjectsParams) (db
 	if err := db.CheckCronMergeCallerTx(ctx, tx, p.Access, source, target); err != nil {
 		return db.ProjectMergeResult{}, err
 	}
-	cronEvent, err := d.cronSQL().MergeProjects(ctx, tx, source, target, p.Actor)
+	metadataEvent, err := d.cronSQL().MergeProjects(ctx, tx, source, target, p.Actor)
 	if err != nil {
 		return db.ProjectMergeResult{}, err
 	}
@@ -128,10 +128,6 @@ func (d *Store) mergeProjects(ctx context.Context, p db.MergeProjectsParams) (db
 	if err != nil {
 		return db.ProjectMergeResult{}, err
 	}
-	targetName := target.Name
-	if p.TargetName != nil {
-		targetName = *p.TargetName
-	}
 
 	if _, err := tx.ExecContext(ctx, `UPDATE recurrences SET project_id = ? WHERE project_id = ?`, target.ID, source.ID); err != nil {
 		return db.ProjectMergeResult{}, fmt.Errorf("move recurrences: %w", err)
@@ -179,13 +175,6 @@ func (d *Store) mergeProjects(ctx context.Context, p db.MergeProjectsParams) (db
 		return db.ProjectMergeResult{}, fmt.Errorf("move aliases: %w", err)
 	}
 
-	if p.TargetName != nil {
-		if _, err := tx.ExecContext(ctx,
-			`UPDATE projects SET name = ? WHERE id = ?`,
-			targetName, target.ID); err != nil {
-			return db.ProjectMergeResult{}, fmt.Errorf("update target project: %w", err)
-		}
-	}
 	if err := deleteProjectRelayMetadata(ctx, tx, source.UID); err != nil {
 		return db.ProjectMergeResult{}, fmt.Errorf("delete source project relay metadata: %w", err)
 	}
@@ -194,6 +183,14 @@ func (d *Store) mergeProjects(ctx context.Context, p db.MergeProjectsParams) (db
 	}
 	if _, err := tx.ExecContext(ctx, `DELETE FROM projects WHERE id = ?`, source.ID); err != nil {
 		return db.ProjectMergeResult{}, fmt.Errorf("delete source project: %w", err)
+	}
+	// Rename after the delete, so the target can take the source's name.
+	if p.TargetName != nil {
+		if _, err := tx.ExecContext(ctx,
+			`UPDATE projects SET name = ? WHERE id = ?`,
+			*p.TargetName, target.ID); err != nil {
+			return db.ProjectMergeResult{}, fmt.Errorf("update target project: %w", projectNameError(err))
+		}
 	}
 
 	mergedTarget, err := scanProject(tx.QueryRowContext(ctx, projectSelect+` WHERE id = ?`, target.ID))
@@ -229,7 +226,7 @@ func (d *Store) mergeProjects(ctx context.Context, p db.MergeProjectsParams) (db
 		PurgeLogsMoved:    purgeLogsMoved,
 		ShortIDExtensions: extensions,
 		Event:             event,
-		CronEvent:         cronEvent,
+		MetadataEvent:     metadataEvent,
 	}, nil
 }
 

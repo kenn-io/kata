@@ -804,7 +804,7 @@ func checkProjectMerge(t *testing.T, store db.Storage) error {
 		SourceProjectID: syncTarget.ID, TargetProjectID: system.ID,
 	})
 	assert.ErrorIs(t, err, db.ErrNotFound)
-	return nil
+	return checkProjectMergeMetadata(t, store)
 }
 
 func checkActiveProjectionExports(t *testing.T, store db.Storage) error {

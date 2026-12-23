@@ -1021,7 +1021,8 @@ If an issue belongs to a recurrence, `kata show` prints a `repeat:` line with
 the rule, start, timezone, and next date. The next task appears only
 [once the latest task is closed as done](#resume-a-stopped-series); if
 the latest task was closed for another reason, its line says `stopped` and how
-to resume. `kata show --json` returns the recurrence under `.recurrence` (`id`, `uid`, `rrule`, `dtstart`,
+to resume. If the latest task was deleted, the line on the other tasks says
+`stopped` and names the `kata restore` command. `kata show --json` returns the recurrence under `.recurrence` (`id`, `uid`, `rrule`, `dtstart`,
 `timezone`, `next_occurrence_key`, `revision`). A `null`
 `next_occurrence_key` means the rule is used up or the series is stopped. For an issue with no recurrence, the
 `.recurrence` key is absent.
@@ -1279,6 +1280,11 @@ them. Purging history or merging a former project ends that compatibility; use
 the current reference returned by the move instead. When an old reference
 resolves a moved issue, human and agent output from `show`, `edit`, and label
 commands qualifies its current project.
+
+[Daemon event hooks](../design/architecture.md#hooks-local-automation-with-a-hard-boundary)
+subscribed to `issue.moved`, `issue.*`, or `*` receive one event for each moved
+issue. The hook's `project` is the target project; `payload.from_project_uid`
+and `payload.from_short_id` identify where the issue came from.
 
 Pass `--dry-run` to ask the daemon to validate the same move restrictions without
 changing issues, claims, comments, or the event cursor. The preview lists every
@@ -1767,6 +1773,12 @@ kata reopen abc4
 kata close abc4 --done --message "Finished this week's review and recorded the outcome." \
   --reviewed docs/weekly-review.md
 ```
+
+Deleting the latest task also stops the series, because a deleted task still
+counts as the latest and closing older tasks creates nothing. `kata show` on
+those older tasks names the `kata restore` command. Restore the task, reopen it
+if it was closed before you deleted it, then close it as done to resume. A purged task can't be restored, so Kata never suggests it.
+The TUI and web UI don't show that the latest task was deleted.
 
 ## Teammate requests
 
@@ -2514,6 +2526,18 @@ exactly the same teams; otherwise, the merge fails with
 `project_merge_access_policy` and changes nothing. A source open to all users
 can merge into any target. You cannot merge projects that have a federation
 binding or an issue sync binding.
+
+The target also takes over the source's project metadata, including the Inbox
+role, for each key it does not have. If both projects have a key with different
+values, the target keeps its own value and the command prints the source's
+value. With `--json`, compare `source.metadata`, which holds the source's old
+values, with `target.metadata`. A project-wide cron pause, pending cron run
+requests, and the `federation_embedding` setting are never copied; the command
+prints them too.
+
+`--rename-target` and `projects rename` fail with `project_name_exists` if
+another project, active or archived, already has the name. A merge can give the
+target the source's name.
 
 `projects remove` archives a project, which you can reverse with `restore`. Its
 name stays reserved while it is archived. If you pass an archived project's name
