@@ -464,7 +464,7 @@ func TestForm_CtrlO_SetsSavingGate(t *testing.T) {
 	}
 }
 
-func TestForm_IgnoresTypingAndPasteWhileSaving(t *testing.T) {
+func TestForm_IgnoresEditsWhileSaving(t *testing.T) {
 	for _, tc := range []struct {
 		name string
 		open func(Model) Model
@@ -479,6 +479,9 @@ func TestForm_IgnoresTypingAndPasteWhileSaving(t *testing.T) {
 			m = out.(Model)
 			if cmd == nil || !m.input.saving {
 				t.Fatal("expected save to start")
+			}
+			if _, cmd := m.Update(tea.KeyPressMsg{Code: 'e', Mod: tea.ModCtrl}); cmd != nil {
+				t.Error("ctrl+e requested editor while saving")
 			}
 			for _, msg := range []tea.Msg{
 				tea.KeyPressMsg{Code: 'x', Text: "x"},

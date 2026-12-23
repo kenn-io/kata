@@ -688,12 +688,19 @@ func (s inputState) resetFilterFields() inputState {
 	return s
 }
 
+func (s inputState) textEditsLocked() bool {
+	return s.saving && (s.kind == inputCommentForm || s.kind == inputBodyEditForm)
+}
+
 // ctrlEAllowed reports whether the current form should treat ctrl+e
 // as an $EDITOR handoff. Single-field forms (edit-body, comment) are
-// always allowed; the multi-field new-issue form only honors ctrl+e
+// allowed until saving starts; the multi-field new-issue form only honors ctrl+e
 // when the body textarea owns focus; the filter form has no body
 // field at all so $EDITOR is never offered.
 func (s inputState) ctrlEAllowed() bool {
+	if s.textEditsLocked() {
+		return false
+	}
 	switch s.kind {
 	case inputFilterForm, inputDatesForm, inputDeleteForm, inputRecurrenceForm:
 		return false
@@ -759,7 +766,7 @@ func (s inputState) advanceField(delta int) inputState {
 // cycling keys are intercepted upstream by handleRadioKey) so the
 // call is a no-op for that kind.
 func (s inputState) delegateToField(msg tea.Msg) (inputState, inputAction) {
-	if s.saving && (s.kind == inputCommentForm || s.kind == inputBodyEditForm) {
+	if s.textEditsLocked() {
 		return s, actionNone
 	}
 	f := s.activeField()
