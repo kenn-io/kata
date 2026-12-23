@@ -35,7 +35,8 @@ func TestQuickstart_ExternalAgentOnboardingFormats(t *testing.T) {
 			assert.Contains(t, instructions, "Keep the selected daemon pointed at the spoke")
 			assert.Contains(t, instructions, "https://katatracker.com/docs/operations/federation/")
 			assert.Contains(t, instructions, "https://katatracker.com/docs/guide/semantic-search/")
-
+			assert.Contains(t, instructions, "reason=unstable-order means ranked results may omit matches")
+			assert.Contains(t, instructions, "--lexical --cursor <next_cursor>")
 		})
 	}
 }
