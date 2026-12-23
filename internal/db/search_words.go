@@ -13,7 +13,7 @@ func SearchWords(query string, matchUnspaced bool) (ordinary, unspaced []string)
 		for _, word := range splitSearchField(field) {
 			if matchUnspaced && lexical.ContainsUnspaced(word) {
 				word = strings.TrimLeft(word, searchBrackets)
-				unspaced = append(unspaced, strings.TrimRight(word, searchBrackets+".:!?…．｡។៕၊။"))
+				unspaced = append(unspaced, strings.TrimRight(word, searchBrackets+".:!?…．｡"))
 			} else {
 				ordinary = append(ordinary, word)
 			}
@@ -28,7 +28,7 @@ func splitSearchField(field string) []string {
 	var words []string
 	start := 0
 	for i, r := range field {
-		if !strings.ContainsRune(",;，、；：。！？", r) ||
+		if !strings.ContainsRune(",;，、；：。！？។៕၊။", r) ||
 			r == ',' && i > 0 && i+1 < len(field) && isASCIIDigit(field[i-1]) && isASCIIDigit(field[i+1]) {
 			continue
 		}
