@@ -26,10 +26,10 @@ func TestCloseHistoryFormerURL(t *testing.T) {
 		if want == tc.url {
 			want = ""
 		}
-		require.Equal(t, want, s.CloseHistoryURL(input))
+		require.Equal(t, want, s.HistoryURL(input))
 	}
 	invalid := `{"transcript":{"agent":"pi","session_id":"bad/id","url":"https://old.example/base/sessions/pi/session-1"}}`
-	require.Empty(t, s.CloseHistoryURL(invalid))
+	require.Empty(t, s.HistoryURL(invalid))
 }
 
 func TestCloseHistoryProducedEscapedBase(t *testing.T) {
@@ -40,18 +40,18 @@ func TestCloseHistoryProducedEscapedBase(t *testing.T) {
 	svc, err := NewService(config.ResolvedAgentsView{BrowserURL: "https://new.example", FormerURLs: []string{"https://old.example", base}}, false)
 	require.NoError(t, err)
 	input := fmt.Sprintf(`{"extra":{"value":true},"transcript":{"agent":"pi","session_id":"session-1","url":%q,"extra":"retained"}}`, old)
-	require.Equal(t, "https://new.example/sessions/pi/session-1", svc.CloseHistoryURL(input))
+	require.Equal(t, "https://new.example/sessions/pi/session-1", svc.HistoryURL(input))
 	escaped := `{"transcript":{"agent":"pi","session_id":"session-1","url":"https://old.example/base%2Fchild/sessions/pi/session-1"}}`
 	svc, err = NewService(config.ResolvedAgentsView{BrowserURL: "https://new.example", FormerURLs: []string{"https://old.example/base/child"}}, false)
 	require.NoError(t, err)
-	require.Empty(t, svc.CloseHistoryURL(escaped))
+	require.Empty(t, svc.HistoryURL(escaped))
 }
 
 func TestCloseHistoryEquivalentEscapes(t *testing.T) {
 	svc, err := NewService(config.ResolvedAgentsView{BrowserURL: "https://new.example", FormerURLs: []string{"https://old.example/%7e"}}, false)
 	require.NoError(t, err)
 	input := `{"transcript":{"agent":"pi","session_id":"session-1","url":"https://old.example/%7E/sessions/pi/session-1"}}`
-	require.Equal(t, "https://new.example/sessions/pi/session-1", svc.CloseHistoryURL(input))
+	require.Equal(t, "https://new.example/sessions/pi/session-1", svc.HistoryURL(input))
 }
 
 func TestCloseHistoryClaudeWithSeveralFormerBases(t *testing.T) {
@@ -61,5 +61,5 @@ func TestCloseHistoryClaudeWithSeveralFormerBases(t *testing.T) {
 	}, false)
 	require.NoError(t, err)
 	input := `{"transcript":{"agent":"claude","session_id":"01234567-89ab-cdef-0123-456789abcdef","url":"https://old.example/base/team/sessions/01234567-89ab-cdef-0123-456789abcdef"}}`
-	require.Equal(t, "https://new.example/sessions/%2F/sessions/01234567-89ab-cdef-0123-456789abcdef", svc.CloseHistoryURL(input))
+	require.Equal(t, "https://new.example/sessions/%2F/sessions/01234567-89ab-cdef-0123-456789abcdef", svc.HistoryURL(input))
 }
