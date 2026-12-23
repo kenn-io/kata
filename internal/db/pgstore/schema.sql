@@ -691,10 +691,23 @@ CREATE TABLE issues_search (
 );
 CREATE INDEX idx_issues_search_tsv ON issues_search USING GIN(tsv);
 
+CREATE OR REPLACE FUNCTION kata_search_text(value text) RETURNS text LANGUAGE sql IMMUTABLE PARALLEL SAFE AS $$
+  SELECT translate(value, $punct$!"#$%&'()*+,-./:;<=>?@[\]^_`{|}~$punct$, repeat(' ', 32))
+$$;
+
+CREATE OR REPLACE FUNCTION kata_search_vector(value text) RETURNS tsvector
+LANGUAGE plpgsql IMMUTABLE STRICT SET search_path FROM CURRENT AS $$
+BEGIN
+  RETURN to_tsvector('kata_simple_unaccent', kata_search_text(value)) || strip(to_tsvector('kata_simple_unaccent', value));
+EXCEPTION WHEN program_limit_exceeded THEN
+  -- Keep documents that fit before schema 68 searchable by their original words.
+  RETURN to_tsvector('kata_simple_unaccent', value);
+END $$;
+
 CREATE OR REPLACE FUNCTION rebuild_issue_search(p_issue_id BIGINT) RETURNS void LANGUAGE plpgsql AS $$
 BEGIN
   INSERT INTO issues_search (issue_id, tsv)
-    SELECT id, to_tsvector('kata_simple_unaccent', title || ' ' || coalesce(body, ''))
+    SELECT id, kata_search_vector(title || ' ' || coalesce(body, ''))
     FROM issues WHERE id = p_issue_id
     ON CONFLICT (issue_id) DO UPDATE SET tsv = EXCLUDED.tsv;
 END $$;
@@ -712,7 +725,9 @@ CREATE TRIGGER issues_search_after_issue_update
   AFTER UPDATE OF title, body ON issues
   FOR EACH ROW EXECUTE FUNCTION issues_search_trigger_on_issue();
 
-CREATE INDEX idx_comments_search ON comments USING GIN (to_tsvector('kata_simple_unaccent', body));
+-- Stored so a search doesn't rebuild the vector of every matching comment.
+ALTER TABLE comments ADD COLUMN tsv tsvector GENERATED ALWAYS AS (kata_search_vector(body)) STORED;
+CREATE INDEX idx_comments_search ON comments USING GIN (tsv);
 
 -- ----------------------------------------------------------------------
 -- import_mappings: cross-source ID map, last (no FK targets above it).
@@ -733,6 +748,7 @@ CREATE TABLE import_mappings (
   observed_status_at TEXT,
   pending_event_uid  TEXT,
   remote_locator     TEXT,
+  source_snapshot       TEXT,
   UNIQUE(source, external_id, object_type, project_id),
   CHECK (length(trim(source)) > 0),
   CHECK (length(trim(external_id)) > 0),

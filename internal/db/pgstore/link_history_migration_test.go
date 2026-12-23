@@ -10,7 +10,7 @@ import (
 	"go.kenn.io/kata/internal/testenv"
 )
 
-func TestLinkHistoryIndexesMigrationUpgradesVersion65(t *testing.T) {
+func TestLinkHistoryIndexesMigrationUpgradesVersion68(t *testing.T) {
 	if testing.Short() {
 		t.Skip("requires PostgreSQL")
 	}
@@ -25,7 +25,7 @@ func TestLinkHistoryIndexesMigrationUpgradesVersion65(t *testing.T) {
 	admin, err := sql.Open("pgx", dsn)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = admin.Close() })
-	stampSchemaVersion(ctx, t, admin, config.Schema, "65")
+	stampSchemaVersion(ctx, t, admin, config.Schema, "68")
 
 	// Opening validates the migrated schema against the canonical indexes.
 	store, err = pgstore.OpenWithConfig(ctx, dsn, config)

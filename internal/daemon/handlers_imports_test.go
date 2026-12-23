@@ -2,10 +2,8 @@ package daemon_test
 
 import (
 	"encoding/json"
-	"maps"
 	"net/http"
 	"net/http/httptest"
-	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -315,6 +313,8 @@ func TestImportEndpoint_FederatedExistingIssueDeniesOtherLeaseHolder(t *testing.
 	require.Len(t, first.Items, 1)
 	issue, err := env.DB.IssueByShortID(ctx, project.ID, first.Items[0].IssueShortID, db.IncludeDeletedNo)
 	require.NoError(t, err)
+	_, _, err = env.DB.CreateComment(ctx, db.CreateCommentParams{IssueID: issue.ID, Author: "editor", Body: "Local note"})
+	require.NoError(t, err)
 	_, err = env.DB.UpsertFederationBinding(ctx, db.FederationBinding{
 		ProjectID:            project.ID,
 		Role:                 db.FederationRoleHub,
@@ -356,6 +356,32 @@ func TestImportEndpoint_FederatedExistingIssueDeniesOtherLeaseHolder(t *testing.
 	unchanged, err := env.DB.IssueByID(ctx, issue.ID)
 	require.NoError(t, err)
 	assert.Equal(t, "Old title", unchanged.Title)
+}
+
+func TestImportEndpoint_FederatedPublishedCloseDeniesOtherLeaseHolder(t *testing.T) {
+	ctx := t.Context()
+	env := testenv.New(t)
+	project := createImportTestProject(t, env, "github.com/wesm/kata", "kata")
+	issue, _, err := env.DB.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: "Published", Author: "alice"})
+	require.NoError(t, err)
+	recorded := time.Date(2026, 5, 1, 11, 0, 0, 0, time.UTC)
+	_, err = env.DB.UpsertImportMapping(ctx, db.ImportMappingParams{ProjectID: project.ID, Source: "beads", ObjectType: "issue", ExternalID: "beads-1", IssueID: &issue.ID, SourceUpdatedAt: &recorded, SourceSnapshot: &db.SourceSnapshot{ClosedBeforeAttach: true}})
+	require.NoError(t, err)
+	_, err = env.DB.EnableProjectFederation(ctx, project.ID, "tester")
+	require.NoError(t, err)
+	_, err = env.DB.AcquireClaim(ctx, db.AcquireClaimParams{ProjectID: project.ID, IssueRef: issue.ShortID, Principal: db.ClaimPrincipal{HolderInstanceUID: env.DB.InstanceUID(), Holder: "other", ClientKind: "cli"}, ClaimKind: "hard", Now: time.Now().UTC()})
+	require.NoError(t, err)
+	closed := map[string]any{"actor": "importer", "source": "beads", "items": []map[string]any{{
+		"external_id": "beads-1", "title": "Published", "author": "alice", "status": "closed", "closed_reason": "done",
+		"created_at": "2026-05-01T10:00:00Z", "updated_at": "2026-05-01T10:30:00Z", "closed_at": "2026-05-01T10:30:00Z",
+	}}}
+
+	resp, raw := envDoRaw(t, env, http.MethodPost, importEndpointPath(project.ID), closed, nil)
+
+	assertAPIError(t, resp.StatusCode, raw, http.StatusConflict, "claim_denied")
+	unchanged, err := env.DB.IssueByID(ctx, issue.ID)
+	require.NoError(t, err)
+	assert.Equal(t, "open", unchanged.Status)
 }
 
 func TestImportEndpoint_FederatedCommentOnlyImportBypassesOtherLeaseHolder(t *testing.T) {
@@ -745,31 +771,6 @@ func TestImportEndpoint_InvalidImportMapsToValidation(t *testing.T) {
 			assertAPIError(t, resp.StatusCode, body, http.StatusBadRequest, "validation")
 		})
 	}
-}
-
-func importEndpointItem(overrides map[string]any) map[string]any {
-	item := map[string]any{
-		"external_id": "beads-invalid",
-		"title":       "Imported",
-		"body":        "body",
-		"author":      "alice",
-		"status":      "open",
-		"created_at":  "2026-05-01T10:00:00Z",
-		"updated_at":  "2026-05-01T10:00:00Z",
-	}
-	maps.Copy(item, overrides)
-	return item
-}
-
-func importEndpointPath(projectID int64) string {
-	return "/api/v1/projects/" + strconv.FormatInt(projectID, 10) + "/imports"
-}
-
-func createImportTestProject(t *testing.T, env *testenv.Env, _ string, name string) db.Project {
-	t.Helper()
-	p, err := env.DB.CreateProject(t.Context(), name)
-	require.NoError(t, err)
-	return p
 }
 
 // TestImportEndpoint_AcceptsLargeBody guards against regressing to huma's

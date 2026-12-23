@@ -1130,12 +1130,43 @@ func readUILinksForIssue(ctx context.Context, tx *sql.Tx, issueID int64, allowed
 	if err != nil {
 		return nil, err
 	}
+	if err := addUILinkTitles(ctx, tx, links); err != nil {
+		return nil, err
+	}
 	db.RecordExposedUILinks(ctx, links)
 	return links, nil
 }
 
+// addUILinkTitles names both ends of links the caller is already authorized to
+// read.
+func addUILinkTitles(ctx context.Context, tx *sql.Tx, links []db.UILink) error {
+	if len(links) == 0 {
+		return nil
+	}
+	predicate, args := uiSQLiteIssueAllowlist("id", db.UILinkEndpointIDs(links))
+	rows, err := tx.QueryContext(ctx, `SELECT id, title FROM issues WHERE `+predicate, args...) // #nosec G202 -- the predicate uses a fixed column name and one bound value.
+	if err != nil {
+		return fmt.Errorf("read UI link titles: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	titles := map[int64]string{}
+	for rows.Next() {
+		var id int64
+		var title string
+		if err := rows.Scan(&id, &title); err != nil {
+			return fmt.Errorf("scan UI link title: %w", err)
+		}
+		titles[id] = title
+	}
+	if err := rows.Err(); err != nil {
+		return fmt.Errorf("read UI link titles: %w", err)
+	}
+	db.SetUILinkTitles(links, titles)
+	return nil
+}
+
 func readUIRecurrences(ctx context.Context, tx *sql.Tx, projectUID string) ([]db.Recurrence, error) {
-	statement := "SELECT " + recurrenceSelectFieldsAliased +
+	statement := "SELECT " + recurrenceListFields +
 		` FROM recurrences r JOIN projects p ON p.id = r.project_id
 		 WHERE r.deleted_at IS NULL AND p.deleted_at IS NULL AND p.name <> ?`
 	args := []any{db.SystemProjectName}
@@ -1258,6 +1289,18 @@ func readUIGraphUnresolved(
 	if err != nil {
 		return nil, nil, err
 	}
+	outside := []int64{}
+	for _, link := range links {
+		for _, id := range []int64{link.FromIssueID, link.ToIssueID} {
+			if _, ok := visible[id]; !ok {
+				outside = append(outside, id)
+			}
+		}
+	}
+	existing, err := readUIExistingIssueIDs(ctx, tx, outside)
+	if err != nil {
+		return nil, nil, err
+	}
 	edges := []db.UIGraphEdge{}
 	refs := []db.UIGraphUnresolvedRef{}
 	for _, link := range links {
@@ -1276,11 +1319,8 @@ func readUIGraphUnresolved(
 		if fromVisible {
 			missingID, missingUID, side, otherUID = toID, toUID, "to", fromUID
 		}
-		var exists int
-		if err := tx.QueryRowContext(ctx, `SELECT 1 FROM issues WHERE id = ?`, missingID).Scan(&exists); err == nil {
+		if _, ok := existing[missingID]; ok {
 			continue
-		} else if !errors.Is(err, sql.ErrNoRows) {
-			return nil, nil, fmt.Errorf("check unresolved UI graph endpoint: %w", err)
 		}
 		edges = append(edges, db.UIGraphEdge{
 			FromUID: fromUID, ToUID: toUID, Kind: link.Type, Layout: true,
@@ -1290,6 +1330,29 @@ func readUIGraphUnresolved(
 		})
 	}
 	return edges, refs, nil
+}
+
+// readUIExistingIssueIDs returns which of issueIDs still have an issue row,
+// deleted or not.
+func readUIExistingIssueIDs(ctx context.Context, tx *sql.Tx, issueIDs []int64) (map[int64]struct{}, error) {
+	existing := make(map[int64]struct{}, len(issueIDs))
+	if len(issueIDs) == 0 {
+		return existing, nil
+	}
+	set, args := uiSQLiteIssueAllowlist("id", issueIDs)
+	rows, err := tx.QueryContext(ctx, `SELECT id FROM issues WHERE `+set, args...) // #nosec G202 -- the predicate contains only a fixed column name and a generated placeholder; values stay bound.
+	if err != nil {
+		return nil, fmt.Errorf("check unresolved UI graph endpoints: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			return nil, fmt.Errorf("scan unresolved UI graph endpoint: %w", err)
+		}
+		existing[id] = struct{}{}
+	}
+	return existing, rows.Err()
 }
 
 func readUICollectionLinks(

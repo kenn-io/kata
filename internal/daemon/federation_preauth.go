@@ -137,8 +137,8 @@ func federationIngestProjectID(method, path string) (projectID int64, matched, v
 }
 
 func writeFederationPreauthorizationError(ctx context.Context, w http.ResponseWriter, err error) {
-	if api.IsClientCanceled(ctx, err) {
-		api.WriteClientClosed(w)
+	if api.IsRequestCanceled(ctx, err) {
+		api.WriteRequestCanceled(ctx, w)
 		return
 	}
 	if apiErr, ok := errors.AsType[*api.APIError](err); ok {

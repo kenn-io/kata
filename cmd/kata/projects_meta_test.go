@@ -42,6 +42,10 @@ func TestProjectsMetaScopedRead(t *testing.T) {
 func TestProjectsMetaUnknownScope(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
+		if r.URL.Path == "/api/v1/projects" {
+			_, _ = w.Write([]byte(`{"projects":[{"id":7,"name":"example","aliases":[]}]}`))
+			return
+		}
 		if r.URL.Path == "/api/v1/instance" {
 			_, _ = w.Write([]byte(`{"auth":{"scope":{"kind":"future_scope"}}}`))
 			return
@@ -68,25 +72,6 @@ func TestProjectsMetaIfMatch(t *testing.T) {
 	requireCmdOutput(t, env, "projects", "meta", "unset", ref, "key", "--if-match", "rev-2")
 	_, err = runCmdOutput(t, env, "projects", "meta", "set", ref, "key", "value", "--if-match", "")
 	require.Error(t, err)
-}
-
-func TestProjectsMetaNumericSelectorSkipsCatalog(t *testing.T) {
-	var catalogs atomic.Int64
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		if r.URL.Path == "/api/v1/projects" {
-			catalogs.Add(1)
-			_, _ = w.Write([]byte(`{"projects":[{"id":7,"name":"example"}]}`))
-			return
-		}
-		_, _ = w.Write([]byte(`{"project":{"id":7,"name":"example","revision":1,"metadata":{"key":"value"}}}`))
-	}))
-	t.Cleanup(srv.Close)
-	for _, args := range [][]string{{"set", "7", "key", "value"}, {"get", "7", "key"}, {"unset", "7", "key"}} {
-		_, _, err := executeRootCapture(t, contextWithBaseURL(t.Context(), srv.URL), append([]string{"projects", "meta"}, args...)...)
-		require.NoError(t, err)
-	}
-	assert.Zero(t, catalogs.Load())
 }
 
 func TestProjectsMetaRoundTrip(t *testing.T) {

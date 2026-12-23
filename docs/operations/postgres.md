@@ -240,14 +240,21 @@ read-only tokens; see the
 Schema 65 indexes `issue_claims` and `pending_claim_requests` by `issue_id`, so
 purging or pruning issues no longer scans both tables once per issue; see the
 [schema 65 migration requirements](../development/postgres-migrations.md#schema-65-claim-issue-indexes).
+Schema 66 records the last title, body, state, first assignee, and labels seen on GitHub. See the
+[schema 66 migration requirements](../development/postgres-migrations.md#schema-66-github-issue-snapshots).
+Schema 67 records owners assigned by other import sources. See the
+[schema 67 migration requirements](../development/postgres-migrations.md#schema-67-import-owner-snapshots).
+Schema 68 adds `kata_search_text(text)` and `kata_search_vector(text)` and rebuilds search data for all issues and comments. Comment search data moves to a new `tsv` column on `comments`, which rewrites that table. Plan for an
+[offline migration](../development/postgres-migrations.md#schema-68-file-name-search).
+If indexing path parts would exceed PostgreSQL’s search vector limit, Kata indexes that issue or comment as it did before schema 68. Search for the full path in those documents.
 
-Schema 66 indexes creation and snapshot events that contain links. Allow
+Schema 69 indexes creation and snapshot events that contain links. Allow
 time for the index build to scan events while writes wait. See the
-[schema 66 migration requirements](../development/postgres-migrations.md#schema-66-link-documents).
+[schema 69 migration requirements](../development/postgres-migrations.md#schema-69-link-documents).
 
 An upgrade from schema 60 or earlier needs runtime role grants on the two
 schema 61 tables; the default privileges below cover them if you set those
-before migrating. Schemas 56 through 60 and schemas 62 through 66 add no new tables,
+before migrating. Schemas 56 through 60 and schemas 62 through 67 add no new tables,
 sequences, or functions.
 
 Once the schema is prepared, grant the runtime role DML access and set default
