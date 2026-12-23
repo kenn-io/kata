@@ -1,66 +1,39 @@
 package issuecmd
 
 import (
-	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"sync/atomic"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/cli"
 	"go.kenn.io/kata/internal/cli/clitest"
 )
 
-func TestReady_SortPriorityBeforeLimit(t *testing.T) {
-	env, dir, projectID := clitest.SetupCLIWorkspace(t)
-	other, err := env.DB.CreateProject(t.Context(), "other-ready-project")
-	require.NoError(t, err)
-	setUpdated := func(projectID int64, shortID, day string) {
-		t.Helper()
-		_, err := env.DB.ExecContext(t.Context(), "UPDATE issues SET updated_at = $1 WHERE project_id = $2 AND short_id = $3",
-			"2026-01-"+day+"T00:00:00Z", projectID, shortID)
-		require.NoError(t, err)
+// The daemon sorts before it limits. The command must send both and print the
+// rows in the order it got, or --limit would drop the most urgent work.
+func TestReadyLeavesSortAndLimitToTheDaemon(t *testing.T) {
+	priority := func(p int64) func(*api.IssueOut) { return func(i *api.IssueOut) { i.Priority = &p } }
+	rows := []api.IssueOut{
+		fakeIssue("ccc3", "low", priority(3)), fakeIssue("aaa1", "urgent", priority(0)), fakeIssue("bbb2", "unset"),
 	}
-	p0 := createNextTestIssue(t, env, projectID, "old urgent", new(int64(0)))
-	p3Older := createNextTestIssue(t, env, projectID, "first P3", new(int64(3)))
-	p3Newer := createNextTestIssue(t, env, projectID, "second P3", new(int64(3)))
-	unset := createNextTestIssue(t, env, projectID, "recent unset", nil)
-	p1 := createNextTestIssue(t, env, other.ID, "another project's P1", new(int64(1)))
-	setUpdated(projectID, p0, "01")
-	setUpdated(projectID, p3Older, "02")
-	setUpdated(projectID, p3Newer, "02")
-	setUpdated(projectID, unset, "04")
-	setUpdated(other.ID, p1, "03")
-
-	for _, tc := range []struct {
-		name string
-		args []string
-		want []string
-	}{
-		{"default", []string{"--workspace", dir, "--json", "ready", "--limit", "2"}, []string{unset, p3Newer}},
-		{"project", []string{"--workspace", dir, "--json", "ready", "--sort", "priority", "--limit", "2"}, []string{p0, p3Newer}},
-		{"project without limit", []string{"--workspace", dir, "--json", "ready", "--sort", "priority"}, []string{p0, p3Newer, p3Older, unset}},
-		{"all projects", []string{"--json", "ready", "--all", "--sort", "priority", "--limit", "2"}, []string{p0, p1}},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			out, err := clitest.RunCmdOutput(t, env, tc.args...)
-			require.NoError(t, err)
-			var result struct {
-				Issues []struct {
-					ShortID string `json:"short_id"`
-				} `json:"issues"`
-			}
-			require.NoError(t, json.Unmarshal([]byte(out), &result))
-			got := make([]string, 0, len(result.Issues))
-			for _, issue := range result.Issues {
-				got = append(got, issue.ShortID)
-			}
-			assert.Equal(t, tc.want, got)
-		})
-	}
+	readyScopes(t, rows, func(t *testing.T, d *clitest.FakeDaemon, prefix string, args ...string) {
+		out := d.Output(append([]string{"--agent"}, append(args, "--sort", "priority", "--limit", "2")...)...)
+		assert.Equal(t, "OK ready count=3\n"+
+			"- issue="+prefix+"ccc3 priority=3 title=low\n"+
+			"- issue="+prefix+"aaa1 priority=0 title=urgent\n"+
+			"- issue="+prefix+"bbb2 title=unset\n", out)
+		path := fakeProjectPath + "/ready"
+		if prefix != "" {
+			path = "/api/v1/ready"
+		}
+		assert.Equal(t, url.Values{"sort": {"priority"}, "limit": {"2"}}, d.Request(http.MethodGet, path).Query)
+	})
 }
 
 func TestReady_RejectsUnknownSort(t *testing.T) {

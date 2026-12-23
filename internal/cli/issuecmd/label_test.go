@@ -1,14 +1,17 @@
 package issuecmd
 
 import (
+	"net/http"
+	"net/url"
 	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
-	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/cli"
 	"go.kenn.io/kata/internal/cli/clitest"
+	"go.kenn.io/kata/internal/db"
 )
 
 func TestLabelAdd_HappyPath(t *testing.T) {
@@ -18,34 +21,12 @@ func TestLabelAdd_HappyPath(t *testing.T) {
 	assert.Contains(t, out, "needs-review")
 }
 
-func TestLabelAdd_AgentOutput(t *testing.T) {
-	env, dir, _, ref := clitest.SetupWorkspaceWithIssue(t, "a")
-
-	out := clitest.RunCLI(t, env, dir, "--agent", "label", "add", ref, "needs-review")
-
-	assert.Regexp(t, `(?m)^OK label \S+ changed=true`, out)
-	assert.Contains(t, out, "Label: needs-review")
-	assert.Contains(t, out, "Action: added")
-}
-
 func TestLabelRm_HappyPath(t *testing.T) {
 	env, dir, _, ref := clitest.SetupWorkspaceWithIssue(t, "a")
 
 	clitest.RunCLI(t, env, dir, "label", "add", ref, "bug")
 	out := clitest.RunCLI(t, env, dir, "label", "rm", ref, "bug")
 	assert.True(t, strings.Contains(out, "removed") || strings.Contains(out, "unlabeled"))
-}
-
-func TestLabelRm_AgentOutput(t *testing.T) {
-	env, dir, _, ref := clitest.SetupWorkspaceWithIssue(t, "a")
-	clitest.RunCLI(t, env, dir, "label", "add", ref, "bug")
-
-	clitest.ResetFlags(t)
-	out := clitest.RunCLI(t, env, dir, "--agent", "label", "rm", ref, "bug")
-
-	assert.Regexp(t, `(?m)^OK label \S+ changed=true`, out)
-	assert.Contains(t, out, "Label: bug")
-	assert.Contains(t, out, "Action: removed")
 }
 
 func TestLabelsList_PrintsCounts(t *testing.T) {
@@ -57,55 +38,70 @@ func TestLabelsList_PrintsCounts(t *testing.T) {
 	assert.Contains(t, out, "1")
 }
 
-func TestLabelsList_AgentOutputIncludesCount(t *testing.T) {
-	env, dir, _, ref := clitest.SetupWorkspaceWithIssue(t, "a")
-
-	clitest.RunCLI(t, env, dir, "label", "add", ref, "bug")
-	clitest.RunCLI(t, env, dir, "label", "add", ref, "safari")
-	out := clitest.RunCLI(t, env, dir, "--agent", "labels")
-
-	assert.Contains(t, out, "OK labels count=2\n")
-	assert.Contains(t, out, "- label=bug count=1\n")
-	assert.Contains(t, out, "- label=safari count=1")
+func respondLabels(d *clitest.FakeDaemon) {
+	issue := fakeIssue("aaa1", "labeled issue").Issue
+	var added api.AddLabelResponse
+	added.Body.Issue, added.Body.Label, added.Body.Event, added.Body.Changed = issue, db.IssueLabel{Label: "needs-review"}, fakeEvent(issue), true
+	d.Respond("POST /api/v1/projects/{project}/issues/aaa1/labels", added)
+	var removed api.MutationResponse
+	removed.Body.Issue, removed.Body.Event, removed.Body.Changed = issue, fakeEvent(issue), true
+	d.Respond("DELETE "+fakeIssuesPath+"/aaa1/labels/needs-review", removed)
+	d.Respond("POST "+fakeIssuesPath+"/{ref}/comments", api.CommentResponse{})
 }
 
-// TestLabel_RejectsEmptyLabel covers hammer-test finding #8: label rm with an
-// empty value used to URL-encode to "" and hit /labels/?actor=... which the
-// daemon answered with a raw 404 page. Now both add and rm reject
-// client-side with a uniform validation message.
-func TestLabel_RejectsEmptyLabel(t *testing.T) {
-	env, dir, _, ref := clitest.SetupWorkspaceWithIssue(t, "a")
-	for _, args := range [][]string{
-		{"label", "add", ref, ""},
-		{"label", "rm", ref, "  "},
-	} {
-		clitest.ResetFlags(t)
-		_, err := clitest.RunCLICapture(t, env, dir, args...)
-		require.Errorf(t, err, "args %v should reject", args)
-		ce := clitest.RequireCLIError(t, err, cli.ExitValidation)
-		assert.Contains(t, ce.Message, "label must not be empty")
+func TestLabelAgentOutput(t *testing.T) {
+	d := newBoundFakeDaemon(t)
+	respondLabels(d)
+	output := func(action string) string {
+		return "OK label aaa1 changed=true\nIssue: aaa1 \"labeled issue\"\nStatus: open\nLabel: needs-review\nAction: " + action + "\n"
+	}
+
+	assert.Equal(t, output("added"), d.Output("--as", "worker", "--agent", "label", "add", "aaa1", "needs-review"))
+	var body api.AddLabelRequest
+	d.Request(http.MethodPost, "/api/v1/projects/name:example-project/issues/aaa1/labels").Decode(t, &body.Body)
+	assert.Equal(t, "worker", body.Body.Actor)
+	assert.Equal(t, "needs-review", body.Body.Label)
+
+	assert.Equal(t, output("removed"), d.Output("--as", "worker", "--agent", "label", "rm", "aaa1", "needs-review"))
+	assert.Equal(t, url.Values{"actor": {"worker"}}, d.Request(http.MethodDelete, fakeIssuesPath+"/aaa1/labels/needs-review").Query)
+}
+
+func TestLabelsListAgentOutput(t *testing.T) {
+	d := newBoundFakeDaemon(t)
+	var response api.LabelsListResponse
+	response.Body.Labels = []db.LabelCount{{Label: "bug", Count: 2}, {Label: "safari", Count: 1}}
+	d.Respond("GET "+fakeProjectPath+"/labels", response)
+	assert.Equal(t, "OK labels count=2\n- label=bug count=2\n- label=safari count=1\n", d.Output("--agent", "labels"))
+}
+
+// An empty label would end the request path early, and the daemon would answer
+// with a page that says nothing about labels.
+func TestLabelRejectsEmptyLabelBeforeAnyRequest(t *testing.T) {
+	for _, args := range [][]string{{"label", "add", "aaa1", ""}, {"label", "rm", "aaa1", "  "}} {
+		_, _, err := clitest.NewFakeDaemon(t).Run(args...)
+		assert.Equal(t, "label must not be empty", clitest.RequireCLIError(t, err, cli.ExitValidation).Message)
 	}
 }
 
-func TestLabelAdd_WithComment_AppendsComment(t *testing.T) {
-	env, dir, pid, ref := clitest.SetupWorkspaceWithIssue(t, "a")
+func TestLabelAppendsComment(t *testing.T) {
+	for _, action := range []string{"add", "rm"} {
+		t.Run(action, func(t *testing.T) {
+			d := newBoundFakeDaemon(t)
+			respondLabels(d)
+			d.Output("--as", "worker", "label", action, "aaa1", "needs-review", "--comment", "intermittent in CI")
 
-	clitest.RunCLI(t, env, dir, "label", "add", ref, "flaky", "--comment", "intermittent in CI")
-
-	got := clitest.FetchIssueViaHTTPWithComments(t, env, pid, ref)
-	require.Len(t, got.Comments, 1)
-	assert.Equal(t, "intermittent in CI", got.Comments[0].Body)
-}
-
-func TestLabelRm_WithComment_AppendsComment(t *testing.T) {
-	env, dir, pid, ref := clitest.SetupWorkspaceWithIssue(t, "a")
-	clitest.RunCLI(t, env, dir, "label", "add", ref, "flaky")
-
-	clitest.RunCLI(t, env, dir, "label", "rm", ref, "flaky", "--comment", "stable since 4.6")
-
-	got := clitest.FetchIssueViaHTTPWithComments(t, env, pid, ref)
-	require.Len(t, got.Comments, 1)
-	assert.Equal(t, "stable since 4.6", got.Comments[0].Body)
+			var comments []clitest.APIRequest
+			for _, ref := range []string{"aaa1", fakeIssue("aaa1", "").UID} {
+				comments = append(comments, d.Requests(http.MethodPost, fakeIssuesPath+"/"+ref+"/comments")...)
+			}
+			if assert.Len(t, comments, 1) {
+				var body api.CommentRequest
+				comments[0].Decode(t, &body.Body)
+				assert.Equal(t, "worker", body.Body.Actor)
+				assert.Equal(t, "intermittent in CI", body.Body.Body)
+			}
+		})
+	}
 }
 
 // TestCreate_RejectsWhitespaceLabel covers the create --label case from
