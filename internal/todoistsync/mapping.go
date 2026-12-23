@@ -13,7 +13,7 @@ const todoistTitlePrefix = "[Todoist] "
 
 // BuildImportBatch converts tasks into one Kata import batch.
 func BuildImportBatch(c Config, tasks []Task) (db.ImportBatchParams, error) {
-	b := db.ImportBatchParams{Source: c.SourceKey(), Actor: "todoist-sync", ReconcileStatusForUnchanged: true, ReconcileLabelsForUnchanged: map[string][]string{}}
+	b := db.ImportBatchParams{Source: c.SourceKey(), Actor: "todoist-sync", ReconcileStatusForUnchanged: true, SourceOwnsContent: true, ReconcileLabelsForUnchanged: map[string][]string{}}
 	for _, t := range tasks {
 		title := t.Content
 		if strings.TrimSpace(title) == "" {
@@ -27,11 +27,13 @@ func BuildImportBatch(c Config, tasks []Task) (db.ImportBatchParams, error) {
 			Status:     "open",
 			Author:     "todoist-unknown",
 			// Todoist priority runs from 1 (normal) to 4 (urgent); Kata's 1 is highest.
-			Priority:  new(int64(5 - t.Priority)),
-			Labels:    importlabels.AppendNormalized(nil, seenLabels, t.Labels...),
-			CreatedAt: t.AddedAt.Truncate(time.Millisecond),
-			UpdatedAt: t.UpdatedAt.Truncate(time.Millisecond),
+			Priority:         new(int64(5 - t.Priority)),
+			Labels:           importlabels.AppendNormalized(nil, seenLabels, t.Labels...),
+			CreatedAt:        t.AddedAt.Truncate(time.Millisecond),
+			UpdatedAt:        t.UpdatedAt.Truncate(time.Millisecond),
+			UpdatedAtUnknown: t.UpdatedAtUnknown,
 		}
+		item.SourceTitle, item.SourceBody = &t.Content, &t.Description
 		if c.UseTitlePrefix() {
 			item.Title = todoistTitlePrefix + title
 		} else {

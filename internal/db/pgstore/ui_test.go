@@ -22,6 +22,33 @@ func TestUISnapshotGraphReachContract(t *testing.T) {
 	})
 }
 
+func TestUISnapshotGraphStatementsContract(t *testing.T) {
+	// Not parallel: the test swaps a package-wide connector hook.
+	t.Cleanup(CountStatementsForTest())
+	dbtest.RunUISnapshotGraphStatementsContract(t, openUIStore(t))
+}
+
+func BenchmarkUISnapshotGraph(b *testing.B) {
+	b.Cleanup(CountStatementsForTest())
+	store := openUIStore(b)
+	dbtest.BenchmarkUISnapshotGraph(b, store, func() {
+		// Autovacuum would do this on a database in use.
+		_, err := store.ExecContext(b.Context(), `ANALYZE`)
+		require.NoError(b, err)
+	})
+}
+
+func TestUISnapshotUnresolvedGraphContract(t *testing.T) {
+	ParallelTestSlot(t)
+	store := openUIStore(t)
+	_, err := store.ExecContext(t.Context(), `ALTER TABLE links DISABLE TRIGGER ALL`)
+	require.NoError(t, err)
+	dbtest.RunUISnapshotUnresolvedGraphContract(t, store, func(statement string) {
+		_, err := store.ExecContext(t.Context(), statement)
+		require.NoError(t, err)
+	})
+}
+
 func TestUISnapshotMutationCursorContract(t *testing.T) {
 	ParallelTestSlot(t)
 	dbtest.RunUISnapshotMutationCursorContract(t, func(t *testing.T) db.Storage {
@@ -514,7 +541,7 @@ func TestReadUIReferencesFiltersIssueUIDs(t *testing.T) {
 	require.Equal(t, first.UID, projectReferences.Issues[0].UID)
 }
 
-func openUIStore(t *testing.T) *Store {
+func openUIStore(t testing.TB) *Store {
 	t.Helper()
 	ctx := t.Context()
 	dsn, cleanup := defaultSchemaTemplate.NewDatabase(t, ctx)

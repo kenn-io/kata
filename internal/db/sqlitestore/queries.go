@@ -199,6 +199,15 @@ func (d *Store) IsFederationRetainedProject(ctx context.Context, uid string) (bo
 	return db.IsFederationRetainedProject(ctx, d, uid)
 }
 
+// projectNameError names a taken project name in place of the raw constraint
+// error. projects.name is the only UNIQUE column a rename writes.
+func projectNameError(err error) error {
+	if isUniqueConstraint(err) {
+		return db.ErrProjectNameExists
+	}
+	return err
+}
+
 // RenameProject updates a project's canonical name without changing aliases or
 // issue numbering.
 func (d *Store) RenameProject(ctx context.Context, id int64, name string) (db.Project, error) {
@@ -235,7 +244,7 @@ func (d *Store) renameProject(ctx context.Context, id int64, name, actor string)
 	}
 	res, err := tx.ExecContext(ctx, `UPDATE projects SET name = ? WHERE id = ?`, name, id)
 	if err != nil {
-		return db.Project{}, nil, false, fmt.Errorf("rename project: %w", err)
+		return db.Project{}, nil, false, fmt.Errorf("rename project: %w", projectNameError(err))
 	}
 	n, err := res.RowsAffected()
 	if err != nil {
@@ -1910,7 +1919,7 @@ func (d *Store) closeIssueGuarded(
 	}
 	if p.Reason == "done" && issue.RecurrenceID != nil && issue.OccurrenceKey != nil {
 		if _, err := d.materializeNextTx(db.WithoutEventTeammate(ctx), tx, *issue.RecurrenceID,
-			*issue.OccurrenceKey, p.Actor); err != nil {
+			*issue.OccurrenceKey, true, p.Actor); err != nil {
 			return db.Issue{}, nil, false, fmt.Errorf("materialize next recurrence: %w", err)
 		}
 		generated, err := eventsAfterTx(ctx, tx, lastEventID)
@@ -2803,14 +2812,6 @@ func scheduleDefaultTimezone(recurrenceTimezone, daemonTimezone string) string {
 }
 
 func (d *Store) insertEventTx(ctx context.Context, tx *sql.Tx, in eventInsert) (db.Event, error) {
-	// Explicit event identity belongs to replay/ingest; never rewrite its bytes.
-	if in.UID == "" && in.OriginInstanceUID == "" && in.ContentHash == "" {
-		payload, err := db.StampEventTeammate(ctx, in.Type, in.Payload)
-		if err != nil {
-			return db.Event{}, err
-		}
-		in.Payload = payload
-	}
 	eventUID := in.UID
 	var err error
 	if eventUID == "" {
@@ -2840,6 +2841,17 @@ func (d *Store) insertEventTx(ctx context.Context, tx *sql.Tx, in eventInsert) (
 	projectUID, projectName, err := eventProjectIdentityTx(ctx, tx, in.ProjectID, in.ProjectUID, in.ProjectName)
 	if err != nil {
 		return db.Event{}, err
+	}
+	// Explicit event identity belongs to replay/ingest; never rewrite its bytes.
+	if in.UID == "" && in.OriginInstanceUID == "" && in.ContentHash == "" {
+		in.Payload, err = db.StampEventTeammate(ctx, in.Type, in.Payload)
+		if err != nil {
+			return db.Event{}, err
+		}
+		in.Payload, err = db.StampEventTranscript(ctx, in.Type, projectName, in.Payload)
+		if err != nil {
+			return db.Event{}, err
+		}
 	}
 	issueUID, err := eventIssueUIDTx(ctx, tx, in.IssueID, in.IssueUID)
 	if err != nil {

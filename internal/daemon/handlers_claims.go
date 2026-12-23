@@ -242,7 +242,8 @@ func registerClaimHandlers(humaAPI huma.API, cfg ServerConfig) {
 		if err != nil {
 			return nil, err
 		}
-		issue, err := locateClaimIssue(ctx, cfg.DB, in.ProjectID, in.Ref)
+		// Spokes check the lease before restoring a soft-deleted issue.
+		issue, err := locateClaimIssueWithDeleted(ctx, cfg.DB, in.ProjectID, in.Ref, db.IncludeDeletedYes)
 		if err != nil {
 			return nil, err
 		}
@@ -256,7 +257,7 @@ func registerClaimHandlers(humaAPI huma.API, cfg ServerConfig) {
 		if err != nil {
 			return nil, err
 		}
-		issue, err = activeIssueByRef(ctx, cfg.DB, issue.ProjectID, issue.UID, db.IncludeDeletedNo)
+		issue, err = activeIssueByRef(ctx, cfg.DB, issue.ProjectID, issue.UID, db.IncludeDeletedYes)
 		if err != nil {
 			return nil, err
 		}

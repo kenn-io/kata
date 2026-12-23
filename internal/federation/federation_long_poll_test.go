@@ -395,7 +395,8 @@ func TestCredentialRotationEndsTheSkipForTheOldHeldPoll(t *testing.T) {
 	ctx := context.WithoutCancel(t.Context())
 	var held, pulls atomic.Int64
 	hubURL := h.bindThrough(t, func(w http.ResponseWriter, r *http.Request, hub http.Handler) {
-		if isHeldPoll(r) {
+		// Only the old credential's poll is held indefinitely; the new one can receive work.
+		if isHeldPoll(r) && r.Header.Get("Authorization") == "Bearer "+h.pullToken {
 			held.Add(1)
 			<-r.Context().Done()
 			return

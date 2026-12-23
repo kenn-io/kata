@@ -184,7 +184,7 @@ type ServerConfig struct {
 	WebSyncHubs     []string
 	ActiveWebDaemon string
 
-	// InsecureReadonly permits unauthenticated GETs on non-loopback TCP
+	// InsecureReadonly permits unauthenticated reads on non-loopback TCP
 	// even when Auth.Token == "". DEV ONLY — not for production.
 	InsecureReadonly bool
 
@@ -439,7 +439,7 @@ func NewServer(cfg ServerConfig) *Server {
 	}
 	humaConfig.OpenAPIPath = "" // Plan 1: no /openapi.json served at runtime; see `kata openapi` + OpenAPIDocument
 	humaConfig.DocsPath = ""
-	humaConfig.Transformers = append(humaConfig.Transformers, api.TransformHumaError, scopedNotificationTransformer(cfg.DB))
+	humaConfig.Transformers = append(humaConfig.Transformers, api.TransformHumaError, omitEventTranscripts, scopedNotificationTransformer(cfg.DB))
 	// Drop DefaultConfig's SchemaLinkTransformer: it rebuilds response structs
 	// via reflection (adding a $schema field), which silently bypasses any
 	// MarshalJSON. Our APIError relies on MarshalJSON to emit the wire-spec
@@ -620,12 +620,15 @@ func (s *Server) serve(
 ) error {
 	serveCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
+	// Requests keep ctx's values but not its cancellation, so shutdown always
+	// reaches them with a cause that tells it apart from a client disconnect.
+	requestCtx, cancelRequests := context.WithCancelCause(context.WithoutCancel(ctx))
 	httpSrv := &http.Server{
 		Handler:           handler,
 		ReadHeaderTimeout: 10 * time.Second,
-		// BaseContext roots every request in the daemon ctx so long-lived
-		// SSE handlers exit on Shutdown via r.Context().Done().
-		BaseContext: func(net.Listener) context.Context { return serveCtx },
+		// BaseContext roots every request in a context canceled at shutdown so
+		// long-lived SSE handlers exit via r.Context().Done().
+		BaseContext: func(net.Listener) context.Context { return requestCtx },
 	}
 	if restricted {
 		httpSrv.MaxHeaderBytes = federationsigning.MaxHeaderBytes
@@ -636,6 +639,7 @@ func (s *Server) serve(
 	shutdownDone := make(chan error, 1)
 	go func() {
 		<-serveCtx.Done()
+		cancelRequests(api.ErrShuttingDown)
 		shutdownCtx, shutdownCancel := context.WithTimeout(
 			context.WithoutCancel(serveCtx), s.httpShutdownTimeout(),
 		)

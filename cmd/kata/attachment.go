@@ -192,8 +192,10 @@ func addAttachmentsCLI(ctx context.Context, cmd *cobra.Command, c *http.Client, 
 			return err
 		}
 	case outputAgent:
-		if _, err := fmt.Fprintf(cmd.OutOrStdout(), "OK docbank-attachments-add count=%d\n", len(out)-len(failures)); err != nil {
-			return err
+		if len(failures) == 0 {
+			if _, err := fmt.Fprintf(cmd.OutOrStdout(), "OK docbank-attachments-add count=%d\n", len(out)); err != nil {
+				return err
+			}
 		}
 		for _, result := range out {
 			if _, err := fmt.Fprintf(cmd.OutOrStdout(), "- file=%s attachment_id=%s error=%s\n", agentValue(result.File), agentValue(result.ID), agentValue(result.Error)); err != nil {

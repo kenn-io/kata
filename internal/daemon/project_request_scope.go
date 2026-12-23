@@ -41,8 +41,8 @@ func requestProjectScope(logger *slog.Logger, r *http.Request, store db.Storage)
 					return nil, api.NewError(http.StatusNotFound, "not_found", "resource not found", "", nil)
 				}
 				if err != nil {
-					if api.IsClientCanceled(ctx, err) {
-						return nil, api.NewClientClosedError()
+					if api.IsRequestCanceled(ctx, err) {
+						return nil, api.NewRequestCanceledError(ctx)
 					}
 					logAuthorizationError(logger, r, "project scope", err)
 					return nil, api.NewError(http.StatusInternalServerError, "internal", "internal error", "", nil)
