@@ -104,6 +104,7 @@ func NotifyOnUnblock(current jsontext.Value) bool {
 // open blocker. While the issue is unblocked and the slot is empty, an unblock
 // request is written unless a non-system actor cleared one after its last
 // blocker departed. A request the system withdrew does not count.
+// History must be in merge order, oldest first.
 // Only scheduled dates use scheduledDefaultTimezone's recurrence fallback.
 func PlanDueNotification(
 	current jsontext.Value,
@@ -218,7 +219,10 @@ func PlanDueNotification(
 	return patch, nil
 }
 
+// A person's clear survives a later system withdrawal in merged history.
+// Otherwise the system can withdraw or replace an unread request.
 func dueNotificationDelivered(history []Event, key string, desired jsontext.Value) bool {
+	delivered := false
 	for _, event := range history {
 		var payload map[string]jsontext.Value
 		if json.Unmarshal([]byte(event.Payload), &payload) != nil {
@@ -228,7 +232,7 @@ func dueNotificationDelivered(history []Event, key string, desired jsontext.Valu
 		case "issue.created", "issue.snapshot", RepeatedImportEventType:
 			var values map[string]jsontext.Value
 			if json.Unmarshal(payload["metadata"], &values) == nil && equalNotificationValue(values[key], desired) {
-				return true
+				delivered = true
 			}
 		case "issue.metadata_updated":
 			var diff map[string]struct {
@@ -239,12 +243,20 @@ func dueNotificationDelivered(history []Event, key string, desired jsontext.Valu
 				continue
 			}
 			change, ok := diff[key]
-			if ok && (equalNotificationValue(change.From, desired) || equalNotificationValue(change.To, desired)) {
-				return true
+			if !ok {
+				continue
+			}
+			if equalNotificationValue(change.To, desired) {
+				delivered = true
+			} else if equalNotificationValue(change.From, desired) {
+				if event.Actor != SystemActor {
+					return true
+				}
+				delivered = false
 			}
 		}
 	}
-	return false
+	return delivered
 }
 
 func equalNotificationValue(left, right jsontext.Value) bool {
