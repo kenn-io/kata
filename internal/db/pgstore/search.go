@@ -94,7 +94,7 @@ func (s *Store) searchFTS(ctx context.Context, request searchFTSRequest) ([]db.S
 			}
 			phraseTerms = `
  UNION ALL
- SELECT DISTINCT lower(value), phraseto_tsquery('kata_simple_unaccent', kata_search_text(value)) || plainto_tsquery('kata_simple_unaccent', value), lower(public.unaccent(value))
+ SELECT DISTINCT lower(value), phraseto_tsquery('kata_simple_unaccent', kata_search_text(value)) || phraseto_tsquery('kata_simple_unaccent', value), lower(public.unaccent(value))
  FROM jsonb_array_elements_text(` + bind(string(input)) + `::jsonb)`
 			// Give title substrings a small lead over unranked body and comment hits.
 			commentHits += fmt.Sprintf(`
@@ -119,7 +119,7 @@ func (s *Store) searchFTS(ctx context.Context, request searchFTSRequest) ([]db.S
 	// Keep each typed word together as a phrase, even when punctuation
 	// splits it into several lexemes.
 	query := fmt.Sprintf(`WITH words AS (
- SELECT phraseto_tsquery('kata_simple_unaccent', kata_search_text(value)) || plainto_tsquery('kata_simple_unaccent', value) AS q
+ SELECT phraseto_tsquery('kata_simple_unaccent', kata_search_text(value)) || phraseto_tsquery('kata_simple_unaccent', value) AS q
  FROM jsonb_array_elements_text($1::jsonb)
 ), terms AS (
  SELECT DISTINCT q::text AS word, q, NULL::text AS needle FROM words WHERE numnode(q) > 0%s
