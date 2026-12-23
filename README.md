@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="docs/website/favicon.svg" width="160" height="160" alt="kata logo">
+  <img src="https://katatracker.com/favicon.svg" width="160" height="160" alt="kata logo">
 </p>
 
 <h1 align="center">kata カタ</h1>
