@@ -192,6 +192,7 @@ const fragSearchCreateUpdate = `3. Search before creating:
    query and filters with --lexical --cursor <next_cursor>.
    reason=unstable-order means ranked results may omit matches and have no
    next page. Use --lexical for a word search you can page through.
+   If count equals --limit, raise --limit to see more ranked results.
 
    If create refuses a look-alike, reuse the match. Pass --force-new only
    if the work truly differs.

@@ -179,6 +179,7 @@ to do next:
 - `reason=unstable-order`: the results are ranked, may omit matches, and have no
   next page. To page through every issue that contains all the query words, run
   the search again with `--lexical`. That search does not match by meaning.
+  If `count` equals `--limit`, raise `--limit` to see more ranked results.
 
 When a read matches nothing, Kata emits the header with `count=0` and no rows:
 
@@ -249,8 +250,7 @@ OK search count=1 query="login safari" mode=hybrid complete=false reason=unstabl
 Hybrid rows end with `relative=`, the row's score divided by the first hit's
 score. Use it to compare hits whose rounded `score=` values are equal:
 `relative=0.98` means 98% of the first hit's score. It is not the probability of
-a match. A value above `1.00` means the row scored higher than the first hit.
-Semantic and lexical rows omit it.
+a match. Semantic and lexical rows omit it.
 
 Search rows append owner, priority, revision, and a body excerpt when present.
 Each excerpt is at most 160 characters and centers the first query match when
