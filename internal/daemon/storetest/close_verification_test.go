@@ -170,15 +170,18 @@ func TestCloseVerification_ConfirmationPredatesClaimEdit(t *testing.T) {
 		require.True(t, changed)
 	}
 
+	postComment(t, env, p.ID, iss.ShortID, "alice", "I checked my own export again and the first column is named timestamp.", claim.Handle, "confirm")
+
 	for _, dryRun := range []bool{true, false} {
 		payload["dry_run"] = dryRun
 		resp, raw := daemontest.EnvDoRaw(t, env, http.MethodPost, closeURL, payload, nil)
 		refusal := daemontest.AssertAPIError(t, resp.StatusCode, raw, http.StatusBadRequest, "validation")
 		assert.Contains(t, refusal.Error.Message, claim.Handle)
 		guidance := strings.ToLower(refusal.Error.Message + " " + refusal.Error.Hint)
-		assert.Contains(t, guidance, "no confirmation newer than the claim's last edit")
+		assert.Contains(t, guidance, "no qualifying confirmation newer than the claim's last edit")
 		assert.Contains(t, guidance, "recheck")
 		assert.Contains(t, guidance, "new confirmation")
+		assert.Contains(t, refusal.Error.Hint, `--confirm `+claim.Handle+` -m "<what you rechecked>"`)
 		assert.Contains(t, guidance, "--force")
 	}
 
@@ -192,6 +195,15 @@ func TestCloseVerification_ConfirmationPredatesClaimEdit(t *testing.T) {
 	refusal := daemontest.AssertAPIError(t, resp.StatusCode, raw, http.StatusBadRequest, "validation")
 	assert.Contains(t, refusal.Error.Message, "at least 40 characters after whitespace normalization")
 	assert.NotContains(t, refusal.Error.Message+" "+refusal.Error.Hint, "--force")
+
+	resp, raw = daemontest.EnvDoRaw(t, env, http.MethodPost, fmt.Sprintf("/api/v1/projects/%d/issues/%s/comments", p.ID, iss.ShortID), map[string]any{
+		"actor": "bob", "reply_to": claim.Handle, "kind": "confirm", "force": true,
+		"body": "I rechecked the current export and verified the first column is named timestamp.",
+	}, nil)
+	require.Equal(t, http.StatusOK, resp.StatusCode, string(raw))
+
+	resp, raw = daemontest.EnvDoRaw(t, env, http.MethodPost, closeURL, payload, nil)
+	require.Equal(t, http.StatusOK, resp.StatusCode, string(raw))
 }
 
 func TestCloseVerification_EditedVerdict(t *testing.T) {
