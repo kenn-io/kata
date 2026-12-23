@@ -6,6 +6,7 @@ import (
 	"encoding/json/v2"
 	"fmt"
 	"io"
+	"strings"
 	"time"
 
 	kataclient "go.kenn.io/kata/pkg/client"
@@ -53,7 +54,10 @@ const claimTTLRange = "between 1m and 24h, such as 5m"
 type claimTTLFlag struct{ durationFlag }
 
 func (f claimTTLFlag) Set(s string) error {
-	return f.set(s, "use a duration "+claimTTLRange)
+	if err := f.durationFlag.Set(s); err != nil {
+		return fmt.Errorf("invalid duration %q: use a duration "+claimTTLRange, strings.TrimSpace(s))
+	}
+	return nil
 }
 
 func assignmentTTLSeconds(cmd *cobra.Command, ttl time.Duration) (*int64, error) {

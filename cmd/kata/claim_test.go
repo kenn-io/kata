@@ -60,24 +60,22 @@ func TestClaim_TTLAssignsUntilDaemonDeadline(t *testing.T) {
 
 func TestClaim_TTLValidation(t *testing.T) {
 	setupKataEnv(t)
-	const bounds = "between 1m and 24h"
-	outOfRange := []string{bounds}
+	const bounds = "between 1m and 24h, such as 5m"
 	for _, tc := range []struct {
 		value string
 		kind  string
 		exit  int
-		want  []string
-		avoid string
+		want  string
 	}{
-		{"5s", "validation", ExitValidation, outOfRange, ""},
-		{"59s", "validation", ExitValidation, outOfRange, ""},
-		{"0s", "validation", ExitValidation, outOfRange, ""},
-		{"0", "validation", ExitValidation, []string{bounds, "5m"}, ""},
-		{"-1m", "validation", ExitValidation, outOfRange, ""},
-		{"24h1s", "validation", ExitValidation, outOfRange, ""},
-		{"61.5s", "validation", ExitValidation, []string{"whole number of seconds"}, ""},
-		{"5", "usage", ExitUsage, []string{"missing unit", "1m", "24h", "5m"}, "5s"},
-		{"banana", "usage", ExitUsage, []string{"invalid duration", "1m", "24h", "5m"}, "30s"},
+		{"5s", "validation", ExitValidation, bounds},
+		{"59s", "validation", ExitValidation, bounds},
+		{"0s", "validation", ExitValidation, bounds},
+		{"0", "validation", ExitValidation, bounds},
+		{"-1m", "validation", ExitValidation, bounds},
+		{"24h1s", "validation", ExitValidation, bounds},
+		{"61.5s", "validation", ExitValidation, "whole number of seconds"},
+		{"5", "usage", ExitUsage, `invalid duration "5": use a duration ` + bounds},
+		{"banana", "usage", ExitUsage, `invalid duration "banana": use a duration ` + bounds},
 	} {
 		for _, mode := range []string{"--agent", "--json"} {
 			t.Run(tc.value+"/"+mode, func(t *testing.T) {
@@ -95,12 +93,7 @@ func TestClaim_TTLValidation(t *testing.T) {
 				} else {
 					assert.Truef(t, strings.HasPrefix(stderr, "ERR claim "+tc.kind+":"), "got %q", stderr)
 				}
-				for _, want := range tc.want {
-					assert.Contains(t, message, want)
-				}
-				if tc.avoid != "" {
-					assert.NotContains(t, stderr, tc.avoid)
-				}
+				assert.Contains(t, message, tc.want)
 			})
 		}
 	}
