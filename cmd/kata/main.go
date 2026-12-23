@@ -194,6 +194,10 @@ func newRootCmd() *cobra.Command {
 // help action so unknown subcommands fail before PersistentPreRunE.
 func validateCommandGroups(cmd *cobra.Command) {
 	if cmd.HasSubCommands() && !cmd.Runnable() {
+		if cmd.Annotations == nil {
+			cmd.Annotations = make(map[string]string)
+		}
+		cmd.Annotations["kataHelpOnly"] = "true"
 		cmd.Args = cobra.NoArgs
 		cmd.RunE = func(cmd *cobra.Command, _ []string) error {
 			return cmd.Help()

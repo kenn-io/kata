@@ -776,7 +776,7 @@ func TestRoot_CommandGroupArguments(t *testing.T) {
 			out, stderr, err = executeRootCapture(t, t.Context(), args...)
 			require.NoError(t, err)
 			assert.Empty(t, stderr)
-			assert.Contains(t, out, "Usage:")
+			assert.Contains(t, out, "Usage:\n  kata "+group+" [command]")
 		})
 	}
 }
