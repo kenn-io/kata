@@ -799,7 +799,7 @@ func TestParentReadyHint_QuotesRefAndCarriesDaemonSelection(t *testing.T) {
 		name, ref, daemon, workspace, want string
 	}{
 		{
-			name: "plain ref", ref: "kata#abc1", want: "parent kata#abc1 has no open children. Review it with kata show -- 'kata#abc1'",
+			name: "plain ref", ref: "kata#abc1", want: "parent kata#abc1 has no open children. Review it with kata show kata#abc1",
 		},
 		{
 			name:      "explicit daemon and workspace",
@@ -807,7 +807,7 @@ func TestParentReadyHint_QuotesRefAndCarriesDaemonSelection(t *testing.T) {
 			daemon:    "work laptop",
 			workspace: "/tmp/my repo",
 			want: "parent My Project#abc1 has no open children. Review it with kata show" +
-				" --daemon 'work laptop' --workspace '/tmp/my repo' -- 'My Project#abc1'",
+				" --daemon 'work laptop' --workspace '/tmp/my repo' 'My Project#abc1'",
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

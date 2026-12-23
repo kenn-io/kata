@@ -1,7 +1,6 @@
 package main
 
 import (
-	"context"
 	"encoding/json/v2"
 	"errors"
 	"fmt"
@@ -449,7 +448,8 @@ func runActionWithHeaders(
 		return commentErr
 	}
 	if parent != nil && (!flags.Quiet || currentOutputMode() == outputJSON) {
-		blockers := parentBlockers(ctx, apiClient, pid, issue.ProjectName, parent)
+		a := daemonAPI{ctx: ctx, client: client, baseURL: baseURL}
+		blockers := parentBlockers(a, apiClient, pid, issue.ProjectName, parent)
 		bs, err = reportHint(cmd, bs, parentReadyHint(parent.QualifiedID, blockers))
 		if err != nil {
 			return errors.Join(commentErr, err)
@@ -463,17 +463,15 @@ func runActionWithHeaders(
 
 // The close has already succeeded. If the graph is unavailable, keep the
 // review hint without making any claim about outstanding dependencies.
-func parentBlockers(ctx context.Context, client *kataclient.Client, pid int64, project string, parent *generated.IssueRef) []string {
+func parentBlockers(a daemonAPI, client *kataclient.Client, pid int64, project string, parent *generated.IssueRef) []string {
 	if name := strings.TrimSuffix(parent.QualifiedID, "#"+parent.ShortID); name != project {
-		result, err := client.ReadProjectByName(ctx, &generated.ReadProjectByNameRequestOptions{
-			Query: &generated.ReadProjectByNameQuery{Name: name},
-		})
+		result, err := readFederationProjectByName(a, name)
 		if err != nil {
 			return nil
 		}
-		pid = result.Project.ID
+		pid = result.ID
 	}
-	graph, err := client.ReachableIssueGraph(ctx, &generated.ReachableIssueGraphRequestOptions{
+	graph, err := client.ReachableIssueGraph(a.ctx, &generated.ReachableIssueGraphRequestOptions{
 		PathParams: &generated.ReachableIssueGraphPath{ProjectID: pid, Ref: parent.UID},
 		Query:      &generated.ReachableIssueGraphQuery{Depth: new("1"), HideDone: new(true)},
 	})
@@ -500,7 +498,11 @@ func parentReadyHint(ref string, blockers []string) cliHint {
 	if len(blockers) > 0 {
 		message += " and is still blocked by " + strings.Join(blockers, ", ")
 	}
-	show := "kata show" + moveBatchRecoveryFlags() + " -- " + shellQuote(ref)
+	quoted := shellQuote(ref)
+	if project, short, ok := strings.Cut(ref, "#"); ok && shellQuote(project) == project && shellQuote(short) == short {
+		quoted = ref
+	}
+	show := "kata show" + moveBatchRecoveryFlags() + " " + quoted
 	return cliHint{Code: "parent_ready", Message: message + ". Review it with " + show}
 }
 

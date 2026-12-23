@@ -1488,13 +1488,13 @@ and it stays visible as `external` in `kata audit closes` evidence types.
 
 When you close the last open child of an open parent, Kata leaves the parent
 open. On unreleased main, the CLI suggests reviewing the parent with
-`kata show -- '<parent>'` and lists any visible open issues that directly
+`kata show <parent>` and lists any visible open issues that directly
 block it. If the lookup fails, the close still succeeds and you still get
 the review hint.
 
 In human and agent modes, the CLI prints the hint to stderr unless you
 pass `--quiet`. In JSON mode, the CLI includes a `parent_ready` entry in
-the response’s `hints` array even with `--quiet`. An exact retry with the
+the response's `hints` array even with `--quiet`. An exact retry with the
 same `--idempotency-key` prints no hint. The web UI, TUI, and MCP do not
 display this hint.
 
