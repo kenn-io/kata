@@ -670,7 +670,11 @@
   }
 
   function sortIssues(issues: readonly KataTaskSummary[]): KataTaskSummary[] {
-    if (effectiveSort === null) return [...issues].sort(byClosedDesc)
+    // Open tasks, listed when the status filter includes them, go after closed ones.
+    if (effectiveSort === null)
+      return [...issues].sort(
+        (a, b) => Number(!a.closed_at) - Number(!b.closed_at) || byClosedDesc(a, b),
+      )
     return sortKataTasks(
       issues,
       effectiveSort,
