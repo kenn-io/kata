@@ -25,6 +25,12 @@ type searchFTSRequest struct {
 	any    bool
 }
 
+// commentWordHits matches and ranks comments for each term.
+const commentWordHits = `
+ UNION ALL (SELECT i.id, terms.word, ts_rank_cd(c.tsv, terms.q), true
+ FROM terms JOIN comments c ON c.tsv @@ terms.q JOIN issues i ON i.id = c.issue_id
+ WHERE %s)`
+
 func (s *Store) searchFTS(ctx context.Context, request searchFTSRequest) ([]db.SearchCandidate, error) {
 	queryText := strings.TrimSpace(request.params.Query)
 	if queryText == "" {
@@ -36,11 +42,7 @@ func (s *Store) searchFTS(ctx context.Context, request searchFTSRequest) ([]db.S
 	} else if limit > 200 && !request.params.StableOrder {
 		limit = 200
 	}
-	fields := strings.Fields(queryText)
-	var runs []string
-	if !request.any {
-		fields, runs = db.SearchWords(fields)
-	}
+	fields, runs := db.SearchWords(queryText, !request.any)
 	words, err := json.Marshal(fields)
 	if err != nil {
 		return nil, fmt.Errorf("search fts: %w", err)
@@ -75,18 +77,19 @@ func (s *Store) searchFTS(ctx context.Context, request searchFTSRequest) ([]db.S
 	if after := request.params.After; after != nil {
 		rowFilter.WriteString("\n   AND (i.created_at,i.id) > (" + bind(formatStoredTime(after.CreatedAt)) + "," + bind(after.ID) + ")")
 	}
+	// Match split words as a phrase. Original lexemes have no positions,
+	// so require all of them without checking their order.
+	termQuery := "phraseto_tsquery('kata_simple_unaccent', kata_search_text(value)) || plainto_tsquery('kata_simple_unaccent', value)"
 	minimum := "(SELECT count(*) FROM terms)"
 	if request.any {
+		// Similarity ignores word order, so any single word retrieves a candidate.
+		termQuery = "quote_literal(unnest(tsvector_to_array(kata_search_vector(value))))::tsquery"
 		minimum = "1"
 	}
 	commentHits := ""
 	phraseTerms := ""
 	if !request.any {
-		commentHits = fmt.Sprintf(`
- UNION ALL
- SELECT i.id, terms.word, ts_rank_cd(to_tsvector('kata_simple_unaccent', c.body), terms.q), true
- FROM terms CROSS JOIN comments c JOIN issues i ON i.id = c.issue_id
- WHERE to_tsvector('kata_simple_unaccent', c.body) @@ terms.q AND %s`, rowFilter.String())
+		commentHits = fmt.Sprintf(commentWordHits, rowFilter.String())
 		if len(runs) > 0 {
 			input, err := json.Marshal(runs)
 			if err != nil {
@@ -94,7 +97,7 @@ func (s *Store) searchFTS(ctx context.Context, request searchFTSRequest) ([]db.S
 			}
 			phraseTerms = `
  UNION ALL
- SELECT DISTINCT lower(value), phraseto_tsquery('kata_simple_unaccent', value), lower(public.unaccent(value))
+ SELECT DISTINCT lower(value), phraseto_tsquery('kata_simple_unaccent', kata_search_text(value)) || phraseto_tsquery('kata_simple_unaccent', value), lower(public.unaccent(value))
  FROM jsonb_array_elements_text(` + bind(string(input)) + `::jsonb)`
 			// Give title substrings a small lead over unranked body and comment hits.
 			commentHits += fmt.Sprintf(`
@@ -116,19 +119,17 @@ func (s *Store) searchFTS(ctx context.Context, request searchFTSRequest) ([]db.S
 		order = "i.created_at ASC, i.id ASC"
 		pageOrder = "(SELECT i.created_at FROM issues i WHERE i.id = candidates.doc_key) ASC, doc_key ASC"
 	}
-	// Quote normalized lexemes directly so punctuation and URLs survive without
-	// a second parse through the text-search dictionary.
 	query := fmt.Sprintf(`WITH words AS (
- SELECT DISTINCT unnest(tsvector_to_array(to_tsvector('kata_simple_unaccent', value))) AS word
+ SELECT %s AS q
  FROM jsonb_array_elements_text($1::jsonb)
 ), terms AS (
- SELECT word, quote_literal(word)::tsquery AS q, NULL::text AS needle FROM words%s
+ SELECT DISTINCT q::text AS word, q, NULL::text AS needle FROM words WHERE numnode(q) > 0%s
 ), hits AS (
  SELECT i.id AS issue_id, terms.word, ts_rank_cd(h.tsv, terms.q) AS score, false AS in_comments
  FROM terms CROSS JOIN issues_search h JOIN issues i ON i.id = h.issue_id
  WHERE h.tsv @@ terms.q AND %s
-   AND (terms.needle IS NULL OR to_tsvector('kata_simple_unaccent', i.title) @@ terms.q
-        OR to_tsvector('kata_simple_unaccent', i.body) @@ terms.q)%s
+   AND (strpos(terms.q::text, '<') = 0 OR kata_search_vector(i.title) @@ terms.q
+        OR kata_search_vector(i.body) @@ terms.q)%s
 ), word_hits AS (
  SELECT issue_id, word, max(score) AS score, bool_or(in_comments) AS in_comments
  FROM hits GROUP BY issue_id, word
@@ -140,13 +141,13 @@ func (s *Store) searchFTS(ctx context.Context, request searchFTSRequest) ([]db.S
 )
 SELECT `+issueColumns+`,
        candidates.score,
-       EXISTS (SELECT 1 FROM terms WHERE to_tsvector('kata_simple_unaccent', i.title) @@ terms.q OR (terms.needle IS NOT NULL AND strpos(lower(public.unaccent(i.title)), terms.needle) > 0)) AS in_title,
-       EXISTS (SELECT 1 FROM terms WHERE to_tsvector('kata_simple_unaccent', i.body) @@ terms.q OR (terms.needle IS NOT NULL AND strpos(lower(public.unaccent(i.body)), terms.needle) > 0)) AS in_body,
+       EXISTS (SELECT 1 FROM terms WHERE kata_search_vector(i.title) @@ terms.q OR (terms.needle IS NOT NULL AND strpos(lower(public.unaccent(i.title)), terms.needle) > 0)) AS in_title,
+       EXISTS (SELECT 1 FROM terms WHERE kata_search_vector(i.body) @@ terms.q OR (terms.needle IS NOT NULL AND strpos(lower(public.unaccent(i.body)), terms.needle) > 0)) AS in_body,
        candidates.in_comments
  FROM page AS candidates
  JOIN issues i ON i.id = candidates.doc_key
  JOIN projects p ON p.id = i.project_id
- ORDER BY %s`, phraseTerms, rowFilter.String(), commentHits, minimum, pageOrder, bind(limit), order)
+ ORDER BY %s`, termQuery, phraseTerms, rowFilter.String(), commentHits, minimum, pageOrder, bind(limit), order)
 	args := predicateArgs
 
 	rows, err := s.QueryContext(ctx, query, args...)

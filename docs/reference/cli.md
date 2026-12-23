@@ -1121,6 +1121,12 @@ query word. If the first page of a multi-word lexical search finds nothing,
 even when status or label filters are set. `--quiet` suppresses this hint. JSON
 output adds a `hints` entry with code `every_word_required` and that message.
 
+Search for parts of paths and dotted names in titles, bodies, and comments.
+For example, `session.go` finds `auth/session.go`, and `MenuService` finds
+`com.example.MenuService.save`. The words in `session.go` must be adjacent.
+
+On PostgreSQL, a part of a path or dotted name may not be found after 256 occurrences of a word, past 16,383 words, or in text with too many distinct paths to index their parts. Search for the full path instead.
+
 Lexical search finds Chinese, Japanese, and Korean words inside unspaced text:
 `kata search 登录` finds `修复登录页面崩溃问题`. These limits apply:
 

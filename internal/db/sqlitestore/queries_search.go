@@ -64,11 +64,7 @@ func (d *Store) searchFTS(ctx context.Context, r searchFTSReq) ([]db.SearchCandi
 		limit = 200
 	}
 
-	fields := strings.Fields(q)
-	var runs []string
-	if r.mode != searchAny {
-		fields, runs = db.SearchWords(fields)
-	}
+	fields, runs := db.SearchWords(q, r.mode != searchAny)
 	phrases, substrings, err := searchablePhrases(ctx, fields, runs)
 	if err != nil {
 		return nil, fmt.Errorf("search fts: %w", err)
