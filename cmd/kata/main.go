@@ -211,12 +211,10 @@ func validateCommandGroups(cmd *cobra.Command) {
 // Cobra's NoArgs omits the suggestions its root validator adds.
 func commandGroupArgs(cmd *cobra.Command, args []string) error {
 	err := cobra.NoArgs(cmd, args)
-	if err == nil || cmd.DisableSuggestions {
-		return err
+	if err == nil {
+		return nil
 	}
-	if cmd.SuggestionsMinimumDistance <= 0 {
-		cmd.SuggestionsMinimumDistance = 2 // Cobra's root default
-	}
+	cmd.SuggestionsMinimumDistance = 2 // Cobra's root default
 	if suggestions := cmd.SuggestionsFor(args[0]); len(suggestions) > 0 {
 		return fmt.Errorf("%w\n\nDid you mean this?\n\t%s\n", err, strings.Join(suggestions, "\n\t"))
 	}

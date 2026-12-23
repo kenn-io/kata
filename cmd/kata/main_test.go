@@ -782,8 +782,15 @@ func TestRoot_CommandGroupArguments(t *testing.T) {
 }
 
 func TestRoot_CommandGroupSuggestions(t *testing.T) {
-	_, stderr, err := executeRootCapture(t, t.Context(), "projects", "remvoe")
-	require.Error(t, err)
-	assert.Equal(t, ExitUsage, exitCodeForErr(err, runEEntered))
-	assert.Contains(t, stderr, "kata: unknown command \"remvoe\" for \"kata projects\"\n\nDid you mean this?\n\tremove\n")
+	for _, tc := range []struct{ group, typo, suggestion string }{
+		{"projects", "remvoe", "remove"},
+		{"agent-hook attention", "strat", "start"},
+	} {
+		t.Run(tc.group, func(t *testing.T) {
+			_, stderr, err := executeRootCapture(t, t.Context(), append(strings.Fields(tc.group), tc.typo)...)
+			require.Error(t, err)
+			assert.Equal(t, ExitUsage, exitCodeForErr(err, runEEntered))
+			assert.Contains(t, stderr, "kata: unknown command \""+tc.typo+"\" for \"kata "+tc.group+"\"\n\nDid you mean this?\n\t"+tc.suggestion+"\n")
+		})
+	}
 }
