@@ -1,7 +1,7 @@
 ---
 title: GitHub sync
 description: Configure GitHub issue synchronization, optional two-way status, credentials, mappings, and operational recovery.
-last_edited: 2026-12-10
+last_edited: 2026-12-22
 ---
 
 # GitHub sync
@@ -412,6 +412,9 @@ body itself.
 
 Only the first GitHub assignee maps to the Kata owner; additional GitHub
 assignees are not represented in v1.
+
+Labels with non-English letters get a short code, as described in
+[Todoist sync](todoist-sync.md#field-ownership-and-completion).
 
 To pause polling without deleting the binding, cursor, or import mappings, run:
 

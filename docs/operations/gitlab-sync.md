@@ -1,7 +1,7 @@
 ---
 title: GitLab sync
 description: Mirror GitLab issues, notes, and task parents into Kata, with optional two-way close and reopen, host-scoped credentials, and recovery.
-last_edited: 2026-12-09
+last_edited: 2026-12-22
 ---
 
 # GitLab sync
@@ -187,6 +187,9 @@ It does not import:
 - any Kata title, body, comment, label, or relationship write back to GitLab.
 
 Only the first assignee maps to the Kata owner.
+
+Labels with non-English letters get a short code, as described in
+[Todoist sync](todoist-sync.md#field-ownership-and-completion).
 
 ## Ownership and hierarchy
 
