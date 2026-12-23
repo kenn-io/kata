@@ -4,7 +4,6 @@ import (
 	"context"
 	"database/sql/driver"
 	"fmt"
-	"strings"
 )
 
 // sqliteStmt is the driver statement surface modernc implements.
@@ -33,17 +32,6 @@ type sqliteRows interface {
 // owns it, the cache is never used concurrently.
 type statementCache struct {
 	idle map[string]sqliteStmt
-}
-
-// cacheableStatement limits the cache to statements the store repeats. Schema
-// changes, pragmas, and transaction control run once or keep no plan.
-func cacheableStatement(query string) bool {
-	word, _ := nextSQLWord(query)
-	switch strings.ToUpper(word) {
-	case "SELECT", "WITH", "VALUES", "INSERT", "UPDATE", "DELETE", "REPLACE":
-		return true
-	}
-	return false
 }
 
 // take removes the statement for query from the cache, or compiles it. The
@@ -86,9 +74,6 @@ func (s *statementCache) close() {
 }
 
 func (s *statementCache) exec(ctx context.Context, conn sqliteConn, query string, args []driver.NamedValue) (driver.Result, error) {
-	if !cacheableStatement(query) {
-		return conn.ExecContext(ctx, query, args)
-	}
 	stmt, err := s.take(ctx, conn, query)
 	if err != nil {
 		return nil, err
@@ -105,9 +90,6 @@ func (s *statementCache) exec(ctx context.Context, conn sqliteConn, query string
 }
 
 func (s *statementCache) query(ctx context.Context, conn sqliteConn, query string, args []driver.NamedValue) (driver.Rows, error) {
-	if !cacheableStatement(query) {
-		return conn.QueryContext(ctx, query, args)
-	}
 	stmt, err := s.take(ctx, conn, query)
 	if err != nil {
 		return nil, err
