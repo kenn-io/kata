@@ -1021,7 +1021,8 @@ If an issue belongs to a recurrence, `kata show` prints a `repeat:` line with
 the rule, start, timezone, and next date. The next task appears only
 [once the latest task is closed as done](#resume-a-stopped-series); if
 the latest task was closed for another reason, its line says `stopped` and how
-to resume. `kata show --json` returns the recurrence under `.recurrence` (`id`, `uid`, `rrule`, `dtstart`,
+to resume. If the latest task was deleted, the line on the other tasks says
+`stopped` and names the `kata restore` command. `kata show --json` returns the recurrence under `.recurrence` (`id`, `uid`, `rrule`, `dtstart`,
 `timezone`, `next_occurrence_key`, `revision`). A `null`
 `next_occurrence_key` means the rule is used up or the series is stopped. For an issue with no recurrence, the
 `.recurrence` key is absent.
@@ -1767,6 +1768,12 @@ kata reopen abc4
 kata close abc4 --done --message "Finished this week's review and recorded the outcome." \
   --reviewed docs/weekly-review.md
 ```
+
+Deleting the latest task also stops the series, because a deleted task still
+counts as the latest and closing older tasks creates nothing. `kata show` on
+those older tasks names the `kata restore` command. Restore the task, then close
+it as done to resume. A purged task can't be restored, so Kata never suggests it.
+The TUI and web UI don't show that the latest task was deleted.
 
 ## Teammate requests
 

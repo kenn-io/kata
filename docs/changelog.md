@@ -20,7 +20,9 @@ All notable changes to kata, grouped by release. Versioned releases start with
   latest task as done creates the next one, but closing it as `wontfix` or for
   another reason used to end the series silently while `kata show` still gave a
   next date. The CLI close now prints the reopen command, and `kata show`, the
-  TUI, and the web task page say the series has stopped. Closing an older
+  TUI, and the web task page say the series has stopped. Deleting the latest
+  task stops the series too, and `kata show` on the older tasks now says so and
+  names the `kata restore` command. Closing an older
   reopened task as done again no longer moves the series back or creates a task
   for an earlier date, even after a rule change. `kata show --json` reports a null
   next date for a stopped series. See
