@@ -1692,7 +1692,8 @@
         return false
       }
       daemonError = undefined
-      if (!daemonSwitching) saveDaemonSelection(activeDaemonID)
+      if (!daemonSwitching && explicitDaemonID && activeDaemonID === explicitDaemonID)
+        saveDaemonSelection(activeDaemonID)
       if (activeDaemonID && window.location.pathname === routePath && !window.location.search) {
         const persisted = loadDaemonRoute(activeDaemonID)
         if (persisted) {
@@ -1782,7 +1783,7 @@
     const recovery = authenticationRecoveryCompletion as Promise<boolean> | undefined
     const recovered = !accepted && recovery ? await recovery : false
     if ((accepted || recovered) && activeDaemonID === id) {
-      saveDaemonSelection(id, true)
+      saveDaemonSelection(id)
       saveDaemonRoute(id, serializeRoute(restored))
       daemonSwitching = false
       if (authenticationRecoveryCompletion === recovery)

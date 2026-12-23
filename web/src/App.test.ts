@@ -3306,18 +3306,41 @@ describe('App', () => {
       screen.getByRole('button', { name: 'Switch Kata daemon: example-remote' }),
     ).not.toBeNull()
     expect(snapshotDaemons.at(-1)).toBe('example-remote')
-    await waitFor(() => expect(localStorage.getItem('kata.web.daemon.v1')).toBe('example-remote'))
+    await waitFor(() => expect(sessionStorage.getItem('kata.web.daemon.v1')).toBe('example-remote'))
 
     cleanup()
-    sessionStorage.clear()
-    history.replaceState(null, '', '/kata')
     render(App)
     expect(await screen.findByRole('button', { name: /Remote issue/ })).not.toBeNull()
+  })
+
+  it.each([
+    ['follows a changed default on reload', false],
+    ['keeps the chosen daemon through a temporary upgrade requirement', true],
+  ] as const)('%s', async (_, chosen) => {
+    const roster = daemonRoster()
+    const remote = {
+      ...roster.daemons[0]!,
+      id: 'example-remote',
+      url: 'https://daemon.example',
+      default: false,
+      health: chosen ? 'upgrade_required' : 'connected',
+    }
+    roster.daemons.push(remote)
+    if (chosen) sessionStorage.setItem('kata.web.daemon.v1', remote.id)
+    stubShortLink(shortLinkResolved, roster)
+    render(App)
+    expect(
+      await screen.findByRole('button', { name: 'Switch Kata daemon: example-local' }),
+    ).not.toBeNull()
 
     cleanup()
-    localStorage.setItem('kata.web.daemon.v1', 'example-local')
+    remote.health = 'connected'
+    remote.default = !chosen
+    roster.daemons[0]!.default = chosen
     render(App)
-    expect(await screen.findByRole('button', { name: /Remote issue/ })).not.toBeNull()
+    expect(
+      await screen.findByRole('button', { name: 'Switch Kata daemon: example-remote' }),
+    ).not.toBeNull()
   })
 
   it('offers daemon switching when the default snapshot is unavailable', async () => {

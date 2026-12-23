@@ -5,17 +5,16 @@ const daemonSelectionKey = 'kata.web.daemon.v1'
 
 export function loadDaemonSelection(): string | undefined {
   try {
-    const id = sessionStorage.getItem(daemonSelectionKey) ?? localStorage.getItem(daemonSelectionKey)
+    const id = sessionStorage.getItem(daemonSelectionKey)
     return id && /^[ -~]+$/.test(id) ? id : undefined
   } catch {
     return undefined
   }
 }
 
-export function saveDaemonSelection(id: string, shared = false): void {
+export function saveDaemonSelection(id: string): void {
   try {
     sessionStorage.setItem(daemonSelectionKey, id)
-    if (shared) localStorage.setItem(daemonSelectionKey, id)
   } catch {
     // Storage may be unavailable; keep the in-memory selection.
   }
