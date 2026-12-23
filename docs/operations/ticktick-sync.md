@@ -177,12 +177,12 @@ imports it as a separate issue.
   date is kept.
 - **A later edit can drop a kept close once.** In two-way mode, the status check
   can lag behind the import after a failed read or in a project with more than
-  100 linked issues. Until it records the new date, editing the task in TickTick
-  can drop your close and reopen the issue. Close it again and it stays closed.
+  100 linked issues. If you close before it records the new date, a TickTick edit
+  can drop the close and reopen the issue. Close it again and it stays closed.
 - **Rescheduling also reopens the issue.** Kata cannot tell a postponed task
-  from a new occurrence. A task that once repeated still reopens its issue on a
-  date change after it stops repeating. In one-way mode, clearing a date that
-  has changed before can also reopen the issue.
+  from a new occurrence. A task synced while open and repeating still does this
+  after it stops repeating. In one-way mode, clearing a date that has changed
+  before can also reopen the issue.
 - **An unchanged date goes unnoticed.** If the next occurrence has the same date
   and time, or the task never had a date, the issue stays closed.
 - **Returning tasks may reopen.** If a task leaves the project and comes back,
