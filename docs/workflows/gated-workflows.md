@@ -1,7 +1,7 @@
 ---
 title: Gated workflows
 description: "Coordinate agent steps and human approval with issue dependencies."
-last_edited: 2026-11-23
+last_edited: 2026-12-23
 ---
 
 # Gated workflows
@@ -25,15 +25,18 @@ enforce the gate itself:
 ## Create a three-stage run
 
 Run these commands in the [workspace and project](../guide/workspaces-projects.md)
-you want to use. The example uses `jq` to capture issue refs. Pick a new run key
-for each run; if a response is lost, retry the same create request with its
-original key. Kata retains creation keys for seven days.
+you want to use. The example uses `jq` to capture issue refs. Set `key` to a
+new value for each run. The titles include it so that Kata does not refuse a new
+run as a [look-alike](../reference/cli.md#issue-lifecycle) of an earlier one. If
+a response is lost, retry the same create request with its original key. Kata
+retains creation keys for seven days.
 
 ```sh
-run=$(kata create 'Review run' --idempotency-key run-1 --json | jq -r .issue.short_id)
-draft=$(kata create 'Draft brief' --parent "$run" --label stage --idempotency-key run-1-draft --json | jq -r .issue.short_id)
-approval=$(kata create 'Approve brief' --parent "$run" --blocked-by "$draft" --owner reviewer --label stage --idempotency-key run-1-approval --json | jq -r .issue.short_id)
-publish=$(kata create 'Publish summary' --parent "$run" --blocked-by "$approval" --label stage --idempotency-key run-1-publish --json | jq -r .issue.short_id)
+key=run-1
+run=$(kata create "Review run ($key)" --idempotency-key "$key" --json | jq -r .issue.short_id)
+draft=$(kata create "Draft brief ($key)" --parent "$run" --label stage --idempotency-key "$key-draft" --json | jq -r .issue.short_id)
+approval=$(kata create "Approve brief ($key)" --parent "$run" --blocked-by "$draft" --owner reviewer --label stage --idempotency-key "$key-approval" --json | jq -r .issue.short_id)
+publish=$(kata create "Publish summary ($key)" --parent "$run" --blocked-by "$approval" --label stage --idempotency-key "$key-publish" --json | jq -r .issue.short_id)
 kata ready --label stage --agent
 ```
 
@@ -43,7 +46,7 @@ disposable project (your refs differ):
 
 ```text
 OK ready count=1
-- issue=bvpb title="Draft brief" labels=stage
+- issue=bvpb title="Draft brief (run-1)" labels=stage
 ```
 
 `--parent` groups the stages together without ordering them, while
@@ -77,7 +80,7 @@ When claiming a stage, follow [Claim work](agents.md#claim-work).
 
    ```text
    OK ready count=1
-   - issue=5ybd owner=reviewer title="Approve brief" labels=stage
+   - issue=5ybd owner=reviewer title="Approve brief (run-1)" labels=stage
    ```
 
 2. Ask the reviewer to read `brief.txt`. Leave the approval issue open while you
@@ -111,7 +114,7 @@ When claiming a stage, follow [Claim work](agents.md#claim-work).
 
    ```text
    OK ready count=1
-   - issue=vg9q title="Publish summary" labels=stage
+   - issue=vg9q title="Publish summary (run-1)" labels=stage
    ```
 
 3. Have the next worker write and check the summary, then close its stage:
