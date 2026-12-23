@@ -323,7 +323,7 @@ func TestResolveUIProjectPreservesAliasFailure(t *testing.T) {
 	dir := t.TempDir()
 	require.NoError(t, config.WriteProjectConfig(dir, "old-name"))
 	var calls int
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		calls++
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusServiceUnavailable)

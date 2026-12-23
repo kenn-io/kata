@@ -269,9 +269,10 @@ func TestIssueRefsAfterWorkspaceRename(t *testing.T) {
 			require.Equal(t, original.ShortID, replacement.ShortID)
 			require.Equal(t, original.Revision, replacement.Revision)
 			args := []string{"close", original.ShortID, "--done", "--message", "Checked both sample reports and verified each of the synthetic rows.", "--test", "true", "--agent"}
-			if selector == "flag" {
+			switch selector {
+			case "flag":
 				args = append(args, "--project", "orchard")
-			} else if selector == "qualified" {
+			case "qualified":
 				args[1] = "orchard#" + original.ShortID
 			}
 			runCLI(t, env, dir, args...)
