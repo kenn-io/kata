@@ -26,9 +26,9 @@ enforce the gate itself:
 
 Run these commands in the [workspace and project](../guide/workspaces-projects.md)
 you want to use. The example uses `jq` to capture issue refs. Before each new
-run, set `key` to a new value; reusing a key, or changing only its letter case,
-does not start a new run. The titles include it so that Kata does not refuse a
-new run as a [look-alike](../reference/cli.md#issue-lifecycle) of an earlier one.
+run, set `key` to a new value that differs by more than letter case; reusing a
+key does not start a new run. The titles include it so that Kata does not refuse
+a new run as a [look-alike](../reference/cli.md#issue-lifecycle) of an earlier one.
 If a response is lost, retry the same create request with its original key. Kata
 retains creation keys for seven days.
 
