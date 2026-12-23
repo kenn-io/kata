@@ -1196,14 +1196,28 @@ func formatClaimTimeLeft(d time.Duration) string {
 	}
 }
 
+// peerRefForDisplay renders a peer's ref bare when its project is
+// subjectProject, and qualified ("project#short_id") otherwise. An empty
+// subjectProject qualifies every ref.
+// QualifiedID embeds a project name — user-supplied data that can reach the
+// DB unvalidated through crafted import envelopes — and this helper feeds
+// human terminal sinks only (show link lines, create/edit echoes), so it
+// sanitizes like every other user-authored field. JSON paths marshal the
+// wire structs directly and keep the daemon's raw bytes.
+func peerRefForDisplay(p linkPeerForCLI, subjectProject string) string {
+	if p.Project != "" && p.Project != subjectProject {
+		return textsafe.Line(p.QualifiedID)
+	}
+	return textsafe.Line(p.ShortID)
+}
+
 // linkLabelFromPOV returns the label and the OTHER endpoint's display ref,
 // framed from the viewing issue's point of view. The display matches the
 // relationship-flag vocabulary on `kata create` / `kata edit`: "parent" /
 // "child" for the parent slot, "blocks" / "blocked-by" for the directed
-// blocks edge, and "related" for the symmetric one. subjectProject is the
-// project name of the issue being shown; it is used to render foreign peers
-// qualified while same-project peers stay bare.
-func linkLabelFromPOV(linkType, viewerUID, subjectProject string, from, to cli.LinkPeerForCLI) (label, other string) {
+// blocks edge, and "related" for the symmetric one. subjectProject
+// is passed to peerRefForDisplay.
+func linkLabelFromPOV(linkType, viewerUID, subjectProject string, from, to linkPeerForCLI) (label, other string) {
 	if from.UID == viewerUID {
 		switch linkType {
 		case "parent":

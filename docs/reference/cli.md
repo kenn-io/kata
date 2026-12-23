@@ -1026,11 +1026,13 @@ names, but it reads RFC 3339 instants in the viewer's zone. See
 
 Closed issues show why they closed in `kata show`, `kata search` and `kata
 list`. `kata show` prints `[closed · done]` after the title, or `[closed ·
-superseded by abcd]` and `[closed · duplicate of abcd]` when the close named a
-successor. `kata search` puts the same text in its status column. `kata list`
-appends `· superseded by abcd` after a closed row's owner. A successor in the
-same project prints bare; one in another project is qualified
-(`example-project#abcd`), and `kata list --all` always qualifies it. With
+superseded by example-project#abcd]` or `[closed · duplicate of
+example-project#abcd]` when the close named a successor. `kata show` and `kata
+next --full` always include the successor's project, with or without `--agent`.
+`kata search` puts the close reason and successor in its status column. `kata
+list` appends `· superseded by abcd` after a closed row's owner. In `search` and
+`list`, a successor in the same project prints bare and one in another project
+is qualified; `kata list --all` always qualifies it. With
 `--agent`, `show` adds `Reason` and `Successor` fields, and `search` and `list`
 rows add `reason` and `successor` keys. JSON carries `closed_reason` on each
 issue, and `successor` on the issue in `show` and `list`, or on each `results[]`
@@ -1307,9 +1309,9 @@ restore the time limit, claim the issue again with `--ttl`.
 
 Link flags (`--parent`, `--blocks`, `--blocked-by`, `--related`, and their
 `--remove-*` counterparts) accept a same-project `short_id`, a
-`project#short_id`, or a full ULID. Cross-project peers appear as
-`project#short_id` in `kata show` output and in the one-line change summary from
-`kata edit`, while same-project peers stay bare. The summary from `kata create`
+`project#short_id`, or a full ULID. `kata show` and `kata next --full` print
+every peer as `project#short_id`. The one-line change summary from `kata edit`
+does so only for cross-project peers; same-project peers stay bare. The summary from `kata create`
 echoes link refs as you supplied them; for example, a ULID input echoes the
 ULID. Adding a link to an archived project fails with a hint to unarchive the
 project first. The `--remove-*` flags work against archived or soft-deleted

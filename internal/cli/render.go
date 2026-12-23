@@ -153,9 +153,10 @@ type SuccessorForCLI struct {
 	QualifiedID string `json:"qualified_id"`
 }
 
-// SuccessorDisplay renders the successor bare when it lives in the subject's
-// project and qualified otherwise. It returns "" when there is none.
-func SuccessorDisplay(ref *SuccessorForCLI, subjectProject string) string {
+// successorDisplay renders the successor bare when it lives in subjectProject
+// and qualified otherwise. An empty subjectProject always qualifies it. It
+// returns "" when there is none.
+func successorDisplay(ref *successorForCLI, subjectProject string) string {
 	if ref == nil {
 		return ""
 	}
