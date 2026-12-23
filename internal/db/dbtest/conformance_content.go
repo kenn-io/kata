@@ -1683,8 +1683,8 @@ func checkSearchCJK(t *testing.T, store db.Storage, backend Backend) error {
 	accented := create(project.ID, "accented", "前café登录後")
 	check("café登录", accented, "body")
 
-	title := create(project.ID, "页面刷新失败", "")
 	create(project.ID, "body only", "页面刷新失败")
+	title := create(project.ID, "页面刷新失败", "")
 	newer := create(project.ID, "newer", "")
 	_, _, err = store.CreateComment(ctx, db.CreateCommentParams{IssueID: newer, Author: "tester", Body: "页面刷新失败"})
 	require.NoError(t, err)
