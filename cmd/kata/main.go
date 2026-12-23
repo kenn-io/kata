@@ -198,7 +198,7 @@ func validateCommandGroups(cmd *cobra.Command) {
 			cmd.Annotations = make(map[string]string)
 		}
 		cmd.Annotations["kataHelpOnly"] = "true"
-		cmd.Args = cobra.NoArgs
+		cmd.Args = commandGroupArgs
 		cmd.RunE = func(cmd *cobra.Command, _ []string) error {
 			return cmd.Help()
 		}
@@ -206,6 +206,21 @@ func validateCommandGroups(cmd *cobra.Command) {
 	for _, child := range cmd.Commands() {
 		validateCommandGroups(child)
 	}
+}
+
+// Cobra's NoArgs omits the suggestions its root validator adds.
+func commandGroupArgs(cmd *cobra.Command, args []string) error {
+	err := cobra.NoArgs(cmd, args)
+	if err == nil || cmd.DisableSuggestions {
+		return err
+	}
+	if cmd.SuggestionsMinimumDistance <= 0 {
+		cmd.SuggestionsMinimumDistance = 2 // Cobra's root default
+	}
+	if suggestions := cmd.SuggestionsFor(args[0]); len(suggestions) > 0 {
+		return fmt.Errorf("%w\n\nDid you mean this?\n\t%s\n", err, strings.Join(suggestions, "\n\t"))
+	}
+	return err
 }
 
 // init restores the collector that internal/gctune switched off for package

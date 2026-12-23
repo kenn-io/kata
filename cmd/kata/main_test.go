@@ -780,3 +780,10 @@ func TestRoot_CommandGroupArguments(t *testing.T) {
 		})
 	}
 }
+
+func TestRoot_CommandGroupSuggestions(t *testing.T) {
+	_, stderr, err := executeRootCapture(t, t.Context(), "projects", "remvoe")
+	require.Error(t, err)
+	assert.Equal(t, ExitUsage, exitCodeForErr(err, runEEntered))
+	assert.Contains(t, stderr, "kata: unknown command \"remvoe\" for \"kata projects\"\n\nDid you mean this?\n\tremove\n")
+}
