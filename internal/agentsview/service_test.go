@@ -236,7 +236,8 @@ func TestProbeHasIndependentBoundedDeadline(t *testing.T) {
 		require.NoError(t, err)
 		service.probeSlots <- struct{}{}
 		start := time.Now()
-		require.Equal(t, "unreachable", service.Probe(t.Context()))
+		state, _ := service.Probe(t.Context())
+		require.Equal(t, "unreachable", state)
 		require.Equal(t, 2*time.Second, time.Since(start))
 		<-service.probeSlots
 	})
@@ -256,7 +257,7 @@ func TestIncompleteEmptySessionsRemainUnknown(t *testing.T) {
 }
 
 func TestUsageRejectsUnsupportedProducerVersion(t *testing.T) {
-	for _, version := range []string{"5", "16", "0", "null"} {
+	for _, version := range []string{"5", "14", "0", "null"} {
 		t.Run(version, func(t *testing.T) {
 			var usageCalls atomic.Int32
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -281,7 +282,7 @@ func TestUsageRejectsUnsupportedProducerVersion(t *testing.T) {
 }
 
 func TestUsageSupportedProducerVersions(t *testing.T) {
-	for _, version := range []int{15, 29} {
+	for _, version := range []int{15, 29, 69} {
 		t.Run(fmt.Sprint(version), func(t *testing.T) {
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				if r.URL.Path == "/api/v1/version" {

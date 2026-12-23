@@ -3228,7 +3228,8 @@ func (d DocbankServiceCapabilities) Validate() error {
 }
 
 type DoctorAgentsView struct {
-	State DoctorAgentsViewState `json:"state" validate:"required"`
+	APIVersion *int64                `json:"api_version,omitempty"`
+	State      DoctorAgentsViewState `json:"state" validate:"required"`
 }
 
 func (d DoctorAgentsView) Validate() error {

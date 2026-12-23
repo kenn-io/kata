@@ -130,7 +130,9 @@ func TestDoctorProbeValidatesNotFoundEnvelope(t *testing.T) {
 			t.Cleanup(server.Close)
 			client, err := NewClient(config.ResolvedAgentsView{URL: server.URL}, false)
 			require.NoError(t, err)
-			require.Equal(t, tc.want, client.Probe(t.Context()))
+			state, version := client.Probe(t.Context())
+			require.Equal(t, tc.want, state)
+			require.Nil(t, version)
 		})
 	}
 }
@@ -166,6 +168,23 @@ func TestVersionCheckUsesPinnedCredentialAndRejectsRedirect(t *testing.T) {
 	t.Cleanup(origin.Close)
 	client, err := NewClient(config.ResolvedAgentsView{URL: origin.URL + "/prefix", Token: "fixture-token"}, false)
 	require.NoError(t, err)
-	require.Equal(t, "unavailable", client.versionState(t.Context()))
+	state, _ := client.versionState(t.Context())
+	require.Equal(t, "unavailable", state)
 	require.Zero(t, redirected.Load())
+}
+
+func TestDoctorProbeInvalidVersion(t *testing.T) {
+	for _, body := range []string{`{}`, `{"api_version":null}`, `{"api_version":"15"}`} {
+		t.Run(body, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				_, _ = io.WriteString(w, body)
+			}))
+			t.Cleanup(server.Close)
+			client, err := NewClient(config.ResolvedAgentsView{URL: server.URL}, false)
+			require.NoError(t, err)
+			state, version := client.Probe(t.Context())
+			require.Equal(t, "not_agentsview", state)
+			require.Nil(t, version)
+		})
+	}
 }

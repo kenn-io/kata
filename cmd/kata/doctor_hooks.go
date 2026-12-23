@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"os/exec"
 
+	"go.kenn.io/kata/internal/agentsview"
 	"go.kenn.io/kata/internal/diagnostics"
 	kataapi "go.kenn.io/kata/pkg/client"
 	"go.kenn.io/kata/pkg/client/generated"
@@ -13,7 +14,7 @@ import (
 
 func (s *doctorState) hookChecks(ctx context.Context, apiClient *kataapi.Client) {
 	var h generated.Hooks
-	var usageState string
+	var usage generated.DoctorAgentsView
 	s.add("daemon.hooks", "hooks", func() diagnostics.Check {
 		if apiClient == nil {
 			return skippedDoctorCheck("Daemon connection could not be verified")
@@ -24,7 +25,7 @@ func (s *doctorState) hookChecks(ctx context.Context, apiClient *kataapi.Client)
 			status = response.StatusCode
 		}
 		if err == nil && response != nil && status == http.StatusOK && response.JSON200 != nil && response.JSON200.Agentsview != nil {
-			usageState = string(response.JSON200.Agentsview.State)
+			usage = *response.JSON200.Agentsview
 		}
 		if err != nil || response == nil || status != http.StatusOK || response.JSON200 == nil || !response.JSON200.Hooks.Available {
 			return diagnostics.Check{Status: diagnostics.StatusWarn, Summary: "Live hook diagnostics are unsupported, unavailable or not visible to this principal", Details: doctorHTTPStatus(status), Fix: "Use operator credentials and a daemon with hook diagnostics support; custom hook sinks may not provide diagnostics."}
@@ -53,7 +54,7 @@ func (s *doctorState) hookChecks(ctx context.Context, apiClient *kataapi.Client)
 		}
 		return check
 	})
-	s.add("daemon.agentsview", "integration", func() diagnostics.Check { return doctorAgentsView(usageState) })
+	s.add("daemon.agentsview", "integration", func() diagnostics.Check { return doctorAgentsView(string(usage.State), usage.APIVersion) })
 	s.add("daemon.hook_queue", "hooks", func() diagnostics.Check {
 		if !h.Available {
 			return skippedDoctorCheck("Live hook diagnostics are unavailable")
@@ -84,8 +85,8 @@ func (s *doctorState) hookChecks(ctx context.Context, apiClient *kataapi.Client)
 	})
 }
 
-func doctorAgentsView(state string) diagnostics.Check {
-	result := diagnostics.Check{Status: diagnostics.StatusWarn, Details: []string{"Raw session IDs require AgentsView v0.47.0 or v0.48.0."}}
+func doctorAgentsView(state string, version *int64) diagnostics.Check {
+	result := diagnostics.Check{Status: diagnostics.StatusWarn, Details: []string{"Raw session IDs require AgentsView v0.47.0 or newer."}}
 	switch state {
 	case "off":
 		result.Status = diagnostics.StatusInfo
@@ -99,9 +100,15 @@ func doctorAgentsView(state string) diagnostics.Check {
 	case "unreachable":
 		result.Summary = "AgentsView usage: unreachable"
 		result.Fix = "Check the configured AgentsView URL and connectivity from the daemon host."
+	case "unsupported_version":
+		result.Summary = "AgentsView API version is not supported"
+		if version != nil {
+			result.Summary = fmt.Sprintf("AgentsView API %d is not supported (supported: %d or newer)", *version, agentsview.MinAPIVersion)
+		}
+		result.Fix = "Update AgentsView to v0.47.0 or newer."
 	case "not_agentsview":
 		result.Summary = "AgentsView usage: not AgentsView"
-		result.Fix = "Select a valid AgentsView base URL running v0.47.0 or v0.48.0."
+		result.Fix = "Select a valid AgentsView base URL running v0.47.0 or newer."
 	default:
 		result.Status = diagnostics.StatusInfo
 		result.Summary = "AgentsView usage: unavailable from selected daemon"
