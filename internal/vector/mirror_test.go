@@ -210,6 +210,9 @@ func TestPruneMirrorFailureKeepsWholeBatch(t *testing.T) {
 			require.NoError(t, err)
 
 			require.ErrorContains(t, ix.pruneMirror(ctx, uids), "prune interrupted")
+			changed, err := ix.RefreshMirror(ctx, &fakeStorage{}, nil)
+			require.ErrorContains(t, err, "prune interrupted")
+			require.Zero(t, changed)
 			rows, err := ix.MirrorRowsForTest(ctx)
 			require.NoError(t, err)
 			require.ElementsMatch(t, uids, slices.Collect(maps.Keys(rows)))
@@ -219,7 +222,7 @@ func TestPruneMirrorFailureKeepsWholeBatch(t *testing.T) {
 
 			_, err = ix.db.ExecContext(ctx, `DROP TRIGGER fail_prune`)
 			require.NoError(t, err)
-			changed, err := ix.RefreshMirror(ctx, &fakeStorage{}, nil)
+			changed, err = ix.RefreshMirror(ctx, &fakeStorage{}, nil)
 			require.NoError(t, err)
 			require.Equal(t, 2, changed)
 			rows, err = ix.MirrorRowsForTest(ctx)
