@@ -399,6 +399,7 @@ func AssertClaimGateHelperAPIError(t *testing.T, err error, status int, code str
 	require.Error(t, err)
 	var apiErr *api.APIError
 	require.ErrorAs(t, err, &apiErr)
+	require.NotNil(t, apiErr)
 	assert.Equal(t, status, apiErr.Status)
 	assert.Equal(t, code, apiErr.Code)
 }
