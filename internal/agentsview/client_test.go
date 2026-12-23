@@ -105,14 +105,13 @@ func TestLookupSessionStates(t *testing.T) {
 
 func TestDoctorProbeValidatesNotFoundEnvelope(t *testing.T) {
 	const supported = `{"api_version":15}`
-	const notFound = `{"error":{"code":"session_not_found","message":"not found"}}`
 	for _, tc := range []struct {
 		versionBody string
 		body        string
 		status      int
 		want        string
 	}{
-		{supported, notFound, 404, "ok"},
+		{supported, notFoundBody, 404, "ok"},
 		{supported, `{"error":{"code":"ambiguous_session_id","candidates":["archive~id"]}}`, 409, "ok"},
 		{supported, `{"error":{"code":"foreign_conflict","message":"conflict"}}`, 409, "not_agentsview"},
 		{supported, `{"agent":"claude","session_id":"id","has_cost":false,"has_token_data":false}`, 200, "ok"},
@@ -120,9 +119,9 @@ func TestDoctorProbeValidatesNotFoundEnvelope(t *testing.T) {
 		{supported, `{}`, 401, "unauthorized"},
 		{supported, `{}`, 500, "unreachable"},
 		{supported, `{}`, http.StatusTooManyRequests, "unreachable"},
-		{`{}`, notFound, 404, "not_agentsview"},
-		{`{"api_version":null}`, notFound, 404, "not_agentsview"},
-		{`{"api_version":"15"}`, notFound, 404, "not_agentsview"},
+		{`{}`, notFoundBody, 404, "not_agentsview"},
+		{`{"api_version":null}`, notFoundBody, 404, "not_agentsview"},
+		{`{"api_version":"15"}`, notFoundBody, 404, "not_agentsview"},
 	} {
 		t.Run(tc.want+tc.versionBody+tc.body, func(t *testing.T) {
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
