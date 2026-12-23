@@ -137,7 +137,7 @@
         placeholder="Project name"
         disabled={linking}
         onkeydown={(event) => {
-          if (event.key === 'Enter') {
+          if (event.key === 'Enter' && !event.isComposing) {
             event.preventDefault()
             void link()
           }

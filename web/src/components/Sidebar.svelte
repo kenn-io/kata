@@ -239,7 +239,7 @@
             placeholder="Project name"
             bind:value={createDraft}
             onkeydown={(event) => {
-              if (event.key === 'Enter') {
+              if (event.key === 'Enter' && !event.isComposing) {
                 event.preventDefault()
                 void submitCreateProject()
               } else if (event.key === 'Escape') {

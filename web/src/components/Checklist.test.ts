@@ -56,9 +56,12 @@ describe('Checklist', () => {
     })
 
     await fireEvent.click(screen.getByRole('button', { name: 'Add item' }))
-    await fireEvent.input(screen.getByLabelText('New checklist item'), {
+    const item = screen.getByLabelText('New checklist item')
+    await fireEvent.input(item, {
       target: { value: 'Confirm' },
     })
+    await fireEvent.keyDown(item, { key: 'Enter', isComposing: true })
+    expect(onPatchMetadata).not.toHaveBeenCalled()
     await fireEvent.click(screen.getByRole('button', { name: 'Add' }))
 
     expect(onPatchMetadata).toHaveBeenLastCalledWith('issue-1', {
@@ -102,12 +105,13 @@ describe('Checklist', () => {
       props: { issue: makeIssue([{ id: 'item-1', text: 'Send', done: false }]), onPatchMetadata },
     })
     await fireEvent.click(screen.getByRole('button', { name: 'Rename Send' }))
-    await fireEvent.input(screen.getByRole('textbox', { name: 'Rename checklist item' }), {
+    const rename = screen.getByRole('textbox', { name: 'Rename checklist item' })
+    await fireEvent.input(rename, {
       target: { value: 'Send report' },
     })
-    await fireEvent.keyDown(screen.getByRole('textbox', { name: 'Rename checklist item' }), {
-      key: 'Enter',
-    })
+    await fireEvent.keyDown(rename, { key: 'Enter', isComposing: true })
+    expect(onPatchMetadata).not.toHaveBeenCalled()
+    await fireEvent.keyDown(rename, { key: 'Enter' })
     await vi.waitFor(() => expect(onPatchMetadata).toHaveBeenCalledOnce())
     expect(
       screen.getByRole<HTMLInputElement>('textbox', { name: 'Rename checklist item' }).value,

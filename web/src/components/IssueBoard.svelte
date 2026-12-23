@@ -755,7 +755,7 @@
   }
 
   function handleAddKeydown(event: KeyboardEvent, column: BoardColumn<KataTaskSummary>): void {
-    if (event.key === 'Enter' && !event.shiftKey) {
+    if (event.key === 'Enter' && !event.isComposing && !event.shiftKey) {
       event.preventDefault()
       void submitAddCard(column)
     } else if (event.key === 'Escape') {
@@ -1211,7 +1211,7 @@
         bind:value={askMessage}
         disabled={askSaving}
         onkeydown={(event) => {
-          if (event.key === 'Enter') {
+          if (event.key === 'Enter' && !event.isComposing) {
             event.preventDefault()
             void submitAsk()
           }

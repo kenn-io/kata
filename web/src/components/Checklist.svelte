@@ -153,7 +153,7 @@
   }
 
   function handleChecklistKeydown(event: KeyboardEvent): void {
-    if (event.key === 'Enter') {
+    if (event.key === 'Enter' && !event.isComposing) {
       event.preventDefault()
       void addChecklistItem()
     }
@@ -168,7 +168,7 @@
         bind:value={renameDraft}
         disabled={disabled || checklistPending}
         onkeydown={(event) => {
-          if (event.key === 'Enter') void renameChecklistItem(item.id)
+          if (event.key === 'Enter' && !event.isComposing) void renameChecklistItem(item.id)
           else if (event.key === 'Escape') renamingID = null
         }}
       />

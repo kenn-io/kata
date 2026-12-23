@@ -282,6 +282,8 @@ describe('Sidebar', () => {
     const input = screen.getByRole('textbox', { name: 'New project name' })
     await waitFor(() => expect(input).toBe(document.activeElement))
     await fireEvent.input(input, { target: { value: 'New Project' } })
+    await fireEvent.keyDown(input, { key: 'Enter', isComposing: true })
+    expect(onCreateProject).not.toHaveBeenCalled()
     await fireEvent.submit(input.closest('form')!)
 
     expect(await screen.findByText('Project creation refused')).not.toBeNull()

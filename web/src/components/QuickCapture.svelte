@@ -119,7 +119,7 @@
   }
 
   function handleKeydown(event: KeyboardEvent): void {
-    if (event.key === 'Enter' && !event.shiftKey) {
+    if (event.key === 'Enter' && !event.isComposing && !event.shiftKey) {
       event.preventDefault()
       void submit()
     }

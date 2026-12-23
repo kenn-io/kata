@@ -24,6 +24,8 @@ describe('QuickCapture', () => {
     expect(screen.queryByRole('button', { name: 'Add' })).toBeNull()
     const input = screen.getByRole<HTMLInputElement>('textbox', { name: 'Quick capture' })
     await fireEvent.input(input, { target: { value: '  Renew passport  ' } })
+    await fireEvent.keyDown(input, { key: 'Enter', isComposing: true })
+    expect(onSubmit).not.toHaveBeenCalled()
     await fireEvent.keyDown(input, { key: 'Enter' })
     expect((await screen.findByRole('alert')).textContent).toBe('Server unavailable')
     expect(onSubmit).toHaveBeenCalledWith('Renew passport')
