@@ -1202,6 +1202,27 @@ func checkIssueCreateEnvelope(t *testing.T, store db.Storage) error {
 	}
 	require.Len(t, metadataMatches, 1)
 	assert.Equal(t, stringMetadataIssue.ID, metadataMatches[0].ID)
+	closed := map[string]int64{}
+	for _, estimate := range []string{"3", "5"} {
+		issue, _, err := store.CreateIssue(ctx, db.CreateIssueParams{
+			ProjectID: project.ID, Title: "closed metadata " + estimate, Author: "conformance-agent",
+			Metadata: map[string]jsontext.Value{"estimate": jsontext.Value(`"` + estimate + `"`)},
+		})
+		require.NoError(t, err)
+		_, _, _, err = store.CloseIssue(ctx, issue.ID, "done", "conformance-agent", "", nil)
+		require.NoError(t, err)
+		closed[estimate] = issue.ID
+	}
+	// A closed issue keeps its metadata, and both filters apply together.
+	for status, want := range map[string]int64{"open": stringMetadataIssue.ID, "closed": closed["3"]} {
+		metadataMatches, err = store.ListIssues(ctx, db.ListIssuesParams{
+			ProjectID: project.ID, Status: status,
+			Meta: []db.MetaFilter{{Key: "estimate", Value: "3", HasValue: true}},
+		})
+		require.NoError(t, err)
+		require.Len(t, metadataMatches, 1, status)
+		assert.Equal(t, want, metadataMatches[0].ID, status)
+	}
 
 	before, err := store.MaxEventID(ctx)
 	if err != nil {
