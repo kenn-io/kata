@@ -92,6 +92,34 @@ func TestPrintShowAgentAddsIndexOnlyAboveThreshold(t *testing.T) {
 	assert.NotContains(t, indexOnly, "second line")
 }
 
+func TestPrintShowAgentIndexShowsEditsAndStaleConfirmations(t *testing.T) {
+	b := agentViewFixture()
+	carol := b.Comments[2]
+	b.Comments = b.Comments[:2]
+	b.Comments[0].Body = "Deploy\nSwitch to version 12"
+	b.Comments[1].Body = "Confirmed 12\nThe staging health check passed on version 12."
+	view := showView{comments: "index"}
+	before := renderAgentView(t, b, view)
+	assert.Contains(t, before, "bytes=27 excerpt=Deploy\n")
+	assert.Contains(t, before, "reply_kind=confirm reply_to=c:aaaaaa excerpt=\"Confirmed 12\"\n")
+
+	// The correction preserves both the byte count and the first line.
+	b.Comments[0].Body = "Deploy\nSwitch to version 35"
+	b.Comments[0].EditedAt = "2026-12-14T10:01:30Z"
+	link := *b.Comments[1].Reply
+	b.Comments[1].Reply.TargetEdited = true
+	b.Comments[1].Body = "Confirmed 12\nBoth staging nodes passed the health check on version 12."
+	b.Comments[1].EditedAt = "2026-12-14T10:01:45Z"
+	carol.Body = "Confirmed 35\nThe staging health check passed on version 35."
+	carol.Reply = &link
+	b.Comments = append(b.Comments, carol)
+
+	after := renderAgentView(t, b, view)
+	assert.Contains(t, after, "bytes=27 excerpt=Deploy edited_at=2026-12-14T10:01:30Z\n")
+	assert.Contains(t, after, "reply_kind=confirm reply_to=c:aaaaaa excerpt=\"Confirmed 12\" edited_at=2026-12-14T10:01:45Z target_edited=true\n")
+	assert.Contains(t, after, "reply_kind=confirm reply_to=c:aaaaaa excerpt=\"Confirmed 35\"\n")
+}
+
 func TestPrintShowAgentCommentSelections(t *testing.T) {
 	b := agentViewFixture()
 
