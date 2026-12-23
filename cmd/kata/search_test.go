@@ -63,7 +63,11 @@ func TestSearch_ContinuationRendering(t *testing.T) {
 		{"no cursor", outputHuman, false, `{"complete":false,"results":[]}`, "search results are incomplete\n", ""},
 		{"quiet", outputHuman, true, `{"complete":false,"next_cursor":"next","results":[]}`, "", ""},
 		{"json", outputJSON, false, `{"complete":false,"next_cursor":"next","results":[]}`, "", ""},
-		{"agent", outputAgent, false, `{"complete":false,"next_cursor":"next","results":[]}`, "", "next_cursor=next"},
+		{"agent", outputAgent, false, `{"complete":false,"next_cursor":"next","results":[]}`, "", "complete=false next_cursor=next\n"},
+		{"agent hybrid", outputAgent, false, `{"mode":"hybrid","complete":false,"results":[]}`, "", "mode=hybrid complete=false reason=unstable-order\n"},
+		{"agent degraded", outputAgent, false, `{"complete":false,"degraded":true,"degraded_reason":"timeout","results":[]}`, "", "complete=false degraded=timeout reason=unstable-order\n"},
+		{"agent complete", outputAgent, false, `{"complete":true,"results":[]}`, "", "mode=lexical complete=true\n"},
+		{"agent legacy", outputAgent, false, `{"results":[]}`, "", "mode=lexical\n"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			resetFlags(t)

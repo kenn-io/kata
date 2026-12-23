@@ -319,6 +319,9 @@ func printSearchResults(cmd *cobra.Command, bs []byte, subjectProject string) er
 		if b.Degraded {
 			header += " degraded=" + agentValue(b.DegradedReason)
 		}
+		if b.Complete != nil && !*b.Complete && b.NextCursor == "" {
+			header += " reason=unstable-order"
+		}
 		if _, err := fmt.Fprintln(out, header); err != nil {
 			return err
 		}
