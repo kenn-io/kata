@@ -47,6 +47,7 @@ const KNOWN_KEYS = new Set([
   'BYMINUTE',
   'BYSECOND',
   'BYSETPOS',
+  'BYEASTER',
   'WKST',
 ])
 
@@ -64,6 +65,7 @@ const ADVANCED_ONLY_KEYS = [
   'BYMINUTE',
   'BYSECOND',
   'BYSETPOS',
+  'BYEASTER',
   'BYWEEKNO',
   'BYYEARDAY',
   'WKST',
@@ -347,7 +349,7 @@ type SplitResult = { ok: true; parts: Map<string, string> } | { ok: false; error
 
 function splitSegments(input: string): SplitResult {
   const parts = new Map<string, string>()
-  for (const segment of input.split(';')) {
+  for (const segment of input.replace(/^RRULE:/, '').split(';')) {
     if (segment === '') return { ok: false, error: invalid(input, 'empty segment') }
     const eq = segment.indexOf('=')
     if (eq < 0) return { ok: false, error: invalid(input, `malformed segment "${segment}"`) }
@@ -365,7 +367,7 @@ function invalid(input: string, error: string): ParseResult {
 }
 
 function parseIntStrict(s: string): number | null {
-  if (!/^-?\d+$/.test(s)) return null
+  if (!/^[+-]?\d+$/.test(s)) return null
   return parseInt(s, 10)
 }
 
@@ -424,6 +426,8 @@ function isWellFormedAdvancedOnly(key: AdvancedOnlyKey, value: string): boolean 
       return isIntListInRange(value, -53, 53, { nonZero: true })
     case 'BYYEARDAY':
       return isIntListInRange(value, -366, 366, { nonZero: true })
+    case 'BYEASTER':
+      return value.split(',').every((token) => parseIntStrict(token) !== null)
     case 'WKST':
       return (WEEKDAYS as readonly string[]).includes(value)
   }
@@ -465,7 +469,7 @@ function isWellFormedByDay(s: string): boolean {
   const tokens = s.split(',')
   if (tokens.length === 0) return false
   for (const t of tokens) {
-    const m = /^(-?\d+)?([A-Z]{2})$/.exec(t)
+    const m = /^([+-]?\d+)?([A-Z]{2})$/.exec(t)
     if (!m) return false
     if (m[1] !== undefined && parseInt(m[1], 10) === 0) return false
     if (!(WEEKDAYS as readonly string[]).includes(m[2]!)) return false
@@ -491,7 +495,7 @@ function parseByDayPlain(s: string): Weekday[] | null {
 // (no prefix, multiple tokens, etc).
 function parseByDayOrdinal(s: string): { ordinal: Ordinal; weekday: Weekday } | null {
   if (s.includes(',')) return null
-  const m = /^(-?\d+)([A-Z]{2})$/.exec(s)
+  const m = /^([+-]?\d+)([A-Z]{2})$/.exec(s)
   if (!m) return null
   const ordinal = parseInt(m[1]!, 10)
   if (ordinal === 0 || ordinal < -1 || ordinal > 5) {
