@@ -9,7 +9,6 @@ import (
 	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/cli/clitest"
 	"go.kenn.io/kata/internal/config"
-	"go.kenn.io/kata/internal/db"
 )
 
 const (
@@ -48,7 +47,7 @@ func respondHealth(d *clitest.FakeDaemon, version string) {
 
 func fakeIssue(shortID, title string, edit ...func(*api.IssueOut)) api.IssueOut {
 	issue := api.IssueOut{
-		Issue:       db.Issue{ProjectID: fakeProjectID, UID: "01HZNQ7VFPK1XGD8R5MABC" + shortID, ShortID: shortID, Title: title, Status: "open", Author: "tester", Revision: 1},
+		ProjectID: fakeProjectID, UID: "01HZNQ7VFPK1XGD8R5MABC" + shortID, ShortID: shortID, Title: title, Status: "open", Author: "tester", Revision: 1,
 		QualifiedID: fakeProjectName + "#" + shortID,
 	}
 	for _, e := range edit {
