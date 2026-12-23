@@ -52,8 +52,8 @@
   let timezone: string = $state('System default')
   let freq = $state<CommonRule['freq']>('WEEKLY')
   let interval = $state<number | null>(1)
-  // Weekday, day of month and month follow the start date until the
-  // user or a loaded rule sets them.
+  // Weekday, day of month, ordinal and month follow the start date
+  // until the user or a loaded rule sets them.
   let pickedByDay = $state<Weekday[]>()
   let byDay = $derived(pickedByDay ?? [weekdayFor(dtstart)])
   let dayInMonthMode = $state<'dayOfMonth' | 'nthWeekday'>('dayOfMonth')
@@ -62,7 +62,10 @@
     pickedDayInMonthDay === undefined ? dayOfMonth(dtstart) : pickedDayInMonthDay,
   )
   let dayInMonthLastDay: boolean = $state(false)
-  let dayInMonthOrdinal = $state<Ordinal>(1)
+  let pickedDayInMonthOrdinal = $state<Ordinal>()
+  let dayInMonthOrdinal = $derived(
+    pickedDayInMonthOrdinal ?? (Math.ceil(dayOfMonth(dtstart) / 7) as Ordinal),
+  )
   let pickedDayInMonthWeekday = $state<Weekday>()
   let dayInMonthWeekday = $derived(pickedDayInMonthWeekday ?? weekdayFor(dtstart))
   let pickedYearMonth = $state<number>()
@@ -133,7 +136,9 @@
   // edit-mode prefill block (below) can set it before any $derived
   // reads it.
   let mode_ = $state<'common' | 'advanced'>('common')
-  let advancedText: string = $state('')
+  // Rule text typed or loaded in Advanced mode. While unset, the
+  // Advanced text follows the form.
+  let typedRrule = $state<string>()
 
   // --- Submit state ----------------------------------------------
   let submitError: string | null = $state(null)
@@ -181,11 +186,11 @@
     timezone = rec.timezone
     const parsed = parseRRule(rec.rrule)
     if (parsed.kind !== 'common') {
-      advancedText = rec.rrule
+      typedRrule = rec.rrule
       mode_ = 'advanced'
       return
     }
-    applyCommonRuleToForm(parsed.rrule, rec.rrule)
+    applyCommonRuleToForm(parsed.rrule)
   }
 
   // applyCommonRuleToForm canonically resets every schedule field
@@ -193,22 +198,30 @@
   // Advanced → Common toggle so toggling never leaves stale state
   // for fields the new rule omits (e.g. an unset byDay would
   // otherwise keep the previous selection). Always switches mode_
-  // to "common" and updates advancedText so a subsequent toggle
-  // back to Advanced sees the canonical serialization.
-  function applyCommonRuleToForm(c: CommonRule, rawRrule: string | undefined = undefined): void {
+  // to "common".
+  function applyCommonRuleToForm(c: CommonRule): void {
     freq = c.freq
     interval = c.interval
-    pickedByDay = c.byDay ?? [weekdayFor(dtstart)]
+    // In a new series, fields the rule omits follow the start date. A
+    // saved series keeps the ones its stored start date gave it.
+    const saved = mode.kind === 'edit'
+    pickedByDay = c.byDay ?? (saved ? [weekdayFor(dtstart)] : undefined)
     dayInMonthMode = c.dayInMonth?.kind ?? 'dayOfMonth'
     dayInMonthLastDay = c.dayInMonth?.kind === 'dayOfMonth' && c.dayInMonth.day === -1
     pickedDayInMonthDay =
       c.dayInMonth?.kind === 'dayOfMonth' && c.dayInMonth.day > 0
         ? c.dayInMonth.day
-        : dayOfMonth(dtstart)
-    dayInMonthOrdinal = c.dayInMonth?.kind === 'nthWeekday' ? c.dayInMonth.ordinal : 1
+        : saved
+          ? dayOfMonth(dtstart)
+          : undefined
+    pickedDayInMonthOrdinal = c.dayInMonth?.kind === 'nthWeekday' ? c.dayInMonth.ordinal : undefined
     pickedDayInMonthWeekday =
-      c.dayInMonth?.kind === 'nthWeekday' ? c.dayInMonth.weekday : weekdayFor(dtstart)
-    pickedYearMonth = c.byMonth ?? monthOf(dtstart)
+      c.dayInMonth?.kind === 'nthWeekday'
+        ? c.dayInMonth.weekday
+        : saved
+          ? weekdayFor(dtstart)
+          : undefined
+    pickedYearMonth = c.byMonth ?? (saved ? monthOf(dtstart) : undefined)
     yearlyDayMode =
       c.freq === 'YEARLY'
         ? c.dayInMonth === undefined
@@ -220,11 +233,11 @@
     endMode = c.end?.kind ?? 'never'
     endDate = c.end?.kind === 'until' ? c.end.date : dtstart
     endCount = c.end?.kind === 'count' ? c.end.count : 10
-    advancedText = rawRrule ?? serializeRRule(c)
     mode_ = 'common'
   }
 
   let currentCommonRule = $derived<CommonRule>(buildCommonRuleFromForm())
+  let advancedText = $derived(typedRrule ?? serializeRRule(currentCommonRule))
 
   let advancedParse = $derived<ParseResult>(
     mode_ === 'advanced' ? parseRRule(advancedText) : { kind: 'common', rrule: currentCommonRule },
@@ -470,20 +483,20 @@
   function toCommonOrStay() {
     const r = parseRRule(advancedText)
     if (r.kind !== 'common') return // advanced/invalid → stay in advanced
-    // Text the user never edited adds nothing to the form, and applying
+    // Text the user never typed adds nothing to the form, and applying
     // it would stop the form from following the start date.
-    if (advancedText === serializeRRule(currentCommonRule)) {
+    if (typedRrule === undefined) {
       mode_ = 'common'
       return
     }
     // Delegate to the canonical reset helper so omitted optional
     // fields (e.g. parsing FREQ=WEEKLY with no BYDAY) don't leave
     // stale values from the previous form state.
-    applyCommonRuleToForm(r.rrule, advancedText)
+    applyCommonRuleToForm(r.rrule)
   }
 
   function toAdvanced() {
-    advancedText = serializeRRule(currentCommonRule)
+    typedRrule = undefined
     mode_ = 'advanced'
   }
 
@@ -656,7 +669,7 @@
             options={ordinalOptions}
             disabled={dayInMonthMode !== 'nthWeekday'}
             onchange={(value) => {
-              dayInMonthOrdinal = Number(value) as Ordinal
+              pickedDayInMonthOrdinal = Number(value) as Ordinal
             }}
           />
           <SelectDropdown
@@ -714,7 +727,7 @@
             options={ordinalOptions}
             disabled={yearlyDayMode !== 'nthWeekday'}
             onchange={(value) => {
-              dayInMonthOrdinal = Number(value) as Ordinal
+              pickedDayInMonthOrdinal = Number(value) as Ordinal
             }}
           />
           <SelectDropdown
@@ -734,7 +747,10 @@
   {#if mode_ === 'advanced'}
     <label class="row advanced">
       <span>RRULE</span>
-      <textarea bind:value={advancedText} rows="3" aria-invalid={advancedParse.kind === 'invalid'}
+      <textarea
+        bind:value={() => advancedText, (value: string) => (typedRrule = value)}
+        rows="3"
+        aria-invalid={advancedParse.kind === 'invalid'}
       ></textarea>
     </label>
     <div class="row feedback" data-testid="rrule-feedback">

@@ -387,12 +387,12 @@ describe('RecurrenceEditor — create mode follows the start date', () => {
     expect(await save(onCreate)).toBe(rrule)
   })
 
-  test('nth-weekday takes its weekday from the picked date', async () => {
+  test('nth-weekday takes its ordinal and weekday from the picked date', async () => {
     const onCreate = renderCreate()
     await chooseDropdown('Frequency', 'month')
     await fireEvent.click(screen.getByLabelText(/On the/i))
     await pickMonday()
-    expect(await save(onCreate)).toBe('FREQ=MONTHLY;INTERVAL=1;BYDAY=1MO')
+    expect(await save(onCreate)).toBe('FREQ=MONTHLY;INTERVAL=1;BYDAY=3MO')
   })
 
   test('keeps weekdays the user chose', async () => {
@@ -416,6 +416,60 @@ describe('RecurrenceEditor — create mode follows the start date', () => {
     await chooseDropdown('Month', 'March')
     await pickMonday()
     expect(await save(onCreate)).toBe('FREQ=YEARLY;INTERVAL=1;BYMONTH=3')
+  })
+
+  test('keeps an ordinal the user chose', async () => {
+    const onCreate = renderCreate()
+    await chooseDropdown('Frequency', 'month')
+    await fireEvent.click(screen.getByLabelText(/On the/i))
+    await chooseDropdown('Monthly ordinal', '2nd')
+    await pickMonday()
+    expect(await save(onCreate)).toBe('FREQ=MONTHLY;INTERVAL=1;BYDAY=2MO')
+  })
+
+  test('rule text left untouched in Advanced follows the picked date', async () => {
+    const onCreate = renderCreate()
+    await fireEvent.click(screen.getByRole('button', { name: /Advanced/i }))
+    await pickMonday()
+    expect(screen.getByLabelText<HTMLTextAreaElement>(/RRULE/i).value).toBe(
+      'FREQ=WEEKLY;INTERVAL=1;BYDAY=MO',
+    )
+    expect(await save(onCreate)).toBe('FREQ=WEEKLY;INTERVAL=1;BYDAY=MO')
+  })
+
+  test('rule text the user typed stays when the date changes', async () => {
+    const onCreate = renderCreate()
+    await fireEvent.click(screen.getByRole('button', { name: /Advanced/i }))
+    await fireEvent.input(screen.getByLabelText(/RRULE/i), {
+      target: { value: 'FREQ=DAILY;INTERVAL=2' },
+    })
+    await pickMonday()
+    expect(await save(onCreate)).toBe('FREQ=DAILY;INTERVAL=2')
+  })
+
+  async function useTypedRule(rrule: string): Promise<void> {
+    await fireEvent.click(screen.getByRole('button', { name: /Advanced/i }))
+    await fireEvent.input(screen.getByLabelText(/RRULE/i), { target: { value: rrule } })
+    await fireEvent.click(screen.getByRole('button', { name: /Use Common mode/i }))
+  }
+
+  test.each([
+    ['FREQ=WEEKLY;INTERVAL=2', 'FREQ=WEEKLY;INTERVAL=2;BYDAY=MO'],
+    ['FREQ=MONTHLY;INTERVAL=2', 'FREQ=MONTHLY;INTERVAL=2;BYMONTHDAY=18'],
+    ['FREQ=YEARLY;INTERVAL=2', 'FREQ=YEARLY;INTERVAL=2;BYMONTH=1'],
+  ])('%s leaves the day it omits to the picked date', async (typed, rrule) => {
+    const onCreate = renderCreate()
+    await useTypedRule(typed)
+    await pickMonday()
+    expect(await save(onCreate)).toBe(rrule)
+  })
+
+  test('a typed monthly rule leaves the nth weekday to the picked date', async () => {
+    const onCreate = renderCreate()
+    await useTypedRule('FREQ=MONTHLY;INTERVAL=2')
+    await fireEvent.click(screen.getByLabelText(/On the/i))
+    await pickMonday()
+    expect(await save(onCreate)).toBe('FREQ=MONTHLY;INTERVAL=2;BYDAY=3MO')
   })
 
   test('still follows the date after an untouched visit to Advanced', async () => {
