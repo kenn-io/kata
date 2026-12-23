@@ -276,6 +276,8 @@ func registerIssueSyncHandlers(humaAPI huma.API, cfg ServerConfig) {
 			runner = githubSyncRunner(cfg)
 		}
 		result, err := runner.RunOnce(ctx, binding.ID)
+		// The scheduler may have skipped this binding while the manual run held it.
+		wakeIssueSync(cfg, provider)
 		if err != nil && !issuesync.IsBlockedStatusWarning(err) {
 			return nil, issueSyncRunError(err)
 		}
@@ -309,6 +311,11 @@ func upsertAndWakeIssueSync(ctx context.Context, cfg ServerConfig, provider stri
 	if err != nil {
 		return db.IssueSyncBinding{}, err
 	}
+	wakeIssueSync(cfg, provider)
+	return binding, nil
+}
+
+func wakeIssueSync(cfg ServerConfig, provider string) {
 	wake := cfg.GitHubSyncWake
 	switch provider {
 	case issueSyncProviderNotion:
@@ -329,7 +336,6 @@ func upsertAndWakeIssueSync(ctx context.Context, cfg ServerConfig, provider stri
 	if wake != nil {
 		wake()
 	}
-	return binding, nil
 }
 
 func validateIssueSyncProvider(provider string) (string, error) {

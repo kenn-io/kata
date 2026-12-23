@@ -456,6 +456,7 @@ func TestGitHubSyncHandlers_OnceRunsSyncAndBroadcastsImportEvents(t *testing.T) 
 
 	resp, body := postJSON(t, h.server, githubSyncEndpoint(h.project.ID, "once"), map[string]any{})
 	require.Equalf(t, http.StatusOK, resp.StatusCode, "once: %s", string(body))
+	require.Equal(t, 1, h.wakeCount())
 
 	var out runIssueSyncOnceResponseBody
 	decodeJSON(t, body, &out)
@@ -510,6 +511,7 @@ func TestGitHubSyncHandlers_OnceReturnsImportResultForBlockedStatusWarnings(t *t
 
 			resp, body := postJSON(t, h.server, githubSyncEndpoint(h.project.ID, "once"), map[string]any{})
 			require.Equalf(t, tt.wantStatus, resp.StatusCode, "once: %s", string(body))
+			require.Equal(t, 1, h.wakeCount())
 			if tt.wantStatus != http.StatusOK {
 				return
 			}
