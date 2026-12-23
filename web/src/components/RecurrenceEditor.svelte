@@ -482,9 +482,9 @@
   function toCommonOrStay() {
     const r = parseRRule(advancedText)
     if (r.kind !== 'common') return // advanced/invalid → stay in advanced
-    // Text the user never typed adds nothing to the form, and applying
-    // it would stop the form from following the start date.
-    if (typedRrule === undefined) {
+    // In a new series, text the user never typed adds nothing to the
+    // form, and applying it would stop the form following the start date.
+    if (mode.kind === 'create' && typedRrule === undefined) {
       mode_ = 'common'
       return
     }

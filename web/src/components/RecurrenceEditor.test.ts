@@ -682,6 +682,24 @@ describe('RecurrenceEditor — edit mode prefill', () => {
 })
 
 describe('RecurrenceEditor — edit diff', () => {
+  test('a saved series with no weekday gets the start date weekday back from Advanced', async () => {
+    render(RecurrenceEditorDialog, {
+      props: {
+        open: true,
+        mode: editMode,
+        actor: 'user-a',
+        onClose: vi.fn(),
+        onCreate: vi.fn(),
+        onPatch: vi.fn(),
+      },
+    })
+    await fireEvent.click(screen.getByRole('button', { name: 'Mon' }))
+    await fireEvent.click(screen.getByRole('button', { name: /Advanced/i }))
+    await fireEvent.click(screen.getByRole('button', { name: /Use Common mode/i }))
+    expect(screen.getByRole('button', { name: 'Wed', pressed: true })).toBeTruthy()
+    expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Save' }).disabled).toBe(false)
+  })
+
   test('nth-weekday on a saved day-of-month series starts at 1st', async () => {
     render(RecurrenceEditor, {
       props: {
