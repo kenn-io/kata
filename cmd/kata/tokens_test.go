@@ -91,6 +91,7 @@ func TestTokensCreateCommand_WritesScopedTokenToOwnerOnlyFile(t *testing.T) {
 	assert.NotContains(t, out, plaintext)
 	assert.NotContains(t, out, "plaintext")
 	assert.Contains(t, out, "actor=worker-a")
+	assert.Contains(t, out, "access=write")
 	assert.Contains(t, out, "issue="+project.Name+"#"+root.ShortID)
 	assert.Contains(t, out, "token_file="+testenv.PhysicalPath(t, tokenFile))
 	if runtime.GOOS != "windows" {
@@ -154,9 +155,42 @@ func TestTokensCreateCommand_ScopedOutputNeverContainsPlaintext(t *testing.T) {
 			} else {
 				plain := "token_file=" + physicalPath
 				quoted := "token_file=" + strconv.Quote(physicalPath)
+				assert.Contains(t, out, "access=write")
 				assert.Truef(t, strings.Contains(out, plain) || strings.Contains(out, quoted),
 					"agent output %q contains neither %q nor %q", out, plain, quoted)
 			}
+		})
+	}
+}
+
+func TestTokensCreateCommand_ScopedReadOnlyShowsAccess(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		args []string
+	}{
+		{name: "text", args: nil},
+		{name: "agent", args: []string{"--agent"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			env := testenv.New(t, testenv.WithAuthToken("bootstrap-token"), testenv.WithRequireTokenIdentity())
+			project, err := env.DB.CreateProject(t.Context(), "example-project")
+			require.NoError(t, err)
+			root, _, err := env.DB.CreateIssue(t.Context(), db.CreateIssueParams{
+				ProjectID: project.ID, Title: "Delegated work", Author: "coordinator",
+			})
+			require.NoError(t, err)
+			tokenFile := privateTokenFilePath(t)
+
+			cmdArgs := append(tc.args, "tokens", "create",
+				"--issue", project.Name+"#"+root.ShortID,
+				"--actor", "viewer",
+				"--read-only",
+				"--expires-in", "1h",
+				"--token-file", tokenFile)
+			out := requireCmdOutput(t, env, cmdArgs...)
+			assert.Contains(t, out, "actor=viewer")
+			assert.Contains(t, out, "access=read")
+			assert.Contains(t, out, "issue="+project.Name+"#"+root.ShortID)
 		})
 	}
 }
