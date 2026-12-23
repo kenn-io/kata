@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"net/http"
 	"net/url"
 	"os"
 	"strconv"
@@ -434,6 +435,13 @@ func inspectDiagnosisProject(ctx context.Context, store db.Storage, result *daem
 	return true
 }
 
+func newDiagnosticAPIClient(base string, hc *http.Client) (*kataapi.Client, error) {
+	return kataapi.NewWithHTTPClient(base, hc, kataapi.WithRequestEditor(func(_ context.Context, req *http.Request) error {
+		client.SetRequestBudget(req, hc.Timeout)
+		return nil
+	}))
+}
+
 func probeDaemonSelection(
 	ctx context.Context, result daemonDiagnosis, selection client.DaemonSelection,
 ) (daemonDiagnosis, client.DaemonSelection, error) {
@@ -496,7 +504,7 @@ func probeDaemonSelection(
 	if err != nil {
 		return result, selection, err
 	}
-	apiClient, err := kataapi.NewWithHTTPClient(resolved.BaseURL, hc)
+	apiClient, err := newDiagnosticAPIClient(resolved.BaseURL, hc)
 	if err != nil {
 		return result, selection, err
 	}
@@ -525,7 +533,7 @@ func liveDaemonCapabilities(ctx context.Context, resolved client.ResolvedDaemon)
 	if err != nil {
 		return nil, ""
 	}
-	apiClient, err := kataapi.NewWithHTTPClient(resolved.BaseURL, hc)
+	apiClient, err := newDiagnosticAPIClient(resolved.BaseURL, hc)
 	if err != nil {
 		return nil, ""
 	}

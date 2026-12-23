@@ -18,6 +18,8 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/danielgtaylor/huma/v2"
+	"github.com/danielgtaylor/huma/v2/adapters/humago"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/api"
@@ -379,4 +381,81 @@ func TestRequestBudgetAccountsForTimeSpentInAuthMiddleware(t *testing.T) {
 		require.Equal(t, 4*time.Second, elapsed)
 		require.Equal(t, http.StatusServiceUnavailable, rec.Code, rec.Body.String())
 	})
+}
+
+type slowInstanceStore struct {
+	db.Storage
+	slowLeg string
+	ready   <-chan time.Time
+}
+
+func (s slowInstanceStore) InstanceUID() string { return "01ARZ3NDEKTSV4RRFFQ69G5FAV" }
+
+func (s slowInstanceStore) ResolveAPIToken(context.Context, string) (db.APIToken, error) {
+	return db.APIToken{Actor: "tester"}, nil
+}
+
+func (s slowInstanceStore) SchemaVersion(context.Context) (int, error) {
+	if s.slowLeg == "schema_version" {
+		<-s.ready
+	}
+	return 1, nil
+}
+
+func (s slowInstanceStore) ListFederationBindings(context.Context) ([]db.FederationBinding, error) {
+	if s.slowLeg == "federation_bindings" {
+		<-s.ready
+	}
+	return nil, nil
+}
+
+func TestInstanceBudgetLogsSlowRead(t *testing.T) {
+	for _, tc := range []struct {
+		name, leg, budget string
+		cancelEarly       bool
+		beforeHandler     time.Duration
+	}{
+		{name: "token_identity", leg: "token_identity", budget: "500"},
+		{name: "schema_version", leg: "schema_version", budget: "500"},
+		{name: "federation_bindings", leg: "federation_bindings", budget: "500"},
+		{name: "budget expires before slow read", leg: "schema_version", budget: "500", beforeHandler: 600 * time.Millisecond},
+		{name: "early cancel", leg: "token_identity", budget: "500", cancelEarly: true},
+		{name: "cancel without budget", leg: "token_identity", cancelEarly: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				var logs bytes.Buffer
+				var store db.Storage = slowInstanceStore{slowLeg: tc.leg, ready: time.After(time.Second)}
+				if tc.leg == "token_identity" {
+					store = &slowAuthTokenStore{Storage: store, delay: time.Second}
+				}
+				cfg := ServerConfig{DB: store, Logger: slog.New(slog.NewTextHandler(&logs, nil))}
+				mux := http.NewServeMux()
+				registerInstanceHandlers(humago.New(mux, huma.DefaultConfig("test", "1")), cfg)
+				req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/v1/instance", nil)
+				req.Header.Set(api.RequestTimeoutHeader, tc.budget)
+				rec := httptest.NewRecorder()
+				req.Header.Set("Authorization", "Bearer test-token")
+				if tc.cancelEarly {
+					ctx, cancel := context.WithCancel(req.Context())
+					defer cancel()
+					time.AfterFunc(200*time.Millisecond, cancel)
+					req = req.WithContext(ctx)
+				}
+				handler := requireBearer(authPolicy{RequireTokenIdentity: true}, cfg.DB)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					<-time.After(tc.beforeHandler)
+					mux.ServeHTTP(w, r)
+				}))
+				withRequestBudget(cfg, handler).ServeHTTP(rec, req)
+				if tc.cancelEarly {
+					require.Equal(t, api.StatusClientClosedRequest, rec.Code)
+					require.Contains(t, logs.String(), "request canceled before response")
+				} else {
+					require.Equal(t, http.StatusOK, rec.Code)
+					require.Contains(t, logs.String(), "request exceeded client budget")
+				}
+				require.Contains(t, logs.String(), "leg="+tc.leg)
+			})
+		})
+	}
 }

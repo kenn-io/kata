@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/kata/internal/daemonruntime"
 )
 
 func TestDiscoveryClosesUnixConnections(t *testing.T) {
@@ -117,4 +118,34 @@ func TestLocalHTTPClientSelectsTCPAddress(t *testing.T) {
 	tcpClient, tcpBase := LocalHTTPClient("127.0.0.1:7777")
 	require.Equal(t, "http://127.0.0.1:7777", tcpBase)
 	require.Nil(t, tcpClient.Transport)
+}
+
+func TestProbeRequestBudget(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		for _, tc := range []struct {
+			timeout, deadline time.Duration
+			want              string
+		}{
+			{time.Second, 0, "1000"},
+			{time.Second, 2 * time.Second, "1000"},
+			{time.Second, 500 * time.Millisecond, "500"},
+			{0, time.Microsecond, "1"},
+			{0, 0, ""},
+		} {
+			ctx := t.Context()
+			if tc.deadline > 0 {
+				var cancel context.CancelFunc
+				ctx, cancel = context.WithTimeout(ctx, tc.deadline)
+				defer cancel()
+			}
+			var got string
+			client := &http.Client{Timeout: tc.timeout, Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+				got = req.Header.Get(daemonruntime.RequestTimeoutHeader)
+				return nil, errors.New("probe stopped")
+			})}
+			_, err := Probe(ctx, client, "http://daemon.example")
+			require.ErrorContains(t, err, "probe stopped")
+			require.Equal(t, tc.want, got)
+		}
+	})
 }

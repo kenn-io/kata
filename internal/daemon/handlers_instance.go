@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"context"
+	"time"
 
 	"github.com/danielgtaylor/huma/v2"
 
@@ -9,6 +10,24 @@ import (
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/version"
 )
+
+const pathInstance = "/api/v1/instance"
+
+// setInstanceProgress records the read in progress. It keeps the read that was
+// active when the caller canceled or when the advertised budget expired.
+func setInstanceProgress(ctx context.Context, leg string) {
+	t := requestBudgetTrackerFromContext(ctx)
+	if t == nil || ctx.Err() != nil {
+		return
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	expired := t.clientBudget > 0 && time.Since(t.startedAt) >= t.clientBudget
+	if expired && t.leg != "" {
+		return
+	}
+	t.handler, t.leg = "instance", leg
+}
 
 // registerInstanceHandlers installs /api/v1/instance — the local kata
 // installation's stable identifier alongside the daemon's build version and
@@ -20,13 +39,14 @@ func registerInstanceHandlers(humaAPI huma.API, cfg ServerConfig) {
 	huma.Register(humaAPI, huma.Operation{
 		OperationID: "instance",
 		Method:      "GET",
-		Path:        "/api/v1/instance",
+		Path:        pathInstance,
 	}, func(ctx context.Context, _ *struct{}) (*api.InstanceResponse, error) {
 		uid := cfg.DB.InstanceUID()
 		if uid == "" {
 			return nil, api.NewError(503, "instance_uid_unset",
 				"meta.instance_uid not yet set", "", nil)
 		}
+		setInstanceProgress(ctx, "schema_version")
 		schema, err := cfg.DB.SchemaVersion(ctx)
 		if err != nil {
 			return nil, api.NewError(500, "schema_version_unavailable",
@@ -41,10 +61,12 @@ func registerInstanceHandlers(humaAPI huma.API, cfg ServerConfig) {
 		out.Body.ProvenanceProtocolVersion = 1
 		out.Body.EmbeddingArtifactProtocolVersion = 1
 		out.Body.WebUIContractVersion = api.UISnapshotContractVersion
+		setInstanceProgress(ctx, "federation_bindings")
 		policy, err := loadUIPolicy(ctx, cfg)
 		if err != nil {
 			return nil, internalAPIError(err)
 		}
+		setInstanceProgress(ctx, "")
 		out.Body.WebUICapabilities = policy.Capabilities
 		out.Body.IssueSubtreeTokens = true
 		out.Body.IssueStatusSync = true

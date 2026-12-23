@@ -13,6 +13,7 @@ import (
 	"strings"
 
 	"github.com/danielgtaylor/huma/v2"
+	"go.kenn.io/kata/internal/daemonruntime"
 )
 
 // ErrorBody is the inner payload of an error envelope.
@@ -52,10 +53,8 @@ const (
 	CodeServerBusy   = "server_busy"
 	CodeClaimPending = "claim_pending"
 
-	// RequestTimeoutHeader carries a non-streaming client's remaining request
-	// budget in milliseconds so daemon handlers that forward to upstream peers
-	// can return a diagnostic answer before the client gives up.
-	RequestTimeoutHeader = "X-Kata-Request-Timeout-Ms"
+	// RequestTimeoutHeader is shared with clients that must not link this package.
+	RequestTimeoutHeader = daemonruntime.RequestTimeoutHeader
 
 	// ClaimAttemptHeader carries an opaque spoke-generated attempt identifier on
 	// forwarded --if-unowned --ttl claims so the hub can distinguish a retry of
