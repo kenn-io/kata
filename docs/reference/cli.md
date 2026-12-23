@@ -161,10 +161,10 @@ Assistants without a shell can get the same managed text and a client-side edit
 plan from [`kata_skills` setup](mcp.md#install-mcp-only-instructions).
 
 If you are migrating from Beads and an existing `AGENTS.md` or real `CLAUDE.md`
-contains a Beads integration or Codex setup block, Kata leaves the original
-untouched and writes a `<file>.kata-proposed` copy. It removes both kinds of
-marked blocks and adds Kata guidance. If the copy still mentions `bd`, the
-terminal warning points to the lines to review before adopting it.
+has a Beads integration or Codex setup block, Kata leaves the original untouched
+and writes a `<file>.kata-proposed` sidecar with the Beads blocks removed and
+Kata guidance added. If the sidecar still mentions `bd`, Kata prints the line or
+range of lines to check. Review the sidecar before replacing the original file.
 
 Kata refuses a symlinked `AGENTS.md` before reading it; replace it with a
 regular file before using `--with-agents`. Kata skips a symlinked `CLAUDE.md`.

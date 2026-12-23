@@ -673,8 +673,9 @@ func emitHookWarnings(warnings []string) {
 }
 
 // warnBeadsConflict tells the user kata declined to edit a file in place
-// because it still carries a beads integration block, and points at the sidecar
-// proposal kata wrote instead. Suppressed in machine-output modes, matching
+// because it still carries a Beads block, and points at the sidecar proposal
+// kata wrote instead. If the proposal still mentions `bd`, it also gives the
+// first and last lines that do. Suppressed in machine-output modes, matching
 // warnGitignoreUpdate.
 func warnBeadsConflict(originalPath, sidecarPath, proposed string) {
 	if currentOutputMode() != outputHuman {
@@ -699,7 +700,7 @@ func warnBeadsConflict(originalPath, sidecarPath, proposed string) {
 		if last != first {
 			location = fmt.Sprintf("lines %d to %d", first, last)
 		}
-		fmt.Fprintf(os.Stderr, "      The copy still mentions `bd` on %s. Review those instructions before adopting it.\n", location)
+		fmt.Fprintf(os.Stderr, "      The copy still mentions `bd` on %s. Remove any outdated instructions before adopting it.\n", location)
 	}
 }
 
@@ -712,9 +713,9 @@ func beadsConflictMessage(cwd, originalPath, sidecarPath string) string {
 	sidecar := displayPath(cwd, sidecarPath)
 	original := displayPath(cwd, originalPath)
 	return fmt.Sprintf(
-		"kata: %s still contains a beads integration block; left it untouched.\n"+
-			"      Wrote a migrated copy to %s (marked Beads blocks removed, kata guidance added).\n"+
-			"      Review it, then `mv %s %s` to adopt — or delete it to keep the original.\n",
+		"kata: %s still contains a Beads block; left it untouched.\n"+
+			"      Wrote a migrated copy to %s (Beads blocks removed, kata guidance added).\n"+
+			"      Review it, then `mv %s %s` to adopt it, or delete it to keep the original.\n",
 		label, sidecar, shellQuote(sidecar), shellQuote(original))
 }
 
@@ -918,16 +919,16 @@ const (
 )
 
 // agentsProposalSuffix names the sidecar kata writes when it refuses to edit a
-// file in place because it still carries a beads integration block. The user
-// reviews it and moves it over the original when ready.
+// file in place because it still carries a Beads block. The user reviews it and
+// moves it over the original when ready.
 const agentsProposalSuffix = ".kata-proposed"
 
 // applyAgentGuidance is the entry point for `--with-agents`. It writes kata's
 // block into existing real agent guidance files (AGENTS.md and CLAUDE.md), or
 // creates AGENTS.md when neither exists. When migrating off beads, it sidesteps
-// a destructive edit: if a file still carries a beads integration block, kata
-// leaves it untouched and writes a <file>.kata-proposed copy (beads block
-// removed, kata block added) for the user to adopt or discard.
+// a destructive edit: if a file still carries a Beads integration or Codex setup
+// block, kata leaves it untouched and writes a <file>.kata-proposed copy (Beads
+// blocks removed, kata block added) for the user to adopt or discard.
 func applyAgentGuidance(dir, mode string) (bool, error) {
 	block, err := agentguide.ManagedBlock(mode)
 	if err != nil {
@@ -1026,9 +1027,9 @@ func ensureAgentsBlock(path, content string, exists bool, block string) (bool, e
 	return true, nil
 }
 
-// writeMigrationProposal writes a <path><suffix> copy of an existing file with
-// the beads block stripped and kata's block added, leaving the original
-// untouched.
+// writeMigrationProposal adds kata's block to content, which the caller has
+// already stripped of Beads blocks, and writes the result to <path><suffix>. It
+// leaves the original untouched and tells the user where the copy is.
 func writeMigrationProposal(path, content, block string) error {
 	proposed, err := agentguide.UpsertManagedBlock(content, block)
 	if err != nil {
@@ -1078,16 +1079,17 @@ func stripBeadsBlocks(content string) string {
 }
 
 func stripBeadsBlock(content, beginPrefix, endMarker string) string {
-	before, rest, found := strings.Cut(content, beginPrefix)
+	start := strings.Index(content, beginPrefix)
+	if start < 0 {
+		return content
+	}
+	before, after, found := strings.Cut(content[start:], endMarker)
 	if !found {
 		return content
 	}
-	_, after, found := strings.Cut(rest, endMarker)
-	if !found {
-		return content
-	}
-	prefix := strings.TrimRight(before, "\n")
-	suffix := strings.TrimLeft(after, "\n")
+	start += strings.LastIndex(before, beginPrefix)
+	prefix := strings.TrimRight(content[:start], "\n")
+	suffix := strings.TrimLeft(stripBeadsBlock(after, beginPrefix, endMarker), "\n")
 	switch {
 	case prefix == "":
 		return suffix

@@ -134,11 +134,11 @@ kata's section and leaves the rest of each file untouched. Because the flag is
 off by default, a plain `kata init` writes only `.kata.toml`.
 
 If `AGENTS.md` or a real, non-symlinked `CLAUDE.md` still has a Beads
-integration or Codex setup block, kata leaves the original untouched and writes a
-`<file>.kata-proposed` sidecar. It removes the marked Beads blocks and adds
-kata's block. Review any remaining `bd` instructions in the sidecar, then either
-move `<file>.kata-proposed` over the original to adopt it or delete it to keep
-the original. For safety, kata refuses a symlinked `AGENTS.md` before reading it. Replace it
+integration or Codex setup block, kata leaves the original untouched and writes
+a `<file>.kata-proposed` sidecar with the Beads blocks removed and kata's block
+added. If the sidecar still mentions `bd`, kata prints where. Review the sidecar,
+then either move it over the original to adopt it or delete it to keep the
+original. For safety, kata refuses a symlinked `AGENTS.md` before reading it. Replace it
 with a regular file before using `--with-agents`.
 
 ## Set up a hookless agent

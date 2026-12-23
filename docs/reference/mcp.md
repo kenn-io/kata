@@ -753,11 +753,15 @@ unrelated content. Malformed, reversed, orphaned, or duplicate markers require
 conflict resolution.
 
 The edit plan preserves file permissions, compares the preimage before
-writing, and checks readback afterward. Complete Beads integration blocks
-leave the original file untouched and write an exclusive-create
-`.kata-proposed` sidecar without overwriting existing sidecars. If the local
-editor cannot enforce those rules, the caller returns a proposal; receiving
-content alone is never reported as a successful file installation.
+writing, and checks readback afterward. If the local editor cannot enforce
+those rules, the caller returns a proposal; receiving content alone is never
+reported as a successful file installation.
+
+If a file has a complete Beads integration or Codex setup block, the caller
+leaves the original untouched and proposes a `<file>.kata-proposed` sidecar,
+never overwriting an existing one. The sidecar has every complete Beads block
+removed and Kata's block added. The caller tells you which of its lines still
+mention `bd`.
 
 For local CLI installation and switching back to CLI guidance, see
 [workspace initialization](cli.md#workspace-initialization).
