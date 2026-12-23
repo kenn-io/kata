@@ -212,11 +212,16 @@ func TestClientRunnerImportAndStateOnlyWriteback(t *testing.T) {
 	b := adapterBinding(t, store, statusConfig())
 	current := stateID
 	writes := 0
+	archived := false
 	version := "2026-01-02T00:00:00Z"
 	issue := func() map[string]any {
 		i := wireIssue()
 		i["state"] = map[string]any{"id": current}
 		i["updatedAt"] = version
+		if archived {
+			i["archivedAt"] = version
+			i["completedAt"] = version
+		}
 		return i
 	}
 	statusAPI := statusTransport(t, func(_ *http.Request, v map[string]any) (*http.Response, error) {
@@ -256,6 +261,25 @@ func TestClientRunnerImportAndStateOnlyWriteback(t *testing.T) {
 	require.Equal(t, stateID, current)
 	require.Equal(t, 2, writes)
 	require.Zero(t, pendingCount(t, store, b))
+
+	runner := NewRunner(RunnerConfig{Store: store, Fetcher: client})
+	_, _, _, err = store.CloseIssueWithEvents(ctx, local.ID, "done", "worker", "Completed mapped task", nil)
+	require.NoError(t, err)
+	require.Equal(t, 1, pendingCount(t, store, b))
+	archived, current, version = true, closedStateID, "2026-01-05T00:00:00Z"
+	_, err = runner.RunOnce(ctx, b.ID)
+	require.NoError(t, err)
+	require.Zero(t, pendingCount(t, store, b))
+	_, err = runner.RunOnce(ctx, b.ID)
+	require.NoError(t, err)
+
+	_, _, _, err = store.ReopenIssue(ctx, local.ID, "worker")
+	require.NoError(t, err)
+	result, err := runner.RunOnce(ctx, b.ID)
+	require.ErrorContains(t, err, "status change for "+local.ShortID+" not sent: linked Linear issue is archived; unarchive it in Linear to sync")
+	require.Contains(t, result.Status.LastError, local.ShortID)
+	require.Equal(t, 1, pendingCount(t, store, b))
+	require.Equal(t, 2, writes)
 }
 
 func TestClientRunnerImportsIssueComments(t *testing.T) {

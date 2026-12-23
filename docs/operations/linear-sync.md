@@ -198,6 +198,7 @@ working even when content reads fail. In one-way mode, status updates arrive
 with content imports and follow `--since`. Disabling sync pauses polling while
 keeping your mappings and pending intent, and re-enabling resumes it.
 
+An archived issue syncs without error when Kata has no change to send.
 If a Linear issue is archived, trashed, missing, or moved out of scope, Kata
 keeps its last imported local copy and blocks outbound updates until the issue
 is available in the same scope again. Kata never infers deletion, purges the
