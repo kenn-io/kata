@@ -1582,6 +1582,8 @@ type SearchRequest struct {
 // backend-native lexical relevance (higher = better match), the RRF fusion score (hybrid), or
 // cosine similarity (semantic). MatchedIn lists the contributing sources: FTS
 // column names for the lexical leg plus "semantic" when the vector leg matched.
+// A lexical hit that needs a close message ranks last with score 0 and lists
+// "close_message" in matched_in.
 type SearchHit struct {
 	WebURL    string    `json:"web_url,omitempty" doc:"Browser URL for this issue in the owning daemon."`
 	Issue     db.Issue  `json:"issue"`

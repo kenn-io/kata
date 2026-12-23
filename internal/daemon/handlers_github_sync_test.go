@@ -1034,3 +1034,33 @@ func TestGitHubSyncIntervalPresenceCompatibility(t *testing.T) {
 		})
 	}
 }
+
+func TestGitHubSyncReenablePreservesParentBackfill(t *testing.T) {
+	h := newGitHubSyncHandlerHarness(t)
+	endpoint := githubSyncEndpoint(h.project.ID, "enable")
+	request := map[string]any{"config": map[string]any{"owner": "example-owner", "repo": "example-repo"}}
+	resp, body := postJSON(t, h.server, endpoint, request)
+	require.Equal(t, http.StatusOK, resp.StatusCode, string(body))
+	resp, body = postJSON(t, h.server, githubSyncEndpoint(h.project.ID, "once"), map[string]any{})
+	require.Equal(t, http.StatusOK, resp.StatusCode, string(body))
+	before, err := h.store.IssueSyncBindingByProject(t.Context(), h.project.ID)
+	require.NoError(t, err)
+	require.NotNil(t, before.LastCursorAt)
+	cfg, err := githubsync.DecodeConfig(before.Config)
+	require.NoError(t, err)
+	completed, err := githubsync.EncodeConfig(cfg.WithParentLinksBackfilled())
+	require.NoError(t, err)
+	_, err = h.store.RefreshIssueSyncBinding(t.Context(), db.IssueSyncBindingUpdateParams{
+		BindingID: before.ID, DisplayName: before.DisplayName, Config: completed,
+	})
+	require.NoError(t, err)
+
+	request["interval_seconds"] = 120
+	resp, body = postJSON(t, h.server, endpoint, request)
+	require.Equal(t, http.StatusOK, resp.StatusCode, string(body))
+	after, err := h.store.IssueSyncBindingByProject(t.Context(), h.project.ID)
+	require.NoError(t, err)
+	assert.Equal(t, 120, after.IntervalSeconds)
+	assert.Equal(t, before.LastCursorAt, after.LastCursorAt)
+	assert.JSONEq(t, string(completed), string(after.Config))
+}

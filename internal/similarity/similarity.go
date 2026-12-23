@@ -228,6 +228,9 @@ func TitlePrefix(title string) string {
 
 // LookalikeQuery returns the issue text used to retrieve look-alike
 // candidates. Its title and body portions match the prefixes used by Score.
+// The title is searched in its composed form, the usual one for stored titles.
+// Adding the decomposed form would match unrelated Japanese words on SQLite,
+// which drops the voicing marks.
 func LookalikeQuery(title, body string) string {
-	return strings.TrimSpace(TitlePrefix(title) + " " + BodyPrefix(body))
+	return strings.TrimSpace(TitlePrefix(norm.NFC.String(title)) + " " + BodyPrefix(body))
 }

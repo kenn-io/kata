@@ -14,6 +14,7 @@ import (
 	"github.com/spf13/cobra"
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/shortid"
+	"go.kenn.io/kata/internal/teammate/selection"
 )
 
 // resolveIssueRefForCommand parses one positional issue-ref argument, resolves
@@ -68,7 +69,7 @@ func resolveIssueRefForCommandWithOptions(
 	if err != nil {
 		return nil, "", 0, resolvedIssueRef{}, err
 	}
-	return a.ctx, a.baseURL, pid, issue, nil
+	return selection.WithTranscriptProject(a.ctx, issue.ProjectName), a.baseURL, pid, issue, nil
 }
 
 func refError(err error) *cliError {
@@ -123,14 +124,11 @@ func resolveNumericRefProject(cmd *cobra.Command, a daemonAPI, ref string, inclu
 	if selector == "" {
 		return projectRef{}, false, nil
 	}
-	if _, err := strconv.ParseInt(selector, 10, 64); err != nil {
+	id, err := strconv.ParseInt(selector, 10, 64)
+	if err != nil {
 		return projectRef{}, false, nil
 	}
-	if includeArchived {
-		project, err := resolveProjectSelectorIncludingArchived(a, selector)
-		return project, true, err
-	}
-	project, err := resolveProjectSelector(a, selector)
+	project, err := resolveProjectByID(a, id, includeArchived)
 	return project, true, err
 }
 
@@ -158,7 +156,7 @@ func resolveProjectIDAndNameForRef(
 	if !errors.As(err, &cliErr) || cliErr.Kind != kindNotFound {
 		return 0, "", err
 	}
-	project, err := resolveProjectSelectorIncludingArchived(a, refProjectName)
+	project, err := resolveArchivedRefProject(a, refProjectName)
 	if err != nil {
 		return 0, "", err
 	}

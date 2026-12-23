@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"runtime"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -14,6 +15,8 @@ import (
 
 	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/recurrence/recurrenceclient"
+	"go.kenn.io/kata/internal/textsafe"
 )
 
 func newCloseCmd() *cobra.Command {
@@ -402,6 +405,17 @@ func runActionWithHeaders(
 				}
 			}
 		}
+		if result := response.JSON200; result != nil && result.Changed {
+			closed := result.Issue
+			if closed.RecurrenceID != nil && closed.ClosedReason != nil && *closed.ClosedReason != "done" {
+				// Best effort: a token that may not list recurrences still closes the issue.
+				if rec, err := recurrenceclient.Active(ctx, apiClient.Client, closed.ProjectID, closed.RecurrenceID); err == nil {
+					if hint, ok := recurrenceStoppedHint(cmd, raw, rec, closed); ok {
+						hints = append(hints, hint)
+					}
+				}
+			}
+		}
 	case "reopen":
 		var payload generated.ReopenIssueBody
 		if err := json.Unmarshal(encoded, &payload); err != nil {
@@ -464,6 +478,21 @@ func runActionWithHeaders(
 		ctx, client, baseURL, commentProjectID, commentIssueRef, actor, comment, handle, commentKey,
 	)
 	return finish(commentErr)
+}
+
+func recurrenceStoppedHint(cmd *cobra.Command, raw string, rec *recurrenceView, closed generated.Issue) (cliHint, bool) {
+	if rec == nil || !rec.Stopped(closed.UID, closed.Status, closed.ClosedReason) {
+		return cliHint{}, false
+	}
+	commands, err := retryCommandArgs(cmd, "reopen", nil, nil, []string{raw})
+	if err != nil {
+		return cliHint{}, false
+	}
+	command := commands.POSIX
+	if runtime.GOOS == "windows" {
+		command = commands.PowerShell
+	}
+	return cliHint{Code: "recurrence_stopped", Message: fmt.Sprintf("no next task was created for %s, because only closing as done continues the series. To resume it, run `%s`, then close the task with --done and evidence (such as --commit, --pr, or --reviewed) when the work is finished", textsafe.Line(*rec.NextOccurrenceKey), command)}, true
 }
 
 func parentReadyHint(ref string) cliHint {

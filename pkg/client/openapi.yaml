@@ -9605,6 +9605,9 @@ components:
         from_status:
           description: Current status of the from_issue_uid issue.
           type: string
+        from_title:
+          description: Current title of the from_issue_uid issue. Present only in selected.links.
+          type: string
         id:
           format: int64
           type: integer
@@ -9617,6 +9620,9 @@ components:
           type: string
         to_status:
           description: Current status of the to_issue_uid issue.
+          type: string
+        to_title:
+          description: Current title of the to_issue_uid issue. Present only in selected.links.
           type: string
         type:
           type: string
@@ -9865,7 +9871,7 @@ components:
       type: object
 info:
   title: kata
-  version: 0.153.0
+  version: 0.155.0
 openapi: 3.0.3
 paths:
   /api/v1/audit/closes:
@@ -10495,6 +10501,24 @@ paths:
     get:
       operationId: pollEvents
       parameters:
+        - description: Include event types starting with any of these literal, case-sensitive prefixes. Repeat for multiple prefixes.
+          explode: true
+          in: query
+          name: type
+          schema:
+            description: Include event types starting with any of these literal, case-sensitive prefixes. Repeat for multiple prefixes.
+            items:
+              type: string
+            type: array
+        - description: Exclude event types starting with any of these literal, case-sensitive prefixes. Exclusions win. Reset signals always pass.
+          explode: true
+          in: query
+          name: exclude_type
+          schema:
+            description: Exclude event types starting with any of these literal, case-sensitive prefixes. Exclusions win. Reset signals always pass.
+            items:
+              type: string
+            type: array
         - explode: false
           in: query
           name: after_id
@@ -10554,6 +10578,24 @@ paths:
           schema:
             format: int64
             type: integer
+        - description: Include event types starting with any of these literal, case-sensitive prefixes. Repeat for multiple prefixes.
+          explode: true
+          in: query
+          name: type
+          schema:
+            description: Include event types starting with any of these literal, case-sensitive prefixes. Repeat for multiple prefixes.
+            items:
+              type: string
+            type: array
+        - description: Exclude event types starting with any of these literal, case-sensitive prefixes. Exclusions win. Reset signals always pass.
+          explode: true
+          in: query
+          name: exclude_type
+          schema:
+            description: Exclude event types starting with any of these literal, case-sensitive prefixes. Exclusions win. Reset signals always pass.
+            items:
+              type: string
+            type: array
       responses:
         "200":
           content:
@@ -12984,6 +13026,24 @@ paths:
     get:
       operationId: pollProjectEvents
       parameters:
+        - description: Include event types starting with any of these literal, case-sensitive prefixes. Repeat for multiple prefixes.
+          explode: true
+          in: query
+          name: type
+          schema:
+            description: Include event types starting with any of these literal, case-sensitive prefixes. Repeat for multiple prefixes.
+            items:
+              type: string
+            type: array
+        - description: Exclude event types starting with any of these literal, case-sensitive prefixes. Exclusions win. Reset signals always pass.
+          explode: true
+          in: query
+          name: exclude_type
+          schema:
+            description: Exclude event types starting with any of these literal, case-sensitive prefixes. Exclusions win. Reset signals always pass.
+            items:
+              type: string
+            type: array
         - in: path
           name: project_id
           required: true

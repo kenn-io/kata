@@ -135,7 +135,7 @@ func TestPublishThenSyncForgetsUnavailableTasks(t *testing.T) {
 				IssueID: current.ID, FromProjectID: current.ProjectID, ToProjectID: destination.ID,
 				IfMatchRev: current.Revision, Actor: "worker",
 			})
-			require.NoError(t, err, "dropping the published revision must allow the native issue to move")
+			require.ErrorAs(t, err, new(*db.IssueMoveSyncError), "the mapping still belongs to the sync")
 		})
 	}
 }

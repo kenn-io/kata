@@ -64,13 +64,9 @@ const filterCeilingReason = "search filters exhausted the semantic candidate cei
 
 const scopedSemanticUnavailableReason = "semantic search is unavailable for issue-scoped credentials because the vector index cannot enforce the subtree candidate set"
 
-// knnDeepLimit is the candidate depth of the single retry the vector leg makes
-// when the first fetchCap-deep KNN batch comes back full but yields too few
-// in-project hits (the index is daemon-global, so another project's chunks
-// can crowd out the requested project). The vector layer also returns the
-// score of one candidate beyond this window as metadata: an exact-size corpus
-// or a probe below cosineFloor proves no relevant candidate was hidden by the
-// ceiling. Hydration still considers at most knnDeepLimit hits.
+// knnDeepLimit caps the single retry when too few issues qualify and
+// the next chunk scores at least cosineFloor. The extra probe beyond
+// this limit tells us whether filters may have hidden more matches.
 const knnDeepLimit = 1000
 
 // hybridSearch runs the lexical and (when applicable) vector legs and merges
@@ -110,8 +106,9 @@ func hybridSearch(ctx context.Context, store db.Storage, idx *vector.Index, emb 
 			c, e := store.SearchFTS(ctx, db.SearchFTSParams{
 				ProjectID: p.ProjectID, Query: p.Query, Limit: fetch, IncludeDeleted: p.IncludeDeleted,
 				Labels: p.Labels, ExcludeLabels: p.ExcludeLabels, Status: p.Status,
-				AllowedIssueIDs: p.AllowedIssueIDs,
-				IssueScope:      p.IssueScope,
+				CurrentProjectClosesOnly: hostAccessGoverns(ctx),
+				AllowedIssueIDs:          p.AllowedIssueIDs,
+				IssueScope:               p.IssueScope,
 			})
 			lexical = c
 			lexErrCh <- e
@@ -337,14 +334,8 @@ func searchVectorIndex(ctx context.Context, store db.Storage, idx *vector.Index,
 	if err != nil {
 		return nil, false, err
 	}
-	// Bounded depth retry: fetchCap returned hits or a raw probe beyond that
-	// window means more chunks may exist past the initial boundary. The probe
-	// matters on SQLite, where stale vectors consume raw KNN slots before the
-	// freshness join removes them. Coming up short after filtering means stale
-	// rows, another project's higher-scoring chunks, or non-matching status or labels may
-	// have crowded this project's candidates out. Re-query once at knnDeepLimit
-	// and redo the rollup + filter.
-	if len(out) < fetch && (len(hits) == fetchCap || window.HasProbe) {
+	// Retry deeper only if the next hit clears the score cutoff.
+	if len(out) < fetch && window.HasProbe && window.ProbeScore >= cosineFloor {
 		var boundedRelevant bool
 		if p.Status == "" && labels.empty() {
 			hits, err = idx.Query(ctx, key, query, knnDeepLimit)
@@ -389,7 +380,6 @@ func hydrateVectorHits(ctx context.Context, store db.Storage, hits []kitvec.Hit[
 		return nil, err
 	}
 	candidates := make([]db.SearchCandidate, 0, min(fetch, len(hits)))
-	var issueIDs []int64
 	var allowed map[int64]struct{}
 	if p.AllowedIssueIDs != nil {
 		allowed = make(map[int64]struct{}, len(p.AllowedIssueIDs))
@@ -397,57 +387,57 @@ func hydrateVectorHits(ctx context.Context, store db.Storage, hits []kitvec.Hit[
 			allowed[issueID] = struct{}{}
 		}
 	}
-	if !labels.empty() {
-		issueIDs = make([]int64, 0, min(fetch, len(hits)))
-	}
-	for _, h := range hits {
+	for i, h := range hits {
 		if h.Score < cosineFloor {
-			break // hits are sorted by score descending
-		}
-		iss, err := store.IssueByUID(ctx, h.Doc, db.IncludeDeletedNo)
-		if err != nil {
-			if errors.Is(err, db.ErrNotFound) {
-				continue // soft-deleted or purged since the last mirror refresh
-			}
-			return nil, err
-		}
-		if iss.ProjectID != p.ProjectID || (p.Status != "" && iss.Status != p.Status) {
-			continue
-		}
-		if allowed != nil {
-			if _, ok := allowed[iss.ID]; !ok {
-				continue
-			}
-		}
-		candidates = append(candidates, db.SearchCandidate{
-			Issue: iss, Score: float64(h.Score), MatchedIn: []string{"semantic"},
-		})
-		if labels.empty() {
-			if len(candidates) == fetch {
-				break
-			}
-			continue
-		}
-		issueIDs = append(issueIDs, iss.ID)
-	}
-	if labels.empty() || len(candidates) == 0 {
-		return candidates, nil
-	}
-	byIssue, err := store.LabelsByIssues(ctx, p.ProjectID, issueIDs)
-	if err != nil {
-		return nil, err
-	}
-	out := make([]db.SearchCandidate, 0, min(fetch, len(candidates)))
-	for _, candidate := range candidates {
-		if !labels.matches(byIssue[candidate.Issue.ID]) {
-			continue
-		}
-		out = append(out, candidate)
-		if len(out) == fetch {
+			hits = hits[:i]
 			break
 		}
 	}
-	return out, nil
+	for batch := range slices.Chunk(hits, fetch) {
+		uids := make([]string, len(batch))
+		for i, h := range batch {
+			uids[i] = h.Doc
+		}
+		issues, err := store.IssuesByUIDs(ctx, uids, db.IncludeDeletedNo)
+		if err != nil {
+			return nil, err
+		}
+		var issueIDs []int64
+		for _, h := range batch {
+			iss, ok := issues[h.Doc]
+			if !ok || iss.ProjectID != p.ProjectID || (p.Status != "" && iss.Status != p.Status) {
+				delete(issues, h.Doc)
+				continue
+			}
+			if allowed != nil {
+				if _, ok := allowed[iss.ID]; !ok {
+					delete(issues, h.Doc)
+					continue
+				}
+			}
+			if !labels.empty() {
+				issueIDs = append(issueIDs, iss.ID)
+			}
+		}
+		byIssue, err := store.LabelsByIssues(ctx, p.ProjectID, issueIDs)
+		if err != nil {
+			return nil, err
+		}
+		// Walk the ranked hits, not the map, to preserve score ties.
+		for _, h := range batch {
+			iss, ok := issues[h.Doc]
+			if !ok || !labels.matches(byIssue[iss.ID]) {
+				continue
+			}
+			candidates = append(candidates, db.SearchCandidate{
+				Issue: iss, Score: float64(h.Score), MatchedIn: []string{"semantic"},
+			})
+			if len(candidates) == fetch {
+				return candidates, nil
+			}
+		}
+	}
+	return candidates, nil
 }
 
 // labelFilter is a request's label predicates in the canonical lowercase form

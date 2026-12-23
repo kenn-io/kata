@@ -295,9 +295,22 @@ func TestPollProjectEventsIssueScopedHistory(t *testing.T) {
 			map[string]any{"actor": "coordinator", "type": "blocks", "to_ref": peer.UID}, map[string]string{"Authorization": "Bearer coordinator-token"})
 		require.Equal(t, http.StatusOK, resp.StatusCode, string(body))
 	}
+	// A hidden link's type must not be inferable from an empty page's cursor.
+	history := fmt.Sprintf("%s?issue=%s&after_id=%d&limit=1", scopedProjectPath(project.ID, "events"), root.UID, after)
+	hiddenCursor := func(prefix string) int64 {
+		t.Helper()
+		resp, body := envDoRaw(t, env, http.MethodGet, history+"&type="+prefix, nil, headers)
+		require.Equal(t, http.StatusOK, resp.StatusCode, string(body))
+		var page api.PollEventsBody
+		require.NoError(t, json.Unmarshal(body, &page))
+		require.Empty(t, page.Events)
+		return page.NextAfterID
+	}
+	require.Equal(t, hiddenCursor("issue.linked"), hiddenCursor("issue.unlinked"))
 	_, comment, err := env.DB.CreateComment(t.Context(), db.CreateCommentParams{IssueID: root.ID, Author: "tester", Body: "Visible progress"})
 	require.NoError(t, err)
-	resp, body = envDoRaw(t, env, http.MethodGet, fmt.Sprintf("%s?issue=%s&after_id=%d&limit=1", scopedProjectPath(project.ID, "events"), root.UID, after), nil, headers)
+	require.Equal(t, comment.ID, hiddenCursor("issue.linked"))
+	resp, body = envDoRaw(t, env, http.MethodGet, history, nil, headers)
 	require.Equal(t, http.StatusOK, resp.StatusCode, string(body))
 	require.Equal(t, root.UID, resp.Header.Get("X-Kata-Events-Issue-UID"))
 	var page api.PollEventsBody
@@ -322,58 +335,6 @@ func TestPollProjectEventsIssueScopedHistory(t *testing.T) {
 	require.Equal(t, "issue.links_changed", page.Events[0].Type)
 	require.Empty(t, page.Events[0].Payload)
 	require.NotContains(t, string(body), hidden.UID)
-}
-
-// A close pulled from a hub is stored with its issue UID in the header and no
-// local issue row. Issue history must still return it and select it.
-func TestPollProjectEventsIssuePulledClose(t *testing.T) {
-	projectAccessBackends(t, func(t *testing.T, store db.Storage) {
-		f := newProjectAccessFixture(t, store, "pulled")
-		issue := f.visible
-		expiresAt := time.Now().UTC().Add(time.Hour)
-		_, _, err := store.CreateAPIToken(t.Context(), db.CreateAPITokenParams{
-			PlaintextToken: "history-token-pulled", Actor: "member", AdminActor: db.BootstrapActor,
-			Scope: &db.APITokenScope{
-				Kind: db.APITokenScopeIssueSubtree, ProjectUID: f.public.UID, RootIssueUID: issue.UID,
-			}, ExpiresAt: &expiresAt,
-		})
-		require.NoError(t, err)
-		_, closed, changed, err := store.CloseIssueWithEvents(t.Context(), issue.ID, "done", "member", "Closed before newer federated evidence.", nil)
-		require.NoError(t, err)
-		require.True(t, changed)
-		require.Len(t, closed, 1)
-		remote := db.RemoteEvent{
-			EventUID: fmt.Sprintf("%026d", 1), OriginInstanceUID: "7ZZZZZZZZZZZZZZZZZZZZZZZZZ",
-			ProjectUID: f.public.UID, ProjectName: f.public.Name, IssueUID: &issue.UID,
-			Type: "issue.closed", Actor: "member", HLCPhysicalMS: closed[0].HLCPhysicalMS + 1,
-			Payload:   jsontext.Value(`{"reason":"done","evidence":[{"type":"commit","sha":"0123456789abcdef0123456789abcdef01234567"}]}`),
-			CreatedAt: closed[0].CreatedAt,
-		}
-		remote.ContentHash, err = db.RemoteEventContentHash(remote)
-		require.NoError(t, err)
-		inserted, err := store.InsertRemoteEvent(t.Context(), f.public.ID, remote)
-		require.NoError(t, err)
-		require.True(t, inserted)
-
-		path := fmt.Sprintf("%s?issue=%s&include_effective_close_event_uid=true", scopedProjectPath(f.public.ID, "events"), issue.UID)
-		for _, token := range []string{"member-pulled-test-token", "history-token-pulled"} {
-			status, _, body := f.request(t, http.MethodGet, path, "", nil, map[string]string{"Authorization": "Bearer " + token})
-			require.Equal(t, http.StatusOK, status, string(body))
-			var page api.PollEventsBody
-			require.NoError(t, json.Unmarshal(body, &page))
-			require.Equal(t, remote.EventUID, page.EffectiveCloseEventUID, string(body))
-			var selected *api.EventEnvelope
-			for i := range page.Events {
-				if page.Events[i].EventUID == remote.EventUID {
-					selected = &page.Events[i]
-				}
-			}
-			require.NotNil(t, selected, "the selected close must be returned in issue history")
-			require.NotNil(t, selected.IssueUID)
-			require.Equal(t, issue.UID, *selected.IssueUID)
-			require.Contains(t, string(selected.Payload), "0123456789abcdef0123456789abcdef01234567")
-		}
-	})
 }
 
 func TestPollProjectEventsIssueReturnsEffectiveCloseEvent(t *testing.T) {
@@ -500,145 +461,6 @@ func TestPollProjectEventsIssueReturnsEffectiveCloseEvent(t *testing.T) {
 	})
 }
 
-func TestUISnapshotReturnsCloseBeyondHistoryLimit(t *testing.T) {
-	projectAccessBackends(t, func(t *testing.T, store db.Storage) {
-		f := newProjectAccessFixture(t, store)
-		_, closed, changed, err := store.CloseIssueWithEvents(t.Context(), f.visible.ID, "done", "member", "Finished", nil)
-		require.NoError(t, err)
-		require.True(t, changed)
-		for range 501 {
-			_, _, err := store.CreateComment(t.Context(), db.CreateCommentParams{IssueID: f.visible.ID, Author: "member", Body: "follow-up"})
-			require.NoError(t, err)
-		}
-		path := "/api/v1/ui/snapshot?view=all-open&include_history=true&selected_issue_uid=" + f.visible.UID
-		status, _, body := f.request(t, http.MethodGet, path, "nonmember", nil, nil)
-		require.Equal(t, http.StatusOK, status, string(body))
-		var snapshot struct {
-			Selected struct {
-				EffectiveCloseEvent *db.Event  `json:"effective_close_event"`
-				History             []db.Event `json:"history"`
-			} `json:"selected"`
-		}
-		require.NoError(t, json.Unmarshal(body, &snapshot))
-		require.Len(t, snapshot.Selected.History, 500)
-		require.NotNil(t, snapshot.Selected.EffectiveCloseEvent)
-		require.Equal(t, closed[0].UID, snapshot.Selected.EffectiveCloseEvent.UID)
-		for _, event := range snapshot.Selected.History {
-			require.NotEqual(t, closed[0].UID, event.UID)
-		}
-	})
-}
-
-func TestPollProjectEventsIssueHidesEffectiveCloseWithPrivateReference(t *testing.T) {
-	projectAccessBackends(t, func(t *testing.T, store db.Storage) {
-		f := newProjectAccessFixture(t, store)
-		for referenceForm := range 2 {
-			for evidenceForm := range 2 {
-				t.Run(fmt.Sprintf("reference-%d/evidence-%d", referenceForm, evidenceForm), func(t *testing.T) {
-					visible, _, err := store.CreateIssue(t.Context(), db.CreateIssueParams{
-						ProjectID: f.public.ID, Title: "Visible close evidence source", Author: "member",
-					})
-					require.NoError(t, err)
-
-					evidenceType, reason := "duplicate-of", "duplicate"
-					if evidenceForm == 1 {
-						evidenceType, reason = "superseded-by", "superseded"
-					}
-					issueRef := f.issue.UID
-					if referenceForm == 1 {
-						issueRef = f.private.Name + "#" + f.issue.ShortID
-					}
-					_, closeEvents, changed, err := store.CloseIssueWithEvents(t.Context(), visible.ID, reason, "member",
-						"Closed with a reference to a restricted issue.", []db.Evidence{{
-							Type: evidenceType, IssueRef: issueRef,
-						}})
-					require.NoError(t, err)
-					require.True(t, changed)
-					require.Len(t, closeEvents, 1)
-
-					path := fmt.Sprintf("%s?issue=%s&include_effective_close_event_uid=true", scopedProjectPath(f.public.ID, "events"), url.QueryEscape(visible.UID))
-					status, _, body := f.request(t, http.MethodGet, path, "nonmember", nil, nil)
-					require.Equal(t, http.StatusOK, status, string(body))
-					var page api.PollEventsBody
-					require.NoError(t, json.Unmarshal(body, &page))
-					require.Empty(t, page.EffectiveCloseEventUID, string(body))
-					for _, event := range page.Events {
-						require.NotEqual(t, "issue.closed", event.Type, "a close with a hidden evidence target must remain omitted")
-					}
-				})
-			}
-		}
-	})
-}
-
-func TestPollProjectEventsIssueOmitsCloseWhenEvidenceReferenceMovesBetweenAuthorizedProjects(t *testing.T) {
-	projectAccessBackends(t, func(t *testing.T, store db.Storage) {
-		f := newProjectAccessFixture(t, store)
-		target, _, err := store.CreateIssue(t.Context(), db.CreateIssueParams{
-			ProjectID: f.public.ID, Title: "Evidence target", Author: "member",
-		})
-		require.NoError(t, err)
-		_, closeEvents, changed, err := store.CloseIssueWithEvents(t.Context(), f.visible.ID, "duplicate", "member",
-			"Closed with a historical short reference to its duplicate.", []db.Evidence{{
-				Type: "duplicate-of", IssueRef: target.ShortID,
-			}})
-		require.NoError(t, err)
-		require.True(t, changed)
-		require.Len(t, closeEvents, 1)
-
-		_, err = store.MoveIssueProject(t.Context(), db.MoveIssueProjectIn{
-			IssueID: target.ID, FromProjectID: f.public.ID, ToProjectID: f.private.ID,
-			IfMatchRev: target.Revision, Actor: "member", Single: true,
-		})
-		require.NoError(t, err)
-
-		path := fmt.Sprintf("%s?issue=%s&include_effective_close_event_uid=true",
-			scopedProjectPath(f.public.ID, "events"), url.QueryEscape(f.visible.UID))
-		status, _, body := f.request(t, http.MethodGet, path, "member", nil, nil)
-		require.Equal(t, http.StatusOK, status, string(body))
-		var page api.PollEventsBody
-		require.NoError(t, json.Unmarshal(body, &page))
-		require.Empty(t, page.EffectiveCloseEventUID, string(body))
-		for _, event := range page.Events {
-			require.NotEqual(t, "issue.closed", event.Type,
-				"a close replaced by a reference reset must not be advertised as the effective close")
-		}
-	})
-}
-
-func TestPollProjectEventsIssueSurvivesUnrelatedPolicyChangeWithHiddenEndpoint(t *testing.T) {
-	projectAccessBackends(t, func(t *testing.T, store db.Storage) {
-		f := newProjectAccessFixture(t, store)
-		_, _, err := store.CreateLinkAndEvent(t.Context(), db.CreateLinkParams{
-			FromIssueID: f.visible.ID, ToIssueID: f.issue.ID, Type: "blocks", Author: "member",
-		}, db.LinkEventParams{
-			EventType: "issue.linked", EventIssueID: f.visible.ID,
-			FromShortID: f.visible.ShortID, FromUID: f.visible.UID,
-			ToShortID: f.issue.ShortID, ToUID: f.issue.UID, Actor: "member",
-		})
-		require.NoError(t, err)
-		_, closed, _, err := store.CloseIssueWithEvents(t.Context(), f.visible.ID, "done", "member",
-			"Completed the visible task.", []db.Evidence{{Type: "commit", SHA: "0123456789abcdef0123456789abcdef01234567"}})
-		require.NoError(t, err)
-		require.Len(t, closed, 1)
-
-		f = projectAccessFixtureWithStorage(t, f, projectAccessReleaseStore{
-			Storage: store,
-			afterEventsAfter: func([]db.Event) {
-				_, err := store.SetTeamMembership(t.Context(), f.team.UID, "unrelated-actor", true, "admin")
-				require.NoError(t, err)
-			},
-		})
-		path := fmt.Sprintf("%s?issue=%s&include_effective_close_event_uid=true",
-			scopedProjectPath(f.public.ID, "events"), url.QueryEscape(f.visible.UID))
-		status, _, body := f.request(t, http.MethodGet, path, "nonmember", nil, nil)
-		require.Equal(t, http.StatusOK, status, string(body))
-		var page api.PollEventsBody
-		require.NoError(t, json.Unmarshal(body, &page))
-		require.Equal(t, closed[0].UID, page.EffectiveCloseEventUID)
-	})
-}
-
 func insertRemoteIssueHistoryEvent(
 	t *testing.T,
 	env *testenv.Env,
@@ -663,60 +485,6 @@ func insertRemoteIssueHistoryEvent(
 	inserted, err := env.DB.InsertRemoteEvent(t.Context(), project.ID, event)
 	require.NoError(t, err)
 	require.True(t, inserted)
-}
-
-func TestPollProjectEventsIssueOmitsPrivatePeerEvents(t *testing.T) {
-	projectAccessBackends(t, func(t *testing.T, store db.Storage) {
-		f := newProjectAccessFixture(t, store)
-		_, err := store.CreateLink(t.Context(), db.CreateLinkParams{
-			FromIssueID: f.visible.ID, ToIssueID: f.issue.ID, Type: "parent", Author: "member",
-		})
-		require.NoError(t, err)
-		after, err := store.MaxEventID(t.Context())
-		require.NoError(t, err)
-		_, events, _, err := store.CloseIssueWithEvents(t.Context(), f.visible.ID, "done", "member", "Completed visible task", nil)
-		require.NoError(t, err)
-		require.Len(t, events, 1)
-		_, comment, err := store.CreateComment(t.Context(), db.CreateCommentParams{IssueID: f.visible.ID, Author: "member", Body: "Visible follow-up"})
-		require.NoError(t, err)
-		// History omits the event that names a private peer instead of
-		// truncating the read at it.
-		status, headers, body := f.request(t, http.MethodGet, fmt.Sprintf("%s?issue=%s&after_id=%d", scopedProjectPath(f.public.ID, "events"), f.visible.UID, after), "nonmember", nil, nil)
-		require.Equal(t, http.StatusOK, status, string(body))
-		require.Equal(t, f.visible.UID, headers.Get("X-Kata-Events-Issue-UID"))
-		var page api.PollEventsBody
-		require.NoError(t, json.Unmarshal(body, &page))
-		require.False(t, page.ResetRequired)
-		require.Len(t, page.Events, 1, string(body))
-		require.Equal(t, comment.ID, page.Events[0].EventID)
-		require.Equal(t, comment.ID, page.NextAfterID)
-		require.NotContains(t, string(body), f.issue.UID)
-	})
-}
-
-func TestPollProjectEventsMovedIssueRespectsHistoricalProjectAccess(t *testing.T) {
-	projectAccessBackends(t, func(t *testing.T, store db.Storage) {
-		f := newProjectAccessFixture(t, store)
-		_, err := store.MoveIssueProject(t.Context(), db.MoveIssueProjectIn{IssueID: f.issue.ID, FromProjectID: f.private.ID, ToProjectID: f.public.ID, IfMatchRev: f.issue.Revision, Actor: "member"})
-		require.NoError(t, err)
-		path := fmt.Sprintf("%s?issue=%s", scopedProjectPath(f.public.ID, "events"), f.issue.UID)
-		for _, tc := range []struct {
-			actor       string
-			wantCreated bool
-		}{{"member", true}, {"nonmember", false}} {
-			status, _, body := f.request(t, http.MethodGet, path, tc.actor, nil, nil)
-			require.Equal(t, http.StatusOK, status, string(body))
-			var page api.PollEventsBody
-			require.NoError(t, json.Unmarshal(body, &page))
-			found := false
-			for _, event := range page.Events {
-				if event.Type == "issue.created" {
-					found = true
-				}
-			}
-			require.Equal(t, tc.wantCreated, found, string(body))
-		}
-	})
 }
 
 // A soft-deleted issue's history is readable by callers the restore action

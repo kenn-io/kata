@@ -6,10 +6,12 @@ package api //nolint:revive // package name "api" is fixed by Plan 1 §4 wire-ty
 
 import (
 	"encoding/json/jsontext"
+	"net/url"
 	"reflect"
 	"time"
 
 	"github.com/danielgtaylor/huma/v2"
+	"go.kenn.io/kata/internal/db"
 )
 
 // OptionalInt is a Huma-compatible query param wrapper for optional integers.
@@ -75,11 +77,38 @@ type EventReset struct {
 	ResetAfterID int64 `json:"reset_after_id"` // minimum safe resume cursor.
 }
 
+// EventTypeQuery is shared by project and global polls and the SSE stream.
+type EventTypeQuery struct {
+	Values       url.Values // The stream also checks cursor and project parameter presence.
+	Types        []string   `query:"type,explode" doc:"Include event types starting with any of these literal, case-sensitive prefixes. Repeat for multiple prefixes."`
+	ExcludeTypes []string   `query:"exclude_type,explode" doc:"Exclude event types starting with any of these literal, case-sensitive prefixes. Exclusions win. Reset signals always pass."`
+}
+
+// Resolve reads all repeated values, including blanks skipped by Huma.
+func (in *EventTypeQuery) Resolve(ctx huma.Context) []error {
+	q, err := cronQueryValues(ctx)
+	if err != nil {
+		return []error{err}
+	}
+	in.Values = q
+	in.Types, in.ExcludeTypes = q["type"], q["exclude_type"]
+	if !in.TypeFilter().Valid() {
+		return []error{NewError(400, "validation", "type and exclude_type require nonempty text prefixes", "", nil)}
+	}
+	return nil
+}
+
+// TypeFilter returns the selection for a durable event read.
+func (in EventTypeQuery) TypeFilter() db.EventTypeFilter {
+	return db.EventTypeFilter{Prefixes: in.Types, ExcludePrefixes: in.ExcludeTypes}
+}
+
 // PollEventsRequest is GET /api/v1/projects/{project_id}/events (per-project).
 // AfterID is exclusive; the response's NextAfterID is the cursor the client
 // should pass on the next request. Limit defaults to 100 and is clamped to
 // 1000 server-side; explicit zero or negative Limit returns 400 validation.
 type PollEventsRequest struct {
+	EventTypeQuery
 	ProjectID                     int64       `path:"project_id"`
 	Issue                         string      `query:"issue,omitempty" doc:"Filter subject history by issue short ID, qualified ref, or UID."`
 	AfterID                       int64       `query:"after_id,omitempty"`
@@ -92,6 +121,7 @@ type PollEventsRequest struct {
 // as PollEventsRequest but without the path-level project_id, which Huma
 // marks required and would reject requests to the global endpoint.
 type PollEventsGlobalRequest struct {
+	EventTypeQuery
 	AfterID int64       `query:"after_id,omitempty"`
 	Limit   OptionalInt `query:"limit,omitempty"`
 }
@@ -101,7 +131,7 @@ type PollEventsBody struct {
 	ResetRequired          bool            `json:"reset_required"`
 	ResetAfterID           int64           `json:"reset_after_id,omitzero"`
 	Events                 []EventEnvelope `json:"events"`        // always non-nil; empty array on no rows
-	NextAfterID            int64           `json:"next_after_id"` // = max events.id in response, after_id if empty, or ResetAfterID on reset
+	NextAfterID            int64           `json:"next_after_id"` // Resume after the last scanned event, or ResetAfterID on reset.
 	EffectiveCloseEventUID string          `json:"effective_close_event_uid,omitempty"`
 }
 

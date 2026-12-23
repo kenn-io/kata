@@ -157,7 +157,7 @@ func registerActionsHandlers(humaAPI huma.API, cfg ServerConfig) {
 		// which issue the evidence names.
 		dbEvidence, err := resolveEvidenceTargets(ctx, cfg.DB, in.ProjectID, issue, in.Body.Evidence)
 		if err != nil {
-			return nil, api.NewError(400, "validation", err.Error(), "", nil)
+			return nil, err
 		}
 		verificationFenceID, err := checkCloseVerification(ctx, cfg, issue, in.Body, dbEvidence)
 		if err != nil {
@@ -695,9 +695,6 @@ func closeIdempotencyFingerprint(
 // being closed. Bare refs resolve in the request project, while qualified
 // refs and ULIDs may name an issue in another project. The pure validator
 // checks the ref shape; this check needs the database.
-//
-// Errors are plain so the caller can wrap them in the 400 validation
-// envelope alongside the other shape-check errors.
 func resolveEvidenceTargets(
 	ctx context.Context, store db.Storage,
 	projectID int64, closing db.Issue, evidence []api.Evidence,
@@ -717,12 +714,19 @@ func resolveEvidenceTargets(
 			_, err = activeProjectByID(ctx, store, target.ProjectID)
 		}
 		if err != nil || authorizeIssueScopedIssue(ctx, store, target) != nil {
-			return nil, fmt.Errorf("evidence[%d] %s target %q does not exist or is unavailable",
-				i, e.Type, e.IssueRef)
+			return nil, api.NewError(400, "validation", fmt.Sprintf("evidence[%d] %s target %q does not exist or is unavailable",
+				i, e.Type, e.IssueRef), "", nil)
 		}
 		if target.ID == closing.ID {
-			return nil, fmt.Errorf("evidence[%d] %s cannot reference the issue being closed (%s)",
-				i, e.Type, closing.ShortID)
+			return nil, api.NewError(400, "validation", fmt.Sprintf("evidence[%d] %s cannot reference the issue being closed (%s)",
+				i, e.Type, closing.ShortID), "", nil)
+		}
+		refusal, err := checkSuccessorLoop(ctx, store, closing, target)
+		if err != nil {
+			return nil, internalAPIError(err)
+		}
+		if refusal != "" {
+			return nil, api.NewError(400, "validation", fmt.Sprintf("evidence[%d] %s: %s", i, e.Type, refusal), "", nil)
 		}
 		// The event belongs to the issue's current project. Retain the target
 		// identity resolved in the request project, independent of later moves.

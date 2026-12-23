@@ -1,7 +1,7 @@
 ---
 title: Web UI
 description: Browse and manage Kata projects and issues in the daemon-served browser application.
-last_edited: 2026-12-17
+last_edited: 2026-12-22
 ---
 
 # Web UI
@@ -108,7 +108,8 @@ The sidebar lists **Inbox**, **Needs attention**, **Scheduled**, **Delegated**, 
   to create a daemon project without changing any workspace files. In a direct
   local session, select **Add repository** to link a checkout to a project.
 - **Settings** shows category pills across the top for **General** (theme, and
-  default time zone on a local daemon), **Search by meaning**, **Backups** (on a
+  default time zone on a local daemon), **Search by meaning** (turn on or off;
+  see [Semantic search](semantic-search.md#enabling-it)), **Backups** (on a
   local daemon), **Attachments** (on a local daemon, to
   [connect Docbank](attachments.md#connect-from-the-web-ui)), and **Access**
   (for administrators). It opens on **Search by meaning**. Sections use
@@ -160,6 +161,12 @@ remove individually. Project lists already have a fixed project, so their
 Filter menu omits Project. The **Display** menu controls which columns appear
 and whether an issue opens beside or below the list. Collection, scope, filter,
 and selected-issue state stays in the URL, so you can bookmark the current view.
+
+Search lists tasks that have every word you type in the title, description,
+short ID, or comments, in any order and in capital or small letters. You may
+need to type a Greek word ending in sigma in the same case as the task's text.
+On PostgreSQL, ignoring case for non-English letters needs a database with a
+UTF-8 locale.
 
 With **Search by meaning** on, when the words you type in this computer's
 browser match no task, the search box lists tasks that match what you describe,
@@ -311,6 +318,11 @@ linked issue references open the referenced issue. The panel also supports:
 
 The project header lists its repeating tasks. Open the count to edit a rule or
 select **Stop repeating**. Tasks the rule already created stay in the project.
+
+Kata creates the next task only when you complete the latest one as **Done**.
+If you choose another reason, such as **Won't do**, no next task appears, and
+**Repeats** on that task says the series has stopped. To continue, reopen the
+task and complete it as **Done**.
 
 When a close saves a
 [closing-session reference](../reference/configuration.md#closing-session-transcripts),

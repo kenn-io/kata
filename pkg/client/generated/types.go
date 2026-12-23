@@ -10355,15 +10355,21 @@ type UILink struct {
 	FromQualifiedID string    `json:"from_qualified_id" validate:"required"`
 
 	// FromStatus Current status of the from_issue_uid issue.
-	FromStatus    string `json:"from_status" validate:"required"`
-	ID            int64  `json:"id"`
-	ToIssueID     int64  `json:"to_issue_id"`
-	ToIssueUID    string `json:"to_issue_uid" validate:"required"`
-	ToQualifiedID string `json:"to_qualified_id" validate:"required"`
+	FromStatus string `json:"from_status" validate:"required"`
+
+	// FromTitle Current title of the from_issue_uid issue. Present only in selected.links.
+	FromTitle     *string `json:"from_title,omitempty"`
+	ID            int64   `json:"id"`
+	ToIssueID     int64   `json:"to_issue_id"`
+	ToIssueUID    string  `json:"to_issue_uid" validate:"required"`
+	ToQualifiedID string  `json:"to_qualified_id" validate:"required"`
 
 	// ToStatus Current status of the to_issue_uid issue.
 	ToStatus string `json:"to_status" validate:"required"`
-	Type     string `json:"type" validate:"required"`
+
+	// ToTitle Current title of the to_issue_uid issue. Present only in selected.links.
+	ToTitle *string `json:"to_title,omitempty"`
+	Type    string  `json:"type" validate:"required"`
 }
 
 func (u UILink) Validate() error {

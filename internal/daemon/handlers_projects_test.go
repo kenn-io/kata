@@ -14,6 +14,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/cron"
 	"go.kenn.io/kata/internal/daemon"
@@ -192,6 +193,34 @@ func TestProjectMutations_RequireAttributedActor(t *testing.T) {
 			assert.Contains(t, string(raw), "actor is required")
 		})
 	}
+}
+
+func TestResolveProject_InsecureReadonly(t *testing.T) {
+	env := testenv.New(t, testenv.WithInsecureReadonly())
+	project, err := env.DB.CreateProject(t.Context(), "target")
+	require.NoError(t, err)
+
+	const path = "/api/v1/projects/resolve"
+	registered, err := env.DB.AttachAlias(t.Context(), project.ID, "github.com/example/target", "git")
+	require.NoError(t, err)
+
+	for _, body := range []map[string]any{
+		{"name": "target"},
+		{"name": "target", "alias": map[string]any{"identity": "github.com/example/new", "kind": "git"}},
+		{"alias": map[string]any{"identity": registered.AliasIdentity, "kind": registered.AliasKind}},
+	} {
+		var resolved api.ProjectResolveBody
+		envPostJSON(t, env, path, body, &resolved)
+		assert.Equal(t, project.ID, resolved.Project.ID)
+	}
+
+	aliases, err := env.DB.ProjectAliases(t.Context(), project.ID)
+	require.NoError(t, err)
+	require.Len(t, aliases, 1)
+	assert.Equal(t, registered.ID, aliases[0].ID)
+
+	resp, bs := envDoRaw(t, env, http.MethodPost, path, map[string]any{"start_path": t.TempDir()}, nil)
+	assertAPIError(t, resp.StatusCode, bs, http.StatusUnauthorized, "auth_required")
 }
 
 func TestResolveProject_IdentityModeBootstrapCanResolveWithoutMutatingAliases(t *testing.T) {
@@ -418,12 +447,12 @@ func TestResolve_NotInitializedHint(t *testing.T) {
 					if state == "archived" {
 						_, _, err = h.db.RemoveProject(t.Context(), db.RemoveProjectParams{ProjectID: project.ID, Actor: "tester"})
 						require.NoError(t, err)
-						hint = fmt.Sprintf(`run "kata projects restore %d", then run "kata init" in this workspace`, project.ID)
+						hint = fmt.Sprintf(`run "kata projects restore id:%d", then run "kata init" in this workspace`, project.ID)
 						switch shape {
 						case "name":
-							hint = fmt.Sprintf(`run "kata projects restore %d"`, project.ID)
+							hint = fmt.Sprintf(`run "kata projects restore id:%d"`, project.ID)
 						case "alias with name":
-							hint = fmt.Sprintf(`run "kata projects restore %d", then run "kata init" with --project set to %q in this workspace`, project.ID, name)
+							hint = fmt.Sprintf(`run "kata projects restore id:%d", then run "kata init" with --project set to %q in this workspace`, project.ID, name)
 						}
 					}
 				}
@@ -1651,19 +1680,19 @@ func TestListProjects_WithArchivedAndAliasesOmitsArchivedAliases(t *testing.T) {
 func TestListProjects_WithAliasesRespectsScopes(t *testing.T) {
 	env := testenv.New(t)
 	f := newProjectAccessFixture(t, env.DB)
-	newScopedTokens(t, env, f.public, f.visible)
-	_, err := env.DB.AttachAlias(t.Context(), f.public.ID, "github.com/example/public", "git")
+	newScopedTokens(t, env, f.Public, f.Visible)
+	_, err := env.DB.AttachAlias(t.Context(), f.Public.ID, "github.com/example/public", "git")
 	require.NoError(t, err)
-	_, err = env.DB.AttachAlias(t.Context(), f.private.ID, "github.com/example/private", "git")
+	_, err = env.DB.AttachAlias(t.Context(), f.Private.ID, "github.com/example/private", "git")
 	require.NoError(t, err)
 
 	// Issue-scoped token gets only the restricted projection without aliases.
-	status, _, body := f.request(t, http.MethodGet, "/api/v1/projects?include=aliases", "", nil, map[string]string{"Authorization": "Bearer worker-token"})
+	status, _, body := f.Request(t, http.MethodGet, "/api/v1/projects?include=aliases", "", nil, map[string]string{"Authorization": "Bearer worker-token"})
 	require.Equal(t, http.StatusOK, status, string(body))
 	assert.NotContains(t, string(body), `"aliases"`)
 
 	// Nonmember HTTP response exposes public project aliases and omits hidden projects.
-	status, _, body = f.request(t, http.MethodGet, "/api/v1/projects?include=aliases", "nonmember", nil, nil)
+	status, _, body = f.Request(t, http.MethodGet, "/api/v1/projects?include=aliases", "nonmember", nil, nil)
 	require.Equal(t, http.StatusOK, status, string(body))
 	assert.Contains(t, string(body), "github.com/example/public")
 	assert.NotContains(t, string(body), "github.com/example/private")
@@ -2008,12 +2037,12 @@ func TestInit_RestrictedCallerSkipsHiddenProjectName(t *testing.T) {
 	f := newProjectAccessFixture(t, env.DB)
 	alias := map[string]any{"identity": "github.com/work-co/restricted-project", "kind": "git"}
 
-	status, _, body := f.request(t, http.MethodPost, "/api/v1/projects/resolve", "nonmember",
+	status, _, body := f.Request(t, http.MethodPost, "/api/v1/projects/resolve", "nonmember",
 		map[string]any{"alias": alias}, nil)
 	envelope := assertAPIError(t, status, body, http.StatusNotFound, "project_not_initialized")
 	assert.Contains(t, envelope.Error.Hint, `"work-co-restricted-project"`)
 
-	status, _, body = f.request(t, http.MethodPost, "/api/v1/projects", "nonmember",
+	status, _, body = f.Request(t, http.MethodPost, "/api/v1/projects", "nonmember",
 		map[string]any{"alias": alias}, nil)
 	require.Equal(t, http.StatusOK, status, string(body))
 	created, err := env.DB.ProjectByName(t.Context(), "work-co-restricted-project")
@@ -2021,4 +2050,23 @@ func TestInit_RestrictedCallerSkipsHiddenProjectName(t *testing.T) {
 	bound, err := env.DB.AliasByIdentity(t.Context(), "github.com/work-co/restricted-project")
 	require.NoError(t, err)
 	assert.Equal(t, created.ID, bound.ProjectID)
+}
+
+func TestMergeProject_CronRepairHintUsesSourceID(t *testing.T) {
+	env, source, job, _ := deliveryHTTPFixture(t)
+	_, err := env.DB.RenameProject(t.Context(), source.ID, "review notes")
+	require.NoError(t, err)
+	target := seedProject(t, env, "target")
+	for key, command := range map[string]string{ // #nosec G101 -- cron.passover keys map to CLI commands, not credentials.
+		"cron.passover":            "kata cron resume",
+		"cron.passover." + job.UID: "kata cron job resume " + job.UID,
+	} {
+		_, err := env.DB.ExecContext(t.Context(), `UPDATE projects SET metadata=$1 WHERE id=$2`, fmt.Sprintf(`{"%s":{"version":1}}`, key), source.ID)
+		require.NoError(t, err)
+		status, body := cronHTTP(t, env, http.MethodPost, fmt.Sprintf("/api/v1/projects/%d/merge", target.ID), map[string]any{
+			"source_project_id": source.ID, "actor": "tester",
+		})
+		envelope := assertAPIError(t, status, body, 409, "project_merge_cron_passover")
+		assert.Contains(t, envelope.Error.Hint, fmt.Sprintf("%s --discard-missed --project id:%d,", command, source.ID))
+	}
 }

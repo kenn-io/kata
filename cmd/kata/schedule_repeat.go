@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"runtime"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -29,13 +30,36 @@ const (
 // block `kata show --json` adds under "recurrence".
 type recurrenceView = recurrenceclient.View
 
-func recurrenceLine(r *recurrenceView) string {
-	next := "none"
-	if r.NextOccurrenceKey != nil {
-		next = textsafe.Line(*r.NextOccurrenceKey)
-	}
-	return fmt.Sprintf("repeat: %s, start %s, timezone %s, next %s",
+func recurrenceLine(r *recurrenceView, uid, status string, reason *string) string {
+	next := r.NextText(uid, status, reason)
+	return fmt.Sprintf("repeat: %s, start %s, timezone %s, %s",
 		textsafe.Line(r.RRule), textsafe.Line(r.DTStart), textsafe.Line(r.Timezone), next)
+}
+
+// setRestoreCommand sets rec's RestoreCommand when the series stopped because
+// its latest task, not the shown one, was deleted. It is best effort: if that
+// task cannot be read or named, rec stays as it is.
+func setRestoreCommand(cmd *cobra.Command, a daemonAPI, api *kataclient.Client, rec *recurrenceView, shown metaIssueWire, requestedPID int64, requestedProject string) {
+	if rec == nil || rec.NextOccurrenceKey == nil || rec.LastMaterializedUID == nil || *rec.LastMaterializedUID == shown.UID {
+		return
+	}
+	latest, err := recurrenceclient.ReadIssueState(a.ctx, api.Client, shown.ProjectID, *rec.LastMaterializedUID)
+	if err != nil || latest.DeletedAt == nil {
+		return
+	}
+	ref, project, err := issueRefAndProjectForOutput(a, requestedPID, requestedProject,
+		issueIdentityForOutput{ProjectID: latest.ProjectID, UID: latest.UID, ShortID: latest.ShortID})
+	if err != nil || project == "" {
+		return
+	}
+	commands, err := retryCommandArgs(cmd, "restore", nil, nil, []string{qualifiedIssueRef(ref, project)})
+	if err != nil {
+		return
+	}
+	rec.RestoreCommand = commands.POSIX
+	if runtime.GOOS == "windows" {
+		rec.RestoreCommand = commands.PowerShell
+	}
 }
 
 type scheduleRepeatResult struct {
@@ -176,7 +200,8 @@ func runScheduleRepeat(cmd *cobra.Command, args []string, opts scheduleRepeatOpt
 	if err != nil {
 		return err
 	}
-	displayRef, err := issueRefForOutput(daemonAPI{ctx: ctx, baseURL: baseURL, client: httpClient}, requestedPID, ref.ProjectName,
+	a := daemonAPI{ctx: ctx, baseURL: baseURL, client: httpClient}
+	displayRef, err := issueRefForOutput(a, requestedPID, ref.ProjectName,
 		issueIdentityForOutput{ProjectID: issue.ProjectID, UID: after.UID, ShortID: after.ShortID})
 	if err != nil {
 		return err
@@ -189,8 +214,9 @@ func runScheduleRepeat(cmd *cobra.Command, args []string, opts scheduleRepeatOpt
 	result.Timezone = metadataString(after.Metadata, "timezone")
 	if !stop {
 		result.Recurrence, _ = recurrenceclient.Active(ctx, api.Client, pid, after.RecurrenceID)
+		setRestoreCommand(cmd, a, api, result.Recurrence, after, requestedPID, ref.ProjectName)
 	}
-	return printScheduleRepeat(cmd, result)
+	return printScheduleRepeat(cmd, result, after)
 }
 
 func metadataString(md map[string]jsontext.Value, key string) string {
@@ -290,10 +316,11 @@ func recurrenceConflict(ctx context.Context, api *kataclient.Client, pid int64, 
 	return errRevisionConflict(message + " (the recurrence was stopped meanwhile)")
 }
 
-func printScheduleRepeat(cmd *cobra.Command, r scheduleRepeatResult) error {
+func printScheduleRepeat(cmd *cobra.Command, r scheduleRepeatResult, issue metaIssueWire) error {
 	out := cmd.OutOrStdout()
 	switch currentOutputMode() {
 	case outputJSON:
+		r.Recurrence = recurrenceForJSON(r.Recurrence, issue)
 		var buf bytes.Buffer
 		if err := emitJSON(&buf, r); err != nil {
 			return err
@@ -330,7 +357,7 @@ func printScheduleRepeat(cmd *cobra.Command, r scheduleRepeatResult) error {
 		// The change moves the recurrence only; the issue keeps the date and
 		// zone it had, so say so rather than print them as if they were new.
 		if r.Recurrence != nil {
-			if _, err := fmt.Fprintln(out, recurrenceLine(r.Recurrence)); err != nil {
+			if _, err := fmt.Fprintln(out, recurrenceLine(r.Recurrence, issue.UID, issue.Status, issue.ClosedReason)); err != nil {
 				return err
 			}
 		}
@@ -346,20 +373,17 @@ func printScheduleRepeat(cmd *cobra.Command, r scheduleRepeatResult) error {
 	if r.Recurrence == nil {
 		return nil
 	}
-	_, err := fmt.Fprintln(out, recurrenceLine(r.Recurrence))
+	_, err := fmt.Fprintln(out, recurrenceLine(r.Recurrence, issue.UID, issue.Status, issue.ClosedReason))
 	return err
 }
 
-// showRecurrenceFor reads the recurrence of the issue in a show response. It
-// is best effort: a token that may not list recurrences still gets the issue.
-func showRecurrenceFor(ctx context.Context, api *kataclient.Client, showBody []byte) *recurrenceView {
-	var shown metaShowResponse
-	if json.Unmarshal(showBody, &shown) != nil {
-		return nil
+// recurrenceForJSON drops the next date when the series stopped, because of the
+// issue's close or because the latest task was deleted.
+func recurrenceForJSON(rec *recurrenceView, issue metaIssueWire) *recurrenceView {
+	if rec == nil || rec.RestoreCommand == "" && !rec.Stopped(issue.UID, issue.Status, issue.ClosedReason) {
+		return rec
 	}
-	rec, err := recurrenceclient.Active(ctx, api.Client, shown.Issue.ProjectID, shown.Issue.RecurrenceID)
-	if err != nil {
-		return nil
-	}
-	return rec
+	stopped := *rec
+	stopped.NextOccurrenceKey = nil
+	return &stopped
 }

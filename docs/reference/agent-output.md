@@ -1,7 +1,7 @@
 ---
 title: Agent output format
 description: Reference Kata's compact, stable agent output format and its command-specific response contracts.
-last_edited: 2026-12-19
+last_edited: 2026-12-22
 ---
 
 # Agent output format
@@ -42,10 +42,13 @@ structure:
 - In non-quiet agent mode, the first token is always `OK` on success or `ERR`
   on failure. Success output goes to stdout, and failures go to stderr with a
   nonzero exit code.
-- `kata daemon status` is the one exception. It always writes its `OK daemon`
+- `kata daemon status` is an exception. It always writes its `OK daemon`
   report to stdout, and if the selected daemon is not ready, it also writes an
   `ERR status` line to stderr and exits nonzero. Check its exit code rather
   than its first token to tell whether the daemon is ready.
+- `kata docbank attachments add` and `kata federation rebind --all` are also
+  exceptions. If any item fails, they still write the per-item rows to stdout,
+  but with no `OK` line. The `ERR` line goes to stderr with a nonzero exit code.
 - The second token names the command or record kind, such as `create`,
   `comment`, `list`, `show`, or `event`. You see the literal `kata` only on a
   top-level parse error before a subcommand runs.
@@ -160,9 +163,12 @@ per record:
 ```text
 OK list count=3
 - issue=abc4 status=open priority=2 owner=agent-a labels=bug,safari title="Fix login race" revision=4
-- issue=def7 status=open labels=architecture title="Control channel" revision=1
+- issue=def7 status=open labels=architecture title="Control channel" revision=1 blocked=true
 - issue=j9k2 status=closed title="Old task" revision=3
 ```
+
+In `kata list`, `blocked=true` marks an open issue with an open blocker. Other
+rows omit it.
 
 When the daemon returns page metadata, list and search headers include
 `complete=true|false`. A page with more results adds `next_cursor=...`, and a
@@ -306,6 +312,7 @@ Owner: agent-a
 Labels: bug
 Priority: 1
 Revision: 4
+Content-Revision: 0
 Body:
 ```text
 The callback can submit twice after the auth redirect.
@@ -382,6 +389,7 @@ OK show abc4
 Issue: abc4 "Fix login race"
 Status: open
 Revision: 4
+Content-Revision: 0
 Body:
 ```text
 Safari can double-submit the callback.
