@@ -926,13 +926,6 @@ func (lm listModel) refreshDay() listModel {
 	lm.filter = lm.filter.stampDay()
 	lm = lm.expandAncestorsOfSelection()
 	rows := lm.visibleRows()
-	if len(rows) == 0 {
-		lm.cursor = 0
-		lm.windowStart = 0
-		lm.selectedUID = ""
-		lm.selectedProjectID = 0
-		return lm
-	}
 	if lm.selectedUID != "" {
 		for i, row := range rows {
 			if row.issue.UID == lm.selectedUID &&
@@ -946,6 +939,13 @@ func (lm listModel) refreshDay() listModel {
 	// and re-record the issue under it so the next refetch tries to
 	// follow that one instead.
 	lm = lm.cancelPriorityPrompt()
+	if len(rows) == 0 {
+		lm.cursor = 0
+		lm.windowStart = 0
+		lm.selectedUID = ""
+		lm.selectedProjectID = 0
+		return lm
+	}
 	if lm.cursor >= len(rows) {
 		lm.cursor = len(rows) - 1
 	}

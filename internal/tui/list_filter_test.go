@@ -971,6 +971,12 @@ func TestList_SelectionLostOnRefetchCancelsPriority(t *testing.T) {
 	require.Equal(t, issues[1].UID, lm.selectedUID)
 	assert.False(t, lm.pendingPriority)
 	assert.Empty(t, lm.status)
+
+	lm = lm.armPendingPriority()
+	require.True(t, lm.pendingPriority)
+	lm = lm.applyFetched(refetchedMsg{})
+	assert.False(t, lm.pendingPriority)
+	assert.Empty(t, lm.status)
 }
 
 func TestList_SelectionClampsWhenFilterHidesSelectedChild(t *testing.T) {
