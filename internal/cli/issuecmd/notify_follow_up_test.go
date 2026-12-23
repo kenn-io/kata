@@ -34,11 +34,11 @@ func TestNotifyFollowUpSendsTheDateAndPrintsTheStoredOne(t *testing.T) {
 func TestNotifyWithoutFollowUpIgnoresTheDate(t *testing.T) {
 	d := newNotifyDaemon(t, notifiedIssue(`{"scheduled_on":"2099-11-10"}`))
 	assert.Equal(t, "OK notify aaa1 to=reviewer changed=true\n", d.Output("--as", "agent-a", "--agent", "notify", "aaa1", "--to", "reviewer", "--message", "Again"))
-	requireSlotPatch(t, d, inboxReviewerKey, `{"from":"agent-a","message":"Again"}`)
+	requireSlotPatch(t, d, clitest.InboxReviewerKey, `{"from":"agent-a","message":"Again"}`)
 
 	d = newNotifyDaemon(t, notifiedIssue(`{"scheduled_on":"2099-11-10"}`))
 	assert.Equal(t, "cleared aaa1 for reviewer\n", d.Output("notify", "aaa1", "--to", "reviewer", "--clear"))
-	requireSlotPatch(t, d, inboxReviewerKey, `null`)
+	requireSlotPatch(t, d, clitest.InboxReviewerKey, `null`)
 }
 
 func TestNotifyFollowUpRejectsInvalidDates(t *testing.T) {

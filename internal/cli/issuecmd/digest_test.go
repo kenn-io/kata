@@ -13,7 +13,6 @@ import (
 	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/cli"
 	"go.kenn.io/kata/internal/cli/clitest"
-	"go.kenn.io/kata/internal/cli/realdaemon"
 )
 
 func fakeDigest(projectID int64, issues ...api.DigestIssueActions) api.DigestResponse {
@@ -44,21 +43,6 @@ func TestDigestAll(t *testing.T) {
 	assert.Equal(t, "2026-05-24T11:00:00Z", sent.Get("since"))
 	assert.Equal(t, "2026-05-24T12:00:00Z", sent.Get("until"))
 	assert.Equal(t, []string{"tester", "worker"}, sent["actor"])
-}
-
-func TestDigest_HumanRender(t *testing.T) {
-	f := realdaemon.NewFixture(t)
-	first := realdaemon.CreateIssueViaHTTP(t, f.Env, f.Dir, "first")
-	second := realdaemon.CreateIssueViaHTTP(t, f.Env, f.Dir, "second")
-
-	require.NoError(t, f.Execute("digest", "--since", "1h"))
-	out := f.Buf.String()
-	assert.Contains(t, out, "digest ")
-	assert.Contains(t, out, "created=2")
-	// Each issue should appear by its short_id (not a numeric ref).
-	assert.Contains(t, out, first)
-	assert.Contains(t, out, second)
-	assert.Contains(t, out, "created")
 }
 
 func TestDigestProjectOutput(t *testing.T) {

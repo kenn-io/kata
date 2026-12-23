@@ -7,13 +7,14 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/kata/internal/cli/clitest"
 	"go.kenn.io/kata/internal/db"
 )
 
 // A clear that leaves the request alone sends no change, so the command builds
 // the reply. Scripts read the same shape as after a change.
 func TestNotifyClearIfFromMismatchJSONMutationResult(t *testing.T) {
-	issue := notifiedIssue(`{"` + inboxReviewerKey + `":{"from":"agent-a","message":"look"}}`)
+	issue := notifiedIssue(`{"` + clitest.InboxReviewerKey + `":{"from":"agent-a","message":"look"}}`)
 	d := newBoundFakeDaemon(t)
 	respondShow(d, fakeShow(issue))
 	out := d.Output("--json", "notify", "aaa1", "--to", "reviewer", "--clear", "--if-from", "agent-b")

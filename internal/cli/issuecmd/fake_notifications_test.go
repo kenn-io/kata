@@ -17,7 +17,6 @@ import (
 )
 
 const (
-	inboxReviewerKey = "notify.cmV2aWV3ZXI" // "reviewer" in the key encoding
 	federatedSender  = "Ana [member:11111111-1111-4111-8111-111111111111; enrollment:11111111-1111-4111-8111-111111111111]"
 	notificationPath = fakeIssuesPath + "/aaa1/notifications"
 )
@@ -34,7 +33,7 @@ func withRequest(value notification.Value) func(*api.IssueOut) {
 }
 
 func withRawRequest(raw string) func(*api.IssueOut) {
-	return func(i *api.IssueOut) { i.Metadata = db.JSONBlob(`{"` + inboxReviewerKey + `":` + raw + `}`) }
+	return func(i *api.IssueOut) { i.Metadata = db.JSONBlob(`{"` + clitest.InboxReviewerKey + `":` + raw + `}`) }
 }
 
 func inProject(id int64, name string) func(*api.IssueOut) {

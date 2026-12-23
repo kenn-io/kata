@@ -623,3 +623,47 @@ type CLISearchErrorWriter struct{}
 
 // Write fails.
 func (CLISearchErrorWriter) Write([]byte) (int, error) { return 0, ErrCLISearchWrite }
+
+func CloseEvidenceLines(out string) []string {
+	var lines []string
+	for line := range strings.SplitSeq(out, "\n") {
+		if strings.HasPrefix(line, "Evidence: ") {
+			lines = append(lines, line)
+		}
+	}
+	return lines
+}
+
+// IsolateCallerZone points both caller-zone sources at nothing so a test sees
+// only the zone it sets itself, whatever the machine running it is set to.
+func IsolateCallerZone(t *testing.T) {
+	t.Helper()
+	t.Setenv("TZ", "")
+	require.NoError(t, os.Unsetenv("TZ"))
+	prev := cli.LocaltimePath
+	cli.LocaltimePath = filepath.Join(t.TempDir(), "no-localtime")
+	t.Cleanup(func() { cli.LocaltimePath = prev })
+}
+
+const (
+	WaitSafetyNet = "5s"
+)
+
+func ExecuteAttachmentCLI(t *testing.T, base string, args ...string) (string, error) {
+	return ExecuteAttachmentCLIWithRootFlags(t, base, nil, args...)
+}
+
+func ExecuteAttachmentCLIWithRootFlags(t *testing.T, base string, rootFlags []string, args ...string) (string, error) {
+	t.Helper()
+	ResetFlags(t)
+	cmd := NewRootCmd()
+	var b bytes.Buffer
+	cmd.SetOut(&b)
+	cmd.SetErr(&b)
+	cmd.SetContext(ContextWithBaseURL(t.Context(), base))
+	commandArgs := append([]string(nil), rootFlags...)
+	commandArgs = append(commandArgs, "--project", "spoke-project", "docbank", "attachments")
+	cmd.SetArgs(append(commandArgs, args...))
+	err := cmd.Execute()
+	return b.String(), err
+}

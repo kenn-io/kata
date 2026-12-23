@@ -21,7 +21,6 @@ import (
 	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/cli"
 	"go.kenn.io/kata/internal/cli/clitest"
-	"go.kenn.io/kata/internal/cli/realdaemon"
 )
 
 const searchPath = fakeProjectPath + "/search"
@@ -133,16 +132,6 @@ func TestSearchShowsWebURLs(t *testing.T) {
 		require.Contains(t, out, "https://hub.example/kata?issue=abc1")
 		require.Contains(t, out, "https://spoke.example/kata?issue=abc2")
 	}
-}
-
-func TestSearch_ReturnsMatchedIssues(t *testing.T) {
-	env, dir, pid := realdaemon.SetupCLIWorkspace(t)
-	realdaemon.CreateIssue(t, env, pid, "fix login crash on Safari")
-	realdaemon.CreateIssue(t, env, pid, "unrelated issue")
-
-	out := realdaemon.RunCLI(t, env, dir, "search", "login Safari")
-	assert.Contains(t, out, "fix login crash on Safari")
-	assert.NotContains(t, out, "unrelated issue")
 }
 
 // Lexical search returns only issues that contain every word. An agent that
@@ -304,21 +293,6 @@ func TestSearchAgentExcerptFoldsDiacriticsLikeSearch(t *testing.T) {
 	assert.Contains(t, searchAgentExcerpt("café", prefix+"cafe useful context"), "cafe useful context")
 }
 
-// TestSearch_ModeFlagsMutuallyExclusive pins that --lexical/--hybrid/--semantic
-// cannot be combined; each conflicting pair is a validation error.
-func TestSearch_ModeFlagsMutuallyExclusive(t *testing.T) {
-	pairs := [][]string{
-		{"--lexical", "--hybrid"},
-		{"--lexical", "--semantic"},
-		{"--hybrid", "--semantic"},
-	}
-	for _, p := range pairs {
-		args := append([]string{"search", "x"}, p...)
-		_, err := realdaemon.RunCmdOutput(t, nil, args...)
-		_ = clitest.RequireCLIError(t, err, cli.ExitValidation)
-	}
-}
-
 // TestSearchHumanDegradedLexicalKeepsTwoDecimals pins that degraded-lexical
 // results (BM25 scores) keep %.2f — only hybrid/semantic use %.4f.
 func TestSearchHumanDegradedLexicalKeepsTwoDecimals(t *testing.T) {
@@ -361,17 +335,6 @@ func TestSearch_SendsEveryFilter(t *testing.T) {
 			d.Output(append([]string{"search"}, tc.args...)...)
 			assert.Equal(t, tc.want, d.Request("GET", searchPath).Query)
 		})
-	}
-}
-
-// TestSearch_RejectsNonPositiveLimit covers hammer-test #5: --limit
-// 0/-1 used to be silently treated as "no limit" because
-// the request only set the param when limit > 0. Now mirrors
-// list/ready/events/daemon-logs validation.
-func TestSearch_RejectsNonPositiveLimit(t *testing.T) {
-	for _, lim := range []string{"0", "-1"} {
-		_, err := realdaemon.RunCmdOutput(t, nil, "search", "x", "--limit", lim)
-		_ = clitest.RequireCLIError(t, err, cli.ExitValidation)
 	}
 }
 

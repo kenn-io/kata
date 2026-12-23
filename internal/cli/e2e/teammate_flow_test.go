@@ -1,4 +1,4 @@
-package issuecmd
+package e2e
 
 import (
 	"encoding/json"
@@ -63,9 +63,14 @@ func TestTeammateFlowSharedIssueAndChildHandoff(t *testing.T) {
 	realdaemon.RunCLIAs(t, env, dir, "coordinator", "notify", parent, "--to", "coordinator/teammate-1", "--message", "Please check my investigation")
 	t.Setenv("KATA_TEAMMATE", "teammate-1")
 	realdaemon.RunCLIAs(t, env, dir, "coordinator", "notify", parent, "--to", "coordinator/teammate-2", "--message", "Please check my reproduction")
-	read := func(recipient string) inboxOutput {
+	type inbox struct {
+		Requests []struct {
+			Teammate string `json:"teammate"`
+		} `json:"requests"`
+	}
+	read := func(recipient string) inbox {
 		t.Helper()
-		var result inboxOutput
+		var result inbox
 		require.NoError(t, json.Unmarshal([]byte(realdaemon.RunCLI(t, env, dir, "inbox", "--for", recipient, "--json")), &result))
 		return result
 	}

@@ -5,7 +5,6 @@ import (
 	"encoding/json/v2"
 	"fmt"
 	"net/http"
-	"net/http/httputil"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -20,89 +19,8 @@ import (
 	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/cli"
 	"go.kenn.io/kata/internal/cli/clitest"
-	"go.kenn.io/kata/internal/cli/realdaemon"
 	"go.kenn.io/kata/internal/db"
-	"go.kenn.io/kata/internal/testenv"
 )
-
-type recurrenceRow struct {
-	recurrenceView
-	TemplateTitle    string   `json:"template_title"`
-	TemplateBody     string   `json:"template_body"`
-	TemplateOwner    *string  `json:"template_owner"`
-	TemplatePriority *int64   `json:"template_priority"`
-	TemplateLabels   []string `json:"template_labels"`
-}
-
-func listRecurrencesViaHTTP(t *testing.T, env *testenv.Env, pid int64) []recurrenceRow {
-	t.Helper()
-	body := clitest.GetJSON[struct {
-		Recurrences []recurrenceRow `json:"recurrences"`
-	}](t, env.URL+"/api/v1/projects/"+clitest.Itoa(pid)+"/recurrences")
-	return body.Recurrences
-}
-
-// isolateCallerZone points both caller-zone sources at nothing so a test sees
-// only the zone it sets itself, whatever the machine running it is set to.
-func isolateCallerZone(t *testing.T) {
-	t.Helper()
-	t.Setenv("TZ", "")
-	require.NoError(t, os.Unsetenv("TZ"))
-	prev := cli.LocaltimePath
-	cli.LocaltimePath = filepath.Join(t.TempDir(), "no-localtime")
-	t.Cleanup(func() { cli.LocaltimePath = prev })
-}
-
-// interceptingProxy forwards to the daemon unless intercept answers the
-// request itself and returns true.
-func interceptingProxy(t *testing.T, env *testenv.Env, intercept func(http.ResponseWriter, *http.Request) bool) string {
-	t.Helper()
-	target, err := url.Parse(env.URL)
-	require.NoError(t, err)
-	// Rewrite, unlike the default director, adds no X-Forwarded-For header,
-	// which the daemon would read as a remote caller.
-	proxy := &httputil.ReverseProxy{Rewrite: func(r *httputil.ProxyRequest) { r.SetURL(target) }}
-	srv := clitest.NewMemoryServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if !intercept(w, r) {
-			proxy.ServeHTTP(w, r)
-		}
-	}))
-	t.Cleanup(srv.Close)
-	return srv.URL
-}
-
-func TestScheduleRepeatStartsRecurrenceFromTheIssue(t *testing.T) {
-	isolateCallerZone(t)
-	env, dir, pid := realdaemon.SetupCLIWorkspace(t)
-	created := clitest.PostJSON[struct {
-		Issue struct {
-			ShortID string `json:"short_id"`
-		} `json:"issue"`
-	}](t, env.URL+"/api/v1/projects/"+clitest.Itoa(pid)+"/issues", map[string]any{
-		"actor": "tester", "title": "Water the plants", "body": "front room first",
-		"owner": "alice", "priority": 2, "labels": []string{"home"},
-	})
-	ref := created.Issue.ShortID
-
-	out := realdaemon.RunCLI(t, env, dir, "schedule", ref, "2026-11-02", "--repeat", "FREQ=WEEKLY", "--timezone", "Europe/Paris")
-	assert.Contains(t, out, "scheduled_on: 2026-11-02")
-	assert.Contains(t, out, "timezone: Europe/Paris")
-
-	recs := listRecurrencesViaHTTP(t, env, pid)
-	require.Len(t, recs, 1)
-	assert.Equal(t, "FREQ=WEEKLY", recs[0].RRule)
-	assert.Equal(t, "2026-11-02", recs[0].DTStart)
-	assert.Equal(t, "Europe/Paris", recs[0].Timezone)
-	assert.Equal(t, "Water the plants", recs[0].TemplateTitle)
-	assert.Equal(t, "front room first", recs[0].TemplateBody)
-	require.NotNil(t, recs[0].TemplatePriority)
-	assert.EqualValues(t, 2, *recs[0].TemplatePriority)
-	assert.Equal(t, []string{"home"}, recs[0].TemplateLabels)
-	assert.Nil(t, recs[0].TemplateOwner, "the owner must not carry to later occurrences")
-
-	issue := fetchMetaIssueViaHTTP(t, env, pid, ref)
-	require.JSONEq(t, `{"scheduled_on":"2026-11-02","timezone":"Europe/Paris"}`, string(issue.Issue.Metadata))
-}
 
 const (
 	fakeSeriesUID       = "01HZNQ7VFPK1XGD8R5MSER1ES1"
@@ -198,7 +116,7 @@ func respondRepeat(d *clitest.FakeDaemon, before, after repeatState, refusal *ap
 
 func newRepeatDaemon(t *testing.T, before, after repeatState) *clitest.FakeDaemon {
 	t.Helper()
-	isolateCallerZone(t)
+	clitest.IsolateCallerZone(t)
 	d := newBoundFakeDaemon(t)
 	respondRepeat(d, before, after, nil)
 	return d
@@ -236,7 +154,7 @@ func TestScheduleRepeatStartSendsTheIssueAsTemplate(t *testing.T) {
 // A daemon older than API 0.24.0 returns labels only in the top-level labels
 // array of a show response, not under issue.labels.
 func TestScheduleRepeatKeepsLabelsFromAnOlderShowResponse(t *testing.T) {
-	isolateCallerZone(t)
+	clitest.IsolateCallerZone(t)
 	d := newBoundFakeDaemon(t)
 	d.Handle("GET "+fakeIssuesPath+"/aaa1", func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
@@ -264,7 +182,7 @@ func TestScheduleRepeatZoneSources(t *testing.T) {
 		{name: "nothing", want: "UTC"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			isolateCallerZone(t)
+			clitest.IsolateCallerZone(t)
 			if tc.tz != "" {
 				t.Setenv("TZ", tc.tz)
 			}
@@ -355,7 +273,7 @@ func TestScheduleRepeatLosingARaceReportsTheCurrentRule(t *testing.T) {
 		{"stopped meanwhile", []string{"2026-11-09", "--repeat", "FREQ=DAILY"}, repeatState{issue: monthly.issue}, lost + " (the recurrence was stopped meanwhile)"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			isolateCallerZone(t)
+			clitest.IsolateCallerZone(t)
 			d := newBoundFakeDaemon(t)
 			respondRepeat(d, weeklyInParis(), tc.after, &api.ErrorEnvelope{Status: http.StatusPreconditionFailed, Error: api.ErrorBody{Code: "revision_conflict", Message: "stale"}})
 			_, _, err := d.Run(append([]string{"schedule", "aaa1"}, tc.args...)...)
@@ -367,7 +285,7 @@ func TestScheduleRepeatLosingARaceReportsTheCurrentRule(t *testing.T) {
 }
 
 func TestScheduleRepeatPrintsTheDaemonsRejectionOfARule(t *testing.T) {
-	isolateCallerZone(t)
+	clitest.IsolateCallerZone(t)
 	d := newBoundFakeDaemon(t)
 	before := repeatState{issue: repeatIssue(`{}`)}
 	const message = `invalid rrule "every other tuesday"`
@@ -414,7 +332,7 @@ func TestScheduleRepeatHonorsIfMatch(t *testing.T) {
 	// the revision too.
 	for _, refusal := range []*api.ErrorEnvelope{nil, {Status: http.StatusPreconditionFailed, Error: api.ErrorBody{Code: "revision_conflict", Message: "stale"}}} {
 		t.Run(fmt.Sprintf("daemon refuses %t", refusal != nil), func(t *testing.T) {
-			isolateCallerZone(t)
+			clitest.IsolateCallerZone(t)
 			d := newBoundFakeDaemon(t)
 			respondRepeat(d, plain, weeklyInParis(), refusal)
 			_, _, err := d.Run(append([]string{"schedule", "--if-match", "1", "aaa1"}, start...)...)
@@ -431,7 +349,7 @@ func TestScheduleRepeatHonorsIfMatch(t *testing.T) {
 // An older daemon does not check the revision when a recurrence starts. It has
 // always checked the one of the recurrence, which guards a change.
 func TestScheduleRepeatIfMatchOnAnOlderDaemonOnlyBlocksStarting(t *testing.T) {
-	isolateCallerZone(t)
+	clitest.IsolateCallerZone(t)
 	d := newBoundFakeDaemon(t, withAPIVersion("0.36.0"))
 	respondRepeat(d, repeatState{issue: repeatIssue(`{}`)}, weeklyInParis(), nil)
 	_, _, err := d.Run("schedule", "--if-match", "1", "aaa1", "2026-11-02", "--repeat", "FREQ=DAILY", "--timezone", "UTC")
@@ -606,56 +524,4 @@ func TestStoppedSeries(t *testing.T) {
 			}
 		})
 	}
-}
-
-func TestShowNamesTheRestoreWhenTheLatestTaskWasDeleted(t *testing.T) {
-	env, dir, pid := realdaemon.SetupCLIWorkspace(t)
-	// A bare ref would resolve in the current folder's project, not the series'.
-	other := clitest.InitBoundWorkspace(t, env.URL, "https://github.com/wesm/other.git")
-	first := realdaemon.CreateIssue(t, env, pid, "Weekly review")
-	realdaemon.RunCLI(t, env, dir, "schedule", first, "2027-01-04", "--repeat", "FREQ=WEEKLY", "--timezone", "UTC")
-	closeDone := func(ref string) {
-		t.Helper()
-		realdaemon.RunCLI(t, env, dir, "close", ref, "--done", "-m", "Finished this week's review and recorded the outcome.", "--reviewed", "docs/weekly-review.md")
-	}
-	latest := func() string {
-		t.Helper()
-		recs, err := env.DB.ListRecurrencesByProject(t.Context(), pid)
-		require.NoError(t, err)
-		require.Len(t, recs, 1)
-		issue, err := env.DB.IssueByUID(t.Context(), *recs[0].LastMaterializedUID, db.IncludeDeletedYes)
-		require.NoError(t, err)
-		return issue.ShortID
-	}
-	nextDate := func() any {
-		t.Helper()
-		var body struct {
-			Recurrence map[string]any `json:"recurrence"`
-		}
-		require.NoError(t, json.Unmarshal([]byte(realdaemon.RunCLI(t, env, other, "--json", "show", "kata#"+first)), &body))
-		require.Contains(t, body.Recurrence, "next_occurrence_key")
-		return body.Recurrence["next_occurrence_key"]
-	}
-	closeDone(first)
-	second := latest()
-	require.NotEqual(t, first, second)
-	assert.Equal(t, "2027-01-18", nextDate())
-
-	realdaemon.RunCLI(t, env, dir, "delete", second, "--force", "--confirm", "DELETE kata#"+second)
-	for _, mode := range []string{"--format=human", "--agent"} {
-		show := realdaemon.RunCLI(t, env, other, mode, "show", "kata#"+first)
-		assert.Contains(t, show, "stopped: the latest task was deleted")
-		assert.Regexp(t, "restore[^`]*kata#"+second+"'?`", show)
-		assert.NotContains(t, show, "next 2027-01-18")
-	}
-	assert.Nil(t, nextDate())
-
-	realdaemon.RunCLI(t, env, other, "restore", "kata#"+second)
-	assert.Equal(t, "2027-01-18", nextDate())
-	closeDone(second)
-	third := latest()
-	require.NotEqual(t, second, third, "the restored task continues the series")
-
-	realdaemon.RunCLI(t, env, dir, "purge", third, "--force", "--confirm", "PURGE kata#"+third)
-	assert.NotContains(t, realdaemon.RunCLI(t, env, dir, "show", first), "kata restore", "a purged task cannot be restored")
 }

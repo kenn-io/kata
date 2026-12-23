@@ -103,7 +103,7 @@ func TestAttachmentLinkCLIInvalidSelector(t *testing.T) {
 	defer server.Close()
 	for _, selector := range []string{"report.pdf", "0"} {
 		t.Run(selector, func(t *testing.T) {
-			_, err := executeAttachmentCLI(t, server.URL, "link", "abc4", selector)
+			_, err := clitest.ExecuteAttachmentCLI(t, server.URL, "link", "abc4", selector)
 			require.ErrorContains(t, err, "Docbank file must be a positive node ID or an absolute path")
 			require.Zero(t, requests)
 		})

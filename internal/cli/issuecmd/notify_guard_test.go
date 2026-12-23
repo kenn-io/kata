@@ -80,7 +80,7 @@ func TestNotifyClearIfFrom(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			metadata := `{}`
 			if tc.slot != "" {
-				metadata = `{"` + inboxReviewerKey + `":` + tc.slot + `}`
+				metadata = `{"` + clitest.InboxReviewerKey + `":` + tc.slot + `}`
 			}
 			d := newNotifyDaemon(t, notifiedIssue(metadata))
 			out := d.Output("notify", "aaa1", "--to", "reviewer", "--clear", "--if-from", tc.from)
@@ -91,9 +91,9 @@ func TestNotifyClearIfFrom(t *testing.T) {
 				return
 			}
 			assert.Equal(t, "cleared aaa1 for reviewer\n", out)
-			guard := requireSlotPatch(t, d, inboxReviewerKey, `null`).Body.Guard
+			guard := requireSlotPatch(t, d, clitest.InboxReviewerKey, `null`).Body.Guard
 			require.NotNil(t, guard)
-			assert.Equal(t, inboxReviewerKey, guard.Key)
+			assert.Equal(t, clitest.InboxReviewerKey, guard.Key)
 			require.NotNil(t, guard.IfValue)
 			assert.JSONEq(t, tc.slot, *guard.IfValue)
 		})
@@ -102,7 +102,7 @@ func TestNotifyClearIfFrom(t *testing.T) {
 
 func TestNotifyClearIfFromReportsARequestThatChangedMeanwhile(t *testing.T) {
 	d := newBoundFakeDaemon(t)
-	respondShow(d, fakeShow(notifiedIssue(`{"`+inboxReviewerKey+`":{"from":"lead","message":"look"}}`)))
+	respondShow(d, fakeShow(notifiedIssue(`{"`+clitest.InboxReviewerKey+`":{"from":"lead","message":"look"}}`)))
 	respondError(d, "POST "+fakeIssuesPath+"/aaa1/metadata", http.StatusConflict, api.ErrorBody{Code: "metadata_guard_failed", Message: "value changed"})
 	assert.Equal(t, "left unchanged aaa1 for reviewer\n", d.Output("notify", "aaa1", "--to", "reviewer", "--clear", "--if-from", "lead"))
 }

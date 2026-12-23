@@ -1,4 +1,4 @@
-package issuecmd
+package e2e
 
 import (
 	"encoding/json"

@@ -5,7 +5,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
 	"net/http"
 	"strings"
@@ -20,9 +19,7 @@ import (
 	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/cli"
 	"go.kenn.io/kata/internal/cli/clitest"
-	"go.kenn.io/kata/internal/cli/realdaemon"
 	"go.kenn.io/kata/internal/db"
-	"go.kenn.io/kata/internal/testenv"
 )
 
 func TestWaitClassifyFetchErr(t *testing.T) {
@@ -200,14 +197,6 @@ func TestWaitParseModeRejectsUnknown(t *testing.T) {
 	}
 }
 
-// --- integration tests --------------------------------------------------
-
-const (
-	waitFastPoll  = "25ms"
-	waitSafetyNet = "5s"
-	waitMutDelay  = 120 * time.Millisecond
-)
-
 // waitStep is the state of an issue at one read. The last step repeats.
 type waitStep struct {
 	status, attention, message string
@@ -314,7 +303,7 @@ func TestWaitCompletes(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			run := func(mode ...string) string {
 				d, reads := newWaitDaemon(t, tc.issues)
-				args := append(append(mode, "wait", "--timeout", waitSafetyNet, "--poll-interval", "1ms"), tc.args...)
+				args := append(append(mode, "wait", "--timeout", clitest.WaitSafetyNet, "--poll-interval", "1ms"), tc.args...)
 				out := d.Output(args...)
 				for ref, want := range tc.reads {
 					assert.Equal(t, want, reads(ref), "reads of %s", ref)
@@ -353,7 +342,7 @@ func TestWaitFailsOnMissingIssues(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			d, reads := newWaitDaemon(t, tc.issues)
-			_, _, err := d.Run(append([]string{"wait", "--timeout", waitSafetyNet, "--poll-interval", "1ms"}, tc.args...)...)
+			_, _, err := d.Run(append([]string{"wait", "--timeout", clitest.WaitSafetyNet, "--poll-interval", "1ms"}, tc.args...)...)
 			cliErr := clitest.RequireCLIError(t, err, cli.ExitNotFound)
 			assert.Equal(t, tc.want, cliErr.Message)
 			for ref, want := range tc.reads {
@@ -361,24 +350,6 @@ func TestWaitFailsOnMissingIssues(t *testing.T) {
 			}
 		})
 	}
-}
-
-func TestWaitClosesAfterDelay(t *testing.T) {
-	env, dir, pid := realdaemon.SetupCLIWorkspace(t)
-	ref := realdaemon.CreateIssue(t, env, pid, "will close soon")
-
-	errc := make(chan error, 1)
-	go func() {
-		time.Sleep(waitMutDelay)
-		errc <- closeIssueHTTP(t.Context(), env, pid, ref)
-	}()
-
-	stdout, _, err := realdaemon.RunCLIWithErr(t, env, dir,
-		"wait", ref, "--poll-interval", waitFastPoll, "--timeout", waitSafetyNet)
-	require.NoError(t, <-errc)
-	require.NoError(t, err)
-	assert.Contains(t, stdout, ref)
-	assert.Contains(t, stdout, "closed")
 }
 
 func TestWaitCanceledDuringPollSleep(t *testing.T) {
@@ -671,37 +642,4 @@ func parseWaitJSON(t *testing.T, stdout string) waitJSONOutput {
 	require.NoErrorf(t, json.Unmarshal([]byte(strings.TrimSpace(stdout)), &obj),
 		"wait --json output must be parseable; got %q", stdout)
 	return obj
-}
-
-// closeIssueHTTP closes an issue via the daemon's close action using the TUI
-// bypass (reason=done, no evidence). Returns an error instead of failing a
-// *testing.T so it is safe to call from a background goroutine.
-func closeIssueHTTP(ctx context.Context, env *testenv.Env, pid int64, ref string) error {
-	return postJSONExpectOK(ctx,
-		fmt.Sprintf("%s/api/v1/projects/%d/issues/%s/actions/close", env.URL, pid, ref),
-		map[string]any{"actor": "tester", "source": "tui", "reason": "done"})
-}
-
-// postJSONExpectOK POSTs body as JSON and returns an error unless the daemon
-// answers 200.
-func postJSONExpectOK(ctx context.Context, url string, body any) error {
-	bs, err := json.Marshal(body)
-	if err != nil {
-		return err
-	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(bs))
-	if err != nil {
-		return err
-	}
-	req.Header.Set("Content-Type", "application/json")
-	resp, err := http.DefaultClient.Do(req) //nolint:gosec // test-only loopback
-	if err != nil {
-		return err
-	}
-	defer func() { _ = resp.Body.Close() }()
-	if resp.StatusCode != http.StatusOK {
-		respBody, _ := io.ReadAll(resp.Body)
-		return fmt.Errorf("POST %s: %d %s", url, resp.StatusCode, respBody)
-	}
-	return nil
 }

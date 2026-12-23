@@ -8,7 +8,6 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -21,7 +20,6 @@ import (
 	"go.kenn.io/kata/internal/brief"
 	"go.kenn.io/kata/internal/cli"
 	"go.kenn.io/kata/internal/cli/clitest"
-	"go.kenn.io/kata/internal/cli/realdaemon"
 	"go.kenn.io/kata/internal/commentref"
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/db"
@@ -263,37 +261,6 @@ func TestShowOutput(t *testing.T) {
 	}
 }
 
-func TestShow_AgentOutputRendersIssueBodyLabelsAndComments(t *testing.T) {
-	t.Setenv("KATA_TEAMMATE", "")
-	env, dir, pid := realdaemon.SetupCLIWorkspace(t)
-	type createResp struct {
-		Issue struct {
-			ShortID string `json:"short_id"`
-		} `json:"issue"`
-	}
-	created := clitest.PostJSON[createResp](t, env.URL+"/api/v1/projects/"+clitest.Itoa(pid)+"/issues",
-		map[string]any{
-			"actor":    "tester",
-			"title":    "Safari callback",
-			"body":     "Safari can double-submit the callback.",
-			"priority": int64(2),
-			"labels":   []string{"bug", "safari"},
-		})
-	realdaemon.RunCLI(t, env, dir, "--as", "tester", "comment", created.Issue.ShortID, "--body", "Reproduced on macOS.")
-
-	out := realdaemon.RunCLI(t, env, dir, "--agent", "show", created.Issue.ShortID)
-
-	assert.Contains(t, out, "OK show "+created.Issue.ShortID+"\n")
-	assert.Contains(t, out, "Issue: "+created.Issue.ShortID+" \"Safari callback\"\n")
-	assert.Contains(t, out, "Status: open\n")
-	assert.Contains(t, out, "Labels: bug,safari\n")
-	assert.Contains(t, out, "Priority: 2\n")
-	assert.Contains(t, out, "Body:\n```text\nSafari can double-submit the callback.\n```\n")
-	assert.Regexp(t, regexp.MustCompile(`(?m)^- uid=[0-9A-HJKMNP-TV-Z]{26} author=tester handle=c:[0-9a-hjkmnp-tv-z]{6,26} issue_uid=[0-9A-HJKMNP-TV-Z]{26} issue_short_id=[0-9a-z]{4,26} attributed_teammate="" creation="attribution=legacy source=tester" created_at=[^ \n]+ author_filter=tester$`), out)
-	assert.Contains(t, out, "\n```text\nReproduced on macOS.\n```")
-	assert.NotContains(t, out, "Owner:")
-}
-
 func TestShowLeaseOutput(t *testing.T) {
 	// The hub clock runs a year ahead of this one, so only it gives this time left.
 	hubNow := time.Now().UTC().AddDate(1, 0, 0)
@@ -397,27 +364,6 @@ func TestBriefReusesShowAgentPacket(t *testing.T) {
 	require.True(t, sameRecord, out)
 	assert.True(t, strings.HasPrefix(section, "\nBrief context:\n"), section)
 	assert.Contains(t, section, "\nHandoff and closure:\n")
-}
-
-func TestBriefIncludesParentBodyAndBlockerState(t *testing.T) {
-	env, dir, pid := realdaemon.SetupCLIWorkspace(t)
-	created := clitest.PostJSON[struct {
-		Issue struct {
-			ShortID string `json:"short_id"`
-		} `json:"issue"`
-	}](t, env.URL+"/api/v1/projects/"+clitest.Itoa(pid)+"/issues", map[string]any{"actor": "tester", "title": "parent task", "body": "parent specification"})
-	parent := created.Issue.ShortID
-	child := realdaemon.CreateIssue(t, env, pid, "child task")
-	blocker := realdaemon.CreateIssue(t, env, pid, "blocking task")
-	realdaemon.CreateLinkViaHTTP(t, env, pid, child, "parent", parent)
-	realdaemon.CreateLinkViaHTTP(t, env, pid, blocker, "blocks", child)
-
-	out := realdaemon.RunCLI(t, env, dir, "--agent", "brief", child)
-
-	assert.Contains(t, out, "Parent body:")
-	assert.Contains(t, out, "parent specification")
-	assert.Contains(t, out, "kind=blocked-by")
-	assert.Contains(t, out, "status=open")
 }
 
 func TestBriefAgentWrapsParentBodyAndCountsItTowardTheCommentIndex(t *testing.T) {

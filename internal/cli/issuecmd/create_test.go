@@ -22,7 +22,6 @@ import (
 	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/cli"
 	"go.kenn.io/kata/internal/cli/clitest"
-	"go.kenn.io/kata/internal/cli/realdaemon"
 	"go.kenn.io/kata/internal/config"
 )
 
@@ -249,16 +248,6 @@ func TestCreateResponseBodyCutClassificationAtCommandBoundary(t *testing.T) {
 	assert.Contains(t, cliErr.Message, "cut off")
 	assert.Contains(t, cliErr.Message, "check whether the issue was created")
 	assert.NotContains(t, cliErr.Message, "timed out")
-}
-
-func TestCreate_AgentOutput(t *testing.T) {
-	env, dir := realdaemon.SetupCLIEnv(t)
-
-	out := realdaemon.RunCLI(t, env, dir, "--agent", "create", "first issue")
-
-	assert.Regexp(t, `(?m)^OK create \S+`, out)
-	assert.Contains(t, out, `Issue: `)
-	assert.Contains(t, out, `Status: open`)
 }
 
 // createPath takes a create in a bound folder. A create with links looks up the

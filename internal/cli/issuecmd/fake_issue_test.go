@@ -4,10 +4,7 @@ import (
 	"fmt"
 	"net/http"
 	"strings"
-	"testing"
 	"time"
-
-	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/cli/clitest"
@@ -87,32 +84,3 @@ func respondProjects(d *clitest.FakeDaemon, others ...api.ProjectOut) {
 
 // dropConnection ends a request without a response.
 func dropConnection(http.ResponseWriter, *http.Request) { panic(http.ErrAbortHandler) }
-
-// printedArgs splits a command that kata printed for a shell into the arguments
-// after the program name. The fixtures need no escaped quotes.
-func printedArgs(t *testing.T, command string) []string {
-	t.Helper()
-	require.NotContains(t, command, `\'`)
-	var args []string
-	var word strings.Builder
-	quoted, started := false, false
-	for _, r := range strings.TrimPrefix(command, "& ") + " " {
-		switch {
-		case r == '\'':
-			quoted, started = !quoted, true
-		case r == ' ' && !quoted:
-			if started {
-				args = append(args, word.String())
-			}
-			word.Reset()
-			started = false
-		default:
-			word.WriteRune(r)
-			started = true
-		}
-	}
-	require.False(t, quoted, command)
-	require.NotEmpty(t, args)
-	require.Equal(t, "kata", args[0])
-	return args[1:]
-}

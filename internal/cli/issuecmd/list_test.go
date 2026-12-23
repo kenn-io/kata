@@ -5,9 +5,6 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
-	"os"
-	"os/exec"
-	"path/filepath"
 	"runtime"
 	"strings"
 	"sync/atomic"
@@ -19,25 +16,7 @@ import (
 	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/cli"
 	"go.kenn.io/kata/internal/cli/clitest"
-	"go.kenn.io/kata/internal/cli/realdaemon"
 )
-
-func TestList_DefaultsToOpenIssuesInProject(t *testing.T) {
-	env, dir, pid := realdaemon.SetupCLIWorkspace(t)
-	other, err := env.DB.CreateProject(t.Context(), "spoke-project")
-	require.NoError(t, err)
-	realdaemon.CreateIssue(t, env, pid, "alpha")
-	realdaemon.CreateIssue(t, env, pid, "beta")
-	realdaemon.CreateIssue(t, env, other.ID, "gamma elsewhere")
-	finished := realdaemon.CreateIssue(t, env, pid, "delta finished")
-	realdaemon.RunCLI(t, env, dir, "close", finished, "--done", "--message", "completed the work for this closed issue fixture", "--commit", "abc1234")
-
-	out := realdaemon.RunCLI(t, env, dir, "list")
-	assert.Contains(t, out, "alpha")
-	assert.Contains(t, out, "beta")
-	assert.NotContains(t, out, "gamma elsewhere")
-	assert.NotContains(t, out, "delta finished")
-}
 
 const listPath = fakeProjectPath + "/issues"
 
@@ -213,11 +192,6 @@ func TestList_AllAndProjectAreMutuallyExclusive(t *testing.T) {
 	assert.Equal(t, "--all is mutually exclusive with --project and --workspace", clitest.RequireCLIError(t, err, cli.ExitUsage).Message)
 }
 
-func TestList_RejectsNegativeLimit(t *testing.T) {
-	_, err := realdaemon.RunCmdOutput(t, nil, "list", "--limit", "-1")
-	_ = clitest.RequireCLIError(t, err, cli.ExitValidation)
-}
-
 // An empty open list counts the project's closed issues, and agent output
 // keeps its header. No footer follows an empty list.
 func TestList_EmptyStatusHints(t *testing.T) {
@@ -251,63 +225,6 @@ func TestList_EmptyStatusHints(t *testing.T) {
 			assert.Equal(t, url.Values{"project_id": {"7"}, "status": {"closed"}, "limit": {"1"}, "include_total": {"true"}}, d.Request("GET", "/api/v1/issues").Query)
 		})
 	}
-}
-
-// The retry retains the scope, output mode, limit, and membership filters.
-// Executing it from an unbound directory finds the counted issue.
-// The quoted comma filter excludes one nonexistent label. Splitting it would
-// exclude the counted issue's "wont" label. The workspace's apostrophe must
-// survive this platform's shell.
-func TestList_EmptyStatusHintRetryKeepsFilters(t *testing.T) {
-	env, dir, pid := realdaemon.SetupCLIWorkspace(t)
-	hidden := realdaemon.CreateIssue(t, env, pid, "hidden match")
-	realdaemon.RunCLI(t, env, dir, "label", "add", hidden, "bug")
-	realdaemon.RunCLI(t, env, dir, "label", "add", hidden, "ui")
-	realdaemon.RunCLI(t, env, dir, "label", "add", hidden, "wont")
-	realdaemon.RunCLI(t, env, dir, "meta", "set", hidden, "work.branch", "needs review")
-	for _, title := range []string{"unrelated open", "unrelated closed"} {
-		ref := realdaemon.CreateIssue(t, env, pid, title)
-		realdaemon.RunCLI(t, env, dir, "label", "add", ref, "bug")
-		if title == "unrelated closed" {
-			realdaemon.RunCLI(t, env, dir, "close", ref, "--done", "--message", "completed the work for this closed issue fixture", "--commit", "abc1234")
-		}
-	}
-	workspace := filepath.Join(t.TempDir(), "reader's workspace")
-	require.NoError(t, os.Mkdir(workspace, 0o700))
-	t.Chdir(t.TempDir())
-	ctx := clitest.ContextWithBaseURL(t.Context(), env.URL)
-
-	out, stderr, err := clitest.ExecuteRootCapture(t, ctx, "list", "--project", "kata", "--workspace", workspace, "--json", "--quiet", "--as", "example-agent",
-		"--status", "closed", "--label", "bug", "--label", "ui", "--no-label", `"wont,fix"`, "--meta", "work.branch=needs review", "--limit", "1")
-	require.NoError(t, err, stderr)
-	assert.Empty(t, stderr)
-	var got struct {
-		Hints []cli.Hint `json:"hints"`
-	}
-	require.NoError(t, json.Unmarshal([]byte(out), &got))
-	require.Len(t, got.Hints, 1)
-	next := "kata list --status all --project kata --workspace '" + strings.ReplaceAll(workspace, "'", `'\''`) + "' --json --quiet --limit 1 --label bug --label ui --no-label '\"wont,fix\"' --meta 'work.branch=needs review'"
-	if runtime.GOOS == "windows" {
-		next = "& 'kata' 'list' '--status' 'all' '--project' 'kata' '--workspace' '" + strings.ReplaceAll(workspace, "'", "''") + "' '--json' '--quiet' '--limit' '1' '--label' 'bug' '--label' 'ui' '--no-label' '\"wont,fix\"' '--meta' 'work.branch=needs review'"
-	}
-	assert.Equal(t, cli.Hint{Code: "excluded_open", Message: "no closed issues match the filters; 1 open match; see " + next, Next: next}, got.Hints[0])
-
-	out, stderr, err = clitest.ExecuteRootCapture(t, ctx, retryShellArgs(t, got.Hints[0].Next)...)
-	require.NoError(t, err, stderr)
-	assert.Contains(t, out, "hidden match")
-	assert.NotContains(t, out, "unrelated")
-}
-
-func retryShellArgs(t *testing.T, command string) []string {
-	t.Helper()
-	// The shell prints the arguments it would pass to kata, one per line.
-	shell := []string{"sh", "-c", `kata() { printf '%s\n' "$@"; }; ` + command}
-	if runtime.GOOS == "windows" {
-		shell = []string{"pwsh", "-NoProfile", "-Command", "function kata { $args }; " + command}
-	}
-	output, err := exec.CommandContext(t.Context(), shell[0], shell[1:]...).Output() //nolint:gosec // G204: the test runs the emitted retry.
-	require.NoError(t, err)
-	return strings.Split(strings.TrimSpace(strings.ReplaceAll(string(output), "\r\n", "\n")), "\n")
 }
 
 // The count runs once, scoped to the listed project, only for an empty first

@@ -1,4 +1,4 @@
-package issuecmd
+package e2e
 
 import (
 	"go.kenn.io/kata/internal/daemon"
