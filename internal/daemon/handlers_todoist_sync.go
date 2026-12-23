@@ -171,7 +171,7 @@ func todoistSyncVerifySource(ctx context.Context, fetcher todoistsync.Fetcher, c
 	defer cancel()
 	account, err := fetcher.Account(ctx)
 	if err != nil {
-		return nil, "", todoistSyncRemoteError(err, "cannot check the Todoist account; try again later")
+		return nil, "", todoistSyncRemoteError(err, "cannot check the Todoist account")
 	}
 	if c.AccountID != "" && c.AccountID != account {
 		return nil, "", todoistSyncValidation("Todoist credential account differs from the saved binding")
@@ -187,7 +187,7 @@ func todoistSyncVerifySource(ctx context.Context, fetcher todoistsync.Fetcher, c
 	}
 	session, err := fetcher.ForRun(ctx, c)
 	if err != nil {
-		return nil, "", todoistSyncRemoteError(err, "cannot check the Todoist account; try again later")
+		return nil, "", todoistSyncRemoteError(err, "cannot check the Todoist account")
 	}
 	if c.StatusSync == "two-way" {
 		if _, ok := session.(todoistsync.StatusSession); !ok {

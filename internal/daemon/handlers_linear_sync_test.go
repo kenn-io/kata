@@ -179,6 +179,9 @@ func TestLinearEnableRemoteFailureAndIdentity(t *testing.T) {
 			resp, raw := postJSON(t, server, issueSyncEndpoint(p.ID, "linear", "enable"), linearEnableBody())
 			require.Equal(t, want, resp.StatusCode, string(raw))
 			require.NotContains(t, string(raw), "example-secret")
+			if kind == "credentials" {
+				require.Contains(t, string(raw), "Linear API key or token is missing or malformed; set KATA_LINEAR_TOKEN (or the variable named by [linear_sync].token_env), then stop and start the daemon from an environment that has it (`kata daemon restart` keeps the old one)")
+			}
 			if kind == "unauthorized" {
 				require.Contains(t, string(raw), "Linear rejected the API key or token (HTTP 401); get a valid one that matches [linear_sync].auth_type, then stop and start the daemon from an environment that has it (`kata daemon restart` keeps the old one)")
 			}
