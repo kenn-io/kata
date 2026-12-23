@@ -8,6 +8,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/kata/internal/daemon/httpd"
+	"go.kenn.io/kata/internal/testenv"
 )
 
 func TestServersDoNotShareAPISchemas(t *testing.T) {
@@ -19,8 +20,8 @@ func TestServersDoNotShareAPISchemas(t *testing.T) {
 		require.NoError(t, err)
 		return string(asYAML), string(asJSON)
 	}
-	first := NewServer(httpd.Config{}).API().OpenAPI()
-	existing := NewServer(httpd.Config{}).API().OpenAPI()
+	first := testenv.NewServer(httpd.Config{}).API().OpenAPI()
+	existing := testenv.NewServer(httpd.Config{}).API().OpenAPI()
 	wantYAML, wantJSON := document(first)
 
 	minimum := first.Components.Schemas.Map()["RotateFederationEnrollmentRequestBody"].Properties["project_id"].Minimum
@@ -42,7 +43,7 @@ func TestServersDoNotShareAPISchemas(t *testing.T) {
 
 	for name, api := range map[string]*huma.OpenAPI{
 		"existing server": existing,
-		"new server":      NewServer(httpd.Config{}).API().OpenAPI(),
+		"new server":      testenv.NewServer(httpd.Config{}).API().OpenAPI(),
 	} {
 		gotYAML, gotJSON := document(api)
 		assert.Equal(t, wantYAML, gotYAML, name)
@@ -52,6 +53,6 @@ func TestServersDoNotShareAPISchemas(t *testing.T) {
 
 func BenchmarkNewServer(b *testing.B) {
 	for b.Loop() {
-		NewServer(httpd.Config{})
+		testenv.NewServer(httpd.Config{})
 	}
 }

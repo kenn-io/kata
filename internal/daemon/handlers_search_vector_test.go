@@ -14,6 +14,7 @@ import (
 	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/daemon/search"
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/testenv"
 	"go.kenn.io/kata/internal/testfix"
 )
 
@@ -26,7 +27,7 @@ func TestSearchEndpointReturnsAvailablePageAtCandidateCeiling(t *testing.T) {
 
 	idx := daemontest.OpenTestVectorIndex(t)
 	fillSearchGeneration(ctx, t, store, idx, daemontest.LabelAxisEmbedClient(t))
-	srv := NewServer(httpd.Config{DB: store, VectorIndex: idx, Embedder: daemontest.FixedVectorEmbedClient(t, []float32{1, 0, 0, 0})})
+	srv := testenv.NewServer(httpd.Config{DB: store, VectorIndex: idx, Embedder: daemontest.FixedVectorEmbedClient(t, []float32{1, 0, 0, 0})})
 	server := httptest.NewServer(srv.Handler())
 	t.Cleanup(func() {
 		server.Close()
@@ -91,7 +92,7 @@ func TestSearchEndpointHybridHonorsRequestedLimitAboveCandidateCap(t *testing.T)
 	})
 	fillSearchGeneration(ctx, t, store, idx, emb)
 
-	srv := NewServer(httpd.Config{DB: store, VectorIndex: idx, Embedder: emb})
+	srv := testenv.NewServer(httpd.Config{DB: store, VectorIndex: idx, Embedder: emb})
 	server := httptest.NewServer(srv.Handler())
 	t.Cleanup(func() {
 		server.Close()

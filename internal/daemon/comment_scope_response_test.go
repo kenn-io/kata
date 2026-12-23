@@ -18,6 +18,7 @@ import (
 	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/sqlitestore"
+	"go.kenn.io/kata/internal/testenv"
 	"go.kenn.io/kata/internal/testfix"
 )
 
@@ -164,7 +165,7 @@ func TestDuplicateReplyResponseRejectsReparentedExistingReply(t *testing.T) {
 	storeWithReparent := &reparentAfterCommentGraphReadStore{
 		Storage: store, parentLinkID: parent.ID, reparentAfter: 2,
 	}
-	server := NewServer(httpd.Config{DB: storeWithReparent, StartedAt: time.Now()})
+	server := testenv.NewServer(httpd.Config{DB: storeWithReparent, StartedAt: time.Now()})
 	handler := httpd.WithScopedPrincipalRevalidation(slog.Default(), storeWithReparent, server.Handler())
 	body, err := json.Marshal(map[string]any{
 		"actor": "worker-a", "body": "Retry evidence",

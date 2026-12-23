@@ -18,12 +18,12 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/kata/internal/config"
-	"go.kenn.io/kata/internal/daemon"
 	"go.kenn.io/kata/internal/daemon/daemontest"
 	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/githubsync"
 	"go.kenn.io/kata/internal/issuesync"
+	"go.kenn.io/kata/internal/testenv"
 )
 
 func TestGitHubImportAlreadyRunning(t *testing.T) {
@@ -87,7 +87,7 @@ func TestGitHubImportWebLocal(t *testing.T) {
 	require.NoError(t, err)
 	issued, err := manager.IssueSession(httpd.Principal{Kind: httpd.PrincipalWebLocal}, "/kata")
 	require.NoError(t, err)
-	server := daemon.NewServer(httpd.Config{DB: h.store, WebSessions: manager, GitHubSyncFetcher: h.fetcher, GitHubSyncWake: h.wake})
+	server := testenv.NewServer(httpd.Config{DB: h.store, WebSessions: manager, GitHubSyncFetcher: h.fetcher, GitHubSyncWake: h.wake})
 	t.Cleanup(func() { require.NoError(t, server.Close()) })
 	handler, err := server.HandlerFor(httpd.ListenerPolicy{Kind: httpd.ListenerBrowser, Origin: origin, RequireBrowserSession: true, AllowLocalSession: true})
 	require.NoError(t, err)
@@ -711,7 +711,7 @@ func startGitHubSyncTrustedProxyServer(t *testing.T, cfg httpd.Config, headerNam
 			TrustedProxyListeners: []string{l.Addr().String()},
 		},
 	}
-	srv := daemon.NewServer(cfg)
+	srv := testenv.NewServer(cfg)
 	t.Cleanup(func() { _ = srv.Close() })
 	ts := httptest.NewUnstartedServer(srv.Handler())
 	require.NoError(t, ts.Listener.Close())

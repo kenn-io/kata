@@ -14,10 +14,10 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"go.kenn.io/kata/internal/daemon"
 	"go.kenn.io/kata/internal/daemon/daemontest"
 	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/testenv"
 )
 
 type notificationProjectAccess struct{ denied int64 }
@@ -45,7 +45,7 @@ func TestNotifyDiscoveryRespectsHostProjectScope(t *testing.T) {
 			}
 			_, err = store.CreateLink(t.Context(), db.CreateLinkParams{FromIssueID: from, ToIssueID: to, Type: "parent", Author: "setup"})
 			require.NoError(t, err)
-			d := daemon.NewServer(httpd.Config{DB: store, StartedAt: time.Now(), HostAccess: notificationProjectAccess{denied: secret.ID}})
+			d := testenv.NewServer(httpd.Config{DB: store, StartedAt: time.Now(), HostAccess: notificationProjectAccess{denied: secret.ID}})
 			t.Cleanup(func() { _ = d.Close() })
 			ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				r = r.WithContext(httpd.WithPrincipal(r.Context(), httpd.Principal{Kind: httpd.PrincipalHost, Subject: "subject", Actor: "worker"}))
@@ -91,7 +91,7 @@ func TestNotifyBufferedProjectionRejectsLateDetach(t *testing.T) {
 	cfg := httpd.Config{DB: wrapped, StartedAt: time.Now()}
 	cfg.Auth.RequireTokenIdentity = true
 	cfg.Auth.Token = "bootstrap-token"
-	d := daemon.NewServer(cfg)
+	d := testenv.NewServer(cfg)
 	t.Cleanup(func() { _ = d.Close() })
 	req := httptest.NewRequestWithContext(t.Context(), "GET", fmt.Sprintf("/api/v1/projects/%d/issues/%s/metadata", p.ID, source.ShortID), nil)
 	req.Header.Set("Authorization", "Bearer worker-token")
@@ -166,7 +166,7 @@ func checkNotifySSERejectsLatePointerDetach(t *testing.T, message string) {
 	cfg := httpd.Config{DB: wrapped, StartedAt: time.Now()}
 	cfg.Auth.RequireTokenIdentity = true
 	cfg.Auth.Token = "bootstrap-token"
-	d := daemon.NewServer(cfg)
+	d := testenv.NewServer(cfg)
 	t.Cleanup(func() { _ = d.Close() })
 	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
 	defer cancel()

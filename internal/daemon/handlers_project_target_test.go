@@ -8,7 +8,6 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"go.kenn.io/kata/internal/daemon"
 	"go.kenn.io/kata/internal/daemon/daemontest"
 	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
@@ -159,7 +158,7 @@ func TestIssueMutationAliasAttachmentRespectsAuthority(t *testing.T) {
 			if principal == httpd.PrincipalHost {
 				cfg.HostAccess = denyingUILaunchHostAccess{}
 			}
-			server := daemon.NewServer(cfg)
+			server := testenv.NewServer(cfg)
 			t.Cleanup(func() { require.NoError(t, server.Close()) })
 			ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				ctx := httpd.WithPrincipal(r.Context(), httpd.Principal{Kind: principal, Subject: "user-a", Actor: "user-a"})

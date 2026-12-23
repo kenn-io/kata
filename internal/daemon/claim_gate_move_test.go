@@ -15,6 +15,7 @@ import (
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/testenv"
 )
 
 func TestClaimGatePendingMoveUsesCachedLease(t *testing.T) {
@@ -81,7 +82,7 @@ func TestFederatedMovedIssueLeaseForwardsCurrentBindingAndUID(t *testing.T) {
 	_, err = store.UpsertFederationBinding(t.Context(), binding)
 	require.NoError(t, err)
 	require.NoError(t, config.WriteFederationCredential(target.UID, config.FederationCredential{HubURL: hub.URL, HubProjectID: 100, Token: "destination-token", Capabilities: "claim", Actor: "destination-worker"}))
-	daemon := NewServer(httpd.Config{DB: store})
+	daemon := testenv.NewServer(httpd.Config{DB: store})
 	t.Cleanup(func() { require.NoError(t, daemon.Close()) })
 	local := httptest.NewServer(daemon.Handler())
 	t.Cleanup(local.Close)

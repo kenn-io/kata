@@ -16,6 +16,7 @@ import (
 	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/rootbridge"
+	"go.kenn.io/kata/internal/testenv"
 )
 
 func splitRoute(t *testing.T, route string) (string, string) {
@@ -41,7 +42,7 @@ func operationForMethod(item *huma.PathItem, method string) *huma.Operation {
 }
 
 func TestExternalRootRoutesRegisterExactOperationIDs(t *testing.T) {
-	srv := NewServer(httpd.Config{})
+	srv := testenv.NewServer(httpd.Config{})
 	t.Cleanup(func() { require.NoError(t, srv.Close()) })
 	want := map[string]string{
 		"GET /api/v1/connectors":                                                         "listConnectors",
@@ -70,7 +71,7 @@ func TestExternalRootRoutesRegisterExactOperationIDs(t *testing.T) {
 }
 
 func TestListConnectorsResponseDoesNotExposeExecutableConfiguration(t *testing.T) {
-	srv := NewServer(httpd.Config{})
+	srv := testenv.NewServer(httpd.Config{})
 	t.Cleanup(func() { require.NoError(t, srv.Close()) })
 	rr := httptest.NewRecorder()
 	srv.Handler().ServeHTTP(rr, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/v1/connectors", nil))
@@ -106,7 +107,7 @@ func TestExternalRootHandlerErrorClassifiesExpectedConflicts(t *testing.T) {
 }
 
 func TestExternalRootAdministrationRejectsUnauthenticatedPrivateNetworkClient(t *testing.T) {
-	srv := NewServer(httpd.Config{Auth: config.AuthConfig{AllowUnauthenticatedPrivateNetworkWrites: true}})
+	srv := testenv.NewServer(httpd.Config{Auth: config.AuthConfig{AllowUnauthenticatedPrivateNetworkWrites: true}})
 	t.Cleanup(func() { require.NoError(t, srv.Close()) })
 	handler, err := srv.HandlerFor(httpd.ListenerPolicy{
 		Kind: httpd.ListenerSharedTCP, Origin: "http://100.64.0.5:7777", BackendAuthority: "100.64.0.5:7777",

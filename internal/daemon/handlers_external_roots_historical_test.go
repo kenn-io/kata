@@ -14,12 +14,12 @@ import (
 
 	"go.kenn.io/kata/internal/config"
 	connectorclient "go.kenn.io/kata/internal/connector"
-	"go.kenn.io/kata/internal/daemon"
 	"go.kenn.io/kata/internal/daemon/daemontest"
 	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/sqlitestore"
 	"go.kenn.io/kata/internal/rootbridge"
+	"go.kenn.io/kata/internal/testenv"
 	"go.kenn.io/kata/pkg/connector"
 )
 
@@ -181,7 +181,7 @@ func TestExternalRootHistoricalRouteCurrentProjectAuthorization(t *testing.T) {
 			if action == "resolve-comment" {
 				f.pendingComment(t, binding)
 			}
-			server := daemon.NewServer(httpd.Config{DB: f.store, ExternalRootService: f.service, ExternalRootRegistry: f.registry, HostAccess: daemontest.CommentProjectHostAccess{DeniedProjectID: f.target.ID}})
+			server := testenv.NewServer(httpd.Config{DB: f.store, ExternalRootService: f.service, ExternalRootRegistry: f.registry, HostAccess: daemontest.CommentProjectHostAccess{DeniedProjectID: f.target.ID}})
 			t.Cleanup(func() { require.NoError(t, server.Close()) })
 			ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				ctx := httpd.WithPrincipal(r.Context(), httpd.Principal{Kind: httpd.PrincipalHost, Subject: "host-user", Actor: "operator"})

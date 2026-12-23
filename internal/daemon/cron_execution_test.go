@@ -460,7 +460,7 @@ func TestCronExecutionLookupErrors(t *testing.T) {
 	for _, fail := range []string{"binding", "run", "job", "workflow"} {
 		t.Run(fail, func(t *testing.T) {
 			store := executionReadErrorStore{Storage: env.DB, fail: fail}
-			srv := daemon.NewServer(httpd.Config{DB: store, CronExecution: config.CronConfig{ReplicaExecute: "owned"}})
+			srv := testenv.NewServer(httpd.Config{DB: store, CronExecution: config.CronConfig{ReplicaExecute: "owned"}})
 			t.Cleanup(func() { require.NoError(t, srv.Close()) })
 			recorder := httptest.NewRecorder()
 			request := httptest.NewRequestWithContext(t.Context(), http.MethodPut, fmt.Sprintf("/api/v1/projects/%d/cron/runs/%s", project.ID, daemontest.CronHTTPUID(t)), strings.NewReader(fmt.Sprintf(`{"actor":"observer","job_uid":%q,"definition_event_uid":%q,"workflow_uid":%q,"workflow_definition_event_uid":%q,"status":"running","summary":{"version":1},"expected_revision":0}`, job.UID, job.DefinitionEventUID, wf.UID, wf.DefinitionEventUID)))

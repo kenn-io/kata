@@ -14,7 +14,6 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"go.kenn.io/kata/internal/daemon"
 	"go.kenn.io/kata/internal/daemon/daemontest"
 	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
@@ -35,7 +34,7 @@ func TestUIIssueReferenceHidesRestrictedProjectName(t *testing.T) {
 		Scope: &db.APITokenScope{Kind: db.APITokenScopeIssueSubtree, ProjectUID: allowed.UID, RootIssueUID: root.UID}, ExpiresAt: &expires,
 	})
 	require.NoError(t, err)
-	server := daemon.NewServer(httpd.Config{DB: env.DB, StartedAt: time.Now(), HostAccess: historicalUIReferenceHostAccess{deniedProjectID: restricted.ID}})
+	server := testenv.NewServer(httpd.Config{DB: env.DB, StartedAt: time.Now(), HostAccess: historicalUIReferenceHostAccess{deniedProjectID: restricted.ID}})
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		ctx := httpd.WithPrincipal(r.Context(), httpd.Principal{Kind: httpd.PrincipalHost, Subject: "host-user", Actor: "worker"})
 		server.Handler().ServeHTTP(w, r.WithContext(ctx))

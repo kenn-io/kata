@@ -12,7 +12,6 @@ import (
 
 	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/cron"
-	"go.kenn.io/kata/internal/daemon"
 	"go.kenn.io/kata/internal/daemon/daemontest"
 	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
@@ -113,7 +112,7 @@ func TestCronJobPauseLosesConcurrentEdit(t *testing.T) {
 		_, _, err := env.DB.PutCronJob(t.Context(), db.PutCronJob{ProjectID: project.ID, UID: job.UID, ExpectedEventUID: job.DefinitionEventUID, Name: "Edited", Actor: "operator", Definition: changed})
 		return err
 	}}
-	server := daemon.NewServer(httpd.Config{DB: store})
+	server := testenv.NewServer(httpd.Config{DB: store})
 	t.Cleanup(func() { require.NoError(t, server.Close()) })
 	endpoint := httptest.NewServer(server.Handler())
 	t.Cleanup(endpoint.Close)

@@ -13,7 +13,6 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/kata/internal/config"
-	"go.kenn.io/kata/internal/daemon"
 	"go.kenn.io/kata/internal/daemon/daemontest"
 	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
@@ -43,7 +42,7 @@ func startTrustedProxyTestServer(t *testing.T, headerName string) *httptest.Serv
 			},
 		},
 	}
-	srv := daemon.NewServer(cfg)
+	srv := testenv.NewServer(cfg)
 	t.Cleanup(func() { _ = srv.Close() })
 	ts := httptest.NewUnstartedServer(srv.Handler())
 	require.NoError(t, ts.Listener.Close())
@@ -93,7 +92,7 @@ func startBearerProxyTestServer(t *testing.T, headerName string, auth bearerProx
 			},
 		},
 	}
-	srv := daemon.NewServer(cfg)
+	srv := testenv.NewServer(cfg)
 	t.Cleanup(func() { _ = srv.Close() })
 	ts := httptest.NewUnstartedServer(srv.Handler())
 	require.NoError(t, ts.Listener.Close())

@@ -14,7 +14,6 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/kata/internal/config"
-	"go.kenn.io/kata/internal/daemon"
 	"go.kenn.io/kata/internal/daemon/daemontest"
 	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
@@ -282,7 +281,7 @@ func TestHistoricalMutationKeyedCloseRetryAcrossMultipleMoves(t *testing.T) {
 				PlaintextToken: "restricted-agent-token", Actor: "agent", AdminActor: "admin",
 			})
 			require.NoError(t, err)
-			server := daemon.NewServer(httpd.Config{
+			server := testenv.NewServer(httpd.Config{
 				DB: env.DB, StartedAt: time.Now(), Auth: config.AuthConfig{Token: "bootstrap-token", RequireTokenIdentity: true},
 			})
 			defer func() { _ = server.Close() }()

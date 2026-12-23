@@ -18,6 +18,7 @@ import (
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/testenv"
 	"go.kenn.io/kata/internal/testfix"
 )
 
@@ -72,7 +73,7 @@ func TestLocalEmbeddingsIssueTokenRedactsProvider(t *testing.T) {
 		ExpiresAt: &expires,
 	})
 	require.NoError(t, err)
-	server := NewServer(httpd.Config{DB: store, Auth: config.AuthConfig{Token: "owner-token", RequireTokenIdentity: true}, LocalEmbeddings: &localEmbeddingsFixture{configured: true}})
+	server := testenv.NewServer(httpd.Config{DB: store, Auth: config.AuthConfig{Token: "owner-token", RequireTokenIdentity: true}, LocalEmbeddings: &localEmbeddingsFixture{configured: true}})
 	t.Cleanup(func() { require.NoError(t, server.Close()) })
 	for _, tc := range []struct {
 		token   string
@@ -100,7 +101,7 @@ func TestLocalEmbeddingsIssueTokenRedactsProvider(t *testing.T) {
 }
 
 func TestLocalEmbeddingsReadonlyProviderDetails(t *testing.T) {
-	server := NewServer(httpd.Config{DB: testfix.OpenStore(t), InsecureReadonly: true, LocalEmbeddings: &localEmbeddingsFixture{configured: true}})
+	server := testenv.NewServer(httpd.Config{DB: testfix.OpenStore(t), InsecureReadonly: true, LocalEmbeddings: &localEmbeddingsFixture{configured: true}})
 	t.Cleanup(func() { require.NoError(t, server.Close()) })
 	for _, tc := range []struct {
 		name, remote string

@@ -12,9 +12,9 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/kata/internal/config"
-	"go.kenn.io/kata/internal/daemon"
 	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db/sqlitestore"
+	"go.kenn.io/kata/internal/testenv"
 )
 
 // Clients label a connection without an account from the authentication
@@ -36,7 +36,7 @@ func TestActorlessConnectionsReportDistinctAuthKind(t *testing.T) {
 			require.NoError(t, err)
 			t.Cleanup(func() { require.NoError(t, store.Close()) })
 			tc.config.DB = store
-			server := daemon.NewServer(tc.config)
+			server := testenv.NewServer(tc.config)
 			t.Cleanup(func() { require.NoError(t, server.Close()) })
 			for _, path := range []string{"/api/v1/instance", "/api/v1/ui/snapshot?view=all"} {
 				request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, path, nil)

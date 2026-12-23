@@ -20,10 +20,10 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/kata/internal/api"
-	"go.kenn.io/kata/internal/daemon"
 	"go.kenn.io/kata/internal/daemon/daemontest"
 	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/testenv"
 )
 
 type cancelFaultStore struct {
@@ -282,7 +282,7 @@ func (f cancelFixture) run(t *testing.T, cases []cancelScenario) {
 				faults[tc.op] = inject
 			}
 
-			srv := daemon.NewServer(cfg)
+			srv := testenv.NewServer(cfg)
 			t.Cleanup(func() { _ = srv.Close() })
 			rec := httptest.NewRecorder()
 			handler := srv.Handler()
@@ -328,7 +328,7 @@ func TestClientCancelMapsTo499AcrossAuthHoldAndHandlers(t *testing.T) {
 	} {
 		t.Run(held.name, func(t *testing.T) {
 			faultStore := &cancelFaultStore{Storage: f.store, onRead: make(chan struct{}, 1)}
-			srv := daemon.NewServer(httpd.Config{DB: faultStore})
+			srv := testenv.NewServer(httpd.Config{DB: faultStore})
 			t.Cleanup(func() { _ = srv.Close() })
 			reqCtx, cancel := context.WithCancel(t.Context())
 			defer cancel()
@@ -404,7 +404,7 @@ func TestNonClientCancelFailuresStay5xx(t *testing.T) {
 
 	t.Run("custom cancel cause on BaseContext stays 500 on held watch", func(t *testing.T) {
 		faultStore := &cancelFaultStore{Storage: f.store, onRead: make(chan struct{}, 1)}
-		srv := daemon.NewServer(httpd.Config{DB: faultStore})
+		srv := testenv.NewServer(httpd.Config{DB: faultStore})
 		t.Cleanup(func() { _ = srv.Close() })
 
 		hostShutdownErr := errors.New("embedding host shutdown")
@@ -461,7 +461,7 @@ func TestIngestAuthorizationFailureLogging(t *testing.T) {
 					}
 					return tc.err
 				}}
-				srv := daemon.NewServer(httpd.Config{DB: &cancelFaultStore{Storage: f.store, fault: faults}, HostAccess: funcHostAccess(func(context.Context, httpd.HostAccessRequest) (httpd.HostAccessDecision, error) {
+				srv := testenv.NewServer(httpd.Config{DB: &cancelFaultStore{Storage: f.store, fault: faults}, HostAccess: funcHostAccess(func(context.Context, httpd.HostAccessRequest) (httpd.HostAccessDecision, error) {
 					return httpd.HostAccessDecision{}, nil
 				}), Logger: slog.New(slog.NewTextHandler(&logs, nil))})
 				t.Cleanup(func() { _ = srv.Close() })
@@ -524,7 +524,7 @@ func TestAuthorizationFailureLoggingFixture(t *testing.T) {
 func TestServeShutdownAnswersHeldWatchWithShuttingDown(t *testing.T) {
 	f := newCancelFixture(t)
 	faultStore := &cancelFaultStore{Storage: f.store, onRead: make(chan struct{}, 1)}
-	srv := daemon.NewServer(httpd.Config{DB: faultStore})
+	srv := testenv.NewServer(httpd.Config{DB: faultStore})
 	t.Cleanup(func() { _ = srv.Close() })
 	listener, err := new(net.ListenConfig).Listen(t.Context(), "tcp", "127.0.0.1:0")
 	require.NoError(t, err)

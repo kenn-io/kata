@@ -11,10 +11,10 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"go.kenn.io/kata/internal/daemon"
 	"go.kenn.io/kata/internal/daemon/daemontest"
 	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/testenv"
 )
 
 // A host principal never gets a cross-project successor, whether or not the
@@ -57,7 +57,7 @@ func TestClosedIssueReadsOmitSuccessorHostDenied(t *testing.T) {
 			if !allowed {
 				access.deniedProjectID = target.ID
 			}
-			server := daemon.NewServer(httpd.Config{DB: dbh.db, StartedAt: dbh.now, HostAccess: access})
+			server := testenv.NewServer(httpd.Config{DB: dbh.db, StartedAt: dbh.now, HostAccess: access})
 			t.Cleanup(func() { _ = server.Close() })
 			ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				ctx := httpd.WithPrincipal(r.Context(), httpd.Principal{
@@ -147,7 +147,7 @@ func TestClosedIssueReadsOmitSuccessorWhenHostDeniesCloseProject(t *testing.T) {
 		require.NoError(t, err)
 	}
 
-	server := daemon.NewServer(httpd.Config{DB: dbh.db, StartedAt: dbh.now,
+	server := testenv.NewServer(httpd.Config{DB: dbh.db, StartedAt: dbh.now,
 		HostAccess: closeEvidenceHostAccess{deniedProjectID: oldProject.ID}})
 	t.Cleanup(func() { _ = server.Close() })
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

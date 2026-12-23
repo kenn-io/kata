@@ -14,10 +14,10 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/kata/internal/config"
-	"go.kenn.io/kata/internal/daemon"
 	"go.kenn.io/kata/internal/daemon/daemontest"
 	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/testenv"
 	"go.kenn.io/kata/internal/uid"
 )
 
@@ -225,7 +225,7 @@ func TestReadUILaunchTargetHidesHostAccessDenial(t *testing.T) {
 	})
 	require.NoError(t, err)
 	manager := newUILaunchTestManager(t, dbh, "https://kata.example")
-	server := daemon.NewServer(httpd.Config{
+	server := testenv.NewServer(httpd.Config{
 		DB: dbh.db, StartedAt: dbh.now, WebSessions: manager,
 		HostAccess: denyingUILaunchHostAccess{},
 	})
@@ -286,7 +286,7 @@ func TestReadUILaunchTargetConcealsHostResourceState(t *testing.T) {
 	require.NoError(t, err)
 
 	manager := newUILaunchTestManager(t, dbh, "https://kata.example")
-	server := daemon.NewServer(httpd.Config{
+	server := testenv.NewServer(httpd.Config{
 		DB: dbh.db, StartedAt: dbh.now, WebSessions: manager,
 		HostAccess: scopedUILaunchHostAccess{deniedProjectID: deniedProject.ID},
 	})

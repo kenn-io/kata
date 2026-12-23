@@ -11,7 +11,6 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"go.kenn.io/kata/internal/daemon"
 	"go.kenn.io/kata/internal/daemon/daemontest"
 	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
@@ -128,7 +127,7 @@ func TestUIIssueReferenceChecksMovedProjectAccess(t *testing.T) {
 	_, err = store.MoveIssueProject(t.Context(), db.MoveIssueProjectIn{IssueID: issue.ID, FromProjectID: source.ID, ToProjectID: target.ID, IfMatchRev: issue.Revision, Actor: "worker"})
 	require.NoError(t, err)
 	access := &scopedUIReferencesHostAccess{deniedProjectID: target.ID}
-	server := daemon.NewServer(httpd.Config{DB: store, StartedAt: dbh.now, HostAccess: access})
+	server := testenv.NewServer(httpd.Config{DB: store, StartedAt: dbh.now, HostAccess: access})
 	t.Cleanup(func() { require.NoError(t, server.Close()) })
 	local := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		ctx := httpd.WithPrincipal(r.Context(), httpd.Principal{Kind: httpd.PrincipalHost, Subject: "example-user", Actor: "worker"})

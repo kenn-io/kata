@@ -12,9 +12,9 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"go.kenn.io/kata/internal/daemon"
 	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/testenv"
 )
 
 type historicalUIReferenceHostAccess struct {
@@ -31,7 +31,7 @@ func TestUIIssueReferenceProjectSelector(t *testing.T) {
 	require.NoError(t, err)
 	collisionIssue, _, err := dbh.db.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: collision.ID, Title: "Collision", Author: "worker"})
 	require.NoError(t, err)
-	server := httptest.NewServer(daemon.NewServer(httpd.Config{DB: dbh.db, StartedAt: dbh.now}).Handler())
+	server := httptest.NewServer(testenv.NewServer(httpd.Config{DB: dbh.db, StartedAt: dbh.now}).Handler())
 	t.Cleanup(server.Close)
 	found := func(scope string, issue db.Issue, projectUID string) string {
 		return fmt.Sprintf(`{"scope_project_uid":%q,"issue":{"uid":%q,"project_uid":%q}}`, scope, issue.UID, projectUID)
@@ -121,7 +121,7 @@ func TestUIIssueReferenceHistoricalCurrentProject(t *testing.T) {
 				}
 				cfg.HostAccess = access
 			}
-			server := daemon.NewServer(cfg)
+			server := testenv.NewServer(cfg)
 			ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				if host {
 					ctx := httpd.WithPrincipal(r.Context(), httpd.Principal{

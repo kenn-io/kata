@@ -13,7 +13,6 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/kata/internal/api"
-	"go.kenn.io/kata/internal/daemon"
 	"go.kenn.io/kata/internal/daemon/daemontest"
 	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
@@ -118,7 +117,7 @@ func TestCronControlRouteBoundaries(t *testing.T) {
 	otherJob, _, err := env.DB.PutCronJob(t.Context(), db.PutCronJob{ProjectID: other.ID, Actor: "operator", Name: "Execute review", Definition: daemontest.CronHTTPDefinition(t)})
 	require.NoError(t, err)
 	jobs := map[int64]string{project.ID: job.UID, other.ID: otherJob.UID}
-	server := daemon.NewServer(httpd.Config{DB: env.DB, HostAccess: closeEvidenceHostAccess{deniedProjectID: other.ID}})
+	server := testenv.NewServer(httpd.Config{DB: env.DB, HostAccess: closeEvidenceHostAccess{deniedProjectID: other.ID}})
 	t.Cleanup(func() { require.NoError(t, server.Close()) })
 	for _, pid := range []int64{project.ID, other.ID} {
 		base := fmt.Sprintf("/api/v1/projects/%d/cron", pid)

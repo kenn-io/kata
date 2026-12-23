@@ -21,6 +21,7 @@ import (
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/sqlitestore"
 	"go.kenn.io/kata/internal/embedding"
+	"go.kenn.io/kata/internal/testenv"
 	"go.kenn.io/kata/internal/testfix"
 	"go.kenn.io/kata/internal/vector"
 )
@@ -75,7 +76,7 @@ func uiSemanticServer(t *testing.T, cfg httpd.Config) func(httpd.Principal) uiSe
 		cfg.WebSessions = uiSemanticSessions(t, true)
 	}
 	cfg.StartedAt = time.Now().UTC()
-	server := NewServer(cfg)
+	server := testenv.NewServer(cfg)
 	t.Cleanup(func() { _ = server.Close() })
 	handler, err := server.HandlerFor(httpd.ListenerPolicy{
 		Kind: httpd.ListenerBrowser, Origin: "http://127.0.0.1:27123",

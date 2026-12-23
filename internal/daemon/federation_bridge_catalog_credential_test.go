@@ -15,7 +15,6 @@ import (
 
 	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/config"
-	"go.kenn.io/kata/internal/daemon"
 	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/testenv"
 )
@@ -41,7 +40,7 @@ func TestFederationBridgeCatalogCredentialFailure(t *testing.T) {
 			if tc.name == "absent" {
 				catalog.TokenFile, catalog.TokenEnv = "", ""
 			}
-			server := daemon.NewServer(httpd.Config{DB: env.DB, Auth: config.AuthConfig{Token: "local-owner-test-token"}, FederationCatalog: []config.CatalogDaemonConfig{catalog}})
+			server := testenv.NewServer(httpd.Config{DB: env.DB, Auth: config.AuthConfig{Token: "local-owner-test-token"}, FederationCatalog: []config.CatalogDaemonConfig{catalog}})
 			t.Cleanup(func() { require.NoError(t, server.Close()) })
 			local := httptest.NewServer(server.Handler())
 			t.Cleanup(local.Close)

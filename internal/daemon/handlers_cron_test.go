@@ -13,7 +13,6 @@ import (
 
 	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/cron"
-	"go.kenn.io/kata/internal/daemon"
 	"go.kenn.io/kata/internal/daemon/daemontest"
 	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
@@ -633,7 +632,7 @@ func TestCronDeliveryRequiresHostAllProjects(t *testing.T) {
 			if !allowed {
 				access.deniedProjectID = hidden.ID
 			}
-			server := daemon.NewServer(httpd.Config{
+			server := testenv.NewServer(httpd.Config{
 				DB: dbh.db, StartedAt: dbh.now, UIClock: func() time.Time { return now }, HostAccess: access,
 			})
 			t.Cleanup(func() { _ = server.Close() })

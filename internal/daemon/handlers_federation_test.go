@@ -23,7 +23,6 @@ import (
 	"go.kenn.io/kata/internal/api"
 	clientpkg "go.kenn.io/kata/internal/client"
 	"go.kenn.io/kata/internal/config"
-	"go.kenn.io/kata/internal/daemon"
 	"go.kenn.io/kata/internal/daemon/daemontest"
 	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/daemon/replica"
@@ -2429,7 +2428,7 @@ func TestRotateFederationEnrollment(t *testing.T) {
 		require.NoError(t, err)
 
 		access := &recordingEnrollmentHostAccess{}
-		server := daemon.NewServer(httpd.Config{DB: store, HostAccess: access})
+		server := testenv.NewServer(httpd.Config{DB: store, HostAccess: access})
 		t.Cleanup(func() { require.NoError(t, server.Close()) })
 		mountedHandler := http.HandlerFunc(func(w http.ResponseWriter, request *http.Request) {
 			principalCtx := httpd.WithPrincipal(request.Context(), httpd.Principal{
@@ -2799,7 +2798,7 @@ func TestFederationIngestRejectsInvalidCredentialBeforeReadingBody(t *testing.T)
 	d := openTestDB(t)
 	project, err := d.db.CreateProject(t.Context(), "hub")
 	require.NoError(t, err)
-	server := daemon.NewServer(httpd.Config{DB: d.db, StartedAt: d.now})
+	server := testenv.NewServer(httpd.Config{DB: d.db, StartedAt: d.now})
 	t.Cleanup(func() { require.NoError(t, server.Close()) })
 	body := &failingReadBody{}
 	request := httptest.NewRequestWithContext(t.Context(),
@@ -2821,7 +2820,7 @@ func TestFederationIngestRejectsInvalidCredentialBeforeReadingBody(t *testing.T)
 
 func TestFederationIngestRejectsInvalidProjectBeforeReadingBody(t *testing.T) {
 	d := openTestDB(t)
-	server := daemon.NewServer(httpd.Config{DB: d.db, StartedAt: d.now})
+	server := testenv.NewServer(httpd.Config{DB: d.db, StartedAt: d.now})
 	t.Cleanup(func() { require.NoError(t, server.Close()) })
 	body := &failingReadBody{}
 	request := httptest.NewRequestWithContext(t.Context(),

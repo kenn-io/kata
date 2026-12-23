@@ -12,9 +12,9 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"go.kenn.io/kata/internal/daemon"
 	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/testenv"
 )
 
 type notificationDetachRateStore struct {
@@ -45,7 +45,7 @@ func TestNotifyRateErrorRejectsLateDetach(t *testing.T) {
 	cfg := httpd.Config{DB: wrapped, StartedAt: time.Now()}
 	cfg.Auth.RequireTokenIdentity = true
 	cfg.Auth.Token = "bootstrap-token"
-	d := daemon.NewServer(cfg)
+	d := testenv.NewServer(cfg)
 	t.Cleanup(func() { _ = d.Close() })
 	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, fmt.Sprintf("/api/v1/projects/%d/issues/%s/notifications", p.ID, source.ShortID), strings.NewReader(`{"broadcast":true,"message":"New finding"}`))
 	req.Header.Set("Authorization", "Bearer worker-token")

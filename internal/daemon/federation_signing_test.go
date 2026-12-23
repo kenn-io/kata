@@ -24,7 +24,6 @@ import (
 	clientpkg "go.kenn.io/kata/internal/client"
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/cron"
-	"go.kenn.io/kata/internal/daemon"
 	"go.kenn.io/kata/internal/daemon/daemontest"
 	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/daemon/replica"
@@ -59,7 +58,7 @@ func TestSignedFederationRestrictedIngressRoundTrip(t *testing.T) {
 			PlaintextToken: "spoke-user-token", Actor: "enrolled-actor", AdminActor: db.BootstrapActor,
 		})
 		require.NoError(t, err)
-		spokeServer := daemon.NewServer(httpd.Config{
+		spokeServer := testenv.NewServer(httpd.Config{
 			DB: spokeDB, FederationCredentials: credentials,
 			Auth: config.AuthConfig{Token: "spoke-owner-token", RequireTokenIdentity: true},
 		})
@@ -127,7 +126,7 @@ func TestSignedFederationRestrictedIngressRoundTrip(t *testing.T) {
 		t.Cleanup(func() { httpurl.RemoteTransport = previous })
 		require.NoError(t, err)
 		access := &countingFederationAccess{}
-		server := daemon.NewServer(httpd.Config{DB: env.DB, HostFederationAccess: access, StartedAt: time.Now(), FederationSigning: v, FederationSigningRequired: true})
+		server := testenv.NewServer(httpd.Config{DB: env.DB, HostFederationAccess: access, StartedAt: time.Now(), FederationSigning: v, FederationSigningRequired: true})
 		ingress, err = server.HandlerFor(httpd.ListenerPolicy{Kind: httpd.ListenerFederation})
 		require.NoError(t, err)
 		client, err := federation.NewClient(t.Context(), base, enrollment.Token, clientpkg.Opts{FederationSigning: &source, Timeout: 60 * time.Second})
@@ -357,7 +356,7 @@ func TestSignedRelayAcceptAllowsSupportedBulkBody(t *testing.T) {
 		require.NoError(t, err)
 		t.Cleanup(func() { require.NoError(t, verifier.Close()) })
 		time.Sleep(federationsigning.Quarantine)
-		server := daemon.NewServer(httpd.Config{
+		server := testenv.NewServer(httpd.Config{
 			DB: store, FederationSigning: verifier, FederationSigningRequired: true,
 		})
 		t.Cleanup(func() { require.NoError(t, server.Close()) })
@@ -385,7 +384,7 @@ func TestSignedRelayAcceptAllowsSupportedBulkBody(t *testing.T) {
 // routing, including requests to endpoints outside its allowlist.
 func TestFederationIngressBoundsHeaders(t *testing.T) {
 	env := testenv.New(t)
-	srv := daemon.NewServer(httpd.Config{DB: env.DB})
+	srv := testenv.NewServer(httpd.Config{DB: env.DB})
 	t.Cleanup(func() { _ = srv.Close() })
 	listener, err := new(net.ListenConfig).Listen(t.Context(), "tcp", "127.0.0.1:0")
 	require.NoError(t, err)
@@ -421,7 +420,7 @@ func TestFederationIngressServesMemberPastSixteenConnections(t *testing.T) {
 	t.Cleanup(func() { _ = verifier.Close() })
 	verifier.SkipStartupForTest()
 	reads := daemontest.NewFederationReadProbe(env.DB)
-	srv := daemon.NewServer(httpd.Config{DB: reads.HubStore(), FederationSigning: verifier})
+	srv := testenv.NewServer(httpd.Config{DB: reads.HubStore(), FederationSigning: verifier})
 	t.Cleanup(func() { _ = srv.Close() })
 	listener, err := new(net.ListenConfig).Listen(t.Context(), "tcp", "127.0.0.1:0")
 	require.NoError(t, err)
@@ -511,7 +510,7 @@ func TestSignedNativeCronEnrollment(t *testing.T) {
 		require.NoError(t, err)
 		t.Cleanup(func() { _ = verifier.Close() })
 		access := &countingFederationAccess{}
-		server := daemon.NewServer(httpd.Config{HostFederationAccess: access, DB: env.DB, Auth: config.AuthConfig{Token: "owner-token"}, FederationSigning: verifier, FederationSigningRequired: true})
+		server := testenv.NewServer(httpd.Config{HostFederationAccess: access, DB: env.DB, Auth: config.AuthConfig{Token: "owner-token"}, FederationSigning: verifier, FederationSigningRequired: true})
 		ingress, err := server.HandlerFor(httpd.ListenerPolicy{Kind: httpd.ListenerFederation})
 		require.NoError(t, err)
 		time.Sleep(federationsigning.Quarantine)
@@ -555,7 +554,7 @@ func TestSignedNativeCronEnrollment(t *testing.T) {
 				_, _, err := env.DB.CreateAPIToken(t.Context(), db.CreateAPITokenParams{PlaintextToken: token, Actor: "credential-actor", AdminActor: "admin"})
 				require.NoError(t, err)
 			}
-			ordinary := daemon.NewServer(httpd.Config{DB: env.DB, Auth: auth, FederationSigning: verifier, FederationSigningRequired: true})
+			ordinary := testenv.NewServer(httpd.Config{DB: env.DB, Auth: auth, FederationSigning: verifier, FederationSigningRequired: true})
 			t.Cleanup(func() { require.NoError(t, ordinary.Close()) })
 			result := send(ordinary.Handler(), http.MethodPost, path, token, false, payload)
 			want := http.StatusCreated

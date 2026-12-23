@@ -10,7 +10,6 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"go.kenn.io/kata/internal/daemon"
 	"go.kenn.io/kata/internal/daemon/daemontest"
 	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
@@ -144,7 +143,7 @@ func TestCronFleetHostAuthorization(t *testing.T) {
 	env := testenv.New(t)
 	project := daemontest.SeedProject(t, env, "example-project")
 	host := &capabilitiesReadHost{projectID: project.ID}
-	server := daemon.NewServer(httpd.Config{DB: env.DB, HostAccess: host})
+	server := testenv.NewServer(httpd.Config{DB: env.DB, HostAccess: host})
 	t.Cleanup(func() { require.NoError(t, server.Close()) })
 	scoped := fmt.Sprintf("?project_ids=%d", project.ID)
 	projectRuns := fmt.Sprintf("/api/v1/projects/%d/cron/runs", project.ID)

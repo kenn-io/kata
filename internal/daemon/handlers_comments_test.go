@@ -12,10 +12,10 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/kata/internal/commentref"
-	"go.kenn.io/kata/internal/daemon"
 	"go.kenn.io/kata/internal/daemon/daemontest"
 	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/testenv"
 )
 
 func TestCommentEndpoint_AppendsAndEmitsEvent(t *testing.T) {
@@ -117,7 +117,7 @@ func TestCommentEndpoint_IdempotencyReauthorizesMovedIssue(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	server := daemon.NewServer(httpd.Config{
+	server := testenv.NewServer(httpd.Config{
 		DB: dbh.DB(), StartedAt: time.Now(),
 		HostAccess: daemontest.CommentProjectHostAccess{DeniedProjectID: target.ID},
 	})
@@ -203,7 +203,7 @@ func TestCommentMutationResponsesRedactHostDeniedMovedReplyTargets(t *testing.T)
 			if test.allowed {
 				deniedProjectID = 0
 			}
-			server := daemon.NewServer(httpd.Config{
+			server := testenv.NewServer(httpd.Config{
 				DB: h.DB(), StartedAt: time.Now(),
 				HostAccess: daemontest.CommentProjectHostAccess{DeniedProjectID: deniedProjectID},
 			})
@@ -293,7 +293,7 @@ func TestDeletedSourceShowRedactsHostDeniedMovedReplyTarget(t *testing.T) {
 	_, _, _, err = h.DB().SoftDeleteIssue(t.Context(), sourceIssue.ID, "coordinator", "")
 	require.NoError(t, err)
 
-	server := daemon.NewServer(httpd.Config{
+	server := testenv.NewServer(httpd.Config{
 		DB: h.DB(), StartedAt: time.Now(),
 		HostAccess: daemontest.CommentProjectHostAccess{DeniedProjectID: deniedProject.ID},
 	})

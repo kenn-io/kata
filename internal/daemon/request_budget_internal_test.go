@@ -23,6 +23,7 @@ import (
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/testenv"
 	"go.kenn.io/kata/internal/testfix"
 )
 
@@ -150,7 +151,7 @@ func TestClaim_TimedAssignmentSingleBudgetSharedAcrossPushAndHubClaim(t *testing
 			return store.AdvanceFederationPushCursor(pushCtx, project.ID, createdEvt.ID)
 		},
 	}
-	spoke := NewServer(cfg)
+	spoke := testenv.NewServer(cfg)
 	t.Cleanup(func() { _ = spoke.Close() })
 
 	synctest.Test(t, func(t *testing.T) {
@@ -242,7 +243,7 @@ func TestRequestBudgetAccountsForTimeSpentInAuthMiddleware(t *testing.T) {
 
 	var observedPushBudget time.Duration
 	store := &slowAuthTokenStore{Storage: baseStore, delay: 2 * time.Second}
-	spoke := NewServer(httpd.Config{
+	spoke := testenv.NewServer(httpd.Config{
 		DB: store,
 		Auth: config.AuthConfig{
 			Token:                "admin-fallback-token",

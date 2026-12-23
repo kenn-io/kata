@@ -11,11 +11,11 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/kata/internal/config"
-	"go.kenn.io/kata/internal/daemon"
 	"go.kenn.io/kata/internal/daemon/daemontest"
 	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/diagnostics"
+	"go.kenn.io/kata/internal/testenv"
 )
 
 func TestDoctorEndpointRequiresOperatorAuthorityBeforeCollection(t *testing.T) {
@@ -80,7 +80,7 @@ func TestAnonymousReadonlyBrowserCannotReadDoctorDiagnostics(t *testing.T) {
 				Origin: origin, InstanceID: "exampleinstance", Writable: false,
 			})
 			require.NoError(t, err)
-			server := daemon.NewServer(httpd.Config{
+			server := testenv.NewServer(httpd.Config{
 				DB: d.db, StartedAt: d.now, Hooks: sink, WebSessions: manager, InsecureReadonly: true,
 			})
 			t.Cleanup(func() { _ = server.Close() })
@@ -114,7 +114,7 @@ func TestDoctorBrowserListenerAllowsConfiguredOperatorBearer(t *testing.T) {
 		Origin: origin, InstanceID: "exampleinstance", Writable: false,
 	})
 	require.NoError(t, err)
-	server := daemon.NewServer(httpd.Config{
+	server := testenv.NewServer(httpd.Config{
 		DB: d.db, StartedAt: d.now, Hooks: sink, WebSessions: manager,
 		Auth: config.AuthConfig{Token: "operator-token"}, InsecureReadonly: true,
 	})

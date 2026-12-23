@@ -15,7 +15,6 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/kata/internal/config"
-	"go.kenn.io/kata/internal/daemon"
 	"go.kenn.io/kata/internal/daemon/daemontest"
 	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
@@ -323,7 +322,7 @@ func TestNotifyRejectsDetachedScopedSource(t *testing.T) {
 	cfg := httpd.Config{DB: wrapped, StartedAt: time.Now().UTC()}
 	cfg.Auth.RequireTokenIdentity = true
 	cfg.Auth.Token = "bootstrap-token"
-	d := daemon.NewServer(cfg)
+	d := testenv.NewServer(cfg)
 	t.Cleanup(func() { _ = d.Close() })
 	server := httptest.NewServer(d.Handler())
 	t.Cleanup(server.Close)

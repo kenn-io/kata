@@ -17,7 +17,6 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/kata/internal/config"
-	"go.kenn.io/kata/internal/daemon"
 	"go.kenn.io/kata/internal/daemon/daemontest"
 	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
@@ -67,7 +66,7 @@ func TestCloseIssue_NonLoopbackStaticTokenCannotForgeTUIBypass(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	server := daemon.NewServer(httpd.Config{
+	server := testenv.NewServer(httpd.Config{
 		DB:        d.db,
 		StartedAt: d.now,
 		Auth:      config.AuthConfig{Token: "static-token"},
@@ -104,7 +103,7 @@ func TestCloseIssue_NonLoopbackUnauthenticatedWritesCannotForgeTUIBypass(t *test
 	})
 	require.NoError(t, err)
 
-	server := daemon.NewServer(httpd.Config{
+	server := testenv.NewServer(httpd.Config{
 		DB:        d.db,
 		StartedAt: d.now,
 		Auth: config.AuthConfig{
@@ -141,7 +140,7 @@ func TestCloseIssue_LoopbackStaticTokenPreservesTUIBypass(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	server := daemon.NewServer(httpd.Config{
+	server := testenv.NewServer(httpd.Config{
 		DB:        d.db,
 		StartedAt: d.now,
 		Auth:      config.AuthConfig{Token: "static-token"},
@@ -185,7 +184,7 @@ func TestCloseIssue_StaticTokenBrowserSessionCannotForgeTUIBypass(t *testing.T) 
 	require.NoError(t, err)
 	issued, err := manager.IssueSession(httpd.Principal{Kind: httpd.PrincipalStaticToken}, "/kata")
 	require.NoError(t, err)
-	server := daemon.NewServer(httpd.Config{
+	server := testenv.NewServer(httpd.Config{
 		DB: d.db, StartedAt: d.now, WebSessions: manager,
 		Auth: config.AuthConfig{Token: "static-token"},
 	})
@@ -229,7 +228,7 @@ func TestCloseIssue_HostPrincipalCannotForgeTUIBypass(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	server := daemon.NewServer(httpd.Config{
+	server := testenv.NewServer(httpd.Config{
 		DB:        d.db,
 		StartedAt: d.now,
 	})
@@ -260,7 +259,7 @@ func TestCloseIssue_HostSubjectBoundToIdempotencyReceipt(t *testing.T) {
 	d := openTestDB(t)
 	project, err := d.db.CreateProject(t.Context(), "example-workspace")
 	require.NoError(t, err)
-	server := daemon.NewServer(httpd.Config{DB: d.db, StartedAt: d.now})
+	server := testenv.NewServer(httpd.Config{DB: d.db, StartedAt: d.now})
 	t.Cleanup(func() { _ = server.Close() })
 	closeIssue := func(ref, key string, principal httpd.Principal) *httptest.ResponseRecorder {
 		t.Helper()
@@ -312,7 +311,7 @@ func TestCloseIssue_MultiValueForwardedLoopbackCannotForgeTUIBypass(t *testing.T
 	})
 	require.NoError(t, err)
 
-	server := daemon.NewServer(httpd.Config{
+	server := testenv.NewServer(httpd.Config{
 		DB:        d.db,
 		StartedAt: d.now,
 		Auth:      config.AuthConfig{Token: "static-token"},
@@ -1302,7 +1301,7 @@ func TestCloseIssue_ProofOptionalForLocalBrowserDone(t *testing.T) {
 			require.NoError(t, err)
 			issued, err := manager.IssueSession(httpd.Principal{Kind: httpd.PrincipalWebLocal}, "/kata")
 			require.NoError(t, err)
-			server := daemon.NewServer(httpd.Config{DB: d.db, StartedAt: d.now, WebSessions: manager})
+			server := testenv.NewServer(httpd.Config{DB: d.db, StartedAt: d.now, WebSessions: manager})
 			t.Cleanup(func() { _ = server.Close() })
 			handler, err := server.HandlerFor(httpd.ListenerPolicy{
 				Kind: httpd.ListenerBrowser, Origin: "http://127.0.0.1:27123", RequireBrowserSession: true,

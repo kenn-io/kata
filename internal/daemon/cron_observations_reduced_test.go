@@ -14,7 +14,6 @@ import (
 
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/cron"
-	"go.kenn.io/kata/internal/daemon"
 	"go.kenn.io/kata/internal/daemon/daemontest"
 	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
@@ -160,7 +159,7 @@ func TestCronObservationRechecksRevokedActorToken(t *testing.T) {
 	require.NoError(t, err)
 	token, _, err := env.DB.CreateAPIToken(t.Context(), db.CreateAPITokenParams{PlaintextToken: "example-actor-token", Actor: "worker", AdminActor: db.BootstrapActor})
 	require.NoError(t, err)
-	server := daemon.NewServer(httpd.Config{DB: revokingRunObservationStore{Storage: env.DB, tokenID: token.ID}, Auth: config.AuthConfig{Token: "tok", RequireTokenIdentity: true}})
+	server := testenv.NewServer(httpd.Config{DB: revokingRunObservationStore{Storage: env.DB, tokenID: token.ID}, Auth: config.AuthConfig{Token: "tok", RequireTokenIdentity: true}})
 	t.Cleanup(func() { require.NoError(t, server.Close()) })
 	httpServer := httptest.NewServer(server.Handler())
 	t.Cleanup(httpServer.Close)

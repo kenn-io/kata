@@ -24,6 +24,7 @@ import (
 	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/docbank"
+	"go.kenn.io/kata/internal/testenv"
 	"go.kenn.io/kata/internal/testfix"
 )
 
@@ -57,7 +58,7 @@ func TestBrowserAttachmentRequestsMapRemoteAuthenticationFailure(t *testing.T) {
 	_, err = store.UpsertFederationBinding(t.Context(), db.FederationBinding{ProjectID: project.ID, Role: db.FederationRoleSpoke, HubURL: upstream.URL, HubProjectID: 1, HubProjectUID: project.UID, Enabled: true, PushEnabled: true, Actor: "operator", AllowInsecure: true})
 	require.NoError(t, err)
 	manager := newUISessionManager(t, "http://127.0.0.1:27123", "instance_a")
-	server := NewServer(httpd.Config{DB: store, WebSessions: manager, FederationCredentials: uiCapabilityCredentials{credential: config.FederationCredential{HubURL: upstream.URL, HubProjectID: 1, Token: "fixture", AllowInsecure: true}}})
+	server := testenv.NewServer(httpd.Config{DB: store, WebSessions: manager, FederationCredentials: uiCapabilityCredentials{credential: config.FederationCredential{HubURL: upstream.URL, HubProjectID: 1, Token: "fixture", AllowInsecure: true}}})
 	t.Cleanup(func() { _ = server.Close() })
 	handler, err := server.HandlerFor(httpd.ListenerPolicy{Kind: httpd.ListenerBrowser, Origin: "http://127.0.0.1:27123", RequireBrowserSession: true, AllowLocalSession: true})
 	require.NoError(t, err)
@@ -99,7 +100,7 @@ func TestUIAttachmentCapabilityWithoutLocalVault(t *testing.T) {
 	cfg := httpd.Config{DB: store, UIStore: store}
 	capability := func(selected string) bool {
 		t.Helper()
-		server := NewServer(cfg)
+		server := testenv.NewServer(cfg)
 		defer func() { _ = server.Close() }()
 		request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/v1/ui/snapshot?view=all-open&selected_issue_uid="+selected, nil)
 		response := httptest.NewRecorder()
@@ -126,7 +127,7 @@ func TestUIAttachmentCapabilityWithoutLocalVault(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, capability(standaloneIssue.UID))
 	require.True(t, capability(""))
-	server := NewServer(cfg)
+	server := testenv.NewServer(cfg)
 	defer func() { _ = server.Close() }()
 	url := "/api/v1/ui/snapshot?view=all-open&selected_issue_uid=" + issue.UID
 	request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, url, nil)
@@ -157,7 +158,7 @@ func TestUIAttachmentCapabilityWithoutLocalVault(t *testing.T) {
 func TestIssueLocalUISession(t *testing.T) {
 	store := testfix.OpenStore(t)
 	manager := newUISessionManager(t, "http://127.0.0.1:27123", "instance_a")
-	server := NewServer(httpd.Config{
+	server := testenv.NewServer(httpd.Config{
 		DB: store, StartedAt: time.Now().UTC(), WebSessions: manager,
 	})
 	defer func() { _ = server.Close() }()
@@ -204,7 +205,7 @@ func TestBootstrapUISessionAdvertisesCredentialAuditWithoutIssueWrites(t *testin
 func TestIssueTrustedProxyUISession(t *testing.T) {
 	store := testfix.OpenStore(t)
 	manager := newUISessionManager(t, "https://daemon.example", "instance_a")
-	server := NewServer(httpd.Config{
+	server := testenv.NewServer(httpd.Config{
 		DB: store, StartedAt: time.Now().UTC(), WebSessions: manager,
 		Auth: config.AuthConfig{Proxy: config.ProxyConfig{
 			TrustedActorHeader:    "X-Kata-Actor",
@@ -240,7 +241,7 @@ func TestIssueTrustedProxyUISession(t *testing.T) {
 func TestWebLocalSessionProjectInitPath(t *testing.T) {
 	store := testfix.OpenStore(t)
 	manager := newUISessionManager(t, "http://127.0.0.1:27123", "instance_a")
-	server := NewServer(httpd.Config{DB: store, StartedAt: time.Now().UTC(), WebSessions: manager})
+	server := testenv.NewServer(httpd.Config{DB: store, StartedAt: time.Now().UTC(), WebSessions: manager})
 	defer func() { _ = server.Close() }()
 	handler, err := server.HandlerFor(httpd.ListenerPolicy{Kind: httpd.ListenerBrowser, Origin: "http://127.0.0.1:27123", RequireBrowserSession: true, AllowLocalSession: true})
 	require.NoError(t, err)
@@ -539,7 +540,7 @@ func TestUIAttachmentCapabilityBindingChangeInvalidatesSnapshot(t *testing.T) {
 	store := testfix.OpenStore(t)
 	project, err := store.CreateProject(t.Context(), "project")
 	require.NoError(t, err)
-	server := NewServer(httpd.Config{DB: store, UIStore: store})
+	server := testenv.NewServer(httpd.Config{DB: store, UIStore: store})
 	defer func() { _ = server.Close() }()
 	request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/v1/ui/snapshot?view=all-open", nil)
 	response := httptest.NewRecorder()

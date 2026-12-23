@@ -17,7 +17,6 @@ import (
 	"go.kenn.io/kata/internal/agentsview"
 	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/config"
-	"go.kenn.io/kata/internal/daemon"
 	"go.kenn.io/kata/internal/daemon/daemontest"
 	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
@@ -82,7 +81,7 @@ func TestCronCapabilitiesProjectScopedHostRead(t *testing.T) {
 	} {
 		t.Run(op.id, func(t *testing.T) {
 			host := &capabilitiesReadHost{projectID: project.ID}
-			server := daemon.NewServer(httpd.Config{DB: env.DB, HostAccess: host, AgentsView: service})
+			server := testenv.NewServer(httpd.Config{DB: env.DB, HostAccess: host, AgentsView: service})
 			t.Cleanup(func() { require.NoError(t, server.Close()) })
 			for _, tc := range []struct {
 				id   int64
@@ -157,7 +156,7 @@ func TestCronCapabilitiesHostedCallerGrants(t *testing.T) {
 	}, "owner")
 	require.NoError(t, err)
 	host := grantHost{}
-	server := daemon.NewServer(httpd.Config{DB: env.DB, HostAccess: host})
+	server := testenv.NewServer(httpd.Config{DB: env.DB, HostAccess: host})
 	t.Cleanup(func() { require.NoError(t, server.Close()) })
 	do := func(actor, method, path string, body any) (int, []byte) {
 		var reader io.Reader
@@ -206,7 +205,7 @@ func TestCronCapabilitiesUnauthenticatedPrivateNetworkWrites(t *testing.T) {
 	team, _, err := env.DB.CreateTeam(t.Context(), "cron-team", "owner")
 	require.NoError(t, err)
 
-	server := daemon.NewServer(httpd.Config{
+	server := testenv.NewServer(httpd.Config{
 		DB:   env.DB,
 		Auth: config.AuthConfig{AllowUnauthenticatedPrivateNetworkWrites: true},
 	})
@@ -255,7 +254,7 @@ func TestCronCapabilitiesUnauthenticatedPrivateNetworkWrites(t *testing.T) {
 		Revision:   policy.Revision + 1,
 	}, "owner")
 	require.NoError(t, err)
-	roServer := daemon.NewServer(httpd.Config{DB: env.DB, InsecureReadonly: true})
+	roServer := testenv.NewServer(httpd.Config{DB: env.DB, InsecureReadonly: true})
 	t.Cleanup(func() { require.NoError(t, roServer.Close()) })
 	roReq := httptest.NewRequestWithContext(t.Context(), http.MethodGet, fmt.Sprintf("/api/v1/projects/%d/cron/capabilities", project.ID), nil)
 	roReq.RemoteAddr = "192.168.1.10:43210"

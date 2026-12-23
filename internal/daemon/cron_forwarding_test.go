@@ -22,7 +22,6 @@ import (
 	clientpkg "go.kenn.io/kata/internal/client"
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/cron"
-	"go.kenn.io/kata/internal/daemon"
 	"go.kenn.io/kata/internal/daemon/daemontest"
 	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
@@ -79,7 +78,7 @@ func newCronForwardFixture(t *testing.T, configure func(*cronForwardFixture, *ht
 	if configure != nil {
 		configure(f, &cfg)
 	}
-	srv := daemon.NewServer(cfg)
+	srv := testenv.NewServer(cfg)
 	handler := srv.Handler()
 	if cfg.HostAccess != nil {
 		handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

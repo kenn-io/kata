@@ -11,7 +11,6 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"go.kenn.io/kata/internal/daemon"
 	"go.kenn.io/kata/internal/daemon/daemontest"
 	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
@@ -274,7 +273,7 @@ func TestCreateLink_ParentReplaceKeepsOldParentWhenRelayBoundaryChangesAfterPref
 		})
 		return err
 	}
-	server := daemon.NewServer(httpd.Config{DB: wrapped})
+	server := testenv.NewServer(httpd.Config{DB: wrapped})
 	t.Cleanup(func() { require.NoError(t, server.Close()) })
 	httpServer := httptest.NewServer(server.Handler())
 	t.Cleanup(httpServer.Close)

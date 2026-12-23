@@ -18,7 +18,6 @@ import (
 	"go.kenn.io/kata/internal/agentsview"
 	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/config"
-	"go.kenn.io/kata/internal/daemon"
 	"go.kenn.io/kata/internal/daemon/daemontest"
 	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
@@ -584,7 +583,7 @@ func TestPollProjectEventsIssueDeletedHistoryIsNotFoundUnderHostAccess(t *testin
 				require.NoError(t, err)
 			}
 
-			server := daemon.NewServer(httpd.Config{DB: dbh.db, StartedAt: dbh.now, HostAccess: allowAllHostAccess{}})
+			server := testenv.NewServer(httpd.Config{DB: dbh.db, StartedAt: dbh.now, HostAccess: allowAllHostAccess{}})
 			t.Cleanup(func() { _ = server.Close() })
 			ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				ctx := httpd.WithPrincipal(r.Context(), httpd.Principal{
@@ -652,7 +651,7 @@ func TestUISnapshotFormerTranscriptURL(t *testing.T) {
 	// A restarted daemon with changed link targets must reject the old validator.
 	changed, err := agentsview.NewService(config.ResolvedAgentsView{BrowserURL: "https://next.example", FormerURLs: []string{"https://old.example/base"}}, false)
 	require.NoError(t, err)
-	server := daemon.NewServer(httpd.Config{DB: env.DB, AgentsView: changed})
+	server := testenv.NewServer(httpd.Config{DB: env.DB, AgentsView: changed})
 	t.Cleanup(func() { _ = server.Close() })
 	ts := httptest.NewServer(server.Handler())
 	t.Cleanup(ts.Close)

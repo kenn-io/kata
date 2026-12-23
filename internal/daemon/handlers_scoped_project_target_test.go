@@ -8,7 +8,6 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"go.kenn.io/kata/internal/daemon"
 	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/testenv"
@@ -38,7 +37,7 @@ func TestIssueScopedTokenCannotAttachAliasThroughProjectResolution(t *testing.T)
 	require.NoError(t, err)
 
 	cfg := httpd.Config{DB: env.DB}
-	server := daemon.NewServer(cfg)
+	server := testenv.NewServer(cfg)
 	t.Cleanup(func() { require.NoError(t, server.Close()) })
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		ctx := httpd.WithPrincipal(r.Context(), httpd.Principal{

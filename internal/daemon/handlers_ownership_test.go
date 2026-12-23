@@ -17,7 +17,6 @@ import (
 
 	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/config"
-	"go.kenn.io/kata/internal/daemon"
 	"go.kenn.io/kata/internal/daemon/daemontest"
 	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
@@ -667,7 +666,7 @@ func TestClaim_HonorsBrowserSessionPrincipal(t *testing.T) {
 	require.NoError(t, err)
 	issued, err := manager.IssueSession(httpd.Principal{Kind: httpd.PrincipalStaticToken}, "/kata")
 	require.NoError(t, err)
-	server := daemon.NewServer(httpd.Config{
+	server := testenv.NewServer(httpd.Config{
 		DB: d.db, StartedAt: d.now, WebSessions: manager, Auth: config.AuthConfig{Token: "static-token"},
 	})
 	t.Cleanup(func() { _ = server.Close() })
@@ -715,7 +714,7 @@ func TestClaim_HonorsLocalBrowserSessionPrincipal(t *testing.T) {
 	require.NoError(t, err)
 	issued, err := manager.IssueSession(httpd.Principal{Kind: httpd.PrincipalWebLocal}, "/kata")
 	require.NoError(t, err)
-	server := daemon.NewServer(httpd.Config{
+	server := testenv.NewServer(httpd.Config{
 		DB: d.db, StartedAt: d.now, WebSessions: manager, Auth: config.AuthConfig{},
 	})
 	t.Cleanup(func() { _ = server.Close() })
@@ -766,7 +765,7 @@ func TestClaim_HostPrincipalUsesAttributedActorForAssignment(t *testing.T) {
 		ProjectID: project.ID, Title: "claim", Author: "setup",
 	})
 	require.NoError(t, err)
-	server := daemon.NewServer(httpd.Config{
+	server := testenv.NewServer(httpd.Config{
 		DB: d.db, StartedAt: d.now, HostAccess: assignmentHostAccess{},
 	})
 	t.Cleanup(func() { _ = server.Close() })
@@ -806,7 +805,7 @@ func TestClaim_HonorsTrustedProxyActor(t *testing.T) {
 				ProjectID: project.ID, Title: "claim through proxy", Author: "setup",
 			})
 			require.NoError(t, err)
-			server := daemon.NewServer(httpd.Config{DB: d.db, StartedAt: d.now,
+			server := testenv.NewServer(httpd.Config{DB: d.db, StartedAt: d.now,
 				Auth: config.AuthConfig{Proxy: config.ProxyConfig{
 					TrustedActorHeader: "X-Kata-Actor", TrustedProxyListeners: []string{"127.0.0.1:27123"},
 				}},

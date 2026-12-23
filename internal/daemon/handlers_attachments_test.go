@@ -19,7 +19,6 @@ import (
 
 	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/config"
-	"go.kenn.io/kata/internal/daemon"
 	"go.kenn.io/kata/internal/daemon/daemontest"
 	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
@@ -183,7 +182,7 @@ func TestAttachmentAdmissionBeforeBody(t *testing.T) {
 			req.RemoteAddr = "127.0.0.1:1234"
 			req.Header.Set("Content-Type", "application/octet-stream")
 			res := httptest.NewRecorder()
-			daemon.NewServer(cfg).Handler().ServeHTTP(res, req)
+			testenv.NewServer(cfg).Handler().ServeHTTP(res, req)
 			require.Equal(t, tc.want, res.Code, res.Body.String())
 			require.Contains(t, res.Body.String(), tc.code)
 			if tc.wantHint != "" {

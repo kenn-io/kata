@@ -15,11 +15,11 @@ import (
 
 	clientpkg "go.kenn.io/kata/internal/client"
 	"go.kenn.io/kata/internal/config"
-	"go.kenn.io/kata/internal/daemon"
 	"go.kenn.io/kata/internal/daemon/daemontest"
 	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/federation"
+	"go.kenn.io/kata/internal/testenv"
 	"go.kenn.io/kata/internal/uid"
 )
 
@@ -107,7 +107,7 @@ func newUISnapshotServerWithClock(
 		DB:           dbh.db,
 	})
 	require.NoError(t, err)
-	server := daemon.NewServer(httpd.Config{
+	server := testenv.NewServer(httpd.Config{
 		DB:          dbh.db,
 		UIStore:     uiStore,
 		UIClock:     clock,
@@ -712,7 +712,7 @@ func TestUIReferencesHostHydrationAuthorizesCapturedScope(t *testing.T) {
 		Auth: config.AuthConfig{}, DB: dbh.db,
 	})
 	require.NoError(t, err)
-	server := daemon.NewServer(httpd.Config{
+	server := testenv.NewServer(httpd.Config{
 		DB: dbh.db, UIStore: store, StartedAt: dbh.now, WebSessions: manager, HostAccess: access,
 	})
 	ts := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
@@ -762,7 +762,7 @@ func TestUIReferencesHostHydrationConcealsUnavailableUID(t *testing.T) {
 		Auth: config.AuthConfig{}, DB: dbh.db,
 	})
 	require.NoError(t, err)
-	server := daemon.NewServer(httpd.Config{
+	server := testenv.NewServer(httpd.Config{
 		DB: dbh.db, UIStore: store, StartedAt: dbh.now, WebSessions: manager, HostAccess: access,
 	})
 	ts := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {

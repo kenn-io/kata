@@ -15,12 +15,12 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"go.kenn.io/kata/internal/daemon"
 	"go.kenn.io/kata/internal/daemon/daemontest"
 	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/federationsigning"
 	"go.kenn.io/kata/internal/federationsigning/signingpolicy"
+	"go.kenn.io/kata/internal/testenv"
 	"go.kenn.io/kata/internal/testfix"
 )
 
@@ -121,7 +121,7 @@ func (f signedPollFixture) serve(t *testing.T, keyLife time.Duration, wakeBus ..
 	}
 	reads := daemontest.NewFederationReadProbe(store)
 	broadcaster := httpd.NewEventBroadcaster()
-	server := daemon.NewServer(httpd.Config{DB: reads.HubStore(), FederationSigning: verifier, Broadcaster: broadcaster})
+	server := testenv.NewServer(httpd.Config{DB: reads.HubStore(), FederationSigning: verifier, Broadcaster: broadcaster})
 	t.Cleanup(func() { require.NoError(t, server.Close()) })
 	ingress, err := server.HandlerFor(httpd.ListenerPolicy{Kind: httpd.ListenerFederation})
 	require.NoError(t, err)

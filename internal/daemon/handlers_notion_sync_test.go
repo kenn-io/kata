@@ -13,7 +13,6 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"go.kenn.io/kata/internal/daemon"
 	"go.kenn.io/kata/internal/daemon/daemontest"
 	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
@@ -568,7 +567,7 @@ func TestNotionRouteAuthority(t *testing.T) {
 		d := openTestDB(t)
 		project, err := d.db.CreateProject(t.Context(), "example-project")
 		require.NoError(t, err)
-		server := daemon.NewServer(httpd.Config{DB: d.db, HostAccess: daemontest.CommentProjectHostAccess{DeniedProjectID: project.ID}, NotionSyncFetcher: newLifecycleNotionFetcher()})
+		server := testenv.NewServer(httpd.Config{DB: d.db, HostAccess: daemontest.CommentProjectHostAccess{DeniedProjectID: project.ID}, NotionSyncFetcher: newLifecycleNotionFetcher()})
 		t.Cleanup(func() { _ = server.Close() })
 		ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			server.Handler().ServeHTTP(w, r.WithContext(httpd.WithPrincipal(r.Context(), httpd.Principal{Kind: httpd.PrincipalHost, Actor: "agent", Subject: "example-user"})))
@@ -590,7 +589,7 @@ func TestNotionRouteAuthority(t *testing.T) {
 		require.NoError(t, err)
 		issued, err := manager.IssueSession(httpd.Principal{Kind: httpd.PrincipalWebLocal}, "/")
 		require.NoError(t, err)
-		server := daemon.NewServer(httpd.Config{DB: d.db, WebSessions: manager, NotionSyncFetcher: newLifecycleNotionFetcher()})
+		server := testenv.NewServer(httpd.Config{DB: d.db, WebSessions: manager, NotionSyncFetcher: newLifecycleNotionFetcher()})
 		t.Cleanup(func() { _ = server.Close() })
 		handler, err := server.HandlerFor(httpd.ListenerPolicy{Kind: httpd.ListenerBrowser, Origin: origin, RequireBrowserSession: true, AllowLocalSession: true})
 		require.NoError(t, err)

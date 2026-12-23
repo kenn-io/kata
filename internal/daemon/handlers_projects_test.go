@@ -16,7 +16,6 @@ import (
 
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/cron"
-	"go.kenn.io/kata/internal/daemon"
 	"go.kenn.io/kata/internal/daemon/daemontest"
 	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
@@ -1100,7 +1099,7 @@ func TestShowProject_EmptyAliasesAreAnArray(t *testing.T) {
 	h := openTestDB(t)
 	project, err := h.db.CreateProject(t.Context(), "x")
 	require.NoError(t, err)
-	srv := daemon.NewServer(httpd.Config{DB: h.db, StartedAt: h.now})
+	srv := testenv.NewServer(httpd.Config{DB: h.db, StartedAt: h.now})
 	ts := httptest.NewServer(srv.Handler())
 	t.Cleanup(ts.Close)
 
@@ -1118,7 +1117,7 @@ func TestListProjects_DefaultShape(t *testing.T) {
 	h := openTestDB(t)
 	_, err := h.db.CreateProject(t.Context(), "x")
 	require.NoError(t, err)
-	srv := daemon.NewServer(httpd.Config{DB: h.db, StartedAt: h.now})
+	srv := testenv.NewServer(httpd.Config{DB: h.db, StartedAt: h.now})
 	ts := httptest.NewServer(srv.Handler())
 	t.Cleanup(ts.Close)
 
@@ -1162,7 +1161,7 @@ func TestListAndShowProject_SurfaceMetadata(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	srv := daemon.NewServer(httpd.Config{DB: h.db, StartedAt: h.now})
+	srv := testenv.NewServer(httpd.Config{DB: h.db, StartedAt: h.now})
 	ts := httptest.NewServer(srv.Handler())
 	t.Cleanup(ts.Close)
 
@@ -1480,7 +1479,7 @@ func TestListProjects_WithStatsIncludesAggregates(t *testing.T) {
 		})
 		require.NoError(t, err)
 	}
-	srv := daemon.NewServer(httpd.Config{DB: h.db, StartedAt: h.now})
+	srv := testenv.NewServer(httpd.Config{DB: h.db, StartedAt: h.now})
 	ts := httptest.NewServer(srv.Handler())
 	t.Cleanup(ts.Close)
 
@@ -1509,7 +1508,7 @@ func TestListProjects_WithStatsHandlesEmptyProjects(t *testing.T) {
 	h := openTestDB(t)
 	_, err := h.db.CreateProject(t.Context(), "empty")
 	require.NoError(t, err)
-	srv := daemon.NewServer(httpd.Config{DB: h.db, StartedAt: h.now})
+	srv := testenv.NewServer(httpd.Config{DB: h.db, StartedAt: h.now})
 	ts := httptest.NewServer(srv.Handler())
 	t.Cleanup(ts.Close)
 
@@ -1542,7 +1541,7 @@ func TestListProjects_DefaultShapeUnchangedAfterStats(t *testing.T) {
 	h := openTestDB(t)
 	_, err := h.db.CreateProject(t.Context(), "x")
 	require.NoError(t, err)
-	srv := daemon.NewServer(httpd.Config{DB: h.db, StartedAt: h.now})
+	srv := testenv.NewServer(httpd.Config{DB: h.db, StartedAt: h.now})
 	ts := httptest.NewServer(srv.Handler())
 	t.Cleanup(ts.Close)
 
@@ -1569,7 +1568,7 @@ func TestListProjects_WithAliasesReturnsAliasesAndEmptyArray(t *testing.T) {
 	require.NoError(t, err)
 	secondAlias, err := h.db.AttachAlias(ctx, withAliases.ID, "local:///tmp/example-alpha", "local")
 	require.NoError(t, err)
-	srv := daemon.NewServer(httpd.Config{DB: h.db, StartedAt: h.now})
+	srv := testenv.NewServer(httpd.Config{DB: h.db, StartedAt: h.now})
 	ts := httptest.NewServer(srv.Handler())
 	t.Cleanup(ts.Close)
 
@@ -1600,7 +1599,7 @@ func TestListProjects_WithStatsAndAliasesReturnsBoth(t *testing.T) {
 		ProjectID: p.ID, Title: "i", Author: "tester",
 	})
 	require.NoError(t, err)
-	srv := daemon.NewServer(httpd.Config{DB: h.db, StartedAt: h.now})
+	srv := testenv.NewServer(httpd.Config{DB: h.db, StartedAt: h.now})
 	ts := httptest.NewServer(srv.Handler())
 	t.Cleanup(ts.Close)
 
@@ -1636,7 +1635,7 @@ func TestListProjects_WithArchivedAndAliasesOmitsArchivedAliases(t *testing.T) {
 	require.NoError(t, err)
 	_, _, err = h.db.RemoveProject(ctx, db.RemoveProjectParams{ProjectID: arch.ID, Actor: "tester"})
 	require.NoError(t, err)
-	srv := daemon.NewServer(httpd.Config{DB: h.db, StartedAt: h.now})
+	srv := testenv.NewServer(httpd.Config{DB: h.db, StartedAt: h.now})
 	ts := httptest.NewServer(srv.Handler())
 	t.Cleanup(ts.Close)
 

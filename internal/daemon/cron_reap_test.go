@@ -44,7 +44,7 @@ func TestCronReapAuthenticatedOperator(t *testing.T) {
 		return err
 	}}
 	now := r.Run.UpdatedAt.Add(24 * time.Hour)
-	app := daemon.NewServer(httpd.Config{DB: store, Broadcaster: env.Broadcaster, UIClock: func() time.Time { return now }, Auth: config.AuthConfig{Token: "tok", RequireTokenIdentity: true}})
+	app := testenv.NewServer(httpd.Config{DB: store, Broadcaster: env.Broadcaster, UIClock: func() time.Time { return now }, Auth: config.AuthConfig{Token: "tok", RequireTokenIdentity: true}})
 	t.Cleanup(func() { require.NoError(t, app.Close()) })
 	s := httptest.NewServer(app.Handler())
 	t.Cleanup(s.Close)

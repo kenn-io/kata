@@ -22,6 +22,7 @@ import (
 	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/httpurl"
+	"go.kenn.io/kata/internal/testenv"
 	"go.kenn.io/kata/internal/testfix"
 )
 
@@ -396,7 +397,7 @@ func TestWebDaemonGatewayAccountBoundTargetAttributesWritesToTokenAccount(t *tes
 		PlaintextToken: "member-token", Actor: "member-one", AdminActor: db.BootstrapActor,
 	})
 	require.NoError(t, err)
-	targetDaemon := NewServer(httpd.Config{
+	targetDaemon := testenv.NewServer(httpd.Config{
 		DB: targetStore, StartedAt: time.Now().UTC(),
 		Auth: config.AuthConfig{Token: "bootstrap-token", RequireTokenIdentity: true},
 	})
@@ -517,7 +518,7 @@ func TestWebDaemonGatewayCannotProxyTUIBypassToLoopbackTarget(t *testing.T) {
 		Author:    "setup",
 	})
 	require.NoError(t, err)
-	targetDaemon := NewServer(httpd.Config{
+	targetDaemon := testenv.NewServer(httpd.Config{
 		DB: targetStore, StartedAt: time.Now().UTC(),
 		Auth: config.AuthConfig{Token: "target-token"},
 	})
@@ -944,7 +945,7 @@ func TestSharedTCPBearerUISnapshotAcceptsCanonicalPublicAuthority(t *testing.T) 
 		Auth: config.AuthConfig{Token: "configured-token"}, DB: store,
 	})
 	require.NoError(t, err)
-	server := NewServer(httpd.Config{
+	server := testenv.NewServer(httpd.Config{
 		DB: store, StartedAt: time.Now().UTC(), WebSessions: manager,
 		Auth: config.AuthConfig{Token: "configured-token"},
 	})
@@ -996,7 +997,7 @@ func newWebDaemonGatewayForStore(
 		Updates: "sse", DB: store,
 	})
 	require.NoError(t, err)
-	server := NewServer(httpd.Config{
+	server := testenv.NewServer(httpd.Config{
 		DB: store, StartedAt: time.Now().UTC(), WebSessions: manager,
 		InsecureReadonly: insecureReadonly, WebDaemons: []config.CatalogDaemonConfig{target},
 	})
@@ -1050,7 +1051,7 @@ func TestWebDaemonGatewayStreamsEventsForTokenSessionOnLocalTarget(t *testing.T)
 		Origin: "http://127.0.0.1:27123", InstanceID: "instance_a", Writable: true, Updates: "sse", DB: store,
 	})
 	require.NoError(t, err)
-	server := NewServer(httpd.Config{
+	server := testenv.NewServer(httpd.Config{
 		DB: store, StartedAt: time.Now().UTC(), WebSessions: manager,
 		WebDaemons: []config.CatalogDaemonConfig{{Name: "example-local", Local: true}},
 	})
@@ -1094,7 +1095,7 @@ func TestWebDaemonGatewayRestrictsEmbeddingsByViewer(t *testing.T) {
 	for _, administrator := range []bool{false, true} {
 		t.Run(fmt.Sprintf("viewer administrator=%t", administrator), func(t *testing.T) {
 			fixture := &localEmbeddingsFixture{configured: true}
-			targetDaemon := NewServer(httpd.Config{
+			targetDaemon := testenv.NewServer(httpd.Config{
 				DB: testfix.OpenStore(t), StartedAt: time.Now().UTC(),
 				Auth:            config.AuthConfig{Token: "target-token"},
 				LocalEmbeddings: fixture,

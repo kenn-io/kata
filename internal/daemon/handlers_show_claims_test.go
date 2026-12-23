@@ -811,7 +811,7 @@ func newShowClaimTimeoutEnv(t *testing.T) *testenv.Env {
 	store, err := testfix.OpenSQLite(t.Context(), filepath.Join(home, "kata.db"))
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = store.Close() })
-	server := daemon.NewServer(httpd.Config{DB: store})
+	server := testenv.NewServer(httpd.Config{DB: store})
 	t.Cleanup(func() { require.NoError(t, server.Close()) })
 	handler := server.Handler()
 	httpServer := httptest.NewTestServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

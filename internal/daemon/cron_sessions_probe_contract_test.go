@@ -16,7 +16,6 @@ import (
 	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/cron"
-	"go.kenn.io/kata/internal/daemon"
 	"go.kenn.io/kata/internal/daemon/daemontest"
 	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
@@ -118,7 +117,7 @@ func TestCronSessionProbeClassifiesHubFailures(t *testing.T) {
 				}
 				return hub.Client(), nil
 			}
-			server := daemon.NewServer(cfg)
+			server := testenv.NewServer(cfg)
 			t.Cleanup(func() { require.NoError(t, server.Close()) })
 			web := httptest.NewServer(server.Handler())
 			t.Cleanup(web.Close)
@@ -194,7 +193,7 @@ func TestCronSessionOfflineHubReplaysStoredObservation(t *testing.T) {
 	cfg.FederationHubClient = func(context.Context, config.FederationCredential) (*http.Client, error) {
 		return hub.Client(), nil
 	}
-	server := daemon.NewServer(cfg)
+	server := testenv.NewServer(cfg)
 	t.Cleanup(func() { require.NoError(t, server.Close()) })
 	web := httptest.NewServer(server.Handler())
 	t.Cleanup(web.Close)

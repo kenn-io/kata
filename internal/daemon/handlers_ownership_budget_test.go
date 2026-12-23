@@ -27,7 +27,6 @@ import (
 
 	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/config"
-	"go.kenn.io/kata/internal/daemon"
 	"go.kenn.io/kata/internal/daemon/daemontest"
 	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
@@ -98,7 +97,7 @@ func newSpokeBudgetFixture(
 	if customize != nil {
 		customize(&cfg, store)
 	}
-	spoke := daemon.NewServer(cfg)
+	spoke := testenv.NewServer(cfg)
 	t.Cleanup(func() { _ = spoke.Close() })
 
 	project, err := store.CreateProjectWithUID(ctx, "spoke-project", hubProject.UID)
@@ -745,7 +744,7 @@ func TestClaim_TimedAssignmentConcurrentHubRetriesWaitForRegistration(t *testing
 	wrapped := &pauseAfterClaimCommitStore{
 		Storage: baseStore,
 	}
-	hub := daemon.NewServer(httpd.Config{DB: wrapped})
+	hub := testenv.NewServer(httpd.Config{DB: wrapped})
 	t.Cleanup(func() { _ = hub.Close() })
 
 	project, err := baseStore.CreateProject(ctx, "hub-project")

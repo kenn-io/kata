@@ -12,7 +12,6 @@ import (
 	"go.kenn.io/kit/atomicfile"
 
 	"go.kenn.io/kata/internal/config"
-	"go.kenn.io/kata/internal/daemon"
 	"go.kenn.io/kata/internal/daemon/daemontest"
 	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
@@ -209,7 +208,7 @@ func TestConfigureFederationSigningRejectsBrowserAuthority(t *testing.T) {
 		Origin: "http://127.0.0.1:27123", InstanceID: "exampleinstance", Writable: true,
 	})
 	require.NoError(t, err)
-	server := daemon.NewServer(httpd.Config{
+	server := testenv.NewServer(httpd.Config{
 		DB: d.db, StartedAt: d.now, WebSessions: manager, FederationCredentials: credentials,
 	})
 	t.Cleanup(func() { require.NoError(t, server.Close()) })
