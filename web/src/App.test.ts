@@ -1278,6 +1278,8 @@ describe('App', () => {
 
   it('cancels pending daemon roster retries on unmount', async () => {
     vi.useFakeTimers()
+    sessionStorage.setItem('kata.web.daemon.v1', 'team')
+    history.replaceState(null, '', '/kata#daemon=local')
     sessionStorage.setItem(
       'kata.web.session.v1',
       JSON.stringify({ session: 'tab-session', csrf: 'tab-csrf' }),
@@ -1296,6 +1298,7 @@ describe('App', () => {
     cleanup()
     await vi.advanceTimersByTimeAsync(7000)
     expect(reads).toBe(1)
+    expect(sessionStorage.getItem('kata.web.daemon.v1')).toBe('local')
   })
 
   it('does not fall through to local authority when the initial roster is empty', async () => {

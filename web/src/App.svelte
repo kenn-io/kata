@@ -142,6 +142,7 @@
     history.replaceState(null, '', `/kata${window.location.search}${window.location.hash}`)
   }
   const launch = consumeLaunchFragment(window.location, history.replaceState.bind(history))
+  if (launch.daemonID) saveDaemonSelection(launch.daemonID)
   const launchDaemonID = launch.daemonID ?? loadDaemonSelection()
   const directDaemonTarget = launch.directTarget === true || mountedApplication
   const selectedAuthentication = selectAuthenticationMode(launch)
@@ -1692,8 +1693,6 @@
         return false
       }
       daemonError = undefined
-      if (!daemonSwitching && explicitDaemonID && activeDaemonID === explicitDaemonID)
-        saveDaemonSelection(activeDaemonID)
       if (activeDaemonID && window.location.pathname === routePath && !window.location.search) {
         const persisted = loadDaemonRoute(activeDaemonID)
         if (persisted) {
