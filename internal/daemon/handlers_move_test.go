@@ -317,7 +317,7 @@ func TestMoveIssue_RecurrencePinned_409(t *testing.T) {
 	assertAPIError(t, resp.StatusCode, raw, http.StatusConflict, "recurrence_pinned")
 	var envelope api.ErrorEnvelope
 	require.NoError(t, json.Unmarshal(raw, &envelope))
-	assert.Equal(t, "cannot move a repeating issue: create one in the other project, or unlink this one to move its parent. Repeat history stays here even if stopped", envelope.Error.Message)
+	assert.Equal(t, "can't move: repeat history stays here even if repeats stop. Create a new issue in the other project. To move a parent, unlink repeating subtasks", envelope.Error.Message)
 	assert.Empty(t, envelope.Error.Hint)
 }
 

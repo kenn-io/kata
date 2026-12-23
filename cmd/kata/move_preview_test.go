@@ -99,7 +99,7 @@ func TestMoveCLI_PreviewRejectsRecurrence(t *testing.T) {
 	require.NoError(t, err)
 	_, stderr, err := runCLIWithErr(t, env, dir, "--project", source.Name, "move", issue.ShortID, target.Name, "--dry")
 	require.Error(t, err)
-	assert.Contains(t, stderr, "cannot move a repeating issue")
+	assert.Contains(t, stderr, "repeat history stays here")
 }
 
 func TestMoveCLI_DryRunAliasPreview(t *testing.T) {
