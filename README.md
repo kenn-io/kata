@@ -1,9 +1,14 @@
+<p align="center">
+  <img src="docs/website/favicon.svg" width="160" height="160" alt="kata logo">
+</p>
+
 <h1 align="center">kata カタ</h1>
 
 <p align="center">
   <a href="go.mod"><img src="https://img.shields.io/github/go-mod/go-version/kenn-io/kata" alt="Go version"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-yellow.svg" alt="License: MIT"></a>
   <a href="https://katatracker.com/docs/"><img src="https://img.shields.io/badge/Docs-katatracker.com-blue" alt="Documentation"></a>
+  <a href="https://discord.gg/fDnmxB8Wkq"><img src="https://img.shields.io/badge/Discord-Join-5865F2?logo=discord&amp;logoColor=white" alt="Discord"></a>
 </p>
 
 <p align="center">
@@ -21,6 +26,10 @@ same work in a terminal UI. By default, issue state lives in a local SQLite
 database, so your repo stays clean and no hosted tracker is required. When a team
 of humans and agents needs to share, you can opt into a remote daemon or
 federation; a shared daemon can use Postgres by setting `KATA_DSN`.
+
+<p align="center">
+  <img src="https://katatracker.com/docs/assets/screenshots/web-ui/issue-detail.png" alt="The kata web UI showing a synthetic issue with its status, blocker, checklist, links, and comments.">
+</p>
 
 ## What you can do
 
