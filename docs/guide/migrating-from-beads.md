@@ -106,7 +106,7 @@ internal import mapping, and a footer appended to the issue body.
 | `created_by` | author | Falls back to `--as` / `$KATA_AUTHOR` when empty. |
 | `created_at` / `updated_at` | same | Preserved. A closed issue with no `closed_at` uses `updated_at`. |
 | `close_reason` | close reason | `done`, `wontfix`, `duplicate` are kept; any other reason becomes `done`. |
-| `dependencies` | `blocks` links | If Beads issue A depends on B, Kata records `B blocks A`. |
+| Local `dependencies` | `blocks` links | If Beads issue A depends on B, Kata records `B blocks A`. |
 | comments | comments | Pulled with `bd comments`; legacy numeric comment IDs are preserved as decimal strings. |
 
 ### Status mapping
@@ -124,7 +124,12 @@ issue becomes an open issue tagged `beads-status:in_progress`.
   snapshot.
 - **Beads memories.** Excluded with `--no-memories`; versions without that flag
   predate memories.
-- **Dependency types.** Every dependency becomes a `blocks` link; `parent` and
+- **External dependencies.** Kata skips links to targets starting with
+  `external:` and records each target on a `beads_external_dependency` line
+  in the dependent issue’s footer. The import summary counts skipped links
+  (`skipped_external_dependencies` in `--agent` and `--json` output).
+  A missing local target still stops the import.
+- **Dependency types.** Every local dependency becomes a `blocks` link; `parent` and
   `related` are not generated.
 - **In-progress states.** Kept as `beads-status:` labels, not as a Kata status.
 - **Out-of-range priorities.** Dropped; the original priority is not preserved

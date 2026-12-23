@@ -80,7 +80,7 @@ func TestImportBeadsFromLiveBD(t *testing.T) {
 
 	out, err := runCLICapture(t, env, dir, "import", "--source-format", "beads", "--as", "importer")
 	require.NoError(t, err)
-	assert.Contains(t, out, "imported beads: created 1, updated 0, unchanged 0, comments 1, links 0")
+	assert.Contains(t, out, "imported beads: created 1, updated 0, unchanged 0, comments 1, links 0, skipped external dependencies 2")
 
 	// The importer created exactly one issue; look it up via the DB to get
 	// its short_id, then show it.
@@ -95,6 +95,8 @@ func TestImportBeadsFromLiveBD(t *testing.T) {
 	show := runCLI(t, env, dir, "show", short)
 	assert.Contains(t, show, "Imported from Beads")
 	assert.Contains(t, show, "beads_id: b1")
+	assert.Contains(t, show, "beads_external_dependency: external:other:api")
+	assert.Contains(t, show, "beads_external_dependency: external:other:db")
 	assert.Contains(t, show, "Comment body from beads")
 }
 
@@ -132,13 +134,14 @@ func TestImportBeadsJSONSummaryFromLiveBD(t *testing.T) {
 	require.NoError(t, err)
 
 	var summary struct {
-		Source    string   `json:"source"`
-		Created   int      `json:"created"`
-		Updated   int      `json:"updated"`
-		Unchanged int      `json:"unchanged"`
-		Comments  int      `json:"comments"`
-		Links     int      `json:"links"`
-		Errors    []string `json:"errors"`
+		Source                      string   `json:"source"`
+		Created                     int      `json:"created"`
+		Updated                     int      `json:"updated"`
+		Unchanged                   int      `json:"unchanged"`
+		Comments                    int      `json:"comments"`
+		Links                       int      `json:"links"`
+		SkippedExternalDependencies int      `json:"skipped_external_dependencies"`
+		Errors                      []string `json:"errors"`
 	}
 	require.NoError(t, json.Unmarshal([]byte(out), &summary), "json output: %s", out)
 	assert.Equal(t, "beads", summary.Source)
@@ -147,6 +150,7 @@ func TestImportBeadsJSONSummaryFromLiveBD(t *testing.T) {
 	assert.Equal(t, 0, summary.Unchanged)
 	assert.Equal(t, 1, summary.Comments)
 	assert.Equal(t, 0, summary.Links)
+	assert.Equal(t, 2, summary.SkippedExternalDependencies)
 	assert.Empty(t, summary.Errors)
 }
 
@@ -157,7 +161,7 @@ func TestImportBeadsAgentSummaryFromLiveBD(t *testing.T) {
 	out, err := runCLICapture(t, env, dir, "import", "--source-format", "beads", "--agent", "--as", "importer")
 	require.NoError(t, err)
 
-	assert.Equal(t, "OK import source_format=beads project="+itoa(pid)+" created=1 updated=0 unchanged=0 comments=1 links=0\n", out)
+	assert.Equal(t, "OK import source_format=beads project="+itoa(pid)+" created=1 updated=0 unchanged=0 comments=1 links=0 skipped_external_dependencies=2\n", out)
 	assert.NotContains(t, out, "target=")
 }
 
@@ -271,7 +275,7 @@ func installFakeBD(t *testing.T) {
 set -eu
 if [ "$1" = "export" ] && [ "$2" = "--no-memories" ]; then
 cat <<'JSONL'
-{"id":"b1","title":"Live bead","description":"Body from beads","status":"open","priority":1,"issue_type":"task","owner":"alice","created_at":"2026-05-01T10:00:00Z","created_by":"Alice","updated_at":"2026-05-01T10:00:00Z","labels":["Needs Review"],"comment_count":1}
+{"id":"b1","title":"Live bead","description":"Body from beads","status":"open","priority":1,"issue_type":"task","owner":"alice","created_at":"2026-05-01T10:00:00Z","created_by":"Alice","updated_at":"2026-05-01T10:00:00Z","labels":["Needs Review"],"comment_count":1,"dependencies":[{"depends_on_id":"external:other:api"},{"depends_on_id":"external:other:db"}]}
 JSONL
 elif [ "$1" = "comments" ] && [ "$2" = "b1" ] && [ "$3" = "--json" ]; then
 cat <<'JSON'
