@@ -30,15 +30,11 @@ func Walk(rule, dtstart, tz, after string) (*string, error) {
 		return nil, fmt.Errorf("parse after %q: %w", after, err)
 	}
 
-	opt, err := rrule.StrToROptionInLocation(rule, loc)
+	opt, cutoff, err := parseRule(rule, loc)
 	if err != nil {
 		return nil, fmt.Errorf("parse rrule %q: %w", rule, err)
 	}
-	// Use UTC as a calendar so a missing local midnight cannot shift a date.
 	opt.Dtstart = dt
-	// Compare instants separately because wall times can repeat when clocks fall back.
-	until := opt.Until
-	opt.Until = time.Time{}
 	r, err := rrule.NewRRule(*opt)
 	if err != nil {
 		return nil, fmt.Errorf("build rrule: %w", err)
@@ -52,10 +48,11 @@ func Walk(rule, dtstart, tz, after string) (*string, error) {
 	afterFormatted := afterDate.Format(dateFmt)
 	n := r.After(afterDate, false)
 	for !n.IsZero() {
-		if !until.IsZero() {
+		// Compare instants too because wall times can repeat when clocks fall back.
+		if !cutoff.IsZero() {
 			year, month, day := n.Date()
 			hour, minute, second := n.Clock()
-			if time.Date(year, month, day, hour, minute, second, 0, loc).After(until) {
+			if time.Date(year, month, day, hour, minute, second, 0, loc).After(cutoff) {
 				return nil, nil
 			}
 		}
@@ -69,6 +66,21 @@ func Walk(rule, dtstart, tz, after string) (*string, error) {
 		n = r.After(n, false)
 	}
 	return nil, nil
+}
+
+// parseRule parses rule on a calendar without clock changes, so a missing local
+// midnight cannot shift a date. A UTC UNTIL is returned as cutoff, and the rule
+// is bounded by the end of the cutoff's date in loc.
+func parseRule(rule string, loc *time.Location) (*rrule.ROption, time.Time, error) {
+	floating := time.FixedZone("floating", 0)
+	opt, err := rrule.StrToROptionInLocation(rule, floating)
+	if err != nil || opt.Until.IsZero() || opt.Until.Location() == floating {
+		return opt, time.Time{}, err
+	}
+	cutoff := opt.Until
+	year, month, day := cutoff.In(loc).Date()
+	opt.Until = time.Date(year, month, day, 23, 59, 59, 0, floating)
+	return opt, cutoff, nil
 }
 
 // Next returns the first occurrence on or after dtstart — useful when

@@ -27,6 +27,10 @@ func TestWalk_WeeklyDailyMonthly(t *testing.T) {
 		{"FREQ=DAILY", "2027-09-01", "America/Santiago", "2027-09-04", "2027-09-05"},
 		{"FREQ=DAILY", "2027-09-01", "America/Santiago", "2027-09-05", "2027-09-06"},
 		{"FREQ=WEEKLY", "2027-09-05", "America/Santiago", "2027-09-05", "2027-09-12"},
+		// September 5 starts at 04:00 UTC because Santiago skips midnight.
+		{"FREQ=DAILY;UNTIL=20270905T033000Z", "2027-09-04", "America/Santiago", "2027-09-04", ""},
+		{"FREQ=DAILY;UNTIL=20270905", "2027-09-04", "America/Santiago", "2027-09-04", "2027-09-05"},
+		{"FREQ=YEARLY;INTERVAL=300;UNTIL=24000101T000000Z", "2026-01-01", "UTC", "2026-01-01", "2326-01-01"},
 		// The first 01:45 is 05:45 UTC, before the cutoff at the second 01:15.
 		{"FREQ=DAILY;BYHOUR=1;BYMINUTE=45;UNTIL=20261101T061500Z", "2026-10-31", "America/New_York", "2026-10-31", "2026-11-01"},
 	}
@@ -34,6 +38,10 @@ func TestWalk_WeeklyDailyMonthly(t *testing.T) {
 		t.Run(c.rule+"/"+c.after, func(t *testing.T) {
 			next, err := Walk(c.rule, c.dtstart, c.tz, c.after)
 			require.NoError(t, err)
+			if c.want == "" {
+				assert.Nil(t, next)
+				return
+			}
 			require.NotNil(t, next)
 			assert.Equal(t, c.want, *next)
 		})
