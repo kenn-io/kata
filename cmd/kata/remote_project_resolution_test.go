@@ -19,6 +19,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"go.kenn.io/kata/internal/cli"
 	"go.kenn.io/kata/internal/client"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/testenv"
@@ -27,21 +29,21 @@ import (
 
 const unboundRemoteProjectMessage = `no .kata.toml ancestor and no git ancestor`
 
-func unboundRemoteProjectError() *cliError {
-	return &cliError{
-		Message: unboundRemoteProjectMessage, Hint: projectInitHint, Kind: kindNotFound,
-		Code: "project_not_initialized", ExitCode: ExitNotFound,
+func unboundRemoteProjectError() *cli.Error {
+	return &cli.Error{
+		Message: unboundRemoteProjectMessage, Hint: projectInitHint, Kind: cli.KindNotFound,
+		Code: "project_not_initialized", ExitCode: cli.ExitNotFound,
 	}
 }
 
-func missingWorkspaceError(path string) *cliError {
-	return &cliError{
+func missingWorkspaceError(path string) *cli.Error {
+	return &cli.Error{
 		Message: fmt.Sprintf("workspace path %q does not exist", path),
-		Kind:    kindValidation, ExitCode: ExitValidation,
+		Kind:    cli.KindValidation, ExitCode: cli.ExitValidation,
 	}
 }
 
-func assertCLIErrorMatches(t *testing.T, err error, want *cliError) {
+func assertCLIErrorMatches(t *testing.T, err error, want *cli.Error) {
 	t.Helper()
 	ce := requireCLIError(t, err, want.ExitCode)
 	assert.Equal(t, want.Kind, ce.Kind)
@@ -284,8 +286,8 @@ func TestRemoteProjectResolutionMalformedBinding(t *testing.T) {
 	server, recorder := projectResolutionProxy(t, env, "")
 	selectProjectResolutionRemote(t, env, workspace, server.URL, "environment")
 	_, _, err := executeRootCapture(t, t.Context(), "list", "--json")
-	ce := requireCLIError(t, err, ExitValidation)
-	assert.Equal(t, kindValidation, ce.Kind)
+	ce := requireCLIError(t, err, cli.ExitValidation)
+	assert.Equal(t, cli.KindValidation, ce.Kind)
 	assert.Contains(t, ce.Message, "read .kata.toml:")
 	assert.Empty(t, recorder.take())
 }
@@ -357,24 +359,24 @@ func TestLocalProjectResolutionKeepsPathFallback(t *testing.T) {
 		{"local profile", client.ResolvedDaemon{Source: client.DaemonSourceLocalConfig, LocalProfile: &client.LocalProfileIdentity{Home: env.Home}}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			ctx := context.WithValue(t.Context(), resolvedDaemonContextKey{}, tc.resolved)
-			a := daemonAPI{ctx: ctx, baseURL: env.URL, client: env.HTTP, resolved: tc.resolved}
+			ctx := context.WithValue(t.Context(), cli.ResolvedDaemonContextKey{}, tc.resolved)
+			a := cli.DaemonAPI{Ctx: ctx, BaseURL: env.URL, Client: env.HTTP, Resolved: tc.resolved}
 			for _, missing := range []bool{false, true} {
 				path := t.TempDir()
 				if missing {
 					path = filepath.Join(path, "missing")
 				}
-				body, repair, err := buildResolveRequest(ctx, path)
+				body, repair, err := cli.BuildResolveRequest(ctx, path)
 				require.NoError(t, err)
 				assert.Nil(t, repair)
 				assert.Equal(t, map[string]any{"start_path": path}, body)
-				_, _, err = resolveProjectIDAndNameWithClient(a, path)
+				_, _, err = cli.ResolveProjectIDAndNameWithClient(a, path)
 				if missing {
-					ce := requireCLIError(t, err, ExitValidation)
+					ce := requireCLIError(t, err, cli.ExitValidation)
 					assert.Equal(t, "validation", ce.Code)
 					assert.Contains(t, ce.Message, path)
 				} else {
-					ce := requireCLIError(t, err, ExitNotFound)
+					ce := requireCLIError(t, err, cli.ExitNotFound)
 					assert.Equal(t, "project_not_initialized", ce.Code)
 					assert.Equal(t, "no .kata.toml ancestor and no git ancestor", ce.Message)
 				}

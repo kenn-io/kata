@@ -12,6 +12,7 @@ import (
 	sdkmcp "github.com/modelcontextprotocol/go-sdk/mcp"
 	kitdaemon "go.kenn.io/kit/daemon"
 
+	"go.kenn.io/kata/internal/cli"
 	"go.kenn.io/kata/internal/client"
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/daemon/httpd"
@@ -49,7 +50,7 @@ func newDaemonMCPHandler(ctx context.Context, store db.Storage, cfg config.MCPCo
 	if endpoint.Network == "unix" {
 		resolved.UnixSocket = endpoint.Address
 	}
-	httpClient, err := httpClientForResolved(ctx, resolved)
+	httpClient, err := cli.HTTPClientForResolved(ctx, resolved)
 	if err != nil {
 		return nil, err
 	}
@@ -148,7 +149,7 @@ func resolveDaemonMCPStartup(ctx context.Context, cfg *config.DaemonConfig, endp
 	// Per-person mode authenticates each caller's own token, so it ignores the
 	// MCP actor and token settings.
 	if !cfg.Auth.RequireTokenIdentity {
-		cfg.MCP.Actor, _ = resolveActor(ctx, cfg.MCP.Actor, nil)
+		cfg.MCP.Actor, _ = cli.ResolveActor(ctx, cfg.MCP.Actor, nil)
 		cfg.MCP.Actor = strings.TrimSpace(cfg.MCP.Actor)
 		if cfg.MCP.Actor == "" {
 			return "", errors.New("[mcp]: kata actor is required")

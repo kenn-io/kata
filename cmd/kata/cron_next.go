@@ -10,6 +10,8 @@ import (
 	"time"
 
 	"github.com/spf13/cobra"
+
+	"go.kenn.io/kata/internal/cli"
 	"go.kenn.io/kata/internal/cron"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/recurrence/recurrenceclient"
@@ -31,7 +33,7 @@ type cronNextResult struct {
 	Occurrences        []cronNextOccurrence `json:"occurrences"`
 }
 
-func readCronNext(a daemonAPI, c *kataclient.Client, projectID int64, id string, from time.Time, count int) (cronNextResult, error) {
+func readCronNext(a cli.DaemonAPI, c *kataclient.Client, projectID int64, id string, from time.Time, count int) (cronNextResult, error) {
 	raw, err := (cronCLIOptions{}).callCapabilities(a, c, projectID)
 	if err != nil {
 		return cronNextResult{}, err
@@ -44,7 +46,7 @@ func readCronNext(a daemonAPI, c *kataclient.Client, projectID int64, id string,
 		return cronNextResult{}, fmt.Errorf("decode cron capabilities: %w", err)
 	}
 	if !slices.Contains(capabilities.EventFeatures, db.CronEventFeature) {
-		return cronNextResult{}, &cliError{Kind: kindValidation, Code: "cron_preview_unsupported", ExitCode: ExitValidation, Message: "saved-job preview is unsupported by this daemon"}
+		return cronNextResult{}, &cli.Error{Kind: cli.KindValidation, Code: "cron_preview_unsupported", ExitCode: cli.ExitValidation, Message: "saved-job preview is unsupported by this daemon"}
 	}
 	raw, err = (cronCLIOptions{resource: "job", action: "show", identity: id}).callRead(a, c, projectID)
 	if err != nil {
@@ -82,10 +84,10 @@ func readCronNext(a daemonAPI, c *kataclient.Client, projectID int64, id string,
 	}
 	var parent *cron.PreviewParent
 	if def.Enabled && native {
-		p, readErr := recurrenceclient.ReadCronParent(a.ctx, c.Client, projectID, def.Issue.ParentUID)
+		p, readErr := recurrenceclient.ReadCronParent(a.Ctx, c.Client, projectID, def.Issue.ParentUID)
 		if readErr != nil {
-			mapped := recurrenceCLIError(readErr)
-			var cli *cliError
+			mapped := cli.RecurrenceCLIError(readErr)
+			var cli *cli.Error
 			if !errors.As(mapped, &cli) || cli.Code != "issue_not_found" {
 				return result, mapped
 			}
@@ -109,7 +111,7 @@ func readCronNext(a daemonAPI, c *kataclient.Client, projectID int64, id string,
 	}
 	result.Status = preview.Status
 	if preview.Status == "unavailable" || preview.Status == "unsupported" {
-		return result, &cliError{Kind: kindValidation, Code: "cron_preview_unavailable", ExitCode: ExitValidation, Message: "cron preview unavailable"}
+		return result, &cli.Error{Kind: cli.KindValidation, Code: "cron_preview_unavailable", ExitCode: cli.ExitValidation, Message: "cron preview unavailable"}
 	}
 	for _, at := range preview.Times {
 		result.Occurrences = append(result.Occurrences, cronNextOccurrence{At: at.UTC(), Local: at.In(zone).Format(time.RFC3339Nano)})
@@ -118,10 +120,10 @@ func readCronNext(a daemonAPI, c *kataclient.Client, projectID int64, id string,
 }
 
 func emitCronNext(cmd *cobra.Command, result cronNextResult) error {
-	if currentOutputMode() == outputJSON || currentOutputMode() == outputAgent {
-		return emitJSON(cmd.OutOrStdout(), result)
+	if cli.CurrentOutputMode() == cli.OutputJSON || cli.CurrentOutputMode() == cli.OutputAgent {
+		return cli.EmitJSON(cmd.OutOrStdout(), result)
 	}
-	if flags.Quiet {
+	if cli.Flags.Quiet {
 		return nil
 	}
 	label := "Next native occurrences"

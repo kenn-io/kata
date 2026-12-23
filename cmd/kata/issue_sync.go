@@ -6,6 +6,8 @@ import (
 	"time"
 
 	"github.com/spf13/cobra"
+
+	"go.kenn.io/kata/internal/cli"
 	kataclient "go.kenn.io/kata/pkg/client"
 	"go.kenn.io/kata/pkg/client/generated"
 )
@@ -46,7 +48,7 @@ func issueSyncIntervalFlag(provider, value string) (string, error) {
 			return value, nil
 		}
 	}
-	return "", &cliError{Message: issueSyncLabel(provider) + " sync interval must be at least one second", Kind: kindValidation, ExitCode: ExitValidation}
+	return "", &cli.Error{Message: issueSyncLabel(provider) + " sync interval must be at least one second", Kind: cli.KindValidation, ExitCode: cli.ExitValidation}
 }
 
 func newIssueSyncDisableCmd(provider string) *cobra.Command {
@@ -61,15 +63,15 @@ func newIssueSyncDisableCmd(provider string) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			client, err := kataclient.NewWithHTTPClient(a.baseURL, a.client)
+			client, err := kataclient.NewWithHTTPClient(a.BaseURL, a.Client)
 			if err != nil {
 				return err
 			}
-			response, callErr := client.DisableIssueSyncWithResponse(a.ctx, &generated.DisableIssueSyncRequestOptions{PathParams: &generated.DisableIssueSyncPath{ProjectID: projectID, Provider: provider}, Body: &generated.DisableIssueSyncBody{}})
-			if err := externalCLITransportError(response, callErr); err != nil {
+			response, callErr := client.DisableIssueSyncWithResponse(a.Ctx, &generated.DisableIssueSyncRequestOptions{PathParams: &generated.DisableIssueSyncPath{ProjectID: projectID, Provider: provider}, Body: &generated.DisableIssueSyncBody{}})
+			if err := cli.ExternalCLITransportError(response, callErr); err != nil {
 				return err
 			}
-			if err := externalCLIResponseError(response.StatusCode, response.Body, callErr); err != nil {
+			if err := cli.ExternalCLIResponseError(response.StatusCode, response.Body, callErr); err != nil {
 				return err
 			}
 			return issueSyncPrintBinding(cmd.OutOrStdout(), response.Body, provider, "disabled")
@@ -89,15 +91,15 @@ func newIssueSyncStatusCmd(provider string) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			client, err := kataclient.NewWithHTTPClient(a.baseURL, a.client)
+			client, err := kataclient.NewWithHTTPClient(a.BaseURL, a.Client)
 			if err != nil {
 				return err
 			}
-			response, callErr := client.GetIssueSyncStatusWithResponse(a.ctx, &generated.GetIssueSyncStatusRequestOptions{PathParams: &generated.GetIssueSyncStatusPath{ProjectID: projectID, Provider: provider}})
-			if err := externalCLITransportError(response, callErr); err != nil {
+			response, callErr := client.GetIssueSyncStatusWithResponse(a.Ctx, &generated.GetIssueSyncStatusRequestOptions{PathParams: &generated.GetIssueSyncStatusPath{ProjectID: projectID, Provider: provider}})
+			if err := cli.ExternalCLITransportError(response, callErr); err != nil {
 				return err
 			}
-			if err := externalCLIResponseError(response.StatusCode, response.Body, callErr); err != nil {
+			if err := cli.ExternalCLIResponseError(response.StatusCode, response.Body, callErr); err != nil {
 				return err
 			}
 			return issueSyncPrintBinding(cmd.OutOrStdout(), response.Body, provider, "status")
@@ -117,19 +119,19 @@ func newIssueSyncOnceCmd(provider string) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			a.client, err = longRunningClientForResolved(cmd.Context(), a.resolved)
+			a.Client, err = cli.LongRunningClientForResolved(cmd.Context(), a.Resolved)
 			if err != nil {
 				return err
 			}
-			client, err := kataclient.NewWithHTTPClient(a.baseURL, a.client)
+			client, err := kataclient.NewWithHTTPClient(a.BaseURL, a.Client)
 			if err != nil {
 				return err
 			}
-			response, callErr := client.RunIssueSyncOnceWithResponse(a.ctx, &generated.RunIssueSyncOnceRequestOptions{PathParams: &generated.RunIssueSyncOncePath{ProjectID: projectID, Provider: provider}, Body: &generated.RunIssueSyncOnceBody{}})
-			if err := externalCLITransportError(response, callErr); err != nil {
+			response, callErr := client.RunIssueSyncOnceWithResponse(a.Ctx, &generated.RunIssueSyncOnceRequestOptions{PathParams: &generated.RunIssueSyncOncePath{ProjectID: projectID, Provider: provider}, Body: &generated.RunIssueSyncOnceBody{}})
+			if err := cli.ExternalCLITransportError(response, callErr); err != nil {
 				return err
 			}
-			if err := externalCLIResponseError(response.StatusCode, response.Body, callErr); err != nil {
+			if err := cli.ExternalCLIResponseError(response.StatusCode, response.Body, callErr); err != nil {
 				return err
 			}
 			return issueSyncPrintOnce(cmd.OutOrStdout(), response.Body, provider)

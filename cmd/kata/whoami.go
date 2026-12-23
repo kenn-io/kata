@@ -7,6 +7,8 @@ import (
 	"strings"
 
 	"github.com/spf13/cobra"
+
+	"go.kenn.io/kata/internal/cli"
 )
 
 // whoamiIdentity is the actor kata whoami reports. ClientActor and
@@ -34,7 +36,7 @@ actor. It never starts a daemon.`,
 		Args:    cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			ctx := cmd.Context()
-			actor, source := resolveActor(ctx, flags.As, nil)
+			actor, source := cli.ResolveActor(ctx, cli.Flags.As, nil)
 			id := whoamiIdentity{Actor: actor, Source: source}
 			if daemonActor, authKind, ok := daemonIdentity(ctx); ok {
 				id = whoamiIdentity{Actor: daemonActor, Source: "daemon", Auth: authKind}
@@ -42,14 +44,14 @@ actor. It never starts a daemon.`,
 					id.ClientActor, id.ClientSource = actor, source
 				}
 			}
-			mode := currentOutputMode()
-			if mode == outputAgent {
-				_, err := fmt.Fprintf(cmd.OutOrStdout(), "OK whoami%s\n", whoamiFields(id, agentValue, " "))
+			mode := cli.CurrentOutputMode()
+			if mode == cli.OutputAgent {
+				_, err := fmt.Fprintf(cmd.OutOrStdout(), "OK whoami%s\n", whoamiFields(id, cli.AgentValue, " "))
 				return err
 			}
-			if mode == outputJSON {
+			if mode == cli.OutputJSON {
 				var buf bytes.Buffer
-				if err := emitJSON(&buf, id); err != nil {
+				if err := cli.EmitJSON(&buf, id); err != nil {
 					return err
 				}
 				_, err := fmt.Fprint(cmd.OutOrStdout(), buf.String())
@@ -79,16 +81,16 @@ func whoamiFields(id whoamiIdentity, format func(string) string, sep string) str
 // like kata status does. ok is false when no daemon is reachable or its
 // credential carries no actor, so whoami keeps working offline.
 func daemonIdentity(ctx context.Context) (actor, authKind string, ok bool) {
-	resolved, err := discoverDaemonResolved(ctx)
+	resolved, err := cli.DiscoverDaemonResolved(ctx)
 	if err != nil {
 		return "", "", false
 	}
-	hc, err := httpClientForResolved(ctx, resolved)
+	hc, err := cli.HTTPClientForResolved(ctx, resolved)
 	if err != nil {
 		return "", "", false
 	}
-	var instance instanceStatusForCLI
-	if err := getInstanceStatus(ctx, hc, resolved.BaseURL, &instance); err != nil || instance.Auth.Actor == "" {
+	var instance cli.InstanceStatusForCLI
+	if err := cli.GetInstanceStatus(ctx, hc, resolved.BaseURL, &instance); err != nil || instance.Auth.Actor == "" {
 		return "", "", false
 	}
 	return instance.Auth.Actor, instance.Auth.Kind, true

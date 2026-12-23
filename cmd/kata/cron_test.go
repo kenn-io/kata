@@ -18,6 +18,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/kata/internal/api"
+	"go.kenn.io/kata/internal/cli"
 	"go.kenn.io/kata/internal/cli/clitest"
 	"go.kenn.io/kata/internal/cron"
 	"go.kenn.io/kata/internal/db"
@@ -614,10 +615,10 @@ func TestCronCLIRequestValidationLeavesStateUnchanged(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			before := readCronCLIState(t, env.DB, project.ID)
 			out, _, err := executeCronCLI(t, env.URL, strings.NewReader(tc.body), tc.args...)
-			var cliErr *cliError
+			var cliErr *cli.Error
 			require.ErrorAs(t, err, &cliErr)
-			require.Equal(t, kindValidation, cliErr.Kind)
-			require.Equal(t, ExitValidation, cliErr.ExitCode)
+			require.Equal(t, cli.KindValidation, cliErr.Kind)
+			require.Equal(t, cli.ExitValidation, cliErr.ExitCode)
 			require.Contains(t, cliErr.Message, tc.want)
 			require.Empty(t, out)
 			require.Equal(t, before, readCronCLIState(t, env.DB, project.ID))
@@ -775,12 +776,12 @@ func TestCronCLIParentValidation(t *testing.T) {
 			}
 			_, err = executeCronParentCLI(t, proxy.URL, workspace, selected, request, "create", "--parent", ref)
 			require.Error(t, err)
-			var cliErr *cliError
+			var cliErr *cli.Error
 			require.ErrorAs(t, err, &cliErr)
 			if tc == "unknown ref" {
-				require.Equal(t, kindNotFound, cliErr.Kind)
+				require.Equal(t, cli.KindNotFound, cliErr.Kind)
 			} else {
-				require.Equal(t, kindValidation, cliErr.Kind)
+				require.Equal(t, cli.KindValidation, cliErr.Kind)
 			}
 			for _, message := range want {
 				require.Contains(t, err.Error(), message)
@@ -962,7 +963,7 @@ func TestCronRunStatsRequiresAPIVersion(t *testing.T) {
 	}))
 	t.Cleanup(server.Close)
 	_, _, err := executeRootCapture(t, contextWithBaseURL(t.Context(), server.URL), "--project", "example-project", "cron", "run", "stats")
-	var cliErr *cliError
+	var cliErr *cli.Error
 	require.ErrorAs(t, err, &cliErr)
 	require.Equal(t, "daemon_api_too_old", cliErr.Code)
 	require.EqualValues(t, 1, healthCalls.Load())
@@ -990,7 +991,7 @@ func TestCronCLIRunObserveSessionsRequiresAPI097(t *testing.T) {
 	t.Cleanup(server.Close)
 	body := []byte(`{"job_uid":"01ARZ3NDEKTSV4RRFFQ69G5FAA","definition_event_uid":"01ARZ3NDEKTSV4RRFFQ69G5FAB","actor":"worker","status":"running","expected_revision":0,"summary":{"version":1,"sessions_incomplete":true}}`)
 	_, _, err := executeCronCLI(t, server.URL, bytes.NewReader(body), "run", "observe", "01ARZ3NDEKTSV4RRFFQ69G5FAC", "--json-input", "-")
-	var cliErr *cliError
+	var cliErr *cli.Error
 	require.ErrorAs(t, err, &cliErr)
 	require.Equal(t, "daemon_api_too_old", cliErr.Code)
 	require.EqualValues(t, 1, healthCalls.Load())
@@ -1018,7 +1019,7 @@ func TestCronCLIRunObserveStructuredSummaryRequiresAPI0102(t *testing.T) {
 	t.Cleanup(server.Close)
 	body := []byte(`{"job_uid":"01ARZ3NDEKTSV4RRFFQ69G5FAA","definition_event_uid":"01ARZ3NDEKTSV4RRFFQ69G5FAB","actor":"worker","status":"failed","expected_revision":0,"summary":{"version":1,"reason":"agent_quota"}}`)
 	_, _, err := executeCronCLI(t, server.URL, bytes.NewReader(body), "run", "observe", "01ARZ3NDEKTSV4RRFFQ69G5FAC", "--json-input", "-")
-	var cliErr *cliError
+	var cliErr *cli.Error
 	require.ErrorAs(t, err, &cliErr)
 	require.Equal(t, "daemon_api_too_old", cliErr.Code)
 	require.EqualValues(t, 1, healthCalls.Load())
@@ -1108,7 +1109,7 @@ func TestCronCLIArgvWorkflowRoundTripAndValidation(t *testing.T) {
 
 func TestCronJobDeliveryDaemonVersion(t *testing.T) {
 	for _, action := range []string{"show", "list"} {
-		for _, version := range []string{"0.118.0", apiVersionCronDelivery} {
+		for _, version := range []string{"0.118.0", cli.APIVersionCronDelivery} {
 			t.Run(action+"/"+version, func(t *testing.T) {
 				var reads atomic.Int32
 				var include atomic.Value

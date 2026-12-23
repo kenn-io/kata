@@ -12,6 +12,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"go.kenn.io/kata/internal/cli"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/testenv"
 )
@@ -69,13 +71,13 @@ func TestMetaAttentionValues(t *testing.T) {
 	env, dir, pid := setupCLIWorkspace(t)
 	ref := createIssue(t, env, pid, "attention issue")
 	_, stderr, err := runCLIWithErr(t, env, dir, "meta", "set", ref, "work.attention", "working")
-	_ = requireCLIError(t, err, ExitValidation)
+	_ = requireCLIError(t, err, cli.ExitValidation)
 	assert.Contains(t, stderr, "ok, needs-human, stuck")
 	issue := fetchMetaIssueViaHTTP(t, env, pid, ref)
 	assert.JSONEq(t, `{}`, string(issue.Issue.Metadata))
 
 	_, stderr, err = runCLIWithErr(t, env, dir, "create", "invalid attention", "--meta", "work.attention=working")
-	_ = requireCLIError(t, err, ExitValidation)
+	_ = requireCLIError(t, err, cli.ExitValidation)
 	assert.Contains(t, stderr, "ok, needs-human, stuck")
 	issues, err := env.DB.ListIssues(t.Context(), db.ListIssuesParams{ProjectID: pid})
 	require.NoError(t, err)
@@ -91,7 +93,7 @@ func TestMetaPRState(t *testing.T) {
 		{"meta", "set", ref, "work.pr_state", "null", "--json-value"},
 	} {
 		_, stderr, err := runCLIWithErr(t, env, dir, args...)
-		_ = requireCLIError(t, err, ExitValidation)
+		_ = requireCLIError(t, err, cli.ExitValidation)
 		assert.Contains(t, stderr, "open, merged, closed")
 	}
 
@@ -123,8 +125,8 @@ func TestMetaSetJSONValueRejectsInvalidJSONClientSide(t *testing.T) {
 	ref := createIssue(t, env, pid, "invalid json metadata issue")
 
 	_, stderr, err := runCLIWithErr(t, env, dir, "meta", "set", "--json-value", ref, "work.state", `{"broken"`)
-	ce := requireCLIError(t, err, ExitValidation)
-	assert.Equal(t, kindValidation, ce.Kind)
+	ce := requireCLIError(t, err, cli.ExitValidation)
+	assert.Equal(t, cli.KindValidation, ce.Kind)
 	assert.Contains(t, stderr, "invalid JSON")
 
 	issue := fetchMetaIssueViaHTTP(t, env, pid, ref)
@@ -136,12 +138,12 @@ func TestMetaSetJSONValueRejectsNullWithUnsetHint(t *testing.T) {
 	ref := createIssue(t, env, pid, "null metadata issue")
 
 	_, stderr, err := runCLIWithErr(t, env, dir, "meta", "set", "--json-value", ref, "work.state", `null`)
-	ce := requireCLIError(t, err, ExitValidation)
-	assert.Equal(t, kindValidation, ce.Kind)
+	ce := requireCLIError(t, err, cli.ExitValidation)
+	assert.Equal(t, cli.KindValidation, ce.Kind)
 	assert.Contains(t, stderr, "use `kata meta unset`")
 
 	_, stderr, err = runCLIWithErr(t, env, dir, "meta", "set", "--json-value", ref, "work.attention", `null`)
-	_ = requireCLIError(t, err, ExitValidation)
+	_ = requireCLIError(t, err, cli.ExitValidation)
 	assert.Contains(t, stderr, "ok, needs-human, stuck")
 	assert.Contains(t, stderr, "use `kata meta unset`")
 }
@@ -187,8 +189,8 @@ func TestMetaGetEmptyAndMissingKey(t *testing.T) {
 	}
 
 	_, _, err := runCLIWithErr(t, env, dir, "meta", "get", "zzzz", "work.missing")
-	ce := requireCLIError(t, err, ExitNotFound)
-	assert.Equal(t, kindNotFound, ce.Kind)
+	ce := requireCLIError(t, err, cli.ExitNotFound)
+	assert.Equal(t, cli.KindNotFound, ce.Kind)
 }
 
 func TestMetaReservedKeyRejectionSurfacesValidation(t *testing.T) {
@@ -196,8 +198,8 @@ func TestMetaReservedKeyRejectionSurfacesValidation(t *testing.T) {
 	ref := createIssue(t, env, pid, "reserved metadata issue")
 
 	_, stderr, err := runCLIWithErr(t, env, dir, "meta", "set", ref, "scheduled_on", "not-a-date")
-	ce := requireCLIError(t, err, ExitValidation)
-	assert.Equal(t, kindValidation, ce.Kind)
+	ce := requireCLIError(t, err, cli.ExitValidation)
+	assert.Equal(t, cli.KindValidation, ce.Kind)
 	assert.Contains(t, stderr, "invalid_metadata_value")
 }
 
@@ -206,8 +208,8 @@ func TestMetaIfMatchStaleRevisionConflictsAndCorrectRevisionSucceeds(t *testing.
 	ref := createIssue(t, env, pid, "if match metadata issue")
 
 	_, stderr, err := runCLIWithErr(t, env, dir, "meta", "set", "--if-match", "rev-99", ref, "work.attention", "ok")
-	ce := requireCLIError(t, err, ExitConfirm)
-	assert.Equal(t, kindConfirm, ce.Kind)
+	ce := requireCLIError(t, err, cli.ExitConfirm)
+	assert.Equal(t, cli.KindConfirm, ce.Kind)
 	assert.Contains(t, stderr, "revision conflict")
 
 	out := runCLI(t, env, dir, "meta", "set", "--if-match", "1", ref, "work.attention", "ok")
@@ -232,8 +234,8 @@ func TestMetaIfMatchRejectsOwnerHandoffAfterStatusRead(t *testing.T) {
 
 	_, stderr, err := runCLIWithErr(t, env, dir, "meta", "set", "--if-match",
 		fmt.Sprint(status.Revision), ref, "work.attention", "ok")
-	ce := requireCLIError(t, err, ExitConfirm)
-	assert.Equal(t, kindConfirm, ce.Kind)
+	ce := requireCLIError(t, err, cli.ExitConfirm)
+	assert.Equal(t, cli.KindConfirm, ce.Kind)
 	assert.Contains(t, stderr, "revision conflict")
 	issue := fetchMetaIssueViaHTTP(t, env, pid, ref)
 	assert.JSONEq(t, `{}`, string(issue.Issue.Metadata))
@@ -247,8 +249,8 @@ func TestMetaSetIfMatchEmptyValueRejectedAsMalformed(t *testing.T) {
 	ref := createIssue(t, env, pid, "if match empty value issue")
 
 	_, stderr, err := runCLIWithErr(t, env, dir, "meta", "set", "--if-match", "", ref, "work.attention", "ok")
-	ce := requireCLIError(t, err, ExitValidation)
-	assert.Equal(t, kindValidation, ce.Kind)
+	ce := requireCLIError(t, err, cli.ExitValidation)
+	assert.Equal(t, cli.KindValidation, ce.Kind)
 	assert.Contains(t, stderr, "--if-match")
 
 	issue := fetchMetaIssueViaHTTP(t, env, pid, ref)
@@ -260,8 +262,8 @@ func TestMetaSetIfMatchWhitespaceValueRejectedAsMalformed(t *testing.T) {
 	ref := createIssue(t, env, pid, "if match whitespace value issue")
 
 	_, stderr, err := runCLIWithErr(t, env, dir, "meta", "set", "--if-match", "   ", ref, "work.attention", "ok")
-	ce := requireCLIError(t, err, ExitValidation)
-	assert.Equal(t, kindValidation, ce.Kind)
+	ce := requireCLIError(t, err, cli.ExitValidation)
+	assert.Equal(t, cli.KindValidation, ce.Kind)
 	assert.Contains(t, stderr, "--if-match")
 
 	issue := fetchMetaIssueViaHTTP(t, env, pid, ref)
@@ -274,8 +276,8 @@ func TestMetaUnsetIfMatchEmptyValueRejectedAsMalformed(t *testing.T) {
 	runCLI(t, env, dir, "meta", "set", ref, "work.branch", "feature/example")
 
 	_, stderr, err := runCLIWithErr(t, env, dir, "meta", "unset", "--if-match", "", ref, "work.branch")
-	ce := requireCLIError(t, err, ExitValidation)
-	assert.Equal(t, kindValidation, ce.Kind)
+	ce := requireCLIError(t, err, cli.ExitValidation)
+	assert.Equal(t, cli.KindValidation, ce.Kind)
 	assert.Contains(t, stderr, "--if-match")
 
 	issue := fetchMetaIssueViaHTTP(t, env, pid, ref)
@@ -300,8 +302,8 @@ func TestMetaSetIfAbsentUsesConflictExitAndPreservesCurrentValue(t *testing.T) {
 	runCLI(t, env, dir, "meta", "set", "--if-absent", ref, "deck.rank", "first")
 	_, stderr, err := runCLIWithErr(t, env, dir,
 		"meta", "set", "--if-absent", ref, "deck.rank", "second")
-	ce := requireCLIError(t, err, ExitConflict)
-	assert.Equal(t, kindConflict, ce.Kind)
+	ce := requireCLIError(t, err, cli.ExitConflict)
+	assert.Equal(t, cli.KindConflict, ce.Kind)
 	assert.Contains(t, stderr, "metadata_guard_failed")
 
 	issue := fetchMetaIssueViaHTTP(t, env, pid, ref)
@@ -314,8 +316,8 @@ func TestMetaSetRejectsExplicitFalseIfAbsent(t *testing.T) {
 
 	_, stderr, err := runCLIWithErr(t, env, dir,
 		"meta", "set", "--if-absent=false", ref, "deck.rank", "first")
-	ce := requireCLIError(t, err, ExitValidation)
-	assert.Equal(t, kindValidation, ce.Kind)
+	ce := requireCLIError(t, err, cli.ExitValidation)
+	assert.Equal(t, cli.KindValidation, ce.Kind)
 	assert.Contains(t, stderr, "--if-absent=false")
 
 	issue := fetchMetaIssueViaHTTP(t, env, pid, ref)
@@ -331,7 +333,7 @@ func TestMetaSetIfValueRejectsStaleWriterAndAcceptsCurrentWriter(t *testing.T) {
 
 	_, _, err := runCLIWithErr(t, env, dir,
 		"meta", "set", "--if-value", "first", ref, "deck.rank", "stale-write")
-	_ = requireCLIError(t, err, ExitConflict)
+	_ = requireCLIError(t, err, cli.ExitConflict)
 
 	issue := fetchMetaIssueViaHTTP(t, env, pid, ref)
 	require.JSONEq(t, `{"deck.rank":"second"}`, string(issue.Issue.Metadata))
@@ -344,7 +346,7 @@ func TestMetaUnsetIfValueRejectsStaleWriterAndAcceptsCurrentWriter(t *testing.T)
 	runCLI(t, env, dir, "meta", "set", ref, "deck.rank", "current")
 	_, _, err := runCLIWithErr(t, env, dir,
 		"meta", "unset", "--if-value", "stale", ref, "deck.rank")
-	_ = requireCLIError(t, err, ExitConflict)
+	_ = requireCLIError(t, err, cli.ExitConflict)
 
 	runCLI(t, env, dir, "meta", "unset", "--if-value", "current", ref, "deck.rank")
 	issue := fetchMetaIssueViaHTTP(t, env, pid, ref)
@@ -369,8 +371,8 @@ func TestMetaSetRejectsConflictingValueGuards(t *testing.T) {
 
 	_, stderr, err := runCLIWithErr(t, env, dir,
 		"meta", "set", "--if-value", "current", "--if-absent", ref, "deck.rank", "next")
-	ce := requireCLIError(t, err, ExitValidation)
-	assert.Equal(t, kindValidation, ce.Kind)
+	ce := requireCLIError(t, err, cli.ExitValidation)
+	assert.Equal(t, cli.KindValidation, ce.Kind)
 	assert.Contains(t, stderr, "mutually exclusive")
 }
 
@@ -428,8 +430,8 @@ func TestMetaUnsetIfMatchStaleRevisionConflictsAndCorrectRevisionSucceeds(t *tes
 	runCLI(t, env, dir, "meta", "set", ref, "work.branch", "feature/example")
 
 	_, stderr, err := runCLIWithErr(t, env, dir, "meta", "unset", "--if-match", "rev-99", ref, "work.branch")
-	ce := requireCLIError(t, err, ExitConfirm)
-	assert.Equal(t, kindConfirm, ce.Kind)
+	ce := requireCLIError(t, err, cli.ExitConfirm)
+	assert.Equal(t, cli.KindConfirm, ce.Kind)
 	assert.Contains(t, stderr, "revision conflict")
 
 	issue := fetchMetaIssueViaHTTP(t, env, pid, ref)

@@ -11,6 +11,8 @@ import (
 
 	"github.com/spf13/cobra"
 	"go.kenn.io/kit/atomicfile"
+
+	"go.kenn.io/kata/internal/cli"
 )
 
 const (
@@ -87,7 +89,7 @@ func newAgentInstructionsActionCmd(verb string) *cobra.Command {
 			}
 			if verb == "install" {
 				var err error
-				actor, err = normalizeNotificationRecipient(actor)
+				actor, err = cli.NormalizeNotificationRecipient(actor)
 				if err != nil {
 					return agentHookUsage("--actor requires an exact actor or actor/teammate inbox address")
 				}
@@ -120,7 +122,7 @@ func newAgentInstructionsActionCmd(verb string) *cobra.Command {
 		cmd.Flags().StringVar(&actor, "actor", "", "required exact actor or actor/teammate inbox address")
 	}
 	if verb != "status" {
-		registerDryRunFlags(cmd, &dryRun, "print proposed contents without writing files or creating directories")
+		cli.RegisterDryRunFlags(cmd, &dryRun, "print proposed contents without writing files or creating directories")
 	}
 	return cmd
 }
@@ -136,7 +138,7 @@ func reportInstructionNotes(cmd *cobra.Command, artifacts []instructionArtifact,
 			moved = true
 		}
 	}
-	if moved && !flags.Quiet {
+	if moved && !cli.Flags.Quiet {
 		_, err := fmt.Fprintln(cmd.ErrOrStderr(), "note: moved legacy Muse instructions to the selected directory")
 		return err
 	}
@@ -305,7 +307,7 @@ func planInstructionArtifacts(home, skillsDir, actor, verb string) ([]instructio
 			return nil, err
 		}
 		var err error
-		a.before, a.exists, err = readIfExists(a.Path)
+		a.before, a.exists, err = cli.ReadIfExists(a.Path)
 		if err != nil {
 			return nil, err
 		}
@@ -332,7 +334,7 @@ func planInstructionArtifacts(home, skillsDir, actor, verb string) ([]instructio
 			if err := checkInstructionPath(destination, home); err != nil {
 				return nil, err
 			}
-			_, exists, err := readIfExists(destination)
+			_, exists, err := cli.ReadIfExists(destination)
 			if err != nil {
 				return nil, err
 			}
@@ -507,7 +509,7 @@ func applyInstructionArtifactsWithWriter(artifacts []instructionArtifact, write 
 		if err := checkInstructionPath(a.Path, home); err != nil {
 			return err
 		}
-		content, exists, err := readIfExists(a.Path)
+		content, exists, err := cli.ReadIfExists(a.Path)
 		if err != nil {
 			return err
 		}
@@ -644,7 +646,7 @@ func overwriteInstructionFile(file *os.File, data []byte) error {
 }
 
 func printInstructionArtifacts(cmd *cobra.Command, verb string, dryRun bool, artifacts []instructionArtifact) error {
-	if currentOutputMode() == outputJSON {
+	if cli.CurrentOutputMode() == cli.OutputJSON {
 		type response struct {
 			Harness         string `json:"harness"`
 			Action          string `json:"action"`
@@ -677,16 +679,16 @@ func printInstructionArtifacts(cmd *cobra.Command, verb string, dryRun bool, art
 			}
 			result.Artifacts = outputs
 		}
-		return emitJSON(cmd.OutOrStdout(), result)
+		return cli.EmitJSON(cmd.OutOrStdout(), result)
 	}
-	if flags.Quiet {
+	if cli.Flags.Quiet {
 		return nil
 	}
 	if _, err := fmt.Fprintf(cmd.OutOrStdout(), "OK instructions %s harness=muse dry_run=%t native_attention=false\n", verb, dryRun); err != nil {
 		return err
 	}
 	for _, a := range artifacts {
-		if err := writeAgentKVRow(cmd.OutOrStdout(), agentRowField("path", a.Path), agentRowField("state", a.State), agentRowField("changed", fmt.Sprint(a.Changed))); err != nil {
+		if err := cli.WriteAgentKVRow(cmd.OutOrStdout(), cli.AgentRowField("path", a.Path), cli.AgentRowField("state", a.State), cli.AgentRowField("changed", fmt.Sprint(a.Changed))); err != nil {
 			return err
 		}
 		if dryRun {

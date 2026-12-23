@@ -13,13 +13,15 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"go.kenn.io/kata/internal/cli"
 )
 
 func TestHTTPClientFor_ReusesConnectionPoolAndIsolatesMutations(t *testing.T) {
 	resetFlags(t)
 	t.Setenv("KATA_HOME", t.TempDir())
 
-	// Use a Unix socket endpoint because each uncached httpClientForResolved
+	// Use a Unix socket endpoint because each uncached HTTPClientForResolved
 	// call creates an isolated *http.Transport (unlike plain TCP, which shares
 	// http.DefaultTransport). Removing the context client cache will therefore
 	// open a separate connection per client and fail the connection-count check.
@@ -48,20 +50,20 @@ func TestHTTPClientFor_ReusesConnectionPoolAndIsolatesMutations(t *testing.T) {
 	t.Cleanup(func() { _ = srv.Close() })
 
 	t.Setenv("KATA_SERVER", "unix://"+sockPath)
-	api, err := dialDaemon(t.Context())
+	api, err := cli.DialDaemon(t.Context())
 	require.NoError(t, err)
-	require.Equal(t, sockPath, api.resolved.UnixSocket)
+	require.Equal(t, sockPath, api.Resolved.UnixSocket)
 
-	c1, err := httpClientFor(api.ctx, api.baseURL)
+	c1, err := cli.HTTPClientFor(api.Ctx, api.BaseURL)
 	require.NoError(t, err)
-	c2, err := httpClientFor(api.ctx, api.baseURL)
+	c2, err := cli.HTTPClientFor(api.Ctx, api.BaseURL)
 	require.NoError(t, err)
 
-	assert.NotSame(t, api.client, c1, "httpClientFor must return a shallow copy to isolate per-caller mutations")
+	assert.NotSame(t, api.Client, c1, "httpClientFor must return a shallow copy to isolate per-caller mutations")
 	assert.NotSame(t, c1, c2, "httpClientFor must return a shallow copy to isolate per-caller mutations")
 
-	for _, hc := range []*http.Client{api.client, c1, c2} {
-		req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, api.baseURL+"/ping", nil)
+	for _, hc := range []*http.Client{api.Client, c1, c2} {
+		req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, api.BaseURL+"/ping", nil)
 		require.NoError(t, err)
 		resp, err := hc.Do(req)
 		require.NoError(t, err)
@@ -73,9 +75,9 @@ func TestHTTPClientFor_ReusesConnectionPoolAndIsolatesMutations(t *testing.T) {
 	// Mutating c1 must not affect subsequent callers.
 	c1.Timeout = 42 * time.Second
 	c1.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
-	c3, err := httpClientFor(api.ctx, api.baseURL)
+	c3, err := cli.HTTPClientFor(api.Ctx, api.BaseURL)
 	require.NoError(t, err)
-	assert.Equal(t, api.client.Timeout, c3.Timeout)
+	assert.Equal(t, api.Client.Timeout, c3.Timeout)
 	assert.NotEqual(t, c1.Timeout, c3.Timeout)
 
 	// A different base URL must not reuse the cached Unix-socket daemon client.
@@ -85,7 +87,7 @@ func TestHTTPClientFor_ReusesConnectionPoolAndIsolatesMutations(t *testing.T) {
 		w.WriteHeader(http.StatusOK)
 	}))
 	t.Cleanup(otherSrv.Close)
-	other, err := httpClientFor(api.ctx, otherSrv.URL)
+	other, err := cli.HTTPClientFor(api.Ctx, otherSrv.URL)
 	require.NoError(t, err)
 	otherReq, err := http.NewRequestWithContext(t.Context(), http.MethodGet, otherSrv.URL+"/ping", nil)
 	require.NoError(t, err)

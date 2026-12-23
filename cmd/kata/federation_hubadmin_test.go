@@ -14,6 +14,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/kata/internal/cli"
 	"go.kenn.io/kata/internal/config"
 )
 
@@ -33,8 +34,8 @@ func TestHubAdminClientRetriesFiveSecondHint(t *testing.T) {
 		hc, err := hubAdminClient(t.Context(), hubAdminAuth{url: "https://hub.example"})
 		require.NoError(t, err)
 		transport := &hubBusyThenSuccess{}
-		busy := hc.Transport.(busyTransport)
-		busy.next = transport
+		busy := hc.Transport.(cli.BusyTransport)
+		busy.Next = transport
 		hc.Transport = busy
 		req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, "https://hub.example", strings.NewReader("payload"))
 		require.NoError(t, err)
@@ -90,7 +91,7 @@ func TestResolveHubAdminAuthNamedEntryURLMismatchErrors(t *testing.T) {
 	if err == nil {
 		t.Fatalf("expected an error when the named entry's URL does not match the binding hub URL")
 	}
-	_ = requireCLIError(t, err, ExitValidation)
+	_ = requireCLIError(t, err, cli.ExitValidation)
 }
 
 // TestResolveHubAdminAuthNamedEntryMatchingURLUsesToken: a --hub <name> entry
@@ -131,7 +132,7 @@ func TestResolveHubAdminAuthNamedEntryNotFoundErrors(t *testing.T) {
 	if err == nil {
 		t.Fatalf("expected an error when --hub names a missing catalog entry")
 	}
-	_ = requireCLIError(t, err, ExitValidation)
+	_ = requireCLIError(t, err, cli.ExitValidation)
 }
 
 // TestResolveHubAdminAuthURLMatchToleratesTrailingSlash asserts the catalog
@@ -186,7 +187,7 @@ func TestResolveHubAdminAuthRejectsAmbiguousSharedOrigin(t *testing.T) {
 		},
 	), hubAuthInputs{hubURL: "https://bound.example/other"})
 
-	cliErr := requireCLIError(t, err, ExitValidation)
+	cliErr := requireCLIError(t, err, cli.ExitValidation)
 	assert.Equal(t, "hub_catalog_origin_ambiguous", cliErr.Code)
 }
 

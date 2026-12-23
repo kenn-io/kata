@@ -8,6 +8,8 @@ import (
 	"time"
 
 	"github.com/spf13/cobra"
+
+	"go.kenn.io/kata/internal/cli"
 	"go.kenn.io/kata/internal/notification"
 	"go.kenn.io/kata/internal/textsafe"
 	kataclient "go.kenn.io/kata/pkg/client"
@@ -106,33 +108,33 @@ func runInboxWatch(ctx context.Context, cmd *cobra.Command, recipient string, al
 }
 
 func newInboxWatchReader(ctx context.Context, cmd *cobra.Command, recipient string, allProjects bool) (read func(context.Context) ([]inboxWatchRequest, error), closeIdle func(), err error) {
-	api, err := dialDaemon(ctx)
+	api, err := cli.DialDaemon(ctx)
 	if err != nil {
 		return nil, nil, err
 	}
-	return inboxWatchReaderForAPI(api.ctx, api, cmd, recipient, allProjects)
+	return inboxWatchReaderForAPI(api.Ctx, api, cmd, recipient, allProjects)
 }
 
-func inboxWatchReaderForAPI(ctx context.Context, api daemonAPI, cmd *cobra.Command, recipient string, allProjects bool) (read func(context.Context) ([]inboxWatchRequest, error), closeIdle func(), err error) {
+func inboxWatchReaderForAPI(ctx context.Context, api cli.DaemonAPI, cmd *cobra.Command, recipient string, allProjects bool) (read func(context.Context) ([]inboxWatchRequest, error), closeIdle func(), err error) {
 	defer func() {
 		if err != nil {
-			api.client.CloseIdleConnections()
+			api.Client.CloseIdleConnections()
 		}
 	}()
-	apiClient, err := kataclient.NewWithHTTPClient(api.baseURL, api.client)
+	apiClient, err := kataclient.NewWithHTTPClient(api.BaseURL, api.Client)
 	if err != nil {
 		return nil, nil, err
 	}
-	if err := requireDaemonAPIVersion(ctx, api.client, api.baseURL, apiVersionInboxWatch, "inbox --watch"); err != nil {
+	if err := cli.RequireDaemonAPIVersion(ctx, api.Client, api.BaseURL, cli.APIVersionInboxWatch, "inbox --watch"); err != nil {
 		return nil, nil, err
 	}
 	var pid int64
 	if !allProjects {
-		start, err := resolveStartPath(flags.Workspace)
+		start, err := cli.ResolveStartPath(cli.Flags.Workspace)
 		if err != nil {
 			return nil, nil, err
 		}
-		pid, _, err = resolveProjectIDAndNameWithClient(api, start)
+		pid, _, err = cli.ResolveProjectIDAndNameWithClient(api, start)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -147,7 +149,7 @@ func inboxWatchReaderForAPI(ctx context.Context, api daemonAPI, cmd *cobra.Comma
 			previous, repeated := warned[identity]
 			current, duplicate := currentWarnings[identity]
 			currentWarnings[identity] = value
-			if flags.Quiet || ctx.Err() != nil || (repeated && previous == value) || (duplicate && current == value) {
+			if cli.Flags.Quiet || ctx.Err() != nil || (repeated && previous == value) || (duplicate && current == value) {
 				return
 			}
 			_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "warning: %s on %s\n", note, textsafe.Line(request.Ref))
@@ -162,9 +164,9 @@ func inboxWatchReaderForAPI(ctx context.Context, api daemonAPI, cmd *cobra.Comma
 					Query: &generated.ListAllIssuesQuery{Status: new(generated.ListAllIssuesQueryStatus("open")), Meta: []string{key}, Compact: new(true), Sort: new(generated.ListAllIssuesQuerySort("oldest")), Limit: new(int64(100)), Cursor: &cursor},
 				})
 				if response == nil {
-					return nil, externalCLITransportError(response, callErr)
+					return nil, cli.ExternalCLITransportError(response, callErr)
 				}
-				if err := externalCLIResponseError(response.StatusCode, response.Body, callErr); err != nil {
+				if err := cli.ExternalCLIResponseError(response.StatusCode, response.Body, callErr); err != nil {
 					return nil, err
 				}
 				body = response.Body
@@ -174,9 +176,9 @@ func inboxWatchReaderForAPI(ctx context.Context, api daemonAPI, cmd *cobra.Comma
 					Query:      &generated.ListIssuesQuery{Status: new(generated.ListIssuesQueryStatus("open")), Meta: []string{key}, Compact: new(true), Sort: new(generated.ListIssuesQuerySort("oldest")), Limit: new(int64(100)), Cursor: &cursor},
 				})
 				if response == nil {
-					return nil, externalCLITransportError(response, callErr)
+					return nil, cli.ExternalCLITransportError(response, callErr)
 				}
-				if err := externalCLIResponseError(response.StatusCode, response.Body, callErr); err != nil {
+				if err := cli.ExternalCLIResponseError(response.StatusCode, response.Body, callErr); err != nil {
 					return nil, err
 				}
 				body = response.Body
@@ -236,21 +238,21 @@ func inboxWatchReaderForAPI(ctx context.Context, api daemonAPI, cmd *cobra.Comma
 			cursor = page.NextCursor
 			visited[cursor] = true
 		}
-	}, api.client.CloseIdleConnections, nil
+	}, api.Client.CloseIdleConnections, nil
 }
 
 func printInboxWatch(ctx context.Context, cmd *cobra.Command, recipient string, requests []inboxWatchRequest, allProjects bool) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	if currentOutputMode() == outputJSON {
-		return emitJSON(cmd.OutOrStdout(), struct {
+	if cli.CurrentOutputMode() == cli.OutputJSON {
+		return cli.EmitJSON(cmd.OutOrStdout(), struct {
 			Recipient   string              `json:"recipient"`
 			AllProjects bool                `json:"all_projects,omitzero"`
 			Requests    []inboxWatchRequest `json:"requests"`
 		}{recipient, allProjects, requests})
 	}
-	if currentOutputMode() == outputAgent {
+	if cli.CurrentOutputMode() == cli.OutputAgent {
 		if err := writeInboxAgentHeader(cmd.OutOrStdout(), recipient, len(requests), allProjects); err != nil {
 			return err
 		}

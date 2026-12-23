@@ -10,6 +10,8 @@ import (
 	"time"
 
 	"github.com/BurntSushi/toml"
+
+	"go.kenn.io/kata/internal/cli"
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/diagnostics"
 	"go.kenn.io/kata/internal/federationsigning/signingpolicy"
@@ -64,8 +66,8 @@ func doctorDaemonConfig(ctx context.Context) diagnostics.Check {
 		return diagnostics.Check{Status: diagnostics.StatusFail, Summary: "Local [agent_hooks] configuration is invalid", Fix: "Correct [agent_hooks] in <KATA_HOME>/config.toml; each section must name a supported agent with boolean contract."}
 	}
 	if out, err := config.ReadAgentOutputConfig(); err != nil ||
-		out.LineWidth != nil && !validAgentOutputValue(*out.LineWidth, agentLineWidthMin) ||
-		out.IndexThreshold != nil && !validAgentOutputValue(*out.IndexThreshold, agentIndexThresholdMin) {
+		out.LineWidth != nil && !cli.ValidAgentOutputValue(*out.LineWidth, cli.AgentLineWidthMin) ||
+		out.IndexThreshold != nil && !cli.ValidAgentOutputValue(*out.IndexThreshold, cli.AgentIndexThresholdMin) {
 		return diagnostics.Check{Status: diagnostics.StatusFail, Summary: "Local [agent_output] configuration is invalid", Fix: "Correct [agent_output] in <KATA_HOME>/config.toml; line_width must be 0 or at least 80 and index_threshold 0 or at least 4096."}
 	}
 	path, err := config.DaemonConfigPath()
@@ -107,8 +109,8 @@ func doctorHookConfig() diagnostics.Check {
 }
 
 func (s *doctorState) workspaceConfig(ctx context.Context) diagnostics.Check {
-	s.project = strings.TrimSpace(flags.Project)
-	start, err := resolveStartPath(flags.Workspace)
+	s.project = strings.TrimSpace(cli.Flags.Project)
+	start, err := cli.ResolveStartPath(cli.Flags.Workspace)
 	if err != nil {
 		return invalidDoctorWorkspace()
 	}

@@ -13,6 +13,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/kata/internal/cli"
 	"go.kenn.io/kata/internal/cli/clitest"
 	"go.kenn.io/kata/internal/cron"
 	"go.kenn.io/kata/internal/db"
@@ -161,9 +162,9 @@ func TestCronFleetCLIRejectsInvalidFiltersBeforeDialing(t *testing.T) {
 	)
 	for _, args := range cases {
 		_, _, err := executeCronCLI(t, "http://127.0.0.1:1", nil, args...)
-		var cliErr *cliError
+		var cliErr *cli.Error
 		require.ErrorAs(t, err, &cliErr, "%v", args)
-		require.Equal(t, ExitValidation, cliErr.ExitCode, "%v: %v", args, err)
+		require.Equal(t, cli.ExitValidation, cliErr.ExitCode, "%v: %v", args, err)
 	}
 }
 

@@ -11,6 +11,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/kata/internal/cli"
 	"go.kenn.io/kata/internal/commentref"
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/daemon/httpd"
@@ -200,12 +201,12 @@ func TestCloseAgentEvidenceSummaries(t *testing.T) {
 }
 
 func TestAgentEvidenceSummariesUseVisibleEventOnly(t *testing.T) {
-	var m agentIssueMutation
-	require.Empty(t, agentEvidenceSummaries(m))
+	var m cli.AgentIssueMutation
+	require.Empty(t, cli.AgentEvidenceSummaries(m))
 	m.Event = &struct {
 		Payload string `json:"payload"`
 	}{Payload: `{"evidence":[{"type":"confirmed"},{"type":"refuted","comment":""},{"type":"file"},{"type":"file","file":{"source":"logs"}},{"type":"test","command":"true"}]}`}
-	require.Equal(t, []string{"test:true"}, agentEvidenceSummaries(m))
+	require.Equal(t, []string{"test:true"}, cli.AgentEvidenceSummaries(m))
 }
 
 func TestCloseAgentEvidenceWithIssueScopedToken(t *testing.T) {

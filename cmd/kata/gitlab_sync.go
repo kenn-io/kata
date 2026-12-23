@@ -6,6 +6,8 @@ import (
 	"time"
 
 	"github.com/spf13/cobra"
+
+	"go.kenn.io/kata/internal/cli"
 	"go.kenn.io/kata/internal/gitlabsync"
 	kataclient "go.kenn.io/kata/pkg/client"
 	"go.kenn.io/kata/pkg/client/generated"
@@ -38,7 +40,7 @@ the import to issues updated after a date; --since= clears it.
 	}
 	cmd.RunE = func(cmd *cobra.Command, _ []string) error {
 		invalid := func(message string) error {
-			return &cliError{Message: message, Kind: kindValidation, ExitCode: ExitValidation}
+			return &cli.Error{Message: message, Kind: cli.KindValidation, ExitCode: cli.ExitValidation}
 		}
 		body := &generated.EnableIssueSyncBody{Config: map[string]any{}}
 		if cmd.Flags().Changed("status-sync") {
@@ -107,19 +109,19 @@ the import to issues updated after a date; --since= clears it.
 		if host != "" {
 			body.Config["host"] = host
 		}
-		a.client, err = longRunningClientForResolved(cmd.Context(), a.resolved)
+		a.Client, err = cli.LongRunningClientForResolved(cmd.Context(), a.Resolved)
 		if err != nil {
 			return err
 		}
-		client, err := kataclient.NewWithHTTPClient(a.baseURL, a.client)
+		client, err := kataclient.NewWithHTTPClient(a.BaseURL, a.Client)
 		if err != nil {
 			return err
 		}
-		response, callErr := client.EnableIssueSyncWithResponse(a.ctx, &generated.EnableIssueSyncRequestOptions{PathParams: &generated.EnableIssueSyncPath{ProjectID: projectID, Provider: "gitlab"}, Body: body})
-		if err := externalCLITransportError(response, callErr); err != nil {
+		response, callErr := client.EnableIssueSyncWithResponse(a.Ctx, &generated.EnableIssueSyncRequestOptions{PathParams: &generated.EnableIssueSyncPath{ProjectID: projectID, Provider: "gitlab"}, Body: body})
+		if err := cli.ExternalCLITransportError(response, callErr); err != nil {
 			return err
 		}
-		if err := externalCLIResponseError(response.StatusCode, response.Body, callErr); err != nil {
+		if err := cli.ExternalCLIResponseError(response.StatusCode, response.Body, callErr); err != nil {
 			return err
 		}
 		return issueSyncPrintBinding(cmd.OutOrStdout(), response.Body, "gitlab", "enabled")
@@ -135,19 +137,19 @@ the import to issues updated after a date; --since= clears it.
 
 // hasSavedGitLabBinding reports whether the project already has a GitLab
 // binding, enabled or not.
-func hasSavedGitLabBinding(a daemonAPI, projectID int64) (bool, error) {
-	client, err := kataclient.NewWithHTTPClient(a.baseURL, a.client)
+func hasSavedGitLabBinding(a cli.DaemonAPI, projectID int64) (bool, error) {
+	client, err := kataclient.NewWithHTTPClient(a.BaseURL, a.Client)
 	if err != nil {
 		return false, err
 	}
-	response, callErr := client.GetIssueSyncStatusWithResponse(a.ctx, &generated.GetIssueSyncStatusRequestOptions{PathParams: &generated.GetIssueSyncStatusPath{ProjectID: projectID, Provider: "gitlab"}})
+	response, callErr := client.GetIssueSyncStatusWithResponse(a.Ctx, &generated.GetIssueSyncStatusRequestOptions{PathParams: &generated.GetIssueSyncStatusPath{ProjectID: projectID, Provider: "gitlab"}})
 	if response == nil {
-		return false, externalCLITransportError(response, callErr)
+		return false, cli.ExternalCLITransportError(response, callErr)
 	}
-	if err := externalCLITransportError(response, callErr); err != nil {
+	if err := cli.ExternalCLITransportError(response, callErr); err != nil {
 		return false, err
 	}
-	if err := externalCLIResponseError(response.StatusCode, response.Body, callErr); err != nil {
+	if err := cli.ExternalCLIResponseError(response.StatusCode, response.Body, callErr); err != nil {
 		return false, err
 	}
 	var out struct {
@@ -163,7 +165,7 @@ func hasSavedGitLabBinding(a daemonAPI, projectID int64) (bool, error) {
 
 // inferGitLabSyncBinding picks the single GitLab git alias. Finding none is
 // not an error: the daemon then keeps the saved project or asks for --repo.
-func inferGitLabSyncBinding(a daemonAPI, projectID int64, requestedHost string) (gitlabsync.Binding, bool, error) {
+func inferGitLabSyncBinding(a cli.DaemonAPI, projectID int64, requestedHost string) (gitlabsync.Binding, bool, error) {
 	aliases, err := projectGitAliases(a, projectID)
 	if err != nil {
 		return gitlabsync.Binding{}, false, err
@@ -191,6 +193,6 @@ func inferGitLabSyncBinding(a daemonAPI, projectID int64, requestedHost string) 
 	case 1:
 		return matches[0], true, nil
 	default:
-		return gitlabsync.Binding{}, false, &cliError{Message: "ambiguous GitLab project aliases; pass --repo group/project", Kind: kindValidation, ExitCode: ExitValidation}
+		return gitlabsync.Binding{}, false, &cli.Error{Message: "ambiguous GitLab project aliases; pass --repo group/project", Kind: cli.KindValidation, ExitCode: cli.ExitValidation}
 	}
 }

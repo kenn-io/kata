@@ -5,6 +5,8 @@ import (
 	"encoding/json/v2"
 
 	"github.com/spf13/cobra"
+
+	"go.kenn.io/kata/internal/cli"
 )
 
 func newDeadlineCmd() *cobra.Command {
@@ -14,7 +16,7 @@ func newDeadlineCmd() *cobra.Command {
 		Short: "set or clear a due date (does not hide from ready)",
 		Args:  cobra.ExactArgs(2),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			if err := validateMetaIfMatchFlag(cmd, ifMatch); err != nil {
+			if err := cli.ValidateMetaIfMatchFlag(cmd, ifMatch); err != nil {
 				return err
 			}
 			return runPlanningDate(cmd, args, "deadline_on", ifMatch)
@@ -39,7 +41,7 @@ func newScheduleCmd() *cobra.Command {
 		Short: "park an issue until a date (hidden from ready until then)",
 		Args:  cobra.RangeArgs(1, 2),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			if err := validateMetaIfMatchFlag(cmd, ifMatch); err != nil {
+			if err := cli.ValidateMetaIfMatchFlag(cmd, ifMatch); err != nil {
 				return err
 			}
 			if !cmd.Flags().Changed("repeat") {

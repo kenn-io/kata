@@ -12,11 +12,13 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	kitdaemon "go.kenn.io/kit/daemon"
+
+	"go.kenn.io/kata/internal/cli"
 	"go.kenn.io/kata/internal/client"
 	"go.kenn.io/kata/internal/config"
 	kataclient "go.kenn.io/kata/pkg/client"
 	"go.kenn.io/kata/pkg/client/generated"
-	kitdaemon "go.kenn.io/kit/daemon"
 )
 
 func TestMCPRuntimeDirectorySelectsAttachedDaemon(t *testing.T) {
@@ -36,7 +38,7 @@ func TestMCPRuntimeDirectorySelectsAttachedDaemon(t *testing.T) {
 	require.NoError(t, err)
 	resolved, err := resolveMCPRuntime(t.Context(), directory)
 	require.NoError(t, err)
-	hc, err := httpClientForResolved(t.Context(), resolved)
+	hc, err := cli.HTTPClientForResolved(t.Context(), resolved)
 	require.NoError(t, err)
 	request, err := http.NewRequestWithContext(t.Context(), http.MethodGet, resolved.BaseURL+"/selected", nil)
 	require.NoError(t, err)
@@ -78,7 +80,7 @@ func TestMCPRuntimeDirectoriesKeepTelemetryOptOutSeparate(t *testing.T) {
 		if name == "" {
 			require.Equal(t, client.InspectTelemetryTarget(t.Context(), t.TempDir(), ""), client.TelemetryTargetKey(resolved), "explicit default runtime shares the regular CLI/TUI opt-out key")
 		}
-		hc, err := httpClientForResolved(t.Context(), resolved)
+		hc, err := cli.HTTPClientForResolved(t.Context(), resolved)
 		require.NoError(t, err)
 		api, err := kataclient.NewWithHTTPClient(resolved.BaseURL, hc)
 		require.NoError(t, err)

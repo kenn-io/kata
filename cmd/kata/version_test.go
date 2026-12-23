@@ -6,11 +6,12 @@ import (
 	"runtime"
 	"testing"
 
-	"go.kenn.io/kata/internal/cli/clitest"
-	"go.kenn.io/kata/internal/version"
-
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"go.kenn.io/kata/internal/cli"
+	"go.kenn.io/kata/internal/cli/clitest"
+	"go.kenn.io/kata/internal/version"
 )
 
 // stubVersionInfo overrides the exported version.* package variables for
@@ -37,7 +38,7 @@ func TestVersion_HumanFormatIncludesBuildMetadata(t *testing.T) {
 	stubVersionInfo(t, "v0.0.1-test", "abc1234", "2026-05-12T11:17:12Z")
 	stubDistribution(t, "homebrew")
 
-	out := string(executeRoot(t, newVersionCmd()))
+	out := string(executeRoot(t, cli.NewVersionCmd()))
 
 	expected := fmt.Sprintf(
 		"kata v0.0.1-test\n"+
@@ -86,7 +87,7 @@ func TestVersion_AgentIncludesFormatVersion(t *testing.T) {
 	resetFlags(t)
 	stubDistribution(t, "homebrew")
 	out := string(executeRoot(t, clitest.NewRootCmd(), "--agent", "version"))
-	assert.Equal(t, "OK version version="+agentValue(version.Version)+" agent_format=1\n", out)
+	assert.Equal(t, "OK version version="+cli.AgentValue(version.Version)+" agent_format=1\n", out)
 }
 
 func TestVersion_JSONIncludesAgentFormat(t *testing.T) {
@@ -94,7 +95,7 @@ func TestVersion_JSONIncludesAgentFormat(t *testing.T) {
 	out := executeRoot(t, clitest.NewRootCmd(), "--json", "version")
 	var got map[string]any
 	require.NoError(t, json.Unmarshal(out, &got))
-	assert.Equal(t, float64(agentFormatVersion), got["agent_format"])
+	assert.Equal(t, float64(cli.AgentFormatVersion), got["agent_format"])
 }
 
 func TestVersion_IsWiredOnRoot(t *testing.T) {
@@ -172,7 +173,7 @@ func TestRoot_NoArgsValidatesGlobalOutputFlags(t *testing.T) {
 		{name: "conflicting modes", args: []string{"--json", "--agent"}, want: "conflicting output modes"},
 		{name: "unsupported format", args: []string{"--format", "bogus"}, want: `unsupported output format "bogus"`},
 		// With --version present, PersistentPreRunE fails before flags.Mode
-		// is set, so emitRootError re-scans raw argv. That scan must treat
+		// is set, so EmitRootError re-scans raw argv. That scan must treat
 		// --version as a valueless bool; if it ever consumed a value it
 		// would swallow the following --format value here.
 		{name: "conflicting modes with flag", args: []string{"--version", "--json", "--agent"}, want: "conflicting output modes"},
@@ -182,9 +183,9 @@ func TestRoot_NoArgsValidatesGlobalOutputFlags(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			_, stderr, err := executeRootCapture(t, t.Context(), tc.args...)
 			require.Error(t, err)
-			var cliErr *cliError
+			var cliErr *cli.Error
 			require.ErrorAs(t, err, &cliErr)
-			assert.Equal(t, ExitUsage, cliErr.ExitCode)
+			assert.Equal(t, cli.ExitUsage, cliErr.ExitCode)
 			assert.Contains(t, stderr, tc.want)
 		})
 	}

@@ -13,10 +13,12 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/kit/atomicfile"
+
+	"go.kenn.io/kata/internal/cli"
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/federationsigning/signingpolicy"
 	"go.kenn.io/kata/internal/testenv"
-	"go.kenn.io/kit/atomicfile"
 )
 
 func TestFederationSigningCLIUsesSelectedDaemon(t *testing.T) {
@@ -167,9 +169,9 @@ func TestJoinSigningRejectsPlainHTTPHubURL(t *testing.T) {
 		"--hub-url", "http://hub.example", "--hub-project-id", "42",
 		"--token", "enroll-token", "--actor", "worker",
 		"--signing-key-id", "key-a", "--signing-key-env", "TEST_JOIN_SIGNING_KEY")
-	var ce *cliError
+	var ce *cli.Error
 	require.ErrorAs(t, err, &ce)
 	require.Equal(t, "with signing flags, --hub-url must be an https URL with a host, an optional valid port, "+
 		"an optional normalized path, and no user info, query or fragment", ce.Message)
-	require.Equal(t, ExitValidation, exitCodeForErr(err, true))
+	require.Equal(t, cli.ExitValidation, cli.ExitCodeForErr(err, true))
 }

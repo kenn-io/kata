@@ -9,6 +9,8 @@ import (
 	"strings"
 
 	"github.com/spf13/cobra"
+
+	"go.kenn.io/kata/internal/cli"
 	"go.kenn.io/kata/internal/textsafe"
 	kataclient "go.kenn.io/kata/pkg/client"
 	"go.kenn.io/kata/pkg/client/generated"
@@ -26,7 +28,7 @@ func newCronUsageCmd() *cobra.Command {
 		if err != nil {
 			return err
 		}
-		daemon, err := dialDaemon(cmd.Context())
+		daemon, err := cli.DialDaemon(cmd.Context())
 		if err != nil {
 			return err
 		}
@@ -34,54 +36,54 @@ func newCronUsageCmd() *cobra.Command {
 		if err != nil {
 			return err
 		}
-		client, err := kataclient.NewWithHTTPClient(daemon.baseURL, daemon.client)
+		client, err := kataclient.NewWithHTTPClient(daemon.BaseURL, daemon.Client)
 		if err != nil {
 			return err
 		}
-		caps, err := client.GetCronCapabilitiesWithResponse(daemon.ctx, &generated.GetCronCapabilitiesRequestOptions{PathParams: &generated.GetCronCapabilitiesPath{ProjectID: project.ID}})
+		caps, err := client.GetCronCapabilitiesWithResponse(daemon.Ctx, &generated.GetCronCapabilitiesRequestOptions{PathParams: &generated.GetCronCapabilitiesPath{ProjectID: project.ID}})
 		if caps == nil {
-			return externalCLITransportError(caps, err)
+			return cli.ExternalCLITransportError(caps, err)
 		}
-		_, err = cronCLIResponse(caps.StatusCode, caps.Body, err)
+		_, err = cli.CronCLIResponse(caps.StatusCode, caps.Body, err)
 		if err != nil {
 			return err
 		}
 		if caps.JSON200 == nil || caps.JSON200.Usage == nil || caps.JSON200.Usage.Source != generated.CronUsageSourceAgentsView {
 			return errors.New("usage source is disabled or unsupported on the selected daemon")
 		}
-		hc, err := longRunningClientForResolved(cmd.Context(), daemon.resolved)
+		hc, err := cli.LongRunningClientForResolved(cmd.Context(), daemon.Resolved)
 		if err != nil {
 			return err
 		}
 		hc.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
-		usageClient, err := kataclient.NewWithHTTPClient(daemon.baseURL, hc)
+		usageClient, err := kataclient.NewWithHTTPClient(daemon.BaseURL, hc)
 		if err != nil {
 			return err
 		}
-		response, err := usageClient.GetCronRunUsageWithResponse(daemon.ctx, &generated.GetCronRunUsageRequestOptions{
+		response, err := usageClient.GetCronRunUsageWithResponse(daemon.Ctx, &generated.GetCronRunUsageRequestOptions{
 			PathParams: &generated.GetCronRunUsagePath{ProjectID: project.ID, RunUID: id},
 		})
 		if response == nil {
-			return externalCLITransportError(response, err)
+			return cli.ExternalCLITransportError(response, err)
 		}
-		body, err := cronCLIResponse(response.StatusCode, response.Body, err)
+		body, err := cli.CronCLIResponse(response.StatusCode, response.Body, err)
 		if err != nil {
 			return err
 		}
-		if currentOutputMode() == outputJSON {
-			return emitJSON(cmd.OutOrStdout(), jsontext.Value(body))
+		if cli.CurrentOutputMode() == cli.OutputJSON {
+			return cli.EmitJSON(cmd.OutOrStdout(), jsontext.Value(body))
 		}
 		if response.JSON200 == nil {
 			return errors.New("cron usage response is empty")
 		}
-		if flags.Quiet {
+		if cli.Flags.Quiet {
 			return nil
 		}
 		if err := validateCronUsage(*response.JSON200); err != nil {
 			return err
 		}
-		if currentOutputMode() == outputAgent {
-			if err := writeAgentOKLine(cmd.OutOrStdout(), "cron-run-usage", agentRowField("run_uid", response.JSON200.RunUID), agentRowField("state", string(response.JSON200.State))); err != nil {
+		if cli.CurrentOutputMode() == cli.OutputAgent {
+			if err := cli.WriteAgentOKLine(cmd.OutOrStdout(), "cron-run-usage", cli.AgentRowField("run_uid", response.JSON200.RunUID), cli.AgentRowField("state", string(response.JSON200.State))); err != nil {
 				return err
 			}
 		}

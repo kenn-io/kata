@@ -14,24 +14,26 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	kitdaemon "go.kenn.io/kit/daemon"
+
+	"go.kenn.io/kata/internal/cli"
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/daemonruntime"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/importlabels"
 	"go.kenn.io/kata/internal/shortid"
 	"go.kenn.io/kata/internal/testenv"
-	kitdaemon "go.kenn.io/kit/daemon"
 )
 
 func TestImportBeadsRejectsInputAndTargetFlags(t *testing.T) {
 	setupKataEnv(t)
 
 	_, err := runCmdOutput(t, nil, "import", "--source-format", "beads", "--input", "beads.jsonl")
-	ce := requireCLIError(t, err, ExitValidation)
+	ce := requireCLIError(t, err, cli.ExitValidation)
 	assert.Contains(t, ce.Message, "--input")
 
 	_, err = runCmdOutput(t, nil, "import", "--source-format", "beads", "--target", "target.db")
-	ce = requireCLIError(t, err, ExitValidation)
+	ce = requireCLIError(t, err, cli.ExitValidation)
 	assert.Contains(t, ce.Message, "--target")
 }
 
@@ -39,7 +41,7 @@ func TestImportRejectsUnsupportedSourceFormat(t *testing.T) {
 	setupKataEnv(t)
 
 	_, err := runCmdOutput(t, nil, "import", "--source-format", "bogus")
-	ce := requireCLIError(t, err, ExitValidation)
+	ce := requireCLIError(t, err, cli.ExitValidation)
 	assert.Contains(t, ce.Message, "unsupported import format")
 }
 
@@ -47,7 +49,7 @@ func TestImportLegacyFormatBeadsStillSelectsSource(t *testing.T) {
 	setupKataEnv(t)
 
 	_, err := runCmdOutput(t, nil, "import", "--format", "beads", "--input", "beads.jsonl")
-	ce := requireCLIError(t, err, ExitValidation)
+	ce := requireCLIError(t, err, cli.ExitValidation)
 	assert.Contains(t, ce.Message, "--input")
 }
 
@@ -57,7 +59,7 @@ func TestImportBeadsMissingProjectUnattended(t *testing.T) {
 	dir := t.TempDir()
 
 	_, err := runCLICapture(t, env, dir, "import", "--source-format", "beads", "--json")
-	ce := requireCLIError(t, err, ExitValidation)
+	ce := requireCLIError(t, err, cli.ExitValidation)
 	assert.Contains(t, ce.Message, "run kata init first")
 }
 
@@ -69,7 +71,7 @@ func TestImportBeadsAgentMissingProjectDoesNotPrompt(t *testing.T) {
 
 	stdout, stderr, err := runAtTerminal(t, env, dir, "y\n", "import", "--source-format", "beads", "--agent")
 
-	ce := requireCLIError(t, err, ExitValidation)
+	ce := requireCLIError(t, err, cli.ExitValidation)
 	assert.Contains(t, ce.Message, "run kata init first")
 	assert.NotContains(t, stdout+stderr, "Run kata init now?")
 }
@@ -255,7 +257,7 @@ func TestImportBeadsPromptNoReturnsInitValidation(t *testing.T) {
 	dir := t.TempDir()
 
 	_, stderr, err := runAtTerminal(t, env, dir, "n\n", "import", "--source-format", "beads")
-	ce := requireCLIError(t, err, ExitValidation)
+	ce := requireCLIError(t, err, cli.ExitValidation)
 	assert.Contains(t, ce.Message, "run kata init first")
 	assert.Contains(t, stderr, "No Kata project here. Run kata init now? [y/N]")
 }
@@ -613,10 +615,10 @@ func TestBeadsRejectsDependencyTargetMissingFromExport(t *testing.T) {
 func TestBeadsRejectsOversizedCommentsJSON(t *testing.T) {
 	_, err := parseBeadsCommentsJSON(io.LimitReader(repeatedByteReader(' '), maxBeadsCommentsJSONBytes+1))
 	require.Error(t, err)
-	var ce *cliError
+	var ce *cli.Error
 	require.True(t, errors.As(err, &ce), "expected validation cliError, got %T", err)
-	assert.Equal(t, kindValidation, ce.Kind)
-	assert.Equal(t, ExitValidation, ce.ExitCode)
+	assert.Equal(t, cli.KindValidation, ce.Kind)
+	assert.Equal(t, cli.ExitValidation, ce.ExitCode)
 	assert.Contains(t, err.Error(), "beads comments JSON exceeds")
 }
 

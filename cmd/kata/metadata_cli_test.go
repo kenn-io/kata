@@ -7,6 +7,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"go.kenn.io/kata/internal/cli"
 )
 
 // TestCreate_WithMetadataPersists pins that `kata create --meta key=value`
@@ -36,7 +38,7 @@ func TestCreate_MetaMissingEqualsIsUsageError(t *testing.T) {
 	env, dir, _ := setupCLIWorkspace(t)
 	_, err := runCLICapture(t, env, dir, "create", "bad meta", "--meta", "noequals")
 	require.Error(t, err)
-	_ = requireCLIError(t, err, ExitUsage)
+	_ = requireCLIError(t, err, cli.ExitUsage)
 }
 
 // TestList_MetaFilterEquality pins `kata list --meta key=value`.
@@ -121,7 +123,7 @@ func TestShow_AgentRendersMetadataRows(t *testing.T) {
 
 	out := runCLI(t, env, dir, "--agent", "show", short)
 	assert.Contains(t, out, "Metadata:")
-	// The value is compact JSON (`"stuck"`) passed through agentValue, which
+	// The value is compact JSON (`"stuck"`) passed through AgentValue, which
 	// escapes the embedded quotes like every other agent row.
 	assert.Contains(t, out, `- key=work.attention value="\"stuck\""`)
 }

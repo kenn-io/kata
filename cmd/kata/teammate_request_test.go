@@ -14,6 +14,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/kata/internal/cli"
 	"go.kenn.io/kata/internal/cli/clitest"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/teammate/selection"
@@ -74,10 +75,10 @@ func TestTeammateInvalidResolutionFrozen(t *testing.T) {
 	t.Setenv("KATA_TEAMMATE", "bad/handle")
 	cmd := clitest.NewRootCmd()
 	cmd.SetContext(t.Context())
-	first, firstErr := resolveTeammate(cmd)
+	first, firstErr := cli.ResolveTeammate(cmd)
 	require.Error(t, firstErr)
 	t.Setenv("KATA_TEAMMATE", "worker-2")
-	second, secondErr := resolveTeammate(cmd)
+	second, secondErr := cli.ResolveTeammate(cmd)
 	require.Equal(t, first, second)
 	require.Same(t, firstErr, secondErr)
 	handle, present := selection.FromRequest(cmd.Context())

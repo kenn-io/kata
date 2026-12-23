@@ -13,6 +13,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"go.kenn.io/kata/internal/cli"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/testenv"
 )
@@ -72,17 +74,17 @@ func TestShowCommentFlagReadsOneComment(t *testing.T) {
 	assert.NotContains(t, human, "issue body text")
 
 	_, err := runCLICapture(t, env, dir, "--agent", "show", issue.ShortID, "--comment", "c:zzzzzz")
-	cliErr := requireCLIError(t, err, ExitNotFound)
+	cliErr := requireCLIError(t, err, cli.ExitNotFound)
 	assert.Contains(t, cliErr.Message, `"c:zzzzzz"`)
 
 	_, err = runCLICapture(t, env, dir, "--agent", "show", issue.ShortID, "--comment", "zzzzzz")
-	cliErr = requireCLIError(t, err, ExitUsage)
+	cliErr = requireCLIError(t, err, cli.ExitUsage)
 	assert.Contains(t, cliErr.Message, `"zzzzzz"`)
 
 	// A well-formed read that finds nothing is not found, like an unknown handle.
 	quiet, _ := createShowFlagsIssue(t, env, pid, "no discussion yet")
 	_, err = runCLICapture(t, env, dir, "--agent", "show", quiet.ShortID, "--comment", "last")
-	cliErr = requireCLIError(t, err, ExitNotFound)
+	cliErr = requireCLIError(t, err, cli.ExitNotFound)
 	assert.Contains(t, cliErr.Message, "has no comments")
 }
 
@@ -193,7 +195,7 @@ func TestShowCommentFlagsRejectStructuredAndCombinedSelections(t *testing.T) {
 		{"show", issue.ShortID, "--comments", "some"},
 	} {
 		_, err := runCLICapture(t, env, dir, args...)
-		cliErr := requireCLIError(t, err, ExitUsage)
+		cliErr := requireCLIError(t, err, cli.ExitUsage)
 		assert.Contains(t, cliErr.Message, "--comment", "args %v", args)
 	}
 
@@ -202,14 +204,14 @@ func TestShowCommentFlagsRejectStructuredAndCombinedSelections(t *testing.T) {
 		{"--since", comments[0].UID}, {"--comments", "index"},
 	} {
 		_, err := runCLICapture(t, env, dir, append([]string{"show", issue.ShortID, "--comment", "last"}, other...)...)
-		cliErr := requireCLIError(t, err, ExitUsage)
+		cliErr := requireCLIError(t, err, cli.ExitUsage)
 		assert.Equal(t, "--comment cannot be combined with "+strings.SplitN(other[0], "=", 2)[0], cliErr.Message)
 	}
 
 	// An empty reference (say, an unset shell variable) is refused rather
 	// than read as no --comment at all.
 	_, err := runCLICapture(t, env, dir, "show", issue.ShortID, "--comment", "", "--comments", "index")
-	cliErr := requireCLIError(t, err, ExitUsage)
+	cliErr := requireCLIError(t, err, cli.ExitUsage)
 	assert.Contains(t, cliErr.Message, "--comment needs a comment reference")
 }
 

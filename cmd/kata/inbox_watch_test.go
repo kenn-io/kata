@@ -19,6 +19,7 @@ import (
 	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/kata/internal/cli"
 	"go.kenn.io/kata/internal/cli/clitest"
 	daemonclient "go.kenn.io/kata/internal/client"
 )
@@ -114,7 +115,7 @@ func TestInboxWatchRequiresCompactPaginatedAPI(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			resetFlags(t)
-			flags.Project = "example-project"
+			cli.Flags.Project = "example-project"
 			var healthCalls, resolveCalls, listCalls atomic.Int32
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				w.Header().Set("Content-Type", "application/json")
@@ -135,12 +136,12 @@ func TestInboxWatchRequiresCompactPaginatedAPI(t *testing.T) {
 			}))
 			t.Cleanup(server.Close)
 			ctx := contextWithBaseURL(t.Context(), server.URL)
-			api := daemonAPI{ctx: ctx, client: server.Client(), baseURL: server.URL}
+			api := cli.DaemonAPI{Ctx: ctx, Client: server.Client(), BaseURL: server.URL}
 			_, closeIdle, err := inboxWatchReaderForAPI(ctx, api, newInboxCmd(), "reader", tc.allProjects)
 			if closeIdle != nil {
 				defer closeIdle()
 			}
-			cli := requireCLIError(t, err, ExitValidation)
+			cli := requireCLIError(t, err, cli.ExitValidation)
 			require.Equal(t, "daemon_api_too_old", cli.Code)
 			require.Contains(t, cli.Message, "inbox --watch requires daemon API 0.43.0 or newer")
 			require.EqualValues(t, 1, healthCalls.Load())
@@ -179,7 +180,7 @@ func TestInboxWatchDrainsEmptyPagesAndSurfacesOversized(t *testing.T) {
 	}))
 	t.Cleanup(server.Close)
 	resetFlags(t)
-	flags.Project = "example-project"
+	cli.Flags.Project = "example-project"
 	cmd := newInboxCmd()
 	cmd.SetErr(&bytes.Buffer{})
 	ctx := contextWithBaseURL(t.Context(), server.URL)
@@ -270,7 +271,7 @@ func TestInboxWatchDiscardsIncompleteScans(t *testing.T) {
 			}))
 			t.Cleanup(server.Close)
 			resetFlags(t)
-			flags.Project = "example-project"
+			cli.Flags.Project = "example-project"
 			requests, err := loadInboxWatchSnapshot(contextWithBaseURL(t.Context(), server.URL), newInboxCmd(), "reader", false)
 			require.Error(t, err)
 			require.Nil(t, requests)
@@ -287,7 +288,7 @@ func TestInboxWatchFiltersExactRecipientAgainstDaemon(t *testing.T) {
 		runCLI(t, env, dir, "notify", ref, "--to", recipient, "--message", recipient)
 	}
 	resetFlags(t)
-	flags.Workspace = dir
+	cli.Flags.Workspace = dir
 	requests, err := loadInboxWatchSnapshot(contextWithBaseURL(t.Context(), env.URL), newInboxCmd(), "coordinator/worker", false)
 	require.NoError(t, err)
 	require.Len(t, requests, 1)
@@ -321,16 +322,16 @@ func TestInboxWatchRejectsInvalidFlagCombinations(t *testing.T) {
 			cmd.SetArgs(append([]string{"inbox", "--for", "reader"}, args...))
 			cmd.SetContext(t.Context())
 			err := cmd.Execute()
-			_ = requireCLIError(t, err, ExitUsage)
+			_ = requireCLIError(t, err, cli.ExitUsage)
 		})
 	}
 }
 
 func TestInboxWatchRendersOversizedHints(t *testing.T) {
-	for _, mode := range []outputMode{outputJSON, outputAgent, outputHuman} {
+	for _, mode := range []cli.OutputMode{cli.OutputJSON, cli.OutputAgent, cli.OutputHuman} {
 		t.Run(fmt.Sprint(mode), func(t *testing.T) {
 			resetFlags(t)
-			flags.Mode = mode
+			cli.Flags.Mode = mode
 			var out bytes.Buffer
 			cmd := newInboxCmd()
 			cmd.SetOut(&out)
@@ -344,7 +345,7 @@ func TestInboxWatchRendersOversizedHints(t *testing.T) {
 			err := printInboxWatch(t.Context(), cmd, "reader", []inboxWatchRequest{request}, false)
 			require.NoError(t, err)
 			switch mode {
-			case outputJSON:
+			case cli.OutputJSON:
 				var batch struct {
 					Recipient string `json:"recipient"`
 					Requests  []struct {
@@ -363,13 +364,13 @@ func TestInboxWatchRendersOversizedHints(t *testing.T) {
 				require.Equal(t, "issue", batch.Requests[0].IssueUID)
 				require.Equal(t, "project", batch.Requests[0].ProjectUID)
 				require.True(t, batch.Requests[0].Oversized)
-			case outputAgent:
+			case cli.OutputAgent:
 				text := out.String()
 				require.Contains(t, text, "issue=abcd")
 				require.Contains(t, text, "oversized=true")
 				require.NotContains(t, text, "from=unknown")
 				require.NotContains(t, text, "from_address=")
-			case outputHuman:
+			case cli.OutputHuman:
 				text := out.String()
 				require.Contains(t, text, "abcd")
 				require.Contains(t, text, "[oversized attention request]")
@@ -419,7 +420,7 @@ func TestInboxWatchPinsSelectedDaemonForItsLifetime(t *testing.T) {
 	}))
 	t.Cleanup(server.Close)
 	require.NoError(t, os.WriteFile(localConfig, fmt.Appendf(nil, "version = 1\n[server]\nurl = %q\n", server.URL), 0o600))
-	flags.Project, flags.Workspace = "example-project", dir
+	cli.Flags.Project, cli.Flags.Workspace = "example-project", dir
 	cmd := newInboxCmd()
 	cmd.SetOut(&bytes.Buffer{})
 	require.NoError(t, runInboxWatch(ctx, cmd, "reader", false, 0))
@@ -431,7 +432,7 @@ func TestInboxWatchReusesUnixConnectionAcrossScans(t *testing.T) {
 		t.Skip("Windows does not use the Unix-socket daemon transport")
 	}
 	resetFlags(t)
-	flags.Project = "example-project"
+	cli.Flags.Project = "example-project"
 	socketDir, err := os.MkdirTemp("", "inbox-uds-")
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, os.RemoveAll(socketDir)) })
@@ -463,7 +464,7 @@ func TestInboxWatchReusesUnixConnectionAcrossScans(t *testing.T) {
 	t.Cleanup(func() { _ = server.Close() })
 	httpClient, err := daemonclient.NewHTTPClientForUnixSocket(socket, "", daemonclient.Opts{Timeout: 5 * time.Second})
 	require.NoError(t, err)
-	api := daemonAPI{ctx: t.Context(), client: httpClient, baseURL: daemonclient.UnixBase}
+	api := cli.DaemonAPI{Ctx: t.Context(), Client: httpClient, BaseURL: daemonclient.UnixBase}
 	read, closeIdle, err := inboxWatchReaderForAPI(t.Context(), api, newInboxCmd(), "reader", false)
 	require.NoError(t, err)
 	defer closeIdle()
@@ -511,7 +512,7 @@ func TestInboxWatchGlobalScopeSkipsMalformedRowsWithoutEnrichment(t *testing.T) 
 
 func TestInboxWatchWarnsOnlyWhenMalformedValueChanges(t *testing.T) {
 	resetFlags(t)
-	flags.Project = "example-project"
+	cli.Flags.Project = "example-project"
 	var reads atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
@@ -557,7 +558,7 @@ func TestInboxWatchCancellationDuringSetupIsClean(t *testing.T) {
 			resetFlags(t)
 			t.Setenv("KATA_HOME", t.TempDir())
 			t.Setenv("KATA_AUTH_TOKEN", "")
-			flags.Project = "example-project"
+			cli.Flags.Project = "example-project"
 			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
 			var calls atomic.Int32

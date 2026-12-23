@@ -9,6 +9,8 @@ import (
 	"strings"
 
 	"github.com/spf13/cobra"
+
+	"go.kenn.io/kata/internal/cli"
 	"go.kenn.io/kata/internal/client"
 	"go.kenn.io/kata/internal/uid"
 	"go.kenn.io/kata/internal/web"
@@ -37,14 +39,14 @@ func newUICmd() *cobra.Command {
 			}
 			assetsErr := validateWebUIAssetsForCommand()
 			prepared, err := prepareWebUIForCommand(ctx, client.PrepareWebUIOptions{
-				WorkspaceStart:   workspaceStartForRemote(),
-				DaemonName:       flags.Daemon,
+				WorkspaceStart:   cli.WorkspaceStartForRemote(),
+				DaemonName:       cli.Flags.Daemon,
 				RequireWebAssets: assetsErr == nil,
 			})
 			if err != nil {
-				if flags.Daemon != "" || errors.Is(err, client.ErrRemoteUnavailable) ||
+				if cli.Flags.Daemon != "" || errors.Is(err, client.ErrRemoteUnavailable) ||
 					errors.Is(err, client.ErrNamedDaemonNotFound) {
-					return cliDaemonTargetError(err)
+					return cli.DaemonTargetError(err)
 				}
 				return err
 			}
@@ -62,11 +64,11 @@ func newUICmd() *cobra.Command {
 			}
 			return openWebUIForCommand(ctx, prepared, returnPath, func(ctx context.Context, launch client.WebUILaunch) error {
 				var outputErr error
-				switch currentOutputMode() {
-				case outputJSON:
-					outputErr = emitJSON(cmd.OutOrStdout(), map[string]string{"url": launch.PublicURL})
-				case outputAgent:
-					outputErr = writeAgentOKLine(cmd.OutOrStdout(), "ui", agentRowField("url", launch.PublicURL))
+				switch cli.CurrentOutputMode() {
+				case cli.OutputJSON:
+					outputErr = cli.EmitJSON(cmd.OutOrStdout(), map[string]string{"url": launch.PublicURL})
+				case cli.OutputAgent:
+					outputErr = cli.WriteAgentOKLine(cmd.OutOrStdout(), "ui", cli.AgentRowField("url", launch.PublicURL))
 				default:
 					_, outputErr = fmt.Fprintf(cmd.OutOrStdout(), "Opening %s\n", launch.PublicURL)
 				}
@@ -86,21 +88,21 @@ func newUICmd() *cobra.Command {
 }
 
 func resolveUIIssuePath(cmd *cobra.Command, prepared client.PreparedWebUI, rawRef string) (string, error) {
-	start, err := resolveStartPath(flags.Workspace)
+	start, err := cli.ResolveStartPath(cli.Flags.Workspace)
 	if err != nil {
 		return "", err
 	}
-	bareProject := strings.TrimSpace(flags.Project)
+	bareProject := strings.TrimSpace(cli.Flags.Project)
 	if bareProject == "" {
-		bareProject = workspaceProjectName(start)
+		bareProject = cli.WorkspaceProjectName(start)
 	}
-	parsed, err := ResolveRef(rawRef, bareProject)
+	parsed, err := cli.ResolveRef(rawRef, bareProject)
 	if err != nil {
-		return "", &cliError{Message: err.Error(), Kind: kindValidation, ExitCode: ExitValidation}
+		return "", &cli.Error{Message: err.Error(), Kind: cli.KindValidation, ExitCode: cli.ExitValidation}
 	}
 	httpClient := prepared.Client
 	if httpClient == nil {
-		httpClient, err = httpClientFor(cmd.Context(), prepared.BaseURL)
+		httpClient, err = cli.HTTPClientFor(cmd.Context(), prepared.BaseURL)
 		if err != nil {
 			return "", err
 		}
@@ -113,11 +115,11 @@ func resolveUIIssuePath(cmd *cobra.Command, prepared client.PreparedWebUI, rawRe
 			gatewayHeaders = map[string]string{"X-Kata-Web-Daemon": prepared.DaemonName}
 		}
 	}
-	savedProject := flags.Project
-	flags.Project = parsed.ProjectName
+	savedProject := cli.Flags.Project
+	cli.Flags.Project = parsed.ProjectName
 	projectID, _, err := func() (int64, string, error) {
-		defer func() { flags.Project = savedProject }()
-		return resolveProjectIDAndNameWithClientHeaders(
+		defer func() { cli.Flags.Project = savedProject }()
+		return cli.ResolveProjectIDAndNameWithClientHeaders(
 			cmd.Context(), httpClient, resolutionBaseURL, start, gatewayHeaders,
 		)
 	}()
@@ -137,9 +139,9 @@ func resolveUIIssuePath(cmd *cobra.Command, prepared client.PreparedWebUI, rawRe
 		return nil
 	})
 	if wire == nil {
-		return "", externalCLITransportError(wire, callErr)
+		return "", cli.ExternalCLITransportError(wire, callErr)
 	}
-	if err := externalCLIResponseError(wire.StatusCode, wire.Body, callErr); err != nil {
+	if err := cli.ExternalCLIResponseError(wire.StatusCode, wire.Body, callErr); err != nil {
 		return "", err
 	}
 	body := wire.Body

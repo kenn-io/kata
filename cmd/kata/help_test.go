@@ -7,6 +7,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"go.kenn.io/kata/internal/cli"
 	"go.kenn.io/kata/internal/cli/clitest"
 )
 
@@ -90,7 +91,7 @@ func TestKataGlobalFlags(t *testing.T) {
 	}
 	child := &cobra.Command{Use: "create"}
 	root.AddCommand(child)
-	if got, want := kataGlobalFlags(child), "--agent, --project <string>, -q/--quiet"; got != want {
+	if got, want := cli.KataGlobalFlags(child), "--agent, --project <string>, -q/--quiet"; got != want {
 		t.Fatalf("kataGlobalFlags = %q, want %q", got, want)
 	}
 }

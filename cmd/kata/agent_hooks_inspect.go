@@ -13,10 +13,11 @@ import (
 	"strings"
 
 	"go.kenn.io/kit/agenthook"
+	"gopkg.in/yaml.v3"
 
+	"go.kenn.io/kata/internal/cli"
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/jsonutil"
-	"gopkg.in/yaml.v3"
 )
 
 const agentContractMarker = "--source " + legacyAgentContractHookSource
@@ -226,8 +227,8 @@ func hasAgentHookContract(agent agenthook.Agent, entries []agentHookEntry) bool 
 }
 
 func agentHookWorkspacePath() (string, error) {
-	if flags.Workspace != "" {
-		return filepath.Abs(flags.Workspace)
+	if cli.Flags.Workspace != "" {
+		return filepath.Abs(cli.Flags.Workspace)
 	}
 	cwd, err := os.Getwd()
 	if err != nil {

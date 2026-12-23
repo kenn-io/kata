@@ -5,6 +5,8 @@ import (
 
 	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/require"
+
+	"go.kenn.io/kata/internal/cli"
 )
 
 func TestResolveDryRunFlags(t *testing.T) {
@@ -31,7 +33,7 @@ func TestResolveDryRunFlags(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			cmd := &cobra.Command{}
 			var got bool
-			registerDryRunFlags(cmd, &got, "")
+			cli.RegisterDryRunFlags(cmd, &got, "")
 			err := cmd.ParseFlags(tc.args)
 			if tc.wantErr {
 				require.Error(t, err)

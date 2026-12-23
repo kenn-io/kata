@@ -13,6 +13,8 @@ import (
 	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"go.kenn.io/kata/internal/cli"
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/testenv"
 )
@@ -136,7 +138,7 @@ func TestCloseTranscript_ContextAndOptionalLink(t *testing.T) {
 			cmd := &cobra.Command{}
 			var stderr bytes.Buffer
 			cmd.SetErr(&stderr)
-			ref, _, _ := prepareCloseTranscript(t.Context(), cmd, "", 0, resolvedIssueRef{}, false)
+			ref, _, _ := prepareCloseTranscript(t.Context(), cmd, "", 0, cli.ResolvedIssueRef{}, false)
 			if tc.wantID == "" {
 				assert.Nil(t, ref)
 			} else {
@@ -309,7 +311,7 @@ func TestCloseTranscript_MalformedConfigurationNamesFile(t *testing.T) {
 	cmd := &cobra.Command{}
 	var stderr bytes.Buffer
 	cmd.SetErr(&stderr)
-	ref, _, _ := prepareCloseTranscript(t.Context(), cmd, "", 0, resolvedIssueRef{}, false)
+	ref, _, _ := prepareCloseTranscript(t.Context(), cmd, "", 0, cli.ResolvedIssueRef{}, false)
 	assert.Nil(t, ref)
 	assert.Contains(t, stderr.String(), filepath.Join(home, "config.toml"))
 	assert.Contains(t, stderr.String(), "skipping attachment")
@@ -421,7 +423,7 @@ func TestCloseTranscript_NoProjectReadWithoutCandidate(t *testing.T) {
 			cmd := &cobra.Command{}
 			var stderr bytes.Buffer
 			cmd.SetErr(&stderr)
-			ref, selection, _ := prepareCloseTranscript(t.Context(), cmd, "", 0, resolvedIssueRef{}, false)
+			ref, selection, _ := prepareCloseTranscript(t.Context(), cmd, "", 0, cli.ResolvedIssueRef{}, false)
 			assert.Nil(t, ref)
 			assert.Nil(t, selection)
 			assert.NotContains(t, stderr.String(), "project unavailable")

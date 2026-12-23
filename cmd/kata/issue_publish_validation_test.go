@@ -12,6 +12,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/kata/internal/cli"
 	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/linearsync"
@@ -75,7 +76,7 @@ func TestIssuePublishActionableValidation(t *testing.T) {
 	_, err = env.DB.UpsertIssueSyncBinding(t.Context(), binding)
 	require.NoError(t, err)
 	_, _, err = runCLIWithErr(t, env, dir, "sync", "linear", "publish", issue.ShortID)
-	cliErr, ok := errors.AsType[*cliError](err)
+	cliErr, ok := errors.AsType[*cli.Error](err)
 	require.True(t, ok, "%v", err)
 	require.Equal(t, "publication_preflight_failed", cliErr.Code)
 	require.Equal(t, "publication preflight failed", cliErr.Message)
@@ -83,7 +84,7 @@ func TestIssuePublishActionableValidation(t *testing.T) {
 	require.NotContains(t, fmt.Sprintf("%+v", cliErr), secret)
 	known = true
 	_, _, err = runCLIWithErr(t, env, dir, "sync", "linear", "publish", issue.ShortID)
-	cliErr, ok = errors.AsType[*cliError](err)
+	cliErr, ok = errors.AsType[*cli.Error](err)
 	require.True(t, ok, "%v", err)
 	require.Equal(t, "publication_open_target_required", cliErr.Code)
 	require.Equal(t, "No valid open status is configured.", cliErr.Message)

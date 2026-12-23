@@ -12,6 +12,8 @@ import (
 
 	"github.com/BurntSushi/toml"
 	"github.com/spf13/cobra"
+
+	"go.kenn.io/kata/internal/cli"
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/docbank"
 )
@@ -53,11 +55,11 @@ func newDocbankSetupCmd() *cobra.Command {
 			local := docbankURL == ""
 			switch {
 			case local && keyFile != "":
-				return &cliError{Message: "--key-file goes with --url; the Docbank on this machine supplies its own key", Kind: kindValidation, ExitCode: ExitValidation}
+				return &cli.Error{Message: "--key-file goes with --url; the Docbank on this machine supplies its own key", Kind: cli.KindValidation, ExitCode: cli.ExitValidation}
 			case local && trustPrivateNetwork:
-				return &cliError{Message: "--trust-private-network goes with --url; the Docbank on this machine needs no network trust", Kind: kindValidation, ExitCode: ExitValidation}
+				return &cli.Error{Message: "--trust-private-network goes with --url; the Docbank on this machine needs no network trust", Kind: cli.KindValidation, ExitCode: cli.ExitValidation}
 			case !local && keyFile == "":
-				return &cliError{Message: "--url needs --key-file naming a private file that holds the Docbank API key", Kind: kindValidation, ExitCode: ExitValidation}
+				return &cli.Error{Message: "--url needs --key-file naming a private file that holds the Docbank API key", Kind: cli.KindValidation, ExitCode: cli.ExitValidation}
 			}
 			path, err := config.DaemonConfigPath()
 			if err != nil {
@@ -68,7 +70,7 @@ func newDocbankSetupCmd() *cobra.Command {
 					return err
 				}
 			}
-			original, originalExists, err := readDaemonConfig(path)
+			original, originalExists, err := cli.ReadDaemonConfig(path)
 			if err != nil {
 				return err
 			}
@@ -82,11 +84,11 @@ func newDocbankSetupCmd() *cobra.Command {
 			if errors.Is(err, config.ErrDocbankPlainHTTP) && !trusted {
 				wantCfg.TrustPrivateNetwork = true
 				if _, retryErr := config.NormalizeDocbankConfig(wantCfg); retryErr == nil {
-					return &cliError{Message: "--url uses plain HTTP: pass --trust-private-network for a Docbank on a trusted private network, or use HTTPS", Kind: kindValidation, ExitCode: ExitValidation}
+					return &cli.Error{Message: "--url uses plain HTTP: pass --trust-private-network for a Docbank on a trusted private network, or use HTTPS", Kind: cli.KindValidation, ExitCode: cli.ExitValidation}
 				}
 			}
 			if err != nil {
-				return &cliError{Message: err.Error(), Kind: kindValidation, ExitCode: ExitValidation}
+				return &cli.Error{Message: err.Error(), Kind: cli.KindValidation, ExitCode: cli.ExitValidation}
 			}
 			hasSection := have != config.DocbankConfig{}
 			if hasSection {
@@ -111,8 +113,8 @@ func newDocbankSetupCmd() *cobra.Command {
 					return err
 				}
 				if !yes {
-					if err := resolveYesNo(cmd, "Configure Docbank attachments and restart running daemons? [y/N] "); err != nil {
-						if cli, ok := errors.AsType[*cliError](err); ok && cli.Code == "confirm_mismatch" {
+					if err := cli.ResolveYesNo(cmd, "Configure Docbank attachments and restart running daemons? [y/N] "); err != nil {
+						if cli, ok := errors.AsType[*cli.Error](err); ok && cli.Code == "confirm_mismatch" {
 							cli.Message = "docbank setup cancelled"
 						}
 						return err
@@ -158,22 +160,22 @@ func newDocbankSetupCmd() *cobra.Command {
 // printDocbankSetup reports the result; target names the Docbank (the machine's Docbank for the local form, the URL otherwise).
 func printDocbankSetup(w io.Writer, want config.DocbankConfig, target string, changed bool) error {
 	var err error
-	switch currentOutputMode() {
-	case outputJSON:
-		return emitJSON(w, struct {
+	switch cli.CurrentOutputMode() {
+	case cli.OutputJSON:
+		return cli.EmitJSON(w, struct {
 			Local   bool   `json:"local"`
 			URL     string `json:"url,omitempty"`
 			Folder  string `json:"folder"`
 			KeyFile string `json:"key_file,omitempty"`
 			Changed bool   `json:"changed"`
 		}{want.Local, want.URL, want.Folder, want.APIKeyFile, changed})
-	case outputAgent:
+	case cli.OutputAgent:
 		if want.Local {
-			_, err = fmt.Fprintf(w, "OK docbank-setup local=true folder=%s changed=%t\n", agentValue(want.Folder), changed)
+			_, err = fmt.Fprintf(w, "OK docbank-setup local=true folder=%s changed=%t\n", cli.AgentValue(want.Folder), changed)
 		} else {
-			_, err = fmt.Fprintf(w, "OK docbank-setup url=%s folder=%s changed=%t\n", agentValue(want.URL), agentValue(want.Folder), changed)
+			_, err = fmt.Fprintf(w, "OK docbank-setup url=%s folder=%s changed=%t\n", cli.AgentValue(want.URL), cli.AgentValue(want.Folder), changed)
 		}
-	case outputHuman:
+	case cli.OutputHuman:
 		if changed {
 			_, err = fmt.Fprintf(w, "Docbank attachments use %s, folder %s.\n", target, want.Folder)
 		} else {

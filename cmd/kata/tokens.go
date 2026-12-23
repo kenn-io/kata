@@ -11,6 +11,8 @@ import (
 	"time"
 
 	"github.com/spf13/cobra"
+
+	"go.kenn.io/kata/internal/cli"
 	"go.kenn.io/kata/internal/textsafe"
 	"go.kenn.io/kata/internal/tokenfile"
 	"go.kenn.io/kata/internal/tokenissuance"
@@ -69,7 +71,7 @@ func tokensCreateCmd() *cobra.Command {
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			actor = strings.TrimSpace(actor)
 			if actor == "" {
-				return &cliError{Message: "actor is required", Kind: kindUsage, ExitCode: ExitUsage}
+				return &cli.Error{Message: "actor is required", Kind: cli.KindUsage, ExitCode: cli.ExitUsage}
 			}
 			scoped := strings.TrimSpace(issue) != "" || strings.TrimSpace(tokenFile) != ""
 			if scoped {
@@ -80,38 +82,38 @@ func tokensCreateCmd() *cobra.Command {
 			if expiresIn = strings.TrimSpace(expiresIn); expiresIn != "" {
 				duration, err := time.ParseDuration(expiresIn)
 				if err != nil || duration <= 0 || duration < time.Second || duration%time.Second != 0 {
-					return &cliError{Message: "--expires-in must be a positive whole-second duration", Kind: kindValidation, Code: "invalid_token_expiration", ExitCode: ExitValidation}
+					return &cli.Error{Message: "--expires-in must be a positive whole-second duration", Kind: cli.KindValidation, Code: "invalid_token_expiration", ExitCode: cli.ExitValidation}
 				}
 				seconds := int64(duration / time.Second)
 				lifetimeSeconds = &seconds
 			}
-			a, err := dialDaemon(cmd.Context())
+			a, err := cli.DialDaemon(cmd.Context())
 			if err != nil {
 				return err
 			}
 			if err := requireReadOnlyTokenSupport(a, readOnly); err != nil {
 				return err
 			}
-			apiClient, err := kataclient.NewWithHTTPClient(a.baseURL, a.client)
+			apiClient, err := kataclient.NewWithHTTPClient(a.BaseURL, a.Client)
 			if err != nil {
 				return err
 			}
 			payload := &generated.CreateTokenBody{Actor: actor, ExpiresInSeconds: lifetimeSeconds, Access: readOnlyTokenAccess(readOnly)}
-			payload.TeamUids, err = resolveInitialTeamUIDs(a.ctx, apiClient, teamNames)
+			payload.TeamUids, err = cli.ResolveInitialTeamUIDs(a.Ctx, apiClient, teamNames)
 			if err != nil {
 				return err
 			}
 			if trimmed := strings.TrimSpace(name); trimmed != "" {
 				payload.Name = &trimmed
 			}
-			response, callErr := apiClient.CreateTokenWithResponse(a.ctx, &generated.CreateTokenRequestOptions{Body: payload})
-			if err := externalCLITransportError(response, callErr); err != nil {
+			response, callErr := apiClient.CreateTokenWithResponse(a.Ctx, &generated.CreateTokenRequestOptions{Body: payload})
+			if err := cli.ExternalCLITransportError(response, callErr); err != nil {
 				return err
 			}
-			if err := externalCLIResponseError(response.StatusCode, response.Body, callErr); err != nil {
+			if err := cli.ExternalCLIResponseError(response.StatusCode, response.Body, callErr); err != nil {
 				return err
 			}
-			bs, emitted, err := emitPassthrough(cmd, response.Body)
+			bs, emitted, err := cli.EmitPassthrough(cmd, response.Body)
 			if err != nil || emitted {
 				return err
 			}
@@ -143,11 +145,11 @@ func readOnlyTokenAccess(readOnly bool) *generated.CreateTokenRequestBodyAccess 
 
 // requireReadOnlyTokenSupport asks the daemon to upgrade before --read-only
 // sends an access level an older daemon would reject as an unknown field.
-func requireReadOnlyTokenSupport(a daemonAPI, readOnly bool) error {
+func requireReadOnlyTokenSupport(a cli.DaemonAPI, readOnly bool) error {
 	if !readOnly {
 		return nil
 	}
-	return requireDaemonAPIVersion(a.ctx, a.client, a.baseURL, apiVersionReadOnlyTokens, "read-only tokens")
+	return cli.RequireDaemonAPIVersion(a.Ctx, a.Client, a.BaseURL, cli.APIVersionReadOnlyTokens, "read-only tokens")
 }
 
 func createScopedToken(cmd *cobra.Command, actor, name, issue, expiresIn, tokenPath string, readOnly bool, teamNames []string) (retErr error) {
@@ -155,46 +157,46 @@ func createScopedToken(cmd *cobra.Command, actor, name, issue, expiresIn, tokenP
 	expiresIn = strings.TrimSpace(expiresIn)
 	tokenPath = strings.TrimSpace(tokenPath)
 	if issue == "" || expiresIn == "" || tokenPath == "" {
-		return &cliError{
+		return &cli.Error{
 			Message:  "scoped token creation requires --issue, --expires-in, and --token-file together",
-			Kind:     kindUsage,
+			Kind:     cli.KindUsage,
 			Code:     "scoped_token_arguments_required",
-			ExitCode: ExitUsage,
+			ExitCode: cli.ExitUsage,
 		}
 	}
 	duration, err := time.ParseDuration(expiresIn)
 	if err != nil || duration <= 0 || duration < time.Second || duration%time.Second != 0 {
-		return &cliError{
+		return &cli.Error{
 			Message:  "--expires-in must be a positive whole-second duration",
-			Kind:     kindValidation,
+			Kind:     cli.KindValidation,
 			Code:     "invalid_token_expiration",
-			ExitCode: ExitValidation,
+			ExitCode: cli.ExitValidation,
 		}
 	}
-	a, err := dialDaemon(cmd.Context())
+	a, err := cli.DialDaemon(cmd.Context())
 	if err != nil {
 		return err
 	}
 	if err := requireReadOnlyTokenSupport(a, readOnly); err != nil {
 		return err
 	}
-	apiClient, err := kataclient.NewWithHTTPClient(a.baseURL, a.client)
+	apiClient, err := kataclient.NewWithHTTPClient(a.BaseURL, a.Client)
 	if err != nil {
 		return err
 	}
-	instance, callErr := apiClient.InstanceWithResponse(a.ctx)
+	instance, callErr := apiClient.InstanceWithResponse(a.Ctx)
 	if instance == nil {
-		return externalCLITransportError(instance, callErr)
+		return cli.ExternalCLITransportError(instance, callErr)
 	}
-	if err := externalCLIResponseError(instance.StatusCode, instance.Body, callErr); err != nil {
+	if err := cli.ExternalCLIResponseError(instance.StatusCode, instance.Body, callErr); err != nil {
 		return err
 	}
 	if instance.JSON200 == nil || !instance.JSON200.IssueSubtreeTokens {
-		return &cliError{
+		return &cli.Error{
 			Message:  "the selected daemon does not support issue-scoped tokens",
-			Kind:     kindConflict,
+			Kind:     cli.KindConflict,
 			Code:     "issue_subtree_tokens_unsupported",
-			ExitCode: ExitConflict,
+			ExitCode: cli.ExitConflict,
 		}
 	}
 	scope, qualifiedIssue, err := resolveScopedTokenIssue(cmd, a, issue)
@@ -213,19 +215,19 @@ func createScopedToken(cmd *cobra.Command, actor, name, issue, expiresIn, tokenP
 		ExpiresInSeconds: new(int64(duration / time.Second)),
 		Access:           readOnlyTokenAccess(readOnly),
 	}
-	payload.TeamUids, err = resolveInitialTeamUIDs(a.ctx, apiClient, teamNames)
+	payload.TeamUids, err = cli.ResolveInitialTeamUIDs(a.Ctx, apiClient, teamNames)
 	if err != nil {
 		return err
 	}
 	if trimmed := strings.TrimSpace(name); trimmed != "" {
 		payload.Name = &trimmed
 	}
-	wire, callErr := apiClient.CreateTokenWithResponse(a.ctx, &generated.CreateTokenRequestOptions{Body: payload})
+	wire, callErr := apiClient.CreateTokenWithResponse(a.Ctx, &generated.CreateTokenRequestOptions{Body: payload})
 	if wire == nil {
-		return fmt.Errorf("scoped token creation response was lost; outcome is ambiguous: %w", externalCLITransportError(wire, callErr))
+		return fmt.Errorf("scoped token creation response was lost; outcome is ambiguous: %w", cli.ExternalCLITransportError(wire, callErr))
 	}
 	if wire.StatusCode >= http.StatusBadRequest {
-		return externalCLIResponseError(wire.StatusCode, wire.Body, callErr)
+		return cli.ExternalCLIResponseError(wire.StatusCode, wire.Body, callErr)
 	}
 	if callErr != nil {
 		return fmt.Errorf("scoped token creation response could not be decoded; outcome is ambiguous: %w", callErr)
@@ -256,17 +258,17 @@ func createScopedToken(cmd *cobra.Command, actor, name, issue, expiresIn, tokenP
 	return printScopedTokenCreated(cmd, response.Token, qualifiedIssue, reservation.Path())
 }
 
-func resolveScopedTokenIssue(cmd *cobra.Command, a daemonAPI, raw string) (tokenScopeCLIOut, string, error) {
-	start, err := resolveStartPath(flags.Workspace)
+func resolveScopedTokenIssue(cmd *cobra.Command, a cli.DaemonAPI, raw string) (tokenScopeCLIOut, string, error) {
+	start, err := cli.ResolveStartPath(cli.Flags.Workspace)
 	if err != nil {
 		return tokenScopeCLIOut{}, "", err
 	}
-	lookup := func() (int64, resolvedIssueRef, error) {
+	lookup := func() (int64, cli.ResolvedIssueRef, error) {
 		return lookupScopedTokenIssue(a, start, raw)
 	}
 	projectID, parsed, err := lookup()
-	if unlinkedRef(err, raw) {
-		if err = checkUnlinkedFolder(cmd, a, start, err); err == nil {
+	if cli.UnlinkedRef(err, raw) {
+		if err = cli.CheckUnlinkedFolder(cmd, a, start, err); err == nil {
 			projectID, parsed, err = lookup()
 		}
 	}
@@ -282,17 +284,17 @@ func resolveScopedTokenIssue(cmd *cobra.Command, a daemonAPI, raw string) (token
 			ShortID    string `json:"short_id"`
 		} `json:"issue"`
 	}
-	apiClient, err := kataclient.NewWithHTTPClient(a.baseURL, a.client)
+	apiClient, err := kataclient.NewWithHTTPClient(a.BaseURL, a.Client)
 	if err != nil {
 		return tokenScopeCLIOut{}, "", err
 	}
-	wire, callErr := apiClient.ShowIssueWithResponse(a.ctx, &generated.ShowIssueRequestOptions{
+	wire, callErr := apiClient.ShowIssueWithResponse(a.Ctx, &generated.ShowIssueRequestOptions{
 		PathParams: &generated.ShowIssuePath{ProjectID: projectID, Ref: parsed.RefForAPI},
 	})
 	if wire == nil {
-		return tokenScopeCLIOut{}, "", externalCLITransportError(wire, callErr)
+		return tokenScopeCLIOut{}, "", cli.ExternalCLITransportError(wire, callErr)
 	}
-	if err := externalCLIResponseError(wire.StatusCode, wire.Body, callErr); err != nil {
+	if err := cli.ExternalCLIResponseError(wire.StatusCode, wire.Body, callErr); err != nil {
 		return tokenScopeCLIOut{}, "", err
 	}
 	if err := json.Unmarshal(wire.Body, &shown); err != nil {
@@ -303,8 +305,8 @@ func resolveScopedTokenIssue(cmd *cobra.Command, a daemonAPI, raw string) (token
 	}
 	displayRef := projectName + "#" + shown.Issue.ShortID
 	if shown.Issue.ProjectID != 0 && shown.Issue.ProjectID != projectID {
-		displayRef, err = issueRefForOutput(a, projectID, projectName,
-			issueIdentityForOutput{ProjectID: shown.Issue.ProjectID, UID: shown.Issue.UID, ShortID: shown.Issue.ShortID})
+		displayRef, err = cli.IssueRefForOutput(a, projectID, projectName,
+			cli.IssueIdentityForOutput{ProjectID: shown.Issue.ProjectID, UID: shown.Issue.UID, ShortID: shown.Issue.ShortID})
 		if err != nil {
 			return tokenScopeCLIOut{}, "", err
 		}
@@ -314,37 +316,37 @@ func resolveScopedTokenIssue(cmd *cobra.Command, a daemonAPI, raw string) (token
 	}, displayRef, nil
 }
 
-func lookupScopedTokenIssue(a daemonAPI, start, raw string) (int64, resolvedIssueRef, error) {
-	fallback := strings.TrimSpace(flags.Project)
+func lookupScopedTokenIssue(a cli.DaemonAPI, start, raw string) (int64, cli.ResolvedIssueRef, error) {
+	fallback := strings.TrimSpace(cli.Flags.Project)
 	if fallback == "" {
-		fallback = workspaceProjectName(start)
+		fallback = cli.WorkspaceProjectName(start)
 	}
-	parsed, err := ResolveRef(raw, fallback)
+	parsed, err := cli.ResolveRef(raw, fallback)
 	if err != nil {
-		return 0, resolvedIssueRef{}, refError(err)
+		return 0, cli.ResolvedIssueRef{}, cli.RefError(err)
 	}
-	if explicit := strings.TrimSpace(flags.Project); explicit != "" && parsed.ProjectName != explicit {
-		return 0, resolvedIssueRef{}, &cliError{
+	if explicit := strings.TrimSpace(cli.Flags.Project); explicit != "" && parsed.ProjectName != explicit {
+		return 0, cli.ResolvedIssueRef{}, &cli.Error{
 			Message:  fmt.Sprintf("--project %q conflicts with issue project %q", explicit, parsed.ProjectName),
-			Kind:     kindValidation,
+			Kind:     cli.KindValidation,
 			Code:     "conflicting_project_selector",
-			ExitCode: ExitValidation,
+			ExitCode: cli.ExitValidation,
 		}
 	}
-	projectID, projectName, err := resolveProjectIDAndNameForRef(a, start, parsed.ProjectName, false)
+	projectID, projectName, err := cli.ResolveProjectIDAndNameForRef(a, start, parsed.ProjectName, false)
 	if err != nil {
-		return 0, resolvedIssueRef{}, err
+		return 0, cli.ResolvedIssueRef{}, err
 	}
-	return projectID, resolvedIssueRef{RefForAPI: parsed.RefForAPI, ProjectName: projectName}, nil
+	return projectID, cli.ResolvedIssueRef{RefForAPI: parsed.RefForAPI, ProjectName: projectName}, nil
 }
 
-func cleanupScopedTokenCreation(a daemonAPI, tokenID int64, cause error) error {
+func cleanupScopedTokenCreation(a cli.DaemonAPI, tokenID int64, cause error) error {
 	if tokenID <= 0 {
 		return fmt.Errorf("scoped token delivery failed; creation outcome is ambiguous: %w", cause)
 	}
-	cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(a.ctx), 10*time.Second)
+	cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(a.Ctx), 10*time.Second)
 	defer cancel()
-	apiClient, err := kataclient.NewWithHTTPClient(a.baseURL, a.client)
+	apiClient, err := kataclient.NewWithHTTPClient(a.BaseURL, a.Client)
 	if err != nil {
 		return errors.Join(cause, err)
 	}
@@ -352,9 +354,9 @@ func cleanupScopedTokenCreation(a daemonAPI, tokenID int64, cause error) error {
 		PathParams: &generated.RevokeTokenPath{ID: tokenID},
 	})
 	if wire == nil {
-		err = externalCLITransportError(wire, callErr)
+		err = cli.ExternalCLITransportError(wire, callErr)
 	} else {
-		err = externalCLIResponseError(wire.StatusCode, wire.Body, callErr)
+		err = cli.ExternalCLIResponseError(wire.StatusCode, wire.Body, callErr)
 	}
 	if err != nil {
 		return fmt.Errorf("scoped token delivery failed and token %d could not be revoked: %v: %w", tokenID, err, cause)
@@ -363,20 +365,20 @@ func cleanupScopedTokenCreation(a daemonAPI, tokenID int64, cause error) error {
 }
 
 func printScopedTokenCreated(cmd *cobra.Command, token tokenCLIOut, issue, path string) error {
-	if currentOutputMode() == outputJSON {
-		return emitJSON(cmd.OutOrStdout(), struct {
+	if cli.CurrentOutputMode() == cli.OutputJSON {
+		return cli.EmitJSON(cmd.OutOrStdout(), struct {
 			Token     tokenCLIOut `json:"token"`
 			Issue     string      `json:"issue"`
 			TokenFile string      `json:"token_file"`
 		}{Token: token, Issue: issue, TokenFile: path})
 	}
-	if currentOutputMode() == outputAgent {
-		return writeAgentKVRow(cmd.OutOrStdout(),
-			agentRowField("id", strconv.FormatInt(token.ID, 10)),
-			agentRowField("actor", token.Actor),
-			agentRowField("issue", issue),
-			agentRowField("expires_at", token.ExpiresAt.UTC().Format(time.RFC3339)),
-			agentRowField("token_file", path),
+	if cli.CurrentOutputMode() == cli.OutputAgent {
+		return cli.WriteAgentKVRow(cmd.OutOrStdout(),
+			cli.AgentRowField("id", strconv.FormatInt(token.ID, 10)),
+			cli.AgentRowField("actor", token.Actor),
+			cli.AgentRowField("issue", issue),
+			cli.AgentRowField("expires_at", token.ExpiresAt.UTC().Format(time.RFC3339)),
+			cli.AgentRowField("token_file", path),
 		)
 	}
 	_, err := fmt.Fprintf(cmd.OutOrStdout(),
@@ -392,22 +394,22 @@ func tokensListCmd() *cobra.Command {
 		Short: "list identity tokens",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			a, err := dialDaemon(cmd.Context())
+			a, err := cli.DialDaemon(cmd.Context())
 			if err != nil {
 				return err
 			}
-			apiClient, err := kataclient.NewWithHTTPClient(a.baseURL, a.client)
+			apiClient, err := kataclient.NewWithHTTPClient(a.BaseURL, a.Client)
 			if err != nil {
 				return err
 			}
-			response, callErr := apiClient.ListTokensWithResponse(a.ctx)
-			if err := externalCLITransportError(response, callErr); err != nil {
+			response, callErr := apiClient.ListTokensWithResponse(a.Ctx)
+			if err := cli.ExternalCLITransportError(response, callErr); err != nil {
 				return err
 			}
-			if err := externalCLIResponseError(response.StatusCode, response.Body, callErr); err != nil {
+			if err := cli.ExternalCLIResponseError(response.StatusCode, response.Body, callErr); err != nil {
 				return err
 			}
-			bs, emitted, err := emitPassthrough(cmd, response.Body)
+			bs, emitted, err := cli.EmitPassthrough(cmd, response.Body)
 			if err != nil || emitted {
 				return err
 			}
@@ -430,24 +432,24 @@ func tokensRevokeCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			a, err := dialDaemon(cmd.Context())
+			a, err := cli.DialDaemon(cmd.Context())
 			if err != nil {
 				return err
 			}
-			apiClient, err := kataclient.NewWithHTTPClient(a.baseURL, a.client)
+			apiClient, err := kataclient.NewWithHTTPClient(a.BaseURL, a.Client)
 			if err != nil {
 				return err
 			}
-			response, callErr := apiClient.RevokeTokenWithResponse(a.ctx, &generated.RevokeTokenRequestOptions{
+			response, callErr := apiClient.RevokeTokenWithResponse(a.Ctx, &generated.RevokeTokenRequestOptions{
 				PathParams: &generated.RevokeTokenPath{ID: id},
 			})
-			if err := externalCLITransportError(response, callErr); err != nil {
+			if err := cli.ExternalCLITransportError(response, callErr); err != nil {
 				return err
 			}
-			if err := externalCLIResponseError(response.StatusCode, response.Body, callErr); err != nil {
+			if err := cli.ExternalCLIResponseError(response.StatusCode, response.Body, callErr); err != nil {
 				return err
 			}
-			bs, emitted, err := emitPassthrough(cmd, response.Body)
+			bs, emitted, err := cli.EmitPassthrough(cmd, response.Body)
 			if err != nil || emitted {
 				return err
 			}
@@ -463,25 +465,25 @@ func tokensRevokeCmd() *cobra.Command {
 func parseTokenID(s string) (int64, error) {
 	id, err := strconv.ParseInt(s, 10, 64)
 	if err != nil || id <= 0 {
-		return 0, &cliError{Message: "token id must be a positive integer", Kind: kindUsage, ExitCode: ExitUsage}
+		return 0, &cli.Error{Message: "token id must be a positive integer", Kind: cli.KindUsage, ExitCode: cli.ExitUsage}
 	}
 	return id, nil
 }
 
 func printTokenCreated(cmd *cobra.Command, out createTokenCLIResponse) error {
-	if currentOutputMode() == outputAgent {
-		if !flags.Quiet {
+	if cli.CurrentOutputMode() == cli.OutputAgent {
+		if !cli.Flags.Quiet {
 			if _, err := fmt.Fprintf(cmd.OutOrStdout(), "OK token_created id=%d actor=%s",
-				out.Token.ID, agentValue(out.Token.Actor)); err != nil {
+				out.Token.ID, cli.AgentValue(out.Token.Actor)); err != nil {
 				return err
 			}
 			if out.Token.Name != nil {
-				if _, err := fmt.Fprintf(cmd.OutOrStdout(), " name=%s", agentValue(*out.Token.Name)); err != nil {
+				if _, err := fmt.Fprintf(cmd.OutOrStdout(), " name=%s", cli.AgentValue(*out.Token.Name)); err != nil {
 					return err
 				}
 			}
 			if out.Token.Access != "" {
-				if _, err := fmt.Fprintf(cmd.OutOrStdout(), " access=%s", agentValue(out.Token.Access)); err != nil {
+				if _, err := fmt.Fprintf(cmd.OutOrStdout(), " access=%s", cli.AgentValue(out.Token.Access)); err != nil {
 					return err
 				}
 			}
@@ -489,7 +491,7 @@ func printTokenCreated(cmd *cobra.Command, out createTokenCLIResponse) error {
 				return err
 			}
 		}
-		return writeAgentField(cmd.OutOrStdout(), "Token", agentValue(out.Plaintext))
+		return cli.WriteAgentField(cmd.OutOrStdout(), "Token", cli.AgentValue(out.Plaintext))
 	}
 	line := fmt.Sprintf("created token id=%d actor=%s", out.Token.ID, textsafe.Line(out.Token.Actor))
 	if out.Token.Name != nil {
@@ -501,7 +503,7 @@ func printTokenCreated(cmd *cobra.Command, out createTokenCLIResponse) error {
 	if _, err := fmt.Fprintln(cmd.OutOrStdout(), line); err != nil {
 		return err
 	}
-	if !flags.Quiet {
+	if !cli.Flags.Quiet {
 		if _, err := fmt.Fprintln(cmd.OutOrStdout(), "Copy this token now. It will not be shown again."); err != nil {
 			return err
 		}
@@ -514,35 +516,35 @@ func printTokenCreated(cmd *cobra.Command, out createTokenCLIResponse) error {
 }
 
 func printTokensList(cmd *cobra.Command, out listTokensCLIResponse) error {
-	if currentOutputMode() == outputAgent {
-		if !flags.Quiet {
+	if cli.CurrentOutputMode() == cli.OutputAgent {
+		if !cli.Flags.Quiet {
 			if _, err := fmt.Fprintf(cmd.OutOrStdout(), "OK tokens count=%d\n", len(out.Tokens)); err != nil {
 				return err
 			}
 		}
 		for _, tok := range out.Tokens {
-			fields := []agentField{
-				agentRowField("id", strconv.FormatInt(tok.ID, 10)),
-				agentRowField("actor", tok.Actor),
-				agentOptionalRowField("name", tok.Name),
+			fields := []cli.AgentField{
+				cli.AgentRowField("id", strconv.FormatInt(tok.ID, 10)),
+				cli.AgentRowField("actor", tok.Actor),
+				cli.AgentOptionalRowField("name", tok.Name),
 			}
 			if tok.Access != "" {
-				fields = append(fields, agentRowField("access", tok.Access))
+				fields = append(fields, cli.AgentRowField("access", tok.Access))
 			}
 			fields = append(fields,
-				agentRowField("revoked", strconv.FormatBool(tok.RevokedAt != nil)),
+				cli.AgentRowField("revoked", strconv.FormatBool(tok.RevokedAt != nil)),
 			)
 			if tok.Scope != nil {
 				fields = append(fields,
-					agentRowField("scope", tok.Scope.Kind),
-					agentRowField("project_uid", tok.Scope.ProjectUID),
-					agentRowField("root_issue_uid", tok.Scope.RootIssueUID),
+					cli.AgentRowField("scope", tok.Scope.Kind),
+					cli.AgentRowField("project_uid", tok.Scope.ProjectUID),
+					cli.AgentRowField("root_issue_uid", tok.Scope.RootIssueUID),
 				)
 			}
 			if tok.ExpiresAt != nil {
-				fields = append(fields, agentRowField("expires_at", tok.ExpiresAt.UTC().Format(time.RFC3339)))
+				fields = append(fields, cli.AgentRowField("expires_at", tok.ExpiresAt.UTC().Format(time.RFC3339)))
 			}
-			if err := writeAgentKVRow(cmd.OutOrStdout(), fields...); err != nil {
+			if err := cli.WriteAgentKVRow(cmd.OutOrStdout(), fields...); err != nil {
 				return err
 			}
 		}
@@ -580,10 +582,10 @@ func printTokensList(cmd *cobra.Command, out listTokensCLIResponse) error {
 }
 
 func printTokenRevoked(cmd *cobra.Command, out revokeTokenCLIResponse) error {
-	if currentOutputMode() == outputAgent {
-		if !flags.Quiet {
+	if cli.CurrentOutputMode() == cli.OutputAgent {
+		if !cli.Flags.Quiet {
 			if _, err := fmt.Fprintf(cmd.OutOrStdout(), "OK token_revoked id=%d actor=%s\n",
-				out.Token.ID, agentValue(out.Token.Actor)); err != nil {
+				out.Token.ID, cli.AgentValue(out.Token.Actor)); err != nil {
 				return err
 			}
 		}

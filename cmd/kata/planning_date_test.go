@@ -5,6 +5,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"go.kenn.io/kata/internal/cli"
 )
 
 func TestDeadlineSetsTimedDeadlineAndClearsIt(t *testing.T) {
@@ -31,8 +33,8 @@ func TestDeadlineAcceptsUTCInstantAndRejectsNumericOffset(t *testing.T) {
 	require.JSONEq(t, `{"deadline_on":"2026-09-01T16:30:00Z"}`, string(issue.Issue.Metadata))
 
 	_, stderr, err := runCLIWithErr(t, env, dir, "deadline", ref, "2026-09-01T09:30:00-07:00")
-	ce := requireCLIError(t, err, ExitValidation)
-	assert.Equal(t, kindValidation, ce.Kind)
+	ce := requireCLIError(t, err, cli.ExitValidation)
+	assert.Equal(t, cli.KindValidation, ce.Kind)
 	assert.Contains(t, stderr, "invalid_metadata_value")
 }
 
@@ -41,8 +43,8 @@ func TestDeadlineHonorsIfMatch(t *testing.T) {
 	ref := createIssue(t, env, pid, "conditional deadline issue")
 
 	_, stderr, err := runCLIWithErr(t, env, dir, "deadline", "--if-match", "rev-99", ref, "2026-09-01")
-	ce := requireCLIError(t, err, ExitConfirm)
-	assert.Equal(t, kindConfirm, ce.Kind)
+	ce := requireCLIError(t, err, cli.ExitConfirm)
+	assert.Equal(t, cli.KindConfirm, ce.Kind)
 	assert.Contains(t, stderr, "revision conflict")
 
 	runCLI(t, env, dir, "deadline", "--if-match", "1", ref, "2026-09-01")
@@ -70,8 +72,8 @@ func TestScheduleHonorsIfMatch(t *testing.T) {
 	ref := createIssue(t, env, pid, "conditional schedule issue")
 
 	_, stderr, err := runCLIWithErr(t, env, dir, "schedule", "--if-match", "rev-99", ref, "2026-09-01")
-	ce := requireCLIError(t, err, ExitConfirm)
-	assert.Equal(t, kindConfirm, ce.Kind)
+	ce := requireCLIError(t, err, cli.ExitConfirm)
+	assert.Equal(t, cli.KindConfirm, ce.Kind)
 	assert.Contains(t, stderr, "revision conflict")
 
 	runCLI(t, env, dir, "schedule", "--if-match", "1", ref, "2026-09-01")

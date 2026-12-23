@@ -1,10 +1,7 @@
 package main
 
 import (
-	"bytes"
 	"context"
-	"encoding/json/jsontext"
-	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"io"
@@ -16,17 +13,15 @@ import (
 	"strings"
 
 	"github.com/spf13/cobra"
-	"go.kenn.io/kata/internal/client"
+
+	"go.kenn.io/kata/internal/cli"
 	"go.kenn.io/kata/internal/config"
-	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/teammate"
-	"go.kenn.io/kata/internal/textsafe"
-	kataclient "go.kenn.io/kata/pkg/client"
 	"go.kenn.io/kata/pkg/client/generated"
 )
 
 func newCreateCmd() *cobra.Command {
-	var src BodySources
+	var src cli.BodySources
 	var (
 		labels         []string
 		parentRefSlice []string
@@ -70,14 +65,14 @@ stays unset.
 	// produce a parseable error (singletonRefValue) instead of cobra's
 	// silent last-wins on StringVar; collapseSingletonRef rejects multiple
 	// distinct values explicitly.
-	cmd.Flags().Var(newRefSliceValue(&parentRefSlice), "parent",
-		"initial parent (containment only; does not gate readiness; ≤1; "+issueRefHelp+")")
-	cmd.Flags().Var(newRefSliceValue(&blocks), "blocks",
-		"this issue blocks <ref> (this must finish before <ref> can; repeatable; "+issueRefHelp+")")
-	cmd.Flags().Var(newRefSliceValue(&blockedBy), "blocked-by",
-		"this issue is blocked by <ref> (<ref> must finish before this; repeatable; "+issueRefHelp+")")
-	cmd.Flags().Var(newRefSliceValue(&related), "related",
-		"this issue is related to <ref> (symmetric, no ordering; repeatable; "+issueRefHelp+")")
+	cmd.Flags().Var(cli.NewRefSliceValue(&parentRefSlice), "parent",
+		"initial parent (containment only; does not gate readiness; ≤1; "+cli.IssueRefHelp+")")
+	cmd.Flags().Var(cli.NewRefSliceValue(&blocks), "blocks",
+		"this issue blocks <ref> (this must finish before <ref> can; repeatable; "+cli.IssueRefHelp+")")
+	cmd.Flags().Var(cli.NewRefSliceValue(&blockedBy), "blocked-by",
+		"this issue is blocked by <ref> (<ref> must finish before this; repeatable; "+cli.IssueRefHelp+")")
+	cmd.Flags().Var(cli.NewRefSliceValue(&related), "related",
+		"this issue is related to <ref> (symmetric, no ordering; repeatable; "+cli.IssueRefHelp+")")
 	cmd.Flags().StringVar(&owner, "owner", "", "initial owner")
 	cmd.Flags().StringVar(&priority, "priority", "", "initial priority (0..4; 0 = highest; none = unset); defaults to [create].default_priority when omitted")
 	cmd.Flags().StringArrayVar(&meta, "meta", nil,
@@ -95,14 +90,14 @@ stays unset.
 
 		title := args[0]
 		if strings.TrimSpace(title) == "" {
-			return &cliError{Message: "title must not be empty", Kind: kindValidation, ExitCode: ExitValidation}
+			return &cli.Error{Message: "title must not be empty", Kind: cli.KindValidation, ExitCode: cli.ExitValidation}
 		}
 		if cmd.Flags().Changed("lookalikes") {
 			if lookalikes != "report" {
-				return &cliError{Message: "--lookalikes must be report", Kind: kindUsage, ExitCode: ExitUsage}
+				return &cli.Error{Message: "--lookalikes must be report", Kind: cli.KindUsage, ExitCode: cli.ExitUsage}
 			}
 			if forceNew {
-				return &cliError{Message: "--force-new and --lookalikes report are mutually exclusive", Kind: kindUsage, ExitCode: ExitUsage}
+				return &cli.Error{Message: "--force-new and --lookalikes report are mutually exclusive", Kind: cli.KindUsage, ExitCode: cli.ExitUsage}
 			}
 		}
 		if err := validateCreateLabels(labels); err != nil {
@@ -117,10 +112,10 @@ stays unset.
 			if priority != "none" {
 				value, err := strconv.ParseInt(priority, 0, strconv.IntSize)
 				if err != nil {
-					return &cliError{Message: "--priority must be an integer or none", Kind: kindUsage, ExitCode: ExitUsage}
+					return &cli.Error{Message: "--priority must be an integer or none", Kind: cli.KindUsage, ExitCode: cli.ExitUsage}
 				}
 				if value < 0 || value > 4 {
-					return &cliError{Message: "--priority must be between 0 and 4, or none", Kind: kindValidation, ExitCode: ExitValidation}
+					return &cli.Error{Message: "--priority must be between 0 and 4, or none", Kind: cli.KindValidation, ExitCode: cli.ExitValidation}
 				}
 				initialPriority = &value
 			}
@@ -130,46 +125,46 @@ stays unset.
 				if _, ok := errors.AsType[*os.PathError](err); ok {
 					return err
 				}
-				return &cliError{Message: err.Error(), Kind: kindValidation, ExitCode: ExitValidation}
+				return &cli.Error{Message: err.Error(), Kind: cli.KindValidation, ExitCode: cli.ExitValidation}
 			}
 			initialPriority = defaults.DefaultPriority
 		}
 
-		handle, err := resolveTeammate(cmd)
+		handle, err := cli.ResolveTeammate(cmd)
 		if err != nil {
 			return err
 		}
 		initialMetadata, err := teammate.Stamp(metaMap, handle)
 		if err != nil {
-			return &cliError{Message: err.Error(), Kind: kindValidation, ExitCode: ExitValidation}
+			return &cli.Error{Message: err.Error(), Kind: cli.KindValidation, ExitCode: cli.ExitValidation}
 		}
 		ctx := cmd.Context()
-		start, err := resolveStartPath(flags.Workspace)
+		start, err := cli.ResolveStartPath(cli.Flags.Workspace)
 		if err != nil {
 			return err
 		}
-		a, err := dialDaemon(ctx)
+		a, err := cli.DialDaemon(ctx)
 		if err != nil {
 			return err
 		}
 		if boilerplateBody || len(lookalikeExcludeLabels) > 0 || lookalikes != "" {
-			if err := requireDaemonAPIVersion(a.ctx, a.client, a.baseURL, apiVersionLookalikeOptions, "create look-alike options"); err != nil {
+			if err := cli.RequireDaemonAPIVersion(a.Ctx, a.Client, a.BaseURL, cli.APIVersionLookalikeOptions, "create look-alike options"); err != nil {
 				return err
 			}
 		}
 		// Read the body before the project lookup, which can ask to run
 		// kata init on the same stdin.
-		body, err := resolveBody(src, cmd.InOrStdin())
+		body, err := cli.ResolveBody(src, cmd.InOrStdin())
 		if err != nil {
 			return err
 		}
 		withLinks := len(parentRefSlice)+len(blocks)+len(blockedBy)+len(related) > 0
-		project, err := prepareProjectMutation(cmd, a, start, withLinks)
+		project, err := cli.PrepareProjectMutation(cmd, a, start, withLinks)
 		if err != nil {
 			return err
 		}
-		projectName := project.name
-		actor, _ := resolveActor(ctx, flags.As, nil)
+		projectName := project.Name
+		actor, _ := cli.ResolveActor(ctx, cli.Flags.As, nil)
 
 		req := &generated.CreateIssueBody{Actor: &actor, Title: title, Body: &body, Priority: initialPriority}
 		if cmd.Flags().Changed("owner") {
@@ -188,28 +183,28 @@ stays unset.
 		var links []generated.CreateInitialLinkBody
 		var parentRef string
 		if cmd.Flags().Changed("parent") {
-			r, err := singletonRefToWire(parentRefSlice, "--parent", projectName)
+			r, err := cli.SingletonRefToWire(parentRefSlice, "--parent", projectName)
 			if err != nil {
 				return err
 			}
 			parentRef = r
 			links = append(links, generated.CreateInitialLinkBody{Type: "parent", ToRef: r})
 		}
-		blocksRefs, err := refsToWire(blocks, "--blocks", projectName)
+		blocksRefs, err := cli.RefsToWire(blocks, "--blocks", projectName)
 		if err != nil {
 			return err
 		}
 		for _, r := range blocksRefs {
 			links = append(links, generated.CreateInitialLinkBody{Type: "blocks", ToRef: r})
 		}
-		blockedByRefs, err := refsToWire(blockedBy, "--blocked-by", projectName)
+		blockedByRefs, err := cli.RefsToWire(blockedBy, "--blocked-by", projectName)
 		if err != nil {
 			return err
 		}
 		for _, r := range blockedByRefs {
 			links = append(links, generated.CreateInitialLinkBody{Type: "blocks", ToRef: r, Incoming: new(true)})
 		}
-		relatedRefs, err := refsToWire(related, "--related", projectName)
+		relatedRefs, err := cli.RefsToWire(related, "--related", projectName)
 		if err != nil {
 			return err
 		}
@@ -229,21 +224,21 @@ stays unset.
 		if lookalikes != "" {
 			req.Lookalikes = new(generated.Report)
 		}
-		apiClient, err := project.generatedClient()
+		apiClient, err := project.GeneratedClient()
 		if err != nil {
 			return err
 		}
 		options := &generated.CreateIssueRequestOptions{
-			PathParams: &generated.CreateIssuePath{ProjectID: project.selector}, Body: req,
+			PathParams: &generated.CreateIssuePath{ProjectID: project.Selector}, Body: req,
 			Header: &generated.CreateIssueHeaders{},
 		}
 		if idempotencyKey != "" {
 			options.Header.IdempotencyKey = &idempotencyKey
 		}
-		if reportsCLIUse(cmd) {
+		if cli.ReportsCLIUse(cmd) {
 			options.Header.XKataSurface = new("cli")
 		}
-		bs, err := project.send(func() (*http.Response, []byte, error) {
+		bs, err := project.Send(func() (*http.Response, []byte, error) {
 			response, callErr := apiClient.CreateIssueWithResponse(ctx, options)
 			if response == nil {
 				return nil, nil, callErr
@@ -261,7 +256,7 @@ stays unset.
 		// direction (`--blocked-by` adding to `blocked_by_added` rather
 		// than `blocks_added`) preserves the user's POV.
 		applied := initialLinksAsChanges(parentRef, blocksRefs, blockedByRefs, relatedRefs)
-		return printMutationWithApplied(cmd, bs, applied, project.name)
+		return cli.PrintMutationWithApplied(cmd, bs, applied, project.Name)
 	}
 	return cmd
 }
@@ -270,8 +265,8 @@ func createRequestError(err error, forceNew bool) error {
 	if err == nil {
 		return err
 	}
-	transportErr, selectedDaemon := errors.AsType[*daemonTransportError](err)
-	if selectedDaemon && !transportErr.mutationOutcomeUnknown() {
+	transportErr, selectedDaemon := errors.AsType[*cli.DaemonTransportError](err)
+	if selectedDaemon && !transportErr.MutationOutcomeUnknown() {
 		return err
 	}
 	reason := ""
@@ -292,13 +287,13 @@ func createRequestError(err error, forceNew bool) error {
 	if !forceNew {
 		message += "; use --force-new only after confirming no issue exists"
 	}
-	kind := kindInternal
-	exitCode := ExitInternal
+	kind := cli.KindInternal
+	exitCode := cli.ExitInternal
 	if selectedDaemon {
-		kind = kindDaemonUnavail
-		exitCode = ExitDaemonUnavail
+		kind = cli.KindDaemonUnavail
+		exitCode = cli.ExitDaemonUnavail
 	}
-	return &cliError{
+	return &cli.Error{
 		Message:  message,
 		Kind:     kind,
 		Code:     "create_outcome_unknown",
@@ -317,16 +312,16 @@ func requestTimedOut(err error) bool {
 }
 
 func responseBodyWasCut(err error) bool {
-	var readErr *responseBodyReadError
+	var readErr *cli.ResponseBodyReadError
 	return errors.As(err, &readErr)
 }
 
 func connectionDroppedBeforeResponse(err error) bool {
 	return errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) ||
-		connDroppedErrno(err)
+		cli.ConnDroppedErrno(err)
 }
 
-// initialLinksAsChanges builds a synthetic mutationChanges from the
+// initialLinksAsChanges builds a synthetic MutationChanges from the
 // resolved initial-link refs so create's human output can mirror
 // edit's `links: +parent <ref>` diff format. parentRef is "" when no
 // `--parent` was passed; the other slices may be nil/empty. Returns
@@ -337,13 +332,13 @@ func connectionDroppedBeforeResponse(err error) bool {
 // matching the daemon's CreateIssue path which dedupes initial links
 // before persisting. Without this, the human-mode summary would
 // over-report what actually landed.
-func initialLinksAsChanges(parentRef string, blocks, blockedBy, related []string) *mutationChanges {
+func initialLinksAsChanges(parentRef string, blocks, blockedBy, related []string) *cli.MutationChanges {
 	if parentRef == "" && len(blocks) == 0 && len(blockedBy) == 0 && len(related) == 0 {
 		return nil
 	}
-	c := &mutationChanges{}
+	c := &cli.MutationChanges{}
 	if parentRef != "" {
-		c.ParentSet = &linkPeerForCLI{ShortID: parentRef}
+		c.ParentSet = &cli.LinkPeerForCLI{ShortID: parentRef}
 	}
 	c.BlocksAdded = stringSliceToPeers(dedupeStrings(blocks))
 	c.BlockedByAdded = stringSliceToPeers(dedupeStrings(blockedBy))
@@ -370,19 +365,19 @@ func dedupeStrings(in []string) []string {
 	return out
 }
 
-// stringSliceToPeers wraps each ref into a linkPeerForCLI with ShortID set;
+// stringSliceToPeers wraps each ref into a LinkPeerForCLI with ShortID set;
 // used by initialLinksAsChanges so create's synthetic changes shape matches
 // the daemon's edit-response shape. The create path passes wire refs that are
 // already qualified when cross-project (e.g. "spoke-project#abc4"), so they
-// render correctly even without project/qualified_id being set — peerRefForDisplay
+// render correctly even without project/qualified_id being set — PeerRefForDisplay
 // falls back to ShortID when Project is empty.
-func stringSliceToPeers(refs []string) []linkPeerForCLI {
+func stringSliceToPeers(refs []string) []cli.LinkPeerForCLI {
 	if len(refs) == 0 {
 		return nil
 	}
-	out := make([]linkPeerForCLI, 0, len(refs))
+	out := make([]cli.LinkPeerForCLI, 0, len(refs))
 	for _, r := range refs {
-		out = append(out, linkPeerForCLI{ShortID: r})
+		out = append(out, cli.LinkPeerForCLI{ShortID: r})
 	}
 	return out
 }
@@ -400,10 +395,10 @@ func parseCreateMeta(meta []string) (map[string]any, error) {
 	for _, entry := range meta {
 		key, value, ok := strings.Cut(entry, "=")
 		if !ok || key == "" {
-			return nil, &cliError{
+			return nil, &cli.Error{
 				Message:  fmt.Sprintf("--meta %q must be key=value with a non-empty key", entry),
-				Kind:     kindUsage,
-				ExitCode: ExitUsage,
+				Kind:     cli.KindUsage,
+				ExitCode: cli.ExitUsage,
 			}
 		}
 		out[key] = value
@@ -417,522 +412,12 @@ func validateCreateLabels(labels []string) error {
 	// must run before daemon resolution so validation failures are local.
 	for _, l := range labels {
 		if strings.TrimSpace(l) == "" {
-			return &cliError{
+			return &cli.Error{
 				Message:  "--label must not be empty",
-				Kind:     kindValidation,
-				ExitCode: ExitValidation,
+				Kind:     cli.KindValidation,
+				ExitCode: cli.ExitValidation,
 			}
 		}
 	}
 	return nil
-}
-
-// resolveProjectID resolves the project ID by calling
-// POST /api/v1/projects/resolve on the daemon.
-//
-// A global --project value wins and is sent as the project name, allowing
-// project-scoped commands to target any project from any directory. Otherwise,
-// start_path lets the daemon resolve by alias first and repair stale .kata.toml
-// bindings after project rename/merge. A readable local .kata.toml is still
-// parsed before the daemon call so malformed config fails with a direct fix-it
-// error instead of being hidden behind daemon-side path resolution.
-func resolveProjectID(ctx context.Context, baseURL, startPath string) (int64, error) {
-	id, _, err := resolveProjectIDAndName(ctx, baseURL, startPath)
-	return id, err
-}
-
-// resolveProjectIDAndName is resolveProjectID plus the project's canonical
-// name. Used by ref-consuming commands that need the project name to format
-// qualified IDs ("<project>#<short_id>") for display or for the destructive
-// confirmation header.
-//
-// Wire shape is chosen client-side so configured remote daemons never have
-// to stat the client's filesystem (issues #35 and #521). Priority order:
-//
-//  1. --project X → {name: X}. Explicit target — alias-first repair
-//     would risk redirecting to a different project.
-//  2. .kata.toml readable → {name, alias?}. Daemon does alias-first
-//     repair; on rename the client rewrites .kata.toml to the
-//     canonical name returned in the response.
-//  3. Git workspace, no .kata.toml → {alias}. Daemon does strict
-//     alias lookup; unknown alias is 404 (init owns create-by-
-//     convention from git remotes — resolve never creates).
-//  4. Neither → project_not_initialized for configured remotes and hubs;
-//     {start_path} remains the legacy local-daemon fallback.
-func resolveProjectIDAndName(ctx context.Context, baseURL, startPath string) (int64, string, error) {
-	client, err := httpClientFor(ctx, baseURL)
-	if err != nil {
-		return 0, "", err
-	}
-	return resolveProjectIDAndNameWithClient(
-		daemonAPI{ctx: ctx, client: client, baseURL: baseURL}, startPath)
-}
-
-func resolveProjectIDAndNameWithClient(
-	a daemonAPI,
-	startPath string,
-) (int64, string, error) {
-	return resolveProjectIDAndNameWithDaemonHeaders(a, startPath, nil)
-}
-
-func resolveProjectIDAndNameWithClientHeaders(
-	ctx context.Context,
-	client *http.Client,
-	baseURL string,
-	startPath string,
-	headers map[string]string,
-) (int64, string, error) {
-	return resolveProjectIDAndNameWithDaemonHeaders(
-		daemonAPI{ctx: ctx, client: client, baseURL: baseURL}, startPath, headers)
-}
-
-func resolveProjectIDAndNameWithDaemonHeaders(
-	a daemonAPI,
-	startPath string,
-	headers map[string]string,
-) (int64, string, error) {
-	body, repair, err := buildResolveRequest(a.ctx, startPath)
-	if err != nil {
-		return 0, "", err
-	}
-	encoded, err := json.Marshal(body)
-	if err != nil {
-		return 0, "", err
-	}
-	var payload generated.ResolveProjectBody
-	if err := json.Unmarshal(encoded, &payload); err != nil {
-		return 0, "", err
-	}
-	apiClient, err := kataclient.NewWithHTTPClient(a.baseURL, a.client)
-	if err != nil {
-		return 0, "", err
-	}
-	response, callErr := apiClient.ResolveProjectWithResponse(a.ctx, &generated.ResolveProjectRequestOptions{Body: &payload},
-		func(_ context.Context, request *http.Request) error {
-			for key, value := range headers {
-				request.Header.Set(key, value)
-			}
-			return nil
-		})
-	if response == nil {
-		return 0, "", externalCLITransportError(response, callErr)
-	}
-	if err := externalCLIResponseError(response.StatusCode, response.Body, callErr); err != nil {
-		return 0, "", err
-	}
-	bs := response.Body
-	var b struct {
-		Project struct {
-			ID   int64  `json:"id"`
-			Name string `json:"name"`
-		} `json:"project"`
-	}
-	if err := json.Unmarshal(bs, &b); err != nil {
-		return 0, "", err
-	}
-	if repair != nil {
-		if err := repair(b.Project.Name); err != nil {
-			return 0, "", err
-		}
-	}
-	return b.Project.ID, b.Project.Name, nil
-}
-
-// buildResolveRequest selects the wire shape for a resolve and returns
-// an optional callback for client-side .kata.toml repair on rename.
-func buildResolveRequest(ctx context.Context, startPath string) (map[string]any, func(string) error, error) {
-	body := map[string]any{}
-
-	if project := strings.TrimSpace(flags.Project); project != "" {
-		body["name"] = project
-		return body, nil, nil
-	}
-
-	disc, err := config.DiscoverPaths(startPath)
-	if err != nil {
-		// Local clients retain daemon-side validation for a missing
-		// --workspace; remote clients report it here because the daemon
-		// cannot see client paths. Other stat failures (permission,
-		// etc.) propagate.
-		if errors.Is(err, os.ErrNotExist) {
-			if resolvesPathFree(ctx) {
-				return nil, nil, &cliError{
-					Message:  fmt.Sprintf("workspace path %q does not exist", startPath),
-					Kind:     kindValidation,
-					ExitCode: ExitValidation,
-				}
-			}
-			return map[string]any{"start_path": startPath}, nil, nil
-		}
-		return nil, nil, &cliError{
-			Message:  err.Error(),
-			Kind:     kindValidation,
-			ExitCode: ExitValidation,
-		}
-	}
-
-	var tomlCfg *config.ProjectConfig
-	if disc.WorkspaceRoot != "" {
-		cfg, err := config.ReadProjectConfig(disc.WorkspaceRoot)
-		switch {
-		case err == nil:
-			tomlCfg = cfg
-		case errors.Is(err, config.ErrProjectConfigMissing):
-			// no .kata.toml here
-		default:
-			return nil, nil, &cliError{
-				Message:  "read .kata.toml: " + err.Error(),
-				Kind:     kindValidation,
-				ExitCode: ExitValidation,
-			}
-		}
-	}
-
-	// Alias derivation is best-effort: a broken git config shouldn't
-	// block resolve when .kata.toml supplies a name. Without a name to
-	// fall back to, the derivation error must surface so the user can
-	// fix it instead of seeing an opaque daemon stat error.
-	var alias *config.AliasInfo
-	if disc.GitRoot != "" || disc.WorkspaceRoot != "" {
-		info, derr := config.ComputeAliasIdentity(ctx, disc)
-		switch {
-		case derr == nil:
-			alias = &info
-		case tomlCfg == nil:
-			return nil, nil, &cliError{
-				Message:  derr.Error(),
-				Kind:     kindValidation,
-				ExitCode: ExitValidation,
-			}
-		}
-	}
-
-	if tomlCfg != nil && tomlCfg.Project.Name != "" {
-		body["name"] = tomlCfg.Project.Name
-		if alias != nil {
-			body["alias"] = aliasInputBody(*alias)
-		}
-		workspaceRoot := disc.WorkspaceRoot
-		current := tomlCfg.Project.Name
-		repair := func(canonical string) error {
-			if canonical == "" || canonical == current {
-				return nil
-			}
-			if err := config.RepairProjectConfig(workspaceRoot, canonical); err != nil {
-				return fmt.Errorf("rewrite .kata.toml: %w", err)
-			}
-			return nil
-		}
-		return body, repair, nil
-	}
-
-	if alias != nil {
-		body["alias"] = aliasInputBody(*alias)
-		return body, nil, nil
-	}
-
-	return buildPathResolveRequest(ctx, startPath)
-}
-
-// resolvesPathFree reports whether the target daemon cannot see this
-// client's filesystem: a configured remote daemon or a federation hub.
-func resolvesPathFree(ctx context.Context) bool {
-	if pathFree, _ := ctx.Value(pathFreeProjectContextKey{}).(bool); pathFree {
-		return true
-	}
-	resolved, ok := ctx.Value(resolvedDaemonContextKey{}).(client.ResolvedDaemon)
-	return ok && resolved.ConfiguredRemote()
-}
-
-func buildPathResolveRequest(ctx context.Context, startPath string) (map[string]any, func(string) error, error) {
-	if resolvesPathFree(ctx) {
-		return nil, nil, &cliError{
-			Message:  "no .kata.toml ancestor and no git ancestor",
-			Hint:     `run "kata init --project <name>" in the workspace root, or pass --project <name>`,
-			Kind:     kindNotFound,
-			Code:     "project_not_initialized",
-			ExitCode: ExitNotFound,
-		}
-	}
-	return map[string]any{"start_path": startPath}, nil, nil
-}
-
-// aliasInputBody marshals an AliasInfo into the wire shape the daemon
-// expects (mirrors api.AliasInput).
-func aliasInputBody(info config.AliasInfo) map[string]any {
-	return map[string]any{
-		"identity": info.Identity,
-		"kind":     info.Kind,
-	}
-}
-
-const closeReminderText = "closing asserts this issue is complete; verify the message and evidence are specific to this issue."
-
-func shouldPrintCloseReminder(verb string, changed bool) bool {
-	return verb == "close" && changed
-}
-
-// printMutationWithApplied formats a mutation response with an optional
-// synthetic changes block for the create path. applied is a fallback `changes`
-// block used when the wire response carries none (create path); nil elsewhere.
-// subjectProject is the resolved requested project. The issue and foreign peers
-// render qualified when their current project differs from that context.
-func printMutationWithApplied(cmd *cobra.Command, bs []byte, applied *mutationChanges, subjectProject string) error {
-	mode := currentOutputMode()
-	var b struct {
-		Issue struct {
-			ShortID string `json:"short_id"`
-			Title   string `json:"title"`
-			Status  string `json:"status"`
-		} `json:"issue"`
-		Changed    bool              `json:"changed"`
-		Changes    *mutationChanges  `json:"changes,omitempty"`
-		Lookalikes []lookalikeForCLI `json:"lookalikes,omitempty"`
-	}
-	if err := json.Unmarshal(bs, &b); err != nil {
-		return err
-	}
-	verb := commandLeaf(cmd)
-	if mode == outputJSON {
-		var buf bytes.Buffer
-		if err := emitJSON(&buf, jsontext.Value(bs)); err != nil {
-			return err
-		}
-		_, err := fmt.Fprint(cmd.OutOrStdout(), buf.String())
-		return err
-	}
-	displayRef, err := mutationIssueRefForOutput(cmd, bs, subjectProject)
-	if err != nil {
-		return err
-	}
-	b.Issue.ShortID = displayRef
-	if mode == outputAgent {
-		var m agentIssueMutation
-		if err := json.Unmarshal(bs, &m); err != nil {
-			return err
-		}
-		m.Issue.ShortID = displayRef
-		includeChangedTrue := verb == "edit"
-		return printAgentMutationDecoded(cmd.OutOrStdout(), verb, m, includeChangedTrue, func(w io.Writer, m agentIssueMutation) error {
-			if m.Issue.ClosedReason != nil {
-				if err := writeAgentField(w, "Reason", agentValue(*m.Issue.ClosedReason)); err != nil {
-					return err
-				}
-			}
-			if verb == "close" {
-				for _, evidence := range agentEvidenceSummaries(m) {
-					if err := writeAgentField(w, "Evidence", agentValue(evidence)); err != nil {
-						return err
-					}
-				}
-				if shouldPrintCloseReminder(verb, m.Changed) {
-					if err := writeAgentField(w, "Reminder", agentValue(closeReminderText)); err != nil {
-						return err
-					}
-				}
-			}
-			if verb == "edit" && m.Changed {
-				if changes := agentEditChangeNames(cmd, b.Changes); len(changes) > 0 {
-					if err := writeAgentField(w, "Changes", strings.Join(changes, ", ")); err != nil {
-						return err
-					}
-				}
-			}
-			for _, lookalike := range b.Lookalikes {
-				if err := writeAgentField(w, "Lookalike", lookalike.String()); err != nil {
-					return err
-				}
-			}
-			return nil
-		})
-	}
-	if flags.Quiet {
-		_, err := fmt.Fprintln(cmd.OutOrStdout(), b.Issue.ShortID)
-		return err
-	}
-	if _, err := fmt.Fprintf(cmd.OutOrStdout(), "%s %s [%s]",
-		b.Issue.ShortID, textsafe.Line(b.Issue.Title), b.Issue.Status); err != nil {
-		return err
-	}
-	changes := b.Changes
-	changed := b.Changed
-	if changes == nil && applied != nil && b.Changed {
-		// Create-path fallback: the wire response lacks a changes block,
-		// but the caller passed the resolved initial-link state. Only
-		// fall back when the daemon also flagged the response as
-		// changed=true — an idempotent-reuse response (changed=false,
-		// returned when an Idempotency-Key matched a prior create)
-		// must not synthesize a "links: ..." summary because nothing
-		// was applied THIS call. The original create's links surfaced
-		// in its OWN response.
-		changes = applied
-	}
-	if summary := summarizeChanges(changes, changed, subjectProject); summary != "" {
-		if _, err := fmt.Fprint(cmd.OutOrStdout(), " "+summary); err != nil {
-			return err
-		}
-	}
-	if _, err := fmt.Fprintln(cmd.OutOrStdout()); err != nil {
-		return err
-	}
-	if len(b.Lookalikes) > 0 {
-		refs := make([]string, len(b.Lookalikes))
-		for i, lookalike := range b.Lookalikes {
-			refs[i] = lookalike.String()
-		}
-		if _, err := fmt.Fprintf(cmd.OutOrStdout(), "look-alikes: %s\n", strings.Join(refs, ", ")); err != nil {
-			return err
-		}
-	}
-	if shouldPrintCloseReminder(verb, changed) {
-		_, err := fmt.Fprintf(cmd.OutOrStdout(), "Reminder: %s\n", closeReminderText)
-		return err
-	}
-	return nil
-}
-
-// mutationChanges mirrors the wire `changes` block produced by `kata edit`
-// for link mutations. Each entry is a linkPeerForCLI (uid, short_id, project,
-// qualified_id) so the human renderer can show the bare or qualified form
-// depending on whether the peer belongs to the same project as the subject.
-type mutationChanges struct {
-	ParentSet        *linkPeerForCLI  `json:"parent_set,omitempty"`
-	ParentRemoved    *linkPeerForCLI  `json:"parent_removed,omitempty"`
-	BlocksAdded      []linkPeerForCLI `json:"blocks_added,omitempty"`
-	BlocksRemoved    []linkPeerForCLI `json:"blocks_removed,omitempty"`
-	BlockedByAdded   []linkPeerForCLI `json:"blocked_by_added,omitempty"`
-	BlockedByRemoved []linkPeerForCLI `json:"blocked_by_removed,omitempty"`
-	RelatedAdded     []linkPeerForCLI `json:"related_added,omitempty"`
-	RelatedRemoved   []linkPeerForCLI `json:"related_removed,omitempty"`
-}
-
-// summarizeChanges renders a human-mode tail for the printMutation one-liner.
-// subjectProject is the canonical name of the issue being mutated; foreign peers
-// (project != subjectProject) are rendered qualified ("project#short_id") while
-// same-project peers stay bare. Returns "" when this response has no link
-// information to surface (e.g. plain title-edit, plain create, comment, close).
-func summarizeChanges(c *mutationChanges, changed bool, subjectProject string) string {
-	if c == nil {
-		return ""
-	}
-	ref := func(p linkPeerForCLI) string { return peerRefForDisplay(p, subjectProject) }
-	parts := make([]string, 0, 8)
-	if c.ParentSet != nil && c.ParentRemoved != nil {
-		parts = append(parts, fmt.Sprintf("parent %s→%s", ref(*c.ParentRemoved), ref(*c.ParentSet)))
-	} else if c.ParentSet != nil {
-		parts = append(parts, fmt.Sprintf("+parent %s", ref(*c.ParentSet)))
-	} else if c.ParentRemoved != nil {
-		parts = append(parts, fmt.Sprintf("-parent %s", ref(*c.ParentRemoved)))
-	}
-	for _, p := range c.BlocksAdded {
-		parts = append(parts, fmt.Sprintf("+blocks %s", ref(p)))
-	}
-	for _, p := range c.BlocksRemoved {
-		parts = append(parts, fmt.Sprintf("-blocks %s", ref(p)))
-	}
-	for _, p := range c.BlockedByAdded {
-		parts = append(parts, fmt.Sprintf("+blocked_by %s", ref(p)))
-	}
-	for _, p := range c.BlockedByRemoved {
-		parts = append(parts, fmt.Sprintf("-blocked_by %s", ref(p)))
-	}
-	for _, p := range c.RelatedAdded {
-		parts = append(parts, fmt.Sprintf("+related %s", ref(p)))
-	}
-	for _, p := range c.RelatedRemoved {
-		parts = append(parts, fmt.Sprintf("-related %s", ref(p)))
-	}
-	if len(parts) == 0 {
-		// `changes` was present but every entry was an idempotent no-op.
-		// Make the no-op explicit so callers don't confuse it with a
-		// successful mutation.
-		if !changed {
-			return "(no changes applied)"
-		}
-		return ""
-	}
-	return "links: " + strings.Join(parts, ", ")
-}
-
-func agentEditChangeNames(cmd *cobra.Command, changes *mutationChanges) []string {
-	names := make([]string, 0, 5)
-	for _, item := range []struct {
-		flag string
-		name string
-	}{
-		{"title", "title"},
-		{"body", "body"},
-		{"owner", "owner"},
-		{"priority", "priority"},
-	} {
-		if cmd.Flags().Changed(item.flag) {
-			names = append(names, item.name)
-		}
-	}
-	if agentHasLinkChanges(cmd, changes) {
-		names = append(names, "links")
-	}
-	return names
-}
-
-func agentHasLinkChanges(cmd *cobra.Command, changes *mutationChanges) bool {
-	if changes != nil {
-		return changes.ParentSet != nil || changes.ParentRemoved != nil ||
-			len(changes.BlocksAdded) > 0 || len(changes.BlocksRemoved) > 0 ||
-			len(changes.BlockedByAdded) > 0 || len(changes.BlockedByRemoved) > 0 ||
-			len(changes.RelatedAdded) > 0 || len(changes.RelatedRemoved) > 0
-	}
-	for _, flag := range []string{
-		"parent", "blocks", "blocked-by", "related",
-		"remove-parent", "remove-blocks", "remove-blocked-by", "remove-related",
-	} {
-		if cmd.Flags().Changed(flag) {
-			return true
-		}
-	}
-	return false
-}
-
-func agentEvidenceSummaries(m agentIssueMutation) []string {
-	if m.Event == nil || m.Event.Payload == "" {
-		return nil
-	}
-	var payload struct {
-		Evidence []db.Evidence `json:"evidence,omitempty"`
-	}
-	if err := json.Unmarshal([]byte(m.Event.Payload), &payload); err != nil {
-		return nil
-	}
-	out := make([]string, 0, len(payload.Evidence))
-	for _, ev := range payload.Evidence {
-		switch ev.Type {
-		case "confirmed", "refuted":
-			if ev.Comment != "" {
-				out = append(out, ev.Type+":"+ev.Comment)
-			}
-		case "file":
-			if ev.File != nil && ev.File.Source != "" && ev.File.Path != "" {
-				out = append(out, "file:"+ev.File.Source+":"+ev.File.Path)
-			}
-		case "attachment":
-			out = append(out, "attachment:"+ev.AttachmentID)
-		case "commit":
-			out = append(out, "commit:"+ev.SHA)
-		case "pr":
-			out = append(out, "pr:"+ev.URL)
-		case "test":
-			out = append(out, "test:"+ev.Command)
-		case "reviewed-paths":
-			out = append(out, "reviewed-paths:"+strings.Join(ev.Paths, ","))
-		case "external":
-			out = append(out, "external:"+ev.Account)
-		case "no-change-audit":
-			out = append(out, "no-change-audit:"+ev.Rationale)
-		case "duplicate-of":
-			out = append(out, "duplicate-of:"+ev.IssueRef)
-		case "superseded-by":
-			out = append(out, "superseded-by:"+ev.IssueRef)
-		}
-	}
-	return out
 }

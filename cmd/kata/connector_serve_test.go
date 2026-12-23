@@ -13,6 +13,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/kata/internal/cli"
 	"go.kenn.io/kata/internal/cli/clitest"
 	"go.kenn.io/kata/internal/client"
 	"go.kenn.io/kata/pkg/connector"
@@ -44,8 +45,8 @@ func TestConnectorServeForgejoSingleRPC(t *testing.T) {
 	require.NoError(t, err)
 	var out, diagnostics bytes.Buffer
 	cmd := clitest.NewRootCmd()
-	cliUseTarget.Store(&client.ResolvedDaemon{BaseURL: daemon.URL})
-	t.Cleanup(func() { cliUseTarget.Store(nil) })
+	cli.UseTarget.Store(&client.ResolvedDaemon{BaseURL: daemon.URL})
+	t.Cleanup(func() { cli.UseTarget.Store(nil) })
 	cmd.SetIn(bytes.NewReader(input))
 	cmd.SetOut(&out)
 	cmd.SetErr(&diagnostics)

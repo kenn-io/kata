@@ -12,13 +12,15 @@ import (
 
 	sdkauth "github.com/modelcontextprotocol/go-sdk/auth"
 	sdkmcp "github.com/modelcontextprotocol/go-sdk/mcp"
+	kitdaemon "go.kenn.io/kit/daemon"
+
+	"go.kenn.io/kata/internal/cli"
 	"go.kenn.io/kata/internal/client"
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/db"
 	mcpserver "go.kenn.io/kata/internal/mcp"
 	"go.kenn.io/kata/internal/version"
 	kataclient "go.kenn.io/kata/pkg/client"
-	kitdaemon "go.kenn.io/kit/daemon"
 )
 
 type modernTokenState struct {
@@ -60,11 +62,11 @@ func newDaemonMCPIdentityHandler(ctx context.Context, store db.Storage, cfg conf
 		if endpoint.Network == kitdaemon.NetworkUnix {
 			resolved.UnixSocket = endpoint.Address
 		}
-		httpClient, err := httpClientForResolved(reqCtx, resolved)
+		httpClient, err := cli.HTTPClientForResolved(reqCtx, resolved)
 		if err != nil {
 			return nil, nil, err
 		}
-		longRunningHTTPClient, err := longRunningClientForResolved(reqCtx, resolved)
+		longRunningHTTPClient, err := cli.LongRunningClientForResolved(reqCtx, resolved)
 		if err != nil {
 			return nil, nil, err
 		}

@@ -9,6 +9,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"go.kenn.io/kata/internal/cli"
 )
 
 func TestCommentFeaturesRejectDaemonsWithoutCommentLinks(t *testing.T) {
@@ -44,7 +46,7 @@ func TestCommentFeaturesRejectDaemonsWithoutCommentLinks(t *testing.T) {
 
 				args := append([]string{"--project", "example-project"}, tc.args...)
 				_, _, err := executeRootCapture(t, contextWithBaseURL(t.Context(), server.URL), args...)
-				var cliErr *cliError
+				var cliErr *cli.Error
 				require.ErrorAs(t, err, &cliErr)
 				assert.Equal(t, "daemon_api_too_old", cliErr.Code)
 				assert.Zero(t, featureCalls.Load(), "reject unsupported comment requests before sending them")

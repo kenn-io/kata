@@ -9,6 +9,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"go.kenn.io/kata/internal/cli"
 )
 
 func TestReady_SortPriorityBeforeLimit(t *testing.T) {
@@ -63,9 +65,9 @@ func TestReady_SortPriorityBeforeLimit(t *testing.T) {
 func TestReady_RejectsUnknownSort(t *testing.T) {
 	for _, sort := range []string{"updated", ""} {
 		_, _, err := executeRootCapture(t, t.Context(), "ready", "--all", "--sort", sort)
-		var cliErr *cliError
+		var cliErr *cli.Error
 		require.ErrorAs(t, err, &cliErr)
-		assert.Equal(t, ExitUsage, cliErr.ExitCode)
+		assert.Equal(t, cli.ExitUsage, cliErr.ExitCode)
 		assert.Contains(t, cliErr.Error(), "unknown --sort")
 	}
 }
@@ -90,7 +92,7 @@ func TestReady_PrioritySortRejectsOldDaemonWithoutFallback(t *testing.T) {
 	for _, scope := range [][]string{{"--all"}, {"--project", "example-project"}} {
 		args := append([]string{"ready", "--sort", "priority", "--limit", "2"}, scope...)
 		stdout, _, err := executeRootCapture(t, contextWithBaseURL(t.Context(), server.URL), args...)
-		var cliErr *cliError
+		var cliErr *cli.Error
 		require.ErrorAs(t, err, &cliErr)
 		assert.Equal(t, "daemon_api_too_old", cliErr.Code)
 		assert.Contains(t, cliErr.Error(), "requires daemon API 0.41.0 or newer")

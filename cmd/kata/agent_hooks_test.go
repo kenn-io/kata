@@ -18,6 +18,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kit/agenthook"
 
+	"go.kenn.io/kata/internal/cli"
 	"go.kenn.io/kata/internal/cli/clitest"
 )
 
@@ -70,10 +71,10 @@ func executeAgentHook(t *testing.T, input io.Reader, args ...string) (stdout, st
 }
 
 func TestAgentHookStatusOwnerFollowsEntry(t *testing.T) {
-	for _, mode := range []outputMode{outputHuman, outputAgent} {
+	for _, mode := range []cli.OutputMode{cli.OutputHuman, cli.OutputAgent} {
 		t.Run(string(mode), func(t *testing.T) {
 			resetFlags(t)
-			flags.Mode = mode
+			cli.Flags.Mode = mode
 			var out bytes.Buffer
 			cmd := &cobra.Command{}
 			cmd.SetOut(&out)
@@ -83,7 +84,7 @@ func TestAgentHookStatusOwnerFollowsEntry(t *testing.T) {
 			}}
 			require.NoError(t, printAgentHookScope(cmd, "workspace", "claude", status))
 			lines := strings.Split(out.String(), "\n")
-			if mode == outputAgent {
+			if mode == cli.OutputAgent {
 				assert.Contains(t, lines[2], "event=second")
 				assert.Contains(t, lines[2], "managed_by=other")
 			} else {
@@ -102,7 +103,7 @@ func executeAgentHookRoot(t *testing.T, cmd *cobra.Command, input io.Reader, arg
 	cmd.SetArgs(args)
 	err = cmd.ExecuteContext(t.Context())
 	if err != nil {
-		emitRootError(&diagnostic, cmd, args, err, runEEntered)
+		cli.EmitRootError(&diagnostic, cmd, args, err, cli.RunEEntered)
 	}
 	return out.String(), diagnostic.String(), err
 }
@@ -116,7 +117,7 @@ func TestAgentHooksContractTerminal(t *testing.T) {
 	root.AddCommand(newAgentHooksCmdWithTerminalCheck(func(io.Reader) bool { return true }))
 	stdout, stderr, err := executeAgentHookRoot(t, root, unreadableHookInput{}, "agent-hook", "contract", "claude")
 	require.Error(t, err)
-	assert.Equal(t, ExitUsage, exitCodeForErr(err, runEEntered))
+	assert.Equal(t, cli.ExitUsage, cli.ExitCodeForErr(err, cli.RunEEntered))
 	assert.Empty(t, stdout)
 	assert.Contains(t, stderr, "kata quickstart --format contract")
 }
@@ -128,7 +129,7 @@ func (failedHookInput) Read([]byte) (int, error) { return 0, errors.New("input f
 func TestAgentHooksContractReadError(t *testing.T) {
 	stdout, stderr, err := executeAgentHook(t, failedHookInput{}, "agent-hook", "contract", "cursor")
 	require.Error(t, err)
-	assert.Equal(t, ExitInternal, exitCodeForErr(err, runEEntered))
+	assert.Equal(t, cli.ExitInternal, cli.ExitCodeForErr(err, cli.RunEEntered))
 	assert.Empty(t, stdout)
 	assert.Contains(t, stderr, "input failed")
 	assert.Equal(t, 1, strings.Count(stderr, "\n"))
@@ -142,7 +143,7 @@ func TestAgentHooksContractCursorOnlySessionStart(t *testing.T) {
 	for _, payload := range []string{`{"hook_event_name":"sessionStart"`, `{"hook_event_name":"unknown"}`} {
 		stdout, stderr, err := executeAgentHook(t, strings.NewReader(payload), "agent-hook", "contract", "cursor")
 		require.Error(t, err)
-		assert.Equal(t, ExitInternal, exitCodeForErr(err, runEEntered))
+		assert.Equal(t, cli.ExitInternal, cli.ExitCodeForErr(err, cli.RunEEntered))
 		assert.Empty(t, stdout)
 		assert.Equal(t, 1, strings.Count(stderr, "\n"))
 	}
@@ -279,7 +280,7 @@ func TestAgentHooksContractUsage(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			stdout, stderr, err := executeAgentHook(t, unreadableHookInput{}, append([]string{"agent-hook", "contract"}, args...)...)
 			require.Error(t, err)
-			assert.Equal(t, ExitUsage, exitCodeForErr(err, runEEntered))
+			assert.Equal(t, cli.ExitUsage, cli.ExitCodeForErr(err, cli.RunEEntered))
 			assert.Empty(t, stdout)
 			assert.Equal(t, 1, strings.Count(stderr, "\n"))
 			if name == "unknown harness" {
@@ -305,7 +306,7 @@ func TestAgentHooksContractPayloadErrors(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			stdout, stderr, err := executeAgentHook(t, strings.NewReader(payload), "agent-hook", "contract", "claude")
 			require.Error(t, err)
-			assert.Equal(t, ExitInternal, exitCodeForErr(err, runEEntered))
+			assert.Equal(t, cli.ExitInternal, cli.ExitCodeForErr(err, cli.RunEEntered))
 			assert.Empty(t, stdout)
 			assert.Equal(t, 1, strings.Count(stderr, "\n"))
 		})
@@ -386,7 +387,7 @@ func TestAgentHookPluralCommandRejected(t *testing.T) {
 		t.Run(strings.Join(suffix, "_"), func(t *testing.T) {
 			stdout, stderr, err := executeAgentHook(t, strings.NewReader(contractHookPayload(agenthook.AgentClaude)), append([]string{"agent-hooks"}, suffix...)...)
 			require.ErrorContains(t, err, `unknown command "agent-hooks"`)
-			assert.Equal(t, ExitUsage, exitCodeForErr(err, runEEntered))
+			assert.Equal(t, cli.ExitUsage, cli.ExitCodeForErr(err, cli.RunEEntered))
 			assert.Empty(t, stdout)
 			assert.Contains(t, stderr, "unknown command")
 			assert.Contains(t, stderr, "agent-hooks")

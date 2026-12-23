@@ -9,6 +9,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/kata/internal/cli"
 	"go.kenn.io/kata/internal/cli/clitest"
 	"go.kenn.io/kata/internal/mcpdiscovery"
 )
@@ -39,7 +40,7 @@ func TestMCPStatusJSONReportsPublishedListener(t *testing.T) {
 func TestMCPStatusRejectsConflictingOutputModes(t *testing.T) {
 	t.Setenv("KATA_HOME", t.TempDir())
 	_, _, err := executeRootCapture(t, t.Context(), "mcp", "status", "--json", "--format=human")
-	var cliErr *cliError
+	var cliErr *cli.Error
 	require.ErrorAs(t, err, &cliErr)
-	assert.Equal(t, ExitUsage, cliErr.ExitCode)
+	assert.Equal(t, cli.ExitUsage, cliErr.ExitCode)
 }

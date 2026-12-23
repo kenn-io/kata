@@ -20,6 +20,7 @@ import (
 	kitdaemon "go.kenn.io/kit/daemon"
 	gitcmd "go.kenn.io/kit/git/cmd"
 
+	"go.kenn.io/kata/internal/cli"
 	"go.kenn.io/kata/internal/cli/clitest"
 	"go.kenn.io/kata/internal/client"
 	"go.kenn.io/kata/internal/config"
@@ -82,7 +83,7 @@ func executeRootCapture(t *testing.T, ctx context.Context, args ...string) (stdo
 	cmd.SetContext(ctx)
 	err = cmd.Execute()
 	if err != nil {
-		emitRootError(&se, cmd, args, err, runEEntered)
+		cli.EmitRootError(&se, cmd, args, err, cli.RunEEntered)
 	}
 	return so.String(), se.String(), err
 }
@@ -276,20 +277,20 @@ func createIssueViaHTTPFull(t *testing.T, env *testenv.Env, dir, title string) c
 // LIFO ordering plays nicely with other cleanups.
 func resetFlags(t testing.TB) {
 	t.Helper()
-	saved := flags
-	flags = globalFlags{}
-	t.Cleanup(func() { flags = saved })
+	saved := cli.Flags
+	cli.Flags = cli.GlobalFlags{}
+	t.Cleanup(func() { cli.Flags = saved })
 }
 
-// stubIsTTY swaps the package-level isTTY hook for a constant-valued stub
+// stubIsTTY swaps the package-level IsTTY hook for a constant-valued stub
 // during the test. Required for the noninteractive-stdin branch of
-// resolveConfirm: `go test` from a developer's terminal otherwise sees the
+// ResolveConfirm: `go test` from a developer's terminal otherwise sees the
 // real stdin as a TTY, which would make the assertion flaky.
 func stubIsTTY(t *testing.T, want bool) {
 	t.Helper()
-	saved := isTTY
-	isTTY = func(*os.File) bool { return want }
-	t.Cleanup(func() { isTTY = saved })
+	saved := cli.IsTTY
+	cli.IsTTY = func(*os.File) bool { return want }
+	t.Cleanup(func() { cli.IsTTY = saved })
 }
 
 // runCmdOutput executes a fresh root command with args and returns captured
@@ -382,7 +383,7 @@ func runCLIAs(t *testing.T, env *testenv.Env, dir, actor string, args ...string)
 // runCLICapture is the error-tolerant sibling of runCLI: it runs a fresh root
 // command bound to dir under env's daemon URL and returns combined
 // stdout+stderr plus the Execute error. Use when a test needs to assert on a
-// specific failure (cliError code, exit status) instead of just succeeding.
+// specific failure (Error code, exit status) instead of just succeeding.
 func runCLICapture(t *testing.T, env *testenv.Env, dir string, args ...string) (string, error) {
 	t.Helper()
 	resetFlags(t)
@@ -411,7 +412,7 @@ func runCLIWithErr(t *testing.T, env *testenv.Env, dir string, args ...string) (
 	cmd.SetContext(contextWithBaseURL(t.Context(), env.URL))
 	err = cmd.Execute()
 	if err != nil {
-		emitErrorForMode(&se, err, outputHuman, true)
+		cli.EmitErrorForMode(&se, err, cli.OutputHuman, true)
 	}
 	return so.String(), se.String(), err
 }
@@ -548,12 +549,12 @@ func parseErrorEnvelope(t *testing.T, data []byte) errorEnvelopeForTest {
 	return got
 }
 
-// requireCLIError asserts that err is a *cliError with the given exit code and
+// requireCLIError asserts that err is a *Error with the given exit code and
 // returns it for further code/message inspection by the caller.
-func requireCLIError(t *testing.T, err error, expectedCode int) *cliError {
+func requireCLIError(t *testing.T, err error, expectedCode int) *cli.Error {
 	t.Helper()
 	require.Error(t, err)
-	var ce *cliError
+	var ce *cli.Error
 	require.ErrorAs(t, err, &ce)
 	assert.Equal(t, expectedCode, ce.ExitCode)
 	return ce

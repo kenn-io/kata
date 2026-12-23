@@ -12,7 +12,9 @@ import (
 
 	"github.com/BurntSushi/toml"
 	"github.com/stretchr/testify/require"
+
 	"go.kenn.io/kata/internal/api"
+	"go.kenn.io/kata/internal/cli"
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/docbank/docbanktest"
 )
@@ -190,7 +192,7 @@ func TestDaemonSettingsRefusesAndKeepsConfig(t *testing.T) {
 			require.ErrorAs(t, saveErr, &validation)
 			require.Equal(t, 422, validation.Status)
 			require.Equal(t, tc.field, validation.Data["field"])
-			data, _, err := readDaemonConfig(path)
+			data, _, err := cli.ReadDaemonConfig(path)
 			require.NoError(t, err)
 			require.Equal(t, configText, string(data))
 			require.Equal(t, "UTC", settings.Timezone())
@@ -210,7 +212,7 @@ func TestDaemonSettingsRequireTokenIdentityAlreadyOn(t *testing.T) {
 	_, err := settings.Save(t.Context(), api.DaemonSettingsInput{RequireTokenIdentity: true})
 
 	require.NoError(t, err)
-	data, _, err := readDaemonConfig(path)
+	data, _, err := cli.ReadDaemonConfig(path)
 	require.NoError(t, err)
 	require.Equal(t, original, string(data))
 }
@@ -262,7 +264,7 @@ func TestDaemonSettingsRequireTokenIdentityRefuses(t *testing.T) {
 			require.ErrorAs(t, err, &refusal)
 			require.Equal(t, 422, refusal.Status)
 			require.Contains(t, refusal.Message, tc.message)
-			data, _, err := readDaemonConfig(path)
+			data, _, err := cli.ReadDaemonConfig(path)
 			require.NoError(t, err)
 			require.Equal(t, text, string(data))
 			require.Equal(t, "UTC", settings.Timezone())
@@ -620,7 +622,7 @@ func TestDaemonSettingsRevertTokenIdentity(t *testing.T) {
 			if tc.pinned {
 				require.Equal(t, tokenPath, switched.Auth.TokenFile)
 			}
-			saved, _, err := readDaemonConfig(path)
+			saved, _, err := cli.ReadDaemonConfig(path)
 			require.NoError(t, err)
 			if tc.chosen {
 				saved, err = setAuthKeyTOML(saved, "token_file", chosen)
@@ -633,7 +635,7 @@ func TestDaemonSettingsRevertTokenIdentity(t *testing.T) {
 
 			revert()
 
-			data, _, err := readDaemonConfig(path)
+			data, _, err := cli.ReadDaemonConfig(path)
 			require.NoError(t, err)
 			after, err := config.ReadDaemonConfig()
 			require.NoError(t, err)

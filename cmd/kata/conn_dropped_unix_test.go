@@ -12,6 +12,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"go.kenn.io/kata/internal/cli"
 )
 
 func TestConnectionDroppedErrnosUnix(t *testing.T) {
@@ -20,7 +22,7 @@ func TestConnectionDroppedErrnosUnix(t *testing.T) {
 			Op: "write", Net: "tcp", Err: errno,
 		}}
 		got := createRequestError(err, false)
-		var cliErr *cliError
+		var cliErr *cli.Error
 		require.ErrorAs(t, got, &cliErr)
 		assert.Equal(t, "create_outcome_unknown", cliErr.Code)
 		assert.NotContains(t, cliErr.Message, "daemon.example")

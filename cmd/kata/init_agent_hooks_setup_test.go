@@ -14,6 +14,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kit/agenthook"
 
+	"go.kenn.io/kata/internal/cli"
 	"go.kenn.io/kata/internal/cli/clitest"
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/daemon/httpd"
@@ -21,7 +22,7 @@ import (
 )
 
 func TestInitAgentHooksPublicationFailureReportsProjectAndBinding(t *testing.T) {
-	for _, mode := range []outputMode{outputJSON, outputAgent, outputHuman} {
+	for _, mode := range []cli.OutputMode{cli.OutputJSON, cli.OutputAgent, cli.OutputHuman} {
 		t.Run(string(mode), func(t *testing.T) {
 			isolateAgentHookHomes(t)
 			env := testenv.New(t)
@@ -35,7 +36,7 @@ func TestInitAgentHooksPublicationFailureReportsProjectAndBinding(t *testing.T) 
 			t.Cleanup(func() { require.NoError(t, lock.Unlock()) })
 			for _, created := range []bool{true, false} {
 				args := []string{"init", "--agent-hooks=codex", "--project", "example-project", "--as", "example-actor"}
-				if mode != outputHuman {
+				if mode != cli.OutputHuman {
 					args = append(args, "--"+string(mode))
 				}
 				out, err := runCLICapture(t, env, dir, args...)
@@ -47,8 +48,8 @@ func TestInitAgentHooksPublicationFailureReportsProjectAndBinding(t *testing.T) 
 				require.NoError(t, bindingErr)
 				require.Equal(t, project.Name, binding.Project.Name)
 				requireCodexComponents(t, path, false, false, false)
-				require.Equal(t, ExitInternal, exitCodeForErr(err, true))
-				var cliErr *cliError
+				require.Equal(t, cli.ExitInternal, cli.ExitCodeForErr(err, true))
+				var cliErr *cli.Error
 				require.ErrorAs(t, err, &cliErr)
 				require.Equal(t, "init_agent_hooks_failed", cliErr.Code)
 				var data struct {
@@ -69,12 +70,12 @@ func TestInitAgentHooksPublicationFailureReportsProjectAndBinding(t *testing.T) 
 				require.Contains(t, data.HookError, "is being updated")
 				require.False(t, data.HooksChanged)
 				var rendered bytes.Buffer
-				emitErrorForMode(&rendered, err, mode, true)
+				cli.EmitErrorForMode(&rendered, err, mode, true)
 				require.Contains(t, rendered.String(), "bound project example-project")
 				if created {
 					require.Contains(t, rendered.String(), "created and bound")
 				}
-				if mode == outputJSON {
+				if mode == cli.OutputJSON {
 					var envelope struct {
 						Error struct {
 							Data json.RawMessage `json:"data"`
@@ -126,7 +127,7 @@ func TestInitAgentHooksCodexRespectsUserContractAndTrackedWorkspace(t *testing.T
 
 func TestFormatInitOutputJSONHasStableHookFieldOrder(t *testing.T) {
 	resetFlags(t)
-	flags.Mode = outputJSON
+	cli.Flags.Mode = cli.OutputJSON
 	hooks := []agentHookMutation{{Harness: "codex", State: "installed", Warnings: []string{}}}
 	response := []byte(`{"project":{"name":"example-project"},"created":true,"extra":42}`)
 	for range 30 {
@@ -143,7 +144,7 @@ func TestFormatInitOutputJSONRejectsNonObjects(t *testing.T) {
 		for _, withHooks := range []bool{false, true} {
 			t.Run(response+"/"+map[bool]string{false: "legacy", true: "hooks"}[withHooks], func(t *testing.T) {
 				resetFlags(t)
-				flags.Mode = outputJSON
+				cli.Flags.Mode = cli.OutputJSON
 				var hooks []agentHookMutation
 				if withHooks {
 					hooks = []agentHookMutation{{Harness: "codex", State: "installed"}}
@@ -164,7 +165,7 @@ func TestFormatInitOutputJSONPreservesDaemonObject(t *testing.T) {
 	for _, withHooks := range []bool{false, true} {
 		t.Run(map[bool]string{false: "legacy", true: "hooks"}[withHooks], func(t *testing.T) {
 			resetFlags(t)
-			flags.Mode = outputJSON
+			cli.Flags.Mode = cli.OutputJSON
 			var hooks []agentHookMutation
 			if withHooks {
 				hooks = []agentHookMutation{{Harness: "codex", State: "installed", Changed: true, Warnings: []string{}}}
@@ -321,7 +322,7 @@ func TestInitAgentHooksMuseNeverExpandsUserPolicy(t *testing.T) {
 
 func TestFormatInitOutputJSONHookShape(t *testing.T) {
 	resetFlags(t)
-	flags.Mode = outputJSON
+	cli.Flags.Mode = cli.OutputJSON
 	hooks := []agentHookMutation{{Harness: "codex", ConfigPath: "/example/hooks.json", State: "installed", Changed: true, Warnings: []string{}}}
 	output, err := formatInitOutput([]byte(`{"project":{"name":"example-project"},"created":true}`), "example-project", "", true, true, hooks, "")
 	require.NoError(t, err)

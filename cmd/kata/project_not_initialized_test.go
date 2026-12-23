@@ -6,6 +6,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"go.kenn.io/kata/internal/cli"
 	"go.kenn.io/kata/internal/testenv"
 )
 
@@ -19,7 +21,7 @@ func TestProjectNotInitializedErrorData(t *testing.T) {
 
 	got := parseErrorEnvelope(t, []byte(stderr))
 	assert.Equal(t, "project_not_initialized", got.Error.Code)
-	assert.Equal(t, ExitNotFound, got.Error.ExitCode)
+	assert.Equal(t, cli.ExitNotFound, got.Error.ExitCode)
 	var data map[string]any
 	require.NoError(t, json.Unmarshal(got.Error.Data, &data), stderr)
 	assert.Equal(t, map[string]any{"project": "nope"}, data)

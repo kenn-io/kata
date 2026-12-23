@@ -15,6 +15,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"go.kenn.io/kata/internal/cli"
 )
 
 // writeStringFile is a test-only helper for building --body-file fixtures.
@@ -23,94 +25,94 @@ func writeStringFile(t *testing.T, path, body string) {
 	require.NoError(t, os.WriteFile(path, []byte(body), 0o600))
 }
 
-// runEmitJSON invokes emitJSON against a fresh buffer and returns its output,
+// runEmitJSON invokes EmitJSON against a fresh buffer and returns its output,
 // removing the var-buf-then-String dance from each test case.
 func runEmitJSON(t *testing.T, payload any) (string, error) {
 	t.Helper()
 	var buf bytes.Buffer
-	err := emitJSON(&buf, payload)
+	err := cli.EmitJSON(&buf, payload)
 	return buf.String(), err
 }
 
 func TestResolveBody(t *testing.T) {
 	cases := []struct {
 		name    string
-		setup   func(t *testing.T) (BodySources, io.Reader)
+		setup   func(t *testing.T) (cli.BodySources, io.Reader)
 		want    string
 		wantErr string
-		kind    errKind
+		kind    cli.ErrKind
 		code    int
 	}{
 		{
 			name: "flag wins",
-			setup: func(*testing.T) (BodySources, io.Reader) {
-				return BodySources{Body: "hello", BodySet: true}, nil
+			setup: func(*testing.T) (cli.BodySources, io.Reader) {
+				return cli.BodySources{Body: "hello", BodySet: true}, nil
 			},
 			want: "hello",
 		},
 		{
 			name: "explicit empty is honored",
-			setup: func(*testing.T) (BodySources, io.Reader) {
-				return BodySources{Body: "", BodySet: true}, nil
+			setup: func(*testing.T) (cli.BodySources, io.Reader) {
+				return cli.BodySources{Body: "", BodySet: true}, nil
 			},
 			want: "",
 		},
 		{
 			name: "from file",
-			setup: func(t *testing.T) (BodySources, io.Reader) {
+			setup: func(t *testing.T) (cli.BodySources, io.Reader) {
 				path := t.TempDir() + "/b.txt"
 				writeStringFile(t, path, "from `file`\n\n")
-				return BodySources{File: path, FileSet: true}, nil
+				return cli.BodySources{File: path, FileSet: true}, nil
 			},
 			want: "from `file`",
 		},
 		{
 			name: "from stdin",
-			setup: func(*testing.T) (BodySources, io.Reader) {
-				return BodySources{Stdin: true}, bytes.NewBufferString("from `stdin`\n\n")
+			setup: func(*testing.T) (cli.BodySources, io.Reader) {
+				return cli.BodySources{Stdin: true}, bytes.NewBufferString("from `stdin`\n\n")
 			},
 			want: "from `stdin`",
 		},
 		{
 			name: "two sources is error",
-			setup: func(*testing.T) (BodySources, io.Reader) {
-				return BodySources{Body: "x", BodySet: true, Stdin: true}, nil
+			setup: func(*testing.T) (cli.BodySources, io.Reader) {
+				return cli.BodySources{Body: "x", BodySet: true, Stdin: true}, nil
 			},
 			wantErr: "exactly one",
-			kind:    kindUsage, code: ExitUsage,
+			kind:    cli.KindUsage, code: cli.ExitUsage,
 		},
 		{
 			// An explicit `--body ""` together with `--body-stdin` is still a
 			// conflict — the previous (count by non-empty value) implementation
 			// missed this case.
 			name: "two sources with empty body is error",
-			setup: func(*testing.T) (BodySources, io.Reader) {
-				return BodySources{Body: "", BodySet: true, Stdin: true}, nil
+			setup: func(*testing.T) (cli.BodySources, io.Reader) {
+				return cli.BodySources{Body: "", BodySet: true, Stdin: true}, nil
 			},
 			wantErr: "exactly one",
-			kind:    kindUsage, code: ExitUsage,
+			kind:    cli.KindUsage, code: cli.ExitUsage,
 		},
 		{
 			name: "file read failure",
-			setup: func(t *testing.T) (BodySources, io.Reader) {
-				return BodySources{File: t.TempDir() + "/missing", FileSet: true}, nil
+			setup: func(t *testing.T) (cli.BodySources, io.Reader) {
+				return cli.BodySources{File: t.TempDir() + "/missing", FileSet: true}, nil
 			},
 			wantErr: "read ",
-			kind:    kindValidation, code: ExitValidation,
+			kind:    cli.KindValidation, code: cli.ExitValidation,
 		},
 		{
 			name: "stdin read failure",
-			setup: func(*testing.T) (BodySources, io.Reader) {
-				return BodySources{Stdin: true}, iotest.ErrReader(errors.New("failed"))
+			setup: func(*testing.T) (cli.BodySources, io.Reader) {
+				return cli.BodySources{Stdin: true}, iotest.ErrReader(errors.New("failed"))
 			},
 			wantErr: "read stdin: failed",
-			kind:    kindValidation, code: ExitValidation,
+			kind:    cli.KindValidation, code: cli.ExitValidation,
 		},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			sources, stdin := tc.setup(t)
-			got, err := resolveBody(sources, stdin)
+			got, err := cli.ResolveBody(sources, stdin)
 			if tc.wantErr != "" {
 				require.Error(t, err)
 				assert.Contains(t, err.Error(), tc.wantErr)
@@ -128,35 +130,35 @@ func TestResolveActor_Precedence(t *testing.T) {
 	t.Run("flag wins", func(t *testing.T) {
 		t.Setenv("KATA_AUTHOR", "env-shouldnt-win")
 		t.Setenv("USER", "user-shouldnt-win")
-		got, src := resolveActor(t.Context(), "flag-actor", func(context.Context) (string, error) { return "git-shouldnt-win", nil })
+		got, src := cli.ResolveActor(t.Context(), "flag-actor", func(context.Context) (string, error) { return "git-shouldnt-win", nil })
 		assert.Equal(t, "flag-actor", got)
 		assert.Equal(t, "flag", src)
 	})
 	t.Run("env wins when no flag", func(t *testing.T) {
 		t.Setenv("KATA_AUTHOR", "env-actor")
 		t.Setenv("USER", "user-shouldnt-win")
-		got, src := resolveActor(t.Context(), "", func(context.Context) (string, error) { return "git-shouldnt-win", nil })
+		got, src := cli.ResolveActor(t.Context(), "", func(context.Context) (string, error) { return "git-shouldnt-win", nil })
 		assert.Equal(t, "env-actor", got)
 		assert.Equal(t, "env", src)
 	})
 	t.Run("user wins when no flag or KATA_AUTHOR", func(t *testing.T) {
 		t.Setenv("KATA_AUTHOR", "")
 		t.Setenv("USER", "loginname")
-		got, src := resolveActor(t.Context(), "", func(context.Context) (string, error) { return "git-shouldnt-win", nil })
+		got, src := cli.ResolveActor(t.Context(), "", func(context.Context) (string, error) { return "git-shouldnt-win", nil })
 		assert.Equal(t, "loginname", got)
 		assert.Equal(t, "user", src)
 	})
 	t.Run("git wins when no flag, no env, no $USER", func(t *testing.T) {
 		t.Setenv("KATA_AUTHOR", "")
 		t.Setenv("USER", "")
-		got, src := resolveActor(t.Context(), "", func(context.Context) (string, error) { return "git-user", nil })
+		got, src := cli.ResolveActor(t.Context(), "", func(context.Context) (string, error) { return "git-user", nil })
 		assert.Equal(t, "git-user", got)
 		assert.Equal(t, "git", src)
 	})
 	t.Run("fallback when nothing else", func(t *testing.T) {
 		t.Setenv("KATA_AUTHOR", "")
 		t.Setenv("USER", "")
-		got, src := resolveActor(t.Context(), "", func(context.Context) (string, error) { return "", nil })
+		got, src := cli.ResolveActor(t.Context(), "", func(context.Context) (string, error) { return "", nil })
 		assert.Equal(t, "anonymous", got)
 		assert.Equal(t, "fallback", src)
 	})

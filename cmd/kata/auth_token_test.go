@@ -6,6 +6,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
 	"go.kenn.io/kata/internal/testenv"
 )
 
@@ -16,7 +17,7 @@ import (
 // and surface as a CLI error.
 //
 // testenv.WithAuthToken also exports KATA_AUTH_TOKEN into the test process,
-// so client.NewHTTPClient — wired into httpClientFor via Opts — sees
+// so client.NewHTTPClient — wired into HTTPClientFor via Opts — sees
 // the same token the daemon enforces.
 func TestCLIInjectsAuthTokenAgainstProtectedDaemon(t *testing.T) {
 	resetFlags(t)

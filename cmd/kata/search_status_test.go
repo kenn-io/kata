@@ -9,15 +9,17 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"go.kenn.io/kata/internal/cli"
 )
 
 func TestSearchStatusValidation(t *testing.T) {
 	for _, status := range []string{"", " ", "OPEN", "pending"} {
 		t.Run(fmt.Sprintf("status=%q", status), func(t *testing.T) {
 			_, _, err := executeRootCapture(t, t.Context(), "search", "work", "--status", status)
-			var cliErr *cliError
+			var cliErr *cli.Error
 			require.ErrorAs(t, err, &cliErr)
-			assert.Equal(t, ExitValidation, cliErr.ExitCode)
+			assert.Equal(t, cli.ExitValidation, cliErr.ExitCode)
 			assert.Contains(t, err.Error(), "--status must be open, closed or all")
 		})
 	}

@@ -14,6 +14,8 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kit/atomicfile"
 	"gopkg.in/yaml.v3"
+
+	"go.kenn.io/kata/internal/cli"
 )
 
 // Clean uninstall must preserve foreign files and their modes even if a later
@@ -357,7 +359,7 @@ func TestAgentInstructionsDryRunFlagsConflictBeforePlanning(t *testing.T) {
 	home := t.TempDir()
 	_, stderr, err := executeAgentHook(t, unreadableHookInput{}, "agent-hook", "instructions", "install", "muse", "--home", home, "--actor", "example-agent", "--dry-run=false", "--dry=true")
 	require.Error(t, err)
-	require.Equal(t, ExitUsage, exitCodeForErr(err, runEEntered))
+	require.Equal(t, cli.ExitUsage, cli.ExitCodeForErr(err, cli.RunEEntered))
 	require.Contains(t, stderr, "flag conflict")
 	require.Contains(t, stderr, "--dry-run")
 	require.Contains(t, stderr, "--dry")
@@ -378,7 +380,7 @@ func TestAgentInstructionsUninstallDryRunFlagsConflictPreservesFiles(t *testing.
 	}
 	_, stderr, err := executeAgentHook(t, unreadableHookInput{}, "agent-hook", "instructions", "uninstall", "muse", "--home", home, "--dry-run=false", "--dry=true")
 	require.Error(t, err)
-	require.Equal(t, ExitUsage, exitCodeForErr(err, runEEntered))
+	require.Equal(t, cli.ExitUsage, cli.ExitCodeForErr(err, cli.RunEEntered))
 	require.Contains(t, stderr, "flag conflict")
 	for _, artifact := range artifacts {
 		after, err := os.ReadFile(artifact.Path) //nolint:gosec // G304: artifact path under TempDir.
@@ -422,7 +424,7 @@ func TestAgentInstructionsUsageAndQuickstartHelp(t *testing.T) {
 		out, _, err := executeAgentHook(t, unreadableHookInput{}, append([]string{"agent-hook", "instructions"}, tail...)...)
 		require.Error(t, err)
 		require.Empty(t, out)
-		require.Equal(t, ExitUsage, exitCodeForErr(err, runEEntered))
+		require.Equal(t, cli.ExitUsage, cli.ExitCodeForErr(err, cli.RunEEntered))
 	}
 	out, stderr, err := executeAgentHook(t, unreadableHookInput{}, "quickstart", "--help")
 	require.NoError(t, err, stderr)
@@ -894,7 +896,7 @@ func TestAgentInstructionsSkillsDirMustStayInsideHome(t *testing.T) {
 				out, _, err := executeAgentHook(t, unreadableHookInput{}, args...)
 				require.Error(t, err)
 				require.Empty(t, out)
-				require.Equal(t, ExitUsage, exitCodeForErr(err, runEEntered))
+				require.Equal(t, cli.ExitUsage, cli.ExitCodeForErr(err, cli.RunEEntered))
 			}
 			_, err := os.Stat(filepath.Join(home, "AGENTS.md"))
 			require.ErrorIs(t, err, os.ErrNotExist)

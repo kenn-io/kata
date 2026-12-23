@@ -9,6 +9,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"go.kenn.io/kata/internal/cli"
 	"go.kenn.io/kata/internal/db"
 )
 
@@ -58,7 +60,7 @@ func TestInboxUsesOnlyExplicitRecipient(t *testing.T) {
 	t.Setenv("KATA_AUTHOR", "reviewer")
 
 	_, err := runCLICapture(t, env, dir, "inbox")
-	cli := requireCLIError(t, err, ExitValidation)
+	cli := requireCLIError(t, err, cli.ExitValidation)
 	assert.Contains(t, cli.Message, "--for")
 
 	t.Setenv("KATA_INBOX_USER", "reviewer")
@@ -88,7 +90,7 @@ func TestInboxContextIsBoundedQuotedAndRejectsOutputConflicts(t *testing.T) {
 	for _, selector := range [][]string{{"--json"}, {"--agent"}, {"--format", "human"}} {
 		args := append(selector, "inbox", "--for", "reviewer", "--context")
 		_, err := runCLICapture(t, env, dir, args...)
-		_ = requireCLIError(t, err, ExitUsage)
+		_ = requireCLIError(t, err, cli.ExitUsage)
 	}
 }
 

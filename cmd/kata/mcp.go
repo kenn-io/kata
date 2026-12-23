@@ -15,6 +15,7 @@ import (
 	sdkmcp "github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/spf13/cobra"
 
+	"go.kenn.io/kata/internal/cli"
 	"go.kenn.io/kata/internal/client"
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/daemon/httpd"
@@ -55,13 +56,13 @@ func newMCPServeCmd() *cobra.Command {
 			if strings.TrimSpace(storageRoot) == "" && len(storageTargets) > 0 {
 				return errors.New("--storage-target requires --storage-root")
 			}
-			if allProjects && (len(projects) > 0 || strings.TrimSpace(flags.Workspace) != "" || strings.TrimSpace(flags.Project) != "") {
+			if allProjects && (len(projects) > 0 || strings.TrimSpace(cli.Flags.Workspace) != "" || strings.TrimSpace(cli.Flags.Project) != "") {
 				return errors.New("--all cannot be combined with --projects, --project, or --workspace")
 			}
-			if len(projects) > 0 && strings.TrimSpace(flags.Workspace) != "" {
+			if len(projects) > 0 && strings.TrimSpace(cli.Flags.Workspace) != "" {
 				return errors.New("--projects cannot be combined with --workspace")
 			}
-			if len(projects) > 0 && strings.TrimSpace(flags.Project) != "" {
+			if len(projects) > 0 && strings.TrimSpace(cli.Flags.Project) != "" {
 				return errors.New("--projects cannot be combined with --project")
 			}
 			if enableTokenAdmin && !allProjects {
@@ -71,7 +72,7 @@ func newMCPServeCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			handle, err := resolveTeammate(command)
+			handle, err := cli.ResolveTeammate(command)
 			if err != nil {
 				return err
 			}
@@ -99,19 +100,19 @@ func newMCPServeCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			ctx = context.WithValue(ctx, resolvedDaemonContextKey{}, resolved)
+			ctx = context.WithValue(ctx, cli.ResolvedDaemonContextKey{}, resolved)
 			baseURL := resolved.BaseURL
 			// Ordinary daemon calls retain the CLI request timeout so a
 			// stalled daemon cannot consume every MCP tool-call slot.
-			httpClient, err := httpClientForResolved(ctx, resolved)
+			httpClient, err := cli.HTTPClientForResolved(ctx, resolved)
 			if err != nil {
 				return err
 			}
-			requiredAPI := apiVersionMCPServer
+			requiredAPI := cli.APIVersionMCPServer
 			if !allProjects {
-				requiredAPI = apiVersionMCPProjectScope
+				requiredAPI = cli.APIVersionMCPProjectScope
 			}
-			health, err := requireDaemonAPIVersionHealth(
+			health, err := cli.RequireDaemonAPIVersionHealth(
 				ctx, httpClient, baseURL, requiredAPI, "kata mcp serve",
 			)
 			if err != nil {
@@ -119,7 +120,7 @@ func newMCPServeCmd() *cobra.Command {
 			}
 			stopKeepalive := startMCPIdleKeepalive(ctx, httpClient, baseURL, health)
 			defer stopKeepalive()
-			actor, _ := resolveActor(ctx, flags.As, nil)
+			actor, _ := cli.ResolveActor(ctx, cli.Flags.As, nil)
 			apiClient, longRunningAPIClient, err := newMCPAPIClients(ctx, resolved, httpClient)
 			if err != nil {
 				return err
@@ -133,13 +134,13 @@ func newMCPServeCmd() *cobra.Command {
 			case len(projects) > 0:
 				scope, err = mcpserver.ResolveAllowlistScope(ctx, apiClient, projects)
 			default:
-				start, startErr := resolveStartPath(flags.Workspace)
+				start, startErr := cli.ResolveStartPath(cli.Flags.Workspace)
 				if startErr != nil {
 					return startErr
 				}
-				projectID, projectName, err = resolveProjectIDAndNameWithClient(
-					daemonAPI{ctx: ctx, client: httpClient, baseURL: baseURL}, start)
-				if err != nil && strings.TrimSpace(flags.Workspace) == "" && strings.TrimSpace(flags.Project) == "" {
+				projectID, projectName, err = cli.ResolveProjectIDAndNameWithClient(
+					cli.DaemonAPI{Ctx: ctx, Client: httpClient, BaseURL: baseURL}, start)
+				if err != nil && strings.TrimSpace(cli.Flags.Workspace) == "" && strings.TrimSpace(cli.Flags.Project) == "" {
 					err = fmt.Errorf("%w (run inside a kata workspace, or pass --project, --workspace, --projects, or --all)", err)
 				}
 				if err == nil {
@@ -149,7 +150,7 @@ func newMCPServeCmd() *cobra.Command {
 			if err != nil {
 				return fmt.Errorf("resolve MCP project scope: %w", err)
 			}
-			resolveCreate := mcpCreateProjectHook(scope, httpAddress, daemonAPI{client: httpClient, baseURL: baseURL})
+			resolveCreate := mcpCreateProjectHook(scope, httpAddress, cli.DaemonAPI{Client: httpClient, BaseURL: baseURL})
 			observe, stopReporting := startMCPAgentUseReporter(ctx, apiClient, resolved, false)
 			defer stopReporting()
 			// Events forwards to the daemon, which owns every subscription, and is
@@ -229,7 +230,7 @@ func newMCPAPIClients(ctx context.Context, resolved client.ResolvedDaemon, httpC
 		return nil, nil, err
 	}
 	// Sync passes, bounded waits, and SSE streams use their own request contexts.
-	longRunningHTTPClient, err := longRunningClientForResolved(ctx, resolved)
+	longRunningHTTPClient, err := cli.LongRunningClientForResolved(ctx, resolved)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -260,7 +261,7 @@ func startMCPAgentUseReporter(ctx context.Context, apiClient *kataclient.Client,
 				if !ok || reportCtx.Err() != nil {
 					return
 				}
-				day := cliUseNow().UTC().Format(time.DateOnly)
+				day := cli.CLIUseNow().UTC().Format(time.DateOnly)
 				if fullDay == day {
 					continue
 				}
@@ -313,7 +314,7 @@ func startMCPIdleKeepalive(
 	ctx context.Context,
 	client *http.Client,
 	baseURL string,
-	health daemonAPIHealth,
+	health cli.DaemonAPIHealth,
 ) context.CancelFunc {
 	if health.IdleShutdown == nil {
 		return func() {}
@@ -388,8 +389,8 @@ func asReadCloser(reader io.Reader) io.ReadCloser {
 }
 
 // mcpCreateProjectHook resolves the startup workspace for local stdio creates.
-func mcpCreateProjectHook(scope *mcpserver.Scope, httpAddress string, a daemonAPI) func(context.Context) (int64, error) {
-	start, err := resolveStartPath("")
+func mcpCreateProjectHook(scope *mcpserver.Scope, httpAddress string, a cli.DaemonAPI) func(context.Context) (int64, error) {
+	start, err := cli.ResolveStartPath("")
 	if err != nil || scope.Mode() == mcpserver.ScopeBound || strings.TrimSpace(httpAddress) != "" {
 		return nil
 	}
@@ -406,8 +407,8 @@ func mcpCreateProjectHook(scope *mcpserver.Scope, httpAddress string, a daemonAP
 			}
 			headers = map[string]string{projectscope.Header: string(value)}
 		}
-		ctx = context.WithValue(ctx, pathFreeProjectContextKey{}, true)
-		id, _, err := resolveProjectIDAndNameWithDaemonHeaders(daemonAPI{ctx: ctx, client: a.client, baseURL: a.baseURL}, start, headers)
+		ctx = context.WithValue(ctx, cli.PathFreeProjectContextKey{}, true)
+		id, _, err := cli.ResolveProjectIDAndNameWithDaemonHeaders(cli.DaemonAPI{Ctx: ctx, Client: a.Client, BaseURL: a.BaseURL}, start, headers)
 		return id, err
 	}
 }
@@ -416,7 +417,7 @@ func mcpCreateProjectHook(scope *mcpserver.Scope, httpAddress string, a daemonAP
 // discovered, including a Unix socket behind a separate browser listener.
 func resolveMCPRuntime(ctx context.Context, directory string) (client.ResolvedDaemon, error) {
 	if directory == "" {
-		return ensureDaemonResolved(ctx)
+		return cli.EnsureDaemonResolved(ctx)
 	}
 	resolved, found, err := client.DiscoverResolved(ctx, directory)
 	if err != nil {

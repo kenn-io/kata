@@ -24,12 +24,14 @@ import (
 	"github.com/shirou/gopsutil/v4/process"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	kitdaemon "go.kenn.io/kit/daemon"
+	"go.kenn.io/kit/selfupdate"
+
 	"go.kenn.io/kata/internal/api"
+	"go.kenn.io/kata/internal/cli"
 	"go.kenn.io/kata/internal/client"
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/daemonruntime"
-	kitdaemon "go.kenn.io/kit/daemon"
-	"go.kenn.io/kit/selfupdate"
 )
 
 func copyTestExecutable(t *testing.T, srcPath, dstPath string) {
@@ -343,7 +345,7 @@ func testUpdateInstallDaemonLifecycle(t *testing.T, fixture func(*testing.T, str
 					require.NoError(t, err)
 				} else {
 					_, _, err := executeRootCaptureWithInput(t.Context(), t, "n\n", "update")
-					assert.Equal(t, kindConfirm, requireCLIError(t, err, ExitConfirm).Kind)
+					assert.Equal(t, cli.KindConfirm, requireCLIError(t, err, cli.ExitConfirm).Kind)
 				}
 				assert.Empty(t, fake.installed)
 				assert.Equal(t, before.StartedAt, f.record().StartedAt)

@@ -17,6 +17,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"go.kenn.io/kata/internal/cli"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/testenv"
 )
@@ -26,7 +28,7 @@ func TestNotifyNoReplaceReportsHeldRequest(t *testing.T) {
 	runCLIAs(t, env, dir, "agent-a", "notify", ref, "--to", "reviewer", "--message", "first pass")
 
 	_, err := runCLICapture(t, env, dir, "--as", "agent-b", "notify", ref, "--to", "reviewer", "--message", "second pass", "--no-replace")
-	cli := requireCLIError(t, err, ExitConflict)
+	cli := requireCLIError(t, err, cli.ExitConflict)
 	assert.Equal(t, "notification_held", cli.Code)
 	assert.Contains(t, cli.Hint, "--no-replace")
 }

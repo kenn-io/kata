@@ -7,6 +7,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"go.kenn.io/kata/internal/cli"
 )
 
 func TestDaemonReload_NoRunningDaemon_ExitUsage(t *testing.T) {
@@ -15,8 +17,8 @@ func TestDaemonReload_NoRunningDaemon_ExitUsage(t *testing.T) {
 
 	_, _, err := executeRootCapture(t, t.Context(), "daemon", "reload")
 	require.Error(t, err)
-	var ce *cliError
+	var ce *cli.Error
 	require.True(t, errors.As(err, &ce))
-	assert.Equal(t, ExitUsage, ce.ExitCode)
+	assert.Equal(t, cli.ExitUsage, ce.ExitCode)
 	assert.Contains(t, strings.ToLower(ce.Message), "no daemon")
 }

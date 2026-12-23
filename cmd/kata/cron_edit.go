@@ -15,16 +15,12 @@ import (
 	"strings"
 
 	"github.com/spf13/cobra"
+	"go.kenn.io/kit/atomicfile"
+
+	"go.kenn.io/kata/internal/cli"
 	"go.kenn.io/kata/internal/editorcmd"
 	kataclient "go.kenn.io/kata/pkg/client"
-	"go.kenn.io/kit/atomicfile"
 )
-
-var cronEditTerminal = func(cmd *cobra.Command) bool {
-	in, inputFile := cmd.InOrStdin().(*os.File)
-	out, outputFile := cmd.OutOrStdout().(*os.File)
-	return inputFile && outputFile && isTTY(in) && isTTY(out)
-}
 
 var cronEditEditor = runCronEditEditor
 var cronEditWriteTemp = (*os.File).Write
@@ -70,7 +66,7 @@ func decodeCronEditSnapshot(resource, identity string, raw []byte) (cronEditSnap
 	return cronEditSnapshot{body: body, event: event, response: raw, deleted: len(document.DeletedAt) > 0 && document.DeletedAt.Kind() != 'n'}, err
 }
 
-func (o cronCLIOptions) edit(ctx context.Context, cmd *cobra.Command, daemon daemonAPI, client *kataclient.Client, projectID int64) (result error) {
+func (o cronCLIOptions) edit(ctx context.Context, cmd *cobra.Command, daemon cli.DaemonAPI, client *kataclient.Client, projectID int64) (result error) {
 	read := o
 	read.action = "show"
 	raw, err := read.callRead(daemon, client, projectID)
@@ -179,7 +175,7 @@ func (o cronCLIOptions) edit(ctx context.Context, cmd *cobra.Command, daemon dae
 		}
 		var notes []string
 		conflictReopen = false
-		apiErr, isAPIError := errors.AsType[*cliError](validationErr)
+		apiErr, isAPIError := errors.AsType[*cli.Error](validationErr)
 		switch {
 		case isAPIError && apiErr.HTTPStatus == http.StatusConflict && apiErr.Code == "cron_conflict":
 			current, err := o.editConflictCurrent(ctx, daemon, client, projectID, apiErr)
@@ -187,7 +183,7 @@ func (o cronCLIOptions) edit(ctx context.Context, cmd *cobra.Command, daemon dae
 				return err
 			}
 			if current.deleted {
-				return &cliError{Message: "definition was deleted while editing; restore it first", Kind: kindConflict, ExitCode: ExitConflict}
+				return &cli.Error{Message: "definition was deleted while editing; restore it first", Kind: cli.KindConflict, ExitCode: cli.ExitConflict}
 			}
 			fields, err := cronEditParseStored(o.resource, current.body)
 			if err != nil {
@@ -205,7 +201,7 @@ func (o cronCLIOptions) edit(ctx context.Context, cmd *cobra.Command, daemon dae
 			notes = append(notes, cronLineDiff(strings.Split(string(cronEditPretty(base.body)), "\n"), strings.Split(string(cronEditPretty(current.body)), "\n"))...)
 			base = current
 			conflictReopen = true
-		case isAPIError && (apiErr.HTTPStatus == http.StatusBadRequest || apiErr.HTTPStatus == 0 && apiErr.ExitCode == ExitValidation):
+		case isAPIError && (apiErr.HTTPStatus == http.StatusBadRequest || apiErr.HTTPStatus == 0 && apiErr.ExitCode == cli.ExitValidation):
 			notes = []string{"error: " + validationErr.Error()}
 		default:
 			return validationErr
@@ -222,13 +218,13 @@ func emitCronEditResult(ctx context.Context, cmd *cobra.Command, raw []byte) err
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	if flags.Quiet && currentOutputMode() != outputJSON {
+	if cli.Flags.Quiet && cli.CurrentOutputMode() != cli.OutputJSON {
 		return nil
 	}
-	return emitJSON(cmd.OutOrStdout(), jsontext.Value(raw))
+	return cli.EmitJSON(cmd.OutOrStdout(), jsontext.Value(raw))
 }
 
-func (o cronCLIOptions) editConflictCurrent(ctx context.Context, daemon daemonAPI, client *kataclient.Client, projectID int64, conflict *cliError) (cronEditSnapshot, error) {
+func (o cronCLIOptions) editConflictCurrent(ctx context.Context, daemon cli.DaemonAPI, client *kataclient.Client, projectID int64, conflict *cli.Error) (cronEditSnapshot, error) {
 	if err := ctx.Err(); err != nil {
 		return cronEditSnapshot{}, err
 	}
@@ -249,14 +245,14 @@ func (o cronCLIOptions) editConflictCurrent(ctx context.Context, daemon daemonAP
 	return decodeCronEditSnapshot(o.resource, o.identity, raw)
 }
 
-func (o cronCLIOptions) writeEdit(ctx context.Context, daemon daemonAPI, projectID int64, raw []byte) ([]byte, error) {
-	client, err := longRunningClientForResolved(ctx, daemon.resolved)
+func (o cronCLIOptions) writeEdit(ctx context.Context, daemon cli.DaemonAPI, projectID int64, raw []byte) ([]byte, error) {
+	client, err := cli.LongRunningClientForResolved(ctx, daemon.Resolved)
 	if err != nil {
 		return nil, err
 	}
 	// An edit resends a complete definition and must never redirect its PUT.
 	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
-	endpoint := fmt.Sprintf("%s/api/v1/projects/%d/cron/%ss/%s", daemon.baseURL, projectID, o.resource, o.identity)
+	endpoint := fmt.Sprintf("%s/api/v1/projects/%d/cron/%ss/%s", daemon.BaseURL, projectID, o.resource, o.identity)
 	request, err := http.NewRequestWithContext(ctx, http.MethodPut, endpoint, bytes.NewReader(raw))
 	if err != nil {
 		return nil, err
@@ -274,12 +270,12 @@ func (o cronCLIOptions) writeEdit(ctx context.Context, daemon daemonAPI, project
 	if len(body) > 2*cronDefinitionRequestLimit {
 		return nil, errors.New("cron response exceeds its byte limit")
 	}
-	body, err = cronCLIResponse(response.StatusCode, body, nil)
+	body, err = cli.CronCLIResponse(response.StatusCode, body, nil)
 	if err != nil {
 		return nil, err
 	}
 	if response.StatusCode < http.StatusOK || response.StatusCode >= http.StatusMultipleChoices {
-		return nil, &cliError{Message: fmt.Sprintf("cron edit was not confirmed (HTTP %d)", response.StatusCode), HTTPStatus: response.StatusCode, Kind: kindInternal, ExitCode: ExitInternal}
+		return nil, &cli.Error{Message: fmt.Sprintf("cron edit was not confirmed (HTTP %d)", response.StatusCode), HTTPStatus: response.StatusCode, Kind: cli.KindInternal, ExitCode: cli.ExitInternal}
 	}
 	return body, nil
 }

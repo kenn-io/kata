@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"strings"
 
+	"go.kenn.io/kata/internal/cli"
 	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/diagnostics"
 	"go.kenn.io/kata/internal/version"
@@ -241,8 +242,8 @@ func doctorDocbank(ctx context.Context, apiClient *kataapi.Client, health *gener
 	}
 	if h == nil {
 		reported := reportedAPIVersion(health)
-		if current, _ := apiVersionAtLeast(reported, apiVersionDocbankKeyHealth); !current {
-			return diagnostics.Check{Status: diagnostics.StatusInfo, Summary: daemonAPITooOldMessage("Docbank key health", apiVersionDocbankKeyHealth, reported)}
+		if current, _ := cli.APIVersionAtLeast(reported, cli.APIVersionDocbankKeyHealth); !current {
+			return diagnostics.Check{Status: diagnostics.StatusInfo, Summary: cli.DaemonAPITooOldMessage("Docbank key health", cli.APIVersionDocbankKeyHealth, reported)}
 		}
 		return diagnostics.Check{Status: diagnostics.StatusInfo, Summary: "Selected daemon has no Docbank key source to check: Docbank is not configured, or it uses the Docbank on this machine"}
 	}
@@ -273,8 +274,8 @@ func doctorDocbankProbe(ctx context.Context, apiClient *kataapi.Client, health *
 	response, err := apiClient.ProbeDocbankWithResponse(ctx)
 	if err != nil || response == nil || response.JSON200 == nil {
 		reported := reportedAPIVersion(health)
-		if current, _ := apiVersionAtLeast(reported, apiVersionDocbankProbe); !current {
-			resolved.Details = []string{daemonAPITooOldMessage("Docbank probe", apiVersionDocbankProbe, reported)}
+		if current, _ := cli.APIVersionAtLeast(reported, cli.APIVersionDocbankProbe); !current {
+			resolved.Details = []string{cli.DaemonAPITooOldMessage("Docbank probe", cli.APIVersionDocbankProbe, reported)}
 			return resolved
 		}
 		var details []string

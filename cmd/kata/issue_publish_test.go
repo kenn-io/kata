@@ -11,6 +11,8 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+
+	"go.kenn.io/kata/internal/cli"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/testenv"
 )
@@ -109,7 +111,7 @@ func TestIssuePublishCLIReadableOutcomes(t *testing.T) {
 						fields[name] = value
 					}
 					require.Equal(t, tc.result, fields["result"])
-					require.Equal(t, agentValue(tc.externalID), fields["external_id"])
+					require.Equal(t, cli.AgentValue(tc.externalID), fields["external_id"])
 				}
 			})
 		}

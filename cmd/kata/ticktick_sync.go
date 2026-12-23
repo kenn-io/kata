@@ -6,6 +6,8 @@ import (
 	"time"
 
 	"github.com/spf13/cobra"
+
+	"go.kenn.io/kata/internal/cli"
 	"go.kenn.io/kata/internal/tickticksync"
 	kataclient "go.kenn.io/kata/pkg/client"
 	"go.kenn.io/kata/pkg/client/generated"
@@ -39,7 +41,7 @@ so reopen the task in TickTick.`,
 	cmd.RunE = func(cmd *cobra.Command, _ []string) error {
 		config := map[string]any{}
 		invalid := func(message string) error {
-			return &cliError{Message: message, Kind: kindValidation, ExitCode: ExitValidation}
+			return &cli.Error{Message: message, Kind: cli.KindValidation, ExitCode: cli.ExitValidation}
 		}
 		if cmd.Flags().Changed("ticktick-project") {
 			if err := tickticksync.ValidateID(project); err != nil {
@@ -82,19 +84,19 @@ so reopen the task in TickTick.`,
 				return err
 			}
 		}
-		a.client, err = longRunningClientForResolved(cmd.Context(), a.resolved)
+		a.Client, err = cli.LongRunningClientForResolved(cmd.Context(), a.Resolved)
 		if err != nil {
 			return err
 		}
-		client, err := kataclient.NewWithHTTPClient(a.baseURL, a.client)
+		client, err := kataclient.NewWithHTTPClient(a.BaseURL, a.Client)
 		if err != nil {
 			return err
 		}
-		response, callErr := client.EnableIssueSyncWithResponse(a.ctx, &generated.EnableIssueSyncRequestOptions{PathParams: &generated.EnableIssueSyncPath{ProjectID: projectID, Provider: "ticktick"}, Body: body})
-		if err := externalCLITransportError(response, callErr); err != nil {
+		response, callErr := client.EnableIssueSyncWithResponse(a.Ctx, &generated.EnableIssueSyncRequestOptions{PathParams: &generated.EnableIssueSyncPath{ProjectID: projectID, Provider: "ticktick"}, Body: body})
+		if err := cli.ExternalCLITransportError(response, callErr); err != nil {
 			return err
 		}
-		if err := externalCLIResponseError(response.StatusCode, response.Body, callErr); err != nil {
+		if err := cli.ExternalCLIResponseError(response.StatusCode, response.Body, callErr); err != nil {
 			return err
 		}
 		return issueSyncPrintBinding(cmd.OutOrStdout(), response.Body, "ticktick", "enabled")

@@ -19,6 +19,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"go.kenn.io/kata/internal/cli"
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/testenv"
 	"go.kenn.io/kata/internal/testfix"
@@ -32,18 +34,18 @@ func TestCreateRequestError(t *testing.T) {
 	}
 
 	got := createRequestError(timeoutErr, false)
-	var cliErr *cliError
+	var cliErr *cli.Error
 	require.ErrorAs(t, got, &cliErr)
-	assert.Equal(t, kindInternal, cliErr.Kind)
+	assert.Equal(t, cli.KindInternal, cliErr.Kind)
 	assert.Equal(t, "create_outcome_unknown", cliErr.Code)
-	assert.Equal(t, ExitInternal, cliErr.ExitCode)
+	assert.Equal(t, cli.ExitInternal, cliErr.ExitCode)
 	assert.Contains(t, cliErr.Message, "timed out")
 	assert.Contains(t, cliErr.Message, "check whether the issue was created")
 	assert.Contains(t, cliErr.Message, "--force-new")
 	assert.NotContains(t, cliErr.Message, "daemon.example")
 
 	forceGot := createRequestError(timeoutErr, true)
-	var forceErr *cliError
+	var forceErr *cli.Error
 	require.ErrorAs(t, forceGot, &forceErr)
 	assert.Equal(t, "create_outcome_unknown", forceErr.Code)
 	assert.Contains(t, forceErr.Message, "check whether the issue was created")
@@ -56,26 +58,26 @@ func TestCreateRequestError(t *testing.T) {
 		Err: &net.DNSError{IsTimeout: true},
 	}
 	clientTimeoutGot := createRequestError(clientTimeoutErr, false)
-	var clientTimeoutCLIError *cliError
+	var clientTimeoutCLIError *cli.Error
 	require.ErrorAs(t, clientTimeoutGot, &clientTimeoutCLIError)
 	assert.Equal(t, "create_outcome_unknown", clientTimeoutCLIError.Code)
 	assert.Contains(t, clientTimeoutCLIError.Message, "check whether the issue was created")
 	assert.NotContains(t, clientTimeoutCLIError.Message, "daemon.example")
 
-	selectedTimeout := &daemonTransportError{
-		selectedOrigin:      "http://kata.invalid",
-		unixSocket:          true,
-		method:              http.MethodPost,
-		phase:               "headers",
-		possiblyTransmitted: true,
-		cause:               context.DeadlineExceeded,
+	selectedTimeout := &cli.DaemonTransportError{
+		SelectedOrigin:      "http://kata.invalid",
+		UnixSocket:          true,
+		Method:              http.MethodPost,
+		Phase:               "headers",
+		PossiblyTransmitted: true,
+		Cause:               context.DeadlineExceeded,
 	}
 	selectedGot := createRequestError(selectedTimeout, false)
-	var selectedCLIError *cliError
+	var selectedCLIError *cli.Error
 	require.ErrorAs(t, selectedGot, &selectedCLIError)
-	assert.Equal(t, kindDaemonUnavail, selectedCLIError.Kind)
+	assert.Equal(t, cli.KindDaemonUnavail, selectedCLIError.Kind)
 	assert.Equal(t, "create_outcome_unknown", selectedCLIError.Code)
-	assert.Equal(t, ExitDaemonUnavail, selectedCLIError.ExitCode)
+	assert.Equal(t, cli.ExitDaemonUnavail, selectedCLIError.ExitCode)
 	assert.Contains(t, selectedCLIError.Message, "check whether the issue was created")
 	assert.NotContains(t, selectedCLIError.Message, "kata.invalid")
 
@@ -86,7 +88,7 @@ func TestCreateRequestError(t *testing.T) {
 func TestCreateRequestErrorConnectionDropped(t *testing.T) {
 	dropped := &url.Error{Op: http.MethodPost, URL: "https://daemon.example/issues", Err: io.EOF}
 	got := createRequestError(dropped, false)
-	var cliErr *cliError
+	var cliErr *cli.Error
 	require.ErrorAs(t, got, &cliErr)
 	assert.Equal(t, "create_outcome_unknown", cliErr.Code)
 	assert.Contains(t, cliErr.Message, "connection dropped")
@@ -101,11 +103,11 @@ func TestCreateRequestErrorCanceled(t *testing.T) {
 	}
 
 	got := createRequestError(canceledErr, false)
-	var cliErr *cliError
+	var cliErr *cli.Error
 	require.ErrorAs(t, got, &cliErr)
-	assert.Equal(t, kindInternal, cliErr.Kind)
+	assert.Equal(t, cli.KindInternal, cliErr.Kind)
 	assert.Equal(t, "create_outcome_unknown", cliErr.Code)
-	assert.Equal(t, ExitInternal, cliErr.ExitCode)
+	assert.Equal(t, cli.ExitInternal, cliErr.ExitCode)
 	assert.Contains(t, cliErr.Message, "canceled")
 	assert.Contains(t, cliErr.Message, "check whether the issue was created")
 	assert.Contains(t, cliErr.Message, "--force-new")
@@ -113,7 +115,7 @@ func TestCreateRequestErrorCanceled(t *testing.T) {
 	assert.NotContains(t, cliErr.Message, "daemon.example")
 
 	forceGot := createRequestError(canceledErr, true)
-	var forceErr *cliError
+	var forceErr *cli.Error
 	require.ErrorAs(t, forceGot, &forceErr)
 	assert.Equal(t, "create_outcome_unknown", forceErr.Code)
 	assert.Contains(t, forceErr.Message, "canceled")
@@ -156,8 +158,8 @@ func TestCreateCanceledClassificationAtCommandBoundary(t *testing.T) {
 
 	_, _, err := executeRootCapture(t, ctx, "--workspace", t.TempDir(),
 		"create", "example issue")
-	cliErr := requireCLIError(t, err, ExitDaemonUnavail)
-	assert.Equal(t, kindDaemonUnavail, cliErr.Kind)
+	cliErr := requireCLIError(t, err, cli.ExitDaemonUnavail)
+	assert.Equal(t, cli.KindDaemonUnavail, cliErr.Kind)
 	assert.Equal(t, "create_outcome_unknown", cliErr.Code)
 	assert.Contains(t, cliErr.Message, "canceled")
 	assert.Contains(t, cliErr.Message, "check whether the issue was created")
@@ -196,14 +198,14 @@ func TestCreateTimeoutClassificationAtCommandBoundary(t *testing.T) {
 	}
 
 	t.Run("normal create reports unknown outcome", func(t *testing.T) {
-		cliErr := requireCLIError(t, run(t), ExitDaemonUnavail)
-		assert.Equal(t, kindDaemonUnavail, cliErr.Kind)
+		cliErr := requireCLIError(t, run(t), cli.ExitDaemonUnavail)
+		assert.Equal(t, cli.KindDaemonUnavail, cliErr.Kind)
 		assert.Equal(t, "create_outcome_unknown", cliErr.Code)
 	})
 
 	t.Run("force new reports unknown outcome without retry advice", func(t *testing.T) {
-		cliErr := requireCLIError(t, run(t, "--force-new"), ExitDaemonUnavail)
-		assert.Equal(t, kindDaemonUnavail, cliErr.Kind)
+		cliErr := requireCLIError(t, run(t, "--force-new"), cli.ExitDaemonUnavail)
+		assert.Equal(t, cli.KindDaemonUnavail, cliErr.Kind)
 		assert.Equal(t, "create_outcome_unknown", cliErr.Code)
 		assert.NotContains(t, cliErr.Message, "--force-new")
 	})
@@ -241,8 +243,8 @@ func TestCreateResponseBodyCutClassificationAtCommandBoundary(t *testing.T) {
 	ctx := contextWithBaseURL(t.Context(), server.URL)
 	_, _, err := executeRootCapture(t, ctx, "--workspace", t.TempDir(),
 		"create", "example issue")
-	cliErr := requireCLIError(t, err, ExitDaemonUnavail)
-	assert.Equal(t, kindDaemonUnavail, cliErr.Kind)
+	cliErr := requireCLIError(t, err, cli.ExitDaemonUnavail)
+	assert.Equal(t, cli.KindDaemonUnavail, cliErr.Kind)
 	assert.Equal(t, "create_outcome_unknown", cliErr.Code)
 	assert.Contains(t, cliErr.Message, "cut off")
 	assert.Contains(t, cliErr.Message, "check whether the issue was created")
@@ -427,7 +429,7 @@ func TestCreate_ConflictReportsExistingIssues(t *testing.T) {
 			for _, mode := range []string{"agent", "json", "human"} {
 				t.Run(mode, func(t *testing.T) {
 					stdout, stderr, err := executeRootCapture(t, ctx, append(args, "--format", mode)...)
-					cli := requireCLIError(t, err, ExitConflict)
+					cli := requireCLIError(t, err, cli.ExitConflict)
 					assert.Equal(t, code, cli.Code)
 					assert.Empty(t, stdout)
 					if mode == "human" {
@@ -545,7 +547,7 @@ func TestResolveProjectID_PropagatesParseError(t *testing.T) {
 	}))
 	t.Cleanup(srv.Close)
 
-	_, err := resolveProjectID(t.Context(), srv.URL, dir)
+	_, err := cli.ResolveProjectID(t.Context(), srv.URL, dir)
 	require.Error(t, err)
 	assert.Zero(t, called.Load(), "client must reject parse errors before reaching the daemon")
 }
@@ -567,7 +569,7 @@ func TestResolveProjectID_FallsBackOnMissingConfig(t *testing.T) {
 	}))
 	t.Cleanup(srv.Close)
 
-	id, err := resolveProjectID(t.Context(), srv.URL, dir)
+	id, err := cli.ResolveProjectID(t.Context(), srv.URL, dir)
 	require.NoError(t, err)
 	assert.EqualValues(t, 42, id)
 	assert.Equal(t, dir, got["start_path"])
@@ -596,7 +598,7 @@ func TestResolveProjectID_SendsNameAndAliasForWorkspaceConfig(t *testing.T) {
 	}))
 	t.Cleanup(srv.Close)
 
-	id, err := resolveProjectID(t.Context(), srv.URL, dir)
+	id, err := cli.ResolveProjectID(t.Context(), srv.URL, dir)
 	require.NoError(t, err)
 	assert.EqualValues(t, 42, id)
 	assert.Equal(t, "project-name", got["name"], "name from .kata.toml must be sent")
@@ -626,7 +628,7 @@ func TestResolveProjectID_SendsAliasOnlyForGitWorkspaceWithoutKataToml(t *testin
 	}))
 	t.Cleanup(srv.Close)
 
-	_, err := resolveProjectID(t.Context(), srv.URL, dir)
+	_, err := cli.ResolveProjectID(t.Context(), srv.URL, dir)
 	require.NoError(t, err)
 	alias, ok := got["alias"].(map[string]any)
 	require.True(t, ok, "git workspace must yield an alias even without .kata.toml")
@@ -646,7 +648,7 @@ func TestResolveProjectID_ExplicitProjectFlagSendsNameOnly(t *testing.T) {
 	dir := testfix.InitGitRepo(t)
 	require.NoError(t, config.WriteProjectConfig(dir, "in-toml"))
 
-	flags.Project = "explicit"
+	cli.Flags.Project = "explicit"
 
 	var got map[string]any
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -657,7 +659,7 @@ func TestResolveProjectID_ExplicitProjectFlagSendsNameOnly(t *testing.T) {
 	}))
 	t.Cleanup(srv.Close)
 
-	_, err := resolveProjectID(t.Context(), srv.URL, dir)
+	_, err := cli.ResolveProjectID(t.Context(), srv.URL, dir)
 	require.NoError(t, err)
 	assert.Equal(t, "explicit", got["name"])
 	_, hasAlias := got["alias"]
@@ -673,7 +675,7 @@ func TestResolveProjectID_ExplicitProjectFlagSendsNameOnly(t *testing.T) {
 //  1. Succeed (exit 0).
 //  2. Echo the qualified ref in the create one-liner — the synthetic echo peer
 //     is fabricated by stringSliceToPeers (empty Project, ShortID =
-//     "spoke-project#<sid>"), so peerRefForDisplay falls back to ShortID and
+//     "spoke-project#<sid>"), so PeerRefForDisplay falls back to ShortID and
 //     renders the qualified string verbatim.
 //  3. `kata show` the new issue and confirm the foreign peer renders qualified
 //     from wire data (daemon populates Project/QualifiedID on the response).
@@ -740,7 +742,7 @@ func TestResolveProjectID_RewritesStaleKataToml(t *testing.T) {
 				_, _ = w.Write([]byte(`{"project":{"id":42,"name":"canonical-name"}}`))
 			}))
 			t.Cleanup(srv.Close)
-			_, err := resolveProjectID(t.Context(), srv.URL, dir)
+			_, err := cli.ResolveProjectID(t.Context(), srv.URL, dir)
 			require.NoError(t, err)
 			cfg, _, err := config.FindProjectConfig(dir)
 			require.NoError(t, err)
@@ -831,12 +833,12 @@ func TestCreateDefaultPriorityValidationBeforeNetwork(t *testing.T) {
 			args := []string{"--workspace", t.TempDir(), "create", "example issue"}
 			_, _, err := executeRootCapture(t, contextWithBaseURL(t.Context(), server.URL), args...)
 			if tc.directory {
-				assert.Equal(t, ExitInternal, exitCodeForErr(err, true))
+				assert.Equal(t, cli.ExitInternal, cli.ExitCodeForErr(err, true))
 				var pathErr *os.PathError
 				require.ErrorAs(t, err, &pathErr)
 				assert.Equal(t, path, pathErr.Path)
 			} else {
-				cliErr := requireCLIError(t, err, ExitValidation)
+				cliErr := requireCLIError(t, err, cli.ExitValidation)
 				assert.Contains(t, cliErr.Message, tc.wantErr)
 			}
 			assert.Zero(t, requests.Load())
@@ -868,7 +870,7 @@ func TestCreate_LookalikeFlags(t *testing.T) {
 	for _, flag := range [][]string{{"--boilerplate-body"}, {"--lookalike-exclude-label", "kata-plan"}, {"--lookalikes", "report"}} {
 		_, err := runCLICapture(t, old, dir, append([]string{"create", "fix login race"}, flag...)...)
 
-		cli := requireCLIError(t, err, ExitValidation)
+		cli := requireCLIError(t, err, cli.ExitValidation)
 		assert.Equal(t, "daemon_api_too_old", cli.Code)
 		assert.Contains(t, cli.Message, "requires daemon API 0.152.0")
 	}
@@ -882,7 +884,7 @@ func TestCreate_LookalikeFlags(t *testing.T) {
 	} {
 		_, err := runCLICapture(t, current, dir, append([]string{"create", "fix login race"}, tc.flags...)...)
 
-		cli := requireCLIError(t, err, ExitUsage)
+		cli := requireCLIError(t, err, cli.ExitUsage)
 		assert.Equal(t, tc.message, cli.Message)
 	}
 	assert.Empty(t, creates, "invalid flags and old daemons must block the create request")
@@ -925,7 +927,7 @@ func TestCreate_LookalikesReportListsMatches(t *testing.T) {
 // A daemon older than the look-alike fields sends no status, and a closed
 // issue may carry no reason: the printed ref must stay readable in both cases.
 func TestLookalikeForCLIString(t *testing.T) {
-	candidate := lookalikeForCLI{QualifiedID: "example-project#abc4"}
+	candidate := cli.LookalikeForCLI{QualifiedID: "example-project#abc4"}
 	assert.Equal(t, "example-project#abc4", candidate.String())
 	candidate.Status = "closed"
 	assert.Equal(t, "example-project#abc4 (closed)", candidate.String())

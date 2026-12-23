@@ -14,12 +14,14 @@ import (
 	"time"
 
 	"github.com/spf13/cobra"
+	kitdaemon "go.kenn.io/kit/daemon"
+	"go.kenn.io/kit/selfupdate"
+
+	"go.kenn.io/kata/internal/cli"
 	"go.kenn.io/kata/internal/client"
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/daemonruntime"
 	"go.kenn.io/kata/internal/version"
-	kitdaemon "go.kenn.io/kit/daemon"
-	"go.kenn.io/kit/selfupdate"
 )
 
 type updateClient interface {
@@ -94,7 +96,7 @@ func newUpdateCmd() *cobra.Command {
 					return printUpdateResult(cmd, nil)
 				}
 			}
-			if currentOutputMode() == outputHuman && !yes {
+			if cli.CurrentOutputMode() == cli.OutputHuman && !yes {
 				if err := printUpdateSummary(cmd, info); err != nil {
 					return err
 				}
@@ -118,10 +120,10 @@ func newUpdateCmd() *cobra.Command {
 				installOptions.DestinationPath = executable
 			}
 			if err := client.Install(cmd.Context(), info, installOptions); err != nil {
-				return &cliError{
+				return &cli.Error{
 					Message:  "install update: " + err.Error(),
-					Kind:     kindInternal,
-					ExitCode: ExitInternal,
+					Kind:     cli.KindInternal,
+					ExitCode: cli.ExitInternal,
 				}
 			}
 			// Restart output goes to stderr so JSON and agent stdout stay a
@@ -293,11 +295,11 @@ func printUpdateSummary(cmd *cobra.Command, info *selfupdate.Info) error {
 }
 
 func printDevBuildForceHint(cmd *cobra.Command, info *selfupdate.Info) error {
-	switch currentOutputMode() {
-	case outputHuman:
+	switch cli.CurrentOutputMode() {
+	case cli.OutputHuman:
 		_, err := fmt.Fprintln(cmd.OutOrStdout(), "Use 'kata update --force' to install the latest official release.")
 		return err
-	case outputAgent, outputJSON:
+	case cli.OutputAgent, cli.OutputJSON:
 		return printUpdateResult(cmd, info)
 	default:
 		return nil
@@ -311,13 +313,13 @@ func confirmUpdate(cmd *cobra.Command, info *selfupdate.Info) error {
 	}
 	reader := bufio.NewReader(cmd.InOrStdin())
 	answer, _ := reader.ReadString('\n')
-	if isYes(answer) {
+	if cli.IsYes(answer) {
 		return nil
 	}
-	return &cliError{
+	return &cli.Error{
 		Message:  "update cancelled",
-		Kind:     kindConfirm,
-		ExitCode: ExitConfirm,
+		Kind:     cli.KindConfirm,
+		ExitCode: cli.ExitConfirm,
 	}
 }
 
@@ -325,12 +327,12 @@ func printUpdateInstallResult(cmd *cobra.Command, info *selfupdate.Info) error {
 	out := cmd.OutOrStdout()
 	current := currentUpdateVersion(info)
 	latest := latestUpdateVersion(info)
-	switch currentOutputMode() {
-	case outputAgent:
+	switch cli.CurrentOutputMode() {
+	case cli.OutputAgent:
 		_, err := fmt.Fprintf(out, "OK update installed=true current=%s latest=%s\n",
-			agentValue(current), agentValue(latest))
+			cli.AgentValue(current), cli.AgentValue(latest))
 		return err
-	case outputJSON:
+	case cli.OutputJSON:
 		var buf bytes.Buffer
 		payload := map[string]any{
 			"current_version":  current,
@@ -340,7 +342,7 @@ func printUpdateInstallResult(cmd *cobra.Command, info *selfupdate.Info) error {
 			"asset_name":       info.AssetName,
 			"is_dev_build":     info.IsDevBuild,
 		}
-		if err := emitJSON(&buf, payload); err != nil {
+		if err := cli.EmitJSON(&buf, payload); err != nil {
 			return err
 		}
 		_, err := fmt.Fprint(out, buf.String())
@@ -365,20 +367,20 @@ func printUpdateResult(cmd *cobra.Command, info *selfupdate.Info) error {
 		assetName = info.AssetName
 		isDevBuild = info.IsDevBuild
 	}
-	switch currentOutputMode() {
-	case outputAgent:
+	switch cli.CurrentOutputMode() {
+	case cli.OutputAgent:
 		if _, err := fmt.Fprintf(out, "OK update update_available=%t current=%s latest=%s distribution=%s",
-			updateAvailable, agentValue(current), agentValue(latest), agentValue(guidance.Distribution)); err != nil {
+			updateAvailable, cli.AgentValue(current), cli.AgentValue(latest), cli.AgentValue(guidance.Distribution)); err != nil {
 			return err
 		}
 		if guidance.UpgradeHint != "" {
-			if _, err := fmt.Fprintf(out, " upgrade_hint=%s", agentValue(guidance.UpgradeHint)); err != nil {
+			if _, err := fmt.Fprintf(out, " upgrade_hint=%s", cli.AgentValue(guidance.UpgradeHint)); err != nil {
 				return err
 			}
 		}
 		_, err := fmt.Fprintf(out, " package_release_may_lag=%t\n", guidance.MayLag)
 		return err
-	case outputJSON:
+	case cli.OutputJSON:
 		var buf bytes.Buffer
 		payload := map[string]any{
 			"current_version":         current,
@@ -392,7 +394,7 @@ func printUpdateResult(cmd *cobra.Command, info *selfupdate.Info) error {
 		if guidance.UpgradeHint != "" {
 			payload["upgrade_hint"] = guidance.UpgradeHint
 		}
-		if err := emitJSON(&buf, payload); err != nil {
+		if err := cli.EmitJSON(&buf, payload); err != nil {
 			return err
 		}
 		_, err := fmt.Fprint(out, buf.String())
@@ -450,7 +452,7 @@ func managedUpdateError(distribution string) error {
 	default:
 		message = fmt.Sprintf("Kata was installed by distribution %q; %s", distribution, guidance.UpgradeHint)
 	}
-	return &cliError{Message: message, Kind: kindUsage, ExitCode: ExitUsage}
+	return &cli.Error{Message: message, Kind: cli.KindUsage, ExitCode: cli.ExitUsage}
 }
 
 func printPackageUpdateGuidance(out io.Writer, guidance updateGuidance) error {

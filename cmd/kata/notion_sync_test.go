@@ -17,6 +17,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/kata/internal/cli"
 	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/notionsync"
@@ -136,7 +137,7 @@ func TestNotionSyncInvalidInputsRejectBeforeDaemon(t *testing.T) {
 		t.Run(strings.Join(args, " "), func(t *testing.T) {
 			env, dir := notionCLIHTTP(t, func(http.ResponseWriter, *http.Request) { t.Error("invalid input reached daemon") })
 			_, _, err := runCLIWithErr(t, env, dir, append([]string{"sync", "notion", "enable"}, args...)...)
-			_ = requireCLIError(t, err, ExitValidation)
+			_ = requireCLIError(t, err, cli.ExitValidation)
 		})
 	}
 }

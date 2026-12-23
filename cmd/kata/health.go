@@ -7,7 +7,9 @@ import (
 	"fmt"
 
 	"github.com/spf13/cobra"
+
 	"go.kenn.io/kata/internal/api"
+	"go.kenn.io/kata/internal/cli"
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/textsafe"
 	"go.kenn.io/kata/internal/version"
@@ -25,19 +27,19 @@ func newHealthCmd() *cobra.Command {
 			// health is a probe — it must report the daemon's actual
 			// state, not auto-start one and report on the spawned
 			// child. Hammer-test finding #1.
-			a, err := discoverDaemonAPI(cmd.Context())
+			a, err := cli.DiscoverDaemonAPI(cmd.Context())
 			if err != nil {
 				return err
 			}
-			apiClient, err := kataclient.NewWithHTTPClient(a.baseURL, a.client)
+			apiClient, err := kataclient.NewWithHTTPClient(a.BaseURL, a.Client)
 			if err != nil {
 				return err
 			}
-			resp, callErr := apiClient.HealthWithResponse(a.ctx)
-			if err := externalCLITransportError(resp, callErr); err != nil {
+			resp, callErr := apiClient.HealthWithResponse(a.Ctx)
+			if err := cli.ExternalCLITransportError(resp, callErr); err != nil {
 				return err
 			}
-			if err := externalCLIResponseError(resp.StatusCode, resp.Body, callErr); err != nil {
+			if err := cli.ExternalCLIResponseError(resp.StatusCode, resp.Body, callErr); err != nil {
 				return err
 			}
 			bs := resp.Body
@@ -51,15 +53,15 @@ func newHealthCmd() *cobra.Command {
 			if err := json.Unmarshal(bs, &b); err != nil {
 				return err
 			}
-			selected := daemonDiagnosis{State: "ready", Source: a.resolved.Source.String(), SourcePath: a.resolved.SourcePath, Kind: "local", BinaryVersion: version.Version, Endpoint: a.resolved.Address, SchemaVersion: b.SchemaVersion}
+			selected := cli.DaemonDiagnosis{State: "ready", Source: a.Resolved.Source.String(), SourcePath: a.Resolved.SourcePath, Kind: "local", BinaryVersion: version.Version, Endpoint: a.Resolved.Address, SchemaVersion: b.SchemaVersion}
 			if !b.OK {
 				selected.State = "unhealthy"
 			}
-			if a.resolved.ConfiguredRemote() {
+			if a.Resolved.ConfiguredRemote() {
 				selected.Kind = "remote"
-				selected.Endpoint = safeResolvedDaemonEndpoint(a.resolved)
+				selected.Endpoint = cli.SafeResolvedDaemonEndpoint(a.Resolved)
 			}
-			if profile := a.resolved.LocalProfile; profile != nil {
+			if profile := a.Resolved.LocalProfile; profile != nil {
 				selected.Kind = "local_profile"
 				selected.Profile = profile.Name
 				selected.Home = profile.Home
@@ -69,7 +71,7 @@ func newHealthCmd() *cobra.Command {
 			} else if selected.Kind == "local" {
 				selected.Home, _ = config.KataHome()
 			}
-			selected = withDiagnosisAction(selected)
+			selected = cli.WithDiagnosisAction(selected)
 			warning := func() error {
 				if b.Embeddings == nil || (b.Embeddings.Credential != "missing" && b.Embeddings.Credential != "rejected") {
 					return nil
@@ -77,15 +79,15 @@ func newHealthCmd() *cobra.Command {
 				_, err := fmt.Fprintf(cmd.ErrOrStderr(), "warning: embeddings: %s; semantic search disabled, lexical only\n", textsafe.Line(b.Embeddings.CredentialReason))
 				return err
 			}
-			mode := currentOutputMode()
-			if mode == outputAgent {
+			mode := cli.CurrentOutputMode()
+			if mode == cli.OutputAgent {
 				daemonStatus := "unhealthy"
 				if b.OK {
 					daemonStatus = "running"
 				}
 				extra := ""
-				if a.resolved.LocalProfile != nil {
-					extra = fmt.Sprintf(" selected_state=%s profile=%s home=%s instance_uid=%s", selected.State, agentValue(selected.Profile), agentValue(selected.Home), selected.ObservedInstanceUID)
+				if a.Resolved.LocalProfile != nil {
+					extra = fmt.Sprintf(" selected_state=%s profile=%s home=%s instance_uid=%s", selected.State, cli.AgentValue(selected.Profile), cli.AgentValue(selected.Home), selected.ObservedInstanceUID)
 				}
 				_, err := fmt.Fprintf(cmd.OutOrStdout(), "OK health ok=%t daemon=%s%s\n", b.OK, daemonStatus, extra)
 				if err != nil {
@@ -93,7 +95,7 @@ func newHealthCmd() *cobra.Command {
 				}
 				return warning()
 			}
-			if mode == outputJSON {
+			if mode == cli.OutputJSON {
 				var payload map[string]jsontext.Value
 				if err := json.Unmarshal(bs, &payload); err != nil {
 					return err
@@ -104,13 +106,13 @@ func newHealthCmd() *cobra.Command {
 				}
 				payload["selected"] = data
 				var buf bytes.Buffer
-				if err := emitJSON(&buf, payload); err != nil {
+				if err := cli.EmitJSON(&buf, payload); err != nil {
 					return err
 				}
 				_, err = fmt.Fprint(cmd.OutOrStdout(), buf.String())
 				return err
 			}
-			if a.resolved.LocalProfile != nil {
+			if a.Resolved.LocalProfile != nil {
 				if _, err := fmt.Fprintf(cmd.OutOrStdout(), "Selected profile: %s home=%s instance_uid=%s\n", selected.Profile, selected.Home, selected.ObservedInstanceUID); err != nil {
 					return err
 				}

@@ -31,6 +31,7 @@ import (
 
 	"go.kenn.io/kata/internal/activity"
 	"go.kenn.io/kata/internal/agentsview"
+	"go.kenn.io/kata/internal/cli"
 	"go.kenn.io/kata/internal/client"
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/daemon"
@@ -200,15 +201,15 @@ func daemonLocateCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if currentOutputMode() == outputJSON {
-				return emitJSON(cmd.OutOrStdout(), out)
+			if cli.CurrentOutputMode() == cli.OutputJSON {
+				return cli.EmitJSON(cmd.OutOrStdout(), out)
 			}
-			if currentOutputMode() == outputAgent {
+			if cli.CurrentOutputMode() == cli.OutputAgent {
 				_, err = fmt.Fprintf(cmd.OutOrStdout(), "OK daemon source=%s kind=%s network=%s scheme=%s address=%s",
-					agentValue(out.Source), agentValue(out.Kind), agentValue(out.Network),
-					agentValue(out.Scheme), agentValue(out.Address))
+					cli.AgentValue(out.Source), cli.AgentValue(out.Kind), cli.AgentValue(out.Network),
+					cli.AgentValue(out.Scheme), cli.AgentValue(out.Address))
 				if err == nil && out.RequestBaseURL != "" {
-					_, err = fmt.Fprintf(cmd.OutOrStdout(), " request_base_url=%s", agentValue(out.RequestBaseURL))
+					_, err = fmt.Fprintf(cmd.OutOrStdout(), " request_base_url=%s", cli.AgentValue(out.RequestBaseURL))
 				}
 				if err == nil {
 					_, err = fmt.Fprintln(cmd.OutOrStdout())
@@ -225,28 +226,28 @@ func locateDaemon(ctx context.Context) (daemonLocateOutput, error) {
 	var target client.RunningDaemon
 	source := client.DiscoveryLabelLocalDefault
 	kind := "local"
-	if injected, ok := ctx.Value(client.BaseURLKey{}).(string); ok && injected != "" && flags.Daemon == "" {
+	if injected, ok := ctx.Value(client.BaseURLKey{}).(string); ok && injected != "" && cli.Flags.Daemon == "" {
 		target = client.RunningDaemon{BaseURL: injected, Address: injected, Network: "tcp", Scheme: "http"}
 	} else {
-		budget := envHTTPTimeout(defaultHTTPTimeout)
+		budget := cli.EnvHTTPTimeout(cli.DefaultHTTPTimeout)
 		inspectCtx, cancelInspect := context.WithTimeout(ctx, budget)
 		defer cancelInspect()
-		selection, err := client.InspectSelection(inspectCtx, workspaceStartForRemote(), flags.Daemon)
+		selection, err := client.InspectSelection(inspectCtx, cli.WorkspaceStartForRemote(), cli.Flags.Daemon)
 		if err != nil {
-			return daemonLocateOutput{}, cliDaemonTargetError(err)
+			return daemonLocateOutput{}, cli.DaemonTargetError(err)
 		}
 		probeCtx, cancelProbe := context.WithTimeout(ctx, httpurl.TimeoutFor(selection.Resolved.BaseURL, budget))
 		defer cancelProbe()
-		diagnosis, selection, err := probeDaemonSelection(probeCtx, selectedDaemonDiagnosis(selection, ""), selection)
+		diagnosis, selection, err := cli.ProbeDaemonSelection(probeCtx, cli.SelectedDaemonDiagnosis(selection, ""), selection)
 		if err != nil {
 			return daemonLocateOutput{}, err
 		}
 		if diagnosis.State != "ready" {
-			return daemonLocateOutput{}, diagnosisError(diagnosis)
+			return daemonLocateOutput{}, cli.DiagnosisError(diagnosis)
 		}
 		target = selection.Resolved.Running()
 		source = selection.Resolved.DiscoveryLabel()
-		if flags.Daemon != "" {
+		if cli.Flags.Daemon != "" {
 			source = client.DiscoveryLabelDaemonFlag
 		}
 		if target.ConfiguredRemote {
@@ -282,11 +283,11 @@ func daemonStartCmd() *cobra.Command {
 			if err := requireCurrentHomeDaemonCommand(); err != nil {
 				return err
 			}
-			if currentOutputMode() == outputAgent {
-				return &cliError{
+			if cli.CurrentOutputMode() == cli.OutputAgent {
+				return &cli.Error{
 					Message:  "kata daemon start does not support --agent; run without output formatting",
-					Kind:     kindUsage,
-					ExitCode: ExitUsage,
+					Kind:     cli.KindUsage,
+					ExitCode: cli.ExitUsage,
 				}
 			}
 			allowMigration := allowDevMigrationFromEnv(allowDevMigration)
@@ -296,15 +297,15 @@ func daemonStartCmd() *cobra.Command {
 			if foreground {
 				ctx, cancel := context.WithCancel(cmd.Context())
 				defer cancel()
-				daemonProcessEntered = true
+				cli.DaemonProcessEntered = true
 				return runDaemonForeground(ctx, listen, insecureReadonly, noAutoToken, allowMigration)
 			}
 			out, err := startDetachedDaemonLocked(cmd.Context(), listen, insecureReadonly, noAutoToken, allowMigration)
 			if err != nil {
 				return err
 			}
-			if currentOutputMode() == outputJSON {
-				return emitJSON(cmd.OutOrStdout(), out)
+			if cli.CurrentOutputMode() == cli.OutputJSON {
+				return cli.EmitJSON(cmd.OutOrStdout(), out)
 			}
 			switch out.Action {
 			case "already_running":
@@ -476,7 +477,7 @@ func daemonRecordAdvertisesIdleShutdown(ctx context.Context, rec kitdaemon.Runti
 		return false
 	}
 	body := resp.Body
-	var health daemonAPIHealth
+	var health cli.DaemonAPIHealth
 	if err := json.Unmarshal(body, &health); err != nil {
 		return false
 	}
@@ -565,7 +566,7 @@ func defaultLaunchDetachedDaemon(
 		if tail := daemonStartLogTail(dataDir); tail != "" {
 			err = fmt.Errorf("%w\n%s", err, tail)
 		}
-		return daemonStartOutput{}, cliDaemonTargetError(err)
+		return daemonStartOutput{}, cli.DaemonTargetError(err)
 	}
 	action := "started"
 	if adoptedConcurrentDaemon {
@@ -707,13 +708,13 @@ func daemonStatusCmd() *cobra.Command {
 				return err
 			}
 			out := daemonStatusOutput{Daemons: make([]daemonStatusEntry, 0, len(recs))}
-			selected, _, err := diagnoseDaemon(cmd.Context(), "")
+			selected, _, err := cli.DiagnoseDaemon(cmd.Context(), "")
 			out.Selected = &selected
 			var statusErr error
 			if err != nil {
-				statusErr = cliDaemonTargetError(err)
+				statusErr = cli.DaemonTargetError(err)
 			} else if selected.State != "ready" {
-				statusErr = diagnosisError(selected)
+				statusErr = cli.DiagnosisError(selected)
 			}
 			for _, r := range recs {
 				// Match discovery, which can select a record controls skip.
@@ -732,8 +733,8 @@ func daemonStatusCmd() *cobra.Command {
 					})
 				}
 			}
-			switch currentOutputMode() {
-			case outputAgent:
+			switch cli.CurrentOutputMode() {
+			case cli.OutputAgent:
 				status := "stopped"
 				if len(out.Daemons) > 0 {
 					status = "running"
@@ -749,21 +750,21 @@ func daemonStatusCmd() *cobra.Command {
 					daemonFields += " auto_started=true"
 				}
 				if len(out.Daemons) == 1 && out.Daemons[0].SocketActivation != "" {
-					daemonFields += " socket_activation=" + agentValue(out.Daemons[0].SocketActivation)
+					daemonFields += " socket_activation=" + cli.AgentValue(out.Daemons[0].SocketActivation)
 				}
 				message := ""
 				if selected.Message != "" {
-					message = " message=" + agentValue(selected.Message)
+					message = " message=" + cli.AgentValue(selected.Message)
 				}
 				if selected.RootSigning != nil {
 					message += " root_signing=unavailable"
 				}
-				if _, err := fmt.Fprintf(cmd.OutOrStdout(), "OK daemon status=%s%s selected_state=%s selected_profile=%s%s\n", status, daemonFields, selected.State, agentValue(selected.Profile), message); err != nil {
+				if _, err := fmt.Fprintf(cmd.OutOrStdout(), "OK daemon status=%s%s selected_state=%s selected_profile=%s%s\n", status, daemonFields, selected.State, cli.AgentValue(selected.Profile), message); err != nil {
 					return err
 				}
 				return statusErr
-			case outputJSON:
-				if err := emitJSON(cmd.OutOrStdout(), out); err != nil {
+			case cli.OutputJSON:
+				if err := cli.EmitJSON(cmd.OutOrStdout(), out); err != nil {
 					return err
 				}
 				return statusErr
@@ -772,15 +773,15 @@ func daemonStatusCmd() *cobra.Command {
 				return err
 			}
 			// The selected state is already shown; stderr keeps the recovery hint.
-			if cli, ok := errors.AsType[*cliError](statusErr); ok && selected.State == "local_unreachable" {
+			if cli, ok := errors.AsType[*cli.Error](statusErr); ok && selected.State == "local_unreachable" {
 				cli.Message = ""
 				cli.Hint = selected.NextAction
 			}
 			if selected.Message != "" {
 				reason := selected.Message
 				for _, d := range out.Daemons {
-					if selected.statusReason != "" && d.PID == selected.PID && d.Address == selected.Endpoint {
-						reason = selected.statusReason
+					if selected.StatusReason != "" && d.PID == selected.PID && d.Address == selected.Endpoint {
+						reason = selected.StatusReason
 						break
 					}
 				}
@@ -831,8 +832,8 @@ func daemonStatusAddress(address string) string {
 }
 
 type daemonStatusOutput struct {
-	Selected *daemonDiagnosis    `json:"selected,omitempty"`
-	Daemons  []daemonStatusEntry `json:"daemons"`
+	Selected *cli.DaemonDiagnosis `json:"selected,omitempty"`
+	Daemons  []daemonStatusEntry  `json:"daemons"`
 }
 
 type daemonStatusEntry struct {
@@ -913,7 +914,7 @@ func daemonStopCmd() *cobra.Command {
 				// SignalDaemonStop is platform-specific: SIGTERM on Unix,
 				// a named stop event on Windows.
 				if err := daemonruntime.SignalDaemonStop(r, ns.DBHash); err != nil {
-					return &cliError{Kind: kindInternal, ExitCode: ExitInternal, Message: fmt.Sprintf("stop pid %d: %v", r.PID, err)}
+					return &cli.Error{Kind: cli.KindInternal, ExitCode: cli.ExitInternal, Message: fmt.Sprintf("stop pid %d: %v", r.PID, err)}
 				}
 				pids = append(pids, r.PID)
 			}
@@ -923,12 +924,12 @@ func daemonStopCmd() *cobra.Command {
 			}); err != nil {
 				return err
 			}
-			switch currentOutputMode() {
-			case outputHuman:
+			switch cli.CurrentOutputMode() {
+			case cli.OutputHuman:
 				for _, pid := range pids {
 					_, _ = fmt.Fprintf(cmd.OutOrStdout(), "stopped pid=%d\n", pid)
 				}
-			case outputAgent:
+			case cli.OutputAgent:
 				switch len(pids) {
 				case 0:
 					_, _ = fmt.Fprintln(cmd.OutOrStdout(), "OK daemon action=stop stopped=0")
@@ -936,10 +937,10 @@ func daemonStopCmd() *cobra.Command {
 					_, _ = fmt.Fprintf(cmd.OutOrStdout(), "OK daemon action=stop pid=%d\n", pids[0])
 				default:
 					_, _ = fmt.Fprintf(cmd.OutOrStdout(), "OK daemon action=stop stopped=%d pids=%s\n",
-						len(pids), agentValue(joinInts(pids, ",")))
+						len(pids), cli.AgentValue(joinInts(pids, ",")))
 				}
-			case outputJSON:
-				return emitJSON(cmd.OutOrStdout(), daemonStopOutput{
+			case cli.OutputJSON:
+				return cli.EmitJSON(cmd.OutOrStdout(), daemonStopOutput{
 					Action:  "stop",
 					Stopped: len(pids),
 					PIDs:    pids,
@@ -1034,9 +1035,9 @@ func daemonRestartCmd() *cobra.Command {
 					return err
 				}
 			}
-			switch currentOutputMode() {
-			case outputJSON:
-				return emitJSON(cmd.OutOrStdout(), daemonRestartOutput{
+			switch cli.CurrentOutputMode() {
+			case cli.OutputJSON:
+				return cli.EmitJSON(cmd.OutOrStdout(), daemonRestartOutput{
 					Action:  "restart",
 					Stopped: len(pids),
 					PIDs:    pids,
@@ -1045,16 +1046,16 @@ func daemonRestartCmd() *cobra.Command {
 					DBPath:  out.DBPath,
 					WebURL:  out.WebURL,
 				})
-			case outputAgent:
+			case cli.OutputAgent:
 				_, err = fmt.Fprintf(cmd.OutOrStdout(), "OK daemon action=restart pid=%d stopped=%d", out.PID, len(pids))
 				if len(pids) > 0 {
-					_, _ = fmt.Fprintf(cmd.OutOrStdout(), " pids=%s", agentValue(joinInts(pids, ",")))
+					_, _ = fmt.Fprintf(cmd.OutOrStdout(), " pids=%s", cli.AgentValue(joinInts(pids, ",")))
 				}
 				if out.WebURL != "" {
-					_, _ = fmt.Fprintf(cmd.OutOrStdout(), " web_url=%s", agentValue(out.WebURL))
+					_, _ = fmt.Fprintf(cmd.OutOrStdout(), " web_url=%s", cli.AgentValue(out.WebURL))
 				}
 				_, _ = fmt.Fprintln(cmd.OutOrStdout())
-			case outputHuman:
+			case cli.OutputHuman:
 				if len(pids) == 0 {
 					_, err = fmt.Fprintf(cmd.OutOrStdout(), "started pid=%d address=%s (was not running)\n", out.PID, out.Address)
 				} else {
@@ -1316,16 +1317,16 @@ func daemonReloadCmd() *cobra.Command {
 				// SignalDaemonReload is platform-specific: SIGHUP on Unix,
 				// a named reload event on Windows.
 				if err := daemonruntime.SignalDaemonReload(r, ns.DBHash); err != nil {
-					return &cliError{
-						Kind: kindInternal, ExitCode: ExitInternal,
+					return &cli.Error{
+						Kind: cli.KindInternal, ExitCode: cli.ExitInternal,
 						Message: fmt.Sprintf("reload pid %d: %v", r.PID, err),
 					}
 				}
-				switch currentOutputMode() {
-				case outputAgent:
+				switch cli.CurrentOutputMode() {
+				case cli.OutputAgent:
 					_, _ = fmt.Fprintf(cmd.OutOrStdout(), "OK daemon action=reload pid=%d\n", r.PID)
-				case outputJSON:
-					return emitJSON(cmd.OutOrStdout(), daemonReloadOutput{
+				case cli.OutputJSON:
+					return cli.EmitJSON(cmd.OutOrStdout(), daemonReloadOutput{
 						Action: "reload",
 						PID:    r.PID,
 					})
@@ -1335,7 +1336,7 @@ func daemonReloadCmd() *cobra.Command {
 				}
 				return nil
 			}
-			return &cliError{Kind: kindUsage, ExitCode: ExitUsage, Message: "no daemon running"}
+			return &cli.Error{Kind: cli.KindUsage, ExitCode: cli.ExitUsage, Message: "no daemon running"}
 		},
 	}
 }
@@ -1347,7 +1348,7 @@ type daemonReloadOutput struct {
 
 // runDaemon is the foreground daemon entry point. Used by `kata daemon start
 // --foreground` with the platform default endpoint and by the auto-start child
-// process spawned by ensureDaemon.
+// process spawned by EnsureDaemon.
 func runDaemon(ctx context.Context) error {
 	return runDaemonWithListen(ctx, "", false, false)
 }

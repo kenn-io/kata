@@ -17,6 +17,8 @@ import (
 	"time"
 
 	"github.com/spf13/cobra"
+
+	"go.kenn.io/kata/internal/cli"
 	"go.kenn.io/kata/internal/daemonruntime"
 )
 
@@ -92,10 +94,10 @@ func newNativeAgentAttentionCmd() *cobra.Command {
 			sum := sha256.Sum256([]byte(ownerInput))
 			owner := hex.EncodeToString(sum[:])
 			// Native routing is authoritative; do not apply Claude's legacy fallback.
-			if flags.Workspace == "" && cwd != "" {
-				previous := flags.Workspace
-				flags.Workspace = cwd
-				defer func() { flags.Workspace = previous }()
+			if cli.Flags.Workspace == "" && cwd != "" {
+				previous := cli.Flags.Workspace
+				cli.Flags.Workspace = cwd
+				defer func() { cli.Flags.Workspace = previous }()
 			}
 			timeout := 3 * time.Second
 			if args[1] == "end" {
@@ -354,7 +356,7 @@ func attnStartSession(d attnDaemon, kataRef, owner string) error {
 			return errors.New("native attention start: issue lookup unavailable")
 		}
 		patch := attnStartPatch(lookup)
-		if _, clearsMessage := patch[attentionMsgKey]; lookup.session == owner && !clearsMessage {
+		if _, clearsMessage := patch[cli.AttentionMsgKey]; lookup.session == owner && !clearsMessage {
 			return nil
 		}
 		patch[attentionSessionKey] = owner
@@ -392,8 +394,8 @@ func attnEndSession(d attnDaemon, kataRef, owner string) error {
 		}
 		patch := map[string]any{attentionSessionKey: "ended:" + owner}
 		if lookup.attention == attnValueOK {
-			patch[attentionKey] = attnValueNeedsHuman
-			patch[attentionMsgKey] = attnHandoffMsg
+			patch[cli.AttentionKey] = attnValueNeedsHuman
+			patch[cli.AttentionMsgKey] = attnHandoffMsg
 		}
 		switch d.setMetaIfRevision(ref, patch, lookup.revision) {
 		case attnWriteApplied:

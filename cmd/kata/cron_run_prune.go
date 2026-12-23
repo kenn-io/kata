@@ -10,6 +10,8 @@ import (
 	"time"
 
 	"github.com/spf13/cobra"
+
+	"go.kenn.io/kata/internal/cli"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/textsafe"
 	"go.kenn.io/kata/internal/timeparse"
@@ -61,7 +63,7 @@ Counts describe this batch. Preview each batch before deleting it.`,
 					return err
 				}
 			}
-			a, err := dialDaemon(cmd.Context())
+			a, err := cli.DialDaemon(cmd.Context())
 			if err != nil {
 				return err
 			}
@@ -71,18 +73,18 @@ Counts describe this batch. Preview each batch before deleting it.`,
 			}
 			if force {
 				expected := "PRUNE " + project.Name + " cron runs"
-				confirm, err = resolveConfirm(cmd, confirm, expected, "Type "+expected+" to remove run evidence: ")
+				confirm, err = cli.ResolveConfirm(cmd, confirm, expected, "Type "+expected+" to remove run evidence: ")
 				if err != nil {
 					return err
 				}
 			}
-			actor, _ := resolveActor(cmd.Context(), flags.As, nil)
+			actor, _ := cli.ResolveActor(cmd.Context(), cli.Flags.As, nil)
 			// Pruning can run for up to 30 seconds.
-			httpClient, err := longRunningClientForResolved(cmd.Context(), a.resolved)
+			httpClient, err := cli.LongRunningClientForResolved(cmd.Context(), a.Resolved)
 			if err != nil {
 				return err
 			}
-			client, err := kataclient.NewWithHTTPClient(a.baseURL, httpClient)
+			client, err := kataclient.NewWithHTTPClient(a.BaseURL, httpClient)
 			if err != nil {
 				return err
 			}
@@ -95,15 +97,15 @@ Counts describe this batch. Preview each batch before deleting it.`,
 					Before:      time.Now().Add(-age).UTC(),
 					Keep:        &keep,
 					Limit:       &limit,
-					JobUID:      optionalString(job),
-					WorkflowUID: optionalString(workflow),
+					JobUID:      cli.OptionalString(job),
+					WorkflowUID: cli.OptionalString(workflow),
 					DryRun:      &dryRun,
 				},
 			})
 			if response == nil {
-				return externalCLITransportError(response, err)
+				return cli.ExternalCLITransportError(response, err)
 			}
-			raw, err := cronCLIResponse(response.StatusCode, response.Body, err)
+			raw, err := cli.CronCLIResponse(response.StatusCode, response.Body, err)
 			if err != nil {
 				return err
 			}
@@ -111,10 +113,10 @@ Counts describe this batch. Preview each batch before deleting it.`,
 			if err := json.Unmarshal(raw, &result); err != nil {
 				return err
 			}
-			if currentOutputMode() == outputJSON || currentOutputMode() == outputAgent {
-				return emitJSON(cmd.OutOrStdout(), result)
+			if cli.CurrentOutputMode() == cli.OutputJSON || cli.CurrentOutputMode() == cli.OutputAgent {
+				return cli.EmitJSON(cmd.OutOrStdout(), result)
 			}
-			if flags.Quiet {
+			if cli.Flags.Quiet {
 				return nil
 			}
 			return renderCronRunPrune(cmd.OutOrStdout(), result)

@@ -10,6 +10,8 @@ import (
 	"strings"
 
 	"github.com/spf13/cobra"
+
+	"go.kenn.io/kata/internal/cli"
 	"go.kenn.io/kata/internal/db"
 	kataclient "go.kenn.io/kata/pkg/client"
 	"go.kenn.io/kata/pkg/client/generated"
@@ -61,9 +63,9 @@ func runAttentionHook(cmd *cobra.Command, mode string) {
 	// Claude Code exposes the workspace it launched from even when hook cwd
 	// differs. Prefer it as the normal project-resolution anchor when present.
 	if projectDir := strings.TrimSpace(os.Getenv("CLAUDE_PROJECT_DIR")); projectDir != "" {
-		previous := flags.Workspace
-		flags.Workspace = projectDir
-		defer func() { flags.Workspace = previous }()
+		previous := cli.Flags.Workspace
+		cli.Flags.Workspace = projectDir
+		defer func() { cli.Flags.Workspace = previous }()
 	}
 
 	d := &liveAttnDaemon{cmd: cmd}
@@ -131,9 +133,9 @@ func attnStart(d attnDaemon, kataRef string) {
 }
 
 func attnStartPatch(lookup attnLookup) map[string]any {
-	patch := map[string]any{attentionKey: attnValueOK}
+	patch := map[string]any{cli.AttentionKey: attnValueOK}
 	if lookup.message == db.ExpiredAssignmentMessage {
-		patch[attentionMsgKey] = nil
+		patch[cli.AttentionMsgKey] = nil
 	}
 	return patch
 }
@@ -152,8 +154,8 @@ func attnEnd(d attnDaemon, kataRef string) {
 			return
 		}
 		if d.setMetaIfRevision(ref, map[string]any{
-			attentionKey:    attnValueNeedsHuman,
-			attentionMsgKey: attnHandoffMsg,
+			cli.AttentionKey:    attnValueNeedsHuman,
+			cli.AttentionMsgKey: attnHandoffMsg,
 		}, lookup.revision) != attnWriteConflict {
 			return
 		}
@@ -167,11 +169,11 @@ type liveAttnDaemon struct {
 }
 
 func (l *liveAttnDaemon) lookup(ref string) attnLookup {
-	ctx, baseURL, pid, resolved, err := resolveIssueRefForCommand(l.cmd, ref)
+	ctx, baseURL, pid, resolved, err := cli.ResolveIssueRefForCommand(l.cmd, ref)
 	if err != nil {
 		return attnLookup{kind: lookupTransient}
 	}
-	client, err := httpClientFor(ctx, baseURL)
+	client, err := cli.HTTPClientFor(ctx, baseURL)
 	if err != nil {
 		return attnLookup{kind: lookupTransient}
 	}
@@ -192,7 +194,7 @@ func (l *liveAttnDaemon) lookup(ref string) attnLookup {
 	if status >= http.StatusBadRequest || callErr != nil {
 		return attnLookup{kind: lookupTransient}
 	}
-	var response metaShowResponse
+	var response cli.MetaShowResponse
 	if err := json.Unmarshal(body, &response); err != nil {
 		return attnLookup{kind: lookupTransient}
 	}
@@ -204,23 +206,23 @@ func (l *liveAttnDaemon) lookup(ref string) attnLookup {
 	}
 	return attnLookup{
 		kind:      lookupOpen,
-		attention: decodeJSONString(response.Issue.Metadata[attentionKey]),
-		message:   decodeJSONString(response.Issue.Metadata[attentionMsgKey]),
-		session:   decodeJSONString(response.Issue.Metadata[attentionSessionKey]),
+		attention: cli.DecodeJSONString(response.Issue.Metadata[cli.AttentionKey]),
+		message:   cli.DecodeJSONString(response.Issue.Metadata[cli.AttentionMsgKey]),
+		session:   cli.DecodeJSONString(response.Issue.Metadata[attentionSessionKey]),
 		revision:  response.Issue.Revision,
 	}
 }
 
 func (l *liveAttnDaemon) setMetaIfRevision(ref string, patch map[string]any, revision int64) attnWriteResult {
-	ctx, baseURL, pid, resolved, err := resolveIssueRefForCommand(l.cmd, ref)
+	ctx, baseURL, pid, resolved, err := cli.ResolveIssueRefForCommand(l.cmd, ref)
 	if err != nil {
 		return attnWriteFailed
 	}
-	client, err := httpClientFor(ctx, baseURL)
+	client, err := cli.HTTPClientFor(ctx, baseURL)
 	if err != nil {
 		return attnWriteFailed
 	}
-	actor, _ := resolveActor(ctx, flags.As, nil)
+	actor, _ := cli.ResolveActor(ctx, cli.Flags.As, nil)
 	rawPatch := make(map[string]any, len(patch))
 	for key, value := range patch {
 		valueJSON, err := json.Marshal(value)

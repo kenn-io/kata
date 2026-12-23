@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bufio"
 	"bytes"
 	"context"
 	"crypto/rand"
@@ -18,8 +17,10 @@ import (
 	"time"
 
 	"github.com/spf13/cobra"
+
 	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/authorname"
+	"go.kenn.io/kata/internal/cli"
 	clientpkg "go.kenn.io/kata/internal/client"
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/db"
@@ -66,26 +67,26 @@ func federationIdentityCmd() *cobra.Command {
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			ctx := cmd.Context()
-			a, err := dialDaemon(ctx)
+			a, err := cli.DialDaemon(ctx)
 			if err != nil {
 				return err
 			}
-			apiClient, err := kataclient.NewWithHTTPClient(a.baseURL, a.client)
+			apiClient, err := kataclient.NewWithHTTPClient(a.BaseURL, a.Client)
 			if err != nil {
 				return err
 			}
-			callResp, callErr := apiClient.InstanceWithResponse(a.ctx)
-			if err := externalCLITransportError(callResp, callErr); err != nil {
+			callResp, callErr := apiClient.InstanceWithResponse(a.Ctx)
+			if err := cli.ExternalCLITransportError(callResp, callErr); err != nil {
 				return err
 			}
-			if err := externalCLIResponseError(callResp.StatusCode, callResp.Body, callErr); err != nil {
+			if err := cli.ExternalCLIResponseError(callResp.StatusCode, callResp.Body, callErr); err != nil {
 				return err
 			}
-			bs, emitted, err := emitPassthrough(cmd, callResp.Body)
+			bs, emitted, err := cli.EmitPassthrough(cmd, callResp.Body)
 			if err != nil || emitted {
 				return err
 			}
-			mode := currentOutputMode()
+			mode := cli.CurrentOutputMode()
 			var body struct {
 				InstanceUID   string `json:"instance_uid"`
 				Version       string `json:"version"`
@@ -94,11 +95,11 @@ func federationIdentityCmd() *cobra.Command {
 			if err := json.Unmarshal(bs, &body); err != nil {
 				return err
 			}
-			if mode == outputAgent {
-				return writeAgentKVRow(cmd.OutOrStdout(),
-					agentRowField("instance_uid", body.InstanceUID),
-					agentRowField("version", body.Version),
-					agentRowField("schema_version", strconv.FormatInt(body.SchemaVersion, 10)),
+			if mode == cli.OutputAgent {
+				return cli.WriteAgentKVRow(cmd.OutOrStdout(),
+					cli.AgentRowField("instance_uid", body.InstanceUID),
+					cli.AgentRowField("version", body.Version),
+					cli.AgentRowField("schema_version", strconv.FormatInt(body.SchemaVersion, 10)),
 				)
 			}
 			_, err = fmt.Fprintf(cmd.OutOrStdout(), "instance: %s\n", textsafe.Line(body.InstanceUID))
@@ -114,7 +115,7 @@ func federationEnableCmd() *cobra.Command {
 		Args:  cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			ctx := cmd.Context()
-			a, err := dialDaemon(ctx)
+			a, err := cli.DialDaemon(ctx)
 			if err != nil {
 				return err
 			}
@@ -122,10 +123,10 @@ func federationEnableCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			actor, _ := resolveActor(ctx, flags.As, nil)
+			actor, _ := cli.ResolveActor(ctx, cli.Flags.As, nil)
 			// Enabling federation snapshots the project baseline and reconciles
 			// group links, which can outlast the default CLI request budget.
-			a.client, err = longRunningClientForResolved(ctx, a.resolved)
+			a.Client, err = cli.LongRunningClientForResolved(ctx, a.Resolved)
 			if err != nil {
 				return err
 			}
@@ -155,17 +156,17 @@ func federationEnrollCmd() *cobra.Command {
 		Args:  cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if strings.TrimSpace(spokeInstance) == "" {
-				return &cliError{Message: "--spoke-instance is required", Kind: kindValidation, ExitCode: ExitValidation}
+				return &cli.Error{Message: "--spoke-instance is required", Kind: cli.KindValidation, ExitCode: cli.ExitValidation}
 			}
 			var requestedSpokeName *string
 			if cmd.Flags().Changed("spoke-name") {
 				requestedSpokeName = &spokeName
 				if err := db.ValidateFederationSpokeName(spokeInstance, spokeName); err != nil {
-					return &cliError{Message: err.Error(), Kind: kindValidation, ExitCode: ExitValidation}
+					return &cli.Error{Message: err.Error(), Kind: cli.KindValidation, ExitCode: cli.ExitValidation}
 				}
 			}
 			if strings.TrimSpace(hubURL) == "" {
-				return &cliError{Message: "--hub-url is required", Kind: kindValidation, ExitCode: ExitValidation}
+				return &cli.Error{Message: "--hub-url is required", Kind: cli.KindValidation, ExitCode: cli.ExitValidation}
 			}
 			internalCaps, externalCaps, err := normalizeFederationCapabilities(capabilities)
 			if err != nil {
@@ -173,7 +174,7 @@ func federationEnrollCmd() *cobra.Command {
 			}
 			pushCapable := federationCapabilitiesContain(internalCaps, "push")
 			if adoptExistingFlag && !pushCapable {
-				return &cliError{Message: "--adopt-existing requires push capability", Kind: kindValidation, ExitCode: ExitValidation}
+				return &cli.Error{Message: "--adopt-existing requires push capability", Kind: cli.KindValidation, ExitCode: cli.ExitValidation}
 			}
 			if err := validateFederationJoinCapabilities(internalCaps, pushCapable); err != nil {
 				return err
@@ -190,10 +191,10 @@ func federationEnrollCmd() *cobra.Command {
 				return federationEnrollHTTPClientError(err)
 			}
 			allowInsecure = effectiveAllowInsecure
-			hub := hubAPI(ctx, hubBaseURL, hubClient)
+			hub := cli.HubAPI(ctx, hubBaseURL, hubClient)
 			requestActor := strings.TrimSpace(actor)
 			if requestActor == "" {
-				requestActor, _ = resolveActor(ctx, flags.As, nil)
+				requestActor, _ = cli.ResolveActor(ctx, cli.Flags.As, nil)
 			}
 			project, err := resolveFederationProject(nil, hub, args, true, requestActor)
 			if err != nil {
@@ -217,15 +218,15 @@ func federationEnrollCmd() *cobra.Command {
 					adoptExisting = spokeUID == "" || spokeUID != metadata.ProjectUID
 				}
 			}
-			apiClient, err := kataclient.NewWithHTTPClient(hub.baseURL, hub.client)
+			apiClient, err := kataclient.NewWithHTTPClient(hub.BaseURL, hub.Client)
 			if err != nil {
 				return err
 			}
-			callResp, callErr := apiClient.CreateFederationEnrollmentWithResponse(hub.ctx, &generated.CreateFederationEnrollmentRequestOptions{Body: &generated.CreateFederationEnrollmentBody{SpokeInstanceUID: spokeInstance, SpokeName: requestedSpokeName, ProjectID: project.ID, Capabilities: internalCaps, Token: &token, Actor: &requestActor, AllowAdoptionSnapshotAuthors: &adoptExisting}})
-			if err := externalCLITransportError(callResp, callErr); err != nil {
+			callResp, callErr := apiClient.CreateFederationEnrollmentWithResponse(hub.Ctx, &generated.CreateFederationEnrollmentRequestOptions{Body: &generated.CreateFederationEnrollmentBody{SpokeInstanceUID: spokeInstance, SpokeName: requestedSpokeName, ProjectID: project.ID, Capabilities: internalCaps, Token: &token, Actor: &requestActor, AllowAdoptionSnapshotAuthors: &adoptExisting}})
+			if err := cli.ExternalCLITransportError(callResp, callErr); err != nil {
 				return federationEnrollHTTPClientError(err)
 			}
-			if err := externalCLIResponseError(callResp.StatusCode, callResp.Body, callErr); err != nil {
+			if err := cli.ExternalCLIResponseError(callResp.StatusCode, callResp.Body, callErr); err != nil {
 				return federationEnrollHTTPClientError(err)
 			}
 			bs := callResp.Body
@@ -276,7 +277,7 @@ func federationEnrollHTTPClientPolicy(ctx context.Context, hubBaseURL string, al
 		return nil, false, err
 	}
 	in := hubAuthInputs{hubURL: hubBaseURL, hubTokenEnv: hubTokenEnv, allowInsecure: allowInsecure}
-	if selected := catalogByName(cat, flags.Daemon); selected != nil {
+	if selected := catalogByName(cat, cli.Flags.Daemon); selected != nil {
 		// --daemon selects the spoke; reuse its credential only for the same hub endpoint.
 		selectedBaseURL, selectedErr := canonicalHubBaseURL(selected.URL)
 		targetBaseURL, hubErr := canonicalHubBaseURL(hubBaseURL)
@@ -307,7 +308,7 @@ func federationEnrollHTTPClientError(err error) error {
 	if err == nil {
 		return nil
 	}
-	if cli, ok := errors.AsType[*cliError](err); ok && cli.HTTPStatus == http.StatusUnauthorized {
+	if cli, ok := errors.AsType[*cli.Error](err); ok && cli.HTTPStatus == http.StatusUnauthorized {
 		hint := *cli
 		hint.Message += "; pass --hub-token-env or configure a daemon catalog entry matching --hub-url; KATA_AUTH_TOKEN is for the selected daemon and is not sent to the hub"
 		return &hint
@@ -327,9 +328,9 @@ func federationSpokeProjectExists(ctx context.Context, projectName, spokeInstanc
 // instance matches spokeInstance) has a project named projectName, returning
 // that project's UID. The UID is "" when the daemon's list payload predates
 // uid, in which case callers should fall back to the adoption default. This
-// probe deliberately keeps its spoke-specific client instead of dialDaemon:
+// probe deliberately keeps its spoke-specific client instead of DialDaemon:
 // during federation enroll, spoke and hub credentials are resolved separately.
-// Requests still use daemonAPI once that client is built.
+// Requests still use DaemonAPI once that client is built.
 func federationSpokeProjectUID(ctx context.Context, projectName, spokeInstance string) (string, bool, error) {
 	explicitDaemon, err := federationSpokeProbeExplicit(ctx)
 	if err != nil {
@@ -349,7 +350,7 @@ func federationSpokeProjectUID(ctx context.Context, projectName, spokeInstance s
 		}
 		return "", false, nil
 	}
-	a := daemonAPI{ctx: ctx, baseURL: spokeURL, client: spokeClient}
+	a := cli.DaemonAPI{Ctx: ctx, BaseURL: spokeURL, Client: spokeClient}
 	if strings.TrimSpace(spokeInstance) != "" {
 		uid, err := federationSpokeInstanceUID(a)
 		if err != nil || uid != strings.TrimSpace(spokeInstance) {
@@ -370,7 +371,7 @@ func federationSpokeProjectUID(ctx context.Context, projectName, spokeInstance s
 }
 
 func federationSpokeProbeExplicit(ctx context.Context) (bool, error) {
-	selection, err := clientpkg.InspectSelection(ctx, workspaceStartForRemote(), flags.Daemon)
+	selection, err := clientpkg.InspectSelection(ctx, cli.WorkspaceStartForRemote(), cli.Flags.Daemon)
 	if err != nil {
 		return false, err
 	}
@@ -396,7 +397,7 @@ func federationSpokeProbePreflight(ctx context.Context, spokeInstance string) er
 	if strings.TrimSpace(spokeInstance) == "" {
 		return nil
 	}
-	a := daemonAPI{ctx: ctx, baseURL: spokeURL, client: spokeClient}
+	a := cli.DaemonAPI{Ctx: ctx, BaseURL: spokeURL, Client: spokeClient}
 	_, err = federationSpokeInstanceUID(a)
 	return err
 }
@@ -405,7 +406,7 @@ func federationSpokeProbePreflight(ctx context.Context, spokeInstance string) er
 // belong to the hub. Only selected profiles and catalog credentials belong to
 // the spoke; environment/workspace URL selections deliberately remain anonymous.
 func ensureSpokeDaemonContext(ctx context.Context) (context.Context, string, error) {
-	resolved, err := ensureDaemonResolved(ctx)
+	resolved, err := cli.EnsureDaemonResolved(ctx)
 	if err != nil {
 		return ctx, "", err
 	}
@@ -416,7 +417,7 @@ func ensureSpokeDaemonContext(ctx context.Context) (context.Context, string, err
 		}
 		resolved = resolved.WithTargetAuth(auth)
 	}
-	ctx = context.WithValue(ctx, resolvedDaemonContextKey{}, resolved)
+	ctx = context.WithValue(ctx, cli.ResolvedDaemonContextKey{}, resolved)
 	return ctx, resolved.BaseURL, nil
 }
 
@@ -472,15 +473,15 @@ func federationSpokeHTTPClient(ctx context.Context, spokeURL string) (*http.Clie
 	if err != nil {
 		return nil, err
 	}
-	return retryingDaemonHTTPClient(spokeURL, hc, false)
+	return cli.RetryingDaemonHTTPClient(spokeURL, hc, false)
 }
 
 func federationSpokeHTTPClientForTarget(ctx context.Context, spokeURL string) (*http.Client, error) {
-	if resolved, ok := ctx.Value(resolvedDaemonContextKey{}).(clientpkg.ResolvedDaemon); ok && resolved.BaseURL == spokeURL {
-		return clientpkg.NewHTTPClientForResolved(ctx, resolved, clientpkg.Opts{Timeout: envHTTPTimeout(defaultHTTPTimeout)})
+	if resolved, ok := ctx.Value(cli.ResolvedDaemonContextKey{}).(clientpkg.ResolvedDaemon); ok && resolved.BaseURL == spokeURL {
+		return clientpkg.NewHTTPClientForResolved(ctx, resolved, clientpkg.Opts{Timeout: cli.EnvHTTPTimeout(cli.DefaultHTTPTimeout)})
 	}
-	opts := clientpkg.Opts{Timeout: envHTTPTimeout(defaultHTTPTimeout)}
-	if strings.TrimSpace(flags.Daemon) == "" {
+	opts := clientpkg.Opts{Timeout: cli.EnvHTTPTimeout(cli.DefaultHTTPTimeout)}
+	if strings.TrimSpace(cli.Flags.Daemon) == "" {
 		auth, err := federationImplicitSpokeTargetAuth(ctx, spokeURL)
 		if err != nil {
 			return nil, err
@@ -491,7 +492,7 @@ func federationSpokeHTTPClientForTarget(ctx context.Context, spokeURL string) (*
 	if err != nil {
 		return nil, err
 	}
-	entry := catalogByName(cfg, flags.Daemon)
+	entry := catalogByName(cfg, cli.Flags.Daemon)
 	if entry == nil {
 		return clientpkg.NewHTTPClientForTarget(ctx, spokeURL, clientpkg.TargetAuth{}, opts)
 	}
@@ -517,7 +518,7 @@ func federationSpokeHTTPClientForTarget(ctx context.Context, spokeURL string) (*
 }
 
 func federationImplicitSpokeTargetAuth(ctx context.Context, spokeURL string) (clientpkg.TargetAuth, error) {
-	workspaceStart := workspaceStartForRemote()
+	workspaceStart := cli.WorkspaceStartForRemote()
 	targetAuth := clientpkg.TargetAuth{
 		TrustPrivateNetwork: config.ResolvedBearerTrustPrivateNetwork(),
 	}
@@ -575,19 +576,19 @@ func federationImplicitSpokeTargetAuth(ctx context.Context, spokeURL string) (cl
 	return targetAuth, nil
 }
 
-func federationSpokeInstanceUID(a daemonAPI) (string, error) {
+func federationSpokeInstanceUID(a cli.DaemonAPI) (string, error) {
 	var body struct {
 		InstanceUID string `json:"instance_uid"`
 	}
-	apiClient, err := kataclient.NewWithHTTPClient(a.baseURL, a.client)
+	apiClient, err := kataclient.NewWithHTTPClient(a.BaseURL, a.Client)
 	if err != nil {
 		return "", err
 	}
-	callResp, callErr := apiClient.InstanceWithResponse(a.ctx)
+	callResp, callErr := apiClient.InstanceWithResponse(a.Ctx)
 	if callResp == nil {
-		return "", externalCLITransportError(callResp, callErr)
+		return "", cli.ExternalCLITransportError(callResp, callErr)
 	}
-	if err := externalCLIResponseError(callResp.StatusCode, callResp.Body, callErr); err != nil {
+	if err := cli.ExternalCLIResponseError(callResp.StatusCode, callResp.Body, callErr); err != nil {
 		return "", err
 	}
 	if err := json.Unmarshal(callResp.Body, &body); err != nil {
@@ -596,7 +597,7 @@ func federationSpokeInstanceUID(a daemonAPI) (string, error) {
 	return strings.TrimSpace(body.InstanceUID), nil
 }
 
-func federationSpokeProjectNameExists(a daemonAPI, projectName string) (string, bool, error) {
+func federationSpokeProjectNameExists(a cli.DaemonAPI, projectName string) (string, bool, error) {
 	projectName = strings.TrimSpace(projectName)
 	if projectName == "" {
 		return "", false, nil
@@ -607,15 +608,15 @@ func federationSpokeProjectNameExists(a daemonAPI, projectName string) (string, 
 			UID  string `json:"uid"`
 		} `json:"projects"`
 	}
-	apiClient, err := kataclient.NewWithHTTPClient(a.baseURL, a.client)
+	apiClient, err := kataclient.NewWithHTTPClient(a.BaseURL, a.Client)
 	if err != nil {
 		return "", false, err
 	}
-	callResp, callErr := apiClient.ListProjectsWithResponse(a.ctx, &generated.ListProjectsRequestOptions{})
+	callResp, callErr := apiClient.ListProjectsWithResponse(a.Ctx, &generated.ListProjectsRequestOptions{})
 	if callResp == nil {
-		return "", false, externalCLITransportError(callResp, callErr)
+		return "", false, cli.ExternalCLITransportError(callResp, callErr)
 	}
-	if err := externalCLIResponseError(callResp.StatusCode, callResp.Body, callErr); err != nil {
+	if err := cli.ExternalCLIResponseError(callResp.StatusCode, callResp.Body, callErr); err != nil {
 		return "", false, err
 	}
 	if err := json.Unmarshal(callResp.Body, &body); err != nil {
@@ -640,22 +641,22 @@ func federationEnrollmentsCmd() *cobra.Command {
 		Short: "list hub federation enrollments",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			a, err := dialDaemon(cmd.Context())
+			a, err := cli.DialDaemon(cmd.Context())
 			if err != nil {
 				return err
 			}
-			apiClient, err := kataclient.NewWithHTTPClient(a.baseURL, a.client)
+			apiClient, err := kataclient.NewWithHTTPClient(a.BaseURL, a.Client)
 			if err != nil {
 				return err
 			}
-			callResp, callErr := apiClient.ListFederationEnrollmentsWithResponse(a.ctx)
-			if err := externalCLITransportError(callResp, callErr); err != nil {
+			callResp, callErr := apiClient.ListFederationEnrollmentsWithResponse(a.Ctx)
+			if err := cli.ExternalCLITransportError(callResp, callErr); err != nil {
 				return err
 			}
-			if err := externalCLIResponseError(callResp.StatusCode, callResp.Body, callErr); err != nil {
+			if err := cli.ExternalCLIResponseError(callResp.StatusCode, callResp.Body, callErr); err != nil {
 				return err
 			}
-			bs, emitted, err := emitPassthrough(cmd, callResp.Body)
+			bs, emitted, err := cli.EmitPassthrough(cmd, callResp.Body)
 			if err != nil || emitted {
 				return err
 			}
@@ -672,58 +673,58 @@ func federationSpokeNameCmd() *cobra.Command {
 		Args: cobra.RangeArgs(1, 2),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if clearName && len(args) != 1 {
-				return &cliError{Message: "--clear does not take a name", Kind: kindValidation, ExitCode: ExitValidation}
+				return &cli.Error{Message: "--clear does not take a name", Kind: cli.KindValidation, ExitCode: cli.ExitValidation}
 			}
 			if !clearName && len(args) != 2 {
-				return &cliError{Message: "provide a name or --clear", Kind: kindValidation, ExitCode: ExitValidation}
+				return &cli.Error{Message: "provide a name or --clear", Kind: cli.KindValidation, ExitCode: cli.ExitValidation}
 			}
 			name := ""
 			if !clearName {
 				name = args[1]
 			}
 			if !katauid.Valid(args[0]) {
-				return &cliError{Message: "spoke-instance-uid must be a valid instance UID", Kind: kindValidation, ExitCode: ExitValidation}
+				return &cli.Error{Message: "spoke-instance-uid must be a valid instance UID", Kind: cli.KindValidation, ExitCode: cli.ExitValidation}
 			}
 			if !clearName {
 				if err := db.ValidateFederationSpokeName(args[0], name); err != nil {
-					return &cliError{Message: err.Error(), Kind: kindValidation, ExitCode: ExitValidation}
+					return &cli.Error{Message: err.Error(), Kind: cli.KindValidation, ExitCode: cli.ExitValidation}
 				}
 			}
-			a, err := dialDaemon(cmd.Context())
+			a, err := cli.DialDaemon(cmd.Context())
 			if err != nil {
 				return err
 			}
-			apiClient, err := kataclient.NewWithHTTPClient(a.baseURL, a.client)
+			apiClient, err := kataclient.NewWithHTTPClient(a.BaseURL, a.Client)
 			if err != nil {
 				return err
 			}
 			var body []byte
 			if clearName {
-				resp, callErr := apiClient.ClearFederationSpokeNameWithResponse(a.ctx, &generated.ClearFederationSpokeNameRequestOptions{PathParams: &generated.ClearFederationSpokeNamePath{SpokeInstanceUID: args[0]}})
-				if err := externalCLITransportError(resp, callErr); err != nil {
+				resp, callErr := apiClient.ClearFederationSpokeNameWithResponse(a.Ctx, &generated.ClearFederationSpokeNameRequestOptions{PathParams: &generated.ClearFederationSpokeNamePath{SpokeInstanceUID: args[0]}})
+				if err := cli.ExternalCLITransportError(resp, callErr); err != nil {
 					return err
 				}
 				body = resp.Body
-				err = externalCLIResponseError(resp.StatusCode, body, callErr)
+				err = cli.ExternalCLIResponseError(resp.StatusCode, body, callErr)
 			} else {
-				resp, callErr := apiClient.SetFederationSpokeNameWithResponse(a.ctx, &generated.SetFederationSpokeNameRequestOptions{PathParams: &generated.SetFederationSpokeNamePath{SpokeInstanceUID: args[0]}, Body: &generated.SetFederationSpokeNameBody{Name: name}})
-				if err := externalCLITransportError(resp, callErr); err != nil {
+				resp, callErr := apiClient.SetFederationSpokeNameWithResponse(a.Ctx, &generated.SetFederationSpokeNameRequestOptions{PathParams: &generated.SetFederationSpokeNamePath{SpokeInstanceUID: args[0]}, Body: &generated.SetFederationSpokeNameBody{Name: name}})
+				if err := cli.ExternalCLITransportError(resp, callErr); err != nil {
 					return err
 				}
 				body = resp.Body
-				err = externalCLIResponseError(resp.StatusCode, body, callErr)
+				err = cli.ExternalCLIResponseError(resp.StatusCode, body, callErr)
 			}
 			if err != nil {
 				return err
 			}
-			_, emitted, err := emitPassthrough(cmd, body)
+			_, emitted, err := cli.EmitPassthrough(cmd, body)
 			if err != nil || emitted {
 				return err
 			}
-			if currentOutputMode() == outputAgent {
-				return writeAgentKVRow(cmd.OutOrStdout(), agentRowField("spoke_instance", args[0]), agentRowField("spoke_name", name))
+			if cli.CurrentOutputMode() == cli.OutputAgent {
+				return cli.WriteAgentKVRow(cmd.OutOrStdout(), cli.AgentRowField("spoke_instance", args[0]), cli.AgentRowField("spoke_name", name))
 			}
-			if flags.Quiet {
+			if cli.Flags.Quiet {
 				return nil
 			}
 			if clearName {
@@ -746,24 +747,24 @@ func federationRevokeCmd() *cobra.Command {
 		RunE: func(cmd *cobra.Command, args []string) error {
 			id, err := strconv.ParseInt(args[0], 10, 64)
 			if err != nil || id <= 0 {
-				return &cliError{Message: "enrollment-id must be a positive integer", Kind: kindValidation, ExitCode: ExitValidation}
+				return &cli.Error{Message: "enrollment-id must be a positive integer", Kind: cli.KindValidation, ExitCode: cli.ExitValidation}
 			}
-			a, err := dialDaemon(cmd.Context())
+			a, err := cli.DialDaemon(cmd.Context())
 			if err != nil {
 				return err
 			}
-			apiClient, err := kataclient.NewWithHTTPClient(a.baseURL, a.client)
+			apiClient, err := kataclient.NewWithHTTPClient(a.BaseURL, a.Client)
 			if err != nil {
 				return err
 			}
-			callResp, callErr := apiClient.RevokeFederationEnrollmentWithResponse(a.ctx, &generated.RevokeFederationEnrollmentRequestOptions{PathParams: &generated.RevokeFederationEnrollmentPath{EnrollmentID: id}})
-			if err := externalCLITransportError(callResp, callErr); err != nil {
+			callResp, callErr := apiClient.RevokeFederationEnrollmentWithResponse(a.Ctx, &generated.RevokeFederationEnrollmentRequestOptions{PathParams: &generated.RevokeFederationEnrollmentPath{EnrollmentID: id}})
+			if err := cli.ExternalCLITransportError(callResp, callErr); err != nil {
 				return err
 			}
-			if err := externalCLIResponseError(callResp.StatusCode, callResp.Body, callErr); err != nil {
+			if err := cli.ExternalCLIResponseError(callResp.StatusCode, callResp.Body, callErr); err != nil {
 				return err
 			}
-			bs, emitted, err := emitPassthrough(cmd, callResp.Body)
+			bs, emitted, err := cli.EmitPassthrough(cmd, callResp.Body)
 			if err != nil || emitted {
 				return err
 			}
@@ -781,30 +782,30 @@ func federationJoinCmd() *cobra.Command {
 		Long:  "Join a hub project as a spoke.\n\n--project <name> is the local project name to bind on this spoke.\nRun the complete join command returned by federation enroll on the spoke.",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			projectName := strings.TrimSpace(flags.Project)
+			projectName := strings.TrimSpace(cli.Flags.Project)
 			if projectName == "" {
-				return &cliError{Message: "--project <local project name> is required to bind the hub project on this spoke", Kind: kindValidation, ExitCode: ExitValidation}
+				return &cli.Error{Message: "--project <local project name> is required to bind the hub project on this spoke", Kind: cli.KindValidation, ExitCode: cli.ExitValidation}
 			}
 			bundle.ProjectName = projectName
 			if bundle.HubURL == "" || bundle.HubProjectID <= 0 || bundle.Token == "" {
-				return &cliError{
+				return &cli.Error{
 					Message:  "--hub-url, --hub-project-id, --token, and --project are required",
-					Kind:     kindValidation,
-					ExitCode: ExitValidation,
+					Kind:     cli.KindValidation,
+					ExitCode: cli.ExitValidation,
 				}
 			}
 			if strings.TrimSpace(bundle.Actor) == "" {
-				return &cliError{Message: "--actor is required", Kind: kindValidation, ExitCode: ExitValidation}
+				return &cli.Error{Message: "--actor is required", Kind: cli.KindValidation, ExitCode: cli.ExitValidation}
 			}
 			internalCaps, _, err := normalizeFederationCapabilities(bundle.DisplayCapabilities)
 			if err != nil {
 				return err
 			}
 			if bundle.AdoptExisting && !bundle.PushEnabled {
-				return &cliError{
+				return &cli.Error{
 					Message:  "--adopt-existing requires --push",
-					Kind:     kindValidation,
-					ExitCode: ExitValidation,
+					Kind:     cli.KindValidation,
+					ExitCode: cli.ExitValidation,
 				}
 			}
 			if err := validateFederationJoinCapabilities(internalCaps, bundle.PushEnabled); err != nil {
@@ -820,23 +821,23 @@ func federationJoinCmd() *cobra.Command {
 				return err
 			}
 			if bundle.HubProjectUID == "" || bundle.ReplayHorizonEventID <= 0 {
-				return &cliError{
+				return &cli.Error{
 					Message:  "hub metadata did not include hub_project_uid and replay_horizon_event_id",
-					Kind:     kindValidation,
-					ExitCode: ExitValidation,
+					Kind:     cli.KindValidation,
+					ExitCode: cli.ExitValidation,
 				}
 			}
 			// Joining (especially with --adopt-existing) can snapshot an entire
 			// project and reconcile group links; use the long-running client so
 			// the default CLI timeout does not cancel an in-flight adoption.
-			a, err := dialResolved(ctx, longRunningClientForResolved)
+			a, err := cli.DialResolved(ctx, cli.LongRunningClientForResolved)
 			if err != nil {
 				return err
 			}
-			if err := clientpkg.ConfigureOriginPinnedRedirects(a.client, a.baseURL); err != nil {
+			if err := clientpkg.ConfigureOriginPinnedRedirects(a.Client, a.BaseURL); err != nil {
 				return err
 			}
-			apiClient, err := kataclient.NewWithHTTPClient(a.baseURL, a.client)
+			apiClient, err := kataclient.NewWithHTTPClient(a.BaseURL, a.Client)
 			if err != nil {
 				return err
 			}
@@ -846,18 +847,18 @@ func federationJoinCmd() *cobra.Command {
 				signingKeyFile = &bundle.Signing.KeyFile
 				signingKeyEnv = &bundle.Signing.KeyEnv
 			}
-			callResp, callErr := apiClient.CreateFederationReplicaWithResponse(a.ctx, &generated.CreateFederationReplicaRequestOptions{Body: &generated.CreateFederationReplicaBody{HubURL: strings.TrimRight(bundle.HubURL, "/"), HubProjectID: bundle.HubProjectID, HubProjectUID: bundle.HubProjectUID, ProjectName: bundle.ProjectName, ReplayHorizonEventID: bundle.ReplayHorizonEventID, BaselineThroughEventID: &bundle.BaselineThroughEventID, Token: &bundle.Token, Capabilities: &internalCaps, Actor: new(strings.TrimSpace(bundle.Actor)), AllowInsecure: &bundle.AllowInsecure, PushEnabled: &bundle.PushEnabled, AdoptExisting: &bundle.AdoptExisting, SigningKeyID: signingKeyID, SigningKeyFile: signingKeyFile, SigningKeyEnv: signingKeyEnv}})
-			if err := externalCLITransportError(callResp, callErr); err != nil {
+			callResp, callErr := apiClient.CreateFederationReplicaWithResponse(a.Ctx, &generated.CreateFederationReplicaRequestOptions{Body: &generated.CreateFederationReplicaBody{HubURL: strings.TrimRight(bundle.HubURL, "/"), HubProjectID: bundle.HubProjectID, HubProjectUID: bundle.HubProjectUID, ProjectName: bundle.ProjectName, ReplayHorizonEventID: bundle.ReplayHorizonEventID, BaselineThroughEventID: &bundle.BaselineThroughEventID, Token: &bundle.Token, Capabilities: &internalCaps, Actor: new(strings.TrimSpace(bundle.Actor)), AllowInsecure: &bundle.AllowInsecure, PushEnabled: &bundle.PushEnabled, AdoptExisting: &bundle.AdoptExisting, SigningKeyID: signingKeyID, SigningKeyFile: signingKeyFile, SigningKeyEnv: signingKeyEnv}})
+			if err := cli.ExternalCLITransportError(callResp, callErr); err != nil {
 				return err
 			}
-			if err := externalCLIResponseError(callResp.StatusCode, callResp.Body, callErr); err != nil {
+			if err := cli.ExternalCLIResponseError(callResp.StatusCode, callResp.Body, callErr); err != nil {
 				return err
 			}
-			bs, emitted, err := emitPassthrough(cmd, callResp.Body)
+			bs, emitted, err := cli.EmitPassthrough(cmd, callResp.Body)
 			if err != nil || emitted {
 				return err
 			}
-			if currentOutputMode() == outputHuman && federationCapabilitiesContain(internalCaps, "push") && !bundle.PushEnabled {
+			if cli.CurrentOutputMode() == cli.OutputHuman && federationCapabilitiesContain(internalCaps, "push") && !bundle.PushEnabled {
 				_, _ = fmt.Fprintln(cmd.ErrOrStderr(), "warning: push capability is present but local push is disabled; rerun join with --push to send spoke edits to the hub")
 			}
 			return printFederationJoin(cmd, bs)
@@ -890,12 +891,12 @@ func federationJoinCmd() *cobra.Command {
 // runs the normal bound path (idempotent hub revoke + teardown). The cwd
 // workspace form keeps active-only resolution: its alias surface treats
 // archived projects as gone.
-func resolveLeaveProject(cmd *cobra.Command, a daemonAPI, args []string) (projectRef, error) {
+func resolveLeaveProject(cmd *cobra.Command, a cli.DaemonAPI, args []string) (cli.ProjectRef, error) {
 	if len(args) > 0 {
-		return resolveProjectSelectorIncludingArchived(a, args[0])
+		return cli.ResolveProjectSelectorIncludingArchived(a, args[0])
 	}
-	if projectName := strings.TrimSpace(flags.Project); projectName != "" {
-		return resolveProjectSelectorIncludingArchived(a, projectName)
+	if projectName := strings.TrimSpace(cli.Flags.Project); projectName != "" {
+		return cli.ResolveProjectSelectorIncludingArchived(a, projectName)
 	}
 	return resolveFederationProject(cmd, a, args, false, "")
 }
@@ -935,10 +936,10 @@ func federationLeaveCmd() *cobra.Command {
 		Args:  cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) (runErr error) {
 			if force && !deleteFlag {
-				return &cliError{Message: "--force requires --delete", Kind: kindValidation, ExitCode: ExitValidation}
+				return &cli.Error{Message: "--force requires --delete", Kind: cli.KindValidation, ExitCode: cli.ExitValidation}
 			}
 			ctx := cmd.Context()
-			a, err := dialDaemon(ctx)
+			a, err := cli.DialDaemon(ctx)
 			if err != nil {
 				return err
 			}
@@ -956,7 +957,7 @@ func federationLeaveCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			a.client, err = longRunningClientForResolved(ctx, a.resolved)
+			a.Client, err = cli.LongRunningClientForResolved(ctx, a.Resolved)
 			if err != nil {
 				return err
 			}
@@ -972,17 +973,17 @@ func federationLeaveCmd() *cobra.Command {
 			// bound with the hub side gone. Advisory only — the authoritative
 			// checks stay inside the daemon's transactions.
 			{
-				actor, _ := resolveActor(ctx, flags.As, nil)
+				actor, _ := cli.ResolveActor(ctx, cli.Flags.As, nil)
 				var preflight api.LeaveFederationReplicaResultBody
-				apiClient, err := kataclient.NewWithHTTPClient(a.baseURL, a.client)
+				apiClient, err := kataclient.NewWithHTTPClient(a.BaseURL, a.Client)
 				if err != nil {
 					return err
 				}
-				callResp, callErr := apiClient.LeaveFederationReplicaWithResponse(a.ctx, &generated.LeaveFederationReplicaRequestOptions{PathParams: &generated.LeaveFederationReplicaPath{ProjectID: target.projectID}, Body: &generated.LeaveFederationReplicaBody{Disposition: &disposition, Force: &force, Actor: &actor, Preflight: new(true)}})
-				if err := externalCLITransportError(callResp, callErr); err != nil {
+				callResp, callErr := apiClient.LeaveFederationReplicaWithResponse(a.Ctx, &generated.LeaveFederationReplicaRequestOptions{PathParams: &generated.LeaveFederationReplicaPath{ProjectID: target.projectID}, Body: &generated.LeaveFederationReplicaBody{Disposition: &disposition, Force: &force, Actor: &actor, Preflight: new(true)}})
+				if err := cli.ExternalCLITransportError(callResp, callErr); err != nil {
 					return err
 				}
-				if err := externalCLIResponseError(callResp.StatusCode, callResp.Body, callErr); err != nil {
+				if err := cli.ExternalCLIResponseError(callResp.StatusCode, callResp.Body, callErr); err != nil {
 					return err
 				}
 				if err := json.Unmarshal(callResp.Body, &preflight); err != nil {
@@ -1002,7 +1003,7 @@ func federationLeaveCmd() *cobra.Command {
 					target.providerManaged = preflight.PendingEnrollment.ProviderManaged
 				}
 				if target.providerManaged && localOnly {
-					return &cliError{Message: "--local-only cannot discard a provider-managed connection; use federation leave without it to retain and retry offline cleanup", Kind: kindValidation, ExitCode: ExitValidation}
+					return &cli.Error{Message: "--local-only cannot discard a provider-managed connection; use federation leave without it to retain and retry offline cleanup", Kind: cli.KindValidation, ExitCode: cli.ExitValidation}
 				}
 			}
 			// A truly standalone project has no hub contact. A standalone
@@ -1021,9 +1022,9 @@ func federationLeaveCmd() *cobra.Command {
 				return err
 			}
 			if !localOnly {
-				actor, _ := resolveActor(ctx, flags.As, nil)
+				actor, _ := cli.ResolveActor(ctx, cli.Flags.As, nil)
 				var prepared api.LeaveFederationReplicaResultBody
-				apiClient, err := kataclient.NewWithHTTPClient(a.baseURL, a.client)
+				apiClient, err := kataclient.NewWithHTTPClient(a.BaseURL, a.Client)
 				if err != nil {
 					return err
 				}
@@ -1035,11 +1036,11 @@ func federationLeaveCmd() *cobra.Command {
 				releasePrepared = func() {
 					abortFederationLeave(cmd, a, target.projectID, disposition, actor, preparationID)
 				}
-				callResp, callErr := apiClient.LeaveFederationReplicaWithResponse(a.ctx, &generated.LeaveFederationReplicaRequestOptions{PathParams: &generated.LeaveFederationReplicaPath{ProjectID: target.projectID}, Body: &generated.LeaveFederationReplicaBody{Disposition: &disposition, Force: &force, Actor: &actor, Prepare: new(true), PreparationID: &preparationID}})
-				if err := externalCLITransportError(callResp, callErr); err != nil {
+				callResp, callErr := apiClient.LeaveFederationReplicaWithResponse(a.Ctx, &generated.LeaveFederationReplicaRequestOptions{PathParams: &generated.LeaveFederationReplicaPath{ProjectID: target.projectID}, Body: &generated.LeaveFederationReplicaBody{Disposition: &disposition, Force: &force, Actor: &actor, Prepare: new(true), PreparationID: &preparationID}})
+				if err := cli.ExternalCLITransportError(callResp, callErr); err != nil {
 					return err
 				}
-				if err := externalCLIResponseError(callResp.StatusCode, callResp.Body, callErr); err != nil {
+				if err := cli.ExternalCLIResponseError(callResp.StatusCode, callResp.Body, callErr); err != nil {
 					return err
 				}
 				if err := json.Unmarshal(callResp.Body, &prepared); err != nil {
@@ -1085,22 +1086,22 @@ func federationLeaveCmd() *cobra.Command {
 					}
 				}
 			}
-			actor, _ := resolveActor(ctx, flags.As, nil)
-			apiClient, err := kataclient.NewWithHTTPClient(a.baseURL, a.client)
+			actor, _ := cli.ResolveActor(ctx, cli.Flags.As, nil)
+			apiClient, err := kataclient.NewWithHTTPClient(a.BaseURL, a.Client)
 			if err != nil {
 				return err
 			}
 			// The teardown call may archive or detach before it fails; from
 			// here only finishing the leave clears its pending state.
 			releasePrepared = nil
-			callResp, callErr := apiClient.LeaveFederationReplicaWithResponse(a.ctx, &generated.LeaveFederationReplicaRequestOptions{PathParams: &generated.LeaveFederationReplicaPath{ProjectID: target.projectID}, Body: &generated.LeaveFederationReplicaBody{Disposition: &disposition, Force: &force, Actor: &actor}})
-			if err := externalCLITransportError(callResp, callErr); err != nil {
+			callResp, callErr := apiClient.LeaveFederationReplicaWithResponse(a.Ctx, &generated.LeaveFederationReplicaRequestOptions{PathParams: &generated.LeaveFederationReplicaPath{ProjectID: target.projectID}, Body: &generated.LeaveFederationReplicaBody{Disposition: &disposition, Force: &force, Actor: &actor}})
+			if err := cli.ExternalCLITransportError(callResp, callErr); err != nil {
 				return err
 			}
-			if err := externalCLIResponseError(callResp.StatusCode, callResp.Body, callErr); err != nil {
+			if err := cli.ExternalCLIResponseError(callResp.StatusCode, callResp.Body, callErr); err != nil {
 				return err
 			}
-			bs, emitted, err := emitPassthrough(cmd, callResp.Body)
+			bs, emitted, err := cli.EmitPassthrough(cmd, callResp.Body)
 			if err != nil || emitted {
 				return err
 			}
@@ -1123,7 +1124,7 @@ func federationLeaveCmd() *cobra.Command {
 //     resume for plain leave; archive-only path for --delete).
 //   - hub binding    → hard error "not_a_spoke" (this command does not disband
 //     hubs).
-func resolveSpokeForLeave(cmd *cobra.Command, a daemonAPI, args []string) (spokeLeaveTarget, error) {
+func resolveSpokeForLeave(cmd *cobra.Command, a cli.DaemonAPI, args []string) (spokeLeaveTarget, error) {
 	project, err := resolveLeaveProject(cmd, a, args)
 	if err != nil {
 		return spokeLeaveTarget{}, err
@@ -1136,15 +1137,15 @@ func resolveSpokeForLeave(cmd *cobra.Command, a daemonAPI, args []string) (spoke
 	// never-revoked remove case gets its enrollment revoked instead of
 	// silently stranded.
 	var body api.FederationStatusBody
-	apiClient, err := kataclient.NewWithHTTPClient(a.baseURL, a.client)
+	apiClient, err := kataclient.NewWithHTTPClient(a.BaseURL, a.Client)
 	if err != nil {
 		return spokeLeaveTarget{}, err
 	}
-	callResp, callErr := apiClient.GetFederationStatusWithResponse(a.ctx, &generated.GetFederationStatusRequestOptions{Query: &generated.GetFederationStatusQuery{Include: new("archived")}})
+	callResp, callErr := apiClient.GetFederationStatusWithResponse(a.Ctx, &generated.GetFederationStatusRequestOptions{Query: &generated.GetFederationStatusQuery{Include: new("archived")}})
 	if callResp == nil {
-		return spokeLeaveTarget{}, externalCLITransportError(callResp, callErr)
+		return spokeLeaveTarget{}, cli.ExternalCLITransportError(callResp, callErr)
 	}
-	if err := externalCLIResponseError(callResp.StatusCode, callResp.Body, callErr); err != nil {
+	if err := cli.ExternalCLIResponseError(callResp.StatusCode, callResp.Body, callErr); err != nil {
 		return spokeLeaveTarget{}, err
 	}
 	if err := json.Unmarshal(callResp.Body, &body); err != nil {
@@ -1170,11 +1171,11 @@ func resolveSpokeForLeave(cmd *cobra.Command, a daemonAPI, args []string) (spoke
 	// Hub-role binding → refuse with not_a_spoke (this command only handles
 	// spoke teardown; hub disbanding is out of scope).
 	if match.Role != string(db.FederationRoleSpoke) {
-		return spokeLeaveTarget{}, &cliError{
+		return spokeLeaveTarget{}, &cli.Error{
 			Message:  fmt.Sprintf("project %s is not a spoke", project.Name),
 			Code:     "not_a_spoke",
-			Kind:     kindValidation,
-			ExitCode: ExitValidation,
+			Kind:     cli.KindValidation,
+			ExitCode: cli.ExitValidation,
 		}
 	}
 	instanceUID, err := federationSpokeInstanceUID(a)
@@ -1218,19 +1219,19 @@ func revokeSpokeEnrollmentsOnHub(ctx context.Context, target spokeLeaveTarget, i
 	if err != nil {
 		return nil, federationLeaveHubError(err)
 	}
-	hub := hubAPI(ctx, auth.url, hubClient)
+	hub := cli.HubAPI(ctx, auth.url, hubClient)
 	var list api.ListFederationEnrollmentsBody
-	apiClient, err := kataclient.NewWithHTTPClient(hub.baseURL, hub.client)
+	apiClient, err := kataclient.NewWithHTTPClient(hub.BaseURL, hub.Client)
 	if err != nil {
 		return nil, federationLeaveHubError(err)
 	}
-	callResp, callErr := apiClient.ListFederationEnrollmentsWithResponse(hub.ctx)
+	callResp, callErr := apiClient.ListFederationEnrollmentsWithResponse(hub.Ctx)
 	if callResp == nil {
-		return nil, federationLeaveHubError(externalCLITransportError(callResp, callErr))
+		return nil, federationLeaveHubError(cli.ExternalCLITransportError(callResp, callErr))
 	}
-	if err := externalCLIResponseError(callResp.StatusCode, callResp.Body, callErr); err != nil {
+	if err := cli.ExternalCLIResponseError(callResp.StatusCode, callResp.Body, callErr); err != nil {
 		if callResp.StatusCode == http.StatusUnauthorized || callResp.StatusCode == http.StatusForbidden || callResp.StatusCode == http.StatusNotFound {
-			cli, ok := errors.AsType[*cliError](err)
+			cli, ok := errors.AsType[*cli.Error](err)
 			if !ok {
 				return nil, federationLeaveHubError(err)
 			}
@@ -1270,21 +1271,21 @@ func revokeSpokeEnrollmentsOnHub(ctx context.Context, target spokeLeaveTarget, i
 		foreignScoped = append(foreignScoped, enrollment.ID)
 	}
 	if len(matched) == 0 && len(foreignScoped) > 0 {
-		return nil, &cliError{
+		return nil, &cli.Error{
 			Message: fmt.Sprintf(
 				"no active enrollment matches this spoke's instance UID, but enrollment(s) %s still authorize hub project %d — the instance UID can change after a clone/import, or the enrollment may belong to another spoke instance; revoke the right one with `kata federation revoke <id>` on the hub, or rerun with --local-only to tear down locally without revoking",
 				formatEnrollmentIDList(foreignScoped), target.hubProjectID),
 			Code:     "leave_enrollment_uid_mismatch",
-			Kind:     kindConflict,
-			ExitCode: ExitConflict,
+			Kind:     cli.KindConflict,
+			ExitCode: cli.ExitConflict,
 		}
 	}
 	for _, id := range matched {
-		callResp, callErr := apiClient.RevokeFederationEnrollmentWithResponse(hub.ctx, &generated.RevokeFederationEnrollmentRequestOptions{PathParams: &generated.RevokeFederationEnrollmentPath{EnrollmentID: id}})
+		callResp, callErr := apiClient.RevokeFederationEnrollmentWithResponse(hub.Ctx, &generated.RevokeFederationEnrollmentRequestOptions{PathParams: &generated.RevokeFederationEnrollmentPath{EnrollmentID: id}})
 		if callResp == nil {
-			return nil, federationLeaveHubError(externalCLITransportError(callResp, callErr))
+			return nil, federationLeaveHubError(cli.ExternalCLITransportError(callResp, callErr))
 		}
-		if err := externalCLIResponseError(callResp.StatusCode, callResp.Body, callErr); err != nil {
+		if err := cli.ExternalCLIResponseError(callResp.StatusCode, callResp.Body, callErr); err != nil {
 			return nil, federationLeaveHubError(err)
 		}
 	}
@@ -1303,19 +1304,19 @@ func formatEnrollmentIDList(ids []int64) string {
 // not carry to local teardown. It reports a failed release as a warning so the
 // original error stays the command's result. The release runs even after an
 // interrupt, under its own short deadline.
-func abortFederationLeave(cmd *cobra.Command, a daemonAPI, projectID int64, disposition, actor, preparationID string) {
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(a.ctx), 10*time.Second)
+func abortFederationLeave(cmd *cobra.Command, a cli.DaemonAPI, projectID int64, disposition, actor, preparationID string) {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(a.Ctx), 10*time.Second)
 	defer cancel()
 	err := func() error {
-		apiClient, err := kataclient.NewWithHTTPClient(a.baseURL, a.client)
+		apiClient, err := kataclient.NewWithHTTPClient(a.BaseURL, a.Client)
 		if err != nil {
 			return err
 		}
 		callResp, callErr := apiClient.LeaveFederationReplicaWithResponse(ctx, &generated.LeaveFederationReplicaRequestOptions{PathParams: &generated.LeaveFederationReplicaPath{ProjectID: projectID}, Body: &generated.LeaveFederationReplicaBody{Disposition: &disposition, Actor: &actor, Abort: new(true), PreparationID: &preparationID}})
-		if err := externalCLITransportError(callResp, callErr); err != nil {
+		if err := cli.ExternalCLITransportError(callResp, callErr); err != nil {
 			return err
 		}
-		return externalCLIResponseError(callResp.StatusCode, callResp.Body, callErr)
+		return cli.ExternalCLIResponseError(callResp.StatusCode, callResp.Body, callErr)
 	}()
 	if err != nil {
 		_, _ = fmt.Fprintf(cmd.ErrOrStderr(),
@@ -1331,7 +1332,7 @@ func federationLeaveHubError(err error) error {
 	if err == nil {
 		return nil
 	}
-	if cli, ok := errors.AsType[*cliError](err); ok {
+	if cli, ok := errors.AsType[*cli.Error](err); ok {
 		hint := "rerun the same command with `--local-only` to tear down locally, then revoke on the hub later"
 		if existing := strings.TrimSpace(cli.Hint); existing != "" {
 			hint += "; " + existing
@@ -1356,44 +1357,13 @@ func confirmFederationLeave(cmd *cobra.Command, target spokeLeaveTarget, disposi
 	}
 	prompt := fmt.Sprintf("This will %sleave federation for %q (%s). Continue? [y/N]: ",
 		revokeNote, textsafe.Line(target.projectName), action)
-	return resolveYesNo(cmd, prompt)
-}
-
-// resolveYesNo prompts for a yes/no confirmation on a TTY and accepts y/yes
-// (case-insensitive). Without a TTY it returns confirm_required, mirroring
-// resolveConfirm so noninteractive callers must pass --yes.
-func resolveYesNo(cmd *cobra.Command, prompt string) error {
-	if !isTTY(os.Stdin) {
-		return &cliError{
-			Message:  "no TTY: pass --yes to proceed noninteractively",
-			Code:     "confirm_required",
-			Kind:     kindConfirm,
-			ExitCode: ExitConfirm,
-		}
-	}
-	if _, err := fmt.Fprint(cmd.ErrOrStderr(), prompt); err != nil {
-		return err
-	}
-	r := bufio.NewReader(cmd.InOrStdin())
-	//nolint:errcheck // EOF here means stdin closed; treat as a "no".
-	line, _ := r.ReadString('\n')
-	switch strings.ToLower(strings.TrimSpace(line)) {
-	case "y", "yes":
-		return nil
-	default:
-		return &cliError{
-			Message:  "leave cancelled",
-			Code:     "confirm_mismatch",
-			Kind:     kindConfirm,
-			ExitCode: ExitConfirm,
-		}
-	}
+	return cli.ResolveYesNo(cmd, prompt)
 }
 
 func printFederationLeave(cmd *cobra.Command, bs []byte) error {
-	if currentOutputMode() == outputJSON {
+	if cli.CurrentOutputMode() == cli.OutputJSON {
 		var buf bytes.Buffer
-		if err := emitJSON(&buf, jsontext.Value(bs)); err != nil {
+		if err := cli.EmitJSON(&buf, jsontext.Value(bs)); err != nil {
 			return err
 		}
 		_, err := fmt.Fprint(cmd.OutOrStdout(), buf.String())
@@ -1403,15 +1373,15 @@ func printFederationLeave(cmd *cobra.Command, bs []byte) error {
 	if err := json.Unmarshal(bs, &body); err != nil {
 		return err
 	}
-	if currentOutputMode() == outputAgent {
-		return writeAgentKVRow(cmd.OutOrStdout(),
-			agentRowField("project", body.Project.Name),
-			agentRowField("disposition", body.Disposition),
-			agentRowField("detached", strconv.FormatBool(body.Detached)),
-			agentRowField("archived", strconv.FormatBool(body.Archived)),
+	if cli.CurrentOutputMode() == cli.OutputAgent {
+		return cli.WriteAgentKVRow(cmd.OutOrStdout(),
+			cli.AgentRowField("project", body.Project.Name),
+			cli.AgentRowField("disposition", body.Disposition),
+			cli.AgentRowField("detached", strconv.FormatBool(body.Detached)),
+			cli.AgentRowField("archived", strconv.FormatBool(body.Archived)),
 		)
 	}
-	if flags.Quiet {
+	if cli.Flags.Quiet {
 		return nil
 	}
 	if body.Archived {
@@ -1438,21 +1408,21 @@ func federationStatusCmd() *cobra.Command {
 		Short: "show federation status",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			a, err := dialDaemon(cmd.Context())
+			a, err := cli.DialDaemon(cmd.Context())
 			if err != nil {
 				return err
 			}
-			apiClient, err := kataclient.NewWithHTTPClient(a.baseURL, a.client)
+			apiClient, err := kataclient.NewWithHTTPClient(a.BaseURL, a.Client)
 			if err != nil {
 				return err
 			}
 			var callResp *generated.GetFederationStatusResp
 			var callErr error
 			var versionErr error
-			if flags.Project != "" {
-				err := requireDaemonAPIVersion(a.ctx, a.client, a.baseURL, apiVersionFederationProjectLookup, "project federation status")
+			if cli.Flags.Project != "" {
+				err := cli.RequireDaemonAPIVersion(a.Ctx, a.Client, a.BaseURL, cli.APIVersionFederationProjectLookup, "project federation status")
 				if err != nil {
-					var cliErr *cliError
+					var cliErr *cli.Error
 					if errors.As(err, &cliErr) && cliErr.Code == "daemon_api_too_old" {
 						versionErr = err
 					} else {
@@ -1460,11 +1430,11 @@ func federationStatusCmd() *cobra.Command {
 					}
 				}
 				if versionErr == nil {
-					project, err := readFederationProjectByName(a, flags.Project)
+					project, err := readFederationProjectByName(a, cli.Flags.Project)
 					if err != nil {
 						return err
 					}
-					resp, err := apiClient.GetProjectFederationStatusWithResponse(a.ctx, &generated.GetProjectFederationStatusRequestOptions{PathParams: &generated.GetProjectFederationStatusPath{ProjectID: project.ID}})
+					resp, err := apiClient.GetProjectFederationStatusWithResponse(a.Ctx, &generated.GetProjectFederationStatusRequestOptions{PathParams: &generated.GetProjectFederationStatusPath{ProjectID: project.ID}})
 					callErr = err
 					if resp != nil {
 						callResp = &generated.GetFederationStatusResp{HTTPResponse: resp.HTTPResponse, StatusCode: resp.StatusCode, Body: resp.Body}
@@ -1473,34 +1443,34 @@ func federationStatusCmd() *cobra.Command {
 			}
 			// Remove the old-daemon branch and its dedicated tests when the CLI's
 			// documented minimum daemon API reaches 0.49.0.
-			if flags.Project == "" || versionErr != nil {
-				callResp, callErr = apiClient.GetFederationStatusWithResponse(a.ctx, &generated.GetFederationStatusRequestOptions{})
+			if cli.Flags.Project == "" || versionErr != nil {
+				callResp, callErr = apiClient.GetFederationStatusWithResponse(a.Ctx, &generated.GetFederationStatusRequestOptions{})
 			}
-			if err := externalCLITransportError(callResp, callErr); err != nil {
+			if err := cli.ExternalCLITransportError(callResp, callErr); err != nil {
 				return err
 			}
-			if err := externalCLIResponseError(callResp.StatusCode, callResp.Body, callErr); err != nil {
+			if err := cli.ExternalCLIResponseError(callResp.StatusCode, callResp.Body, callErr); err != nil {
 				if versionErr != nil && (callResp.StatusCode == http.StatusForbidden || callResp.StatusCode == http.StatusNotFound) {
 					return versionErr
 				}
 				return err
 			}
-			if flags.Project != "" {
-				callResp.Body, err = filterFederationStatusProject(callResp.Body, flags.Project, versionErr != nil)
+			if cli.Flags.Project != "" {
+				callResp.Body, err = filterFederationStatusProject(callResp.Body, cli.Flags.Project, versionErr != nil)
 				if err != nil {
 					return err
 				}
 			}
-			bs, emitted, err := emitPassthrough(cmd, callResp.Body)
+			bs, emitted, err := cli.EmitPassthrough(cmd, callResp.Body)
 			if err != nil || emitted {
 				return err
 			}
-			mode := currentOutputMode()
+			mode := cli.CurrentOutputMode()
 			var body api.FederationStatusBody
 			if err := json.Unmarshal(bs, &body); err != nil {
 				return err
 			}
-			if mode == outputAgent {
+			if mode == cli.OutputAgent {
 				return printFederationStatusAgent(cmd, body)
 			}
 			return printFederationStatus(cmd, body)
@@ -1530,7 +1500,7 @@ func filterFederationStatusProject(body []byte, name string, filterByName bool) 
 		}
 	}
 	if len(filtered) == 0 {
-		return nil, &cliError{Message: fmt.Sprintf("no federation status for project %q", name), Kind: kindNotFound, ExitCode: ExitNotFound}
+		return nil, &cli.Error{Message: fmt.Sprintf("no federation status for project %q", name), Kind: cli.KindNotFound, ExitCode: cli.ExitNotFound}
 	}
 	var err error
 	response["statuses"], err = json.Marshal(filtered)
@@ -1560,14 +1530,14 @@ type federationJoinBundle struct {
 
 var fetchFederationJoinMetadata = func(ctx context.Context, bundle federationJoinBundle) (api.ProjectFederationBody, error) {
 	client, err := hubclient.NewClient(ctx, bundle.HubURL, bundle.Token,
-		clientpkg.Opts{Timeout: envHTTPTimeout(BusyRetryBudget), AllowInsecure: bundle.AllowInsecure, FederationSigning: bundle.Signing})
+		clientpkg.Opts{Timeout: cli.EnvHTTPTimeout(cli.BusyRetryBudget), AllowInsecure: bundle.AllowInsecure, FederationSigning: bundle.Signing})
 	if err != nil {
 		return api.ProjectFederationBody{}, err
 	}
-	configureBusy(client.HTTPClient(), envHTTPTimeout(BusyRetryBudget), false)
+	cli.ConfigureBusy(client.HTTPClient(), cli.EnvHTTPTimeout(cli.BusyRetryBudget), false)
 	metadata, err := client.ProjectFederation(ctx, bundle.HubProjectID)
 	if status, ok := errors.AsType[*hubclient.HubStatusError](err); ok && status.StatusCode == http.StatusTooManyRequests {
-		return api.ProjectFederationBody{}, apiErrFromBody(status.StatusCode, []byte(status.Body))
+		return api.ProjectFederationBody{}, cli.APIErrFromBody(status.StatusCode, []byte(status.Body))
 	}
 	return metadata, err
 }
@@ -1596,88 +1566,88 @@ func hydrateFederationJoinMetadata(ctx context.Context, bundle *federationJoinBu
 // when cmd is set.
 func resolveFederationProject(
 	cmd *cobra.Command,
-	a daemonAPI,
+	a cli.DaemonAPI,
 	args []string,
 	createMissing bool,
 	actor string,
-) (projectRef, error) {
+) (cli.ProjectRef, error) {
 	if len(args) > 0 {
-		return resolveProjectSelector(a, args[0])
+		return cli.ResolveProjectSelector(a, args[0])
 	}
-	if projectName := strings.TrimSpace(flags.Project); projectName != "" {
+	if projectName := strings.TrimSpace(cli.Flags.Project); projectName != "" {
 		project, err := resolveFederationProjectByName(a, projectName)
-		var cliErr *cliError
+		var cliErr *cli.Error
 		if !createMissing || !errors.As(err, &cliErr) || cliErr.HTTPStatus != http.StatusNotFound || cliErr.Code != "project_not_initialized" {
 			return project, err
 		}
 		return ensureFederationProjectByName(a, projectName, actor)
 	}
-	start, err := resolveStartPath(flags.Workspace)
+	start, err := cli.ResolveStartPath(cli.Flags.Workspace)
 	if err != nil {
-		return projectRef{}, err
+		return cli.ProjectRef{}, err
 	}
-	return offerInit(cmd, a, start, cmd != nil, func() (projectRef, error) {
-		id, name, err := resolveProjectIDAndNameWithClient(a, start)
-		return projectRef{ID: id, Name: name}, err
+	return cli.OfferInit(cmd, a, start, cmd != nil, func() (cli.ProjectRef, error) {
+		id, name, err := cli.ResolveProjectIDAndNameWithClient(a, start)
+		return cli.ProjectRef{ID: id, Name: name}, err
 	})
 }
 
-func resolveFederationProjectByName(a daemonAPI, name string) (projectRef, error) {
+func resolveFederationProjectByName(a cli.DaemonAPI, name string) (cli.ProjectRef, error) {
 	var resp struct {
 		Project struct {
 			ID   int64  `json:"id"`
 			Name string `json:"name"`
 		} `json:"project"`
 	}
-	apiClient, err := kataclient.NewWithHTTPClient(a.baseURL, a.client)
+	apiClient, err := kataclient.NewWithHTTPClient(a.BaseURL, a.Client)
 	if err != nil {
-		return projectRef{}, err
+		return cli.ProjectRef{}, err
 	}
-	callResp, callErr := apiClient.ResolveProjectWithResponse(a.ctx, &generated.ResolveProjectRequestOptions{Body: &generated.ResolveProjectBody{Name: &name}})
+	callResp, callErr := apiClient.ResolveProjectWithResponse(a.Ctx, &generated.ResolveProjectRequestOptions{Body: &generated.ResolveProjectBody{Name: &name}})
 	if callResp == nil {
-		return projectRef{}, externalCLITransportError(callResp, callErr)
+		return cli.ProjectRef{}, cli.ExternalCLITransportError(callResp, callErr)
 	}
-	if err := externalCLIResponseError(callResp.StatusCode, callResp.Body, callErr); err != nil {
-		return projectRef{}, err
+	if err := cli.ExternalCLIResponseError(callResp.StatusCode, callResp.Body, callErr); err != nil {
+		return cli.ProjectRef{}, err
 	}
 	if err := json.Unmarshal(callResp.Body, &resp); err != nil {
-		return projectRef{}, err
+		return cli.ProjectRef{}, err
 	}
-	return projectRef{ID: resp.Project.ID, Name: resp.Project.Name}, nil
+	return cli.ProjectRef{ID: resp.Project.ID, Name: resp.Project.Name}, nil
 }
 
-func readFederationProjectByName(a daemonAPI, name string) (projectRef, error) {
-	apiClient, err := kataclient.NewWithHTTPClient(a.baseURL, a.client)
+func readFederationProjectByName(a cli.DaemonAPI, name string) (cli.ProjectRef, error) {
+	apiClient, err := kataclient.NewWithHTTPClient(a.BaseURL, a.Client)
 	if err != nil {
-		return projectRef{}, err
+		return cli.ProjectRef{}, err
 	}
-	callResp, callErr := apiClient.ReadProjectByNameWithResponse(a.ctx, &generated.ReadProjectByNameRequestOptions{Query: &generated.ReadProjectByNameQuery{Name: name}})
+	callResp, callErr := apiClient.ReadProjectByNameWithResponse(a.Ctx, &generated.ReadProjectByNameRequestOptions{Query: &generated.ReadProjectByNameQuery{Name: name}})
 	if callResp == nil {
-		return projectRef{}, externalCLITransportError(callResp, callErr)
+		return cli.ProjectRef{}, cli.ExternalCLITransportError(callResp, callErr)
 	}
-	if err := externalCLIResponseError(callResp.StatusCode, callResp.Body, callErr); err != nil {
-		return projectRef{}, err
+	if err := cli.ExternalCLIResponseError(callResp.StatusCode, callResp.Body, callErr); err != nil {
+		return cli.ProjectRef{}, err
 	}
 	if callResp.JSON200 == nil {
-		return projectRef{}, errors.New("missing project lookup response")
+		return cli.ProjectRef{}, errors.New("missing project lookup response")
 	}
-	return projectRef{ID: callResp.JSON200.Project.ID, Name: callResp.JSON200.Project.Name}, nil
+	return cli.ProjectRef{ID: callResp.JSON200.Project.ID, Name: callResp.JSON200.Project.Name}, nil
 }
 
 func ensureFederationProjectByName(
-	a daemonAPI, name, actor string,
-) (projectRef, error) {
-	apiClient, err := kataclient.NewWithHTTPClient(a.baseURL, a.client)
+	a cli.DaemonAPI, name, actor string,
+) (cli.ProjectRef, error) {
+	apiClient, err := kataclient.NewWithHTTPClient(a.BaseURL, a.Client)
 	if err != nil {
-		return projectRef{}, err
+		return cli.ProjectRef{}, err
 	}
-	callResp, callErr := apiClient.InitProjectWithResponse(a.ctx, &generated.InitProjectRequestOptions{Body: &generated.InitProjectBody{Name: &name, Actor: &actor}})
+	callResp, callErr := apiClient.InitProjectWithResponse(a.Ctx, &generated.InitProjectRequestOptions{Body: &generated.InitProjectBody{Name: &name, Actor: &actor}})
 	if callResp == nil {
-		return projectRef{}, externalCLITransportError(callResp, callErr)
+		return cli.ProjectRef{}, cli.ExternalCLITransportError(callResp, callErr)
 	}
 	bs := callResp.Body
 	if callResp.StatusCode >= 300 {
-		return projectRef{}, apiErrFromBody(callResp.StatusCode, bs)
+		return cli.ProjectRef{}, cli.APIErrFromBody(callResp.StatusCode, bs)
 	}
 	var resp struct {
 		Project struct {
@@ -1686,22 +1656,22 @@ func ensureFederationProjectByName(
 		} `json:"project"`
 	}
 	if err := json.Unmarshal(bs, &resp); err != nil {
-		return projectRef{}, err
+		return cli.ProjectRef{}, err
 	}
-	return projectRef{ID: resp.Project.ID, Name: resp.Project.Name}, nil
+	return cli.ProjectRef{ID: resp.Project.ID, Name: resp.Project.Name}, nil
 }
 
-func enableAndReadFederationMetadata(a daemonAPI, projectID int64, actor string) (api.ProjectFederationBody, error) {
+func enableAndReadFederationMetadata(a cli.DaemonAPI, projectID int64, actor string) (api.ProjectFederationBody, error) {
 	var metadata api.ProjectFederationBody
-	apiClient, err := kataclient.NewWithHTTPClient(a.baseURL, a.client)
+	apiClient, err := kataclient.NewWithHTTPClient(a.BaseURL, a.Client)
 	if err != nil {
 		return api.ProjectFederationBody{}, err
 	}
-	callResp, callErr := apiClient.EnableProjectFederationWithResponse(a.ctx, &generated.EnableProjectFederationRequestOptions{PathParams: &generated.EnableProjectFederationPath{ProjectID: projectID}, Body: &generated.EnableProjectFederationBody{Actor: &actor}})
+	callResp, callErr := apiClient.EnableProjectFederationWithResponse(a.Ctx, &generated.EnableProjectFederationRequestOptions{PathParams: &generated.EnableProjectFederationPath{ProjectID: projectID}, Body: &generated.EnableProjectFederationBody{Actor: &actor}})
 	if callResp == nil {
-		return api.ProjectFederationBody{}, externalCLITransportError(callResp, callErr)
+		return api.ProjectFederationBody{}, cli.ExternalCLITransportError(callResp, callErr)
 	}
-	if err := externalCLIResponseError(callResp.StatusCode, callResp.Body, callErr); err != nil {
+	if err := cli.ExternalCLIResponseError(callResp.StatusCode, callResp.Body, callErr); err != nil {
 		return api.ProjectFederationBody{}, err
 	}
 	if err := json.Unmarshal(callResp.Body, &metadata); err != nil {
@@ -1711,18 +1681,18 @@ func enableAndReadFederationMetadata(a daemonAPI, projectID int64, actor string)
 }
 
 func printFederationEnable(cmd *cobra.Command, metadata api.ProjectFederationBody) error {
-	if currentOutputMode() == outputJSON {
-		return emitJSON(cmd.OutOrStdout(), metadata)
+	if cli.CurrentOutputMode() == cli.OutputJSON {
+		return cli.EmitJSON(cmd.OutOrStdout(), metadata)
 	}
-	if currentOutputMode() == outputAgent {
-		return writeAgentKVRow(cmd.OutOrStdout(),
-			agentRowField("project", metadata.ProjectName),
-			agentRowField("project_id", strconv.FormatInt(metadata.ProjectID, 10)),
-			agentRowField("replay_horizon", strconv.FormatInt(metadata.ReplayHorizonEventID, 10)),
-			agentRowField("baseline_through", strconv.FormatInt(metadata.BaselineThroughEventID, 10)),
+	if cli.CurrentOutputMode() == cli.OutputAgent {
+		return cli.WriteAgentKVRow(cmd.OutOrStdout(),
+			cli.AgentRowField("project", metadata.ProjectName),
+			cli.AgentRowField("project_id", strconv.FormatInt(metadata.ProjectID, 10)),
+			cli.AgentRowField("replay_horizon", strconv.FormatInt(metadata.ReplayHorizonEventID, 10)),
+			cli.AgentRowField("baseline_through", strconv.FormatInt(metadata.BaselineThroughEventID, 10)),
 		)
 	}
-	if flags.Quiet {
+	if cli.Flags.Quiet {
 		return nil
 	}
 	_, err := fmt.Fprintf(cmd.OutOrStdout(), "enabled federation for %s\n", textsafe.Line(metadata.ProjectName))
@@ -1744,39 +1714,39 @@ func printFederationEnrollment(
 		bundle.JoinCommand = federationJoinCommand(bundle)
 	}
 	enrollment.Join = nil // The CLI exposes its own join bundle with the invoked binary name.
-	if currentOutputMode() == outputJSON {
-		return emitJSON(cmd.OutOrStdout(), struct {
+	if cli.CurrentOutputMode() == cli.OutputJSON {
+		return cli.EmitJSON(cmd.OutOrStdout(), struct {
 			Enrollment api.FederationEnrollmentOut `json:"enrollment"`
 			Join       federationJoinBundle        `json:"join"`
 		}{Enrollment: enrollment, Join: bundle})
 	}
-	if currentOutputMode() == outputAgent {
-		if err := writeAgentKVRow(cmd.OutOrStdout(),
-			agentRowField("project", projectName),
-			agentRowField("spoke_instance", spokeInstance),
-			agentRowField("enrollment_id", strconv.FormatInt(enrollment.ID, 10)),
+	if cli.CurrentOutputMode() == cli.OutputAgent {
+		if err := cli.WriteAgentKVRow(cmd.OutOrStdout(),
+			cli.AgentRowField("project", projectName),
+			cli.AgentRowField("spoke_instance", spokeInstance),
+			cli.AgentRowField("enrollment_id", strconv.FormatInt(enrollment.ID, 10)),
 		); err != nil {
 			return err
 		}
 		if bundle.JoinCommand == "" {
-			if err := writeAgentKVRow(cmd.OutOrStdout(), agentRowField("join_command", "")); err != nil {
+			if err := cli.WriteAgentKVRow(cmd.OutOrStdout(), cli.AgentRowField("join_command", "")); err != nil {
 				return err
 			}
-			return writeAgentKVRow(cmd.OutOrStdout(), agentRowField(
+			return cli.WriteAgentKVRow(cmd.OutOrStdout(), cli.AgentRowField(
 				"note", "join command unavailable: incomplete or invalid enrollment data; use --json to inspect join details",
 			))
 		}
-		return writeAgentKVRow(cmd.OutOrStdout(), agentRowField("join_command", bundle.JoinCommand))
+		return cli.WriteAgentKVRow(cmd.OutOrStdout(), cli.AgentRowField("join_command", bundle.JoinCommand))
 	}
 	if bundle.JoinCommand == "" {
 		// Preserve the issued credential so the operator can finish joining manually.
 		if _, err := fmt.Fprintln(cmd.OutOrStdout(), "join command unavailable: incomplete or invalid enrollment data; use the details below to join manually"); err != nil {
 			return err
 		}
-		return emitJSON(cmd.OutOrStdout(), bundle)
+		return cli.EmitJSON(cmd.OutOrStdout(), bundle)
 	}
 
-	if flags.Quiet {
+	if cli.Flags.Quiet {
 		return nil
 	}
 	_, err := fmt.Fprintf(cmd.OutOrStdout(), "enrolled %s for %s\njoin: %s\n",
@@ -1785,9 +1755,9 @@ func printFederationEnrollment(
 }
 
 func printFederationEnrollments(cmd *cobra.Command, bs []byte) error {
-	if currentOutputMode() == outputJSON {
+	if cli.CurrentOutputMode() == cli.OutputJSON {
 		var buf bytes.Buffer
-		if err := emitJSON(&buf, jsontext.Value(bs)); err != nil {
+		if err := cli.EmitJSON(&buf, jsontext.Value(bs)); err != nil {
 			return err
 		}
 		_, err := fmt.Fprint(cmd.OutOrStdout(), buf.String())
@@ -1797,7 +1767,7 @@ func printFederationEnrollments(cmd *cobra.Command, bs []byte) error {
 	if err := json.Unmarshal(bs, &body); err != nil {
 		return err
 	}
-	if currentOutputMode() == outputAgent {
+	if cli.CurrentOutputMode() == cli.OutputAgent {
 		for _, enrollment := range body.Enrollments {
 			state := "active"
 			if enrollment.RevokedAt != nil {
@@ -1811,20 +1781,20 @@ func printFederationEnrollments(cmd *cobra.Command, bs []byte) error {
 			if err != nil {
 				return err
 			}
-			if err := writeAgentKVRow(cmd.OutOrStdout(),
-				agentRowField("id", strconv.FormatInt(enrollment.ID, 10)),
-				agentRowField("spoke_instance", enrollment.SpokeInstanceUID),
-				agentRowField("spoke_name", enrollment.SpokeName),
-				agentRowField("project", project),
-				agentRowField("capabilities", displayCaps),
-				agentRowField("state", state),
+			if err := cli.WriteAgentKVRow(cmd.OutOrStdout(),
+				cli.AgentRowField("id", strconv.FormatInt(enrollment.ID, 10)),
+				cli.AgentRowField("spoke_instance", enrollment.SpokeInstanceUID),
+				cli.AgentRowField("spoke_name", enrollment.SpokeName),
+				cli.AgentRowField("project", project),
+				cli.AgentRowField("capabilities", displayCaps),
+				cli.AgentRowField("state", state),
 			); err != nil {
 				return err
 			}
 		}
 		return nil
 	}
-	if flags.Quiet {
+	if cli.Flags.Quiet {
 		return nil
 	}
 	for _, enrollment := range body.Enrollments {
@@ -1853,9 +1823,9 @@ func printFederationEnrollments(cmd *cobra.Command, bs []byte) error {
 }
 
 func printFederationRevoke(cmd *cobra.Command, bs []byte) error {
-	if currentOutputMode() == outputJSON {
+	if cli.CurrentOutputMode() == cli.OutputJSON {
 		var buf bytes.Buffer
-		if err := emitJSON(&buf, jsontext.Value(bs)); err != nil {
+		if err := cli.EmitJSON(&buf, jsontext.Value(bs)); err != nil {
 			return err
 		}
 		_, err := fmt.Fprint(cmd.OutOrStdout(), buf.String())
@@ -1865,13 +1835,13 @@ func printFederationRevoke(cmd *cobra.Command, bs []byte) error {
 	if err := json.Unmarshal(bs, &body); err != nil {
 		return err
 	}
-	if currentOutputMode() == outputAgent {
-		return writeAgentKVRow(cmd.OutOrStdout(),
-			agentRowField("id", strconv.FormatInt(body.ID, 10)),
-			agentRowField("revoked", strconv.FormatBool(body.Revoked)),
+	if cli.CurrentOutputMode() == cli.OutputAgent {
+		return cli.WriteAgentKVRow(cmd.OutOrStdout(),
+			cli.AgentRowField("id", strconv.FormatInt(body.ID, 10)),
+			cli.AgentRowField("revoked", strconv.FormatBool(body.Revoked)),
 		)
 	}
-	if flags.Quiet {
+	if cli.Flags.Quiet {
 		return nil
 	}
 	_, err := fmt.Fprintf(cmd.OutOrStdout(), "revoked federation enrollment #%d\n", body.ID)
@@ -1879,9 +1849,9 @@ func printFederationRevoke(cmd *cobra.Command, bs []byte) error {
 }
 
 func printFederationJoin(cmd *cobra.Command, bs []byte) error {
-	if currentOutputMode() == outputJSON {
+	if cli.CurrentOutputMode() == cli.OutputJSON {
 		var buf bytes.Buffer
-		if err := emitJSON(&buf, jsontext.Value(bs)); err != nil {
+		if err := cli.EmitJSON(&buf, jsontext.Value(bs)); err != nil {
 			return err
 		}
 		_, err := fmt.Fprint(cmd.OutOrStdout(), buf.String())
@@ -1891,16 +1861,16 @@ func printFederationJoin(cmd *cobra.Command, bs []byte) error {
 	if err := json.Unmarshal(bs, &body); err != nil {
 		return err
 	}
-	if currentOutputMode() == outputAgent {
-		return writeAgentKVRow(cmd.OutOrStdout(),
-			agentRowField("project", body.Project.Name),
-			agentRowField("project_id", strconv.FormatInt(body.Project.ID, 10)),
-			agentRowField("push_enabled", strconv.FormatBool(body.Binding.PushEnabled)),
-			agentRowField("adopted", strconv.FormatBool(body.Adopted)),
-			agentRowField("adoption_snapshots", strconv.FormatInt(body.AdoptionSnapshotCount, 10)),
+	if cli.CurrentOutputMode() == cli.OutputAgent {
+		return cli.WriteAgentKVRow(cmd.OutOrStdout(),
+			cli.AgentRowField("project", body.Project.Name),
+			cli.AgentRowField("project_id", strconv.FormatInt(body.Project.ID, 10)),
+			cli.AgentRowField("push_enabled", strconv.FormatBool(body.Binding.PushEnabled)),
+			cli.AgentRowField("adopted", strconv.FormatBool(body.Adopted)),
+			cli.AgentRowField("adoption_snapshots", strconv.FormatInt(body.AdoptionSnapshotCount, 10)),
 		)
 	}
-	if flags.Quiet {
+	if cli.Flags.Quiet {
 		return nil
 	}
 	if body.Adopted {
@@ -1917,10 +1887,10 @@ func printFederationJoin(cmd *cobra.Command, bs []byte) error {
 func normalizeFederationCapabilities(raw string) (internalCaps, displayCaps string, err error) {
 	capabilities, err := hubclient.NormalizeCapabilities(raw)
 	if err != nil {
-		return "", "", &cliError{
+		return "", "", &cli.Error{
 			Message:  err.Error(),
-			Kind:     kindValidation,
-			ExitCode: ExitValidation,
+			Kind:     cli.KindValidation,
+			ExitCode: cli.ExitValidation,
 		}
 	}
 	return capabilities.API, capabilities.Display, nil
@@ -1937,17 +1907,17 @@ func federationCapabilitiesContain(capabilities, want string) bool {
 
 func validateFederationJoinCapabilities(capabilities string, pushEnabled bool) error {
 	if !federationCapabilitiesContain(capabilities, "pull") {
-		return &cliError{
+		return &cli.Error{
 			Message:  "federation join requires pull capability",
-			Kind:     kindValidation,
-			ExitCode: ExitValidation,
+			Kind:     cli.KindValidation,
+			ExitCode: cli.ExitValidation,
 		}
 	}
 	if pushEnabled && !federationCapabilitiesContain(capabilities, "push") {
-		return &cliError{
+		return &cli.Error{
 			Message:  "federation join --push requires push capability",
-			Kind:     kindValidation,
-			ExitCode: ExitValidation,
+			Kind:     cli.KindValidation,
+			ExitCode: cli.ExitValidation,
 		}
 	}
 	return nil
@@ -1968,7 +1938,7 @@ func federationJoinCommand(bundle federationJoinBundle) string {
 }
 
 func joinCommandWithInvokedBinary(command string) string {
-	return shellQuote(invokedKataCommand()) + strings.TrimPrefix(command, "kata")
+	return cli.ShellQuote(invokedKataCommand()) + strings.TrimPrefix(command, "kata")
 }
 
 func invokedKataCommand() string {
@@ -1976,25 +1946,6 @@ func invokedKataCommand() string {
 		return "kata"
 	}
 	return filepath.Base(os.Args[0])
-}
-
-func shellQuote(s string) string {
-	if s == "" {
-		return "''"
-	}
-	safe := true
-	for _, r := range s {
-		if (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') ||
-			strings.ContainsRune("-_./:=,", r) {
-			continue
-		}
-		safe = false
-		break
-	}
-	if safe {
-		return s
-	}
-	return "'" + strings.ReplaceAll(s, "'", "'\"'\"'") + "'"
 }
 
 func federationQuarantineCmd() *cobra.Command {
@@ -2029,15 +1980,15 @@ func federationQuarantineListCmd() *cobra.Command {
 				return err
 			}
 			rows := federationQuarantineViews(body)
-			if flags.Quiet {
+			if cli.Flags.Quiet {
 				return nil
 			}
-			switch currentOutputMode() {
-			case outputJSON:
-				return emitJSON(cmd.OutOrStdout(), struct {
+			switch cli.CurrentOutputMode() {
+			case cli.OutputJSON:
+				return cli.EmitJSON(cmd.OutOrStdout(), struct {
 					Quarantines []federationQuarantineView `json:"quarantines"`
 				}{Quarantines: rows})
-			case outputAgent:
+			case cli.OutputAgent:
 				return printFederationQuarantineListAgent(cmd, rows)
 			default:
 				return printFederationQuarantineList(cmd, rows)
@@ -2064,13 +2015,13 @@ func federationQuarantineShowCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if flags.Quiet {
+			if cli.Flags.Quiet {
 				return nil
 			}
-			switch currentOutputMode() {
-			case outputJSON:
-				return emitJSON(cmd.OutOrStdout(), row)
-			case outputAgent:
+			switch cli.CurrentOutputMode() {
+			case cli.OutputJSON:
+				return cli.EmitJSON(cmd.OutOrStdout(), row)
+			case cli.OutputAgent:
 				return printFederationQuarantineShowAgent(cmd, row)
 			default:
 				return printFederationQuarantineShow(cmd, row)
@@ -2082,30 +2033,30 @@ func federationQuarantineShowCmd() *cobra.Command {
 func parseFederationQuarantineID(raw string) (int64, error) {
 	id, err := strconv.ParseInt(raw, 10, 64)
 	if err != nil || id <= 0 {
-		return 0, &cliError{
+		return 0, &cli.Error{
 			Message:  "quarantine id must be a positive integer",
-			Kind:     kindValidation,
-			ExitCode: ExitValidation,
+			Kind:     cli.KindValidation,
+			ExitCode: cli.ExitValidation,
 		}
 	}
 	return id, nil
 }
 
 func loadFederationStatus(ctx context.Context) (api.FederationStatusBody, error) {
-	a, err := dialDaemon(ctx)
+	a, err := cli.DialDaemon(ctx)
 	if err != nil {
 		return api.FederationStatusBody{}, err
 	}
 	var body api.FederationStatusBody
-	apiClient, err := kataclient.NewWithHTTPClient(a.baseURL, a.client)
+	apiClient, err := kataclient.NewWithHTTPClient(a.BaseURL, a.Client)
 	if err != nil {
 		return api.FederationStatusBody{}, err
 	}
-	callResp, callErr := apiClient.GetFederationStatusWithResponse(a.ctx, &generated.GetFederationStatusRequestOptions{})
+	callResp, callErr := apiClient.GetFederationStatusWithResponse(a.Ctx, &generated.GetFederationStatusRequestOptions{})
 	if callResp == nil {
-		return api.FederationStatusBody{}, externalCLITransportError(callResp, callErr)
+		return api.FederationStatusBody{}, cli.ExternalCLITransportError(callResp, callErr)
 	}
-	if err := externalCLIResponseError(callResp.StatusCode, callResp.Body, callErr); err != nil {
+	if err := cli.ExternalCLIResponseError(callResp.StatusCode, callResp.Body, callErr); err != nil {
 		return api.FederationStatusBody{}, err
 	}
 	if err := json.Unmarshal(callResp.Body, &body); err != nil {
@@ -2117,7 +2068,7 @@ func loadFederationStatus(ctx context.Context) (api.FederationStatusBody, error)
 func federationQuarantineViews(body api.FederationStatusBody) []federationQuarantineView {
 	rows := make([]federationQuarantineView, 0)
 	for _, status := range body.Statuses {
-		if flags.Project != "" && status.ProjectName != flags.Project {
+		if cli.Flags.Project != "" && status.ProjectName != cli.Flags.Project {
 			continue
 		}
 		for _, quarantine := range status.ActiveQuarantines {
@@ -2144,11 +2095,11 @@ func federationQuarantineViewByID(body api.FederationStatusBody, id int64) (fede
 			return row, nil
 		}
 	}
-	return federationQuarantineView{}, &cliError{
+	return federationQuarantineView{}, &cli.Error{
 		Message:  fmt.Sprintf("federation quarantine %d not found", id),
 		Code:     "federation_quarantine_not_found",
-		Kind:     kindNotFound,
-		ExitCode: ExitNotFound,
+		Kind:     cli.KindNotFound,
+		ExitCode: cli.ExitNotFound,
 	}
 }
 
@@ -2179,16 +2130,16 @@ func printFederationQuarantineListAgent(cmd *cobra.Command, rows []federationQua
 		return err
 	}
 	for _, row := range rows {
-		if err := writeAgentKVRow(cmd.OutOrStdout(),
-			agentRowField("project", row.ProjectName),
-			agentRowField("project_id", strconv.FormatInt(row.ProjectID, 10)),
-			agentRowField("quarantine_id", strconv.FormatInt(row.ID, 10)),
-			agentRowField("direction", row.Direction),
-			agentRowField("first_event", strconv.FormatInt(row.FirstEventID, 10)),
-			agentRowField("last_event", strconv.FormatInt(row.LastEventID, 10)),
-			agentRowField("event_count", strconv.Itoa(len(row.EventUIDs))),
-			agentRowField("created_at", row.CreatedAt.UTC().Format(time.RFC3339)),
-			agentRowField("error", row.Error),
+		if err := cli.WriteAgentKVRow(cmd.OutOrStdout(),
+			cli.AgentRowField("project", row.ProjectName),
+			cli.AgentRowField("project_id", strconv.FormatInt(row.ProjectID, 10)),
+			cli.AgentRowField("quarantine_id", strconv.FormatInt(row.ID, 10)),
+			cli.AgentRowField("direction", row.Direction),
+			cli.AgentRowField("first_event", strconv.FormatInt(row.FirstEventID, 10)),
+			cli.AgentRowField("last_event", strconv.FormatInt(row.LastEventID, 10)),
+			cli.AgentRowField("event_count", strconv.Itoa(len(row.EventUIDs))),
+			cli.AgentRowField("created_at", row.CreatedAt.UTC().Format(time.RFC3339)),
+			cli.AgentRowField("error", row.Error),
 		); err != nil {
 			return err
 		}
@@ -2223,20 +2174,20 @@ func printFederationQuarantineShowAgent(cmd *cobra.Command, row federationQuaran
 	if _, err := fmt.Fprintf(cmd.OutOrStdout(), "OK federation-quarantine-show quarantine_id=%d\n", row.ID); err != nil {
 		return err
 	}
-	if err := writeAgentKVRow(cmd.OutOrStdout(),
-		agentRowField("project", row.ProjectName),
-		agentRowField("project_id", strconv.FormatInt(row.ProjectID, 10)),
-		agentRowField("direction", row.Direction),
-		agentRowField("first_event", strconv.FormatInt(row.FirstEventID, 10)),
-		agentRowField("last_event", strconv.FormatInt(row.LastEventID, 10)),
-		agentRowField("event_count", strconv.Itoa(len(row.EventUIDs))),
-		agentRowField("created_at", row.CreatedAt.UTC().Format(time.RFC3339)),
-		agentRowField("error", row.Error),
+	if err := cli.WriteAgentKVRow(cmd.OutOrStdout(),
+		cli.AgentRowField("project", row.ProjectName),
+		cli.AgentRowField("project_id", strconv.FormatInt(row.ProjectID, 10)),
+		cli.AgentRowField("direction", row.Direction),
+		cli.AgentRowField("first_event", strconv.FormatInt(row.FirstEventID, 10)),
+		cli.AgentRowField("last_event", strconv.FormatInt(row.LastEventID, 10)),
+		cli.AgentRowField("event_count", strconv.Itoa(len(row.EventUIDs))),
+		cli.AgentRowField("created_at", row.CreatedAt.UTC().Format(time.RFC3339)),
+		cli.AgentRowField("error", row.Error),
 	); err != nil {
 		return err
 	}
 	for _, uid := range row.EventUIDs {
-		if err := writeAgentKVRow(cmd.OutOrStdout(), agentRowField("event_uid", uid)); err != nil {
+		if err := cli.WriteAgentKVRow(cmd.OutOrStdout(), cli.AgentRowField("event_uid", uid)); err != nil {
 			return err
 		}
 	}
@@ -2256,7 +2207,7 @@ func federationQuarantineSkipCmd() *cobra.Command {
 				return err
 			}
 			expected := fmt.Sprintf("SKIP FEDERATION BATCH %d", id)
-			confirm, err := resolveConfirm(cmd, confirm, expected,
+			confirm, err := cli.ResolveConfirm(cmd, confirm, expected,
 				fmt.Sprintf("Type %q to skip this federation batch: ", expected))
 			if err != nil {
 				return err
@@ -2286,7 +2237,7 @@ func federationQuarantineRetryCmd() *cobra.Command {
 				return err
 			}
 			expected := fmt.Sprintf("RETRY FEDERATION BATCH %d", id)
-			confirm, err := resolveConfirm(cmd, confirm, expected,
+			confirm, err := cli.ResolveConfirm(cmd, confirm, expected,
 				fmt.Sprintf("Type %q to retry this federation batch: ", expected))
 			if err != nil {
 				return err
@@ -2304,20 +2255,20 @@ func federationQuarantineRetryCmd() *cobra.Command {
 // releases the batch without advancing the cursor so the events can be sent
 // again on the next sync.
 func runFederationQuarantineAction(ctx context.Context, cmd *cobra.Command, id int64, action, confirm, reason string) error {
-	a, err := dialDaemon(ctx)
+	a, err := cli.DialDaemon(ctx)
 	if err != nil {
 		return err
 	}
 	var body api.FederationStatusBody
-	apiClient, err := kataclient.NewWithHTTPClient(a.baseURL, a.client)
+	apiClient, err := kataclient.NewWithHTTPClient(a.BaseURL, a.Client)
 	if err != nil {
 		return err
 	}
-	callResp, callErr := apiClient.GetFederationStatusWithResponse(a.ctx, &generated.GetFederationStatusRequestOptions{})
+	callResp, callErr := apiClient.GetFederationStatusWithResponse(a.Ctx, &generated.GetFederationStatusRequestOptions{})
 	if callResp == nil {
-		return externalCLITransportError(callResp, callErr)
+		return cli.ExternalCLITransportError(callResp, callErr)
 	}
-	if err := externalCLIResponseError(callResp.StatusCode, callResp.Body, callErr); err != nil {
+	if err := cli.ExternalCLIResponseError(callResp.StatusCode, callResp.Body, callErr); err != nil {
 		return err
 	}
 	if err := json.Unmarshal(callResp.Body, &body); err != nil {
@@ -2327,40 +2278,40 @@ func runFederationQuarantineAction(ctx context.Context, cmd *cobra.Command, id i
 	if err != nil {
 		return err
 	}
-	actor, _ := resolveActor(ctx, flags.As, nil)
+	actor, _ := cli.ResolveActor(ctx, cli.Flags.As, nil)
 	var bs []byte
 	if action == "retry" {
-		callResp, callErr := apiClient.RetryFederationQuarantineWithResponse(a.ctx, &generated.RetryFederationQuarantineRequestOptions{PathParams: &generated.RetryFederationQuarantinePath{ProjectID: projectID, QuarantineID: id}, Header: &generated.RetryFederationQuarantineHeaders{XKataConfirm: &confirm}, Body: &generated.RetryFederationQuarantineBody{Actor: actor, Reason: &reason}})
+		callResp, callErr := apiClient.RetryFederationQuarantineWithResponse(a.Ctx, &generated.RetryFederationQuarantineRequestOptions{PathParams: &generated.RetryFederationQuarantinePath{ProjectID: projectID, QuarantineID: id}, Header: &generated.RetryFederationQuarantineHeaders{XKataConfirm: &confirm}, Body: &generated.RetryFederationQuarantineBody{Actor: actor, Reason: &reason}})
 		if callResp == nil {
-			return externalCLITransportError(callResp, callErr)
+			return cli.ExternalCLITransportError(callResp, callErr)
 		}
-		if err := externalCLIResponseError(callResp.StatusCode, callResp.Body, callErr); err != nil {
+		if err := cli.ExternalCLIResponseError(callResp.StatusCode, callResp.Body, callErr); err != nil {
 			return err
 		}
 		bs = callResp.Body
 	} else {
-		callResp, callErr := apiClient.SkipFederationQuarantineWithResponse(a.ctx, &generated.SkipFederationQuarantineRequestOptions{PathParams: &generated.SkipFederationQuarantinePath{ProjectID: projectID, QuarantineID: id}, Header: &generated.SkipFederationQuarantineHeaders{XKataConfirm: &confirm}, Body: &generated.SkipFederationQuarantineBody{Actor: actor, Reason: &reason}})
+		callResp, callErr := apiClient.SkipFederationQuarantineWithResponse(a.Ctx, &generated.SkipFederationQuarantineRequestOptions{PathParams: &generated.SkipFederationQuarantinePath{ProjectID: projectID, QuarantineID: id}, Header: &generated.SkipFederationQuarantineHeaders{XKataConfirm: &confirm}, Body: &generated.SkipFederationQuarantineBody{Actor: actor, Reason: &reason}})
 		if callResp == nil {
-			return externalCLITransportError(callResp, callErr)
+			return cli.ExternalCLITransportError(callResp, callErr)
 		}
-		if err := externalCLIResponseError(callResp.StatusCode, callResp.Body, callErr); err != nil {
+		if err := cli.ExternalCLIResponseError(callResp.StatusCode, callResp.Body, callErr); err != nil {
 			return err
 		}
 		bs = callResp.Body
 	}
-	mode := currentOutputMode()
-	if mode == outputJSON {
+	mode := cli.CurrentOutputMode()
+	if mode == cli.OutputJSON {
 		var buf bytes.Buffer
-		if err := emitJSON(&buf, jsontext.Value(bs)); err != nil {
+		if err := cli.EmitJSON(&buf, jsontext.Value(bs)); err != nil {
 			return err
 		}
 		_, err := fmt.Fprint(cmd.OutOrStdout(), buf.String())
 		return err
 	}
-	if flags.Quiet {
+	if cli.Flags.Quiet {
 		return nil
 	}
-	if mode == outputAgent {
+	if mode == cli.OutputAgent {
 		_, err = fmt.Fprintf(cmd.OutOrStdout(), "OK federation-quarantine-%s id=%d\n", action, id)
 		return err
 	}
@@ -2629,37 +2580,37 @@ func printFederationStatusAgent(cmd *cobra.Command, body api.FederationStatusBod
 			retryNext = retry.NextAttemptAt.UTC().Format(time.RFC3339)
 		}
 		recState, recError, recStatus, recNext := federationReconciliationAgentFields(status.Reconciliation)
-		if err := writeAgentKVRow(out,
-			agentRowField("project", status.ProjectName),
-			agentRowField("role", status.Role),
-			agentRowField("provider", status.ProviderStatus),
-			agentRowField("access_expires", formatFederationStatusTime(status.CredentialExpiresAt)),
-			agentRowField("enabled", strconv.FormatBool(status.Enabled)),
-			agentRowField("push_enabled", strconv.FormatBool(status.PushEnabled)),
-			agentRowField("pull_cursor", strconv.FormatInt(status.PullCursorEventID, 10)),
-			agentRowField("push_cursor", strconv.FormatInt(status.PushCursorEventID, 10)),
-			agentRowField("pending_push", strconv.FormatInt(status.PendingPushCount, 10)),
-			agentRowField("last_sync", formatFederationStatusTime(status.LastSuccessfulSyncAt)),
-			agentRowField("last_error", formatFederationStatusError(status.LastErrorAt, status.LastError)),
-			agentRowField("live_leases", strconv.FormatInt(status.LiveClaimCount, 10)),
-			agentRowField("pending_leases", strconv.FormatInt(status.PendingClaimCount, 10)),
-			agentRowField("enrollments", strconv.FormatInt(status.EnrollmentCount, 10)),
-			agentRowField("active_quarantine", strconv.FormatInt(status.ActiveQuarantineCount, 10)),
-			agentRowField("reset_blocker", formatFederationResetBlocker(status.ResetBlocker)),
-			agentOptionalRowField("reconciliation", &recState),
-			agentOptionalRowField("reconciliation_error", &recError),
-			agentOptionalRowField("reconciliation_status", &recStatus),
-			agentOptionalRowField("reconciliation_next_attempt", &recNext),
-			agentOptionalRowField("sync_retry", &retryReason),
-			agentOptionalRowField("sync_retry_status", &retryStatus),
-			agentOptionalRowField("sync_retry_failures", &retryFailures),
-			agentOptionalRowField("sync_retry_next_attempt", &retryNext),
-			agentOptionalRowField("root_signing_key", &status.RootSigningKey),
-			agentOptionalRowField("relay_checkpoint_bytes", &checkpointBytes),
-			agentOptionalRowField("relay_checkpoint_capacity_bytes", &checkpointCapacity),
-			agentOptionalRowField("relay_checkpoint_error", &checkpointError),
-			agentRowField("unresolved_violations", strconv.FormatInt(status.UnresolvedViolationCount, 10)),
-			agentRowField("recent_violations", strconv.FormatInt(status.RecentViolationCount, 10)),
+		if err := cli.WriteAgentKVRow(out,
+			cli.AgentRowField("project", status.ProjectName),
+			cli.AgentRowField("role", status.Role),
+			cli.AgentRowField("provider", status.ProviderStatus),
+			cli.AgentRowField("access_expires", formatFederationStatusTime(status.CredentialExpiresAt)),
+			cli.AgentRowField("enabled", strconv.FormatBool(status.Enabled)),
+			cli.AgentRowField("push_enabled", strconv.FormatBool(status.PushEnabled)),
+			cli.AgentRowField("pull_cursor", strconv.FormatInt(status.PullCursorEventID, 10)),
+			cli.AgentRowField("push_cursor", strconv.FormatInt(status.PushCursorEventID, 10)),
+			cli.AgentRowField("pending_push", strconv.FormatInt(status.PendingPushCount, 10)),
+			cli.AgentRowField("last_sync", formatFederationStatusTime(status.LastSuccessfulSyncAt)),
+			cli.AgentRowField("last_error", formatFederationStatusError(status.LastErrorAt, status.LastError)),
+			cli.AgentRowField("live_leases", strconv.FormatInt(status.LiveClaimCount, 10)),
+			cli.AgentRowField("pending_leases", strconv.FormatInt(status.PendingClaimCount, 10)),
+			cli.AgentRowField("enrollments", strconv.FormatInt(status.EnrollmentCount, 10)),
+			cli.AgentRowField("active_quarantine", strconv.FormatInt(status.ActiveQuarantineCount, 10)),
+			cli.AgentRowField("reset_blocker", formatFederationResetBlocker(status.ResetBlocker)),
+			cli.AgentOptionalRowField("reconciliation", &recState),
+			cli.AgentOptionalRowField("reconciliation_error", &recError),
+			cli.AgentOptionalRowField("reconciliation_status", &recStatus),
+			cli.AgentOptionalRowField("reconciliation_next_attempt", &recNext),
+			cli.AgentOptionalRowField("sync_retry", &retryReason),
+			cli.AgentOptionalRowField("sync_retry_status", &retryStatus),
+			cli.AgentOptionalRowField("sync_retry_failures", &retryFailures),
+			cli.AgentOptionalRowField("sync_retry_next_attempt", &retryNext),
+			cli.AgentOptionalRowField("root_signing_key", &status.RootSigningKey),
+			cli.AgentOptionalRowField("relay_checkpoint_bytes", &checkpointBytes),
+			cli.AgentOptionalRowField("relay_checkpoint_capacity_bytes", &checkpointCapacity),
+			cli.AgentOptionalRowField("relay_checkpoint_error", &checkpointError),
+			cli.AgentRowField("unresolved_violations", strconv.FormatInt(status.UnresolvedViolationCount, 10)),
+			cli.AgentRowField("recent_violations", strconv.FormatInt(status.RecentViolationCount, 10)),
 		); err != nil {
 			return err
 		}
@@ -2670,43 +2621,43 @@ func printFederationStatusAgent(cmd *cobra.Command, body api.FederationStatusBod
 			if e.Producer != nil {
 				producer = e.Producer.ProducerInstanceUID
 			}
-			if err := writeAgentKVRow(out,
-				agentRowField("embedding_project", status.ProjectName),
-				agentRowField("state", e.State),
-				agentRowField("reason", formatFederationStatusError(nil, &e.Reason)),
-				agentRowField("last_error", formatFederationStatusError(nil, &e.LastError)),
-				agentRowField("producer", producer),
-				agentRowField("generated", strconv.Itoa(counts["generated"])),
-				agentRowField("reused", strconv.Itoa(counts["reused"])),
-				agentRowField("incompatible", strconv.Itoa(counts["incompatible"])),
-				agentRowField("stored_unindexed", strconv.Itoa(counts["stored_unindexed"])),
-				agentRowField("retained", strconv.Itoa(len(e.Artifacts))),
-				agentRowField("limit", strconv.Itoa(e.ArtifactLimit)),
-				agentRowField("limited", strconv.FormatBool(e.Limited)),
+			if err := cli.WriteAgentKVRow(out,
+				cli.AgentRowField("embedding_project", status.ProjectName),
+				cli.AgentRowField("state", e.State),
+				cli.AgentRowField("reason", formatFederationStatusError(nil, &e.Reason)),
+				cli.AgentRowField("last_error", formatFederationStatusError(nil, &e.LastError)),
+				cli.AgentRowField("producer", producer),
+				cli.AgentRowField("generated", strconv.Itoa(counts["generated"])),
+				cli.AgentRowField("reused", strconv.Itoa(counts["reused"])),
+				cli.AgentRowField("incompatible", strconv.Itoa(counts["incompatible"])),
+				cli.AgentRowField("stored_unindexed", strconv.Itoa(counts["stored_unindexed"])),
+				cli.AgentRowField("retained", strconv.Itoa(len(e.Artifacts))),
+				cli.AgentRowField("limit", strconv.Itoa(e.ArtifactLimit)),
+				cli.AgentRowField("limited", strconv.FormatBool(e.Limited)),
 			); err != nil {
 				return err
 			}
 		}
 		for _, violation := range status.RecentViolations {
-			if err := writeAgentKVRow(out,
-				agentRowField("violation_issue", violation.ShortID),
-				agentRowField("event", violation.OffendingEventType),
-				agentRowField("actor", authorname.Display(violation.Actor)),
-				agentRowField("offending_instance", violation.OffendingOriginInstanceUID),
-				agentRowField("at", violation.At.UTC().Format(time.RFC3339)),
-				agentRowField("reason", violation.Reason),
+			if err := cli.WriteAgentKVRow(out,
+				cli.AgentRowField("violation_issue", violation.ShortID),
+				cli.AgentRowField("event", violation.OffendingEventType),
+				cli.AgentRowField("actor", authorname.Display(violation.Actor)),
+				cli.AgentRowField("offending_instance", violation.OffendingOriginInstanceUID),
+				cli.AgentRowField("at", violation.At.UTC().Format(time.RFC3339)),
+				cli.AgentRowField("reason", violation.Reason),
 			); err != nil {
 				return err
 			}
 		}
 		for _, quarantine := range status.ActiveQuarantines {
-			if err := writeAgentKVRow(out,
-				agentRowField("quarantine_id", strconv.FormatInt(quarantine.ID, 10)),
-				agentRowField("direction", quarantine.Direction),
-				agentRowField("first_event", strconv.FormatInt(quarantine.FirstEventID, 10)),
-				agentRowField("last_event", strconv.FormatInt(quarantine.LastEventID, 10)),
-				agentRowField("created_at", quarantine.CreatedAt.UTC().Format(time.RFC3339)),
-				agentRowField("error", quarantine.Error),
+			if err := cli.WriteAgentKVRow(out,
+				cli.AgentRowField("quarantine_id", strconv.FormatInt(quarantine.ID, 10)),
+				cli.AgentRowField("direction", quarantine.Direction),
+				cli.AgentRowField("first_event", strconv.FormatInt(quarantine.FirstEventID, 10)),
+				cli.AgentRowField("last_event", strconv.FormatInt(quarantine.LastEventID, 10)),
+				cli.AgentRowField("created_at", quarantine.CreatedAt.UTC().Format(time.RFC3339)),
+				cli.AgentRowField("error", quarantine.Error),
 			); err != nil {
 				return err
 			}

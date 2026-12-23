@@ -22,6 +22,7 @@ import (
 	"github.com/stretchr/testify/require"
 	kitdaemon "go.kenn.io/kit/daemon"
 
+	"go.kenn.io/kata/internal/cli"
 	"go.kenn.io/kata/internal/client"
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/daemon"
@@ -123,7 +124,7 @@ func TestDaemonLivenessWatchdog_TripsOnWedgedListenerAndDumpsStacks(t *testing.T
 
 	select {
 	case code := <-exitCode:
-		assert.Equal(t, ExitInternal, code)
+		assert.Equal(t, cli.ExitInternal, code)
 	case <-time.After(5 * time.Second):
 		t.Fatal("watchdog did not trip on wedged listener")
 	}
@@ -245,7 +246,7 @@ func TestDaemonLivenessWatchdog_DetectsPIDMismatch(t *testing.T) {
 
 	select {
 	case code := <-exitCode:
-		assert.Equal(t, ExitInternal, code)
+		assert.Equal(t, cli.ExitInternal, code)
 	case <-time.After(5 * time.Second):
 		t.Fatal("watchdog did not trip on PID mismatch")
 	}
@@ -280,7 +281,7 @@ func TestDaemonLivenessWatchdog_RetainsDumpAndExitsWhenStderrBlocked(t *testing.
 
 	select {
 	case code := <-exitCode:
-		assert.Equal(t, ExitInternal, code)
+		assert.Equal(t, cli.ExitInternal, code)
 	case <-time.After(5 * time.Second):
 		t.Fatal("blocked stderr prevented watchdog from exiting")
 	}
@@ -660,7 +661,7 @@ func TestDaemonLivenessWatchdog_SubprocessDumpsToDaemonLogAndExitsNonzero(t *tes
 	err = child.Run()
 	var exitErr *exec.ExitError
 	require.ErrorAs(t, err, &exitErr, "watchdog must exit nonzero when the daemon listener wedges")
-	assert.Equal(t, ExitInternal, exitErr.ExitCode())
+	assert.Equal(t, cli.ExitInternal, exitErr.ExitCode())
 
 	logPath := filepath.Join(ns.DataDir, "daemon.log")
 	contents, readErr := os.ReadFile(logPath) // #nosec G304 -- test-owned daemon.log under t.TempDir

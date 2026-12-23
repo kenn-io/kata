@@ -14,6 +14,8 @@ import (
 	"sync/atomic"
 
 	"github.com/spf13/cobra"
+
+	"go.kenn.io/kata/internal/cli"
 	"go.kenn.io/kata/internal/shortid"
 	"go.kenn.io/kata/internal/uid"
 	kataclient "go.kenn.io/kata/pkg/client"
@@ -27,7 +29,7 @@ const (
 type moveBatchRow struct{ Ref, Target string }
 type moveBatchPrepared struct {
 	issue  moveIssueWire
-	target projectRef
+	target cli.ProjectRef
 	pid    int64
 	ref    string
 }
@@ -51,7 +53,7 @@ type moveBatchResult struct {
 }
 
 func moveBatchUsage(format string, args ...any) error {
-	return &cliError{Message: fmt.Sprintf(format, args...), Kind: kindUsage, ExitCode: ExitUsage}
+	return &cli.Error{Message: fmt.Sprintf(format, args...), Kind: cli.KindUsage, ExitCode: cli.ExitUsage}
 }
 
 // parseRefsFrom reads one `ref` or `ref<TAB>target` row per line.
@@ -125,16 +127,16 @@ func runMoveBatch(cmd *cobra.Command, args []string, refsFrom string) error {
 	if len(rows) == 0 {
 		return printMoveBatch(cmd, results)
 	}
-	comment, handle, err := prepareFollowupComment(cmd)
+	comment, handle, err := cli.PrepareFollowupComment(cmd)
 	if err != nil {
 		return errors.Join(err, printMoveBatch(cmd, results))
 	}
-	start, err := resolveStartPath(flags.Workspace)
+	start, err := cli.ResolveStartPath(cli.Flags.Workspace)
 	if err != nil {
 		return errors.Join(err, printMoveBatch(cmd, results))
 	}
-	bareProject := strings.TrimSpace(flags.Project)
-	a, err := dialDaemon(cmd.Context())
+	bareProject := strings.TrimSpace(cli.Flags.Project)
+	a, err := cli.DialDaemon(cmd.Context())
 	if err != nil {
 		return errors.Join(err, printMoveBatch(cmd, results))
 	}
@@ -143,33 +145,33 @@ func runMoveBatch(cmd *cobra.Command, args []string, refsFrom string) error {
 		for _, row := range rows {
 			parsed, parseErr := shortid.Parse(row.Ref)
 			if parseErr == nil && parsed.ULID == "" && parsed.Project == "" {
-				var project projectRef
-				project, bareErr = offerInit(cmd, a, start, true, func() (projectRef, error) {
-					_, name, err := resolveProjectIDAndNameWithClient(a, start)
-					return projectRef{Name: name}, err
+				var project cli.ProjectRef
+				project, bareErr = cli.OfferInit(cmd, a, start, true, func() (cli.ProjectRef, error) {
+					_, name, err := cli.ResolveProjectIDAndNameWithClient(a, start)
+					return cli.ProjectRef{Name: name}, err
 				})
 				bareProject = project.Name
 				break
 			}
 		}
 	}
-	projects, err := loadProjectRefsIncludingArchived(a)
+	projects, err := cli.LoadProjectRefsIncludingArchived(a)
 	if err != nil {
 		return errors.Join(err, printMoveBatch(cmd, results))
 	}
-	client, err := kataclient.NewWithHTTPClient(a.baseURL, a.client)
+	client, err := kataclient.NewWithHTTPClient(a.BaseURL, a.Client)
 	if err != nil {
 		return errors.Join(err, printMoveBatch(cmd, results))
 	}
 	subtreeSupported := true
-	if err := requireDaemonAPIVersion(a.ctx, a.client, a.baseURL, apiVersionMoveSubtree, "subtree move"); err != nil {
-		compatibility, old := errors.AsType[*cliError](err)
+	if err := cli.RequireDaemonAPIVersion(a.Ctx, a.Client, a.BaseURL, cli.APIVersionMoveSubtree, "subtree move"); err != nil {
+		compatibility, old := errors.AsType[*cli.Error](err)
 		if !old || compatibility.Code != "daemon_api_too_old" {
 			return errors.Join(err, printMoveBatch(cmd, results))
 		}
 		subtreeSupported = false
 	}
-	actor, _ := resolveActor(a.ctx, flags.As, nil)
+	actor, _ := cli.ResolveActor(a.Ctx, cli.Flags.As, nil)
 	var halt atomic.Bool
 	prepared := make([]*moveBatchPrepared, len(rows))
 	runMoveBatchJobs(a, &halt, len(rows), func(i int) {
@@ -184,30 +186,30 @@ func runMoveBatch(cmd *cobra.Command, args []string, refsFrom string) error {
 	commentErrs := postMoveBatchComments(cmd, a, results, actor, comment, handle)
 	printErr := printMoveBatch(cmd, results)
 	summary := summarizeMoveBatch(results)
-	summaryShown := summary.Unattempted > 0 && printErr == nil && currentOutputMode() == outputHuman
+	summaryShown := summary.Unattempted > 0 && printErr == nil && cli.CurrentOutputMode() == cli.OutputHuman
 	var outcome error
-	if a.ctx.Err() != nil {
+	if a.Ctx.Err() != nil {
 		msg := fmt.Sprintf("batch move cancelled; %d rows not attempted", summary.Unattempted)
 		if summary.Unknown > 0 {
 			msg = "batch move cancelled; check unknown rows before retrying"
 		} else if summaryShown {
 			msg = "batch move cancelled"
 		}
-		outcome = &cliError{Message: msg, Kind: kindDaemonUnavail, ExitCode: ExitDaemonUnavail}
+		outcome = &cli.Error{Message: msg, Kind: cli.KindDaemonUnavail, ExitCode: cli.ExitDaemonUnavail}
 	} else if summary.Unknown > 0 {
-		outcome = &cliError{Message: "check unknown rows before retrying", Kind: kindDaemonUnavail, ExitCode: ExitDaemonUnavail}
+		outcome = &cli.Error{Message: "check unknown rows before retrying", Kind: cli.KindDaemonUnavail, ExitCode: cli.ExitDaemonUnavail}
 	} else if summary.Unattempted > 0 {
 		msg := fmt.Sprintf("%d rows not attempted", summary.Unattempted)
 		if summaryShown {
 			msg = ""
 		}
-		outcome = &cliError{Message: msg, Kind: kindDaemonUnavail, ExitCode: ExitDaemonUnavail}
+		outcome = &cli.Error{Message: msg, Kind: cli.KindDaemonUnavail, ExitCode: cli.ExitDaemonUnavail}
 	} else if summary.Refused > 0 {
 		outcome = moveBatchRefusalError(printErr)
 	}
 	if commentErrs != nil {
 		combined := errors.Join(outcome, commentErrs)
-		cli := *cliErrorForErr(combined, true)
+		cli := *cli.ErrorFor(combined, true)
 		cli.Code = ""
 		cli.Message = strings.TrimSpace(combined.Error())
 		return errors.Join(&cli, printErr)
@@ -215,17 +217,17 @@ func runMoveBatch(cmd *cobra.Command, args []string, refsFrom string) error {
 	return errors.Join(outcome, printErr)
 }
 
-func postMoveBatchComments(cmd *cobra.Command, a daemonAPI, results []moveBatchResult, actor, comment, handle string) error {
+func postMoveBatchComments(cmd *cobra.Command, a cli.DaemonAPI, results []moveBatchResult, actor, comment, handle string) error {
 	if comment == "" {
 		return nil
 	}
 	suffix := moveBatchRecoveryFlags()
 	if cmd.Flags().Changed("as") {
-		suffix += " --as " + shellQuote(flags.As)
+		suffix += " --as " + cli.ShellQuote(cli.Flags.As)
 	}
 	if cmd.Flags().Changed("teammate") {
 		teammate, _ := cmd.Flags().GetString("teammate")
-		suffix += " --teammate " + shellQuote(teammate)
+		suffix += " --teammate " + cli.ShellQuote(teammate)
 	}
 	errs := make([]error, len(results))
 	jobs := make(chan int)
@@ -240,9 +242,9 @@ func postMoveBatchComments(cmd *cobra.Command, a daemonAPI, results []moveBatchR
 					errs[i] = err
 					continue
 				}
-				err = a.ctx.Err()
+				err = a.Ctx.Err()
 				if err == nil {
-					err = postFollowupCommentWithKey(a.ctx, a.client, a.baseURL, r.targetID, r.UID, actor, comment, handle, key)
+					err = cli.PostFollowupCommentWithKey(a.Ctx, a.Client, a.BaseURL, r.targetID, r.UID, actor, comment, handle, key)
 				}
 				if err != nil {
 					detail := strings.Replace(err.Error(), " (rerun the original kata close command with the same --idempotency-key)", "", 1)
@@ -290,9 +292,9 @@ func refuseDuplicateMoveBatchRows(prepared []*moveBatchPrepared, results []moveB
 	}
 }
 
-func moveBatchSourceProject(selector string, projects []projectRef) (projectRef, error) {
-	source, found, err := uniqueProjectMatch(selector, projects, func(project projectRef, value string) bool {
-		return project.DeletedAt == nil && projectNameExact(project, value)
+func moveBatchSourceProject(selector string, projects []cli.ProjectRef) (cli.ProjectRef, error) {
+	source, found, err := cli.UniqueProjectMatch(selector, projects, func(project cli.ProjectRef, value string) bool {
+		return project.DeletedAt == nil && cli.ProjectNameExact(project, value)
 	})
 	if err == nil && !found {
 		err = fmt.Errorf("project selector %q did not match any project", selector)
@@ -300,7 +302,7 @@ func moveBatchSourceProject(selector string, projects []projectRef) (projectRef,
 	return source, err
 }
 
-func runMoveBatchJobs(a daemonAPI, halt *atomic.Bool, count int, job func(int)) {
+func runMoveBatchJobs(a cli.DaemonAPI, halt *atomic.Bool, count int, job func(int)) {
 	jobs := make(chan int)
 	var wg sync.WaitGroup
 	for range moveBatchWorkers {
@@ -311,7 +313,7 @@ func runMoveBatchJobs(a daemonAPI, halt *atomic.Bool, count int, job func(int)) 
 		})
 	}
 	for i := range count {
-		if a.ctx.Err() != nil || halt.Load() {
+		if a.Ctx.Err() != nil || halt.Load() {
 			break
 		}
 		jobs <- i
@@ -320,12 +322,12 @@ func runMoveBatchJobs(a daemonAPI, halt *atomic.Bool, count int, job func(int)) 
 	wg.Wait()
 }
 
-func resolveMoveBatchOne(a daemonAPI, client *kataclient.Client, projects []projectRef, bareProject string, bareErr error, row moveBatchRow, result *moveBatchResult, halt *atomic.Bool) *moveBatchPrepared {
-	if a.ctx.Err() != nil {
+func resolveMoveBatchOne(a cli.DaemonAPI, client *kataclient.Client, projects []cli.ProjectRef, bareProject string, bareErr error, row moveBatchRow, result *moveBatchResult, halt *atomic.Bool) *moveBatchPrepared {
+	if a.Ctx.Err() != nil {
 		return nil
 	}
 	refuse := func(code string, err error) {
-		if a.ctx.Err() == nil {
+		if a.Ctx.Err() == nil {
 			result.Result, result.Code, result.Message, result.Hint = "refused", code, err.Error(), ""
 		}
 	}
@@ -341,7 +343,7 @@ func resolveMoveBatchOne(a daemonAPI, client *kataclient.Client, projects []proj
 		refuse("invalid_ref", errors.New("use project#id or the issue UID; bare short IDs require --project or a bound workspace"))
 		return nil
 	}
-	target, err := resolveActiveProjectFromRefs(strings.TrimSpace(row.Target), projects)
+	target, err := cli.ResolveActiveProjectFromRefs(strings.TrimSpace(row.Target), projects)
 	if err != nil {
 		refuse("invalid_target", err)
 		return nil
@@ -358,13 +360,13 @@ func resolveMoveBatchOne(a daemonAPI, client *kataclient.Client, projects []proj
 	}
 	var issue moveIssueWire
 	if parsed.ULID != "" {
-		issue, err = fetchIssueByUID(a.ctx, client, parsed.ULID)
+		issue, err = fetchIssueByUID(a.Ctx, client, parsed.ULID)
 		pid = issue.ProjectID
 	} else {
-		issue, err = fetchMoveIssue(a.ctx, a.client, a.baseURL, pid, ref)
+		issue, err = fetchMoveIssue(a.Ctx, a.Client, a.BaseURL, pid, ref)
 	}
 	if err != nil {
-		if apiErr, ok := errors.AsType[*cliError](err); ok && apiErr.HTTPStatus >= 400 && apiErr.HTTPStatus < 500 {
+		if apiErr, ok := errors.AsType[*cli.Error](err); ok && apiErr.HTTPStatus >= 400 && apiErr.HTTPStatus < 500 {
 			refuse("issue_lookup", err)
 		} else {
 			result.Message = err.Error()
@@ -381,22 +383,22 @@ func resolveMoveBatchOne(a daemonAPI, client *kataclient.Client, projects []proj
 	return &moveBatchPrepared{issue: issue, target: target, pid: pid, ref: ref}
 }
 
-func moveBatchOne(a daemonAPI, client *kataclient.Client, prepared *moveBatchPrepared, result *moveBatchResult, actor string, subtreeSupported bool, halt *atomic.Bool) {
+func moveBatchOne(a cli.DaemonAPI, client *kataclient.Client, prepared *moveBatchPrepared, result *moveBatchResult, actor string, subtreeSupported bool, halt *atomic.Bool) {
 	issue, target, pid, ref := prepared.issue, prepared.target, prepared.pid, prepared.ref
-	if a.ctx.Err() != nil || halt.Load() {
+	if a.Ctx.Err() != nil || halt.Load() {
 		return
 	}
 	request := moveRequest(pid, ref, actor, target.UID, issue.Revision, false, subtreeSupported)
-	response, callErr := client.MoveIssueWithResponse(a.ctx, request)
+	response, callErr := client.MoveIssueWithResponse(a.Ctx, request)
 	unknown := func() {
 		halt.Store(true)
 		result.Result = "unknown"
 		result.Hint = moveBatchUnknownHint(result.UID, result.targetID, issue.ProjectID)
 	}
 	if response == nil {
-		transportErr, marked := errors.AsType[*daemonTransportError](callErr)
-		if marked && !transportErr.mutationOutcomeUnknown() {
-			if callErr != nil && a.ctx.Err() == nil {
+		transportErr, marked := errors.AsType[*cli.DaemonTransportError](callErr)
+		if marked && !transportErr.MutationOutcomeUnknown() {
+			if callErr != nil && a.Ctx.Err() == nil {
 				result.Message = callErr.Error()
 			}
 			return
@@ -409,7 +411,7 @@ func moveBatchOne(a daemonAPI, client *kataclient.Client, prepared *moveBatchPre
 		return
 	}
 	if response.StatusCode >= 400 {
-		if err := externalCLIResponseError(response.StatusCode, response.Body, callErr); err != nil {
+		if err := cli.ExternalCLIResponseError(response.StatusCode, response.Body, callErr); err != nil {
 			result.Result, result.Code, result.Message, result.Hint = "refused", "move_refused", err.Error(), ""
 			return
 		}
@@ -434,20 +436,20 @@ func moveBatchUnknownHint(uid string, targetID, sourceID int64) string {
 
 func moveBatchRecoveryFlags() string {
 	var result string
-	if flags.Daemon != "" {
-		result += " --daemon " + shellQuote(flags.Daemon)
+	if cli.Flags.Daemon != "" {
+		result += " --daemon " + cli.ShellQuote(cli.Flags.Daemon)
 	}
-	if flags.Workspace != "" {
-		result += " --workspace " + shellQuote(flags.Workspace)
+	if cli.Flags.Workspace != "" {
+		result += " --workspace " + cli.ShellQuote(cli.Flags.Workspace)
 	}
 	return result
 }
 
 func moveBatchRefusalError(printErr error) error {
-	err := &cliError{Message: "some issues were refused", Kind: kindConflict, ExitCode: ExitConflict}
+	err := &cli.Error{Message: "some issues were refused", Kind: cli.KindConflict, ExitCode: cli.ExitConflict}
 	if printErr != nil {
 		err.Message += ": " + printErr.Error()
-	} else if currentOutputMode() == outputHuman {
+	} else if cli.CurrentOutputMode() == cli.OutputHuman {
 		err.Message = ""
 	}
 	return err
@@ -472,24 +474,24 @@ func summarizeMoveBatch(results []moveBatchResult) (summary moveBatchSummary) {
 func printMoveBatch(cmd *cobra.Command, results []moveBatchResult) error {
 	summary := summarizeMoveBatch(results)
 	out := cmd.OutOrStdout()
-	if currentOutputMode() == outputJSON {
+	if cli.CurrentOutputMode() == cli.OutputJSON {
 		return json.MarshalWrite(out, map[string]any{"includes_descendants": false, "summary": summary, "results": results}, jsontext.AllowInvalidUTF8(true))
 	}
-	quiet := flags.Quiet && currentOutputMode() == outputHuman
+	quiet := cli.Flags.Quiet && cli.CurrentOutputMode() == cli.OutputHuman
 	var rows strings.Builder
 	for _, r := range results {
 		if quiet && r.Result == "moved" && r.Message == "" && r.Hint == "" {
 			continue
 		}
-		_ = writeAgentKVRow(&rows, agentRowField("ref", r.Ref), agentRowField("result", r.Result),
-			agentOptionalRowField("uid", &r.UID), agentOptionalRowField("target", &r.Target), agentOptionalRowField("to", &r.To),
-			agentOptionalRowField("code", &r.Code), agentOptionalRowField("message", &r.Message), agentOptionalRowField("hint", &r.Hint))
+		_ = cli.WriteAgentKVRow(&rows, cli.AgentRowField("ref", r.Ref), cli.AgentRowField("result", r.Result),
+			cli.AgentOptionalRowField("uid", &r.UID), cli.AgentOptionalRowField("target", &r.Target), cli.AgentOptionalRowField("to", &r.To),
+			cli.AgentOptionalRowField("code", &r.Code), cli.AgentOptionalRowField("message", &r.Message), cli.AgentOptionalRowField("hint", &r.Hint))
 	}
 	if quiet && rows.Len() == 0 {
 		return nil
 	}
 	header := fmt.Sprintf("Move batch (listed issues only; descendants excluded): %d moved, %d refused, %d unknown, %d unattempted\n", summary.Moved, summary.Refused, summary.Unknown, summary.Unattempted)
-	if currentOutputMode() == outputAgent {
+	if cli.CurrentOutputMode() == cli.OutputAgent {
 		header = fmt.Sprintf("OK move-batch requested=%d moved=%d refused=%d unknown=%d unattempted=%d includes_descendants=false\n", len(results), summary.Moved, summary.Refused, summary.Unknown, summary.Unattempted)
 	}
 	_, err := io.WriteString(out, header+rows.String())

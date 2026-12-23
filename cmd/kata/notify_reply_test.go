@@ -6,6 +6,8 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+
+	"go.kenn.io/kata/internal/cli"
 	"go.kenn.io/kata/internal/db"
 )
 
@@ -42,7 +44,7 @@ func TestNotifyAdvancedFlagValidation(t *testing.T) {
 		t.Run(strings.Join(args, " "), func(t *testing.T) {
 			resetFlags(t)
 			_, _, err := executeRootCapture(t, t.Context(), append([]string{"notify", "abcd"}, args...)...)
-			_ = requireCLIError(t, err, ExitValidation)
+			_ = requireCLIError(t, err, cli.ExitValidation)
 		})
 	}
 }

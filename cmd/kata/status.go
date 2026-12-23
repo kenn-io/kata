@@ -2,16 +2,15 @@ package main
 
 import (
 	"bytes"
-	"context"
 	"encoding/json/v2"
 	"fmt"
 	"io"
-	"net/http"
 	"time"
 
 	"github.com/spf13/cobra"
+
+	"go.kenn.io/kata/internal/cli"
 	"go.kenn.io/kata/internal/textsafe"
-	kataclient "go.kenn.io/kata/pkg/client"
 )
 
 type issueStatusProjection struct {
@@ -34,14 +33,6 @@ type issueStatusProjection struct {
 	PendingLeaseCount   int        `json:"pending_lease_count,omitzero"`
 }
 
-type instanceStatusForCLI struct {
-	InstanceUID string `json:"instance_uid"`
-	Auth        struct {
-		Kind  string `json:"kind"`
-		Actor string `json:"actor"`
-	} `json:"auth"`
-}
-
 func newStatusCmd() *cobra.Command {
 	return &cobra.Command{
 		Use:   "status <issue-ref>",
@@ -62,11 +53,11 @@ not the owner. Schedules, someday, and blockers appear in kata show.`,
 }
 
 func runIssueStatus(cmd *cobra.Command, issueRef string) error {
-	ctx, baseURL, pid, ref, err := resolveIssueRefForCommand(cmd, issueRef)
+	ctx, baseURL, pid, ref, err := cli.ResolveIssueRefForCommand(cmd, issueRef)
 	if err != nil {
 		return err
 	}
-	client, err := httpClientFor(ctx, baseURL)
+	client, err := cli.HTTPClientFor(ctx, baseURL)
 	if err != nil {
 		return err
 	}
@@ -79,12 +70,12 @@ func runIssueStatus(cmd *cobra.Command, issueRef string) error {
 	if err := json.Unmarshal(body, &show); err != nil {
 		return err
 	}
-	var instance instanceStatusForCLI
-	if err := getInstanceStatus(ctx, client, baseURL, &instance); err != nil {
+	var instance cli.InstanceStatusForCLI
+	if err := cli.GetInstanceStatus(ctx, client, baseURL, &instance); err != nil {
 		return err
 	}
 
-	actor, source := resolveActor(ctx, flags.As, nil)
+	actor, source := cli.ResolveActor(ctx, cli.Flags.As, nil)
 	if instance.Auth.Actor != "" {
 		actor = instance.Auth.Actor
 		source = "daemon"
@@ -97,12 +88,12 @@ func runIssueStatus(cmd *cobra.Command, issueRef string) error {
 	if show.LeaseHubNow != nil && !show.LeaseHubNow.IsZero() {
 		now = show.LeaseHubNow.UTC()
 	}
-	displayRef, displayProject, err := issueRefAndProjectForOutput(daemonAPI{ctx: ctx, baseURL: baseURL, client: client}, pid, ref.ProjectName,
-		issueIdentityForOutput{ProjectID: show.Issue.ProjectID, UID: show.Issue.UID, ShortID: show.Issue.ShortID})
+	displayRef, displayProject, err := cli.IssueRefAndProjectForOutput(cli.DaemonAPI{Ctx: ctx, BaseURL: baseURL, Client: client}, pid, ref.ProjectName,
+		cli.IssueIdentityForOutput{ProjectID: show.Issue.ProjectID, UID: show.Issue.UID, ShortID: show.Issue.ShortID})
 	if err != nil {
 		return err
 	}
-	if currentOutputMode() == outputJSON && displayProject != "" {
+	if cli.CurrentOutputMode() == cli.OutputJSON && displayProject != "" {
 		// JSON callers combine the current project and bare short ID. When
 		// the project lookup fails, displayRef instead retains the stable UID.
 		displayRef = show.Issue.ShortID
@@ -130,21 +121,6 @@ func runIssueStatus(cmd *cobra.Command, issueRef string) error {
 		projection.ExpiresAt = show.Lease.ExpiresAt
 	}
 	return printIssueStatus(cmd, projection)
-}
-
-func getInstanceStatus(ctx context.Context, client *http.Client, baseURL string, out any) error {
-	apiClient, err := kataclient.NewWithHTTPClient(baseURL, client)
-	if err != nil {
-		return err
-	}
-	response, callErr := apiClient.InstanceWithResponse(ctx)
-	if response == nil {
-		return externalCLITransportError(response, callErr)
-	}
-	if err := externalCLIResponseError(response.StatusCode, response.Body, callErr); err != nil {
-		return err
-	}
-	return json.Unmarshal(response.Body, out)
 }
 
 func projectedHoldState(
@@ -177,15 +153,15 @@ func projectedHoldState(
 }
 
 func printIssueStatus(cmd *cobra.Command, status issueStatusProjection) error {
-	switch currentOutputMode() {
-	case outputJSON:
+	switch cli.CurrentOutputMode() {
+	case cli.OutputJSON:
 		var out bytes.Buffer
-		if err := emitJSON(&out, status); err != nil {
+		if err := cli.EmitJSON(&out, status); err != nil {
 			return err
 		}
 		_, err := fmt.Fprint(cmd.OutOrStdout(), out.String())
 		return err
-	case outputAgent:
+	case cli.OutputAgent:
 		return printIssueStatusAgent(cmd.OutOrStdout(), status)
 	default:
 		return printIssueStatusHuman(cmd.OutOrStdout(), status)
@@ -193,43 +169,43 @@ func printIssueStatus(cmd *cobra.Command, status issueStatusProjection) error {
 }
 
 func printIssueStatusAgent(out io.Writer, status issueStatusProjection) error {
-	fields := []agentField{
-		agentRowField("issue", status.Issue),
-		agentRowField("project", status.Project),
-		agentRowField("issue_status", status.IssueStatus),
-		agentRowField("revision", fmt.Sprint(status.Revision)),
-		agentRowField("actor", status.Actor),
-		agentRowField("actor_source", status.ActorSource),
-		agentRowField("auth", status.Auth),
-		agentRowField("instance", status.Instance),
-		agentOptionalRowField("timed_claim_actor", optionalStatusString(status.TimedClaimActor)),
-		agentOptionalRowField("owner", status.Owner),
+	fields := []cli.AgentField{
+		cli.AgentRowField("issue", status.Issue),
+		cli.AgentRowField("project", status.Project),
+		cli.AgentRowField("issue_status", status.IssueStatus),
+		cli.AgentRowField("revision", fmt.Sprint(status.Revision)),
+		cli.AgentRowField("actor", status.Actor),
+		cli.AgentRowField("actor_source", status.ActorSource),
+		cli.AgentRowField("auth", status.Auth),
+		cli.AgentRowField("instance", status.Instance),
+		cli.AgentOptionalRowField("timed_claim_actor", optionalStatusString(status.TimedClaimActor)),
+		cli.AgentOptionalRowField("owner", status.Owner),
 	}
 	if status.AssignmentExpiresOn != nil {
 		expires := status.AssignmentExpiresOn.UTC().Format(time.RFC3339Nano)
-		fields = append(fields, agentRowField("assignment_expires_on", expires))
+		fields = append(fields, cli.AgentRowField("assignment_expires_on", expires))
 	}
 	fields = append(fields,
-		agentRowField("hold", status.Hold),
-		agentOptionalRowField("holder", optionalStatusString(status.Holder)),
-		agentOptionalRowField("holder_instance", optionalStatusString(status.HolderInstance)),
-		agentOptionalRowField("lease_kind", optionalStatusString(status.LeaseKind)),
+		cli.AgentRowField("hold", status.Hold),
+		cli.AgentOptionalRowField("holder", optionalStatusString(status.Holder)),
+		cli.AgentOptionalRowField("holder_instance", optionalStatusString(status.HolderInstance)),
+		cli.AgentOptionalRowField("lease_kind", optionalStatusString(status.LeaseKind)),
 	)
 	if status.ExpiresAt != nil {
 		expires := status.ExpiresAt.UTC().Format(time.RFC3339Nano)
-		fields = append(fields, agentRowField("expires_at", expires))
+		fields = append(fields, cli.AgentRowField("expires_at", expires))
 	}
 	if status.PendingLeaseCount > 0 {
-		fields = append(fields, agentRowField("pending_leases", fmt.Sprint(status.PendingLeaseCount)))
+		fields = append(fields, cli.AgentRowField("pending_leases", fmt.Sprint(status.PendingLeaseCount)))
 	}
 	if _, err := fmt.Fprint(out, "OK status"); err != nil {
 		return err
 	}
 	for _, field := range fields {
-		if field.value == nil {
+		if field.Value == nil {
 			continue
 		}
-		if _, err := fmt.Fprintf(out, " %s=%s", field.name, agentValue(*field.value)); err != nil {
+		if _, err := fmt.Fprintf(out, " %s=%s", field.Name, cli.AgentValue(*field.Value)); err != nil {
 			return err
 		}
 	}

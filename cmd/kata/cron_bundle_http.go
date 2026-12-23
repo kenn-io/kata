@@ -4,6 +4,7 @@ import (
 	"errors"
 	"net/http"
 
+	"go.kenn.io/kata/internal/cli"
 	"go.kenn.io/kata/internal/cron"
 	kataclient "go.kenn.io/kata/pkg/client"
 )
@@ -14,10 +15,10 @@ var cronBundleResponseLimit = 2 * cron.BundleLimit
 
 var errCronBundleRedirect = errors.New("cron bundle requests do not accept redirects")
 
-func newCronBundleDaemon(a daemonAPI) (cron.BundleDaemon, error) {
-	httpClient := *a.client
+func newCronBundleDaemon(a cli.DaemonAPI) (cron.BundleDaemon, error) {
+	httpClient := *a.Client
 	httpClient.CheckRedirect = func(*http.Request, []*http.Request) error { return errCronBundleRedirect }
-	client, err := kataclient.NewWithHTTPClient(a.baseURL, &httpClient)
+	client, err := kataclient.NewWithHTTPClient(a.BaseURL, &httpClient)
 	if err != nil {
 		return nil, err
 	}
@@ -35,7 +36,7 @@ func cronBundleCLIError(err error) error {
 		return cronCLIValidation(e.Message)
 	}
 	if e, ok := errors.AsType[*cron.BundleResponseError](err); ok {
-		return externalCLIResponseError(e.Status, e.Body, e)
+		return cli.ExternalCLIResponseError(e.Status, e.Body, e)
 	}
 	return err
 }

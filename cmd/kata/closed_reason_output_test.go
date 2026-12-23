@@ -8,6 +8,8 @@ import (
 	"github.com/charmbracelet/colorprofile"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"go.kenn.io/kata/internal/cli"
 	"go.kenn.io/kata/internal/db"
 )
 
@@ -28,7 +30,7 @@ func TestClosedStatusLabel(t *testing.T) {
 		"missing successor": {reason("superseded"), "", "closed · superseded"},
 	} {
 		t.Run(name, func(t *testing.T) {
-			assert.Equal(t, tc.want, closedStatusLabel(tc.reason, tc.successor))
+			assert.Equal(t, tc.want, cli.ClosedStatusLabel(tc.reason, tc.successor))
 		})
 	}
 }
@@ -74,24 +76,24 @@ func TestSearchClosedRowsShowReasonAndAlignColumns(t *testing.T) {
 		`"successor":{"short_id":"abcd","qualified_id":"agenda#abcd"},"score":1,"matched_in":["title"]}`
 	body := `{"query":"one","mode":"lexical","results":[` + open + `,` + closed + `]}`
 
-	out := renderSearch(t, outputHuman, body)
+	out := renderSearch(t, cli.OutputHuman, body)
 	assert.Contains(t, out, "abc2      1.00  closed · superseded by agenda#abcd  closed one  (title)\n")
 	assert.Contains(t, out, "abc1      1.00  open                                open one  (title)\n")
 
-	agent := renderSearch(t, outputAgent, body)
+	agent := renderSearch(t, cli.OutputAgent, body)
 	assert.Contains(t, agent, "reason=superseded")
 	assert.Contains(t, agent, "successor=agenda#abcd")
 }
 
 func TestSearchAllOpenRowsKeepEightCellStatus(t *testing.T) {
 	body := `{"query":"one","mode":"lexical","results":[{"issue":{"short_id":"abc1","title":"open one","status":"open"},"score":1,"matched_in":["title"]}]}`
-	assert.Equal(t, "abc1      1.00  open      open one  (title)\n", renderSearch(t, outputHuman, body))
+	assert.Equal(t, "abc1      1.00  open      open one  (title)\n", renderSearch(t, cli.OutputHuman, body))
 }
 
 func TestRenderRowShowsClosedLabelAfterTitle(t *testing.T) {
-	r := newRowRendererFor(colorprofile.NoTTY)
+	r := cli.NewRowRendererFor(colorprofile.NoTTY)
 	var buf bytes.Buffer
-	require.NoError(t, r.renderRows(&buf, []issueRow{{
+	require.NoError(t, r.RenderRows(&buf, []cli.IssueRow{{
 		ID: "abc1", Title: "done deal", Owner: "carol", Status: "closed", ClosedLabel: "· wontfix",
 	}}))
 	assert.Equal(t, "✓ abc1        done deal (carol) · wontfix\n", buf.String())
@@ -99,10 +101,10 @@ func TestRenderRowShowsClosedLabelAfterTitle(t *testing.T) {
 
 func TestClosedRowLabelWithoutReasonIsEmpty(t *testing.T) {
 	empty := ""
-	assert.Empty(t, closedRowLabel(nil, ""))
-	assert.Empty(t, closedRowLabel(&empty, "abcd"))
+	assert.Empty(t, cli.ClosedRowLabel(nil, ""))
+	assert.Empty(t, cli.ClosedRowLabel(&empty, "abcd"))
 	done := "done"
-	assert.Equal(t, "· done", closedRowLabel(&done, ""))
+	assert.Equal(t, "· done", cli.ClosedRowLabel(&done, ""))
 }
 
 func TestClosedReasonAndSuccessorReachShowSearchAndList(t *testing.T) {
@@ -124,9 +126,9 @@ func TestSearchBareSuccessorInSearchedProject(t *testing.T) {
 	const closed = `{"issue":{"short_id":"abc2","title":"closed one","status":"closed","closed_reason":"duplicate"},` +
 		`"successor":{"short_id":"abcd","qualified_id":"agenda#abcd"},"score":1,"matched_in":["title"]}`
 	body := `{"query":"one","mode":"lexical","results":[` + closed + `]}`
-	assert.Contains(t, renderSearchIn(t, outputHuman, body, "agenda"), "closed · duplicate of abcd  ")
-	assert.Contains(t, renderSearchIn(t, outputHuman, body, "other"), "closed · duplicate of agenda#abcd  ")
-	assert.Contains(t, renderSearchIn(t, outputAgent, body, "agenda"), "successor=abcd")
+	assert.Contains(t, renderSearchIn(t, cli.OutputHuman, body, "agenda"), "closed · duplicate of abcd  ")
+	assert.Contains(t, renderSearchIn(t, cli.OutputHuman, body, "other"), "closed · duplicate of agenda#abcd  ")
+	assert.Contains(t, renderSearchIn(t, cli.OutputAgent, body, "agenda"), "successor=abcd")
 }
 
 func TestClosedSuccessorFormsEndToEnd(t *testing.T) {

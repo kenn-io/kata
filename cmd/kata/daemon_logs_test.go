@@ -16,6 +16,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"go.kenn.io/kata/internal/cli"
 	"go.kenn.io/kata/internal/config"
 )
 
@@ -412,16 +414,16 @@ func TestDaemonLogs_Hooks_Tail_PicksUpNewLines(t *testing.T) {
 // TestDaemonLogs_RejectsNonPositiveLimit covers hammer-test
 // finding #7 part 1: --limit -1 / --limit 0 used to be silently
 // treated as "no limit", contradicting the help text. Reject with
-// kindValidation so the user sees what actually happened.
+// KindValidation so the user sees what actually happened.
 func TestDaemonLogs_RejectsNonPositiveLimit(t *testing.T) {
 	for _, lim := range []string{"0", "-1"} {
 		resetFlags(t)
 		_, _, err := executeRootCapture(t, t.Context(),
 			"daemon", "logs", "--hooks", "--limit", lim)
 		require.Errorf(t, err, "--limit %s should reject", lim)
-		var ce *cliError
+		var ce *cli.Error
 		require.True(t, errors.As(err, &ce))
-		assert.Equal(t, ExitValidation, ce.ExitCode)
+		assert.Equal(t, cli.ExitValidation, ce.ExitCode)
 	}
 }
 
@@ -434,7 +436,7 @@ func TestDaemonLogs_RejectsHookIndexBelowMinusOne(t *testing.T) {
 	_, _, err := executeRootCapture(t, t.Context(),
 		"daemon", "logs", "--hooks", "--hook-index", "-2")
 	require.Error(t, err)
-	var ce *cliError
+	var ce *cli.Error
 	require.True(t, errors.As(err, &ce))
-	assert.Equal(t, ExitValidation, ce.ExitCode)
+	assert.Equal(t, cli.ExitValidation, ce.ExitCode)
 }

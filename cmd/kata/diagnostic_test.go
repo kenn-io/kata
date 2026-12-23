@@ -9,6 +9,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/kata/internal/cli"
 	"go.kenn.io/kata/internal/cli/clitest"
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/db"
@@ -115,19 +116,19 @@ func TestProjectsMerge_RewritesWorkspaceBindingFromSourceToTarget(t *testing.T) 
 
 func TestProjectsRename_RejectsBlankName(t *testing.T) {
 	_, err := runCmdOutput(t, nil, "projects", "rename", "1", "   ")
-	ce := requireCLIError(t, err, ExitValidation)
+	ce := requireCLIError(t, err, cli.ExitValidation)
 	assert.Contains(t, ce.Message, "project name must be non-empty")
 }
 
 func TestProjectSelector_AmbiguousAcrossNameAndAliasSuffix(t *testing.T) {
-	projects := []projectRef{
+	projects := []cli.ProjectRef{
 		{ID: 1, Name: "foo"},
-		{ID: 2, Name: "bar", Aliases: []projectAliasRef{{AliasIdentity: "github.com/example/foo"}}},
+		{ID: 2, Name: "bar", Aliases: []cli.ProjectAliasRef{{AliasIdentity: "github.com/example/foo"}}},
 	}
-	_, ok, err := uniqueProjectMatch("foo", projects, projectMatchesSelector)
+	_, ok, err := cli.UniqueProjectMatch("foo", projects, cli.ProjectMatchesSelector)
 	require.Error(t, err)
 	assert.False(t, ok)
-	ce := requireCLIError(t, err, ExitValidation)
+	ce := requireCLIError(t, err, cli.ExitValidation)
 	assert.Contains(t, ce.Message, "ambiguous")
 	assert.Contains(t, ce.Message, "#1 foo")
 	assert.Contains(t, ce.Message, "#2 bar")

@@ -17,6 +17,7 @@ import (
 	"go.kenn.io/kit/clisearch"
 	"pgregory.net/rapid"
 
+	"go.kenn.io/kata/internal/cli"
 	"go.kenn.io/kata/internal/cli/clitest"
 )
 
@@ -106,7 +107,7 @@ func TestCLISearchOffline(t *testing.T) {
 	require.Equal(t, "kata comment", response.Results[0].Command)
 	require.Equal(t, "append a comment to an issue", response.Results[0].Summary)
 	require.Equal(t, "kata comment <issue-ref>", response.Results[0].Usage)
-	require.Nil(t, cliUseTarget.Load(), "metadata-only commands must never resolve a telemetry target")
+	require.Nil(t, cli.UseTarget.Load(), "metadata-only commands must never resolve a telemetry target")
 	entries, err := os.ReadDir(state)
 	require.NoError(t, err)
 	require.Len(t, entries, 1, "search must not initialize daemon state")
@@ -165,7 +166,7 @@ func TestCLISearchUsageErrors(t *testing.T) {
 			require.Error(t, err)
 			require.Empty(t, out)
 			require.NotEmpty(t, stderr)
-			require.Equal(t, ExitUsage, exitCodeForErr(err, runEEntered), stderr)
+			require.Equal(t, cli.ExitUsage, cli.ExitCodeForErr(err, cli.RunEEntered), stderr)
 		})
 	}
 }
@@ -177,8 +178,8 @@ func TestCLISearchPreservesNativeFlagErrors(t *testing.T) {
 	} {
 		_, _, err := executeRootCapture(t, t.Context(), args...)
 		require.Error(t, err)
-		cliErr := cliErrorForErr(err, runEEntered)
-		require.Equal(t, kindUsage, cliErr.Kind)
+		cliErr := cli.ErrorFor(err, cli.RunEEntered)
+		require.Equal(t, cli.KindUsage, cliErr.Kind)
 		require.Contains(t, cliErr.Hint, "--help", "new commands retain native unknown-flag guidance")
 	}
 	_, _, err := executeRootCapture(t, t.Context(), "cli", "search", "-1")
@@ -193,7 +194,7 @@ func TestCLISearchWriterErrors(t *testing.T) {
 		root.SetArgs(append([]string{"cli", "search", "issue"}, selector...))
 		err := root.ExecuteContext(t.Context())
 		require.ErrorIs(t, err, errCLISearchWrite)
-		require.Equal(t, ExitInternal, exitCodeForErr(err, runEEntered))
+		require.Equal(t, cli.ExitInternal, cli.ExitCodeForErr(err, cli.RunEEntered))
 	}
 }
 
@@ -209,7 +210,7 @@ func TestCLISearchHelpDiscovery(t *testing.T) {
 	require.True(t, strings.HasPrefix(out, "Agents: find the right command with: kata cli search \"<what you want to do>\"\n"))
 	require.NoError(t, validateHelpCommand(`kata cli search "<what you want to do>"`))
 	root := clitest.NewRootCmd()
-	cliErr := childCommandByName(root, "cli")
+	cliErr := cli.ChildCommandByName(root, "cli")
 	require.NotNil(t, cliErr)
 	require.Equal(t, "find", cliErr.GroupID)
 	out, stderr, err = executeRootCapture(t, t.Context(), "cli")
@@ -231,7 +232,7 @@ func TestCLISearchSkipPolicy(t *testing.T) {
 		cmd, rest, err := root.Find(strings.Fields(path))
 		require.NoError(t, err)
 		require.Empty(t, rest)
-		require.True(t, skipCLISearchCommand(cmd), path)
+		require.True(t, cli.SkipCLISearchCommand(cmd), path)
 	}
 	for _, path := range []string{
 		"search", "comment", "comment edit", "daemon start", "daemon stop", "daemon logs",
@@ -240,7 +241,7 @@ func TestCLISearchSkipPolicy(t *testing.T) {
 		cmd, rest, err := root.Find(strings.Fields(path))
 		require.NoError(t, err)
 		require.Empty(t, rest)
-		require.False(t, skipCLISearchCommand(cmd), path)
+		require.False(t, cli.SkipCLISearchCommand(cmd), path)
 	}
 }
 
@@ -384,7 +385,7 @@ func TestCLISearchResultsEligible(t *testing.T) {
 
 func BenchmarkCLISearch(b *testing.B) {
 	root := clitest.NewRootCmd()
-	opts := cliSearchOptions()
+	opts := cli.SearchOptions()
 	b.ResetTimer()
 	for b.Loop() {
 		clisearch.Search(root, "add a comment to an issue", 5, opts)

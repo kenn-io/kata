@@ -11,6 +11,8 @@ import (
 	"time"
 
 	"github.com/spf13/cobra"
+
+	"go.kenn.io/kata/internal/cli"
 	"go.kenn.io/kata/internal/githubsync"
 	"go.kenn.io/kata/internal/textsafe"
 	kataclient "go.kenn.io/kata/pkg/client"
@@ -126,7 +128,7 @@ omitted --status-sync and --title-prefix, but an omitted --interval resets to
 			}
 			cutoff, err := githubsync.ParseSince(opts.since)
 			if err != nil {
-				return &cliError{Message: err.Error(), Kind: kindValidation, ExitCode: ExitValidation}
+				return &cli.Error{Message: err.Error(), Kind: cli.KindValidation, ExitCode: cli.ExitValidation}
 			}
 			a, projectID, err := githubSyncProjectAPI(cmd, true)
 			if err != nil {
@@ -155,15 +157,15 @@ omitted --status-sync and --title-prefix, but an omitted --interval resets to
 			if strings.TrimSpace(opts.interval) != "" {
 				body.Interval = new(strings.TrimSpace(opts.interval))
 			}
-			apiClient, err := kataclient.NewWithHTTPClient(a.baseURL, a.client)
+			apiClient, err := kataclient.NewWithHTTPClient(a.BaseURL, a.Client)
 			if err != nil {
 				return err
 			}
-			response, callErr := apiClient.EnableIssueSyncWithResponse(a.ctx, &generated.EnableIssueSyncRequestOptions{PathParams: &generated.EnableIssueSyncPath{ProjectID: projectID, Provider: "github"}, Body: body})
-			if err := externalCLITransportError(response, callErr); err != nil {
+			response, callErr := apiClient.EnableIssueSyncWithResponse(a.Ctx, &generated.EnableIssueSyncRequestOptions{PathParams: &generated.EnableIssueSyncPath{ProjectID: projectID, Provider: "github"}, Body: body})
+			if err := cli.ExternalCLITransportError(response, callErr); err != nil {
 				return err
 			}
-			if err := externalCLIResponseError(response.StatusCode, response.Body, callErr); err != nil {
+			if err := cli.ExternalCLIResponseError(response.StatusCode, response.Body, callErr); err != nil {
 				return err
 			}
 			bs := response.Body
@@ -182,27 +184,27 @@ omitted --status-sync and --title-prefix, but an omitted --interval resets to
 // githubSyncProjectAPI is the connected daemon plus the workspace's project
 // ID — the pairing githubSyncProjectClient used to return as a four-value
 // tuple.
-func githubSyncProjectAPI(cmd *cobra.Command, write bool) (daemonAPI, int64, error) {
-	a, err := dialDaemon(cmd.Context())
+func githubSyncProjectAPI(cmd *cobra.Command, write bool) (cli.DaemonAPI, int64, error) {
+	a, err := cli.DialDaemon(cmd.Context())
 	if err != nil {
-		return daemonAPI{}, 0, err
+		return cli.DaemonAPI{}, 0, err
 	}
-	start, err := resolveStartPath(flags.Workspace)
+	start, err := cli.ResolveStartPath(cli.Flags.Workspace)
 	if err != nil {
-		return daemonAPI{}, 0, err
+		return cli.DaemonAPI{}, 0, err
 	}
-	project, err := offerInit(cmd, a, start, write, func() (projectRef, error) {
-		id, _, err := resolveProjectIDAndNameWithClient(a, start)
-		return projectRef{ID: id}, err
+	project, err := cli.OfferInit(cmd, a, start, write, func() (cli.ProjectRef, error) {
+		id, _, err := cli.ResolveProjectIDAndNameWithClient(a, start)
+		return cli.ProjectRef{ID: id}, err
 	})
 	if err != nil {
-		return daemonAPI{}, 0, err
+		return cli.DaemonAPI{}, 0, err
 	}
 	return a, project.ID, nil
 }
 
 func githubSyncResolveBinding(
-	a daemonAPI,
+	a cli.DaemonAPI,
 	projectID int64,
 	opts githubSyncOptions,
 ) (githubsync.Binding, error) {
@@ -223,16 +225,16 @@ func githubSyncResolveBinding(
 func parseGitHubSyncRepo(repo string) (string, string, error) {
 	parts := strings.Split(strings.TrimSpace(repo), "/")
 	if len(parts) != 2 || strings.TrimSpace(parts[0]) == "" || strings.TrimSpace(parts[1]) == "" {
-		return "", "", &cliError{
+		return "", "", &cli.Error{
 			Message:  "--repo must be owner/repo",
-			Kind:     kindValidation,
-			ExitCode: ExitValidation,
+			Kind:     cli.KindValidation,
+			ExitCode: cli.ExitValidation,
 		}
 	}
 	return strings.TrimSpace(parts[0]), strings.TrimSpace(parts[1]), nil
 }
 
-func inferIssueSyncBinding(a daemonAPI, projectID int64, requestedHost string) (githubsync.Binding, error) {
+func inferIssueSyncBinding(a cli.DaemonAPI, projectID int64, requestedHost string) (githubsync.Binding, error) {
 	requestedHost = strings.ToLower(strings.TrimSpace(requestedHost))
 	aliases, err := projectGitAliases(a, projectID)
 	if err != nil {
@@ -262,36 +264,36 @@ func inferIssueSyncBinding(a daemonAPI, projectID int64, requestedHost string) (
 	case 1:
 		return matches[0], nil
 	case 0:
-		return githubsync.Binding{}, &cliError{
+		return githubsync.Binding{}, &cli.Error{
 			Message:  "could not infer GitHub repository; pass --repo owner/repo",
-			Kind:     kindValidation,
-			ExitCode: ExitValidation,
+			Kind:     cli.KindValidation,
+			ExitCode: cli.ExitValidation,
 		}
 	default:
-		return githubsync.Binding{}, &cliError{
+		return githubsync.Binding{}, &cli.Error{
 			Message:  "ambiguous GitHub repository aliases; pass --repo owner/repo",
-			Kind:     kindValidation,
-			ExitCode: ExitValidation,
+			Kind:     cli.KindValidation,
+			ExitCode: cli.ExitValidation,
 		}
 	}
 }
 
 // projectGitAliases reads the project's aliases so a sync provider can infer
 // its remote from the workspace's git identity.
-func projectGitAliases(a daemonAPI, projectID int64) ([]projectAliasRef, error) {
-	apiClient, err := kataclient.NewWithHTTPClient(a.baseURL, a.client)
+func projectGitAliases(a cli.DaemonAPI, projectID int64) ([]cli.ProjectAliasRef, error) {
+	apiClient, err := kataclient.NewWithHTTPClient(a.BaseURL, a.Client)
 	if err != nil {
 		return nil, err
 	}
-	response, callErr := apiClient.ShowProjectWithResponse(a.ctx, &generated.ShowProjectRequestOptions{PathParams: &generated.ShowProjectPath{ProjectID: projectID}})
+	response, callErr := apiClient.ShowProjectWithResponse(a.Ctx, &generated.ShowProjectRequestOptions{PathParams: &generated.ShowProjectPath{ProjectID: projectID}})
 	if response == nil {
-		return nil, externalCLITransportError(response, callErr)
+		return nil, cli.ExternalCLITransportError(response, callErr)
 	}
-	if err := externalCLIResponseError(response.StatusCode, response.Body, callErr); err != nil {
+	if err := cli.ExternalCLIResponseError(response.StatusCode, response.Body, callErr); err != nil {
 		return nil, err
 	}
 	var out struct {
-		Aliases []projectAliasRef `json:"aliases"`
+		Aliases []cli.ProjectAliasRef `json:"aliases"`
 	}
 	if err := json.Unmarshal(response.Body, &out); err != nil {
 		return nil, err
@@ -300,10 +302,10 @@ func projectGitAliases(a daemonAPI, projectID int64) ([]projectAliasRef, error) 
 }
 
 func githubSyncPrintBindingBody(w io.Writer, bs []byte, action string) error {
-	switch currentOutputMode() {
-	case outputJSON:
+	switch cli.CurrentOutputMode() {
+	case cli.OutputJSON:
 		var buf bytes.Buffer
-		if err := emitJSON(&buf, jsontext.Value(bs)); err != nil {
+		if err := cli.EmitJSON(&buf, jsontext.Value(bs)); err != nil {
 			return err
 		}
 		_, err := fmt.Fprint(w, buf.String())
@@ -313,17 +315,17 @@ func githubSyncPrintBindingBody(w io.Writer, bs []byte, action string) error {
 	if err := json.Unmarshal(bs, &body); err != nil {
 		return err
 	}
-	if currentOutputMode() == outputAgent {
+	if cli.CurrentOutputMode() == cli.OutputAgent {
 		return githubSyncPrintAgent(w, action, body.Status, body.Binding)
 	}
 	return githubSyncPrintHumanBinding(w, action, body)
 }
 
 func githubSyncPrintOnceBody(w io.Writer, bs []byte) error {
-	switch currentOutputMode() {
-	case outputJSON:
+	switch cli.CurrentOutputMode() {
+	case cli.OutputJSON:
 		var buf bytes.Buffer
-		if err := emitJSON(&buf, jsontext.Value(bs)); err != nil {
+		if err := cli.EmitJSON(&buf, jsontext.Value(bs)); err != nil {
 			return err
 		}
 		_, err := fmt.Fprint(w, buf.String())
@@ -333,7 +335,7 @@ func githubSyncPrintOnceBody(w io.Writer, bs []byte) error {
 	if err := json.Unmarshal(bs, &body); err != nil {
 		return err
 	}
-	if currentOutputMode() == outputAgent {
+	if cli.CurrentOutputMode() == cli.OutputAgent {
 		if err := githubSyncPrintAgent(w, "once", body.Status, body.Binding, body.StatusUpdated); err != nil {
 			return err
 		}
@@ -347,11 +349,11 @@ func githubSyncPrintOnceBody(w io.Writer, bs []byte) error {
 
 func githubSyncPrintAgent(w io.Writer, action string, status githubSyncStatusOut, binding *githubSyncBindingOut, statusUpdated ...int) error {
 	if _, err := fmt.Fprintf(w, "OK github-sync action=%s state=%s enabled=%s",
-		agentValue(action), agentValue(githubSyncState(status, binding)), strconv.FormatBool(githubSyncEnabled(status, binding))); err != nil {
+		cli.AgentValue(action), cli.AgentValue(githubSyncState(status, binding)), strconv.FormatBool(githubSyncEnabled(status, binding))); err != nil {
 		return err
 	}
 	if binding != nil {
-		if _, err := fmt.Fprintf(w, " repo=%s", agentValue(githubSyncRepoLabel(binding))); err != nil {
+		if _, err := fmt.Fprintf(w, " repo=%s", cli.AgentValue(githubSyncRepoLabel(binding))); err != nil {
 			return err
 		}
 	}
@@ -359,7 +361,7 @@ func githubSyncPrintAgent(w io.Writer, action string, status githubSyncStatusOut
 		return err
 	}
 	if status.LastError != "" {
-		if _, err := fmt.Fprintf(w, " last_error=%s", agentValue(status.LastError)); err != nil {
+		if _, err := fmt.Fprintf(w, " last_error=%s", cli.AgentValue(status.LastError)); err != nil {
 			return err
 		}
 	}

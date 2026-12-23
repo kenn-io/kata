@@ -9,6 +9,8 @@ import (
 	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"go.kenn.io/kata/internal/cli"
 	"go.kenn.io/kata/internal/testenv"
 )
 
@@ -45,7 +47,7 @@ func TestDigest_AllIncludesMultipleProjects(t *testing.T) {
 		{"--project", "spoke-project", "digest", "--all", "--since", "1h"},
 	} {
 		_, err := runCmdOutput(t, env, args...)
-		cli := requireCLIError(t, err, ExitUsage)
+		cli := requireCLIError(t, err, cli.ExitUsage)
 		assert.Contains(t, cli.Message, "--all")
 	}
 }

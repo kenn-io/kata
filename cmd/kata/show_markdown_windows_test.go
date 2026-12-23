@@ -14,6 +14,8 @@ import (
 
 	"github.com/stretchr/testify/require"
 	"golang.org/x/sys/windows"
+
+	"go.kenn.io/kata/internal/cli"
 )
 
 func TestExternalShowMarkdownRendererTimeoutBoundsInheritedDescendantStdout(t *testing.T) {
@@ -21,16 +23,16 @@ func TestExternalShowMarkdownRendererTimeoutBoundsInheritedDescendantStdout(t *t
 	renderer := helperRenderer(t, "spawn-descendant", filepath.Join(t.TempDir(), "ready"))
 	// The timeout must fire, but only after the helper has had time to
 	// spawn its descendant and signal readiness under parallel test load.
-	renderer.timeout = time.Second
-	renderer.grace = 50 * time.Millisecond
+	renderer.Timeout = time.Second
+	renderer.Grace = 50 * time.Millisecond
 
 	errCh := make(chan error, 1)
 	go func() {
-		_, err := renderer.Render(t.Context(), markdownDescription, "body", 80)
+		_, err := renderer.Render(t.Context(), cli.MarkdownDescription, "body", 80)
 		errCh <- err
 	}()
 
-	pid := waitForWindowsHelperPID(t, renderer.argv[len(renderer.argv)-1])
+	pid := waitForWindowsHelperPID(t, renderer.Argv[len(renderer.Argv)-1])
 	t.Cleanup(func() { killWindowsHelper(pid) })
 
 	// The descendant holds stdout open forever; the select only needs to
@@ -47,17 +49,17 @@ func TestExternalShowMarkdownRendererTimeoutBoundsInheritedDescendantStdout(t *t
 func TestExternalShowMarkdownRendererCancellationBoundsInheritedDescendantStdout(t *testing.T) {
 	t.Setenv("GO_WANT_SHOW_MARKDOWN_HELPER", "1")
 	renderer := helperRenderer(t, "spawn-descendant", filepath.Join(t.TempDir(), "ready"))
-	renderer.grace = 50 * time.Millisecond
+	renderer.Grace = 50 * time.Millisecond
 	ctx, cancel := context.WithCancel(t.Context())
 	t.Cleanup(cancel)
 
 	errCh := make(chan error, 1)
 	go func() {
-		_, err := renderer.Render(ctx, markdownDescription, "body", 80)
+		_, err := renderer.Render(ctx, cli.MarkdownDescription, "body", 80)
 		errCh <- err
 	}()
 
-	pid := waitForWindowsHelperPID(t, renderer.argv[len(renderer.argv)-1])
+	pid := waitForWindowsHelperPID(t, renderer.Argv[len(renderer.Argv)-1])
 	t.Cleanup(func() { killWindowsHelper(pid) })
 
 	cancel()

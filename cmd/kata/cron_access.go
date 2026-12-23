@@ -5,6 +5,8 @@ import (
 	"strings"
 
 	"github.com/spf13/cobra"
+
+	"go.kenn.io/kata/internal/cli"
 	"go.kenn.io/kata/internal/textsafe"
 	kataclient "go.kenn.io/kata/pkg/client"
 	"go.kenn.io/kata/pkg/client/generated"
@@ -49,26 +51,26 @@ func cronAccessActionCmd(write bool) *cobra.Command {
 				}
 			}
 		}
-		a, err := dialDaemon(cmd.Context())
+		a, err := cli.DialDaemon(cmd.Context())
 		if err != nil {
 			return err
 		}
-		project, err := resolveProjectSelector(a, args[0])
+		project, err := cli.ResolveProjectSelector(a, args[0])
 		if err != nil {
 			return err
 		}
-		if err := requireDaemonAPIVersion(a.ctx, a.client, a.baseURL, apiVersionCronAccess, "cron access"); err != nil {
+		if err := cli.RequireDaemonAPIVersion(a.Ctx, a.Client, a.BaseURL, cli.APIVersionCronAccess, "cron access"); err != nil {
 			return err
 		}
-		client, err := kataclient.NewWithHTTPClient(a.baseURL, a.client)
+		client, err := kataclient.NewWithHTTPClient(a.BaseURL, a.Client)
 		if err != nil {
 			return err
 		}
-		current, callErr := client.GetCronAccessWithResponse(a.ctx, &generated.GetCronAccessRequestOptions{PathParams: &generated.GetCronAccessPath{ProjectID: project.ID}})
-		if err := externalCLITransportError(current, callErr); err != nil {
+		current, callErr := client.GetCronAccessWithResponse(a.Ctx, &generated.GetCronAccessRequestOptions{PathParams: &generated.GetCronAccessPath{ProjectID: project.ID}})
+		if err := cli.ExternalCLITransportError(current, callErr); err != nil {
 			return err
 		}
-		if err := externalCLIResponseError(current.StatusCode, current.Body, callErr); err != nil {
+		if err := cli.ExternalCLIResponseError(current.StatusCode, current.Body, callErr); err != nil {
 			return err
 		}
 		if current.JSON200 == nil {
@@ -78,7 +80,7 @@ func cronAccessActionCmd(write bool) *cobra.Command {
 		policy := current.JSON200.Policy
 		if write {
 			names := append(append([]string{}, defineTeams...), observeTeams...)
-			teams, err := resolveInitialTeamUIDs(a.ctx, client, names)
+			teams, err := cli.ResolveInitialTeamUIDs(a.Ctx, client, names)
 			if err != nil {
 				return err
 			}
@@ -93,11 +95,11 @@ func cronAccessActionCmd(write bool) *cobra.Command {
 			}
 			nextDefine := update(policy.Define, "define", define, teams[:len(defineTeams)])
 			nextObserve := update(policy.Observe, "observe", observe, teams[len(defineTeams):])
-			result, callErr := client.SetCronAccessWithResponse(a.ctx, &generated.SetCronAccessRequestOptions{PathParams: &generated.SetCronAccessPath{ProjectID: project.ID}, Body: &generated.SetCronAccessBody{Define: nextDefine, Observe: nextObserve, Revision: policy.Revision}})
-			if err := externalCLITransportError(result, callErr); err != nil {
+			result, callErr := client.SetCronAccessWithResponse(a.Ctx, &generated.SetCronAccessRequestOptions{PathParams: &generated.SetCronAccessPath{ProjectID: project.ID}, Body: &generated.SetCronAccessBody{Define: nextDefine, Observe: nextObserve, Revision: policy.Revision}})
+			if err := cli.ExternalCLITransportError(result, callErr); err != nil {
 				return err
 			}
-			if err := externalCLIResponseError(result.StatusCode, result.Body, callErr); err != nil {
+			if err := cli.ExternalCLIResponseError(result.StatusCode, result.Body, callErr); err != nil {
 				return err
 			}
 			if result.JSON200 == nil {
@@ -106,12 +108,12 @@ func cronAccessActionCmd(write bool) *cobra.Command {
 			body = result.Body
 			policy = result.JSON200.Policy
 		}
-		_, emitted, err := emitPassthrough(cmd, body)
+		_, emitted, err := cli.EmitPassthrough(cmd, body)
 		if err != nil || emitted {
 			return err
 		}
-		if currentOutputMode() == outputAgent {
-			return writeAgentOKLine(cmd.OutOrStdout(), "cron-access", agentRowField("project", project.Name), agentRowField("revision", fmt.Sprint(policy.Revision)), agentRowField("define", policy.Define.Mode), agentRowField("observe", policy.Observe.Mode), agentRowListField("define_teams", policy.Define.TeamUids), agentRowListField("observe_teams", policy.Observe.TeamUids))
+		if cli.CurrentOutputMode() == cli.OutputAgent {
+			return cli.WriteAgentOKLine(cmd.OutOrStdout(), "cron-access", cli.AgentRowField("project", project.Name), cli.AgentRowField("revision", fmt.Sprint(policy.Revision)), cli.AgentRowField("define", policy.Define.Mode), cli.AgentRowField("observe", policy.Observe.Mode), cli.AgentRowListField("define_teams", policy.Define.TeamUids), cli.AgentRowListField("observe_teams", policy.Observe.TeamUids))
 		}
 		_, err = fmt.Fprintf(cmd.OutOrStdout(), "project=%s revision=%d define=%s define_teams=%s observe=%s observe_teams=%s\n", textsafe.Line(project.Name), policy.Revision, policy.Define.Mode, strings.Join(policy.Define.TeamUids, ","), policy.Observe.Mode, strings.Join(policy.Observe.TeamUids, ","))
 		return err

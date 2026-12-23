@@ -13,7 +13,9 @@ import (
 	"time"
 
 	"github.com/spf13/cobra"
+
 	"go.kenn.io/kata/internal/api"
+	"go.kenn.io/kata/internal/cli"
 	"go.kenn.io/kata/internal/cron"
 	"go.kenn.io/kata/internal/cronread"
 	"go.kenn.io/kata/internal/db"
@@ -90,8 +92,8 @@ kata_skills {"name":"cron"}.`,
 			if err != nil {
 				return err
 			}
-			if currentOutputMode() == outputJSON {
-				return emitJSON(cmd.OutOrStdout(), map[string]string{"guide": body})
+			if cli.CurrentOutputMode() == cli.OutputJSON {
+				return cli.EmitJSON(cmd.OutOrStdout(), map[string]string{"guide": body})
 			}
 			_, err = fmt.Fprint(cmd.OutOrStdout(), body)
 			return err
@@ -366,7 +368,7 @@ The definition stays readable and kata cron ` + resource + ` restore brings it b
 }
 
 func cronCLIValidation(message string) error {
-	return &cliError{Message: message, Kind: kindValidation, ExitCode: ExitValidation}
+	return &cli.Error{Message: message, Kind: cli.KindValidation, ExitCode: cli.ExitValidation}
 }
 func normalizedCronCLIUID(value string) (string, error) {
 	value, ok := uid.Normalize(value)
@@ -376,7 +378,7 @@ func normalizedCronCLIUID(value string) (string, error) {
 	return value, nil
 }
 func (o *cronCLIOptions) execute(cmd *cobra.Command) error {
-	if o.action == "edit" && !cronEditTerminal(cmd) {
+	if o.action == "edit" && !cli.CronEditTerminal(cmd) {
 		return cronCLIValidation("edit needs a terminal; use kata cron " + o.resource + " show and update --file")
 	}
 	if cmd.Flags().Changed("parent") && strings.TrimSpace(o.parent) == "" {
@@ -457,35 +459,35 @@ func (o *cronCLIOptions) execute(cmd *cobra.Command) error {
 			}
 		}
 	}
-	daemon, err := dialDaemon(cmd.Context())
+	daemon, err := cli.DialDaemon(cmd.Context())
 	if err != nil {
 		return err
 	}
 	if o.resource == "job" && o.action == "inputs" {
-		if err := requireDaemonAPIVersion(cmd.Context(), daemon.client, daemon.baseURL, cron.APIVersionJobInputs, "cron job inputs"); err != nil {
+		if err := cli.RequireDaemonAPIVersion(cmd.Context(), daemon.Client, daemon.BaseURL, cron.APIVersionJobInputs, "cron job inputs"); err != nil {
 			return err
 		}
 	}
 	if o.resource == "job" && o.action == "list" && len(o.jobStatuses) > 0 {
-		if err := requireDaemonAPIVersion(cmd.Context(), daemon.client, daemon.baseURL, cron.APIVersionJobLastRun, "cron job list --status"); err != nil {
+		if err := cli.RequireDaemonAPIVersion(cmd.Context(), daemon.Client, daemon.BaseURL, cron.APIVersionJobLastRun, "cron job list --status"); err != nil {
 			return err
 		}
 	}
 	if o.resource == "run" && o.action == "list" && len(o.status) > 0 {
-		if err := requireDaemonAPIVersion(cmd.Context(), daemon.client, daemon.baseURL, apiVersionCronRunStatusFilter, "cron run list --status"); err != nil {
+		if err := cli.RequireDaemonAPIVersion(cmd.Context(), daemon.Client, daemon.BaseURL, cli.APIVersionCronRunStatusFilter, "cron run list --status"); err != nil {
 			return err
 		}
 	}
 	if o.allProjects {
-		if err := requireDaemonAPIVersion(cmd.Context(), daemon.client, daemon.baseURL, cron.APIVersionFleetReads, "cross-project cron reads"); err != nil {
+		if err := cli.RequireDaemonAPIVersion(cmd.Context(), daemon.Client, daemon.BaseURL, cron.APIVersionFleetReads, "cross-project cron reads"); err != nil {
 			return err
 		}
 	} else if o.resource == "run" && o.action == "list" && cronread.HasFleetRunFilters(o.runQuery.CronRunFilters) {
-		if err := requireDaemonAPIVersion(cmd.Context(), daemon.client, daemon.baseURL, cron.APIVersionFleetReads, "cron run filters"); err != nil {
+		if err := cli.RequireDaemonAPIVersion(cmd.Context(), daemon.Client, daemon.BaseURL, cron.APIVersionFleetReads, "cron run filters"); err != nil {
 			return err
 		}
 	}
-	var project projectRef
+	var project cli.ProjectRef
 	// Fleet reads skip project resolution, even in a bound workspace.
 	if !o.allProjects {
 		if o.parent != "" {
@@ -508,17 +510,17 @@ func (o *cronCLIOptions) execute(cmd *cobra.Command) error {
 			return cronCLIValidation(err.Error())
 		}
 	}
-	mutationClient := daemon.client
+	mutationClient := daemon.Client
 	if o.mutation() {
 		// A forwarded job write can spend the daemon's full 15-second
 		// preflight-and-write budget. The default CLI request budget would cancel
 		// a healthy forwarded mutation and turn its outcome uncertain.
-		mutationClient, err = longRunningClientForResolved(cmd.Context(), daemon.resolved)
+		mutationClient, err = cli.LongRunningClientForResolved(cmd.Context(), daemon.Resolved)
 		if err != nil {
 			return err
 		}
 	}
-	client, err := kataclient.NewWithHTTPClient(daemon.baseURL, mutationClient)
+	client, err := kataclient.NewWithHTTPClient(daemon.BaseURL, mutationClient)
 	if err != nil {
 		return err
 	}
@@ -562,10 +564,10 @@ func (o *cronCLIOptions) execute(cmd *cobra.Command) error {
 		return err
 	}
 	if o.why {
-		if err := requireDaemonAPIVersion(daemon.ctx, daemon.client, daemon.baseURL, api.CronDispatchAPIMinVersion, "cron job show --why"); err != nil {
+		if err := cli.RequireDaemonAPIVersion(daemon.Ctx, daemon.Client, daemon.BaseURL, api.CronDispatchAPIMinVersion, "cron job show --why"); err != nil {
 			return err
 		}
-		raw, err = o.withDispatch(daemon.ctx, client, project.ID, raw)
+		raw, err = o.withDispatch(daemon.Ctx, client, project.ID, raw)
 		if err != nil {
 			return err
 		}
@@ -573,44 +575,44 @@ func (o *cronCLIOptions) execute(cmd *cobra.Command) error {
 	if o.action == "validate" {
 		return emitCronValidation(cmd, raw, o.resource == "job", o.parentIncompatible)
 	}
-	if flags.Quiet && currentOutputMode() != outputJSON {
+	if cli.Flags.Quiet && cli.CurrentOutputMode() != cli.OutputJSON {
 		return nil
 	}
 	if o.receipt {
-		return emitJSON(cmd.OutOrStdout(), buildCronReceipt(cmd.Context(), client, project.ID, o.action, raw, flags.Quiet))
+		return cli.EmitJSON(cmd.OutOrStdout(), buildCronReceipt(cmd.Context(), client, project.ID, o.action, raw, cli.Flags.Quiet))
 	}
-	return emitJSON(cmd.OutOrStdout(), jsontext.Value(raw))
+	return cli.EmitJSON(cmd.OutOrStdout(), jsontext.Value(raw))
 }
 
 // applyParent resolves the CLI ref while leaving the API and stored definition
 // UID-only. Raw JSON objects preserve opaque fields and numbers when patched.
-func (o *cronCLIOptions) applyParent(cmd *cobra.Command, daemon daemonAPI, raw []byte) (projectRef, []byte, error) {
+func (o *cronCLIOptions) applyParent(cmd *cobra.Command, daemon cli.DaemonAPI, raw []byte) (cli.ProjectRef, []byte, error) {
 	var fields, definition, issue map[string]jsontext.Value
 	if err := json.Unmarshal(raw, &fields); err != nil {
-		return projectRef{}, nil, err
+		return cli.ProjectRef{}, nil, err
 	}
 	o.parentIncompatible = fields == nil || json.Unmarshal(fields["definition"], &definition) != nil || definition == nil || json.Unmarshal(definition["issue"], &issue) != nil || issue == nil
 	kind, kindErr := cronStringField(issue, "kind")
 	o.parentIncompatible = o.parentIncompatible || kindErr != nil || kind != "per-run"
 	if o.parentIncompatible && o.action != "validate" {
-		return projectRef{}, nil, cronCLIValidation(cronParentIssueRequired)
+		return cli.ProjectRef{}, nil, cronCLIValidation(cronParentIssueRequired)
 	}
-	ctx, baseURL, pid, ref, err := resolveIssueRefForWrite(cmd, o.parent, !o.mutation())
+	ctx, baseURL, pid, ref, err := cli.ResolveIssueRefForWrite(cmd, o.parent, !o.mutation())
 	if err != nil {
-		return projectRef{}, nil, err
+		return cli.ProjectRef{}, nil, err
 	}
-	project := projectRef{ID: pid, Name: ref.ProjectName}
-	start, err := resolveStartPath(flags.Workspace)
+	project := cli.ProjectRef{ID: pid, Name: ref.ProjectName}
+	start, err := cli.ResolveStartPath(cli.Flags.Workspace)
 	if err != nil {
-		return projectRef{}, nil, err
+		return cli.ProjectRef{}, nil, err
 	}
-	if strings.TrimSpace(flags.Project) != "" || workspaceProjectName(start) != "" {
+	if strings.TrimSpace(cli.Flags.Project) != "" || cli.WorkspaceProjectName(start) != "" {
 		selected, err := resolveCronProject(cmd, daemon, o.mutation())
 		if err != nil {
-			return projectRef{}, nil, err
+			return cli.ProjectRef{}, nil, err
 		}
 		if selected.ID != project.ID {
-			return projectRef{}, nil, cronCLIValidation(fmt.Sprintf("job project %q and parent project %q must match", selected.Name, project.Name))
+			return cli.ProjectRef{}, nil, cronCLIValidation(fmt.Sprintf("job project %q and parent project %q must match", selected.Name, project.Name))
 		}
 	}
 	// Validation forwards incomplete or incompatible documents unchanged so
@@ -618,16 +620,16 @@ func (o *cronCLIOptions) applyParent(cmd *cobra.Command, daemon daemonAPI, raw [
 	if o.parentIncompatible {
 		return project, raw, nil
 	}
-	client, err := kataclient.NewWithHTTPClient(baseURL, daemon.client)
+	client, err := kataclient.NewWithHTTPClient(baseURL, daemon.Client)
 	if err != nil {
-		return projectRef{}, nil, err
+		return cli.ProjectRef{}, nil, err
 	}
 	response, callErr := client.ShowIssueWithResponse(ctx, &generated.ShowIssueRequestOptions{PathParams: &generated.ShowIssuePath{ProjectID: pid, Ref: ref.RefForAPI}})
 	if response == nil {
-		return projectRef{}, nil, externalCLITransportError(response, callErr)
+		return cli.ProjectRef{}, nil, cli.ExternalCLITransportError(response, callErr)
 	}
-	if err := externalCLIResponseError(response.StatusCode, response.Body, callErr); err != nil {
-		return projectRef{}, nil, err
+	if err := cli.ExternalCLIResponseError(response.StatusCode, response.Body, callErr); err != nil {
+		return cli.ProjectRef{}, nil, err
 	}
 	var parent struct {
 		Issue struct {
@@ -635,25 +637,25 @@ func (o *cronCLIOptions) applyParent(cmd *cobra.Command, daemon daemonAPI, raw [
 		} `json:"issue"`
 	}
 	if err := json.Unmarshal(response.Body, &parent); err != nil {
-		return projectRef{}, nil, err
+		return cli.ProjectRef{}, nil, err
 	}
 	bodyUID, err := cronStringField(issue, "parent_uid")
 	if err != nil {
-		return projectRef{}, nil, err
+		return cli.ProjectRef{}, nil, err
 	}
 	if _, supplied := issue["parent_uid"]; supplied && bodyUID != parent.Issue.UID {
-		return projectRef{}, nil, cronCLIValidation(fmt.Sprintf("definition.issue.parent_uid %q and --parent UID %q must match", bodyUID, parent.Issue.UID))
+		return cli.ProjectRef{}, nil, cronCLIValidation(fmt.Sprintf("definition.issue.parent_uid %q and --parent UID %q must match", bodyUID, parent.Issue.UID))
 	}
 	if err := setCronStringField(issue, "parent_uid", parent.Issue.UID); err != nil {
-		return projectRef{}, nil, err
+		return cli.ProjectRef{}, nil, err
 	}
 	definition["issue"], err = json.Marshal(issue)
 	if err != nil {
-		return projectRef{}, nil, err
+		return cli.ProjectRef{}, nil, err
 	}
 	fields["definition"], err = json.Marshal(definition)
 	if err != nil {
-		return projectRef{}, nil, err
+		return cli.ProjectRef{}, nil, err
 	}
 	patched, err := json.Marshal(fields)
 	return project, patched, err
@@ -810,10 +812,10 @@ func applyCronActor(cmd *cobra.Command, fields map[string]jsontext.Value) error 
 		return err
 	}
 	if actor == "" {
-		actor, _ = resolveActor(cmd.Context(), flags.As, nil)
+		actor, _ = cli.ResolveActor(cmd.Context(), cli.Flags.As, nil)
 		return setCronStringField(fields, "actor", actor)
 	}
-	if flags.As != "" && actor != flags.As {
+	if cli.Flags.As != "" && actor != cli.Flags.As {
 		return cronCLIValidation("body actor and --as must match")
 	}
 	return nil
@@ -825,7 +827,7 @@ func applyCronActor(cmd *cobra.Command, fields map[string]jsontext.Value) error 
 func applyCronTeammate(cmd *cobra.Command, fields map[string]jsontext.Value) error {
 	raw, frozen := fields["teammate"]
 	if !frozen {
-		selected, err := resolveTeammate(cmd)
+		selected, err := cli.ResolveTeammate(cmd)
 		if err != nil {
 			return err
 		}
@@ -837,7 +839,7 @@ func applyCronTeammate(cmd *cobra.Command, fields map[string]jsontext.Value) err
 	if !cmd.Flags().Changed("teammate") {
 		return nil
 	}
-	selected, err := resolveTeammate(cmd)
+	selected, err := cli.ResolveTeammate(cmd)
 	if err != nil {
 		return err
 	}
@@ -913,29 +915,23 @@ func (o *cronCLIOptions) checkExpectedEventUID() error {
 func decodeCronCLIRequest(raw []byte, value any) error {
 	return json.Unmarshal(raw, value, json.RejectUnknownMembers(true))
 }
-func cronCLIResponse(status int, raw []byte, err error) ([]byte, error) {
-	if responseErr := externalCLIResponseError(status, raw, err); responseErr != nil {
-		return nil, responseErr
-	}
-	return raw, nil
-}
 
-func (o cronCLIOptions) call(a daemonAPI, c *kataclient.Client, projectID int64, raw []byte) ([]byte, error) {
+func (o cronCLIOptions) call(a cli.DaemonAPI, c *kataclient.Client, projectID int64, raw []byte) ([]byte, error) {
 	switch {
 	case o.action == "validate":
 		return o.callValidate(a, c, projectID, raw)
 	case o.resource == "capabilities":
 		return o.callCapabilities(a, c, projectID)
 	case o.action == "history":
-		if err := requireDaemonAPIVersion(a.ctx, a.client, a.baseURL, apiVersionCronHistory, "cron definition history"); err != nil {
+		if err := cli.RequireDaemonAPIVersion(a.Ctx, a.Client, a.BaseURL, cli.APIVersionCronHistory, "cron definition history"); err != nil {
 			return nil, err
 		}
-		return o.callHistory(a.ctx, c, projectID)
+		return o.callHistory(a.Ctx, c, projectID)
 	case o.action == "list" || o.action == "show" || o.action == "inputs" || o.action == "stats":
 		o.delivery = o.resource == "job" && o.action != "inputs"
 		return o.callRead(a, c, projectID)
 	case o.action == "pause" || o.action == "resume":
-		if err := requireDaemonAPIVersion(a.ctx, a.client, a.baseURL, cron.APIVersionControls, "cron pause, discard, and runtime requests"); err != nil {
+		if err := cli.RequireDaemonAPIVersion(a.Ctx, a.Client, a.BaseURL, cron.APIVersionControls, "cron pause, discard, and runtime requests"); err != nil {
 			return nil, err
 		}
 		return o.callLifecycle(a, c, projectID, raw)
@@ -946,82 +942,82 @@ func (o cronCLIOptions) call(a daemonAPI, c *kataclient.Client, projectID int64,
 	}
 }
 
-func (o cronCLIOptions) callRead(a daemonAPI, c *kataclient.Client, projectID int64) ([]byte, error) {
+func (o cronCLIOptions) callRead(a cli.DaemonAPI, c *kataclient.Client, projectID int64) ([]byte, error) {
 	if o.resource == "runtime" {
-		response, err := c.ListCronRuntimesWithResponse(a.ctx, &generated.ListCronRuntimesRequestOptions{PathParams: &generated.ListCronRuntimesPath{ProjectID: projectID}})
+		response, err := c.ListCronRuntimesWithResponse(a.Ctx, &generated.ListCronRuntimesRequestOptions{PathParams: &generated.ListCronRuntimesPath{ProjectID: projectID}})
 		if response == nil {
-			return nil, externalCLITransportError(response, err)
+			return nil, cli.ExternalCLITransportError(response, err)
 		}
-		return cronCLIResponse(response.StatusCode, response.Body, err)
+		return cli.CronCLIResponse(response.StatusCode, response.Body, err)
 	}
 	var include *string
 	if o.delivery && !o.allProjects {
-		err := requireDaemonAPIVersion(a.ctx, a.client, a.baseURL, apiVersionCronDelivery, "cron job delivery")
+		err := cli.RequireDaemonAPIVersion(a.Ctx, a.Client, a.BaseURL, cli.APIVersionCronDelivery, "cron job delivery")
 		if err == nil {
 			include = new("delivery")
-		} else if cliErr, ok := errors.AsType[*cliError](err); !ok || cliErr.Code != "daemon_api_too_old" {
+		} else if cliErr, ok := errors.AsType[*cli.Error](err); !ok || cliErr.Code != "daemon_api_too_old" {
 			return nil, err
 		}
 	}
 	switch {
 	case o.resource == "run" && o.action == "stats":
-		if err := requireDaemonAPIVersion(a.ctx, a.client, a.baseURL, api.CronRunStatsAPIVersion, "cron run stats"); err != nil {
+		if err := cli.RequireDaemonAPIVersion(a.Ctx, a.Client, a.BaseURL, api.CronRunStatsAPIVersion, "cron run stats"); err != nil {
 			return nil, err
 		}
-		response, err := c.GetCronRunStatsWithResponse(a.ctx, &generated.GetCronRunStatsRequestOptions{PathParams: &generated.GetCronRunStatsPath{ProjectID: projectID}, Query: &generated.GetCronRunStatsQuery{JobUID: &o.jobUID, WorkflowUID: &o.workflowUID, Since: &o.since, Until: &o.until, Bucket: &o.bucket, Timezone: &o.timezone}})
+		response, err := c.GetCronRunStatsWithResponse(a.Ctx, &generated.GetCronRunStatsRequestOptions{PathParams: &generated.GetCronRunStatsPath{ProjectID: projectID}, Query: &generated.GetCronRunStatsQuery{JobUID: &o.jobUID, WorkflowUID: &o.workflowUID, Since: &o.since, Until: &o.until, Bucket: &o.bucket, Timezone: &o.timezone}})
 		if response == nil {
-			return nil, externalCLITransportError(response, err)
+			return nil, cli.ExternalCLITransportError(response, err)
 		}
-		return cronCLIResponse(response.StatusCode, response.Body, err)
+		return cli.CronCLIResponse(response.StatusCode, response.Body, err)
 	case o.resource == "job" && o.action == "list":
-		return o.callJobList(a.ctx, c, projectID, include)
+		return o.callJobList(a.Ctx, c, projectID, include)
 	case o.resource == "job" && o.action == "inputs":
-		response, err := c.GetCronJobInputsWithResponse(a.ctx, &generated.GetCronJobInputsRequestOptions{PathParams: &generated.GetCronJobInputsPath{ProjectID: projectID, CronUID: o.identity}})
+		response, err := c.GetCronJobInputsWithResponse(a.Ctx, &generated.GetCronJobInputsRequestOptions{PathParams: &generated.GetCronJobInputsPath{ProjectID: projectID, CronUID: o.identity}})
 		if response == nil {
-			return nil, externalCLITransportError(response, err)
+			return nil, cli.ExternalCLITransportError(response, err)
 		}
-		return cronCLIResponse(response.StatusCode, response.Body, err)
+		return cli.CronCLIResponse(response.StatusCode, response.Body, err)
 	case o.resource == "job" && o.action == "show":
-		response, err := c.ShowCronJobWithResponse(a.ctx, &generated.ShowCronJobRequestOptions{PathParams: &generated.ShowCronJobPath{ProjectID: projectID, CronUID: o.identity}, Query: &generated.ShowCronJobQuery{Include: include}})
+		response, err := c.ShowCronJobWithResponse(a.Ctx, &generated.ShowCronJobRequestOptions{PathParams: &generated.ShowCronJobPath{ProjectID: projectID, CronUID: o.identity}, Query: &generated.ShowCronJobQuery{Include: include}})
 		if response == nil {
-			return nil, externalCLITransportError(response, err)
+			return nil, cli.ExternalCLITransportError(response, err)
 		}
-		return cronCLIResponse(response.StatusCode, response.Body, err)
+		return cli.CronCLIResponse(response.StatusCode, response.Body, err)
 	case o.resource == "workflow" && o.action == "list":
-		response, err := c.ListCronWorkflowsWithResponse(a.ctx, &generated.ListCronWorkflowsRequestOptions{PathParams: &generated.ListCronWorkflowsPath{ProjectID: projectID}, Query: &generated.ListCronWorkflowsQuery{IncludeDeleted: &o.includeDeleted}})
+		response, err := c.ListCronWorkflowsWithResponse(a.Ctx, &generated.ListCronWorkflowsRequestOptions{PathParams: &generated.ListCronWorkflowsPath{ProjectID: projectID}, Query: &generated.ListCronWorkflowsQuery{IncludeDeleted: &o.includeDeleted}})
 		if response == nil {
-			return nil, externalCLITransportError(response, err)
+			return nil, cli.ExternalCLITransportError(response, err)
 		}
-		return cronCLIResponse(response.StatusCode, response.Body, err)
+		return cli.CronCLIResponse(response.StatusCode, response.Body, err)
 	case o.resource == "workflow" && o.action == "show":
-		response, err := c.ShowCronWorkflowWithResponse(a.ctx, &generated.ShowCronWorkflowRequestOptions{PathParams: &generated.ShowCronWorkflowPath{ProjectID: projectID, CronUID: o.identity}})
+		response, err := c.ShowCronWorkflowWithResponse(a.Ctx, &generated.ShowCronWorkflowRequestOptions{PathParams: &generated.ShowCronWorkflowPath{ProjectID: projectID, CronUID: o.identity}})
 		if response == nil {
-			return nil, externalCLITransportError(response, err)
+			return nil, cli.ExternalCLITransportError(response, err)
 		}
-		return cronCLIResponse(response.StatusCode, response.Body, err)
+		return cli.CronCLIResponse(response.StatusCode, response.Body, err)
 	case o.resource == "run" && o.action == "list":
 		if o.reason != "" {
-			if err := requireDaemonAPIVersion(a.ctx, a.client, a.baseURL, api.CronRunReasonAPIVersion, "cron run list --reason"); err != nil {
+			if err := cli.RequireDaemonAPIVersion(a.Ctx, a.Client, a.BaseURL, api.CronRunReasonAPIVersion, "cron run list --reason"); err != nil {
 				return nil, err
 			}
 		}
-		return o.callRunList(a.ctx, c, projectID)
+		return o.callRunList(a.Ctx, c, projectID)
 	case o.resource == "run" && o.action == "show":
-		response, err := c.ShowCronRunWithResponse(a.ctx, &generated.ShowCronRunRequestOptions{PathParams: &generated.ShowCronRunPath{ProjectID: projectID, RunUID: o.identity}})
+		response, err := c.ShowCronRunWithResponse(a.Ctx, &generated.ShowCronRunRequestOptions{PathParams: &generated.ShowCronRunPath{ProjectID: projectID, RunUID: o.identity}})
 		if response == nil {
-			return nil, externalCLITransportError(response, err)
+			return nil, cli.ExternalCLITransportError(response, err)
 		}
-		return cronCLIResponse(response.StatusCode, response.Body, err)
+		return cli.CronCLIResponse(response.StatusCode, response.Body, err)
 	}
 	return nil, cronCLIValidation("unsupported cron operation")
 }
 
-func (o cronCLIOptions) callCapabilities(a daemonAPI, c *kataclient.Client, projectID int64) ([]byte, error) {
-	response, err := c.GetCronCapabilitiesWithResponse(a.ctx, &generated.GetCronCapabilitiesRequestOptions{PathParams: &generated.GetCronCapabilitiesPath{ProjectID: projectID}})
+func (o cronCLIOptions) callCapabilities(a cli.DaemonAPI, c *kataclient.Client, projectID int64) ([]byte, error) {
+	response, err := c.GetCronCapabilitiesWithResponse(a.Ctx, &generated.GetCronCapabilitiesRequestOptions{PathParams: &generated.GetCronCapabilitiesPath{ProjectID: projectID}})
 	if response == nil {
-		return nil, externalCLITransportError(response, err)
+		return nil, cli.ExternalCLITransportError(response, err)
 	}
-	raw, err := cronCLIResponse(response.StatusCode, response.Body, err)
+	raw, err := cli.CronCLIResponse(response.StatusCode, response.Body, err)
 	if err != nil {
 		return nil, err
 	}
@@ -1032,17 +1028,17 @@ func (o cronCLIOptions) callCapabilities(a daemonAPI, c *kataclient.Client, proj
 	return cronCapabilitiesCLIResponse(raw, header)
 }
 
-func (o cronCLIOptions) callWrite(a daemonAPI, c *kataclient.Client, projectID int64, raw []byte) ([]byte, error) {
+func (o cronCLIOptions) callWrite(a cli.DaemonAPI, c *kataclient.Client, projectID int64, raw []byte) ([]byte, error) {
 	if o.resource == "runtime" {
 		var body generated.BeatCronRuntimeBody
 		if err := decodeCronCLIRequest(raw, &body); err != nil {
 			return nil, err
 		}
-		response, err := c.BeatCronRuntimeWithResponse(a.ctx, &generated.BeatCronRuntimeRequestOptions{PathParams: &generated.BeatCronRuntimePath{ProjectID: projectID, RuntimeUID: o.identity}, Body: &body})
+		response, err := c.BeatCronRuntimeWithResponse(a.Ctx, &generated.BeatCronRuntimeRequestOptions{PathParams: &generated.BeatCronRuntimePath{ProjectID: projectID, RuntimeUID: o.identity}, Body: &body})
 		if response == nil {
-			return nil, externalCLITransportError(response, err)
+			return nil, cli.ExternalCLITransportError(response, err)
 		}
-		return cronCLIResponse(response.StatusCode, response.Body, err)
+		return cli.CronCLIResponse(response.StatusCode, response.Body, err)
 	}
 	if o.resource == "run" && o.action == "observe" {
 		var fields map[string]jsontext.Value
@@ -1054,12 +1050,12 @@ func (o cronCLIOptions) callWrite(a daemonAPI, c *kataclient.Client, projectID i
 			return nil, cronCLIValidation("invalid run summary: " + err.Error())
 		}
 		if summary.HasSessions() {
-			if err := requireDaemonAPIVersion(a.ctx, a.client, a.baseURL, cron.APIVersionRunSessions, "cron run sessions"); err != nil {
+			if err := cli.RequireDaemonAPIVersion(a.Ctx, a.Client, a.BaseURL, cron.APIVersionRunSessions, "cron run sessions"); err != nil {
 				return nil, err
 			}
 		}
 		if summary.UsesV2() {
-			if err := requireDaemonAPIVersion(a.ctx, a.client, a.baseURL, cron.APIVersionRunSummaryV2, "structured cron run summaries"); err != nil {
+			if err := cli.RequireDaemonAPIVersion(a.Ctx, a.Client, a.BaseURL, cron.APIVersionRunSummaryV2, "structured cron run summaries"); err != nil {
 				return nil, err
 			}
 		}
@@ -1067,22 +1063,22 @@ func (o cronCLIOptions) callWrite(a daemonAPI, c *kataclient.Client, projectID i
 		if err := decodeCronCLIRequest(raw, &body); err != nil {
 			return nil, err
 		}
-		response, err := c.ObserveCronRunWithResponse(a.ctx, &generated.ObserveCronRunRequestOptions{PathParams: &generated.ObserveCronRunPath{ProjectID: projectID, RunUID: o.identity}, Body: &body})
+		response, err := c.ObserveCronRunWithResponse(a.Ctx, &generated.ObserveCronRunRequestOptions{PathParams: &generated.ObserveCronRunPath{ProjectID: projectID, RunUID: o.identity}, Body: &body})
 		if response == nil {
-			return nil, externalCLITransportError(response, err)
+			return nil, cli.ExternalCLITransportError(response, err)
 		}
-		return cronCLIResponse(response.StatusCode, response.Body, err)
+		return cli.CronCLIResponse(response.StatusCode, response.Body, err)
 	}
 	if o.resource == "job" && (o.action == "create" || o.action == "update") {
 		var body generated.PutCronJobBody
 		if err := decodeCronCLIRequest(raw, &body); err != nil {
 			return nil, err
 		}
-		response, err := c.ReplaceCronJobWithResponse(a.ctx, &generated.ReplaceCronJobRequestOptions{PathParams: &generated.ReplaceCronJobPath{ProjectID: projectID, CronUID: o.identity}, Body: &body})
+		response, err := c.ReplaceCronJobWithResponse(a.Ctx, &generated.ReplaceCronJobRequestOptions{PathParams: &generated.ReplaceCronJobPath{ProjectID: projectID, CronUID: o.identity}, Body: &body})
 		if response == nil {
-			return nil, externalCLITransportError(response, err)
+			return nil, cli.ExternalCLITransportError(response, err)
 		}
-		return cronCLIResponse(response.StatusCode, response.Body, err)
+		return cli.CronCLIResponse(response.StatusCode, response.Body, err)
 	}
 	if o.resource == "workflow" && (o.action == "create" || o.action == "update") {
 		var envelope struct {
@@ -1097,16 +1093,16 @@ func (o cronCLIOptions) callWrite(a daemonAPI, c *kataclient.Client, projectID i
 		if err := decodeCronCLIRequest(raw, &body); err != nil {
 			return nil, err
 		}
-		response, err := c.ReplaceCronWorkflowWithResponse(a.ctx, &generated.ReplaceCronWorkflowRequestOptions{PathParams: &generated.ReplaceCronWorkflowPath{ProjectID: projectID, CronUID: o.identity}, Body: &body})
+		response, err := c.ReplaceCronWorkflowWithResponse(a.Ctx, &generated.ReplaceCronWorkflowRequestOptions{PathParams: &generated.ReplaceCronWorkflowPath{ProjectID: projectID, CronUID: o.identity}, Body: &body})
 		if response == nil {
-			return nil, externalCLITransportError(response, err)
+			return nil, cli.ExternalCLITransportError(response, err)
 		}
-		return cronCLIResponse(response.StatusCode, response.Body, err)
+		return cli.CronCLIResponse(response.StatusCode, response.Body, err)
 	}
 	return nil, cronCLIValidation("unsupported cron operation")
 }
 
-func (o cronCLIOptions) callLifecycle(a daemonAPI, c *kataclient.Client, projectID int64, raw []byte) ([]byte, error) {
+func (o cronCLIOptions) callLifecycle(a cli.DaemonAPI, c *kataclient.Client, projectID int64, raw []byte) ([]byte, error) {
 	if o.resource == "job" && (o.action == "pause" || o.action == "resume") {
 		var body generated.CronJobResumeBody
 		if err := decodeCronCLIRequest(raw, &body); err != nil {
@@ -1116,17 +1112,17 @@ func (o cronCLIOptions) callLifecycle(a daemonAPI, c *kataclient.Client, project
 			body.ExpectedEventUID = &o.expectedEventUID
 		}
 		if o.action == "pause" {
-			response, err := c.PauseCronJobWithResponse(a.ctx, &generated.PauseCronJobRequestOptions{PathParams: &generated.PauseCronJobPath{ProjectID: projectID, CronUID: o.identity}, Body: &generated.CronJobEnabledActionBody{Actor: body.Actor, ExpectedEventUID: body.ExpectedEventUID}})
+			response, err := c.PauseCronJobWithResponse(a.Ctx, &generated.PauseCronJobRequestOptions{PathParams: &generated.PauseCronJobPath{ProjectID: projectID, CronUID: o.identity}, Body: &generated.CronJobEnabledActionBody{Actor: body.Actor, ExpectedEventUID: body.ExpectedEventUID}})
 			if response == nil {
-				return nil, externalCLITransportError(response, err)
+				return nil, cli.ExternalCLITransportError(response, err)
 			}
-			return cronCLIResponse(response.StatusCode, response.Body, err)
+			return cli.CronCLIResponse(response.StatusCode, response.Body, err)
 		}
-		response, err := c.ResumeCronJobWithResponse(a.ctx, &generated.ResumeCronJobRequestOptions{PathParams: &generated.ResumeCronJobPath{ProjectID: projectID, CronUID: o.identity}, Body: &body})
+		response, err := c.ResumeCronJobWithResponse(a.Ctx, &generated.ResumeCronJobRequestOptions{PathParams: &generated.ResumeCronJobPath{ProjectID: projectID, CronUID: o.identity}, Body: &body})
 		if response == nil {
-			return nil, externalCLITransportError(response, err)
+			return nil, cli.ExternalCLITransportError(response, err)
 		}
-		return cronCLIResponse(response.StatusCode, response.Body, err)
+		return cli.CronCLIResponse(response.StatusCode, response.Body, err)
 	}
 	if o.definition() {
 		var body generated.CronDefinitionActionBody
@@ -1135,29 +1131,29 @@ func (o cronCLIOptions) callLifecycle(a daemonAPI, c *kataclient.Client, project
 		}
 		switch {
 		case o.resource == "job" && o.action == "delete":
-			response, err := c.ArchiveCronJobWithResponse(a.ctx, &generated.ArchiveCronJobRequestOptions{PathParams: &generated.ArchiveCronJobPath{ProjectID: projectID, CronUID: o.identity}, Body: &body})
+			response, err := c.ArchiveCronJobWithResponse(a.Ctx, &generated.ArchiveCronJobRequestOptions{PathParams: &generated.ArchiveCronJobPath{ProjectID: projectID, CronUID: o.identity}, Body: &body})
 			if response == nil {
-				return nil, externalCLITransportError(response, err)
+				return nil, cli.ExternalCLITransportError(response, err)
 			}
-			return cronCLIResponse(response.StatusCode, response.Body, err)
+			return cli.CronCLIResponse(response.StatusCode, response.Body, err)
 		case o.resource == "job" && o.action == "restore":
-			response, err := c.RestoreCronJobWithResponse(a.ctx, &generated.RestoreCronJobRequestOptions{PathParams: &generated.RestoreCronJobPath{ProjectID: projectID, CronUID: o.identity}, Body: &body})
+			response, err := c.RestoreCronJobWithResponse(a.Ctx, &generated.RestoreCronJobRequestOptions{PathParams: &generated.RestoreCronJobPath{ProjectID: projectID, CronUID: o.identity}, Body: &body})
 			if response == nil {
-				return nil, externalCLITransportError(response, err)
+				return nil, cli.ExternalCLITransportError(response, err)
 			}
-			return cronCLIResponse(response.StatusCode, response.Body, err)
+			return cli.CronCLIResponse(response.StatusCode, response.Body, err)
 		case o.resource == "workflow" && o.action == "delete":
-			response, err := c.ArchiveCronWorkflowWithResponse(a.ctx, &generated.ArchiveCronWorkflowRequestOptions{PathParams: &generated.ArchiveCronWorkflowPath{ProjectID: projectID, CronUID: o.identity}, Body: &body})
+			response, err := c.ArchiveCronWorkflowWithResponse(a.Ctx, &generated.ArchiveCronWorkflowRequestOptions{PathParams: &generated.ArchiveCronWorkflowPath{ProjectID: projectID, CronUID: o.identity}, Body: &body})
 			if response == nil {
-				return nil, externalCLITransportError(response, err)
+				return nil, cli.ExternalCLITransportError(response, err)
 			}
-			return cronCLIResponse(response.StatusCode, response.Body, err)
+			return cli.CronCLIResponse(response.StatusCode, response.Body, err)
 		case o.resource == "workflow" && o.action == "restore":
-			response, err := c.RestoreCronWorkflowWithResponse(a.ctx, &generated.RestoreCronWorkflowRequestOptions{PathParams: &generated.RestoreCronWorkflowPath{ProjectID: projectID, CronUID: o.identity}, Body: &body})
+			response, err := c.RestoreCronWorkflowWithResponse(a.Ctx, &generated.RestoreCronWorkflowRequestOptions{PathParams: &generated.RestoreCronWorkflowPath{ProjectID: projectID, CronUID: o.identity}, Body: &body})
 			if response == nil {
-				return nil, externalCLITransportError(response, err)
+				return nil, cli.ExternalCLITransportError(response, err)
 			}
-			return cronCLIResponse(response.StatusCode, response.Body, err)
+			return cli.CronCLIResponse(response.StatusCode, response.Body, err)
 		}
 	}
 	return nil, cronCLIValidation("unsupported cron operation")
@@ -1211,9 +1207,9 @@ func cronJobStatuses(raw []string) ([]string, error) {
 func (o cronCLIOptions) withDispatch(ctx context.Context, c *kataclient.Client, projectID int64, raw []byte) ([]byte, error) {
 	response, err := c.ExplainCronJobDispatchWithResponse(ctx, &generated.ExplainCronJobDispatchRequestOptions{PathParams: &generated.ExplainCronJobDispatchPath{ProjectID: projectID, CronUID: o.identity}})
 	if response == nil {
-		return nil, externalCLITransportError(response, err)
+		return nil, cli.ExternalCLITransportError(response, err)
 	}
-	if err := externalCLIResponseError(response.StatusCode, response.Body, err); err != nil {
+	if err := cli.ExternalCLIResponseError(response.StatusCode, response.Body, err); err != nil {
 		return nil, err
 	}
 	var fields map[string]jsontext.Value

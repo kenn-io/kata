@@ -6,6 +6,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"go.kenn.io/kata/internal/cli"
 )
 
 func TestLabelAdd_HappyPath(t *testing.T) {
@@ -79,7 +81,7 @@ func TestLabel_RejectsEmptyLabel(t *testing.T) {
 		resetFlags(t)
 		_, err := runCLICapture(t, env, dir, args...)
 		require.Errorf(t, err, "args %v should reject", args)
-		ce := requireCLIError(t, err, ExitValidation)
+		ce := requireCLIError(t, err, cli.ExitValidation)
 		assert.Contains(t, ce.Message, "label must not be empty")
 	}
 }
@@ -112,6 +114,6 @@ func TestLabelRm_WithComment_AppendsComment(t *testing.T) {
 func TestCreate_RejectsWhitespaceLabel(t *testing.T) {
 	resetFlags(t)
 	_, _, err := executeRootCapture(t, t.Context(), "create", "title", "--label", "   ")
-	ce := requireCLIError(t, err, ExitValidation)
+	ce := requireCLIError(t, err, cli.ExitValidation)
 	assert.Contains(t, ce.Message, "label must not be empty")
 }

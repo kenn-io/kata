@@ -13,6 +13,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/kata/internal/cli"
 	"go.kenn.io/kata/internal/cli/clitest"
 	"go.kenn.io/kata/internal/testenv"
 )
@@ -96,10 +97,10 @@ func assertNoFederationStorageInternals(t *testing.T, out string, msgAndArgs ...
 
 func TestNewRootCmdResetsGlobalFlagState(t *testing.T) {
 	resetFlags(t)
-	flags.Sel = outputSelection{formats: []string{"json"}, json: true, agent: true}
-	flags.Mode = outputJSON
-	flags.Workspace = "/tmp/leaked"
-	flags.Daemon = "shared"
+	cli.Flags.Sel = cli.OutputSelection{Formats: []string{"json"}, JSON: true, Agent: true}
+	cli.Flags.Mode = cli.OutputJSON
+	cli.Flags.Workspace = "/tmp/leaked"
+	cli.Flags.Daemon = "shared"
 
 	var out bytes.Buffer
 	cmd := clitest.NewRootCmd()
@@ -108,19 +109,19 @@ func TestNewRootCmdResetsGlobalFlagState(t *testing.T) {
 	cmd.SetArgs([]string{"version"})
 
 	require.NoError(t, cmd.Execute())
-	assert.Equal(t, outputSelection{}, flags.Sel)
-	assert.Equal(t, outputHuman, flags.Mode,
+	assert.Equal(t, cli.OutputSelection{}, cli.Flags.Sel)
+	assert.Equal(t, cli.OutputHuman, cli.Flags.Mode,
 		"a run with no output flags resolves to human, not the leaked mode")
-	assert.Empty(t, flags.Workspace)
-	assert.Empty(t, flags.Daemon)
+	assert.Empty(t, cli.Flags.Workspace)
+	assert.Empty(t, cli.Flags.Daemon)
 }
 
 // TestExitCodeFor_PureMapping pins the exit-code decision logic so a future
 // refactor can't silently revert ExitUsage vs ExitInternal classification.
 func TestExitCodeFor_PureMapping(t *testing.T) {
-	assert.Equal(t, ExitUsage, exitCodeFor(assert.AnError, false),
+	assert.Equal(t, cli.ExitUsage, cli.ExitCodeFor(assert.AnError, false),
 		"cobra parse error (RunE never entered) maps to ExitUsage")
-	assert.Equal(t, ExitInternal, exitCodeFor(assert.AnError, true),
+	assert.Equal(t, cli.ExitInternal, cli.ExitCodeFor(assert.AnError, true),
 		"plain RunE failure (runEEntered=true) maps to ExitInternal")
 }
 
@@ -130,8 +131,8 @@ func TestRunEEntered_FalseOnUnknownCommand(t *testing.T) {
 	resetRunEEntered(t)
 	_, _, err := executeRootCapture(t, t.Context(), "this-command-does-not-exist")
 	require.Error(t, err)
-	assert.False(t, runEEntered, "PersistentPreRunE must not fire on unknown command")
-	assert.Equal(t, ExitUsage, exitCodeFor(err, runEEntered))
+	assert.False(t, cli.RunEEntered, "PersistentPreRunE must not fire on unknown command")
+	assert.Equal(t, cli.ExitUsage, cli.ExitCodeFor(err, cli.RunEEntered))
 }
 
 // TestRunEEntered_FalseOnNoArgsViolation confirms the cobra.NoArgs validator
@@ -140,8 +141,8 @@ func TestRunEEntered_FalseOnNoArgsViolation(t *testing.T) {
 	resetRunEEntered(t)
 	_, _, err := executeRootCapture(t, t.Context(), "whoami", "unexpected-positional-arg")
 	require.Error(t, err)
-	assert.False(t, runEEntered, "NoArgs rejection must short-circuit before PersistentPreRunE")
-	assert.Equal(t, ExitUsage, exitCodeFor(err, runEEntered))
+	assert.False(t, cli.RunEEntered, "NoArgs rejection must short-circuit before PersistentPreRunE")
+	assert.Equal(t, cli.ExitUsage, cli.ExitCodeFor(err, cli.RunEEntered))
 }
 
 // TestRunEEntered_TrueOnSuccessfulRunE confirms PersistentPreRunE fires when
@@ -151,7 +152,7 @@ func TestRunEEntered_TrueOnSuccessfulRunE(t *testing.T) {
 	resetFlags(t)
 	_, _, err := executeRootCapture(t, t.Context(), "whoami", "--as", "test-actor")
 	require.NoError(t, err)
-	assert.True(t, runEEntered, "PersistentPreRunE should fire before whoami's RunE")
+	assert.True(t, cli.RunEEntered, "PersistentPreRunE should fire before whoami's RunE")
 }
 
 func TestRoot_LeaseVerbsAreFederationScoped(t *testing.T) {
@@ -191,9 +192,9 @@ func TestHelp_RefFlagsDoNotAdvertiseLegacyNumbers(t *testing.T) {
 // don't leak state across the shuffled order.
 func resetRunEEntered(t *testing.T) {
 	t.Helper()
-	saved := runEEntered
-	runEEntered = false
-	t.Cleanup(func() { runEEntered = saved })
+	saved := cli.RunEEntered
+	cli.RunEEntered = false
+	t.Cleanup(func() { cli.RunEEntered = saved })
 }
 
 // TestEmitError_JSONMode_ProducesParseableEnvelope confirms that under
@@ -202,43 +203,43 @@ func resetRunEEntered(t *testing.T) {
 // instead of "kata: <message>". This is the contract gap that hammer
 // finding #3 flagged.
 func TestEmitError_JSONMode_ProducesParseableEnvelope(t *testing.T) {
-	cliErr := &cliError{
+	cliErr := &cli.Error{
 		Message:  "issue not found",
 		Code:     "issue_not_found",
-		Kind:     kindNotFound,
-		ExitCode: ExitNotFound,
+		Kind:     cli.KindNotFound,
+		ExitCode: cli.ExitNotFound,
 	}
 	var buf bytes.Buffer
-	emitErrorForMode(&buf, cliErr, outputJSON, true)
+	cli.EmitErrorForMode(&buf, cliErr, cli.OutputJSON, true)
 	got := parseErrorEnvelope(t, buf.Bytes())
 	assert.Equal(t, "not_found", got.Error.Kind)
 	assert.Equal(t, "issue_not_found", got.Error.Code)
 	assert.Equal(t, "issue not found", got.Error.Message)
-	assert.Equal(t, ExitNotFound, got.Error.ExitCode)
+	assert.Equal(t, cli.ExitNotFound, got.Error.ExitCode)
 }
 
 // TestEmitError_HumanMode_StillPrintsKataPrefix locks the legacy
 // human path so a future refactor doesn't break scripts grepping
 // stderr for "kata:".
 func TestEmitError_HumanMode_StillPrintsKataPrefix(t *testing.T) {
-	cliErr := &cliError{
-		Message: "title must not be empty", Kind: kindValidation,
-		ExitCode: ExitValidation,
+	cliErr := &cli.Error{
+		Message: "title must not be empty", Kind: cli.KindValidation,
+		ExitCode: cli.ExitValidation,
 	}
 	var buf bytes.Buffer
-	emitErrorForMode(&buf, cliErr, outputHuman, true)
+	cli.EmitErrorForMode(&buf, cliErr, cli.OutputHuman, true)
 	assert.Contains(t, buf.String(), "kata: title must not be empty")
 }
 
 func TestEmitError_AgentMode_CommandError(t *testing.T) {
-	cliErr := &cliError{
+	cliErr := &cli.Error{
 		Message:  "comment body is required",
 		Code:     "comment_body_required",
-		Kind:     kindValidation,
-		ExitCode: ExitValidation,
+		Kind:     cli.KindValidation,
+		ExitCode: cli.ExitValidation,
 	}
 	var buf bytes.Buffer
-	emitAgentError(&buf, "comment", cliErr)
+	cli.EmitAgentError(&buf, "comment", cliErr)
 	assert.Equal(t, "ERR comment validation: comment body is required\n", buf.String())
 }
 
@@ -366,7 +367,7 @@ func TestEmitError_QuickstartContractConflictUsesJSONFallback(t *testing.T) {
 	got := parseErrorEnvelope(t, []byte(stderr))
 	assert.Equal(t, "usage", got.Error.Kind)
 	assert.Equal(t, "conflicting output modes", got.Error.Message)
-	assert.Equal(t, ExitUsage, got.Error.ExitCode)
+	assert.Equal(t, cli.ExitUsage, got.Error.ExitCode)
 }
 
 func TestEmitError_RawModeScanParsesJSONTrueValue(t *testing.T) {
@@ -474,58 +475,58 @@ func TestEmitError_AgentMode_FlagParseErrorUsesLeafCommand(t *testing.T) {
 }
 
 // TestEmitError_NonCliError_SynthesizesEnvelope confirms a plain
-// error (e.g. a network failure that escaped the cliError wrap)
+// error (e.g. a network failure that escaped the Error wrap)
 // still gets a uniform JSON envelope when --json is set, with the
 // kind inferred from the runEReached heuristic.
 func TestEmitError_NonCliError_SynthesizesEnvelope(t *testing.T) {
 	plain := errors.New("connection refused")
 	var buf bytes.Buffer
-	emitErrorForMode(&buf, plain, outputJSON, true) // runEReached=true → ExitInternal/internal
+	cli.EmitErrorForMode(&buf, plain, cli.OutputJSON, true) // runEReached=true → ExitInternal/internal
 	got := parseErrorEnvelope(t, buf.Bytes())
 	assert.Equal(t, "internal", got.Error.Kind)
 	assert.Equal(t, "connection refused", got.Error.Message)
-	assert.Equal(t, ExitInternal, got.Error.ExitCode)
+	assert.Equal(t, cli.ExitInternal, got.Error.ExitCode)
 }
 
 // TestKindForExit pins the exit-code → kind mapping so additions to
 // the exit-code table can't silently drift.
 func TestKindForExit(t *testing.T) {
-	cases := map[int]errKind{
-		ExitOK:            kindInternal, // 0 isn't an error path; defaults
-		ExitInternal:      kindInternal,
-		ExitUsage:         kindUsage,
-		ExitValidation:    kindValidation,
-		ExitNotFound:      kindNotFound,
-		ExitConflict:      kindConflict,
-		ExitConfirm:       kindConfirm,
-		ExitDaemonUnavail: kindDaemonUnavail,
+	cases := map[int]cli.ErrKind{
+		cli.ExitOK:            cli.KindInternal, // 0 isn't an error path; defaults
+		cli.ExitInternal:      cli.KindInternal,
+		cli.ExitUsage:         cli.KindUsage,
+		cli.ExitValidation:    cli.KindValidation,
+		cli.ExitNotFound:      cli.KindNotFound,
+		cli.ExitConflict:      cli.KindConflict,
+		cli.ExitConfirm:       cli.KindConfirm,
+		cli.ExitDaemonUnavail: cli.KindDaemonUnavail,
 	}
 	for code, want := range cases {
-		assert.Equalf(t, want, kindForExit(code),
-			"kindForExit(%d) = %q, want %q", code, kindForExit(code), want)
+		assert.Equalf(t, want, cli.KindForExit(code),
+			"kindForExit(%d) = %q, want %q", code, cli.KindForExit(code), want)
 	}
 }
 
 // TestKindForStatus pins the HTTP-status → kind mapping (used by
-// apiErrFromBody when the daemon returns an error envelope).
+// APIErrFromBody when the daemon returns an error envelope).
 func TestKindForStatus(t *testing.T) {
-	assert.Equal(t, kindValidation, kindForStatus(400))
-	assert.Equal(t, kindNotFound, kindForStatus(404))
-	assert.Equal(t, kindConflict, kindForStatus(409))
-	assert.Equal(t, kindConfirm, kindForStatus(412))
-	assert.Equal(t, kindInternal, kindForStatus(500))
+	assert.Equal(t, cli.KindValidation, cli.KindForStatus(400))
+	assert.Equal(t, cli.KindNotFound, cli.KindForStatus(404))
+	assert.Equal(t, cli.KindConflict, cli.KindForStatus(409))
+	assert.Equal(t, cli.KindConfirm, cli.KindForStatus(412))
+	assert.Equal(t, cli.KindInternal, cli.KindForStatus(500))
 }
 
 // TestHealth_DoesNotAutoStartDaemon covers hammer-test finding #1:
-// `kata health` used to call ensureDaemon, which auto-starts a
+// `kata health` used to call EnsureDaemon, which auto-starts a
 // daemon if none is running. A health probe should report the
 // system's actual state, not paper over it. After the fix, health
-// uses discoverDaemon and returns a kindDaemonUnavail cliError when
+// uses DiscoverDaemon and returns a KindDaemonUnavail Error when
 // no daemon is found.
 func TestHealth_DoesNotAutoStartDaemon(t *testing.T) {
 	// We can't easily test "no daemon" directly because tests share a
-	// daemon namespace, but we CAN verify the discoverDaemon helper
-	// returns a kindDaemonUnavail cliError when discovery fails. The
+	// daemon namespace, but we CAN verify the DiscoverDaemon helper
+	// returns a KindDaemonUnavail Error when discovery fails. The
 	// caller (health.RunE) propagates the error verbatim, so this
 	// test pins the helper's contract.
 	resetFlags(t)
@@ -533,12 +534,12 @@ func TestHealth_DoesNotAutoStartDaemon(t *testing.T) {
 	// no daemon discovery succeeds.
 	t.Setenv("KATA_HOME", t.TempDir())
 	t.Setenv("KATA_SERVER", "")
-	_, err := discoverDaemon(t.Context())
+	_, err := cli.DiscoverDaemon(t.Context())
 	require.Error(t, err)
-	var ce *cliError
+	var ce *cli.Error
 	require.ErrorAs(t, err, &ce)
-	assert.Equal(t, ExitDaemonUnavail, ce.ExitCode)
-	assert.Equal(t, kindDaemonUnavail, ce.Kind)
+	assert.Equal(t, cli.ExitDaemonUnavail, ce.ExitCode)
+	assert.Equal(t, cli.KindDaemonUnavail, ce.Kind)
 	assert.Contains(t, ce.Message, "no daemon running",
 		"hint must point the user at the right action")
 }
@@ -553,8 +554,8 @@ func TestHealthCommandDoesNotAutoStartDaemon(t *testing.T) {
 	cmd.SilenceUsage = true
 	err := cmd.ExecuteContext(t.Context())
 
-	ce := requireCLIError(t, err, ExitDaemonUnavail)
-	assert.Equal(t, kindDaemonUnavail, ce.Kind)
+	ce := requireCLIError(t, err, cli.ExitDaemonUnavail)
+	assert.Equal(t, cli.KindDaemonUnavail, ce.Kind)
 	assert.Contains(t, ce.Message, "no daemon running")
 }
 
@@ -565,13 +566,13 @@ func TestHealthReportsLiveUnreachableDaemon(t *testing.T) {
 	address := "unix://" + filepath.Join(home, "missing.sock")
 	require.NoError(t, writeRuntimeFor(home, address))
 
-	_, err := discoverDaemon(t.Context())
+	_, err := cli.DiscoverDaemon(t.Context())
 
 	require.Error(t, err)
-	var ce *cliError
+	var ce *cli.Error
 	require.ErrorAs(t, err, &ce)
-	assert.Equal(t, ExitDaemonUnavail, ce.ExitCode)
-	assert.Equal(t, kindDaemonUnavail, ce.Kind)
+	assert.Equal(t, cli.ExitDaemonUnavail, ce.ExitCode)
+	assert.Equal(t, cli.KindDaemonUnavail, ce.Kind)
 	assert.Contains(t, ce.Message, "daemon pid")
 	assert.Contains(t, ce.Message, address)
 	assert.Contains(t, ce.Message, "missing.sock")
@@ -588,21 +589,21 @@ func TestHealth_NamedLocalDaemonDoesNotAutoStart(t *testing.T) {
 name = "local"
 local = true
 `), 0o600))
-	flags.Daemon = "local"
+	cli.Flags.Daemon = "local"
 
-	_, err := discoverDaemon(t.Context())
+	_, err := cli.DiscoverDaemon(t.Context())
 
 	require.Error(t, err)
-	var ce *cliError
+	var ce *cli.Error
 	require.ErrorAs(t, err, &ce)
-	assert.Equal(t, ExitDaemonUnavail, ce.ExitCode)
-	assert.Equal(t, kindDaemonUnavail, ce.Kind)
+	assert.Equal(t, cli.ExitDaemonUnavail, ce.ExitCode)
+	assert.Equal(t, cli.KindDaemonUnavail, ce.Kind)
 	assert.Contains(t, ce.Message, "no daemon running",
 		"named local health must inspect existing runtime files, not auto-start")
 }
 
 // TestHealth_HonorsKataServer ensures a configured remote URL is
-// selected by discoverDaemon. Without this, `kata health` ignores
+// selected by DiscoverDaemon. Without this, `kata health` ignores
 // KATA_SERVER and reports either a stale local daemon or "no daemon
 // running" — both of which contradict the user's explicit selection.
 func TestHealth_HonorsKataServer(t *testing.T) {
@@ -612,7 +613,7 @@ func TestHealth_HonorsKataServer(t *testing.T) {
 	env := testenv.New(t)
 	t.Setenv("KATA_SERVER", env.URL)
 
-	url, err := discoverDaemon(t.Context())
+	url, err := cli.DiscoverDaemon(t.Context())
 	require.NoError(t, err)
 	assert.Equal(t, env.URL, url,
 		"discoverDaemon must return the KATA_SERVER URL when it's reachable")
@@ -643,7 +644,7 @@ func TestList_ShowsOwnerInParens(t *testing.T) {
 // TestNegativePositional_ProducesUsefulError covers hammer-test #9:
 // a positional that looks like a negative integer (kata show -1)
 // used to produce "unknown shorthand flag: '1' in -1" — useless.
-// Now translated into a kindUsage cliError pointing the user at
+// Now translated into a KindUsage Error pointing the user at
 // the `--` separator workaround.
 func TestNegativePositional_ProducesUsefulError(t *testing.T) {
 	for _, args := range [][]string{
@@ -653,8 +654,8 @@ func TestNegativePositional_ProducesUsefulError(t *testing.T) {
 	} {
 		_, err := runCmdOutput(t, nil, args...)
 		require.Errorf(t, err, "args %v should error", args)
-		ce := requireCLIError(t, err, ExitUsage)
-		assert.Equal(t, kindUsage, ce.Kind)
+		ce := requireCLIError(t, err, cli.ExitUsage)
+		assert.Equal(t, cli.KindUsage, ce.Kind)
 		assert.Contains(t, ce.Message, "--",
 			"useful error must mention the `--` separator workaround")
 	}
@@ -684,19 +685,19 @@ func TestRoot_RejectsEmptyActorOverride(t *testing.T) {
 						cmd.SetErr(&stderr)
 						cmd.SetArgs(args)
 						err := cmd.Execute()
-						var ce *cliError
+						var ce *cli.Error
 						require.ErrorAs(t, err, &ce)
-						assert.Equal(t, kindValidation, ce.Kind)
-						assert.Equal(t, ExitValidation, ce.ExitCode)
+						assert.Equal(t, cli.KindValidation, ce.Kind)
+						assert.Equal(t, cli.ExitValidation, ce.ExitCode)
 						assert.Equal(t, "--as must be non-empty", ce.Message)
 						assert.Empty(t, stdout.String())
 						assert.False(t, ran)
-						emitRootError(&stderr, cmd, args, err, runEEntered)
+						cli.EmitRootError(&stderr, cmd, args, err, cli.RunEEntered)
 						switch mode {
 						case "json":
 							got := parseErrorEnvelope(t, stderr.Bytes())
 							assert.Equal(t, "validation", got.Error.Kind)
-							assert.Equal(t, ExitValidation, got.Error.ExitCode)
+							assert.Equal(t, cli.ExitValidation, got.Error.ExitCode)
 						case "agent":
 							assert.Contains(t, stderr.String(), " validation: --as must be non-empty")
 						default:
@@ -729,7 +730,7 @@ func FuzzRootActorOverride(f *testing.F) {
 		var gotActor, gotSource string
 		probe := &cobra.Command{Use: "probe"}
 		probe.AddCommand(&cobra.Command{Use: "write", Run: func(cmd *cobra.Command, _ []string) {
-			gotActor, gotSource = resolveActor(cmd.Context(), flags.As, nil)
+			gotActor, gotSource = cli.ResolveActor(cmd.Context(), cli.Flags.As, nil)
 		}})
 		cmd.AddCommand(probe)
 		args := []string{"probe", "write"}
@@ -747,10 +748,10 @@ func FuzzRootActorOverride(f *testing.F) {
 		cmd.SetArgs(args)
 		err := cmd.Execute()
 		if present && actor == "" {
-			var ce *cliError
+			var ce *cli.Error
 			require.ErrorAs(t, err, &ce)
-			assert.Equal(t, kindValidation, ce.Kind)
-			assert.Equal(t, ExitValidation, ce.ExitCode)
+			assert.Equal(t, cli.KindValidation, ce.Kind)
+			assert.Equal(t, cli.ExitValidation, ce.ExitCode)
 			assert.Empty(t, gotSource, "command must not run")
 			return
 		}

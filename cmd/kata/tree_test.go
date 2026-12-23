@@ -4,10 +4,12 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/assert"
+
+	"go.kenn.io/kata/internal/cli"
 )
 
 // ids extracts the ID sequence from rows, for order assertions.
-func ids(rows []issueRow) []string {
+func ids(rows []cli.IssueRow) []string {
 	out := make([]string, len(rows))
 	for i, r := range rows {
 		out[i] = r.ID
@@ -16,7 +18,7 @@ func ids(rows []issueRow) []string {
 }
 
 // prefixes extracts the TreePrefix sequence from rows.
-func prefixes(rows []issueRow) []string {
+func prefixes(rows []cli.IssueRow) []string {
 	out := make([]string, len(rows))
 	for i, r := range rows {
 		out[i] = r.TreePrefix
@@ -26,7 +28,7 @@ func prefixes(rows []issueRow) []string {
 
 // keyed builds the keys slice for treeRows from row IDs, for tests where
 // display ID and tree key coincide.
-func keyed(rows []issueRow) []string {
+func keyed(rows []cli.IssueRow) []string {
 	out := make([]string, len(rows))
 	for i, r := range rows {
 		out[i] = r.ID
@@ -38,7 +40,7 @@ func keyed(rows []issueRow) []string {
 // move directly beneath their parent, non-last children get "├─ ", the
 // last child gets "└─ ", and roots keep list order with no prefix.
 func TestTreeRows_GroupsChildrenUnderParent(t *testing.T) {
-	rows := []issueRow{
+	rows := []cli.IssueRow{
 		{ID: "p1"},
 		{ID: "solo"},
 		{ID: "c1"},
@@ -54,7 +56,7 @@ func TestTreeRows_GroupsChildrenUnderParent(t *testing.T) {
 // a child whose parent is not in the fetched set renders flat at top
 // level, in list order, with no connector.
 func TestTreeRows_OrphanedChildRendersFlat(t *testing.T) {
-	rows := []issueRow{
+	rows := []cli.IssueRow{
 		{ID: "a"},
 		{ID: "orphan"},
 	}
@@ -69,7 +71,7 @@ func TestTreeRows_OrphanedChildRendersFlat(t *testing.T) {
 // SHORT id collides with a local issue must NOT capture the child —
 // the child renders flat.
 func TestTreeRows_KeysAreQualifiedNotShort(t *testing.T) {
-	rows := []issueRow{
+	rows := []cli.IssueRow{
 		{ID: "abcd"}, // local issue whose short id collides with the foreign parent
 		{ID: "wxyz"}, // child of other-project#abcd, not local abcd
 	}
@@ -85,7 +87,7 @@ func TestTreeRows_KeysAreQualifiedNotShort(t *testing.T) {
 // grandchild nests under its parent with the ancestor continuation
 // prefix ("   " when the ancestor was a last child, "│  " otherwise).
 func TestTreeRows_RendersNestedChainsRecursively(t *testing.T) {
-	rows := []issueRow{
+	rows := []cli.IssueRow{
 		{ID: "root"},
 		{ID: "mid1"},
 		{ID: "mid2"},
@@ -102,7 +104,7 @@ func TestTreeRows_RendersNestedChainsRecursively(t *testing.T) {
 // TestTreeRows_LastChildDescendantsUseBlankRail pins the counterpart:
 // descendants of a LAST child indent with spaces, not the "│" rail.
 func TestTreeRows_LastChildDescendantsUseBlankRail(t *testing.T) {
-	rows := []issueRow{
+	rows := []cli.IssueRow{
 		{ID: "root"},
 		{ID: "mid"},
 		{ID: "leaf"},
@@ -117,7 +119,7 @@ func TestTreeRows_LastChildDescendantsUseBlankRail(t *testing.T) {
 // case: if parent links ever form a cycle, every row still renders
 // exactly once (flat is acceptable; hanging or dropping rows is not).
 func TestTreeRows_ParentCycleDoesNotLoopOrDropRows(t *testing.T) {
-	rows := []issueRow{
+	rows := []cli.IssueRow{
 		{ID: "a"},
 		{ID: "b"},
 	}

@@ -6,6 +6,8 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+
+	"go.kenn.io/kata/internal/cli"
 )
 
 func TestPlaneStatusSyncRequestsAndCapability(t *testing.T) {
@@ -59,7 +61,7 @@ func TestPlaneStatusSyncInvalidFlags(t *testing.T) {
 	for _, args := range [][]string{{"--status-sync="}, {"--status-sync=invalid"}, {"--closed-state=bad"}, {"--open-state=https://plane.example/state"}} {
 		env, dir := notionCLIHTTP(t, func(http.ResponseWriter, *http.Request) { t.Error("invalid options reached mutation endpoint") })
 		_, _, err := runCLIWithErr(t, env, dir, append([]string{"sync", "plane", "enable"}, args...)...)
-		_ = requireCLIError(t, err, ExitValidation)
+		_ = requireCLIError(t, err, cli.ExitValidation)
 	}
 }
 

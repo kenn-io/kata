@@ -18,6 +18,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"go.kenn.io/kata/internal/cli"
 	clientpkg "go.kenn.io/kata/internal/client"
 	"go.kenn.io/kata/internal/testenv"
 )
@@ -91,14 +93,14 @@ func TestUnixConsumerTransportErrorPreservesEndpoint(t *testing.T) {
 	resetFlags(t)
 	path := filepath.Join(t.TempDir(), "missing.sock")
 	resolved := clientpkg.ResolvedDaemon{Source: clientpkg.DaemonSourceServerEnv, BaseURL: clientpkg.UnixBase, Address: "unix://" + path, Network: "unix", UnixSocket: path}
-	hc, err := httpClientForResolved(t.Context(), resolved)
+	hc, err := cli.HTTPClientForResolved(t.Context(), resolved)
 	require.NoError(t, err)
 	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, clientpkg.UnixBase+"/api/v1/projects", nil)
 	require.NoError(t, err)
 	_, err = hc.Do(req)
-	var transportErr *daemonTransportError
+	var transportErr *cli.DaemonTransportError
 	require.True(t, errors.As(err, &transportErr))
-	assert.Equal(t, "unix://"+path, transportErr.selectedOrigin)
+	assert.Equal(t, "unix://"+path, transportErr.SelectedOrigin)
 }
 
 func TestUnixConsumerFederationKeepsSelectedTransportAndCredentialPolicy(t *testing.T) {
@@ -139,20 +141,20 @@ func testUnixConsumerFederationTarget(t *testing.T, selection string) {
 		}
 		// Keep workspace discovery inside the test-owned directory even for
 		// environment and catalog selections.
-		flags.Workspace = t.TempDir()
+		cli.Flags.Workspace = t.TempDir()
 		t.Setenv("KATA_SERVER", "")
 		t.Setenv("KATA_AUTH_TOKEN", "hub-token")
 		body := fmt.Sprintf("[[daemon]]\nname = \"spoke\"\nurl = %q\ntoken = \"spoke-token\"\n", "unix://"+path)
 		switch selection {
 		case "named":
-			flags.Daemon = "spoke"
+			cli.Flags.Daemon = "spoke"
 		case "active":
 			body = "active_daemon = \"spoke\"\n" + body
 		case "environment":
 			t.Setenv("KATA_SERVER", "unix://"+path)
 		case "workspace":
-			require.NoError(t, os.WriteFile(filepath.Join(flags.Workspace, ".kata.toml"), []byte("version = 1\n[project]\nname = \"spoke-project\"\n"), 0600))
-			require.NoError(t, os.WriteFile(filepath.Join(flags.Workspace, ".kata.local.toml"), []byte(fmt.Sprintf("version = 1\n[server]\nurl = %q\n", "unix://"+path)), 0600))
+			require.NoError(t, os.WriteFile(filepath.Join(cli.Flags.Workspace, ".kata.toml"), []byte("version = 1\n[project]\nname = \"spoke-project\"\n"), 0600))
+			require.NoError(t, os.WriteFile(filepath.Join(cli.Flags.Workspace, ".kata.local.toml"), []byte(fmt.Sprintf("version = 1\n[server]\nurl = %q\n", "unix://"+path)), 0600))
 		}
 		require.NoError(t, os.WriteFile(filepath.Join(hub.Home, "config.toml"), []byte(body), 0600))
 		ctx, base, err := ensureSpokeDaemonContext(t.Context())

@@ -10,6 +10,8 @@ import (
 	"time"
 
 	"github.com/spf13/cobra"
+
+	"go.kenn.io/kata/internal/cli"
 	"go.kenn.io/kata/internal/textsafe"
 	kataclient "go.kenn.io/kata/pkg/client"
 	"go.kenn.io/kata/pkg/client/generated"
@@ -39,10 +41,10 @@ func newBridgeBindCmd() *cobra.Command {
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if strings.TrimSpace(connectorInstance) == "" {
-				return externalCLIValidation("--connector is required")
+				return cli.ExternalCLIValidation("--connector is required")
 			}
 			if strings.TrimSpace(external) == "" {
-				return externalCLIValidation("--external is required")
+				return cli.ExternalCLIValidation("--external is required")
 			}
 			resolved, err := resolveBridgeTarget(cmd, args[0], true)
 			if err != nil {
@@ -54,10 +56,10 @@ func newBridgeBindCmd() *cobra.Command {
 					Actor: &resolved.actor, Connector: connectorInstance, External: external, PublishComments: &publishComments,
 				},
 			})
-			if err := externalCLITransportError(resp, callErr); err != nil {
+			if err := cli.ExternalCLITransportError(resp, callErr); err != nil {
 				return err
 			}
-			if err := externalCLIResponseError(resp.StatusCode, resp.Body, callErr); err != nil {
+			if err := cli.ExternalCLIResponseError(resp.StatusCode, resp.Body, callErr); err != nil {
 				return err
 			}
 			return printBridgeResponse(cmd, resp.Body, resp.JSON200, "bound", nil)
@@ -82,10 +84,10 @@ func newBridgeShowCmd() *cobra.Command {
 			resp, callErr := resolved.client.GetExternalRootBridgeWithResponse(resolved.ctx, &generated.GetExternalRootBridgeRequestOptions{
 				PathParams: &generated.GetExternalRootBridgePath{ProjectID: resolved.projectID, Ref: resolved.issue.RefForAPI},
 			})
-			if err := externalCLITransportError(resp, callErr); err != nil {
+			if err := cli.ExternalCLITransportError(resp, callErr); err != nil {
 				return err
 			}
-			if err := externalCLIResponseError(resp.StatusCode, resp.Body, callErr); err != nil {
+			if err := cli.ExternalCLIResponseError(resp.StatusCode, resp.Body, callErr); err != nil {
 				return err
 			}
 			return printBridgeResponse(cmd, resp.Body, resp.JSON200, "show", nil)
@@ -107,10 +109,10 @@ func newBridgeReconcileCmd() *cobra.Command {
 				PathParams: &generated.ReconcileExternalRootBridgePath{ProjectID: resolved.projectID, Ref: resolved.issue.RefForAPI},
 				Body:       &generated.ReconcileExternalRootBridgeBody{Actor: &resolved.actor},
 			})
-			if err := externalCLITransportError(resp, callErr); err != nil {
+			if err := cli.ExternalCLITransportError(resp, callErr); err != nil {
 				return err
 			}
-			if err := externalCLIResponseError(resp.StatusCode, resp.Body, callErr); err != nil {
+			if err := cli.ExternalCLIResponseError(resp.StatusCode, resp.Body, callErr); err != nil {
 				return err
 			}
 			if resp.JSON200 == nil {
@@ -140,10 +142,10 @@ func newBridgePauseCmd() *cobra.Command {
 				PathParams: &generated.PauseExternalRootBridgePath{ProjectID: resolved.projectID, Ref: resolved.issue.RefForAPI},
 				Body:       &body,
 			})
-			if err := externalCLITransportError(resp, callErr); err != nil {
+			if err := cli.ExternalCLITransportError(resp, callErr); err != nil {
 				return err
 			}
-			if err := externalCLIResponseError(resp.StatusCode, resp.Body, callErr); err != nil {
+			if err := cli.ExternalCLIResponseError(resp.StatusCode, resp.Body, callErr); err != nil {
 				return err
 			}
 			return printBridgeResponse(cmd, resp.Body, resp.JSON200, "paused", nil)
@@ -167,10 +169,10 @@ func newBridgeResumeCmd() *cobra.Command {
 				PathParams: &generated.ResumeExternalRootBridgePath{ProjectID: resolved.projectID, Ref: resolved.issue.RefForAPI},
 				Body:       &generated.ResumeExternalRootBridgeBody{Actor: &resolved.actor},
 			})
-			if err := externalCLITransportError(resp, callErr); err != nil {
+			if err := cli.ExternalCLITransportError(resp, callErr); err != nil {
 				return err
 			}
-			if err := externalCLIResponseError(resp.StatusCode, resp.Body, callErr); err != nil {
+			if err := cli.ExternalCLIResponseError(resp.StatusCode, resp.Body, callErr); err != nil {
 				return err
 			}
 			return printBridgeResponse(cmd, resp.Body, resp.JSON200, "resumed", nil)
@@ -186,7 +188,7 @@ func newBridgeResolveFieldCmd() *cobra.Command {
 		Args:  cobra.ExactArgs(2),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if use != "kata" && use != "external" {
-				return externalCLIValidation("--use must be kata or external")
+				return cli.ExternalCLIValidation("--use must be kata or external")
 			}
 			resolved, err := resolveBridgeTarget(cmd, args[0], true)
 			if err != nil {
@@ -196,10 +198,10 @@ func newBridgeResolveFieldCmd() *cobra.Command {
 				PathParams: &generated.ResolveExternalFieldPath{ProjectID: resolved.projectID, Ref: resolved.issue.RefForAPI},
 				Body:       &generated.ResolveExternalFieldBody{Actor: &resolved.actor, KataField: args[1], Use: use},
 			})
-			if err := externalCLITransportError(resp, callErr); err != nil {
+			if err := cli.ExternalCLITransportError(resp, callErr); err != nil {
 				return err
 			}
-			if err := externalCLIResponseError(resp.StatusCode, resp.Body, callErr); err != nil {
+			if err := cli.ExternalCLIResponseError(resp.StatusCode, resp.Body, callErr); err != nil {
 				return err
 			}
 			return printBridgeResponse(cmd, resp.Body, resp.JSON200, "field resolved", map[string]string{"field": args[1], "use": use})
@@ -229,10 +231,10 @@ func newBridgeResolveCommentCmd() *cobra.Command {
 				selected++
 			}
 			if selected != 1 {
-				return externalCLIValidation("exactly one of --adopt, --retry, or --skip is required")
+				return cli.ExternalCLIValidation("exactly one of --adopt, --retry, or --skip is required")
 			}
 			if adoptSelected && adopt == "" {
-				return externalCLIValidation("--adopt requires a non-empty external comment ID")
+				return cli.ExternalCLIValidation("--adopt requires a non-empty external comment ID")
 			}
 			action := "adopt"
 			var externalCommentID *string
@@ -254,10 +256,10 @@ func newBridgeResolveCommentCmd() *cobra.Command {
 					Action: action, Actor: &resolved.actor, ExternalCommentID: externalCommentID,
 				},
 			})
-			if err := externalCLITransportError(resp, callErr); err != nil {
+			if err := cli.ExternalCLITransportError(resp, callErr); err != nil {
 				return err
 			}
-			if err := externalCLIResponseError(resp.StatusCode, resp.Body, callErr); err != nil {
+			if err := cli.ExternalCLIResponseError(resp.StatusCode, resp.Body, callErr); err != nil {
 				return err
 			}
 			return printBridgeResponse(cmd, resp.Body, resp.JSON200, "comment resolved", map[string]string{"resolution": action})
@@ -283,10 +285,10 @@ func newBridgeUnbindCmd() *cobra.Command {
 				PathParams: &generated.UnbindExternalRootPath{ProjectID: resolved.projectID, Ref: resolved.issue.RefForAPI},
 				Query:      &generated.UnbindExternalRootQuery{Actor: &resolved.actor},
 			})
-			if err := externalCLITransportError(resp, callErr); err != nil {
+			if err := cli.ExternalCLITransportError(resp, callErr); err != nil {
 				return err
 			}
-			if err := externalCLIResponseError(resp.StatusCode, resp.Body, callErr); err != nil {
+			if err := cli.ExternalCLIResponseError(resp.StatusCode, resp.Body, callErr); err != nil {
 				return err
 			}
 			return printBridgeResponse(cmd, resp.Body, resp.JSON200, "unbound", nil)
@@ -298,7 +300,7 @@ type bridgeTarget struct {
 	ctx       context.Context
 	client    *kataclient.Client
 	projectID int64
-	issue     resolvedIssueRef
+	issue     cli.ResolvedIssueRef
 	actor     string
 }
 
@@ -311,18 +313,18 @@ func resolveBridgeTargetWithOptions(
 	rawRef string,
 	longRunning, includeArchivedProject, write bool,
 ) (bridgeTarget, error) {
-	ctx, baseURL, projectID, issue, err := resolveIssueRefForCommandWithOptions(
+	ctx, baseURL, projectID, issue, err := cli.ResolveIssueRefForCommandWithOptions(
 		cmd, rawRef, includeArchivedProject, write,
 	)
 	if err != nil {
 		return bridgeTarget{}, err
 	}
-	actor, _ := resolveActor(ctx, flags.As, nil)
+	actor, _ := cli.ResolveActor(ctx, cli.Flags.As, nil)
 	var httpClient *http.Client
 	if longRunning {
-		httpClient, err = longRunningClientFor(ctx, baseURL)
+		httpClient, err = cli.LongRunningClientFor(ctx, baseURL)
 	} else {
-		httpClient, err = httpClientFor(ctx, baseURL)
+		httpClient, err = cli.HTTPClientFor(ctx, baseURL)
 	}
 	if err != nil {
 		return bridgeTarget{}, err
@@ -335,16 +337,16 @@ func resolveBridgeTargetWithOptions(
 }
 
 func printBridgeResponse(cmd *cobra.Command, raw []byte, bridge *generated.ExternalRootBridgeOut, action string, extra map[string]string) error {
-	if currentOutputMode() == outputJSON {
-		return emitJSON(cmd.OutOrStdout(), jsontext.Value(raw))
+	if cli.CurrentOutputMode() == cli.OutputJSON {
+		return cli.EmitJSON(cmd.OutOrStdout(), jsontext.Value(raw))
 	}
 	if bridge == nil {
 		return fmt.Errorf("bridge %s: empty response", action)
 	}
-	if flags.Quiet {
+	if cli.Flags.Quiet {
 		return nil
 	}
-	if currentOutputMode() == outputAgent {
+	if cli.CurrentOutputMode() == cli.OutputAgent {
 		return printBridgeAgent(cmd, *bridge, extra)
 	}
 	if action != "show" {
@@ -372,9 +374,9 @@ func printBridgeHuman(cmd *cobra.Command, bridge generated.ExternalRootBridgeOut
 	if _, err := fmt.Fprintf(w,
 		"Connector: %s\nState: %s\nReceive comments: %t\nPublish comments: %t\nComplete external: %t\nPaused reason: %s\nLast success: %s\nLast error: %s\nPending comment: %s\n",
 		textsafe.Line(bridge.ConnectorInstance), bridgeState(bridge), bridge.ReceiveComments, bridge.PublishComments,
-		bridge.CompleteExternal, textsafe.Line(optionalExternalString(bridge.PausedReason)),
-		externalTime(bridge.LastSuccessAt), textsafe.Line(optionalExternalString(bridge.LastError)),
-		textsafe.Line(optionalExternalString(bridge.PendingCommentUID))); err != nil {
+		bridge.CompleteExternal, textsafe.Line(cli.OptionalExternalString(bridge.PausedReason)),
+		externalTime(bridge.LastSuccessAt), textsafe.Line(cli.OptionalExternalString(bridge.LastError)),
+		textsafe.Line(cli.OptionalExternalString(bridge.PendingCommentUID))); err != nil {
 		return err
 	}
 	conflicts := sortedBridgeConflicts(bridge.FieldConflicts)
@@ -391,8 +393,8 @@ func printBridgeHuman(cmd *cobra.Command, bridge generated.ExternalRootBridgeOut
 func printBridgeAgent(cmd *cobra.Command, bridge generated.ExternalRootBridgeOut, extra map[string]string) error {
 	w := cmd.OutOrStdout()
 	if _, err := fmt.Fprintf(w, "instance=%s state=%s receive_comments=%t publish_comments=%t pending_comment=%s last_error=%s",
-		agentValue(bridge.ConnectorInstance), bridgeState(bridge), bridge.ReceiveComments, bridge.PublishComments,
-		agentValue(optionalExternalString(bridge.PendingCommentUID)), agentValue(optionalExternalString(bridge.LastError))); err != nil {
+		cli.AgentValue(bridge.ConnectorInstance), bridgeState(bridge), bridge.ReceiveComments, bridge.PublishComments,
+		cli.AgentValue(cli.OptionalExternalString(bridge.PendingCommentUID)), cli.AgentValue(cli.OptionalExternalString(bridge.LastError))); err != nil {
 		return err
 	}
 	keys := make([]string, 0, len(extra))
@@ -401,7 +403,7 @@ func printBridgeAgent(cmd *cobra.Command, bridge generated.ExternalRootBridgeOut
 	}
 	sort.Strings(keys)
 	for _, key := range keys {
-		if _, err := fmt.Fprintf(w, " %s=%s", key, agentValue(extra[key])); err != nil {
+		if _, err := fmt.Fprintf(w, " %s=%s", key, cli.AgentValue(extra[key])); err != nil {
 			return err
 		}
 	}
@@ -409,7 +411,7 @@ func printBridgeAgent(cmd *cobra.Command, bridge generated.ExternalRootBridgeOut
 		return err
 	}
 	for _, conflict := range sortedBridgeConflicts(bridge.FieldConflicts) {
-		if _, err := fmt.Fprintf(w, "field=%s %s %s\n", agentValue(conflict.KataField),
+		if _, err := fmt.Fprintf(w, "field=%s %s %s\n", cli.AgentValue(conflict.KataField),
 			externalCandidateAgent("kata", conflict.KataCandidate),
 			externalCandidateAgent("external", conflict.ExternalCandidate)); err != nil {
 			return err
@@ -419,13 +421,13 @@ func printBridgeAgent(cmd *cobra.Command, bridge generated.ExternalRootBridgeOut
 }
 
 func printBridgeRun(cmd *cobra.Command, raw []byte, run generated.ExternalRootRunOut) error {
-	if currentOutputMode() == outputJSON {
-		return emitJSON(cmd.OutOrStdout(), jsontext.Value(raw))
+	if cli.CurrentOutputMode() == cli.OutputJSON {
+		return cli.EmitJSON(cmd.OutOrStdout(), jsontext.Value(raw))
 	}
-	if flags.Quiet {
+	if cli.Flags.Quiet {
 		return nil
 	}
-	if currentOutputMode() == outputAgent {
+	if cli.CurrentOutputMode() == cli.OutputAgent {
 		if err := printBridgeAgent(cmd, run.Bridge, map[string]string{
 			"comments_created": fmt.Sprint(run.CommentsCreated), "comments_edited": fmt.Sprint(run.CommentsEdited),
 			"completion_requests": fmt.Sprint(run.CompletionRequests), "field_conflicts": fmt.Sprint(run.FieldConflicts),
@@ -474,15 +476,15 @@ func externalCandidateHuman(candidate *generated.ExternalFieldCandidateOut) stri
 		return "kind=- value=- timezone=-"
 	}
 	return fmt.Sprintf("kind=%s value=%s timezone=%s", textsafe.Line(candidate.Kind),
-		textsafe.Line(optionalExternalString(candidate.Value)), textsafe.Line(optionalExternalString(candidate.Timezone)))
+		textsafe.Line(cli.OptionalExternalString(candidate.Value)), textsafe.Line(cli.OptionalExternalString(candidate.Timezone)))
 }
 
 func externalCandidateAgent(prefix string, candidate *generated.ExternalFieldCandidateOut) string {
 	if candidate == nil {
 		return fmt.Sprintf("%s_kind=- %s_value=- %s_timezone=-", prefix, prefix, prefix)
 	}
-	return fmt.Sprintf("%s_kind=%s %s_value=%s %s_timezone=%s", prefix, agentValue(candidate.Kind),
-		prefix, agentValue(optionalExternalString(candidate.Value)), prefix, agentValue(optionalExternalString(candidate.Timezone)))
+	return fmt.Sprintf("%s_kind=%s %s_value=%s %s_timezone=%s", prefix, cli.AgentValue(candidate.Kind),
+		prefix, cli.AgentValue(cli.OptionalExternalString(candidate.Value)), prefix, cli.AgentValue(cli.OptionalExternalString(candidate.Timezone)))
 }
 
 func humanExternalLabel(key string) string {

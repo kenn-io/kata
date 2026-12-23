@@ -5,6 +5,8 @@ import (
 	"fmt"
 
 	"github.com/spf13/cobra"
+
+	"go.kenn.io/kata/internal/cli"
 )
 
 func newReadyCmd() *cobra.Command {
@@ -31,10 +33,10 @@ For stages with human approval, see docs/workflows/gated-workflows.md.`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if cmd.Flags().Changed("sort") && sort != "priority" {
-				return &cliError{
+				return &cli.Error{
 					Message:  fmt.Sprintf("unknown --sort value %q; use priority or omit --sort", sort),
-					Kind:     kindUsage,
-					ExitCode: ExitUsage,
+					Kind:     cli.KindUsage,
+					ExitCode: cli.ExitUsage,
 				}
 			}
 			options := readyOptions{
@@ -45,10 +47,10 @@ For stages with human approval, see docs/workflows/gated-workflows.md.`,
 			if err != nil {
 				return err
 			}
-			mode := currentOutputMode()
-			if mode == outputJSON {
+			mode := cli.CurrentOutputMode()
+			if mode == cli.OutputJSON {
 				var buf bytes.Buffer
-				if err := emitJSON(&buf, result.Raw); err != nil {
+				if err := cli.EmitJSON(&buf, result.Raw); err != nil {
 					return err
 				}
 				_, err := fmt.Fprint(cmd.OutOrStdout(), buf.String())
@@ -56,33 +58,33 @@ For stages with human approval, see docs/workflows/gated-workflows.md.`,
 			}
 
 			if all {
-				if mode == outputAgent {
+				if mode == cli.OutputAgent {
 					out := cmd.OutOrStdout()
 					if _, err := fmt.Fprintf(out, "OK ready count=%d\n", len(result.Issues)); err != nil {
 						return err
 					}
 					for _, i := range result.Issues {
-						if err := writeAgentKVRow(out,
-							agentRowField("issue", i.ProjectName+"#"+i.ShortID),
-							agentRowIntField("priority", i.Priority),
-							agentOptionalRowField("owner", i.Owner),
-							agentRowField("title", i.Title),
+						if err := cli.WriteAgentKVRow(out,
+							cli.AgentRowField("issue", i.ProjectName+"#"+i.ShortID),
+							cli.AgentRowIntField("priority", i.Priority),
+							cli.AgentOptionalRowField("owner", i.Owner),
+							cli.AgentRowField("title", i.Title),
 							// Appended last: agent field order is a
 							// stability contract; new fields go at the end.
-							agentRowListField("labels", i.Labels),
+							cli.AgentRowListField("labels", i.Labels),
 						); err != nil {
 							return err
 						}
 					}
 					return nil
 				}
-				rows := make([]issueRow, len(result.Issues))
+				rows := make([]cli.IssueRow, len(result.Issues))
 				for idx, i := range result.Issues {
 					owner := "-"
 					if i.Owner != nil {
 						owner = *i.Owner
 					}
-					rows[idx] = issueRow{
+					rows[idx] = cli.IssueRow{
 						ID:       i.ProjectName + "#" + i.ShortID,
 						Title:    i.Title,
 						Owner:    owner,
@@ -91,48 +93,48 @@ For stages with human approval, see docs/workflows/gated-workflows.md.`,
 						Labels:   i.Labels,
 					}
 				}
-				renderer := newRowRenderer(cmd.OutOrStdout())
-				if err := renderer.renderRows(cmd.OutOrStdout(), rows); err != nil {
+				renderer := cli.NewRowRenderer(cmd.OutOrStdout())
+				if err := renderer.RenderRows(cmd.OutOrStdout(), rows); err != nil {
 					return err
 				}
 				// ready's default limit is 0 (no limit); a positive limit
 				// that returned exactly that many rows may be truncating.
 				truncated := limit > 0 && len(rows) == limit
-				if !flags.Quiet && len(rows) > 0 {
-					if err := renderer.renderReadyFooter(cmd.OutOrStdout(), len(rows), truncated); err != nil {
+				if !cli.Flags.Quiet && len(rows) > 0 {
+					if err := renderer.RenderReadyFooter(cmd.OutOrStdout(), len(rows), truncated); err != nil {
 						return err
 					}
 				}
 				return nil
 			}
 
-			if mode == outputAgent {
+			if mode == cli.OutputAgent {
 				out := cmd.OutOrStdout()
 				if _, err := fmt.Fprintf(out, "OK ready count=%d\n", len(result.Issues)); err != nil {
 					return err
 				}
 				for _, i := range result.Issues {
-					if err := writeAgentKVRow(out,
-						agentRowField("issue", i.ShortID),
-						agentRowIntField("priority", i.Priority),
-						agentOptionalRowField("owner", i.Owner),
-						agentRowField("title", i.Title),
+					if err := cli.WriteAgentKVRow(out,
+						cli.AgentRowField("issue", i.ShortID),
+						cli.AgentRowIntField("priority", i.Priority),
+						cli.AgentOptionalRowField("owner", i.Owner),
+						cli.AgentRowField("title", i.Title),
 						// Appended last: agent field order is a
 						// stability contract; new fields go at the end.
-						agentRowListField("labels", i.Labels),
+						cli.AgentRowListField("labels", i.Labels),
 					); err != nil {
 						return err
 					}
 				}
 				return nil
 			}
-			rows := make([]issueRow, len(result.Issues))
+			rows := make([]cli.IssueRow, len(result.Issues))
 			for idx, i := range result.Issues {
 				ownerStr := "-"
 				if i.Owner != nil {
 					ownerStr = *i.Owner
 				}
-				rows[idx] = issueRow{
+				rows[idx] = cli.IssueRow{
 					ID:       i.ShortID,
 					Title:    i.Title,
 					Owner:    ownerStr,
@@ -141,15 +143,15 @@ For stages with human approval, see docs/workflows/gated-workflows.md.`,
 					Labels:   i.Labels,
 				}
 			}
-			renderer := newRowRenderer(cmd.OutOrStdout())
-			if err := renderer.renderRows(cmd.OutOrStdout(), rows); err != nil {
+			renderer := cli.NewRowRenderer(cmd.OutOrStdout())
+			if err := renderer.RenderRows(cmd.OutOrStdout(), rows); err != nil {
 				return err
 			}
 			// ready's default limit is 0 (no limit); a positive limit
 			// that returned exactly that many rows may be truncating.
 			truncated := limit > 0 && len(rows) == limit
-			if !flags.Quiet && len(rows) > 0 {
-				if err := renderer.renderReadyFooter(cmd.OutOrStdout(), len(rows), truncated); err != nil {
+			if !cli.Flags.Quiet && len(rows) > 0 {
+				if err := renderer.RenderReadyFooter(cmd.OutOrStdout(), len(rows), truncated); err != nil {
 					return err
 				}
 			}

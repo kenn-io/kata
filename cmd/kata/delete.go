@@ -1,16 +1,16 @@
 package main
 
 import (
-	"bufio"
 	"bytes"
 	"context"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"fmt"
-	"os"
 	"strings"
 
 	"github.com/spf13/cobra"
+
+	"go.kenn.io/kata/internal/cli"
 	kataclient "go.kenn.io/kata/pkg/client"
 	"go.kenn.io/kata/pkg/client/generated"
 )
@@ -34,13 +34,13 @@ the user asked for this exact issue.`,
 		Args:    cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if !force {
-				return &cliError{
+				return &cli.Error{
 					Message: "deletion requires --force; use `kata restore` to undo if you change your mind",
 					Code:    "validation",
-					Kind:    kindValidation, ExitCode: ExitValidation,
+					Kind:    cli.KindValidation, ExitCode: cli.ExitValidation,
 				}
 			}
-			ctx, baseURL, pid, issue, err := resolveIssueRefForWrite(cmd, args[0], false)
+			ctx, baseURL, pid, issue, err := cli.ResolveIssueRefForWrite(cmd, args[0], false)
 			if err != nil {
 				return err
 			}
@@ -48,23 +48,23 @@ the user asked for this exact issue.`,
 			// header carries the daemon-expected "<project>#<short_id>"
 			// form even when the user passed a ULID.
 			requestedProject := issue.ProjectName
-			issue, err = hydrateRefWithQualified(ctx, baseURL, pid, issue, false)
+			issue, err = cli.HydrateRefWithQualified(ctx, baseURL, pid, issue, false)
 			if err != nil {
 				return err
 			}
 			var extra map[string]any
 			if reason != "" {
-				client, err := httpClientFor(ctx, baseURL)
+				client, err := cli.HTTPClientFor(ctx, baseURL)
 				if err != nil {
 					return err
 				}
-				if err := requireDaemonAPIVersion(ctx, client, baseURL, apiVersionDeleteReason, "delete --reason"); err != nil {
+				if err := cli.RequireDaemonAPIVersion(ctx, client, baseURL, cli.APIVersionDeleteReason, "delete --reason"); err != nil {
 					return err
 				}
 				extra = map[string]any{"reason": reason}
 			}
 			expected := fmt.Sprintf("DELETE %s", issue.QualifiedID)
-			confirm, err = resolveConfirm(cmd, confirm, expected,
+			confirm, err = cli.ResolveConfirm(cmd, confirm, expected,
 				fmt.Sprintf("Type %q to confirm: ", expected))
 			if err != nil {
 				return err
@@ -78,40 +78,6 @@ the user asked for this exact issue.`,
 	return cmd
 }
 
-// resolveConfirm returns the X-Kata-Confirm value the daemon expects:
-//   - if --confirm was passed, use it as-is (the daemon validates exact match);
-//   - otherwise, if stdin is a TTY, prompt with `prompt` and require the exact
-//     expected confirmation string;
-//   - otherwise, exit 6 confirm_required.
-func resolveConfirm(cmd *cobra.Command, flagVal, expected, prompt string) (string, error) {
-	if flagVal != "" {
-		return flagVal, nil
-	}
-	if !isTTY(os.Stdin) {
-		return "", &cliError{
-			Message: "no TTY: pass --confirm \"" + expected + "\" to proceed noninteractively",
-			Code:    "confirm_required",
-			Kind:    kindConfirm, ExitCode: ExitConfirm,
-		}
-	}
-	if _, err := fmt.Fprint(cmd.ErrOrStderr(), prompt); err != nil {
-		return "", err
-	}
-	r := bufio.NewReader(cmd.InOrStdin())
-	//nolint:errcheck // ReadString returns the data read up to EOF; an EOF here
-	// just means the user closed stdin, which we treat as an empty mismatch.
-	line, _ := r.ReadString('\n')
-	line = strings.TrimSpace(line)
-	if line != expected {
-		return "", &cliError{
-			Message: "confirmation input did not match",
-			Code:    "confirm_mismatch",
-			Kind:    kindConfirm, ExitCode: ExitConfirm,
-		}
-	}
-	return expected, nil
-}
-
 // runDestructive POSTs to /actions/{verb} with the X-Kata-Confirm header.
 // pathRef is the literal {ref} URL path component; displayRef is the
 // qualified "<project>#<short_id>" rendered in human-mode success lines
@@ -119,18 +85,18 @@ func resolveConfirm(cmd *cobra.Command, flagVal, expected, prompt string) (strin
 // (`kata restore other#abc4`) that resolves against the right project
 // regardless of the caller's workspace binding.
 //
-// pid and baseURL come from the caller's resolveIssueRefForCommand chain so
+// pid and baseURL come from the caller's ResolveIssueRefForCommand chain so
 // a qualified ref (`other#abc4` from a workspace bound to a different
 // project) targets the project the ref names rather than the workspace's
 // project.
 func runDestructive(ctx context.Context, cmd *cobra.Command, baseURL string, pid int64, pathRef, displayRef, requestedProject, verb, confirm string,
 	extraBody map[string]any) error {
-	actor, _ := resolveActor(ctx, flags.As, nil)
+	actor, _ := cli.ResolveActor(ctx, cli.Flags.As, nil)
 	body := &generated.DestructiveActionRequestBody{Actor: actor}
 	if reason, ok := extraBody["reason"].(string); ok {
 		body.Reason = &reason
 	}
-	client, err := httpClientFor(ctx, baseURL)
+	client, err := cli.HTTPClientFor(ctx, baseURL)
 	if err != nil {
 		return err
 	}
@@ -146,9 +112,9 @@ func runDestructive(ctx context.Context, cmd *cobra.Command, baseURL string, pid
 			Header: &generated.DeleteIssueHeaders{XKataConfirm: &confirm},
 		})
 		if response == nil {
-			return externalCLITransportError(response, callErr)
+			return cli.ExternalCLITransportError(response, callErr)
 		}
-		if err := externalCLIResponseError(response.StatusCode, response.Body, callErr); err != nil {
+		if err := cli.ExternalCLIResponseError(response.StatusCode, response.Body, callErr); err != nil {
 			return err
 		}
 		bs = response.Body
@@ -158,9 +124,9 @@ func runDestructive(ctx context.Context, cmd *cobra.Command, baseURL string, pid
 			Header: &generated.PurgeIssueHeaders{XKataConfirm: &confirm},
 		})
 		if response == nil {
-			return externalCLITransportError(response, callErr)
+			return cli.ExternalCLITransportError(response, callErr)
 		}
-		if err := externalCLIResponseError(response.StatusCode, response.Body, callErr); err != nil {
+		if err := cli.ExternalCLIResponseError(response.StatusCode, response.Body, callErr); err != nil {
 			return err
 		}
 		bs = response.Body
@@ -173,29 +139,29 @@ func runDestructive(ctx context.Context, cmd *cobra.Command, baseURL string, pid
 // printDestructive renders the destructive-action response in the active
 // output mode (JSON envelope, quiet, or one-line human).
 func printDestructive(cmd *cobra.Command, ref, requestedProject, verb string, bs []byte) error {
-	mode := currentOutputMode()
-	if mode == outputJSON {
+	mode := cli.CurrentOutputMode()
+	if mode == cli.OutputJSON {
 		var buf bytes.Buffer
-		if err := emitJSON(&buf, jsontext.Value(bs)); err != nil {
+		if err := cli.EmitJSON(&buf, jsontext.Value(bs)); err != nil {
 			return err
 		}
 		_, err := fmt.Fprint(cmd.OutOrStdout(), buf.String())
 		return err
 	}
-	if mode == outputAgent {
+	if mode == cli.OutputAgent {
 		displayRef := ref
 		if project, shortID, qualified := strings.Cut(ref, "#"); qualified && project == requestedProject {
 			displayRef = shortID
 		}
 		if verb == "delete" {
-			var m agentIssueMutation
+			var m cli.AgentIssueMutation
 			if err := json.Unmarshal(bs, &m); err != nil {
 				return err
 			}
 			m.Issue.ShortID = displayRef
 			out := cmd.OutOrStdout()
-			if !flags.Quiet {
-				if _, err := fmt.Fprintf(out, "OK delete %s", agentValue(m.Issue.ShortID)); err != nil {
+			if !cli.Flags.Quiet {
+				if _, err := fmt.Fprintf(out, "OK delete %s", cli.AgentValue(m.Issue.ShortID)); err != nil {
 					return err
 				}
 				if !m.Changed {
@@ -208,17 +174,17 @@ func printDestructive(cmd *cobra.Command, ref, requestedProject, verb string, bs
 				}
 			}
 			if m.Issue.ShortID != "" && m.Issue.Title != "" {
-				if _, err := fmt.Fprintf(out, "Issue: %s %s\n", agentValue(m.Issue.ShortID), agentValue(m.Issue.Title)); err != nil {
+				if _, err := fmt.Fprintf(out, "Issue: %s %s\n", cli.AgentValue(m.Issue.ShortID), cli.AgentValue(m.Issue.Title)); err != nil {
 					return err
 				}
 			}
-			if err := writeAgentField(out, "Status", "deleted"); err != nil {
+			if err := cli.WriteAgentField(out, "Status", "deleted"); err != nil {
 				return err
 			}
-			if err := writeAgentField(out, "Deleted", "true"); err != nil {
+			if err := cli.WriteAgentField(out, "Deleted", "true"); err != nil {
 				return err
 			}
-			return writeAgentField(out, "Undo", "kata restore "+shellQuoteArg(ref)+" --agent")
+			return cli.WriteAgentField(out, "Undo", "kata restore "+shellQuoteArg(ref)+" --agent")
 		}
 		if verb == "purge" {
 			var b struct {
@@ -230,20 +196,20 @@ func printDestructive(cmd *cobra.Command, ref, requestedProject, verb string, bs
 				return err
 			}
 			shortID := displayRef
-			if !flags.Quiet {
-				if _, err := fmt.Fprintf(cmd.OutOrStdout(), "OK purge %s\n", agentValue(shortID)); err != nil {
+			if !cli.Flags.Quiet {
+				if _, err := fmt.Fprintf(cmd.OutOrStdout(), "OK purge %s\n", cli.AgentValue(shortID)); err != nil {
 					return err
 				}
 			}
 			if b.PurgeLog.IssueTitle != "" {
-				if _, err := fmt.Fprintf(cmd.OutOrStdout(), "Issue: %s %s\n", agentValue(shortID), agentValue(b.PurgeLog.IssueTitle)); err != nil {
+				if _, err := fmt.Fprintf(cmd.OutOrStdout(), "Issue: %s %s\n", cli.AgentValue(shortID), cli.AgentValue(b.PurgeLog.IssueTitle)); err != nil {
 					return err
 				}
 			}
-			return writeAgentField(cmd.OutOrStdout(), "Status", "purged")
+			return cli.WriteAgentField(cmd.OutOrStdout(), "Status", "purged")
 		}
 	}
-	if flags.Quiet {
+	if cli.Flags.Quiet {
 		return nil
 	}
 	switch verb {
@@ -282,13 +248,3 @@ func isShellSafeArg(s string) bool {
 	}
 	return true
 }
-
-// responseBodyReadError marks a response that was cut off after its headers
-// arrived, when a mutating request may already have committed.
-type responseBodyReadError struct{ err error }
-
-func (e *responseBodyReadError) Error() string {
-	return "read response body: " + e.err.Error()
-}
-
-func (e *responseBodyReadError) Unwrap() error { return e.err }

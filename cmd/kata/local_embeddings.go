@@ -25,6 +25,7 @@ import (
 	"go.kenn.io/kit/embedlocal"
 
 	"go.kenn.io/kata/internal/api"
+	"go.kenn.io/kata/internal/cli"
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/daemon"
 	"go.kenn.io/kata/internal/daemon/httpd"
@@ -66,8 +67,8 @@ func daemonLocalEmbeddingsCmd() *cobra.Command {
 				if cmd.Flags().Changed("server") {
 					prompt = fmt.Sprintf("Switch search by meaning to %s at %s? [y/N] ", model, server)
 				}
-				if err := resolveYesNo(cmd, prompt); err != nil {
-					if cli, ok := errors.AsType[*cliError](err); ok && cli.Code == "confirm_mismatch" {
+				if err := cli.ResolveYesNo(cmd, prompt); err != nil {
+					if cli, ok := errors.AsType[*cli.Error](err); ok && cli.Code == "confirm_mismatch" {
 						cli.Message = "local embeddings setup cancelled"
 					}
 					return false, err
@@ -115,20 +116,20 @@ func daemonLocalEmbeddingsCmd() *cobra.Command {
 			return err
 		}
 
-		switch currentOutputMode() {
-		case outputJSON:
-			return emitJSON(cmd.OutOrStdout(), struct {
+		switch cli.CurrentOutputMode() {
+		case cli.OutputJSON:
+			return cli.EmitJSON(cmd.OutOrStdout(), struct {
 				Index    string `json:"index"`
 				Progress string `json:"progress"`
 				Model    string `json:"model,omitempty"`
 			}{index, "kata health --json", model})
-		case outputAgent:
+		case cli.OutputAgent:
 			if named != nil {
-				_, err = fmt.Fprintf(cmd.OutOrStdout(), "OK index=%s progress=%s model=%s\n", index, agentValue("kata health --json"), agentValue(named.Model))
+				_, err = fmt.Fprintf(cmd.OutOrStdout(), "OK index=%s progress=%s model=%s\n", index, cli.AgentValue("kata health --json"), cli.AgentValue(named.Model))
 			} else {
-				_, err = fmt.Fprintf(cmd.OutOrStdout(), "OK index=%s progress=%s\n", index, agentValue("kata health --json"))
+				_, err = fmt.Fprintf(cmd.OutOrStdout(), "OK index=%s progress=%s\n", index, cli.AgentValue("kata health --json"))
 			}
-		case outputHuman:
+		case cli.OutputHuman:
 			if named != nil {
 				_, err = fmt.Fprintf(cmd.OutOrStdout(), "Embeddings configured for %s in config.toml, index %s. Check indexing progress with kata health --json.\n", named.Model, index)
 			} else {
@@ -632,7 +633,7 @@ func writeEmbeddingsFields(data []byte, document, search, fields, previous map[s
 		encoded.WriteString("# " + strings.ReplaceAll(strings.TrimSuffix(saved.String(), "\n"), "\n", "\n# ") + "\n")
 	}
 	rootSearch := false
-	rewrittenText, inserted, err := rewriteTOMLKeys(data, []string{"search", "embeddings"}, encoded.Bytes(), func(path []string, node *unstable.Node) bool {
+	rewrittenText, inserted, err := cli.RewriteTOMLKeys(data, []string{"search", "embeddings"}, encoded.Bytes(), func(path []string, node *unstable.Node) bool {
 		isRoot := slices.Equal(path, []string{"search"}) && node.Value().Kind == unstable.InlineTable
 		rootSearch = rootSearch || isRoot
 		return isRoot || len(path) >= 2 && path[0] == "search" && path[1] == "embeddings"
@@ -681,26 +682,6 @@ func writeEmbeddingsFields(data []byte, document, search, fields, previous map[s
 		return append(bytes.Clone(utf8BOM), result.Bytes()...), nil
 	}
 	return result.Bytes(), nil
-}
-
-func localTOMLKey(node *unstable.Node) []string {
-	var key []string
-	it := node.Key()
-	for it.Next() {
-		key = append(key, string(it.Node().Data))
-	}
-	return key
-}
-
-func localTOMLComments(node *unstable.Node, out *bytes.Buffer) {
-	if node.Kind == unstable.Comment {
-		out.Write(node.Data)
-		out.WriteByte('\n')
-	}
-	children := node.Children()
-	for children.Next() {
-		localTOMLComments(children.Node(), out)
-	}
 }
 
 // localEmbeddingsSetup owns one setup job for the daemon's lifetime. start

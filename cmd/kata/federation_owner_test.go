@@ -9,6 +9,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"go.kenn.io/kata/internal/cli"
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/testenv"
@@ -83,7 +85,7 @@ func TestFederationEnrollBootstrapRequiresEnabledHub(t *testing.T) {
 	require.NoError(t, err)
 	_, err = runCLICapture(t, env, t.TempDir(), "federation", "enroll", project.Name, "--spoke-instance", env.DB.InstanceUID(), "--hub-url", env.URL, "--hub-token-env", "TEST_ENROLL_OWNER", "--actor", "member", "--capabilities", "pull")
 	require.Error(t, err)
-	var failure *cliError
+	var failure *cli.Error
 	require.ErrorAs(t, err, &failure)
 	assert.Contains(t, failure.Hint, "kata federation enable")
 	assert.Contains(t, failure.Hint, "account token")
@@ -100,7 +102,7 @@ func TestFederationEnrollProjectFallbackRequiresNotFoundStatus(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			resetFlags(t)
-			flags.Project = "example-project"
+			cli.Flags.Project = "example-project"
 			initialized := false
 			hub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				if r.URL.Path == "/api/v1/projects/resolve" {
@@ -113,7 +115,7 @@ func TestFederationEnrollProjectFallbackRequiresNotFoundStatus(t *testing.T) {
 				_, _ = w.Write([]byte(`{"project":{"id":1,"name":"example-project"}}`))
 			}))
 			defer hub.Close()
-			_, err := resolveFederationProject(nil, hubAPI(t.Context(), hub.URL, hub.Client()), nil, true, "member")
+			_, err := resolveFederationProject(nil, cli.HubAPI(t.Context(), hub.URL, hub.Client()), nil, true, "member")
 			assert.False(t, initialized, "a non-missing resolve failure must not fall back to project init")
 			require.Error(t, err)
 		})

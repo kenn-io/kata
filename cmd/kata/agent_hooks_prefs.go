@@ -9,6 +9,8 @@ import (
 
 	"github.com/BurntSushi/toml"
 	"github.com/pelletier/go-toml/v2/unstable"
+
+	"go.kenn.io/kata/internal/cli"
 	"go.kenn.io/kata/internal/config"
 )
 
@@ -24,7 +26,7 @@ func planAgentHookPreferencesChange(updates map[string]bool) (nativeAgentHookCha
 	if err != nil {
 		return nativeAgentHookChange{}, nil, err
 	}
-	original, existed, err := readDaemonConfig(path)
+	original, existed, err := cli.ReadDaemonConfig(path)
 	if err != nil {
 		return nativeAgentHookChange{}, nil, err
 	}
@@ -92,7 +94,7 @@ func rewriteAgentHooksConfigTOML(data []byte, updates map[string]bool) ([]byte, 
 			target = []string{"agent_hooks", agent}
 		}
 		rootInline := false
-		rewritten, inserted, err := rewriteTOMLKeys(out, target, encoded, func(path []string, node *unstable.Node) bool {
+		rewritten, inserted, err := cli.RewriteTOMLKeys(out, target, encoded, func(path []string, node *unstable.Node) bool {
 			if slices.Equal(path, []string{"agent_hooks"}) && node.Value().Kind == unstable.InlineTable {
 				rootInline = true
 				return true
@@ -212,7 +214,7 @@ func removeEmptyTOMLTable(data []byte, target []string) ([]byte, error) {
 		switch node.Kind {
 		case unstable.Table, unstable.ArrayTable:
 			flush()
-			if node.Kind == unstable.Table && slices.Equal(localTOMLKey(node), target) {
+			if node.Kind == unstable.Table && slices.Equal(cli.LocalTOMLKey(node), target) {
 				key := node.Key()
 				if !key.Next() {
 					continue

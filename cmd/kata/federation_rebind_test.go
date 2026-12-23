@@ -14,6 +14,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"go.kenn.io/kata/internal/cli"
 )
 
 func TestFederationRebindUsesNamedSpokeDaemonAndPostsOnlyCatalogName(t *testing.T) {
@@ -90,7 +92,7 @@ func TestFederationRebindSinglePreservesDaemonError(t *testing.T) {
 	_, err := runFederationRebindAgainstServer(t, server.URL,
 		"federation", "rebind", "spoke-project", "--hub", "primary-hub")
 
-	cli := requireCLIError(t, err, ExitInternal)
+	cli := requireCLIError(t, err, cli.ExitInternal)
 	assert.Equal(t, "federation_hub_unavailable", cli.Code)
 	assert.Equal(t, "target hub unavailable", cli.Message)
 }

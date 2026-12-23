@@ -8,6 +8,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"go.kenn.io/kata/internal/cli"
 	"go.kenn.io/kata/internal/db"
 )
 
@@ -46,7 +48,7 @@ func TestNotifyTeammateSenderAndExactRecipients(t *testing.T) {
 		assert.Contains(t, runCLI(t, env, dir, "inbox", "--for", recipient, "--context"), ref)
 	}
 	_, err = runCLICapture(t, env, dir, "notify", ref, "--to", "coordinator/teammate-2", "--message", "Must not replace")
-	cliErr := requireCLIError(t, err, ExitValidation)
+	cliErr := requireCLIError(t, err, cli.ExitValidation)
 	assert.Contains(t, cliErr.Error(), "teammate")
 	assert.NotContains(t, runCLI(t, env, dir, "inbox", "--for", "coordinator/teammate-2", "--context"), "Must not replace")
 }

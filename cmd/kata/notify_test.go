@@ -17,6 +17,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/kata/internal/cli"
 	"go.kenn.io/kata/internal/cli/clitest"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/testenv"
@@ -154,7 +155,7 @@ func TestNotifyRealDaemonInterleavedIssueChanges(t *testing.T) {
 				assert.Empty(t, runCLI(t, env, dir, "inbox", "--for", "reviewer", "--context"))
 				_, notifyErr := runCLICapture(t, env, dir, "notify", ref,
 					"--to", "reviewer", "--message", "closed update")
-				_ = requireCLIError(t, notifyErr, ExitValidation)
+				_ = requireCLIError(t, notifyErr, cli.ExitValidation)
 				runCLI(t, env, dir, "reopen", ref)
 				assert.Contains(t, runCLI(t, env, dir, "inbox", "--for", "reviewer"), "review it")
 				return
@@ -210,7 +211,7 @@ func TestNotifyRejectsClosedButClearIsAllowed(t *testing.T) {
 
 	_, err := runCLICapture(t, env, dir, "notify", ref,
 		"--to", "reviewer", "--message", "too late")
-	cli := requireCLIError(t, err, ExitValidation)
+	cli := requireCLIError(t, err, cli.ExitValidation)
 	assert.Contains(t, cli.Message, "closed")
 
 	runCLI(t, env, dir, "notify", ref, "--to", "reviewer", "--clear")
@@ -231,7 +232,7 @@ func TestNotifyValidatesRecipientAndMessage(t *testing.T) {
 		{"notify", ref, "--to", "reviewer", "--message", "hello", "--clear"},
 	} {
 		_, err := runCLICapture(t, env, dir, args...)
-		_ = requireCLIError(t, err, ExitValidation)
+		_ = requireCLIError(t, err, cli.ExitValidation)
 	}
 }
 
@@ -243,7 +244,7 @@ func TestNotifyMessageLimit(t *testing.T) {
 	for _, oversized := range []string{strings.Repeat("x", 1025), message + "é"} {
 		_, err := runCLICapture(t, env, dir, "notify", ref,
 			"--to", "reviewer", "--message", oversized)
-		_ = requireCLIError(t, err, ExitValidation)
+		_ = requireCLIError(t, err, cli.ExitValidation)
 	}
 	var inbox inboxOutput
 	require.NoError(t, json.Unmarshal([]byte(runCLI(t, env, dir, "inbox", "--for", "reviewer", "--json")), &inbox))

@@ -14,6 +14,8 @@ import (
 	"time"
 
 	"github.com/spf13/cobra"
+
+	"go.kenn.io/kata/internal/cli"
 	"go.kenn.io/kata/internal/importlabels"
 	kataclient "go.kenn.io/kata/pkg/client"
 	"go.kenn.io/kata/pkg/client/generated"
@@ -130,15 +132,15 @@ type beadsImportSummary struct {
 
 func runBeadsImport(cmd *cobra.Command) error {
 	ctx := cmd.Context()
-	workspace, err := resolveStartPath(flags.Workspace)
+	workspace, err := cli.ResolveStartPath(cli.Flags.Workspace)
 	if err != nil {
 		return err
 	}
-	ctx, baseURL, err := ensureDaemonContext(ctx)
+	ctx, baseURL, err := cli.EnsureDaemonContext(ctx)
 	if err != nil {
 		return err
 	}
-	projectID, err := resolveProjectID(ctx, baseURL, workspace)
+	projectID, err := cli.ResolveProjectID(ctx, baseURL, workspace)
 	if err != nil {
 		projectID, err = resolveBeadsProjectOrInit(ctx, cmd, baseURL, workspace, err)
 		if err != nil {
@@ -146,13 +148,13 @@ func runBeadsImport(cmd *cobra.Command) error {
 		}
 	}
 
-	actor, _ := resolveActor(ctx, flags.As, nil)
+	actor, _ := cli.ResolveActor(ctx, cli.Flags.As, nil)
 	req, err := collectBeadsImportRequest(ctx, workspace, actor)
 	if err != nil {
 		return err
 	}
 
-	client, err := httpClientFor(ctx, baseURL)
+	client, err := cli.HTTPClientFor(ctx, baseURL)
 	if err != nil {
 		return err
 	}
@@ -170,9 +172,9 @@ func runBeadsImport(cmd *cobra.Command) error {
 	}
 	response, callErr := apiClient.ImportIssuesWithResponse(ctx, &generated.ImportIssuesRequestOptions{PathParams: &generated.ImportIssuesPath{ProjectID: projectID}, Body: &body})
 	if response == nil {
-		return externalCLITransportError(response, callErr)
+		return cli.ExternalCLITransportError(response, callErr)
 	}
-	if err := externalCLIResponseError(response.StatusCode, response.Body, callErr); err != nil {
+	if err := cli.ExternalCLIResponseError(response.StatusCode, response.Body, callErr); err != nil {
 		return err
 	}
 	return printBeadsImportResult(cmd, response.Body, projectID)
@@ -181,10 +183,10 @@ func runBeadsImport(cmd *cobra.Command) error {
 func collectBeadsImportRequest(ctx context.Context, workspace, actor string) (beadsImportRequest, error) {
 	bdPath, err := exec.LookPath("bd")
 	if err != nil {
-		return beadsImportRequest{}, &cliError{
+		return beadsImportRequest{}, &cli.Error{
 			Message:  "beads import requires bd on PATH",
-			Kind:     kindValidation,
-			ExitCode: ExitValidation,
+			Kind:     cli.KindValidation,
+			ExitCode: cli.ExitValidation,
 		}
 	}
 	exportData, err := runBeadsExport(ctx, workspace, bdPath)
@@ -253,44 +255,44 @@ func runBD(ctx context.Context, workspace, bdPath string, args ...string) ([]byt
 }
 
 func resolveBeadsProjectOrInit(ctx context.Context, cmd *cobra.Command, baseURL, start string, err error) (int64, error) {
-	var ce *cliError
+	var ce *cli.Error
 	if !errors.As(err, &ce) || ce.Code != "project_not_initialized" {
 		return 0, err
 	}
-	if !personAtTerminal(cmd) {
+	if !cli.PersonAtTerminal(cmd) {
 		return 0, beadsInitRequiredError()
 	}
-	client, clientErr := httpClientFor(ctx, baseURL)
+	client, clientErr := cli.HTTPClientFor(ctx, baseURL)
 	if clientErr != nil {
 		return 0, clientErr
 	}
-	ran, initErr := askToInit(cmd, daemonAPI{ctx: ctx, client: client, baseURL: baseURL}, start)
+	ran, initErr := cli.AskToInit(cmd, cli.DaemonAPI{Ctx: ctx, Client: client, BaseURL: baseURL}, start)
 	if initErr != nil {
 		return 0, initErr
 	}
 	if !ran {
 		return 0, beadsInitRequiredError()
 	}
-	return resolveProjectID(ctx, baseURL, start)
+	return cli.ResolveProjectID(ctx, baseURL, start)
 }
 
 func beadsInitRequiredError() error {
-	return &cliError{Message: "run kata init first", Kind: kindValidation, ExitCode: ExitValidation}
+	return &cli.Error{Message: "run kata init first", Kind: cli.KindValidation, ExitCode: cli.ExitValidation}
 }
 
 func printBeadsImportResult(cmd *cobra.Command, bs []byte, projectID int64) error {
-	if currentOutputMode() == outputJSON {
+	if cli.CurrentOutputMode() == cli.OutputJSON {
 		_, err := cmd.OutOrStdout().Write(bs)
 		return err
 	}
-	if flags.Quiet {
+	if cli.Flags.Quiet {
 		return nil
 	}
 	var summary beadsImportSummary
 	if err := json.Unmarshal(bs, &summary); err != nil {
 		return err
 	}
-	if currentOutputMode() == outputAgent {
+	if cli.CurrentOutputMode() == cli.OutputAgent {
 		_, err := fmt.Fprintf(cmd.OutOrStdout(),
 			"OK import source_format=beads project=%d created=%d updated=%d unchanged=%d comments=%d links=%d\n",
 			projectID, summary.Created, summary.Updated, summary.Unchanged, summary.Comments, summary.Links)
@@ -329,10 +331,10 @@ func parseBeadsCommentsJSON(r io.Reader) ([]beadsComment, error) {
 		return nil, fmt.Errorf("read beads comments: %w", err)
 	}
 	if len(data) > maxBeadsCommentsJSONBytes {
-		return nil, &cliError{
+		return nil, &cli.Error{
 			Message:  fmt.Sprintf("beads comments JSON exceeds %d byte limit", maxBeadsCommentsJSONBytes),
-			Kind:     kindValidation,
-			ExitCode: ExitValidation,
+			Kind:     cli.KindValidation,
+			ExitCode: cli.ExitValidation,
 		}
 	}
 	data = bytes.TrimSpace(data)

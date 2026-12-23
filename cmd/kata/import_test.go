@@ -13,6 +13,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"go.kenn.io/kata/internal/cli"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/storeopen"
 	"go.kenn.io/kata/internal/jsonl"
@@ -53,15 +55,15 @@ func TestImportFormatAgentSelectsOutputMode(t *testing.T) {
 	got, err := d.ProjectByName(t.Context(), "kata")
 	require.NoError(t, err)
 	assert.Equal(t, "kata", got.Name)
-	// agentValue quotes Windows paths (backslashes); assert the formatted value.
-	assert.Equal(t, "OK import source_format=kata target="+agentValue(target)+"\n", out)
+	// AgentValue quotes Windows paths (backslashes); assert the formatted value.
+	assert.Equal(t, "OK import source_format=kata target="+cli.AgentValue(target)+"\n", out)
 }
 
 func TestImportLegacyFormatConflictsWithSourceFormat(t *testing.T) {
 	setupKataEnv(t)
 
 	_, err := runCmdOutput(t, nil, "import", "--format", "beads", "--source-format", "kata")
-	ce := requireCLIError(t, err, ExitUsage)
+	ce := requireCLIError(t, err, cli.ExitUsage)
 	assert.Contains(t, ce.Message, "--format beads cannot be combined with --source-format")
 }
 
@@ -111,7 +113,7 @@ func TestImportRejectsExistingTargetWithoutForce(t *testing.T) {
 	require.NoError(t, d.Close())
 
 	_, err = runCmdOutput(t, nil, "import", "--input", input, "--target", target)
-	ce := requireCLIError(t, err, ExitValidation)
+	ce := requireCLIError(t, err, cli.ExitValidation)
 	assert.Contains(t, ce.Message, "target already exists")
 }
 
@@ -121,7 +123,7 @@ func TestImportMergeRejectsReplacementFlags(t *testing.T) {
 		t.Run(incompatible, func(t *testing.T) {
 			_, err := runCmdOutput(t, nil,
 				"import", "--merge", incompatible, "--input", "snapshot.jsonl", "--target", "target.db")
-			ce := requireCLIError(t, err, ExitValidation)
+			ce := requireCLIError(t, err, cli.ExitValidation)
 			assert.Contains(t, ce.Message, incompatible+" cannot be combined with --merge")
 		})
 	}
@@ -154,7 +156,7 @@ func TestImportMergeRejectsUninitializedSQLiteTargetsWithoutMutation(t *testing.
 
 			_, err = runCmdOutput(t, nil,
 				"import", "--merge", "--input", input, "--target", target)
-			ce := requireCLIError(t, err, ExitValidation)
+			ce := requireCLIError(t, err, cli.ExitValidation)
 			assert.Contains(t, ce.Message, tt.wantErrorText)
 
 			if tt.targetSuffix != "" {
@@ -330,7 +332,7 @@ func requireProjectMergeUIDConflict(t *testing.T, input, target, uid string) {
 	before := mergeTargetRows(t, target)
 	_, stderr, err := executeRootCapture(t, t.Context(),
 		"import", "--merge", "--input", input, "--target", target, "--json")
-	ce := requireCLIError(t, err, ExitConflict)
+	ce := requireCLIError(t, err, cli.ExitConflict)
 	assert.Equal(t, "project_merge_uid_conflict", ce.Code)
 	var result struct {
 		Error struct {
@@ -343,7 +345,7 @@ func requireProjectMergeUIDConflict(t *testing.T, input, target, uid string) {
 	require.NoError(t, json.Unmarshal([]byte(stderr), &result))
 	assert.Equal(t, "conflict", result.Error.Kind)
 	assert.Equal(t, "project_merge_uid_conflict", result.Error.Code)
-	assert.Equal(t, ExitConflict, result.Error.ExitCode)
+	assert.Equal(t, cli.ExitConflict, result.Error.ExitCode)
 	assert.Contains(t, result.Error.Message, uid)
 	assert.Contains(t, result.Error.Message, "already exists")
 	assert.Equal(t, before, mergeTargetRows(t, target))
@@ -435,7 +437,7 @@ func TestImportRejectsExistingTargetSidecarWithoutForce(t *testing.T) {
 	require.NoError(t, os.WriteFile(target+"-wal", []byte("stale-wal"), 0o600))
 
 	_, err := runCmdOutput(t, nil, "import", "--input", input, "--target", target)
-	ce := requireCLIError(t, err, ExitValidation)
+	ce := requireCLIError(t, err, cli.ExitValidation)
 	assert.Contains(t, ce.Message, "target already exists")
 
 	_, statErr := os.Stat(target)
@@ -537,7 +539,7 @@ func TestImportRefusesDaemon(t *testing.T) {
 
 	args := []string{"import", "--input", input, "--target", target, "--agent"}
 	_, stderr, err := executeRootCapture(t, t.Context(), args...)
-	ce := requireCLIError(t, err, ExitValidation)
+	ce := requireCLIError(t, err, cli.ExitValidation)
 	assert.Contains(t, stderr, "ERR import validation: daemon is running in the current KATA_HOME")
 	assert.Contains(t, stderr, "separate idle KATA_HOME")
 	assert.NotContains(t, ce.Message, "--allow-running-daemon")

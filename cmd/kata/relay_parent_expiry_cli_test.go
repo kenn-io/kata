@@ -5,6 +5,8 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+
+	"go.kenn.io/kata/internal/cli"
 	"go.kenn.io/kata/internal/testenv"
 )
 
@@ -20,6 +22,6 @@ func TestTokensCreateCommand_ExpiringOrdinaryRelayParent(t *testing.T) {
 	require.WithinDuration(t, before.Add(time.Hour), *parent.ExpiresAt, 2*time.Second)
 	for _, lifetime := range []string{"0s", "-1s", "1ns", "invalid"} {
 		_, err := runCmdOutput(t, env, "tokens", "create", "--actor", "relay-member", "--expires-in", lifetime)
-		_ = requireCLIError(t, err, ExitValidation)
+		_ = requireCLIError(t, err, cli.ExitValidation)
 	}
 }

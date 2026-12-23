@@ -7,12 +7,14 @@ import (
 
 	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/require"
+
+	"go.kenn.io/kata/internal/cli"
 )
 
 func TestInboxCommentAndBroadcastPresentation(t *testing.T) {
-	old := flags
-	t.Cleanup(func() { flags = old })
-	flags = globalFlags{}
+	old := cli.Flags
+	t.Cleanup(func() { cli.Flags = old })
+	cli.Flags = cli.GlobalFlags{}
 	cmd := &cobra.Command{}
 	var out bytes.Buffer
 	cmd.SetOut(&out)
@@ -36,9 +38,9 @@ func TestInboxExplicitPointerUsesProjectWideUID(t *testing.T) {
 }
 
 func TestInboxBroadcastSenderAppearsOnce(t *testing.T) {
-	old := flags
-	t.Cleanup(func() { flags = old })
-	flags = globalFlags{}
+	old := cli.Flags
+	t.Cleanup(func() { cli.Flags = old })
+	cli.Flags = cli.GlobalFlags{}
 	cmd := &cobra.Command{}
 	var out bytes.Buffer
 	cmd.SetOut(&out)

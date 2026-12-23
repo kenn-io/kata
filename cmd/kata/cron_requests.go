@@ -7,6 +7,8 @@ import (
 	"strings"
 
 	"github.com/spf13/cobra"
+
+	"go.kenn.io/kata/internal/cli"
 	"go.kenn.io/kata/internal/uid"
 	kataclient "go.kenn.io/kata/pkg/client"
 	"go.kenn.io/kata/pkg/client/generated"
@@ -39,15 +41,15 @@ func newCronRequestWriteCmd(cancel bool) *cobra.Command {
 			if cancel {
 				wire, callErr := c.RequestCronRunCancelWithResponse(ctx, &generated.RequestCronRunCancelRequestOptions{PathParams: &generated.RequestCronRunCancelPath{ProjectID: projectID, RunUID: target}, Body: body})
 				if wire == nil {
-					return nil, cronRequestRetryError(externalCLITransportError(wire, callErr), id, ttl)
+					return nil, cronRequestRetryError(cli.ExternalCLITransportError(wire, callErr), id, ttl)
 				}
-				raw, err = cronCLIResponse(wire.StatusCode, wire.Body, callErr)
+				raw, err = cli.CronCLIResponse(wire.StatusCode, wire.Body, callErr)
 			} else {
 				wire, callErr := c.RequestCronJobRunWithResponse(ctx, &generated.RequestCronJobRunRequestOptions{PathParams: &generated.RequestCronJobRunPath{ProjectID: projectID, CronUID: target}, Body: body})
 				if wire == nil {
-					return nil, cronRequestRetryError(externalCLITransportError(wire, callErr), id, ttl)
+					return nil, cronRequestRetryError(cli.ExternalCLITransportError(wire, callErr), id, ttl)
 				}
-				raw, err = cronCLIResponse(wire.StatusCode, wire.Body, callErr)
+				raw, err = cli.CronCLIResponse(wire.StatusCode, wire.Body, callErr)
 			}
 			if err != nil {
 				return nil, cronRequestRetryError(err, id, ttl)
@@ -63,7 +65,7 @@ func newCronRequestWriteCmd(cancel bool) *cobra.Command {
 // definite client error needs no retry.
 func cronRequestRetryError(err error, requestUID string, ttl int64) error {
 	hint := fmt.Sprintf("the hub may have accepted the request; retry with --request-uid %s --ttl %d", requestUID, ttl)
-	if cli, ok := errors.AsType[*cliError](err); ok {
+	if cli, ok := errors.AsType[*cli.Error](err); ok {
 		if cli.HTTPStatus != 0 && cli.HTTPStatus < 500 {
 			return err
 		}
@@ -86,9 +88,9 @@ func newCronRequestListCmd() *cobra.Command {
 			}
 			wire, err := c.ListCronRequestsWithResponse(ctx, &generated.ListCronRequestsRequestOptions{PathParams: &generated.ListCronRequestsPath{ProjectID: projectID}, Query: query})
 			if wire == nil {
-				return nil, externalCLITransportError(wire, err)
+				return nil, cli.ExternalCLITransportError(wire, err)
 			}
-			return cronCLIResponse(wire.StatusCode, wire.Body, err)
+			return cli.CronCLIResponse(wire.StatusCode, wire.Body, err)
 		})
 	}
 	return cmd

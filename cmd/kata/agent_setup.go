@@ -15,10 +15,12 @@ import (
 	"time"
 
 	"github.com/spf13/cobra"
-	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kit/agenthook"
 	"go.kenn.io/kit/agentmcp"
 	"go.kenn.io/kit/agentsetup"
+
+	"go.kenn.io/kata/internal/cli"
+	"go.kenn.io/kata/internal/config"
 )
 
 const (
@@ -650,7 +652,7 @@ func agentSetupHomePath(path string) string {
 }
 
 func validateAgentSetupMCPWorkspace(workspace string) error {
-	if flags.Workspace == "" {
+	if cli.Flags.Workspace == "" {
 		return nil
 	}
 	cwd, err := os.Getwd()
@@ -738,8 +740,8 @@ func newAgentSetupCmd() *cobra.Command {
 				report.Rows[i].NextStep = strings.TrimPrefix(report.Rows[i].NextStep, "kata agent setup; ")
 			}
 		}
-		if currentOutputMode() == outputJSON {
-			err = emitJSON(cmd.OutOrStdout(), report)
+		if cli.CurrentOutputMode() == cli.OutputJSON {
+			err = cli.EmitJSON(cmd.OutOrStdout(), report)
 		} else {
 			checkCommand := setup + " --check"
 			if mcp && len(args) > 0 {
@@ -751,7 +753,7 @@ func newAgentSetupCmd() *cobra.Command {
 			return err
 		}
 		if report.ExitCode() != 0 {
-			return &cliError{Kind: kindChecksFailed, ExitCode: 1, Message: "agent setup needs attention"}
+			return &cli.Error{Kind: cli.KindChecksFailed, ExitCode: 1, Message: "agent setup needs attention"}
 		}
 		return nil
 	}}

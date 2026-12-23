@@ -14,6 +14,8 @@ import (
 	"time"
 
 	"github.com/spf13/cobra"
+
+	"go.kenn.io/kata/internal/cli"
 	"go.kenn.io/kata/internal/notification"
 	"go.kenn.io/kata/internal/textsafe"
 	"go.kenn.io/kata/internal/wait"
@@ -32,20 +34,11 @@ const ExitWaitTimeout = 8
 // ExitWaitCanceled signals caller cancellation, including SIGINT and SIGTERM.
 const ExitWaitCanceled = 130
 
-// kindTimeout is the errKind carried by the timeout cliError so the --agent
-// and --json error surfaces classify a wait timeout as "timeout" rather than
-// a generic internal failure.
-const kindTimeout errKind = "timeout"
-const kindCanceled errKind = "canceled"
-
 const (
+
 	// defaultWaitPollInterval keeps the human default gentle; tests pass tiny
 	// values via --poll-interval.
 	defaultWaitPollInterval = wait.DefaultPollInterval
-	// attentionKey / attentionMsgKey are the flat (dotted) metadata keys the
-	// attention convention writes; opaque to the daemon.
-	attentionKey    = "work.attention"
-	attentionMsgKey = "work.attention_msg"
 )
 
 // waitMode is the --until target condition.
@@ -76,10 +69,10 @@ func parseWaitMode(s string) (waitMode, error) {
 	case waitClosed, waitAttention, waitNeedsHuman, waitStuck, waitReply:
 		return waitMode(s), nil
 	default:
-		return "", &cliError{
+		return "", &cli.Error{
 			Message:  fmt.Sprintf("--until must be one of closed|attention|needs-human|stuck|reply, got %q", s),
-			Kind:     kindValidation,
-			ExitCode: ExitValidation,
+			Kind:     cli.KindValidation,
+			ExitCode: cli.ExitValidation,
 		}
 	}
 }
@@ -228,9 +221,9 @@ aborts the whole wait with the daemon's exit code instead.`,
 	cmd.Flags().StringVar(&opts.until, "until", "closed",
 		"condition to wait for: closed|attention|needs-human|stuck|reply")
 	opts.pollInterval = defaultWaitPollInterval
-	cmd.Flags().Var(durationFlag{&opts.timeout}, "timeout",
+	cmd.Flags().Var(cli.DurationFlag{D: &opts.timeout}, "timeout",
 		"maximum time to wait (0 = wait forever)")
-	cmd.Flags().Var(durationFlag{&opts.pollInterval}, "poll-interval",
+	cmd.Flags().Var(cli.DurationFlag{D: &opts.pollInterval}, "poll-interval",
 		"state poll cadence (must be > 0)")
 	cmd.Flags().BoolVar(&opts.anyMode, "any", false,
 		"return as soon as the first ref's condition is met")
@@ -245,27 +238,27 @@ func runWait(cmd *cobra.Command, args []string, opts waitOptions) error {
 		return err
 	}
 	if opts.anyMode && opts.allMode {
-		return &cliError{
+		return &cli.Error{
 			Message:  "--any and --all are mutually exclusive",
-			Kind:     kindUsage,
-			ExitCode: ExitUsage,
+			Kind:     cli.KindUsage,
+			ExitCode: cli.ExitUsage,
 		}
 	}
 	if opts.pollInterval <= 0 {
-		return &cliError{
+		return &cli.Error{
 			Message:  "--poll-interval must be greater than 0",
-			Kind:     kindValidation,
-			ExitCode: ExitValidation,
+			Kind:     cli.KindValidation,
+			ExitCode: cli.ExitValidation,
 		}
 	}
 	if opts.timeout < 0 {
 		// A negative timeout would otherwise pass the poll loop's
 		// `timeout > 0` deadline gate and be silently treated like 0 (wait
 		// forever); reject it so a typo like --timeout=-1s fails fast.
-		return &cliError{
+		return &cli.Error{
 			Message:  "--timeout must not be negative (0 = wait forever)",
-			Kind:     kindValidation,
-			ExitCode: ExitValidation,
+			Kind:     cli.KindValidation,
+			ExitCode: cli.ExitValidation,
 		}
 	}
 	// --all is the default when neither flag is set, and joinAll is the zero
@@ -295,11 +288,11 @@ func runWait(cmd *cobra.Command, args []string, opts waitOptions) error {
 		defer cmd.SetContext(originalCtx)
 	}
 
-	reporter := &waitReporter{mode: currentOutputMode(), w: cmd.OutOrStdout()}
+	reporter := &waitReporter{mode: cli.CurrentOutputMode(), w: cmd.OutOrStdout()}
 	targets := make([]*waitTarget, 0, len(args))
 	var baseURL string
 	for _, arg := range args {
-		c, resolvedURL, pid, ref, rerr := resolveIssueRefForCommand(cmd, arg)
+		c, resolvedURL, pid, ref, rerr := cli.ResolveIssueRefForCommand(cmd, arg)
 		if rerr != nil {
 			return waitSetupError(ctx, cmd, run, opts.timeout, args, rerr)
 		}
@@ -307,7 +300,7 @@ func runWait(cmd *cobra.Command, args []string, opts waitOptions) error {
 		baseURL = resolvedURL
 		targets = append(targets, &waitTarget{arg: arg, pid: pid, refForAPI: ref.RefForAPI})
 	}
-	client, err := httpClientFor(ctx, baseURL)
+	client, err := cli.HTTPClientFor(ctx, baseURL)
 	if err != nil {
 		return err
 	}
@@ -315,22 +308,22 @@ func runWait(cmd *cobra.Command, args []string, opts waitOptions) error {
 	if mode == waitReply {
 		recipient := os.Getenv("KATA_INBOX_USER")
 		if recipient == "" {
-			actor, _ := resolveActor(ctx, flags.As, nil)
-			var instance instanceStatusForCLI
-			if err := getInstanceStatus(ctx, client, baseURL, &instance); err != nil {
+			actor, _ := cli.ResolveActor(ctx, cli.Flags.As, nil)
+			var instance cli.InstanceStatusForCLI
+			if err := cli.GetInstanceStatus(ctx, client, baseURL, &instance); err != nil {
 				return waitSetupError(ctx, cmd, run, opts.timeout, pendingRefs(targets), err)
 			}
-			if flags.As == "" && instance.Auth.Actor != "" {
+			if cli.Flags.As == "" && instance.Auth.Actor != "" {
 				actor = instance.Auth.Actor
 			}
-			tm, err := resolveTeammate(cmd)
+			tm, err := cli.ResolveTeammate(cmd)
 			if err != nil {
 				return err
 			}
 			// Delivery keys slots by the normalized identity; watch that slot.
 			recipient = notification.RecipientOf(notification.Identity{Actor: actor, Teammate: tm})
 		}
-		recipient, err = normalizeNotificationRecipient(recipient)
+		recipient, err = cli.NormalizeNotificationRecipient(recipient)
 		if err != nil {
 			return err
 		}
@@ -363,8 +356,8 @@ func runWait(cmd *cobra.Command, args []string, opts waitOptions) error {
 					firstFetchErr = ferr
 				}
 				ref := t.arg
-				if reporter.mode != outputJSON {
-					ref = agentValue(ref)
+				if reporter.mode != cli.OutputJSON {
+					ref = cli.AgentValue(ref)
 				}
 				badRefs = append(badRefs, ref)
 			} else {
@@ -391,16 +384,16 @@ func runWait(cmd *cobra.Command, args []string, opts waitOptions) error {
 	// yet satisfied.
 	if len(badRefs) > 0 && (run.join == joinAll || !waitComplete(targets, run.join)) {
 		if len(badRefs) == 1 {
-			if cli, ok := errors.AsType[*cliError](firstFetchErr); ok && len(targets) > 1 {
+			if cli, ok := errors.AsType[*cli.Error](firstFetchErr); ok && len(targets) > 1 {
 				// All output modes read the daemon error's Message directly.
 				cli.Message = badRefs[0] + ": " + cli.Message
 			}
 			return firstFetchErr
 		}
-		return &cliError{
+		return &cli.Error{
 			Message:  "cannot resolve refs: " + strings.Join(badRefs, ", "),
-			Kind:     kindNotFound,
-			ExitCode: ExitNotFound,
+			Kind:     cli.KindNotFound,
+			ExitCode: cli.ExitNotFound,
 		}
 	}
 
@@ -410,7 +403,7 @@ func runWait(cmd *cobra.Command, args []string, opts waitOptions) error {
 
 	timedOut := !waitComplete(targets, run.join)
 
-	if reporter.mode == outputJSON {
+	if reporter.mode == cli.OutputJSON {
 		// pending is documented as timeout-only: on a successful join (notably
 		// --any, where later refs are intentionally never satisfied) it must be
 		// empty so the result does not read as incomplete.
@@ -435,36 +428,36 @@ func runWait(cmd *cobra.Command, args []string, opts waitOptions) error {
 }
 
 func emitWaitJSON(cmd *cobra.Command, out waitJSONOutput) error {
-	if currentOutputMode() != outputJSON {
+	if cli.CurrentOutputMode() != cli.OutputJSON {
 		return nil
 	}
 	var buf bytes.Buffer
-	if err := emitJSON(&buf, out); err != nil {
+	if err := cli.EmitJSON(&buf, out); err != nil {
 		return err
 	}
 	_, err := fmt.Fprint(cmd.OutOrStdout(), buf.String())
 	return err
 }
 
-func waitTimeoutError(timeout time.Duration, pending []string) *cliError {
+func waitTimeoutError(timeout time.Duration, pending []string) *cli.Error {
 	msg := fmt.Sprintf("wait timed out after %s", timeout)
 	if len(pending) > 0 {
 		msg += "; pending: " + strings.Join(pending, ", ")
 	}
-	return &cliError{
+	return &cli.Error{
 		Message:  msg,
-		Kind:     kindTimeout,
+		Kind:     cli.KindTimeout,
 		ExitCode: ExitWaitTimeout,
 	}
 }
 
-func waitCanceledError() *cliError {
-	return &cliError{
+func waitCanceledError() *cli.Error {
+	return &cli.Error{
 		Message:  "interrupted by caller",
-		Kind:     kindCanceled,
-		Code:     string(kindCanceled),
+		Kind:     cli.KindCanceled,
+		Code:     string(cli.KindCanceled),
 		ExitCode: ExitWaitCanceled,
-		cause:    context.Canceled,
+		Cause:    context.Canceled,
 	}
 }
 
@@ -573,11 +566,11 @@ func waitPollLoop(
 				}
 				t.fails++
 				if t.fails >= wait.MaxConsecutiveFailures {
-					return &cliError{
+					return &cli.Error{
 						Message: fmt.Sprintf("wait: %s: %d consecutive failures fetching issue state: %v",
 							t.arg, t.fails, err),
-						Kind:     kindInternal,
-						ExitCode: ExitInternal,
+						Kind:     cli.KindInternal,
+						ExitCode: cli.ExitInternal,
 					}
 				}
 				continue
@@ -623,7 +616,7 @@ func evalTarget(run waitRun, t *waitTarget, st issueState, msg string) bool {
 }
 
 // waitFetchState GETs one issue and reduces it to the evaluator's inputs plus
-// the attention message. A 4xx/5xx status becomes a *cliError (so a bad ref
+// the attention message. A 4xx/5xx status becomes a *Error (so a bad ref
 // keeps the daemon's exit code); transport errors propagate for retry.
 func waitFetchState(ctx context.Context, client *http.Client, baseURL string, t *waitTarget) (issueState, string, error) {
 	apiClient, err := kataclient.NewWithHTTPClient(baseURL, client)
@@ -632,55 +625,42 @@ func waitFetchState(ctx context.Context, client *http.Client, baseURL string, t 
 	}
 	response, callErr := apiClient.ShowIssueWithResponse(ctx, &generated.ShowIssueRequestOptions{PathParams: &generated.ShowIssuePath{ProjectID: t.pid, Ref: t.refForAPI}})
 	if response == nil {
-		return issueState{}, "", externalCLITransportError(response, callErr)
+		return issueState{}, "", cli.ExternalCLITransportError(response, callErr)
 	}
-	if err := externalCLIResponseError(response.StatusCode, response.Body, callErr); err != nil {
+	if err := cli.ExternalCLIResponseError(response.StatusCode, response.Body, callErr); err != nil {
 		return issueState{}, "", err
 	}
 	bs := response.Body
-	var out metaShowResponse
+	var out cli.MetaShowResponse
 	if err := json.Unmarshal(bs, &out); err != nil {
 		return issueState{}, "", err
 	}
 	st := issueState{
 		status:    out.Issue.Status,
-		attention: decodeJSONString(out.Issue.Metadata[attentionKey]),
+		attention: cli.DecodeJSONString(out.Issue.Metadata[cli.AttentionKey]),
 		reply:     out.Issue.Metadata[t.replyKey],
 	}
-	return st, decodeJSONString(out.Issue.Metadata[attentionMsgKey]), nil
+	return st, cli.DecodeJSONString(out.Issue.Metadata[cli.AttentionMsgKey]), nil
 }
 
 // classifyFetchErr reports whether a waitFetchState error is permanent — a
 // daemon status error the ref will keep returning — versus transient. A
-// permanent error is a *cliError from apiErrFromBody carrying a 4xx-derived
+// permanent error is a *Error from APIErrFromBody carrying a 4xx-derived
 // exit code (not-found, validation, conflict, confirm): the ref is gone or
 // malformed and retrying cannot help. Everything else is transient and worth
 // retrying under the poll loop's consecutive-failure tolerance:
-//   - transport failures (no *cliError at all — connection refused, timeout,
+//   - transport failures (no *Error at all — connection refused, timeout,
 //     a daemon restart mid-wait),
-//   - daemon 5xx, which apiErrFromBody maps to ExitInternal.
+//   - daemon 5xx, which APIErrFromBody maps to ExitInternal.
 //
 // The 5xx→transient choice means a momentary daemon internal error is retried
 // rather than aborting the whole wait, matching the poll loop's blip
 // tolerance; a persistent 5xx still surfaces once the retry budget is spent.
 func classifyFetchErr(err error) (permanent bool) {
-	if ce, ok := errors.AsType[*cliError](err); ok {
-		return ce.ExitCode != ExitInternal
+	if ce, ok := errors.AsType[*cli.Error](err); ok {
+		return ce.ExitCode != cli.ExitInternal
 	}
 	return false
-}
-
-// decodeJSONString unwraps a JSON string metadata value, returning "" for
-// absent, null, or non-string values (attention values are opaque strings).
-func decodeJSONString(raw jsontext.Value) string {
-	if len(raw) == 0 {
-		return ""
-	}
-	var s string
-	if err := json.Unmarshal(raw, &s); err != nil {
-		return ""
-	}
-	return s
 }
 
 // waitComplete reports whether the join condition is met: every target for
@@ -765,15 +745,15 @@ func firstAbandonErr(targets []*waitTarget) error {
 // modes. The JSON mode collects a single object at the end instead, so report
 // is a no-op there.
 type waitReporter struct {
-	mode outputMode
+	mode cli.OutputMode
 	w    io.Writer
 }
 
 func (r *waitReporter) report(t *waitTarget) error {
 	switch r.mode {
-	case outputJSON:
+	case cli.OutputJSON:
 		return nil
-	case outputAgent:
+	case cli.OutputAgent:
 		return r.reportAgent(t)
 	default:
 		return r.reportHuman(t)
@@ -789,18 +769,18 @@ func (r *waitReporter) reportAbandoned(t *waitTarget) error {
 		msg = t.abandonErr.Error()
 	}
 	switch r.mode {
-	case outputJSON:
+	case cli.OutputJSON:
 		return nil
-	case outputAgent:
+	case cli.OutputAgent:
 		// An abandoned ref is not a command failure: in --any the wait can
 		// still succeed on another ref. The agent contract reserves ERR (on
 		// stderr, nonzero exit) for final command failure, so stream this as a
 		// non-error OK row keyed by reason=abandoned. A genuine all-abandoned
 		// failure is surfaced separately by the top-level error handler.
 		var b strings.Builder
-		fmt.Fprintf(&b, "OK wait %s reason=abandoned", agentValue(t.arg))
+		fmt.Fprintf(&b, "OK wait %s reason=abandoned", cli.AgentValue(t.arg))
 		if msg != "" {
-			fmt.Fprintf(&b, " message=%s", agentValue(msg))
+			fmt.Fprintf(&b, " message=%s", cli.AgentValue(msg))
 		}
 		_, err := fmt.Fprintln(r.w, b.String())
 		return err
@@ -830,12 +810,12 @@ func (r *waitReporter) reportHuman(t *waitTarget) error {
 
 func (r *waitReporter) reportAgent(t *waitTarget) error {
 	var b strings.Builder
-	fmt.Fprintf(&b, "OK wait %s reason=%s", agentValue(t.arg), t.result.Reason)
+	fmt.Fprintf(&b, "OK wait %s reason=%s", cli.AgentValue(t.arg), t.result.Reason)
 	if t.result.Attention != "" {
-		fmt.Fprintf(&b, " attention=%s", agentValue(t.result.Attention))
+		fmt.Fprintf(&b, " attention=%s", cli.AgentValue(t.result.Attention))
 	}
 	if t.result.AttentionMsg != "" {
-		fmt.Fprintf(&b, " message=%s", agentValue(t.result.AttentionMsg))
+		fmt.Fprintf(&b, " message=%s", cli.AgentValue(t.result.AttentionMsg))
 	}
 	_, err := fmt.Fprintln(r.w, b.String())
 	return err

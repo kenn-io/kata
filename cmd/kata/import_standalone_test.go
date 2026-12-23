@@ -8,6 +8,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"go.kenn.io/kata/internal/cli"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/storeopen"
 	"go.kenn.io/kata/internal/jsonl"
@@ -70,7 +72,7 @@ func TestImportAsStandaloneDetachesCopyOnSQLiteAndPostgres(t *testing.T) {
 						assert.Error(t, federationErr)
 						assert.Empty(t, bindings)
 						_, err = runCmdOutput(t, nil, "import", "--as-standalone", "--input", input, "--target", target)
-						ce := requireCLIError(t, err, ExitValidation)
+						ce := requireCLIError(t, err, cli.ExitValidation)
 						assert.Contains(t, ce.Message, "choose another --target")
 						assert.NotContains(t, ce.Message, "--force")
 					} else {
@@ -98,7 +100,7 @@ func TestImportAsStandaloneRejectsReplacementAndMerge(t *testing.T) {
 		t.Run(incompatible, func(t *testing.T) {
 			_, err := runCmdOutput(t, nil, "import", "--as-standalone", incompatible,
 				"--input", "source.jsonl", "--target", "copy.db")
-			ce := requireCLIError(t, err, ExitValidation)
+			ce := requireCLIError(t, err, cli.ExitValidation)
 			assert.Contains(t, ce.Message, "--as-standalone cannot be combined with "+incompatible)
 		})
 	}

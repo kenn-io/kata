@@ -1,5 +1,9 @@
 package main
 
+import (
+	"go.kenn.io/kata/internal/cli"
+)
+
 // treeRows reorders rows into parent/child tree order for human `kata
 // list` output, setting each row's TreePrefix to bd-style box-drawing
 // connectors ("├─ " / "└─ ", with "│  " / "   " continuation rails for
@@ -15,13 +19,13 @@ package main
 // top level rather than dropped. Parent chains nest recursively; a
 // visited guard keeps a (never expected) parent cycle from looping or
 // dropping rows — cycle members degrade to flat top-level rows.
-func treeRows(rows []issueRow, keys, parents []string) []issueRow {
+func treeRows(rows []cli.IssueRow, keys, parents []string) []cli.IssueRow {
 	index := make(map[string]int, len(rows))
 	for i := range rows {
 		index[keys[i]] = i
 	}
 	childrenOf := make(map[string][]int)
-	out := make([]issueRow, 0, len(rows))
+	out := make([]cli.IssueRow, 0, len(rows))
 	visited := make([]bool, len(rows))
 
 	var emit func(i int, prefix string, rail string)

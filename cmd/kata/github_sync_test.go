@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/kata/internal/cli"
 	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/githubsync"
@@ -96,7 +97,7 @@ func TestGitHubSyncEnableRejectsMissingAndAmbiguousInferredRepo(t *testing.T) {
 
 		_, stderr, err := runCLIWithErr(t, f.env, f.dir, "sync", "github", "enable")
 
-		ce := requireCLIError(t, err, ExitValidation)
+		ce := requireCLIError(t, err, cli.ExitValidation)
 		assert.Contains(t, ce.Message, "could not infer GitHub repository")
 		assert.Contains(t, stderr, "could not infer GitHub repository")
 	})
@@ -111,7 +112,7 @@ func TestGitHubSyncEnableRejectsMissingAndAmbiguousInferredRepo(t *testing.T) {
 
 		_, stderr, err := runCLIWithErr(t, f.env, f.dir, "sync", "github", "enable")
 
-		ce := requireCLIError(t, err, ExitValidation)
+		ce := requireCLIError(t, err, cli.ExitValidation)
 		assert.Contains(t, ce.Message, "ambiguous GitHub repository")
 		assert.Contains(t, stderr, "ambiguous GitHub repository")
 	})
@@ -314,7 +315,7 @@ func TestGitHubSyncSinceEnableAndValidation(t *testing.T) {
 	require.NoError(t, err)
 	assert.Contains(t, string(binding.Config), `"since":"2026-01-01T00:00:00Z"`)
 	_, _, err = runCLIWithErr(t, f.env, f.dir, "sync", "github", "enable", "--repo", "example-owner/example-repo", "--since", "bad")
-	_ = requireCLIError(t, err, ExitValidation)
+	_ = requireCLIError(t, err, cli.ExitValidation)
 	assert.Len(t, f.fetcher.calls, 1, "invalid cutoff must reject before repository lookup")
 	runCLI(t, f.env, f.dir, "sync", "github", "enable", "--repo", "example-owner/example-repo", "--interval", "10m")
 	binding, err = f.env.DB.IssueSyncBindingByProject(t.Context(), f.projectID)

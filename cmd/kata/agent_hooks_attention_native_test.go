@@ -16,6 +16,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/kata/internal/cli"
 	"go.kenn.io/kata/internal/cli/clitest"
 )
 
@@ -34,25 +35,25 @@ func TestE2E_NativeAttentionExplicitIdentity(t *testing.T) {
 		require.Empty(t, stderr)
 	}
 	invoke("start", "old-session")
-	got, _ := attnMetaValue(t, env, pid, ref, attentionKey)
+	got, _ := attnMetaValue(t, env, pid, ref, cli.AttentionKey)
 	require.Equal(t, "ok", got)
 	// Same-launch duplicate must preserve an explicit handoff.
-	runCLI(t, env, dir, "meta", "set", ref, attentionKey, "stuck")
+	runCLI(t, env, dir, "meta", "set", ref, cli.AttentionKey, "stuck")
 	invoke("start", "old-session")
-	got, _ = attnMetaValue(t, env, pid, ref, attentionKey)
+	got, _ = attnMetaValue(t, env, pid, ref, cli.AttentionKey)
 	require.Equal(t, "stuck", got)
 	// Native replacement establishes a new owner; detached old end is fenced.
 	invoke("start", "new-session")
 	invoke("end", "old-session")
-	got, _ = attnMetaValue(t, env, pid, ref, attentionKey)
+	got, _ = attnMetaValue(t, env, pid, ref, cli.AttentionKey)
 	require.Equal(t, "ok", got)
 	invoke("end", "new-session")
-	got, _ = attnMetaValue(t, env, pid, ref, attentionKey)
+	got, _ = attnMetaValue(t, env, pid, ref, cli.AttentionKey)
 	require.Equal(t, "needs-human", got)
 	// Resuming a native ID in a new launch establishes the next baseline.
 	t.Setenv("KATA_SESSION_ID", "next-launch")
 	invoke("start", "new-session")
-	got, _ = attnMetaValue(t, env, pid, ref, attentionKey)
+	got, _ = attnMetaValue(t, env, pid, ref, cli.AttentionKey)
 	require.Equal(t, "ok", got)
 }
 
@@ -123,7 +124,7 @@ func TestNativeAttentionReportsTransientMetadataWriteFailure(t *testing.T) {
 					require.Equal(t, http.MethodGet, r.Method)
 					require.NoError(t, json.NewEncoder(w).Encode(map[string]any{"issue": map[string]any{
 						"short_id": "abc4", "status": "open", "revision": int64(17),
-						"metadata": map[string]string{attentionKey: attnValueOK, attentionSessionKey: storedOwner},
+						"metadata": map[string]string{cli.AttentionKey: attnValueOK, attentionSessionKey: storedOwner},
 					}}))
 				case "/api/v1/projects/42/issues/abc4/metadata":
 					require.Equal(t, http.MethodPost, r.Method)
@@ -155,7 +156,7 @@ func executeNativeAttentionPayloadForTest(t *testing.T, baseURL, payload string,
 	t.Helper()
 	resetFlags(t)
 	cmd := clitest.NewRootCmd()
-	flags.Project = "example-project"
+	cli.Flags.Project = "example-project"
 	cmd.SetContext(contextWithBaseURL(t.Context(), baseURL))
 	var output bytes.Buffer
 	cmd.SetIn(strings.NewReader(payload))
@@ -164,7 +165,7 @@ func executeNativeAttentionPayloadForTest(t *testing.T, baseURL, payload string,
 	cmd.SetArgs(args)
 	err := cmd.Execute()
 	if err != nil {
-		emitRootError(&output, cmd, args, err, runEEntered)
+		cli.EmitRootError(&output, cmd, args, err, cli.RunEEntered)
 	}
 	return output.String(), err
 }
@@ -260,7 +261,7 @@ func TestNativeAttentionEndConflictRechecksSessionOwner(t *testing.T) {
 	}, conditionalResults: []attnWriteResult{attnWriteConflict}}
 	require.NoError(t, attnEndSession(d, "abc4", "old-owner"))
 	require.Len(t, d.conditionalWrites, 1)
-	require.Equal(t, map[string]any{attentionSessionKey: "ended:old-owner", attentionKey: "needs-human", attentionMsgKey: "session ended without hand-off"}, d.conditionalWrites[0].patch)
+	require.Equal(t, map[string]any{attentionSessionKey: "ended:old-owner", cli.AttentionKey: "needs-human", cli.AttentionMsgKey: "session ended without hand-off"}, d.conditionalWrites[0].patch)
 }
 
 func TestNativeAttentionSessionHelpersReportTransientFailures(t *testing.T) {
@@ -327,16 +328,16 @@ func TestNativeAttentionExplicitHostResumeWithoutLauncherOverride(t *testing.T) 
 	}
 	invoke("start", os.Getpid())
 	invoke("end", os.Getpid())
-	got, _ := attnMetaValue(t, env, pid, ref, attentionKey)
+	got, _ := attnMetaValue(t, env, pid, ref, cli.AttentionKey)
 	require.Equal(t, "needs-human", got)
 	// Use the still-live parent as a distinct launch identity; creation time is
 	// resolved from the actual OS, with no optional launcher token.
 	invoke("start", os.Getppid())
-	got, _ = attnMetaValue(t, env, pid, ref, attentionKey)
+	got, _ = attnMetaValue(t, env, pid, ref, cli.AttentionKey)
 	require.Equal(t, "ok", got)
 	// A detached end from the previous host cannot end the resumed host.
 	invoke("end", os.Getpid())
-	got, _ = attnMetaValue(t, env, pid, ref, attentionKey)
+	got, _ = attnMetaValue(t, env, pid, ref, cli.AttentionKey)
 	require.Equal(t, "ok", got)
 }
 
@@ -357,13 +358,13 @@ func TestE2E_NativeAttentionRejectsWrongEventAndSubagent(t *testing.T) {
 		resetFlags(t)
 		_, _, err = executeAttentionAtDaemon(t, env, strings.NewReader(payload), "agent-hook", "attention-native", "grok", "end", "--workspace", dir)
 		require.NoError(t, err)
-		got, _ := attnMetaValue(t, env, pid, ref, attentionKey)
+		got, _ := attnMetaValue(t, env, pid, ref, cli.AttentionKey)
 		require.Equal(t, "ok", got, payload)
 	}
 	resetFlags(t)
 	_, _, err = executeAttentionAtDaemon(t, env, strings.NewReader(`{"sessionId":"parent-session","hookEventName":"SessionEnd"}`), "agent-hook", "attention-native", "grok", "end", "--workspace", dir)
 	require.NoError(t, err)
-	got, _ := attnMetaValue(t, env, pid, ref, attentionKey)
+	got, _ := attnMetaValue(t, env, pid, ref, cli.AttentionKey)
 	require.Equal(t, "needs-human", got)
 }
 
@@ -426,22 +427,22 @@ func TestE2E_NativeAttentionAntigravitySubagentPreservesHandoff(t *testing.T) {
 	}
 
 	invoke("root-conversation")
-	got, _ := attnMetaValue(t, env, pid, ref, attentionKey)
+	got, _ := attnMetaValue(t, env, pid, ref, cli.AttentionKey)
 	require.Equal(t, "ok", got)
 
-	runCLI(t, env, dir, "meta", "set", ref, attentionKey, "stuck")
+	runCLI(t, env, dir, "meta", "set", ref, cli.AttentionKey, "stuck")
 	beforeChild := attentionSnapshot(t, env, pid, ref)
 
 	// Subagents fire SessionStart with a new conversationId and no parent id
 	// inside the same host launch. They must not clobber an explicit handoff.
 	invoke("child-subagent-conversation")
 	afterChild := attentionSnapshot(t, env, pid, ref)
-	require.Equal(t, `"stuck"`, string(afterChild.Issue.Metadata[attentionKey]))
+	require.Equal(t, `"stuck"`, string(afterChild.Issue.Metadata[cli.AttentionKey]))
 	require.Equal(t, beforeChild.Issue.Revision, afterChild.Issue.Revision)
 
 	// A new launch establishes a fresh baseline.
 	t.Setenv("KATA_SESSION_ID", "antigravity-launch-2")
 	invoke("next-launch-conversation")
-	got, _ = attnMetaValue(t, env, pid, ref, attentionKey)
+	got, _ = attnMetaValue(t, env, pid, ref, cli.AttentionKey)
 	require.Equal(t, "ok", got)
 }

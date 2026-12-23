@@ -8,6 +8,8 @@ import (
 	"strings"
 
 	"github.com/spf13/cobra"
+
+	"go.kenn.io/kata/internal/cli"
 	"go.kenn.io/kata/internal/textsafe"
 	kataclient "go.kenn.io/kata/pkg/client"
 	"go.kenn.io/kata/pkg/client/generated"
@@ -22,10 +24,10 @@ func projectsMetaCmd() *cobra.Command {
 		Short: "set one project metadata key",
 		Args:  cobra.ExactArgs(3),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			if err := validateMetaIfMatchFlag(cmd, setIfMatch); err != nil {
+			if err := cli.ValidateMetaIfMatchFlag(cmd, setIfMatch); err != nil {
 				return err
 			}
-			value, err := parseMetaValue(args[2], jsonValue,
+			value, err := cli.ParseMetaValue(args[2], jsonValue,
 				"null is not allowed with --json-value; use kata projects meta unset to clear a key")
 			if err != nil {
 				return err
@@ -40,7 +42,7 @@ func projectsMetaCmd() *cobra.Command {
 		Short: "remove one project metadata key",
 		Args:  cobra.ExactArgs(2),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			if err := validateMetaIfMatchFlag(cmd, unsetIfMatch); err != nil {
+			if err := cli.ValidateMetaIfMatchFlag(cmd, unsetIfMatch); err != nil {
 				return err
 			}
 			return runProjectMeta(cmd, args[0], args[1], jsontext.Value("null"), unsetIfMatch)
@@ -71,17 +73,17 @@ type projectMetaOutput struct {
 // A nil patch is a read; a raw JSON null is an explicit deletion.
 func runProjectMeta(cmd *cobra.Command, selector, key string, patch jsontext.Value, ifMatch string) error {
 	if strings.TrimSpace(key) == "" {
-		return &cliError{Message: "project metadata key must be non-empty", Kind: kindValidation, ExitCode: ExitValidation}
+		return &cli.Error{Message: "project metadata key must be non-empty", Kind: cli.KindValidation, ExitCode: cli.ExitValidation}
 	}
-	a, err := dialDaemon(cmd.Context())
+	a, err := cli.DialDaemon(cmd.Context())
 	if err != nil {
 		return err
 	}
-	project, err := resolveProjectSelectorOrID(a, selector)
+	project, err := cli.ResolveProjectSelectorOrID(a, selector)
 	if err != nil {
 		return err
 	}
-	apiClient, err := kataclient.NewWithHTTPClient(a.baseURL, a.client)
+	apiClient, err := kataclient.NewWithHTTPClient(a.BaseURL, a.Client)
 	if err != nil {
 		return err
 	}
@@ -95,40 +97,40 @@ func runProjectMeta(cmd *cobra.Command, selector, key string, patch jsontext.Val
 				} `json:"scope"`
 			} `json:"auth"`
 		}
-		if err := getInstanceStatus(a.ctx, a.client, a.baseURL, &instance); err != nil {
+		if err := cli.GetInstanceStatus(a.Ctx, a.Client, a.BaseURL, &instance); err != nil {
 			return err
 		}
 		if instance.Auth.Scope != nil {
-			return &cliError{Message: "cannot read project metadata with a scoped credential", Kind: kindInternal, ExitCode: ExitInternal}
+			return &cli.Error{Message: "cannot read project metadata with a scoped credential", Kind: cli.KindInternal, ExitCode: cli.ExitInternal}
 		}
-		response, callErr := apiClient.ShowProjectWithResponse(a.ctx, &generated.ShowProjectRequestOptions{
+		response, callErr := apiClient.ShowProjectWithResponse(a.Ctx, &generated.ShowProjectRequestOptions{
 			PathParams: &generated.ShowProjectPath{ProjectID: project.ID},
 		})
 		if response == nil {
-			return externalCLITransportError(response, callErr)
+			return cli.ExternalCLITransportError(response, callErr)
 		}
-		if err := externalCLIResponseError(response.StatusCode, response.Body, callErr); err != nil {
+		if err := cli.ExternalCLIResponseError(response.StatusCode, response.Body, callErr); err != nil {
 			return err
 		}
 		body = response.Body
 	} else {
-		actor, _ := resolveActor(a.ctx, flags.As, nil)
+		actor, _ := cli.ResolveActor(a.Ctx, cli.Flags.As, nil)
 		options := &generated.PatchProjectMetadataRequestOptions{
 			PathParams: &generated.PatchProjectMetadataPath{ProjectID: project.ID},
 			Body:       &generated.PatchProjectMetadataBody{Actor: actor, Patch: map[string]any{key: patch}},
 		}
 		if ifMatch != "" {
-			etag, err := normalizeMetaIfMatch(ifMatch)
+			etag, err := cli.NormalizeMetaIfMatch(ifMatch)
 			if err != nil {
 				return err
 			}
 			options.Header = &generated.PatchProjectMetadataHeaders{IfMatch: &etag}
 		}
-		response, callErr := apiClient.PatchProjectMetadataWithResponse(a.ctx, options)
+		response, callErr := apiClient.PatchProjectMetadataWithResponse(a.Ctx, options)
 		if response == nil {
-			return externalCLITransportError(response, callErr)
+			return cli.ExternalCLITransportError(response, callErr)
 		}
-		if err := externalCLIResponseError(response.StatusCode, response.Body, callErr); err != nil {
+		if err := cli.ExternalCLIResponseError(response.StatusCode, response.Body, callErr); err != nil {
 			return err
 		}
 		body = response.Body
@@ -157,7 +159,7 @@ func runProjectMeta(cmd *cobra.Command, selector, key string, patch jsontext.Val
 		Value:     jsontext.Value("null"),
 	}
 	if found {
-		out.Value = compactRaw(value)
+		out.Value = cli.CompactRaw(value)
 	}
 	if patch != nil {
 		out.Changed = &response.Changed
@@ -167,25 +169,25 @@ func runProjectMeta(cmd *cobra.Command, selector, key string, patch jsontext.Val
 
 func printProjectMeta(cmd *cobra.Command, out projectMetaOutput, found bool) error {
 	w := cmd.OutOrStdout()
-	if currentOutputMode() == outputJSON {
-		return emitJSON(w, out)
+	if cli.CurrentOutputMode() == cli.OutputJSON {
+		return cli.EmitJSON(w, out)
 	}
-	if out.Changed != nil && flags.Quiet {
+	if out.Changed != nil && cli.Flags.Quiet {
 		return nil
 	}
-	if currentOutputMode() == outputAgent {
-		fields := []agentField{
-			agentRowField("id", strconv.FormatInt(out.ProjectID, 10)),
-			agentRowField("project", out.Project),
-			agentRowField("key", out.Key),
-			agentRowField("revision", fmt.Sprintf("rev-%d", out.Revision)),
+	if cli.CurrentOutputMode() == cli.OutputAgent {
+		fields := []cli.AgentField{
+			cli.AgentRowField("id", strconv.FormatInt(out.ProjectID, 10)),
+			cli.AgentRowField("project", out.Project),
+			cli.AgentRowField("key", out.Key),
+			cli.AgentRowField("revision", fmt.Sprintf("rev-%d", out.Revision)),
 		}
 		if out.Changed != nil {
-			fields = append(fields, agentRowField("changed", strconv.FormatBool(*out.Changed)))
+			fields = append(fields, cli.AgentRowField("changed", strconv.FormatBool(*out.Changed)))
 		} else {
-			fields = append(fields, agentRowField("value", string(out.Value)))
+			fields = append(fields, cli.AgentRowField("value", string(out.Value)))
 		}
-		return writeAgentProjectAction(w, "meta-"+cmd.Name(), fields...)
+		return cli.WriteAgentProjectAction(w, "meta-"+cmd.Name(), fields...)
 	}
 	if out.Changed != nil {
 		_, err := fmt.Fprintf(w, "project meta %s #%d %s rev-%d\n",
@@ -195,5 +197,5 @@ func printProjectMeta(cmd *cobra.Command, out projectMetaOutput, found bool) err
 	if !found {
 		return nil
 	}
-	return printMetaTextValue(cmd, out.Value)
+	return cli.PrintMetaTextValue(cmd, out.Value)
 }

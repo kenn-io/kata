@@ -10,6 +10,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"go.kenn.io/kata/internal/cli"
 )
 
 const untrustedWebConfig = "[web]\npublic_origin = \"http://daemon.example\"\n"
@@ -43,7 +45,7 @@ func TestFederationSpokeAuthIgnoresInvalidServerConfig(t *testing.T) {
 			data := fmt.Sprintf("active_daemon = \"spoke\"\n[[daemon]]\nname = \"spoke\"\nurl = %q\ntoken = \"spoke-token\"\n", spoke.URL) + untrustedWebConfig
 			require.NoError(t, os.WriteFile(filepath.Join(home, "config.toml"), []byte(data), 0600))
 			if named {
-				flags.Daemon = "spoke"
+				cli.Flags.Daemon = "spoke"
 			}
 			hc, err := federationSpokeHTTPClient(t.Context(), spoke.URL)
 			require.NoError(t, err)

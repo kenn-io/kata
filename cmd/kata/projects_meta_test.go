@@ -11,6 +11,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"go.kenn.io/kata/internal/cli"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/testenv"
 )
@@ -31,7 +33,7 @@ func TestProjectsMetaScopedRead(t *testing.T) {
 	require.NoError(t, err)
 	t.Setenv("KATA_AUTH_TOKEN", "scoped-reader-token")
 	_, writeErr := runCmdOutput(t, env, "projects", "meta", "unset", project.Name, "group")
-	write := requireCLIError(t, writeErr, ExitInternal)
+	write := requireCLIError(t, writeErr, cli.ExitInternal)
 	out, err := runCmdOutput(t, env, "projects", "meta", "get", project.Name, "group", "--json")
 	read := requireCLIError(t, err, write.ExitCode)
 	assert.Equal(t, write.Kind, read.Kind)
@@ -64,10 +66,10 @@ func TestProjectsMetaIfMatch(t *testing.T) {
 	require.NoError(t, err)
 	ref := itoa(project.ID)
 	_, err = runCmdOutput(t, env, "projects", "meta", "set", ref, "key", "value", "--if-match", "rev-99")
-	_ = requireCLIError(t, err, ExitConfirm)
+	_ = requireCLIError(t, err, cli.ExitConfirm)
 	requireCmdOutput(t, env, "projects", "meta", "set", ref, "key", "value", "--if-match", "1")
 	_, err = runCmdOutput(t, env, "projects", "meta", "unset", ref, "key", "--if-match", "1")
-	_ = requireCLIError(t, err, ExitConfirm)
+	_ = requireCLIError(t, err, cli.ExitConfirm)
 	assert.Equal(t, "value\n", requireCmdOutput(t, env, "projects", "meta", "get", ref, "key"))
 	requireCmdOutput(t, env, "projects", "meta", "unset", ref, "key", "--if-match", "rev-2")
 	_, err = runCmdOutput(t, env, "projects", "meta", "set", ref, "key", "value", "--if-match", "")
@@ -123,8 +125,8 @@ func TestProjectsMetaRoundTrip(t *testing.T) {
 	assert.Equal(t, `"true"`, string(decode(requireCmdOutput(t, env, "projects", "meta", "get", project.Name, label, "--json")).Value))
 
 	_, err = runCmdOutput(t, env, "projects", "meta", "get", "absent-project", label)
-	ce := requireCLIError(t, err, ExitNotFound)
-	assert.Equal(t, kindNotFound, ce.Kind)
+	ce := requireCLIError(t, err, cli.ExitNotFound)
+	assert.Equal(t, cli.KindNotFound, ce.Kind)
 }
 
 func TestProjectsMetaRejectsInvalidValueBeforeDaemon(t *testing.T) {
@@ -145,7 +147,7 @@ func TestProjectsMetaRejectsInvalidValueBeforeDaemon(t *testing.T) {
 	} {
 		_, _, err := executeRootCapture(t, contextWithBaseURL(t.Context(), srv.URL),
 			"projects", "meta", "set", "example-project", tc.key, tc.value, "--json-value")
-		assert.Contains(t, requireCLIError(t, err, ExitValidation).Message, tc.want)
+		assert.Contains(t, requireCLIError(t, err, cli.ExitValidation).Message, tc.want)
 	}
 	assert.Zero(t, calls.Load())
 }
@@ -180,7 +182,7 @@ func TestProjectsMetaMutationUsesTypedRouteWithoutPreRead(t *testing.T) {
 
 	_, _, err := executeRootCapture(t, contextWithBaseURL(t.Context(), srv.URL),
 		"--as", "test-actor", "projects", "meta", "set", "example-project", "fixture.flag", "true", "--json-value")
-	var cliErr *cliError
+	var cliErr *cli.Error
 	require.ErrorAs(t, err, &cliErr)
 	assert.Equal(t, http.StatusForbidden, cliErr.HTTPStatus)
 	assert.Equal(t, "forbidden", cliErr.Code)
@@ -214,10 +216,10 @@ func TestProjectsMetaPreservesTransportError(t *testing.T) {
 
 			stdout, _, err := executeRootCapture(t, contextWithBaseURL(t.Context(), srv.URL),
 				"--as", "test-actor", "projects", "meta", tc.action, "example-project", "fixture.flag")
-			var transportErr *daemonTransportError
+			var transportErr *cli.DaemonTransportError
 			require.ErrorAs(t, err, &transportErr)
-			assert.Equal(t, "body", transportErr.phase)
-			assert.Equal(t, tc.action == "unset", transportErr.mutationOutcomeUnknown())
+			assert.Equal(t, "body", transportErr.Phase)
+			assert.Equal(t, tc.action == "unset", transportErr.MutationOutcomeUnknown())
 			assert.Empty(t, stdout)
 		})
 	}

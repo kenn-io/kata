@@ -6,7 +6,9 @@ import (
 	"strings"
 
 	"github.com/spf13/cobra"
+
 	"go.kenn.io/kata/internal/api"
+	"go.kenn.io/kata/internal/cli"
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/textsafe"
 	kataclient "go.kenn.io/kata/pkg/client"
@@ -30,7 +32,7 @@ func federationRootKeyRepinCmd() *cobra.Command {
 			"can no longer sync the project. With it, the replacement is a signed rotation that downstream relays accept.",
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			project := strings.TrimSpace(flags.Project)
+			project := strings.TrimSpace(cli.Flags.Project)
 			if project == "" {
 				return federationRebindSelectorError("root-key repin requires --project")
 			}
@@ -45,22 +47,22 @@ func federationRootKeyRepinCmd() *cobra.Command {
 				// The path names a file on the daemon host; the daemon validates it.
 				body.PreviousKeyFile = &previousKeyFile
 			}
-			a, err := dialDaemon(cmd.Context())
+			a, err := cli.DialDaemon(cmd.Context())
 			if err != nil {
 				return err
 			}
-			apiClient, err := kataclient.NewWithHTTPClient(a.baseURL, a.client)
+			apiClient, err := kataclient.NewWithHTTPClient(a.BaseURL, a.Client)
 			if err != nil {
 				return err
 			}
-			response, callErr := apiClient.RepinFederationRootKeyWithResponse(a.ctx, &generated.RepinFederationRootKeyRequestOptions{PathParams: &generated.RepinFederationRootKeyPath{ProjectName: project}, Body: body})
-			if err := externalCLITransportError(response, callErr); err != nil {
+			response, callErr := apiClient.RepinFederationRootKeyWithResponse(a.Ctx, &generated.RepinFederationRootKeyRequestOptions{PathParams: &generated.RepinFederationRootKeyPath{ProjectName: project}, Body: body})
+			if err := cli.ExternalCLITransportError(response, callErr); err != nil {
 				return err
 			}
-			if err := externalCLIResponseError(response.StatusCode, response.Body, callErr); err != nil {
+			if err := cli.ExternalCLIResponseError(response.StatusCode, response.Body, callErr); err != nil {
 				return err
 			}
-			raw, emitted, err := emitPassthrough(cmd, response.Body)
+			raw, emitted, err := cli.EmitPassthrough(cmd, response.Body)
 			if err != nil || emitted {
 				return err
 			}
@@ -79,8 +81,8 @@ func federationRootKeyRepinCmd() *cobra.Command {
 
 func printRootKeyRepin(cmd *cobra.Command, result api.FederationRootKeyRepinResult) error {
 	out := cmd.OutOrStdout()
-	if currentOutputMode() == outputAgent {
-		return writeAgentOKLine(out, "federation-root-key-repin", agentRowField("project", result.ProjectName), agentRowField("status", result.Status), agentRowField("method", result.Method), agentRowField("key_id", result.KeyID), agentRowField("previous_key_id", result.PreviousKeyID), agentRowField("creates_key_file", fmt.Sprint(result.CreatesKeyFile)), agentRowField("active_relay_enrollments", fmt.Sprint(result.ActiveRelayEnrollments)), agentOptionalRowField("key_file", &result.KeyFile))
+	if cli.CurrentOutputMode() == cli.OutputAgent {
+		return cli.WriteAgentOKLine(out, "federation-root-key-repin", cli.AgentRowField("project", result.ProjectName), cli.AgentRowField("status", result.Status), cli.AgentRowField("method", result.Method), cli.AgentRowField("key_id", result.KeyID), cli.AgentRowField("previous_key_id", result.PreviousKeyID), cli.AgentRowField("creates_key_file", fmt.Sprint(result.CreatesKeyFile)), cli.AgentRowField("active_relay_enrollments", fmt.Sprint(result.ActiveRelayEnrollments)), cli.AgentOptionalRowField("key_file", &result.KeyFile))
 	}
 	if _, err := fmt.Fprintf(out, "root key %s: %s (%s)\n", textsafe.Line(result.ProjectName), textsafe.Line(result.Status), textsafe.Line(result.Method)); err != nil {
 		return err

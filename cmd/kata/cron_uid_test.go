@@ -8,6 +8,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/kata/internal/cli"
 	"go.kenn.io/kata/internal/uid"
 )
 
@@ -31,10 +32,10 @@ func TestCronRequestRetryError(t *testing.T) {
 	const id = "01ARZ3NDEKTSV4RRFFQ69G5FAV"
 	transport := cronRequestRetryError(errors.New("connection reset"), id, 60)
 	require.ErrorContains(t, transport, "--request-uid "+id+" --ttl 60")
-	server := cronRequestRetryError(&cliError{HTTPStatus: 503, Message: "unavailable"}, id, 60)
-	cliErr, ok := errors.AsType[*cliError](server)
+	server := cronRequestRetryError(&cli.Error{HTTPStatus: 503, Message: "unavailable"}, id, 60)
+	cliErr, ok := errors.AsType[*cli.Error](server)
 	require.True(t, ok)
 	require.Contains(t, cliErr.Hint, "--request-uid "+id)
-	conflict := &cliError{HTTPStatus: 409, Message: "paused"}
+	conflict := &cli.Error{HTTPStatus: 409, Message: "paused"}
 	require.Same(t, conflict, cronRequestRetryError(conflict, id, 60))
 }

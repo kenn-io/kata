@@ -7,6 +7,8 @@ import (
 	"time"
 
 	"github.com/spf13/cobra"
+
+	"go.kenn.io/kata/internal/cli"
 	"go.kenn.io/kata/internal/cronread"
 	"go.kenn.io/kata/internal/db"
 	kataclient "go.kenn.io/kata/pkg/client"
@@ -31,7 +33,7 @@ func (o *cronCLIOptions) addFleetFlags(command *cobra.Command) {
 // checkFleetFlags rejects a conflicting scope or an explicitly blank filter
 // before the daemon is dialed, so a blank value never widens the read.
 func (o *cronCLIOptions) checkFleetFlags(cmd *cobra.Command) error {
-	if o.allProjects && strings.TrimSpace(flags.Project) != "" {
+	if o.allProjects && strings.TrimSpace(cli.Flags.Project) != "" {
 		return cronCLIValidation("--all and --project are mutually exclusive")
 	}
 	if o.resource == "job" && o.action == "list" {
@@ -93,9 +95,9 @@ func (o cronCLIOptions) callJobList(ctx context.Context, c *kataclient.Client, p
 		}
 		response, err := c.ListCronJobsWithResponse(ctx, &generated.ListCronJobsRequestOptions{PathParams: &generated.ListCronJobsPath{ProjectID: projectID}, Query: &generated.ListCronJobsQuery{IncludeDeleted: &o.includeDeleted, Status: statuses, Include: include}})
 		if response == nil {
-			return nil, externalCLITransportError(response, err)
+			return nil, cli.ExternalCLITransportError(response, err)
 		}
-		return cronCLIResponse(response.StatusCode, response.Body, err)
+		return cli.CronCLIResponse(response.StatusCode, response.Body, err)
 	}
 	statuses, err := cronread.JobStatuses[generated.ListAllCronJobsQueryStatus](o.jobStatuses)
 	if err != nil {
@@ -103,9 +105,9 @@ func (o cronCLIOptions) callJobList(ctx context.Context, c *kataclient.Client, p
 	}
 	response, err := c.ListAllCronJobsWithResponse(ctx, &generated.ListAllCronJobsRequestOptions{Query: &generated.ListAllCronJobsQuery{IncludeDeleted: &o.includeDeleted, Status: statuses}})
 	if response == nil {
-		return nil, externalCLITransportError(response, err)
+		return nil, cli.ExternalCLITransportError(response, err)
 	}
-	return cronCLIResponse(response.StatusCode, response.Body, err)
+	return cli.CronCLIResponse(response.StatusCode, response.Body, err)
 }
 
 func (o cronCLIOptions) callRunList(ctx context.Context, c *kataclient.Client, projectID int64) ([]byte, error) {
@@ -113,13 +115,13 @@ func (o cronCLIOptions) callRunList(ctx context.Context, c *kataclient.Client, p
 	if o.allProjects {
 		response, callErr := c.ListAllCronRunsWithResponse(ctx, &generated.ListAllCronRunsRequestOptions{Query: cronread.FleetQuery(query, nil)})
 		if response == nil {
-			return nil, externalCLITransportError(response, callErr)
+			return nil, cli.ExternalCLITransportError(response, callErr)
 		}
-		return cronCLIResponse(response.StatusCode, response.Body, callErr)
+		return cli.CronCLIResponse(response.StatusCode, response.Body, callErr)
 	}
 	response, callErr := c.ListCronRunsWithResponse(ctx, &generated.ListCronRunsRequestOptions{PathParams: &generated.ListCronRunsPath{ProjectID: projectID}, Query: query})
 	if response == nil {
-		return nil, externalCLITransportError(response, callErr)
+		return nil, cli.ExternalCLITransportError(response, callErr)
 	}
-	return cronCLIResponse(response.StatusCode, response.Body, callErr)
+	return cli.CronCLIResponse(response.StatusCode, response.Body, callErr)
 }

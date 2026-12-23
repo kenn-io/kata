@@ -13,6 +13,8 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+
+	"go.kenn.io/kata/internal/cli"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/testenv"
 )
@@ -109,9 +111,9 @@ func TestCronAccessCommandConflict(t *testing.T) {
 	cliEnv := *env
 	cliEnv.URL = server.URL
 	_, err = runCmdOutput(t, &cliEnv, "--json", "cron", "access", "set", project.Name, "--define", "teams")
-	var failure *cliError
+	var failure *cli.Error
 	require.True(t, errors.As(err, &failure))
-	require.Equal(t, ExitConflict, failure.ExitCode)
+	require.Equal(t, cli.ExitConflict, failure.ExitCode)
 	require.Equal(t, "revision_conflict", failure.Code)
 	require.Equal(t, 1, writes)
 	current, err := env.DB.CronAccessPolicy(t.Context(), project.UID)
@@ -142,7 +144,7 @@ func TestCronAccessDaemonCompatibility(t *testing.T) {
 	t.Cleanup(server.Close)
 	for _, args := range [][]string{{"access", "show", "spoke-project"}, {"access", "set", "spoke-project", "--define", "any"}} {
 		_, _, err := executeCronCLI(t, server.URL, nil, args...)
-		require.ErrorContains(t, err, apiVersionCronAccess)
+		require.ErrorContains(t, err, cli.APIVersionCronAccess)
 	}
 	require.Zero(t, accessCalls.Load())
 }

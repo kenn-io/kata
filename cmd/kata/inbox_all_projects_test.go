@@ -14,6 +14,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/kata/internal/cli"
 	"go.kenn.io/kata/internal/daemon"
 	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
@@ -106,7 +107,7 @@ func TestAllProjectsInboxRejectsOldDaemonBeforeGlobalList(t *testing.T) {
 
 	_, _, err := executeRootCapture(t, contextWithBaseURL(t.Context(), server.URL),
 		"inbox", "--for", "reviewer", "--all")
-	cli := requireCLIError(t, err, ExitValidation)
+	cli := requireCLIError(t, err, cli.ExitValidation)
 	assert.Equal(t, "daemon_api_too_old", cli.Code)
 	assert.Contains(t, cli.Message, "requires daemon API 0.9.0")
 	assert.Zero(t, globalCalls.Load())
@@ -118,7 +119,7 @@ func TestAllProjectsInboxRejectsExplicitProjectSelection(t *testing.T) {
 		{"--workspace", t.TempDir(), "inbox", "--for", "reviewer", "--all"},
 	} {
 		_, _, err := executeRootCapture(t, t.Context(), args...)
-		cli := requireCLIError(t, err, ExitUsage)
+		cli := requireCLIError(t, err, cli.ExitUsage)
 		assert.Contains(t, cli.Message, "--all")
 	}
 }

@@ -6,7 +6,9 @@ import (
 	"fmt"
 
 	"github.com/spf13/cobra"
+
 	"go.kenn.io/kata/internal/api"
+	"go.kenn.io/kata/internal/cli"
 	kataclient "go.kenn.io/kata/pkg/client"
 	"go.kenn.io/kata/pkg/client/generated"
 )
@@ -98,8 +100,8 @@ func normalizeCLICronDefinition(raw jsontext.Value, job bool) (jsontext.Value, e
 	return json.Marshal(members)
 }
 
-func (o cronCLIOptions) callValidate(a daemonAPI, c *kataclient.Client, projectID int64, raw []byte) ([]byte, error) {
-	if err := requireDaemonAPIVersion(a.ctx, a.client, a.baseURL, apiVersionCronValidate, "cron validation"); err != nil {
+func (o cronCLIOptions) callValidate(a cli.DaemonAPI, c *kataclient.Client, projectID int64, raw []byte) ([]byte, error) {
+	if err := cli.RequireDaemonAPIVersion(a.Ctx, a.Client, a.BaseURL, cli.APIVersionCronValidate, "cron validation"); err != nil {
 		return nil, err
 	}
 	var body generated.CronValidationBody
@@ -108,17 +110,17 @@ func (o cronCLIOptions) callValidate(a daemonAPI, c *kataclient.Client, projectI
 	}
 	if o.resource == "job" {
 		count := int64(o.count)
-		response, err := c.ValidateCronJobWithResponse(a.ctx, &generated.ValidateCronJobRequestOptions{PathParams: &generated.ValidateCronJobPath{ProjectID: projectID}, Query: &generated.ValidateCronJobQuery{Count: &count, From: &o.from}, Body: &body})
+		response, err := c.ValidateCronJobWithResponse(a.Ctx, &generated.ValidateCronJobRequestOptions{PathParams: &generated.ValidateCronJobPath{ProjectID: projectID}, Query: &generated.ValidateCronJobQuery{Count: &count, From: &o.from}, Body: &body})
 		if response == nil {
-			return nil, externalCLITransportError(response, err)
+			return nil, cli.ExternalCLITransportError(response, err)
 		}
-		return cronCLIResponse(response.StatusCode, response.Body, err)
+		return cli.CronCLIResponse(response.StatusCode, response.Body, err)
 	}
-	response, err := c.ValidateCronWorkflowWithResponse(a.ctx, &generated.ValidateCronWorkflowRequestOptions{PathParams: &generated.ValidateCronWorkflowPath{ProjectID: projectID}, Body: &body})
+	response, err := c.ValidateCronWorkflowWithResponse(a.Ctx, &generated.ValidateCronWorkflowRequestOptions{PathParams: &generated.ValidateCronWorkflowPath{ProjectID: projectID}, Body: &body})
 	if response == nil {
-		return nil, externalCLITransportError(response, err)
+		return nil, cli.ExternalCLITransportError(response, err)
 	}
-	return cronCLIResponse(response.StatusCode, response.Body, err)
+	return cli.CronCLIResponse(response.StatusCode, response.Body, err)
 }
 
 func emitCronValidation(cmd *cobra.Command, raw []byte, job, parentIncompatible bool) error {
@@ -144,7 +146,7 @@ func emitCronValidation(cmd *cobra.Command, raw []byte, job, parentIncompatible 
 	if *out.Valid && parentIncompatible {
 		return emitCronParentValidationError(cmd, result)
 	}
-	if err := emitJSON(cmd.OutOrStdout(), jsontext.Value(raw)); err != nil {
+	if err := cli.EmitJSON(cmd.OutOrStdout(), jsontext.Value(raw)); err != nil {
 		return err
 	}
 	if !*out.Valid {
@@ -160,7 +162,7 @@ func emitCronParentValidationError(cmd *cobra.Command, result generated.CronVali
 	if err != nil {
 		return err
 	}
-	if err := emitJSON(cmd.OutOrStdout(), jsontext.Value(raw)); err != nil {
+	if err := cli.EmitJSON(cmd.OutOrStdout(), jsontext.Value(raw)); err != nil {
 		return err
 	}
 	return cronCLIValidation(cronParentIssueRequired)

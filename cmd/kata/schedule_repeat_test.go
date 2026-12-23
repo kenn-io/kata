@@ -19,6 +19,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/kata/internal/cli"
 	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/testenv"
@@ -63,9 +64,9 @@ func isolateCallerZone(t *testing.T) {
 	t.Helper()
 	t.Setenv("TZ", "")
 	require.NoError(t, os.Unsetenv("TZ"))
-	prev := localtimePath
-	localtimePath = filepath.Join(t.TempDir(), "no-localtime")
-	t.Cleanup(func() { localtimePath = prev })
+	prev := cli.LocaltimePath
+	cli.LocaltimePath = filepath.Join(t.TempDir(), "no-localtime")
+	t.Cleanup(func() { cli.LocaltimePath = prev })
 }
 
 func TestScheduleRepeatStartsRecurrenceFromTheIssue(t *testing.T) {
@@ -182,7 +183,7 @@ func TestScheduleRepeatZoneSources(t *testing.T) {
 			setup: func(t *testing.T, _ *testenv.Env, _, _ string) {
 				link := filepath.Join(t.TempDir(), "localtime")
 				require.NoError(t, os.Symlink("/usr/share/zoneinfo/Australia/Sydney", link))
-				localtimePath = link
+				cli.LocaltimePath = link
 			},
 			want: "Australia/Sydney",
 		},
@@ -244,7 +245,7 @@ func TestScheduleRepeatNeverSendsLocal(t *testing.T) {
 	env, dir, pid := setupCLIWorkspace(t)
 	ref := createIssue(t, env, pid, "local zone")
 	_, _, err := runCLIWithErr(t, env, dir, "schedule", ref, "2026-11-02", "--repeat", "FREQ=DAILY", "--timezone", "Local")
-	_ = requireCLIError(t, err, ExitValidation)
+	_ = requireCLIError(t, err, cli.ExitValidation)
 	assert.Empty(t, listRecurrencesViaHTTP(t, env, pid))
 }
 
@@ -347,8 +348,8 @@ func TestScheduleRepeatChangeLosingTheRaceWritesNothingAndReportsTheCurrentRule(
 
 	base := movingProxy(t, env, func() { patchRecurrenceViaHTTP(t, env, pid, rec, "FREQ=MONTHLY") })
 	_, stderr, err := runCLIAgainst(t, base, dir, "schedule", ref, "2026-11-09", "--repeat", "FREQ=DAILY")
-	ce := requireCLIError(t, err, ExitConfirm)
-	assert.Equal(t, kindConfirm, ce.Kind)
+	ce := requireCLIError(t, err, cli.ExitConfirm)
+	assert.Equal(t, cli.KindConfirm, ce.Kind)
 	assert.Contains(t, stderr, "revision conflict")
 	assert.Contains(t, stderr, "FREQ=MONTHLY")
 
@@ -378,13 +379,13 @@ func TestScheduleRepeatStopWhenAlreadyStoppedWritesNothing(t *testing.T) {
 	runCLI(t, env, dir, "schedule", ref, "--repeat", "-")
 
 	_, stderr, err := runCLIWithErr(t, env, dir, "schedule", ref, "--repeat", "-")
-	ce := requireCLIError(t, err, ExitNotFound)
-	assert.Equal(t, kindNotFound, ce.Kind)
+	ce := requireCLIError(t, err, cli.ExitNotFound)
+	assert.Equal(t, cli.KindNotFound, ce.Kind)
 	assert.Contains(t, stderr, "no active recurrence")
 
 	plain := createIssue(t, env, pid, "never repeated")
 	_, stderr, err = runCLIWithErr(t, env, dir, "schedule", plain, "--repeat", "-")
-	_ = requireCLIError(t, err, ExitNotFound)
+	_ = requireCLIError(t, err, cli.ExitNotFound)
 	assert.Contains(t, stderr, "no active recurrence")
 }
 
@@ -397,7 +398,7 @@ func TestScheduleRepeatStopLosingTheRaceWritesNothing(t *testing.T) {
 
 	base := movingProxy(t, env, func() { patchRecurrenceViaHTTP(t, env, pid, rec, "FREQ=MONTHLY") })
 	_, stderr, err := runCLIAgainst(t, base, dir, "schedule", ref, "--repeat", "-")
-	_ = requireCLIError(t, err, ExitConfirm)
+	_ = requireCLIError(t, err, cli.ExitConfirm)
 	assert.Contains(t, stderr, "FREQ=MONTHLY")
 	require.Len(t, listRecurrencesViaHTTP(t, env, pid), 1)
 }
@@ -408,8 +409,8 @@ func TestScheduleRepeatPrintsTheDaemonsRejectionOfARule(t *testing.T) {
 	ref := createIssue(t, env, pid, "bad rule")
 
 	_, stderr, err := runCLIWithErr(t, env, dir, "schedule", ref, "2026-11-02", "--repeat", "every other tuesday", "--timezone", "UTC")
-	ce := requireCLIError(t, err, ExitValidation)
-	assert.Equal(t, kindValidation, ce.Kind)
+	ce := requireCLIError(t, err, cli.ExitValidation)
+	assert.Equal(t, cli.KindValidation, ce.Kind)
 	assert.Contains(t, stderr, "every other tuesday", "the daemon's message, which quotes the rule, is printed as is")
 	assert.Empty(t, listRecurrencesViaHTTP(t, env, pid))
 	issue := fetchMetaIssueViaHTTP(t, env, pid, ref)
@@ -429,8 +430,8 @@ func TestScheduleRepeatRefusesTheParentOfACronJob(t *testing.T) {
 		{"schedule", ref, "--repeat", "-"},
 	} {
 		_, stderr, err := runCLIWithErr(t, env, dir, args...)
-		ce := requireCLIError(t, err, ExitValidation)
-		assert.Equal(t, kindValidation, ce.Kind)
+		ce := requireCLIError(t, err, cli.ExitValidation)
+		assert.Equal(t, cli.KindValidation, ce.Kind)
 		assert.Contains(t, stderr, "kata cron job create --parent")
 	}
 	assert.Empty(t, listRecurrencesViaHTTP(t, env, pid))
@@ -442,8 +443,8 @@ func TestScheduleRepeatHonorsIfMatch(t *testing.T) {
 	ref := createIssue(t, env, pid, "conditional repeat")
 
 	_, stderr, err := runCLIWithErr(t, env, dir, "schedule", "--if-match", "rev-99", ref, "2026-11-02", "--repeat", "FREQ=DAILY", "--timezone", "UTC")
-	ce := requireCLIError(t, err, ExitConfirm)
-	assert.Equal(t, kindConfirm, ce.Kind)
+	ce := requireCLIError(t, err, cli.ExitConfirm)
+	assert.Equal(t, cli.KindConfirm, ce.Kind)
 	assert.Contains(t, stderr, "revision conflict")
 	assert.Empty(t, listRecurrencesViaHTTP(t, env, pid))
 
@@ -451,7 +452,7 @@ func TestScheduleRepeatHonorsIfMatch(t *testing.T) {
 	require.Len(t, listRecurrencesViaHTTP(t, env, pid), 1)
 
 	_, _, err = runCLIWithErr(t, env, dir, "schedule", "--if-match", "1", ref, "--repeat", "-")
-	_ = requireCLIError(t, err, ExitConfirm)
+	_ = requireCLIError(t, err, cli.ExitConfirm)
 	require.Len(t, listRecurrencesViaHTTP(t, env, pid), 1, "a stale --if-match must not stop the recurrence")
 }
 
@@ -461,15 +462,15 @@ func TestScheduleRepeatUsageErrors(t *testing.T) {
 	ref := createIssue(t, env, pid, "usage")
 
 	_, _, err := runCLIWithErr(t, env, dir, "schedule", ref, "--repeat", "FREQ=DAILY", "--timezone", "UTC")
-	_ = requireCLIError(t, err, ExitUsage)
+	_ = requireCLIError(t, err, cli.ExitUsage)
 	_, _, err = runCLIWithErr(t, env, dir, "schedule", ref, "2026-11-02", "--repeat", "-")
-	_ = requireCLIError(t, err, ExitUsage)
+	_ = requireCLIError(t, err, cli.ExitUsage)
 	_, _, err = runCLIWithErr(t, env, dir, "schedule", ref, "--repeat", "-", "--timezone", "UTC")
-	_ = requireCLIError(t, err, ExitUsage)
+	_ = requireCLIError(t, err, cli.ExitUsage)
 	_, _, err = runCLIWithErr(t, env, dir, "schedule", ref, "2026-11-02", "--timezone", "UTC")
-	_ = requireCLIError(t, err, ExitUsage)
+	_ = requireCLIError(t, err, cli.ExitUsage)
 	_, _, err = runCLIWithErr(t, env, dir, "schedule", ref)
-	_ = requireCLIError(t, err, ExitUsage)
+	_ = requireCLIError(t, err, cli.ExitUsage)
 	assert.Empty(t, listRecurrencesViaHTTP(t, env, pid))
 }
 
@@ -552,8 +553,8 @@ func TestScheduleRepeatIfMatchLosesToACompetingWriteBeforeTheRecurrenceIsCreated
 
 	_, stderr, err := runCLIAgainst(t, proxyURL, dir, "schedule", "--if-match", "1", ref, "2026-11-02", "--repeat", "FREQ=DAILY", "--timezone", "UTC")
 
-	ce := requireCLIError(t, err, ExitConfirm)
-	assert.Equal(t, kindConfirm, ce.Kind)
+	ce := requireCLIError(t, err, cli.ExitConfirm)
+	assert.Equal(t, cli.KindConfirm, ce.Kind)
 	assert.Contains(t, stderr, "revision conflict")
 	assert.Empty(t, listRecurrencesViaHTTP(t, env, pid), "the competing write must not be overwritten")
 }
@@ -621,7 +622,7 @@ func TestStoppedSeries(t *testing.T) {
 			}
 			out := runCLI(t, env, dir, "close", ref, "--json", "--wontfix", "-m", "Skipping this week because the office is closed for the holiday.")
 			var result struct {
-				Hints []cliHint `json:"hints"`
+				Hints []cli.Hint `json:"hints"`
 			}
 			require.NoError(t, json.Unmarshal([]byte(out), &result))
 			var codes []string

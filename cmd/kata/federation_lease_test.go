@@ -13,6 +13,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/kata/internal/api"
+	"go.kenn.io/kata/internal/cli"
 	"go.kenn.io/kata/internal/cli/clitest"
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/db"
@@ -216,9 +217,9 @@ func TestClaimForceRelease_EnrollmentBearerCannotForceRelease(t *testing.T) {
 
 	_, err = runCLICapture(t, env, dir, "--as", "admin", "federation", "lease", "force-release", ref, "--reason", "stale holder")
 	require.Error(t, err)
-	var cliErr *cliError
+	var cliErr *cli.Error
 	require.True(t, errors.As(err, &cliErr))
-	assert.Equal(t, ExitInternal, cliErr.ExitCode)
+	assert.Equal(t, cli.ExitInternal, cliErr.ExitCode)
 	assert.Contains(t, strings.ToLower(cliErr.Error()), "token")
 }
 
@@ -411,10 +412,10 @@ func TestClaim_DenialExitsNonZeroWithClaimDenied(t *testing.T) {
 
 	_, err := runCLICapture(t, env, dir, "--as", "bob", "federation", "lease", "acquire", ref)
 	require.Error(t, err)
-	var cliErr *cliError
+	var cliErr *cli.Error
 	require.True(t, errors.As(err, &cliErr))
 	assert.Equal(t, "claim_denied", cliErr.Code)
-	assert.Equal(t, ExitConflict, cliErr.ExitCode)
+	assert.Equal(t, cli.ExitConflict, cliErr.ExitCode)
 	assert.True(t, strings.Contains(cliErr.Error(), "lease denied") ||
 		strings.Contains(cliErr.Error(), "already leased"))
 }
@@ -425,10 +426,10 @@ func TestClaim_JSONDenialPreservesDaemonResponse(t *testing.T) {
 
 	out, err := runCLICapture(t, env, dir, "--as", "bob", "--json", "federation", "lease", "acquire", ref)
 	require.Error(t, err)
-	var cliErr *cliError
+	var cliErr *cli.Error
 	require.True(t, errors.As(err, &cliErr))
 	assert.Equal(t, "claim_denied", cliErr.Code)
-	assert.Equal(t, ExitConflict, cliErr.ExitCode)
+	assert.Equal(t, cli.ExitConflict, cliErr.ExitCode)
 
 	var body map[string]any
 	require.NoError(t, json.Unmarshal([]byte(out), &body))

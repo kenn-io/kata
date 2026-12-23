@@ -7,6 +7,8 @@ import (
 	"strings"
 
 	"github.com/spf13/cobra"
+
+	"go.kenn.io/kata/internal/cli"
 	kataclient "go.kenn.io/kata/pkg/client"
 	"go.kenn.io/kata/pkg/client/generated"
 )
@@ -41,16 +43,16 @@ type readyResultForCLI struct {
 
 func (o readyOptions) validate() error {
 	if o.Limit < 0 {
-		return &cliError{Message: "--limit must be non-negative", Kind: kindValidation, ExitCode: ExitValidation}
+		return &cli.Error{Message: "--limit must be non-negative", Kind: cli.KindValidation, ExitCode: cli.ExitValidation}
 	}
 	if o.Unowned && o.Owner != "" {
-		return &cliError{Message: "--unowned and --owner are mutually exclusive", Kind: kindValidation, ExitCode: ExitValidation}
+		return &cli.Error{Message: "--unowned and --owner are mutually exclusive", Kind: cli.KindValidation, ExitCode: cli.ExitValidation}
 	}
-	if o.All && (strings.TrimSpace(flags.Project) != "" || strings.TrimSpace(flags.Workspace) != "") {
-		return &cliError{
+	if o.All && (strings.TrimSpace(cli.Flags.Project) != "" || strings.TrimSpace(cli.Flags.Workspace) != "") {
+		return &cli.Error{
 			Message:  "--all is mutually exclusive with --project and --workspace",
-			Kind:     kindUsage,
-			ExitCode: ExitUsage,
+			Kind:     cli.KindUsage,
+			ExitCode: cli.ExitUsage,
 		}
 	}
 	return nil
@@ -62,18 +64,18 @@ func (o readyOptions) fetch(cmd *cobra.Command) (readyResultForCLI, error) {
 	}
 
 	ctx := cmd.Context()
-	ctx, baseURL, err := ensureDaemonContext(ctx)
+	ctx, baseURL, err := cli.EnsureDaemonContext(ctx)
 	if err != nil {
 		return readyResultForCLI{}, err
 	}
-	client, err := httpClientFor(ctx, baseURL)
+	client, err := cli.HTTPClientFor(ctx, baseURL)
 	if err != nil {
 		return readyResultForCLI{}, err
 	}
 	if o.PriorityFirst {
-		if err := requireDaemonAPIVersion(ctx, client, baseURL,
-			apiVersionReadyPrioritySort, "priority-ordered ready"); err != nil {
-			if cliErr, ok := errors.AsType[*cliError](err); !o.AllowUnboundedPriorityFallback || !ok || cliErr.Code != "daemon_api_too_old" {
+		if err := cli.RequireDaemonAPIVersion(ctx, client, baseURL,
+			cli.APIVersionReadyPrioritySort, "priority-ordered ready"); err != nil {
+			if cliErr, ok := errors.AsType[*cli.Error](err); !o.AllowUnboundedPriorityFallback || !ok || cliErr.Code != "daemon_api_too_old" {
 				return readyResultForCLI{}, err
 			}
 			// Only next selects from the full queue locally on older daemons.
@@ -83,8 +85,8 @@ func (o readyOptions) fetch(cmd *cobra.Command) (readyResultForCLI, error) {
 		}
 	}
 	if !o.PriorityFirst && o.All && (o.Unowned || o.Owner != "" || len(o.Labels) > 0 || len(o.NoLabels) > 0) {
-		if err := requireDaemonAPIVersion(ctx, client, baseURL,
-			apiVersionReadyAndSearchFilters, "filtered ready --all"); err != nil {
+		if err := cli.RequireDaemonAPIVersion(ctx, client, baseURL,
+			cli.APIVersionReadyAndSearchFilters, "filtered ready --all"); err != nil {
 			return readyResultForCLI{}, err
 		}
 	}
@@ -114,18 +116,18 @@ func (o readyOptions) fetch(cmd *cobra.Command) (readyResultForCLI, error) {
 			},
 		})
 		if response == nil {
-			return readyResultForCLI{}, externalCLITransportError(response, callErr)
+			return readyResultForCLI{}, cli.ExternalCLITransportError(response, callErr)
 		}
-		if err := externalCLIResponseError(response.StatusCode, response.Body, callErr); err != nil {
+		if err := cli.ExternalCLIResponseError(response.StatusCode, response.Body, callErr); err != nil {
 			return readyResultForCLI{}, err
 		}
 		return decodeReadyResult(response.Body)
 	}
-	start, err := resolveStartPath(flags.Workspace)
+	start, err := cli.ResolveStartPath(cli.Flags.Workspace)
 	if err != nil {
 		return readyResultForCLI{}, err
 	}
-	projectID, err := resolveProjectID(ctx, baseURL, start)
+	projectID, err := cli.ResolveProjectID(ctx, baseURL, start)
 	if err != nil {
 		return readyResultForCLI{}, err
 	}
@@ -133,9 +135,9 @@ func (o readyOptions) fetch(cmd *cobra.Command) (readyResultForCLI, error) {
 		PathParams: &generated.ReadyIssuesPath{ProjectID: projectID}, Query: params,
 	})
 	if response == nil {
-		return readyResultForCLI{}, externalCLITransportError(response, callErr)
+		return readyResultForCLI{}, cli.ExternalCLITransportError(response, callErr)
 	}
-	if err := externalCLIResponseError(response.StatusCode, response.Body, callErr); err != nil {
+	if err := cli.ExternalCLIResponseError(response.StatusCode, response.Body, callErr); err != nil {
 		return readyResultForCLI{}, err
 	}
 	return decodeReadyResult(response.Body)

@@ -15,6 +15,7 @@ import (
 	"github.com/stretchr/testify/require"
 	kitdaemon "go.kenn.io/kit/daemon"
 
+	"go.kenn.io/kata/internal/cli"
 	"go.kenn.io/kata/internal/cli/clitest"
 	"go.kenn.io/kata/internal/client"
 	"go.kenn.io/kata/internal/config"
@@ -73,7 +74,7 @@ instance_uid = %q
 	_, err = (kitdaemon.RuntimeStore{Dir: ns.DataDir}).Write(kitdaemon.RuntimeRecord{PID: os.Getpid(), Address: strings.TrimPrefix(server.URL, "http://"), Network: "tcp"})
 	require.NoError(t, err)
 	t.Setenv("KATA_SKIP_DAEMON_VERSION_CHECK", "1")
-	flags.Workspace = root
+	cli.Flags.Workspace = root
 	var out, stderr bytes.Buffer
 	cmd := newSearchCmd()
 	cmd.SetOut(&out)
@@ -175,11 +176,11 @@ func TestLocalProfileTargetErrorsAreStructured(t *testing.T) {
 		{client.ErrProfileSchemaMismatch, "version_mismatch"},
 	} {
 		t.Run(tc.code, func(t *testing.T) {
-			err := cliDaemonTargetError(tc.cause)
-			var target *cliError
+			err := cli.DaemonTargetError(tc.cause)
+			var target *cli.Error
 			require.ErrorAs(t, err, &target)
 			assert.Equal(t, tc.code, target.Code)
-			assert.Equal(t, ExitDaemonUnavail, target.ExitCode)
+			assert.Equal(t, cli.ExitDaemonUnavail, target.ExitCode)
 			assert.Contains(t, target.Message, "daemon diagnose")
 		})
 	}
@@ -187,9 +188,9 @@ func TestLocalProfileTargetErrorsAreStructured(t *testing.T) {
 
 func TestManagedExternallyTargetErrorIsStructured(t *testing.T) {
 	cause := fmt.Errorf("%w; did not become ready: %w", client.ErrDaemonManagedExternally, context.DeadlineExceeded)
-	err := cliDaemonTargetError(cause)
-	var target *cliError
+	err := cli.DaemonTargetError(cause)
+	var target *cli.Error
 	require.ErrorAs(t, err, &target)
-	assert.Equal(t, ExitDaemonUnavail, target.ExitCode)
+	assert.Equal(t, cli.ExitDaemonUnavail, target.ExitCode)
 	assert.Equal(t, cause.Error(), target.Message)
 }

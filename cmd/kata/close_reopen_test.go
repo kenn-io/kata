@@ -17,6 +17,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/kata/internal/api"
+	"go.kenn.io/kata/internal/cli"
 	"go.kenn.io/kata/internal/cli/clitest"
 	"go.kenn.io/kata/internal/db"
 )
@@ -239,7 +240,7 @@ func TestCloseCmd_SugarEmptyPRRejected(t *testing.T) {
 		"--message", "Fixed Safari callback double-submit and ran tests.",
 		"--commit", "abc1234",
 		"--pr", "")
-	_ = requireCLIError(t, err, ExitValidation)
+	_ = requireCLIError(t, err, cli.ExitValidation)
 }
 
 func TestCloseCmd_SugarDuplicateOf(t *testing.T) {
@@ -655,7 +656,7 @@ func TestClose_EmptyComment_Rejected(t *testing.T) {
 		"--message", "Fixed Safari callback double-submit and ran tests.",
 		"--commit", "abc1234",
 		"--comment", "   ")
-	_ = requireCLIError(t, err, ExitValidation)
+	_ = requireCLIError(t, err, cli.ExitValidation)
 }
 
 func TestCloseCmd_MessageShorthand(t *testing.T) {
@@ -758,7 +759,7 @@ func TestParentReadyHint_QuotesRefAndCarriesDaemonSelection(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			resetFlags(t)
-			flags.Daemon, flags.Workspace = tc.daemon, tc.workspace
+			cli.Flags.Daemon, cli.Flags.Workspace = tc.daemon, tc.workspace
 			hint := parentReadyHint(tc.ref)
 			assert.Equal(t, "parent_ready", hint.Code)
 			assert.Equal(t, tc.want, hint.Message)

@@ -10,12 +10,14 @@ import (
 
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
+
+	"go.kenn.io/kata/internal/cli"
 	kataclient "go.kenn.io/kata/pkg/client"
 	"go.kenn.io/kata/pkg/client/generated"
 )
 
 func newCommentCmd() *cobra.Command {
-	var src BodySources
+	var src cli.BodySources
 	var reply, confirm, refute, supersede, idempotencyKey string
 	var force bool
 	var unsupportedRelationships commentRelationshipFlags
@@ -71,11 +73,11 @@ work.attention_msg, and add the needs-review label.`,
 			}
 		}
 		if replyTo != "" || force {
-			a, err := dialDaemon(cmd.Context())
+			a, err := cli.DialDaemon(cmd.Context())
 			if err != nil {
 				return err
 			}
-			if err := requireDaemonAPIVersion(a.ctx, a.client, a.baseURL, apiVersionCommentLinks, "typed comment replies"); err != nil {
+			if err := cli.RequireDaemonAPIVersion(a.Ctx, a.Client, a.BaseURL, cli.APIVersionCommentLinks, "typed comment replies"); err != nil {
 				return err
 			}
 		}
@@ -86,18 +88,18 @@ work.attention_msg, and add the needs-review label.`,
 		if err != nil {
 			return err
 		}
-		handle, err := resolveTeammate(cmd)
+		handle, err := cli.ResolveTeammate(cmd)
 		if err != nil {
 			return err
 		}
-		if err := preflightCommentTeammate(cmd, handle); err != nil {
+		if err := cli.PreflightCommentTeammate(cmd, handle); err != nil {
 			return err
 		}
-		project, issue, err := prepareIssueMutation(cmd, args[0], false)
+		project, issue, err := cli.PrepareIssueMutation(cmd, args[0], false)
 		if err != nil {
 			return err
 		}
-		actor, _ := resolveActor(project.api.ctx, flags.As, nil)
+		actor, _ := cli.ResolveActor(project.API.Ctx, cli.Flags.As, nil)
 		payload := &generated.CreateCommentBody{Actor: &actor, Body: body}
 		if replyTo != "" {
 			payload.ReplyTo = &replyTo
@@ -110,17 +112,17 @@ work.attention_msg, and add the needs-review label.`,
 		if handle != "" {
 			payload.Teammate = &handle
 		}
-		apiClient, err := project.generatedClient()
+		apiClient, err := project.GeneratedClient()
 		if err != nil {
 			return err
 		}
-		options := &generated.CreateCommentRequestOptions{PathParams: &generated.CreateCommentPath{ProjectID: project.selector, Ref: issue.RefForAPI}, Body: payload}
+		options := &generated.CreateCommentRequestOptions{PathParams: &generated.CreateCommentPath{ProjectID: project.Selector, Ref: issue.RefForAPI}, Body: payload}
 		if idempotencyKey != "" {
 			options.Header = &generated.CreateCommentHeaders{IdempotencyKey: &idempotencyKey}
 		}
 		var created *generated.CreateCommentResp
-		bs, err := project.send(func() (*http.Response, []byte, error) {
-			response, callErr := apiClient.CreateCommentWithResponse(project.api.ctx, options)
+		bs, err := project.Send(func() (*http.Response, []byte, error) {
+			response, callErr := apiClient.CreateCommentWithResponse(project.API.Ctx, options)
 			created = response
 			if response == nil {
 				return nil, nil, callErr
@@ -130,20 +132,20 @@ work.attention_msg, and add the needs-review label.`,
 		if err != nil {
 			return err
 		}
-		switch currentOutputMode() {
-		case outputJSON:
+		switch cli.CurrentOutputMode() {
+		case cli.OutputJSON:
 			var buf bytes.Buffer
-			if err := emitJSON(&buf, jsontext.Value(bs)); err != nil {
+			if err := cli.EmitJSON(&buf, jsontext.Value(bs)); err != nil {
 				return err
 			}
 			_, err := fmt.Fprint(cmd.OutOrStdout(), buf.String())
 			return err
-		case outputAgent:
-			return printAgentMutation(cmd, "comment", bs, project.name, func(w io.Writer, m agentIssueMutation) error {
-				return writeAgentField(w, "Comment", commentMutationDescription(m.Changed))
+		case cli.OutputAgent:
+			return cli.PrintAgentMutation(cmd, "comment", bs, project.Name, func(w io.Writer, m cli.AgentIssueMutation) error {
+				return cli.WriteAgentField(w, "Comment", commentMutationDescription(m.Changed))
 			})
 		}
-		if !flags.Quiet {
+		if !cli.Flags.Quiet {
 			if created == nil || created.JSON200 == nil {
 				return fmt.Errorf("comment response missing success body")
 			}
@@ -168,7 +170,7 @@ func commentMutationDescription(changed bool) string {
 }
 
 func newCommentEditCmd() *cobra.Command {
-	var src BodySources
+	var src cli.BodySources
 	cmd := &cobra.Command{
 		Use:   "edit <issue-ref> <comment-uid>",
 		Short: "edit a comment body",
@@ -186,14 +188,14 @@ func newCommentEditCmd() *cobra.Command {
 			}
 			commentRef := strings.TrimSpace(args[1])
 			if commentRef == "" {
-				return &cliError{Message: "comment uid is required", Kind: kindValidation, ExitCode: ExitValidation}
+				return &cli.Error{Message: "comment uid is required", Kind: cli.KindValidation, ExitCode: cli.ExitValidation}
 			}
-			ctx, baseURL, pid, issue, err := resolveIssueRefForWrite(cmd, args[0], false)
+			ctx, baseURL, pid, issue, err := cli.ResolveIssueRefForWrite(cmd, args[0], false)
 			if err != nil {
 				return err
 			}
-			actor, _ := resolveActor(ctx, flags.As, nil)
-			client, err := httpClientFor(ctx, baseURL)
+			actor, _ := cli.ResolveActor(ctx, cli.Flags.As, nil)
+			client, err := cli.HTTPClientFor(ctx, baseURL)
 			if err != nil {
 				return err
 			}
@@ -205,27 +207,27 @@ func newCommentEditCmd() *cobra.Command {
 				PathParams: &generated.EditCommentPath{ProjectID: pid, Ref: issue.RefForAPI, CommentRef: commentRef},
 				Body:       &generated.EditCommentBody{Actor: actor, Body: body},
 			})
-			if err := externalCLITransportError(response, callErr); err != nil {
+			if err := cli.ExternalCLITransportError(response, callErr); err != nil {
 				return err
 			}
-			if err := externalCLIResponseError(response.StatusCode, response.Body, callErr); err != nil {
+			if err := cli.ExternalCLIResponseError(response.StatusCode, response.Body, callErr); err != nil {
 				return err
 			}
 			bs := response.Body
-			switch currentOutputMode() {
-			case outputJSON:
+			switch cli.CurrentOutputMode() {
+			case cli.OutputJSON:
 				var buf bytes.Buffer
-				if err := emitJSON(&buf, jsontext.Value(bs)); err != nil {
+				if err := cli.EmitJSON(&buf, jsontext.Value(bs)); err != nil {
 					return err
 				}
 				_, err := fmt.Fprint(cmd.OutOrStdout(), buf.String())
 				return err
-			case outputAgent:
-				return printAgentMutation(cmd, "comment", bs, issue.ProjectName, func(w io.Writer, _ agentIssueMutation) error {
-					return writeAgentField(w, "Comment", "edited")
+			case cli.OutputAgent:
+				return cli.PrintAgentMutation(cmd, "comment", bs, issue.ProjectName, func(w io.Writer, _ cli.AgentIssueMutation) error {
+					return cli.WriteAgentField(w, "Comment", "edited")
 				})
 			}
-			if !flags.Quiet {
+			if !cli.Flags.Quiet {
 				_, err = fmt.Fprintln(cmd.OutOrStdout(), "comment edited")
 				return err
 			}
@@ -250,13 +252,13 @@ func normalizeCommentMessageFlag(_ *pflag.FlagSet, name string) pflag.Normalized
 	return pflag.NormalizedName(name)
 }
 
-func resolveCommentBody(cmd *cobra.Command, src BodySources) (string, error) {
-	body, err := resolveBody(src, cmd.InOrStdin())
+func resolveCommentBody(cmd *cobra.Command, src cli.BodySources) (string, error) {
+	body, err := cli.ResolveBody(src, cmd.InOrStdin())
 	if err != nil {
 		return "", err
 	}
 	if strings.TrimSpace(body) == "" {
-		return "", &cliError{Message: "comment body is required (--body, --body-file, --body-stdin)", Kind: kindValidation, ExitCode: ExitValidation}
+		return "", &cli.Error{Message: "comment body is required (--body, --body-file, --body-stdin)", Kind: cli.KindValidation, ExitCode: cli.ExitValidation}
 	}
 	return body, nil
 }
@@ -285,13 +287,13 @@ func (f commentRelationshipFlags) err(cmd *cobra.Command, issueRef string) error
 		if strings.TrimSpace(target) == "" {
 			target = "<target-ref>"
 		}
-		return &cliError{
+		return &cli.Error{
 			Message: fmt.Sprintf(
 				"kata comment does not support --%s; use `kata edit %s --%s %s --comment \"...\"`",
 				rel.flag, issueRef, rel.flag, target,
 			),
-			Kind:     kindUsage,
-			ExitCode: ExitUsage,
+			Kind:     cli.KindUsage,
+			ExitCode: cli.ExitUsage,
 		}
 	}
 	return nil

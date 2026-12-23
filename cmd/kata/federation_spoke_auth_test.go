@@ -17,6 +17,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/kata/internal/cli"
 	"go.kenn.io/kata/internal/cli/clitest"
 	clientpkg "go.kenn.io/kata/internal/client"
 	"go.kenn.io/kata/internal/config"
@@ -141,7 +142,7 @@ func TestFederationEnrollUnixCatalogSpokeKeepsIndependentHubAuth(t *testing.T) {
 	for _, hubSource := range []string{"environment", "catalog"} {
 		t.Run(hubSource, func(t *testing.T) {
 			resetFlags(t)
-			flags.Workspace = t.TempDir()
+			cli.Flags.Workspace = t.TempDir()
 			hub := testenv.New(t, testenv.WithAuthToken("hub-token"))
 			spoke := testenv.New(t, testenv.WithAuthToken("spoke-token"))
 			_, err := spoke.DB.CreateProject(t.Context(), "spoke-project")
@@ -185,9 +186,9 @@ func TestFederationWorkspaceHTTPSpokeDoesNotInheritActiveCatalogToken(t *testing
 		_, _ = fmt.Fprint(w, `{"ok":true,"service":"kata","version":"test"}`)
 	}))
 	t.Cleanup(spoke.Close)
-	flags.Workspace = t.TempDir()
-	require.NoError(t, os.WriteFile(filepath.Join(flags.Workspace, ".kata.toml"), []byte("version=1\n[project]\nname=\"spoke-project\"\n"), 0600))
-	require.NoError(t, os.WriteFile(filepath.Join(flags.Workspace, ".kata.local.toml"), []byte(fmt.Sprintf("version=1\n[server]\nurl=%q\n", spoke.URL)), 0600))
+	cli.Flags.Workspace = t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(cli.Flags.Workspace, ".kata.toml"), []byte("version=1\n[project]\nname=\"spoke-project\"\n"), 0600))
+	require.NoError(t, os.WriteFile(filepath.Join(cli.Flags.Workspace, ".kata.local.toml"), []byte(fmt.Sprintf("version=1\n[server]\nurl=%q\n", spoke.URL)), 0600))
 	catalog := fmt.Sprintf("active_daemon=\"unselected\"\n[[daemon]]\nname=\"unselected\"\nurl=%q\ntoken=\"unselected-token\"\n", spoke.URL)
 	require.NoError(t, os.WriteFile(filepath.Join(home, "config.toml"), []byte(catalog), 0600))
 	t.Setenv("KATA_SERVER", "")
@@ -216,9 +217,9 @@ func TestFederationWorkspaceLocalSpokeUsesSelectedCredential(t *testing.T) {
 	home := setupKataEnv(t)
 	t.Setenv("KATA_SERVER", "")
 	t.Setenv("KATA_AUTH_TOKEN", "hub-token")
-	flags.Workspace = t.TempDir()
-	require.NoError(t, os.WriteFile(filepath.Join(flags.Workspace, ".kata.toml"), []byte("version=1\n[project]\nname=\"spoke-project\"\n"), 0600))
-	require.NoError(t, os.WriteFile(filepath.Join(flags.Workspace, ".kata.local.toml"), []byte("version=1\n[server]\ndaemon=\"chosen\"\n"), 0600))
+	cli.Flags.Workspace = t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(cli.Flags.Workspace, ".kata.toml"), []byte("version=1\n[project]\nname=\"spoke-project\"\n"), 0600))
+	require.NoError(t, os.WriteFile(filepath.Join(cli.Flags.Workspace, ".kata.local.toml"), []byte("version=1\n[server]\ndaemon=\"chosen\"\n"), 0600))
 	require.NoError(t, os.WriteFile(filepath.Join(home, "config.toml"), []byte("active_daemon=\"other\"\n[[daemon]]\nname=\"other\"\nlocal=true\ntoken=\"other-token\"\n[[daemon]]\nname=\"chosen\"\nlocal=true\ntoken=\"chosen-token\"\n"), 0600))
 	var authorization string
 	spoke := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -226,13 +227,13 @@ func TestFederationWorkspaceLocalSpokeUsesSelectedCredential(t *testing.T) {
 		w.WriteHeader(http.StatusNoContent)
 	}))
 	t.Cleanup(spoke.Close)
-	selection, err := clientpkg.InspectSelection(t.Context(), flags.Workspace, "")
+	selection, err := clientpkg.InspectSelection(t.Context(), cli.Flags.Workspace, "")
 	require.NoError(t, err)
 	resolved := selection.Resolved
 	resolved.BaseURL = spoke.URL
 	auth, err := federationSpokeTargetAuth(t.Context(), resolved)
 	require.NoError(t, err)
-	ctx := context.WithValue(t.Context(), resolvedDaemonContextKey{}, resolved.WithTargetAuth(auth))
+	ctx := context.WithValue(t.Context(), cli.ResolvedDaemonContextKey{}, resolved.WithTargetAuth(auth))
 	hc, err := federationSpokeHTTPClient(ctx, spoke.URL)
 	require.NoError(t, err)
 	t.Cleanup(hc.CloseIdleConnections)
@@ -261,8 +262,8 @@ func TestFederationNamedSpokeTokenStaysWithResolvedEndpoint(t *testing.T) {
 		require.NoError(t, os.WriteFile(filepath.Join(home, "config.toml"), []byte(body), 0600))
 	}
 	writeCatalog(selected.URL, "spoke-token")
-	flags.Daemon = "spoke"
-	resolved, err := ensureDaemonResolved(t.Context())
+	cli.Flags.Daemon = "spoke"
+	resolved, err := cli.EnsureDaemonResolved(t.Context())
 	require.NoError(t, err)
 	// The entry moves to another daemon between resolution and the
 	// credential read. Its new token belongs to that daemon only.
@@ -271,7 +272,7 @@ func TestFederationNamedSpokeTokenStaysWithResolvedEndpoint(t *testing.T) {
 	auth, err := federationSpokeTargetAuth(t.Context(), resolved)
 	require.NoError(t, err)
 	resolved = resolved.WithTargetAuth(auth)
-	ctx := context.WithValue(t.Context(), resolvedDaemonContextKey{}, resolved)
+	ctx := context.WithValue(t.Context(), cli.ResolvedDaemonContextKey{}, resolved)
 	hc, err := federationSpokeHTTPClient(ctx, resolved.BaseURL)
 	require.NoError(t, err)
 	t.Cleanup(hc.CloseIdleConnections)

@@ -22,6 +22,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/kata/internal/cli"
 	"go.kenn.io/kata/internal/cli/clitest"
 	internalclient "go.kenn.io/kata/internal/client"
 	"go.kenn.io/kata/internal/daemon/httpd"
@@ -669,7 +670,7 @@ instance_uid = %q
 	_, err := runCmdOutput(t, nil,
 		"--daemon", "work", "mcp", "serve", "--all",
 		"--storage-root", storageRoot, "--runtime-dir", t.TempDir())
-	ce := requireCLIError(t, err, ExitValidation)
+	ce := requireCLIError(t, err, cli.ExitValidation)
 	assert.Contains(t, ce.Message, "host-local")
 	assert.Contains(t, ce.Message, "--daemon")
 	entries, readErr := os.ReadDir(storageRoot)
@@ -696,9 +697,9 @@ func TestMCPServeSyncOutlivesHandshakeTimeout(t *testing.T) {
 	setupKataEnv(t)
 	t.Setenv("KATA_AUTHOR", "example-agent")
 	t.Setenv("KATA_HTTP_TIMEOUT", "500ms")
-	savedHandshake := sseHandshakeTimeout
-	sseHandshakeTimeout = 500 * time.Millisecond
-	t.Cleanup(func() { sseHandshakeTimeout = savedHandshake })
+	savedHandshake := cli.SSEHandshakeTimeout
+	cli.SSEHandshakeTimeout = 500 * time.Millisecond
+	t.Cleanup(func() { cli.SSEHandshakeTimeout = savedHandshake })
 	workspace := t.TempDir()
 	daemon := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
 		if serveMCPTestHealth(writer, request) {

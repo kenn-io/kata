@@ -6,6 +6,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"go.kenn.io/kata/internal/cli"
 	"go.kenn.io/kata/internal/commentref"
 )
 
@@ -45,7 +47,7 @@ func TestPrintShowAgentWrapsBlocksAndMarksThem(t *testing.T) {
 	b := agentViewFixture()
 	b.Comments[2].Body = "short reply"
 
-	out := renderAgentView(t, b, showView{agent: agentOutputSettings{lineWidth: 80}})
+	out := renderAgentView(t, b, showView{agent: cli.AgentOutputSettings{LineWidth: 80}})
 
 	assert.Contains(t, out, "Body:\nBody-Wrapped: true\n```text\nThe callback can submit twice after the redirect. The callback can submit twice\nafter")
 	assert.Contains(t, out, "Body-Wrapped: true\n```text\nalice reports:")
@@ -72,21 +74,21 @@ func TestPrintShowAgentAddsIndexOnlyAboveThreshold(t *testing.T) {
 		"Hint: kata show --comment last -- abc4 prints the issue's newest comment; put a handle from this index in place of last to read another\n"
 	newest := "kata show --comment last -- abc4"
 
-	over := renderAgentView(t, b, showView{newest: newest, agent: agentOutputSettings{indexThreshold: 4096}})
+	over := renderAgentView(t, b, showView{newest: newest, agent: cli.AgentOutputSettings{IndexThreshold: 4096}})
 	require.Contains(t, over, wantIndex)
 	assert.Less(t, strings.Index(over, "Body:\n"), strings.Index(over, "Comment-Index:\n"))
 	assert.Less(t, strings.Index(over, "Comment-Index:\n"), strings.Index(over, "Comments:\n"))
 	assert.Contains(t, over, "alice reports:"+strings.Repeat(" x", 991)+"\nsecond line\n```")
 
 	for _, threshold := range []int{0, 1 << 20} {
-		assert.NotContains(t, renderAgentView(t, b, showView{agent: agentOutputSettings{indexThreshold: threshold}}), "Comment-Index:")
+		assert.NotContains(t, renderAgentView(t, b, showView{agent: cli.AgentOutputSettings{IndexThreshold: threshold}}), "Comment-Index:")
 	}
 	// The threshold is the largest record that gets no index.
 	size := len(renderAgentView(t, b, showView{}))
-	assert.NotContains(t, renderAgentView(t, b, showView{agent: agentOutputSettings{indexThreshold: size}}), "Comment-Index:")
-	assert.Contains(t, renderAgentView(t, b, showView{agent: agentOutputSettings{indexThreshold: size - 1}}), "Comment-Index:")
+	assert.NotContains(t, renderAgentView(t, b, showView{agent: cli.AgentOutputSettings{IndexThreshold: size}}), "Comment-Index:")
+	assert.Contains(t, renderAgentView(t, b, showView{agent: cli.AgentOutputSettings{IndexThreshold: size - 1}}), "Comment-Index:")
 
-	indexOnly := renderAgentView(t, b, showView{comments: "index", newest: newest, agent: agentOutputSettings{indexThreshold: 1 << 20}})
+	indexOnly := renderAgentView(t, b, showView{comments: "index", newest: newest, agent: cli.AgentOutputSettings{IndexThreshold: 1 << 20}})
 	assert.Contains(t, indexOnly, wantIndex)
 	assert.NotContains(t, indexOnly, "Comments:\n")
 	assert.NotContains(t, indexOnly, "second line")
@@ -95,7 +97,7 @@ func TestPrintShowAgentAddsIndexOnlyAboveThreshold(t *testing.T) {
 func TestPrintShowAgentCommentSelections(t *testing.T) {
 	b := agentViewFixture()
 
-	none := renderAgentView(t, b, showView{comments: "none", agent: agentOutputSettings{indexThreshold: 4096}})
+	none := renderAgentView(t, b, showView{comments: "none", agent: cli.AgentOutputSettings{IndexThreshold: 4096}})
 	assert.Contains(t, none, "Body:\n```text\nThe callback")
 	assert.NotContains(t, none, "Comment-Index:")
 	assert.NotContains(t, none, "Comments:")
@@ -103,7 +105,7 @@ func TestPrintShowAgentCommentSelections(t *testing.T) {
 	// One comment over the threshold needs no index pointing back at itself.
 	b.Comments = b.Comments[:1]
 	b.Comments[0].Body = strings.Repeat("y ", 10000)
-	one := renderAgentView(t, b, showView{oneComment: true, agent: agentOutputSettings{indexThreshold: 4096}})
+	one := renderAgentView(t, b, showView{oneComment: true, agent: cli.AgentOutputSettings{IndexThreshold: 4096}})
 	assert.NotContains(t, one, "Body:")
 	assert.NotContains(t, one, "Comment-Index:")
 	assert.Contains(t, one, "Comments:\n- uid=01JCCCCCCCCCCCCCCCCCAAAAAA author=alice")

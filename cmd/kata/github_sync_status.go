@@ -5,6 +5,7 @@ import (
 	"io"
 	"time"
 
+	"go.kenn.io/kata/internal/cli"
 	"go.kenn.io/kata/internal/textsafe"
 )
 
@@ -17,11 +18,11 @@ type githubSyncProgressOut struct {
 }
 
 func githubSyncPrintAgentDetails(w io.Writer, status githubSyncStatusOut, binding *githubSyncBindingOut) error {
-	if _, err := fmt.Fprintf(w, " status_sync=%s pending_count=%d", agentValue(issueStatusSyncDisplayMode(status.StatusSync)), status.PendingCount); err != nil {
+	if _, err := fmt.Fprintf(w, " status_sync=%s pending_count=%d", cli.AgentValue(issueStatusSyncDisplayMode(status.StatusSync)), status.PendingCount); err != nil {
 		return err
 	}
 	if pending := status.PendingPublication; pending != nil {
-		if _, err := fmt.Fprintf(w, " publication_attempt=%s publication_issue=%s publication_phase=%s", agentValue(pending.AttemptUID), agentValue(pending.IssueUID), agentValue(pending.Phase)); err != nil {
+		if _, err := fmt.Fprintf(w, " publication_attempt=%s publication_issue=%s publication_phase=%s", cli.AgentValue(pending.AttemptUID), cli.AgentValue(pending.IssueUID), cli.AgentValue(pending.Phase)); err != nil {
 			return err
 		}
 	}
@@ -30,7 +31,7 @@ func githubSyncPrintAgentDetails(w io.Writer, status githubSyncStatusOut, bindin
 			return err
 		}
 		if since := githubSyncConfigString(binding.Config, "since"); since != "" {
-			if _, err := fmt.Fprintf(w, " since=%s", agentValue(since)); err != nil {
+			if _, err := fmt.Fprintf(w, " since=%s", cli.AgentValue(since)); err != nil {
 				return err
 			}
 		}
@@ -47,7 +48,7 @@ func githubSyncPrintAgentDetails(w io.Writer, status githubSyncStatusOut, bindin
 	}
 	if status.Progress != nil {
 		p := status.Progress
-		if _, err := fmt.Fprintf(w, " phase=%s completed=%d total=%d progress_updated_at=%s", agentValue(p.Phase), p.Completed, p.Total, p.UpdatedAt.UTC().Format(time.RFC3339Nano)); err != nil {
+		if _, err := fmt.Fprintf(w, " phase=%s completed=%d total=%d progress_updated_at=%s", cli.AgentValue(p.Phase), p.Completed, p.Total, p.UpdatedAt.UTC().Format(time.RFC3339Nano)); err != nil {
 			return err
 		}
 	}

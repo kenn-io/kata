@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 
 	"github.com/spf13/cobra"
+
+	"go.kenn.io/kata/internal/cli"
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/mcpdiscovery"
 )
@@ -25,7 +27,7 @@ func newMCPStatusCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if currentOutputMode() == outputJSON {
+			if cli.CurrentOutputMode() == cli.OutputJSON {
 				return json.MarshalWrite(command.OutOrStdout(), endpoints)
 			}
 			if len(endpoints) == 0 {

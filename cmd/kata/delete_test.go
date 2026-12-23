@@ -14,6 +14,8 @@ import (
 	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"go.kenn.io/kata/internal/cli"
 	"go.kenn.io/kata/internal/db"
 )
 
@@ -22,7 +24,7 @@ func TestDelete_NoForceIsValidationError(t *testing.T) {
 	short := createIssueViaHTTP(t, f.env, f.dir, "to be deleted")
 
 	err := f.execute("delete", short)
-	ce := requireCLIError(t, err, ExitValidation)
+	ce := requireCLIError(t, err, cli.ExitValidation)
 	assert.Contains(t, ce.Message, "--force")
 }
 
@@ -94,7 +96,7 @@ func TestDelete_AgentOutput(t *testing.T) {
 
 func TestDelete_AgentUndoUsesQualifiedRef(t *testing.T) {
 	resetFlags(t)
-	flags.Mode = outputAgent
+	cli.Flags.Mode = cli.OutputAgent
 	var buf bytes.Buffer
 	cmd := &cobra.Command{}
 	cmd.SetOut(&buf)
@@ -109,7 +111,7 @@ func TestDelete_AgentUndoUsesQualifiedRef(t *testing.T) {
 
 func TestDelete_AgentUndoQuotesQualifiedRefForShell(t *testing.T) {
 	resetFlags(t)
-	flags.Mode = outputAgent
+	cli.Flags.Mode = cli.OutputAgent
 	var buf bytes.Buffer
 	cmd := &cobra.Command{}
 	cmd.SetOut(&buf)
@@ -127,11 +129,11 @@ func TestDelete_ConfirmMismatchIsExit6(t *testing.T) {
 	short := createIssueViaHTTP(t, f.env, f.dir, "to be deleted")
 
 	err := f.execute("delete", short, "--force", "--confirm", "DELETE wrong")
-	ce := requireCLIError(t, err, ExitConfirm)
+	ce := requireCLIError(t, err, cli.ExitConfirm)
 	assert.True(t, strings.Contains(ce.Code, "confirm_mismatch"))
 }
 
-// TestDelete_NoTTYNoConfirmIsConfirmRequired pins the resolveConfirm branch
+// TestDelete_NoTTYNoConfirmIsConfirmRequired pins the ResolveConfirm branch
 // where stdin isn't a TTY and --confirm wasn't passed.
 func TestDelete_NoTTYNoConfirmIsConfirmRequired(t *testing.T) {
 	stubIsTTY(t, false)
@@ -139,6 +141,6 @@ func TestDelete_NoTTYNoConfirmIsConfirmRequired(t *testing.T) {
 	short := createIssueViaHTTP(t, f.env, f.dir, "to be deleted")
 
 	err := f.execute("delete", short, "--force")
-	ce := requireCLIError(t, err, ExitConfirm)
+	ce := requireCLIError(t, err, cli.ExitConfirm)
 	assert.Equal(t, "confirm_required", ce.Code)
 }

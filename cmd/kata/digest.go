@@ -11,7 +11,9 @@ import (
 	"time"
 
 	"github.com/spf13/cobra"
+
 	"go.kenn.io/kata/internal/authorname"
+	"go.kenn.io/kata/internal/cli"
 	"go.kenn.io/kata/internal/textsafe"
 	"go.kenn.io/kata/internal/timeparse"
 	kataclient "go.kenn.io/kata/pkg/client"
@@ -38,34 +40,34 @@ By default, digest is scoped to the current workspace's project. Use
 cross-project digest.`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			if allProjects && strings.TrimSpace(flags.Workspace) != "" {
-				return &cliError{Message: "--all and --workspace are mutually exclusive", Kind: kindUsage, ExitCode: ExitUsage}
+			if allProjects && strings.TrimSpace(cli.Flags.Workspace) != "" {
+				return &cli.Error{Message: "--all and --workspace are mutually exclusive", Kind: cli.KindUsage, ExitCode: cli.ExitUsage}
 			}
 			if allProjects && projectIDArg != 0 {
-				return &cliError{
+				return &cli.Error{
 					Message:  "--all and --project-id are mutually exclusive",
-					Kind:     kindUsage,
-					ExitCode: ExitUsage,
+					Kind:     cli.KindUsage,
+					ExitCode: cli.ExitUsage,
 				}
 			}
-			if strings.TrimSpace(flags.Project) != "" && (allProjects || projectIDArg != 0) {
-				return &cliError{
+			if strings.TrimSpace(cli.Flags.Project) != "" && (allProjects || projectIDArg != 0) {
+				return &cli.Error{
 					Message:  "--project cannot be combined with --all or --project-id",
-					Kind:     kindUsage,
-					ExitCode: ExitUsage,
+					Kind:     cli.KindUsage,
+					ExitCode: cli.ExitUsage,
 				}
 			}
 			if strings.TrimSpace(sinceStr) == "" {
-				return &cliError{
+				return &cli.Error{
 					Message:  "--since is required (e.g. --since 24h)",
-					Kind:     kindUsage,
-					ExitCode: ExitUsage,
+					Kind:     cli.KindUsage,
+					ExitCode: cli.ExitUsage,
 				}
 			}
 			now := time.Now().UTC()
 			since, err := timeparse.Since(sinceStr, now)
 			if err != nil {
-				return &cliError{Message: err.Error(), Kind: kindValidation, ExitCode: ExitValidation}
+				return &cli.Error{Message: err.Error(), Kind: cli.KindValidation, ExitCode: cli.ExitValidation}
 			}
 			var until time.Time
 			if untilStr == "" {
@@ -73,23 +75,23 @@ cross-project digest.`,
 			} else {
 				until, err = timeparse.Since(untilStr, now)
 				if err != nil {
-					return &cliError{Message: err.Error(), Kind: kindValidation, ExitCode: ExitValidation}
+					return &cli.Error{Message: err.Error(), Kind: cli.KindValidation, ExitCode: cli.ExitValidation}
 				}
 			}
 			if !until.After(since) {
-				return &cliError{
+				return &cli.Error{
 					Message:  "--until must be strictly after --since",
-					Kind:     kindValidation,
-					ExitCode: ExitValidation,
+					Kind:     cli.KindValidation,
+					ExitCode: cli.ExitValidation,
 				}
 			}
 
 			ctx := cmd.Context()
-			ctx, baseURL, err := ensureDaemonContext(ctx)
+			ctx, baseURL, err := cli.EnsureDaemonContext(ctx)
 			if err != nil {
 				return err
 			}
-			client, err := httpClientFor(ctx, baseURL)
+			client, err := cli.HTTPClientFor(ctx, baseURL)
 			if err != nil {
 				return err
 			}
@@ -104,16 +106,16 @@ cross-project digest.`,
 				return err
 			}
 
-			mode := currentOutputMode()
-			if mode == outputJSON {
+			mode := cli.CurrentOutputMode()
+			if mode == cli.OutputJSON {
 				var buf bytes.Buffer
-				if err := emitJSON(&buf, jsontext.Value(bs)); err != nil {
+				if err := cli.EmitJSON(&buf, jsontext.Value(bs)); err != nil {
 					return err
 				}
 				_, err := fmt.Fprint(cmd.OutOrStdout(), buf.String())
 				return err
 			}
-			if mode == outputAgent {
+			if mode == cli.OutputAgent {
 				return printDigestAgent(cmd, bs)
 			}
 			return printDigestHuman(cmd, bs)
@@ -145,29 +147,29 @@ func fetchDigest(ctx context.Context, client *http.Client, baseURL string, opts 
 	if opts.AllProjects {
 		response, callErr := apiClient.DigestGlobalWithResponse(ctx, &generated.DigestGlobalRequestOptions{Query: &generated.DigestGlobalQuery{Since: since, Until: &until, Actor: opts.Actors}})
 		if response == nil {
-			return nil, externalCLITransportError(response, callErr)
+			return nil, cli.ExternalCLITransportError(response, callErr)
 		}
-		if err := externalCLIResponseError(response.StatusCode, response.Body, callErr); err != nil {
+		if err := cli.ExternalCLIResponseError(response.StatusCode, response.Body, callErr); err != nil {
 			return nil, err
 		}
 		return response.Body, nil
 	}
 	pid := opts.ProjectIDArg
 	if pid == 0 {
-		start, err := resolveStartPath(flags.Workspace)
+		start, err := cli.ResolveStartPath(cli.Flags.Workspace)
 		if err != nil {
 			return nil, err
 		}
-		pid, err = resolveProjectID(ctx, baseURL, start)
+		pid, err = cli.ResolveProjectID(ctx, baseURL, start)
 		if err != nil {
 			return nil, err
 		}
 	}
 	response, callErr := apiClient.DigestProjectWithResponse(ctx, &generated.DigestProjectRequestOptions{PathParams: &generated.DigestProjectPath{ProjectID: pid}, Query: &generated.DigestProjectQuery{Since: since, Until: &until, Actor: opts.Actors}})
 	if response == nil {
-		return nil, externalCLITransportError(response, callErr)
+		return nil, cli.ExternalCLITransportError(response, callErr)
 	}
-	if err := externalCLIResponseError(response.StatusCode, response.Body, callErr); err != nil {
+	if err := cli.ExternalCLIResponseError(response.StatusCode, response.Body, callErr); err != nil {
 		return nil, err
 	}
 	return response.Body, nil
@@ -230,8 +232,8 @@ func printDigestAgent(cmd *cobra.Command, bs []byte) error {
 	out := cmd.OutOrStdout()
 	if _, err := fmt.Fprintf(out, "OK digest count=%d events=%d since=%s until=%s\n",
 		count, b.EventCount,
-		agentValue(b.Since.Format(time.RFC3339)),
-		agentValue(b.Until.Format(time.RFC3339))); err != nil {
+		cli.AgentValue(b.Since.Format(time.RFC3339)),
+		cli.AgentValue(b.Until.Format(time.RFC3339))); err != nil {
 		return err
 	}
 	for _, a := range b.Actors {
@@ -240,16 +242,16 @@ func printDigestAgent(cmd *cobra.Command, bs []byte) error {
 			return err
 		}
 		for _, iss := range a.Issues {
-			fields := []agentField{
-				agentRowField("actor", a.Actor),
-				agentRowField("issue", iss.IssueShortID),
-				agentRowListField("actions", iss.Actions),
+			fields := []cli.AgentField{
+				cli.AgentRowField("actor", a.Actor),
+				cli.AgentRowField("issue", iss.IssueShortID),
+				cli.AgentRowListField("actions", iss.Actions),
 			}
 			if iss.ProjectName != "" {
-				fields = append(fields, agentRowField("project", iss.ProjectName))
+				fields = append(fields, cli.AgentRowField("project", iss.ProjectName))
 			}
-			fields = append(fields, agentRowField("actor_filters", string(encoded)))
-			if err := writeAgentKVRow(out, fields...); err != nil {
+			fields = append(fields, cli.AgentRowField("actor_filters", string(encoded)))
+			if err := cli.WriteAgentKVRow(out, fields...); err != nil {
 				return err
 			}
 		}

@@ -13,6 +13,8 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+
+	"go.kenn.io/kata/internal/cli"
 	"go.kenn.io/kata/internal/cron"
 	"go.kenn.io/kata/internal/testenv"
 )
@@ -82,7 +84,7 @@ func TestCronBundleRejectsOversizedDaemonResponse(t *testing.T) {
 		_, _ = w.Write([]byte(strings.Repeat("x", 65)))
 	}))
 	t.Cleanup(server.Close)
-	daemon, err := newCronBundleDaemon(daemonAPI{baseURL: server.URL, client: server.Client()})
+	daemon, err := newCronBundleDaemon(cli.DaemonAPI{BaseURL: server.URL, Client: server.Client()})
 	require.NoError(t, err)
 	_, _, err = daemon.Read(t.Context(), 7, "job", "")
 	require.ErrorContains(t, cronBundleCLIError(err), "exceeds size limit")
@@ -99,7 +101,7 @@ func TestCronBundleRejectsRedirectWithoutFollowing(t *testing.T) {
 		http.Redirect(w, r, "/elsewhere", http.StatusFound)
 	}))
 	t.Cleanup(server.Close)
-	daemon, err := newCronBundleDaemon(daemonAPI{baseURL: server.URL, client: server.Client()})
+	daemon, err := newCronBundleDaemon(cli.DaemonAPI{BaseURL: server.URL, Client: server.Client()})
 	require.NoError(t, err)
 	_, _, err = daemon.Read(t.Context(), 7, "job", "")
 	require.ErrorContains(t, cronBundleCLIError(err), "do not accept redirects")
@@ -122,7 +124,7 @@ func TestCronBundleProjectLoadsResolvedProjectDirectly(t *testing.T) {
 		}
 	}))
 	t.Cleanup(server.Close)
-	project, err := cronBundleProject(t.Context(), nil, daemonAPI{ctx: t.Context(), baseURL: server.URL, client: server.Client()}, false)
+	project, err := cronBundleProject(t.Context(), nil, cli.DaemonAPI{Ctx: t.Context(), BaseURL: server.URL, Client: server.Client()}, false)
 	require.NoError(t, err)
 	require.Equal(t, "01ARZ3NDEKTSV4RRFFQ69G5FAV", project.UID)
 }

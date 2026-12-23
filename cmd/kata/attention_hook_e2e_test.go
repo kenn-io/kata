@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/kata/internal/cli"
 	"go.kenn.io/kata/internal/cli/clitest"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/testenv"
@@ -35,19 +36,19 @@ func runAttnHook(t *testing.T, env *testenv.Env, dir string, args ...string) err
 func TestE2E_AttentionHook_StartClearsExpiredClaimMessage(t *testing.T) {
 	env, dir, pid := setupCLIWorkspace(t)
 	ref := createIssue(t, env, pid, "expired work")
-	runCLI(t, env, dir, "meta", "set", ref, attentionKey, attnValueOK)
+	runCLI(t, env, dir, "meta", "set", ref, cli.AttentionKey, attnValueOK)
 	runCLIAs(t, env, dir, "worker", "claim", ref, "--ttl", "1m")
 	_, err := env.DB.ExpireAssignments(t.Context(), db.ExpireAssignmentsParams{ProjectID: pid, Now: time.Now().Add(2 * time.Minute)})
 	require.NoError(t, err)
 	resetFlags(t)
 	cmd := clitest.NewRootCmd()
 	cmd.SetContext(contextWithBaseURL(t.Context(), env.URL))
-	flags.Workspace = dir
+	cli.Flags.Workspace = dir
 	attnStart(&liveAttnDaemon{cmd: cmd}, ref)
-	value, ok := attnMetaValue(t, env, pid, ref, attentionKey)
+	value, ok := attnMetaValue(t, env, pid, ref, cli.AttentionKey)
 	require.True(t, ok)
 	assert.Equal(t, attnValueOK, value)
-	_, ok = attnMetaValue(t, env, pid, ref, attentionMsgKey)
+	_, ok = attnMetaValue(t, env, pid, ref, cli.AttentionMsgKey)
 	assert.False(t, ok)
 }
 
@@ -71,15 +72,15 @@ func attnMetaValue(t *testing.T, env *testenv.Env, pid int64, ref, key string) (
 func TestE2E_AttentionHook_StartSetsOnlyAttentionFromKataRef(t *testing.T) {
 	env, dir, pid := setupCLIWorkspace(t)
 	ref := createIssue(t, env, pid, "launcher-tracked work")
-	runCLI(t, env, dir, "meta", "set", ref, attentionMsgKey, "existing context")
+	runCLI(t, env, dir, "meta", "set", ref, cli.AttentionMsgKey, "existing context")
 	t.Setenv("KATA_REF", ref)
 
 	require.NoError(t, runAttnHook(t, env, dir, "attention-hook", "start"))
 
-	value, ok := attnMetaValue(t, env, pid, ref, attentionKey)
+	value, ok := attnMetaValue(t, env, pid, ref, cli.AttentionKey)
 	require.True(t, ok)
 	assert.Equal(t, attnValueOK, value)
-	message, ok := attnMetaValue(t, env, pid, ref, attentionMsgKey)
+	message, ok := attnMetaValue(t, env, pid, ref, cli.AttentionMsgKey)
 	require.True(t, ok)
 	assert.Equal(t, "existing context", message)
 }
@@ -92,7 +93,7 @@ func TestE2E_AttentionHook_LegacySourceMarkersTrackAttention(t *testing.T) {
 		{"start", "ok"}, {"end", "needs-human"},
 	} {
 		require.NoError(t, runAttnHook(t, env, dir, "attention-hook", tc.mode, "--source", "kata-agent-hook-"+tc.mode))
-		value, exists := attnMetaValue(t, env, pid, ref, attentionKey)
+		value, exists := attnMetaValue(t, env, pid, ref, cli.AttentionKey)
 		require.True(t, exists)
 		assert.Equal(t, tc.want, value)
 	}
@@ -101,17 +102,17 @@ func TestE2E_AttentionHook_LegacySourceMarkersTrackAttention(t *testing.T) {
 func TestE2E_AttentionHook_EndEscalatesDirectlyFromKataRefWithoutState(t *testing.T) {
 	env, dir, pid := setupCLIWorkspace(t)
 	ref := createIssue(t, env, pid, "unhanded-off work")
-	runCLI(t, env, dir, "meta", "set", ref, attentionKey, attnValueOK)
+	runCLI(t, env, dir, "meta", "set", ref, cli.AttentionKey, attnValueOK)
 	t.Setenv("KATA_REF", ref)
 
 	// SessionEnd needs only the launcher-provided ref: stdin is empty and no
 	// session state is created or consulted.
 	require.NoError(t, runAttnHook(t, env, dir, "attention-hook", "end"))
 
-	value, ok := attnMetaValue(t, env, pid, ref, attentionKey)
+	value, ok := attnMetaValue(t, env, pid, ref, cli.AttentionKey)
 	require.True(t, ok)
 	assert.Equal(t, attnValueNeedsHuman, value)
-	message, ok := attnMetaValue(t, env, pid, ref, attentionMsgKey)
+	message, ok := attnMetaValue(t, env, pid, ref, cli.AttentionMsgKey)
 	require.True(t, ok)
 	assert.Equal(t, attnHandoffMsg, message)
 }
@@ -119,7 +120,7 @@ func TestE2E_AttentionHook_EndEscalatesDirectlyFromKataRefWithoutState(t *testin
 func TestE2E_AttentionHook_EndSkipsClosedIssue(t *testing.T) {
 	env, dir, pid := setupCLIWorkspace(t)
 	ref := createIssue(t, env, pid, "closed before session end")
-	runCLI(t, env, dir, "meta", "set", ref, attentionKey, attnValueOK)
+	runCLI(t, env, dir, "meta", "set", ref, cli.AttentionKey, attnValueOK)
 	runCLIAs(t, env, dir, "agent-a", "close", ref, "--done", "--message",
 		"closing this issue before the session-end attention hook runs",
 		"--commit", "deadbeef")
@@ -127,36 +128,36 @@ func TestE2E_AttentionHook_EndSkipsClosedIssue(t *testing.T) {
 
 	require.NoError(t, runAttnHook(t, env, dir, "attention-hook", "end"))
 
-	value, ok := attnMetaValue(t, env, pid, ref, attentionKey)
+	value, ok := attnMetaValue(t, env, pid, ref, cli.AttentionKey)
 	require.True(t, ok)
 	assert.Equal(t, attnValueOK, value)
-	_, ok = attnMetaValue(t, env, pid, ref, attentionMsgKey)
+	_, ok = attnMetaValue(t, env, pid, ref, cli.AttentionMsgKey)
 	assert.False(t, ok)
 }
 
 func TestE2E_AttentionHook_ConditionalEndRejectsConcurrentChange(t *testing.T) {
 	env, dir, pid := setupCLIWorkspace(t)
 	ref := createIssue(t, env, pid, "concurrent hand-off")
-	runCLI(t, env, dir, "meta", "set", ref, attentionKey, attnValueOK)
+	runCLI(t, env, dir, "meta", "set", ref, cli.AttentionKey, attnValueOK)
 
 	resetFlags(t)
 	cmd := clitest.NewRootCmd()
 	cmd.SetContext(contextWithBaseURL(t.Context(), env.URL))
-	flags.Workspace = dir
+	cli.Flags.Workspace = dir
 	d := &liveAttnDaemon{cmd: cmd}
 	lookup := d.lookup(ref)
 	require.Equal(t, lookupOpen, lookup.kind)
 
 	// A deliberate hand-off after lookup advances the revision. The stale
 	// If-Match must reject the hook patch and preserve the newer value.
-	runCLI(t, env, dir, "meta", "set", ref, attentionKey, "stuck")
+	runCLI(t, env, dir, "meta", "set", ref, cli.AttentionKey, "stuck")
 	result := d.setMetaIfRevision(ref, map[string]any{
-		attentionKey:    attnValueNeedsHuman,
-		attentionMsgKey: attnHandoffMsg,
+		cli.AttentionKey:    attnValueNeedsHuman,
+		cli.AttentionMsgKey: attnHandoffMsg,
 	}, lookup.revision)
 	assert.Equal(t, attnWriteConflict, result)
 
-	value, exists := attnMetaValue(t, env, pid, ref, attentionKey)
+	value, exists := attnMetaValue(t, env, pid, ref, cli.AttentionKey)
 	require.True(t, exists)
 	assert.Equal(t, "stuck", value)
 }

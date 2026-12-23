@@ -8,6 +8,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"go.kenn.io/kata/internal/cli"
 	"go.kenn.io/kata/internal/db"
 )
 
@@ -88,9 +90,9 @@ func TestList_SortOldest(t *testing.T) {
 func TestList_RejectsInvalidSort(t *testing.T) {
 	_, _, err := executeRootCapture(t, t.Context(), "list", "--sort", "newest")
 	require.Error(t, err)
-	var cliErr *cliError
+	var cliErr *cli.Error
 	require.ErrorAs(t, err, &cliErr)
-	assert.Equal(t, ExitValidation, cliErr.ExitCode)
+	assert.Equal(t, cli.ExitValidation, cliErr.ExitCode)
 	assert.Contains(t, cliErr.Message, "--sort must be oldest")
 }
 

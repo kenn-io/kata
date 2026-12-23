@@ -5,6 +5,7 @@ import (
 	"encoding/json/v2"
 	"errors"
 
+	"go.kenn.io/kata/internal/cli"
 	"go.kenn.io/kata/internal/cronhistory"
 	"go.kenn.io/kata/internal/db"
 	kataclient "go.kenn.io/kata/pkg/client"
@@ -30,7 +31,7 @@ func (o cronCLIOptions) callHistory(ctx context.Context, client *kataclient.Clie
 		return result, err
 	})
 	if errors.Is(err, cronhistory.ErrChanged) {
-		return nil, &cliError{Message: err.Error(), Kind: kindInternal, ExitCode: ExitInternal}
+		return nil, &cli.Error{Message: err.Error(), Kind: cli.KindInternal, ExitCode: cli.ExitInternal}
 	}
 	if err != nil {
 		return nil, err
@@ -42,13 +43,13 @@ func (o cronCLIOptions) historyPage(ctx context.Context, client *kataclient.Clie
 	if o.resource == "job" {
 		response, err := client.ListCronJobVersionsWithResponse(ctx, &generated.ListCronJobVersionsRequestOptions{PathParams: &generated.ListCronJobVersionsPath{ProjectID: projectID, CronUID: o.identity}, Query: &generated.ListCronJobVersionsQuery{Limit: &limit, BeforeEventUID: &before}})
 		if response == nil {
-			return nil, externalCLITransportError(response, err)
+			return nil, cli.ExternalCLITransportError(response, err)
 		}
-		return cronCLIResponse(response.StatusCode, response.Body, err)
+		return cli.CronCLIResponse(response.StatusCode, response.Body, err)
 	}
 	response, err := client.ListCronWorkflowVersionsWithResponse(ctx, &generated.ListCronWorkflowVersionsRequestOptions{PathParams: &generated.ListCronWorkflowVersionsPath{ProjectID: projectID, CronUID: o.identity}, Query: &generated.ListCronWorkflowVersionsQuery{Limit: &limit, BeforeEventUID: &before}})
 	if response == nil {
-		return nil, externalCLITransportError(response, err)
+		return nil, cli.ExternalCLITransportError(response, err)
 	}
-	return cronCLIResponse(response.StatusCode, response.Body, err)
+	return cli.CronCLIResponse(response.StatusCode, response.Body, err)
 }

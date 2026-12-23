@@ -12,6 +12,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/kata/internal/cli"
 	"go.kenn.io/kata/internal/cron"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/testenv"
@@ -28,9 +29,9 @@ func TestCronNextRejectsInvalidInput(t *testing.T) {
 		{[]string{"01ARZ3NDEKTSV4RRFFQ69G5FAV", "--from", "tomorrow"}, "from must be RFC3339"},
 	} {
 		out, _, err := executeCronCLI(t, "http://daemon.example", nil, append([]string{"job", "next"}, tc.args...)...)
-		var cliErr *cliError
+		var cliErr *cli.Error
 		require.ErrorAs(t, err, &cliErr)
-		require.Equal(t, kindValidation, cliErr.Kind)
+		require.Equal(t, cli.KindValidation, cliErr.Kind)
 		require.Equal(t, tc.message, cliErr.Message)
 		require.Empty(t, out)
 	}
@@ -111,7 +112,7 @@ func TestCronNextSavedSchedules(t *testing.T) {
 				require.Error(t, err)
 				require.Empty(t, out)
 				if tc.want != "" {
-					var cliErr *cliError
+					var cliErr *cli.Error
 					require.ErrorAs(t, err, &cliErr)
 					require.Equal(t, tc.want, cliErr.Code)
 					if tc.want == "cron_preview_unavailable" {
@@ -275,7 +276,7 @@ func TestCronNextRequiresCapability(t *testing.T) {
 			t.Cleanup(server.Close)
 			out, _, err := executeCronCLI(t, server.URL, nil, "job", "next", "01ARZ3NDEKTSV4RRFFQ69G5FAV")
 			require.Empty(t, out)
-			var cliErr *cliError
+			var cliErr *cli.Error
 			require.ErrorAs(t, err, &cliErr)
 			require.Equal(t, tc.code, cliErr.Code)
 		})

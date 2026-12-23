@@ -4,6 +4,8 @@ import (
 	"fmt"
 
 	"github.com/spf13/cobra"
+
+	"go.kenn.io/kata/internal/cli"
 )
 
 // newPurgeCmd returns the cobra.Command for `kata purge`.
@@ -27,25 +29,25 @@ for this exact ref.`,
 		Args:    cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if !force {
-				return &cliError{
+				return &cli.Error{
 					Message: "purge requires --force; this is irreversible",
 					Code:    "validation",
-					Kind:    kindValidation, ExitCode: ExitValidation,
+					Kind:    cli.KindValidation, ExitCode: cli.ExitValidation,
 				}
 			}
-			ctx, baseURL, pid, issue, err := resolveIssueRefForWrite(cmd, args[0], false)
+			ctx, baseURL, pid, issue, err := cli.ResolveIssueRefForWrite(cmd, args[0], false)
 			if err != nil {
 				return err
 			}
 			// Resolve to the qualified display form so X-Kata-Confirm
 			// works whether the user passed a ULID or a short_id.
 			requestedProject := issue.ProjectName
-			issue, err = hydrateRefWithQualified(ctx, baseURL, pid, issue, true)
+			issue, err = cli.HydrateRefWithQualified(ctx, baseURL, pid, issue, true)
 			if err != nil {
 				return err
 			}
 			expected := fmt.Sprintf("PURGE %s", issue.QualifiedID)
-			confirm, err = resolveConfirm(cmd, confirm, expected,
+			confirm, err = cli.ResolveConfirm(cmd, confirm, expected,
 				fmt.Sprintf("Type %q to confirm: ", expected))
 			if err != nil {
 				return err

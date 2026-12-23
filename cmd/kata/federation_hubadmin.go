@@ -8,10 +8,10 @@ import (
 	"net/url"
 	"strings"
 
-	"go.kenn.io/kata/internal/httpurl"
-
+	"go.kenn.io/kata/internal/cli"
 	clientpkg "go.kenn.io/kata/internal/client"
 	"go.kenn.io/kata/internal/config"
+	"go.kenn.io/kata/internal/httpurl"
 	"go.kenn.io/kata/internal/textsafe"
 )
 
@@ -78,7 +78,7 @@ func resolveHubAdminAuth(cat *config.DaemonConfig, in hubAuthInputs) (hubAdminAu
 				// policy only when one entry unambiguously matches the target.
 				e, err = catalogByOrigin(cat, hubOrigin, out.url)
 				if err != nil {
-					if cli, ok := errors.AsType[*cliError](err); !ok || cli.Code != "hub_catalog_origin_ambiguous" {
+					if cli, ok := errors.AsType[*cli.Error](err); !ok || cli.Code != "hub_catalog_origin_ambiguous" {
 						return hubAdminAuth{}, err
 					}
 				}
@@ -101,11 +101,11 @@ func resolveHubAdminAuth(cat *config.DaemonConfig, in hubAuthInputs) (hubAdminAu
 			e = catalogByName(cat, name)
 		}
 		if e == nil {
-			return hubAdminAuth{}, &cliError{
+			return hubAdminAuth{}, &cli.Error{
 				Message:  fmt.Sprintf("--hub %q does not match any daemon catalog entry", name),
 				Code:     "hub_catalog_entry_not_found",
-				Kind:     kindValidation,
-				ExitCode: ExitValidation,
+				Kind:     cli.KindValidation,
+				ExitCode: cli.ExitValidation,
 			}
 		}
 		entryOrigin, err := httpurl.CanonicalHTTPOrigin(e.URL)
@@ -113,13 +113,13 @@ func resolveHubAdminAuth(cat *config.DaemonConfig, in hubAuthInputs) (hubAdminAu
 			return hubAdminAuth{}, fmt.Errorf("canonicalize --hub %q catalog origin: %w", name, err)
 		}
 		if entryOrigin != hubOrigin {
-			return hubAdminAuth{}, &cliError{
+			return hubAdminAuth{}, &cli.Error{
 				Message: fmt.Sprintf(
 					"--hub %q resolves to %s, not this spoke's hub %s; refusing to send its admin token to a different origin (pass --hub-token-env to use an explicit token with this hub)",
 					name, textsafe.Line(e.URL), textsafe.Line(out.url)),
 				Code:     "hub_catalog_url_mismatch",
-				Kind:     kindValidation,
-				ExitCode: ExitValidation,
+				Kind:     cli.KindValidation,
+				ExitCode: cli.ExitValidation,
 			}
 		}
 		token, err := selectedCatalogToken(e)
@@ -155,11 +155,11 @@ func resolveHubAdminAuth(cat *config.DaemonConfig, in hubAuthInputs) (hubAdminAu
 func selectedCatalogToken(e *config.CatalogDaemonConfig) (string, error) {
 	token, err := e.ClientToken()
 	if empty, ok := errors.AsType[*config.TokenEnvError](err); ok {
-		return "", &cliError{
+		return "", &cli.Error{
 			Message:  fmt.Sprintf("hub admin token_env %q is set but empty; export it or pass --hub-token-env", empty.Env),
 			Code:     "hub_token_env_empty",
-			Kind:     kindValidation,
-			ExitCode: ExitValidation,
+			Kind:     cli.KindValidation,
+			ExitCode: cli.ExitValidation,
 		}
 	}
 	return token, err
@@ -252,17 +252,17 @@ func canonicalHubBaseURL(raw string) (string, error) {
 }
 
 func ambiguousHubCatalogOriginError() error {
-	return &cliError{
+	return &cli.Error{
 		Message:  "multiple daemon catalog entries match this hub origin; pass --hub to select one",
 		Code:     "hub_catalog_origin_ambiguous",
-		Kind:     kindValidation,
-		ExitCode: ExitValidation,
+		Kind:     cli.KindValidation,
+		ExitCode: cli.ExitValidation,
 	}
 }
 
 // hubAdminClient builds an HTTP client for the resolved hub admin auth.
 func hubAdminClient(ctx context.Context, a hubAdminAuth) (*http.Client, error) {
-	opts := clientpkg.Opts{Timeout: envHTTPTimeout(BusyRetryBudget), AllowInsecure: a.allowInsecure}
+	opts := clientpkg.Opts{Timeout: cli.EnvHTTPTimeout(cli.BusyRetryBudget), AllowInsecure: a.allowInsecure}
 	auth, err := config.ReadAuthConfigForPolicy()
 	if err != nil {
 		auth.TrustPrivateNetwork = config.EnvTruthy("KATA_TRUST_PRIVATE_NETWORK")
@@ -281,6 +281,6 @@ func hubAdminClient(ctx context.Context, a hubAdminAuth) (*http.Client, error) {
 	if err != nil {
 		return nil, err
 	}
-	configureBusy(hc, envHTTPTimeout(BusyRetryBudget), false)
+	cli.ConfigureBusy(hc, cli.EnvHTTPTimeout(cli.BusyRetryBudget), false)
 	return hc, nil
 }

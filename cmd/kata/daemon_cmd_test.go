@@ -36,6 +36,7 @@ import (
 
 	"go.kenn.io/kata/internal/activity"
 	"go.kenn.io/kata/internal/api"
+	"go.kenn.io/kata/internal/cli"
 	"go.kenn.io/kata/internal/cli/clitest"
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/daemon"
@@ -110,7 +111,7 @@ func TestDaemonStatus_HumanUnreachableDoesNotRepeatError(t *testing.T) {
 			if tc.canceled {
 				assert.Equal(t, int32(2), probes.Load())
 			}
-			assert.Equal(t, ExitDaemonUnavail, exitCodeForErr(err, true))
+			assert.Equal(t, cli.ExitDaemonUnavail, cli.ExitCodeForErr(err, true))
 			assert.Contains(t, stdout, "Selected daemon: local_unreachable")
 			assert.NotContains(t, stderr, "kata: ")
 			assert.NotContains(t, stderr, "local_unreachable")
@@ -144,7 +145,7 @@ func TestDaemonStatusReadinessExit(t *testing.T) {
 					require.NoError(t, err, "a ready selected remote does not require current-home processes")
 					assert.Empty(t, stderr)
 				} else {
-					assert.Equal(t, kindDaemonUnavail, requireCLIError(t, err, ExitDaemonUnavail).Kind)
+					assert.Equal(t, cli.KindDaemonUnavail, requireCLIError(t, err, cli.ExitDaemonUnavail).Kind)
 					assert.NotEmpty(t, stderr)
 				}
 				switch mode {
@@ -177,7 +178,7 @@ func TestDaemonStatusMalformedServerURLExitsInternal(t *testing.T) {
 	stdout, stderr, err := executeRootCapture(t, t.Context(), "--agent", "daemon", "status")
 
 	require.Error(t, err)
-	assert.Equal(t, ExitInternal, exitCodeForErr(err, true))
+	assert.Equal(t, cli.ExitInternal, cli.ExitCodeForErr(err, true))
 	assert.Contains(t, stdout, "selected_state=selection_error ")
 	assert.Contains(t, stderr, "ERR status internal: KATA_SERVER")
 }
@@ -410,7 +411,7 @@ func TestDaemonLocate_JSONReportsLocalUnixConfigAddress(t *testing.T) {
 	agent := executeRoot(t, clitest.NewRootCmd(), "--agent", "daemon", "locate")
 	assert.Equal(t,
 		"OK daemon source=local_default kind=local network=unix scheme=http address="+
-			agentValue("unix://"+socketPath)+"\n",
+			cli.AgentValue("unix://"+socketPath)+"\n",
 		string(agent))
 }
 
@@ -492,7 +493,7 @@ func TestDaemonStatus_HumanReportsUnreachableReason(t *testing.T) {
 	require.NoError(t, writeRuntimeFor(home, address))
 
 	out, _, err := executeRootCapture(t, t.Context(), "daemon", "status")
-	assert.Equal(t, kindDaemonUnavail, requireCLIError(t, err, ExitDaemonUnavail).Kind)
+	assert.Equal(t, cli.KindDaemonUnavail, requireCLIError(t, err, cli.ExitDaemonUnavail).Kind)
 
 	_, reason, ok := strings.Cut(out, "  reason: ")
 	require.True(t, ok)
@@ -698,7 +699,7 @@ func TestDaemonStatus_JSONDegradesOnNonPrivateRuntimeDirectory(t *testing.T) {
 	require.NoError(t, os.Chmod(ns.DataDir, 0o755)) //nolint:gosec // Deliberately non-private regression fixture.
 
 	stdout, _, err := executeRootCapture(t, t.Context(), "daemon", "status", "--json")
-	assert.Equal(t, kindDaemonUnavail, requireCLIError(t, err, ExitDaemonUnavail).Kind)
+	assert.Equal(t, cli.KindDaemonUnavail, requireCLIError(t, err, cli.ExitDaemonUnavail).Kind)
 	var got struct {
 		Daemons  []json.RawMessage `json:"daemons"`
 		Selected struct {
@@ -768,7 +769,7 @@ func TestDaemonStatus_AgentReportsWebURL(t *testing.T) {
 	stdout, _, err := executeRootCapture(t, t.Context(), "--agent", "daemon", "status")
 	out := []byte(stdout)
 	assert.True(t, strings.HasPrefix(string(out), "OK daemon status=running web_url=http://127.0.0.1:28888 selected_state=local_unreachable selected_profile=\"\" message="))
-	cliErr := requireCLIError(t, err, ExitDaemonUnavail)
+	cliErr := requireCLIError(t, err, cli.ExitDaemonUnavail)
 	assert.Contains(t, cliErr.Message, "unreachable")
 	if runtime.GOOS != "windows" {
 		assert.Contains(t, cliErr.Hint, fmt.Sprint(os.Getpid()))
@@ -1168,8 +1169,8 @@ func TestDaemonStart_RejectsAgentOutputBeforeStartup(t *testing.T) {
 		stdout, stderr, err := executeRootCapture(t, t.Context(), args...)
 
 		require.Error(t, err, "args %v", args)
-		ce := requireCLIError(t, err, ExitUsage)
-		assert.Equal(t, kindUsage, ce.Kind)
+		ce := requireCLIError(t, err, cli.ExitUsage)
+		assert.Equal(t, cli.KindUsage, ce.Kind)
 		assert.Contains(t, ce.Message, "kata daemon start does not support --agent")
 		assert.Empty(t, stdout)
 		assert.Contains(t, stderr, "kata daemon start does not support --agent")
@@ -3082,7 +3083,7 @@ func TestEnsureDaemon_ReturnsExistingURL(t *testing.T) {
 	t.Cleanup(cleanup)
 	require.NoError(t, writeRuntimeFor(tmp, addr))
 
-	url, err := ensureDaemon(t.Context())
+	url, err := cli.EnsureDaemon(t.Context())
 	require.NoError(t, err)
 	assert.True(t, strings.HasPrefix(url, "http://"))
 }

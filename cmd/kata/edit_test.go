@@ -11,6 +11,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"go.kenn.io/kata/internal/cli"
 	"go.kenn.io/kata/internal/testenv"
 )
 
@@ -46,7 +48,7 @@ func TestEditBodySources(t *testing.T) {
 		runCLI(t, env, dir, "edit", issue, "--body", "old")
 		_, _, err := executeRootCaptureWithInput(ctx, t, "", "--workspace", dir, "edit", issue, "--body-stdin")
 		require.ErrorContains(t, err, `--body ""`)
-		_ = requireCLIError(t, err, ExitValidation)
+		_ = requireCLIError(t, err, cli.ExitValidation)
 		assert.Equal(t, "old", fetchIssueViaHTTP(t, env, pid, issue).Issue.Body)
 	})
 	t.Run("clear", func(t *testing.T) {
@@ -351,7 +353,7 @@ func TestEdit_CrossProjectLinkViaQualifiedRef(t *testing.T) {
 // using a qualified ref) renders the hub subject as "blocked-by: hub-project#<sid>".
 // This exercises the wire-data reverse-POV rendering path in linkLabelFromPOV:
 // from the spoke issue's viewpoint the link type is "blocks" and from == hub
-// subject, so linkLabelFromPOV returns ("blocked-by", peerRefForDisplay(from, spokeProject)).
+// subject, so linkLabelFromPOV returns ("blocked-by", PeerRefForDisplay(from, spokeProject)).
 // Since from.Project == "hub-project" != "spoke-project", it must render qualified.
 func TestEdit_CrossProjectLinkReversePOV(t *testing.T) {
 	env := testenv.New(t)
@@ -421,8 +423,8 @@ func TestEdit_EmptyTitle_ValidatedClientSide(t *testing.T) {
 
 	for _, blank := range []string{"", "   ", "\t\n"} {
 		_, err := runCLICapture(t, env, dir, "edit", subject, "--title", blank)
-		ce := requireCLIError(t, err, ExitValidation)
-		assert.Equal(t, kindValidation, ce.Kind)
+		ce := requireCLIError(t, err, cli.ExitValidation)
+		assert.Equal(t, cli.KindValidation, ce.Kind)
 		assert.Contains(t, ce.Message, "must not be empty",
 			"validation message should explain the failure for %q", blank)
 	}
@@ -447,12 +449,12 @@ func TestEditContentPrecondition(t *testing.T) {
 	peer := createIssue(t, env, pid, "peer")
 	ctx := contextWithBaseURL(t.Context(), env.URL)
 	_, _, err := executeRootCapture(t, ctx, "--workspace", dir, "edit", issue, "--body", "unsafe", "--expected-content-revision", "-1")
-	assert.Contains(t, requireCLIError(t, err, ExitValidation).Message, "must be non-negative")
+	assert.Contains(t, requireCLIError(t, err, cli.ExitValidation).Message, "must be non-negative")
 	runCLI(t, env, dir, "edit", issue, "--body", "alice", "--expected-content-revision", "0")
 	for _, extra := range [][]string{nil, {"--related", peer}} {
 		args := append([]string{"--workspace", dir, "edit", issue, "--body", "bob", "--owner", "bob", "--expected-content-revision", "0"}, extra...)
 		_, _, err := executeRootCapture(t, ctx, args...)
-		assert.Equal(t, "revision_conflict", requireCLIError(t, err, ExitConfirm).Code)
+		assert.Equal(t, "revision_conflict", requireCLIError(t, err, cli.ExitConfirm).Code)
 		got := fetchIssueViaHTTP(t, env, pid, issue)
 		assert.Equal(t, "alice", got.Issue.Body)
 		assert.Nil(t, got.Issue.Owner)
