@@ -104,7 +104,7 @@ func TestCronJobPauseLosesConcurrentEdit(t *testing.T) {
 	definition := cronHTTPDefinition(t)
 	job, _, err := env.DB.PutCronJob(t.Context(), db.PutCronJob{ProjectID: project.ID, Name: "Inspect", Actor: "operator", Definition: definition})
 	require.NoError(t, err)
-	store := beforeCronJobStore{Storage: env.DB, before: func() error {
+	store := beforeCronJobStore{Storage: env.DB, Before: func() error {
 		changed := definition
 		changed.Action.Prompt = "Concurrent edit"
 		_, _, err := env.DB.PutCronJob(t.Context(), db.PutCronJob{ProjectID: project.ID, UID: job.UID, ExpectedEventUID: job.DefinitionEventUID, Name: "Edited", Actor: "operator", Definition: changed})

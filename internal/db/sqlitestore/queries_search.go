@@ -466,7 +466,7 @@ func initializedSearchProbe(ctx context.Context) (*sql.DB, error) {
 
 // Keep CJK substrings even when unicode61 produces no tokens for them.
 func searchablePhrases(ctx context.Context, fields, runs []string) ([]string, map[string]string, error) {
-	var words []string
+	words := []string{}
 	phrases := make([]string, 0)
 	analyzer := lexical.Literal()
 	substrings := make(map[string]string)

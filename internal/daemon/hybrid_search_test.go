@@ -18,6 +18,7 @@ import (
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/embedding"
 	"go.kenn.io/kata/internal/vector"
+	kitvec "go.kenn.io/kit/vector"
 )
 
 func TestHybridSearchHubFiltersAndCeiling(t *testing.T) {
@@ -1089,20 +1090,12 @@ func TestVectorLegLabelFilterRetriesPastStaleInitialSQLiteWindow(t *testing.T) {
 
 func TestSearchLabelCeilingRequiresRelevantProbeCandidate(t *testing.T) {
 	tests := []struct {
-		name            string
-		irrelevantCount int
-		irrelevantVec   []float32
+		name                     string
+		strongChunks, weakChunks int
 	}{
-		{
-			name:            "exactly the deep limit",
-			irrelevantCount: knnDeepLimit - ceilingSurvivors,
-			irrelevantVec:   []float32{0.9, 0.43589, 0, 0},
-		},
-		{
-			name:            "probe falls below cosine floor",
-			irrelevantCount: knnDeepLimit + 1,
-			irrelevantVec:   []float32{0.2, 0.9799, 0, 0},
-		},
+		{"exactly the deep limit", knnDeepLimit - ceilingSurvivors, 0},
+		{"deep probe falls below cosine floor", knnDeepLimit - ceilingSurvivors, 1},
+		{"first probe falls below cosine floor", 0, fetchCap + 1 - ceilingSurvivors},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -1123,28 +1116,42 @@ func TestSearchLabelCeilingRequiresRelevantProbeCandidate(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			for i := 0; i < tt.irrelevantCount; i++ {
-				if _, _, err := store.CreateIssue(ctx, db.CreateIssueParams{
-					ProjectID: proj.ID, Title: fmt.Sprintf("irrelevant candidate %d", i), Body: "x", Author: "a",
-				}); err != nil {
-					t.Fatal(err)
+			// Each stride adds one chunk. The short title fits in the overlap.
+			const stride = embedding.RecipeSplitMaxRunes - embedding.RecipeSplitOverlap
+			for marker, chunks := range map[string]int{"s": tt.strongChunks, "w": tt.weakChunks} {
+				if chunks == 0 {
+					continue
 				}
+				_, _, err := store.CreateIssue(ctx, db.CreateIssueParams{
+					ProjectID: proj.ID, Title: marker, Body: strings.Repeat(marker, chunks*stride), Author: "a",
+				})
+				require.NoError(t, err)
 			}
 
 			idx := openTestVectorIndex(t)
 			fillGeneration(ctx, t, store, idx, mappedVectorEmbedClient(t, "m", 4, func(text string) []float32 {
-				if strings.HasPrefix(text, "irrelevant") {
-					return tt.irrelevantVec
+				switch text[0] {
+				case 's':
+					return []float32{0.9, 0.43589, 0, 0}
+				case 'w':
+					return []float32{0.2, 0.9799, 0, 0}
+				default:
+					return []float32{1, 0, 0, 0}
 				}
-				return []float32{1, 0, 0, 0}
 			}))
 
-			res, err := hybridSearch(ctx, store, idx, fixedVectorEmbedClient(t, []float32{1, 0, 0, 0}), hybridParams{
+			reads := &vectorReadStore{Storage: store}
+			res, err := hybridSearch(ctx, reads, idx, fixedVectorEmbedClient(t, []float32{1, 0, 0, 0}), hybridParams{
 				ProjectID: proj.ID, Query: "semantic query", Limit: 10, Requested: "semantic",
 				Labels: []string{"bug"},
 			})
 			if err != nil {
 				t.Fatalf("a deep batch with no relevant unseen candidate must be exact: %v", err)
+			}
+			if tt.strongChunks == 0 {
+				require.Equal(t, []int{ceilingSurvivors}, reads.batchSizes, "a below-floor probe must not trigger a second hydration")
+			} else {
+				require.Equal(t, []int{ceilingSurvivors + 1, ceilingSurvivors + 1}, reads.batchSizes, "both windows must hydrate the labeled issues and the strong distractor")
 			}
 			if res.Degraded {
 				t.Fatalf("exact semantic results must not degrade: %q", res.DegradedReason)
@@ -1500,4 +1507,35 @@ func TestUnfilteredSearchNeverSetsCeilingDegraded(t *testing.T) {
 	if len(res.Hits) != 1 || res.Hits[0].Issue.Title != "target login race in the sibling project" {
 		t.Fatalf("project-scoped candidates must retrieve the sibling issue, got %q", hitTitles(res.Hits))
 	}
+}
+
+type vectorReadStore struct {
+	db.Storage
+	batchSizes []int
+}
+
+func (s *vectorReadStore) IssuesByUIDs(ctx context.Context, uids []string, inc db.IncludeDeleted) (map[string]db.Issue, error) {
+	s.batchSizes = append(s.batchSizes, len(uids))
+	return s.Storage.IssuesByUIDs(ctx, uids, inc)
+}
+
+func TestHydrateVectorHitsStopsAfterLabeledBatch(t *testing.T) {
+	ctx := t.Context()
+	store := &vectorReadStore{Storage: newReconcilerTestStore(t)}
+	p, err := store.CreateProject(ctx, "example")
+	require.NoError(t, err)
+	target, _, err := store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: p.ID, Title: "target", Author: "tester"})
+	require.NoError(t, err)
+	_, err = store.AddLabel(ctx, target.ID, "bug", "tester")
+	require.NoError(t, err)
+
+	hits := []kitvec.Hit[string]{
+		{Doc: target.UID, Score: 1},
+		{Doc: "trailing", Score: 0.9},
+	}
+	got, err := hydrateVectorHits(ctx, store, hits, hybridParams{ProjectID: p.ID}, 1, newLabelFilter([]string{"bug"}, nil))
+	require.NoError(t, err)
+	require.Len(t, got, 1)
+	require.Equal(t, target.UID, got[0].Issue.UID)
+	require.Equal(t, []int{1}, store.batchSizes)
 }
