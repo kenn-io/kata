@@ -320,10 +320,9 @@ returns no HTTP response, `last_error_status` stays unset, and the growing
 Each stored vector belongs to a generation keyed by a fingerprint of the model,
 dimensionality, and text recipe used to produce it. If you change `model`,
 `dims`, `fingerprint_salt`, any literal document or query prefix or suffix, or
-`request_dimensions`, Kata builds a new generation in the background,
-re-embedding only issues without a matching
-[embedding artifact](../operations/federation.md#sharing-embedding-vectors).
-See the [configuration reference](../reference/configuration.md#semantic-search) for
+`request_dimensions`, Kata builds a new generation and re-embeds all issue text
+in the background. See the
+[configuration reference](../reference/configuration.md#semantic-search) for
 the exact controls. Empty affixes and `request_dimensions = false` keep the
 existing generation.
 
@@ -347,14 +346,15 @@ origin.
 
 Each daemon embeds its own private, unshared projects. The search index is
 local derived state, and it is not copied to a direct spoke. A direct spoke
-searches shared projects by meaning through its hub and
-embeds only its local projects. The spoke sends the query text to the hub,
-which sends it to its configured embedding provider. Each search costs the hub
+searches shared projects by meaning through its hub instead of embedding them.
+The spoke sends the query text to the hub, which sends it to its configured
+embedding provider. Each search costs the hub
 one query embedding. If the hub is unavailable or too old, automatic search
 returns word matches with a reason, and explicit semantic or hybrid search
 returns an error. The root and daemons joined with
 `kata federation bridge connect` reuse vectors from one selected producer when
-the recipe matches, and only that producer generates missing shared vectors; see
+the input and recipe match, and only that producer generates missing shared
+vectors; see
 [Sharing embedding vectors](../operations/federation.md#sharing-embedding-vectors).
 An all-project MCP semantic or hybrid search returns available results and
 names local projects without embeddings.

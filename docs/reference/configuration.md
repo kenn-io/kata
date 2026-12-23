@@ -1680,10 +1680,8 @@ That is the privacy consent boundary: the operator who writes this section
 authorizes the data flow. For sensitive projects, prefer a local endpoint (for
 example Ollama on loopback) so issue text never leaves the host. Each daemon
 embeds its own private, unshared projects. Direct spokes use their hub to
-search shared projects and do not embed those projects locally. The root
-and daemons joined with `kata federation bridge connect` reuse vectors from one
-selected producer when the recipe matches, and only that producer generates
-missing shared vectors; see
+search shared projects and do not embed those projects locally. A shared
+project can use one producer whose vectors are reused; see
 [Sharing embedding vectors](../operations/federation.md#sharing-embedding-vectors).
 
 ### Index freshness
@@ -1706,10 +1704,10 @@ to the main database (`kata.vectors.db` for the default `kata.db`). With
 PostgreSQL, they live in `halfvec` tables in the selected Kata schema when the
 optional pgvector extension is installed; core PostgreSQL storage works without
 pgvector. See [PostgreSQL operations](../operations/postgres.md) for extension
-and role requirements. Both forms are derived state and stay out of JSONL
-exports. The exports do include vectors, as portable embedding artifacts that a
-restored daemon can reuse; see
-[Privacy and federation](../guide/semantic-search.md#privacy-and-federation).
+and role requirements. Both forms are derived state. The only vectors in
+JSONL exports are retained embedding artifacts. Vectors indexed before v0.19.0 and not
+re-embedded since, or too large for an artifact, are left out and embedded
+again after a restore.
 
 When you upgrade to a Kata version that resets the SQLite sidecar, Kata rebuilds
 the index on the first daemon start after the upgrade, re-embedding only issues

@@ -51,7 +51,7 @@ Federated projects do not each embed everything they store:
 - A direct spoke does not embed shared projects. It sends each search over them
   to its hub, which ranks them with its own index and embedding provider.
 - The root and daemons joined with `kata federation bridge connect` reuse
-  vectors from one selected producer when the recipe matches; only that
+  vectors from one selected producer when the input and recipe match; only that
   producer generates missing shared vectors. See
   [sharing embedding vectors](../operations/federation.md#sharing-embedding-vectors).
 - Local-only projects embed locally.
@@ -158,9 +158,8 @@ Params}.Fingerprint()` over `{model, dims, recipe_version,
 fingerprint_salt}`, plus each nonempty literal `document_prefix`,
 `document_suffix`, `query_prefix`, and `query_suffix`, and
 `request_dimensions` when true. Empty affixes and a false dimension request
-preserve the existing fingerprint. Any component change re-embeds issue
-text without a matching embedding artifact in a *new generation*
-rather than marking existing rows stale in place:
+preserve the existing fingerprint. Any component change re-embeds all issue
+text in a *new generation* rather than marking existing rows stale in place:
 the reconciler fills it in the background while lexical search remains
 available, then cuts over automatically once the fill completes and reclaims the retired
 generation's storage (see "Storage"). Mid-swap the vector leg is
@@ -362,15 +361,11 @@ never exposes a partially-filled index to queries.
 
 ### JSONL export/import
 
-The search index is not exported, but JSONL exports carry vectors as portable
-embedding artifacts (`federation_embedding_artifact` records). After a restore,
-the reconciler reuses an artifact whose input and recipe match and requests new
-embeddings only for issues without one. See
-[Full backup](../operations/backup-restore.md#full-backup) for what each backup
-form keeps.
-
-JSONL export dropped the `issue_embedding` record kind
-kata's earlier single-table embeddings design used to emit; the
+The only vectors in JSONL exports are retained embedding artifacts, which the
+reconciler reuses after a restore when the input and recipe match. Vectors
+indexed before v0.19.0 and not re-embedded since, or too large for an artifact, are left out
+and embedded again. JSONL export dropped the `issue_embedding` record
+kind kata's earlier single-table embeddings design used to emit; the
 sidecar is treated the same as SQLite's FTS index: cheap, trigger- or
 reconciler-rebuilt derived state that does not earn export cost. Import
 still recognizes the `issue_embedding` kind for archives written by older
