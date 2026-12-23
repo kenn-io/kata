@@ -44,6 +44,7 @@ func TestLocalProfileSearchIdentityTimeout(t *testing.T) {
 			} else {
 				got := parseErrorEnvelope(t, []byte(stderr))
 				assert.Equal(t, "daemon_unavailable", got.Error.Kind)
+				assert.Equal(t, "local_unreachable", got.Error.Code)
 				assert.Equal(t, ExitDaemonUnavail, got.Error.ExitCode)
 				message, hint = got.Error.Message, got.Error.Hint
 			}
