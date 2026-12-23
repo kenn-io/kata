@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"net/http/httptest"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -451,7 +450,7 @@ func TestWaitRejectsInvalidFlags(t *testing.T) {
 // server's hard cap rather than blocking on the stuck request.
 func TestWaitTimeoutBoundsHungFetch(t *testing.T) {
 	var canceled atomic.Bool
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := clitest.NewMemoryServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case r.URL.Path == "/api/v1/projects/resolve":
 			_, _ = w.Write([]byte(`{"project":{"id":1,"name":"kata"}}`))
@@ -488,7 +487,7 @@ func TestWaitTimeoutBoundsHungFetch(t *testing.T) {
 // of waiting for the default per-request HTTP timeout.
 func TestWaitTimeoutBoundsRefResolution(t *testing.T) {
 	var canceled atomic.Bool
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := clitest.NewMemoryServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/api/v1/projects/resolve":
 			// The server notices a client disconnect only after the body is read.
@@ -534,7 +533,7 @@ func TestWaitInterruptedRequest(t *testing.T) {
 			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
 			var gets atomic.Int32
-			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			srv := clitest.NewMemoryServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				switch r.URL.Path {
 				case "/api/v1/projects/resolve":
 					if tc.interruptAt != 0 {
@@ -581,7 +580,7 @@ func TestWaitInterruptedRequest(t *testing.T) {
 // ExitWaitTimeout with timed_out=true — the wait command's own timeout budget
 // was never exhausted.
 func TestWaitParentDeadlineDuringResolutionIsNotWaitTimeout(t *testing.T) {
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := clitest.NewMemoryServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/api/v1/projects/resolve":
 			// The server notices a client disconnect only after the body is read.
@@ -617,7 +616,7 @@ func TestWaitParentDeadlineDuringResolutionIsNotWaitTimeout(t *testing.T) {
 // met.
 func TestWaitAnyInitialPassStopsAfterJoinMet(t *testing.T) {
 	var laterFetches atomic.Int32
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := clitest.NewMemoryServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case r.URL.Path == "/api/v1/projects/resolve":
 			_, _ = w.Write([]byte(`{"project":{"id":1,"name":"kata"}}`))

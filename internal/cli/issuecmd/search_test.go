@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
-	"net/http/httptest"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -438,7 +437,7 @@ func TestSearchSuggestsSettings(t *testing.T) {
 			ctx := d.Context()
 			if tc.remote {
 				// The settings of a remote daemon belong to someone else.
-				t.Setenv("KATA_SERVER", "http://127.0.0.1:1")
+				t.Setenv("KATA_SERVER", d.URL)
 				ctx = t.Context()
 				d.Respond("GET /api/v1/ping", map[string]any{"ok": true, "service": "kata"})
 			}
@@ -595,7 +594,7 @@ func TestSearch_DefaultStatusHintRequests(t *testing.T) {
 				require.NoError(t, os.WriteFile(filepath.Join(home, "config.toml"), []byte("[search]\ndefault_status = '"+tt.config+"'\n"), 0o600))
 			}
 			var calls atomic.Int32
-			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			server := clitest.NewMemoryServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				w.Header().Set("Content-Type", "application/json")
 				switch r.URL.Path {
 				case "/api/v1/health":

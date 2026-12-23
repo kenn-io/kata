@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"net/http/httptest"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -423,7 +422,7 @@ func TestEventsTailBusyKeepsReconnecting(t *testing.T) {
 	// Three full BusyRetry cycles (12 busy responses) guarantee that falling
 	// back to exponential backoff (1s+2s+4s, min 3.5s with jitter) would miss
 	// the 3s caller deadline while honoring Retry-After: 0 reconnects at once.
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := clitest.NewMemoryServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if calls.Add(1) <= 12 {
 			w.Header().Set("Retry-After", "0")
 			w.WriteHeader(429)
@@ -513,7 +512,7 @@ func TestEventsTailReconnectsAfterSilentStream(t *testing.T) {
 	t.Cleanup(func() { sseIdleTimeout = previous })
 	var calls atomic.Int32
 	delivered := make(chan struct{}, 1)
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := clitest.NewMemoryServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/event-stream")
 		w.WriteHeader(200)
 		switch calls.Add(1) {
@@ -563,7 +562,7 @@ func TestEventsTailHeartbeatsKeepStreamOpen(t *testing.T) {
 	var calls atomic.Int32
 	var eventSent atomic.Bool
 	reconnected := make(chan bool, 1)
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := clitest.NewMemoryServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/event-stream")
 		w.WriteHeader(200)
 		w.(http.Flusher).Flush()

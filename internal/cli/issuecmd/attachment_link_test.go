@@ -3,7 +3,6 @@ package issuecmd
 import (
 	"encoding/json/v2"
 	"net/http"
-	"net/http/httptest"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -100,7 +99,7 @@ func TestAttachmentCLIReuseAPIVersion(t *testing.T) {
 
 func TestAttachmentLinkCLIInvalidSelector(t *testing.T) {
 	requests := 0
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { requests++; http.Error(w, "unexpected", 500) }))
+	server := clitest.NewMemoryServer(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { requests++; http.Error(w, "unexpected", 500) }))
 	defer server.Close()
 	for _, selector := range []string{"report.pdf", "0"} {
 		t.Run(selector, func(t *testing.T) {

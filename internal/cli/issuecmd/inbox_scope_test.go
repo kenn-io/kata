@@ -3,7 +3,6 @@ package issuecmd
 import (
 	"fmt"
 	"net/http"
-	"net/http/httptest"
 	"strings"
 	"testing"
 
@@ -41,7 +40,7 @@ func TestInboxRefreshFailurePreservesOtherRequests(t *testing.T) {
 	for _, status := range []int{403, 503} {
 		t.Run(fmt.Sprint(status), func(t *testing.T) {
 			const uid = "01ARZ3NDEKTSV4RRFFQ69G5FAV"
-			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			server := clitest.NewMemoryServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				w.Header().Set("Content-Type", "application/json")
 				switch r.URL.Path {
 				case "/api/v1/projects/resolve":

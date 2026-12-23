@@ -3,7 +3,6 @@ package issuecmd
 import (
 	"fmt"
 	"net/http"
-	"net/http/httptest"
 	"sync/atomic"
 	"testing"
 
@@ -30,7 +29,7 @@ func TestSearchStatusDaemonCompatibility(t *testing.T) {
 	for _, version := range []string{"", "nonsense", "0.18.0", "0.19.0", "0.20.0"} {
 		t.Run(version, func(t *testing.T) {
 			var calls atomic.Int32
-			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			server := clitest.NewMemoryServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				switch r.URL.Path {
 				case "/api/v1/health":
 					_, _ = fmt.Fprintf(w, `{"ok":true,"api_schema_version":%q}`, version)

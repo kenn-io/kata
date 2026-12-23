@@ -5,7 +5,6 @@ import (
 	"encoding/json/v2"
 	"fmt"
 	"net/http"
-	"net/http/httptest"
 	"net/http/httputil"
 	"net/url"
 	"os"
@@ -62,7 +61,7 @@ func interceptingProxy(t *testing.T, env *testenv.Env, intercept func(http.Respo
 	// Rewrite, unlike the default director, adds no X-Forwarded-For header,
 	// which the daemon would read as a remote caller.
 	proxy := &httputil.ReverseProxy{Rewrite: func(r *httputil.ProxyRequest) { r.SetURL(target) }}
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := clitest.NewMemoryServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if !intercept(w, r) {
 			proxy.ServeHTTP(w, r)
 		}

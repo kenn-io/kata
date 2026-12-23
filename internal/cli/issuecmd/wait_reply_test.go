@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"net/http/httptest"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -39,7 +38,7 @@ func TestWaitReplyDiscoveryParentDeadlineIsNotWaitTimeout(t *testing.T) {
 func runWaitReplyDiscoveryUntilContextDone(t *testing.T, waitTimeout, parentTimeout time.Duration) (string, error) {
 	t.Helper()
 	var instanceRequests atomic.Int32
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := clitest.NewMemoryServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/api/v1/projects/resolve":
 			_, _ = w.Write([]byte(`{"project":{"id":1,"name":"example-project"}}`))
@@ -73,7 +72,7 @@ func runWaitReplyDiscoveryUntilContextDone(t *testing.T, waitTimeout, parentTime
 // mutation of another inbox must not satisfy a reply wait.
 func TestWaitReplyTransientBaselineAndRecipientIsolation(t *testing.T) {
 	var polls atomic.Int32
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := clitest.NewMemoryServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		switch {
 		case r.URL.Path == "/api/v1/projects/resolve":
@@ -109,7 +108,7 @@ func TestWaitReplyExplicitActorOverridesAuthenticatedActor(t *testing.T) {
 	var polls atomic.Int32
 	authenticatedKey := notification.MetadataKey("authenticated-user")
 	requestedKey := notification.MetadataKey("requested-user")
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := clitest.NewMemoryServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		switch {
 		case r.URL.Path == "/api/v1/projects/resolve":
@@ -167,7 +166,7 @@ func TestWaitReplyJoinAndClosedCompletion(t *testing.T) {
 func TestWaitReplyInfersNormalizedTeammateInbox(t *testing.T) {
 	var polls atomic.Int32
 	deliveredKey := notification.MetadataKey("worker/review")
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := clitest.NewMemoryServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		switch {
 		case r.URL.Path == "/api/v1/projects/resolve":

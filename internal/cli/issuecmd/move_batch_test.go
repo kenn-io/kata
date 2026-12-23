@@ -40,7 +40,7 @@ func TestMoveBatchUnknownStopsNewRowsAndFinishesInflight(t *testing.T) {
 			clitest.WriteJSON(w, http.StatusOK, movedReply(second, "gbbb2").Body)
 		},
 	}, first, second, third)
-	a := cli.DaemonAPI{Ctx: t.Context(), BaseURL: "http://daemon.example", Client: http.DefaultClient}
+	a := cli.DaemonAPI{Ctx: t.Context(), BaseURL: d.URL, Client: http.DefaultClient}
 	client, err := kataclient.NewWithHTTPClient(a.BaseURL, a.Client)
 	require.NoError(t, err)
 	projects, err := projectcmd.LoadProjectRefs(a)

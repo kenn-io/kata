@@ -4,7 +4,6 @@ import (
 	"encoding/json/v2"
 	"fmt"
 	"net/http"
-	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"slices"
@@ -20,7 +19,7 @@ import (
 )
 
 func TestPostFollowupCommentFailureRecommendsSafeKeyedRetry(t *testing.T) {
-	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, _ *http.Request) {
+	server := clitest.NewMemoryServer(t, http.HandlerFunc(func(writer http.ResponseWriter, _ *http.Request) {
 		http.Error(writer, "temporary failure", http.StatusServiceUnavailable)
 	}))
 	t.Cleanup(server.Close)

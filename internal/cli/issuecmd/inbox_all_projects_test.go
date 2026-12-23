@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
-	"net/http/httptest"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -89,7 +88,7 @@ func TestAllProjectsInboxFiltersAndQualifiesAcrossActiveProjects(t *testing.T) {
 
 func TestAllProjectsInboxRejectsOldDaemonBeforeGlobalList(t *testing.T) {
 	var globalCalls atomic.Int32
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := clitest.NewMemoryServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/api/v1/health":
 			_, _ = w.Write([]byte(`{"ok":true,"api_schema_version":"0.8.0"}`))

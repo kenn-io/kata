@@ -9,7 +9,6 @@ import (
 	"maps"
 	"net"
 	"net/http"
-	"net/http/httptest"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -127,7 +126,7 @@ func TestCreateRequestErrorCanceled(t *testing.T) {
 
 func TestCreateCanceledClassificationAtCommandBoundary(t *testing.T) {
 	createHit := make(chan struct{}, 1)
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := clitest.NewMemoryServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/api/v1/projects/resolve":
 			w.Header().Set("Content-Type", "application/json")
@@ -178,7 +177,7 @@ func TestCreateTimeoutClassificationAtCommandBoundary(t *testing.T) {
 		transport.CloseIdleConnections()
 	})
 
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := clitest.NewMemoryServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost || r.URL.Path != "/api/v1/projects/name:example-project/issues" {
 			http.NotFound(w, r)
 			return
@@ -212,7 +211,7 @@ func TestCreateTimeoutClassificationAtCommandBoundary(t *testing.T) {
 }
 
 func TestCreateResponseBodyCutClassificationAtCommandBoundary(t *testing.T) {
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := clitest.NewMemoryServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/api/v1/projects/resolve":
 			w.Header().Set("Content-Type", "application/json")
@@ -419,7 +418,7 @@ func TestResolveProjectID_PropagatesParseError(t *testing.T) {
 		[]byte("not = valid = toml ==="), 0o644))
 
 	var called atomic.Int32
-	srv := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, _ *http.Request) {
+	srv := clitest.NewMemoryServer(t, http.HandlerFunc(func(_ http.ResponseWriter, _ *http.Request) {
 		called.Add(1)
 	}))
 	t.Cleanup(srv.Close)
@@ -438,7 +437,7 @@ func TestResolveProjectID_FallsBackOnMissingConfig(t *testing.T) {
 	dir := t.TempDir() // no .kata.toml
 
 	var got map[string]any
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := clitest.NewMemoryServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		bs, _ := io.ReadAll(r.Body)
 		_ = json.Unmarshal(bs, &got)
 		w.Header().Set("Content-Type", "application/json")
@@ -468,7 +467,7 @@ func TestResolveProjectID_SendsNameAndAliasForWorkspaceConfig(t *testing.T) {
 	require.NoError(t, config.WriteProjectConfig(dir, "project-name"))
 
 	var got map[string]any
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := clitest.NewMemoryServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		bs, _ := io.ReadAll(r.Body)
 		_ = json.Unmarshal(bs, &got)
 		w.Header().Set("Content-Type", "application/json")
@@ -499,7 +498,7 @@ func TestResolveProjectID_SendsAliasOnlyForGitWorkspaceWithoutKataToml(t *testin
 	writeGitDir(t, dir)
 
 	var got map[string]any
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := clitest.NewMemoryServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		bs, _ := io.ReadAll(r.Body)
 		_ = json.Unmarshal(bs, &got)
 		w.Header().Set("Content-Type", "application/json")
@@ -531,7 +530,7 @@ func TestResolveProjectID_ExplicitProjectFlagSendsNameOnly(t *testing.T) {
 	cli.Flags.Project = "explicit"
 
 	var got map[string]any
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := clitest.NewMemoryServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		bs, _ := io.ReadAll(r.Body)
 		_ = json.Unmarshal(bs, &got)
 		w.Header().Set("Content-Type", "application/json")
@@ -572,7 +571,7 @@ func TestResolveProjectID_RewritesStaleKataToml(t *testing.T) {
 					t.Skipf("symlink unavailable: %v", err)
 				}
 			}
-			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			srv := clitest.NewMemoryServer(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 				w.Header().Set("Content-Type", "application/json")
 				_, _ = w.Write([]byte(`{"project":{"id":42,"name":"canonical-name"}}`))
 			}))
@@ -609,7 +608,7 @@ func TestCreateDefaultPriorityRequest(t *testing.T) {
 				require.NoError(t, os.WriteFile(filepath.Join(home, "config.toml"), []byte(tc.config), 0o600))
 			}
 			var body map[string]json.RawMessage
-			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			server := clitest.NewMemoryServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				w.Header().Set("Content-Type", "application/json")
 				switch r.URL.Path {
 				case "/api/v1/projects/resolve":
@@ -660,7 +659,7 @@ func TestCreateDefaultPriorityValidationBeforeNetwork(t *testing.T) {
 				require.NoError(t, os.WriteFile(path, []byte(tc.config), 0o600))
 			}
 			var requests atomic.Int64
-			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			server := clitest.NewMemoryServer(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 				requests.Add(1)
 				http.Error(w, "unexpected request", http.StatusInternalServerError)
 			}))

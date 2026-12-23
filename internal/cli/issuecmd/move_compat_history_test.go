@@ -4,7 +4,6 @@ import (
 	"encoding/json/v2"
 	"fmt"
 	"net/http"
-	"net/http/httptest"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -20,7 +19,7 @@ func TestMoveCLI_LegacyDaemonContract(t *testing.T) {
 		for _, dry := range []bool{false, true} {
 			t.Run(map[bool]string{false: "tree", true: "single"}[single]+map[bool]string{false: "_write", true: "_dry"}[dry], func(t *testing.T) {
 				moves := 0
-				server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				server := clitest.NewMemoryServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 					switch r.URL.Path {
 					case "/api/v1/health":
 						_, _ = w.Write([]byte(`{"ok":true,"api_schema_version":"0.34.0"}`))

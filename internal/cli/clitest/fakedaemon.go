@@ -4,9 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json/v2"
-	"errors"
 	"io"
-	"net"
 	"net/http"
 	"net/url"
 	"reflect"
@@ -22,6 +20,8 @@ import (
 type FakeDaemon struct {
 	// Dir is the folder that commands run in.
 	Dir string
+	// URL is the address of the daemon.
+	URL string
 
 	t        testing.TB
 	mux      *http.ServeMux
@@ -43,8 +43,6 @@ func (r APIRequest) Decode(t testing.TB, out any) {
 	require.NoError(t, json.Unmarshal(r.Body, out), string(r.Body))
 }
 
-const fakeDaemonURL = "http://127.0.0.1:1"
-
 // NewFakeDaemon starts a FakeDaemon that answers no requests yet. Commands reach
 // it until the test ends.
 func NewFakeDaemon(t testing.TB) *FakeDaemon {
@@ -55,18 +53,7 @@ func NewFakeDaemon(t testing.TB) *FakeDaemon {
 		t.Errorf("unexpected request: %s %s", r.Method, r.URL)
 		w.WriteHeader(http.StatusNotImplemented)
 	})
-	connections := &pipeListener{accept: make(chan net.Conn), closed: make(chan struct{})}
-	server := &http.Server{Handler: http.HandlerFunc(d.serve)} //nolint:gosec // G112: only this test connects.
-	served := make(chan struct{})
-	go func() { defer close(served); _ = server.Serve(connections) }()
-	previous := http.DefaultTransport
-	// The CLI copies the default transport, so its own client code still runs.
-	http.DefaultTransport = &http.Transport{DialContext: connections.dial}
-	t.Cleanup(func() {
-		http.DefaultTransport = previous
-		_ = server.Close()
-		<-served
-	})
+	d.URL = NewMemoryServer(t, http.HandlerFunc(d.serve)).URL
 	return d
 }
 
@@ -140,7 +127,7 @@ func (d *FakeDaemon) Request(method, path string) APIRequest {
 
 // Context returns a context whose commands use this daemon.
 func (d *FakeDaemon) Context() context.Context {
-	return ContextWithBaseURL(d.t.Context(), fakeDaemonURL)
+	return ContextWithBaseURL(d.t.Context(), d.URL)
 }
 
 // Run runs a command in Dir and returns its output and error streams.
@@ -164,45 +151,3 @@ func (d *FakeDaemon) Output(args ...string) string {
 	require.NoError(d.t, err, errOut)
 	return out
 }
-
-// pipeListener accepts connections that never leave the process.
-type pipeListener struct {
-	accept chan net.Conn
-	closed chan struct{}
-	once   sync.Once
-}
-
-var errPipeClosed = errors.New("fake daemon stopped")
-
-func (l *pipeListener) dial(ctx context.Context, _, _ string) (net.Conn, error) {
-	client, server := net.Pipe()
-	select {
-	case l.accept <- server:
-		return client, nil
-	case <-l.closed:
-		return nil, errPipeClosed
-	case <-ctx.Done():
-		return nil, ctx.Err()
-	}
-}
-
-func (l *pipeListener) Accept() (net.Conn, error) {
-	select {
-	case c := <-l.accept:
-		return c, nil
-	case <-l.closed:
-		return nil, errPipeClosed
-	}
-}
-
-func (l *pipeListener) Close() error {
-	l.once.Do(func() { close(l.closed) })
-	return nil
-}
-
-func (l *pipeListener) Addr() net.Addr { return pipeAddr{} }
-
-type pipeAddr struct{}
-
-func (pipeAddr) Network() string { return "pipe" }
-func (pipeAddr) String() string  { return "pipe" }

@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
-	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"testing"
@@ -108,7 +107,7 @@ func TestCloseTranscript_DaemonCompatibility(t *testing.T) {
 			}
 			t.Setenv(tc.variable, tc.id)
 			var sent map[string]any
-			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			server := clitest.NewMemoryServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				switch r.URL.Path {
 				case "/api/v1/projects/resolve":
 					_, _ = w.Write([]byte(`{"project":{"id":1,"name":"example-project"}}`))
@@ -181,7 +180,7 @@ agentsview_url = "https://global.example"
 enabled = %t
 `, !tc.globalDisabled, tc.project, tc.globalDisabled)), 0600))
 			var sent map[string]any
-			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			server := clitest.NewMemoryServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				switch r.URL.Path {
 				case "/api/v1/projects/resolve":
 					_, _ = w.Write([]byte(`{"project":{"id":1,"name":"example-project"}}`))

@@ -2,7 +2,6 @@ package issuecmd
 
 import (
 	"net/http"
-	"net/http/httptest"
 	"net/url"
 	"sync/atomic"
 	"testing"
@@ -48,7 +47,7 @@ func TestReady_RejectsUnknownSort(t *testing.T) {
 
 func TestReady_PrioritySortRejectsOldDaemonWithoutFallback(t *testing.T) {
 	var readyCalls atomic.Int32
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := clitest.NewMemoryServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/api/v1/health":
 			_, _ = w.Write([]byte(`{"ok":true,"api_schema_version":"0.40.0"}`))

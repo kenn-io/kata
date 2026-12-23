@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"net"
 	"net/http"
-	"net/http/httptest"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -42,7 +41,7 @@ func TestInboxWatchReadsInitialBacklog(t *testing.T) {
 	const recipient = "coordinator/worker"
 	var gotMethod string
 	var gotQuery url.Values
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := clitest.NewMemoryServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		switch r.URL.Path {
 		case "/api/v1/health":
@@ -117,7 +116,7 @@ func TestInboxWatchRequiresCompactPaginatedAPI(t *testing.T) {
 			clitest.ResetFlags(t)
 			cli.Flags.Project = "example-project"
 			var healthCalls, resolveCalls, listCalls atomic.Int32
-			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			server := clitest.NewMemoryServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				w.Header().Set("Content-Type", "application/json")
 				switch r.URL.Path {
 				case "/api/v1/health":
@@ -154,7 +153,7 @@ func TestInboxWatchRequiresCompactPaginatedAPI(t *testing.T) {
 func TestInboxWatchDrainsEmptyPagesAndSurfacesOversized(t *testing.T) {
 	key := notificationMetadataKey("reader/worker")
 	var cursors []string
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := clitest.NewMemoryServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		if r.URL.Path == "/api/v1/health" {
 			_, _ = fmt.Fprint(w, `{"ok":true,"api_schema_version":"0.43.0"}`)
@@ -248,7 +247,7 @@ func TestInboxWatchDiscardsIncompleteScans(t *testing.T) {
 		{name: "forbidden", ending: "forbidden"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			server := clitest.NewMemoryServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				w.Header().Set("Content-Type", "application/json")
 				if r.URL.Path == "/api/v1/health" {
 					_, _ = fmt.Fprint(w, `{"ok":true,"api_schema_version":"0.43.0"}`)
@@ -393,12 +392,12 @@ func TestInboxWatchPinsSelectedDaemonForItsLifetime(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
 	var reads atomic.Int32
-	other := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+	other := clitest.NewMemoryServer(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		t.Error("watcher followed changed target configuration")
 		w.WriteHeader(http.StatusServiceUnavailable)
 	}))
 	t.Cleanup(other.Close)
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := clitest.NewMemoryServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		switch r.URL.Path {
 		case "/api/v1/health":
@@ -481,7 +480,7 @@ func TestInboxWatchGlobalScopeSkipsMalformedRowsWithoutEnrichment(t *testing.T) 
 	clitest.ResetFlags(t)
 	key := notificationMetadataKey("reader/worker")
 	var gotMeta string
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := clitest.NewMemoryServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		switch r.URL.Path {
 		case "/api/v1/health":
@@ -514,7 +513,7 @@ func TestInboxWatchWarnsOnlyWhenMalformedValueChanges(t *testing.T) {
 	clitest.ResetFlags(t)
 	cli.Flags.Project = "example-project"
 	var reads atomic.Int32
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := clitest.NewMemoryServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		if r.URL.Path == "/api/v1/health" {
 			_, _ = fmt.Fprint(w, `{"ok":true,"api_schema_version":"0.43.0"}`)
@@ -562,7 +561,7 @@ func TestInboxWatchCancellationDuringSetupIsClean(t *testing.T) {
 			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
 			var calls atomic.Int32
-			server := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+			server := clitest.NewMemoryServer(t, http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
 				calls.Add(1)
 				cancel()
 			}))
