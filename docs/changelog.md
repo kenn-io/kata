@@ -9,11 +9,15 @@ All notable changes to kata, grouped by release. Versioned releases start with
 
 ## Unreleased
 
-- Import Beads parent-child dependencies as `parent` links and non-blocking
-  ones, such as `discovered-from`, as `related` links. Every dependency used to
-  become a `blocks` link. Run `kata import --source-format beads` again to
-  correct a project you already imported. See
-  [Migrating from Beads](guide/migrating-from-beads.md#re-running-is-safe).
+- See when a repeating task has stopped and how to resume it. Only closing the
+  latest task as done creates the next one, but closing it as `wontfix` or for
+  another reason used to end the series silently while `kata show` still gave a
+  next date. The CLI close now prints the reopen command, and `kata show`, the
+  TUI, and the web task page say the series has stopped. Closing an older
+  reopened task as done again no longer moves the series back or creates a task
+  for an earlier date, even after a rule change. `kata show --json` reports a null
+  next date for a stopped series. See
+  [Resume a stopped series](reference/cli.md#resume-a-stopped-series).
 - Receive upstream edits and closes from Linear, Notion, Plane, Todoist, Twenty,
   GitLab, the import API, and `kata import --source-format beads` after someone
   comments on or labels the issue in Kata. A field changed only in Kata keeps
@@ -26,6 +30,11 @@ All notable changes to kata, grouped by release. Versioned releases start with
   newer version, that version can replace them. Todoist title and label changes
   arrive even when Todoist reports no update time. See
   [schema 67](development/postgres-migrations.md#schema-67-import-owner-snapshots).
+- Import Beads parent-child dependencies as `parent` links and non-blocking
+  ones, such as `discovered-from`, as `related` links. Every dependency used to
+  become a `blocks` link. Run `kata import --source-format beads` again to
+  correct a project you already imported. See
+  [Migrating from Beads](guide/migrating-from-beads.md#re-running-is-safe).
 
 ## 0.28.0
 <small>2026-12-23</small>
