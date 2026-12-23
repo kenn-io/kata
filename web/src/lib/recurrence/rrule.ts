@@ -349,7 +349,7 @@ type SplitResult = { ok: true; parts: Map<string, string> } | { ok: false; error
 
 function splitSegments(input: string): SplitResult {
   const parts = new Map<string, string>()
-  for (const segment of input.replace(/^RRULE:/, '').split(';')) {
+  for (const segment of input.trim().replace(/^RRULE:/, '').split(';')) {
     if (segment === '') return { ok: false, error: invalid(input, 'empty segment') }
     const eq = segment.indexOf('=')
     if (eq < 0) return { ok: false, error: invalid(input, `malformed segment "${segment}"`) }
@@ -427,7 +427,8 @@ function isWellFormedAdvancedOnly(key: AdvancedOnlyKey, value: string): boolean 
     case 'BYYEARDAY':
       return isIntListInRange(value, -366, 366, { nonZero: true })
     case 'BYEASTER':
-      return value.split(',').every((token) => parseIntStrict(token) !== null)
+      // rrule-go panics on offsets outside its year mask. This range is safe in every year.
+      return isIntListInRange(value, -80, 257, { nonZero: false })
     case 'WKST':
       return (WEEKDAYS as readonly string[]).includes(value)
   }

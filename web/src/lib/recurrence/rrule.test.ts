@@ -10,13 +10,16 @@ it.each([
   expect(formatRRule(rule)).toBe(summary)
 })
 
-it.each(['FREQ=YEARLY;BYEASTER=0', 'RRULE:FREQ=YEARLY;BYEASTER=-2,0,+1'])(
-  'preserves %s in advanced mode',
-  (raw) => {
-    expect(parseRRule(raw)).toMatchObject({ kind: 'advanced', raw })
-  },
-)
+it.each([
+  'FREQ=YEARLY;BYEASTER=0',
+  'RRULE:FREQ=YEARLY;BYEASTER=-2,0,+1',
+  ' RRULE:FREQ=YEARLY;BYEASTER=0\n',
+  'FREQ=YEARLY;BYEASTER=-80',
+  'FREQ=YEARLY;BYEASTER=257',
+])('preserves %s in advanced mode', (raw) => {
+  expect(parseRRule(raw)).toMatchObject({ kind: 'advanced', raw })
+})
 
-it.each(['', '0,', '1,x'])('rejects malformed BYEASTER=%s', (value) => {
+it.each(['', '0,', '1,x', '-81', '258'])('rejects invalid BYEASTER=%s', (value) => {
   expect(parseRRule(`FREQ=YEARLY;BYEASTER=${value}`).kind).toBe('invalid')
 })
