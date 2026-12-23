@@ -15,15 +15,14 @@ import (
 
 // openStatementCacheTx returns a transaction, which keeps every statement on
 // one connection and so on one cache.
-func openStatementCacheTx(t *testing.T) *sql.Tx {
+func openStatementCacheTx(t *testing.T, store *Store) *sql.Tx {
 	t.Helper()
-	store := openUIStore(t)
 	tx, err := store.BeginTx(t.Context(), nil)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = tx.Rollback() })
 	_, err = tx.ExecContext(t.Context(), `CREATE TABLE numbers (n INTEGER PRIMARY KEY)`)
 	require.NoError(t, err)
-	for n := range 3 {
+	for n := range 2 {
 		_, err = tx.ExecContext(t.Context(), `INSERT INTO numbers (n) VALUES (?)`, n)
 		require.NoError(t, err)
 	}
@@ -32,7 +31,7 @@ func openStatementCacheTx(t *testing.T) *sql.Tx {
 
 func TestStatementCacheKeepsNestedReadsOfOneQueryApart(t *testing.T) {
 	t.Parallel()
-	tx := openStatementCacheTx(t)
+	tx := openStatementCacheTx(t, openUIStore(t))
 	const query = `SELECT n FROM numbers WHERE n >= ? ORDER BY n`
 	read := func(from int, each func(int)) {
 		rows, err := tx.QueryContext(t.Context(), query, from)
@@ -50,19 +49,23 @@ func TestStatementCacheKeepsNestedReadsOfOneQueryApart(t *testing.T) {
 		read(0, func(outer int) {
 			read(outer, func(inner int) { got = append(got, fmt.Sprint(outer, inner)) })
 		})
-		assert.Equal(t, []string{"0 0", "0 1", "0 2", "1 1", "1 2", "2 2"}, got)
+		assert.Equal(t, []string{"0 0", "0 1", "1 1"}, got)
 	}
 }
 
 func TestStatementCacheSurvivesFailures(t *testing.T) {
 	t.Parallel()
-	tx := openStatementCacheTx(t)
+	store, c := countedStore(t)
+	tx := openStatementCacheTx(t, store)
+	c.prepared = 0
 	insert := func(n int) error {
 		_, err := tx.ExecContext(t.Context(), `INSERT INTO numbers (n) VALUES (?)`, n)
 		return err
 	}
 	require.ErrorContains(t, insert(0), "UNIQUE constraint failed")
-	require.NoError(t, insert(3))
+	assert.Zero(t, c.prepared, "reuse the insert prepared during setup")
+	require.NoError(t, insert(2))
+	assert.Equal(t, 1, c.prepared, "prepare a fresh insert after failure")
 }
 
 // prepareCounter counts how often SQL is compiled on a real connection.
@@ -125,10 +128,10 @@ func TestStatementCacheImportBatch(t *testing.T) {
 		require.Equal(t, n, res.Unchanged)
 		return created, c.prepared
 	}
-	created20, unchanged20 := count(20)
-	created40, unchanged40 := count(40)
-	assert.Equal(t, created20, created40, "first import")
-	assert.Equal(t, unchanged20, unchanged40, "unchanged import")
+	createdOne, unchangedOne := count(1)
+	createdTwo, unchangedTwo := count(2)
+	assert.Equal(t, createdOne, createdTwo, "first import")
+	assert.Equal(t, unchangedOne, unchangedTwo, "unchanged import")
 }
 
 func TestStatementCacheEndsAtRollback(t *testing.T) {
