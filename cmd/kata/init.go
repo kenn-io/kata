@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -675,7 +676,7 @@ func emitHookWarnings(warnings []string) {
 // because it still carries a beads integration block, and points at the sidecar
 // proposal kata wrote instead. Suppressed in machine-output modes, matching
 // warnGitignoreUpdate.
-func warnBeadsConflict(originalPath, sidecarPath string) {
+func warnBeadsConflict(originalPath, sidecarPath, proposed string) {
 	if currentOutputMode() != outputHuman {
 		return
 	}
@@ -684,6 +685,22 @@ func warnBeadsConflict(originalPath, sidecarPath string) {
 		cwd = ""
 	}
 	fmt.Fprint(os.Stderr, beadsConflictMessage(cwd, originalPath, sidecarPath))
+	first, last := 0, 0
+	for i, line := range strings.Split(proposed, "\n") {
+		if bdWord.MatchString(line) {
+			if first == 0 {
+				first = i + 1
+			}
+			last = i + 1
+		}
+	}
+	if first != 0 {
+		location := fmt.Sprintf("line %d", first)
+		if last != first {
+			location = fmt.Sprintf("lines %d to %d", first, last)
+		}
+		fmt.Fprintf(os.Stderr, "      The copy still mentions `bd` on %s. Review those instructions before adopting it.\n", location)
+	}
 }
 
 // beadsConflictMessage builds the human hint for a declined in-place edit.
@@ -696,7 +713,7 @@ func beadsConflictMessage(cwd, originalPath, sidecarPath string) string {
 	original := displayPath(cwd, originalPath)
 	return fmt.Sprintf(
 		"kata: %s still contains a beads integration block; left it untouched.\n"+
-			"      Wrote a migrated copy to %s (beads block removed, kata guidance added).\n"+
+			"      Wrote a migrated copy to %s (marked Beads blocks removed, kata guidance added).\n"+
 			"      Review it, then `mv %s %s` to adopt — or delete it to keep the original.\n",
 		label, sidecar, shellQuote(sidecar), shellQuote(original))
 }
@@ -976,12 +993,11 @@ func applyAgentGuidanceFile(path string, exists bool, block string) (bool, error
 		return false, err
 	}
 	exists = exists && readExists
-	if exists && hasBeadsBlock(content) {
-		sidecar, err := writeMigrationProposal(path, content, block)
+	if stripped := stripBeadsBlocks(content); exists && stripped != content {
+		err := writeMigrationProposal(path, stripped, block)
 		if err != nil {
 			return false, err
 		}
-		warnBeadsConflict(path, sidecar)
 		return true, nil
 	}
 	return ensureAgentsBlock(path, content, exists, block)
@@ -1012,17 +1028,18 @@ func ensureAgentsBlock(path, content string, exists bool, block string) (bool, e
 
 // writeMigrationProposal writes a <path><suffix> copy of an existing file with
 // the beads block stripped and kata's block added, leaving the original
-// untouched. Returns the sidecar path.
-func writeMigrationProposal(path, content, block string) (string, error) {
-	proposed, err := agentguide.UpsertManagedBlock(stripBeadsBlock(content), block)
+// untouched.
+func writeMigrationProposal(path, content, block string) error {
+	proposed, err := agentguide.UpsertManagedBlock(content, block)
 	if err != nil {
-		return "", err
+		return err
 	}
 	sidecar := path + agentsProposalSuffix
 	if err := writeNewGuidanceFile(sidecar, []byte(proposed)); err != nil {
-		return "", err
+		return err
 	}
-	return sidecar, nil
+	warnBeadsConflict(path, sidecar, proposed)
+	return nil
 }
 
 // writeNewGuidanceFile creates path with data, refusing to follow a symlink a
@@ -1052,31 +1069,25 @@ func rewriteGuidanceFile(path string, data []byte) error {
 	return err
 }
 
-// hasBeadsBlock reports whether content carries a complete beads integration
-// block (both markers, in order).
-func hasBeadsBlock(content string) bool {
-	begin := strings.Index(content, beadsBlockBeginPrefix)
-	if begin == -1 {
-		return false
-	}
-	return strings.Contains(content[begin:], beadsBlockEnd)
+var bdWord = regexp.MustCompile(`\bbd\b`)
+
+// Beads can install either or both blocks. Leave unmatched markers alone.
+func stripBeadsBlocks(content string) string {
+	content = stripBeadsBlock(content, beadsBlockBeginPrefix, beadsBlockEnd)
+	return stripBeadsBlock(content, "<!-- BEGIN BEADS CODEX SETUP", "<!-- END BEADS CODEX SETUP -->")
 }
 
-// stripBeadsBlock removes the beads integration block and collapses the blank
-// space it leaves at the seam. Content without a complete block is returned
-// unchanged. A non-empty result ends with a newline.
-func stripBeadsBlock(content string) string {
-	begin := strings.Index(content, beadsBlockBeginPrefix)
-	if begin == -1 {
+func stripBeadsBlock(content, beginPrefix, endMarker string) string {
+	before, rest, found := strings.Cut(content, beginPrefix)
+	if !found {
 		return content
 	}
-	rel := strings.Index(content[begin:], beadsBlockEnd)
-	if rel == -1 {
+	_, after, found := strings.Cut(rest, endMarker)
+	if !found {
 		return content
 	}
-	end := begin + rel + len(beadsBlockEnd)
-	prefix := strings.TrimRight(content[:begin], "\n")
-	suffix := strings.TrimLeft(content[end:], "\n")
+	prefix := strings.TrimRight(before, "\n")
+	suffix := strings.TrimLeft(after, "\n")
 	switch {
 	case prefix == "":
 		return suffix
