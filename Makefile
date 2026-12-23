@@ -190,7 +190,7 @@ lint: $(CUSTOM_GCL) lint-workflow-retries
 		git fetch --no-tags --unshallow origin main:refs/remotes/origin/main; \
 	fi
 	@set -e; packages="$(LINT_PACKAGES)"; \
-	if [ -z "$$packages" ]; then base=$$(git merge-base origin/main HEAD); packages=$$(scripts/lint-packages.sh "$$base"); fi; \
+	if [ -z "$$packages" ]; then base=$$(git merge-base origin/main HEAD); packages=$$(LINT_GOOS="$(LINT_GOOS)" scripts/lint-packages.sh "$$base"); fi; \
 	if [ -z "$$packages" ]; then echo 'No changed Go packages to lint.'; exit 0; fi; \
 	echo "Linting:" $$packages; \
 	GOLANGCI_LINT_CACHE="$(GOLANGCI_LINT_DIR)" "$(CUSTOM_GCL)" $(LINT_RUN) --config .golangci.yml $(LINT_NEW_FLAGS) $$packages
