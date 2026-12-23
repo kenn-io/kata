@@ -27,6 +27,16 @@ func TestMain(m *testing.M) {
 		runCLIPanicFixture()
 		return
 	}
+	prepareTestEnvironment()
+	if os.Getenv("KATA_STARTUP_FIXTURE") == "1" && len(os.Args) > 1 && os.Args[1] == "daemon" {
+		runStartupFixture()
+	}
+	os.Exit(runTests(m))
+}
+
+// prepareTestEnvironment sets a fixed version and clears the settings of an
+// agent or a person that runs the tests.
+func prepareTestEnvironment() {
 	version.Version = "v1.2.3"
 	version.Commit = "1234567"
 	for _, key := range []string{"CI", "DO_NOT_TRACK", "TELEMETRY_ENABLED", "KATA_TELEMETRY_ENABLED", "KATA_CLOSE_TRANSCRIPT_ENABLED", "OMPCODE", "KATA_AGENT_LINE_WIDTH", "KATA_AGENT_INDEX_THRESHOLD"} {
@@ -39,37 +49,39 @@ func TestMain(m *testing.M) {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
-	if os.Getenv("KATA_STARTUP_FIXTURE") == "1" && len(os.Args) > 1 && os.Args[1] == "daemon" {
-		runStartupFixture()
-	}
+}
+
+// runTests runs the tests of a command package with its own agent homes and
+// returns the exit code.
+func runTests(m *testing.M) int {
 	flag.Parse()
 	if runtime.GOOS == "windows" {
 		// Allow the Windows daemon lifecycle tests 15m, including local runs.
 		if timeout := flag.Lookup("test.timeout"); timeout != nil && timeout.Value.String() == "10m0s" {
 			if err := flag.Set("test.timeout", "15m"); err != nil {
 				fmt.Fprintf(os.Stderr, "extend Windows test timeout: %v\n", err)
-				os.Exit(1)
+				return 1
 			}
 		}
 	}
 	if err := useSelectedNode(); err != nil {
 		fmt.Fprintf(os.Stderr, "select test Node executable: %v\n", err)
-		os.Exit(1)
+		return 1
 	}
 	home, err := os.MkdirTemp("", "kata-test-codex-")
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "create test Codex home: %v\n", err)
-		os.Exit(1)
+		return 1
 	}
 	if err := os.Setenv("CODEX_HOME", home); err != nil {
 		fmt.Fprintf(os.Stderr, "set test Codex home: %v\n", err)
 		_ = os.RemoveAll(home)
-		os.Exit(1)
+		return 1
 	}
 	if err := os.Setenv("CLAUDE_CONFIG_DIR", filepath.Join(home, "claude")); err != nil {
 		fmt.Fprintf(os.Stderr, "set test Claude config: %v\n", err)
 		_ = os.RemoveAll(home)
-		os.Exit(1)
+		return 1
 	}
 	code := testfix.RunIsolated(m)
 	if err := cleanupExternalFixtures(); err != nil {
@@ -80,7 +92,7 @@ func TestMain(m *testing.M) {
 		fmt.Fprintf(os.Stderr, "remove test Codex home: %v\n", err)
 		code = 1
 	}
-	os.Exit(code)
+	return code
 }
 
 // useSelectedNode puts the Node executable a version manager selects first
