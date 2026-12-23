@@ -177,16 +177,10 @@ func TestDaemonClients_ClassifyOnlyTheirOwnDialFailures(t *testing.T) {
 			require.NoError(t, resp.Body.Close())
 		}
 		require.Error(t, err)
-		var provenance daemonTransportProvenance
+		var provenance *daemonTransportError
 		assert.NotErrorAs(t, err, &provenance)
 		assert.Equal(t, ExitInternal, exitCodeForErr(err, true))
 	})
-}
-
-type daemonTransportProvenance interface {
-	error
-	daemonPhase() string
-	selectedUnixSocket() bool
 }
 
 func TestDaemonClientClassifiesUnixFailuresAcrossGeneratedCall(t *testing.T) {
@@ -245,10 +239,10 @@ func TestDaemonClientClassifiesUnixFailuresAcrossGeneratedCall(t *testing.T) {
 			_, err := api.PingWithResponse(t.Context())
 
 			require.Error(t, err)
-			var provenance daemonTransportProvenance
+			var provenance *daemonTransportError
 			require.ErrorAs(t, err, &provenance)
-			assert.Equal(t, tt.wantPhase, provenance.daemonPhase())
-			assert.True(t, provenance.selectedUnixSocket())
+			assert.Equal(t, tt.wantPhase, provenance.phase)
+			assert.True(t, provenance.unixSocket)
 			var netErr net.Error
 			if assert.ErrorAs(t, err, &netErr) {
 				assert.Equal(t, tt.wantTime, netErr.Timeout())
@@ -267,7 +261,7 @@ func TestDaemonClientClassifiesUnixFailuresAcrossGeneratedCall(t *testing.T) {
 
 		require.Error(t, err)
 		require.NotNil(t, resp)
-		var provenance daemonTransportProvenance
+		var provenance *daemonTransportError
 		assert.NotErrorAs(t, err, &provenance)
 		assert.Equal(t, ExitInternal, exitCodeForErr(err, true))
 	})
@@ -283,7 +277,7 @@ func TestDaemonClientClassifiesUnixFailuresAcrossGeneratedCall(t *testing.T) {
 
 		require.Error(t, err)
 		require.NotNil(t, resp)
-		var provenance daemonTransportProvenance
+		var provenance *daemonTransportError
 		assert.NotErrorAs(t, err, &provenance)
 		classified := cliErrorForErr(externalCLIResponseError(resp.StatusCode, resp.Body, err), true)
 		assert.Equal(t, "temporary_failure", classified.Code)
@@ -450,7 +444,7 @@ func TestSameOriginRedirectPreservesMutationUncertainty(t *testing.T) {
 
 			require.Error(t, err)
 			if tt.crossOrigin {
-				var provenance daemonTransportProvenance
+				var provenance *daemonTransportError
 				assert.NotErrorAs(t, err, &provenance)
 				assert.NotContains(t, cliErrorForErr(err, true).Message, "mutation result may be unknown")
 				return

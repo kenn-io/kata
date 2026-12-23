@@ -393,9 +393,6 @@ func (e *daemonTransportError) Temporary() bool {
 	return e.Timeout()
 }
 
-func (e *daemonTransportError) daemonPhase() string      { return e.phase }
-func (e *daemonTransportError) selectedUnixSocket() bool { return e.unixSocket }
-
 func (e *daemonTransportError) mutationOutcomeUnknown() bool {
 	if !e.possiblyTransmitted {
 		return false
