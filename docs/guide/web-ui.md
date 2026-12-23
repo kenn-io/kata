@@ -313,6 +313,11 @@ linked issue references open the referenced issue. The panel also supports:
 The project header lists its repeating tasks. Open the count to edit a rule or
 select **Stop repeating**. Tasks the rule already created stay in the project.
 
+Kata creates the next task only when you complete the latest one as **Done**.
+If you choose another reason, such as **Won't do**, no next task appears, and
+**Repeats** on that task says the series has stopped. To continue, reopen the
+task and complete it as **Done**.
+
 When a close saves a
 [closing-session reference](../reference/configuration.md#closing-session-transcripts),
 the issue's events show `Session: <agent> <id>`, linked when a URL was saved.
