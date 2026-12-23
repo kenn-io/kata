@@ -13,11 +13,20 @@ import (
 	"go.kenn.io/kata/internal/db"
 )
 
-// linkedReadStore runs a hook once after the daemon's batch read of linked
-// issues or of children.
+// linkedReadStore runs a hook once after the daemon's batch read of
+// relationships, linked issues or children.
 type linkedReadStore struct {
 	db.Storage
-	afterPeers, afterChildren func()
+	afterRelationships, afterPeers, afterChildren func()
+}
+
+func (s *linkedReadStore) RelationshipsByIssues(ctx context.Context, ids []int64) (map[int64]db.IssueRelationships, error) {
+	relationships, err := s.Storage.RelationshipsByIssues(ctx, ids)
+	if hook := s.afterRelationships; hook != nil {
+		s.afterRelationships = nil
+		hook()
+	}
+	return relationships, err
 }
 
 func (s *linkedReadStore) LinkedIssuesByIDs(ctx context.Context, ids []int64) (map[int64]db.LinkedIssue, error) {
@@ -174,5 +183,36 @@ func TestProjectAccessWithholdsListWhenLinkedIssueMoves(t *testing.T) {
 				})
 			}
 		}
+	})
+}
+
+// The relationships already hold a child count when the children are read. A
+// child that moves between the two reads must not stay in the count.
+func TestProjectAccessListDropsChildThatMovedAfterItWasCounted(t *testing.T) {
+	projectAccessBackends(t, func(t *testing.T, store db.Storage) {
+		f := newProjectAccessFixture(t, store)
+		spoke, err := store.CreateProject(t.Context(), "spoke-project")
+		require.NoError(t, err)
+		staying := createChildLinkIssue(t.Context(), t, store, f.public.ID, "Staying child")
+		moving := createChildLinkIssue(t.Context(), t, store, spoke.ID, "Moving child")
+		for _, child := range []db.Issue{staying, moving} {
+			_, err = store.CreateLink(t.Context(), db.CreateLinkParams{FromIssueID: child.ID, ToIssueID: f.visible.ID, Type: "parent", Author: "admin"})
+			require.NoError(t, err)
+		}
+		// It is closed so that the list does not return it as a row.
+		_, _, _, err = store.CloseIssue(t.Context(), moving.ID, "done", "admin", "", nil)
+		require.NoError(t, err)
+		moving, err = store.IssueByID(t.Context(), moving.ID)
+		require.NoError(t, err)
+		raced := projectAccessFixtureWithStorage(t, f, &linkedReadStore{Storage: store, afterRelationships: func() {
+			_, moveErr := store.MoveIssueProject(t.Context(), db.MoveIssueProjectIn{
+				IssueID: moving.ID, FromProjectID: spoke.ID, ToProjectID: f.private.ID,
+				IfMatchRev: moving.Revision, Actor: "admin",
+			})
+			require.NoError(t, moveErr)
+		}})
+		status, _, body := raced.request(t, http.MethodGet, "/api/v1/issues?status=open", "nonmember", nil, nil)
+		require.Equal(t, http.StatusOK, status, string(body))
+		assert.Equal(t, db.ChildCounts{Open: 1, Total: 1}, listedChildCounts(t, body, f.visible.UID))
 	})
 }

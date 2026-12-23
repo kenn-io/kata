@@ -1474,8 +1474,9 @@ func hydrateIssueOuts(ctx context.Context, store db.Storage, defaultTimezone str
 	if err != nil {
 		return nil, err
 	}
-	// Child rows matter only to an access check. ChildCounts already holds the
-	// totals for a caller without one.
+	// A limited caller's counts come from the child rows, because the check
+	// before release covers those rows and not the earlier counts. A caller
+	// without limits keeps the counts.
 	children := map[int64][]db.LinkedIssue{}
 	if scoped || accessControlled(ctx) {
 		parentIDs := slices.DeleteFunc(slices.Clone(ids), func(id int64) bool {
@@ -1484,6 +1485,21 @@ func hydrateIssueOuts(ctx context.Context, store db.Storage, defaultTimezone str
 		children, err = store.LinkedChildrenByIssues(ctx, parentIDs)
 		if err != nil {
 			return nil, err
+		}
+		for _, id := range parentIDs {
+			rel := relationships[id]
+			rel.Children = db.ChildCounts{}
+			for _, child := range children[id] {
+				if _, ok := allowed[child.ID]; scoped && !ok {
+					continue
+				}
+				db.RecordIssueScopeTarget(ctx, child.ID)
+				rel.Children.Total++
+				if child.Status == "open" {
+					rel.Children.Open++
+				}
+			}
+			relationships[id] = rel
 		}
 	}
 	if scoped {
@@ -1495,17 +1511,6 @@ func hydrateIssueOuts(ctx context.Context, store db.Storage, defaultTimezone str
 			if rel.ParentIssueID != nil {
 				if _, ok := allowed[*rel.ParentIssueID]; !ok {
 					rel.ParentIssueID = nil
-				}
-			}
-			rel.Children = db.ChildCounts{}
-			for _, child := range children[issue.ID] {
-				if _, ok := allowed[child.ID]; !ok {
-					continue
-				}
-				db.RecordIssueScopeTarget(ctx, child.ID)
-				rel.Children.Total++
-				if child.Status == "open" {
-					rel.Children.Open++
 				}
 			}
 			relationships[issue.ID] = rel
