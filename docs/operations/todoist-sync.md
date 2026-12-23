@@ -126,6 +126,11 @@ bodies include a link to the Todoist task. A completed task maps to closed with
 reason `done`, and a local close reason does not change Todoist's completion
 type.
 
+Labels with non-English letters get a short code so they stay distinct: `Büro`
+becomes `b-ro-2616f09c` and `работа` becomes `imported-4913b122`. Labels
+already imported as `imported` or with letters missing are corrected only when
+the item next changes upstream.
+
 Pending Kata intent wins until a fresh provider read verifies it; otherwise,
 fresh provider observations determine status. Repeated imports and verified
 converged writes do not echo changes back to Todoist. A newer local close or
