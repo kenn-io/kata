@@ -9,6 +9,11 @@ All notable changes to kata, grouped by release. Versioned releases start with
 
 ## Unreleased
 
+- Trust "No open blockers remain." in your inbox. When a blocker is added or
+  reopened, `kata inbox`, `kata inbox --watch`, the TUI, the `kata_inbox` MCP
+  tool, and the browser's **Needs attention** list and task editor now hide the
+  notice at once instead of showing it for up to about 30 seconds more. See
+  [Metadata](reference/metadata.md#reserved-keys-vs-opaque-pass-through).
 - See what `kata edit` and `kata reopen` did to an issue. `kata edit --agent`
   lists only the fields that changed, including a body read from a file or
   stdin. Setting `--owner` on a timed claim makes it permanent even if the
