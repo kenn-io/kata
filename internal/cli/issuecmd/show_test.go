@@ -4,11 +4,8 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"encoding/json/jsontext"
 	"errors"
 	"io"
-	"net/http"
-	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -21,11 +18,12 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/kata/internal/api"
+	"go.kenn.io/kata/internal/brief"
 	"go.kenn.io/kata/internal/cli"
 	"go.kenn.io/kata/internal/cli/clitest"
+	"go.kenn.io/kata/internal/commentref"
+	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/db"
-	"go.kenn.io/kata/internal/db/sqlitestore"
-	"go.kenn.io/kata/internal/testenv"
 	"go.kenn.io/kata/internal/textsafe"
 )
 
@@ -53,32 +51,17 @@ func (r *recordingShowMarkdownRenderer) Render(
 	return "\x1b[1m" + strings.TrimPrefix(body, "## ") + "\x1b[0m", nil
 }
 
-func createShowMarkdownFixture(t *testing.T, env *testenv.Env, dir string, projectID int64) string {
-	t.Helper()
-	type createResponse struct {
-		Issue struct {
-			ShortID string `json:"short_id"`
-		} `json:"issue"`
-	}
-	created := clitest.PostJSON[createResponse](
-		t,
-		env.URL+"/api/v1/projects/"+clitest.Itoa(projectID)+"/issues",
-		map[string]any{
-			"actor": "user-a",
-			"title": "rendered fields",
-			"body":  "## Description",
-		},
-	)
-	clitest.RunCLI(t, env, dir, "--as", "user-b", "comment", created.Issue.ShortID, "--body", "- comment item")
-	return created.Issue.ShortID
+func respondMarkdownIssue(d *clitest.FakeDaemon) {
+	issue := fakeStoredIssue("abc4", "rendered fields", func(i *db.Issue) { i.Body = "## Description" })
+	respondShow(d, fakeShow(issue, func(b *api.ShowIssueResponseBody) {
+		b.Comments = []api.CommentOut{fakeComment(issue, 1, "- comment item")}
+	}))
 }
 
 func TestShowRenderRejectsStructuredModes(t *testing.T) {
-	env, dir, pid := clitest.SetupCLIWorkspace(t)
-	ref := clitest.CreateIssue(t, env, pid, "rendered issue")
 	for _, mode := range []string{"--json", "--agent"} {
 		t.Run(mode, func(t *testing.T) {
-			_, err := clitest.RunCLICapture(t, env, dir, mode, "show", ref, "--render")
+			_, _, err := clitest.NewFakeDaemon(t).Run(mode, "show", "abc4", "--render")
 			cliErr := clitest.RequireCLIError(t, err, cli.ExitUsage)
 			assert.Equal(t, cli.KindUsage, cliErr.Kind)
 			assert.Contains(t, cliErr.Message, "--render requires human output")
@@ -87,8 +70,8 @@ func TestShowRenderRejectsStructuredModes(t *testing.T) {
 }
 
 func TestShowRenderNonTTYKeepsPlainOutputAndSkipsDisplayConfig(t *testing.T) {
-	env, dir, pid := clitest.SetupCLIWorkspace(t)
-	ref := createShowMarkdownFixture(t, env, dir, pid)
+	d := newBoundFakeDaemon(t)
+	respondMarkdownIssue(d)
 	home := t.TempDir()
 	t.Setenv("KATA_HOME", home)
 	require.NoError(t, os.WriteFile(filepath.Join(home, "config.toml"), []byte(`
@@ -97,9 +80,8 @@ markdown_renderer = "not-an-array"
 future_option = true
 `), 0o600))
 
-	plain := clitest.RunCLI(t, env, dir, "show", ref)
-	rendered := clitest.RunCLI(t, env, dir, "show", ref, "--render")
-	assert.Equal(t, plain, rendered)
+	rendered := d.Output("show", "abc4", "--render")
+	assert.Equal(t, d.Output("show", "abc4"), rendered)
 	assert.Contains(t, rendered, "## Description")
 }
 
@@ -206,9 +188,10 @@ func TestRenderAndPrintShowHumanDoesNotPrintPartialRecord(t *testing.T) {
 }
 
 func TestShowRenderBuiltinFormatsMarkdownFields(t *testing.T) {
-	env, dir, pid := clitest.SetupCLIWorkspace(t)
-	ref := createShowMarkdownFixture(t, env, dir, pid)
+	d := newBoundFakeDaemon(t)
+	respondMarkdownIssue(d)
 	clitest.StubIsTTY(t, true)
+	t.Setenv("KATA_TELEMETRY_ENABLED", "0") // A terminal counts as a person's use.
 	t.Setenv("NO_COLOR", "1")
 	output, err := os.CreateTemp(t.TempDir(), "show-output-*")
 	require.NoError(t, err)
@@ -217,10 +200,9 @@ func TestShowRenderBuiltinFormatsMarkdownFields(t *testing.T) {
 	cmd := clitest.NewRootCmd()
 	cmd.SetOut(output)
 	cmd.SetErr(output)
-	cmd.SetArgs([]string{"--workspace", dir, "show", ref, "--render"})
-	cmd.SetContext(clitest.ContextWithBaseURL(t.Context(), env.URL))
+	cmd.SetArgs([]string{"show", "abc4", "--render"})
+	cmd.SetContext(d.Context())
 	require.NoError(t, cmd.Execute())
-	require.NoError(t, output.Sync())
 	_, err = output.Seek(0, io.SeekStart)
 	require.NoError(t, err)
 	got, err := io.ReadAll(output)
@@ -233,24 +215,51 @@ func TestShowRenderBuiltinFormatsMarkdownFields(t *testing.T) {
 	assert.Contains(t, text, "--- comments ---")
 }
 
-func TestShow_RendersLabelsAndLinksSections(t *testing.T) {
-	env, dir, pid := clitest.SetupCLIWorkspace(t)
-	parent := clitest.CreateIssue(t, env, pid, "parent")
-	child := clitest.CreateIssue(t, env, pid, "child")
-	// Two labels so we exercise the comma-join.
-	for _, label := range []string{"bug", "area:ui"} {
-		clitest.RunCLI(t, env, dir, "label", "add", child, label)
+func TestShowOutput(t *testing.T) {
+	plain := fakeShow(fakeStoredIssue("abc4", "plain issue"))
+	issue := fakeStoredIssue("abc4", "full issue", func(i *db.Issue) {
+		i.Body, i.Owner, i.AssignmentExpiresOn, i.Priority, i.Revision = "Two\nlines.", new("worker"), new(fakeTime), new(int64(2)), 5
+		i.Metadata = `{"work.branch":"feature/x","work.attention":"stuck"}`
+	})
+	full := fakeShow(issue, func(b *api.ShowIssueResponseBody) {
+		b.Issue.Labels = []string{"area:ui", "bug"}
+		b.Labels = []db.IssueLabel{{Label: "area:ui"}, {Label: "bug"}}
+		self := fakeLinkPeer("abc4", fakeProjectName)
+		// Each link type is stored in one direction, and show names it from the
+		// side of the issue that it prints.
+		b.Links = []api.LinkOut{
+			{Type: "parent", From: self, To: fakeLinkPeer("aaa1", fakeProjectName)},
+			{Type: "parent", From: fakeLinkPeer("bbb2", fakeProjectName), To: self},
+			{Type: "blocks", From: self, To: fakeLinkPeer("ccc3", fakeProjectName)},
+			{Type: "blocks", From: fakeLinkPeer("ddd4", fakeProjectName), To: self},
+			{Type: "related", From: self, To: fakeLinkPeer("eee5", fakeTargetName)},
+		}
+	})
+	for _, tc := range []struct {
+		name string
+		args []string
+		body api.ShowIssueResponseBody
+		want string
+	}{
+		{"plain", nil, plain, "abc4  plain issue  [open]  by tester\n"},
+		{"plain for agents", []string{"--agent"}, plain, "OK show abc4\nIssue: abc4 \"plain issue\"\nStatus: open\nRevision: 1\nBody:\n```text\n\n```\n"},
+		{"full", nil, full, "abc4  full issue  [open]  by tester\nowner: worker until 2026-05-24T12:00:00Z\n" +
+			"\nTwo\nlines.\n" +
+			"\n--- labels ---\narea:ui, bug\n" +
+			"\n--- links ---\nparent: aaa1\nchild: bbb2\nblocks: ccc3\nblocked-by: ddd4\nrelated: target-project#eee5\n" +
+			"\n--- metadata ---\nwork.attention = \"stuck\"\nwork.branch = \"feature/x\"\n"},
+		{"full for agents", []string{"--agent"}, full, "OK show abc4\nIssue: abc4 \"full issue\"\nStatus: open\nOwner: worker\n" +
+			"Assignment-Expires-On: 2026-05-24T12:00:00Z\nLabels: area:ui,bug\nPriority: 2\nRevision: 5\n" +
+			"Metadata:\n" + `- key=work.attention value="\"stuck\""` + "\n" + `- key=work.branch value="\"feature/x\""` + "\n" +
+			"Body:\n```text\nTwo\nlines.\n```\n" +
+			"Links:\n- type=parent issue=aaa1\n- type=child issue=bbb2\n- type=blocks issue=ccc3\n- type=blocked-by issue=ddd4\n- type=related issue=target-project#eee5\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			d := newBoundFakeDaemon(t)
+			respondShow(d, tc.body)
+			assert.Equal(t, tc.want, d.Output(append(tc.args, "show", "abc4")...))
+		})
 	}
-	clitest.CreateLinkViaHTTP(t, env, pid, child, "parent", parent)
-
-	out := clitest.RunCLI(t, env, dir, "show", child)
-	// Exact section headers and comma-joined label rendering.
-	assert.Contains(t, out, "--- labels ---")
-	assert.Contains(t, out, "area:ui, bug")
-	// Links section: viewer (child) is on the "from" side of (from=child parent to=parent)
-	// so it reads "parent: <parent_short_id>" — its parent is the parent issue.
-	assert.Contains(t, out, "--- links ---")
-	assert.Contains(t, out, "parent: "+parent)
 }
 
 func TestShow_AgentOutputRendersIssueBodyLabelsAndComments(t *testing.T) {
@@ -284,341 +293,76 @@ func TestShow_AgentOutputRendersIssueBodyLabelsAndComments(t *testing.T) {
 	assert.NotContains(t, out, "Owner:")
 }
 
-func TestShow_AgentOutputIncludesRevision(t *testing.T) {
-	env, dir, pid := clitest.SetupCLIWorkspace(t)
-	ref := clitest.CreateIssue(t, env, pid, "revision task")
-	clitest.RunCLI(t, env, dir, "meta", "set", ref, "work.attention", "needs-human")
-
-	out := clitest.RunCLI(t, env, dir, "--agent", "show", ref)
-
-	assert.Contains(t, out, "Revision: 2\n")
-}
-
-func TestShowDisplaysTimedAssignmentExpiry(t *testing.T) {
-	env, dir, pid := clitest.SetupCLIWorkspace(t)
-	ref := clitest.CreateIssue(t, env, pid, "timed assignment")
-	clitest.RunCLIAs(t, env, dir, "worker", "claim", ref, "--ttl", "2m")
-
-	human := clitest.RunCLI(t, env, dir, "show", ref)
-	agent := clitest.RunCLI(t, env, dir, "--agent", "show", ref)
-
-	assert.Contains(t, human, "owner: worker until ")
-	assert.Contains(t, agent, "Owner: worker\n")
-	assert.Regexp(t, `(?m)^Assignment-Expires-On: \d{4}-\d{2}-\d{2}T`, agent)
-}
-
-func TestShow_AgentOutputLinkRowsUseExistingLinkResponseFields(t *testing.T) {
-	env, dir, pid := clitest.SetupCLIWorkspace(t)
-	blocker := clitest.CreateIssue(t, env, pid, "blocker")
-	blocked := clitest.CreateIssue(t, env, pid, "blocked title")
-	clitest.CreateLinkViaHTTP(t, env, pid, blocker, "blocks", blocked)
-
-	out := clitest.RunCLI(t, env, dir, "--agent", "show", blocker)
-
-	assert.Contains(t, out, "Links:\n")
-	assert.Contains(t, out, "- type=blocks issue="+blocked)
-	assert.NotContains(t, out, `title="blocked title"`)
-}
-
-func TestShow_AgentOutputLinkRowsUsePOVLabels(t *testing.T) {
-	env, dir, pid := clitest.SetupCLIWorkspace(t)
-	blocker := clitest.CreateIssue(t, env, pid, "blocker")
-	blocked := clitest.CreateIssue(t, env, pid, "blocked")
-	clitest.CreateLinkViaHTTP(t, env, pid, blocker, "blocks", blocked)
-
-	out := clitest.RunCLI(t, env, dir, "--agent", "show", blocked)
-
-	assert.Contains(t, out, "- type=blocked-by issue="+blocker)
-	assert.NotContains(t, out, "- type=blocks issue="+blocker)
-}
-
-func TestShow_NoClaimLineOnNonFederatedUnclaimedIssue(t *testing.T) {
-	env, dir, pid := clitest.SetupCLIWorkspace(t)
-	ref := clitest.CreateIssue(t, env, pid, "plain issue")
-
-	out := clitest.RunCLI(t, env, dir, "show", ref)
-	assert.NotContains(t, out, "lease:")
-}
-
-func TestShow_ActiveHardClaimRendersOneClaimLine(t *testing.T) {
-	env, dir, pid, ref := clitest.SetupFederatedHubIssue(t, "claimed issue")
-	clitest.AcquireLease(t, env, pid, ref, "alice", 0)
-
-	out := clitest.RunCLI(t, env, dir, "show", ref)
-
-	lines := leaseLines(out)
-	require.Len(t, lines, 1)
-	assert.Contains(t, lines[0], "lease: alice from instance ")
-	assert.Contains(t, lines[0], "(hard)")
-}
-
-func TestShow_PendingClaimsRenderPendingNewestFirst(t *testing.T) {
-	env, dir, pid, ref := clitest.SetupFederatedHubIssue(t, "pending issue")
-	oldAt := time.Date(2026, 5, 23, 12, 0, 0, 0, time.UTC)
-	newAt := oldAt.Add(2 * time.Minute)
-	enqueueCLIPendingClaim(t, env.DB, pid, ref, "oldest", oldAt)
-	enqueueCLIPendingClaim(t, env.DB, pid, ref, "newest", newAt)
-
-	out := clitest.RunCLI(t, env, dir, "show", ref)
-
-	lines := leaseLines(out)
-	require.Equal(t, []string{
-		"lease: newest pending",
-		"lease: oldest pending",
-	}, lines)
-}
-
-func TestShow_UnreachableHubRendersCachedTimedClaimAndPending(t *testing.T) {
-	ctx := t.Context()
-	env, dir, pid := clitest.SetupCLIWorkspace(t)
-	created := clitest.CreateIssueViaHTTPFull(t, env, dir, "cached claim")
-	clitest.EnableSpokeClaims(t, env, pid)
-	hubNow := time.Now().UTC().Add(5 * time.Minute)
-	expiresAt := hubNow.Add(29*time.Minute + 30*time.Second)
-	require.NoError(t, env.DB.ApplyClaimStatus(ctx, pid, created.UID, db.ClaimStatus{
-		Held: true,
-		Holder: db.ClaimPrincipal{
-			HolderInstanceUID: "01HZNQ7VFPK1XGD8R5MABCD4CD",
-			Holder:            "cached",
-			ClientKind:        "cli",
+func TestShowLeaseOutput(t *testing.T) {
+	// The hub clock runs a year ahead of this one, so only it gives this time left.
+	hubNow := time.Now().UTC().AddDate(1, 0, 0)
+	timed := &api.IssueClaimOut{Holder: "hub-alice", HolderInstanceUID: "01HZNQ7VFPK1XGD8R5MABCD4EF", ClaimKind: "timed", ExpiresAt: new(hubNow.Add(29*time.Minute + 30*time.Second))}
+	hard := &api.IssueClaimOut{Holder: "alice", HolderInstanceUID: "01HZNQ7VFPK1XGD8R5MABCD4EF", ClaimKind: "hard"}
+	pending := []api.PendingClaimOut{{Holder: "newest"}, {Holder: "oldest"}}
+	violations := []api.ClaimViolationOut{{
+		OffendingEventType: "issue.updated", OffendingOriginInstanceUID: clitest.CLIViolationSpokeUID, Reason: "uncovered_work", At: fakeTime,
+		Actor: "Ana [member:11111111-1111-4111-8111-111111111111; enrollment:11111111-1111-4111-8111-111111111111]",
+	}}
+	for _, tc := range []struct {
+		name         string
+		edit         func(*api.ShowIssueResponseBody)
+		human, agent string
+	}{
+		{"hard", func(b *api.ShowIssueResponseBody) { b.Lease = hard },
+			"lease: alice from instance 01HZNQ7VFPK1XGD8R5MABCD4EF (hard)\n",
+			"- lease=active holder=alice holder_instance=01HZNQ7VFPK1XGD8R5MABCD4EF kind=hard\n"},
+		{"timed and pending", func(b *api.ShowIssueResponseBody) { b.Lease, b.LeaseHubNow, b.PendingLeases = timed, &hubNow, pending },
+			"lease: hub-alice from instance 01HZNQ7VFPK1XGD8R5MABCD4EF (timed, 29m left)\nlease: newest pending\nlease: oldest pending\n",
+			`- lease=active holder=hub-alice holder_instance=01HZNQ7VFPK1XGD8R5MABCD4EF kind="timed, 29m left"` + "\n- lease=pending holder=newest\n- lease=pending holder=oldest\n"},
+		{"violation", func(b *api.ShowIssueResponseBody) {
+			b.LeaseViolations, b.LeaseViolationCount = violations, new(int64(4))
 		},
-		Claim: &db.IssueClaim{
-			ClaimUID:          "01HZNQ7VFPK1XGD8R5MABCD4CC",
-			ProjectID:         pid,
-			IssueID:           created.ID,
-			IssueUID:          created.UID,
-			Holder:            "cached",
-			HolderInstanceUID: "01HZNQ7VFPK1XGD8R5MABCD4CD",
-			ClientKind:        "cli",
-			ClaimKind:         "timed",
-			AcquiredAt:        hubNow.Add(-time.Minute),
-			ExpiresAt:         &expiresAt,
-			Revision:          1,
-			UpdatedAt:         hubNow,
-		},
-		HubNow: hubNow,
-	}))
-	enqueueCLIPendingClaim(t, env.DB, pid, created.ShortID, "pending", hubNow.Add(time.Minute))
-
-	out := clitest.RunCLI(t, env, dir, "show", created.ShortID)
-
-	lines := leaseLines(out)
-	require.Len(t, lines, 2)
-	assert.Contains(t, lines[0], "lease: cached from instance 01HZNQ7VFPK1XGD8R5MABCD4CD (timed, ")
-	assert.Contains(t, lines[0], " left)")
-	assert.Equal(t, "lease: pending pending", lines[1])
-}
-
-func TestShow_TimedClaimUsesClaimHubNowForTimeLeft(t *testing.T) {
-	env, dir, pid := clitest.SetupCLIWorkspace(t)
-	created := clitest.CreateIssueViaHTTPFull(t, env, dir, "fresh hub claim")
-	hubNow := time.Now().UTC().Add(5 * time.Minute)
-	expiresAt := hubNow.Add(29*time.Minute + 30*time.Second)
-	hub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		assert.Equal(t, http.MethodGet, r.Method)
-		assert.Equal(t, "Bearer claim-token", r.Header.Get("Authorization"))
-		assert.Equal(t, "/api/v1/projects/42/issues/"+created.UID+"/lease", r.URL.Path)
-		require.NoError(t, json.NewEncoder(w).Encode(api.ClaimStatusBody{
-			Held: true,
-			Holder: api.ClaimPrincipalOut{
-				HolderInstanceUID: "01HZNQ7VFPK1XGD8R5MABCD4EF",
-				Holder:            "hub-alice",
-				ClientKind:        "cli",
-			},
-			Claim: &api.IssueClaimOut{
-				ClaimUID:          "01HZNQ7VFPK1XGD8R5MABCD4EE",
-				ProjectID:         42,
-				IssueUID:          created.UID,
-				Holder:            "hub-alice",
-				HolderInstanceUID: "01HZNQ7VFPK1XGD8R5MABCD4EF",
-				ClientKind:        "cli",
-				ClaimKind:         "timed",
-				AcquiredAt:        hubNow.Add(-time.Minute),
-				ExpiresAt:         &expiresAt,
-				Revision:          1,
-				UpdatedAt:         hubNow,
-			},
-			HubNow: hubNow,
-		}))
-	}))
-	t.Cleanup(hub.Close)
-	clitest.EnableSpokeClaimsTo(t, env, pid, hub.URL, 42)
-
-	out := clitest.RunCLI(t, env, dir, "show", created.ShortID)
-
-	lines := leaseLines(out)
-	require.Len(t, lines, 1)
-	assert.Equal(t, "lease: hub-alice from instance 01HZNQ7VFPK1XGD8R5MABCD4EF (timed, 29m left)", lines[0])
-}
-
-func TestShow_JSONIncludesClaimFields(t *testing.T) {
-	env, dir, pid, ref := clitest.SetupFederatedHubIssue(t, "json claim issue")
-	clitest.AcquireLease(t, env, pid, ref, "alice", 0)
-	enqueueCLIPendingClaim(t, env.DB, pid, ref, "pending", time.Now().UTC())
-
-	out := clitest.RunCLI(t, env, dir, "--json", "show", ref)
-
-	var body map[string]jsontext.Value
-	require.NoError(t, json.Unmarshal([]byte(out), &body))
-	assert.Contains(t, body, "lease")
-	assert.Contains(t, body, "pending_leases")
-	assert.Contains(t, body, "lease_hub_now")
-}
-
-func TestShow_ClaimViolationsRenderForFederatedIssueAndJSONCount(t *testing.T) {
-	env, dir, pid, ref := clitest.SetupFederatedHubIssue(t, "violated issue")
-	actor := "Ana [member:11111111-1111-4111-8111-111111111111; enrollment:11111111-1111-4111-8111-111111111111]"
-	ctx := t.Context()
-	issue, err := env.DB.IssueByShortID(ctx, pid, ref, db.IncludeDeletedNo)
-	require.NoError(t, err)
-	_, err = env.DB.AcquireClaim(ctx, db.AcquireClaimParams{
-		ProjectID: pid,
-		IssueRef:  ref,
-		Principal: db.ClaimPrincipal{
-			HolderInstanceUID: clitest.CLIViolationSpokeUID,
-			Holder:            "holder",
-			ClientKind:        "cli",
-		},
-		ClaimKind: "hard",
-		Now:       time.Date(2026, 5, 24, 12, 0, 0, 0, time.UTC),
-	})
-	require.NoError(t, err)
-	for i := range int64(4) {
-		clitest.IngestCLIClaimViolation(t, env, pid, issue, actor, "issue.updated", 20+i)
-	}
-
-	out := clitest.RunCLI(t, env, dir, "show", ref)
-
-	lines := claimViolationLines(out)
-	require.Len(t, lines, 3)
-	assert.Contains(t, lines[0], "lease violation: ")
-	assert.Contains(t, lines[0], " issue.updated by Ana from instance "+clitest.CLIViolationSpokeUID+" ")
-	assert.Contains(t, lines[0], "(uncovered_work)")
-	assert.NotContains(t, out, "lease violations: 4")
-	assert.NotContains(t, out, "member:")
-
-	jsonOut := clitest.RunCLI(t, env, dir, "--json", "show", ref)
-	var body struct {
-		ClaimViolationCount int `json:"lease_violation_count"`
-		ClaimViolations     []struct {
-			OffendingEventType        string `json:"offending_event_type"`
-			OffendingOriginInstanceID string `json:"offending_origin_instance_uid"`
-			Actor                     string `json:"actor"`
-			Reason                    string `json:"reason"`
-		} `json:"lease_violations"`
-	}
-	require.NoError(t, json.Unmarshal([]byte(jsonOut), &body))
-	assert.Equal(t, 4, body.ClaimViolationCount)
-	require.Len(t, body.ClaimViolations, 3)
-	assert.Equal(t, "issue.updated", body.ClaimViolations[0].OffendingEventType)
-	assert.Equal(t, clitest.CLIViolationSpokeUID, body.ClaimViolations[0].OffendingOriginInstanceID)
-	assert.Equal(t, actor, body.ClaimViolations[0].Actor)
-	agent := clitest.RunCLI(t, env, dir, "--agent", "show", ref)
-	assert.Contains(t, agent, "actor=Ana")
-	assert.NotContains(t, agent, "member:")
-	assert.Equal(t, "uncovered_work", body.ClaimViolations[0].Reason)
-}
-
-// TestShow_LinkLabelInvertsOnToSide verifies that when show runs against
-// the link's "to" side, the rendered LABEL inverts to read from the
-// viewer's perspective: the parent slot's "to" end is the parent of
-// the "from" end, so from the parent's POV (parent of child), the link
-// reads "child: <child_short_id>".
-func TestShow_LinkLabelInvertsOnToSide(t *testing.T) {
-	env, dir, pid := clitest.SetupCLIWorkspace(t)
-	parent := clitest.CreateIssue(t, env, pid, "parent")
-	child := clitest.CreateIssue(t, env, pid, "child")
-	// child → parent stores (from=child, to=parent). Showing parent puts
-	// us on the to side.
-	clitest.CreateLinkViaHTTP(t, env, pid, child, "parent", parent)
-
-	out := clitest.RunCLI(t, env, dir, "show", parent)
-	assert.Contains(t, out, "child: "+child,
-		"showing the parent issue must label the link as `child` from its POV")
-}
-
-func TestShow_AcceptsBareUIDAndQualified(t *testing.T) {
-	env, dir, pid := clitest.SetupCLIWorkspace(t)
-	created := clitest.CreateIssueViaHTTPFull(t, env, dir, "uid target")
-	_ = pid // pid not needed; we resolve via created.ShortID
-
-	for _, ref := range []string{created.ShortID, "kata#" + created.ShortID, created.UID} {
-		out := clitest.RunCLI(t, env, dir, "show", ref)
-		assert.Contains(t, out, "uid target", "ref %s", ref)
+			"lease violation: 2026-05-24T12:00:00Z issue.updated by Ana from instance " + clitest.CLIViolationSpokeUID + " (uncovered_work)\n",
+			"- lease_violation=2026-05-24T12:00:00Z event=issue.updated actor=Ana offending_instance=" + clitest.CLIViolationSpokeUID + " reason=uncovered_work\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			d := newBoundFakeDaemon(t)
+			respondShow(d, fakeShow(fakeStoredIssue("abc4", "claimed issue"), tc.edit))
+			assert.Equal(t, "abc4  claimed issue  [open]  by tester\n"+tc.human, d.Output("show", "abc4"))
+			assert.Equal(t, "OK show abc4\nIssue: abc4 \"claimed issue\"\nStatus: open\nRevision: 1\n"+tc.agent+"Body:\n```text\n\n```\n",
+				d.Output("--agent", "show", "abc4"))
+		})
 	}
 }
 
-// TestShow_LegacyNumberFails pins that bare numeric refs no longer resolve.
-// The ResolveRef helper rejects them up-front with a guidance message.
-func TestShow_LegacyNumberFails(t *testing.T) {
-	env, dir, _ := clitest.SetupCLIWorkspace(t)
-	_, err := clitest.RunCLICapture(t, env, dir, "show", "1")
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "legacy issue number")
-}
-
-// TestShow_BareRefHonorsProjectFlagOutsideWorkspace pins that --project
-// is consulted by ResolveRef as the fallback project name for bare
-// refs when the workspace has no .kata.toml binding. Earlier the code
-// passed only WorkspaceProjectName(start) so --project was ignored and
-// the user got "no project bound to this workspace" even though they
-// had explicitly named one.
-func TestShow_BareRefHonorsProjectFlagOutsideWorkspace(t *testing.T) {
-	env, dir, _ := clitest.SetupCLIWorkspace(t)
-	created := clitest.CreateIssueViaHTTPFull(t, env, dir, "ref outside workspace")
-
-	// Use a fresh temp dir with no .kata.toml so WorkspaceProjectName
-	// returns "". The --project flag must supply the project binding
-	// ResolveRef needs to resolve the bare short_id.
-	outside := t.TempDir()
-	out := clitest.RunCLI(t, env, outside, "--project", "kata", "show", created.ShortID)
-	assert.Contains(t, out, "ref outside workspace")
-}
-
-func leaseLines(out string) []string {
-	lines := []string{}
-	for line := range strings.SplitSeq(out, "\n") {
-		line = strings.TrimSpace(line)
-		if strings.HasPrefix(line, "lease: ") {
-			lines = append(lines, line)
-		}
+// A reference can name its project. Otherwise --project does, and then the folder.
+func TestShowResolvesTheReference(t *testing.T) {
+	uid := fakeUID("abc4")
+	for _, tc := range []struct {
+		name, folder string
+		args         []string
+		project, ref string
+	}{
+		{"short ID", fakeProjectName, []string{"abc4"}, fakeProjectName, "abc4"},
+		{"UID", fakeProjectName, []string{uid}, fakeProjectName, uid},
+		{"qualified", fakeProjectName, []string{"other-project#abc4"}, "other-project", "abc4"},
+		{"project flag in an unbound folder", "", []string{"abc4", "--project", "other-project"}, "other-project", "abc4"},
+		{"project flag in a bound folder", fakeProjectName, []string{"abc4", "--project", "other-project"}, "other-project", "abc4"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			d := newFakeDaemon(t)
+			if tc.folder != "" {
+				require.NoError(t, config.WriteProjectConfig(d.Dir, tc.folder))
+			}
+			respondResolve(d, tc.project)
+			respondShow(d, fakeShow(fakeStoredIssue("abc4", "uid target")))
+			assert.Contains(t, d.Output(append([]string{"show"}, tc.args...)...), "uid target")
+			var sent api.ResolveProjectRequest
+			d.Request("POST", "/api/v1/projects/resolve").Decode(t, &sent.Body)
+			assert.Equal(t, tc.project, sent.Body.Name)
+			d.Request("GET", fakeIssuePath(fakeProjectID, tc.ref))
+		})
 	}
-	return lines
 }
 
-func claimViolationLines(out string) []string {
-	lines := []string{}
-	for line := range strings.SplitSeq(out, "\n") {
-		line = strings.TrimSpace(line)
-		if strings.HasPrefix(line, "lease violation: ") {
-			lines = append(lines, line)
-		}
-	}
-	return lines
-}
-
-func enqueueCLIPendingClaim(
-	t *testing.T,
-	store *sqlitestore.Store,
-	projectID int64,
-	ref string,
-	holder string,
-	at time.Time,
-) db.PendingClaimRequest {
-	t.Helper()
-	pending, err := store.EnqueuePendingClaim(t.Context(), db.PendingClaimParams{
-		ProjectID: projectID,
-		IssueRef:  ref,
-		Principal: db.ClaimPrincipal{
-			HolderInstanceUID: store.InstanceUID(),
-			Holder:            holder,
-			ClientKind:        "cli",
-		},
-		ClaimKind: "hard",
-		Now:       at,
-	})
-	require.NoError(t, err)
-	return pending
+func TestShowRejectsALegacyNumberBeforeAnyRequest(t *testing.T) {
+	_, _, err := clitest.NewFakeDaemon(t).Run("--project", fakeProjectName, "show", "1")
+	assert.Contains(t, clitest.RequireCLIError(t, err, cli.ExitValidation).Message, "legacy issue number")
 }
 
 // TestPeerRefForDisplay_SanitizesHostileQualifiedRef pins the terminal
@@ -640,29 +384,18 @@ func TestPeerRefForDisplay_SanitizesHostileQualifiedRef(t *testing.T) {
 	assert.Contains(t, got, "#abc4", "the ref itself must survive sanitization")
 }
 
-func TestShow_JSONIssueCarriesLabelStrings(t *testing.T) {
-	env, dir, _, ref := clitest.SetupWorkspaceWithIssue(t, "labelled")
-	clitest.RunCLI(t, env, dir, "label", "add", ref, "needs-review")
-
-	out := clitest.RunCLI(t, env, dir, "show", ref, "--json")
-	var shown struct {
-		Issue struct {
-			Labels []string `json:"labels"`
-		} `json:"issue"`
-	}
-	require.NoError(t, json.Unmarshal([]byte(out), &shown))
-	assert.Equal(t, []string{"needs-review"}, shown.Issue.Labels)
-}
+// brief prints the show record under its own header, then its own section.
 func TestBriefReusesShowAgentPacket(t *testing.T) {
-	env, dir, pid := clitest.SetupCLIWorkspace(t)
-	ref := clitest.CreateIssue(t, env, pid, "brief task")
-	clitest.RunCLI(t, env, dir, "meta", "set", ref, "work.attention", "needs-human")
+	d := newBoundFakeDaemon(t)
+	respondShow(d, fakeShow(fakeStoredIssue("abc4", "brief task", func(i *db.Issue) { i.Metadata = `{"work.attention":"needs-human"}` })))
 
-	out := clitest.RunCLI(t, env, dir, "--agent", "brief", ref)
-
-	assert.Contains(t, out, "OK brief "+ref+"\n")
-	assert.Contains(t, out, "Issue: "+ref+" \"brief task\"\n")
-	assert.Contains(t, out, "work.attention")
+	record, isShow := strings.CutPrefix(d.Output("--agent", "show", "abc4"), "OK show ")
+	require.True(t, isShow)
+	out := d.Output("--agent", "brief", "abc4")
+	section, sameRecord := strings.CutPrefix(out, "OK brief "+record)
+	require.True(t, sameRecord, out)
+	assert.True(t, strings.HasPrefix(section, "\nBrief context:\n"), section)
+	assert.Contains(t, section, "\nHandoff and closure:\n")
 }
 
 func TestBriefIncludesParentBodyAndBlockerState(t *testing.T) {
@@ -687,16 +420,22 @@ func TestBriefIncludesParentBodyAndBlockerState(t *testing.T) {
 }
 
 func TestBriefAgentWrapsParentBodyAndCountsItTowardTheCommentIndex(t *testing.T) {
-	env, dir, pid := clitest.SetupCLIWorkspace(t)
+	d := newBoundFakeDaemon(t)
 	t.Setenv("KATA_HOME", t.TempDir())
 	t.Setenv("KATA_AGENT_LINE_WIDTH", "80")
 	t.Setenv("KATA_AGENT_INDEX_THRESHOLD", "8192")
-	parentBody := strings.TrimSpace(strings.Repeat("alpha beta gamma ", 420)) // 7,139 bytes on one line
-	parent, _ := createShowFlagsIssue(t, env, pid, parentBody)
-	child, _ := createShowFlagsIssue(t, env, pid, "short child body", "first child comment", "last child comment")
-	clitest.CreateLinkViaHTTP(t, env, pid, child.ShortID, "parent", parent.ShortID)
+	parent := fakeStoredIssue("def5", "parent", func(i *db.Issue) {
+		i.Body = strings.TrimSpace(strings.Repeat("alpha beta gamma ", 420)) // 7,139 bytes on one line
+	})
+	d.Respond("GET /api/v1/issues/"+parent.UID, fakeShow(parent))
+	child := fakeStoredIssue("abc4", "child", func(i *db.Issue) { i.Body = "short child body" })
+	respondShow(d, fakeShow(child, func(b *api.ShowIssueResponseBody) {
+		b.Comments = []api.CommentOut{fakeComment(child, 1, "first child comment"), fakeComment(child, 2, "last child comment")}
+		b.Links = []api.LinkOut{{Type: "parent", From: fakeLinkPeer("abc4", fakeProjectName), To: fakeLinkPeer("def5", fakeProjectName)}}
+	}))
 
-	out := clitest.RunCLI(t, env, dir, "--agent", "brief", child.ShortID)
+	assert.NotContains(t, d.Output("--agent", "show", "abc4"), "Comment-Index:")
+	out := d.Output("--agent", "brief", "abc4")
 
 	// The child's own record is far below the threshold; only the brief
 	// section pushes the output over it.
@@ -708,45 +447,34 @@ func TestBriefAgentWrapsParentBodyAndCountsItTowardTheCommentIndex(t *testing.T)
 }
 
 func TestBriefReadingListAndFindings(t *testing.T) {
-	env, dir, pid := clitest.SetupCLIWorkspace(t)
-	ref := clitest.CreateIssue(t, env, pid, "work item")
-	clitest.RunCLI(t, env, dir, "meta", "set", "--json-value", ref, "context.paths", `[".kata.toml","missing.md","../other"]`)
-	clitest.RunCLI(t, env, dir, "meta", "set", "--json-value", ref, "context.urls", `["https://example.com/spec"]`)
-	clitest.RunCLI(t, env, dir, "comment", ref, "--body", "inspect this")
-	var result struct {
-		Context struct {
-			Paths []struct {
-				Path   string
-				Exists *bool
-			}
-			URLs     []string
-			Findings []string
-		}
-		Comments []struct{ UID string }
-	}
-	require.NoError(t, json.Unmarshal([]byte(clitest.RunCLI(t, env, dir, "brief", ref, "--json")), &result))
-	require.Len(t, result.Context.Paths, 3)
-	assert.Equal(t, filepath.Join(dir, ".kata.toml"), result.Context.Paths[0].Path)
-	assert.Equal(t, new(true), result.Context.Paths[0].Exists)
-	assert.Equal(t, new(false), result.Context.Paths[1].Exists)
-	assert.Nil(t, result.Context.Paths[2].Exists)
+	d := newBoundFakeDaemon(t)
+	issue := fakeStoredIssue("abc4", "work item", func(i *db.Issue) {
+		i.Metadata = `{"context.paths":[".kata.toml","missing.md","../other"],"context.urls":["https://example.com/spec"]}`
+	})
+	open, confirmed := fakeComment(issue, 1, "inspect this"), fakeComment(issue, 2, "already checked")
+	confirmed.Backlinks = []commentref.Link{{Kind: "confirm", UID: "01HZNQ7VFPK1XGD8R5MCMT0009"}}
+	respondShow(d, fakeShow(issue, func(b *api.ShowIssueResponseBody) { b.Comments = []api.CommentOut{open, confirmed} }))
+
+	var result struct{ Context brief.Context }
+	require.NoError(t, json.Unmarshal([]byte(d.Output("--workspace", d.Dir, "brief", "abc4", "--json")), &result))
+	assert.Equal(t, []brief.Path{
+		{Path: filepath.Join(d.Dir, ".kata.toml"), Exists: new(true)},
+		{Path: filepath.Join(d.Dir, "missing.md"), Exists: new(false)},
+		{Path: "../other"},
+	}, result.Context.Paths)
 	assert.Equal(t, []string{"https://example.com/spec"}, result.Context.URLs)
-	assert.Contains(t, clitest.RunCLI(t, env, dir, "brief", ref, "--agent"), "reading_url=https://example.com/spec")
-	require.Len(t, result.Comments, 1)
-	assert.Equal(t, []string{result.Comments[0].UID}, result.Context.Findings)
-	clitest.RunCLI(t, env, dir, "comment", ref, "--confirm", result.Comments[0].UID, "--body", "Confirmed the described behavior using the supplied fixture.")
-	assert.NotContains(t, clitest.RunCLI(t, env, dir, "brief", ref, "--agent"), "open_finding=")
-	assert.NotContains(t, clitest.RunCLI(t, env, dir, "show", ref, "--agent"), "Brief context:")
+	assert.Equal(t, []string{open.UID}, result.Context.Findings)
+
+	agent := d.Output("brief", "abc4", "--agent")
+	assert.Contains(t, agent, "\n- reading_path=../other exists=unknown\n- reading_url=https://example.com/spec\n- open_finding="+open.UID+"\n\n")
+	assert.NotContains(t, agent, "open_finding="+confirmed.UID)
 }
 
 func TestBriefPathsRequireMatchingProject(t *testing.T) {
-	_, dir, _ := clitest.SetupCLIWorkspace(t)
-	cli.Flags.Workspace = dir
-	paths := briefPaths([]string{".kata.toml", "missing"}, "other-project")
-	require.Equal(t, ".kata.toml", paths[0].Path)
-	require.Nil(t, paths[0].Exists)
-	require.Nil(t, paths[1].Exists)
-	paths = briefPaths([]string{".kata.toml"}, "")
-	require.Equal(t, ".kata.toml", paths[0].Path)
-	require.Nil(t, paths[0].Exists)
+	clitest.ResetFlags(t)
+	cli.Flags.Workspace = t.TempDir()
+	require.NoError(t, config.WriteProjectConfig(cli.Flags.Workspace, fakeProjectName))
+	for _, project := range []string{"other-project", ""} {
+		assert.Equal(t, []brief.Path{{Path: ".kata.toml"}, {Path: "missing"}}, briefPaths([]string{".kata.toml", "missing"}, project), project)
+	}
 }

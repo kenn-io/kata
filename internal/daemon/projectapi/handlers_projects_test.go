@@ -591,11 +591,14 @@ func TestResolve_AliasHitReturnsCanonicalName(t *testing.T) {
 	rresp, rbs := daemontest.PatchJSON(t, ts, "/api/v1/projects/"+strconv.FormatInt(initBody.Project.ID, 10),
 		map[string]any{"name": "new-name", "actor": "user-a"})
 	require.Equal(t, 200, rresp.StatusCode, string(rbs))
+	// Another project takes the old name.
+	resp, bs := daemontest.PostJSON(t, ts, "/api/v1/projects", map[string]any{"actor": "user-a", "name": "old-name"})
+	require.Equal(t, 200, resp.StatusCode, string(bs))
 
 	// Client still claims the old name but its alias is attached to the
 	// renamed project. Alias must win and response must carry the
 	// canonical (new) name.
-	resp, bs := daemontest.PostJSON(t, ts, "/api/v1/projects/resolve", map[string]any{
+	resp, bs = daemontest.PostJSON(t, ts, "/api/v1/projects/resolve", map[string]any{
 		"name": "old-name",
 		"alias": map[string]any{
 			"identity": "github.com/wesm/kata",

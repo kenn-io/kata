@@ -1,52 +1,19 @@
 package issuecmd
 
 import (
-	"bytes"
-	"encoding/json"
-	"io"
 	"net/http"
 	"net/http/httptest"
-	"net/http/httputil"
-	"net/url"
-	"strconv"
-	"strings"
 	"testing"
 
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/cli"
 	"go.kenn.io/kata/internal/cli/clitest"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/teammate/selection"
 )
-
-func TestTeammateInterruptedCloseContribution(t *testing.T) {
-	for _, original := range []string{"reviewer-1", ""} {
-		t.Run("original="+original, func(t *testing.T) {
-			env, dir, pid, ref := clitest.SetupWorkspaceWithIssue(t, "Retained close")
-			t.Setenv("KATA_TEAMMATE", original)
-			args := []string{"close", ref, "--done", "--message", "Implemented the requested behavior and ran focused tests.", "--test", "go test ./internal/example", "--idempotency-key", "retained-close"}
-			// Recreate the committed-close / missing-followup state of an interrupted command.
-			clitest.RunCLI(t, env, dir, args...)
-			t.Setenv("KATA_TEAMMATE", "new-worker")
-			clitest.RunCLI(t, env, dir, append(args, "--comment", "Recovered followup")...)
-			events, err := env.DB.EventsAfter(t.Context(), db.EventsAfterParams{ProjectID: pid, Limit: 100})
-			require.NoError(t, err)
-			var found bool
-			for _, event := range events {
-				if event.Type != "issue.commented" {
-					continue
-				}
-				found = true
-				var payload map[string]any
-				require.NoError(t, json.Unmarshal([]byte(event.Payload), &payload))
-				require.Equal(t, original, payload["attributed_teammate"])
-				require.Equal(t, "new-worker", payload["teammate"], "explicit comment addressing remains main's")
-			}
-			require.True(t, found)
-		})
-	}
-}
 
 func TestTeammateOldDaemonMutation(t *testing.T) {
 	t.Setenv("KATA_TEAMMATE", "worker-1")
@@ -86,94 +53,65 @@ func TestTeammateInvalidResolutionFrozen(t *testing.T) {
 	require.Equal(t, "bad/handle", handle)
 }
 
-// A retried close's follow-up shares the close event's contribution while its
-// explicit comment identity stays independent.
+// A retried close can post the comment that an interrupted one did not. The
+// comment then belongs to the teammate who closed the issue, which only the
+// daemon's answer tells. Its explicit teammate stays the current one. A move
+// between the attempts changes the project that the comment goes to.
 func TestTeammateCloseFollowupContribution(t *testing.T) {
-	env, dir, pid, ref := clitest.SetupWorkspaceWithIssue(t, "Close contribution")
-	t.Setenv("KATA_TEAMMATE", "worker-1")
-	args := []string{"close", ref, "--done", "--message", "Implemented the requested behavior and ran focused checks.", "--test", "go test ./internal/example", "--idempotency-key", "close-contribution"}
-	clitest.RunCLI(t, env, dir, args...)
-	t.Setenv("KATA_TEAMMATE", "new-worker")
-	clitest.RunCLI(t, env, dir, append(args, "--comment", "Validation note")...)
-	got := clitest.FetchIssueViaHTTPWithComments(t, env, pid, ref)
-	require.Len(t, got.Comments, 1)
-	require.Equal(t, "new-worker", got.Comments[0].Teammate)
-	events, err := env.DB.EventsAfter(t.Context(), db.EventsAfterParams{ProjectID: pid, Limit: 100})
-	require.NoError(t, err)
-	seen := map[string]bool{}
-	for _, event := range events {
-		if event.Type != "issue.closed" && event.Type != "issue.commented" {
-			continue
-		}
-		var payload map[string]any
-		require.NoError(t, json.Unmarshal([]byte(event.Payload), &payload))
-		require.Equal(t, "worker-1", payload["attributed_teammate"], event.Type)
-		seen[event.Type] = true
-	}
-	require.Equal(t, map[string]bool{"issue.closed": true, "issue.commented": true}, seen)
-}
-
-func TestTeammateCloseFollowupMissingOrMalformedEvent(t *testing.T) {
-	for _, mode := range []string{"missing", "malformed", "reused-missing"} {
-		t.Run(mode, func(t *testing.T) {
-			env, dir, pid, ref := clitest.SetupWorkspaceWithIssue(t, "Close with old response")
-			t.Setenv("KATA_TEAMMATE", "worker-1")
-			if mode == "reused-missing" {
-				clitest.RunCLI(t, env, dir, "close", ref, "--done", "--message", "Implemented the requested behavior and ran focused tests.", "--test", "go test ./internal/example", "--idempotency-key", "old-close")
-			}
-			var commentHeader string
-			target, err := url.Parse(env.URL)
-			require.NoError(t, err)
-			proxy := &httputil.ReverseProxy{Rewrite: func(r *httputil.ProxyRequest) { r.SetURL(target); r.Out.Header.Set("Accept-Encoding", "identity") }, ModifyResponse: func(resp *http.Response) error {
-				if strings.HasSuffix(resp.Request.URL.Path, "/comments") {
-					commentHeader = resp.Request.Header.Get(selection.Header)
-				}
-				if !strings.HasSuffix(resp.Request.URL.Path, "/actions/close") {
-					return nil
-				}
-				var body map[string]any
-				if err := json.NewDecoder(resp.Body).Decode(&body); err != nil {
-					return err
-				}
-				if err := resp.Body.Close(); err != nil {
-					return err
-				}
-				if mode == "missing" || mode == "reused-missing" {
-					delete(body, "event")
-					delete(body, "original_event")
-				} else {
-					body["event"] = map[string]any{"payload": "{"}
-					delete(body, "original_event")
-				}
-				data, err := json.Marshal(body)
-				if err != nil {
-					return err
-				}
-				resp.Body = io.NopCloser(bytes.NewReader(data))
-				resp.ContentLength = int64(len(data))
-				resp.Header.Set("Content-Length", strconv.Itoa(len(data)))
-				return nil
-			}}
-			server := httptest.NewServer(proxy)
-			t.Cleanup(server.Close)
-			_, _, err = clitest.ExecuteRootCapture(t, clitest.ContextWithBaseURL(t.Context(), server.URL), "--workspace", dir, "close", ref, "--done", "--message", "Implemented the requested behavior and ran focused tests.", "--test", "go test ./internal/example", "--idempotency-key", "old-close", "--comment", "Follow-up")
-			require.NoError(t, err)
-			events, err := env.DB.EventsAfter(t.Context(), db.EventsAfterParams{ProjectID: pid, Limit: 100})
-			require.NoError(t, err)
-			var found bool
-			for _, event := range events {
-				if event.Type == "issue.commented" {
-					found = true
-					if mode == "reused-missing" {
-						require.Empty(t, commentHeader)
-						require.Contains(t, event.Payload, `"attributed_teammate":""`)
-					} else {
-						require.Equal(t, "worker-1", commentHeader)
-						require.Contains(t, event.Payload, `"attributed_teammate":"worker-1"`)
-					}
-				}
-			}
-			require.True(t, found)
+	event := func(payload string) *db.Event { return &db.Event{Type: "issue.closed", Payload: payload} }
+	for _, tc := range []struct {
+		name, want string
+		projectID  int64
+		edit       func(*api.MutationResponse)
+	}{
+		{"first close", "worker-1", fakeProjectID, func(r *api.MutationResponse) { r.Body.Event = event(`{"attributed_teammate":"worker-1"}`) }},
+		{"retry", "worker-1", fakeProjectID, func(r *api.MutationResponse) {
+			r.Body.Reused, r.Body.OriginalEvent = true, event(`{"attributed_teammate":"worker-1"}`)
+		}},
+		{"retry of a close without a teammate", "", fakeProjectID, func(r *api.MutationResponse) {
+			r.Body.Reused, r.Body.OriginalEvent = true, event(`{"attributed_teammate":""}`)
+		}},
+		{"retry after a move", "worker-1", fakeTargetID, func(r *api.MutationResponse) {
+			r.Body.Reused, r.Body.OriginalEvent = true, event(`{"attributed_teammate":"worker-1"}`)
+			r.Body.Issue.ProjectID, r.Body.Issue.ShortID = fakeTargetID, "gabc4"
+		}},
+		// Older daemons may leave the event out, or send one that cannot be read.
+		{"missing event", "new-worker", fakeProjectID, func(*api.MutationResponse) {}},
+		{"malformed event", "new-worker", fakeProjectID, func(r *api.MutationResponse) { r.Body.Event = event("{") }},
+		{"retry with a missing event", "", fakeProjectID, func(r *api.MutationResponse) { r.Body.Reused = true }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("KATA_TEAMMATE", "new-worker")
+			d := newBoundFakeDaemon(t)
+			respondProjects(d)
+			var closed api.MutationResponse
+			closed.Body.Issue = fakeStoredIssue("abc4", "Retained close")
+			closed.Body.Changed = true
+			tc.edit(&closed)
+			closed.Body.Changed = !closed.Body.Reused
+			d.Respond("POST "+fakeIssuePath(fakeProjectID, "abc4")+"/actions/close", closed)
+			comments := fakeIssuePath(tc.projectID, closed.Body.Issue.UID) + "/comments"
+			d.Respond("POST "+comments, api.CommentResponse{})
+			d.Output("--as", "worker", "close", "abc4", "--done", "--message", "Implemented the requested behavior and ran focused tests.",
+				"--test", "go test ./internal/example", "--idempotency-key", "retained-close", "--comment", "Recovered followup")
+			sent := d.Request("POST", comments)
+			assert.Equal(t, tc.want, sent.Header.Get(selection.Header))
+			assert.Equal(t, "close-comment:retained-close", sent.Header.Get("Idempotency-Key"))
+			assert.JSONEq(t, `{"actor":"worker","teammate":"new-worker","body":"Recovered followup"}`, string(sent.Body))
 		})
 	}
+}
+
+func TestTeammateCloseFollowupReportsAKeyConflict(t *testing.T) {
+	t.Setenv("KATA_TEAMMATE", "implementer-3")
+	d := newBoundFakeDaemon(t)
+	var closed api.MutationResponse
+	closed.Body.Issue, closed.Body.Reused = fakeStoredIssue("abc4", "Retry work"), true
+	d.Respond("POST "+fakeIssuePath(fakeProjectID, "abc4")+"/actions/close", closed)
+	d.RespondStatus("POST "+fakeIssuePath(fakeProjectID, closed.Body.Issue.UID)+"/comments", http.StatusConflict,
+		fakeError(http.StatusConflict, "idempotency_mismatch", "key was used with a different fingerprint"))
+	_, _, err := d.Run("close", "abc4", "--done", "--message", "Implemented the requested behavior and ran focused tests.",
+		"--test", "go test ./internal/example", "--idempotency-key", "retained-close", "--comment", "check retries")
+	require.ErrorContains(t, err, "different fingerprint")
+	require.ErrorContains(t, err, "rerun the original kata close command with the same --idempotency-key")
 }

@@ -6,7 +6,6 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"go.kenn.io/kata/internal/cli/clitest"
 	"go.kenn.io/kata/internal/db"
 )
 
@@ -29,13 +28,12 @@ func TestBriefReadingListShapes(t *testing.T) {
 	require.NoError(t, err)
 }
 
+// A numeric --project with a UID is a project ID, even when a project has that
+// number as its name.
 func TestBriefNumericProjectIDWithUID(t *testing.T) {
-	env, dir, _, target, _ := setupMoveCLIProjects(t)
-	_, err := env.DB.CreateProject(t.Context(), fmt.Sprint(target.ID))
-	require.NoError(t, err)
-	issue, _, err := env.DB.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: target.ID, Title: "target issue", Author: "tester"})
-	require.NoError(t, err)
-	out, _, err := clitest.ExecuteRootCapture(t, clitest.ContextWithBaseURL(t.Context(), env.URL), "--workspace", dir, "brief", issue.UID, "--project", fmt.Sprint(target.ID))
-	require.NoError(t, err)
-	require.Contains(t, out, issue.Title)
+	d := newFakeDaemon(t)
+	respondProjects(d, fakeProject(9, "01HZNQ7VFPK1XGD8R5MABCD4NM", fmt.Sprint(fakeTargetID)))
+	issue := fakeStoredIssue("abc4", "target issue", func(i *db.Issue) { i.ProjectID = fakeTargetID })
+	d.Respond("GET "+fakeIssuePath(fakeTargetID, issue.UID), fakeShow(issue))
+	require.Contains(t, d.Output("brief", issue.UID, "--project", fmt.Sprint(fakeTargetID)), "target issue")
 }

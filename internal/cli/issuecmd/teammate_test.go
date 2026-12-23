@@ -1,76 +1,52 @@
 package issuecmd
 
 import (
-	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"sync/atomic"
 	"testing"
 
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/kata/internal/api"
+	"go.kenn.io/kata/internal/cli"
 	"go.kenn.io/kata/internal/cli/clitest"
-	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/teammate/selection"
 )
 
-func TestTeammateCLICommentReadback(t *testing.T) {
-	env, dir, pid := clitest.SetupCLIWorkspace(t)
-	t.Setenv("KATA_TEAMMATE", "reviewer-7")
-	short := clitest.CreateIssue(t, env, pid, "Existing issue")
-	clitest.RunCLI(t, env, dir, "--as", "coordinator", "comment", short, "--body", "check retries")
-	got := clitest.FetchIssueViaHTTPWithComments(t, env, pid, short)
-	require.Len(t, got.Comments, 1)
-	require.Equal(t, "reviewer-7", got.Comments[0].Teammate)
-	require.Equal(t, "coordinator", got.Comments[0].Author)
-	clitest.RunCLI(t, env, dir, "--teammate=", "comment", short, "--body", "no attribution")
-	clitest.RunCLI(t, env, dir, "--teammate", "implementer-3", "edit", short, "--title", "Updated", "--comment", "implemented")
-	got = clitest.FetchIssueViaHTTPWithComments(t, env, pid, short)
-	require.Len(t, got.Comments, 3)
-	require.Empty(t, got.Comments[1].Teammate)
-	require.Equal(t, "implementer-3", got.Comments[2].Teammate)
-}
-
 func TestTeammateCLICreateMetadata(t *testing.T) {
-	env, dir, _ := clitest.SetupCLIWorkspace(t)
-	t.Setenv("KATA_TEAMMATE", "reviewer-7")
 	for _, tc := range []struct {
 		name string
 		args []string
-		want string
-		fail bool
+		want api.JSONRawMap
 	}{
-		{"inherited", nil, "reviewer-7", false},
-		{"override", []string{"--teammate", "implementer-3"}, "implementer-3", false},
-		{"empty", []string{"--teammate="}, "", false},
-		{"matching", []string{"--meta", "teammate=reviewer-7"}, "reviewer-7", false},
-		{"conflict", []string{"--meta", "teammate=implementer-3"}, "", true},
-		{"explicit metadata", []string{"--teammate=", "--meta", "teammate=implementer-3"}, "implementer-3", false},
+		{"inherited", nil, api.JSONRawMap{"teammate": []byte(`"reviewer-7"`)}},
+		{"override", []string{"--teammate", "implementer-3"}, api.JSONRawMap{"teammate": []byte(`"implementer-3"`)}},
+		{"empty", []string{"--teammate="}, nil},
+		{"matching", []string{"--meta", "teammate=reviewer-7"}, api.JSONRawMap{"teammate": []byte(`"reviewer-7"`)}},
+		{"explicit metadata", []string{"--teammate=", "--meta", "teammate=implementer-3"}, api.JSONRawMap{"teammate": []byte(`"implementer-3"`)}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			args := append([]string{"--json", "--as", "coordinator", "create", "Issue " + tc.name, "--force-new"}, tc.args...)
-			out, err := clitest.RunCLICapture(t, env, dir, args...)
-			if tc.fail {
-				require.ErrorContains(t, err, "teammate")
-				return
-			}
-			require.NoError(t, err)
-			var got struct {
-				Issue struct {
-					Author   string         `json:"author"`
-					Owner    *string        `json:"owner"`
-					Metadata map[string]any `json:"metadata"`
-				} `json:"issue"`
-			}
-			require.NoError(t, json.Unmarshal([]byte(out), &got))
-			require.Equal(t, "coordinator", got.Issue.Author)
-			require.Nil(t, got.Issue.Owner)
-			if tc.want == "" {
-				require.NotContains(t, got.Issue.Metadata, "teammate")
-			} else {
-				require.Equal(t, tc.want, got.Issue.Metadata["teammate"])
-			}
+			t.Setenv("KATA_TEAMMATE", "reviewer-7")
+			d := newBoundFakeDaemon(t)
+			var created api.MutationResponse
+			created.Body.Issue, created.Body.Changed = fakeStoredIssue("abc4", "Issue"), true
+			d.Respond("POST "+fakeCreatePath, created)
+			d.Output(append([]string{"--as", "coordinator", "create", "Issue"}, tc.args...)...)
+			var sent api.CreateIssueRequest
+			d.Request("POST", fakeCreatePath).Decode(t, &sent.Body)
+			assert.Equal(t, "coordinator", sent.Body.Actor)
+			assert.Nil(t, sent.Body.Owner)
+			assert.Equal(t, tc.want, sent.Body.Metadata)
 		})
 	}
+}
+
+func TestTeammateCLICreateRejectsConflictingMetadata(t *testing.T) {
+	t.Setenv("KATA_TEAMMATE", "reviewer-7")
+	_, _, err := clitest.NewFakeDaemon(t).Run("--project", fakeProjectName, "create", "Issue", "--meta", "teammate=implementer-3")
+	require.Contains(t, clitest.RequireCLIError(t, err, cli.ExitValidation).Message, "teammate")
 }
 
 func TestTeammateFollowupRejectsBeforePrimaryMutation(t *testing.T) {
@@ -110,73 +86,71 @@ func TestTeammateFollowupRejectsBeforePrimaryMutation(t *testing.T) {
 	}
 }
 
-func TestTeammateCLIFollowupCommands(t *testing.T) {
-	env, dir, pid := clitest.SetupCLIWorkspace(t)
-	t.Setenv("KATA_TEAMMATE", "reviewer-7")
-	for _, tc := range []struct {
-		name string
-		args []string
-	}{
-		{"claim", []string{"claim"}}, {"assign", []string{"assign"}}, {"unassign", []string{"unassign"}},
-		{"edit", []string{"edit"}}, {"label add", []string{"label", "add"}}, {"label rm", []string{"label", "rm"}},
-		{"close", []string{"close"}}, {"reopen", []string{"reopen"}},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			ref := clitest.CreateIssue(t, env, pid, "Work "+tc.name)
-			args := append(append([]string{}, tc.args...), ref)
-			switch tc.name {
-			case "assign":
-				args = append(args, "coordinator")
-			case "unassign":
-				clitest.RunCLI(t, env, dir, "assign", ref, "coordinator")
-			case "edit":
-				args = append(args, "--title", "Revised")
-			case "label add":
-				args = append(args, "example-label")
-			case "label rm":
-				clitest.RunCLI(t, env, dir, "label", "add", ref, "example-label")
-				args = append(args, "example-label")
-			case "close":
-				args = append(args, "--done", "--message", "Implemented requested behavior and verified the focused test suite.", "--test", "go test ./cmd/kata")
-			case "reopen":
-				clitest.RunCLI(t, env, dir, "close", ref, "--done", "--message", "Implemented requested behavior and verified the focused test suite.", "--test", "go test ./cmd/kata")
-			}
-			args = append(args, "--comment", "check retries")
-			clitest.RunCLI(t, env, dir, args...)
-			got := clitest.FetchIssueViaHTTPWithComments(t, env, pid, ref)
-			require.Len(t, got.Comments, 1)
-			require.Equal(t, "reviewer-7", got.Comments[0].Teammate)
-		})
+// respondWrites answers every write to abc4.
+func respondWrites(d *clitest.FakeDaemon) {
+	issue := fakeStoredIssue("abc4", "Work")
+	var changed api.MutationResponse
+	changed.Body.Issue, changed.Body.Changed = issue, true
+	var claimed api.ClaimResponse
+	claimed.Body.Issue, claimed.Body.Changed = issue, true
+	var labeled api.AddLabelResponse
+	labeled.Body.Issue, labeled.Body.Changed, labeled.Body.Label.Label = issue, true, "example-label"
+	var edited api.EditIssueResponse
+	edited.Body.Issue, edited.Body.Changed = issue, true
+	for _, projectID := range []string{"7", "name:" + fakeProjectName} {
+		path := "/api/v1/projects/" + projectID + "/issues/abc4"
+		d.Respond("PATCH "+path, edited)
+		d.Respond("POST "+path+"/labels", labeled)
+		d.Respond("DELETE "+path+"/labels/example-label", changed)
+		d.Respond("POST "+path+"/actions/claim", claimed)
+		for _, action := range []string{"assign", "unassign", "close", "reopen"} {
+			d.Respond("POST "+path+"/actions/"+action, changed)
+		}
 	}
 }
 
-func TestTeammateCLICloseRetryAfterMove(t *testing.T) {
-	env, dir, pid, ref := clitest.SetupWorkspaceWithIssue(t, "Retry work")
-	t.Setenv("KATA_TEAMMATE", "reviewer-7")
-	args := []string{"close", ref, "--done", "--message", "Implemented requested behavior and verified the focused test suite.", "--test", "go test ./cmd/kata", "--comment", "check retries", "--idempotency-key", "teammate-close-retry"}
-	clitest.RunCLI(t, env, dir, args...)
-	issue, err := env.DB.IssueByShortID(t.Context(), pid, ref, db.IncludeDeletedNo)
-	require.NoError(t, err)
-	target, err := env.DB.CreateProject(t.Context(), "target-project")
-	require.NoError(t, err)
-	_, err = env.DB.MoveIssueProject(t.Context(), db.MoveIssueProjectIn{IssueID: issue.ID, FromProjectID: pid, ToProjectID: target.ID, IfMatchRev: issue.Revision, Actor: "coordinator"})
-	require.NoError(t, err)
-	clitest.RunCLI(t, env, dir, args...)
-	t.Setenv("KATA_TEAMMATE", "implementer-3")
-	_, err = clitest.RunCLICapture(t, env, dir, args...)
-	require.ErrorContains(t, err, "different fingerprint")
-	comments, err := env.DB.CommentsByIssue(t.Context(), issue.ID)
-	require.NoError(t, err)
-	require.Len(t, comments, 1)
-	require.Equal(t, "reviewer-7", comments[0].Teammate)
-}
-
-func TestTeammateCLIMoveFollowup(t *testing.T) {
-	env, dir, source, target, issue := setupMoveCLIProjects(t)
-	t.Setenv("KATA_TEAMMATE", "reviewer-7")
-	clitest.RunCLI(t, env, dir, "--project", source.Name, "move", issue.ShortID, target.Name, "--comment", "relocated")
-	comments, err := env.DB.CommentsByIssue(t.Context(), issue.ID)
-	require.NoError(t, err)
-	require.Len(t, comments, 1)
-	require.Equal(t, "reviewer-7", comments[0].Teammate)
+func TestTeammateOnEveryComment(t *testing.T) {
+	const (
+		byRef  = "/api/v1/projects/7/issues/abc4/comments"
+		byUID  = "/api/v1/projects/7/issues/01HZNQ7VFPK1XGD8R5MABCABC4/comments"
+		byName = "/api/v1/projects/name:" + fakeProjectName + "/issues/abc4/comments"
+	)
+	const message = "Implemented requested behavior and verified the focused test suite."
+	for _, tc := range []struct {
+		name, teammate, path string
+		args                 []string
+	}{
+		{"comment", "reviewer-7", byName, []string{"comment", "abc4", "--body", "check retries"}},
+		{"comment without a teammate", "", byName, []string{"--teammate=", "comment", "abc4", "--body", "check retries"}},
+		{"override", "implementer-3", byUID, []string{"--teammate", "implementer-3", "edit", "abc4", "--title", "Revised", "--comment", "check retries"}},
+		{"claim", "reviewer-7", byRef, []string{"claim", "abc4", "--comment", "check retries"}},
+		{"assign", "reviewer-7", byRef, []string{"assign", "abc4", "coordinator", "--comment", "check retries"}},
+		{"unassign", "reviewer-7", byRef, []string{"unassign", "abc4", "--comment", "check retries"}},
+		{"edit", "reviewer-7", byUID, []string{"edit", "abc4", "--title", "Revised", "--comment", "check retries"}},
+		{"label add", "reviewer-7", byUID, []string{"label", "add", "abc4", "example-label", "--comment", "check retries"}},
+		{"label rm", "reviewer-7", byRef, []string{"label", "rm", "abc4", "example-label", "--comment", "check retries"}},
+		{"close", "reviewer-7", byRef, []string{"close", "abc4", "--done", "--message", message, "--test", "go test ./cmd/kata", "--comment", "check retries"}},
+		{"reopen", "reviewer-7", byRef, []string{"reopen", "abc4", "--comment", "check retries"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("KATA_TEAMMATE", "reviewer-7")
+			d := newBoundFakeDaemon(t)
+			respondWrites(d)
+			var commented api.CommentResponse
+			commented.Body.Issue, commented.Body.Changed = fakeStoredIssue("abc4", "Work"), true
+			d.Respond("POST "+tc.path, commented)
+			d.Output(append([]string{"--as", "coordinator"}, tc.args...)...)
+			sent := d.Request("POST", tc.path)
+			var got api.CommentRequest
+			sent.Decode(t, &got.Body)
+			assert.Equal(t, "coordinator", got.Body.Actor)
+			assert.Equal(t, "check retries", got.Body.Body)
+			assert.Equal(t, tc.teammate, sent.Header.Get(selection.Header))
+			if tc.teammate == "" {
+				assert.Empty(t, got.Body.Teammate)
+			} else {
+				assert.Equal(t, &tc.teammate, got.Body.Teammate)
+			}
+		})
+	}
 }

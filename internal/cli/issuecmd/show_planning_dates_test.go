@@ -1,30 +1,23 @@
 package issuecmd
 
 import (
-	"encoding/json/v2"
 	"testing"
 
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/kata/internal/api"
+	"go.kenn.io/kata/internal/cli"
 	"go.kenn.io/kata/internal/cli/clitest"
-	"go.kenn.io/kata/internal/db"
-	"go.kenn.io/kata/internal/testenv"
 )
 
 func TestShowPlanningDatesJSON(t *testing.T) {
-	env := testenv.New(t)
-	project, err := env.DB.CreateProject(t.Context(), "spoke-project")
-	require.NoError(t, err)
-	issue, _, err := env.DB.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: project.ID, Title: "Review", Author: "worker"})
-	require.NoError(t, err)
-	raw, err := clitest.RunCmdOutput(t, env, "--project", "spoke-project", "show", issue.ShortID, "--planning-dates", "--json")
-	require.NoError(t, err)
-	var body map[string]any
-	require.NoError(t, json.Unmarshal([]byte(raw), &body))
-	require.Equal(t, issue.UID, body["issue_uid"])
-	require.Contains(t, body, "scheduled_on")
-	require.Nil(t, body["scheduled_on"])
-	require.Contains(t, body, "deadline_on")
-	require.Nil(t, body["deadline_on"])
-	require.NotContains(t, body, "issue")
+	d := newBoundFakeDaemon(t)
+	d.Respond("GET "+fakeIssuePath(fakeProjectID, "abc4")+"/planning-dates", api.IssuePlanningDatesResponse{Body: api.IssuePlanningDates{ProjectID: fakeProjectID, IssueUID: fakeUID("abc4"), Revision: 3}})
+	require.JSONEq(t, `{"kata_api_version":1,"project_id":7,"issue_uid":"`+fakeUID("abc4")+`","revision":3,"scheduled_on":null,"deadline_on":null}`,
+		d.Output("show", "abc4", "--planning-dates", "--json"))
+}
+
+func TestShowPlanningDatesRequiresJSON(t *testing.T) {
+	_, _, err := clitest.NewFakeDaemon(t).Run("show", "abc4", "--planning-dates")
+	require.Contains(t, clitest.RequireCLIError(t, err, cli.ExitUsage).Message, "--planning-dates requires --json")
 }

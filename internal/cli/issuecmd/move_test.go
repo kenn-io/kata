@@ -1,16 +1,18 @@
 package issuecmd
 
 import (
-	"encoding/json"
-	"os"
+	"encoding/json/v2"
+	"net/http"
 	"path/filepath"
 	"testing"
-	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/kata/internal/api"
+	"go.kenn.io/kata/internal/brief"
 	"go.kenn.io/kata/internal/cli/clitest"
+	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/testenv"
 )
@@ -45,189 +47,116 @@ func TestMoveCLI_RoundTrip(t *testing.T) {
 	assert.NotEmpty(t, stored.ShortID)
 }
 
-func TestMoveCLI_EmptyRefsFileDoesNotMoveIssue(t *testing.T) {
-	env, dir, source, target, root := setupMoveCLIProjects(t)
-	_, _, err := clitest.ExecuteRootCapture(t, clitest.ContextWithBaseURL(t.Context(), env.URL), "--workspace", dir, "move", "--refs-from", "", source.Name+"#"+root.ShortID, target.Name)
-	assert.ErrorContains(t, err, "--refs-from requires a file path")
-	storedRoot, err := env.DB.IssueByID(t.Context(), root.ID)
-	require.NoError(t, err)
-	assert.Equal(t, source.ID, storedRoot.ProjectID)
-}
-
-func TestMoveCLI_DryRunDoesNotMoveIssue(t *testing.T) {
-	env, dir, source, target, issue := setupMoveCLIProjects(t)
-
-	out := clitest.RunCLI(t, env, dir, "--project", source.Name, "move", issue.ShortID, target.Name, "--dry")
-
-	assert.Contains(t, out, "dry-run")
-	assert.Contains(t, out, source.Name+"#"+issue.ShortID)
-	assert.Contains(t, out, "project "+target.Name)
-	stored, err := env.DB.IssueByID(t.Context(), issue.ID)
-	require.NoError(t, err)
-	assert.Equal(t, source.ID, stored.ProjectID)
-	assert.Equal(t, issue.ShortID, stored.ShortID)
-}
-
-func TestMoveCLI_WithCommentAppendsToMovedIssue(t *testing.T) {
-	env, dir, source, target, issue := setupMoveCLIProjects(t)
-
-	clitest.RunCLI(t, env, dir, "--project", source.Name, "move", issue.ShortID, target.Name,
-		"--comment", "relocated to the target project")
-
-	stored, err := env.DB.IssueByUID(t.Context(), issue.UID, db.IncludeDeletedNo)
-	require.NoError(t, err)
-	got := clitest.FetchIssueViaHTTPWithComments(t, env, target.ID, stored.ShortID)
-	require.Len(t, got.Comments, 1)
-	assert.Equal(t, "relocated to the target project", got.Comments[0].Body)
-}
-
-// Contract: the default CLI preview lists all descendants; --single opts out.
-func TestMoveCLI_Tree(t *testing.T) {
-	for _, single := range []bool{false, true} {
-		t.Run(map[bool]string{false: "tree", true: "single"}[single], func(t *testing.T) {
-			env, dir, source, target, root := setupMoveCLIProjects(t)
-			child, _, err := env.DB.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: source.ID, Title: "child", Author: "tester", Links: []db.InitialLink{{Type: "parent", ToNumber: root.ID}}})
-			require.NoError(t, err)
-			args := []string{"--project", source.Name, "move", root.ShortID, target.Name}
-			if single {
-				args = append(args, "--single")
+// A move names every issue that moved with it, by its new reference.
+func TestMoveOutput(t *testing.T) {
+	root, child := fakeStoredIssue("abc4", "root", func(i *db.Issue) { i.Revision = 3 }), fakeStoredIssue("bbb2", "child")
+	child.ProjectID = fakeTargetID
+	for _, tc := range []struct{ mode, want string }{
+		{"", "moved example-project#abc4 to target-project#gabc4\n  target-project#bbb2 " + child.UID + " child\n"},
+		{"--agent", "OK move example-project#abc4 changed=true dry_run=false\n- from=example-project#abc4 to=target-project#gabc4 event_id=41\n" +
+			"- descendant_uid=" + child.UID + " to=target-project#bbb2 title=child\n"},
+		{"--quiet", ""},
+		{"--json", ""},
+	} {
+		t.Run(tc.mode, func(t *testing.T) {
+			d := newBoundFakeDaemon(t)
+			respondProjects(d)
+			respondShow(d, fakeShow(root))
+			d.Respond("POST "+movePath("abc4"), movedReply(root, "gabc4", child))
+			args := []string{"--as", "worker", "move", "abc4", fakeTargetName}
+			if tc.mode != "" {
+				args = append(args, tc.mode)
 			}
-			preview := clitest.RunCLI(t, env, dir, append(args, "--dry")...)
-			if single {
-				assert.NotContains(t, preview, child.ShortID)
+			out := d.Output(args...)
+			if tc.mode == "--json" {
+				var got api.MoveIssueResponse
+				require.NoError(t, json.Unmarshal([]byte(out), &got.Body))
+				assert.Equal(t, movedReply(root, "gabc4", child).Body, got.Body)
 			} else {
-				assert.Contains(t, preview, child.ShortID)
+				assert.Equal(t, tc.want, out)
 			}
-			clitest.RunCLI(t, env, dir, args...)
-			stored, err := env.DB.IssueByID(t.Context(), child.ID)
-			require.NoError(t, err)
-			expected := target.ID
-			if single {
-				expected = source.ID
-			}
-			assert.Equal(t, expected, stored.ProjectID)
+			sent := d.Request("POST", movePath("abc4"))
+			assert.JSONEq(t, `{"actor":"worker","to_project_uid":"`+fakeTargetUID+`"}`, string(sent.Body))
+			assert.Equal(t, `"rev-3"`, sent.Header.Get("If-Match"))
 		})
 	}
 }
 
-func TestMoveCLI_OldReference(t *testing.T) {
-	env, dir, source, target, issue := setupMoveCLIProjects(t)
-	clitest.RunCLI(t, env, dir, "--project", source.Name, "move", issue.ShortID, target.Name)
-	oldRef := source.Name + "#" + issue.ShortID
-	sourceDir, targetDir := t.TempDir(), t.TempDir()
-	for _, workspace := range []struct{ dir, project string }{{sourceDir, source.Name}, {targetDir, target.Name}} {
-		require.NoError(t, os.WriteFile(filepath.Join(workspace.dir, ".kata.toml"), []byte("version = 1\n[project]\nname = \""+workspace.project+"\"\n"), 0o600))
-		require.NoError(t, os.WriteFile(filepath.Join(workspace.dir, "reading.md"), []byte("fixture"), 0o600))
-	}
-	clitest.RunCLI(t, env, dir, "meta", "set", "--json-value", oldRef, "context.paths", `["reading.md"]`)
-	peer := clitest.CreateIssue(t, env, target.ID, "related target")
-	clitest.CreateLinkViaHTTP(t, env, target.ID, issue.ShortID, "related", peer)
-	for _, tc := range []struct {
-		name string
-		args []string
-		link string
-	}{
-		{"human", nil, "related: " + peer + "\n"},
-		{"agent", []string{"--agent"}, "type=related issue=" + peer + "\n"},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			out := clitest.RunCLI(t, env, sourceDir, append([]string{"brief", oldRef}, tc.args...)...)
-			assert.Contains(t, out, tc.link)
-			assert.Contains(t, out, "kind=related ref="+peer+" ")
-		})
-	}
-	for _, tc := range []struct {
-		dir, path string
-		exists    *bool
-	}{
-		{sourceDir, "reading.md", nil},
-		{targetDir, filepath.Join(targetDir, "reading.md"), new(true)},
-	} {
-		var result struct {
-			Context struct {
-				Paths []struct {
-					Path   string
-					Exists *bool
-				}
-				Issues []struct{ Ref string }
+// The comment goes to the project and short ID that the issue has after the move.
+func TestMoveSingleWithComment(t *testing.T) {
+	d := newBoundFakeDaemon(t)
+	respondProjects(d)
+	issue := fakeStoredIssue("abc4", "misfiled issue")
+	respondShow(d, fakeShow(issue))
+	d.Respond("POST "+movePath("abc4"), movedReply(issue, "gabc4"))
+	comments := fakeIssuePath(fakeTargetID, "gabc4") + "/comments"
+	d.Respond("POST "+comments, api.CommentResponse{})
+	t.Setenv("KATA_TEAMMATE", "reviewer-7")
+	d.Output("--as", "worker", "move", "abc4", fakeTargetName, "--single", "--comment", "relocated to the target project")
+	assert.JSONEq(t, `{"actor":"worker","single":true,"to_project_uid":"`+fakeTargetUID+`"}`, string(d.Request("POST", movePath("abc4")).Body))
+	assert.JSONEq(t, `{"actor":"worker","teammate":"reviewer-7","body":"relocated to the target project"}`, string(d.Request("POST", comments).Body))
+}
+
+// An old reference can lead to an issue that is in another project now. Its links
+// are then relative to that project, and its reading list is relative to that
+// project's folder.
+func TestShowAndBriefOfAMovedIssueUseItsCurrentProject(t *testing.T) {
+	moved := fakeStoredIssue("gabc4", "misfiled issue", func(i *db.Issue) {
+		i.ProjectID, i.Metadata = fakeTargetID, `{"context.paths":["reading.md"]}`
+	})
+	peer, sourcePeer := fakeStoredIssue("ppp1", "related target"), fakeStoredIssue("sss2", "related source")
+	setup := func(t *testing.T, folder string) *clitest.FakeDaemon {
+		d := newFakeDaemon(t)
+		require.NoError(t, config.WriteProjectConfig(d.Dir, folder))
+		respondResolve(d, fakeProjectName)
+		respondProjects(d)
+		self := fakeLinkPeer("gabc4", fakeTargetName)
+		d.Respond("GET "+fakeIssuePath(fakeProjectID, "abc4"), fakeShow(moved, func(b *api.ShowIssueResponseBody) {
+			b.Links = []api.LinkOut{
+				{Type: "related", From: self, To: fakeLinkPeer("ppp1", fakeTargetName)},
+				{Type: "related", From: self, To: fakeLinkPeer("sss2", fakeProjectName)},
 			}
-		}
-		require.NoError(t, json.Unmarshal([]byte(clitest.RunCLI(t, env, tc.dir, "brief", oldRef, "--json")), &result))
-		require.Len(t, result.Context.Paths, 1)
-		assert.Equal(t, tc.path, result.Context.Paths[0].Path)
-		assert.Equal(t, tc.exists, result.Context.Paths[0].Exists)
-		require.Len(t, result.Context.Issues, 1)
-		assert.Equal(t, peer, result.Context.Issues[0].Ref)
+		}))
+		d.Respond("GET /api/v1/issues/"+peer.UID, fakeShow(peer))
+		d.Respond("GET /api/v1/issues/"+sourcePeer.UID, fakeShow(sourcePeer))
+		return d
 	}
-	sourcePeer := clitest.CreateIssue(t, env, source.ID, "related source")
-	clitest.CreateLinkViaHTTP(t, env, target.ID, issue.ShortID, "related", source.Name+"#"+sourcePeer)
 	for _, command := range []string{"show", "brief"} {
-		for _, tc := range []struct {
-			name, prefix string
-			args         []string
-		}{
-			{"human", "related: ", nil},
-			{"agent", "type=related issue=", []string{"--agent"}},
-		} {
-			t.Run(command+"/"+tc.name+"/peer projects", func(t *testing.T) {
-				out := clitest.RunCLI(t, env, sourceDir, append([]string{command, oldRef}, tc.args...)...) + "\n"
-				assert.Contains(t, out, tc.prefix+peer+"\n")
-				assert.Contains(t, out, tc.prefix+source.Name+"#"+sourcePeer+"\n")
-			})
-		}
-	}
-	assert.Contains(t, clitest.RunCLI(t, env, dir, "--project", source.Name, "show", issue.UID), "misfiled issue")
-	assert.Contains(t, clitest.RunCLI(t, env, dir, "show", oldRef), "misfiled issue")
-	clitest.RunCLI(t, env, dir, "edit", oldRef, "--title", "continued work")
-	got, err := env.DB.IssueByID(t.Context(), issue.ID)
-	require.NoError(t, err)
-	assert.Equal(t, "continued work", got.Title)
-
-	_, err = env.DB.CreateProject(t.Context(), clitest.Itoa(target.ID))
-	require.NoError(t, err)
-	clitest.RunCLI(t, env, dir, "move", oldRef, source.Name)
-	stored, err := env.DB.IssueByUID(t.Context(), issue.UID, db.IncludeDeletedNo)
-	require.NoError(t, err)
-	assert.Equal(t, source.ID, stored.ProjectID)
-}
-
-// Contract: subtree output names every moved issue. Previews qualify each
-// issue's current project; moves report each descendant's new reference.
-func TestMoveCLI_TreeOutputNamesDescendants(t *testing.T) {
-	for _, agent := range []bool{false, true} {
-		t.Run(map[bool]string{false: "human", true: "agent"}[agent], func(t *testing.T) {
-			env, dir, source, target, root := setupMoveCLIProjects(t)
-			other, err := env.DB.CreateProject(t.Context(), "other-project")
-			require.NoError(t, err)
-			child, _, err := env.DB.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: other.ID, Title: "child elsewhere", Author: "tester", Links: []db.InitialLink{{Type: "parent", ToNumber: root.ID}}})
-			require.NoError(t, err)
-			args := []string{"--project", source.Name, "move", root.ShortID, target.Name}
-			if agent {
-				args = append(args, "--agent")
+		t.Run(command, func(t *testing.T) {
+			d := setup(t, fakeProjectName)
+			human := d.Output(command, "example-project#abc4")
+			assert.Contains(t, human, "target-project#gabc4  misfiled issue")
+			assert.Contains(t, human, "\nrelated: ppp1\nrelated: example-project#sss2\n")
+			agent := d.Output(command, "example-project#abc4", "--agent")
+			assert.Contains(t, agent, "OK "+command+" target-project#gabc4\n")
+			assert.Contains(t, agent, "\n- type=related issue=ppp1\n- type=related issue=example-project#sss2\n")
+			if command == "brief" {
+				assert.Contains(t, agent, "\n- kind=related ref=ppp1 title=\"related target\" status=open\n- kind=related ref=example-project#sss2 title=\"related source\" status=open\n")
 			}
-			preview := clitest.RunCLI(t, env, dir, append(args, "--dry")...)
-			assert.Contains(t, preview, other.Name+"#"+child.ShortID)
-			out := clitest.RunCLI(t, env, dir, args...)
-			moved, err := env.DB.IssueByID(t.Context(), child.ID)
-			require.NoError(t, err)
-			assert.Contains(t, out, target.Name+"#"+moved.ShortID)
-			assert.Contains(t, out, child.UID)
+		})
+	}
+	for _, folder := range []string{fakeProjectName, fakeTargetName} {
+		t.Run("reading list in the folder of "+folder, func(t *testing.T) {
+			d := setup(t, folder)
+			var got struct {
+				Context brief.Context `json:"context"`
+			}
+			require.NoError(t, json.Unmarshal([]byte(d.Output("--workspace", d.Dir, "brief", "example-project#abc4", "--json")), &got))
+			want := brief.Path{Path: "reading.md"}
+			if folder == fakeTargetName {
+				want = brief.Path{Path: filepath.Join(d.Dir, "reading.md"), Exists: new(false)}
+			}
+			assert.Equal(t, []brief.Path{want}, got.Context.Paths)
 		})
 	}
 }
 
-func TestMoveCLI_FederatedOldReferenceUsesCurrentClaim(t *testing.T) {
-	t.Setenv("KATA_AUTHOR", "tester")
-	env, dir, source, target, issue := setupMoveCLIProjects(t)
-	_, err := env.DB.EnableProjectFederation(t.Context(), source.ID, "tester")
-	require.NoError(t, err)
-	_, err = env.DB.EnableProjectFederation(t.Context(), target.ID, "tester")
-	require.NoError(t, err)
-	_, err = env.DB.AcquireClaim(t.Context(), db.AcquireClaimParams{ProjectID: source.ID, IssueRef: issue.UID, Principal: db.ClaimPrincipal{HolderInstanceUID: env.DB.InstanceUID(), Holder: "tester", ClientKind: "cli"}, ClaimKind: "hard", Now: time.Now().UTC()})
-	require.NoError(t, err)
-	clitest.RunCLI(t, env, dir, "--project", source.Name, "move", issue.ShortID, target.Name)
-	clitest.RunCLI(t, env, dir, "edit", source.Name+"#"+issue.ShortID, "--title", "continued work")
-	got, err := env.DB.IssueByID(t.Context(), issue.ID)
-	require.NoError(t, err)
-	assert.Equal(t, "continued work", got.Title)
+func TestMoveReportsARefusal(t *testing.T) {
+	d := newBoundFakeDaemon(t)
+	respondProjects(d)
+	respondShow(d, fakeShow(fakeStoredIssue("abc4", "changed issue")))
+	d.RespondStatus("POST "+movePath("abc4"), http.StatusPreconditionFailed, fakeError(http.StatusPreconditionFailed, "revision_conflict", "issue revision is 2"))
+	out, _, err := d.Run("move", "abc4", fakeTargetName, "--comment", "must not be posted")
+	assert.ErrorContains(t, err, "issue revision is 2")
+	assert.Empty(t, out)
 }
