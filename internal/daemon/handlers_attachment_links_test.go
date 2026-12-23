@@ -17,6 +17,7 @@ import (
 
 	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/config"
+	"go.kenn.io/kata/internal/daemon/daemontest"
 	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/docbank"
@@ -28,12 +29,12 @@ import (
 const oldLinkVersion = "6f1c2e8a-2222-4222-8222-222222222223"
 
 func seedLinkFile(f *docbanktest.Fake) {
-	f.Seed("/reports/report.pdf", docbank.Node{ID: 42, Name: "report.pdf", Kind: "file", CurrentVersionID: uuid.MustParse(linkVersion)}, map[uuid.UUID][]byte{uuid.MustParse(linkVersion): []byte("sample bytes"), uuid.MustParse(oldLinkVersion): []byte("old pdf")})
+	f.Seed("/reports/report.pdf", docbank.Node{ID: 42, Name: "report.pdf", Kind: "file", CurrentVersionID: uuid.MustParse(daemontest.LinkVersion)}, map[uuid.UUID][]byte{uuid.MustParse(daemontest.LinkVersion): []byte("sample bytes"), uuid.MustParse(oldLinkVersion): []byte("old pdf")})
 }
 
 func TestAttachmentLinkPinsExistingVersion(t *testing.T) {
-	env, f := attachmentEnv(t)
-	p, iss := seedProjectAndIssue(t, env)
+	env, f := daemontest.AttachmentEnv(t)
+	p, iss := daemontest.SeedProjectAndIssue(t, env)
 	seedLinkFile(f)
 	endpoint := fmt.Sprintf("/api/v1/projects/%d/issues/%s/attachments/links", p.ID, iss.ShortID)
 	code, raw, err := postAttachmentLink(t, env, endpoint, `{"path":"/reports/report.pdf","actor":"operator"}`)
@@ -43,14 +44,14 @@ func TestAttachmentLinkPinsExistingVersion(t *testing.T) {
 	require.NoError(t, json.Unmarshal(raw, &out))
 	require.NotEmpty(t, out.ID)
 	require.Equal(t, "report.pdf", out.Attachment.Name)
-	require.Equal(t, linkVersion, out.Attachment.DocbankVersion.String())
+	require.Equal(t, daemontest.LinkVersion, out.Attachment.DocbankVersion.String())
 	require.EqualValues(t, 12, out.Attachment.Size)
 	require.Equal(t, []string{"GET /api/v1/path"}, f.Requests())
 	code, raw, err = postAttachmentLink(t, env, endpoint, `{"node_id":42,"actor":"operator"}`)
 	require.NoError(t, err)
 	require.Equal(t, 200, code, string(raw))
 	require.NoError(t, json.Unmarshal(raw, &out))
-	require.Equal(t, linkVersion, out.Attachment.DocbankVersion.String())
+	require.Equal(t, daemontest.LinkVersion, out.Attachment.DocbankVersion.String())
 	require.EqualValues(t, 12, out.Attachment.Size)
 	require.Equal(t, []string{"GET /api/v1/path", "GET /api/v1/nodes/42"}, f.Requests())
 	code, raw, err = postAttachmentLink(t, env, endpoint, `{"node_id":42,"version_id":"`+oldLinkVersion+`","actor":"operator"}`)
@@ -78,8 +79,8 @@ func TestAttachmentWritesRefreshStaleFederatedClaimDenials(t *testing.T) {
 		t.Run(operation, func(t *testing.T) {
 			f := docbanktest.New(t)
 			if operation == "link" {
-				f.Seed("/kata/report.pdf", docbank.Node{ID: 42, Name: "report.pdf", Kind: "file", CurrentVersionID: uuid.MustParse(linkVersion)}, map[uuid.UUID][]byte{
-					uuid.MustParse(linkVersion): []byte("sample bytes"),
+				f.Seed("/kata/report.pdf", docbank.Node{ID: 42, Name: "report.pdf", Kind: "file", CurrentVersionID: uuid.MustParse(daemontest.LinkVersion)}, map[uuid.UUID][]byte{
+					uuid.MustParse(daemontest.LinkVersion): []byte("sample bytes"),
 				})
 			}
 			hub, spoke, hubProject, spokeProject, issue, token := createClaimForwardingPair(t, "claim,push,pull", func(cfg *httpd.Config) {
@@ -109,7 +110,7 @@ func TestAttachmentWritesRefreshStaleFederatedClaimDenials(t *testing.T) {
 			var status int
 			var raw []byte
 			if operation == "upload" {
-				status, raw = attachmentUpload(t, spoke, endpoint, "shot.png", strings.NewReader("image bytes"))
+				status, raw = daemontest.AttachmentUpload(t, spoke, endpoint, "shot.png", strings.NewReader("image bytes"))
 			} else {
 				var err error
 				status, raw, err = postAttachmentLink(t, spoke, endpoint+"/links", `{"path":"/kata/report.pdf","actor":"operator"}`)
@@ -134,15 +135,15 @@ func TestFederatedAttachmentUploadPreservesBodyLimitError(t *testing.T) {
 	}))
 
 	endpoint := fmt.Sprintf("/api/v1/projects/%d/issues/%s/attachments", spokeProject.ID, issue.ShortID)
-	status, raw := attachmentUpload(t, spoke, endpoint, "shot.png", io.LimitReader(&testfix.ReadCountingBody{}, (256<<20)+1))
+	status, raw := daemontest.AttachmentUpload(t, spoke, endpoint, "shot.png", io.LimitReader(&testfix.ReadCountingBody{}, (256<<20)+1))
 	require.Equal(t, http.StatusRequestEntityTooLarge, status, string(raw))
 	require.Contains(t, string(raw), "attachment_too_large")
 	require.Empty(t, f.Requests(), "oversized upload must be rejected before reaching Docbank")
 }
 
 func TestAttachmentLinkCanReuseAnExistingVersion(t *testing.T) {
-	env, f := attachmentEnv(t)
-	p, iss := seedProjectAndIssue(t, env)
+	env, f := daemontest.AttachmentEnv(t)
+	p, iss := daemontest.SeedProjectAndIssue(t, env)
 	seedLinkFile(f)
 	endpoint := fmt.Sprintf("/api/v1/projects/%d/issues/%s/attachments/links", p.ID, iss.ShortID)
 	code, raw, err := postAttachmentLink(t, env, endpoint, `{"path":"/reports/report.pdf","actor":"operator"}`)
@@ -175,8 +176,8 @@ func TestAttachmentLinkCanReuseAnExistingVersion(t *testing.T) {
 }
 
 func TestAttachmentLinkReuseChoosesSmallestExistingID(t *testing.T) {
-	env, f := attachmentEnv(t)
-	p, iss := seedProjectAndIssue(t, env)
+	env, f := daemontest.AttachmentEnv(t)
+	p, iss := daemontest.SeedProjectAndIssue(t, env)
 	seedLinkFile(f)
 	endpoint := fmt.Sprintf("/api/v1/projects/%d/issues/%s/attachments/links", p.ID, iss.ShortID)
 
@@ -202,8 +203,8 @@ func TestAttachmentLinkReuseChoosesSmallestExistingID(t *testing.T) {
 }
 
 func TestAttachmentLinkReuseHandlesConcurrentRequests(t *testing.T) {
-	env, f := attachmentEnv(t)
-	p, iss := seedProjectAndIssue(t, env)
+	env, f := daemontest.AttachmentEnv(t)
+	p, iss := daemontest.SeedProjectAndIssue(t, env)
 	seedLinkFile(f)
 	endpoint := fmt.Sprintf("/api/v1/projects/%d/issues/%s/attachments/links", p.ID, iss.ShortID)
 	before, err := env.DB.MaxEventID(t.Context())
@@ -259,8 +260,8 @@ func TestAttachmentLinkReuseHandlesConcurrentRequests(t *testing.T) {
 }
 
 func TestAttachmentLinkReuseRefreshesReferenceAfterConcurrentRemoval(t *testing.T) {
-	env, f := attachmentEnv(t)
-	p, iss := seedProjectAndIssue(t, env)
+	env, f := daemontest.AttachmentEnv(t)
+	p, iss := daemontest.SeedProjectAndIssue(t, env)
 	seedLinkFile(f)
 	endpoint := fmt.Sprintf("/api/v1/projects/%d/issues/%s/attachments/links", p.ID, iss.ShortID)
 
@@ -358,8 +359,8 @@ func TestAttachmentLinkRejectsInvalidSelections(t *testing.T) {
 		{name: "forbidden", fault: "status:403", status: 502, code: "docbank_unauthorized"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			env, f := attachmentEnv(t)
-			p, iss := seedProjectAndIssue(t, env)
+			env, f := daemontest.AttachmentEnv(t)
+			p, iss := daemontest.SeedProjectAndIssue(t, env)
 			if tc.kind == "" {
 				tc.kind = "file"
 			}
@@ -371,8 +372,8 @@ func TestAttachmentLinkRejectsInvalidSelections(t *testing.T) {
 			}
 			node := docbank.Node{ID: 42, Name: tc.fileName, Kind: tc.kind, TrashedAt: tc.trash}
 			if tc.kind == "file" {
-				node.CurrentVersionID = uuid.MustParse(linkVersion)
-				f.Seed("/reports/report.pdf", node, map[uuid.UUID][]byte{uuid.MustParse(linkVersion): []byte("sample bytes")})
+				node.CurrentVersionID = uuid.MustParse(daemontest.LinkVersion)
+				f.Seed("/reports/report.pdf", node, map[uuid.UUID][]byte{uuid.MustParse(daemontest.LinkVersion): []byte("sample bytes")})
 			} else {
 				f.Seed("/reports/report.pdf", node, nil)
 			}
@@ -391,7 +392,7 @@ func TestAttachmentLinkRejectsInvalidSelections(t *testing.T) {
 			require.NoError(t, err)
 			status, raw, err := postAttachmentLink(t, env, fmt.Sprintf("/api/v1/projects/%d/issues/%s/attachments/links", p.ID, iss.ShortID), string(rawInput))
 			require.NoError(t, err)
-			assertAPIError(t, status, raw, tc.status, tc.code)
+			daemontest.AssertAPIError(t, status, raw, tc.status, tc.code)
 			stored, err := env.DB.IssueByID(t.Context(), iss.ID)
 			require.NoError(t, err)
 			require.JSONEq(t, `{}`, string(stored.Metadata))
@@ -405,8 +406,8 @@ func TestAttachmentLinkRejectsInvalidSelections(t *testing.T) {
 }
 
 func TestAttachmentOriginBeforeSharing(t *testing.T) {
-	env, vault := attachmentEnv(t)
-	project, issue := seedProjectAndIssue(t, env)
+	env, vault := daemontest.AttachmentEnv(t)
+	project, issue := daemontest.SeedProjectAndIssue(t, env)
 	seedLinkFile(vault)
 	endpoint := fmt.Sprintf("/api/v1/projects/%d/issues/%s/attachments", project.ID, issue.ShortID)
 	status, raw, err := postAttachmentLink(t, env, endpoint+"/links", `{"path":"/reports/report.pdf","actor":"operator"}`)
@@ -415,7 +416,7 @@ func TestAttachmentOriginBeforeSharing(t *testing.T) {
 	var linked api.AddAttachmentResponseBody
 	require.NoError(t, json.Unmarshal(raw, &linked))
 	require.Empty(t, linked.Attachment.Origin)
-	status, raw = attachmentUpload(t, env, endpoint, "report.pdf", strings.NewReader("upload"))
+	status, raw = daemontest.AttachmentUpload(t, env, endpoint, "report.pdf", strings.NewReader("upload"))
 	require.Equal(t, http.StatusOK, status, string(raw))
 	var uploaded api.AddAttachmentResponseBody
 	require.NoError(t, json.Unmarshal(raw, &uploaded))
@@ -423,8 +424,8 @@ func TestAttachmentOriginBeforeSharing(t *testing.T) {
 }
 
 func TestAttachmentOriginOnDisabledHub(t *testing.T) {
-	env, vault := attachmentEnv(t)
-	project, issue := seedProjectAndIssue(t, env)
+	env, vault := daemontest.AttachmentEnv(t)
+	project, issue := daemontest.SeedProjectAndIssue(t, env)
 	seedLinkFile(vault)
 	endpoint := fmt.Sprintf("/api/v1/projects/%d/issues/%s/attachments", project.ID, issue.ShortID)
 	_, err := env.DB.EnableProjectFederation(t.Context(), project.ID, "operator")
@@ -434,7 +435,7 @@ func TestAttachmentOriginOnDisabledHub(t *testing.T) {
 	binding.Enabled = false
 	_, err = env.DB.UpsertFederationBinding(t.Context(), binding)
 	require.NoError(t, err)
-	status, raw := attachmentUpload(t, env, endpoint, "disabled.pdf", strings.NewReader("upload"))
+	status, raw := daemontest.AttachmentUpload(t, env, endpoint, "disabled.pdf", strings.NewReader("upload"))
 	require.Equal(t, http.StatusOK, status, string(raw))
 	var disabled api.AddAttachmentResponseBody
 	require.NoError(t, json.Unmarshal(raw, &disabled))
@@ -446,9 +447,9 @@ func TestAttachmentOriginOnDisabledHub(t *testing.T) {
 }
 
 func TestAttachmentLinkReuseLegacyOnHub(t *testing.T) {
-	env, vault := attachmentEnv(t)
-	project, issue := seedProjectAndIssue(t, env)
-	version := uuid.MustParse(linkVersion)
+	env, vault := daemontest.AttachmentEnv(t)
+	project, issue := daemontest.SeedProjectAndIssue(t, env)
+	version := uuid.MustParse(daemontest.LinkVersion)
 	vault.Seed("/kata/report.pdf", docbank.Node{ID: 42, Name: "report.pdf", Kind: "file", CurrentVersionID: version}, map[uuid.UUID][]byte{version: []byte("sample bytes")})
 	endpoint := fmt.Sprintf("/api/v1/projects/%d/issues/%s/attachments/links", project.ID, issue.ShortID)
 	status, raw, err := postAttachmentLink(t, env, endpoint, `{"path":"/kata/report.pdf","actor":"operator"}`)

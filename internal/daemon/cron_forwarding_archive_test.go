@@ -9,6 +9,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/kata/internal/config"
+	"go.kenn.io/kata/internal/daemon/daemontest"
 	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 )
@@ -27,7 +28,7 @@ func TestCronSpokeForwardRefusesProjectArchivedDuringPreflight(t *testing.T) {
 			return nil
 		}
 	})
-	response, raw := envDoRaw(t, f.target, http.MethodPut, fmt.Sprintf("/api/v1/projects/%d/cron/jobs/%s", f.sp.ID, cronHTTPUID(t)), map[string]any{"actor": "tester", "name": "Review", "definition": f.definition}, map[string]string{"Authorization": "Bearer owner-token"})
+	response, raw := daemontest.EnvDoRaw(t, f.target, http.MethodPut, fmt.Sprintf("/api/v1/projects/%d/cron/jobs/%s", f.sp.ID, daemontest.CronHTTPUID(t)), map[string]any{"actor": "tester", "name": "Review", "definition": f.definition}, map[string]string{"Authorization": "Bearer owner-token"})
 	jobs, err := f.hub.DB.ListCronJobs(t.Context(), db.CronList{ProjectID: f.hp.ID})
 	require.NoError(t, err)
 	require.Equal(t, http.StatusNotFound, response.StatusCode, "%s", raw)

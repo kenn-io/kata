@@ -8,6 +8,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/kata/internal/daemon/daemontest"
 	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/testenv"
@@ -33,8 +34,8 @@ func TestMoveIssueRejectsClaimedDescendantAttachedAfterValidation(t *testing.T) 
 		wrapped = &moveMembershipChangeStore{Storage: cfg.DB}
 		cfg.DB = wrapped
 	})
-	source, root := createClaimHubIssueNamed(t, env, "source-project")
-	target, _ := createClaimHubIssueNamed(t, env, "target-project")
+	source, root := daemontest.CreateClaimHubIssueNamed(t, env, "source-project")
+	target, _ := daemontest.CreateClaimHubIssueNamed(t, env, "target-project")
 	child, _, err := env.DB.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: source.ID, Title: "independently claimed child", Author: "worker"})
 	require.NoError(t, err)
 	acquireClaimGateIssue(t, env, source, child, "other")
@@ -49,10 +50,10 @@ func TestMoveIssueRejectsClaimedDescendantAttachedAfterValidation(t *testing.T) 
 		require.Equal(t, root.Revision, current.Revision, "attaching a child does not change the root revision")
 		attached = true
 	}
-	response, raw := envDoRaw(t, env, http.MethodPost, issuePathRef(source.ID, root.ShortID, "actions/move"),
+	response, raw := daemontest.EnvDoRaw(t, env, http.MethodPost, daemontest.IssuePathRef(source.ID, root.ShortID, "actions/move"),
 		map[string]any{"actor": "worker", "to_project_uid": target.UID}, map[string]string{"If-Match": fmt.Sprintf(`"rev-%d"`, root.Revision)})
 	require.True(t, attached)
-	assertAPIError(t, response.StatusCode, raw, http.StatusConflict, "issue_move_tree_changed")
+	daemontest.AssertAPIError(t, response.StatusCode, raw, http.StatusConflict, "issue_move_tree_changed")
 	for _, original := range []db.Issue{root, child} {
 		stored, err := env.DB.IssueByID(t.Context(), original.ID)
 		require.NoError(t, err)

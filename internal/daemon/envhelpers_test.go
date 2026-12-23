@@ -15,7 +15,9 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+
 	"go.kenn.io/kata/internal/config"
+	"go.kenn.io/kata/internal/daemon/daemontest"
 	"go.kenn.io/kata/internal/testenv"
 )
 
@@ -55,7 +57,7 @@ func envDoJSON(t *testing.T, env *testenv.Env, method, path string, body, out an
 // envGetRaw is the GET shorthand for envDoRaw — no body, no extra headers.
 func envGetRaw(t *testing.T, env *testenv.Env, path string) (*http.Response, []byte) {
 	t.Helper()
-	return envDoRaw(t, env, http.MethodGet, path, nil, nil)
+	return daemontest.EnvDoRaw(t, env, http.MethodGet, path, nil, nil)
 }
 
 // envPostJSON POSTs body and decodes the response into out, asserting 200.
@@ -92,7 +94,7 @@ func issuePath(projectID, issueID int64, suffix string) string {
 			ref = issue.ShortID
 		}
 	}
-	return issuePathRef(projectID, ref, suffix)
+	return daemontest.IssuePathRef(projectID, ref, suffix)
 }
 
 // currentEnvForIssuePath mirrors currentHandleForIssueURL for env-based
@@ -151,7 +153,7 @@ func createIssueAs(t *testing.T, env *testenv.Env, projectID int64, actor, title
 			ID int64 `json:"id"`
 		} `json:"issue"`
 	}
-	envPostJSON(t, env, projectPath(projectID)+"/issues",
+	envPostJSON(t, env, daemontest.ProjectPath(projectID)+"/issues",
 		map[string]string{"actor": actor, "title": title}, &out)
 	return out.Issue.ID
 }

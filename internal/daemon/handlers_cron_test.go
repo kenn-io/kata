@@ -14,6 +14,7 @@ import (
 	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/cron"
 	"go.kenn.io/kata/internal/daemon"
+	"go.kenn.io/kata/internal/daemon/daemontest"
 	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/testenv"
@@ -35,7 +36,7 @@ func TestCronNativePushDisabledSpokeWriteHint(t *testing.T) {
 	for _, operation := range []string{"create", "update", "delete", "restore"} {
 		t.Run(operation, func(t *testing.T) {
 			env := testenv.New(t, testenv.WithAuthToken("tok"))
-			project := seedProject(t, env, "spoke-project")
+			project := daemontest.SeedProject(t, env, "spoke-project")
 			parent, _, err := env.DB.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: project.ID, Title: "Periodic work", Author: "operator"})
 			require.NoError(t, err)
 			definition := cron.JobDefinition{Version: 1, Kind: "job", Enabled: true,
@@ -88,7 +89,7 @@ func TestCronNativePushDisabledSpokeWriteHint(t *testing.T) {
 			_, err = env.DB.UpsertFederationBinding(t.Context(), binding)
 			require.NoError(t, err)
 			status, raw = cronHTTP(t, env, http.MethodPost, fmt.Sprintf("/api/v1/projects/%d/cron/jobs", project.ID),
-				map[string]any{"actor": "operator", "name": "Adapter job", "definition": cronHTTPDefinition(t)})
+				map[string]any{"actor": "operator", "name": "Adapter job", "definition": daemontest.CronHTTPDefinition(t)})
 			require.Equalf(t, http.StatusCreated, status, "%s", raw)
 		})
 	}
@@ -98,7 +99,7 @@ func TestCronNativeHubCreate(t *testing.T) {
 	for _, enabled := range []bool{true, false} {
 		t.Run(fmt.Sprintf("enabled=%t", enabled), func(t *testing.T) {
 			env := testenv.New(t, testenv.WithAuthToken("tok"))
-			project := seedProject(t, env, "hub-project")
+			project := daemontest.SeedProject(t, env, "hub-project")
 			parent, _, err := env.DB.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: project.ID, Title: "Periodic work", Author: "operator"})
 			require.NoError(t, err)
 			binding, err := env.DB.EnableProjectFederation(t.Context(), project.ID, "operator")
@@ -128,11 +129,11 @@ func TestCronNativeHubCreate(t *testing.T) {
 
 func TestCronDefinitionAPI(t *testing.T) {
 	env := testenv.New(t, testenv.WithAuthToken("tok"))
-	project := seedProject(t, env, "cron-example")
+	project := daemontest.SeedProject(t, env, "cron-example")
 	path := fmt.Sprintf("/api/v1/projects/%d/cron/jobs", project.ID)
 	sub := env.Broadcaster.Subscribe(httpd.SubFilter{ProjectID: project.ID})
 	defer sub.Unsub()
-	definition := cronHTTPDefinition(t)
+	definition := daemontest.CronHTTPDefinition(t)
 	body := map[string]any{"actor": "worker", "name": "Inspect", "definition": definition}
 	status, raw := cronHTTP(t, env, http.MethodPost, path, body)
 	require.Equalf(t, http.StatusCreated, status, "%s", raw)
@@ -164,7 +165,7 @@ func TestCronDefinitionAPI(t *testing.T) {
 	require.Contains(t, string(raw), updated.Job.DefinitionEventUID, "conflict includes current definition")
 	before, err := env.DB.MaxEventID(t.Context())
 	require.NoError(t, err)
-	other := seedProject(t, env, "other-cron")
+	other := daemontest.SeedProject(t, env, "other-cron")
 	status, raw = cronHTTP(t, env, http.MethodGet, fmt.Sprintf("/api/v1/projects/%d/cron/jobs/%s", other.ID, created.Job.UID), nil)
 	require.Equalf(t, 404, status, "%s", raw)
 	action := map[string]any{"actor": "worker", "expected_event_uid": updated.Job.DefinitionEventUID}
@@ -189,7 +190,7 @@ func TestCronDefinitionAPI(t *testing.T) {
 
 func TestCronWorkflowAPI(t *testing.T) {
 	env := testenv.New(t, testenv.WithAuthToken("tok"))
-	project := seedProject(t, env, "workflow-example")
+	project := daemontest.SeedProject(t, env, "workflow-example")
 	path := fmt.Sprintf("/api/v1/projects/%d/cron/workflows", project.ID)
 	definition := cron.WorkflowDefinition{Version: 1, Steps: []cron.WorkflowStep{{Key: "inspect", Kind: "command", Command: "true"}}}
 	body := map[string]any{"actor": "worker", "name": "Inspect workflow", "definition": definition}
@@ -235,7 +236,7 @@ func TestCronDefinitionWritePolicy(t *testing.T) {
 				options = append(options, testenv.WithRequireTokenIdentity())
 			}
 			env := testenv.New(t, options...)
-			project := seedProject(t, env, "cron-policy")
+			project := daemontest.SeedProject(t, env, "cron-policy")
 			token := "tok"
 			want := http.StatusForbidden
 			if kind == "readonly" {
@@ -245,7 +246,7 @@ func TestCronDefinitionWritePolicy(t *testing.T) {
 			if kind == "enrollment" {
 				_, err := env.DB.EnableProjectFederation(t.Context(), project.ID, "operator")
 				require.NoError(t, err)
-				enrollment := createClaimEnrollment(t, env, project.ID, cronHTTPUID(t), "pull,push")
+				enrollment := daemontest.CreateClaimEnrollment(t, env, project.ID, daemontest.CronHTTPUID(t), "pull,push")
 				token = enrollment.Token
 			}
 			if kind == "identity" {
@@ -261,7 +262,7 @@ func TestCronDefinitionWritePolicy(t *testing.T) {
 			if token != "" {
 				headers["Authorization"] = "Bearer " + token
 			}
-			response, raw := envDoRaw(t, env, http.MethodPost, path, map[string]any{"actor": "supplied-worker", "name": "Inspect", "definition": cronHTTPDefinition(t)}, headers)
+			response, raw := daemontest.EnvDoRaw(t, env, http.MethodPost, path, map[string]any{"actor": "supplied-worker", "name": "Inspect", "definition": daemontest.CronHTTPDefinition(t)}, headers)
 			require.Equalf(t, want, response.StatusCode, "%s", raw)
 			if kind == "identity" {
 				var value struct {
@@ -284,10 +285,10 @@ func TestCronDefinitionWritePolicy(t *testing.T) {
 
 func TestCronInputPayloadWorkflowChangeAndProjectScope(t *testing.T) {
 	env := testenv.New(t, testenv.WithAuthToken("tok"))
-	project := seedProject(t, env, "example-project")
+	project := daemontest.SeedProject(t, env, "example-project")
 	{
 		path := fmt.Sprintf("/api/v1/projects/%d/cron/jobs", project.ID)
-		definition := cronHTTPDefinition(t)
+		definition := daemontest.CronHTTPDefinition(t)
 		definition.Options = []byte(`{"inputs":{"batch":{"type":"int","min":1,"max":5}},"input_values":{"batch":8}}`)
 		body := map[string]any{"actor": "worker", "name": "Inspect", "definition": definition}
 		status, raw := cronHTTP(t, env, http.MethodPost, path, body)
@@ -318,7 +319,7 @@ func TestCronInputPayloadWorkflowChangeAndProjectScope(t *testing.T) {
 		require.Equal(t, true, resolved.Inputs[3]["value"])
 		require.NotContains(t, resolved.Inputs[4], "value")
 	}
-	other := seedProject(t, env, "other-project")
+	other := daemontest.SeedProject(t, env, "other-project")
 	workflows := fmt.Sprintf("/api/v1/projects/%d/cron/workflows", project.ID)
 	definition := cron.WorkflowDefinition{Version: 1, Steps: []cron.WorkflowStep{{Key: "inspect", Kind: "command", Command: "true"}}, Options: []byte(`{"inputs":{"target":{"type":"enum","values":["staging","production"]}}}`)}
 	body := map[string]any{"actor": "worker", "name": "Inspect", "definition": definition}
@@ -328,7 +329,7 @@ func TestCronInputPayloadWorkflowChangeAndProjectScope(t *testing.T) {
 		Workflow db.CronWorkflow `json:"workflow"`
 	}
 	require.NoError(t, json.Unmarshal(raw, &created))
-	job := cronHTTPDefinition(t)
+	job := daemontest.CronHTTPDefinition(t)
 	job.Action = cron.Action{Kind: "execute", WorkflowUID: created.Workflow.UID}
 	jobs := fmt.Sprintf("/api/v1/projects/%d/cron/jobs", project.ID)
 	job.Options = []byte(`{"input_values":{"target":"production"},"adapter":{"large":9007199254740993,"number":1}}`)
@@ -405,7 +406,7 @@ func TestCronInputPayloadWorkflowChangeAndProjectScope(t *testing.T) {
 
 func TestCronInputWorkflowWriteValidation(t *testing.T) {
 	env := testenv.New(t, testenv.WithAuthToken("tok"))
-	project := seedProject(t, env, "example-project")
+	project := daemontest.SeedProject(t, env, "example-project")
 	path := fmt.Sprintf("/api/v1/projects/%d/cron/workflows", project.ID)
 	definition := cron.WorkflowDefinition{Version: 1, Steps: []cron.WorkflowStep{{Key: "inspect", Kind: "command", Command: "true"}}, Options: []byte(`{"inputs":42}`)}
 	body := map[string]any{"actor": "worker", "name": "Inspect", "definition": definition}
@@ -428,9 +429,9 @@ func TestCronInputWorkflowWriteValidation(t *testing.T) {
 
 func TestCronNotifyInputWrites(t *testing.T) {
 	env := testenv.New(t, testenv.WithAuthToken("tok"))
-	project := seedProject(t, env, "example-project")
+	project := daemontest.SeedProject(t, env, "example-project")
 	path := fmt.Sprintf("/api/v1/projects/%d/cron/jobs", project.ID)
-	definition := cronHTTPDefinition(t)
+	definition := daemontest.CronHTTPDefinition(t)
 	definition.Action = cron.Action{Kind: "notify", Recipient: "current-owner-or-author"}
 	issue, _, err := env.DB.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: project.ID, Title: "Target", Author: "worker"})
 	require.NoError(t, err)
@@ -479,10 +480,10 @@ func TestCronNotifyInputWrites(t *testing.T) {
 // TestCronInputsArchivedWorkflowContract refuses resolution of a retained tombstone.
 func TestCronInputsArchivedWorkflowContract(t *testing.T) {
 	env := testenv.New(t, testenv.WithAuthToken("tok"))
-	project := seedProject(t, env, "example-project")
+	project := daemontest.SeedProject(t, env, "example-project")
 	workflow, _, err := env.DB.PutCronWorkflow(t.Context(), db.PutCronWorkflow{ProjectID: project.ID, Name: "Inspect", Actor: "worker", Definition: cron.WorkflowDefinition{Version: 1, Steps: []cron.WorkflowStep{{Key: "inspect", Kind: "command", Command: "true"}}, Options: []byte(`{"inputs":{"target":{"type":"string"}}}`)}})
 	require.NoError(t, err)
-	definition := cronHTTPDefinition(t)
+	definition := daemontest.CronHTTPDefinition(t)
 	definition.Action = cron.Action{Kind: "execute", WorkflowUID: workflow.UID}
 	job, _, err := env.DB.PutCronJob(t.Context(), db.PutCronJob{ProjectID: project.ID, Name: "Inspect", Actor: "worker", Definition: definition})
 	require.NoError(t, err)
@@ -506,8 +507,8 @@ func TestCronInputsArchivedWorkflowContract(t *testing.T) {
 
 func TestCronJobCreateExplainsUnsupportedCron(t *testing.T) {
 	env := testenv.New(t, testenv.WithAuthToken("tok"))
-	project := seedProject(t, env, "example-project")
-	definition := cronHTTPDefinition(t)
+	project := daemontest.SeedProject(t, env, "example-project")
+	definition := daemontest.CronHTTPDefinition(t)
 	definition.Trigger = cron.Trigger{Kind: "cron", Cron: "0 9 L * *"}
 	status, raw := cronHTTP(t, env, http.MethodPost, fmt.Sprintf("/api/v1/projects/%d/cron/jobs", project.ID), map[string]any{"actor": "operator", "name": "Periodic review", "definition": definition})
 	require.Equal(t, http.StatusBadRequest, status)
@@ -519,7 +520,7 @@ func TestCronJobCreateExplainsUnsupportedCron(t *testing.T) {
 }
 func TestCronWorkflowListReportsHeldUIDsWithoutChangingWorkflows(t *testing.T) {
 	env := testenv.New(t, testenv.WithAuthToken("tok"))
-	project := seedProject(t, env, "workflow-example")
+	project := daemontest.SeedProject(t, env, "workflow-example")
 	path := fmt.Sprintf("/api/v1/projects/%d/cron/workflows", project.ID)
 	definition := cron.WorkflowDefinition{Version: 1, Steps: []cron.WorkflowStep{{Key: "inspect", Kind: "command", Command: "true"}}}
 	create := func(name string) db.CronWorkflow {
@@ -556,7 +557,7 @@ func deliveryHTTPFixture(t *testing.T) (*testenv.Env, db.Project, db.CronJob, ti
 	t.Helper()
 	now := time.Now().UTC().Add(5 * time.Hour)
 	env := testenv.New(t, testenv.WithAuthToken("tok"), func(cfg *httpd.Config) { cfg.UIClock = func() time.Time { return now } })
-	p := seedProject(t, env, "delivery-example")
+	p := daemontest.SeedProject(t, env, "delivery-example")
 	parent, _, err := env.DB.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: p.ID, Title: "Recurring parent", Author: "worker"})
 	require.NoError(t, err)
 	j, _, err := env.DB.PutCronJob(t.Context(), db.PutCronJob{ProjectID: p.ID, Name: "Check service", Actor: "worker", Definition: cron.JobDefinition{Version: 1, Kind: "job", Enabled: true, Trigger: cron.Trigger{Kind: "interval", IntervalSeconds: 7200}, Action: cron.Action{Kind: "notify", Recipient: "current-owner-or-author"}, Issue: &cron.IssuePolicy{Kind: "per-run", ParentUID: parent.UID, Title: "Check service"}, Overlap: "allow", Catchup: "latest"}})
@@ -668,7 +669,7 @@ func TestCronDeliveryRequiresHostAllProjects(t *testing.T) {
 					require.Equal(t, http.StatusOK, status, string(body))
 					require.Contains(t, string(body), child.UID)
 				} else {
-					assertAPIError(t, status, body, http.StatusNotFound, "not_found")
+					daemontest.AssertAPIError(t, status, body, http.StatusNotFound, "not_found")
 					require.NotContains(t, string(body), child.UID)
 				}
 			}

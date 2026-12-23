@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/kata/internal/daemon/daemontest"
 	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/rootbridge"
@@ -61,7 +62,7 @@ func TestPurgeProjectHandler_PurgesArchived(t *testing.T) {
 		second := postWithHeader(t, ts, purgeProjectPath(pid),
 			map[string]string{"X-Kata-Confirm": "PURGE kata"},
 			map[string]any{"actor": "tester"})
-		assertAPIError(t, second.status, second.body, 404, "not_found")
+		daemontest.AssertAPIError(t, second.status, second.body, 404, "not_found")
 	})
 
 	t.Run("active project with correct confirm returns 409", func(t *testing.T) {
@@ -71,7 +72,7 @@ func TestPurgeProjectHandler_PurgesArchived(t *testing.T) {
 		resp := postWithHeader(t, ts, purgeProjectPath(pid),
 			map[string]string{"X-Kata-Confirm": "PURGE kata"},
 			map[string]any{"actor": "tester"})
-		assertAPIError(t, resp.status, resp.body, 409, "project_not_archived")
+		daemontest.AssertAPIError(t, resp.status, resp.body, 409, "project_not_archived")
 	})
 
 	t.Run("missing confirm header returns 412", func(t *testing.T) {
@@ -81,7 +82,7 @@ func TestPurgeProjectHandler_PurgesArchived(t *testing.T) {
 
 		resp := postWithHeader(t, ts, purgeProjectPath(pid),
 			nil, map[string]any{"actor": "tester"})
-		assertAPIError(t, resp.status, resp.body, 412, "confirm_required")
+		daemontest.AssertAPIError(t, resp.status, resp.body, 412, "confirm_required")
 	})
 
 	t.Run("wrong confirm header returns 412", func(t *testing.T) {
@@ -92,7 +93,7 @@ func TestPurgeProjectHandler_PurgesArchived(t *testing.T) {
 		resp := postWithHeader(t, ts, purgeProjectPath(pid),
 			map[string]string{"X-Kata-Confirm": "PURGE wrong-name"},
 			map[string]any{"actor": "tester"})
-		assertAPIError(t, resp.status, resp.body, 412, "confirm_mismatch")
+		daemontest.AssertAPIError(t, resp.status, resp.body, 412, "confirm_mismatch")
 	})
 
 	t.Run("federated project returns 409 with role detail", func(t *testing.T) {
@@ -108,7 +109,7 @@ func TestPurgeProjectHandler_PurgesArchived(t *testing.T) {
 		resp := postWithHeader(t, ts, purgeProjectPath(pid),
 			map[string]string{"X-Kata-Confirm": "PURGE kata"},
 			map[string]any{"actor": "tester"})
-		assertAPIError(t, resp.status, resp.body, 409, "project_federated")
+		daemontest.AssertAPIError(t, resp.status, resp.body, 409, "project_federated")
 
 		var envelope struct {
 			Error struct {
@@ -142,7 +143,7 @@ func TestPurgeProjectHandler_RequiresExternalRootsToBeUnboundFirst(t *testing.T)
 		map[string]string{"X-Kata-Confirm": "PURGE kata"},
 		map[string]any{"actor": "tester"})
 
-	assertAPIError(t, resp.status, resp.body, 409, "external_root_content_owned")
+	daemontest.AssertAPIError(t, resp.status, resp.body, 409, "external_root_content_owned")
 	_, err = h.DB().ProjectByID(t.Context(), pid)
 	require.NoError(t, err)
 	retainedBinding, err := h.DB().ExternalRootBindingByID(t.Context(), binding.ID)
@@ -171,7 +172,7 @@ func TestPurgeProjectHandler_BroadcastsResetToScopedSubscribers(t *testing.T) {
 	ts := h.ts.(*httptest.Server)
 
 	// Seed an event so the purge reserves a reset cursor.
-	resp, bs := postJSON(t, ts, fmt.Sprintf("/api/v1/projects/%d/issues", pid),
+	resp, bs := daemontest.PostJSON(t, ts, fmt.Sprintf("/api/v1/projects/%d/issues", pid),
 		map[string]any{"actor": "tester", "title": "doomed"})
 	require.Equalf(t, 200, resp.StatusCode, "seed issue: %s", string(bs))
 
@@ -189,12 +190,12 @@ func TestPurgeProjectHandler_BroadcastsResetToScopedSubscribers(t *testing.T) {
 		map[string]any{"actor": "tester"})
 	require.Equalf(t, 200, purge.status, "purge status: %s", string(purge.body))
 
-	globalMsg := receiveMsg(t, globalSub.Ch, time.Second, "global reset")
+	globalMsg := daemontest.ReceiveMsg(t, globalSub.Ch, time.Second, "global reset")
 	assert.Equal(t, httpd.StreamKindReset, globalMsg.Kind)
 	assert.Equal(t, pid, globalMsg.ProjectID)
 	assert.NotZero(t, globalMsg.ResetID)
 
-	purgedMsg := receiveMsg(t, purgedSub.Ch, time.Second, "purged-project reset")
+	purgedMsg := daemontest.ReceiveMsg(t, purgedSub.Ch, time.Second, "purged-project reset")
 	assert.Equal(t, httpd.StreamKindReset, purgedMsg.Kind)
 	assert.Equal(t, pid, purgedMsg.ProjectID)
 	assert.NotZero(t, purgedMsg.ResetID)

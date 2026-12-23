@@ -13,6 +13,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/kata/internal/daemon/daemontest"
 	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/testenv"
@@ -71,7 +72,7 @@ func mkIssueWithEvent(t *testing.T, env *testenv.Env, projectID int64, title str
 // needs to exercise post-drain handler behavior (e.g. broadcaster races,
 // purge-reset rechecks) and must not have the events under test land in the
 // initial drain phase.
-func setupLiveSSE(t *testing.T, env *testenv.Env) (int64, db.Issue, *sseFramer) {
+func setupLiveSSE(t *testing.T, env *testenv.Env) (int64, db.Issue, *daemontest.SSEFramer) {
 	t.Helper()
 	pid := mkProject(t, env, "github.com/test/a", "a")
 	sentinelIssue, sentinelEvt := mkIssueWithEvent(t, env, pid, "sentinel")
@@ -82,7 +83,7 @@ func setupLiveSSE(t *testing.T, env *testenv.Env) (int64, db.Issue, *sseFramer) 
 	t.Cleanup(func() { _ = resp.Body.Close() })
 	require.Equal(t, 200, resp.StatusCode)
 
-	framer := newSSEFramer(resp.Body)
+	framer := daemontest.NewSSEFramer(resp.Body)
 	first, ok := framer.Next(t, 2*time.Second)
 	require.True(t, ok, "sentinel drain frame should arrive")
 	require.Equal(t, strconv.FormatInt(sentinelEvt.ID, 10), first.ID)
@@ -367,7 +368,7 @@ func TestPollEvents_ResetRequiredAfterPurge(t *testing.T) {
 	require.NoError(t, err)
 	require.Greater(t, b.ResetAfterID, hwm)
 	resume := "?after_id=" + strconv.FormatInt(b.ResetAfterID, 10)
-	for _, path := range []string{"/api/v1/events", projectPath(pid) + "/events"} {
+	for _, path := range []string{"/api/v1/events", daemontest.ProjectPath(pid) + "/events"} {
 		var r struct {
 			ResetRequired bool  `json:"reset_required"`
 			NextAfterID   int64 `json:"next_after_id"`
@@ -392,7 +393,7 @@ func TestPollEvents_CursorAheadOfHeadRequiresReset(t *testing.T) {
 		Events        []any `json:"events"`
 		NextAfterID   int64 `json:"next_after_id"`
 	}
-	for _, path := range []string{"/api/v1/events", projectPath(pid) + "/events"} {
+	for _, path := range []string{"/api/v1/events", daemontest.ProjectPath(pid) + "/events"} {
 		var ahead pollBody
 		envGetJSON(t, env, path+query, &ahead)
 		assert.Equal(t, pollBody{ResetRequired: true, ResetAfterID: head, Events: []any{}, NextAfterID: head}, ahead, path)
@@ -418,7 +419,7 @@ func TestPollEvents_LimitNonPositiveIs400(t *testing.T) {
 	env := testenv.New(t)
 	for _, q := range []string{"after_id=0&limit=0", "after_id=0&limit=-5"} {
 		resp, bs := envGetRaw(t, env, "/api/v1/events?"+q)
-		assertAPIError(t, resp.StatusCode, bs, 400, "validation")
+		daemontest.AssertAPIError(t, resp.StatusCode, bs, 400, "validation")
 	}
 }
 
@@ -432,7 +433,7 @@ func TestPollEvents_NegativeAfterIDIs400(t *testing.T) {
 	}
 	for _, p := range paths {
 		resp, bs := envGetRaw(t, env, p)
-		assertAPIError(t, resp.StatusCode, bs, 400, "validation")
+		daemontest.AssertAPIError(t, resp.StatusCode, bs, 400, "validation")
 	}
 }
 
@@ -464,7 +465,7 @@ func TestPollEvents_LimitAbsentUsesDefault(t *testing.T) {
 func TestPollEvents_PerProject_NonPositiveProjectIDIs400(t *testing.T) {
 	env := testenv.New(t)
 	resp, bs := envGetRaw(t, env, "/api/v1/projects/0/events?after_id=0&limit=10")
-	assertAPIError(t, resp.StatusCode, bs, 400, "validation")
+	daemontest.AssertAPIError(t, resp.StatusCode, bs, 400, "validation")
 }
 
 // TestPollEvents_PerProject_UnknownProjectIs404 mirrors sibling project-scoped
@@ -473,7 +474,7 @@ func TestPollEvents_PerProject_NonPositiveProjectIDIs400(t *testing.T) {
 func TestPollEvents_PerProject_UnknownProjectIs404(t *testing.T) {
 	env := testenv.New(t)
 	resp, bs := envGetRaw(t, env, "/api/v1/projects/9999/events?after_id=0&limit=10")
-	assertAPIError(t, resp.StatusCode, bs, 404, "not_found")
+	daemontest.AssertAPIError(t, resp.StatusCode, bs, 404, "not_found")
 }
 
 func TestPollEvents_PerProject_SystemProjectIs404(t *testing.T) {
@@ -482,7 +483,7 @@ func TestPollEvents_PerProject_SystemProjectIs404(t *testing.T) {
 	require.NoError(t, err)
 	resp, bs := envGetRaw(t, env,
 		"/api/v1/projects/"+strconv.FormatInt(sys.ID, 10)+"/events?after_id=0&limit=10")
-	assertAPIError(t, resp.StatusCode, bs, 404, "not_found")
+	daemontest.AssertAPIError(t, resp.StatusCode, bs, 404, "not_found")
 }
 
 // readSSEFramesUntilN is kept for tests that don't need per-frame
@@ -491,11 +492,11 @@ func TestPollEvents_PerProject_SystemProjectIs404(t *testing.T) {
 func readSSEFramesUntilN(t *testing.T, body interface {
 	Read([]byte) (int, error)
 	Close() error
-}, n int, timeout time.Duration) []sseFrame {
+}, n int, timeout time.Duration) []daemontest.SSEFrame {
 	t.Helper()
-	framer := newSSEFramer(body)
+	framer := daemontest.NewSSEFramer(body)
 	deadline := time.Now().Add(timeout)
-	var frames []sseFrame
+	var frames []daemontest.SSEFrame
 	for len(frames) < n {
 		remaining := time.Until(deadline)
 		if remaining <= 0 {
@@ -529,11 +530,11 @@ func TestSSE_AcceptNegotiation(t *testing.T) {
 
 	// Missing Accept → 406. envDoRaw doesn't add an Accept header on its own,
 	// so this exercises the missing-header path.
-	resp, bs := envDoRaw(t, env, http.MethodGet, "/api/v1/events/stream", nil, nil)
-	assertAPIError(t, resp.StatusCode, bs, 406, "not_acceptable")
+	resp, bs := daemontest.EnvDoRaw(t, env, http.MethodGet, "/api/v1/events/stream", nil, nil)
+	daemontest.AssertAPIError(t, resp.StatusCode, bs, 406, "not_acceptable")
 
 	// Wrong Accept → 406
-	resp, _ = envDoRaw(t, env, http.MethodGet, "/api/v1/events/stream", nil,
+	resp, _ = daemontest.EnvDoRaw(t, env, http.MethodGet, "/api/v1/events/stream", nil,
 		map[string]string{"Accept": "application/json"})
 	assert.Equal(t, 406, resp.StatusCode)
 
@@ -551,9 +552,9 @@ func TestSSE_AcceptNegotiation(t *testing.T) {
 
 func TestSSE_CursorConflict(t *testing.T) {
 	env := testenv.New(t)
-	resp, bs := envDoRaw(t, env, http.MethodGet, "/api/v1/events/stream?after_id=5", nil,
+	resp, bs := daemontest.EnvDoRaw(t, env, http.MethodGet, "/api/v1/events/stream?after_id=5", nil,
 		map[string]string{"Accept": "text/event-stream", "Last-Event-ID": "10"})
-	assertAPIError(t, resp.StatusCode, bs, 400, "cursor_conflict")
+	daemontest.AssertAPIError(t, resp.StatusCode, bs, 400, "cursor_conflict")
 }
 
 // TestSSE_CursorConflictPresenceBased pins the rule that detection is on
@@ -562,9 +563,9 @@ func TestSSE_CursorConflict(t *testing.T) {
 // cursor_conflict, not silently win for the header.
 func TestSSE_CursorConflictPresenceBased(t *testing.T) {
 	env := testenv.New(t)
-	resp, bs := envDoRaw(t, env, http.MethodGet, "/api/v1/events/stream?after_id=", nil,
+	resp, bs := daemontest.EnvDoRaw(t, env, http.MethodGet, "/api/v1/events/stream?after_id=", nil,
 		map[string]string{"Accept": "text/event-stream", "Last-Event-ID": "5"})
-	assertAPIError(t, resp.StatusCode, bs, 400, "cursor_conflict")
+	daemontest.AssertAPIError(t, resp.StatusCode, bs, 400, "cursor_conflict")
 }
 
 // TestSSE_NonGETReturnsAllowHeader pins that 405 responses include `Allow: GET`
@@ -579,7 +580,7 @@ func TestSSE_NonGETReturnsAllowHeader(t *testing.T) {
 		http.MethodTrace,
 		"BREW",
 	} {
-		resp, _ := envDoRaw(t, env, method, "/api/v1/events/stream", nil, nil)
+		resp, _ := daemontest.EnvDoRaw(t, env, method, "/api/v1/events/stream", nil, nil)
 		assert.Equal(t, http.StatusMethodNotAllowed, resp.StatusCode, "method=%s", method)
 		assert.Equal(t, http.MethodGet, resp.Header.Get("Allow"), "method=%s", method)
 	}
@@ -634,7 +635,7 @@ func TestSSE_DrainOmitsTokenEvents(t *testing.T) {
 	resp := openSSE(t, env, "after_id=0", nil)
 	defer func() { _ = resp.Body.Close() }()
 	require.Equal(t, 200, resp.StatusCode)
-	framer := newSSEFramer(resp.Body)
+	framer := daemontest.NewSSEFramer(resp.Body)
 
 	first, ok := framer.Next(t, 2*time.Second)
 	require.True(t, ok, "project frame should arrive")
@@ -685,7 +686,7 @@ func TestSSE_DrainFollowedByLiveBroadcast(t *testing.T) {
 
 	resp := openSSE(t, env, "after_id=0", nil)
 	defer func() { _ = resp.Body.Close() }()
-	framer := newSSEFramer(resp.Body)
+	framer := daemontest.NewSSEFramer(resp.Body)
 
 	// Wait for the drain frame BEFORE creating the second issue. Otherwise
 	// the second issue's commit could land before the SSE handler queries
@@ -701,7 +702,7 @@ func TestSSE_DrainFollowedByLiveBroadcast(t *testing.T) {
 	assert.Equal(t, "issue.created", second.Event)
 
 	// Now create a second issue via HTTP so the handler fires a live broadcast.
-	envPostJSON(t, env, projectPath(pid)+"/issues",
+	envPostJSON(t, env, daemontest.ProjectPath(pid)+"/issues",
 		map[string]string{"title": "second", "actor": "tester"}, nil)
 
 	third, ok := framer.Next(t, 2*time.Second)
@@ -719,7 +720,7 @@ func TestProjectCreateBroadcastsLiveEvent(t *testing.T) {
 		"name": "example-project", "actor": "user-a",
 	}, nil)
 
-	message := receiveMsg(t, sub.Ch, 2*time.Second, "project create")
+	message := daemontest.ReceiveMsg(t, sub.Ch, 2*time.Second, "project create")
 	require.NotNil(t, message.Event)
 	assert.Equal(t, "project.created", message.Event.Type)
 	assert.Equal(t, "user-a", message.Event.Actor)
@@ -731,11 +732,11 @@ func TestProjectRenameBroadcastsLiveEvent(t *testing.T) {
 	sub := env.Broadcaster.Subscribe(httpd.SubFilter{ProjectID: projectID})
 	defer sub.Unsub()
 
-	resp, body := envDoRaw(t, env, http.MethodPatch,
-		projectPath(projectID), map[string]string{"name": "example-workspace", "actor": "user-a"}, nil)
+	resp, body := daemontest.EnvDoRaw(t, env, http.MethodPatch,
+		daemontest.ProjectPath(projectID), map[string]string{"name": "example-workspace", "actor": "user-a"}, nil)
 	require.Equal(t, http.StatusOK, resp.StatusCode, string(body))
 
-	message := receiveMsg(t, sub.Ch, 2*time.Second, "project rename")
+	message := daemontest.ReceiveMsg(t, sub.Ch, 2*time.Second, "project rename")
 	require.NotNil(t, message.Event)
 	assert.Equal(t, "project.renamed", message.Event.Type)
 	assert.Equal(t, "user-a", message.Event.Actor)
@@ -750,16 +751,16 @@ func TestProjectMergeBroadcastsLiveEvent(t *testing.T) {
 	sourceSub := env.Broadcaster.Subscribe(httpd.SubFilter{ProjectID: sourceID})
 	defer sourceSub.Unsub()
 
-	envPostJSON(t, env, projectPath(targetID)+"/merge", map[string]any{
+	envPostJSON(t, env, daemontest.ProjectPath(targetID)+"/merge", map[string]any{
 		"source_project_id": sourceID, "actor": "user-a",
 	}, nil)
 
-	message := receiveMsg(t, targetSub.Ch, 2*time.Second, "target project merge")
+	message := daemontest.ReceiveMsg(t, targetSub.Ch, 2*time.Second, "target project merge")
 	require.NotNil(t, message.Event)
 	assert.Equal(t, "project.merged", message.Event.Type)
 	assert.Equal(t, "user-a", message.Event.Actor)
 
-	reset := receiveMsg(t, sourceSub.Ch, 2*time.Second, "source project reset")
+	reset := daemontest.ReceiveMsg(t, sourceSub.Ch, 2*time.Second, "source project reset")
 	assert.Equal(t, httpd.StreamKindReset, reset.Kind)
 	assert.Equal(t, message.Event.ID, reset.ResetID)
 	assert.Equal(t, sourceID, reset.ProjectID)
@@ -790,12 +791,12 @@ func TestSSE_ProjectMergeBetweenValidationAndSubscriptionResetsAndCloses(t *test
 		t.Fatal("stream did not reach its post-subscription project existence check")
 	}
 
-	envPostJSON(t, env, projectPath(targetID)+"/merge", map[string]any{
+	envPostJSON(t, env, daemontest.ProjectPath(targetID)+"/merge", map[string]any{
 		"source_project_id": sourceID, "actor": "user-a",
 	}, nil)
 	close(gated.release)
 
-	framer := newSSEFramer(response.Body)
+	framer := daemontest.NewSSEFramer(response.Body)
 	reset, ok := framer.Next(t, 2*time.Second)
 	require.True(t, ok, "source stream should receive a terminal reset")
 	assert.Equal(t, "sync.reset_required", reset.Event)
@@ -812,7 +813,7 @@ func TestSSE_LivePhaseOmitsTokenEvents(t *testing.T) {
 
 	resp := openSSE(t, env, "after_id=1", nil)
 	defer func() { _ = resp.Body.Close() }()
-	framer := newSSEFramer(resp.Body)
+	framer := daemontest.NewSSEFramer(resp.Body)
 
 	sys, err := env.DB.SystemProject(t.Context())
 	require.NoError(t, err)
@@ -826,7 +827,7 @@ func TestSSE_LivePhaseOmitsTokenEvents(t *testing.T) {
 	_, ok := framer.Next(t, 150*time.Millisecond) //nolint:kennlint // deadlinetest: bounded absence checks that token creation produces no live frame
 	assert.False(t, ok, "token.created must not be emitted as a live frame")
 
-	envPostJSON(t, env, projectPath(pid)+"/issues",
+	envPostJSON(t, env, daemontest.ProjectPath(pid)+"/issues",
 		map[string]string{"title": "visible", "actor": "tester"}, nil)
 	visible, ok := framer.Next(t, 2*time.Second)
 	require.True(t, ok, "normal live event should still arrive")
@@ -850,7 +851,7 @@ func TestSSE_UnscopedDBTokenExpiryClosesStream(t *testing.T) {
 		http.Header{"Authorization": {"Bearer " + token}})
 	defer func() { _ = resp.Body.Close() }()
 	require.Equal(t, http.StatusOK, resp.StatusCode)
-	framer := newSSEFramer(resp.Body)
+	framer := daemontest.NewSSEFramer(resp.Body)
 
 	expiryWait := time.NewTimer(time.Until(expiresAt) + 10*time.Millisecond)
 	defer expiryWait.Stop()
@@ -892,7 +893,7 @@ func TestSSE_LiveResetClosesStream(t *testing.T) {
 
 	resp := openSSE(t, env, "after_id=0", nil)
 	defer func() { _ = resp.Body.Close() }()
-	framer := newSSEFramer(resp.Body)
+	framer := daemontest.NewSSEFramer(resp.Body)
 
 	// Wait for the drain frame to be observed BEFORE issuing the purge.
 	// Otherwise the purge cascade might delete the issue.created event row
@@ -907,8 +908,8 @@ func TestSSE_LiveResetClosesStream(t *testing.T) {
 
 	project, perr := env.DB.ProjectByID(t.Context(), pid)
 	require.NoError(t, perr)
-	purgeResp, _ := envDoRaw(t, env, http.MethodPost,
-		issuePathRef(pid, is.ShortID, "actions/purge"),
+	purgeResp, _ := daemontest.EnvDoRaw(t, env, http.MethodPost,
+		daemontest.IssuePathRef(pid, is.ShortID, "actions/purge"),
 		map[string]string{"actor": "tester"},
 		map[string]string{"X-Kata-Confirm": "PURGE " + project.Name + "#" + is.ShortID})
 	require.Equal(t, 200, purgeResp.StatusCode)
@@ -935,7 +936,7 @@ func TestSSE_ParentReplaceEmitsTwoFrames(t *testing.T) {
 	child := mkIssue(t, env, pid, "child")
 
 	// Initial parent link child → first.
-	envPostJSON(t, env, issuePathRef(pid, child.ShortID, "links"),
+	envPostJSON(t, env, daemontest.IssuePathRef(pid, child.ShortID, "links"),
 		map[string]any{"actor": "tester", "type": "parent", "to_ref": first.ShortID}, nil)
 
 	// Subscribe AFTER the initial link so we don't see its frame in the drain.
@@ -945,7 +946,7 @@ func TestSSE_ParentReplaceEmitsTwoFrames(t *testing.T) {
 	defer func() { _ = sseResp.Body.Close() }()
 
 	// Re-parent child → second with replace.
-	envPostJSON(t, env, issuePathRef(pid, child.ShortID, "links"),
+	envPostJSON(t, env, daemontest.IssuePathRef(pid, child.ShortID, "links"),
 		map[string]any{"actor": "tester", "type": "parent", "to_ref": second.ShortID, "replace": true}, nil)
 
 	// Live phase delivers two frames in order: issue.unlinked then issue.linked.
@@ -957,19 +958,19 @@ func TestSSE_ParentReplaceEmitsTwoFrames(t *testing.T) {
 
 func TestSSE_UnknownProjectIDReturns404(t *testing.T) {
 	env := testenv.New(t)
-	resp, bs := envDoRaw(t, env, http.MethodGet, "/api/v1/events/stream?project_id=99999", nil,
+	resp, bs := daemontest.EnvDoRaw(t, env, http.MethodGet, "/api/v1/events/stream?project_id=99999", nil,
 		map[string]string{"Accept": "text/event-stream"})
-	assertAPIError(t, resp.StatusCode, bs, 404, "not_found")
+	daemontest.AssertAPIError(t, resp.StatusCode, bs, 404, "not_found")
 }
 
 func TestSSE_SystemProjectIDReturns404(t *testing.T) {
 	env := testenv.New(t)
 	sys, err := env.DB.SystemProject(t.Context())
 	require.NoError(t, err)
-	resp, bs := envDoRaw(t, env, http.MethodGet,
+	resp, bs := daemontest.EnvDoRaw(t, env, http.MethodGet,
 		"/api/v1/events/stream?project_id="+strconv.FormatInt(sys.ID, 10), nil,
 		map[string]string{"Accept": "text/event-stream"})
-	assertAPIError(t, resp.StatusCode, bs, 404, "not_found")
+	daemontest.AssertAPIError(t, resp.StatusCode, bs, 404, "not_found")
 }
 
 func TestSSE_LiveHeartbeatKeepsConnectionAlive(t *testing.T) {
@@ -1007,7 +1008,7 @@ func TestSSE_CursorAheadOfHeadResetsAndCloses(t *testing.T) {
 		defer func() { _ = resp.Body.Close() }()
 		require.Equal(t, http.StatusOK, resp.StatusCode)
 
-		framer := newSSEFramer(resp.Body)
+		framer := daemontest.NewSSEFramer(resp.Body)
 		reset, ok := framer.Next(t, 2*time.Second)
 		require.True(t, ok, "ahead-of-head cursor must receive sync.reset_required")
 		assert.Equal(t, "sync.reset_required", reset.Event)
@@ -1024,8 +1025,8 @@ func TestSSE_CursorAheadOfHeadResetsAndCloses(t *testing.T) {
 			"Last-Event-ID": {strconv.FormatInt(head, 10)},
 		})
 		defer func() { _ = resp2.Body.Close() }()
-		framer2 := newSSEFramer(resp2.Body)
-		envPostJSON(t, env, projectPath(pid)+"/issues",
+		framer2 := daemontest.NewSSEFramer(resp2.Body)
+		envPostJSON(t, env, daemontest.ProjectPath(pid)+"/issues",
 			map[string]string{"title": "probe", "actor": "tester"}, nil)
 		live, ok := framer2.Next(t, 2*time.Second)
 		require.True(t, ok, "live event should arrive after reconnecting at reset cursor")
@@ -1039,7 +1040,7 @@ func TestSSE_CursorAheadOfHeadResetsAndCloses(t *testing.T) {
 		defer func() { _ = resp.Body.Close() }()
 		require.Equal(t, http.StatusOK, resp.StatusCode)
 
-		framer := newSSEFramer(resp.Body)
+		framer := daemontest.NewSSEFramer(resp.Body)
 		reset, ok := framer.Next(t, 2*time.Second)
 		require.True(t, ok, "ahead-of-head cursor on empty database must receive sync.reset_required")
 		assert.Equal(t, "sync.reset_required", reset.Event)
@@ -1068,7 +1069,7 @@ func TestSSE_CursorAheadOfHeadResetsAndCloses(t *testing.T) {
 			"Last-Event-ID": {strconv.FormatInt(purgeCursor+1000, 10)},
 		})
 		defer func() { _ = resp.Body.Close() }()
-		framer := newSSEFramer(resp.Body)
+		framer := daemontest.NewSSEFramer(resp.Body)
 		reset, ok := framer.Next(t, 2*time.Second)
 		require.True(t, ok, "ahead-of-head cursor after purge must receive sync.reset_required")
 		assert.Equal(t, "sync.reset_required", reset.Event)
@@ -1085,8 +1086,8 @@ func TestSSE_CursorAheadOfHeadResetsAndCloses(t *testing.T) {
 			"Last-Event-ID": {strconv.FormatInt(purgeCursor, 10)},
 		})
 		defer func() { _ = resp2.Body.Close() }()
-		framer2 := newSSEFramer(resp2.Body)
-		envPostJSON(t, env, projectPath(pid)+"/issues",
+		framer2 := daemontest.NewSSEFramer(resp2.Body)
+		envPostJSON(t, env, daemontest.ProjectPath(pid)+"/issues",
 			map[string]string{"title": "after-purge", "actor": "tester"}, nil)
 		live, ok := framer2.Next(t, 2*time.Second)
 		require.True(t, ok, "live event should arrive after reconnecting at purge reset cursor")
@@ -1110,7 +1111,7 @@ func TestSSE_CursorAheadOfHeadResetsAndCloses(t *testing.T) {
 			"Last-Event-ID": {strconv.FormatInt(purgeCursor+1000, 10)},
 		})
 		defer func() { _ = resp.Body.Close() }()
-		framer := newSSEFramer(resp.Body)
+		framer := daemontest.NewSSEFramer(resp.Body)
 		reset, ok := framer.Next(t, 2*time.Second)
 		require.True(t, ok)
 		assert.Equal(t, "sync.reset_required", reset.Event)
@@ -1120,8 +1121,8 @@ func TestSSE_CursorAheadOfHeadResetsAndCloses(t *testing.T) {
 			"Last-Event-ID": {strconv.FormatInt(purgeCursor, 10)},
 		})
 		defer func() { _ = resp2.Body.Close() }()
-		framer2 := newSSEFramer(resp2.Body)
-		envPostJSON(t, env, projectPath(pid)+"/issues",
+		framer2 := daemontest.NewSSEFramer(resp2.Body)
+		envPostJSON(t, env, daemontest.ProjectPath(pid)+"/issues",
 			map[string]string{"title": "probe", "actor": "tester"}, nil)
 		live, ok := framer2.Next(t, 2*time.Second)
 		require.True(t, ok)

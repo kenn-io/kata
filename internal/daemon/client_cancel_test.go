@@ -21,6 +21,7 @@ import (
 
 	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/daemon"
+	"go.kenn.io/kata/internal/daemon/daemontest"
 	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 )
@@ -157,7 +158,7 @@ func newCancelFixture(t *testing.T) cancelFixture {
 	require.NoError(t, err)
 	const token = "cancel-test-federation-token" //nolint:gosec // test-only bearer token
 	_, err = store.CreateFederationEnrollment(t.Context(), db.CreateFederationEnrollmentParams{
-		Token: token, SpokeInstanceUID: federationTestSpokeUID,
+		Token: token, SpokeInstanceUID: daemontest.FederationTestSpokeUID,
 		ProjectID: &project.ID, Capabilities: "pull", Actor: "tester",
 	})
 	require.NoError(t, err)

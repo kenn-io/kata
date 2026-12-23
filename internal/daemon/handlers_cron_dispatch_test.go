@@ -18,6 +18,7 @@ import (
 	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/cron"
 	"go.kenn.io/kata/internal/daemon"
+	"go.kenn.io/kata/internal/daemon/daemontest"
 	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/testenv"
@@ -31,9 +32,9 @@ func TestCronDispatchExplanationProjectScopedRead(t *testing.T) {
 			require.NoError(t, err)
 			other, err := env.DB.CreateProject(t.Context(), "hub-project")
 			require.NoError(t, err)
-			job, _, err := env.DB.PutCronJob(t.Context(), db.PutCronJob{ProjectID: p.ID, Name: "Inspect", Actor: "operator", Definition: cronHTTPDefinition(t)})
+			job, _, err := env.DB.PutCronJob(t.Context(), db.PutCronJob{ProjectID: p.ID, Name: "Inspect", Actor: "operator", Definition: daemontest.CronHTTPDefinition(t)})
 			require.NoError(t, err)
-			foreign, _, err := env.DB.PutCronJob(t.Context(), db.PutCronJob{ProjectID: other.ID, Name: "Private", Actor: "operator", Definition: cronHTTPDefinition(t)})
+			foreign, _, err := env.DB.PutCronJob(t.Context(), db.PutCronJob{ProjectID: other.ID, Name: "Private", Actor: "operator", Definition: daemontest.CronHTTPDefinition(t)})
 			require.NoError(t, err)
 			if role != "local" {
 				_, err = env.DB.AdoptProjectIntoFederation(t.Context(), db.AdoptProjectIntoFederationParams{ProjectID: p.ID, HubURL: "https://daemon.example", HubProjectID: 1, HubProjectUID: "01ARZ3NDEKTSV4RRFFQ69G5FAB", Actor: "operator"})
@@ -74,7 +75,7 @@ func TestCronDispatchExplanationProjectScopedRead(t *testing.T) {
 		env := testenv.New(t)
 		p, err := env.DB.CreateProject(t.Context(), "spoke-project")
 		require.NoError(t, err)
-		job, _, err := env.DB.PutCronJob(t.Context(), db.PutCronJob{ProjectID: p.ID, Name: "Inspect", Actor: "operator", Definition: cronHTTPDefinition(t)})
+		job, _, err := env.DB.PutCronJob(t.Context(), db.PutCronJob{ProjectID: p.ID, Name: "Inspect", Actor: "operator", Definition: daemontest.CronHTTPDefinition(t)})
 		require.NoError(t, err)
 		status, raw := cronHTTP(t, env, http.MethodGet, fmt.Sprintf("/api/v1/projects/%d/cron/jobs/%s/dispatch", p.ID, strings.ToLower(job.UID)), nil)
 		require.Equalf(t, 200, status, "%s", raw)
@@ -111,7 +112,7 @@ func TestCronDispatchExplanationProjectArchivedAfterPreflight(t *testing.T) {
 	env := testenv.New(t)
 	p, err := env.DB.CreateProject(t.Context(), "example-project")
 	require.NoError(t, err)
-	job, _, err := env.DB.PutCronJob(t.Context(), db.PutCronJob{ProjectID: p.ID, Name: "Inspect", Actor: "operator", Definition: cronHTTPDefinition(t)})
+	job, _, err := env.DB.PutCronJob(t.Context(), db.PutCronJob{ProjectID: p.ID, Name: "Inspect", Actor: "operator", Definition: daemontest.CronHTTPDefinition(t)})
 	require.NoError(t, err)
 	server := daemon.NewServer(httpd.Config{DB: archiveBeforeExplanationStore{Storage: env.DB, archive: func() error {
 		// Model a separate writer, outside the read request's transaction fence.

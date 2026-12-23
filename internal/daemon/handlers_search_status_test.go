@@ -10,7 +10,9 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
 	"go.kenn.io/kata/internal/api"
+	"go.kenn.io/kata/internal/daemon/daemontest"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/testenv"
 )
@@ -33,7 +35,7 @@ func TestSearchStatusFiltersCommentsBeforeCandidateLimit(t *testing.T) {
 	require.NoError(t, err)
 	_, _, err = env.DB.CreateComment(ctx, db.CreateCommentParams{IssueID: current.ID, Author: "tester", Body: "runnerrefused " + strings.Repeat("context ", 100)})
 	require.NoError(t, err)
-	base := projectPath(project.ID) + "/search?q=runnerrefused&mode=lexical&limit=1"
+	base := daemontest.ProjectPath(project.ID) + "/search?q=runnerrefused&mode=lexical&limit=1"
 	var unfiltered struct {
 		Results []api.SearchHit `json:"results"`
 	}
@@ -64,8 +66,8 @@ func TestSearchStatusRejectsInvalidExplicitValues(t *testing.T) {
 	require.NoError(t, err)
 	for _, status := range []string{"", " ", "OPEN", "all", "pending"} {
 		t.Run(fmt.Sprintf("status=%q", status), func(t *testing.T) {
-			resp, body := envGetRaw(t, env, projectPath(project.ID)+"/search?q=work&status="+url.QueryEscape(status))
-			assertAPIError(t, resp.StatusCode, body, http.StatusBadRequest, "validation")
+			resp, body := envGetRaw(t, env, daemontest.ProjectPath(project.ID)+"/search?q=work&status="+url.QueryEscape(status))
+			daemontest.AssertAPIError(t, resp.StatusCode, body, http.StatusBadRequest, "validation")
 		})
 	}
 }

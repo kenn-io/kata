@@ -9,6 +9,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"go.kenn.io/kata/internal/daemon/daemontest"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/testenv"
 )
@@ -22,7 +24,7 @@ func TestCreateIssue_AcceptsMetadata(t *testing.T) {
 	var out struct {
 		Issue db.Issue `json:"issue"`
 	}
-	resp := envDoJSON(t, env, http.MethodPost, projectPath(projectID)+"/issues", map[string]any{
+	resp := envDoJSON(t, env, http.MethodPost, daemontest.ProjectPath(projectID)+"/issues", map[string]any{
 		"actor": "tester",
 		"title": "with metadata",
 		"metadata": map[string]jsontext.Value{
@@ -46,14 +48,14 @@ func TestCreateIssue_RejectsInvalidReservedMetadata(t *testing.T) {
 	env := testenv.New(t)
 	projectID := mkProject(t, env, "github.com/test/a", "a")
 
-	resp, bs := envDoRaw(t, env, http.MethodPost, projectPath(projectID)+"/issues", map[string]any{
+	resp, bs := daemontest.EnvDoRaw(t, env, http.MethodPost, daemontest.ProjectPath(projectID)+"/issues", map[string]any{
 		"actor": "tester",
 		"title": "bad reserved",
 		"metadata": map[string]jsontext.Value{
 			"scheduled_on": jsontext.Value(`"not-a-date"`),
 		},
 	}, nil)
-	assertAPIError(t, resp.StatusCode, bs, http.StatusBadRequest, "invalid_metadata_value")
+	daemontest.AssertAPIError(t, resp.StatusCode, bs, http.StatusBadRequest, "invalid_metadata_value")
 }
 
 // TestCreateIssue_RejectsNullMetadata pins that a JSON null value at creation
@@ -62,14 +64,14 @@ func TestCreateIssue_RejectsNullMetadata(t *testing.T) {
 	env := testenv.New(t)
 	projectID := mkProject(t, env, "github.com/test/a", "a")
 
-	resp, bs := envDoRaw(t, env, http.MethodPost, projectPath(projectID)+"/issues", map[string]any{
+	resp, bs := daemontest.EnvDoRaw(t, env, http.MethodPost, daemontest.ProjectPath(projectID)+"/issues", map[string]any{
 		"actor": "tester",
 		"title": "null value",
 		"metadata": map[string]jsontext.Value{
 			"work.branch": jsontext.Value(`null`),
 		},
 	}, nil)
-	assertAPIError(t, resp.StatusCode, bs, http.StatusBadRequest, "invalid_metadata_value")
+	daemontest.AssertAPIError(t, resp.StatusCode, bs, http.StatusBadRequest, "invalid_metadata_value")
 }
 
 // TestCreateIssue_IdempotencyFoldsMetadata pins that create-time metadata is
@@ -80,7 +82,7 @@ func TestCreateIssue_RejectsNullMetadata(t *testing.T) {
 //     metadata joined the fingerprint).
 func TestCreateIssue_IdempotencyFoldsMetadata(t *testing.T) {
 	post := func(t *testing.T, env *testenv.Env, projectID int64, key string, body map[string]any) (*http.Response, []byte) {
-		return envDoRaw(t, env, http.MethodPost, projectPath(projectID)+"/issues", body,
+		return daemontest.EnvDoRaw(t, env, http.MethodPost, daemontest.ProjectPath(projectID)+"/issues", body,
 			map[string]string{"Idempotency-Key": key})
 	}
 
@@ -133,7 +135,7 @@ func TestCreateIssue_IdempotencyFoldsMetadata(t *testing.T) {
 			},
 		}
 		resp2, bs2 := post(t, env, projectID, "k1", replay)
-		assertAPIError(t, resp2.StatusCode, bs2, http.StatusConflict, "idempotency_mismatch")
+		daemontest.AssertAPIError(t, resp2.StatusCode, bs2, http.StatusConflict, "idempotency_mismatch")
 	})
 
 	t.Run("no_metadata_reuses", func(t *testing.T) {
@@ -172,7 +174,7 @@ func TestListIssues_MetaQueryFilters(t *testing.T) {
 		var out struct {
 			Issue db.Issue `json:"issue"`
 		}
-		resp := envDoJSON(t, env, http.MethodPost, projectPath(projectID)+"/issues", map[string]any{
+		resp := envDoJSON(t, env, http.MethodPost, daemontest.ProjectPath(projectID)+"/issues", map[string]any{
 			"actor": "tester",
 			"title": title,
 			"metadata": map[string]jsontext.Value{
@@ -192,7 +194,7 @@ func TestListIssues_MetaQueryFilters(t *testing.T) {
 		} `json:"issues"`
 	}
 	resp := envDoJSON(t, env, http.MethodGet,
-		projectPath(projectID)+"/issues?meta=work.attention=stuck", nil, &eqOut)
+		daemontest.ProjectPath(projectID)+"/issues?meta=work.attention=stuck", nil, &eqOut)
 	require.Equal(t, http.StatusOK, resp.StatusCode)
 	require.Len(t, eqOut.Issues, 1)
 	assert.Equal(t, stuck, eqOut.Issues[0].ShortID)
@@ -204,7 +206,7 @@ func TestListIssues_MetaQueryFilters(t *testing.T) {
 		} `json:"issues"`
 	}
 	resp = envDoJSON(t, env, http.MethodGet,
-		projectPath(projectID)+"/issues?meta=work.attention", nil, &presOut)
+		daemontest.ProjectPath(projectID)+"/issues?meta=work.attention", nil, &presOut)
 	require.Equal(t, http.StatusOK, resp.StatusCode)
 	assert.Len(t, presOut.Issues, 2)
 }
@@ -214,7 +216,7 @@ func TestListIssues_MetaQueryFilters(t *testing.T) {
 func TestListIssues_CompactRowsCarryOnlyFilteredMetadata(t *testing.T) {
 	env := testenv.New(t)
 	projectID := mkProject(t, env, "github.com/test/a", "a")
-	resp := envDoJSON(t, env, http.MethodPost, projectPath(projectID)+"/issues", map[string]any{
+	resp := envDoJSON(t, env, http.MethodPost, daemontest.ProjectPath(projectID)+"/issues", map[string]any{
 		"actor": "tester", "title": "compact one", "body": "a long body",
 		"metadata": map[string]jsontext.Value{
 			"work.attention": jsontext.Value(`"stuck"`),
@@ -227,7 +229,7 @@ func TestListIssues_CompactRowsCarryOnlyFilteredMetadata(t *testing.T) {
 		Body     string                    `json:"body"`
 		Metadata map[string]jsontext.Value `json:"metadata"`
 	}
-	for _, path := range []string{projectPath(projectID) + "/issues?sort=created&", "/api/v1/issues?"} {
+	for _, path := range []string{daemontest.ProjectPath(projectID) + "/issues?sort=created&", "/api/v1/issues?"} {
 		var compact, full struct {
 			Issues []row `json:"issues"`
 		}
@@ -253,13 +255,13 @@ func TestListIssues_CompactOversizedRowKeepsOnlyIdentity(t *testing.T) {
 	var created struct {
 		Issue db.Issue `json:"issue"`
 	}
-	resp := envDoJSON(t, env, http.MethodPost, projectPath(projectID)+"/issues", map[string]any{
+	resp := envDoJSON(t, env, http.MethodPost, daemontest.ProjectPath(projectID)+"/issues", map[string]any{
 		"actor": "tester", "title": strings.Repeat("t", 80<<10),
 		"metadata": map[string]jsontext.Value{"work.attention": jsontext.Value(`"stuck"`)},
 	}, &created)
 	require.Equal(t, http.StatusOK, resp.StatusCode)
 
-	for _, path := range []string{projectPath(projectID) + "/issues?sort=created&", "/api/v1/issues?"} {
+	for _, path := range []string{daemontest.ProjectPath(projectID) + "/issues?sort=created&", "/api/v1/issues?"} {
 		var page struct {
 			Issues []map[string]jsontext.Value `json:"issues"`
 		}
@@ -280,6 +282,6 @@ func TestListIssues_MetaEmptyKeyRejected(t *testing.T) {
 	env := testenv.New(t)
 	projectID := mkProject(t, env, "github.com/test/a", "a")
 
-	resp, bs := envGetRaw(t, env, projectPath(projectID)+"/issues?meta==value")
-	assertAPIError(t, resp.StatusCode, bs, http.StatusBadRequest, "validation")
+	resp, bs := envGetRaw(t, env, daemontest.ProjectPath(projectID)+"/issues?meta==value")
+	daemontest.AssertAPIError(t, resp.StatusCode, bs, http.StatusBadRequest, "validation")
 }

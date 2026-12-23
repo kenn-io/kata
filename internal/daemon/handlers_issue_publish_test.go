@@ -9,6 +9,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/kata/internal/daemon/daemontest"
 	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 )
@@ -16,8 +17,8 @@ import (
 func TestIssuePublishRejectsInvalidRecoveryRequest(t *testing.T) {
 	h := newGitHubSyncHandlerHarness(t)
 	body := map[string]any{"issue_ref": "abc4", "actor": "worker", "resolve_not_created": true}
-	resp, raw := postJSON(t, h.server, issueSyncEndpoint(h.project.ID, "github", "publish"), body)
-	assertAPIError(t, resp.StatusCode, raw, http.StatusBadRequest, "invalid_publish_request")
+	resp, raw := daemontest.PostJSON(t, h.server, issueSyncEndpoint(h.project.ID, "github", "publish"), body)
+	daemontest.AssertAPIError(t, resp.StatusCode, raw, http.StatusBadRequest, "invalid_publish_request")
 }
 
 func TestIssuePublishRestoreAdoptionExplainsDisabledSync(t *testing.T) {
@@ -31,7 +32,7 @@ func TestIssuePublishRestoreAdoptionExplainsDisabledSync(t *testing.T) {
 		DisplayName: "Example source", Config: []byte(`{"host":"github.com","owner":"example-owner","repo":"example-repo","repo_id":123,"title_prefix":true}`), IntervalSeconds: 300,
 	})
 	require.NoError(t, err)
-	resp, body := postJSON(t, h.server, issueSyncEndpoint(h.project.ID, "github", "publish"), map[string]any{
+	resp, body := daemontest.PostJSON(t, h.server, issueSyncEndpoint(h.project.ID, "github", "publish"), map[string]any{
 		"issue_ref": issue.ShortID, "actor": "worker", "adopt": "issue-id:example",
 	})
 	require.Equal(t, http.StatusConflict, resp.StatusCode, string(body))
@@ -69,7 +70,7 @@ func TestIssuePublishStatusConflictAndResolution(t *testing.T) {
 	require.NoError(t, json.Unmarshal(raw, &out))
 	require.Len(t, out.Status.Pending, 4)
 	require.Equal(t, p.AttemptUID, out.Status.Pending["attempt_uid"])
-	response, body := postJSON(t, h.server, issueSyncEndpoint(h.project.ID, "github", "publish"), map[string]any{"issue_ref": i.ShortID, "actor": "worker"})
+	response, body := daemontest.PostJSON(t, h.server, issueSyncEndpoint(h.project.ID, "github", "publish"), map[string]any{"issue_ref": i.ShortID, "actor": "worker"})
 	require.Equal(t, 409, response.StatusCode, string(body))
 	require.Contains(t, string(body), "Inspect the provider first.")
 	require.Contains(t, string(body), p.AttemptUID)
@@ -78,7 +79,7 @@ func TestIssuePublishStatusConflictAndResolution(t *testing.T) {
 	require.NoError(t, err)
 	// Rerunning a resolution for an older attempt must not hand back a ready
 	// command for the newer attempt, whose provider state is uninspected.
-	response, body = postJSON(t, h.server, issueSyncEndpoint(h.project.ID, "github", "publish"), map[string]any{"issue_ref": i.ShortID, "actor": "worker", "resolve_not_created": true, "attempt": "01K00000000000000000000000", "message": "Inspected an earlier attempt"})
+	response, body = daemontest.PostJSON(t, h.server, issueSyncEndpoint(h.project.ID, "github", "publish"), map[string]any{"issue_ref": i.ShortID, "actor": "worker", "resolve_not_created": true, "attempt": "01K00000000000000000000000", "message": "Inspected an earlier attempt"})
 	require.Equal(t, http.StatusConflict, response.StatusCode, string(body))
 	var mismatch struct {
 		Error struct {
@@ -95,7 +96,7 @@ func TestIssuePublishStatusConflictAndResolution(t *testing.T) {
 	require.Equal(t, i.UID, mismatch.Error.Data["issue_uid"])
 	sub := h.broadcaster.Subscribe(httpd.SubFilter{ProjectID: h.project.ID})
 	defer sub.Unsub()
-	response, body = postJSON(t, h.server, issueSyncEndpoint(h.project.ID, "github", "publish"), map[string]any{"issue_ref": i.ShortID, "actor": "worker", "resolve_not_created": true, "attempt": p.AttemptUID, "message": "Inspected source and found no matching item"})
+	response, body = daemontest.PostJSON(t, h.server, issueSyncEndpoint(h.project.ID, "github", "publish"), map[string]any{"issue_ref": i.ShortID, "actor": "worker", "resolve_not_created": true, "attempt": p.AttemptUID, "message": "Inspected source and found no matching item"})
 	require.Equal(t, 200, response.StatusCode, string(body))
 	require.Contains(t, string(body), "resolved_not_created")
 	select {
@@ -108,8 +109,8 @@ func TestIssuePublishStatusConflictAndResolution(t *testing.T) {
 
 func TestIssuePublishRequiresAttributedPrincipal(t *testing.T) {
 	h := newGitHubSyncHandlerHarnessWithOpts(t, gitHubSyncHarnessOpts{trustedActorHeader: "X-Example-Actor"})
-	resp, body := postJSON(t, h.server, issueSyncEndpoint(h.project.ID, "github", "publish"), map[string]any{"issue_ref": "abc4", "actor": "forged"})
-	assertAPIError(t, resp.StatusCode, body, http.StatusBadRequest, "actor_header_required")
+	resp, body := daemontest.PostJSON(t, h.server, issueSyncEndpoint(h.project.ID, "github", "publish"), map[string]any{"issue_ref": "abc4", "actor": "forged"})
+	daemontest.AssertAPIError(t, resp.StatusCode, body, http.StatusBadRequest, "actor_header_required")
 }
 func TestIssuePublishRejectsProjectMismatch(t *testing.T) {
 	h := newGitHubSyncHandlerHarness(t)
@@ -117,8 +118,8 @@ func TestIssuePublishRejectsProjectMismatch(t *testing.T) {
 	require.NoError(t, err)
 	i, _, err := h.store.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: p.ID, Title: "Other issue", Author: "worker"})
 	require.NoError(t, err)
-	resp, body := postJSON(t, h.server, issueSyncEndpoint(h.project.ID, "github", "publish"), map[string]any{"issue_ref": i.UID, "actor": "worker"})
-	assertAPIError(t, resp.StatusCode, body, http.StatusNotFound, "issue_not_found")
+	resp, body := daemontest.PostJSON(t, h.server, issueSyncEndpoint(h.project.ID, "github", "publish"), map[string]any{"issue_ref": i.UID, "actor": "worker"})
+	daemontest.AssertAPIError(t, resp.StatusCode, body, http.StatusNotFound, "issue_not_found")
 }
 
 func TestIssuePublishRejectsArchivedProject(t *testing.T) {
@@ -127,6 +128,6 @@ func TestIssuePublishRejectsArchivedProject(t *testing.T) {
 	require.NoError(t, err)
 	_, _, err = h.store.RemoveProject(t.Context(), db.RemoveProjectParams{ProjectID: h.project.ID, Actor: "worker", Force: true})
 	require.NoError(t, err)
-	resp, body := postJSON(t, h.server, issueSyncEndpoint(h.project.ID, "github", "publish"), map[string]any{"issue_ref": i.ShortID, "actor": "worker"})
-	assertAPIError(t, resp.StatusCode, body, http.StatusNotFound, "project_not_found")
+	resp, body := daemontest.PostJSON(t, h.server, issueSyncEndpoint(h.project.ID, "github", "publish"), map[string]any{"issue_ref": i.ShortID, "actor": "worker"})
+	daemontest.AssertAPIError(t, resp.StatusCode, body, http.StatusNotFound, "project_not_found")
 }

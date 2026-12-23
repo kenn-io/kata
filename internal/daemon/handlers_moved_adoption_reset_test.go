@@ -11,6 +11,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/kata/internal/daemon/daemontest"
 	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/testenv"
@@ -34,7 +35,7 @@ func movedAdoptionResetFixture(t *testing.T, opts ...testenv.Option) (*testenv.E
 
 func adoptMovedProjectHTTP(t *testing.T, env *testenv.Env, target db.Project, status int) {
 	t.Helper()
-	response, raw := envDoRaw(t, env, http.MethodPost, "/api/v1/federation/replicas", map[string]any{
+	response, raw := daemontest.EnvDoRaw(t, env, http.MethodPost, "/api/v1/federation/replicas", map[string]any{
 		"hub_url": "http://127.0.0.1:7373", "hub_project_id": 42,
 		"hub_project_uid": "01HZNQ7VFPK1XGD8R5MABCD4EX", "project_name": target.Name,
 		"replay_horizon_event_id": 1,
@@ -50,7 +51,7 @@ func TestMovedIssueAdoptionResetsFormerProjectPollAndResume(t *testing.T) {
 			env, source, target, beforeMove := movedAdoptionResetFixture(t)
 			adoptMovedProjectHTTP(t, env, target, http.StatusOK)
 			if kind == "poll" {
-				response, raw := envDoRaw(t, env, http.MethodGet, fmt.Sprintf("/api/v1/projects/%d/events?after_id=%d", source.ID, beforeMove), nil, nil)
+				response, raw := daemontest.EnvDoRaw(t, env, http.MethodGet, fmt.Sprintf("/api/v1/projects/%d/events?after_id=%d", source.ID, beforeMove), nil, nil)
 				require.Equal(t, http.StatusOK, response.StatusCode, string(raw))
 				var body struct {
 					ResetRequired bool  `json:"reset_required"`
@@ -63,7 +64,7 @@ func TestMovedIssueAdoptionResetsFormerProjectPollAndResume(t *testing.T) {
 			}
 			response := openSSE(t, env, fmt.Sprintf("project_id=%d", source.ID), http.Header{"Last-Event-Id": {strconv.FormatInt(beforeMove, 10)}})
 			defer func() { _ = response.Body.Close() }()
-			frame, ok := newSSEFramer(response.Body).Next(t, 2*time.Second)
+			frame, ok := daemontest.NewSSEFramer(response.Body).Next(t, 2*time.Second)
 			require.True(t, ok, "source reconnect must reset after its departure disappears")
 			require.Equal(t, "sync.reset_required", frame.Event)
 		})
@@ -73,7 +74,7 @@ func TestMovedIssueAdoptionResetsFormerProjectPollAndResume(t *testing.T) {
 func TestMovedIssueAdoptionWakesLiveFormerProjectBeforeCredentialFailure(t *testing.T) {
 	for _, failCredentials := range []bool{false, true} {
 		t.Run(fmt.Sprintf("credential-fails-%t", failCredentials), func(t *testing.T) {
-			credentials := newReplicaCredentialStore()
+			credentials := daemontest.NewReplicaCredentialStore()
 			if failCredentials {
 				credentials.StoreErr = errors.New("credential persistence unavailable")
 			}
@@ -82,7 +83,7 @@ func TestMovedIssueAdoptionWakesLiveFormerProjectBeforeCredentialFailure(t *test
 			require.NoError(t, err)
 			response := openSSE(t, env, fmt.Sprintf("project_id=%d&after_id=%d", source.ID, sentinel.ID-1), nil)
 			defer func() { _ = response.Body.Close() }()
-			framer := newSSEFramer(response.Body)
+			framer := daemontest.NewSSEFramer(response.Body)
 			first, ok := framer.Next(t, 2*time.Second)
 			require.True(t, ok)
 			require.Equal(t, strconv.FormatInt(sentinel.ID, 10), first.ID)

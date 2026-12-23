@@ -14,6 +14,7 @@ import (
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/cron"
 	"go.kenn.io/kata/internal/daemon"
+	"go.kenn.io/kata/internal/daemon/daemontest"
 	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/testenv"
@@ -27,7 +28,7 @@ func TestCronUsageDisabled(t *testing.T) {
 	require.NoError(t, err)
 	server := daemon.NewServer(httpd.Config{DB: env.DB, AgentsView: service})
 	defer func() { _ = server.Close() }()
-	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, fmt.Sprintf("/api/v1/projects/%d/cron/runs/%s/usage", project.ID, cronHTTPUID(t)), nil)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, fmt.Sprintf("/api/v1/projects/%d/cron/runs/%s/usage", project.ID, daemontest.CronHTTPUID(t)), nil)
 	out := httptest.NewRecorder()
 	server.Handler().ServeHTTP(out, req)
 	require.Equal(t, http.StatusServiceUnavailable, out.Code, out.Body.String())
@@ -80,7 +81,7 @@ func TestCronUsageAnonymousDoesNotContactEnabledSource(t *testing.T) {
 	require.NoError(t, err)
 	server := daemon.NewServer(httpd.Config{DB: env.DB, InsecureReadonly: true, AgentsView: service})
 	defer func() { _ = server.Close() }()
-	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, fmt.Sprintf("/api/v1/projects/%d/cron/runs/%s/usage", project.ID, cronHTTPUID(t)), nil)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, fmt.Sprintf("/api/v1/projects/%d/cron/runs/%s/usage", project.ID, daemontest.CronHTTPUID(t)), nil)
 	out := httptest.NewRecorder()
 	server.Handler().ServeHTTP(out, req)
 	require.Equal(t, http.StatusForbidden, out.Code, out.Body.String())
@@ -121,7 +122,7 @@ func TestCronUsageHTTPErrors(t *testing.T) {
 	job, _, err := env.DB.PutCronJob(ctx, db.PutCronJob{ProjectID: project.ID, Name: "Example", Actor: "worker", Definition: cron.JobDefinition{Version: 1, Kind: "job", Trigger: cron.Trigger{Kind: "manual"}, Action: cron.Action{Kind: "execute", Prompt: "Example"}, Issue: &cron.IssuePolicy{Kind: "per-run", Title: "Example"}, Overlap: "allow", Catchup: "skip"}})
 	require.NoError(t, err)
 	sessions := []cron.Session{{Agent: "pi", SessionID: "one"}, {Agent: "pi", SessionID: "two"}}
-	uid := cronHTTPUID(t)
+	uid := daemontest.CronHTTPUID(t)
 	_, err = env.DB.ObserveCronRun(ctx, db.ObserveCronRun{ProjectID: project.ID, UID: uid, JobUID: &job.UID, DefinitionEventUID: &job.DefinitionEventUID, Actor: "worker", Status: "succeeded", Summary: cron.Summary{Version: 1, Sessions: &sessions}})
 	require.NoError(t, err)
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -144,7 +145,7 @@ func TestCronUsageHTTPErrors(t *testing.T) {
 		uid    string
 		status int
 		code   string
-	}{{uid, http.StatusBadGateway, "usage_total_overflow"}, {cronHTTPUID(t), http.StatusNotFound, ""}} {
+	}{{uid, http.StatusBadGateway, "usage_total_overflow"}, {daemontest.CronHTTPUID(t), http.StatusNotFound, ""}} {
 		request := httptest.NewRequestWithContext(ctx, http.MethodGet, fmt.Sprintf("/api/v1/projects/%d/cron/runs/%s/usage", project.ID, tc.uid), nil)
 		out := httptest.NewRecorder()
 		server.Handler().ServeHTTP(out, request)

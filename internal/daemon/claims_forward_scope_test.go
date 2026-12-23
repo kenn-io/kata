@@ -8,7 +8,9 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+
 	"go.kenn.io/kata/internal/config"
+	"go.kenn.io/kata/internal/daemon/daemontest"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/projectscope"
 )
@@ -69,7 +71,7 @@ func TestForwardedClaimPreservesFixedProjectScope(t *testing.T) {
 				path = fmt.Sprintf("/api/v1/projects/%d/issues/%s/actions/claim", replica.ID, issue.UID)
 				body = map[string]any{"actor": "tester", "ttl_seconds": 600}
 			}
-			response, raw := envDoRaw(t, spoke, method, path, body, headers)
+			response, raw := daemontest.EnvDoRaw(t, spoke, method, path, body, headers)
 			if tc.scope == "source" {
 				afterIssue, err := hub.DB.IssueByID(ctx, issue.ID)
 				require.NoError(t, err)

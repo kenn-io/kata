@@ -7,6 +7,8 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+
+	"go.kenn.io/kata/internal/daemon/daemontest"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/testenv"
 )
@@ -24,18 +26,18 @@ func TestCronSummaryIngestValidation(t *testing.T) {
 		t.Run(summary, func(t *testing.T) {
 			env := testenv.New(t)
 			ctx := t.Context()
-			project := createFederatedHubProject(t, env, "hub-project")
+			project := daemontest.CreateFederatedHubProject(t, env, "hub-project")
 			created, err := env.DB.CreateFederationEnrollment(ctx, db.CreateFederationEnrollmentParams{
-				Token: "summary-ingest-fixture", SpokeInstanceUID: federationTestSpokeUID,
+				Token: "summary-ingest-fixture", SpokeInstanceUID: daemontest.FederationTestSpokeUID,
 				ProjectID: &project.ID, Capabilities: "push", Actor: "tester",
 			})
 			require.NoError(t, err)
-			job, _, err := env.DB.PutCronJob(ctx, db.PutCronJob{ProjectID: project.ID, Actor: "tester", Name: "Review", Definition: cronHTTPDefinition(t)})
+			job, _, err := env.DB.PutCronJob(ctx, db.PutCronJob{ProjectID: project.ID, Actor: "tester", Name: "Review", Definition: daemontest.CronHTTPDefinition(t)})
 			require.NoError(t, err)
-			event := federationRemoteIssueCreatedEvent(t, project, federationTestSpokeUID)
+			event := daemontest.FederationRemoteIssueCreatedEvent(t, project, daemontest.FederationTestSpokeUID)
 			event.Type = "cron.run.observed"
 			event.IssueUID = nil
-			event.Payload = jsontext.Value(fmt.Sprintf(`{"project_uid":%q,"uid":%q,"job_uid":%q,"definition_event_uid":%q,"actor":"tester","status":"failed","revision":1,"created_at":"2026-05-23T12:00:00Z","updated_at":"2026-05-23T12:00:00Z","summary":%s}`, project.UID, cronHTTPUID(t), job.UID, job.DefinitionEventUID, summary))
+			event.Payload = jsontext.Value(fmt.Sprintf(`{"project_uid":%q,"uid":%q,"job_uid":%q,"definition_event_uid":%q,"actor":"tester","status":"failed","revision":1,"created_at":"2026-05-23T12:00:00Z","updated_at":"2026-05-23T12:00:00Z","summary":%s}`, project.UID, daemontest.CronHTTPUID(t), job.UID, job.DefinitionEventUID, summary))
 			event.ContentHash, err = db.EventContentHash(db.EventHashInput{
 				UID: event.EventUID, OriginInstanceUID: event.OriginInstanceUID, ProjectUID: event.ProjectUID, ProjectName: event.ProjectName,
 				Type: event.Type, Actor: event.Actor, HLCPhysicalMS: event.HLCPhysicalMS, HLCCounter: event.HLCCounter,
@@ -45,9 +47,9 @@ func TestCronSummaryIngestValidation(t *testing.T) {
 			body := federationIngestBody(federationIngestEnvelope(t, 17, event))
 			before, err := env.DB.MaxEventID(ctx)
 			require.NoError(t, err)
-			headers := bearer(created.Token)
+			headers := daemontest.Bearer(created.Token)
 			headers[db.EventFeaturesHeader] = db.SupportedEventFeatures
-			resp, raw := envDoRaw(t, env, http.MethodPost, projectPath(project.ID)+"/federation/events:ingest", body,
+			resp, raw := daemontest.EnvDoRaw(t, env, http.MethodPost, daemontest.ProjectPath(project.ID)+"/federation/events:ingest", body,
 				headers)
 			require.Equal(t, http.StatusBadRequest, resp.StatusCode, string(raw))
 			require.Contains(t, string(raw), `"code":"validation"`)

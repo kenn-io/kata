@@ -9,6 +9,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/kata/internal/activity"
+	"go.kenn.io/kata/internal/daemon/daemontest"
 	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/hooks"
@@ -34,7 +35,7 @@ func TestNewEventMsgCarriesACopyOfTheEvent(t *testing.T) {
 		"the envelope must hold its own copy so a caller's slice element can be reused")
 }
 
-var _ hooks.Sink = (*publisherSink)(nil)
+var _ hooks.Sink = (*daemontest.PublisherSink)(nil)
 
 type publisherForkSink struct {
 	mu      sync.Mutex
@@ -83,12 +84,12 @@ func TestEventPublisherEventReachesBothSinks(t *testing.T) {
 	broadcaster := httpd.NewEventBroadcaster()
 	sub := broadcaster.Subscribe(httpd.SubFilter{})
 	defer sub.Unsub()
-	sink := &publisherSink{}
+	sink := &daemontest.PublisherSink{}
 	publisher := httpd.NewEventPublisher(broadcaster, sink)
 
 	publisher.Event(7, db.Event{ID: 11, ProjectID: 7, Type: "issue.created"})
 
-	msg := receiveMsg(t, sub.Ch, time.Second, "published event")
+	msg := daemontest.ReceiveMsg(t, sub.Ch, time.Second, "published event")
 	require.NotNil(t, msg.Event)
 	assert.Equal(t, httpd.StreamKindEvent, msg.Kind)
 	assert.Equal(t, int64(11), msg.Event.ID)
@@ -100,7 +101,7 @@ func TestEventPublisherEventsPreserveSliceOrderOnBothSinks(t *testing.T) {
 	broadcaster := httpd.NewEventBroadcaster()
 	sub := broadcaster.Subscribe(httpd.SubFilter{})
 	defer sub.Unsub()
-	sink := &publisherSink{}
+	sink := &daemontest.PublisherSink{}
 	publisher := httpd.NewEventPublisher(broadcaster, sink)
 
 	publisher.Events(7, []db.Event{
@@ -111,7 +112,7 @@ func TestEventPublisherEventsPreserveSliceOrderOnBothSinks(t *testing.T) {
 
 	var broadcastIDs []int64
 	for range 3 {
-		msg := receiveMsg(t, sub.Ch, time.Second, "published event")
+		msg := daemontest.ReceiveMsg(t, sub.Ch, time.Second, "published event")
 		require.NotNil(t, msg.Event)
 		broadcastIDs = append(broadcastIDs, msg.Event.ID)
 	}
@@ -166,7 +167,7 @@ func TestEventPublisherEventFromNilAdmissionFallsBackToOrdinarySink(t *testing.T
 
 	publisher.EventFrom(7, db.Event{ID: 61, ProjectID: 7, Type: "claim.expired"}, nil)
 
-	msg := receiveMsg(t, sub.Ch, time.Second, "published fallback event")
+	msg := daemontest.ReceiveMsg(t, sub.Ch, time.Second, "published fallback event")
 	require.NotNil(t, msg.Event)
 	assert.Equal(t, int64(61), msg.Event.ID)
 	assert.Equal(t, []int64{61}, sink.regularIDs())
@@ -179,7 +180,7 @@ func TestEventPublisherEventsByProjectUsesEachEventProjectID(t *testing.T) {
 	defer projectSeven.Unsub()
 	projectEight := broadcaster.Subscribe(httpd.SubFilter{ProjectID: 8})
 	defer projectEight.Unsub()
-	sink := &publisherSink{}
+	sink := &daemontest.PublisherSink{}
 	publisher := httpd.NewEventPublisher(broadcaster, sink)
 
 	publisher.EventsByProject([]db.Event{
@@ -187,11 +188,11 @@ func TestEventPublisherEventsByProjectUsesEachEventProjectID(t *testing.T) {
 		{ID: 42, ProjectID: 8, Type: "claim.expired"},
 	})
 
-	first := receiveMsg(t, projectSeven.Ch, time.Second, "project seven event")
+	first := daemontest.ReceiveMsg(t, projectSeven.Ch, time.Second, "project seven event")
 	require.NotNil(t, first.Event)
 	assert.Equal(t, int64(41), first.Event.ID)
 	assert.Equal(t, int64(7), first.ProjectID)
-	second := receiveMsg(t, projectEight.Ch, time.Second, "project eight event")
+	second := daemontest.ReceiveMsg(t, projectEight.Ch, time.Second, "project eight event")
 	require.NotNil(t, second.Event)
 	assert.Equal(t, int64(42), second.Event.ID)
 	assert.Equal(t, int64(8), second.ProjectID)
@@ -202,12 +203,12 @@ func TestEventPublisherResetBroadcastsWithoutEnqueueing(t *testing.T) {
 	broadcaster := httpd.NewEventBroadcaster()
 	sub := broadcaster.Subscribe(httpd.SubFilter{})
 	defer sub.Unsub()
-	sink := &publisherSink{}
+	sink := &daemontest.PublisherSink{}
 	publisher := httpd.NewEventPublisher(broadcaster, sink)
 
 	publisher.Reset(7, 42)
 
-	msg := receiveMsg(t, sub.Ch, time.Second, "published reset")
+	msg := daemontest.ReceiveMsg(t, sub.Ch, time.Second, "published reset")
 	assert.Equal(t, httpd.StreamKindReset, msg.Kind)
 	assert.Equal(t, int64(42), msg.ResetID)
 	assert.Empty(t, sink.IDs(), "reset frames are broadcast-only by design")

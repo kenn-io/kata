@@ -15,6 +15,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/kata/internal/daemon"
+	"go.kenn.io/kata/internal/daemon/daemontest"
 	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 )
@@ -57,7 +58,7 @@ func TestNotifyDiscoveryRespectsHostProjectScope(t *testing.T) {
 				path = issueURL(pid, sourceID, "comments")
 				body = map[string]any{"reply_to": target.UID, "kind": "confirm", "body": "Confirmed through a full independent reproduction of the finding."}
 			}
-			resp, raw := postJSON(t, ts, path, body)
+			resp, raw := daemontest.PostJSON(t, ts, path, body)
 			require.Equal(t, 200, resp.StatusCode, string(raw))
 			require.NotContains(t, string(raw), "notify.aGlkZGVuLW93bmVy", "host-denied owners must not be discovered or returned")
 		})
@@ -106,10 +107,10 @@ func TestNotifyRateErrorRedactsHiddenPointer(t *testing.T) {
 	_, err := env.DB.PatchIssueMetadata(t.Context(), db.PatchIssueMetadataIn{IssueID: source.ID, Actor: "worker", Patch: map[string]jsontext.Value{"notify.cmVhZGVy": jsontext.Value(fmt.Sprintf(`{"from":"worker","message":"hidden target context","re":%q,"broadcast":true}`, target.UID))}})
 	require.NoError(t, err)
 	headers := map[string]string{"Authorization": "Bearer worker-token"}
-	resp, body := envDoRaw(t, env, http.MethodGet, fmt.Sprintf("/api/v1/projects/%d/issues/%s/metadata", p.ID, source.ShortID), nil, headers)
+	resp, body := daemontest.EnvDoRaw(t, env, http.MethodGet, fmt.Sprintf("/api/v1/projects/%d/issues/%s/metadata", p.ID, source.ShortID), nil, headers)
 	require.Equal(t, 200, resp.StatusCode, string(body))
 	require.NotContains(t, string(body), "hidden target context")
-	resp, body = envDoRaw(t, env, http.MethodPost, fmt.Sprintf("/api/v1/projects/%d/issues/%s/notifications", p.ID, source.ShortID), map[string]any{"broadcast": true, "message": "New finding"}, headers)
+	resp, body = daemontest.EnvDoRaw(t, env, http.MethodPost, fmt.Sprintf("/api/v1/projects/%d/issues/%s/notifications", p.ID, source.ShortID), map[string]any{"broadcast": true, "message": "New finding"}, headers)
 	require.Equal(t, 429, resp.StatusCode, string(body))
 	require.NotContains(t, string(body), "hidden target context", "rate errors must respect the notification pointer projection")
 	var result struct {

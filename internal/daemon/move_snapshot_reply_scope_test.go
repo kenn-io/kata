@@ -9,7 +9,9 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+
 	"go.kenn.io/kata/internal/api"
+	"go.kenn.io/kata/internal/daemon/daemontest"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/testenv"
 )
@@ -38,11 +40,11 @@ func TestMovedSnapshotReplyProjectScope(t *testing.T) {
 				if visible {
 					allowed = append(allowed, other.UID)
 				}
-				scope := requestScopeValue(t, allowed...)
+				scope := daemontest.RequestScopeValue(t, allowed...)
 				if surface == "poll" {
-					headers := bearer("owner-token")
-					headers[requestProjectScopeHeader] = scope
-					response, body := envDoRaw(t, env, http.MethodGet, fmt.Sprintf("/api/v1/projects/%d/events?after_id=%d", target.ID, moved.EventID-1), nil, headers)
+					headers := daemontest.Bearer("owner-token")
+					headers[daemontest.RequestProjectScopeHeader] = scope
+					response, body := daemontest.EnvDoRaw(t, env, http.MethodGet, fmt.Sprintf("/api/v1/projects/%d/events?after_id=%d", target.ID, moved.EventID-1), nil, headers)
 					require.Equal(t, http.StatusOK, response.StatusCode, string(body))
 					var out api.PollEventsBody
 					require.NoError(t, json.Unmarshal(body, &out))
@@ -58,10 +60,10 @@ func TestMovedSnapshotReplyProjectScope(t *testing.T) {
 					require.NotContains(t, string(body), `reply_kind`)
 					return
 				}
-				response := openSSE(t, env, fmt.Sprintf("project_id=%d&after_id=%d", target.ID, moved.EventID-1), http.Header{"Authorization": {"Bearer owner-token"}, requestProjectScopeHeader: {scope}})
+				response := openSSE(t, env, fmt.Sprintf("project_id=%d&after_id=%d", target.ID, moved.EventID-1), http.Header{"Authorization": {"Bearer owner-token"}, daemontest.RequestProjectScopeHeader: {scope}})
 				defer func() { _ = response.Body.Close() }()
 				require.Equal(t, http.StatusOK, response.StatusCode)
-				frame, ok := newSSEFramer(response.Body).Next(t, 2*time.Second)
+				frame, ok := daemontest.NewSSEFramer(response.Body).Next(t, 2*time.Second)
 				require.True(t, ok)
 				require.Equal(t, strconv.FormatInt(moved.EventID, 10), frame.ID)
 				if visible {

@@ -16,6 +16,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/kata/internal/daemon"
+	"go.kenn.io/kata/internal/daemon/daemontest"
 	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/federationsigning"
@@ -77,7 +78,7 @@ func newSignedPollFixture(t *testing.T) signedPollFixture {
 	}, "admin")
 	require.NoError(t, err)
 	enrollment, err := store.CreateFederationEnrollment(ctx, db.CreateFederationEnrollmentParams{ //nolint:gosec // test-only bearer token
-		Token: "signed-long-poll-token", SpokeInstanceUID: federationTestSpokeUID,
+		Token: "signed-long-poll-token", SpokeInstanceUID: daemontest.FederationTestSpokeUID,
 		ProjectID: &project.ID, Capabilities: "pull", Actor: "example-actor",
 	})
 	require.NoError(t, err)
@@ -91,7 +92,7 @@ func newSignedPollFixture(t *testing.T) signedPollFixture {
 // every poll is signed and runs under the 60 s federation request deadline.
 type signedPollHub struct {
 	signedPollFixture
-	reads       *federationReadProbe
+	reads       *daemontest.FederationReadProbe
 	broadcaster *httpd.EventBroadcaster
 	ingress     http.Handler
 }
@@ -115,10 +116,10 @@ func (f signedPollFixture) serve(t *testing.T, keyLife time.Duration, wakeBus ..
 	if len(wakeBus) != 0 {
 		store = struct {
 			db.Storage
-			pollWakeSecretBus
+			daemontest.PollWakeSecretBus
 		}{f.store, wakeBus[0]}
 	}
-	reads := newFederationReadProbe(store)
+	reads := daemontest.NewFederationReadProbe(store)
 	broadcaster := httpd.NewEventBroadcaster()
 	server := daemon.NewServer(httpd.Config{DB: reads.HubStore(), FederationSigning: verifier, Broadcaster: broadcaster})
 	t.Cleanup(func() { require.NoError(t, server.Close()) })
@@ -129,7 +130,7 @@ func (f signedPollFixture) serve(t *testing.T, keyLife time.Duration, wakeBus ..
 
 func (h *signedPollHub) request(t *testing.T, afterID int64, wait string) *http.Request {
 	t.Helper()
-	url := fmt.Sprintf("https://hub.example%s/federation/events?after_id=%d", projectPath(h.project.ID), afterID)
+	url := fmt.Sprintf("https://hub.example%s/federation/events?after_id=%d", daemontest.ProjectPath(h.project.ID), afterID)
 	if wait != "" {
 		url += "&wait=" + wait
 	}
@@ -150,7 +151,7 @@ func (h *signedPollHub) cursor(t *testing.T) int64 {
 	t.Helper()
 	response := h.send(h.request(t, 0, ""))
 	require.Equal(t, http.StatusOK, response.Code, response.Body.String())
-	var page pollBodyForTest
+	var page daemontest.PollBodyForTest
 	require.NoError(t, json.Unmarshal(response.Body.Bytes(), &page))
 	return page.NextAfterID
 }
@@ -261,7 +262,7 @@ func TestFederationPollWaitReturnsSavedPageWhenItExpires(t *testing.T) {
 				}
 				response := <-done
 				require.Equal(t, http.StatusOK, response.Code, response.Body.String())
-				var page pollBodyForTest
+				var page daemontest.PollBodyForTest
 				require.NoError(t, json.Unmarshal(response.Body.Bytes(), &page))
 				assert.Empty(t, page.Events)
 				assert.Equal(t, initial.NextAfterID, page.NextAfterID)
@@ -327,7 +328,7 @@ func TestFederationPollWaitRejectsARetiredSigningKey(t *testing.T) {
 				response := <-done
 				if !tc.wake {
 					require.Equal(t, http.StatusOK, response.Code, response.Body.String())
-					var page pollBodyForTest
+					var page daemontest.PollBodyForTest
 					require.NoError(t, json.Unmarshal(response.Body.Bytes(), &page))
 					assert.Empty(t, page.Events)
 					assert.Equal(t, reads, h.reads.ReadsReturned())

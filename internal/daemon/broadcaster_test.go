@@ -8,6 +8,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"go.kenn.io/kit/stacktest"
 
+	"go.kenn.io/kata/internal/daemon/daemontest"
 	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 )
@@ -32,11 +33,11 @@ func TestBroadcaster_BroadcastFansToMatchingFiltersOnly(t *testing.T) {
 
 	broadcastEvent(b, 1, 100)
 
-	gotAll := receiveMsg(t, all.Ch, time.Second, "cross-project subscriber")
+	gotAll := daemontest.ReceiveMsg(t, all.Ch, time.Second, "cross-project subscriber")
 	assert.Equal(t, httpd.StreamKindEvent, gotAll.Kind)
 	assert.Equal(t, int64(100), gotAll.Event.ID)
 
-	gotA := receiveMsg(t, a.Ch, time.Second, "project-1 subscriber")
+	gotA := daemontest.ReceiveMsg(t, a.Ch, time.Second, "project-1 subscriber")
 	assert.Equal(t, int64(100), gotA.Event.ID)
 
 	assertNoReceive(t, other.Ch, 50*time.Millisecond, "project-2 subscriber must not receive a project-1 event") //nolint:kennlint // deadlinetest: bounded absence checks that project-2 subscriber must not receive a project-1 event
@@ -54,13 +55,13 @@ func TestBroadcaster_ResetFansToAllMatchingFilters(t *testing.T) {
 	b.Broadcast(httpd.NewResetMsg(1, 999))
 
 	for i, ch := range []<-chan httpd.StreamMsg{all.Ch, a.Ch} {
-		got := receiveMsg(t, ch, time.Second, "reset subscriber")
+		got := daemontest.ReceiveMsg(t, ch, time.Second, "reset subscriber")
 		assert.Equalf(t, httpd.StreamKindReset, got.Kind, "subscriber %d", i)
 		assert.Equalf(t, int64(999), got.ResetID, "subscriber %d", i)
 	}
 	b.Broadcast(httpd.NewResetMsg(0, 0))
 	for i, ch := range []<-chan httpd.StreamMsg{all.Ch, a.Ch, projects.Ch} {
-		got := receiveMsg(t, ch, time.Second, "global reset subscriber")
+		got := daemontest.ReceiveMsg(t, ch, time.Second, "global reset subscriber")
 		assert.Equalf(t, httpd.StreamKindReset, got.Kind, "subscriber %d", i)
 		assert.Zero(t, got.ResetID)
 	}
@@ -152,11 +153,11 @@ func TestBroadcaster_MoveWakesSourceWithoutUnrelatedOverflow(t *testing.T) {
 	broadcaster.Broadcast(httpd.NewResetMsg(3, 300))
 	broadcaster.Broadcast(httpd.NewEventMsg(1, db.Event{ID: 301, ProjectID: 1, Type: "issue.updated"}))
 	broadcaster.Broadcast(httpd.NewEventMsg(2, db.Event{ID: 302, ProjectID: 2, Type: "issue.moved", Payload: `{"from_project_uid":"01ARZ3NDEKTSV4RRFFQ69G5FAVA","to_project_uid":"01ARZ3NDEKTSV4RRFFQ69G5FAVB"}`}))
-	own := receiveMsg(t, source.Ch, time.Second, "source issue event after unrelated burst")
+	own := daemontest.ReceiveMsg(t, source.Ch, time.Second, "source issue event after unrelated burst")
 	assert.Equal(t, int64(301), own.Event.ID)
-	moved := receiveMsg(t, source.Ch, time.Second, "source move departure")
+	moved := daemontest.ReceiveMsg(t, source.Ch, time.Second, "source move departure")
 	assert.Equal(t, int64(302), moved.Event.ID)
-	arrived := receiveMsg(t, destination.Ch, time.Second, "destination move arrival")
+	arrived := daemontest.ReceiveMsg(t, destination.Ch, time.Second, "destination move arrival")
 	assert.Equal(t, int64(302), arrived.Event.ID)
 	select {
 	case extra := <-source.Ch:

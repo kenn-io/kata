@@ -17,6 +17,7 @@ import (
 	"go.kenn.io/kit/stacktest"
 
 	"go.kenn.io/kata/internal/config"
+	"go.kenn.io/kata/internal/daemon/daemontest"
 	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/sqlitestore"
@@ -72,7 +73,7 @@ func issueURL(projectID int64, issueID int64, suffix string) string {
 			ref = issue.ShortID
 		}
 	}
-	return issueURLRef(projectID, ref, suffix)
+	return daemontest.IssueURLRef(projectID, ref, suffix)
 }
 
 // issueRefByID returns the short_id of an issue by its row id. Helper for
@@ -138,7 +139,7 @@ func bootstrapProjectWithIssue(t *testing.T) (*httptestServerHandle, *httptest.S
 	t.Helper()
 	h, pid := bootstrapProject(t)
 	ts := h.ts.(*httptest.Server)
-	resp, bs := postJSON(t, ts, issuesURL(pid),
+	resp, bs := daemontest.PostJSON(t, ts, daemontest.IssuesURL(pid),
 		map[string]any{"actor": "x", "title": "x"})
 	require.Equalf(t, 200, resp.StatusCode, "seed issue: %s", string(bs))
 	var body struct {
@@ -181,7 +182,7 @@ func openTestDB(t *testing.T) testDBHandle {
 func startDefaultTestServer(t *testing.T) (*httptest.Server, testDBHandle) {
 	t.Helper()
 	d := openTestDB(t)
-	return startTestServer(t, httpd.Config{DB: d.db, StartedAt: d.now}), d
+	return daemontest.StartTestServer(t, httpd.Config{DB: d.db, StartedAt: d.now}), d
 }
 
 // newServerWithGitWorkspace creates a fresh git repo in t.TempDir(), wires a
@@ -201,7 +202,7 @@ func newServerWithGitWorkspace(t *testing.T, originURL string, opts ...serverOpt
 	for _, opt := range opts {
 		opt(&cfg)
 	}
-	ts := startTestServer(t, cfg)
+	ts := daemontest.StartTestServer(t, cfg)
 	return &httptestServerHandle{ts: ts, dir: dir, db: d.db}
 }
 
@@ -220,7 +221,7 @@ func newServerWithLocalWorkspace(
 	for _, opt := range opts {
 		opt(&cfg)
 	}
-	ts := startTestServer(t, cfg)
+	ts := daemontest.StartTestServer(t, cfg)
 	return &httptestServerHandle{ts: ts, dir: dir, db: d.db}, project.ID
 }
 
@@ -229,7 +230,7 @@ func newServerWithLocalWorkspace(
 // anonymous struct just to extract the ID.
 func resolveProjectID(t *testing.T, ts *httptest.Server, dir string) int64 {
 	t.Helper()
-	_, bs := postJSON(t, ts, "/api/v1/projects/resolve", map[string]any{"start_path": dir})
+	_, bs := daemontest.PostJSON(t, ts, "/api/v1/projects/resolve", map[string]any{"start_path": dir})
 	var rbody struct {
 		Project struct {
 			ID int64 `json:"id"`

@@ -11,6 +11,8 @@ import (
 	"github.com/doordash-oss/oapi-codegen-dd/v3/pkg/runtime"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"go.kenn.io/kata/internal/daemon/daemontest"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/testenv"
 	"go.kenn.io/kata/pkg/client/generated"
@@ -82,7 +84,7 @@ func TestListIssuesSort(t *testing.T) {
 
 	resp, body := envGetRaw(t, env,
 		"/api/v1/projects/"+strconv.FormatInt(project.ID, 10)+"/issues?sort=newest")
-	assertAPIError(t, resp.StatusCode, body, http.StatusBadRequest, "validation")
+	daemontest.AssertAPIError(t, resp.StatusCode, body, http.StatusBadRequest, "validation")
 	assert.Contains(t, string(body), "sort")
 }
 

@@ -15,6 +15,7 @@ import (
 	"go.kenn.io/kata/internal/config"
 	connectorclient "go.kenn.io/kata/internal/connector"
 	"go.kenn.io/kata/internal/daemon"
+	"go.kenn.io/kata/internal/daemon/daemontest"
 	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/sqlitestore"
@@ -59,7 +60,7 @@ func newHistoricalBridgeFixture(t *testing.T) historicalBridgeFixture {
 		result, err := reconciler.Run(ctx, id, rootbridge.RunOptions{ClaimToken: token})
 		return result.Events, err
 	})
-	server := startTestServer(t, httpd.Config{DB: database.db, ExternalRootService: service, ExternalRootRegistry: registry, ExternalRootReconciler: reconciler})
+	server := daemontest.StartTestServer(t, httpd.Config{DB: database.db, ExternalRootService: service, ExternalRootRegistry: registry, ExternalRootReconciler: reconciler})
 	return historicalBridgeFixture{store: database.db, target: target, issue: moved.Issue, path: path, client: client, service: service, registry: registry, server: server}
 }
 
@@ -180,7 +181,7 @@ func TestExternalRootHistoricalRouteCurrentProjectAuthorization(t *testing.T) {
 			if action == "resolve-comment" {
 				f.pendingComment(t, binding)
 			}
-			server := daemon.NewServer(httpd.Config{DB: f.store, ExternalRootService: f.service, ExternalRootRegistry: f.registry, HostAccess: commentProjectHostAccess{DeniedProjectID: f.target.ID}})
+			server := daemon.NewServer(httpd.Config{DB: f.store, ExternalRootService: f.service, ExternalRootRegistry: f.registry, HostAccess: daemontest.CommentProjectHostAccess{DeniedProjectID: f.target.ID}})
 			t.Cleanup(func() { require.NoError(t, server.Close()) })
 			ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				ctx := httpd.WithPrincipal(r.Context(), httpd.Principal{Kind: httpd.PrincipalHost, Subject: "host-user", Actor: "operator"})
@@ -205,7 +206,7 @@ func TestExternalRootHistoricalRouteCurrentProjectAuthorization(t *testing.T) {
 				body = nil
 			}
 			status, raw := requestExternalRootJSON(t, ts.URL, method, path, body)
-			assertAPIError(t, status, raw, http.StatusNotFound, "not_found")
+			daemontest.AssertAPIError(t, status, raw, http.StatusNotFound, "not_found")
 			current, err := f.store.ExternalRootBindingByIssue(t.Context(), f.issue.ID)
 			if action == "bind" {
 				assert.ErrorIs(t, err, db.ErrNotFound)

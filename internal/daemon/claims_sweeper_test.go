@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/kata/internal/daemon"
+	"go.kenn.io/kata/internal/daemon/daemontest"
 	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/sqlitestore"
@@ -20,7 +21,7 @@ func TestTimedClaimSweeperExpiresOnlyHubClaimsAndFansOutEvents(t *testing.T) {
 	ctx := t.Context()
 	env := testenv.New(t)
 	now := time.Date(2026, 5, 23, 18, 0, 0, 0, time.UTC)
-	hubProject, hubIssue := createClaimHubIssue(t, env)
+	hubProject, hubIssue := daemontest.CreateClaimHubIssue(t, env)
 	spokeProject, err := env.DB.CreateProject(ctx, "spoke")
 	require.NoError(t, err)
 	spokeIssue, _, err := env.DB.CreateIssue(ctx, db.CreateIssueParams{
@@ -75,7 +76,7 @@ func TestTimedClaimSweeperExpiresOnlyHubClaimsAndFansOutEvents(t *testing.T) {
 
 	require.NoError(t, sweeper.RunOnce(ctx, now))
 
-	msg := receiveMsg(t, sub.Ch, time.Second, "claim expired broadcast")
+	msg := daemontest.ReceiveMsg(t, sub.Ch, time.Second, "claim expired broadcast")
 	require.NotNil(t, msg.Event)
 	assert.Equal(t, "claim.expired", msg.Event.Type)
 	assert.Equal(t, hubProject.ID, msg.ProjectID)
@@ -97,7 +98,7 @@ func TestTimedClaimSweeperSkipsArchivedHubBindings(t *testing.T) {
 	ctx := t.Context()
 	env := testenv.New(t)
 	now := time.Date(2026, 5, 23, 18, 0, 0, 0, time.UTC)
-	project, issue := createClaimHubIssue(t, env)
+	project, issue := daemontest.CreateClaimHubIssue(t, env)
 	_, err := env.DB.AcquireClaim(ctx, db.AcquireClaimParams{
 		ProjectID: project.ID,
 		IssueRef:  issue.ShortID,

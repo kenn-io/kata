@@ -17,6 +17,7 @@ import (
 
 	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/config"
+	"go.kenn.io/kata/internal/daemon/daemontest"
 	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/federation"
@@ -27,7 +28,7 @@ import (
 // being sent or used as evidence that the hub can accept a claim.
 func TestClaim_TimedAssignmentRefusedDependency(t *testing.T) {
 	hub := testenv.New(t)
-	hubProject, _ := createClaimHubIssue(t, hub)
+	hubProject, _ := daemontest.CreateClaimHubIssue(t, hub)
 	otherHub, err := hub.DB.CreateProject(t.Context(), "other-project")
 	require.NoError(t, err)
 	_, err = hub.DB.EnableProjectFederation(t.Context(), otherHub.ID, "tester")
@@ -89,8 +90,8 @@ func TestClaim_TimedAssignmentRefusedDependency(t *testing.T) {
 	require.NoError(t, err)
 	back, err := spoke.DB.MoveIssueProject(t.Context(), db.MoveIssueProjectIn{IssueID: issue.ID, FromProjectID: other.ID, ToProjectID: project.ID, IfMatchRev: moved.Issue.Revision, Actor: "tester"})
 	require.NoError(t, err)
-	response, raw := envDoRaw(t, spoke, http.MethodPost, issuePathRef(project.ID, back.Issue.ShortID, "actions/claim"), map[string]any{"actor": "tester", "ttl_seconds": 120}, nil)
-	assertAPIError(t, response.StatusCode, raw, http.StatusServiceUnavailable, "federation_offline")
+	response, raw := daemontest.EnvDoRaw(t, spoke, http.MethodPost, daemontest.IssuePathRef(project.ID, back.Issue.ShortID, "actions/claim"), map[string]any{"actor": "tester", "ttl_seconds": 120}, nil)
+	daemontest.AssertAPIError(t, response.StatusCode, raw, http.StatusServiceUnavailable, "federation_offline")
 	require.GreaterOrEqual(t, ingests.Load(), int32(1))
 	require.Zero(t, moves.Load())
 	require.Zero(t, claims.Load())

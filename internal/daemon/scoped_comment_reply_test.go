@@ -8,6 +8,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/kata/internal/daemon/daemontest"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/testenv"
 )
@@ -15,7 +16,7 @@ import (
 func TestIssueScopedShowKeepsReplyWithinSubtree(t *testing.T) {
 	env, project, source, targetComment, _ := scopedReplyFixture(t, false)
 	path := "/api/v1/projects/" + strconv.FormatInt(project.ID, 10) + "/issues/" + source.ShortID
-	resp, body := envDoRaw(t, env, http.MethodGet, path, nil,
+	resp, body := daemontest.EnvDoRaw(t, env, http.MethodGet, path, nil,
 		map[string]string{"Authorization": "Bearer worker-token"})
 	require.Equalf(t, http.StatusOK, resp.StatusCode, "body: %s", body)
 	require.Contains(t, string(body), `"reply_to_uid":"`+targetComment.UID+`"`,
@@ -41,7 +42,7 @@ func TestIssueScopedCommentResponsesRedactOutsideReplyTargets(t *testing.T) {
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			resp, body := envDoRaw(t, env, test.method, test.path, test.body, headers)
+			resp, body := daemontest.EnvDoRaw(t, env, test.method, test.path, test.body, headers)
 			require.Equalf(t, http.StatusOK, resp.StatusCode, "body: %s", body)
 			require.NotContains(t, string(body), targetComment.UID,
 				"response must omit the inaccessible target identity")
@@ -59,7 +60,7 @@ func TestIssueScopedShowHidesReplyToMissingTarget(t *testing.T) {
 	require.NoError(t, err)
 
 	path := "/api/v1/projects/" + strconv.FormatInt(project.ID, 10) + "/issues/" + source.ShortID
-	resp, body := envDoRaw(t, env, http.MethodGet, path, nil,
+	resp, body := daemontest.EnvDoRaw(t, env, http.MethodGet, path, nil,
 		map[string]string{"Authorization": "Bearer worker-token"})
 	require.Equalf(t, http.StatusOK, resp.StatusCode, "body: %s", body)
 	require.NotContains(t, string(body), targetComment.UID,
@@ -107,13 +108,13 @@ func TestTypedSelectorsDoNotDiscloseOutsideSubtree(t *testing.T) {
 	env, project, source, target, reply := scopedReplyFixture(t, true)
 	base := "/api/v1/projects/" + strconv.FormatInt(project.ID, 10) + "/issues/" + source.ShortID
 	headers := map[string]string{"Authorization": "Bearer worker-token"}
-	response, body := envDoRaw(t, env, http.MethodGet, base+"?thread="+reply.UID, nil, headers)
+	response, body := daemontest.EnvDoRaw(t, env, http.MethodGet, base+"?thread="+reply.UID, nil, headers)
 	require.Equal(t, http.StatusOK, response.StatusCode, string(body))
 	require.NotContains(t, string(body), target.UID)
 	require.NotContains(t, string(body), "reply_kind")
-	response, body = envDoRaw(t, env, http.MethodGet, base+"?thread="+target.UID, nil, headers)
+	response, body = daemontest.EnvDoRaw(t, env, http.MethodGet, base+"?thread="+target.UID, nil, headers)
 	require.Equal(t, http.StatusNotFound, response.StatusCode, string(body))
-	response, body = envDoRaw(t, env, http.MethodPost, base+"/comments", map[string]string{"body": "Answer", "reply_to": target.UID, "kind": "reply"}, headers)
+	response, body = daemontest.EnvDoRaw(t, env, http.MethodPost, base+"/comments", map[string]string{"body": "Answer", "reply_to": target.UID, "kind": "reply"}, headers)
 	require.Equal(t, http.StatusNotFound, response.StatusCode, string(body))
 }
 
@@ -136,12 +137,12 @@ func TestScopedInboundExcludesRepliesOutsideSubtree(t *testing.T) {
 	path := "/api/v1/projects/" + strconv.FormatInt(project.ID, 10) + "/issues/" + source.ShortID +
 		"?inbound=coordinator"
 
-	resp, body := envDoRaw(t, env, http.MethodGet, path, nil,
+	resp, body := daemontest.EnvDoRaw(t, env, http.MethodGet, path, nil,
 		map[string]string{"Authorization": "Bearer bootstrap-token"})
 	require.Equalf(t, http.StatusOK, resp.StatusCode, "body: %s", body)
 	require.Contains(t, string(body), outsideReply.UID, "an unscoped caller sees every inbound reply")
 
-	resp, body = envDoRaw(t, env, http.MethodGet, path, nil,
+	resp, body = daemontest.EnvDoRaw(t, env, http.MethodGet, path, nil,
 		map[string]string{"Authorization": "Bearer worker-token"})
 	require.Equalf(t, http.StatusOK, resp.StatusCode, "body: %s", body)
 	require.Contains(t, string(body), visibleReply.UID)
@@ -152,7 +153,7 @@ func TestScopedInboundExcludesRepliesOutsideSubtree(t *testing.T) {
 func TestUnscopedShowKeepsReplyFields(t *testing.T) {
 	env, project, source, targetComment, _ := scopedReplyFixture(t, true)
 	path := "/api/v1/projects/" + strconv.FormatInt(project.ID, 10) + "/issues/" + source.ShortID
-	resp, body := envDoRaw(t, env, http.MethodGet, path, nil,
+	resp, body := daemontest.EnvDoRaw(t, env, http.MethodGet, path, nil,
 		map[string]string{"Authorization": "Bearer bootstrap-token"})
 	require.Equalf(t, http.StatusOK, resp.StatusCode, "body: %s", body)
 	require.Contains(t, string(body), `"reply_to_uid":"`+targetComment.UID+`"`)

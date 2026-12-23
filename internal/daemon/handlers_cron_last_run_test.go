@@ -9,17 +9,19 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+
 	"go.kenn.io/kata/internal/cron"
+	"go.kenn.io/kata/internal/daemon/daemontest"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/testenv"
 )
 
 func TestCronJobLastRunAndStatusFilter(t *testing.T) {
 	env := testenv.New(t, testenv.WithAuthToken("tok"))
-	project := seedProject(t, env, "example-project")
-	other := seedProject(t, env, "other-project")
+	project := daemontest.SeedProject(t, env, "example-project")
+	other := daemontest.SeedProject(t, env, "other-project")
 	put := func(projectID int64, name string) db.CronJob {
-		job, _, err := env.DB.PutCronJob(t.Context(), db.PutCronJob{ProjectID: projectID, Name: name, Actor: "worker", Definition: cronHTTPDefinition(t)})
+		job, _, err := env.DB.PutCronJob(t.Context(), db.PutCronJob{ProjectID: projectID, Name: name, Actor: "worker", Definition: daemontest.CronHTTPDefinition(t)})
 		require.NoError(t, err)
 		return job
 	}
@@ -28,7 +30,7 @@ func TestCronJobLastRunAndStatusFilter(t *testing.T) {
 	base := fmt.Sprintf("/api/v1/projects/%d/cron", project.ID)
 	var latest string
 	for _, status := range []string{"succeeded", "failed"} {
-		latest = cronHTTPUID(t)
+		latest = daemontest.CronHTTPUID(t)
 		body := map[string]any{"actor": "worker", "job_uid": failing.UID, "definition_event_uid": failing.DefinitionEventUID, "status": status, "summary": map[string]any{"version": 1}, "expected_revision": 0}
 		code, raw := cronHTTP(t, env, http.MethodPut, base+"/runs/"+latest, body)
 		require.Equalf(t, http.StatusOK, code, "%s", raw)
@@ -119,10 +121,10 @@ func TestCronJobLastRunAndStatusFilter(t *testing.T) {
 
 func TestCronJobRunningLastRunIncludesStaleness(t *testing.T) {
 	env := testenv.New(t, testenv.WithAuthToken("tok"))
-	project := seedProject(t, env, "example-project")
-	job, _, err := env.DB.PutCronJob(t.Context(), db.PutCronJob{ProjectID: project.ID, Name: "Running", Actor: "worker", Definition: cronHTTPDefinition(t)})
+	project := daemontest.SeedProject(t, env, "example-project")
+	job, _, err := env.DB.PutCronJob(t.Context(), db.PutCronJob{ProjectID: project.ID, Name: "Running", Actor: "worker", Definition: daemontest.CronHTTPDefinition(t)})
 	require.NoError(t, err)
-	_, err = env.DB.ObserveCronRun(t.Context(), db.ObserveCronRun{ProjectID: project.ID, UID: cronHTTPUID(t), JobUID: &job.UID, DefinitionEventUID: &job.DefinitionEventUID, Actor: "worker", Status: "running", Summary: cron.Summary{Version: 1}})
+	_, err = env.DB.ObserveCronRun(t.Context(), db.ObserveCronRun{ProjectID: project.ID, UID: daemontest.CronHTTPUID(t), JobUID: &job.UID, DefinitionEventUID: &job.DefinitionEventUID, Actor: "worker", Status: "running", Summary: cron.Summary{Version: 1}})
 	require.NoError(t, err)
 	for _, target := range []string{
 		fmt.Sprintf("/api/v1/projects/%d/cron/jobs?status=running", project.ID),

@@ -10,6 +10,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"go.kenn.io/kata/internal/daemon/daemontest"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/testenv"
 )
@@ -17,7 +19,7 @@ import (
 func TestCreateTokenEndpoint_BootstrapCreatesToken(t *testing.T) {
 	env := testenv.New(t, testenv.WithAuthToken("bootstrap-token"), testenv.WithRequireTokenIdentity())
 
-	resp, bs := envDoRaw(t, env, http.MethodPost, "/api/v1/tokens",
+	resp, bs := daemontest.EnvDoRaw(t, env, http.MethodPost, "/api/v1/tokens",
 		map[string]string{"actor": "wesm", "name": "laptop"},
 		map[string]string{"Authorization": "Bearer bootstrap-token"})
 	require.Equalf(t, http.StatusOK, resp.StatusCode, "body: %s", string(bs))
@@ -53,10 +55,10 @@ func TestCreateTokenEndpoint_DBTokenForbidden(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	resp, bs := envDoRaw(t, env, http.MethodPost, "/api/v1/tokens",
+	resp, bs := daemontest.EnvDoRaw(t, env, http.MethodPost, "/api/v1/tokens",
 		map[string]string{"actor": "wesm"},
 		map[string]string{"Authorization": "Bearer user-token"})
-	assertAPIError(t, resp.StatusCode, bs, http.StatusNotFound, "not_found")
+	daemontest.AssertAPIError(t, resp.StatusCode, bs, http.StatusNotFound, "not_found")
 	tokens, err := env.DB.ListAPITokens(t.Context())
 	require.NoError(t, err)
 	require.Len(t, tokens, 1, "rejected ordinary principal must mint no additional token")
@@ -64,7 +66,7 @@ func TestCreateTokenEndpoint_DBTokenForbidden(t *testing.T) {
 
 func TestListTokenEndpoint_RedactsPlaintextAndHash(t *testing.T) {
 	env := testenv.New(t, testenv.WithAuthToken("bootstrap-token"), testenv.WithRequireTokenIdentity())
-	createResp, createBody := envDoRaw(t, env, http.MethodPost, "/api/v1/tokens",
+	createResp, createBody := daemontest.EnvDoRaw(t, env, http.MethodPost, "/api/v1/tokens",
 		map[string]string{"actor": "wesm", "name": "laptop"},
 		map[string]string{"Authorization": "Bearer bootstrap-token"})
 	require.Equal(t, http.StatusOK, createResp.StatusCode)
@@ -73,7 +75,7 @@ func TestListTokenEndpoint_RedactsPlaintextAndHash(t *testing.T) {
 	}
 	require.NoError(t, json.Unmarshal(createBody, &created))
 
-	resp, bs := envDoRaw(t, env, http.MethodGet, "/api/v1/tokens", nil,
+	resp, bs := daemontest.EnvDoRaw(t, env, http.MethodGet, "/api/v1/tokens", nil,
 		map[string]string{"Authorization": "Bearer bootstrap-token"})
 	require.Equalf(t, http.StatusOK, resp.StatusCode, "body: %s", string(bs))
 	assert.NotContains(t, string(bs), "token_hash")
@@ -125,7 +127,7 @@ func TestListTokenEndpointReportsLifecycleAtOneServerObservationTime(t *testing.
 	_, _, err = env.DB.RevokeAPIToken(ctx, revokedID, db.BootstrapActor)
 	require.NoError(t, err)
 
-	resp, body := envDoRaw(t, env, http.MethodGet, "/api/v1/tokens", nil,
+	resp, body := daemontest.EnvDoRaw(t, env, http.MethodGet, "/api/v1/tokens", nil,
 		map[string]string{"Authorization": "Bearer bootstrap-token"})
 	require.Equalf(t, http.StatusOK, resp.StatusCode, "body: %s", string(body))
 	var out struct {
@@ -155,7 +157,7 @@ func TestRevokeTokenEndpoint_AppendsRevocation(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	resp, bs := envDoRaw(t, env, http.MethodPost,
+	resp, bs := daemontest.EnvDoRaw(t, env, http.MethodPost,
 		"/api/v1/tokens/"+strconv.FormatInt(tok.ID, 10)+"/actions/revoke", nil,
 		map[string]string{"Authorization": "Bearer bootstrap-token"})
 	require.Equalf(t, http.StatusOK, resp.StatusCode, "body: %s", string(bs))
@@ -178,18 +180,18 @@ func TestRevokeTokenEndpoint_AppendsRevocation(t *testing.T) {
 
 func TestCreateTokenEndpoint_RejectsReservedBootstrapActor(t *testing.T) {
 	env := testenv.New(t, testenv.WithAuthToken("bootstrap-token"), testenv.WithRequireTokenIdentity())
-	resp, bs := envDoRaw(t, env, http.MethodPost, "/api/v1/tokens",
+	resp, bs := daemontest.EnvDoRaw(t, env, http.MethodPost, "/api/v1/tokens",
 		map[string]string{"actor": "Bootstrap"},
 		map[string]string{"Authorization": "Bearer bootstrap-token"})
-	assertAPIError(t, resp.StatusCode, bs, http.StatusBadRequest, "validation")
+	daemontest.AssertAPIError(t, resp.StatusCode, bs, http.StatusBadRequest, "validation")
 }
 
 func TestCreateTokenEndpoint_StaticModeRejectsUnusableIdentityToken(t *testing.T) {
 	env := testenv.New(t, testenv.WithAuthToken("bootstrap-token"))
-	resp, bs := envDoRaw(t, env, http.MethodPost, "/api/v1/tokens",
+	resp, bs := daemontest.EnvDoRaw(t, env, http.MethodPost, "/api/v1/tokens",
 		map[string]string{"actor": "wesm"},
 		map[string]string{"Authorization": "Bearer bootstrap-token"})
-	assertAPIError(t, resp.StatusCode, bs, http.StatusConflict, "token_identity_mode_required")
+	daemontest.AssertAPIError(t, resp.StatusCode, bs, http.StatusConflict, "token_identity_mode_required")
 	assert.Contains(t, string(bs), "require_token_identity")
 
 	var tokens int
@@ -204,7 +206,7 @@ func TestCreateTokenEndpoint_StaticModeRejectsUnusableIdentityToken(t *testing.T
 
 func TestCreateTokenEndpoint_LocalNoAuthCanAdmin(t *testing.T) {
 	env := testenv.New(t)
-	resp, bs := envDoRaw(t, env, http.MethodPost, "/api/v1/tokens",
+	resp, bs := daemontest.EnvDoRaw(t, env, http.MethodPost, "/api/v1/tokens",
 		map[string]string{"actor": "wesm"}, nil)
 	require.Equalf(t, http.StatusOK, resp.StatusCode, "body: %s", string(bs))
 
@@ -232,7 +234,7 @@ func TestCreateTokenEndpoint_CreatesIssueSubtreeGrant(t *testing.T) {
 	require.NoError(t, err)
 
 	before := time.Now().UTC()
-	resp, bs := envDoRaw(t, env, http.MethodPost, "/api/v1/tokens", map[string]any{
+	resp, bs := daemontest.EnvDoRaw(t, env, http.MethodPost, "/api/v1/tokens", map[string]any{
 		"actor": "worker-a",
 		"scope": map[string]any{
 			"kind": "issue_subtree", "project_uid": project.UID, "root_issue_uid": root.UID,
@@ -261,7 +263,7 @@ func TestCreateTokenEndpoint_CreatesIssueSubtreeGrant(t *testing.T) {
 	require.NotNil(t, resolved.Scope)
 	assert.Equal(t, *out.Token.Scope, *resolved.Scope)
 
-	resp, bs = envDoRaw(t, env, http.MethodGet, "/api/v1/instance", nil,
+	resp, bs = daemontest.EnvDoRaw(t, env, http.MethodGet, "/api/v1/instance", nil,
 		map[string]string{"Authorization": "Bearer " + out.Plaintext})
 	require.Equalf(t, http.StatusOK, resp.StatusCode, "body: %s", string(bs))
 	var instance struct {
@@ -312,9 +314,9 @@ func TestCreateTokenEndpoint_RejectsIncompleteOrMismatchedIssueScope(t *testing.
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			resp, body := envDoRaw(t, env, http.MethodPost, "/api/v1/tokens", tc.body,
+			resp, body := daemontest.EnvDoRaw(t, env, http.MethodPost, "/api/v1/tokens", tc.body,
 				map[string]string{"Authorization": "Bearer bootstrap-token"})
-			assertAPIError(t, resp.StatusCode, body, http.StatusBadRequest, tc.code)
+			daemontest.AssertAPIError(t, resp.StatusCode, body, http.StatusBadRequest, tc.code)
 		})
 	}
 }
@@ -329,12 +331,12 @@ func TestCreateTokenEndpoint_ScopedGrantRequiresIdentityMode(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	resp, bs := envDoRaw(t, env, http.MethodPost, "/api/v1/tokens", map[string]any{
+	resp, bs := daemontest.EnvDoRaw(t, env, http.MethodPost, "/api/v1/tokens", map[string]any{
 		"actor": "worker-a", "scope": map[string]any{
 			"kind": "issue_subtree", "project_uid": project.UID, "root_issue_uid": root.UID,
 		}, "expires_in_seconds": 60,
 	}, nil)
-	assertAPIError(t, resp.StatusCode, bs, http.StatusConflict, "token_identity_mode_required")
+	daemontest.AssertAPIError(t, resp.StatusCode, bs, http.StatusConflict, "token_identity_mode_required")
 }
 
 func TestCreateTokenEndpoint_RejectsSpokeReplicaRoot(t *testing.T) {
@@ -353,11 +355,11 @@ func TestCreateTokenEndpoint_RejectsSpokeReplicaRoot(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	resp, bs := envDoRaw(t, env, http.MethodPost, "/api/v1/tokens", map[string]any{
+	resp, bs := daemontest.EnvDoRaw(t, env, http.MethodPost, "/api/v1/tokens", map[string]any{
 		"actor": "worker-a", "scope": map[string]any{
 			"kind": "issue_subtree", "project_uid": project.UID, "root_issue_uid": root.UID,
 		}, "expires_in_seconds": 60,
 	}, map[string]string{"Authorization": "Bearer bootstrap-token"})
-	assertAPIError(t, resp.StatusCode, bs, http.StatusConflict, "scoped_token_spoke_forbidden")
+	daemontest.AssertAPIError(t, resp.StatusCode, bs, http.StatusConflict, "scoped_token_spoke_forbidden")
 	assert.Contains(t, string(bs), "authoritative hub")
 }

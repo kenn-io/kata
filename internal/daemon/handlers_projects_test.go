@@ -17,6 +17,7 @@ import (
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/cron"
 	"go.kenn.io/kata/internal/daemon"
+	"go.kenn.io/kata/internal/daemon/daemontest"
 	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/testenv"
@@ -25,10 +26,10 @@ import (
 
 func TestResolve_FailsOutsideKataTomlAndWithoutAlias(t *testing.T) {
 	ts := newTestServer(t)
-	resp, bs := postJSON(t, ts, "/api/v1/projects/resolve", map[string]any{
+	resp, bs := daemontest.PostJSON(t, ts, "/api/v1/projects/resolve", map[string]any{
 		"start_path": t.TempDir(),
 	})
-	envelope := assertAPIError(t, resp.StatusCode, bs, 404, "project_not_initialized")
+	envelope := daemontest.AssertAPIError(t, resp.StatusCode, bs, 404, "project_not_initialized")
 	assert.Empty(t, envelope.Error.Data, string(bs))
 }
 
@@ -55,8 +56,8 @@ func TestProjectConfigErrorsDoNotExposeContents(t *testing.T) {
 					if endpoint == "/api/v1/projects" {
 						payload["actor"] = "user-a"
 					}
-					resp, body := postJSON(t, ts, endpoint, payload)
-					envelope := assertAPIError(t, resp.StatusCode, body, http.StatusBadRequest, "validation")
+					resp, body := daemontest.PostJSON(t, ts, endpoint, payload)
+					envelope := daemontest.AssertAPIError(t, resp.StatusCode, body, http.StatusBadRequest, "validation")
 					assert.Equal(t, "Cannot read or parse .kata.toml", envelope.Error.Message)
 					assert.NotContains(t, string(body), "sentinelvalue")
 					assert.NotContains(t, string(body), workspace)
@@ -69,7 +70,7 @@ func TestProjectConfigErrorsDoNotExposeContents(t *testing.T) {
 func TestInit_FromGitRemoteCreatesProject(t *testing.T) {
 	h := newServerWithGitWorkspace(t, "https://github.com/wesm/kata.git")
 	ts := h.ts.(*httptest.Server)
-	resp, bs := postJSON(t, ts, "/api/v1/projects", map[string]any{
+	resp, bs := daemontest.PostJSON(t, ts, "/api/v1/projects", map[string]any{
 		"actor":      "user-a",
 		"start_path": h.dir,
 	})
@@ -147,9 +148,9 @@ func TestProjectMutations_IdentityModeBootstrapTokenCannotWrite(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			env := testenv.New(t, testenv.WithAuthToken("bootstrap-token"), testenv.WithRequireTokenIdentity())
 			method, path, body := tc.setup(t, env)
-			resp, bs := envDoRaw(t, env, method, path, body,
+			resp, bs := daemontest.EnvDoRaw(t, env, method, path, body,
 				map[string]string{"Authorization": "Bearer bootstrap-token"})
-			assertAPIError(t, resp.StatusCode, bs, http.StatusForbidden, "bootstrap_token_write_forbidden")
+			daemontest.AssertAPIError(t, resp.StatusCode, bs, http.StatusForbidden, "bootstrap_token_write_forbidden")
 			tc.verify(t, env)
 		})
 	}
@@ -171,7 +172,7 @@ func TestProjectMutations_RequireAttributedActor(t *testing.T) {
 			setup: func(t *testing.T, env *testenv.Env) (string, string, any) {
 				source := mkProject(t, env, "", "example-workspace")
 				target := mkProject(t, env, "", "example-project")
-				return http.MethodPost, projectPath(target) + "/merge",
+				return http.MethodPost, daemontest.ProjectPath(target) + "/merge",
 					map[string]any{"source_project_id": source}
 			},
 		},
@@ -179,7 +180,7 @@ func TestProjectMutations_RequireAttributedActor(t *testing.T) {
 			name: "rename",
 			setup: func(t *testing.T, env *testenv.Env) (string, string, any) {
 				projectID := mkProject(t, env, "", "example-project")
-				return http.MethodPatch, projectPath(projectID), map[string]any{"name": "example-workspace"}
+				return http.MethodPatch, daemontest.ProjectPath(projectID), map[string]any{"name": "example-workspace"}
 			},
 		},
 	} {
@@ -187,9 +188,9 @@ func TestProjectMutations_RequireAttributedActor(t *testing.T) {
 			env := testenv.New(t)
 			method, path, body := tc.setup(t, env)
 
-			resp, raw := envDoRaw(t, env, method, path, body, nil)
+			resp, raw := daemontest.EnvDoRaw(t, env, method, path, body, nil)
 
-			assertAPIError(t, resp.StatusCode, raw, http.StatusBadRequest, "validation")
+			daemontest.AssertAPIError(t, resp.StatusCode, raw, http.StatusBadRequest, "validation")
 			assert.Contains(t, string(raw), "actor is required")
 		})
 	}
@@ -200,7 +201,7 @@ func TestResolveProject_IdentityModeBootstrapCanResolveWithoutMutatingAliases(t 
 	project, err := env.DB.CreateProject(t.Context(), "target")
 	require.NoError(t, err)
 
-	resp, bs := envDoRaw(t, env, http.MethodPost, "/api/v1/projects/resolve",
+	resp, bs := daemontest.EnvDoRaw(t, env, http.MethodPost, "/api/v1/projects/resolve",
 		map[string]any{
 			"name": "target",
 			"alias": map[string]any{
@@ -222,12 +223,12 @@ func TestResolveProject_IdentityModeBootstrapCanResolveWithoutMutatingAliases(t 
 	require.NoError(t, err)
 	assert.Empty(t, aliases)
 
-	resp, bs = envDoRaw(t, env, http.MethodPost, "/api/v1/projects/resolve",
+	resp, bs = daemontest.EnvDoRaw(t, env, http.MethodPost, "/api/v1/projects/resolve",
 		map[string]any{"alias": map[string]any{"identity": "github.com/wesm/target", "kind": "git"}},
 		map[string]string{"Authorization": "Bearer bootstrap-token"})
-	assertAPIError(t, resp.StatusCode, bs, http.StatusNotFound, "project_not_initialized")
+	daemontest.AssertAPIError(t, resp.StatusCode, bs, http.StatusNotFound, "project_not_initialized")
 
-	resp, bs = envDoRaw(t, env, http.MethodPost, "/api/v1/projects/resolve",
+	resp, bs = daemontest.EnvDoRaw(t, env, http.MethodPost, "/api/v1/projects/resolve",
 		map[string]any{"name": "target"},
 		map[string]string{"Authorization": "Bearer bootstrap-token"})
 	require.Equalf(t, http.StatusOK, resp.StatusCode, "body: %s", string(bs))
@@ -238,7 +239,7 @@ func TestInit_FreshCloneFromExistingKataToml(t *testing.T) {
 	h := newServerWithGitWorkspace(t, "")
 	testfix.WriteKataToml(t, h.dir, "system")
 
-	resp, bs := postJSON(t, h.ts.(*httptest.Server), "/api/v1/projects", map[string]any{
+	resp, bs := daemontest.PostJSON(t, h.ts.(*httptest.Server), "/api/v1/projects", map[string]any{
 		"actor":      "user-a",
 		"start_path": h.dir,
 	})
@@ -259,9 +260,9 @@ func TestResolve_AfterInitSucceeds(t *testing.T) {
 	h := newServerWithGitWorkspace(t, "https://github.com/wesm/kata.git")
 	ts := h.ts.(*httptest.Server)
 
-	_, _ = postJSON(t, ts, "/api/v1/projects", map[string]any{"actor": "user-a", "start_path": h.dir})
+	_, _ = daemontest.PostJSON(t, ts, "/api/v1/projects", map[string]any{"actor": "user-a", "start_path": h.dir})
 
-	resp, bs := postJSON(t, ts, "/api/v1/projects/resolve", map[string]any{"start_path": h.dir})
+	resp, bs := daemontest.PostJSON(t, ts, "/api/v1/projects/resolve", map[string]any{"start_path": h.dir})
 	assert.Equal(t, 200, resp.StatusCode, string(bs))
 	assert.Contains(t, string(bs), `"name":"kata"`)
 }
@@ -277,12 +278,12 @@ func TestResolve_ByProjectName_PathFree(t *testing.T) {
 	ts := newTestServer(t)
 
 	// Register the project (local-style init).
-	_, _ = postJSON(t, ts, "/api/v1/projects", map[string]any{"actor": "user-a", "start_path": dir})
+	_, _ = daemontest.PostJSON(t, ts, "/api/v1/projects", map[string]any{"actor": "user-a", "start_path": dir})
 
 	// Now resolve by identity only — no start_path. Note that the
 	// identity we send doesn't refer to anything on the daemon's
 	// filesystem; the lookup must be path-free.
-	resp, bs := postJSON(t, ts, "/api/v1/projects/resolve", map[string]any{
+	resp, bs := daemontest.PostJSON(t, ts, "/api/v1/projects/resolve", map[string]any{
 		"name": "kata",
 	})
 	assert.Equal(t, 200, resp.StatusCode, string(bs))
@@ -294,10 +295,10 @@ func TestResolve_ByProjectName_PathFree(t *testing.T) {
 func TestResolve_ByProjectName_NotRegistered(t *testing.T) {
 	ts := newTestServer(t)
 
-	resp, bs := postJSON(t, ts, "/api/v1/projects/resolve", map[string]any{
+	resp, bs := daemontest.PostJSON(t, ts, "/api/v1/projects/resolve", map[string]any{
 		"name": "never-registered",
 	})
-	envelope := assertAPIError(t, resp.StatusCode, bs, http.StatusNotFound, "project_not_initialized")
+	envelope := daemontest.AssertAPIError(t, resp.StatusCode, bs, http.StatusNotFound, "project_not_initialized")
 	assert.Equal(t, map[string]any{"project": "never-registered"}, map[string]any(envelope.Error.Data), string(bs))
 	assert.Equal(t, `run kata projects create -- never-registered`, envelope.Error.Hint)
 }
@@ -307,7 +308,7 @@ func TestResolve_ByProjectName_NotRegistered(t *testing.T) {
 func TestResolve_NeitherFieldSet(t *testing.T) {
 	ts := newTestServer(t)
 
-	resp, bs := postJSON(t, ts, "/api/v1/projects/resolve", map[string]any{})
+	resp, bs := daemontest.PostJSON(t, ts, "/api/v1/projects/resolve", map[string]any{})
 	assert.Equal(t, http.StatusBadRequest, resp.StatusCode, string(bs))
 	assert.Contains(t, string(bs), "name")
 	assert.Contains(t, string(bs), "start_path")
@@ -323,7 +324,7 @@ func TestResolve_ByAliasInput_PathFree(t *testing.T) {
 
 	// Register via path-free init with alias metadata, mimicking what
 	// the new client would do.
-	_, _ = postJSON(t, ts, "/api/v1/projects", map[string]any{
+	_, _ = daemontest.PostJSON(t, ts, "/api/v1/projects", map[string]any{
 		"actor": "user-a",
 		"name":  "kata",
 		"alias": map[string]any{
@@ -333,7 +334,7 @@ func TestResolve_ByAliasInput_PathFree(t *testing.T) {
 	})
 
 	// Resolve by alias only — no name, no start_path.
-	resp, bs := postJSON(t, ts, "/api/v1/projects/resolve", map[string]any{
+	resp, bs := daemontest.PostJSON(t, ts, "/api/v1/projects/resolve", map[string]any{
 		"alias": map[string]any{
 			"identity": "github.com/wesm/kata",
 			"kind":     "git",
@@ -349,27 +350,27 @@ func TestResolve_ByAliasInput_PathFree(t *testing.T) {
 func TestResolve_ByAliasInput_NotRegistered(t *testing.T) {
 	ts := newTestServer(t)
 
-	resp, bs := postJSON(t, ts, "/api/v1/projects/resolve", map[string]any{
+	resp, bs := daemontest.PostJSON(t, ts, "/api/v1/projects/resolve", map[string]any{
 		"alias": map[string]any{
 			"identity": "github.com/wesm/never-seen",
 			"kind":     "git",
 		},
 	})
-	envelope := assertAPIError(t, resp.StatusCode, bs, http.StatusNotFound, "project_not_initialized")
+	envelope := daemontest.AssertAPIError(t, resp.StatusCode, bs, http.StatusNotFound, "project_not_initialized")
 	assert.Equal(t, map[string]any{"alias": "github.com/wesm/never-seen", "project": "never-seen"}, map[string]any(envelope.Error.Data), string(bs))
 	assert.Equal(t, `run "kata init": it attaches this workspace to the active project "never-seen", or creates it if none exists`, envelope.Error.Hint)
 
-	resp, bs = postJSON(t, ts, "/api/v1/projects/resolve", map[string]any{"alias": map[string]any{"identity": "github.com/example/", "kind": "git"}})
-	assertAPIError(t, resp.StatusCode, bs, http.StatusBadRequest, "validation")
+	resp, bs = daemontest.PostJSON(t, ts, "/api/v1/projects/resolve", map[string]any{"alias": map[string]any{"identity": "github.com/example/", "kind": "git"}})
+	daemontest.AssertAPIError(t, resp.StatusCode, bs, http.StatusBadRequest, "validation")
 
-	resp, bs = postJSON(t, ts, "/api/v1/projects/resolve", map[string]any{
+	resp, bs = daemontest.PostJSON(t, ts, "/api/v1/projects/resolve", map[string]any{
 		"alias": map[string]any{
 			"identity": "github.com/wesm/never-seen",
 			"kind":     "git",
 		},
 		"name": "ghost-project",
 	})
-	envelope = assertAPIError(t, resp.StatusCode, bs, http.StatusNotFound, "project_not_initialized")
+	envelope = daemontest.AssertAPIError(t, resp.StatusCode, bs, http.StatusNotFound, "project_not_initialized")
 	assert.Equal(t, map[string]any{"project": "ghost-project"}, map[string]any(envelope.Error.Data), string(bs))
 	assert.Equal(t, `run "kata init" with --project set to "ghost-project": it attaches this workspace to the active project "ghost-project", or creates it if none exists`, envelope.Error.Hint)
 }
@@ -428,8 +429,8 @@ func TestResolve_NotInitializedHint(t *testing.T) {
 						}
 					}
 				}
-				resp, bs := postJSON(t, ts, "/api/v1/projects/resolve", request)
-				envelope := assertAPIError(t, resp.StatusCode, bs, http.StatusNotFound, "project_not_initialized")
+				resp, bs := daemontest.PostJSON(t, ts, "/api/v1/projects/resolve", request)
+				envelope := daemontest.AssertAPIError(t, resp.StatusCode, bs, http.StatusNotFound, "project_not_initialized")
 				assert.Equal(t, hint, envelope.Error.Hint)
 			})
 		}
@@ -445,10 +446,10 @@ func TestResolve_ByStartPath_KataTomlNamesUnregisteredProject(t *testing.T) {
 	testfix.RunGit(t, dir, "init", "--quiet")
 	testfix.WriteKataToml(t, dir, "ghost-project")
 
-	resp, bs := postJSON(t, ts, "/api/v1/projects/resolve", map[string]any{
+	resp, bs := daemontest.PostJSON(t, ts, "/api/v1/projects/resolve", map[string]any{
 		"start_path": dir,
 	})
-	envelope := assertAPIError(t, resp.StatusCode, bs, http.StatusNotFound, "project_not_initialized")
+	envelope := daemontest.AssertAPIError(t, resp.StatusCode, bs, http.StatusNotFound, "project_not_initialized")
 	assert.Equal(t, map[string]any{"project": "ghost-project"}, map[string]any(envelope.Error.Data), string(bs))
 	assert.Equal(t, `run "kata init": it attaches this workspace to the active project "ghost-project", or creates it if none exists`, envelope.Error.Hint)
 }
@@ -487,7 +488,7 @@ func TestRestoreProject_RestoresArchivedProject(t *testing.T) {
 	_, _, err = h.db.RemoveProject(t.Context(), db.RemoveProjectParams{ProjectID: p.ID, Actor: "tester"})
 	require.NoError(t, err)
 
-	resp, bs := postJSON(t, ts, "/api/v1/projects/"+strconv.FormatInt(p.ID, 10)+"/restore?actor=tester", nil)
+	resp, bs := daemontest.PostJSON(t, ts, "/api/v1/projects/"+strconv.FormatInt(p.ID, 10)+"/restore?actor=tester", nil)
 	require.Equal(t, http.StatusOK, resp.StatusCode, string(bs))
 
 	var body struct {
@@ -511,7 +512,7 @@ func TestRestoreProject_ActiveProjectIsNoop(t *testing.T) {
 	p, err := h.db.CreateProject(t.Context(), "active")
 	require.NoError(t, err)
 
-	resp, bs := postJSON(t, ts, "/api/v1/projects/"+strconv.FormatInt(p.ID, 10)+"/restore?actor=tester", nil)
+	resp, bs := daemontest.PostJSON(t, ts, "/api/v1/projects/"+strconv.FormatInt(p.ID, 10)+"/restore?actor=tester", nil)
 	require.Equal(t, http.StatusOK, resp.StatusCode, string(bs))
 
 	var body struct {
@@ -537,11 +538,11 @@ func TestResolve_AliasMissNameHit_FirstSeenAttach(t *testing.T) {
 	ts := newTestServer(t)
 
 	// Register a project by name only (no alias attached).
-	_, _ = postJSON(t, ts, "/api/v1/projects", map[string]any{"actor": "user-a", "name": "kata"})
+	_, _ = daemontest.PostJSON(t, ts, "/api/v1/projects", map[string]any{"actor": "user-a", "name": "kata"})
 
 	// Client has both name (from .kata.toml) and alias (from git remote)
 	// but the alias is not yet attached on the daemon.
-	resp, bs := postJSON(t, ts, "/api/v1/projects/resolve", map[string]any{
+	resp, bs := daemontest.PostJSON(t, ts, "/api/v1/projects/resolve", map[string]any{
 		"name": "kata",
 		"alias": map[string]any{
 			"identity": "github.com/wesm/kata",
@@ -554,7 +555,7 @@ func TestResolve_AliasMissNameHit_FirstSeenAttach(t *testing.T) {
 		"alias must be attached on first-seen so subsequent resolves hit the alias path")
 
 	// Second resolve, alias-only, must succeed against the attached alias.
-	resp2, bs2 := postJSON(t, ts, "/api/v1/projects/resolve", map[string]any{
+	resp2, bs2 := daemontest.PostJSON(t, ts, "/api/v1/projects/resolve", map[string]any{
 		"alias": map[string]any{
 			"identity": "github.com/wesm/kata",
 			"kind":     "git",
@@ -572,7 +573,7 @@ func TestResolve_AliasHitReturnsCanonicalName(t *testing.T) {
 	ts := newTestServer(t)
 
 	// Register and capture project id.
-	_, bs := postJSON(t, ts, "/api/v1/projects", map[string]any{
+	_, bs := daemontest.PostJSON(t, ts, "/api/v1/projects", map[string]any{
 		"actor": "user-a",
 		"name":  "old-name",
 		"alias": map[string]any{
@@ -595,7 +596,7 @@ func TestResolve_AliasHitReturnsCanonicalName(t *testing.T) {
 	// Client still claims the old name but its alias is attached to the
 	// renamed project. Alias must win and response must carry the
 	// canonical (new) name.
-	resp, bs := postJSON(t, ts, "/api/v1/projects/resolve", map[string]any{
+	resp, bs := daemontest.PostJSON(t, ts, "/api/v1/projects/resolve", map[string]any{
 		"name": "old-name",
 		"alias": map[string]any{
 			"identity": "github.com/wesm/kata",
@@ -611,7 +612,7 @@ func TestProjectEndpoints_RepairSymlinkedKataToml(t *testing.T) {
 		t.Run(endpoint, func(t *testing.T) {
 			h := newServerWithGitWorkspace(t, "https://github.com/example/repo.git")
 			ts := h.ts.(*httptest.Server)
-			resp, bs := postJSON(t, ts, "/api/v1/projects", map[string]any{"actor": "user-a", "start_path": h.dir, "name": "old"})
+			resp, bs := daemontest.PostJSON(t, ts, "/api/v1/projects", map[string]any{"actor": "user-a", "start_path": h.dir, "name": "old"})
 			require.Equal(t, http.StatusOK, resp.StatusCode, string(bs))
 			var body struct {
 				Project struct {
@@ -632,7 +633,7 @@ func TestProjectEndpoints_RepairSymlinkedKataToml(t *testing.T) {
 				url += "/resolve"
 				delete(data, "actor")
 			}
-			resp, bs = postJSON(t, ts, url, data)
+			resp, bs = daemontest.PostJSON(t, ts, url, data)
 			require.Equal(t, http.StatusOK, resp.StatusCode, string(bs))
 			cfg, err := config.ReadProjectConfig(h.dir)
 			require.NoError(t, err)
@@ -651,7 +652,7 @@ func TestProjectEndpoints_RepairSymlinkedKataToml(t *testing.T) {
 func TestResolve_ByAliasInput_RejectsArchivedProject(t *testing.T) {
 	ts, h := startDefaultTestServer(t)
 
-	resp, bs := postJSON(t, ts, "/api/v1/projects", map[string]any{
+	resp, bs := daemontest.PostJSON(t, ts, "/api/v1/projects", map[string]any{
 		"actor": "user-a",
 		"name":  "kata",
 		"alias": map[string]any{
@@ -676,13 +677,13 @@ func TestResolve_ByAliasInput_RejectsArchivedProject(t *testing.T) {
 		initBody.Project.ID)
 	require.NoError(t, err)
 
-	resp2, bs2 := postJSON(t, ts, "/api/v1/projects/resolve", map[string]any{
+	resp2, bs2 := daemontest.PostJSON(t, ts, "/api/v1/projects/resolve", map[string]any{
 		"alias": map[string]any{
 			"identity": "github.com/wesm/kata",
 			"kind":     "git",
 		},
 	})
-	envelope := assertAPIError(t, resp2.StatusCode, bs2, http.StatusNotFound, "project_not_initialized")
+	envelope := daemontest.AssertAPIError(t, resp2.StatusCode, bs2, http.StatusNotFound, "project_not_initialized")
 	assert.Equal(t, map[string]any{"alias": "github.com/wesm/kata"}, map[string]any(envelope.Error.Data), string(bs2))
 	assert.Contains(t, string(bs2), "archived")
 }
@@ -693,7 +694,7 @@ func TestResolve_ByAliasInput_RejectsArchivedProject(t *testing.T) {
 func TestResolve_AliasInput_RejectsInvalidKind(t *testing.T) {
 	ts := newTestServer(t)
 
-	resp, bs := postJSON(t, ts, "/api/v1/projects/resolve", map[string]any{
+	resp, bs := daemontest.PostJSON(t, ts, "/api/v1/projects/resolve", map[string]any{
 		"alias": map[string]any{
 			"identity": "github.com/wesm/kata",
 			"kind":     "bogus",
@@ -712,10 +713,10 @@ func TestResolve_NameWinsOverStartPath(t *testing.T) {
 	testfix.RunGit(t, dir, "remote", "add", "origin", "https://github.com/wesm/kata.git")
 	ts := newTestServer(t)
 
-	_, _ = postJSON(t, ts, "/api/v1/projects", map[string]any{"actor": "user-a", "start_path": dir})
+	_, _ = daemontest.PostJSON(t, ts, "/api/v1/projects", map[string]any{"actor": "user-a", "start_path": dir})
 
 	// start_path is bogus and would not stat; name must win.
-	resp, bs := postJSON(t, ts, "/api/v1/projects/resolve", map[string]any{
+	resp, bs := daemontest.PostJSON(t, ts, "/api/v1/projects/resolve", map[string]any{
 		"name":       "kata",
 		"start_path": "/no/such/path/anywhere",
 	})
@@ -728,13 +729,13 @@ func TestInit_AliasConflictWithoutReassign(t *testing.T) {
 	ts := h.ts.(*httptest.Server)
 
 	// First init binds the workspace alias to project "kata".
-	_, _ = postJSON(t, ts, "/api/v1/projects", map[string]any{"actor": "user-a", "start_path": h.dir})
+	_, _ = daemontest.PostJSON(t, ts, "/api/v1/projects", map[string]any{"actor": "user-a", "start_path": h.dir})
 
 	// .kata.toml now declares a different name.
 	testfix.WriteKataToml(t, h.dir, "other")
 
 	// Re-init follows the alias, treats the config as stale, and rewrites it.
-	resp, bs := postJSON(t, ts, "/api/v1/projects", map[string]any{
+	resp, bs := daemontest.PostJSON(t, ts, "/api/v1/projects", map[string]any{
 		"actor":      "user-a",
 		"start_path": h.dir,
 	})
@@ -745,7 +746,7 @@ func TestInit_AliasConflictWithoutReassign(t *testing.T) {
 	assert.Contains(t, string(cfgBytes), `name = "kata"`)
 
 	// With --reassign + --replace, succeeds and rewrites alias.
-	resp2, bs2 := postJSON(t, ts, "/api/v1/projects", map[string]any{
+	resp2, bs2 := daemontest.PostJSON(t, ts, "/api/v1/projects", map[string]any{
 		"actor":      "user-a",
 		"start_path": h.dir,
 		"replace":    true,
@@ -758,10 +759,10 @@ func TestInit_PathBasedReassignHonorsExplicitName(t *testing.T) {
 	h := newServerWithGitWorkspace(t, "https://github.com/wesm/kata.git")
 	ts := h.ts.(*httptest.Server)
 
-	_, _ = postJSON(t, ts, "/api/v1/projects", map[string]any{"actor": "user-a", "start_path": h.dir})
-	_, _ = postJSON(t, ts, "/api/v1/projects", map[string]any{"actor": "user-a", "name": "target"})
+	_, _ = daemontest.PostJSON(t, ts, "/api/v1/projects", map[string]any{"actor": "user-a", "start_path": h.dir})
+	_, _ = daemontest.PostJSON(t, ts, "/api/v1/projects", map[string]any{"actor": "user-a", "name": "target"})
 
-	resp, bs := postJSON(t, ts, "/api/v1/projects", map[string]any{
+	resp, bs := daemontest.PostJSON(t, ts, "/api/v1/projects", map[string]any{
 		"actor":      "user-a",
 		"start_path": h.dir,
 		"name":       "target",
@@ -784,7 +785,7 @@ func TestInit_PathBasedReassignHonorsExplicitName(t *testing.T) {
 func TestInit_ByName_PathFree(t *testing.T) {
 	ts := newTestServer(t)
 
-	resp, bs := postJSON(t, ts, "/api/v1/projects", map[string]any{
+	resp, bs := daemontest.PostJSON(t, ts, "/api/v1/projects", map[string]any{
 		"actor": "user-a",
 		"name":  "remote",
 	})
@@ -807,7 +808,7 @@ func TestInit_ByName_PathFree(t *testing.T) {
 	assert.Empty(t, body.WorkspaceRoot)
 
 	// Re-init by same identity is idempotent and reports created=false.
-	resp2, bs2 := postJSON(t, ts, "/api/v1/projects", map[string]any{
+	resp2, bs2 := daemontest.PostJSON(t, ts, "/api/v1/projects", map[string]any{
 		"actor": "user-a",
 		"name":  "remote",
 	})
@@ -825,7 +826,7 @@ func TestInit_ByName_PathFree(t *testing.T) {
 func TestInit_NeitherFieldSet(t *testing.T) {
 	ts := newTestServer(t)
 
-	resp, bs := postJSON(t, ts, "/api/v1/projects", map[string]any{"actor": "user-a"})
+	resp, bs := daemontest.PostJSON(t, ts, "/api/v1/projects", map[string]any{"actor": "user-a"})
 	require.Equal(t, http.StatusBadRequest, resp.StatusCode, string(bs))
 	assert.Contains(t, string(bs), "name")
 	assert.Contains(t, string(bs), "start_path")
@@ -836,7 +837,7 @@ func TestInit_NeitherFieldSet(t *testing.T) {
 func TestInit_ByName_RejectsEmptyIdentity(t *testing.T) {
 	ts := newTestServer(t)
 
-	resp, bs := postJSON(t, ts, "/api/v1/projects", map[string]any{
+	resp, bs := daemontest.PostJSON(t, ts, "/api/v1/projects", map[string]any{
 		"actor": "user-a",
 		"name":  "   ",
 	})
@@ -859,7 +860,7 @@ func TestInit_ByName_StrictNameLookup(t *testing.T) {
 	// Path-based init with --project override: project.identity is
 	// "github.com/wesm/override" but its alias derives from the git
 	// remote → "github.com/wesm/origin".
-	resp1, bs1 := postJSON(t, ts, "/api/v1/projects", map[string]any{
+	resp1, bs1 := daemontest.PostJSON(t, ts, "/api/v1/projects", map[string]any{
 		"actor":      "user-a",
 		"start_path": dir,
 		"name":       "override",
@@ -868,7 +869,7 @@ func TestInit_ByName_StrictNameLookup(t *testing.T) {
 
 	// Path-free init asserting "github.com/wesm/origin" as canonical.
 	// Strict lookup must not return the override project.
-	resp2, bs2 := postJSON(t, ts, "/api/v1/projects", map[string]any{
+	resp2, bs2 := daemontest.PostJSON(t, ts, "/api/v1/projects", map[string]any{
 		"actor": "user-a",
 		"name":  "origin",
 	})
@@ -893,7 +894,7 @@ func TestInit_ByName_StrictNameLookup(t *testing.T) {
 func TestInit_ByName_AttachesAliasWhenSupplied(t *testing.T) {
 	ts := newTestServer(t)
 
-	resp, bs := postJSON(t, ts, "/api/v1/projects", map[string]any{
+	resp, bs := daemontest.PostJSON(t, ts, "/api/v1/projects", map[string]any{
 		"actor": "user-a",
 		"name":  "foo",
 		"alias": map[string]any{
@@ -921,7 +922,7 @@ func TestInit_ByName_AttachesAliasWhenSupplied(t *testing.T) {
 func TestInit_ByName_AliasConflictWithoutReassign(t *testing.T) {
 	ts := newTestServer(t)
 
-	_, _ = postJSON(t, ts, "/api/v1/projects", map[string]any{
+	_, _ = daemontest.PostJSON(t, ts, "/api/v1/projects", map[string]any{
 		"actor": "user-a",
 		"name":  "a",
 		"alias": map[string]any{
@@ -930,7 +931,7 @@ func TestInit_ByName_AliasConflictWithoutReassign(t *testing.T) {
 		},
 	})
 
-	resp, bs := postJSON(t, ts, "/api/v1/projects", map[string]any{
+	resp, bs := daemontest.PostJSON(t, ts, "/api/v1/projects", map[string]any{
 		"actor": "user-a",
 		"name":  "b",
 		"alias": map[string]any{
@@ -950,7 +951,7 @@ func TestInit_ByName_AliasConflictWithoutReassign(t *testing.T) {
 func TestInit_ByName_ReassignMovesAlias(t *testing.T) {
 	ts := newTestServer(t)
 
-	_, _ = postJSON(t, ts, "/api/v1/projects", map[string]any{
+	_, _ = daemontest.PostJSON(t, ts, "/api/v1/projects", map[string]any{
 		"actor": "user-a",
 		"name":  "old",
 		"alias": map[string]any{
@@ -959,7 +960,7 @@ func TestInit_ByName_ReassignMovesAlias(t *testing.T) {
 		},
 	})
 
-	resp, bs := postJSON(t, ts, "/api/v1/projects", map[string]any{
+	resp, bs := daemontest.PostJSON(t, ts, "/api/v1/projects", map[string]any{
 		"actor":    "user-a",
 		"name":     "new",
 		"reassign": true,
@@ -990,7 +991,7 @@ func TestInit_ByName_ReassignMovesAlias(t *testing.T) {
 func TestInit_ByName_ReassignWithoutAliasErrors(t *testing.T) {
 	ts := newTestServer(t)
 
-	resp, bs := postJSON(t, ts, "/api/v1/projects", map[string]any{
+	resp, bs := daemontest.PostJSON(t, ts, "/api/v1/projects", map[string]any{
 		"actor":    "user-a",
 		"name":     "foo",
 		"reassign": true,
@@ -1009,7 +1010,7 @@ func TestInit_ByName_ReassignWithoutAliasErrors(t *testing.T) {
 func TestInit_ByName_AcceptsLocalAliasWithSpaces(t *testing.T) {
 	ts := newTestServer(t)
 
-	resp, bs := postJSON(t, ts, "/api/v1/projects", map[string]any{
+	resp, bs := daemontest.PostJSON(t, ts, "/api/v1/projects", map[string]any{
 		"actor": "user-a",
 		"name":  "foo",
 		"alias": map[string]any{
@@ -1036,7 +1037,7 @@ func TestInit_ByName_AcceptsLocalAliasWithSpaces(t *testing.T) {
 func TestInit_ByName_RejectsInvalidAliasKind(t *testing.T) {
 	ts := newTestServer(t)
 
-	resp, bs := postJSON(t, ts, "/api/v1/projects", map[string]any{
+	resp, bs := daemontest.PostJSON(t, ts, "/api/v1/projects", map[string]any{
 		"actor": "user-a",
 		"name":  "foo",
 		"alias": map[string]any{
@@ -1055,7 +1056,7 @@ func TestInit_ByName_RejectsInvalidAliasKind(t *testing.T) {
 func TestInit_ByName_DefaultsName(t *testing.T) {
 	ts := newTestServer(t)
 
-	resp, bs := postJSON(t, ts, "/api/v1/projects", map[string]any{
+	resp, bs := daemontest.PostJSON(t, ts, "/api/v1/projects", map[string]any{
 		"actor": "user-a",
 		"name":  "auto-name",
 	})
@@ -1077,7 +1078,7 @@ func TestResetCounterEndpointReturns404(t *testing.T) {
 	h, pid := bootstrapProject(t)
 	ts := h.ts.(*httptest.Server)
 	pidStr := strconv.FormatInt(pid, 10)
-	resp, _ := postJSON(t, ts, "/api/v1/projects/"+pidStr+"/reset-counter",
+	resp, _ := daemontest.PostJSON(t, ts, "/api/v1/projects/"+pidStr+"/reset-counter",
 		map[string]any{"to": 1})
 	assert.Equal(t, http.StatusNotFound, resp.StatusCode)
 }
@@ -1085,13 +1086,13 @@ func TestResetCounterEndpointReturns404(t *testing.T) {
 func TestListProjectsAndShow(t *testing.T) {
 	h := newServerWithGitWorkspace(t, "https://github.com/wesm/x.git")
 	ts := h.ts.(*httptest.Server)
-	_, _ = postJSON(t, ts, "/api/v1/projects", map[string]any{"actor": "user-a", "start_path": h.dir})
+	_, _ = daemontest.PostJSON(t, ts, "/api/v1/projects", map[string]any{"actor": "user-a", "start_path": h.dir})
 
-	listBody := getBody(t, ts, "/api/v1/projects")
+	listBody := daemontest.GetBody(t, ts, "/api/v1/projects")
 	assert.Contains(t, listBody, `"name":"x"`)
 
 	pid := resolveProjectID(t, ts, h.dir)
-	showBody := getBody(t, ts, "/api/v1/projects/"+strconv.FormatInt(pid, 10))
+	showBody := daemontest.GetBody(t, ts, "/api/v1/projects/"+strconv.FormatInt(pid, 10))
 	assert.Contains(t, showBody, `"aliases":`)
 }
 
@@ -1103,7 +1104,7 @@ func TestShowProject_EmptyAliasesAreAnArray(t *testing.T) {
 	ts := httptest.NewServer(srv.Handler())
 	t.Cleanup(ts.Close)
 
-	body := getBody(t, ts, "/api/v1/projects/"+strconv.FormatInt(project.ID, 10))
+	body := daemontest.GetBody(t, ts, "/api/v1/projects/"+strconv.FormatInt(project.ID, 10))
 	var parsed map[string]jsontext.Value
 	require.NoError(t, json.Unmarshal([]byte(body), &parsed))
 	assert.JSONEq(t, `[]`, string(parsed["aliases"]))
@@ -1121,7 +1122,7 @@ func TestListProjects_DefaultShape(t *testing.T) {
 	ts := httptest.NewServer(srv.Handler())
 	t.Cleanup(ts.Close)
 
-	body := getBody(t, ts, "/api/v1/projects")
+	body := daemontest.GetBody(t, ts, "/api/v1/projects")
 	var parsed struct {
 		Projects []map[string]any `json:"projects"`
 	}
@@ -1165,7 +1166,7 @@ func TestListAndShowProject_SurfaceMetadata(t *testing.T) {
 	ts := httptest.NewServer(srv.Handler())
 	t.Cleanup(ts.Close)
 
-	listBody := getBody(t, ts, "/api/v1/projects")
+	listBody := daemontest.GetBody(t, ts, "/api/v1/projects")
 	var listParsed struct {
 		Projects []struct {
 			Name     string         `json:"name"`
@@ -1180,7 +1181,7 @@ func TestListAndShowProject_SurfaceMetadata(t *testing.T) {
 	assert.Contains(t, string(listParsed.Projects[0].Metadata), `"area":"Personal"`,
 		"projects list must carry project metadata so consumers can filter without follow-up fetches")
 
-	showBody := getBody(t, ts, "/api/v1/projects/"+strconv.FormatInt(p.ID, 10))
+	showBody := daemontest.GetBody(t, ts, "/api/v1/projects/"+strconv.FormatInt(p.ID, 10))
 	var showParsed struct {
 		Project struct {
 			Metadata jsontext.Value `json:"metadata"`
@@ -1196,7 +1197,7 @@ func TestListAndShowProject_SurfaceMetadata(t *testing.T) {
 func TestRenameProject_UpdatesName(t *testing.T) {
 	h := newServerWithGitWorkspace(t, "https://github.com/wesm/kata.git")
 	ts := h.ts.(*httptest.Server)
-	_, _ = postJSON(t, ts, "/api/v1/projects", map[string]any{"actor": "user-a", "start_path": h.dir})
+	_, _ = daemontest.PostJSON(t, ts, "/api/v1/projects", map[string]any{"actor": "user-a", "start_path": h.dir})
 
 	pid := resolveProjectID(t, ts, h.dir)
 	pidStr := strconv.FormatInt(pid, 10)
@@ -1208,14 +1209,14 @@ func TestRenameProject_UpdatesName(t *testing.T) {
 	assert.Contains(t, string(bs), `"name":"Kata Tracker"`)
 	assert.Contains(t, string(bs), `"aliases":`)
 
-	showBody := getBody(t, ts, "/api/v1/projects/"+pidStr)
+	showBody := daemontest.GetBody(t, ts, "/api/v1/projects/"+pidStr)
 	assert.Contains(t, showBody, `"name":"Kata Tracker"`)
 }
 
 func TestRenameProject_RejectsBlankName(t *testing.T) {
 	h := newServerWithGitWorkspace(t, "https://github.com/wesm/kata.git")
 	ts := h.ts.(*httptest.Server)
-	_, _ = postJSON(t, ts, "/api/v1/projects", map[string]any{"actor": "user-a", "start_path": h.dir})
+	_, _ = daemontest.PostJSON(t, ts, "/api/v1/projects", map[string]any{"actor": "user-a", "start_path": h.dir})
 
 	pid := resolveProjectID(t, ts, h.dir)
 
@@ -1231,7 +1232,7 @@ func TestRenameProject_MissingIs404(t *testing.T) {
 	resp, bs := patchJSON(t, ts, "/api/v1/projects/9999", map[string]any{
 		"name": "Missing", "actor": "user-a",
 	})
-	assertAPIError(t, resp.StatusCode, bs, 404, "not_found")
+	daemontest.AssertAPIError(t, resp.StatusCode, bs, 404, "not_found")
 }
 
 func TestMergeProject_SourceMovesIntoSurvivingTarget(t *testing.T) {
@@ -1251,7 +1252,7 @@ func TestMergeProject_SourceMovesIntoSurvivingTarget(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	resp, bs := postJSON(t, h.ts.(*httptest.Server),
+	resp, bs := daemontest.PostJSON(t, h.ts.(*httptest.Server),
 		"/api/v1/projects/"+strconv.FormatInt(beta.ID, 10)+"/merge",
 		map[string]any{"source_project_id": alpha.ID, "actor": "user-a"})
 	require.Equal(t, 200, resp.StatusCode, string(bs))
@@ -1274,15 +1275,15 @@ func TestMergeProject_SystemProjectReturns404(t *testing.T) {
 	target, err := h.db.CreateProject(ctx, "target")
 	require.NoError(t, err)
 
-	resp, bs := postJSON(t, ts, "/api/v1/projects/"+strconv.FormatInt(target.ID, 10)+"/merge", map[string]any{
+	resp, bs := daemontest.PostJSON(t, ts, "/api/v1/projects/"+strconv.FormatInt(target.ID, 10)+"/merge", map[string]any{
 		"source_project_id": sys.ID, "actor": "user-a",
 	})
-	assertAPIError(t, resp.StatusCode, bs, 404, "project_not_found")
+	daemontest.AssertAPIError(t, resp.StatusCode, bs, 404, "project_not_found")
 
-	resp, bs = postJSON(t, ts, "/api/v1/projects/"+strconv.FormatInt(sys.ID, 10)+"/merge", map[string]any{
+	resp, bs = daemontest.PostJSON(t, ts, "/api/v1/projects/"+strconv.FormatInt(sys.ID, 10)+"/merge", map[string]any{
 		"source_project_id": target.ID, "actor": "user-a",
 	})
-	assertAPIError(t, resp.StatusCode, bs, 404, "not_found")
+	daemontest.AssertAPIError(t, resp.StatusCode, bs, 404, "not_found")
 }
 
 // TestRemoveProject_ArchivesAndDropsAliases pins #24's wire shape: DELETE
@@ -1315,7 +1316,7 @@ func TestRemoveProject_ArchivesAndDropsAliases(t *testing.T) {
 	require.NotNil(t, body.Project.DeletedAt)
 	assert.Equal(t, "project.removed", body.Event.Type)
 
-	listBody := getBody(t, ts, "/api/v1/projects")
+	listBody := daemontest.GetBody(t, ts, "/api/v1/projects")
 	assert.NotContains(t, listBody, "github.com/wesm/proj-rm",
 		"archived project must not surface in /projects list")
 }
@@ -1336,7 +1337,7 @@ func TestRemoveProject_RefusesWithOpenIssues(t *testing.T) {
 
 	resp, bs := doReq(t, ts, http.MethodDelete,
 		"/api/v1/projects/"+strconv.FormatInt(p.ID, 10)+"?actor=tester", nil, nil)
-	assertAPIError(t, resp.StatusCode, bs, http.StatusConflict, "project_has_open_issues")
+	daemontest.AssertAPIError(t, resp.StatusCode, bs, http.StatusConflict, "project_has_open_issues")
 }
 
 // TestRemoveProject_ForceOverridesOpenIssues pins ?force=true: with the
@@ -1411,7 +1412,7 @@ func TestDetachProjectAlias_LastRefuses(t *testing.T) {
 	resp, bs := doReq(t, ts, http.MethodDelete,
 		"/api/v1/projects/"+strconv.FormatInt(p.ID, 10)+
 			"/aliases/"+strconv.FormatInt(a.ID, 10)+"?actor=tester", nil, nil)
-	assertAPIError(t, resp.StatusCode, bs, http.StatusConflict, "alias_is_last")
+	daemontest.AssertAPIError(t, resp.StatusCode, bs, http.StatusConflict, "alias_is_last")
 }
 
 // TestDetachProjectAlias_RejectsCrossProject pins that an alias_id from
@@ -1434,7 +1435,7 @@ func TestDetachProjectAlias_RejectsCrossProject(t *testing.T) {
 	resp, bs := doReq(t, ts, http.MethodDelete,
 		"/api/v1/projects/"+strconv.FormatInt(p1.ID, 10)+
 			"/aliases/"+strconv.FormatInt(a2.ID, 10)+"?actor=tester", nil, nil)
-	assertAPIError(t, resp.StatusCode, bs, http.StatusNotFound, "alias_not_found")
+	daemontest.AssertAPIError(t, resp.StatusCode, bs, http.StatusNotFound, "alias_not_found")
 }
 
 // TestRemoveProject_ArchivedNameRefusesReinit pins the user's clarifier
@@ -1445,7 +1446,7 @@ func TestRemoveProject_ArchivedNameRefusesReinit(t *testing.T) {
 	store := h.DB()
 	ctx := t.Context()
 	// Init the project.
-	resp, bs := postJSON(t, h.ts.(*httptest.Server), "/api/v1/projects", map[string]any{"actor": "user-a", "start_path": h.dir})
+	resp, bs := daemontest.PostJSON(t, h.ts.(*httptest.Server), "/api/v1/projects", map[string]any{"actor": "user-a", "start_path": h.dir})
 	require.Equal(t, http.StatusOK, resp.StatusCode, string(bs))
 	var initBody struct {
 		Project struct {
@@ -1461,7 +1462,7 @@ func TestRemoveProject_ArchivedNameRefusesReinit(t *testing.T) {
 	require.NoError(t, err)
 
 	// Re-init from the same workspace must refuse.
-	resp2, bs2 := postJSON(t, h.ts.(*httptest.Server), "/api/v1/projects", map[string]any{"actor": "user-a", "start_path": h.dir})
+	resp2, bs2 := daemontest.PostJSON(t, h.ts.(*httptest.Server), "/api/v1/projects", map[string]any{"actor": "user-a", "start_path": h.dir})
 	assert.Equal(t, http.StatusConflict, resp2.StatusCode, string(bs2))
 	assert.Contains(t, string(bs2), "project_archived")
 }
@@ -1483,7 +1484,7 @@ func TestListProjects_WithStatsIncludesAggregates(t *testing.T) {
 	ts := httptest.NewServer(srv.Handler())
 	t.Cleanup(ts.Close)
 
-	body := getBody(t, ts, "/api/v1/projects?include=stats")
+	body := daemontest.GetBody(t, ts, "/api/v1/projects?include=stats")
 	var parsed struct {
 		Projects []struct {
 			ID    int64 `json:"id"`
@@ -1512,7 +1513,7 @@ func TestListProjects_WithStatsHandlesEmptyProjects(t *testing.T) {
 	ts := httptest.NewServer(srv.Handler())
 	t.Cleanup(ts.Close)
 
-	body := getBody(t, ts, "/api/v1/projects?include=stats")
+	body := daemontest.GetBody(t, ts, "/api/v1/projects?include=stats")
 	var parsed struct {
 		Projects []struct {
 			// Pointer so a missing/null "stats" key would decode as nil
@@ -1545,7 +1546,7 @@ func TestListProjects_DefaultShapeUnchangedAfterStats(t *testing.T) {
 	ts := httptest.NewServer(srv.Handler())
 	t.Cleanup(ts.Close)
 
-	body := getBody(t, ts, "/api/v1/projects")
+	body := daemontest.GetBody(t, ts, "/api/v1/projects")
 	var parsed struct {
 		Projects []map[string]any `json:"projects"`
 	}
@@ -1572,7 +1573,7 @@ func TestListProjects_WithAliasesReturnsAliasesAndEmptyArray(t *testing.T) {
 	ts := httptest.NewServer(srv.Handler())
 	t.Cleanup(ts.Close)
 
-	body := getBody(t, ts, "/api/v1/projects?include=aliases")
+	body := daemontest.GetBody(t, ts, "/api/v1/projects?include=aliases")
 	var parsed struct {
 		Projects []struct {
 			ID      int64             `json:"id"`
@@ -1603,7 +1604,7 @@ func TestListProjects_WithStatsAndAliasesReturnsBoth(t *testing.T) {
 	ts := httptest.NewServer(srv.Handler())
 	t.Cleanup(ts.Close)
 
-	body := getBody(t, ts, "/api/v1/projects?include=stats,aliases")
+	body := daemontest.GetBody(t, ts, "/api/v1/projects?include=stats,aliases")
 	var parsed struct {
 		Projects []struct {
 			ID    int64 `json:"id"`
@@ -1639,7 +1640,7 @@ func TestListProjects_WithArchivedAndAliasesOmitsArchivedAliases(t *testing.T) {
 	ts := httptest.NewServer(srv.Handler())
 	t.Cleanup(ts.Close)
 
-	body := getBody(t, ts, "/api/v1/projects?include=archived,aliases")
+	body := daemontest.GetBody(t, ts, "/api/v1/projects?include=archived,aliases")
 	var parsed struct {
 		Projects []map[string]any `json:"projects"`
 	}
@@ -1651,7 +1652,7 @@ func TestListProjects_WithArchivedAndAliasesOmitsArchivedAliases(t *testing.T) {
 
 func TestListProjects_WithAliasesRespectsScopes(t *testing.T) {
 	env := testenv.New(t)
-	f := newProjectAccessFixture(t, env.DB)
+	f := daemontest.NewProjectAccessFixture(t, env.DB)
 	newScopedTokens(t, env, f.Public, f.Visible)
 	_, err := env.DB.AttachAlias(t.Context(), f.Public.ID, "github.com/example/public", "git")
 	require.NoError(t, err)
@@ -1690,11 +1691,11 @@ func TestMergeProject_ImportMappingCollisionReturns409(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	resp, bs := postJSON(t, ts, "/api/v1/projects/"+strconv.FormatInt(target.ID, 10)+"/merge", map[string]any{
+	resp, bs := daemontest.PostJSON(t, ts, "/api/v1/projects/"+strconv.FormatInt(target.ID, 10)+"/merge", map[string]any{
 		"source_project_id": source.ID, "actor": "user-a",
 	})
 
-	assertAPIError(t, resp.StatusCode, bs, 409, "project_merge_import_mapping_collision")
+	daemontest.AssertAPIError(t, resp.StatusCode, bs, 409, "project_merge_import_mapping_collision")
 }
 
 func TestMergeProject_IssueSyncBindingReturns409(t *testing.T) {
@@ -1715,11 +1716,11 @@ func TestMergeProject_IssueSyncBindingReturns409(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	resp, bs := postJSON(t, ts, "/api/v1/projects/"+strconv.FormatInt(target.ID, 10)+"/merge", map[string]any{
+	resp, bs := daemontest.PostJSON(t, ts, "/api/v1/projects/"+strconv.FormatInt(target.ID, 10)+"/merge", map[string]any{
 		"source_project_id": source.ID, "actor": "user-a",
 	})
 
-	assertAPIError(t, resp.StatusCode, bs, 409, "project_merge_issue_sync_binding")
+	daemontest.AssertAPIError(t, resp.StatusCode, bs, 409, "project_merge_issue_sync_binding")
 }
 
 func TestMergeProject_RestrictedSourceIntoOpenTargetReturns409(t *testing.T) {
@@ -1736,11 +1737,11 @@ func TestMergeProject_RestrictedSourceIntoOpenTargetReturns409(t *testing.T) {
 	}, "admin")
 	require.NoError(t, err)
 
-	resp, bs := postJSON(t, ts, "/api/v1/projects/"+strconv.FormatInt(target.ID, 10)+"/merge", map[string]any{
+	resp, bs := daemontest.PostJSON(t, ts, "/api/v1/projects/"+strconv.FormatInt(target.ID, 10)+"/merge", map[string]any{
 		"source_project_id": source.ID, "actor": "user-a",
 	})
 
-	assertAPIError(t, resp.StatusCode, bs, 409, "project_merge_access_policy")
+	daemontest.AssertAPIError(t, resp.StatusCode, bs, 409, "project_merge_access_policy")
 }
 
 // Identical visibility with incompatible cron grants must tell the caller which
@@ -1777,11 +1778,11 @@ func TestMergeProject_CronGrantConflictNamesTheGrant(t *testing.T) {
 			_, _, err = h.db.SetCronAccessPolicy(ctx, policy, "admin")
 			require.NoError(t, err)
 
-			resp, bs := postJSON(t, ts, "/api/v1/projects/"+strconv.FormatInt(target.ID, 10)+"/merge", map[string]any{
+			resp, bs := daemontest.PostJSON(t, ts, "/api/v1/projects/"+strconv.FormatInt(target.ID, 10)+"/merge", map[string]any{
 				"source_project_id": source.ID, "actor": "user-a",
 			})
 
-			envelope := assertAPIError(t, resp.StatusCode, bs, 409, "project_merge_access_policy")
+			envelope := daemontest.AssertAPIError(t, resp.StatusCode, bs, 409, "project_merge_access_policy")
 			require.Contains(t, envelope.Error.Message, tc.message)
 			require.Contains(t, envelope.Error.Hint, tc.hint)
 			require.NotContains(t, envelope.Error.Hint, "teams-only access policy")
@@ -1810,7 +1811,7 @@ func TestMergeProject_OwnerIsNotCronConstrained(t *testing.T) {
 	_, _, err = h.db.SetCronAccessPolicy(ctx, policy, "admin")
 	require.NoError(t, err)
 
-	resp, bs := postJSON(t, ts, "/api/v1/projects/"+strconv.FormatInt(target.ID, 10)+"/merge", map[string]any{
+	resp, bs := daemontest.PostJSON(t, ts, "/api/v1/projects/"+strconv.FormatInt(target.ID, 10)+"/merge", map[string]any{
 		"source_project_id": source.ID, "actor": "user-a",
 	})
 
@@ -1839,7 +1840,7 @@ func TestInit_MergedKataTomlNameResolvesToSurvivingProject(t *testing.T) {
 	require.NoError(t, err)
 	testfix.WriteKataToml(t, h.dir, "alpha")
 
-	resp, bs := postJSON(t, h.ts.(*httptest.Server), "/api/v1/projects", map[string]any{
+	resp, bs := daemontest.PostJSON(t, h.ts.(*httptest.Server), "/api/v1/projects", map[string]any{
 		"actor":      "user-a",
 		"start_path": h.dir,
 	})
@@ -1861,7 +1862,7 @@ func gitWorkspace(t *testing.T, originURL string) string {
 func initForProject(t *testing.T, ts *httptest.Server, request map[string]any) (int64, string) {
 	t.Helper()
 	request["actor"] = "user-a"
-	resp, bs := postJSON(t, ts, "/api/v1/projects", request)
+	resp, bs := daemontest.PostJSON(t, ts, "/api/v1/projects", request)
 	require.Equal(t, 200, resp.StatusCode, string(bs))
 	var body struct {
 		Project struct {
@@ -1923,9 +1924,9 @@ func TestInit_SameRepoNameOnAnotherRemoteGetsItsOwnProject(t *testing.T) {
 	assert.NotEqual(t, localID, remoteID)
 
 	// The "run kata init" hint names the project init would use.
-	resp, bs := postJSON(t, ts, "/api/v1/projects/resolve",
+	resp, bs := daemontest.PostJSON(t, ts, "/api/v1/projects/resolve",
 		map[string]any{"start_path": gitWorkspace(t, "https://github.com/other-co/api.git")})
-	envelope := assertAPIError(t, resp.StatusCode, bs, http.StatusNotFound, "project_not_initialized")
+	envelope := daemontest.AssertAPIError(t, resp.StatusCode, bs, http.StatusNotFound, "project_not_initialized")
 	assert.Contains(t, envelope.Error.Hint, `"other-co-api"`)
 
 	// A longer remote path keeps its owner in the second project's name.
@@ -1988,8 +1989,8 @@ func TestResolve_UnregisteredAliasDataNamesInitProject(t *testing.T) {
 	ts, _ := startDefaultTestServer(t)
 	resolveData := func(alias map[string]any) map[string]any {
 		t.Helper()
-		resp, bs := postJSON(t, ts, "/api/v1/projects/resolve", map[string]any{"alias": alias})
-		envelope := assertAPIError(t, resp.StatusCode, bs, http.StatusNotFound, "project_not_initialized")
+		resp, bs := daemontest.PostJSON(t, ts, "/api/v1/projects/resolve", map[string]any{"alias": alias})
+		envelope := daemontest.AssertAPIError(t, resp.StatusCode, bs, http.StatusNotFound, "project_not_initialized")
 		return envelope.Error.Data
 	}
 	workAPI := map[string]any{"identity": "github.com/work-co/api", "kind": "git"}
@@ -2006,12 +2007,12 @@ func TestResolve_UnregisteredAliasDataNamesInitProject(t *testing.T) {
 
 func TestInit_RestrictedCallerSkipsHiddenProjectName(t *testing.T) {
 	env := testenv.New(t)
-	f := newProjectAccessFixture(t, env.DB)
+	f := daemontest.NewProjectAccessFixture(t, env.DB)
 	alias := map[string]any{"identity": "github.com/work-co/restricted-project", "kind": "git"}
 
 	status, _, body := f.Request(t, http.MethodPost, "/api/v1/projects/resolve", "nonmember",
 		map[string]any{"alias": alias}, nil)
-	envelope := assertAPIError(t, status, body, http.StatusNotFound, "project_not_initialized")
+	envelope := daemontest.AssertAPIError(t, status, body, http.StatusNotFound, "project_not_initialized")
 	assert.Contains(t, envelope.Error.Hint, `"work-co-restricted-project"`)
 
 	status, _, body = f.Request(t, http.MethodPost, "/api/v1/projects", "nonmember",

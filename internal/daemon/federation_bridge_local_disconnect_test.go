@@ -9,7 +9,9 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+
 	"go.kenn.io/kata/internal/config"
+	"go.kenn.io/kata/internal/daemon/daemontest"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/federation"
 )
@@ -65,7 +67,7 @@ func TestFederationBridgeLocalOnlyDisconnectWithoutHub(t *testing.T) {
 	t.Setenv("KATA_HOME", t.TempDir())
 	hub := newBridgeHubFixture(t)
 	proxy, down := switchableHubProxy(t, hub)
-	store := openReplicaServiceStore(t)
+	store := daemontest.OpenReplicaServiceStore(t)
 	local := newBridgeLocalDaemon(t, store, hub.catalog(proxy.URL))
 	code, _, raw := local.Request(t, http.MethodPost, "/api/v1/federation/bridges", "", bridgeConnectBody(hub.root.Private.Name, false), bridgeOwnerHeaders)
 	require.Equal(t, http.StatusOK, code, string(raw))
@@ -83,7 +85,7 @@ func TestFederationBridgeLocalOnlyDisconnectWithoutHub(t *testing.T) {
 	path := "/api/v1/federation/bridges/shared-replica/disconnect"
 	code, _, raw = local.Request(t, http.MethodPost, path, "", map[string]any{}, bridgeOwnerHeaders)
 	require.Equal(t, http.StatusConflict, code, string(raw))
-	require.Equal(t, "federation_lifecycle_blocked", bridgeErrorCode(t, raw))
+	require.Equal(t, "federation_lifecycle_blocked", daemontest.BridgeErrorCode(t, raw))
 	undelivered := 0
 	for record, err := range store.ExportRelayState(t.Context()) {
 		require.NoError(t, err)
@@ -163,7 +165,7 @@ func TestFederationBridgeLocalOnlyDisconnectWithoutCredential(t *testing.T) {
 	t.Setenv("KATA_HOME", t.TempDir())
 	hub := newBridgeHubFixture(t)
 	proxy, down := switchableHubProxy(t, hub)
-	store := openReplicaServiceStore(t)
+	store := daemontest.OpenReplicaServiceStore(t)
 	local := newBridgeLocalDaemon(t, store, hub.catalog(proxy.URL))
 	code, _, raw := local.Request(t, http.MethodPost, "/api/v1/federation/bridges", "", bridgeConnectBody(hub.root.Private.Name, false), bridgeOwnerHeaders)
 	require.Equal(t, http.StatusOK, code, string(raw))
@@ -180,7 +182,7 @@ func TestFederationBridgeLocalOnlyDisconnectWithoutCredential(t *testing.T) {
 	path := "/api/v1/federation/bridges/shared-replica/disconnect"
 	code, _, raw = local.Request(t, http.MethodPost, path, "", map[string]any{}, bridgeOwnerHeaders)
 	require.Equal(t, http.StatusConflict, code, string(raw))
-	require.Equal(t, "federation_credential_conflict", bridgeErrorCode(t, raw), "an ordinary disconnect still needs the hub credential")
+	require.Equal(t, "federation_credential_conflict", daemontest.BridgeErrorCode(t, raw), "an ordinary disconnect still needs the hub credential")
 
 	code, _, raw = local.Request(t, http.MethodPost, path, "", map[string]any{"preflight": true, "local_only": true}, bridgeOwnerHeaders)
 	require.Equal(t, http.StatusOK, code, string(raw))
@@ -234,7 +236,7 @@ func TestFederationBridgeLocalOnlyDisconnectWithoutCredential(t *testing.T) {
 // still detach that bridge locally from the binding alone.
 func TestFederationBridgeLocalOnlyDisconnectPendingEnrollmentWithoutCredential(t *testing.T) {
 	t.Setenv("KATA_HOME", t.TempDir())
-	store := openReplicaServiceStore(t)
+	store := daemontest.OpenReplicaServiceStore(t)
 	project, err := store.CreateProject(t.Context(), "shared-replica")
 	require.NoError(t, err)
 	issue, _, err := store.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: project.ID, Title: "Written before the hub vanished", Author: "local-member"})
@@ -287,7 +289,7 @@ func TestFederationBridgeLocalOnlyDisconnectPendingEnrollmentWithoutCredential(t
 func TestFederationBridgeLocalOnlyDisconnectRefusesDownstream(t *testing.T) {
 	t.Setenv("KATA_HOME", t.TempDir())
 	hub := newBridgeHubFixture(t)
-	store := openReplicaServiceStore(t)
+	store := daemontest.OpenReplicaServiceStore(t)
 	local := newBridgeLocalDaemon(t, store, hub.catalog(hub.root.Server.URL))
 	body := bridgeConnectBody(hub.root.Private.Name, false)
 	body["serve_downstream"] = true
@@ -308,7 +310,7 @@ func TestFederationBridgeLocalOnlyDisconnectRefusesDownstream(t *testing.T) {
 	for _, preflight := range []bool{true, false} {
 		code, _, raw = local.Request(t, http.MethodPost, "/api/v1/federation/bridges/shared-replica/disconnect", "", map[string]any{"preflight": preflight, "local_only": true}, bridgeOwnerHeaders)
 		require.Equal(t, http.StatusConflict, code, "preflight=%v: %s", preflight, raw)
-		require.Equal(t, "federation_downstream_enrollments", bridgeErrorCode(t, raw))
+		require.Equal(t, "federation_downstream_enrollments", daemontest.BridgeErrorCode(t, raw))
 	}
 	after, found, err := config.DefaultFederationCredentialStore().FederationCredential(t.Context(), hub.root.Private.UID)
 	require.NoError(t, err)
@@ -326,7 +328,7 @@ func TestFederationBridgeReconnectAfterLocalOnlyDeliversRetainedWork(t *testing.
 	t.Setenv("KATA_HOME", t.TempDir())
 	hub := newBridgeHubFixture(t)
 	proxy, down := switchableHubProxy(t, hub)
-	store := openReplicaServiceStore(t)
+	store := daemontest.OpenReplicaServiceStore(t)
 	local := newBridgeLocalDaemon(t, store, hub.catalog(proxy.URL))
 	code, _, raw := local.Request(t, http.MethodPost, "/api/v1/federation/bridges", "", bridgeConnectBody(hub.root.Private.Name, false), bridgeOwnerHeaders)
 	require.Equal(t, http.StatusOK, code, string(raw))

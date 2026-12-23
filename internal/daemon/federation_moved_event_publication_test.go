@@ -13,6 +13,7 @@ import (
 	"go.kenn.io/kata/internal/api"
 	clientpkg "go.kenn.io/kata/internal/client"
 	"go.kenn.io/kata/internal/config"
+	"go.kenn.io/kata/internal/daemon/daemontest"
 	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/federation"
@@ -37,7 +38,7 @@ func TestFederatedDelayedSourceEventNotifiesCurrentProject(t *testing.T) {
 				var pull, syncCurrent func()
 				if mode == "pull" {
 					env = testenv.New(t, testenv.WithAuthToken("owner-token"))
-					credentials := newReplicaCredentialStore()
+					credentials := daemontest.NewReplicaCredentialStore()
 					grant, err := hub.DB.CreateFederationEnrollment(ctx, db.CreateFederationEnrollmentParams{SpokeInstanceUID: env.DB.InstanceUID(), Capabilities: "push,pull", Actor: "tester"})
 					require.NoError(t, err)
 					locals := make([]db.Project, len(projects))
@@ -73,9 +74,9 @@ func TestFederatedDelayedSourceEventNotifiesCurrentProject(t *testing.T) {
 				event := db.RemoteEvent{EventUID: eventUID, OriginInstanceUID: move.OriginInstanceUID, ProjectUID: projects[0].UID, ProjectName: projects[0].Name, IssueUID: move.IssueUID, Type: "issue.updated", Actor: "tester", Payload: jsontext.Value(`{"title":"delayed source title"}`), HLCPhysicalMS: at.UnixMilli(), CreatedAt: at}
 				event.ContentHash, err = db.RemoteEventContentHash(event)
 				require.NoError(t, err)
-				headers := bearer(token)
+				headers := daemontest.Bearer(token)
 				headers[db.EventFeaturesHeader] = db.SupportedEventFeatures
-				response, raw := envDoRaw(t, hub, http.MethodPost, projectPath(projects[0].ID)+"/federation/events:ingest", federationIngestBody(federationIngestEnvelope(t, 2, event)), headers)
+				response, raw := daemontest.EnvDoRaw(t, hub, http.MethodPost, daemontest.ProjectPath(projects[0].ID)+"/federation/events:ingest", federationIngestBody(federationIngestEnvelope(t, 2, event)), headers)
 				require.Equal(t, http.StatusOK, response.StatusCode, string(raw))
 				if pull != nil {
 					pull()
@@ -101,7 +102,7 @@ func TestFederatedDelayedSourceEventNotifiesCurrentProject(t *testing.T) {
 					event.CreatedAt = event.CreatedAt.Add(time.Millisecond)
 					event.ContentHash, err = db.RemoteEventContentHash(event)
 					require.NoError(t, err)
-					response, raw = envDoRaw(t, hub, http.MethodPost, projectPath(projects[0].ID)+"/federation/events:ingest", federationIngestBody(federationIngestEnvelope(t, 3, event)), headers)
+					response, raw = daemontest.EnvDoRaw(t, hub, http.MethodPost, daemontest.ProjectPath(projects[0].ID)+"/federation/events:ingest", federationIngestBody(federationIngestEnvelope(t, 3, event)), headers)
 					require.Equal(t, http.StatusOK, response.StatusCode, string(raw))
 					pull()
 				}
@@ -110,15 +111,15 @@ func TestFederatedDelayedSourceEventNotifiesCurrentProject(t *testing.T) {
 				require.Equal(t, currentProject.ID, got.ProjectID)
 				require.Equal(t, wantTitle, got.Title)
 				if kind == "live" {
-					message := receiveMsg(t, sub.Ch, time.Second, "delayed source reset")
+					message := daemontest.ReceiveMsg(t, sub.Ch, time.Second, "delayed source reset")
 					require.Equal(t, httpd.StreamKindReset, message.Kind)
 					require.Greater(t, message.ResetID, before)
 					require.Nil(t, message.Event)
 					return
 				}
-				readHeaders := bearer("owner-token")
-				readHeaders[requestProjectScopeHeader] = requestScopeValue(t, currentProject.UID)
-				response, raw = envDoRaw(t, env, http.MethodGet, fmt.Sprintf("/api/v1/projects/%d/events?after_id=%d", currentProject.ID, before), nil, readHeaders)
+				readHeaders := daemontest.Bearer("owner-token")
+				readHeaders[daemontest.RequestProjectScopeHeader] = daemontest.RequestScopeValue(t, currentProject.UID)
+				response, raw = daemontest.EnvDoRaw(t, env, http.MethodGet, fmt.Sprintf("/api/v1/projects/%d/events?after_id=%d", currentProject.ID, before), nil, readHeaders)
 				require.Equal(t, http.StatusOK, response.StatusCode, string(raw))
 				var body api.PollEventsBody
 				require.NoError(t, json.Unmarshal(raw, &body))

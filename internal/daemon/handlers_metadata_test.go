@@ -15,6 +15,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/kata/internal/daemon/daemontest"
 	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/testenv"
@@ -49,7 +50,7 @@ func TestGetIssueMetadataReturnsLocalFieldsWithoutClaimRefresh(t *testing.T) {
 	writeShowClaimSpokeBinding(t, env, project, hub.URL, "claim-token", "claim")
 
 	path := fmt.Sprintf("/api/v1/projects/%d/issues/%s/metadata", project.ID, issue.ShortID)
-	resp, raw := envDoRaw(t, env, http.MethodGet, path, nil, nil)
+	resp, raw := daemontest.EnvDoRaw(t, env, http.MethodGet, path, nil, nil)
 	require.Equalf(t, http.StatusOK, resp.StatusCode, "body: %s", raw)
 	assert.Equal(t, int64(0), claimStatusCalls.Load())
 
@@ -67,10 +68,10 @@ func TestGetIssueMetadataReturnsLocalFieldsWithoutClaimRefresh(t *testing.T) {
 
 func TestGetIssueMetadataPreservesEmptyObject(t *testing.T) {
 	env := testenv.New(t)
-	project, issue := seedProjectAndIssue(t, env)
+	project, issue := daemontest.SeedProjectAndIssue(t, env)
 	path := fmt.Sprintf("/api/v1/projects/%d/issues/%s/metadata", project.ID, issue.ShortID)
 
-	resp, raw := envDoRaw(t, env, http.MethodGet, path, nil, nil)
+	resp, raw := daemontest.EnvDoRaw(t, env, http.MethodGet, path, nil, nil)
 	require.Equalf(t, http.StatusOK, resp.StatusCode, "body: %s", raw)
 	var body getIssueMetadataBody
 	require.NoError(t, json.Unmarshal(raw, &body))
@@ -82,17 +83,17 @@ func TestGetIssueMetadataPreservesEmptyObject(t *testing.T) {
 func TestGetIssueMetadataRejectsInvisibleReferences(t *testing.T) {
 	t.Run("deleted issue", func(t *testing.T) {
 		env := testenv.New(t)
-		project, issue := seedProjectAndIssue(t, env)
+		project, issue := daemontest.SeedProjectAndIssue(t, env)
 		_, _, _, err := env.DB.SoftDeleteIssue(t.Context(), issue.ID, "tester", "")
 		require.NoError(t, err)
 		path := fmt.Sprintf("/api/v1/projects/%d/issues/%s/metadata", project.ID, issue.ShortID)
-		resp, raw := envDoRaw(t, env, http.MethodGet, path, nil, nil)
-		assertAPIError(t, resp.StatusCode, raw, http.StatusNotFound, "issue_not_found")
+		resp, raw := daemontest.EnvDoRaw(t, env, http.MethodGet, path, nil, nil)
+		daemontest.AssertAPIError(t, resp.StatusCode, raw, http.StatusNotFound, "issue_not_found")
 	})
 
 	t.Run("cross project uid", func(t *testing.T) {
 		env := testenv.New(t)
-		project, _ := seedProjectAndIssue(t, env)
+		project, _ := daemontest.SeedProjectAndIssue(t, env)
 		otherProject, err := env.DB.CreateProject(t.Context(), "other-project")
 		require.NoError(t, err)
 		otherIssue, _, err := env.DB.CreateIssue(t.Context(), db.CreateIssueParams{
@@ -100,20 +101,20 @@ func TestGetIssueMetadataRejectsInvisibleReferences(t *testing.T) {
 		})
 		require.NoError(t, err)
 		path := fmt.Sprintf("/api/v1/projects/%d/issues/%s/metadata", project.ID, otherIssue.UID)
-		resp, raw := envDoRaw(t, env, http.MethodGet, path, nil, nil)
-		assertAPIError(t, resp.StatusCode, raw, http.StatusNotFound, "issue_not_found")
+		resp, raw := daemontest.EnvDoRaw(t, env, http.MethodGet, path, nil, nil)
+		daemontest.AssertAPIError(t, resp.StatusCode, raw, http.StatusNotFound, "issue_not_found")
 	})
 
 	t.Run("archived project", func(t *testing.T) {
 		env := testenv.New(t)
-		project, issue := seedProjectAndIssue(t, env)
+		project, issue := daemontest.SeedProjectAndIssue(t, env)
 		_, _, err := env.DB.RemoveProject(t.Context(), db.RemoveProjectParams{
 			ProjectID: project.ID, Actor: "tester", Force: true,
 		})
 		require.NoError(t, err)
 		path := fmt.Sprintf("/api/v1/projects/%d/issues/%s/metadata", project.ID, issue.ShortID)
-		resp, raw := envDoRaw(t, env, http.MethodGet, path, nil, nil)
-		assertAPIError(t, resp.StatusCode, raw, http.StatusNotFound, "project_not_found")
+		resp, raw := daemontest.EnvDoRaw(t, env, http.MethodGet, path, nil, nil)
+		daemontest.AssertAPIError(t, resp.StatusCode, raw, http.StatusNotFound, "project_not_found")
 	})
 }
 
@@ -134,7 +135,7 @@ func metadataSubjects() []metadataSubject {
 		{
 			"issue", "issue",
 			func(t *testing.T, env *testenv.Env) (string, int64) {
-				p, iss := seedProjectAndIssue(t, env)
+				p, iss := daemontest.SeedProjectAndIssue(t, env)
 				return fmt.Sprintf("%s/api/v1/projects/%d/issues/%s/metadata",
 					env.URL, p.ID, iss.ShortID), iss.Revision
 			},
@@ -142,7 +143,7 @@ func metadataSubjects() []metadataSubject {
 		{
 			"project", "project",
 			func(t *testing.T, env *testenv.Env) (string, int64) {
-				p := seedProject(t, env, "proj")
+				p := daemontest.SeedProject(t, env, "proj")
 				return fmt.Sprintf("%s/api/v1/projects/%d/metadata",
 					env.URL, p.ID), p.Revision
 			},
@@ -297,7 +298,7 @@ func TestPatchMetadata_InvalidValueOnKnownKey_400(t *testing.T) {
 // so consumers can carry their own UI hints without daemon releases.
 func TestPatchIssueMetadata_UnknownKey_Accepted(t *testing.T) {
 	env := testenv.New(t, testenv.WithAuthToken("tok"))
-	p, iss := seedProjectAndIssue(t, env)
+	p, iss := daemontest.SeedProjectAndIssue(t, env)
 
 	url := fmt.Sprintf("%s/api/v1/projects/%d/issues/%s/metadata", env.URL, p.ID, iss.ShortID)
 	ifMatch := fmt.Sprintf(`"rev-%d"`, iss.Revision)
@@ -342,7 +343,7 @@ func TestPatchIssueMetadata_UnknownKey_Accepted(t *testing.T) {
 
 func TestPatchIssueMetadata_GuardFailureReturnsConflictWithoutMutation(t *testing.T) {
 	env := testenv.New(t, testenv.WithAuthToken("tok"))
-	p, iss := seedProjectAndIssue(t, env)
+	p, iss := daemontest.SeedProjectAndIssue(t, env)
 	_, err := env.DB.PatchIssueMetadata(t.Context(), db.PatchIssueMetadataIn{
 		IssueID: iss.ID,
 		Actor:   "tester",
@@ -366,7 +367,7 @@ func TestPatchIssueMetadata_GuardFailureReturnsConflictWithoutMutation(t *testin
 
 func TestPatchIssueMetadata_GuardRejectsInvalidGuards(t *testing.T) {
 	env := testenv.New(t, testenv.WithAuthToken("tok"))
-	p, iss := seedProjectAndIssue(t, env)
+	p, iss := daemontest.SeedProjectAndIssue(t, env)
 	url := fmt.Sprintf("%s/api/v1/projects/%d/issues/%s/metadata", env.URL, p.ID, iss.ShortID)
 
 	for _, tc := range []struct {
@@ -474,7 +475,7 @@ func TestPatchProjectMetadata_UnknownKey_Accepted(t *testing.T) {
 // kata events --tail subscribes to). A no-op patch must NOT broadcast.
 func TestPatchIssueMetadata_Broadcasts(t *testing.T) {
 	env := testenv.New(t, testenv.WithAuthToken("tok"))
-	p, iss := seedProjectAndIssue(t, env)
+	p, iss := daemontest.SeedProjectAndIssue(t, env)
 	sub := env.Broadcaster.Subscribe(httpd.SubFilter{ProjectID: p.ID})
 	defer sub.Unsub()
 
@@ -484,7 +485,7 @@ func TestPatchIssueMetadata_Broadcasts(t *testing.T) {
 		fmt.Sprintf(`"rev-%d"`, iss.Revision))
 	require.Equalf(t, http.StatusOK, resp.StatusCode, "body: %s", readClose(t, resp))
 
-	msg := receiveMsg(t, sub.Ch, time.Second, "issue metadata patch broadcast")
+	msg := daemontest.ReceiveMsg(t, sub.Ch, time.Second, "issue metadata patch broadcast")
 	require.NotNil(t, msg.Event)
 	assert.Equal(t, "issue.metadata_updated", msg.Event.Type)
 	assert.Equal(t, p.ID, msg.ProjectID)
@@ -503,7 +504,7 @@ func TestPatchIssueMetadata_Broadcasts(t *testing.T) {
 // patch must stay silent.
 func TestPatchProjectMetadata_Broadcasts(t *testing.T) {
 	env := testenv.New(t, testenv.WithAuthToken("tok"))
-	p := seedProject(t, env, "bcast")
+	p := daemontest.SeedProject(t, env, "bcast")
 	sub := env.Broadcaster.Subscribe(httpd.SubFilter{ProjectID: p.ID})
 	defer sub.Unsub()
 
@@ -513,7 +514,7 @@ func TestPatchProjectMetadata_Broadcasts(t *testing.T) {
 		fmt.Sprintf(`"rev-%d"`, p.Revision))
 	require.Equalf(t, http.StatusOK, resp.StatusCode, "body: %s", readClose(t, resp))
 
-	msg := receiveMsg(t, sub.Ch, time.Second, "project metadata patch broadcast")
+	msg := daemontest.ReceiveMsg(t, sub.Ch, time.Second, "project metadata patch broadcast")
 	require.NotNil(t, msg.Event)
 	assert.Equal(t, "project.metadata_updated", msg.Event.Type)
 	assert.Equal(t, p.ID, msg.ProjectID)
@@ -528,8 +529,8 @@ func TestPatchProjectMetadata_Broadcasts(t *testing.T) {
 
 func TestPatchProjectMetadata_DesignatesInboxAtomically(t *testing.T) {
 	env := testenv.New(t, testenv.WithAuthToken("tok"))
-	previous := seedProject(t, env, "previous-inbox")
-	target := seedProject(t, env, "example-project")
+	previous := daemontest.SeedProject(t, env, "previous-inbox")
+	target := daemontest.SeedProject(t, env, "example-project")
 	_, err := env.DB.PatchProjectMetadata(t.Context(), db.PatchProjectMetadataIn{
 		ProjectID: previous.ID,
 		Actor:     "user-a",
@@ -547,7 +548,7 @@ func TestPatchProjectMetadata_DesignatesInboxAtomically(t *testing.T) {
 
 	projectIDs := map[int64]bool{}
 	for range 2 {
-		msg := receiveMsg(t, sub.Ch, time.Second, "Inbox designation broadcast")
+		msg := daemontest.ReceiveMsg(t, sub.Ch, time.Second, "Inbox designation broadcast")
 		require.NotNil(t, msg.Event)
 		projectIDs[msg.ProjectID] = true
 	}
@@ -562,8 +563,8 @@ func TestPatchProjectMetadata_DesignatesInboxAtomically(t *testing.T) {
 
 func TestPatchProjectMetadata_RejectsCombinedInboxDesignation(t *testing.T) {
 	env := testenv.New(t, testenv.WithAuthToken("tok"))
-	previous := seedProject(t, env, "previous-inbox")
-	target := seedProject(t, env, "example-project")
+	previous := daemontest.SeedProject(t, env, "previous-inbox")
+	target := daemontest.SeedProject(t, env, "example-project")
 	_, err := env.DB.PatchProjectMetadata(t.Context(), db.PatchProjectMetadataIn{
 		ProjectID: previous.ID,
 		Actor:     "user-a",

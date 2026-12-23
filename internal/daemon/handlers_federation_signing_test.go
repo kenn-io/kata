@@ -13,6 +13,7 @@ import (
 
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/daemon"
+	"go.kenn.io/kata/internal/daemon/daemontest"
 	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/federationsigning/signingpolicy"
@@ -24,13 +25,13 @@ const configureSigningPath = "/api/v1/federation/replicas/01HZNQ7VFPK1XGD8R5MABC
 func TestConfigureFederationSigningUsesDaemonStore(t *testing.T) {
 	for _, source := range []string{"env", "file", "home file"} {
 		t.Run(source, func(t *testing.T) {
-			credentials := newReplicaCredentialStore()
+			credentials := daemontest.NewReplicaCredentialStore()
 			current := config.FederationCredential{
 				HubURL: "https://old-hub.example/mount", HubProjectID: 42,
 				Token: "enrollment-secret", Actor: "example-actor", ManagedByConfig: true,
 				HubCatalog: "hub-daemon", Signing: &signingpolicy.Source{KeyID: "retired-key"},
 			}
-			credentials.Put(replicaHubProjectUID, current)
+			credentials.Put(daemontest.ReplicaHubProjectUID, current)
 			env := testenv.New(t, func(cfg *httpd.Config) { cfg.FederationCredentials = credentials })
 			body := map[string]any{"key_id": "key-a"}
 			selected := signingpolicy.Source{KeyID: "key-a", HubURL: current.HubURL}
@@ -53,9 +54,9 @@ func TestConfigureFederationSigningUsesDaemonStore(t *testing.T) {
 				body["hub_url"] = "https://HUB.EXAMPLE:443/new-mount"
 				selected.KeyFile, selected.HubURL = keyPath, "https://hub.example/new-mount"
 			}
-			resp, raw := envDoRaw(t, env, http.MethodPost, configureSigningPath, body, nil)
+			resp, raw := daemontest.EnvDoRaw(t, env, http.MethodPost, configureSigningPath, body, nil)
 			require.Equal(t, http.StatusNoContent, resp.StatusCode, "%s", raw)
-			got, found, err := credentials.FederationCredential(t.Context(), replicaHubProjectUID)
+			got, found, err := credentials.FederationCredential(t.Context(), daemontest.ReplicaHubProjectUID)
 			require.NoError(t, err)
 			require.True(t, found)
 			current.Signing = &selected
@@ -84,19 +85,19 @@ func TestConfigureFederationSigningRejectsInvalidSourceAndInactiveCredentials(t 
 				require.NoError(t, os.Chmod(".", 0o700)) //nolint:gosec // G302: a directory needs its execute bit
 				require.NoError(t, atomicfile.WriteFile("signing.key", []byte(strings.Repeat("k", 64)), atomicfile.WithPrivate()))
 			}
-			credentials := newReplicaCredentialStore()
+			credentials := daemontest.NewReplicaCredentialStore()
 			current := config.FederationCredential{HubURL: "https://hub.example", Token: "keep-token", LeavePending: tc.leaving}
 			if !tc.missing {
-				credentials.Put(replicaHubProjectUID, current)
+				credentials.Put(daemontest.ReplicaHubProjectUID, current)
 			}
 			env := testenv.New(t, func(cfg *httpd.Config) { cfg.FederationCredentials = credentials })
 			body := tc.body
 			if body == nil {
 				body = map[string]any{"key_id": "key-a", "key_env": "TEST_MISSING_SIGNING_KEY"}
 			}
-			resp, raw := envDoRaw(t, env, http.MethodPost, configureSigningPath, body, nil)
+			resp, raw := daemontest.EnvDoRaw(t, env, http.MethodPost, configureSigningPath, body, nil)
 			require.Equal(t, tc.want, resp.StatusCode, "%s", raw)
-			got, _, err := credentials.FederationCredential(t.Context(), replicaHubProjectUID)
+			got, _, err := credentials.FederationCredential(t.Context(), daemontest.ReplicaHubProjectUID)
 			require.NoError(t, err)
 			if !tc.missing {
 				require.Equal(t, current, got)
@@ -120,8 +121,8 @@ func TestConfigureFederationSigningRequiresOwnerAuthority(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Setenv("TEST_DAEMON_SIGNING_KEY", strings.Repeat("k", 64))
-			credentials := newReplicaCredentialStore()
-			credentials.Put(replicaHubProjectUID, config.FederationCredential{HubURL: "https://hub.example", Token: "keep-token"})
+			credentials := daemontest.NewReplicaCredentialStore()
+			credentials.Put(daemontest.ReplicaHubProjectUID, config.FederationCredential{HubURL: "https://hub.example", Token: "keep-token"})
 			env := testenv.New(t, func(cfg *httpd.Config) {
 				cfg.FederationCredentials = credentials
 				if tc.name != "local owner" {
@@ -135,9 +136,9 @@ func TestConfigureFederationSigningRequiresOwnerAuthority(t *testing.T) {
 			}
 			headers := map[string]string{}
 			if tc.token != "" {
-				headers = bearer(tc.token)
+				headers = daemontest.Bearer(tc.token)
 			}
-			resp, raw := envDoRaw(t, env, http.MethodPost, configureSigningPath,
+			resp, raw := daemontest.EnvDoRaw(t, env, http.MethodPost, configureSigningPath,
 				map[string]any{"key_id": "key-a", "key_env": "TEST_DAEMON_SIGNING_KEY"}, headers)
 			require.Equal(t, tc.want, resp.StatusCode, "%s", raw)
 			if tc.want != http.StatusNoContent {
@@ -160,7 +161,7 @@ func TestCreateFederationReplicaSigningReferencesRequireOwnerAuthority(t *testin
 	}{
 		{
 			name:    "identity user token",
-			headers: bearer("user-token"),
+			headers: daemontest.Bearer("user-token"),
 			setup: func(cfg *httpd.Config) {
 				cfg.Auth.Token = "admin-token"
 				cfg.Auth.RequireTokenIdentity = true
@@ -175,7 +176,7 @@ func TestCreateFederationReplicaSigningReferencesRequireOwnerAuthority(t *testin
 	} {
 		for _, keyEnv := range []string{"TEST_PRESENT_SIGNING_KEY", "TEST_ABSENT_SIGNING_KEY"} {
 			t.Run(tc.name+"/"+keyEnv, func(t *testing.T) {
-				credentials := newReplicaCredentialStore()
+				credentials := daemontest.NewReplicaCredentialStore()
 				env := testenv.New(t, func(cfg *httpd.Config) {
 					cfg.FederationCredentials = credentials
 					tc.setup(cfg)
@@ -186,13 +187,13 @@ func TestCreateFederationReplicaSigningReferencesRequireOwnerAuthority(t *testin
 					})
 					require.NoError(t, err)
 				}
-				resp, raw := envDoRaw(t, env, http.MethodPost, "/api/v1/federation/replicas", map[string]any{
+				resp, raw := daemontest.EnvDoRaw(t, env, http.MethodPost, "/api/v1/federation/replicas", map[string]any{
 					"hub_url": "https://hub.example", "hub_project_id": 42,
-					"hub_project_uid": replicaHubProjectUID, "project_name": "spoke-project",
+					"hub_project_uid": daemontest.ReplicaHubProjectUID, "project_name": "spoke-project",
 					"replay_horizon_event_id": 1, "token": "enrollment-secret",
 					"signing_key_id": "key-a", "signing_key_env": keyEnv,
 				}, tc.headers)
-				assertAPIError(t, resp.StatusCode, raw, http.StatusNotFound, "not_found")
+				daemontest.AssertAPIError(t, resp.StatusCode, raw, http.StatusNotFound, "not_found")
 				require.Zero(t, credentials.StoreCalls)
 			})
 		}
@@ -200,9 +201,9 @@ func TestCreateFederationReplicaSigningReferencesRequireOwnerAuthority(t *testin
 }
 
 func TestConfigureFederationSigningRejectsBrowserAuthority(t *testing.T) {
-	credentials := newReplicaCredentialStore()
+	credentials := daemontest.NewReplicaCredentialStore()
 	current := config.FederationCredential{HubURL: "https://hub.example", Token: "keep-token"}
-	credentials.Put(replicaHubProjectUID, current)
+	credentials.Put(daemontest.ReplicaHubProjectUID, current)
 	d := openTestDB(t)
 	manager, err := httpd.NewWebSessionManager(httpd.WebSessionManagerConfig{
 		Origin: "http://127.0.0.1:27123", InstanceID: "exampleinstance", Writable: true,

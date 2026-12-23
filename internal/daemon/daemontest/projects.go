@@ -16,7 +16,6 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/kata/internal/config"
-	"go.kenn.io/kata/internal/daemon"
 	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/testenv"
@@ -75,7 +74,7 @@ func NewProjectAccessFixture(t *testing.T, store db.Storage, suffix ...string) P
 		require.NoError(t, err)
 	}
 	broadcaster := httpd.NewEventBroadcaster()
-	server := daemon.NewServer(httpd.Config{DB: store, Broadcaster: broadcaster, Auth: config.AuthConfig{Token: "bootstrap-test-token", RequireTokenIdentity: true}})
+	server := testenv.NewServer(httpd.Config{DB: store, Broadcaster: broadcaster, Auth: config.AuthConfig{Token: "bootstrap-test-token", RequireTokenIdentity: true}})
 	t.Cleanup(func() { require.NoError(t, server.Close()) })
 	handler := server.Handler()
 	httpServer := httptest.NewServer(handler)

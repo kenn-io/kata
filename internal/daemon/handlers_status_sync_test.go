@@ -9,6 +9,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/kata/internal/daemon/daemontest"
 	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/githubsync"
@@ -18,18 +19,18 @@ import (
 func TestGitHubStatusSyncEnablePreservesMode(t *testing.T) {
 	h := newGitHubSyncHandlerHarness(t)
 	body := map[string]any{"config": map[string]any{"owner": "example-owner", "repo": "example-repo"}, "status_sync": "two-way"}
-	resp, raw := postJSON(t, h.server, githubSyncEndpoint(h.project.ID, "enable"), body)
+	resp, raw := daemontest.PostJSON(t, h.server, githubSyncEndpoint(h.project.ID, "enable"), body)
 	require.Equal(t, http.StatusOK, resp.StatusCode, string(raw))
 	var out issueSyncResponseBody
 	decodeJSON(t, raw, &out)
 	require.Equal(t, "two-way", out.Binding.Config["status_sync"])
 	delete(body, "status_sync")
-	resp, raw = postJSON(t, h.server, githubSyncEndpoint(h.project.ID, "enable"), body)
+	resp, raw = daemontest.PostJSON(t, h.server, githubSyncEndpoint(h.project.ID, "enable"), body)
 	require.Equal(t, http.StatusOK, resp.StatusCode, string(raw))
 	decodeJSON(t, raw, &out)
 	require.Equal(t, "two-way", out.Binding.Config["status_sync"])
 	body["status_sync"] = "one-way"
-	resp, raw = postJSON(t, h.server, githubSyncEndpoint(h.project.ID, "enable"), body)
+	resp, raw = daemontest.PostJSON(t, h.server, githubSyncEndpoint(h.project.ID, "enable"), body)
 	require.Equal(t, http.StatusOK, resp.StatusCode, string(raw))
 	decodeJSON(t, raw, &out)
 	require.Equal(t, "one-way", out.Binding.Config["status_sync"])
@@ -69,7 +70,7 @@ func TestIssueStatusSyncCapabilityAndPrivateConfig(t *testing.T) {
 	var instance map[string]any
 	decodeJSON(t, raw, &instance)
 	require.Equal(t, true, instance["issue_status_sync"])
-	resp, raw = postJSON(t, h.server, githubSyncEndpoint(h.project.ID, "enable"), map[string]any{"config": map[string]any{"owner": "example-owner", "repo": "example-repo"}})
+	resp, raw = daemontest.PostJSON(t, h.server, githubSyncEndpoint(h.project.ID, "enable"), map[string]any{"config": map[string]any{"owner": "example-owner", "repo": "example-repo"}})
 	require.Equal(t, http.StatusOK, resp.StatusCode, string(raw))
 	var out map[string]any
 	decodeJSON(t, raw, &out)
@@ -80,14 +81,14 @@ func TestIssueStatusSyncCapabilityAndPrivateConfig(t *testing.T) {
 func TestIssueStatusSyncInvalidModesDoNotEnable(t *testing.T) {
 	for _, mode := range []any{"", "invalid", true, 17} {
 		h := newGitHubSyncHandlerHarness(t)
-		resp, raw := postJSON(t, h.server, githubSyncEndpoint(h.project.ID, "enable"), map[string]any{"status_sync": mode, "config": map[string]any{"owner": "example-owner", "repo": "example-repo"}})
+		resp, raw := daemontest.PostJSON(t, h.server, githubSyncEndpoint(h.project.ID, "enable"), map[string]any{"status_sync": mode, "config": map[string]any{"owner": "example-owner", "repo": "example-repo"}})
 		require.Equal(t, http.StatusBadRequest, resp.StatusCode, string(raw))
 	}
 }
 
 func TestIssueStatusSyncConfigDoesNotExposeScanCheckpoint(t *testing.T) {
 	h := newGitHubSyncHandlerHarness(t)
-	resp, raw := postJSON(t, h.server, githubSyncEndpoint(h.project.ID, "enable"), map[string]any{"config": map[string]any{"owner": "example-owner", "repo": "example-repo"}})
+	resp, raw := daemontest.PostJSON(t, h.server, githubSyncEndpoint(h.project.ID, "enable"), map[string]any{"config": map[string]any{"owner": "example-owner", "repo": "example-repo"}})
 	require.Equal(t, http.StatusOK, resp.StatusCode, string(raw))
 	binding, err := h.store.IssueSyncBindingByProject(t.Context(), h.project.ID)
 	require.NoError(t, err)
@@ -112,7 +113,7 @@ func TestIssueStatusSyncConfigDoesNotExposeScanCheckpoint(t *testing.T) {
 func TestIssueStatusSyncPendingCountPersistsWhilePaused(t *testing.T) {
 	h := newGitHubSyncHandlerHarness(t)
 	body := map[string]any{"status_sync": "two-way", "config": map[string]any{"owner": "example-owner", "repo": "example-repo"}}
-	resp, raw := postJSON(t, h.server, githubSyncEndpoint(h.project.ID, "enable"), body)
+	resp, raw := daemontest.PostJSON(t, h.server, githubSyncEndpoint(h.project.ID, "enable"), body)
 	require.Equal(t, http.StatusOK, resp.StatusCode, string(raw))
 	binding, err := h.store.IssueSyncBindingByProject(t.Context(), h.project.ID)
 	require.NoError(t, err)
@@ -127,14 +128,14 @@ func TestIssueStatusSyncPendingCountPersistsWhilePaused(t *testing.T) {
 		if action == "enable" {
 			request = body
 		}
-		resp, raw = postJSON(t, h.server, githubSyncEndpoint(h.project.ID, action), request)
+		resp, raw = daemontest.PostJSON(t, h.server, githubSyncEndpoint(h.project.ID, action), request)
 		require.Equal(t, http.StatusOK, resp.StatusCode, string(raw))
 		var out map[string]any
 		decodeJSON(t, raw, &out)
 		require.Equal(t, float64(1), out["status"].(map[string]any)["pending_count"])
 	}
 	body["status_sync"] = "one-way"
-	resp, raw = postJSON(t, h.server, githubSyncEndpoint(h.project.ID, "enable"), body)
+	resp, raw = daemontest.PostJSON(t, h.server, githubSyncEndpoint(h.project.ID, "enable"), body)
 	require.Equal(t, http.StatusOK, resp.StatusCode, string(raw))
 	var out map[string]any
 	decodeJSON(t, raw, &out)
@@ -154,7 +155,7 @@ func (f statusSyncEnableRaceFetcher) Repository(ctx context.Context, host, owner
 func TestGitHubStatusSyncEnableRejectsConcurrentModeChange(t *testing.T) {
 	h := newGitHubSyncHandlerHarness(t)
 	body := map[string]any{"status_sync": "two-way", "config": map[string]any{"owner": "example-owner", "repo": "example-repo"}}
-	resp, raw := postJSON(t, h.server, githubSyncEndpoint(h.project.ID, "enable"), body)
+	resp, raw := daemontest.PostJSON(t, h.server, githubSyncEndpoint(h.project.ID, "enable"), body)
 	require.Equal(t, http.StatusOK, resp.StatusCode, string(raw))
 	binding, err := h.store.IssueSyncBindingByProject(t.Context(), h.project.ID)
 	require.NoError(t, err)
@@ -167,9 +168,9 @@ func TestGitHubStatusSyncEnableRejectsConcurrentModeChange(t *testing.T) {
 		_, err = h.store.UpsertIssueSyncBinding(t.Context(), db.UpsertIssueSyncBindingParams{ProjectID: h.project.ID, Provider: binding.Provider, SourceKey: binding.SourceKey, RemoteID: binding.RemoteID, DisplayName: binding.DisplayName, Config: config, IntervalSeconds: binding.IntervalSeconds})
 		require.NoError(t, err)
 	}}
-	server := startTestServer(t, httpd.Config{DB: h.store, GitHubSyncFetcher: fetcher})
+	server := daemontest.StartTestServer(t, httpd.Config{DB: h.store, GitHubSyncFetcher: fetcher})
 	delete(body, "status_sync")
-	resp, raw = postJSON(t, server, githubSyncEndpoint(h.project.ID, "enable"), body)
+	resp, raw = daemontest.PostJSON(t, server, githubSyncEndpoint(h.project.ID, "enable"), body)
 	require.Equal(t, http.StatusConflict, resp.StatusCode, string(raw))
 	stored, err := h.store.IssueSyncBindingByProject(t.Context(), h.project.ID)
 	require.NoError(t, err)

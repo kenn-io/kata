@@ -10,6 +10,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/kata/internal/daemon/daemontest"
 	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/testenv"
@@ -86,7 +87,7 @@ func TestIssueScopedSnapshotETagReturns304WithoutProjectionReads(t *testing.T) {
 	headers := map[string]string{"Authorization": "Bearer worker-token"}
 	query := "/api/v1/ui/snapshot?view=all-open"
 
-	resp, body := envDoRaw(t, env, http.MethodGet, query, nil, headers)
+	resp, body := daemontest.EnvDoRaw(t, env, http.MethodGet, query, nil, headers)
 	require.Equalf(t, http.StatusOK, resp.StatusCode, "body: %s", body)
 	etag := resp.Header.Get("ETag")
 	require.NotEmpty(t, etag)
@@ -94,7 +95,7 @@ func TestIssueScopedSnapshotETagReturns304WithoutProjectionReads(t *testing.T) {
 	// A matching If-None-Match returns 304 without building the projection.
 	instrumented.snapshotReads.Store(0)
 	instrumented.subtreeReads.Store(0)
-	resp, body = envDoRaw(t, env, http.MethodGet, query, nil,
+	resp, body = daemontest.EnvDoRaw(t, env, http.MethodGet, query, nil,
 		map[string]string{"Authorization": "Bearer worker-token", "If-None-Match": etag})
 	require.Equalf(t, http.StatusNotModified, resp.StatusCode, "body: %s", body)
 	require.Empty(t, body)
@@ -105,7 +106,7 @@ func TestIssueScopedSnapshotETagReturns304WithoutProjectionReads(t *testing.T) {
 
 	// The scoped validator is scope-normalized: the same request shape under
 	// broad authority derives a different ETag.
-	wideResp, wideBody := envDoRaw(t, env, http.MethodGet, query, nil,
+	wideResp, wideBody := daemontest.EnvDoRaw(t, env, http.MethodGet, query, nil,
 		map[string]string{"Authorization": "Bearer bootstrap-token"})
 	require.Equalf(t, http.StatusOK, wideResp.StatusCode, "body: %s", wideBody)
 	require.NotEqual(t, etag, wideResp.Header.Get("ETag"))
@@ -115,9 +116,9 @@ func TestIssueScopedSnapshotETagReturns304WithoutProjectionReads(t *testing.T) {
 	require.NoError(t, err)
 	otherIssue := createScopedHTTPTestIssue(t, env, other.ID, "Other issue", nil)
 	otherQuery := "/api/v1/ui/snapshot?view=all-open&selected_issue_uid=" + otherIssue.UID
-	wideResp, wideBody = envDoRaw(t, env, http.MethodGet, otherQuery, nil, map[string]string{"Authorization": "Bearer bootstrap-token"})
+	wideResp, wideBody = daemontest.EnvDoRaw(t, env, http.MethodGet, otherQuery, nil, map[string]string{"Authorization": "Bearer bootstrap-token"})
 	require.Equalf(t, http.StatusOK, wideResp.StatusCode, "body: %s", wideBody)
-	scopedResp, scopedBody := envDoRaw(t, env, http.MethodGet, otherQuery, nil, map[string]string{"Authorization": "Bearer worker-token", "If-None-Match": wideResp.Header.Get("ETag")})
+	scopedResp, scopedBody := daemontest.EnvDoRaw(t, env, http.MethodGet, otherQuery, nil, map[string]string{"Authorization": "Bearer worker-token", "If-None-Match": wideResp.Header.Get("ETag")})
 	require.Equalf(t, http.StatusNotFound, scopedResp.StatusCode, "body: %s", scopedBody)
 
 	// A moved durable cursor invalidates the scoped validator: the next
@@ -127,7 +128,7 @@ func TestIssueScopedSnapshotETagReturns304WithoutProjectionReads(t *testing.T) {
 		Links: []db.InitialLink{{Type: "parent", ToNumber: root.ID}},
 	})
 	require.NoError(t, err)
-	resp, body = envDoRaw(t, env, http.MethodGet, query, nil,
+	resp, body = daemontest.EnvDoRaw(t, env, http.MethodGet, query, nil,
 		map[string]string{"Authorization": "Bearer worker-token", "If-None-Match": etag})
 	require.Equalf(t, http.StatusOK, resp.StatusCode, "body: %s", body)
 	require.Positive(t, instrumented.snapshotReads.Load())
@@ -154,7 +155,7 @@ func TestUISnapshotSpokeETagReturns304WithoutProjectionReads(t *testing.T) {
 	require.NoError(t, err)
 	query := "/api/v1/ui/snapshot?view=all-open&selected_issue_uid=" + issue.UID
 	headers := map[string]string{"Authorization": "Bearer bootstrap-token"}
-	resp, body := envDoRaw(t, env, http.MethodGet, query, nil, headers)
+	resp, body := daemontest.EnvDoRaw(t, env, http.MethodGet, query, nil, headers)
 	require.Equalf(t, http.StatusOK, resp.StatusCode, "body: %s", body)
 	var snapshot struct {
 		Capabilities struct {
@@ -170,7 +171,7 @@ func TestUISnapshotSpokeETagReturns304WithoutProjectionReads(t *testing.T) {
 	instrumented.issueReads.Store(0)
 	instrumented.projectReads.Store(0)
 	instrumented.scopeReads.Store(0)
-	resp, body = envDoRaw(t, env, http.MethodGet, query, nil, map[string]string{"Authorization": "Bearer bootstrap-token", "If-None-Match": etag})
+	resp, body = daemontest.EnvDoRaw(t, env, http.MethodGet, query, nil, map[string]string{"Authorization": "Bearer bootstrap-token", "If-None-Match": etag})
 	require.Equalf(t, http.StatusNotModified, resp.StatusCode, "body: %s", body)
 	require.Empty(t, body)
 	require.Zero(t, instrumented.snapshotReads.Load())

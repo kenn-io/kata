@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/kata/internal/cron"
+	"go.kenn.io/kata/internal/daemon/daemontest"
 	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/testenv"
@@ -34,12 +35,12 @@ func TestCronRunStalenessReads(t *testing.T) {
 	}
 	t.Run("current policy and no writes", func(t *testing.T) {
 		env, now, _, _, _, _ := newFixture(t)
-		project := seedProject(t, env, "example-project")
-		definition := cronHTTPDefinition(t)
+		project := daemontest.SeedProject(t, env, "example-project")
+		definition := daemontest.CronHTTPDefinition(t)
 		definition.TimeoutSeconds = 3600
 		job, _, err := env.DB.PutCronJob(t.Context(), db.PutCronJob{ProjectID: project.ID, Name: "Example job", Actor: "worker", Definition: definition})
 		require.NoError(t, err)
-		input := db.ObserveCronRun{ProjectID: project.ID, UID: cronHTTPUID(t), Actor: "worker", JobUID: new(job.UID), DefinitionEventUID: new(job.DefinitionEventUID), Status: "running", Summary: cron.Summary{Version: 1}}
+		input := db.ObserveCronRun{ProjectID: project.ID, UID: daemontest.CronHTTPUID(t), Actor: "worker", JobUID: new(job.UID), DefinitionEventUID: new(job.DefinitionEventUID), Status: "running", Summary: cron.Summary{Version: 1}}
 		result, err := env.DB.ObserveCronRun(t.Context(), input)
 		require.NoError(t, err)
 		path := fmt.Sprintf("/api/v1/projects/%d/cron/runs", project.ID)
@@ -92,14 +93,14 @@ func TestCronRunStalenessReads(t *testing.T) {
 	})
 	t.Run("undecodable job definition omits staleness", func(t *testing.T) {
 		env, now, _, setFault, _, _ := newFixture(t)
-		project := seedProject(t, env, "decode-project")
-		badJob, _, err := env.DB.PutCronJob(t.Context(), db.PutCronJob{ProjectID: project.ID, Name: "Future job", Actor: "worker", Definition: cronHTTPDefinition(t)})
+		project := daemontest.SeedProject(t, env, "decode-project")
+		badJob, _, err := env.DB.PutCronJob(t.Context(), db.PutCronJob{ProjectID: project.ID, Name: "Future job", Actor: "worker", Definition: daemontest.CronHTTPDefinition(t)})
 		require.NoError(t, err)
-		goodJob, _, err := env.DB.PutCronJob(t.Context(), db.PutCronJob{ProjectID: project.ID, Name: "Valid job", Actor: "worker", Definition: cronHTTPDefinition(t)})
+		goodJob, _, err := env.DB.PutCronJob(t.Context(), db.PutCronJob{ProjectID: project.ID, Name: "Valid job", Actor: "worker", Definition: daemontest.CronHTTPDefinition(t)})
 		require.NoError(t, err)
-		badRun, err := env.DB.ObserveCronRun(t.Context(), db.ObserveCronRun{ProjectID: project.ID, UID: cronHTTPUID(t), Actor: "worker", JobUID: &badJob.UID, DefinitionEventUID: &badJob.DefinitionEventUID, Status: "running", Summary: cron.Summary{Version: 1}})
+		badRun, err := env.DB.ObserveCronRun(t.Context(), db.ObserveCronRun{ProjectID: project.ID, UID: daemontest.CronHTTPUID(t), Actor: "worker", JobUID: &badJob.UID, DefinitionEventUID: &badJob.DefinitionEventUID, Status: "running", Summary: cron.Summary{Version: 1}})
 		require.NoError(t, err)
-		goodRun, err := env.DB.ObserveCronRun(t.Context(), db.ObserveCronRun{ProjectID: project.ID, UID: cronHTTPUID(t), Actor: "worker", JobUID: &goodJob.UID, DefinitionEventUID: &goodJob.DefinitionEventUID, Status: "running", Summary: cron.Summary{Version: 1}})
+		goodRun, err := env.DB.ObserveCronRun(t.Context(), db.ObserveCronRun{ProjectID: project.ID, UID: daemontest.CronHTTPUID(t), Actor: "worker", JobUID: &goodJob.UID, DefinitionEventUID: &goodJob.DefinitionEventUID, Status: "running", Summary: cron.Summary{Version: 1}})
 		require.NoError(t, err)
 		*now = goodRun.Run.UpdatedAt.Add(25 * time.Hour)
 		setFault(func(id string) error {
@@ -129,10 +130,10 @@ func TestCronRunStalenessReads(t *testing.T) {
 	})
 	t.Run("store error", func(t *testing.T) {
 		env, _, _, setFault, _, _ := newFixture(t)
-		project := seedProject(t, env, "error-project")
-		job, _, err := env.DB.PutCronJob(t.Context(), db.PutCronJob{ProjectID: project.ID, Name: "Example job", Actor: "worker", Definition: cronHTTPDefinition(t)})
+		project := daemontest.SeedProject(t, env, "error-project")
+		job, _, err := env.DB.PutCronJob(t.Context(), db.PutCronJob{ProjectID: project.ID, Name: "Example job", Actor: "worker", Definition: daemontest.CronHTTPDefinition(t)})
 		require.NoError(t, err)
-		result, err := env.DB.ObserveCronRun(t.Context(), db.ObserveCronRun{ProjectID: project.ID, UID: cronHTTPUID(t), Actor: "worker", JobUID: &job.UID, DefinitionEventUID: &job.DefinitionEventUID, Status: "running", Summary: cron.Summary{Version: 1}})
+		result, err := env.DB.ObserveCronRun(t.Context(), db.ObserveCronRun{ProjectID: project.ID, UID: daemontest.CronHTTPUID(t), Actor: "worker", JobUID: &job.UID, DefinitionEventUID: &job.DefinitionEventUID, Status: "running", Summary: cron.Summary{Version: 1}})
 		require.NoError(t, err)
 		setFault(func(string) error { return errors.New("storage unavailable") })
 		base := fmt.Sprintf("/api/v1/projects/%d/cron/runs", project.ID)
@@ -143,10 +144,10 @@ func TestCronRunStalenessReads(t *testing.T) {
 	})
 	t.Run("workflow default", func(t *testing.T) {
 		env, now, _, _, _, _ := newFixture(t)
-		project := seedProject(t, env, "workflow-project")
+		project := daemontest.SeedProject(t, env, "workflow-project")
 		w, _, err := env.DB.PutCronWorkflow(t.Context(), db.PutCronWorkflow{ProjectID: project.ID, Name: "Example flow", Actor: "worker", Definition: cron.WorkflowDefinition{Version: 1, Steps: []cron.WorkflowStep{{Key: "inspect", Kind: "command", Command: "true"}}}})
 		require.NoError(t, err)
-		r, err := env.DB.ObserveCronRun(t.Context(), db.ObserveCronRun{ProjectID: project.ID, UID: cronHTTPUID(t), Actor: "worker", WorkflowUID: &w.UID, WorkflowDefinitionEventUID: &w.DefinitionEventUID, Status: "running", Summary: cron.Summary{Version: 1}})
+		r, err := env.DB.ObserveCronRun(t.Context(), db.ObserveCronRun{ProjectID: project.ID, UID: daemontest.CronHTTPUID(t), Actor: "worker", WorkflowUID: &w.UID, WorkflowDefinitionEventUID: &w.DefinitionEventUID, Status: "running", Summary: cron.Summary{Version: 1}})
 		require.NoError(t, err)
 		*now = r.Run.UpdatedAt.Add(25 * time.Hour)
 		for _, suffix := range []string{"", "/" + r.Run.UID} {
@@ -158,18 +159,18 @@ func TestCronRunStalenessReads(t *testing.T) {
 	})
 	t.Run("page only distinct running jobs", func(t *testing.T) {
 		env, _, _, _, calls, scans := newFixture(t)
-		project := seedProject(t, env, "page-project")
-		job, _, err := env.DB.PutCronJob(t.Context(), db.PutCronJob{ProjectID: project.ID, Name: "Example job", Actor: "worker", Definition: cronHTTPDefinition(t)})
+		project := daemontest.SeedProject(t, env, "page-project")
+		job, _, err := env.DB.PutCronJob(t.Context(), db.PutCronJob{ProjectID: project.ID, Name: "Example job", Actor: "worker", Definition: daemontest.CronHTTPDefinition(t)})
 		require.NoError(t, err)
-		terminalJob, _, err := env.DB.PutCronJob(t.Context(), db.PutCronJob{ProjectID: project.ID, Name: "Terminal job", Actor: "worker", Definition: cronHTTPDefinition(t)})
+		terminalJob, _, err := env.DB.PutCronJob(t.Context(), db.PutCronJob{ProjectID: project.ID, Name: "Terminal job", Actor: "worker", Definition: daemontest.CronHTTPDefinition(t)})
 		require.NoError(t, err)
-		_, _, err = env.DB.PutCronJob(t.Context(), db.PutCronJob{ProjectID: project.ID, Name: "Unrelated job", Actor: "worker", Definition: cronHTTPDefinition(t)})
+		_, _, err = env.DB.PutCronJob(t.Context(), db.PutCronJob{ProjectID: project.ID, Name: "Unrelated job", Actor: "worker", Definition: daemontest.CronHTTPDefinition(t)})
 		require.NoError(t, err)
 		for range 2 {
-			_, err = env.DB.ObserveCronRun(t.Context(), db.ObserveCronRun{ProjectID: project.ID, UID: cronHTTPUID(t), Actor: "worker", JobUID: &job.UID, DefinitionEventUID: &job.DefinitionEventUID, Status: "running", Summary: cron.Summary{Version: 1}})
+			_, err = env.DB.ObserveCronRun(t.Context(), db.ObserveCronRun{ProjectID: project.ID, UID: daemontest.CronHTTPUID(t), Actor: "worker", JobUID: &job.UID, DefinitionEventUID: &job.DefinitionEventUID, Status: "running", Summary: cron.Summary{Version: 1}})
 			require.NoError(t, err)
 		}
-		_, err = env.DB.ObserveCronRun(t.Context(), db.ObserveCronRun{ProjectID: project.ID, UID: cronHTTPUID(t), Actor: "worker", JobUID: &terminalJob.UID, DefinitionEventUID: &terminalJob.DefinitionEventUID, Status: "succeeded", Summary: cron.Summary{Version: 1}})
+		_, err = env.DB.ObserveCronRun(t.Context(), db.ObserveCronRun{ProjectID: project.ID, UID: daemontest.CronHTTPUID(t), Actor: "worker", JobUID: &terminalJob.UID, DefinitionEventUID: &terminalJob.DefinitionEventUID, Status: "succeeded", Summary: cron.Summary{Version: 1}})
 		require.NoError(t, err)
 		*calls, *scans = nil, 0
 		before, err := env.DB.MaxEventID(t.Context())

@@ -12,7 +12,9 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+
 	"go.kenn.io/kata/internal/cron"
+	"go.kenn.io/kata/internal/daemon/daemontest"
 	"go.kenn.io/kata/internal/testenv"
 )
 
@@ -32,12 +34,12 @@ func TestCronStableCreateRetryReadback(t *testing.T) {
 	for _, kind := range []string{"job", "workflow"} {
 		t.Run(kind, func(t *testing.T) {
 			env := testenv.New(t, testenv.WithAuthToken("tok"))
-			project := seedProject(t, env, "retry-project")
-			id := cronHTTPUID(t)
+			project := daemontest.SeedProject(t, env, "retry-project")
+			id := daemontest.CronHTTPUID(t)
 			path := fmt.Sprintf("/api/v1/projects/%d/cron/%ss/%s", project.ID, kind, id)
 			var definition any = cron.WorkflowDefinition{Version: 1, Steps: []cron.WorkflowStep{{Key: "inspect", Kind: "command", Command: "git status --short"}}}
 			if kind == "job" {
-				job := cronHTTPDefinition(t)
+				job := daemontest.CronHTTPDefinition(t)
 				job.Kind, job.Enabled, job.Trigger = "job", false, cron.Trigger{Kind: "manual"}
 				definition = job
 			}

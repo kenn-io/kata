@@ -9,6 +9,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/kata/internal/daemon/daemontest"
 	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/testenv"
@@ -53,7 +54,7 @@ func TestCloseRejectsEvidenceTargetMovedOutOfScope(t *testing.T) {
 	require.NoError(t, err)
 	req.Header.Set("Authorization", "Bearer tok")
 	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set(requestProjectScopeHeader, requestScopeValue(t, source.UID))
+	req.Header.Set(daemontest.RequestProjectScopeHeader, daemontest.RequestScopeValue(t, source.UID))
 	resp, err := env.HTTP.Do(req) //nolint:gosec // G704: test server URL, not user-controlled
 	require.NoError(t, err)
 	raw := readClose(t, resp)

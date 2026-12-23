@@ -12,6 +12,7 @@ import (
 
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/daemon"
+	"go.kenn.io/kata/internal/daemon/daemontest"
 	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/diagnostics"
@@ -36,8 +37,8 @@ func TestDoctorEndpointRequiresOperatorAuthorityBeforeCollection(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			d := openTestDB(t)
-			sink := &doctorSink{}
-			ts := startTestServer(t, httpd.Config{DB: d.db, StartedAt: d.now, Hooks: sink, Auth: config.AuthConfig{Token: tc.token, AllowUnauthenticatedPrivateNetworkWrites: tc.private}, InsecureReadonly: tc.readonly})
+			sink := &daemontest.DoctorSink{}
+			ts := daemontest.StartTestServer(t, httpd.Config{DB: d.db, StartedAt: d.now, Hooks: sink, Auth: config.AuthConfig{Token: tc.token, AllowUnauthenticatedPrivateNetworkWrites: tc.private}, InsecureReadonly: tc.readonly})
 			req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/v1/doctor", nil)
 			if tc.bearer != "" {
 				req.Header.Set("Authorization", "Bearer "+tc.bearer)
@@ -73,7 +74,7 @@ func TestAnonymousReadonlyBrowserCannotReadDoctorDiagnostics(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			d := openTestDB(t)
-			sink := &doctorSink{}
+			sink := &daemontest.DoctorSink{}
 			origin := "http://127.0.0.1:27123"
 			manager, err := httpd.NewWebSessionManager(httpd.WebSessionManagerConfig{
 				Origin: origin, InstanceID: "exampleinstance", Writable: false,
@@ -107,7 +108,7 @@ func TestAnonymousReadonlyBrowserCannotReadDoctorDiagnostics(t *testing.T) {
 
 func TestDoctorBrowserListenerAllowsConfiguredOperatorBearer(t *testing.T) {
 	d := openTestDB(t)
-	sink := &doctorSink{}
+	sink := &daemontest.DoctorSink{}
 	origin := "http://127.0.0.1:27123"
 	manager, err := httpd.NewWebSessionManager(httpd.WebSessionManagerConfig{
 		Origin: origin, InstanceID: "exampleinstance", Writable: false,
@@ -136,8 +137,8 @@ func TestDoctorBrowserListenerAllowsConfiguredOperatorBearer(t *testing.T) {
 
 func TestDoctorAllowsOwnerLocalRequestWithTokenlessPrivateWritesEnabled(t *testing.T) {
 	d := openTestDB(t)
-	sink := &doctorSink{}
-	ts := startTestServer(t, httpd.Config{
+	sink := &daemontest.DoctorSink{}
+	ts := daemontest.StartTestServer(t, httpd.Config{
 		DB: d.db, StartedAt: d.now, Hooks: sink,
 		Auth: config.AuthConfig{AllowUnauthenticatedPrivateNetworkWrites: true},
 	})
@@ -160,8 +161,8 @@ func TestDoctorAllowsOwnerLocalRequestInInsecureReadonlyMode(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			d := openTestDB(t)
-			sink := &doctorSink{}
-			ts := startTestServer(t, httpd.Config{
+			sink := &daemontest.DoctorSink{}
+			ts := daemontest.StartTestServer(t, httpd.Config{
 				DB: d.db, StartedAt: d.now, Hooks: sink, InsecureReadonly: true,
 			})
 			req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/v1/doctor", nil)
@@ -183,7 +184,7 @@ func (doctorOpaqueSink) Enqueue(db.Event) {}
 
 func TestDoctorEndpointDoesNotInventCustomSinkHealth(t *testing.T) {
 	d := openTestDB(t)
-	ts := startTestServer(t, httpd.Config{DB: d.db, StartedAt: d.now, Hooks: doctorOpaqueSink{}})
+	ts := daemontest.StartTestServer(t, httpd.Config{DB: d.db, StartedAt: d.now, Hooks: doctorOpaqueSink{}})
 	resp, body := getStatusBody(t, ts, "/api/v1/doctor")
 	require.Equal(t, 200, resp.StatusCode)
 	var result struct {

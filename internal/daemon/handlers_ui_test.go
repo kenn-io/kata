@@ -16,6 +16,7 @@ import (
 	clientpkg "go.kenn.io/kata/internal/client"
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/daemon"
+	"go.kenn.io/kata/internal/daemon/daemontest"
 	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/federation"
@@ -307,7 +308,7 @@ func TestUISnapshotTemporalValidation(t *testing.T) {
 	}
 	for _, query := range tests {
 		resp, body := getUISnapshot(t, ts, query, "")
-		assertAPIError(t, resp.StatusCode, body, http.StatusBadRequest, "validation")
+		daemontest.AssertAPIError(t, resp.StatusCode, body, http.StatusBadRequest, "validation")
 	}
 	require.Zero(t, store.cursorReads)
 	require.Zero(t, store.snapshotReads)
@@ -368,7 +369,7 @@ func TestUISnapshotETagRejectsShortRouteReference(t *testing.T) {
 	resp, body := getUISnapshot(t, ts, url.Values{
 		"view": {"inbox"}, "selected_issue_uid": {"abc4"},
 	}, "")
-	assertAPIError(t, resp.StatusCode, body, http.StatusBadRequest, "validation")
+	daemontest.AssertAPIError(t, resp.StatusCode, body, http.StatusBadRequest, "validation")
 	var envelope struct {
 		Error struct {
 			Data map[string]any `json:"data"`
@@ -864,7 +865,7 @@ func TestUISnapshotClosedLimitValidation(t *testing.T) {
 		{"view": {"today"}, "local_date": {"2026-08-01"}, "time_zone": {"UTC"}, "closed_limit": {"30"}},
 	} {
 		resp, body := getUISnapshot(t, ts, query, "")
-		assertAPIError(t, resp.StatusCode, body, http.StatusBadRequest, "validation")
+		daemontest.AssertAPIError(t, resp.StatusCode, body, http.StatusBadRequest, "validation")
 	}
 	require.Zero(t, store.snapshotReads)
 }

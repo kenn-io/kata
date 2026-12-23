@@ -13,6 +13,7 @@ import (
 	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/cron"
 	"go.kenn.io/kata/internal/daemon"
+	"go.kenn.io/kata/internal/daemon/daemontest"
 	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/testenv"
@@ -29,8 +30,8 @@ func decodeCronJobResponse(t *testing.T, raw []byte) api.CronJobResponse {
 // restore a tombstone. A repeated action at the root emits no event.
 func TestCronJobPauseResume(t *testing.T) {
 	env := testenv.New(t, testenv.WithAuthToken("tok"))
-	project := seedProject(t, env, "example-project")
-	job, _, err := env.DB.PutCronJob(t.Context(), db.PutCronJob{ProjectID: project.ID, Name: "Inspect", Actor: "operator", Definition: cronHTTPDefinition(t)})
+	project := daemontest.SeedProject(t, env, "example-project")
+	job, _, err := env.DB.PutCronJob(t.Context(), db.PutCronJob{ProjectID: project.ID, Name: "Inspect", Actor: "operator", Definition: daemontest.CronHTTPDefinition(t)})
 	require.NoError(t, err)
 	path := fmt.Sprintf("/api/v1/projects/%d/cron/jobs/%s", project.ID, job.UID)
 	original := job.DefinitionEventUID
@@ -102,11 +103,11 @@ func TestCronJobEnabledPreservesDefinition(t *testing.T) {
 // concurrent edit between that read and the write wins with a conflict.
 func TestCronJobPauseLosesConcurrentEdit(t *testing.T) {
 	env := testenv.New(t)
-	project := seedProject(t, env, "example-project")
-	definition := cronHTTPDefinition(t)
+	project := daemontest.SeedProject(t, env, "example-project")
+	definition := daemontest.CronHTTPDefinition(t)
 	job, _, err := env.DB.PutCronJob(t.Context(), db.PutCronJob{ProjectID: project.ID, Name: "Inspect", Actor: "operator", Definition: definition})
 	require.NoError(t, err)
-	store := beforeCronJobStore{Storage: env.DB, Before: func() error {
+	store := daemontest.BeforeCronJobStore{Storage: env.DB, Before: func() error {
 		changed := definition
 		changed.Action.Prompt = "Concurrent edit"
 		_, _, err := env.DB.PutCronJob(t.Context(), db.PutCronJob{ProjectID: project.ID, UID: job.UID, ExpectedEventUID: job.DefinitionEventUID, Name: "Edited", Actor: "operator", Definition: changed})
@@ -117,7 +118,7 @@ func TestCronJobPauseLosesConcurrentEdit(t *testing.T) {
 	endpoint := httptest.NewServer(server.Handler())
 	t.Cleanup(endpoint.Close)
 	target := &testenv.Env{URL: endpoint.URL, HTTP: endpoint.Client()}
-	response, raw := envDoRaw(t, target, http.MethodPost, fmt.Sprintf("/api/v1/projects/%d/cron/jobs/%s/pause", project.ID, job.UID), map[string]any{"actor": "operator"}, nil)
+	response, raw := daemontest.EnvDoRaw(t, target, http.MethodPost, fmt.Sprintf("/api/v1/projects/%d/cron/jobs/%s/pause", project.ID, job.UID), map[string]any{"actor": "operator"}, nil)
 	require.Equalf(t, 409, response.StatusCode, "%s", raw)
 	current, err := env.DB.CronJob(t.Context(), project.ID, job.UID)
 	require.NoError(t, err)
@@ -131,16 +132,16 @@ func TestCronJobEnabledEnrollment(t *testing.T) {
 	env, project, _, definition := nativeCronEnrollmentFixture(t, testenv.WithAuthToken("tok"))
 	job, _, err := env.DB.PutCronJob(t.Context(), db.PutCronJob{ProjectID: project.ID, Name: "Review", Actor: "tester", Definition: definition})
 	require.NoError(t, err)
-	enrollment := createClaimEnrollment(t, env, project.ID, cronHTTPUID(t), "push")
+	enrollment := daemontest.CreateClaimEnrollment(t, env, project.ID, daemontest.CronHTTPUID(t), "push")
 	headers := map[string]string{"Authorization": "Bearer " + enrollment.Token}
 	path := fmt.Sprintf("/api/v1/projects/%d/cron/jobs/%s/", project.ID, job.UID)
 	var paused api.CronJobResponse
 	for _, action := range []string{"resume", "pause"} {
-		response, raw := envDoRaw(t, env, http.MethodPost, path+action, nil, headers)
+		response, raw := daemontest.EnvDoRaw(t, env, http.MethodPost, path+action, nil, headers)
 		require.Equalf(t, 200, response.StatusCode, "%s", raw)
 		paused = decodeCronJobResponse(t, raw)
 	}
-	response, raw := envDoRaw(t, env, http.MethodPost, path+"resume", map[string]any{"discard_missed": true, "expected_event_uid": paused.Body.Job.DefinitionEventUID}, headers)
+	response, raw := daemontest.EnvDoRaw(t, env, http.MethodPost, path+"resume", map[string]any{"discard_missed": true, "expected_event_uid": paused.Body.Job.DefinitionEventUID}, headers)
 	require.Equalf(t, 200, response.StatusCode, "%s", raw)
 	require.True(t, decodeCronJobResponse(t, raw).Body.Job.Definition.Enabled)
 }

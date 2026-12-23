@@ -9,6 +9,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/kata/internal/daemon/daemontest"
 	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/sqlitestore"
@@ -19,7 +20,7 @@ func TestClaimCloseReleaseBroadcastsAndEnqueuesGeneratedClaimAudit(t *testing.T)
 	hooksSink := &recordingSink{}
 	bcast := httpd.NewEventBroadcaster()
 	d := openTestDB(t)
-	ts := startTestServer(t, httpd.Config{
+	ts := daemontest.StartTestServer(t, httpd.Config{
 		DB:          d.db,
 		StartedAt:   d.now,
 		Broadcaster: bcast,
@@ -41,12 +42,12 @@ func TestClaimCloseReleaseBroadcastsAndEnqueuesGeneratedClaimAudit(t *testing.T)
 
 	sub := bcast.Subscribe(httpd.SubFilter{ProjectID: project.ID})
 	defer sub.Unsub()
-	resp, raw := doReq(t, ts, http.MethodPost, issuePathRef(project.ID, issue.ShortID, "actions/close"),
+	resp, raw := doReq(t, ts, http.MethodPost, daemontest.IssuePathRef(project.ID, issue.ShortID, "actions/close"),
 		map[string]any{"actor": "agent", "source": "tui"}, nil)
 	require.Equal(t, http.StatusOK, resp.StatusCode, string(raw))
 
-	first := receiveMsg(t, sub.Ch, time.Second, "issue.closed broadcast")
-	second := receiveMsg(t, sub.Ch, time.Second, "claim.released broadcast")
+	first := daemontest.ReceiveMsg(t, sub.Ch, time.Second, "issue.closed broadcast")
+	second := daemontest.ReceiveMsg(t, sub.Ch, time.Second, "claim.released broadcast")
 	require.NotNil(t, first.Event)
 	require.NotNil(t, second.Event)
 	assert.Equal(t, "issue.closed", first.Event.Type)
@@ -65,7 +66,7 @@ func TestIngestClaimViolationBroadcastsAndEnqueuesGeneratedClaimAudit(t *testing
 	hooksSink := &recordingSink{}
 	bcast := httpd.NewEventBroadcaster()
 	d := openTestDB(t)
-	ts := startTestServer(t, httpd.Config{
+	ts := daemontest.StartTestServer(t, httpd.Config{
 		DB:          d.db,
 		StartedAt:   d.now,
 		Broadcaster: bcast,
@@ -77,7 +78,7 @@ func TestIngestClaimViolationBroadcastsAndEnqueuesGeneratedClaimAudit(t *testing
 		ProjectID: project.ID,
 		IssueRef:  issue.ShortID,
 		Principal: db.ClaimPrincipal{
-			HolderInstanceUID: federationTestSpokeUID,
+			HolderInstanceUID: daemontest.FederationTestSpokeUID,
 			Holder:            "claim-holder",
 			ClientKind:        "cli",
 		},
@@ -86,16 +87,16 @@ func TestIngestClaimViolationBroadcastsAndEnqueuesGeneratedClaimAudit(t *testing
 	})
 	require.NoError(t, err)
 
-	ev := claimAuditDeliveryRemoteEvent(t, project, federationTestSpokeUID, issue.UID,
+	ev := claimAuditDeliveryRemoteEvent(t, project, daemontest.FederationTestSpokeUID, issue.UID,
 		"01HZNQ7VFPK1XGD8R5MABCD4ED", "issue.updated", "tester", 101)
 	sub := bcast.Subscribe(httpd.SubFilter{ProjectID: project.ID})
 	defer sub.Unsub()
-	resp, raw := doReq(t, ts, http.MethodPost, projectPath(project.ID)+"/federation/events:ingest",
-		federationIngestBody(federationIngestEnvelope(t, 1, ev)), bearer(enrollment.Token))
+	resp, raw := doReq(t, ts, http.MethodPost, daemontest.ProjectPath(project.ID)+"/federation/events:ingest",
+		federationIngestBody(federationIngestEnvelope(t, 1, ev)), daemontest.Bearer(enrollment.Token))
 	require.Equal(t, http.StatusOK, resp.StatusCode, string(raw))
 
-	first := receiveMsg(t, sub.Ch, time.Second, "ingested issue.updated broadcast")
-	second := receiveMsg(t, sub.Ch, time.Second, "claim.violated broadcast")
+	first := daemontest.ReceiveMsg(t, sub.Ch, time.Second, "ingested issue.updated broadcast")
+	second := daemontest.ReceiveMsg(t, sub.Ch, time.Second, "claim.violated broadcast")
 	require.NotNil(t, first.Event)
 	require.NotNil(t, second.Event)
 	assert.Equal(t, ev.EventUID, first.Event.UID)
@@ -115,7 +116,7 @@ func TestIngestClaimCloseReleaseBroadcastsAndEnqueuesGeneratedClaimAudit(t *test
 	hooksSink := &recordingSink{}
 	bcast := httpd.NewEventBroadcaster()
 	d := openTestDB(t)
-	ts := startTestServer(t, httpd.Config{
+	ts := daemontest.StartTestServer(t, httpd.Config{
 		DB:          d.db,
 		StartedAt:   d.now,
 		Broadcaster: bcast,
@@ -127,7 +128,7 @@ func TestIngestClaimCloseReleaseBroadcastsAndEnqueuesGeneratedClaimAudit(t *test
 		ProjectID: project.ID,
 		IssueRef:  issue.ShortID,
 		Principal: db.ClaimPrincipal{
-			HolderInstanceUID: federationTestSpokeUID,
+			HolderInstanceUID: daemontest.FederationTestSpokeUID,
 			Holder:            "tester",
 			ClientKind:        "cli",
 		},
@@ -136,16 +137,16 @@ func TestIngestClaimCloseReleaseBroadcastsAndEnqueuesGeneratedClaimAudit(t *test
 	})
 	require.NoError(t, err)
 
-	ev := claimAuditDeliveryRemoteEvent(t, project, federationTestSpokeUID, issue.UID,
+	ev := claimAuditDeliveryRemoteEvent(t, project, daemontest.FederationTestSpokeUID, issue.UID,
 		"01HZNQ7VFPK1XGD8R5MABCD4EE", "issue.closed", "tester", 102)
 	sub := bcast.Subscribe(httpd.SubFilter{ProjectID: project.ID})
 	defer sub.Unsub()
-	resp, raw := doReq(t, ts, http.MethodPost, projectPath(project.ID)+"/federation/events:ingest",
-		federationIngestBody(federationIngestEnvelope(t, 1, ev)), bearer(enrollment.Token))
+	resp, raw := doReq(t, ts, http.MethodPost, daemontest.ProjectPath(project.ID)+"/federation/events:ingest",
+		federationIngestBody(federationIngestEnvelope(t, 1, ev)), daemontest.Bearer(enrollment.Token))
 	require.Equal(t, http.StatusOK, resp.StatusCode, string(raw))
 
-	first := receiveMsg(t, sub.Ch, time.Second, "ingested issue.closed broadcast")
-	second := receiveMsg(t, sub.Ch, time.Second, "claim.released broadcast")
+	first := daemontest.ReceiveMsg(t, sub.Ch, time.Second, "ingested issue.closed broadcast")
+	second := daemontest.ReceiveMsg(t, sub.Ch, time.Second, "claim.released broadcast")
 	require.NotNil(t, first.Event)
 	require.NotNil(t, second.Event)
 	assert.Equal(t, ev.EventUID, first.Event.UID)
@@ -164,7 +165,7 @@ func createClaimAuditDeliveryEnrollment(t *testing.T, store *sqlitestore.Store, 
 	t.Helper()
 	created, err := store.CreateFederationEnrollment(t.Context(), db.CreateFederationEnrollmentParams{
 		Token:            "claim-audit-delivery-token",
-		SpokeInstanceUID: federationTestSpokeUID,
+		SpokeInstanceUID: daemontest.FederationTestSpokeUID,
 		ProjectID:        &projectID,
 		Capabilities:     "push",
 		Actor:            "tester",

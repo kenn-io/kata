@@ -9,6 +9,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/kata/internal/daemon"
+	"go.kenn.io/kata/internal/daemon/daemontest"
 	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/testenv"
@@ -56,5 +57,5 @@ func TestCronRequestSweepPublishesBeforeNextProject(t *testing.T) {
 	require.NotContains(t, err.Error(), "not published")
 	require.Equal(t, []time.Time{now, now, now}, store.clocks)
 	require.Equal(t, []db.Event{event}, sink.events)
-	require.Equal(t, event.ID, receiveMsg(t, sub.Ch, time.Second, "request expiry broadcast").Event.ID)
+	require.Equal(t, event.ID, daemontest.ReceiveMsg(t, sub.Ch, time.Second, "request expiry broadcast").Event.ID)
 }

@@ -13,6 +13,7 @@ import (
 
 	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/cron"
+	"go.kenn.io/kata/internal/daemon/daemontest"
 	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/testenv"
@@ -26,10 +27,10 @@ func TestCronRuntimeHTTP(t *testing.T) {
 	now := time.Date(2030, 1, 1, 0, 0, 0, 0, time.UTC)
 	registry := httpd.NewCronRuntimeRegistry(now, func() time.Time { return now })
 	env := testenv.New(t, func(c *httpd.Config) { c.CronRuntimes = registry })
-	p := seedProject(t, env, "example-project")
-	other := seedProject(t, env, "other-project")
+	p := daemontest.SeedProject(t, env, "example-project")
+	other := daemontest.SeedProject(t, env, "other-project")
 	path := fmt.Sprintf("/api/v1/projects/%d/cron/runtimes", p.ID)
-	id := cronHTTPUID(t)
+	id := daemontest.CronHTTPUID(t)
 	status, raw := cronHTTP(t, env, http.MethodGet, path, nil)
 	require.Equalf(t, 200, status, "%s", raw)
 	require.Contains(t, string(raw), `"runtimes":[]`)
@@ -56,7 +57,7 @@ func TestCronRuntimeHTTPValidationAndCapacity(t *testing.T) {
 	registry := httpd.NewCronRuntimeRegistry(now, func() time.Time { return now })
 	registry.MaxEntries = 4
 	env := testenv.New(t, func(c *httpd.Config) { c.CronRuntimes = registry })
-	p := seedProject(t, env, "example-project")
+	p := daemontest.SeedProject(t, env, "example-project")
 	path := fmt.Sprintf("/api/v1/projects/%d/cron/runtimes/", p.ID)
 	for _, tc := range []struct {
 		name  string
@@ -73,7 +74,7 @@ func TestCronRuntimeHTTPValidationAndCapacity(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			body := runtimeHTTPBody()
 			maps.Copy(body, tc.patch)
-			status, raw := cronHTTP(t, env, http.MethodPut, path+cronHTTPUID(t), body)
+			status, raw := cronHTTP(t, env, http.MethodPut, path+daemontest.CronHTTPUID(t), body)
 			require.Equal(t, http.StatusBadRequest, status, string(raw))
 			var response api.ErrorEnvelope
 			require.NoError(t, json.Unmarshal(raw, &response))
@@ -84,7 +85,7 @@ func TestCronRuntimeHTTPValidationAndCapacity(t *testing.T) {
 	canonicalBody := runtimeHTTPBody()
 	canonicalBody["interval_seconds"] = 60
 	canonicalBody["state"] = "active"
-	for _, id := range []string{strings.ToLower(cronHTTPUID(t)), "invalid"} {
+	for _, id := range []string{strings.ToLower(daemontest.CronHTTPUID(t)), "invalid"} {
 		status, raw := cronHTTP(t, env, http.MethodPut, path+id, canonicalBody)
 		require.Equal(t, http.StatusBadRequest, status, string(raw))
 		var response api.ErrorEnvelope
@@ -93,10 +94,10 @@ func TestCronRuntimeHTTPValidationAndCapacity(t *testing.T) {
 		require.Contains(t, response.Error.Message, "runtime identity")
 	}
 	for range 4 {
-		_, err := registry.Beat(p.ID, cronHTTPUID(t), "operator", cron.RuntimeBeat{Label: "worker", Adapter: "example"})
+		_, err := registry.Beat(p.ID, daemontest.CronHTTPUID(t), "operator", cron.RuntimeBeat{Label: "worker", Adapter: "example"})
 		require.NoError(t, err)
 	}
-	status, raw := cronHTTP(t, env, http.MethodPut, path+cronHTTPUID(t), runtimeHTTPBody())
+	status, raw := cronHTTP(t, env, http.MethodPut, path+daemontest.CronHTTPUID(t), runtimeHTTPBody())
 	require.Equal(t, http.StatusTooManyRequests, status, string(raw))
 	var response api.ErrorEnvelope
 	require.NoError(t, json.Unmarshal(raw, &response))
@@ -105,8 +106,8 @@ func TestCronRuntimeHTTPValidationAndCapacity(t *testing.T) {
 
 func TestCronRuntimeHTTPBodyLimit(t *testing.T) {
 	env := testenv.New(t, testenv.WithAuthToken("tok"))
-	p := seedProject(t, env, "example-project")
-	url := fmt.Sprintf("%s/api/v1/projects/%d/cron/runtimes/%s", env.URL, p.ID, cronHTTPUID(t))
+	p := daemontest.SeedProject(t, env, "example-project")
+	url := fmt.Sprintf("%s/api/v1/projects/%d/cron/runtimes/%s", env.URL, p.ID, daemontest.CronHTTPUID(t))
 	raw, err := json.Marshal(runtimeHTTPBody())
 	require.NoError(t, err)
 	body := string(raw) + strings.Repeat(" ", cron.RuntimeBeatLimit-len(raw))
@@ -131,7 +132,7 @@ func TestCronRuntimeHTTPAuthority(t *testing.T) {
 				want = 401
 			}
 			env := testenv.New(t, opts...)
-			p := seedProject(t, env, "example-project")
+			p := daemontest.SeedProject(t, env, "example-project")
 			path := fmt.Sprintf("/api/v1/projects/%d/cron/runtimes", p.ID)
 			if kind == "identity" {
 				_, _, err := env.DB.CreateAPIToken(t.Context(), db.CreateAPITokenParams{PlaintextToken: "identity-token", Actor: "bound-actor", AdminActor: db.BootstrapActor})
@@ -144,10 +145,10 @@ func TestCronRuntimeHTTPAuthority(t *testing.T) {
 				headers["Authorization"] = "Bearer " + token
 			}
 			if kind == "readonly" {
-				resp, raw := envDoRaw(t, env, http.MethodGet, path, nil, headers)
+				resp, raw := daemontest.EnvDoRaw(t, env, http.MethodGet, path, nil, headers)
 				require.Equalf(t, 200, resp.StatusCode, "%s", raw)
 			}
-			resp, raw := envDoRaw(t, env, http.MethodPut, path+"/"+cronHTTPUID(t), runtimeHTTPBody(), headers)
+			resp, raw := daemontest.EnvDoRaw(t, env, http.MethodPut, path+"/"+daemontest.CronHTTPUID(t), runtimeHTTPBody(), headers)
 			require.Equalf(t, want, resp.StatusCode, "%s", raw)
 			if kind == "identity" {
 				require.Contains(t, string(raw), `"actor":"bound-actor"`)

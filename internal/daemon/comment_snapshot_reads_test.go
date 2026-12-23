@@ -9,6 +9,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/kata/internal/daemon/daemontest"
 	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/testenv"
@@ -50,7 +51,7 @@ func TestScopedSnapshotAvoidsLegacyCommentProjection(t *testing.T) {
 	})
 	require.NoError(t, err)
 	counted.lookups.Store(0)
-	resp, body := envDoRaw(t, env, http.MethodGet, "/api/v1/ui/snapshot?view=all-open&include_graph=true&selected_issue_uid="+child.UID, nil,
+	resp, body := daemontest.EnvDoRaw(t, env, http.MethodGet, "/api/v1/ui/snapshot?view=all-open&include_graph=true&selected_issue_uid="+child.UID, nil,
 		map[string]string{"Authorization": "Bearer worker-token"})
 	require.Equal(t, http.StatusOK, resp.StatusCode, string(body))
 	require.Contains(t, string(body), "Visible response")

@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/kata/internal/config"
+	"go.kenn.io/kata/internal/daemon/daemontest"
 	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/embedding"
@@ -44,10 +45,10 @@ func TestEmbeddingProjectPolicySearchEndpoint(t *testing.T) {
 	_, _, err = env.DB.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: project.ID, Title: "example task", Author: "tester"})
 	require.NoError(t, err)
 	for _, mode := range []string{"semantic", "hybrid"} {
-		resp, body := envGetRaw(t, env, projectPath(project.ID)+"/search?q=example&mode="+mode)
+		resp, body := envGetRaw(t, env, daemontest.ProjectPath(project.ID)+"/search?q=example&mode="+mode)
 		require.Equal(t, http.StatusServiceUnavailable, resp.StatusCode, string(body))
 	}
-	resp, body := envGetRaw(t, env, projectPath(project.ID)+"/search?q=example&mode=auto")
+	resp, body := envGetRaw(t, env, daemontest.ProjectPath(project.ID)+"/search?q=example&mode=auto")
 	require.Equal(t, http.StatusOK, resp.StatusCode, string(body))
 	require.Contains(t, string(body), "example task")
 	require.Contains(t, string(body), `"degraded":true`)
@@ -67,7 +68,7 @@ func TestEmbeddingProjectPolicyErrorSearchEndpoint(t *testing.T) {
 	})
 	project, err := env.DB.CreateProject(t.Context(), "example-project")
 	require.NoError(t, err)
-	resp, body := envGetRaw(t, env, projectPath(project.ID)+"/search?q=example&mode=semantic")
+	resp, body := envGetRaw(t, env, daemontest.ProjectPath(project.ID)+"/search?q=example&mode=semantic")
 	require.Equal(t, http.StatusServiceUnavailable, resp.StatusCode, string(body))
 	require.Contains(t, string(body), "semantic search is unavailable for this project")
 	require.NotContains(t, string(body), "internal policy detail")

@@ -13,6 +13,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/kata/internal/api"
+	"go.kenn.io/kata/internal/daemon/daemontest"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/jsonl"
 	"go.kenn.io/kata/internal/testenv"
@@ -27,8 +28,8 @@ func TestIssueScopedRestoredLinkResetsPollAndSSE(t *testing.T) {
 	root := createScopedHTTPTestIssue(t, source, project.ID, "Root", nil)
 	hidden := createScopedHTTPTestIssue(t, source, hiddenProject.ID, "Hidden peer", nil)
 	newScopedTokens(t, source, project, root)
-	resp, body := envDoRaw(t, source, http.MethodPost,
-		scopedProjectPath(project.ID, "issues/"+root.ShortID+"/links"),
+	resp, body := daemontest.EnvDoRaw(t, source, http.MethodPost,
+		daemontest.ScopedProjectPath(project.ID, "issues/"+root.ShortID+"/links"),
 		map[string]any{"actor": "coordinator", "type": "blocks", "to_ref": hidden.UID},
 		map[string]string{"Authorization": "Bearer coordinator-token"})
 	require.Equal(t, http.StatusOK, resp.StatusCode, string(body))
@@ -51,8 +52,8 @@ func TestIssueScopedRestoredLinkResetsPollAndSSE(t *testing.T) {
 
 	for name, env := range map[string]*testenv.Env{"original": source, "restored": target} {
 		t.Run(name, func(t *testing.T) {
-			resp, body := envDoRaw(t, env, http.MethodGet,
-				scopedProjectPath(project.ID, "events")+"?"+query, nil,
+			resp, body := daemontest.EnvDoRaw(t, env, http.MethodGet,
+				daemontest.ScopedProjectPath(project.ID, "events")+"?"+query, nil,
 				map[string]string{"Authorization": "Bearer worker-token"})
 			require.Equal(t, http.StatusOK, resp.StatusCode, string(body))
 			var polled api.PollEventsResponse
@@ -65,7 +66,7 @@ func TestIssueScopedRestoredLinkResetsPollAndSSE(t *testing.T) {
 
 			stream := openSSE(t, env, query, http.Header{"Authorization": {"Bearer worker-token"}})
 			defer func() { _ = stream.Body.Close() }()
-			frame, ok := newSSEFramer(stream.Body).Next(t, 2*time.Second)
+			frame, ok := daemontest.NewSSEFramer(stream.Body).Next(t, 2*time.Second)
 			require.True(t, ok)
 			require.Equal(t, "sync.reset_required", frame.Event)
 			require.Equal(t, strconv.FormatInt(linkCursor, 10), frame.ID)
@@ -101,9 +102,9 @@ func TestIssueScopedEventsResetForHiddenInitialLinks(t *testing.T) {
 			stream := openSSE(t, env, "after_id="+strconv.FormatInt(afterID, 10),
 				http.Header{"Authorization": {"Bearer worker-token"}})
 			defer func() { _ = stream.Body.Close() }()
-			framer := newSSEFramer(stream.Body)
+			framer := daemontest.NewSSEFramer(stream.Body)
 
-			resp, body := envDoRaw(t, env, http.MethodPost, scopedProjectPath(other.ID, "issues"),
+			resp, body := daemontest.EnvDoRaw(t, env, http.MethodPost, daemontest.ScopedProjectPath(other.ID, "issues"),
 				map[string]any{
 					"actor": "coordinator", "title": "Hidden linked work",
 					"links": []map[string]any{{"type": "blocks", "to_ref": root.UID, "incoming": incoming}},
@@ -114,8 +115,8 @@ func TestIssueScopedEventsResetForHiddenInitialLinks(t *testing.T) {
 				Event db.Event `json:"event"`
 			}
 			require.NoError(t, json.Unmarshal(body, &created))
-			for _, path := range []string{"/api/v1/events", scopedProjectPath(project.ID, "events")} {
-				resp, body = envDoRaw(t, env, http.MethodGet, path+"?after_id="+strconv.FormatInt(afterID, 10), nil,
+			for _, path := range []string{"/api/v1/events", daemontest.ScopedProjectPath(project.ID, "events")} {
+				resp, body = daemontest.EnvDoRaw(t, env, http.MethodGet, path+"?after_id="+strconv.FormatInt(afterID, 10), nil,
 					map[string]string{"Authorization": "Bearer worker-token"})
 				require.Equal(t, http.StatusOK, resp.StatusCode, string(body))
 				var polled api.PollEventsResponse
@@ -150,7 +151,7 @@ func TestIssueScopedPollResetsForItsProjectRename(t *testing.T) {
 	}{{other, false}, {project, true}} {
 		_, event, _, err := env.DB.RenameProjectAndEvent(t.Context(), tc.project.ID, tc.project.Name+"-renamed", "coordinator")
 		require.NoError(t, err)
-		resp, body := envDoRaw(t, env, http.MethodGet, scopedProjectPath(project.ID, "events")+"?after_id="+strconv.FormatInt(afterID, 10), nil,
+		resp, body := daemontest.EnvDoRaw(t, env, http.MethodGet, daemontest.ScopedProjectPath(project.ID, "events")+"?after_id="+strconv.FormatInt(afterID, 10), nil,
 			map[string]string{"Authorization": "Bearer worker-token"})
 		require.Equal(t, http.StatusOK, resp.StatusCode, string(body))
 		var polled api.PollEventsResponse
@@ -176,8 +177,8 @@ func TestIssueScopedCompoundLinksResetPollAndSSE(t *testing.T) {
 	query := "after_id=" + strconv.FormatInt(afterID, 10)
 	stream := openSSE(t, env, query, http.Header{"Authorization": {"Bearer worker-token"}})
 	defer func() { _ = stream.Body.Close() }()
-	resp, body := envDoRaw(t, env, http.MethodPatch,
-		scopedProjectPath(project.ID, "issues/"+root.ShortID), map[string]any{
+	resp, body := daemontest.EnvDoRaw(t, env, http.MethodPatch,
+		daemontest.ScopedProjectPath(project.ID, "issues/"+root.ShortID), map[string]any{
 			"actor":       "coordinator",
 			"links_delta": map[string]any{"add_related": []string{first.ShortID, second.ShortID}},
 		}, map[string]string{"Authorization": "Bearer coordinator-token"})
@@ -186,9 +187,9 @@ func TestIssueScopedCompoundLinksResetPollAndSSE(t *testing.T) {
 		Event db.Event `json:"event"`
 	}
 	require.NoError(t, json.Unmarshal(body, &mutation))
-	for _, path := range []string{"/api/v1/events", scopedProjectPath(project.ID, "events")} {
+	for _, path := range []string{"/api/v1/events", daemontest.ScopedProjectPath(project.ID, "events")} {
 		t.Run(path, func(t *testing.T) {
-			resp, body := envDoRaw(t, env, http.MethodGet, path+"?"+query, nil,
+			resp, body := daemontest.EnvDoRaw(t, env, http.MethodGet, path+"?"+query, nil,
 				map[string]string{"Authorization": "Bearer worker-token"})
 			require.Equal(t, http.StatusOK, resp.StatusCode, string(body))
 			var polled api.PollEventsResponse
@@ -206,7 +207,7 @@ func TestIssueScopedCompoundLinksResetPollAndSSE(t *testing.T) {
 				response = openSSE(t, env, query, http.Header{"Authorization": {"Bearer worker-token"}})
 				defer func() { _ = response.Body.Close() }()
 			}
-			frame, ok := newSSEFramer(response.Body).Next(t, 2*time.Second)
+			frame, ok := daemontest.NewSSEFramer(response.Body).Next(t, 2*time.Second)
 			require.True(t, ok)
 			require.Equal(t, "sync.reset_required", frame.Event)
 			var reset api.EventReset
@@ -244,7 +245,7 @@ func TestIssueScopedLifecycleEventsSurvivePollHistoryAndDigest(t *testing.T) {
 		"/api/v1/events?after_id=" + strconv.FormatInt(afterID, 10),
 		"/api/v1/ui/snapshot?view=all-open&selected_issue_uid=" + child.UID + "&include_history=true",
 	} {
-		resp, body := envDoRaw(t, env, http.MethodGet, path, nil, headers)
+		resp, body := daemontest.EnvDoRaw(t, env, http.MethodGet, path, nil, headers)
 		require.Equal(t, http.StatusOK, resp.StatusCode, string(body))
 		var response struct {
 			ResetRequired bool             `json:"reset_required"`
@@ -282,7 +283,7 @@ func TestIssueScopedLifecycleEventsSurvivePollHistoryAndDigest(t *testing.T) {
 		}
 		require.NotContains(t, string(body), other.UID)
 	}
-	resp, body := envDoRaw(t, env, http.MethodGet, scopedProjectPath(project.ID, "digest")+"?since="+time.Now().Add(-time.Hour).UTC().Format(time.RFC3339), nil, headers)
+	resp, body := daemontest.EnvDoRaw(t, env, http.MethodGet, daemontest.ScopedProjectPath(project.ID, "digest")+"?since="+time.Now().Add(-time.Hour).UTC().Format(time.RFC3339), nil, headers)
 	require.Equal(t, http.StatusOK, resp.StatusCode, string(body))
 	var digest api.DigestResponse
 	require.NoError(t, json.Unmarshal(body, &digest.Body))
@@ -331,9 +332,9 @@ func TestIssueScopedPollAndLiveSSEUseTypedProjection(t *testing.T) {
 		"after_id="+strconv.FormatInt(afterID, 10),
 		http.Header{"Authorization": []string{"Bearer worker-token"}})
 	defer func() { _ = stream.Body.Close() }()
-	framer := newSSEFramer(stream.Body)
+	framer := daemontest.NewSSEFramer(stream.Body)
 
-	resp, body := envDoRaw(t, env, http.MethodPost, scopedProjectPath(project.ID,
+	resp, body := daemontest.EnvDoRaw(t, env, http.MethodPost, daemontest.ScopedProjectPath(project.ID,
 		"issues/"+child.ShortID+"/comments"),
 		map[string]any{"actor": "coordinator", "body": "status note"},
 		map[string]string{"Authorization": "Bearer coordinator-token"})
@@ -356,7 +357,7 @@ func TestIssueScopedPollAndLiveSSEUseTypedProjection(t *testing.T) {
 	}
 
 	// Catch-up: every polled event envelope must be redacted too.
-	resp, body = envDoRaw(t, env, http.MethodGet,
+	resp, body = daemontest.EnvDoRaw(t, env, http.MethodGet,
 		"/api/v1/events?after_id=0&limit=100", nil, workerHeaders)
 	require.Equalf(t, http.StatusOK, resp.StatusCode, "body: %s", body)
 	var polled struct {
@@ -393,7 +394,7 @@ func TestIssueScopedPollResetsOnUnprojectableEvent(t *testing.T) {
 		project.ID, project.Name, child.ID, child.UID, strings.Repeat("a", 64))
 	require.NoError(t, err)
 
-	resp, body := envDoRaw(t, env, http.MethodGet,
+	resp, body := daemontest.EnvDoRaw(t, env, http.MethodGet,
 		"/api/v1/events?after_id="+strconv.FormatInt(afterID, 10), nil,
 		map[string]string{"Authorization": "Bearer worker-token"})
 	require.Equalf(t, http.StatusOK, resp.StatusCode, "body: %s", body)
@@ -423,7 +424,7 @@ func TestIssueScopedMutationResponsesProjectEvents(t *testing.T) {
 
 	// Assignment is a separate ownership handler and must obey the same
 	// response boundary as the generic action handlers.
-	resp, body := envDoRaw(t, env, http.MethodPost, scopedProjectPath(project.ID,
+	resp, body := daemontest.EnvDoRaw(t, env, http.MethodPost, daemontest.ScopedProjectPath(project.ID,
 		"issues/"+child.ShortID+"/actions/assign"),
 		map[string]any{"actor": "worker-a", "owner": "worker-a"}, workerHeaders)
 	require.Equalf(t, http.StatusOK, resp.StatusCode, "body: %s", body)
@@ -440,7 +441,7 @@ func TestIssueScopedMutationResponsesProjectEvents(t *testing.T) {
 		Events []scopedEnvelope `json:"events"`
 		Event  *scopedEnvelope  `json:"event"`
 	}{}
-	resp, body = envDoRaw(t, env, http.MethodPatch, scopedProjectPath(project.ID,
+	resp, body = daemontest.EnvDoRaw(t, env, http.MethodPatch, daemontest.ScopedProjectPath(project.ID,
 		"issues/"+child.ShortID),
 		map[string]any{"actor": "worker-a", "title": "Renamed child"},
 		workerHeaders)
@@ -454,7 +455,7 @@ func TestIssueScopedMutationResponsesProjectEvents(t *testing.T) {
 
 	// Keyed comment: the stored issue.commented payload carries the caller's
 	// idempotency key and fingerprint; the scoped response must strip them.
-	resp, body = envDoRaw(t, env, http.MethodPost, scopedProjectPath(project.ID,
+	resp, body = daemontest.EnvDoRaw(t, env, http.MethodPost, daemontest.ScopedProjectPath(project.ID,
 		"issues/"+child.ShortID+"/comments"),
 		map[string]any{"actor": "worker-a", "body": "progress note", "teammate": "reviewer-7"},
 		map[string]string{
@@ -486,7 +487,7 @@ func TestIssueScopedMutationResponsesProjectEvents(t *testing.T) {
 			"links": []map[string]any{{"type": "parent", "to_ref": root.ShortID}},
 		}
 	}
-	resp, body = envDoRaw(t, env, http.MethodPost, scopedProjectPath(project.ID, "issues"),
+	resp, body = daemontest.EnvDoRaw(t, env, http.MethodPost, daemontest.ScopedProjectPath(project.ID, "issues"),
 		createBody(), map[string]string{
 			"Authorization":   "Bearer worker-token",
 			"Idempotency-Key": "create-retry-key",
@@ -501,7 +502,7 @@ func TestIssueScopedMutationResponsesProjectEvents(t *testing.T) {
 	require.NotContains(t, string(fresh.Event.Payload), "idempotency_key")
 	require.NotContains(t, string(fresh.Event.Payload), "idempotency_fingerprint")
 
-	resp, body = envDoRaw(t, env, http.MethodPost, scopedProjectPath(project.ID, "issues"),
+	resp, body = daemontest.EnvDoRaw(t, env, http.MethodPost, daemontest.ScopedProjectPath(project.ID, "issues"),
 		createBody(), map[string]string{
 			"Authorization":   "Bearer worker-token",
 			"Idempotency-Key": "create-retry-key",
@@ -518,7 +519,7 @@ func TestIssueScopedMutationResponsesProjectEvents(t *testing.T) {
 
 	// Unscoped responses are unchanged: the coordinator still receives the
 	// raw stored event with infrastructure identity intact.
-	resp, body = envDoRaw(t, env, http.MethodPatch, scopedProjectPath(project.ID,
+	resp, body = daemontest.EnvDoRaw(t, env, http.MethodPatch, daemontest.ScopedProjectPath(project.ID,
 		"issues/"+child.ShortID),
 		map[string]any{"actor": "coordinator", "title": "Coordinator rename"},
 		map[string]string{"Authorization": "Bearer coordinator-token"})
@@ -543,7 +544,7 @@ func TestIssueScopedTimedAssignmentEventsRemainVisible(t *testing.T) {
 	headers := map[string]string{"Authorization": "Bearer worker-token"}
 
 	for _, wantType := range []string{"issue.assigned", "issue.assignment_renewed"} {
-		resp, body := envDoRaw(t, env, http.MethodPost, scopedProjectPath(project.ID,
+		resp, body := daemontest.EnvDoRaw(t, env, http.MethodPost, daemontest.ScopedProjectPath(project.ID,
 			"issues/"+issue.ShortID+"/actions/claim"),
 			map[string]any{"actor": "ignored", "ttl_seconds": 60}, headers)
 		require.Equalf(t, http.StatusOK, resp.StatusCode, "body: %s", body)
@@ -568,7 +569,7 @@ func TestIssueScopedTimedAssignmentEventsRemainVisible(t *testing.T) {
 		ProjectID: project.ID, Now: time.Now().UTC().Add(2 * time.Minute), Limit: 10,
 	})
 	require.NoError(t, err)
-	resp, body := envDoRaw(t, env, http.MethodGet,
+	resp, body := daemontest.EnvDoRaw(t, env, http.MethodGet,
 		"/api/v1/events?after_id=0&limit=100", nil, headers)
 	require.Equalf(t, http.StatusOK, resp.StatusCode, "body: %s", body)
 	var history struct {
@@ -610,7 +611,7 @@ func TestIssueScopedLifecycleAndMoveEventsReachScopedClients(t *testing.T) {
 
 	// Close the child so the scoped audit projection has an authorized close
 	// row that must survive alongside the lifecycle events.
-	resp, body := envDoRaw(t, env, http.MethodPost, scopedProjectPath(project.ID,
+	resp, body := daemontest.EnvDoRaw(t, env, http.MethodPost, daemontest.ScopedProjectPath(project.ID,
 		"issues/"+child.ShortID+"/actions/close"),
 		map[string]any{
 			"actor": "coordinator", "reason": "done",
@@ -620,7 +621,7 @@ func TestIssueScopedLifecycleAndMoveEventsReachScopedClients(t *testing.T) {
 	require.Equalf(t, http.StatusOK, resp.StatusCode, "body: %s", body)
 
 	// Soft delete then restore the child as an unscoped coordinator.
-	resp, body = envDoRaw(t, env, http.MethodPost, scopedProjectPath(project.ID,
+	resp, body = daemontest.EnvDoRaw(t, env, http.MethodPost, daemontest.ScopedProjectPath(project.ID,
 		"issues/"+child.ShortID+"/actions/delete"),
 		map[string]any{"actor": "coordinator"},
 		map[string]string{
@@ -628,7 +629,7 @@ func TestIssueScopedLifecycleAndMoveEventsReachScopedClients(t *testing.T) {
 			"X-Kata-Confirm": "DELETE example-project#" + child.ShortID,
 		})
 	require.Equalf(t, http.StatusOK, resp.StatusCode, "body: %s", body)
-	resp, body = envDoRaw(t, env, http.MethodPost, scopedProjectPath(project.ID,
+	resp, body = daemontest.EnvDoRaw(t, env, http.MethodPost, daemontest.ScopedProjectPath(project.ID,
 		"issues/"+child.ShortID+"/actions/restore"),
 		map[string]any{"actor": "coordinator"}, coordinatorHeaders)
 	require.Equalf(t, http.StatusOK, resp.StatusCode, "body: %s", body)
@@ -636,7 +637,7 @@ func TestIssueScopedLifecycleAndMoveEventsReachScopedClients(t *testing.T) {
 	// Move the arrival issue into the scoped project, then attach it to the
 	// granted subtree. Once linked, the move is authorized history for the
 	// scoped client rather than a hidden membership change.
-	resp, body = envDoRaw(t, env, http.MethodPost,
+	resp, body = daemontest.EnvDoRaw(t, env, http.MethodPost,
 		"/api/v1/projects/"+strconv.FormatInt(hub.ID, 10)+
 			"/issues/"+arrival.ShortID+"/actions/move",
 		map[string]any{"actor": "coordinator", "to_project_uid": project.UID},
@@ -662,7 +663,7 @@ func TestIssueScopedLifecycleAndMoveEventsReachScopedClients(t *testing.T) {
 
 	// Polling: the lifecycle and move events must arrive with typed safe
 	// payloads instead of forcing a scoped reset.
-	resp, body = envDoRaw(t, env, http.MethodGet,
+	resp, body = daemontest.EnvDoRaw(t, env, http.MethodGet,
 		"/api/v1/events?after_id=0&limit=200", nil, workerHeaders)
 	require.Equalf(t, http.StatusOK, resp.StatusCode, "body: %s", body)
 	var polled struct {
@@ -714,7 +715,7 @@ func TestIssueScopedLifecycleAndMoveEventsReachScopedClients(t *testing.T) {
 		{uid: child.UID, wantType: []string{"issue.closed", "issue.soft_deleted", "issue.restored"}},
 		{uid: moved.UID, wantType: []string{"issue.moved"}},
 	} {
-		resp, body = envDoRaw(t, env, http.MethodGet,
+		resp, body = daemontest.EnvDoRaw(t, env, http.MethodGet,
 			"/api/v1/ui/snapshot?view=all-open&selected_issue_uid="+selected.uid+"&include_history=true",
 			nil, workerHeaders)
 		require.Equalf(t, http.StatusOK, resp.StatusCode, "body: %s", body)
@@ -740,8 +741,8 @@ func TestIssueScopedLifecycleAndMoveEventsReachScopedClients(t *testing.T) {
 	// Digest: the scoped report projection must count the lifecycle events
 	// and the move instead of dropping them.
 	since := time.Now().UTC().Add(-time.Hour).Format(time.RFC3339)
-	resp, body = envDoRaw(t, env, http.MethodGet,
-		scopedProjectPath(project.ID, "digest")+"?since="+since, nil, workerHeaders)
+	resp, body = daemontest.EnvDoRaw(t, env, http.MethodGet,
+		daemontest.ScopedProjectPath(project.ID, "digest")+"?since="+since, nil, workerHeaders)
 	require.Equalf(t, http.StatusOK, resp.StatusCode, "body: %s", body)
 	var digest struct {
 		Totals struct {
@@ -758,7 +759,7 @@ func TestIssueScopedLifecycleAndMoveEventsReachScopedClients(t *testing.T) {
 
 	// Audit: the shared scoped report filter must keep the authorized close
 	// row while the lifecycle and move events flow through it.
-	resp, body = envDoRaw(t, env, http.MethodGet,
+	resp, body = daemontest.EnvDoRaw(t, env, http.MethodGet,
 		"/api/v1/audit/closes?project_id="+strconv.FormatInt(project.ID, 10), nil, workerHeaders)
 	require.Equalf(t, http.StatusOK, resp.StatusCode, "body: %s", body)
 	var audit struct {
@@ -788,13 +789,13 @@ func TestIssueScopedReportsPreserveAuthorizedLinkContext(t *testing.T) {
 
 	// Compound link edit mixing an authorized edge (child→root) with a hidden
 	// peer (child→outside) in one issue.links_changed event.
-	resp, body := envDoRaw(t, env, http.MethodPatch, scopedProjectPath(project.ID,
+	resp, body := daemontest.EnvDoRaw(t, env, http.MethodPatch, daemontest.ScopedProjectPath(project.ID,
 		"issues/"+child.ShortID),
 		map[string]any{"actor": "coordinator", "links_delta": map[string]any{
 			"add_related": []string{outside.ShortID},
 		}}, coordinatorHeaders)
 	require.Equalf(t, http.StatusOK, resp.StatusCode, "body: %s", body)
-	resp, body = envDoRaw(t, env, http.MethodPatch, scopedProjectPath(project.ID,
+	resp, body = daemontest.EnvDoRaw(t, env, http.MethodPatch, daemontest.ScopedProjectPath(project.ID,
 		"issues/"+child.ShortID),
 		map[string]any{"actor": "coordinator", "links_delta": map[string]any{
 			"add_related": []string{root.ShortID},
@@ -803,7 +804,7 @@ func TestIssueScopedReportsPreserveAuthorizedLinkContext(t *testing.T) {
 
 	// Create with an authorized initial link (related→child) and a hidden one
 	// (blocked-by outside) folded into the issue.created payload.
-	resp, body = envDoRaw(t, env, http.MethodPost, scopedProjectPath(project.ID, "issues"),
+	resp, body = daemontest.EnvDoRaw(t, env, http.MethodPost, daemontest.ScopedProjectPath(project.ID, "issues"),
 		map[string]any{
 			"actor": "coordinator", "title": "Linked work",
 			"links": []map[string]any{
@@ -819,7 +820,7 @@ func TestIssueScopedReportsPreserveAuthorizedLinkContext(t *testing.T) {
 	require.NoError(t, json.Unmarshal(body, &created))
 
 	// Close it so the audit projection has a parent context to preserve.
-	resp, body = envDoRaw(t, env, http.MethodPost, scopedProjectPath(project.ID,
+	resp, body = daemontest.EnvDoRaw(t, env, http.MethodPost, daemontest.ScopedProjectPath(project.ID,
 		"issues/"+created.Issue.ShortID+"/actions/close"),
 		map[string]any{
 			"actor": "coordinator", "reason": "done",
@@ -829,8 +830,8 @@ func TestIssueScopedReportsPreserveAuthorizedLinkContext(t *testing.T) {
 	require.Equalf(t, http.StatusOK, resp.StatusCode, "body: %s", body)
 
 	since := time.Now().UTC().Add(-time.Hour).Format(time.RFC3339)
-	resp, body = envDoRaw(t, env, http.MethodGet,
-		scopedProjectPath(project.ID, "digest")+"?since="+since, nil,
+	resp, body = daemontest.EnvDoRaw(t, env, http.MethodGet,
+		daemontest.ScopedProjectPath(project.ID, "digest")+"?since="+since, nil,
 		map[string]string{"Authorization": "Bearer worker-token"})
 	require.Equalf(t, http.StatusOK, resp.StatusCode, "body: %s", body)
 	require.NotContains(t, string(body), outside.UID, "digest must hide hidden peer UIDs")
@@ -842,7 +843,7 @@ func TestIssueScopedReportsPreserveAuthorizedLinkContext(t *testing.T) {
 	require.Contains(t, string(body), "related:"+child.ShortID,
 		"digest must preserve authorized issue.created initial links")
 
-	resp, body = envDoRaw(t, env, http.MethodGet,
+	resp, body = daemontest.EnvDoRaw(t, env, http.MethodGet,
 		"/api/v1/audit/closes?project_id="+strconv.FormatInt(project.ID, 10), nil,
 		map[string]string{"Authorization": "Bearer worker-token"})
 	require.Equalf(t, http.StatusOK, resp.StatusCode, "body: %s", body)

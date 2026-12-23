@@ -15,6 +15,7 @@ import (
 
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/daemon"
+	"go.kenn.io/kata/internal/daemon/daemontest"
 	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/uid"
@@ -40,7 +41,7 @@ func TestReadUILaunchTargetReturnsConfiguredBrowserRoute(t *testing.T) {
 	})
 	require.NoError(t, err)
 	manager := newUILaunchTestManager(t, dbh, "https://kata.example")
-	ts := startTestServer(t, httpd.Config{
+	ts := daemontest.StartTestServer(t, httpd.Config{
 		DB: dbh.db, StartedAt: dbh.now, WebSessions: manager,
 		ActiveWebDaemon: "example-remote",
 		WebDaemons: []config.CatalogDaemonConfig{
@@ -76,7 +77,7 @@ func TestReadUILaunchTargetRequiresExactUID(t *testing.T) {
 		{UID: "01J00000000000000000000001", ShortID: "secret-a", ProjectID: 4242},
 		{UID: "01J00000000000000000000002", ShortID: "secret-b", ProjectID: 8484},
 	}
-	ts := startTestServer(t, httpd.Config{
+	ts := daemontest.StartTestServer(t, httpd.Config{
 		DB:        ambiguousUILaunchStore{Storage: dbh.db, matches: leakingMatches},
 		StartedAt: dbh.now, WebSessions: manager,
 	})
@@ -121,7 +122,7 @@ func TestReadUILaunchTargetRejectsUnsafeBrowserOrigins(t *testing.T) {
 			})
 			require.NoError(t, err)
 			manager := newUILaunchTestManager(t, dbh, origin)
-			ts := startTestServer(t, httpd.Config{
+			ts := daemontest.StartTestServer(t, httpd.Config{
 				DB: dbh.db, StartedAt: dbh.now, WebSessions: manager,
 			})
 
@@ -149,7 +150,7 @@ func TestReadUILaunchTargetUnavailableWithoutBrowserOrigin(t *testing.T) {
 		ProjectID: project.ID, Title: "Example task", Author: "user-a",
 	})
 	require.NoError(t, err)
-	ts := startTestServer(t, httpd.Config{DB: dbh.db, StartedAt: dbh.now})
+	ts := daemontest.StartTestServer(t, httpd.Config{DB: dbh.db, StartedAt: dbh.now})
 
 	resp, body := getUILaunchTarget(t, ts, issue.UID)
 
@@ -168,7 +169,7 @@ func TestReadUILaunchTargetUnavailableWithoutBrowserOrigin(t *testing.T) {
 func TestReadUILaunchTargetRequiresAnActiveIssue(t *testing.T) {
 	dbh := openTestDB(t)
 	manager := newUILaunchTestManager(t, dbh, "https://kata.example")
-	ts := startTestServer(t, httpd.Config{
+	ts := daemontest.StartTestServer(t, httpd.Config{
 		DB: dbh.db, StartedAt: dbh.now, WebSessions: manager,
 	})
 	missingUID, err := uid.New()
@@ -198,7 +199,7 @@ func TestReadUILaunchTargetHidesDeletedAndArchivedIssues(t *testing.T) {
 			}
 			require.NoError(t, err)
 			manager := newUILaunchTestManager(t, dbh, "https://kata.example")
-			ts := startTestServer(t, httpd.Config{
+			ts := daemontest.StartTestServer(t, httpd.Config{
 				DB: dbh.db, StartedAt: dbh.now, WebSessions: manager,
 			})
 

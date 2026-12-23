@@ -20,6 +20,7 @@ import (
 
 	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/daemon"
+	"go.kenn.io/kata/internal/daemon/daemontest"
 	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/mcpevents"
@@ -32,7 +33,7 @@ import (
 // mcpEventsWebhook returns a real webhook client whose challenge POST reaches a
 // local TLS receiver that echoes the challenge.
 func mcpEventsWebhook(t *testing.T) *mcpevents.WebhookClient {
-	return mcpEventsWebhookRecording(t, nil)
+	return daemontest.MCPEventsWebhookRecording(t, nil)
 }
 
 // mcpEventsService builds the Events service the way the daemon does, over the
@@ -101,7 +102,7 @@ func mcpEventsCall(t *testing.T, env *testenv.Env, token, method, path string, b
 	if token != "" {
 		headers["Authorization"] = "Bearer " + token
 	}
-	resp, raw := envDoRaw(t, env, method, path, body, headers)
+	resp, raw := daemontest.EnvDoRaw(t, env, method, path, body, headers)
 	return resp.StatusCode, raw
 }
 
@@ -133,7 +134,7 @@ func subscribeBody(args map[string]any, scope map[string]any) map[string]any {
 	body := map[string]any{
 		"name":      mcpevents.EventName,
 		"arguments": selectionArgs(args),
-		"delivery":  map[string]any{"mode": "webhook", "url": mcpEventsURL, "secret": mcpEventsSecret},
+		"delivery":  map[string]any{"mode": "webhook", "url": daemontest.MCPEventsURL, "secret": daemontest.MCPEventsSecret},
 	}
 	if scope != nil {
 		body["forwarder_scope"] = scope
@@ -145,7 +146,7 @@ func unsubscribeBody(args map[string]any) map[string]any {
 	return map[string]any{
 		"name":      mcpevents.EventName,
 		"arguments": selectionArgs(args),
-		"delivery":  map[string]any{"mode": "webhook", "url": mcpEventsURL},
+		"delivery":  map[string]any{"mode": "webhook", "url": daemontest.MCPEventsURL},
 	}
 }
 
@@ -192,7 +193,7 @@ func TestMCPEventsRoutesRoundTrip(t *testing.T) {
 	assert.Contains(t, subscribed.Body.ID, "sub_")
 	require.NotNil(t, subscribed.Body.RefreshBefore, "an absent ttl gets the 24 hour default")
 	assert.True(t, subscribed.Body.DeliveryStatus.Active)
-	assert.NotContains(t, string(raw), mcpEventsSecret)
+	assert.NotContains(t, string(raw), daemontest.MCPEventsSecret)
 	assert.NotContains(t, string(raw), "example.com/events")
 
 	status, raw = mcpEventsCall(t, f.env, "coordinator-token", http.MethodGet, "/api/v1/mcp-events/subscriptions", nil)
@@ -204,7 +205,7 @@ func TestMCPEventsRoutesRoundTrip(t *testing.T) {
 	assert.Equal(t, subscribed.Body.ID, statuses.Body.Subscriptions[0].ID)
 	assert.Equal(t, "example-user", statuses.Body.Subscriptions[0].Recipient)
 	assert.Equal(t, "active", statuses.Body.Subscriptions[0].State)
-	assert.NotContains(t, string(raw), mcpEventsSecret)
+	assert.NotContains(t, string(raw), daemontest.MCPEventsSecret)
 	assert.NotContains(t, string(raw), "example.com/events")
 
 	// Another principal sees none of it.
@@ -238,7 +239,7 @@ func TestMCPEventsRoutesMapErrorsToTheWireCodes(t *testing.T) {
 	assert.Equal(t, "project_uids_not_sorted_unique", data["reason"])
 
 	body := subscribeBody(args, allProjects)
-	body["delivery"] = map[string]any{"mode": "poll", "url": mcpEventsURL, "secret": mcpEventsSecret}
+	body["delivery"] = map[string]any{"mode": "poll", "url": daemontest.MCPEventsURL, "secret": daemontest.MCPEventsSecret}
 	status, raw = post(body)
 	code, data = mcpEventsFailure(t, status, raw)
 	assert.Equal(t, mcpevents.CodeUnsupported, code)
@@ -498,10 +499,10 @@ func TestMCPEventsRoutesReportADisabledService(t *testing.T) {
 }
 
 func TestRevokingATokenPromptlyEndsItsMCPEventsSubscriptions(t *testing.T) {
-	var recorder postRecorder
+	var recorder daemontest.PostRecorder
 	var drains atomic.Int64
 	var clock mcpEventsClock
-	f := newMCPEventsFixture(t, withRunningMCPEventsObserved(t, mcpEventsWebhookRecording(t, &recorder), &clock, &drains))
+	f := newMCPEventsFixture(t, withRunningMCPEventsObserved(t, daemontest.MCPEventsWebhookRecording(t, &recorder), &clock, &drains))
 	args := map[string]any{"for": "example-user"}
 	status, raw := mcpEventsCall(t, f.env, "coordinator-token", http.MethodPost, "/api/v1/mcp-events/subscribe", subscribeBody(args, allProjects))
 	require.Equal(t, http.StatusOK, status, string(raw))
@@ -604,7 +605,7 @@ func TestMCPEventsGoClientCannotTurnAnEmptySelectionIntoEveryProject(t *testing.
 		return nil
 	}))
 	require.NoError(t, err)
-	secret := mcpEventsSecret
+	secret := daemontest.MCPEventsSecret
 	subscribe := func(projects []string, all bool) error {
 		args := generated.MCPEventsArguments{For: "example-user", ProjectUids: projects}
 		if all {
@@ -612,7 +613,7 @@ func TestMCPEventsGoClientCannotTurnAnEmptySelectionIntoEveryProject(t *testing.
 		}
 		_, err := client.McpEventsSubscribe(ctx, &generated.McpEventsSubscribeRequestOptions{Body: &generated.McpEventsSubscribeBody{
 			Name: mcpevents.EventName, Arguments: args,
-			Delivery: generated.MCPEventsDelivery{Mode: "webhook", URL: mcpEventsURL, Secret: &secret},
+			Delivery: generated.MCPEventsDelivery{Mode: "webhook", URL: daemontest.MCPEventsURL, Secret: &secret},
 		}})
 		return err
 	}
@@ -628,7 +629,7 @@ func TestMCPEventsGoClientCannotTurnAnEmptySelectionIntoEveryProject(t *testing.
 	requireInvalidSelection(subscribe([]string{}, false))
 	_, err = client.McpEventsUnsubscribe(ctx, &generated.McpEventsUnsubscribeRequestOptions{Body: &generated.McpEventsUnsubscribeBody{
 		Name: mcpevents.EventName, Arguments: generated.MCPEventsArguments{For: "example-user", ProjectUids: []string{}},
-		Delivery: generated.MCPEventsDelivery{Mode: "webhook", URL: mcpEventsURL},
+		Delivery: generated.MCPEventsDelivery{Mode: "webhook", URL: daemontest.MCPEventsURL},
 	}})
 	requireInvalidSelection(err)
 	requireInvalidSelection(subscribe([]string{f.project.UID}, true))

@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/kata/internal/config"
+	"go.kenn.io/kata/internal/daemon/daemontest"
 	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/issuesync"
@@ -63,10 +64,10 @@ func TestLinearSyncLifecycle(t *testing.T) {
 	require.NoError(t, err)
 	f := newLifecycleLinearFetcher()
 	var wakes, otherWakes atomic.Int32
-	server := startTestServer(t, httpd.Config{DB: d.db, StartedAt: d.now, LinearSyncFetcher: f, LinearSyncWake: func() { wakes.Add(1) }, NotionSyncWake: func() { otherWakes.Add(1) }})
+	server := daemontest.StartTestServer(t, httpd.Config{DB: d.db, StartedAt: d.now, LinearSyncFetcher: f, LinearSyncWake: func() { wakes.Add(1) }, NotionSyncWake: func() { otherWakes.Add(1) }})
 	enable := func(body map[string]any, want int) issueSyncResponseBody {
 		t.Helper()
-		resp, raw := postJSON(t, server, issueSyncEndpoint(p.ID, "linear", "enable"), body)
+		resp, raw := daemontest.PostJSON(t, server, issueSyncEndpoint(p.ID, "linear", "enable"), body)
 		require.Equal(t, want, resp.StatusCode, string(raw))
 		var out issueSyncResponseBody
 		if want == 200 {
@@ -96,7 +97,7 @@ func TestLinearSyncLifecycle(t *testing.T) {
 		enable(b, 400)
 		require.Equal(t, before, f.calls.Load())
 	}
-	resp, raw := postJSON(t, server, issueSyncEndpoint(p.ID, "linear", "once"), map[string]any{})
+	resp, raw := daemontest.PostJSON(t, server, issueSyncEndpoint(p.ID, "linear", "once"), map[string]any{})
 	require.Equal(t, 200, resp.StatusCode, string(raw))
 	require.Contains(t, string(raw), "\"created\":1")
 	mapping, err := d.db.ImportMappingBySource(ctx, p.ID, out.Binding.SourceKey, "issue", "issue:"+linearItemID)
@@ -104,15 +105,15 @@ func TestLinearSyncLifecycle(t *testing.T) {
 	issue, err := d.db.IssueByID(ctx, *mapping.IssueID)
 	require.NoError(t, err)
 	require.Equal(t, "Example task", issue.Title)
-	resp, raw = postJSON(t, server, issueSyncEndpoint(p.ID, "linear", "once"), map[string]any{})
+	resp, raw = daemontest.PostJSON(t, server, issueSyncEndpoint(p.ID, "linear", "once"), map[string]any{})
 	require.Equal(t, 200, resp.StatusCode, string(raw))
 	require.Contains(t, string(raw), "\"unchanged\":1")
 	resp, raw = getStatusBody(t, server, issueSyncEndpoint(p.ID, "linear", "status"))
 	require.Equal(t, 200, resp.StatusCode, string(raw))
 	require.Contains(t, string(raw), "last_success_at")
-	resp, raw = postJSON(t, server, issueSyncEndpoint(p.ID, "linear", "disable"), map[string]any{})
+	resp, raw = daemontest.PostJSON(t, server, issueSyncEndpoint(p.ID, "linear", "disable"), map[string]any{})
 	require.Equal(t, 200, resp.StatusCode, string(raw))
-	resp, raw = postJSON(t, server, issueSyncEndpoint(p.ID, "linear", "once"), map[string]any{})
+	resp, raw = daemontest.PostJSON(t, server, issueSyncEndpoint(p.ID, "linear", "once"), map[string]any{})
 	require.Equal(t, 400, resp.StatusCode, string(raw))
 }
 func TestLinearEnableRejectsBeforeCredentials(t *testing.T) {
@@ -140,8 +141,8 @@ func TestLinearEnableRejectsBeforeCredentials(t *testing.T) {
 			case "unknown config":
 				body["config"].(map[string]any)["api_origin"] = "https://other.example"
 			}
-			server := startTestServer(t, cfg)
-			resp, raw := postJSON(t, server, issueSyncEndpoint(p.ID, "linear", "enable"), body)
+			server := daemontest.StartTestServer(t, cfg)
+			resp, raw := daemontest.PostJSON(t, server, issueSyncEndpoint(p.ID, "linear", "enable"), body)
 			require.Equal(t, want, resp.StatusCode, string(raw))
 			require.Zero(t, f.calls.Load())
 			require.NotContains(t, string(raw), "example-secret")
@@ -170,8 +171,8 @@ func TestLinearEnableRemoteFailureAndIdentity(t *testing.T) {
 			case "states":
 				f.states[0].Type = "unknown"
 			}
-			server := startTestServer(t, httpd.Config{DB: d.db, LinearSyncFetcher: f})
-			resp, raw := postJSON(t, server, issueSyncEndpoint(p.ID, "linear", "enable"), linearEnableBody())
+			server := daemontest.StartTestServer(t, httpd.Config{DB: d.db, LinearSyncFetcher: f})
+			resp, raw := daemontest.PostJSON(t, server, issueSyncEndpoint(p.ID, "linear", "enable"), linearEnableBody())
 			require.Equal(t, want, resp.StatusCode, string(raw))
 			require.NotContains(t, string(raw), "example-secret")
 			_, err = d.db.IssueSyncBindingByProject(t.Context(), p.ID)
@@ -185,8 +186,8 @@ func TestLinearEnableConcurrentChangeAndOnceProgress(t *testing.T) {
 	p, err := d.db.CreateProject(ctx, "example-project")
 	require.NoError(t, err)
 	f := newLifecycleLinearFetcher()
-	server := startTestServer(t, httpd.Config{DB: d.db, LinearSyncFetcher: f})
-	resp, raw := postJSON(t, server, issueSyncEndpoint(p.ID, "linear", "enable"), linearEnableBody())
+	server := daemontest.StartTestServer(t, httpd.Config{DB: d.db, LinearSyncFetcher: f})
+	resp, raw := daemontest.PostJSON(t, server, issueSyncEndpoint(p.ID, "linear", "enable"), linearEnableBody())
 	require.Equal(t, 200, resp.StatusCode, string(raw))
 	entered, release := make(chan struct{}), make(chan struct{})
 	var calls atomic.Int32
@@ -198,7 +199,7 @@ func TestLinearEnableConcurrentChangeAndOnceProgress(t *testing.T) {
 	}
 	finished := make(chan int, 1)
 	go func() {
-		resp, _ := postJSON(t, server, issueSyncEndpoint(p.ID, "linear", "enable"), map[string]any{"config": map[string]any{"since": "2026-01-01"}})
+		resp, _ := daemontest.PostJSON(t, server, issueSyncEndpoint(p.ID, "linear", "enable"), map[string]any{"config": map[string]any{"since": "2026-01-01"}})
 		finished <- resp.StatusCode
 	}()
 	select {
@@ -206,14 +207,14 @@ func TestLinearEnableConcurrentChangeAndOnceProgress(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("validation not reached")
 	}
-	resp, raw = postJSON(t, server, issueSyncEndpoint(p.ID, "linear", "enable"), map[string]any{"interval": "2m"})
+	resp, raw = daemontest.PostJSON(t, server, issueSyncEndpoint(p.ID, "linear", "enable"), map[string]any{"interval": "2m"})
 	require.Equal(t, 200, resp.StatusCode, string(raw))
 	close(release)
 	require.Equal(t, 409, <-finished)
 	entered, release = make(chan struct{}), make(chan struct{})
 	f.beforeScope = func() { close(entered); <-release }
 	go func() {
-		resp, _ := postJSON(t, server, issueSyncEndpoint(p.ID, "linear", "once"), map[string]any{})
+		resp, _ := daemontest.PostJSON(t, server, issueSyncEndpoint(p.ID, "linear", "once"), map[string]any{})
 		finished <- resp.StatusCode
 	}()
 	select {
@@ -228,7 +229,7 @@ func TestLinearEnableConcurrentChangeAndOnceProgress(t *testing.T) {
 	require.Equal(t, "running", out.Status.State)
 	require.NotNil(t, out.Status.Progress)
 	require.Equal(t, "scope", out.Status.Progress.Phase)
-	resp, raw = postJSON(t, server, issueSyncEndpoint(p.ID, "linear", "once"), map[string]any{})
+	resp, raw = daemontest.PostJSON(t, server, issueSyncEndpoint(p.ID, "linear", "once"), map[string]any{})
 	require.Equal(t, 409, resp.StatusCode, string(raw))
 	close(release)
 	require.Equal(t, 200, <-finished)
@@ -241,8 +242,8 @@ func TestLinearReenablePreservesPrivateStatusCheckpoint(t *testing.T) {
 	p, err := d.db.CreateProject(ctx, "example-project")
 	require.NoError(t, err)
 	f := newLifecycleLinearFetcher()
-	server := startTestServer(t, httpd.Config{DB: d.db, LinearSyncFetcher: f})
-	resp, raw := postJSON(t, server, issueSyncEndpoint(p.ID, "linear", "enable"), linearEnableBody())
+	server := daemontest.StartTestServer(t, httpd.Config{DB: d.db, LinearSyncFetcher: f})
+	resp, raw := daemontest.PostJSON(t, server, issueSyncEndpoint(p.ID, "linear", "enable"), linearEnableBody())
 	require.Equal(t, 200, resp.StatusCode, string(raw))
 	b, err := d.db.IssueSyncBindingByProject(ctx, p.ID)
 	require.NoError(t, err)
@@ -254,7 +255,7 @@ func TestLinearReenablePreservesPrivateStatusCheckpoint(t *testing.T) {
 	require.NoError(t, err)
 	_, err = d.db.RecordIssueSyncSuccess(ctx, db.IssueSyncSuccessParams{BindingID: b.ID, StartedAt: at, At: at.Add(time.Second), CursorAt: at})
 	require.NoError(t, err)
-	resp, raw = postJSON(t, server, issueSyncEndpoint(p.ID, "linear", "enable"), map[string]any{"interval": "2m"})
+	resp, raw = daemontest.PostJSON(t, server, issueSyncEndpoint(p.ID, "linear", "enable"), map[string]any{"interval": "2m"})
 	require.Equal(t, 200, resp.StatusCode, string(raw))
 	require.NotContains(t, string(raw), "_status_sync")
 	b, err = d.db.IssueSyncBindingByProject(ctx, p.ID)
@@ -277,23 +278,23 @@ func TestLinearEnableValidatesTargetsAndCanReturnToOneWay(t *testing.T) {
 	p, err := d.db.CreateProject(ctx, "example-project")
 	require.NoError(t, err)
 	f := newLifecycleLinearFetcher()
-	server := startTestServer(t, httpd.Config{DB: d.db, LinearSyncFetcher: f})
+	server := daemontest.StartTestServer(t, httpd.Config{DB: d.db, LinearSyncFetcher: f})
 	body := linearEnableBody()
 	body["status_sync"] = "two-way"
-	resp, raw := postJSON(t, server, issueSyncEndpoint(p.ID, "linear", "enable"), body)
+	resp, raw := daemontest.PostJSON(t, server, issueSyncEndpoint(p.ID, "linear", "enable"), body)
 	require.Equal(t, 400, resp.StatusCode, string(raw))
 	f.states = []linearsync.State{{ID: linearStateID, Type: "unstarted"}, {ID: linearItemID, Type: "completed"}}
 	body["config"].(map[string]any)["closed_state_id"] = linearStateID
-	resp, raw = postJSON(t, server, issueSyncEndpoint(p.ID, "linear", "enable"), body)
+	resp, raw = daemontest.PostJSON(t, server, issueSyncEndpoint(p.ID, "linear", "enable"), body)
 	require.Equal(t, 400, resp.StatusCode, string(raw))
 	body["config"].(map[string]any)["closed_state_id"] = linearItemID
-	resp, raw = postJSON(t, server, issueSyncEndpoint(p.ID, "linear", "enable"), body)
+	resp, raw = daemontest.PostJSON(t, server, issueSyncEndpoint(p.ID, "linear", "enable"), body)
 	require.Equal(t, 200, resp.StatusCode, string(raw))
 	var out issueSyncResponseBody
 	decodeJSON(t, raw, &out)
 	require.Equal(t, "two-way", out.Binding.Config["status_sync"])
 	f.states = f.states[:1]
-	resp, raw = postJSON(t, server, issueSyncEndpoint(p.ID, "linear", "enable"), map[string]any{"status_sync": "one-way"})
+	resp, raw = daemontest.PostJSON(t, server, issueSyncEndpoint(p.ID, "linear", "enable"), map[string]any{"status_sync": "one-way"})
 	require.Equal(t, 200, resp.StatusCode, string(raw))
 	decodeJSON(t, raw, &out)
 	require.Equal(t, "one-way", out.Binding.Config["status_sync"])

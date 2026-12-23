@@ -12,6 +12,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"go.kenn.io/kata/internal/daemon/daemontest"
 )
 
 // TestArchivedProject_SurfaceHandlersReturn404 covers every project-scoped
@@ -72,7 +74,7 @@ func TestArchivedProject_SurfaceHandlersReturn404(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			resp, bs := doReq(t, ts, tc.method, tc.path, tc.body, nil)
-			assertAPIError(t, resp.StatusCode, bs, http.StatusNotFound, "project_not_found")
+			daemontest.AssertAPIError(t, resp.StatusCode, bs, http.StatusNotFound, "project_not_found")
 		})
 	}
 }
@@ -94,7 +96,7 @@ func TestArchivedProject_IssueScopedHandlersReturn404(t *testing.T) {
 
 	// Seed one issue we can target. The issue's number is guaranteed to be
 	// 1 since the project is fresh.
-	resp, bs := postJSON(t, ts, "/api/v1/projects/"+pid+"/issues",
+	resp, bs := daemontest.PostJSON(t, ts, "/api/v1/projects/"+pid+"/issues",
 		map[string]any{"actor": "tester", "title": "to be archived", "body": ""})
 	require.Equal(t, http.StatusOK, resp.StatusCode, string(bs))
 	const issueNumber = 1
@@ -167,7 +169,7 @@ func TestArchivedProject_IssueScopedHandlersReturn404(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			resp, bs := doReq(t, ts, tc.method, tc.path, tc.body, tc.headers)
-			assertAPIError(t, resp.StatusCode, bs, http.StatusNotFound, "project_not_found")
+			daemontest.AssertAPIError(t, resp.StatusCode, bs, http.StatusNotFound, "project_not_found")
 		})
 	}
 }
@@ -180,7 +182,7 @@ func TestArchivedProject_ShowIssueByUIDReturns404(t *testing.T) {
 	ts := h.ts.(*httptest.Server)
 
 	pid := strconv.FormatInt(projectID, 10)
-	resp, bs := postJSON(t, ts, "/api/v1/projects/"+pid+"/issues",
+	resp, bs := daemontest.PostJSON(t, ts, "/api/v1/projects/"+pid+"/issues",
 		map[string]any{"actor": "tester", "title": "uid-show-target", "body": ""})
 	require.Equal(t, http.StatusOK, resp.StatusCode, string(bs))
 	var created struct {
@@ -199,7 +201,7 @@ func TestArchivedProject_ShowIssueByUIDReturns404(t *testing.T) {
 	require.NoError(t, err)
 	defer func() { _ = resp2.Body.Close() }()
 	bs2, _ := io.ReadAll(resp2.Body)
-	assertAPIError(t, resp2.StatusCode, bs2, http.StatusNotFound, "project_not_found")
+	daemontest.AssertAPIError(t, resp2.StatusCode, bs2, http.StatusNotFound, "project_not_found")
 }
 
 // TestListAllIssues_NegativeProjectIDReturns400 pins that
@@ -217,7 +219,7 @@ func TestListAllIssues_NegativeProjectIDReturns400(t *testing.T) {
 	defer func() { _ = resp.Body.Close() }()
 	bs, _ := io.ReadAll(resp.Body)
 
-	assertAPIError(t, resp.StatusCode, bs, http.StatusBadRequest, "validation")
+	daemontest.AssertAPIError(t, resp.StatusCode, bs, http.StatusBadRequest, "validation")
 	assert.Contains(t, string(bs), "project_id", string(bs))
 }
 
@@ -235,5 +237,5 @@ func TestArchivedProject_SSEStreamRejects(t *testing.T) {
 		"/api/v1/events/stream?project_id="+pid, nil,
 		map[string]string{"Accept": "text/event-stream"})
 
-	assertAPIError(t, resp.StatusCode, bs, http.StatusNotFound, "project_not_found")
+	daemontest.AssertAPIError(t, resp.StatusCode, bs, http.StatusNotFound, "project_not_found")
 }

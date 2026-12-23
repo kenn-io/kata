@@ -14,6 +14,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/kata/internal/cron"
+	"go.kenn.io/kata/internal/daemon/daemontest"
 	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/testenv"
@@ -193,7 +194,7 @@ func TestMoveIssue_SameProject_400(t *testing.T) {
 	resp := doPostWithIfMatch(t, env, moveURL(env, src.ID, iss.ShortID), body, ifMatch)
 	defer func() { _ = resp.Body.Close() }()
 	bs, _ := io.ReadAll(resp.Body)
-	assertAPIError(t, resp.StatusCode, bs, http.StatusBadRequest, "same_project")
+	daemontest.AssertAPIError(t, resp.StatusCode, bs, http.StatusBadRequest, "same_project")
 }
 
 func TestMoveIssue_ToProjectUIDNotFound_404(t *testing.T) {
@@ -435,7 +436,7 @@ func TestMoveIssue_StorageConflicts_409(t *testing.T) {
 			ifMatch := fmt.Sprintf(`"rev-%d"`, issue.Revision)
 			resp := doPostWithIfMatch(t, env, moveURL(env, src.ID, issue.ShortID), body, ifMatch)
 			raw := readClose(t, resp)
-			assertAPIError(t, resp.StatusCode, raw, http.StatusConflict, test.code)
+			daemontest.AssertAPIError(t, resp.StatusCode, raw, http.StatusConflict, test.code)
 
 			if test.code == "issue_move_import_mapping_collision" {
 				var envelope struct {
@@ -475,7 +476,7 @@ func TestEditIssue_CrossProjectLinkTargets(t *testing.T) {
 		ProjectID: tgt.ID, Title: "peer three", Author: "tester",
 	})
 	require.NoError(t, err)
-	subjectPath := env.URL + issuePathRef(src.ID, iss.ShortID, "")
+	subjectPath := env.URL + daemontest.IssuePathRef(src.ID, iss.ShortID, "")
 
 	// 1. Foreign ULID resolves as an add target.
 	body := fmt.Sprintf(`{"actor":"tester","links_delta":{"add_related":[%q]}}`, peer1.UID)
@@ -545,7 +546,7 @@ func TestEditIssue_ArchivedPeerRules(t *testing.T) {
 		ProjectID: tgt.ID, Title: "peer to archive", Author: "tester",
 	})
 	require.NoError(t, err)
-	subjectPath := env.URL + issuePathRef(src.ID, iss.ShortID, "")
+	subjectPath := env.URL + daemontest.IssuePathRef(src.ID, iss.ShortID, "")
 
 	// 1. Link subject→peer while the peer's project is active.
 	body := fmt.Sprintf(`{"actor":"tester","links_delta":{"add_related":[%q]}}`, peer.UID)
@@ -598,7 +599,7 @@ func TestEditIssue_ArchivedPeerRules_QualifiedRef(t *testing.T) {
 		ProjectID: tgt.ID, Title: "peer via qualified ref", Author: "tester",
 	})
 	require.NoError(t, err)
-	subjectPath := env.URL + issuePathRef(src.ID, iss.ShortID, "")
+	subjectPath := env.URL + daemontest.IssuePathRef(src.ID, iss.ShortID, "")
 	qualifiedRef := tgt.Name + "#" + peer.ShortID
 
 	// 1. Link subject→peer via qualified ref while the peer's project is active.
@@ -702,8 +703,8 @@ func TestMoveIssuePublishesSubtreeEventsOnce(t *testing.T) {
 	require.NoError(t, err)
 	subscription := env.Broadcaster.Subscribe(httpd.SubFilter{})
 	defer subscription.Unsub()
-	response, raw := envDoRaw(t, env, http.MethodPost,
-		issuePathRef(source.ID, root.ShortID, "actions/move"),
+	response, raw := daemontest.EnvDoRaw(t, env, http.MethodPost,
+		daemontest.IssuePathRef(source.ID, root.ShortID, "actions/move"),
 		map[string]any{"actor": "tester", "to_project_uid": target.UID},
 		map[string]string{"If-Match": fmt.Sprintf(`"rev-%d"`, root.Revision)})
 	require.Equal(t, http.StatusOK, response.StatusCode, string(raw))
@@ -740,7 +741,7 @@ func TestMoveIssueWakesLiveFormerProjectStream(t *testing.T) {
 	require.NoError(t, err)
 	response := openSSE(t, env, fmt.Sprintf("project_id=%d&after_id=%d", source.ID, cursor-1), nil)
 	defer func() { _ = response.Body.Close() }()
-	framer := newSSEFramer(response.Body)
+	framer := daemontest.NewSSEFramer(response.Body)
 	initial, ok := framer.Next(t, 2*time.Second)
 	require.True(t, ok, "initial source event must finish draining before the move")
 	require.Equal(t, "issue.created", initial.Event)
@@ -751,7 +752,7 @@ func TestMoveIssueWakesLiveFormerProjectStream(t *testing.T) {
 	require.NoError(t, err)
 	env.Broadcaster.Broadcast(httpd.NewEventMsg(target.ID, event))
 	env.Broadcaster.Broadcast(httpd.NewResetMsg(target.ID, event.ID))
-	moved, raw := envDoRaw(t, env, http.MethodPost, issuePathRef(source.ID, issue.ShortID, "actions/move"),
+	moved, raw := daemontest.EnvDoRaw(t, env, http.MethodPost, daemontest.IssuePathRef(source.ID, issue.ShortID, "actions/move"),
 		map[string]any{"actor": "tester", "to_project_uid": target.UID},
 		map[string]string{"If-Match": fmt.Sprintf(`"rev-%d"`, issue.Revision)})
 	require.Equal(t, http.StatusOK, moved.StatusCode, string(raw))
@@ -787,7 +788,7 @@ func TestProjectStreamIgnoresUnrelatedEventWakeups(t *testing.T) {
 	require.NoError(t, err)
 	response := openSSE(t, env, fmt.Sprintf("project_id=%d&after_id=%d", source.ID, cursor-1), nil)
 	defer func() { _ = response.Body.Close() }()
-	framer := newSSEFramer(response.Body)
+	framer := daemontest.NewSSEFramer(response.Body)
 	initial, ok := framer.Next(t, 2*time.Second)
 	require.True(t, ok)
 	require.Equal(t, "issue.created", initial.Event)
@@ -798,7 +799,7 @@ func TestProjectStreamIgnoresUnrelatedEventWakeups(t *testing.T) {
 	for range 20 {
 		env.Broadcaster.Broadcast(httpd.NewEventMsg(target.ID, foreign))
 	}
-	own, raw := envDoRaw(t, env, http.MethodPost, fmt.Sprintf("/api/v1/projects/%d/issues", source.ID), map[string]any{"actor": "tester", "title": "source update"}, nil)
+	own, raw := daemontest.EnvDoRaw(t, env, http.MethodPost, fmt.Sprintf("/api/v1/projects/%d/issues", source.ID), map[string]any{"actor": "tester", "title": "source update"}, nil)
 	require.Equal(t, http.StatusOK, own.StatusCode, string(raw))
 	frame, ok := framer.Next(t, 2*time.Second)
 	require.True(t, ok, "source stream must remain available for its own events")

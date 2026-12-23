@@ -7,7 +7,9 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+
 	"go.kenn.io/kata/internal/api"
+	"go.kenn.io/kata/internal/daemon/daemontest"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/testenv"
 )
@@ -27,9 +29,9 @@ func TestMoveSnapshotHiddenLinkResetsScopedEventPoll(t *testing.T) {
 	require.NoError(t, err)
 	moved, err := env.DB.MoveIssueProject(t.Context(), db.MoveIssueProjectIn{IssueID: issue.ID, FromProjectID: source.ID, ToProjectID: target.ID, IfMatchRev: issue.Revision, Actor: "worker"})
 	require.NoError(t, err)
-	headers := bearer("owner-token")
-	headers[requestProjectScopeHeader] = requestScopeValue(t, source.UID, target.UID)
-	response, raw := envDoRaw(t, env, http.MethodGet, fmt.Sprintf("/api/v1/events?after_id=%d", moved.EventID-1), nil, headers)
+	headers := daemontest.Bearer("owner-token")
+	headers[daemontest.RequestProjectScopeHeader] = daemontest.RequestScopeValue(t, source.UID, target.UID)
+	response, raw := daemontest.EnvDoRaw(t, env, http.MethodGet, fmt.Sprintf("/api/v1/events?after_id=%d", moved.EventID-1), nil, headers)
 	require.Equal(t, http.StatusOK, response.StatusCode, string(raw))
 	var result api.PollEventsBody
 	require.NoError(t, json.Unmarshal(raw, &result))

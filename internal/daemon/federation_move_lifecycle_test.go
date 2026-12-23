@@ -8,8 +8,10 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/daemon"
+	"go.kenn.io/kata/internal/daemon/daemontest"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/sqlitestore"
 	"go.kenn.io/kata/internal/testenv"
@@ -17,7 +19,7 @@ import (
 
 func TestPrepareFederationLeaveRetainsPendingMoveSourceCredential(t *testing.T) {
 	ctx := t.Context()
-	store := openReplicaServiceStore(t)
+	store := daemontest.OpenReplicaServiceStore(t)
 	source, err := store.CreateProject(ctx, "leave-move-source")
 	require.NoError(t, err)
 	target, err := store.CreateProject(ctx, "leave-move-target")
@@ -26,7 +28,7 @@ func TestPrepareFederationLeaveRetainsPendingMoveSourceCredential(t *testing.T) 
 		_, err := store.UpsertFederationBinding(ctx, db.FederationBinding{ProjectID: project.ID, Role: db.FederationRoleSpoke, HubURL: "https://hub.example", HubProjectID: project.ID, HubProjectUID: project.UID, Actor: "worker", Enabled: true, PushEnabled: true})
 		require.NoError(t, err)
 	}
-	credentials := newReplicaCredentialStore()
+	credentials := daemontest.NewReplicaCredentialStore()
 	credential := config.FederationCredential{HubURL: "https://hub.example", HubProjectID: source.ID, Actor: "worker", Token: "pending-move-source", ManagedByConfig: true, SpokeProjectName: source.Name}
 	require.NoError(t, credentials.ReserveManagedFederationCredential(ctx, config.FederationManagedCredentialReservation{ProjectUID: source.UID, Credential: credential}))
 	issue, _, err := store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: source.ID, Title: "pending move", Author: "worker"})
@@ -90,7 +92,7 @@ func TestPrepareFederationLeaveFencesConcurrentNativeMove(t *testing.T) {
 	for _, side := range []string{"source", "destination", "failed-credential-mark"} {
 		t.Run(side, func(t *testing.T) {
 			ctx := t.Context()
-			store := openReplicaServiceStore(t)
+			store := daemontest.OpenReplicaServiceStore(t)
 			source, err := store.CreateProject(ctx, "prepare-race-source")
 			require.NoError(t, err)
 			target, err := store.CreateProject(ctx, "prepare-race-target")
@@ -105,7 +107,7 @@ func TestPrepareFederationLeaveFencesConcurrentNativeMove(t *testing.T) {
 			if side == "destination" {
 				leaving = target
 			}
-			credentials := &prepareLeaveFailureCredentialStore{replicaCredentialStore: newReplicaCredentialStore()}
+			credentials := &prepareLeaveFailureCredentialStore{ReplicaCredentialStore: daemontest.NewReplicaCredentialStore()}
 			credential := config.FederationCredential{HubURL: "https://hub.example", HubProjectID: leaving.ID, Actor: "worker", Token: "prepare-race-token", ManagedByConfig: true, SpokeProjectName: leaving.Name}
 			require.NoError(t, credentials.ReserveManagedFederationCredential(ctx, config.FederationManagedCredentialReservation{ProjectUID: leaving.UID, Credential: credential}))
 			other, err := sqlitestore.Open(ctx, store.Path())
@@ -150,7 +152,7 @@ func TestPrepareFederationLeaveFencesConcurrentNativeMove(t *testing.T) {
 func overtakenLeaveFixture(t *testing.T, store db.Storage) db.Project {
 	t.Helper()
 	ctx := t.Context()
-	hub := openReplicaServiceStore(t)
+	hub := daemontest.OpenReplicaServiceStore(t)
 	var remote []db.Project
 	var local []db.Project
 	for i, name := range []string{"overtaken-source", "overtaken-target", "overtaken-away"} {
@@ -198,9 +200,9 @@ func TestLeaveFederationRouteOvertakenMove(t *testing.T) {
 	env := testenv.New(t)
 	source := overtakenLeaveFixture(t, env.DB)
 	path := fmt.Sprintf("/api/v1/federation/replicas/%d/actions/leave", source.ID)
-	response, raw := envDoRaw(t, env, http.MethodPost, path, map[string]any{"disposition": "archive", "actor": "worker", "preflight": true, "force": true}, nil)
+	response, raw := daemontest.EnvDoRaw(t, env, http.MethodPost, path, map[string]any{"disposition": "archive", "actor": "worker", "preflight": true, "force": true}, nil)
 	require.Equal(t, http.StatusConflict, response.StatusCode, string(raw))
 	require.Contains(t, string(raw), "federation_lifecycle_blocked")
-	response, raw = envDoRaw(t, env, http.MethodPost, path, map[string]any{"disposition": "detach", "actor": "worker", "prepare": true}, nil)
+	response, raw = daemontest.EnvDoRaw(t, env, http.MethodPost, path, map[string]any{"disposition": "detach", "actor": "worker", "prepare": true}, nil)
 	require.Equal(t, http.StatusOK, response.StatusCode, string(raw))
 }

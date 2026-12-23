@@ -8,6 +8,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/kata/internal/daemon/daemontest"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/testenv"
 )
@@ -25,7 +26,7 @@ func TestScopedProjectResolveIgnoresAliasWithExplicitName(t *testing.T) {
 	})
 	require.NoError(t, err)
 	alias := "https://daemon.example/example-project.git"
-	resp, body := envDoRaw(t, env, http.MethodPost, "/api/v1/projects/resolve",
+	resp, body := daemontest.EnvDoRaw(t, env, http.MethodPost, "/api/v1/projects/resolve",
 		map[string]any{"name": project.Name, "alias": map[string]string{"identity": alias, "kind": "git"}},
 		map[string]string{"Authorization": "Bearer worker-token"})
 	require.Equal(t, http.StatusOK, resp.StatusCode, string(body))
@@ -49,9 +50,9 @@ func TestScopedLinkDeletionHidesOutsideParent(t *testing.T) {
 		ExpiresAt: new(time.Now().UTC().Add(time.Hour)),
 	})
 	require.NoError(t, err)
-	resp, body := envDoRaw(t, env, http.MethodDelete,
+	resp, body := daemontest.EnvDoRaw(t, env, http.MethodDelete,
 		"/api/v1/projects/"+strconv.FormatInt(project.ID, 10)+"/issues/"+root.ShortID+
 			"/links/"+strconv.FormatInt(link.ID, 10)+"?actor=worker", nil,
 		map[string]string{"Authorization": "Bearer worker-token"})
-	assertAPIError(t, resp.StatusCode, body, http.StatusNotFound, "issue_not_found")
+	daemontest.AssertAPIError(t, resp.StatusCode, body, http.StatusNotFound, "issue_not_found")
 }

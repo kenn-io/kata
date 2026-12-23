@@ -7,6 +7,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/kata/internal/daemon/daemontest"
 	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/testenv"
@@ -46,8 +47,8 @@ func TestMovedIssueForceReleaseUsesCurrentHub(t *testing.T) {
 				if refKind == "ULID" {
 					ref = issue.UID
 				}
-				var result claimResponseBody
-				response := claimPost(t, env, source.ID, ref, "force_release", map[string]any{"actor": "administrator", "reason": "handoff"}, bearer("owner-token"), &result)
+				var result daemontest.ClaimResponseBody
+				response := claimPost(t, env, source.ID, ref, "force_release", map[string]any{"actor": "administrator", "reason": "handoff"}, daemontest.Bearer("owner-token"), &result)
 				require.Equal(t, http.StatusOK, response.StatusCode)
 				require.True(t, result.Granted)
 				require.NotNil(t, result.Claim)
@@ -55,7 +56,7 @@ func TestMovedIssueForceReleaseUsesCurrentHub(t *testing.T) {
 				require.NotNil(t, result.Claim.ReleasedAt)
 				require.NotNil(t, result.Claim.ReleaseReason)
 				require.Equal(t, "handoff", *result.Claim.ReleaseReason)
-				message := receiveMsg(t, subscription.Ch, time.Second, "current-project force-release event")
+				message := daemontest.ReceiveMsg(t, subscription.Ch, time.Second, "current-project force-release event")
 				require.NotNil(t, message.Event)
 				require.Equal(t, "claim.force_released", message.Event.Type)
 				require.Equal(t, target.ID, message.Event.ProjectID)
@@ -69,10 +70,10 @@ func TestMovedIssueForceReleaseUsesCurrentHub(t *testing.T) {
 
 func TestMovedIssueLeaseStealThroughHistoricalRef(t *testing.T) {
 	env, source, target, issue := movedForceReleaseFixture(t, false)
-	response := claimPost(t, env, source.ID, issue.ShortID, "force_release", map[string]any{"actor": "new-holder", "reason": "handoff"}, bearer("owner-token"), nil)
+	response := claimPost(t, env, source.ID, issue.ShortID, "force_release", map[string]any{"actor": "new-holder", "reason": "handoff"}, daemontest.Bearer("owner-token"), nil)
 	require.Equal(t, http.StatusOK, response.StatusCode)
-	var result claimResponseBody
-	response = claimPost(t, env, source.ID, issue.ShortID, "claim", map[string]any{"holder": "new-holder", "claim_kind": "hard"}, bearer("owner-token"), &result)
+	var result daemontest.ClaimResponseBody
+	response = claimPost(t, env, source.ID, issue.ShortID, "claim", map[string]any{"holder": "new-holder", "claim_kind": "hard"}, daemontest.Bearer("owner-token"), &result)
 	require.Equal(t, http.StatusOK, response.StatusCode)
 	require.True(t, result.Granted)
 	status, err := env.DB.ClaimStatusReadOnly(t.Context(), target.ID, issue.UID, time.Now())
@@ -83,22 +84,22 @@ func TestMovedIssueLeaseStealThroughHistoricalRef(t *testing.T) {
 
 func TestMovedIssueForceReleaseRecoversSoftDeletedHardLease(t *testing.T) {
 	env, source, target, issue := movedForceReleaseFixture(t, false)
-	headers := bearer("owner-token")
+	headers := daemontest.Bearer("owner-token")
 	headers["X-Kata-Confirm"] = "DELETE " + target.Name + "#" + issue.ShortID
-	response, raw := envDoRaw(t, env, http.MethodPost, issuePathRef(target.ID, issue.UID, "actions/delete"),
+	response, raw := daemontest.EnvDoRaw(t, env, http.MethodPost, daemontest.IssuePathRef(target.ID, issue.UID, "actions/delete"),
 		map[string]string{"actor": "other-holder"}, headers)
 	require.Equal(t, http.StatusOK, response.StatusCode, string(raw))
 
-	restorePath := issuePathRef(target.ID, issue.UID, "actions/restore")
-	response, raw = envDoRaw(t, env, http.MethodPost, restorePath,
-		map[string]string{"actor": "new-holder"}, bearer("owner-token"))
-	assertAPIError(t, response.StatusCode, raw, http.StatusConflict, "claim_denied")
+	restorePath := daemontest.IssuePathRef(target.ID, issue.UID, "actions/restore")
+	response, raw = daemontest.EnvDoRaw(t, env, http.MethodPost, restorePath,
+		map[string]string{"actor": "new-holder"}, daemontest.Bearer("owner-token"))
+	daemontest.AssertAPIError(t, response.StatusCode, raw, http.StatusConflict, "claim_denied")
 
-	response, raw = envDoRaw(t, env, http.MethodPost, claimActionPath(source.ID, issue.ShortID, "force_release"),
-		map[string]string{"actor": "administrator", "reason": "unavailable holder recovery"}, bearer("owner-token"))
+	response, raw = daemontest.EnvDoRaw(t, env, http.MethodPost, claimActionPath(source.ID, issue.ShortID, "force_release"),
+		map[string]string{"actor": "administrator", "reason": "unavailable holder recovery"}, daemontest.Bearer("owner-token"))
 	require.Equal(t, http.StatusOK, response.StatusCode, string(raw))
-	response, raw = envDoRaw(t, env, http.MethodPost, restorePath,
-		map[string]string{"actor": "new-holder"}, bearer("owner-token"))
+	response, raw = daemontest.EnvDoRaw(t, env, http.MethodPost, restorePath,
+		map[string]string{"actor": "new-holder"}, daemontest.Bearer("owner-token"))
 	require.Equal(t, http.StatusOK, response.StatusCode, string(raw))
 	restored, err := env.DB.IssueByUID(t.Context(), issue.UID, db.IncludeDeletedNo)
 	require.NoError(t, err)

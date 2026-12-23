@@ -9,6 +9,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/kata/internal/daemon/daemontest"
 	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/testenv"
@@ -26,7 +27,7 @@ type rowDatesFixture struct {
 func newRowDatesFixture(t *testing.T) rowDatesFixture {
 	t.Helper()
 	env := testenv.New(t, func(cfg *httpd.Config) { cfg.DefaultTimezone = "America/New_York" })
-	project := seedProject(t, env, "spoke-project")
+	project := daemontest.SeedProject(t, env, "spoke-project")
 	create := func(title string, meta map[string]string) db.Issue {
 		values := map[string]jsontext.Value{}
 		for key, value := range meta {

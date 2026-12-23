@@ -9,6 +9,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/kata/internal/api"
+	"go.kenn.io/kata/internal/daemon/daemontest"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/testenv"
 	"go.kenn.io/kata/internal/uid"
@@ -42,11 +43,11 @@ func TestIssueScopedExactUIDLookupCannotProbeHiddenExistence(t *testing.T) {
 	headers := map[string]string{"Authorization": "Bearer worker-token"}
 
 	// Sanity: an in-subtree UID still resolves for the scoped caller.
-	resp, body := envDoRaw(t, env, http.MethodGet, "/api/v1/issues/"+child.UID, nil, headers)
+	resp, body := daemontest.EnvDoRaw(t, env, http.MethodGet, "/api/v1/issues/"+child.UID, nil, headers)
 	require.Equalf(t, http.StatusOK, resp.StatusCode, "body: %s", body)
 
-	hiddenResp, hiddenBody := envDoRaw(t, env, http.MethodGet, "/api/v1/issues/"+hidden.UID, nil, headers)
-	missingResp, missingBody := envDoRaw(t, env, http.MethodGet, "/api/v1/issues/"+missingUID, nil, headers)
+	hiddenResp, hiddenBody := daemontest.EnvDoRaw(t, env, http.MethodGet, "/api/v1/issues/"+hidden.UID, nil, headers)
+	missingResp, missingBody := daemontest.EnvDoRaw(t, env, http.MethodGet, "/api/v1/issues/"+missingUID, nil, headers)
 
 	require.Equal(t, http.StatusNotFound, hiddenResp.StatusCode, string(hiddenBody))
 	var hiddenEnvelope api.ErrorEnvelope
@@ -65,7 +66,7 @@ func TestIssueScopedExactUIDLookupCannotProbeHiddenExistence(t *testing.T) {
 	require.Equal(t, "no issue matches uid "+missingUID, missingEnvelope.Error.Message)
 
 	// Unscoped callers keep their descriptive miss message.
-	unscopedResp, unscopedBody := envDoRaw(t, env, http.MethodGet,
+	unscopedResp, unscopedBody := daemontest.EnvDoRaw(t, env, http.MethodGet,
 		"/api/v1/issues/"+missingUID, nil,
 		map[string]string{"Authorization": "Bearer bootstrap-token"})
 	require.Equal(t, http.StatusNotFound, unscopedResp.StatusCode)
@@ -96,8 +97,8 @@ func TestIssueScopedExactUIDLookupHidesProjectIdentity(t *testing.T) {
 
 	missingUID, err := uid.New()
 	require.NoError(t, err)
-	foreignResp, foreignBody := envDoRaw(t, env, http.MethodGet, "/api/v1/issues/"+foreign.UID, nil, headers)
-	missingResp, missingBody := envDoRaw(t, env, http.MethodGet, "/api/v1/issues/"+missingUID, nil, headers)
+	foreignResp, foreignBody := daemontest.EnvDoRaw(t, env, http.MethodGet, "/api/v1/issues/"+foreign.UID, nil, headers)
+	missingResp, missingBody := daemontest.EnvDoRaw(t, env, http.MethodGet, "/api/v1/issues/"+missingUID, nil, headers)
 
 	require.Equal(t, http.StatusNotFound, foreignResp.StatusCode)
 	require.Equal(t, http.StatusNotFound, missingResp.StatusCode)

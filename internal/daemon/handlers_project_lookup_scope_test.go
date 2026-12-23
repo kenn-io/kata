@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/kata/internal/daemon"
+	"go.kenn.io/kata/internal/daemon/daemontest"
 	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/testenv"
@@ -29,12 +30,12 @@ func TestIssueScopedProjectLookupHidesMetadata(t *testing.T) {
 	newScopedTokens(t, env, project, root)
 	headers := map[string]string{"Authorization": "Bearer worker-token"}
 
-	ownerResp, ownerBody := envDoRaw(t, env, http.MethodGet, "/api/v1/projects/resolve?name=example-project", nil, map[string]string{"Authorization": "Bearer bootstrap-token"})
+	ownerResp, ownerBody := daemontest.EnvDoRaw(t, env, http.MethodGet, "/api/v1/projects/resolve?name=example-project", nil, map[string]string{"Authorization": "Bearer bootstrap-token"})
 	require.Equal(t, http.StatusOK, ownerResp.StatusCode, string(ownerBody))
 	require.Contains(t, string(ownerBody), "hidden-value")
-	showResp, showBody := envDoRaw(t, env, http.MethodGet, fmt.Sprintf("/api/v1/projects/%d", project.ID), nil, headers)
+	showResp, showBody := daemontest.EnvDoRaw(t, env, http.MethodGet, fmt.Sprintf("/api/v1/projects/%d", project.ID), nil, headers)
 	require.Equal(t, http.StatusOK, showResp.StatusCode, string(showBody))
-	lookupResp, lookupBody := envDoRaw(t, env, http.MethodGet, "/api/v1/projects/resolve?name=example-project", nil, headers)
+	lookupResp, lookupBody := daemontest.EnvDoRaw(t, env, http.MethodGet, "/api/v1/projects/resolve?name=example-project", nil, headers)
 	require.Equal(t, http.StatusOK, lookupResp.StatusCode, string(lookupBody))
 	var show, lookup struct {
 		Project map[string]any `json:"project"`
@@ -85,7 +86,7 @@ func TestReadProjectByNameHostScope(t *testing.T) {
 
 func TestReviewScopedLookupDoesNotRevealOtherProjectNames(t *testing.T) {
 	env := testenv.New(t)
-	f := newProjectAccessFixture(t, env.DB)
+	f := daemontest.NewProjectAccessFixture(t, env.DB)
 	newScopedTokens(t, env, f.Public, f.Visible)
 	for _, tc := range []struct {
 		name, actor string
@@ -93,7 +94,7 @@ func TestReviewScopedLookupDoesNotRevealOtherProjectNames(t *testing.T) {
 	}{
 		{"issue scope", "", map[string]string{"Authorization": "Bearer worker-token"}},
 		{"nonmember", "nonmember", nil},
-		{"narrowed owner", "admin", map[string]string{requestProjectScopeHeader: requestScopeValue(t, f.Public.UID)}},
+		{"narrowed owner", "admin", map[string]string{daemontest.RequestProjectScopeHeader: daemontest.RequestScopeValue(t, f.Public.UID)}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			status, _, body := f.Request(t, http.MethodGet, "/api/v1/projects/resolve?name="+f.Public.Name, tc.actor, nil, tc.headers)
@@ -113,7 +114,7 @@ func TestReviewScopedLookupDoesNotRevealOtherProjectNames(t *testing.T) {
 
 func TestResolveHiddenArchivedMatchesMissing(t *testing.T) {
 	env := testenv.New(t)
-	f := newProjectAccessFixture(t, env.DB)
+	f := daemontest.NewProjectAccessFixture(t, env.DB)
 	requests := []map[string]any{
 		{"alias": map[string]any{"identity": "github.com/example/target-project", "kind": "git"}},
 		{"name": "target-project"},

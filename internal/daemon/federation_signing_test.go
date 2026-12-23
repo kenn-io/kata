@@ -25,6 +25,7 @@ import (
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/cron"
 	"go.kenn.io/kata/internal/daemon"
+	"go.kenn.io/kata/internal/daemon/daemontest"
 	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/sqlitestore"
@@ -49,7 +50,7 @@ func TestSignedFederationRestrictedIngressRoundTrip(t *testing.T) {
 		require.NoError(t, err)
 		t.Cleanup(func() { require.NoError(t, hubDB.Close()) })
 		env := &testenv.Env{DB: hubDB}
-		credentials := newReplicaCredentialStore()
+		credentials := daemontest.NewReplicaCredentialStore()
 		spokeDB, err := sqlitestore.Open(t.Context(), filepath.Join(home, "spoke.db"))
 		require.NoError(t, err)
 		t.Cleanup(func() { require.NoError(t, spokeDB.Close()) })
@@ -63,7 +64,7 @@ func TestSignedFederationRestrictedIngressRoundTrip(t *testing.T) {
 		})
 		spokeHTTP := httptest.NewTestServer(t, spokeServer.Handler())
 		spoke := &testenv.Env{DB: spokeDB, URL: "http://spoke.example", HTTP: spokeHTTP.Client()}
-		project, issue := createClaimHubIssueNamed(t, env, "hub-project")
+		project, issue := daemontest.CreateClaimHubIssueNamed(t, env, "hub-project")
 		enrollment, err := env.DB.CreateFederationEnrollment(t.Context(), db.CreateFederationEnrollmentParams{
 			Token: "enrollment-secret", SpokeInstanceUID: spoke.DB.InstanceUID(), ProjectID: &project.ID, Capabilities: "pull,push,claim", Actor: "enrolled-actor",
 		})
@@ -165,7 +166,7 @@ func TestSignedFederationRestrictedIngressRoundTrip(t *testing.T) {
 		require.Equal(t, http.StatusOK, firstDisconnect.Code, firstDisconnect.Body.String())
 		mainHandler, err := server.HandlerFor(httpd.ListenerPolicy{Kind: httpd.ListenerSharedTCP, Origin: "https://daemon.example"})
 		require.NoError(t, err)
-		headRequest := httptest.NewRequestWithContext(t.Context(), http.MethodHead, "https://daemon.example"+projectPath(project.ID)+"/federation/metadata", nil)
+		headRequest := httptest.NewRequestWithContext(t.Context(), http.MethodHead, "https://daemon.example"+daemontest.ProjectPath(project.ID)+"/federation/metadata", nil)
 		headRequest.Header.Set("Authorization", "Bearer "+enrollment.Token)
 		headResponse := httptest.NewRecorder()
 		mainHandler.ServeHTTP(headResponse, headRequest)
@@ -174,7 +175,7 @@ func TestSignedFederationRestrictedIngressRoundTrip(t *testing.T) {
 		// charging the native host federation admission policy a second time.
 		mainPayload, err := json.Marshal(federationIngestBody())
 		require.NoError(t, err)
-		mainPath := projectPath(project.ID) + "/federation/events:ingest"
+		mainPath := daemontest.ProjectPath(project.ID) + "/federation/events:ingest"
 		mainRequest, err := http.NewRequestWithContext(t.Context(), http.MethodPost, base+mainPath, bytes.NewReader(mainPayload))
 		require.NoError(t, err)
 		mainRequest.Header.Set("Authorization", "Bearer "+enrollment.Token)
@@ -243,12 +244,12 @@ func TestSignedFederationRestrictedIngressRoundTrip(t *testing.T) {
 		// The spoke's real local API forwards with its saved signing source.
 		spokeAuth := map[string]string{"Authorization": "Bearer spoke-user-token"}
 		for _, action := range []string{"acquire", "renew", "release"} {
-			resp, raw := envDoRaw(t, spoke, http.MethodPost, fmt.Sprintf("/api/v1/projects/%d/issues/%s/lease/actions/%s", replica.Project.ID, mirrored.ShortID, action), map[string]any{"holder": "enrolled-actor", "client_kind": "cli", "claim_kind": "timed", "ttl_seconds": 300, "purpose": "edit"}, spokeAuth)
+			resp, raw := daemontest.EnvDoRaw(t, spoke, http.MethodPost, fmt.Sprintf("/api/v1/projects/%d/issues/%s/lease/actions/%s", replica.Project.ID, mirrored.ShortID, action), map[string]any{"holder": "enrolled-actor", "client_kind": "cli", "claim_kind": "timed", "ttl_seconds": 300, "purpose": "edit"}, spokeAuth)
 			require.Equal(t, http.StatusOK, resp.StatusCode, string(raw))
 		}
-		resp, raw := envDoRaw(t, spoke, http.MethodGet, fmt.Sprintf("/api/v1/projects/%d/issues/%s/lease", replica.Project.ID, mirrored.ShortID), nil, spokeAuth)
+		resp, raw := daemontest.EnvDoRaw(t, spoke, http.MethodGet, fmt.Sprintf("/api/v1/projects/%d/issues/%s/lease", replica.Project.ID, mirrored.ShortID), nil, spokeAuth)
 		require.Equal(t, http.StatusOK, resp.StatusCode, string(raw))
-		resp, raw = envDoRaw(t, spoke, http.MethodPost, fmt.Sprintf("/api/v1/projects/%d/issues/%s/actions/claim", replica.Project.ID, mirrored.ShortID), map[string]any{"actor": "enrolled-actor", "ttl_seconds": 300}, spokeAuth)
+		resp, raw = daemontest.EnvDoRaw(t, spoke, http.MethodPost, fmt.Sprintf("/api/v1/projects/%d/issues/%s/actions/claim", replica.Project.ID, mirrored.ShortID), map[string]any{"actor": "enrolled-actor", "ttl_seconds": 300}, spokeAuth)
 		require.Equal(t, http.StatusOK, resp.StatusCode, string(raw))
 		// Valid MACs cannot widen the bearer capability or global project scope.
 		globalClient, err := federation.NewClient(t.Context(), base, globalEnrollment.Token, clientpkg.Opts{FederationSigning: &globalSource})
@@ -273,13 +274,13 @@ func TestSignedFederationRestrictedIngressRoundTrip(t *testing.T) {
 			_ = resp.Body.Close()
 			require.Equal(t, http.StatusNotFound, resp.StatusCode, p)
 		}
-		other := createFederatedHubProject(t, env, "other-project")
+		other := daemontest.CreateFederatedHubProject(t, env, "other-project")
 		_, err = client.ProjectFederation(t.Context(), other.ID)
 		require.Error(t, err)
 		require.NoError(t, env.DB.RevokeFederationEnrollment(t.Context(), enrollment.Enrollment.ID))
 		_, err = client.ProjectFederation(t.Context(), project.ID)
 		require.Error(t, err)
-		removedRequest, err := http.NewRequestWithContext(t.Context(), http.MethodGet, base+projectPath(project.ID)+"/federation/metadata", nil)
+		removedRequest, err := http.NewRequestWithContext(t.Context(), http.MethodGet, base+daemontest.ProjectPath(project.ID)+"/federation/metadata", nil)
 		require.NoError(t, err)
 		removedRequest.Header.Set("Authorization", "Bearer "+removedEnrollment.Token)
 		require.NoError(t, federationsigning.Sign(removedRequest, removedSource))
@@ -345,7 +346,7 @@ func TestSignedRelayAcceptAllowsSupportedBulkBody(t *testing.T) {
 		project, err := store.CreateProject(t.Context(), "spoke-project")
 		require.NoError(t, err)
 		enrollment, err := store.CreateFederationEnrollment(t.Context(), db.CreateFederationEnrollmentParams{
-			Token: "relay-token", SpokeInstanceUID: federationTestSpokeUID, ProjectID: &project.ID,
+			Token: "relay-token", SpokeInstanceUID: daemontest.FederationTestSpokeUID, ProjectID: &project.ID,
 			Capabilities: "push", Actor: "example-actor",
 		})
 		require.NoError(t, err)
@@ -409,8 +410,8 @@ func TestFederationIngressServesMemberPastSixteenConnections(t *testing.T) {
 	t.Setenv("TEST_LISTENER_KEY", strings.Repeat("k", 64))
 	source := signingpolicy.Source{KeyID: "key-a", KeyEnv: "TEST_LISTENER_KEY"}
 	env := testenv.New(t)
-	project := createFederatedHubProject(t, env, "hub-project")
-	enrollment, err := env.DB.CreateFederationEnrollment(t.Context(), db.CreateFederationEnrollmentParams{Token: "enrollment", SpokeInstanceUID: federationTestSpokeUID, ProjectID: &project.ID, Capabilities: "pull", Actor: "tester"})
+	project := daemontest.CreateFederatedHubProject(t, env, "hub-project")
+	enrollment, err := env.DB.CreateFederationEnrollment(t.Context(), db.CreateFederationEnrollmentParams{Token: "enrollment", SpokeInstanceUID: daemontest.FederationTestSpokeUID, ProjectID: &project.ID, Capabilities: "pull", Actor: "tester"})
 	require.NoError(t, err)
 	state := filepath.Join(t.TempDir(), "replay.state")
 	require.NoError(t, federationsigning.InitializeReplayState(state))
@@ -418,7 +419,7 @@ func TestFederationIngressServesMemberPastSixteenConnections(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = verifier.Close() })
 	verifier.SkipStartupForTest()
-	reads := newFederationReadProbe(env.DB)
+	reads := daemontest.NewFederationReadProbe(env.DB)
 	srv := daemon.NewServer(httpd.Config{DB: reads.HubStore(), FederationSigning: verifier})
 	t.Cleanup(func() { _ = srv.Close() })
 	listener, err := new(net.ListenConfig).Listen(t.Context(), "tcp", "127.0.0.1:0")
@@ -444,7 +445,7 @@ func TestFederationIngressServesMemberPastSixteenConnections(t *testing.T) {
 	}
 	polls := make(chan error, 16)
 	for i := range 16 {
-		r := request(fmt.Sprintf("%s/federation/events?after_id=%d&wait=30", projectPath(project.ID), cursor))
+		r := request(fmt.Sprintf("%s/federation/events?after_id=%d&wait=30", daemontest.ProjectPath(project.ID), cursor))
 		go func() {
 			resp, err := client.Do(r) //nolint:gosec // test-owned loopback listener
 			if err == nil {
@@ -461,7 +462,7 @@ func TestFederationIngressServesMemberPastSixteenConnections(t *testing.T) {
 	}
 	metadataCtx, stopMetadata := context.WithTimeout(ctx, 5*time.Second)
 	defer stopMetadata()
-	metadata := request(projectPath(project.ID) + "/federation/metadata").WithContext(metadataCtx)
+	metadata := request(daemontest.ProjectPath(project.ID) + "/federation/metadata").WithContext(metadataCtx)
 	resp, err := client.Do(metadata) //nolint:gosec // test-owned loopback listener
 	require.NoError(t, err)
 	defer func() { _ = resp.Body.Close() }()
@@ -475,22 +476,22 @@ func TestFederationIngressServesMemberPastSixteenConnections(t *testing.T) {
 
 func TestRequiredSigningPreservesLocalBearerLeaseAuthority(t *testing.T) {
 	env := testenv.New(t, func(cfg *httpd.Config) { cfg.Auth.Token = "owner-bearer"; cfg.FederationSigningRequired = true })
-	project, issue := createClaimHubIssueNamed(t, env, "hub-project")
-	resp, raw := envDoRaw(t, env, http.MethodGet, fmt.Sprintf("/api/v1/projects/%d/issues/%s/lease", project.ID, issue.ShortID), nil, map[string]string{"Authorization": "Bearer owner-bearer"})
+	project, issue := daemontest.CreateClaimHubIssueNamed(t, env, "hub-project")
+	resp, raw := daemontest.EnvDoRaw(t, env, http.MethodGet, fmt.Sprintf("/api/v1/projects/%d/issues/%s/lease", project.ID, issue.ShortID), nil, map[string]string{"Authorization": "Bearer owner-bearer"})
 	require.Equal(t, http.StatusOK, resp.StatusCode, string(raw))
 }
 
 func TestOptionalSigningRejectsEmptySignatureHeader(t *testing.T) {
 	v, _ := testenv.FederationSigning(t, "https://daemon.example", "key-a")
 	env := testenv.New(t, func(cfg *httpd.Config) { cfg.FederationSigning = v })
-	project := createFederatedHubProject(t, env, "hub-project")
-	enrollment, err := env.DB.CreateFederationEnrollment(t.Context(), db.CreateFederationEnrollmentParams{Token: "enrollment", SpokeInstanceUID: federationTestSpokeUID, ProjectID: &project.ID, Capabilities: "pull", Actor: "example-actor"})
+	project := daemontest.CreateFederatedHubProject(t, env, "hub-project")
+	enrollment, err := env.DB.CreateFederationEnrollment(t.Context(), db.CreateFederationEnrollmentParams{Token: "enrollment", SpokeInstanceUID: daemontest.FederationTestSpokeUID, ProjectID: &project.ID, Capabilities: "pull", Actor: "example-actor"})
 	require.NoError(t, err)
 	path := fmt.Sprintf("/api/v1/projects/%d/federation/metadata", project.ID)
-	resp, raw := envDoRaw(t, env, http.MethodGet, path, nil, map[string]string{"Authorization": "Bearer " + enrollment.Token})
+	resp, raw := daemontest.EnvDoRaw(t, env, http.MethodGet, path, nil, map[string]string{"Authorization": "Bearer " + enrollment.Token})
 	require.Equal(t, http.StatusOK, resp.StatusCode, string(raw))
 	for _, header := range []string{"Signature", "Signature-Input"} {
-		resp, raw = envDoRaw(t, env, http.MethodGet, path, nil, map[string]string{"Authorization": "Bearer " + enrollment.Token, header: ""})
+		resp, raw = daemontest.EnvDoRaw(t, env, http.MethodGet, path, nil, map[string]string{"Authorization": "Bearer " + enrollment.Token, header: ""})
 		require.Equal(t, http.StatusUnauthorized, resp.StatusCode, string(raw))
 	}
 }
@@ -500,7 +501,7 @@ func TestOptionalSigningRejectsEmptySignatureHeader(t *testing.T) {
 func TestSignedNativeCronEnrollment(t *testing.T) {
 	env, project, _, definition := nativeCronEnrollmentFixture(t, testenv.WithAuthToken("owner-token"))
 	synctest.Test(t, func(t *testing.T) {
-		enrollment := createClaimEnrollment(t, env, project.ID, cronHTTPUID(t), "push")
+		enrollment := daemontest.CreateClaimEnrollment(t, env, project.ID, daemontest.CronHTTPUID(t), "push")
 		t.Setenv("TEST_CRON_SIGNING_KEY", strings.Repeat("c", 64))
 		source := signingpolicy.Source{KeyID: "cron-key", KeyEnv: "TEST_CRON_SIGNING_KEY"}
 		state := filepath.Join(t.TempDir(), "replay.state")

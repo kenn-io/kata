@@ -14,6 +14,7 @@ import (
 
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/daemon"
+	"go.kenn.io/kata/internal/daemon/daemontest"
 	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/sqlitestore"
@@ -207,7 +208,7 @@ func TestTrustedProxyHeader_MissingHeaderRejects(t *testing.T) {
 	resp, raw := doReq(t, ts, "POST",
 		"/api/v1/projects/"+strconv.FormatInt(projectID, 10)+"/issues/"+issueRef+"/actions/close",
 		body, nil) // no X-Kata-Actor on the close call
-	assertAPIError(t, resp.StatusCode, raw, http.StatusBadRequest, "actor_header_required")
+	daemontest.AssertAPIError(t, resp.StatusCode, raw, http.StatusBadRequest, "actor_header_required")
 }
 
 // TestTrustedProxyHeader_ReadsNotBlocked verifies that a header-less GET on a
@@ -343,7 +344,7 @@ func TestTrustedProxyHeader_TUIBypassRequiresCloseValidation(t *testing.T) {
 	resp, raw := doReq(t, ts, "POST",
 		"/api/v1/projects/"+strconv.FormatInt(projectID, 10)+"/issues/"+issueRef+"/actions/close",
 		body, map[string]string{"X-Kata-Actor": "proxy-user"})
-	assertAPIError(t, resp.StatusCode, raw, http.StatusBadRequest, "validation")
+	daemontest.AssertAPIError(t, resp.StatusCode, raw, http.StatusBadRequest, "validation")
 }
 
 // TestTrustedProxyHeader_StaticBearerHeaderWins exercises the simplest
@@ -417,7 +418,7 @@ func TestTrustedProxyHeader_StaticBearerMissingHeaderRejects(t *testing.T) {
 	resp, raw := doReq(t, ts, "POST",
 		"/api/v1/projects/"+strconv.FormatInt(projectID, 10)+"/issues/"+issueRef+"/actions/close",
 		body, map[string]string{"Authorization": "Bearer static-bearer"})
-	assertAPIError(t, resp.StatusCode, raw, http.StatusBadRequest, "actor_header_required")
+	daemontest.AssertAPIError(t, resp.StatusCode, raw, http.StatusBadRequest, "actor_header_required")
 }
 
 // TestTrustedProxyHeader_BadBearerStops401BeforeProxy verifies the middleware
@@ -452,7 +453,7 @@ func TestTrustedProxyHeader_BadBearerStops401BeforeProxy(t *testing.T) {
 			"Authorization": "Bearer wrong-bearer",
 			"X-Kata-Actor":  "proxy-user",
 		})
-	assertAPIError(t, resp.StatusCode, raw, http.StatusForbidden, "auth_invalid")
+	daemontest.AssertAPIError(t, resp.StatusCode, raw, http.StatusForbidden, "auth_invalid")
 }
 
 // TestTrustedProxyHeader_DBTokenIdentityHeaderOverwrites exercises the
@@ -544,13 +545,13 @@ func TestTrustedProxyHeader_ReadOnlyDBTokenStaysReadOnly(t *testing.T) {
 	resp, raw := doReq(t, ts, "POST",
 		"/api/v1/projects/"+strconv.FormatInt(projectID, 10)+"/issues",
 		map[string]any{"actor": "alice", "title": "proxied write"}, viewer)
-	assertAPIError(t, resp.StatusCode, raw, http.StatusForbidden, "token_read_only")
+	daemontest.AssertAPIError(t, resp.StatusCode, raw, http.StatusForbidden, "token_read_only")
 
 	resp, raw = doReq(t, ts, "POST",
 		"/api/v1/projects/"+strconv.FormatInt(projectID, 10)+"/issues/"+issueRef+"/actions/close",
 		map[string]any{"actor": "alice", "reason": "done", "message": "closing through the proxy as a read-only viewer"},
 		viewer)
-	assertAPIError(t, resp.StatusCode, raw, http.StatusForbidden, "token_read_only")
+	daemontest.AssertAPIError(t, resp.StatusCode, raw, http.StatusForbidden, "token_read_only")
 
 	resp, raw = doReq(t, ts, "GET",
 		"/api/v1/projects/"+strconv.FormatInt(projectID, 10)+"/issues/"+issueRef, nil, viewer)

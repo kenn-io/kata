@@ -14,6 +14,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/kata/internal/daemon"
+	"go.kenn.io/kata/internal/daemon/daemontest"
 	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/githubsync"
@@ -80,7 +81,7 @@ func newNotionLifecycleHarness(t *testing.T, customize func(*httpd.Config)) *not
 	if customize != nil {
 		customize(&cfg)
 	}
-	h.server = startTestServer(t, cfg)
+	h.server = daemontest.StartTestServer(t, cfg)
 	return h
 }
 func notionEnableBody() map[string]any {
@@ -88,7 +89,7 @@ func notionEnableBody() map[string]any {
 }
 func (h *notionLifecycleHarness) enable(t *testing.T, body map[string]any, want int) issueSyncResponseBody {
 	t.Helper()
-	resp, raw := postJSON(t, h.server, issueSyncEndpoint(h.project.ID, "notion", "enable"), body)
+	resp, raw := daemontest.PostJSON(t, h.server, issueSyncEndpoint(h.project.ID, "notion", "enable"), body)
 	require.Equal(t, want, resp.StatusCode, string(raw))
 	require.NotContains(t, string(raw), "private-token")
 	require.NotContains(t, string(raw), "private-response")
@@ -148,11 +149,11 @@ func TestNotionEnableLifecycle(t *testing.T) {
 			require.Equal(t, int32(1), h.wakes.Load())
 			require.Zero(t, h.githubWakes.Load())
 			h.enable(t, map[string]any{}, 200)
-			resp, raw := postJSON(t, h.server, issueSyncEndpoint(h.project.ID, "notion", "once"), map[string]any{})
+			resp, raw := daemontest.PostJSON(t, h.server, issueSyncEndpoint(h.project.ID, "notion", "once"), map[string]any{})
 			require.Equal(t, 200, resp.StatusCode, string(raw))
-			resp, raw = postJSON(t, h.server, issueSyncEndpoint(h.project.ID, "notion", "disable"), map[string]any{})
+			resp, raw = daemontest.PostJSON(t, h.server, issueSyncEndpoint(h.project.ID, "notion", "disable"), map[string]any{})
 			require.Equal(t, 200, resp.StatusCode, string(raw))
-			resp, raw = postJSON(t, h.server, issueSyncEndpoint(h.project.ID, "notion", "once"), map[string]any{})
+			resp, raw = daemontest.PostJSON(t, h.server, issueSyncEndpoint(h.project.ID, "notion", "once"), map[string]any{})
 			require.Equal(t, 400, resp.StatusCode, string(raw))
 		})
 	}
@@ -193,7 +194,7 @@ func TestNotionEnablePreservesContextErrors(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			h := newNotionLifecycleHarness(t, nil)
 			tc.setFailure(h.fetcher)
-			resp, raw := postJSON(t, h.server, issueSyncEndpoint(h.project.ID, "notion", "enable"), tc.body)
+			resp, raw := daemontest.PostJSON(t, h.server, issueSyncEndpoint(h.project.ID, "notion", "enable"), tc.body)
 			status := http.StatusInternalServerError
 			if errors.Is(tc.want, context.DeadlineExceeded) {
 				status = http.StatusGatewayTimeout
@@ -246,8 +247,8 @@ func TestNotionEnableRejectsFederationSpokeWithNotionGuidance(t *testing.T) {
 			setNotionTestFederationBinding(t, h, db.FederationRoleSpoke, true)
 			h.fetcher.credentialErr = tc.credentialErr
 
-			resp, body := postJSON(t, h.server, issueSyncEndpoint(h.project.ID, "notion", "enable"), notionEnableBody())
-			assertAPIError(t, resp.StatusCode, body, http.StatusConflict, "issue_sync_federation_conflict")
+			resp, body := daemontest.PostJSON(t, h.server, issueSyncEndpoint(h.project.ID, "notion", "enable"), notionEnableBody())
+			daemontest.AssertAPIError(t, resp.StatusCode, body, http.StatusConflict, "issue_sync_federation_conflict")
 			require.Contains(t, string(body), "enable Notion sync on the hub project")
 			require.Contains(t, string(body), "replicate Notion issues to spokes")
 			require.NotContains(t, string(body), "GitHub")
@@ -302,8 +303,8 @@ func TestNotionEnableForeignBindingPrecedesCredentialResolution(t *testing.T) {
 				require.NoError(t, err)
 			}
 			h.fetcher.credentialErr = errors.New("credentials unavailable")
-			resp, body := postJSON(t, h.server, issueSyncEndpoint(h.project.ID, "notion", "enable"), notionEnableBody())
-			assertAPIError(t, resp.StatusCode, body, http.StatusBadRequest, "validation")
+			resp, body := daemontest.PostJSON(t, h.server, issueSyncEndpoint(h.project.ID, "notion", "enable"), notionEnableBody())
+			daemontest.AssertAPIError(t, resp.StatusCode, body, http.StatusBadRequest, "validation")
 			require.NotContains(t, string(body), "credentials are unavailable")
 			require.Zero(t, h.fetcher.forRunCalls.Load())
 			require.Zero(t, h.fetcher.databaseCalls.Load())
@@ -324,8 +325,8 @@ func TestNotionEnableFederationChangeDuringValidationRemainsFenced(t *testing.T)
 	h.fetcher.beforeSource = func() {
 		setNotionTestFederationBinding(t, h, db.FederationRoleSpoke, true)
 	}
-	resp, body := postJSON(t, h.server, issueSyncEndpoint(h.project.ID, "notion", "enable"), notionEnableBody())
-	assertAPIError(t, resp.StatusCode, body, http.StatusConflict, "issue_sync_federation_conflict")
+	resp, body := daemontest.PostJSON(t, h.server, issueSyncEndpoint(h.project.ID, "notion", "enable"), notionEnableBody())
+	daemontest.AssertAPIError(t, resp.StatusCode, body, http.StatusConflict, "issue_sync_federation_conflict")
 	require.Contains(t, string(body), "enable Notion sync on the hub project")
 	_, err := h.store.IssueSyncBindingByProject(t.Context(), h.project.ID)
 	require.ErrorIs(t, err, db.ErrNotFound)
@@ -436,7 +437,7 @@ func TestNotionEnableConcurrentConfig(t *testing.T) {
 			stale["config"].(map[string]any)["since"] = "2026-01-01"
 			response := make(chan int, 1)
 			go func() {
-				resp, _ := postJSON(t, h.server, issueSyncEndpoint(h.project.ID, "notion", "enable"), stale)
+				resp, _ := daemontest.PostJSON(t, h.server, issueSyncEndpoint(h.project.ID, "notion", "enable"), stale)
 				response <- resp.StatusCode
 			}()
 			select {
@@ -490,7 +491,7 @@ func TestNotionOnceUsesOnlyNotionRunnerAndDefaultProgress(t *testing.T) {
 	h.fetcher.beforeSource = func() { close(entered); <-release }
 	finished := make(chan int, 1)
 	go func() {
-		resp, _ := postJSON(t, h.server, issueSyncEndpoint(h.project.ID, "notion", "once"), map[string]any{})
+		resp, _ := daemontest.PostJSON(t, h.server, issueSyncEndpoint(h.project.ID, "notion", "once"), map[string]any{})
 		finished <- resp.StatusCode
 	}()
 	select {
@@ -542,7 +543,7 @@ func TestNotionRouteAuthority(t *testing.T) {
 			headers := map[string]string{}
 			if mode == "bootstrap" {
 				options = []testenv.Option{testenv.WithAuthToken("bootstrap-token"), testenv.WithRequireTokenIdentity()}
-				headers = bearer("bootstrap-token")
+				headers = daemontest.Bearer("bootstrap-token")
 			}
 			env := testenv.New(t, options...)
 			project, err := env.DB.CreateProject(t.Context(), "example-project")
@@ -552,7 +553,7 @@ func TestNotionRouteAuthority(t *testing.T) {
 				if action == "enable" {
 					body = notionEnableBody()
 				}
-				resp, raw := envDoRaw(t, env, http.MethodPost, issueSyncEndpoint(project.ID, "notion", action), body, headers)
+				resp, raw := daemontest.EnvDoRaw(t, env, http.MethodPost, issueSyncEndpoint(project.ID, "notion", action), body, headers)
 				want := 403
 				if mode == "readonly" {
 					want = 401
@@ -567,14 +568,14 @@ func TestNotionRouteAuthority(t *testing.T) {
 		d := openTestDB(t)
 		project, err := d.db.CreateProject(t.Context(), "example-project")
 		require.NoError(t, err)
-		server := daemon.NewServer(httpd.Config{DB: d.db, HostAccess: commentProjectHostAccess{DeniedProjectID: project.ID}, NotionSyncFetcher: newLifecycleNotionFetcher()})
+		server := daemon.NewServer(httpd.Config{DB: d.db, HostAccess: daemontest.CommentProjectHostAccess{DeniedProjectID: project.ID}, NotionSyncFetcher: newLifecycleNotionFetcher()})
 		t.Cleanup(func() { _ = server.Close() })
 		ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			server.Handler().ServeHTTP(w, r.WithContext(httpd.WithPrincipal(r.Context(), httpd.Principal{Kind: httpd.PrincipalHost, Actor: "agent", Subject: "example-user"})))
 		}))
 		t.Cleanup(ts.Close)
 		for _, action := range []string{"enable", "disable", "once"} {
-			resp, raw := postJSON(t, ts, issueSyncEndpoint(project.ID, "notion", action), notionEnableBody())
+			resp, raw := daemontest.PostJSON(t, ts, issueSyncEndpoint(project.ID, "notion", action), notionEnableBody())
 			require.Equal(t, 404, resp.StatusCode, string(raw))
 		}
 		resp, raw := getStatusBody(t, ts, issueSyncEndpoint(project.ID, "notion", "status"))
@@ -613,7 +614,7 @@ func TestNotionEnableDefaultClientUsesDaemonTokenEnv(t *testing.T) {
 		cfg.NotionSyncFetcher = nil
 		cfg.NotionSyncConfig.TokenEnv = "EXAMPLE_NOTION_TOKEN"
 	})
-	resp, raw := postJSON(t, h.server, issueSyncEndpoint(h.project.ID, "notion", "enable"), notionEnableBody())
+	resp, raw := daemontest.PostJSON(t, h.server, issueSyncEndpoint(h.project.ID, "notion", "enable"), notionEnableBody())
 	require.Equal(t, 400, resp.StatusCode, string(raw))
 	require.Contains(t, string(raw), "credentials are unavailable")
 	require.NotContains(t, string(raw), "unrelated-default-secret")

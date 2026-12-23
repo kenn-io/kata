@@ -11,6 +11,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/kata/internal/api"
+	"go.kenn.io/kata/internal/daemon/daemontest"
 	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/testenv"
@@ -63,15 +64,15 @@ func TestFederationFreshCurrentProjectHostAuthority(t *testing.T) {
 				}
 				return err
 			}
-			headers := bearer(routeGrant.Token)
+			headers := daemontest.Bearer(routeGrant.Token)
 			headers[db.EventFeaturesHeader] = db.SupportedEventFeatures
-			response, raw := envDoRaw(t, env, http.MethodPost, projectPath(source.ID)+"/federation/events:ingest", body, headers)
+			response, raw := daemontest.EnvDoRaw(t, env, http.MethodPost, daemontest.ProjectPath(source.ID)+"/federation/events:ingest", body, headers)
 			require.Equalf(t, tc.status, response.StatusCode, "%s", raw)
 			if tc.mode == "missing-proof" {
 				// The route credential is valid; the spoke lacks the issue's
 				// current project. The error names only the issue, which the
 				// spoke already holds, and not the project it has not joined.
-				envelope := assertAPIError(t, response.StatusCode, raw, http.StatusForbidden, "federation_project_not_enrolled")
+				envelope := daemontest.AssertAPIError(t, response.StatusCode, raw, http.StatusForbidden, "federation_project_not_enrolled")
 				require.Contains(t, envelope.Error.Message, issue.UID)
 				require.NotContains(t, string(raw), target.Name)
 				require.NotContains(t, string(raw), target.UID)
@@ -91,7 +92,7 @@ func TestFederationFreshCurrentProjectHostAuthority(t *testing.T) {
 			require.NoError(t, env.DB.RevokeFederationEnrollment(t.Context(), currentGrant.Enrollment.ID))
 			access.mode = "admission-denied"
 			access.sourceChecks.Store(0)
-			response, raw = envDoRaw(t, env, http.MethodPost, projectPath(source.ID)+"/federation/events:ingest", body, headers)
+			response, raw = daemontest.EnvDoRaw(t, env, http.MethodPost, daemontest.ProjectPath(source.ID)+"/federation/events:ingest", body, headers)
 			require.Equalf(t, http.StatusOK, response.StatusCode, "already accepted history survives stale supplemental proofs: %s", raw)
 			require.Zero(t, access.sourceChecks.Load())
 		})
@@ -149,7 +150,7 @@ func TestFederationIngestPartialNotEnrolledHTTP(t *testing.T) {
 	evMoved := makeEnvelope(2, moved.UID, "Blocked moved", 2*time.Second)
 	evAfter := makeEnvelope(3, stayingB.UID, "After moved", 3*time.Second)
 
-	headers := bearer(routeGrant.Token)
+	headers := daemontest.Bearer(routeGrant.Token)
 	headers[db.EventFeaturesHeader] = db.SupportedEventFeatures
 	mixedBody := api.FederationIngestEventsRequestBody{
 		SchemaVersion: db.CurrentSchemaVersion(),
@@ -157,8 +158,8 @@ func TestFederationIngestPartialNotEnrolledHTTP(t *testing.T) {
 	}
 
 	// Without partial_not_enrolled, the whole batch fails with 403 and writes nothing.
-	resp, raw := envDoRaw(t, env, http.MethodPost, projectPath(source.ID)+"/federation/events:ingest", mixedBody, headers)
-	envelope := assertAPIError(t, resp.StatusCode, raw, http.StatusForbidden, db.FederationProjectNotEnrolledCode)
+	resp, raw := daemontest.EnvDoRaw(t, env, http.MethodPost, daemontest.ProjectPath(source.ID)+"/federation/events:ingest", mixedBody, headers)
+	envelope := daemontest.AssertAPIError(t, resp.StatusCode, raw, http.StatusForbidden, db.FederationProjectNotEnrolledCode)
 	require.Contains(t, envelope.Error.Message, moved.UID)
 	require.NotContains(t, string(raw), target.Name)
 	require.NotContains(t, string(raw), target.UID)
@@ -167,7 +168,7 @@ func TestFederationIngestPartialNotEnrolledHTTP(t *testing.T) {
 	require.Equal(t, "Staying A", checkA.Title)
 
 	// With partial_not_enrolled=true, unrelated events are accepted and only the moved issue event is refused.
-	resp, raw = envDoRaw(t, env, http.MethodPost, projectPath(source.ID)+"/federation/events:ingest?partial_not_enrolled=true", mixedBody, headers)
+	resp, raw = daemontest.EnvDoRaw(t, env, http.MethodPost, daemontest.ProjectPath(source.ID)+"/federation/events:ingest?partial_not_enrolled=true", mixedBody, headers)
 	require.Equalf(t, http.StatusOK, resp.StatusCode, "%s", raw)
 	var ack api.FederationIngestEventsBody
 	require.NoError(t, json.Unmarshal(raw, &ack))
@@ -197,7 +198,7 @@ func TestFederationIngestPartialNotEnrolledHTTP(t *testing.T) {
 		SchemaVersion: db.CurrentSchemaVersion(),
 		Events:        []api.FederationIngestEventEnvelope{evMoved},
 	}
-	resp, raw = envDoRaw(t, env, http.MethodPost, projectPath(source.ID)+"/federation/events:ingest?partial_not_enrolled=true", allRefusedBody, headers)
+	resp, raw = daemontest.EnvDoRaw(t, env, http.MethodPost, daemontest.ProjectPath(source.ID)+"/federation/events:ingest?partial_not_enrolled=true", allRefusedBody, headers)
 	require.Equalf(t, http.StatusOK, resp.StatusCode, "%s", raw)
 	var allRefusedAck api.FederationIngestEventsBody
 	require.NoError(t, json.Unmarshal(raw, &allRefusedAck))

@@ -8,6 +8,8 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+
+	"go.kenn.io/kata/internal/daemon/daemontest"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/testenv"
 )
@@ -38,7 +40,7 @@ func TestFullAccessTokenReadsCrossProjectSuccessor(t *testing.T) {
 	base := "/api/v1/projects/" + strconv.FormatInt(project.ID, 10)
 	get := func(path string) []byte {
 		t.Helper()
-		resp, body := envDoRaw(t, env, http.MethodGet, base+path, nil, coordinator)
+		resp, body := daemontest.EnvDoRaw(t, env, http.MethodGet, base+path, nil, coordinator)
 		require.Equal(t, http.StatusOK, resp.StatusCode, string(body))
 		return body
 	}
@@ -89,7 +91,7 @@ func TestClosedIssueReadsCarrySuccessor(t *testing.T) {
 	base := "/api/v1/projects/" + strconv.FormatInt(project.ID, 10)
 	get := func(path string, headers map[string]string) []byte {
 		t.Helper()
-		resp, body := envDoRaw(t, env, http.MethodGet, base+path, nil, headers)
+		resp, body := daemontest.EnvDoRaw(t, env, http.MethodGet, base+path, nil, headers)
 		require.Equal(t, http.StatusOK, resp.StatusCode, string(body))
 		return body
 	}

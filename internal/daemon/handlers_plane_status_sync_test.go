@@ -6,6 +6,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/kata/internal/daemon/daemontest"
 	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/issuesync"
@@ -39,13 +40,13 @@ func TestPlaneEnableStatusModeAndOverridesPreserve(t *testing.T) {
 	p, err := d.db.CreateProject(ctx, "example-project")
 	require.NoError(t, err)
 	f := newStatusLifecyclePlaneFetcher()
-	server := startTestServer(t, httpd.Config{DB: d.db, PlaneSyncFetcher: f})
+	server := daemontest.StartTestServer(t, httpd.Config{DB: d.db, PlaneSyncFetcher: f})
 	body := planeEnableBody()
 	body["status_sync"] = "two-way"
 	body["config"].(map[string]any)["closed_state_id"] = planeClosedStateID
 	body["config"].(map[string]any)["open_state_id"] = planeOpenStateID
 	for _, request := range []map[string]any{body, {}, {"config": map[string]any{"title_prefix": false}}} {
-		resp, raw := postJSON(t, server, issueSyncEndpoint(p.ID, "plane", "enable"), request)
+		resp, raw := daemontest.PostJSON(t, server, issueSyncEndpoint(p.ID, "plane", "enable"), request)
 		require.Equal(t, 200, resp.StatusCode, string(raw))
 		var out issueSyncResponseBody
 		decodeJSON(t, raw, &out)
@@ -54,7 +55,7 @@ func TestPlaneEnableStatusModeAndOverridesPreserve(t *testing.T) {
 		require.Equal(t, planeOpenStateID, out.Binding.Config["open_state_id"])
 		require.Equal(t, "plane:https://api.plane.so/example-workspace/"+planeProjectID, out.Binding.SourceKey)
 	}
-	resp, raw := postJSON(t, server, issueSyncEndpoint(p.ID, "plane", "enable"), map[string]any{"status_sync": "one-way", "config": map[string]any{"closed_state_id": "", "open_state_id": ""}})
+	resp, raw := daemontest.PostJSON(t, server, issueSyncEndpoint(p.ID, "plane", "enable"), map[string]any{"status_sync": "one-way", "config": map[string]any{"closed_state_id": "", "open_state_id": ""}})
 	require.Equal(t, 200, resp.StatusCode, string(raw))
 	var out issueSyncResponseBody
 	decodeJSON(t, raw, &out)
@@ -99,8 +100,8 @@ func TestPlaneEnableStatusValidationLeavesBindingAbsent(t *testing.T) {
 			case "read-only session":
 				cfg.PlaneSyncFetcher = f.lifecyclePlaneFetcher
 			}
-			server := startTestServer(t, cfg)
-			resp, raw := postJSON(t, server, issueSyncEndpoint(p.ID, "plane", "enable"), body)
+			server := daemontest.StartTestServer(t, cfg)
+			resp, raw := daemontest.PostJSON(t, server, issueSyncEndpoint(p.ID, "plane", "enable"), body)
 			require.Equal(t, 400, resp.StatusCode, string(raw))
 			if beforeRemote {
 				require.Zero(t, f.calls.Load())
@@ -115,8 +116,8 @@ func TestPlaneEnableOneWayDoesNotRequireStatusTargets(t *testing.T) {
 	d := openTestDB(t)
 	p, err := d.db.CreateProject(t.Context(), "example-project")
 	require.NoError(t, err)
-	server := startTestServer(t, httpd.Config{DB: d.db, PlaneSyncFetcher: newLifecyclePlaneFetcher()})
-	resp, raw := postJSON(t, server, issueSyncEndpoint(p.ID, "plane", "enable"), planeEnableBody())
+	server := daemontest.StartTestServer(t, httpd.Config{DB: d.db, PlaneSyncFetcher: newLifecyclePlaneFetcher()})
+	resp, raw := daemontest.PostJSON(t, server, issueSyncEndpoint(p.ID, "plane", "enable"), planeEnableBody())
 	require.Equal(t, 200, resp.StatusCode, string(raw))
 	var out issueSyncResponseBody
 	decodeJSON(t, raw, &out)
@@ -131,11 +132,11 @@ func TestPlaneEnableOneWayCancelsPendingWithStaleSavedTargets(t *testing.T) {
 			p, err := d.db.CreateProject(ctx, "example-project")
 			require.NoError(t, err)
 			f := newStatusLifecyclePlaneFetcher()
-			server := startTestServer(t, httpd.Config{DB: d.db, PlaneSyncFetcher: f})
+			server := daemontest.StartTestServer(t, httpd.Config{DB: d.db, PlaneSyncFetcher: f})
 			body := planeEnableBody()
 			body["status_sync"] = "two-way"
 			body["config"].(map[string]any)["closed_state_id"] = planeClosedStateID
-			resp, raw := postJSON(t, server, issueSyncEndpoint(p.ID, "plane", "enable"), body)
+			resp, raw := daemontest.PostJSON(t, server, issueSyncEndpoint(p.ID, "plane", "enable"), body)
 			require.Equal(t, 200, resp.StatusCode, string(raw))
 			binding, err := d.db.IssueSyncBindingByProject(ctx, p.ID)
 			require.NoError(t, err)
@@ -153,12 +154,12 @@ func TestPlaneEnableOneWayCancelsPendingWithStaleSavedTargets(t *testing.T) {
 			} else {
 				f.states[2].Group = "started"
 			}
-			resp, raw = postJSON(t, server, issueSyncEndpoint(p.ID, "plane", "enable"), map[string]any{"status_sync": "two-way"})
+			resp, raw = daemontest.PostJSON(t, server, issueSyncEndpoint(p.ID, "plane", "enable"), map[string]any{"status_sync": "two-way"})
 			require.Equal(t, 400, resp.StatusCode, string(raw))
 			pending, err = d.db.CountPendingIssueStatuses(ctx, binding.ID)
 			require.NoError(t, err)
 			require.Equal(t, 1, pending)
-			resp, raw = postJSON(t, server, issueSyncEndpoint(p.ID, "plane", "enable"), map[string]any{"status_sync": "one-way"})
+			resp, raw = daemontest.PostJSON(t, server, issueSyncEndpoint(p.ID, "plane", "enable"), map[string]any{"status_sync": "one-way"})
 			require.Equal(t, 200, resp.StatusCode, string(raw))
 			var out map[string]any
 			decodeJSON(t, raw, &out)

@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/kata/internal/daemon"
+	"go.kenn.io/kata/internal/daemon/daemontest"
 	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/testenv"
@@ -217,7 +218,7 @@ func TestCreateLink_ParentReplaceKeepsOldParentWhenRelayBoundaryRejectsNewParent
 	require.NoError(t, env.DB.QueryRowContext(t.Context(),
 		`SELECT COUNT(*) FROM events WHERE project_id=? AND type='issue.unlinked'`, projectID).Scan(&beforeUnlinks))
 
-	resp, raw := envDoRaw(t, env, http.MethodPost, issuePath(projectID, childID, "links"), map[string]any{
+	resp, raw := daemontest.EnvDoRaw(t, env, http.MethodPost, issuePath(projectID, childID, "links"), map[string]any{
 		"actor": "tester", "type": "parent",
 		"to_ref": newProject.Name + "#" + newParent.ShortID, "replace": true,
 	}, nil)
@@ -279,7 +280,7 @@ func TestCreateLink_ParentReplaceKeepsOldParentWhenRelayBoundaryChangesAfterPref
 	t.Cleanup(httpServer.Close)
 	raceEnv := *env
 	raceEnv.URL = httpServer.URL
-	resp, raw := envDoRaw(t, &raceEnv, http.MethodPost, issuePath(projectID, childID, "links"), map[string]any{
+	resp, raw := daemontest.EnvDoRaw(t, &raceEnv, http.MethodPost, issuePath(projectID, childID, "links"), map[string]any{
 		"actor": "tester", "type": "parent",
 		"to_ref": newProject.Name + "#" + newParent.ShortID, "replace": true,
 	}, nil)
@@ -383,8 +384,8 @@ func TestCreateLink_ParentReplaceCycleLeavesNoMutation(t *testing.T) {
 	postLink(t, env, pid, c, "parent", p1) // c's parent = p1
 	postLink(t, env, pid, d, "parent", c)  // d's parent = c (d descends from c)
 
-	resp, raw := envDoRaw(t, env, http.MethodPost,
-		issuePathRef(pid, cIss.ShortID, "links"), map[string]any{
+	resp, raw := daemontest.EnvDoRaw(t, env, http.MethodPost,
+		daemontest.IssuePathRef(pid, cIss.ShortID, "links"), map[string]any{
 			"actor":   "tester",
 			"type":    "parent",
 			"to_ref":  dIss.ShortID,
@@ -550,8 +551,8 @@ func TestCreateLink_ArchivedPeerIs409(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	resp, raw := envDoRaw(t, env, http.MethodPost,
-		issuePathRef(src.ID, subject.ShortID, "links"),
+	resp, raw := daemontest.EnvDoRaw(t, env, http.MethodPost,
+		daemontest.IssuePathRef(src.ID, subject.ShortID, "links"),
 		map[string]any{"actor": "tester", "type": "blocks", "to_ref": peer.UID},
 		nil)
 	require.Equalf(t, http.StatusConflict, resp.StatusCode, "body: %s", raw)
@@ -582,8 +583,8 @@ func TestCreateLink_SameProjectParentCycleParity(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	resp, raw := envDoRaw(t, env, http.MethodPost,
-		issuePathRef(pid, aIss.ShortID, "links"), map[string]string{
+	resp, raw := daemontest.EnvDoRaw(t, env, http.MethodPost,
+		daemontest.IssuePathRef(pid, aIss.ShortID, "links"), map[string]string{
 			"actor":  "tester",
 			"type":   "parent",
 			"to_ref": bIss.ShortID,
@@ -624,8 +625,8 @@ func TestCreateLink_ParentCycleParity(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	resp, raw := envDoRaw(t, env, http.MethodPost,
-		issuePathRef(tgt.ID, b.ShortID, "links"), map[string]string{
+	resp, raw := daemontest.EnvDoRaw(t, env, http.MethodPost,
+		daemontest.IssuePathRef(tgt.ID, b.ShortID, "links"), map[string]string{
 			"actor":  "tester",
 			"type":   "parent",
 			"to_ref": a.UID,
@@ -655,7 +656,7 @@ func TestHTTPLinkServerBoundary(t *testing.T) {
 	require.NoError(t, err)
 	payload := map[string]any{"actor": "tester", "type": "blocks", "to_ref": to.UID}
 	var first linkResp
-	resp := envDoJSON(t, env, http.MethodPost, issuePathRef(a.ID, from.ShortID, "links"), payload, &first)
+	resp := envDoJSON(t, env, http.MethodPost, daemontest.IssuePathRef(a.ID, from.ShortID, "links"), payload, &first)
 	require.Equal(t, http.StatusOK, resp.StatusCode)
 	require.True(t, first.Changed)
 	_, err = env.DB.UpsertFederationBinding(ctx, db.FederationBinding{ProjectID: b.ID, Role: db.FederationRoleSpoke, HubURL: "https://hub.example", HubProjectID: b.ID, HubProjectUID: b.UID, Actor: "tester", Enabled: true, PushEnabled: true})
@@ -663,14 +664,14 @@ func TestHTTPLinkServerBoundary(t *testing.T) {
 	before, err := env.DB.EventsAfter(ctx, db.EventsAfterParams{ProjectID: a.ID, Limit: 100})
 	require.NoError(t, err)
 	var duplicate linkResp
-	resp = envDoJSON(t, env, http.MethodPost, issuePathRef(a.ID, from.ShortID, "links"), payload, &duplicate)
+	resp = envDoJSON(t, env, http.MethodPost, daemontest.IssuePathRef(a.ID, from.ShortID, "links"), payload, &duplicate)
 	require.Equal(t, http.StatusOK, resp.StatusCode)
 	require.False(t, duplicate.Changed)
 	require.Equal(t, first.Link.ID, duplicate.Link.ID)
 	after, err := env.DB.EventsAfter(ctx, db.EventsAfterParams{ProjectID: a.ID, Limit: 100})
 	require.NoError(t, err)
 	require.Equal(t, before, after)
-	resp, raw := envDoRaw(t, env, http.MethodPost, issuePathRef(a.ID, from.ShortID, "links"), map[string]any{"actor": "tester", "type": "related", "to_ref": to.UID}, nil)
+	resp, raw := daemontest.EnvDoRaw(t, env, http.MethodPost, daemontest.IssuePathRef(a.ID, from.ShortID, "links"), map[string]any{"actor": "tester", "type": "related", "to_ref": to.UID}, nil)
 	require.Equal(t, http.StatusConflict, resp.StatusCode, string(raw))
 	var body struct {
 		Error struct {
@@ -683,7 +684,7 @@ func TestHTTPLinkServerBoundary(t *testing.T) {
 	require.Equal(t, "server-b", body.Error.Data["spoke_project"])
 	require.Equal(t, "server-a", body.Error.Data["other_project"])
 
-	resp, raw = envDoRaw(t, env, http.MethodPost, issuesURL(a.ID), map[string]any{
+	resp, raw = daemontest.EnvDoRaw(t, env, http.MethodPost, daemontest.IssuesURL(a.ID), map[string]any{
 		"actor": "tester", "title": "child",
 		"links": []map[string]any{{"type": "parent", "to_ref": to.UID}},
 	}, nil)
@@ -708,7 +709,7 @@ func TestHTTPLinkServerBoundaryEditAndParentReplace(t *testing.T) {
 	require.NoError(t, err)
 	remote, _, err := env.DB.CreateIssue(ctx, db.CreateIssueParams{ProjectID: b.ID, Title: "remote", Author: "tester"})
 	require.NoError(t, err)
-	resp, raw := envDoRaw(t, env, http.MethodPost, issuePathRef(a.ID, child.ShortID, "links"), map[string]any{
+	resp, raw := daemontest.EnvDoRaw(t, env, http.MethodPost, daemontest.IssuePathRef(a.ID, child.ShortID, "links"), map[string]any{
 		"actor": "tester", "type": "parent", "to_ref": oldParent.UID,
 	}, nil)
 	require.Equal(t, http.StatusOK, resp.StatusCode, string(raw))
@@ -729,14 +730,14 @@ func TestHTTPLinkServerBoundaryEditAndParentReplace(t *testing.T) {
 		require.Equal(t, "server-a", body.Error.Data["other_project"])
 	}
 
-	resp, raw = envDoRaw(t, env, http.MethodPatch, issuePathRef(a.ID, child.ShortID, ""), map[string]any{
+	resp, raw = daemontest.EnvDoRaw(t, env, http.MethodPatch, daemontest.IssuePathRef(a.ID, child.ShortID, ""), map[string]any{
 		"actor":       "tester",
 		"links_delta": map[string]any{"add_related": []string{remote.UID}},
 	}, nil)
 	require.Equal(t, http.StatusConflict, resp.StatusCode, string(raw))
 	assertMismatch(raw)
 
-	resp, raw = envDoRaw(t, env, http.MethodPost, issuePathRef(a.ID, child.ShortID, "links"), map[string]any{
+	resp, raw = daemontest.EnvDoRaw(t, env, http.MethodPost, daemontest.IssuePathRef(a.ID, child.ShortID, "links"), map[string]any{
 		"actor": "tester", "type": "parent", "to_ref": remote.UID, "replace": true,
 	}, nil)
 	require.Equal(t, http.StatusConflict, resp.StatusCode, string(raw))
@@ -758,7 +759,7 @@ func TestCreateIssueWithLinks_RelayBoundaryRefusalCode(t *testing.T) {
 	otherIssue, err := env.DB.IssueByID(t.Context(), otherIssueID)
 	require.NoError(t, err)
 
-	resp, raw := envDoRaw(t, env, http.MethodPost, issuesURL(projectID), map[string]any{
+	resp, raw := daemontest.EnvDoRaw(t, env, http.MethodPost, daemontest.IssuesURL(projectID), map[string]any{
 		"actor": "tester", "title": "child",
 		"links": []map[string]any{{"type": "parent", "to_ref": other.Name + "#" + otherIssue.ShortID}},
 	}, nil)
@@ -789,7 +790,7 @@ func TestCreateLink_RelayBoundaryRefusalCode(t *testing.T) {
 	otherIssue, err := env.DB.IssueByID(t.Context(), otherIssueID)
 	require.NoError(t, err)
 
-	resp, raw := envDoRaw(t, env, http.MethodPost, issuePath(projectID, childID, "links"), map[string]any{
+	resp, raw := daemontest.EnvDoRaw(t, env, http.MethodPost, issuePath(projectID, childID, "links"), map[string]any{
 		"actor": "tester", "type": "related", "to_ref": other.Name + "#" + otherIssue.ShortID,
 	}, nil)
 	require.Equal(t, http.StatusConflict, resp.StatusCode, string(raw))

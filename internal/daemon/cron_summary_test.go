@@ -15,6 +15,7 @@ import (
 	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/daemon"
+	"go.kenn.io/kata/internal/daemon/daemontest"
 	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/federationcoord"
@@ -24,7 +25,7 @@ import (
 
 func TestCronSummaryCapabilitiesAndAPI(t *testing.T) {
 	env := testenv.New(t)
-	project := seedProject(t, env, "example-project")
+	project := daemontest.SeedProject(t, env, "example-project")
 	status, raw := cronHTTP(t, env, http.MethodGet, fmt.Sprintf("/api/v1/projects/%d/cron/capabilities", project.ID), nil)
 	require.Equal(t, 200, status, string(raw))
 	var caps struct {
@@ -32,10 +33,10 @@ func TestCronSummaryCapabilitiesAndAPI(t *testing.T) {
 	}
 	require.NoError(t, json.Unmarshal(raw, &caps))
 	require.ElementsMatch(t, []string{"cron_run_summary_v2", "cron_v1", "cron_run_skipped_v1", "cron_run_sessions_v1", "cron_workflow_argv_v1"}, caps.EventFeatures)
-	job, _, err := env.DB.PutCronJob(t.Context(), db.PutCronJob{ProjectID: project.ID, Actor: "operator", Name: "Review", Definition: cronHTTPDefinition(t)})
+	job, _, err := env.DB.PutCronJob(t.Context(), db.PutCronJob{ProjectID: project.ID, Actor: "operator", Name: "Review", Definition: daemontest.CronHTTPDefinition(t)})
 	require.NoError(t, err)
 	summary := map[string]any{"version": 1, "reason": "agent_quota", "trigger": "request", "usage": map[string]any{"model": "model-large", "cost_micros": 0, "currency": "USD"}, "steps": []any{map[string]any{"key": "review", "status": "failed", "exit_code": 0}}, "log_ref": "urn:example:run"}
-	path := fmt.Sprintf("/api/v1/projects/%d/cron/runs/%s", project.ID, cronHTTPUID(t))
+	path := fmt.Sprintf("/api/v1/projects/%d/cron/runs/%s", project.ID, daemontest.CronHTTPUID(t))
 	body := map[string]any{"actor": "operator", "job_uid": job.UID, "definition_event_uid": job.DefinitionEventUID, "status": "failed", "summary": summary, "expected_revision": 0}
 	status, raw = cronHTTP(t, env, http.MethodPut, path, body)
 	require.Equal(t, 200, status, string(raw))
@@ -106,7 +107,7 @@ func TestCronSummarySpokeAdmission(t *testing.T) {
 					})}, nil
 				}
 			})
-			job, _, err := f.spoke.DB.PutCronJob(t.Context(), db.PutCronJob{ProjectID: f.sp.ID, Actor: "tester", Name: "Review", Definition: cronHTTPDefinition(t)})
+			job, _, err := f.spoke.DB.PutCronJob(t.Context(), db.PutCronJob{ProjectID: f.sp.ID, Actor: "tester", Name: "Review", Definition: daemontest.CronHTTPDefinition(t)})
 			require.NoError(t, err)
 			summary := map[string]any{"version": 1, "reason": "failed"}
 			if mode == "trigger-old" {
@@ -115,7 +116,7 @@ func TestCronSummarySpokeAdmission(t *testing.T) {
 			if mode == "v1" {
 				delete(summary, "reason")
 			}
-			id := cronHTTPUID(t)
+			id := daemontest.CronHTTPUID(t)
 			before, err := f.spoke.DB.MaxEventID(t.Context())
 			require.NoError(t, err)
 			status, raw := cronHTTP(t, f.target, http.MethodPut, fmt.Sprintf("/api/v1/projects/%d/cron/runs/%s", f.sp.ID, id), map[string]any{"actor": "tester", "job_uid": job.UID, "definition_event_uid": job.DefinitionEventUID, "status": "failed", "summary": summary, "expected_revision": 0})
@@ -157,12 +158,12 @@ func TestCronSummaryAdmissionRechecksSupportAndReleasesCoordination(t *testing.T
 			})}, nil
 		}
 	})
-	job, _, err := f.spoke.DB.PutCronJob(t.Context(), db.PutCronJob{ProjectID: f.sp.ID, Actor: "tester", Name: "Review", Definition: cronHTTPDefinition(t)})
+	job, _, err := f.spoke.DB.PutCronJob(t.Context(), db.PutCronJob{ProjectID: f.sp.ID, Actor: "tester", Name: "Review", Definition: daemontest.CronHTTPDefinition(t)})
 	require.NoError(t, err)
 	body := map[string]any{"actor": "tester", "job_uid": job.UID, "definition_event_uid": job.DefinitionEventUID, "status": "failed", "summary": map[string]any{"version": 1, "steps": []any{}}, "expected_revision": 0}
 	for _, supported := range []bool{true, false, true} {
 		support = supported
-		id := cronHTTPUID(t)
+		id := daemontest.CronHTTPUID(t)
 		before, err := f.spoke.DB.MaxEventID(t.Context())
 		require.NoError(t, err)
 		status, raw := cronHTTP(t, f.target, http.MethodPut, fmt.Sprintf("/api/v1/projects/%d/cron/runs/%s", f.sp.ID, id), body)
@@ -192,13 +193,13 @@ func TestCronSummaryAdmissionBusyRequestsRetry(t *testing.T) {
 			})}, nil
 		}
 	})
-	job, _, err := f.spoke.DB.PutCronJob(t.Context(), db.PutCronJob{ProjectID: f.sp.ID, Actor: "tester", Name: "Review", Definition: cronHTTPDefinition(t)})
+	job, _, err := f.spoke.DB.PutCronJob(t.Context(), db.PutCronJob{ProjectID: f.sp.ID, Actor: "tester", Name: "Review", Definition: daemontest.CronHTTPDefinition(t)})
 	require.NoError(t, err)
 	release, err := federationcoord.BeginRebind(t.Context(), federationcoord.Key(f.spoke.DB.InstanceUID(), f.sp.ID), f.spoke.DB, f.sp.ID)
 	require.NoError(t, err)
 	defer release()
 
-	id := cronHTTPUID(t)
+	id := daemontest.CronHTTPUID(t)
 	before, err := f.spoke.DB.MaxEventID(t.Context())
 	require.NoError(t, err)
 	status, raw := cronHTTP(t, f.target, http.MethodPut, fmt.Sprintf("/api/v1/projects/%d/cron/runs/%s", f.sp.ID, id), map[string]any{

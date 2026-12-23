@@ -8,7 +8,9 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
 	"go.kenn.io/kata/internal/config"
+	"go.kenn.io/kata/internal/daemon/daemontest"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/testenv"
 )
@@ -17,7 +19,7 @@ import (
 // A timed assignment through the historical route must reach that new hub.
 func TestClaim_TimedAssignmentHistoricalRouteUsesCurrentFederation(t *testing.T) {
 	hub := testenv.New(t)
-	hubProject, hubIssue := createClaimHubIssue(t, hub)
+	hubProject, hubIssue := daemontest.CreateClaimHubIssue(t, hub)
 	spoke := testenv.New(t)
 	source, err := spoke.DB.CreateProject(t.Context(), "original-project")
 	require.NoError(t, err)
@@ -45,9 +47,9 @@ func TestClaim_TimedAssignmentHistoricalRouteUsesCurrentFederation(t *testing.T)
 		ContentHash: created.ContentHash, Payload: jsontext.Value(created.Payload), CreatedAt: created.CreatedAt,
 	})
 	require.NoError(t, err)
-	enrollment := createClaimEnrollment(t, hub, hubProject.ID, spoke.DB.InstanceUID(), "claim")
+	enrollment := daemontest.CreateClaimEnrollment(t, hub, hubProject.ID, spoke.DB.InstanceUID(), "claim")
 	require.NoError(t, config.WriteFederationCredential(target.UID, config.FederationCredential{HubURL: hub.URL, HubProjectID: hubProject.ID, Token: enrollment.Token, Capabilities: "claim"}))
-	response, raw := envDoRaw(t, spoke, http.MethodPost, issuePathRef(source.ID, issue.ShortID, "actions/claim"), map[string]any{"actor": "tester", "ttl_seconds": 300}, nil)
+	response, raw := daemontest.EnvDoRaw(t, spoke, http.MethodPost, daemontest.IssuePathRef(source.ID, issue.ShortID, "actions/claim"), map[string]any{"actor": "tester", "ttl_seconds": 300}, nil)
 	require.Equal(t, http.StatusOK, response.StatusCode, string(raw))
 	current, err := spoke.DB.IssueByID(t.Context(), issue.ID)
 	require.NoError(t, err)
@@ -76,13 +78,13 @@ func TestClaim_TimedAssignmentHistoricalEnrollmentScope(t *testing.T) {
 				if !bothProjects {
 					projectID = &source.ID
 				}
-				enrollment, err := env.DB.CreateFederationEnrollment(t.Context(), db.CreateFederationEnrollmentParams{Token: "historical-assignment-enrollment", SpokeInstanceUID: federationTestSpokeUID, ProjectID: projectID, Capabilities: "claim", Actor: "tester"})
+				enrollment, err := env.DB.CreateFederationEnrollment(t.Context(), db.CreateFederationEnrollmentParams{Token: "historical-assignment-enrollment", SpokeInstanceUID: daemontest.FederationTestSpokeUID, ProjectID: projectID, Capabilities: "claim", Actor: "tester"})
 				require.NoError(t, err)
 				ref := issue.ShortID
 				if refKind == "full UID" {
 					ref = issue.UID
 				}
-				response, raw := envDoRaw(t, env, http.MethodPost, issuePathRef(source.ID, ref, "actions/claim"), map[string]any{"actor": "body-actor", "ttl_seconds": 300}, bearer(enrollment.Token))
+				response, raw := daemontest.EnvDoRaw(t, env, http.MethodPost, daemontest.IssuePathRef(source.ID, ref, "actions/claim"), map[string]any{"actor": "body-actor", "ttl_seconds": 300}, daemontest.Bearer(enrollment.Token))
 				if bothProjects {
 					require.Equal(t, http.StatusOK, response.StatusCode, string(raw))
 					var out struct {
@@ -96,7 +98,7 @@ func TestClaim_TimedAssignmentHistoricalEnrollmentScope(t *testing.T) {
 					assert.Equal(t, "tester", *out.Issue.Owner)
 					assert.NotNil(t, out.Issue.AssignmentExpiresOn)
 				} else {
-					assertAPIError(t, response.StatusCode, raw, http.StatusForbidden, "auth_invalid")
+					daemontest.AssertAPIError(t, response.StatusCode, raw, http.StatusForbidden, "auth_invalid")
 				}
 				current, err := env.DB.IssueByID(t.Context(), issue.ID)
 				require.NoError(t, err)

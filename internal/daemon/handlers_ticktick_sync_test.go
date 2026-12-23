@@ -6,6 +6,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/kata/internal/daemon/daemontest"
 	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/tickticksync"
 )
@@ -35,10 +36,10 @@ func TestTickTickSyncOperatorLifecycle(t *testing.T) {
 	require.NoError(t, err)
 	f := &lifecycleTickTick{data: tickticksync.ProjectData{Project: tickticksync.Project{ID: "project-1", Name: "Example tasks", Kind: "TASK"}, Tasks: []tickticksync.Task{{ID: "task-1", ProjectID: "project-1", Title: "Task", Status: new(0)}}}}
 	wakes := 0
-	server := startTestServer(t, httpd.Config{DB: d.db, StartedAt: d.now, TickTickSyncFetcher: f, TickTickSyncWake: func() { wakes++ }})
+	server := daemontest.StartTestServer(t, httpd.Config{DB: d.db, StartedAt: d.now, TickTickSyncFetcher: f, TickTickSyncWake: func() { wakes++ }})
 	enable := func(body map[string]any, want int) issueSyncResponseBody {
 		t.Helper()
-		res, raw := postJSON(t, server, issueSyncEndpoint(p.ID, "ticktick", "enable"), body)
+		res, raw := daemontest.PostJSON(t, server, issueSyncEndpoint(p.ID, "ticktick", "enable"), body)
 		require.Equal(t, want, res.StatusCode, string(raw))
 		var out issueSyncResponseBody
 		if want == 200 {
@@ -55,7 +56,7 @@ func TestTickTickSyncOperatorLifecycle(t *testing.T) {
 		enable(map[string]any{"config": bad}, 400)
 		require.Equal(t, calls, f.calls)
 	}
-	res, raw := postJSON(t, server, issueSyncEndpoint(p.ID, "ticktick", "once"), map[string]any{})
+	res, raw := daemontest.PostJSON(t, server, issueSyncEndpoint(p.ID, "ticktick", "once"), map[string]any{})
 	require.Equal(t, 200, res.StatusCode, string(raw))
 	require.NotContains(t, string(raw), "_provider_checkpoint")
 	saved, err := d.db.IssueSyncBindingByProject(ctx, p.ID)
@@ -63,7 +64,7 @@ func TestTickTickSyncOperatorLifecycle(t *testing.T) {
 	cp, err := tickticksync.DecodeCheckpoint(saved.Config)
 	require.NoError(t, err)
 	require.Len(t, cp.Versions, 1)
-	res, raw = postJSON(t, server, issueSyncEndpoint(p.ID, "ticktick", "disable"), map[string]any{})
+	res, raw = daemontest.PostJSON(t, server, issueSyncEndpoint(p.ID, "ticktick", "disable"), map[string]any{})
 	require.Equal(t, 200, res.StatusCode, string(raw))
 	out = enable(map[string]any{}, 200)
 	require.Equal(t, false, out.Binding.Config["title_prefix"])
@@ -73,7 +74,7 @@ func TestTickTickSyncOperatorLifecycle(t *testing.T) {
 	again, err := tickticksync.DecodeCheckpoint(saved.Config)
 	require.NoError(t, err)
 	require.Equal(t, cp, again)
-	res, raw = postJSON(t, server, issueSyncEndpoint(p.ID, "ticktick", "once"), map[string]any{})
+	res, raw = daemontest.PostJSON(t, server, issueSyncEndpoint(p.ID, "ticktick", "once"), map[string]any{})
 	require.Equal(t, 200, res.StatusCode, string(raw))
 	require.Contains(t, string(raw), `"unchanged":1`)
 	f.data.Project.Closed = true

@@ -16,6 +16,7 @@ import (
 
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/daemon"
+	"go.kenn.io/kata/internal/daemon/daemontest"
 	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/notification"
@@ -30,13 +31,13 @@ func TestNotifyCommentAndBroadcastWritePath(t *testing.T) {
 	_, _, _, e = h.DB().UpdateOwner(t.Context(), id, new("owner"), "worker")
 	require.NoError(t, e)
 	path := issueURL(pid, id, "notifications")
-	resp, body := postJSON(t, ts, path, map[string]any{"actor": "worker", "to": "reader", "broadcast": true, "message": "inspect"})
+	resp, body := daemontest.PostJSON(t, ts, path, map[string]any{"actor": "worker", "to": "reader", "broadcast": true, "message": "inspect"})
 	require.Equal(t, http.StatusBadRequest, resp.StatusCode, string(body))
 	require.Contains(t, string(body), "mutually exclusive")
-	resp, body = postJSON(t, ts, path, map[string]any{"actor": "worker", "to": "reader", "message": ""})
+	resp, body = daemontest.PostJSON(t, ts, path, map[string]any{"actor": "worker", "to": "reader", "message": ""})
 	require.Equal(t, http.StatusBadRequest, resp.StatusCode, string(body))
 	require.Contains(t, string(body), "message must be nonblank")
-	resp, body = postJSON(t, ts, path, map[string]any{"actor": "worker", "to": "reader/review", "re": c.UID, "message": "inspect finding"})
+	resp, body = daemontest.PostJSON(t, ts, path, map[string]any{"actor": "worker", "to": "reader/review", "re": c.UID, "message": "inspect finding"})
 	require.Equal(t, 200, resp.StatusCode, string(body))
 	require.Contains(t, string(body), c.UID)
 	// Explicit broadcast overwrites a prior no-re human request.
@@ -44,7 +45,7 @@ func TestNotifyCommentAndBroadcastWritePath(t *testing.T) {
 		notification.MetadataKey("owner"): jsontext.Value(`{"from":"lead","message":"human request"}`),
 	}})
 	require.NoError(t, e)
-	resp, body = postJSON(t, ts, path, map[string]any{"actor": "worker", "broadcast": true, "teammates": true, "message": "all inspect"})
+	resp, body = daemontest.PostJSON(t, ts, path, map[string]any{"actor": "worker", "broadcast": true, "teammates": true, "message": "all inspect"})
 	require.Equal(t, 200, resp.StatusCode, string(body))
 	var result struct {
 		Recipients []string `json:"recipients"`
@@ -58,7 +59,7 @@ func TestNotifyCommentAndBroadcastWritePath(t *testing.T) {
 	require.Equal(t, notification.Value{From: "worker", Message: "all inspect", Broadcast: true}, slots[notification.MetadataKey("owner")])
 	before, e := h.DB().MaxEventID(t.Context())
 	require.NoError(t, e)
-	resp, body = postJSON(t, ts, path, map[string]any{"actor": "worker", "broadcast": true, "message": "second"})
+	resp, body = daemontest.PostJSON(t, ts, path, map[string]any{"actor": "worker", "broadcast": true, "message": "second"})
 	require.Equal(t, http.StatusTooManyRequests, resp.StatusCode, string(body))
 	for _, field := range []string{"broadcast_rate_limited", "retry_after_seconds", "window", "last_broadcast_at", "last_broadcast_by", "last_message_prefix", "--to", "--re"} {
 		require.Contains(t, string(body), field)
@@ -87,7 +88,7 @@ func TestNotifyPushSpokeRateLimitUsesBoundMutationActor(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	response, body := envDoRaw(t, env, http.MethodPost,
+	response, body := daemontest.EnvDoRaw(t, env, http.MethodPost,
 		fmt.Sprintf("/api/v1/projects/%d/issues/%s/notifications", project.ID, issue.ShortID),
 		map[string]any{"actor": "request-agent", "broadcast": true, "message": "repeat this request"}, nil)
 	require.Equal(t, http.StatusTooManyRequests, response.StatusCode, string(body))
@@ -99,7 +100,7 @@ func checkNotifyPushSpokeUsesBoundMutationActor(t *testing.T, requestActor strin
 	env, project, issue := pushSpokeNotificationFixture(t)
 	before, err := env.DB.MaxEventID(t.Context())
 	require.NoError(t, err)
-	response, body := envDoRaw(t, env, http.MethodPost,
+	response, body := daemontest.EnvDoRaw(t, env, http.MethodPost,
 		fmt.Sprintf("/api/v1/projects/%d/issues/%s/notifications", project.ID, issue.ShortID),
 		map[string]any{"actor": requestActor, "broadcast": true, "message": "Inspect the finding"}, nil)
 	require.Equal(t, http.StatusOK, response.StatusCode, string(body))
@@ -176,9 +177,9 @@ func TestNotifyScopedCommentResolution(t *testing.T) {
 	env, p, source, hidden, visible := scopedReplyFixture(t, true)
 	path := fmt.Sprintf("/api/v1/projects/%d/issues/%s/notifications", p.ID, source.ShortID)
 	headers := map[string]string{"Authorization": "Bearer worker-token"}
-	resp, body := envDoRaw(t, env, http.MethodPost, path, map[string]any{"to": "reader", "re": hidden.UID, "message": "inspect"}, headers)
+	resp, body := daemontest.EnvDoRaw(t, env, http.MethodPost, path, map[string]any{"to": "reader", "re": hidden.UID, "message": "inspect"}, headers)
 	require.Equal(t, 404, resp.StatusCode, string(body))
-	resp, body = envDoRaw(t, env, http.MethodPost, path, map[string]any{"to": "reader", "re": visible.UID, "message": "inspect"}, headers)
+	resp, body = daemontest.EnvDoRaw(t, env, http.MethodPost, path, map[string]any{"to": "reader", "re": visible.UID, "message": "inspect"}, headers)
 	require.Equal(t, 200, resp.StatusCode, string(body))
 }
 
@@ -245,7 +246,7 @@ func TestNotifyPublishesCommittedProjectAfterConcurrentMove(t *testing.T) {
 	sub := broadcaster.Subscribe(httpd.SubFilter{ProjectID: projectB.ID})
 	defer sub.Unsub()
 
-	resp, body := postJSON(t, h.ts.(*httptest.Server), issueURLRef(projectAID, source.ShortID, "notifications"),
+	resp, body := daemontest.PostJSON(t, h.ts.(*httptest.Server), daemontest.IssueURLRef(projectAID, source.ShortID, "notifications"),
 		map[string]any{"actor": "worker", "to": "reader", "message": message})
 	require.Equalf(t, http.StatusOK, resp.StatusCode, "notify: %s", body)
 	require.True(t, wrapped.moved)
@@ -281,7 +282,7 @@ func TestCommentPublishesRetainedEventsByCommittedProjectAfterMove(t *testing.T)
 	sub := broadcaster.Subscribe(httpd.SubFilter{ProjectID: projectB.ID})
 	defer sub.Unsub()
 
-	resp, body := postJSON(t, h.ts.(*httptest.Server), issueURLRef(projectAID, source.ShortID, "comments"),
+	resp, body := daemontest.PostJSON(t, h.ts.(*httptest.Server), daemontest.IssueURLRef(projectAID, source.ShortID, "comments"),
 		map[string]any{"actor": "reader", "body": "Answer", "reply_to": target.UID, "kind": "reply"})
 	require.Equalf(t, http.StatusOK, resp.StatusCode, "reply: %s", body)
 	require.True(t, wrapped.moved)
@@ -345,12 +346,12 @@ func TestNotifyRejectsDetachedScopedSource(t *testing.T) {
 func TestNotifyNoReplaceOnPushSpokePreservesTargetedSender(t *testing.T) {
 	env, project, issue := pushSpokeNotificationFixture(t)
 	path := fmt.Sprintf("/api/v1/projects/%d/issues/%s/notifications", project.ID, issue.ShortID)
-	resp, body := envDoRaw(t, env, http.MethodPost, path,
+	resp, body := daemontest.EnvDoRaw(t, env, http.MethodPost, path,
 		map[string]any{"actor": "worker", "to": "ordinary", "message": "look"}, nil)
 	require.Equal(t, http.StatusOK, resp.StatusCode, string(body))
-	require.Equal(t, "bound-agent", readNotifySlot(t, env.DB, issue.ID, notification.MetadataKey("ordinary")).From)
-	resp, body = envDoRaw(t, env, http.MethodPost, path,
+	require.Equal(t, "bound-agent", daemontest.ReadNotifySlot(t, env.DB, issue.ID, notification.MetadataKey("ordinary")).From)
+	resp, body = daemontest.EnvDoRaw(t, env, http.MethodPost, path,
 		map[string]any{"actor": "worker", "to": "guarded", "message": "look", "replace": false}, nil)
 	require.Equal(t, http.StatusOK, resp.StatusCode, string(body))
-	require.Equal(t, "worker", readNotifySlot(t, env.DB, issue.ID, notification.MetadataKey("guarded")).From)
+	require.Equal(t, "worker", daemontest.ReadNotifySlot(t, env.DB, issue.ID, notification.MetadataKey("guarded")).From)
 }

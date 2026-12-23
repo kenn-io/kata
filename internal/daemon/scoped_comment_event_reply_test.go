@@ -11,6 +11,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/kata/internal/api"
+	"go.kenn.io/kata/internal/daemon/daemontest"
 	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/testenv"
@@ -36,11 +37,11 @@ func TestIssueScopedReplyEventDeliveredWithoutTarget(t *testing.T) {
 			afterID, err := env.DB.MaxEventID(t.Context())
 			require.NoError(t, err)
 			query := "after_id=" + strconv.FormatInt(afterID, 10)
-			var framer *sseFramer
+			var framer *daemontest.SSEFramer
 			if surface == "SSE" {
 				stream := openSSE(t, env, query, http.Header{"Authorization": {"Bearer worker-token"}})
 				t.Cleanup(func() { _ = stream.Body.Close() })
-				framer = newSSEFramer(stream.Body)
+				framer = daemontest.NewSSEFramer(stream.Body)
 			}
 
 			reply, event, err := env.DB.CreateComment(t.Context(), db.CreateCommentParams{
@@ -55,7 +56,7 @@ func TestIssueScopedReplyEventDeliveredWithoutTarget(t *testing.T) {
 			var delivered string
 			switch surface {
 			case "poll":
-				resp, body := envDoRaw(t, env, http.MethodGet, "/api/v1/events?"+query, nil,
+				resp, body := daemontest.EnvDoRaw(t, env, http.MethodGet, "/api/v1/events?"+query, nil,
 					map[string]string{"Authorization": "Bearer worker-token"})
 				require.Equalf(t, http.StatusOK, resp.StatusCode, "body: %s", body)
 				var polled api.PollEventsResponse
@@ -71,7 +72,7 @@ func TestIssueScopedReplyEventDeliveredWithoutTarget(t *testing.T) {
 				delivered = frame.Data
 			default:
 				path := "/api/v1/ui/snapshot?view=all-open&selected_issue_uid=" + source.UID + "&include_history=true"
-				resp, body := envDoRaw(t, env, http.MethodGet, path, nil,
+				resp, body := daemontest.EnvDoRaw(t, env, http.MethodGet, path, nil,
 					map[string]string{"Authorization": "Bearer worker-token"})
 				require.Equalf(t, http.StatusOK, resp.StatusCode, "body: %s", body)
 				var snapshot struct {
@@ -122,7 +123,7 @@ func TestIssueScopedPollAndSnapshotKeepAccessibleReplyTarget(t *testing.T) {
 		"/api/v1/events?after_id=" + strconv.FormatInt(afterID, 10),
 		"/api/v1/ui/snapshot?view=all-open&selected_issue_uid=" + source.UID + "&include_history=true",
 	} {
-		resp, body := envDoRaw(t, env, http.MethodGet, path, nil,
+		resp, body := daemontest.EnvDoRaw(t, env, http.MethodGet, path, nil,
 			map[string]string{"Authorization": "Bearer worker-token"})
 		require.Equalf(t, http.StatusOK, resp.StatusCode, "body: %s", body)
 		require.Contains(t, string(body), reply.UID)
@@ -151,7 +152,7 @@ func TestIssueScopedPollAndSnapshotRedactCrossProjectReplyTarget(t *testing.T) {
 	stream := openSSE(t, env, "after_id="+strconv.FormatInt(afterID, 10),
 		http.Header{"Authorization": {"Bearer worker-token"}})
 	defer func() { _ = stream.Body.Close() }()
-	framer := newSSEFramer(stream.Body)
+	framer := daemontest.NewSSEFramer(stream.Body)
 
 	// Storage can replay historical/imported relationships that new HTTP
 	// mutations reject. The durable event has no related-issue envelope when
@@ -233,7 +234,7 @@ func assertScopedCommentEventReplyRedacted(
 	}
 	for _, test := range paths {
 		t.Run(test.name, func(t *testing.T) {
-			resp, body := envDoRaw(t, env, http.MethodGet, test.path, nil,
+			resp, body := daemontest.EnvDoRaw(t, env, http.MethodGet, test.path, nil,
 				map[string]string{"Authorization": "Bearer worker-token"})
 			require.Equalf(t, http.StatusOK, resp.StatusCode, "body: %s", body)
 			require.NotContains(t, string(body), targetUID,

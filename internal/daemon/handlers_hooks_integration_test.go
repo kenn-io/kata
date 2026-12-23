@@ -16,6 +16,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/kata/internal/daemon/daemontest"
 	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/hooks"
@@ -51,7 +52,7 @@ func TestHooks_ProjectAndIssueCreateEnqueueCommittedEvents(t *testing.T) {
 	h := newServerWithGitWorkspace(t, "", withHooksSink(sink))
 	ts := h.ts.(*httptest.Server)
 
-	resp, body := postJSON(t, ts, "/api/v1/projects", map[string]any{
+	resp, body := daemontest.PostJSON(t, ts, "/api/v1/projects", map[string]any{
 		"name": "example-project", "actor": "user-a",
 	})
 	require.Equal(t, http.StatusOK, resp.StatusCode, string(body))
@@ -66,7 +67,7 @@ func TestHooks_ProjectAndIssueCreateEnqueueCommittedEvents(t *testing.T) {
 	assert.Equal(t, initialized.Project.ID, captured[0].ProjectID)
 	assert.NotZero(t, captured[0].ID)
 
-	resp, body = postJSON(t, ts, issuesURL(initialized.Project.ID),
+	resp, body = daemontest.PostJSON(t, ts, daemontest.IssuesURL(initialized.Project.ID),
 		map[string]any{"actor": "agent-1", "title": "first", "body": "details"})
 	require.Equal(t, 200, resp.StatusCode, string(body))
 
@@ -85,12 +86,12 @@ func TestInitProjectDeliversCommittedEventWhenConfigWriteFails(t *testing.T) {
 	h := newServerWithGitWorkspace(t, "", withHooksSink(sink), withBroadcaster(broadcaster))
 	require.NoError(t, os.Mkdir(filepath.Join(h.dir, ".kata.toml"), 0o700))
 
-	response, body := postJSON(t, h.ts.(*httptest.Server), "/api/v1/projects", map[string]any{
+	response, body := daemontest.PostJSON(t, h.ts.(*httptest.Server), "/api/v1/projects", map[string]any{
 		"name": "example-project", "start_path": h.dir, "actor": "user-a",
 	})
 	require.Equal(t, http.StatusInternalServerError, response.StatusCode, string(body))
 
-	msg := receiveMsg(t, subscription.Ch, time.Second, "project create before config failure")
+	msg := daemontest.ReceiveMsg(t, subscription.Ch, time.Second, "project create before config failure")
 	require.Equal(t, httpd.StreamKindEvent, msg.Kind)
 	require.NotNil(t, msg.Event)
 	assert.Equal(t, "project.created", msg.Event.Type)
@@ -116,17 +117,17 @@ func TestInitProjectBroadcastsResetWhenAliasFailureCleansUpCreatedProject(t *tes
 	broadcaster := httpd.NewEventBroadcaster()
 	subscription := broadcaster.Subscribe(httpd.SubFilter{})
 	defer subscription.Unsub()
-	server := startTestServer(t, httpd.Config{
+	server := daemontest.StartTestServer(t, httpd.Config{
 		DB: store, StartedAt: database.now, Hooks: sink, Broadcaster: broadcaster,
 	})
 
-	response, body := postJSON(t, server, "/api/v1/projects", map[string]any{
+	response, body := daemontest.PostJSON(t, server, "/api/v1/projects", map[string]any{
 		"name": "example-project", "actor": "user-a",
 		"alias": map[string]any{"identity": "example-project", "kind": "git"},
 	})
 	require.Equal(t, http.StatusInternalServerError, response.StatusCode, string(body))
 
-	msg := receiveMsg(t, subscription.Ch, time.Second, "project cleanup reset")
+	msg := daemontest.ReceiveMsg(t, subscription.Ch, time.Second, "project cleanup reset")
 	assert.Equal(t, httpd.StreamKindReset, msg.Kind)
 	assert.Positive(t, msg.ResetID)
 	assert.Empty(t, sink.snapshot())
@@ -146,7 +147,7 @@ func TestRenameProjectDeliversCommittedEventWhenAliasReadFails(t *testing.T) {
 	broadcaster := httpd.NewEventBroadcaster()
 	subscription := broadcaster.Subscribe(httpd.SubFilter{})
 	defer subscription.Unsub()
-	server := startTestServer(t, httpd.Config{
+	server := daemontest.StartTestServer(t, httpd.Config{
 		DB: store, StartedAt: database.now, Hooks: sink, Broadcaster: broadcaster,
 	})
 
@@ -155,7 +156,7 @@ func TestRenameProjectDeliversCommittedEventWhenAliasReadFails(t *testing.T) {
 	})
 	require.Equal(t, http.StatusInternalServerError, response.StatusCode, string(body))
 
-	msg := receiveMsg(t, subscription.Ch, time.Second, "project rename before alias read failure")
+	msg := daemontest.ReceiveMsg(t, subscription.Ch, time.Second, "project rename before alias read failure")
 	require.Equal(t, httpd.StreamKindEvent, msg.Kind)
 	require.NotNil(t, msg.Event)
 	assert.Equal(t, "project.renamed", msg.Event.Type)
@@ -174,26 +175,26 @@ func TestRenameProjectDeliversCommittedEventWhenAliasReadFails(t *testing.T) {
 
 func TestFederationReplicaDeliversCreatedEventWhenCredentialWriteFails(t *testing.T) {
 	database := openTestDB(t)
-	credentials := newReplicaCredentialStore()
+	credentials := daemontest.NewReplicaCredentialStore()
 	credentials.StoreErr = errors.New("forced credential write failure")
 	sink := &recordingSink{}
 	broadcaster := httpd.NewEventBroadcaster()
 	subscription := broadcaster.Subscribe(httpd.SubFilter{})
 	defer subscription.Unsub()
-	server := startTestServer(t, httpd.Config{
+	server := daemontest.StartTestServer(t, httpd.Config{
 		DB: database.db, StartedAt: database.now, FederationCredentials: credentials,
 		Hooks: sink, Broadcaster: broadcaster,
 	})
 
-	response, body := postJSON(t, server, "/api/v1/federation/replicas", map[string]any{
+	response, body := daemontest.PostJSON(t, server, "/api/v1/federation/replicas", map[string]any{
 		"hub_url": "https://hub.example", "hub_project_id": 42,
-		"hub_project_uid": replicaHubProjectUID, "project_name": "example-project",
+		"hub_project_uid": daemontest.ReplicaHubProjectUID, "project_name": "example-project",
 		"replay_horizon_event_id": 9, "actor": "user-a", "token": "example-token",
 		"capabilities": "pull", "push_enabled": false,
 	})
 	require.Equal(t, http.StatusInternalServerError, response.StatusCode, string(body))
 
-	msg := receiveMsg(t, subscription.Ch, time.Second, "replica create before credential failure")
+	msg := daemontest.ReceiveMsg(t, subscription.Ch, time.Second, "replica create before credential failure")
 	require.Equal(t, httpd.StreamKindEvent, msg.Kind)
 	require.NotNil(t, msg.Event)
 	assert.Equal(t, "project.created", msg.Event.Type)
@@ -202,7 +203,7 @@ func TestFederationReplicaDeliversCreatedEventWhenCredentialWriteFails(t *testin
 	require.Len(t, captured, 1)
 	assert.Equal(t, *msg.Event, captured[0])
 
-	project, err := database.db.ProjectByUID(t.Context(), replicaHubProjectUID)
+	project, err := database.db.ProjectByUID(t.Context(), daemontest.ReplicaHubProjectUID)
 	require.NoError(t, err)
 	persisted, err := database.db.EventsAfter(t.Context(), db.EventsAfterParams{
 		ProjectID: project.ID, Limit: 10,
@@ -239,7 +240,7 @@ func TestRecurrenceMutationsBroadcastAndEnqueueCommittedEvents(t *testing.T) {
 	defer subscription.Unsub()
 	path := fmt.Sprintf("/api/v1/projects/%d/recurrences", projectID)
 
-	response, body := postJSON(t, ts, path, map[string]any{
+	response, body := daemontest.PostJSON(t, ts, path, map[string]any{
 		"actor": "user-a", "rrule": "FREQ=WEEKLY", "dtstart": "2026-08-03",
 		"timezone": "UTC", "template": map[string]any{"title": "Weekly review"},
 	})
@@ -248,7 +249,7 @@ func TestRecurrenceMutationsBroadcastAndEnqueueCommittedEvents(t *testing.T) {
 		Recurrence db.Recurrence `json:"recurrence"`
 	}
 	require.NoError(t, json.Unmarshal(body, &created))
-	createdMsg := receiveMsg(t, subscription.Ch, time.Second, "recurrence create")
+	createdMsg := daemontest.ReceiveMsg(t, subscription.Ch, time.Second, "recurrence create")
 	require.NotNil(t, createdMsg.Event)
 	assert.Equal(t, "recurrence.created", createdMsg.Event.Type)
 
@@ -257,14 +258,14 @@ func TestRecurrenceMutationsBroadcastAndEnqueueCommittedEvents(t *testing.T) {
 		map[string]any{"actor": "user-a", "template": map[string]any{"title": "Updated review"}},
 		map[string]string{"If-Match": `"rev-1"`})
 	require.Equal(t, http.StatusOK, response.StatusCode, string(body))
-	updatedMsg := receiveMsg(t, subscription.Ch, time.Second, "recurrence update")
+	updatedMsg := daemontest.ReceiveMsg(t, subscription.Ch, time.Second, "recurrence update")
 	require.NotNil(t, updatedMsg.Event)
 	assert.Equal(t, "recurrence.updated", updatedMsg.Event.Type)
 
 	response, body = doReq(t, ts, http.MethodDelete, recurrencePath+"?actor=user-a", nil,
 		map[string]string{"If-Match": `"rev-2"`})
 	require.Equal(t, http.StatusNoContent, response.StatusCode, string(body))
-	deletedMsg := receiveMsg(t, subscription.Ch, time.Second, "recurrence delete")
+	deletedMsg := daemontest.ReceiveMsg(t, subscription.Ch, time.Second, "recurrence delete")
 	require.NotNil(t, deletedMsg.Event)
 	assert.Equal(t, "recurrence.deleted", deletedMsg.Event.Type)
 

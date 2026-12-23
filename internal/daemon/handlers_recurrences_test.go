@@ -19,6 +19,7 @@ import (
 	"pgregory.net/rapid"
 
 	"go.kenn.io/kata/internal/api"
+	"go.kenn.io/kata/internal/daemon/daemontest"
 	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/testenv"
@@ -37,7 +38,7 @@ func seedRecurrence(t *testing.T, env *testenv.Env, projectID int64, rule, dtsta
 
 func TestPostRecurrence_HappyPath(t *testing.T) {
 	env := testenv.New(t, testenv.WithAuthToken("tok"))
-	p := seedProject(t, env, "src")
+	p := daemontest.SeedProject(t, env, "src")
 
 	body := `{
 		"actor":"tester",
@@ -62,7 +63,7 @@ func TestPostRecurrence_HappyPath(t *testing.T) {
 
 func TestRecurrencePriorityLabels(t *testing.T) {
 	env := testenv.New(t, testenv.WithAuthToken("tok"))
-	p := seedProject(t, env, "example-project")
+	p := daemontest.SeedProject(t, env, "example-project")
 	rec, _, err := env.DB.CreateRecurrence(t.Context(), db.CreateRecurrenceIn{
 		ProjectID: p.ID, Actor: "tester", Rule: "FREQ=WEEKLY", DTStart: "2026-05-15", Timezone: "UTC",
 		Template: db.RecurrenceTemplate{Title: "old", Labels: []string{"p2"}},
@@ -93,7 +94,7 @@ func TestRecurrencePriorityLabels(t *testing.T) {
 
 func TestPostRecurrence_AttachesInitialIssueAndAdvancesOnClose(t *testing.T) {
 	env := testenv.New(t, testenv.WithAuthToken("tok"))
-	project := seedProject(t, env, "example-project")
+	project := daemontest.SeedProject(t, env, "example-project")
 	issue, _, err := env.DB.CreateIssue(t.Context(), db.CreateIssueParams{
 		ProjectID: project.ID, Title: "Weekly review", Author: "user-a",
 	})
@@ -142,7 +143,7 @@ func TestPostRecurrence_InitialIssueRequiresFederatedClaim(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			env := testenv.New(t, testenv.WithAuthToken("tok"))
-			project := createFederatedHubProject(t, env, "example-project")
+			project := daemontest.CreateFederatedHubProject(t, env, "example-project")
 			issue, _, err := env.DB.CreateIssue(t.Context(), db.CreateIssueParams{
 				ProjectID: project.ID, Title: "Weekly review", Author: "user-a",
 			})
@@ -172,7 +173,7 @@ func TestPostRecurrence_InitialIssueRequiresFederatedClaim(t *testing.T) {
 				fmt.Sprintf("%s/api/v1/projects/%d/recurrences", env.URL, project.ID), body)
 			raw := readClose(t, resp)
 			if tc.wantStatus == http.StatusConflict {
-				assertAPIError(t, resp.StatusCode, raw, tc.wantStatus, "claim_denied")
+				daemontest.AssertAPIError(t, resp.StatusCode, raw, tc.wantStatus, "claim_denied")
 			} else {
 				assert.Equal(t, tc.wantStatus, resp.StatusCode, string(raw))
 			}
@@ -182,7 +183,7 @@ func TestPostRecurrence_InitialIssueRequiresFederatedClaim(t *testing.T) {
 
 func TestPatchRecurrence_RequiresIfMatch(t *testing.T) {
 	env := testenv.New(t, testenv.WithAuthToken("tok"))
-	p := seedProject(t, env, "src")
+	p := daemontest.SeedProject(t, env, "src")
 	rec := seedRecurrence(t, env, p.ID, "FREQ=WEEKLY", "2026-05-15", "UTC", "old")
 
 	// No If-Match header — handler must reject with 400.
@@ -195,7 +196,7 @@ func TestPatchRecurrence_RequiresIfMatch(t *testing.T) {
 
 func TestPatchRecurrence_HappyPathReturnsNewETag(t *testing.T) {
 	env := testenv.New(t, testenv.WithAuthToken("tok"))
-	p := seedProject(t, env, "src")
+	p := daemontest.SeedProject(t, env, "src")
 	rec := seedRecurrence(t, env, p.ID, "FREQ=WEEKLY", "2026-05-15", "UTC", "old")
 
 	resp := doPatch(t, env,
@@ -208,7 +209,7 @@ func TestPatchRecurrence_HappyPathReturnsNewETag(t *testing.T) {
 
 func TestPatchRecurrence_ClearsTemplateOwnerAndPriority(t *testing.T) {
 	env := testenv.New(t, testenv.WithAuthToken("tok"))
-	project := seedProject(t, env, "example-project")
+	project := daemontest.SeedProject(t, env, "example-project")
 	owner := "user-a"
 	priority := int64(2)
 	recurrence, _, err := env.DB.CreateRecurrence(t.Context(), db.CreateRecurrenceIn{
@@ -234,7 +235,7 @@ func TestPatchRecurrence_ClearsTemplateOwnerAndPriority(t *testing.T) {
 
 func TestDeleteRecurrence_SoftDeletes(t *testing.T) {
 	env := testenv.New(t, testenv.WithAuthToken("tok"))
-	p := seedProject(t, env, "src")
+	p := daemontest.SeedProject(t, env, "src")
 	rec := seedRecurrence(t, env, p.ID, "FREQ=WEEKLY", "2026-05-15", "UTC", "x")
 
 	req, err := http.NewRequestWithContext(t.Context(), http.MethodDelete,
@@ -256,7 +257,7 @@ func TestDeleteRecurrence_SoftDeletes(t *testing.T) {
 
 func TestDeleteRecurrence_StaleIfMatchReturns412(t *testing.T) {
 	env := testenv.New(t, testenv.WithAuthToken("tok"))
-	project := seedProject(t, env, "example-project")
+	project := daemontest.SeedProject(t, env, "example-project")
 	recurrence := seedRecurrence(t, env, project.ID, "FREQ=WEEKLY", "2026-05-15", "UTC", "old")
 	recurrenceURL := fmt.Sprintf("%s/api/v1/projects/%d/recurrences/%s", env.URL, project.ID, recurrence.UID)
 
@@ -277,7 +278,7 @@ func TestDeleteRecurrence_StaleIfMatchReturns412(t *testing.T) {
 
 func TestShowRecurrence_AfterDeleteReturns404(t *testing.T) {
 	env := testenv.New(t, testenv.WithAuthToken("tok"))
-	p := seedProject(t, env, "p")
+	p := daemontest.SeedProject(t, env, "p")
 	rec := seedRecurrence(t, env, p.ID, "FREQ=WEEKLY", "2026-05-15", "UTC", "x")
 	recURL := fmt.Sprintf("%s/api/v1/projects/%d/recurrences/%s", env.URL, p.ID, rec.UID)
 
@@ -294,7 +295,7 @@ func TestShowRecurrence_AfterDeleteReturns404(t *testing.T) {
 
 func TestPatchRecurrence_AfterDeleteReturns404(t *testing.T) {
 	env := testenv.New(t, testenv.WithAuthToken("tok"))
-	p := seedProject(t, env, "p")
+	p := daemontest.SeedProject(t, env, "p")
 	rec := seedRecurrence(t, env, p.ID, "FREQ=WEEKLY", "2026-05-15", "UTC", "x")
 	recURL := fmt.Sprintf("%s/api/v1/projects/%d/recurrences/%s", env.URL, p.ID, rec.UID)
 
@@ -311,7 +312,7 @@ func TestPatchRecurrence_AfterDeleteReturns404(t *testing.T) {
 
 func TestDeleteRecurrence_AfterDeleteReturns404(t *testing.T) {
 	env := testenv.New(t, testenv.WithAuthToken("tok"))
-	p := seedProject(t, env, "p")
+	p := daemontest.SeedProject(t, env, "p")
 	rec := seedRecurrence(t, env, p.ID, "FREQ=WEEKLY", "2026-05-15", "UTC", "x")
 	recURL := fmt.Sprintf("%s/api/v1/projects/%d/recurrences/%s", env.URL, p.ID, rec.UID)
 
@@ -328,7 +329,7 @@ func TestDeleteRecurrence_AfterDeleteReturns404(t *testing.T) {
 
 func TestListRecurrences_ByProject(t *testing.T) {
 	env := testenv.New(t, testenv.WithAuthToken("tok"))
-	p := seedProject(t, env, "src")
+	p := daemontest.SeedProject(t, env, "src")
 	_ = seedRecurrence(t, env, p.ID, "FREQ=WEEKLY", "2026-05-15", "UTC", "a")
 	_ = seedRecurrence(t, env, p.ID, "FREQ=MONTHLY", "2026-05-01", "UTC", "b")
 
@@ -351,7 +352,7 @@ func TestListRecurrences_ByProject(t *testing.T) {
 
 func TestCreateRecurrence_InvalidLabelReturns400(t *testing.T) {
 	env := testenv.New(t, testenv.WithAuthToken("tok"))
-	p := seedProject(t, env, "src")
+	p := daemontest.SeedProject(t, env, "src")
 
 	body := `{
 		"actor":"tester",
@@ -367,7 +368,7 @@ func TestCreateRecurrence_InvalidLabelReturns400(t *testing.T) {
 
 func TestPatchRecurrence_InvalidLabelReturns400(t *testing.T) {
 	env := testenv.New(t, testenv.WithAuthToken("tok"))
-	p := seedProject(t, env, "src")
+	p := daemontest.SeedProject(t, env, "src")
 	rec := seedRecurrence(t, env, p.ID, "FREQ=WEEKLY", "2026-05-15", "UTC", "t")
 
 	body := `{"actor":"tester","template":{"labels":["hello world"]}}`
@@ -396,7 +397,7 @@ func TestCreateRecurrence_InvalidInputsReturn400(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			env := testenv.New(t, testenv.WithAuthToken("tok"))
-			p := seedProject(t, env, "src")
+			p := daemontest.SeedProject(t, env, "src")
 			resp := doPost(t, env,
 				fmt.Sprintf("%s/api/v1/projects/%d/recurrences", env.URL, p.ID), tc.body)
 			defer func() { _ = resp.Body.Close() }()
@@ -432,7 +433,7 @@ func TestPatchRecurrence_InvalidInputsReturn400(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			env := testenv.New(t, testenv.WithAuthToken("tok"))
-			p := seedProject(t, env, "src")
+			p := daemontest.SeedProject(t, env, "src")
 			rec := seedRecurrence(t, env, p.ID, "FREQ=WEEKLY", "2026-05-15", "UTC", "t")
 			resp := doPatch(t, env,
 				fmt.Sprintf("%s/api/v1/projects/%d/recurrences/%s", env.URL, p.ID, rec.UID),
@@ -451,7 +452,7 @@ func TestPatchRecurrence_InvalidInputsReturn400(t *testing.T) {
 // refactor cannot silently flip the meaning to "clear the metadata blob".
 func TestPatchRecurrence_NullMetadata_NoOp(t *testing.T) {
 	env := testenv.New(t, testenv.WithAuthToken("tok"))
-	p := seedProject(t, env, "src")
+	p := daemontest.SeedProject(t, env, "src")
 	seeded := seedRecurrence(t, env, p.ID, "FREQ=WEEKLY", "2026-05-15", "UTC", "t")
 
 	resp := doPatch(t, env,
@@ -474,7 +475,7 @@ func TestPostRecurrenceRejectsLocal(t *testing.T) {
 	for _, attach := range []bool{false, true} {
 		t.Run(fmt.Sprintf("attach=%t", attach), func(t *testing.T) {
 			env := testenv.New(t, testenv.WithAuthToken("tok"))
-			p := seedProject(t, env, "example-project")
+			p := daemontest.SeedProject(t, env, "example-project")
 			issue, _, err := env.DB.CreateIssue(t.Context(), db.CreateIssueParams{
 				ProjectID: p.ID, Title: "Weekly review", Author: "tester",
 			})
@@ -500,7 +501,7 @@ func TestPostRecurrenceRejectsLocal(t *testing.T) {
 
 func TestPatchRecurrenceRejectsLocalTimezoneChange(t *testing.T) {
 	env := testenv.New(t, testenv.WithAuthToken("tok"))
-	p := seedProject(t, env, "example-project")
+	p := daemontest.SeedProject(t, env, "example-project")
 	rec := seedRecurrence(t, env, p.ID, "FREQ=WEEKLY", "2026-08-03", "UTC", "Weekly review")
 	before := recurrenceWriteCursor(t, env)
 	resp := doPatch(t, env, fmt.Sprintf("%s/api/v1/projects/%d/recurrences/%s", env.URL, p.ID, rec.UID),
@@ -516,7 +517,7 @@ func TestPatchRecurrenceLocalStaleRevision(t *testing.T) {
 	for _, originalZone := range []string{"UTC", "Local"} {
 		t.Run(originalZone, func(t *testing.T) {
 			env := testenv.New(t, testenv.WithAuthToken("tok"))
-			p := seedProject(t, env, "example-project")
+			p := daemontest.SeedProject(t, env, "example-project")
 			rec := seedRecurrence(t, env, p.ID, "FREQ=WEEKLY", "2026-08-03", originalZone, "Weekly review")
 			url := fmt.Sprintf("%s/api/v1/projects/%d/recurrences/%s", env.URL, p.ID, rec.UID)
 			// Another writer switches away from legacy Local (or updates UTC).
@@ -527,7 +528,7 @@ func TestPatchRecurrenceLocalStaleRevision(t *testing.T) {
 			before := recurrenceWriteCursor(t, env)
 			for _, revision := range []int64{math.MinInt64, -1, 0, 1, 3, math.MaxInt64} {
 				resp = doPatch(t, env, url, `{"actor":"tester","timezone":"Local"}`, fmt.Sprintf(`"rev-%d"`, revision))
-				assertAPIError(t, resp.StatusCode, readClose(t, resp), http.StatusPreconditionFailed, "revision_conflict")
+				daemontest.AssertAPIError(t, resp.StatusCode, readClose(t, resp), http.StatusPreconditionFailed, "revision_conflict")
 			}
 			after, err := env.DB.GetRecurrenceByUID(t.Context(), rec.UID)
 			require.NoError(t, err)
@@ -582,7 +583,7 @@ func TestPatchRecurrenceLocalCompatibilityProperty(t *testing.T) {
 	require.NoError(t, flag.Set("rapid.checks", "24"))
 	defer func() { require.NoError(t, flag.Set("rapid.checks", previousChecks)) }()
 	env := testenv.New(t, testenv.WithAuthToken("tok"))
-	p := seedProject(t, env, "example-project")
+	p := daemontest.SeedProject(t, env, "example-project")
 	rapid.Check(t, func(rt *rapid.T) {
 		rule, date, title := drawRecurrenceFields(rt)
 		for _, echo := range []bool{false, true} {
@@ -619,7 +620,7 @@ func TestPostRecurrenceAcceptedTimezoneProperty(t *testing.T) {
 	require.NoError(t, flag.Set("rapid.checks", "24"))
 	defer func() { require.NoError(t, flag.Set("rapid.checks", previousChecks)) }()
 	env := testenv.New(t, testenv.WithAuthToken("tok"))
-	p := seedProject(t, env, "example-project")
+	p := daemontest.SeedProject(t, env, "example-project")
 	rapid.Check(t, func(rt *rapid.T) {
 		rule, date, title := drawRecurrenceFields(rt)
 		// Enumerate the supported value classes; generate their schedules.
@@ -644,7 +645,7 @@ func TestPostRecurrenceAcceptedTimezoneProperty(t *testing.T) {
 
 func TestPatchRecurrenceLocalAdvancement(t *testing.T) {
 	env := testenv.New(t, testenv.WithAuthToken("tok"))
-	p := seedProject(t, env, "example-project")
+	p := daemontest.SeedProject(t, env, "example-project")
 	issue, _, err := env.DB.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: p.ID, Title: "Weekly review", Author: "tester"})
 	require.NoError(t, err)
 	legacy, err := env.DB.CreateRecurrenceForIssue(t.Context(), db.CreateRecurrenceForIssueIn{
@@ -683,7 +684,7 @@ func TestPatchRecurrenceLocalSwitchAwayAndBackProperty(t *testing.T) {
 	require.NoError(t, flag.Set("rapid.checks", "24"))
 	defer func() { require.NoError(t, flag.Set("rapid.checks", previousChecks)) }()
 	env := testenv.New(t, testenv.WithAuthToken("tok"))
-	p := seedProject(t, env, "example-project")
+	p := daemontest.SeedProject(t, env, "example-project")
 	rapid.Check(t, func(rt *rapid.T) {
 		rule, date, title := drawRecurrenceFields(rt)
 		for _, zone := range []string{"UTC", "America/New_York", "Europe/London", "Asia/Kathmandu", "US/Eastern", "Etc/GMT+5", ""} {
@@ -803,7 +804,7 @@ func TestPatchRecurrenceLocalFutureRevisionInterleaving(t *testing.T) {
 				storage = &recurrenceReadInterleaveStorage{Storage: cfg.DB}
 				cfg.DB = storage
 			})
-			p := seedProject(t, env, "example-project")
+			p := daemontest.SeedProject(t, env, "example-project")
 			rec := seedRecurrence(t, env, p.ID, "FREQ=WEEKLY", "2026-08-03", originalZone, "Weekly review")
 			type committedState struct {
 				rec    db.Recurrence
@@ -832,7 +833,7 @@ func TestPatchRecurrenceLocalFutureRevisionInterleaving(t *testing.T) {
 			}
 			resp := doPatch(t, env, fmt.Sprintf("%s/api/v1/projects/%d/recurrences/%s", env.URL, p.ID, rec.UID),
 				`{"actor":"tester","timezone":"Local"}`, `"rev-2"`)
-			assertAPIError(t, resp.StatusCode, readClose(t, resp), http.StatusPreconditionFailed, "revision_conflict")
+			daemontest.AssertAPIError(t, resp.StatusCode, readClose(t, resp), http.StatusPreconditionFailed, "revision_conflict")
 			want := <-committed
 			after, err := env.DB.GetRecurrenceByUID(t.Context(), rec.UID)
 			require.NoError(t, err)

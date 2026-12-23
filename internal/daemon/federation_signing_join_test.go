@@ -12,15 +12,16 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/kata/internal/config"
+	"go.kenn.io/kata/internal/daemon/daemontest"
 	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/testenv"
 )
 
 func TestReplicaJoinRetainsSigningReferencesBeforeSync(t *testing.T) {
 	t.Setenv("TEST_REPLICA_SIGNING_KEY", strings.Repeat("k", 64))
-	credentials := newReplicaCredentialStore()
+	credentials := daemontest.NewReplicaCredentialStore()
 	env := testenv.New(t, func(cfg *httpd.Config) { cfg.FederationCredentials = credentials })
-	resp, raw := envDoRaw(t, env, http.MethodPost, "/api/v1/federation/replicas", json.RawMessage(`{"hub_url":"https://HUB.EXAMPLE:443/mount","hub_project_id":1,"hub_project_uid":"01HZNQ7VFPK1XGD8R5MABCD4EX","project_name":"spoke-project","replay_horizon_event_id":1,"token":"enrollment","capabilities":"pull","actor":"example-actor","signing_key_id":"key-a","signing_key_env":"TEST_REPLICA_SIGNING_KEY"}`), nil)
+	resp, raw := daemontest.EnvDoRaw(t, env, http.MethodPost, "/api/v1/federation/replicas", json.RawMessage(`{"hub_url":"https://HUB.EXAMPLE:443/mount","hub_project_id":1,"hub_project_uid":"01HZNQ7VFPK1XGD8R5MABCD4EX","project_name":"spoke-project","replay_horizon_event_id":1,"token":"enrollment","capabilities":"pull","actor":"example-actor","signing_key_id":"key-a","signing_key_env":"TEST_REPLICA_SIGNING_KEY"}`), nil)
 	require.Equal(t, http.StatusOK, resp.StatusCode, string(raw))
 	stored, found, err := credentials.FederationCredential(t.Context(), "01HZNQ7VFPK1XGD8R5MABCD4EX")
 	require.NoError(t, err)
@@ -29,7 +30,7 @@ func TestReplicaJoinRetainsSigningReferencesBeforeSync(t *testing.T) {
 	require.Equal(t, "key-a", stored.Signing.KeyID)
 	require.Equal(t, "https://hub.example/mount", stored.Signing.HubURL)
 	// Repeating native join without new signing flags must retain the source.
-	resp, raw = envDoRaw(t, env, http.MethodPost, "/api/v1/federation/replicas", json.RawMessage(`{"hub_url":"https://hub.example/mount","hub_project_id":1,"hub_project_uid":"01HZNQ7VFPK1XGD8R5MABCD4EX","project_name":"spoke-project","replay_horizon_event_id":1,"token":"enrollment","capabilities":"pull","actor":"example-actor"}`), nil)
+	resp, raw = daemontest.EnvDoRaw(t, env, http.MethodPost, "/api/v1/federation/replicas", json.RawMessage(`{"hub_url":"https://hub.example/mount","hub_project_id":1,"hub_project_uid":"01HZNQ7VFPK1XGD8R5MABCD4EX","project_name":"spoke-project","replay_horizon_event_id":1,"token":"enrollment","capabilities":"pull","actor":"example-actor"}`), nil)
 	require.Equal(t, http.StatusOK, resp.StatusCode, string(raw))
 	retained, _, err := credentials.FederationCredential(t.Context(), "01HZNQ7VFPK1XGD8R5MABCD4EX")
 	require.NoError(t, err)
@@ -40,7 +41,7 @@ func TestReplicaJoinRetainsSigningReferencesBeforeSync(t *testing.T) {
 // pausingCredentialStore pauses the first credential write after arm, so a
 // test can act while a replica operation is between its read and its write.
 type pausingCredentialStore struct {
-	*replicaCredentialStore
+	*daemontest.ReplicaCredentialStore
 	armed  atomic.Bool
 	paused chan struct{}
 	resume chan struct{}
@@ -53,7 +54,7 @@ func (s *pausingCredentialStore) StoreFederationCredential(
 		close(s.paused)
 		<-s.resume
 	}
-	return s.replicaCredentialStore.StoreFederationCredential(ctx, projectUID, credential)
+	return s.ReplicaCredentialStore.StoreFederationCredential(ctx, projectUID, credential)
 }
 
 // Contract: a signing selection saved while a rejoin is in flight is not
@@ -62,12 +63,12 @@ func TestConfigureSigningIsNotLostToConcurrentRejoin(t *testing.T) {
 	t.Setenv("TEST_OLD_SIGNING_KEY", strings.Repeat("o", 64))
 	t.Setenv("TEST_NEW_SIGNING_KEY", strings.Repeat("n", 64))
 	credentials := &pausingCredentialStore{
-		replicaCredentialStore: newReplicaCredentialStore(),
+		ReplicaCredentialStore: daemontest.NewReplicaCredentialStore(),
 		paused:                 make(chan struct{}), resume: make(chan struct{}),
 	}
 	env := testenv.New(t, func(cfg *httpd.Config) { cfg.FederationCredentials = credentials })
 	join := `{"hub_url":"https://hub.example","hub_project_id":1,"hub_project_uid":"01HZNQ7VFPK1XGD8R5MABCD4EX","project_name":"spoke-project","replay_horizon_event_id":1,"token":"enrollment","capabilities":"pull","actor":"example-actor"`
-	resp, raw := envDoRaw(t, env, http.MethodPost, "/api/v1/federation/replicas",
+	resp, raw := daemontest.EnvDoRaw(t, env, http.MethodPost, "/api/v1/federation/replicas",
 		json.RawMessage(join+`,"signing_key_id":"key-old","signing_key_env":"TEST_OLD_SIGNING_KEY"}`), nil)
 	require.Equal(t, http.StatusOK, resp.StatusCode, string(raw))
 
@@ -103,7 +104,7 @@ func TestConfigureSigningIsNotLostToConcurrentRejoin(t *testing.T) {
 		configureStatus = <-configure
 	}
 	require.Equal(t, http.StatusNoContent, configureStatus)
-	got, found, err := credentials.FederationCredential(t.Context(), replicaHubProjectUID)
+	got, found, err := credentials.FederationCredential(t.Context(), daemontest.ReplicaHubProjectUID)
 	require.NoError(t, err)
 	require.True(t, found)
 	require.Equal(t, "key-new", got.Signing.KeyID)

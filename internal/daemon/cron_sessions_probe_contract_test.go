@@ -17,6 +17,7 @@ import (
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/cron"
 	"go.kenn.io/kata/internal/daemon"
+	"go.kenn.io/kata/internal/daemon/daemontest"
 	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/testenv"
@@ -108,9 +109,9 @@ func TestCronSessionProbeClassifiesHubFailures(t *testing.T) {
 			}
 			_, err = store.UpsertFederationBinding(t.Context(), db.FederationBinding{ProjectID: project.ID, Role: db.FederationRoleSpoke, HubURL: hub.URL, HubProjectID: 42, HubProjectUID: project.UID, Actor: "worker", Enabled: true, PushEnabled: !tc.pushOff})
 			require.NoError(t, err)
-			credentials := newReplicaCredentialStore()
+			credentials := daemontest.NewReplicaCredentialStore()
 			credentials.Put(project.UID, config.FederationCredential{HubURL: hub.URL, HubProjectID: 42, Token: "private-enrollment-token", Actor: "worker"})
-			cfg := forwardingTestConfig(httpd.Config{DB: store, FederationCredentials: credentials})
+			cfg := daemontest.ForwardingTestConfig(httpd.Config{DB: store, FederationCredentials: credentials})
 			cfg.FederationHubClient = func(context.Context, config.FederationCredential) (*http.Client, error) {
 				if tc.clientErr {
 					return nil, errors.New("hub client unavailable")
@@ -187,9 +188,9 @@ func TestCronSessionOfflineHubReplaysStoredObservation(t *testing.T) {
 	t.Cleanup(hub.Close)
 	_, err = store.UpsertFederationBinding(t.Context(), db.FederationBinding{ProjectID: project.ID, Role: db.FederationRoleSpoke, HubURL: hub.URL, HubProjectID: 42, HubProjectUID: project.UID, Actor: "worker", Enabled: true, PushEnabled: true})
 	require.NoError(t, err)
-	credentials := newReplicaCredentialStore()
+	credentials := daemontest.NewReplicaCredentialStore()
 	credentials.Put(project.UID, config.FederationCredential{HubURL: hub.URL, HubProjectID: 42, Token: "enrollment-token", Actor: "worker"})
-	cfg := forwardingTestConfig(httpd.Config{DB: store, FederationCredentials: credentials})
+	cfg := daemontest.ForwardingTestConfig(httpd.Config{DB: store, FederationCredentials: credentials})
 	cfg.FederationHubClient = func(context.Context, config.FederationCredential) (*http.Client, error) {
 		return hub.Client(), nil
 	}

@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/kata/internal/daemon"
+	"go.kenn.io/kata/internal/daemon/daemontest"
 	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 )
@@ -68,7 +69,7 @@ func TestCloseEvidenceRequiresCompleteHostAccess(t *testing.T) {
 				if reason == "superseded" {
 					typ = "superseded-by"
 				}
-				response := postWithHeader(t, ts, issueURLRef(source.ID, closing.ShortID, "actions/close"), nil, map[string]any{
+				response := postWithHeader(t, ts, daemontest.IssueURLRef(source.ID, closing.ShortID, "actions/close"), nil, map[string]any{
 					"actor": "agent", "reason": reason,
 					"message":  "This request is covered by the existing tracked replacement issue.",
 					"evidence": []map[string]any{{"type": typ, "issue_ref": peer.ShortID}},
@@ -84,7 +85,7 @@ func TestCloseEvidenceRequiresCompleteHostAccess(t *testing.T) {
 					assert.Equal(t, "closed", current.Status)
 					assert.Len(t, events, 1)
 				} else {
-					assertAPIError(t, response.status, response.body, http.StatusNotFound, "not_found")
+					daemontest.AssertAPIError(t, response.status, response.body, http.StatusNotFound, "not_found")
 					assert.NotContains(t, string(response.body), peer.UID)
 					assert.NotContains(t, string(response.body), target.UID)
 					assert.Equal(t, "open", current.Status)

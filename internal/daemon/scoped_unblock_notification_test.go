@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/kata/internal/daemon"
+	"go.kenn.io/kata/internal/daemon/daemontest"
 	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/testenv"
@@ -67,7 +68,7 @@ func TestUnblockRequestHiddenFromReadersDeniedABlocker(t *testing.T) {
 
 			base := fmt.Sprintf("/api/v1/projects/%d/issues/%s", project.ID, blocked.ShortID)
 			for _, path := range []string{base, base + "/metadata", fmt.Sprintf("/api/v1/projects/%d/events", project.ID)} {
-				resp, body := envDoRaw(t, env, http.MethodGet, path, nil, map[string]string{"Authorization": "Bearer worker-token"})
+				resp, body := daemontest.EnvDoRaw(t, env, http.MethodGet, path, nil, map[string]string{"Authorization": "Bearer worker-token"})
 				require.Equal(t, http.StatusOK, resp.StatusCode, string(body))
 				if tc.blockerOutside {
 					require.NotContains(t, string(body), "No open blockers remain.", path)
@@ -77,7 +78,7 @@ func TestUnblockRequestHiddenFromReadersDeniedABlocker(t *testing.T) {
 			}
 			// A refused replace:false names the held request only to a caller
 			// who may read it.
-			resp, body := envDoRaw(t, env, http.MethodPost, base+"/notifications",
+			resp, body := daemontest.EnvDoRaw(t, env, http.MethodPost, base+"/notifications",
 				map[string]any{"to": "coordinator", "message": "mine", "replace": false},
 				map[string]string{"Authorization": "Bearer worker-token"})
 			require.Equal(t, http.StatusConflict, resp.StatusCode, string(body))

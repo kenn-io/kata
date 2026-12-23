@@ -14,6 +14,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/kata/internal/daemon/daemontest"
 	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/testenv"
@@ -44,7 +45,7 @@ func TestGzip_CompressesLargeJSONWhenRequested(t *testing.T) {
 	pid := mkProject(t, env, "github.com/test/a", "a")
 	mkLargeIssue(t, env, pid, "compressible")
 
-	resp, bs := envDoRaw(t, env, http.MethodGet, "/api/v1/issues?status=open", nil,
+	resp, bs := daemontest.EnvDoRaw(t, env, http.MethodGet, "/api/v1/issues?status=open", nil,
 		map[string]string{"Accept-Encoding": "gzip"})
 	require.Equal(t, 200, resp.StatusCode)
 	require.Equal(t, "gzip", resp.Header.Get("Content-Encoding"))
@@ -70,7 +71,7 @@ func TestGzip_IdentityWhenClientDoesNotAcceptGzip(t *testing.T) {
 	pid := mkProject(t, env, "github.com/test/a", "a")
 	mkLargeIssue(t, env, pid, "plain")
 
-	resp, bs := envDoRaw(t, env, http.MethodGet, "/api/v1/issues?status=open", nil,
+	resp, bs := daemontest.EnvDoRaw(t, env, http.MethodGet, "/api/v1/issues?status=open", nil,
 		map[string]string{"Accept-Encoding": "identity"})
 	require.Equal(t, 200, resp.StatusCode)
 	assert.Empty(t, resp.Header.Get("Content-Encoding"))
@@ -88,7 +89,7 @@ func TestGzip_IdentityWhenClientDoesNotAcceptGzip(t *testing.T) {
 func TestGzip_SmallResponsesStayUncompressed(t *testing.T) {
 	env := testenv.New(t)
 
-	resp, bs := envDoRaw(t, env, http.MethodGet, "/api/v1/ping", nil,
+	resp, bs := daemontest.EnvDoRaw(t, env, http.MethodGet, "/api/v1/ping", nil,
 		map[string]string{"Accept-Encoding": "gzip"})
 	require.Equal(t, 200, resp.StatusCode)
 	assert.Empty(t, resp.Header.Get("Content-Encoding"),
@@ -113,7 +114,7 @@ func TestGzip_SSEStreamNotCompressedAndStillStreams(t *testing.T) {
 	assert.Empty(t, resp.Header.Get("Content-Encoding"),
 		"SSE stream must not be compressed even when the client accepts gzip")
 
-	framer := newSSEFramer(resp.Body)
+	framer := daemontest.NewSSEFramer(resp.Body)
 	first, ok := framer.Next(t, 2*time.Second)
 	require.True(t, ok, "drain frame must arrive promptly over the uncompressed stream")
 	assert.Equal(t, strconv.FormatInt(sentinelEvt.ID, 10), first.ID)
@@ -123,7 +124,7 @@ func TestGzip_WebHandlerCompressesHTML(t *testing.T) {
 	webHandler, err := kataweb.NewEmbeddedHandler()
 	require.NoError(t, err)
 	env := testenv.New(t, func(cfg *httpd.Config) { cfg.WebHandler = webHandler })
-	resp, body := envDoRaw(t, env, http.MethodGet, "/kata", nil,
+	resp, body := daemontest.EnvDoRaw(t, env, http.MethodGet, "/kata", nil,
 		map[string]string{"Accept": "text/html", "Accept-Encoding": "gzip"})
 	require.Equal(t, http.StatusOK, resp.StatusCode)
 	require.Equal(t, "gzip", resp.Header.Get("Content-Encoding"))
@@ -140,11 +141,11 @@ func TestGzip_WebHandlerStaticShellBypassesBearer(t *testing.T) {
 	require.NoError(t, err)
 	env := testenv.New(t, testenv.WithAuthToken("test-token"),
 		func(cfg *httpd.Config) { cfg.WebHandler = webHandler })
-	resp, body := envDoRaw(t, env, http.MethodGet, "/kata", nil,
+	resp, body := daemontest.EnvDoRaw(t, env, http.MethodGet, "/kata", nil,
 		map[string]string{"Accept": "text/html", "Accept-Encoding": "identity"})
 	require.Equal(t, http.StatusOK, resp.StatusCode)
 	assert.Contains(t, string(body), "Kata UI assets are not built")
 
-	resp, _ = envDoRaw(t, env, http.MethodGet, "/api/v1/projects", nil, nil)
+	resp, _ = daemontest.EnvDoRaw(t, env, http.MethodGet, "/api/v1/projects", nil, nil)
 	assert.Equal(t, http.StatusUnauthorized, resp.StatusCode)
 }

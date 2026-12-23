@@ -19,7 +19,6 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/kata/internal/config"
-	"go.kenn.io/kata/internal/daemon"
 	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/sqlitestore"
@@ -41,8 +40,16 @@ type Env struct {
 	Broadcaster *httpd.EventBroadcaster
 }
 
-// Option configures the test daemon. Applied to a ServerConfig before
-// daemon.NewServer; tests use options to opt into non-default policy
+// NewServer builds the server that this package starts. Each test package sets
+// it in an init function, to daemon.NewServer or to a server with only the
+// routes under test. Importing the daemon here would make every package that
+// uses any testenv helper depend on every daemon handler.
+var NewServer = func(httpd.Config) *httpd.Server {
+	panic("testenv.NewServer is not set: assign daemon.NewServer in an init function of this test package")
+}
+
+// Option configures the test daemon. Applied to a httpd.Config before
+// NewServer; tests use options to opt into non-default policy
 // (e.g. throttle enabled) without forking the constructor.
 type Option func(*httpd.Config)
 
@@ -207,7 +214,7 @@ func serveDaemon(t testing.TB, d *sqlitestore.Store, opts ...Option) (string, *h
 		opt(&cfg)
 	}
 	applyClientAuthEnv(t, cfg)
-	srv := daemon.NewServer(cfg)
+	srv := NewServer(cfg)
 
 	// t.Context() is canceled before cleanups run; later-registered cleanups
 	// may still call the daemon, so this cleanup owns the shutdown instead.

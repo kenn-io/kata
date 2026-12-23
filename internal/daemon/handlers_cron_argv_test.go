@@ -14,6 +14,7 @@ import (
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/cron"
 	"go.kenn.io/kata/internal/daemon"
+	"go.kenn.io/kata/internal/daemon/daemontest"
 	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/federation"
@@ -22,7 +23,7 @@ import (
 
 func TestCronWorkflowArgvHTTPRoundTripAndRejections(t *testing.T) {
 	env := testenv.New(t, testenv.WithAuthToken("tok"))
-	project := seedProject(t, env, "example-project")
+	project := daemontest.SeedProject(t, env, "example-project")
 	base := fmt.Sprintf("/api/v1/projects/%d/cron/workflows", project.ID)
 
 	wantArgv := []string{
@@ -34,7 +35,7 @@ func TestCronWorkflowArgvHTTPRoundTripAndRejections(t *testing.T) {
 		"$(whoami) | cat && echo > /dev/null",
 		"line1\nline2",
 	}
-	wfUID := cronHTTPUID(t)
+	wfUID := daemontest.CronHTTPUID(t)
 	createBody := map[string]any{
 		"actor": "operator",
 		"name":  "Literal argv workflow",
@@ -157,12 +158,12 @@ func TestCronWorkflowArgvSpokeAdmission(t *testing.T) {
 		{"push disabled spoke", db.SupportedEventFeatures, false, http.StatusConflict, "federated_read_only"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			credStore := newReplicaCredentialStore()
+			credStore := daemontest.NewReplicaCredentialStore()
 			env := testenv.New(t, testenv.WithAuthToken("tok"), func(cfg *httpd.Config) {
 				cfg.FederationCredentials = credStore
 				cfg.FederationHubClient = federation.CredentialHTTPClient
 			})
-			project := seedProject(t, env, "spoke-project")
+			project := daemontest.SeedProject(t, env, "spoke-project")
 			hub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 				w.Header().Set("Content-Type", "application/json")
 				w.Header().Set(db.EventFeaturesHeader, tc.hubFeatures)
@@ -199,7 +200,7 @@ func TestCronWorkflowArgvSpokeAdmission(t *testing.T) {
 	// Invalid argv body on a push-disabled spoke must fail validation (400) before spoke admission (409).
 	t.Run("invalid argv fails validation before spoke admission", func(t *testing.T) {
 		env := testenv.New(t, testenv.WithAuthToken("tok"))
-		project := seedProject(t, env, "spoke-project")
+		project := daemontest.SeedProject(t, env, "spoke-project")
 		_, err := env.DB.UpsertFederationBinding(t.Context(), db.FederationBinding{
 			ProjectID: project.ID, Role: db.FederationRoleSpoke,
 			HubURL: "https://daemon.example", HubProjectID: 42, HubProjectUID: project.UID,
@@ -222,19 +223,19 @@ func TestAdoptionAndRejoinPreflightWithArgvWorkflow(t *testing.T) {
 	argvDef := cron.WorkflowDefinition{Version: 1, Steps: []cron.WorkflowStep{{Key: "run", Kind: "argv", Argv: []string{"/bin/echo", ""}}}}
 
 	t.Run("adoption refuses old hub without mutating state", func(t *testing.T) {
-		store := openReplicaServiceStore(t)
-		project, err := store.CreateProjectWithUID(t.Context(), "spoke-project", replicaLocalProjectUID)
+		store := daemontest.OpenReplicaServiceStore(t)
+		project, err := store.CreateProjectWithUID(t.Context(), "spoke-project", daemontest.ReplicaLocalProjectUID)
 		require.NoError(t, err)
 		_, _, err = store.PutCronWorkflow(t.Context(), db.PutCronWorkflow{ProjectID: project.ID, Name: "Literal", Actor: "worker", Definition: argvDef})
 		require.NoError(t, err)
 
 		hub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 			w.Header().Set(db.EventFeaturesHeader, db.MergeEventFeatures(db.CronEventFeature, db.CronRunSessionsEventFeature))
-			_, _ = fmt.Fprintf(w, `{"project_id":42,"project_uid":%q}`, replicaHubProjectUID)
+			_, _ = fmt.Fprintf(w, `{"project_id":42,"project_uid":%q}`, daemontest.ReplicaHubProjectUID)
 		}))
 		t.Cleanup(hub.Close)
-		params := adoptionParams(project, hub.URL)
-		credentials := newReplicaCredentialStore()
+		params := daemontest.AdoptionParams(project, hub.URL)
+		credentials := daemontest.NewReplicaCredentialStore()
 		params.HubClientFactory = func(_ context.Context, _ config.FederationCredential) (*http.Client, error) {
 			return hub.Client(), nil
 		}
@@ -243,25 +244,25 @@ func TestAdoptionAndRejoinPreflightWithArgvWorkflow(t *testing.T) {
 		require.Contains(t, err.Error(), db.CronWorkflowArgvEventFeature)
 		current, err := store.ProjectByID(t.Context(), project.ID)
 		require.NoError(t, err)
-		require.Equal(t, replicaLocalProjectUID, current.UID)
+		require.Equal(t, daemontest.ReplicaLocalProjectUID, current.UID)
 		_, err = store.FederationBindingByProject(t.Context(), project.ID)
 		require.ErrorIs(t, err, db.ErrNotFound)
 	})
 
 	t.Run("adoption succeeds on compatible hub", func(t *testing.T) {
-		store := openReplicaServiceStore(t)
-		project, err := store.CreateProjectWithUID(t.Context(), "spoke-project", replicaLocalProjectUID)
+		store := daemontest.OpenReplicaServiceStore(t)
+		project, err := store.CreateProjectWithUID(t.Context(), "spoke-project", daemontest.ReplicaLocalProjectUID)
 		require.NoError(t, err)
 		wf, _, err := store.PutCronWorkflow(t.Context(), db.PutCronWorkflow{ProjectID: project.ID, Name: "Literal", Actor: "worker", Definition: argvDef})
 		require.NoError(t, err)
 
 		hub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 			w.Header().Set(db.EventFeaturesHeader, db.SupportedEventFeatures)
-			_, _ = fmt.Fprintf(w, `{"project_id":42,"project_uid":%q}`, replicaHubProjectUID)
+			_, _ = fmt.Fprintf(w, `{"project_id":42,"project_uid":%q}`, daemontest.ReplicaHubProjectUID)
 		}))
 		t.Cleanup(hub.Close)
-		params := adoptionParams(project, hub.URL)
-		credentials := newReplicaCredentialStore()
+		params := daemontest.AdoptionParams(project, hub.URL)
+		credentials := daemontest.NewReplicaCredentialStore()
 		params.HubClientFactory = func(_ context.Context, _ config.FederationCredential) (*http.Client, error) {
 			return hub.Client(), nil
 		}
@@ -273,21 +274,21 @@ func TestAdoptionAndRejoinPreflightWithArgvWorkflow(t *testing.T) {
 	})
 
 	t.Run("direct rejoin refuses old hub when pending argv workflow exists", func(t *testing.T) {
-		store := openReplicaServiceStore(t)
-		project, err := store.CreateProjectWithUID(t.Context(), "spoke-project", replicaHubProjectUID)
+		store := daemontest.OpenReplicaServiceStore(t)
+		project, err := store.CreateProjectWithUID(t.Context(), "spoke-project", daemontest.ReplicaHubProjectUID)
 		require.NoError(t, err)
 		_, _, err = store.PutCronWorkflow(t.Context(), db.PutCronWorkflow{ProjectID: project.ID, Name: "Literal", Actor: "worker", Definition: argvDef})
 		require.NoError(t, err)
 
 		hub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 			w.Header().Set(db.EventFeaturesHeader, db.MergeEventFeatures(db.CronEventFeature, db.CronRunSessionsEventFeature))
-			_, _ = fmt.Fprintf(w, `{"project_id":42,"project_uid":%q}`, replicaHubProjectUID)
+			_, _ = fmt.Fprintf(w, `{"project_id":42,"project_uid":%q}`, daemontest.ReplicaHubProjectUID)
 		}))
 		t.Cleanup(hub.Close)
-		params := adoptionParams(project, hub.URL)
+		params := daemontest.AdoptionParams(project, hub.URL)
 		params.AdoptExisting = false
 		params.PushEnabled = true
-		credentials := newReplicaCredentialStore()
+		credentials := daemontest.NewReplicaCredentialStore()
 		params.HubClientFactory = func(_ context.Context, _ config.FederationCredential) (*http.Client, error) {
 			return hub.Client(), nil
 		}

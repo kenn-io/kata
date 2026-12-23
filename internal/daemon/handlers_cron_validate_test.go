@@ -11,7 +11,9 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+
 	"go.kenn.io/kata/internal/cron"
+	"go.kenn.io/kata/internal/daemon/daemontest"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/testenv"
 )
@@ -20,7 +22,7 @@ import (
 func TestCronValidateHTTP(t *testing.T) {
 	env, project, _, native := nativeCronEnrollmentFixture(t, testenv.WithAuthToken("tok"))
 	t.Run("collision wire", func(t *testing.T) {
-		definition := cronHTTPDefinition(t)
+		definition := daemontest.CronHTTPDefinition(t)
 		definition.Trigger = cron.Trigger{Kind: "cron", Cron: "0 9 * * *", Timezone: "UTC"}
 		_, _, err := env.DB.PutCronJob(t.Context(), db.PutCronJob{ProjectID: project.ID, Name: "Daily peer", Definition: definition, Actor: "operator"})
 		require.NoError(t, err)
@@ -51,7 +53,7 @@ func TestCronValidateHTTP(t *testing.T) {
 			{Kind: "cron", Cron: "0 9 * * *"},
 			{Kind: "cron", Cron: "0 9 * * *", Timezone: "Local"},
 		} {
-			definition := cronHTTPDefinition(t)
+			definition := daemontest.CronHTTPDefinition(t)
 			definition.Trigger = trigger
 			path := fmt.Sprintf("/api/v1/projects/%d/cron/jobs/validate?count=3&from=2026-11-03T00:00:00Z", project.ID)
 			status, raw := cronHTTP(t, env, http.MethodPost, path, map[string]any{"name": "LocalZone", "definition": definition})
@@ -175,18 +177,18 @@ func TestCronValidateHTTP(t *testing.T) {
 	require.Equal(t, before, after)
 	path := fmt.Sprintf("/api/v1/projects/%d/cron/jobs/validate", project.ID)
 	for _, query := range []string{"?count=bad"} {
-		status, raw := cronHTTP(t, env, http.MethodPost, path+query, map[string]any{"name": "Inspect", "definition": cronHTTPDefinition(t)})
+		status, raw := cronHTTP(t, env, http.MethodPost, path+query, map[string]any{"name": "Inspect", "definition": daemontest.CronHTTPDefinition(t)})
 		require.Equalf(t, 400, status, "%s", raw)
 	}
 	response := doReqEnv(t, env, http.MethodPost, env.URL+path, `{"name":"`+strings.Repeat("x", 1<<20)+`"}`, "")
 	require.Equalf(t, 413, response.StatusCode, "%s", readClose(t, response))
-	status, raw := cronHTTP(t, env, http.MethodPost, "/api/v1/projects/999999/cron/jobs/validate", map[string]any{"name": "Inspect", "definition": cronHTTPDefinition(t)})
+	status, raw := cronHTTP(t, env, http.MethodPost, "/api/v1/projects/999999/cron/jobs/validate", map[string]any{"name": "Inspect", "definition": daemontest.CronHTTPDefinition(t)})
 	require.Equalf(t, 404, status, "%s", raw)
 }
 
 func TestCronValidateInvalidFromPrecedesDocument(t *testing.T) {
 	env := testenv.New(t, testenv.WithAuthToken("tok"))
-	project := seedProject(t, env, "example-project")
+	project := daemontest.SeedProject(t, env, "example-project")
 	for _, from := range []string{"bad", "0000-01-01T00:00:00+14:00", "9999-12-31T23:59:59-12:00"} {
 		t.Run("jobs/"+from, func(t *testing.T) {
 			path := fmt.Sprintf("/api/v1/projects/%d/cron/jobs/validate?from=%s", project.ID, url.QueryEscape(from))
@@ -198,7 +200,7 @@ func TestCronValidateInvalidFromPrecedesDocument(t *testing.T) {
 
 func TestCronValidateInputParityAndArchivedProject(t *testing.T) {
 	env := testenv.New(t, testenv.WithAuthToken("tok"))
-	project := seedProject(t, env, "example-project")
+	project := daemontest.SeedProject(t, env, "example-project")
 	issue, _, err := env.DB.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: project.ID, Title: "Target", Author: "operator"})
 	require.NoError(t, err)
 
@@ -335,7 +337,7 @@ func TestCronValidateInputParityAndArchivedProject(t *testing.T) {
 	// Archived project returns 404 project_not_found, matching every other cron route.
 	_, _, err = env.DB.RemoveProject(t.Context(), db.RemoveProjectParams{ProjectID: project.ID, Actor: "operator", Force: true})
 	require.NoError(t, err)
-	status, raw = cronHTTP(t, env, http.MethodPost, fmt.Sprintf("/api/v1/projects/%d/cron/jobs/validate", project.ID), map[string]any{"name": "Inspect", "definition": cronHTTPDefinition(t)})
+	status, raw = cronHTTP(t, env, http.MethodPost, fmt.Sprintf("/api/v1/projects/%d/cron/jobs/validate", project.ID), map[string]any{"name": "Inspect", "definition": daemontest.CronHTTPDefinition(t)})
 	require.Equal(t, http.StatusNotFound, status, string(raw))
 	require.Contains(t, string(raw), "project_not_found")
 }

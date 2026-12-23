@@ -5,6 +5,8 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+
+	"go.kenn.io/kata/internal/daemon/daemontest"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/testenv"
 	"go.kenn.io/kata/internal/uid"
@@ -29,14 +31,14 @@ func TestFederationAdoptionPreservesRequiredFormerProjectIdentity(t *testing.T) 
 	require.NoError(t, err)
 	newUID, err := uid.New()
 	require.NoError(t, err)
-	resp, raw := envDoRaw(t, env, http.MethodPost, "/api/v1/federation/replicas", map[string]any{
+	resp, raw := daemontest.EnvDoRaw(t, env, http.MethodPost, "/api/v1/federation/replicas", map[string]any{
 		"hub_url": "http://127.0.0.1:7373", "hub_project_id": 42,
 		"hub_project_uid": newUID, "project_name": source.Name,
 		"replay_horizon_event_id": 1,
 		"actor":                   "worker", "token": "push-token", "capabilities": "pull,push",
 		"push_enabled": true, "adopt_existing": true,
 	}, nil)
-	assertAPIError(t, resp.StatusCode, raw, http.StatusConflict, "federation_project_identity_required")
+	daemontest.AssertAPIError(t, resp.StatusCode, raw, http.StatusConflict, "federation_project_identity_required")
 	require.NotContains(t, string(raw), target.UID)
 	require.NotContains(t, string(raw), issue.UID)
 	retained, err := env.DB.ProjectByID(ctx, source.ID)

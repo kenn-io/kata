@@ -14,6 +14,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/kata/internal/api"
+	"go.kenn.io/kata/internal/daemon/daemontest"
 	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/testenv"
@@ -142,9 +143,9 @@ func TestFederationMoveSourceHostAuthority(t *testing.T) {
 				}
 				request["move_source_tokens"] = map[string]string{source.UID: proof}
 			}
-			headers := bearer(targetGrant.Token)
+			headers := daemontest.Bearer(targetGrant.Token)
 			headers[db.EventFeaturesHeader] = db.SupportedEventFeatures
-			response, raw := envDoRaw(t, env, http.MethodPost, projectPath(target.ID)+"/federation/events:ingest", request, headers)
+			response, raw := daemontest.EnvDoRaw(t, env, http.MethodPost, daemontest.ProjectPath(target.ID)+"/federation/events:ingest", request, headers)
 			require.Equalf(t, tc.status, response.StatusCode, "%s", raw)
 			if tc.mode != "missing-proof" && tc.mode != "invalid-proof" && !strings.HasPrefix(tc.mode, "proof-") {
 				require.Positive(t, access.sourceChecks.Load(), "source host authority must be checked")

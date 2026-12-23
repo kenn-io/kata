@@ -20,6 +20,7 @@ import (
 	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/daemon"
+	"go.kenn.io/kata/internal/daemon/daemontest"
 	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/docbank"
@@ -31,14 +32,14 @@ import (
 )
 
 func TestAttachmentRawBodyReference(t *testing.T) {
-	env, _ := attachmentEnv(t)
-	p, iss := seedProjectAndIssue(t, env)
+	env, _ := daemontest.AttachmentEnv(t)
+	p, iss := daemontest.SeedProjectAndIssue(t, env)
 	endpoint := fmt.Sprintf("/api/v1/projects/%d/issues/%s/attachments", p.ID, iss.ShortID)
 	sub := env.Broadcaster.Subscribe(httpd.SubFilter{ProjectID: p.ID})
 	defer sub.Unsub()
 	var ids []string
 	for range 2 {
-		code, raw := attachmentUpload(t, env, endpoint, "shot.png", strings.NewReader("image bytes"))
+		code, raw := daemontest.AttachmentUpload(t, env, endpoint, "shot.png", strings.NewReader("image bytes"))
 		require.Equal(t, 200, code, string(raw))
 		var out struct {
 			ID string `json:"attachment_id"`
@@ -46,7 +47,7 @@ func TestAttachmentRawBodyReference(t *testing.T) {
 		require.NoError(t, json.Unmarshal(raw, &out))
 		require.True(t, uid.Valid(out.ID))
 		ids = append(ids, out.ID)
-		msg := receiveMsg(t, sub.Ch, time.Second, "attachment metadata event")
+		msg := daemontest.ReceiveMsg(t, sub.Ch, time.Second, "attachment metadata event")
 		require.Equal(t, "operator", msg.Event.Actor)
 		var payload struct {
 			Diff map[string]json.RawMessage `json:"diff"`
@@ -101,7 +102,7 @@ func TestAttachmentUploadRechecksAuthority(t *testing.T) {
 			if tc.claim {
 				p, iss, _ = setupClaimGateProject(t, env, true)
 			} else {
-				p, iss = seedProjectAndIssue(t, env)
+				p, iss = daemontest.SeedProjectAndIssue(t, env)
 			}
 			endpoint := fmt.Sprintf("/api/v1/projects/%d/issues/%s/attachments", p.ID, iss.ShortID)
 			req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, env.URL+endpoint+"?name=shot.png&actor=operator", strings.NewReader("image bytes"))
@@ -138,13 +139,13 @@ func TestAttachmentUploadRechecksAuthority(t *testing.T) {
 
 			// A new request exercises the early gate after authority changes.
 			requestsBefore := f.Requests()
-			code, earlyRaw := attachmentUpload(t, env, endpoint, "shot.png", strings.NewReader("image bytes"))
-			assertAPIError(t, code, earlyRaw, tc.status, tc.code)
+			code, earlyRaw := daemontest.AttachmentUpload(t, env, endpoint, "shot.png", strings.NewReader("image bytes"))
+			daemontest.AssertAPIError(t, code, earlyRaw, tc.status, tc.code)
 			assert.Equal(t, requestsBefore, f.Requests(), "the early gate must reject before another vault upload")
 			stored, err := env.DB.IssueByID(t.Context(), iss.ID)
 			require.NoError(t, err)
 			assert.Equal(t, string(iss.Metadata), string(stored.Metadata), "upload must leave attachment metadata unchanged")
-			assertAPIError(t, out.resp.StatusCode, raw, tc.status, tc.code)
+			daemontest.AssertAPIError(t, out.resp.StatusCode, raw, tc.status, tc.code)
 		})
 	}
 }
@@ -163,8 +164,8 @@ func TestAttachmentAdmissionBeforeBody(t *testing.T) {
 		{"invalid name", true, false, "bad%FF.png", 400, "attachment_invalid", ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			env, f := attachmentEnv(t)
-			p, iss := seedProjectAndIssue(t, env)
+			env, f := daemontest.AttachmentEnv(t)
+			p, iss := daemontest.SeedProjectAndIssue(t, env)
 			if tc.readOnly {
 				_, err := env.DB.UpsertFederationBinding(t.Context(), db.FederationBinding{
 					ProjectID: p.ID, Role: db.FederationRoleSpoke, Enabled: true, PushEnabled: false, HubURL: "https://hub.example", HubProjectID: 1, HubProjectUID: p.UID,
@@ -196,11 +197,11 @@ func TestAttachmentAdmissionBeforeBody(t *testing.T) {
 
 // TestAttachmentOversizeBeforeVault streams 256 MiB through a temporary file.
 func TestAttachmentOversizeBeforeVault(t *testing.T) {
-	env, f := attachmentEnv(t)
-	p, iss := seedProjectAndIssue(t, env)
+	env, f := daemontest.AttachmentEnv(t)
+	p, iss := daemontest.SeedProjectAndIssue(t, env)
 	endpoint := fmt.Sprintf("/api/v1/projects/%d/issues/%s/attachments", p.ID, iss.ShortID)
 	body := io.LimitReader(&testfix.ReadCountingBody{}, (256<<20)+1)
-	status, raw := attachmentUpload(t, env, endpoint, "shot.png", body)
+	status, raw := daemontest.AttachmentUpload(t, env, endpoint, "shot.png", body)
 	require.Equal(t, 413, status, string(raw))
 	require.Contains(t, string(raw), "attachment_too_large")
 	stored, err := env.DB.IssueByID(t.Context(), iss.ID)
@@ -214,10 +215,10 @@ func TestAttachmentContentTypesAndReportedLength(t *testing.T) {
 		{"shot.svg", "application/octet-stream"}, {"file.unknown", "application/octet-stream"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			env, f := attachmentEnv(t)
-			p, iss := seedProjectAndIssue(t, env)
+			env, f := daemontest.AttachmentEnv(t)
+			p, iss := daemontest.SeedProjectAndIssue(t, env)
 			endpoint := fmt.Sprintf("/api/v1/projects/%d/issues/%s/attachments", p.ID, iss.ShortID)
-			status, raw := attachmentUpload(t, env, endpoint, tc.name, strings.NewReader("bytes"))
+			status, raw := daemontest.AttachmentUpload(t, env, endpoint, tc.name, strings.NewReader("bytes"))
 			require.Equal(t, 200, status, string(raw))
 			var out struct {
 				ID    string              `json:"attachment_id"`
@@ -250,8 +251,8 @@ func TestAttachmentContentTypesAndReportedLength(t *testing.T) {
 	}
 }
 func TestAttachmentMalformedReferenceAndReadErrors(t *testing.T) {
-	env, f := attachmentEnv(t)
-	p, iss := seedProjectAndIssue(t, env)
+	env, f := daemontest.AttachmentEnv(t)
+	p, iss := daemontest.SeedProjectAndIssue(t, env)
 	req, reqErr := http.NewRequestWithContext(t.Context(), http.MethodPost, env.URL+fmt.Sprintf("/api/v1/projects/%d/issues/%s/metadata", p.ID, iss.ShortID), strings.NewReader(`{"actor":"operator","patch":{"attachment.x":"junk"}}`))
 	require.NoError(t, reqErr)
 	req.Header.Set("Content-Type", "application/json")
@@ -269,7 +270,7 @@ func TestAttachmentMalformedReferenceAndReadErrors(t *testing.T) {
 	require.Empty(t, f.Requests())
 	code, raw = env.Get(t, endpoint+"/missing/content")
 	require.Equal(t, 404, code, string(raw))
-	code, raw = attachmentUpload(t, env, endpoint, "shot.png", strings.NewReader("image"))
+	code, raw = daemontest.AttachmentUpload(t, env, endpoint, "shot.png", strings.NewReader("image"))
 	require.Equal(t, 200, code, string(raw))
 	var out struct {
 		ID string `json:"attachment_id"`
@@ -289,7 +290,7 @@ func TestAttachmentMalformedReferenceAndReadErrors(t *testing.T) {
 func TestAttachmentReadWithoutDocbank(t *testing.T) {
 	// The daemon has no Docbank, yet the issue already holds a file reference.
 	env := testenv.New(t)
-	p, iss := seedProjectAndIssue(t, env)
+	p, iss := daemontest.SeedProjectAndIssue(t, env)
 	const id = "01JB3Z6V2K8M4Q9T1X5W7Y0RNA"
 	patch, err := json.Marshal(map[string]any{"actor": "operator", "patch": map[string]any{"attachment." + id: map[string]any{
 		"name": "shot.png", "media_type": "image/png", "size": 5, "docbank_version": "6f1c2e8a-2222-4222-8222-222222222222",
@@ -306,7 +307,7 @@ func TestAttachmentReadWithoutDocbank(t *testing.T) {
 
 	code, raw := env.Get(t, fmt.Sprintf("/api/v1/projects/%d/issues/%s/attachments/%s/content", p.ID, iss.ShortID, id))
 
-	assertAPIError(t, code, raw, http.StatusServiceUnavailable, "docbank_not_configured")
+	daemontest.AssertAPIError(t, code, raw, http.StatusServiceUnavailable, "docbank_not_configured")
 }
 
 func TestAttachmentReportsUnresolvableKeyWithoutContactingDocbank(t *testing.T) {
@@ -317,12 +318,12 @@ func TestAttachmentReportsUnresolvableKeyWithoutContactingDocbank(t *testing.T) 
 		cfg.Docbank = docbank.NewClient(f.Server.URL, keys.ResolveKey)
 		cfg.DocbankFolder = "/kata"
 	})
-	p, iss := seedProjectAndIssue(t, env)
+	p, iss := daemontest.SeedProjectAndIssue(t, env)
 	endpoint := fmt.Sprintf("/api/v1/projects/%d/issues/%s/attachments", p.ID, iss.ShortID)
 
-	code, raw := attachmentUpload(t, env, endpoint, "shot.png", strings.NewReader("image bytes"))
+	code, raw := daemontest.AttachmentUpload(t, env, endpoint, "shot.png", strings.NewReader("image bytes"))
 
-	envelope := assertAPIError(t, code, raw, http.StatusServiceUnavailable, "docbank_key_unavailable")
+	envelope := daemontest.AssertAPIError(t, code, raw, http.StatusServiceUnavailable, "docbank_key_unavailable")
 	require.Contains(t, envelope.Error.Message, "file is missing")
 	require.NotContains(t, string(raw), keyFile, "daemon-host paths stay in health and the daemon log")
 	require.Empty(t, f.Requests())
@@ -333,13 +334,13 @@ func TestAttachmentScopeBeforeOutbound(t *testing.T) {
 		cfg.Docbank = docbank.NewClient(f.Server.URL, func() (string, error) { return "test-key", nil })
 		cfg.DocbankFolder = "/kata"
 	})
-	p, root := seedProjectAndIssue(t, env)
+	p, root := daemontest.SeedProjectAndIssue(t, env)
 	hidden := createScopedHTTPTestIssue(t, env, p.ID, "Hidden", nil)
 	expires := time.Now().Add(time.Hour)
 	_, _, err := env.DB.CreateAPIToken(t.Context(), db.CreateAPITokenParams{PlaintextToken: "worker-token", Actor: "operator", AdminActor: db.BootstrapActor, Scope: &db.APITokenScope{Kind: db.APITokenScopeIssueSubtree, ProjectUID: p.UID, RootIssueUID: root.UID}, ExpiresAt: &expires})
 	require.NoError(t, err)
 	endpoint := fmt.Sprintf("/api/v1/projects/%d/issues/%s/attachments", p.ID, hidden.ShortID)
-	code, raw := attachmentUpload(t, env, endpoint, "shot.png", strings.NewReader("x"), "worker-token")
+	code, raw := daemontest.AttachmentUpload(t, env, endpoint, "shot.png", strings.NewReader("x"), "worker-token")
 	require.Equal(t, 404, code, string(raw))
 	require.Empty(t, f.Requests())
 }
@@ -347,7 +348,7 @@ func TestUIAttachmentCapabilityFollowsDocbankConfiguration(t *testing.T) {
 	for _, configured := range []bool{false, true} {
 		var env *testenv.Env
 		if configured {
-			env, _ = attachmentEnv(t)
+			env, _ = daemontest.AttachmentEnv(t)
 		} else {
 			env = testenv.New(t)
 		}
@@ -375,14 +376,14 @@ func TestAttachmentUploadStatusErrors(t *testing.T) {
 		{"folder step fails", 503, 502, "docbank_unreachable", true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			env, f := attachmentEnv(t)
-			p, iss := seedProjectAndIssue(t, env)
+			env, f := daemontest.AttachmentEnv(t)
+			p, iss := daemontest.SeedProjectAndIssue(t, env)
 			if tc.folderFailure {
 				f.Fault = "status:503"
 			} else {
 				f.UploadStatus = tc.status
 			}
-			code, raw := attachmentUpload(t, env, fmt.Sprintf("/api/v1/projects/%d/issues/%s/attachments", p.ID, iss.ShortID), "shot.png", strings.NewReader("image"))
+			code, raw := daemontest.AttachmentUpload(t, env, fmt.Sprintf("/api/v1/projects/%d/issues/%s/attachments", p.ID, iss.ShortID), "shot.png", strings.NewReader("image"))
 			if tc.folderFailure {
 				require.NotContains(t, f.Requests(), "POST /api/v1/uploads")
 			} else {
@@ -400,11 +401,11 @@ func TestAttachmentUploadStatusErrors(t *testing.T) {
 func TestAttachmentReuseUnreadableReference(t *testing.T) {
 	for _, method := range []string{"upload", "link"} {
 		t.Run(method, func(t *testing.T) {
-			env, f := attachmentEnv(t)
-			p, iss := seedProjectAndIssue(t, env)
+			env, f := daemontest.AttachmentEnv(t)
+			p, iss := daemontest.SeedProjectAndIssue(t, env)
 			seedLinkFile(f)
 			_, err := env.DB.PatchIssueMetadata(t.Context(), db.PatchIssueMetadataIn{
-				IssueID: iss.ID, Actor: "operator", Patch: map[string]jsontext.Value{"attachment.existing": jsontext.Value(`{"name":"report.pdf","media_type":"application/pdf","size":"12","docbank_version":"` + linkVersion + `"}`)},
+				IssueID: iss.ID, Actor: "operator", Patch: map[string]jsontext.Value{"attachment.existing": jsontext.Value(`{"name":"report.pdf","media_type":"application/pdf","size":"12","docbank_version":"` + daemontest.LinkVersion + `"}`)},
 			})
 			require.NoError(t, err)
 			before, err := env.DB.IssueByID(t.Context(), iss.ID)
@@ -415,7 +416,7 @@ func TestAttachmentReuseUnreadableReference(t *testing.T) {
 			var code int
 			var raw []byte
 			if method == "upload" {
-				code, raw = attachmentUploadWithQuery(t, env, endpoint, url.Values{"name": {"report.pdf"}, "actor": {"operator"}, "reuse_existing": {"true"}}, strings.NewReader("sample bytes"))
+				code, raw = daemontest.AttachmentUploadWithQuery(t, env, endpoint, url.Values{"name": {"report.pdf"}, "actor": {"operator"}, "reuse_existing": {"true"}}, strings.NewReader("sample bytes"))
 			} else {
 				code, raw, err = postAttachmentLink(t, env, endpoint+"/links", `{"node_id":42,"reuse_existing":true,"actor":"operator"}`)
 				require.NoError(t, err)
@@ -424,7 +425,7 @@ func TestAttachmentReuseUnreadableReference(t *testing.T) {
 			require.NoError(t, err)
 			afterEventID, err := env.DB.MaxEventID(t.Context())
 			require.NoError(t, err)
-			assertAPIError(t, code, raw, http.StatusBadRequest, "attachment_invalid")
+			daemontest.AssertAPIError(t, code, raw, http.StatusBadRequest, "attachment_invalid")
 			require.Contains(t, string(raw), "attachment.existing")
 			require.Contains(t, string(raw), "kata docbank attachments rm "+iss.ShortID+" existing")
 			require.JSONEq(t, string(before.Metadata), string(after.Metadata))

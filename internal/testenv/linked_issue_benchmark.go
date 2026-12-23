@@ -11,7 +11,6 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/kata/internal/config"
-	"go.kenn.io/kata/internal/daemon"
 	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/testenv/sqlcount"
@@ -38,7 +37,7 @@ func BenchmarkLinkedIssues(b *testing.B, store db.Storage, afterSeed func()) {
 	})
 	require.NoError(b, err)
 	afterSeed()
-	server := daemon.NewServer(httpd.Config{
+	server := NewServer(httpd.Config{
 		DB: store, StartedAt: time.Now().UTC(),
 		Auth: config.AuthConfig{Token: linkedIssueOwnerToken, RequireTokenIdentity: true},
 	})

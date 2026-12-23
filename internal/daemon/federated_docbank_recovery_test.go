@@ -9,6 +9,8 @@ import (
 	"uuid"
 
 	"github.com/stretchr/testify/require"
+
+	"go.kenn.io/kata/internal/daemon/daemontest"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/docbank"
 	"go.kenn.io/kata/internal/uid"
@@ -19,13 +21,13 @@ import (
 func TestFederatedDocbankRecoveryForeignOriginNeverUsesLocalVault(t *testing.T) {
 	for _, disabled := range []bool{false, true} {
 		t.Run(fmt.Sprintf("disabled_binding_%t", disabled), func(t *testing.T) {
-			env, vault := attachmentEnv(t)
-			project, issue := seedProjectAndIssue(t, env)
+			env, vault := daemontest.AttachmentEnv(t)
+			project, issue := daemontest.SeedProjectAndIssue(t, env)
 			origin, err := uid.New()
 			require.NoError(t, err)
 			attachmentID, err := uid.New()
 			require.NoError(t, err)
-			version := uuid.MustParse(linkVersion)
+			version := uuid.MustParse(daemontest.LinkVersion)
 			vault.Seed("/kata/matching.pdf", docbank.Node{ID: 42, Name: "matching.pdf", Kind: "file", CurrentVersionID: version}, map[uuid.UUID][]byte{version: []byte("local bytes")})
 			raw := jsontext.Value(fmt.Sprintf(`{"name":"matching.pdf","media_type":"application/pdf","size":11,"docbank_version":%q,"origin":%q}`, version.String(), origin))
 			_, err = env.DB.PatchIssueMetadata(t.Context(), db.PatchIssueMetadataIn{IssueID: issue.ID, Actor: "operator", Patch: map[string]jsontext.Value{"attachment." + attachmentID: raw}})
@@ -46,7 +48,7 @@ func TestFederatedDocbankRecoveryForeignOriginNeverUsesLocalVault(t *testing.T) 
 			require.Empty(t, vault.Requests(), "a foreign origin must not consult the local vault")
 			if disabled {
 				endpoint := fmt.Sprintf("/api/v1/projects/%d/issues/%s/attachments", project.ID, issue.UID)
-				status, body = attachmentUpload(t, env, endpoint, "file.pdf", strings.NewReader("local bytes"))
+				status, body = daemontest.AttachmentUpload(t, env, endpoint, "file.pdf", strings.NewReader("local bytes"))
 				require.Equal(t, http.StatusServiceUnavailable, status, string(body))
 				require.Contains(t, string(body), "federation_offline")
 				status, body, err = postAttachmentLink(t, env, endpoint+"/links", `{"path":"/kata/matching.pdf","actor":"operator"}`)

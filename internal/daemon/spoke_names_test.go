@@ -8,6 +8,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/kata/internal/daemon/daemontest"
 	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/testenv"
@@ -22,7 +23,7 @@ func spokeNameBearer(token string) map[string]string {
 func TestFederationSpokeNamesAPI(t *testing.T) {
 	env := testenv.New(t, testenv.WithAuthToken("owner-fixture"))
 	path := "/api/v1/federation/enrollments"
-	resp, raw := envDoRaw(t, env, http.MethodPost, path, map[string]any{"project_id": nil, "spoke_instance_uid": spokeNameTestUID, "spoke_name": "laptop", "capabilities": "pull", "actor": "member"}, spokeNameBearer("owner-fixture"))
+	resp, raw := daemontest.EnvDoRaw(t, env, http.MethodPost, path, map[string]any{"project_id": nil, "spoke_instance_uid": spokeNameTestUID, "spoke_name": "laptop", "capabilities": "pull", "actor": "member"}, spokeNameBearer("owner-fixture"))
 	require.Equal(t, http.StatusOK, resp.StatusCode, string(raw))
 	var result map[string]any
 	require.NoError(t, json.Unmarshal(raw, &result))
@@ -30,7 +31,7 @@ func TestFederationSpokeNamesAPI(t *testing.T) {
 	namePath := path + "/spokes/" + spokeNameTestUID + "/name"
 	requireListedName := func(name string) {
 		t.Helper()
-		resp, raw := envDoRaw(t, env, http.MethodGet, path, nil, spokeNameBearer("owner-fixture"))
+		resp, raw := daemontest.EnvDoRaw(t, env, http.MethodGet, path, nil, spokeNameBearer("owner-fixture"))
 		require.Equal(t, http.StatusOK, resp.StatusCode, string(raw))
 		var list struct {
 			Enrollments []map[string]any `json:"enrollments"`
@@ -43,33 +44,33 @@ func TestFederationSpokeNamesAPI(t *testing.T) {
 			require.Equal(t, name, list.Enrollments[0]["spoke_name"])
 		}
 	}
-	resp, raw = envDoRaw(t, env, http.MethodPut, namePath, map[string]any{"name": "build-box"}, spokeNameBearer("owner-fixture"))
+	resp, raw = daemontest.EnvDoRaw(t, env, http.MethodPut, namePath, map[string]any{"name": "build-box"}, spokeNameBearer("owner-fixture"))
 	require.Equal(t, http.StatusOK, resp.StatusCode, string(raw))
 	requireListedName("build-box")
 	// Clearing is its own operation; an empty PUT is not a hidden clear.
-	resp, raw = envDoRaw(t, env, http.MethodPut, namePath, map[string]any{"name": ""}, spokeNameBearer("owner-fixture"))
+	resp, raw = daemontest.EnvDoRaw(t, env, http.MethodPut, namePath, map[string]any{"name": ""}, spokeNameBearer("owner-fixture"))
 	require.GreaterOrEqual(t, resp.StatusCode, http.StatusBadRequest, string(raw))
 	requireListedName("build-box")
-	resp, raw = envDoRaw(t, env, http.MethodDelete, namePath, nil, spokeNameBearer("owner-fixture"))
+	resp, raw = daemontest.EnvDoRaw(t, env, http.MethodDelete, namePath, nil, spokeNameBearer("owner-fixture"))
 	require.Equal(t, http.StatusOK, resp.StatusCode, string(raw))
 	requireListedName("")
-	resp, raw = envDoRaw(t, env, http.MethodPut, namePath, map[string]any{"name": "Bad"}, spokeNameBearer("owner-fixture"))
+	resp, raw = daemontest.EnvDoRaw(t, env, http.MethodPut, namePath, map[string]any{"name": "Bad"}, spokeNameBearer("owner-fixture"))
 	require.Equal(t, http.StatusBadRequest, resp.StatusCode, string(raw))
-	resp, _ = envDoRaw(t, env, http.MethodPut, namePath, map[string]any{"name": "phone"}, nil)
+	resp, _ = daemontest.EnvDoRaw(t, env, http.MethodPut, namePath, map[string]any{"name": "phone"}, nil)
 	require.Equal(t, http.StatusUnauthorized, resp.StatusCode)
-	resp, _ = envDoRaw(t, env, http.MethodDelete, namePath, nil, nil)
+	resp, _ = daemontest.EnvDoRaw(t, env, http.MethodDelete, namePath, nil, nil)
 	require.Equal(t, http.StatusUnauthorized, resp.StatusCode)
 
 	// A taken name is a conflict, distinct from a malformed one, on both
 	// enrollment and rename.
 	const otherUID = "01HZNQ7VFPK1XGD8R5MABCD4EB"
-	resp, raw = envDoRaw(t, env, http.MethodPut, namePath, map[string]any{"name": "laptop"}, spokeNameBearer("owner-fixture"))
+	resp, raw = daemontest.EnvDoRaw(t, env, http.MethodPut, namePath, map[string]any{"name": "laptop"}, spokeNameBearer("owner-fixture"))
 	require.Equal(t, http.StatusOK, resp.StatusCode, string(raw))
-	resp, raw = envDoRaw(t, env, http.MethodPost, path, map[string]any{"project_id": nil, "spoke_instance_uid": otherUID, "spoke_name": "laptop", "capabilities": "pull", "actor": "member"}, spokeNameBearer("owner-fixture"))
+	resp, raw = daemontest.EnvDoRaw(t, env, http.MethodPost, path, map[string]any{"project_id": nil, "spoke_instance_uid": otherUID, "spoke_name": "laptop", "capabilities": "pull", "actor": "member"}, spokeNameBearer("owner-fixture"))
 	requireSpokeNameConflict(t, resp, raw)
-	resp, raw = envDoRaw(t, env, http.MethodPost, path, map[string]any{"project_id": nil, "spoke_instance_uid": otherUID, "capabilities": "pull", "actor": "member"}, spokeNameBearer("owner-fixture"))
+	resp, raw = daemontest.EnvDoRaw(t, env, http.MethodPost, path, map[string]any{"project_id": nil, "spoke_instance_uid": otherUID, "capabilities": "pull", "actor": "member"}, spokeNameBearer("owner-fixture"))
 	require.Equal(t, http.StatusOK, resp.StatusCode, string(raw))
-	resp, raw = envDoRaw(t, env, http.MethodPut, path+"/spokes/"+otherUID+"/name", map[string]any{"name": "laptop"}, spokeNameBearer("owner-fixture"))
+	resp, raw = daemontest.EnvDoRaw(t, env, http.MethodPut, path+"/spokes/"+otherUID+"/name", map[string]any{"name": "laptop"}, spokeNameBearer("owner-fixture"))
 	requireSpokeNameConflict(t, resp, raw)
 }
 
@@ -100,7 +101,7 @@ func TestFederationSpokeNameRequiresOwner(t *testing.T) {
 		{http.MethodPut, namePath, map[string]any{"name": "phone"}},
 		{http.MethodDelete, namePath, nil},
 	} {
-		resp, _ := envDoRaw(t, env, request.method, request.path, request.body, spokeNameBearer("account-fixture"))
+		resp, _ := daemontest.EnvDoRaw(t, env, request.method, request.path, request.body, spokeNameBearer("account-fixture"))
 		require.Equal(t, http.StatusNotFound, resp.StatusCode, request.method+" "+request.path)
 	}
 	names, err := env.DB.ListFederationSpokeNames(t.Context())
@@ -118,7 +119,7 @@ func TestFederationSpokeNamesEvents(t *testing.T) {
 	_, err = env.DB.CreateFederationEnrollment(t.Context(), db.CreateFederationEnrollmentParams{SpokeInstanceUID: event.OriginInstanceUID, Actor: "member", Capabilities: "pull", SpokeName: "laptop"})
 	require.NoError(t, err)
 	for _, path := range []string{"/api/v1/events", fmt.Sprintf("/api/v1/projects/%d/events", project.ID), fmt.Sprintf("/api/v1/projects/%d/events?issue=%s", project.ID, issue.UID)} {
-		resp, raw := envDoRaw(t, env, http.MethodGet, path, nil, nil)
+		resp, raw := daemontest.EnvDoRaw(t, env, http.MethodGet, path, nil, nil)
 		require.Equal(t, http.StatusOK, resp.StatusCode, string(raw))
 		var body struct {
 			Events []map[string]any `json:"events"`
@@ -130,6 +131,6 @@ func TestFederationSpokeNamesEvents(t *testing.T) {
 		}
 	}
 	require.NoError(t, env.DB.SetFederationSpokeName(t.Context(), event.OriginInstanceUID, ""))
-	_, raw := envDoRaw(t, env, http.MethodGet, "/api/v1/events", nil, nil)
+	_, raw := daemontest.EnvDoRaw(t, env, http.MethodGet, "/api/v1/events", nil, nil)
 	require.NotContains(t, string(raw), "origin_spoke_name")
 }

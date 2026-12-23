@@ -18,6 +18,7 @@ import (
 	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/daemon"
+	"go.kenn.io/kata/internal/daemon/daemontest"
 	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/testenv"
@@ -29,7 +30,7 @@ func TestCronCapabilitiesEmptyProjectReadOnly(t *testing.T) {
 	require.NoError(t, err)
 	before, err := env.DB.UIEventCursor(t.Context())
 	require.NoError(t, err)
-	response, raw := envDoRaw(t, env, http.MethodGet, fmt.Sprintf("/api/v1/projects/%d/cron/capabilities", project.ID), nil, nil)
+	response, raw := daemontest.EnvDoRaw(t, env, http.MethodGet, fmt.Sprintf("/api/v1/projects/%d/cron/capabilities", project.ID), nil, nil)
 	require.Equalf(t, 200, response.StatusCode, "%s", raw)
 	require.Equal(t, db.SupportedEventFeatures, response.Header.Get(db.EventFeaturesHeader))
 	var body struct {
@@ -77,7 +78,7 @@ func TestCronCapabilitiesProjectScopedHostRead(t *testing.T) {
 	}{
 		{http.MethodGet, "/api/v1/projects/%d/cron/capabilities", "", "getCronCapabilities", http.StatusOK},
 		{http.MethodPost, "/api/v1/projects/%d/cron/jobs/validate", `{"name":"Inspect","definition":{"version":1,"kind":"job","enabled":true,"trigger":{"kind":"manual"},"action":{"kind":"execute","prompt":"Review"},"issue":{"kind":"per-run","title":"Review"},"overlap":"forbid","catchup":"latest"}}`, "validateCronJob", http.StatusOK},
-		{http.MethodGet, fmt.Sprintf("/api/v1/projects/%%d/cron/runs/%s/usage", cronHTTPUID(t)), "", "getCronRunUsage", http.StatusServiceUnavailable},
+		{http.MethodGet, fmt.Sprintf("/api/v1/projects/%%d/cron/runs/%s/usage", daemontest.CronHTTPUID(t)), "", "getCronRunUsage", http.StatusServiceUnavailable},
 	} {
 		t.Run(op.id, func(t *testing.T) {
 			host := &capabilitiesReadHost{projectID: project.ID}
@@ -113,7 +114,7 @@ func TestCronCapabilitiesProjectScopedHostRead(t *testing.T) {
 // Effective grants intersect the existing pull-only spoke write gate.
 func TestCronCapabilitiesPullOnlySpoke(t *testing.T) {
 	env := testenv.New(t, testenv.WithAuthToken("tok"))
-	project := seedProject(t, env, "spoke-project")
+	project := daemontest.SeedProject(t, env, "spoke-project")
 	binding, err := env.DB.UpsertFederationBinding(t.Context(), db.FederationBinding{ProjectID: project.ID, Role: db.FederationRoleSpoke, HubURL: "https://daemon.example", HubProjectID: 42, HubProjectUID: project.UID, Enabled: true, Actor: "operator"})
 	require.NoError(t, err)
 	for _, push := range []bool{false, true} {
@@ -189,7 +190,7 @@ func TestCronCapabilitiesHostedCallerGrants(t *testing.T) {
 		require.Equal(t, db.CronAccess{}, access("outsider"))
 	})
 	t.Run("host still denies the write", func(t *testing.T) {
-		body := map[string]any{"actor": "member", "name": "Example job", "definition": cronHTTPDefinition(t)}
+		body := map[string]any{"actor": "member", "name": "Example job", "definition": daemontest.CronHTTPDefinition(t)}
 		code, raw := do("member", http.MethodPost, fmt.Sprintf("/api/v1/projects/%d/cron/jobs", project.ID), body)
 		require.Equal(t, 404, code, string(raw))
 		jobs, err := env.DB.ListCronJobs(t.Context(), db.CronList{ProjectID: project.ID})

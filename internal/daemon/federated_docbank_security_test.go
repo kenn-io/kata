@@ -17,6 +17,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/kata/internal/config"
+	"go.kenn.io/kata/internal/daemon/daemontest"
 	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/docbank"
@@ -33,15 +34,15 @@ func (rejectingDocbankFence) AuthorizeFederation(context.Context, httpd.HostFede
 
 func TestFederatedDocbankContentRejectsRelayLocalOrigin(t *testing.T) {
 	vault := docbanktest.New(t)
-	version := uuid.MustParse(linkVersion)
+	version := uuid.MustParse(daemontest.LinkVersion)
 	vault.Seed("/kata/relay-local.pdf", docbank.Node{ID: 42, Name: "relay-local.pdf", Kind: "file", CurrentVersionID: version}, map[uuid.UUID][]byte{version: []byte("relay-local bytes")})
-	credentials := newReplicaCredentialStore()
+	credentials := daemontest.NewReplicaCredentialStore()
 	env := testenv.New(t, func(cfg *httpd.Config) {
 		cfg.Docbank = docbank.NewClient(vault.Server.URL, func() (string, error) { return "test-key", nil })
 		cfg.DocbankFolder = "/kata"
 		cfg.FederationCredentials = credentials
 	})
-	project, _ := seedProjectAndIssue(t, env)
+	project, _ := daemontest.SeedProjectAndIssue(t, env)
 	rootUID, err := uid.New()
 	require.NoError(t, err)
 	bindingUID, err := uid.New()
@@ -142,12 +143,12 @@ func testDocbankServiceDenial(t *testing.T, operation string, wrongOrigin bool, 
 			}
 		}
 	})
-	project, issue := seedProjectAndIssue(t, env)
+	project, issue := daemontest.SeedProjectAndIssue(t, env)
 	_, err := env.DB.EnableProjectFederation(t.Context(), project.ID, "operator")
 	require.NoError(t, err)
 	grant, err := env.DB.CreateFederationEnrollment(t.Context(), db.CreateFederationEnrollmentParams{ProjectID: &project.ID, SpokeInstanceUID: "01ARZ3NDEKTSV4RRFFQ69G5FAV", Token: "service-fixture-token", Capabilities: "pull,push", Actor: "operator"})
 	require.NoError(t, err)
-	version := uuid.MustParse(linkVersion)
+	version := uuid.MustParse(daemontest.LinkVersion)
 	vault.Seed("/kata/file.pdf", docbank.Node{ID: 42, Name: "file.pdf", Kind: "file", CurrentVersionID: version}, map[uuid.UUID][]byte{version: []byte("fixture")})
 	origin := env.DB.InstanceUID()
 	want := http.StatusForbidden

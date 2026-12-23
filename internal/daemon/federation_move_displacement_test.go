@@ -13,6 +13,7 @@ import (
 	"go.kenn.io/kata/internal/api"
 	clientpkg "go.kenn.io/kata/internal/client"
 	"go.kenn.io/kata/internal/config"
+	"go.kenn.io/kata/internal/daemon/daemontest"
 	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/federation"
@@ -26,7 +27,7 @@ func concurrentMoveDisplacementFixture(t *testing.T) (*testenv.Env, []db.Project
 	env := testenv.New(t, testenv.WithAuthToken("owner-token"))
 	projects := make([]db.Project, 3)
 	for i, name := range []string{"concurrent-source", "concurrent-middle", "concurrent-target"} {
-		projects[i] = createFederatedHubProject(t, env, name)
+		projects[i] = daemontest.CreateFederatedHubProject(t, env, name)
 	}
 	issue, _, err := env.DB.CreateIssue(ctx, db.CreateIssueParams{ProjectID: projects[0].ID, Title: "Cached concurrent issue", Author: "tester"})
 	require.NoError(t, err)
@@ -60,21 +61,21 @@ func TestFederationConcurrentMoveResetsActualDeparture(t *testing.T) {
 			if move.IssueUID == nil {
 				t.Fatal("missing moved issue UID")
 			}
-			readHeaders := bearer("owner-token")
-			readHeaders[requestProjectScopeHeader] = requestScopeValue(t, projects[1].UID)
-			var framer *sseFramer
+			readHeaders := daemontest.Bearer("owner-token")
+			readHeaders[daemontest.RequestProjectScopeHeader] = daemontest.RequestScopeValue(t, projects[1].UID)
+			var framer *daemontest.SSEFramer
 			if kind == "live" {
-				response := openSSE(t, env, fmt.Sprintf("project_id=%d&after_id=%d", projects[1].ID, before-1), http.Header{"Authorization": {"Bearer owner-token"}, requestProjectScopeHeader: {readHeaders[requestProjectScopeHeader]}})
+				response := openSSE(t, env, fmt.Sprintf("project_id=%d&after_id=%d", projects[1].ID, before-1), http.Header{"Authorization": {"Bearer owner-token"}, daemontest.RequestProjectScopeHeader: {readHeaders[daemontest.RequestProjectScopeHeader]}})
 				defer func() { _ = response.Body.Close() }()
 				require.Equal(t, http.StatusOK, response.StatusCode)
-				framer = newSSEFramer(response.Body)
+				framer = daemontest.NewSSEFramer(response.Body)
 				frame, ok := framer.Next(t, 2*time.Second)
 				require.True(t, ok)
 				require.Equal(t, strconv.FormatInt(before, 10), frame.ID)
 			}
-			headers := bearer(token)
+			headers := daemontest.Bearer(token)
 			headers[db.EventFeaturesHeader] = db.SupportedEventFeatures
-			response, raw := envDoRaw(t, env, http.MethodPost, projectPath(projects[2].ID)+"/federation/events:ingest", federationIngestBody(federationIngestEnvelope(t, 2, move)), headers)
+			response, raw := daemontest.EnvDoRaw(t, env, http.MethodPost, daemontest.ProjectPath(projects[2].ID)+"/federation/events:ingest", federationIngestBody(federationIngestEnvelope(t, 2, move)), headers)
 			require.Equal(t, http.StatusOK, response.StatusCode, string(raw))
 			stored, err := env.DB.EventsByUIDs(t.Context(), projects[2].ID, []string{move.EventUID})
 			require.NoError(t, err)
@@ -82,7 +83,7 @@ func TestFederationConcurrentMoveResetsActualDeparture(t *testing.T) {
 			cursor := stored[0].ID
 			require.Equal(t, move.ContentHash, stored[0].ContentHash)
 			if kind == "poll" {
-				response, raw = envDoRaw(t, env, http.MethodGet, fmt.Sprintf("/api/v1/projects/%d/events?after_id=%d", projects[1].ID, before), nil, readHeaders)
+				response, raw = daemontest.EnvDoRaw(t, env, http.MethodGet, fmt.Sprintf("/api/v1/projects/%d/events?after_id=%d", projects[1].ID, before), nil, readHeaders)
 				require.Equal(t, http.StatusOK, response.StatusCode, string(raw))
 				var body api.PollEventsBody
 				require.NoError(t, json.Unmarshal(raw, &body))
@@ -95,10 +96,10 @@ func TestFederationConcurrentMoveResetsActualDeparture(t *testing.T) {
 				return
 			}
 			if kind == "resume" {
-				response := openSSE(t, env, fmt.Sprintf("project_id=%d", projects[1].ID), http.Header{"Authorization": {"Bearer owner-token"}, requestProjectScopeHeader: {readHeaders[requestProjectScopeHeader]}, "Last-Event-Id": {strconv.FormatInt(before, 10)}})
+				response := openSSE(t, env, fmt.Sprintf("project_id=%d", projects[1].ID), http.Header{"Authorization": {"Bearer owner-token"}, daemontest.RequestProjectScopeHeader: {readHeaders[daemontest.RequestProjectScopeHeader]}, "Last-Event-Id": {strconv.FormatInt(before, 10)}})
 				defer func() { _ = response.Body.Close() }()
 				require.Equal(t, http.StatusOK, response.StatusCode)
-				framer = newSSEFramer(response.Body)
+				framer = daemontest.NewSSEFramer(response.Body)
 			}
 			if framer == nil {
 				t.Fatal("missing event stream")
@@ -120,7 +121,7 @@ func TestFederationPulledConcurrentMoveResetsActualDeparture(t *testing.T) {
 			ctx := t.Context()
 			hub, projects, move, token, _ := concurrentMoveDisplacementFixture(t)
 			spoke := testenv.New(t, testenv.WithAuthToken("owner-token"))
-			credentials := newReplicaCredentialStore()
+			credentials := daemontest.NewReplicaCredentialStore()
 			grant, err := hub.DB.CreateFederationEnrollment(ctx, db.CreateFederationEnrollmentParams{SpokeInstanceUID: spoke.DB.InstanceUID(), Capabilities: "push,pull", Actor: "tester"})
 			require.NoError(t, err)
 			local := make([]db.Project, len(projects))
@@ -145,25 +146,25 @@ func TestFederationPulledConcurrentMoveResetsActualDeparture(t *testing.T) {
 			_, sentinel, err := spoke.DB.CreateIssue(ctx, db.CreateIssueParams{ProjectID: local[1].ID, Title: "Local displaced project sentinel", Author: "tester"})
 			require.NoError(t, err)
 			before := sentinel.ID
-			readHeaders := bearer("owner-token")
-			readHeaders[requestProjectScopeHeader] = requestScopeValue(t, local[1].UID)
-			var framer *sseFramer
+			readHeaders := daemontest.Bearer("owner-token")
+			readHeaders[daemontest.RequestProjectScopeHeader] = daemontest.RequestScopeValue(t, local[1].UID)
+			var framer *daemontest.SSEFramer
 			if kind == "live" {
-				response := openSSE(t, spoke, fmt.Sprintf("project_id=%d&after_id=%d", local[1].ID, before-1), http.Header{"Authorization": {"Bearer owner-token"}, requestProjectScopeHeader: {readHeaders[requestProjectScopeHeader]}})
+				response := openSSE(t, spoke, fmt.Sprintf("project_id=%d&after_id=%d", local[1].ID, before-1), http.Header{"Authorization": {"Bearer owner-token"}, daemontest.RequestProjectScopeHeader: {readHeaders[daemontest.RequestProjectScopeHeader]}})
 				defer func() { _ = response.Body.Close() }()
 				require.Equal(t, http.StatusOK, response.StatusCode)
-				framer = newSSEFramer(response.Body)
+				framer = daemontest.NewSSEFramer(response.Body)
 				frame, ok := framer.Next(t, 2*time.Second)
 				require.True(t, ok)
 				require.Equal(t, strconv.FormatInt(before, 10), frame.ID)
 			}
-			headers := bearer(token)
+			headers := daemontest.Bearer(token)
 			headers[db.EventFeaturesHeader] = db.SupportedEventFeatures
-			response, raw := envDoRaw(t, hub, http.MethodPost, projectPath(projects[2].ID)+"/federation/events:ingest", federationIngestBody(federationIngestEnvelope(t, 2, move)), headers)
+			response, raw := daemontest.EnvDoRaw(t, hub, http.MethodPost, daemontest.ProjectPath(projects[2].ID)+"/federation/events:ingest", federationIngestBody(federationIngestEnvelope(t, 2, move)), headers)
 			require.Equal(t, http.StatusOK, response.StatusCode, string(raw))
 			sync(2)
 			if kind == "poll" {
-				response, raw = envDoRaw(t, spoke, http.MethodGet, fmt.Sprintf("/api/v1/projects/%d/events?after_id=%d", local[1].ID, before), nil, readHeaders)
+				response, raw = daemontest.EnvDoRaw(t, spoke, http.MethodGet, fmt.Sprintf("/api/v1/projects/%d/events?after_id=%d", local[1].ID, before), nil, readHeaders)
 				require.Equal(t, http.StatusOK, response.StatusCode, string(raw))
 				var body api.PollEventsBody
 				require.NoError(t, json.Unmarshal(raw, &body))
@@ -174,10 +175,10 @@ func TestFederationPulledConcurrentMoveResetsActualDeparture(t *testing.T) {
 				return
 			}
 			if kind == "resume" {
-				response := openSSE(t, spoke, fmt.Sprintf("project_id=%d", local[1].ID), http.Header{"Authorization": {"Bearer owner-token"}, requestProjectScopeHeader: {readHeaders[requestProjectScopeHeader]}, "Last-Event-Id": {strconv.FormatInt(before, 10)}})
+				response := openSSE(t, spoke, fmt.Sprintf("project_id=%d", local[1].ID), http.Header{"Authorization": {"Bearer owner-token"}, daemontest.RequestProjectScopeHeader: {readHeaders[daemontest.RequestProjectScopeHeader]}, "Last-Event-Id": {strconv.FormatInt(before, 10)}})
 				defer func() { _ = response.Body.Close() }()
 				require.Equal(t, http.StatusOK, response.StatusCode)
-				framer = newSSEFramer(response.Body)
+				framer = daemontest.NewSSEFramer(response.Body)
 			}
 			if framer == nil {
 				t.Fatal("missing pulled event stream")
@@ -198,10 +199,10 @@ func TestEventPublisherMaterializationResetSkipsHooks(t *testing.T) {
 	broadcaster := httpd.NewEventBroadcaster()
 	sub := broadcaster.Subscribe(httpd.SubFilter{ProjectID: 7})
 	defer sub.Unsub()
-	sink := &publisherSink{}
+	sink := &daemontest.PublisherSink{}
 	publisher := httpd.NewEventPublisher(broadcaster, sink)
 	publisher.Event(7, db.Event{ID: 42, ProjectID: 7, Type: db.ProjectScopeResetEventType})
-	message := receiveMsg(t, sub.Ch, time.Second, "materialization reset")
+	message := daemontest.ReceiveMsg(t, sub.Ch, time.Second, "materialization reset")
 	require.Equal(t, httpd.StreamKindReset, message.Kind)
 	require.Equal(t, int64(42), message.ResetID)
 	require.Nil(t, message.Event, "control publication carries only project and cursor")

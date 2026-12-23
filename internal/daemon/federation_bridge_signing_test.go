@@ -17,6 +17,7 @@ import (
 
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/daemon"
+	"go.kenn.io/kata/internal/daemon/daemontest"
 	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/federation"
@@ -34,7 +35,7 @@ const bridgeSigningHubBase = "https://hub.example"
 type signingBridgeFixture struct {
 	hubStore   db.Storage
 	hubProject db.Project
-	local      projectAccessFixture
+	local      daemontest.ProjectAccessFixture
 	localStore db.Storage
 	source     signingpolicy.Source
 }
@@ -47,7 +48,7 @@ func newSigningBridgeFixture(t *testing.T) signingBridgeFixture {
 	source := signingpolicy.Source{KeyID: "bridge-key", KeyEnv: "TEST_BRIDGE_SIGNING_KEY"}
 	state := filepath.Join(home, "replay.state")
 	require.NoError(t, federationsigning.InitializeReplayState(state))
-	hubStore := openReplicaServiceStore(t)
+	hubStore := daemontest.OpenReplicaServiceStore(t)
 	hubProject, err := hubStore.CreateProject(t.Context(), "hub-project")
 	require.NoError(t, err)
 	_, err = hubStore.EnableProjectFederation(t.Context(), hubProject.ID, "admin")
@@ -70,13 +71,13 @@ func newSigningBridgeFixture(t *testing.T) signingBridgeFixture {
 	httpurl.RemoteTransport = hubHTTP.Client().Transport
 	t.Cleanup(func() { httpurl.RemoteTransport = previous })
 	catalog := []config.CatalogDaemonConfig{{Name: "selected-hub", URL: bridgeSigningHubBase, InstanceUID: hubStore.InstanceUID(), Token: "member-test-token"}}
-	localStore := openReplicaServiceStore(t)
+	localStore := daemontest.OpenReplicaServiceStore(t)
 	localServer := daemon.NewServer(httpd.Config{DB: localStore, Auth: config.AuthConfig{Token: "local-owner-test-token"}, FederationCredentials: config.DefaultFederationCredentialStore(), FederationCatalog: catalog})
 	t.Cleanup(func() { require.NoError(t, localServer.Close()) })
 	localHTTP := httptest.NewTestServer(t, localServer.Handler())
 	// The in-memory test server has no address; its client reaches it by any name.
 	localHTTP.URL = "http://local.example"
-	return signingBridgeFixture{hubStore: hubStore, hubProject: hubProject, local: projectAccessFixture{Store: localStore, Server: localHTTP}, localStore: localStore, source: source}
+	return signingBridgeFixture{hubStore: hubStore, hubProject: hubProject, local: daemontest.ProjectAccessFixture{Store: localStore, Server: localHTTP}, localStore: localStore, source: source}
 }
 
 func (f signingBridgeFixture) bridgeState(t *testing.T) string {

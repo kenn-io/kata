@@ -17,7 +17,6 @@ import (
 	"go.kenn.io/kit/stacktest"
 
 	"go.kenn.io/kata/internal/api"
-	"go.kenn.io/kata/internal/daemon"
 	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/testenv"
@@ -51,11 +50,11 @@ func AssertAPIError(t *testing.T, status int, body []byte, wantStatus int, wantC
 
 // StartTestServer wires a daemon server with the given config, mounts it on
 // an httptest.Server, and registers cleanups for both. Tests that need a
-// custom ServerConfig (read-only DB, hooks sink, etc.) use this directly;
+// custom httpd.Config (read-only DB, hooks sink, etc.) use this directly;
 // callers that just need a default server should use startDefaultTestServer.
 func StartTestServer(t *testing.T, cfg httpd.Config) *httptest.Server {
 	t.Helper()
-	srv := daemon.NewServer(cfg)
+	srv := testenv.NewServer(cfg)
 	t.Cleanup(func() { _ = srv.Close() })
 	ts := httptest.NewServer(srv.Handler())
 	t.Cleanup(ts.Close)

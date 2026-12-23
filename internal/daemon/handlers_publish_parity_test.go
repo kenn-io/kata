@@ -9,6 +9,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/kata/internal/daemon/daemontest"
 	"go.kenn.io/kata/internal/daemon/httpd"
 )
 
@@ -49,7 +50,7 @@ func TestMutationRoutesPublishToBothSinks(t *testing.T) {
 	sub := broadcaster.Subscribe(httpd.SubFilter{ProjectID: pid})
 	defer sub.Unsub()
 
-	resp, body := postJSON(t, ts, issuesURL(pid),
+	resp, body := daemontest.PostJSON(t, ts, daemontest.IssuesURL(pid),
 		map[string]any{"actor": "agent-1", "title": "parity", "body": "details"})
 	require.Equalf(t, 200, resp.StatusCode, "create issue: %s", string(body))
 
@@ -62,17 +63,17 @@ func TestMutationRoutesPublishToBothSinks(t *testing.T) {
 	ref := created.Issue.ShortID
 	require.NotEmpty(t, ref)
 
-	resp, body = postJSON(t, ts, issueURLRef(pid, ref, "comments"),
+	resp, body = daemontest.PostJSON(t, ts, daemontest.IssueURLRef(pid, ref, "comments"),
 		map[string]any{"actor": "agent-1", "body": "a comment"})
 	require.Equalf(t, 200, resp.StatusCode, "add comment: %s", string(body))
 
-	resp, body = postJSON(t, ts, issueURLRef(pid, ref, "labels"),
+	resp, body = daemontest.PostJSON(t, ts, daemontest.IssueURLRef(pid, ref, "labels"),
 		map[string]any{"actor": "agent-1", "label": "parity-label"})
 	require.Equalf(t, 200, resp.StatusCode, "add label: %s", string(body))
 
 	// The edit route emits several events in one call; their order is the
 	// DB.EditIssueAtomic emission-order contract documented by editIssueHandler.
-	resp, body = patchJSON(t, ts, issueURLRef(pid, ref, ""),
+	resp, body = patchJSON(t, ts, daemontest.IssueURLRef(pid, ref, ""),
 		map[string]any{"actor": "agent-1", "title": "parity edited", "set_priority": 1})
 	require.Equalf(t, 200, resp.StatusCode, "edit issue: %s", string(body))
 
