@@ -375,6 +375,12 @@ func (a IssuePublicationSQL) AttachIssuePublication(ctx context.Context, in Issu
 				snapshot.Title, snapshot.Body = &issue.Title, &issue.Body
 				remote.SourceSnapshot = &snapshot
 			}
+			// The object was created open, so its close is a change to import.
+			if p != nil && remote.SourceSnapshot != nil && remote.Status == "closed" && issue.Status == "open" {
+				snapshot := *remote.SourceSnapshot
+				snapshot.State = nil
+				remote.SourceSnapshot = &snapshot
+			}
 			if _, err = tx.ExecContext(ctx, `INSERT INTO import_mappings(source,external_id,object_type,project_id,issue_id,source_updated_at,source_snapshot) VALUES($1,$2,'issue',$3,$4,$5,$6) ON CONFLICT(source,external_id,object_type,project_id) DO NOTHING`,
 				b.SourceKey, remote.ExternalID, g.ProjectID, g.IssueID, publishedSourceVersion(p, issue, remote), remote.SourceSnapshot); err != nil {
 				return err

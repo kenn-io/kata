@@ -133,6 +133,35 @@ func checkIssuePublishAttach(t *testing.T, store db.Storage, _ Backend) error {
 	return nil
 }
 
+// A retry that finds the created task already completed lets the next import
+// close the issue. A later reopen in Kata stands.
+func checkIssuePublishRemoteClose(t *testing.T, store db.Storage, _ Backend) error {
+	p, claim, pending := publicationFixture(t, store, `{}`)
+	ctx := t.Context()
+	at := time.Now().UTC().Truncate(time.Millisecond)
+	item := db.ImportItem{ExternalID: "page:example-page", Title: claim.Issue.Title, Author: "worker", Status: "closed", ClosedReason: new("done"), ClosedAt: &at, CreatedAt: at, UpdatedAt: at}
+	batch := db.ImportBatchParams{ProjectID: claim.Issue.ProjectID, Source: claim.Binding.SourceKey, Actor: "notion-sync", SourceOwnsContent: true, Items: []db.ImportItem{item}}
+	remote := publicationRemote()
+	remote.Status, remote.RawStatus, remote.Version, remote.SourceUpdatedAt = "closed", new("done"), at, &at
+	remote.SourceSnapshot = db.SnapshotImport(batch, item)
+	_, _, err := p.AttachIssuePublication(ctx, db.IssuePublicationAttach{Guard: claim.Guard, AttemptUID: pending.AttemptUID, Remote: remote, Actor: "worker"})
+	require.NoError(t, err)
+	require.NoError(t, p.ReleaseIssuePublication(ctx, claim.Guard))
+	_, _, err = store.ImportBatch(ctx, batch)
+	require.NoError(t, err)
+	issue, err := store.IssueByID(ctx, claim.Issue.ID)
+	require.NoError(t, err)
+	require.Equal(t, "closed", issue.Status)
+	_, _, _, err = store.ReopenIssue(ctx, issue.ID, "worker")
+	require.NoError(t, err)
+	_, _, err = store.ImportBatch(ctx, batch)
+	require.NoError(t, err)
+	issue, err = store.IssueByID(ctx, issue.ID)
+	require.NoError(t, err)
+	require.Equal(t, "open", issue.Status)
+	return nil
+}
+
 func checkIssuePublishLegacyAliasCollision(t *testing.T, store db.Storage, _ Backend) error {
 	ctx := t.Context()
 	fixture, err := createIssueFixture(ctx, store, "example-project", "Existing mapped issue", "worker", nil)

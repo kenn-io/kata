@@ -149,6 +149,7 @@ var storageScenarios = []scenario{
 	{name: "IssuePublishDisabledAdoption", runWithBackend: checkIssuePublishDisabledAdoption},
 
 	{name: "IssuePublishAttach", runWithBackend: checkIssuePublishAttach},
+	{name: "IssuePublishRemoteClose", runWithBackend: checkIssuePublishRemoteClose},
 	{name: "IssuePublishFederatedMove", runWithBackend: checkIssuePublishFederatedMove},
 	{name: "IssuePublishUnrelatedFederatedEdit", runWithBackend: checkIssuePublishUnrelatedFederatedEdit},
 	{name: "IssuePublishLegacyAliasCollision", runWithBackend: checkIssuePublishLegacyAliasCollision},
