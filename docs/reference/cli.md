@@ -1018,10 +1018,12 @@ successor in an archived project or on a search hit whose row comes from a
 shared server. Older daemons and those callers show the reason alone.
 
 If an issue belongs to a recurrence, `kata show` prints a `repeat:` line with
-the rule, start, timezone, and next occurrence, and `kata show --json` returns
-the same fields under `.recurrence` (`id`, `uid`, `rrule`, `dtstart`,
-`timezone`, `next_occurrence_key`, `revision`). Once the rule is exhausted,
-`next_occurrence_key` is `null`. For an issue with no recurrence, the
+the rule, start, timezone, and next date. The next task appears only
+[once the latest task is closed as done](#resume-a-stopped-series); if
+the latest task was closed for another reason, its line says `stopped` and how
+to resume. `kata show --json` returns the recurrence under `.recurrence` (`id`, `uid`, `rrule`, `dtstart`,
+`timezone`, `next_occurrence_key`, `revision`). A `null`
+`next_occurrence_key` means the rule is used up or the series is stopped. For an issue with no recurrence, the
 `.recurrence` key is absent.
 
 On daemon API `0.28.0` or newer, comments include copyable handles, typed reply
@@ -1728,6 +1730,23 @@ Kata refuses an issue that parents a recurring cron job, one with
 `cron.progress.*` keys in its metadata, because closing it as done would pause
 the job. Put the repeating work under the issue with
 `kata cron job create --parent` instead.
+
+#### Resume a stopped series
+
+Only closing the latest task as done creates the next one. If you close it with
+`--wontfix`, `--duplicate-of`, `--superseded-by`, or `--audit-no-change`, the
+series stops, and the CLI prints a hint on stderr with the missing date and the
+reopen command. JSON output includes the hint in `hints` with code
+`recurrence_stopped`; `--quiet` hides it on stderr. MCP does not return this hint.
+
+To resume a series that stopped, reopen its latest task and close it as done, with
+evidence:
+
+```sh
+kata reopen abc4
+kata close abc4 --done --message "Finished this week's review and recorded the outcome." \
+  --reviewed docs/weekly-review.md
+```
 
 ## Teammate requests
 
@@ -3178,7 +3197,8 @@ refreshes, press `Esc`, then `O`. If the issue belongs to a recurrence that
 cannot be read or has stopped, `O` shows a message instead of opening the form.
 An issue that parents a recurring cron job is refused on save, exactly as the
 CLI refuses it. The issue detail shows a `repeats:` line with the rule, the next
-occurrence, and the zone. A recurrence change clears the undo history, because
+date, and the zone. If closing the latest task for a reason other than done
+stopped the series, the line shows how to resume it instead of the next date. A recurrence change clears the undo history, because
 `u` cannot reverse it.
 
 In the issue list, press `v` to toggle between nested and flat views. Nested

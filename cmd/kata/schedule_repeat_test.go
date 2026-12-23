@@ -10,6 +10,8 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -477,7 +479,7 @@ func TestShowPrintsTheRecurrenceAndJSONCarriesIt(t *testing.T) {
 	runCLI(t, env, dir, "schedule", ref, "2026-11-02", "--repeat", "FREQ=WEEKLY", "--timezone", "Europe/Paris")
 
 	text := runCLI(t, env, dir, "show", ref)
-	assert.Contains(t, text, "repeat: FREQ=WEEKLY, start 2026-11-02, timezone Europe/Paris, next 2026-11-09")
+	assert.Contains(t, text, "repeat: FREQ=WEEKLY, start 2026-11-02, timezone Europe/Paris, next 2026-11-09 once the latest task is done")
 
 	raw := runCLI(t, env, dir, "--json", "show", ref)
 	var body struct {
@@ -598,4 +600,65 @@ func TestScheduleRepeatIfMatchOnAnOlderDaemonOnlyBlocksStarting(t *testing.T) {
 	_, _, err = runCLIAgainst(t, older, dir, "schedule", "--if-match", "2", ref, "2026-11-09", "--repeat", "FREQ=WEEKLY")
 	require.NoError(t, err, "a change uses the recurrence PATCH guard that older daemons have")
 	assert.Equal(t, "FREQ=WEEKLY", listRecurrencesViaHTTP(t, env, pid)[0].RRule)
+}
+
+func TestStoppedSeries(t *testing.T) {
+	for _, mode := range []string{"wontfix", "ended", "exhausted"} {
+		t.Run(mode, func(t *testing.T) {
+			env, dir, pid := setupCLIWorkspace(t)
+			parent := createIssue(t, env, pid, "Reports")
+			ref := createIssue(t, env, pid, "Weekly review")
+			runCLI(t, env, dir, "edit", ref, "--parent", parent)
+			rule := "FREQ=WEEKLY"
+			if mode == "exhausted" {
+				rule += ";COUNT=1"
+			}
+			schedule := []string{"schedule", ref, "2027-01-04", "--repeat", rule, "--timezone", "UTC"}
+			runCLI(t, env, dir, schedule...)
+			if mode == "ended" {
+				runCLI(t, env, dir, "schedule", ref, "--repeat", "-")
+			}
+			out := runCLI(t, env, dir, "close", ref, "--json", "--wontfix", "-m", "Skipping this week because the office is closed for the holiday.")
+			var result struct {
+				Hints []cliHint `json:"hints"`
+			}
+			require.NoError(t, json.Unmarshal([]byte(out), &result))
+			var codes []string
+			for _, hint := range result.Hints {
+				codes = append(codes, hint.Code)
+			}
+			if mode != "wontfix" {
+				assert.NotContains(t, codes, "recurrence_stopped")
+				return
+			}
+			assert.ElementsMatch(t, []string{"parent_ready", "recurrence_stopped"}, codes)
+			assert.Contains(t, out, "no next task was created for 2027-01-11")
+			reopen := "`kata reopen [^`]*" + regexp.QuoteMeta(ref) + "`, then"
+			if runtime.GOOS == "windows" {
+				reopen = "`& 'kata' 'reopen' [^`]*'" + regexp.QuoteMeta(ref) + "'`, then"
+			}
+			assert.Regexp(t, reopen, out)
+			assert.Contains(t, out, "--done and evidence (such as --commit, --pr, or --reviewed)")
+			show := runCLI(t, env, dir, "show", ref)
+			assert.Contains(t, show, "stopped: closed as wontfix")
+			assert.NotContains(t, show, "next 2027-01-11")
+			assert.Contains(t, runCLI(t, env, dir, schedule...), "stopped: closed as wontfix")
+			reads := [][]string{{"--json", "show", ref}, append([]string{"--json"}, schedule...)}
+			nextDate := func(args []string) any {
+				var body struct {
+					Recurrence map[string]any `json:"recurrence"`
+				}
+				require.NoError(t, json.Unmarshal([]byte(runCLI(t, env, dir, args...)), &body))
+				require.Contains(t, body.Recurrence, "next_occurrence_key")
+				return body.Recurrence["next_occurrence_key"]
+			}
+			for _, args := range reads {
+				assert.Nil(t, nextDate(args), "%v", args)
+			}
+			runCLI(t, env, dir, "reopen", ref)
+			for _, args := range reads {
+				assert.Equal(t, "2027-01-11", nextDate(args), "%v", args)
+			}
+		})
+	}
 }

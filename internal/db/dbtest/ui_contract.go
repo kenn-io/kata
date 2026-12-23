@@ -13,6 +13,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/testenv/sqlcount"
 )
 
 // RunUISnapshotGraphReachContract checks that graph traversal stays within visible issues.
@@ -80,6 +81,84 @@ func RunUISnapshotGraphReachContract(t *testing.T, open func(*testing.T) db.Stor
 			require.ElementsMatch(t, tc.links, links)
 		})
 	}
+}
+
+// RunUISnapshotGraphStatementsContract checks that a selected issue's links and
+// graph cost the same number of statements however many links they hold. store
+// must count statements run under a sqlcount.Counter context.
+func RunUISnapshotGraphStatementsContract(t *testing.T, store db.Storage) {
+	t.Helper()
+	ctx := t.Context()
+	project := createCursorProject(ctx, t, store)
+	source := createCursorIssue(ctx, t, store, project.ID, "Source")
+	link := func(count int) {
+		for range count {
+			createCursorLink(ctx, t, store, source, createCursorIssue(ctx, t, store, project.ID, "Peer"), "blocks")
+		}
+		// A deleted peer is outside the graph but still exists, so its link is
+		// neither a graph link nor an unresolved reference.
+		deleted := createCursorIssue(ctx, t, store, project.ID, "Deleted peer")
+		createCursorLink(ctx, t, store, source, deleted, "blocks")
+		_, _, _, err := store.SoftDeleteIssue(ctx, deleted.ID, "user-a", "")
+		require.NoError(t, err)
+	}
+	statements := func(wantLinks int) int64 {
+		var counter sqlcount.Counter
+		snapshot, err := store.(db.UIStore).ReadUISnapshot(counter.Context(ctx), db.UISnapshotQuery{
+			View: "all-open", SelectedIssueUID: source.UID, IncludeGraph: true,
+		})
+		require.NoError(t, err)
+		require.Len(t, snapshot.SelectedLinks, wantLinks)
+		require.Len(t, snapshot.GraphLinks, wantLinks)
+		require.Empty(t, snapshot.GraphUnresolvedRefs)
+		return counter.Count()
+	}
+	link(1)
+	few := statements(1)
+	require.Positive(t, few)
+	link(4)
+	require.Equal(t, few, statements(5))
+}
+
+// RunUISnapshotUnresolvedGraphContract checks which end of a graph link is
+// reported when that end's issue no longer exists. exec must run statements
+// with foreign keys and link triggers off.
+func RunUISnapshotUnresolvedGraphContract(t *testing.T, store db.Storage, exec func(statement string)) {
+	t.Helper()
+	ctx := t.Context()
+	project := createCursorProject(ctx, t, store)
+	source := createCursorIssue(ctx, t, store, project.ID, "Source")
+	const missingBlocked, missingBlocker = "01J00000000000000000000001", "01J00000000000000000000002"
+	const missingParent, missingChild = "01J00000000000000000000003", "01J00000000000000000000004"
+	for _, link := range []struct {
+		fromID, toID   int64
+		fromUID, toUID string
+		kind           string
+	}{
+		{source.ID, 9001, source.UID, missingBlocked, "blocks"},
+		{9002, source.ID, missingBlocker, source.UID, "blocks"},
+		{source.ID, 9003, source.UID, missingParent, "parent"},
+		{9004, source.ID, missingChild, source.UID, "parent"},
+	} {
+		exec(fmt.Sprintf(`INSERT INTO links(from_issue_id, to_issue_id, from_issue_uid, to_issue_uid, type, author)
+			VALUES(%d, %d, '%s', '%s', '%s', 'user-a')`, link.fromID, link.toID, link.fromUID, link.toUID, link.kind))
+	}
+	snapshot, err := store.(db.UIStore).ReadUISnapshot(ctx, db.UISnapshotQuery{
+		View: "all-open", SelectedIssueUID: source.UID, IncludeGraph: true,
+	})
+	require.NoError(t, err)
+	require.Equal(t, []db.UIGraphUnresolvedRef{
+		{UID: missingBlocked, Side: "to", Kind: "blocks", OtherUID: source.UID},
+		{UID: missingBlocker, Side: "from", Kind: "blocks", OtherUID: source.UID},
+		{UID: missingParent, Side: "from", Kind: "parent", OtherUID: source.UID},
+		{UID: missingChild, Side: "to", Kind: "parent", OtherUID: source.UID},
+	}, snapshot.GraphUnresolvedRefs)
+	require.Equal(t, []db.UIGraphEdge{
+		{FromUID: source.UID, ToUID: missingBlocked, Kind: "blocks", Layout: true},
+		{FromUID: missingBlocker, ToUID: source.UID, Kind: "blocks", Layout: true},
+		{FromUID: missingParent, ToUID: source.UID, Kind: "parent", Layout: true},
+		{FromUID: source.UID, ToUID: missingChild, Kind: "parent", Layout: true},
+	}, snapshot.GraphEdges)
 }
 
 // RunUISnapshotCompletenessContract verifies that an unbounded browser

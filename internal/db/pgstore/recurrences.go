@@ -7,6 +7,7 @@ import (
 	"encoding/json/v2"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"go.kenn.io/kata/internal/db"
@@ -19,6 +20,12 @@ const recurrenceSelect = `SELECT r.id, r.uid, r.project_id, r.rrule, r.dtstart, 
        r.template_labels, r.template_metadata, r.next_occurrence_key,
        r.last_materialized_uid, r.author, r.revision, r.created_at, r.updated_at, r.deleted_at
   FROM recurrences r`
+
+// recurrenceListSelect finds last_materialized_uid from the occurrence dates,
+// because older releases could leave the stored one naming an earlier task.
+var recurrenceListSelect = strings.Replace(recurrenceSelect, "r.last_materialized_uid", `COALESCE(
+       (SELECT i.uid FROM issues i WHERE i.recurrence_id = r.id AND i.occurrence_key IS NOT NULL
+        ORDER BY i.occurrence_key COLLATE "C" DESC LIMIT 1), r.last_materialized_uid)`, 1)
 
 type recurrenceDiffEntry struct {
 	From jsontext.Value `json:"from"`
@@ -274,7 +281,7 @@ func (s *Store) GetRecurrenceByUID(ctx context.Context, recurrenceUID string) (d
 
 // ListRecurrencesByProject returns live recurrences whose project is active.
 func (s *Store) ListRecurrencesByProject(ctx context.Context, projectID int64) ([]db.Recurrence, error) {
-	rows, err := s.QueryContext(ctx, recurrenceSelect+`
+	rows, err := s.QueryContext(ctx, recurrenceListSelect+`
   JOIN projects p ON p.id = r.project_id
  WHERE r.project_id = $1 AND r.deleted_at IS NULL AND p.deleted_at IS NULL
  ORDER BY r.created_at DESC, r.id DESC`, projectID)
@@ -517,7 +524,7 @@ func (s *Store) MaterializeNext(
 	var output db.MaterializeNextOut
 	err := s.withSerializableTx(ctx, func(tx *sql.Tx) error {
 		var err error
-		output, err = s.materializeNextTx(ctx, tx, recurrenceID, afterKey, actor)
+		output, err = s.materializeNextTx(ctx, tx, recurrenceID, afterKey, false, actor)
 		return err
 	})
 	return output, err
@@ -528,6 +535,7 @@ func (s *Store) materializeNextTx(
 	tx *sql.Tx,
 	recurrenceID int64,
 	afterKey string,
+	latestOnly bool,
 	actor string,
 ) (db.MaterializeNextOut, error) {
 	var buffer recurrenceScanBuffer
@@ -550,6 +558,17 @@ WHERE r.id = $1 FOR UPDATE OF r`, recurrenceID).Scan(destinations...)
 	current := buffer.value()
 	if current.DeletedAt != nil {
 		return db.MaterializeNextOut{}, nil
+	}
+	// Only the latest task advances the series. last_materialized_uid can name an
+	// earlier one, because older releases moved it back when that task closed again.
+	if latestOnly {
+		var superseded bool
+		if err := tx.QueryRowContext(ctx,
+			`SELECT EXISTS(SELECT 1 FROM issues WHERE recurrence_id = $1 AND occurrence_key COLLATE "C" > $2)`,
+			recurrenceID, afterKey,
+		).Scan(&superseded); err != nil || superseded {
+			return db.MaterializeNextOut{}, mapSQLError(err, nil)
+		}
 	}
 	if err := ensureProjectWritableTx(ctx, tx, current.ProjectID); err != nil {
 		return db.MaterializeNextOut{}, err

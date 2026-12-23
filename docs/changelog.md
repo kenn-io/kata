@@ -9,6 +9,15 @@ All notable changes to kata, grouped by release. Versioned releases start with
 
 ## Unreleased
 
+- See when a repeating task has stopped and how to resume it. Only closing the
+  latest task as done creates the next one, but closing it as `wontfix` or for
+  another reason used to end the series silently while `kata show` still gave a
+  next date. The CLI close now prints the reopen command, and `kata show`, the
+  TUI, and the web task page say the series has stopped. Closing an older
+  reopened task as done again no longer moves the series back or creates a task
+  for an earlier date, even after a rule change. `kata show --json` reports a null
+  next date for a stopped series. See
+  [Resume a stopped series](reference/cli.md#resume-a-stopped-series).
 - Close a repeating issue as done on a federated spoke and get the next one.
   The hub now creates the next occurrence of its own recurrence when the close
   arrives. A spoke that joined with `--adopt-existing` can again close its

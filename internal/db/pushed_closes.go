@@ -11,7 +11,7 @@ import (
 // won the status fold for its latest occurrence.
 func AdvancePushedCloses(ctx context.Context, tx *sql.Tx, projectID int64, closes []FoldEvent,
 	load func(context.Context, *sql.Tx, int64, []string) ([]FoldEvent, error),
-	next func(context.Context, *sql.Tx, int64, string, string) (MaterializeNextOut, error),
+	next func(context.Context, *sql.Tx, int64, string, bool, string) (MaterializeNextOut, error),
 	after func(context.Context, *sql.Tx, int64) ([]Event, error),
 ) ([]Event, error) {
 	type occurrence struct {
@@ -65,7 +65,7 @@ func AdvancePushedCloses(ctx context.Context, tx *sql.Tx, projectID int64, close
 		if !ok || !done[close.UID] || issues[close.IssueUID].StatusIntentUID != close.UID {
 			continue
 		}
-		if _, err := next(WithoutEventTeammate(ctx), tx, task.id, task.key, close.Actor); err != nil {
+		if _, err := next(WithoutEventTeammate(ctx), tx, task.id, task.key, true, close.Actor); err != nil {
 			return nil, err
 		}
 	}
