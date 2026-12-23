@@ -12,6 +12,12 @@ import (
 	"go.kenn.io/kata/internal/mcpevents"
 )
 
+// workerGroup runs background work that the daemon stops and waits for when it
+// shuts down.
+type workerGroup interface {
+	Go(worker func()) bool
+}
+
 // mcpEventsStartup carries what the daemon hands the Events service.
 type mcpEventsStartup struct {
 	Config      config.DaemonConfig
@@ -31,7 +37,7 @@ type mcpEventsStartup struct {
 // Either way the returned reason is what the status route reports, and every
 // other daemon function keeps working. A nil service with an empty reason
 // means Events is not enabled in configuration.
-func startMCPEvents(ctx context.Context, workers *daemonWorkerGroup, in mcpEventsStartup) (*mcpevents.Service, string) {
+func startMCPEvents(ctx context.Context, workers workerGroup, in mcpEventsStartup) (*mcpevents.Service, string) {
 	if !in.Config.MCPEvents.Enabled {
 		return nil, ""
 	}
@@ -82,7 +88,7 @@ func mcpEventsKeyPath(storageID string) (string, error) {
 // file into startMCPEvents.
 func startDaemonMCPEvents(
 	ctx context.Context,
-	workers *daemonWorkerGroup,
+	workers workerGroup,
 	dcfg *config.DaemonConfig,
 	storageID string,
 	store db.Storage,

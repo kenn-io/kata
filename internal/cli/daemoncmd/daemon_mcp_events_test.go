@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"sync"
 	"testing"
 	"time"
 
@@ -34,10 +35,17 @@ func (failingKeyCheckStore) MCPEventsKeyCheck(context.Context) (string, bool, er
 	return "", false, errors.New("store unavailable")
 }
 
+type testWorkers struct{ sync.WaitGroup }
+
+func (w *testWorkers) Go(worker func()) bool {
+	w.WaitGroup.Go(worker)
+	return true
+}
+
 func startMCPEventsForTest(t *testing.T, store db.Storage, events config.MCPEventsConfig, keyPath string) (*mcpevents.Service, string, func()) {
 	t.Helper()
 	ctx, cancel := context.WithCancel(t.Context())
-	workers := newDaemonWorkerGroup()
+	workers := &testWorkers{}
 	cfg := config.DaemonConfig{MCPEvents: events}
 	service, reason := startMCPEvents(ctx, workers, mcpEventsStartup{
 		Config: cfg, KeyPath: keyPath, Store: store,
@@ -47,10 +55,13 @@ func startMCPEventsForTest(t *testing.T, store db.Storage, events config.MCPEven
 	})
 	stop := func() {
 		cancel()
-		// Cleanup runs after t.Context() is canceled; the join must outlive it.
-		joined, joinCancel := context.WithTimeout(context.WithoutCancel(t.Context()), 5*time.Second)
-		defer joinCancel()
-		assert.True(t, workers.Wait(joined), "the Events worker stops with the daemon context")
+		joined := make(chan struct{})
+		go func() { workers.Wait(); close(joined) }()
+		select {
+		case <-joined:
+		case <-time.After(5 * time.Second):
+			t.Error("the Events worker must stop with the daemon context")
+		}
 	}
 	t.Cleanup(stop)
 	return service, reason, stop
