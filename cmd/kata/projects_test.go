@@ -190,7 +190,7 @@ func TestProjectsCreatePreservesArchivedNameConflict(t *testing.T) {
 	ce := requireCLIError(t, err, ExitConflict)
 	assert.Equal(t, "project_archived", ce.Code)
 	assert.Contains(t, ce.Message, "archived")
-	assert.Contains(t, ce.Hint, "kata projects restore "+itoa(p.ID))
+	assert.Contains(t, ce.Hint, "kata projects restore id:"+itoa(p.ID))
 }
 
 func TestProjectsShowArchivedProjectCarriesRestoreHint(t *testing.T) {
@@ -205,7 +205,7 @@ func TestProjectsShowArchivedProjectCarriesRestoreHint(t *testing.T) {
 
 		ce := requireCLIError(t, err, ExitNotFound)
 		assert.Equal(t, "project_not_found", ce.Code, selector)
-		assert.Contains(t, ce.Hint, "kata projects restore "+itoa(p.ID), selector)
+		assert.Contains(t, ce.Hint, "kata projects restore id:"+itoa(p.ID), selector)
 	}
 }
 
