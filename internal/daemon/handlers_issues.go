@@ -112,10 +112,11 @@ func parseMetaFilters(raw []string) ([]db.MetaFilter, error) {
 }
 
 func validateOptionalOwner(owner *string) error {
-	if owner != nil && *owner != "" && strings.TrimSpace(*owner) == "" {
-		return api.NewError(400, "validation", "owner must be non-empty", "", nil)
+	if owner == nil || *owner == "" {
+		return nil
 	}
-	return nil
+	_, err := parseOwner(*owner)
+	return err
 }
 
 func validateIssueTitle(title string) error {
