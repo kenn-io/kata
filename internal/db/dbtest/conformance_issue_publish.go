@@ -94,8 +94,14 @@ func checkIssuePublishAttach(t *testing.T, store db.Storage, _ Backend) error {
 	require.NoError(t, err)
 	_, latest, _, err := store.ReopenIssue(ctx, claim.Issue.ID, "worker")
 	require.NoError(t, err)
+	// The retry reads a task edited after the create returned only its identity.
+	remote.SourceSnapshot = &db.SourceSnapshot{Title: new("Renamed"), Body: new("Edited description"), Priority: new(int64(2)), Assignee: new("worker")}
 	mapping, events, err := p.AttachIssuePublication(ctx, db.IssuePublicationAttach{Guard: claim.Guard, AttemptUID: pending.AttemptUID, Remote: remote, Actor: "worker"})
 	require.NoError(t, err)
+	require.Equal(t, &claim.Issue.Title, mapping.SourceSnapshot.Title)
+	require.Equal(t, &claim.Issue.Body, mapping.SourceSnapshot.Body)
+	require.Equal(t, remote.SourceSnapshot.Priority, mapping.SourceSnapshot.Priority)
+	require.Equal(t, remote.SourceSnapshot.Assignee, mapping.SourceSnapshot.Assignee)
 	require.Equal(t, claim.Issue.ID, *mapping.IssueID)
 	require.Equal(t, claim.Binding.SourceKey, mapping.Source)
 	require.Len(t, events, 1, "a publication is audited")
