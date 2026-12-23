@@ -565,25 +565,27 @@ func TestRenderListInfoLine_TruncationNotice(t *testing.T) {
 }
 
 // The shutdown message must tell the user to check for a saved change even on
-// an 80-column terminal, where the status line cuts off longer text.
+// an 80-column terminal, where the status line cuts off longer text. The
+// action name comes first, so the message has to fit after the longest one.
 func TestShutdownErrorTellsUserToCheckAt80Columns(t *testing.T) {
 	useNoColor(t)
 	ctx, cancel := context.WithCancelCause(t.Context())
 	cancel(api.ErrShuttingDown)
 	refusal := api.NewRequestCanceledError(ctx)
-	failed := mutationDoneMsg{
-		kind: "priority.set",
-		err:  &APIError{Status: refusal.Status, Code: refusal.Code, Message: refusal.Message},
+	shutdown := &APIError{Status: refusal.Status, Code: refusal.Code, Message: refusal.Message}
+
+	for kind := range successTemplates {
+		t.Run(kind, func(t *testing.T) {
+			lm, _ := listModel{}.applyMutation(
+				mutationDoneMsg{origin: "list", kind: kind, err: shutdown}, nil, scope{})
+			assert.Contains(t, renderListInfoLine(80, viewChrome{}, lm, 10), "check any change saved")
+
+			dm, applied := detailModel{}.applyMutationState(
+				mutationDoneMsg{origin: "detail", kind: kind, err: shutdown})
+			require.True(t, applied)
+			assert.Contains(t, dm.renderInfoLine(80, viewChrome{}, 0, 0, 0), "check any change saved")
+		})
 	}
-
-	failed.origin = "list"
-	lm, _ := listModel{}.applyMutation(failed, nil, scope{})
-	assert.Contains(t, renderListInfoLine(80, viewChrome{}, lm, 10), "check if change was saved")
-
-	failed.origin = "detail"
-	dm, applied := detailModel{}.applyMutationState(failed)
-	require.True(t, applied)
-	assert.Contains(t, dm.renderInfoLine(80, viewChrome{}, 0, 0, 0), "check if change was saved")
 }
 
 func TestListTableHeaders_UsesSingleNavGutter(t *testing.T) {
