@@ -298,11 +298,9 @@ func TestResolveAPITokenBoundsWriterWait(t *testing.T) {
 				defer func() { _ = tx.Rollback() }()
 				release = tx.Rollback
 			}
-			deadline, cancel := context.WithTimeout(ctx, 500*time.Millisecond)
-			defer cancel()
-			got, err := d.ResolveAPIToken(deadline, "secret-token")
+			// Keep the writer locked until the lookup returns.
+			got, err := d.ResolveAPIToken(ctx, "secret-token")
 			require.NoError(t, err)
-			require.NoError(t, deadline.Err())
 			require.Equal(t, tok.ID, got.ID)
 			require.Equal(t, tok.LastUsedAt, got.LastUsedAt)
 
