@@ -147,12 +147,12 @@ The CLI keeps the hint in human, agent, and JSON errors. See
 On routes that take `{project_id}` in the path or as a `project_id` query
 parameter, a missing ID returns `404 not_found`. An archived project that the
 caller may read returns `404 project_not_found` with a hint naming
-`kata projects restore <name>`. A `project_not_found` response with a hint means
+`kata projects restore id:<ID>`. A `project_not_found` response with a hint means
 the project is archived; check whether a hint is present rather than parsing its
 text.
 
 ```json
-{"error":{"code":"project_not_found","message":"project not found","hint":"project docs is archived; run 'kata projects restore docs' to bring it back"}}
+{"error":{"code":"project_not_found","message":"project not found","hint":"project docs is archived; run 'kata projects restore id:42' to bring it back"}}
 ```
 
 You also get `project_not_found` without a hint in two cases:
@@ -495,6 +495,23 @@ history, and background sync do not inherit request contribution. Retries keep
 the committed event's attribution. Older daemons ignore the header with no
 version preflight required; see the [CLI](cli.md) and [MCP](mcp.md) references
 for client flags and tool inputs.
+
+### Request session provenance
+
+Issue mutations other than close accept an optional `X-Kata-Transcript`
+header holding a JSON transcript of at most 1 KiB, for example
+`{"agent":"claude","session_id":"00000000-0000-4000-8000-000000000001","project":"example-project"}`,
+with an optional `url`. The daemon adds it as `transcript` to the
+[listed content events](configuration.md#sessions-on-other-issue-events) before
+hashing, when the payload has none. When the value names a `project`, the
+daemon skips events in any other project; the project name is never stored. A
+missing, malformed, oversized, or repeated header records nothing and the
+request proceeds. The header is not part of idempotency, so a keyed retry keeps
+the first committed session. Older daemons ignore it.
+
+Responses to issue mutations other than close omit `transcript` from every
+returned event (`event`, `original_event`, `events`, `replay_events`) while preserving the stored `content_hash`. The hash corresponds to the stored
+event; read the full event from the events API.
 
 ### Version history
 

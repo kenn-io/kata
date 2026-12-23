@@ -428,6 +428,22 @@ func TestNewChildForm_ParentPrefillIgnoresEditsUntilCleared(t *testing.T) {
 	}
 }
 
+func TestNewChildForm_ParentPrefillIgnoresPasteUntilCleared(t *testing.T) {
+	m := newIssueFormFixture()
+	m.input = focusNewIssueField(newNewIssueFormWithParent("42aa"), fieldParent)
+	paste := tea.PasteMsg{Content: "abc4"}
+	m, _ = stepModel(m, paste)
+	if f := m.input.field(fieldParent); f.input.Value() != "42aa" || !f.locked {
+		t.Fatalf("after paste: parent = %q, locked = %v, want 42aa locked", f.input.Value(), f.locked)
+	}
+
+	m, _ = stepModel(m, tea.KeyPressMsg{Code: tea.KeyBackspace})
+	m, _ = stepModel(m, paste)
+	if got := m.input.field(fieldParent).input.Value(); got != "abc4" {
+		t.Fatalf("paste after clearing parent = %q, want abc4", got)
+	}
+}
+
 func TestNewChildForm_ParentPrefillBackspaceClearsAndUnlocks(t *testing.T) {
 	s := newNewIssueFormWithParent("42aa")
 	s = focusNewIssueField(s, fieldParent)
