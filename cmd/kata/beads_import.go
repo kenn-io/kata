@@ -461,7 +461,17 @@ func buildBeadsImportRequest(r io.Reader, comments map[string][]beadsComment, ac
 			if !ok {
 				return beadsImportRequest{}, fmt.Errorf("beads dependency target %q for %s not found in export", dep.DependsOnID, b.ID)
 			}
-			req.Items[idx].Links = append(req.Items[idx].Links, beadsImportLinkInput{Type: "blocks", TargetExternalID: b.ID})
+			from, target := indexByID[b.ID], dep.DependsOnID
+			var kind string
+			switch strings.TrimSpace(dep.Type) {
+			case "", "blocks", "conditional-blocks", "waits-for":
+				from, target, kind = idx, b.ID, "blocks"
+			case "parent-child":
+				kind = "parent"
+			default:
+				kind = "related"
+			}
+			req.Items[from].Links = append(req.Items[from].Links, beadsImportLinkInput{Type: kind, TargetExternalID: target})
 		}
 	}
 

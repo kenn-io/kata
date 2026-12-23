@@ -1059,7 +1059,7 @@ func checkEventQueries(t *testing.T, store db.Storage) error {
 		return fmt.Errorf("create project: %w", err)
 	}
 	since := time.Now().Add(-time.Minute)
-	_, event, err := store.CreateIssue(ctx, db.CreateIssueParams{
+	issue, event, err := store.CreateIssue(ctx, db.CreateIssueParams{
 		ProjectID: project.ID, Title: "event query", Author: "conformance-agent",
 	})
 	if err != nil {
@@ -1104,6 +1104,44 @@ func checkEventQueries(t *testing.T, store db.Storage) error {
 		return fmt.Errorf("max baseline event id: %w", err)
 	}
 	assert.Zero(t, baselineMax)
+	target, err := store.CreateProject(ctx, "move-target")
+	require.NoError(t, err)
+	_, err = store.MoveIssueProject(ctx, db.MoveIssueProjectIn{
+		IssueID: issue.ID, FromProjectID: project.ID, ToProjectID: target.ID, IfMatchRev: issue.Revision, Actor: "conformance-agent",
+	})
+	require.NoError(t, err)
+	for _, tc := range []struct {
+		include, exclude []string
+		want             string
+	}{
+		{[]string{"issue.cr"}, nil, "issue.created"},
+		{[]string{"issue.", "project."}, []string{"project", "issue.c"}, "issue.moved"},
+		{nil, []string{"project.", "issue."}, ""},
+		{[]string{"issue_c", "issue%c", "ISSUE."}, nil, ""},
+	} {
+		filter := db.EventTypeFilter{Prefixes: tc.include, ExcludePrefixes: tc.exclude}
+		rows, err := store.EventsAfter(ctx, db.EventsAfterParams{ProjectID: project.ID, TypeFilter: filter, Limit: 1})
+		require.NoError(t, err)
+		if tc.want == "" {
+			require.Empty(t, rows)
+		} else {
+			require.Len(t, rows, 1)
+			require.Equal(t, tc.want, rows[0].Type)
+		}
+	}
+
+	origin, err := uid.New()
+	require.NoError(t, err)
+	reset := newRemoteEvent(t, project, nil, db.ProjectScopeResetEventType, "conformance-agent", origin, 1, jsontext.Value(`{}`))
+	_, err = store.InsertRemoteEvent(ctx, project.ID, reset)
+	require.NoError(t, err)
+	rows, err := store.EventsAfter(ctx, db.EventsAfterParams{
+		ProjectID: project.ID, Limit: 1,
+		TypeFilter: db.EventTypeFilter{Prefixes: []string{"cron."}, ExcludePrefixes: []string{"sync."}},
+	})
+	require.NoError(t, err)
+	require.Len(t, rows, 1)
+	require.Equal(t, reset.EventUID, rows[0].UID)
 	return nil
 }
 

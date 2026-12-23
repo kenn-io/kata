@@ -15,6 +15,7 @@ import (
 )
 
 type importIssueState struct {
+	prunedBlocks        map[int64]bool
 	item                db.ImportItem
 	issue               db.Issue
 	created             bool
@@ -160,7 +161,7 @@ func (d *Store) importBatch(ctx context.Context, p db.ImportBatchParams) (db.Imp
 		if state == nil {
 			continue
 		}
-		linkTypeFilter, reconcileLinks := db.ImportLinkReconcileFilter(p, item, state.created, state.sourceNewer)
+		linkTypeFilter, reconcileLinks := db.ImportLinkReconcileFilter(p, item, state.created, state.sourceNewer, state.sourceCurrent)
 		if !reconcileLinks {
 			continue
 		}
@@ -329,7 +330,7 @@ func acknowledgeImportStatusObservationTx(
 
 // importTarget loads a mapped issue and its last reopen time when needed, zero if it was never reopened.
 func importTarget(ctx context.Context, tx *sql.Tx, issueID int64, needReopen bool) (db.Issue, time.Time, error) {
-	issue, err := scanIssue(ctx, tx.QueryRowContext(ctx, issueSelect+` WHERE i.id = ? AND i.deleted_at IS NULL`, issueID))
+	issue, err := lookupIssueByIDTxIncludingDeleted(ctx, tx, issueID)
 	if err != nil || !needReopen {
 		return issue, time.Time{}, err
 	}
@@ -385,8 +386,7 @@ func (d *Store) importIssue(ctx context.Context, tx *sql.Tx, p db.ImportBatchPar
 			item.Status, item.ClosedReason, item.ClosedAt = existing.Status, existing.ClosedReason, existing.ClosedAt
 		}
 	}
-	sourceCurrent := mapping.SourceUpdatedAt != nil &&
-		(db.SameImportTimestamp(*mapping.SourceUpdatedAt, item.UpdatedAt) || item.UpdatedAt.After(*mapping.SourceUpdatedAt))
+	sourceCurrent := db.ImportSourceCurrent(mapping.SourceUpdatedAt, item.UpdatedAt)
 	// Keep older observations from gaining current-version label authority on
 	// their next replay. The source timestamp is independent of local edits.
 	sourceBehind := mapping.SourceUpdatedAt != nil && mapping.SourceUpdatedAt.After(item.UpdatedAt)
@@ -800,6 +800,10 @@ type importLinkPlan struct {
 // pruneImportLinks removes an item's imported links that its source no longer
 // lists, and returns the links still to add.
 func (d *Store) pruneImportLinks(ctx context.Context, tx *sql.Tx, p db.ImportBatchParams, issue db.Issue, item db.ImportItem, states map[string]*importIssueState, projectName string, linkTypeFilter map[string]bool) ([]db.Event, importLinkPlan, error) {
+	state := states[item.ExternalID]
+	if state == nil {
+		return nil, importLinkPlan{}, fmt.Errorf("import item %q has no issue", item.ExternalID)
+	}
 	events := []db.Event{}
 	desired := map[string]db.ImportLink{}
 	for _, l := range item.Links {
@@ -853,6 +857,15 @@ func (d *Store) pruneImportLinks(ctx context.Context, tx *sql.Tx, p db.ImportBat
 			}
 			continue
 		}
+		if !db.ImportLinkCanPrune(p.Source, state.sourceNewer, item.ExternalID, m.externalID, func(target string) (db.ImportItem, bool) {
+			peer := states[target]
+			if peer == nil {
+				return db.ImportItem{}, false
+			}
+			return peer.item, peer.sourceCurrent || peer.sourceNewer
+		}) {
+			continue
+		}
 		if m.linkID.Valid {
 			link, err := scanLink(tx.QueryRowContext(ctx, linkSelect+` WHERE id = ?`, m.linkID.Int64))
 			if err == nil {
@@ -872,6 +885,12 @@ func (d *Store) pruneImportLinks(ctx context.Context, tx *sql.Tx, p db.ImportBat
 				if err != nil {
 					return nil, importLinkPlan{}, err
 				}
+				if link.Type == "blocks" && p.Source == "beads" {
+					if state.prunedBlocks == nil {
+						state.prunedBlocks = make(map[int64]bool)
+					}
+					state.prunedBlocks[link.ToIssueID] = true
+				}
 				events = append(events, evt)
 			} else if !errors.Is(err, db.ErrNotFound) {
 				return nil, importLinkPlan{}, err
@@ -888,12 +907,29 @@ func (d *Store) pruneImportLinks(ctx context.Context, tx *sql.Tx, p db.ImportBat
 
 // addImportLinks adds the links pruneImportLinks left to add.
 func (d *Store) addImportLinks(ctx context.Context, tx *sql.Tx, p db.ImportBatchParams, issue db.Issue, item db.ImportItem, states map[string]*importIssueState, projectName string, plan importLinkPlan) ([]db.Event, int, error) {
+	state := states[item.ExternalID]
+	if state == nil {
+		return nil, 0, fmt.Errorf("import item %q has no issue", item.ExternalID)
+	}
 	events := []db.Event{}
 	created := 0
 	desired, mappedLinks := plan.desired, plan.mapped
-	for externalID, importLink := range desired {
+	// Preserve export order when multiple links compete for the one parent slot.
+	for _, importLink := range item.Links {
+		externalID := db.ImportLinkExternalID(item.ExternalID, importLink)
+		if _, ok := desired[externalID]; !ok {
+			continue
+		}
+		delete(desired, externalID)
 		if _, ok := mappedLinks[externalID]; ok {
 			continue
+		}
+		// The old importer put the blocker on the opposite end of the link.
+		if p.Source == "beads" && !state.created && !state.sourceNewer {
+			blocker := states[importLink.TargetExternalID]
+			if importLink.Type == "blocks" || blocker == nil || !blocker.prunedBlocks[issue.ID] {
+				continue
+			}
 		}
 		fromID, toID, err := importLinkEndpoints(ctx, tx, p, issue, importLink, states)
 		if err != nil {
@@ -1053,7 +1089,7 @@ func resolveImportLinkTarget(ctx context.Context, tx *sql.Tx, p db.ImportBatchPa
 	if mapping.IssueID == nil {
 		return db.Issue{}, fmt.Errorf("%w: import link target %q", db.ErrNotFound, externalID)
 	}
-	issue, err := scanIssue(ctx, tx.QueryRowContext(ctx, issueSelect+` WHERE i.id = ? AND i.deleted_at IS NULL`, *mapping.IssueID))
+	issue, err := lookupIssueByIDTxIncludingDeleted(ctx, tx, *mapping.IssueID)
 	if err != nil {
 		if errors.Is(err, db.ErrNotFound) {
 			return db.Issue{}, fmt.Errorf("%w: import link target %q", db.ErrNotFound, externalID)

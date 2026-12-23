@@ -27,8 +27,9 @@ func rewindSchema55(ctx context.Context, t *testing.T, admin *sql.DB, schema str
 	require.NoError(t, err)
 }
 
-// stampSchemaVersion marks schema as at version. Below 66 it drops source_snapshot,
-// below 65 the claim issue indexes, below 64 the api_tokens.access column, below 63 the claim
+// stampSchemaVersion marks schema as at version. Below 69 it drops the
+// close message index, below 68 comments.tsv,
+// below 66 source_snapshot, below 65 the claim issue indexes, below 64 the api_tokens.access column, below 63 the claim
 // violation index, below 62 the close idempotency index, below 61 the cron
 // access tables, below 60 the schema 60 cron summary indexes, and below 59 it
 // returns cron_runs to its shape before schema 59 (the status constraint a fresh schema no longer has, and no
@@ -37,6 +38,14 @@ func rewindSchema55(ctx context.Context, t *testing.T, admin *sql.DB, schema str
 // api_tokens and cron_runs steps are skipped when the table is gone.
 func stampSchemaVersion(ctx context.Context, t *testing.T, admin *sql.DB, schema, version string) {
 	t.Helper()
+	if n, err := strconv.Atoi(version); err != nil || n < 69 {
+		_, err := admin.ExecContext(ctx, fmt.Sprintf(`DROP INDEX IF EXISTS %[1]s.idx_events_close_message_search`, schema)) // #nosec G201 -- schema is a fixed test identifier.
+		require.NoError(t, err)
+	}
+	if n, err := strconv.Atoi(version); err != nil || n < 68 {
+		_, err := admin.ExecContext(ctx, fmt.Sprintf(`ALTER TABLE IF EXISTS %s.comments DROP COLUMN IF EXISTS tsv`, schema)) // #nosec G201 -- schema is a fixed test identifier.
+		require.NoError(t, err)
+	}
 	if n, err := strconv.Atoi(version); err != nil || n < 66 {
 		_, err := admin.ExecContext(ctx, fmt.Sprintf("ALTER TABLE IF EXISTS %s.import_mappings DROP COLUMN IF EXISTS source_snapshot", schema)) // #nosec G201 -- schema is a fixed test identifier.
 		require.NoError(t, err)

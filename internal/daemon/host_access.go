@@ -66,8 +66,8 @@ func requireHostAccessLease(ctx context.Context) error {
 				"long-lived access lease required", "", nil)
 		}
 		if err := state.decision.Revalidate(ctx); err != nil {
-			if api.IsClientCanceled(ctx, err) {
-				return api.NewClientClosedError()
+			if api.IsRequestCanceled(ctx, err) {
+				return api.NewRequestCanceledError(ctx)
 			}
 			return api.NewError(http.StatusNotFound, "not_found", "resource not found", "", nil)
 		}
@@ -245,6 +245,14 @@ func positiveProjectID(raw string) (int64, bool) {
 	return projectID, err == nil && projectID > 0
 }
 
+// accessControlled reports whether project policy or a host access controller
+// limits this request. authorizeHostProjectScope does nothing without one.
+func accessControlled(ctx context.Context) bool {
+	decision, _ := ctx.Value(projectAccessContextKey{}).(*ProjectAccessDecision)
+	_, hosted := ctx.Value(hostAccessStateContextKey{}).(*hostAccessState)
+	return decision != nil || hosted
+}
+
 func authorizeHostProjectScope(
 	ctx context.Context,
 	projectIDs []int64,
@@ -258,8 +266,8 @@ func authorizeHostProjectScope(
 			}
 			project, err := projectDecision.store.ProjectByID(ctx, id)
 			if err != nil {
-				if api.IsClientCanceled(ctx, err) {
-					return ctx, api.NewClientClosedError()
+				if api.IsRequestCanceled(ctx, err) {
+					return ctx, api.NewRequestCanceledError(ctx)
 				}
 				return ctx, projectAccessDenied()
 			}
@@ -376,8 +384,8 @@ func hostAccessError(ctx context.Context, err error, unavailableMessage string) 
 	if errors.Is(err, ErrHostAccessDenied) {
 		return api.NewError(http.StatusNotFound, "not_found", "resource not found", "", nil)
 	}
-	if api.IsClientCanceled(ctx, err) {
-		return api.NewClientClosedError()
+	if api.IsRequestCanceled(ctx, err) {
+		return api.NewRequestCanceledError(ctx)
 	}
 	return api.NewError(http.StatusServiceUnavailable, "access_unavailable", unavailableMessage, "", nil)
 }
@@ -387,7 +395,7 @@ func runHostTransactionFence(ctx context.Context, fence db.TransactionFence, tx 
 		return hostAccessError(ctx, nil, "transaction access decision unavailable")
 	}
 	err := fence(ctx, tx)
-	if err == nil || api.IsClientCanceled(ctx, err) {
+	if err == nil || api.IsRequestCanceled(ctx, err) {
 		return err
 	}
 	return errors.Join(hostAccessError(ctx, err, "transaction access decision unavailable"), err)
@@ -438,7 +446,7 @@ func rootSigningKeyAPIError(err error) error {
 		return nil
 	}
 	return api.NewError(http.StatusConflict, "root_signing_key_unavailable", keyErr.Error(),
-		"kata federation root-key repin --project "+keyErr.Project, nil)
+		"kata federation root-key repin --project id:"+strconv.FormatInt(keyErr.ProjectID, 10), nil)
 }
 
 func externalRootConflictError(err error) error {

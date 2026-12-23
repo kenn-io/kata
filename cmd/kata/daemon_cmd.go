@@ -21,6 +21,7 @@ import (
 	"strconv"
 	"strings"
 	"sync/atomic"
+	"syscall"
 	"time"
 	"uuid"
 
@@ -33,6 +34,7 @@ import (
 	"go.kenn.io/kata/internal/daemonruntime"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/pgstore"
+	"go.kenn.io/kata/internal/db/sqlitestore"
 	"go.kenn.io/kata/internal/db/storeopen"
 	"go.kenn.io/kata/internal/docbank"
 	"go.kenn.io/kata/internal/embedding"
@@ -328,7 +330,7 @@ func daemonStartCmd() *cobra.Command {
 			"Falls back to $KATA_HOME/config.toml's `listen` value when "+
 			"unset. Default with neither: Unix socket on Unix; loopback TCP on Windows.")
 	cmd.Flags().BoolVar(&insecureReadonly, "insecure-readonly", false,
-		"permit unauthenticated GETs on non-loopback TCP when no token "+
+		"permit unauthenticated reads on non-loopback TCP when no token "+
 			"is configured (DEV ONLY — production must use a token).")
 	return cmd
 }
@@ -518,7 +520,11 @@ func defaultLaunchDetachedDaemon(
 		Env:             os.Environ(),
 		RefuseEphemeral: true,
 	}
+	logStart := int64(-1)
 	if logw := client.DaemonLogWriter(dataDir); logw != nil {
+		if info, err := logw.Stat(); err == nil {
+			logStart = info.Size()
+		}
 		opts.Stdout = logw
 		opts.Stderr = logw
 		defer func() { _ = logw.Close() }()
@@ -556,10 +562,7 @@ func defaultLaunchDetachedDaemon(
 		return ok, nil
 	})
 	if err != nil {
-		if tail := daemonStartLogTail(dataDir); tail != "" {
-			err = fmt.Errorf("%w\n%s", err, tail)
-		}
-		return daemonStartOutput{}, cliDaemonTargetError(err)
+		return daemonStartOutput{}, cliDaemonTargetError(client.WithDaemonLog(err, dataDir, logStart))
 	}
 	action := "started"
 	if adoptedConcurrentDaemon {
@@ -664,18 +667,6 @@ func liveDaemonRecord(dataDir string, pid int) (kitdaemon.RuntimeRecord, bool) {
 		}
 	}
 	return kitdaemon.RuntimeRecord{}, false
-}
-
-func daemonStartLogTail(dataDir string) string {
-	body, err := os.ReadFile(filepath.Join(dataDir, "daemon.log")) //nolint:gosec // G304: dataDir is the daemon namespace, filename is fixed.
-	if err != nil {
-		return ""
-	}
-	const maxTail = 4096
-	if len(body) > maxTail {
-		body = body[len(body)-maxTail:]
-	}
-	return strings.TrimSpace(string(body))
 }
 
 func daemonStatusCmd() *cobra.Command {
@@ -1065,7 +1056,7 @@ func daemonRestartCmd() *cobra.Command {
 		"bind the replacement daemon to host:port (overrides config.toml)")
 	cmd.Flags().BoolVar(&noAutoToken, "no-auto-token", false, "disable creating a persisted daemon token; eligible existing tokens are still reused")
 	cmd.Flags().BoolVar(&insecureReadonly, "insecure-readonly", false,
-		"permit unauthenticated GETs on non-loopback TCP when no token is configured (DEV ONLY)")
+		"permit unauthenticated reads on non-loopback TCP when no token is configured (DEV ONLY)")
 	cmd.Flags().StringVar(&generation, "generation", "", "restart only this daemon generation")
 	_ = cmd.Flags().MarkHidden("generation")
 	return cmd
@@ -1360,6 +1351,45 @@ func redactRuntimeDSN(dsn string) string {
 	return dsn
 }
 
+var autostartPathInterval = 5 * time.Second
+
+func autostartPathCheck(paths []string) func() string {
+	originals := make(map[string]os.FileInfo, len(paths))
+	return func() string {
+		for _, path := range paths {
+			current, err := os.Stat(path)
+			if errors.Is(err, os.ErrNotExist) || errors.Is(err, syscall.ENOTDIR) {
+				return path
+			}
+			if err != nil {
+				continue
+			}
+			// A new SQLite connection can recreate a deleted database between checks.
+			if original, ok := originals[path]; ok && !os.SameFile(original, current) {
+				return path
+			}
+			originals[path] = current
+		}
+		return ""
+	}
+}
+
+func watchAutostartPaths(ctx context.Context, check func() string, shutdown func(string)) {
+	ticker := time.NewTicker(autostartPathInterval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			if path := check(); path != "" {
+				shutdown(path)
+				return
+			}
+		}
+	}
+}
+
 func newAutostartIdleController(
 	dcfg config.DaemonConfig,
 	autostart bool,
@@ -1505,6 +1535,11 @@ func runDaemonProcess(
 		if listener == nil {
 			listener, err = listenPrimaryDaemon(ctx, endpoint, kitdaemon.WithRuntimeStore(runtimeStore))
 		}
+		// The address structure holds the path and its terminating zero.
+		if limit := len(syscall.RawSockaddrUnix{}.Path) - 1; endpoint.IsUnix() && len(endpoint.Address) > limit && errors.Is(err, syscall.EINVAL) {
+			return fmt.Errorf("daemon socket path is too long for this operating system (%d bytes, limit %d): %s; set XDG_RUNTIME_DIR to a short directory",
+				len(endpoint.Address), limit, endpoint.Address)
+		}
 		if err != nil {
 			return err
 		}
@@ -1599,9 +1634,10 @@ func runDaemonProcess(
 			restart.webAddr = webEndpoint.Endpoint.Address
 		}
 	}
+	autostarted := os.Getenv(daemonruntime.AutoStartMarkerEnv) == "1"
 	idleController, idleIneligible, err := newAutostartIdleController(
 		*dcfg,
-		os.Getenv(daemonruntime.AutoStartMarkerEnv) == "1",
+		autostarted,
 		runtimeEndpoint,
 		webEndpoint,
 		func(timeout time.Duration) {
@@ -1709,7 +1745,7 @@ func runDaemonProcess(
 	rec := kitdaemon.NewRuntimeRecord("kata", version.Version, runtimeEndpoint)
 	rec.Address = runtimeEndpoint.ConfigAddress()
 	rec.Metadata = map[string]string{"db_path": redactRuntimeDSN(dbPath)}
-	if os.Getenv(daemonruntime.AutoStartMarkerEnv) == "1" {
+	if autostarted {
 		rec.Metadata[daemonruntime.RuntimeAutoStartKey] = "1"
 	}
 	for key, source := range dcfg.Sources {
@@ -1752,6 +1788,22 @@ func runDaemonProcess(
 		daemonLog.Printf("using Nomic until the shared project's embedding producer moves to Granite")
 	}
 	workers.Hold()
+	if autostarted {
+		paths := []string{startup.KataHome}
+		if sqlite, ok := store.(*sqlitestore.Store); ok {
+			paths = append(paths, sqlite.Path())
+		}
+		check := autostartPathCheck(paths)
+		shutdown := func(path string) {
+			daemonLog.Printf("%s was removed or replaced; shutting down", path)
+			shutdownTrigger.Call()
+		}
+		if path := check(); path != "" {
+			shutdown(path)
+		} else {
+			workers.Go(func() { watchAutostartPaths(ctx, check, shutdown) })
+		}
+	}
 	workers.Go(func() { disp.SeedPruner(ctx) })
 	broadcaster := daemon.NewEventBroadcaster()
 	publisher := daemon.NewEventPublisher(broadcaster, disp)
@@ -2905,13 +2957,21 @@ func setupHooks(
 		Now:             time.Now,
 		GraceWindow:     5 * time.Second,
 		AcquireDrain:    acquireDrain,
-		Environment:     environment,
+		Environment:     hookEnvironment(environment),
 	}
 	disp, err := hooks.New(loaded, deps)
 	if err != nil {
 		return nil, nil, fmt.Errorf("hooks: %w", err)
 	}
 	return disp, daemonLog, nil
+}
+
+func hookEnvironment(environment []string) []string {
+	cfg, _ := config.ReadCloseTranscriptConfig()
+	for _, key := range cfg.SessionIDEnv {
+		environment = withoutEnvironmentKey(environment, key)
+	}
+	return environment
 }
 
 func withoutEnvironmentKey(environment []string, key string) []string {

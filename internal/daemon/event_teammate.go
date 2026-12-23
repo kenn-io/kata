@@ -2,10 +2,13 @@ package daemon
 
 import (
 	"net/http"
+	"strings"
 
 	"go.kenn.io/kata/internal/api"
+	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/teammate"
 	"go.kenn.io/kata/internal/teammate/selection"
+	"go.kenn.io/kata/internal/transcript"
 )
 
 // withEventTeammate runs after general authentication. Self-authenticating
@@ -13,6 +16,8 @@ import (
 // Contribution never supplies a principal or any comment/routing identity.
 func withEventTeammate(next http.Handler, selfAuthenticated selfAuthenticatedRouteMatcher) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// Never inherit the daemon launcher's selection.
+		stamp := transcript.Stamp{}
 		handle := ""
 		switch r.Method {
 		case http.MethodPost, http.MethodPut, http.MethodPatch, http.MethodDelete:
@@ -25,10 +30,11 @@ func withEventTeammate(next http.Handler, selfAuthenticated selfAuthenticatedRou
 					}
 				}
 			}
+			if values := r.Header.Values(transcript.Header); len(values) == 1 && !strings.HasSuffix(r.URL.Path, "/actions/close") {
+				stamp = transcript.Decode(values[0])
+			}
 		}
-		// Each request owns its contribution, even if the daemon's parent
-		// context inherited a selection when it was launched.
-		r = r.WithContext(selection.WithRequest(r.Context(), handle))
+		r = r.WithContext(db.WithEventTranscript(selection.WithRequest(r.Context(), handle), stamp))
 		next.ServeHTTP(w, r)
 	})
 }
