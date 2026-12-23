@@ -108,7 +108,8 @@ The sidebar lists **Inbox**, **Needs attention**, **Scheduled**, **Delegated**, 
   to create a daemon project without changing any workspace files. In a direct
   local session, select **Add repository** to link a checkout to a project.
 - **Settings** shows category pills across the top for **General** (theme, and
-  default time zone on a local daemon), **Search by meaning**, **Backups** (on a
+  default time zone on a local daemon), **Search by meaning** (turn on or off;
+  see [Semantic search](semantic-search.md#enabling-it)), **Backups** (on a
   local daemon), **Attachments** (on a local daemon, to
   [connect Docbank](attachments.md#connect-from-the-web-ui)), and **Access**
   (for administrators). It opens on **Search by meaning**. Sections use

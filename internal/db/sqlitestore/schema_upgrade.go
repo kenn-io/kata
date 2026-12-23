@@ -48,6 +48,7 @@ var inPlaceUpgrades = []struct {
 	{61, 62, nil, []string{"idx_events_close_idempotency"}, nil, nil, nil},
 	{62, 63, nil, []string{"idx_events_claim_violated"}, nil, nil, nil},
 	{63, 64, nil, nil, nil, []string{`ALTER TABLE api_tokens ADD COLUMN access TEXT NOT NULL DEFAULT 'write'`}, nil},
+	{64, 65, nil, []string{"idx_issue_claims_issue", "idx_pending_claim_requests_issue"}, nil, nil, nil},
 }
 
 // UpgradesInPlace reports whether in-place steps reach the current schema.
