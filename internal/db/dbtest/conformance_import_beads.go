@@ -37,6 +37,7 @@ func checkBeadsReimport(t *testing.T, d db.Storage) error {
 	require.NoError(t, err)
 	partial.Items = append(partial.Items, batch.Items[1])
 	partial.Items[1].UpdatedAt = ts
+	partial.Items[1].Links = []db.ImportLink{{Type: "parent", TargetExternalID: "epic"}}
 	_, _, err = d.ImportBatch(ctx, partial)
 	require.NoError(t, err)
 	_, err = d.LinkByID(ctx, block.ID)
@@ -49,6 +50,7 @@ func checkBeadsReimport(t *testing.T, d db.Storage) error {
 	assert.ErrorIs(t, err, db.ErrNotFound)
 
 	batch.Items[0].UpdatedAt = ts.Add(time.Hour)
+	batch.Items = append(batch.Items, db.ImportItem{ExternalID: "other", Title: "Other", Author: "alice", Status: "open", CreatedAt: ts, UpdatedAt: ts, Links: []db.ImportLink{{Type: "blocks", TargetExternalID: "child"}}})
 	_, _, err = d.ImportBatch(ctx, batch)
 	require.NoError(t, err)
 	_, err = d.LinkByEndpoints(ctx, *epic.IssueID, *child.IssueID, "blocks")
@@ -56,7 +58,7 @@ func checkBeadsReimport(t *testing.T, d db.Storage) error {
 
 	batch.Items[0].Links = nil
 	batch.PreserveLocalParentConflicts = true
-	batch.Items = append(batch.Items, db.ImportItem{ExternalID: "other", Title: "Other", Author: "alice", Status: "open", CreatedAt: ts, UpdatedAt: ts})
+	batch.Items[2].Links = nil
 	batch.Items[1].Links = []db.ImportLink{{Type: "parent", TargetExternalID: "epic"}, {Type: "parent", TargetExternalID: "other"}}
 	_, _, err = d.ImportBatch(ctx, batch)
 	require.NoError(t, err)
