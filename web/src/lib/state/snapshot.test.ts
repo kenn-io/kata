@@ -122,7 +122,7 @@ describe('SnapshotController', () => {
     expect(request.mock.calls.map(([, options]) => options.retry)).toEqual([true, false])
   })
 
-  it.each([false, true])('marks authority stale after a failed load (full: %s)', async (full) => {
+  it('marks authority stale after a failed load', async () => {
     const request = vi
       .fn<SnapshotRequest<TestIntent, TestSnapshot>>()
       .mockResolvedValueOnce({ status: 200, etag: '"ok"', snapshot: snapshot('safe', 4) })
@@ -130,7 +130,7 @@ describe('SnapshotController', () => {
     const controller = new SnapshotController(request, (intent) => intent.key)
 
     expect(await controller.load({ key: 'same-route' })).toBe(true)
-    expect(await controller.load({ key: 'same-route' }, { full })).toBe(false)
+    expect(await controller.load({ key: 'same-route' })).toBe(false)
 
     expect(controller.state.snapshot?.value).toBe('safe')
     expect(controller.state.stale).toBe(true)

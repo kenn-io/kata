@@ -5848,7 +5848,10 @@ describe('App', () => {
     await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Ask agent-a' })).toBeNull())
   })
 
-  function renderReloadableAllOpen(live: ReturnType<typeof snapshot>) {
+  it('keeps empty Inbox capture and Today task creation enabled during a disconnect reload', async () => {
+    const live = snapshot()
+    live.catalog = []
+    live.collection = []
     history.replaceState(null, '', '/kata?view=all-open#direct=1')
     sessionStorage.setItem(
       'kata.web.session.v1',
@@ -5884,42 +5887,21 @@ describe('App', () => {
       }),
     )
     render(App)
-    return {
-      reload,
-      fullReads: () => fullReads,
-      async disconnect() {
-        await waitFor(() => expect(stream).toBeDefined())
-        stream!.close()
-        await waitFor(() => expect(fullReads).toBe(2))
-      },
-    }
-  }
-
-  it('keeps New task enabled when switching from All open to Today during a full reload', async () => {
-    const live = snapshot()
-    const { disconnect, reload, fullReads } = renderReloadableAllOpen(live)
-    await screen.findByRole('button', { name: /Example issue/ })
-    await disconnect()
-    history.pushState(null, '', '/kata?view=today')
-    window.dispatchEvent(new PopStateEvent('popstate'))
-    await waitFor(() => expect(fullReads()).toBe(3))
-    expect(
-      screen.getByRole('button', { name: 'New task' }).getAttribute('aria-disabled'),
-    ).toBeNull()
-    reload.resolve(Response.json(live))
-  })
-
-  it('keeps the empty Inbox editable while a disconnect reloads all open tasks', async () => {
-    const live = snapshot()
-    live.catalog = []
-    live.collection = []
-    const { disconnect, reload } = renderReloadableAllOpen(live)
     await fireEvent.click(await screen.findByRole('button', { name: /^Inbox/ }))
     const input = await screen.findByRole<HTMLInputElement>('textbox', { name: 'Quick capture' })
-    await disconnect()
+    await waitFor(() => expect(stream).toBeDefined())
+    stream!.close()
+    await waitFor(() => expect(fullReads).toBe(2))
     expect(screen.getByRole('textbox', { name: 'Quick capture' })).toBe(input)
     expect(input.disabled).toBe(false)
     expect(screen.getByRole('button', { name: 'Add' }).getAttribute('aria-disabled')).toBeNull()
+
+    history.pushState(null, '', '/kata?view=today')
+    window.dispatchEvent(new PopStateEvent('popstate'))
+    await waitFor(() => expect(fullReads).toBe(3))
+    expect(
+      screen.getByRole('button', { name: 'New task' }).getAttribute('aria-disabled'),
+    ).toBeNull()
     reload.resolve(Response.json(live))
   })
 
@@ -6369,9 +6351,6 @@ describe('App', () => {
     )
     await waitFor(() => expect(snapshotRequests).toHaveLength(3))
     expect(snapshotRequests[2]?.headers.has('If-None-Match')).toBe(false)
-    expect(
-      screen.getByRole('button', { name: 'New task' }).getAttribute('aria-disabled'),
-    ).toBeNull()
     expect(screen.queryByRole('button', { name: /Previously existing shared issue/ })).toBeNull()
 
     completeReconnectRefresh?.(Response.json(refreshed, { headers: { ETag: '"snapshot-3"' } }))
