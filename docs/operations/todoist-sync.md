@@ -115,7 +115,7 @@ broadening an existing binding.
 
 Kata compares the title, description, labels, priority, assignee, and one-way status with the last values it saw in Todoist. A field you changed only in Kata keeps your value. A local comment or label doesn't block a Todoist edit or close. If both sides change the same field, Todoist wins, except that a reopen in Kata made after Todoist closed the issue keeps the issue open.
 
-After upgrading to schema 66, one sync that finds an issue unchanged saves Todoist's current values, so the next Todoist update keeps your edits to fields it didn't change. If the first sync already finds a newer version, that version supplies the title, description, labels, priority, assignee, and one-way status, and can replace local edits to them.
+After upgrading to schema 67, one sync that finds an issue unchanged saves Todoist's current values, so the next Todoist update keeps your edits to fields it didn't change. If the first sync already finds a newer version, that version supplies the title, description, labels, priority, assignee, and one-way status, and can replace local edits to them.
 
 Todoist priority 4 maps to Kata priority 1, and Todoist priority 1 maps to Kata
 priority 4. Imported labels use Kata's canonical import spelling: lowercase

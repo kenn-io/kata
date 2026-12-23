@@ -147,7 +147,7 @@ Kata does not map external member identities to local users automatically.
 
 Kata compares the title, body, owner, and one-way status with the last values it saw in Twenty. A field you changed only in Kata keeps your value. A local comment or label doesn't block a Twenty edit or close. If both sides change the same field, Twenty wins, except that a reopen in Kata made after Twenty closed the issue keeps the issue open. In one-way mode, editing a completed task in Twenty after you reopen its issue in Kata leaves the issue open.
 
-After upgrading to schema 66, one sync that finds an issue unchanged saves Twenty's current values, so the next Twenty update keeps your edits to fields it didn't change. If the first sync already finds a newer version, that version supplies the title, body, owner, and one-way status, and can replace local edits to them.
+After upgrading to schema 67, one sync that finds an issue unchanged saves Twenty's current values, so the next Twenty update keeps your edits to fields it didn't change. If the first sync already finds a newer version, that version supplies the title, body, owner, and one-way status, and can replace local edits to them.
 
 Twenty sync sends no priority, so a priority you set in Kata stays.
 Changing the title prefix refreshes source-owned titles at the same source

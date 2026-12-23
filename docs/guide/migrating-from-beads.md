@@ -153,7 +153,7 @@ Any newer Beads version replaces the body, including your Kata edits to it,
 because the footer records the Beads update time. Put notes you want to keep in
 comments.
 
-After upgrading to schema 66, re-importing an unchanged Beads issue protects your
+After upgrading to schema 67, re-importing an unchanged Beads issue protects your
 other local edits from its next Beads update. If the first import already has a
 newer version, it can replace them.
 

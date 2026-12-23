@@ -11,6 +11,15 @@ import (
 )
 
 func TestImportSourceSnapshotUpgradeVersion65InPlace(t *testing.T) {
+	testImportSourceSnapshotUpgrade(t, "github:example", 65)
+}
+
+func TestImportSourceSnapshotUpgradeVersion66InPlace(t *testing.T) {
+	testImportSourceSnapshotUpgrade(t, "linear:example", 66)
+}
+
+func testImportSourceSnapshotUpgrade(t *testing.T, source string, versionBefore int) {
+	t.Helper()
 	ctx := t.Context()
 	path := filepath.Join(t.TempDir(), "kata.db")
 	store, err := sqlitestore.Open(ctx, path)
@@ -18,7 +27,7 @@ func TestImportSourceSnapshotUpgradeVersion65InPlace(t *testing.T) {
 	project, err := store.CreateProject(ctx, "upgrade")
 	require.NoError(t, err)
 	at := time.Now().UTC().Truncate(time.Second)
-	batch := db.ImportBatchParams{ProjectID: project.ID, Actor: "sync", Source: "linear:example", Items: []db.ImportItem{
+	batch := db.ImportBatchParams{ProjectID: project.ID, Actor: "sync", Source: source, Items: []db.ImportItem{
 		{Author: "worker", ExternalID: "created", Title: "Created", Status: "open", Owner: new("first"), CreatedAt: at, UpdatedAt: at},
 		{Author: "worker", ExternalID: "updated", Title: "Updated", Status: "open", CreatedAt: at, UpdatedAt: at},
 		{Author: "worker", ExternalID: "local", Title: "Local", Status: "open", CreatedAt: at, UpdatedAt: at},
@@ -36,7 +45,11 @@ func TestImportSourceSnapshotUpgradeVersion65InPlace(t *testing.T) {
 	batch.Items[0].UpdatedAt = at.Add(time.Hour)
 	_, _, err = store.ImportBatch(ctx, batch)
 	require.NoError(t, err)
-	stampSchemaVersion(ctx, t, store, 65)
+	if versionBefore == 66 {
+		_, err = store.ExecContext(ctx, "UPDATE import_mappings SET source_snapshot = NULL")
+		require.NoError(t, err)
+	}
+	stampSchemaVersion(ctx, t, store, versionBefore)
 	require.NoError(t, store.Close())
 
 	require.NoError(t, sqlitestore.UpgradeInPlace(ctx, path))

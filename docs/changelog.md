@@ -20,7 +20,10 @@ All notable changes to kata, grouped by release. Versioned releases start with
   local edits from the next upstream update. If the first sync already sees a
   newer version, that version can replace them. Todoist title and label changes
   arrive even when Todoist reports no update time. See
-  [schema 66](development/postgres-migrations.md#schema-66-import-source-snapshots).
+  [schema 67](development/postgres-migrations.md#schema-67-import-owner-snapshots).
+
+## 0.28.0
+<small>2026-12-23</small>
 
 **Before upgrading**
 
@@ -100,6 +103,9 @@ All notable changes to kata, grouped by release. Versioned releases start with
 - **Same-named local repositories no longer share one project.** Running
   `kata init` in two local repositories with the same folder name and no remote
   now gives the second its own project instead of mixing their tasks.
+- **Linked tasks always show their title.** The web UI's **Links** section now
+  names closed tasks and any others that the current filter leaves out of the
+  list.
 - **SQLite reads stay responsive while writes wait.** Local reads and exports
   no longer time out when queued writers fill the write pool.
 - **Federated sync recovers cleanly after restores and migrations.** Relays

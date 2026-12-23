@@ -164,7 +164,7 @@ Kata compares the title, body, priority, and one-way status with the last values
 
 The link back to Linear in the body updates only when the Linear description changes.
 
-After upgrading to schema 66, one sync that finds an issue unchanged saves Linear's current values, so the next Linear update keeps your edits to fields it didn't change. If the first sync already finds a newer version, that version supplies the title, body, priority, and one-way status, and can replace local edits to them. If it has no priority, Kata keeps the issue's current priority.
+After upgrading to schema 67, one sync that finds an issue unchanged saves Linear's current values, so the next Linear update keeps your edits to fields it didn't change. If the first sync already finds a newer version, that version supplies the title, body, priority, and one-way status, and can replace local edits to them. If it has no priority, Kata keeps the issue's current priority.
 
 ## Recovery and limits
 

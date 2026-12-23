@@ -219,7 +219,7 @@ external identities to local users.
 
 Kata compares the title, body, owner, and one-way status with the last values it saw in Notion. A field you changed only in Kata keeps your value. A local comment or label doesn't block a Notion edit or close. If both sides change the same field, Notion wins, except that a reopen in Kata made after Notion closed the issue keeps the issue open. In one-way mode, editing a completed page in Notion after you reopen its issue in Kata leaves the issue open.
 
-After upgrading to schema 66, one sync that finds an issue unchanged saves Notion's current values, so the next Notion update keeps your edits to fields it didn't change. If the first sync already finds a newer version, that version supplies the title, body, owner, and one-way status, and can replace local edits to them. Ordinary syncs read only recently edited pages, so an older page's next edit is usually the first version Kata sees.
+After upgrading to schema 67, one sync that finds an issue unchanged saves Notion's current values, so the next Notion update keeps your edits to fields it didn't change. If the first sync already finds a newer version, that version supplies the title, body, owner, and one-way status, and can replace local edits to them. Ordinary syncs read only recently edited pages, so an older page's next edit is usually the first version Kata sees.
 
 Notion sync sends no priority, so a priority you set in Kata stays. Kata does not
 import or send upstream native due dates, comments, upstream labels, or

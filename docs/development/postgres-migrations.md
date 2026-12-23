@@ -725,13 +725,19 @@ grants remain sufficient; runtime credentials cannot migrate. Start the
 matching schema 65 binary after migration. Older binaries cannot open schema
 65; rollback requires the pre-upgrade backup and matching older binary.
 
-## Schema 66: Import source snapshots
+## Schema 66: GitHub issue snapshots
 
 The 65→66 migration adds a nullable `source_snapshot` column to `import_mappings`.
-For every import source, the migration checks owner events and records the first assignee when that source last set the current owner and the assignment has no expiry. The first sync that finds an issue unchanged fills in the other fields without changing the issue. If the first sync already sees a newer version, that version fills them in and can replace local edits. SQLite upgrades in place.
+The migration checks owner events and records the first assignee when GitHub last set the current owner and the assignment has no expiry. SQLite upgrades in place.
 
 Stop daemons and imports, back up the database, and run
 `kata storage postgres migrate` as the schema owner. Adding the column locks
 the table while the migration reads events and updates matching rows. Existing runtime grants suffice.
 Restart with the schema 66 binary. To roll back, restore the backup and
 restart the matching older binary.
+
+## Schema 67: Import owner snapshots
+
+The 66→67 migration records the current owner for non-GitHub issues when the last assignment came from the importer and no snapshot exists. It reads issue events and updates import mappings. No new grants are required.
+
+Stop daemons and imports, back up the database, and run `kata storage postgres migrate` as the schema owner. Restart with the schema 67 binary. To roll back, restore the backup and the matching older binary.

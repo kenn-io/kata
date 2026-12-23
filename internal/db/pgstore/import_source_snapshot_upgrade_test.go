@@ -2,6 +2,7 @@ package pgstore_test
 
 import (
 	"database/sql"
+	"strconv"
 	"testing"
 	"time"
 
@@ -12,6 +13,15 @@ import (
 )
 
 func TestImportSourceSnapshotMigrationUpgradesVersion65(t *testing.T) {
+	testImportSourceSnapshotUpgrade(t, "github:example", 65)
+}
+
+func TestImportSourceSnapshotMigrationUpgradesVersion66(t *testing.T) {
+	testImportSourceSnapshotUpgrade(t, "linear:example", 66)
+}
+
+func testImportSourceSnapshotUpgrade(t *testing.T, source string, versionBefore int) {
+	t.Helper()
 	if testing.Short() {
 		t.Skip("requires PostgreSQL")
 	}
@@ -25,7 +35,7 @@ func TestImportSourceSnapshotMigrationUpgradesVersion65(t *testing.T) {
 	project, err := store.CreateProject(ctx, "upgrade")
 	require.NoError(t, err)
 	at := time.Now().UTC().Truncate(time.Second)
-	batch := db.ImportBatchParams{ProjectID: project.ID, Actor: "sync", Source: "linear:example", Items: []db.ImportItem{
+	batch := db.ImportBatchParams{ProjectID: project.ID, Actor: "sync", Source: source, Items: []db.ImportItem{
 		{Author: "worker", ExternalID: "created", Title: "Created", Status: "open", Owner: new("first"), CreatedAt: at, UpdatedAt: at},
 		{Author: "worker", ExternalID: "updated", Title: "Updated", Status: "open", CreatedAt: at, UpdatedAt: at},
 		{Author: "worker", ExternalID: "local", Title: "Local", Status: "open", CreatedAt: at, UpdatedAt: at},
@@ -47,7 +57,11 @@ func TestImportSourceSnapshotMigrationUpgradesVersion65(t *testing.T) {
 	admin, err := sql.Open("pgx", dsn)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = admin.Close() })
-	stampSchemaVersion(ctx, t, admin, config.Schema, "65")
+	if versionBefore == 66 {
+		_, err = admin.ExecContext(ctx, "UPDATE source_snapshot_upgrade.import_mappings SET source_snapshot = NULL")
+		require.NoError(t, err)
+	}
+	stampSchemaVersion(ctx, t, admin, config.Schema, strconv.Itoa(versionBefore))
 
 	store, err = pgstore.OpenWithConfig(ctx, dsn, config)
 	require.NoError(t, err)

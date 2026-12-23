@@ -151,7 +151,7 @@ cycles, and modules are outside this import.
 
 Kata compares the title, body, owner, priority, and one-way status with the last values it saw in Plane. A field you changed only in Kata keeps your value. A local comment or label doesn't block a Plane edit or close. If both sides change the same field, Plane wins, except that a reopen in Kata made after Plane closed the issue keeps the issue open. Changing a Plane priority to `none` clears it in Kata. In one-way mode, editing a completed work item in Plane after you reopen its issue in Kata leaves the issue open, unless the work item moves between the completed and cancelled groups.
 
-After upgrading to schema 66, one sync that finds an issue unchanged saves Plane's current values, so the next Plane update keeps your edits to fields it didn't change. If the first sync already finds a newer version, that version supplies the title, body, owner, priority, and one-way status, and can replace local edits to them. If it has no priority, Kata keeps the issue's current priority.
+After upgrading to schema 67, one sync that finds an issue unchanged saves Plane's current values, so the next Plane update keeps your edits to fields it didn't change. If the first sync already finds a newer version, that version supplies the title, body, owner, priority, and one-way status, and can replace local edits to them. If it has no priority, Kata keeps the issue's current priority.
 
 A state-group edit can leave a work item's timestamp unchanged, and
 status alone reconciles through independent workflow observations. Those

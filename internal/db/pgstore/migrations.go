@@ -125,6 +125,9 @@ var claimIssueIndexesMigrationSQL string
 //go:embed migrations/000066_import_source_snapshot.up.sql
 var importSourceSnapshotMigrationSQL string
 
+//go:embed migrations/000067_import_owner_snapshot.up.sql
+var importOwnerSnapshotMigrationSQL string
+
 // Migration is one immutable Postgres schema transition. Assets form an exact
 // version chain; callers applying them externally must stamp ToVersion only
 // after SQL succeeds in the same transaction.
@@ -202,6 +205,7 @@ var migrationAssets = []Migration{
 	{FromVersion: 63, ToVersion: 64, Name: "000064_api_token_access.up.sql", SQL: apiTokenAccessMigrationSQL},
 	{FromVersion: 64, ToVersion: 65, Name: "000065_claim_issue_indexes.up.sql", SQL: claimIssueIndexesMigrationSQL},
 	{FromVersion: 65, ToVersion: 66, Name: "000066_import_source_snapshot.up.sql", SQL: importSourceSnapshotMigrationSQL},
+	{FromVersion: 66, ToVersion: 67, Name: "000067_import_owner_snapshot.up.sql", SQL: importOwnerSnapshotMigrationSQL},
 }
 
 // Migrations returns forward migrations from previously released Postgres

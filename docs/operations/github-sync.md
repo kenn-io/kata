@@ -412,7 +412,7 @@ body itself.
 
 Kata compares the title, body, one-way status, first assignee, and labels with the last values it saw on GitHub. Once Kata has imported those values, a GitHub comment leaves a local retitle, close, claim, or removed label in place. A local comment or label doesn’t block a GitHub edit or close. If both sides change the same field, GitHub wins, except that a reopen in Kata made after GitHub closed the issue keeps the issue open.
 
-After upgrading to schema 66, one sync that finds an issue unchanged saves GitHub's current values, so the next GitHub update keeps your edits to fields it didn't change. If the first sync already finds a newer version, that version supplies the title, body, and one-way status, and can replace local edits to them. Ordinary syncs read only recently updated issues, so an older issue's next update is usually the first version Kata sees. If you claimed an issue over a GitHub assignee before upgrading, that version can restore the GitHub assignee.
+After upgrading to schema 67, one sync that finds an issue unchanged saves GitHub's current values, so the next GitHub update keeps your edits to fields it didn't change. If the first sync already finds a newer version, that version supplies the title, body, and one-way status, and can replace local edits to them. Ordinary syncs read only recently updated issues, so an older issue's next update is usually the first version Kata sees. If you claimed an issue over a GitHub assignee before upgrading, that version can restore the GitHub assignee.
 
 To pause polling without deleting the binding, cursor, or import mappings, run:
 
