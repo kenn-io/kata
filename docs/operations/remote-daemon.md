@@ -159,7 +159,8 @@ never automatically converted or removed.
 Running `kata ui` with no arguments opens a selected local profile directly;
 otherwise, it starts or discovers the local browser gateway and does not use
 `KATA_SERVER`. When `active_daemon` is configured, the gateway selects it
-initially.
+initially. When it is unset, `kata ui` opens your local tasks, and you can
+reach configured servers from the daemon switcher.
 
 To open a remote daemon directly, add it as a named `[[daemon]]` entry and run
 `kata ui --daemon <name>`. If you configured the remote only through

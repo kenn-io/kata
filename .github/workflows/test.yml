@@ -10,7 +10,6 @@ on:
         value: >-
           go=${{ jobs.go.result }}
           lint=${{ jobs.lint.result }}
-          nilaway=${{ jobs.nilaway.result }}
           postgres=${{ jobs.postgres.result }}
           web-browser=${{ jobs.web-browser.result }}
           web-static=${{ jobs.web-static.result }}
@@ -81,6 +80,8 @@ jobs:
             # Pull requests that touch these run the Windows tests. main always does.
             windows:
               - '**/*windows*'
+              - 'internal/db/dbtest/**'
+              - 'internal/db/sqlitestore/**'
               - '.github/workflows/test.yml'
             release-commands:
               - 'README.md'
@@ -987,12 +988,10 @@ jobs:
           persist-credentials: false
 
       # A new key each month picks up newer mise releases.
-      - &mise-cache-month
-        name: Date the mise cache
+      - name: Date the mise cache
         run: echo "MISE_CACHE_MONTH=$(date -u +%Y-%m)" >> "$GITHUB_ENV"
 
-      - &restore-mise-tools
-        name: Restore mise tools
+      - name: Restore mise tools
         id: restore-mise-cache
         uses: actions/cache/restore@v6.1.0
         with:
@@ -1000,26 +999,22 @@ jobs:
           key: mise-tools-${{ runner.os }}-${{ runner.arch }}-${{ env.MISE_CACHE_MONTH }}-${{ hashFiles('mise.toml') }}
 
       # mise-action does not retry a failed tool download, so install in a separate step.
-      - &set-up-mise
-        name: Set up mise
+      - name: Set up mise
         uses: jdx/mise-action@v5.2.4
         with:
           cache: false
           install: false
           env: false
 
-      - &kit-retry
-        uses: kenn-io/kit/.github/actions/kit-retry@v0.69.1
+      - uses: kenn-io/kit/.github/actions/kit-retry@v0.69.1
 
-      - &install-mise-tools
-        name: Install mise tools
+      - name: Install mise tools
         env:
           MISE_GITHUB_TOKEN: ${{ github.token }}
         run: kit-retry 3 5 mise install
 
       # Save now so a later lint failure keeps the downloaded tools.
-      - &save-mise-tools
-        name: Save mise tools
+      - name: Save mise tools
         if: steps.restore-mise-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v6.1.0
         with:
@@ -1044,8 +1039,7 @@ jobs:
           restore-keys: golangci-lint-${{ runner.os }}-${{ hashFiles('.custom-gcl.yml', 'go.mod') }}-
 
       # Each save starts from the previous one, so record what this run uses and save only that.
-      - &track-lint-cache
-        name: Track lint cache use
+      - name: Track lint cache use
         if: &save-lint-cache github.event_name == 'push' && steps.restore-lint-cache.outputs.cache-hit != 'true'
         run: |
           lint_cache=.cache/golangci-lint
@@ -1068,30 +1062,31 @@ jobs:
       - name: Fetch Go checkers
         run: GOFLAGS="${GOFLAGS:+$GOFLAGS }-n" kit-retry 3 5 make lint-workflow-retries
 
-      - &build-custom-gcl
-        name: Build custom Go linter
+      - name: Build custom Go linter
+        id: custom-gcl
         run: |
           # The key matches .custom-gcl.yml and go.mod; checkout only made them look newer.
-          touch -c "$PWD/.cache/golangci-lint/custom-gcl"
-          kit-retry 3 5 make "$PWD/.cache/golangci-lint/custom-gcl"
+          # The binary's name holds the fastgcl version, so an outdated one is not reused.
+          mkdir -p .cache/golangci-lint
+          find .cache/golangci-lint -maxdepth 1 -name 'custom-gcl-*' -exec touch {} +
+          kit-retry 3 5 make custom-gcl
 
+      # Both systems at once do not fit in the 8 GB of a queue runner. The vet step
+      # below still type-checks the Windows build there.
       - name: Run golangci-lint
-        run: make lint
+        run: make lint LINT_GOOS=${{ github.event_name == 'merge_group' && 'linux' || 'linux,windows' }}
 
-      # The vet step below still type-checks the Windows build in the merge queue.
-      - name: Run golangci-lint for Windows
-        if: github.event_name != 'merge_group'
-        env:
-          GOOS: windows
-        run: make lint
+      # Report its findings beside those of the other linters.
+      - name: Run nilaway
+        if: ${{ !cancelled() && steps.custom-gcl.outcome == 'success' }}
+        run: make nilaway
 
       - name: Vet for Windows
         env:
           GOOS: windows
         run: make vet
 
-      - &trim-lint-cache
-        name: Trim unused lint cache entries
+      - name: Trim unused lint cache entries
         if: *save-lint-cache
         run: |
           lint_cache=.cache/golangci-lint
@@ -1104,8 +1099,7 @@ jobs:
           echo 'Lint cache sizes after trimming:'
           du -sh "$lint_cache" "$GOCACHE" "$GOMODCACHE"
 
-      - &save-lint-caches
-        name: Save lint caches
+      - name: Save lint caches
         if: *save-lint-cache
         uses: actions/cache/save@v6.1.0
         with:
@@ -1114,64 +1108,6 @@ jobs:
             ${{ env.GOCACHE }}
             ${{ env.GOMODCACHE }}
           key: ${{ steps.restore-lint-cache.outputs.cache-primary-key }}
-
-  nilaway:
-    needs: changes
-    if: *go-changes
-    name: nilaway
-    runs-on: *linux-runner
-    # Matches golangci-lint: a run without a cache entry also builds custom-gcl.
-    timeout-minutes: 20
-
-    steps:
-      - name: Check out repository
-        uses: actions/checkout@v7.0.1
-        with:
-          persist-credentials: false
-
-      - *mise-cache-month
-
-      - *restore-mise-tools
-
-      - *set-up-mise
-
-      - *kit-retry
-
-      - *install-mise-tools
-
-      - *save-mise-tools
-
-      - name: Locate Go caches
-        run: |
-          echo "GOCACHE=$(go env GOCACHE)" >> "$GITHUB_ENV"
-          echo "GOMODCACHE=$(go env GOMODCACHE)" >> "$GITHUB_ENV"
-
-      # golangci-lint caches each package's NilAway facts and results, so
-      # unchanged packages are not analyzed again. A first run on new pins
-      # starts from the lint job's cache, which already holds custom-gcl.
-      - name: Restore nilaway caches
-        id: restore-lint-cache
-        uses: actions/cache/restore@v6.1.0
-        with:
-          path: |
-            .cache/golangci-lint
-            ${{ env.GOCACHE }}
-            ${{ env.GOMODCACHE }}
-          key: nilaway-${{ runner.os }}-${{ hashFiles('.custom-gcl.yml', 'go.mod') }}-${{ github.sha }}
-          restore-keys: |
-            nilaway-${{ runner.os }}-${{ hashFiles('.custom-gcl.yml', 'go.mod') }}-
-            golangci-lint-${{ runner.os }}-${{ hashFiles('.custom-gcl.yml', 'go.mod') }}-
-
-      - *track-lint-cache
-
-      - *build-custom-gcl
-
-      - name: Run nilaway
-        run: make nilaway
-
-      - *trim-lint-cache
-
-      - *save-lint-caches
 
   # Every merge group and every push to main runs this job.
   federation-docker:
@@ -1191,7 +1127,9 @@ jobs:
         uses: actions/setup-go@v7.0.0
         with:
           go-version-file: go.mod
-          cache: true
+          # Go compiles inside Docker, so a cache saved here would be empty
+          # and block the one the browser jobs save under the same key.
+          cache: false
 
       - name: Configure Docker Hub mirror
         uses: ./.github/actions/configure-docker-mirror

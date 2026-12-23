@@ -197,6 +197,9 @@ func (m Model) reloadDatesForm(current Issue) Model {
 
 // withCurrentIssue refreshes conflict-owned fields while keeping list projections.
 func (lm listModel) withCurrentIssue(current Issue) listModel {
+	if lm.rows != nil {
+		lm.rows.rows = nil
+	}
 	for _, issues := range [][]Issue{lm.issues, lm.ranked.hits} {
 		for i := range issues {
 			if issues[i].UID == current.UID {

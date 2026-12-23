@@ -9,7 +9,7 @@ import (
 	"go.kenn.io/kata/internal/db/sqlitestore"
 )
 
-func TestLinkHistoryIndexUpgradesVersion68InPlace(t *testing.T) {
+func TestLinkHistoryIndexUpgradesVersion69InPlace(t *testing.T) {
 	ctx := t.Context()
 	path := filepath.Join(t.TempDir(), "kata.db")
 	store, err := sqlitestore.Open(ctx, path)
@@ -21,7 +21,7 @@ func TestLinkHistoryIndexUpgradesVersion68InPlace(t *testing.T) {
 		return sql
 	}
 	fresh := definition()
-	stampSchemaVersion(ctx, t, store, 68)
+	stampSchemaVersion(ctx, t, store, 69)
 	require.NoError(t, store.Close())
 
 	require.NoError(t, sqlitestore.UpgradeInPlace(ctx, path))

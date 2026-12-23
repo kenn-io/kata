@@ -1,7 +1,7 @@
 ---
 title: Workspaces and projects
 description: Understand how workspaces resolve Kata projects and configure local or remote daemon targets.
-last_edited: 2026-11-20
+last_edited: 2026-12-23
 ---
 
 # Workspaces and projects
@@ -24,6 +24,7 @@ such as `work-co-api` instead of `api`.
 A repository without a remote takes its folder name, or a longer name with parent folders, such as `personal-api`, when another repository holds it.
 A repository without a remote is identified by its absolute path, so identical paths from different machines on one daemon share a project.
 This requires daemon API 0.133.0 or newer; an older daemon prompts you to upgrade.
+A repository whose origin is a local folder, as after `git clone /path`, is treated the same way; run `kata init --project <name>` in it to use an existing project.
 
 To choose the name yourself, pass `--project`:
 
@@ -38,6 +39,10 @@ in the old project.
 Kata matches remote URLs by their text, so a clone of the same repository under
 another URL, such as Azure DevOps SSH instead of HTTPS, can get its own project;
 commit `.kata.toml` or pass `--project` to keep one.
+
+The remote path can contain `~` and letters from any script, such as
+`git@git.sr.ht:~someone/tool`. A shared daemon must run a Kata version that
+accepts them too; an older one reports `identity contains disallowed characters`.
 
 `kata init` writes `.kata.toml` and makes sure `.kata.local.toml` is ignored.
 You can use `.kata.local.toml` for per-machine settings such as a remote daemon

@@ -131,7 +131,10 @@ var importOwnerSnapshotMigrationSQL string
 //go:embed migrations/000068_search_punctuation.up.sql
 var searchPunctuationMigrationSQL string
 
-//go:embed migrations/000069_link_documents.up.sql
+//go:embed migrations/000069_close_message_search.up.sql
+var closeMessageSearchMigrationSQL string
+
+//go:embed migrations/000070_link_documents.up.sql
 var linkDocumentsMigrationSQL string
 
 // Migration is one immutable Postgres schema transition. Assets form an exact
@@ -213,7 +216,8 @@ var migrationAssets = []Migration{
 	{FromVersion: 65, ToVersion: 66, Name: "000066_import_source_snapshot.up.sql", SQL: importSourceSnapshotMigrationSQL},
 	{FromVersion: 66, ToVersion: 67, Name: "000067_import_owner_snapshot.up.sql", SQL: importOwnerSnapshotMigrationSQL},
 	{FromVersion: 67, ToVersion: 68, Name: "000068_search_punctuation.up.sql", SQL: searchPunctuationMigrationSQL},
-	{FromVersion: 68, ToVersion: 69, Name: "000069_link_documents.up.sql", SQL: linkDocumentsMigrationSQL},
+	{FromVersion: 68, ToVersion: 69, Name: "000069_close_message_search.up.sql", SQL: closeMessageSearchMigrationSQL},
+	{FromVersion: 69, ToVersion: 70, Name: "000070_link_documents.up.sql", SQL: linkDocumentsMigrationSQL},
 }
 
 // Migrations returns forward migrations from previously released Postgres

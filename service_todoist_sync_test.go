@@ -114,6 +114,6 @@ func TestServiceTodoistConfigAndExplicitCredentials(t *testing.T) {
 	w := httptest.NewRecorder()
 	s.Handler().ServeHTTP(w, todoistRuntimePost(t.Context(), p.ID, "enable", strings.NewReader(`{"config":{"project_id":"project123"}}`)))
 	require.Equal(t, 400, w.Code, w.Body.String())
-	require.Contains(t, w.Body.String(), "credentials")
+	require.Contains(t, w.Body.String(), "token is missing")
 	require.NotContains(t, w.Body.String(), "unrelated-example-secret")
 }

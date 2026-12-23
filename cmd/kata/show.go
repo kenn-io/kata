@@ -181,6 +181,7 @@ func runShow(cmd *cobra.Command, issueRef, agentOperation string, opts showRunOp
 	}
 	// Best effort: a token that may not list recurrences still gets the issue.
 	recurrence, _ := recurrenceclient.Active(ctx, apiClient.Client, issue.ProjectID, issue.RecurrenceID)
+	setRestoreCommand(cmd, daemonAPI{ctx: ctx, baseURL: baseURL, client: client}, apiClient, recurrence, issue, pid, ref.ProjectName)
 	var packet *brief.Context
 	var displayRef string
 	// displayProject is "" when the issue's current project could not be shown
@@ -601,6 +602,7 @@ type showResponseForCLI struct {
 		AssignmentExpiresOn *time.Time                `json:"assignment_expires_on"`
 		Priority            *int64                    `json:"priority"`
 		Revision            int64                     `json:"revision"`
+		ContentRevision     *int64                    `json:"content_revision"`
 		Metadata            map[string]jsontext.Value `json:"metadata"`
 	} `json:"issue"`
 	Comments          []cliShowComment `json:"comments"`
@@ -838,6 +840,11 @@ func printShowAgent(out io.Writer, b showResponseForCLI, subjectProject, operati
 	}
 	if err := writeAgentField(w, "Revision", fmt.Sprint(b.Issue.Revision)); err != nil {
 		return err
+	}
+	if revision := b.Issue.ContentRevision; revision != nil {
+		if err := writeAgentField(w, "Content-Revision", fmt.Sprint(*revision)); err != nil {
+			return err
+		}
 	}
 	if b.Verification != nil {
 		if _, err := fmt.Fprintln(w, "Verification: "+verificationSummary(*b.Verification)); err != nil {

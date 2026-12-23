@@ -1,1 +1,0 @@
--- Schema 69 adds a SQLite link history index only.
