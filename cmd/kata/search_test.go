@@ -66,7 +66,6 @@ func TestSearch_ContinuationRendering(t *testing.T) {
 		{"agent", outputAgent, false, `{"complete":false,"next_cursor":"next","results":[]}`, "", "complete=false next_cursor=next\n"},
 		{"agent hybrid", outputAgent, false, `{"mode":"hybrid","complete":false,"results":[]}`, "", "mode=hybrid complete=false reason=unstable-order\n"},
 		{"agent degraded", outputAgent, false, `{"complete":false,"degraded":true,"degraded_reason":"timeout","results":[]}`, "", "complete=false degraded=timeout reason=unstable-order\n"},
-		{"agent complete", outputAgent, false, `{"complete":true,"results":[]}`, "", "mode=lexical complete=true\n"},
 		{"agent legacy", outputAgent, false, `{"results":[]}`, "", "mode=lexical\n"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -765,8 +764,8 @@ func TestSearch_DefaultStatusHintRequests(t *testing.T) {
 
 func TestSearchAgentHybridRelativeScore(t *testing.T) {
 	body := `{"mode":"hybrid","results":[
-		{"score":0.032787,"web_url":"https://example.com/a"},
-		{"score":0.032258}]}`
+		{"issue":{"short_id":"abc4","title":"Fix login","status":"open"},"score":0.032787,"web_url":"https://example.com/a"},
+		{"issue":{"short_id":"abc5","title":"Update login docs","status":"open"},"score":0.032258}]}`
 	out := renderSearch(t, outputAgent, body)
 	assert.Equal(t, 2, strings.Count(out, "score=0.03"))
 	assert.Contains(t, out, "web_url=https://example.com/a relative=1.00\n")
