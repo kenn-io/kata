@@ -21,6 +21,7 @@ import (
 	"strconv"
 	"strings"
 	"sync/atomic"
+	"syscall"
 	"time"
 	"uuid"
 
@@ -527,7 +528,11 @@ func defaultLaunchDetachedDaemon(
 		Env:             os.Environ(),
 		RefuseEphemeral: true,
 	}
+	logStart := int64(-1)
 	if logw := client.DaemonLogWriter(dataDir); logw != nil {
+		if info, err := logw.Stat(); err == nil {
+			logStart = info.Size()
+		}
 		opts.Stdout = logw
 		opts.Stderr = logw
 		defer func() { _ = logw.Close() }()
@@ -565,10 +570,7 @@ func defaultLaunchDetachedDaemon(
 		return ok, nil
 	})
 	if err != nil {
-		if tail := daemonStartLogTail(dataDir); tail != "" {
-			err = fmt.Errorf("%w\n%s", err, tail)
-		}
-		return daemonStartOutput{}, cli.DaemonTargetError(err)
+		return daemonStartOutput{}, cli.DaemonTargetError(client.WithDaemonLog(err, dataDir, logStart))
 	}
 	action := "started"
 	if adoptedConcurrentDaemon {
@@ -673,18 +675,6 @@ func liveDaemonRecord(dataDir string, pid int) (kitdaemon.RuntimeRecord, bool) {
 		}
 	}
 	return kitdaemon.RuntimeRecord{}, false
-}
-
-func daemonStartLogTail(dataDir string) string {
-	body, err := os.ReadFile(filepath.Join(dataDir, "daemon.log")) //nolint:gosec // G304: dataDir is the daemon namespace, filename is fixed.
-	if err != nil {
-		return ""
-	}
-	const maxTail = 4096
-	if len(body) > maxTail {
-		body = body[len(body)-maxTail:]
-	}
-	return strings.TrimSpace(string(body))
 }
 
 func daemonStatusCmd() *cobra.Command {
@@ -1513,6 +1503,11 @@ func runDaemonProcess(
 		}
 		if listener == nil {
 			listener, err = listenPrimaryDaemon(ctx, endpoint, kitdaemon.WithRuntimeStore(runtimeStore))
+		}
+		// The address structure holds the path and its terminating zero.
+		if limit := len(syscall.RawSockaddrUnix{}.Path) - 1; endpoint.IsUnix() && len(endpoint.Address) > limit && errors.Is(err, syscall.EINVAL) {
+			return fmt.Errorf("daemon socket path is too long for this operating system (%d bytes, limit %d): %s; set XDG_RUNTIME_DIR to a short directory",
+				len(endpoint.Address), limit, endpoint.Address)
 		}
 		if err != nil {
 			return err
