@@ -124,7 +124,10 @@ func linearSyncEnableParams(ctx context.Context, cfg ServerConfig, in *api.Enabl
 	defer cancel()
 	session, err := linearSyncFetcher(cfg).ForRun(ctx, resolved)
 	if err != nil {
-		return empty, linearSyncEnableRemoteError(err, "Linear API key or token is missing or malformed; set KATA_LINEAR_TOKEN (or the variable named by [linear_sync].token_env), then stop and start the daemon from an environment that has it (`kata daemon restart` keeps the old one)")
+		if errors.Is(err, linearsync.ErrTokenUnset) {
+			return empty, linearSyncEnableRemoteError(err, "Linear API key or token is missing; set KATA_LINEAR_TOKEN (or the variable named by [linear_sync].token_env), then stop and start the daemon from an environment that has it (`kata daemon restart` keeps the old one)")
+		}
+		return empty, linearSyncEnableRemoteError(err, "Linear API key or token is malformed; set it to a single-line value, then stop and start the daemon from an environment that has it (`kata daemon restart` keeps the old one)")
 	}
 	if resolved.StatusSync == "two-way" {
 		if _, ok := session.(linearsync.StatusSession); !ok {
