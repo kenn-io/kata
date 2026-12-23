@@ -3,6 +3,7 @@ package clitest
 import (
 	"context"
 	"net/http"
+	"net/http/httptest"
 	"sync/atomic"
 	"testing"
 	"testing/synctest"
@@ -32,4 +33,13 @@ func TestMemoryServerCloseWaitsForHandlers(t *testing.T) {
 		s.Close()
 		assert.True(t, finished.Load())
 	})
+}
+
+// A request can reach its goroutine just before Close and start only after it.
+func TestMemoryServerRunsNoHandlerAfterClose(t *testing.T) {
+	var ran atomic.Bool
+	s := NewMemoryServer(t, http.HandlerFunc(func(http.ResponseWriter, *http.Request) { ran.Store(true) }))
+	s.Close()
+	s.server.Handler.ServeHTTP(httptest.NewRecorder(), httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil))
+	assert.False(t, ran.Load())
 }

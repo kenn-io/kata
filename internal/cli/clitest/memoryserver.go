@@ -18,6 +18,8 @@ type MemoryServer struct {
 	server    *http.Server
 	listener  *pipeListener
 	served    chan struct{}
+	admit     sync.Mutex // guards closing and handlers.Add
+	closing   bool
 	handlers  sync.WaitGroup
 	closeOnce sync.Once
 }
@@ -51,7 +53,15 @@ func NewMemoryServer(t testing.TB, handler http.Handler) *MemoryServer {
 	memoryServers.Unlock()
 	s := &MemoryServer{URL: "http://" + l.address.String(), listener: l, served: make(chan struct{})}
 	s.server = &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { //nolint:gosec // G112: only this test process can connect.
-		s.handlers.Add(1)
+		s.admit.Lock()
+		closing := s.closing
+		if !closing {
+			s.handlers.Add(1)
+		}
+		s.admit.Unlock()
+		if closing {
+			return
+		}
 		defer s.handlers.Done()
 		handler.ServeHTTP(w, r)
 	})}
@@ -67,6 +77,9 @@ func (s *MemoryServer) Client() *http.Client { return &http.Client{Transport: ht
 // safe to call twice.
 func (s *MemoryServer) Close() {
 	s.closeOnce.Do(func() {
+		s.admit.Lock()
+		s.closing = true
+		s.admit.Unlock()
 		_ = s.server.Close()
 		<-s.served
 		s.handlers.Wait()
