@@ -12,6 +12,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/kata/internal/daemon/daemontest"
 	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/testenv"
@@ -36,7 +37,7 @@ func (s *notificationDetachRateStore) IssueInScope(ctx context.Context, scope db
 // Rate diagnostics are buffered responses too: a target that leaves the
 // subtree after history selection must not disclose its notification context.
 func TestNotifyRateErrorRejectsLateDetach(t *testing.T) {
-	env, p, source, target, _ := scopedReplyFixture(t, false)
+	env, p, source, target, _ := daemontest.ScopedReplyFixture(t, false)
 	link, err := env.DB.ParentOf(t.Context(), target.IssueID)
 	require.NoError(t, err)
 	_, err = env.DB.PatchIssueMetadata(t.Context(), db.PatchIssueMetadataIn{IssueID: source.ID, Actor: "worker", Patch: map[string]jsontext.Value{"notify.cmVhZGVy": jsontext.Value(fmt.Sprintf(`{"from":"worker","message":"target context","re":%q,"broadcast":true}`, target.UID))}})

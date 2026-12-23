@@ -5,8 +5,6 @@ import (
 	"io"
 	"net"
 	"net/http"
-	"net/http/httptest"
-	"net/url"
 	"strconv"
 	"strings"
 	"testing"
@@ -15,82 +13,10 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/kata/internal/daemon/daemontest"
-	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/testenv"
 	"go.kenn.io/kata/internal/testfix"
 )
-
-func TestUIIssueReferenceHidesRestrictedProjectName(t *testing.T) {
-	env := testenv.New(t, testenv.WithAuthToken("bootstrap-token"), testenv.WithRequireTokenIdentity())
-	allowed, err := env.DB.CreateProject(t.Context(), "allowed")
-	require.NoError(t, err)
-	restricted, err := env.DB.CreateProject(t.Context(), "restricted")
-	require.NoError(t, err)
-	root := testfix.CreateIssue(t, env.DB, allowed.ID, "Root", nil)
-	hidden := testfix.CreateIssue(t, env.DB, restricted.ID, "Hidden", nil)
-	expires := time.Now().UTC().Add(time.Hour)
-	_, _, err = env.DB.CreateAPIToken(t.Context(), db.CreateAPITokenParams{
-		PlaintextToken: "worker-token", Actor: "worker-a", AdminActor: db.BootstrapActor,
-		Scope: &db.APITokenScope{Kind: db.APITokenScopeIssueSubtree, ProjectUID: allowed.UID, RootIssueUID: root.UID}, ExpiresAt: &expires,
-	})
-	require.NoError(t, err)
-	server := testenv.NewServer(httpd.Config{DB: env.DB, StartedAt: time.Now(), HostAccess: daemontest.HistoricalUIReferenceHostAccess{DeniedProjectID: restricted.ID}})
-	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		ctx := httpd.WithPrincipal(r.Context(), httpd.Principal{Kind: httpd.PrincipalHost, Subject: "host-user", Actor: "worker"})
-		server.Handler().ServeHTTP(w, r.WithContext(ctx))
-	}))
-	t.Cleanup(ts.Close)
-	hostEnv := *env
-	hostEnv.URL, hostEnv.HTTP = ts.URL, ts.Client()
-	for name, tc := range map[string]struct {
-		env     *testenv.Env
-		headers map[string]string
-	}{
-		"host":          {env: &hostEnv},
-		"project scope": {env: env, headers: map[string]string{"Authorization": "Bearer bootstrap-token", "X-Kata-Project-Scope": `["` + allowed.UID + `"]`}},
-		"issue scope":   {env: env, headers: map[string]string{"Authorization": "Bearer worker-token"}},
-	} {
-		t.Run(name, func(t *testing.T) {
-			var bodies []string
-			for _, project := range []string{"restricted", "missing"} {
-				ref := "abc4"
-				if project == "restricted" {
-					ref = hidden.ShortID
-				}
-				query := url.Values{"project": {project}, "ref": {ref}}
-				resp, body := daemontest.EnvDoRaw(t, tc.env, http.MethodGet, "/api/v1/ui/issue-reference?"+query.Encode(), nil, tc.headers)
-				require.Equal(t, http.StatusNotFound, resp.StatusCode, string(body))
-				bodies = append(bodies, string(body))
-			}
-			require.JSONEq(t, bodies[0], bodies[1])
-			query := url.Values{"project": {allowed.Name}, "ref": {root.ShortID}}
-			resp, body := daemontest.EnvDoRaw(t, tc.env, http.MethodGet, "/api/v1/ui/issue-reference?"+query.Encode(), nil, tc.headers)
-			require.Equal(t, http.StatusOK, resp.StatusCode, string(body))
-			require.Contains(t, string(body), root.UID)
-			query.Set("ref", hidden.UID)
-			resp, body = daemontest.EnvDoRaw(t, tc.env, http.MethodGet, "/api/v1/ui/issue-reference?"+query.Encode(), nil, tc.headers)
-			require.Equal(t, http.StatusNotFound, resp.StatusCode, string(body))
-		})
-	}
-	t.Run("issue outside subtree", func(t *testing.T) {
-		outside := testfix.CreateIssue(t, env.DB, allowed.ID, "Outside", nil)
-		headers := map[string]string{"Authorization": "Bearer worker-token"}
-		t.Run("project name", func(t *testing.T) {
-			resp, body := daemontest.EnvDoRaw(t, env, http.MethodGet, "/api/v1/ui/issue-reference?project="+url.QueryEscape(allowed.Name)+"&ref="+url.QueryEscape(outside.ShortID), nil, headers)
-			require.Equal(t, http.StatusNotFound, resp.StatusCode, string(body))
-			var result struct {
-				Error struct {
-					Code    string `json:"code"`
-					Message string `json:"message"`
-				} `json:"error"`
-			}
-			require.NoError(t, json.Unmarshal(body, &result))
-			require.Equal(t, "not_found", result.Error.Code)
-			require.Equal(t, "resource not found", result.Error.Message)
-		})
-	})
-}
 
 func TestIssueScopedIncompleteBodyDoesNotBlockAnotherMutation(t *testing.T) {
 	for _, scoped := range []bool{false, true} {
@@ -158,92 +84,6 @@ func TestIssueScopedIncompleteBodyDoesNotBlockAnotherMutation(t *testing.T) {
 			}
 		})
 	}
-}
-
-func TestIssueScopedTokenNarrowsListBeforeLimitAndHidesDirectLookups(t *testing.T) {
-	env := testenv.New(t, testenv.WithAuthToken("bootstrap-token"), testenv.WithRequireTokenIdentity())
-	project, err := env.DB.CreateProject(t.Context(), "example-project")
-	require.NoError(t, err)
-	root := testfix.CreateIssue(t, env.DB, project.ID, "Root", nil)
-	child := testfix.CreateIssue(t, env.DB, project.ID, "Child", &root)
-	outside := testfix.CreateIssue(t, env.DB, project.ID, "Outside", nil)
-	_, _, err = env.DB.AddLabelAndEvent(t.Context(), child.ID, db.LabelEventParams{
-		EventType: "issue.labeled", Label: "inside", Actor: "coordinator",
-	})
-	require.NoError(t, err)
-	_, _, err = env.DB.AddLabelAndEvent(t.Context(), outside.ID, db.LabelEventParams{
-		EventType: "issue.labeled", Label: "outside", Actor: "coordinator",
-	})
-	require.NoError(t, err)
-	expiresAt := time.Now().UTC().Add(time.Hour)
-	_, _, err = env.DB.CreateAPIToken(t.Context(), db.CreateAPITokenParams{
-		PlaintextToken: "worker-token", Actor: "worker-a", AdminActor: db.BootstrapActor,
-		Scope: &db.APITokenScope{
-			Kind: db.APITokenScopeIssueSubtree, ProjectUID: project.UID, RootIssueUID: root.UID,
-		},
-		ExpiresAt: &expiresAt,
-	})
-	require.NoError(t, err)
-	headers := map[string]string{"Authorization": "Bearer worker-token"}
-	healthResp, healthBody := daemontest.EnvDoRaw(t, env, http.MethodGet, "/api/v1/health", nil, headers)
-	require.Equalf(t, http.StatusOK, healthResp.StatusCode, "body: %s", healthBody)
-	var health map[string]json.RawMessage
-	require.NoError(t, json.Unmarshal(healthBody, &health))
-	require.NotContains(t, health, "db_path")
-
-	resp, body := daemontest.EnvDoRaw(t, env, http.MethodGet,
-		"/api/v1/projects/"+strconv.FormatInt(project.ID, 10)+"/issues?limit=1", nil, headers)
-	require.Equalf(t, http.StatusOK, resp.StatusCode, "body: %s", body)
-	var listed struct {
-		Issues []db.Issue `json:"issues"`
-	}
-	require.NoError(t, json.Unmarshal(body, &listed))
-	require.Len(t, listed.Issues, 1)
-	require.Equal(t, child.UID, listed.Issues[0].UID)
-
-	resp, body = daemontest.EnvDoRaw(t, env, http.MethodGet,
-		"/api/v1/projects/"+strconv.FormatInt(project.ID, 10)+"/search?q=Outside&mode=lexical&status=open", nil, headers)
-	require.Equalf(t, http.StatusOK, resp.StatusCode, "body: %s", body)
-	var searched struct {
-		Results []any `json:"results"`
-	}
-	require.NoError(t, json.Unmarshal(body, &searched))
-	require.Empty(t, searched.Results)
-
-	resp, body = daemontest.EnvDoRaw(t, env, http.MethodGet, "/api/v1/ready?limit=1", nil, headers)
-	require.Equalf(t, http.StatusOK, resp.StatusCode, "body: %s", body)
-	require.NoError(t, json.Unmarshal(body, &listed))
-	require.Len(t, listed.Issues, 1)
-	require.Equal(t, child.UID, listed.Issues[0].UID)
-
-	for _, tc := range []struct {
-		ref  string
-		want int
-	}{
-		{ref: root.ShortID, want: http.StatusOK},
-		{ref: child.ShortID, want: http.StatusOK},
-		{ref: outside.ShortID, want: http.StatusNotFound},
-	} {
-		resp, _ := daemontest.EnvDoRaw(t, env, http.MethodGet,
-			"/api/v1/projects/"+strconv.FormatInt(project.ID, 10)+"/issues/"+tc.ref, nil, headers)
-		require.Equal(t, tc.want, resp.StatusCode)
-	}
-	resp, _ = daemontest.EnvDoRaw(t, env, http.MethodGet,
-		"/api/v1/projects/"+strconv.FormatInt(project.ID, 10)+"/issues/"+outside.ShortID+"/lease",
-		nil, headers)
-	require.Equal(t, http.StatusNotFound, resp.StatusCode)
-	resp, body = daemontest.EnvDoRaw(t, env, http.MethodGet,
-		"/api/v1/projects/"+strconv.FormatInt(project.ID, 10)+"/labels", nil, headers)
-	require.Equalf(t, http.StatusOK, resp.StatusCode, "body: %s", body)
-	require.Contains(t, string(body), `"inside"`)
-	require.NotContains(t, string(body), `"outside"`)
-	resp, body = daemontest.EnvDoRaw(t, env, http.MethodPost,
-		"/api/v1/projects/"+strconv.FormatInt(project.ID, 10)+"/issues/"+child.ShortID+"/actions/close",
-		map[string]any{
-			"reason": "duplicate", "message": "Same delegated work is tracked elsewhere.",
-			"evidence": []map[string]any{{"type": "duplicate-of", "issue_ref": outside.ShortID}},
-		}, headers)
-	daemontest.AssertAPIError(t, resp.StatusCode, body, http.StatusBadRequest, "validation")
 }
 
 func TestIssueScopedTokenReadsMetadataOnlyInsideSubtree(t *testing.T) {
@@ -586,7 +426,7 @@ func TestIssueScopedTokenReceivesOnlyItsMinimalProjectIdentity(t *testing.T) {
 	}
 	require.NoError(t, json.Unmarshal(body, &listed))
 	require.Len(t, listed.Projects, 1)
-	assertMinimalScopedProject(t, listed.Projects[0], project)
+	daemontest.AssertMinimalScopedProject(t, listed.Projects[0], project)
 
 	resp, body = daemontest.EnvDoRaw(t, env, http.MethodGet,
 		"/api/v1/projects/"+strconv.FormatInt(project.ID, 10), nil, headers)
@@ -594,7 +434,7 @@ func TestIssueScopedTokenReceivesOnlyItsMinimalProjectIdentity(t *testing.T) {
 	var shown map[string]any
 	require.NoError(t, json.Unmarshal(body, &shown))
 	require.Empty(t, shown["aliases"])
-	assertMinimalScopedProject(t, shown["project"].(map[string]any), project)
+	daemontest.AssertMinimalScopedProject(t, shown["project"].(map[string]any), project)
 
 	resp, _ = daemontest.EnvDoRaw(t, env, http.MethodGet,
 		"/api/v1/projects/"+strconv.FormatInt(other.ID, 10), nil, headers)
@@ -640,76 +480,6 @@ func TestIssueScopedTokenCreatesOnlyExplicitChildrenOfAccessibleIssues(t *testin
 	require.NoError(t, json.Unmarshal(body, &created))
 	require.Equal(t, "worker-a", created.Issue.Author)
 	require.NoError(t, authorizeCreatedScopedChild(t, env, created.Issue, root))
-}
-
-func TestIssueScopedTokenNarrowsBrowserSnapshotAndReferences(t *testing.T) {
-	env := testenv.New(t, testenv.WithAuthToken("bootstrap-token"), testenv.WithRequireTokenIdentity())
-	project, err := env.DB.CreateProject(t.Context(), "example-project")
-	require.NoError(t, err)
-	root := testfix.CreateIssue(t, env.DB, project.ID, "Root", nil)
-	child := testfix.CreateIssue(t, env.DB, project.ID, "Child", &root)
-	outside := testfix.CreateIssue(t, env.DB, project.ID, "Outside", nil)
-	expiresAt := time.Now().UTC().Add(time.Hour)
-	_, _, err = env.DB.CreateAPIToken(t.Context(), db.CreateAPITokenParams{
-		PlaintextToken: "worker-token", Actor: "worker-a", AdminActor: db.BootstrapActor,
-		Scope: &db.APITokenScope{
-			Kind: db.APITokenScopeIssueSubtree, ProjectUID: project.UID, RootIssueUID: root.UID,
-		},
-		ExpiresAt: &expiresAt,
-	})
-	require.NoError(t, err)
-	headers := map[string]string{"Authorization": "Bearer worker-token"}
-	// Warm the shared snapshot caches under broad authority first. A scoped
-	// request on the same server must still execute against its own candidate set.
-	wideResp, wideBody := daemontest.EnvDoRaw(t, env, http.MethodGet,
-		"/api/v1/ui/snapshot?view=all-open&limit=1&include_graph=true&selected_issue_uid="+child.UID, nil,
-		map[string]string{"Authorization": "Bearer bootstrap-token"})
-	require.Equalf(t, http.StatusOK, wideResp.StatusCode, "body: %s", wideBody)
-
-	resp, body := daemontest.EnvDoRaw(t, env, http.MethodGet,
-		"/api/v1/ui/snapshot?view=all-open&limit=1&include_graph=true&selected_issue_uid="+child.UID, nil, headers)
-	require.Equalf(t, http.StatusOK, resp.StatusCode, "body: %s", body)
-	var snapshot struct {
-		Catalog []struct {
-			Project map[string]any `json:"project"`
-		} `json:"catalog"`
-		Collection []db.UIIssue `json:"collection"`
-		Graph      struct {
-			Issues []db.UIIssue `json:"issues"`
-		} `json:"graph"`
-	}
-	require.NoError(t, json.Unmarshal(body, &snapshot))
-	require.Len(t, snapshot.Catalog, 1)
-	assertMinimalScopedProject(t, snapshot.Catalog[0].Project, project)
-	require.Len(t, snapshot.Collection, 1)
-	require.Equal(t, child.UID, snapshot.Collection[0].UID)
-	require.ElementsMatch(t, []string{root.UID, child.UID}, uiIssueUIDs(snapshot.Graph.Issues))
-
-	resp, body = daemontest.EnvDoRaw(t, env, http.MethodGet,
-		"/api/v1/ui/snapshot?view=all-open&selected_issue_uid="+outside.UID, nil, headers)
-	daemontest.AssertAPIError(t, resp.StatusCode, body, http.StatusNotFound, "issue_not_found")
-
-	resp, body = daemontest.EnvDoRaw(t, env, http.MethodGet,
-		"/api/v1/ui/references?q=Outside", nil, headers)
-	require.Equalf(t, http.StatusOK, resp.StatusCode, "body: %s", body)
-	var references struct {
-		Projects []map[string]any      `json:"projects"`
-		Issues   []db.UIIssueReference `json:"issues"`
-	}
-	require.NoError(t, json.Unmarshal(body, &references))
-	require.Empty(t, references.Issues)
-
-	resp, body = daemontest.EnvDoRaw(t, env, http.MethodGet,
-		"/api/v1/ui/references", nil, headers)
-	require.Equalf(t, http.StatusOK, resp.StatusCode, "body: %s", body)
-	require.NoError(t, json.Unmarshal(body, &references))
-	require.Len(t, references.Projects, 1)
-	assertMinimalScopedProject(t, references.Projects[0], project)
-
-	resp, body = daemontest.EnvDoRaw(t, env, http.MethodGet,
-		"/api/v1/ui/issue-reference?project_id="+strconv.FormatInt(project.ID, 10)+"&ref="+outside.ShortID,
-		nil, headers)
-	daemontest.AssertAPIError(t, resp.StatusCode, body, http.StatusNotFound, "issue_not_found")
 }
 
 func TestIssueScopedTokenProjectsEventsWithoutOutsideIdentities(t *testing.T) {
@@ -1082,14 +852,6 @@ func TestIssueScopedSSELiveResetsWhenHiddenBlockerChangesReadiness(t *testing.T)
 	require.NotContains(t, reset.Data, outside.UID)
 }
 
-func uiIssueUIDs(issues []db.UIIssue) []string {
-	uids := make([]string, 0, len(issues))
-	for _, issue := range issues {
-		uids = append(uids, issue.UID)
-	}
-	return uids
-}
-
 func authorizeCreatedScopedChild(t *testing.T, env *testenv.Env, child, parent db.Issue) error {
 	t.Helper()
 	link, err := env.DB.ParentOf(t.Context(), child.ID)
@@ -1098,18 +860,4 @@ func authorizeCreatedScopedChild(t *testing.T, env *testenv.Env, child, parent d
 	}
 	require.Equal(t, parent.ID, link.ToIssueID)
 	return nil
-}
-
-func assertMinimalScopedProject(t *testing.T, raw map[string]any, project db.Project) {
-	t.Helper()
-	require.EqualValues(t, project.ID, raw["id"])
-	require.Equal(t, project.UID, raw["uid"])
-	require.Equal(t, project.Name, raw["name"])
-	require.EqualValues(t, project.Revision, raw["revision"])
-	require.Equal(t, true, raw["active"])
-	require.Equal(t, map[string]any{}, raw["metadata"])
-	require.Equal(t, "0001-01-01T00:00:00Z", raw["created_at"])
-	for _, forbidden := range []string{"deleted_at", "stats"} {
-		require.NotContains(t, raw, forbidden)
-	}
 }

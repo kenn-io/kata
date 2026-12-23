@@ -6,10 +6,12 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"sync/atomic"
 	"testing"
 
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/kata/internal/agentsview"
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/daemon/daemontest"
 	"go.kenn.io/kata/internal/daemon/httpd"
@@ -192,4 +194,38 @@ func TestDoctorEndpointDoesNotInventCustomSinkHealth(t *testing.T) {
 	}
 	require.NoError(t, json.Unmarshal(body, &result))
 	require.False(t, result.Hooks.Available)
+}
+
+func TestDoctorAgentsViewSource(t *testing.T) {
+	env := testenv.New(t)
+	var calls atomic.Int32
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/v1/version" {
+			_, _ = w.Write([]byte(`{"api_version":15}`))
+			return
+		}
+		calls.Add(1)
+		w.WriteHeader(http.StatusNotFound)
+		_, _ = w.Write([]byte(`{"error":{"code":"session_not_found","message":"not found"}}`))
+	}))
+	t.Cleanup(upstream.Close)
+	for _, tc := range []struct {
+		name, url, state string
+		calls            int32
+	}{
+		{"off", "", "off", 0},
+		{"on", upstream.URL, "ok", 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			service, err := agentsview.NewService(config.ResolvedAgentsView{URL: tc.url, BrowserURL: tc.url}, false)
+			require.NoError(t, err)
+			server := testenv.NewServer(httpd.Config{DB: env.DB, AgentsView: service})
+			t.Cleanup(func() { _ = server.Close() })
+			out := httptest.NewRecorder()
+			server.Handler().ServeHTTP(out, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/v1/doctor", nil))
+			require.Equal(t, http.StatusOK, out.Code, out.Body.String())
+			require.Contains(t, out.Body.String(), `"agentsview":{"state":"`+tc.state+`"}`)
+			require.Equal(t, tc.calls, calls.Load())
+		})
+	}
 }

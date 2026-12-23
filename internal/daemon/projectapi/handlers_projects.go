@@ -22,8 +22,10 @@ import (
 	"go.kenn.io/kata/internal/shellquote"
 )
 
-// Register adds the routes for projects, their members, and API tokens.
+// Register adds the routes for projects, their members, API tokens, and the
+// identity of this instance and its caller.
 func Register(humaAPI huma.API, _ *http.ServeMux, cfg httpd.Config) {
+	registerInstanceHandlers(humaAPI, cfg)
 	registerTokenHandlers(humaAPI, cfg)
 	registerProjectAccessHandlers(humaAPI, cfg)
 	registerProjectsHandlers(humaAPI, cfg)

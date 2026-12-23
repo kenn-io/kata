@@ -1,10 +1,9 @@
-package issueapi_test
+package webapi_test
 
 import (
-	"context"
 	"encoding/json"
 	"net/http"
-	"sync/atomic"
+	"strconv"
 	"testing"
 	"time"
 
@@ -17,43 +16,74 @@ import (
 	"go.kenn.io/kata/internal/testfix"
 )
 
-// projectionCountingUIStore instruments the browser read store so a test can
-// prove which snapshot requests perform projection reads.
-type projectionCountingUIStore struct {
-	db.Storage
-	db.UIStore
-	snapshotReads atomic.Int64
-	subtreeReads  atomic.Int64
-	issueReads    atomic.Int64
-	projectReads  atomic.Int64
-	scopeReads    atomic.Int64
-}
+func TestIssueScopedTokenNarrowsBrowserSnapshotAndReferences(t *testing.T) {
+	env := testenv.New(t, testenv.WithAuthToken("bootstrap-token"), testenv.WithRequireTokenIdentity())
+	project, err := env.DB.CreateProject(t.Context(), "example-project")
+	require.NoError(t, err)
+	root := testfix.CreateIssue(t, env.DB, project.ID, "Root", nil)
+	child := testfix.CreateIssue(t, env.DB, project.ID, "Child", &root)
+	outside := testfix.CreateIssue(t, env.DB, project.ID, "Outside", nil)
+	expiresAt := time.Now().UTC().Add(time.Hour)
+	_, _, err = env.DB.CreateAPIToken(t.Context(), db.CreateAPITokenParams{
+		PlaintextToken: "worker-token", Actor: "worker-a", AdminActor: db.BootstrapActor,
+		Scope: &db.APITokenScope{
+			Kind: db.APITokenScopeIssueSubtree, ProjectUID: project.UID, RootIssueUID: root.UID,
+		},
+		ExpiresAt: &expiresAt,
+	})
+	require.NoError(t, err)
+	headers := map[string]string{"Authorization": "Bearer worker-token"}
+	// Warm the shared snapshot caches under broad authority first. A scoped
+	// request on the same server must still execute against its own candidate set.
+	wideResp, wideBody := daemontest.EnvDoRaw(t, env, http.MethodGet,
+		"/api/v1/ui/snapshot?view=all-open&limit=1&include_graph=true&selected_issue_uid="+child.UID, nil,
+		map[string]string{"Authorization": "Bearer bootstrap-token"})
+	require.Equalf(t, http.StatusOK, wideResp.StatusCode, "body: %s", wideBody)
 
-func (s *projectionCountingUIStore) ReadUISnapshot(
-	ctx context.Context, query db.UISnapshotQuery,
-) (db.UISnapshotData, error) {
-	s.snapshotReads.Add(1)
-	return s.UIStore.ReadUISnapshot(ctx, query)
-}
+	resp, body := daemontest.EnvDoRaw(t, env, http.MethodGet,
+		"/api/v1/ui/snapshot?view=all-open&limit=1&include_graph=true&selected_issue_uid="+child.UID, nil, headers)
+	require.Equalf(t, http.StatusOK, resp.StatusCode, "body: %s", body)
+	var snapshot struct {
+		Catalog []struct {
+			Project map[string]any `json:"project"`
+		} `json:"catalog"`
+		Collection []db.UIIssue `json:"collection"`
+		Graph      struct {
+			Issues []db.UIIssue `json:"issues"`
+		} `json:"graph"`
+	}
+	require.NoError(t, json.Unmarshal(body, &snapshot))
+	require.Len(t, snapshot.Catalog, 1)
+	daemontest.AssertMinimalScopedProject(t, snapshot.Catalog[0].Project, project)
+	require.Len(t, snapshot.Collection, 1)
+	require.Equal(t, child.UID, snapshot.Collection[0].UID)
+	require.ElementsMatch(t, []string{root.UID, child.UID}, daemontest.UIIssueUIDs(snapshot.Graph.Issues))
 
-func (s *projectionCountingUIStore) IssueScopedMembers(
-	ctx context.Context, scope db.APITokenScope,
-) ([]db.Issue, error) {
-	s.subtreeReads.Add(1)
-	return s.Storage.IssueScopedMembers(ctx, scope)
-}
+	resp, body = daemontest.EnvDoRaw(t, env, http.MethodGet,
+		"/api/v1/ui/snapshot?view=all-open&selected_issue_uid="+outside.UID, nil, headers)
+	daemontest.AssertAPIError(t, resp.StatusCode, body, http.StatusNotFound, "issue_not_found")
 
-func (s *projectionCountingUIStore) IssueByUID(ctx context.Context, uid string, include db.IncludeDeleted) (db.Issue, error) {
-	s.issueReads.Add(1)
-	return s.Storage.IssueByUID(ctx, uid, include)
-}
-func (s *projectionCountingUIStore) ProjectByID(ctx context.Context, id int64) (db.Project, error) {
-	s.projectReads.Add(1)
-	return s.Storage.ProjectByID(ctx, id)
-}
-func (s *projectionCountingUIStore) IssueInScope(ctx context.Context, scope db.APITokenScope, ids ...int64) (bool, error) {
-	s.scopeReads.Add(1)
-	return s.Storage.IssueInScope(ctx, scope, ids...)
+	resp, body = daemontest.EnvDoRaw(t, env, http.MethodGet,
+		"/api/v1/ui/references?q=Outside", nil, headers)
+	require.Equalf(t, http.StatusOK, resp.StatusCode, "body: %s", body)
+	var references struct {
+		Projects []map[string]any      `json:"projects"`
+		Issues   []db.UIIssueReference `json:"issues"`
+	}
+	require.NoError(t, json.Unmarshal(body, &references))
+	require.Empty(t, references.Issues)
+
+	resp, body = daemontest.EnvDoRaw(t, env, http.MethodGet,
+		"/api/v1/ui/references", nil, headers)
+	require.Equalf(t, http.StatusOK, resp.StatusCode, "body: %s", body)
+	require.NoError(t, json.Unmarshal(body, &references))
+	require.Len(t, references.Projects, 1)
+	daemontest.AssertMinimalScopedProject(t, references.Projects[0], project)
+
+	resp, body = daemontest.EnvDoRaw(t, env, http.MethodGet,
+		"/api/v1/ui/issue-reference?project_id="+strconv.FormatInt(project.ID, 10)+"&ref="+outside.ShortID,
+		nil, headers)
+	daemontest.AssertAPIError(t, resp.StatusCode, body, http.StatusNotFound, "issue_not_found")
 }
 
 // TestIssueScopedSnapshotETagReturns304WithoutProjectionReads pins the scoped

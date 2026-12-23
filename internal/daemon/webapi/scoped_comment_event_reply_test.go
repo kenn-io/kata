@@ -1,4 +1,4 @@
-package issueapi_test
+package webapi_test
 
 import (
 	"encoding/json"
@@ -173,7 +173,7 @@ func TestIssueScopedPollAndSnapshotRedactCrossProjectReplyTarget(t *testing.T) {
 	require.NotContains(t, frame.Data, target.UID)
 	require.NotContains(t, frame.Data, `"reply_to_uid"`)
 	require.NotContains(t, frame.Data, `"reply_kind"`)
-	assertScopedCommentEventReplyRedacted(t, env, source, reply, target.UID, afterID)
+	daemontest.AssertScopedCommentEventReplyRedacted(t, env, source, reply, target.UID, afterID)
 }
 
 func TestIssueScopedPollAndSnapshotRecheckLateReplyTargetArrival(t *testing.T) {
@@ -197,7 +197,7 @@ func TestIssueScopedPollAndSnapshotRecheckLateReplyTargetArrival(t *testing.T) {
 	require.NoError(t, err)
 	require.Nil(t, event.RelatedIssueID)
 	require.Nil(t, event.RelatedIssueUID)
-	assertScopedCommentEventReplyRedacted(t, env, source, reply, targetUID, afterID)
+	daemontest.AssertScopedCommentEventReplyRedacted(t, env, source, reply, targetUID, afterID)
 
 	_, err = env.DB.ExecContext(t.Context(),
 		`INSERT INTO comments(uid, issue_id, author, body) VALUES (?, ?, ?, ?)`,
@@ -209,67 +209,5 @@ func TestIssueScopedPollAndSnapshotRecheckLateReplyTargetArrival(t *testing.T) {
 
 	// Re-read the same durable event after the target exists. Projection must
 	// recheck current ownership and keep the outside target hidden.
-	assertScopedCommentEventReplyRedacted(t, env, source, reply, targetUID, afterID)
-}
-
-func assertScopedCommentEventReplyRedacted(
-	t *testing.T,
-	env *testenv.Env,
-	source db.Issue,
-	reply db.Comment,
-	targetUID string,
-	afterID int64,
-) {
-	t.Helper()
-	paths := []struct {
-		name    string
-		path    string
-		history bool
-	}{
-		{name: "poll", path: "/api/v1/events?after_id=" + strconv.FormatInt(afterID, 10)},
-		{
-			name:    "snapshot history",
-			path:    "/api/v1/ui/snapshot?view=all-open&selected_issue_uid=" + source.UID + "&include_history=true",
-			history: true,
-		},
-	}
-	for _, test := range paths {
-		t.Run(test.name, func(t *testing.T) {
-			resp, body := daemontest.EnvDoRaw(t, env, http.MethodGet, test.path, nil,
-				map[string]string{"Authorization": "Bearer worker-token"})
-			require.Equalf(t, http.StatusOK, resp.StatusCode, "body: %s", body)
-			require.NotContains(t, string(body), targetUID,
-				"the reply target UID must not reach a scoped caller")
-			var payload json.RawMessage
-			if test.history {
-				var snapshot struct {
-					Selected struct {
-						History []db.Event `json:"history"`
-					} `json:"selected"`
-				}
-				require.NoError(t, json.Unmarshal(body, &snapshot))
-				for _, event := range snapshot.Selected.History {
-					if event.Type == "issue.commented" && strings.Contains(event.Payload, reply.UID) {
-						payload = json.RawMessage(event.Payload)
-						break
-					}
-				}
-			} else {
-				var polled struct {
-					Events []scopedEnvelope `json:"events"`
-				}
-				require.NoError(t, json.Unmarshal(body, &polled))
-				for _, event := range polled.Events {
-					if event.Type == "issue.commented" && strings.Contains(string(event.Payload), reply.UID) {
-						payload = event.Payload
-						break
-					}
-				}
-			}
-			require.NotEmpty(t, payload, "scoped event projection should retain the source comment")
-			require.Contains(t, string(payload), reply.UID)
-			require.NotContains(t, string(payload), `"reply_to_uid"`)
-			require.NotContains(t, string(payload), `"reply_kind"`)
-		})
-	}
+	daemontest.AssertScopedCommentEventReplyRedacted(t, env, source, reply, targetUID, afterID)
 }

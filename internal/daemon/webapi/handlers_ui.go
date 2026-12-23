@@ -27,7 +27,7 @@ import (
 
 // Register adds the routes that only the web UI uses.
 func Register(humaAPI huma.API, mux *http.ServeMux, cfg httpd.Config) {
-	registerInstanceHandlers(humaAPI, cfg)
+
 	registerUIHandlers(humaAPI, cfg)
 	registerUILaunchHandler(humaAPI, cfg)
 	if cfg.WebSessions != nil {

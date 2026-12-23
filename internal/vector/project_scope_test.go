@@ -17,8 +17,8 @@ import (
 	kitvec "go.kenn.io/kit/vector"
 
 	"go.kenn.io/kata/internal/config"
-	"go.kenn.io/kata/internal/daemon"
 	"go.kenn.io/kata/internal/daemon/httpd"
+	"go.kenn.io/kata/internal/daemon/issueapi"
 	"go.kenn.io/kata/internal/daemon/search"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/pgstore"
@@ -117,7 +117,7 @@ func TestProjectAccessVectorCandidatesBeforeLimit(t *testing.T) {
 			require.NoError(t, err)
 			_, _, err = store.CreateAPIToken(ctx, db.CreateAPITokenParams{PlaintextToken: "search-test-token", Actor: "member", AdminActor: "admin"})
 			require.NoError(t, err)
-			server := daemon.NewServer(httpd.Config{DB: store, Embedder: embedder, VectorIndex: idx, Auth: config.AuthConfig{Token: "bootstrap-test-token", RequireTokenIdentity: true}})
+			server := testenv.Routes(issueapi.Register)(httpd.Config{DB: store, Embedder: embedder, VectorIndex: idx, Auth: config.AuthConfig{Token: "bootstrap-test-token", RequireTokenIdentity: true}})
 			t.Cleanup(func() { require.NoError(t, server.Close()) })
 			httpServer := httptest.NewServer(server.Handler())
 			t.Cleanup(httpServer.Close)

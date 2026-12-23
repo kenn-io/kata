@@ -82,7 +82,7 @@ func (s *notificationDetachProjectionStore) IssueScopedMembers(ctx context.Conte
 	return rows, err
 }
 func TestNotifyBufferedProjectionRejectsLateDetach(t *testing.T) {
-	env, p, source, target, _ := scopedReplyFixture(t, false)
+	env, p, source, target, _ := daemontest.ScopedReplyFixture(t, false)
 	link, err := env.DB.ParentOf(t.Context(), target.IssueID)
 	require.NoError(t, err)
 	_, err = env.DB.PatchIssueMetadata(t.Context(), db.PatchIssueMetadataIn{IssueID: source.ID, Actor: "lead", Patch: map[string]jsontext.Value{"notify.cmVhZGVy": jsontext.Value(fmt.Sprintf(`{"from":"lead","message":"hidden target context","re":%q}`, target.UID))}})
@@ -103,7 +103,7 @@ func TestNotifyBufferedProjectionRejectsLateDetach(t *testing.T) {
 }
 
 func TestNotifyRateErrorRedactsHiddenPointer(t *testing.T) {
-	env, p, source, target, _ := scopedReplyFixture(t, true)
+	env, p, source, target, _ := daemontest.ScopedReplyFixture(t, true)
 	_, err := env.DB.PatchIssueMetadata(t.Context(), db.PatchIssueMetadataIn{IssueID: source.ID, Actor: "worker", Patch: map[string]jsontext.Value{"notify.cmVhZGVy": jsontext.Value(fmt.Sprintf(`{"from":"worker","message":"hidden target context","re":%q,"broadcast":true}`, target.UID))}})
 	require.NoError(t, err)
 	headers := map[string]string{"Authorization": "Bearer worker-token"}
@@ -155,7 +155,7 @@ func TestNotifySSERejectsLatePointerDetach(t *testing.T) {
 
 func checkNotifySSERejectsLatePointerDetach(t *testing.T, message string) {
 	t.Helper()
-	env, p, source, target, _ := scopedReplyFixture(t, false)
+	env, p, source, target, _ := daemontest.ScopedReplyFixture(t, false)
 	link, err := env.DB.ParentOf(t.Context(), target.IssueID)
 	require.NoError(t, err)
 	slot, err := json.Marshal(map[string]any{"from": "lead", "message": message, "re": target.UID})

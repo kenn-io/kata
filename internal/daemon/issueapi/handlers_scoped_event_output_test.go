@@ -77,17 +77,6 @@ func TestIssueScopedRestoredLinkResetsPollAndSSE(t *testing.T) {
 	}
 }
 
-// scopedEnvelope is the wire shape of one event envelope shared by poll
-// responses and SSE frames.
-type scopedEnvelope struct {
-	EventID           int64           `json:"event_id"`
-	OriginInstanceUID string          `json:"origin_instance_uid"`
-	Type              string          `json:"type"`
-	IssueUID          *string         `json:"issue_uid"`
-	ContentHash       string          `json:"content_hash"`
-	Payload           json.RawMessage `json:"payload"`
-}
-
 func TestIssueScopedEventsResetForHiddenInitialLinks(t *testing.T) {
 	for _, incoming := range []bool{false, true} {
 		t.Run(fmt.Sprintf("incoming=%t", incoming), func(t *testing.T) {
@@ -221,84 +210,6 @@ func TestIssueScopedCompoundLinksResetPollAndSSE(t *testing.T) {
 	}
 }
 
-func TestIssueScopedLifecycleEventsSurvivePollHistoryAndDigest(t *testing.T) {
-	env := testenv.New(t, testenv.WithAuthToken("bootstrap-token"), testenv.WithRequireTokenIdentity())
-	project, err := env.DB.CreateProject(t.Context(), "example-project")
-	require.NoError(t, err)
-	other, err := env.DB.CreateProject(t.Context(), "other-project")
-	require.NoError(t, err)
-	root := testfix.CreateIssue(t, env.DB, project.ID, "Root", nil)
-	child := testfix.CreateIssue(t, env.DB, other.ID, "Incoming child", &root)
-	daemontest.NewScopedTokens(t, env, project, root)
-	afterID, err := env.DB.MaxEventID(t.Context())
-	require.NoError(t, err)
-	_, err = env.DB.MoveIssueProject(t.Context(), db.MoveIssueProjectIn{
-		IssueID: child.ID, FromProjectID: other.ID, ToProjectID: project.ID,
-		IfMatchRev: child.Revision, Actor: "coordinator",
-	})
-	require.NoError(t, err)
-	_, _, _, err = env.DB.SoftDeleteIssue(t.Context(), child.ID, "coordinator", "")
-	require.NoError(t, err)
-	_, _, _, err = env.DB.RestoreIssue(t.Context(), child.ID, "coordinator")
-	require.NoError(t, err)
-	headers := map[string]string{"Authorization": "Bearer worker-token"}
-	for _, path := range []string{
-		"/api/v1/events?after_id=" + strconv.FormatInt(afterID, 10),
-		"/api/v1/ui/snapshot?view=all-open&selected_issue_uid=" + child.UID + "&include_history=true",
-	} {
-		resp, body := daemontest.EnvDoRaw(t, env, http.MethodGet, path, nil, headers)
-		require.Equal(t, http.StatusOK, resp.StatusCode, string(body))
-		var response struct {
-			ResetRequired bool             `json:"reset_required"`
-			Events        []scopedEnvelope `json:"events"`
-			Selected      struct {
-				History []db.Event `json:"history"`
-			} `json:"selected"`
-		}
-		require.NoError(t, json.Unmarshal(body, &response))
-		require.False(t, response.ResetRequired)
-		events := response.Events
-		for _, event := range response.Selected.History {
-			events = append(events, scopedEnvelope{
-				Type: event.Type, Payload: json.RawMessage(event.Payload),
-				OriginInstanceUID: event.OriginInstanceUID, ContentHash: event.ContentHash,
-			})
-		}
-		payloads := make(map[string]map[string]any)
-		for _, event := range events {
-			requireScopedEnvelopeRedacted(t, event)
-			var payload map[string]any
-			require.NoError(t, json.Unmarshal(event.Payload, &payload))
-			payloads[event.Type] = payload
-		}
-		for eventType, keys := range map[string][]string{
-			"issue.moved":        {"to_project_uid", "to_short_id", "updated_at"},
-			"issue.soft_deleted": {"deleted_at"},
-			"issue.restored":     {"restored_at", "updated_at"},
-		} {
-			require.Contains(t, payloads, eventType)
-			require.Len(t, payloads[eventType], len(keys))
-			for _, key := range keys {
-				require.NotEmpty(t, payloads[eventType][key])
-			}
-		}
-		require.NotContains(t, string(body), other.UID)
-	}
-	resp, body := daemontest.EnvDoRaw(t, env, http.MethodGet, daemontest.ScopedProjectPath(project.ID, "digest")+"?since="+time.Now().Add(-time.Hour).UTC().Format(time.RFC3339), nil, headers)
-	require.Equal(t, http.StatusOK, resp.StatusCode, string(body))
-	var digest api.DigestResponse
-	require.NoError(t, json.Unmarshal(body, &digest.Body))
-	require.Equal(t, 1, digest.Body.Totals.Deleted)
-	require.Equal(t, 1, digest.Body.Totals.Restored)
-}
-
-func requireScopedEnvelopeRedacted(t *testing.T, event scopedEnvelope) {
-	t.Helper()
-	require.Empty(t, event.ContentHash, "scoped events must not carry content_hash")
-	require.Empty(t, event.OriginInstanceUID,
-		"scoped events must not carry origin_instance_uid (infrastructure identity)")
-}
-
 // Claim 1 + 3: catch-up and live scoped event output must both carry the
 // typed safe projection — no content_hash, no origin_instance_uid, and a
 // payload restricted to the event type's allowlist.
@@ -330,9 +241,9 @@ func TestIssueScopedPollAndLiveSSEUseTypedProjection(t *testing.T) {
 	frame, ok := framer.Next(t, 2*time.Second)
 	require.True(t, ok, "live scoped stream should deliver the comment event")
 	require.Equal(t, "issue.commented", frame.Event)
-	var liveEnvelope scopedEnvelope
+	var liveEnvelope daemontest.ScopedEnvelope
 	require.NoError(t, json.Unmarshal([]byte(frame.Data), &liveEnvelope))
-	requireScopedEnvelopeRedacted(t, liveEnvelope)
+	daemontest.RequireScopedEnvelopeRedacted(t, liveEnvelope)
 	var livePayload map[string]any
 	require.NoError(t, json.Unmarshal(liveEnvelope.Payload, &livePayload))
 	for key := range livePayload {
@@ -346,12 +257,12 @@ func TestIssueScopedPollAndLiveSSEUseTypedProjection(t *testing.T) {
 		"/api/v1/events?after_id=0&limit=100", nil, workerHeaders)
 	require.Equalf(t, http.StatusOK, resp.StatusCode, "body: %s", body)
 	var polled struct {
-		Events []scopedEnvelope `json:"events"`
+		Events []daemontest.ScopedEnvelope `json:"events"`
 	}
 	require.NoError(t, json.Unmarshal(body, &polled))
 	require.NotEmpty(t, polled.Events)
 	for _, event := range polled.Events {
-		requireScopedEnvelopeRedacted(t, event)
+		daemontest.RequireScopedEnvelopeRedacted(t, event)
 	}
 	require.NotContains(t, string(body), "origin_instance_uid\":\"0")
 }
@@ -414,17 +325,17 @@ func TestIssueScopedMutationResponsesProjectEvents(t *testing.T) {
 		map[string]any{"actor": "worker-a", "owner": "worker-a"}, workerHeaders)
 	require.Equalf(t, http.StatusOK, resp.StatusCode, "body: %s", body)
 	var assignResp struct {
-		Event *scopedEnvelope `json:"event"`
+		Event *daemontest.ScopedEnvelope `json:"event"`
 	}
 	require.NoError(t, json.Unmarshal(body, &assignResp))
 	require.NotNil(t, assignResp.Event)
-	requireScopedEnvelopeRedacted(t, *assignResp.Event)
+	daemontest.RequireScopedEnvelopeRedacted(t, *assignResp.Event)
 
 	// Multi-event PATCH batch (issue.updated): the events array and the
 	// compatibility event alias must both be projected.
 	transport := struct {
-		Events []scopedEnvelope `json:"events"`
-		Event  *scopedEnvelope  `json:"event"`
+		Events []daemontest.ScopedEnvelope `json:"events"`
+		Event  *daemontest.ScopedEnvelope  `json:"event"`
 	}{}
 	resp, body = daemontest.EnvDoRaw(t, env, http.MethodPatch, daemontest.ScopedProjectPath(project.ID,
 		"issues/"+child.ShortID),
@@ -434,9 +345,9 @@ func TestIssueScopedMutationResponsesProjectEvents(t *testing.T) {
 	require.NoError(t, json.Unmarshal(body, &transport))
 	require.NotEmpty(t, transport.Events)
 	for _, event := range transport.Events {
-		requireScopedEnvelopeRedacted(t, event)
+		daemontest.RequireScopedEnvelopeRedacted(t, event)
 	}
-	requireScopedEnvelopeRedacted(t, *transport.Event)
+	daemontest.RequireScopedEnvelopeRedacted(t, *transport.Event)
 
 	// Keyed comment: the stored issue.commented payload carries the caller's
 	// idempotency key and fingerprint; the scoped response must strip them.
@@ -449,11 +360,11 @@ func TestIssueScopedMutationResponsesProjectEvents(t *testing.T) {
 		})
 	require.Equalf(t, http.StatusOK, resp.StatusCode, "body: %s", body)
 	var commentResp struct {
-		Event *scopedEnvelope `json:"event"`
+		Event *daemontest.ScopedEnvelope `json:"event"`
 	}
 	require.NoError(t, json.Unmarshal(body, &commentResp))
 	require.NotNil(t, commentResp.Event)
-	requireScopedEnvelopeRedacted(t, *commentResp.Event)
+	daemontest.RequireScopedEnvelopeRedacted(t, *commentResp.Event)
 	require.NotContains(t, string(commentResp.Event.Payload), "idempotency_key")
 	require.NotContains(t, string(commentResp.Event.Payload), "idempotency_fingerprint")
 	var commentPayload struct {
@@ -479,11 +390,11 @@ func TestIssueScopedMutationResponsesProjectEvents(t *testing.T) {
 		})
 	require.Equalf(t, http.StatusOK, resp.StatusCode, "body: %s", body)
 	var fresh struct {
-		Event *scopedEnvelope `json:"event"`
+		Event *daemontest.ScopedEnvelope `json:"event"`
 	}
 	require.NoError(t, json.Unmarshal(body, &fresh))
 	require.NotNil(t, fresh.Event)
-	requireScopedEnvelopeRedacted(t, *fresh.Event)
+	daemontest.RequireScopedEnvelopeRedacted(t, *fresh.Event)
 	require.NotContains(t, string(fresh.Event.Payload), "idempotency_key")
 	require.NotContains(t, string(fresh.Event.Payload), "idempotency_fingerprint")
 
@@ -494,11 +405,11 @@ func TestIssueScopedMutationResponsesProjectEvents(t *testing.T) {
 		})
 	require.Equalf(t, http.StatusOK, resp.StatusCode, "body: %s", body)
 	var replay struct {
-		OriginalEvent *scopedEnvelope `json:"original_event"`
+		OriginalEvent *daemontest.ScopedEnvelope `json:"original_event"`
 	}
 	require.NoError(t, json.Unmarshal(body, &replay))
 	require.NotNil(t, replay.OriginalEvent, "replay must carry original_event")
-	requireScopedEnvelopeRedacted(t, *replay.OriginalEvent)
+	daemontest.RequireScopedEnvelopeRedacted(t, *replay.OriginalEvent)
 	require.NotContains(t, string(replay.OriginalEvent.Payload), "idempotency_key")
 	require.NotContains(t, string(replay.OriginalEvent.Payload), "idempotency_fingerprint")
 
@@ -510,7 +421,7 @@ func TestIssueScopedMutationResponsesProjectEvents(t *testing.T) {
 		map[string]string{"Authorization": "Bearer coordinator-token"})
 	require.Equalf(t, http.StatusOK, resp.StatusCode, "body: %s", body)
 	var unscoped struct {
-		Events []scopedEnvelope `json:"events"`
+		Events []daemontest.ScopedEnvelope `json:"events"`
 	}
 	require.NoError(t, json.Unmarshal(body, &unscoped))
 	require.NotEmpty(t, unscoped.Events)
@@ -534,14 +445,14 @@ func TestIssueScopedTimedAssignmentEventsRemainVisible(t *testing.T) {
 			map[string]any{"actor": "ignored", "ttl_seconds": 60}, headers)
 		require.Equalf(t, http.StatusOK, resp.StatusCode, "body: %s", body)
 		var out struct {
-			Event  *scopedEnvelope  `json:"event"`
-			Events []scopedEnvelope `json:"events"`
+			Event  *daemontest.ScopedEnvelope  `json:"event"`
+			Events []daemontest.ScopedEnvelope `json:"events"`
 		}
 		require.NoError(t, json.Unmarshal(body, &out))
 		require.NotNil(t, out.Event)
 		require.Equal(t, wantType, out.Event.Type)
 		require.Len(t, out.Events, 1)
-		requireScopedEnvelopeRedacted(t, *out.Event)
+		daemontest.RequireScopedEnvelopeRedacted(t, *out.Event)
 		var payloadJSON string
 		require.NoError(t, json.Unmarshal(out.Event.Payload, &payloadJSON))
 		var payload map[string]any
@@ -558,205 +469,21 @@ func TestIssueScopedTimedAssignmentEventsRemainVisible(t *testing.T) {
 		"/api/v1/events?after_id=0&limit=100", nil, headers)
 	require.Equalf(t, http.StatusOK, resp.StatusCode, "body: %s", body)
 	var history struct {
-		Events []scopedEnvelope `json:"events"`
+		Events []daemontest.ScopedEnvelope `json:"events"`
 	}
 	require.NoError(t, json.Unmarshal(body, &history))
-	var expired *scopedEnvelope
+	var expired *daemontest.ScopedEnvelope
 	for i := range history.Events {
 		if history.Events[i].Type == "issue.assignment_expired" {
 			expired = &history.Events[i]
 		}
 	}
 	require.NotNil(t, expired)
-	requireScopedEnvelopeRedacted(t, *expired)
+	daemontest.RequireScopedEnvelopeRedacted(t, *expired)
 	var payload map[string]any
 	require.NoError(t, json.Unmarshal(expired.Payload, &payload))
 	require.Equal(t, "worker-a", payload["previous_owner"])
 	require.NotEmpty(t, payload["assignment_expires_on"])
-}
-
-// Regression for the typed scoped projection omitting issue.soft_deleted,
-// issue.restored, and issue.moved: authorized lifecycle and move events
-// vanished from scoped outputs — polling degraded to sync.reset_required,
-// UI history and digest/audit report projections dropped the rows. The
-// scoped client must instead receive the typed safe payloads, and a move
-// into the granted project must not leak the source project's identity.
-func TestIssueScopedLifecycleAndMoveEventsReachScopedClients(t *testing.T) {
-	env := testenv.New(t, testenv.WithAuthToken("bootstrap-token"), testenv.WithRequireTokenIdentity())
-	project, err := env.DB.CreateProject(t.Context(), "example-project")
-	require.NoError(t, err)
-	hub, err := env.DB.CreateProject(t.Context(), "hub-project")
-	require.NoError(t, err)
-	root := testfix.CreateIssue(t, env.DB, project.ID, "Root", nil)
-	child := testfix.CreateIssue(t, env.DB, project.ID, "Child", &root)
-	arrival := testfix.CreateIssue(t, env.DB, hub.ID, "Arrival", nil)
-	daemontest.NewScopedTokens(t, env, project, root)
-	workerHeaders := map[string]string{"Authorization": "Bearer worker-token"}
-	coordinatorHeaders := map[string]string{"Authorization": "Bearer coordinator-token"}
-
-	// Close the child so the scoped audit projection has an authorized close
-	// row that must survive alongside the lifecycle events.
-	resp, body := daemontest.EnvDoRaw(t, env, http.MethodPost, daemontest.ScopedProjectPath(project.ID,
-		"issues/"+child.ShortID+"/actions/close"),
-		map[string]any{
-			"actor": "coordinator", "reason": "done",
-			"message":  "Scoped close retained alongside lifecycle events.",
-			"evidence": []map[string]any{{"type": "test", "command": "go test ./..."}},
-		}, coordinatorHeaders)
-	require.Equalf(t, http.StatusOK, resp.StatusCode, "body: %s", body)
-
-	// Soft delete then restore the child as an unscoped coordinator.
-	resp, body = daemontest.EnvDoRaw(t, env, http.MethodPost, daemontest.ScopedProjectPath(project.ID,
-		"issues/"+child.ShortID+"/actions/delete"),
-		map[string]any{"actor": "coordinator"},
-		map[string]string{
-			"Authorization":  "Bearer coordinator-token",
-			"X-Kata-Confirm": "DELETE example-project#" + child.ShortID,
-		})
-	require.Equalf(t, http.StatusOK, resp.StatusCode, "body: %s", body)
-	resp, body = daemontest.EnvDoRaw(t, env, http.MethodPost, daemontest.ScopedProjectPath(project.ID,
-		"issues/"+child.ShortID+"/actions/restore"),
-		map[string]any{"actor": "coordinator"}, coordinatorHeaders)
-	require.Equalf(t, http.StatusOK, resp.StatusCode, "body: %s", body)
-
-	// Move the arrival issue into the scoped project, then attach it to the
-	// granted subtree. Once linked, the move is authorized history for the
-	// scoped client rather than a hidden membership change.
-	resp, body = daemontest.EnvDoRaw(t, env, http.MethodPost,
-		"/api/v1/projects/"+strconv.FormatInt(hub.ID, 10)+
-			"/issues/"+arrival.ShortID+"/actions/move",
-		map[string]any{"actor": "coordinator", "to_project_uid": project.UID},
-		map[string]string{
-			"Authorization": "Bearer coordinator-token",
-			"If-Match":      fmt.Sprintf(`"rev-%d"`, arrival.Revision),
-		})
-	require.Equalf(t, http.StatusOK, resp.StatusCode, "body: %s", body)
-	var moveResp struct {
-		NewShortID string `json:"new_short_id"`
-	}
-	require.NoError(t, json.Unmarshal(body, &moveResp))
-	moved, err := env.DB.IssueByID(t.Context(), arrival.ID)
-	require.NoError(t, err)
-	_, _, err = env.DB.CreateLinkAndEvent(t.Context(), db.CreateLinkParams{
-		FromIssueID: moved.ID, ToIssueID: root.ID, Type: "parent", Author: "coordinator",
-	}, db.LinkEventParams{
-		EventType: "issue.linked", EventIssueID: moved.ID,
-		FromShortID: moved.ShortID, FromUID: moved.UID,
-		ToShortID: root.ShortID, ToUID: root.UID, Actor: "coordinator",
-	})
-	require.NoError(t, err)
-
-	// Polling: the lifecycle and move events must arrive with typed safe
-	// payloads instead of forcing a scoped reset.
-	resp, body = daemontest.EnvDoRaw(t, env, http.MethodGet,
-		"/api/v1/events?after_id=0&limit=200", nil, workerHeaders)
-	require.Equalf(t, http.StatusOK, resp.StatusCode, "body: %s", body)
-	var polled struct {
-		ResetRequired bool             `json:"reset_required"`
-		Events        []scopedEnvelope `json:"events"`
-	}
-	require.NoError(t, json.Unmarshal(body, &polled))
-	require.False(t, polled.ResetRequired,
-		"authorized lifecycle/move events must project, not force a scoped reset")
-	byType := map[string][]scopedEnvelope{}
-	for _, event := range polled.Events {
-		requireScopedEnvelopeRedacted(t, event)
-		byType[event.Type] = append(byType[event.Type], event)
-	}
-	require.Len(t, byType["issue.soft_deleted"], 1, "soft delete must reach the scoped poll")
-	require.Len(t, byType["issue.restored"], 1, "restore must reach the scoped poll")
-	require.Len(t, byType["issue.moved"], 1, "move into the granted project must reach the scoped poll")
-
-	var deletedPayload map[string]any
-	require.NoError(t, json.Unmarshal(byType["issue.soft_deleted"][0].Payload, &deletedPayload))
-	require.Equal(t, map[string]any{"deleted_at": deletedPayload["deleted_at"]}, deletedPayload)
-	require.NotEmpty(t, deletedPayload["deleted_at"])
-
-	var restoredPayload map[string]any
-	require.NoError(t, json.Unmarshal(byType["issue.restored"][0].Payload, &restoredPayload))
-	require.Len(t, restoredPayload, 2)
-	require.NotEmpty(t, restoredPayload["restored_at"])
-	require.NotEmpty(t, restoredPayload["updated_at"])
-
-	var movedPayload map[string]any
-	require.NoError(t, json.Unmarshal(byType["issue.moved"][0].Payload, &movedPayload))
-	require.Equal(t, map[string]any{
-		"to_project_uid": project.UID,
-		"to_short_id":    moveResp.NewShortID,
-		"updated_at":     movedPayload["updated_at"],
-	}, movedPayload)
-	require.NotEmpty(t, movedPayload["updated_at"])
-	require.NotContains(t, string(byType["issue.moved"][0].Payload), "from_",
-		"scoped move payloads must not carry source-project fields")
-	require.NotContains(t, string(body), hub.UID,
-		"scoped move payloads must not leak the source project UID")
-
-	// History: the scoped UI snapshot must retain the lifecycle events for
-	// the restored child and the safe move payload for the arrival issue.
-	for _, selected := range []struct {
-		uid      string
-		wantType []string
-	}{
-		{uid: child.UID, wantType: []string{"issue.closed", "issue.soft_deleted", "issue.restored"}},
-		{uid: moved.UID, wantType: []string{"issue.moved"}},
-	} {
-		resp, body = daemontest.EnvDoRaw(t, env, http.MethodGet,
-			"/api/v1/ui/snapshot?view=all-open&selected_issue_uid="+selected.uid+"&include_history=true",
-			nil, workerHeaders)
-		require.Equalf(t, http.StatusOK, resp.StatusCode, "body: %s", body)
-		var snapshot struct {
-			Selected struct {
-				History []db.Event `json:"history"`
-			} `json:"selected"`
-		}
-		require.NoError(t, json.Unmarshal(body, &snapshot))
-		historyTypes := map[string]int{}
-		for _, event := range snapshot.Selected.History {
-			historyTypes[event.Type]++
-			require.Empty(t, event.ContentHash, "scoped history must drop content_hash")
-			require.Empty(t, event.OriginInstanceUID, "scoped history must drop origin_instance_uid")
-		}
-		for _, want := range selected.wantType {
-			require.Equal(t, 1, historyTypes[want],
-				"scoped history for %s must retain %s", selected.uid, want)
-		}
-		require.NotContains(t, string(body), hub.UID, "scoped history must not leak the source project UID")
-	}
-
-	// Digest: the scoped report projection must count the lifecycle events
-	// and the move instead of dropping them.
-	since := time.Now().UTC().Add(-time.Hour).Format(time.RFC3339)
-	resp, body = daemontest.EnvDoRaw(t, env, http.MethodGet,
-		daemontest.ScopedProjectPath(project.ID, "digest")+"?since="+since, nil, workerHeaders)
-	require.Equalf(t, http.StatusOK, resp.StatusCode, "body: %s", body)
-	var digest struct {
-		Totals struct {
-			Deleted  int `json:"deleted"`
-			Restored int `json:"restored"`
-			Other    int `json:"other"`
-		} `json:"totals"`
-	}
-	require.NoError(t, json.Unmarshal(body, &digest))
-	require.Equal(t, 1, digest.Totals.Deleted, "scoped digest must count the soft delete")
-	require.Equal(t, 1, digest.Totals.Restored, "scoped digest must count the restore")
-	require.Equal(t, 1, digest.Totals.Other, "scoped digest must count the move")
-	require.NotContains(t, string(body), hub.UID, "scoped digest must not leak the source project UID")
-
-	// Audit: the shared scoped report filter must keep the authorized close
-	// row while the lifecycle and move events flow through it.
-	resp, body = daemontest.EnvDoRaw(t, env, http.MethodGet,
-		"/api/v1/audit/closes?project_id="+strconv.FormatInt(project.ID, 10), nil, workerHeaders)
-	require.Equalf(t, http.StatusOK, resp.StatusCode, "body: %s", body)
-	var audit struct {
-		Rows []struct {
-			Issue  string `json:"issue"`
-			Reason string `json:"reason"`
-		} `json:"rows"`
-	}
-	require.NoError(t, json.Unmarshal(body, &audit))
-	require.Len(t, audit.Rows, 1)
-	require.Equal(t, child.ShortID, audit.Rows[0].Issue)
-	require.Equal(t, "done", audit.Rows[0].Reason)
 }
 
 // Claim 4: scoped reports (digest, audit) must keep the typed safe

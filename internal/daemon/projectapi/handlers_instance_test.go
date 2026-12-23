@@ -1,4 +1,4 @@
-package webapi_test
+package projectapi_test
 
 import (
 	"encoding/json"

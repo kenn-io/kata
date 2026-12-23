@@ -1,4 +1,4 @@
-package issueapi_test
+package federationapi_test
 
 import (
 	"encoding/json/v2"

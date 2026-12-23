@@ -13,6 +13,7 @@ import (
 
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/daemon/httpd"
+	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/sqlitestore"
 	"go.kenn.io/kata/internal/testenv"
 )
@@ -132,4 +133,13 @@ func NewUISessionManager(t *testing.T, origin, instance string) *httpd.WebSessio
 	})
 	require.NoError(t, err)
 	return manager
+}
+
+// UIIssueUIDs lists the UIDs of issues in order.
+func UIIssueUIDs(issues []db.UIIssue) []string {
+	uids := make([]string, 0, len(issues))
+	for _, issue := range issues {
+		uids = append(uids, issue.UID)
+	}
+	return uids
 }

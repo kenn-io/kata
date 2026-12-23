@@ -12,6 +12,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/kata/internal/daemon/daemontest"
 	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/testenv"
@@ -41,7 +42,7 @@ func (s *notificationDetachCommentStore) CreateComment(ctx context.Context, p db
 // the write transaction is unavailable, and must not commit a partial reply.
 func checkNotificationCommentLateDetach(t *testing.T, detachSource bool, kind string, depth uint8, suffix string) {
 	t.Helper()
-	env, project, source, target, _ := scopedReplyFixture(t, false)
+	env, project, source, target, _ := daemontest.ScopedReplyFixture(t, false)
 	detachedID := target.IssueID
 	if detachSource {
 		detachedID = source.ID

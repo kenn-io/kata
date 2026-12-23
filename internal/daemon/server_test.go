@@ -5,6 +5,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -126,4 +127,16 @@ func createIssueWithActor(t *testing.T, actor string) *http.Response {
 		"title": "example issue",
 	}, nil)
 	return resp
+}
+
+// TestResetCounterEndpointReturns404 pins that the /reset-counter endpoint
+// is gone after the short_id cutover (spec §9.5). With next_issue_number
+// dropped from the schema there is no counter to reset.
+func TestResetCounterEndpointReturns404(t *testing.T) {
+	h, pid := daemontest.BootstrapProject(t)
+	ts := h.Ts.(*httptest.Server)
+	pidStr := strconv.FormatInt(pid, 10)
+	resp, _ := daemontest.PostJSON(t, ts, "/api/v1/projects/"+pidStr+"/reset-counter",
+		map[string]any{"to": 1})
+	assert.Equal(t, http.StatusNotFound, resp.StatusCode)
 }

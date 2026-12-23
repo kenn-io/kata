@@ -3,16 +3,13 @@ package issueapi_test
 import (
 	"encoding/json"
 	"fmt"
-	"io"
 	"net/http"
-	"net/http/httptest"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/kata/internal/daemon/daemontest"
-	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/testenv"
 )
@@ -52,17 +49,6 @@ func TestFederatedMovedIssueLeaseRoutesUseCurrentIdentity(t *testing.T) {
 			})
 		}
 	}
-}
-
-func TestUIIssueReferenceRejectsMovedArchivedProject(t *testing.T) {
-	env := testenv.New(t)
-	source, target, issue := daemontest.SeedMovePair(t, env)
-	_, err := env.DB.MoveIssueProject(t.Context(), db.MoveIssueProjectIn{IssueID: issue.ID, FromProjectID: source.ID, ToProjectID: target.ID, IfMatchRev: issue.Revision, Actor: "worker"})
-	require.NoError(t, err)
-	_, _, err = env.DB.RemoveProject(t.Context(), db.RemoveProjectParams{ProjectID: target.ID, Actor: "worker", Force: true})
-	require.NoError(t, err)
-	response, raw := daemontest.EnvDoRaw(t, env, http.MethodGet, fmt.Sprintf("/api/v1/ui/issue-reference?project_id=%d&ref=%s", source.ID, issue.ShortID), nil, nil)
-	daemontest.AssertAPIError(t, response.StatusCode, raw, http.StatusNotFound, "project_not_found")
 }
 
 func TestMoveIssueChecksEveryClaimAndKeepsPreviewReadOnly(t *testing.T) {
@@ -113,37 +99,6 @@ func TestMoveIssuePreviewDoesNotExpireClaims(t *testing.T) {
 	after, err := env.DB.MaxEventID(t.Context())
 	require.NoError(t, err)
 	require.Equal(t, before, after)
-}
-
-func TestUIIssueReferenceChecksMovedProjectAccess(t *testing.T) {
-	dbh := daemontest.OpenTestDB(t)
-	store := dbh.Db
-	source, err := store.CreateProject(t.Context(), "source-project")
-	require.NoError(t, err)
-	target, err := store.CreateProject(t.Context(), "target-project")
-	require.NoError(t, err)
-	issue, _, err := store.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: source.ID, Title: "moved issue", Author: "worker"})
-	require.NoError(t, err)
-	_, err = store.MoveIssueProject(t.Context(), db.MoveIssueProjectIn{IssueID: issue.ID, FromProjectID: source.ID, ToProjectID: target.ID, IfMatchRev: issue.Revision, Actor: "worker"})
-	require.NoError(t, err)
-	access := &daemontest.ScopedUIReferencesHostAccess{DeniedProjectID: target.ID}
-	server := testenv.NewServer(httpd.Config{DB: store, StartedAt: dbh.Now, HostAccess: access})
-	t.Cleanup(func() { require.NoError(t, server.Close()) })
-	local := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		ctx := httpd.WithPrincipal(r.Context(), httpd.Principal{Kind: httpd.PrincipalHost, Subject: "example-user", Actor: "worker"})
-		server.Handler().ServeHTTP(w, r.WithContext(ctx))
-	}))
-	t.Cleanup(local.Close)
-	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, fmt.Sprintf("%s/api/v1/ui/issue-reference?project_id=%d&ref=%s", local.URL, source.ID, issue.ShortID), nil)
-	require.NoError(t, err)
-	response, err := local.Client().Do(req)
-	require.NoError(t, err)
-	defer func() { _ = response.Body.Close() }()
-	raw, err := io.ReadAll(response.Body)
-	require.NoError(t, err)
-	require.Equal(t, http.StatusNotFound, response.StatusCode, string(raw))
-	require.NotEmpty(t, access.Requests)
-	require.ElementsMatch(t, []int64{source.ID, target.ID}, access.Requests[len(access.Requests)-1].Operation.ProjectIDs)
 }
 
 func TestFederatedMovedIssueLeaseRejectsFormerProjectEnrollment(t *testing.T) {

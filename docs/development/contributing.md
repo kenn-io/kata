@@ -9,7 +9,10 @@ documented.
 | Path | Responsibility |
 | --- | --- |
 | `cmd/kata` | CLI commands and output modes. |
-| `internal/daemon` | HTTP routes, daemon runtime, auth, SSE, federation routes. |
+| `internal/daemon` | The complete HTTP server, its OpenAPI document, and the routes that describe the daemon itself, such as health. |
+| `internal/daemon/httpd` | Server code that every route shares: configuration, auth, project authorization, and event publishing. |
+| `internal/daemon/*api` | One package for each area of routes, such as `issueapi`, `claimapi`, `cronapi`, `federationapi`, and `webapi`. |
+| `internal/daemon/replica`, `search`, `sweep` | Federation hub membership, ranking and embeddings, and background passes. |
 | `internal/db` | Storage contract, backend implementations, schemas, projections, events, queries, federation state. |
 | `internal/embedding` | OpenAI-compatible embeddings client and text recipe (storage-free). |
 | `internal/vector` | Backend-native semantic index: SQLite sidecar/sqlite-vec or canonical PostgreSQL/pgvector tables, plus mirror, generation lifecycle, fill, and query. |
@@ -95,6 +98,8 @@ The merge queue runs a smaller set, because each pull request has already passed
 ### PostgreSQL tests
 
 Put tests that need a PostgreSQL database in a package of their own, so the PostgreSQL CI job does not repeat every other test. Daemon tests go in `internal/daemon/storetest` and federation tests in `internal/federation/storetest`. The fixtures they share with the general tests are in `internal/daemon/daemontest` and `internal/federation/federationtest`. Keep the SQLite and PostgreSQL cases of one test together there.
+
+Tests that start a server use `internal/testenv`. Each test package sets `testenv.NewServer` in an `init` function. Pass `testenv.Routes` only the route areas that the tests call, because Go reruns a test package when any package it imports changes. Use `daemon.NewServer` for tests of the whole server.
 
 `POSTGRES_PACKAGES` in [test.yml](https://github.com/kenn-io/kata/blob/main/.github/workflows/test.yml) lists the packages that the PostgreSQL job runs and the Go job leaves out. `POSTGRES_TESTS` does the same for single tests that remain in other packages, and `cmd/kata` tests with `Postgres` in their name are included too. Any other test that asks `internal/testenv` for PostgreSQL fails in the Go job, because it would run in no job. The Windows job has no database. It runs the SQLite cases in every package.
 

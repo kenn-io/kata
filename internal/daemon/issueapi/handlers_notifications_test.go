@@ -173,7 +173,7 @@ func pushSpokeNotificationFixture(t *testing.T) (*testenv.Env, db.Project, db.Is
 }
 
 func TestNotifyScopedCommentResolution(t *testing.T) {
-	env, p, source, hidden, visible := scopedReplyFixture(t, true)
+	env, p, source, hidden, visible := daemontest.ScopedReplyFixture(t, true)
 	path := fmt.Sprintf("/api/v1/projects/%d/issues/%s/notifications", p.ID, source.ShortID)
 	headers := map[string]string{"Authorization": "Bearer worker-token"}
 	resp, body := daemontest.EnvDoRaw(t, env, http.MethodPost, path, map[string]any{"to": "reader", "re": hidden.UID, "message": "inspect"}, headers)
@@ -315,7 +315,7 @@ func (s *notificationDetachStore) PatchIssueMetadata(ctx context.Context, in db.
 	return s.Storage.PatchIssueMetadata(ctx, in)
 }
 func TestNotifyRejectsDetachedScopedSource(t *testing.T) {
-	env, p, source, _, _ := scopedReplyFixture(t, true)
+	env, p, source, _, _ := daemontest.ScopedReplyFixture(t, true)
 	parent, err := env.DB.ParentOf(t.Context(), source.ID)
 	require.NoError(t, err)
 	wrapped := &notificationDetachStore{Storage: env.DB, detach: func() error { return env.DB.DeleteLinkByID(t.Context(), parent.ID) }}

@@ -109,7 +109,7 @@ func TestCreate_LookalikeCandidateHolder(t *testing.T) {
 // An issue-scoped token sees candidates only inside its subtree, with the
 // fields a show of the same issue gives it and never the close message.
 func TestCreate_LookalikeScopedTokenFields(t *testing.T) {
-	env, project, source, target, _ := scopedReplyFixture(t, true)
+	env, project, source, target, _ := daemontest.ScopedReplyFixture(t, true)
 	ctx := t.Context()
 	_, err := env.DB.AddLabel(ctx, source.ID, "bug", "coordinator")
 	require.NoError(t, err)

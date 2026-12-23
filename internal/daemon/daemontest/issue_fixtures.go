@@ -3,9 +3,13 @@ package daemontest
 import (
 	"context"
 	"encoding/json/jsontext"
+	"encoding/json/v2"
+	"fmt"
 	"maps"
 	"net/http"
 	"slices"
+	"strconv"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -17,6 +21,7 @@ import (
 	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/testenv"
+	"go.kenn.io/kata/internal/testfix"
 )
 
 // ScopedAgentReporter records telemetry event names in Events.
@@ -264,4 +269,175 @@ func MapKeys(values map[string]jsontext.Value) []string {
 		keys = append(keys, key)
 	}
 	return keys
+}
+
+// InsertRemoteIssueHistoryEvent stores an event that another instance recorded
+// for issue.
+func InsertRemoteIssueHistoryEvent(
+	t *testing.T,
+	env *testenv.Env,
+	project db.Project,
+	issue db.Issue,
+	eventUID, originUID, eventType string,
+	hlcPhysicalMS, hlcCounter int64,
+	payload string,
+	createdAt time.Time,
+) {
+	t.Helper()
+	issueUID := issue.UID
+	event := db.RemoteEvent{
+		EventUID: eventUID, OriginInstanceUID: originUID,
+		ProjectUID: project.UID, ProjectName: project.Name, IssueUID: &issueUID,
+		Type: eventType, Actor: "tester", HLCPhysicalMS: hlcPhysicalMS, HLCCounter: hlcCounter,
+		Payload: jsontext.Value(payload), CreatedAt: createdAt,
+	}
+	hash, err := db.RemoteEventContentHash(event)
+	require.NoError(t, err)
+	event.ContentHash = hash
+	inserted, err := env.DB.InsertRemoteEvent(t.Context(), project.ID, event)
+	require.NoError(t, err)
+	require.True(t, inserted)
+}
+
+// PurgeProjectPath returns the route that purges a project.
+func PurgeProjectPath(projectID int64) string {
+	return fmt.Sprintf("/api/v1/projects/%d/actions/purge", projectID)
+}
+
+// ScopedEnvelope is the wire shape of one event envelope shared by poll
+// responses and SSE frames.
+type ScopedEnvelope struct {
+	EventID           int64          `json:"event_id"`
+	OriginInstanceUID string         `json:"origin_instance_uid"`
+	Type              string         `json:"type"`
+	IssueUID          *string        `json:"issue_uid"`
+	ContentHash       string         `json:"content_hash"`
+	Payload           jsontext.Value `json:"payload"`
+}
+
+// AssertMinimalScopedProject asserts that a project response has only the
+// fields an issue-scoped caller may see.
+func AssertMinimalScopedProject(t *testing.T, raw map[string]any, project db.Project) {
+	t.Helper()
+	require.EqualValues(t, project.ID, raw["id"])
+	require.Equal(t, project.UID, raw["uid"])
+	require.Equal(t, project.Name, raw["name"])
+	require.EqualValues(t, project.Revision, raw["revision"])
+	require.Equal(t, true, raw["active"])
+	require.Equal(t, map[string]any{}, raw["metadata"])
+	require.Equal(t, "0001-01-01T00:00:00Z", raw["created_at"])
+	for _, forbidden := range []string{"deleted_at", "stats"} {
+		require.NotContains(t, raw, forbidden)
+	}
+}
+
+// AssertScopedCommentEventReplyRedacted asserts that a scoped caller sees the
+// reply's event without its target, in a poll and in a snapshot.
+func AssertScopedCommentEventReplyRedacted(
+	t *testing.T,
+	env *testenv.Env,
+	source db.Issue,
+	reply db.Comment,
+	targetUID string,
+	afterID int64,
+) {
+	t.Helper()
+	paths := []struct {
+		name    string
+		path    string
+		history bool
+	}{
+		{name: "poll", path: "/api/v1/events?after_id=" + strconv.FormatInt(afterID, 10)},
+		{
+			name:    "snapshot history",
+			path:    "/api/v1/ui/snapshot?view=all-open&selected_issue_uid=" + source.UID + "&include_history=true",
+			history: true,
+		},
+	}
+	for _, test := range paths {
+		t.Run(test.name, func(t *testing.T) {
+			resp, body := EnvDoRaw(t, env, http.MethodGet, test.path, nil,
+				map[string]string{"Authorization": "Bearer worker-token"})
+			require.Equalf(t, http.StatusOK, resp.StatusCode, "body: %s", body)
+			require.NotContains(t, string(body), targetUID,
+				"the reply target UID must not reach a scoped caller")
+			var payload jsontext.Value
+			if test.history {
+				var snapshot struct {
+					Selected struct {
+						History []db.Event `json:"history"`
+					} `json:"selected"`
+				}
+				require.NoError(t, json.Unmarshal(body, &snapshot))
+				for _, event := range snapshot.Selected.History {
+					if event.Type == "issue.commented" && strings.Contains(event.Payload, reply.UID) {
+						payload = jsontext.Value(event.Payload)
+						break
+					}
+				}
+			} else {
+				var polled struct {
+					Events []ScopedEnvelope `json:"events"`
+				}
+				require.NoError(t, json.Unmarshal(body, &polled))
+				for _, event := range polled.Events {
+					if event.Type == "issue.commented" && strings.Contains(string(event.Payload), reply.UID) {
+						payload = event.Payload
+						break
+					}
+				}
+			}
+			require.NotEmpty(t, payload, "scoped event projection should retain the source comment")
+			require.Contains(t, string(payload), reply.UID)
+			require.NotContains(t, string(payload), `"reply_to_uid"`)
+			require.NotContains(t, string(payload), `"reply_kind"`)
+		})
+	}
+}
+
+// ScopedReplyFixture starts a server with a scoped token and a comment reply.
+// The reply's target is outside the token's subtree when targetOutsideSubtree
+// is set.
+func ScopedReplyFixture(t *testing.T, targetOutsideSubtree bool) (
+	*testenv.Env, db.Project, db.Issue, db.Comment, db.Comment,
+) {
+	t.Helper()
+	env := testenv.New(t, testenv.WithAuthToken("bootstrap-token"), testenv.WithRequireTokenIdentity())
+	project, err := env.DB.CreateProject(t.Context(), "example-project")
+	require.NoError(t, err)
+	root := testfix.CreateIssue(t, env.DB, project.ID, "Allowed root", nil)
+	source := testfix.CreateIssue(t, env.DB, project.ID, "Reply source", &root)
+	var target db.Issue
+	if targetOutsideSubtree {
+		target = testfix.CreateIssue(t, env.DB, project.ID, "Outside target", nil)
+	} else {
+		target = testfix.CreateIssue(t, env.DB, project.ID, "Inside target", &root)
+	}
+	targetComment, _, err := env.DB.CreateComment(t.Context(), db.CreateCommentParams{
+		IssueID: target.ID, Author: "coordinator", Body: "Target comment",
+	})
+	require.NoError(t, err)
+	replyComment, _, err := env.DB.CreateComment(t.Context(), db.CreateCommentParams{
+		IssueID: source.ID, Author: "worker", Body: "Reply comment",
+		ReplyToUID: targetComment.UID, ReplyKind: "reply",
+	})
+	require.NoError(t, err)
+	_, _, err = env.DB.CreateAPIToken(t.Context(), db.CreateAPITokenParams{
+		PlaintextToken: "worker-token", Actor: "worker", AdminActor: db.BootstrapActor,
+		Scope: &db.APITokenScope{
+			Kind: db.APITokenScopeIssueSubtree, ProjectUID: project.UID, RootIssueUID: root.UID,
+		},
+		ExpiresAt: new(time.Now().UTC().Add(time.Hour)),
+	})
+	require.NoError(t, err)
+	return env, project, source, targetComment, replyComment
+}
+
+// RequireScopedEnvelopeRedacted requires that an event omits what a scoped
+// caller may not see.
+func RequireScopedEnvelopeRedacted(t *testing.T, event ScopedEnvelope) {
+	t.Helper()
+	require.Empty(t, event.ContentHash, "scoped events must not carry content_hash")
+	require.Empty(t, event.OriginInstanceUID,
+		"scoped events must not carry origin_instance_uid (infrastructure identity)")
 }

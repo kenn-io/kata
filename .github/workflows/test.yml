@@ -820,7 +820,7 @@ jobs:
           go tool gotestsum --format pkgname-and-test-fails --format-icons text
           --jsonfile "gotestsum/postgres-pg17-cli.json" --rerun-fails=2
           --rerun-fails-report "gotestsum/postgres-pg17-cli-reruns.txt"
-          --packages "./cmd/kata ./internal/client ./internal/daemon ./internal/federation
+          --packages "./cmd/kata ./internal/client ./internal/daemon/issueapi ./internal/federation
           ./internal/mcp ./internal/rootbridge" -- -count=1 -p 4 -run "Postgres|$POSTGRES_TESTS"
 
       - name: Upload PostgreSQL CLI test results
