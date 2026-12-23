@@ -1194,7 +1194,7 @@ const ceilingSurvivors = 3
 // ranked above them, and one labeled issue ranked below them and so pushed off
 // the end of the ceiling. It returns that unreachable issue. Filling the
 // generation is left to the caller, which may still be seeding other projects.
-func seedLabelCeilingCorpus(ctx context.Context, t *testing.T, store db.Storage, projectID int64) db.Issue {
+func seedLabelCeilingCorpus(ctx context.Context, t *testing.T, store db.Storage, projectID int64, deepLimit int) db.Issue {
 	t.Helper()
 	label := func(iss db.Issue) {
 		t.Helper()
@@ -1215,7 +1215,7 @@ func seedLabelCeilingCorpus(ctx context.Context, t *testing.T, store db.Storage,
 	for i := range ceilingSurvivors {
 		label(create(fmt.Sprintf("labeled login race %d", i)))
 	}
-	for i := range knnDeepLimit {
+	for i := range deepLimit {
 		create(fmt.Sprintf("distractor %d", i))
 	}
 	beyond := create("target semantic-only candidate")
@@ -1233,7 +1233,7 @@ func TestSearchLabelCeilingHonorsModeStrictness(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	beyond := seedLabelCeilingCorpus(ctx, t, store, proj.ID)
+	beyond := seedLabelCeilingCorpus(ctx, t, store, proj.ID, knnDeepLimit)
 	idx := openTestVectorIndex(t)
 	fillGeneration(ctx, t, store, idx, labelAxisEmbedClient(t))
 	emb := fixedVectorEmbedClient(t, []float32{1, 0, 0, 0})
@@ -1305,7 +1305,7 @@ func TestSearchEndpointReturnsAvailablePageAtCandidateCeiling(t *testing.T) {
 	store := testfix.OpenStore(t)
 	project, err := store.CreateProject(ctx, "spoke-project")
 	require.NoError(t, err)
-	seedLabelCeilingCorpus(ctx, t, store, project.ID)
+	seedLabelCeilingCorpus(ctx, t, store, project.ID, knnDeepLimit)
 
 	idx := openTestVectorIndex(t)
 	fillSearchGeneration(ctx, t, store, idx, labelAxisEmbedClient(t))
@@ -1405,7 +1405,7 @@ func TestSearchLabelCeilingProbeSurvivesStaleSQLiteVector(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	seedLabelCeilingCorpus(ctx, t, store, proj.ID)
+	seedLabelCeilingCorpus(ctx, t, store, proj.ID, knnDeepLimit)
 	stale, _, err := store.CreateIssue(ctx, db.CreateIssueParams{
 		ProjectID: proj.ID, Title: "stale candidate", Body: "x", Author: "a",
 	})
@@ -1472,7 +1472,7 @@ func TestUnfilteredSearchNeverSetsCeilingDegraded(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	seedLabelCeilingCorpus(ctx, t, store, proj.ID)
+	seedLabelCeilingCorpus(ctx, t, store, proj.ID, knnDeepLimit)
 	// Ranked below every distractor in the other project. Those candidates must
 	// not crowd out a project-scoped search.
 	if _, _, err := store.CreateIssue(ctx, db.CreateIssueParams{
