@@ -161,6 +161,17 @@ func TestWebDaemonRestrictedRosterFallsBackToLocalMux(t *testing.T) {
 	assert.Equal(t, "local snapshot", proxyResponse.Body.String())
 }
 
+func TestWebDaemonDefaultsToCurrentHomeWithRemoteCatalog(t *testing.T) {
+	gateway := &webDaemonGateway{catalog: []config.CatalogDaemonConfig{{Name: "team", URL: "https://team.example"}}}
+	ctx := WithPrincipal(t.Context(), Principal{Kind: PrincipalWebLocal})
+	selected, err := gateway.selectDaemon(ctx, "")
+	require.NoError(t, err)
+	assert.True(t, selected.local)
+	selected, err = gateway.selectDaemon(ctx, "team")
+	require.NoError(t, err)
+	assert.Equal(t, "team", selected.id)
+}
+
 func TestWebDaemonGatewayKeepsAutomaticLocalFallbackAfterRecovery(t *testing.T) {
 	var ready atomic.Bool
 	hub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -236,9 +247,9 @@ func TestWebDaemonRosterListsRecoveredHubAndKeepsLocalFallback(t *testing.T) {
 	require.Len(t, recovered, 2)
 	assert.Equal(t, "hub", recovered[0].ID)
 	assert.Equal(t, "connected", recovered[0].Health)
-	assert.True(t, recovered[0].Default)
+	assert.False(t, recovered[0].Default)
 	assert.Equal(t, "local", recovered[1].ID)
-	assert.False(t, recovered[1].Default)
+	assert.True(t, recovered[1].Default)
 	readLocal()
 }
 
