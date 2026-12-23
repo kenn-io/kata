@@ -737,10 +737,17 @@ func readUIIssues(
 			args = append(args, label)
 		}
 	}
-	if query.Text != "" {
-		predicate := `LOWER(i.title) LIKE ? OR LOWER(i.body) LIKE ? OR LOWER(i.short_id) LIKE ?`
-		needle := "%" + strings.ToLower(query.Text) + "%"
-		args = append(args, needle, needle, needle)
+	if words := strings.Fields(strings.ToLower(query.Text)); len(words) > 0 {
+		slices.Sort(words)
+		words = slices.Compact(words)
+		encoded, _ := json.Marshal(words)
+		args = append(args, string(encoded))
+		predicate := `NOT EXISTS (
+			SELECT 1 FROM json_each(?) AS word
+			WHERE instr(LOWER(i.title), word.value) = 0
+				AND instr(LOWER(i.body), word.value) = 0
+				AND instr(LOWER(i.short_id), word.value) = 0
+		)`
 		if len(query.TextMatchIDs) > 0 {
 			matchPredicate, matchArgs := uiSQLiteIssueAllowlist(`i.id`, query.TextMatchIDs)
 			predicate += ` OR ` + matchPredicate
