@@ -32,7 +32,7 @@ func TestWaitClosesAfterDelay(t *testing.T) {
 
 	errc := make(chan error, 1)
 	go func() {
-		time.Sleep(waitMutDelay)
+		time.Sleep(waitMutDelay) //nolint:kennlint // sleeptest: the real command must find the issue open before it closes
 		errc <- closeIssueHTTP(t.Context(), env, pid, ref)
 	}()
 

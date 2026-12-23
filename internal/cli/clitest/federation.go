@@ -6,6 +6,8 @@ import (
 	"testing"
 )
 
+// FastFailCLIHubURL returns the address of a hub that refuses every request at
+// once.
 func FastFailCLIHubURL(t *testing.T) string {
 	t.Helper()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {

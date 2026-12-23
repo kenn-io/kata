@@ -17,7 +17,8 @@ documented.
 | `internal/cli/transfercmd` | `export`, `import`, and `storage`. |
 | `internal/cli/projectcmd`, `croncmd`, `synccmd`, `fedcmd` | One package each for projects, teams and tokens; cron; provider sync; and federation, bridges and connectors. |
 | `internal/cli/commands` | The root command that joins these packages, plus small commands such as `ui`, `tui`, and `health`. |
-| `internal/cli/clitest` | Fixtures that the command tests share. |
+| `internal/cli/clitest` | Fixtures that the command tests share, including a fake daemon that answers from memory. |
+| `internal/cli/e2e`, `realdaemon` | The tests that run commands against a real daemon, and their fixtures. |
 | `internal/daemon` | The complete HTTP server, its OpenAPI document, and the routes that describe the daemon itself, such as health. |
 | `internal/daemon/httpd` | Server code that every route shares: configuration, auth, project authorization, and event publishing. |
 | `internal/daemon/*api` | One package for each area of routes, such as `issueapi`, `claimapi`, `cronapi`, `federationapi`, and `webapi`. |

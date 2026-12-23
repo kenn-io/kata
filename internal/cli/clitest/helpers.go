@@ -624,6 +624,7 @@ type CLISearchErrorWriter struct{}
 // Write fails.
 func (CLISearchErrorWriter) Write([]byte) (int, error) { return 0, ErrCLISearchWrite }
 
+// CloseEvidenceLines returns the lines of a close output that list evidence.
 func CloseEvidenceLines(out string) []string {
 	var lines []string
 	for line := range strings.SplitSeq(out, "\n") {
@@ -645,14 +646,17 @@ func IsolateCallerZone(t *testing.T) {
 	t.Cleanup(func() { cli.LocaltimePath = prev })
 }
 
-const (
-	WaitSafetyNet = "5s"
-)
+// WaitSafetyNet is a --timeout that only a hanging kata wait reaches.
+const WaitSafetyNet = "5s"
 
+// ExecuteAttachmentCLI runs a docbank attachments command against the daemon
+// at base.
 func ExecuteAttachmentCLI(t *testing.T, base string, args ...string) (string, error) {
 	return ExecuteAttachmentCLIWithRootFlags(t, base, nil, args...)
 }
 
+// ExecuteAttachmentCLIWithRootFlags is ExecuteAttachmentCLI with flags before
+// the command.
 func ExecuteAttachmentCLIWithRootFlags(t *testing.T, base string, rootFlags []string, args ...string) (string, error) {
 	t.Helper()
 	ResetFlags(t)

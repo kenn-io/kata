@@ -1,5 +1,4 @@
 package clitest
 
-const (
-	InboxReviewerKey = "notify.cmV2aWV3ZXI" // "reviewer" in the key encoding
-)
+// InboxReviewerKey is the metadata key of the inbox of "reviewer".
+const InboxReviewerKey = "notify.cmV2aWV3ZXI"
