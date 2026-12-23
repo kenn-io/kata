@@ -264,7 +264,7 @@ object as the parsed event stream.
 | `KATA_GITHUB_SYNC_ALLOWED_HOSTS` | Comma-separated exact GitHub Enterprise hostnames trusted for GitHub sync and git-remote inference. `github.com` is always trusted. |
 | `KATA_FEDERATION_PULL_INTERVAL_MS` | Federation runner poll interval for tests or latency-sensitive private deployments. |
 | `PORT` | Hosted-mode listener port when no explicit listener is configured and the daemon is not an auto-start child. |
-| `XDG_RUNTIME_DIR` | Runtime socket parent on Unix when applicable. |
+| `XDG_RUNTIME_DIR` | Runtime socket parent on Unix when applicable; `TMPDIR` is used when unset. Set it to a short directory if the daemon reports that its socket path is too long. |
 
 ## Database selection
 

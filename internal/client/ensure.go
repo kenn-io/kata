@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"go.kenn.io/kata/internal/config"
@@ -628,11 +629,15 @@ func autoStartWithEnvironment(ctx context.Context, dataDir string, ownerLocks, e
 
 func autoStartWithMigration(ctx context.Context, dataDir string, ownerLocks, env []string, migrationAllowed bool) (RunningDaemon, error) {
 	exited := make(chan error, 1)
+	var childExited atomic.Bool
 	opts := kitdaemon.StartDetachedOptions{
 		Args:            []string{"daemon", "start", "--foreground"},
 		Env:             env,
 		RefuseEphemeral: true,
-		Exited:          func(err error) { exited <- err },
+		Exited: func(err error) {
+			childExited.Store(true)
+			exited <- err
+		},
 	}
 	// The auto-started daemon outlives this process, so it must not inherit
 	// our stdio. Inheriting the caller's stderr keeps that handle open after
@@ -651,8 +656,12 @@ func autoStartWithMigration(ctx context.Context, dataDir string, ownerLocks, env
 		}
 		return RunningDaemon{}, fmt.Errorf("auto-start daemon: cannot write Kata state directory %s: %w", dataDir, err)
 	}
+	var logStart int64
 	if logw := daemonLogWriter(dataDir); logw != nil {
 		defer func() { _ = logw.Close() }() // child keeps its own handle after Start
+		if info, err := logw.Stat(); err == nil {
+			logStart = info.Size()
+		}
 		opts.Stdout = logw
 		opts.Stderr = logw
 	}
@@ -680,6 +689,11 @@ func autoStartWithMigration(ctx context.Context, dataDir string, ownerLocks, env
 	}, migrationAllowed)
 	if err != nil && errors.Is(err, ErrLocalDaemonUnreachable) && unreachable != nil {
 		return RunningDaemon{}, unreachable
+	}
+	if err != nil && childExited.Load() {
+		if tail := DaemonLogTail(dataDir, logStart); tail != "" {
+			err = fmt.Errorf("%w\n%s", err, tail)
+		}
 	}
 	return running, err
 }
@@ -725,4 +739,20 @@ func daemonLogWriter(dataDir string) *os.File {
 // stdout/stderr. It returns nil when the log cannot be opened.
 func DaemonLogWriter(dataDir string) *os.File {
 	return daemonLogWriter(dataDir)
+}
+
+// DaemonLogTail returns the end of what was written to daemon.log after byte
+// offset start, so a failed launch can show the daemon's own error without
+// output from earlier runs. It returns "" when the log cannot be read.
+func DaemonLogTail(dataDir string, start int64) string {
+	body, err := os.ReadFile(filepath.Join(dataDir, "daemon.log")) //nolint:gosec // G304: dataDir is the daemon namespace, filename is fixed.
+	if err != nil || start > int64(len(body)) {
+		return ""
+	}
+	body = body[start:]
+	const maxTail = 4096
+	if len(body) > maxTail {
+		body = body[len(body)-maxTail:]
+	}
+	return strings.TrimSpace(string(body))
 }
