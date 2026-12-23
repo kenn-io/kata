@@ -143,13 +143,6 @@ func TestCronSpokeForwardLifecycle(t *testing.T) {
 	require.NotEmpty(t, delivered.Events)
 }
 
-func forwardingTestConfig(cfg daemon.ServerConfig) daemon.ServerConfig {
-	cfg.CronExecution = config.CronConfig{ReplicaExecute: "all"}
-	cfg.FederationPushPending = federation.DirectSpokePushPending(cfg.DB, cfg.Publish().Events)
-	cfg.FederationHubClient = federation.CredentialHTTPClient
-	return cfg
-}
-
 func (f *cronForwardFixture) put(t *testing.T, uid, expected string) (*http.Response, []byte) {
 	t.Helper()
 	return envDoRaw(t, f.target, http.MethodPut, fmt.Sprintf("/api/v1/projects/%d/cron/jobs/%s", f.sp.ID, url.PathEscape(uid)), map[string]any{"actor": "tester", "name": "Review", "definition": f.definition, "expected_event_uid": expected}, nil)
@@ -521,40 +514,14 @@ func TestCronSpokeForwardPreservesUIDPath(t *testing.T) {
 func TestCronSpokeForwardWakesOnlyItsProjectBinding(t *testing.T) {
 	wakes := &recordedWakes{}
 	f := newCronForwardFixture(t, func(_ *cronForwardFixture, cfg *daemon.ServerConfig) {
-		cfg.FederationWakeProject = wakes.project
-		cfg.FederationWake = wakes.all
+		cfg.FederationWakeProject = wakes.Project
+		cfg.FederationWake = wakes.All
 	})
 	response, raw := f.put(t, cronHTTPUID(t), "")
 	require.Equalf(t, 200, response.StatusCode, "%s", raw)
-	projects, all := wakes.snapshot()
+	projects, all := wakes.Snapshot()
 	assert.Equal(t, []int64{f.sp.ID}, projects)
 	assert.Zero(t, all)
-}
-
-// recordedWakes records the federation wakes a handler requests. The handler
-// runs on a server goroutine, so reads take the same lock.
-type recordedWakes struct {
-	mu       sync.Mutex
-	projects []int64
-	allWakes int
-}
-
-func (w *recordedWakes) project(projectID int64) {
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	w.projects = append(w.projects, projectID)
-}
-
-func (w *recordedWakes) all() {
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	w.allWakes++
-}
-
-func (w *recordedWakes) snapshot() ([]int64, int) {
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	return append([]int64(nil), w.projects...), w.allWakes
 }
 
 // TestCronSpokeRejectsNotifyInputsBeforeForwarding enforces client validation at the spoke.

@@ -20,16 +20,6 @@ import (
 	"go.kenn.io/kata/internal/testenv"
 )
 
-func seedProjectAndIssue(t *testing.T, env *testenv.Env) (db.Project, db.Issue) {
-	t.Helper()
-	p := seedProject(t, env, "mp")
-	iss, _, err := env.DB.CreateIssue(t.Context(), db.CreateIssueParams{
-		ProjectID: p.ID, Title: "x", Author: "tester",
-	})
-	require.NoError(t, err)
-	return p, iss
-}
-
 type getIssueMetadataBody struct {
 	Issue struct {
 		ShortID  string                    `json:"short_id"`
