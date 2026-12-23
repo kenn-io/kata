@@ -34,8 +34,7 @@
     return { short: formatTimestamp(value), full: fullTimestamp.format(parsed) }
   }
 
-  function closingSession(event: KataTaskEvent): { label: string; url?: string } | undefined {
-    if (event.type !== 'issue.closed') return undefined
+  function eventSession(event: KataTaskEvent): { label: string; url?: string } | undefined {
     const value = event.payload?.transcript
     if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined
     const ref = value as Record<string, unknown>
@@ -87,7 +86,7 @@
         {@const descriptor = describeKataEvent(event)}
         {@const EventIcon = descriptor.icon}
         {@const time = eventTime(event.created_at)}
-        {@const session = closingSession(event)}
+        {@const session = eventSession(event)}
         <li class="event-row" data-tone={descriptor.tone}>
           <span class="event-icon" aria-hidden="true">
             <EventIcon size={14} strokeWidth={1.8} />
