@@ -70,3 +70,9 @@ func TestNormalizeDecomposedAccents(t *testing.T) {
 		t.Error("equivalent spellings of Büro produced different labels")
 	}
 }
+
+func TestNormalizeGreekFinalSigma(t *testing.T) {
+	if Normalize("ΚΟΣΜΟΣ") != Normalize("κοσμος") {
+		t.Error("uppercase and lowercase Greek labels produced different digests")
+	}
+}

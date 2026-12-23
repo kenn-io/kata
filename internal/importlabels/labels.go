@@ -6,6 +6,7 @@ import (
 	"strings"
 	"unicode"
 
+	"golang.org/x/text/cases"
 	"golang.org/x/text/unicode/norm"
 
 	"go.kenn.io/kata/internal/lazyre"
@@ -37,7 +38,7 @@ func NormalizeMax(s string, maxLen int) string {
 	}
 	digestInput := normalized
 	if lostName {
-		digestInput = s
+		digestInput = cases.Fold().String(s)
 	} else if len(normalized) <= maxLen {
 		return normalized
 	}
