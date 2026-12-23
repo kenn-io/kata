@@ -13,6 +13,7 @@ import (
 
 	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/commentref"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/shortid"
 	"go.kenn.io/kata/internal/teammate"
@@ -22,13 +23,13 @@ import (
 // registerCommentsHandlers installs POST /comments. CreateComment writes the
 // comment row and an issue.commented event in one tx; we re-read the issue via
 // IssueByID to surface the freshly-bumped updated_at in the response envelope.
-func registerCommentsHandlers(humaAPI huma.API, cfg ServerConfig) {
+func registerCommentsHandlers(humaAPI huma.API, cfg httpd.Config) {
 	huma.Register(humaAPI, huma.Operation{
 		OperationID: "createComment",
 		Method:      "POST",
 		Path:        "/api/v1/projects/{project_id}/issues/{ref}/comments",
 	}, withResolvedProject(cfg, func(ctx context.Context, in *api.CommentRequest) (*api.CommentResponse, error) {
-		actor, err := attributedActor(ctx, in.Body.Actor)
+		actor, err := httpd.AttributedActor(ctx, in.Body.Actor)
 		if err != nil {
 			return nil, err
 		}
@@ -40,7 +41,7 @@ func registerCommentsHandlers(humaAPI huma.API, cfg ServerConfig) {
 		resolved := false
 		fingerprint := ""
 		if in.IdempotencyKey != "" {
-			routeProject, err := activeProjectByID(ctx, cfg.DB, in.ProjectID)
+			routeProject, err := httpd.ActiveProjectByID(ctx, cfg.DB, in.ProjectID)
 			if err != nil {
 				return nil, err
 			}
@@ -52,7 +53,7 @@ func registerCommentsHandlers(humaAPI huma.API, cfg ServerConfig) {
 			if uid.Valid(in.Ref) {
 				issueUID = strings.ToUpper(in.Ref)
 			} else {
-				issue, err = activeIssueByRef(ctx, cfg.DB, in.ProjectID, in.Ref, db.IncludeDeletedNo)
+				issue, err = httpd.ActiveIssueByRef(ctx, cfg.DB, in.ProjectID, in.Ref, db.IncludeDeletedNo)
 				if err == nil {
 					resolved = true
 					issueUID = issue.UID
@@ -67,21 +68,21 @@ func registerCommentsHandlers(humaAPI huma.API, cfg ServerConfig) {
 			// stable, backend-wide lock scope.
 			release, err := cfg.DB.AcquireIdempotencyLock(ctx, 0, issueUID+"\x00"+in.IdempotencyKey)
 			if err != nil {
-				return nil, internalAPIError(err)
+				return nil, httpd.InternalAPIError(err)
 			}
 			defer func() { _ = release() }()
 
 			match, err := cfg.DB.LookupCommentIdempotency(
 				ctx, issueUID, in.IdempotencyKey, time.Now().Add(-idempotencyWindow))
 			if err != nil {
-				return nil, internalAPIError(err)
+				return nil, httpd.InternalAPIError(err)
 			}
 			if match != nil {
 				return replayComment(ctx, cfg, in.ProjectID, in.Ref, match, actor, in.Body.Body, handle, in.Body.ReplyTo, in.Body.Kind)
 			}
 		}
 		if !resolved {
-			issue, err = activeIssueByRef(ctx, cfg.DB, in.ProjectID, in.Ref, db.IncludeDeletedNo)
+			issue, err = httpd.ActiveIssueByRef(ctx, cfg.DB, in.ProjectID, in.Ref, db.IncludeDeletedNo)
 			if err != nil {
 				return nil, err
 			}
@@ -91,15 +92,15 @@ func registerCommentsHandlers(humaAPI huma.API, cfg ServerConfig) {
 			return nil, api.NewError(400, "validation", "reply_to and a valid kind must be supplied together", "", nil)
 		}
 		if in.Body.ReplyTo != "" {
-			target, err := resolveCommentReference(ctx, cfg.DB, issue, in.Body.ReplyTo)
+			target, err := httpd.ResolveCommentReference(ctx, cfg.DB, issue, in.Body.ReplyTo)
 			if err != nil {
 				return nil, err
 			}
 			targetIssue, err := cfg.DB.IssueByID(ctx, target.IssueID)
 			if err != nil {
-				return nil, internalAPIError(err)
+				return nil, httpd.InternalAPIError(err)
 			}
-			if err := authorizeIssueScopedIssue(ctx, cfg.DB, targetIssue); err != nil {
+			if err := httpd.AuthorizeIssueScopedIssue(ctx, cfg.DB, targetIssue); err != nil {
 				return nil, err
 			}
 			replyUID = target.UID
@@ -118,7 +119,7 @@ func registerCommentsHandlers(humaAPI huma.API, cfg ServerConfig) {
 			IdempotencyKey:         in.IdempotencyKey,
 			IdempotencyFingerprint: fingerprint,
 		})
-		err = finishPeerFenceRejection(ctx, err)
+		err = httpd.FinishPeerFenceRejection(ctx, err)
 		for _, event := range committedEvents {
 			cfg.Publish().Event(event.ProjectID, event)
 		}
@@ -127,7 +128,7 @@ func registerCommentsHandlers(humaAPI huma.API, cfg ServerConfig) {
 				data := map[string]any{}
 				const duplicateMessage = "a reply of this kind already exists for this author and teammate"
 				message := duplicateMessage
-				records, readErr := readCommentRecords(ctx, cfg.DB, db.CommentGraphQuery{
+				records, readErr := httpd.ReadCommentRecords(ctx, cfg.DB, db.CommentGraphQuery{
 					ProjectID: issue.ProjectID, SelectedIssueID: duplicate.Comment.IssueID,
 				})
 				if readErr != nil {
@@ -157,19 +158,19 @@ func registerCommentsHandlers(humaAPI huma.API, cfg ServerConfig) {
 			if errors.Is(err, db.ErrCommentReplyClosed) {
 				return nil, api.NewError(409, "issue_closed", "reopen the reply issue before adding a typed reply", "", nil)
 			}
-			if apiErr := federationReadOnlyError(err); apiErr != nil {
+			if apiErr := httpd.FederationReadOnlyError(err); apiErr != nil {
 				return nil, apiErr
 			}
-			return nil, internalAPIError(err)
+			return nil, httpd.InternalAPIError(err)
 		}
 		if len(committedEvents) == 0 {
 			cfg.Publish().Event(evt.ProjectID, evt)
 		}
 		updated, err := cfg.DB.IssueByID(ctx, issue.ID)
 		if err != nil {
-			return nil, internalAPIError(err)
+			return nil, httpd.InternalAPIError(err)
 		}
-		projected, err := scopedMutationEvent(ctx, cfg.DB, &evt)
+		projected, err := httpd.ScopedMutationEvent(ctx, cfg.DB, &evt)
 		if err != nil {
 			return nil, err
 		}
@@ -190,18 +191,18 @@ func registerCommentsHandlers(humaAPI huma.API, cfg ServerConfig) {
 		Method:      "PATCH",
 		Path:        "/api/v1/projects/{project_id}/issues/{ref}/comments/{comment_ref}",
 	}, func(ctx context.Context, in *api.EditCommentRequest) (*api.CommentResponse, error) {
-		actor, err := attributedActor(ctx, in.Body.Actor)
+		actor, err := httpd.AttributedActor(ctx, in.Body.Actor)
 		if err != nil {
 			return nil, err
 		}
 		if strings.TrimSpace(in.Body.Body) == "" {
 			return nil, api.NewError(400, "validation", "comment body is required", "", nil)
 		}
-		issue, err := activeIssueByRef(ctx, cfg.DB, in.ProjectID, in.Ref, db.IncludeDeletedNo)
+		issue, err := httpd.ActiveIssueByRef(ctx, cfg.DB, in.ProjectID, in.Ref, db.IncludeDeletedNo)
 		if err != nil {
 			return nil, err
 		}
-		resolved, err := resolveCommentReference(ctx, cfg.DB, issue, in.CommentRef)
+		resolved, err := httpd.ResolveCommentReference(ctx, cfg.DB, issue, in.CommentRef)
 		if err != nil {
 			return nil, err
 		}
@@ -226,19 +227,19 @@ func registerCommentsHandlers(humaAPI huma.API, cfg ServerConfig) {
 				"edit the comment at its external source or unbind the external root before editing it locally", nil)
 		}
 		if err != nil {
-			if apiErr := federationReadOnlyError(err); apiErr != nil {
+			if apiErr := httpd.FederationReadOnlyError(err); apiErr != nil {
 				return nil, apiErr
 			}
-			return nil, internalAPIError(err)
+			return nil, httpd.InternalAPIError(err)
 		}
 		if changed && evt != nil {
 			cfg.Publish().Event(evt.ProjectID, *evt)
 		}
 		updated, err := cfg.DB.IssueByID(ctx, issue.ID)
 		if err != nil {
-			return nil, internalAPIError(err)
+			return nil, httpd.InternalAPIError(err)
 		}
-		evt, err = scopedMutationEvent(ctx, cfg.DB, evt)
+		evt, err = httpd.ScopedMutationEvent(ctx, cfg.DB, evt)
 		if err != nil {
 			return nil, err
 		}
@@ -261,7 +262,7 @@ func registerCommentsHandlers(humaAPI huma.API, cfg ServerConfig) {
 // exposes current state.
 func replayComment(
 	ctx context.Context,
-	cfg ServerConfig,
+	cfg httpd.Config,
 	routeProjectID int64,
 	routeRef string,
 	match *db.CommentIdempotencyMatch,
@@ -270,25 +271,25 @@ func replayComment(
 ) (*api.CommentResponse, error) {
 	current, err := cfg.DB.IssueByID(ctx, match.Comment.IssueID)
 	if err != nil {
-		return nil, internalAPIError(err)
+		return nil, httpd.InternalAPIError(err)
 	}
 	// The historical route must still resolve to this receipt's stable issue.
 	// This also rejects a full UID supplied through an unrelated project.
-	routed, err := activeIssueByRef(ctx, cfg.DB, routeProjectID, routeRef, db.IncludeDeletedNo)
+	routed, err := httpd.ActiveIssueByRef(ctx, cfg.DB, routeProjectID, routeRef, db.IncludeDeletedNo)
 	if err != nil {
 		return nil, err
 	}
 	if current.DeletedAt != nil || routed.UID != match.IssueUID || current.UID != match.IssueUID {
 		return nil, api.NewError(404, "issue_not_found", "issue not found", "", nil)
 	}
-	currentProject, err := activeProjectByID(ctx, cfg.DB, current.ProjectID)
+	currentProject, err := httpd.ActiveProjectByID(ctx, cfg.DB, current.ProjectID)
 	if err != nil {
 		return nil, err
 	}
-	if _, err := authorizeHostProjectScope(ctx, []int64{current.ProjectID}, nil, false); err != nil {
+	if _, err := httpd.AuthorizeHostProjectScope(ctx, []int64{current.ProjectID}, nil, false); err != nil {
 		return nil, err
 	}
-	if err := authorizeIssueScopedIssue(ctx, cfg.DB, current); err != nil {
+	if err := httpd.AuthorizeIssueScopedIssue(ctx, cfg.DB, current); err != nil {
 		return nil, err
 	}
 	replyUID, kind := "", ""
@@ -339,7 +340,7 @@ func replayComment(
 }
 
 func projectCommentMutationResponse(ctx context.Context, store db.Storage, comment db.Comment) (db.Comment, error) {
-	projected, _, _, err := projectScopedCommentReplies(ctx, store, []db.Comment{comment})
+	projected, _, _, err := httpd.ProjectScopedCommentReplies(ctx, store, []db.Comment{comment})
 	if err != nil {
 		return db.Comment{}, err
 	}
@@ -349,7 +350,7 @@ func projectCommentMutationResponse(ctx context.Context, store db.Storage, comme
 	}
 	issueIDs, err := store.CommentIssueIDsByUIDs(ctx, []string{comment.ReplyToUID})
 	if err != nil {
-		return db.Comment{}, internalAPIError(err)
+		return db.Comment{}, httpd.InternalAPIError(err)
 	}
 	issueID, exists := issueIDs[comment.ReplyToUID]
 	if !exists {
@@ -361,28 +362,28 @@ func projectCommentMutationResponse(ctx context.Context, store db.Storage, comme
 	if errors.Is(err, db.ErrNotFound) {
 		// The comment exists, but its issue lookup can be filtered by native
 		// project permissions. Treat that endpoint as hidden, not pending.
-		clearCommentReply(&comment)
+		httpd.ClearCommentReply(&comment)
 		return comment, nil
 	}
 	if err != nil {
-		return db.Comment{}, internalAPIError(err)
+		return db.Comment{}, httpd.InternalAPIError(err)
 	}
 	project, err := store.ProjectByID(ctx, targetIssue.ProjectID)
 	if errors.Is(err, db.ErrNotFound) {
-		clearCommentReply(&comment)
+		httpd.ClearCommentReply(&comment)
 		return comment, nil
 	}
 	if err != nil {
-		return db.Comment{}, internalAPIError(err)
+		return db.Comment{}, httpd.InternalAPIError(err)
 	}
 	if project.DeletedAt != nil {
-		clearCommentReply(&comment)
+		httpd.ClearCommentReply(&comment)
 		return comment, nil
 	}
-	if err := authorizeCommentEndpoint(ctx, targetIssue.ProjectID); err != nil {
+	if err := httpd.AuthorizeCommentEndpoint(ctx, targetIssue.ProjectID); err != nil {
 		var apiErr *api.APIError
 		if errors.As(err, &apiErr) && apiErr.Status == 404 {
-			clearCommentReply(&comment)
+			httpd.ClearCommentReply(&comment)
 			return comment, nil
 		}
 		return db.Comment{}, err
@@ -397,7 +398,7 @@ func projectCommentMutationResponse(ctx context.Context, store db.Storage, comme
 // Any other outcome returns the original resolution error.
 func receiptIssueUID(
 	ctx context.Context,
-	cfg ServerConfig,
+	cfg httpd.Config,
 	routeProject db.Project,
 	ref, key string,
 	resolveErr error,
@@ -410,7 +411,7 @@ func receiptIssueUID(
 	match, err := cfg.DB.LookupIssueMutationIdempotency(
 		ctx, routeProject.ID, "issue.commented", key, time.Now().Add(-idempotencyWindow))
 	if err != nil {
-		return "", internalAPIError(err)
+		return "", httpd.InternalAPIError(err)
 	}
 	if match == nil {
 		return "", resolveErr

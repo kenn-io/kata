@@ -11,9 +11,11 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+
 	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/daemon"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/federationcoord"
 	"go.kenn.io/kata/internal/federationsigning"
@@ -63,7 +65,7 @@ func TestCronSummarySpokeAdmission(t *testing.T) {
 	for _, mode := range []string{"supports", "old", "trigger-old", "offline", "redirect", "credential-mismatch", "rejoin", "oversized", "v1"} {
 		t.Run(mode, func(t *testing.T) {
 			calls := 0
-			f := newCronForwardFixture(t, func(f *cronForwardFixture, cfg *daemon.ServerConfig) {
+			f := newCronForwardFixture(t, func(f *cronForwardFixture, cfg *httpd.Config) {
 				// Spokes record fresh runs only after opting in to local execution.
 				cfg.CronExecution = config.CronConfig{ReplicaExecute: "all"}
 				if mode == "credential-mismatch" {
@@ -139,7 +141,7 @@ func TestCronSummarySpokeAdmission(t *testing.T) {
 
 func TestCronSummaryAdmissionRechecksSupportAndReleasesCoordination(t *testing.T) {
 	support, calls := true, 0
-	f := newCronForwardFixture(t, func(_ *cronForwardFixture, cfg *daemon.ServerConfig) {
+	f := newCronForwardFixture(t, func(_ *cronForwardFixture, cfg *httpd.Config) {
 		// Spokes record fresh runs only after opting in to local execution.
 		cfg.CronExecution = config.CronConfig{ReplicaExecute: "all"}
 		cfg.FederationHubClient = func(context.Context, config.FederationCredential) (*http.Client, error) {
@@ -180,7 +182,7 @@ func TestCronSummaryAdmissionRechecksSupportAndReleasesCoordination(t *testing.T
 
 func TestCronSummaryAdmissionBusyRequestsRetry(t *testing.T) {
 	calls := 0
-	f := newCronForwardFixture(t, func(_ *cronForwardFixture, cfg *daemon.ServerConfig) {
+	f := newCronForwardFixture(t, func(_ *cronForwardFixture, cfg *httpd.Config) {
 		// Spokes record fresh runs only after opting in to local execution.
 		cfg.CronExecution = config.CronConfig{ReplicaExecute: "all"}
 		cfg.FederationHubClient = func(context.Context, config.FederationCredential) (*http.Client, error) {

@@ -14,9 +14,11 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/cron"
 	"go.kenn.io/kata/internal/daemon"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/testenv"
 )
@@ -41,11 +43,11 @@ func TestCronReapAuthenticatedOperator(t *testing.T) {
 		return err
 	}}
 	now := r.Run.UpdatedAt.Add(24 * time.Hour)
-	app := daemon.NewServer(daemon.ServerConfig{DB: store, Broadcaster: env.Broadcaster, UIClock: func() time.Time { return now }, Auth: config.AuthConfig{Token: "tok", RequireTokenIdentity: true}})
+	app := daemon.NewServer(httpd.Config{DB: store, Broadcaster: env.Broadcaster, UIClock: func() time.Time { return now }, Auth: config.AuthConfig{Token: "tok", RequireTokenIdentity: true}})
 	t.Cleanup(func() { require.NoError(t, app.Close()) })
 	s := httptest.NewServer(app.Handler())
 	t.Cleanup(s.Close)
-	sub := env.Broadcaster.Subscribe(daemon.SubFilter{ProjectID: p.ID})
+	sub := env.Broadcaster.Subscribe(httpd.SubFilter{ProjectID: p.ID})
 	defer sub.Unsub()
 	raw, err := json.Marshal(map[string]any{"actor": "starter", "expected_revision": r.Run.Revision})
 	require.NoError(t, err)
@@ -97,7 +99,7 @@ func TestCronReapAuthenticatedOperator(t *testing.T) {
 
 func TestCronReapConflictsAndForce(t *testing.T) {
 	var now time.Time
-	env := testenv.New(t, testenv.WithAuthToken("tok"), func(cfg *daemon.ServerConfig) { cfg.UIClock = func() time.Time { return now } })
+	env := testenv.New(t, testenv.WithAuthToken("tok"), func(cfg *httpd.Config) { cfg.UIClock = func() time.Time { return now } })
 	p := seedProject(t, env, "example-project")
 	job, _, err := env.DB.PutCronJob(t.Context(), db.PutCronJob{ProjectID: p.ID, Name: "Example job", Actor: "starter", Definition: cronHTTPDefinition(t)})
 	require.NoError(t, err)
@@ -132,7 +134,7 @@ func TestCronReapMalformedRunMatchesShow(t *testing.T) {
 
 func TestCronReapUndecodableJobRequiresForce(t *testing.T) {
 	var now time.Time
-	env := testenv.New(t, testenv.WithAuthToken("tok"), func(cfg *daemon.ServerConfig) { cfg.UIClock = func() time.Time { return now } })
+	env := testenv.New(t, testenv.WithAuthToken("tok"), func(cfg *httpd.Config) { cfg.UIClock = func() time.Time { return now } })
 	p := seedProject(t, env, "example-project")
 	job, _, err := env.DB.PutCronJob(t.Context(), db.PutCronJob{ProjectID: p.ID, Name: "Future job", Actor: "starter", Definition: cronHTTPDefinition(t)})
 	require.NoError(t, err)
@@ -224,7 +226,7 @@ func TestCronReapFederationFeatureAdmission(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			f := newCronForwardFixture(t, func(_ *cronForwardFixture, cfg *daemon.ServerConfig) {
+			f := newCronForwardFixture(t, func(_ *cronForwardFixture, cfg *httpd.Config) {
 				base := cfg.FederationHubClient
 				cfg.FederationHubClient = func(ctx context.Context, cred config.FederationCredential) (*http.Client, error) {
 					client, err := base(ctx, cred)

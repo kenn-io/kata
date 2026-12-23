@@ -14,8 +14,9 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+
 	"go.kenn.io/kata/internal/config"
-	"go.kenn.io/kata/internal/daemon"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/linearsync"
 )
@@ -81,7 +82,7 @@ func TestServiceLinearScheduledProgress(t *testing.T) {
 	w := httptest.NewRecorder()
 	s.Handler().ServeHTTP(w, linearRuntimePost(t.Context(), p.ID, "enable", strings.NewReader(`{"config":{"workspace_id":"44444444-4444-4444-8444-444444444444","team_id":"11111111-1111-4111-8111-111111111111"}}`)))
 	require.Equal(t, 200, w.Code, w.Body.String())
-	sub := s.broadcaster.Subscribe(daemon.SubFilter{ProjectID: p.ID})
+	sub := s.broadcaster.Subscribe(httpd.SubFilter{ProjectID: p.ID})
 	defer sub.Unsub()
 	record := &runtimeNotionRecordingStore{Storage: s.store, recorded: make(chan db.IssueSyncStatus, 1)}
 	s.store = record

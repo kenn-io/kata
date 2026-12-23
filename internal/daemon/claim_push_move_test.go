@@ -10,8 +10,9 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+
 	"go.kenn.io/kata/internal/config"
-	"go.kenn.io/kata/internal/daemon"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/federation"
 	"go.kenn.io/kata/internal/testenv"
@@ -39,7 +40,7 @@ func newMoveClaimFixture(t *testing.T, names ...string) *moveClaimFixture {
 		require.NoError(t, err)
 		f.hubProjects = append(f.hubProjects, p)
 	}
-	f.spoke = testenv.New(t, func(cfg *daemon.ServerConfig) {
+	f.spoke = testenv.New(t, func(cfg *httpd.Config) {
 		cfg.FederationPushPending = federation.DirectSpokePushPending(cfg.DB, cfg.Publish().Events, cfg.FederationCredentials)
 	})
 	for _, h := range f.hubProjects {
@@ -339,7 +340,7 @@ func TestClaimMovedSourceRateLimitedPreservesBusy(t *testing.T) {
 	}))
 	t.Cleanup(front.Close)
 
-	spoke := testenv.New(t, func(cfg *daemon.ServerConfig) {
+	spoke := testenv.New(t, func(cfg *httpd.Config) {
 		cfg.FederationPushPending = federation.DirectSpokePushPending(cfg.DB, cfg.Publish().Events, cfg.FederationCredentials)
 	})
 	var projects []db.Project
@@ -370,8 +371,8 @@ func TestClaimMovedSourceRateLimitedPreservesBusy(t *testing.T) {
 // in excluded same-hub projects (so supplemental source tokens are attached)
 // without leaking those issues into the caller's exposure registry.
 func TestDirectSpokePushPendingResolvesLinksUnderRestrictedCaller(t *testing.T) {
-	hub := testenv.New(t, func(cfg *daemon.ServerConfig) {
-		cfg.AuthorizeFederationReference = func(context.Context, db.Transaction, daemon.HostFederationAccessRequest, daemon.HostFederationAccessRequest) error {
+	hub := testenv.New(t, func(cfg *httpd.Config) {
+		cfg.AuthorizeFederationReference = func(context.Context, db.Transaction, httpd.HostFederationAccessRequest, httpd.HostFederationAccessRequest) error {
 			return nil
 		}
 	})

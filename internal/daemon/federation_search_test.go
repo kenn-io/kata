@@ -19,9 +19,10 @@ import (
 	sdkmcp "github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
 	clientpkg "go.kenn.io/kata/internal/client"
 	"go.kenn.io/kata/internal/config"
-	"go.kenn.io/kata/internal/daemon"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/embedding"
 	"go.kenn.io/kata/internal/httpurl"
@@ -32,7 +33,7 @@ import (
 	kataclient "go.kenn.io/kata/pkg/client"
 )
 
-func connectSearchMCP(t *testing.T, cfg daemon.ServerConfig) *sdkmcp.ClientSession {
+func connectSearchMCP(t *testing.T, cfg httpd.Config) *sdkmcp.ClientSession {
 	t.Helper()
 	server := startTestServer(t, cfg)
 	client, err := kataclient.NewWithHTTPClient(server.URL, server.Client())
@@ -73,7 +74,7 @@ func TestDirectSpokeSearchUnpulledReferenceCannotResolveCollision(t *testing.T) 
 	require.Len(t, result.Results, 1)
 	require.Zero(t, result.Results[0].Issue.ID)
 	require.Equal(t, issue.UID, result.Results[0].Issue.ShortID)
-	session := connectSearchMCP(t, daemon.ServerConfig{DB: spoke.DB})
+	session := connectSearchMCP(t, httpd.Config{DB: spoke.DB})
 	shown, err := session.CallTool(ctx, &sdkmcp.CallToolParams{Name: "kata_show", Arguments: map[string]any{"ref": replica.Name + "#" + result.Results[0].Issue.ShortID}})
 	require.NoError(t, err)
 	require.True(t, shown.IsError, "%+v", shown.Content)
@@ -95,9 +96,9 @@ func newDirectSpokeSearchFixtureWithHub(t *testing.T) (*testenv.Env, *testenv.En
 	require.NoError(t, err)
 	_, err = idx.Fill(ctx, key, leaseRecoveryEmbedder{}.EncodeFunc(), 64, nil, nil)
 	require.NoError(t, err)
-	manager, err := daemon.NewWebSessionManager(daemon.WebSessionManagerConfig{Origin: "https://spoke.example", InstanceID: "spoke"})
+	manager, err := httpd.NewWebSessionManager(httpd.WebSessionManagerConfig{Origin: "https://spoke.example", InstanceID: "spoke"})
 	require.NoError(t, err)
-	spoke := testenv.New(t, func(cfg *daemon.ServerConfig) {
+	spoke := testenv.New(t, func(cfg *httpd.Config) {
 		cfg.EmbeddingUnavailableReason = "local vector index unavailable"
 		cfg.WebSessions = manager
 	})
@@ -181,7 +182,7 @@ func TestFederationSearchIndexUnavailable(t *testing.T) {
 	t.Run("index unavailable", func(t *testing.T) {
 		emb, err := embedding.New(embedding.Config{BaseURL: "https://example.test", Model: "example", Dims: 2})
 		require.NoError(t, err)
-		hub := testenv.New(t, func(cfg *daemon.ServerConfig) {
+		hub := testenv.New(t, func(cfg *httpd.Config) {
 			cfg.Embedder, cfg.EmbeddingUnavailableReason = emb, "vector index unavailable"
 		})
 		project, _ := createClaimHubIssue(t, hub)
@@ -202,7 +203,7 @@ func TestFederationSearchIndexUnavailable(t *testing.T) {
 		idx, err := vector.Open(ctx, filepath.Join(t.TempDir(), "vectors.db"))
 		require.NoError(t, err)
 		t.Cleanup(func() { require.NoError(t, idx.Close()) })
-		hub := testenv.New(t, func(cfg *daemon.ServerConfig) { cfg.Embedder, cfg.VectorIndex = emb, idx })
+		hub := testenv.New(t, func(cfg *httpd.Config) { cfg.Embedder, cfg.VectorIndex = emb, idx })
 		project, _ := createClaimHubIssue(t, hub)
 		_, err = idx.RefreshMirror(ctx, hub.DB, nil)
 		require.NoError(t, err)
@@ -232,7 +233,7 @@ func TestOffSpokeUsesLocalWordSearch(t *testing.T) {
 		w.WriteHeader(http.StatusInternalServerError)
 	}))
 	t.Cleanup(hub.Close)
-	spoke := testenv.New(t, func(cfg *daemon.ServerConfig) { cfg.EmbeddingsOff = true })
+	spoke := testenv.New(t, func(cfg *httpd.Config) { cfg.EmbeddingsOff = true })
 	project, err := spoke.DB.CreateProject(t.Context(), "spoke-project")
 	require.NoError(t, err)
 	_, _, err = spoke.DB.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: project.ID, Title: "pending zebra", Author: "tester"})
@@ -272,7 +273,7 @@ func TestDirectSpokeSearchMCPMissingEmbeddings(t *testing.T) {
 	spoke, _, _, unpulled := newDirectSpokeSearchFixture(t)
 	_, err := spoke.DB.CreateProject(ctx, "local-only")
 	require.NoError(t, err)
-	session := connectSearchMCP(t, daemon.ServerConfig{DB: spoke.DB})
+	session := connectSearchMCP(t, httpd.Config{DB: spoke.DB})
 	result, err := session.CallTool(ctx, &sdkmcp.CallToolParams{Name: "kata_search", Arguments: map[string]any{"query": "concept", "mode": "semantic"}})
 	require.NoError(t, err)
 	require.False(t, result.IsError, "%+v", result.Content)
@@ -330,7 +331,7 @@ func TestDirectSpokeSearchMCPLocalAndHubSemantic(t *testing.T) {
 	require.Len(t, inputs, 1)
 	require.Contains(t, inputs[0], "local concept")
 	require.NoError(t, localIndex.CutOver(ctx, localKey))
-	configuredSession := connectSearchMCP(t, daemon.ServerConfig{DB: spoke.DB, Embedder: localEmbedder, VectorIndex: localIndex})
+	configuredSession := connectSearchMCP(t, httpd.Config{DB: spoke.DB, Embedder: localEmbedder, VectorIndex: localIndex})
 	result, err := configuredSession.CallTool(ctx, &sdkmcp.CallToolParams{Name: "kata_search", Arguments: map[string]any{"query": "concept", "mode": "semantic"}})
 	require.NoError(t, err)
 	require.False(t, result.IsError, "%+v", result.Content)

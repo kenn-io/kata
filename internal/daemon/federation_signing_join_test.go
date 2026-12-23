@@ -10,15 +10,16 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+
 	"go.kenn.io/kata/internal/config"
-	"go.kenn.io/kata/internal/daemon"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/testenv"
 )
 
 func TestReplicaJoinRetainsSigningReferencesBeforeSync(t *testing.T) {
 	t.Setenv("TEST_REPLICA_SIGNING_KEY", strings.Repeat("k", 64))
 	credentials := newReplicaCredentialStore()
-	env := testenv.New(t, func(cfg *daemon.ServerConfig) { cfg.FederationCredentials = credentials })
+	env := testenv.New(t, func(cfg *httpd.Config) { cfg.FederationCredentials = credentials })
 	resp, raw := envDoRaw(t, env, http.MethodPost, "/api/v1/federation/replicas", json.RawMessage(`{"hub_url":"https://HUB.EXAMPLE:443/mount","hub_project_id":1,"hub_project_uid":"01HZNQ7VFPK1XGD8R5MABCD4EX","project_name":"spoke-project","replay_horizon_event_id":1,"token":"enrollment","capabilities":"pull","actor":"example-actor","signing_key_id":"key-a","signing_key_env":"TEST_REPLICA_SIGNING_KEY"}`), nil)
 	require.Equal(t, http.StatusOK, resp.StatusCode, string(raw))
 	stored, found, err := credentials.FederationCredential(t.Context(), "01HZNQ7VFPK1XGD8R5MABCD4EX")
@@ -64,7 +65,7 @@ func TestConfigureSigningIsNotLostToConcurrentRejoin(t *testing.T) {
 		replicaCredentialStore: newReplicaCredentialStore(),
 		paused:                 make(chan struct{}), resume: make(chan struct{}),
 	}
-	env := testenv.New(t, func(cfg *daemon.ServerConfig) { cfg.FederationCredentials = credentials })
+	env := testenv.New(t, func(cfg *httpd.Config) { cfg.FederationCredentials = credentials })
 	join := `{"hub_url":"https://hub.example","hub_project_id":1,"hub_project_uid":"01HZNQ7VFPK1XGD8R5MABCD4EX","project_name":"spoke-project","replay_horizon_event_id":1,"token":"enrollment","capabilities":"pull","actor":"example-actor"`
 	resp, raw := envDoRaw(t, env, http.MethodPost, "/api/v1/federation/replicas",
 		json.RawMessage(join+`,"signing_key_id":"key-old","signing_key_env":"TEST_OLD_SIGNING_KEY"}`), nil)

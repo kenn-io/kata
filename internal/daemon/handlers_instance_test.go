@@ -12,7 +12,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/kata/internal/api"
-	"go.kenn.io/kata/internal/daemon"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/sqlitestore"
 	"go.kenn.io/kata/internal/testenv"
@@ -54,7 +54,7 @@ func TestInstance_503WhenUIDUnset(t *testing.T) {
 	t.Cleanup(func() { _ = ro.Close() })
 	require.Empty(t, ro.InstanceUID(), "OpenReadOnly must yield empty cached InstanceUID")
 
-	ts := startTestServer(t, daemon.ServerConfig{DB: ro, StartedAt: time.Now().UTC()})
+	ts := startTestServer(t, httpd.Config{DB: ro, StartedAt: time.Now().UTC()})
 
 	resp, bs := getStatusBody(t, ts, "/api/v1/instance")
 	assertAPIError(t, resp.StatusCode, bs, http.StatusServiceUnavailable, "instance_uid_unset")

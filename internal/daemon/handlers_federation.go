@@ -9,42 +9,42 @@ import (
 	"strings"
 	"time"
 
-	"go.kenn.io/kata/internal/federation/joincommand"
-	"go.kenn.io/kata/internal/federationsigning/signingpolicy"
-	"go.kenn.io/kata/internal/httpurl"
-	"go.kenn.io/kata/internal/shellquote"
-
 	"github.com/danielgtaylor/huma/v2"
 
 	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/config"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/federation/joincommand"
+	"go.kenn.io/kata/internal/federationsigning/signingpolicy"
+	"go.kenn.io/kata/internal/httpurl"
+	"go.kenn.io/kata/internal/shellquote"
 	katauid "go.kenn.io/kata/internal/uid"
 )
 
 func requireLegacyFederationEnrollmentAuthority(ctx context.Context) error {
-	principal, ok := PrincipalFromContext(ctx)
+	principal, ok := httpd.PrincipalFromContext(ctx)
 	if ok {
 		switch principal.Kind {
-		case PrincipalDBToken:
+		case httpd.PrincipalDBToken:
 			if principal.TokenID > 0 {
 				return api.NewError(http.StatusForbidden, "federation_enrollment_requires_relay",
 					"database account tokens must use relay enrollments",
 					"include relay configuration so the enrollment remains bound to this account token", nil)
 			}
-			return projectAccessDenied()
-		case PrincipalHost:
+			return httpd.ProjectAccessDenied()
+		case httpd.PrincipalHost:
 			// The mounted host's operation middleware has already checked its
 			// independent federation-administration grant and project scope.
 			return nil
-		case PrincipalBootstrap, PrincipalStaticToken:
+		case httpd.PrincipalBootstrap, httpd.PrincipalStaticToken:
 			return nil
 		default:
-			return projectAccessDenied()
+			return httpd.ProjectAccessDenied()
 		}
 	}
-	if !projectOwnerAuthority(ctx) {
-		return projectAccessDenied()
+	if !httpd.ProjectOwnerAuthority(ctx) {
+		return httpd.ProjectAccessDenied()
 	}
 	return nil
 }
@@ -54,15 +54,15 @@ func requireLegacyFederationEnrollmentAuthority(ctx context.Context) error {
 // expiry cannot leave an independent grant behind. Bootstrap chooses an
 // existing account explicitly; historical unscoped tokens identify the account.
 func directFederationEnrollmentActor(ctx context.Context, store db.Storage, requestedActor string) (string, error) {
-	principal, _ := PrincipalFromContext(ctx)
-	if principal.Kind == PrincipalBootstrap {
+	principal, _ := httpd.PrincipalFromContext(ctx)
+	if principal.Kind == httpd.PrincipalBootstrap {
 		actor := strings.TrimSpace(requestedActor)
 		if err := db.ValidateTokenActor(actor); err != nil {
 			return "", api.NewError(http.StatusBadRequest, "validation", "actor must name an existing hub account", "create an account token before enrolling this actor", nil)
 		}
 		tokens, err := store.ListAPITokens(ctx)
 		if err != nil {
-			return "", internalAPIError(err)
+			return "", httpd.InternalAPIError(err)
 		}
 		for _, token := range tokens {
 			if token.Actor == actor && token.Scope == nil {
@@ -73,7 +73,7 @@ func directFederationEnrollmentActor(ctx context.Context, store db.Storage, requ
 	}
 	// Preserve attributed-write errors such as actor_header_required before
 	// checking whether this principal may administer legacy enrollments.
-	actor, err := attributedActor(ctx, requestedActor)
+	actor, err := httpd.AttributedActor(ctx, requestedActor)
 	if err != nil {
 		return "", err
 	}
@@ -99,11 +99,11 @@ func requireEnrollmentActorProjectAccess(ctx context.Context, store db.Storage, 
 		return nil
 	}
 	if err != nil {
-		return internalAPIError(err)
+		return httpd.InternalAPIError(err)
 	}
 	allowed, err := store.AccessibleProjectUIDs(ctx, actor)
 	if err != nil {
-		return internalAPIError(err)
+		return httpd.InternalAPIError(err)
 	}
 	if !slices.Contains(allowed, project.UID) {
 		return api.NewError(http.StatusBadRequest, "validation", "actor cannot access this project",
@@ -112,21 +112,13 @@ func requireEnrollmentActorProjectAccess(ctx context.Context, store db.Storage, 
 	return nil
 }
 
-func rejectRelayCredentialOnLegacyEvents(principal federationPrincipal) error {
-	if principal.RelayBindingUID == "" {
-		return nil
-	}
-	return api.NewError(http.StatusForbidden, "relay_protocol_required",
-		"negotiated relay credentials must use the relay transport endpoints", "", nil)
-}
-
-func registerFederationHandlers(humaAPI huma.API, cfg ServerConfig) {
+func registerFederationHandlers(humaAPI huma.API, cfg httpd.Config) {
 	huma.Register(humaAPI, huma.Operation{OperationID: "searchFederationProject", Method: http.MethodGet, Path: "/api/v1/projects/{project_id}/federation/search"}, func(ctx context.Context, in *api.FederationSearchRequest) (*api.FederationSearchResponse, error) {
-		ctx, principal, err := authorizeFederationRequest(ctx, cfg, in.Authorization, in.ProjectID, "pull", federationTransportOperation("searchFederationProject"))
+		ctx, principal, err := httpd.AuthorizeFederationRequest(ctx, cfg, in.Authorization, in.ProjectID, "pull", httpd.FederationTransportOperation("searchFederationProject"))
 		if err != nil {
 			return nil, err
 		}
-		if err := rejectRelayCredentialOnLegacyEvents(principal); err != nil {
+		if err := httpd.RejectRelayCredentialOnLegacyEvents(principal); err != nil {
 			return nil, err
 		}
 		if strings.TrimSpace(in.Query) == "" {
@@ -146,13 +138,13 @@ func registerFederationHandlers(humaAPI huma.API, cfg ServerConfig) {
 			if me, ok := errors.AsType[*modeError](err); ok {
 				return nil, api.NewError(me.Status(), "unavailable", me.Error(), "", nil)
 			}
-			return nil, internalAPIError(err)
+			return nil, httpd.InternalAPIError(err)
 		}
 		markEmbeddingUnavailable(&res, cfg.EmbeddingUnavailableReason, mode)
 		out := &api.FederationSearchResponse{}
 		out.Body.Hits = make([]api.FederationSearchHit, 0, len(res.Hits))
 		for _, hit := range res.Hits {
-			out.Body.Hits = append(out.Body.Hits, api.FederationSearchHit{Issue: hit.Issue, Score: hit.Score, WebURL: issueWebURL(cfg, hit.Issue.UID), MatchedIn: hit.MatchedIn})
+			out.Body.Hits = append(out.Body.Hits, api.FederationSearchHit{Issue: hit.Issue, Score: hit.Score, WebURL: httpd.IssueWebURL(cfg, hit.Issue.UID), MatchedIn: hit.MatchedIn})
 		}
 		out.Body.Mode = string(res.Mode)
 		out.Body.DegradedReason = res.DegradedReason
@@ -177,15 +169,15 @@ func registerFederationHandlers(humaAPI huma.API, cfg ServerConfig) {
 		if requestedActor == "" {
 			requestedActor = "federation"
 		}
-		actor, err := attributedActor(ctx, requestedActor)
+		actor, err := httpd.AttributedActor(ctx, requestedActor)
 		if err != nil {
-			principal, _ := PrincipalFromContext(ctx)
-			if principal.Kind == PrincipalBootstrap {
+			principal, _ := httpd.PrincipalFromContext(ctx)
+			if principal.Kind == httpd.PrincipalBootstrap {
 				body, metadataErr := enabledHubFederationBody(ctx, cfg.DB, in.ProjectID)
 				if metadataErr == nil {
 					return &api.ProjectFederationResponse{Body: body}, nil
 				}
-				if _, err := activeProjectByID(ctx, cfg.DB, in.ProjectID); err != nil {
+				if _, err := httpd.ActiveProjectByID(ctx, cfg.DB, in.ProjectID); err != nil {
 					return nil, err
 				}
 				// Only a missing binding can be fixed by an account-token enable;
@@ -232,14 +224,14 @@ func registerFederationHandlers(humaAPI huma.API, cfg ServerConfig) {
 		Method:      "GET",
 		Path:        "/api/v1/federation/status",
 	}, func(ctx context.Context, in *api.FederationStatusRequest) (*api.FederationStatusResponse, error) {
-		body, err := federationStatusBody(ctx, cfg.DB, cfg.federationCredentialStore(), cfg.FederationConfigProjectStatus, nil, includeContains(in.Include, "archived"))
+		body, err := federationStatusBody(ctx, cfg.DB, cfg.FederationCredentialStore(), cfg.FederationConfigProjectStatus, nil, httpd.IncludeContains(in.Include, "archived"))
 		if err != nil {
 			return nil, err
 		}
 		if err := addFederationEmbeddingStatus(ctx, cfg, &body); err != nil {
 			return nil, err
 		}
-		if err := addFederationRootSigningStatus(ctx, cfg, &body); err != nil {
+		if err := httpd.AddFederationRootSigningStatus(ctx, cfg, &body); err != nil {
 			return nil, err
 		}
 		if err := addFederationRelayCapacityStatus(ctx, cfg, &body); err != nil {
@@ -254,14 +246,14 @@ func registerFederationHandlers(humaAPI huma.API, cfg ServerConfig) {
 		Method:      "GET",
 		Path:        "/api/v1/projects/{project_id}/federation/status",
 	}, func(ctx context.Context, in *api.ProjectFederationStatusRequest) (*api.FederationStatusResponse, error) {
-		body, err := federationStatusBody(ctx, cfg.DB, cfg.federationCredentialStore(), cfg.FederationConfigProjectStatus, &in.ProjectID, false)
+		body, err := federationStatusBody(ctx, cfg.DB, cfg.FederationCredentialStore(), cfg.FederationConfigProjectStatus, &in.ProjectID, false)
 		if err != nil {
 			return nil, err
 		}
 		if err := addFederationEmbeddingStatus(ctx, cfg, &body); err != nil {
 			return nil, err
 		}
-		if err := addFederationRootSigningStatus(ctx, cfg, &body); err != nil {
+		if err := httpd.AddFederationRootSigningStatus(ctx, cfg, &body); err != nil {
 			return nil, err
 		}
 		if err := finishFederationProjectStatus(ctx, cfg, &body, in.Compact, in.OmitErrors); err != nil {
@@ -275,11 +267,11 @@ func registerFederationHandlers(humaAPI huma.API, cfg ServerConfig) {
 		Method:      "POST",
 		Path:        "/api/v1/projects/{project_id}/federation/quarantine/{quarantine_id}/skip",
 	}, func(ctx context.Context, in *api.SkipFederationQuarantineRequest) (*api.SkipFederationQuarantineResponse, error) {
-		actor, err := attributedActor(ctx, in.Body.Actor)
+		actor, err := httpd.AttributedActor(ctx, in.Body.Actor)
 		if err != nil {
 			return nil, err
 		}
-		if err := validateExactConfirm(in.Confirm, fmt.Sprintf("SKIP FEDERATION BATCH %d", in.QuarantineID)); err != nil {
+		if err := httpd.ValidateExactConfirm(in.Confirm, fmt.Sprintf("SKIP FEDERATION BATCH %d", in.QuarantineID)); err != nil {
 			return nil, err
 		}
 		q, err := cfg.DB.SkipFederationQuarantine(ctx, db.SkipFederationQuarantineParams{
@@ -297,7 +289,7 @@ func registerFederationHandlers(humaAPI huma.API, cfg ServerConfig) {
 				"relay quarantine requires retry after compatible recovery; skip is unsupported", "", nil)
 		}
 		if err != nil {
-			return nil, internalAPIError(err)
+			return nil, httpd.InternalAPIError(err)
 		}
 		return &api.SkipFederationQuarantineResponse{Body: federationQuarantineSummary(q)}, nil
 	})
@@ -307,11 +299,11 @@ func registerFederationHandlers(humaAPI huma.API, cfg ServerConfig) {
 		Method:      "POST",
 		Path:        "/api/v1/projects/{project_id}/federation/quarantine/{quarantine_id}/retry",
 	}, func(ctx context.Context, in *api.RetryFederationQuarantineRequest) (*api.RetryFederationQuarantineResponse, error) {
-		actor, err := attributedActor(ctx, in.Body.Actor)
+		actor, err := httpd.AttributedActor(ctx, in.Body.Actor)
 		if err != nil {
 			return nil, err
 		}
-		if err := validateExactConfirm(in.Confirm, fmt.Sprintf("RETRY FEDERATION BATCH %d", in.QuarantineID)); err != nil {
+		if err := httpd.ValidateExactConfirm(in.Confirm, fmt.Sprintf("RETRY FEDERATION BATCH %d", in.QuarantineID)); err != nil {
 			return nil, err
 		}
 		q, err := cfg.DB.RetryFederationQuarantine(ctx, db.RetryFederationQuarantineParams{
@@ -329,7 +321,7 @@ func registerFederationHandlers(humaAPI huma.API, cfg ServerConfig) {
 				"legacy federation quarantine retry only supports push quarantines", "", nil)
 		}
 		if err != nil {
-			return nil, internalAPIError(err)
+			return nil, httpd.InternalAPIError(err)
 		}
 		return &api.RetryFederationQuarantineResponse{Body: federationQuarantineSummary(q)}, nil
 	})
@@ -340,9 +332,9 @@ func registerFederationHandlers(humaAPI huma.API, cfg ServerConfig) {
 		Path:        "/api/v1/projects/{project_id}/federation/metadata",
 	}, func(ctx context.Context, in *api.FederationProjectMetadataRequest) (*api.ProjectFederationResponse, error) {
 		var err error
-		var principal federationPrincipal
-		ctx, principal, err = authorizeFederationRequestForCapabilities(ctx, cfg, in.Authorization, in.ProjectID, []string{"pull", "push"},
-			federationTransportOperation("getFederationProjectMetadata"))
+		var principal httpd.FederationPrincipal
+		ctx, principal, err = httpd.AuthorizeFederationRequestForCapabilities(ctx, cfg, in.Authorization, in.ProjectID, []string{"pull", "push"},
+			httpd.FederationTransportOperation("getFederationProjectMetadata"))
 		if err != nil {
 			return nil, err
 		}
@@ -397,8 +389,8 @@ func registerFederationHandlers(humaAPI huma.API, cfg ServerConfig) {
 			return nil, api.NewError(http.StatusBadRequest, "validation",
 				"allow_adoption_snapshot_authors requires project_id", "", nil)
 		}
-		if in.Body.ProjectID == nil && !projectOwnerAuthority(ctx) {
-			return nil, projectAccessDenied()
+		if in.Body.ProjectID == nil && !httpd.ProjectOwnerAuthority(ctx) {
+			return nil, httpd.ProjectAccessDenied()
 		}
 		var projectIDs []int64
 		if in.Body.ProjectID != nil {
@@ -411,7 +403,7 @@ func registerFederationHandlers(humaAPI huma.API, cfg ServerConfig) {
 		var err error
 		// A name belongs to the instance across every project, so naming
 		// also requires a global host decision for a project-scoped grant.
-		ctx, err = authorizeHostProjectScope(ctx, projectIDs, nil, in.Body.ProjectID == nil || in.Body.SpokeName != "")
+		ctx, err = httpd.AuthorizeHostProjectScope(ctx, projectIDs, nil, in.Body.ProjectID == nil || in.Body.SpokeName != "")
 		if err != nil {
 			return nil, err
 		}
@@ -478,7 +470,7 @@ func registerFederationHandlers(humaAPI huma.API, cfg ServerConfig) {
 				"federation enrollment token conflicts with an existing enrollment", "", nil)
 		}
 		if err != nil {
-			return nil, internalAPIError(err)
+			return nil, httpd.InternalAPIError(err)
 		}
 		out := federationEnrollmentToOut(created.Enrollment, created.Token)
 		out.SpokeName = federationSpokeNameForCredentialResponse(ctx, cfg.DB, created.Enrollment.SpokeInstanceUID)
@@ -513,7 +505,7 @@ func registerFederationHandlers(humaAPI huma.API, cfg ServerConfig) {
 				"replacement token is required", "", nil)
 		}
 		var err error
-		ctx, err = authorizeHostProjectScope(ctx, []int64{in.Body.ProjectID}, nil, false)
+		ctx, err = httpd.AuthorizeHostProjectScope(ctx, []int64{in.Body.ProjectID}, nil, false)
 		if err != nil {
 			return nil, err
 		}
@@ -538,7 +530,7 @@ func registerFederationHandlers(humaAPI huma.API, cfg ServerConfig) {
 				"federation enrollment token conflicts with an existing enrollment", "", nil)
 		}
 		if err != nil {
-			return nil, internalAPIError(err)
+			return nil, httpd.InternalAPIError(err)
 		}
 		out := federationEnrollmentToOut(created.Enrollment, created.Token)
 		out.SpokeName = federationSpokeNameForCredentialResponse(ctx, cfg.DB, created.Enrollment.SpokeInstanceUID)
@@ -552,11 +544,11 @@ func registerFederationHandlers(humaAPI huma.API, cfg ServerConfig) {
 	}, func(ctx context.Context, _ *api.ListFederationEnrollmentsRequest) (*api.ListFederationEnrollmentsResponse, error) {
 		enrollments, err := cfg.DB.ListFederationEnrollments(ctx)
 		if err != nil {
-			return nil, internalAPIError(err)
+			return nil, httpd.InternalAPIError(err)
 		}
 		names, err := cfg.DB.ListFederationSpokeNames(ctx)
 		if err != nil {
-			return nil, internalAPIError(err)
+			return nil, httpd.InternalAPIError(err)
 		}
 		out := make([]api.FederationEnrollmentOut, 0, len(enrollments))
 		for _, enrollment := range enrollments {
@@ -598,7 +590,7 @@ func registerFederationHandlers(humaAPI huma.API, cfg ServerConfig) {
 			if errors.Is(err, db.ErrNotFound) {
 				return nil, api.NewError(http.StatusNotFound, "federation_enrollment_not_found", "federation enrollment not found", "", nil)
 			}
-			return nil, internalAPIError(err)
+			return nil, httpd.InternalAPIError(err)
 		}
 		return &api.RevokeFederationEnrollmentResponse{
 			Body: api.RevokeFederationEnrollmentBody{ID: in.EnrollmentID, Revoked: true},
@@ -626,14 +618,14 @@ func registerFederationHandlers(humaAPI huma.API, cfg ServerConfig) {
 			signing = &source
 		}
 
-		actor := actorFor(ctx, in.Body.Actor)
+		actor := httpd.ActorFor(ctx, in.Body.Actor)
 		if err := db.ValidateTokenActor(actor); err != nil {
 			return nil, api.NewError(400, "validation", err.Error(), "", nil)
 		}
 		result, err := EnsureFederationReplica(
 			ctx,
 			cfg.DB,
-			cfg.federationCredentialStore(),
+			cfg.FederationCredentialStore(),
 			cfg.FederationWake,
 			EnsureFederationReplicaParams{
 				HubClientFactory:     cfg.FederationHubClient,
@@ -654,19 +646,19 @@ func registerFederationHandlers(humaAPI huma.API, cfg ServerConfig) {
 				PushEnabled:   in.Body.PushEnabled,
 				AdoptExisting: in.Body.AdoptExisting,
 				ProjectEventSink: func(event db.Event) {
-					deliverProjectMutation(cfg, &event)
+					httpd.DeliverProjectMutation(cfg, &event)
 				},
 				ProjectResetSink: cfg.Publish().Reset,
 			},
 		)
 		if result.CreatedEvent != nil {
-			recordProjectAccessCatalogMutation(ctx, result.Project.UID)
+			httpd.RecordProjectAccessCatalogMutation(ctx, result.Project.UID)
 		}
 		if err != nil {
 			return nil, federationReplicaAPIError(err)
 		}
 		return &api.CreateFederationReplicaResponse{Body: api.CreateFederationReplicaResponseBody{
-			Project:               dbProjectToOut(result.Project),
+			Project:               httpd.DbProjectToOut(result.Project),
 			Binding:               federationBindingToOut(result.Binding),
 			Adopted:               result.Adopted,
 			AdoptionSnapshotCount: result.AdoptionSnapshotCount,
@@ -689,7 +681,7 @@ func registerFederationHandlers(humaAPI huma.API, cfg ServerConfig) {
 			result, err := RebindFederationReplica(
 				ctx,
 				cfg.DB,
-				cfg.federationCredentialStore(),
+				cfg.FederationCredentialStore(),
 				RebindFederationReplicaParams{
 					ProjectID:     in.ProjectID,
 					HubCatalog:    catalog,
@@ -701,11 +693,11 @@ func registerFederationHandlers(humaAPI huma.API, cfg ServerConfig) {
 			}
 			oldOrigin, err := httpurl.CanonicalHTTPOrigin(result.PreviousHubURL)
 			if err != nil {
-				return nil, internalAPIError(fmt.Errorf("canonicalize previous federation origin: %w", err))
+				return nil, httpd.InternalAPIError(fmt.Errorf("canonicalize previous federation origin: %w", err))
 			}
 			newOrigin, err := httpurl.CanonicalHTTPOrigin(result.Binding.HubURL)
 			if err != nil {
-				return nil, internalAPIError(fmt.Errorf("canonicalize rebound federation origin: %w", err))
+				return nil, httpd.InternalAPIError(fmt.Errorf("canonicalize rebound federation origin: %w", err))
 			}
 			if cfg.FederationWake != nil {
 				cfg.FederationWake()
@@ -736,9 +728,9 @@ func registerFederationHandlers(humaAPI huma.API, cfg ServerConfig) {
 		if disposition != "detach" && disposition != "archive" {
 			return nil, api.NewError(http.StatusBadRequest, "validation", `disposition must be "detach" or "archive"`, "", nil)
 		}
-		if disposition == "archive" && !projectOwnerAuthority(ctx) {
-			if hostAccessGoverns(ctx) {
-				authorizedContext, authErr := authorizeAdditionalHostOperation(ctx, "removeProject")
+		if disposition == "archive" && !httpd.ProjectOwnerAuthority(ctx) {
+			if httpd.HostAccessGoverns(ctx) {
+				authorizedContext, authErr := httpd.AuthorizeAdditionalHostOperation(ctx, "removeProject")
 				if authErr != nil {
 					return nil, authErr
 				}
@@ -747,7 +739,7 @@ func registerFederationHandlers(humaAPI huma.API, cfg ServerConfig) {
 				return nil, err
 			}
 		}
-		actor, err := attributedActor(ctx, in.Body.Actor)
+		actor, err := httpd.AttributedActor(ctx, in.Body.Actor)
 		if err != nil {
 			return nil, err
 		}
@@ -775,12 +767,12 @@ func registerFederationHandlers(humaAPI huma.API, cfg ServerConfig) {
 			if binding.Role != db.FederationRoleSpoke {
 				return nil, api.NewError(http.StatusConflict, "not_a_spoke", "federation binding is not a spoke", "", nil)
 			}
-			managed, managedAvailable := cfg.federationCredentialStore().(config.FederationManagedCredentialStore)
+			managed, managedAvailable := cfg.FederationCredentialStore().(config.FederationManagedCredentialStore)
 			skipLifecycle := in.Body.Prepare && managedAvailable && binding.RelayConfig == nil
 			if !in.Body.Preflight && !in.Body.Prepare && disposition == "detach" && managedAvailable && binding.RelayConfig == nil {
 				project, err := cfg.DB.ProjectByID(ctx, in.ProjectID)
 				if err != nil {
-					return nil, internalAPIError(err)
+					return nil, httpd.InternalAPIError(err)
 				}
 				saved, found, err := config.FindProjectManagedCredential(ctx, managed, project.UID, project.Name)
 				if err != nil {
@@ -805,7 +797,7 @@ func registerFederationHandlers(humaAPI huma.API, cfg ServerConfig) {
 				return nil, api.NewError(http.StatusConflict, "federation_lifecycle_unavailable", "relay lifecycle preflight is unavailable", "", nil)
 			}
 		} else if !errors.Is(bErr, db.ErrNotFound) {
-			return nil, internalAPIError(bErr)
+			return nil, httpd.InternalAPIError(bErr)
 		}
 
 		if in.Body.Preflight && in.Body.Prepare {
@@ -828,14 +820,14 @@ func registerFederationHandlers(humaAPI huma.API, cfg ServerConfig) {
 			case errors.Is(err, db.ErrNotFound):
 				return nil, api.NewError(http.StatusNotFound, "project_not_found", "project not found", "", nil)
 			case err != nil:
-				return nil, internalAPIError(err)
+				return nil, httpd.InternalAPIError(err)
 			}
 			// Mirror RemoveProject's refusal for a live archive target; an
 			// already-archived project passes (the real call resumes).
 			if disposition == "archive" && project.DeletedAt == nil && !in.Body.Force {
 				openIssues, err := cfg.DB.CountOpenIssues(ctx, in.ProjectID)
 				if err != nil {
-					return nil, internalAPIError(err)
+					return nil, httpd.InternalAPIError(err)
 				}
 				if openIssues > 0 {
 					return nil, api.NewError(http.StatusConflict, "project_has_open_issues", "project has open issues",
@@ -845,9 +837,9 @@ func registerFederationHandlers(humaAPI huma.API, cfg ServerConfig) {
 			}
 			body := api.LeaveFederationReplicaResultBody{
 				Disposition: disposition,
-				Project:     dbProjectToOut(project),
+				Project:     httpd.DbProjectToOut(project),
 			}
-			managed, ok := cfg.federationCredentialStore().(config.FederationManagedCredentialStore)
+			managed, ok := cfg.FederationCredentialStore().(config.FederationManagedCredentialStore)
 			if ok {
 				var (
 					match   config.FederationManagedCredentialReservation
@@ -917,22 +909,22 @@ func registerFederationHandlers(humaAPI huma.API, cfg ServerConfig) {
 				return nil, federationReplicaAPIError(err)
 			default:
 				cfg.Publish().Event(project.ID, *evt)
-				body.Project = dbProjectToOut(project)
+				body.Project = httpd.DbProjectToOut(project)
 				body.Archived = true
 			}
 		}
 
-		if managed, ok := cfg.federationCredentialStore().(config.FederationManagedCredentialStore); ok {
+		if managed, ok := cfg.FederationCredentialStore().(config.FederationManagedCredentialStore); ok {
 			project, err := cfg.DB.ProjectByID(ctx, in.ProjectID)
 			if errors.Is(err, db.ErrNotFound) {
 				return nil, api.NewError(http.StatusNotFound, "project_not_found", "project not found", "", nil)
 			}
 			if err != nil {
-				return nil, internalAPIError(err)
+				return nil, httpd.InternalAPIError(err)
 			}
 			match, found, err := config.FindProjectManagedCredential(ctx, managed, project.UID, project.Name)
 			if err != nil {
-				return nil, internalAPIError(err)
+				return nil, httpd.InternalAPIError(err)
 			}
 			if found && match.Credential.Provider != nil {
 				if _, err := releaseFederationProvider(ctx, cfg.DB, managed, project, match.Credential.Provider.RequestID); err != nil {
@@ -948,7 +940,7 @@ func registerFederationHandlers(humaAPI huma.API, cfg ServerConfig) {
 		res, err := LeaveFederationReplica(
 			ctx,
 			cfg.DB,
-			cfg.federationCredentialStore(),
+			cfg.FederationCredentialStore(),
 			cfg.FederationWake,
 			in.ProjectID,
 		)
@@ -967,7 +959,7 @@ func registerFederationHandlers(humaAPI huma.API, cfg ServerConfig) {
 				nil,
 			)
 		case err != nil:
-			return nil, internalAPIError(err)
+			return nil, httpd.InternalAPIError(err)
 		}
 		// Zero role means there was no binding: this is the idempotent resume
 		// (only the credential delete below may still have work to do), so the
@@ -976,9 +968,9 @@ func registerFederationHandlers(humaAPI huma.API, cfg ServerConfig) {
 		if !body.Archived {
 			project, err := cfg.DB.ProjectByID(ctx, in.ProjectID)
 			if err != nil {
-				return nil, internalAPIError(err)
+				return nil, httpd.InternalAPIError(err)
 			}
-			body.Project = dbProjectToOut(project)
+			body.Project = httpd.DbProjectToOut(project)
 		}
 		return &api.LeaveFederationReplicaResponse{Body: body}, nil
 	})
@@ -991,20 +983,20 @@ func registerFederationHandlers(humaAPI huma.API, cfg ServerConfig) {
 		Path:        "/api/v1/projects/{project_id}/federation/events",
 	}, func(ctx context.Context, in *api.FederationPollEventsRequest) (*api.FederationPollEventsResponse, error) {
 		requestCtx := ctx
-		operation := federationTransportOperation("pollFederationProjectEvents")
+		operation := httpd.FederationTransportOperation("pollFederationProjectEvents")
 		var err error
-		var principal federationPrincipal
-		ctx, principal, err = authorizeFederationRequest(ctx, cfg, in.Authorization, in.ProjectID, "pull", operation)
+		var principal httpd.FederationPrincipal
+		ctx, principal, err = httpd.AuthorizeFederationRequest(ctx, cfg, in.Authorization, in.ProjectID, "pull", operation)
 		if err != nil {
 			return nil, err
 		}
-		if err := rejectRelayCredentialOnLegacyEvents(principal); err != nil {
+		if err := httpd.RejectRelayCredentialOnLegacyEvents(principal); err != nil {
 			return nil, err
 		}
 		if in.ProjectID <= 0 {
 			return nil, api.NewError(http.StatusBadRequest, "validation", "project_id must be a positive integer", "", nil)
 		}
-		project, err := activeProjectByID(ctx, cfg.DB, in.ProjectID)
+		project, err := httpd.ActiveProjectByID(ctx, cfg.DB, in.ProjectID)
 		if err != nil {
 			return nil, err
 		}
@@ -1012,11 +1004,11 @@ func registerFederationHandlers(humaAPI huma.API, cfg ServerConfig) {
 		if in.AfterID < 0 {
 			return nil, api.NewError(400, "validation", "after_id must be non-negative", "", nil)
 		}
-		limit, err := resolveLimit(in.Limit)
+		limit, err := httpd.ResolveLimit(in.Limit)
 		if err != nil {
 			return nil, err
 		}
-		wait, err := federationPollWait(requestCtx, in.Wait)
+		wait, err := httpd.FederationPollWait(requestCtx, in.Wait)
 		if err != nil {
 			return nil, err
 		}
@@ -1028,15 +1020,15 @@ func registerFederationHandlers(humaAPI huma.API, cfg ServerConfig) {
 			}
 			return result, nil
 		}
-		var waiter *federationPollWaiter
-		if wait > 0 && in.IssueUID == "" && heldFederationPollAllowed(requestCtx) {
+		var waiter *httpd.FederationPollWaiter
+		if wait > 0 && in.IssueUID == "" && httpd.HeldFederationPollAllowed(requestCtx) {
 			var admitted bool
-			if waiter, admitted = cfg.federationPollWaits.admit(cfg.Broadcaster, principal.EnrollmentID, project); admitted {
-				defer waiter.release()
+			if waiter, admitted = cfg.FederationPollWaits.Admit(cfg.Broadcaster, principal.EnrollmentID, project); admitted {
+				defer waiter.Release()
 			}
 		}
 		reauthorize := func() (context.Context, error) {
-			readCtx, _, err := reauthorizeFederationPoll(requestCtx, cfg, in.Authorization, in.ProjectID, operation)
+			readCtx, _, err := httpd.ReauthorizeFederationPoll(requestCtx, cfg, in.Authorization, in.ProjectID, operation)
 			return readCtx, err
 		}
 		result, err := read(ctx)
@@ -1045,13 +1037,13 @@ func registerFederationHandlers(humaAPI huma.API, cfg ServerConfig) {
 		}
 		timedOut := false
 		if waiter != nil {
-			result, timedOut, err = holdFederationPoll(requestCtx, waiter, holdUntil, result, reauthorize, read)
+			result, timedOut, err = httpd.HoldFederationPoll(requestCtx, waiter, holdUntil, result, reauthorize, read)
 			if err != nil {
 				return nil, err
 			}
 		}
 		if timedOut {
-			releaseProjectAccess(requestCtx)
+			httpd.ReleaseProjectAccess(requestCtx)
 		} else {
 			if _, err := reauthorize(); err != nil {
 				return nil, err
@@ -1059,8 +1051,8 @@ func registerFederationHandlers(humaAPI huma.API, cfg ServerConfig) {
 		}
 		return &api.FederationPollEventsResponse{
 			EventFeatures: db.SupportedEventFeatures, RequiredEventFeatures: result.RequiredFeatures,
-			PollWaitMax: int(federationPollWaitMax / time.Second), WatchMax: federationWatchAdvertised(cfg),
-			Body: api.PollEventsBody{Events: toEnvelopes(result.Events), NextAfterID: result.NextAfterID, ResetRequired: result.ResetAfterID > 0, ResetAfterID: result.ResetAfterID},
+			PollWaitMax: int(httpd.FederationPollWaitMax / time.Second), WatchMax: federationWatchAdvertised(cfg),
+			Body: api.PollEventsBody{Events: httpd.ToEnvelopes(result.Events), NextAfterID: result.NextAfterID, ResetRequired: result.ResetAfterID > 0, ResetAfterID: result.ResetAfterID},
 		}, nil
 	})
 
@@ -1070,18 +1062,18 @@ func registerFederationHandlers(humaAPI huma.API, cfg ServerConfig) {
 		Path:         "/api/v1/projects/{project_id}/federation/events:ingest",
 		MaxBodyBytes: 64 << 20,
 	}, func(ctx context.Context, in *api.FederationIngestEventsRequest) (*api.FederationIngestEventsResponse, error) {
-		ctx, principal, err := authorizeFederationRequest(ctx, cfg, in.Authorization, in.ProjectID, "push",
-			federationTransportOperation("ingestFederationProjectEvents"))
+		ctx, principal, err := httpd.AuthorizeFederationRequest(ctx, cfg, in.Authorization, in.ProjectID, "push",
+			httpd.FederationTransportOperation("ingestFederationProjectEvents"))
 		if err != nil {
 			return nil, err
 		}
-		if err := rejectRelayCredentialOnLegacyEvents(principal); err != nil {
+		if err := httpd.RejectRelayCredentialOnLegacyEvents(principal); err != nil {
 			return nil, err
 		}
 		if in.ProjectID <= 0 {
 			return nil, api.NewError(http.StatusBadRequest, "validation", "project_id must be a positive integer", "", nil)
 		}
-		if _, err := activeProjectByID(ctx, cfg.DB, in.ProjectID); err != nil {
+		if _, err := httpd.ActiveProjectByID(ctx, cfg.DB, in.ProjectID); err != nil {
 			return nil, err
 		}
 		for _, event := range in.Body.Events {
@@ -1099,14 +1091,14 @@ func registerFederationHandlers(humaAPI huma.API, cfg ServerConfig) {
 		if err := validateFederationAdoptionBaseline(in.Body.AdoptionBaseline, in.Body.AdoptionBaselineEndEventID); err != nil {
 			return nil, err
 		}
-		moveSources, hasReference, err := authenticateFederationMoveSources(ctx, cfg, principal, in.Body.MoveSourceTokens)
+		moveSources, hasReference, err := httpd.AuthenticateFederationMoveSources(ctx, cfg, principal, in.Body.MoveSourceTokens)
 		if err != nil {
 			return nil, err
 		}
 		params := db.FederationIngestParams{
 			MoveSourceEnrollmentIDs: moveSources,
 			AuthorizeMove: func(ctx context.Context, transaction db.Transaction, sourceGrant db.FederationEnrollment, source db.Project) error {
-				return authorizeFederationMoveSource(ctx, cfg, transaction, sourceGrant, source)
+				return httpd.AuthorizeFederationMoveSource(ctx, cfg, transaction, sourceGrant, source)
 			},
 			EventFeatures:                    in.EventFeatures,
 			ProjectID:                        in.ProjectID,
@@ -1121,7 +1113,7 @@ func registerFederationHandlers(humaAPI huma.API, cfg ServerConfig) {
 		}
 		if hasReference {
 			params.AuthorizeReference = func(ctx context.Context, tx db.Transaction, grant db.FederationEnrollment, project db.Project) error {
-				return authorizeFederationReference(ctx, cfg, principal, tx, grant, project)
+				return httpd.AuthorizeFederationReference(ctx, cfg, principal, tx, grant, project)
 			}
 		}
 		result, err := cfg.DB.IngestFederationEvents(ctx, params)
@@ -1131,7 +1123,7 @@ func registerFederationHandlers(humaAPI huma.API, cfg ServerConfig) {
 		for _, reset := range result.Resets {
 			cfg.Publish().Reset(reset.ProjectID, reset.EventID)
 		}
-		if err := federationFailpoint("after_federation_ingest_commit_before_broadcast"); err != nil {
+		if err := httpd.FederationFailpoint("after_federation_ingest_commit_before_broadcast"); err != nil {
 			return nil, api.NewError(http.StatusInternalServerError, "federation_failpoint", err.Error(), "", nil)
 		}
 		cfg.Publish().EventsByProject(result.Events)
@@ -1218,26 +1210,26 @@ func federationIngestEventsToDB(events []api.FederationIngestEventEnvelope) []db
 
 func federationIngestError(err error) error {
 	if errors.Is(err, db.ErrCronPermissionDenied) {
-		return cronPermissionAPIError(err, http.StatusBadRequest)
+		return httpd.CronPermissionAPIError(err, http.StatusBadRequest)
 	}
 	if errors.Is(err, db.ErrUnsupportedEventFeatures) {
 		return federationFeatureError(err)
 	}
 	switch {
 	case errors.Is(err, db.ErrTransactionFinalizationFailed):
-		return internalAPIError(err)
+		return httpd.InternalAPIError(err)
 	case errors.As(err, new(*db.FederationProjectNotEnrolledError)):
 		// Stays 403 so a spoke still pulls after the rejected push and learns
 		// where the issue went.
 		return api.NewError(http.StatusForbidden, db.FederationProjectNotEnrolledCode, err.Error(),
 			"ask the hub operator which project holds this issue, join it from this spoke with push access and the same actor, then sync again", nil)
 	case errors.Is(err, db.ErrFederationMoveSourceUnauthorized):
-		return federationCredentialDenied()
-	case errors.Is(err, ErrHostAccessDenied):
-		return federationCredentialDenied()
-	case errors.Is(err, ErrHostFederationAdmissionLimited):
+		return httpd.FederationCredentialDenied()
+	case errors.Is(err, httpd.ErrHostAccessDenied):
+		return httpd.FederationCredentialDenied()
+	case errors.Is(err, httpd.ErrHostFederationAdmissionLimited):
 		return api.NewError(http.StatusTooManyRequests, "admission_limited", "federation request admission is full", "", nil)
-	case errors.Is(err, errHostFederationAccessUnavailable):
+	case errors.Is(err, httpd.ErrHostFederationAccessUnavailable):
 		return api.NewError(http.StatusServiceUnavailable, "access_unavailable", "federation transaction access decision unavailable", "", nil)
 	case errors.Is(err, db.ErrRemoteEventConflict):
 		return api.NewError(http.StatusConflict, "remote_event_conflict", err.Error(), "", nil)
@@ -1246,7 +1238,7 @@ func federationIngestError(err error) error {
 	case errors.Is(err, db.ErrNotFound):
 		return api.NewError(http.StatusNotFound, "federation_not_found", err.Error(), "", nil)
 	default:
-		return internalAPIError(err)
+		return httpd.InternalAPIError(err)
 	}
 }
 
@@ -1279,14 +1271,14 @@ func requireFederatedProjectForArchiveLeave(ctx context.Context, store db.Storag
 		return nil
 	}
 	if !errors.Is(err, db.ErrNotFound) {
-		return internalAPIError(err)
+		return httpd.InternalAPIError(err)
 	}
 	project, err := store.ProjectByID(ctx, projectID)
 	if errors.Is(err, db.ErrNotFound) || (err == nil && project.DeletedAt == nil) {
-		return projectAccessDenied()
+		return httpd.ProjectAccessDenied()
 	}
 	if err != nil {
-		return internalAPIError(err)
+		return httpd.InternalAPIError(err)
 	}
 	return nil
 }
@@ -1294,9 +1286,9 @@ func requireFederatedProjectForArchiveLeave(ctx context.Context, store db.Storag
 // abortFederationReplicaLeave serves the leave route's abort phase: a client
 // whose hub revoke failed releases the leave it prepared.
 func abortFederationReplicaLeave(
-	ctx context.Context, cfg ServerConfig, projectID int64, disposition, preparationID string,
+	ctx context.Context, cfg httpd.Config, projectID int64, disposition, preparationID string,
 ) (*api.LeaveFederationReplicaResponse, error) {
-	if err := AbortFederationReplicaLeave(ctx, cfg.DB, cfg.federationCredentialStore(), projectID, preparationID); err != nil {
+	if err := AbortFederationReplicaLeave(ctx, cfg.DB, cfg.FederationCredentialStore(), projectID, preparationID); err != nil {
 		switch {
 		case errors.Is(err, db.ErrNotFound):
 			return nil, api.NewError(http.StatusNotFound, "project_not_found", "project not found", "", nil)
@@ -1313,11 +1305,11 @@ func abortFederationReplicaLeave(
 	}
 	project, err := cfg.DB.ProjectByID(ctx, projectID)
 	if err != nil {
-		return nil, internalAPIError(err)
+		return nil, httpd.InternalAPIError(err)
 	}
 	return &api.LeaveFederationReplicaResponse{Body: api.LeaveFederationReplicaResultBody{
 		Disposition: disposition,
-		Project:     dbProjectToOut(project),
+		Project:     httpd.DbProjectToOut(project),
 	}}, nil
 }
 
@@ -1334,7 +1326,7 @@ func federationLifecycleBlockedAPIError(err error) *api.APIError {
 }
 
 func federationReplicaAPIError(err error) error {
-	if busy := forwardedHubBusy(err); busy != nil {
+	if busy := httpd.ForwardedHubBusy(err); busy != nil {
 		return busy
 	}
 	if apiErr := relayCrossProjectLinksAPIError(err); apiErr != nil {
@@ -1358,7 +1350,7 @@ func federationReplicaAPIError(err error) error {
 	}
 	var serviceErr *FederationReplicaError
 	if !errors.As(err, &serviceErr) {
-		return internalAPIError(err)
+		return httpd.InternalAPIError(err)
 	}
 	switch {
 	case errors.Is(err, errFederationReplicaCapabilityMismatch):
@@ -1417,7 +1409,7 @@ func federationReplicaAPIError(err error) error {
 			serviceErr.message, serviceErr.hint, nil,
 		)
 	default:
-		return internalAPIError(err)
+		return httpd.InternalAPIError(err)
 	}
 }
 
@@ -1477,7 +1469,7 @@ func setFederationSpokeName(ctx context.Context, store db.Storage, uid, name str
 		return api.NewError(http.StatusNotFound, "federation_enrollment_not_found", "spoke has no enrollment", "", nil)
 	}
 	if err != nil {
-		return internalAPIError(err)
+		return httpd.InternalAPIError(err)
 	}
 	return nil
 }
@@ -1497,7 +1489,7 @@ func federationSpokeNameAPIError(err error) error {
 func federationSpokeName(ctx context.Context, store db.Storage, uid string) (string, error) {
 	names, err := store.ListFederationSpokeNames(ctx)
 	if err != nil {
-		return "", internalAPIError(err)
+		return "", httpd.InternalAPIError(err)
 	}
 	return names[uid], nil
 }
@@ -1542,7 +1534,7 @@ func federationStatusBody(
 	if managed, ok := credentialStore.(config.FederationManagedCredentialStore); ok {
 		savedCredentials, err := managed.ListManagedFederationCredentials(ctx)
 		if err != nil && len(bindings) == 0 {
-			return api.FederationStatusBody{}, internalAPIError(err)
+			return api.FederationStatusBody{}, httpd.InternalAPIError(err)
 		}
 		// A failed snapshot must not hide existing bindings. Their ordinary
 		// credential lookup below reports "unreadable" without default values.
@@ -1573,7 +1565,7 @@ func federationStatusBody(
 	if byUID != nil || projectReconciler != nil {
 		projects, err := store.ListProjectsIncludingArchived(ctx)
 		if err != nil {
-			return api.FederationStatusBody{}, internalAPIError(err)
+			return api.FederationStatusBody{}, httpd.InternalAPIError(err)
 		}
 		for _, project := range projects {
 			if (projectID != nil && project.ID != *projectID) || (!includeArchived && project.DeletedAt != nil) ||
@@ -1624,11 +1616,11 @@ func federationStatusBindings(ctx context.Context, store db.Storage, projectID *
 	if projectID == nil {
 		bindings, err := store.ListFederationBindings(ctx)
 		if err != nil {
-			return nil, internalAPIError(err)
+			return nil, httpd.InternalAPIError(err)
 		}
 		return bindings, nil
 	}
-	if _, err := activeProjectByID(ctx, store, *projectID); err != nil {
+	if _, err := httpd.ActiveProjectByID(ctx, store, *projectID); err != nil {
 		return nil, err
 	}
 	binding, err := store.FederationBindingByProject(ctx, *projectID)
@@ -1636,7 +1628,7 @@ func federationStatusBindings(ctx context.Context, store db.Storage, projectID *
 		return []db.FederationBinding{}, nil
 	}
 	if err != nil {
-		return nil, internalAPIError(err)
+		return nil, httpd.InternalAPIError(err)
 	}
 	return []db.FederationBinding{binding}, nil
 }
@@ -1644,7 +1636,7 @@ func federationStatusBindings(ctx context.Context, store db.Storage, projectID *
 // finishFederationProjectStatus completes a project status. Compact reads skip
 // relay checkpoint measurement; omitErrors then removes error text, which the
 // browser must not receive.
-func finishFederationProjectStatus(ctx context.Context, cfg ServerConfig, body *api.FederationStatusBody, compact, omitErrors bool) error {
+func finishFederationProjectStatus(ctx context.Context, cfg httpd.Config, body *api.FederationStatusBody, compact, omitErrors bool) error {
 	addFederationSyncRetryStatus(ctx, cfg, body.Statuses)
 	if !compact {
 		if err := addFederationRelayCapacityStatus(ctx, cfg, body); err != nil {
@@ -1666,7 +1658,7 @@ type federationSyncRetryReader interface {
 // addFederationSyncRetryStatus attaches the runner's retry schedule to each
 // spoke binding it is holding back. This daemon's runner answers first;
 // otherwise the leader's saved holds do, read only when a spoke is listed.
-func addFederationSyncRetryStatus(ctx context.Context, cfg ServerConfig, statuses []api.FederationProjectStatus) {
+func addFederationSyncRetryStatus(ctx context.Context, cfg httpd.Config, statuses []api.FederationProjectStatus) {
 	if !slices.ContainsFunc(statuses, func(s api.FederationProjectStatus) bool { return s.Role == string(db.FederationRoleSpoke) }) {
 		return
 	}
@@ -1729,7 +1721,7 @@ func federationProjectStatus(
 	binding db.FederationBinding,
 	includeArchived bool,
 ) (api.FederationProjectStatus, error) {
-	project, err := activeProjectByID(ctx, store, binding.ProjectID)
+	project, err := httpd.ActiveProjectByID(ctx, store, binding.ProjectID)
 	if includeArchived && isProjectNotFound(err) {
 		// include=archived: an archived project's binding is still real —
 		// leave needs it to run the bound path (idempotent hub revoke +
@@ -1738,7 +1730,7 @@ func federationProjectStatus(
 		if errors.Is(err, db.ErrNotFound) {
 			return api.FederationProjectStatus{}, api.NewError(http.StatusNotFound, "project_not_found", "project not found", "", nil)
 		} else if err != nil {
-			return api.FederationProjectStatus{}, internalAPIError(err)
+			return api.FederationProjectStatus{}, httpd.InternalAPIError(err)
 		}
 	} else if err != nil {
 		return api.FederationProjectStatus{}, err
@@ -1747,31 +1739,31 @@ func federationProjectStatus(
 	if errors.Is(err, db.ErrNotFound) {
 		syncStatus = db.FederationSyncStatus{}
 	} else if err != nil {
-		return api.FederationProjectStatus{}, internalAPIError(err)
+		return api.FederationProjectStatus{}, httpd.InternalAPIError(err)
 	}
 	pendingPush, pendingHighWater, err := federationPendingPushStats(ctx, store, binding)
 	if err != nil {
-		return api.FederationProjectStatus{}, internalAPIError(err)
+		return api.FederationProjectStatus{}, httpd.InternalAPIError(err)
 	}
 	enrollments, err := federationEnrollmentCount(ctx, store, binding)
 	if err != nil {
-		return api.FederationProjectStatus{}, internalAPIError(err)
+		return api.FederationProjectStatus{}, httpd.InternalAPIError(err)
 	}
 	liveClaims, err := federationLiveClaimCount(ctx, store, binding.ProjectID)
 	if err != nil {
-		return api.FederationProjectStatus{}, internalAPIError(err)
+		return api.FederationProjectStatus{}, httpd.InternalAPIError(err)
 	}
 	pendingClaims, err := federationPendingClaimCount(ctx, store, binding.ProjectID)
 	if err != nil {
-		return api.FederationProjectStatus{}, internalAPIError(err)
+		return api.FederationProjectStatus{}, httpd.InternalAPIError(err)
 	}
 	activeQuarantines, err := store.ActiveFederationQuarantinesByProject(ctx, binding.ProjectID)
 	if err != nil {
-		return api.FederationProjectStatus{}, internalAPIError(err)
+		return api.FederationProjectStatus{}, httpd.InternalAPIError(err)
 	}
 	recentViolations, unresolvedViolationCount, err := store.UnresolvedClaimViolationsForProject(ctx, binding.ProjectID, 5)
 	if err != nil {
-		return api.FederationProjectStatus{}, internalAPIError(err)
+		return api.FederationProjectStatus{}, httpd.InternalAPIError(err)
 	}
 	var credentialMetadata config.FederationCredentialMetadata
 	if binding.Role == db.FederationRoleSpoke {
@@ -1978,7 +1970,7 @@ func projectFederationBody(ctx context.Context, store db.Storage, projectID int6
 }
 
 func buildProjectFederationBody(ctx context.Context, store db.Storage, projectID int64, refreshBaseline bool) (api.ProjectFederationBody, error) {
-	project, err := activeProjectByID(ctx, store, projectID)
+	project, err := httpd.ActiveProjectByID(ctx, store, projectID)
 	if err != nil {
 		return api.ProjectFederationBody{}, err
 	}
@@ -1989,19 +1981,19 @@ func buildProjectFederationBody(ctx context.Context, store db.Storage, projectID
 	if refreshBaseline && binding.Role == db.FederationRoleHub && binding.Enabled {
 		resetTo, err := store.PurgeResetCheck(ctx, binding.ReplayHorizonEventID, projectID)
 		if err != nil {
-			return api.ProjectFederationBody{}, internalAPIError(err)
+			return api.ProjectFederationBody{}, httpd.InternalAPIError(err)
 		}
 		if resetTo > 0 {
 			binding, _, err = store.RefreshProjectFederationBaseline(ctx, projectID, "federation")
 			if err != nil {
-				return api.ProjectFederationBody{}, internalAPIError(err)
+				return api.ProjectFederationBody{}, httpd.InternalAPIError(err)
 			}
 		}
 	}
 	through := binding.ReplayHorizonEventID
 	maxSnapshot, err := store.MaxFederationBaselineEventID(ctx, projectID, binding.ReplayHorizonEventID)
 	if err != nil {
-		return api.ProjectFederationBody{}, internalAPIError(err)
+		return api.ProjectFederationBody{}, httpd.InternalAPIError(err)
 	}
 	if maxSnapshot > 0 {
 		through = maxSnapshot
@@ -2021,19 +2013,12 @@ func federationError(err error) error {
 		return api.NewError(404, "federation_not_found", "federation metadata not found", "", nil)
 	}
 	if errors.Is(err, db.ErrIssueSyncFederationBinding) {
-		return issueSyncFederationConflict()
+		return httpd.IssueSyncFederationConflict()
 	}
 	if errors.Is(err, db.ErrFederationNotEnabled) {
 		return api.NewError(http.StatusConflict, "federation_not_enabled", err.Error(), "", nil)
 	}
-	return internalAPIError(err)
-}
-
-// issueSyncFederationConflict reports a 409 for the lifecycle rule that an
-// issue-synced project cannot become a federation spoke.
-func issueSyncFederationConflict() error {
-	return api.NewError(409, "issue_sync_federation_conflict",
-		"project has issue sync enabled; run GitHub sync on the federation hub, or disable issue sync before joining this project as a spoke", "", nil)
+	return httpd.InternalAPIError(err)
 }
 
 func federationFeatureError(err error) error {

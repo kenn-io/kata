@@ -13,9 +13,10 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
 	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/config"
-	"go.kenn.io/kata/internal/daemon"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/testenv"
 	"go.kenn.io/kata/internal/uid"
@@ -241,7 +242,7 @@ func TestGetIssue_ResolvesByULID(t *testing.T) {
 }
 
 // TestGetIssue_ULIDInWrongProjectReturns404 pins the cross-project guard in
-// resolveIssueRef: a ULID that belongs to project A must not be reachable
+// ResolveIssueRef: a ULID that belongs to project A must not be reachable
 // via /api/v1/projects/{B}/issues/{ULID}. Without this guard a caller could
 // probe other projects' issue existence via the wrong-project URL.
 func TestGetIssue_ULIDInWrongProjectReturns404(t *testing.T) {
@@ -263,7 +264,7 @@ func TestGetIssue_ULIDInWrongProjectReturns404(t *testing.T) {
 }
 
 // TestGetIssue_QualifiedRefCrossProjectGuard pins the qualifier guard in
-// resolveIssueRef: when the ref qualifies a project name, that name must
+// ResolveIssueRef: when the ref qualifies a project name, that name must
 // match the URL's project_id's canonical name. Same-project qualifier
 // resolves; different-project qualifier 404s — never silently substitutes
 // a same-suffix issue in the URL project.
@@ -1766,7 +1767,7 @@ func TestCreateIssue_InitialSelfLinkIs400(t *testing.T) {
 }
 
 // TestCreateIssue_CrossProjectInitialLinks pins the two cross-project
-// initial-link behaviors that resolveInitialLinks must enforce:
+// initial-link behaviors that ResolveInitialLinks must enforce:
 //
 //  1. Happy path — creating an issue in project A with a `links` entry
 //     targeting an issue in active project B resolves via both a qualified
@@ -1777,7 +1778,7 @@ func TestCreateIssue_InitialSelfLinkIs400(t *testing.T) {
 //     archived project is rejected with 409 link_target_archived, and no
 //     issue row is created (the gate runs before CreateIssue).
 //
-// Reverting resolveInitialLinks to a subject-scoped resolver without the
+// Reverting ResolveInitialLinks to a subject-scoped resolver without the
 // addable gate fails both legs: cross-project refs stop resolving (the
 // happy path 404s) and the archived case surfaces 404 instead of 409.
 func TestCreateIssue_CrossProjectInitialLinks(t *testing.T) {
@@ -2871,7 +2872,7 @@ func TestShowIssue_CrossProjectChildHydratedWithChildProject(t *testing.T) {
 // TestIssueResponses_PATCHChangesCarryProjectAndQualifiedID pins that the
 // changes block in a PATCH edit response populates project + qualified_id
 // on every LinkPeer, including same-project peers. This covers the
-// buildLinkChanges path (which reads from PeerIdentity captured in-tx).
+// BuildLinkChanges path (which reads from PeerIdentity captured in-tx).
 func TestIssueResponses_PATCHChangesCarryProjectAndQualifiedID(t *testing.T) {
 	h, ts, pid, src := bootstrapProjectWithIssue(t)
 	project, err := h.DB().ProjectByID(t.Context(), pid)
@@ -2906,9 +2907,9 @@ func TestIssueResponses_PATCHChangesCarryProjectAndQualifiedID(t *testing.T) {
 }
 
 func TestIssueBrowserURLs(t *testing.T) {
-	manager, err := daemon.NewWebSessionManager(daemon.WebSessionManagerConfig{Origin: "https://tasks.example", InstanceID: "browser_links"})
+	manager, err := httpd.NewWebSessionManager(httpd.WebSessionManagerConfig{Origin: "https://tasks.example", InstanceID: "browser_links"})
 	require.NoError(t, err)
-	env := testenv.New(t, func(cfg *daemon.ServerConfig) {
+	env := testenv.New(t, func(cfg *httpd.Config) {
 		cfg.WebSessions = manager
 		cfg.ActiveWebDaemon = "example-remote"
 		cfg.WebDaemons = []config.CatalogDaemonConfig{{Name: "example-local", Local: true}, {Name: "example-remote", URL: "https://remote.example"}}

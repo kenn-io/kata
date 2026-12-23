@@ -5,28 +5,29 @@ import (
 	"errors"
 
 	"go.kenn.io/kata/internal/api"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/embedding"
 )
 
 const federationArtifactStatusLimit = 32
 
-func addFederationEmbeddingStatus(ctx context.Context, cfg ServerConfig, body *api.FederationStatusBody) error {
+func addFederationEmbeddingStatus(ctx context.Context, cfg httpd.Config, body *api.FederationStatusBody) error {
 	for i := range body.Statuses {
 		project, err := cfg.DB.ProjectByUID(ctx, body.Statuses[i].ProjectUID)
 		if err != nil {
-			return internalAPIError(err)
+			return httpd.InternalAPIError(err)
 		}
 		status, err := federationEmbeddingStatus(ctx, cfg, project)
 		if err != nil {
-			return internalAPIError(err)
+			return httpd.InternalAPIError(err)
 		}
 		body.Statuses[i].Embedding = status
 	}
 	return nil
 }
 
-func federationEmbeddingStatus(ctx context.Context, cfg ServerConfig, project db.Project) (*api.FederationEmbeddingStatus, error) {
+func federationEmbeddingStatus(ctx context.Context, cfg httpd.Config, project db.Project) (*api.FederationEmbeddingStatus, error) {
 	if !db.ProjectAttributionVisible(ctx, project.UID) {
 		return nil, db.ErrNotFound
 	}
@@ -137,7 +138,7 @@ func federationEmbeddingStatus(ctx context.Context, cfg ServerConfig, project db
 	return status, nil
 }
 
-func classifyEmbeddingArtifact(cfg ServerConfig, localRecipe *embedding.ArtifactIdentity, inputHash string, manifest embedding.ArtifactManifest) api.FederationEmbeddingArtifactStatus {
+func classifyEmbeddingArtifact(cfg httpd.Config, localRecipe *embedding.ArtifactIdentity, inputHash string, manifest embedding.ArtifactManifest) api.FederationEmbeddingArtifactStatus {
 	artifact := api.FederationEmbeddingArtifactStatus{IssueUID: manifest.IssueUID, Digest: manifest.Digest, State: "reused"}
 	if manifest.ProducerInstanceUID == cfg.DB.InstanceUID() {
 		artifact.State = "generated"

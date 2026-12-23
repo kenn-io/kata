@@ -12,8 +12,9 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+
 	"go.kenn.io/kata/internal/api"
-	"go.kenn.io/kata/internal/daemon"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/docbank"
 	"go.kenn.io/kata/internal/jsonl"
@@ -47,7 +48,7 @@ func TestRestoredAttachmentOrigin(t *testing.T) {
 	require.NoError(t, jsonl.Export(t.Context(), source.DB, &backup, jsonl.ExportOptions{IncludeDeleted: true}))
 	for _, standalone := range []bool{false, true} {
 		t.Run(fmt.Sprintf("standalone=%t", standalone), func(t *testing.T) {
-			target := testenv.New(t, func(cfg *daemon.ServerConfig) {
+			target := testenv.New(t, func(cfg *httpd.Config) {
 				cfg.Docbank = docbank.NewClient(vault.Server.URL, func() (string, error) { return "test-key", nil })
 				cfg.DocbankFolder = "/kata"
 			})
@@ -101,7 +102,7 @@ func TestStandaloneCopyAttachmentOriginsAfterRejoining(t *testing.T) {
 	var backup bytes.Buffer
 	require.NoError(t, jsonl.Export(t.Context(), source.DB, &backup, jsonl.ExportOptions{IncludeDeleted: true}))
 	restore := func(t *testing.T) *testenv.Env {
-		target := testenv.New(t, func(cfg *daemon.ServerConfig) {
+		target := testenv.New(t, func(cfg *httpd.Config) {
 			cfg.Docbank = docbank.NewClient(vault.Server.URL, func() (string, error) { return "test-key", nil })
 			cfg.DocbankFolder = "/kata"
 		})

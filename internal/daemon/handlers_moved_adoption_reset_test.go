@@ -10,7 +10,8 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
-	"go.kenn.io/kata/internal/daemon"
+
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/testenv"
 )
@@ -76,7 +77,7 @@ func TestMovedIssueAdoptionWakesLiveFormerProjectBeforeCredentialFailure(t *test
 			if failCredentials {
 				credentials.StoreErr = errors.New("credential persistence unavailable")
 			}
-			env, source, target, _ := movedAdoptionResetFixture(t, func(cfg *daemon.ServerConfig) { cfg.FederationCredentials = credentials })
+			env, source, target, _ := movedAdoptionResetFixture(t, func(cfg *httpd.Config) { cfg.FederationCredentials = credentials })
 			_, sentinel, err := env.DB.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: source.ID, Title: "Stream ready", Author: "worker"})
 			require.NoError(t, err)
 			response := openSSE(t, env, fmt.Sprintf("project_id=%d&after_id=%d", source.ID, sentinel.ID-1), nil)

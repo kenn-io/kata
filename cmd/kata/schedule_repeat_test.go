@@ -18,7 +18,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"go.kenn.io/kata/internal/daemon"
+
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/testenv"
 )
@@ -189,7 +190,7 @@ func TestScheduleRepeatZoneSources(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			isolateCallerZone(t)
-			env, dir, pid := setupCLIWorkspaceOptions(t, func(cfg *daemon.ServerConfig) { cfg.DefaultTimezone = tc.daemonZone })
+			env, dir, pid := setupCLIWorkspaceOptions(t, func(cfg *httpd.Config) { cfg.DefaultTimezone = tc.daemonZone })
 			ref := createIssue(t, env, pid, "zone source")
 			if tc.setup != nil {
 				tc.setup(t, env, dir, ref)

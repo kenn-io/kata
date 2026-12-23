@@ -12,7 +12,8 @@ import (
 	"uuid"
 
 	"github.com/stretchr/testify/require"
-	"go.kenn.io/kata/internal/daemon"
+
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/docbank"
 	"go.kenn.io/kata/internal/docbank/docbanktest"
@@ -47,7 +48,7 @@ func TestDocbankUpstreamBindingLookupFailsClosed(t *testing.T) {
 		t.Run(operation, func(t *testing.T) {
 			vault := docbanktest.New(t)
 			var fault *failingDocbankBindingStore
-			env := testenv.New(t, func(cfg *daemon.ServerConfig) {
+			env := testenv.New(t, func(cfg *httpd.Config) {
 				fault = &failingDocbankBindingStore{Storage: cfg.DB}
 				cfg.DB = fault
 				cfg.Docbank = docbank.NewClient(vault.Server.URL, func() (string, error) { return "test-key", nil })

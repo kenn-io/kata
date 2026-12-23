@@ -7,7 +7,9 @@ import (
 	"slices"
 
 	"github.com/danielgtaylor/huma/v2"
+
 	"go.kenn.io/kata/internal/api"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 )
 
@@ -15,7 +17,7 @@ func cronFleetScope(ctx context.Context, ids []int64) (context.Context, []int64,
 	ids = slices.Clone(ids)
 	slices.Sort(ids)
 	ids = slices.Compact(ids)
-	ctx, err := authorizeHostProjectScope(ctx, ids, nil, len(ids) == 0)
+	ctx, err := httpd.AuthorizeHostProjectScope(ctx, ids, nil, len(ids) == 0)
 	return ctx, ids, err
 }
 
@@ -36,7 +38,7 @@ func cronFleetProjects(ctx context.Context, store db.Storage, ids []int64) ([]ap
 	return out, nil
 }
 
-func registerCronFleetHandlers(h huma.API, cfg ServerConfig) {
+func registerCronFleetHandlers(h huma.API, cfg httpd.Config) {
 	huma.Register(h, huma.Operation{OperationID: "listAllCronRuns", Method: http.MethodGet, Path: "/api/v1/cron/runs"}, func(ctx context.Context, in *api.AllCronRunsRequest) (*api.AllCronRunsResponse, error) {
 		ctx, ids, err := cronFleetScope(ctx, in.ProjectIDs)
 		if err != nil {
@@ -66,7 +68,7 @@ func registerCronFleetHandlers(h huma.API, cfg ServerConfig) {
 		out.Body.Filters = &filters
 		out.Body.Projects, err = cronFleetProjects(ctx, cfg.DB, projectIDs)
 		if err != nil {
-			return nil, internalAPIError(err)
+			return nil, httpd.InternalAPIError(err)
 		}
 		return out, nil
 	})
@@ -83,7 +85,7 @@ func registerCronFleetHandlers(h huma.API, cfg ServerConfig) {
 		out.Body.Jobs = []api.CronJob{}
 		out.Body.LastRuns = map[string]api.CronRun{}
 		projectIDs := []int64{}
-		now := daemonObservationTime(cfg)
+		now := httpd.DaemonObservationTime(cfg)
 		for _, value := range jobs {
 			if !matchesCronJobStatus(in.Statuses, value.LastRun) {
 				continue
@@ -96,7 +98,7 @@ func registerCronFleetHandlers(h huma.API, cfg ServerConfig) {
 		}
 		out.Body.Projects, err = cronFleetProjects(ctx, cfg.DB, projectIDs)
 		if err != nil {
-			return nil, internalAPIError(err)
+			return nil, httpd.InternalAPIError(err)
 		}
 		return out, nil
 	})

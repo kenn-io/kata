@@ -5,6 +5,8 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+
+	"go.kenn.io/kata/internal/daemon/httpd"
 )
 
 func TestRefreshFederationBaselineAfterPurgeIgnoresCanceledRequestContext(t *testing.T) {
@@ -14,7 +16,7 @@ func TestRefreshFederationBaselineAfterPurgeIgnoresCanceledRequestContext(t *tes
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 
-	err := refreshFederationBaselineAfterPurge(ctx, ServerConfig{DB: store}, project.ID, "agent")
+	err := refreshFederationBaselineAfterPurge(ctx, httpd.Config{DB: store}, project.ID, "agent")
 
 	require.NoError(t, err)
 }

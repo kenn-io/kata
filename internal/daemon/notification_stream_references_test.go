@@ -8,12 +8,12 @@ import (
 	"path/filepath"
 	"testing"
 
-	"go.kenn.io/kata/internal/testfix"
-
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/sqlitestore"
+	"go.kenn.io/kata/internal/testfix"
 )
 
 // All notification pointers admitted by the token remain visible, regardless
@@ -48,8 +48,8 @@ func checkNotificationStreamReferences(t *testing.T, count uint8, distinct, prev
 	}
 	payload, err := json.Marshal(map[string]any{"diff": diff})
 	require.NoError(t, err)
-	ctx := WithPrincipal(t.Context(), principalFromAPIToken(testfix.CreateScopedToken(t, store, project, root)))
-	visible, err := scopedEventStillVisible(ctx, store, db.Event{Type: "issue.metadata_updated", IssueID: &root.ID, Payload: string(payload)})
+	ctx := httpd.WithPrincipal(t.Context(), httpd.PrincipalFromAPIToken(testfix.CreateScopedToken(t, store, project, root)))
+	visible, err := httpd.ScopedEventStillVisible(ctx, store, db.Event{Type: "issue.metadata_updated", IssueID: &root.ID, Payload: string(payload)})
 	require.NoError(t, err)
 	require.True(t, visible, "authorized notification fan-out must not reset the stream")
 }
@@ -62,7 +62,7 @@ func TestUnscopedNotificationEventStillVisible(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	visible, err := notificationEventStillVisible(t.Context(), fixture.Store, result.Event)
+	visible, err := httpd.NotificationEventStillVisible(t.Context(), fixture.Store, result.Event)
 	require.NoError(t, err)
 	require.True(t, visible, "unscoped streams keep notification events visible")
 }
@@ -75,7 +75,7 @@ func TestNotificationStreamRechecksMovedProjectTarget(t *testing.T) {
 	})
 	require.NoError(t, err)
 	ctx := db.WithAuthorizedProjects(t.Context(), []string{fixture.Project.UID})
-	projected, err := projectNotificationEventPayload(ctx, fixture.Store, result.Event)
+	projected, err := httpd.ProjectNotificationEventPayload(ctx, fixture.Store, result.Event)
 	require.NoError(t, err)
 	result.Event.Payload = string(projected)
 	response := httptest.NewRecorder()
@@ -130,12 +130,12 @@ func TestNotificationStreamRechecksTargetsInARepeatedImportEvent(t *testing.T) {
 		FromProjectID: target.ProjectID, ToProjectID: hidden.ID, IfMatchRev: target.Revision, Actor: "admin"})
 	require.NoError(t, err)
 
-	projected, err := projectNotificationEventPayload(ctx, fixture.Store, event)
+	projected, err := httpd.ProjectNotificationEventPayload(ctx, fixture.Store, event)
 	require.NoError(t, err)
 	require.NotContains(t, string(projected), fixture.TargetUID, "a page read leaves out the slot")
 	require.NotContains(t, string(projected), "Target context")
 
-	visible, err := notificationEventStillVisible(ctx, fixture.Store, event)
+	visible, err := httpd.NotificationEventStillVisible(ctx, fixture.Store, event)
 	require.NoError(t, err)
 	require.False(t, visible, "the stream recheck sees the slot's target in the whole copy")
 }

@@ -11,6 +11,7 @@ import (
 	"github.com/danielgtaylor/huma/v2"
 
 	"go.kenn.io/kata/internal/api"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/shortid"
 )
@@ -24,7 +25,7 @@ import (
 // Close.throttled events in the same window decorate the matching
 // close rows with the "throttled" flag so reviewers can see which
 // closes the agent retried past a refusal.
-func registerAuditHandlers(humaAPI huma.API, cfg ServerConfig) {
+func registerAuditHandlers(humaAPI huma.API, cfg httpd.Config) {
 	huma.Register(humaAPI, huma.Operation{
 		OperationID: "auditCloses",
 		Method:      "GET",
@@ -35,23 +36,23 @@ func registerAuditHandlers(humaAPI huma.API, cfg ServerConfig) {
 }
 
 func doAuditCloses(
-	ctx context.Context, cfg ServerConfig, in *api.AuditClosesRequest,
+	ctx context.Context, cfg httpd.Config, in *api.AuditClosesRequest,
 ) (*api.AuditClosesResponse, error) {
 	if in.ProjectID <= 0 {
 		return nil, api.NewError(400, "validation",
 			"project_id must be a positive integer", "", nil)
 	}
 	var err error
-	ctx, err = authorizeHostProjectScope(ctx, []int64{in.ProjectID}, nil, false)
+	ctx, err = httpd.AuthorizeHostProjectScope(ctx, []int64{in.ProjectID}, nil, false)
 	if err != nil {
 		return nil, err
 	}
-	if _, err := activeProjectByID(ctx, cfg.DB, in.ProjectID); err != nil {
+	if _, err := httpd.ActiveProjectByID(ctx, cfg.DB, in.ProjectID); err != nil {
 		return nil, err
 	}
-	if issueScopeFromContext(ctx) != nil && in.Parent != "" {
-		parent, err := resolveLinkTargetRef(ctx, cfg.DB, in.ProjectID, in.Parent, db.IncludeDeletedNo)
-		if err != nil || authorizeIssueScopedIssue(ctx, cfg.DB, parent) != nil {
+	if httpd.IssueScopeFromContext(ctx) != nil && in.Parent != "" {
+		parent, err := httpd.ResolveLinkTargetRef(ctx, cfg.DB, in.ProjectID, in.Parent, db.IncludeDeletedNo)
+		if err != nil || httpd.AuthorizeIssueScopedIssue(ctx, cfg.DB, parent) != nil {
 			return nil, api.NewError(http.StatusNotFound, "issue_not_found", "issue not found", "", nil)
 		}
 	}
@@ -73,9 +74,9 @@ func doAuditCloses(
 	}
 	events, err := cfg.DB.EventsInWindow(ctx, params)
 	if err != nil {
-		return nil, internalAPIError(err)
+		return nil, httpd.InternalAPIError(err)
 	}
-	events, allowedUIDs, err := filterIssueScopedReportEvents(ctx, cfg.DB, events)
+	events, allowedUIDs, err := httpd.FilterIssueScopedReportEvents(ctx, cfg.DB, events)
 	if err != nil {
 		return nil, err
 	}
@@ -163,7 +164,7 @@ type closeEventPayload struct {
 // closing actor was the one whose retry tripped the guard. Subsequent
 // reopen → close cycles start fresh.
 func buildAuditRows(
-	ctx context.Context, cfg ServerConfig,
+	ctx context.Context, cfg httpd.Config,
 	in *api.AuditClosesRequest, events []db.Event,
 ) ([]api.AuditCloseRow, error) {
 	parentFilter, err := resolveAuditParentFilter(ctx, cfg, in.ProjectID, in.Parent)
@@ -248,7 +249,7 @@ func buildAuditRows(
 				if q.ProjectID == in.ProjectID {
 					row.Parent = q.ShortID
 				} else {
-					row.Parent = qualifiedID(q.ProjectName, q.ShortID)
+					row.Parent = httpd.QualifiedID(q.ProjectName, q.ShortID)
 				}
 			} else if p.ParentShortID != nil {
 				// UID no longer resolves (parent purged). Fall back to
@@ -322,7 +323,7 @@ type auditParentFilter struct {
 // matcher uses parsed/raw values to hit stored parent_uid and
 // parent_short_id snapshots in payloads.
 func resolveAuditParentFilter(
-	ctx context.Context, cfg ServerConfig, projectID int64, parentRef string,
+	ctx context.Context, cfg httpd.Config, projectID int64, parentRef string,
 ) (auditParentFilter, error) {
 	if parentRef == "" {
 		return auditParentFilter{}, nil
@@ -333,9 +334,9 @@ func resolveAuditParentFilter(
 		f.parsedShortID = parsed.ShortID
 		f.parsedUID = parsed.ULID
 	}
-	issue, rerr := resolveLinkTargetRef(ctx, cfg.DB, projectID, parentRef, db.IncludeDeletedYes)
+	issue, rerr := httpd.ResolveLinkTargetRef(ctx, cfg.DB, projectID, parentRef, db.IncludeDeletedYes)
 	if rerr == nil {
-		if _, err := authorizeHostProjectScope(ctx, []int64{issue.ProjectID}, nil, false); err != nil {
+		if _, err := httpd.AuthorizeHostProjectScope(ctx, []int64{issue.ProjectID}, nil, false); err != nil {
 			return auditParentFilter{}, err
 		}
 		f.resolvedUID = issue.UID
@@ -366,7 +367,7 @@ func resolveAuditParentFilter(
 	if perr == nil && parsed.Project != "" {
 		project, projErr := cfg.DB.ProjectByID(ctx, projectID)
 		if projErr != nil {
-			return auditParentFilter{}, internalAPIError(projErr)
+			return auditParentFilter{}, httpd.InternalAPIError(projErr)
 		}
 		if parsed.Project != project.Name {
 			// Clear every parsed identifier, not just parsedShortID, so a
@@ -423,7 +424,7 @@ func (f auditParentFilter) matches(rowParent string, payloadParentUID *string) b
 // link, not the close-time link. There is no record of the original
 // parent for legacy events.
 func loadLegacyParentsForCloseEvents(
-	ctx context.Context, cfg ServerConfig,
+	ctx context.Context, cfg httpd.Config,
 	events []db.Event, parsed []closeEventPayload,
 ) (map[int64]string, error) {
 	ids := make([]int64, 0, len(events))
@@ -446,7 +447,7 @@ func loadLegacyParentsForCloseEvents(
 	}
 	parents, err := cfg.DB.ParentShortIDsByIssues(ctx, ids)
 	if err != nil {
-		return nil, internalAPIError(err)
+		return nil, httpd.InternalAPIError(err)
 	}
 	return parents, nil
 }
@@ -458,7 +459,7 @@ func loadLegacyParentsForCloseEvents(
 // Scoped callers read identities and membership together and reject the
 // response if a parent has left the authorized subtree.
 func resolveParentQualifiers(
-	ctx context.Context, cfg ServerConfig, parsed []closeEventPayload,
+	ctx context.Context, cfg httpd.Config, parsed []closeEventPayload,
 ) (map[string]db.IssueQualifier, error) {
 	seen := map[string]struct{}{}
 	uids := make([]string, 0, len(parsed))
@@ -475,10 +476,10 @@ func resolveParentQualifiers(
 	if len(uids) == 0 {
 		return map[string]db.IssueQualifier{}, nil
 	}
-	if scope := issueScopeFromContext(ctx); scope != nil {
+	if scope := httpd.IssueScopeFromContext(ctx); scope != nil {
 		members, err := cfg.DB.IssueScopedMembers(ctx, *scope)
 		if err != nil {
-			return nil, internalAPIError(err)
+			return nil, httpd.InternalAPIError(err)
 		}
 		out := make(map[string]db.IssueQualifier, len(uids))
 		for _, member := range members {
@@ -494,7 +495,7 @@ func resolveParentQualifiers(
 	}
 	out, err := cfg.DB.IssueQualifiersByUIDs(ctx, uids)
 	if err != nil {
-		return nil, internalAPIError(err)
+		return nil, httpd.InternalAPIError(err)
 	}
 	return out, nil
 }

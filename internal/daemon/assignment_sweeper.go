@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"go.kenn.io/kata/internal/activity"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 )
 
@@ -17,7 +18,7 @@ const (
 // AssignmentSweeper expires due issue assignments for local and hub projects.
 type AssignmentSweeper struct {
 	DB            db.Storage
-	Publish       EventPublisher
+	Publish       httpd.EventPublisher
 	Interval      time.Duration
 	Limit         int
 	OnError       func(error)
@@ -25,7 +26,7 @@ type AssignmentSweeper struct {
 }
 
 // NewAssignmentSweeper creates an assignment sweeper that publishes committed expiry events.
-func NewAssignmentSweeper(store db.Storage, publisher EventPublisher) *AssignmentSweeper {
+func NewAssignmentSweeper(store db.Storage, publisher httpd.EventPublisher) *AssignmentSweeper {
 	return &AssignmentSweeper{DB: store, Publish: publisher}
 }
 

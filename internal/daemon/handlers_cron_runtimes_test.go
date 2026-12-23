@@ -10,9 +10,10 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+
 	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/cron"
-	"go.kenn.io/kata/internal/daemon"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/testenv"
 )
@@ -23,8 +24,8 @@ func runtimeHTTPBody() map[string]any {
 
 func TestCronRuntimeHTTP(t *testing.T) {
 	now := time.Date(2030, 1, 1, 0, 0, 0, 0, time.UTC)
-	registry := daemon.NewCronRuntimeRegistry(now, func() time.Time { return now })
-	env := testenv.New(t, func(c *daemon.ServerConfig) { c.CronRuntimes = registry })
+	registry := httpd.NewCronRuntimeRegistry(now, func() time.Time { return now })
+	env := testenv.New(t, func(c *httpd.Config) { c.CronRuntimes = registry })
 	p := seedProject(t, env, "example-project")
 	other := seedProject(t, env, "other-project")
 	path := fmt.Sprintf("/api/v1/projects/%d/cron/runtimes", p.ID)
@@ -52,9 +53,9 @@ func TestCronRuntimeHTTP(t *testing.T) {
 
 func TestCronRuntimeHTTPValidationAndCapacity(t *testing.T) {
 	now := time.Date(2030, 1, 1, 0, 0, 0, 0, time.UTC)
-	registry := daemon.NewCronRuntimeRegistry(now, func() time.Time { return now })
+	registry := httpd.NewCronRuntimeRegistry(now, func() time.Time { return now })
 	registry.MaxEntries = 4
-	env := testenv.New(t, func(c *daemon.ServerConfig) { c.CronRuntimes = registry })
+	env := testenv.New(t, func(c *httpd.Config) { c.CronRuntimes = registry })
 	p := seedProject(t, env, "example-project")
 	path := fmt.Sprintf("/api/v1/projects/%d/cron/runtimes/", p.ID)
 	for _, tc := range []struct {

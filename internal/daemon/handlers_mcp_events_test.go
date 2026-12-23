@@ -20,6 +20,7 @@ import (
 
 	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/daemon"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/mcpevents"
 	"go.kenn.io/kata/internal/notification"
@@ -36,7 +37,7 @@ func mcpEventsWebhook(t *testing.T) *mcpevents.WebhookClient {
 
 // mcpEventsService builds the Events service the way the daemon does, over the
 // server configuration's own authority.
-func mcpEventsService(t *testing.T, cfg daemon.ServerConfig) *mcpevents.Service {
+func mcpEventsService(t *testing.T, cfg httpd.Config) *mcpevents.Service {
 	t.Helper()
 	service, err := mcpevents.NewService(t.Context(), mcpevents.ServiceConfig{
 		Store:     cfg.DB,
@@ -50,7 +51,7 @@ func mcpEventsService(t *testing.T, cfg daemon.ServerConfig) *mcpevents.Service 
 }
 
 func withMCPEvents(t *testing.T) testenv.Option {
-	return func(cfg *daemon.ServerConfig) { cfg.MCPEvents = mcpEventsService(t, *cfg) }
+	return func(cfg *httpd.Config) { cfg.MCPEvents = mcpEventsService(t, *cfg) }
 }
 
 // mcpEventsClock is an Events service clock that runs at real speed and that
@@ -64,7 +65,7 @@ func (c *mcpEventsClock) Advance(d time.Duration) { c.ahead.Add(int64(d)) }
 // withRunningMCPEventsObserved runs the worker with the given webhook client
 // and service clock. A non-nil drains counts completed delivery cycles.
 func withRunningMCPEventsObserved(t *testing.T, webhook *mcpevents.WebhookClient, clock *mcpEventsClock, drains *atomic.Int64) testenv.Option {
-	return func(cfg *daemon.ServerConfig) {
+	return func(cfg *httpd.Config) {
 		var drainHook func()
 		if drains != nil {
 			drainHook = func() { drains.Add(1) }
@@ -388,11 +389,11 @@ func TestMCPEventsRoutesServeStaticTokenAndLocalPrincipals(t *testing.T) {
 	}
 }
 
-type mcpEventsHost struct{ operations []daemon.HostOperation }
+type mcpEventsHost struct{ operations []httpd.HostOperation }
 
-func (h *mcpEventsHost) Authorize(_ context.Context, r daemon.HostAccessRequest) (daemon.HostAccessDecision, error) {
+func (h *mcpEventsHost) Authorize(_ context.Context, r httpd.HostAccessRequest) (httpd.HostAccessDecision, error) {
 	h.operations = append(h.operations, r.Operation)
-	return daemon.HostAccessDecision{
+	return httpd.HostAccessDecision{
 		Revalidate:       func(context.Context) error { return nil },
 		TransactionFence: func(context.Context, db.Transaction) error { return nil },
 	}, nil
@@ -401,7 +402,7 @@ func (h *mcpEventsHost) Authorize(_ context.Context, r daemon.HostAccessRequest)
 func TestMCPEventsRoutesServeHostPrincipals(t *testing.T) {
 	env := testenv.New(t)
 	host := &mcpEventsHost{}
-	cfg := daemon.ServerConfig{DB: env.DB, HostAccess: host}
+	cfg := httpd.Config{DB: env.DB, HostAccess: host}
 	cfg.MCPEvents = mcpEventsService(t, cfg)
 	server := daemon.NewServer(cfg)
 	t.Cleanup(func() { require.NoError(t, server.Close()) })
@@ -417,7 +418,7 @@ func TestMCPEventsRoutesServeHostPrincipals(t *testing.T) {
 		}
 		request := httptest.NewRequestWithContext(t.Context(), method, path, reader)
 		request.Header.Set("Content-Type", "application/json")
-		request = request.WithContext(daemon.WithPrincipal(request.Context(), daemon.Principal{Kind: daemon.PrincipalHost, Subject: subject, Actor: "reader"}))
+		request = request.WithContext(httpd.WithPrincipal(request.Context(), httpd.Principal{Kind: httpd.PrincipalHost, Subject: subject, Actor: "reader"}))
 		recorder := httptest.NewRecorder()
 		server.Handler().ServeHTTP(recorder, request)
 		return recorder.Code, recorder.Body.Bytes()
@@ -457,7 +458,7 @@ func TestMCPEventsRoutesReportADisabledService(t *testing.T) {
 			if want == "" {
 				want = mcpevents.ReasonNotConfigured
 			}
-			f := newMCPEventsFixture(t, func(cfg *daemon.ServerConfig) { cfg.MCPEventsDisabledReason = reason })
+			f := newMCPEventsFixture(t, func(cfg *httpd.Config) { cfg.MCPEventsDisabledReason = reason })
 
 			status, raw := mcpEventsCall(t, f.env, "coordinator-token", http.MethodGet, "/api/v1/mcp-events/subscriptions", nil)
 			require.Equal(t, http.StatusOK, status, string(raw))
@@ -556,7 +557,7 @@ func TestRevokingATokenPromptlyEndsItsMCPEventsSubscriptions(t *testing.T) {
 }
 
 func TestStaticTokenReplacementRevokesPersistedEventsAfterRestart(t *testing.T) {
-	var cfg daemon.ServerConfig
+	var cfg httpd.Config
 	keyPath := filepath.Join(t.TempDir(), "events.key")
 	webhook := mcpEventsWebhook(t)
 	build := func() *mcpevents.Service {
@@ -567,7 +568,7 @@ func TestStaticTokenReplacementRevokesPersistedEventsAfterRestart(t *testing.T) 
 		require.NoError(t, err)
 		return svc
 	}
-	env := testenv.New(t, testenv.WithAuthToken("original-token"), func(c *daemon.ServerConfig) {
+	env := testenv.New(t, testenv.WithAuthToken("original-token"), func(c *httpd.Config) {
 		cfg = *c
 		c.MCPEvents = build()
 	})

@@ -9,7 +9,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"go.kenn.io/kata/internal/daemon"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/testenv"
 )
@@ -17,7 +17,7 @@ import (
 func TestScopedCommentResponseRejectsPostCommitOutsideContent(t *testing.T) {
 	var wrapped *commentResponseRaceStore
 	env := testenv.New(t, testenv.WithAuthToken("bootstrap-token"), testenv.WithRequireTokenIdentity(),
-		func(cfg *daemon.ServerConfig) {
+		func(cfg *httpd.Config) {
 			wrapped = &commentResponseRaceStore{Storage: cfg.DB}
 			cfg.DB = wrapped
 		})
@@ -61,7 +61,7 @@ func TestScopedCollectionsRejectOutsideContentDuringHydration(t *testing.T) {
 		t.Run(route, func(t *testing.T) {
 			var wrapped *collectionResponseRaceStore
 			env := testenv.New(t, testenv.WithAuthToken("bootstrap-token"), testenv.WithRequireTokenIdentity(),
-				func(cfg *daemon.ServerConfig) {
+				func(cfg *httpd.Config) {
 					wrapped = &collectionResponseRaceStore{Storage: cfg.DB}
 					cfg.DB = wrapped
 				})
@@ -150,7 +150,7 @@ func (s *commentResponseRaceStore) CreateComment(ctx context.Context, p db.Creat
 func TestScopedAuditRejectsParentMovedDuringHydration(t *testing.T) {
 	var wrapped *collectionResponseRaceStore
 	env := testenv.New(t, testenv.WithAuthToken("bootstrap-token"), testenv.WithRequireTokenIdentity(),
-		func(cfg *daemon.ServerConfig) {
+		func(cfg *httpd.Config) {
 			wrapped = &collectionResponseRaceStore{Storage: cfg.DB}
 			cfg.DB = wrapped
 		})

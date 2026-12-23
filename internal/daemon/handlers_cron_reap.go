@@ -6,20 +6,22 @@ import (
 	"net/http"
 
 	"github.com/danielgtaylor/huma/v2"
+
 	"go.kenn.io/kata/internal/api"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 )
 
-func registerCronReapHandler(h huma.API, cfg ServerConfig) {
+func registerCronReapHandler(h huma.API, cfg httpd.Config) {
 	huma.Register(h, huma.Operation{OperationID: "reapCronRun", Method: http.MethodPost, Path: "/api/v1/projects/{project_id}/cron/runs/{run_uid}/reap", MaxBodyBytes: 8192}, func(ctx context.Context, in *api.ReapCronRunRequest) (*api.ReapCronRunResponse, error) {
 		ctx, actor, err := cronWriteContext(ctx, in.Body.Actor)
 		if err != nil {
 			return nil, err
 		}
-		if _, err := activeProjectByID(ctx, cfg.DB, in.ProjectID); err != nil {
+		if _, err := httpd.ActiveProjectByID(ctx, cfg.DB, in.ProjectID); err != nil {
 			return nil, err
 		}
-		reapIn := db.ReapCronRun{ProjectID: in.ProjectID, UID: in.RunUID, Actor: actor, ExpectedRevision: in.Body.ExpectedRevision, Force: in.Body.Force, Now: daemonObservationTime(cfg), Access: cronRequestAccess(ctx)}
+		reapIn := db.ReapCronRun{ProjectID: in.ProjectID, UID: in.RunUID, Actor: actor, ExpectedRevision: in.Body.ExpectedRevision, Force: in.Body.Force, Now: httpd.DaemonObservationTime(cfg), Access: httpd.CronRequestAccess(ctx)}
 		result, err := cfg.DB.ReapCronRun(ctx, reapIn)
 		if admitErr, ok := errors.AsType[*db.CronRunAdmissionRequiredError](err); ok && !errors.Is(err, db.ErrTransactionFinalizationFailed) {
 			var release func()

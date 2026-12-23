@@ -14,10 +14,12 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+
 	"go.kenn.io/kata/internal/agentsview"
 	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/daemon"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/testenv"
 )
@@ -34,7 +36,7 @@ func (s *countingEventStore) EventsAfter(ctx context.Context, params db.EventsAf
 
 func TestUISnapshotCachesEffectiveCloseEvent(t *testing.T) {
 	var store *countingEventStore
-	env := testenv.New(t, testenv.WithAuthToken("bootstrap-token"), testenv.WithRequireTokenIdentity(), testenv.Option(func(cfg *daemon.ServerConfig) {
+	env := testenv.New(t, testenv.WithAuthToken("bootstrap-token"), testenv.WithRequireTokenIdentity(), testenv.Option(func(cfg *httpd.Config) {
 		cfg.UIStore = cfg.DB.(db.UIStore)
 		store = &countingEventStore{Storage: cfg.DB}
 		cfg.DB = store
@@ -148,7 +150,7 @@ func (s *snapshotHookStore) ReadUISnapshot(ctx context.Context, query db.UISnaps
 
 func TestUISnapshotDoesNotReuseOmittedCloseAfterConcurrentCursorAdvance(t *testing.T) {
 	var store *delayedCursorStore
-	env := testenv.New(t, testenv.Option(func(cfg *daemon.ServerConfig) {
+	env := testenv.New(t, testenv.Option(func(cfg *httpd.Config) {
 		store = &delayedCursorStore{
 			snapshotHookStore: &snapshotHookStore{UIStore: cfg.DB.(db.UIStore)},
 			observed:          make(chan struct{}), release: make(chan struct{}),
@@ -538,8 +540,8 @@ func TestPollProjectEventsIssueReadsSoftDeletedHistoryForRestoreCaller(t *testin
 // allowAllHostAccess is a host controller that allows every operation.
 type allowAllHostAccess struct{}
 
-func (allowAllHostAccess) Authorize(context.Context, daemon.HostAccessRequest) (daemon.HostAccessDecision, error) {
-	return daemon.HostAccessDecision{
+func (allowAllHostAccess) Authorize(context.Context, httpd.HostAccessRequest) (httpd.HostAccessDecision, error) {
+	return httpd.HostAccessDecision{
 		TransactionFence: func(context.Context, db.Transaction) error { return nil },
 	}, nil
 }
@@ -581,11 +583,11 @@ func TestPollProjectEventsIssueDeletedHistoryIsNotFoundUnderHostAccess(t *testin
 				require.NoError(t, err)
 			}
 
-			server := daemon.NewServer(daemon.ServerConfig{DB: dbh.db, StartedAt: dbh.now, HostAccess: allowAllHostAccess{}})
+			server := daemon.NewServer(httpd.Config{DB: dbh.db, StartedAt: dbh.now, HostAccess: allowAllHostAccess{}})
 			t.Cleanup(func() { _ = server.Close() })
 			ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				ctx := daemon.WithPrincipal(r.Context(), daemon.Principal{
-					Kind: daemon.PrincipalHost, Subject: "host-user", Actor: "agent",
+				ctx := httpd.WithPrincipal(r.Context(), httpd.Principal{
+					Kind: httpd.PrincipalHost, Subject: "host-user", Actor: "agent",
 				})
 				server.Handler().ServeHTTP(w, r.WithContext(ctx))
 			}))
@@ -613,7 +615,7 @@ func TestPollProjectEventsIssueDeletedHistoryIsNotFoundUnderHostAccess(t *testin
 func TestUISnapshotFormerTranscriptURL(t *testing.T) {
 	svc, err := agentsview.NewService(config.ResolvedAgentsView{BrowserURL: "https://new.example", FormerURLs: []string{"https://old.example/base"}}, false)
 	require.NoError(t, err)
-	env := testenv.New(t, testenv.Option(func(cfg *daemon.ServerConfig) { cfg.AgentsView = svc }))
+	env := testenv.New(t, testenv.Option(func(cfg *httpd.Config) { cfg.AgentsView = svc }))
 	project, err := env.DB.CreateProject(t.Context(), "example-project")
 	require.NoError(t, err)
 	issue := createScopedHTTPTestIssue(t, env, project.ID, "Closed task", nil)
@@ -649,7 +651,7 @@ func TestUISnapshotFormerTranscriptURL(t *testing.T) {
 	// A restarted daemon with changed link targets must reject the old validator.
 	changed, err := agentsview.NewService(config.ResolvedAgentsView{BrowserURL: "https://next.example", FormerURLs: []string{"https://old.example/base"}}, false)
 	require.NoError(t, err)
-	server := daemon.NewServer(daemon.ServerConfig{DB: env.DB, AgentsView: changed})
+	server := daemon.NewServer(httpd.Config{DB: env.DB, AgentsView: changed})
 	t.Cleanup(func() { _ = server.Close() })
 	ts := httptest.NewServer(server.Handler())
 	t.Cleanup(ts.Close)

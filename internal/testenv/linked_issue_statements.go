@@ -7,8 +7,10 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/daemon"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/testenv/sqlcount"
 )
@@ -53,7 +55,7 @@ func CheckLinkedIssueStatements(t *testing.T, store db.Storage) {
 		_, _, err = store.CreateAPIToken(ctx, params)
 		require.NoError(t, err)
 	}
-	server := daemon.NewServer(daemon.ServerConfig{
+	server := daemon.NewServer(httpd.Config{
 		DB: store, StartedAt: time.Now().UTC(),
 		Auth: config.AuthConfig{Token: ownerToken, RequireTokenIdentity: true},
 	})

@@ -10,8 +10,9 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+
 	"go.kenn.io/kata/internal/config"
-	"go.kenn.io/kata/internal/daemon"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/embedding"
 	"go.kenn.io/kata/internal/testenv"
@@ -33,7 +34,7 @@ func TestEmbeddingProjectPolicySearchEndpoint(t *testing.T) {
 	key := emb.Generation().Fingerprint()
 	require.NoError(t, idx.EnsureBuilding(t.Context(), key, emb.Generation()))
 	require.NoError(t, idx.CutOver(t.Context(), key))
-	env := testenv.New(t, func(cfg *daemon.ServerConfig) {
+	env := testenv.New(t, func(cfg *httpd.Config) {
 		cfg.Embedder = emb
 		cfg.VectorIndex = idx
 		cfg.EmbeddingProjectAllowed = func(context.Context, string) (bool, error) { return false, nil }
@@ -59,7 +60,7 @@ func TestEmbeddingProjectPolicyErrorSearchEndpoint(t *testing.T) {
 	idx, err := vector.Open(t.Context(), filepath.Join(t.TempDir(), "vectors.db"))
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, idx.Close()) })
-	env := testenv.New(t, func(cfg *daemon.ServerConfig) {
+	env := testenv.New(t, func(cfg *httpd.Config) {
 		cfg.Embedder = emb
 		cfg.VectorIndex = idx
 		cfg.EmbeddingProjectAllowed = func(context.Context, string) (bool, error) { return false, errors.New("internal policy detail") }

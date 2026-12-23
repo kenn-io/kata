@@ -12,12 +12,13 @@ import (
 	"github.com/danielgtaylor/huma/v2"
 
 	"go.kenn.io/kata/internal/api"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/metadata"
 )
 
 // registerMetadataHandlers installs the metadata read and patch routes.
-func registerMetadataHandlers(humaAPI huma.API, cfg ServerConfig) {
+func registerMetadataHandlers(humaAPI huma.API, cfg httpd.Config) {
 	huma.Register(humaAPI, huma.Operation{
 		OperationID: "getIssueMetadata",
 		Method:      http.MethodGet,
@@ -37,9 +38,9 @@ func registerMetadataHandlers(humaAPI huma.API, cfg ServerConfig) {
 	}, patchProjectMetadataHandler(cfg))
 }
 
-func getIssueMetadataHandler(cfg ServerConfig) func(context.Context, *api.GetIssueMetadataRequest) (*api.GetIssueMetadataResponse, error) {
+func getIssueMetadataHandler(cfg httpd.Config) func(context.Context, *api.GetIssueMetadataRequest) (*api.GetIssueMetadataResponse, error) {
 	return func(ctx context.Context, in *api.GetIssueMetadataRequest) (*api.GetIssueMetadataResponse, error) {
-		iss, err := activeIssueByRef(ctx, cfg.DB, in.ProjectID, in.Ref, db.IncludeDeletedNo)
+		iss, err := httpd.ActiveIssueByRef(ctx, cfg.DB, in.ProjectID, in.Ref, db.IncludeDeletedNo)
 		if err != nil {
 			return nil, err
 		}
@@ -53,39 +54,17 @@ func getIssueMetadataHandler(cfg ServerConfig) func(context.Context, *api.GetIss
 	}
 }
 
-// parseOptionalIfMatchRevision parses the metadata patch endpoints' OPTIONAL
-// If-Match header. An absent header returns nil: the patch is unconditional
-// last-write-wins, the intended default for convention keys (a stop hook and
-// an agent writing work.attention concurrently must never see a spurious
-// 412). A present header must still be a well-formed "rev-N" ETag — unlike
-// move/recurrences, absence here is a choice, not an error.
-func parseOptionalIfMatchRevision(raw string) (*int64, error) {
-	if raw == "" {
-		return nil, nil
-	}
-	rev, err := parseIfMatchRevision(raw)
-	if err != nil {
-		return nil, err
-	}
-	return &rev, nil
-}
-
-func issueRevisionConflictError(current int64) error {
-	return api.NewError(412, "revision_conflict",
-		fmt.Sprintf("issue revision is %d", current), "", nil)
-}
-
-func patchIssueMetadataHandler(cfg ServerConfig) func(context.Context, *api.PatchIssueMetadataRequest) (*api.PatchIssueMetadataResponse, error) {
+func patchIssueMetadataHandler(cfg httpd.Config) func(context.Context, *api.PatchIssueMetadataRequest) (*api.PatchIssueMetadataResponse, error) {
 	return func(ctx context.Context, in *api.PatchIssueMetadataRequest) (*api.PatchIssueMetadataResponse, error) {
-		actor, err := attributedActor(ctx, in.Body.Actor)
+		actor, err := httpd.AttributedActor(ctx, in.Body.Actor)
 		if err != nil {
 			return nil, err
 		}
-		rev, err := parseOptionalIfMatchRevision(in.IfMatch)
+		rev, err := httpd.ParseOptionalIfMatchRevision(in.IfMatch)
 		if err != nil {
 			return nil, err
 		}
-		iss, err := activeIssueByRef(ctx, cfg.DB, in.ProjectID, in.Ref, db.IncludeDeletedNo)
+		iss, err := httpd.ActiveIssueByRef(ctx, cfg.DB, in.ProjectID, in.Ref, db.IncludeDeletedNo)
 		if err != nil {
 			return nil, err
 		}
@@ -114,10 +93,10 @@ func patchIssueMetadataHandler(cfg ServerConfig) func(context.Context, *api.Patc
 			return nil, api.NewError(409, "metadata_guard_failed", conflict.Error(), "", nil)
 		}
 		if errors.Is(err, db.ErrFederatedReadOnly) {
-			return nil, federationReadOnlyError(err)
+			return nil, httpd.FederationReadOnlyError(err)
 		}
 		if err != nil {
-			return nil, internalAPIError(err)
+			return nil, httpd.InternalAPIError(err)
 		}
 
 		out := &api.PatchIssueMetadataResponse{}
@@ -126,7 +105,7 @@ func patchIssueMetadataHandler(cfg ServerConfig) func(context.Context, *api.Patc
 		out.Body.Changed = res.Changed
 		if res.Changed {
 			ev := res.Event
-			projected, err := scopedMutationEvent(ctx, cfg.DB, &ev)
+			projected, err := httpd.ScopedMutationEvent(ctx, cfg.DB, &ev)
 			if err != nil {
 				return nil, err
 			}
@@ -177,30 +156,30 @@ func parseMetadataPatchGuard(
 	}, nil
 }
 
-func patchProjectMetadataHandler(cfg ServerConfig) func(context.Context, *api.PatchProjectMetadataRequest) (*api.PatchProjectMetadataResponse, error) {
+func patchProjectMetadataHandler(cfg httpd.Config) func(context.Context, *api.PatchProjectMetadataRequest) (*api.PatchProjectMetadataResponse, error) {
 	return func(ctx context.Context, in *api.PatchProjectMetadataRequest) (*api.PatchProjectMetadataResponse, error) {
-		actor, err := attributedActor(ctx, in.Body.Actor)
+		actor, err := httpd.AttributedActor(ctx, in.Body.Actor)
 		if err != nil {
 			return nil, err
 		}
-		rev, err := parseOptionalIfMatchRevision(in.IfMatch)
+		rev, err := httpd.ParseOptionalIfMatchRevision(in.IfMatch)
 		if err != nil {
 			return nil, err
 		}
 		designateInbox := inboxDesignationPatch(in.Body.Patch)
 		_, producerChange := in.Body.Patch[db.ProjectEmbeddingMetadataKey]
-		if producerChange && !projectDiagnosticOwnerAuthority(ctx) {
+		if producerChange && !httpd.ProjectDiagnosticOwnerAuthority(ctx) {
 			return nil, api.NewError(http.StatusForbidden, "forbidden", "producer configuration requires daemon owner authority", "", nil)
 		}
 		if designateInbox && len(in.Body.Patch) != 1 {
 			return nil, api.NewError(400, "invalid_inbox_designation",
 				"Inbox designation cannot be combined with other metadata changes", "", nil)
 		}
-		ctx, err = authorizeHostProjectScope(ctx, []int64{in.ProjectID}, nil, designateInbox || producerChange)
+		ctx, err = httpd.AuthorizeHostProjectScope(ctx, []int64{in.ProjectID}, nil, designateInbox || producerChange)
 		if err != nil {
 			return nil, err
 		}
-		if _, err := activeProjectByID(ctx, cfg.DB, in.ProjectID); err != nil {
+		if _, err := httpd.ActiveProjectByID(ctx, cfg.DB, in.ProjectID); err != nil {
 			return nil, err
 		}
 		if designateInbox {
@@ -212,13 +191,13 @@ func patchProjectMetadataHandler(cfg ServerConfig) func(context.Context, *api.Pa
 					fmt.Sprintf("project revision is %d", conflict.CurrentRevision), "", nil)
 			}
 			if errors.Is(err, db.ErrNotFound) {
-				return nil, projectAccessDenied()
+				return nil, httpd.ProjectAccessDenied()
 			}
 			if errors.Is(err, db.ErrFederatedReadOnly) {
-				return nil, federationReadOnlyError(err)
+				return nil, httpd.FederationReadOnlyError(err)
 			}
 			if err != nil {
-				return nil, internalAPIError(err)
+				return nil, httpd.InternalAPIError(err)
 			}
 			out := &api.PatchProjectMetadataResponse{}
 			out.ETag = fmt.Sprintf(`"rev-%d"`, res.NewRevision)
@@ -247,10 +226,10 @@ func patchProjectMetadataHandler(cfg ServerConfig) func(context.Context, *api.Pa
 			return nil, api.NewError(400, "invalid_metadata_value", err.Error(), "", nil)
 		}
 		if errors.Is(err, db.ErrFederatedReadOnly) {
-			return nil, federationReadOnlyError(err)
+			return nil, httpd.FederationReadOnlyError(err)
 		}
 		if err != nil {
-			return nil, internalAPIError(err)
+			return nil, httpd.InternalAPIError(err)
 		}
 		out := &api.PatchProjectMetadataResponse{}
 		out.ETag = fmt.Sprintf(`"rev-%d"`, res.NewRevision)

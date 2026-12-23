@@ -17,11 +17,11 @@ import (
 
 	"github.com/danielgtaylor/huma/v2"
 	"github.com/doordash-oss/oapi-codegen-dd/v3/pkg/runtime"
-	"go.kenn.io/kata/pkg/client/generated"
 	kitdaemon "go.kenn.io/kit/daemon"
 
 	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/config"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/daemonruntime"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/federationcoord"
@@ -30,6 +30,7 @@ import (
 	"go.kenn.io/kata/internal/httpurl"
 	"go.kenn.io/kata/internal/projectscope"
 	"go.kenn.io/kata/internal/teammate/selection"
+	"go.kenn.io/kata/pkg/client/generated"
 )
 
 // projectScopedClaimActionEvent rewrites the lease action response's event
@@ -37,10 +38,10 @@ import (
 func projectScopedClaimActionEvent(
 	ctx context.Context, store db.Storage, body *api.ClaimActionResponseBody,
 ) error {
-	if issueScopeFromContext(ctx) == nil || body == nil || body.Event == nil {
+	if httpd.IssueScopeFromContext(ctx) == nil || body == nil || body.Event == nil {
 		return nil
 	}
-	projected, err := scopedMutationEvent(ctx, store, body.Event)
+	projected, err := httpd.ScopedMutationEvent(ctx, store, body.Event)
 	if err != nil {
 		return err
 	}
@@ -48,14 +49,14 @@ func projectScopedClaimActionEvent(
 	return nil
 }
 
-func registerClaimHandlers(humaAPI huma.API, cfg ServerConfig) {
+func registerClaimHandlers(humaAPI huma.API, cfg httpd.Config) {
 	huma.Register(humaAPI, huma.Operation{
 		OperationID: "acquireIssueLease",
 		Method:      http.MethodPost,
 		Path:        "/api/v1/projects/{project_id}/issues/{ref}/lease/actions/acquire",
 	}, func(ctx context.Context, in *api.ClaimActionRequest) (*api.ClaimActionResponse, error) {
-		ctx, principal, err := resolveClaimPrincipal(ctx, cfg, in.ProjectID, in.Authorization, in.Body,
-			federationTransportOperation("acquireIssueLease"), true)
+		ctx, principal, err := httpd.ResolveClaimPrincipal(ctx, cfg, in.ProjectID, in.Authorization, in.Body,
+			httpd.FederationTransportOperation("acquireIssueLease"), true)
 		if err != nil {
 			return nil, err
 		}
@@ -64,17 +65,17 @@ func registerClaimHandlers(humaAPI huma.API, cfg ServerConfig) {
 			return nil, err
 		}
 		if issue.ProjectID != in.ProjectID {
-			ctx, principal, err = resolveClaimPrincipal(ctx, cfg, issue.ProjectID, in.Authorization, in.Body,
-				federationTransportOperation("acquireIssueLease"), true)
+			ctx, principal, err = httpd.ResolveClaimPrincipal(ctx, cfg, issue.ProjectID, in.Authorization, in.Body,
+				httpd.FederationTransportOperation("acquireIssueLease"), true)
 			if err != nil {
 				return nil, err
 			}
 		}
-		ctx, err = authorizeHostProjectScope(ctx, []int64{issue.ProjectID}, nil, false)
+		ctx, err = httpd.AuthorizeHostProjectScope(ctx, []int64{issue.ProjectID}, nil, false)
 		if err != nil {
 			return nil, err
 		}
-		issue, err = activeIssueByRef(ctx, cfg.DB, issue.ProjectID, issue.UID, db.IncludeDeletedNo)
+		issue, err = httpd.ActiveIssueByRef(ctx, cfg.DB, issue.ProjectID, issue.UID, db.IncludeDeletedNo)
 		if err != nil {
 			return nil, err
 		}
@@ -93,8 +94,8 @@ func registerClaimHandlers(humaAPI huma.API, cfg ServerConfig) {
 		Method:      http.MethodPost,
 		Path:        "/api/v1/projects/{project_id}/issues/{ref}/lease/actions/renew",
 	}, func(ctx context.Context, in *api.ClaimActionRequest) (*api.ClaimActionResponse, error) {
-		ctx, principal, err := resolveClaimPrincipal(ctx, cfg, in.ProjectID, in.Authorization, in.Body,
-			federationTransportOperation("renewIssueLease"), true)
+		ctx, principal, err := httpd.ResolveClaimPrincipal(ctx, cfg, in.ProjectID, in.Authorization, in.Body,
+			httpd.FederationTransportOperation("renewIssueLease"), true)
 		if err != nil {
 			return nil, err
 		}
@@ -103,17 +104,17 @@ func registerClaimHandlers(humaAPI huma.API, cfg ServerConfig) {
 			return nil, err
 		}
 		if issue.ProjectID != in.ProjectID {
-			ctx, principal, err = resolveClaimPrincipal(ctx, cfg, issue.ProjectID, in.Authorization, in.Body,
-				federationTransportOperation("renewIssueLease"), true)
+			ctx, principal, err = httpd.ResolveClaimPrincipal(ctx, cfg, issue.ProjectID, in.Authorization, in.Body,
+				httpd.FederationTransportOperation("renewIssueLease"), true)
 			if err != nil {
 				return nil, err
 			}
 		}
-		ctx, err = authorizeHostProjectScope(ctx, []int64{issue.ProjectID}, nil, false)
+		ctx, err = httpd.AuthorizeHostProjectScope(ctx, []int64{issue.ProjectID}, nil, false)
 		if err != nil {
 			return nil, err
 		}
-		issue, err = activeIssueByRef(ctx, cfg.DB, issue.ProjectID, issue.UID, db.IncludeDeletedNo)
+		issue, err = httpd.ActiveIssueByRef(ctx, cfg.DB, issue.ProjectID, issue.UID, db.IncludeDeletedNo)
 		if err != nil {
 			return nil, err
 		}
@@ -132,8 +133,8 @@ func registerClaimHandlers(humaAPI huma.API, cfg ServerConfig) {
 		Method:      http.MethodPost,
 		Path:        "/api/v1/projects/{project_id}/issues/{ref}/lease/actions/release",
 	}, func(ctx context.Context, in *api.ClaimActionRequest) (*api.ClaimActionResponse, error) {
-		ctx, principal, err := resolveClaimPrincipal(ctx, cfg, in.ProjectID, in.Authorization, in.Body,
-			federationTransportOperation("releaseIssueLease"), true)
+		ctx, principal, err := httpd.ResolveClaimPrincipal(ctx, cfg, in.ProjectID, in.Authorization, in.Body,
+			httpd.FederationTransportOperation("releaseIssueLease"), true)
 		if err != nil {
 			return nil, err
 		}
@@ -142,17 +143,17 @@ func registerClaimHandlers(humaAPI huma.API, cfg ServerConfig) {
 			return nil, err
 		}
 		if issue.ProjectID != in.ProjectID {
-			ctx, principal, err = resolveClaimPrincipal(ctx, cfg, issue.ProjectID, in.Authorization, in.Body,
-				federationTransportOperation("releaseIssueLease"), true)
+			ctx, principal, err = httpd.ResolveClaimPrincipal(ctx, cfg, issue.ProjectID, in.Authorization, in.Body,
+				httpd.FederationTransportOperation("releaseIssueLease"), true)
 			if err != nil {
 				return nil, err
 			}
 		}
-		ctx, err = authorizeHostProjectScope(ctx, []int64{issue.ProjectID}, nil, false)
+		ctx, err = httpd.AuthorizeHostProjectScope(ctx, []int64{issue.ProjectID}, nil, false)
 		if err != nil {
 			return nil, err
 		}
-		issue, err = activeIssueByRef(ctx, cfg.DB, issue.ProjectID, issue.UID, db.IncludeDeletedNo)
+		issue, err = httpd.ActiveIssueByRef(ctx, cfg.DB, issue.ProjectID, issue.UID, db.IncludeDeletedNo)
 		if err != nil {
 			return nil, err
 		}
@@ -171,12 +172,12 @@ func registerClaimHandlers(humaAPI huma.API, cfg ServerConfig) {
 		Method:      http.MethodPost,
 		Path:        "/api/v1/projects/{project_id}/issues/{ref}/lease/actions/force_release",
 	}, func(ctx context.Context, in *api.ClaimActionRequest) (*api.ClaimActionResponse, error) {
-		ctx, principal, err := resolveClaimPrincipal(ctx, cfg, in.ProjectID, in.Authorization, in.Body,
-			federationTransportOperation("forceReleaseIssueLease"), false)
+		ctx, principal, err := httpd.ResolveClaimPrincipal(ctx, cfg, in.ProjectID, in.Authorization, in.Body,
+			httpd.FederationTransportOperation("forceReleaseIssueLease"), false)
 		if err != nil {
 			return nil, err
 		}
-		if issueScopeFromContext(ctx) != nil {
+		if httpd.IssueScopeFromContext(ctx) != nil {
 			return nil, api.NewError(http.StatusForbidden, "scoped_operation_forbidden",
 				"operation is not available to an issue-scoped credential", "", nil)
 		}
@@ -185,24 +186,24 @@ func registerClaimHandlers(humaAPI huma.API, cfg ServerConfig) {
 			return nil, err
 		}
 		if issue.ProjectID != in.ProjectID {
-			ctx, principal, err = resolveClaimPrincipal(ctx, cfg, issue.ProjectID, in.Authorization, in.Body,
-				federationTransportOperation("forceReleaseIssueLease"), false)
+			ctx, principal, err = httpd.ResolveClaimPrincipal(ctx, cfg, issue.ProjectID, in.Authorization, in.Body,
+				httpd.FederationTransportOperation("forceReleaseIssueLease"), false)
 			if err != nil {
 				return nil, err
 			}
 		}
-		ctx, err = authorizeHostProjectScope(ctx, []int64{issue.ProjectID}, nil, false)
+		ctx, err = httpd.AuthorizeHostProjectScope(ctx, []int64{issue.ProjectID}, nil, false)
 		if err != nil {
 			return nil, err
 		}
-		issue, err = activeIssueByRef(ctx, cfg.DB, issue.ProjectID, issue.UID, db.IncludeDeletedYes)
+		issue, err = httpd.ActiveIssueByRef(ctx, cfg.DB, issue.ProjectID, issue.UID, db.IncludeDeletedYes)
 		if err != nil {
 			return nil, err
 		}
 		if err := requireHubClaimBinding(ctx, cfg.DB, issue.ProjectID); err != nil {
 			return nil, err
 		}
-		actor := actorFor(ctx, strings.TrimSpace(in.Body.Actor))
+		actor := httpd.ActorFor(ctx, strings.TrimSpace(in.Body.Actor))
 		if principal.IdentityToken {
 			actor = principal.Holder
 		}
@@ -238,7 +239,7 @@ func registerClaimHandlers(humaAPI huma.API, cfg ServerConfig) {
 		Method:      http.MethodGet,
 		Path:        "/api/v1/projects/{project_id}/issues/{ref}/lease",
 	}, func(ctx context.Context, in *api.ClaimStatusRequest) (*api.ClaimStatusResponse, error) {
-		ctx, claimActor, err := authorizeClaimStatusRead(ctx, cfg, in.ProjectID, in.Authorization)
+		ctx, claimActor, err := httpd.AuthorizeClaimStatusRead(ctx, cfg, in.ProjectID, in.Authorization)
 		if err != nil {
 			return nil, err
 		}
@@ -247,16 +248,16 @@ func registerClaimHandlers(humaAPI huma.API, cfg ServerConfig) {
 			return nil, err
 		}
 		if issue.ProjectID != in.ProjectID {
-			ctx, claimActor, err = authorizeClaimStatusRead(ctx, cfg, issue.ProjectID, in.Authorization)
+			ctx, claimActor, err = httpd.AuthorizeClaimStatusRead(ctx, cfg, issue.ProjectID, in.Authorization)
 			if err != nil {
 				return nil, err
 			}
 		}
-		ctx, err = authorizeHostProjectScope(ctx, []int64{issue.ProjectID}, nil, false)
+		ctx, err = httpd.AuthorizeHostProjectScope(ctx, []int64{issue.ProjectID}, nil, false)
 		if err != nil {
 			return nil, err
 		}
-		issue, err = activeIssueByRef(ctx, cfg.DB, issue.ProjectID, issue.UID, db.IncludeDeletedNo)
+		issue, err = httpd.ActiveIssueByRef(ctx, cfg.DB, issue.ProjectID, issue.UID, db.IncludeDeletedNo)
 		if err != nil {
 			return nil, err
 		}
@@ -271,21 +272,21 @@ func registerClaimHandlers(humaAPI huma.API, cfg ServerConfig) {
 // locateClaimIssue selects routing identity before the current project's claim
 // credential and host scope are checked. Enrollment authorization restricts DB
 // reads to the route project even when the enrollment permits both projects.
-// Callers must reauthorize and use activeIssueByRef before accessing lease state.
+// Callers must reauthorize and use ActiveIssueByRef before accessing lease state.
 func locateClaimIssue(ctx context.Context, store db.Storage, projectID int64, ref string) (db.Issue, error) {
 	return locateClaimIssueWithDeleted(ctx, store, projectID, ref, db.IncludeDeletedNo)
 }
 
 func locateClaimIssueWithDeleted(ctx context.Context, store db.Storage, projectID int64, ref string, include db.IncludeDeleted) (db.Issue, error) {
-	if _, err := activeProjectByID(ctx, store, projectID); err != nil {
+	if _, err := httpd.ActiveProjectByID(ctx, store, projectID); err != nil {
 		return db.Issue{}, err
 	}
-	return resolveIssueRef(db.WithAuthorizedProjects(ctx, nil), store, projectID, ref, include)
+	return httpd.ResolveIssueRef(db.WithAuthorizedProjects(ctx, nil), store, projectID, ref, include)
 }
 
 func handleClaimAcquire(
 	ctx context.Context,
-	cfg ServerConfig,
+	cfg httpd.Config,
 	projectID int64,
 	ref string,
 	body api.ClaimActionBody,
@@ -334,7 +335,7 @@ func handleClaimAcquire(
 		if result.Event != nil {
 			cfg.Publish().Event(projectID, *result.Event)
 		}
-		if err := federationFailpoint("after_claim_grant_commit_before_response"); err != nil {
+		if err := httpd.FederationFailpoint("after_claim_grant_commit_before_response"); err != nil {
 			return api.ClaimActionResponseBody{}, api.NewError(http.StatusInternalServerError, "federation_failpoint", err.Error(), "", nil)
 		}
 		return claimResultBody(result), nil
@@ -382,7 +383,7 @@ func handleClaimAcquire(
 		return api.ClaimActionResponseBody{}, claimForwardError(err)
 	}
 	if resp.Pending && !resp.Granted && resp.Lease == nil && resp.Claim == nil {
-		issue, err := activeIssueByRef(ctx, cfg.DB, projectID, ref, db.IncludeDeletedNo)
+		issue, err := httpd.ActiveIssueByRef(ctx, cfg.DB, projectID, ref, db.IncludeDeletedNo)
 		if err != nil {
 			return api.ClaimActionResponseBody{}, claimAPIError(err)
 		}
@@ -422,7 +423,7 @@ func handleClaimAcquire(
 
 func handleClaimRenew(
 	ctx context.Context,
-	cfg ServerConfig,
+	cfg httpd.Config,
 	projectID int64,
 	ref string,
 	body api.ClaimActionBody,
@@ -478,7 +479,7 @@ func handleClaimRenew(
 
 func handleClaimRelease(
 	ctx context.Context,
-	cfg ServerConfig,
+	cfg httpd.Config,
 	projectID int64,
 	ref string,
 	body api.ClaimActionBody,
@@ -535,7 +536,7 @@ func handleClaimRelease(
 	return resp, nil
 }
 
-func handleClaimStatus(ctx context.Context, cfg ServerConfig, projectID int64, ref, actor string) (api.ClaimStatusBody, error) {
+func handleClaimStatus(ctx context.Context, cfg httpd.Config, projectID int64, ref, actor string) (api.ClaimStatusBody, error) {
 	finishTransport, err := beginClaimFederationTransport(ctx, cfg, projectID)
 	if err != nil {
 		return api.ClaimStatusBody{}, err
@@ -583,7 +584,7 @@ func handleClaimStatus(ctx context.Context, cfg ServerConfig, projectID int64, r
 }
 
 func claimBinding(ctx context.Context, store db.Storage, projectID int64) (db.FederationBinding, error) {
-	if _, err := activeProjectByID(ctx, store, projectID); err != nil {
+	if _, err := httpd.ActiveProjectByID(ctx, store, projectID); err != nil {
 		return db.FederationBinding{}, err
 	}
 	binding, err := store.FederationBindingByProject(ctx, projectID)
@@ -591,7 +592,7 @@ func claimBinding(ctx context.Context, store db.Storage, projectID int64) (db.Fe
 		return db.FederationBinding{}, api.NewError(http.StatusNotFound, "federation_not_found", "project is not federated", "", nil)
 	}
 	if err != nil {
-		return db.FederationBinding{}, internalAPIError(err)
+		return db.FederationBinding{}, httpd.InternalAPIError(err)
 	}
 	if !binding.Enabled {
 		return db.FederationBinding{}, api.NewError(http.StatusConflict, "federated_read_only", "federation binding is disabled", "", nil)
@@ -604,7 +605,7 @@ func claimBinding(ctx context.Context, store db.Storage, projectID int64) (db.Fe
 
 func beginClaimFederationTransport(
 	ctx context.Context,
-	cfg ServerConfig,
+	cfg httpd.Config,
 	projectID int64,
 ) (func(), error) {
 	finish, err := federationcoord.BeginSync(
@@ -614,7 +615,7 @@ func beginClaimFederationTransport(
 		projectID,
 	)
 	if err != nil {
-		return nil, internalAPIError(fmt.Errorf("coordinate federation claim transport: %w", err))
+		return nil, httpd.InternalAPIError(fmt.Errorf("coordinate federation claim transport: %w", err))
 	}
 	return finish, nil
 }
@@ -726,7 +727,7 @@ const defaultClaimHubHTTPTimeout = 10 * time.Second
 
 func claimForwardClient(
 	ctx context.Context,
-	cfg ServerConfig,
+	cfg httpd.Config,
 	binding db.FederationBinding,
 ) (*claimHubClient, config.FederationCredential, error) {
 	return claimForwardClientWithTimeout(ctx, cfg, binding, defaultClaimHubHTTPTimeout)
@@ -734,7 +735,7 @@ func claimForwardClient(
 
 func claimForwardClientWithTimeout(
 	ctx context.Context,
-	cfg ServerConfig,
+	cfg httpd.Config,
 	binding db.FederationBinding,
 	timeout time.Duration,
 ) (*claimHubClient, config.FederationCredential, error) {
@@ -742,21 +743,21 @@ func claimForwardClientWithTimeout(
 	if err != nil {
 		return nil, config.FederationCredential{}, claimAPIError(err)
 	}
-	cred, _, err := cfg.federationCredentialStore().FederationCredential(ctx, project.UID)
+	cred, _, err := cfg.FederationCredentialStore().FederationCredential(ctx, project.UID)
 	if err != nil {
-		return nil, config.FederationCredential{}, internalAPIError(err)
+		return nil, config.FederationCredential{}, httpd.InternalAPIError(err)
 	}
 	return newClaimForwardClientWithTimeout(ctx, binding, cred, timeout)
 }
 
 // Show classifies optional setup cancellation before API conversion loses
 // the cause. Explicit lease operations keep their existing error mapping.
-func showClaimForwardClient(ctx context.Context, cfg ServerConfig, binding db.FederationBinding) (*claimHubClient, config.FederationCredential, error) {
+func showClaimForwardClient(ctx context.Context, cfg httpd.Config, binding db.FederationBinding) (*claimHubClient, config.FederationCredential, error) {
 	project, err := cfg.DB.ProjectByID(ctx, binding.ProjectID)
 	if err != nil {
 		return nil, config.FederationCredential{}, err
 	}
-	cred, _, err := cfg.federationCredentialStore().FederationCredential(ctx, project.UID)
+	cred, _, err := cfg.FederationCredentialStore().FederationCredential(ctx, project.UID)
 	if err != nil {
 		return nil, config.FederationCredential{}, err
 	}
@@ -875,12 +876,12 @@ func claimHubNow(claim *api.IssueClaimOut) time.Time {
 }
 
 func claimForwardError(err error) error {
-	if busy := forwardedHubBusy(err); busy != nil {
+	if busy := httpd.ForwardedHubBusy(err); busy != nil {
 		return busy
 	}
 	if statusErr, ok := errors.AsType[*claimHubStatusError](err); ok {
 		if statusErr.StatusCode == http.StatusUnauthorized || (statusErr.StatusCode == http.StatusForbidden && hubStatusErrorCode(statusErr) == "auth_invalid") {
-			return federationBridgeHubRejection(statusErr.StatusCode)
+			return httpd.FederationBridgeHubRejection(statusErr.StatusCode)
 		}
 		if statusErr.StatusCode == http.StatusServiceUnavailable && hubStatusErrorCode(statusErr) == "federation_offline" {
 			return api.NewError(http.StatusServiceUnavailable, "federation_offline", statusErr.Error(), "", nil)
@@ -891,7 +892,7 @@ func claimForwardError(err error) error {
 }
 
 func isTransportClaimError(err error) bool {
-	if forwardedHubBusy(err) != nil {
+	if httpd.ForwardedHubBusy(err) != nil {
 		return false
 	}
 	var statusErr *claimHubStatusError
@@ -906,7 +907,7 @@ func isTransportClaimError(err error) bool {
 // Pre-transmission refusals (federation_offline with sent!=true,
 // access_unavailable, admission/busy) and definitive 4xx conflicts return false.
 func isAmbiguousClaimError(err error) bool {
-	if forwardedHubBusy(err) != nil {
+	if httpd.ForwardedHubBusy(err) != nil {
 		return false
 	}
 	if isTransportClaimError(err) {
@@ -940,7 +941,7 @@ func isAmbiguousClaimError(err error) bool {
 // identifier. Transient 5xx refusals (federation_offline, access_unavailable,
 // server_busy) and transport errors do not clear an earlier pending attempt.
 func isDefinitiveClaimRejection(err error) bool {
-	if isAmbiguousClaimError(err) || forwardedHubBusy(err) != nil {
+	if isAmbiguousClaimError(err) || httpd.ForwardedHubBusy(err) != nil {
 		return false
 	}
 	statusErr, ok := errors.AsType[*claimHubStatusError](err)
@@ -1037,7 +1038,7 @@ func newClaimHubClientWithTimeout(
 			return nil, err
 		}
 	}
-	observeHubBusy(httpClient)
+	httpd.ObserveHubBusy(httpClient)
 	return &claimHubClient{
 		baseURL: strings.TrimRight(baseURL, "/"),
 		client:  httpClient,
@@ -1210,20 +1211,20 @@ func nonNilEvents(events []db.Event) []db.Event {
 
 func applyForwardedAssignmentClaim(
 	ctx context.Context,
-	cfg ServerConfig,
+	cfg httpd.Config,
 	projectID int64,
 	issueUID string,
 	forwarded api.ClaimResponseBody,
 ) (*api.ClaimResponse, error) {
-	unlockApply, err := cfg.forwardedClaims.lockApply(ctx, issueUID)
+	unlockApply, err := cfg.ForwardedClaims.LockApply(ctx, issueUID)
 	if err != nil {
 		return nil, err
 	}
 	defer unlockApply()
 
-	pendingPublish := cfg.forwardedClaims.takeUnpublishedIssue(issueUID)
+	pendingPublish := cfg.ForwardedClaims.TakeUnpublishedIssue(issueUID)
 	defer func() {
-		cfg.forwardedClaims.setUnpublishedIssue(issueUID, pendingPublish)
+		cfg.ForwardedClaims.SetUnpublishedIssue(issueUID, pendingPublish)
 	}()
 
 	receivedEvents := make([]db.Event, 0, len(forwarded.ReplayEvents)+len(forwarded.Events))
@@ -1317,7 +1318,7 @@ func applyForwardedAssignmentClaim(
 	// (UIDs are canonical), so resolve the mirrored issues' local IDs first:
 	// the scope membership check matches on them and fails closed on rows it
 	// cannot anchor.
-	if issueScopeFromContext(ctx) != nil {
+	if httpd.IssueScopeFromContext(ctx) != nil {
 		anchored := make([]db.Event, len(events))
 		for i, event := range events {
 			anchored[i] = event
@@ -1332,7 +1333,7 @@ func applyForwardedAssignmentClaim(
 		}
 		events = anchored
 	}
-	responseEvents, _, err := scopedMutationEvents(ctx, cfg.DB, events)
+	responseEvents, _, err := httpd.ScopedMutationEvents(ctx, cfg.DB, events)
 	if err != nil {
 		return nil, err
 	}
@@ -1480,16 +1481,16 @@ func (d claimHubDoer) Do(ctx context.Context, req *http.Request) (*http.Response
 // caller's effective project authority, including fixed request limits, so a
 // broader transport credential cannot escape it when the spoke is stale.
 func addClaimForwardProjectScope(ctx context.Context, req *http.Request) error {
-	decision, _ := ctx.Value(projectAccessContextKey{}).(*ProjectAccessDecision)
+	decision, _ := ctx.Value(httpd.ProjectAccessContextKey{}).(*httpd.ProjectAccessDecision)
 	if decision == nil {
 		return nil
 	}
-	projects := narrowProjectUIDs(decision.ProjectUIDs, decision.fixedUIDs)
+	projects := httpd.NarrowProjectUIDs(decision.ProjectUIDs, decision.FixedUIDs)
 	if projects == nil {
 		return nil
 	}
 	if len(projects) == 0 {
-		return projectAccessDenied()
+		return httpd.ProjectAccessDenied()
 	}
 	limit, err := json.Marshal(projects)
 	if err != nil {
@@ -1500,7 +1501,7 @@ func addClaimForwardProjectScope(ctx context.Context, req *http.Request) error {
 }
 
 func requireHubClaimBinding(ctx context.Context, store db.Storage, projectID int64) error {
-	if _, err := activeProjectByID(ctx, store, projectID); err != nil {
+	if _, err := httpd.ActiveProjectByID(ctx, store, projectID); err != nil {
 		return err
 	}
 	binding, err := store.FederationBindingByProject(ctx, projectID)
@@ -1508,7 +1509,7 @@ func requireHubClaimBinding(ctx context.Context, store db.Storage, projectID int
 		return api.NewError(http.StatusNotFound, "federation_not_found", "project is not a federation hub", "", nil)
 	}
 	if err != nil {
-		return internalAPIError(err)
+		return httpd.InternalAPIError(err)
 	}
 	if !binding.Enabled || binding.Role != db.FederationRoleHub {
 		return api.NewError(http.StatusConflict, "federated_read_only", "claim actions must be resolved by the hub project", "", nil)
@@ -1534,9 +1535,9 @@ func ttlDuration(seconds int64) time.Duration {
 func claimAPIError(err error) error {
 	switch {
 	case errors.Is(err, db.ErrTransactionFinalizationFailed):
-		return internalAPIError(err)
-	case errors.Is(err, ErrHostAccessDenied):
-		return federationCredentialDenied()
+		return httpd.InternalAPIError(err)
+	case errors.Is(err, httpd.ErrHostAccessDenied):
+		return httpd.FederationCredentialDenied()
 	case errors.Is(err, db.ErrClaimDenied):
 		return api.NewError(http.StatusConflict, "claim_denied", err.Error(), "", nil)
 	case errors.Is(err, db.ErrClaimRequired):
@@ -1550,7 +1551,7 @@ func claimAPIError(err error) error {
 	case errors.Is(err, db.ErrNotFound):
 		return api.NewError(http.StatusNotFound, "issue_not_found", "issue not found", "", nil)
 	default:
-		return internalAPIError(err)
+		return httpd.InternalAPIError(err)
 	}
 }
 
@@ -1592,14 +1593,14 @@ func showIssueClaimRelevant(ctx context.Context, store db.Storage, projectID int
 	return binding.Enabled && (binding.Role == db.FederationRoleHub || binding.Role == db.FederationRoleSpoke), nil
 }
 
-func refreshShowClaimStatus(ctx context.Context, cfg ServerConfig, issue db.Issue) (*time.Time, string, error) {
+func refreshShowClaimStatus(ctx context.Context, cfg httpd.Config, issue db.Issue) (*time.Time, string, error) {
 	// Leave time to persist a failed remote attempt, but never let optional
 	// cache writes wait indefinitely behind another local writer.
 	refreshCtx, cancel := context.WithTimeout(ctx, showClaimStatusRefreshTimeout+100*time.Millisecond)
 	defer cancel()
 	hubNow, actor, err := refreshShowClaimStatusWithinBudget(refreshCtx, cfg, issue)
 	if ctx.Err() != nil {
-		return nil, "", internalAPIError(ctx.Err())
+		return nil, "", httpd.InternalAPIError(ctx.Err())
 	}
 	if errors.Is(err, federationcoord.ErrBusy) ||
 		(refreshCtx.Err() != nil && showClaimStatusContextError(err)) {
@@ -1623,7 +1624,7 @@ func showClaimStatusContextError(err error) bool {
 	return false
 }
 
-func refreshShowClaimStatusWithinBudget(ctx context.Context, cfg ServerConfig, issue db.Issue) (*time.Time, string, error) {
+func refreshShowClaimStatusWithinBudget(ctx context.Context, cfg httpd.Config, issue db.Issue) (*time.Time, string, error) {
 	finishTransport, err := federationcoord.TryBeginSync(ctx,
 		federationcoord.Key(cfg.DB.InstanceUID(), issue.ProjectID), cfg.DB, issue.ProjectID)
 	if err != nil {
@@ -1742,15 +1743,15 @@ func markShowClaimStatusRefreshFailure(
 	return store.MarkClaimStatusRefreshError(ctx, issue.ProjectID, issue.UID, statusCode, msg, now)
 }
 
-func hydrateClaimOutForIssue(ctx context.Context, cfg ServerConfig, issue db.Issue, out *api.ShowIssueResponse) error {
+func hydrateClaimOutForIssue(ctx context.Context, cfg httpd.Config, issue db.Issue, out *api.ShowIssueResponse) error {
 	now := time.Now().UTC()
 	status, err := cfg.DB.ClaimStatusReadOnly(ctx, issue.ProjectID, issue.UID, now)
 	if err != nil {
-		return internalAPIError(err)
+		return httpd.InternalAPIError(err)
 	}
 	pending, err := cfg.DB.ListPendingClaimRequestsForIssue(ctx, issue.ProjectID, issue.UID, 0)
 	if err != nil {
-		return internalAPIError(err)
+		return httpd.InternalAPIError(err)
 	}
 	out.Body.Lease = issueClaimOut(status.Claim)
 	if len(pending) > 0 {

@@ -30,10 +30,15 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	kitdaemon "go.kenn.io/kit/daemon"
+	"go.kenn.io/kit/safefileio"
+	"go.kenn.io/kit/telemetry/posthog"
+
 	"go.kenn.io/kata/internal/activity"
 	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/daemon"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/daemonruntime"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/sqlitestore"
@@ -48,9 +53,6 @@ import (
 	"go.kenn.io/kata/internal/testenv"
 	"go.kenn.io/kata/internal/vector"
 	"go.kenn.io/kata/internal/version"
-	kitdaemon "go.kenn.io/kit/daemon"
-	"go.kenn.io/kit/safefileio"
-	"go.kenn.io/kit/telemetry/posthog"
 )
 
 func TestDaemonStatus_NoDaemonReportsAbsent(t *testing.T) {
@@ -945,7 +947,7 @@ func TestAutostartDaemonPublishesRuntimeThenExitsAfterIdleTimeout(t *testing.T) 
 	var configuredIdle time.Duration
 	runtimeSeen := make(chan struct{})
 	origIdle := newDaemonIdleController
-	newDaemonIdleController = func(timeout time.Duration, onIdle func()) *daemon.IdleController {
+	newDaemonIdleController = func(timeout time.Duration, onIdle func()) *httpd.IdleController {
 		configuredIdle = timeout
 		// Hold the idle exit until the runtime record is observed, so a slow runner can't skip past it.
 		return origIdle(time.Second, func() {
@@ -1232,10 +1234,10 @@ func writeIdleDaemonHealthServer(t *testing.T, idleShutdown bool) *httptest.Serv
 			if idleShutdown {
 				_, _ = fmt.Fprintf(writer,
 					`{"ok":true,"api_schema_version":%q,"idle_shutdown":{"timeout":"15m0s","state":"armed"}}`,
-					daemon.APISchemaVersion)
+					httpd.APISchemaVersion)
 				return
 			}
-			_, _ = fmt.Fprintf(writer, `{"ok":true,"api_schema_version":%q}`, daemon.APISchemaVersion)
+			_, _ = fmt.Fprintf(writer, `{"ok":true,"api_schema_version":%q}`, httpd.APISchemaVersion)
 		case "/api/v1/ping":
 			_, _ = writer.Write([]byte(`{"ok":true,"service":"kata"}`))
 		default:
@@ -2160,7 +2162,7 @@ func TestListenFromPortEnv(t *testing.T) {
 
 func TestAutostartIdleControllerRequiresMarkerAndOwnerLocalExposure(t *testing.T) {
 	localDaemon := kitdaemon.Endpoint{Network: kitdaemon.NetworkUnix, Address: "/tmp/kata.sock"}
-	localWeb := daemon.WebEndpoint{
+	localWeb := httpd.WebEndpoint{
 		Endpoint: kitdaemon.Endpoint{Network: kitdaemon.NetworkTCP, Address: "127.0.0.1:27123"},
 		Origin:   "http://127.0.0.1:27123",
 	}
@@ -2620,7 +2622,7 @@ func TestDaemonStartGitHubSyncRunnerCreatesOneRunnerWithDaemonDBAndFetcher(t *te
 		store := openKataTestDB(t, filepath.Join(t.TempDir(), "kata.db"))
 		defer func() { _ = store.Close() }()
 		fetcher := &daemonGitHubSyncFetcher{}
-		bcast := daemon.NewEventBroadcaster()
+		bcast := httpd.NewEventBroadcaster()
 		runner := &recordingGitHubSyncDaemonRunner{runCalled: make(chan struct{})}
 		var configs []githubsync.RunnerConfig
 		orig := newGitHubSyncDaemonRunner
@@ -2632,7 +2634,7 @@ func TestDaemonStartGitHubSyncRunnerCreatesOneRunnerWithDaemonDBAndFetcher(t *te
 
 		ctx, cancel := context.WithCancel(t.Context())
 		workers := newDaemonWorkerGroup()
-		wake := startGitHubSyncRunner(ctx, workers, nil, store, fetcher, daemon.NewEventPublisher(bcast, hooks.NewNoop()), log.New(io.Discard, "", 0), nil)
+		wake := startGitHubSyncRunner(ctx, workers, nil, store, fetcher, httpd.NewEventPublisher(bcast, hooks.NewNoop()), log.New(io.Discard, "", 0), nil)
 		defer func() {
 			cancel()
 			require.True(t, workers.Wait(t.Context()))
@@ -2668,7 +2670,7 @@ func TestDaemonStartGitHubSyncRunnerNilFetcherUsesHTTPFetcher(t *testing.T) {
 
 		ctx, cancel := context.WithCancel(t.Context())
 		workers := newDaemonWorkerGroup()
-		startGitHubSyncRunner(ctx, workers, nil, store, nil, daemon.NewEventPublisher(daemon.NewEventBroadcaster(), hooks.NewNoop()), log.New(io.Discard, "", 0), nil)
+		startGitHubSyncRunner(ctx, workers, nil, store, nil, httpd.NewEventPublisher(httpd.NewEventBroadcaster(), hooks.NewNoop()), log.New(io.Discard, "", 0), nil)
 		defer func() {
 			cancel()
 			require.True(t, workers.Wait(t.Context()))
@@ -2687,11 +2689,11 @@ func TestDaemonGitHubSyncRunnerTickerSyncsDueBindingWithoutManualOnce(t *testing
 		store, project, binding := newDaemonGitHubSyncStore(t)
 		fetcher := newDaemonGitHubSyncFetcher(binding)
 		fetcher.issues = []githubsync.Issue{daemonGitHubSyncIssue(101, 1, "first issue")}
-		bcast := daemon.NewEventBroadcaster()
+		bcast := httpd.NewEventBroadcaster()
 
 		ctx, cancel := context.WithCancel(t.Context())
 		workers := newDaemonWorkerGroup()
-		startGitHubSyncRunner(ctx, workers, nil, store, fetcher, daemon.NewEventPublisher(bcast, hooks.NewNoop()), log.New(io.Discard, "", 0), nil)
+		startGitHubSyncRunner(ctx, workers, nil, store, fetcher, httpd.NewEventPublisher(bcast, hooks.NewNoop()), log.New(io.Discard, "", 0), nil)
 		defer func() {
 			cancel()
 			require.True(t, workers.Wait(t.Context()))
@@ -2714,27 +2716,27 @@ func TestDaemonGitHubSyncRunnerBroadcastsNativeImportEvents(t *testing.T) {
 		store, project, binding := newDaemonGitHubSyncStore(t)
 		fetcher := newDaemonGitHubSyncFetcher(binding)
 		fetcher.issues = []githubsync.Issue{daemonGitHubSyncIssue(101, 1, "first issue")}
-		bcast := daemon.NewEventBroadcaster()
-		sub := bcast.Subscribe(daemon.SubFilter{ProjectID: project.ID})
+		bcast := httpd.NewEventBroadcaster()
+		sub := bcast.Subscribe(httpd.SubFilter{ProjectID: project.ID})
 		defer sub.Unsub()
 		hookSink := &recordingDaemonHookSink{}
 
 		ctx, cancel := context.WithCancel(t.Context())
 		workers := newDaemonWorkerGroup()
-		startGitHubSyncRunner(ctx, workers, nil, store, fetcher, daemon.NewEventPublisher(bcast, hookSink), log.New(io.Discard, "", 0), nil)
+		startGitHubSyncRunner(ctx, workers, nil, store, fetcher, httpd.NewEventPublisher(bcast, hookSink), log.New(io.Discard, "", 0), nil)
 		defer func() {
 			cancel()
 			require.True(t, workers.Wait(t.Context()))
 		}()
 
 		synctest.Wait()
-		var msg daemon.StreamMsg
+		var msg httpd.StreamMsg
 		select {
 		case msg = <-sub.Ch:
 		default:
 			t.Fatal("GitHub sync import event was not published")
 		}
-		require.Equal(t, daemon.StreamKindEvent, msg.Kind)
+		require.Equal(t, httpd.StreamKindEvent, msg.Kind)
 		require.NotNil(t, msg.Event)
 		assert.Equal(t, project.ID, msg.ProjectID)
 		require.Equal(t, []int64{msg.Event.ID}, hookSink.eventIDs())
@@ -2760,7 +2762,7 @@ func TestDaemonGitHubSyncRunnerDoesNotOverlapWakeWhileBindingIsInFlight(t *testi
 
 		ctx, cancel := context.WithCancel(t.Context())
 		workers := newDaemonWorkerGroup()
-		wake := startGitHubSyncRunner(ctx, workers, nil, store, fetcher, daemon.NewEventPublisher(daemon.NewEventBroadcaster(), hooks.NewNoop()), log.New(io.Discard, "", 0), nil)
+		wake := startGitHubSyncRunner(ctx, workers, nil, store, fetcher, httpd.NewEventPublisher(httpd.NewEventBroadcaster(), hooks.NewNoop()), log.New(io.Discard, "", 0), nil)
 		defer func() {
 			cancel()
 			require.True(t, workers.Wait(t.Context()))
@@ -3345,7 +3347,7 @@ func TestExternalRootEventWakeUsesActualNativeEventsAndSkipsProjectionLoops(t *t
 	})
 	require.NoError(t, err)
 
-	broadcaster := daemon.NewEventBroadcaster()
+	broadcaster := httpd.NewEventBroadcaster()
 	wakes := make(chan int64, 10)
 	ctx, cancel := context.WithCancel(t.Context())
 	workers := newDaemonWorkerGroup()
@@ -3362,18 +3364,18 @@ func TestExternalRootEventWakeUsesActualNativeEventsAndSkipsProjectionLoops(t *t
 		"issue.metadata_updated", "issue.closed", "issue.reopened",
 	} {
 		issueID := issue.ID
-		broadcaster.Broadcast(daemon.StreamMsg{Kind: "event", ProjectID: project.ID, Event: &db.Event{
+		broadcaster.Broadcast(httpd.StreamMsg{Kind: "event", ProjectID: project.ID, Event: &db.Event{
 			Type: eventType, IssueID: &issueID, Actor: "operator",
 		}})
 	}
 	issueID := issue.ID
-	broadcaster.Broadcast(daemon.StreamMsg{Kind: "event", ProjectID: project.ID, Event: &db.Event{
+	broadcaster.Broadcast(httpd.StreamMsg{Kind: "event", ProjectID: project.ID, Event: &db.Event{
 		Type: "issue.metadata_changed", IssueID: &issueID, Actor: "operator",
 	}})
-	broadcaster.Broadcast(daemon.StreamMsg{Kind: "event", ProjectID: project.ID, Event: &db.Event{
+	broadcaster.Broadcast(httpd.StreamMsg{Kind: "event", ProjectID: project.ID, Event: &db.Event{
 		Type: "issue.updated", IssueID: &issueID, Actor: "connector:local-operator",
 	}})
-	broadcaster.Broadcast(daemon.StreamMsg{Kind: "event", ProjectID: project.ID, Event: &db.Event{
+	broadcaster.Broadcast(httpd.StreamMsg{Kind: "event", ProjectID: project.ID, Event: &db.Event{
 		Type: "issue.updated", IssueID: &issueID, Actor: "connector:example-connector",
 		Payload: `{"source":{"connector_instance":"example-connector"}}`,
 	}})
@@ -3411,7 +3413,7 @@ func TestExternalRootEventWakeReconnectsAfterBroadcasterOverflow(t *testing.T) {
 		})
 		require.NoError(t, err)
 
-		broadcaster := daemon.NewEventBroadcaster()
+		broadcaster := httpd.NewEventBroadcaster()
 		firstWake := make(chan struct{})
 		release := make(chan struct{})
 		var wakeCount atomic.Int64
@@ -3432,7 +3434,7 @@ func TestExternalRootEventWakeReconnectsAfterBroadcasterOverflow(t *testing.T) {
 			}
 		})
 		issueID := issue.ID
-		msg := daemon.StreamMsg{Kind: "event", ProjectID: project.ID, Event: &db.Event{
+		msg := httpd.StreamMsg{Kind: "event", ProjectID: project.ID, Event: &db.Event{
 			Type: "issue.updated", IssueID: &issueID, Actor: "operator",
 		}}
 		broadcaster.Broadcast(msg)
@@ -3474,7 +3476,7 @@ func TestExternalRootEventWakeReconnectsAndDiscardsQueuedEventsAfterReset(t *tes
 		})
 		require.NoError(t, err)
 
-		broadcaster := daemon.NewEventBroadcaster()
+		broadcaster := httpd.NewEventBroadcaster()
 		firstWake := make(chan struct{})
 		secondWake := make(chan struct{})
 		release := make(chan struct{})
@@ -3499,7 +3501,7 @@ func TestExternalRootEventWakeReconnectsAndDiscardsQueuedEventsAfterReset(t *tes
 			}
 		})
 		issueID := issue.ID
-		msg := daemon.StreamMsg{Kind: "event", ProjectID: project.ID, Event: &db.Event{
+		msg := httpd.StreamMsg{Kind: "event", ProjectID: project.ID, Event: &db.Event{
 			Type: "issue.updated", IssueID: &issueID, Actor: "operator",
 		}}
 		broadcaster.Broadcast(msg)
@@ -3509,7 +3511,7 @@ func TestExternalRootEventWakeReconnectsAndDiscardsQueuedEventsAfterReset(t *tes
 		default:
 			t.Fatal("external root wake was not delivered")
 		}
-		broadcaster.Broadcast(daemon.StreamMsg{Kind: "reset", ResetID: 101, ProjectID: project.ID})
+		broadcaster.Broadcast(httpd.StreamMsg{Kind: "reset", ResetID: 101, ProjectID: project.ID})
 		broadcaster.Broadcast(msg)
 		close(release)
 		time.Sleep(50 * time.Millisecond)
@@ -3724,7 +3726,7 @@ func TestDaemonGitHubSyncProgressTrackerReachesScheduledRunner(t *testing.T) {
 		progress := githubsync.NewProgressTracker()
 		ctx, cancel := context.WithCancel(t.Context())
 		workers := newDaemonWorkerGroup()
-		wake := startGitHubSyncRunner(ctx, workers, nil, store, fetcher, daemon.NewEventPublisher(nil, hooks.NewNoop()), log.New(io.Discard, "", 0), progress)
+		wake := startGitHubSyncRunner(ctx, workers, nil, store, fetcher, httpd.NewEventPublisher(nil, hooks.NewNoop()), log.New(io.Discard, "", 0), progress)
 		defer func() { cancel(); require.True(t, workers.Wait(t.Context())) }()
 
 		synctest.Wait()
@@ -3752,8 +3754,8 @@ func TestDaemonNotionScheduledProgress(t *testing.T) {
 	binding := runtimeNotionBinding(t, store, project.ID)
 	fetcher := newRuntimeNotionFetcher()
 	tracker := issuesync.NewProgressTracker()
-	bcast := daemon.NewEventBroadcaster()
-	sub := bcast.Subscribe(daemon.SubFilter{ProjectID: project.ID})
+	bcast := httpd.NewEventBroadcaster()
+	sub := bcast.Subscribe(httpd.SubFilter{ProjectID: project.ID})
 	defer sub.Unsub()
 	gitHubProject, err := store.CreateProject(ctx, "other-project")
 	require.NoError(t, err)
@@ -3766,10 +3768,10 @@ func TestDaemonNotionScheduledProgress(t *testing.T) {
 	githubFetcher.releaseRepository = make(chan struct{})
 	githubTracker := githubsync.NewProgressTracker()
 	workers := newDaemonWorkerGroup()
-	startGitHubSyncRunner(ctx, workers, nil, store, githubFetcher, daemon.NewEventPublisher(bcast, hooks.NewNoop()), log.New(io.Discard, "", 0), githubTracker)
-	wake := startNotionSyncRunner(ctx, workers, nil, store, fetcher, daemon.NewEventPublisher(bcast, hooks.NewNoop()), log.New(io.Discard, "", 0), tracker)
+	startGitHubSyncRunner(ctx, workers, nil, store, githubFetcher, httpd.NewEventPublisher(bcast, hooks.NewNoop()), log.New(io.Discard, "", 0), githubTracker)
+	wake := startNotionSyncRunner(ctx, workers, nil, store, fetcher, httpd.NewEventPublisher(bcast, hooks.NewNoop()), log.New(io.Discard, "", 0), tracker)
 	defer func() { cancel(); require.True(t, workers.Wait(t.Context())) }()
-	server := daemon.NewServer(daemon.ServerConfig{DB: store, NotionSyncFetcher: fetcher, NotionSyncProgress: tracker, GitHubSyncProgress: githubTracker, GitHubSyncFetcher: githubFetcher})
+	server := daemon.NewServer(httpd.Config{DB: store, NotionSyncFetcher: fetcher, NotionSyncProgress: tracker, GitHubSyncProgress: githubTracker, GitHubSyncFetcher: githubFetcher})
 	waitRuntimeNotion(t, fetcher.sourceStarted)
 	waitRuntimeNotion(t, githubFetcher.blockRepository)
 	githubResponse := httptest.NewRecorder()
@@ -3836,7 +3838,7 @@ func TestDaemonNotionScheduledFactorySharesDependencies(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	workers := newDaemonWorkerGroup()
 	admission := activity.WaitableAdmission(func() (*activity.Lease, bool, <-chan struct{}) { return nil, false, nil })
-	wake := startNotionSyncRunner(ctx, workers, admission, store, fetcher, daemon.NewEventPublisher(nil, hooks.NewNoop()), nil, tracker)
+	wake := startNotionSyncRunner(ctx, workers, admission, store, fetcher, httpd.NewEventPublisher(nil, hooks.NewNoop()), nil, tracker)
 	defer func() { cancel(); require.True(t, workers.Wait(t.Context())) }()
 	require.Same(t, tracker, captured.Progress)
 	require.Same(t, fetcher, captured.Fetcher)
@@ -3950,10 +3952,10 @@ func TestNotionWorkerDrainAndShutdown(t *testing.T) {
 			fetcher := newRuntimeNotionFetcher()
 			close(fetcher.releaseSource)
 			idle := make(chan struct{})
-			controller := daemon.NewIdleController(time.Second, func() { close(idle) })
+			controller := httpd.NewIdleController(time.Second, func() { close(idle) })
 			controller.Start()
 			sink := &runtimeNotionForkSink{children: make(chan *activity.Lease, 1)}
-			wake := startNotionSyncRunner(ctx, workers, controller.WaitableDrainAdmission(), store, fetcher, daemon.NewEventPublisher(nil, sink), nil, issuesync.NewProgressTracker())
+			wake := startNotionSyncRunner(ctx, workers, controller.WaitableDrainAdmission(), store, fetcher, httpd.NewEventPublisher(nil, sink), nil, issuesync.NewProgressTracker())
 			synctest.Wait()
 			select {
 			case <-fetcher.contentStarted:
@@ -3962,7 +3964,7 @@ func TestNotionWorkerDrainAndShutdown(t *testing.T) {
 			}
 			time.Sleep(time.Second)
 			synctest.Wait()
-			require.Equal(t, daemon.IdleStateBlocked, controller.Snapshot().State)
+			require.Equal(t, httpd.IdleStateBlocked, controller.Snapshot().State)
 			_, admitted, _ := controller.WaitableDrainAdmission()()
 			require.False(t, admitted)
 			wake()
@@ -3977,7 +3979,7 @@ func TestNotionWorkerDrainAndShutdown(t *testing.T) {
 			default:
 				require.FailNow(t, "committed event did not fork hook delivery")
 			}
-			require.Equal(t, daemon.IdleStateBlocked, controller.Snapshot().State)
+			require.Equal(t, httpd.IdleStateBlocked, controller.Snapshot().State)
 			child.Release()
 			synctest.Wait()
 			select {
@@ -4016,7 +4018,7 @@ func TestNotionWorkerDrainAndShutdown(t *testing.T) {
 			<-ctx.Done()
 			return ctx.Err()
 		}})
-		startNotionSyncRunner(ctx, workers, nil, store, fetcher, daemon.NewEventPublisher(nil, hooks.NewNoop()), nil, issuesync.NewProgressTracker())
+		startNotionSyncRunner(ctx, workers, nil, store, fetcher, httpd.NewEventPublisher(nil, hooks.NewNoop()), nil, issuesync.NewProgressTracker())
 		waitRuntimeNotion(t, waiting)
 		cancel()
 		stopCtx, stopCancel := context.WithTimeout(t.Context(), 5*time.Second)

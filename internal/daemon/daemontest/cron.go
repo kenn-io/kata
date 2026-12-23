@@ -6,9 +6,10 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/cron"
-	"go.kenn.io/kata/internal/daemon"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/federation"
 	"go.kenn.io/kata/internal/uid"
@@ -31,7 +32,7 @@ func (s BeforeCronJobStore) PutCronJob(ctx context.Context, in db.PutCronJob) (d
 
 // ForwardingTestConfig makes a server execute replica jobs and forward cron work
 // to its hub.
-func ForwardingTestConfig(cfg daemon.ServerConfig) daemon.ServerConfig {
+func ForwardingTestConfig(cfg httpd.Config) httpd.Config {
 	cfg.CronExecution = config.CronConfig{ReplicaExecute: "all"}
 	cfg.FederationPushPending = federation.DirectSpokePushPending(cfg.DB, cfg.Publish().Events)
 	cfg.FederationHubClient = federation.CredentialHTTPClient

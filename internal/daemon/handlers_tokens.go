@@ -2,10 +2,7 @@ package daemon
 
 import (
 	"context"
-	"crypto/rand"
-	"encoding/base64"
 	"errors"
-	"fmt"
 	"math"
 	"strings"
 	"time"
@@ -13,16 +10,17 @@ import (
 	"github.com/danielgtaylor/huma/v2"
 
 	"go.kenn.io/kata/internal/api"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 )
 
-func registerTokenHandlers(humaAPI huma.API, cfg ServerConfig) {
+func registerTokenHandlers(humaAPI huma.API, cfg httpd.Config) {
 	huma.Register(humaAPI, huma.Operation{
 		OperationID: "createToken",
 		Method:      "POST",
 		Path:        "/api/v1/tokens",
 	}, func(ctx context.Context, in *api.CreateTokenRequest) (*api.CreateTokenResponse, error) {
-		if err := ensureTokenAdminAllowed(ctx); err != nil {
+		if err := httpd.EnsureTokenAdminAllowed(ctx); err != nil {
 			return nil, err
 		}
 		if (cfg.Auth.Token != "" || in.Body.Scope != nil || in.Body.Access == string(db.APITokenAccessRead)) && !cfg.Auth.RequireTokenIdentity {
@@ -40,9 +38,9 @@ func registerTokenHandlers(humaAPI huma.API, cfg ServerConfig) {
 		if err := validateInitialTeamAccess(ctx, cfg.DB, teams); err != nil {
 			return nil, err
 		}
-		plaintext, err := newPlaintextToken()
+		plaintext, err := httpd.NewPlaintextToken()
 		if err != nil {
-			return nil, internalAPIError(err)
+			return nil, httpd.InternalAPIError(err)
 		}
 		var name *string
 		if trimmed := strings.TrimSpace(in.Body.Name); trimmed != "" {
@@ -56,18 +54,18 @@ func registerTokenHandlers(humaAPI huma.API, cfg ServerConfig) {
 			PlaintextToken: plaintext,
 			Actor:          in.Body.Actor,
 			Name:           name,
-			AdminActor:     tokenAdminAuditActor(ctx, db.BootstrapActor),
+			AdminActor:     httpd.TokenAdminAuditActor(ctx, db.BootstrapActor),
 			Scope:          scope,
 			ExpiresAt:      expiresAt,
 			TeamUIDs:       teams,
 			Access:         db.APITokenAccess(in.Body.Access),
 		})
 		if err != nil {
-			return nil, internalAPIError(err)
+			return nil, httpd.InternalAPIError(err)
 		}
 		cfg.Publish().Event(event.ProjectID, event)
 		out := &api.CreateTokenResponse{}
-		out.Body.Token = tokenOut(tok, daemonObservationTime(cfg))
+		out.Body.Token = tokenOut(tok, httpd.DaemonObservationTime(cfg))
 		out.Body.Plaintext = plaintext
 		return out, nil
 	})
@@ -77,15 +75,15 @@ func registerTokenHandlers(humaAPI huma.API, cfg ServerConfig) {
 		Method:      "GET",
 		Path:        "/api/v1/tokens",
 	}, func(ctx context.Context, _ *struct{}) (*api.ListTokensResponse, error) {
-		if err := ensureTokenAdminAllowed(ctx); err != nil {
+		if err := httpd.EnsureTokenAdminAllowed(ctx); err != nil {
 			return nil, err
 		}
 		toks, err := cfg.DB.ListAPITokens(ctx)
 		if err != nil {
-			return nil, internalAPIError(err)
+			return nil, httpd.InternalAPIError(err)
 		}
 		out := &api.ListTokensResponse{}
-		observedAt := daemonObservationTime(cfg)
+		observedAt := httpd.DaemonObservationTime(cfg)
 		out.Body.ObservedAt = observedAt
 		out.Body.Tokens = make([]api.TokenOut, 0, len(toks))
 		for _, tok := range toks {
@@ -99,29 +97,21 @@ func registerTokenHandlers(humaAPI huma.API, cfg ServerConfig) {
 		Method:      "POST",
 		Path:        "/api/v1/tokens/{id}/actions/revoke",
 	}, func(ctx context.Context, in *api.RevokeTokenRequest) (*api.RevokeTokenResponse, error) {
-		if err := ensureTokenAdminAllowed(ctx); err != nil {
+		if err := httpd.EnsureTokenAdminAllowed(ctx); err != nil {
 			return nil, err
 		}
-		tok, evt, err := cfg.DB.RevokeAPIToken(ctx, in.ID, tokenAdminAuditActor(ctx, db.BootstrapActor))
+		tok, evt, err := cfg.DB.RevokeAPIToken(ctx, in.ID, httpd.TokenAdminAuditActor(ctx, db.BootstrapActor))
 		if errors.Is(err, db.ErrNotFound) {
 			return nil, api.NewError(404, "token_not_found", "token not found", "", nil)
 		}
 		if err != nil {
-			return nil, internalAPIError(err)
+			return nil, httpd.InternalAPIError(err)
 		}
 		out := &api.RevokeTokenResponse{}
-		out.Body.Token = tokenOut(tok, daemonObservationTime(cfg))
+		out.Body.Token = tokenOut(tok, httpd.DaemonObservationTime(cfg))
 		out.Body.Event = &evt
 		return out, nil
 	})
-}
-
-func newPlaintextToken() (string, error) {
-	var raw [32]byte
-	if _, err := rand.Read(raw[:]); err != nil {
-		return "", fmt.Errorf("generate token: %w", err)
-	}
-	return "kata_" + base64.RawURLEncoding.EncodeToString(raw[:]), nil
 }
 
 func tokenOut(tok db.APIToken, observedAt time.Time) api.TokenOut {
@@ -137,7 +127,7 @@ func tokenOut(tok db.APIToken, observedAt time.Time) api.TokenOut {
 		Access:     string(tok.Access),
 	}
 	if tok.Scope != nil {
-		out.Scope = tokenScopeOut(tok.Scope)
+		out.Scope = httpd.TokenScopeOut(tok.Scope)
 	}
 	return out
 }
@@ -152,25 +142,9 @@ func tokenLifecycleState(tok db.APIToken, observedAt time.Time) string {
 	return "live"
 }
 
-func daemonObservationTime(cfg ServerConfig) time.Time {
-	if cfg.UIClock != nil {
-		return cfg.UIClock().UTC()
-	}
-	return time.Now().UTC()
-}
-
-func tokenScopeOut(scope *db.APITokenScope) *api.TokenScopeOut {
-	if scope == nil {
-		return nil
-	}
-	return &api.TokenScopeOut{
-		Kind: string(scope.Kind), ProjectUID: scope.ProjectUID, RootIssueUID: scope.RootIssueUID,
-	}
-}
-
 func validateTokenGrantRequest(
 	ctx context.Context,
-	cfg ServerConfig,
+	cfg httpd.Config,
 	requested *api.TokenScopeIn,
 	expiresInSeconds int64,
 ) (*db.APITokenScope, *time.Time, error) {
@@ -197,7 +171,7 @@ func validateTokenGrantRequest(
 	if err := db.ValidateAPITokenGrant(scope, &expiresAt); err != nil {
 		return nil, nil, api.NewError(400, "invalid_token_scope", err.Error(), "", nil)
 	}
-	project, err := activeProjectByUID(ctx, cfg.DB, scope.ProjectUID)
+	project, err := httpd.ActiveProjectByUID(ctx, cfg.DB, scope.ProjectUID)
 	if err != nil {
 		return nil, nil, api.NewError(400, "invalid_token_scope",
 			"token scope root and project must identify an active issue in one active project", "", nil)
@@ -214,7 +188,7 @@ func validateTokenGrantRequest(
 				"target the trusted hub daemon and create the credential there", nil)
 		}
 	} else if !errors.Is(bindingErr, db.ErrNotFound) {
-		return nil, nil, internalAPIError(bindingErr)
+		return nil, nil, httpd.InternalAPIError(bindingErr)
 	}
 	return scope, &expiresAt, nil
 }

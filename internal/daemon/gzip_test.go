@@ -14,7 +14,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"go.kenn.io/kata/internal/daemon"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/testenv"
 	kataweb "go.kenn.io/kata/internal/web"
@@ -122,7 +122,7 @@ func TestGzip_SSEStreamNotCompressedAndStillStreams(t *testing.T) {
 func TestGzip_WebHandlerCompressesHTML(t *testing.T) {
 	webHandler, err := kataweb.NewEmbeddedHandler()
 	require.NoError(t, err)
-	env := testenv.New(t, func(cfg *daemon.ServerConfig) { cfg.WebHandler = webHandler })
+	env := testenv.New(t, func(cfg *httpd.Config) { cfg.WebHandler = webHandler })
 	resp, body := envDoRaw(t, env, http.MethodGet, "/kata", nil,
 		map[string]string{"Accept": "text/html", "Accept-Encoding": "gzip"})
 	require.Equal(t, http.StatusOK, resp.StatusCode)
@@ -139,7 +139,7 @@ func TestGzip_WebHandlerStaticShellBypassesBearer(t *testing.T) {
 	webHandler, err := kataweb.NewEmbeddedHandler()
 	require.NoError(t, err)
 	env := testenv.New(t, testenv.WithAuthToken("test-token"),
-		func(cfg *daemon.ServerConfig) { cfg.WebHandler = webHandler })
+		func(cfg *httpd.Config) { cfg.WebHandler = webHandler })
 	resp, body := envDoRaw(t, env, http.MethodGet, "/kata", nil,
 		map[string]string{"Accept": "text/html", "Accept-Encoding": "identity"})
 	require.Equal(t, http.StatusOK, resp.StatusCode)

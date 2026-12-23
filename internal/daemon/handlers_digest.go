@@ -11,10 +11,11 @@ import (
 	"github.com/danielgtaylor/huma/v2"
 
 	"go.kenn.io/kata/internal/api"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 )
 
-func registerDigestHandlers(humaAPI huma.API, cfg ServerConfig) {
+func registerDigestHandlers(humaAPI huma.API, cfg httpd.Config) {
 	huma.Register(humaAPI, huma.Operation{
 		OperationID: "digestGlobal",
 		Method:      "GET",
@@ -32,7 +33,7 @@ func registerDigestHandlers(humaAPI huma.API, cfg ServerConfig) {
 			return nil, api.NewError(400, "validation",
 				"project_id must be a positive integer", "", nil)
 		}
-		if _, err := activeProjectByID(ctx, cfg.DB, in.ProjectID); err != nil {
+		if _, err := httpd.ActiveProjectByID(ctx, cfg.DB, in.ProjectID); err != nil {
 			return nil, err
 		}
 		return doDigest(ctx, cfg, in.ProjectID, in.Since, in.Until, in.Actors)
@@ -42,7 +43,7 @@ func registerDigestHandlers(humaAPI huma.API, cfg ServerConfig) {
 // doDigest is the shared implementation for both digest endpoints.
 func doDigest(
 	ctx context.Context,
-	cfg ServerConfig,
+	cfg httpd.Config,
 	projectID int64,
 	sinceStr, untilStr string,
 	actors []string,
@@ -74,9 +75,9 @@ func doDigest(
 		Actors:    actors,
 	})
 	if err != nil {
-		return nil, internalAPIError(err)
+		return nil, httpd.InternalAPIError(err)
 	}
-	rows, _, err = filterIssueScopedReportEvents(ctx, cfg.DB, rows)
+	rows, _, err = httpd.FilterIssueScopedReportEvents(ctx, cfg.DB, rows)
 	if err != nil {
 		return nil, err
 	}

@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/kata/internal/daemon"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/sqlitestore"
 	"go.kenn.io/kata/internal/testenv"
@@ -66,11 +67,11 @@ func TestTimedClaimSweeperExpiresOnlyHubClaimsAndFansOutEvents(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	broadcaster := daemon.NewEventBroadcaster()
-	sub := broadcaster.Subscribe(daemon.SubFilter{})
+	broadcaster := httpd.NewEventBroadcaster()
+	sub := broadcaster.Subscribe(httpd.SubFilter{})
 	defer sub.Unsub()
 	hookSink := &captureHookSink{}
-	sweeper := daemon.NewTimedClaimSweeper(env.DB, daemon.NewEventPublisher(broadcaster, hookSink))
+	sweeper := daemon.NewTimedClaimSweeper(env.DB, httpd.NewEventPublisher(broadcaster, hookSink))
 
 	require.NoError(t, sweeper.RunOnce(ctx, now))
 
@@ -117,11 +118,11 @@ func TestTimedClaimSweeperSkipsArchivedHubBindings(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	broadcaster := daemon.NewEventBroadcaster()
-	sub := broadcaster.Subscribe(daemon.SubFilter{ProjectID: project.ID})
+	broadcaster := httpd.NewEventBroadcaster()
+	sub := broadcaster.Subscribe(httpd.SubFilter{ProjectID: project.ID})
 	defer sub.Unsub()
 	hookSink := &captureHookSink{}
-	sweeper := daemon.NewTimedClaimSweeper(env.DB, daemon.NewEventPublisher(broadcaster, hookSink))
+	sweeper := daemon.NewTimedClaimSweeper(env.DB, httpd.NewEventPublisher(broadcaster, hookSink))
 
 	require.NoError(t, sweeper.RunOnce(ctx, now))
 	assertNoReceive(t, sub.Ch, 100*time.Millisecond, "archived project should not broadcast claim expiry") //nolint:kennlint // deadlinetest: bounded absence checks that archived project should not broadcast claim expiry
@@ -141,7 +142,7 @@ func TestTimedClaimSweeperRunReportsPassErrorsToOnError(t *testing.T) {
 	require.NoError(t, store.Close())
 	errCh := make(chan error, 1)
 	observed := make(chan error, 1)
-	sweeper := daemon.NewTimedClaimSweeper(store, daemon.NewEventPublisher(nil, nil))
+	sweeper := daemon.NewTimedClaimSweeper(store, httpd.NewEventPublisher(nil, nil))
 	sweeper.Interval = time.Hour
 	sweeper.OnError = func(err error) {
 		observed <- err

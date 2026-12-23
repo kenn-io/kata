@@ -19,7 +19,7 @@ import (
 	"pgregory.net/rapid"
 
 	"go.kenn.io/kata/internal/api"
-	"go.kenn.io/kata/internal/daemon"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/testenv"
 )
@@ -799,7 +799,7 @@ func TestPatchRecurrenceLocalFutureRevisionInterleaving(t *testing.T) {
 	for _, originalZone := range []string{"UTC", "Local"} {
 		t.Run(originalZone, func(t *testing.T) {
 			var storage *recurrenceReadInterleaveStorage
-			env := testenv.New(t, testenv.WithAuthToken("tok"), func(cfg *daemon.ServerConfig) {
+			env := testenv.New(t, testenv.WithAuthToken("tok"), func(cfg *httpd.Config) {
 				storage = &recurrenceReadInterleaveStorage{Storage: cfg.DB}
 				cfg.DB = storage
 			})

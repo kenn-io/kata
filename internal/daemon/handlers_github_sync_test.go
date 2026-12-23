@@ -19,6 +19,7 @@ import (
 
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/daemon"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/githubsync"
 	"go.kenn.io/kata/internal/issuesync"
@@ -56,7 +57,7 @@ func TestGitHubImportInitialSyncDoesNotWakeWorker(t *testing.T) {
 	h := newGitHubSyncHandlerHarness(t)
 	wakes := 0
 	var claimErr error
-	server := startTestServer(t, daemon.ServerConfig{DB: h.store, GitHubSyncFetcher: h.fetcher, GitHubSyncWake: func() {
+	server := startTestServer(t, httpd.Config{DB: h.store, GitHubSyncFetcher: h.fetcher, GitHubSyncWake: func() {
 		wakes++
 		project, err := h.store.ProjectByName(t.Context(), "example-owner/example-repo")
 		if err != nil {
@@ -81,13 +82,13 @@ func TestGitHubImportInitialSyncDoesNotWakeWorker(t *testing.T) {
 func TestGitHubImportWebLocal(t *testing.T) {
 	h := newGitHubSyncHandlerHarness(t)
 	const origin = "http://127.0.0.1:27123"
-	manager, err := daemon.NewWebSessionManager(daemon.WebSessionManagerConfig{Origin: origin, InstanceID: "githubimport", Writable: true, Updates: "sse", DB: h.store})
+	manager, err := httpd.NewWebSessionManager(httpd.WebSessionManagerConfig{Origin: origin, InstanceID: "githubimport", Writable: true, Updates: "sse", DB: h.store})
 	require.NoError(t, err)
-	issued, err := manager.IssueSession(daemon.Principal{Kind: daemon.PrincipalWebLocal}, "/kata")
+	issued, err := manager.IssueSession(httpd.Principal{Kind: httpd.PrincipalWebLocal}, "/kata")
 	require.NoError(t, err)
-	server := daemon.NewServer(daemon.ServerConfig{DB: h.store, WebSessions: manager, GitHubSyncFetcher: h.fetcher, GitHubSyncWake: h.wake})
+	server := daemon.NewServer(httpd.Config{DB: h.store, WebSessions: manager, GitHubSyncFetcher: h.fetcher, GitHubSyncWake: h.wake})
 	t.Cleanup(func() { require.NoError(t, server.Close()) })
-	handler, err := server.HandlerFor(daemon.ListenerPolicy{Kind: daemon.ListenerBrowser, Origin: origin, RequireBrowserSession: true, AllowLocalSession: true})
+	handler, err := server.HandlerFor(httpd.ListenerPolicy{Kind: httpd.ListenerBrowser, Origin: origin, RequireBrowserSession: true, AllowLocalSession: true})
 	require.NoError(t, err)
 	request := func(body string) *httptest.ResponseRecorder {
 		req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, origin+"/api/v1/ui/github-import", strings.NewReader(body))
@@ -193,7 +194,7 @@ func TestGitHubSyncHandlers_EnableValidatesStoresStableSourceAndWakesRunner(t *t
 		ID:       12345,
 		FullName: "example-owner/example-repo-renamed",
 	}
-	sub := h.broadcaster.Subscribe(daemon.SubFilter{ProjectID: h.project.ID})
+	sub := h.broadcaster.Subscribe(httpd.SubFilter{ProjectID: h.project.ID})
 	defer sub.Unsub()
 
 	resp, body := postJSON(t, h.server, githubSyncEndpoint(h.project.ID, "enable"), map[string]any{
@@ -451,7 +452,7 @@ func TestGitHubSyncHandlers_OnceRunsSyncAndBroadcastsImportEvents(t *testing.T) 
 		}},
 	}
 	h.mustUpsertBinding(t, true)
-	sub := h.broadcaster.Subscribe(daemon.SubFilter{ProjectID: h.project.ID})
+	sub := h.broadcaster.Subscribe(httpd.SubFilter{ProjectID: h.project.ID})
 	defer sub.Unsub()
 
 	resp, body := postJSON(t, h.server, githubSyncEndpoint(h.project.ID, "once"), map[string]any{})
@@ -616,7 +617,7 @@ type gitHubSyncHandlerHarness struct {
 	store         db.Storage
 	project       db.Project
 	fetcher       *fakeGitHubSyncFetcher
-	broadcaster   *daemon.EventBroadcaster
+	broadcaster   *httpd.EventBroadcaster
 	hooks         *recordingSink
 	mu            sync.Mutex
 	wakes         int
@@ -657,7 +658,7 @@ func newGitHubSyncHandlerHarnessWithOpts(t *testing.T, opts gitHubSyncHarnessOpt
 		store:       d.db,
 		project:     project,
 		fetcher:     &fakeGitHubSyncFetcher{},
-		broadcaster: daemon.NewEventBroadcaster(),
+		broadcaster: httpd.NewEventBroadcaster(),
 		hooks:       &recordingSink{},
 	}
 	h.fetcher.repo = githubsync.Repository{
@@ -665,7 +666,7 @@ func newGitHubSyncHandlerHarnessWithOpts(t *testing.T, opts gitHubSyncHarnessOpt
 		ID:       12345,
 		FullName: "example-owner/example-repo",
 	}
-	cfg := daemon.ServerConfig{
+	cfg := httpd.Config{
 		GitHubSyncProgress:       opts.progress,
 		DB:                       d.db,
 		StartedAt:                d.now,
@@ -674,14 +675,14 @@ func newGitHubSyncHandlerHarnessWithOpts(t *testing.T, opts gitHubSyncHarnessOpt
 		GitHubSyncWake:           h.wake,
 		GitHubSyncConfig:         opts.syncConfig,
 		GitHubSyncFetcherFactory: opts.fetcherFactory,
-		GitHubSyncRunnerFactory: func(cfg daemon.GitHubSyncRunnerConfig) daemon.GitHubSyncRunner {
+		GitHubSyncRunnerFactory: func(cfg httpd.GitHubSyncRunnerConfig) httpd.GitHubSyncRunner {
 			h.mu.Lock()
 			h.runnerFetcher = cfg.Fetcher
 			h.mu.Unlock()
 			if opts.fakeRunner {
 				return fakeGitHubSyncRunner{h: h}
 			}
-			return daemon.NewDefaultGitHubSyncRunner(cfg)
+			return httpd.NewDefaultGitHubSyncRunner(cfg)
 		},
 	}
 	if !opts.omitFetcher {
@@ -699,7 +700,7 @@ func newGitHubSyncHandlerHarnessWithOpts(t *testing.T, opts gitHubSyncHarnessOpt
 // in the trusted-proxy allowlist so the server treats requests on it as
 // trusted-proxy traffic. Requests that omit the actor header land in
 // PrincipalTrustedProxyAbsent, which the write-attribution guard must reject.
-func startGitHubSyncTrustedProxyServer(t *testing.T, cfg daemon.ServerConfig, headerName string) *httptest.Server {
+func startGitHubSyncTrustedProxyServer(t *testing.T, cfg httpd.Config, headerName string) *httptest.Server {
 	t.Helper()
 	l, err := new(net.ListenConfig).Listen(t.Context(), "tcp", "127.0.0.1:0")
 	require.NoError(t, err)

@@ -10,7 +10,9 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
 	"go.kenn.io/kata/internal/daemon"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/testenv"
 	katauid "go.kenn.io/kata/internal/uid"
@@ -271,7 +273,7 @@ func TestCreateLink_ParentReplaceKeepsOldParentWhenRelayBoundaryChangesAfterPref
 		})
 		return err
 	}
-	server := daemon.NewServer(daemon.ServerConfig{DB: wrapped})
+	server := daemon.NewServer(httpd.Config{DB: wrapped})
 	t.Cleanup(func() { require.NoError(t, server.Close()) })
 	httpServer := httptest.NewServer(server.Handler())
 	t.Cleanup(httpServer.Close)
@@ -524,7 +526,7 @@ func TestDeleteLink_EventPayloadOrientsFromURLIssue(t *testing.T) {
 
 // TestCreateLink_ArchivedPeerIs409 pins that POST /links rejects a link whose
 // target lives in an archived project with 409 link_target_archived.
-// requireLinkTargetAddable is wired in the POST handler (handlers_links.go);
+// RequireLinkTargetAddable is wired in the POST handler (handlers_links.go);
 // this test ensures that path is covered alongside the edit and create-issue
 // paths that already have archived-target tests.
 func TestCreateLink_ArchivedPeerIs409(t *testing.T) {

@@ -10,6 +10,8 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/sqlitestore"
 )
@@ -36,11 +38,11 @@ func TestAttributionReceiptLiveHeartbeatReset(t *testing.T) {
 		ctx, cancel := context.WithCancel(t.Context())
 		defer cancel()
 		response := httptest.NewRecorder()
-		messages := make(chan StreamMsg)
+		messages := make(chan httpd.StreamMsg)
 		done := make(chan struct{})
 		go func() {
 			defer close(done)
-			runLivePhase(ctx, livePhaseDeps{w: response, flusher: response, cfg: ServerConfig{DB: store}, ch: messages}, project.ID, before)
+			runLivePhase(ctx, livePhaseDeps{w: response, flusher: response, cfg: httpd.Config{DB: store}, ch: messages}, project.ID, before)
 		}()
 		proof, err := db.SignRootReceipt(db.AttributionReceipt{Version: 1, ProjectUID: project.UID, AuthorityUID: pin.AuthorityUID, KeyID: pin.KeyID, EventUID: event.UID, ContentHash: event.ContentHash, AccountableActor: "company-member", SourceActor: event.Actor, IngressInstanceUID: "00000000000000000000000002", AcceptedAt: time.Now().UTC(), ResetEpoch: 1, Sequence: 1}, private)
 		require.NoError(t, err)

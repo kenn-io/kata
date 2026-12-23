@@ -16,7 +16,8 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
-	"go.kenn.io/kata/internal/daemon"
+
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/notionsync"
 	"go.kenn.io/kata/internal/testenv"
@@ -324,7 +325,7 @@ func TestNotionSyncReadOnlyAcceptance(t *testing.T) {
 	})
 	pacing := newCLISyncPacing()
 	client := notionsync.NewClient(notionsync.ClientConfig{Transport: transport, LookupEnv: func(string) (string, bool) { return token, true }, Now: pacing.Now, Wait: pacing.Wait})
-	env := testenv.New(t, func(cfg *daemon.ServerConfig) { cfg.NotionSyncFetcher = client })
+	env := testenv.New(t, func(cfg *httpd.Config) { cfg.NotionSyncFetcher = client })
 	dir, projectID := initLocalBoundWorkspace(t, env, "spoke-project")
 	// Enable must also wait for paced Notion reads beyond the ordinary CLI timeout.
 	t.Setenv("KATA_HTTP_TIMEOUT", "100ms")

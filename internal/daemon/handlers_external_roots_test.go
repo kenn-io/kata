@@ -1,7 +1,6 @@
 package daemon
 
 import (
-	"context"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -11,8 +10,10 @@ import (
 	"github.com/danielgtaylor/huma/v2"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
 	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/config"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/rootbridge"
 )
@@ -40,7 +41,7 @@ func operationForMethod(item *huma.PathItem, method string) *huma.Operation {
 }
 
 func TestExternalRootRoutesRegisterExactOperationIDs(t *testing.T) {
-	srv := NewServer(ServerConfig{})
+	srv := NewServer(httpd.Config{})
 	t.Cleanup(func() { require.NoError(t, srv.Close()) })
 	want := map[string]string{
 		"GET /api/v1/connectors":                                                         "listConnectors",
@@ -68,24 +69,8 @@ func TestExternalRootRoutesRegisterExactOperationIDs(t *testing.T) {
 	}
 }
 
-func TestExternalRootOperationsAreRestrictedIntegrationAdministration(t *testing.T) {
-	for _, operationID := range []string{
-		"listConnectors", "getConnectorStatus", "listConnectorFields", "mapConnectorField", "unmapConnectorField",
-		"bindExternalRoot", "getExternalRootBridge", "reconcileExternalRootBridge", "reconcileExternalRootByKey",
-		"pauseExternalRootBridge", "resumeExternalRootBridge", "resolveExternalField", "resolveExternalComment", "unbindExternalRoot",
-	} {
-		policy, ok := hostOperationPolicy(operationID)
-		require.True(t, ok, operationID)
-		assert.Equal(t, hostOperationIntegrationAdministration, policy.Kind, operationID)
-		assert.True(t, policy.restricted, operationID)
-		if operationID != "listConnectors" && operationID != "getConnectorStatus" && operationID != "listConnectorFields" && operationID != "getExternalRootBridge" {
-			assert.True(t, policy.Mutation, operationID)
-		}
-	}
-}
-
 func TestListConnectorsResponseDoesNotExposeExecutableConfiguration(t *testing.T) {
-	srv := NewServer(ServerConfig{})
+	srv := NewServer(httpd.Config{})
 	t.Cleanup(func() { require.NoError(t, srv.Close()) })
 	rr := httptest.NewRecorder()
 	srv.Handler().ServeHTTP(rr, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/v1/connectors", nil))
@@ -93,44 +78,6 @@ func TestListConnectorsResponseDoesNotExposeExecutableConfiguration(t *testing.T
 	assert.NotContains(t, rr.Body.String(), "command")
 	assert.NotContains(t, rr.Body.String(), "settings")
 	assert.NotContains(t, rr.Body.String(), "environment")
-}
-
-func TestExternalRootAdministrationPolicy(t *testing.T) {
-	dbPrincipal := Principal{Kind: PrincipalDBToken, Actor: "operator", TokenID: 7}
-	tests := []struct {
-		name          string
-		ctx           context.Context
-		allowIdentity bool
-		wantAllowed   bool
-	}{
-		{name: "owner local", ctx: t.Context(), wantAllowed: true},
-		{name: "static token", ctx: WithPrincipal(t.Context(), Principal{Kind: PrincipalStaticToken}), wantAllowed: true},
-		{name: "host", ctx: WithPrincipal(t.Context(), Principal{Kind: PrincipalHost, Actor: "operator", Subject: "example-service"}), wantAllowed: true},
-		{name: "DB token default", ctx: WithPrincipal(t.Context(), dbPrincipal)},
-		{name: "DB token opted in", ctx: WithPrincipal(t.Context(), dbPrincipal), allowIdentity: true, wantAllowed: true},
-		{name: "bootstrap opted in", ctx: WithPrincipal(t.Context(), Principal{Kind: PrincipalBootstrap}), allowIdentity: true},
-		{name: "browser local opted in", ctx: withWebSession(t.Context(), Principal{Kind: PrincipalWebLocal, Actor: "operator"}), allowIdentity: true},
-		{name: "browser DB token opted in", ctx: withWebSession(t.Context(), dbPrincipal), allowIdentity: true},
-		{name: "web local principal opted in", ctx: WithPrincipal(t.Context(), Principal{Kind: PrincipalWebLocal, Actor: "operator"}), allowIdentity: true},
-		{name: "trusted proxy opted in", ctx: WithPrincipal(t.Context(), Principal{Kind: PrincipalTrustedProxy, Actor: "operator"}), allowIdentity: true},
-		{name: "missing proxy actor opted in", ctx: WithPrincipal(t.Context(), Principal{Kind: PrincipalTrustedProxyAbsent}), allowIdentity: true},
-		{name: "insecure readonly opted in", ctx: withInsecureReadonlyRequest(t.Context()), allowIdentity: true},
-		{name: "unauthenticated private network opted in", ctx: withUnauthenticatedPrivateNetworkRequest(t.Context()), allowIdentity: true},
-	}
-
-	for _, test := range tests {
-		t.Run(test.name, func(t *testing.T) {
-			err := ensureExternalRootAdministrationAllowed(test.ctx, test.allowIdentity)
-			if test.wantAllowed {
-				require.NoError(t, err)
-				return
-			}
-			require.Error(t, err)
-			var apiErr interface{ GetStatus() int }
-			require.ErrorAs(t, err, &apiErr)
-			assert.Equal(t, http.StatusForbidden, apiErr.GetStatus())
-		})
-	}
 }
 
 func TestExternalRootHandlerErrorClassifiesExpectedConflicts(t *testing.T) {
@@ -159,10 +106,10 @@ func TestExternalRootHandlerErrorClassifiesExpectedConflicts(t *testing.T) {
 }
 
 func TestExternalRootAdministrationRejectsUnauthenticatedPrivateNetworkClient(t *testing.T) {
-	srv := NewServer(ServerConfig{Auth: config.AuthConfig{AllowUnauthenticatedPrivateNetworkWrites: true}})
+	srv := NewServer(httpd.Config{Auth: config.AuthConfig{AllowUnauthenticatedPrivateNetworkWrites: true}})
 	t.Cleanup(func() { require.NoError(t, srv.Close()) })
-	handler, err := srv.HandlerFor(ListenerPolicy{
-		Kind: ListenerSharedTCP, Origin: "http://100.64.0.5:7777", BackendAuthority: "100.64.0.5:7777",
+	handler, err := srv.HandlerFor(httpd.ListenerPolicy{
+		Kind: httpd.ListenerSharedTCP, Origin: "http://100.64.0.5:7777", BackendAuthority: "100.64.0.5:7777",
 	})
 	require.NoError(t, err)
 	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "http://100.64.0.5:7777/api/v1/connectors", nil)

@@ -12,9 +12,11 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+
 	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/daemon"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/testenv/sqlcount"
 )
@@ -36,7 +38,7 @@ func BenchmarkFederationPoll(b *testing.B, store db.Storage) {
 	ctx := b.Context()
 	hub := seedFederationPollHub(b, store)
 
-	server := daemon.NewServer(daemon.ServerConfig{
+	server := daemon.NewServer(httpd.Config{
 		DB:        store,
 		StartedAt: time.Now().UTC(),
 		Auth:      config.AuthConfig{Token: "hub-admin-token", TrustPrivateNetwork: true},

@@ -10,8 +10,9 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+
 	"go.kenn.io/kata/internal/cron"
-	"go.kenn.io/kata/internal/daemon"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/testenv"
 )
@@ -25,7 +26,7 @@ func TestCronRunStalenessReads(t *testing.T) {
 		var jobErr func(string) error
 		var jobCalls []string
 		var jobScans int
-		env = testenv.New(t, testenv.WithAuthToken("tok"), func(cfg *daemon.ServerConfig) {
+		env = testenv.New(t, testenv.WithAuthToken("tok"), func(cfg *httpd.Config) {
 			cfg.DB = stalenessJobFaultStore{Storage: cfg.DB, fault: &jobErr, calls: &jobCalls, scans: &jobScans}
 			cfg.UIClock = func() time.Time { return clock }
 		})

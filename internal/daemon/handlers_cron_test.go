@@ -10,9 +10,11 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+
 	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/cron"
 	"go.kenn.io/kata/internal/daemon"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/testenv"
 )
@@ -128,7 +130,7 @@ func TestCronDefinitionAPI(t *testing.T) {
 	env := testenv.New(t, testenv.WithAuthToken("tok"))
 	project := seedProject(t, env, "cron-example")
 	path := fmt.Sprintf("/api/v1/projects/%d/cron/jobs", project.ID)
-	sub := env.Broadcaster.Subscribe(daemon.SubFilter{ProjectID: project.ID})
+	sub := env.Broadcaster.Subscribe(httpd.SubFilter{ProjectID: project.ID})
 	defer sub.Unsub()
 	definition := cronHTTPDefinition(t)
 	body := map[string]any{"actor": "worker", "name": "Inspect", "definition": definition}
@@ -553,7 +555,7 @@ func TestCronWorkflowListReportsHeldUIDsWithoutChangingWorkflows(t *testing.T) {
 func deliveryHTTPFixture(t *testing.T) (*testenv.Env, db.Project, db.CronJob, time.Time) {
 	t.Helper()
 	now := time.Now().UTC().Add(5 * time.Hour)
-	env := testenv.New(t, testenv.WithAuthToken("tok"), func(cfg *daemon.ServerConfig) { cfg.UIClock = func() time.Time { return now } })
+	env := testenv.New(t, testenv.WithAuthToken("tok"), func(cfg *httpd.Config) { cfg.UIClock = func() time.Time { return now } })
 	p := seedProject(t, env, "delivery-example")
 	parent, _, err := env.DB.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: p.ID, Title: "Recurring parent", Author: "worker"})
 	require.NoError(t, err)
@@ -630,13 +632,13 @@ func TestCronDeliveryRequiresHostAllProjects(t *testing.T) {
 			if !allowed {
 				access.deniedProjectID = hidden.ID
 			}
-			server := daemon.NewServer(daemon.ServerConfig{
+			server := daemon.NewServer(httpd.Config{
 				DB: dbh.db, StartedAt: dbh.now, UIClock: func() time.Time { return now }, HostAccess: access,
 			})
 			t.Cleanup(func() { _ = server.Close() })
 			ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				ctx := daemon.WithPrincipal(r.Context(), daemon.Principal{
-					Kind: daemon.PrincipalHost, Subject: "host-user", Actor: "worker",
+				ctx := httpd.WithPrincipal(r.Context(), httpd.Principal{
+					Kind: httpd.PrincipalHost, Subject: "host-user", Actor: "worker",
 				})
 				server.Handler().ServeHTTP(w, r.WithContext(ctx))
 			}))

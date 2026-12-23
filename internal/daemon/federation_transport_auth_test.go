@@ -9,7 +9,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"go.kenn.io/kata/internal/daemon"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/testenv"
 )
@@ -19,25 +19,25 @@ import (
 // evaluated.
 type countingFederationAccess struct {
 	mu         sync.Mutex
-	operations []daemon.HostFederationOperation
+	operations []httpd.HostFederationOperation
 }
 
 func (c *countingFederationAccess) AuthorizeFederation(
 	_ context.Context,
-	request daemon.HostFederationAccessRequest,
-) (daemon.HostFederationAccessDecision, error) {
+	request httpd.HostFederationAccessRequest,
+) (httpd.HostFederationAccessDecision, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.operations = append(c.operations, request.Operation)
-	return daemon.HostFederationAccessDecision{
+	return httpd.HostFederationAccessDecision{
 		TransactionFence: func(context.Context, db.Transaction) error { return nil },
 	}, nil
 }
 
-func (c *countingFederationAccess) snapshot() []daemon.HostFederationOperation {
+func (c *countingFederationAccess) snapshot() []httpd.HostFederationOperation {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	return append([]daemon.HostFederationOperation(nil), c.operations...)
+	return append([]httpd.HostFederationOperation(nil), c.operations...)
 }
 
 // TestFederationIngestAuthorizesOncePerRequest pins the preauthorization cache
@@ -47,7 +47,7 @@ func (c *countingFederationAccess) snapshot() []daemon.HostFederationOperation {
 // call count catches it.
 func TestFederationIngestAuthorizesOncePerRequest(t *testing.T) {
 	access := &countingFederationAccess{}
-	env := testenv.New(t, func(cfg *daemon.ServerConfig) {
+	env := testenv.New(t, func(cfg *httpd.Config) {
 		cfg.HostFederationAccess = access
 	})
 	project := createFederatedHubProject(t, env, "hub-project")
@@ -69,7 +69,7 @@ func TestFederationIngestAuthorizesOncePerRequest(t *testing.T) {
 	require.Lenf(t, evaluated, 1,
 		"ingest must evaluate federation authorization once; got %d evaluations", len(evaluated))
 	assert.Equal(t,
-		daemon.HostFederationOperation{ID: "ingestFederationProjectEvents", Mutation: true},
+		httpd.HostFederationOperation{ID: "ingestFederationProjectEvents", Mutation: true},
 		evaluated[0])
 }
 
@@ -77,7 +77,7 @@ func TestFederationIngestAuthorizesOncePerRequest(t *testing.T) {
 // authorization and its final reauthorization before returning the page.
 func TestFederationPollAuthorizesBeforeAndAfterRead(t *testing.T) {
 	access := &countingFederationAccess{}
-	env := testenv.New(t, func(cfg *daemon.ServerConfig) {
+	env := testenv.New(t, func(cfg *httpd.Config) {
 		cfg.HostFederationAccess = access
 	})
 	project := createFederatedHubProject(t, env, "hub-project")
@@ -95,7 +95,7 @@ func TestFederationPollAuthorizesBeforeAndAfterRead(t *testing.T) {
 	require.Equal(t, http.StatusOK, resp.StatusCode, "poll response: %s", raw)
 
 	evaluated := access.snapshot()
-	assert.Equal(t, []daemon.HostFederationOperation{
+	assert.Equal(t, []httpd.HostFederationOperation{
 		{ID: "pollFederationProjectEvents"},
 		{ID: "pollFederationProjectEvents"},
 	}, evaluated)

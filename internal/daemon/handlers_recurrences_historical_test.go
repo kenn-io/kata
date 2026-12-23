@@ -7,7 +7,8 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
-	"go.kenn.io/kata/internal/daemon"
+
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/testenv"
 )
@@ -57,7 +58,7 @@ func (s *recurrenceInitialIssueMoveStore) CreateRecurrenceForIssue(ctx context.C
 
 func TestPostRecurrenceInitialIssueMovingBeforeWriteReturnsNotFound(t *testing.T) {
 	var wrapped *recurrenceInitialIssueMoveStore
-	env := testenv.New(t, func(cfg *daemon.ServerConfig) {
+	env := testenv.New(t, func(cfg *httpd.Config) {
 		wrapped = &recurrenceInitialIssueMoveStore{Storage: cfg.DB}
 		cfg.DB = wrapped
 	})

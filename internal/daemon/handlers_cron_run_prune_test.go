@@ -10,8 +10,9 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+
 	"go.kenn.io/kata/internal/cron"
-	"go.kenn.io/kata/internal/daemon"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/dbtest"
 	"go.kenn.io/kata/internal/testenv"
@@ -89,7 +90,7 @@ func TestCronRunPruneAPI(t *testing.T) {
 	require.Equal(t, http.StatusPreconditionFailed, status, string(raw))
 
 	// Exact confirmation commits deletion and publishes reset to subscribers.
-	sub := env.Broadcaster.Subscribe(daemon.SubFilter{ProjectID: project.ID})
+	sub := env.Broadcaster.Subscribe(httpd.SubFilter{ProjectID: project.ID})
 	defer sub.Unsub()
 
 	status, raw = postCronPrune(t, env, project.ID, map[string]any{
@@ -107,7 +108,7 @@ func TestCronRunPruneAPI(t *testing.T) {
 
 	select {
 	case msg := <-sub.Ch:
-		require.Equal(t, daemon.StreamKindEvent, msg.Kind)
+		require.Equal(t, httpd.StreamKindEvent, msg.Kind)
 		require.Equal(t, project.ID, msg.ProjectID)
 		require.NotNil(t, msg.Event)
 		require.Equal(t, "project.cron_runs_pruned", msg.Event.Type)
@@ -117,7 +118,7 @@ func TestCronRunPruneAPI(t *testing.T) {
 	}
 	select {
 	case msg := <-sub.Ch:
-		require.Equal(t, daemon.StreamKindReset, msg.Kind)
+		require.Equal(t, httpd.StreamKindReset, msg.Kind)
 		require.Equal(t, project.ID, msg.ProjectID)
 		require.Positive(t, msg.ResetID)
 	default:

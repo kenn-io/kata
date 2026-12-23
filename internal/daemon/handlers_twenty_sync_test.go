@@ -8,8 +8,9 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+
 	"go.kenn.io/kata/internal/config"
-	"go.kenn.io/kata/internal/daemon"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/issuesync"
 	"go.kenn.io/kata/internal/twentysync"
@@ -60,7 +61,7 @@ func TestTwentySyncAPILifecycle(t *testing.T) {
 	require.NoError(t, err)
 	f := newLifecycleTwentyFetcher()
 	var wakes, otherWakes atomic.Int32
-	server := startTestServer(t, daemon.ServerConfig{DB: d.db, TwentySyncFetcher: f, TwentySyncWake: func() { wakes.Add(1) }, PlaneSyncWake: func() { otherWakes.Add(1) }})
+	server := startTestServer(t, httpd.Config{DB: d.db, TwentySyncFetcher: f, TwentySyncWake: func() { wakes.Add(1) }, PlaneSyncWake: func() { otherWakes.Add(1) }})
 	enable := func(body map[string]any, want int) issueSyncResponseBody {
 		t.Helper()
 		resp, raw := postJSON(t, server, issueSyncEndpoint(p.ID, "twenty", "enable"), body)
@@ -131,7 +132,7 @@ func TestTwentyEnableSelfHostedOriginsAndErrors(t *testing.T) {
 				f.schema.StatusOptions = append(f.schema.StatusOptions, "CUSTOM")
 				want = 400
 			}
-			server := startTestServer(t, daemon.ServerConfig{DB: d.db, TwentySyncConfig: config.TwentySyncConfig{APIOrigin: "https://twenty.example", WebOrigin: "https://ui.example"}, TwentySyncFetcher: f})
+			server := startTestServer(t, httpd.Config{DB: d.db, TwentySyncConfig: config.TwentySyncConfig{APIOrigin: "https://twenty.example", WebOrigin: "https://ui.example"}, TwentySyncFetcher: f})
 			resp, raw := postJSON(t, server, issueSyncEndpoint(p.ID, "twenty", "enable"), map[string]any{})
 			require.Equal(t, want, resp.StatusCode, string(raw))
 			require.NotContains(t, string(raw), "example-secret")
@@ -152,7 +153,7 @@ func TestTwentyEnableCustomStatusMappings(t *testing.T) {
 	require.NoError(t, err)
 	f := newLifecycleTwentyFetcher()
 	f.schema.StatusOptions = []string{"READY", "ACTIVE", "COMPLETE"}
-	server := startTestServer(t, daemon.ServerConfig{DB: d.db, TwentySyncFetcher: f})
+	server := startTestServer(t, httpd.Config{DB: d.db, TwentySyncFetcher: f})
 	body := map[string]any{"status_sync": "two-way", "config": map[string]any{"open_status": "READY", "closed_status": "COMPLETE", "open_statuses": []string{"READY", "ACTIVE"}}}
 	resp, raw := postJSON(t, server, issueSyncEndpoint(p.ID, "twenty", "enable"), body)
 	require.Equal(t, 200, resp.StatusCode, string(raw))
@@ -174,7 +175,7 @@ func TestTwentyEnableRejectsEmptyStatusMappings(t *testing.T) {
 			require.NoError(t, err)
 			f := newLifecycleTwentyFetcher()
 			f.schema.StatusOptions = []string{"TODO", "IN_PROGRESS", "DONE", "READY"}
-			server := startTestServer(t, daemon.ServerConfig{DB: d.db, TwentySyncFetcher: f})
+			server := startTestServer(t, httpd.Config{DB: d.db, TwentySyncFetcher: f})
 			body := map[string]any{"status_sync": "two-way", "config": map[string]any{"open_status": "READY", "open_statuses": []string{"TODO", "IN_PROGRESS", "READY"}}}
 			resp, raw := postJSON(t, server, issueSyncEndpoint(p.ID, "twenty", "enable"), body)
 			require.Equal(t, 200, resp.StatusCode, string(raw))
@@ -200,7 +201,7 @@ func TestTwentyEnablePreservesOnlyOutboundStatusCursor(t *testing.T) {
 	p, err := d.db.CreateProject(t.Context(), "example-project")
 	require.NoError(t, err)
 	f := newLifecycleTwentyFetcher()
-	server := startTestServer(t, daemon.ServerConfig{DB: d.db, TwentySyncFetcher: f})
+	server := startTestServer(t, httpd.Config{DB: d.db, TwentySyncFetcher: f})
 	resp, raw := postJSON(t, server, issueSyncEndpoint(p.ID, "twenty", "enable"), map[string]any{})
 	require.Equal(t, 200, resp.StatusCode, string(raw))
 	resp, raw = postJSON(t, server, issueSyncEndpoint(p.ID, "twenty", "once"), map[string]any{})
@@ -226,7 +227,7 @@ func TestTwentyEnableConcurrentBindingChangeIsFenced(t *testing.T) {
 	p, err := d.db.CreateProject(t.Context(), "example-project")
 	require.NoError(t, err)
 	f := newLifecycleTwentyFetcher()
-	server := startTestServer(t, daemon.ServerConfig{DB: d.db, TwentySyncFetcher: f})
+	server := startTestServer(t, httpd.Config{DB: d.db, TwentySyncFetcher: f})
 	resp, raw := postJSON(t, server, issueSyncEndpoint(p.ID, "twenty", "enable"), map[string]any{})
 	require.Equal(t, 200, resp.StatusCode, string(raw))
 	var calls atomic.Int32

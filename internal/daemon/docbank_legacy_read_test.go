@@ -17,8 +17,9 @@ import (
 	"uuid"
 
 	"github.com/stretchr/testify/require"
+
 	"go.kenn.io/kata/internal/api"
-	"go.kenn.io/kata/internal/daemon"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/docbank"
 	"go.kenn.io/kata/internal/docbank/docbanktest"
@@ -37,7 +38,7 @@ func TestLegacyAttachmentReadDoesNotRequireFormerOrigins(t *testing.T) {
 			vault := docbanktest.New(t)
 			version := uuid.MustParse(linkVersion)
 			vault.Seed("/kata/file.pdf", docbank.Node{ID: 42, Name: "file.pdf", Kind: "file", CurrentVersionID: version}, map[uuid.UUID][]byte{version: []byte("fixture")})
-			env := testenv.New(t, func(cfg *daemon.ServerConfig) {
+			env := testenv.New(t, func(cfg *httpd.Config) {
 				cfg.DB = unavailableFormerOriginStore{Storage: cfg.DB}
 				cfg.Docbank = docbank.NewClient(vault.Server.URL, func() (string, error) { return "test-key", nil })
 			})
@@ -76,7 +77,7 @@ func TestOriginAttachmentReadVerifiesSavedSizeAndChecksum(t *testing.T) {
 			vault := docbanktest.New(t)
 			version := uuid.MustParse(linkVersion)
 			vault.Seed("/kata/file.pdf", docbank.Node{ID: 42, Name: "file.pdf", Kind: "file", CurrentVersionID: version}, map[uuid.UUID][]byte{version: []byte("fixture")})
-			env := testenv.New(t, func(cfg *daemon.ServerConfig) {
+			env := testenv.New(t, func(cfg *httpd.Config) {
 				cfg.Docbank = docbank.NewClient(vault.Server.URL, func() (string, error) { return "test-key", nil })
 			})
 			project, issue := seedProjectAndIssue(t, env)
@@ -132,7 +133,7 @@ func TestNonfederatedChecksumReadRejectsUnderstatedLength(t *testing.T) {
 			}))
 			t.Cleanup(upstream.Close)
 
-			env := testenv.New(t, func(cfg *daemon.ServerConfig) {
+			env := testenv.New(t, func(cfg *httpd.Config) {
 				cfg.Docbank = docbank.NewClient(upstream.URL, func() (string, error) { return "test-key", nil })
 			})
 			project, issue := seedProjectAndIssue(t, env)
@@ -195,7 +196,7 @@ func TestLinkAttachmentRequiresVerifiedChecksum(t *testing.T) {
 			}))
 			t.Cleanup(upstream.Close)
 
-			env := testenv.New(t, func(cfg *daemon.ServerConfig) {
+			env := testenv.New(t, func(cfg *httpd.Config) {
 				cfg.Docbank = docbank.NewClient(upstream.URL, func() (string, error) { return "test-key", nil })
 				cfg.DocbankFolder = "/kata"
 			})

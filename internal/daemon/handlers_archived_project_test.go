@@ -15,7 +15,7 @@ import (
 )
 
 // TestArchivedProject_SurfaceHandlersReturn404 covers every project-scoped
-// surface handler that calls activeProjectByID. Each must hide an archived
+// surface handler that calls ActiveProjectByID. Each must hide an archived
 // project behind a project_not_found 404, matching the behavior already
 // pinned for createIssue.
 //

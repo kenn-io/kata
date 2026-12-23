@@ -12,8 +12,10 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/daemon"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/testenv"
 )
@@ -164,7 +166,7 @@ func TestHistoricalMutationPublishesCurrentProject(t *testing.T) {
 					}
 				}
 			}
-			sub := env.Broadcaster.Subscribe(daemon.SubFilter{ProjectID: target.ID})
+			sub := env.Broadcaster.Subscribe(httpd.SubFilter{ProjectID: target.ID})
 			defer sub.Unsub()
 			resp, raw := envDoRaw(t, env, method, issuePathRef(source.ID, oldRef, suffix), body, headers)
 			require.Equal(t, http.StatusOK, resp.StatusCode, string(raw))
@@ -279,7 +281,7 @@ func TestHistoricalMutationKeyedCloseRetryAcrossMultipleMoves(t *testing.T) {
 				PlaintextToken: "restricted-agent-token", Actor: "agent", AdminActor: "admin",
 			})
 			require.NoError(t, err)
-			server := daemon.NewServer(daemon.ServerConfig{
+			server := daemon.NewServer(httpd.Config{
 				DB: env.DB, StartedAt: time.Now(), Auth: config.AuthConfig{Token: "bootstrap-token", RequireTokenIdentity: true},
 			})
 			defer func() { _ = server.Close() }()

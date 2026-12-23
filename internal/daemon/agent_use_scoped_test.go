@@ -7,7 +7,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"go.kenn.io/kata/internal/daemon"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/testenv"
 )
@@ -26,7 +26,7 @@ func (r *scopedAgentReporter) Capture(event string, _ map[string]any) error {
 
 func TestScopedAgentTelemetryAdmission(t *testing.T) {
 	r := &scopedAgentReporter{}
-	env := testenv.New(t, testenv.WithAuthToken("bootstrap-token"), testenv.WithRequireTokenIdentity(), func(cfg *daemon.ServerConfig) { cfg.Telemetry = r })
+	env := testenv.New(t, testenv.WithAuthToken("bootstrap-token"), testenv.WithRequireTokenIdentity(), func(cfg *httpd.Config) { cfg.Telemetry = r })
 	project, err := env.DB.CreateProject(t.Context(), "example-project")
 	require.NoError(t, err)
 	root := createScopedHTTPTestIssue(t, env, project.ID, "Root", nil)

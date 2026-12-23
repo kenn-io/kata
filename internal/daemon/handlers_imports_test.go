@@ -10,7 +10,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"go.kenn.io/kata/internal/daemon"
+
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/testenv"
 )
@@ -75,10 +76,10 @@ func TestImportEndpoint_CreatesAndReimports(t *testing.T) {
 
 func TestImportEndpoint_BroadcastsAndEnqueuesHookEvents(t *testing.T) {
 	sink := &recordingSink{}
-	bcast := daemon.NewEventBroadcaster()
+	bcast := httpd.NewEventBroadcaster()
 	h, pid := bootstrapProject(t, withHooksSink(sink), withBroadcaster(bcast))
 	ts := h.ts.(*httptest.Server)
-	sub := bcast.Subscribe(daemon.SubFilter{ProjectID: pid})
+	sub := bcast.Subscribe(httpd.SubFilter{ProjectID: pid})
 	defer sub.Unsub()
 
 	body := map[string]any{

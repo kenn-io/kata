@@ -16,7 +16,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"go.kenn.io/kata/internal/daemon"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/hooks"
 )
@@ -79,8 +79,8 @@ func TestHooks_ProjectAndIssueCreateEnqueueCommittedEvents(t *testing.T) {
 
 func TestInitProjectDeliversCommittedEventWhenConfigWriteFails(t *testing.T) {
 	sink := &recordingSink{}
-	broadcaster := daemon.NewEventBroadcaster()
-	subscription := broadcaster.Subscribe(daemon.SubFilter{})
+	broadcaster := httpd.NewEventBroadcaster()
+	subscription := broadcaster.Subscribe(httpd.SubFilter{})
 	defer subscription.Unsub()
 	h := newServerWithGitWorkspace(t, "", withHooksSink(sink), withBroadcaster(broadcaster))
 	require.NoError(t, os.Mkdir(filepath.Join(h.dir, ".kata.toml"), 0o700))
@@ -91,7 +91,7 @@ func TestInitProjectDeliversCommittedEventWhenConfigWriteFails(t *testing.T) {
 	require.Equal(t, http.StatusInternalServerError, response.StatusCode, string(body))
 
 	msg := receiveMsg(t, subscription.Ch, time.Second, "project create before config failure")
-	require.Equal(t, daemon.StreamKindEvent, msg.Kind)
+	require.Equal(t, httpd.StreamKindEvent, msg.Kind)
 	require.NotNil(t, msg.Event)
 	assert.Equal(t, "project.created", msg.Event.Type)
 	assert.Equal(t, "user-a", msg.Event.Actor)
@@ -113,10 +113,10 @@ func TestInitProjectBroadcastsResetWhenAliasFailureCleansUpCreatedProject(t *tes
 	database := openTestDB(t)
 	store := &attachAliasFailureStore{Storage: database.db}
 	sink := &recordingSink{}
-	broadcaster := daemon.NewEventBroadcaster()
-	subscription := broadcaster.Subscribe(daemon.SubFilter{})
+	broadcaster := httpd.NewEventBroadcaster()
+	subscription := broadcaster.Subscribe(httpd.SubFilter{})
 	defer subscription.Unsub()
-	server := startTestServer(t, daemon.ServerConfig{
+	server := startTestServer(t, httpd.Config{
 		DB: store, StartedAt: database.now, Hooks: sink, Broadcaster: broadcaster,
 	})
 
@@ -127,7 +127,7 @@ func TestInitProjectBroadcastsResetWhenAliasFailureCleansUpCreatedProject(t *tes
 	require.Equal(t, http.StatusInternalServerError, response.StatusCode, string(body))
 
 	msg := receiveMsg(t, subscription.Ch, time.Second, "project cleanup reset")
-	assert.Equal(t, daemon.StreamKindReset, msg.Kind)
+	assert.Equal(t, httpd.StreamKindReset, msg.Kind)
 	assert.Positive(t, msg.ResetID)
 	assert.Empty(t, sink.snapshot())
 	_, err := database.db.ProjectByName(t.Context(), "example-project")
@@ -143,10 +143,10 @@ func TestRenameProjectDeliversCommittedEventWhenAliasReadFails(t *testing.T) {
 	require.NoError(t, err)
 	store := &projectAliasesFailureStore{Storage: database.db}
 	sink := &recordingSink{}
-	broadcaster := daemon.NewEventBroadcaster()
-	subscription := broadcaster.Subscribe(daemon.SubFilter{})
+	broadcaster := httpd.NewEventBroadcaster()
+	subscription := broadcaster.Subscribe(httpd.SubFilter{})
 	defer subscription.Unsub()
-	server := startTestServer(t, daemon.ServerConfig{
+	server := startTestServer(t, httpd.Config{
 		DB: store, StartedAt: database.now, Hooks: sink, Broadcaster: broadcaster,
 	})
 
@@ -156,7 +156,7 @@ func TestRenameProjectDeliversCommittedEventWhenAliasReadFails(t *testing.T) {
 	require.Equal(t, http.StatusInternalServerError, response.StatusCode, string(body))
 
 	msg := receiveMsg(t, subscription.Ch, time.Second, "project rename before alias read failure")
-	require.Equal(t, daemon.StreamKindEvent, msg.Kind)
+	require.Equal(t, httpd.StreamKindEvent, msg.Kind)
 	require.NotNil(t, msg.Event)
 	assert.Equal(t, "project.renamed", msg.Event.Type)
 	assert.Equal(t, "user-a", msg.Event.Actor)
@@ -177,10 +177,10 @@ func TestFederationReplicaDeliversCreatedEventWhenCredentialWriteFails(t *testin
 	credentials := newReplicaCredentialStore()
 	credentials.StoreErr = errors.New("forced credential write failure")
 	sink := &recordingSink{}
-	broadcaster := daemon.NewEventBroadcaster()
-	subscription := broadcaster.Subscribe(daemon.SubFilter{})
+	broadcaster := httpd.NewEventBroadcaster()
+	subscription := broadcaster.Subscribe(httpd.SubFilter{})
 	defer subscription.Unsub()
-	server := startTestServer(t, daemon.ServerConfig{
+	server := startTestServer(t, httpd.Config{
 		DB: database.db, StartedAt: database.now, FederationCredentials: credentials,
 		Hooks: sink, Broadcaster: broadcaster,
 	})
@@ -194,7 +194,7 @@ func TestFederationReplicaDeliversCreatedEventWhenCredentialWriteFails(t *testin
 	require.Equal(t, http.StatusInternalServerError, response.StatusCode, string(body))
 
 	msg := receiveMsg(t, subscription.Ch, time.Second, "replica create before credential failure")
-	require.Equal(t, daemon.StreamKindEvent, msg.Kind)
+	require.Equal(t, httpd.StreamKindEvent, msg.Kind)
 	require.NotNil(t, msg.Event)
 	assert.Equal(t, "project.created", msg.Event.Type)
 	assert.Equal(t, "user-a", msg.Event.Actor)
@@ -232,10 +232,10 @@ func (*projectAliasesFailureStore) ProjectAliases(context.Context, int64) ([]db.
 
 func TestRecurrenceMutationsBroadcastAndEnqueueCommittedEvents(t *testing.T) {
 	sink := &recordingSink{}
-	broadcaster := daemon.NewEventBroadcaster()
+	broadcaster := httpd.NewEventBroadcaster()
 	h, projectID := bootstrapProject(t, withHooksSink(sink), withBroadcaster(broadcaster))
 	ts := h.ts.(*httptest.Server)
-	subscription := broadcaster.Subscribe(daemon.SubFilter{ProjectID: projectID})
+	subscription := broadcaster.Subscribe(httpd.SubFilter{ProjectID: projectID})
 	defer subscription.Unsub()
 	path := fmt.Sprintf("/api/v1/projects/%d/recurrences", projectID)
 

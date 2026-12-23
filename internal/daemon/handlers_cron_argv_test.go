@@ -9,10 +9,12 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+
 	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/cron"
 	"go.kenn.io/kata/internal/daemon"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/federation"
 	"go.kenn.io/kata/internal/testenv"
@@ -156,7 +158,7 @@ func TestCronWorkflowArgvSpokeAdmission(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			credStore := newReplicaCredentialStore()
-			env := testenv.New(t, testenv.WithAuthToken("tok"), func(cfg *daemon.ServerConfig) {
+			env := testenv.New(t, testenv.WithAuthToken("tok"), func(cfg *httpd.Config) {
 				cfg.FederationCredentials = credStore
 				cfg.FederationHubClient = federation.CredentialHTTPClient
 			})

@@ -14,7 +14,9 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
 	"go.kenn.io/kata/internal/daemon"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/federationsigning"
 	"go.kenn.io/kata/internal/federationsigning/signingpolicy"
@@ -90,7 +92,7 @@ func newSignedPollFixture(t *testing.T) signedPollFixture {
 type signedPollHub struct {
 	signedPollFixture
 	reads       *federationReadProbe
-	broadcaster *daemon.EventBroadcaster
+	broadcaster *httpd.EventBroadcaster
 	ingress     http.Handler
 }
 
@@ -117,10 +119,10 @@ func (f signedPollFixture) serve(t *testing.T, keyLife time.Duration, wakeBus ..
 		}{f.store, wakeBus[0]}
 	}
 	reads := newFederationReadProbe(store)
-	broadcaster := daemon.NewEventBroadcaster()
-	server := daemon.NewServer(daemon.ServerConfig{DB: reads.HubStore(), FederationSigning: verifier, Broadcaster: broadcaster})
+	broadcaster := httpd.NewEventBroadcaster()
+	server := daemon.NewServer(httpd.Config{DB: reads.HubStore(), FederationSigning: verifier, Broadcaster: broadcaster})
 	t.Cleanup(func() { require.NoError(t, server.Close()) })
-	ingress, err := server.HandlerFor(daemon.ListenerPolicy{Kind: daemon.ListenerFederation})
+	ingress, err := server.HandlerFor(httpd.ListenerPolicy{Kind: httpd.ListenerFederation})
 	require.NoError(t, err)
 	return &signedPollHub{signedPollFixture: f, reads: reads, broadcaster: broadcaster, ingress: ingress}
 }
@@ -175,7 +177,7 @@ func (h *signedPollHub) commit(t *testing.T, title string, wake bool) {
 	_, event, err := h.store.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: h.project.ID, Title: title, Author: "admin"})
 	require.NoError(t, err)
 	if wake {
-		h.broadcaster.Broadcast(daemon.StreamMsg{Kind: daemon.StreamKindEvent, Event: &event, ProjectID: h.project.ID})
+		h.broadcaster.Broadcast(httpd.StreamMsg{Kind: httpd.StreamKindEvent, Event: &event, ProjectID: h.project.ID})
 	}
 }
 

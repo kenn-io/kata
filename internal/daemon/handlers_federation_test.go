@@ -19,10 +19,12 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
 	"go.kenn.io/kata/internal/api"
 	clientpkg "go.kenn.io/kata/internal/client"
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/daemon"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/sqlitestore"
 	"go.kenn.io/kata/internal/federation"
@@ -31,7 +33,7 @@ import (
 
 func TestProviderStatusReadsOneSnapshotAndKeepsProjectIdentity(t *testing.T) {
 	credentials := newReplicaCredentialStore()
-	env := testenv.New(t, func(cfg *daemon.ServerConfig) { cfg.FederationCredentials = credentials })
+	env := testenv.New(t, func(cfg *httpd.Config) { cfg.FederationCredentials = credentials })
 	original, err := env.DB.CreateProject(t.Context(), "original")
 	require.NoError(t, err)
 	pending, err := env.DB.CreateProject(t.Context(), "pending")
@@ -81,7 +83,7 @@ func TestProviderPendingCredentialBlocksClaimForwarding(t *testing.T) {
 		w.WriteHeader(http.StatusOK)
 	}))
 	t.Cleanup(hub.Close)
-	env := testenv.New(t, func(cfg *daemon.ServerConfig) { cfg.FederationCredentials = credentials })
+	env := testenv.New(t, func(cfg *httpd.Config) { cfg.FederationCredentials = credentials })
 	project, err := env.DB.CreateProject(t.Context(), "spoke-project")
 	require.NoError(t, err)
 	issue, _, err := env.DB.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: project.ID, Title: "Claim target", Author: "Example User"})
@@ -143,7 +145,7 @@ func TestProviderPendingCredentialBlocksClaimForwarding(t *testing.T) {
 func TestFederationStatusIncludesPerProjectReconciliation(t *testing.T) {
 	attemptedAt := time.Date(2026, 1, 1, 0, 15, 0, 0, time.UTC)
 	credentials := newReplicaCredentialStore()
-	env := testenv.New(t, func(cfg *daemon.ServerConfig) {
+	env := testenv.New(t, func(cfg *httpd.Config) {
 		cfg.FederationCredentials = credentials
 		cfg.FederationConfigProjectStatus = func(spokeProject string) (api.FederationConfigReconciliationStatus, bool) {
 			if spokeProject != "drafts" && spokeProject != "requested" {
@@ -195,15 +197,15 @@ func TestFederationStatusIncludesPerProjectReconciliation(t *testing.T) {
 }
 
 type recordingEnrollmentHostAccess struct {
-	requests []daemon.HostAccessRequest
+	requests []httpd.HostAccessRequest
 }
 
 func (r *recordingEnrollmentHostAccess) Authorize(
 	_ context.Context,
-	request daemon.HostAccessRequest,
-) (daemon.HostAccessDecision, error) {
+	request httpd.HostAccessRequest,
+) (httpd.HostAccessDecision, error) {
 	r.requests = append(r.requests, request)
-	return daemon.HostAccessDecision{
+	return httpd.HostAccessDecision{
 		TransactionFence: func(context.Context, db.Transaction) error { return nil },
 	}, nil
 }
@@ -433,7 +435,7 @@ func TestFederationMetadataRecoversBaselineAfterPurgeReset(t *testing.T) {
 
 func TestFederationReplicaCreatesProjectAndBinding(t *testing.T) {
 	env := testenv.New(t)
-	sub := env.Broadcaster.Subscribe(daemon.SubFilter{})
+	sub := env.Broadcaster.Subscribe(httpd.SubFilter{})
 	defer sub.Unsub()
 
 	var out api.CreateFederationReplicaResponseBody
@@ -448,7 +450,7 @@ func TestFederationReplicaCreatesProjectAndBinding(t *testing.T) {
 	}, &out)
 	require.Equal(t, http.StatusOK, resp.StatusCode)
 	msg := receiveMsg(t, sub.Ch, time.Second, "federation replica project broadcast")
-	require.Equal(t, daemon.StreamKindEvent, msg.Kind)
+	require.Equal(t, httpd.StreamKindEvent, msg.Kind)
 	require.NotNil(t, msg.Event)
 	assert.Equal(t, "project.created", msg.Event.Type)
 	assert.Equal(t, out.Project.ID, msg.ProjectID)
@@ -541,7 +543,7 @@ func TestFederationRebindHandlerUsesNamedServerCatalog(t *testing.T) {
 		Actor: "sync-agent", AllowInsecure: true,
 	})
 	var fetchCalls int
-	ts := startTestServer(t, daemon.ServerConfig{
+	ts := startTestServer(t, httpd.Config{
 		DB: d.db, StartedAt: d.now, FederationCredentials: credentials,
 		FederationCatalog: []config.CatalogDaemonConfig{{
 			Name: "primary-hub", URL: "https://hub.example/reverse-proxy",
@@ -596,7 +598,7 @@ func TestFederationRebindHandlerRejectsUnknownOrDuplicateCatalog(t *testing.T) {
 			_, err = d.db.UpsertFederationBinding(t.Context(), db.FederationBinding{ProjectID: project.ID, Role: db.FederationRoleSpoke, HubURL: "https://hub.example", HubProjectID: 42, HubProjectUID: project.UID, Enabled: true})
 			require.NoError(t, err)
 			fetchCalls := 0
-			ts := startTestServer(t, daemon.ServerConfig{
+			ts := startTestServer(t, httpd.Config{
 				DB: d.db, StartedAt: d.now, FederationCatalog: tc.catalog,
 				FederationRebindFetchMetadata: func(context.Context, string, string, int64) (api.ProjectFederationBody, error) {
 					fetchCalls++
@@ -624,7 +626,7 @@ func TestFederationRebindHandlerRejectsHubBinding(t *testing.T) {
 		HubProjectUID: project.UID, Enabled: true,
 	})
 	require.NoError(t, err)
-	ts := startTestServer(t, daemon.ServerConfig{
+	ts := startTestServer(t, httpd.Config{
 		DB: d.db, StartedAt: d.now,
 		FederationCatalog: []config.CatalogDaemonConfig{{Name: "primary-hub", URL: "https://hub.example"}},
 	})
@@ -937,7 +939,7 @@ func TestFederationReplicaSetupAdoptsExistingProject(t *testing.T) {
 func TestFederationReplicaSetupMapsAtomicRekeyConflictTo409WithoutMutation(t *testing.T) {
 	credentials := newReplicaCredentialStore()
 	wakes := 0
-	env := testenv.New(t, func(cfg *daemon.ServerConfig) {
+	env := testenv.New(t, func(cfg *httpd.Config) {
 		cfg.FederationCredentials = credentials
 		cfg.FederationWake = func() { wakes++ }
 	})
@@ -2100,7 +2102,7 @@ func TestFederationStatusUsesAdminBearerNotEnrollmentBearer(t *testing.T) {
 func TestFederationEnrollmentExplicitTokenCreatesRowAndHidesHash(t *testing.T) {
 	for _, identityMode := range []bool{false, true} {
 		t.Run(fmt.Sprintf("identity=%t", identityMode), func(t *testing.T) {
-			env := testenv.New(t, testenv.WithAuthToken("owner-fixture"), func(cfg *daemon.ServerConfig) { cfg.Auth.RequireTokenIdentity = identityMode })
+			env := testenv.New(t, testenv.WithAuthToken("owner-fixture"), func(cfg *httpd.Config) { cfg.Auth.RequireTokenIdentity = identityMode })
 			var requestedProjectID *int64
 			var account db.APIToken
 			if identityMode {
@@ -2214,7 +2216,7 @@ func TestRotateFederationEnrollment(t *testing.T) {
 	t.Run("admin bearer rotates and exact replay is secret safe", func(t *testing.T) {
 		for _, identityMode := range []bool{false, true} {
 			t.Run(fmt.Sprintf("identity=%t", identityMode), func(t *testing.T) {
-				env := testenv.New(t, testenv.WithAuthToken("rotation-admin-token"), func(cfg *daemon.ServerConfig) { cfg.Auth.RequireTokenIdentity = identityMode })
+				env := testenv.New(t, testenv.WithAuthToken("rotation-admin-token"), func(cfg *httpd.Config) { cfg.Auth.RequireTokenIdentity = identityMode })
 				ctx := t.Context()
 				project, err := env.DB.CreateProject(ctx, "rotation-admin-project")
 				require.NoError(t, err)
@@ -2425,11 +2427,11 @@ func TestRotateFederationEnrollment(t *testing.T) {
 		require.NoError(t, err)
 
 		access := &recordingEnrollmentHostAccess{}
-		server := daemon.NewServer(daemon.ServerConfig{DB: store, HostAccess: access})
+		server := daemon.NewServer(httpd.Config{DB: store, HostAccess: access})
 		t.Cleanup(func() { require.NoError(t, server.Close()) })
 		mountedHandler := http.HandlerFunc(func(w http.ResponseWriter, request *http.Request) {
-			principalCtx := daemon.WithPrincipal(request.Context(), daemon.Principal{
-				Kind: daemon.PrincipalHost, Subject: "mounted-subject", Actor: "mounted-actor",
+			principalCtx := httpd.WithPrincipal(request.Context(), httpd.Principal{
+				Kind: httpd.PrincipalHost, Subject: "mounted-subject", Actor: "mounted-actor",
 			})
 			server.Handler().ServeHTTP(w, request.WithContext(principalCtx))
 		})
@@ -2795,7 +2797,7 @@ func TestFederationIngestRejectsInvalidCredentialBeforeReadingBody(t *testing.T)
 	d := openTestDB(t)
 	project, err := d.db.CreateProject(t.Context(), "hub")
 	require.NoError(t, err)
-	server := daemon.NewServer(daemon.ServerConfig{DB: d.db, StartedAt: d.now})
+	server := daemon.NewServer(httpd.Config{DB: d.db, StartedAt: d.now})
 	t.Cleanup(func() { require.NoError(t, server.Close()) })
 	body := &failingReadBody{}
 	request := httptest.NewRequestWithContext(t.Context(),
@@ -2817,7 +2819,7 @@ func TestFederationIngestRejectsInvalidCredentialBeforeReadingBody(t *testing.T)
 
 func TestFederationIngestRejectsInvalidProjectBeforeReadingBody(t *testing.T) {
 	d := openTestDB(t)
-	server := daemon.NewServer(daemon.ServerConfig{DB: d.db, StartedAt: d.now})
+	server := daemon.NewServer(httpd.Config{DB: d.db, StartedAt: d.now})
 	t.Cleanup(func() { require.NoError(t, server.Close()) })
 	body := &failingReadBody{}
 	request := httptest.NewRequestWithContext(t.Context(),
@@ -3077,7 +3079,7 @@ func TestFederationIngestPersistsBroadcastsAndReturnsAck(t *testing.T) {
 	require.NoError(t, err)
 	ev := federationRemoteIssueCreatedEvent(t, project, federationTestSpokeUID)
 	body := federationIngestBody(federationIngestEnvelope(t, int64(17), ev))
-	sub := env.Broadcaster.Subscribe(daemon.SubFilter{ProjectID: project.ID})
+	sub := env.Broadcaster.Subscribe(httpd.SubFilter{ProjectID: project.ID})
 	defer sub.Unsub()
 	beforeEvents := countEvents(t, env.DB)
 
@@ -3096,7 +3098,7 @@ func TestFederationIngestPersistsBroadcastsAndReturnsAck(t *testing.T) {
 	assert.Equal(t, beforeEvents+1, countEvents(t, env.DB))
 
 	msg := receiveMsg(t, sub.Ch, time.Second, "federation ingest broadcast")
-	require.Equal(t, daemon.StreamKindEvent, msg.Kind)
+	require.Equal(t, httpd.StreamKindEvent, msg.Kind)
 	require.NotNil(t, msg.Event)
 	assert.Equal(t, project.ID, msg.ProjectID)
 	assert.Equal(t, ev.EventUID, msg.Event.UID)
@@ -3218,7 +3220,7 @@ func TestFederationIngestInvalidBatchReturnsErrorAndDoesNotBroadcast(t *testing.
 	ev := federationRemoteIssueCreatedEvent(t, project, federationTestSpokeUID)
 	body := federationIngestBody(federationIngestEnvelope(t, int64(18), ev))
 	body["events"].([]any)[0].(map[string]any)["content_hash"] = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
-	sub := env.Broadcaster.Subscribe(daemon.SubFilter{ProjectID: project.ID})
+	sub := env.Broadcaster.Subscribe(httpd.SubFilter{ProjectID: project.ID})
 	defer sub.Unsub()
 	beforeEvents := countEvents(t, env.DB)
 	beforeIssues := countIssues(t, env.DB)
@@ -3269,7 +3271,7 @@ func TestFederationIngestRejectsInvalidSourceCursor(t *testing.T) {
 	require.NoError(t, err)
 	ev := federationRemoteIssueCreatedEvent(t, project, federationTestSpokeUID)
 	body := federationIngestBody(federationIngestEnvelope(t, int64(0), ev))
-	sub := env.Broadcaster.Subscribe(daemon.SubFilter{ProjectID: project.ID})
+	sub := env.Broadcaster.Subscribe(httpd.SubFilter{ProjectID: project.ID})
 	defer sub.Unsub()
 	beforeEvents := countEvents(t, env.DB)
 
@@ -3804,7 +3806,7 @@ func TestLeaveFederationReplicaManagedConflictRemainsRetryable(t *testing.T) {
 		replacement:            manual,
 		conflictOnDelete:       true,
 	}
-	env := testenv.New(t, func(cfg *daemon.ServerConfig) {
+	env := testenv.New(t, func(cfg *httpd.Config) {
 		cfg.FederationCredentials = credentials
 	})
 	ctx := t.Context()
@@ -3866,7 +3868,7 @@ func TestLeaveFederationReplicaWaitsForEnsureCredentialPersistence(t *testing.T)
 	credentials := newReplicaCredentialStoreBarrier()
 	defer credentials.releaseStore()
 	wakes := make(chan struct{}, 2)
-	env := testenv.New(t, func(cfg *daemon.ServerConfig) {
+	env := testenv.New(t, func(cfg *httpd.Config) {
 		cfg.FederationCredentials = credentials
 		cfg.FederationWake = func() { wakes <- struct{}{} }
 	})
@@ -4496,9 +4498,9 @@ func TestFederationEnrollmentJoinInstructions(t *testing.T) {
 		{name: "without pull is not runnable", supplied: "https://hub.example", caps: "push", wantHubURL: "https://hub.example"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			env := testenv.New(t, func(cfg *daemon.ServerConfig) {
+			env := testenv.New(t, func(cfg *httpd.Config) {
 				if tc.origin != "" {
-					manager, err := daemon.NewWebSessionManager(daemon.WebSessionManagerConfig{Origin: tc.origin, InstanceID: "enrollment_join"})
+					manager, err := httpd.NewWebSessionManager(httpd.WebSessionManagerConfig{Origin: tc.origin, InstanceID: "enrollment_join"})
 					require.NoError(t, err)
 					cfg.WebSessions = manager
 				}
@@ -4587,7 +4589,7 @@ func (s enrollmentMetadataFailureStore) ListFederationSpokeNames(context.Context
 }
 
 func TestFederationEnrollmentSpokeNameFailureReturnsCreatedGrant(t *testing.T) {
-	env := testenv.New(t, func(cfg *daemon.ServerConfig) { cfg.DB = enrollmentMetadataFailureStore{cfg.DB} })
+	env := testenv.New(t, func(cfg *httpd.Config) { cfg.DB = enrollmentMetadataFailureStore{cfg.DB} })
 	project := createFederatedHubProject(t, env, "hub-project")
 	resp, raw := envDoRaw(t, env, http.MethodPost, "/api/v1/federation/enrollments", map[string]any{
 		"spoke_instance_uid": federationTestSpokeUID, "project_id": project.ID, "capabilities": "pull", "actor": "tester",
@@ -4603,7 +4605,7 @@ func TestFederationEnrollmentSpokeNameFailureReturnsCreatedGrant(t *testing.T) {
 }
 
 func TestFederationEnrollmentRotationSpokeNameFailureReturnsCreatedGrant(t *testing.T) {
-	env := testenv.New(t, testenv.WithAuthToken("rotation-admin-token"), func(cfg *daemon.ServerConfig) {
+	env := testenv.New(t, testenv.WithAuthToken("rotation-admin-token"), func(cfg *httpd.Config) {
 		cfg.DB = enrollmentMetadataFailureStore{cfg.DB}
 	})
 	project := createFederatedHubProject(t, env, "hub-project")
@@ -4669,9 +4671,9 @@ func TestFederationMetadataRequiresEnabledHub(t *testing.T) {
 func TestFederationEnrollmentLegacyWithoutOriginMayPrecedeEnable(t *testing.T) {
 	for _, origin := range []string{"", "https://hub.example"} {
 		t.Run("configured_origin="+origin, func(t *testing.T) {
-			env := testenv.New(t, func(cfg *daemon.ServerConfig) {
+			env := testenv.New(t, func(cfg *httpd.Config) {
 				if origin != "" {
-					manager, err := daemon.NewWebSessionManager(daemon.WebSessionManagerConfig{Origin: origin, InstanceID: "legacy_enrollment"})
+					manager, err := httpd.NewWebSessionManager(httpd.WebSessionManagerConfig{Origin: origin, InstanceID: "legacy_enrollment"})
 					require.NoError(t, err)
 					cfg.WebSessions = manager
 				}
@@ -4737,12 +4739,12 @@ func (s ingestEventReadFailureStore) EventsByUIDs(context.Context, int64, []stri
 }
 
 func TestFederationIngestRetainsCommittedEvents(t *testing.T) {
-	env := testenv.New(t, func(cfg *daemon.ServerConfig) { cfg.DB = ingestEventReadFailureStore{cfg.DB} })
+	env := testenv.New(t, func(cfg *httpd.Config) { cfg.DB = ingestEventReadFailureStore{cfg.DB} })
 	project := createFederatedHubProject(t, env, "hub-project")
 	created, err := env.DB.CreateFederationEnrollment(t.Context(), db.CreateFederationEnrollmentParams{Token: "ingest-token", SpokeInstanceUID: federationTestSpokeUID, ProjectID: &project.ID, Capabilities: "push", Actor: "tester"})
 	require.NoError(t, err)
 	event := federationRemoteIssueCreatedEvent(t, project, federationTestSpokeUID)
-	sub := env.Broadcaster.Subscribe(daemon.SubFilter{ProjectID: project.ID})
+	sub := env.Broadcaster.Subscribe(httpd.SubFilter{ProjectID: project.ID})
 	defer sub.Unsub()
 	response, raw := envDoRaw(t, env, http.MethodPost, projectPath(project.ID)+"/federation/events:ingest", federationIngestBody(federationIngestEnvelope(t, int64(17), event)), bearer(created.Token))
 	require.Equal(t, http.StatusOK, response.StatusCode, "%s", raw)
@@ -4761,7 +4763,7 @@ func (s retainedPeerIngestEventsStore) IngestFederationEvents(_ context.Context,
 }
 func TestFederationIngestPublishesCommittedPeerEvents(t *testing.T) {
 	var retained []db.Event
-	env := testenv.New(t, func(cfg *daemon.ServerConfig) {
+	env := testenv.New(t, func(cfg *httpd.Config) {
 		cfg.DB = retainedPeerIngestEventsStore{Storage: cfg.DB, events: &retained}
 	})
 	project := createFederatedHubProject(t, env, "hub-project")
@@ -4772,7 +4774,7 @@ func TestFederationIngestPublishesCommittedPeerEvents(t *testing.T) {
 	retained = []db.Event{event}
 	enrollment, err := env.DB.CreateFederationEnrollment(t.Context(), db.CreateFederationEnrollmentParams{Token: "ingest-token", SpokeInstanceUID: federationTestSpokeUID, ProjectID: &project.ID, Capabilities: "push", Actor: "tester"})
 	require.NoError(t, err)
-	sub := env.Broadcaster.Subscribe(daemon.SubFilter{ProjectID: peer.ID})
+	sub := env.Broadcaster.Subscribe(httpd.SubFilter{ProjectID: peer.ID})
 	defer sub.Unsub()
 	remote := federationRemoteIssueCreatedEvent(t, project, federationTestSpokeUID)
 	response, raw := envDoRaw(t, env, http.MethodPost, projectPath(project.ID)+"/federation/events:ingest", federationIngestBody(federationIngestEnvelope(t, int64(17), remote)), bearer(enrollment.Token))
@@ -4794,7 +4796,7 @@ func TestFederationEnrollmentRequiredSigningJoinInstructions(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			verifier, _ := testenv.FederationSigning(t, tc.external, "key-a")
-			env := testenv.New(t, func(cfg *daemon.ServerConfig) {
+			env := testenv.New(t, func(cfg *httpd.Config) {
 				cfg.FederationSigningRequired = tc.required
 				cfg.FederationSigning = verifier
 			})

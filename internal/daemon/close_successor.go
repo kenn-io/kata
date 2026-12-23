@@ -7,6 +7,7 @@ import (
 	"slices"
 
 	"go.kenn.io/kata/internal/api"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/shortid"
 )
@@ -24,17 +25,17 @@ func closeSuccessor(ctx context.Context, store db.Storage, names *projectNames, 
 	if reason := *issue.ClosedReason; reason != "duplicate" && reason != "superseded" {
 		return nil, nil
 	}
-	if issueScopeFromContext(ctx) != nil {
+	if httpd.IssueScopeFromContext(ctx) != nil {
 		return nil, nil
 	}
-	event, err := effectiveIssueCloseEvent(ctx, store, issue)
+	event, err := httpd.EffectiveIssueCloseEvent(ctx, store, issue)
 	if err != nil || event == nil {
 		return nil, err
 	}
 	// Host permission was checked for the issue's current project only. A close
 	// recorded in another project (the issue moved since) is evidence the host
 	// never authorized, so it stays out.
-	if event.ProjectID != issue.ProjectID && hostAccessGoverns(ctx) {
+	if event.ProjectID != issue.ProjectID && httpd.HostAccessGoverns(ctx) {
 		return nil, nil
 	}
 	var payload struct {
@@ -49,7 +50,7 @@ func closeSuccessor(ctx context.Context, store db.Storage, names *projectNames, 
 	if idx < 0 {
 		return nil, nil
 	}
-	// The caller's history decides visibility: effectiveIssueCloseEvent hides
+	// The caller's history decides visibility: EffectiveIssueCloseEvent hides
 	// a close the caller's history does not show, and the lookups below filter
 	// by the caller's authorized projects. Embedded host principals are checked
 	// per project by the host controller instead, and names.name consults it:
@@ -63,7 +64,7 @@ func closeSuccessor(ctx context.Context, store db.Storage, names *projectNames, 
 	if err != nil {
 		return nil, err
 	}
-	if target.ProjectID != issue.ProjectID && hostAccessGoverns(ctx) {
+	if target.ProjectID != issue.ProjectID && httpd.HostAccessGoverns(ctx) {
 		return nil, nil
 	}
 	live, err := names.live(ctx, target.ProjectID)

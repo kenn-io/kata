@@ -18,10 +18,12 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+
 	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/daemon"
 	"go.kenn.io/kata/internal/daemon/daemontest"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/pgstore"
 	"go.kenn.io/kata/internal/db/pgstore/pgstoretest"
@@ -93,7 +95,7 @@ func TestClaim_TimedAssignmentPush(t *testing.T) {
 			t.Cleanup(func() { _ = storage.Close() })
 
 			store := &claimPushStore{Storage: storage}
-			cfg := daemon.ServerConfig{DB: store}
+			cfg := httpd.Config{DB: store}
 			push := federation.DirectSpokePushPending(store, cfg.Publish().Events)
 			calls := 0
 			var pushBudget time.Duration

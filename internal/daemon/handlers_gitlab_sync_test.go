@@ -9,7 +9,8 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
-	"go.kenn.io/kata/internal/daemon"
+
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/gitlabsync"
 	"go.kenn.io/kata/internal/issuesync"
 )
@@ -82,7 +83,7 @@ func TestGitLabSyncLifecycle(t *testing.T) {
 		issues: []gitlabsync.Issue{{ID: 900001, IID: 1, ProjectID: 4242, Title: "Example issue", State: "opened", WebURL: "https://gitlab.com/example-group/sub-group/example-project/-/issues/1", CreatedAt: &at, UpdatedAt: &at}},
 	}
 	var wakes, otherWakes atomic.Int32
-	server := startTestServer(t, daemon.ServerConfig{DB: d.db, StartedAt: d.now, GitLabSyncFetcher: f, GitLabSyncWake: func() { wakes.Add(1) }, GitHubSyncWake: func() { otherWakes.Add(1) }})
+	server := startTestServer(t, httpd.Config{DB: d.db, StartedAt: d.now, GitLabSyncFetcher: f, GitLabSyncWake: func() { wakes.Add(1) }, GitHubSyncWake: func() { otherWakes.Add(1) }})
 	enable := func(body map[string]any, want int) (issueSyncResponseBody, string) {
 		t.Helper()
 		resp, raw := postJSON(t, server, issueSyncEndpoint(p.ID, "gitlab", "enable"), body)

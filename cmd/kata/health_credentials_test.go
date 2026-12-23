@@ -6,8 +6,9 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
 	"go.kenn.io/kata/internal/config"
-	"go.kenn.io/kata/internal/daemon"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/embedding"
 	"go.kenn.io/kata/internal/testenv"
 )
@@ -20,10 +21,10 @@ func TestHealthCredentialWarningVisibleInHumanAndAgent(t *testing.T) {
 				Credential: config.EmbeddingCredential{Source: "env:EXAMPLE_KEY", Reason: "no embedding API key (env EXAMPLE_KEY is unset)"},
 			})
 			require.NoError(t, err)
-			env := testenv.New(t, func(cfg *daemon.ServerConfig) {
+			env := testenv.New(t, func(cfg *httpd.Config) {
 				cfg.Embedder = emb
-				cfg.ReconcilerHealth = func() daemon.ReconcilerHealth {
-					return daemon.ReconcilerHealth{Configured: true}
+				cfg.ReconcilerHealth = func() httpd.ReconcilerHealth {
+					return httpd.ReconcilerHealth{Configured: true}
 				}
 			})
 			out, stderr, err := executeRootCapture(t, contextWithBaseURL(t.Context(), env.URL), args...)

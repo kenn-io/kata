@@ -8,8 +8,9 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
 	"go.kenn.io/kata/internal/api"
-	"go.kenn.io/kata/internal/daemon"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 )
 
@@ -165,7 +166,7 @@ func TestCloseTranscript_MoveBeforeGuardedWrite(t *testing.T) {
 			issue, _, err := database.db.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: source.ID, Title: "move race", Author: "agent-one"})
 			require.NoError(t, err)
 			store := &closeMoveRaceStore{Storage: database.db, toProjectID: target.ID, moveNext: true}
-			ts := startTestServer(t, daemon.ServerConfig{DB: store, StartedAt: database.now})
+			ts := startTestServer(t, httpd.Config{DB: store, StartedAt: database.now})
 			body := map[string]any{"actor": "agent-one", "reason": "done", "message": "Implemented the example behavior and ran the focused tests.", "evidence": []map[string]any{{"type": "test", "command": "go test ./internal/example"}}, "transcript": map[string]any{"agent": "codex", "session_id": "00000000-0000-4000-8000-000000000001"}, "transcript_selection": map[string]any{"project_id": source.ID, "record": record}}
 			if !record {
 				delete(body, "transcript")

@@ -4,11 +4,13 @@ import (
 	"net/http"
 
 	"github.com/danielgtaylor/huma/v2"
+
+	"go.kenn.io/kata/internal/daemon/httpd"
 )
 
 // NewServer builds a daemon server that serves every route.
-func NewServer(cfg ServerConfig) *Server {
-	return New(cfg, registerRoutes)
+func NewServer(cfg httpd.Config) *httpd.Server {
+	return httpd.New(cfg, registerRoutes)
 }
 
 // registerRoutes installs the per-resource handler groups onto humaAPI. Each
@@ -16,7 +18,7 @@ func NewServer(cfg ServerConfig) *Server {
 // and replaces the matching stub below as it lands. The events handler also
 // receives mux so it can preserve the SSE endpoint's method-not-allowed
 // contract around the Huma streaming route.
-func registerRoutes(humaAPI huma.API, mux *http.ServeMux, cfg ServerConfig) {
+func registerRoutes(humaAPI huma.API, mux *http.ServeMux, cfg httpd.Config) {
 	cfg = withDefaultSyncFetchers(cfg)
 	registerHealth(humaAPI, cfg)
 	registerLocalEmbeddingsHandlers(humaAPI, cfg)
@@ -62,68 +64,68 @@ func registerRoutes(humaAPI huma.API, mux *http.ServeMux, cfg ServerConfig) {
 }
 
 // registerHealth registers /api/v1/ping and /api/v1/health.
-func registerHealth(humaAPI huma.API, cfg ServerConfig) {
+func registerHealth(humaAPI huma.API, cfg httpd.Config) {
 	registerHealthHandlers(humaAPI, cfg)
 }
 
 // registerProjects registers project-scoped routes (resolve, init, list, show).
-func registerProjects(humaAPI huma.API, cfg ServerConfig) {
+func registerProjects(humaAPI huma.API, cfg httpd.Config) {
 	registerProjectsHandlers(humaAPI, cfg)
 	registerAuthorRewriteHandlers(humaAPI, cfg)
 }
 
 // registerIssues registers issue CRUD routes (create/list/show/edit).
-func registerIssues(humaAPI huma.API, cfg ServerConfig) {
+func registerIssues(humaAPI huma.API, cfg httpd.Config) {
 	registerIssuesHandlers(humaAPI, cfg)
 }
 
 // registerComments registers issue-comment routes.
-func registerComments(humaAPI huma.API, cfg ServerConfig) {
+func registerComments(humaAPI huma.API, cfg httpd.Config) {
 	registerCommentsHandlers(humaAPI, cfg)
 }
 
 // registerActions registers close/reopen action routes.
-func registerActions(humaAPI huma.API, cfg ServerConfig) {
+func registerActions(humaAPI huma.API, cfg httpd.Config) {
 	registerActionsHandlers(humaAPI, cfg)
 }
 
 // registerLinks registers POST/DELETE /links routes.
-func registerLinks(humaAPI huma.API, cfg ServerConfig) {
+func registerLinks(humaAPI huma.API, cfg httpd.Config) {
 	registerLinksHandlers(humaAPI, cfg)
 }
 
 // registerLabels registers POST/PATCH/DELETE /labels and GET /labels (counts) routes.
-func registerLabels(humaAPI huma.API, cfg ServerConfig) {
+func registerLabels(humaAPI huma.API, cfg httpd.Config) {
 	registerLabelsHandlers(humaAPI, cfg)
 }
 
 // registerOwnership registers POST /actions/assign and /actions/unassign routes.
-func registerOwnership(humaAPI huma.API, cfg ServerConfig) {
+func registerOwnership(humaAPI huma.API, cfg httpd.Config) {
 	registerOwnershipHandlers(humaAPI, cfg)
 }
 
 // registerPriority registers POST /actions/priority.
-func registerPriority(humaAPI huma.API, cfg ServerConfig) {
+func registerPriority(humaAPI huma.API, cfg httpd.Config) {
 	registerPriorityHandlers(humaAPI, cfg)
 }
 
 // registerReady registers GET /projects/{id}/ready.
-func registerReady(humaAPI huma.API, cfg ServerConfig) {
+func registerReady(humaAPI huma.API, cfg httpd.Config) {
 	registerReadyHandlers(humaAPI, cfg)
 }
 
 // registerSearch registers GET /projects/{id}/search.
-func registerSearch(humaAPI huma.API, cfg ServerConfig) {
+func registerSearch(humaAPI huma.API, cfg httpd.Config) {
 	registerSearchHandlers(humaAPI, cfg)
 }
 
 // registerDestructive registers /actions/delete, /actions/restore, /actions/purge.
-func registerDestructive(humaAPI huma.API, cfg ServerConfig) {
+func registerDestructive(humaAPI huma.API, cfg httpd.Config) {
 	registerDestructiveHandlers(humaAPI, cfg)
 }
 
 // registerRecurrences registers the recurrence CRUD routes.
-func registerRecurrences(humaAPI huma.API, cfg ServerConfig) {
+func registerRecurrences(humaAPI huma.API, cfg httpd.Config) {
 	registerRecurrencesHandlers(humaAPI, cfg)
 	registerCronDefinitionHandlers(humaAPI, cfg)
 	registerCronRunHandlers(humaAPI, cfg)
@@ -131,19 +133,19 @@ func registerRecurrences(humaAPI huma.API, cfg ServerConfig) {
 }
 
 // registerMetadata registers metadata patch routes.
-func registerMetadata(humaAPI huma.API, cfg ServerConfig) {
+func registerMetadata(humaAPI huma.API, cfg httpd.Config) {
 	registerMetadataHandlers(humaAPI, cfg)
 	registerNotificationHandlers(humaAPI, cfg)
 }
 
 // registerMove registers the cross-project issue move action route.
-func registerMove(humaAPI huma.API, cfg ServerConfig) {
+func registerMove(humaAPI huma.API, cfg httpd.Config) {
 	registerMoveHandlers(humaAPI, cfg)
 }
 
-func registerOpenAPIYAML(mux *http.ServeMux, hostAccess HostAccessController) {
+func registerOpenAPIYAML(mux *http.ServeMux, hostAccess httpd.HostAccessController) {
 	mux.HandleFunc(http.MethodGet+" /openapi.yaml", func(w http.ResponseWriter, r *http.Request) {
-		if !authorizeHostHTTP(w, r, hostAccess, HostOperation{
+		if !httpd.AuthorizeHostHTTP(w, r, hostAccess, httpd.HostOperation{
 			ID: "openAPI", Method: http.MethodGet, Path: "/openapi.yaml",
 			PathParams: map[string]string{},
 		}) {

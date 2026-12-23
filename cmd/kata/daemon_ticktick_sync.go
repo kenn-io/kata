@@ -8,7 +8,7 @@ import (
 
 	"go.kenn.io/kata/internal/activity"
 	"go.kenn.io/kata/internal/config"
-	"go.kenn.io/kata/internal/daemon"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/issuesync"
 	"go.kenn.io/kata/internal/tickticksync"
@@ -25,7 +25,7 @@ func startTickTickSyncRunner(
 	drainAdmission activity.WaitableAdmission,
 	store db.Storage,
 	fetcher tickticksync.Fetcher,
-	publisher daemon.EventPublisher,
+	publisher httpd.EventPublisher,
 	daemonLog *log.Logger,
 	progress *issuesync.ProgressTracker,
 ) func() {

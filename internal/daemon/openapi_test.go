@@ -6,6 +6,7 @@ import (
 	"io/fs"
 	"maps"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -17,6 +18,8 @@ import (
 	"github.com/danielgtaylor/huma/v2"
 	humago "github.com/danielgtaylor/huma/v2/adapters/humago"
 	"github.com/stretchr/testify/require"
+
+	"go.kenn.io/kata/internal/daemon/httpd"
 )
 
 // artifactPath is the committed OpenAPI schema, relative to this package dir.
@@ -217,8 +220,8 @@ func TestOpenAPIDocumentShape(t *testing.T) {
 	if doc.OpenAPI == "" {
 		t.Error("missing openapi version string")
 	}
-	if doc.Info == nil || doc.Info.Version != APISchemaVersion {
-		t.Errorf("info.version = %+v, want %s", doc.Info, APISchemaVersion)
+	if doc.Info == nil || doc.Info.Version != httpd.APISchemaVersion {
+		t.Errorf("info.version = %+v, want %s", doc.Info, httpd.APISchemaVersion)
 	}
 	if len(doc.Paths) == 0 {
 		t.Error("no paths registered in document")
@@ -815,4 +818,26 @@ func TestOpenAPICronStatisticsNulls(t *testing.T) {
 	bucket := doc.Components.Schemas.Map()["RunStatBucket"]
 	require.NotNil(t, bucket)
 	require.True(t, bucket.Properties["median_duration_seconds"].Nullable)
+}
+
+func TestServerServesOpenAPIYAML(t *testing.T) {
+	srv := NewServer(httpd.Config{})
+	t.Cleanup(func() { _ = srv.Close() })
+
+	rr := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(rr, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/openapi.yaml", nil))
+
+	if rr.Code != http.StatusOK {
+		t.Fatalf("GET /openapi.yaml status = %d, want %d; body: %s", rr.Code, http.StatusOK, rr.Body.String())
+	}
+	if got := rr.Header().Get("Content-Type"); got != "application/openapi+yaml" {
+		t.Fatalf("Content-Type = %q, want application/openapi+yaml", got)
+	}
+	want, err := OpenAPIYAML()
+	if err != nil {
+		t.Fatalf("OpenAPIYAML: %v", err)
+	}
+	if !bytes.Equal(rr.Body.Bytes(), want) {
+		t.Fatal("GET /openapi.yaml did not return the daemon OpenAPI YAML")
+	}
 }

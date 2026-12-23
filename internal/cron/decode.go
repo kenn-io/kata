@@ -202,7 +202,7 @@ func DecodeWorkflowRequest(input []byte) (WorkflowDefinition, error) {
 }
 
 // checkWorkflowRequestNulls rejects explicit null optional arrays that raw HTTP
-// saves reject via internal/daemon/json.go (`rejectNullArrays`). Non-required
+// saves reject via internal/daemon/httpd/json.go (`rejectNullArrays`). Non-required
 // scalar/map nulls (such as `retries: null` or `timeout_seconds: null`) are
 // accepted and zeroed by Huma's validator on raw HTTP saves, while `options: null`
 // is rejected by `validateOptions`. Stored-row readers keep using DecodeWorkflow

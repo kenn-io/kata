@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"go.kenn.io/kata/internal/api"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/issuesync"
 	"go.kenn.io/kata/internal/notionsync"
@@ -29,7 +30,7 @@ func notionSyncEnableRemoteError(err error, validationMessage string) error {
 	return notionSyncValidation(validationMessage)
 }
 
-func notionSyncEnableParams(ctx context.Context, cfg ServerConfig, in *api.EnableIssueSyncRequest) (db.UpsertIssueSyncBindingParams, error) {
+func notionSyncEnableParams(ctx context.Context, cfg httpd.Config, in *api.EnableIssueSyncRequest) (db.UpsertIssueSyncBindingParams, error) {
 	var empty db.UpsertIssueSyncBindingParams
 	stringsIn := map[string]string{}
 	selectors := notionsync.Selectors{}
@@ -228,13 +229,13 @@ func notionSyncEnableParams(ctx context.Context, cfg ServerConfig, in *api.Enabl
 	}, nil
 }
 
-func notionSyncFetcher(cfg ServerConfig) notionsync.Fetcher {
+func notionSyncFetcher(cfg httpd.Config) notionsync.Fetcher {
 	if cfg.NotionSyncFetcher != nil {
 		return cfg.NotionSyncFetcher
 	}
 	return notionsync.NewClient(notionsync.ClientConfig{TokenEnv: cfg.NotionSyncConfig.TokenEnv})
 }
 
-func notionSyncRunner(cfg ServerConfig) *issuesync.Runner {
+func notionSyncRunner(cfg httpd.Config) *issuesync.Runner {
 	return notionsync.NewRunner(notionsync.RunnerConfig{Store: cfg.DB, Fetcher: notionSyncFetcher(cfg), Progress: cfg.NotionSyncProgress, EventSink: githubSyncEventSink(cfg), Logger: cfg.Logger})
 }

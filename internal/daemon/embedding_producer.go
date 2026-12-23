@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"go.kenn.io/kata/internal/activity"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/embedding"
 )
@@ -59,11 +60,11 @@ func (r *Reconciler) projectGenerationAllowed(ctx context.Context, projectUID st
 			if producer, decodeErr := db.ProjectEmbeddingProducerFromMetadata(project.Metadata); decodeErr == nil && producer != nil {
 				selected = *producer
 			}
-			r.setProducerError(projectUID, ProducerFailure{Message: err.Error(), Producer: selected})
+			r.setProducerError(projectUID, httpd.ProducerFailure{Message: err.Error(), Producer: selected})
 			return false, nil
 		}
 		if err == nil {
-			r.setProducerError(projectUID, ProducerFailure{})
+			r.setProducerError(projectUID, httpd.ProducerFailure{})
 		}
 		return allowed, err
 	}
@@ -128,7 +129,7 @@ func (r *Reconciler) selectLocalProducer(ctx context.Context, project db.Project
 const maxProducerErrorBytes = 512
 
 // setProducerError records a failure, or clears it when Message is empty.
-func (r *Reconciler) setProducerError(projectUID string, failure ProducerFailure) {
+func (r *Reconciler) setProducerError(projectUID string, failure httpd.ProducerFailure) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if failure.Message == "" {
@@ -139,7 +140,7 @@ func (r *Reconciler) setProducerError(projectUID string, failure ProducerFailure
 		failure.Message = strings.ToValidUTF8(failure.Message[:maxProducerErrorBytes], "")
 	}
 	if r.health.ProducerErrors == nil {
-		r.health.ProducerErrors = make(map[string]ProducerFailure)
+		r.health.ProducerErrors = make(map[string]httpd.ProducerFailure)
 	}
 	r.health.ProducerErrors[projectUID] = failure
 }

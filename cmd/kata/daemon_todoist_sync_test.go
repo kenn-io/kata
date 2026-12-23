@@ -14,7 +14,9 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+
 	"go.kenn.io/kata/internal/daemon"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/hooks"
 	"go.kenn.io/kata/internal/issuesync"
@@ -87,12 +89,12 @@ func TestDaemonTodoistScheduledProgress(t *testing.T) {
 	f := newRuntimeTodoistFetcher()
 	tracker := issuesync.NewProgressTracker()
 	workers := newDaemonWorkerGroup()
-	bcast := daemon.NewEventBroadcaster()
-	sub := bcast.Subscribe(daemon.SubFilter{ProjectID: p.ID})
+	bcast := httpd.NewEventBroadcaster()
+	sub := bcast.Subscribe(httpd.SubFilter{ProjectID: p.ID})
 	defer sub.Unsub()
-	wake := startTodoistSyncRunner(ctx, workers, nil, store, f, daemon.NewEventPublisher(bcast, hooks.NewNoop()), nil, tracker)
+	wake := startTodoistSyncRunner(ctx, workers, nil, store, f, httpd.NewEventPublisher(bcast, hooks.NewNoop()), nil, tracker)
 	defer func() { cancel(); require.True(t, workers.Wait(t.Context())) }()
-	server := daemon.NewServer(daemon.ServerConfig{DB: store, TodoistSyncFetcher: f, TodoistSyncProgress: tracker})
+	server := daemon.NewServer(httpd.Config{DB: store, TodoistSyncFetcher: f, TodoistSyncProgress: tracker})
 	defer func() { require.NoError(t, server.Close()) }()
 	waitRuntimeNotion(t, f.started)
 	status := readRuntimeTodoistStatus(t, server.Handler(), p.ID)

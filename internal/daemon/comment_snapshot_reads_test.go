@@ -9,7 +9,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"go.kenn.io/kata/internal/daemon"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/testenv"
 )
@@ -28,7 +28,7 @@ func (s *snapshotCommentLookupStore) CommentIssueIDsByUIDs(ctx context.Context, 
 func TestScopedSnapshotAvoidsLegacyCommentProjection(t *testing.T) {
 	counted := &snapshotCommentLookupStore{}
 	env := testenv.New(t, testenv.WithAuthToken("bootstrap-token"), testenv.WithRequireTokenIdentity(),
-		func(cfg *daemon.ServerConfig) {
+		func(cfg *httpd.Config) {
 			counted.Storage = cfg.DB
 			counted.UIStore = cfg.DB.(db.UIStore)
 			cfg.DB, cfg.UIStore = counted, counted

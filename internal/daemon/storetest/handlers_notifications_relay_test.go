@@ -10,8 +10,10 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
 	"go.kenn.io/kata/internal/daemon"
 	"go.kenn.io/kata/internal/daemon/daemontest"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/notification"
 )
@@ -34,7 +36,7 @@ func TestNotifyRelayPreservesSourceActor(t *testing.T) {
 			_, _, err = store.CreateComment(ctx, db.CreateCommentParams{IssueID: issue.ID, Author: actor, Body: "Finding"})
 			require.NoError(t, err)
 		}
-		d := daemon.NewServer(daemon.ServerConfig{DB: store, StartedAt: time.Now(), FederationCredentials: credentials})
+		d := daemon.NewServer(httpd.Config{DB: store, StartedAt: time.Now(), FederationCredentials: credentials})
 		t.Cleanup(func() { _ = d.Close() })
 		server := httptest.NewServer(d.Handler())
 		t.Cleanup(server.Close)

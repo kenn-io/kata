@@ -10,15 +10,16 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+
 	"go.kenn.io/kata/internal/cron"
-	"go.kenn.io/kata/internal/daemon"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/jsonl"
 	"go.kenn.io/kata/internal/testenv"
 )
 
 func TestCronDefinitionVersionsRoutes(t *testing.T) {
-	env := testenv.New(t, testenv.WithAuthToken("tok"), func(cfg *daemon.ServerConfig) { cfg.EmbeddingProfile = daemon.EmbeddingProfile("restricted") })
+	env := testenv.New(t, testenv.WithAuthToken("tok"), func(cfg *httpd.Config) { cfg.EmbeddingProfile = httpd.EmbeddingProfile("restricted") })
 	project := seedProject(t, env, "example-project")
 	other := seedProject(t, env, "other-project")
 	job, _, err := env.DB.PutCronJob(t.Context(), db.PutCronJob{ProjectID: project.ID, Name: "Inspect", Definition: cronHTTPDefinition(t), Actor: "operator"})

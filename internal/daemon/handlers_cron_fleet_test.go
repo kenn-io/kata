@@ -9,7 +9,9 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+
 	"go.kenn.io/kata/internal/daemon"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/testenv"
 )
@@ -141,7 +143,7 @@ func TestCronFleetHostAuthorization(t *testing.T) {
 	env := testenv.New(t)
 	project := seedProject(t, env, "example-project")
 	host := &capabilitiesReadHost{projectID: project.ID}
-	server := daemon.NewServer(daemon.ServerConfig{DB: env.DB, HostAccess: host})
+	server := daemon.NewServer(httpd.Config{DB: env.DB, HostAccess: host})
 	t.Cleanup(func() { require.NoError(t, server.Close()) })
 	scoped := fmt.Sprintf("?project_ids=%d", project.ID)
 	projectRuns := fmt.Sprintf("/api/v1/projects/%d/cron/runs", project.ID)
@@ -164,7 +166,7 @@ func TestCronFleetHostAuthorization(t *testing.T) {
 	} {
 		before := len(host.calls)
 		request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, tc.target, nil)
-		request = request.WithContext(daemon.WithPrincipal(request.Context(), daemon.Principal{Kind: daemon.PrincipalHost, Subject: "reader", Actor: "reader"}))
+		request = request.WithContext(httpd.WithPrincipal(request.Context(), httpd.Principal{Kind: httpd.PrincipalHost, Subject: "reader", Actor: "reader"}))
 		response := httptest.NewRecorder()
 		server.Handler().ServeHTTP(response, request)
 		require.Equalf(t, tc.want, response.Code, "%s: %s", tc.target, response.Body.String())

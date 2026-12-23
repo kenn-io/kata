@@ -10,7 +10,8 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
-	"go.kenn.io/kata/internal/daemon"
+
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/planesync"
 	"go.kenn.io/kata/internal/testenv"
@@ -149,7 +150,7 @@ func TestPlaneReadOnlyAcceptance(t *testing.T) {
 	})
 	pacing := newCLISyncPacing()
 	client := planesync.NewClient(planesync.ClientConfig{Transport: transport, LookupEnv: func(string) (string, bool) { return token, true }, Now: pacing.Now, Wait: pacing.Wait})
-	env := testenv.New(t, func(c *daemon.ServerConfig) { c.PlaneSyncFetcher = client })
+	env := testenv.New(t, func(c *httpd.Config) { c.PlaneSyncFetcher = client })
 	dir, id := initLocalBoundWorkspace(t, env, "spoke-project")
 	// Enable and once both wait for paced Plane reads beyond the ordinary CLI timeout.
 	require.Contains(t, pacing.runHeldCLI(t, env, dir, "sync", "plane", "enable", "--plane-workspace", "example-workspace", "--plane-project", cliPlaneProject), "Plane sync enabled")

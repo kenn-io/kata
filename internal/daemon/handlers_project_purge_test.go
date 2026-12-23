@@ -12,7 +12,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"go.kenn.io/kata/internal/daemon"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/rootbridge"
 )
@@ -121,7 +121,7 @@ func TestPurgeProjectHandler_PurgesArchived(t *testing.T) {
 }
 
 func TestPurgeProjectHandler_RequiresExternalRootsToBeUnboundFirst(t *testing.T) {
-	h, pid := bootstrapProject(t, func(cfg *daemon.ServerConfig) {
+	h, pid := bootstrapProject(t, func(cfg *httpd.Config) {
 		cfg.ExternalRootService = rootbridge.NewService(cfg.DB, nil, nil)
 	})
 	ts := h.ts.(*httptest.Server)
@@ -166,7 +166,7 @@ func TestPurgeProjectHandler_RequiresExternalRootsToBeUnboundFirst(t *testing.T)
 // scoped to the purged project both receive the reset frame, while a subscriber
 // scoped to an unrelated project receives nothing.
 func TestPurgeProjectHandler_BroadcastsResetToScopedSubscribers(t *testing.T) {
-	bcast := daemon.NewEventBroadcaster()
+	bcast := httpd.NewEventBroadcaster()
 	h, pid := bootstrapProject(t, withBroadcaster(bcast))
 	ts := h.ts.(*httptest.Server)
 
@@ -177,11 +177,11 @@ func TestPurgeProjectHandler_BroadcastsResetToScopedSubscribers(t *testing.T) {
 
 	archiveProject(t, h, pid, true)
 
-	globalSub := bcast.Subscribe(daemon.SubFilter{})
+	globalSub := bcast.Subscribe(httpd.SubFilter{})
 	defer globalSub.Unsub()
-	purgedSub := bcast.Subscribe(daemon.SubFilter{ProjectID: pid})
+	purgedSub := bcast.Subscribe(httpd.SubFilter{ProjectID: pid})
 	defer purgedSub.Unsub()
-	otherSub := bcast.Subscribe(daemon.SubFilter{ProjectID: pid + 1000})
+	otherSub := bcast.Subscribe(httpd.SubFilter{ProjectID: pid + 1000})
 	defer otherSub.Unsub()
 
 	purge := postWithHeader(t, ts, purgeProjectPath(pid),
@@ -190,12 +190,12 @@ func TestPurgeProjectHandler_BroadcastsResetToScopedSubscribers(t *testing.T) {
 	require.Equalf(t, 200, purge.status, "purge status: %s", string(purge.body))
 
 	globalMsg := receiveMsg(t, globalSub.Ch, time.Second, "global reset")
-	assert.Equal(t, daemon.StreamKindReset, globalMsg.Kind)
+	assert.Equal(t, httpd.StreamKindReset, globalMsg.Kind)
 	assert.Equal(t, pid, globalMsg.ProjectID)
 	assert.NotZero(t, globalMsg.ResetID)
 
 	purgedMsg := receiveMsg(t, purgedSub.Ch, time.Second, "purged-project reset")
-	assert.Equal(t, daemon.StreamKindReset, purgedMsg.Kind)
+	assert.Equal(t, httpd.StreamKindReset, purgedMsg.Kind)
 	assert.Equal(t, pid, purgedMsg.ProjectID)
 	assert.NotZero(t, purgedMsg.ResetID)
 

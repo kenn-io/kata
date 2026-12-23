@@ -9,6 +9,7 @@ import (
 
 	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/config"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/gitlabsync"
 	"go.kenn.io/kata/internal/issuesync"
@@ -22,7 +23,7 @@ func gitlabSyncValidation(message string) error {
 
 // gitlabSyncEnableParams resolves the project path to its numeric identity
 // through daemon-owned credentials. Omitted options keep the saved binding.
-func gitlabSyncEnableParams(ctx context.Context, cfg ServerConfig, in *api.EnableIssueSyncRequest) (db.UpsertIssueSyncBindingParams, error) {
+func gitlabSyncEnableParams(ctx context.Context, cfg httpd.Config, in *api.EnableIssueSyncRequest) (db.UpsertIssueSyncBindingParams, error) {
 	var empty db.UpsertIssueSyncBindingParams
 	for key, value := range in.Body.Config {
 		switch key {
@@ -148,7 +149,7 @@ func gitlabSyncRemoteError(err error) error {
 	return gitlabSyncValidation(err.Error())
 }
 
-func gitlabSyncFetcher(cfg ServerConfig) gitlabsync.Fetcher {
+func gitlabSyncFetcher(cfg httpd.Config) gitlabsync.Fetcher {
 	if cfg.GitLabSyncFetcher != nil {
 		return cfg.GitLabSyncFetcher
 	}
@@ -159,6 +160,6 @@ func defaultGitLabSyncFetcher(c config.GitLabSyncConfig) gitlabsync.Fetcher {
 	return gitlabsync.NewHTTPFetcher(gitlabsync.HTTPFetcherConfig{Credentials: gitlabsync.NewCredentialResolver(c, nil)})
 }
 
-func gitlabSyncRunner(cfg ServerConfig) *issuesync.Runner {
+func gitlabSyncRunner(cfg httpd.Config) *issuesync.Runner {
 	return gitlabsync.NewRunner(gitlabsync.RunnerConfig{Store: cfg.DB, Fetcher: gitlabSyncFetcher(cfg), Progress: cfg.GitLabSyncProgress, EventSink: githubSyncEventSink(cfg), Logger: cfg.Logger})
 }

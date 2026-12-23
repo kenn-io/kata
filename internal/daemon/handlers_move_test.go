@@ -14,7 +14,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/kata/internal/cron"
-	"go.kenn.io/kata/internal/daemon"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/testenv"
 )
@@ -45,7 +45,7 @@ func TestMoveIssue_HappyPath(t *testing.T) {
 	src, tgt, iss := seedMovePair(t, env)
 	before, err := env.DB.MaxEventID(t.Context())
 	require.NoError(t, err)
-	sub := env.Broadcaster.Subscribe(daemon.SubFilter{})
+	sub := env.Broadcaster.Subscribe(httpd.SubFilter{})
 	defer sub.Unsub()
 
 	body := fmt.Sprintf(`{"actor":"tester","to_project_uid":%q}`, tgt.UID)
@@ -85,7 +85,7 @@ func TestMoveIssue_HappyPath(t *testing.T) {
 
 	select {
 	case wakeup := <-sub.Ch:
-		require.Equal(t, daemon.StreamKindEvent, wakeup.Kind)
+		require.Equal(t, httpd.StreamKindEvent, wakeup.Kind)
 		require.NotNil(t, wakeup.Event)
 		assert.Equal(t, tgt.ID, wakeup.ProjectID)
 		assert.Equal(t, committed[0], *wakeup.Event)
@@ -212,7 +212,7 @@ func TestMoveIssue_SourceProjectArchived_404(t *testing.T) {
 	env := testenv.New(t, testenv.WithAuthToken("tok"))
 	src, tgt, iss := seedMovePair(t, env)
 
-	// Soft-delete the source project directly via SQL so activeProjectByID rejects it.
+	// Soft-delete the source project directly via SQL so ActiveProjectByID rejects it.
 	_, err := env.DB.ExecContext(t.Context(),
 		`UPDATE projects SET deleted_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ?`,
 		src.ID)
@@ -691,7 +691,7 @@ func TestMoveIssue_FederationErrorNamesMoveRestriction(t *testing.T) {
 
 func TestMoveIssuePublishesSubtreeEventsOnce(t *testing.T) {
 	sink := &recordingSink{}
-	env := testenv.New(t, func(cfg *daemon.ServerConfig) { cfg.Hooks = sink })
+	env := testenv.New(t, func(cfg *httpd.Config) { cfg.Hooks = sink })
 	source, target, root := seedMovePair(t, env)
 	child, _, err := env.DB.CreateIssue(t.Context(), db.CreateIssueParams{
 		ProjectID: source.ID, Title: "child", Author: "tester",
@@ -700,7 +700,7 @@ func TestMoveIssuePublishesSubtreeEventsOnce(t *testing.T) {
 	require.NoError(t, err)
 	root, err = env.DB.IssueByID(t.Context(), root.ID)
 	require.NoError(t, err)
-	subscription := env.Broadcaster.Subscribe(daemon.SubFilter{})
+	subscription := env.Broadcaster.Subscribe(httpd.SubFilter{})
 	defer subscription.Unsub()
 	response, raw := envDoRaw(t, env, http.MethodPost,
 		issuePathRef(source.ID, root.ShortID, "actions/move"),
@@ -749,8 +749,8 @@ func TestMoveIssueWakesLiveFormerProjectStream(t *testing.T) {
 	// must still omit that event from this source stream.
 	unrelated, event, err := env.DB.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: target.ID, Title: "unrelated", Author: "tester"})
 	require.NoError(t, err)
-	env.Broadcaster.Broadcast(daemon.NewEventMsg(target.ID, event))
-	env.Broadcaster.Broadcast(daemon.NewResetMsg(target.ID, event.ID))
+	env.Broadcaster.Broadcast(httpd.NewEventMsg(target.ID, event))
+	env.Broadcaster.Broadcast(httpd.NewResetMsg(target.ID, event.ID))
 	moved, raw := envDoRaw(t, env, http.MethodPost, issuePathRef(source.ID, issue.ShortID, "actions/move"),
 		map[string]any{"actor": "tester", "to_project_uid": target.UID},
 		map[string]string{"If-Match": fmt.Sprintf(`"rev-%d"`, issue.Revision)})
@@ -777,7 +777,7 @@ func (s *projectEventReadCounter) EventsAfter(ctx context.Context, query db.Even
 
 func TestProjectStreamIgnoresUnrelatedEventWakeups(t *testing.T) {
 	var counter *projectEventReadCounter
-	env := testenv.New(t, func(cfg *daemon.ServerConfig) {
+	env := testenv.New(t, func(cfg *httpd.Config) {
 		counter = &projectEventReadCounter{Storage: cfg.DB}
 		cfg.DB = counter
 	})
@@ -796,7 +796,7 @@ func TestProjectStreamIgnoresUnrelatedEventWakeups(t *testing.T) {
 	_, foreign, err := env.DB.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: target.ID, Title: "unrelated", Author: "tester"})
 	require.NoError(t, err)
 	for range 20 {
-		env.Broadcaster.Broadcast(daemon.NewEventMsg(target.ID, foreign))
+		env.Broadcaster.Broadcast(httpd.NewEventMsg(target.ID, foreign))
 	}
 	own, raw := envDoRaw(t, env, http.MethodPost, fmt.Sprintf("/api/v1/projects/%d/issues", source.ID), map[string]any{"actor": "tester", "title": "source update"}, nil)
 	require.Equal(t, http.StatusOK, own.StatusCode, string(raw))

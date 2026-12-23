@@ -8,7 +8,9 @@ import (
 	"strings"
 
 	"github.com/danielgtaylor/huma/v2"
+
 	"go.kenn.io/kata/internal/api"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/githubsync"
 	"go.kenn.io/kata/internal/issuesync"
@@ -20,9 +22,9 @@ import (
 	"go.kenn.io/kata/internal/twentysync"
 )
 
-func registerIssuePublishHandlers(humaAPI huma.API, cfg ServerConfig) {
+func registerIssuePublishHandlers(humaAPI huma.API, cfg httpd.Config) {
 	huma.Register(humaAPI, huma.Operation{OperationID: "publishIssue", Method: "POST", Path: "/api/v1/projects/{project_id}/issue-sync/{provider}/publish"}, func(ctx context.Context, in *api.PublishIssueRequest) (*api.PublishIssueResponse, error) {
-		if err := ensureAttributedWriteAllowed(ctx); err != nil {
+		if err := httpd.EnsureAttributedWriteAllowed(ctx); err != nil {
 			return nil, err
 		}
 		provider, err := validateIssueSyncProvider(in.Provider)
@@ -33,17 +35,17 @@ func registerIssuePublishHandlers(humaAPI huma.API, cfg ServerConfig) {
 		if (b.Adopt != nil && strings.TrimSpace(*b.Adopt) == "") || (b.Adopt != nil && b.ResolveNotCreated) || (b.ResolveNotCreated && (strings.TrimSpace(b.Attempt) == "" || strings.TrimSpace(b.Message) == "")) || (!b.ResolveNotCreated && (b.Attempt != "" || b.Message != "")) {
 			return nil, api.NewError(http.StatusBadRequest, "invalid_publish_request", "use --adopt or --resolve-not-created; resolution requires --attempt and --message", "", nil)
 		}
-		actor, err := attributedActor(ctx, b.Actor)
+		actor, err := httpd.AttributedActor(ctx, b.Actor)
 		if err != nil {
 			return nil, err
 		}
-		if _, err := activeProjectByID(ctx, cfg.DB, in.ProjectID); err != nil {
+		if _, err := httpd.ActiveProjectByID(ctx, cfg.DB, in.ProjectID); err != nil {
 			return nil, err
 		}
 		if err := issueSyncEnableAuthority(ctx, cfg.DB, in.ProjectID, provider); err != nil {
 			return nil, err
 		}
-		issue, err := activeIssueByRef(ctx, cfg.DB, in.ProjectID, b.IssueRef, db.IncludeDeletedNo)
+		issue, err := httpd.ActiveIssueByRef(ctx, cfg.DB, in.ProjectID, b.IssueRef, db.IncludeDeletedNo)
 		if err != nil {
 			return nil, err
 		}
@@ -59,7 +61,7 @@ func registerIssuePublishHandlers(humaAPI huma.API, cfg ServerConfig) {
 		return &api.PublishIssueResponse{Body: api.PublishIssueResponseBody{Provider: result.Provider, IssueUID: result.IssueUID, IssueRef: result.IssueRef, SourceKey: result.SourceKey, ExternalID: result.ExternalID, URL: result.URL, Result: result.Result}}, nil
 	})
 }
-func issuePublishAdapter(cfg ServerConfig, provider string) issuesync.PublishAdapter {
+func issuePublishAdapter(cfg httpd.Config, provider string) issuesync.PublishAdapter {
 	switch provider {
 	case "github":
 		return githubsync.NewPublishAdapter(githubSyncFetcher(cfg))
@@ -84,7 +86,7 @@ func issuePublishError(err error, provider, attempt string) error {
 		return issuePublicationAttemptMismatchError(attempt, publication.Pending)
 	}
 	if pending, ok := errors.AsType[*db.IssuePublicationPendingError](err); ok {
-		return issuePublicationPendingError(pending)
+		return httpd.IssuePublicationPendingError(pending)
 	}
 	if publication, ok := errors.AsType[*issuesync.PublishError](err); ok {
 		if publication.Code == "restore_adoption_requires_disabled_binding" {
@@ -115,8 +117,4 @@ func issuePublicationAttemptMismatchError(attempt string, p *db.IssuePublication
 		fmt.Sprintf("Attempt %s is not the pending publication (%s, %s).", attempt, p.AttemptUID, p.Phase),
 		"Inspect the provider for the pending attempt before resolving it; evidence about an earlier attempt does not cover it.",
 		map[string]any{"attempt_uid": p.AttemptUID, "provider": p.Provider, "issue_uid": p.IssueUID, "phase": p.Phase})
-}
-
-func issuePublicationPendingError(p *db.IssuePublicationPendingError) error {
-	return api.NewError(http.StatusConflict, "issue_publication_pending", p.Error(), "Inspect the provider first.", map[string]any{"attempt_uid": p.AttemptUID, "provider": p.Provider, "issue_uid": p.IssueUID, "phase": p.Phase})
 }

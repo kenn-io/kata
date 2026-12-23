@@ -8,7 +8,9 @@ import (
 	"time"
 
 	"github.com/doordash-oss/oapi-codegen-dd/v3/pkg/runtime"
+
 	"go.kenn.io/kata/internal/api"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/federationcoord"
 	"go.kenn.io/kata/pkg/client/generated"
@@ -18,7 +20,7 @@ import (
 // When requireSummaryV2 is also true, the same hub probe confirms
 // cron_run_summary_v2 and binds the endpoint fence so the write commits without
 // re-acquiring the sync lock.
-func admitCronSessions(ctx context.Context, cfg ServerConfig, projectID int64, requireSummaryV2 bool) (context.Context, func(), error) {
+func admitCronSessions(ctx context.Context, cfg httpd.Config, projectID int64, requireSummaryV2 bool) (context.Context, func(), error) {
 	return admitCronSpokeFeature(
 		ctx, cfg, projectID,
 		db.CronRunSessionsEventFeature,
@@ -31,7 +33,7 @@ func admitCronSessions(ctx context.Context, cfg ServerConfig, projectID int64, r
 // admitCronWorkflowArgv holds federation admission for a workflow write that
 // carries literal argv steps so a spoke never queues an argv event behind a
 // hub that cannot ingest it.
-func admitCronWorkflowArgv(ctx context.Context, cfg ServerConfig, projectID int64) (context.Context, func(), error) {
+func admitCronWorkflowArgv(ctx context.Context, cfg httpd.Config, projectID int64) (context.Context, func(), error) {
 	return admitCronSpokeFeature(
 		ctx, cfg, projectID,
 		db.CronWorkflowArgvEventFeature,
@@ -41,7 +43,7 @@ func admitCronWorkflowArgv(ctx context.Context, cfg ServerConfig, projectID int6
 	)
 }
 
-func admitCronSpokeFeature(ctx context.Context, cfg ServerConfig, projectID int64, feature, readOnlyMsg, readOnlyHint string, requireSummaryV2 bool) (context.Context, func(), error) {
+func admitCronSpokeFeature(ctx context.Context, cfg httpd.Config, projectID int64, feature, readOnlyMsg, readOnlyHint string, requireSummaryV2 bool) (context.Context, func(), error) {
 	release, err := federationcoord.TryBeginSync(ctx, federationcoord.Key(cfg.DB.InstanceUID(), projectID), cfg.DB, projectID)
 	if err != nil {
 		return ctx, nil, cronForwardUnavailable("federation endpoint is busy; retry shortly")
@@ -108,13 +110,13 @@ var errFederationReplicaSigningRequired = errors.New("hub requires signed federa
 // readFederationHubMetadata bounds and decodes metadata without exposing hub
 // response bodies in errors. The caller configures the credential and redirects.
 func readFederationHubMetadata(ctx context.Context, client *http.Client, hubURL string, hubProjectID int64) (api.ProjectFederationBody, string, error) {
-	apiClient, err := generated.NewDefaultClient(hubURL, runtime.WithHTTPClient(boundedProbeDoer{client: client, limit: federationRebindResponseLimit}))
+	apiClient, err := generated.NewDefaultClient(hubURL, runtime.WithHTTPClient(httpd.BoundedProbeDoer{Client: client, Limit: federationRebindResponseLimit}))
 	if err != nil {
 		return api.ProjectFederationBody{}, "", federationReplicaError(ErrFederationReplicaInvalidInput, "build hub metadata request", "")
 	}
 	features := db.SupportedEventFeatures
 	result, callErr := apiClient.GetFederationProjectMetadataWithResponse(ctx, &generated.GetFederationProjectMetadataRequestOptions{PathParams: &generated.GetFederationProjectMetadataPath{ProjectID: hubProjectID}, Header: &generated.GetFederationProjectMetadataHeaders{XKataEventFeatures: &features}})
-	if busy := forwardedHubBusy(callErr); busy != nil {
+	if busy := httpd.ForwardedHubBusy(callErr); busy != nil {
 		return api.ProjectFederationBody{}, "", busy
 	}
 	if result == nil {

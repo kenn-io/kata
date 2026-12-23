@@ -11,8 +11,10 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/daemon"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/testenv"
 )
@@ -59,7 +61,7 @@ func TestCronWriteHonorsOrdinaryTokenExpiry(t *testing.T) {
 			if tc.expire {
 				store = expiringRunObservationStore{Storage: env.DB, expiresAt: expiresAt}
 			}
-			server := daemon.NewServer(daemon.ServerConfig{DB: store, Auth: config.AuthConfig{Token: "tok", RequireTokenIdentity: true}})
+			server := daemon.NewServer(httpd.Config{DB: store, Auth: config.AuthConfig{Token: "tok", RequireTokenIdentity: true}})
 			t.Cleanup(func() { require.NoError(t, server.Close()) })
 			httpServer := httptest.NewServer(server.Handler())
 			t.Cleanup(httpServer.Close)

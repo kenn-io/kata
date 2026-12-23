@@ -12,10 +12,12 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+
 	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/cron"
 	"go.kenn.io/kata/internal/daemon"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/testenv"
 	"go.kenn.io/kata/internal/uid"
@@ -108,7 +110,7 @@ func TestCronSessionProbeClassifiesHubFailures(t *testing.T) {
 			require.NoError(t, err)
 			credentials := newReplicaCredentialStore()
 			credentials.Put(project.UID, config.FederationCredential{HubURL: hub.URL, HubProjectID: 42, Token: "private-enrollment-token", Actor: "worker"})
-			cfg := forwardingTestConfig(daemon.ServerConfig{DB: store, FederationCredentials: credentials})
+			cfg := forwardingTestConfig(httpd.Config{DB: store, FederationCredentials: credentials})
 			cfg.FederationHubClient = func(context.Context, config.FederationCredential) (*http.Client, error) {
 				if tc.clientErr {
 					return nil, errors.New("hub client unavailable")
@@ -187,7 +189,7 @@ func TestCronSessionOfflineHubReplaysStoredObservation(t *testing.T) {
 	require.NoError(t, err)
 	credentials := newReplicaCredentialStore()
 	credentials.Put(project.UID, config.FederationCredential{HubURL: hub.URL, HubProjectID: 42, Token: "enrollment-token", Actor: "worker"})
-	cfg := forwardingTestConfig(daemon.ServerConfig{DB: store, FederationCredentials: credentials})
+	cfg := forwardingTestConfig(httpd.Config{DB: store, FederationCredentials: credentials})
 	cfg.FederationHubClient = func(context.Context, config.FederationCredential) (*http.Client, error) {
 		return hub.Client(), nil
 	}

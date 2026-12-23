@@ -9,9 +9,11 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+
 	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/daemon"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db/sqlitestore"
 )
 
@@ -25,7 +27,7 @@ func TestFederationBridgeStatusShowsSyncRetry(t *testing.T) {
 	result, err := daemon.EnsureFederationReplica(t.Context(), store, credentials, nil, relayReplicaParams(t, store))
 	require.NoError(t, err)
 	retry := api.FederationSyncRetry{Reason: "refused", HTTPStatus: http.StatusForbidden, Failures: 5, NextAttemptAt: time.Date(2026, 1, 1, 0, 15, 0, 0, time.UTC)}
-	server := daemon.NewServer(daemon.ServerConfig{
+	server := daemon.NewServer(httpd.Config{
 		DB: store, Auth: config.AuthConfig{Token: "local-owner-test-token"}, FederationCredentials: credentials,
 		FederationSyncRetry: func(projectID int64, _ string) (api.FederationSyncRetry, bool) {
 			return retry, projectID == result.Project.ID

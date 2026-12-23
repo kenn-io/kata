@@ -8,7 +8,8 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
-	"go.kenn.io/kata/internal/daemon"
+
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 )
 
@@ -92,7 +93,7 @@ func TestIssuePublishStatusConflictAndResolution(t *testing.T) {
 	require.NotContains(t, string(body), "--attempt "+p.AttemptUID, "a stale resolution must not suggest resolving the newer attempt")
 	require.Equal(t, p.AttemptUID, mismatch.Error.Data["attempt_uid"])
 	require.Equal(t, i.UID, mismatch.Error.Data["issue_uid"])
-	sub := h.broadcaster.Subscribe(daemon.SubFilter{ProjectID: h.project.ID})
+	sub := h.broadcaster.Subscribe(httpd.SubFilter{ProjectID: h.project.ID})
 	defer sub.Unsub()
 	response, body = postJSON(t, h.server, issueSyncEndpoint(h.project.ID, "github", "publish"), map[string]any{"issue_ref": i.ShortID, "actor": "worker", "resolve_not_created": true, "attempt": p.AttemptUID, "message": "Inspected source and found no matching item"})
 	require.Equal(t, 200, response.StatusCode, string(body))

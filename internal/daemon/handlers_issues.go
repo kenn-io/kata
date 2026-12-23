@@ -20,6 +20,7 @@ import (
 
 	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/commentref"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/metadata"
 	"go.kenn.io/kata/internal/pagination"
@@ -127,33 +128,33 @@ func validateIssueTitle(title string) error {
 // on humaAPI. CreateIssue writes both the issue row and the matching
 // issue.created event in one tx (see db.CreateIssue) so the response always
 // carries an event for the CLI to render.
-func registerIssuesHandlers(humaAPI huma.API, cfg ServerConfig) {
+func registerIssuesHandlers(humaAPI huma.API, cfg httpd.Config) {
 	registerIssuePlanningDateHandlers(humaAPI, cfg)
 	huma.Register(humaAPI, huma.Operation{
 		OperationID: "createIssue",
 		Method:      "POST",
 		Path:        "/api/v1/projects/{project_id}/issues",
 	}, withResolvedProject(cfg, func(ctx context.Context, in *api.CreateIssueRequest) (*api.MutationResponse, error) {
-		actor, err := attributedActor(ctx, in.Body.Actor)
+		actor, err := httpd.AttributedActor(ctx, in.Body.Actor)
 		if err != nil {
 			return nil, err
 		}
-		project, err := activeProjectByID(ctx, cfg.DB, in.ProjectID)
+		project, err := httpd.ActiveProjectByID(ctx, cfg.DB, in.ProjectID)
 		if err != nil {
 			return nil, err
 		}
 
-		links, linkTargets, err := resolveInitialLinks(ctx, cfg.DB, in.ProjectID, in.Body.Links)
+		links, linkTargets, err := httpd.ResolveInitialLinks(ctx, cfg.DB, in.ProjectID, in.Body.Links)
 		if err != nil {
 			return nil, err
 		}
-		if issueScopeFromContext(ctx) != nil {
+		if httpd.IssueScopeFromContext(ctx) != nil {
 			parentCount := 0
 			for index, link := range links {
 				if link.Type == "parent" {
 					parentCount++
 				}
-				if err := authorizeIssueScopedIssue(ctx, cfg.DB, linkTargets[index]); err != nil {
+				if err := httpd.AuthorizeIssueScopedIssue(ctx, cfg.DB, linkTargets[index]); err != nil {
 					return nil, err
 				}
 			}
@@ -162,7 +163,7 @@ func registerIssuesHandlers(humaAPI huma.API, cfg ServerConfig) {
 					"issue-scoped creation requires exactly one accessible parent", "", nil)
 			}
 		}
-		ctx, err = authorizeHostProjectScope(ctx, issueProjectIDs(linkTargets), nil, false)
+		ctx, err = httpd.AuthorizeHostProjectScope(ctx, issueProjectIDs(linkTargets), nil, false)
 		if err != nil {
 			return nil, err
 		}
@@ -172,7 +173,7 @@ func registerIssuesHandlers(humaAPI huma.API, cfg ServerConfig) {
 		// reuse path that ignores the bad input. Priority also rides the
 		// fingerprint, so idempotency_mismatch keys with different priorities
 		// surface the prior issue rather than reusing it.
-		if err := validatePriorityRange(in.Body.Priority); err != nil {
+		if err := httpd.ValidatePriorityRange(in.Body.Priority); err != nil {
 			return nil, err
 		}
 
@@ -197,7 +198,7 @@ func registerIssuesHandlers(humaAPI huma.API, cfg ServerConfig) {
 		// daemon processes can serve the same schema.
 		releaseIdempotency, err := cfg.DB.AcquireIdempotencyLock(ctx, in.ProjectID, in.IdempotencyKey)
 		if err != nil {
-			return nil, internalAPIError(err)
+			return nil, httpd.InternalAPIError(err)
 		}
 		defer func() { _ = releaseIdempotency() }()
 
@@ -225,7 +226,7 @@ func registerIssuesHandlers(humaAPI huma.API, cfg ServerConfig) {
 		// new link. These run after idempotency so a retry of an already-
 		// successful create still reuses even if a target was archived or its
 		// claim changed since the first request.
-		if err := requireInitialLinkTargetsAddable(ctx, cfg.DB, in.ProjectID, linkTargets); err != nil {
+		if err := httpd.RequireInitialLinkTargetsAddable(ctx, cfg.DB, in.ProjectID, linkTargets); err != nil {
 			return nil, err
 		}
 		if err := requireFederatedLinkClaims(ctx, cfg, actor, linkTargets...); err != nil {
@@ -277,7 +278,7 @@ func registerIssuesHandlers(humaAPI huma.API, cfg ServerConfig) {
 			return nil, api.NewError(404, "issue_not_found",
 				"initial link target not found", "", nil)
 		case errors.As(err, &archivedTarget):
-			return nil, linkTargetArchivedError(archivedTarget)
+			return nil, httpd.LinkTargetArchivedError(archivedTarget)
 		case errors.Is(err, db.ErrSelfLink):
 			return nil, api.NewError(400, "validation",
 				"cannot link an issue to itself", "", nil)
@@ -288,15 +289,15 @@ func registerIssuesHandlers(humaAPI huma.API, cfg ServerConfig) {
 			return nil, api.NewError(409, "parent_already_set",
 				"duplicate parent in initial links", "pass at most one parent link", nil)
 		case errors.Is(err, db.ErrFederatedReadOnly):
-			return nil, federationReadOnlyError(err)
+			return nil, httpd.FederationReadOnlyError(err)
 		case errors.Is(err, db.ErrNotFound):
 			return nil, api.NewError(404, "project_not_found", "project not found", "", nil)
 		case err != nil:
-			return nil, internalAPIError(err)
+			return nil, httpd.InternalAPIError(err)
 		}
 		cfg.Publish().Event(evt.ProjectID, evt)
-		captureCoreAction(ctx, cfg, "issue_created", in.Surface)
-		projected, err := scopedMutationEvent(ctx, cfg.DB, &evt)
+		httpd.CaptureCoreAction(ctx, cfg, "issue_created", in.Surface)
+		projected, err := httpd.ScopedMutationEvent(ctx, cfg.DB, &evt)
 		if err != nil {
 			return nil, err
 		}
@@ -318,10 +319,10 @@ func registerIssuesHandlers(humaAPI huma.API, cfg ServerConfig) {
 			return nil, api.NewError(400, "validation",
 				"--unowned and --owner are mutually exclusive", "", nil)
 		}
-		if _, err := activeProjectByID(ctx, cfg.DB, in.ProjectID); err != nil {
+		if _, err := httpd.ActiveProjectByID(ctx, cfg.DB, in.ProjectID); err != nil {
 			return nil, err
 		}
-		priority, maxPriority, unset, err := listPriorities(in.Priority, in.MaxPriority)
+		priority, maxPriority, unset, err := httpd.ListPriorities(in.Priority, in.MaxPriority)
 		if err != nil {
 			return nil, err
 		}
@@ -330,7 +331,7 @@ func registerIssuesHandlers(humaAPI huma.API, cfg ServerConfig) {
 		if err != nil {
 			return nil, err
 		}
-		probeLimit, err := pageProbeLimit(in.Limit)
+		probeLimit, err := httpd.PageProbeLimit(in.Limit)
 		if err != nil {
 			return nil, err
 		}
@@ -351,32 +352,32 @@ func registerIssuesHandlers(humaAPI huma.API, cfg ServerConfig) {
 			Labels:        in.Labels,
 			ExcludeLabels: in.ExcludeLabels,
 			Meta:          metaFilters,
-			IssueScope:    issueScopeFromContext(ctx),
+			IssueScope:    httpd.IssueScopeFromContext(ctx),
 		}
-		hash := listPageHash(cfg, "project-list", params)
+		hash := httpd.ListPageHash(cfg, "project-list", params)
 		params.After, err = pagination.Decode(in.Cursor, hash)
 		if err != nil {
 			return nil, api.NewError(400, "validation", err.Error(), "", nil)
 		}
-		issues, err := cfg.DB.ListIssues(ctx, scopedListParams(params))
+		issues, err := cfg.DB.ListIssues(ctx, httpd.ScopedListParams(params))
 		if err != nil {
-			return nil, internalAPIError(err)
+			return nil, httpd.InternalAPIError(err)
 		}
-		issues, page := pageBoundary(issues, in.Limit, hash, in.Sort != "")
+		issues, page := httpd.PageBoundary(issues, in.Limit, hash, in.Sort != "")
 		if in.IncludeTotal {
-			count, countErr := cfg.DB.CountIssues(ctx, scopedListParams(params))
+			count, countErr := cfg.DB.CountIssues(ctx, httpd.ScopedListParams(params))
 			if countErr != nil {
-				return nil, internalAPIError(countErr)
+				return nil, httpd.InternalAPIError(countErr)
 			}
 			page.Total = &count
 		}
-		issueOuts, err := hydrateIssueOuts(ctx, cfg.DB, cfg.defaultTimezone(), in.ProjectID, issues)
+		issueOuts, err := hydrateIssueOuts(ctx, cfg.DB, cfg.EffectiveTimezone(), in.ProjectID, issues)
 		out := &api.ListIssuesResponse{}
 		if err == nil && in.Compact {
 			err = compactIssueOuts(issueOuts, metaFilters)
 		}
 		if err != nil {
-			return nil, internalAPIError(err)
+			return nil, httpd.InternalAPIError(err)
 		}
 		addIssueWebURLs(cfg, issueOuts)
 		out.Body.PageMetadata = page
@@ -419,16 +420,16 @@ func registerIssuesHandlers(humaAPI huma.API, cfg ServerConfig) {
 			projectIDs = []int64{in.ProjectID}
 		}
 
-		ctx, err := authorizeHostProjectScope(ctx, projectIDs, nil, len(projectIDs) == 0)
+		ctx, err := httpd.AuthorizeHostProjectScope(ctx, projectIDs, nil, len(projectIDs) == 0)
 		if err != nil {
 			return nil, err
 		}
 		if in.ProjectID > 0 {
-			if _, err := activeProjectByID(ctx, cfg.DB, in.ProjectID); err != nil {
+			if _, err := httpd.ActiveProjectByID(ctx, cfg.DB, in.ProjectID); err != nil {
 				return nil, err
 			}
 		}
-		priority, maxPriority, unset, err := listPriorities(in.Priority, in.MaxPriority)
+		priority, maxPriority, unset, err := httpd.ListPriorities(in.Priority, in.MaxPriority)
 		if err != nil {
 			return nil, err
 		}
@@ -437,7 +438,7 @@ func registerIssuesHandlers(humaAPI huma.API, cfg ServerConfig) {
 		if err != nil {
 			return nil, err
 		}
-		probeLimit, err := pageProbeLimit(in.Limit)
+		probeLimit, err := httpd.PageProbeLimit(in.Limit)
 		if err != nil {
 			return nil, err
 		}
@@ -456,33 +457,33 @@ func registerIssuesHandlers(humaAPI huma.API, cfg ServerConfig) {
 			Labels:            in.Labels,
 			ExcludeLabels:     in.ExcludeLabels,
 			Meta:              metaFilters,
-			IssueScope:        issueScopeFromContext(ctx),
+			IssueScope:        httpd.IssueScopeFromContext(ctx),
 		}
-		hash := listPageHash(cfg, "global-list", params)
+		hash := httpd.ListPageHash(cfg, "global-list", params)
 		params.After, err = pagination.Decode(in.Cursor, hash)
 		if err != nil {
 			return nil, api.NewError(400, "validation", err.Error(), "", nil)
 		}
 		issues, err := cfg.DB.ListAllIssues(ctx, params)
 		if err != nil {
-			return nil, internalAPIError(err)
+			return nil, httpd.InternalAPIError(err)
 		}
 
-		issues, page := pageBoundary(issues, in.Limit, hash, true)
+		issues, page := httpd.PageBoundary(issues, in.Limit, hash, true)
 		if in.IncludeTotal {
 			count, countErr := cfg.DB.CountAllIssues(ctx, params)
 			if countErr != nil {
-				return nil, internalAPIError(countErr)
+				return nil, httpd.InternalAPIError(countErr)
 			}
 			page.Total = &count
 		}
 
-		issueOuts, err := hydrateIssueOutsCrossProject(ctx, cfg.DB, cfg.defaultTimezone(), issues)
+		issueOuts, err := hydrateIssueOutsCrossProject(ctx, cfg.DB, cfg.EffectiveTimezone(), issues)
 		if err == nil && in.Compact {
 			err = compactIssueOuts(issueOuts, metaFilters)
 		}
 		if err != nil {
-			return nil, internalAPIError(err)
+			return nil, httpd.InternalAPIError(err)
 		}
 		out := &api.ListAllIssuesResponse{}
 		out.Body.PageMetadata = page
@@ -491,9 +492,9 @@ func registerIssuesHandlers(humaAPI huma.API, cfg ServerConfig) {
 		for i, issueOut := range issueOuts {
 			projectName, err := names.name(ctx, issueOut.ProjectID)
 			if err != nil {
-				return nil, internalAPIError(err)
+				return nil, httpd.InternalAPIError(err)
 			}
-			issueOut.WebURL = issueWebURL(cfg, issueOut.UID)
+			issueOut.WebURL = httpd.IssueWebURL(cfg, issueOut.UID)
 			out.Body.Issues[i] = api.ListGlobalIssueOut{
 				IssueOut:    issueOut,
 				ProjectName: projectName,
@@ -511,7 +512,7 @@ func registerIssuesHandlers(humaAPI huma.API, cfg ServerConfig) {
 		if in.IncludeDeleted {
 			include = db.IncludeDeletedYes
 		}
-		issue, err := activeIssueByRef(ctx, cfg.DB, in.ProjectID, in.Ref, include)
+		issue, err := httpd.ActiveIssueByRef(ctx, cfg.DB, in.ProjectID, in.Ref, include)
 		if err != nil {
 			return nil, err
 		}
@@ -531,17 +532,17 @@ func registerIssuesHandlers(humaAPI huma.API, cfg ServerConfig) {
 		if err != nil {
 			return nil, err
 		}
-		ctx, err = authorizeHostProjectScope(ctx, []int64{issue.ProjectID}, nil, false)
+		ctx, err = httpd.AuthorizeHostProjectScope(ctx, []int64{issue.ProjectID}, nil, false)
 		if err != nil {
 			return nil, err
 		}
 		// Hide issues whose parent project is archived, mirroring every
 		// other project-scoped handler. The UID lookup itself returns the
 		// row regardless of project archive state.
-		if _, perr := activeProjectByID(ctx, cfg.DB, issue.ProjectID); perr != nil {
+		if _, perr := httpd.ActiveProjectByID(ctx, cfg.DB, issue.ProjectID); perr != nil {
 			return nil, perr
 		}
-		if err := authorizeIssueScopedIssue(ctx, cfg.DB, issue); err != nil {
+		if err := httpd.AuthorizeIssueScopedIssue(ctx, cfg.DB, issue); err != nil {
 			return nil, err
 		}
 		return buildShowIssueResponse(ctx, cfg, issue, in.IncludeDeleted, commentref.Options{Thread: in.Thread, Inbound: in.Inbound, Kind: in.Kind, Since: in.Since})
@@ -552,7 +553,7 @@ func registerIssuesHandlers(humaAPI huma.API, cfg ServerConfig) {
 		Method:      "GET",
 		Path:        "/api/v1/projects/{project_id}/issues/{ref}/graph",
 	}, func(ctx context.Context, in *api.ReachableGraphRequest) (*api.ReachableGraphResponse, error) {
-		source, err := activeIssueByRef(ctx, cfg.DB, in.ProjectID, in.Ref, db.IncludeDeletedNo)
+		source, err := httpd.ActiveIssueByRef(ctx, cfg.DB, in.ProjectID, in.Ref, db.IncludeDeletedNo)
 		if err != nil {
 			return nil, err
 		}
@@ -577,17 +578,17 @@ func registerIssuesHandlers(humaAPI huma.API, cfg ServerConfig) {
 //
 // Callers can pass only a links_delta (no title/body/owner) and the request
 // is valid as long as the delta contains at least one mutation.
-func editIssueHandler(cfg ServerConfig) func(context.Context, *api.EditIssueRequest) (*api.EditIssueResponse, error) {
+func editIssueHandler(cfg httpd.Config) func(context.Context, *api.EditIssueRequest) (*api.EditIssueResponse, error) {
 	return func(ctx context.Context, in *api.EditIssueRequest) (*api.EditIssueResponse, error) {
-		actor, err := attributedActor(ctx, in.Body.Actor)
+		actor, err := httpd.AttributedActor(ctx, in.Body.Actor)
 		if err != nil {
 			return nil, err
 		}
-		ifMatchRev, err := parseOptionalIfMatchRevision(in.IfMatch)
+		ifMatchRev, err := httpd.ParseOptionalIfMatchRevision(in.IfMatch)
 		if err != nil {
 			return nil, err
 		}
-		issue, err := activeIssueByRef(ctx, cfg.DB, in.ProjectID, in.Ref, db.IncludeDeletedNo)
+		issue, err := httpd.ActiveIssueByRef(ctx, cfg.DB, in.ProjectID, in.Ref, db.IncludeDeletedNo)
 		if err != nil {
 			return nil, err
 		}
@@ -607,7 +608,7 @@ func editIssueHandler(cfg ServerConfig) func(context.Context, *api.EditIssueRequ
 				"cannot set_priority and clear_priority in the same call",
 				"choose one", nil)
 		}
-		if err := validatePriorityRange(in.Body.SetPriority); err != nil {
+		if err := httpd.ValidatePriorityRange(in.Body.SetPriority); err != nil {
 			return nil, err
 		}
 		if in.Body.Title != nil {
@@ -616,7 +617,7 @@ func editIssueHandler(cfg ServerConfig) func(context.Context, *api.EditIssueRequ
 			}
 		}
 		if hasLinkChange {
-			if issueScopeFromContext(ctx) != nil &&
+			if httpd.IssueScopeFromContext(ctx) != nil &&
 				(in.Body.LinksDelta.SetParent != nil || in.Body.LinksDelta.RemoveParent != nil) {
 				return nil, api.NewError(http.StatusForbidden, "scoped_operation_forbidden",
 					"issue-scoped credentials cannot change an existing issue parent", "", nil)
@@ -625,7 +626,7 @@ func editIssueHandler(cfg ServerConfig) func(context.Context, *api.EditIssueRequ
 				return nil, err
 			}
 			if linksDeltaRequiresAllProjectsBeforeResolution(in.Body.LinksDelta) {
-				ctx, err = authorizeHostProjectScope(ctx, nil, nil, true)
+				ctx, err = httpd.AuthorizeHostProjectScope(ctx, nil, nil, true)
 				if err != nil {
 					return nil, err
 				}
@@ -645,7 +646,7 @@ func editIssueHandler(cfg ServerConfig) func(context.Context, *api.EditIssueRequ
 			ExpectedContentRevision: in.Body.ExpectedContentRevision,
 		}
 		if hasLinkChange {
-			if err := fillLinksDeltaParams(ctx, cfg.DB, in.ProjectID, in.Body.LinksDelta, &params); err != nil {
+			if err := httpd.FillLinksDeltaParams(ctx, cfg.DB, in.ProjectID, in.Body.LinksDelta, &params); err != nil {
 				return nil, err
 			}
 			// Re-check for add/remove conflicts on resolved issue IDs, not
@@ -681,7 +682,7 @@ func editIssueHandler(cfg ServerConfig) func(context.Context, *api.EditIssueRequ
 		// Issue-scoped callers receive the typed projection of every event;
 		// unscoped callers keep the raw stored batch.
 		responseEvents := result.Events
-		projectedEvents, scoped, err := scopedMutationEvents(ctx, cfg.DB, result.Events)
+		projectedEvents, scoped, err := httpd.ScopedMutationEvents(ctx, cfg.DB, result.Events)
 		if err != nil {
 			return nil, err
 		}
@@ -703,7 +704,7 @@ func editIssueHandler(cfg ServerConfig) func(context.Context, *api.EditIssueRequ
 		// envelope carries no operations and should be treated like the
 		// field-only PATCH it functionally is.
 		if linksDeltaRequestsAnyOp(in.Body.LinksDelta) {
-			out.Body.Changes = buildLinkChanges(result.Changes)
+			out.Body.Changes = httpd.BuildLinkChanges(result.Changes)
 		}
 		return out, nil
 	}
@@ -749,7 +750,7 @@ func mapAtomicEditError(err error, issueShortID string, delta *api.LinksDelta) e
 	var contentConflict *db.ContentRevisionConflictError
 	switch {
 	case errors.As(err, &revisionConflict):
-		return issueRevisionConflictError(revisionConflict.CurrentRevision)
+		return httpd.IssueRevisionConflictError(revisionConflict.CurrentRevision)
 	case errors.As(err, &contentConflict):
 		return api.NewError(412, "revision_conflict",
 			fmt.Sprintf("issue content revision is %d", contentConflict.CurrentContentRevision),
@@ -758,7 +759,7 @@ func mapAtomicEditError(err error, issueShortID string, delta *api.LinksDelta) e
 		return api.NewError(404, "issue_not_found",
 			"link target not found", "", nil)
 	case errors.As(err, &archivedTarget):
-		return linkTargetArchivedError(archivedTarget)
+		return httpd.LinkTargetArchivedError(archivedTarget)
 	case errors.Is(err, db.ErrNotFound):
 		return api.NewError(404, "issue_not_found",
 			"target issue not found", "", nil)
@@ -783,9 +784,9 @@ func mapAtomicEditError(err error, issueShortID string, delta *api.LinksDelta) e
 	case errors.Is(err, db.ErrExternalRootContentOwned):
 		return externalRootContentOwnedAPIError()
 	case errors.Is(err, db.ErrFederatedReadOnly):
-		return federationReadOnlyError(err)
+		return httpd.FederationReadOnlyError(err)
 	default:
-		return internalAPIError(err)
+		return httpd.InternalAPIError(err)
 	}
 }
 
@@ -831,7 +832,7 @@ func validateLinksDelta(d *api.LinksDelta) error {
 }
 
 // validateResolvedLinksDelta is the canonical-ID conflict check that runs
-// after fillLinksDeltaParams. validateLinksDelta catches obvious string
+// after FillLinksDeltaParams. validateLinksDelta catches obvious string
 // duplicates before any DB lookup; this pass catches the harder case
 // where add and remove use different ref forms ("abc4" vs the full ULID)
 // that resolve to the same issue.
@@ -856,7 +857,7 @@ func validateResolvedLinksDelta(p *db.EditIssueAtomicParams) error {
 
 func requireFederatedLinksDeltaClaims(
 	ctx context.Context,
-	cfg ServerConfig,
+	cfg httpd.Config,
 	actor string,
 	source db.Issue,
 	p *db.EditIssueAtomicParams,
@@ -882,7 +883,7 @@ func requireFederatedLinksDeltaClaims(
 			}
 		case errors.Is(err, db.ErrNotFound):
 		default:
-			return internalAPIError(err)
+			return httpd.InternalAPIError(err)
 		}
 	}
 	if p.RemoveParent != nil {
@@ -902,7 +903,7 @@ func requireFederatedLinksDeltaClaims(
 	for id := range ids {
 		issue, err := cfg.DB.IssueByID(ctx, id)
 		if err != nil {
-			return internalAPIError(err)
+			return httpd.InternalAPIError(err)
 		}
 		issues = append(issues, issue)
 	}
@@ -912,7 +913,7 @@ func requireFederatedLinksDeltaClaims(
 func issueProjectIDs(issues []db.Issue) []int64 {
 	projectIDs := make([]int64, 0, len(issues))
 	for _, issue := range issues {
-		projectIDs = appendUniqueInt64(projectIDs, issue.ProjectID)
+		projectIDs = httpd.AppendUniqueInt64(projectIDs, issue.ProjectID)
 	}
 	return projectIDs
 }
@@ -985,7 +986,7 @@ func resolveIssueByUIDOrPrefix(ctx context.Context, store db.Storage, ref string
 			return db.Issue{}, uidMissError(normalized)
 		}
 		if err != nil {
-			return db.Issue{}, internalAPIError(err)
+			return db.Issue{}, httpd.InternalAPIError(err)
 		}
 		// A scoped caller must authorize before the issue surfaces, and a
 		// hidden issue must be indistinguishable from a nonexistent one:
@@ -993,8 +994,8 @@ func resolveIssueByUIDOrPrefix(ctx context.Context, store db.Storage, ref string
 		// envelope so a valid UID cannot probe hidden existence. Other
 		// denial classes (the 401 authentication class, internal errors)
 		// propagate unchanged.
-		if issueScopeFromContext(ctx) != nil {
-			if err := authorizeIssueScopedIssue(ctx, store, issue); err != nil {
+		if httpd.IssueScopeFromContext(ctx) != nil {
+			if err := httpd.AuthorizeIssueScopedIssue(ctx, store, issue); err != nil {
 				var apiErr *api.APIError
 				if errors.As(err, &apiErr) && apiErr.Status == http.StatusNotFound {
 					return db.Issue{}, uidMissError(normalized)
@@ -1016,7 +1017,7 @@ func resolveIssueByUIDOrPrefix(ctx context.Context, store db.Storage, ref string
 	}
 	matches, err := issueUIDPrefixMatchesForCaller(ctx, store, normalized, include)
 	if err != nil {
-		return db.Issue{}, internalAPIError(err)
+		return db.Issue{}, httpd.InternalAPIError(err)
 	}
 	switch len(matches) {
 	case 0:
@@ -1039,10 +1040,10 @@ func resolveIssueByUIDOrPrefix(ctx context.Context, store db.Storage, ref string
 func issueUIDPrefixMatchesForCaller(
 	ctx context.Context, store db.Storage, prefix string, include db.IncludeDeleted,
 ) ([]db.Issue, error) {
-	if issueScopeFromContext(ctx) == nil {
+	if httpd.IssueScopeFromContext(ctx) == nil {
 		return store.IssueUIDPrefixMatch(ctx, prefix, 20, include)
 	}
-	allowed, _, err := issueScopedAllowedIDSet(ctx, store)
+	allowed, _, err := httpd.IssueScopedAllowedIDSet(ctx, store)
 	if err != nil {
 		return nil, err
 	}
@@ -1053,7 +1054,7 @@ func issueUIDPrefixMatchesForCaller(
 			continue
 		}
 		if err != nil {
-			return nil, internalAPIError(err)
+			return nil, httpd.InternalAPIError(err)
 		}
 		if strings.HasPrefix(issue.UID, prefix) {
 			matches = append(matches, issue)
@@ -1067,7 +1068,7 @@ func issueUIDPrefixMatchesForCaller(
 // canonical Lease* fields onto their deprecated Claim* aliases. Hydration has
 // several early returns; funneling every success through here is what keeps
 // the two spellings from ever disagreeing.
-func buildShowIssueResponse(ctx context.Context, cfg ServerConfig, issue db.Issue, includeDeleted bool, selectors ...commentref.Options) (*api.ShowIssueResponse, error) {
+func buildShowIssueResponse(ctx context.Context, cfg httpd.Config, issue db.Issue, includeDeleted bool, selectors ...commentref.Options) (*api.ShowIssueResponse, error) {
 	out, err := hydrateShowIssueResponse(ctx, cfg, issue, includeDeleted, selectors...)
 	if err != nil {
 		return nil, err
@@ -1079,7 +1080,7 @@ func buildShowIssueResponse(ctx context.Context, cfg ServerConfig, issue db.Issu
 	return out, nil
 }
 
-func hydrateShowIssueResponse(ctx context.Context, cfg ServerConfig, issue db.Issue, includeDeleted bool, selectors ...commentref.Options) (*api.ShowIssueResponse, error) {
+func hydrateShowIssueResponse(ctx context.Context, cfg httpd.Config, issue db.Issue, includeDeleted bool, selectors ...commentref.Options) (*api.ShowIssueResponse, error) {
 	if issue.DeletedAt != nil && !includeDeleted {
 		return nil, api.NewError(404, "issue_not_found",
 			"issue not found",
@@ -1088,41 +1089,41 @@ func hydrateShowIssueResponse(ctx context.Context, cfg ServerConfig, issue db.Is
 	}
 	links, err := loadLinkOuts(ctx, cfg.DB, issue.ID)
 	if err != nil {
-		return nil, internalAPIError(err)
+		return nil, httpd.InternalAPIError(err)
 	}
 	labels, err := cfg.DB.LabelsByIssue(ctx, issue.ID)
 	if err != nil {
-		return nil, internalAPIError(err)
+		return nil, httpd.InternalAPIError(err)
 	}
 	parent, err := loadParentRef(ctx, cfg.DB, issue)
 	if err != nil {
-		return nil, internalAPIError(err)
+		return nil, httpd.InternalAPIError(err)
 	}
 	children, err := cfg.DB.ChildrenOfIssue(ctx, issue.ID)
 	if err != nil {
-		return nil, internalAPIError(err)
+		return nil, httpd.InternalAPIError(err)
 	}
-	allowed, scoped, err := issueScopedAllowedIDSet(ctx, cfg.DB)
+	allowed, scoped, err := httpd.IssueScopedAllowedIDSet(ctx, cfg.DB)
 	if err != nil {
 		return nil, err
 	}
-	children = filterIssueScopedIssues(children, allowed, scoped)
+	children = httpd.FilterIssueScopedIssues(children, allowed, scoped)
 	// ChildrenOfIssue returns children from any project (links span projects,
 	// storage v16), so hydrate each child against its OWN project rather than
 	// the parent's — otherwise a cross-project child gets the parent's project
 	// prefix in qualified_id and its labels resolved against the wrong project.
-	childOuts, err := hydrateIssueOutsCrossProject(ctx, cfg.DB, cfg.defaultTimezone(), children)
+	childOuts, err := hydrateIssueOutsCrossProject(ctx, cfg.DB, cfg.EffectiveTimezone(), children)
 	if err != nil {
-		return nil, internalAPIError(err)
+		return nil, httpd.InternalAPIError(err)
 	}
 	labelNames := make([]string, 0, len(labels))
 	for _, label := range labels {
 		labelNames = append(labelNames, label.Label)
 	}
 	out := &api.ShowIssueResponse{}
-	scheduledOnDate, deadlineOnDate, err := newPlanningDateResolver(cfg.DB, cfg.defaultTimezone()).resolve(ctx, issue)
+	scheduledOnDate, deadlineOnDate, err := newPlanningDateResolver(cfg.DB, cfg.EffectiveTimezone()).resolve(ctx, issue)
 	if err != nil {
-		return nil, internalAPIError(err)
+		return nil, httpd.InternalAPIError(err)
 	}
 	out.Body.Issue = api.ShowIssueOut{
 		Issue: issue, Labels: labelNames,
@@ -1130,7 +1131,7 @@ func hydrateShowIssueResponse(ctx context.Context, cfg ServerConfig, issue db.Is
 	}
 	successor, err := closeSuccessor(ctx, cfg.DB, &projectNames{store: cfg.DB, byID: map[int64]string{}}, issue)
 	if err != nil {
-		return nil, internalAPIError(err)
+		return nil, httpd.InternalAPIError(err)
 	}
 	out.Body.Issue.Successor = successor
 	var includeDeletedSourceIssueID int64
@@ -1149,7 +1150,7 @@ func hydrateShowIssueResponse(ctx context.Context, cfg ServerConfig, issue db.Is
 	if opts.Thread == "" && opts.Inbound == "" && opts.Since == "" {
 		query.SelectedIssueID = issue.ID
 	}
-	records, err := readCommentRecords(ctx, cfg.DB, query)
+	records, err := httpd.ReadCommentRecords(ctx, cfg.DB, query)
 	if err != nil {
 		return nil, err
 	}
@@ -1158,10 +1159,10 @@ func hydrateShowIssueResponse(ctx context.Context, cfg ServerConfig, issue db.Is
 	if issue.Status == "closed" {
 		effective, err := effectiveCloseEventForShow(ctx, cfg.DB, issue)
 		if err != nil {
-			return nil, internalAPIError(err)
+			return nil, httpd.InternalAPIError(err)
 		}
 		if effective != nil {
-			latest, err := scopedMutationEvent(ctx, cfg.DB, effective)
+			latest, err := httpd.ScopedMutationEvent(ctx, cfg.DB, effective)
 			if err != nil {
 				return nil, err
 			}
@@ -1185,26 +1186,26 @@ func hydrateShowIssueResponse(ctx context.Context, cfg ServerConfig, issue db.Is
 			}
 		}
 	}
-	recordVerificationResponseScope(ctx, records, issue.UID, &v)
+	httpd.RecordVerificationResponseScope(ctx, records, issue.UID, &v)
 	if v.Activity || v.Required || len(v.Evidence) > 0 {
 		out.Body.Verification = &v
 	}
 	selected, err := commentref.Select(records, issue.UID, opts)
 	if err != nil {
-		return nil, commentReferenceError(err)
+		return nil, httpd.CommentReferenceError(err)
 	}
-	recordCommentResponseScope(ctx, records, selected.Comments)
+	httpd.RecordCommentResponseScope(ctx, records, selected.Comments)
 	out.Body.Comments = selected.Comments
 	out.Body.CommentsTruncated = selected.Truncated
 	out.Body.Links = links
 	out.Body.Labels = labels
 	out.Body.Parent = parent
-	out.Body.WebURL = issueWebURL(cfg, issue.UID)
+	out.Body.WebURL = httpd.IssueWebURL(cfg, issue.UID)
 	addIssueWebURLs(cfg, childOuts)
 	out.Body.Children = childOuts
 	claimRelevant, err := showIssueClaimRelevant(ctx, cfg.DB, issue.ProjectID)
 	if err != nil {
-		return nil, internalAPIError(err)
+		return nil, httpd.InternalAPIError(err)
 	}
 	if !claimRelevant {
 		return out, nil
@@ -1221,7 +1222,7 @@ func hydrateShowIssueResponse(ctx context.Context, cfg ServerConfig, issue db.Is
 	}
 	out.Body.TimedClaimActor = timedClaimActor
 	if err := hydrateClaimViolationsForIssue(ctx, cfg.DB, issue, out); err != nil {
-		return nil, internalAPIError(err)
+		return nil, httpd.InternalAPIError(err)
 	}
 	if err := hydrateClaimOutForIssue(ctx, cfg, issue, out); err != nil {
 		return nil, err
@@ -1268,7 +1269,7 @@ func issueRefFromDB(iss db.Issue, projectName string) api.IssueRef {
 	return api.IssueRef{
 		UID:         iss.UID,
 		ShortID:     iss.ShortID,
-		QualifiedID: qualifiedID(projectName, iss.ShortID),
+		QualifiedID: httpd.QualifiedID(projectName, iss.ShortID),
 		Title:       iss.Title,
 		Status:      iss.Status,
 	}
@@ -1293,7 +1294,7 @@ func loadParentByID(ctx context.Context, store db.Storage, id int64) (*api.Issue
 	if err != nil {
 		return nil, err
 	}
-	allowed, scoped, err := issueScopedAllowedIDSet(ctx, store)
+	allowed, scoped, err := httpd.IssueScopedAllowedIDSet(ctx, store)
 	if err != nil {
 		return nil, err
 	}
@@ -1372,7 +1373,7 @@ func (c *projectNames) name(ctx context.Context, id int64) (string, error) {
 	if n, ok := c.byID[id]; ok {
 		return n, nil
 	}
-	ctx, err := authorizeHostProjectScope(ctx, []int64{id}, nil, false)
+	ctx, err := httpd.AuthorizeHostProjectScope(ctx, []int64{id}, nil, false)
 	if err != nil {
 		return "", err
 	}
@@ -1405,7 +1406,7 @@ func linkPeerForLinked(ctx context.Context, names *projectNames, iss db.LinkedIs
 		UID:         iss.UID,
 		ShortID:     iss.ShortID,
 		Project:     project,
-		QualifiedID: qualifiedID(project, iss.ShortID),
+		QualifiedID: httpd.QualifiedID(project, iss.ShortID),
 		Status:      iss.Status,
 	}, nil
 }
@@ -1449,7 +1450,7 @@ func collectLinkPeers(
 }
 
 func hydrateIssueOuts(ctx context.Context, store db.Storage, defaultTimezone string, projectID int64, issues []db.Issue) ([]api.IssueOut, error) {
-	ctx, err := authorizeHostProjectScope(ctx, []int64{projectID}, nil, false)
+	ctx, err := httpd.AuthorizeHostProjectScope(ctx, []int64{projectID}, nil, false)
 	if err != nil {
 		return nil, err
 	}
@@ -1470,7 +1471,7 @@ func hydrateIssueOuts(ctx context.Context, store db.Storage, defaultTimezone str
 	if err != nil {
 		return nil, err
 	}
-	allowed, scoped, err := issueScopedAllowedIDSet(ctx, store)
+	allowed, scoped, err := httpd.IssueScopedAllowedIDSet(ctx, store)
 	if err != nil {
 		return nil, err
 	}
@@ -1478,7 +1479,7 @@ func hydrateIssueOuts(ctx context.Context, store db.Storage, defaultTimezone str
 	// before release covers those rows and not the earlier counts. A caller
 	// without limits keeps the counts.
 	children := map[int64][]db.LinkedIssue{}
-	if scoped || accessControlled(ctx) {
+	if scoped || httpd.AccessControlled(ctx) {
 		parentIDs := slices.DeleteFunc(slices.Clone(ids), func(id int64) bool {
 			return relationships[id].Children.Total == 0
 		})
@@ -1536,7 +1537,7 @@ func hydrateIssueOuts(ctx context.Context, store db.Storage, defaultTimezone str
 		}
 		row := api.IssueOut{
 			Issue:       iss,
-			QualifiedID: qualifiedID(project.Name, iss.ShortID),
+			QualifiedID: httpd.QualifiedID(project.Name, iss.ShortID),
 			Labels:      labelsByID[iss.ID],
 			Blocks:      peerSlice(peerCache, rel.Blocks),
 			BlockedBy:   peerSlice(peerCache, rel.BlockedBy),
@@ -1579,10 +1580,10 @@ func authorizeHostChildProjects(
 			continue
 		}
 		for _, child := range children[issue.ID] {
-			projectIDs = appendUniqueInt64(projectIDs, child.ProjectID)
+			projectIDs = httpd.AppendUniqueInt64(projectIDs, child.ProjectID)
 		}
 	}
-	_, err := authorizeHostProjectScope(ctx, projectIDs, nil, false)
+	_, err := httpd.AuthorizeHostProjectScope(ctx, projectIDs, nil, false)
 	return err
 }
 
@@ -1621,7 +1622,7 @@ func loadLinkOuts(ctx context.Context, store db.Storage, issueID int64) ([]api.L
 		return nil, err
 	}
 	names := &projectNames{store: store}
-	allowed, scoped, err := issueScopedAllowedIDSet(ctx, store)
+	allowed, scoped, err := httpd.IssueScopedAllowedIDSet(ctx, store)
 	if err != nil {
 		return nil, err
 	}
@@ -1672,7 +1673,7 @@ const idempotencyWindow = 7 * 24 * time.Hour
 // (the caller should return it directly). Returns the relevant 409 wire error
 // for mismatch / soft-deleted cases. When IdempotencyKey is empty, returns
 // ("", nil, nil) so the caller falls through to the look-alike check.
-func tryIdempotencyMatch(ctx context.Context, cfg ServerConfig, in *api.CreateIssueRequest,
+func tryIdempotencyMatch(ctx context.Context, cfg httpd.Config, in *api.CreateIssueRequest,
 	links []db.InitialLink) (string, *api.MutationResponse, error) {
 	if in.IdempotencyKey == "" {
 		return "", nil, nil
@@ -1705,16 +1706,16 @@ func tryIdempotencyMatch(ctx context.Context, cfg ServerConfig, in *api.CreateIs
 	since := time.Now().Add(-idempotencyWindow)
 	match, err := cfg.DB.LookupIdempotency(ctx, in.ProjectID, in.IdempotencyKey, since)
 	if err != nil {
-		return "", nil, internalAPIError(err)
+		return "", nil, httpd.InternalAPIError(err)
 	}
 	if match == nil {
 		return fp, nil, nil
 	}
 	matchedIssue, err := cfg.DB.IssueByID(ctx, match.IssueID)
 	if err != nil {
-		return "", nil, internalAPIError(err)
+		return "", nil, httpd.InternalAPIError(err)
 	}
-	if err := authorizeIssueScopedIssue(ctx, cfg.DB, matchedIssue); err != nil {
+	if err := httpd.AuthorizeIssueScopedIssue(ctx, cfg.DB, matchedIssue); err != nil {
 		return "", nil, err
 	}
 	if match.Fingerprint != fp && match.Fingerprint != fpLegacy {
@@ -1723,7 +1724,7 @@ func tryIdempotencyMatch(ctx context.Context, cfg ServerConfig, in *api.CreateIs
 		prior := matchedIssue
 		priorProject, err := cfg.DB.ProjectByID(ctx, prior.ProjectID)
 		if err != nil {
-			return "", nil, internalAPIError(err)
+			return "", nil, httpd.InternalAPIError(err)
 		}
 		return "", nil, api.NewError(409, "idempotency_mismatch",
 			"idempotency key matched a prior issue with a different fingerprint",
@@ -1731,14 +1732,14 @@ func tryIdempotencyMatch(ctx context.Context, cfg ServerConfig, in *api.CreateIs
 			map[string]any{
 				"uid":          prior.UID,
 				"short_id":     prior.ShortID,
-				"qualified_id": qualifiedID(priorProject.Name, prior.ShortID),
+				"qualified_id": httpd.QualifiedID(priorProject.Name, prior.ShortID),
 			})
 	}
 	existing := matchedIssue
 	if existing.DeletedAt != nil {
 		existingProject, err := cfg.DB.ProjectByID(ctx, existing.ProjectID)
 		if err != nil {
-			return "", nil, internalAPIError(err)
+			return "", nil, httpd.InternalAPIError(err)
 		}
 		return "", nil, api.NewError(409, "idempotency_deleted",
 			"idempotency key matched a soft-deleted issue",
@@ -1746,13 +1747,13 @@ func tryIdempotencyMatch(ctx context.Context, cfg ServerConfig, in *api.CreateIs
 			map[string]any{
 				"uid":          existing.UID,
 				"short_id":     existing.ShortID,
-				"qualified_id": qualifiedID(existingProject.Name, existing.ShortID),
+				"qualified_id": httpd.QualifiedID(existingProject.Name, existing.ShortID),
 			})
 	}
 	// Copy the Event off the *IdempotencyMatch struct so OriginalEvent has a
 	// stable address that doesn't alias the lookup result.
 	origCopy := match.Event
-	original, err := scopedMutationEvent(ctx, cfg.DB, &origCopy)
+	original, err := httpd.ScopedMutationEvent(ctx, cfg.DB, &origCopy)
 	if err != nil {
 		return "", nil, err
 	}
@@ -1785,24 +1786,24 @@ func (m lookalikeMatch) refuses() bool {
 // is at or above 0.7; with lookalike_body=ignore the score is the title
 // overlap alone. Matches come back highest score first, then most recently
 // updated; nil when nothing matched. Spec §3.7.
-func matchLookalikes(ctx context.Context, cfg ServerConfig, in *api.CreateIssueRequest) ([]lookalikeMatch, error) {
+func matchLookalikes(ctx context.Context, cfg httpd.Config, in *api.CreateIssueRequest) ([]lookalikeMatch, error) {
 	// A duplicate refusal itself discloses an issue. Check only the project
 	// being searched, keeping the create's scope and transaction fence intact.
-	if host, ok := ctx.Value(hostAccessStateContextKey{}).(*hostAccessState); ok {
-		policy, ok := hostOperationPolicy("listIssues")
+	if host, ok := ctx.Value(httpd.HostAccessStateContextKey{}).(*httpd.HostAccessState); ok {
+		policy, ok := httpd.LookupHostOperationPolicy("listIssues")
 		if !ok {
-			return nil, hostAccessError(ctx, nil, "access decision unavailable")
+			return nil, httpd.HostAccessError(ctx, nil, "access decision unavailable")
 		}
-		read := host.request
-		read.Operation = HostOperation{
+		read := host.Request
+		read.Operation = httpd.HostOperation{
 			ID: "listIssues", Method: http.MethodGet, Path: "/api/v1/projects/{project_id}/issues",
 			PathParams: map[string]string{"project_id": strconv.FormatInt(in.ProjectID, 10)},
 			ProjectIDs: []int64{in.ProjectID}, Policy: policy,
 		}
-		if _, err := host.controller.Authorize(ctx, read); errors.Is(err, ErrHostAccessDenied) {
+		if _, err := host.Controller.Authorize(ctx, read); errors.Is(err, httpd.ErrHostAccessDenied) {
 			return nil, nil
 		} else if err != nil {
-			return nil, hostAccessError(ctx, err, "access decision unavailable")
+			return nil, httpd.HostAccessError(ctx, err, "access decision unavailable")
 		}
 	}
 	// lookalike_body=ignore: the caller's body is fixed text shared by its
@@ -1815,10 +1816,10 @@ func matchLookalikes(ctx context.Context, cfg ServerConfig, in *api.CreateIssueR
 	candidates, err := cfg.DB.SearchFTSAny(ctx, db.SearchFTSParams{
 		ProjectID: in.ProjectID, Query: similarity.LookalikeQuery(in.Body.Title, body),
 		TitleQuery: similarity.TitlePrefix(in.Body.Title), TitleBody: body, TitleOnly: ignoreBody,
-		Limit: 20, ExcludeLabels: in.Body.LookalikeExcludeLabels, IssueScope: issueScopeFromContext(ctx),
+		Limit: 20, ExcludeLabels: in.Body.LookalikeExcludeLabels, IssueScope: httpd.IssueScopeFromContext(ctx),
 	})
 	if err != nil {
-		return nil, internalAPIError(err)
+		return nil, httpd.InternalAPIError(err)
 	}
 	var matched []lookalikeMatch
 	addMatch := func(issue db.Issue) {
@@ -1843,10 +1844,10 @@ func matchLookalikes(ctx context.Context, cfg ServerConfig, in *api.CreateIssueR
 	if len(matched) < 20 && (len(candidates) == 20 || !titleHasWord) {
 		exact, err := cfg.DB.ListIssues(ctx, db.ListIssuesParams{
 			ProjectID: in.ProjectID, ExactTitle: in.Body.Title, Limit: 20,
-			ShortestBodyFirst: true, ExcludeLabels: in.Body.LookalikeExcludeLabels, IssueScope: issueScopeFromContext(ctx),
+			ShortestBodyFirst: true, ExcludeLabels: in.Body.LookalikeExcludeLabels, IssueScope: httpd.IssueScopeFromContext(ctx),
 		})
 		if err != nil {
-			return nil, internalAPIError(err)
+			return nil, httpd.InternalAPIError(err)
 		}
 		for _, issue := range exact {
 			if !seen[issue.UID] {
@@ -1870,7 +1871,7 @@ const lookalikeCloseMessageRunes = 160
 // look-alike matches. Labels, lease holders and close messages are read once
 // for the whole list. For restricted callers, the shared notification filter
 // can still check access to each distinct issue referenced by reply metadata.
-func lookalikeCandidates(ctx context.Context, cfg ServerConfig, projectID int64, projectName string, matches []lookalikeMatch) ([]api.LookalikeCandidate, error) {
+func lookalikeCandidates(ctx context.Context, cfg httpd.Config, projectID int64, projectName string, matches []lookalikeMatch) ([]api.LookalikeCandidate, error) {
 	candidates := make([]api.LookalikeCandidate, len(matches))
 	ids := make([]int64, len(matches))
 	var closedUIDs []string
@@ -1885,30 +1886,30 @@ func lookalikeCandidates(ctx context.Context, cfg ServerConfig, projectID int64,
 		}
 	}
 	// Embedded hosts that allowed the lookup get only the scored reference.
-	if hostAccessGoverns(ctx) {
+	if httpd.HostAccessGoverns(ctx) {
 		return candidates, nil
 	}
 	labels, err := cfg.DB.LabelsByIssues(ctx, projectID, ids)
 	if err != nil {
-		return nil, internalAPIError(err)
+		return nil, httpd.InternalAPIError(err)
 	}
 	// Leases exist only in hub and spoke projects, as on show.
 	var claims map[int64]db.IssueClaim
 	leased, err := showIssueClaimRelevant(ctx, cfg.DB, projectID)
 	if err != nil {
-		return nil, internalAPIError(err)
+		return nil, httpd.InternalAPIError(err)
 	}
 	if leased {
 		if claims, err = cfg.DB.LiveClaimsByIssues(ctx, projectID, ids); err != nil {
-			return nil, internalAPIError(err)
+			return nil, httpd.InternalAPIError(err)
 		}
 	}
 	// Close prose is history content. A caller with restricted reads may not
 	// see every event of an issue, so it gets no close message.
 	var closeMessages map[string]string
-	if len(closedUIDs) > 0 && !notificationReadRestricted(ctx) {
+	if len(closedUIDs) > 0 && !httpd.NotificationReadRestricted(ctx) {
 		if closeMessages, err = cfg.DB.EffectiveCloseMessages(ctx, projectID, closedUIDs); err != nil {
-			return nil, internalAPIError(err)
+			return nil, httpd.InternalAPIError(err)
 		}
 	}
 	now := time.Now().UTC()
@@ -1946,16 +1947,8 @@ func formatDuplicateMessage(n int) string {
 	return strconv.Itoa(n) + " existing issues match this title"
 }
 
-func issueWebURL(cfg ServerConfig, uid string) string {
-	if cfg.WebSessions == nil || uid == "" {
-		return ""
-	}
-	link, _ := safeUILaunchURL(cfg.WebSessions, uid)
-	return link
-}
-
-func addIssueWebURLs(cfg ServerConfig, issues []api.IssueOut) {
+func addIssueWebURLs(cfg httpd.Config, issues []api.IssueOut) {
 	for i := range issues {
-		issues[i].WebURL = issueWebURL(cfg, issues[i].UID)
+		issues[i].WebURL = httpd.IssueWebURL(cfg, issues[i].UID)
 	}
 }

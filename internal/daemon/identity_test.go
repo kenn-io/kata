@@ -7,13 +7,13 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	"go.kenn.io/kata/internal/testfix"
-
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/kata/internal/api"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/testfix"
 )
 
 // TestActorFor_TrustedProxy verifies that a PrincipalTrustedProxy principal's
@@ -21,11 +21,11 @@ import (
 // request-supplied actor string. The trusted-proxy header value is set by
 // the listener-trust middleware and must win over client-claimed actors.
 func TestActorFor_TrustedProxy(t *testing.T) {
-	ctx := WithPrincipal(t.Context(), Principal{
-		Kind:  PrincipalTrustedProxy,
+	ctx := httpd.WithPrincipal(t.Context(), httpd.Principal{
+		Kind:  httpd.PrincipalTrustedProxy,
 		Actor: "proxy-user",
 	})
-	got := actorFor(ctx, "client-claim")
+	got := httpd.ActorFor(ctx, "client-claim")
 	assert.Equal(t, "proxy-user", got, "trusted-proxy principal wins over supplied actor")
 }
 
@@ -34,10 +34,10 @@ func TestActorFor_TrustedProxy(t *testing.T) {
 // actor header. The error envelope must be 400 actor_header_required so
 // clients can distinguish "trusted but unattributed" from generic 403s.
 func TestEnsureAttributedWriteAllowed_TrustedProxyAbsent(t *testing.T) {
-	ctx := WithPrincipal(t.Context(), Principal{
-		Kind: PrincipalTrustedProxyAbsent,
+	ctx := httpd.WithPrincipal(t.Context(), httpd.Principal{
+		Kind: httpd.PrincipalTrustedProxyAbsent,
 	})
-	err := ensureAttributedWriteAllowed(ctx)
+	err := httpd.EnsureAttributedWriteAllowed(ctx)
 	require.Error(t, err)
 
 	var apiErr *api.APIError
@@ -50,19 +50,19 @@ func TestEnsureAttributedWriteAllowed_TrustedProxyAbsent(t *testing.T) {
 // path: when the trusted-proxy middleware sets a PrincipalTrustedProxy with
 // an Actor value, attributed writes proceed.
 func TestEnsureAttributedWriteAllowed_TrustedProxyAllowed(t *testing.T) {
-	ctx := WithPrincipal(t.Context(), Principal{
-		Kind:  PrincipalTrustedProxy,
+	ctx := httpd.WithPrincipal(t.Context(), httpd.Principal{
+		Kind:  httpd.PrincipalTrustedProxy,
 		Actor: "proxy-user",
 	})
-	require.NoError(t, ensureAttributedWriteAllowed(ctx),
+	require.NoError(t, httpd.EnsureAttributedWriteAllowed(ctx),
 		"PrincipalTrustedProxy must be allowed to do attributed writes")
 }
 
 func TestPrincipalWebLocalAllowsOrdinaryWritesButNotTokenAdministration(t *testing.T) {
-	ctx := WithPrincipal(t.Context(), Principal{Kind: PrincipalWebLocal})
-	require.NoError(t, ensureAttributedWriteAllowed(ctx))
+	ctx := httpd.WithPrincipal(t.Context(), httpd.Principal{Kind: httpd.PrincipalWebLocal})
+	require.NoError(t, httpd.EnsureAttributedWriteAllowed(ctx))
 
-	err := ensureTokenAdminAllowed(ctx)
+	err := httpd.EnsureTokenAdminAllowed(ctx)
 	require.Error(t, err)
 	var apiErr *api.APIError
 	require.ErrorAs(t, err, &apiErr)
@@ -131,8 +131,8 @@ func TestTUIBypassAllowed_RequiresOwnerLocalTransport(t *testing.T) {
 			}
 
 			var got bool
-			withOwnerLocalTransport(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
-				got = tuiBypassAllowed(r.Context(), "tui", "done")
+			httpd.WithOwnerLocalTransport(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+				got = httpd.TUIBypassAllowed(r.Context(), "tui", "done")
 			})).ServeHTTP(httptest.NewRecorder(), request)
 
 			assert.Equal(t, tt.want, got)
@@ -141,11 +141,11 @@ func TestTUIBypassAllowed_RequiresOwnerLocalTransport(t *testing.T) {
 }
 
 func TestCloseRequiresEvidenceMatchesEffectiveTUIBypass(t *testing.T) {
-	ownerLocal := context.WithValue(t.Context(), ownerLocalTransportContextKey{}, true)
-	require.False(t, closeRequiresEvidence(ownerLocal))
-	require.True(t, closeRequiresEvidence(t.Context()))
-	require.True(t, closeRequiresEvidence(WithPrincipal(ownerLocal, Principal{Kind: PrincipalDBToken})))
-	require.True(t, closeRequiresEvidence(WithPrincipal(t.Context(), Principal{Kind: PrincipalStaticToken})))
+	ownerLocal := context.WithValue(t.Context(), httpd.OwnerLocalTransportContextKey{}, true)
+	require.False(t, httpd.CloseRequiresEvidence(ownerLocal))
+	require.True(t, httpd.CloseRequiresEvidence(t.Context()))
+	require.True(t, httpd.CloseRequiresEvidence(httpd.WithPrincipal(ownerLocal, httpd.Principal{Kind: httpd.PrincipalDBToken})))
+	require.True(t, httpd.CloseRequiresEvidence(httpd.WithPrincipal(t.Context(), httpd.Principal{Kind: httpd.PrincipalStaticToken})))
 }
 
 // The task page's name is this computer's user only on a daemon that
@@ -153,20 +153,20 @@ func TestCloseRequiresEvidenceMatchesEffectiveTUIBypass(t *testing.T) {
 func TestClaimHandoffActor(t *testing.T) {
 	for _, tc := range []struct {
 		name      string
-		configure func(*ServerConfig)
+		configure func(*httpd.Config)
 		remote    bool
 		federated bool
 		want      string
 	}{
-		{name: "local daemon", want: webLocalActor},
+		{name: "local daemon", want: httpd.WebLocalActor},
 		{name: "request from another computer", remote: true},
-		{name: "shared token", configure: func(c *ServerConfig) { c.Auth.Token = "example-token" }},
+		{name: "shared token", configure: func(c *httpd.Config) { c.Auth.Token = "example-token" }},
 		{name: "federated project", federated: true},
-		{name: "host access", configure: func(c *ServerConfig) {
-			c.HostAccess = struct{ HostAccessController }{}
+		{name: "host access", configure: func(c *httpd.Config) {
+			c.HostAccess = struct{ httpd.HostAccessController }{}
 		}},
-		{name: "embedding application", configure: func(c *ServerConfig) { c.TrustCallerAuthentication = true }},
-		{name: "trusted proxy", configure: func(c *ServerConfig) {
+		{name: "embedding application", configure: func(c *httpd.Config) { c.TrustCallerAuthentication = true }},
+		{name: "trusted proxy", configure: func(c *httpd.Config) {
 			c.Auth.Proxy.TrustedActorHeader = "X-Kata-Actor"
 		}},
 	} {
@@ -181,13 +181,13 @@ func TestClaimHandoffActor(t *testing.T) {
 				})
 				require.NoError(t, err)
 			}
-			cfg := ServerConfig{DB: d}
+			cfg := httpd.Config{DB: d}
 			if tc.configure != nil {
 				tc.configure(&cfg)
 			}
 			ctx := t.Context()
 			if !tc.remote {
-				ctx = context.WithValue(ctx, ownerLocalTransportContextKey{}, true)
+				ctx = context.WithValue(ctx, httpd.OwnerLocalTransportContextKey{}, true)
 			}
 
 			actor, err := claimHandoffActor(ctx, cfg, project.ID)
@@ -200,10 +200,10 @@ func TestClaimHandoffActor(t *testing.T) {
 
 func TestCapabilityCloseRequirementDoesNotDependOnPrincipal(t *testing.T) {
 	remote := t.Context()
-	ownerLocal := context.WithValue(remote, ownerLocalTransportContextKey{}, true)
+	ownerLocal := context.WithValue(remote, httpd.OwnerLocalTransportContextKey{}, true)
 
-	require.True(t, instanceAuthInfo(remote, ServerConfig{}).CloseRequiresEvidence)
-	require.True(t, effectiveUIPolicy(remote, ServerConfig{}, false).Capabilities.CloseRequiresEvidence)
-	require.False(t, instanceAuthInfo(ownerLocal, ServerConfig{}).CloseRequiresEvidence)
-	require.False(t, effectiveUIPolicy(ownerLocal, ServerConfig{}, false).Capabilities.CloseRequiresEvidence)
+	require.True(t, instanceAuthInfo(remote, httpd.Config{}).CloseRequiresEvidence)
+	require.True(t, httpd.EffectiveUIPolicy(remote, httpd.Config{}, false).Capabilities.CloseRequiresEvidence)
+	require.False(t, instanceAuthInfo(ownerLocal, httpd.Config{}).CloseRequiresEvidence)
+	require.False(t, httpd.EffectiveUIPolicy(ownerLocal, httpd.Config{}, false).Capabilities.CloseRequiresEvidence)
 }

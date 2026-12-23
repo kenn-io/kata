@@ -14,11 +14,13 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/kit/stacktest"
+
 	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/daemon"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/testenv"
-	"go.kenn.io/kit/stacktest"
 )
 
 // IssuesURL returns the issues collection URL for the given project rowid.
@@ -51,7 +53,7 @@ func AssertAPIError(t *testing.T, status int, body []byte, wantStatus int, wantC
 // an httptest.Server, and registers cleanups for both. Tests that need a
 // custom ServerConfig (read-only DB, hooks sink, etc.) use this directly;
 // callers that just need a default server should use startDefaultTestServer.
-func StartTestServer(t *testing.T, cfg daemon.ServerConfig) *httptest.Server {
+func StartTestServer(t *testing.T, cfg httpd.Config) *httptest.Server {
 	t.Helper()
 	srv := daemon.NewServer(cfg)
 	t.Cleanup(func() { _ = srv.Close() })
@@ -98,7 +100,7 @@ func GetBody(t *testing.T, ts *httptest.Server, path string) string {
 // ReceiveMsg blocks until a StreamMsg arrives on ch or timeout fires; on
 // timeout it calls t.Fatalf with the supplied label so failures identify the
 // site without a custom select block.
-func ReceiveMsg(t *testing.T, ch <-chan daemon.StreamMsg, timeout time.Duration, label string) daemon.StreamMsg {
+func ReceiveMsg(t *testing.T, ch <-chan httpd.StreamMsg, timeout time.Duration, label string) httpd.StreamMsg {
 	t.Helper()
 	select {
 	case got := <-ch:
@@ -106,7 +108,7 @@ func ReceiveMsg(t *testing.T, ch <-chan daemon.StreamMsg, timeout time.Duration,
 	case <-time.After(timeout):
 		stacktest.Dump(t)
 		t.Fatalf("%s: did not receive within %s", label, timeout)
-		return daemon.StreamMsg{}
+		return httpd.StreamMsg{}
 	}
 }
 

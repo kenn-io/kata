@@ -24,6 +24,7 @@ import (
 
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/daemon"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/mcpevents"
 	"go.kenn.io/kata/internal/notification"
@@ -32,12 +33,12 @@ import (
 type hostAccess struct {
 	err        error
 	revalidate func(context.Context) error
-	requests   []daemon.HostAccessRequest
+	requests   []httpd.HostAccessRequest
 }
 
-func (h *hostAccess) Authorize(_ context.Context, req daemon.HostAccessRequest) (daemon.HostAccessDecision, error) {
+func (h *hostAccess) Authorize(_ context.Context, req httpd.HostAccessRequest) (httpd.HostAccessDecision, error) {
 	h.requests = append(h.requests, req)
-	return daemon.HostAccessDecision{Revalidate: h.revalidate}, h.err
+	return httpd.HostAccessDecision{Revalidate: h.revalidate}, h.err
 }
 
 func TestMCPEventsReacquire(t *testing.T) {
@@ -56,11 +57,11 @@ func TestMCPEventsReacquire(t *testing.T) {
 		dbPrincipal := func(id int64) mcpevents.Principal {
 			return mcpevents.Principal{Authority: mcpevents.AuthorityDBToken, Subject: itoa(id), Actor: "example-user"}
 		}
-		identity := func(cfg daemon.ServerConfig) mcpevents.Authority {
+		identity := func(cfg httpd.Config) mcpevents.Authority {
 			cfg.DB = store
 			return daemon.NewMCPEventsAuthority(cfg)
 		}
-		tokenCfg := daemon.ServerConfig{Auth: config.AuthConfig{Token: "configured", RequireTokenIdentity: true}}
+		tokenCfg := httpd.Config{Auth: config.AuthConfig{Token: "configured", RequireTokenIdentity: true}}
 
 		t.Run("db token", func(t *testing.T) {
 			auth := identity(tokenCfg)
@@ -81,70 +82,70 @@ func TestMCPEventsReacquire(t *testing.T) {
 		t.Run("a db token needs identity mode", func(t *testing.T) {
 			// Outside identity mode database tokens no longer authenticate, the
 			// counterpart of a static token downgraded to bootstrap.
-			for _, cfg := range []daemon.ServerConfig{{}, {Auth: config.AuthConfig{Token: "configured"}}} {
+			for _, cfg := range []httpd.Config{{}, {Auth: config.AuthConfig{Token: "configured"}}} {
 				_, err := identity(cfg).Reacquire(ctx, dbPrincipal(live.ID))
 				assert.ErrorIs(t, err, mcpevents.ErrPrincipalRevoked)
 			}
 		})
 		t.Run("static token follows the authentication mode", func(t *testing.T) {
 			static := mcpevents.Principal{Authority: mcpevents.AuthorityStaticToken, Subject: "20158224750041d653cd8c737d64c2fdce258d4280c9bf2a49fa1db0a7f9f3ac"}
-			_, err := identity(daemon.ServerConfig{Auth: config.AuthConfig{Token: "configured"}}).Reacquire(ctx, static)
+			_, err := identity(httpd.Config{Auth: config.AuthConfig{Token: "configured"}}).Reacquire(ctx, static)
 			require.NoError(t, err)
 			// Identity mode resolves the configured token to bootstrap, which
 			// cannot subscribe.
 			_, err = identity(tokenCfg).Reacquire(ctx, static)
 			assert.ErrorIs(t, err, mcpevents.ErrPrincipalRevoked)
-			_, err = identity(daemon.ServerConfig{}).Reacquire(ctx, static)
+			_, err = identity(httpd.Config{}).Reacquire(ctx, static)
 			assert.ErrorIs(t, err, mcpevents.ErrPrincipalRevoked, "no configured token")
 		})
 		t.Run("local follows the local mode", func(t *testing.T) {
 			local := mcpevents.Principal{Authority: mcpevents.AuthorityLocal, Subject: "local"}
-			_, err := identity(daemon.ServerConfig{}).Reacquire(ctx, local)
+			_, err := identity(httpd.Config{}).Reacquire(ctx, local)
 			require.NoError(t, err)
-			_, err = identity(daemon.ServerConfig{Auth: config.AuthConfig{Token: "configured"}}).Reacquire(ctx, local)
+			_, err = identity(httpd.Config{Auth: config.AuthConfig{Token: "configured"}}).Reacquire(ctx, local)
 			assert.ErrorIs(t, err, mcpevents.ErrPrincipalRevoked)
-			_, err = identity(daemon.ServerConfig{HostAccess: &hostAccess{}}).Reacquire(ctx, local)
+			_, err = identity(httpd.Config{HostAccess: &hostAccess{}}).Reacquire(ctx, local)
 			assert.ErrorIs(t, err, mcpevents.ErrPrincipalRevoked)
 		})
 		t.Run("host asks the controller with the persisted subject and actor", func(t *testing.T) {
 			host := mcpevents.Principal{Authority: mcpevents.AuthorityHost, Subject: "tenant-1", Actor: "example-user"}
-			_, err := identity(daemon.ServerConfig{}).Reacquire(ctx, host)
+			_, err := identity(httpd.Config{}).Reacquire(ctx, host)
 			require.ErrorIs(t, err, mcpevents.ErrAuthorityUnavailable, "a missing controller fails closed")
 			assert.NotErrorIs(t, err, mcpevents.ErrPrincipalRevoked)
 
 			controller := &hostAccess{}
-			_, err = identity(daemon.ServerConfig{HostAccess: controller}).Reacquire(ctx, host)
+			_, err = identity(httpd.Config{HostAccess: controller}).Reacquire(ctx, host)
 			require.NoError(t, err)
-			require.Equal(t, []daemon.HostAccessRequest{{
+			require.Equal(t, []httpd.HostAccessRequest{{
 				Subject: host.Subject, Actor: host.Actor,
-				Operation: daemon.HostOperation{
+				Operation: httpd.HostOperation{
 					ID: "pollEvents", Method: http.MethodGet, Path: "/api/v1/events", AllProjects: true,
-					Policy: daemon.HostOperationPolicy{Kind: "task_read", Capability: "read"},
+					Policy: httpd.HostOperationPolicy{Kind: "task_read", Capability: "read"},
 				},
 			}}, controller.requests)
 
-			controller.err = daemon.ErrHostAccessDenied
-			_, err = identity(daemon.ServerConfig{HostAccess: controller}).Reacquire(ctx, host)
+			controller.err = httpd.ErrHostAccessDenied
+			_, err = identity(httpd.Config{HostAccess: controller}).Reacquire(ctx, host)
 			assert.ErrorIs(t, err, mcpevents.ErrPrincipalRevoked)
 
 			controller.err = errors.New("controller offline")
-			_, err = identity(daemon.ServerConfig{HostAccess: controller}).Reacquire(ctx, host)
+			_, err = identity(httpd.Config{HostAccess: controller}).Reacquire(ctx, host)
 			require.ErrorIs(t, err, mcpevents.ErrAuthorityUnavailable)
 			assert.NotErrorIs(t, err, mcpevents.ErrPrincipalRevoked)
 
-			_, err = identity(daemon.ServerConfig{HostAccess: controller}).Reacquire(ctx, mcpevents.Principal{Authority: mcpevents.AuthorityHost, Subject: "tenant-1"})
+			_, err = identity(httpd.Config{HostAccess: controller}).Reacquire(ctx, mcpevents.Principal{Authority: mcpevents.AuthorityHost, Subject: "tenant-1"})
 			assert.ErrorIs(t, err, mcpevents.ErrPrincipalRevoked, "a host principal needs an actor")
 		})
 		t.Run("a later host revocation is noticed on use", func(t *testing.T) {
 			revoked := false
 			controller := &hostAccess{revalidate: func(context.Context) error {
 				if revoked {
-					return daemon.ErrHostAccessDenied
+					return httpd.ErrHostAccessDenied
 				}
 				return nil
 			}}
 			host := mcpevents.Principal{Authority: mcpevents.AuthorityHost, Subject: "tenant-1", Actor: "example-user"}
-			authorized, err := identity(daemon.ServerConfig{HostAccess: controller}).Reacquire(ctx, host)
+			authorized, err := identity(httpd.Config{HostAccess: controller}).Reacquire(ctx, host)
 			require.NoError(t, err)
 			_, err = authorized.VisibleProjects(ctx, nil)
 			require.NoError(t, err)
@@ -156,7 +157,7 @@ func TestMCPEventsReacquire(t *testing.T) {
 			var leaseErr error
 			controller := &hostAccess{revalidate: func(context.Context) error { return leaseErr }}
 			host := mcpevents.Principal{Authority: mcpevents.AuthorityHost, Subject: "tenant-1", Actor: "example-user"}
-			authorized, err := identity(daemon.ServerConfig{HostAccess: controller}).Reacquire(ctx, host)
+			authorized, err := identity(httpd.Config{HostAccess: controller}).Reacquire(ctx, host)
 			require.NoError(t, err)
 			_, err = authorized.VisibleProjects(ctx, nil)
 			require.NoError(t, err)
@@ -171,7 +172,7 @@ func TestMCPEventsReacquire(t *testing.T) {
 			require.NoError(t, err, "the same authorization remains usable after recovery")
 		})
 		t.Run("missing context never allows", func(t *testing.T) {
-			_, err := daemon.NewMCPEventsAuthority(daemon.ServerConfig{}).Reacquire(ctx, mcpevents.Principal{Authority: mcpevents.AuthorityLocal, Subject: "local"})
+			_, err := daemon.NewMCPEventsAuthority(httpd.Config{}).Reacquire(ctx, mcpevents.Principal{Authority: mcpevents.AuthorityLocal, Subject: "local"})
 			assert.ErrorIs(t, err, mcpevents.ErrAuthorityUnavailable, "no store")
 		})
 	})
@@ -233,7 +234,7 @@ func newEventsFixture(t *testing.T, store db.Storage) *eventsFixture {
 	f.member = token("member-token", "member-actor", nil)
 	f.outsider = token("outsider-token", "outsider-actor", nil)
 	f.scoped = token("scoped-token", "scoped-actor", &db.APITokenScope{Kind: db.APITokenScopeIssueSubtree, ProjectUID: f.public.UID, RootIssueUID: f.publicIssue.UID})
-	f.authority = daemon.NewMCPEventsAuthority(daemon.ServerConfig{DB: store, Auth: config.AuthConfig{Token: "configured", RequireTokenIdentity: true}})
+	f.authority = daemon.NewMCPEventsAuthority(httpd.Config{DB: store, Auth: config.AuthConfig{Token: "configured", RequireTokenIdentity: true}})
 	return f
 }
 
@@ -286,11 +287,11 @@ func TestMCPEventsAuthorizedVisibleProjects(t *testing.T) {
 
 		// The static-token and owner-local principals see every project.
 		for _, cfg := range []struct {
-			cfg daemon.ServerConfig
+			cfg httpd.Config
 			p   mcpevents.Principal
 		}{
-			{daemon.ServerConfig{Auth: config.AuthConfig{Token: "configured"}}, mcpevents.Principal{Authority: mcpevents.AuthorityStaticToken, Subject: "20158224750041d653cd8c737d64c2fdce258d4280c9bf2a49fa1db0a7f9f3ac"}},
-			{daemon.ServerConfig{}, mcpevents.Principal{Authority: mcpevents.AuthorityLocal, Subject: "local"}},
+			{httpd.Config{Auth: config.AuthConfig{Token: "configured"}}, mcpevents.Principal{Authority: mcpevents.AuthorityStaticToken, Subject: "20158224750041d653cd8c737d64c2fdce258d4280c9bf2a49fa1db0a7f9f3ac"}},
+			{httpd.Config{}, mcpevents.Principal{Authority: mcpevents.AuthorityLocal, Subject: "local"}},
 		} {
 			cfg.cfg.DB = store
 			authorized, err := daemon.NewMCPEventsAuthority(cfg.cfg).Reacquire(ctx, cfg.p)

@@ -17,8 +17,9 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
 	"go.kenn.io/kata/internal/config"
-	"go.kenn.io/kata/internal/daemon"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/testenv"
 )
 
@@ -156,7 +157,7 @@ func newFakeDaemon(t *testing.T) *fakeDaemon {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/api/v1/health", func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "api_schema_version": cmp.Or(f.apiVersion, daemon.APISchemaVersion)})
+		_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "api_schema_version": cmp.Or(f.apiVersion, httpd.APISchemaVersion)})
 	})
 	mux.HandleFunc("/api/v1/projects", func(w http.ResponseWriter, r *http.Request) {
 		bs, _ := io.ReadAll(r.Body)

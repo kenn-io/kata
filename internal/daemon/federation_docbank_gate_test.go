@@ -12,8 +12,10 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/daemon"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 )
 
@@ -33,7 +35,7 @@ func TestDocbankOriginTransportFence(t *testing.T) {
 			require.NoError(t, err)
 			signer := db.RootAttributionSigner{AuthorityUID: store.InstanceUID(), PrivateKey: private}
 			require.NoError(t, store.PinRootAuthority(ctx, db.RootKeyPin{ProjectUID: f.Private.UID, AuthorityUID: store.InstanceUID(), KeyID: db.RootPublicKeyID(public), PublicKey: public}))
-			server := daemon.NewServer(daemon.ServerConfig{DB: store, RootSigning: daemon.NewRootSigning(signer), Auth: config.AuthConfig{Token: "bootstrap-test-token", RequireTokenIdentity: true}})
+			server := daemon.NewServer(httpd.Config{DB: store, RootSigning: httpd.NewRootSigning(signer), Auth: config.AuthConfig{Token: "bootstrap-test-token", RequireTokenIdentity: true}})
 			t.Cleanup(func() { require.NoError(t, server.Close()) })
 			endpoint := httptest.NewServer(server.Handler())
 			t.Cleanup(endpoint.Close)

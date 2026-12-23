@@ -9,7 +9,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"go.kenn.io/kata/internal/daemon"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/sqlitestore"
 )
@@ -17,9 +17,9 @@ import (
 func TestClaimCloseReleaseBroadcastsAndEnqueuesGeneratedClaimAudit(t *testing.T) {
 	ctx := t.Context()
 	hooksSink := &recordingSink{}
-	bcast := daemon.NewEventBroadcaster()
+	bcast := httpd.NewEventBroadcaster()
 	d := openTestDB(t)
-	ts := startTestServer(t, daemon.ServerConfig{
+	ts := startTestServer(t, httpd.Config{
 		DB:          d.db,
 		StartedAt:   d.now,
 		Broadcaster: bcast,
@@ -39,7 +39,7 @@ func TestClaimCloseReleaseBroadcastsAndEnqueuesGeneratedClaimAudit(t *testing.T)
 	})
 	require.NoError(t, err)
 
-	sub := bcast.Subscribe(daemon.SubFilter{ProjectID: project.ID})
+	sub := bcast.Subscribe(httpd.SubFilter{ProjectID: project.ID})
 	defer sub.Unsub()
 	resp, raw := doReq(t, ts, http.MethodPost, issuePathRef(project.ID, issue.ShortID, "actions/close"),
 		map[string]any{"actor": "agent", "source": "tui"}, nil)
@@ -63,9 +63,9 @@ func TestClaimCloseReleaseBroadcastsAndEnqueuesGeneratedClaimAudit(t *testing.T)
 func TestIngestClaimViolationBroadcastsAndEnqueuesGeneratedClaimAudit(t *testing.T) {
 	ctx := t.Context()
 	hooksSink := &recordingSink{}
-	bcast := daemon.NewEventBroadcaster()
+	bcast := httpd.NewEventBroadcaster()
 	d := openTestDB(t)
-	ts := startTestServer(t, daemon.ServerConfig{
+	ts := startTestServer(t, httpd.Config{
 		DB:          d.db,
 		StartedAt:   d.now,
 		Broadcaster: bcast,
@@ -88,7 +88,7 @@ func TestIngestClaimViolationBroadcastsAndEnqueuesGeneratedClaimAudit(t *testing
 
 	ev := claimAuditDeliveryRemoteEvent(t, project, federationTestSpokeUID, issue.UID,
 		"01HZNQ7VFPK1XGD8R5MABCD4ED", "issue.updated", "tester", 101)
-	sub := bcast.Subscribe(daemon.SubFilter{ProjectID: project.ID})
+	sub := bcast.Subscribe(httpd.SubFilter{ProjectID: project.ID})
 	defer sub.Unsub()
 	resp, raw := doReq(t, ts, http.MethodPost, projectPath(project.ID)+"/federation/events:ingest",
 		federationIngestBody(federationIngestEnvelope(t, 1, ev)), bearer(enrollment.Token))
@@ -113,9 +113,9 @@ func TestIngestClaimViolationBroadcastsAndEnqueuesGeneratedClaimAudit(t *testing
 func TestIngestClaimCloseReleaseBroadcastsAndEnqueuesGeneratedClaimAudit(t *testing.T) {
 	ctx := t.Context()
 	hooksSink := &recordingSink{}
-	bcast := daemon.NewEventBroadcaster()
+	bcast := httpd.NewEventBroadcaster()
 	d := openTestDB(t)
-	ts := startTestServer(t, daemon.ServerConfig{
+	ts := startTestServer(t, httpd.Config{
 		DB:          d.db,
 		StartedAt:   d.now,
 		Broadcaster: bcast,
@@ -138,7 +138,7 @@ func TestIngestClaimCloseReleaseBroadcastsAndEnqueuesGeneratedClaimAudit(t *test
 
 	ev := claimAuditDeliveryRemoteEvent(t, project, federationTestSpokeUID, issue.UID,
 		"01HZNQ7VFPK1XGD8R5MABCD4EE", "issue.closed", "tester", 102)
-	sub := bcast.Subscribe(daemon.SubFilter{ProjectID: project.ID})
+	sub := bcast.Subscribe(httpd.SubFilter{ProjectID: project.ID})
 	defer sub.Unsub()
 	resp, raw := doReq(t, ts, http.MethodPost, projectPath(project.ID)+"/federation/events:ingest",
 		federationIngestBody(federationIngestEnvelope(t, 1, ev)), bearer(enrollment.Token))

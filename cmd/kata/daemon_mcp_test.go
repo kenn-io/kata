@@ -20,12 +20,14 @@ import (
 
 	sdkmcp "github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/stretchr/testify/require"
+	kitdaemon "go.kenn.io/kit/daemon"
+
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/daemon"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/daemonruntime"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/telemetry"
-	kitdaemon "go.kenn.io/kit/daemon"
 )
 
 func TestDaemonMCPUnavailableHandler(t *testing.T) {
@@ -365,7 +367,7 @@ func TestDaemonMCPProjectScope(t *testing.T) {
 				_, _, err = store.RemoveProject(t.Context(), db.RemoveProjectParams{ProjectID: alpha.ID, Actor: "gateway-agent"})
 				require.NoError(t, err)
 			}
-			backend := daemon.NewServer(daemon.ServerConfig{DB: store, Auth: config.AuthConfig{Token: "daemon-token"}})
+			backend := daemon.NewServer(httpd.Config{DB: store, Auth: config.AuthConfig{Token: "daemon-token"}})
 			t.Cleanup(func() { require.NoError(t, backend.Close()) })
 			rest := httptest.NewServer(backend.Handler())
 			t.Cleanup(rest.Close)

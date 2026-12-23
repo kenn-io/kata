@@ -16,9 +16,10 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
 	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/config"
-	"go.kenn.io/kata/internal/daemon"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/federation"
 	"go.kenn.io/kata/internal/testenv"
@@ -80,7 +81,7 @@ func TestClaim_StalledHubPushReturnsFederationOfflineNotDaemonUnavailable(t *tes
 	t.Cleanup(front.Close)
 	t.Cleanup(func() { close(stop) })
 
-	spoke := testenv.New(t, func(cfg *daemon.ServerConfig) {
+	spoke := testenv.New(t, func(cfg *httpd.Config) {
 		cfg.FederationPushPending = federation.DirectSpokePushPending(cfg.DB, cfg.Publish().Events)
 	})
 	project, err := spoke.DB.CreateProjectWithUID(t.Context(), "spoke-project", hubProject.UID)
@@ -156,7 +157,7 @@ func TestClaim_StalledHubClaimReturnsPendingAndRetryRecovers(t *testing.T) {
 	}))
 	t.Cleanup(front.Close)
 
-	spoke := testenv.New(t, func(cfg *daemon.ServerConfig) {
+	spoke := testenv.New(t, func(cfg *httpd.Config) {
 		cfg.FederationPushPending = federation.DirectSpokePushPending(cfg.DB, cfg.Publish().Events)
 	})
 	project, err := spoke.DB.CreateProjectWithUID(t.Context(), "spoke-project", hubProject.UID)

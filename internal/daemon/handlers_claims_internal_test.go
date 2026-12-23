@@ -15,22 +15,24 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	kitdaemon "go.kenn.io/kit/daemon"
+	"go.kenn.io/kit/stacktest"
+
 	"go.kenn.io/kata/internal/api"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/daemonruntime"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/sqlitestore"
 	katauid "go.kenn.io/kata/internal/uid"
-	kitdaemon "go.kenn.io/kit/daemon"
-	"go.kenn.io/kit/stacktest"
 )
 
 func TestBoundSpokeClaimPrincipalPreservesLocalOwnerIdentity(t *testing.T) {
 	binding := db.FederationBinding{Role: db.FederationRoleSpoke, Actor: "spoke-actor"}
 	first := boundSpokeClaimPrincipal(binding, db.ClaimPrincipal{
-		Holder: hostClaimHolder("user-one"), ClientKind: "cli", AuthenticatedHost: true,
+		Holder: httpd.HostClaimHolder("user-one"), ClientKind: "cli", AuthenticatedHost: true,
 	}, "local-instance")
 	second := boundSpokeClaimPrincipal(binding, db.ClaimPrincipal{
-		Holder: hostClaimHolder("user-two"), ClientKind: "cli", AuthenticatedHost: true,
+		Holder: httpd.HostClaimHolder("user-two"), ClientKind: "cli", AuthenticatedHost: true,
 	}, "local-instance")
 
 	assert.Equal(t, "spoke-actor", first.Holder)
@@ -231,7 +233,7 @@ func TestApplyForwardedAssignmentClaimNoOpNormalizesEmptyEvents(t *testing.T) {
 
 	// A hub no-op carries no events, so forwarded Events decodes nil just
 	// like an absent or null JSON array would.
-	response, err := applyForwardedAssignmentClaim(ctx, ServerConfig{DB: store}, project.ID, issue.UID, api.ClaimResponseBody{Changed: false})
+	response, err := applyForwardedAssignmentClaim(ctx, httpd.Config{DB: store}, project.ID, issue.UID, api.ClaimResponseBody{Changed: false})
 	require.NoError(t, err)
 	require.False(t, response.Body.Changed)
 	require.Nil(t, response.Body.Event)
@@ -274,7 +276,7 @@ func TestApplyForwardedAssignmentClaimScopesMaterializationAndRetry(t *testing.T
 	require.NoError(t, err)
 	require.True(t, inserted)
 	forwarded := api.ClaimResponseBody{Changed: true, Events: []db.Event{assigned}}
-	response, err := applyForwardedAssignmentClaim(ctx, ServerConfig{DB: store}, project.ID, issue.UID, forwarded)
+	response, err := applyForwardedAssignmentClaim(ctx, httpd.Config{DB: store}, project.ID, issue.UID, forwarded)
 	require.NoError(t, err)
 	require.NotNil(t, response.Body.Issue.Owner)
 	require.Equal(t, "worker", *response.Body.Issue.Owner)
@@ -286,7 +288,7 @@ func TestApplyForwardedAssignmentClaimScopesMaterializationAndRetry(t *testing.T
 	require.NoError(t, err)
 	assert.Equal(t, "untouched", got.Title)
 
-	_, err = applyForwardedAssignmentClaim(ctx, ServerConfig{DB: fullMaterializationOnly{store}}, project.ID, issue.UID, forwarded)
+	_, err = applyForwardedAssignmentClaim(ctx, httpd.Config{DB: fullMaterializationOnly{store}}, project.ID, issue.UID, forwarded)
 	require.NoError(t, err)
 	got, err = store.IssueByUID(ctx, sibling.UID, db.IncludeDeletedNo)
 	require.NoError(t, err)
@@ -360,11 +362,11 @@ func TestApplyForwardedAssignmentClaimFollowsMovedIssueProject(t *testing.T) {
 	assigned := forwardedHubWireEvent(t, hubTarget, issueUID, "issue.assigned", "worker", hub.InstanceUID(),
 		moved.Event.HLCPhysicalMS+1,
 		`{"owner":"worker","assignment_expires_on":"2026-11-03T04:00:00.000Z","updated_at":"2026-11-03T03:00:00.000Z"}`)
-	broadcaster := NewEventBroadcaster()
-	targetEvents := broadcaster.Subscribe(SubFilter{ProjectID: localTarget.ID})
+	broadcaster := httpd.NewEventBroadcaster()
+	targetEvents := broadcaster.Subscribe(httpd.SubFilter{ProjectID: localTarget.ID})
 	defer targetEvents.Unsub()
 
-	response, err := applyForwardedAssignmentClaim(ctx, ServerConfig{DB: spoke, Broadcaster: broadcaster},
+	response, err := applyForwardedAssignmentClaim(ctx, httpd.Config{DB: spoke, Broadcaster: broadcaster},
 		localSource.ID, issueUID, api.ClaimResponseBody{
 			Changed: true, Events: []db.Event{assigned},
 		})
@@ -451,17 +453,17 @@ func TestApplyForwardedAssignmentClaimProjectsScopedResponseAndPublishesRaw(t *t
 		Events:  []db.Event{assigned, siblingUpdated},
 	}
 
-	broadcaster := NewEventBroadcaster()
-	sub := broadcaster.Subscribe(SubFilter{ProjectID: project.ID})
+	broadcaster := httpd.NewEventBroadcaster()
+	sub := broadcaster.Subscribe(httpd.SubFilter{ProjectID: project.ID})
 	defer sub.Unsub()
 
-	scopedCtx := WithPrincipal(ctx, Principal{
-		Kind: PrincipalDBToken,
+	scopedCtx := httpd.WithPrincipal(ctx, httpd.Principal{
+		Kind: httpd.PrincipalDBToken,
 		Scope: &db.APITokenScope{
 			Kind: db.APITokenScopeIssueSubtree, ProjectUID: project.UID, RootIssueUID: root.UID,
 		},
 	})
-	response, err := applyForwardedAssignmentClaim(scopedCtx, ServerConfig{DB: store, Broadcaster: broadcaster},
+	response, err := applyForwardedAssignmentClaim(scopedCtx, httpd.Config{DB: store, Broadcaster: broadcaster},
 		project.ID, root.UID, forwarded)
 	require.NoError(t, err)
 
@@ -490,7 +492,7 @@ func TestApplyForwardedAssignmentClaimProjectsScopedResponseAndPublishesRaw(t *t
 
 	// An unscoped caller keeps the raw response shape: both events, hub
 	// identity intact.
-	unscoped, err := applyForwardedAssignmentClaim(ctx, ServerConfig{DB: store, Broadcaster: NewEventBroadcaster()},
+	unscoped, err := applyForwardedAssignmentClaim(ctx, httpd.Config{DB: store, Broadcaster: httpd.NewEventBroadcaster()},
 		project.ID, root.UID, forwarded)
 	require.NoError(t, err)
 	require.Len(t, unscoped.Body.Events, 2)
@@ -498,7 +500,7 @@ func TestApplyForwardedAssignmentClaimProjectsScopedResponseAndPublishesRaw(t *t
 	assert.Equal(t, hubInstanceUID, unscoped.Body.Events[1].OriginInstanceUID)
 }
 
-func receiveInternalMsg(t *testing.T, ch <-chan StreamMsg, label string) StreamMsg {
+func receiveInternalMsg(t *testing.T, ch <-chan httpd.StreamMsg, label string) httpd.StreamMsg {
 	t.Helper()
 	select {
 	case got := <-ch:
@@ -506,7 +508,7 @@ func receiveInternalMsg(t *testing.T, ch <-chan StreamMsg, label string) StreamM
 	case <-time.After(2 * time.Second):
 		stacktest.Dump(t)
 		t.Fatalf("%s: did not receive within timeout", label)
-		return StreamMsg{}
+		return httpd.StreamMsg{}
 	}
 }
 
@@ -524,17 +526,17 @@ func TestApplyForwardedAssignmentClaimRecordsReloadedIssue(t *testing.T) {
 	require.NoError(t, err)
 	revision, err := store.ProjectAccessRevision(ctx)
 	require.NoError(t, err)
-	decision := &ProjectAccessDecision{Actor: "member", ProjectUIDs: []string{project.UID}, PolicyRevision: revision, store: store}
-	requestCtx := db.WithExposedIssues(context.WithValue(ctx, projectAccessContextKey{}, decision))
+	decision := &httpd.ProjectAccessDecision{Actor: "member", ProjectUIDs: []string{project.UID}, PolicyRevision: revision, Store: store}
+	requestCtx := db.WithExposedIssues(context.WithValue(ctx, httpd.ProjectAccessContextKey{}, decision))
 
-	_, err = applyForwardedAssignmentClaim(requestCtx, ServerConfig{DB: store}, project.ID, issue.UID, api.ClaimResponseBody{Changed: false})
+	_, err = applyForwardedAssignmentClaim(requestCtx, httpd.Config{DB: store}, project.ID, issue.UID, api.ClaimResponseBody{Changed: false})
 	require.NoError(t, err)
 	require.Contains(t, db.ExposedIssues(requestCtx), issue.ID, "the reload is recorded for the release recheck")
-	require.NoError(t, decision.revalidateRelease(requestCtx), "an unchanged membership releases the reload")
+	require.NoError(t, decision.RevalidateRelease(requestCtx), "an unchanged membership releases the reload")
 
 	team, _, err := store.CreateTeam(ctx, "reviewers", "admin")
 	require.NoError(t, err)
 	_, _, err = store.SetProjectAccessPolicy(ctx, db.ProjectAccessPolicy{ProjectUID: project.UID, Visibility: "teams", TeamUIDs: []string{team.UID}}, "admin")
 	require.NoError(t, err)
-	require.ErrorContains(t, decision.revalidateRelease(requestCtx), "not found", "a project the member lost withholds the reloaded issue")
+	require.ErrorContains(t, decision.RevalidateRelease(requestCtx), "not found", "a project the member lost withholds the reloaded issue")
 }

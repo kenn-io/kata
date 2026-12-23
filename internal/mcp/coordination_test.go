@@ -15,6 +15,7 @@ import (
 
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/daemon"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/sqlitestore"
 	"go.kenn.io/kata/internal/notification"
@@ -61,7 +62,7 @@ func newCoordinationSession(t *testing.T) (*sdkmcp.ClientSession, *sqlitestore.S
 	require.NoError(t, err)
 	_, err = store.CreateProject(t.Context(), "other-project")
 	require.NoError(t, err)
-	daemonServer := daemon.NewServer(daemon.ServerConfig{DB: store, StartedAt: time.Now().UTC()})
+	daemonServer := daemon.NewServer(httpd.Config{DB: store, StartedAt: time.Now().UTC()})
 	t.Cleanup(func() { require.NoError(t, daemonServer.Close()) })
 	httpServer := httptest.NewServer(daemonServer.Handler())
 	t.Cleanup(httpServer.Close)
@@ -98,7 +99,7 @@ func TestStatusReportsHubTimedClaimActor(t *testing.T) {
 	_, err = store.UpsertFederationBinding(t.Context(), db.FederationBinding{ProjectID: project.ID, Role: db.FederationRoleSpoke, HubURL: hub.URL, HubProjectID: 42, HubProjectUID: "01HZNQ7VFPK1XGD8R5MABCD4AA", Actor: "charlie", Enabled: true, PushEnabled: true})
 	require.NoError(t, err)
 	credentials := statusTestCredentials{credential: config.FederationCredential{HubURL: hub.URL, HubProjectID: 42, Token: "test-token", Capabilities: "pull,push,claim"}}
-	server := daemon.NewServer(daemon.ServerConfig{DB: store, FederationCredentials: credentials})
+	server := daemon.NewServer(httpd.Config{DB: store, FederationCredentials: credentials})
 	t.Cleanup(func() { require.NoError(t, server.Close()) })
 	httpServer := httptest.NewServer(server.Handler())
 	t.Cleanup(httpServer.Close)

@@ -9,18 +9,19 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"go.kenn.io/kata/internal/daemon"
+
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/testenv"
 )
 
 func TestMoveIssue_Preview(t *testing.T) {
 	sink := &recordingSink{}
-	env := testenv.New(t, testenv.WithAuthToken("tok"), func(cfg *daemon.ServerConfig) { cfg.Hooks = sink })
+	env := testenv.New(t, testenv.WithAuthToken("tok"), func(cfg *httpd.Config) { cfg.Hooks = sink })
 	src, tgt, iss := seedMovePair(t, env)
 	cursor, err := env.DB.MaxEventID(t.Context())
 	require.NoError(t, err)
-	sub := env.Broadcaster.Subscribe(daemon.SubFilter{})
+	sub := env.Broadcaster.Subscribe(httpd.SubFilter{})
 	defer sub.Unsub()
 	body := fmt.Sprintf(`{"actor":"tester","to_project_uid":%q,"dry_run":true}`, tgt.UID)
 	resp := doPostWithIfMatch(t, env, moveURL(env, src.ID, iss.ShortID), body, "")
@@ -133,13 +134,13 @@ func TestMoveIssue_PreviewDoesNotWidenScopedTokenAuthority(t *testing.T) {
 
 func TestMoveIssue_TreePublishesEachEvent(t *testing.T) {
 	sink := &recordingSink{}
-	env := testenv.New(t, testenv.WithAuthToken("tok"), func(cfg *daemon.ServerConfig) { cfg.Hooks = sink })
+	env := testenv.New(t, testenv.WithAuthToken("tok"), func(cfg *httpd.Config) { cfg.Hooks = sink })
 	source, target, root := seedMovePair(t, env)
 	child, _, err := env.DB.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: source.ID, Title: "child", Author: "tester", Links: []db.InitialLink{{Type: "parent", ToNumber: root.ID}}})
 	require.NoError(t, err)
 	root, err = env.DB.IssueByID(t.Context(), root.ID)
 	require.NoError(t, err)
-	sub := env.Broadcaster.Subscribe(daemon.SubFilter{})
+	sub := env.Broadcaster.Subscribe(httpd.SubFilter{})
 	defer sub.Unsub()
 	body := fmt.Sprintf(`{"actor":"tester","to_project_uid":%q}`, target.UID)
 	resp := doPostWithIfMatch(t, env, moveURL(env, source.ID, root.ShortID), body, fmt.Sprintf(`"rev-%d"`, root.Revision))
@@ -164,7 +165,7 @@ func TestMoveIssue_OldReferencePublishesToCurrentProject(t *testing.T) {
 	source, target, issue := seedMovePair(t, env)
 	_, err := env.DB.MoveIssueProject(t.Context(), db.MoveIssueProjectIn{IssueID: issue.ID, FromProjectID: source.ID, ToProjectID: target.ID, IfMatchRev: issue.Revision, Actor: "tester"})
 	require.NoError(t, err)
-	sub := env.Broadcaster.Subscribe(daemon.SubFilter{ProjectID: target.ID})
+	sub := env.Broadcaster.Subscribe(httpd.SubFilter{ProjectID: target.ID})
 	defer sub.Unsub()
 	url := fmt.Sprintf("%s/api/v1/projects/%d/issues/%s/comments", env.URL, source.ID, issue.ShortID)
 	resp := doPostWithIfMatch(t, env, url, `{"actor":"tester","body":"continued work"}`, "")

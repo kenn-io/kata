@@ -10,12 +10,13 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"go.kenn.io/kata/internal/daemon"
+	kitvec "go.kenn.io/kit/vector"
+
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/embedding"
 	"go.kenn.io/kata/internal/testenv"
 	"go.kenn.io/kata/internal/vector"
-	kitvec "go.kenn.io/kit/vector"
 )
 
 // NewFederationSearchHub starts a hub with one indexed issue. It returns the
@@ -40,9 +41,9 @@ func NewFederationSearchHub(t *testing.T) (*testenv.Env, *vector.Index, db.Proje
 	idx, err := vector.Open(ctx, filepath.Join(t.TempDir(), "vectors.db"))
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, idx.Close()) })
-	manager, err := daemon.NewWebSessionManager(daemon.WebSessionManagerConfig{Origin: "https://tasks.example", InstanceID: "hub"})
+	manager, err := httpd.NewWebSessionManager(httpd.WebSessionManagerConfig{Origin: "https://tasks.example", InstanceID: "hub"})
 	require.NoError(t, err)
-	hub := testenv.New(t, func(cfg *daemon.ServerConfig) { cfg.Embedder, cfg.VectorIndex, cfg.WebSessions = emb, idx, manager })
+	hub := testenv.New(t, func(cfg *httpd.Config) { cfg.Embedder, cfg.VectorIndex, cfg.WebSessions = emb, idx, manager })
 	project, issue := CreateClaimHubIssue(t, hub)
 	_, err = idx.RefreshMirror(ctx, hub.DB, nil)
 	require.NoError(t, err)

@@ -7,11 +7,13 @@ import (
 	"time"
 
 	"github.com/danielgtaylor/huma/v2"
+
 	"go.kenn.io/kata/internal/api"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 )
 
-func registerCronValidationHandlers(h huma.API, cfg ServerConfig) {
+func registerCronValidationHandlers(h huma.API, cfg httpd.Config) {
 	schema := h.OpenAPI().Components.Schemas.Schema(reflect.TypeFor[api.CronValidationBody](), true, "")
 	for _, job := range []bool{true, false} {
 		resource, operation := "workflows", "validateCronWorkflow"
@@ -39,8 +41,8 @@ func registerCronValidationHandlers(h huma.API, cfg ServerConfig) {
 	}
 }
 
-func validateCronDefinition(ctx context.Context, cfg ServerConfig, projectID int64, raw []byte, fromText string, count int, job bool) (*api.CronValidationResponse, error) {
-	if _, err := activeProjectByID(ctx, cfg.DB, projectID); err != nil {
+func validateCronDefinition(ctx context.Context, cfg httpd.Config, projectID int64, raw []byte, fromText string, count int, job bool) (*api.CronValidationResponse, error) {
+	if _, err := httpd.ActiveProjectByID(ctx, cfg.DB, projectID); err != nil {
 		return nil, err
 	}
 	invalid := func(message string) error { return api.NewError(400, "validation", message, "", nil) }

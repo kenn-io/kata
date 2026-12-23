@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"go.kenn.io/kata/internal/api"
+	"go.kenn.io/kata/internal/daemon/httpd"
 )
 
 type projectTargetRequest interface {
@@ -26,7 +27,7 @@ func withResolvedProject[I any, O any, PI interface {
 }, PO interface {
 	*O
 	projectNameResponse
-}](cfg ServerConfig, handler func(context.Context, *I) (*O, error)) func(context.Context, *I) (*O, error) {
+}](cfg httpd.Config, handler func(context.Context, *I) (*O, error)) func(context.Context, *I) (*O, error) {
 	return func(ctx context.Context, in *I) (*O, error) {
 		target := PI(in).Target()
 		name, named := strings.CutPrefix(target.ProjectSelector, "name:")
@@ -38,14 +39,14 @@ func withResolvedProject[I any, O any, PI interface {
 				// matched project. Issue-scoped credentials must be refused
 				// before that resolution runs, or a rejected request could
 				// leave an alias attached to an out-of-scope project.
-				if issueScopeFromContext(ctx) != nil {
+				if httpd.IssueScopeFromContext(ctx) != nil {
 					return nil, api.NewError(http.StatusForbidden, "scoped_operation_forbidden",
 						"operation is not available to an issue-scoped credential", "", nil)
 				}
-				if err := ensureAttributedWriteAllowed(ctx); err != nil {
+				if err := httpd.EnsureAttributedWriteAllowed(ctx); err != nil {
 					return nil, err
 				}
-				if principal, ok := PrincipalFromContext(ctx); ok && principal.Kind == PrincipalWebLocal {
+				if principal, ok := httpd.PrincipalFromContext(ctx); ok && principal.Kind == httpd.PrincipalWebLocal {
 					return nil, api.NewError(http.StatusForbidden, "web_local_operation_forbidden",
 						"local web sessions cannot resolve projects through daemon aliases", "", nil)
 				}
@@ -67,7 +68,7 @@ func withResolvedProject[I any, O any, PI interface {
 				return nil, api.NewError(http.StatusBadRequest, "validation",
 					"project selector must be a numeric ID or name:<project name>", "", nil)
 			}
-			project, err := activeProjectByID(ctx, cfg.DB, id)
+			project, err := httpd.ActiveProjectByID(ctx, cfg.DB, id)
 			if err != nil {
 				return nil, err
 			}

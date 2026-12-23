@@ -15,6 +15,7 @@ import (
 
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/daemon"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/uid"
 )
@@ -39,7 +40,7 @@ func TestReadUILaunchTargetReturnsConfiguredBrowserRoute(t *testing.T) {
 	})
 	require.NoError(t, err)
 	manager := newUILaunchTestManager(t, dbh, "https://kata.example")
-	ts := startTestServer(t, daemon.ServerConfig{
+	ts := startTestServer(t, httpd.Config{
 		DB: dbh.db, StartedAt: dbh.now, WebSessions: manager,
 		ActiveWebDaemon: "example-remote",
 		WebDaemons: []config.CatalogDaemonConfig{
@@ -75,7 +76,7 @@ func TestReadUILaunchTargetRequiresExactUID(t *testing.T) {
 		{UID: "01J00000000000000000000001", ShortID: "secret-a", ProjectID: 4242},
 		{UID: "01J00000000000000000000002", ShortID: "secret-b", ProjectID: 8484},
 	}
-	ts := startTestServer(t, daemon.ServerConfig{
+	ts := startTestServer(t, httpd.Config{
 		DB:        ambiguousUILaunchStore{Storage: dbh.db, matches: leakingMatches},
 		StartedAt: dbh.now, WebSessions: manager,
 	})
@@ -120,7 +121,7 @@ func TestReadUILaunchTargetRejectsUnsafeBrowserOrigins(t *testing.T) {
 			})
 			require.NoError(t, err)
 			manager := newUILaunchTestManager(t, dbh, origin)
-			ts := startTestServer(t, daemon.ServerConfig{
+			ts := startTestServer(t, httpd.Config{
 				DB: dbh.db, StartedAt: dbh.now, WebSessions: manager,
 			})
 
@@ -148,7 +149,7 @@ func TestReadUILaunchTargetUnavailableWithoutBrowserOrigin(t *testing.T) {
 		ProjectID: project.ID, Title: "Example task", Author: "user-a",
 	})
 	require.NoError(t, err)
-	ts := startTestServer(t, daemon.ServerConfig{DB: dbh.db, StartedAt: dbh.now})
+	ts := startTestServer(t, httpd.Config{DB: dbh.db, StartedAt: dbh.now})
 
 	resp, body := getUILaunchTarget(t, ts, issue.UID)
 
@@ -167,7 +168,7 @@ func TestReadUILaunchTargetUnavailableWithoutBrowserOrigin(t *testing.T) {
 func TestReadUILaunchTargetRequiresAnActiveIssue(t *testing.T) {
 	dbh := openTestDB(t)
 	manager := newUILaunchTestManager(t, dbh, "https://kata.example")
-	ts := startTestServer(t, daemon.ServerConfig{
+	ts := startTestServer(t, httpd.Config{
 		DB: dbh.db, StartedAt: dbh.now, WebSessions: manager,
 	})
 	missingUID, err := uid.New()
@@ -197,7 +198,7 @@ func TestReadUILaunchTargetHidesDeletedAndArchivedIssues(t *testing.T) {
 			}
 			require.NoError(t, err)
 			manager := newUILaunchTestManager(t, dbh, "https://kata.example")
-			ts := startTestServer(t, daemon.ServerConfig{
+			ts := startTestServer(t, httpd.Config{
 				DB: dbh.db, StartedAt: dbh.now, WebSessions: manager,
 			})
 
@@ -210,8 +211,8 @@ func TestReadUILaunchTargetHidesDeletedAndArchivedIssues(t *testing.T) {
 
 type denyingUILaunchHostAccess struct{}
 
-func (denyingUILaunchHostAccess) Authorize(context.Context, daemon.HostAccessRequest) (daemon.HostAccessDecision, error) {
-	return daemon.HostAccessDecision{}, daemon.ErrHostAccessDenied
+func (denyingUILaunchHostAccess) Authorize(context.Context, httpd.HostAccessRequest) (httpd.HostAccessDecision, error) {
+	return httpd.HostAccessDecision{}, httpd.ErrHostAccessDenied
 }
 
 func TestReadUILaunchTargetHidesHostAccessDenial(t *testing.T) {
@@ -223,13 +224,13 @@ func TestReadUILaunchTargetHidesHostAccessDenial(t *testing.T) {
 	})
 	require.NoError(t, err)
 	manager := newUILaunchTestManager(t, dbh, "https://kata.example")
-	server := daemon.NewServer(daemon.ServerConfig{
+	server := daemon.NewServer(httpd.Config{
 		DB: dbh.db, StartedAt: dbh.now, WebSessions: manager,
 		HostAccess: denyingUILaunchHostAccess{},
 	})
 	ts := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
-		ctx := daemon.WithPrincipal(request.Context(), daemon.Principal{
-			Kind: daemon.PrincipalHost, Subject: "forge", Actor: "user-a",
+		ctx := httpd.WithPrincipal(request.Context(), httpd.Principal{
+			Kind: httpd.PrincipalHost, Subject: "forge", Actor: "user-a",
 		})
 		server.Handler().ServeHTTP(writer, request.WithContext(ctx))
 	}))
@@ -246,12 +247,12 @@ type scopedUILaunchHostAccess struct {
 
 func (a scopedUILaunchHostAccess) Authorize(
 	_ context.Context,
-	request daemon.HostAccessRequest,
-) (daemon.HostAccessDecision, error) {
+	request httpd.HostAccessRequest,
+) (httpd.HostAccessDecision, error) {
 	if slices.Contains(request.Operation.ProjectIDs, a.deniedProjectID) {
-		return daemon.HostAccessDecision{}, daemon.ErrHostAccessDenied
+		return httpd.HostAccessDecision{}, httpd.ErrHostAccessDenied
 	}
-	return daemon.HostAccessDecision{}, nil
+	return httpd.HostAccessDecision{}, nil
 }
 
 func TestReadUILaunchTargetConcealsHostResourceState(t *testing.T) {
@@ -284,13 +285,13 @@ func TestReadUILaunchTargetConcealsHostResourceState(t *testing.T) {
 	require.NoError(t, err)
 
 	manager := newUILaunchTestManager(t, dbh, "https://kata.example")
-	server := daemon.NewServer(daemon.ServerConfig{
+	server := daemon.NewServer(httpd.Config{
 		DB: dbh.db, StartedAt: dbh.now, WebSessions: manager,
 		HostAccess: scopedUILaunchHostAccess{deniedProjectID: deniedProject.ID},
 	})
 	ts := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
-		ctx := daemon.WithPrincipal(request.Context(), daemon.Principal{
-			Kind: daemon.PrincipalHost, Subject: "host-user", Actor: "user-a",
+		ctx := httpd.WithPrincipal(request.Context(), httpd.Principal{
+			Kind: httpd.PrincipalHost, Subject: "host-user", Actor: "user-a",
 		})
 		server.Handler().ServeHTTP(writer, request.WithContext(ctx))
 	}))
@@ -312,9 +313,9 @@ func TestReadUILaunchTargetConcealsHostResourceState(t *testing.T) {
 	}
 }
 
-func newUILaunchTestManager(t *testing.T, dbh testDBHandle, origin string) *daemon.WebSessionManager {
+func newUILaunchTestManager(t *testing.T, dbh testDBHandle, origin string) *httpd.WebSessionManager {
 	t.Helper()
-	manager, err := daemon.NewWebSessionManager(daemon.WebSessionManagerConfig{
+	manager, err := httpd.NewWebSessionManager(httpd.WebSessionManagerConfig{
 		Origin: origin, OriginStable: true, InstanceID: "launch_test",
 		Auth: config.AuthConfig{}, DB: dbh.db,
 	})

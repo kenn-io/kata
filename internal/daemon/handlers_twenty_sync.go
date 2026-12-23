@@ -9,6 +9,7 @@ import (
 
 	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/config"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/issuesync"
 	"go.kenn.io/kata/internal/twentysync"
@@ -29,7 +30,7 @@ func twentySyncEnableRemoteError(err error, message string) error {
 	return twentySyncValidation(message)
 }
 
-func twentySyncEnableParams(ctx context.Context, cfg ServerConfig, in *api.EnableIssueSyncRequest) (db.UpsertIssueSyncBindingParams, error) {
+func twentySyncEnableParams(ctx context.Context, cfg httpd.Config, in *api.EnableIssueSyncRequest) (db.UpsertIssueSyncBindingParams, error) {
 	var empty db.UpsertIssueSyncBindingParams
 	daemonConfig, err := config.NormalizeTwentySyncConfig(cfg.TwentySyncConfig)
 	if err != nil {
@@ -152,7 +153,7 @@ func twentySyncOpenStatuses(value any) ([]string, error) {
 // verifyTwentySyncSource discovers the API key's workspace, verifies it again
 // with a bound session, and checks the live task schema. It returns the bound
 // config and the workspace display name.
-func verifyTwentySyncSource(ctx context.Context, cfg ServerConfig, resolved twentysync.Config) (twentysync.Config, string, error) {
+func verifyTwentySyncSource(ctx context.Context, cfg httpd.Config, resolved twentysync.Config) (twentysync.Config, string, error) {
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 	defer cancel()
 	session, err := twentySyncFetcher(cfg).ForRun(ctx, resolved)
@@ -203,12 +204,12 @@ func verifyTwentySyncSource(ctx context.Context, cfg ServerConfig, resolved twen
 	return resolved, name, nil
 }
 
-func twentySyncFetcher(cfg ServerConfig) twentysync.Fetcher {
+func twentySyncFetcher(cfg httpd.Config) twentysync.Fetcher {
 	if cfg.TwentySyncFetcher != nil {
 		return cfg.TwentySyncFetcher
 	}
 	return twentysync.NewClient(twentysync.ClientConfig{Daemon: cfg.TwentySyncConfig})
 }
-func twentySyncRunner(cfg ServerConfig) *issuesync.Runner {
+func twentySyncRunner(cfg httpd.Config) *issuesync.Runner {
 	return twentysync.NewRunner(twentysync.RunnerConfig{Store: cfg.DB, Fetcher: twentySyncFetcher(cfg), Progress: cfg.TwentySyncProgress, EventSink: githubSyncEventSink(cfg), Logger: cfg.Logger})
 }

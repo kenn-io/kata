@@ -9,10 +9,11 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+
 	"go.kenn.io/kata/internal/api"
 	clientpkg "go.kenn.io/kata/internal/client"
 	"go.kenn.io/kata/internal/config"
-	"go.kenn.io/kata/internal/daemon"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/federation"
 	"go.kenn.io/kata/internal/testenv"
@@ -130,7 +131,7 @@ func TestFederationPulledConcurrentMoveResetsActualDeparture(t *testing.T) {
 				require.NoError(t, err)
 				require.NoError(t, credentials.StoreFederationCredential(ctx, project.UID, config.FederationCredential{HubURL: hub.URL, HubProjectID: project.ID, Token: grant.Token, Actor: "tester"}))
 			}
-			publisher := daemon.NewEventPublisher(spoke.Broadcaster, nil)
+			publisher := httpd.NewEventPublisher(spoke.Broadcaster, nil)
 			sync := func(index int) {
 				binding, err := spoke.DB.FederationBindingByProject(ctx, local[index].ID)
 				require.NoError(t, err)
@@ -194,14 +195,14 @@ func TestFederationPulledConcurrentMoveResetsActualDeparture(t *testing.T) {
 }
 
 func TestEventPublisherMaterializationResetSkipsHooks(t *testing.T) {
-	broadcaster := daemon.NewEventBroadcaster()
-	sub := broadcaster.Subscribe(daemon.SubFilter{ProjectID: 7})
+	broadcaster := httpd.NewEventBroadcaster()
+	sub := broadcaster.Subscribe(httpd.SubFilter{ProjectID: 7})
 	defer sub.Unsub()
 	sink := &publisherSink{}
-	publisher := daemon.NewEventPublisher(broadcaster, sink)
+	publisher := httpd.NewEventPublisher(broadcaster, sink)
 	publisher.Event(7, db.Event{ID: 42, ProjectID: 7, Type: db.ProjectScopeResetEventType})
 	message := receiveMsg(t, sub.Ch, time.Second, "materialization reset")
-	require.Equal(t, daemon.StreamKindReset, message.Kind)
+	require.Equal(t, httpd.StreamKindReset, message.Kind)
 	require.Equal(t, int64(42), message.ResetID)
 	require.Nil(t, message.Event, "control publication carries only project and cursor")
 	require.Empty(t, sink.IDs(), "reset controls are not hook mutations")

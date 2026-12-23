@@ -10,8 +10,10 @@ import (
 	"strings"
 
 	"github.com/danielgtaylor/huma/v2"
+
 	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/config"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 )
 
@@ -28,7 +30,7 @@ const (
 		"longer sync the project."
 )
 
-func registerFederationRootKeyRepin(humaAPI huma.API, cfg ServerConfig) {
+func registerFederationRootKeyRepin(humaAPI huma.API, cfg httpd.Config) {
 	huma.Register(humaAPI, huma.Operation{OperationID: "repinFederationRootKey", Method: http.MethodPost, Path: "/api/v1/federation/root-keys/{project_name}/repin", Summary: "Pin a root project to this daemon's loaded root signing key"}, func(ctx context.Context, in *api.RepinFederationRootKeyRequest) (*api.RepinFederationRootKeyResponse, error) {
 		if config.ValidateProjectName(in.ProjectName) != nil {
 			return nil, api.NewError(http.StatusBadRequest, "validation", "valid local project name required", "", nil)
@@ -36,7 +38,7 @@ func registerFederationRootKeyRepin(humaAPI huma.API, cfg ServerConfig) {
 		if cfg.RootSigning == nil {
 			return nil, api.NewError(http.StatusServiceUnavailable, "root_signing_unavailable", "this server has no root signing authority", "", nil)
 		}
-		if in.Body.PreviousKeyFile != "" && !projectDiagnosticOwnerAuthority(ctx) {
+		if in.Body.PreviousKeyFile != "" && !httpd.ProjectDiagnosticOwnerAuthority(ctx) {
 			return nil, api.NewError(http.StatusForbidden, "forbidden", "previous_key_file requires daemon-owner transport or token", "", nil)
 		}
 		if in.Body.PreviousKeyFile != "" && !filepath.IsAbs(in.Body.PreviousKeyFile) {
@@ -64,7 +66,7 @@ func rootRepinTargetFor(ctx context.Context, store db.Storage, name string) (roo
 		return rootRepinTarget{}, api.NewError(http.StatusNotFound, "project_not_found", "project not found", "", nil)
 	}
 	if err != nil {
-		return rootRepinTarget{}, internalAPIError(err)
+		return rootRepinTarget{}, httpd.InternalAPIError(err)
 	}
 	notRoot := api.NewError(http.StatusConflict, "root_key_not_local",
 		fmt.Sprintf("project %s is not a hub project rooted on this daemon", name), "", nil)
@@ -73,7 +75,7 @@ func rootRepinTargetFor(ctx context.Context, store db.Storage, name string) (roo
 		return rootRepinTarget{}, notRoot
 	}
 	if err != nil {
-		return rootRepinTarget{}, internalAPIError(err)
+		return rootRepinTarget{}, httpd.InternalAPIError(err)
 	}
 	target := rootRepinTarget{project: project}
 	target.pin, err = store.RootAuthority(ctx, project.UID)
@@ -81,14 +83,14 @@ func rootRepinTargetFor(ctx context.Context, store db.Storage, name string) (roo
 	case errors.Is(err, db.ErrNotFound):
 		return target, nil
 	case err != nil:
-		return rootRepinTarget{}, internalAPIError(err)
+		return rootRepinTarget{}, httpd.InternalAPIError(err)
 	case target.pin.AuthorityUID != store.InstanceUID():
 		return rootRepinTarget{}, notRoot
 	}
 	target.pinned = true
 	target.relays, err = federationEnrollmentCount(ctx, store, binding)
 	if err != nil {
-		return rootRepinTarget{}, internalAPIError(err)
+		return rootRepinTarget{}, httpd.InternalAPIError(err)
 	}
 	return target, nil
 }
@@ -96,7 +98,7 @@ func rootRepinTargetFor(ctx context.Context, store db.Storage, name string) (roo
 // repinRootKey pins the loaded key, creating the key file when missing. A
 // supplied previous key turns the replacement into a signed rotation. An
 // unsigned repin with active relay enrollments needs strand_relays.
-func repinRootKey(ctx context.Context, cfg ServerConfig, in *api.RepinFederationRootKeyRequest) (api.FederationRootKeyRepinResult, error) {
+func repinRootKey(ctx context.Context, cfg httpd.Config, in *api.RepinFederationRootKeyRequest) (api.FederationRootKeyRepinResult, error) {
 	target, err := rootRepinTargetFor(ctx, cfg.DB, in.ProjectName)
 	if err != nil {
 		return api.FederationRootKeyRepinResult{}, err
@@ -105,12 +107,12 @@ func repinRootKey(ctx context.Context, cfg ServerConfig, in *api.RepinFederation
 	if err != nil {
 		return api.FederationRootKeyRepinResult{}, err
 	}
-	signer, created, err := cfg.RootSigning.ensureKey(cfg.DB.InstanceUID(), false)
+	signer, created, err := cfg.RootSigning.EnsureKey(cfg.DB.InstanceUID(), false)
 	if err != nil {
 		return api.FederationRootKeyRepinResult{}, api.NewError(http.StatusConflict, "root_signing_key_invalid", err.Error(), "fix or move the key file, then retry", nil)
 	}
 	result := rootRepinPlan(target, signer, created, previous)
-	result.KeyFile = cfg.RootSigning.path
+	result.KeyFile = cfg.RootSigning.Path
 	if in.Body.Preflight {
 		return result, nil
 	}
@@ -120,7 +122,7 @@ func repinRootKey(ctx context.Context, cfg ServerConfig, in *api.RepinFederation
 		return api.FederationRootKeyRepinResult{}, strands
 	}
 	// A current pin still loads a key file restored while the daemon runs.
-	signer, _, err = cfg.RootSigning.ensureKey(cfg.DB.InstanceUID(), true)
+	signer, _, err = cfg.RootSigning.EnsureKey(cfg.DB.InstanceUID(), true)
 	if err != nil {
 		return api.FederationRootKeyRepinResult{}, api.NewError(http.StatusConflict, "root_signing_key_invalid", err.Error(), "fix or move the key file, then retry", nil)
 	}

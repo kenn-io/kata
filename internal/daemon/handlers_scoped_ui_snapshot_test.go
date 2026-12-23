@@ -10,7 +10,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"go.kenn.io/kata/internal/daemon"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/testenv"
 )
@@ -63,7 +63,7 @@ func TestIssueScopedSnapshotETagReturns304WithoutProjectionReads(t *testing.T) {
 	instrumented := &projectionCountingUIStore{}
 	env := testenv.New(t,
 		testenv.WithAuthToken("bootstrap-token"), testenv.WithRequireTokenIdentity(),
-		testenv.Option(func(cfg *daemon.ServerConfig) {
+		testenv.Option(func(cfg *httpd.Config) {
 			instrumented.Storage = cfg.DB
 			instrumented.UIStore = cfg.DB.(db.UIStore)
 			cfg.DB = instrumented
@@ -141,7 +141,7 @@ func TestIssueScopedSnapshotETagReturns304WithoutProjectionReads(t *testing.T) {
 
 func TestUISnapshotSpokeETagReturns304WithoutProjectionReads(t *testing.T) {
 	instrumented := &projectionCountingUIStore{}
-	env := testenv.New(t, testenv.WithAuthToken("bootstrap-token"), testenv.Option(func(cfg *daemon.ServerConfig) {
+	env := testenv.New(t, testenv.WithAuthToken("bootstrap-token"), testenv.Option(func(cfg *httpd.Config) {
 		instrumented.Storage = cfg.DB
 		instrumented.UIStore = cfg.DB.(db.UIStore)
 		cfg.DB = instrumented

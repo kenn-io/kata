@@ -9,9 +9,10 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/cron"
-	"go.kenn.io/kata/internal/daemon"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/federation"
 	"go.kenn.io/kata/internal/testenv"
@@ -31,7 +32,7 @@ func TestCronEditNativeSpokeForwarding(t *testing.T) {
 	id := cronCLIUID(t)
 	original, _, err := hub.DB.PutCronJob(t.Context(), db.PutCronJob{UID: id, ProjectID: project.ID, Name: "Inspection", Definition: definition, Actor: "tester"})
 	require.NoError(t, err)
-	spoke := testenv.New(t, func(cfg *daemon.ServerConfig) {
+	spoke := testenv.New(t, func(cfg *httpd.Config) {
 		cfg.FederationPushPending = federation.DirectSpokePushPending(cfg.DB, cfg.Publish().Events)
 		cfg.FederationHubClient = federation.CredentialHTTPClient
 	})

@@ -10,7 +10,7 @@ import (
 
 	"go.kenn.io/kata/internal/backup"
 	"go.kenn.io/kata/internal/config"
-	"go.kenn.io/kata/internal/daemon"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/jsonl"
 )
@@ -28,12 +28,12 @@ type daemonBackups struct {
 	store     db.Storage
 	storageID string
 	logger    *log.Logger
-	idle      daemon.IdleForegroundAdmission
+	idle      httpd.IdleForegroundAdmission
 
 	mu        sync.Mutex
 	current   config.BackupConfig
 	stop      func()
-	lease     *daemon.IdleLease
+	lease     *httpd.IdleLease
 	lastError atomic.Pointer[string]
 }
 

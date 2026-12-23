@@ -8,9 +8,11 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/daemon"
 	"go.kenn.io/kata/internal/daemon/daemontest"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 )
 
@@ -28,7 +30,7 @@ func TestRelayCrossProjectLinksHTTP(t *testing.T) {
 		require.NoError(t, err)
 		_, private, err := ed25519.GenerateKey(nil)
 		require.NoError(t, err)
-		server := daemon.NewServer(daemon.ServerConfig{DB: store, RootSigning: daemon.NewRootSigning(db.RootAttributionSigner{AuthorityUID: store.InstanceUID(), PrivateKey: private}), Auth: config.AuthConfig{Token: "bootstrap-test-token", RequireTokenIdentity: true}})
+		server := daemon.NewServer(httpd.Config{DB: store, RootSigning: httpd.NewRootSigning(db.RootAttributionSigner{AuthorityUID: store.InstanceUID(), PrivateKey: private}), Auth: config.AuthConfig{Token: "bootstrap-test-token", RequireTokenIdentity: true}})
 		t.Cleanup(func() { require.NoError(t, server.Close()) })
 		endpoint := httptest.NewServer(server.Handler())
 		t.Cleanup(endpoint.Close)
@@ -47,7 +49,7 @@ func TestRelayCrossProjectLinksHTTPProjectGone(t *testing.T) {
 		f := daemontest.NewProjectAccessFixture(t, store)
 		_, err := store.EnableProjectFederation(t.Context(), f.Private.ID, "admin")
 		require.NoError(t, err)
-		server := daemon.NewServer(daemon.ServerConfig{DB: daemontest.RelayLinkCheckStore{Storage: store, Err: db.ErrNotFound}, Auth: config.AuthConfig{Token: "bootstrap-test-token", RequireTokenIdentity: true}})
+		server := daemon.NewServer(httpd.Config{DB: daemontest.RelayLinkCheckStore{Storage: store, Err: db.ErrNotFound}, Auth: config.AuthConfig{Token: "bootstrap-test-token", RequireTokenIdentity: true}})
 		t.Cleanup(func() { require.NoError(t, server.Close()) })
 		endpoint := httptest.NewServer(server.Handler())
 		t.Cleanup(endpoint.Close)

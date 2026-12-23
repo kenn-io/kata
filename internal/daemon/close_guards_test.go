@@ -15,8 +15,10 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/daemon"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/testenv"
 )
@@ -64,7 +66,7 @@ func TestCloseIssue_NonLoopbackStaticTokenCannotForgeTUIBypass(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	server := daemon.NewServer(daemon.ServerConfig{
+	server := daemon.NewServer(httpd.Config{
 		DB:        d.db,
 		StartedAt: d.now,
 		Auth:      config.AuthConfig{Token: "static-token"},
@@ -101,7 +103,7 @@ func TestCloseIssue_NonLoopbackUnauthenticatedWritesCannotForgeTUIBypass(t *test
 	})
 	require.NoError(t, err)
 
-	server := daemon.NewServer(daemon.ServerConfig{
+	server := daemon.NewServer(httpd.Config{
 		DB:        d.db,
 		StartedAt: d.now,
 		Auth: config.AuthConfig{
@@ -138,7 +140,7 @@ func TestCloseIssue_LoopbackStaticTokenPreservesTUIBypass(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	server := daemon.NewServer(daemon.ServerConfig{
+	server := daemon.NewServer(httpd.Config{
 		DB:        d.db,
 		StartedAt: d.now,
 		Auth:      config.AuthConfig{Token: "static-token"},
@@ -175,20 +177,20 @@ func TestCloseIssue_StaticTokenBrowserSessionCannotForgeTUIBypass(t *testing.T) 
 	})
 	require.NoError(t, err)
 
-	manager, err := daemon.NewWebSessionManager(daemon.WebSessionManagerConfig{
+	manager, err := httpd.NewWebSessionManager(httpd.WebSessionManagerConfig{
 		Origin: "http://127.0.0.1:27123", InstanceID: "instance_a",
 		Writable: true, Updates: "sse", Auth: config.AuthConfig{Token: "static-token"}, DB: d.db,
 	})
 	require.NoError(t, err)
-	issued, err := manager.IssueSession(daemon.Principal{Kind: daemon.PrincipalStaticToken}, "/kata")
+	issued, err := manager.IssueSession(httpd.Principal{Kind: httpd.PrincipalStaticToken}, "/kata")
 	require.NoError(t, err)
-	server := daemon.NewServer(daemon.ServerConfig{
+	server := daemon.NewServer(httpd.Config{
 		DB: d.db, StartedAt: d.now, WebSessions: manager,
 		Auth: config.AuthConfig{Token: "static-token"},
 	})
 	t.Cleanup(func() { _ = server.Close() })
-	handler, err := server.HandlerFor(daemon.ListenerPolicy{
-		Kind: daemon.ListenerBrowser, Origin: "http://127.0.0.1:27123", RequireBrowserSession: true,
+	handler, err := server.HandlerFor(httpd.ListenerPolicy{
+		Kind: httpd.ListenerBrowser, Origin: "http://127.0.0.1:27123", RequireBrowserSession: true,
 	})
 	require.NoError(t, err)
 
@@ -226,7 +228,7 @@ func TestCloseIssue_HostPrincipalCannotForgeTUIBypass(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	server := daemon.NewServer(daemon.ServerConfig{
+	server := daemon.NewServer(httpd.Config{
 		DB:        d.db,
 		StartedAt: d.now,
 	})
@@ -237,8 +239,8 @@ func TestCloseIssue_HostPrincipalCannotForgeTUIBypass(t *testing.T) {
 		strings.NewReader(`{"actor":"forged","source":"tui","reason":"done"}`))
 	request.Header.Set("Content-Type", "application/json")
 	request.RemoteAddr = "127.0.0.1:40123"
-	request = request.WithContext(daemon.WithPrincipal(request.Context(), daemon.Principal{
-		Kind: daemon.PrincipalHost, Subject: "mounted-service", Actor: "host-actor",
+	request = request.WithContext(httpd.WithPrincipal(request.Context(), httpd.Principal{
+		Kind: httpd.PrincipalHost, Subject: "mounted-service", Actor: "host-actor",
 	}))
 	request = request.WithContext(context.WithValue(request.Context(),
 		http.LocalAddrContextKey,
@@ -257,23 +259,23 @@ func TestCloseIssue_HostSubjectBoundToIdempotencyReceipt(t *testing.T) {
 	d := openTestDB(t)
 	project, err := d.db.CreateProject(t.Context(), "example-workspace")
 	require.NoError(t, err)
-	server := daemon.NewServer(daemon.ServerConfig{DB: d.db, StartedAt: d.now})
+	server := daemon.NewServer(httpd.Config{DB: d.db, StartedAt: d.now})
 	t.Cleanup(func() { _ = server.Close() })
-	closeIssue := func(ref, key string, principal daemon.Principal) *httptest.ResponseRecorder {
+	closeIssue := func(ref, key string, principal httpd.Principal) *httptest.ResponseRecorder {
 		t.Helper()
 		request := httptest.NewRequestWithContext(t.Context(), http.MethodPost,
 			issuePathRef(project.ID, ref, "actions/close"),
 			strings.NewReader(`{"actor":"Alex","reason":"wontfix","message":"Reviewed this task and recorded why the requested work should stop here.","retry_protocol":"close-v1"}`))
 		request.Header.Set("Content-Type", "application/json")
 		request.Header.Set("Idempotency-Key", key)
-		request = request.WithContext(daemon.WithPrincipal(request.Context(), principal))
+		request = request.WithContext(httpd.WithPrincipal(request.Context(), principal))
 		response := httptest.NewRecorder()
 		server.Handler().ServeHTTP(response, request)
 		return response
 	}
 	issue, _, err := d.db.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: project.ID, Title: "host close", Author: "setup"})
 	require.NoError(t, err)
-	host := daemon.Principal{Kind: daemon.PrincipalHost, Actor: "Alex", Subject: "member-1"}
+	host := httpd.Principal{Kind: httpd.PrincipalHost, Actor: "Alex", Subject: "member-1"}
 	first := closeIssue(issue.ShortID, "host-close", host)
 	require.Equal(t, http.StatusOK, first.Code, first.Body.String())
 	host.Subject = "member-2"
@@ -282,7 +284,7 @@ func TestCloseIssue_HostSubjectBoundToIdempotencyReceipt(t *testing.T) {
 
 	legacy, _, err := d.db.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: project.ID, Title: "existing receipt", Author: "setup"})
 	require.NoError(t, err)
-	response := closeIssue(legacy.ShortID, "existing", daemon.Principal{Kind: daemon.PrincipalStaticToken, Subject: "token-subject"})
+	response := closeIssue(legacy.ShortID, "existing", httpd.Principal{Kind: httpd.PrincipalStaticToken, Subject: "token-subject"})
 	require.Equal(t, http.StatusOK, response.Code, response.Body.String())
 	var result struct {
 		Event struct {
@@ -293,7 +295,7 @@ func TestCloseIssue_HostSubjectBoundToIdempotencyReceipt(t *testing.T) {
 	var payload map[string]any
 	require.NoError(t, json.Unmarshal([]byte(result.Event.Payload), &payload))
 	require.NotContains(t, payload, "actor_subject")
-	replayed := closeIssue(legacy.ShortID, "existing", daemon.Principal{Kind: daemon.PrincipalHost, Actor: "Alex", Subject: "member-1"})
+	replayed := closeIssue(legacy.ShortID, "existing", httpd.Principal{Kind: httpd.PrincipalHost, Actor: "Alex", Subject: "member-1"})
 	require.Equal(t, http.StatusOK, replayed.Code, replayed.Body.String())
 	require.Contains(t, replayed.Body.String(), `"reused":true`)
 }
@@ -309,7 +311,7 @@ func TestCloseIssue_MultiValueForwardedLoopbackCannotForgeTUIBypass(t *testing.T
 	})
 	require.NoError(t, err)
 
-	server := daemon.NewServer(daemon.ServerConfig{
+	server := daemon.NewServer(httpd.Config{
 		DB:        d.db,
 		StartedAt: d.now,
 		Auth:      config.AuthConfig{Token: "static-token"},
@@ -1234,7 +1236,7 @@ func (s *afterCloseStore) CloseIssueGuarded(ctx context.Context, p db.CloseIssue
 
 func TestCloseParentHint_ParentAtClose(t *testing.T) {
 	var wrapped *afterCloseStore
-	env := testenv.New(t, func(cfg *daemon.ServerConfig) {
+	env := testenv.New(t, func(cfg *httpd.Config) {
 		wrapped = &afterCloseStore{Storage: cfg.DB}
 		cfg.DB = wrapped
 	})
@@ -1292,17 +1294,17 @@ func TestCloseIssue_ProofOptionalForLocalBrowserDone(t *testing.T) {
 				})
 				require.NoError(t, err)
 			}
-			manager, err := daemon.NewWebSessionManager(daemon.WebSessionManagerConfig{
+			manager, err := httpd.NewWebSessionManager(httpd.WebSessionManagerConfig{
 				Origin: "http://127.0.0.1:27123", InstanceID: "instance_a",
 				Writable: true, Updates: "sse", DB: d.db,
 			})
 			require.NoError(t, err)
-			issued, err := manager.IssueSession(daemon.Principal{Kind: daemon.PrincipalWebLocal}, "/kata")
+			issued, err := manager.IssueSession(httpd.Principal{Kind: httpd.PrincipalWebLocal}, "/kata")
 			require.NoError(t, err)
-			server := daemon.NewServer(daemon.ServerConfig{DB: d.db, StartedAt: d.now, WebSessions: manager})
+			server := daemon.NewServer(httpd.Config{DB: d.db, StartedAt: d.now, WebSessions: manager})
 			t.Cleanup(func() { _ = server.Close() })
-			handler, err := server.HandlerFor(daemon.ListenerPolicy{
-				Kind: daemon.ListenerBrowser, Origin: "http://127.0.0.1:27123", RequireBrowserSession: true,
+			handler, err := server.HandlerFor(httpd.ListenerPolicy{
+				Kind: httpd.ListenerBrowser, Origin: "http://127.0.0.1:27123", RequireBrowserSession: true,
 			})
 			require.NoError(t, err)
 

@@ -24,9 +24,11 @@ import (
 	"github.com/oklog/ulid/v2"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
 	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/daemon"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/federation"
 	"go.kenn.io/kata/internal/testenv"
@@ -53,7 +55,7 @@ func (b *syncBuffer) String() string {
 type spokeBudgetFixture struct {
 	hub        *testenv.Env
 	hubProject db.Project
-	spoke      *daemon.Server
+	spoke      *httpd.Server
 	spokeDB    db.Storage
 	project    db.Project
 	binding    db.FederationBinding
@@ -64,7 +66,7 @@ type spokeBudgetFixture struct {
 func newSpokeBudgetFixture(
 	t *testing.T,
 	proxyHandler func(target *url.URL, proxy *httputil.ReverseProxy) http.HandlerFunc,
-	customize func(cfg *daemon.ServerConfig, store db.Storage),
+	customize func(cfg *httpd.Config, store db.Storage),
 ) *spokeBudgetFixture {
 	t.Helper()
 	ctx := t.Context()
@@ -87,7 +89,7 @@ func newSpokeBudgetFixture(
 	t.Cleanup(func() { _ = store.Close() })
 
 	logs := &syncBuffer{}
-	cfg := daemon.ServerConfig{
+	cfg := httpd.Config{
 		DB:     store,
 		Logger: slog.New(slog.NewTextHandler(logs, &slog.HandlerOptions{Level: slog.LevelWarn})),
 	}
@@ -167,7 +169,7 @@ func TestClaim_TimedAssignmentPushTimeoutReturnsOfflineBeforeClientBudgetAndLogs
 			r.Host = target.Host
 			proxy.ServeHTTP(w, r)
 		}
-	}, func(cfg *daemon.ServerConfig, _ db.Storage) {
+	}, func(cfg *httpd.Config, _ db.Storage) {
 		cfg.FederationPushPending = func(ctx context.Context, _ db.FederationBinding, _ config.FederationCredential) error {
 			if deadline, ok := ctx.Deadline(); ok {
 				observedPushBudget = time.Until(deadline)
@@ -211,7 +213,7 @@ func TestClaim_TimedAssignmentPushTimeoutReturnsOfflineBeforeClientBudgetAndLogs
 
 func TestClaim_TimedAssignmentClientTimeoutHeaderControlsPushBudget(t *testing.T) {
 	var observedPushBudget time.Duration
-	f := newSpokeBudgetFixture(t, nil, func(cfg *daemon.ServerConfig, _ db.Storage) {
+	f := newSpokeBudgetFixture(t, nil, func(cfg *httpd.Config, _ db.Storage) {
 		cfg.FederationPushPending = func(ctx context.Context, _ db.FederationBinding, _ config.FederationCredential) error {
 			if deadline, ok := ctx.Deadline(); ok {
 				observedPushBudget = time.Until(deadline)
@@ -333,7 +335,7 @@ func (s *blockingInsertRemoteEventStore) InsertRemoteEvent(ctx context.Context, 
 
 func TestClaim_TimedAssignmentLocalApplyTimeoutReturnsPendingAndRetainsAttempt(t *testing.T) {
 	var wrapped *blockingInsertRemoteEventStore
-	f := newSpokeBudgetFixture(t, nil, func(cfg *daemon.ServerConfig, store db.Storage) {
+	f := newSpokeBudgetFixture(t, nil, func(cfg *httpd.Config, store db.Storage) {
 		wrapped = &blockingInsertRemoteEventStore{Storage: store}
 		wrapped.blockFirst.Store(true)
 		cfg.DB = wrapped
@@ -443,7 +445,7 @@ func (s *blockingBindingLookupStore) ProjectByID(ctx context.Context, id int64) 
 
 func TestClaim_TimedAssignmentBindingTimeoutDoesNotQueryProjectLabelAfterExpiry(t *testing.T) {
 	var wrapped *blockingBindingLookupStore
-	f := newSpokeBudgetFixture(t, nil, func(cfg *daemon.ServerConfig, store db.Storage) {
+	f := newSpokeBudgetFixture(t, nil, func(cfg *httpd.Config, store db.Storage) {
 		wrapped = &blockingBindingLookupStore{Storage: store}
 		cfg.DB = wrapped
 	})
@@ -484,9 +486,9 @@ func (s *blockingEventsByUIDsStore) EventsByUIDs(ctx context.Context, projectID 
 }
 
 func TestClaim_TimedAssignmentLocalApplyMaterializeTimeoutPublishesOnRetry(t *testing.T) {
-	bcast := daemon.NewEventBroadcaster()
+	bcast := httpd.NewEventBroadcaster()
 	var wrapped *blockingEventsByUIDsStore
-	f := newSpokeBudgetFixture(t, nil, func(cfg *daemon.ServerConfig, store db.Storage) {
+	f := newSpokeBudgetFixture(t, nil, func(cfg *httpd.Config, store db.Storage) {
 		cfg.Broadcaster = bcast
 		wrapped = &blockingEventsByUIDsStore{Storage: store}
 		cfg.DB = wrapped
@@ -499,7 +501,7 @@ func TestClaim_TimedAssignmentLocalApplyMaterializeTimeoutPublishesOnRetry(t *te
 	require.NoError(t, err)
 	require.NoError(t, federation.DirectSpokePushPending(f.spokeDB, nil)(ctx, f.binding, f.credential))
 
-	sub := bcast.Subscribe(daemon.SubFilter{ProjectID: f.project.ID})
+	sub := bcast.Subscribe(httpd.SubFilter{ProjectID: f.project.ID})
 	defer sub.Unsub()
 
 	// Enable blocking right before Attempt 1 so InsertRemoteEvent commits the
@@ -537,7 +539,7 @@ drained:
 }
 
 func TestClaim_TimedAssignmentExpiredTakeoverRetryReplaysBothEvents(t *testing.T) {
-	bcast := daemon.NewEventBroadcaster()
+	bcast := httpd.NewEventBroadcaster()
 	var claimCalls atomic.Int32
 	f := newSpokeBudgetFixture(t, func(target *url.URL, proxy *httputil.ReverseProxy) http.HandlerFunc {
 		return func(w http.ResponseWriter, r *http.Request) {
@@ -556,7 +558,7 @@ func TestClaim_TimedAssignmentExpiredTakeoverRetryReplaysBothEvents(t *testing.T
 			r.Host = target.Host
 			proxy.ServeHTTP(w, r)
 		}
-	}, func(cfg *daemon.ServerConfig, _ db.Storage) {
+	}, func(cfg *httpd.Config, _ db.Storage) {
 		cfg.Broadcaster = bcast
 	})
 
@@ -577,7 +579,7 @@ func TestClaim_TimedAssignmentExpiredTakeoverRetryReplaysBothEvents(t *testing.T
 	})
 	require.NoError(t, err)
 
-	sub := bcast.Subscribe(daemon.SubFilter{ProjectID: f.project.ID})
+	sub := bcast.Subscribe(httpd.SubFilter{ProjectID: f.project.ID})
 	defer sub.Unsub()
 
 	// Attempt 1 commits takeover on hub (2 events), then proxy drops response.
@@ -677,7 +679,7 @@ func TestClaim_TimedAssignmentSingleBudgetExhaustedInPushNeverStartsHubClaim(t *
 			r.Host = target.Host
 			proxy.ServeHTTP(w, r)
 		}
-	}, func(cfg *daemon.ServerConfig, store db.Storage) {
+	}, func(cfg *httpd.Config, store db.Storage) {
 		cfg.FederationPushPending = func(ctx context.Context, b db.FederationBinding, _ config.FederationCredential) error {
 			// Acknowledge the target event first so pendingPushMayMaterializeIssue
 			// would return false, then exhaust the shared budget and return nil at
@@ -742,7 +744,7 @@ func TestClaim_TimedAssignmentConcurrentHubRetriesWaitForRegistration(t *testing
 	wrapped := &pauseAfterClaimCommitStore{
 		Storage: baseStore,
 	}
-	hub := daemon.NewServer(daemon.ServerConfig{DB: wrapped})
+	hub := daemon.NewServer(httpd.Config{DB: wrapped})
 	t.Cleanup(func() { _ = hub.Close() })
 
 	project, err := baseStore.CreateProject(ctx, "hub-project")
@@ -983,7 +985,7 @@ func setupMovedDestinationProject(t *testing.T, f *spokeBudgetFixture) (db.Proje
 
 func TestClaim_TimedAssignmentPostCommitMoveSyncFailureRetainsAttemptAndRecovers(t *testing.T) {
 	var pullCalls atomic.Int32
-	f := newSpokeBudgetFixture(t, nil, func(cfg *daemon.ServerConfig, store db.Storage) {
+	f := newSpokeBudgetFixture(t, nil, func(cfg *httpd.Config, store db.Storage) {
 		cfg.FederationPullOnce = func(ctx context.Context, binding db.FederationBinding, cred config.FederationCredential) error {
 			if pullCalls.Add(1) == 1 {
 				return errors.New("transient destination pull failure")
@@ -1057,7 +1059,7 @@ func TestClaim_TimedAssignmentHubReplayAfterCrossProjectMoveSucceeds(t *testing.
 			r.Host = target.Host
 			proxy.ServeHTTP(w, r)
 		}
-	}, func(cfg *daemon.ServerConfig, store db.Storage) {
+	}, func(cfg *httpd.Config, store db.Storage) {
 		cfg.FederationPullOnce = func(ctx context.Context, binding db.FederationBinding, cred config.FederationCredential) error {
 			return federation.SyncFederationPullOnlyOnce(ctx, store, binding, cred, config.DefaultFederationCredentialStore())
 		}
@@ -1123,7 +1125,7 @@ func TestClaim_TimedAssignmentRelayNamespacesAttemptsPerDownstreamSpoke(t *testi
 			r.Host = target.Host
 			proxy.ServeHTTP(w, r)
 		}
-	}, func(cfg *daemon.ServerConfig, _ db.Storage) {
+	}, func(cfg *httpd.Config, _ db.Storage) {
 		// Require auth on the relay so enrollment tokens cannot silently fall
 		// back to keyless local principal resolution.
 		cfg.Auth.Token = "relay-admin-test-token"
@@ -1463,7 +1465,7 @@ func TestClaim_TimedAssignmentIfUnownedRetryRejectsCompetingSessions(t *testing.
 		var blockPush atomic.Bool
 		blockPush.Store(true)
 		var realPush func(context.Context, db.FederationBinding, config.FederationCredential) error
-		f := newSpokeBudgetFixture(t, nil, func(cfg *daemon.ServerConfig, store db.Storage) {
+		f := newSpokeBudgetFixture(t, nil, func(cfg *httpd.Config, store db.Storage) {
 			realPush = federation.DirectSpokePushPending(store, cfg.Publish().Events)
 			cfg.FederationPushPending = func(ctx context.Context, b db.FederationBinding, c config.FederationCredential) error {
 				if blockPush.Load() {
@@ -1498,7 +1500,7 @@ func TestClaim_TimedAssignmentIfUnownedRetryRejectsCompetingSessions(t *testing.
 
 func TestRequestBudgetMiddlewareLogsCanceledTrackedClaim(t *testing.T) {
 	logs := &syncBuffer{}
-	f := newSpokeBudgetFixture(t, nil, func(cfg *daemon.ServerConfig, _ db.Storage) {
+	f := newSpokeBudgetFixture(t, nil, func(cfg *httpd.Config, _ db.Storage) {
 		cfg.Logger = slog.New(slog.NewTextHandler(logs, &slog.HandlerOptions{Level: slog.LevelWarn}))
 		cfg.FederationPushPending = func(ctx context.Context, _ db.FederationBinding, _ config.FederationCredential) error {
 			<-ctx.Done()

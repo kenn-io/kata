@@ -8,7 +8,8 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
-	"go.kenn.io/kata/internal/daemon"
+
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/testenv"
 	"go.kenn.io/kata/internal/uid"
@@ -22,7 +23,7 @@ func TestFederationSupplementalAuthorityPreservesRequestScope(t *testing.T) {
 					access := &moveSourceHostAccess{mode: "allow"}
 					var options []testenv.Option
 					if withHost {
-						options = append(options, func(cfg *daemon.ServerConfig) { cfg.HostFederationAccess = access })
+						options = append(options, func(cfg *httpd.Config) { cfg.HostFederationAccess = access })
 					}
 					env := testenv.New(t, options...)
 					source, target, issue := seedMovePair(t, env)

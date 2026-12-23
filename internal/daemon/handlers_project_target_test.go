@@ -7,7 +7,9 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+
 	"go.kenn.io/kata/internal/daemon"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/testenv"
 )
@@ -147,19 +149,19 @@ func TestIssueMutationRejectsInvalidAliasTarget(t *testing.T) {
 }
 
 func TestIssueMutationAliasAttachmentRespectsAuthority(t *testing.T) {
-	for _, principal := range []daemon.PrincipalKind{daemon.PrincipalHost, daemon.PrincipalBootstrap, daemon.PrincipalWebLocal} {
+	for _, principal := range []httpd.PrincipalKind{httpd.PrincipalHost, httpd.PrincipalBootstrap, httpd.PrincipalWebLocal} {
 		t.Run(string(principal), func(t *testing.T) {
 			env := testenv.New(t)
 			project, err := env.DB.CreateProject(t.Context(), "example-project")
 			require.NoError(t, err)
-			cfg := daemon.ServerConfig{DB: env.DB}
-			if principal == daemon.PrincipalHost {
+			cfg := httpd.Config{DB: env.DB}
+			if principal == httpd.PrincipalHost {
 				cfg.HostAccess = denyingUILaunchHostAccess{}
 			}
 			server := daemon.NewServer(cfg)
 			t.Cleanup(func() { require.NoError(t, server.Close()) })
 			ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				ctx := daemon.WithPrincipal(r.Context(), daemon.Principal{Kind: principal, Subject: "user-a", Actor: "user-a"})
+				ctx := httpd.WithPrincipal(r.Context(), httpd.Principal{Kind: principal, Subject: "user-a", Actor: "user-a"})
 				server.Handler().ServeHTTP(w, r.WithContext(ctx))
 			}))
 			t.Cleanup(ts.Close)
@@ -167,7 +169,7 @@ func TestIssueMutationAliasAttachmentRespectsAuthority(t *testing.T) {
 				"X-Kata-Project-Alias": "example.com/team/example-project", "X-Kata-Project-Alias-Kind": "git",
 			}, map[string]string{"actor": "user-a", "title": "not created"})
 			want := http.StatusForbidden
-			if principal == daemon.PrincipalHost {
+			if principal == httpd.PrincipalHost {
 				want = http.StatusNotFound
 			}
 			require.Equal(t, want, resp.status, string(resp.body))

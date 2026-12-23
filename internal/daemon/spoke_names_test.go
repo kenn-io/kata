@@ -7,7 +7,8 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
-	"go.kenn.io/kata/internal/daemon"
+
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/testenv"
 )
@@ -85,7 +86,7 @@ func requireSpokeNameConflict(t *testing.T, resp *http.Response, raw []byte) {
 }
 
 func TestFederationSpokeNameRequiresOwner(t *testing.T) {
-	env := testenv.New(t, testenv.WithAuthToken("owner-fixture"), func(cfg *daemon.ServerConfig) { cfg.Auth.RequireTokenIdentity = true })
+	env := testenv.New(t, testenv.WithAuthToken("owner-fixture"), func(cfg *httpd.Config) { cfg.Auth.RequireTokenIdentity = true })
 	_, _, err := env.DB.CreateAPIToken(t.Context(), db.CreateAPITokenParams{PlaintextToken: "account-fixture", Actor: "member", AdminActor: "bootstrap"})
 	require.NoError(t, err)
 	_, err = env.DB.CreateFederationEnrollment(t.Context(), db.CreateFederationEnrollmentParams{SpokeInstanceUID: spokeNameTestUID, SpokeName: "laptop", Capabilities: "pull", Actor: "member"})

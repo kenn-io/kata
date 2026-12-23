@@ -11,6 +11,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/kata/internal/activity"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/sqlitestore"
 )
@@ -50,10 +51,10 @@ func (s *forkAwareExpirySink) EnqueueFrom(evt db.Event, acquire activity.Admissi
 }
 
 func TestTimedClaimSweeperSkipsPassWhenDrainAdmissionIsClosed(t *testing.T) {
-	controller := NewIdleController(time.Minute, nil)
+	controller := httpd.NewIdleController(time.Minute, nil)
 	controller.Start()
 	controller.Stop()
-	sweeper := NewTimedClaimSweeper(nil, NewEventPublisher(nil, nil))
+	sweeper := NewTimedClaimSweeper(nil, httpd.NewEventPublisher(nil, nil))
 	sweeper.IdleAdmission = controller.WaitableDrainAdmission()
 
 	require.NoError(t, sweeper.RunOnce(t.Context(), time.Now()))
@@ -69,7 +70,7 @@ func TestTimedClaimSweeperRetriesImmediatelyWhenDrainAdmissionReopens(t *testing
 		reopened := make(chan struct{})
 		completed := make(chan struct{})
 		var attempts atomic.Int32
-		sweeper := NewTimedClaimSweeper(store, NewEventPublisher(nil, nil))
+		sweeper := NewTimedClaimSweeper(store, httpd.NewEventPublisher(nil, nil))
 		sweeper.Interval = time.Hour
 		sweeper.IdleAdmission = func() (*activity.Lease, bool, <-chan struct{}) {
 			if attempts.Add(1) == 1 {
@@ -114,7 +115,7 @@ func TestTimedClaimSweeperRetriesImmediatelyWhenDrainAdmissionReopens(t *testing
 func TestTimedClaimSweeperWaitsForCancellationAfterTerminalDrainDenial(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		var attempts atomic.Int32
-		sweeper := NewTimedClaimSweeper(nil, NewEventPublisher(nil, nil))
+		sweeper := NewTimedClaimSweeper(nil, httpd.NewEventPublisher(nil, nil))
 		sweeper.Interval = 5 * time.Millisecond
 		sweeper.IdleAdmission = func() (*activity.Lease, bool, <-chan struct{}) {
 			attempts.Add(1)
@@ -182,18 +183,18 @@ func TestTimedClaimSweeperForksBlockedIdleLeaseForCausedHook(t *testing.T) {
 		require.NoError(t, err)
 
 		idle := make(chan struct{}, 1)
-		controller := NewIdleController(time.Minute, func() { idle <- struct{}{} })
+		controller := httpd.NewIdleController(time.Minute, func() { idle <- struct{}{} })
 		controller.Start()
 		boundaryStore := &expiryBoundaryStore{Storage: store, onExpire: func() {
 			time.Sleep(time.Minute)
 			synctest.Wait()
-			require.Equal(t, IdleStateBlocked, controller.Snapshot().State)
+			require.Equal(t, httpd.IdleStateBlocked, controller.Snapshot().State)
 		}}
-		broadcaster := NewEventBroadcaster()
-		sub := broadcaster.Subscribe(SubFilter{ProjectID: project.ID})
+		broadcaster := httpd.NewEventBroadcaster()
+		sub := broadcaster.Subscribe(httpd.SubFilter{ProjectID: project.ID})
 		defer sub.Unsub()
 		sink := &forkAwareExpirySink{}
-		sweeper := NewTimedClaimSweeper(boundaryStore, NewEventPublisher(broadcaster, sink))
+		sweeper := NewTimedClaimSweeper(boundaryStore, httpd.NewEventPublisher(broadcaster, sink))
 		sweeper.IdleAdmission = controller.WaitableDrainAdmission()
 
 		require.NoError(t, sweeper.RunOnce(ctx, now))

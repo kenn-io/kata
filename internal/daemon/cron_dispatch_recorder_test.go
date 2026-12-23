@@ -7,9 +7,11 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+
 	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/cron"
 	"go.kenn.io/kata/internal/daemon"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/testenv"
 )
@@ -43,9 +45,9 @@ func TestCronSweeperRetainsCommittedBatchBeforeLaterError(t *testing.T) {
 	require.NoError(t, err)
 	job := nativeDispatchJob(t, env.DB, p.ID)
 
-	r := daemon.NewCronDispatchRecorder()
+	r := httpd.NewCronDispatchRecorder()
 	sink := &captureHookSink{}
-	s := daemon.NewDueNotificationSweeper(&failingRecurringStore{Storage: env.DB}, daemon.NewEventPublisher(daemon.NewEventBroadcaster(), sink), "UTC")
+	s := daemon.NewDueNotificationSweeper(&failingRecurringStore{Storage: env.DB}, httpd.NewEventPublisher(httpd.NewEventBroadcaster(), sink), "UTC")
 	s.CronRecorder = r
 	require.ErrorContains(t, s.RunOnce(ctx, time.Now().Add(61*time.Minute)), "second batch failed")
 	require.Len(t, sink.events, 51)
@@ -55,7 +57,7 @@ func TestCronSweeperRetainsCommittedBatchBeforeLaterError(t *testing.T) {
 // Cancellation after commit cannot erase a batch's observation, and shutdown
 // cancellation must not overwrite it with a diagnostic error.
 func TestCronRecorderKeepsCommitAfterCallerCancellation(t *testing.T) {
-	r := daemon.NewCronDispatchRecorder()
+	r := httpd.NewCronDispatchRecorder()
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 	c := db.RecurringCronCandidate{ProjectID: 1, JobUID: "job"}
@@ -66,13 +68,13 @@ func TestCronRecorderKeepsCommitAfterCallerCancellation(t *testing.T) {
 	require.Equal(t, 2, last.Delivered)
 }
 
-func recorderLast(r *daemon.CronDispatchRecorder, projectID int64, jobUID string) *api.CronDispatchDecision {
+func recorderLast(r *httpd.CronDispatchRecorder, projectID int64, jobUID string) *api.CronDispatchDecision {
 	last, _ := r.Last(projectID, jobUID)
 	return last
 }
 
 func TestCronRecorderLastNonIdleSurvivesIdle(t *testing.T) {
-	r := daemon.NewCronDispatchRecorder()
+	r := httpd.NewCronDispatchRecorder()
 	now := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 	c := db.RecurringCronCandidate{ProjectID: 1, JobUID: "job"}
 	r.Record(t.Context(), c, db.DispatchRecurringCronOut{Reason: cron.DispatchError}, errors.New("local-private-detail"), now)

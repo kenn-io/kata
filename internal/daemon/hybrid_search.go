@@ -7,11 +7,13 @@ import (
 	"strings"
 	"time"
 
+	kitvec "go.kenn.io/kit/vector"
+
 	"go.kenn.io/kata/internal/api"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/embedding"
 	"go.kenn.io/kata/internal/vector"
-	kitvec "go.kenn.io/kit/vector"
 )
 
 type hybridParams struct {
@@ -132,7 +134,7 @@ func hybridSearch(ctx context.Context, store db.Storage, idx *vector.Index, emb 
 	// to lexical, labeled (keeps "silent-but-labeled" honest).
 	if vecErr != nil {
 		if strict {
-			if busy := forwardedHubBusy(vecErr); busy != nil {
+			if busy := httpd.ForwardedHubBusy(vecErr); busy != nil {
 				return hybridResult{}, busy
 			}
 			status := 503
@@ -215,7 +217,7 @@ func runVectorLeg(ctx context.Context, store db.Storage, idx *vector.Index, emb 
 	if err != nil {
 		return nil, false, err
 	}
-	if err := authorizeProjectTarget(ctx, project.UID); err != nil {
+	if err := httpd.AuthorizeProjectTarget(ctx, project.UID); err != nil {
 		return nil, false, err
 	}
 	// The vector index ranks only the searched project's chunks, so another

@@ -15,7 +15,7 @@ import (
 
 	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/config"
-	"go.kenn.io/kata/internal/daemon"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/sqlitestore"
 	"go.kenn.io/kata/internal/testenv"
@@ -525,7 +525,7 @@ func TestClaimActionValidationAndExpiredErrors(t *testing.T) {
 func TestClaimActionAcquireBroadcastsOpportunisticExpiryBeforeAcquire(t *testing.T) {
 	env := testenv.New(t)
 	project, issue := createClaimHubIssue(t, env)
-	sub := env.Broadcaster.Subscribe(daemon.SubFilter{ProjectID: project.ID})
+	sub := env.Broadcaster.Subscribe(httpd.SubFilter{ProjectID: project.ID})
 	defer sub.Unsub()
 	_, err := env.DB.AcquireClaim(t.Context(), db.AcquireClaimParams{
 		ProjectID: project.ID,
@@ -559,9 +559,9 @@ func TestClaimActionBroadcastsOpportunisticExpiryOnExpiredClaimProject(t *testin
 	env := testenv.New(t)
 	projectA, issueA := createClaimHubIssue(t, env)
 	projectB, issueB := createClaimHubIssueNamed(t, env, "hub-b")
-	subA := env.Broadcaster.Subscribe(daemon.SubFilter{ProjectID: projectA.ID})
+	subA := env.Broadcaster.Subscribe(httpd.SubFilter{ProjectID: projectA.ID})
 	defer subA.Unsub()
-	subB := env.Broadcaster.Subscribe(daemon.SubFilter{ProjectID: projectB.ID})
+	subB := env.Broadcaster.Subscribe(httpd.SubFilter{ProjectID: projectB.ID})
 	defer subB.Unsub()
 	_, err := env.DB.AcquireClaim(t.Context(), db.AcquireClaimParams{
 		ProjectID: projectB.ID,
@@ -596,9 +596,9 @@ func TestClaimActionDoesNotBroadcastRolledBackOpportunisticExpiry(t *testing.T) 
 	env := testenv.New(t)
 	projectA, issueA := createClaimHubIssue(t, env)
 	projectB, issueB := createClaimHubIssueNamed(t, env, "hub-b")
-	subA := env.Broadcaster.Subscribe(daemon.SubFilter{ProjectID: projectA.ID})
+	subA := env.Broadcaster.Subscribe(httpd.SubFilter{ProjectID: projectA.ID})
 	defer subA.Unsub()
-	subB := env.Broadcaster.Subscribe(daemon.SubFilter{ProjectID: projectB.ID})
+	subB := env.Broadcaster.Subscribe(httpd.SubFilter{ProjectID: projectB.ID})
 	defer subB.Unsub()
 	_, err := env.DB.AcquireClaim(t.Context(), db.AcquireClaimParams{
 		ProjectID: projectA.ID,
@@ -637,7 +637,7 @@ func TestClaimActionDoesNotBroadcastRolledBackOpportunisticExpiry(t *testing.T) 
 func TestClaimStatusBroadcastsOpportunisticExpiry(t *testing.T) {
 	env := testenv.New(t)
 	project, issue := createClaimHubIssue(t, env)
-	sub := env.Broadcaster.Subscribe(daemon.SubFilter{ProjectID: project.ID})
+	sub := env.Broadcaster.Subscribe(httpd.SubFilter{ProjectID: project.ID})
 	defer sub.Unsub()
 	_, err := env.DB.AcquireClaim(t.Context(), db.AcquireClaimParams{
 		ProjectID: project.ID,
@@ -716,16 +716,16 @@ func TestClaimActionForceReleaseDefaultAndExplicitReasons(t *testing.T) {
 
 func TestClaimActionEmittedEventsBroadcastAndEnqueueHooks(t *testing.T) {
 	hooksSink := &recordingSink{}
-	bcast := daemon.NewEventBroadcaster()
+	bcast := httpd.NewEventBroadcaster()
 	d := openTestDB(t)
-	ts := startTestServer(t, daemon.ServerConfig{
+	ts := startTestServer(t, httpd.Config{
 		DB:          d.db,
 		StartedAt:   d.now,
 		Broadcaster: bcast,
 		Hooks:       hooksSink,
 	})
 	project, issue := createClaimHubIssueInDB(t, d.db)
-	sub := bcast.Subscribe(daemon.SubFilter{ProjectID: project.ID})
+	sub := bcast.Subscribe(httpd.SubFilter{ProjectID: project.ID})
 	defer sub.Unsub()
 
 	resp, raw := doReq(t, ts, http.MethodPost, claimActionPath(project.ID, issue.ShortID, "claim"),

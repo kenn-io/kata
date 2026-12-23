@@ -5,6 +5,7 @@ import (
 	"errors"
 
 	"go.kenn.io/kata/internal/api"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 )
 
@@ -14,14 +15,14 @@ import (
 // creation. Measuring reads the project's retained history, so projects that
 // never relay are not measured. A failed measurement is reported on that
 // project instead of failing the status response.
-func addFederationRelayCapacityStatus(ctx context.Context, cfg ServerConfig, body *api.FederationStatusBody) error {
+func addFederationRelayCapacityStatus(ctx context.Context, cfg httpd.Config, body *api.FederationStatusBody) error {
 	measurer, ok := cfg.DB.(db.RelayCheckpointMeasurer)
 	if !ok {
 		return nil
 	}
 	relayed, err := relayEnrolledProjects(ctx, cfg.DB)
 	if err != nil {
-		return internalAPIError(err)
+		return httpd.InternalAPIError(err)
 	}
 	for i := range body.Statuses {
 		status := &body.Statuses[i]
@@ -33,7 +34,7 @@ func addFederationRelayCapacityStatus(ctx context.Context, cfg ServerConfig, bod
 			continue
 		}
 		if err != nil {
-			return internalAPIError(err)
+			return httpd.InternalAPIError(err)
 		}
 		size, err := measurer.RelayCheckpointSize(ctx, status.ProjectID)
 		if err != nil {

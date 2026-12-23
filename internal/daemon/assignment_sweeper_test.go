@@ -8,6 +8,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/kata/internal/daemon"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/testenv"
 )
@@ -43,9 +44,9 @@ func TestAssignmentSweeperExpiresLocalAndHubAssignmentsButSkipsSpokes(t *testing
 	})
 	require.NoError(t, err)
 
-	sub := env.Broadcaster.Subscribe(daemon.SubFilter{})
+	sub := env.Broadcaster.Subscribe(httpd.SubFilter{})
 	defer sub.Unsub()
-	sweeper := daemon.NewAssignmentSweeper(env.DB, daemon.NewEventPublisher(env.Broadcaster, nil))
+	sweeper := daemon.NewAssignmentSweeper(env.DB, httpd.NewEventPublisher(env.Broadcaster, nil))
 	require.NoError(t, sweeper.RunOnce(ctx, now))
 
 	projects := map[int64]bool{}

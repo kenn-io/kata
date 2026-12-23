@@ -16,6 +16,7 @@ import (
 	clientpkg "go.kenn.io/kata/internal/client"
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/daemon"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/federation"
 	"go.kenn.io/kata/internal/uid"
@@ -95,7 +96,7 @@ func newUISnapshotServerWithClock(
 ) *httptest.Server {
 	t.Helper()
 	dbh := openTestDB(t)
-	manager, err := daemon.NewWebSessionManager(daemon.WebSessionManagerConfig{
+	manager, err := httpd.NewWebSessionManager(httpd.WebSessionManagerConfig{
 		Origin:       "https://daemon.example",
 		OriginStable: true,
 		InstanceID:   "example",
@@ -105,7 +106,7 @@ func newUISnapshotServerWithClock(
 		DB:           dbh.db,
 	})
 	require.NoError(t, err)
-	server := daemon.NewServer(daemon.ServerConfig{
+	server := daemon.NewServer(httpd.Config{
 		DB:          dbh.db,
 		UIStore:     uiStore,
 		UIClock:     clock,
@@ -664,18 +665,18 @@ func TestUIReferencesPreservesExplicitLimitWithStableIssueUIDFilters(t *testing.
 
 type scopedUIReferencesHostAccess struct {
 	deniedProjectID int64
-	requests        []daemon.HostAccessRequest
+	requests        []httpd.HostAccessRequest
 }
 
 func (a *scopedUIReferencesHostAccess) Authorize(
 	_ context.Context,
-	request daemon.HostAccessRequest,
-) (daemon.HostAccessDecision, error) {
+	request httpd.HostAccessRequest,
+) (httpd.HostAccessDecision, error) {
 	a.requests = append(a.requests, request)
 	if slices.Contains(request.Operation.ProjectIDs, a.deniedProjectID) {
-		return daemon.HostAccessDecision{}, daemon.ErrHostAccessDenied
+		return httpd.HostAccessDecision{}, httpd.ErrHostAccessDenied
 	}
-	return daemon.HostAccessDecision{}, nil
+	return httpd.HostAccessDecision{}, nil
 }
 
 func TestUIReferencesHostHydrationAuthorizesCapturedScope(t *testing.T) {
@@ -705,17 +706,17 @@ func TestUIReferencesHostHydrationAuthorizesCapturedScope(t *testing.T) {
 		},
 	}
 	access := &scopedUIReferencesHostAccess{}
-	manager, err := daemon.NewWebSessionManager(daemon.WebSessionManagerConfig{
+	manager, err := httpd.NewWebSessionManager(httpd.WebSessionManagerConfig{
 		Origin: "https://daemon.example", OriginStable: true, InstanceID: "example",
 		Auth: config.AuthConfig{}, DB: dbh.db,
 	})
 	require.NoError(t, err)
-	server := daemon.NewServer(daemon.ServerConfig{
+	server := daemon.NewServer(httpd.Config{
 		DB: dbh.db, UIStore: store, StartedAt: dbh.now, WebSessions: manager, HostAccess: access,
 	})
 	ts := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
-		ctx := daemon.WithPrincipal(request.Context(), daemon.Principal{
-			Kind: daemon.PrincipalHost, Subject: "host-user", Actor: "user-a",
+		ctx := httpd.WithPrincipal(request.Context(), httpd.Principal{
+			Kind: httpd.PrincipalHost, Subject: "host-user", Actor: "user-a",
 		})
 		server.Handler().ServeHTTP(writer, request.WithContext(ctx))
 	}))
@@ -755,17 +756,17 @@ func TestUIReferencesHostHydrationConcealsUnavailableUID(t *testing.T) {
 	}
 	access := &scopedUIReferencesHostAccess{}
 	dbh := openTestDB(t)
-	manager, err := daemon.NewWebSessionManager(daemon.WebSessionManagerConfig{
+	manager, err := httpd.NewWebSessionManager(httpd.WebSessionManagerConfig{
 		Origin: "https://daemon.example", OriginStable: true, InstanceID: "example",
 		Auth: config.AuthConfig{}, DB: dbh.db,
 	})
 	require.NoError(t, err)
-	server := daemon.NewServer(daemon.ServerConfig{
+	server := daemon.NewServer(httpd.Config{
 		DB: dbh.db, UIStore: store, StartedAt: dbh.now, WebSessions: manager, HostAccess: access,
 	})
 	ts := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
-		ctx := daemon.WithPrincipal(request.Context(), daemon.Principal{
-			Kind: daemon.PrincipalHost, Subject: "host-user", Actor: "user-a",
+		ctx := httpd.WithPrincipal(request.Context(), httpd.Principal{
+			Kind: httpd.PrincipalHost, Subject: "host-user", Actor: "user-a",
 		})
 		server.Handler().ServeHTTP(writer, request.WithContext(ctx))
 	}))

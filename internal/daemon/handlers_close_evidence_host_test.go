@@ -10,7 +10,9 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
 	"go.kenn.io/kata/internal/daemon"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 )
 
@@ -18,11 +20,11 @@ type closeEvidenceHostAccess struct {
 	deniedProjectID int64
 }
 
-func (a closeEvidenceHostAccess) Authorize(_ context.Context, request daemon.HostAccessRequest) (daemon.HostAccessDecision, error) {
+func (a closeEvidenceHostAccess) Authorize(_ context.Context, request httpd.HostAccessRequest) (httpd.HostAccessDecision, error) {
 	if a.deniedProjectID != 0 && (request.Operation.AllProjects || slices.Contains(request.Operation.ProjectIDs, a.deniedProjectID)) {
-		return daemon.HostAccessDecision{}, daemon.ErrHostAccessDenied
+		return httpd.HostAccessDecision{}, httpd.ErrHostAccessDenied
 	}
-	return daemon.HostAccessDecision{
+	return httpd.HostAccessDecision{
 		TransactionFence: func(context.Context, db.Transaction) error { return nil },
 	}, nil
 }
@@ -53,11 +55,11 @@ func TestCloseEvidenceRequiresCompleteHostAccess(t *testing.T) {
 				if !allowed {
 					access.deniedProjectID = target.ID
 				}
-				server := daemon.NewServer(daemon.ServerConfig{DB: dbh.db, StartedAt: dbh.now, HostAccess: access})
+				server := daemon.NewServer(httpd.Config{DB: dbh.db, StartedAt: dbh.now, HostAccess: access})
 				t.Cleanup(func() { _ = server.Close() })
 				ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-					ctx := daemon.WithPrincipal(r.Context(), daemon.Principal{
-						Kind: daemon.PrincipalHost, Subject: "host-user", Actor: "agent",
+					ctx := httpd.WithPrincipal(r.Context(), httpd.Principal{
+						Kind: httpd.PrincipalHost, Subject: "host-user", Actor: "agent",
 					})
 					server.Handler().ServeHTTP(w, r.WithContext(ctx))
 				}))

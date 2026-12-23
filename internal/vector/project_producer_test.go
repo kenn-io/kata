@@ -13,10 +13,11 @@ import (
 	"testing"
 	"time"
 
-	"go.kenn.io/kata/internal/activity"
-
 	"github.com/stretchr/testify/require"
+
+	"go.kenn.io/kata/internal/activity"
 	"go.kenn.io/kata/internal/daemon"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/pgstore"
 	"go.kenn.io/kata/internal/db/sqlitestore"
@@ -117,9 +118,9 @@ func TestEmbeddingProjectWaitsForDesignatedProducer(t *testing.T) {
 					_, _, err = source.CreateIssue(ctx, db.CreateIssueParams{ProjectID: privateProject.ID, Title: "Private local content", Author: "member"})
 					require.NoError(t, err)
 				}
-				broadcast := daemon.NewEventBroadcaster()
-				publisher := daemon.NewEventPublisher(broadcast, nil)
-				sub := broadcast.Subscribe(daemon.SubFilter{ProjectID: project.ID})
+				broadcast := httpd.NewEventBroadcaster()
+				publisher := httpd.NewEventPublisher(broadcast, nil)
+				sub := broadcast.Subscribe(httpd.SubFilter{ProjectID: project.ID})
 				t.Cleanup(sub.Unsub)
 				reconciler := daemon.NewReconciler(source, ix, client, daemon.ReconcilerConfig{SweepEvery: time.Hour, BatchSize: 1, OnProjectEvent: func(event db.Event, fork activity.Admission) { publisher.EventFrom(event.ProjectID, event, fork) }})
 				runCtx, cancel := context.WithCancel(ctx)

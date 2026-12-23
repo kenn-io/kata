@@ -11,10 +11,12 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+
 	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/cron"
 	"go.kenn.io/kata/internal/daemon"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/testenv"
 )
@@ -44,7 +46,7 @@ func TestCronExecutionCapabilities(t *testing.T) {
 		{name: "override", role: db.FederationRoleSpoke, enabled: true, cfg: config.CronConfig{ReplicaExecute: "all", Projects: []config.CronProjectConfig{{Name: "company-project", Execute: "owned"}}}, want: api.CronExecutionPolicy{Replica: true, Mode: "owned", MemberActor: "company-member", Source: "project"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			env := testenv.New(t, func(cfg *daemon.ServerConfig) { cfg.CronExecution = tc.cfg })
+			env := testenv.New(t, func(cfg *httpd.Config) { cfg.CronExecution = tc.cfg })
 			project := seedProject(t, env, "company-project")
 			if tc.role != "" {
 				executionBinding(t, env.DB, project, tc.role, tc.enabled, false)
@@ -109,7 +111,7 @@ func TestCronExecutionNewRunPolicy(t *testing.T) {
 		{name: "tombstone", mode: "owned", author: "company-member", deleted: true, want: 200},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			env := testenv.New(t, func(cfg *daemon.ServerConfig) { cfg.CronExecution = config.CronConfig{ReplicaExecute: tc.mode} })
+			env := testenv.New(t, func(cfg *httpd.Config) { cfg.CronExecution = config.CronConfig{ReplicaExecute: tc.mode} })
 			project := seedProject(t, env, "company-project")
 			body := map[string]any{"actor": "observer", "status": "running", "summary": map[string]any{"version": 1}, "expected_revision": 0}
 			var wf db.CronWorkflow
@@ -274,7 +276,7 @@ func TestCronExecutionHeldLegacyWorkflow(t *testing.T) {
 		{name: "retained null definition", document: `null`, inEvent: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			env := testenv.New(t, func(cfg *daemon.ServerConfig) { cfg.CronExecution = config.CronConfig{ReplicaExecute: "owned"} })
+			env := testenv.New(t, func(cfg *httpd.Config) { cfg.CronExecution = config.CronConfig{ReplicaExecute: "owned"} })
 			project := seedProject(t, env, "company-project")
 			def := cron.WorkflowDefinition{Version: 1, Steps: []cron.WorkflowStep{{Key: "inspect", Kind: "command", Command: "true"}}}
 			ownedWF, _, err := env.DB.PutCronWorkflow(t.Context(), db.PutCronWorkflow{ProjectID: project.ID, Name: "Owned Legacy", Actor: "company-member", Definition: def})
@@ -327,7 +329,7 @@ func TestCronExecutionHeldLegacyWorkflow(t *testing.T) {
 }
 
 func TestCronExecutionStaleJobRevision(t *testing.T) {
-	env := testenv.New(t, func(cfg *daemon.ServerConfig) { cfg.CronExecution = config.CronConfig{ReplicaExecute: "owned"} })
+	env := testenv.New(t, func(cfg *httpd.Config) { cfg.CronExecution = config.CronConfig{ReplicaExecute: "owned"} })
 	project := seedProject(t, env, "company-project")
 	wfDef := cron.WorkflowDefinition{Version: 1, Steps: []cron.WorkflowStep{{Key: "inspect", Kind: "command", Command: "true"}}}
 	foreignWF, _, err := env.DB.PutCronWorkflow(t.Context(), db.PutCronWorkflow{ProjectID: project.ID, Name: "Foreign", Actor: "other-member", Definition: wfDef})
@@ -392,7 +394,7 @@ func TestCronExecutionStaleJobRevision(t *testing.T) {
 }
 
 func TestCronExecutionOverrideFollowsCurrentName(t *testing.T) {
-	env := testenv.New(t, func(cfg *daemon.ServerConfig) {
+	env := testenv.New(t, func(cfg *httpd.Config) {
 		cfg.CronExecution = config.CronConfig{ReplicaExecute: "all", Projects: []config.CronProjectConfig{{Name: "company-project", Execute: "none"}, {Name: " spoke-project ", Execute: "owned"}}}
 	})
 	project := seedProject(t, env, "company-project")
@@ -457,7 +459,7 @@ func TestCronExecutionLookupErrors(t *testing.T) {
 	for _, fail := range []string{"binding", "run", "job", "workflow"} {
 		t.Run(fail, func(t *testing.T) {
 			store := executionReadErrorStore{Storage: env.DB, fail: fail}
-			srv := daemon.NewServer(daemon.ServerConfig{DB: store, CronExecution: config.CronConfig{ReplicaExecute: "owned"}})
+			srv := daemon.NewServer(httpd.Config{DB: store, CronExecution: config.CronConfig{ReplicaExecute: "owned"}})
 			t.Cleanup(func() { require.NoError(t, srv.Close()) })
 			recorder := httptest.NewRecorder()
 			request := httptest.NewRequestWithContext(t.Context(), http.MethodPut, fmt.Sprintf("/api/v1/projects/%d/cron/runs/%s", project.ID, cronHTTPUID(t)), strings.NewReader(fmt.Sprintf(`{"actor":"observer","job_uid":%q,"definition_event_uid":%q,"workflow_uid":%q,"workflow_definition_event_uid":%q,"status":"running","summary":{"version":1},"expected_revision":0}`, job.UID, job.DefinitionEventUID, wf.UID, wf.DefinitionEventUID)))

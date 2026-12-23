@@ -10,8 +10,9 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
 	"go.kenn.io/kata/internal/config"
-	"go.kenn.io/kata/internal/daemon"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/embedding"
 	"go.kenn.io/kata/internal/testenv"
@@ -53,7 +54,7 @@ func TestSearchEndpoint_EmbeddingConfigurationHeaderAndReadonlyLexicalSearch(t *
 		{"configured", "true", emb},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			env := testenv.New(t, testenv.WithInsecureReadonly(), func(cfg *daemon.ServerConfig) {
+			env := testenv.New(t, testenv.WithInsecureReadonly(), func(cfg *httpd.Config) {
 				cfg.Embedder = tc.embedder
 			})
 			ctx := t.Context()
@@ -88,7 +89,7 @@ func TestSearchEndpoint_InsecureReadonlyUnauthenticatedExplicitVectorModesRequir
 	emb, err := embedding.New(embedding.Config{BaseURL: embedderSrv.URL, Model: "m", Dims: 2})
 	require.NoError(t, err)
 
-	env := testenv.New(t, testenv.WithInsecureReadonly(), func(cfg *daemon.ServerConfig) {
+	env := testenv.New(t, testenv.WithInsecureReadonly(), func(cfg *httpd.Config) {
 		cfg.Embedder = emb
 	})
 	ctx := t.Context()
@@ -202,7 +203,7 @@ func TestSearchEndpoint_EmptyResultsIsArrayNotNull(t *testing.T) {
 func TestSearchEndpointMissingKeyIsValidation(t *testing.T) {
 	emb, err := embedding.New(embedding.Config{Credential: config.EmbeddingCredential{Source: "env:EXAMPLE_KEY", Reason: "no embedding API key (env EXAMPLE_KEY is unset)"}, BaseURL: "http://127.0.0.1:9", Model: "m", Dims: 2})
 	require.NoError(t, err)
-	env := testenv.New(t, func(cfg *daemon.ServerConfig) { cfg.Embedder = emb })
+	env := testenv.New(t, func(cfg *httpd.Config) { cfg.Embedder = emb })
 	p, err := env.DB.CreateProject(t.Context(), "spoke-project")
 	require.NoError(t, err)
 	// A configured embedder must explain the credential even before the index

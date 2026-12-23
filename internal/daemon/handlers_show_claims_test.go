@@ -17,9 +17,11 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
 	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/daemon"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/sqlitestore"
 	"go.kenn.io/kata/internal/testenv"
@@ -215,9 +217,9 @@ func TestShowIssueClaimKeepsViolationsUntilTimedClaimIsSwept(t *testing.T) {
 	assertShowLiveClaimCount(t, hub.DB, issue.UID, 1)
 	assertShowEventCount(t, hub.DB, "claim.expired", 0)
 
-	sub := hub.Broadcaster.Subscribe(daemon.SubFilter{ProjectID: project.ID})
+	sub := hub.Broadcaster.Subscribe(httpd.SubFilter{ProjectID: project.ID})
 	defer sub.Unsub()
-	sweeper := daemon.NewTimedClaimSweeper(hub.DB, daemon.NewEventPublisher(hub.Broadcaster, nil))
+	sweeper := daemon.NewTimedClaimSweeper(hub.DB, httpd.NewEventPublisher(hub.Broadcaster, nil))
 	require.NoError(t, sweeper.RunOnce(ctx, time.Now().UTC()))
 	msg := receiveMsg(t, sub.Ch, time.Second, "sweeper should broadcast claim expiry")
 	require.NotNil(t, msg.Event)
@@ -249,7 +251,7 @@ func TestShowIssueClaimHubDefersTimedExpiryToExplicitStatus(t *testing.T) {
 		Now:       now.Add(-2 * time.Minute),
 	})
 	require.NoError(t, err)
-	sub := hub.Broadcaster.Subscribe(daemon.SubFilter{ProjectID: project.ID})
+	sub := hub.Broadcaster.Subscribe(httpd.SubFilter{ProjectID: project.ID})
 	defer sub.Unsub()
 
 	body := getShowIssueClaimBody(t, hub, project.ID, issue.ShortID)
@@ -807,7 +809,7 @@ func newShowClaimTimeoutEnv(t *testing.T) *testenv.Env {
 	store, err := testfix.OpenSQLite(t.Context(), filepath.Join(home, "kata.db"))
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = store.Close() })
-	server := daemon.NewServer(daemon.ServerConfig{DB: store})
+	server := daemon.NewServer(httpd.Config{DB: store})
 	t.Cleanup(func() { require.NoError(t, server.Close()) })
 	handler := server.Handler()
 	httpServer := httptest.NewTestServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

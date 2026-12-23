@@ -12,22 +12,24 @@ import (
 	"unicode/utf8"
 
 	"github.com/danielgtaylor/huma/v2"
+
 	"go.kenn.io/kata/internal/api"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/metadata"
 	"go.kenn.io/kata/internal/notification"
 	"go.kenn.io/kata/internal/teammate"
 )
 
-func registerNotificationHandlers(humaAPI huma.API, cfg ServerConfig) {
+func registerNotificationHandlers(humaAPI huma.API, cfg httpd.Config) {
 	huma.Register(humaAPI, huma.Operation{OperationID: "getProjectNotificationActor", Method: http.MethodGet, Path: "/api/v1/projects/{project_id}/notifications/actor"}, func(ctx context.Context, in *api.ProjectNotificationActorRequest) (*api.ProjectNotificationActorResponse, error) {
-		project, err := activeProjectByID(ctx, cfg.DB, in.ProjectID)
+		project, err := httpd.ActiveProjectByID(ctx, cfg.DB, in.ProjectID)
 		if err != nil {
 			return nil, err
 		}
 
-		requestedActor := actorFor(ctx, in.RequestedActor)
-		if err := validateActor(requestedActor); err != nil {
+		requestedActor := httpd.ActorFor(ctx, in.RequestedActor)
+		if err := httpd.ValidateActor(requestedActor); err != nil {
 			return nil, err
 		}
 
@@ -35,11 +37,11 @@ func registerNotificationHandlers(humaAPI huma.API, cfg ServerConfig) {
 		if errors.Is(err, db.ErrNotFound) {
 			binding = db.FederationBinding{}
 		} else if err != nil {
-			return nil, internalAPIError(err)
+			return nil, httpd.InternalAPIError(err)
 		}
-		actor := notificationMutationActor(requestedActor, notificationActorBinding{
-			role: binding.Role, actor: binding.Actor, enabled: binding.Enabled,
-			pushEnabled: binding.PushEnabled, hasRelay: binding.RelayConfig != nil,
+		actor := httpd.NotificationMutationActor(requestedActor, httpd.NotificationActorBinding{
+			Role: binding.Role, Actor: binding.Actor, Enabled: binding.Enabled,
+			PushEnabled: binding.PushEnabled, HasRelay: binding.RelayConfig != nil,
 		})
 		out := &api.ProjectNotificationActorResponse{}
 		out.Body.EffectiveActor = actor
@@ -47,7 +49,7 @@ func registerNotificationHandlers(humaAPI huma.API, cfg ServerConfig) {
 	})
 
 	huma.Register(humaAPI, huma.Operation{OperationID: "notifyIssue", Method: http.MethodPost, Path: "/api/v1/projects/{project_id}/issues/{ref}/notifications"}, withResolvedProject(cfg, func(ctx context.Context, in *api.NotifyIssueRequest) (*api.NotifyIssueResponse, error) {
-		actor, err := attributedActor(ctx, in.Body.Actor)
+		actor, err := httpd.AttributedActor(ctx, in.Body.Actor)
 		if err != nil {
 			return nil, err
 		}
@@ -78,7 +80,7 @@ func registerNotificationHandlers(humaAPI huma.API, cfg ServerConfig) {
 				return nil, api.NewError(400, "validation", err.Error(), "", nil)
 			}
 		}
-		issue, err := activeIssueByRef(ctx, cfg.DB, in.ProjectID, in.Ref, db.IncludeDeletedNo)
+		issue, err := httpd.ActiveIssueByRef(ctx, cfg.DB, in.ProjectID, in.Ref, db.IncludeDeletedNo)
 		if err != nil {
 			return nil, err
 		}
@@ -95,14 +97,14 @@ func registerNotificationHandlers(humaAPI huma.API, cfg ServerConfig) {
 		recipients := []string{}
 		ctx = db.WithMetadataPatchHook(ctx, func(ctx context.Context, tx *sql.Tx, current db.Issue) (map[string]jsontext.Value, error) {
 			recipients = nil
-			mutationActor, err := notificationMutationActorTx(ctx, tx, current.ProjectID, actor)
+			mutationActor, err := httpd.NotificationMutationActorTx(ctx, tx, current.ProjectID, actor)
 			if err != nil {
 				return nil, err
 			}
 			if current.Status != "open" {
 				return nil, api.NewError(400, "validation", "cannot notify on a closed issue", "", nil)
 			}
-			allowed, err := notificationAllowedTx(ctx, tx)
+			allowed, err := httpd.NotificationAllowedTx(ctx, tx)
 			if err != nil {
 				return nil, err
 			}
@@ -122,7 +124,7 @@ func registerNotificationHandlers(humaAPI huma.API, cfg ServerConfig) {
 				}
 			}
 			if re != "" {
-				if err := notificationCommentTx(ctx, tx, current, re, allowed); err != nil {
+				if err := httpd.NotificationCommentTx(ctx, tx, current, re, allowed); err != nil {
 					return nil, err
 				}
 			}
@@ -139,12 +141,12 @@ func registerNotificationHandlers(humaAPI huma.API, cfg ServerConfig) {
 				if err != nil {
 					return nil, err
 				}
-				if notificationReadRestricted(ctx) {
+				if httpd.NotificationReadRestricted(ctx) {
 					for index := range records {
 						if records[index].Re == "" {
 							continue
 						}
-						visible, err := notificationHistoryVisibleTx(ctx, tx, records[index].Re, allowed)
+						visible, err := httpd.NotificationHistoryVisibleTx(ctx, tx, records[index].Re, allowed)
 						if err != nil {
 							return nil, err
 						}
@@ -183,11 +185,11 @@ func registerNotificationHandlers(humaAPI huma.API, cfg ServerConfig) {
 			IssueID: issue.ID,
 			Actor:   actor,
 		})
-		err = finishPeerFenceRejection(ctx, err)
+		err = httpd.FinishPeerFenceRejection(ctx, err)
 		if errors.Is(err, db.ErrTransactionFinalizationFailed) {
 			// A failed rollback or host cleanup is retryable; it must not read
 			// as the denial or missing comment that it may also carry.
-			return nil, internalAPIError(err)
+			return nil, httpd.InternalAPIError(err)
 		}
 		if errors.Is(err, metadata.ErrInvalidValue) {
 			return nil, api.NewError(400, "invalid_metadata_value", err.Error(), "", nil)
@@ -199,10 +201,10 @@ func registerNotificationHandlers(humaAPI huma.API, cfg ServerConfig) {
 			if _, ok := errors.AsType[huma.StatusError](err); ok {
 				return nil, err
 			}
-			if apiErr := federationReadOnlyError(err); apiErr != nil {
+			if apiErr := httpd.FederationReadOnlyError(err); apiErr != nil {
 				return nil, apiErr
 			}
-			return nil, internalAPIError(err)
+			return nil, httpd.InternalAPIError(err)
 		}
 		if result.Changed {
 			cfg.Publish().Event(result.Event.ProjectID, result.Event)
@@ -215,7 +217,7 @@ func registerNotificationHandlers(humaAPI huma.API, cfg ServerConfig) {
 			out.Body.Recipients = []string{}
 		}
 		if result.Changed {
-			out.Body.Event, err = scopedMutationEvent(ctx, cfg.DB, &result.Event)
+			out.Body.Event, err = httpd.ScopedMutationEvent(ctx, cfg.DB, &result.Event)
 			if err != nil {
 				return nil, err
 			}
@@ -255,7 +257,7 @@ func broadcastCandidatesTx(ctx context.Context, tx *sql.Tx, issue db.Issue, allo
 			_ = rows.Close()
 			return nil, err
 		}
-		if notificationIssueAllowed(allowed, id) {
+		if httpd.NotificationIssueAllowed(allowed, id) {
 			candidates = append(candidates, c)
 		}
 	}
@@ -271,7 +273,7 @@ func broadcastCandidatesTx(ctx context.Context, tx *sql.Tx, issue db.Issue, allo
 	for _, c := range candidates {
 		readable, known := readableProjects[c.projectID]
 		if !known {
-			readable, err = notificationPeerProjectReadableTx(ctx, tx, c.projectID, c.projectUID)
+			readable, err = httpd.NotificationPeerProjectReadableTx(ctx, tx, c.projectID, c.projectUID)
 			if err != nil {
 				return nil, err
 			}
@@ -307,7 +309,7 @@ func broadcastHistoryTx(ctx context.Context, tx *sql.Tx, issueID int64, origin s
 
 // Resolve notification pointers through the same authorized graph as replies.
 func resolveNotificationComment(ctx context.Context, store db.Storage, issue db.Issue, ref string) (string, error) {
-	target, err := resolveCommentReference(ctx, store, issue, ref)
+	target, err := httpd.ResolveCommentReference(ctx, store, issue, ref)
 	if err != nil {
 		return "", err
 	}
@@ -333,15 +335,15 @@ func heldNotification(issue db.Issue, recipient string) (notification.Value, jso
 // heldNotificationVisibleTx applies the reference visibility rule that reads
 // use to conflict details.
 func heldNotificationVisibleTx(ctx context.Context, tx *sql.Tx, raw jsontext.Value, allowed map[int64]bool) (bool, error) {
-	if notificationReadRestricted(ctx) {
+	if httpd.NotificationReadRestricted(ctx) {
 		for _, ref := range notification.References(raw) {
-			visible, err := notificationHistoryVisibleTx(ctx, tx, ref, allowed)
+			visible, err := httpd.NotificationHistoryVisibleTx(ctx, tx, ref, allowed)
 			if err != nil || !visible {
 				return visible, err
 			}
 		}
 		for _, ref := range notification.IssueReferences(raw) {
-			visible, err := notificationIssueVisibleTx(ctx, tx, ref, allowed)
+			visible, err := httpd.NotificationIssueVisibleTx(ctx, tx, ref, allowed)
 			if err != nil || !visible {
 				return visible, err
 			}

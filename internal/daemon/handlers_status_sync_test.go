@@ -8,7 +8,8 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
-	"go.kenn.io/kata/internal/daemon"
+
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/githubsync"
 	"go.kenn.io/kata/internal/notionsync"
@@ -166,7 +167,7 @@ func TestGitHubStatusSyncEnableRejectsConcurrentModeChange(t *testing.T) {
 		_, err = h.store.UpsertIssueSyncBinding(t.Context(), db.UpsertIssueSyncBindingParams{ProjectID: h.project.ID, Provider: binding.Provider, SourceKey: binding.SourceKey, RemoteID: binding.RemoteID, DisplayName: binding.DisplayName, Config: config, IntervalSeconds: binding.IntervalSeconds})
 		require.NoError(t, err)
 	}}
-	server := startTestServer(t, daemon.ServerConfig{DB: h.store, GitHubSyncFetcher: fetcher})
+	server := startTestServer(t, httpd.Config{DB: h.store, GitHubSyncFetcher: fetcher})
 	delete(body, "status_sync")
 	resp, raw = postJSON(t, server, githubSyncEndpoint(h.project.ID, "enable"), body)
 	require.Equal(t, http.StatusConflict, resp.StatusCode, string(raw))

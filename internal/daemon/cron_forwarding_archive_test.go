@@ -9,12 +9,12 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/kata/internal/config"
-	"go.kenn.io/kata/internal/daemon"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 )
 
 func TestCronSpokeForwardRefusesProjectArchivedDuringPreflight(t *testing.T) {
-	f := newCronForwardFixture(t, func(f *cronForwardFixture, cfg *daemon.ServerConfig) {
+	f := newCronForwardFixture(t, func(f *cronForwardFixture, cfg *httpd.Config) {
 		cfg.Auth = config.AuthConfig{Token: "owner-token"}
 		push := cfg.FederationPushPending
 		cfg.FederationPushPending = func(ctx context.Context, b db.FederationBinding, c config.FederationCredential) error {

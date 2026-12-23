@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/shellquote"
 )
@@ -112,7 +113,7 @@ func (r *guardRefRenderer) qualifiedRef(ctx context.Context, projectID int64, sh
 		name = project.Name
 		r.names[projectID] = name
 	}
-	return qualifiedID(name, shortID)
+	return httpd.QualifiedID(name, shortID)
 }
 
 // eventIssueRef renders the issue a close event points at. The event's
@@ -291,7 +292,7 @@ func humanizeDuration(d time.Duration) string {
 // "sibling-burst" (§3.9) or "duplicate-message" (§3.10); Cohort is set on
 // the burst path and Prior on the duplicate-message path.
 func emitThrottledEvent(
-	ctx context.Context, cfg ServerConfig, issue db.Issue,
+	ctx context.Context, cfg httpd.Config, issue db.Issue,
 	actor string, payload db.CloseThrottledPayload,
 ) error {
 	evt, err := cfg.DB.InsertCloseThrottledEvent(ctx, issue.ID, actor, payload)

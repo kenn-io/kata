@@ -9,8 +9,9 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+
 	"go.kenn.io/kata/internal/api"
-	"go.kenn.io/kata/internal/daemon"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/testenv"
 	"go.kenn.io/kata/internal/uid"
@@ -26,7 +27,7 @@ func TestFederationFreshCurrentProjectHostAuthority(t *testing.T) {
 	} {
 		t.Run(tc.mode, func(t *testing.T) {
 			access := &moveSourceHostAccess{mode: tc.mode}
-			env := testenv.New(t, func(cfg *daemon.ServerConfig) { cfg.HostFederationAccess = access })
+			env := testenv.New(t, func(cfg *httpd.Config) { cfg.HostFederationAccess = access })
 			source, target, issue := seedMovePair(t, env)
 			for _, project := range []db.Project{source, target} {
 				_, err := env.DB.EnableProjectFederation(t.Context(), project.ID, "tester")

@@ -16,8 +16,10 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/daemon"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/sqlitestore"
 	"go.kenn.io/kata/internal/federation"
@@ -111,7 +113,7 @@ func newProviderRecoveryHarness(t *testing.T) *providerRecoveryHarness {
 	}
 	h.allowGrant.Store(true)
 	h.actor.Store("Example User")
-	hubDaemon := daemon.NewServer(daemon.ServerConfig{DB: hubDB, StartedAt: time.Now().UTC()})
+	hubDaemon := daemon.NewServer(httpd.Config{DB: hubDB, StartedAt: time.Now().UTC()})
 	t.Cleanup(func() { _ = hubDaemon.Close() })
 	hubServer := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if token := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer "); token != "" {

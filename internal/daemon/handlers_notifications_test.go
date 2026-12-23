@@ -13,8 +13,10 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/daemon"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/notification"
 	"go.kenn.io/kata/internal/testenv"
@@ -187,7 +189,7 @@ type notificationMoveBeforeWriteStore struct {
 }
 
 func withNotificationMoveBeforeWriteStore(target **notificationMoveBeforeWriteStore) serverOption {
-	return func(cfg *daemon.ServerConfig) {
+	return func(cfg *httpd.Config) {
 		wrapped := &notificationMoveBeforeWriteStore{Storage: cfg.DB}
 		*target = wrapped
 		cfg.DB = wrapped
@@ -232,7 +234,7 @@ func (s *notificationMoveBeforeWriteStore) CreateComment(
 
 func TestNotifyPublishesCommittedProjectAfterConcurrentMove(t *testing.T) {
 	const message = "Inspect the finding"
-	broadcaster := daemon.NewEventBroadcaster()
+	broadcaster := httpd.NewEventBroadcaster()
 	var wrapped *notificationMoveBeforeWriteStore
 	h, projectAID := bootstrapProject(t, withBroadcaster(broadcaster), withNotificationMoveBeforeWriteStore(&wrapped))
 	source, _, err := h.DB().CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: projectAID, Title: "Movable issue", Author: "worker"})
@@ -240,7 +242,7 @@ func TestNotifyPublishesCommittedProjectAfterConcurrentMove(t *testing.T) {
 	projectB, err := h.DB().CreateProject(t.Context(), "hub-project")
 	require.NoError(t, err)
 	wrapped.toProjectID = projectB.ID
-	sub := broadcaster.Subscribe(daemon.SubFilter{ProjectID: projectB.ID})
+	sub := broadcaster.Subscribe(httpd.SubFilter{ProjectID: projectB.ID})
 	defer sub.Unsub()
 
 	resp, body := postJSON(t, h.ts.(*httptest.Server), issueURLRef(projectAID, source.ShortID, "notifications"),
@@ -259,7 +261,7 @@ func TestNotifyPublishesCommittedProjectAfterConcurrentMove(t *testing.T) {
 }
 
 func TestCommentPublishesRetainedEventsByCommittedProjectAfterMove(t *testing.T) {
-	broadcaster := daemon.NewEventBroadcaster()
+	broadcaster := httpd.NewEventBroadcaster()
 	var wrapped *notificationMoveBeforeWriteStore
 	h, projectAID := bootstrapProject(t, withBroadcaster(broadcaster), withNotificationMoveBeforeWriteStore(&wrapped))
 	source, _, err := h.DB().CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: projectAID, Title: "Movable issue", Author: "worker"})
@@ -276,7 +278,7 @@ func TestCommentPublishesRetainedEventsByCommittedProjectAfterMove(t *testing.T)
 	projectB, err := h.DB().CreateProject(t.Context(), "hub-project")
 	require.NoError(t, err)
 	wrapped.toProjectID = projectB.ID
-	sub := broadcaster.Subscribe(daemon.SubFilter{ProjectID: projectB.ID})
+	sub := broadcaster.Subscribe(httpd.SubFilter{ProjectID: projectB.ID})
 	defer sub.Unsub()
 
 	resp, body := postJSON(t, h.ts.(*httptest.Server), issueURLRef(projectAID, source.ShortID, "comments"),
@@ -317,7 +319,7 @@ func TestNotifyRejectsDetachedScopedSource(t *testing.T) {
 	parent, err := env.DB.ParentOf(t.Context(), source.ID)
 	require.NoError(t, err)
 	wrapped := &notificationDetachStore{Storage: env.DB, detach: func() error { return env.DB.DeleteLinkByID(t.Context(), parent.ID) }}
-	cfg := daemon.ServerConfig{DB: wrapped, StartedAt: time.Now().UTC()}
+	cfg := httpd.Config{DB: wrapped, StartedAt: time.Now().UTC()}
 	cfg.Auth.RequireTokenIdentity = true
 	cfg.Auth.Token = "bootstrap-token"
 	d := daemon.NewServer(cfg)

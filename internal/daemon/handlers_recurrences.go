@@ -6,17 +6,16 @@ import (
 	"encoding/json/v2"
 	"errors"
 	"fmt"
-	"strconv"
-	"strings"
 
 	"github.com/danielgtaylor/huma/v2"
 
 	"go.kenn.io/kata/internal/api"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 )
 
 // registerRecurrencesHandlers installs the five recurrence CRUD routes.
-func registerRecurrencesHandlers(humaAPI huma.API, cfg ServerConfig) {
+func registerRecurrencesHandlers(humaAPI huma.API, cfg httpd.Config) {
 	huma.Register(humaAPI, huma.Operation{
 		OperationID:   "createRecurrence",
 		Method:        "POST",
@@ -50,27 +49,6 @@ func registerRecurrencesHandlers(humaAPI huma.API, cfg ServerConfig) {
 	}, deleteRecurrenceHandler(cfg))
 }
 
-// parseIfMatchRevision parses an If-Match header in the form `"rev-N"`
-// (quoted ETag, where N is the revision integer) and returns N.
-// Returns an api.NewError(400, ...) if the value is missing or malformed.
-func parseIfMatchRevision(raw string) (int64, error) {
-	if raw == "" {
-		return 0, api.NewError(400, "validation", "If-Match header required", "", nil)
-	}
-	if len(raw) < 2 || raw[0] != '"' || raw[len(raw)-1] != '"' {
-		return 0, api.NewError(400, "validation", "If-Match must be a quoted ETag", "", nil)
-	}
-	inner := raw[1 : len(raw)-1]
-	if !strings.HasPrefix(inner, "rev-") {
-		return 0, api.NewError(400, "validation", "If-Match must be of the form rev-N", "", nil)
-	}
-	n, err := strconv.ParseInt(inner[len("rev-"):], 10, 64)
-	if err != nil {
-		return 0, api.NewError(400, "validation", "If-Match revision is not a valid integer", "", nil)
-	}
-	return n, nil
-}
-
 // activeRecurrenceByUID returns a recurrence by UID only when both the
 // recurrence and its parent project are not soft-deleted. All failure modes
 // return 404 errors to keep parent-project archival invisible to clients.
@@ -78,7 +56,7 @@ func activeRecurrenceByUID(
 	ctx context.Context, d db.Storage, projectID int64, recUID string,
 ) (db.Recurrence, error) {
 	notFound := func() error {
-		if _, mounted := ctx.Value(hostAccessStateContextKey{}).(*hostAccessState); mounted {
+		if _, mounted := ctx.Value(httpd.HostAccessStateContextKey{}).(*httpd.HostAccessState); mounted {
 			return api.NewError(404, "not_found", "resource not found", "", nil)
 		}
 		return api.NewError(404, "not_found",
@@ -92,25 +70,25 @@ func activeRecurrenceByUID(
 		return db.Recurrence{}, notFound()
 	}
 	if rec.ProjectID != projectID {
-		if _, mounted := ctx.Value(hostAccessStateContextKey{}).(*hostAccessState); mounted {
+		if _, mounted := ctx.Value(httpd.HostAccessStateContextKey{}).(*httpd.HostAccessState); mounted {
 			return db.Recurrence{}, notFound()
 		}
 		return db.Recurrence{}, api.NewError(404, "not_found",
 			fmt.Sprintf("recurrence %q not in project %d", recUID, projectID), "", nil)
 	}
-	if _, err := activeProjectByID(ctx, d, projectID); err != nil {
+	if _, err := httpd.ActiveProjectByID(ctx, d, projectID); err != nil {
 		return db.Recurrence{}, err
 	}
 	return rec, nil
 }
 
-func createRecurrenceHandler(cfg ServerConfig) func(context.Context, *api.CreateRecurrenceRequest) (*api.CreateRecurrenceResponse, error) {
+func createRecurrenceHandler(cfg httpd.Config) func(context.Context, *api.CreateRecurrenceRequest) (*api.CreateRecurrenceResponse, error) {
 	return func(ctx context.Context, in *api.CreateRecurrenceRequest) (*api.CreateRecurrenceResponse, error) {
-		actor, err := attributedActor(ctx, in.Body.Actor)
+		actor, err := httpd.AttributedActor(ctx, in.Body.Actor)
 		if err != nil {
 			return nil, err
 		}
-		if _, err := activeProjectByID(ctx, cfg.DB, in.ProjectID); err != nil {
+		if _, err := httpd.ActiveProjectByID(ctx, cfg.DB, in.ProjectID); err != nil {
 			return nil, err
 		}
 		if err := rejectPriorityLabels(in.Body.Template.Labels, "remove the priority label from the issue or template and set the template priority"); err != nil {
@@ -141,7 +119,7 @@ func createRecurrenceHandler(cfg ServerConfig) func(context.Context, *api.Create
 				return nil, api.NewError(400, "validation",
 					"If-Match applies to the initial issue; it needs initial_issue_ref", "", nil)
 			}
-			rev, parseErr := parseIfMatchRevision(in.IfMatch)
+			rev, parseErr := httpd.ParseIfMatchRevision(in.IfMatch)
 			if parseErr != nil {
 				return nil, parseErr
 			}
@@ -150,7 +128,7 @@ func createRecurrenceHandler(cfg ServerConfig) func(context.Context, *api.Create
 		var rec db.Recurrence
 		var events []db.Event
 		if in.Body.InitialIssueRef != "" {
-			issue, resolveErr := activeIssueByRef(
+			issue, resolveErr := httpd.ActiveIssueByRef(
 				ctx, cfg.DB, in.ProjectID, in.Body.InitialIssueRef, db.IncludeDeletedNo)
 			if resolveErr != nil {
 				return nil, resolveErr
@@ -184,10 +162,10 @@ func createRecurrenceHandler(cfg ServerConfig) func(context.Context, *api.Create
 			return nil, api.NewError(400, "validation", err.Error(), "", nil)
 		}
 		if errors.Is(err, db.ErrFederatedReadOnly) {
-			return nil, federationReadOnlyError(err)
+			return nil, httpd.FederationReadOnlyError(err)
 		}
 		if err != nil {
-			return nil, internalAPIError(err)
+			return nil, httpd.InternalAPIError(err)
 		}
 		cfg.Publish().Events(in.ProjectID, events)
 		out := &api.CreateRecurrenceResponse{}
@@ -196,14 +174,14 @@ func createRecurrenceHandler(cfg ServerConfig) func(context.Context, *api.Create
 	}
 }
 
-func listRecurrencesHandler(cfg ServerConfig) func(context.Context, *api.ListRecurrencesRequest) (*api.ListRecurrencesResponse, error) {
+func listRecurrencesHandler(cfg httpd.Config) func(context.Context, *api.ListRecurrencesRequest) (*api.ListRecurrencesResponse, error) {
 	return func(ctx context.Context, in *api.ListRecurrencesRequest) (*api.ListRecurrencesResponse, error) {
-		if _, err := activeProjectByID(ctx, cfg.DB, in.ProjectID); err != nil {
+		if _, err := httpd.ActiveProjectByID(ctx, cfg.DB, in.ProjectID); err != nil {
 			return nil, err
 		}
 		list, err := cfg.DB.ListRecurrencesByProject(ctx, in.ProjectID)
 		if err != nil {
-			return nil, internalAPIError(err)
+			return nil, httpd.InternalAPIError(err)
 		}
 		if list == nil {
 			list = []db.Recurrence{}
@@ -214,7 +192,7 @@ func listRecurrencesHandler(cfg ServerConfig) func(context.Context, *api.ListRec
 	}
 }
 
-func showRecurrenceHandler(cfg ServerConfig) func(context.Context, *api.ShowRecurrenceRequest) (*api.ShowRecurrenceResponse, error) {
+func showRecurrenceHandler(cfg httpd.Config) func(context.Context, *api.ShowRecurrenceRequest) (*api.ShowRecurrenceResponse, error) {
 	return func(ctx context.Context, in *api.ShowRecurrenceRequest) (*api.ShowRecurrenceResponse, error) {
 		rec, err := activeRecurrenceByUID(ctx, cfg.DB, in.ProjectID, in.RecurrenceUID)
 		if err != nil {
@@ -226,13 +204,13 @@ func showRecurrenceHandler(cfg ServerConfig) func(context.Context, *api.ShowRecu
 	}
 }
 
-func patchRecurrenceHandler(cfg ServerConfig) func(context.Context, *api.PatchRecurrenceRequest) (*api.PatchRecurrenceResponse, error) {
+func patchRecurrenceHandler(cfg httpd.Config) func(context.Context, *api.PatchRecurrenceRequest) (*api.PatchRecurrenceResponse, error) {
 	return func(ctx context.Context, in *api.PatchRecurrenceRequest) (*api.PatchRecurrenceResponse, error) {
-		actor, err := attributedActor(ctx, in.Body.Actor)
+		actor, err := httpd.AttributedActor(ctx, in.Body.Actor)
 		if err != nil {
 			return nil, err
 		}
-		rev, err := parseIfMatchRevision(in.IfMatch)
+		rev, err := httpd.ParseIfMatchRevision(in.IfMatch)
 		if err != nil {
 			return nil, err
 		}
@@ -265,7 +243,7 @@ func patchRecurrenceHandler(cfg ServerConfig) func(context.Context, *api.PatchRe
 			if in.Body.Template.Labels != nil {
 				labels = *in.Body.Template.Labels
 			} else if err := json.Unmarshal([]byte(rec.TemplateLabels), &labels); err != nil {
-				return nil, internalAPIError(err)
+				return nil, httpd.InternalAPIError(err)
 			}
 			if err := rejectPriorityLabels(labels, "remove the priority label from the issue or template and set the template priority"); err != nil {
 				return nil, err
@@ -293,10 +271,10 @@ func patchRecurrenceHandler(cfg ServerConfig) func(context.Context, *api.PatchRe
 			return nil, api.NewError(400, "validation", err.Error(), "", nil)
 		}
 		if errors.Is(err, db.ErrFederatedReadOnly) {
-			return nil, federationReadOnlyError(err)
+			return nil, httpd.FederationReadOnlyError(err)
 		}
 		if err != nil {
-			return nil, internalAPIError(err)
+			return nil, httpd.InternalAPIError(err)
 		}
 		out := &api.PatchRecurrenceResponse{}
 		out.ETag = fmt.Sprintf(`"rev-%d"`, res.NewRevision)
@@ -309,13 +287,13 @@ func patchRecurrenceHandler(cfg ServerConfig) func(context.Context, *api.PatchRe
 	}
 }
 
-func deleteRecurrenceHandler(cfg ServerConfig) func(context.Context, *api.DeleteRecurrenceRequest) (*api.DeleteRecurrenceResponse, error) {
+func deleteRecurrenceHandler(cfg httpd.Config) func(context.Context, *api.DeleteRecurrenceRequest) (*api.DeleteRecurrenceResponse, error) {
 	return func(ctx context.Context, in *api.DeleteRecurrenceRequest) (*api.DeleteRecurrenceResponse, error) {
-		actor, err := attributedActor(ctx, in.Actor)
+		actor, err := httpd.AttributedActor(ctx, in.Actor)
 		if err != nil {
 			return nil, err
 		}
-		rev, err := parseIfMatchRevision(in.IfMatch)
+		rev, err := httpd.ParseIfMatchRevision(in.IfMatch)
 		if err != nil {
 			return nil, err
 		}
@@ -331,10 +309,10 @@ func deleteRecurrenceHandler(cfg ServerConfig) func(context.Context, *api.Delete
 				fmt.Sprintf("recurrence revision is %d", rce.CurrentRevision), "", nil)
 		}
 		if err != nil {
-			if apiErr := federationReadOnlyError(err); apiErr != nil {
+			if apiErr := httpd.FederationReadOnlyError(err); apiErr != nil {
 				return nil, apiErr
 			}
-			return nil, internalAPIError(err)
+			return nil, httpd.InternalAPIError(err)
 		}
 		cfg.Publish().Event(in.ProjectID, event)
 		return &api.DeleteRecurrenceResponse{}, nil

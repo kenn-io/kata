@@ -18,9 +18,11 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
 	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/daemon"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/federation"
 	"go.kenn.io/kata/internal/federationcoord"
@@ -295,7 +297,7 @@ func TestRebindFederationReplicaWaitsForImmediateClaimForwardCommit(t *testing.T
 			blockingStore := rebindBlockingClaimCommitStore{
 				Storage: store, commitStarted: commitStarted, commitRelease: commitRelease,
 			}
-			server := startTestServer(t, daemon.ServerConfig{
+			server := startTestServer(t, httpd.Config{
 				DB: blockingStore, StartedAt: now, FederationCredentials: credentials,
 				FederationCatalog: []config.CatalogDaemonConfig{{
 					Name: "primary-hub", URL: rebindTargetURL,
@@ -1438,7 +1440,7 @@ func TestRebindFederationReplicaBusyHub(t *testing.T) {
 	previousTransport := http.DefaultTransport
 	http.DefaultTransport = hub.Client().Transport
 	t.Cleanup(func() { http.DefaultTransport = previousTransport })
-	server := startTestServer(t, daemon.ServerConfig{DB: store, FederationCredentials: credentials, FederationCatalog: []config.CatalogDaemonConfig{{Name: "primary-hub", URL: hub.URL, AllowInsecure: true}}})
+	server := startTestServer(t, httpd.Config{DB: store, FederationCredentials: credentials, FederationCatalog: []config.CatalogDaemonConfig{{Name: "primary-hub", URL: hub.URL, AllowInsecure: true}}})
 	path := fmt.Sprintf("/api/v1/federation/replicas/%d/actions/rebind", project.ID)
 	resp, raw := doReq(t, server, http.MethodPost, path, map[string]any{"hub_catalog": "primary-hub"}, nil)
 	assertAPIError(t, resp.StatusCode, raw, 429, "server_busy")

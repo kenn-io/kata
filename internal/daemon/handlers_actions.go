@@ -12,8 +12,8 @@ import (
 	"github.com/danielgtaylor/huma/v2"
 
 	"go.kenn.io/kata/internal/api"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
-	"go.kenn.io/kata/internal/shortid"
 	"go.kenn.io/kata/internal/transcript"
 )
 
@@ -21,7 +21,7 @@ import (
 // CloseIssue and ReopenIssue return changed=false with a nil event when the
 // issue is already in the target state; both fields propagate verbatim into
 // the MutationResponse envelope.
-func registerActionsHandlers(humaAPI huma.API, cfg ServerConfig) {
+func registerActionsHandlers(humaAPI huma.API, cfg httpd.Config) {
 	huma.Register(humaAPI, huma.Operation{
 		OperationID: "closeIssue",
 		Method:      "POST",
@@ -32,7 +32,7 @@ func registerActionsHandlers(humaAPI huma.API, cfg ServerConfig) {
 			return nil, api.NewError(400, "retry_protocol_required",
 				"retry_protocol close-v1 is required with close retry headers", "", nil)
 		}
-		actor, err := attributedActor(ctx, in.Body.Actor)
+		actor, err := httpd.AttributedActor(ctx, in.Body.Actor)
 		if err != nil {
 			return nil, err
 		}
@@ -62,7 +62,7 @@ func registerActionsHandlers(humaAPI huma.API, cfg ServerConfig) {
 		if in.Body.Source == "tui" && in.Body.Reason == "" {
 			in.Body.Reason = "done"
 		}
-		ifMatchRev, err := parseOptionalIfMatchRevision(in.IfMatch)
+		ifMatchRev, err := httpd.ParseOptionalIfMatchRevision(in.IfMatch)
 		if err != nil {
 			return nil, err
 		}
@@ -74,22 +74,22 @@ func registerActionsHandlers(humaAPI huma.API, cfg ServerConfig) {
 		// claiming a TUI origin; require full validation in that case
 		// so duplicate/superseded closes still must carry their typed
 		// targets and won't corrupt the audit trail.
-		tuiBypass := tuiBypassAllowed(ctx, in.Body.Source, in.Body.Reason)
+		tuiBypass := httpd.TUIBypassAllowed(ctx, in.Body.Source, in.Body.Reason)
 		var actorSubject string
-		if principal, ok := PrincipalFromContext(ctx); ok && principal.Kind == PrincipalHost {
+		if principal, ok := httpd.PrincipalFromContext(ctx); ok && principal.Kind == httpd.PrincipalHost {
 			actorSubject = principal.Subject
 		}
 		// The owner's own browser session may close Done with no note or
 		// evidence. The session kind decides, never the request body.
-		principal, _ := PrincipalFromContext(ctx)
-		proofOptional := principal.Kind == PrincipalWebLocal && in.Body.Reason == "done"
+		principal, _ := httpd.PrincipalFromContext(ctx)
+		proofOptional := principal.Kind == httpd.PrincipalWebLocal && in.Body.Reason == "done"
 		idempotencyFingerprint := ""
 		includeDeleted := db.IncludeDeletedNo
 		if in.IdempotencyKey != "" {
 			// Receipts remain replayable after a soft delete.
 			includeDeleted = db.IncludeDeletedYes
 		}
-		issue, err := activeIssueByRef(ctx, cfg.DB, in.ProjectID, in.Ref, includeDeleted)
+		issue, err := httpd.ActiveIssueByRef(ctx, cfg.DB, in.ProjectID, in.Ref, includeDeleted)
 		if err != nil {
 			return nil, err
 		}
@@ -99,7 +99,7 @@ func registerActionsHandlers(humaAPI huma.API, cfg ServerConfig) {
 			// lookup below remains scoped to the resolved issue and project.
 			release, err := cfg.DB.AcquireIdempotencyLock(ctx, 0, "issue.closed\x00"+in.IdempotencyKey)
 			if err != nil {
-				return nil, internalAPIError(err)
+				return nil, httpd.InternalAPIError(err)
 			}
 			defer func() { _ = release() }()
 			match, err := lookupCloseIdempotencyMatchForIssue(ctx, cfg, issue, in.IdempotencyKey)
@@ -159,7 +159,7 @@ func registerActionsHandlers(humaAPI huma.API, cfg ServerConfig) {
 		if err != nil {
 			return nil, api.NewError(400, "validation", err.Error(), "", nil)
 		}
-		verificationFenceID, err := checkCloseVerification(ctx, cfg, issue, in.Body, dbEvidence)
+		verificationFenceID, err := httpd.CheckCloseVerification(ctx, cfg, issue, in.Body, dbEvidence)
 		if err != nil {
 			return nil, err
 		}
@@ -185,7 +185,7 @@ func registerActionsHandlers(humaAPI huma.API, cfg ServerConfig) {
 							Parent: parentRef,
 							Cohort: cohort,
 						}); err != nil {
-						return nil, internalAPIError(err)
+						return nil, httpd.InternalAPIError(err)
 					}
 				}
 				return nil, api.NewError(429, "sibling_throttle",
@@ -201,7 +201,7 @@ func registerActionsHandlers(humaAPI huma.API, cfg ServerConfig) {
 							Parent: parentRef,
 							Prior:  &priorRef,
 						}); err != nil {
-						return nil, internalAPIError(err)
+						return nil, httpd.InternalAPIError(err)
 					}
 				}
 				return nil, api.NewError(429, "duplicate_message",
@@ -241,7 +241,7 @@ func registerActionsHandlers(humaAPI huma.API, cfg ServerConfig) {
 				IdempotencyKey:            in.IdempotencyKey,
 				IdempotencyFingerprint:    idempotencyFingerprint,
 				VerificationFenceEventID:  verificationFenceID,
-				DisallowRecurrenceEffects: issueScopeFromContext(ctx) != nil,
+				DisallowRecurrenceEffects: httpd.IssueScopeFromContext(ctx) != nil,
 			})
 			if len(events) > 0 {
 				evt = &events[0]
@@ -250,7 +250,7 @@ func registerActionsHandlers(humaAPI huma.API, cfg ServerConfig) {
 		})
 		if err == nil && changed {
 			cfg.Publish().EventsByProject(events)
-			captureCoreAction(ctx, cfg, "issue_closed", in.Surface)
+			httpd.CaptureCoreAction(ctx, cfg, "issue_closed", in.Surface)
 		}
 		if err != nil {
 			// A connection can fail after the database commits. The keyed
@@ -266,7 +266,7 @@ func registerActionsHandlers(humaAPI huma.API, cfg ServerConfig) {
 				if match != nil {
 					if len(events) > 0 && events[0].UID == match.Event.UID {
 						cfg.Publish().EventsByProject(events)
-						captureCoreAction(ctx, cfg, "issue_closed", in.Surface)
+						httpd.CaptureCoreAction(ctx, cfg, "issue_closed", in.Surface)
 					}
 					return closeIdempotencyResponse(ctx, cfg, match, idempotencyFingerprint)
 				}
@@ -300,7 +300,7 @@ func registerActionsHandlers(humaAPI huma.API, cfg ServerConfig) {
 					"operation would affect resources outside the credential scope", "", nil)
 			}
 			if errors.Is(err, db.ErrFederatedReadOnly) {
-				return nil, federationReadOnlyError(err)
+				return nil, httpd.FederationReadOnlyError(err)
 			}
 			if errors.Is(err, db.ErrConfirmationRequired) {
 				return nil, api.NewError(409, "confirmation_required",
@@ -316,7 +316,7 @@ func registerActionsHandlers(humaAPI huma.API, cfg ServerConfig) {
 			if errors.Is(err, db.ErrEvidenceTargetUnavailable) {
 				return nil, api.NewError(400, "validation", "evidence target issue was deleted before the close committed", "", nil)
 			}
-			return nil, internalAPIError(err)
+			return nil, httpd.InternalAPIError(err)
 		}
 		// A database retry can observe that its first attempt committed even
 		// when the commit response was lost. Recover that attempt's receipt
@@ -334,7 +334,7 @@ func registerActionsHandlers(humaAPI huma.API, cfg ServerConfig) {
 				"issue was closed by another request before this close committed",
 				"retry after reopening, or omit --idempotency-key to accept the current state", nil)
 		}
-		evt, err = scopedMutationEvent(ctx, cfg.DB, evt)
+		evt, err = httpd.ScopedMutationEvent(ctx, cfg.DB, evt)
 		if err != nil {
 			return nil, err
 		}
@@ -350,20 +350,20 @@ func registerActionsHandlers(humaAPI huma.API, cfg ServerConfig) {
 		Method:      "POST",
 		Path:        "/api/v1/projects/{project_id}/issues/{ref}/actions/reopen",
 	}, func(ctx context.Context, in *api.ActionRequest) (*api.MutationResponse, error) {
-		actor, err := attributedActor(ctx, in.Body.Actor)
+		actor, err := httpd.AttributedActor(ctx, in.Body.Actor)
 		if err != nil {
 			return nil, err
 		}
-		ifMatchRev, err := parseOptionalIfMatchRevision(in.IfMatch)
+		ifMatchRev, err := httpd.ParseOptionalIfMatchRevision(in.IfMatch)
 		if err != nil {
 			return nil, err
 		}
-		issue, err := activeIssueByRef(ctx, cfg.DB, in.ProjectID, in.Ref, db.IncludeDeletedNo)
+		issue, err := httpd.ActiveIssueByRef(ctx, cfg.DB, in.ProjectID, in.Ref, db.IncludeDeletedNo)
 		if err != nil {
 			return nil, err
 		}
 		if ifMatchRev != nil && issue.Revision != *ifMatchRev {
-			return nil, issueRevisionConflictError(issue.Revision)
+			return nil, httpd.IssueRevisionConflictError(issue.Revision)
 		}
 		if issue.Status == "open" {
 			out := &api.MutationResponse{}
@@ -385,17 +385,17 @@ func registerActionsHandlers(humaAPI huma.API, cfg ServerConfig) {
 		})
 		if err != nil {
 			if conflict, ok := errors.AsType[*db.RevisionConflictError](err); ok {
-				return nil, issueRevisionConflictError(conflict.CurrentRevision)
+				return nil, httpd.IssueRevisionConflictError(conflict.CurrentRevision)
 			}
-			if apiErr := federationReadOnlyError(err); apiErr != nil {
+			if apiErr := httpd.FederationReadOnlyError(err); apiErr != nil {
 				return nil, apiErr
 			}
-			return nil, internalAPIError(err)
+			return nil, httpd.InternalAPIError(err)
 		}
 		if changed && evt != nil {
 			cfg.Publish().Event(evt.ProjectID, *evt)
 		}
-		evt, err = scopedMutationEvent(ctx, cfg.DB, evt)
+		evt, err = httpd.ScopedMutationEvent(ctx, cfg.DB, evt)
 		if err != nil {
 			return nil, err
 		}
@@ -407,7 +407,7 @@ func registerActionsHandlers(humaAPI huma.API, cfg ServerConfig) {
 	})
 }
 
-func withParentReady(cfg ServerConfig, handler func(context.Context, *api.CloseActionRequest) (*api.MutationResponse, error)) func(context.Context, *api.CloseActionRequest) (*api.MutationResponse, error) {
+func withParentReady(cfg httpd.Config, handler func(context.Context, *api.CloseActionRequest) (*api.MutationResponse, error)) func(context.Context, *api.CloseActionRequest) (*api.MutationResponse, error) {
 	return func(ctx context.Context, in *api.CloseActionRequest) (*api.MutationResponse, error) {
 		out, err := handler(ctx, in)
 		if err != nil || out == nil || !out.Body.Changed || out.Body.Event == nil || out.Body.Event.ReadyParentID == 0 {
@@ -422,7 +422,7 @@ func withParentReady(cfg ServerConfig, handler func(context.Context, *api.CloseA
 
 func tryCloseIdempotencyMatch(
 	ctx context.Context,
-	cfg ServerConfig,
+	cfg httpd.Config,
 	issue db.Issue,
 	key, fingerprint string,
 ) (*api.MutationResponse, error) {
@@ -440,12 +440,12 @@ func tryCloseIdempotencyMatch(
 // even when a later move left it in an intermediate project. New keys still
 // check the current project for collisions with another issue's close.
 func lookupCloseIdempotencyMatchForIssue(
-	ctx context.Context, cfg ServerConfig, issue db.Issue, key string,
+	ctx context.Context, cfg httpd.Config, issue db.Issue, key string,
 ) (*db.IdempotencyMatch, error) {
 	match, err := cfg.DB.LookupIssueMutationIdempotencyByIssue(
 		ctx, issue.UID, "issue.closed", key, time.Now().Add(-idempotencyWindow))
 	if err != nil {
-		return nil, internalAPIError(err)
+		return nil, httpd.InternalAPIError(err)
 	}
 	if match != nil {
 		return match, nil
@@ -454,33 +454,33 @@ func lookupCloseIdempotencyMatchForIssue(
 }
 
 func lookupCloseIdempotencyMatch(
-	ctx context.Context, cfg ServerConfig, projectID int64, key string,
+	ctx context.Context, cfg httpd.Config, projectID int64, key string,
 ) (*db.IdempotencyMatch, error) {
 	match, err := cfg.DB.LookupIssueMutationIdempotency(
 		ctx, projectID, "issue.closed", key, time.Now().Add(-idempotencyWindow))
 	if err != nil {
-		return nil, internalAPIError(err)
+		return nil, httpd.InternalAPIError(err)
 	}
 	return match, nil
 }
 
 func closeIdempotencyResponse(
-	ctx context.Context, cfg ServerConfig, match *db.IdempotencyMatch, fingerprint string,
+	ctx context.Context, cfg httpd.Config, match *db.IdempotencyMatch, fingerprint string,
 ) (*api.MutationResponse, error) {
 	current, err := cfg.DB.IssueByID(ctx, match.IssueID)
 	if err != nil {
-		return nil, internalAPIError(err)
+		return nil, httpd.InternalAPIError(err)
 	}
 	// The issue may have moved since the original close. Replaying the
 	// receipt exposes its current state, so the project it lives in now must
 	// be active and inside the caller's host scope.
-	if _, err := activeProjectByID(ctx, cfg.DB, current.ProjectID); err != nil {
+	if _, err := httpd.ActiveProjectByID(ctx, cfg.DB, current.ProjectID); err != nil {
 		return nil, err
 	}
-	if _, err := authorizeHostProjectScope(ctx, []int64{current.ProjectID}, nil, false); err != nil {
+	if _, err := httpd.AuthorizeHostProjectScope(ctx, []int64{current.ProjectID}, nil, false); err != nil {
 		return nil, err
 	}
-	if err := authorizeIssueScopedIssue(ctx, cfg.DB, current); err != nil {
+	if err := httpd.AuthorizeIssueScopedIssue(ctx, cfg.DB, current); err != nil {
 		return nil, err
 	}
 	if match.Fingerprint != fingerprint || !closeReceiptSubjectMatches(ctx, match.Event.Payload) {
@@ -488,7 +488,7 @@ func closeIdempotencyResponse(
 			"idempotency key matched a prior close with a different fingerprint",
 			"use a fresh key or send the exact original close request", nil)
 	}
-	original, err := scopedMutationEvent(ctx, cfg.DB, &match.Event)
+	original, err := httpd.ScopedMutationEvent(ctx, cfg.DB, &match.Event)
 	if err != nil {
 		return nil, err
 	}
@@ -511,8 +511,8 @@ func closeReceiptSubjectMatches(ctx context.Context, payload string) bool {
 	if err := json.Unmarshal([]byte(payload), &event); err != nil {
 		return false
 	}
-	principal, ok := PrincipalFromContext(ctx)
-	return event.ActorSubject == "" || (ok && principal.Kind == PrincipalHost && principal.Subject == event.ActorSubject)
+	principal, ok := httpd.PrincipalFromContext(ctx)
+	return event.ActorSubject == "" || (ok && principal.Kind == httpd.PrincipalHost && principal.Subject == event.ActorSubject)
 }
 
 func parentCloseRefusal(ctx context.Context, refusal error, hint string) error {
@@ -523,133 +523,10 @@ func parentCloseRefusal(ctx context.Context, refusal error, hint string) error {
 
 func scopedCloseRefusal(ctx context.Context, unrestricted, scoped string) string {
 	_, restricted := db.AuthorizedProjects(ctx)
-	if restricted || issueScopeFromContext(ctx) != nil {
+	if restricted || httpd.IssueScopeFromContext(ctx) != nil {
 		return scoped
 	}
 	return unrestricted
-}
-
-func scopedMutationEvent(
-	ctx context.Context, store db.Storage, event *db.Event,
-) (*db.Event, error) {
-	scope := issueScopeFromContext(ctx)
-	if event == nil {
-		return event, nil
-	}
-	if scope == nil {
-		if _, restricted := db.AuthorizedProjects(ctx); !restricted {
-			return event, nil
-		}
-		return projectScopedMutationEvent(ctx, store, event)
-	}
-	allowed, _, err := issueScopedAllowedIDSet(ctx, store)
-	if err != nil {
-		return nil, err
-	}
-	projectedEvents, visibleEvents, err := projectIssueScopedEvents(ctx, store, []db.Event{*event}, allowed, scope.ProjectUID)
-	if err != nil {
-		return nil, internalAPIError(err)
-	}
-	if !visibleEvents[0] {
-		return nil, nil
-	}
-	return &projectedEvents[0], nil
-}
-
-// projectScopedMutationEvent applies the event-read reference boundary to
-// mutation receipts. A receipt may refer to issues that are no longer inside
-// the caller's authorized project scope, even when its subject issue remains
-// accessible.
-func projectScopedMutationEvent(
-	ctx context.Context, store db.Storage, event *db.Event,
-) (*db.Event, error) {
-	lookup := newProjectScopeEventIssueLookup(ctx, store)
-	reset, err := db.EventRequiresProjectScopeReset(ctx, *event, lookup.IssueByUID, lookup.IssueByRef, lookup.CommentIssueByUID)
-	if err != nil {
-		return nil, err
-	}
-	if reset {
-		return nil, nil
-	}
-	return event, nil
-}
-
-func newProjectScopeEventIssueLookup(ctx context.Context, store db.Storage) *db.EventIssueLookup {
-	return db.NewEventIssueLookup(
-		func(uid string) (db.Issue, error) {
-			return store.IssueByUID(ctx, uid, db.IncludeDeletedYes)
-		},
-		func(projectUID, ref string) (db.Issue, error) {
-			parsed, err := shortid.Parse(ref)
-			if err != nil {
-				return db.Issue{}, db.ErrNotFound
-			}
-			if parsed.ULID != "" {
-				return store.IssueByUID(ctx, parsed.ULID, db.IncludeDeletedYes)
-			}
-
-			var project db.Project
-			if parsed.Project != "" {
-				project, err = store.ProjectByNameIncludingArchived(ctx, parsed.Project)
-			} else {
-				project, err = store.ProjectByUID(ctx, projectUID)
-			}
-			if err != nil {
-				return db.Issue{}, err
-			}
-			issue, err := store.IssueByShortID(ctx, project.ID, parsed.ShortID, db.IncludeDeletedYes)
-			if err != nil {
-				return db.Issue{}, err
-			}
-			// Event projection uses direct reference lookup. IssueByShortID can
-			// follow historical moved aliases, so reject a result that is not the
-			// current row for this exact project-local reference.
-			if issue.ProjectID != project.ID || issue.ShortID != parsed.ShortID {
-				return db.Issue{}, db.ErrNotFound
-			}
-			return issue, nil
-		},
-		func(uid string) (db.Issue, error) {
-			owners, err := store.CommentIssueIDsByUIDs(ctx, []string{uid})
-			if err != nil {
-				return db.Issue{}, err
-			}
-			id, found := owners[uid]
-			if !found {
-				return db.Issue{}, db.ErrNotFound
-			}
-			return store.IssueByID(ctx, id)
-		},
-	)
-}
-
-// scopedMutationEvents is the multi-event form of scopedMutationEvent for
-// responses that carry an ordered batch (e.g. the atomic edit response).
-// The second return reports whether the caller is issue-scoped: unscoped
-// callers get their slice back untouched so raw responses never change.
-func scopedMutationEvents(
-	ctx context.Context, store db.Storage, events []db.Event,
-) ([]db.Event, bool, error) {
-	scope := issueScopeFromContext(ctx)
-	if scope == nil || len(events) == 0 {
-		return events, false, nil
-	}
-	allowed, _, err := issueScopedAllowedIDSet(ctx, store)
-	if err != nil {
-		return nil, true, err
-	}
-	projected, visible, err := projectIssueScopedEvents(ctx, store, events, allowed, scope.ProjectUID)
-	if err != nil {
-		return nil, true, internalAPIError(err)
-	}
-	projectedEvents := make([]db.Event, 0, len(events))
-	for index := range events {
-		if !visible[index] {
-			continue
-		}
-		projectedEvents = append(projectedEvents, projected[index])
-	}
-	return projectedEvents, true, nil
 }
 
 func closeIdempotencyFingerprint(
@@ -708,11 +585,11 @@ func resolveEvidenceTargets(
 		// closeIssue requires complete AllProjects host authority before
 		// dispatch, including targets reached through historical references.
 		// The issue/token boundary still needs the per-issue check below.
-		target, err := resolveLinkTargetRef(ctx, store, projectID, e.IssueRef, db.IncludeDeletedNo)
+		target, err := httpd.ResolveLinkTargetRef(ctx, store, projectID, e.IssueRef, db.IncludeDeletedNo)
 		if err == nil && target.ProjectID != projectID {
-			_, err = activeProjectByID(ctx, store, target.ProjectID)
+			_, err = httpd.ActiveProjectByID(ctx, store, target.ProjectID)
 		}
-		if err != nil || authorizeIssueScopedIssue(ctx, store, target) != nil {
+		if err != nil || httpd.AuthorizeIssueScopedIssue(ctx, store, target) != nil {
 			return nil, fmt.Errorf("evidence[%d] %s target %q does not exist or is unavailable",
 				i, e.Type, e.IssueRef)
 		}

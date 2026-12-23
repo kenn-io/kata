@@ -11,8 +11,10 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+
 	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/daemon"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/testenv"
 	"go.kenn.io/kata/internal/uid"
@@ -22,10 +24,10 @@ import (
 // publishes exactly the committed event to streams and hooks.
 func TestCronProjectPauseHTTP(t *testing.T) {
 	sink := &recordingSink{}
-	env := testenv.New(t, testenv.WithAuthToken("tok"), func(c *daemon.ServerConfig) { c.Hooks = sink })
+	env := testenv.New(t, testenv.WithAuthToken("tok"), func(c *httpd.Config) { c.Hooks = sink })
 	project := seedProject(t, env, "example-project")
 	path := fmt.Sprintf("/api/v1/projects/%d/cron", project.ID)
-	sub := env.Broadcaster.Subscribe(daemon.SubFilter{})
+	sub := env.Broadcaster.Subscribe(httpd.SubFilter{})
 	defer sub.Unsub()
 	for _, step := range []struct {
 		method          string
@@ -115,7 +117,7 @@ func TestCronControlRouteBoundaries(t *testing.T) {
 	otherJob, _, err := env.DB.PutCronJob(t.Context(), db.PutCronJob{ProjectID: other.ID, Actor: "operator", Name: "Execute review", Definition: cronHTTPDefinition(t)})
 	require.NoError(t, err)
 	jobs := map[int64]string{project.ID: job.UID, other.ID: otherJob.UID}
-	server := daemon.NewServer(daemon.ServerConfig{DB: env.DB, HostAccess: closeEvidenceHostAccess{deniedProjectID: other.ID}})
+	server := daemon.NewServer(httpd.Config{DB: env.DB, HostAccess: closeEvidenceHostAccess{deniedProjectID: other.ID}})
 	t.Cleanup(func() { require.NoError(t, server.Close()) })
 	for _, pid := range []int64{project.ID, other.ID} {
 		base := fmt.Sprintf("/api/v1/projects/%d/cron", pid)
@@ -128,7 +130,7 @@ func TestCronControlRouteBoundaries(t *testing.T) {
 			if route.body != "" {
 				req.Header.Set("Content-Type", "application/json")
 			}
-			req = req.WithContext(daemon.WithPrincipal(req.Context(), daemon.Principal{Kind: daemon.PrincipalHost, Actor: "operator", Subject: "operator"}))
+			req = req.WithContext(httpd.WithPrincipal(req.Context(), httpd.Principal{Kind: httpd.PrincipalHost, Actor: "operator", Subject: "operator"}))
 			rec := httptest.NewRecorder()
 			server.Handler().ServeHTTP(rec, req)
 			want := 200
@@ -177,14 +179,14 @@ func TestCronControlRouteBoundaries(t *testing.T) {
 // cutoff sits beside the strict job record in action, show, and list envelopes.
 func TestCronDiscardResumeHTTP(t *testing.T) {
 	sink := &recordingSink{}
-	env := testenv.New(t, testenv.WithAuthToken("tok"), func(c *daemon.ServerConfig) { c.Hooks = sink })
+	env := testenv.New(t, testenv.WithAuthToken("tok"), func(c *httpd.Config) { c.Hooks = sink })
 	p := seedProject(t, env, "discard-project")
 	definition := cronHTTPDefinition(t)
 	definition.Enabled = false
 	job, _, err := env.DB.PutCronJob(t.Context(), db.PutCronJob{ProjectID: p.ID, Name: "Inspect", Actor: "operator", Definition: definition})
 	require.NoError(t, err)
 	path := fmt.Sprintf("/api/v1/projects/%d/cron", p.ID)
-	sub := env.Broadcaster.Subscribe(daemon.SubFilter{})
+	sub := env.Broadcaster.Subscribe(httpd.SubFilter{})
 	defer sub.Unsub()
 	status, raw := cronHTTP(t, env, http.MethodPost, path+"/jobs/"+job.UID+"/resume", map[string]any{"actor": "operator", "discard_missed": true})
 	require.Equalf(t, 400, status, "%s", raw)

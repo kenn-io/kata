@@ -11,10 +11,12 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+
 	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/cron"
 	"go.kenn.io/kata/internal/daemon"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/federationcoord"
 )
@@ -23,7 +25,7 @@ func TestCronSummaryReplaySurvivesUnavailableUpstream(t *testing.T) {
 	for _, mode := range []string{"offline", "unsupported", "busy"} {
 		t.Run(mode, func(t *testing.T) {
 			available, calls := true, 0
-			f := newCronForwardFixture(t, func(_ *cronForwardFixture, cfg *daemon.ServerConfig) {
+			f := newCronForwardFixture(t, func(_ *cronForwardFixture, cfg *httpd.Config) {
 				// Spokes record fresh runs only after opting in to local execution.
 				cfg.CronExecution = config.CronConfig{ReplicaExecute: "all"}
 				cfg.FederationHubClient = func(context.Context, config.FederationCredential) (*http.Client, error) {
@@ -121,7 +123,7 @@ func TestCronSummaryReplaySurvivesUnavailableUpstream(t *testing.T) {
 
 func TestCronSummaryConcurrentEvidenceBetweenAdmissionPasses(t *testing.T) {
 	var inject func()
-	f := newCronForwardFixture(t, func(_ *cronForwardFixture, cfg *daemon.ServerConfig) {
+	f := newCronForwardFixture(t, func(_ *cronForwardFixture, cfg *httpd.Config) {
 		// Spokes record fresh runs only after opting in to local execution.
 		cfg.CronExecution = config.CronConfig{ReplicaExecute: "all"}
 		cfg.FederationHubClient = func(context.Context, config.FederationCredential) (*http.Client, error) {
@@ -158,7 +160,7 @@ func TestCronSummaryConcurrentEvidenceBetweenAdmissionPasses(t *testing.T) {
 func TestCronSummaryForwardingPreservesSharedHubClient(t *testing.T) {
 	marker := errors.New("original redirect policy")
 	var shared *http.Client
-	f := newCronForwardFixture(t, func(f *cronForwardFixture, cfg *daemon.ServerConfig) {
+	f := newCronForwardFixture(t, func(f *cronForwardFixture, cfg *httpd.Config) {
 		// Spokes record fresh runs only after opting in to local execution.
 		cfg.CronExecution = config.CronConfig{ReplicaExecute: "all"}
 		var err error
@@ -179,7 +181,7 @@ func (s summaryFinalizationStore) ObserveCronRun(context.Context, db.ObserveCron
 }
 func TestCronSummaryFinalizationFailureDoesNotAdmit(t *testing.T) {
 	calls := 0
-	f := newCronForwardFixture(t, func(_ *cronForwardFixture, cfg *daemon.ServerConfig) {
+	f := newCronForwardFixture(t, func(_ *cronForwardFixture, cfg *httpd.Config) {
 		// Spokes record fresh runs only after opting in to local execution.
 		cfg.CronExecution = config.CronConfig{ReplicaExecute: "all"}
 		cfg.DB = summaryFinalizationStore{cfg.DB}
@@ -223,7 +225,7 @@ func TestCronSummaryAdmissionBindingReadFailure(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			calls := 0
 			var wrapped *summaryBindingReadFailureStore
-			f := newCronForwardFixture(t, func(_ *cronForwardFixture, cfg *daemon.ServerConfig) {
+			f := newCronForwardFixture(t, func(_ *cronForwardFixture, cfg *httpd.Config) {
 				// Spokes record fresh runs only after opting in to local execution.
 				cfg.CronExecution = config.CronConfig{ReplicaExecute: "all"}
 				wrapped = &summaryBindingReadFailureStore{Storage: cfg.DB, failure: tc.failure}
@@ -265,7 +267,7 @@ func TestCronSummaryAndSessionsCombinedAdmission(t *testing.T) {
 		{"hub lacks summary v2", db.CronEventFeature + "," + db.CronRunSessionsEventFeature, http.StatusConflict},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			f := newCronForwardFixture(t, func(_ *cronForwardFixture, cfg *daemon.ServerConfig) {
+			f := newCronForwardFixture(t, func(_ *cronForwardFixture, cfg *httpd.Config) {
 				cfg.CronExecution = config.CronConfig{ReplicaExecute: "all"}
 				base := cfg.FederationHubClient
 				cfg.FederationHubClient = func(ctx context.Context, cred config.FederationCredential) (*http.Client, error) {

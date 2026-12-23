@@ -7,7 +7,9 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+
 	"go.kenn.io/kata/internal/daemon"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/testenv"
 )
@@ -44,11 +46,11 @@ func TestCronRequestSweepPublishesBeforeNextProject(t *testing.T) {
 	sink := &captureHookSink{}
 	event := db.Event{ID: 1001, UID: "01ARZ3NDEKTSV4RRFFQ69G5FAV", ProjectID: 101, Type: "project.metadata_updated", Actor: "system"}
 	store := &requestSweepStore{Storage: env.DB, event: event, published: sink}
-	broadcaster := daemon.NewEventBroadcaster()
-	sub := broadcaster.Subscribe(daemon.SubFilter{ProjectID: 101})
+	broadcaster := httpd.NewEventBroadcaster()
+	sub := broadcaster.Subscribe(httpd.SubFilter{ProjectID: 101})
 	defer sub.Unsub()
 	now := time.Now().UTC()
-	err := daemon.NewDueNotificationSweeper(store, daemon.NewEventPublisher(broadcaster, sink), "UTC").RunOnce(t.Context(), now)
+	err := daemon.NewDueNotificationSweeper(store, httpd.NewEventPublisher(broadcaster, sink), "UTC").RunOnce(t.Context(), now)
 	require.ErrorContains(t, err, "malformed key")
 	require.ErrorContains(t, err, "project failed")
 	require.NotContains(t, err.Error(), "not published")

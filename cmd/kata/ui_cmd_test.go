@@ -14,8 +14,9 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
 	"go.kenn.io/kata/internal/client"
-	"go.kenn.io/kata/internal/daemon"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/testenv"
 	"go.kenn.io/kata/internal/web"
 )
@@ -64,7 +65,7 @@ func TestUICommandNoArgOpensInbox(t *testing.T) {
 func TestUICommandBrowserFailurePrintsReachableURL(t *testing.T) {
 	handler, err := web.NewEmbeddedHandler()
 	require.NoError(t, err)
-	env := testenv.New(t, func(cfg *daemon.ServerConfig) {
+	env := testenv.New(t, func(cfg *httpd.Config) {
 		cfg.WebHandler = handler
 	})
 	for name, openerErr := range map[string]error{

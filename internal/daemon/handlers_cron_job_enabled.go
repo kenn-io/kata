@@ -6,12 +6,14 @@ import (
 	"net/http"
 
 	"github.com/danielgtaylor/huma/v2"
+
 	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/cron"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 )
 
-func registerCronJobEnabledHandlers(h huma.API, cfg ServerConfig, put func(context.Context, int64, string, api.PutCronJobBody, bool, bool, bool) (*api.CronJobResponse, error)) {
+func registerCronJobEnabledHandlers(h huma.API, cfg httpd.Config, put func(context.Context, int64, string, api.PutCronJobBody, bool, bool, bool) (*api.CronJobResponse, error)) {
 	handle := func(ctx context.Context, projectID int64, id, authorization string, body api.CronJobEnabledActionBody, enabled, discard bool) (*api.CronJobResponse, error) {
 		action := "pause"
 		if enabled {
@@ -21,7 +23,7 @@ func registerCronJobEnabledHandlers(h huma.API, cfg ServerConfig, put func(conte
 		if err != nil {
 			return nil, err
 		}
-		if _, err := activeProjectByID(ctx, cfg.DB, projectID); err != nil {
+		if _, err := httpd.ActiveProjectByID(ctx, cfg.DB, projectID); err != nil {
 			return nil, err
 		}
 		current, err := cfg.DB.CronJob(ctx, projectID, id)
@@ -29,7 +31,7 @@ func registerCronJobEnabledHandlers(h huma.API, cfg ServerConfig, put func(conte
 			return nil, cronAPIError(ctx, cfg, err, projectID, id, true)
 		}
 		if enrollment && !cron.IsRecurringIssueJob(current.Definition) {
-			return nil, federationCredentialDenied()
+			return nil, httpd.FederationCredentialDenied()
 		}
 		if current.DeletedAt != nil || (body.ExpectedEventUID != "" && body.ExpectedEventUID != current.DefinitionEventUID) {
 			return nil, cronAPIError(ctx, cfg, db.ErrCronConflict, projectID, id, true)
@@ -57,7 +59,7 @@ func registerCronJobEnabledHandlers(h huma.API, cfg ServerConfig, put func(conte
 			}
 		}
 		if discard {
-			result, err := cfg.DB.ResumeCronJob(ctx, db.ResumeCronJobIn{ProjectID: projectID, UID: id, Actor: actor, ExpectedEventUID: body.ExpectedEventUID, DiscardMissed: true, Access: cronRequestAccess(ctx)})
+			result, err := cfg.DB.ResumeCronJob(ctx, db.ResumeCronJobIn{ProjectID: projectID, UID: id, Actor: actor, ExpectedEventUID: body.ExpectedEventUID, DiscardMissed: true, Access: httpd.CronRequestAccess(ctx)})
 			if err != nil {
 				return nil, cronAPIError(ctx, cfg, err, projectID, id, true)
 			}

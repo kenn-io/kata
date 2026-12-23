@@ -12,7 +12,8 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
-	"go.kenn.io/kata/internal/daemon"
+
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/testenv"
 )
@@ -97,12 +98,12 @@ func TestMovedIssuePurgePublishesEveryAffectedProjectReset(t *testing.T) {
 		t.Run(fmt.Sprintf("baseline-fails-%t", baselineFails), func(t *testing.T) {
 			var opts []testenv.Option
 			if baselineFails {
-				opts = append(opts, func(cfg *daemon.ServerConfig) { cfg.DB = purgeBaselineFailureStore{cfg.DB} })
+				opts = append(opts, func(cfg *httpd.Config) { cfg.DB = purgeBaselineFailureStore{cfg.DB} })
 			}
 			env, projects, issue, _ := movedPurgeResetFixture(t, opts...)
-			subscriptions := make([]daemon.Subscription, len(projects))
+			subscriptions := make([]httpd.Subscription, len(projects))
 			for i, project := range projects {
-				subscriptions[i] = env.Broadcaster.Subscribe(daemon.SubFilter{ProjectID: project.ID})
+				subscriptions[i] = env.Broadcaster.Subscribe(httpd.SubFilter{ProjectID: project.ID})
 				defer subscriptions[i].Unsub()
 			}
 			response, raw := envDoRaw(t, env, http.MethodPost, fmt.Sprintf("/api/v1/projects/%d/issues/%s/actions/purge", projects[2].ID, issue.UID), map[string]string{"actor": "worker"}, map[string]string{"X-Kata-Confirm": "PURGE " + projects[2].Name + "#" + issue.ShortID})
@@ -116,7 +117,7 @@ func TestMovedIssuePurgePublishesEveryAffectedProjectReset(t *testing.T) {
 			for i, subscription := range subscriptions[:3] {
 				select {
 				case message := <-subscription.Ch:
-					require.Equal(t, daemon.StreamKindReset, message.Kind)
+					require.Equal(t, httpd.StreamKindReset, message.Kind)
 					require.Equal(t, projects[i].ID, message.ProjectID)
 					require.Positive(t, message.ResetID)
 				case <-time.After(time.Second):

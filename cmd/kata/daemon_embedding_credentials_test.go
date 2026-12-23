@@ -15,11 +15,12 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/kit/embedlocal"
+
 	"go.kenn.io/kata/internal/activity"
 	"go.kenn.io/kata/internal/config"
-	"go.kenn.io/kata/internal/daemon"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
-	"go.kenn.io/kit/embedlocal"
 )
 
 func TestEmbeddingCredentialStartupAndReload(t *testing.T) {
@@ -94,7 +95,7 @@ func TestEmbeddingCredentialReloadRetriesRejectedBacklog(t *testing.T) {
 	admission := func() (*activity.Lease, bool, <-chan struct{}) {
 		return activity.NewLease(func() { cycles <- struct{}{} }, nil), true, nil
 	}
-	_, idx, health, retry, err := startEmbeddingReconciler(ctx, workers, admission, ec, client, filepath.Join(home, "vectors.db"), store, daemon.NewEventBroadcaster(), log.New(io.Discard, "", 0))
+	_, idx, health, retry, err := startEmbeddingReconciler(ctx, workers, admission, ec, client, filepath.Join(home, "vectors.db"), store, httpd.NewEventBroadcaster(), log.New(io.Discard, "", 0))
 	require.NoError(t, err)
 	defer func() {
 		cancel()

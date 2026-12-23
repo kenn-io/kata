@@ -5,12 +5,12 @@ import (
 	"path/filepath"
 	"testing"
 
-	"go.kenn.io/kata/internal/testfix"
-
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/sqlitestore"
+	"go.kenn.io/kata/internal/testfix"
 )
 
 type commentReadCountingStore struct {
@@ -50,10 +50,10 @@ func checkShowCommentReadCount(t *testing.T, deleted, scoped bool, count uint8) 
 		issue, _, _, err = store.SoftDeleteIssue(ctx, issue.ID, "finder", "")
 		require.NoError(t, err)
 	} else if scoped {
-		ctx = WithPrincipal(t.Context(), principalFromAPIToken(testfix.CreateScopedToken(t, store, project, issue)))
+		ctx = httpd.WithPrincipal(t.Context(), httpd.PrincipalFromAPIToken(testfix.CreateScopedToken(t, store, project, issue)))
 	}
 	counted := &commentReadCountingStore{Storage: store}
-	out, err := hydrateShowIssueResponse(ctx, ServerConfig{DB: counted, InsecureReadonly: true}, issue, deleted)
+	out, err := hydrateShowIssueResponse(ctx, httpd.Config{DB: counted, InsecureReadonly: true}, issue, deleted)
 	require.NoError(t, err)
 	require.Len(t, out.Body.Comments, n)
 	for _, comment := range out.Body.Comments {
@@ -67,7 +67,7 @@ func checkShowCommentReadCount(t *testing.T, deleted, scoped bool, count uint8) 
 		deletedSourceID = issue.ID
 	}
 	require.Equal(t, deletedSourceID, counted.graphQueries[0].IncludeDeletedSourceIssueID)
-	require.Equal(t, issueScopeFromContext(ctx), counted.graphQueries[0].IssueScope)
+	require.Equal(t, httpd.IssueScopeFromContext(ctx), counted.graphQueries[0].IssueScope)
 }
 
 func TestScopedLiveShowAvoidsLegacyCommentRead(t *testing.T) {

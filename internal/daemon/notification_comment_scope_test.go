@@ -11,7 +11,9 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+
 	"go.kenn.io/kata/internal/daemon"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 )
 
@@ -71,7 +73,7 @@ func checkNotificationCommentLateDetach(t *testing.T, detachSource bool, kind st
 	wrapped := &notificationDetachCommentStore{Storage: env.DB, detach: func() error {
 		return env.DB.DeleteLinkByID(t.Context(), link.ID)
 	}}
-	cfg := daemon.ServerConfig{DB: wrapped, StartedAt: time.Now()}
+	cfg := httpd.Config{DB: wrapped, StartedAt: time.Now()}
 	cfg.Auth.RequireTokenIdentity = true
 	cfg.Auth.Token = "bootstrap-token"
 	d := daemon.NewServer(cfg)

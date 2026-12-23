@@ -5,12 +5,14 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 )
 
 func TestUISnapshotDisplayContribution(t *testing.T) {
 	event := db.Event{ID: 7, UID: "event", Type: "issue.updated", Actor: "actor", Payload: `{"attributed_teammate":"writer"}`, ContentHash: "unchanged"}
-	response, err := snapshotResponse(t.Context(), db.UISnapshotData{History: []db.Event{event}}, normalizedUISnapshotIntent{SelectedIssueUID: "issue"}, uiPolicy{}, "validator")
+	response, err := snapshotResponse(t.Context(), db.UISnapshotData{History: []db.Event{event}}, normalizedUISnapshotIntent{SelectedIssueUID: "issue"}, httpd.UIPolicy{}, "validator")
 	require.NoError(t, err)
 	encoded, err := json.Marshal(response.Body.Selected.History)
 	require.NoError(t, err)

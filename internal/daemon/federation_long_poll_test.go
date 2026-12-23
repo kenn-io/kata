@@ -10,14 +10,15 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"go.kenn.io/kata/internal/daemon"
+
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/testenv"
 )
 
 // withFederationReadProbe installs a probe around the test daemon's store.
 func withFederationReadProbe(probe **federationReadProbe) testenv.Option {
-	return func(cfg *daemon.ServerConfig) {
+	return func(cfg *httpd.Config) {
 		*probe = newFederationReadProbe(cfg.DB)
 		cfg.DB = (*probe).HubStore()
 	}

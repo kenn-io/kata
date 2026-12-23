@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	"go.kenn.io/kata/internal/api"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/docbank"
 	"go.kenn.io/kata/internal/metadata"
@@ -19,17 +20,17 @@ import (
 )
 
 var docbankLinkErrors = map[int]error{
-	401: attachmentError(502, "docbank_unauthorized"),
-	403: attachmentError(502, "docbank_unauthorized"),
+	401: httpd.AttachmentError(502, "docbank_unauthorized"),
+	403: httpd.AttachmentError(502, "docbank_unauthorized"),
 	404: api.NewError(404, "docbank_not_found", "Docbank file or version not found", "", nil),
 }
 
-func linkAttachment(ctx context.Context, cfg ServerConfig, in *api.LinkAttachmentRequest) (*api.AddAttachmentResponse, error) {
-	actor, err := attributedActor(ctx, in.Body.Actor)
+func linkAttachment(ctx context.Context, cfg httpd.Config, in *api.LinkAttachmentRequest) (*api.AddAttachmentResponse, error) {
+	actor, err := httpd.AttributedActor(ctx, in.Body.Actor)
 	if err != nil {
 		return nil, err
 	}
-	iss, err := activeIssueByRef(ctx, cfg.DB, in.ProjectID, in.Ref, db.IncludeDeletedNo)
+	iss, err := httpd.ActiveIssueByRef(ctx, cfg.DB, in.ProjectID, in.Ref, db.IncludeDeletedNo)
 	if err != nil {
 		return nil, err
 	}
@@ -44,7 +45,7 @@ func linkAttachment(ctx context.Context, cfg ServerConfig, in *api.LinkAttachmen
 	}
 	var attachment metadata.Attachment
 	if binding != nil && binding.Role == db.FederationRoleSpoke {
-		project, err := activeProjectByID(ctx, cfg.DB, iss.ProjectID)
+		project, err := httpd.ActiveProjectByID(ctx, cfg.DB, iss.ProjectID)
 		if err != nil {
 			return nil, err
 		}
@@ -112,13 +113,13 @@ func attachmentMediaType(name string) string {
 	return "application/octet-stream"
 }
 
-func resolveDocbankAttachment(ctx context.Context, cfg ServerConfig, input api.LinkAttachmentInput, scoped bool) (metadata.Attachment, error) {
+func resolveDocbankAttachment(ctx context.Context, cfg httpd.Config, input api.LinkAttachmentInput, scoped bool) (metadata.Attachment, error) {
 	if cfg.Docbank == nil {
-		return metadata.Attachment{}, attachmentError(503, "docbank_not_configured")
+		return metadata.Attachment{}, httpd.AttachmentError(503, "docbank_not_configured")
 	}
 	var err error
 	if (input.NodeID == nil) == (input.Path == nil) || (input.NodeID != nil && *input.NodeID <= 0) {
-		return metadata.Attachment{}, attachmentError(400, "attachment_invalid")
+		return metadata.Attachment{}, httpd.AttachmentError(400, "attachment_invalid")
 	}
 	var node docbank.Node
 	if input.Path != nil {
@@ -134,10 +135,10 @@ func resolveDocbankAttachment(ctx context.Context, cfg ServerConfig, input api.L
 			return metadata.Attachment{}, err
 		}
 	} else if node.TrashedAt != "" {
-		return metadata.Attachment{}, attachmentError(410, "attachment_content_missing")
+		return metadata.Attachment{}, httpd.AttachmentError(410, "attachment_content_missing")
 	}
 	if node.Kind != "file" {
-		return metadata.Attachment{}, attachmentError(400, "attachment_not_file")
+		return metadata.Attachment{}, httpd.AttachmentError(400, "attachment_not_file")
 	}
 	version := docbank.Version{ID: node.CurrentVersionID, NodeID: node.ID, Size: node.Size, BlobHash: node.BlobHash}
 	if input.VersionID != nil {
@@ -154,10 +155,10 @@ func resolveDocbankAttachment(ctx context.Context, cfg ServerConfig, input api.L
 		}
 	}
 	if version.NodeID != node.ID {
-		return metadata.Attachment{}, attachmentError(400, "attachment_version_mismatch")
+		return metadata.Attachment{}, httpd.AttachmentError(400, "attachment_version_mismatch")
 	}
 	if !metadata.ValidAttachmentName(node.Name) {
-		return metadata.Attachment{}, attachmentError(400, "attachment_invalid")
+		return metadata.Attachment{}, httpd.AttachmentError(400, "attachment_invalid")
 	}
 	sha, err := resolveDocbankVersionSHA256(ctx, cfg, version)
 	if err != nil {
@@ -166,28 +167,28 @@ func resolveDocbankAttachment(ctx context.Context, cfg ServerConfig, input api.L
 	return metadata.Attachment{Name: node.Name, MediaType: attachmentMediaType(node.Name), Size: version.Size, DocbankVersion: version.ID, SHA256: sha}, nil
 }
 
-func resolveDocbankVersionSHA256(ctx context.Context, cfg ServerConfig, version docbank.Version) (string, error) {
+func resolveDocbankVersionSHA256(ctx context.Context, cfg httpd.Config, version docbank.Version) (string, error) {
 	if version.BlobHash != "" {
 		sha := strings.ToLower(version.BlobHash)
 		if !metadata.ValidAttachmentSHA256(sha) {
-			return "", attachmentError(502, "attachment_content_invalid")
+			return "", httpd.AttachmentError(502, "attachment_content_invalid")
 		}
 		return sha, nil
 	}
 	resp, err := cfg.Docbank.OriginContent(ctx, version.ID, "", version.Size)
 	if err != nil {
 		if errors.Is(err, docbank.ErrContentIntegrity) {
-			return "", attachmentError(502, "attachment_content_invalid")
+			return "", httpd.AttachmentError(502, "attachment_content_invalid")
 		}
 		return "", docbankError(err, docbankLinkErrors)
 	}
 	defer func() { _ = resp.Body.Close() }()
 	if _, err := io.Copy(io.Discard, resp.Body); err != nil {
-		return "", attachmentError(502, "attachment_content_invalid")
+		return "", httpd.AttachmentError(502, "attachment_content_invalid")
 	}
 	sha := strings.ToLower(resp.Header.Get("X-Docbank-Blob-Hash"))
 	if !metadata.ValidAttachmentSHA256(sha) {
-		return "", attachmentError(502, "attachment_content_invalid")
+		return "", httpd.AttachmentError(502, "attachment_content_invalid")
 	}
 	return sha, nil
 }

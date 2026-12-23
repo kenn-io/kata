@@ -17,9 +17,11 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+
 	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/daemon"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/federationsigning"
 	"go.kenn.io/kata/internal/federationsigning/signingpolicy"
@@ -46,7 +48,7 @@ func TestFederationSigningAdmission(t *testing.T) {
 		require.NoError(t, err)
 		defer func() { require.NoError(t, v.Close()) }()
 		path := "https://hub.example" + projectPath(project.ID) + "/federation/metadata"
-		ingress, err := daemon.NewServer(daemon.ServerConfig{DB: env.DB, FederationSigning: v}).HandlerFor(daemon.ListenerPolicy{Kind: daemon.ListenerFederation})
+		ingress, err := daemon.NewServer(httpd.Config{DB: env.DB, FederationSigning: v}).HandlerFor(httpd.ListenerPolicy{Kind: httpd.ListenerFederation})
 		require.NoError(t, err)
 		signedRequest := func(digest string) *httptest.ResponseRecorder {
 			req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, path, nil)
@@ -70,10 +72,10 @@ func TestFederationSigningAdmission(t *testing.T) {
 		require.Empty(t, w.Header().Get("Retry-After"))
 		const digest = "sha-256=:47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU=:"
 		for _, required := range []bool{false, true} {
-			srv := daemon.NewServer(daemon.ServerConfig{DB: env.DB, Auth: config.AuthConfig{Token: "owner-bearer"}, FederationSigning: v, FederationSigningRequired: required})
-			main, err := srv.HandlerFor(daemon.ListenerPolicy{Kind: daemon.ListenerSharedTCP, Origin: "https://hub.example"})
+			srv := daemon.NewServer(httpd.Config{DB: env.DB, Auth: config.AuthConfig{Token: "owner-bearer"}, FederationSigning: v, FederationSigningRequired: required})
+			main, err := srv.HandlerFor(httpd.ListenerPolicy{Kind: httpd.ListenerSharedTCP, Origin: "https://hub.example"})
 			require.NoError(t, err)
-			ingress, err := srv.HandlerFor(daemon.ListenerPolicy{Kind: daemon.ListenerFederation})
+			ingress, err := srv.HandlerFor(httpd.ListenerPolicy{Kind: httpd.ListenerFederation})
 			require.NoError(t, err)
 			for name, handler := range map[string]http.Handler{"main": main, "socket": srv.Handler(), "ingress": ingress} {
 				if !required && name == "main" {
@@ -145,8 +147,8 @@ func TestFederationSigningUploadAdmissionPreservesControlRequests(t *testing.T) 
 		require.NoError(t, err)
 		defer func() { require.NoError(t, v.Close()) }()
 		time.Sleep(federationsigning.Quarantine)
-		srv := daemon.NewServer(daemon.ServerConfig{DB: env.DB, FederationSigning: v, FederationSigningRequired: true})
-		ingress, err := srv.HandlerFor(daemon.ListenerPolicy{Kind: daemon.ListenerFederation})
+		srv := daemon.NewServer(httpd.Config{DB: env.DB, FederationSigning: v, FederationSigningRequired: true})
+		ingress, err := srv.HandlerFor(httpd.ListenerPolicy{Kind: httpd.ListenerFederation})
 		require.NoError(t, err)
 		request := func(method, path string, body []byte) *http.Request {
 			req := httptest.NewRequestWithContext(t.Context(), method, "https://hub.example"+path, bytes.NewReader(body))
@@ -260,10 +262,10 @@ func TestSignedUploadHoldsIdleForegroundDuringVerification(t *testing.T) {
 		require.NoError(t, err)
 		defer func() { require.NoError(t, v.Close()) }()
 		time.Sleep(federationsigning.Quarantine)
-		idle := daemon.NewIdleController(time.Hour, func() {})
+		idle := httpd.NewIdleController(time.Hour, func() {})
 		idle.Start()
 		defer idle.Stop()
-		srv := daemon.NewServer(daemon.ServerConfig{DB: env.DB, FederationSigning: v, IdleAdmission: idle})
+		srv := daemon.NewServer(httpd.Config{DB: env.DB, FederationSigning: v, IdleAdmission: idle})
 		req := httptest.NewRequestWithContext(t.Context(), http.MethodPost,
 			"https://hub.example"+projectPath(project.ID)+"/federation/events:ingest", bytes.NewReader(raw))
 		req.Header.Set("Authorization", "Bearer "+enrollment.Token)
@@ -277,12 +279,12 @@ func TestSignedUploadHoldsIdleForegroundDuringVerification(t *testing.T) {
 			done <- w
 		}()
 		<-entered
-		require.Equal(t, daemon.IdleStateForeground, idle.Snapshot().State,
+		require.Equal(t, httpd.IdleStateForeground, idle.Snapshot().State,
 			"signed body verification must run under a foreground idle lease")
 		close(release)
 		w := <-done
 		require.Equal(t, http.StatusOK, w.Code, w.Body.String())
-		require.Equal(t, daemon.IdleStateArmed, idle.Snapshot().State)
+		require.Equal(t, httpd.IdleStateArmed, idle.Snapshot().State)
 	})
 }
 
@@ -302,9 +304,9 @@ func TestFederationSigningTransfersDoNotBlockIngest(t *testing.T) {
 		require.NoError(t, err)
 		defer func() { require.NoError(t, verifier.Close()) }()
 		time.Sleep(federationsigning.Quarantine)
-		srv := daemon.NewServer(daemon.ServerConfig{DB: env.DB, FederationSigning: verifier, FederationSigningRequired: true})
+		srv := daemon.NewServer(httpd.Config{DB: env.DB, FederationSigning: verifier, FederationSigningRequired: true})
 		t.Cleanup(func() { require.NoError(t, srv.Close()) })
-		ingress, err := srv.HandlerFor(daemon.ListenerPolicy{Kind: daemon.ListenerFederation})
+		ingress, err := srv.HandlerFor(httpd.ListenerPolicy{Kind: httpd.ListenerFederation})
 		require.NoError(t, err)
 		request := func(path string, body []byte, contentType string) *http.Request {
 			req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "https://hub.example"+path, bytes.NewReader(body))
@@ -369,9 +371,9 @@ func TestFederationSigningAuthorizationFailureIsLogged(t *testing.T) {
 		defer func() { require.NoError(t, verifier.Close()) }()
 		time.Sleep(federationsigning.Quarantine)
 		var logs bytes.Buffer
-		srv := daemon.NewServer(daemon.ServerConfig{DB: &signingAuthorizationFaultStore{Storage: env.DB}, FederationSigning: verifier, Logger: slog.New(slog.NewTextHandler(&logs, nil))})
+		srv := daemon.NewServer(httpd.Config{DB: &signingAuthorizationFaultStore{Storage: env.DB}, FederationSigning: verifier, Logger: slog.New(slog.NewTextHandler(&logs, nil))})
 		t.Cleanup(func() { _ = srv.Close() })
-		ingress, err := srv.HandlerFor(daemon.ListenerPolicy{Kind: daemon.ListenerFederation})
+		ingress, err := srv.HandlerFor(httpd.ListenerPolicy{Kind: httpd.ListenerFederation})
 		require.NoError(t, err)
 		path := projectPath(project.ID) + "/federation/metadata"
 		req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "https://hub.example"+path+"?secret=hidden", nil)

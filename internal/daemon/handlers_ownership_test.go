@@ -14,9 +14,11 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
 	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/daemon"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/testenv"
 )
@@ -243,7 +245,7 @@ func TestClaim_TimedAssignmentRenewsAndExpiredTakeoverReturnsBothEvents(t *testi
 		Now:     oldNow,
 	})
 	require.NoError(t, err)
-	sub := env.Broadcaster.Subscribe(daemon.SubFilter{ProjectID: pid})
+	sub := env.Broadcaster.Subscribe(httpd.SubFilter{ProjectID: pid})
 	defer sub.Unsub()
 
 	resp, raw := envDoRaw(t, env, http.MethodPost, issuePath(pid, n, "actions/claim"),
@@ -657,19 +659,19 @@ func TestClaim_HonorsBrowserSessionPrincipal(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	manager, err := daemon.NewWebSessionManager(daemon.WebSessionManagerConfig{
+	manager, err := httpd.NewWebSessionManager(httpd.WebSessionManagerConfig{
 		Origin: "http://127.0.0.1:27123", InstanceID: "instance_a", Writable: true,
 		Updates: "sse", Auth: config.AuthConfig{Token: "static-token"}, DB: d.db,
 	})
 	require.NoError(t, err)
-	issued, err := manager.IssueSession(daemon.Principal{Kind: daemon.PrincipalStaticToken}, "/kata")
+	issued, err := manager.IssueSession(httpd.Principal{Kind: httpd.PrincipalStaticToken}, "/kata")
 	require.NoError(t, err)
-	server := daemon.NewServer(daemon.ServerConfig{
+	server := daemon.NewServer(httpd.Config{
 		DB: d.db, StartedAt: d.now, WebSessions: manager, Auth: config.AuthConfig{Token: "static-token"},
 	})
 	t.Cleanup(func() { _ = server.Close() })
-	handler, err := server.HandlerFor(daemon.ListenerPolicy{
-		Kind: daemon.ListenerBrowser, Origin: "http://127.0.0.1:27123", RequireBrowserSession: true,
+	handler, err := server.HandlerFor(httpd.ListenerPolicy{
+		Kind: httpd.ListenerBrowser, Origin: "http://127.0.0.1:27123", RequireBrowserSession: true,
 	})
 	require.NoError(t, err)
 
@@ -705,19 +707,19 @@ func TestClaim_HonorsLocalBrowserSessionPrincipal(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	manager, err := daemon.NewWebSessionManager(daemon.WebSessionManagerConfig{
+	manager, err := httpd.NewWebSessionManager(httpd.WebSessionManagerConfig{
 		Origin: "http://127.0.0.1:27123", InstanceID: "instance_a", Writable: true,
 		Updates: "sse", Auth: config.AuthConfig{}, DB: d.db,
 	})
 	require.NoError(t, err)
-	issued, err := manager.IssueSession(daemon.Principal{Kind: daemon.PrincipalWebLocal}, "/kata")
+	issued, err := manager.IssueSession(httpd.Principal{Kind: httpd.PrincipalWebLocal}, "/kata")
 	require.NoError(t, err)
-	server := daemon.NewServer(daemon.ServerConfig{
+	server := daemon.NewServer(httpd.Config{
 		DB: d.db, StartedAt: d.now, WebSessions: manager, Auth: config.AuthConfig{},
 	})
 	t.Cleanup(func() { _ = server.Close() })
-	handler, err := server.HandlerFor(daemon.ListenerPolicy{
-		Kind: daemon.ListenerBrowser, Origin: "http://127.0.0.1:27123",
+	handler, err := server.HandlerFor(httpd.ListenerPolicy{
+		Kind: httpd.ListenerBrowser, Origin: "http://127.0.0.1:27123",
 		RequireBrowserSession: true, AllowLocalSession: true,
 	})
 	require.NoError(t, err)
@@ -748,9 +750,9 @@ func TestClaim_HonorsLocalBrowserSessionPrincipal(t *testing.T) {
 type assignmentHostAccess struct{}
 
 func (assignmentHostAccess) Authorize(
-	context.Context, daemon.HostAccessRequest,
-) (daemon.HostAccessDecision, error) {
-	return daemon.HostAccessDecision{
+	context.Context, httpd.HostAccessRequest,
+) (httpd.HostAccessDecision, error) {
+	return httpd.HostAccessDecision{
 		TransactionFence: func(context.Context, db.Transaction) error { return nil },
 	}, nil
 }
@@ -763,7 +765,7 @@ func TestClaim_HostPrincipalUsesAttributedActorForAssignment(t *testing.T) {
 		ProjectID: project.ID, Title: "claim", Author: "setup",
 	})
 	require.NoError(t, err)
-	server := daemon.NewServer(daemon.ServerConfig{
+	server := daemon.NewServer(httpd.Config{
 		DB: d.db, StartedAt: d.now, HostAccess: assignmentHostAccess{},
 	})
 	t.Cleanup(func() { _ = server.Close() })
@@ -771,8 +773,8 @@ func TestClaim_HostPrincipalUsesAttributedActorForAssignment(t *testing.T) {
 		issuePathRef(project.ID, issue.ShortID, "actions/claim"),
 		strings.NewReader(`{"actor":"ignored","ttl_seconds":300}`))
 	request.Header.Set("Content-Type", "application/json")
-	request = request.WithContext(daemon.WithPrincipal(request.Context(), daemon.Principal{
-		Kind: daemon.PrincipalHost, Subject: "subject-a", Actor: "alice",
+	request = request.WithContext(httpd.WithPrincipal(request.Context(), httpd.Principal{
+		Kind: httpd.PrincipalHost, Subject: "subject-a", Actor: "alice",
 	}))
 	response := httptest.NewRecorder()
 
@@ -803,7 +805,7 @@ func TestClaim_HonorsTrustedProxyActor(t *testing.T) {
 				ProjectID: project.ID, Title: "claim through proxy", Author: "setup",
 			})
 			require.NoError(t, err)
-			server := daemon.NewServer(daemon.ServerConfig{DB: d.db, StartedAt: d.now,
+			server := daemon.NewServer(httpd.Config{DB: d.db, StartedAt: d.now,
 				Auth: config.AuthConfig{Proxy: config.ProxyConfig{
 					TrustedActorHeader: "X-Kata-Actor", TrustedProxyListeners: []string{"127.0.0.1:27123"},
 				}},

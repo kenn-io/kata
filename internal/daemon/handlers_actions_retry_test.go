@@ -13,7 +13,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/kata/internal/api"
-	"go.kenn.io/kata/internal/daemon"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 )
 
@@ -256,7 +256,7 @@ func TestClose_RejectsKeyWhenAnotherCloseWinsBeforeWrite(t *testing.T) {
 	})
 	require.NoError(t, err)
 	store := &closeRaceStore{Storage: database.db, raceNext: true}
-	ts := startTestServer(t, daemon.ServerConfig{DB: store, StartedAt: database.now})
+	ts := startTestServer(t, httpd.Config{DB: store, StartedAt: database.now})
 	path := issueURLRef(project.ID, issue.ShortID, "actions/close")
 	headers := map[string]string{"Idempotency-Key": "close-race-1"}
 	body := map[string]any{
@@ -292,7 +292,7 @@ func TestClose_RejectsMoveThatWinsBeforeGuardedWrite(t *testing.T) {
 	})
 	require.NoError(t, err)
 	store := &closeMoveRaceStore{Storage: database.db, toProjectID: target.ID, moveNext: true}
-	ts := startTestServer(t, daemon.ServerConfig{DB: store, StartedAt: database.now})
+	ts := startTestServer(t, httpd.Config{DB: store, StartedAt: database.now})
 	response := postWithHeader(t, ts,
 		issueURLRef(source.ID, issue.ShortID, "actions/close"),
 		map[string]string{"Idempotency-Key": "close-move-race-1"}, map[string]any{
@@ -323,10 +323,10 @@ func TestClose_RecoversCommittedReceiptAndPublishesEventsOnce(t *testing.T) {
 	store := &lostCloseResponseStore{Storage: database.db, failNext: true}
 	reporter := &scopedAgentReporter{}
 	sink := &recordingSink{}
-	broadcaster := daemon.NewEventBroadcaster()
-	subscription := broadcaster.Subscribe(daemon.SubFilter{ProjectID: project.ID})
+	broadcaster := httpd.NewEventBroadcaster()
+	subscription := broadcaster.Subscribe(httpd.SubFilter{ProjectID: project.ID})
 	defer subscription.Unsub()
-	ts := startTestServer(t, daemon.ServerConfig{
+	ts := startTestServer(t, httpd.Config{
 		DB: store, StartedAt: database.now, Hooks: sink, Broadcaster: broadcaster, Telemetry: reporter,
 	})
 	path := issueURLRef(project.ID, issue.ShortID, "actions/close")
@@ -374,10 +374,10 @@ func TestClose_LostResponsePublishesOnceWhenReceiptReadFails(t *testing.T) {
 		Storage: database.db, failNext: true, failIssueReadOnce: true,
 	}
 	sink := &recordingSink{}
-	broadcaster := daemon.NewEventBroadcaster()
-	subscription := broadcaster.Subscribe(daemon.SubFilter{ProjectID: project.ID})
+	broadcaster := httpd.NewEventBroadcaster()
+	subscription := broadcaster.Subscribe(httpd.SubFilter{ProjectID: project.ID})
 	defer subscription.Unsub()
-	ts := startTestServer(t, daemon.ServerConfig{
+	ts := startTestServer(t, httpd.Config{
 		DB: store, StartedAt: database.now, Hooks: sink, Broadcaster: broadcaster,
 	})
 	path := issueURLRef(project.ID, issue.ShortID, "actions/close")

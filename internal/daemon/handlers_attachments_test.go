@@ -16,9 +16,11 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
 	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/daemon"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/docbank"
 	"go.kenn.io/kata/internal/docbank/docbanktest"
@@ -32,7 +34,7 @@ func TestAttachmentRawBodyReference(t *testing.T) {
 	env, _ := attachmentEnv(t)
 	p, iss := seedProjectAndIssue(t, env)
 	endpoint := fmt.Sprintf("/api/v1/projects/%d/issues/%s/attachments", p.ID, iss.ShortID)
-	sub := env.Broadcaster.Subscribe(daemon.SubFilter{ProjectID: p.ID})
+	sub := env.Broadcaster.Subscribe(httpd.SubFilter{ProjectID: p.ID})
 	defer sub.Unsub()
 	var ids []string
 	for range 2 {
@@ -90,7 +92,7 @@ func TestAttachmentUploadRechecksAuthority(t *testing.T) {
 			}))
 			t.Cleanup(upstream.Close)
 			defer resume()
-			env := testenv.New(t, func(cfg *daemon.ServerConfig) {
+			env := testenv.New(t, func(cfg *httpd.Config) {
 				cfg.Docbank = docbank.NewClient(upstream.URL, func() (string, error) { return "test-key", nil })
 				cfg.DocbankFolder = "/kata"
 			})
@@ -169,7 +171,7 @@ func TestAttachmentAdmissionBeforeBody(t *testing.T) {
 				})
 				require.NoError(t, err)
 			}
-			cfg := daemon.ServerConfig{DB: env.DB}
+			cfg := httpd.Config{DB: env.DB}
 			if tc.configured {
 				cfg.Docbank = docbank.NewClient(f.Server.URL, func() (string, error) { return "test-key", nil })
 				cfg.DocbankFolder = "/kata"
@@ -311,7 +313,7 @@ func TestAttachmentReportsUnresolvableKeyWithoutContactingDocbank(t *testing.T) 
 	f := docbanktest.New(t)
 	keyFile := filepath.Join(t.TempDir(), "missing", "docbank.key")
 	keys := config.DocbankConfig{APIKeyFile: keyFile}
-	env := testenv.New(t, func(cfg *daemon.ServerConfig) {
+	env := testenv.New(t, func(cfg *httpd.Config) {
 		cfg.Docbank = docbank.NewClient(f.Server.URL, keys.ResolveKey)
 		cfg.DocbankFolder = "/kata"
 	})
@@ -327,7 +329,7 @@ func TestAttachmentReportsUnresolvableKeyWithoutContactingDocbank(t *testing.T) 
 }
 func TestAttachmentScopeBeforeOutbound(t *testing.T) {
 	f := docbanktest.New(t)
-	env := testenv.New(t, testenv.WithAuthToken("bootstrap-token"), testenv.WithRequireTokenIdentity(), func(cfg *daemon.ServerConfig) {
+	env := testenv.New(t, testenv.WithAuthToken("bootstrap-token"), testenv.WithRequireTokenIdentity(), func(cfg *httpd.Config) {
 		cfg.Docbank = docbank.NewClient(f.Server.URL, func() (string, error) { return "test-key", nil })
 		cfg.DocbankFolder = "/kata"
 	})

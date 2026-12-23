@@ -15,7 +15,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"go.kenn.io/kata/internal/daemon"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/testenv"
 )
@@ -475,7 +475,7 @@ func TestPatchProjectMetadata_UnknownKey_Accepted(t *testing.T) {
 func TestPatchIssueMetadata_Broadcasts(t *testing.T) {
 	env := testenv.New(t, testenv.WithAuthToken("tok"))
 	p, iss := seedProjectAndIssue(t, env)
-	sub := env.Broadcaster.Subscribe(daemon.SubFilter{ProjectID: p.ID})
+	sub := env.Broadcaster.Subscribe(httpd.SubFilter{ProjectID: p.ID})
 	defer sub.Unsub()
 
 	url := fmt.Sprintf("%s/api/v1/projects/%d/issues/%s/metadata", env.URL, p.ID, iss.ShortID)
@@ -504,7 +504,7 @@ func TestPatchIssueMetadata_Broadcasts(t *testing.T) {
 func TestPatchProjectMetadata_Broadcasts(t *testing.T) {
 	env := testenv.New(t, testenv.WithAuthToken("tok"))
 	p := seedProject(t, env, "bcast")
-	sub := env.Broadcaster.Subscribe(daemon.SubFilter{ProjectID: p.ID})
+	sub := env.Broadcaster.Subscribe(httpd.SubFilter{ProjectID: p.ID})
 	defer sub.Unsub()
 
 	url := fmt.Sprintf("%s/api/v1/projects/%d/metadata", env.URL, p.ID)
@@ -536,7 +536,7 @@ func TestPatchProjectMetadata_DesignatesInboxAtomically(t *testing.T) {
 		Patch:     map[string]jsontext.Value{"role": jsontext.Value(`"inbox"`)},
 	})
 	require.NoError(t, err)
-	sub := env.Broadcaster.Subscribe(daemon.SubFilter{})
+	sub := env.Broadcaster.Subscribe(httpd.SubFilter{})
 	defer sub.Unsub()
 
 	url := fmt.Sprintf("%s/api/v1/projects/%d/metadata", env.URL, target.ID)

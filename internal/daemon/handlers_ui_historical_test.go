@@ -11,7 +11,9 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+
 	"go.kenn.io/kata/internal/daemon"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 )
 
@@ -29,7 +31,7 @@ func TestUIIssueReferenceProjectSelector(t *testing.T) {
 	require.NoError(t, err)
 	collisionIssue, _, err := dbh.db.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: collision.ID, Title: "Collision", Author: "worker"})
 	require.NoError(t, err)
-	server := httptest.NewServer(daemon.NewServer(daemon.ServerConfig{DB: dbh.db, StartedAt: dbh.now}).Handler())
+	server := httptest.NewServer(daemon.NewServer(httpd.Config{DB: dbh.db, StartedAt: dbh.now}).Handler())
 	t.Cleanup(server.Close)
 	found := func(scope string, issue db.Issue, projectUID string) string {
 		return fmt.Sprintf(`{"scope_project_uid":%q,"issue":{"uid":%q,"project_uid":%q}}`, scope, issue.UID, projectUID)
@@ -63,11 +65,11 @@ func TestUIIssueReferenceProjectSelector(t *testing.T) {
 	require.Equal(t, http.StatusNotFound, status, body)
 }
 
-func (a historicalUIReferenceHostAccess) Authorize(_ context.Context, request daemon.HostAccessRequest) (daemon.HostAccessDecision, error) {
+func (a historicalUIReferenceHostAccess) Authorize(_ context.Context, request httpd.HostAccessRequest) (httpd.HostAccessDecision, error) {
 	if request.Operation.AllProjects || slices.Contains(request.Operation.ProjectIDs, a.deniedProjectID) {
-		return daemon.HostAccessDecision{}, daemon.ErrHostAccessDenied
+		return httpd.HostAccessDecision{}, httpd.ErrHostAccessDenied
 	}
-	return daemon.HostAccessDecision{}, nil
+	return httpd.HostAccessDecision{}, nil
 }
 
 func getUIIssueReference(t *testing.T, server *httptest.Server, query url.Values) (int, string) {
@@ -107,7 +109,7 @@ func TestUIIssueReferenceHistoricalCurrentProject(t *testing.T) {
 				})
 				require.NoError(t, err)
 			}
-			cfg := daemon.ServerConfig{DB: dbh.db, StartedAt: dbh.now}
+			cfg := httpd.Config{DB: dbh.db, StartedAt: dbh.now}
 			host := state == "host-active" || state == "host-denied" || state == "host-source-denied" || state == "host-source-allowed" || state == "same-project-denied"
 			if host {
 				access := historicalUIReferenceHostAccess{}
@@ -122,8 +124,8 @@ func TestUIIssueReferenceHistoricalCurrentProject(t *testing.T) {
 			server := daemon.NewServer(cfg)
 			ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				if host {
-					ctx := daemon.WithPrincipal(r.Context(), daemon.Principal{
-						Kind: daemon.PrincipalHost, Subject: "host-user", Actor: "worker",
+					ctx := httpd.WithPrincipal(r.Context(), httpd.Principal{
+						Kind: httpd.PrincipalHost, Subject: "host-user", Actor: "worker",
 					})
 					r = r.WithContext(ctx)
 				}

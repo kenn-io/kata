@@ -11,37 +11,37 @@ import (
 	"testing"
 	"time"
 
-	"go.kenn.io/kata/internal/testfix"
-
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/kata/internal/config"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/telemetry"
+	"go.kenn.io/kata/internal/testfix"
 )
 
 const telemetryTestOrigin = "http://127.0.0.1:27123"
 
 type telemetryTestServer struct {
 	handler http.Handler
-	session IssuedWebSession
-	manager *WebSessionManager
+	session httpd.IssuedWebSession
+	manager *httpd.WebSessionManager
 }
 
-func newTelemetryTestServer(t *testing.T, reporter TelemetryReporter, principal Principal, stores ...db.Storage) telemetryTestServer {
+func newTelemetryTestServer(t *testing.T, reporter httpd.TelemetryReporter, principal httpd.Principal, stores ...db.Storage) telemetryTestServer {
 	t.Helper()
 	var store db.Storage = testfix.OpenStore(t)
 	if len(stores) > 0 {
 		store = stores[0]
 	}
 	manager := newUISessionManager(t, telemetryTestOrigin, "instance_a")
-	server := NewServer(ServerConfig{
+	server := NewServer(httpd.Config{
 		DB: store, StartedAt: time.Now().UTC(), WebSessions: manager, Telemetry: reporter,
 	})
 	t.Cleanup(func() { _ = server.Close() })
-	handler, err := server.HandlerFor(ListenerPolicy{
-		Kind: ListenerBrowser, Origin: telemetryTestOrigin,
+	handler, err := server.HandlerFor(httpd.ListenerPolicy{
+		Kind: httpd.ListenerBrowser, Origin: telemetryTestOrigin,
 		RequireBrowserSession: true, AllowLocalSession: true,
 	})
 	require.NoError(t, err)
@@ -51,7 +51,7 @@ func newTelemetryTestServer(t *testing.T, reporter TelemetryReporter, principal 
 }
 
 // newDisabledReporter is the go-test reporter: disabled, with kata's allowlist.
-func newDisabledReporter(t *testing.T) TelemetryReporter {
+func newDisabledReporter(t *testing.T) httpd.TelemetryReporter {
 	t.Helper()
 	reporter, err := telemetry.NewReporter(telemetry.Options{})
 	require.NoError(t, err)
@@ -85,11 +85,11 @@ func (f *fakeTelemetryReporter) Capture(event string, properties map[string]any)
 type telemetryRequestOption func(*http.Request)
 
 func withoutSessionHeaders(r *http.Request) {
-	r.Header.Del(webSessionHeader)
-	r.Header.Del(webCSRFHeader)
+	r.Header.Del(httpd.WebSessionHeader)
+	r.Header.Del(httpd.WebCSRFHeader)
 }
 
-func withoutCSRF(r *http.Request) { r.Header.Del(webCSRFHeader) }
+func withoutCSRF(r *http.Request) { r.Header.Del(httpd.WebCSRFHeader) }
 
 func withHeader(name, value string) telemetryRequestOption {
 	return func(r *http.Request) { r.Header.Set(name, value) }
@@ -103,8 +103,8 @@ func (s telemetryTestServer) post(ctx context.Context, t *testing.T, body string
 	request.Header.Set("Origin", telemetryTestOrigin)
 	request.Header.Set("Content-Type", "application/json")
 	request.AddCookie(s.manager.Cookie(s.session.Cookie))
-	request.Header.Set(webSessionHeader, s.session.Session)
-	request.Header.Set(webCSRFHeader, s.session.CSRF)
+	request.Header.Set(httpd.WebSessionHeader, s.session.Session)
+	request.Header.Set(httpd.WebCSRFHeader, s.session.CSRF)
 	for _, option := range options {
 		option(request)
 	}
@@ -125,7 +125,7 @@ func decodeErrorCode(t *testing.T, response *httptest.ResponseRecorder) string {
 }
 
 func TestCaptureTelemetryEventAcceptsAppOpened(t *testing.T) {
-	server := newTelemetryTestServer(t, newDisabledReporter(t), Principal{Kind: PrincipalWebLocal})
+	server := newTelemetryTestServer(t, newDisabledReporter(t), httpd.Principal{Kind: httpd.PrincipalWebLocal})
 
 	response := server.post(t.Context(), t, `{"event":"app_opened"}`)
 
@@ -134,7 +134,7 @@ func TestCaptureTelemetryEventAcceptsAppOpened(t *testing.T) {
 }
 
 func TestCaptureTelemetryEventRejectsUnknownEventWithEnvelope(t *testing.T) {
-	server := newTelemetryTestServer(t, newDisabledReporter(t), Principal{Kind: PrincipalWebLocal})
+	server := newTelemetryTestServer(t, newDisabledReporter(t), httpd.Principal{Kind: httpd.PrincipalWebLocal})
 
 	response := server.post(t.Context(), t, `{"event":"app_loaded"}`)
 
@@ -143,7 +143,7 @@ func TestCaptureTelemetryEventRejectsUnknownEventWithEnvelope(t *testing.T) {
 }
 
 func TestCaptureTelemetryEventRejectsOversizedBody(t *testing.T) {
-	server := newTelemetryTestServer(t, newDisabledReporter(t), Principal{Kind: PrincipalWebLocal})
+	server := newTelemetryTestServer(t, newDisabledReporter(t), httpd.Principal{Kind: httpd.PrincipalWebLocal})
 	body := `{"event":"app_opened","properties":{"padding":"` + strings.Repeat("x", 16<<10) + `"}}`
 
 	response := server.post(t.Context(), t, body)
@@ -154,15 +154,15 @@ func TestCaptureTelemetryEventRejectsOversizedBody(t *testing.T) {
 func TestCaptureTelemetryEventRequiresBrowserGuards(t *testing.T) {
 	for _, test := range []struct {
 		name      string
-		principal Principal
+		principal httpd.Principal
 		option    telemetryRequestOption
 		want      int
 	}{
-		{name: "no session headers", principal: Principal{Kind: PrincipalWebLocal}, option: withoutSessionHeaders, want: http.StatusUnauthorized},
-		{name: "no csrf", principal: Principal{Kind: PrincipalWebLocal}, option: withoutCSRF, want: http.StatusForbidden},
-		{name: "origin on another port", principal: Principal{Kind: PrincipalWebLocal}, option: withHeader("Origin", "http://127.0.0.1:27124"), want: http.StatusForbidden},
-		{name: "plain text body", principal: Principal{Kind: PrincipalWebLocal}, option: withHeader("Content-Type", "text/plain"), want: http.StatusUnsupportedMediaType},
-		{name: "read-only principal", principal: Principal{Kind: PrincipalBootstrap}, option: func(*http.Request) {}, want: http.StatusForbidden},
+		{name: "no session headers", principal: httpd.Principal{Kind: httpd.PrincipalWebLocal}, option: withoutSessionHeaders, want: http.StatusUnauthorized},
+		{name: "no csrf", principal: httpd.Principal{Kind: httpd.PrincipalWebLocal}, option: withoutCSRF, want: http.StatusForbidden},
+		{name: "origin on another port", principal: httpd.Principal{Kind: httpd.PrincipalWebLocal}, option: withHeader("Origin", "http://127.0.0.1:27124"), want: http.StatusForbidden},
+		{name: "plain text body", principal: httpd.Principal{Kind: httpd.PrincipalWebLocal}, option: withHeader("Content-Type", "text/plain"), want: http.StatusUnsupportedMediaType},
+		{name: "read-only principal", principal: httpd.Principal{Kind: httpd.PrincipalBootstrap}, option: func(*http.Request) {}, want: http.StatusForbidden},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			reporter := &fakeTelemetryReporter{}
@@ -177,7 +177,7 @@ func TestCaptureTelemetryEventRequiresBrowserGuards(t *testing.T) {
 }
 
 func TestCaptureTelemetryEventUnavailableWithoutCaptureHandler(t *testing.T) {
-	server := newTelemetryTestServer(t, nil, Principal{Kind: PrincipalWebLocal})
+	server := newTelemetryTestServer(t, nil, httpd.Principal{Kind: httpd.PrincipalWebLocal})
 
 	response := server.post(t.Context(), t, `{"event":"app_opened"}`)
 
@@ -187,7 +187,7 @@ func TestCaptureTelemetryEventUnavailableWithoutCaptureHandler(t *testing.T) {
 
 func TestCaptureTelemetryEventQueuesThroughEnabledReporter(t *testing.T) {
 	reporter := &fakeTelemetryReporter{}
-	server := newTelemetryTestServer(t, reporter, Principal{Kind: PrincipalWebLocal})
+	server := newTelemetryTestServer(t, reporter, httpd.Principal{Kind: httpd.PrincipalWebLocal})
 
 	response := server.post(t.Context(), t, `{"event":"app_opened","properties":{"surface":"web"}}`)
 
@@ -216,7 +216,7 @@ func TestCaptureTelemetryEventQueuesThroughEnabledReporter(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			allowed, err := telemetry.NewReporter(telemetry.Options{})
 			require.NoError(t, err)
-			server := newTelemetryTestServer(t, outcomePropertyReporter{allowed}, Principal{Kind: PrincipalWebLocal})
+			server := newTelemetryTestServer(t, outcomePropertyReporter{allowed}, httpd.Principal{Kind: httpd.PrincipalWebLocal})
 			response := server.post(t.Context(), t, tc.body)
 			assert.Equal(t, tc.status, response.Code, response.Body.String())
 			if tc.property != "" {
@@ -243,7 +243,7 @@ func (r outcomePropertyReporter) Capture(event string, properties map[string]any
 // A TUI posts with a bearer token and no browser markers; both listener kinds must accept it.
 func TestCaptureTelemetryAcceptsBearerClientOnEitherListener(t *testing.T) {
 	const host = "daemon.example"
-	for _, kind := range []ListenerKind{ListenerSharedTCP, ListenerBrowser} {
+	for _, kind := range []httpd.ListenerKind{httpd.ListenerSharedTCP, httpd.ListenerBrowser} {
 		for _, test := range []struct {
 			name  string
 			auth  config.AuthConfig
@@ -258,16 +258,16 @@ func TestCaptureTelemetryAcceptsBearerClientOnEitherListener(t *testing.T) {
 					PlaintextToken: "user-token", Actor: "alice", AdminActor: db.BootstrapActor,
 				})
 				require.NoError(t, err)
-				manager, err := NewWebSessionManager(WebSessionManagerConfig{
+				manager, err := httpd.NewWebSessionManager(httpd.WebSessionManagerConfig{
 					Origin: "https://" + host, InstanceID: "instance_a", Writable: true, Auth: test.auth, DB: store,
 				})
 				require.NoError(t, err)
 				reporter := &fakeTelemetryReporter{}
-				server := NewServer(ServerConfig{
+				server := NewServer(httpd.Config{
 					DB: store, StartedAt: time.Now().UTC(), WebSessions: manager, Auth: test.auth, Telemetry: reporter,
 				})
 				t.Cleanup(func() { _ = server.Close() })
-				handler, err := server.HandlerFor(ListenerPolicy{
+				handler, err := server.HandlerFor(httpd.ListenerPolicy{
 					Kind: kind, Origin: "https://" + host, BackendAuthority: "127.0.0.1:7777", RequireBrowserSession: true,
 				})
 				require.NoError(t, err)
@@ -354,7 +354,7 @@ func TestAppOpenedGate(t *testing.T) {
 
 func TestCaptureTelemetryEventCapturesOneAppOpenedPerSurfacePerDay(t *testing.T) {
 	reporter := &fakeTelemetryReporter{failNext: true}
-	server := newTelemetryTestServer(t, reporter, Principal{Kind: PrincipalWebLocal})
+	server := newTelemetryTestServer(t, reporter, httpd.Principal{Kind: httpd.PrincipalWebLocal})
 	tui := `{"event":"app_opened","properties":{"surface":"tui"}}`
 
 	failed := server.post(t.Context(), t, tui)
@@ -375,7 +375,7 @@ func TestCaptureTelemetryEventCapturesOneAppOpenedPerSurfacePerDay(t *testing.T)
 
 func TestCaptureScreenViewsAcrossSurfacesAndRejectedEnqueue(t *testing.T) {
 	reporter := &fakeTelemetryReporter{failNext: true}
-	server := newTelemetryTestServer(t, reporter, Principal{Kind: PrincipalWebLocal})
+	server := newTelemetryTestServer(t, reporter, httpd.Principal{Kind: httpd.PrincipalWebLocal})
 	for _, body := range []string{`{"event":"screen_viewed"}`, `{"event":"screen_viewed","properties":{"screen":"unknown"}}`} {
 		response := server.post(t.Context(), t, body)
 		require.Equal(t, http.StatusAccepted, response.Code, response.Body.String())
@@ -408,15 +408,15 @@ func TestScreenViewClaimFailureAndOptOut(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, claimed)
 	body := `{"event":"screen_viewed","properties":{"screen":"inbox","surface":"web"}}`
-	server := newTelemetryTestServer(t, &fakeTelemetryReporter{}, Principal{Kind: PrincipalWebLocal}, failingScreenStore{store})
+	server := newTelemetryTestServer(t, &fakeTelemetryReporter{}, httpd.Principal{Kind: httpd.PrincipalWebLocal}, failingScreenStore{store})
 	response := server.post(t.Context(), t, body)
 	require.Equal(t, http.StatusInternalServerError, response.Code, response.Body.String())
-	server = newTelemetryTestServer(t, newDisabledReporter(t), Principal{Kind: PrincipalWebLocal}, store)
+	server = newTelemetryTestServer(t, newDisabledReporter(t), httpd.Principal{Kind: httpd.PrincipalWebLocal}, store)
 	response = server.post(t.Context(), t, body)
 	require.Equal(t, http.StatusAccepted, response.Code, response.Body.String())
 	assert.JSONEq(t, `{"status":"disabled"}`, response.Body.String())
 	reporter := &fakeTelemetryReporter{}
-	server = newTelemetryTestServer(t, reporter, Principal{Kind: PrincipalWebLocal}, store)
+	server = newTelemetryTestServer(t, reporter, httpd.Principal{Kind: httpd.PrincipalWebLocal}, store)
 	response = server.post(t.Context(), t, body)
 	require.Equal(t, http.StatusAccepted, response.Code, response.Body.String())
 	require.Len(t, reporter.captured, 1, "yesterday's claim and today's opt-out leave today's visit eligible")

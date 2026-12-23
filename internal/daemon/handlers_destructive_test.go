@@ -9,7 +9,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"go.kenn.io/kata/internal/daemon"
+
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/testenv"
 )
@@ -23,7 +24,7 @@ func (s pendingRelayPurgeStore) PurgeIssue(context.Context, int64, string, *stri
 // The native purge guard retains pending artifact bytes. Its owner-facing
 // route must report a retryable conflict rather than an internal failure.
 func TestPurge_PendingRelayDeliveryIsConflict(t *testing.T) {
-	h, projectID := bootstrapProject(t, func(cfg *daemon.ServerConfig) {
+	h, projectID := bootstrapProject(t, func(cfg *httpd.Config) {
 		cfg.DB = pendingRelayPurgeStore{cfg.DB}
 	})
 	issue, _, err := h.DB().CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: projectID, Title: "Pending delivery", Author: "member"})

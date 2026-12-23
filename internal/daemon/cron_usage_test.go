@@ -9,10 +9,12 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+
 	"go.kenn.io/kata/internal/agentsview"
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/cron"
 	"go.kenn.io/kata/internal/daemon"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/testenv"
 )
@@ -23,7 +25,7 @@ func TestCronUsageDisabled(t *testing.T) {
 	require.NoError(t, err)
 	service, err := agentsview.NewService(config.ResolvedAgentsView{}, false)
 	require.NoError(t, err)
-	server := daemon.NewServer(daemon.ServerConfig{DB: env.DB, AgentsView: service})
+	server := daemon.NewServer(httpd.Config{DB: env.DB, AgentsView: service})
 	defer func() { _ = server.Close() }()
 	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, fmt.Sprintf("/api/v1/projects/%d/cron/runs/%s/usage", project.ID, cronHTTPUID(t)), nil)
 	out := httptest.NewRecorder()
@@ -56,7 +58,7 @@ func TestDoctorAgentsViewSource(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			service, err := agentsview.NewService(config.ResolvedAgentsView{URL: tc.url, BrowserURL: tc.url}, false)
 			require.NoError(t, err)
-			server := daemon.NewServer(daemon.ServerConfig{DB: env.DB, AgentsView: service})
+			server := daemon.NewServer(httpd.Config{DB: env.DB, AgentsView: service})
 			t.Cleanup(func() { _ = server.Close() })
 			out := httptest.NewRecorder()
 			server.Handler().ServeHTTP(out, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/v1/doctor", nil))
@@ -76,7 +78,7 @@ func TestCronUsageAnonymousDoesNotContactEnabledSource(t *testing.T) {
 	t.Cleanup(upstream.Close)
 	service, err := agentsview.NewService(config.ResolvedAgentsView{URL: upstream.URL, BrowserURL: upstream.URL}, false)
 	require.NoError(t, err)
-	server := daemon.NewServer(daemon.ServerConfig{DB: env.DB, InsecureReadonly: true, AgentsView: service})
+	server := daemon.NewServer(httpd.Config{DB: env.DB, InsecureReadonly: true, AgentsView: service})
 	defer func() { _ = server.Close() }()
 	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, fmt.Sprintf("/api/v1/projects/%d/cron/runs/%s/usage", project.ID, cronHTTPUID(t)), nil)
 	out := httptest.NewRecorder()
@@ -100,7 +102,7 @@ func TestCronCapabilitiesAdvertiseUsageSource(t *testing.T) {
 		service      *agentsview.Service
 	}{{"off", "none", disabled}, {"on", "agentsview", enabled}} {
 		t.Run(tc.name, func(t *testing.T) {
-			server := daemon.NewServer(daemon.ServerConfig{DB: env.DB, AgentsView: tc.service})
+			server := daemon.NewServer(httpd.Config{DB: env.DB, AgentsView: tc.service})
 			t.Cleanup(func() { _ = server.Close() })
 			request := httptest.NewRequestWithContext(ctx, http.MethodGet, fmt.Sprintf("/api/v1/projects/%d/cron/capabilities", project.ID), nil)
 			out := httptest.NewRecorder()
@@ -136,7 +138,7 @@ func TestCronUsageHTTPErrors(t *testing.T) {
 	t.Cleanup(upstream.Close)
 	enabled, err := agentsview.NewService(config.ResolvedAgentsView{URL: upstream.URL, BrowserURL: upstream.URL}, false)
 	require.NoError(t, err)
-	server := daemon.NewServer(daemon.ServerConfig{DB: env.DB, AgentsView: enabled})
+	server := daemon.NewServer(httpd.Config{DB: env.DB, AgentsView: enabled})
 	t.Cleanup(func() { _ = server.Close() })
 	for _, tc := range []struct {
 		uid    string

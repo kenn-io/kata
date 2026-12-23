@@ -10,6 +10,7 @@ import (
 	"github.com/danielgtaylor/huma/v2"
 
 	"go.kenn.io/kata/internal/api"
+	"go.kenn.io/kata/internal/daemon/httpd"
 )
 
 func registerUIFoldersHandler(humaAPI huma.API) {
@@ -17,8 +18,8 @@ func registerUIFoldersHandler(humaAPI huma.API) {
 		OperationID: "listUIFolders", Method: http.MethodGet, Path: "/api/v1/ui/folders",
 		Summary: "List local folders for the browser",
 	}, func(ctx context.Context, in *api.UIFoldersRequest) (*api.UIFoldersResponse, error) {
-		principal, ok := PrincipalFromContext(ctx)
-		if !ok || principal.Kind != PrincipalWebLocal {
+		principal, ok := httpd.PrincipalFromContext(ctx)
+		if !ok || principal.Kind != httpd.PrincipalWebLocal {
 			return nil, api.NewError(http.StatusForbidden, "web_local_operation_forbidden", "folder browsing requires a local web session", "", nil)
 		}
 		path := in.Path
@@ -30,7 +31,7 @@ func registerUIFoldersHandler(humaAPI huma.API) {
 			var err error
 			path, err = os.UserHomeDir()
 			if err != nil {
-				return nil, internalAPIError(err)
+				return nil, httpd.InternalAPIError(err)
 			}
 			path = filepath.Join(path, suffix)
 		}

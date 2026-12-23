@@ -8,7 +8,8 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
-	"go.kenn.io/kata/internal/daemon"
+
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/testenv"
 )
@@ -31,7 +32,7 @@ func (s *closeEvidenceRaceStore) CloseIssueGuarded(ctx context.Context, p db.Clo
 // validation but before the close transaction rejects and rolls back the close.
 func TestCloseRejectsEvidenceTargetMovedOutOfScope(t *testing.T) {
 	race := &closeEvidenceRaceStore{}
-	env := testenv.New(t, testenv.WithAuthToken("tok"), func(cfg *daemon.ServerConfig) {
+	env := testenv.New(t, testenv.WithAuthToken("tok"), func(cfg *httpd.Config) {
 		race.Storage = cfg.DB
 		cfg.DB = race
 	})

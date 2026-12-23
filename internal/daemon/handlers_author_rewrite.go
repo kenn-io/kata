@@ -9,16 +9,17 @@ import (
 	"github.com/danielgtaylor/huma/v2"
 
 	"go.kenn.io/kata/internal/api"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 )
 
-func registerAuthorRewriteHandlers(humaAPI huma.API, cfg ServerConfig) {
+func registerAuthorRewriteHandlers(humaAPI huma.API, cfg httpd.Config) {
 	huma.Register(humaAPI, huma.Operation{
 		OperationID: "rewriteAuthorIdentity",
 		Method:      "POST",
 		Path:        "/api/v1/projects/{project_id}/actions/rewrite-author",
 	}, func(ctx context.Context, in *api.RewriteAuthorIdentityRequest) (*api.RewriteAuthorIdentityResponse, error) {
-		actor, err := attributedActor(ctx, in.Body.Actor)
+		actor, err := httpd.AttributedActor(ctx, in.Body.Actor)
 		if err != nil {
 			return nil, err
 		}
@@ -41,7 +42,7 @@ func registerAuthorRewriteHandlers(humaAPI huma.API, cfg ServerConfig) {
 			return nil, api.NewError(http.StatusConflict, "project_federated", err.Error(), "", nil)
 		}
 		if err != nil {
-			return nil, internalAPIError(err)
+			return nil, httpd.InternalAPIError(err)
 		}
 		if result.Event != nil {
 			cfg.Publish().Event(in.ProjectID, *result.Event)

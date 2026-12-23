@@ -17,6 +17,7 @@ import (
 
 	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/config"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/docbank"
 	"go.kenn.io/kata/internal/metadata"
@@ -26,28 +27,28 @@ import (
 const federatedDocbankPath = "/api/v1/projects/{project_id}/federation/docbank"
 
 // rootDocbankOrigin uses the project's retained authority across instance restores.
-func rootDocbankOrigin(ctx context.Context, cfg ServerConfig, projectID int64) (string, error) {
+func rootDocbankOrigin(ctx context.Context, cfg httpd.Config, projectID int64) (string, error) {
 	project, err := cfg.DB.ProjectByID(ctx, projectID)
 	if err != nil {
-		return "", internalAPIError(err)
+		return "", httpd.InternalAPIError(err)
 	}
 	pin, err := cfg.DB.RootAuthority(ctx, project.UID)
 	if errors.Is(err, db.ErrNotFound) {
 		return cfg.DB.InstanceUID(), nil
 	}
 	if err != nil {
-		return "", internalAPIError(err)
+		return "", httpd.InternalAPIError(err)
 	}
 	return pin.AuthorityUID, nil
 }
 
-func localAttachmentOrigin(ctx context.Context, cfg ServerConfig, projectID int64, origin string) (bool, error) {
+func localAttachmentOrigin(ctx context.Context, cfg httpd.Config, projectID int64, origin string) (bool, error) {
 	if origin == "" || origin == cfg.DB.InstanceUID() {
 		return true, nil
 	}
 	binding, err := cfg.DB.FederationBindingByProject(ctx, projectID)
 	if err != nil && !errors.Is(err, db.ErrNotFound) {
-		return false, internalAPIError(err)
+		return false, httpd.InternalAPIError(err)
 	}
 	hasBinding := err == nil
 	// A replica reads named origins from its upstream, even one that matches a
@@ -57,7 +58,7 @@ func localAttachmentOrigin(ctx context.Context, cfg ServerConfig, projectID int6
 	}
 	former, err := cfg.DB.FormerInstanceUIDs(ctx)
 	if err != nil {
-		return false, internalAPIError(err)
+		return false, httpd.InternalAPIError(err)
 	}
 	if slices.Contains(former, origin) {
 		return true, nil
@@ -71,24 +72,24 @@ func localAttachmentOrigin(ctx context.Context, cfg ServerConfig, projectID int6
 
 // A disabled replica is still a replica. Never reinterpret it as a new local
 // Docbank origin when an operator suspends its upstream transport.
-func docbankUpstream(ctx context.Context, cfg ServerConfig, projectID int64) (*db.FederationBinding, error) {
+func docbankUpstream(ctx context.Context, cfg httpd.Config, projectID int64) (*db.FederationBinding, error) {
 	binding, err := cfg.DB.FederationBindingByProject(ctx, projectID)
 	if errors.Is(err, db.ErrNotFound) {
 		return nil, nil
 	}
 	if err != nil {
-		return nil, internalAPIError(err)
+		return nil, httpd.InternalAPIError(err)
 	}
 	if binding.Role == db.FederationRoleSpoke && !binding.Enabled {
-		return nil, attachmentError(503, "federation_offline")
+		return nil, httpd.AttachmentError(503, "federation_offline")
 	}
 	return &binding, nil
 }
 
-func docbankOriginCapabilities(ctx context.Context, cfg ServerConfig, project db.Project, binding *db.FederationBinding, origin string) (api.DocbankServiceCapabilities, error) {
+func docbankOriginCapabilities(ctx context.Context, cfg httpd.Config, project db.Project, binding *db.FederationBinding, origin string) (api.DocbankServiceCapabilities, error) {
 	if binding == nil || binding.Role != db.FederationRoleSpoke {
 		if cfg.Docbank == nil {
-			return api.DocbankServiceCapabilities{}, attachmentError(503, "docbank_not_configured")
+			return api.DocbankServiceCapabilities{}, httpd.AttachmentError(503, "docbank_not_configured")
 		}
 		if origin == "" {
 			var err error
@@ -102,7 +103,7 @@ func docbankOriginCapabilities(ctx context.Context, cfg ServerConfig, project db
 				return api.DocbankServiceCapabilities{}, err
 			}
 			if !local {
-				return api.DocbankServiceCapabilities{}, attachmentError(409, "attachment_origin_mismatch")
+				return api.DocbankServiceCapabilities{}, httpd.AttachmentError(409, "attachment_origin_mismatch")
 			}
 		}
 		return api.DocbankServiceCapabilities{Version: 1, ProjectUID: project.UID, Origin: origin}, nil
@@ -118,23 +119,23 @@ func docbankOriginCapabilities(ctx context.Context, cfg ServerConfig, project db
 	defer func() { _ = resp.Body.Close() }()
 	var caps api.DocbankServiceCapabilities
 	if json.UnmarshalRead(io.LimitReader(resp.Body, 64<<10), &caps) != nil || caps.Version != 1 || caps.ProjectUID != project.UID || !katauid.Valid(caps.Origin) {
-		return caps, attachmentError(503, "docbank_forward_unsupported")
+		return caps, httpd.AttachmentError(503, "docbank_forward_unsupported")
 	}
 	if binding.RelayConfig != nil && caps.Origin != binding.RelayConfig.AuthorityUID {
-		return caps, attachmentError(409, "attachment_origin_mismatch")
+		return caps, httpd.AttachmentError(409, "attachment_origin_mismatch")
 	}
 	return caps, nil
 }
 
 // docbankForwardRequest uses the same daemon-owned, origin-pinned credential
 // route as synchronous leases. It never copies an incoming Authorization.
-func docbankForwardRequest(ctx context.Context, cfg ServerConfig, binding db.FederationBinding, method, suffix string, query url.Values, body io.Reader) (*http.Response, error) {
+func docbankForwardRequest(ctx context.Context, cfg httpd.Config, binding db.FederationBinding, method, suffix string, query url.Values, body io.Reader) (*http.Response, error) {
 	remote, credential, err := docbankForwardClient(ctx, cfg, binding)
 	if err != nil {
 		return nil, err
 	}
 	if strings.HasSuffix(suffix, "/uploads") || strings.HasSuffix(suffix, "/content") || strings.HasSuffix(suffix, "/links") {
-		remote.client.Timeout = attachmentProxyTimeout
+		remote.client.Timeout = httpd.AttachmentProxyTimeout
 	}
 	endpoint := remote.baseURL + "/api/v1/projects/" + strconv.FormatInt(credential.HubProjectID, 10) + "/federation/docbank/" + suffix
 	if len(query) != 0 {
@@ -142,7 +143,7 @@ func docbankForwardRequest(ctx context.Context, cfg ServerConfig, binding db.Fed
 	}
 	req, err := http.NewRequestWithContext(ctx, method, endpoint, body)
 	if err != nil {
-		return nil, attachmentError(503, "federation_offline")
+		return nil, httpd.AttachmentError(503, "federation_offline")
 	}
 	if method == http.MethodPost {
 		req.Header.Set("Content-Type", "application/json")
@@ -156,30 +157,30 @@ func docbankForwardRequest(ctx context.Context, cfg ServerConfig, binding db.Fed
 	}
 	resp, err := remote.client.Do(req) //nolint:gosec // G704: destination and credential are pinned to the project's configured upstream origin.
 	if err != nil {
-		if busy := forwardedHubBusy(err); busy != nil {
+		if busy := httpd.ForwardedHubBusy(err); busy != nil {
 			return nil, busy
 		}
 		if _, ok := errors.AsType[*http.MaxBytesError](err); ok {
-			return nil, attachmentError(http.StatusRequestEntityTooLarge, "attachment_too_large")
+			return nil, httpd.AttachmentError(http.StatusRequestEntityTooLarge, "attachment_too_large")
 		}
-		return nil, attachmentError(503, "federation_offline")
+		return nil, httpd.AttachmentError(503, "federation_offline")
 	}
 	if resp.StatusCode >= 200 && resp.StatusCode < 300 {
 		return resp, nil
 	}
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode == http.StatusNotFound && suffix == "capabilities" {
-		return nil, attachmentError(503, "docbank_forward_unsupported")
+		return nil, httpd.AttachmentError(503, "docbank_forward_unsupported")
 	}
 	var envelope api.ErrorEnvelope
 	if json.UnmarshalRead(io.LimitReader(resp.Body, 4096), &envelope) != nil || envelope.Error.Code == "" {
 		if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden {
-			return nil, federationBridgeHubRejection(resp.StatusCode)
+			return nil, httpd.FederationBridgeHubRejection(resp.StatusCode)
 		}
 		if resp.StatusCode == http.StatusNotFound {
-			return nil, attachmentError(503, "docbank_forward_unsupported")
+			return nil, httpd.AttachmentError(503, "docbank_forward_unsupported")
 		}
-		return nil, attachmentError(502, "docbank_upstream_failed")
+		return nil, httpd.AttachmentError(502, "docbank_upstream_failed")
 	}
 	// Codes are stable API vocabulary; upstream prose can contain private data.
 	code := envelope.Error.Code
@@ -197,14 +198,14 @@ func docbankForwardRequest(ctx context.Context, cfg ServerConfig, binding db.Fed
 		return nil, api.NewError(resp.StatusCode, code, "lease denied for federated issue mutation", "run kata federation lease acquire <ref>", nil)
 	}
 	if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden {
-		return nil, federationBridgeHubRejection(resp.StatusCode)
+		return nil, httpd.FederationBridgeHubRejection(resp.StatusCode)
 	}
-	return nil, attachmentError(resp.StatusCode, code)
+	return nil, httpd.AttachmentError(resp.StatusCode, code)
 }
 
 // Resolve the route and its credential together, but release the gate before
 // sending a potentially long-lived attachment body.
-func docbankForwardClient(ctx context.Context, cfg ServerConfig, binding db.FederationBinding) (*claimHubClient, config.FederationCredential, error) {
+func docbankForwardClient(ctx context.Context, cfg httpd.Config, binding db.FederationBinding) (*claimHubClient, config.FederationCredential, error) {
 	finish, err := beginDocbankForward(ctx, cfg, binding)
 	if err != nil {
 		return nil, config.FederationCredential{}, err
@@ -212,28 +213,28 @@ func docbankForwardClient(ctx context.Context, cfg ServerConfig, binding db.Fede
 	defer finish()
 	project, err := cfg.DB.ProjectByID(ctx, binding.ProjectID)
 	if err != nil {
-		return nil, config.FederationCredential{}, internalAPIError(err)
+		return nil, config.FederationCredential{}, httpd.InternalAPIError(err)
 	}
-	credential, found, err := cfg.federationCredentialStore().FederationCredential(ctx, project.UID)
+	credential, found, err := cfg.FederationCredentialStore().FederationCredential(ctx, project.UID)
 	if err != nil {
-		return nil, config.FederationCredential{}, internalAPIError(err)
+		return nil, config.FederationCredential{}, httpd.InternalAPIError(err)
 	}
 	if !found || binding.HubProjectUID != project.UID || credential.LeavePending || credential.NativeLeave != nil {
-		return nil, config.FederationCredential{}, attachmentError(503, "federation_offline")
+		return nil, config.FederationCredential{}, httpd.AttachmentError(503, "federation_offline")
 	}
 	remote, credential, err := newClaimForwardClient(ctx, binding, credential)
 	if err != nil {
-		return nil, config.FederationCredential{}, attachmentError(503, "federation_offline")
+		return nil, config.FederationCredential{}, httpd.AttachmentError(503, "federation_offline")
 	}
 	if remote.transportErr != nil {
-		return nil, config.FederationCredential{}, attachmentError(503, "federation_offline")
+		return nil, config.FederationCredential{}, httpd.AttachmentError(503, "federation_offline")
 	}
 	return remote, credential, nil
 }
 
 // beginDocbankForward pairs the current route and credential under the same
 // gate used by rebinds, before any request can carry the credential.
-func beginDocbankForward(ctx context.Context, cfg ServerConfig, binding db.FederationBinding) (func(), error) {
+func beginDocbankForward(ctx context.Context, cfg httpd.Config, binding db.FederationBinding) (func(), error) {
 	finish, err := beginClaimFederationTransport(ctx, cfg, binding.ProjectID)
 	if err != nil {
 		return nil, err
@@ -241,7 +242,7 @@ func beginDocbankForward(ctx context.Context, cfg ServerConfig, binding db.Feder
 	current, err := cfg.DB.FederationBindingByProject(ctx, binding.ProjectID)
 	if err != nil || !sameDocbankForwardRoute(current, binding) {
 		finish()
-		return nil, attachmentError(http.StatusServiceUnavailable, "federation_offline")
+		return nil, httpd.AttachmentError(http.StatusServiceUnavailable, "federation_offline")
 	}
 	return finish, nil
 }
@@ -258,7 +259,7 @@ func sameDocbankForwardRoute(a, b db.FederationBinding) bool {
 
 // ensureDocbankIssueUpstream sends pending issue events before a forwarded write
 // only when the claim authority reports that it has not seen the issue yet.
-func ensureDocbankIssueUpstream(ctx context.Context, cfg ServerConfig, project db.Project, binding db.FederationBinding, issue db.Issue, result *claimRefreshResult) error {
+func ensureDocbankIssueUpstream(ctx context.Context, cfg httpd.Config, project db.Project, binding db.FederationBinding, issue db.Issue, result *claimRefreshResult) error {
 	if result != nil && result.known && !sameDocbankForwardRoute(result.binding, binding) {
 		result = nil
 	}
@@ -290,33 +291,33 @@ func ensureDocbankIssueUpstream(ctx context.Context, cfg ServerConfig, project d
 		return err
 	}
 	if cfg.FederationSyncOnce == nil {
-		return attachmentError(http.StatusServiceUnavailable, "federation_offline")
+		return httpd.AttachmentError(http.StatusServiceUnavailable, "federation_offline")
 	}
 	syncCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
 	if err := cfg.FederationSyncOnce(syncCtx, binding, credential); err != nil {
-		if busy := syncHubBusy(err, binding.HubURL); busy != nil {
+		if busy := httpd.SyncHubBusy(err, binding.HubURL); busy != nil {
 			return busy
 		}
-		return attachmentError(http.StatusServiceUnavailable, "federation_offline")
+		return httpd.AttachmentError(http.StatusServiceUnavailable, "federation_offline")
 	}
 	currentBinding, err := cfg.DB.FederationBindingByProject(ctx, project.ID)
 	if err != nil || !sameDocbankForwardRoute(currentBinding, binding) {
-		return attachmentError(http.StatusServiceUnavailable, "federation_offline")
+		return httpd.AttachmentError(http.StatusServiceUnavailable, "federation_offline")
 	}
-	current, err := activeIssueByRef(ctx, cfg.DB, project.ID, issue.UID, db.IncludeDeletedNo)
+	current, err := httpd.ActiveIssueByRef(ctx, cfg.DB, project.ID, issue.UID, db.IncludeDeletedNo)
 	if err != nil {
 		return err
 	}
 	if current.ProjectID != project.ID {
-		return projectAccessDenied()
+		return httpd.ProjectAccessDenied()
 	}
 	return nil
 }
 
-func forwardDocbankDescriptor(ctx context.Context, cfg ServerConfig, project db.Project, binding *db.FederationBinding, issue db.Issue, result *claimRefreshResult, expectedOrigin, name string, input *api.LinkAttachmentInput, body io.Reader) (metadata.Attachment, error) {
+func forwardDocbankDescriptor(ctx context.Context, cfg httpd.Config, project db.Project, binding *db.FederationBinding, issue db.Issue, result *claimRefreshResult, expectedOrigin, name string, input *api.LinkAttachmentInput, body io.Reader) (metadata.Attachment, error) {
 	if !binding.PushEnabled {
-		return metadata.Attachment{}, federationReadOnlyError(db.ErrFederatedReadOnly)
+		return metadata.Attachment{}, httpd.FederationReadOnlyError(db.ErrFederatedReadOnly)
 	}
 	origin := expectedOrigin
 	if origin == "" {
@@ -340,7 +341,7 @@ func forwardDocbankDescriptor(ctx context.Context, cfg ServerConfig, project db.
 		forwardInput.Actor, forwardInput.ReuseExisting = "", false
 		encoded, err := json.Marshal(forwardInput)
 		if err != nil {
-			return metadata.Attachment{}, internalAPIError(err)
+			return metadata.Attachment{}, httpd.InternalAPIError(err)
 		}
 		body = bytes.NewReader(encoded)
 	}
@@ -354,11 +355,11 @@ func forwardDocbankDescriptor(ctx context.Context, cfg ServerConfig, project db.
 		Attachment jsontext.Value `json:"attachment"`
 	}
 	if json.UnmarshalRead(io.LimitReader(resp.Body, 64<<10), &descriptor) != nil || descriptor.ProjectUID != project.UID {
-		return metadata.Attachment{}, attachmentError(502, "attachment_invalid")
+		return metadata.Attachment{}, httpd.AttachmentError(502, "attachment_invalid")
 	}
 	attachment, valid := metadata.Valid(descriptor.Attachment)
 	if !valid || attachment.Origin != origin {
-		return metadata.Attachment{}, attachmentError(502, "attachment_invalid")
+		return metadata.Attachment{}, httpd.AttachmentError(502, "attachment_invalid")
 	}
 	// A rebind during the transfer must not attach a descriptor from a former
 	// upstream to this project's newly selected route.
@@ -367,18 +368,18 @@ func forwardDocbankDescriptor(ctx context.Context, cfg ServerConfig, project db.
 		return metadata.Attachment{}, err
 	}
 	if current == nil || !sameDocbankForwardRoute(*current, *binding) {
-		return metadata.Attachment{}, attachmentError(409, "attachment_origin_mismatch")
+		return metadata.Attachment{}, httpd.AttachmentError(409, "attachment_origin_mismatch")
 	}
 	return attachment, nil
 }
 
-func exposedDocbankNode(cfg ServerConfig, node docbank.Node) error {
+func exposedDocbankNode(cfg httpd.Config, node docbank.Node) error {
 	if node.TrashedAt != "" {
-		return attachmentError(410, "attachment_content_missing")
+		return httpd.AttachmentError(410, "attachment_content_missing")
 	}
 	folder := path.Clean("/" + strings.Trim(cfg.DocbankFolder, "/"))
 	if node.Path == "" || !strings.HasPrefix(node.Path, "/") || path.Clean(node.Path) != node.Path || strings.ContainsAny(node.Path, "\\\x00") {
-		return attachmentError(502, "docbank_scope_unavailable")
+		return httpd.AttachmentError(502, "docbank_scope_unavailable")
 	}
 	if folder != "/" && node.Path != folder && !strings.HasPrefix(node.Path, folder+"/") {
 		return api.NewError(http.StatusForbidden, "docbank_outside_scope", "file is outside the configured Docbank folder", "move the file into the configured folder", nil)

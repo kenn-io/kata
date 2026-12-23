@@ -6,10 +6,11 @@ import (
 
 	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/cron"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 )
 
-func cronRunsWithStaleness(ctx context.Context, cfg ServerConfig, runs []db.CronRunView) ([]api.CronRun, error) {
+func cronRunsWithStaleness(ctx context.Context, cfg httpd.Config, runs []db.CronRunView) ([]api.CronRun, error) {
 	type jobKey struct {
 		projectID int64
 		uid       string
@@ -40,7 +41,7 @@ func cronRunsWithStaleness(ctx context.Context, cfg ServerConfig, runs []db.Cron
 			return nil, err
 		}
 	}
-	now := daemonObservationTime(cfg)
+	now := httpd.DaemonObservationTime(cfg)
 	out := make([]api.CronRun, 0, len(runs))
 	for _, run := range runs {
 		value := api.CronRunFrom(run)

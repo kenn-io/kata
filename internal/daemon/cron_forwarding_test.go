@@ -23,6 +23,7 @@ import (
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/cron"
 	"go.kenn.io/kata/internal/daemon"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/federation"
 	"go.kenn.io/kata/internal/federationcoord"
@@ -39,7 +40,7 @@ type cronForwardFixture struct {
 	writes, polls      *atomic.Int32
 }
 
-func newCronForwardFixture(t *testing.T, configure func(*cronForwardFixture, *daemon.ServerConfig)) *cronForwardFixture {
+func newCronForwardFixture(t *testing.T, configure func(*cronForwardFixture, *httpd.Config)) *cronForwardFixture {
 	t.Helper()
 	hub, hp, _, definition := nativeCronEnrollmentFixture(t)
 	spoke := testenv.New(t)
@@ -73,7 +74,7 @@ func newCronForwardFixture(t *testing.T, configure func(*cronForwardFixture, *da
 
 	f := &cronForwardFixture{hub: hub, spoke: spoke, hp: hp, sp: sp, parent: parent, definition: definition, enrollmentID: enrollment.Enrollment.ID, writes: &writes, polls: &polls,
 		credential: config.FederationCredential{HubURL: hubEndpoint.URL, HubProjectID: hp.ID, Token: enrollment.Token, Actor: "tester", Capabilities: "push,pull"}}
-	cfg := forwardingTestConfig(daemon.ServerConfig{DB: spoke.DB})
+	cfg := forwardingTestConfig(httpd.Config{DB: spoke.DB})
 	if configure != nil {
 		configure(f, &cfg)
 	}
@@ -81,7 +82,7 @@ func newCronForwardFixture(t *testing.T, configure func(*cronForwardFixture, *da
 	handler := srv.Handler()
 	if cfg.HostAccess != nil {
 		handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			srv.Handler().ServeHTTP(w, r.WithContext(daemon.WithPrincipal(r.Context(), daemon.Principal{Kind: daemon.PrincipalHost, Subject: "host-user", Actor: "tester"})))
+			srv.Handler().ServeHTTP(w, r.WithContext(httpd.WithPrincipal(r.Context(), httpd.Principal{Kind: httpd.PrincipalHost, Subject: "host-user", Actor: "tester"})))
 		})
 	}
 	server := httptest.NewServer(handler)
@@ -152,7 +153,7 @@ func TestCronSpokeForwardRefusals(t *testing.T) {
 	for _, kind := range []string{"disabled", "push-disabled", "relay", "no-credentials", "credential-target", "credential-project", "unavailable", "old-hub", "hub-busy", "revoked-enrollment", "push-failure", "push-busy", "changed-binding", "busy"} {
 		t.Run(kind, func(t *testing.T) {
 			var release func()
-			f := newCronForwardFixture(t, func(f *cronForwardFixture, cfg *daemon.ServerConfig) {
+			f := newCronForwardFixture(t, func(f *cronForwardFixture, cfg *httpd.Config) {
 				b, err := f.spoke.DB.FederationBindingByProject(t.Context(), f.sp.ID)
 				require.NoError(t, err)
 				switch kind {
@@ -334,10 +335,10 @@ func TestCronSpokeForwardConflictAndUncertainResponse(t *testing.T) {
 
 type cronForwardHost struct{ denied *atomic.Bool }
 
-func (h cronForwardHost) Authorize(context.Context, daemon.HostAccessRequest) (daemon.HostAccessDecision, error) {
-	return daemon.HostAccessDecision{TransactionFence: func(context.Context, db.Transaction) error {
+func (h cronForwardHost) Authorize(context.Context, httpd.HostAccessRequest) (httpd.HostAccessDecision, error) {
+	return httpd.HostAccessDecision{TransactionFence: func(context.Context, db.Transaction) error {
 		if h.denied.Load() {
-			return daemon.ErrHostAccessDenied
+			return httpd.ErrHostAccessDenied
 		}
 		return nil
 	}}, nil
@@ -348,7 +349,7 @@ func TestCronSpokeForwardPresendAuthority(t *testing.T) {
 		for _, operation := range []string{"create", "replace", "archive", "restore"} {
 			t.Run(kind+"/"+operation, func(t *testing.T) {
 				var denied atomic.Bool
-				f := newCronForwardFixture(t, func(f *cronForwardFixture, cfg *daemon.ServerConfig) {
+				f := newCronForwardFixture(t, func(f *cronForwardFixture, cfg *httpd.Config) {
 					token, _, err := f.spoke.DB.CreateAPIToken(t.Context(), db.CreateAPITokenParams{PlaintextToken: "incoming-token", Actor: "tester", AdminActor: "admin"})
 					require.NoError(t, err)
 					cfg.Auth = config.AuthConfig{Token: "owner-token", RequireTokenIdentity: true}
@@ -430,7 +431,7 @@ func (s *overlappingPushStore) PendingFederationPushEvents(ctx context.Context, 
 
 func TestCronSpokeForwardPushOnlyOverlap(t *testing.T) {
 	var pushReads atomic.Int32
-	f := newCronForwardFixture(t, func(f *cronForwardFixture, cfg *daemon.ServerConfig) {
+	f := newCronForwardFixture(t, func(f *cronForwardFixture, cfg *httpd.Config) {
 		enrollment := createClaimEnrollment(t, f.hub, f.hp.ID, f.spoke.DB.InstanceUID(), "push")
 		f.credential.Token = enrollment.Token
 		f.credential.Capabilities = "push"
@@ -513,7 +514,7 @@ func TestCronSpokeForwardPreservesUIDPath(t *testing.T) {
 // only through the binding of the project that forwarded it.
 func TestCronSpokeForwardWakesOnlyItsProjectBinding(t *testing.T) {
 	wakes := &recordedWakes{}
-	f := newCronForwardFixture(t, func(_ *cronForwardFixture, cfg *daemon.ServerConfig) {
+	f := newCronForwardFixture(t, func(_ *cronForwardFixture, cfg *httpd.Config) {
 		cfg.FederationWakeProject = wakes.Project
 		cfg.FederationWake = wakes.All
 	})
@@ -536,7 +537,7 @@ func TestCronSpokeRejectsNotifyInputsBeforeForwarding(t *testing.T) {
 func TestCronSessionObservationRequiresHubFeature(t *testing.T) {
 	for _, mode := range []string{"supported", "unreachable", "push disabled"} {
 		t.Run(mode, func(t *testing.T) {
-			f := newCronForwardFixture(t, func(_ *cronForwardFixture, cfg *daemon.ServerConfig) {
+			f := newCronForwardFixture(t, func(_ *cronForwardFixture, cfg *httpd.Config) {
 				if mode == "unreachable" {
 					cfg.FederationHubClient = func(context.Context, config.FederationCredential) (*http.Client, error) {
 						return nil, errors.New("unreachable")
@@ -583,7 +584,7 @@ func TestCronSessionObservationRequiresHubFeature(t *testing.T) {
 
 func TestCronSessionFreeObservationsContinueWhenHubUnavailable(t *testing.T) {
 	var unavailable atomic.Bool
-	f := newCronForwardFixture(t, func(_ *cronForwardFixture, cfg *daemon.ServerConfig) {
+	f := newCronForwardFixture(t, func(_ *cronForwardFixture, cfg *httpd.Config) {
 		original := cfg.FederationHubClient
 		cfg.FederationHubClient = func(ctx context.Context, credential config.FederationCredential) (*http.Client, error) {
 			if unavailable.Load() {
@@ -639,7 +640,7 @@ func (s *cronObservationGateStore) ObserveCronRun(ctx context.Context, in db.Obs
 
 func TestCronSessionObservationHoldsFederationAdmission(t *testing.T) {
 	var guarded *cronObservationGateStore
-	f := newCronForwardFixture(t, func(_ *cronForwardFixture, cfg *daemon.ServerConfig) {
+	f := newCronForwardFixture(t, func(_ *cronForwardFixture, cfg *httpd.Config) {
 		guarded = &cronObservationGateStore{Storage: cfg.DB}
 		guarded.heldAtWrite.Store(-1)
 		cfg.DB = guarded

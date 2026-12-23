@@ -6,7 +6,8 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
-	"go.kenn.io/kata/internal/daemon"
+
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/testenv"
 )
@@ -39,7 +40,7 @@ func TestMovedIssueForceReleaseUsesCurrentHub(t *testing.T) {
 			}
 			t.Run(name, func(t *testing.T) {
 				env, source, target, issue := movedForceReleaseFixture(t, sourceFederated)
-				subscription := env.Broadcaster.Subscribe(daemon.SubFilter{ProjectID: target.ID})
+				subscription := env.Broadcaster.Subscribe(httpd.SubFilter{ProjectID: target.ID})
 				defer subscription.Unsub()
 				ref := issue.ShortID
 				if refKind == "ULID" {

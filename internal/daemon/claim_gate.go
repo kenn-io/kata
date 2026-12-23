@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"go.kenn.io/kata/internal/api"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 )
 
@@ -18,7 +19,7 @@ const mutationClaimStatusRefreshTimeout = 500 * time.Millisecond
 
 func requireFederatedIssueClaim(
 	ctx context.Context,
-	cfg ServerConfig,
+	cfg httpd.Config,
 	_ int64,
 	issue db.Issue,
 	actor string,
@@ -29,7 +30,7 @@ func requireFederatedIssueClaim(
 // Move previews check cached authority without remote refresh or cache writes.
 func requireFederatedIssueClaimWithRefresh(
 	ctx context.Context,
-	cfg ServerConfig,
+	cfg httpd.Config,
 	issue db.Issue,
 	actor string,
 	refresh bool,
@@ -43,25 +44,25 @@ type claimRefreshResult struct {
 	missing bool
 }
 
-func requireFederatedIssueClaimWithResult(ctx context.Context, cfg ServerConfig, issue db.Issue, actor string, refresh bool, result *claimRefreshResult) error {
+func requireFederatedIssueClaimWithResult(ctx context.Context, cfg httpd.Config, issue db.Issue, actor string, refresh bool, result *claimRefreshResult) error {
 	principal := db.ClaimPrincipal{
 		HolderInstanceUID: cfg.DB.InstanceUID(),
 		Holder:            strings.TrimSpace(actor),
 	}
 	if cfg.HostAccess != nil {
-		requestPrincipal, ok := PrincipalFromContext(ctx)
-		if !ok || !validHostPrincipal(requestPrincipal) {
+		requestPrincipal, ok := httpd.PrincipalFromContext(ctx)
+		if !ok || !httpd.ValidHostPrincipal(requestPrincipal) {
 			return api.NewError(http.StatusUnauthorized, "auth_required",
 				"valid host principal required", "", nil)
 		}
-		principal = hostClaimPrincipal(cfg, api.ClaimActionBody{}, requestPrincipal.Subject).ClaimPrincipal
+		principal = httpd.HostClaimPrincipal(cfg, api.ClaimActionBody{}, requestPrincipal.Subject).ClaimPrincipal
 	}
 	return checkFederatedIssueClaim(ctx, cfg, issue, principal, refresh, false, result)
 }
 
 func requireFederatedIssueClaimForPrincipal(
 	ctx context.Context,
-	cfg ServerConfig,
+	cfg httpd.Config,
 	_ int64,
 	issue db.Issue,
 	principal db.ClaimPrincipal,
@@ -71,7 +72,7 @@ func requireFederatedIssueClaimForPrincipal(
 
 func requireFederatedIssueClaimForPrincipalWithRefresh(
 	ctx context.Context,
-	cfg ServerConfig,
+	cfg httpd.Config,
 	issue db.Issue,
 	principal db.ClaimPrincipal,
 	refresh bool,
@@ -81,7 +82,7 @@ func requireFederatedIssueClaimForPrincipalWithRefresh(
 
 // Service calls must admit external I/O through a transaction fence and retain
 // every component of the authenticated forwarded lease identity.
-func checkFederatedIssueClaim(ctx context.Context, cfg ServerConfig, issue db.Issue, principal db.ClaimPrincipal, refresh, service bool, result *claimRefreshResult) error {
+func checkFederatedIssueClaim(ctx context.Context, cfg httpd.Config, issue db.Issue, principal db.ClaimPrincipal, refresh, service bool, result *claimRefreshResult) error {
 	// Claims belong to the resolved issue in its current project.
 	projectID := issue.ProjectID
 
@@ -94,21 +95,21 @@ func checkFederatedIssueClaim(ctx context.Context, cfg ServerConfig, issue db.Is
 	binding, err := cfg.DB.FederationBindingByProject(ctx, projectID)
 	if errors.Is(err, db.ErrNotFound) {
 		if service {
-			return attachmentError(503, "federation_offline")
+			return httpd.AttachmentError(503, "federation_offline")
 		}
 		return nil
 	}
 	if err != nil {
-		return internalAPIError(err)
+		return httpd.InternalAPIError(err)
 	}
 	if !binding.Enabled {
 		if service {
-			return attachmentError(503, "federation_offline")
+			return httpd.AttachmentError(503, "federation_offline")
 		}
 		return nil
 	}
 	if binding.Role == db.FederationRoleSpoke && !binding.PushEnabled {
-		return federationReadOnlyError(db.ErrFederatedReadOnly)
+		return httpd.FederationReadOnlyError(db.ErrFederatedReadOnly)
 	}
 
 	// A relay caches a downstream lease in that incoming hop's identity, just
@@ -139,7 +140,7 @@ func checkFederatedIssueClaim(ctx context.Context, cfg ServerConfig, issue db.Is
 
 func requireFederatedHubIssueClaim(
 	ctx context.Context,
-	cfg ServerConfig,
+	cfg httpd.Config,
 	_ int64,
 	issue db.Issue,
 	actor string,
@@ -151,7 +152,7 @@ func requireFederatedHubIssueClaim(
 		return nil
 	}
 	if err != nil {
-		return internalAPIError(err)
+		return httpd.InternalAPIError(err)
 	}
 	if !binding.Enabled || binding.Role != db.FederationRoleHub {
 		return nil
@@ -161,7 +162,7 @@ func requireFederatedHubIssueClaim(
 
 func refreshSpokeClaimStatusForGate(
 	ctx context.Context,
-	cfg ServerConfig,
+	cfg httpd.Config,
 	binding db.FederationBinding,
 	issue db.Issue,
 	result *claimRefreshResult,
@@ -209,7 +210,7 @@ func refreshSpokeClaimStatusForGate(
 
 func isPendingSpokePushClaimStatusMiss(
 	ctx context.Context,
-	cfg ServerConfig,
+	cfg httpd.Config,
 	binding db.FederationBinding,
 	issue db.Issue,
 	err error,
@@ -226,7 +227,7 @@ func isPendingSpokePushClaimStatusMiss(
 	}
 	pending, err := pendingPushMayMaterializeIssue(ctx, cfg.DB, binding, issue.UID)
 	if err != nil {
-		return false, internalAPIError(err)
+		return false, httpd.InternalAPIError(err)
 	}
 	return pending, nil
 }
@@ -275,10 +276,10 @@ func isOfflineClaimHubStatusError(err error) bool {
 
 func claimGateAPIError(err error) error {
 	switch {
-	case errors.Is(err, errHostFederationAccessUnavailable), errors.Is(err, db.ErrTransactionFinalizationFailed):
+	case errors.Is(err, httpd.ErrHostFederationAccessUnavailable), errors.Is(err, db.ErrTransactionFinalizationFailed):
 		return api.NewError(http.StatusServiceUnavailable, "access_unavailable", "federation access decision unavailable", "", nil)
-	case errors.Is(err, ErrHostAccessDenied):
-		return federationCredentialDenied()
+	case errors.Is(err, httpd.ErrHostAccessDenied):
+		return httpd.FederationCredentialDenied()
 	case errors.Is(err, db.ErrClaimDenied):
 		return api.NewError(http.StatusConflict, "claim_denied",
 			"lease denied for federated issue mutation", "run kata federation lease acquire <ref>", nil)
@@ -293,6 +294,6 @@ func claimGateAPIError(err error) error {
 	case errors.Is(err, db.ErrNotFound):
 		return api.NewError(http.StatusNotFound, "issue_not_found", "issue not found", "", nil)
 	default:
-		return internalAPIError(err)
+		return httpd.InternalAPIError(err)
 	}
 }

@@ -11,6 +11,7 @@ import (
 	"github.com/danielgtaylor/huma/v2"
 
 	"go.kenn.io/kata/internal/api"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/pagination"
 )
@@ -37,7 +38,7 @@ func wrapHubSearchError(err error) error {
 // spec §4.10 envelope: query echo, effective mode, optional degraded fields,
 // and ranked results with mode-scoped score + matched_in. The lexical and
 // vector legs run concurrently; see hybridSearch.
-func registerSearchHandlers(humaAPI huma.API, cfg ServerConfig) {
+func registerSearchHandlers(humaAPI huma.API, cfg httpd.Config) {
 	huma.Register(humaAPI, huma.Operation{
 		OperationID: "searchIssues",
 		Description: "Explicit semantic/hybrid modes return a validation error (400) when a configured embedding credential source is unusable or the provider rejects authentication or access. Default search returns lexical results with degraded_reason instead. Transient vector failures return unavailable (503) in explicit modes.",
@@ -52,7 +53,7 @@ func registerSearchHandlers(humaAPI huma.API, cfg ServerConfig) {
 			return nil, api.NewError(400, "validation",
 				"query parameter q must be non-empty", "", nil)
 		}
-		if _, err := activeProjectByID(ctx, cfg.DB, in.ProjectID); err != nil {
+		if _, err := httpd.ActiveProjectByID(ctx, cfg.DB, in.ProjectID); err != nil {
 			return nil, err
 		}
 		limit := in.Limit
@@ -62,10 +63,10 @@ func registerSearchHandlers(humaAPI huma.API, cfg ServerConfig) {
 		mode := in.Mode
 		binding, bindingErr := cfg.DB.FederationBindingByProject(ctx, in.ProjectID)
 		if bindingErr != nil && !errors.Is(bindingErr, db.ErrNotFound) {
-			return nil, internalAPIError(bindingErr)
+			return nil, httpd.InternalAPIError(bindingErr)
 		}
 		direct := bindingErr == nil && binding.IsDirectSpoke() && !cfg.EmbeddingsOff
-		if insecureReadonlyRequest(ctx) && (cfg.Embedder != nil || direct) {
+		if httpd.InsecureReadonlyRequest(ctx) && (cfg.Embedder != nil || direct) {
 			switch mode {
 			case "hybrid", "semantic":
 				return nil, api.NewError(401, "auth_required",
@@ -82,7 +83,7 @@ func registerSearchHandlers(humaAPI huma.API, cfg ServerConfig) {
 		if (stable && in.Mode != "lexical") || (in.Cursor != "" && !stable) {
 			return nil, api.NewError(400, "validation", "cursor pagination requires mode=lexical and sort=oldest", "", nil)
 		}
-		probeLimit, err := pageProbeLimit(limit)
+		probeLimit, err := httpd.PageProbeLimit(limit)
 		if err != nil {
 			return nil, err
 		}
@@ -91,10 +92,10 @@ func registerSearchHandlers(humaAPI huma.API, cfg ServerConfig) {
 		remoteURLs := map[string]string{}
 		var hubMode, hubDegradedReason string
 		if stable {
-			params := db.SearchFTSParams{ProjectID: in.ProjectID, Query: in.Query, Status: in.Status, IncludeDeleted: in.IncludeDeleted, Labels: in.Labels, ExcludeLabels: in.ExcludeLabels, IssueScope: issueScopeFromContext(ctx), StableOrder: true}
+			params := db.SearchFTSParams{ProjectID: in.ProjectID, Query: in.Query, Status: in.Status, IncludeDeleted: in.IncludeDeleted, Labels: in.Labels, ExcludeLabels: in.ExcludeLabels, IssueScope: httpd.IssueScopeFromContext(ctx), StableOrder: true}
 			normalized := params
-			normalized.Labels = normalizePageStrings(in.Labels, true)
-			normalized.ExcludeLabels = normalizePageStrings(in.ExcludeLabels, true)
+			normalized.Labels = httpd.NormalizePageStrings(in.Labels, true)
+			normalized.ExcludeLabels = httpd.NormalizePageStrings(in.ExcludeLabels, true)
 			hash = pagination.Fingerprint(struct {
 				Instance string
 				Filters  db.SearchFTSParams
@@ -111,7 +112,7 @@ func registerSearchHandlers(humaAPI huma.API, cfg ServerConfig) {
 				ProjectID: in.ProjectID, Query: in.Query, Limit: limit, ProbeLimit: probeLimit,
 				IncludeDeleted: in.IncludeDeleted, Requested: mode,
 				Labels: in.Labels, ExcludeLabels: in.ExcludeLabels, Status: in.Status,
-				IssueScope:              issueScopeFromContext(ctx),
+				IssueScope:              httpd.IssueScopeFromContext(ctx),
 				EmbeddingProjectAllowed: cfg.EmbeddingProjectAllowed,
 			}
 			if direct {
@@ -138,7 +139,7 @@ func registerSearchHandlers(humaAPI huma.API, cfg ServerConfig) {
 			res, err = hybridSearch(ctx, cfg.DB, cfg.VectorIndex, cfg.Embedder, params)
 		}
 		if err != nil {
-			if busy := forwardedHubBusy(err); busy != nil {
+			if busy := httpd.ForwardedHubBusy(err); busy != nil {
 				return nil, busy
 			}
 			if me, ok := errors.AsType[*modeError](err); ok {
@@ -151,7 +152,7 @@ func registerSearchHandlers(humaAPI huma.API, cfg ServerConfig) {
 				}
 				return nil, api.NewError(me.Status(), kind, me.Error(), "", nil)
 			}
-			return nil, internalAPIError(err)
+			return nil, httpd.InternalAPIError(err)
 		}
 		if !direct {
 			markEmbeddingUnavailable(&res, cfg.EmbeddingUnavailableReason, mode)
@@ -184,14 +185,14 @@ func registerSearchHandlers(humaAPI huma.API, cfg ServerConfig) {
 			webURL := remoteURLs[c.Issue.UID]
 			var successor *api.IssueRef
 			if c.Issue.ID != 0 {
-				webURL = issueWebURL(cfg, c.Issue.UID)
+				webURL = httpd.IssueWebURL(cfg, c.Issue.UID)
 				// A hit taken from the hub carries the hub's status under the
 				// local ID, and local close evidence may predate it. A hit whose
 				// local row survived the merge agrees with that evidence.
 				if !c.Remote {
 					var err error
 					if successor, err = closeSuccessor(ctx, cfg.DB, names, c.Issue); err != nil {
-						return nil, internalAPIError(err)
+						return nil, httpd.InternalAPIError(err)
 					}
 				}
 			}

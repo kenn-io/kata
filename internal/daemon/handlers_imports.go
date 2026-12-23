@@ -8,11 +8,12 @@ import (
 	"github.com/danielgtaylor/huma/v2"
 
 	"go.kenn.io/kata/internal/api"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 )
 
 // registerImportsHandlers installs the generic normalized import endpoint.
-func registerImportsHandlers(humaAPI huma.API, cfg ServerConfig) {
+func registerImportsHandlers(humaAPI huma.API, cfg httpd.Config) {
 	huma.Register(humaAPI, huma.Operation{
 		OperationID: "importIssues",
 		Method:      "POST",
@@ -24,11 +25,11 @@ func registerImportsHandlers(humaAPI huma.API, cfg ServerConfig) {
 		// typical enrichment ratios while still bounding a runaway client.
 		MaxBodyBytes: 64 << 20,
 	}, func(ctx context.Context, in *api.ImportRequest) (*api.ImportResponse, error) {
-		actor, err := attributedActor(ctx, in.Body.Actor)
+		actor, err := httpd.AttributedActor(ctx, in.Body.Actor)
 		if err != nil {
 			return nil, err
 		}
-		if _, err := activeProjectByID(ctx, cfg.DB, in.ProjectID); err != nil {
+		if _, err := httpd.ActiveProjectByID(ctx, cfg.DB, in.ProjectID); err != nil {
 			return nil, err
 		}
 
@@ -89,11 +90,11 @@ func registerImportsHandlers(humaAPI huma.API, cfg ServerConfig) {
 				"an imported parent link targets an issue that already has a parent",
 				"remove the issue's current parent, or leave the link out of the import", nil)
 		case errors.Is(err, db.ErrFederatedReadOnly):
-			return nil, federationReadOnlyError(err)
+			return nil, httpd.FederationReadOnlyError(err)
 		case errors.Is(err, db.ErrNotFound):
 			return nil, api.NewError(404, "issue_not_found", err.Error(), "", nil)
 		case err != nil:
-			return nil, internalAPIError(err)
+			return nil, httpd.InternalAPIError(err)
 		}
 
 		cfg.Publish().Events(in.ProjectID, events)
@@ -106,7 +107,7 @@ func registerImportsHandlers(humaAPI huma.API, cfg ServerConfig) {
 
 func requireFederatedImportClaims(
 	ctx context.Context,
-	cfg ServerConfig,
+	cfg httpd.Config,
 	params db.ImportBatchParams,
 ) error {
 	projectID, source, actor, items := params.ProjectID, params.Source, params.Actor, params.Items
@@ -115,7 +116,7 @@ func requireFederatedImportClaims(
 		return nil
 	}
 	if err != nil {
-		return internalAPIError(err)
+		return httpd.InternalAPIError(err)
 	}
 	if !binding.Enabled {
 		return nil
@@ -171,7 +172,7 @@ func importItemFederatedClaimState(
 		return importClaimItemState{}, nil
 	}
 	if err != nil {
-		return importClaimItemState{}, internalAPIError(err)
+		return importClaimItemState{}, httpd.InternalAPIError(err)
 	}
 	if mapping.IssueID == nil {
 		return importClaimItemState{}, api.NewError(404, "issue_not_found", "import issue mapping is missing issue id", "", nil)
@@ -181,7 +182,7 @@ func importItemFederatedClaimState(
 		return importClaimItemState{}, api.NewError(404, "issue_not_found", err.Error(), "", nil)
 	}
 	if err != nil {
-		return importClaimItemState{}, internalAPIError(err)
+		return importClaimItemState{}, httpd.InternalAPIError(err)
 	}
 	if issue.DeletedAt != nil {
 		return importClaimItemState{}, api.NewError(404, "issue_not_found", "mapped import issue is deleted", "", nil)
@@ -243,7 +244,7 @@ func importItemLinkAddClaimPeers(
 			if _, err := store.LinkByEndpoints(ctx, fromID, toID, importLink.Type); err == nil {
 				continue
 			} else if !errors.Is(err, db.ErrNotFound) {
-				return nil, internalAPIError(err)
+				return nil, httpd.InternalAPIError(err)
 			}
 		}
 		out = append(out, target)
@@ -268,7 +269,7 @@ func importItemLinkRemovalClaimPeers(
 	}
 	mappings, err := store.ImportMappingsByProjectSource(ctx, projectID, source)
 	if err != nil {
-		return nil, internalAPIError(err)
+		return nil, httpd.InternalAPIError(err)
 	}
 	var out []db.Issue
 	for _, mapping := range mappings {
@@ -286,7 +287,7 @@ func importItemLinkRemovalClaimPeers(
 			continue
 		}
 		if err != nil {
-			return nil, internalAPIError(err)
+			return nil, httpd.InternalAPIError(err)
 		}
 		peerID := link.ToIssueID
 		if peerID == state.issue.ID {
@@ -294,7 +295,7 @@ func importItemLinkRemovalClaimPeers(
 		}
 		peer, err := store.IssueByID(ctx, peerID)
 		if err != nil {
-			return nil, internalAPIError(err)
+			return nil, httpd.InternalAPIError(err)
 		}
 		out = append(out, peer)
 	}
@@ -317,7 +318,7 @@ func importLinkClaimTarget(
 		return db.Issue{}, false, api.NewError(404, "issue_not_found", fmt.Sprintf("import link target %q not found", externalID), "", nil)
 	}
 	if err != nil {
-		return db.Issue{}, false, internalAPIError(err)
+		return db.Issue{}, false, httpd.InternalAPIError(err)
 	}
 	if mapping.IssueID == nil {
 		return db.Issue{}, false, api.NewError(404, "issue_not_found", fmt.Sprintf("import link target %q is missing issue id", externalID), "", nil)
@@ -327,7 +328,7 @@ func importLinkClaimTarget(
 		return db.Issue{}, false, api.NewError(404, "issue_not_found", fmt.Sprintf("import link target %q not found", externalID), "", nil)
 	}
 	if err != nil {
-		return db.Issue{}, false, internalAPIError(err)
+		return db.Issue{}, false, httpd.InternalAPIError(err)
 	}
 	if issue.DeletedAt != nil {
 		return db.Issue{}, false, api.NewError(404, "issue_not_found", fmt.Sprintf("import link target %q is deleted", externalID), "", nil)

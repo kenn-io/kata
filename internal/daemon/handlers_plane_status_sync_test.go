@@ -5,7 +5,8 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
-	"go.kenn.io/kata/internal/daemon"
+
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/issuesync"
 	"go.kenn.io/kata/internal/planesync"
@@ -38,7 +39,7 @@ func TestPlaneEnableStatusModeAndOverridesPreserve(t *testing.T) {
 	p, err := d.db.CreateProject(ctx, "example-project")
 	require.NoError(t, err)
 	f := newStatusLifecyclePlaneFetcher()
-	server := startTestServer(t, daemon.ServerConfig{DB: d.db, PlaneSyncFetcher: f})
+	server := startTestServer(t, httpd.Config{DB: d.db, PlaneSyncFetcher: f})
 	body := planeEnableBody()
 	body["status_sync"] = "two-way"
 	body["config"].(map[string]any)["closed_state_id"] = planeClosedStateID
@@ -70,7 +71,7 @@ func TestPlaneEnableStatusValidationLeavesBindingAbsent(t *testing.T) {
 			p, err := d.db.CreateProject(ctx, "example-project")
 			require.NoError(t, err)
 			f := newStatusLifecyclePlaneFetcher()
-			cfg := daemon.ServerConfig{DB: d.db, PlaneSyncFetcher: f}
+			cfg := httpd.Config{DB: d.db, PlaneSyncFetcher: f}
 			body := planeEnableBody()
 			body["status_sync"] = "two-way"
 			c := body["config"].(map[string]any)
@@ -114,7 +115,7 @@ func TestPlaneEnableOneWayDoesNotRequireStatusTargets(t *testing.T) {
 	d := openTestDB(t)
 	p, err := d.db.CreateProject(t.Context(), "example-project")
 	require.NoError(t, err)
-	server := startTestServer(t, daemon.ServerConfig{DB: d.db, PlaneSyncFetcher: newLifecyclePlaneFetcher()})
+	server := startTestServer(t, httpd.Config{DB: d.db, PlaneSyncFetcher: newLifecyclePlaneFetcher()})
 	resp, raw := postJSON(t, server, issueSyncEndpoint(p.ID, "plane", "enable"), planeEnableBody())
 	require.Equal(t, 200, resp.StatusCode, string(raw))
 	var out issueSyncResponseBody
@@ -130,7 +131,7 @@ func TestPlaneEnableOneWayCancelsPendingWithStaleSavedTargets(t *testing.T) {
 			p, err := d.db.CreateProject(ctx, "example-project")
 			require.NoError(t, err)
 			f := newStatusLifecyclePlaneFetcher()
-			server := startTestServer(t, daemon.ServerConfig{DB: d.db, PlaneSyncFetcher: f})
+			server := startTestServer(t, httpd.Config{DB: d.db, PlaneSyncFetcher: f})
 			body := planeEnableBody()
 			body["status_sync"] = "two-way"
 			body["config"].(map[string]any)["closed_state_id"] = planeClosedStateID

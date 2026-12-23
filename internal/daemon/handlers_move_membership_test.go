@@ -7,7 +7,8 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
-	"go.kenn.io/kata/internal/daemon"
+
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/testenv"
 )
@@ -28,7 +29,7 @@ func (s *moveMembershipChangeStore) MoveIssueProject(ctx context.Context, input 
 
 func TestMoveIssueRejectsClaimedDescendantAttachedAfterValidation(t *testing.T) {
 	var wrapped *moveMembershipChangeStore
-	env := testenv.New(t, func(cfg *daemon.ServerConfig) {
+	env := testenv.New(t, func(cfg *httpd.Config) {
 		wrapped = &moveMembershipChangeStore{Storage: cfg.DB}
 		cfg.DB = wrapped
 	})

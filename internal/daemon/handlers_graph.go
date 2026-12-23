@@ -7,6 +7,7 @@ import (
 	"strconv"
 
 	"go.kenn.io/kata/internal/api"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 )
 
@@ -64,7 +65,7 @@ func buildReachableIssueGraph(
 	if err != nil {
 		return nil, err
 	}
-	allowed, scoped, err := issueScopedAllowedIDSet(ctx, store)
+	allowed, scoped, err := httpd.IssueScopedAllowedIDSet(ctx, store)
 	if err != nil {
 		return nil, err
 	}
@@ -82,7 +83,7 @@ func buildReachableIssueGraph(
 
 	dist, err := w.traverse(ctx, depth)
 	if err != nil {
-		return nil, internalAPIError(err)
+		return nil, httpd.InternalAPIError(err)
 	}
 
 	nodes := make([]api.ReachableGraphNode, 0, len(dist))
@@ -90,18 +91,18 @@ func buildReachableIssueGraph(
 		issue := w.issueByID[id]
 		project, err := w.project(ctx, issue.ProjectID)
 		if err != nil {
-			return nil, internalAPIError(err)
+			return nil, httpd.InternalAPIError(err)
 		}
 		nodes = append(nodes, api.ReachableGraphNode{
 			Issue:       issue,
-			QualifiedID: qualifiedID(project.Name, issue.ShortID),
+			QualifiedID: httpd.QualifiedID(project.Name, issue.ShortID),
 		})
 	}
 	slices.SortFunc(nodes, api.ReachableGraphNode.Compare)
 
 	links, err := w.linksForReached(ctx, dist)
 	if err != nil {
-		return nil, internalAPIError(err)
+		return nil, httpd.InternalAPIError(err)
 	}
 	edges, unresolved := w.edgesAndUnresolved(links, dist, depth)
 	markTransitiveBlockLayout(edges)
@@ -146,7 +147,7 @@ func (w *graphWalk) issue(ctx context.Context, issueID int64) (db.Issue, bool, e
 	if err != nil {
 		return db.Issue{}, false, err
 	}
-	ctx, err = authorizeHostProjectScope(ctx, []int64{issue.ProjectID}, nil, false)
+	ctx, err = httpd.AuthorizeHostProjectScope(ctx, []int64{issue.ProjectID}, nil, false)
 	if err != nil {
 		return db.Issue{}, false, err
 	}
@@ -174,7 +175,7 @@ func (w *graphWalk) project(ctx context.Context, projectID int64) (db.Project, e
 	if project, ok := w.projectByID[projectID]; ok {
 		return project, nil
 	}
-	ctx, err := authorizeHostProjectScope(ctx, []int64{projectID}, nil, false)
+	ctx, err := httpd.AuthorizeHostProjectScope(ctx, []int64{projectID}, nil, false)
 	if err != nil {
 		return db.Project{}, err
 	}

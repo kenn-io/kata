@@ -19,11 +19,13 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+
 	"go.kenn.io/kata/internal/api"
 	clientpkg "go.kenn.io/kata/internal/client"
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/cron"
 	"go.kenn.io/kata/internal/daemon"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/sqlitestore"
 	"go.kenn.io/kata/internal/federation"
@@ -55,7 +57,7 @@ func TestSignedFederationRestrictedIngressRoundTrip(t *testing.T) {
 			PlaintextToken: "spoke-user-token", Actor: "enrolled-actor", AdminActor: db.BootstrapActor,
 		})
 		require.NoError(t, err)
-		spokeServer := daemon.NewServer(daemon.ServerConfig{
+		spokeServer := daemon.NewServer(httpd.Config{
 			DB: spokeDB, FederationCredentials: credentials,
 			Auth: config.AuthConfig{Token: "spoke-owner-token", RequireTokenIdentity: true},
 		})
@@ -123,8 +125,8 @@ func TestSignedFederationRestrictedIngressRoundTrip(t *testing.T) {
 		t.Cleanup(func() { httpurl.RemoteTransport = previous })
 		require.NoError(t, err)
 		access := &countingFederationAccess{}
-		server := daemon.NewServer(daemon.ServerConfig{DB: env.DB, HostFederationAccess: access, StartedAt: time.Now(), FederationSigning: v, FederationSigningRequired: true})
-		ingress, err = server.HandlerFor(daemon.ListenerPolicy{Kind: daemon.ListenerFederation})
+		server := daemon.NewServer(httpd.Config{DB: env.DB, HostFederationAccess: access, StartedAt: time.Now(), FederationSigning: v, FederationSigningRequired: true})
+		ingress, err = server.HandlerFor(httpd.ListenerPolicy{Kind: httpd.ListenerFederation})
 		require.NoError(t, err)
 		client, err := federation.NewClient(t.Context(), base, enrollment.Token, clientpkg.Opts{FederationSigning: &source, Timeout: 60 * time.Second})
 		require.NoError(t, err)
@@ -161,7 +163,7 @@ func TestSignedFederationRestrictedIngressRoundTrip(t *testing.T) {
 		}
 		firstDisconnect := disconnectSigned()
 		require.Equal(t, http.StatusOK, firstDisconnect.Code, firstDisconnect.Body.String())
-		mainHandler, err := server.HandlerFor(daemon.ListenerPolicy{Kind: daemon.ListenerSharedTCP, Origin: "https://daemon.example"})
+		mainHandler, err := server.HandlerFor(httpd.ListenerPolicy{Kind: httpd.ListenerSharedTCP, Origin: "https://daemon.example"})
 		require.NoError(t, err)
 		headRequest := httptest.NewRequestWithContext(t.Context(), http.MethodHead, "https://daemon.example"+projectPath(project.ID)+"/federation/metadata", nil)
 		headRequest.Header.Set("Authorization", "Bearer "+enrollment.Token)
@@ -353,7 +355,7 @@ func TestSignedRelayAcceptAllowsSupportedBulkBody(t *testing.T) {
 		require.NoError(t, err)
 		t.Cleanup(func() { require.NoError(t, verifier.Close()) })
 		time.Sleep(federationsigning.Quarantine)
-		server := daemon.NewServer(daemon.ServerConfig{
+		server := daemon.NewServer(httpd.Config{
 			DB: store, FederationSigning: verifier, FederationSigningRequired: true,
 		})
 		t.Cleanup(func() { require.NoError(t, server.Close()) })
@@ -381,7 +383,7 @@ func TestSignedRelayAcceptAllowsSupportedBulkBody(t *testing.T) {
 // routing, including requests to endpoints outside its allowlist.
 func TestFederationIngressBoundsHeaders(t *testing.T) {
 	env := testenv.New(t)
-	srv := daemon.NewServer(daemon.ServerConfig{DB: env.DB})
+	srv := daemon.NewServer(httpd.Config{DB: env.DB})
 	t.Cleanup(func() { _ = srv.Close() })
 	listener, err := new(net.ListenConfig).Listen(t.Context(), "tcp", "127.0.0.1:0")
 	require.NoError(t, err)
@@ -389,7 +391,7 @@ func TestFederationIngressBoundsHeaders(t *testing.T) {
 	defer cancel()
 	done := make(chan error, 1)
 	go func() {
-		done <- srv.ServeListeners(ctx, daemon.ListenerBinding{Listener: listener, Policy: daemon.ListenerPolicy{Kind: daemon.ListenerFederation}})
+		done <- srv.ServeListeners(ctx, httpd.ListenerBinding{Listener: listener, Policy: httpd.ListenerPolicy{Kind: httpd.ListenerFederation}})
 	}()
 	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, "http://"+listener.Addr().String()+"/unavailable", nil)
 	require.NoError(t, err)
@@ -417,14 +419,14 @@ func TestFederationIngressServesMemberPastSixteenConnections(t *testing.T) {
 	t.Cleanup(func() { _ = verifier.Close() })
 	verifier.SkipStartupForTest()
 	reads := newFederationReadProbe(env.DB)
-	srv := daemon.NewServer(daemon.ServerConfig{DB: reads.HubStore(), FederationSigning: verifier})
+	srv := daemon.NewServer(httpd.Config{DB: reads.HubStore(), FederationSigning: verifier})
 	t.Cleanup(func() { _ = srv.Close() })
 	listener, err := new(net.ListenConfig).Listen(t.Context(), "tcp", "127.0.0.1:0")
 	require.NoError(t, err)
 	ctx, cancel := context.WithCancel(t.Context())
 	done := make(chan error, 1)
 	go func() {
-		done <- srv.ServeListeners(ctx, daemon.ListenerBinding{Listener: listener, Policy: daemon.ListenerPolicy{Kind: daemon.ListenerFederation}})
+		done <- srv.ServeListeners(ctx, httpd.ListenerBinding{Listener: listener, Policy: httpd.ListenerPolicy{Kind: httpd.ListenerFederation}})
 	}()
 	defer func() { cancel(); require.NoError(t, <-done) }()
 	client := &http.Client{Transport: &http.Transport{DisableKeepAlives: true}}
@@ -472,7 +474,7 @@ func TestFederationIngressServesMemberPastSixteenConnections(t *testing.T) {
 }
 
 func TestRequiredSigningPreservesLocalBearerLeaseAuthority(t *testing.T) {
-	env := testenv.New(t, func(cfg *daemon.ServerConfig) { cfg.Auth.Token = "owner-bearer"; cfg.FederationSigningRequired = true })
+	env := testenv.New(t, func(cfg *httpd.Config) { cfg.Auth.Token = "owner-bearer"; cfg.FederationSigningRequired = true })
 	project, issue := createClaimHubIssueNamed(t, env, "hub-project")
 	resp, raw := envDoRaw(t, env, http.MethodGet, fmt.Sprintf("/api/v1/projects/%d/issues/%s/lease", project.ID, issue.ShortID), nil, map[string]string{"Authorization": "Bearer owner-bearer"})
 	require.Equal(t, http.StatusOK, resp.StatusCode, string(raw))
@@ -480,7 +482,7 @@ func TestRequiredSigningPreservesLocalBearerLeaseAuthority(t *testing.T) {
 
 func TestOptionalSigningRejectsEmptySignatureHeader(t *testing.T) {
 	v, _ := testenv.FederationSigning(t, "https://daemon.example", "key-a")
-	env := testenv.New(t, func(cfg *daemon.ServerConfig) { cfg.FederationSigning = v })
+	env := testenv.New(t, func(cfg *httpd.Config) { cfg.FederationSigning = v })
 	project := createFederatedHubProject(t, env, "hub-project")
 	enrollment, err := env.DB.CreateFederationEnrollment(t.Context(), db.CreateFederationEnrollmentParams{Token: "enrollment", SpokeInstanceUID: federationTestSpokeUID, ProjectID: &project.ID, Capabilities: "pull", Actor: "example-actor"})
 	require.NoError(t, err)
@@ -507,8 +509,8 @@ func TestSignedNativeCronEnrollment(t *testing.T) {
 		require.NoError(t, err)
 		t.Cleanup(func() { _ = verifier.Close() })
 		access := &countingFederationAccess{}
-		server := daemon.NewServer(daemon.ServerConfig{HostFederationAccess: access, DB: env.DB, Auth: config.AuthConfig{Token: "owner-token"}, FederationSigning: verifier, FederationSigningRequired: true})
-		ingress, err := server.HandlerFor(daemon.ListenerPolicy{Kind: daemon.ListenerFederation})
+		server := daemon.NewServer(httpd.Config{HostFederationAccess: access, DB: env.DB, Auth: config.AuthConfig{Token: "owner-token"}, FederationSigning: verifier, FederationSigningRequired: true})
+		ingress, err := server.HandlerFor(httpd.ListenerPolicy{Kind: httpd.ListenerFederation})
 		require.NoError(t, err)
 		time.Sleep(federationsigning.Quarantine)
 		path := fmt.Sprintf("/api/v1/projects/%d/cron/jobs", project.ID)
@@ -551,7 +553,7 @@ func TestSignedNativeCronEnrollment(t *testing.T) {
 				_, _, err := env.DB.CreateAPIToken(t.Context(), db.CreateAPITokenParams{PlaintextToken: token, Actor: "credential-actor", AdminActor: "admin"})
 				require.NoError(t, err)
 			}
-			ordinary := daemon.NewServer(daemon.ServerConfig{DB: env.DB, Auth: auth, FederationSigning: verifier, FederationSigningRequired: true})
+			ordinary := daemon.NewServer(httpd.Config{DB: env.DB, Auth: auth, FederationSigning: verifier, FederationSigningRequired: true})
 			t.Cleanup(func() { require.NoError(t, ordinary.Close()) })
 			result := send(ordinary.Handler(), http.MethodPost, path, token, false, payload)
 			want := http.StatusCreated

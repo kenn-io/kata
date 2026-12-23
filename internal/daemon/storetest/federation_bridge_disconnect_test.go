@@ -16,9 +16,11 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/daemon"
 	"go.kenn.io/kata/internal/daemon/daemontest"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/federationsigning/signingpolicy"
 )
@@ -259,7 +261,7 @@ func TestFederationBridgeDisconnectLifecycle(t *testing.T) {
 					credentialStore = observed
 					leavePendingMarked = observed.pendingLeave
 				}
-				local := daemon.NewServer(daemon.ServerConfig{DB: localStore, Auth: config.AuthConfig{Token: "local-owner-test-token"}, FederationCredentials: credentialStore, FederationCatalog: []config.CatalogDaemonConfig{{Name: "selected-hub", URL: remote.URL, InstanceUID: rootStore.InstanceUID(), Token: "member-test-token", AllowInsecure: true}}})
+				local := daemon.NewServer(httpd.Config{DB: localStore, Auth: config.AuthConfig{Token: "local-owner-test-token"}, FederationCredentials: credentialStore, FederationCatalog: []config.CatalogDaemonConfig{{Name: "selected-hub", URL: remote.URL, InstanceUID: rootStore.InstanceUID(), Token: "member-test-token", AllowInsecure: true}}})
 				t.Cleanup(func() { require.NoError(t, local.Close()) })
 				endpoint := httptest.NewServer(local.Handler())
 				t.Cleanup(endpoint.Close)

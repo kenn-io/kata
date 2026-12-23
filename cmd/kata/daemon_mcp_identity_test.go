@@ -21,10 +21,12 @@ import (
 
 	sdkmcp "github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/stretchr/testify/require"
+	kitdaemon "go.kenn.io/kit/daemon"
+
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/daemon"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
-	kitdaemon "go.kenn.io/kit/daemon"
 )
 
 func TestDaemonMCPIdentityStartup(t *testing.T) {
@@ -85,7 +87,7 @@ func TestDaemonMCPIdentityRequests(t *testing.T) {
 	})
 	require.NoError(t, err)
 	auth := config.AuthConfig{Token: "bootstrap-token", RequireTokenIdentity: true}
-	backend := daemon.NewServer(daemon.ServerConfig{DB: store, Auth: auth})
+	backend := daemon.NewServer(httpd.Config{DB: store, Auth: auth})
 	t.Cleanup(func() { require.NoError(t, backend.Close()) })
 	rest := httptest.NewServer(backend.Handler())
 	t.Cleanup(rest.Close)
@@ -249,7 +251,7 @@ func TestDaemonMCPIdentitySessionsAndRequestsReleaseDaemonConnections(t *testing
 	})
 	require.NoError(t, err)
 	auth := config.AuthConfig{Token: "bootstrap-token", RequireTokenIdentity: true}
-	backend := daemon.NewServer(daemon.ServerConfig{DB: store, Auth: auth})
+	backend := daemon.NewServer(httpd.Config{DB: store, Auth: auth})
 	t.Cleanup(func() { require.NoError(t, backend.Close()) })
 	dir, err := os.MkdirTemp("", "kmcp")
 	require.NoError(t, err)
@@ -329,7 +331,7 @@ func TestDaemonMCPIdentityModernDrainsActivityAfterResponse(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		capture := &cliUseTelemetry{}
 		auth := config.AuthConfig{Token: "bootstrap-token", RequireTokenIdentity: true}
-		backend := daemon.NewServer(daemon.ServerConfig{DB: store, Auth: auth, Telemetry: capture})
+		backend := daemon.NewServer(httpd.Config{DB: store, Auth: auth, Telemetry: capture})
 		t.Cleanup(func() { require.NoError(t, backend.Close()) })
 		started, release := make(chan struct{}), make(chan struct{})
 		var once sync.Once

@@ -10,9 +10,11 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/cron"
 	"go.kenn.io/kata/internal/daemon"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/testenv"
 )
@@ -246,7 +248,7 @@ func TestCronJobWriteRevalidatesAuthority(t *testing.T) {
 					return err
 				}
 			}}
-			server := daemon.NewServer(daemon.ServerConfig{DB: store, Auth: config.AuthConfig{Token: "owner-token", RequireTokenIdentity: true}})
+			server := daemon.NewServer(httpd.Config{DB: store, Auth: config.AuthConfig{Token: "owner-token", RequireTokenIdentity: true}})
 			t.Cleanup(func() { require.NoError(t, server.Close()) })
 			endpoint := httptest.NewServer(server.Handler())
 			t.Cleanup(endpoint.Close)

@@ -7,6 +7,7 @@ import (
 
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/daemon"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/mcpevents"
 )
@@ -85,7 +86,7 @@ func startDaemonMCPEvents(
 	dcfg *config.DaemonConfig,
 	storageID string,
 	store db.Storage,
-	broadcaster *daemon.EventBroadcaster,
+	broadcaster *httpd.EventBroadcaster,
 	daemonLog *log.Logger,
 ) (*mcpevents.Service, string) {
 	if !dcfg.MCPEvents.Enabled {
@@ -100,7 +101,7 @@ func startDaemonMCPEvents(
 		Config:      *dcfg,
 		KeyPath:     keyPath,
 		Store:       store,
-		Authority:   daemon.NewMCPEventsAuthority(daemon.ServerConfig{DB: store, Auth: dcfg.Auth}),
+		Authority:   daemon.NewMCPEventsAuthority(httpd.Config{DB: store, Auth: dcfg.Auth}),
 		Broadcaster: daemon.NewMCPEventsSubscriber(broadcaster),
 		Log:         daemonLog,
 	})

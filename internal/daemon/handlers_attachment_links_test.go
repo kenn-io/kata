@@ -14,9 +14,10 @@ import (
 	"uuid"
 
 	"github.com/stretchr/testify/require"
+
 	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/config"
-	"go.kenn.io/kata/internal/daemon"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/docbank"
 	"go.kenn.io/kata/internal/docbank/docbanktest"
@@ -81,7 +82,7 @@ func TestAttachmentWritesRefreshStaleFederatedClaimDenials(t *testing.T) {
 					uuid.MustParse(linkVersion): []byte("sample bytes"),
 				})
 			}
-			hub, spoke, hubProject, spokeProject, issue, token := createClaimForwardingPair(t, "claim,push,pull", func(cfg *daemon.ServerConfig) {
+			hub, spoke, hubProject, spokeProject, issue, token := createClaimForwardingPair(t, "claim,push,pull", func(cfg *httpd.Config) {
 				cfg.Docbank = docbank.NewClient(f.Server.URL, func() (string, error) { return "test-key", nil })
 				cfg.DocbankFolder = "/kata"
 			})
@@ -124,7 +125,7 @@ func TestAttachmentWritesRefreshStaleFederatedClaimDenials(t *testing.T) {
 
 func TestFederatedAttachmentUploadPreservesBodyLimitError(t *testing.T) {
 	f := docbanktest.New(t)
-	hub, spoke, hubProject, spokeProject, issue, token := createClaimForwardingPair(t, "claim,push,pull", func(cfg *daemon.ServerConfig) {
+	hub, spoke, hubProject, spokeProject, issue, token := createClaimForwardingPair(t, "claim,push,pull", func(cfg *httpd.Config) {
 		cfg.Docbank = docbank.NewClient(f.Server.URL, func() (string, error) { return "test-key", nil })
 		cfg.DocbankFolder = "/kata"
 	})

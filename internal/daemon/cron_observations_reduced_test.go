@@ -10,11 +10,12 @@ import (
 	"testing"
 	"time"
 
-	"go.kenn.io/kata/internal/config"
-	"go.kenn.io/kata/internal/daemon"
-
 	"github.com/stretchr/testify/require"
+
+	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/cron"
+	"go.kenn.io/kata/internal/daemon"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/testenv"
 )
@@ -158,7 +159,7 @@ func TestCronObservationRechecksRevokedActorToken(t *testing.T) {
 	require.NoError(t, err)
 	token, _, err := env.DB.CreateAPIToken(t.Context(), db.CreateAPITokenParams{PlaintextToken: "example-actor-token", Actor: "worker", AdminActor: db.BootstrapActor})
 	require.NoError(t, err)
-	server := daemon.NewServer(daemon.ServerConfig{DB: revokingRunObservationStore{Storage: env.DB, tokenID: token.ID}, Auth: config.AuthConfig{Token: "tok", RequireTokenIdentity: true}})
+	server := daemon.NewServer(httpd.Config{DB: revokingRunObservationStore{Storage: env.DB, tokenID: token.ID}, Auth: config.AuthConfig{Token: "tok", RequireTokenIdentity: true}})
 	t.Cleanup(func() { require.NoError(t, server.Close()) })
 	httpServer := httptest.NewServer(server.Handler())
 	t.Cleanup(httpServer.Close)
@@ -244,7 +245,7 @@ func (s truncatedStatsStore) CronRunStats(_ context.Context, _ db.CronRunStatsQu
 func TestCronRunStatsEffectiveSinceAndTimezone(t *testing.T) {
 	env := testenv.New(t)
 	project := seedProject(t, env, "example-project")
-	ts := startTestServer(t, daemon.ServerConfig{DB: truncatedStatsStore{env.DB}})
+	ts := startTestServer(t, httpd.Config{DB: truncatedStatsStore{env.DB}})
 	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, ts.URL+fmt.Sprintf("/api/v1/projects/%d/cron/runs/stats?since=2026-10-01T00:00:00Z&until=2026-11-02T00:00:00Z&bucket=day&timezone=America%%2FNew_York", project.ID), nil)
 	require.NoError(t, err)
 	resp, err := ts.Client().Do(req)

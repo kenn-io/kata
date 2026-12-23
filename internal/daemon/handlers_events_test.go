@@ -12,7 +12,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"go.kenn.io/kata/internal/daemon"
+
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/testenv"
 )
@@ -711,7 +712,7 @@ func TestSSE_DrainFollowedByLiveBroadcast(t *testing.T) {
 
 func TestProjectCreateBroadcastsLiveEvent(t *testing.T) {
 	env := testenv.New(t)
-	sub := env.Broadcaster.Subscribe(daemon.SubFilter{})
+	sub := env.Broadcaster.Subscribe(httpd.SubFilter{})
 	defer sub.Unsub()
 
 	envPostJSON(t, env, "/api/v1/projects", map[string]string{
@@ -727,7 +728,7 @@ func TestProjectCreateBroadcastsLiveEvent(t *testing.T) {
 func TestProjectRenameBroadcastsLiveEvent(t *testing.T) {
 	env := testenv.New(t)
 	projectID := mkProject(t, env, "", "example-project")
-	sub := env.Broadcaster.Subscribe(daemon.SubFilter{ProjectID: projectID})
+	sub := env.Broadcaster.Subscribe(httpd.SubFilter{ProjectID: projectID})
 	defer sub.Unsub()
 
 	resp, body := envDoRaw(t, env, http.MethodPatch,
@@ -744,9 +745,9 @@ func TestProjectMergeBroadcastsLiveEvent(t *testing.T) {
 	env := testenv.New(t)
 	targetID := mkProject(t, env, "", "example-project")
 	sourceID := mkProject(t, env, "", "example-workspace")
-	targetSub := env.Broadcaster.Subscribe(daemon.SubFilter{ProjectID: targetID})
+	targetSub := env.Broadcaster.Subscribe(httpd.SubFilter{ProjectID: targetID})
 	defer targetSub.Unsub()
-	sourceSub := env.Broadcaster.Subscribe(daemon.SubFilter{ProjectID: sourceID})
+	sourceSub := env.Broadcaster.Subscribe(httpd.SubFilter{ProjectID: sourceID})
 	defer sourceSub.Unsub()
 
 	envPostJSON(t, env, projectPath(targetID)+"/merge", map[string]any{
@@ -759,14 +760,14 @@ func TestProjectMergeBroadcastsLiveEvent(t *testing.T) {
 	assert.Equal(t, "user-a", message.Event.Actor)
 
 	reset := receiveMsg(t, sourceSub.Ch, 2*time.Second, "source project reset")
-	assert.Equal(t, daemon.StreamKindReset, reset.Kind)
+	assert.Equal(t, httpd.StreamKindReset, reset.Kind)
 	assert.Equal(t, message.Event.ID, reset.ResetID)
 	assert.Equal(t, sourceID, reset.ProjectID)
 }
 
 func TestSSE_ProjectMergeBetweenValidationAndSubscriptionResetsAndCloses(t *testing.T) {
 	var gated *projectLookupGateStorage
-	env := testenv.New(t, func(cfg *daemon.ServerConfig) {
+	env := testenv.New(t, func(cfg *httpd.Config) {
 		gated = &projectLookupGateStorage{
 			Storage: cfg.DB,
 			entered: make(chan struct{}),
@@ -821,7 +822,7 @@ func TestSSE_LivePhaseOmitsTokenEvents(t *testing.T) {
 		AdminActor:     db.BootstrapActor,
 	})
 	require.NoError(t, err)
-	env.Broadcaster.Broadcast(daemon.NewEventMsg(sys.ID, tokenEvt))
+	env.Broadcaster.Broadcast(httpd.NewEventMsg(sys.ID, tokenEvt))
 	_, ok := framer.Next(t, 150*time.Millisecond) //nolint:kennlint // deadlinetest: bounded absence checks that token creation produces no live frame
 	assert.False(t, ok, "token.created must not be emitted as a live frame")
 
@@ -858,7 +859,7 @@ func TestSSE_UnscopedDBTokenExpiryClosesStream(t *testing.T) {
 		ProjectID: projectID, Title: "after expiry", Author: "worker",
 	})
 	require.NoError(t, err)
-	env.Broadcaster.Broadcast(daemon.NewEventMsg(projectID, event))
+	env.Broadcaster.Broadcast(httpd.NewEventMsg(projectID, event))
 
 	select {
 	case <-framer.DoneCh:
@@ -876,7 +877,7 @@ func TestSSE_SettingsResetKeepsStreamCursor(t *testing.T) {
 	require.NoError(t, err)
 	require.Positive(t, cursor)
 
-	env.Broadcaster.Broadcast(daemon.NewResetMsg(0, 0))
+	env.Broadcaster.Broadcast(httpd.NewResetMsg(0, 0))
 	reset, ok := framer.Next(t, 2*time.Second)
 	require.True(t, ok)
 	assert.Equal(t, "sync.reset_required", reset.Event)
@@ -1094,7 +1095,7 @@ func TestSSE_CursorAheadOfHeadResetsAndCloses(t *testing.T) {
 	})
 
 	t.Run("storage_without_ui_store_respects_purge_head", func(t *testing.T) {
-		env := testenv.New(t, func(cfg *daemon.ServerConfig) {
+		env := testenv.New(t, func(cfg *httpd.Config) {
 			cfg.DB = storageOnlyWrapper{Storage: cfg.DB}
 			cfg.UIStore = nil
 		})

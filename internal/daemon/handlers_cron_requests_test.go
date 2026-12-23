@@ -8,8 +8,9 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+
 	"go.kenn.io/kata/internal/cron"
-	"go.kenn.io/kata/internal/daemon"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/testenv"
 	"go.kenn.io/kata/internal/uid"
@@ -19,7 +20,7 @@ import (
 // replays without one, and store refusals map to their documented codes.
 func TestCronRequestsHTTP(t *testing.T) {
 	sink := &recordingSink{}
-	env := testenv.New(t, testenv.WithAuthToken("tok"), func(c *daemon.ServerConfig) { c.Hooks = sink })
+	env := testenv.New(t, testenv.WithAuthToken("tok"), func(c *httpd.Config) { c.Hooks = sink })
 	p := seedProject(t, env, "request-project")
 	job, _, err := env.DB.PutCronJob(t.Context(), db.PutCronJob{ProjectID: p.ID, Actor: "operator", Name: "Execute review", Definition: cronHTTPDefinition(t)})
 	require.NoError(t, err)
@@ -28,7 +29,7 @@ func TestCronRequestsHTTP(t *testing.T) {
 	status, raw := cronHTTP(t, env, http.MethodGet, base+"/requests", nil)
 	require.Equal(t, 200, status, string(raw))
 	require.JSONEq(t, `{"requests":[]}`, string(raw))
-	sub := env.Broadcaster.Subscribe(daemon.SubFilter{ProjectID: p.ID})
+	sub := env.Broadcaster.Subscribe(httpd.SubFilter{ProjectID: p.ID})
 	defer sub.Unsub()
 	before, err := env.DB.MaxEventID(t.Context())
 	require.NoError(t, err)

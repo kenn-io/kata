@@ -15,9 +15,11 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/daemon"
 	"go.kenn.io/kata/internal/daemon/daemontest"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/federationcoord"
 )
@@ -113,7 +115,7 @@ func TestFederationBridgeCatalogPreflight(t *testing.T) {
 					localStore = started
 				}
 				localAuth := config.AuthConfig{Token: "local-owner-test-token", RequireTokenIdentity: mode == "identity_owner"}
-				localServer := daemon.NewServer(daemon.ServerConfig{DB: localStore, Auth: localAuth, FederationCredentials: credentials, FederationCatalog: []config.CatalogDaemonConfig{
+				localServer := daemon.NewServer(httpd.Config{DB: localStore, Auth: localAuth, FederationCredentials: credentials, FederationCatalog: []config.CatalogDaemonConfig{
 					{Name: "selected-hub", URL: remote.URL, InstanceUID: rootStore.InstanceUID(), Token: "member-test-token", AllowInsecure: true},
 					{Name: "unrelated-hub", URL: "https://unrelated.example", Token: "unrelated-test-token"},
 				}})
@@ -216,7 +218,7 @@ func TestFederationBridgeCatalogPreflight(t *testing.T) {
 					require.NoError(t, err)
 					_, _, err = rootStore.RevokeAPIToken(t.Context(), *before.ParentTokenID, "admin")
 					require.NoError(t, err)
-					replacementServer := daemon.NewServer(daemon.ServerConfig{DB: store, Auth: localAuth, FederationCredentials: credentials, FederationCatalog: []config.CatalogDaemonConfig{{Name: "selected-hub", URL: remote.URL, InstanceUID: rootStore.InstanceUID(), Token: "replacement-member-test-token", AllowInsecure: true}}})
+					replacementServer := daemon.NewServer(httpd.Config{DB: store, Auth: localAuth, FederationCredentials: credentials, FederationCatalog: []config.CatalogDaemonConfig{{Name: "selected-hub", URL: remote.URL, InstanceUID: rootStore.InstanceUID(), Token: "replacement-member-test-token", AllowInsecure: true}}})
 					t.Cleanup(func() { require.NoError(t, replacementServer.Close()) })
 					replacementHTTP := httptest.NewServer(replacementServer.Handler())
 					t.Cleanup(replacementHTTP.Close)

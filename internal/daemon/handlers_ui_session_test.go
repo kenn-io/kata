@@ -21,6 +21,7 @@ import (
 
 	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/config"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/docbank"
 	"go.kenn.io/kata/internal/testfix"
@@ -56,15 +57,15 @@ func TestBrowserAttachmentRequestsMapRemoteAuthenticationFailure(t *testing.T) {
 	_, err = store.UpsertFederationBinding(t.Context(), db.FederationBinding{ProjectID: project.ID, Role: db.FederationRoleSpoke, HubURL: upstream.URL, HubProjectID: 1, HubProjectUID: project.UID, Enabled: true, PushEnabled: true, Actor: "operator", AllowInsecure: true})
 	require.NoError(t, err)
 	manager := newUISessionManager(t, "http://127.0.0.1:27123", "instance_a")
-	server := NewServer(ServerConfig{DB: store, WebSessions: manager, FederationCredentials: uiCapabilityCredentials{credential: config.FederationCredential{HubURL: upstream.URL, HubProjectID: 1, Token: "fixture", AllowInsecure: true}}})
+	server := NewServer(httpd.Config{DB: store, WebSessions: manager, FederationCredentials: uiCapabilityCredentials{credential: config.FederationCredential{HubURL: upstream.URL, HubProjectID: 1, Token: "fixture", AllowInsecure: true}}})
 	t.Cleanup(func() { _ = server.Close() })
-	handler, err := server.HandlerFor(ListenerPolicy{Kind: ListenerBrowser, Origin: "http://127.0.0.1:27123", RequireBrowserSession: true, AllowLocalSession: true})
+	handler, err := server.HandlerFor(httpd.ListenerPolicy{Kind: httpd.ListenerBrowser, Origin: "http://127.0.0.1:27123", RequireBrowserSession: true, AllowLocalSession: true})
 	require.NoError(t, err)
-	issued, err := manager.IssueSession(Principal{Kind: PrincipalWebLocal}, "/kata")
+	issued, err := manager.IssueSession(httpd.Principal{Kind: httpd.PrincipalWebLocal}, "/kata")
 	require.NoError(t, err)
 	request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, fmt.Sprintf("http://127.0.0.1:27123/api/v1/projects/%d/issues/%s/attachments/file/content", project.ID, issue.UID), nil)
 	request.AddCookie(manager.Cookie(issued.Cookie))
-	request.Header.Set(webSessionHeader, issued.Session)
+	request.Header.Set(httpd.WebSessionHeader, issued.Session)
 	response := httptest.NewRecorder()
 	handler.ServeHTTP(response, request)
 	require.Equal(t, http.StatusBadGateway, response.Code, response.Body.String())
@@ -77,8 +78,8 @@ func TestBrowserAttachmentRequestsMapRemoteAuthenticationFailure(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			request := httptest.NewRequestWithContext(t.Context(), http.MethodPost, tc.path, strings.NewReader(tc.body))
 			request.AddCookie(manager.Cookie(issued.Cookie))
-			request.Header.Set(webSessionHeader, issued.Session)
-			request.Header.Set(webCSRFHeader, issued.CSRF)
+			request.Header.Set(httpd.WebSessionHeader, issued.Session)
+			request.Header.Set(httpd.WebCSRFHeader, issued.CSRF)
 			request.Header.Set("Origin", "http://127.0.0.1:27123")
 			request.Header.Set("Content-Type", tc.contentType)
 			response := httptest.NewRecorder()
@@ -95,7 +96,7 @@ func TestUIAttachmentCapabilityWithoutLocalVault(t *testing.T) {
 	require.NoError(t, err)
 	issue, _, err := store.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: project.ID, Title: "issue", Author: "operator"})
 	require.NoError(t, err)
-	cfg := ServerConfig{DB: store, UIStore: store}
+	cfg := httpd.Config{DB: store, UIStore: store}
 	capability := func(selected string) bool {
 		t.Helper()
 		server := NewServer(cfg)
@@ -156,12 +157,12 @@ func TestUIAttachmentCapabilityWithoutLocalVault(t *testing.T) {
 func TestIssueLocalUISession(t *testing.T) {
 	store := testfix.OpenStore(t)
 	manager := newUISessionManager(t, "http://127.0.0.1:27123", "instance_a")
-	server := NewServer(ServerConfig{
+	server := NewServer(httpd.Config{
 		DB: store, StartedAt: time.Now().UTC(), WebSessions: manager,
 	})
 	defer func() { _ = server.Close() }()
-	handler, err := server.HandlerFor(ListenerPolicy{
-		Kind: ListenerBrowser, Origin: "http://127.0.0.1:27123",
+	handler, err := server.HandlerFor(httpd.ListenerPolicy{
+		Kind: httpd.ListenerBrowser, Origin: "http://127.0.0.1:27123",
 		RequireBrowserSession: true, AllowLocalSession: true,
 	})
 	require.NoError(t, err)
@@ -187,7 +188,7 @@ func TestIssueLocalUISession(t *testing.T) {
 
 func TestBootstrapUISessionAdvertisesCredentialAuditWithoutIssueWrites(t *testing.T) {
 	manager := newUISessionManager(t, "https://daemon.example", "instance_a")
-	issued, err := manager.IssueSession(Principal{Kind: PrincipalBootstrap}, "/kata?view=credentials")
+	issued, err := manager.IssueSession(httpd.Principal{Kind: httpd.PrincipalBootstrap}, "/kata?view=credentials")
 	require.NoError(t, err)
 	response := httptest.NewRecorder()
 
@@ -203,7 +204,7 @@ func TestBootstrapUISessionAdvertisesCredentialAuditWithoutIssueWrites(t *testin
 func TestIssueTrustedProxyUISession(t *testing.T) {
 	store := testfix.OpenStore(t)
 	manager := newUISessionManager(t, "https://daemon.example", "instance_a")
-	server := NewServer(ServerConfig{
+	server := NewServer(httpd.Config{
 		DB: store, StartedAt: time.Now().UTC(), WebSessions: manager,
 		Auth: config.AuthConfig{Proxy: config.ProxyConfig{
 			TrustedActorHeader:    "X-Kata-Actor",
@@ -211,8 +212,8 @@ func TestIssueTrustedProxyUISession(t *testing.T) {
 		}},
 	})
 	defer func() { _ = server.Close() }()
-	handler, err := server.HandlerFor(ListenerPolicy{
-		Kind: ListenerBrowser, Origin: "https://daemon.example", RequireBrowserSession: true,
+	handler, err := server.HandlerFor(httpd.ListenerPolicy{
+		Kind: httpd.ListenerBrowser, Origin: "https://daemon.example", RequireBrowserSession: true,
 	})
 	require.NoError(t, err)
 	request := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "https://daemon.example/api/v1/ui/session/proxy",
@@ -239,11 +240,11 @@ func TestIssueTrustedProxyUISession(t *testing.T) {
 func TestWebLocalSessionProjectInitPath(t *testing.T) {
 	store := testfix.OpenStore(t)
 	manager := newUISessionManager(t, "http://127.0.0.1:27123", "instance_a")
-	server := NewServer(ServerConfig{DB: store, StartedAt: time.Now().UTC(), WebSessions: manager})
+	server := NewServer(httpd.Config{DB: store, StartedAt: time.Now().UTC(), WebSessions: manager})
 	defer func() { _ = server.Close() }()
-	handler, err := server.HandlerFor(ListenerPolicy{Kind: ListenerBrowser, Origin: "http://127.0.0.1:27123", RequireBrowserSession: true, AllowLocalSession: true})
+	handler, err := server.HandlerFor(httpd.ListenerPolicy{Kind: httpd.ListenerBrowser, Origin: "http://127.0.0.1:27123", RequireBrowserSession: true, AllowLocalSession: true})
 	require.NoError(t, err)
-	issued, err := manager.IssueSession(Principal{Kind: PrincipalWebLocal}, "/kata")
+	issued, err := manager.IssueSession(httpd.Principal{Kind: httpd.PrincipalWebLocal}, "/kata")
 	require.NoError(t, err)
 	post := func(t *testing.T, payload map[string]any) *httptest.ResponseRecorder {
 		t.Helper()
@@ -254,8 +255,8 @@ func TestWebLocalSessionProjectInitPath(t *testing.T) {
 		request.RemoteAddr = "127.0.0.1:40123"
 		request.Header.Set("Origin", "http://127.0.0.1:27123")
 		request.Header.Set("Content-Type", "application/json")
-		request.Header.Set(webSessionHeader, issued.Session)
-		request.Header.Set(webCSRFHeader, issued.CSRF)
+		request.Header.Set(httpd.WebSessionHeader, issued.Session)
+		request.Header.Set(httpd.WebCSRFHeader, issued.CSRF)
 		request.AddCookie(manager.Cookie(issued.Cookie))
 		response := httptest.NewRecorder()
 		handler.ServeHTTP(response, request)
@@ -538,7 +539,7 @@ func TestUIAttachmentCapabilityBindingChangeInvalidatesSnapshot(t *testing.T) {
 	store := testfix.OpenStore(t)
 	project, err := store.CreateProject(t.Context(), "project")
 	require.NoError(t, err)
-	server := NewServer(ServerConfig{DB: store, UIStore: store})
+	server := NewServer(httpd.Config{DB: store, UIStore: store})
 	defer func() { _ = server.Close() }()
 	request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/v1/ui/snapshot?view=all-open", nil)
 	response := httptest.NewRecorder()

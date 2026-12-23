@@ -14,14 +14,13 @@ import (
 
 	"github.com/danielgtaylor/huma/v2"
 	"github.com/danielgtaylor/huma/v2/adapters/humago"
-
-	"go.kenn.io/kata/internal/testfix"
-
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/dbtest"
 	"go.kenn.io/kata/internal/db/sqlitestore"
+	"go.kenn.io/kata/internal/testfix"
 )
 
 type commentGraphWorkStore struct {
@@ -61,7 +60,7 @@ func TestSelectedCommentGraphSkipsUnrelatedBodiesAndTargets(t *testing.T) {
 		}
 	}
 	counted := &commentGraphWorkStore{Storage: store}
-	out, err := hydrateShowIssueResponse(t.Context(), ServerConfig{DB: counted, InsecureReadonly: true}, selected, false)
+	out, err := hydrateShowIssueResponse(t.Context(), httpd.Config{DB: counted, InsecureReadonly: true}, selected, false)
 	require.NoError(t, err)
 	require.Len(t, out.Body.Comments, 1)
 	require.Equal(t, "c:aabcdef", out.Body.Comments[0].Handle, "an unrelated visible collision still extends the selected handle")
@@ -95,7 +94,7 @@ func TestCommentReferenceWritesReadOnlyMatchingIdentity(t *testing.T) {
 	}
 	counted := &commentGraphWorkStore{Storage: store}
 	mux := http.NewServeMux()
-	registerCommentsHandlers(humago.New(mux, huma.DefaultConfig("test", "1")), ServerConfig{DB: counted, StartedAt: time.Now()})
+	registerCommentsHandlers(humago.New(mux, huma.DefaultConfig("test", "1")), httpd.Config{DB: counted, StartedAt: time.Now()})
 	for _, method := range []string{http.MethodPost, http.MethodPatch} {
 		t.Run(method, func(t *testing.T) {
 			counted.graphs = nil
@@ -149,7 +148,7 @@ func TestImportedCommentReferenceCase(t *testing.T) {
 			}
 			require.NoError(t, store.ImportReplay(t.Context(), records, db.ImportOptions{}))
 			mux := http.NewServeMux()
-			registerCommentsHandlers(humago.New(mux, huma.DefaultConfig("test", "1")), ServerConfig{DB: store, StartedAt: time.Now()})
+			registerCommentsHandlers(humago.New(mux, huma.DefaultConfig("test", "1")), httpd.Config{DB: store, StartedAt: time.Now()})
 			for _, ref := range []string{target.UID, "c:" + strings.ToLower(target.UID[20:])} {
 				for _, method := range []string{http.MethodPost, http.MethodPatch} {
 					t.Run(method+"/"+ref, func(t *testing.T) {

@@ -8,8 +8,9 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+
 	"go.kenn.io/kata/internal/config"
-	"go.kenn.io/kata/internal/daemon"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/issuesync"
 	"go.kenn.io/kata/internal/linearsync"
@@ -62,7 +63,7 @@ func TestLinearSyncLifecycle(t *testing.T) {
 	require.NoError(t, err)
 	f := newLifecycleLinearFetcher()
 	var wakes, otherWakes atomic.Int32
-	server := startTestServer(t, daemon.ServerConfig{DB: d.db, StartedAt: d.now, LinearSyncFetcher: f, LinearSyncWake: func() { wakes.Add(1) }, NotionSyncWake: func() { otherWakes.Add(1) }})
+	server := startTestServer(t, httpd.Config{DB: d.db, StartedAt: d.now, LinearSyncFetcher: f, LinearSyncWake: func() { wakes.Add(1) }, NotionSyncWake: func() { otherWakes.Add(1) }})
 	enable := func(body map[string]any, want int) issueSyncResponseBody {
 		t.Helper()
 		resp, raw := postJSON(t, server, issueSyncEndpoint(p.ID, "linear", "enable"), body)
@@ -123,7 +124,7 @@ func TestLinearEnableRejectsBeforeCredentials(t *testing.T) {
 			require.NoError(t, err)
 			f := newLifecycleLinearFetcher()
 			f.failure = errors.New("example-secret")
-			cfg := daemon.ServerConfig{DB: d.db, LinearSyncFetcher: f}
+			cfg := httpd.Config{DB: d.db, LinearSyncFetcher: f}
 			body := linearEnableBody()
 			want := 400
 			switch kind {
@@ -169,7 +170,7 @@ func TestLinearEnableRemoteFailureAndIdentity(t *testing.T) {
 			case "states":
 				f.states[0].Type = "unknown"
 			}
-			server := startTestServer(t, daemon.ServerConfig{DB: d.db, LinearSyncFetcher: f})
+			server := startTestServer(t, httpd.Config{DB: d.db, LinearSyncFetcher: f})
 			resp, raw := postJSON(t, server, issueSyncEndpoint(p.ID, "linear", "enable"), linearEnableBody())
 			require.Equal(t, want, resp.StatusCode, string(raw))
 			require.NotContains(t, string(raw), "example-secret")
@@ -184,7 +185,7 @@ func TestLinearEnableConcurrentChangeAndOnceProgress(t *testing.T) {
 	p, err := d.db.CreateProject(ctx, "example-project")
 	require.NoError(t, err)
 	f := newLifecycleLinearFetcher()
-	server := startTestServer(t, daemon.ServerConfig{DB: d.db, LinearSyncFetcher: f})
+	server := startTestServer(t, httpd.Config{DB: d.db, LinearSyncFetcher: f})
 	resp, raw := postJSON(t, server, issueSyncEndpoint(p.ID, "linear", "enable"), linearEnableBody())
 	require.Equal(t, 200, resp.StatusCode, string(raw))
 	entered, release := make(chan struct{}), make(chan struct{})
@@ -240,7 +241,7 @@ func TestLinearReenablePreservesPrivateStatusCheckpoint(t *testing.T) {
 	p, err := d.db.CreateProject(ctx, "example-project")
 	require.NoError(t, err)
 	f := newLifecycleLinearFetcher()
-	server := startTestServer(t, daemon.ServerConfig{DB: d.db, LinearSyncFetcher: f})
+	server := startTestServer(t, httpd.Config{DB: d.db, LinearSyncFetcher: f})
 	resp, raw := postJSON(t, server, issueSyncEndpoint(p.ID, "linear", "enable"), linearEnableBody())
 	require.Equal(t, 200, resp.StatusCode, string(raw))
 	b, err := d.db.IssueSyncBindingByProject(ctx, p.ID)
@@ -276,7 +277,7 @@ func TestLinearEnableValidatesTargetsAndCanReturnToOneWay(t *testing.T) {
 	p, err := d.db.CreateProject(ctx, "example-project")
 	require.NoError(t, err)
 	f := newLifecycleLinearFetcher()
-	server := startTestServer(t, daemon.ServerConfig{DB: d.db, LinearSyncFetcher: f})
+	server := startTestServer(t, httpd.Config{DB: d.db, LinearSyncFetcher: f})
 	body := linearEnableBody()
 	body["status_sync"] = "two-way"
 	resp, raw := postJSON(t, server, issueSyncEndpoint(p.ID, "linear", "enable"), body)

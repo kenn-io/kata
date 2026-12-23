@@ -11,9 +11,10 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
 	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/config"
-	"go.kenn.io/kata/internal/daemon"
+	"go.kenn.io/kata/internal/daemon/httpd"
 )
 
 func TestWebDaemonProxyMissingCatalogFileStopsBeforeRequest(t *testing.T) {
@@ -26,7 +27,7 @@ func TestWebDaemonProxyMissingCatalogFileStopsBeforeRequest(t *testing.T) {
 	t.Cleanup(upstream.Close)
 	missing := filepath.Join(t.TempDir(), "missing-token")
 	d := openTestDB(t)
-	server := startTestServer(t, daemon.ServerConfig{DB: d.db, StartedAt: d.now, WebDaemons: []config.CatalogDaemonConfig{{
+	server := startTestServer(t, httpd.Config{DB: d.db, StartedAt: d.now, WebDaemons: []config.CatalogDaemonConfig{{
 		Name: "example-remote", URL: upstream.URL, TokenFile: missing, AllowInsecure: true,
 	}}})
 	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, server.URL+"/api/v1/ui/proxy/api/v1/ui/snapshot?view=all-open", nil)

@@ -10,29 +10,31 @@ import (
 	"uuid"
 
 	"github.com/danielgtaylor/huma/v2"
+
 	"go.kenn.io/kata/internal/api"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/docbank"
 	"go.kenn.io/kata/internal/metadata"
 )
 
-func authorizeDocbankService(ctx context.Context, cfg ServerConfig, in api.DocbankServiceRequest, capabilities, operation string) (context.Context, db.Project, federationPrincipal, error) {
-	ctx, principal, err := authorizeFederationRequestForCapabilities(ctx, cfg, in.Authorization, in.ProjectID, strings.Split(capabilities, ","), federationTransportOperation(operation))
+func authorizeDocbankService(ctx context.Context, cfg httpd.Config, in api.DocbankServiceRequest, capabilities, operation string) (context.Context, db.Project, httpd.FederationPrincipal, error) {
+	ctx, principal, err := httpd.AuthorizeFederationRequestForCapabilities(ctx, cfg, in.Authorization, in.ProjectID, strings.Split(capabilities, ","), httpd.FederationTransportOperation(operation))
 	if err != nil {
 		return ctx, db.Project{}, principal, err
 	}
-	project, err := activeProjectByID(ctx, cfg.DB, in.ProjectID)
+	project, err := httpd.ActiveProjectByID(ctx, cfg.DB, in.ProjectID)
 	if err != nil {
 		return ctx, project, principal, err
 	}
 	if project.UID != in.ProjectUID {
-		return ctx, project, principal, projectAccessDenied()
+		return ctx, project, principal, httpd.ProjectAccessDenied()
 	}
 	return ctx, project, principal, nil
 }
 
-func docbankServiceIssue(ctx context.Context, cfg ServerConfig, project db.Project, ref string, principal db.ClaimPrincipal) (db.Issue, error) {
-	issue, err := activeIssueByRef(ctx, cfg.DB, project.ID, ref, db.IncludeDeletedNo)
+func docbankServiceIssue(ctx context.Context, cfg httpd.Config, project db.Project, ref string, principal db.ClaimPrincipal) (db.Issue, error) {
+	issue, err := httpd.ActiveIssueByRef(ctx, cfg.DB, project.ID, ref, db.IncludeDeletedNo)
 	if err != nil {
 		if apiErr, ok := err.(*api.APIError); ok && apiErr.Status == http.StatusNotFound {
 			return issue, api.NewError(503, "attachment_issue_not_synced", "issue is not available at the upstream yet", "sync the project and retry", nil)
@@ -40,12 +42,12 @@ func docbankServiceIssue(ctx context.Context, cfg ServerConfig, project db.Proje
 		return issue, err
 	}
 	if issue.ProjectID != project.ID {
-		return issue, projectAccessDenied()
+		return issue, httpd.ProjectAccessDenied()
 	}
 	return issue, checkFederatedIssueClaim(ctx, cfg, issue, principal, false, true, nil)
 }
 
-func registerFederatedDocbankHandlers(h huma.API, cfg ServerConfig) {
+func registerFederatedDocbankHandlers(h huma.API, cfg httpd.Config) {
 	huma.Register(h, huma.Operation{OperationID: "federatedDocbankCapabilities", Method: http.MethodGet, Path: federatedDocbankPath + "/capabilities"}, func(ctx context.Context, in *api.DocbankCapabilitiesRequest) (*api.DocbankServiceCapabilitiesResponse, error) {
 		ctx, project, _, err := authorizeDocbankService(ctx, cfg, in.DocbankServiceRequest, "pull,push", "federatedDocbankCapabilities")
 		if err != nil {
@@ -72,16 +74,16 @@ func registerFederatedDocbankHandlers(h huma.API, cfg ServerConfig) {
 			return nil, err
 		}
 		if !metadata.ValidAttachmentName(in.Name) {
-			return nil, attachmentError(400, "attachment_invalid")
+			return nil, httpd.AttachmentError(400, "attachment_invalid")
 		}
 		recheck := func() error {
 			// Force a live enrollment decision after a lengthy body transfer;
 			// the middleware's cached request authorization is not enough here.
-			authorization, err := evaluateFederationRequest(ctx, cfg, in.Authorization, project.ID, "push", federationTransportOperation("uploadFederatedDocbank"))
+			authorization, err := httpd.EvaluateFederationRequest(ctx, cfg, in.Authorization, project.ID, "push", httpd.FederationTransportOperation("uploadFederatedDocbank"))
 			if err != nil {
 				return err
 			}
-			_, err = docbankServiceIssue(db.WithAdditionalTransactionFence(ctx, authorization.transactionFence), cfg, project, issue.UID, principal)
+			_, err = docbankServiceIssue(db.WithAdditionalTransactionFence(ctx, authorization.TransactionFence), cfg, project, issue.UID, principal)
 			return err
 		}
 		binding, err := docbankUpstream(ctx, cfg, project.ID)
@@ -137,11 +139,11 @@ func registerFederatedDocbankHandlers(h huma.API, cfg ServerConfig) {
 		if err != nil {
 			return nil, err
 		}
-		authorization, err := evaluateFederationRequest(ctx, cfg, in.Authorization, project.ID, "push", federationTransportOperation("linkFederatedDocbank"))
+		authorization, err := httpd.EvaluateFederationRequest(ctx, cfg, in.Authorization, project.ID, "push", httpd.FederationTransportOperation("linkFederatedDocbank"))
 		if err != nil {
 			return nil, err
 		}
-		if _, err := docbankServiceIssue(db.WithAdditionalTransactionFence(ctx, authorization.transactionFence), cfg, project, issue.UID, principal); err != nil {
+		if _, err := docbankServiceIssue(db.WithAdditionalTransactionFence(ctx, authorization.TransactionFence), cfg, project, issue.UID, principal); err != nil {
 			return nil, err
 		}
 		return &api.DocbankDescriptorResponse{Body: api.DocbankDescriptor{ProjectUID: project.UID, Attachment: descriptor}}, nil
@@ -152,7 +154,7 @@ func registerFederatedDocbankHandlers(h huma.API, cfg ServerConfig) {
 			return nil, err
 		}
 		if in.SHA256 != "" && !metadata.ValidAttachmentSHA256(in.SHA256) {
-			return nil, attachmentError(400, "attachment_invalid")
+			return nil, httpd.AttachmentError(400, "attachment_invalid")
 		}
 		e := metadata.Attachment{Origin: in.Origin, DocbankVersion: in.VersionID, SHA256: in.SHA256}
 		binding, err := docbankUpstream(ctx, cfg, project.ID)
@@ -181,7 +183,7 @@ func registerFederatedDocbankHandlers(h huma.API, cfg ServerConfig) {
 	})
 }
 
-func originDocbankContent(ctx context.Context, cfg ServerConfig, project db.Project, binding *db.FederationBinding, attachment metadata.Attachment) (*http.Response, error) {
+func originDocbankContent(ctx context.Context, cfg httpd.Config, project db.Project, binding *db.FederationBinding, attachment metadata.Attachment) (*http.Response, error) {
 	if binding == nil || binding.Role != db.FederationRoleSpoke {
 		// Only projects without an upstream may use this daemon's Docbank origin.
 		local, err := localAttachmentOrigin(ctx, cfg, project.ID, attachment.Origin)
@@ -189,10 +191,10 @@ func originDocbankContent(ctx context.Context, cfg ServerConfig, project db.Proj
 			return nil, err
 		}
 		if !local {
-			return nil, attachmentError(410, "attachment_origin_unavailable")
+			return nil, httpd.AttachmentError(410, "attachment_origin_unavailable")
 		}
 		if cfg.Docbank == nil {
-			return nil, attachmentError(503, "docbank_not_configured")
+			return nil, httpd.AttachmentError(503, "docbank_not_configured")
 		}
 		version, err := cfg.Docbank.Version(ctx, attachment.DocbankVersion)
 		if err != nil {
@@ -224,7 +226,7 @@ func originDocbankContent(ctx context.Context, cfg ServerConfig, project db.Proj
 	if resp.Header.Get("X-Docbank-Blob-Hash") != "" || resp.Header.Get("X-Docbank-Blob-Size") != "" {
 		verified, err := docbank.VerifyContentResponse(resp, attachment.SHA256, -1)
 		if err != nil {
-			return nil, attachmentError(502, "attachment_content_invalid")
+			return nil, httpd.AttachmentError(502, "attachment_content_invalid")
 		}
 		return verified, nil
 	}
@@ -234,39 +236,39 @@ func originDocbankContent(ctx context.Context, cfg ServerConfig, project db.Proj
 // localOriginContent reads an origin-marked version from this daemon's Docbank
 // and requires the response to prove the version catalog's size and checksum
 // (as well as any saved checksum pinned on the attachment reference).
-func localOriginContent(ctx context.Context, cfg ServerConfig, version docbank.Version, id uuid.UUID, expectedHash string) (*http.Response, error) {
+func localOriginContent(ctx context.Context, cfg httpd.Config, version docbank.Version, id uuid.UUID, expectedHash string) (*http.Response, error) {
 	wantHash := strings.ToLower(expectedHash)
 	if version.BlobHash != "" {
 		catalogHash := strings.ToLower(version.BlobHash)
 		if !metadata.ValidAttachmentSHA256(catalogHash) {
-			return nil, attachmentError(502, "attachment_content_invalid")
+			return nil, httpd.AttachmentError(502, "attachment_content_invalid")
 		}
 		if wantHash != "" && catalogHash != wantHash {
-			return nil, attachmentError(502, "attachment_content_invalid")
+			return nil, httpd.AttachmentError(502, "attachment_content_invalid")
 		}
 		wantHash = catalogHash
 	}
 	resp, err := cfg.Docbank.OriginContent(ctx, id, wantHash, version.Size)
 	if err != nil {
 		if errors.Is(err, docbank.ErrContentIntegrity) {
-			return nil, attachmentError(502, "attachment_content_invalid")
+			return nil, httpd.AttachmentError(502, "attachment_content_invalid")
 		}
 		return nil, docbankError(err, docbankContentErrors)
 	}
 	return resp, nil
 }
 
-func checkDocbankOrigin(ctx context.Context, cfg ServerConfig, projectID int64, binding *db.FederationBinding, origin string) error {
+func checkDocbankOrigin(ctx context.Context, cfg httpd.Config, projectID int64, binding *db.FederationBinding, origin string) error {
 	if binding == nil || binding.Role != db.FederationRoleSpoke {
 		local, err := localAttachmentOrigin(ctx, cfg, projectID, origin)
 		if err != nil {
 			return err
 		}
 		if !local {
-			return attachmentError(409, "attachment_origin_mismatch")
+			return httpd.AttachmentError(409, "attachment_origin_mismatch")
 		}
 	} else if binding.RelayConfig != nil && origin != binding.RelayConfig.AuthorityUID {
-		return attachmentError(409, "attachment_origin_mismatch")
+		return httpd.AttachmentError(409, "attachment_origin_mismatch")
 	}
 	return nil
 }

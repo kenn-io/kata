@@ -10,8 +10,10 @@ import (
 	"os"
 
 	"github.com/danielgtaylor/huma/v2"
+
 	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/config"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 )
 
@@ -38,7 +40,7 @@ type FileEvidenceBody struct {
 	Content   []byte             `json:"content,omitzero"`
 }
 
-func captureFileEvidence(ctx context.Context, cfg ServerConfig, evidence []db.Evidence) error {
+func captureFileEvidence(ctx context.Context, cfg httpd.Config, evidence []db.Evidence) error {
 	count := 0
 	for _, e := range evidence {
 		if e.Type != "file" {
@@ -192,13 +194,13 @@ func closePayloadEvidence(payload string) []db.Evidence {
 	return evidence
 }
 
-func registerFileEvidenceHandlers(humaAPI huma.API, cfg ServerConfig) {
+func registerFileEvidenceHandlers(humaAPI huma.API, cfg httpd.Config) {
 	huma.Register(humaAPI, huma.Operation{
 		OperationID: "readFileEvidence",
 		Method:      http.MethodGet,
 		Path:        "/api/v1/projects/{project_id}/issues/{ref}/file-evidence",
 	}, func(ctx context.Context, in *FileEvidenceRequest) (*FileEvidenceResponse, error) {
-		issue, err := activeIssueByRef(ctx, cfg.DB, in.ProjectID, in.Ref, db.IncludeDeletedNo)
+		issue, err := httpd.ActiveIssueByRef(ctx, cfg.DB, in.ProjectID, in.Ref, db.IncludeDeletedNo)
 		if err != nil {
 			return nil, err
 		}
@@ -207,7 +209,7 @@ func registerFileEvidenceHandlers(humaAPI huma.API, cfg ServerConfig) {
 		if eventUID == "" {
 			effective, effectiveErr := effectiveCloseEventForShow(ctx, cfg.DB, issue)
 			if effectiveErr != nil {
-				return nil, internalAPIError(effectiveErr)
+				return nil, httpd.InternalAPIError(effectiveErr)
 			}
 			if effective != nil {
 				eventUID = effective.UID
@@ -234,10 +236,10 @@ func registerFileEvidenceHandlers(humaAPI huma.API, cfg ServerConfig) {
 			}
 		}
 		if err != nil {
-			return nil, internalAPIError(err)
+			return nil, httpd.InternalAPIError(err)
 		}
 		if event != nil && event.ProjectUID != "" && event.ProjectUID != issue.ProjectUID {
-			allowed, accessErr := hostAccessAllowsProjectUID(ctx, event.ProjectUID)
+			allowed, accessErr := httpd.HostAccessAllowsProjectUID(ctx, event.ProjectUID)
 			if accessErr != nil {
 				return nil, accessErr
 			}
@@ -248,9 +250,9 @@ func registerFileEvidenceHandlers(humaAPI huma.API, cfg ServerConfig) {
 		canonicalOrigin := ""
 		if event != nil {
 			canonicalOrigin = event.OriginInstanceUID
-			resolved := attachResolvedIssueID(issue, []db.Event{*event})
+			resolved := httpd.AttachResolvedIssueID(issue, []db.Event{*event})
 			event = &resolved[0]
-			event, err = scopedMutationEvent(ctx, cfg.DB, event)
+			event, err = httpd.ScopedMutationEvent(ctx, cfg.DB, event)
 			if err != nil {
 				return nil, err
 			}
@@ -293,5 +295,5 @@ func effectiveCloseEventForShow(ctx context.Context, store db.Storage, issue db.
 	if issue.Status != "closed" {
 		return nil, nil
 	}
-	return effectiveIssueCloseEvent(ctx, store, issue)
+	return httpd.EffectiveIssueCloseEvent(ctx, store, issue)
 }

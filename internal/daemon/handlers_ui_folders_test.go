@@ -11,9 +11,10 @@ import (
 	"testing"
 	"time"
 
-	"go.kenn.io/kata/internal/testfix"
-
 	"github.com/stretchr/testify/require"
+
+	"go.kenn.io/kata/internal/daemon/httpd"
+	"go.kenn.io/kata/internal/testfix"
 )
 
 func TestWebLocalFolders(t *testing.T) {
@@ -30,17 +31,17 @@ func TestWebLocalFolders(t *testing.T) {
 	}
 	require.NoError(t, os.WriteFile(filepath.Join(root, "file"), nil, 0o600))
 	manager := newUISessionManager(t, "http://127.0.0.1:27123", "instance_a")
-	server := NewServer(ServerConfig{DB: testfix.OpenStore(t), StartedAt: time.Now().UTC(), WebSessions: manager})
+	server := NewServer(httpd.Config{DB: testfix.OpenStore(t), StartedAt: time.Now().UTC(), WebSessions: manager})
 	defer func() { _ = server.Close() }()
-	handler, err := server.HandlerFor(ListenerPolicy{Kind: ListenerBrowser, Origin: "http://127.0.0.1:27123", RequireBrowserSession: true, AllowLocalSession: true})
+	handler, err := server.HandlerFor(httpd.ListenerPolicy{Kind: httpd.ListenerBrowser, Origin: "http://127.0.0.1:27123", RequireBrowserSession: true, AllowLocalSession: true})
 	require.NoError(t, err)
-	issued, err := manager.IssueSession(Principal{Kind: PrincipalWebLocal}, "/kata")
+	issued, err := manager.IssueSession(httpd.Principal{Kind: httpd.PrincipalWebLocal}, "/kata")
 	require.NoError(t, err)
 	request := func(path string) *httptest.ResponseRecorder {
 		req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "http://127.0.0.1:27123/api/v1/ui/folders?path="+url.QueryEscape(path), nil)
 		req.Host = "127.0.0.1:27123"
 		req.RemoteAddr = "127.0.0.1:40123"
-		req.Header.Set(webSessionHeader, issued.Session)
+		req.Header.Set(httpd.WebSessionHeader, issued.Session)
 		req.AddCookie(manager.Cookie(issued.Cookie))
 		rec := httptest.NewRecorder()
 		handler.ServeHTTP(rec, req)

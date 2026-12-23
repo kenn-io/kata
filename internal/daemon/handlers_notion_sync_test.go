@@ -12,7 +12,9 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+
 	"go.kenn.io/kata/internal/daemon"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/githubsync"
 	"go.kenn.io/kata/internal/issuesync"
@@ -68,13 +70,13 @@ type notionLifecycleHarness struct {
 	wakes, githubWakes atomic.Int32
 }
 
-func newNotionLifecycleHarness(t *testing.T, customize func(*daemon.ServerConfig)) *notionLifecycleHarness {
+func newNotionLifecycleHarness(t *testing.T, customize func(*httpd.Config)) *notionLifecycleHarness {
 	t.Helper()
 	d := openTestDB(t)
 	project, err := d.db.CreateProject(t.Context(), "example-project")
 	require.NoError(t, err)
 	h := &notionLifecycleHarness{store: d.db, project: project, fetcher: newLifecycleNotionFetcher()}
-	cfg := daemon.ServerConfig{DB: d.db, StartedAt: d.now, NotionSyncFetcher: h.fetcher, NotionSyncWake: func() { h.wakes.Add(1) }, GitHubSyncWake: func() { h.githubWakes.Add(1) }}
+	cfg := httpd.Config{DB: d.db, StartedAt: d.now, NotionSyncFetcher: h.fetcher, NotionSyncWake: func() { h.wakes.Add(1) }, GitHubSyncWake: func() { h.githubWakes.Add(1) }}
 	if customize != nil {
 		customize(&cfg)
 	}
@@ -470,10 +472,10 @@ func TestNotionEnableConcurrentConfig(t *testing.T) {
 
 func TestNotionOnceUsesOnlyNotionRunnerAndDefaultProgress(t *testing.T) {
 	var githubRuns atomic.Int32
-	h := newNotionLifecycleHarness(t, func(cfg *daemon.ServerConfig) {
-		cfg.GitHubSyncRunnerFactory = func(c daemon.GitHubSyncRunnerConfig) daemon.GitHubSyncRunner {
+	h := newNotionLifecycleHarness(t, func(cfg *httpd.Config) {
+		cfg.GitHubSyncRunnerFactory = func(c httpd.GitHubSyncRunnerConfig) httpd.GitHubSyncRunner {
 			githubRuns.Add(1)
-			return daemon.NewDefaultGitHubSyncRunner(c)
+			return httpd.NewDefaultGitHubSyncRunner(c)
 		}
 	})
 	h.enable(t, notionEnableBody(), 200)
@@ -510,7 +512,7 @@ func TestNotionOnceUsesOnlyNotionRunnerAndDefaultProgress(t *testing.T) {
 func TestNotionStatusSelectsProviderProgress(t *testing.T) {
 	notionProgress := issuesync.NewProgressTracker()
 	githubProgress := githubsync.NewProgressTracker()
-	h := newNotionLifecycleHarness(t, func(cfg *daemon.ServerConfig) {
+	h := newNotionLifecycleHarness(t, func(cfg *httpd.Config) {
 		cfg.NotionSyncProgress = notionProgress
 		cfg.GitHubSyncProgress = githubProgress
 	})
@@ -565,10 +567,10 @@ func TestNotionRouteAuthority(t *testing.T) {
 		d := openTestDB(t)
 		project, err := d.db.CreateProject(t.Context(), "example-project")
 		require.NoError(t, err)
-		server := daemon.NewServer(daemon.ServerConfig{DB: d.db, HostAccess: commentProjectHostAccess{DeniedProjectID: project.ID}, NotionSyncFetcher: newLifecycleNotionFetcher()})
+		server := daemon.NewServer(httpd.Config{DB: d.db, HostAccess: commentProjectHostAccess{DeniedProjectID: project.ID}, NotionSyncFetcher: newLifecycleNotionFetcher()})
 		t.Cleanup(func() { _ = server.Close() })
 		ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			server.Handler().ServeHTTP(w, r.WithContext(daemon.WithPrincipal(r.Context(), daemon.Principal{Kind: daemon.PrincipalHost, Actor: "agent", Subject: "example-user"})))
+			server.Handler().ServeHTTP(w, r.WithContext(httpd.WithPrincipal(r.Context(), httpd.Principal{Kind: httpd.PrincipalHost, Actor: "agent", Subject: "example-user"})))
 		}))
 		t.Cleanup(ts.Close)
 		for _, action := range []string{"enable", "disable", "once"} {
@@ -583,13 +585,13 @@ func TestNotionRouteAuthority(t *testing.T) {
 		project, err := d.db.CreateProject(t.Context(), "example-project")
 		require.NoError(t, err)
 		const origin = "http://127.0.0.1:27123"
-		manager, err := daemon.NewWebSessionManager(daemon.WebSessionManagerConfig{Origin: origin, InstanceID: "instance_a", Writable: true, DB: d.db})
+		manager, err := httpd.NewWebSessionManager(httpd.WebSessionManagerConfig{Origin: origin, InstanceID: "instance_a", Writable: true, DB: d.db})
 		require.NoError(t, err)
-		issued, err := manager.IssueSession(daemon.Principal{Kind: daemon.PrincipalWebLocal}, "/")
+		issued, err := manager.IssueSession(httpd.Principal{Kind: httpd.PrincipalWebLocal}, "/")
 		require.NoError(t, err)
-		server := daemon.NewServer(daemon.ServerConfig{DB: d.db, WebSessions: manager, NotionSyncFetcher: newLifecycleNotionFetcher()})
+		server := daemon.NewServer(httpd.Config{DB: d.db, WebSessions: manager, NotionSyncFetcher: newLifecycleNotionFetcher()})
 		t.Cleanup(func() { _ = server.Close() })
-		handler, err := server.HandlerFor(daemon.ListenerPolicy{Kind: daemon.ListenerBrowser, Origin: origin, RequireBrowserSession: true, AllowLocalSession: true})
+		handler, err := server.HandlerFor(httpd.ListenerPolicy{Kind: httpd.ListenerBrowser, Origin: origin, RequireBrowserSession: true, AllowLocalSession: true})
 		require.NoError(t, err)
 		for _, action := range []string{"enable", "disable", "once"} {
 			request := httptest.NewRequestWithContext(t.Context(), http.MethodPost, origin+issueSyncEndpoint(project.ID, "notion", action), nil)
@@ -607,7 +609,7 @@ func TestNotionRouteAuthority(t *testing.T) {
 func TestNotionEnableDefaultClientUsesDaemonTokenEnv(t *testing.T) {
 	t.Setenv("KATA_NOTION_TOKEN", "unrelated-default-secret")
 	t.Setenv("EXAMPLE_NOTION_TOKEN", "")
-	h := newNotionLifecycleHarness(t, func(cfg *daemon.ServerConfig) {
+	h := newNotionLifecycleHarness(t, func(cfg *httpd.Config) {
 		cfg.NotionSyncFetcher = nil
 		cfg.NotionSyncConfig.TokenEnv = "EXAMPLE_NOTION_TOKEN"
 	})

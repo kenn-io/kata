@@ -9,10 +9,11 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+
 	"go.kenn.io/kata/internal/api"
 	clientpkg "go.kenn.io/kata/internal/client"
 	"go.kenn.io/kata/internal/config"
-	"go.kenn.io/kata/internal/daemon"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/federation"
 	"go.kenn.io/kata/internal/testenv"
@@ -47,7 +48,7 @@ func TestFederatedDelayedSourceEventNotifiesCurrentProject(t *testing.T) {
 						require.NoError(t, err)
 						require.NoError(t, credentials.StoreFederationCredential(ctx, project.UID, config.FederationCredential{HubURL: hub.URL, HubProjectID: project.ID, Token: grant.Token, Actor: "tester"}))
 					}
-					publisher := daemon.NewEventPublisher(env.Broadcaster, nil)
+					publisher := httpd.NewEventPublisher(env.Broadcaster, nil)
 					sync := func(index int) {
 						binding, err := env.DB.FederationBindingByProject(ctx, locals[index].ID)
 						require.NoError(t, err)
@@ -64,7 +65,7 @@ func TestFederatedDelayedSourceEventNotifiesCurrentProject(t *testing.T) {
 					pull = func() { sync(0) }
 					syncCurrent = func() { sync(1) }
 				}
-				sub := env.Broadcaster.Subscribe(daemon.SubFilter{ProjectID: currentProject.ID})
+				sub := env.Broadcaster.Subscribe(httpd.SubFilter{ProjectID: currentProject.ID})
 				defer sub.Unsub()
 				eventUID, err := uid.New()
 				require.NoError(t, err)
@@ -110,7 +111,7 @@ func TestFederatedDelayedSourceEventNotifiesCurrentProject(t *testing.T) {
 				require.Equal(t, wantTitle, got.Title)
 				if kind == "live" {
 					message := receiveMsg(t, sub.Ch, time.Second, "delayed source reset")
-					require.Equal(t, daemon.StreamKindReset, message.Kind)
+					require.Equal(t, httpd.StreamKindReset, message.Kind)
 					require.Greater(t, message.ResetID, before)
 					require.Nil(t, message.Event)
 					return

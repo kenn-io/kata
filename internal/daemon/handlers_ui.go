@@ -13,14 +13,15 @@ import (
 	"time"
 
 	"github.com/danielgtaylor/huma/v2"
+	kitvec "go.kenn.io/kit/vector"
 
 	"go.kenn.io/kata/internal/agentsview"
 	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/commentref"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/shortid"
 	"go.kenn.io/kata/internal/uid"
-	kitvec "go.kenn.io/kit/vector"
 )
 
 const (
@@ -92,25 +93,14 @@ type normalizedUIReferencesIntent struct {
 	Limit      int      `json:"limit"`
 }
 
-type uiPolicy struct {
-	AnyEnabledSpoke    bool               `json:"any_enabled_spoke"`
-	Capabilities       api.UICapabilities `json:"capabilities"`
-	Origin             string             `json:"origin"`
-	OriginStable       bool               `json:"origin_stable"`
-	ProjectAccessActor string             `json:"project_access_actor,omitempty"`
-	ProjectAccessEpoch int64              `json:"project_access_epoch,omitempty"`
-	HistoryTargets     []string           `json:"history_targets,omitempty"`
-	historyService     *agentsview.Service
-}
-
 type uiETagBasis struct {
-	ContractVersion string   `json:"contract_version"`
-	Intent          any      `json:"intent"`
-	Cursor          int64    `json:"cursor"`
-	Policy          uiPolicy `json:"policy"`
+	ContractVersion string         `json:"contract_version"`
+	Intent          any            `json:"intent"`
+	Cursor          int64          `json:"cursor"`
+	Policy          httpd.UIPolicy `json:"policy"`
 }
 
-func registerUIHandlers(humaAPI huma.API, cfg ServerConfig) {
+func registerUIHandlers(humaAPI huma.API, cfg httpd.Config) {
 	registerUIFoldersHandler(humaAPI)
 	authorityCache := newUISnapshotAuthorityCache()
 	enrichmentCache := newUISnapshotEnrichmentCache()
@@ -126,41 +116,41 @@ func registerUIHandlers(humaAPI huma.API, cfg ServerConfig) {
 			var err error
 			scopeID, err = uiReferenceProjects(ctx, cfg.DB, in.Project)
 			if err != nil {
-				return nil, hideMissingProject(ctx, err)
+				return nil, httpd.HideMissingProject(ctx, err)
 			}
-			issue, err := resolveLinkTargetRef(ctx, cfg.DB, scopeID, ref, db.IncludeDeletedNo)
+			issue, err := httpd.ResolveLinkTargetRef(ctx, cfg.DB, scopeID, ref, db.IncludeDeletedNo)
 			if err != nil {
-				return nil, hideMissingProject(ctx, err)
+				return nil, httpd.HideMissingProject(ctx, err)
 			}
 			parsed, _ := shortid.Parse(ref)
 			if parsed.Project != "" {
 				project, err := cfg.DB.ProjectByNameIncludingArchived(ctx, parsed.Project)
 				if err != nil {
 					if errors.Is(err, db.ErrNotFound) {
-						return nil, hideMissingProject(ctx, api.NewError(http.StatusNotFound, "issue_not_found", "issue not found", "", nil))
+						return nil, httpd.HideMissingProject(ctx, api.NewError(http.StatusNotFound, "issue_not_found", "issue not found", "", nil))
 					}
-					return nil, internalAPIError(err)
+					return nil, httpd.InternalAPIError(err)
 				}
 				referenceProjectID = project.ID
 			}
 			projectID, ref = issue.ProjectID, issue.UID
 		}
-		ctx, err := authorizeHostProjectScope(ctx, []int64{scopeID, referenceProjectID, projectID}, nil, false)
+		ctx, err := httpd.AuthorizeHostProjectScope(ctx, []int64{scopeID, referenceProjectID, projectID}, nil, false)
 		if err != nil {
 			return nil, err
 		}
 		out := &api.UIIssueReferenceResponse{}
 		if scopeID != 0 {
-			scope, err := activeProjectByID(ctx, cfg.DB, scopeID)
+			scope, err := httpd.ActiveProjectByID(ctx, cfg.DB, scopeID)
 			if err != nil {
-				return nil, hideMissingProject(ctx, err)
+				return nil, httpd.HideMissingProject(ctx, err)
 			}
 			out.Body.ScopeProjectUID = scope.UID
 		}
-		issue, err := activeIssueByRef(ctx, cfg.DB, projectID, ref, db.IncludeDeletedNo)
+		issue, err := httpd.ActiveIssueByRef(ctx, cfg.DB, projectID, ref, db.IncludeDeletedNo)
 		if err != nil {
 			if in.ProjectID == 0 {
-				err = hideMissingProject(ctx, err)
+				err = httpd.HideMissingProject(ctx, err)
 			}
 			return nil, err
 		}
@@ -188,27 +178,27 @@ func registerUIHandlers(humaAPI huma.API, cfg ServerConfig) {
 			if err != nil {
 				return nil, err
 			}
-			if decision, _ := ctx.Value(projectAccessContextKey{}).(*ProjectAccessDecision); decision != nil {
+			if decision, _ := ctx.Value(httpd.ProjectAccessContextKey{}).(*httpd.ProjectAccessDecision); decision != nil {
 				intent.ProjectAccessActor = decision.Actor
 				intent.ProjectAccessEpoch = decision.PolicyRevision
 				intent.ProjectAccessUIDs = slices.Clone(decision.ProjectUIDs)
 			}
 			intent.ReadyAt = effectiveUIReadyAt(intent.Statuses, cfg.UIClock)
-			intent.DefaultTimezone = cfg.defaultTimezone()
+			intent.DefaultTimezone = cfg.EffectiveTimezone()
 			if err := normalizeIssueScopeForUISnapshot(ctx, &intent); err != nil {
 				return nil, err
 			}
-			policy, err := loadUIPolicy(ctx, cfg)
+			policy, err := httpd.LoadUIPolicy(ctx, cfg)
 			if err != nil {
-				return nil, internalAPIError(err)
+				return nil, httpd.InternalAPIError(err)
 			}
-			if decision, _ := ctx.Value(projectAccessContextKey{}).(*ProjectAccessDecision); decision != nil {
+			if decision, _ := ctx.Value(httpd.ProjectAccessContextKey{}).(*httpd.ProjectAccessDecision); decision != nil {
 				policy.ProjectAccessActor = decision.Actor
 				policy.ProjectAccessEpoch = decision.PolicyRevision
 			}
 			if intent.IncludeHistory && intent.SelectedIssueUID != "" {
 				policy.HistoryTargets = cfg.AgentsView.HistoryTargets()
-				policy.historyService = cfg.AgentsView
+				policy.HistoryService = cfg.AgentsView
 			}
 			intent.SearchByMeaning = intent.Text != "" && policy.Capabilities.SearchByMeaning
 			var observedCursor *int64
@@ -217,11 +207,11 @@ func registerUIHandlers(humaAPI huma.API, cfg ServerConfig) {
 			if in.IfNoneMatch != "" && !intent.SearchByMeaning {
 				cursor, err := cfg.UIStore.UIEventCursor(ctx)
 				if err != nil {
-					return nil, internalAPIError(err)
+					return nil, httpd.InternalAPIError(err)
 				}
 				validator, err := makeUIETag(intent, cursor, policy)
 				if err != nil {
-					return nil, internalAPIError(err)
+					return nil, httpd.InternalAPIError(err)
 				}
 				if matchesStrongETag(in.IfNoneMatch, validator) {
 					return &api.UISnapshotResponse{Status: http.StatusNotModified, ETag: validator}, nil
@@ -235,7 +225,7 @@ func registerUIHandlers(humaAPI huma.API, cfg ServerConfig) {
 
 			authorityKey, err := uiSnapshotAuthorityKey(intent)
 			if err != nil {
-				return nil, internalAPIError(err)
+				return nil, httpd.InternalAPIError(err)
 			}
 			cachedAuthority := db.UISnapshotData{}
 			var authorityDependencies, enrichmentDependencies []int64
@@ -257,7 +247,7 @@ func registerUIHandlers(humaAPI huma.API, cfg ServerConfig) {
 				globalIntent.ProjectUID = ""
 				globalKey, keyErr := uiSnapshotAuthorityKey(globalIntent)
 				if keyErr != nil {
-					return nil, internalAPIError(keyErr)
+					return nil, httpd.InternalAPIError(keyErr)
 				}
 				// The project view keeps the global build's dependencies: a
 				// superset only withholds more, never less.
@@ -270,7 +260,7 @@ func registerUIHandlers(humaAPI huma.API, cfg ServerConfig) {
 			}
 			enrichmentKey, err := uiSnapshotKey(intent)
 			if err != nil {
-				return nil, internalAPIError(err)
+				return nil, httpd.InternalAPIError(err)
 			}
 			cachedEnrichment := db.UISnapshotData{}
 			var cachedCloseEvent *db.Event
@@ -296,14 +286,14 @@ func registerUIHandlers(humaAPI huma.API, cfg ServerConfig) {
 				if observedCursor == nil {
 					cursor, err := cfg.UIStore.UIEventCursor(ctx)
 					if err != nil {
-						return nil, internalAPIError(err)
+						return nil, httpd.InternalAPIError(err)
 					}
 					observedCursor = &cursor
 				}
 				if *observedCursor == cachedAuthority.Cursor {
 					validator, err := makeUIETag(intent, cachedResponse.Cursor, policy)
 					if err != nil {
-						return nil, internalAPIError(err)
+						return nil, httpd.InternalAPIError(err)
 					}
 					recordUISnapshotDependencies(ctx, cachedDependencies)
 					out, err := snapshotResponse(ctx, cachedResponse, intent, policy, validator)
@@ -315,7 +305,7 @@ func registerUIHandlers(humaAPI huma.API, cfg ServerConfig) {
 			}
 			query := intent.storeQuery()
 			query.AllowedIssueIDs = scopedIssueIDs
-			query.IssueScope = issueScopeFromContext(ctx)
+			query.IssueScope = httpd.IssueScopeFromContext(ctx)
 			if authorityCached {
 				cursor := cachedAuthority.Cursor
 				query.ReuseAuthorityCursor = &cursor
@@ -325,7 +315,7 @@ func registerUIHandlers(humaAPI huma.API, cfg ServerConfig) {
 				// matches only.
 				ids, err := uiMeaningMatches(ctx, cfg, query)
 				if err != nil {
-					cfg.logger().WarnContext(ctx, "meaning search failed; showing word matches", "err", err)
+					cfg.EffectiveLogger().WarnContext(ctx, "meaning search failed; showing word matches", "err", err)
 				} else {
 					query.TextMatchIDs = ids
 				}
@@ -335,7 +325,7 @@ func registerUIHandlers(humaAPI huma.API, cfg ServerConfig) {
 			buildCtx := db.WithExposedIssues(ctx)
 			data, err := cfg.UIStore.ReadUISnapshot(buildCtx, query)
 			if err != nil {
-				return nil, internalAPIError(err)
+				return nil, httpd.InternalAPIError(err)
 			}
 			authorityReused := data.AuthorityReused
 			if authorityReused {
@@ -343,12 +333,12 @@ func registerUIHandlers(humaAPI huma.API, cfg ServerConfig) {
 			}
 			if scopedIssueIDs != nil {
 				if err := filterScopedUISnapshot(ctx, cfg.DB, &data, scopedIssueIDs, intent.ScopeProjectUID); err != nil {
-					return nil, internalAPIError(err)
+					return nil, httpd.InternalAPIError(err)
 				}
 			}
 			validator, err := makeUIETag(intent, data.Cursor, policy)
 			if err != nil {
-				return nil, internalAPIError(err)
+				return nil, httpd.InternalAPIError(err)
 			}
 			out, err := snapshotResponseWithClose(buildCtx, cfg.DB, cfg.UIStore, data, intent, policy, validator)
 			if err != nil {
@@ -400,11 +390,11 @@ func registerUIHandlers(humaAPI huma.API, cfg ServerConfig) {
 				return nil, err
 			}
 			query.AllowedIssueIDs = scopedIssueIDs
-			query.IssueScope = issueScopeFromContext(ctx)
+			query.IssueScope = httpd.IssueScopeFromContext(ctx)
 			if len(intent.IssueUIDs) > 0 {
 				capture, err := cfg.UIStore.ReadUIReferenceHydration(ctx, query)
 				if err != nil {
-					return nil, internalAPIError(err)
+					return nil, httpd.InternalAPIError(err)
 				}
 				if !slices.Equal(capture.ResolvedUIDs, intent.IssueUIDs) {
 					return nil, api.NewError(
@@ -414,21 +404,21 @@ func registerUIHandlers(humaAPI huma.API, cfg ServerConfig) {
 				if scopedIssueIDs != nil {
 					filterScopedUIReferences(&capture.References, intent.ProjectUID)
 				}
-				ctx, err = authorizeHostProjectScope(ctx, capture.ProjectIDs, nil, false)
+				ctx, err = httpd.AuthorizeHostProjectScope(ctx, capture.ProjectIDs, nil, false)
 				if err != nil {
 					return nil, err
 				}
-				policy, err := loadUIPolicy(ctx, cfg)
+				policy, err := httpd.LoadUIPolicy(ctx, cfg)
 				if err != nil {
-					return nil, internalAPIError(err)
+					return nil, httpd.InternalAPIError(err)
 				}
-				if decision, _ := ctx.Value(projectAccessContextKey{}).(*ProjectAccessDecision); decision != nil {
+				if decision, _ := ctx.Value(httpd.ProjectAccessContextKey{}).(*httpd.ProjectAccessDecision); decision != nil {
 					policy.ProjectAccessActor = decision.Actor
 					policy.ProjectAccessEpoch = decision.PolicyRevision
 				}
 				validator, err := makeUIETag(intent, capture.References.Cursor, policy)
 				if err != nil {
-					return nil, internalAPIError(err)
+					return nil, httpd.InternalAPIError(err)
 				}
 				if matchesStrongETag(in.IfNoneMatch, validator) {
 					return &api.UIReferencesResponse{Status: http.StatusNotModified, ETag: validator}, nil
@@ -436,26 +426,26 @@ func registerUIHandlers(humaAPI huma.API, cfg ServerConfig) {
 				sortUIReferences(&capture.References)
 				return referencesResponse(capture.References, policy, validator), nil
 			}
-			ctx, err = authorizeHostProjectScope(ctx, nil, nil, true)
+			ctx, err = httpd.AuthorizeHostProjectScope(ctx, nil, nil, true)
 			if err != nil {
 				return nil, err
 			}
-			policy, err := loadUIPolicy(ctx, cfg)
+			policy, err := httpd.LoadUIPolicy(ctx, cfg)
 			if err != nil {
-				return nil, internalAPIError(err)
+				return nil, httpd.InternalAPIError(err)
 			}
-			if decision, _ := ctx.Value(projectAccessContextKey{}).(*ProjectAccessDecision); decision != nil {
+			if decision, _ := ctx.Value(httpd.ProjectAccessContextKey{}).(*httpd.ProjectAccessDecision); decision != nil {
 				policy.ProjectAccessActor = decision.Actor
 				policy.ProjectAccessEpoch = decision.PolicyRevision
 			}
 			if in.IfNoneMatch != "" {
 				cursor, err := cfg.UIStore.UIEventCursor(ctx)
 				if err != nil {
-					return nil, internalAPIError(err)
+					return nil, httpd.InternalAPIError(err)
 				}
 				validator, err := makeUIETag(intent, cursor, policy)
 				if err != nil {
-					return nil, internalAPIError(err)
+					return nil, httpd.InternalAPIError(err)
 				}
 				if matchesStrongETag(in.IfNoneMatch, validator) {
 					return &api.UIReferencesResponse{Status: http.StatusNotModified, ETag: validator}, nil
@@ -463,7 +453,7 @@ func registerUIHandlers(humaAPI huma.API, cfg ServerConfig) {
 			}
 			data, err := cfg.UIStore.ReadUIReferences(ctx, query)
 			if err != nil {
-				return nil, internalAPIError(err)
+				return nil, httpd.InternalAPIError(err)
 			}
 			if scopedIssueIDs != nil {
 				filterScopedUIReferences(&data, intent.ProjectUID)
@@ -471,7 +461,7 @@ func registerUIHandlers(humaAPI huma.API, cfg ServerConfig) {
 			sortUIReferences(&data)
 			validator, err := makeUIETag(intent, data.Cursor, policy)
 			if err != nil {
-				return nil, internalAPIError(err)
+				return nil, httpd.InternalAPIError(err)
 			}
 			return referencesResponse(data, policy, validator), nil
 		})
@@ -480,7 +470,7 @@ func registerUIHandlers(humaAPI huma.API, cfg ServerConfig) {
 // uiMeaningMatches returns issues matching the query's text by meaning when its
 // words match nothing in the view, limited per project. Projects that may not be
 // embedded, and projects shared directly from a hub, keep word matches only.
-func uiMeaningMatches(ctx context.Context, cfg ServerConfig, query db.UISnapshotQuery) ([]int64, error) {
+func uiMeaningMatches(ctx context.Context, cfg httpd.Config, query db.UISnapshotQuery) ([]int64, error) {
 	text := query.Text
 	// Filter before limiting, so tasks outside the view take no places.
 	query.Limit, query.ClosedLimit = 0, 0
@@ -558,9 +548,9 @@ func uiReferenceProjects(ctx context.Context, store db.Storage, selector string)
 		byUID, uidErr := store.ProjectByUID(ctx, selector)
 		switch {
 		case nameErr != nil && !errors.Is(nameErr, db.ErrNotFound):
-			return 0, internalAPIError(nameErr)
+			return 0, httpd.InternalAPIError(nameErr)
 		case uidErr != nil && !errors.Is(uidErr, db.ErrNotFound):
-			return 0, internalAPIError(uidErr)
+			return 0, httpd.InternalAPIError(uidErr)
 		case nameErr == nil && (uidErr != nil || byUID.ID == byName.ID):
 			scopeID = byName.ID
 		case nameErr != nil && uidErr == nil:
@@ -578,11 +568,11 @@ func applyIssueScopeToUISnapshot(
 	if err := normalizeIssueScopeForUISnapshot(ctx, intent); err != nil {
 		return db.Project{}, nil, err
 	}
-	scope := issueScopeFromContext(ctx)
+	scope := httpd.IssueScopeFromContext(ctx)
 	if scope == nil {
 		return db.Project{}, nil, nil
 	}
-	project, issueIDs, err := issueScopedMembership(ctx, store)
+	project, issueIDs, err := httpd.IssueScopedMembership(ctx, store)
 	if err != nil {
 		return db.Project{}, nil, err
 	}
@@ -591,7 +581,7 @@ func applyIssueScopeToUISnapshot(
 		if err != nil {
 			return db.Project{}, nil, api.NewError(http.StatusNotFound, "issue_not_found", "issue not found", "", nil)
 		}
-		if err := authorizeIssueScopedIssue(ctx, store, issue); err != nil {
+		if err := httpd.AuthorizeIssueScopedIssue(ctx, store, issue); err != nil {
 			return db.Project{}, nil, err
 		}
 	}
@@ -604,7 +594,7 @@ func applyIssueScopeToUISnapshot(
 // revalidation plus the durable cursor read, before traversing subtree
 // membership or resolving a selected issue.
 func normalizeIssueScopeForUISnapshot(ctx context.Context, intent *normalizedUISnapshotIntent) error {
-	scope := issueScopeFromContext(ctx)
+	scope := httpd.IssueScopeFromContext(ctx)
 	if scope == nil {
 		return nil
 	}
@@ -623,14 +613,14 @@ func applyIssueScopeToUIReferences(
 	intent *normalizedUIReferencesIntent,
 	query *db.UIReferencesQuery,
 ) (db.Project, []int64, error) {
-	scope := issueScopeFromContext(ctx)
+	scope := httpd.IssueScopeFromContext(ctx)
 	if scope == nil {
 		return db.Project{}, nil, nil
 	}
 	if intent.ProjectUID != "" && intent.ProjectUID != scope.ProjectUID {
 		return db.Project{}, nil, api.NewError(http.StatusNotFound, "project_not_found", "project not found", "", nil)
 	}
-	project, issueIDs, err := issueScopedMembership(ctx, store)
+	project, issueIDs, err := httpd.IssueScopedMembership(ctx, store)
 	if err != nil {
 		return db.Project{}, nil, err
 	}
@@ -641,7 +631,7 @@ func applyIssueScopeToUIReferences(
 		if err != nil {
 			return db.Project{}, nil, api.NewError(http.StatusNotFound, "not_found", "resource not found", "", nil)
 		}
-		if err := authorizeIssueScopedIssue(ctx, store, issue); err != nil {
+		if err := httpd.AuthorizeIssueScopedIssue(ctx, store, issue); err != nil {
 			return db.Project{}, nil, api.NewError(http.StatusNotFound, "not_found", "resource not found", "", nil)
 		}
 	}
@@ -702,7 +692,7 @@ func filterScopedUISnapshot(
 	data.GraphEdges = edges
 	data.GraphUnresolvedRefs = []db.UIGraphUnresolvedRef{}
 	data.Recurrences = []db.Recurrence{}
-	projectedEvents, visibleEvents, err := projectIssueScopedEvents(ctx, store, data.History, allowed, projectUID)
+	projectedEvents, visibleEvents, err := httpd.ProjectIssueScopedEvents(ctx, store, data.History, allowed, projectUID)
 	if err != nil {
 		return err
 	}
@@ -929,70 +919,7 @@ func uiValidationError(field, message string, data map[string]any) error {
 	return api.NewError(http.StatusBadRequest, "validation", message, "", data)
 }
 
-func loadUIPolicy(ctx context.Context, cfg ServerConfig) (uiPolicy, error) {
-	anyEnabledSpoke := false
-	if cfg.DB != nil {
-		bindings, err := cfg.DB.ListFederationBindings(ctx)
-		if err != nil {
-			return uiPolicy{}, err
-		}
-		for _, binding := range bindings {
-			if binding.Role == db.FederationRoleSpoke && binding.Enabled {
-				anyEnabledSpoke = true
-				break
-			}
-		}
-	}
-	return effectiveUIPolicy(ctx, cfg, anyEnabledSpoke), nil
-}
-
-func effectiveUIPolicy(ctx context.Context, cfg ServerConfig, anyEnabledSpoke bool) uiPolicy {
-	policy := uiPolicy{AnyEnabledSpoke: anyEnabledSpoke, Capabilities: api.UICapabilities{
-		Writable: !cfg.InsecureReadonly, Updates: "sse", ActorPolicy: "request",
-	}}
-	policy.Capabilities.Attachments = cfg.Docbank != nil || anyEnabledSpoke
-	if cfg.WebSessions != nil {
-		principal, _ := PrincipalFromContext(ctx)
-		policy.Capabilities.Writable = cfg.WebSessions.CanWrite(principal)
-		policy.Capabilities.Updates = cfg.WebSessions.Updates()
-		policy.Origin = cfg.WebSessions.Origin()
-		policy.OriginStable = cfg.WebSessions.OriginStable()
-	}
-	if insecureReadonlyRequest(ctx) {
-		policy.Capabilities.Writable = false
-		policy.Capabilities.Updates = "poll"
-	}
-	if principal, ok := PrincipalFromContext(ctx); ok && principal.readOnly() {
-		policy.Capabilities.Writable = false
-	}
-	if principal, ok := PrincipalFromContext(ctx); ok && principal.Actor != "" {
-		policy.Capabilities.ActorPolicy = "identity"
-	}
-	policy.Capabilities.AuthKind = requestAuthKind(ctx)
-	policy.Capabilities.CloseRequiresEvidence = closeRequiresEvidence(ctx)
-	policy.Capabilities.TokenAuditRead = tokenAuditReadAllowed(ctx)
-	policy.Capabilities.AccessAdmin = !cfg.InsecureReadonly && tokenAuditReadAllowed(ctx)
-	policy.Capabilities.DaemonSettings = cfg.DaemonSettings != nil && localEmbeddingsAdministrator(ctx, cfg.InsecureReadonly, cfg.WebSessions)
-	if cfg.WebSessions != nil {
-		principal, _ := PrincipalFromContext(ctx)
-		policy.Capabilities.AccessAdmin = policy.Capabilities.AccessAdmin && cfg.WebSessions.CanAdministerAccess(principal)
-	}
-	if principal, ok := PrincipalFromContext(ctx); ok {
-		policy.Capabilities.Account = principal.Actor
-		policy.Capabilities.ExpiresAt = principal.ExpiresAt
-		if principal.Scope != nil {
-			policy.Capabilities.Scope = tokenScopeOut(principal.Scope)
-			policy.Capabilities.AllowedActions = issueScopedAllowedActions(policy.Capabilities.Writable)
-		}
-		// Only this computer's own browser searches by meaning across projects.
-		policy.Capabilities.SearchByMeaning = principal.Kind == PrincipalWebLocal &&
-			policy.Capabilities.Writable && cfg.Embedder != nil && cfg.VectorIndex != nil &&
-			cfg.EmbeddingUnavailableReason == ""
-	}
-	return policy
-}
-
-func makeUIETag(intent any, cursor int64, policy uiPolicy) (string, error) {
+func makeUIETag(intent any, cursor int64, policy httpd.UIPolicy) (string, error) {
 	encoded, err := json.Marshal(uiETagBasis{
 		ContractVersion: api.UISnapshotContractVersion,
 		Intent:          intent,
@@ -1017,19 +944,19 @@ func matchesStrongETag(header, current string) bool {
 }
 
 func snapshotResponseWithClose(ctx context.Context, store db.Storage, uiStore db.UIStore, data db.UISnapshotData,
-	intent normalizedUISnapshotIntent, policy uiPolicy, validator string,
+	intent normalizedUISnapshotIntent, policy httpd.UIPolicy, validator string,
 ) (*api.UISnapshotResponse, error) {
 	out, err := snapshotResponse(ctx, data, intent, policy, validator)
 	if err != nil || out.Body.Selected == nil || data.SelectedIssue == nil || !intent.IncludeHistory || data.SelectedIssue.Status != "closed" {
 		return out, err
 	}
-	event, err := effectiveIssueCloseEvent(ctx, store, data.SelectedIssue.Issue)
+	event, err := httpd.EffectiveIssueCloseEvent(ctx, store, data.SelectedIssue.Issue)
 	if err != nil {
-		return nil, internalAPIError(err)
+		return nil, httpd.InternalAPIError(err)
 	}
 	cursor, err := uiStore.UIEventCursor(ctx)
 	if err != nil {
-		return nil, internalAPIError(err)
+		return nil, httpd.InternalAPIError(err)
 	}
 	// The fold reads after the snapshot transaction. A newer cursor means it
 	// may describe a close that the captured snapshot does not contain.
@@ -1040,7 +967,7 @@ func snapshotResponseWithClose(ctx context.Context, store db.Storage, uiStore db
 }
 
 func snapshotResponse(ctx context.Context, data db.UISnapshotData, intent normalizedUISnapshotIntent,
-	policy uiPolicy, validator string,
+	policy httpd.UIPolicy, validator string,
 ) (*api.UISnapshotResponse, error) {
 	out := &api.UISnapshotResponse{Status: http.StatusOK, ETag: validator}
 	out.Body.ContractVersion = api.UISnapshotContractVersion
@@ -1050,13 +977,13 @@ func snapshotResponse(ctx context.Context, data db.UISnapshotData, intent normal
 	out.Body.OriginStable = policy.OriginStable
 	out.Body.Catalog = make([]api.UIProject, 0, len(data.Projects))
 	for _, entry := range data.Projects {
-		project := dbProjectToOut(entry.Project)
+		project := httpd.DbProjectToOut(entry.Project)
 		var stats *db.ProjectStats
 		if issueScopeFromPolicy(policy) == nil {
 			value := entry.Stats
 			stats = &value
 		} else {
-			project = scopedProjectOut(entry.Project)
+			project = httpd.ScopedProjectOut(entry.Project)
 		}
 		out.Body.Catalog = append(out.Body.Catalog, api.UIProject{Project: project, Stats: stats})
 	}
@@ -1072,19 +999,19 @@ func snapshotResponse(ctx context.Context, data db.UISnapshotData, intent normal
 			State: state, Issue: data.SelectedIssue,
 			Comments: []api.CommentOut{}, Labels: nonNil(data.SelectedLabels),
 			Links: nonNil(data.SelectedLinks), Recurrences: nonNil(data.Recurrences),
-			History: uiHistoryEvents(data.History, policy.historyService),
+			History: uiHistoryEvents(data.History, policy.HistoryService),
 		}
 	}
 	if out.Body.Selected != nil && data.SelectedIssue != nil {
-		records, err := projectCommentGraph(ctx, data.CommentGraph)
+		records, err := httpd.ProjectCommentGraph(ctx, data.CommentGraph)
 		if err != nil {
 			return nil, err
 		}
 		selected, err := commentref.Select(records, data.SelectedIssue.UID, commentref.Options{})
 		if err != nil {
-			return nil, commentReferenceError(err)
+			return nil, httpd.CommentReferenceError(err)
 		}
-		recordCommentResponseScope(ctx, records, selected.Comments)
+		httpd.RecordCommentResponseScope(ctx, records, selected.Comments)
 		out.Body.Selected.Comments = selected.Comments
 	}
 	if intent.IncludeDescendants {
@@ -1101,7 +1028,7 @@ func snapshotResponse(ctx context.Context, data db.UISnapshotData, intent normal
 	return out, nil
 }
 
-func referencesResponse(data db.UIReferencesData, policy uiPolicy, validator string) *api.UIReferencesResponse {
+func referencesResponse(data db.UIReferencesData, policy httpd.UIPolicy, validator string) *api.UIReferencesResponse {
 	out := &api.UIReferencesResponse{Status: http.StatusOK, ETag: validator}
 	out.Body.ContractVersion = api.UISnapshotContractVersion
 	out.Body.Cursor = data.Cursor
@@ -1111,9 +1038,9 @@ func referencesResponse(data db.UIReferencesData, policy uiPolicy, validator str
 	out.Body.Projects = make([]api.ProjectOut, 0, len(data.Projects))
 	for _, project := range data.Projects {
 		if issueScopeFromPolicy(policy) != nil {
-			out.Body.Projects = append(out.Body.Projects, scopedProjectOut(project))
+			out.Body.Projects = append(out.Body.Projects, httpd.ScopedProjectOut(project))
 		} else {
-			out.Body.Projects = append(out.Body.Projects, dbProjectToOut(project))
+			out.Body.Projects = append(out.Body.Projects, httpd.DbProjectToOut(project))
 		}
 	}
 	out.Body.Issues = nonNil(data.Issues)
@@ -1122,7 +1049,7 @@ func referencesResponse(data db.UIReferencesData, policy uiPolicy, validator str
 	return out
 }
 
-func issueScopeFromPolicy(policy uiPolicy) *api.TokenScopeOut {
+func issueScopeFromPolicy(policy httpd.UIPolicy) *api.TokenScopeOut {
 	return policy.Capabilities.Scope
 }
 

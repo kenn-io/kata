@@ -7,7 +7,8 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
-	"go.kenn.io/kata/internal/daemon"
+
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/issuesync"
 	"go.kenn.io/kata/internal/todoistsync"
 )
@@ -42,7 +43,7 @@ func TestTodoistSyncLifecycle(t *testing.T) {
 	require.NoError(t, err)
 	f := &lifecycleTodoist{}
 	var wakes atomic.Int32
-	s := startTestServer(t, daemon.ServerConfig{DB: d.db, TodoistSyncFetcher: f, TodoistSyncWake: func() { wakes.Add(1) }})
+	s := startTestServer(t, httpd.Config{DB: d.db, TodoistSyncFetcher: f, TodoistSyncWake: func() { wakes.Add(1) }})
 	enable := func(body map[string]any, want int) issueSyncResponseBody {
 		t.Helper()
 		resp, raw := postJSON(t, s, issueSyncEndpoint(p.ID, "todoist", "enable"), body)

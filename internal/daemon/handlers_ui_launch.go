@@ -4,17 +4,17 @@ import (
 	"context"
 	"errors"
 	"net/http"
-	"net/url"
 	"strings"
 
 	"github.com/danielgtaylor/huma/v2"
 
 	"go.kenn.io/kata/internal/api"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/uid"
 )
 
-func registerUILaunchHandler(humaAPI huma.API, cfg ServerConfig) {
+func registerUILaunchHandler(humaAPI huma.API, cfg httpd.Config) {
 	huma.Register(humaAPI, huma.Operation{
 		OperationID: "readUILaunchTarget",
 		Method:      http.MethodGet,
@@ -32,21 +32,21 @@ func registerUILaunchHandler(humaAPI huma.API, cfg ServerConfig) {
 		if errors.Is(err, db.ErrNotFound) {
 			err = api.NewError(http.StatusNotFound, "issue_not_found", "issue not found", "", nil)
 		} else if err != nil {
-			err = internalAPIError(err)
+			err = httpd.InternalAPIError(err)
 		}
 		if err != nil {
 			return nil, concealHostUILaunchNotFound(ctx, err)
 		}
-		ctx, err = authorizeHostProjectScope(ctx, []int64{issue.ProjectID}, nil, false)
+		ctx, err = httpd.AuthorizeHostProjectScope(ctx, []int64{issue.ProjectID}, nil, false)
 		if err != nil {
 			return nil, err
 		}
-		if _, err := activeProjectByID(ctx, cfg.DB, issue.ProjectID); err != nil {
+		if _, err := httpd.ActiveProjectByID(ctx, cfg.DB, issue.ProjectID); err != nil {
 			return nil, concealHostUILaunchNotFound(ctx, err)
 		}
 
 		out := &api.UILaunchTargetResponse{}
-		launchURL, ok := safeUILaunchURL(cfg.WebSessions, issue.UID)
+		launchURL, ok := httpd.SafeUILaunchURL(cfg.WebSessions, issue.UID)
 		if !ok {
 			out.Body.Reason = api.UILaunchTargetBrowserUnavailable
 			return out, nil
@@ -58,7 +58,7 @@ func registerUILaunchHandler(humaAPI huma.API, cfg ServerConfig) {
 }
 
 func concealHostUILaunchNotFound(ctx context.Context, err error) error {
-	if _, mounted := ctx.Value(hostAccessStateContextKey{}).(*hostAccessState); !mounted {
+	if _, mounted := ctx.Value(httpd.HostAccessStateContextKey{}).(*httpd.HostAccessState); !mounted {
 		return err
 	}
 	var apiErr *api.APIError
@@ -66,23 +66,4 @@ func concealHostUILaunchNotFound(ctx context.Context, err error) error {
 		return api.NewError(http.StatusNotFound, "not_found", "resource not found", "", nil)
 	}
 	return err
-}
-
-func safeUILaunchURL(manager *WebSessionManager, issueUID string) (string, bool) {
-	if manager == nil {
-		return "", false
-	}
-	origin, err := url.Parse(manager.Origin())
-	if err != nil || (origin.Scheme != "http" && origin.Scheme != "https") || origin.Host == "" ||
-		origin.User != nil || (origin.Path != "" && origin.Path != "/") || origin.RawQuery != "" ||
-		origin.Fragment != "" || origin.Opaque != "" {
-		return "", false
-	}
-	origin.Path = "/kata"
-	origin.RawPath = ""
-	query := url.Values{}
-	query.Set("issue", issueUID)
-	origin.RawQuery = query.Encode()
-	origin.Fragment = "direct=1"
-	return origin.String(), true
 }

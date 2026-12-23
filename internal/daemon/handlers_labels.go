@@ -10,6 +10,7 @@ import (
 	"github.com/danielgtaylor/huma/v2"
 
 	"go.kenn.io/kata/internal/api"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 )
 
@@ -20,7 +21,7 @@ import (
 // event. PATCH applies a remove list and an add list through
 // ChangeLabelsAndEvents in one TX, so a triage swap never leaves the issue
 // carrying both labels or neither.
-func registerLabelsHandlers(humaAPI huma.API, cfg ServerConfig) {
+func registerLabelsHandlers(humaAPI huma.API, cfg httpd.Config) {
 	huma.Register(humaAPI, huma.Operation{
 		OperationID: "addLabel",
 		Method:      "POST",
@@ -46,17 +47,17 @@ func registerLabelsHandlers(humaAPI huma.API, cfg ServerConfig) {
 	}, listLabelsHandler(cfg))
 }
 
-func addLabelHandler(cfg ServerConfig) func(context.Context, *api.AddLabelRequest) (*api.AddLabelResponse, error) {
+func addLabelHandler(cfg httpd.Config) func(context.Context, *api.AddLabelRequest) (*api.AddLabelResponse, error) {
 	return func(ctx context.Context, in *api.AddLabelRequest) (*api.AddLabelResponse, error) {
-		actor, err := attributedActor(ctx, in.Body.Actor)
+		actor, err := httpd.AttributedActor(ctx, in.Body.Actor)
 		if err != nil {
 			return nil, err
 		}
-		ifMatchRev, err := parseOptionalIfMatchRevision(in.IfMatch)
+		ifMatchRev, err := httpd.ParseOptionalIfMatchRevision(in.IfMatch)
 		if err != nil {
 			return nil, err
 		}
-		issue, err := activeIssueByRef(ctx, cfg.DB, in.ProjectID, in.Ref, db.IncludeDeletedNo)
+		issue, err := httpd.ActiveIssueByRef(ctx, cfg.DB, in.ProjectID, in.Ref, db.IncludeDeletedNo)
 		if err != nil {
 			return nil, err
 		}
@@ -77,12 +78,12 @@ func addLabelHandler(cfg ServerConfig) func(context.Context, *api.AddLabelReques
 		var revConflict *db.RevisionConflictError
 		switch {
 		case errors.As(err, &revConflict):
-			return nil, issueRevisionConflictError(revConflict.CurrentRevision)
+			return nil, httpd.IssueRevisionConflictError(revConflict.CurrentRevision)
 		case errors.Is(err, db.ErrLabelExists):
 			// No-op: re-fetch existing row to populate the response.
 			existing, lerr := cfg.DB.LabelByEndpoints(ctx, issue.ID, in.Body.Label)
 			if lerr != nil {
-				return nil, internalAPIError(lerr)
+				return nil, httpd.InternalAPIError(lerr)
 			}
 			out := &api.AddLabelResponse{}
 			out.Body.Issue = issue
@@ -93,17 +94,17 @@ func addLabelHandler(cfg ServerConfig) func(context.Context, *api.AddLabelReques
 		case errors.Is(err, db.ErrLabelInvalid):
 			return nil, api.NewError(400, "validation", invalidLabelMessage, "", nil)
 		case errors.Is(err, db.ErrFederatedReadOnly):
-			return nil, federationReadOnlyError(err)
+			return nil, httpd.FederationReadOnlyError(err)
 		case err != nil:
-			return nil, internalAPIError(err)
+			return nil, httpd.InternalAPIError(err)
 		}
 
 		cfg.Publish().Event(evt.ProjectID, evt)
 		updatedIssue, err := cfg.DB.IssueByID(ctx, issue.ID)
 		if err != nil {
-			return nil, internalAPIError(err)
+			return nil, httpd.InternalAPIError(err)
 		}
-		projected, err := scopedMutationEvent(ctx, cfg.DB, &evt)
+		projected, err := httpd.ScopedMutationEvent(ctx, cfg.DB, &evt)
 		if err != nil {
 			return nil, err
 		}
@@ -119,20 +120,20 @@ func addLabelHandler(cfg ServerConfig) func(context.Context, *api.AddLabelReques
 const invalidLabelMessage = "label must match charset [a-z0-9._:-] and length 1..64"
 
 func priorityLabelError(ctx context.Context, store db.Storage, issue db.Issue) error {
-	project, err := activeProjectByID(ctx, store, issue.ProjectID)
+	project, err := httpd.ActiveProjectByID(ctx, store, issue.ProjectID)
 	if err != nil {
 		return err
 	}
-	return api.NewError(400, "validation", "use the priority field: kata edit "+qualifiedID(project.Name, issue.ShortID)+" --priority N or kata_edit with priority", "", nil)
+	return api.NewError(400, "validation", "use the priority field: kata edit "+httpd.QualifiedID(project.Name, issue.ShortID)+" --priority N or kata_edit with priority", "", nil)
 }
 
-func updateLabelsHandler(cfg ServerConfig) func(context.Context, *api.UpdateLabelsRequest) (*api.UpdateLabelsResponse, error) {
+func updateLabelsHandler(cfg httpd.Config) func(context.Context, *api.UpdateLabelsRequest) (*api.UpdateLabelsResponse, error) {
 	return func(ctx context.Context, in *api.UpdateLabelsRequest) (*api.UpdateLabelsResponse, error) {
-		actor, err := attributedActor(ctx, in.Body.Actor)
+		actor, err := httpd.AttributedActor(ctx, in.Body.Actor)
 		if err != nil {
 			return nil, err
 		}
-		ifMatchRev, err := parseOptionalIfMatchRevision(in.IfMatch)
+		ifMatchRev, err := httpd.ParseOptionalIfMatchRevision(in.IfMatch)
 		if err != nil {
 			return nil, err
 		}
@@ -155,7 +156,7 @@ func updateLabelsHandler(cfg ServerConfig) func(context.Context, *api.UpdateLabe
 					fmt.Sprintf("label %q is in both add and remove", l), "", nil)
 			}
 		}
-		issue, err := activeIssueByRef(ctx, cfg.DB, in.ProjectID, in.Ref, db.IncludeDeletedNo)
+		issue, err := httpd.ActiveIssueByRef(ctx, cfg.DB, in.ProjectID, in.Ref, db.IncludeDeletedNo)
 		if err != nil {
 			return nil, err
 		}
@@ -175,15 +176,15 @@ func updateLabelsHandler(cfg ServerConfig) func(context.Context, *api.UpdateLabe
 		var revConflict *db.RevisionConflictError
 		switch {
 		case errors.As(err, &revConflict):
-			return nil, issueRevisionConflictError(revConflict.CurrentRevision)
+			return nil, httpd.IssueRevisionConflictError(revConflict.CurrentRevision)
 		case errors.Is(err, db.ErrLabelInvalid):
 			return nil, api.NewError(400, "validation", invalidLabelMessage, "", nil)
 		case errors.Is(err, db.ErrNotFound):
 			return nil, api.NewError(404, "issue_not_found", "issue not found", "", nil)
 		case errors.Is(err, db.ErrFederatedReadOnly):
-			return nil, federationReadOnlyError(err)
+			return nil, httpd.FederationReadOnlyError(err)
 		case err != nil:
-			return nil, internalAPIError(err)
+			return nil, httpd.InternalAPIError(err)
 		}
 
 		// Publish the committed batch before projecting so a projection
@@ -191,7 +192,7 @@ func updateLabelsHandler(cfg ServerConfig) func(context.Context, *api.UpdateLabe
 		cfg.Publish().EventsByProject(events)
 		projectedEvents := make([]db.Event, 0, len(events))
 		for i := range events {
-			projected, err := scopedMutationEvent(ctx, cfg.DB, &events[i])
+			projected, err := httpd.ScopedMutationEvent(ctx, cfg.DB, &events[i])
 			if err != nil {
 				return nil, err
 			}
@@ -201,7 +202,7 @@ func updateLabelsHandler(cfg ServerConfig) func(context.Context, *api.UpdateLabe
 		}
 		updatedIssue, err := cfg.DB.IssueByID(ctx, issue.ID)
 		if err != nil {
-			return nil, internalAPIError(err)
+			return nil, httpd.InternalAPIError(err)
 		}
 		out := &api.UpdateLabelsResponse{}
 		out.Body.Issue = updatedIssue
@@ -212,17 +213,17 @@ func updateLabelsHandler(cfg ServerConfig) func(context.Context, *api.UpdateLabe
 	}
 }
 
-func removeLabelHandler(cfg ServerConfig) func(context.Context, *api.RemoveLabelRequest) (*api.MutationResponse, error) {
+func removeLabelHandler(cfg httpd.Config) func(context.Context, *api.RemoveLabelRequest) (*api.MutationResponse, error) {
 	return func(ctx context.Context, in *api.RemoveLabelRequest) (*api.MutationResponse, error) {
-		actor, err := attributedActor(ctx, in.Actor)
+		actor, err := httpd.AttributedActor(ctx, in.Actor)
 		if err != nil {
 			return nil, err
 		}
-		ifMatchRev, err := parseOptionalIfMatchRevision(in.IfMatch)
+		ifMatchRev, err := httpd.ParseOptionalIfMatchRevision(in.IfMatch)
 		if err != nil {
 			return nil, err
 		}
-		issue, err := activeIssueByRef(ctx, cfg.DB, in.ProjectID, in.Ref, db.IncludeDeletedNo)
+		issue, err := httpd.ActiveIssueByRef(ctx, cfg.DB, in.ProjectID, in.Ref, db.IncludeDeletedNo)
 		if err != nil {
 			return nil, err
 		}
@@ -238,7 +239,7 @@ func removeLabelHandler(cfg ServerConfig) func(context.Context, *api.RemoveLabel
 		}
 		evt, err := cfg.DB.RemoveLabelAndEvent(ctx, issue.ID, ev)
 		if conflict, ok := errors.AsType[*db.RevisionConflictError](err); ok {
-			return nil, issueRevisionConflictError(conflict.CurrentRevision)
+			return nil, httpd.IssueRevisionConflictError(conflict.CurrentRevision)
 		}
 		if errors.Is(err, db.ErrNotFound) {
 			// Idempotent: the label was never attached → no-op envelope.
@@ -249,18 +250,18 @@ func removeLabelHandler(cfg ServerConfig) func(context.Context, *api.RemoveLabel
 			return out, nil
 		}
 		if errors.Is(err, db.ErrFederatedReadOnly) {
-			return nil, federationReadOnlyError(err)
+			return nil, httpd.FederationReadOnlyError(err)
 		}
 		if err != nil {
-			return nil, internalAPIError(err)
+			return nil, httpd.InternalAPIError(err)
 		}
 
 		cfg.Publish().Event(evt.ProjectID, evt)
 		updatedIssue, err := cfg.DB.IssueByID(ctx, issue.ID)
 		if err != nil {
-			return nil, internalAPIError(err)
+			return nil, httpd.InternalAPIError(err)
 		}
-		projected, perr := scopedMutationEvent(ctx, cfg.DB, &evt)
+		projected, perr := httpd.ScopedMutationEvent(ctx, cfg.DB, &evt)
 		if perr != nil {
 			return nil, perr
 		}
@@ -272,13 +273,13 @@ func removeLabelHandler(cfg ServerConfig) func(context.Context, *api.RemoveLabel
 	}
 }
 
-func listLabelsHandler(cfg ServerConfig) func(context.Context, *api.LabelsListRequest) (*api.LabelsListResponse, error) {
+func listLabelsHandler(cfg httpd.Config) func(context.Context, *api.LabelsListRequest) (*api.LabelsListResponse, error) {
 	return func(ctx context.Context, in *api.LabelsListRequest) (*api.LabelsListResponse, error) {
-		if _, err := activeProjectByID(ctx, cfg.DB, in.ProjectID); err != nil {
+		if _, err := httpd.ActiveProjectByID(ctx, cfg.DB, in.ProjectID); err != nil {
 			return nil, err
 		}
 		var counts []db.LabelCount
-		_, issueIDs, err := issueScopedMembership(ctx, cfg.DB)
+		_, issueIDs, err := httpd.IssueScopedMembership(ctx, cfg.DB)
 		if err != nil {
 			return nil, err
 		}
@@ -300,7 +301,7 @@ func listLabelsHandler(cfg ServerConfig) func(context.Context, *api.LabelsListRe
 			sort.Slice(counts, func(i, j int) bool { return counts[i].Label < counts[j].Label })
 		}
 		if err != nil {
-			return nil, internalAPIError(err)
+			return nil, httpd.InternalAPIError(err)
 		}
 		out := &api.LabelsListResponse{}
 		out.Body.Labels = counts

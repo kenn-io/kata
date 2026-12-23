@@ -9,6 +9,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/kata/internal/api"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/sqlitestore"
 )
@@ -55,7 +56,7 @@ func TestDoAuditCloses_ForeignParentRendersQualified(t *testing.T) {
 		"Closed the cross-project child after verifying the fix.", nil)
 	require.NoError(t, err)
 
-	resp, err := doAuditCloses(ctx, ServerConfig{DB: store},
+	resp, err := doAuditCloses(ctx, httpd.Config{DB: store},
 		&api.AuditClosesRequest{ProjectID: alpha.ID})
 	require.NoError(t, err)
 	require.Len(t, resp.Body.Rows, 1)
@@ -86,7 +87,7 @@ func TestDoAuditCloses_SameProjectParentRendersBare(t *testing.T) {
 		"Closed the same-project child after verifying the fix.", nil)
 	require.NoError(t, err)
 
-	resp, err := doAuditCloses(ctx, ServerConfig{DB: store},
+	resp, err := doAuditCloses(ctx, httpd.Config{DB: store},
 		&api.AuditClosesRequest{ProjectID: alpha.ID})
 	require.NoError(t, err)
 	require.Len(t, resp.Body.Rows, 1)
@@ -109,7 +110,7 @@ func TestDoAuditCloses_AttachmentSnapshotRetainsEvidenceAndParent(t *testing.T) 
 	require.NoError(t, err)
 	require.True(t, changed)
 	require.NoError(t, store.DeleteLinkByID(ctx, link.ID))
-	response, err := doAuditCloses(ctx, ServerConfig{DB: store}, &api.AuditClosesRequest{ProjectID: project.ID})
+	response, err := doAuditCloses(ctx, httpd.Config{DB: store}, &api.AuditClosesRequest{ProjectID: project.ID})
 	require.NoError(t, err)
 	require.Len(t, response.Body.Rows, 1)
 	row := response.Body.Rows[0]
@@ -117,7 +118,7 @@ func TestDoAuditCloses_AttachmentSnapshotRetainsEvidenceAndParent(t *testing.T) 
 	assert.NotContains(t, row.Flags, "no-evidence")
 	assert.Equal(t, parent.UID, row.ParentUID)
 	assert.Equal(t, parent.ShortID, row.Parent)
-	filtered, err := doAuditCloses(ctx, ServerConfig{DB: store}, &api.AuditClosesRequest{ProjectID: project.ID, NoEvidence: true})
+	filtered, err := doAuditCloses(ctx, httpd.Config{DB: store}, &api.AuditClosesRequest{ProjectID: project.ID, NoEvidence: true})
 	require.NoError(t, err)
 	assert.Empty(t, filtered.Body.Rows)
 }

@@ -10,7 +10,9 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+
 	"go.kenn.io/kata/internal/daemon"
+	"go.kenn.io/kata/internal/daemon/httpd"
 )
 
 func TestCommentEndpoint_TeammateWire(t *testing.T) {
@@ -72,13 +74,13 @@ func TestCommentEndpoint_TeammateKeepsAuthenticatedActor(t *testing.T) {
 	for _, readonly := range []bool{false, true} {
 		t.Run(fmt.Sprint(readonly), func(t *testing.T) {
 			h, _, pid, id := bootstrapProjectWithIssue(t)
-			server := daemon.NewServer(daemon.ServerConfig{DB: h.DB(), StartedAt: time.Now()})
+			server := daemon.NewServer(httpd.Config{DB: h.DB(), StartedAt: time.Now()})
 			ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				kind := daemon.PrincipalDBToken
+				kind := httpd.PrincipalDBToken
 				if readonly {
-					kind = daemon.PrincipalBootstrap
+					kind = httpd.PrincipalBootstrap
 				}
-				ctx := daemon.WithPrincipal(r.Context(), daemon.Principal{Kind: kind, Actor: "coordinator"})
+				ctx := httpd.WithPrincipal(r.Context(), httpd.Principal{Kind: kind, Actor: "coordinator"})
 				server.Handler().ServeHTTP(w, r.WithContext(ctx))
 			}))
 			t.Cleanup(ts.Close)

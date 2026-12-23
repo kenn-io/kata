@@ -13,7 +13,9 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
 	"go.kenn.io/kata/internal/daemon"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/testenv"
 )
@@ -123,11 +125,11 @@ func TestAllProjectsInboxRejectsExplicitProjectSelection(t *testing.T) {
 
 type globalInboxAccess struct{}
 
-func (globalInboxAccess) Authorize(_ context.Context, request daemon.HostAccessRequest) (daemon.HostAccessDecision, error) {
+func (globalInboxAccess) Authorize(_ context.Context, request httpd.HostAccessRequest) (httpd.HostAccessDecision, error) {
 	if request.Operation.ID == "listAllIssues" && request.Operation.AllProjects {
-		return daemon.HostAccessDecision{}, daemon.ErrHostAccessDenied
+		return httpd.HostAccessDecision{}, httpd.ErrHostAccessDenied
 	}
-	return daemon.HostAccessDecision{}, nil
+	return httpd.HostAccessDecision{}, nil
 }
 
 func TestAllProjectsInboxDoesNotEmitPartialResultsWhenGlobalAccessDenied(t *testing.T) {
@@ -135,11 +137,11 @@ func TestAllProjectsInboxDoesNotEmitPartialResultsWhenGlobalAccessDenied(t *test
 	env := testenv.New(t)
 	_, pid := initLocalBoundWorkspace(t, env, "spoke-project")
 	createInboxIssue(t, env, pid, "visible request", inboxReviewerKey, "review")
-	server := daemon.NewServer(daemon.ServerConfig{DB: env.DB, HostAccess: globalInboxAccess{}})
+	server := daemon.NewServer(httpd.Config{DB: env.DB, HostAccess: globalInboxAccess{}})
 	t.Cleanup(func() { require.NoError(t, server.Close()) })
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		ctx := daemon.WithPrincipal(r.Context(), daemon.Principal{
-			Kind: daemon.PrincipalHost, Subject: "example-user", Actor: "example-user",
+		ctx := httpd.WithPrincipal(r.Context(), httpd.Principal{
+			Kind: httpd.PrincipalHost, Subject: "example-user", Actor: "example-user",
 		})
 		server.Handler().ServeHTTP(w, r.WithContext(ctx))
 	}))

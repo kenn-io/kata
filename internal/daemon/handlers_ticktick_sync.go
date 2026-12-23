@@ -9,6 +9,7 @@ import (
 
 	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/config"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/issuesync"
 	"go.kenn.io/kata/internal/tickticksync"
@@ -28,7 +29,7 @@ func tickTickSyncEnableRemoteError(err error, message string) error {
 	}
 	return tickTickSyncValidation(message)
 }
-func tickTickSyncEnableParams(ctx context.Context, cfg ServerConfig, in *api.EnableIssueSyncRequest) (db.UpsertIssueSyncBindingParams, error) {
+func tickTickSyncEnableParams(ctx context.Context, cfg httpd.Config, in *api.EnableIssueSyncRequest) (db.UpsertIssueSyncBindingParams, error) {
 	var empty db.UpsertIssueSyncBindingParams
 	_, err := config.NormalizeTickTickSyncConfig(cfg.TickTickSyncConfig)
 	if err != nil {
@@ -125,12 +126,12 @@ func tickTickSyncEnableParams(ctx context.Context, cfg ServerConfig, in *api.Ena
 	}
 	return db.UpsertIssueSyncBindingParams{ProjectID: in.ProjectID, Provider: issueSyncProviderTickTick, SourceKey: resolved.SourceKey(), RemoteID: resolved.RemoteID(), DisplayName: name, Config: raw, IntervalSeconds: interval, ExpectedBinding: expected}, nil
 }
-func tickTickSyncFetcher(cfg ServerConfig) tickticksync.Fetcher {
+func tickTickSyncFetcher(cfg httpd.Config) tickticksync.Fetcher {
 	if cfg.TickTickSyncFetcher != nil {
 		return cfg.TickTickSyncFetcher
 	}
 	return tickticksync.NewClient(tickticksync.ClientConfig{TokenEnv: cfg.TickTickSyncConfig.TokenEnv})
 }
-func tickTickSyncRunner(cfg ServerConfig) *issuesync.Runner {
+func tickTickSyncRunner(cfg httpd.Config) *issuesync.Runner {
 	return tickticksync.NewRunner(tickticksync.RunnerConfig{Store: cfg.DB, Fetcher: tickTickSyncFetcher(cfg), Progress: cfg.TickTickSyncProgress, EventSink: githubSyncEventSink(cfg), Logger: cfg.Logger})
 }

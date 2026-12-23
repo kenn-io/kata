@@ -11,7 +11,9 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+
 	"go.kenn.io/kata/internal/config"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 )
 
@@ -36,7 +38,7 @@ func TestClaimGatePendingMoveUsesCachedLease(t *testing.T) {
 				principal := db.ClaimPrincipal{HolderInstanceUID: store.InstanceUID(), Holder: "other"}
 				require.NoError(t, store.ApplyClaimStatus(t.Context(), target.ID, issue.UID, db.ClaimStatus{Held: true, Holder: principal, HubNow: now, Claim: &db.IssueClaim{ClaimUID: newClaimGateHelperUID(t), IssueUID: issue.UID, HolderInstanceUID: principal.HolderInstanceUID, Holder: principal.Holder, ClaimKind: "hard", AcquiredAt: now, UpdatedAt: now, Revision: 1}}))
 			}
-			err = requireFederatedIssueClaim(t.Context(), ServerConfig{DB: store}, target.ID, moved.Issue, "agent")
+			err = requireFederatedIssueClaim(t.Context(), httpd.Config{DB: store}, target.ID, moved.Issue, "agent")
 			if competing {
 				assertClaimGateHelperAPIError(t, err, http.StatusConflict, "claim_denied")
 			} else {
@@ -79,7 +81,7 @@ func TestFederatedMovedIssueLeaseForwardsCurrentBindingAndUID(t *testing.T) {
 	_, err = store.UpsertFederationBinding(t.Context(), binding)
 	require.NoError(t, err)
 	require.NoError(t, config.WriteFederationCredential(target.UID, config.FederationCredential{HubURL: hub.URL, HubProjectID: 100, Token: "destination-token", Capabilities: "claim", Actor: "destination-worker"}))
-	daemon := NewServer(ServerConfig{DB: store})
+	daemon := NewServer(httpd.Config{DB: store})
 	t.Cleanup(func() { require.NoError(t, daemon.Close()) })
 	local := httptest.NewServer(daemon.Handler())
 	t.Cleanup(local.Close)

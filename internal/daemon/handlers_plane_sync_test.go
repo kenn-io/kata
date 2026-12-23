@@ -8,8 +8,9 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+
 	"go.kenn.io/kata/internal/config"
-	"go.kenn.io/kata/internal/daemon"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/planesync"
 )
@@ -57,7 +58,7 @@ func TestPlaneSyncLifecycle(t *testing.T) {
 	require.NoError(t, err)
 	f := newLifecyclePlaneFetcher()
 	var wakes, otherWakes atomic.Int32
-	server := startTestServer(t, daemon.ServerConfig{DB: d.db, StartedAt: d.now, PlaneSyncFetcher: f, PlaneSyncWake: func() { wakes.Add(1) }, NotionSyncWake: func() { otherWakes.Add(1) }})
+	server := startTestServer(t, httpd.Config{DB: d.db, StartedAt: d.now, PlaneSyncFetcher: f, PlaneSyncWake: func() { wakes.Add(1) }, NotionSyncWake: func() { otherWakes.Add(1) }})
 	enable := func(body map[string]any, want int) issueSyncResponseBody {
 		t.Helper()
 		resp, raw := postJSON(t, server, issueSyncEndpoint(p.ID, "plane", "enable"), body)
@@ -118,7 +119,7 @@ func TestPlaneEnableRejectsBeforeCredentials(t *testing.T) {
 			require.NoError(t, err)
 			f := newLifecyclePlaneFetcher()
 			f.failure = errors.New("example-secret")
-			cfg := daemon.ServerConfig{DB: d.db, PlaneSyncFetcher: f}
+			cfg := httpd.Config{DB: d.db, PlaneSyncFetcher: f}
 			body := planeEnableBody()
 			want := 400
 			switch kind {
@@ -164,7 +165,7 @@ func TestPlaneEnableRemoteFailureAndIdentity(t *testing.T) {
 			case "states":
 				f.states[0].Group = "unknown"
 			}
-			server := startTestServer(t, daemon.ServerConfig{DB: d.db, PlaneSyncFetcher: f})
+			server := startTestServer(t, httpd.Config{DB: d.db, PlaneSyncFetcher: f})
 			resp, raw := postJSON(t, server, issueSyncEndpoint(p.ID, "plane", "enable"), planeEnableBody())
 			require.Equal(t, want, resp.StatusCode, string(raw))
 			require.NotContains(t, string(raw), "example-secret")
@@ -179,7 +180,7 @@ func TestPlaneEnableConcurrentChangeAndOnceProgress(t *testing.T) {
 	p, err := d.db.CreateProject(ctx, "example-project")
 	require.NoError(t, err)
 	f := newLifecyclePlaneFetcher()
-	server := startTestServer(t, daemon.ServerConfig{DB: d.db, PlaneSyncFetcher: f})
+	server := startTestServer(t, httpd.Config{DB: d.db, PlaneSyncFetcher: f})
 	resp, raw := postJSON(t, server, issueSyncEndpoint(p.ID, "plane", "enable"), planeEnableBody())
 	require.Equal(t, 200, resp.StatusCode, string(raw))
 	entered, release := make(chan struct{}), make(chan struct{})

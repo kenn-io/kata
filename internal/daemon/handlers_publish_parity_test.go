@@ -9,13 +9,13 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"go.kenn.io/kata/internal/daemon"
+	"go.kenn.io/kata/internal/daemon/httpd"
 )
 
 // drainBroadcastIDs collects the event ids of every event frame already queued
 // on ch, stopping when the channel goes quiet for idle. Reset frames are
 // recorded as 0 so a stray reset is visible in the comparison.
-func drainBroadcastIDs(t *testing.T, ch <-chan daemon.StreamMsg, idle time.Duration) []int64 {
+func drainBroadcastIDs(t *testing.T, ch <-chan httpd.StreamMsg, idle time.Duration) []int64 {
 	t.Helper()
 	var ids []int64
 	for {
@@ -24,7 +24,7 @@ func drainBroadcastIDs(t *testing.T, ch <-chan daemon.StreamMsg, idle time.Durat
 			if !ok {
 				return ids
 			}
-			if msg.Kind == daemon.StreamKindEvent {
+			if msg.Kind == httpd.StreamKindEvent {
 				require.NotNil(t, msg.Event, "event frame must carry an event")
 				ids = append(ids, msg.Event.ID)
 				continue
@@ -43,10 +43,10 @@ func drainBroadcastIDs(t *testing.T, ch <-chan daemon.StreamMsg, idle time.Durat
 // enqueue at a single call site was invisible to every other test.
 func TestMutationRoutesPublishToBothSinks(t *testing.T) {
 	sink := &recordingSink{}
-	broadcaster := daemon.NewEventBroadcaster()
+	broadcaster := httpd.NewEventBroadcaster()
 	h, pid := bootstrapProject(t, withHooksSink(sink), withBroadcaster(broadcaster))
 	ts := h.ts.(*httptest.Server)
-	sub := broadcaster.Subscribe(daemon.SubFilter{ProjectID: pid})
+	sub := broadcaster.Subscribe(httpd.SubFilter{ProjectID: pid})
 	defer sub.Unsub()
 
 	resp, body := postJSON(t, ts, issuesURL(pid),

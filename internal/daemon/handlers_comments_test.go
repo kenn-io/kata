@@ -10,8 +10,10 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
 	"go.kenn.io/kata/internal/commentref"
 	"go.kenn.io/kata/internal/daemon"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 )
 
@@ -114,13 +116,13 @@ func TestCommentEndpoint_IdempotencyReauthorizesMovedIssue(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	server := daemon.NewServer(daemon.ServerConfig{
+	server := daemon.NewServer(httpd.Config{
 		DB: dbh.DB(), StartedAt: time.Now(),
 		HostAccess: commentProjectHostAccess{DeniedProjectID: target.ID},
 	})
 	hostServer := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
-		ctx := daemon.WithPrincipal(request.Context(), daemon.Principal{
-			Kind: daemon.PrincipalHost, Subject: "host-user", Actor: "agent",
+		ctx := httpd.WithPrincipal(request.Context(), httpd.Principal{
+			Kind: httpd.PrincipalHost, Subject: "host-user", Actor: "agent",
 		})
 		server.Handler().ServeHTTP(writer, request.WithContext(ctx))
 	}))
@@ -200,13 +202,13 @@ func TestCommentMutationResponsesRedactHostDeniedMovedReplyTargets(t *testing.T)
 			if test.allowed {
 				deniedProjectID = 0
 			}
-			server := daemon.NewServer(daemon.ServerConfig{
+			server := daemon.NewServer(httpd.Config{
 				DB: h.DB(), StartedAt: time.Now(),
 				HostAccess: commentProjectHostAccess{DeniedProjectID: deniedProjectID},
 			})
 			hostServer := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
-				ctx := daemon.WithPrincipal(request.Context(), daemon.Principal{
-					Kind: daemon.PrincipalHost, Subject: "host-user", Actor: "agent",
+				ctx := httpd.WithPrincipal(request.Context(), httpd.Principal{
+					Kind: httpd.PrincipalHost, Subject: "host-user", Actor: "agent",
 				})
 				server.Handler().ServeHTTP(writer, request.WithContext(ctx))
 			}))
@@ -290,13 +292,13 @@ func TestDeletedSourceShowRedactsHostDeniedMovedReplyTarget(t *testing.T) {
 	_, _, _, err = h.DB().SoftDeleteIssue(t.Context(), sourceIssue.ID, "coordinator", "")
 	require.NoError(t, err)
 
-	server := daemon.NewServer(daemon.ServerConfig{
+	server := daemon.NewServer(httpd.Config{
 		DB: h.DB(), StartedAt: time.Now(),
 		HostAccess: commentProjectHostAccess{DeniedProjectID: deniedProject.ID},
 	})
 	hostServer := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
-		ctx := daemon.WithPrincipal(request.Context(), daemon.Principal{
-			Kind: daemon.PrincipalHost, Subject: "host-user", Actor: "agent",
+		ctx := httpd.WithPrincipal(request.Context(), httpd.Principal{
+			Kind: httpd.PrincipalHost, Subject: "host-user", Actor: "agent",
 		})
 		server.Handler().ServeHTTP(writer, request.WithContext(ctx))
 	}))
@@ -366,7 +368,7 @@ type moveIssueBeforeCommentEditStore struct {
 }
 
 func withMoveIssueBeforeCommentEditStore(target **moveIssueBeforeCommentEditStore) serverOption {
-	return func(cfg *daemon.ServerConfig) {
+	return func(cfg *httpd.Config) {
 		wrapped := &moveIssueBeforeCommentEditStore{Storage: cfg.DB}
 		*target = wrapped
 		cfg.DB = wrapped
@@ -406,7 +408,7 @@ const concurrentMoveOriginalBody = "Original evidence"
 
 func checkCommentEditPublishesCommittedProjectAfterConcurrentMove(t *testing.T, body string) {
 	t.Helper()
-	broadcaster := daemon.NewEventBroadcaster()
+	broadcaster := httpd.NewEventBroadcaster()
 	var wrapped *moveIssueBeforeCommentEditStore
 	h, sourceProjectID := bootstrapProject(
 		t,
@@ -424,7 +426,7 @@ func checkCommentEditPublishesCommittedProjectAfterConcurrentMove(t *testing.T, 
 	target, err := h.DB().CreateProject(t.Context(), "hub-project")
 	require.NoError(t, err)
 	wrapped.toProjectID = target.ID
-	sub := broadcaster.Subscribe(daemon.SubFilter{ProjectID: target.ID})
+	sub := broadcaster.Subscribe(httpd.SubFilter{ProjectID: target.ID})
 	defer sub.Unsub()
 
 	resp, responseBody := patchJSON(t, h.ts.(*httptest.Server),

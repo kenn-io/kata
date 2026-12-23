@@ -11,9 +11,11 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
 	"go.kenn.io/kata/internal/config"
 	connectorclient "go.kenn.io/kata/internal/connector"
 	"go.kenn.io/kata/internal/daemon"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/sqlitestore"
 	"go.kenn.io/kata/internal/rootbridge"
@@ -57,7 +59,7 @@ func newHistoricalBridgeFixture(t *testing.T) historicalBridgeFixture {
 		result, err := reconciler.Run(ctx, id, rootbridge.RunOptions{ClaimToken: token})
 		return result.Events, err
 	})
-	server := startTestServer(t, daemon.ServerConfig{DB: database.db, ExternalRootService: service, ExternalRootRegistry: registry, ExternalRootReconciler: reconciler})
+	server := startTestServer(t, httpd.Config{DB: database.db, ExternalRootService: service, ExternalRootRegistry: registry, ExternalRootReconciler: reconciler})
 	return historicalBridgeFixture{store: database.db, target: target, issue: moved.Issue, path: path, client: client, service: service, registry: registry, server: server}
 }
 
@@ -178,10 +180,10 @@ func TestExternalRootHistoricalRouteCurrentProjectAuthorization(t *testing.T) {
 			if action == "resolve-comment" {
 				f.pendingComment(t, binding)
 			}
-			server := daemon.NewServer(daemon.ServerConfig{DB: f.store, ExternalRootService: f.service, ExternalRootRegistry: f.registry, HostAccess: commentProjectHostAccess{DeniedProjectID: f.target.ID}})
+			server := daemon.NewServer(httpd.Config{DB: f.store, ExternalRootService: f.service, ExternalRootRegistry: f.registry, HostAccess: commentProjectHostAccess{DeniedProjectID: f.target.ID}})
 			t.Cleanup(func() { require.NoError(t, server.Close()) })
 			ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				ctx := daemon.WithPrincipal(r.Context(), daemon.Principal{Kind: daemon.PrincipalHost, Subject: "host-user", Actor: "operator"})
+				ctx := httpd.WithPrincipal(r.Context(), httpd.Principal{Kind: httpd.PrincipalHost, Subject: "host-user", Actor: "operator"})
 				server.Handler().ServeHTTP(w, r.WithContext(ctx))
 			}))
 			t.Cleanup(ts.Close)

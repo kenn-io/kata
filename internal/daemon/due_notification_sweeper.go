@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"go.kenn.io/kata/internal/activity"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 )
 
@@ -23,9 +24,9 @@ const (
 // child issues through the same notify.* inbox slots written by kata notify,
 // and records each newly reached scheduled_on value as issue.scheduled_reached.
 type DueNotificationSweeper struct {
-	CronRecorder    *CronDispatchRecorder
+	CronRecorder    *httpd.CronDispatchRecorder
 	DB              db.Storage
-	Publish         EventPublisher
+	Publish         httpd.EventPublisher
 	DefaultTimezone string
 	// LiveDefaultTimezone, when set, replaces DefaultTimezone on each pass.
 	LiveDefaultTimezone func() string
@@ -38,7 +39,7 @@ type DueNotificationSweeper struct {
 }
 
 // NewDueNotificationSweeper constructs a sweeper for the provided store and event publisher.
-func NewDueNotificationSweeper(store db.Storage, publisher EventPublisher, defaultTimezone string) *DueNotificationSweeper {
+func NewDueNotificationSweeper(store db.Storage, publisher httpd.EventPublisher, defaultTimezone string) *DueNotificationSweeper {
 	return &DueNotificationSweeper{DB: store, Publish: publisher, DefaultTimezone: defaultTimezone}
 }
 

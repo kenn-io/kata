@@ -5,7 +5,8 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
-	"go.kenn.io/kata/internal/daemon"
+
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/tickticksync"
 )
 
@@ -34,7 +35,7 @@ func TestTickTickSyncOperatorLifecycle(t *testing.T) {
 	require.NoError(t, err)
 	f := &lifecycleTickTick{data: tickticksync.ProjectData{Project: tickticksync.Project{ID: "project-1", Name: "Example tasks", Kind: "TASK"}, Tasks: []tickticksync.Task{{ID: "task-1", ProjectID: "project-1", Title: "Task", Status: new(0)}}}}
 	wakes := 0
-	server := startTestServer(t, daemon.ServerConfig{DB: d.db, StartedAt: d.now, TickTickSyncFetcher: f, TickTickSyncWake: func() { wakes++ }})
+	server := startTestServer(t, httpd.Config{DB: d.db, StartedAt: d.now, TickTickSyncFetcher: f, TickTickSyncWake: func() { wakes++ }})
 	enable := func(body map[string]any, want int) issueSyncResponseBody {
 		t.Helper()
 		res, raw := postJSON(t, server, issueSyncEndpoint(p.ID, "ticktick", "enable"), body)

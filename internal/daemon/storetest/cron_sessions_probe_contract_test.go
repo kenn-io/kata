@@ -10,8 +10,10 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+
 	"go.kenn.io/kata/internal/daemon"
 	"go.kenn.io/kata/internal/daemon/daemontest"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 )
 
@@ -21,7 +23,7 @@ func TestCronObservationSessionsKeptThenCleared(t *testing.T) {
 		project, err := store.CreateProject(t.Context(), "example-project")
 		require.NoError(t, err)
 		in := daemontest.AdoptionRun(t, store, project, false)
-		server := daemon.NewServer(daemontest.ForwardingTestConfig(daemon.ServerConfig{DB: store}))
+		server := daemon.NewServer(daemontest.ForwardingTestConfig(httpd.Config{DB: store}))
 		t.Cleanup(func() { require.NoError(t, server.Close()) })
 		web := httptest.NewServer(server.Handler())
 		t.Cleanup(web.Close)

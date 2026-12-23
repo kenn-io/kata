@@ -8,13 +8,14 @@ import (
 	"github.com/danielgtaylor/huma/v2"
 
 	"go.kenn.io/kata/internal/api"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/mcpevents"
 )
 
 // registerMCPEventsHandlers serves the routes `kata mcp serve` forwards MCP
 // Events to. Every route derives the subscription owner from the request's
 // authenticated daemon principal, never from the body.
-func registerMCPEventsHandlers(humaAPI huma.API, cfg ServerConfig) {
+func registerMCPEventsHandlers(humaAPI huma.API, cfg httpd.Config) {
 	huma.Register(humaAPI, huma.Operation{
 		OperationID: "mcpEventsList", Method: http.MethodPost, Path: "/api/v1/mcp-events/list",
 		Summary: "List the MCP Events this daemon can deliver",
@@ -156,7 +157,7 @@ func registerMCPEventsHandlers(humaAPI huma.API, cfg ServerConfig) {
 // mcpEventsCaller resolves the request's principal and the running service.
 // A bootstrap or otherwise non-subscribing principal is Forbidden before the
 // availability of Events is revealed.
-func mcpEventsCaller(ctx context.Context, cfg ServerConfig) (mcpevents.Principal, *mcpevents.Service, error) {
+func mcpEventsCaller(ctx context.Context, cfg httpd.Config) (mcpevents.Principal, *mcpevents.Service, error) {
 	principal, err := MCPEventsPrincipalFromContext(ctx)
 	if err != nil {
 		return mcpevents.Principal{}, nil, err
@@ -167,7 +168,7 @@ func mcpEventsCaller(ctx context.Context, cfg ServerConfig) (mcpevents.Principal
 	return principal, cfg.MCPEvents, nil
 }
 
-func mcpEventsDisabledReason(cfg ServerConfig) string {
+func mcpEventsDisabledReason(cfg httpd.Config) string {
 	if cfg.MCPEventsDisabledReason != "" {
 		return cfg.MCPEventsDisabledReason
 	}
@@ -225,5 +226,5 @@ func mcpEventsAPIError(err error) error {
 		data[api.MCPEventsErrorDataKey] = wireData
 		return api.NewError(mcpEventsHTTPStatus(wire.Code), "mcp_events", "MCP Events: "+wire.Reason, "", data)
 	}
-	return internalAPIError(err)
+	return httpd.InternalAPIError(err)
 }

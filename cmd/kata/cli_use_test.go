@@ -23,7 +23,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/kata/internal/client"
-	"go.kenn.io/kata/internal/daemon"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/hooks"
 	"go.kenn.io/kata/internal/telemetry"
@@ -126,12 +126,12 @@ func TestCLIUseSkipsTaggedGoInstall(t *testing.T) {
 
 // newCLIUseEnv boots a daemon whose reporter is reporter, for a person at a
 // terminal with no hook marker inherited.
-func newCLIUseEnv(t *testing.T, reporter daemon.TelemetryReporter) *testenv.Env {
+func newCLIUseEnv(t *testing.T, reporter httpd.TelemetryReporter) *testenv.Env {
 	t.Helper()
 	t.Setenv(hooks.HookVersionEnv, "")
 	stubIsTTY(t, true)
 	t.Cleanup(func() { cliUseTarget.Store(nil) })
-	return testenv.New(t, func(cfg *daemon.ServerConfig) { cfg.Telemetry = reporter })
+	return testenv.New(t, func(cfg *httpd.Config) { cfg.Telemetry = reporter })
 }
 
 // findCommand returns the command a fresh root would run for path, with flags reset.
@@ -204,7 +204,7 @@ func TestCLIUseSkipsAgentCallers(t *testing.T) {
 	for _, args := range [][]string{{"attention-hook", "start"}, {"agent-hook", "attention", "start"}} {
 		t.Run(strings.Join(args, " "), func(t *testing.T) {
 			capture := &cliUseTelemetry{}
-			env, dir, pid := setupCLIWorkspaceOptions(t, func(cfg *daemon.ServerConfig) { cfg.Telemetry = capture })
+			env, dir, pid := setupCLIWorkspaceOptions(t, func(cfg *httpd.Config) { cfg.Telemetry = capture })
 			t.Setenv(hooks.HookVersionEnv, "")
 			t.Cleanup(func() { cliUseTarget.Store(nil) })
 			if args[0] == "attention-hook" {
