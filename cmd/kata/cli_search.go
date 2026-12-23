@@ -19,6 +19,10 @@ func newCLICmd(root *cobra.Command) *cobra.Command {
 		"close":         {"completed"},
 		"cron run show": {"recorded"},
 		"status":        {"status"},
+		"restore":       {"undo"},
+		"reopen":        {"undo"},
+		"import":        {"backup"},
+		"digest":        {"today"},
 	} {
 		if cmd, rest, err := root.Find(strings.Fields(path)); err == nil && len(rest) == 0 {
 			clisearch.SetKeywords(cmd, keywords...)
