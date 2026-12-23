@@ -1,1 +1,0 @@
-Record the last observed GitHub issue fields on import mappings.
