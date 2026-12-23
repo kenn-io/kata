@@ -176,6 +176,7 @@ CUSTOM_GCL := $(GOLANGCI_LINT_DIR)/custom-gcl
 $(CUSTOM_GCL): .custom-gcl.yml go.mod
 	golangci-lint custom --destination "$(GOLANGCI_LINT_DIR)" --name custom-gcl --version v2.14.0
 
+# Leave room for the OS and Go tools on 8 GiB queue runners when linting ./... cold.
 lint: $(CUSTOM_GCL) lint-workflow-retries
 	@if [ "$${GITHUB_ACTIONS:-}" = true ] && [ "$$(git rev-parse --is-shallow-repository)" = true ]; then \
 		git fetch --no-tags --unshallow origin main:refs/remotes/origin/main; \
@@ -184,7 +185,7 @@ lint: $(CUSTOM_GCL) lint-workflow-retries
 	if [ -z "$$packages" ]; then base=$$(git merge-base origin/main HEAD); packages=$$(scripts/lint-packages.sh "$$base"); fi; \
 	if [ -z "$$packages" ]; then echo 'No changed Go packages to lint.'; exit 0; fi; \
 	echo "Linting:" $$packages; \
-	GOLANGCI_LINT_CACHE="$(GOLANGCI_LINT_DIR)" "$(CUSTOM_GCL)" run --config .golangci.yml $(LINT_NEW_FLAGS) $$packages
+	GOMEMLIMIT="$${GOMEMLIMIT:-5GiB}" GOLANGCI_LINT_CACHE="$(GOLANGCI_LINT_DIR)" "$(CUSTOM_GCL)" run --config .golangci.yml $(LINT_NEW_FLAGS) $$packages
 
 vet:
 	go vet ./...

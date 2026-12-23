@@ -160,6 +160,16 @@ func kitAgentHookRegistration(opts nativeAgentHookOptions, kind agentHookKind) a
 			hook.Matcher = codexSessionStartMatcher
 		}
 	}
+	if agent == agenthook.AgentCodex {
+		switch kind {
+		case contractHook:
+			hook.StatusMessage = codexInstructionsName
+		case attentionStartHook:
+			hook.StatusMessage = codexStartName
+		case attentionEndHook:
+			hook.StatusMessage = codexEndName
+		}
+	}
 	marker := "contract"
 	if kind != contractHook {
 		marker = "attention-native " + opts.Agent + " " + string(kind)

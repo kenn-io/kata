@@ -12,6 +12,7 @@ import (
 
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/shortid"
+	"go.kenn.io/kata/internal/teammate/selection"
 	kataclient "go.kenn.io/kata/pkg/client"
 	"go.kenn.io/kata/pkg/client/generated"
 )
@@ -70,7 +71,7 @@ func ResolveIssueRefForCommandWithOptions(
 	if err != nil {
 		return nil, "", 0, ResolvedIssueRef{}, err
 	}
-	return a.Ctx, a.BaseURL, pid, issue, nil
+	return selection.WithTranscriptProject(a.Ctx, issue.ProjectName), a.BaseURL, pid, issue, nil
 }
 
 // RefError returns err as a validation error.

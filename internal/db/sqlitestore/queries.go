@@ -2803,14 +2803,6 @@ func scheduleDefaultTimezone(recurrenceTimezone, daemonTimezone string) string {
 }
 
 func (d *Store) insertEventTx(ctx context.Context, tx *sql.Tx, in eventInsert) (db.Event, error) {
-	// Explicit event identity belongs to replay/ingest; never rewrite its bytes.
-	if in.UID == "" && in.OriginInstanceUID == "" && in.ContentHash == "" {
-		payload, err := db.StampEventTeammate(ctx, in.Type, in.Payload)
-		if err != nil {
-			return db.Event{}, err
-		}
-		in.Payload = payload
-	}
 	eventUID := in.UID
 	var err error
 	if eventUID == "" {
@@ -2840,6 +2832,17 @@ func (d *Store) insertEventTx(ctx context.Context, tx *sql.Tx, in eventInsert) (
 	projectUID, projectName, err := eventProjectIdentityTx(ctx, tx, in.ProjectID, in.ProjectUID, in.ProjectName)
 	if err != nil {
 		return db.Event{}, err
+	}
+	// Explicit event identity belongs to replay/ingest; never rewrite its bytes.
+	if in.UID == "" && in.OriginInstanceUID == "" && in.ContentHash == "" {
+		in.Payload, err = db.StampEventTeammate(ctx, in.Type, in.Payload)
+		if err != nil {
+			return db.Event{}, err
+		}
+		in.Payload, err = db.StampEventTranscript(ctx, in.Type, projectName, in.Payload)
+		if err != nil {
+			return db.Event{}, err
+		}
 	}
 	issueUID, err := eventIssueUIDTx(ctx, tx, in.IssueID, in.IssueUID)
 	if err != nil {
