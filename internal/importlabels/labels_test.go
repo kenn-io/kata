@@ -76,9 +76,11 @@ func TestNormalizeDecomposedAccents(t *testing.T) {
 	}
 }
 
-func TestNormalizeGreekFinalSigma(t *testing.T) {
-	if Normalize("ΚΟΣΜΟΣ") != Normalize("κοσμος") {
-		t.Error("uppercase and lowercase Greek labels produced different digests")
+func TestNormalizeIgnoresUnicodeCase(t *testing.T) {
+	for _, pair := range [][2]string{{"ΚΟΣΜΟΣ", "κοσμος"}, {"Straße", "STRASSE"}, {"Büro Straße", "BÜRO STRASSE"}} {
+		if Normalize(pair[0]) != Normalize(pair[1]) {
+			t.Errorf("%q and %q produced different labels", pair[0], pair[1])
+		}
 	}
 }
 

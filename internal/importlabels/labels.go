@@ -25,9 +25,9 @@ func Normalize(s string) string {
 // NormalizeMax converts an external label into kata's import label alphabet
 // and bounds it to maxLen bytes.
 func NormalizeMax(s string, maxLen int) string {
-	s = norm.NFC.String(strings.TrimSpace(s))
-	normalized := strings.Join(strings.Fields(strings.ToLower(s)), "-")
-	normalized = invalidChar.ReplaceAllString(normalized, "-")
+	// Fold rather than lowercase, so Straße and STRASSE share a label.
+	s = cases.Fold().String(norm.NFC.String(strings.Join(strings.Fields(s), " ")))
+	normalized := invalidChar.ReplaceAllString(s, "-")
 	normalized = repeatedDash.ReplaceAllString(normalized, "-")
 	normalized = strings.Trim(normalized, "-._:")
 	lostName := strings.ContainsFunc(s, func(r rune) bool {
@@ -39,7 +39,7 @@ func NormalizeMax(s string, maxLen int) string {
 	}
 	digestInput := normalized
 	if lostName {
-		digestInput = cases.Fold().String(strings.Join(strings.Fields(s), " "))
+		digestInput = s
 	} else if len(normalized) <= maxLen {
 		return normalized
 	}
