@@ -16,6 +16,7 @@ import (
 )
 
 func checkImportLocalActivity(t *testing.T, store db.Storage) error {
+	t.Run("legacy baseline", func(t *testing.T) { checkLegacyImportBaseline(t, store) })
 	ctx := t.Context()
 	at := time.Now().UTC().Truncate(time.Second).Add(-time.Hour)
 	const workspace = "11111111-1111-4111-8111-111111111111"
@@ -138,4 +139,31 @@ func checkImportLocalActivity(t *testing.T, store db.Storage) error {
 		})
 	}
 	return nil
+}
+
+func checkLegacyImportBaseline(t *testing.T, store db.Storage) {
+	ctx := t.Context()
+	project, err := store.CreateProject(ctx, "legacy-baseline")
+	require.NoError(t, err)
+	at := time.Now().UTC().Truncate(time.Second).Add(-time.Hour)
+	batch := db.ImportBatchParams{ProjectID: project.ID, Source: "legacy", Actor: "importer", Items: []db.ImportItem{{ExternalID: "1", Title: "Original", Status: "open", Author: "alice", CreatedAt: at, UpdatedAt: at}}}
+	apply := func() {
+		t.Helper()
+		_, _, err := store.ImportBatch(ctx, batch)
+		require.NoError(t, err)
+	}
+	apply()
+	mapping, err := store.ImportMappingBySource(ctx, project.ID, batch.Source, "issue", "1")
+	require.NoError(t, err)
+	_, _, _, err = store.EditIssue(ctx, db.EditIssueParams{IssueID: *mapping.IssueID, Actor: "editor", Title: new("Local")})
+	require.NoError(t, err)
+	batch.SourceOwnsContent = true
+	apply()
+	batch.Items[0].UpdatedAt = at.Add(time.Minute)
+	batch.Items[0].Body = "New details"
+	apply()
+	issue, err := store.IssueByID(ctx, *mapping.IssueID)
+	require.NoError(t, err)
+	require.Equal(t, "Local", issue.Title)
+	require.Equal(t, "New details", issue.Body)
 }

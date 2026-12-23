@@ -376,7 +376,7 @@ func (s *Store) importIssue(
 		(mapping.SourceUpdatedAt.After(sourceUpdatedAt) || (params.ReconcileLabelsForUnchanged != nil && !observedPresentation)))) {
 		sourceUpdatedAt = *mapping.SourceUpdatedAt
 	}
-	var record *db.SourceSnapshot
+	record := db.ImportBaseline(mapping, item, incoming)
 	updateMapping := func(issueID int64) error {
 		mappingParams := db.ImportMappingParams{
 			Source: params.Source, ExternalID: item.ExternalID, ObjectType: "issue",
@@ -419,6 +419,11 @@ func (s *Store) importIssue(
 		if err != nil {
 			return nil, nil, err
 		}
+		if record != nil {
+			if err := updateMapping(updated.ID); err != nil {
+				return nil, nil, err
+			}
+		}
 		return &importIssueState{item: item, issue: updated, presentationUpdated: true, sourceCurrent: sourceCurrent, revisionBumped: updated.Revision != existing.Revision}, &event, nil
 	}
 	if item.CreatedAt.Before(existing.CreatedAt) {
@@ -432,7 +437,9 @@ func (s *Store) importIssue(
 		return &importIssueState{item: item, issue: healed, healed: true, sourceCurrent: sourceCurrent}, &event, nil
 	}
 	if db.ImportPresentationTitle(mapping, existing, item, incoming) {
-		record = mapping.SourceSnapshot.WithPresentationTitle(item.Title)
+		if record == nil {
+			record = mapping.SourceSnapshot.WithPresentationTitle(item.Title)
+		}
 		updated, event, err := s.updateImportedPresentationTitle(ctx, tx, params, item, existing, project)
 		if err != nil {
 			return nil, nil, err

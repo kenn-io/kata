@@ -292,6 +292,22 @@ func (s *SourceSnapshot) WithPresentationTitle(title string) *SourceSnapshot {
 	return &next
 }
 
+// ImportBaseline fills in fields missing from a pre-upgrade mapping without applying them.
+func ImportBaseline(mapping ImportMapping, item ImportItem, incoming *SourceSnapshot) *SourceSnapshot {
+	previous := mapping.SourceSnapshot
+	if incoming == nil || mapping.SourceUpdatedAt == nil || !SameImportTimestamp(*mapping.SourceUpdatedAt, item.UpdatedAt) || (previous != nil && previous.Title != nil) {
+		return nil
+	}
+	baseline := *incoming
+	if previous != nil {
+		baseline.KeepPublishedOwner = previous.KeepPublishedOwner
+		if previous.Priority != nil {
+			baseline.Priority = previous.Priority
+		}
+	}
+	return &baseline
+}
+
 // ImportSourceNewer reports whether this observation can update the mapped issue.
 func ImportSourceNewer(mapping ImportMapping, existing Issue, item ImportItem, incoming *SourceSnapshot) bool {
 	if mapping.SourceUpdatedAt != nil && item.UpdatedAt.Before(*mapping.SourceUpdatedAt) {
@@ -309,7 +325,8 @@ func ImportSourceNewer(mapping ImportMapping, existing Issue, item ImportItem, i
 		!equalImportOptionalString(previous.Body, incoming.Body) ||
 		!equalImportOptionalString(previous.State, incoming.State) ||
 		!equalImportOptionalString(previous.Assignee, incoming.Assignee) ||
-		!equalImportOptionalInt64(previous.Priority, incoming.Priority))
+		!equalImportOptionalInt64(previous.Priority, incoming.Priority) ||
+		(item.UpdatedAtUnknown && previous.Labels != nil && !slices.Equal(previous.Labels, incoming.Labels)))
 }
 
 // ImportNeedsReopenTime limits history lookups to incoming closes that can change status.

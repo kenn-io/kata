@@ -184,6 +184,7 @@ type ImportItem struct {
 	ClosedAt     *time.Time
 	// ClosedAtFromEdit marks an edit timestamp used in place of a missing close time.
 	ClosedAtFromEdit       bool `json:"-"`
+	UpdatedAtUnknown       bool `json:"-"`
 	Labels                 []string
 	Comments               []ImportComment
 	Links                  []ImportLink

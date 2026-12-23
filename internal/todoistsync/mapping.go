@@ -18,6 +18,14 @@ func taskPriority(t Task) *int64 {
 
 // BuildImportBatch converts tasks into one Kata import batch.
 func BuildImportBatch(c Config, tasks []Task) (db.ImportBatchParams, error) {
+	b := taskBatch(c, tasks)
+	if err := db.ValidateImportBatch(b); err != nil {
+		return db.ImportBatchParams{}, err
+	}
+	return b, nil
+}
+
+func taskBatch(c Config, tasks []Task) db.ImportBatchParams {
 	b := db.ImportBatchParams{Source: c.SourceKey(), Actor: "todoist-sync", ReconcileStatusForUnchanged: true, SourceOwnsContent: true, ReconcileLabelsForUnchanged: map[string][]string{}}
 	for _, t := range tasks {
 		title := t.Content
@@ -26,15 +34,16 @@ func BuildImportBatch(c Config, tasks []Task) (db.ImportBatchParams, error) {
 		}
 		seenLabels := map[string]struct{}{}
 		item := db.ImportItem{
-			ExternalID: "task:" + t.ID,
-			Title:      title,
-			Body:       t.Description + "\n\n---\nImported from Todoist: https://app.todoist.com/app/task/" + t.ID,
-			Status:     "open",
-			Author:     "todoist-unknown",
-			Priority:   taskPriority(t),
-			Labels:     importlabels.AppendNormalized(nil, seenLabels, t.Labels...),
-			CreatedAt:  t.AddedAt.Truncate(time.Millisecond),
-			UpdatedAt:  t.UpdatedAt.Truncate(time.Millisecond),
+			ExternalID:       "task:" + t.ID,
+			Title:            title,
+			Body:             t.Description + "\n\n---\nImported from Todoist: https://app.todoist.com/app/task/" + t.ID,
+			Status:           "open",
+			Author:           "todoist-unknown",
+			Priority:         taskPriority(t),
+			Labels:           importlabels.AppendNormalized(nil, seenLabels, t.Labels...),
+			CreatedAt:        t.AddedAt.Truncate(time.Millisecond),
+			UpdatedAt:        t.UpdatedAt.Truncate(time.Millisecond),
+			UpdatedAtUnknown: t.UpdatedAtUnknown,
 		}
 		item.SourceTitle, item.SourceBody = &t.Content, &t.Description
 		if c.UseTitlePrefix() {
@@ -58,8 +67,5 @@ func BuildImportBatch(c Config, tasks []Task) (db.ImportBatchParams, error) {
 		b.ReconcileLabelsForUnchanged[item.ExternalID] = []string{"todoist"}
 		b.Items = append(b.Items, item)
 	}
-	if err := db.ValidateImportBatch(b); err != nil {
-		return db.ImportBatchParams{}, err
-	}
-	return b, nil
+	return b
 }
