@@ -1,7 +1,7 @@
 ---
 title: Local daemon profiles
 description: Keep personal and work spokes separate and recover a stopped spoke without changing its database identity.
-last_edited: 2026-12-07
+last_edited: 2026-12-22
 ---
 
 # Local daemon profiles
@@ -109,6 +109,11 @@ lists current-home processes and includes the same state and message under
 enables fallback or recovery of another home. Storage and live identity checks
 use the normal `KATA_HTTP_TIMEOUT` budget (five seconds by default), so an
 unavailable database cannot stall diagnosis indefinitely.
+
+If ping succeeds but the profile identity check times out, commands such as
+`kata search` exit with code 7. Follow the hint in agent output or JSON
+(`error.hint`) to inspect the selected profile. For example, run
+`kata --daemon work daemon diagnose` for the `work` profile.
 
 For the default local daemon, different `binary_version` and `runtime_version`
 values are informational and do not change a reachable daemon's `ready` state.

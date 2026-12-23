@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -20,6 +21,41 @@ import (
 	"go.kenn.io/kata/internal/version"
 	kitdaemon "go.kenn.io/kit/daemon"
 )
+
+func TestLocalProfileSearchIdentityTimeout(t *testing.T) {
+	server := setupDoctorLocalProfileTarget(t, func(_ string, _ http.ResponseWriter, r *http.Request) {
+		<-r.Context().Done()
+	})
+	t.Cleanup(server.Close)
+	t.Setenv("KATA_HTTP_TIMEOUT", "200ms")
+	t.Chdir(flags.Workspace)
+
+	for _, mode := range []string{"--agent", "--json"} {
+		t.Run(mode, func(t *testing.T) {
+			_, stderr, err := executeRootCapture(t, t.Context(), "--daemon", "example-local",
+				"--project", "example-project", "search", "fixture", mode)
+			require.Error(t, err)
+			assert.Equal(t, ExitDaemonUnavail, exitCodeForErr(err, runEEntered))
+
+			var message, hint string
+			if mode == "--agent" {
+				assert.Contains(t, stderr, "ERR search daemon_unavailable:")
+				message, hint, _ = strings.Cut(stderr, "\nHint: ")
+			} else {
+				got := parseErrorEnvelope(t, []byte(stderr))
+				assert.Equal(t, "daemon_unavailable", got.Error.Kind)
+				assert.Equal(t, ExitDaemonUnavail, got.Error.ExitCode)
+				message, hint = got.Error.Message, got.Error.Hint
+			}
+			assert.Contains(t, message, "profile identity check timed out")
+			command := "kata --daemon example-local daemon diagnose"
+			if runtime.GOOS == "windows" {
+				command = "kata --daemon 'example-local' daemon diagnose"
+			}
+			assert.Contains(t, hint, command)
+		})
+	}
+}
 
 func TestLocalProfileSearchKeepsSelectedCredential(t *testing.T) {
 	resetFlags(t)

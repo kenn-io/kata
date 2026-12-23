@@ -299,6 +299,12 @@ func waitForSupervisedDaemon(
 			}
 			message = &supervisedWaitError{message: message.Error() + ": " + e.Summary(), cause: errors.Join(message, unreachable)}
 		} else {
+			if timeout, ok := errors.AsType[*profileIdentityTimeout](unreachable); ok && !errors.Is(caller.Err(), context.Canceled) {
+				if advice != "" {
+					advice += ". "
+				}
+				advice += timeout.RecoveryAdvice()
+			}
 			message = fmt.Errorf("%w: %w", message, unreachable)
 		}
 	}
