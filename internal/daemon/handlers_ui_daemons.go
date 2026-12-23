@@ -504,18 +504,20 @@ func webDaemonEffectiveActorPolicy(target, source string) (string, bool) {
 }
 
 func (g *webDaemonGateway) effectiveCatalog() []config.CatalogDaemonConfig {
+	hasLocal := false
 	visible := make([]config.CatalogDaemonConfig, 0, len(g.catalog))
 	for _, entry := range g.catalog {
 		// Profiles belong to another process, and configured Unix APIs have
 		// no browser gateway. Neither can be a browser switcher target.
 		if entry.Home == "" && !strings.HasPrefix(strings.TrimSpace(entry.URL), "unix://") {
+			hasLocal = hasLocal || entry.Local
 			visible = append(visible, entry)
 		}
 	}
-	if len(visible) > 0 {
-		return visible
+	if len(visible) == 0 || (g.active == "" && !hasLocal) {
+		visible = append(visible, g.localFallbackDaemon())
 	}
-	return []config.CatalogDaemonConfig{g.localFallbackDaemon()}
+	return visible
 }
 
 func (g *webDaemonGateway) localFallbackDaemon() config.CatalogDaemonConfig {

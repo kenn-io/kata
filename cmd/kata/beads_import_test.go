@@ -263,8 +263,8 @@ func TestImportBeadsPromptNoReturnsInitValidation(t *testing.T) {
 }
 
 func installFakeBD(t *testing.T) {
-	t.Setenv("KATA_TEST_BD_EXPORT", "")
 	t.Helper()
+	t.Setenv("KATA_TEST_BD_EXPORT", "")
 	if runtime.GOOS == "windows" {
 		t.Skip("fake bd is a POSIX shell script; beads-from-live-bd import isn't exercised on Windows")
 	}
@@ -652,55 +652,16 @@ func TestImportBeadsReimportDependencies(t *testing.T) {
 	dependent := func(kind string) string {
 		return strings.TrimSuffix(both, "}") + `,"dependencies":[{"depends_on_id":"b1","type":"` + kind + `"}]}`
 	}
-	setup := func(t *testing.T, initial string) (*testenv.Env, string) {
-		t.Helper()
+	t.Run("dependency only", func(t *testing.T) {
 		env, dir, _ := setupCLIWorkspace(t)
 		installFakeBD(t)
-		t.Setenv("KATA_TEST_BD_EXPORT", initial)
+		t.Setenv("KATA_TEST_BD_EXPORT", both)
 		runCLI(t, env, dir, "import", "--source-format", "beads")
-		return env, dir
-	}
-	t.Run("new waiting issue", func(t *testing.T) {
-		env, dir := setup(t, foundation)
-		t.Setenv("KATA_TEST_BD_EXPORT", dependent("blocks"))
-		out := runCLI(t, env, dir, "import", "--source-format", "beads")
-		assert.Contains(t, out, "links 1")
-		ready := runCLI(t, env, dir, "ready")
-		assert.Contains(t, ready, "Foundation")
-		assert.NotContains(t, ready, "Walls")
-	})
-	t.Run("updated waiting issue", func(t *testing.T) {
-		env, dir := setup(t, both)
-		t.Setenv("KATA_TEST_BD_EXPORT", strings.Replace(dependent("conditional-blocks"), "10:30:00Z", "11:00:00Z", 1))
-		out := runCLI(t, env, dir, "import", "--source-format", "beads", "--json")
-		var result struct {
-			Updated, Links int
-			Items          []json.RawMessage
-		}
-		require.NoError(t, json.Unmarshal([]byte(out), &result))
-		assert.Equal(t, 1, result.Updated)
-		assert.Equal(t, 1, result.Links)
-		assert.Len(t, result.Items, 2)
-	})
-	t.Run("dependency only", func(t *testing.T) {
-		env, dir := setup(t, both)
 		t.Setenv("KATA_TEST_BD_EXPORT", dependent(" waits-for "))
 		out, warn, err := runCLIWithErr(t, env, dir, "import", "--source-format", "beads")
 		require.NoError(t, err)
 		assert.Contains(t, out, "links 0")
 		assert.Regexp(t, `warning: Beads issue b2 \((\w+)\) depends on b1 \((\w+)\).*kata edit --blocked-by .*--workspace .* -- \w+`, warn)
-		assert.Contains(t, runCLI(t, env, dir, "ready"), "Walls")
-		_, warn, err = runCLIWithErr(t, env, dir, "import", "--source-format", "beads", "--quiet")
-		require.NoError(t, err)
-		assert.Empty(t, warn)
-	})
-	t.Run("parent child", func(t *testing.T) {
-		env, dir := setup(t, both)
-		t.Setenv("KATA_TEST_BD_EXPORT", dependent("parent-child"))
-		out, warn, err := runCLIWithErr(t, env, dir, "import", "--source-format", "beads")
-		require.NoError(t, err)
-		assert.Contains(t, out, "links 0")
-		assert.Empty(t, warn)
 	})
 	for _, tc := range []struct{ name, initial string }{
 		{"identical", dependent("blocks")},
@@ -724,12 +685,15 @@ func TestImportBeadsReimportDependencies(t *testing.T) {
 			})
 			t.Setenv("KATA_TEST_BD_EXPORT", tc.initial)
 			runCLI(t, env, dir, "import", "--source-format", "beads")
-			assert.Zero(t, lists.Load())
+			if tc.name == "identical" {
+				assert.Equal(t, int32(1), lists.Swap(0))
+			} else {
+				assert.Zero(t, lists.Load())
+			}
 			t.Setenv("KATA_TEST_BD_EXPORT", dependent("blocks"))
 			if tc.name == "quiet" {
 				runCLI(t, env, dir, "import", "--source-format", "beads", "--quiet")
 				assert.Zero(t, lists.Load())
-				assert.NotContains(t, runCLI(t, env, dir, "ready"), "Walls")
 				return
 			}
 			out, warn, err := runCLIWithErr(t, env, dir, "import", "--source-format", "beads", "--agent")
@@ -738,12 +702,27 @@ func TestImportBeadsReimportDependencies(t *testing.T) {
 			assert.Equal(t, int32(1), lists.Load())
 			if tc.name == "failed list" {
 				assert.Contains(t, warn, "could not check for missing Beads dependencies")
-				_, warn, err = runCLIWithErr(t, env, dir, "import", "--source-format", "beads")
-				require.NoError(t, err)
-				assert.Contains(t, warn, "kata edit --blocked-by")
 			} else {
 				assert.Empty(t, warn)
 			}
 		})
+	}
+}
+
+func TestBeadsDependencyTypes(t *testing.T) {
+	export := strings.NewReader(`{"id":"child","title":"Child","dependencies":[{"depends_on_id":"epic","type":"parent-child"},{"depends_on_id":"a","type":"related"},{"depends_on_id":"b","type":"discovered-from"},{"depends_on_id":"epic","type":"unknown"},{"depends_on_id":"a","type":"conditional-blocks"},{"depends_on_id":"b","type":"waits-for"},{"depends_on_id":"epic"}]}
+{"id":"epic","title":"Epic"}
+{"id":"a","title":"A"}
+{"id":"b","title":"B"}`)
+	req, err := buildBeadsImportRequest(export, nil, "importer")
+	require.NoError(t, err)
+	assert.ElementsMatch(t, []beadsImportLinkInput{
+		{Type: "parent", TargetExternalID: "epic"},
+		{Type: "related", TargetExternalID: "a"},
+		{Type: "related", TargetExternalID: "b"},
+		{Type: "related", TargetExternalID: "epic"},
+	}, req.Items[0].Links)
+	for _, item := range req.Items[1:] {
+		assert.Equal(t, []beadsImportLinkInput{{Type: "blocks", TargetExternalID: "child"}}, item.Links)
 	}
 }

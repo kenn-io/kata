@@ -87,13 +87,10 @@ func (c *beadsComment) UnmarshalJSON(data []byte) error {
 	return fmt.Errorf("beads comment id must be a string or number")
 }
 
-type beadsDependencyPair struct{ blocker, waiting int }
-
 type beadsImportRequest struct {
-	dependencies []beadsDependencyPair
-	Actor        string                  `json:"actor"`
-	Source       string                  `json:"source"`
-	Items        []beadsImportIssueInput `json:"items"`
+	Actor  string                  `json:"actor"`
+	Source string                  `json:"source"`
+	Items  []beadsImportIssueInput `json:"items"`
 }
 
 type beadsImportIssueInput struct {
@@ -188,18 +185,29 @@ func runBeadsImport(cmd *cobra.Command) error {
 }
 
 func (req beadsImportRequest) warnMissingDependencies(ctx context.Context, cmd *cobra.Command, client *kataclient.Client, projectID int64, results []generated.ImportItemResult) {
-	if flags.Quiet || len(req.dependencies) == 0 {
+	if flags.Quiet {
 		return
 	}
 	byID := make(map[string]generated.ImportItemResult, len(results))
 	for _, result := range results {
 		byID[result.ExternalID] = result
 	}
-	pairs := slices.DeleteFunc(req.dependencies, func(pair beadsDependencyPair) bool {
-		blocker, waiting := req.Items[pair.blocker], req.Items[pair.waiting]
-		return blocker.Status != "open" || waiting.Status != "open" ||
-			byID[blocker.ExternalID].Status == "created" || byID[waiting.ExternalID].Status == "created"
-	})
+	open := make(map[string]bool, len(req.Items))
+	for _, item := range req.Items {
+		open[item.ExternalID] = item.Status == "open"
+	}
+	type pair struct{ blocker, waiting string }
+	var pairs []pair
+	seen := make(map[pair]bool)
+	for _, item := range req.Items {
+		for _, link := range item.Links {
+			p := pair{item.ExternalID, link.TargetExternalID}
+			if link.Type == "blocks" && open[p.blocker] && open[p.waiting] && !seen[p] {
+				seen[p] = true
+				pairs = append(pairs, p)
+			}
+		}
+	}
 	if len(pairs) == 0 {
 		return
 	}
@@ -225,8 +233,7 @@ func (req beadsImportRequest) warnMissingDependencies(ctx context.Context, cmd *
 		issues[issue.ShortID] = issue
 	}
 	for _, pair := range pairs {
-		blocker, waiting := req.Items[pair.blocker], req.Items[pair.waiting]
-		from, to := byID[blocker.ExternalID], byID[waiting.ExternalID]
+		from, to := byID[pair.blocker], byID[pair.waiting]
 		source, ok := issues[from.IssueShortID]
 		target, found := issues[to.IssueShortID]
 		if !ok || !found || slices.ContainsFunc(source.Blocks, func(link generated.LinkPeer) bool { return link.UID == target.UID }) {
@@ -518,8 +525,7 @@ func buildBeadsImportRequest(r io.Reader, comments map[string][]beadsComment, ac
 		indexByID[b.ID] = len(req.Items) - 1
 	}
 
-	seen := make(map[beadsDependencyPair]bool)
-	for i, b := range issues {
+	for _, b := range issues {
 		for _, dep := range b.Dependencies {
 			if strings.TrimSpace(dep.DependsOnID) == "" {
 				continue
@@ -528,15 +534,17 @@ func buildBeadsImportRequest(r io.Reader, comments map[string][]beadsComment, ac
 			if !ok {
 				return beadsImportRequest{}, fmt.Errorf("beads dependency target %q for %s not found in export", dep.DependsOnID, b.ID)
 			}
-			req.Items[idx].Links = append(req.Items[idx].Links, beadsImportLinkInput{Type: "blocks", TargetExternalID: b.ID})
+			from, target := indexByID[b.ID], dep.DependsOnID
+			var kind string
 			switch strings.TrimSpace(dep.Type) {
 			case "", "blocks", "conditional-blocks", "waits-for":
-				pair := beadsDependencyPair{idx, i}
-				if !seen[pair] {
-					seen[pair] = true
-					req.dependencies = append(req.dependencies, pair)
-				}
+				from, target, kind = idx, b.ID, "blocks"
+			case "parent-child":
+				kind = "parent"
+			default:
+				kind = "related"
 			}
+			req.Items[from].Links = append(req.Items[from].Links, beadsImportLinkInput{Type: kind, TargetExternalID: target})
 		}
 	}
 

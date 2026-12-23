@@ -395,9 +395,6 @@ func checkExternalImportEdgeCases(t *testing.T, store db.Storage) error {
 	if err := checkImportCorrectedCreationTime(ctx, t, store); err != nil {
 		return err
 	}
-	if err := checkBeadsBlockerLinks(ctx, t, store); err != nil {
-		return err
-	}
 	if err := checkImportLocalLinkOwnership(ctx, t, store); err != nil {
 		return err
 	}
@@ -1048,51 +1045,51 @@ func pointerInt64(value *int64) int64 {
 	return *value
 }
 
-func checkBeadsBlockerLinks(ctx context.Context, t *testing.T, store db.Storage) error {
-	project, err := store.CreateProject(ctx, "external-import-blockers")
-	if err != nil {
-		return err
-	}
-	at := time.Date(2026, 5, 1, 10, 0, 0, 0, time.UTC)
-	blocker := db.ImportItem{ExternalID: "base", Title: "Base", Author: "alice", Status: "open", CreatedAt: at, UpdatedAt: at}
-	waiting := blocker
-	waiting.ExternalID, waiting.Title = "walls", "Walls"
-	run := func(source string, want int, items ...db.ImportItem) {
-		t.Helper()
-		result, _, err := store.ImportBatch(ctx, db.ImportBatchParams{ProjectID: project.ID, Source: source, Actor: "importer", Items: items})
-		require.NoError(t, err)
-		require.Equal(t, want, result.Links)
-	}
-	run("tracker", 0, blocker)
-	run("beads", 0, blocker)
-	blocker.Links = []db.ImportLink{{Type: "blocks", TargetExternalID: "walls"}}
-	waiting.UpdatedAt = at.Add(2 * time.Hour)
-	run("tracker", 0, blocker, waiting)
-	run("beads", 1, blocker, waiting)
-	linkID := func() int64 {
-		t.Helper()
-		mapping, err := store.ImportMappingBySource(ctx, project.ID, "beads", "link", "base:blocks:walls")
-		require.NoError(t, err)
-		require.NotNil(t, mapping.LinkID)
-		return *mapping.LinkID
-	}
-	id := linkID()
-	require.NoError(t, store.DeleteLinkByID(ctx, id))
-	run("beads", 0, blocker, waiting)
-	waiting.UpdatedAt = at.Add(3 * time.Hour)
-	run("beads", 1, blocker, waiting)
-	id = linkID()
-	blocker.Title, blocker.UpdatedAt = "Foundation", at.Add(time.Hour)
-	run("beads", 0, blocker, waiting)
-	mapping, err := store.ImportMappingBySource(ctx, project.ID, "beads", "issue", "base")
+func checkImportDeletedIssue(t *testing.T, store db.Storage) error {
+	ctx := t.Context()
+	project, err := store.CreateProject(ctx, "import-deleted")
 	require.NoError(t, err)
-	require.NotNil(t, mapping.IssueID)
-	issue, err := store.IssueByID(ctx, *mapping.IssueID)
+	at := time.Now().UTC().Truncate(time.Second)
+	batch := db.ImportBatchParams{ProjectID: project.ID, Source: "github:example/app", Actor: "sync", Items: []db.ImportItem{
+		{ExternalID: "a", Title: "A", Author: "alice", Status: "open", CreatedAt: at, UpdatedAt: at},
+		{ExternalID: "b", Title: "B", Author: "alice", Status: "open", CreatedAt: at, UpdatedAt: at},
+	}}
+	batch.Items[1].Links = []db.ImportLink{{Type: "blocks", TargetExternalID: "a"}}
+	result, _, err := store.ImportBatch(ctx, batch)
 	require.NoError(t, err)
-	assert.Equal(t, blocker.Title, issue.Title)
-	blocker.Links, blocker.UpdatedAt = nil, at.Add(4*time.Hour)
-	run("beads", 0, blocker, waiting)
-	_, err = store.LinkByID(ctx, id)
-	assert.ErrorIs(t, err, db.ErrNotFound)
+	require.Equal(t, 1, result.Links)
+	mapping, err := store.ImportMappingBySource(ctx, project.ID, batch.Source, "issue", "a")
+	require.NoError(t, err)
+	_, _, _, err = store.SoftDeleteIssue(ctx, *mapping.IssueID, "alice", "")
+	require.NoError(t, err)
+
+	for i := range batch.Items {
+		item := &batch.Items[i]
+		item.Title += " edited"
+		item.UpdatedAt = at.Add(time.Hour)
+		item.Comments = []db.ImportComment{{ExternalID: "comment-" + item.ExternalID, Author: "alice", Body: "reply", CreatedAt: item.UpdatedAt}}
+	}
+	result, _, err = store.ImportBatch(ctx, batch)
+	require.NoError(t, err)
+	require.Equal(t, 2, result.Updated)
+	require.Equal(t, 2, result.Comments)
+	require.Zero(t, result.Links)
+	hidden, err := store.IssueByID(ctx, *mapping.IssueID)
+	require.NoError(t, err)
+	require.NotNil(t, hidden.DeletedAt)
+
+	batch.Items = batch.Items[1:]
+	batch.Items[0].UpdatedAt = at.Add(2 * time.Hour)
+	result, _, err = store.ImportBatch(ctx, batch)
+	require.NoError(t, err)
+	require.Zero(t, result.Links)
+
+	restored, _, _, err := store.RestoreIssue(ctx, *mapping.IssueID, "alice")
+	require.NoError(t, err)
+	require.Equal(t, "A edited", restored.Title)
+	comments, err := store.CommentsByIssue(ctx, restored.ID)
+	require.NoError(t, err)
+	require.Len(t, comments, 1)
+	require.Equal(t, "reply", comments[0].Body)
 	return nil
 }

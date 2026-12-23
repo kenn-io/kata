@@ -79,6 +79,12 @@ func (s *Store) EventsAfter(ctx context.Context, params db.EventsAfterParams) ([
 		}
 		conditions = append(conditions, "e.type IN ("+strings.Join(positions, ",")+")")
 	}
+	if params.TypeFilter.Active() {
+		bind := numberedArg(&args)
+		conditions = append(conditions, params.TypeFilter.Predicate(func(prefixes []string) string {
+			return "EXISTS (SELECT 1 FROM unnest(" + bind(prefixes) + "::text[]) AS prefix WHERE starts_with(e.type, prefix))"
+		}))
+	}
 	args = append(args, params.Limit)
 	query := eventSelect + ` WHERE ` + strings.Join(conditions, " AND ") +
 		fmt.Sprintf(` ORDER BY e.id ASC LIMIT $%d`, len(args))
@@ -414,14 +420,6 @@ func (s *Store) EffectiveCloseMessages(ctx context.Context, projectID int64, iss
 }
 
 func (s *Store) insertEventTx(ctx context.Context, tx *sql.Tx, input eventInsert) (db.Event, error) {
-	// Explicit event identity belongs to replay/ingest; never rewrite its bytes.
-	if input.UID == "" && input.OriginInstanceUID == "" && input.ContentHash == "" {
-		payload, err := db.StampEventTeammate(ctx, input.Type, input.Payload)
-		if err != nil {
-			return db.Event{}, err
-		}
-		input.Payload = payload
-	}
 	eventUID := input.UID
 	var err error
 	if eventUID == "" {
@@ -456,6 +454,17 @@ func (s *Store) insertEventTx(ctx context.Context, tx *sql.Tx, input eventInsert
 		hlc = *input.HLC
 	} else {
 		hlc, err = s.nextEventHLCTx(ctx, tx, time.Now().UTC())
+		if err != nil {
+			return db.Event{}, err
+		}
+	}
+	// Explicit event identity belongs to replay/ingest; never rewrite its bytes.
+	if input.UID == "" && input.OriginInstanceUID == "" && input.ContentHash == "" {
+		input.Payload, err = db.StampEventTeammate(ctx, input.Type, input.Payload)
+		if err != nil {
+			return db.Event{}, err
+		}
+		input.Payload, err = db.StampEventTranscript(ctx, input.Type, input.ProjectName, input.Payload)
 		if err != nil {
 			return db.Event{}, err
 		}

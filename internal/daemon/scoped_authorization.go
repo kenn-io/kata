@@ -74,8 +74,8 @@ func withScopedPrincipalRevalidation(logger *slog.Logger, store db.Storage, next
 			return
 		}
 		if err := revalidateIssueScopedPrincipal(r.Context(), store); err != nil {
-			if api.IsClientCanceled(r.Context(), err) {
-				api.WriteClientClosed(w)
+			if api.IsRequestCanceled(r.Context(), err) {
+				api.WriteRequestCanceled(r.Context(), w)
 				return
 			}
 			if apiErr, ok := errors.AsType[*api.APIError](err); ok {
@@ -123,16 +123,16 @@ func withScopedPrincipalRevalidation(logger *slog.Logger, store db.Storage, next
 			writeAuthorizationInternalError(logger, w, r, "prepare scoped response", err)
 			return
 		}
-		if response.status == api.StatusClientClosedRequest && api.IsClientCanceledContext(r.Context()) {
-			api.WriteClientClosed(w)
+		if api.IsRequestCanceledContext(r.Context()) && response.status == api.NewRequestCanceledError(r.Context()).Status {
+			api.WriteRequestCanceled(r.Context(), w)
 			return
 		}
 		if err := validateScopedResponse(r.Context(), store, *principal.Scope); err != nil {
-			if api.IsClientCanceled(r.Context(), err) {
+			if api.IsRequestCanceled(r.Context(), err) {
 				if response.status < http.StatusInternalServerError {
-					api.WriteClientClosed(w)
+					api.WriteRequestCanceled(r.Context(), w)
 				} else {
-					// Client cancellation is expected and doesn't need an error log.
+					// Request cancellation is expected and doesn't need an error log.
 					if apiErr, ok := errors.AsType[*api.APIError](err); ok {
 						api.WriteEnvelope(w, apiErr.Status, apiErr.Code, apiErr.Message)
 					} else {

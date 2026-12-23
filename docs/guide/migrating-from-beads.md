@@ -1,7 +1,7 @@
 ---
 title: Migrating from Beads
 description: Compare Kata with Beads and migrate Beads projects while preserving supported issue data.
-last_edited: 2026-12-23
+last_edited: 2026-12-22
 ---
 
 # Migrating from Beads
@@ -106,7 +106,7 @@ internal import mapping, and a footer appended to the issue body.
 | `created_by` | author | Falls back to `--as` / `$KATA_AUTHOR` when empty. |
 | `created_at` / `updated_at` | same | Preserved. A closed issue with no `closed_at` uses `updated_at`. |
 | `close_reason` | close reason | `done`, `wontfix`, `duplicate` are kept; any other reason becomes `done`. |
-| `dependencies` | `blocks` links | If Beads issue A depends on B, Kata records `B blocks A`. |
+| `dependencies` | `blocks`, `parent`, or `related` links | Depends on the dependency type. See below. |
 | comments | comments | Pulled with `bd comments`; legacy numeric comment IDs are preserved as decimal strings. |
 
 ### Status mapping
@@ -118,14 +118,31 @@ status) to **open**, and `done`, `merged`, `wontfix`, `duplicate`, and
 `closed`, Kata keeps it as a `beads-status:<raw>` label, so an `in_progress`
 issue becomes an open issue tagged `beads-status:in_progress`.
 
+### Dependency mapping
+
+When Beads issue A depends on B, the dependency type decides the Kata link:
+
+| Beads type | Kata link |
+| --- | --- |
+| `blocks`, `conditional-blocks`, `waits-for`, or no type | `B blocks A` |
+| `parent-child` | B is the parent of A |
+| any other type, such as `related` or `discovered-from` | A and B are `related` |
+
+In Beads, a blocked parent also blocks its subtasks. In Kata, subtasks
+can be ready even when their parent is blocked.
+
+A Kata issue has at most one parent. If A already has a different parent in
+Kata, the importer keeps it and skips the Beads one. Parent links that would
+form a cycle abort the import.
+
 ## What does not carry over
 
 - **Dolt history, branches, and merges.** The importer reads one current
   snapshot.
 - **Beads memories.** Excluded with `--no-memories`; versions without that flag
   predate memories.
-- **Dependency types.** Every dependency becomes a `blocks` link; `parent` and
-  `related` are not generated.
+- **Exact dependency types.** Kata keeps only the link in the table above. For
+  example, `conditional-blocks` becomes a plain `blocks` link.
 - **In-progress states.** Kept as `beads-status:` labels, not as a Kata status.
 - **Out-of-range priorities.** Dropped; the original priority is not preserved
   in the body footer.
@@ -138,28 +155,43 @@ normalized metadata by reading the issue.
 
 ## Re-running is safe
 
-You can migrate in stages: import, keep working in Beads, and import again to
-catch up. Kata recognizes each issue by its Beads ID, so importing again does
-not create duplicates. It updates issues whose Beads copy changed since the
-last import. If you edited an issue in Kata after its last change in Beads,
-Kata keeps your edits.
+The import is idempotent. Because it keys each issue on its Beads ID, a second
+run updates issues whose Beads copy changed since the last import and leaves
+the content of the rest alone. You can run a staged migration: import, keep
+working in Beads, and re-import to catch up.
 
-**New dependencies.** When an import creates or updates an issue, it also adds
-any missing links to the issues that block it in the same transaction, even if
-those blockers have not changed. This brings back a link you removed in Kata if
-the waiting issue later changes in Beads.
+When the Beads copy has changed, a title, status, owner, priority, or label you
+changed only in Kata keeps your value. If both sides changed the same field,
+Beads wins, except that a reopen in Kata made after the Beads close keeps the
+issue open. Comments and labels you added in Kata stay and don't block the
+update.
 
-**Dependencies you need to check.** If you add only a dependency in Beads, the
-waiting issue may not count as changed. Kata then can't tell a new dependency
-from a link you removed in Kata, so it does not add the link. If both issues
-are open in Beads and Kata, it prints a warning with the command to add it.
-The warning repeats on each import while the link is missing. Use `--quiet` to
-hide it.
+Any newer Beads version replaces the body, including your Kata edits to it,
+because the footer records the Beads update time. Put notes you want to keep in
+comments.
 
-**Dependencies you remove in Beads.** A link added this way is removed only
-when the blocking issue itself changes in Beads and no longer has the dependency.
-To remove it yourself, run
-`kata edit <waiting-issue> --remove-blocked-by <blocker>`.
+After upgrading to schema 67, re-importing an unchanged Beads issue protects your
+other local edits from its next Beads update. If the first import already has a
+newer version, it can replace them.
+
+Links you add or remove in Kata stay that way when the Beads issues haven't
+changed.
+
+If the waiting issue is new or updated in Beads, Kata adds its blocking
+dependencies even when the blocker hasn't changed. If both issues are open
+in Beads and Kata and the link is missing after import, Kata prints a warning
+with the command to add it, unless you use `--quiet`.
+
+Beads doesn't update an issue's timestamp when you add, move, or remove a
+dependency, so a re-import can miss it and keep the old link. To apply the
+change, edit an issue's description in Beads before you import again: the old
+blocking issue to remove a blocker, or the dependent issue to add one or
+change other dependency types.
+
+Earlier versions of Kata imported every dependency as a `blocks` link, so an
+epic could block its own children. To correct a project imported that way,
+upgrade Kata, including the daemon, and run the import again from the same Beads
+workspace. It replaces the wrong `blocks` links with `parent` or `related` links.
 
 ## Not the same as a kata backup
 

@@ -1,8 +1,10 @@
 package db
 
 import (
+	"database/sql/driver"
 	"encoding/json/v2"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 )
@@ -135,11 +137,21 @@ func ImportOwnsSameSourceVersionTitle(mapping ImportMapping, existing Issue, ite
 		SameImportTimestamp(existing.UpdatedAt, item.UpdatedAt)
 }
 
+// ImportClosesPublished reports whether an import still has to apply a close
+// that happened upstream before the publication was recorded.
+func ImportClosesPublished(mapping ImportMapping, existing Issue, item ImportItem) bool {
+	return mapping.SourceSnapshot != nil && mapping.SourceSnapshot.ClosedBeforeAttach && item.Status == "closed" && existing.Status == "open"
+}
+
 // ImportOwnsSameSourceVersionStatus permits derived workflow changes only
 // while the provider owns the exact stored scalar version. It cannot override
 // a newer local edit or give an older replay current-version authority.
-func ImportOwnsSameSourceVersionStatus(params ImportBatchParams, mapping ImportMapping, existing Issue, item ImportItem) bool {
-	if !params.ReconcileStatusForUnchanged || mapping.SourceUpdatedAt == nil ||
+func ImportOwnsSameSourceVersionStatus(params ImportBatchParams, mapping ImportMapping, existing Issue, item ImportItem, reopenedAt time.Time) bool {
+	if ImportClosesPublished(mapping, existing, item) {
+		return !reopenedAt.After(*item.ClosedAt)
+	}
+	if (mapping.SourceSnapshot != nil && mapping.SourceSnapshot.Title != nil) ||
+		!params.ReconcileStatusForUnchanged || mapping.SourceUpdatedAt == nil ||
 		!SameImportTimestamp(*mapping.SourceUpdatedAt, item.UpdatedAt) ||
 		!SameImportTimestamp(existing.UpdatedAt, item.UpdatedAt) {
 		return false
@@ -147,24 +159,14 @@ func ImportOwnsSameSourceVersionStatus(params ImportBatchParams, mapping ImportM
 	return item.Status != existing.Status || !equalImportOptionalString(item.ClosedReason, existing.ClosedReason)
 }
 
-// ImportOwnsNewerSourceVersionOwner reports whether a source-owned owner
-// changed in a source version newer than the mapping's last observation while
-// a later local write keeps the row newer than that version.
-func ImportOwnsNewerSourceVersionOwner(params ImportBatchParams, mapping ImportMapping, existing Issue, item ImportItem) bool {
-	if !params.SourceOwnsOwner || mapping.SourceUpdatedAt == nil || !item.UpdatedAt.After(*mapping.SourceUpdatedAt) {
-		return false
+// WithImportedState records an upstream status applied without other fields.
+func (s *SourceSnapshot) WithImportedState(incoming *SourceSnapshot) *SourceSnapshot {
+	if s == nil || incoming == nil {
+		return nil
 	}
-	return !equalImportOptionalString(NormalizeImportOwner(item.Owner), NormalizeImportOwner(existing.Owner))
-}
-
-// ImportedOwnerOnlyItem applies only the source owner and keeps the other
-// local scalars, including status and the newer local updated_at.
-func ImportedOwnerOnlyItem(existing Issue, item ImportItem) ImportItem {
-	owner := item.Owner
-	item = ImportedStatusOnlyItem(existing, item)
-	item.Status, item.ClosedReason, item.ClosedAt = existing.Status, existing.ClosedReason, existing.ClosedAt
-	item.Owner = owner
-	return item
+	updated := *s
+	updated.ClosedBeforeAttach, updated.State = false, incoming.State
+	return &updated
 }
 
 // ImportedStatusOnlyItem preserves unrelated scalars when the provider's
@@ -203,6 +205,193 @@ func ImportedCreatedAtHealedPayload(source, externalID string, existing Issue, i
 	return string(encoded), nil
 }
 
+// SourceSnapshot records the last observed values, including an empty assignee
+// for unassigned issues. Labels omit the provider's own presentation labels.
+type SourceSnapshot struct {
+	// KeepPublishedOwner retains the native owner until the tracker assigns someone.
+	KeepPublishedOwner bool `json:"keep_published_owner,omitzero"`
+	// ClosedBeforeAttach marks an object that was closed upstream before its
+	// publication was recorded, so the first import still closes the issue.
+	ClosedBeforeAttach bool     `json:"closed_before_attach,omitzero"`
+	ImportedTitle      *string  `json:"imported_title,omitzero"`
+	Title              *string  `json:"title,omitzero"`
+	Body               *string  `json:"body,omitzero"`
+	State              *string  `json:"state,omitzero"`
+	Priority           *int64   `json:"priority,omitzero"`
+	Assignee           *string  `json:"assignee,omitzero"`
+	Labels             []string `json:"labels,omitzero"`
+}
+
+// Value encodes the snapshot as JSON text for storage.
+func (s SourceSnapshot) Value() (driver.Value, error) {
+	b, err := json.Marshal(s)
+	return string(b), err
+}
+
+// Scan decodes a snapshot from stored JSON text.
+func (s *SourceSnapshot) Scan(value any) error {
+	raw, ok := value.(string)
+	if !ok {
+		return fmt.Errorf("unexpected source snapshot type %T", value)
+	}
+	return json.Unmarshal([]byte(raw), s)
+}
+
+// SnapshotImport records source fields for comparison on the next import.
+func SnapshotImport(params ImportBatchParams, item ImportItem) *SourceSnapshot {
+	presentationLabels, observed := params.ReconcileLabelsForUnchanged[item.ExternalID]
+	if !params.SourceOwnsContent || (params.ReconcileLabelsForUnchanged != nil && !observed) {
+		return nil
+	}
+	owner := NormalizeImportOwner(item.Owner)
+	if owner == nil {
+		owner = new(string)
+	}
+	state := item.Status
+	if item.ClosedReason != nil {
+		state += ":" + *item.ClosedReason
+	}
+	if item.ClosedAt != nil && !item.ClosedAtFromEdit {
+		state += ":" + item.ClosedAt.UTC().Format(time.RFC3339Nano)
+	}
+	labels := slices.DeleteFunc(append([]string{}, item.Labels...), func(label string) bool {
+		return slices.Contains(presentationLabels, label)
+	})
+	slices.Sort(labels)
+	if item.SourceTitle == nil {
+		item.SourceTitle = &item.Title
+	}
+	if item.SourceBody == nil {
+		item.SourceBody = &item.Body
+	}
+	return &SourceSnapshot{Title: item.SourceTitle, ImportedTitle: &item.Title, Body: item.SourceBody, State: &state, Assignee: owner, Priority: item.Priority, Labels: slices.Compact(labels)}
+}
+
+// ImportChangedLabels lists the labels the source added or removed since the
+// last snapshot, plus its presentation labels. Nil means every label.
+func ImportChangedLabels(previous, incoming *SourceSnapshot, presentationLabels []string) map[string]bool {
+	if previous == nil || previous.Labels == nil || incoming == nil {
+		return nil
+	}
+	changed := map[string]bool{}
+	for _, label := range presentationLabels {
+		changed[label] = true
+	}
+	for _, label := range slices.Concat(previous.Labels, incoming.Labels) {
+		if !slices.Contains(previous.Labels, label) || !slices.Contains(incoming.Labels, label) {
+			changed[label] = true
+		}
+	}
+	return changed
+}
+
+// ImportPresentationTitle reports whether to refresh a title's prefix. A local
+// title keeps its own text.
+func ImportPresentationTitle(mapping ImportMapping, existing Issue, item ImportItem, incoming *SourceSnapshot) bool {
+	previous := mapping.SourceSnapshot
+	if incoming == nil || previous == nil || previous.Title == nil {
+		return ImportOwnsSameSourceVersionTitle(mapping, existing, item)
+	}
+	return mapping.SourceUpdatedAt != nil && SameImportTimestamp(*mapping.SourceUpdatedAt, item.UpdatedAt) && item.Title != existing.Title &&
+		equalImportOptionalString(previous.Title, incoming.Title) && previous.matchesTitle(item, existing.Title)
+}
+
+func (s SourceSnapshot) matchesTitle(item ImportItem, title string) bool {
+	if s.ImportedTitle != nil {
+		return title == *s.ImportedTitle
+	}
+	// Older GitHub snapshots only recorded the unprefixed title.
+	return s.Title != nil && strings.TrimSpace(strings.TrimPrefix(title, item.TitlePrefix)) == *s.Title
+}
+
+// WithPresentationTitle records a prefix change without acknowledging other source changes.
+func (s *SourceSnapshot) WithPresentationTitle(title string) *SourceSnapshot {
+	if s == nil || s.Title == nil {
+		return nil
+	}
+	next := *s
+	next.ImportedTitle = &title
+	return &next
+}
+
+// ImportBaseline fills in fields missing from a pre-upgrade mapping without applying them.
+func ImportBaseline(mapping ImportMapping, item ImportItem, incoming *SourceSnapshot) *SourceSnapshot {
+	previous := mapping.SourceSnapshot
+	if incoming == nil || mapping.SourceUpdatedAt == nil || !SameImportTimestamp(*mapping.SourceUpdatedAt, item.UpdatedAt) || (previous != nil && previous.Title != nil) {
+		return nil
+	}
+	baseline := *incoming
+	if previous != nil {
+		baseline.KeepPublishedOwner = previous.KeepPublishedOwner
+	}
+	return &baseline
+}
+
+// ImportSourceNewer reports whether this observation can update the mapped issue.
+func ImportSourceNewer(mapping ImportMapping, existing Issue, item ImportItem, incoming *SourceSnapshot) bool {
+	if mapping.SourceUpdatedAt != nil && item.UpdatedAt.Before(*mapping.SourceUpdatedAt) {
+		return false
+	}
+	if incoming == nil {
+		return item.UpdatedAt.After(existing.UpdatedAt)
+	}
+	if mapping.SourceUpdatedAt == nil || !SameImportTimestamp(item.UpdatedAt, *mapping.SourceUpdatedAt) {
+		return true
+	}
+	// Two source edits can share a timestamp. Older mappings lack a full snapshot.
+	previous := mapping.SourceSnapshot
+	return previous != nil && previous.Title != nil && (!equalImportOptionalString(previous.Title, incoming.Title) ||
+		!equalImportOptionalString(previous.Body, incoming.Body) ||
+		!equalImportOptionalString(previous.State, incoming.State) ||
+		!equalImportOptionalString(previous.Assignee, incoming.Assignee) ||
+		!equalImportOptionalInt64(previous.Priority, incoming.Priority) ||
+		(item.UpdatedAtUnknown && previous.Labels != nil && !slices.Equal(previous.Labels, incoming.Labels)))
+}
+
+// ImportNeedsReopenTime limits history lookups to incoming closes that can change status.
+func ImportNeedsReopenTime(mapping ImportMapping, item ImportItem, incoming *SourceSnapshot) bool {
+	if incoming == nil || item.Status != "closed" {
+		return false
+	}
+	previous := mapping.SourceSnapshot
+	return (previous != nil && previous.ClosedBeforeAttach) ||
+		((previous == nil || !equalImportOptionalString(previous.State, incoming.State)) && ImportSourceNewer(mapping, Issue{}, item, incoming))
+}
+
+// ImportedContent merges source changes with local edits and reports whether to apply the update.
+func ImportedContent(params ImportBatchParams, mapping ImportMapping, existing Issue, item ImportItem, incoming *SourceSnapshot, reopenedAt time.Time) (ImportItem, bool) {
+	newer := ImportSourceNewer(mapping, existing, item, incoming)
+	if !newer || incoming == nil {
+		return item, newer
+	}
+	previous := mapping.SourceSnapshot
+	if previous == nil {
+		previous = &SourceSnapshot{}
+	}
+	if equalImportOptionalString(previous.Title, incoming.Title) && !previous.matchesTitle(item, existing.Title) {
+		item.Title = existing.Title
+	}
+	if equalImportOptionalString(previous.Body, incoming.Body) {
+		item.Body = existing.Body
+	}
+	if equalImportOptionalString(previous.State, incoming.State) || (item.Status == "closed" && reopenedAt.After(*item.ClosedAt)) {
+		item.Status, item.ClosedReason, item.ClosedAt = existing.Status, existing.ClosedReason, existing.ClosedAt
+	}
+	incoming.KeepPublishedOwner = previous.KeepPublishedOwner && *incoming.Assignee == ""
+	if incoming.KeepPublishedOwner || !params.SourceOwnsOwner && (equalImportOptionalString(previous.Assignee, incoming.Assignee) || (previous.Assignee == nil && *incoming.Assignee == "")) {
+		item.Owner = existing.Owner
+	} else {
+		item.ClearAssignmentExpiry = true
+	}
+	if equalImportOptionalInt64(previous.Priority, incoming.Priority) {
+		item.Priority = existing.Priority
+	}
+	if existing.UpdatedAt.After(item.UpdatedAt) {
+		item.UpdatedAt = existing.UpdatedAt
+	}
+	return item, true
+}
+
 // ImportedIssueUpdatedPayload builds the scalar diff folded by import update events.
 func ImportedIssueUpdatedPayload(source, externalID string, existing Issue, item ImportItem) (string, error) {
 	payload := map[string]any{
@@ -231,7 +420,7 @@ func ImportedIssueUpdatedPayload(source, externalID string, existing Issue, item
 	if !equalImportOptionalTime(existing.ClosedAt, item.ClosedAt) {
 		payload["closed_at"] = optionalFormattedTime(item.ClosedAt)
 	}
-	if item.Status == "closed" && existing.AssignmentExpiresOn != nil {
+	if (item.ClearAssignmentExpiry || item.Status == "closed") && existing.AssignmentExpiresOn != nil {
 		payload["assignment_expires_on"] = nil
 	}
 	if item.CreatedAt.Before(existing.CreatedAt) {
@@ -254,10 +443,11 @@ func NormalizeImportOwner(owner *string) *string {
 
 // ImportLabelReconcileFilter keeps stale upstream labels out of presentation
 // refreshes. A nil filter reconciles all labels for created/newer issue rows;
-// otherwise only the provider's explicit presentation labels are eligible.
-func ImportLabelReconcileFilter(params ImportBatchParams, item ImportItem, created, sourceNewer, sourceCurrent bool) (map[string]bool, bool) {
+// otherwise only the provider's explicit presentation labels are eligible. A
+// newer row with changed labels reconciles only those.
+func ImportLabelReconcileFilter(params ImportBatchParams, item ImportItem, created, sourceNewer, sourceCurrent bool, changed map[string]bool) (map[string]bool, bool) {
 	if created || sourceNewer {
-		return nil, true
+		return changed, true
 	}
 	labels := params.ReconcileLabelsForUnchanged[item.ExternalID]
 	if !sourceCurrent || len(labels) == 0 {
@@ -296,22 +486,27 @@ func ImportItemLinkTypeAuthoritative(item ImportItem, linkType string) bool {
 	return true
 }
 
-// ImportNewBlockerLinks returns the blocks links an unchanged Beads blocker
-// gains to waiting items this batch creates or updates, keyed by external ID.
-func ImportNewBlockerLinks(source string, item ImportItem, changed func(externalID string) bool) map[string]ImportLink {
-	if source != "beads" {
-		return nil
+// ImportSourceCurrent reports whether the export is at least as recent as the last import.
+func ImportSourceCurrent(previous *time.Time, updated time.Time) bool {
+	return previous != nil && (SameImportTimestamp(*previous, updated) || updated.After(*previous))
+}
+
+// ImportLinkCanPrune limits an unchanged Beads issue to replacing the blockers
+// older imports made from other dependency types. The importer can't add every
+// link an unchanged issue gained, so removing more would lose relationships.
+// peer returns a batch item and whether this export is current for it.
+func ImportLinkCanPrune(source string, newer bool, issueID, linkID string, peer func(string) (ImportItem, bool)) bool {
+	if source != "beads" || newer {
+		return true
 	}
-	var desired map[string]ImportLink
-	for _, link := range item.Links {
-		if link.Type == "blocks" && changed(link.TargetExternalID) {
-			if desired == nil {
-				desired = make(map[string]ImportLink)
-			}
-			desired[ImportLinkExternalID(item.ExternalID, link)] = link
-		}
+	target, ok := strings.CutPrefix(linkID, issueID+":blocks:")
+	if !ok {
+		return false
 	}
-	return desired
+	item, current := peer(target)
+	return current && slices.ContainsFunc(item.Links, func(link ImportLink) bool {
+		return link.Type != "blocks" && link.TargetExternalID == issueID
+	})
 }
 
 // ImportLinkReconcileFilter selects link types eligible for this import pass.
@@ -319,9 +514,11 @@ func ImportLinkReconcileFilter(
 	params ImportBatchParams,
 	item ImportItem,
 	created bool,
-	sourceNewer bool,
+	sourceNewer, sourceCurrent bool,
 ) (map[string]bool, bool) {
-	if created || sourceNewer {
+	// Older Beads imports turned every dependency into a blocker. A current
+	// export can correct those managed links without rewriting issue content.
+	if created || sourceNewer || (params.Source == "beads" && sourceCurrent) {
 		return nil, true
 	}
 	if len(params.ReconcileLinkTypesForUnchanged) == 0 {
@@ -368,6 +565,9 @@ func validImportClosedReason(reason string) bool {
 		return false
 	}
 }
+
+// InvalidLabelMessage describes the rule enforced by ValidLabel.
+const InvalidLabelMessage = "label must match charset [a-z0-9._:-] and length 1..64"
 
 // ValidLabel reports whether label satisfies the stored label rule: charset
 // [a-z0-9._:-] and length 1..64.

@@ -86,8 +86,11 @@ it('lists a rule, opens its stop dialog, and responds to authority changes', asy
   })
   await fireEvent.click(await screen.findByRole('button', { name: /1 repeating task/ }))
   expect(screen.getByText('Weekly task')).toBeTruthy()
+  const next = 'Weekly · Next Nov 29 once the latest task is done'
+  expect(screen.getByText(next)).toBeTruthy()
   await fireEvent.click(screen.getByRole('button', { name: /Stop repeating/ }))
-  expect(screen.getByRole('dialog', { name: 'Stop repeating' })).toBeTruthy()
+  const stopDialog = screen.getByRole('dialog', { name: 'Stop repeating' })
+  expect(within(stopDialog).getByText(next)).toBeTruthy()
   await view.rerender({ draftFenceGeneration: 1 })
   expect(screen.queryByRole('dialog', { name: 'Stop repeating' })).toBeNull()
   expect(screen.getByRole('button', { name: 'Edit' })).toBeTruthy()

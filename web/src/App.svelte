@@ -72,7 +72,12 @@
     type WebDaemonInfo,
     type WebDaemonRoster,
   } from './lib/daemons/client'
-  import { loadDaemonRoute, saveDaemonRoute } from './lib/daemons/state'
+  import {
+    loadDaemonRoute,
+    loadDaemonSelection,
+    saveDaemonRoute,
+    saveDaemonSelection,
+  } from './lib/daemons/state'
   import {
     AuthenticationRequiredError,
     clearSessionCredentials,
@@ -137,7 +142,8 @@
     history.replaceState(null, '', `/kata${window.location.search}${window.location.hash}`)
   }
   const launch = consumeLaunchFragment(window.location, history.replaceState.bind(history))
-  const launchDaemonID = launch.daemonID
+  if (launch.daemonID) saveDaemonSelection(launch.daemonID)
+  const launchDaemonID = launch.daemonID ?? loadDaemonSelection()
   const directDaemonTarget = launch.directTarget === true || mountedApplication
   const selectedAuthentication = selectAuthenticationMode(launch)
   const initialRoute = parseRoute(new URL(window.location.href))
@@ -1763,6 +1769,7 @@
     referenceAbort?.abort()
     references = undefined
     activeDaemonID = id
+    saveDaemonSelection(id)
     explicitDaemonID = id
     linkUpgradeRequired = false
     route = restored
@@ -1797,6 +1804,7 @@
     daemonError = `Could not connect to ${id}`
     if (sourceDaemon && sourceRoute) {
       activeDaemonID = sourceDaemon
+      saveDaemonSelection(sourceExplicitDaemon ?? '')
       explicitDaemonID = sourceExplicitDaemon
       route = sourceRoute
       acceptedRoute = undefined

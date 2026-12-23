@@ -91,7 +91,7 @@ func addLabelHandler(cfg ServerConfig) func(context.Context, *api.AddLabelReques
 			out.Body.Changed = false
 			return out, nil
 		case errors.Is(err, db.ErrLabelInvalid):
-			return nil, api.NewError(400, "validation", invalidLabelMessage, "", nil)
+			return nil, api.NewError(400, "validation", db.InvalidLabelMessage, "", nil)
 		case errors.Is(err, db.ErrFederatedReadOnly):
 			return nil, federationReadOnlyError(err)
 		case err != nil:
@@ -116,8 +116,6 @@ func addLabelHandler(cfg ServerConfig) func(context.Context, *api.AddLabelReques
 	}
 }
 
-const invalidLabelMessage = "label must match charset [a-z0-9._:-] and length 1..64"
-
 func priorityLabelError(ctx context.Context, store db.Storage, issue db.Issue) error {
 	project, err := activeProjectByID(ctx, store, issue.ProjectID)
 	if err != nil {
@@ -139,7 +137,7 @@ func updateLabelsHandler(cfg ServerConfig) func(context.Context, *api.UpdateLabe
 		// The stores skip a remove that matches nothing without validating it,
 		// so a mistyped remove would leave the issue carrying both labels.
 		if slices.ContainsFunc(slices.Concat(in.Body.Add, in.Body.Remove), func(l string) bool { return !db.ValidLabel(l) }) {
-			return nil, api.NewError(400, "validation", invalidLabelMessage, "", nil)
+			return nil, api.NewError(400, "validation", db.InvalidLabelMessage, "", nil)
 		}
 		add, remove := in.Body.Add, in.Body.Remove
 		if len(add) == 0 && len(remove) == 0 {
@@ -177,7 +175,7 @@ func updateLabelsHandler(cfg ServerConfig) func(context.Context, *api.UpdateLabe
 		case errors.As(err, &revConflict):
 			return nil, issueRevisionConflictError(revConflict.CurrentRevision)
 		case errors.Is(err, db.ErrLabelInvalid):
-			return nil, api.NewError(400, "validation", invalidLabelMessage, "", nil)
+			return nil, api.NewError(400, "validation", db.InvalidLabelMessage, "", nil)
 		case errors.Is(err, db.ErrNotFound):
 			return nil, api.NewError(404, "issue_not_found", "issue not found", "", nil)
 		case errors.Is(err, db.ErrFederatedReadOnly):

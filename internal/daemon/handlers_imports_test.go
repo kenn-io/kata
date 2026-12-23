@@ -313,6 +313,8 @@ func TestImportEndpoint_FederatedExistingIssueDeniesOtherLeaseHolder(t *testing.
 	require.Len(t, first.Items, 1)
 	issue, err := env.DB.IssueByShortID(ctx, project.ID, first.Items[0].IssueShortID, db.IncludeDeletedNo)
 	require.NoError(t, err)
+	_, _, err = env.DB.CreateComment(ctx, db.CreateCommentParams{IssueID: issue.ID, Author: "editor", Body: "Local note"})
+	require.NoError(t, err)
 	_, err = env.DB.UpsertFederationBinding(ctx, db.FederationBinding{
 		ProjectID:            project.ID,
 		Role:                 db.FederationRoleHub,
@@ -354,6 +356,32 @@ func TestImportEndpoint_FederatedExistingIssueDeniesOtherLeaseHolder(t *testing.
 	unchanged, err := env.DB.IssueByID(ctx, issue.ID)
 	require.NoError(t, err)
 	assert.Equal(t, "Old title", unchanged.Title)
+}
+
+func TestImportEndpoint_FederatedPublishedCloseDeniesOtherLeaseHolder(t *testing.T) {
+	ctx := t.Context()
+	env := testenv.New(t)
+	project := createImportTestProject(t, env, "github.com/wesm/kata", "kata")
+	issue, _, err := env.DB.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: "Published", Author: "alice"})
+	require.NoError(t, err)
+	recorded := time.Date(2026, 5, 1, 11, 0, 0, 0, time.UTC)
+	_, err = env.DB.UpsertImportMapping(ctx, db.ImportMappingParams{ProjectID: project.ID, Source: "beads", ObjectType: "issue", ExternalID: "beads-1", IssueID: &issue.ID, SourceUpdatedAt: &recorded, SourceSnapshot: &db.SourceSnapshot{ClosedBeforeAttach: true}})
+	require.NoError(t, err)
+	_, err = env.DB.EnableProjectFederation(ctx, project.ID, "tester")
+	require.NoError(t, err)
+	_, err = env.DB.AcquireClaim(ctx, db.AcquireClaimParams{ProjectID: project.ID, IssueRef: issue.ShortID, Principal: db.ClaimPrincipal{HolderInstanceUID: env.DB.InstanceUID(), Holder: "other", ClientKind: "cli"}, ClaimKind: "hard", Now: time.Now().UTC()})
+	require.NoError(t, err)
+	closed := map[string]any{"actor": "importer", "source": "beads", "items": []map[string]any{{
+		"external_id": "beads-1", "title": "Published", "author": "alice", "status": "closed", "closed_reason": "done",
+		"created_at": "2026-05-01T10:00:00Z", "updated_at": "2026-05-01T10:30:00Z", "closed_at": "2026-05-01T10:30:00Z",
+	}}}
+
+	resp, raw := envDoRaw(t, env, http.MethodPost, importEndpointPath(project.ID), closed, nil)
+
+	assertAPIError(t, resp.StatusCode, raw, http.StatusConflict, "claim_denied")
+	unchanged, err := env.DB.IssueByID(ctx, issue.ID)
+	require.NoError(t, err)
+	assert.Equal(t, "open", unchanged.Status)
 }
 
 func TestImportEndpoint_FederatedCommentOnlyImportBypassesOtherLeaseHolder(t *testing.T) {
@@ -651,6 +679,11 @@ func TestImportEndpoint_FederatedImportLinkRemovalDeniesOtherPeerLeaseHolder(t *
 	assertAPIError(t, resp.StatusCode, raw, http.StatusConflict, "claim_denied")
 	_, err = env.DB.LinkByID(ctx, link.ID)
 	assert.NoError(t, err)
+
+	// A partial replay can't remove the link to the absent peer.
+	replay := updateWithoutLink["items"].([]map[string]any)[0]
+	replay["title"], replay["updated_at"] = "Source", "2026-05-01T10:00:00Z"
+	envPostJSON(t, env, importEndpointPath(project.ID), updateWithoutLink, &struct{}{})
 }
 
 func TestImportEndpoint_PriorityRoundtrips(t *testing.T) {
@@ -773,37 +806,125 @@ func TestImportEndpoint_AcceptsLargeBody(t *testing.T) {
 		"large import body rejected (status=%d body=%s)", resp.StatusCode, string(raw))
 }
 
+func claimImportIssue(t *testing.T, env *testenv.Env, pid, id int64) {
+	t.Helper()
+	issue, err := env.DB.IssueByID(t.Context(), id)
+	require.NoError(t, err)
+	acquireClaimGateIssue(t, env, db.Project{ID: pid}, issue, "other")
+}
+
+func postFederatedImport(t *testing.T, env *testenv.Env, pid int64, items ...map[string]any) {
+	t.Helper()
+	envPostJSON(t, env, importEndpointPath(pid), map[string]any{
+		"actor": "importer", "source": "beads", "items": items,
+	}, &struct{}{})
+}
+
+func TestImportEndpoint_FederatedDeletedIssueAndLinkTarget(t *testing.T) {
+	ctx := t.Context()
+	env := testenv.New(t)
+	pid := createImportTestProject(t, env, "github.com/wesm/kata", "kata").ID
+	_, err := env.DB.EnableProjectFederation(ctx, pid, "tester")
+	require.NoError(t, err)
+	parent := importEndpointItem(map[string]any{"external_id": "parent", "title": "Parent"})
+	postFederatedImport(t, env, pid, parent)
+	mapping, err := env.DB.ImportMappingBySource(ctx, pid, "beads", "issue", "parent")
+	require.NoError(t, err)
+	claimImportIssue(t, env, pid, *mapping.IssueID)
+	deleted, _, _, err := env.DB.SoftDeleteIssue(ctx, *mapping.IssueID, "other", "")
+	require.NoError(t, err)
+	parent["title"] = "Edited"
+	parent["updated_at"] = deleted.UpdatedAt.Add(time.Hour).Format(time.RFC3339)
+	stored := func() db.Issue {
+		t.Helper()
+		issue, err := env.DB.IssueByID(ctx, *mapping.IssueID)
+		require.NoError(t, err)
+		return issue
+	}
+	onlyHolderCanImport := func() {
+		t.Helper()
+		before := stored()
+		edit := map[string]any{"actor": "importer", "source": "beads", "items": []map[string]any{parent}}
+		resp, raw := envDoRaw(t, env, http.MethodPost, importEndpointPath(pid), edit, nil)
+		assertAPIError(t, resp.StatusCode, raw, http.StatusConflict, "claim_denied")
+		assert.Equal(t, before, stored())
+		edit["actor"] = "other"
+		envPostJSON(t, env, importEndpointPath(pid), edit, &struct{}{})
+	}
+	onlyHolderCanImport()
+	assert.Equal(t, "Edited", stored().Title)
+	// Corrections that keep the source timestamp.
+	parent["title"] = "Corrected"
+	onlyHolderCanImport()
+	assert.Equal(t, "Corrected", stored().Title)
+	created := stored().CreatedAt.Add(-time.Hour)
+	parent["created_at"] = created.Format(time.RFC3339)
+	onlyHolderCanImport()
+	assert.Equal(t, created.Unix(), stored().CreatedAt.Unix())
+	postFederatedImport(t, env, pid, parent) // unchanged
+	postFederatedImport(t, env, pid, importEndpointItem(map[string]any{
+		"external_id": "child", "title": "Child",
+		"links": []map[string]any{{"type": "parent", "target_external_id": "parent"}},
+	}))
+}
+
+func TestImportEndpoint_FederatedDeletedSourceRespectsPeerClaim(t *testing.T) {
+	for _, action := range []string{"add", "remove"} {
+		t.Run(action, func(t *testing.T) {
+			ctx := t.Context()
+			env := testenv.New(t)
+			pid := createImportTestProject(t, env, "github.com/wesm/kata", "kata").ID
+			source := importEndpointItem(map[string]any{"external_id": "source"})
+			peer := importEndpointItem(map[string]any{"external_id": "peer"})
+			links := []map[string]any{{"type": "blocks", "target_external_id": "peer"}}
+			if action == "remove" {
+				source["links"] = links
+			}
+			postFederatedImport(t, env, pid, source, peer)
+			from, err := env.DB.ImportMappingBySource(ctx, pid, "beads", "issue", "source")
+			require.NoError(t, err)
+			to, err := env.DB.ImportMappingBySource(ctx, pid, "beads", "issue", "peer")
+			require.NoError(t, err)
+			deleted, _, _, err := env.DB.SoftDeleteIssue(ctx, *from.IssueID, "alice", "")
+			require.NoError(t, err)
+			_, err = env.DB.EnableProjectFederation(ctx, pid, "tester")
+			require.NoError(t, err)
+			claimImportIssue(t, env, pid, *to.IssueID)
+
+			req := map[string]any{"actor": "importer", "source": "beads", "items": []map[string]any{source}}
+			source["updated_at"] = deleted.UpdatedAt.Add(time.Hour).Format(time.RFC3339)
+			if action == "add" {
+				source["links"] = links
+			} else {
+				delete(source, "links")
+			}
+			resp, raw := envDoRaw(t, env, http.MethodPost, importEndpointPath(pid), req, nil)
+			assertAPIError(t, resp.StatusCode, raw, http.StatusConflict, "claim_denied")
+			_, err = env.DB.LinkByEndpoints(ctx, *from.IssueID, *to.IssueID, "blocks")
+			if action == "add" {
+				require.ErrorIs(t, err, db.ErrNotFound)
+			} else {
+				require.NoError(t, err)
+			}
+		})
+	}
+}
+
 func TestImportEndpoint_FederatedBeadsBlockerClaim(t *testing.T) {
 	ctx := t.Context()
 	env := testenv.New(t)
-	project := createImportTestProject(t, env, "github.com/example/project", "project")
-	item := func(id string) map[string]any {
-		return map[string]any{"external_id": id, "title": id, "author": "alice", "status": "open", "created_at": "2026-05-01T10:00:00Z", "updated_at": "2026-05-01T10:00:00Z"}
-	}
-	base := item("base")
-	base["links"] = []map[string]string{{"type": "blocks", "target_external_id": "first"}}
-	items := []map[string]any{base, item("first")}
-	body := map[string]any{"actor": "importer", "source": "beads", "items": items}
-	path := importEndpointPath(project.ID)
-	envPostJSON(t, env, path, body, &struct{}{})
-	mapping, err := env.DB.ImportMappingBySource(ctx, project.ID, "beads", "issue", "base")
+	pid := createImportTestProject(t, env, "github.com/example/project", "project").ID
+	_, err := env.DB.EnableProjectFederation(ctx, pid, "tester")
 	require.NoError(t, err)
-	require.NotNil(t, mapping.IssueID)
-	issue, err := env.DB.IssueByID(ctx, *mapping.IssueID)
+	base := importEndpointItem(map[string]any{"external_id": "base"})
+	postFederatedImport(t, env, pid, base)
+	mapping, err := env.DB.ImportMappingBySource(ctx, pid, "beads", "issue", "base")
 	require.NoError(t, err)
-	_, err = env.DB.EnableProjectFederation(ctx, project.ID, "tester")
-	require.NoError(t, err)
-	_, err = env.DB.AcquireClaim(ctx, db.AcquireClaimParams{
-		ProjectID: project.ID, IssueRef: issue.ShortID,
-		Principal: db.ClaimPrincipal{HolderInstanceUID: env.DB.InstanceUID(), Holder: "other", ClientKind: "cli"},
-		ClaimKind: "hard", Now: time.Now().UTC(),
-	})
-	require.NoError(t, err)
-	envPostJSON(t, env, path, body, &struct{}{})
-	base["links"] = []map[string]string{{"type": "blocks", "target_external_id": "first"}, {"type": "blocks", "target_external_id": "second"}}
-	body["items"] = append(items, item("second"))
-	resp, raw := envDoRaw(t, env, http.MethodPost, path, body, nil)
+	claimImportIssue(t, env, pid, *mapping.IssueID)
+	base["links"] = []map[string]string{{"type": "blocks", "target_external_id": "new"}}
+	items := []map[string]any{base, importEndpointItem(map[string]any{"external_id": "new"})}
+	resp, raw := envDoRaw(t, env, http.MethodPost, importEndpointPath(pid), map[string]any{
+		"actor": "importer", "source": "beads", "items": items,
+	}, nil)
 	assertAPIError(t, resp.StatusCode, raw, http.StatusConflict, "claim_denied")
-	_, err = env.DB.ImportMappingBySource(ctx, project.ID, "beads", "issue", "second")
-	assert.ErrorIs(t, err, db.ErrNotFound)
 }
