@@ -25,15 +25,16 @@ enforce the gate itself:
 ## Create a three-stage run
 
 Run these commands in the [workspace and project](../guide/workspaces-projects.md)
-you want to use. The example uses `jq` to capture issue refs. Set `key` to a
-new value for each run. The titles include it so that Kata does not refuse a new
-run as a [look-alike](../reference/cli.md#issue-lifecycle) of an earlier one. If
-a response is lost, retry the same create request with its original key. Kata
+you want to use. The example uses `jq` to capture issue refs. Before each new
+run, set `key` to a new value; reusing a key, or changing only its letter case,
+does not start a new run. The titles include it so that Kata does not refuse a
+new run as a [look-alike](../reference/cli.md#issue-lifecycle) of an earlier one.
+If a response is lost, retry the same create request with its original key. Kata
 retains creation keys for seven days.
 
 ```sh
 key=run-1
-run=$(kata create "Review run ($key)" --idempotency-key "$key" --json | jq -r .issue.short_id)
+run=$(kata create "Review run ($key)" --idempotency-key "$key-run" --json | jq -r .issue.short_id)
 draft=$(kata create "Draft brief ($key)" --parent "$run" --label stage --idempotency-key "$key-draft" --json | jq -r .issue.short_id)
 approval=$(kata create "Approve brief ($key)" --parent "$run" --blocked-by "$draft" --owner reviewer --label stage --idempotency-key "$key-approval" --json | jq -r .issue.short_id)
 publish=$(kata create "Publish summary ($key)" --parent "$run" --blocked-by "$approval" --label stage --idempotency-key "$key-publish" --json | jq -r .issue.short_id)
