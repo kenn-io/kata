@@ -465,6 +465,8 @@ jobs:
         if: *go-tests-needed
         env: &go-test-env
           KATA_TEST_FAST_SQLITE: "1"
+          # The same condition as the PostgreSQL job.
+          POSTGRES_JOB_RUNS: ${{ needs.changes.result != 'success' || needs.changes.outputs.all == 'true' || contains(fromJSON(needs.changes.outputs.groups), 'postgres') }}
           # The PostgreSQL job runs POSTGRES_PACKAGES and POSTGRES_TESTS, and this job
           # runs everything else. A test here that needs PostgreSQL fails.
           KATA_TEST_POSTGRES_AUTO_CONTAINER: fail
@@ -531,18 +533,29 @@ jobs:
           run_tests go-cli-2 ./cmd/kata -skip "$shard|Postgres|$POSTGRES_TESTS" > "$RUNNER_TEMP/go-cli-2.log" 2>&1 & cli_2=$!
           failed=0
           run_tests go "$packages" -skip "$POSTGRES_TESTS" || failed=1
+          # Most pull requests do not start the PostgreSQL job. Run what it would have run
+          # without a database then: tests that need one skip, and the rest still count.
+          if [ "$POSTGRES_JOB_RUNS" != true ]; then
+            export KATA_TEST_POSTGRES_AUTO_CONTAINER=0
+            run_tests go-no-postgres "$POSTGRES_PACKAGES" || failed=1
+            # Keep these packages aligned with the PostgreSQL job's single tests.
+            run_tests go-no-postgres-single "./cmd/kata ./internal/client ./internal/daemon ./internal/federation
+              ./internal/mcp ./internal/rootbridge" -run "Postgres|$POSTGRES_TESTS" || failed=1
+          fi
           wait "$cli_1" || failed=1
           wait "$cli_2" || failed=1
           cat "$RUNNER_TEMP/go-cli-1.log" "$RUNNER_TEMP/go-cli-2.log"
           exit "$failed"
 
       - name: Upload Go test results
-        if: failure() || github.run_attempt > 1 || hashFiles('gotestsum/go-reruns.txt', 'gotestsum/go-cli-*-reruns.txt') != ''
+        if: failure() || github.run_attempt > 1 || hashFiles('gotestsum/go-reruns.txt', 'gotestsum/go-no-postgres*-reruns.txt', 'gotestsum/go-cli-*-reruns.txt') != ''
         uses: actions/upload-artifact@v7.0.2
         with:
           name: gotestsum-go-attempt-${{ github.run_attempt }}
           path: |
             gotestsum/go.json
+            gotestsum/go-no-postgres.json
+            gotestsum/go-no-postgres-single.json
             gotestsum/go-cli-1.json
             gotestsum/go-cli-2.json
           retention-days: 14
