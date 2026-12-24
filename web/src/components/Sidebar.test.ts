@@ -325,20 +325,18 @@ describe('Sidebar', () => {
     return input
   }
 
-  it('closes an empty new-project field on click-away without moving focus', async () => {
-    renderSidebar()
-    const input = await openCreateField()
-    input.blur()
-    await waitFor(() => expect(screen.queryByRole('textbox')).toBeNull())
-    expect(document.activeElement).toBe(document.body)
-  })
-
-  it('keeps a typed new-project name on click-away', async () => {
+  it('on click-away, keeps a typed name and closes an empty field without moving focus', async () => {
     renderSidebar()
     const input = await openCreateField()
     await fireEvent.input(input, { target: { value: 'example-project' } })
     input.blur()
     expect(screen.getByRole<HTMLInputElement>('textbox').value).toBe('example-project')
+
+    input.focus()
+    await fireEvent.input(input, { target: { value: '' } })
+    input.blur()
+    await waitFor(() => expect(screen.queryByRole('textbox')).toBeNull())
+    expect(document.activeElement).toBe(document.body)
   })
 
   it('keeps the field focused on a press inside its border', async () => {
