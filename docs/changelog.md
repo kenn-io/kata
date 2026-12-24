@@ -89,8 +89,9 @@ All notable changes to kata, grouped by release. Versioned releases start with
 - Keep blocked work out of `kata ready` when you import from Beads again. A new
   or updated issue now gets its new blocking dependencies even if the blocker
   hasn't changed. This also brings back such a link you removed in Kata. If you
-  add only a dependency in Beads, Kata warns that it is missing and prints the
-  command to add it. Upgrade a shared daemon as well. See
+  add only a blocking dependency in Beads and both issues are open in Kata, it
+  warns that the dependency is missing and prints the command to add it.
+  Upgrade a shared daemon as well. See
   [Migrating from Beads](guide/migrating-from-beads.md#re-running-is-safe).
 - Keep the source project's metadata, including the Inbox role, when you run
   `kata projects merge`. The target keeps its own value when both projects have
