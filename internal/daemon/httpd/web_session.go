@@ -528,7 +528,7 @@ func webLocalSPARequestAllowed(r *http.Request) bool {
 	case "federation":
 		return len(parts) == 3 && parts[2] == "status" && r.Method == http.MethodGet
 	case "issue-sync":
-		return len(parts) == 4 && parts[3] == "status" && r.Method == http.MethodGet
+		return len(parts) == 4 && parts[2] == "github" && parts[3] == "status" && r.Method == http.MethodGet
 	case "metadata", "imports":
 		return len(parts) == 2 && r.Method == http.MethodPost
 	case "recurrences":

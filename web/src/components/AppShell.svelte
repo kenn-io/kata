@@ -1710,6 +1710,9 @@
     <!-- The same header as the list, so switching layouts keeps every control in place. -->
     <div class="board-header">
       <PageHeader level={2} title={scopeLabel()}>
+        {#snippet trailing()}
+          {@render projectSync()}
+        {/snippet}
         {#snippet actions()}
           {@render layoutControl()}
           <DisplayMenu>
