@@ -802,14 +802,21 @@ func refuseOtherWorkspaceBinding(disc config.DiscoveredPaths, name, holder strin
 	}
 	message := fmt.Sprintf("%q binds this workspace to project %q, not %q",
 		filepath.Join(disc.WorkspaceRoot, config.ProjectConfigFilename), bound.Project.Name, name)
-	hint := fmt.Sprintf(`to switch, run "kata init" in this workspace with --replace and --project set to %q`, name)
+	flags := "--replace"
 	if holder != "" {
-		hint = fmt.Sprintf(`to switch, run "kata init" in this workspace with --replace, --reassign and --project set to %q`, name)
+		flags += ", --reassign"
 		if holder != bound.Project.Name {
 			message += fmt.Sprintf(", and its alias belongs to project %q", holder)
 		}
 	}
-	return &cli.Error{Message: message, Hint: hint, Kind: cli.KindConflict, Code: "project_binding_conflict", ExitCode: cli.ExitConflict}
+	return &cli.Error{
+		Message: message,
+		Hint: fmt.Sprintf(`to switch, run "kata init" in %q with %s and --project set to %q, and keep your other options`,
+			disc.WorkspaceRoot, flags, name),
+		Kind:     cli.KindConflict,
+		Code:     "project_binding_conflict",
+		ExitCode: cli.ExitConflict,
+	}
 }
 
 // projectsDetachCmd drops a single alias from a project: DELETE

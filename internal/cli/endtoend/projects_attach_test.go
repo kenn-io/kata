@@ -3,6 +3,7 @@ package endtoend
 import (
 	"os"
 	"path/filepath"
+	"strconv"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -67,6 +68,7 @@ func TestProjectsAttachRefusesOtherBindingOfTheEnclosingFolder(t *testing.T) {
 	assert.Equal(t, "project_binding_conflict", refusal.Code)
 	assert.Contains(t, refusal.Message, `"beta"`)
 	assert.Contains(t, refusal.Message, `"gamma"`)
+	assert.Contains(t, refusal.Hint, strconv.Quote(dir))
 	assert.Contains(t, refusal.Hint, "--reassign")
 	alias, err = env.DB.AliasByIdentity(t.Context(), "example.com/org/example-workspace")
 	require.NoError(t, err)
