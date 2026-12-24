@@ -1,5 +1,5 @@
 ---
-last_edited: 2026-12-16
+last_edited: 2026-12-23
 ---
 
 # Quickstart
@@ -134,20 +134,17 @@ kata's section and leaves the rest of each file untouched. Because the flag is
 off by default, a plain `kata init` writes only `.kata.toml`.
 
 If `AGENTS.md` or a real, non-symlinked `CLAUDE.md` still has a Beads
-integration block, which is common when migrating off Beads, kata refuses to
-edit it in place. Instead, it leaves the original untouched and writes a
-`<file>.kata-proposed` sidecar with the Beads block removed and kata's block
-added, then prints where the sidecar landed. Review the sidecar, and either
-move `<file>.kata-proposed` over the original to adopt it or delete it to keep
-the original. For safety, kata refuses a symlinked `AGENTS.md` before reading it. Replace it
+integration or Codex setup block, kata leaves the original untouched and writes
+a `<file>.kata-proposed` sidecar with the Beads blocks removed and kata's block
+added. If the sidecar still mentions `bd`, kata prints where. Review the sidecar,
+then either move it over the original to adopt it or delete it to keep the
+original. For safety, kata refuses a symlinked `AGENTS.md` before reading it. Replace it
 with a regular file before using `--with-agents`.
 
 ## Set up a hookless agent
 
 Consumer Muse can use a standing instruction block, a skill, and a recurring
 poll specification. Preview the bundle before installing it:
-
-The examples use `--dry-run` from unreleased main. On Kata 0.27.0, use `--dry`.
 
 ```sh
 kata agent-hook instructions install muse --home /path/to/muse-home --actor example-agent --dry-run --json

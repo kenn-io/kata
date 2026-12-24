@@ -48,7 +48,7 @@ func (m Model) handleAuthCapabilities(msg authCapabilitiesMsg) (Model, tea.Cmd) 
 		var apiError *APIError
 		m.activeAuthRejected = errors.As(msg.err, &apiError) && apiError != nil && apiError.Status == http.StatusUnauthorized
 		m.input = inputState{}
-		m = m.closeMoveForm().closeUnlinkConfirm()
+		m = m.closeMoveForm().closeUnlinkConfirm().closeReplaceParentConfirm()
 		if attentionPending {
 			m.attention.capabilityPending = false
 			m.attention.loading = false
@@ -92,6 +92,7 @@ func (m Model) handleAuthCapabilities(msg authCapabilitiesMsg) (Model, tea.Cmd) 
 	m.closeRequiresEvidence = msg.auth.CloseRequiresEvidence
 	if !m.inputMutationAllowed() {
 		m.input = inputState{}
+		m = m.closeReplaceParentConfirm()
 	}
 	if !m.mutationAllowed(false) {
 		m = m.closeMoveForm()
@@ -137,7 +138,17 @@ func (m Model) mutationAllowed(withinSubtree bool) bool {
 	if m.authCapabilitiesRequired && !m.authCapabilitiesReady {
 		return false
 	}
+	if m.activeAuth.Access == "read" || readOnlyAuthKind(m.activeAuth.Kind) {
+		return false
+	}
 	return !m.issueScoped || (withinSubtree && m.scopedWritable)
+}
+
+// readOnlyAuthKind reports connections whose writes the daemon always
+// refuses: an anonymous read-only listener, the bootstrap token and a proxy
+// that sent no account.
+func readOnlyAuthKind(kind string) bool {
+	return kind == "insecure_readonly" || kind == "bootstrap" || kind == "trusted_proxy_absent"
 }
 
 type evidenceCloseAPI interface {
@@ -155,12 +166,8 @@ func (m Model) routeCloseKey(msg tea.KeyPressMsg) (Model, tea.Cmd, bool) {
 	if !ok {
 		return m, nil, true
 	}
+	m.list = m.list.cancelPriorityPrompt()
 	if withEvidence || m.closeRequiresEvidence {
-		if target.origin == "list" {
-			// Opening a form cancels the priority prompt, as reopen does.
-			m.list.pendingPriority = false
-			m.list.status = ""
-		}
 		return m.openCloseForm(target, issue.attachments()), nil, true
 	}
 	return m, dispatchLegacyClose(m.api, target, m.list.actor), true

@@ -233,12 +233,17 @@ CREATE TABLE events (
   CHECK (length(content_hash) = 64)
 );
 CREATE INDEX idx_events_project ON events(project_id, id);
+CREATE INDEX idx_events_link_history ON events(
+  project_id, id, uid, origin_instance_uid, issue_uid, related_issue_uid, type, actor,
+  hlc_physical_ms, hlc_counter, created_at
+) WHERE type IN ('issue.created','issue.linked','issue.links_changed','issue.moved','issue.restored','issue.snapshot','issue.soft_deleted','issue.unlinked','project.author_rewritten');
 CREATE INDEX idx_events_issue   ON events(issue_id, id) WHERE issue_id IS NOT NULL;
 CREATE INDEX idx_events_related ON events(related_issue_id, id) WHERE related_issue_id IS NOT NULL;
 CREATE INDEX idx_events_issue_uid ON events(issue_uid) WHERE issue_uid IS NOT NULL;
 CREATE INDEX idx_events_issue_uid_id ON events(issue_uid, id) WHERE issue_uid IS NOT NULL;
 CREATE INDEX idx_events_moved_from ON events(json_extract(payload, '$.from_project_uid'), json_extract(payload, '$.from_short_id')) WHERE type = 'issue.moved';
 CREATE INDEX idx_events_moved_from_id ON events(json_extract(payload, '$.from_project_uid'), id) WHERE type = 'issue.moved';
+CREATE INDEX idx_events_claim_violated ON events(project_id, id) WHERE type = 'claim.violated';
 CREATE INDEX idx_events_project_moves ON events(project_id, id) WHERE type = 'issue.moved';
 CREATE INDEX idx_events_reset_from ON events(json_extract(payload, '$.from_project_uid'), json_extract(payload, '$.from_short_id')) WHERE type = 'sync.reset_required';
 CREATE INDEX idx_events_reply_to ON events(json_extract(payload, '$.reply_to_uid')) WHERE type = 'issue.commented' AND json_extract(payload, '$.reply_to_uid') IS NOT NULL;
@@ -267,6 +272,7 @@ CREATE TABLE api_tokens (
   created_at   DATETIME NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
   last_used_at DATETIME,
   revoked_at   DATETIME,
+  access       TEXT NOT NULL DEFAULT 'write',
   CHECK (length(token_hash) = 64),
   CHECK (length(trim(actor)) > 0),
   CHECK (actor <> 'bootstrap'),
@@ -517,6 +523,7 @@ CREATE TABLE issue_claims (
 CREATE UNIQUE INDEX uniq_issue_claims_live_issue
   ON issue_claims(issue_uid)
   WHERE released_at IS NULL;
+CREATE INDEX idx_issue_claims_issue ON issue_claims(issue_id);
 CREATE INDEX idx_issue_claims_project_issue
   ON issue_claims(project_id, issue_id, released_at);
 CREATE INDEX idx_issue_claims_timed_expiry
@@ -548,6 +555,7 @@ CREATE TABLE pending_claim_requests (
 CREATE UNIQUE INDEX uniq_pending_claim_active
   ON pending_claim_requests(issue_uid, holder_instance_uid, holder, client_kind)
   WHERE rejected_at IS NULL AND resolved_at IS NULL;
+CREATE INDEX idx_pending_claim_requests_issue ON pending_claim_requests(issue_id);
 
 CREATE TABLE meta (
   key   TEXT PRIMARY KEY,
@@ -555,13 +563,18 @@ CREATE TABLE meta (
 );
 INSERT INTO meta(key, value) VALUES ('created_by_version', '0.1.0');
 
--- Index each issue and comment independently so writes only touch their document.
+-- Index each issue, comment, and close message independently so writes only touch their document.
 CREATE VIRTUAL TABLE issues_fts USING fts5(
   title, body,
   content='', tokenize='unicode61 remove_diacritics 2'
 );
 CREATE VIRTUAL TABLE comments_fts USING fts5(
   body,
+  content='', tokenize='unicode61 remove_diacritics 2'
+);
+
+CREATE VIRTUAL TABLE close_messages_fts USING fts5(
+  message,
   content='', tokenize='unicode61 remove_diacritics 2'
 );
 
@@ -588,6 +601,20 @@ CREATE TRIGGER comments_ad_fts AFTER DELETE ON comments BEGIN
   INSERT INTO comments_fts(comments_fts, rowid, body) VALUES ('delete', OLD.id, OLD.body);
 END;
 
+CREATE TRIGGER events_ai_close_fts AFTER INSERT ON events
+WHEN NEW.type = 'issue.closed' AND json_type(NEW.payload, '$.message') = 'text'
+  AND json_extract(NEW.payload, '$.message') <> ''
+BEGIN
+  INSERT INTO close_messages_fts(rowid, message) VALUES (NEW.id, json_extract(NEW.payload, '$.message'));
+END;
+CREATE TRIGGER events_ad_close_fts AFTER DELETE ON events
+WHEN OLD.type = 'issue.closed' AND json_type(OLD.payload, '$.message') = 'text'
+  AND json_extract(OLD.payload, '$.message') <> ''
+BEGIN
+  INSERT INTO close_messages_fts(close_messages_fts, rowid, message)
+    VALUES ('delete', OLD.id, json_extract(OLD.payload, '$.message'));
+END;
+
 CREATE TABLE import_mappings (
   id                INTEGER PRIMARY KEY AUTOINCREMENT,
   source            TEXT NOT NULL,
@@ -604,6 +631,7 @@ CREATE TABLE import_mappings (
   observed_status_at DATETIME,
   pending_event_uid  TEXT,
   remote_locator     TEXT,
+  source_snapshot       TEXT,
   UNIQUE(source, external_id, object_type, project_id),
   CHECK (length(trim(source)) > 0),
   CHECK (length(trim(external_id)) > 0),

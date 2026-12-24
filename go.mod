@@ -45,7 +45,7 @@ require (
 	github.com/testcontainers/testcontainers-go/modules/postgres v0.42.0
 	github.com/yaronf/httpsign v0.6.2
 	github.com/yuin/goldmark v1.8.6
-	go.kenn.io/kit v0.70.1-0.20261218014413-4197a79e73b5
+	go.kenn.io/kit v0.72.1-0.20261224060207-bd8f686e5acf
 	golang.org/x/mod v0.43.0
 	golang.org/x/net v0.64.0
 	golang.org/x/sync v0.25.0
@@ -209,9 +209,9 @@ require (
 	google.golang.org/grpc v1.85.0 // indirect
 	google.golang.org/protobuf v1.36.12 // indirect
 	gotest.tools/gotestsum v1.13.0 // indirect
-	modernc.org/libc v1.80.1 // indirect
+	modernc.org/libc v1.83.0 // indirect
 	modernc.org/mathutil v1.7.1 // indirect
-	modernc.org/memory v1.12.1 // indirect
+	modernc.org/memory v1.13.1 // indirect
 	mvdan.cc/sh/v3 v3.15.0 // indirect
 )
 

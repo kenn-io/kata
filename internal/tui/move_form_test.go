@@ -506,8 +506,8 @@ func TestMoveFormRendersCompletelyAtEveryTerminalSize(t *testing.T) {
 	previewing, _ = deliver(t, previewing, cmd)
 	refused := previewing
 	refused.move.err = "move failed: project_not_found: project not found"
-	// The mandatory text of a failed re-preview after a conflict: the note and a
-	// daemon error of several lines, with no preview, under a long name.
+	// The mandatory text of a failed re-preview after a conflict: a daemon error
+	// of several lines, with no preview and no conflict note, under a long name.
 	crowdedAPI := &moveTestAPI{
 		projects: api.projects,
 		preview: func(call int, in MoveInput) (*MutationResp, error) {
@@ -527,7 +527,7 @@ func TestMoveFormRendersCompletelyAtEveryTerminalSize(t *testing.T) {
 	crowded, cmd = deliver(t, crowded, cmd) // the 412 asks for a fresh preview
 	crowded, _ = deliver(t, crowded, cmd)   // which fails
 	require.Nil(t, crowded.move.preview)
-	require.NotEmpty(t, crowded.move.note)
+	require.Empty(t, crowded.move.note, "no current preview is shown, so the note goes")
 	conflicted := openMove(t, moveModel(t, &moveTestAPI{
 		projects: api.projects, preview: api.preview,
 		move: func(call int, _ MoveInput) (*MutationResp, error) {
@@ -568,7 +568,7 @@ func TestMoveFormRendersCompletelyAtEveryTerminalSize(t *testing.T) {
 			{"picker with a long pasted filter", pasted, []string{"Project:", "no project matches"}, "enter preview · esc cancel"},
 			{"preview", previewing, []string{"This issue and its 4 descendants move together."}, "enter move · esc back"},
 			{"refusal", refused, []string{"project_not_found"}, "enter move · esc back"},
-			{"conflict note and a multiline error after a failed re-preview", crowded, []string{"revision changed since the preview", "issue_move_descendant_archived", "remove its parent link", "before moving the subtree"}, "enter preview · esc cancel"},
+			{"multiline error after a failed re-preview", crowded, []string{"issue_move_descendant_archived", "remove its parent link", "before moving the subtree"}, "enter preview · esc cancel"},
 		} {
 			t.Run(size.name+" "+step.name, func(t *testing.T) {
 				rendered := stripANSI(renderMoveModal(step.state.move, size.width, size.height))

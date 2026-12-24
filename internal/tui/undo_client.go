@@ -207,6 +207,9 @@ func (c *undoClient) edit(ctx context.Context, projectID int64, ref, actor, kind
 		}
 		link := *resp.Link
 		entry.link = &link
+		if link.Type == "parent" && before.Parent != nil {
+			entry.priorParent = before.Parent.UID
+		}
 	}
 	attempt.entry = entry
 	return resp, nil
@@ -225,6 +228,10 @@ func (c *undoClient) AddLink(ctx context.Context, projectID int64, ref string, b
 	if resp != nil && resp.undo != nil && resp.undo.entry != nil {
 		entry := resp.undo.entry
 		link := entry.link
+		if !body.Replace {
+			// A parent seen in preflight was removed by someone else.
+			entry.priorParent = ""
+		}
 		validEndpoint := link != nil && (link.From.UID == entry.uid ||
 			(body.Type == "related" && link.To.UID == entry.uid))
 		if link == nil || link.Type != body.Type || !validEndpoint {
