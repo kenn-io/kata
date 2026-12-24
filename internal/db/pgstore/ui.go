@@ -1408,6 +1408,10 @@ func readUIReferenceIssues(ctx context.Context, tx *sql.Tx, query db.UIReference
 		args = append(args, query.ProjectUID)
 		statement += fmt.Sprintf(` AND p.uid = $%d`, len(args))
 	}
+	if query.Status != "" {
+		args = append(args, query.Status)
+		statement += fmt.Sprintf(` AND i.status = $%d`, len(args))
+	}
 	if query.AllowedIssueIDs != nil {
 		if len(query.AllowedIssueIDs) == 0 {
 			statement += ` AND FALSE`

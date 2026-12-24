@@ -89,6 +89,7 @@ func (in normalizedUISnapshotIntent) storeQuery() db.UISnapshotQuery {
 
 type normalizedUIReferencesIntent struct {
 	Query      string   `json:"query,omitempty"`
+	Status     string   `json:"status,omitempty"`
 	ProjectUID string   `json:"project_uid,omitempty"`
 	IssueUIDs  []string `json:"issue_uids,omitempty"`
 	Limit      int      `json:"limit"`
@@ -383,7 +384,7 @@ func registerUIHandlers(humaAPI huma.API, cfg httpd.Config) {
 				return nil, err
 			}
 			query := db.UIReferencesQuery{
-				Query: intent.Query, ProjectUID: intent.ProjectUID,
+				Query: intent.Query, Status: intent.Status, ProjectUID: intent.ProjectUID,
 				IssueUIDs: append([]string(nil), intent.IssueUIDs...), Limit: intent.Limit,
 			}
 			_, scopedIssueIDs, err := applyIssueScopeToUIReferences(ctx, cfg.DB, &intent, &query)
@@ -835,7 +836,7 @@ func normalizeUIReferencesIntent(in *api.UIReferencesRequest) (normalizedUIRefer
 	}
 	sort.Strings(issueUIDs)
 	return normalizedUIReferencesIntent{
-		Query: strings.TrimSpace(in.Query), ProjectUID: projectUID, IssueUIDs: issueUIDs, Limit: limit,
+		Query: strings.TrimSpace(in.Query), Status: in.Status, ProjectUID: projectUID, IssueUIDs: issueUIDs, Limit: limit,
 	}, nil
 }
 
