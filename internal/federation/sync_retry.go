@@ -282,9 +282,7 @@ func (s *SyncRetries) recordSchedule(projectID int64, identity, target [32]byte,
 	if ok && started != nil && previous.version != *started && previous.target != target {
 		return
 	}
-	if ok && (previous.Reason != reason || previous.target != target) {
-		ok = false
-	}
+	ok = ok && previous.Reason == reason && previous.target == target
 	s.next++
 	next := syncRetry{identity: identity, target: target, held: held, version: s.next, updatedAt: updatedAt}
 	if hadPrevious && started != nil && previous.version != *started && previous.target == target {
@@ -321,7 +319,8 @@ func (s *SyncRetries) recordSchedule(projectID int64, identity, target [32]byte,
 		wait = max(next.delay-s.jitter(next.delay/4), interval, min(retryAfter, maxHonoredRetryAfter))
 	}
 	next.NextAttemptAt = completed.Add(wait).UTC()
-	if hadPrevious && previous.target == target && previous.NextAttemptAt.After(next.NextAttemptAt) {
+	keepWait := next.retryOnTick && !previous.retryOnTick && previous.NextAttemptAt.After(completed)
+	if hadPrevious && previous.target == target && (keepWait || previous.NextAttemptAt.After(next.NextAttemptAt)) {
 		next.NextAttemptAt, next.retryOnTick = previous.NextAttemptAt, previous.retryOnTick
 	}
 	s.states[projectID] = next

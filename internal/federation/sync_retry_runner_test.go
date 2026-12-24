@@ -228,6 +228,26 @@ func TestGatewayRetryAfterOnRegularPass(t *testing.T) {
 	}
 }
 
+func TestRunnerTickClearsUnansweredPush(t *testing.T) {
+	fleet := newSpokeFleet(t, 1)
+	fleet.refuse.Clear()
+	fleet.failureMode.Store(2)
+	fleet.runner.Interval = 20 * time.Millisecond
+	retries := newSyncRetries(noJitter)
+	fleet.runner.Retries = retries
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan error, 1)
+	go func() { done <- fleet.runner.run(ctx, nil) }()
+	t.Cleanup(func() {
+		cancel()
+		require.ErrorIs(t, <-done, context.Canceled)
+	})
+
+	require.Eventually(t, func() bool { return fleet.scheduled(retries) == 1 }, 2*time.Second, time.Millisecond)
+	fleet.failureMode.Store(0)
+	require.Eventually(t, func() bool { return fleet.scheduled(retries) == 0 }, 2*time.Second, time.Millisecond)
+}
+
 func TestUnavailableFleetRetryAndRecovery(t *testing.T) {
 	for _, tc := range []struct {
 		name   string
@@ -294,6 +314,15 @@ func TestHealthyProjectRetriesOnFirstPassAfterOutage(t *testing.T) {
 }
 
 func TestHeldRetryAfterSurvivesUnansweredTurn(t *testing.T) {
+	testHeldRetryAfter(t, http.StatusTooManyRequests, 2*time.Minute, 30*time.Second)
+}
+
+func TestGatewayRetryAfterSurvivesLaterPushDeadline(t *testing.T) {
+	testHeldRetryAfter(t, http.StatusBadGateway, 20*time.Second, 10*time.Second)
+}
+
+func testHeldRetryAfter(t *testing.T, status int, retryAfter, untilTick time.Duration) {
+	t.Helper()
 	fleet := newSpokeFleet(t, 1)
 	project := fleet.projects[0]
 	binding, err := fleet.store.FederationBindingByProject(t.Context(), project.ID)
@@ -303,14 +332,14 @@ func TestHeldRetryAfterSurvivesUnansweredTurn(t *testing.T) {
 	retries := newSyncRetries(noJitter)
 	started := retries.version(project.ID)
 	fleet.beforeAnswer = sync.OnceFunc(func() {
-		throttle := &HubStatusError{StatusCode: http.StatusTooManyRequests, RetryAfter: 2 * time.Minute}
-		retries.recordSchedule(project.ID, target, target, true, throttle, fleet.runner.Interval, fleet.now, &started, binding.UpdatedAt)
+		throttle := &HubStatusError{StatusCode: status, RetryAfter: retryAfter}
+		retries.recordSchedule(project.ID, target, target, true, throttle, fleet.runner.Interval, fleet.now.Add(-time.Second), &started, binding.UpdatedAt)
 	})
 	fleet.failureMode.Store(2)
 	fleet.pass(t.Context(), retries)
 	before := fleet.requests.Load()
 	require.Positive(t, before)
-	fleet.now = fleet.now.Add(fleet.runner.Interval)
+	fleet.now = fleet.now.Add(untilTick)
 	fleet.pass(t.Context(), retries)
 	require.Equal(t, before, fleet.requests.Load())
 }
