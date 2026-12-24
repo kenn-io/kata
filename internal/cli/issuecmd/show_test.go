@@ -355,8 +355,8 @@ func TestShow_NoClaimLineOnNonFederatedUnclaimedIssue(t *testing.T) {
 }
 
 func TestShow_ActiveHardClaimRendersOneClaimLine(t *testing.T) {
-	env, dir, _, ref := clitest.SetupFederatedHubIssue(t, "claimed issue")
-	clitest.RunCLIAs(t, env, dir, "alice", "federation", "lease", "acquire", ref)
+	env, dir, pid, ref := clitest.SetupFederatedHubIssue(t, "claimed issue")
+	clitest.AcquireLease(t, env, pid, ref, "alice", 0)
 
 	out := clitest.RunCLI(t, env, dir, "show", ref)
 
@@ -467,7 +467,7 @@ func TestShow_TimedClaimUsesClaimHubNowForTimeLeft(t *testing.T) {
 
 func TestShow_JSONIncludesClaimFields(t *testing.T) {
 	env, dir, pid, ref := clitest.SetupFederatedHubIssue(t, "json claim issue")
-	clitest.RunCLIAs(t, env, dir, "alice", "federation", "lease", "acquire", ref)
+	clitest.AcquireLease(t, env, pid, ref, "alice", 0)
 	enqueueCLIPendingClaim(t, env.DB, pid, ref, "pending", time.Now().UTC())
 
 	out := clitest.RunCLI(t, env, dir, "--json", "show", ref)

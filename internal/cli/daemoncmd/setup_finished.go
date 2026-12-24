@@ -10,7 +10,7 @@ import (
 	"go.kenn.io/kata/internal/telemetry"
 )
 
-func startSetupFinished(ctx context.Context, workers *daemonWorkerGroup, store db.Storage, reporter telemetry.Client) {
+func startSetupFinished(ctx context.Context, workers *DaemonWorkerGroup, store db.Storage, reporter telemetry.Client) {
 	if reporter == nil || !reporter.Enabled() {
 		return
 	}

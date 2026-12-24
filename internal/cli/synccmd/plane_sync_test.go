@@ -172,8 +172,8 @@ func TestPlaneReadOnlyAcceptance(t *testing.T) {
 	require.Equal(t, "closed", closed.Status)
 	require.True(t, i.UpdatedAt.Equal(closed.UpdatedAt))
 	before := reads.Load()
-	clitest.RunCLI(t, env, dir, "reopen", i.ShortID)
-	clitest.RunCLI(t, env, dir, "close", i.ShortID, "--done", "--message", "Completed the imported task and checked its disposable acceptance flow.", "--commit", "deadbeef")
+	clitest.ReopenIssue(t, env, i.ProjectID, i.ShortID)
+	clitest.CloseIssue(t, env, i.ProjectID, i.ShortID, "tester")
 	require.Equal(t, before, reads.Load())
 	require.NotContains(t, clitest.RunCLI(t, env, dir, "sync", "plane", "status"), token)
 }

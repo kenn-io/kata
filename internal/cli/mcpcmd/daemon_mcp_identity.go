@@ -81,7 +81,7 @@ func newDaemonMCPIdentityHandler(ctx context.Context, store db.Storage, cfg conf
 		}
 		// Reporting outlives initialize and modern request cleanup, so it uses
 		// the mount context, which still cancels all reporting on shutdown.
-		observe, stopReporting := startMCPAgentUseReporter(ctx, apiClient, resolved, modern)
+		observe, stopReporting := StartMCPAgentUseReporter(ctx, apiClient, resolved, modern)
 		release := func() {
 			stopReporting()
 			httpClient.CloseIdleConnections()

@@ -91,7 +91,7 @@ func TestDaemonLinearScheduledProgress(t *testing.T) {
 	runtimeLinearBinding(t, store, p.ID)
 	f := newRuntimeLinearFetcher()
 	tracker := issuesync.NewProgressTracker()
-	workers := newDaemonWorkerGroup()
+	workers := NewDaemonWorkerGroup()
 	bcast := httpd.NewEventBroadcaster()
 	sub := bcast.Subscribe(httpd.SubFilter{ProjectID: p.ID})
 	defer sub.Unsub()

@@ -8,10 +8,10 @@ import (
 	"time"
 )
 
-// daemonWorkerGroup owns every background goroutine that can touch daemon
+// DaemonWorkerGroup owns every background goroutine that can touch daemon
 // dependencies. Workers are registered during startup and joined after root
 // cancellation before those dependencies are closed.
-type daemonWorkerGroup struct {
+type DaemonWorkerGroup struct {
 	mu       sync.Mutex
 	wg       sync.WaitGroup
 	holding  bool
@@ -43,14 +43,15 @@ func (t *daemonShutdownTrigger) Call() {
 	}
 }
 
-func newDaemonWorkerGroup() *daemonWorkerGroup {
-	return &daemonWorkerGroup{}
+// NewDaemonWorkerGroup returns an empty worker group.
+func NewDaemonWorkerGroup() *DaemonWorkerGroup {
+	return &DaemonWorkerGroup{}
 }
 
 // Hold defers subsequent Go registrations until Start is called after daemon
 // readiness is published, so periodic background polling loops do not compete
 // with HTTP startup or launch on a failed start.
-func (g *daemonWorkerGroup) Hold() {
+func (g *DaemonWorkerGroup) Hold() {
 	if g == nil {
 		return
 	}
@@ -61,7 +62,9 @@ func (g *daemonWorkerGroup) Hold() {
 	}
 }
 
-func (g *daemonWorkerGroup) Go(worker func()) bool {
+// Go starts a worker, or keeps it until Start when the group is on hold. It
+// returns false when the group no longer accepts workers.
+func (g *DaemonWorkerGroup) Go(worker func()) bool {
 	if g == nil || worker == nil {
 		return false
 	}
@@ -80,7 +83,8 @@ func (g *daemonWorkerGroup) Go(worker func()) bool {
 	return true
 }
 
-func (g *daemonWorkerGroup) Start() {
+// Start starts the workers that Hold kept back.
+func (g *DaemonWorkerGroup) Start() {
 	if g == nil {
 		return
 	}
@@ -102,7 +106,9 @@ func (g *daemonWorkerGroup) Start() {
 	}
 }
 
-func (g *daemonWorkerGroup) Wait(ctx context.Context) bool {
+// Wait stops accepting workers and waits for the running ones. It returns
+// false when ctx ends first.
+func (g *DaemonWorkerGroup) Wait(ctx context.Context) bool {
 	if g == nil {
 		return true
 	}
@@ -167,7 +173,7 @@ var errDaemonStoppingBeforeReady = errors.New("kata daemon: shutdown started bef
 func startDaemonShutdownCoordinator(
 	ctx context.Context,
 	rootCancel context.CancelFunc,
-	workers *daemonWorkerGroup,
+	workers *DaemonWorkerGroup,
 	hooks daemonHookShutdown,
 	stopAdmission func(),
 	timeout time.Duration,

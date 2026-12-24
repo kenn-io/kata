@@ -50,7 +50,7 @@ type daemonLivenessConfig struct {
 
 func startDaemonLivenessWatchdog(
 	ctx context.Context,
-	workers *daemonWorkerGroup,
+	workers *DaemonWorkerGroup,
 	endpoint kitdaemon.Endpoint,
 	runtimeFile string,
 	diagnostics io.Writer,

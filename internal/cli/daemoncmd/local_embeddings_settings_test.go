@@ -292,16 +292,21 @@ func TestLocalEmbeddingsSetupSavesUntilManualRestart(t *testing.T) {
 				require.True(t, status.CanChange, "the owner can retry after database preparation")
 			}
 			search := func() (string, int, error) {
-				out, stderr, err := clitest.ExecuteRootCapture(t, clitest.ContextWithBaseURL(t.Context(), baseURL), "--json", "--project", "example-project", "search", "bicycle")
+				api, err := kataapi.NewWithHTTPClient(baseURL, client)
 				if err != nil {
-					return "", 0, fmt.Errorf("search: %w: %s", err, stderr)
+					return "", 0, err
 				}
-				var result struct {
-					Mode    string `json:"mode"`
-					Results []any  `json:"results"`
+				response, err := api.SearchIssuesWithResponse(t.Context(), &generated.SearchIssuesRequestOptions{
+					PathParams: &generated.SearchIssuesPath{ProjectID: project.Project.ID},
+					Query:      &generated.SearchIssuesQuery{Q: "bicycle"},
+				})
+				if err != nil {
+					return "", 0, err
 				}
-				err = json.Unmarshal([]byte(out), &result)
-				return result.Mode, len(result.Results), err
+				if response.JSON200 == nil {
+					return "", 0, fmt.Errorf("search: %s", response.Body)
+				}
+				return response.JSON200.Mode, len(response.JSON200.Results), nil
 			}
 			stop()
 			baseURL, _ = launch()

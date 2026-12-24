@@ -362,11 +362,11 @@ func TestNotionSyncReadOnlyAcceptance(t *testing.T) {
 	// The short timeout above only tests the sync commands' long-running client.
 	t.Setenv("KATA_HTTP_TIMEOUT", "")
 	before := requests.Load()
-	clitest.RunCLI(t, env, dir, "reopen", issue.ShortID)
+	clitest.ReopenIssue(t, env, issue.ProjectID, issue.ShortID)
 	reopened, err := env.DB.IssueByID(t.Context(), issue.ID)
 	require.NoError(t, err)
 	require.Equal(t, "open", reopened.Status)
-	clitest.RunCLI(t, env, dir, "close", issue.ShortID, "--done", "--message", "Completed the imported task and checked its disposable acceptance flow.", "--commit", "deadbeef")
+	clitest.CloseIssue(t, env, issue.ProjectID, issue.ShortID, "tester")
 	closed, err = env.DB.IssueByID(t.Context(), issue.ID)
 	require.NoError(t, err)
 	require.Equal(t, "closed", closed.Status)

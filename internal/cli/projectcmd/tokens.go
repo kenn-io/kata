@@ -26,7 +26,8 @@ type tokenScopeCLIOut struct {
 	RootIssueUID string `json:"root_issue_uid"`
 }
 
-type tokenCLIOut struct {
+// TokenCLIOut is a token as kata tokens prints it in JSON.
+type TokenCLIOut struct {
 	ID         int64             `json:"id"`
 	Actor      string            `json:"actor"`
 	Name       *string           `json:"name"`
@@ -39,16 +40,16 @@ type tokenCLIOut struct {
 }
 
 type createTokenCLIResponse struct {
-	Token     tokenCLIOut `json:"token"`
+	Token     TokenCLIOut `json:"token"`
 	Plaintext string      `json:"plaintext"`
 }
 
 type listTokensCLIResponse struct {
-	Tokens []tokenCLIOut `json:"tokens"`
+	Tokens []TokenCLIOut `json:"tokens"`
 }
 
 type revokeTokenCLIResponse struct {
-	Token tokenCLIOut `json:"token"`
+	Token TokenCLIOut `json:"token"`
 }
 
 // NewTokensCmd builds the `kata tokens` command.
@@ -365,10 +366,10 @@ func cleanupScopedTokenCreation(a cli.DaemonAPI, tokenID int64, cause error) err
 	return fmt.Errorf("scoped token delivery failed; token %d was revoked: %w", tokenID, cause)
 }
 
-func printScopedTokenCreated(cmd *cobra.Command, token tokenCLIOut, issue, path string) error {
+func printScopedTokenCreated(cmd *cobra.Command, token TokenCLIOut, issue, path string) error {
 	if cli.CurrentOutputMode() == cli.OutputJSON {
 		return cli.EmitJSON(cmd.OutOrStdout(), struct {
-			Token     tokenCLIOut `json:"token"`
+			Token     TokenCLIOut `json:"token"`
 			Issue     string      `json:"issue"`
 			TokenFile string      `json:"token_file"`
 		}{Token: token, Issue: issue, TokenFile: path})

@@ -40,7 +40,7 @@ func TestDaemonScheduledBackupRestoresAllProjectsAndDeletedIssues(t *testing.T) 
 		var files []string
 		for _, retain := range []string{"720h", "2"} {
 			ctx, cancel := context.WithCancel(t.Context())
-			workers := &daemonWorkerGroup{}
+			workers := &DaemonWorkerGroup{}
 			root := filepath.Join(home, "backups-"+retain)
 			backups := &daemonBackups{ctx: ctx, workers: workers, store: store, storageID: "012345abcdef", logger: log.New(io.Discard, "", 0)}
 			err = backups.Start(config.BackupConfig{Dir: root, Interval: "24h", Retain: retain})
@@ -94,7 +94,7 @@ func TestDaemonBackupsApplyReplacesSchedule(t *testing.T) {
 		defer func() { _ = store.Close() }()
 		ctx, cancel := context.WithCancel(t.Context())
 		defer cancel()
-		workers := &daemonWorkerGroup{}
+		workers := &DaemonWorkerGroup{}
 		idle := httpd.NewIdleController(time.Minute, func() {})
 		idle.Start()
 		defer idle.Stop()

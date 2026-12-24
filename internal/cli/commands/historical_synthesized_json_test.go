@@ -1,4 +1,4 @@
-package projectcmd
+package commands
 
 import (
 	"encoding/json/v2"
@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/kata/internal/cli/clitest"
+	"go.kenn.io/kata/internal/cli/projectcmd"
 	"go.kenn.io/kata/internal/testenv"
 )
 
@@ -76,9 +77,9 @@ func TestHistoricalSynthesizedJSONRetainsCurrentIdentity(t *testing.T) {
 					args = []string{"tokens", "create", "--issue", oldRef, "--actor", "worker", "--expires-in", "1h", "--token-file", clitest.PrivateTokenFilePath(t), "--json"}
 				}
 				var result struct {
-					Issue   string      `json:"issue"`
-					Project string      `json:"project"`
-					Token   tokenCLIOut `json:"token"`
+					Issue   string                 `json:"issue"`
+					Project string                 `json:"project"`
+					Token   projectcmd.TokenCLIOut `json:"token"`
 				}
 				require.NoError(t, json.Unmarshal([]byte(clitest.RunCLI(t, env, dir, args...)), &result))
 				expectedRef := target.Name + "#" + moved.ShortID

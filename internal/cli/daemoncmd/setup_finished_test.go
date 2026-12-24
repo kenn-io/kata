@@ -44,12 +44,12 @@ func TestSetupFinishedDeliveryRetry(t *testing.T) {
 					<-ctx.Done()
 					return "", ctx.Err()
 				}}
-				workers := newDaemonWorkerGroup()
+				workers := NewDaemonWorkerGroup()
 				startSetupFinished(ctx, workers, store, reporter)
 				synctest.Wait()
 				require.NotEqual(t, uuid.Nil(), first.ID)
 				if outcome == "second daemon completes" {
-					otherWorkers := newDaemonWorkerGroup()
+					otherWorkers := NewDaemonWorkerGroup()
 					startSetupFinished(t.Context(), otherWorkers, store, &clitest.FakeTelemetryReporter{})
 					synctest.Wait()
 					require.True(t, otherWorkers.Wait(t.Context()))
@@ -69,9 +69,9 @@ func TestSetupFinishedDeliveryRetry(t *testing.T) {
 				time.Sleep(2 * time.Hour)
 				store = clitest.OpenKataTestDB(t, path)
 				defer func() { require.NoError(t, store.Close()) }()
-				startSetupFinished(t.Context(), newDaemonWorkerGroup(), store, telemetry.DisabledReporter())
+				startSetupFinished(t.Context(), NewDaemonWorkerGroup(), store, telemetry.DisabledReporter())
 				second := &clitest.FakeTelemetryReporter{}
-				workers = newDaemonWorkerGroup()
+				workers = NewDaemonWorkerGroup()
 				startSetupFinished(t.Context(), workers, store, second)
 				synctest.Wait()
 				require.True(t, workers.Wait(t.Context()))
@@ -92,7 +92,7 @@ func TestSetupFinishedAfterEmptyStartup(t *testing.T) {
 				project, err := store.CreateProject(t.Context(), "example-project")
 				require.NoError(t, err)
 				reporter := &clitest.FakeTelemetryReporter{}
-				workers := newDaemonWorkerGroup()
+				workers := NewDaemonWorkerGroup()
 				ctx, cancel := context.WithCancel(t.Context())
 				defer cancel()
 				startSetupFinished(ctx, workers, store, reporter)
@@ -104,7 +104,7 @@ func TestSetupFinishedAfterEmptyStartup(t *testing.T) {
 					cancel()
 					require.True(t, workers.Wait(t.Context()))
 					require.Zero(t, reporter.EventCount())
-					workers = newDaemonWorkerGroup()
+					workers = NewDaemonWorkerGroup()
 					startSetupFinished(t.Context(), workers, store, reporter)
 				} else {
 					time.Sleep(time.Minute)

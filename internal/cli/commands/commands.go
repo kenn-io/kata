@@ -2,11 +2,6 @@
 package commands
 
 import (
-	"context"
-	"os"
-	"os/signal"
-	"syscall"
-
 	"github.com/spf13/cobra"
 
 	"go.kenn.io/kata/internal/cli"
@@ -76,7 +71,7 @@ func commands() []*cobra.Command {
 		issuecmd.NewAuditCmd(),
 		setupcmd.NewQuickstartCmd(),
 		newWhoamiCmd(),
-		newHealthCmd(),
+		daemoncmd.NewHealthCmd(),
 		setupcmd.NewDoctorCmd(),
 		newOpenAPICmd(),
 		projectcmd.NewProjectsCmd(),
@@ -97,40 +92,4 @@ func commands() []*cobra.Command {
 func init() { gctune.Restore() }
 
 // Main runs kata with the process arguments and exits.
-func Main() {
-	var cmd *cobra.Command
-	defer func() {
-		if value := recover(); value != nil {
-			if cli.DaemonProcessEntered {
-				panic(value)
-			}
-			// Never format the panic value: it may contain credentials or
-			// request bodies, or invoke an unsafe Error/String method.
-			err := &cli.Error{
-				Message:  "internal error: unexpected panic",
-				Kind:     cli.KindInternal,
-				Hint:     "report this bug at https://github.com/kenn-io/kata/issues",
-				ExitCode: cli.ExitInternal,
-			}
-			mode, _ := cli.ResolvedOutputModeForError(cmd, os.Args[1:])
-			cli.ErrorCommandName = cli.CommandNameForError(cmd, os.Args[1:], cli.RunEEntered)
-			cli.EmitErrorForMode(os.Stderr, err, mode, cli.RunEEntered)
-			os.Exit(cli.ExitInternal)
-		}
-	}()
-	// Wire SIGINT/SIGTERM into cobra's command context so long-running
-	// subcommands (notably `kata daemon start`) can shut down gracefully via
-	// their deferred cleanups instead of being torn down mid-syscall. Once the
-	// first signal arrives, restore default handling so a second ctrl-C
-	// escalates to a hard kill (e.g. if a deferred cleanup hangs).
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer stop()
-	go func() {
-		<-ctx.Done()
-		stop()
-	}()
-	cmd = NewRootCmd()
-	if code := cli.ExecuteRootCmd(ctx, cmd, os.Args[1:], os.Stderr); code != 0 {
-		os.Exit(code)
-	}
-}
+func Main() { cli.Main(commands) }

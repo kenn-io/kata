@@ -13,6 +13,7 @@ import (
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/testenv"
 	katauid "go.kenn.io/kata/internal/uid"
+	"go.kenn.io/kata/pkg/client/generated"
 )
 
 // SetupFederatedHubIssue creates an issue in a project that this daemon shares
@@ -178,4 +179,19 @@ func IngestCLIClaimViolation(
 	})
 	require.NoError(t, err)
 	return ev
+}
+
+// AcquireLease takes a federation lease on an issue through the API. Without a
+// ttl, the lease does not expire.
+func AcquireLease(t *testing.T, env *testenv.Env, projectID int64, ref, holder string, ttl time.Duration) {
+	t.Helper()
+	body := &generated.AcquireIssueLeaseBody{Holder: &holder, ClientKind: new("cli"), ClaimKind: new("hard")}
+	if ttl > 0 {
+		body.ClaimKind, body.TTLSeconds = new("timed"), new(int64(ttl.Seconds()))
+	}
+	resp, err := apiClient(t, env.URL).AcquireIssueLeaseWithResponse(t.Context(), &generated.AcquireIssueLeaseRequestOptions{
+		PathParams: &generated.AcquireIssueLeasePath{ProjectID: projectID, Ref: ref}, Body: body,
+	})
+	require.NoError(t, err)
+	require.Equal(t, http.StatusOK, resp.StatusCode, string(resp.Body))
 }

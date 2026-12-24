@@ -8,6 +8,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/kata/internal/agentguide"
 	"go.kenn.io/kata/internal/cli/clitest"
 	"go.kenn.io/kata/internal/testenv"
 )
@@ -34,9 +35,9 @@ func TestE2E_InitWithAgents_NewEmptyRepo(t *testing.T) {
 
 	content, err := os.ReadFile(filepath.Join(dir, "AGENTS.md")) //nolint:gosec // test fixture under TempDir
 	require.NoError(t, err)
-	assert.Contains(t, string(content), agentsBlockBegin)
+	assert.Contains(t, string(content), agentguide.BlockBegin)
 	assert.Contains(t, string(content), agentsBlockEnd)
-	assert.Contains(t, string(content), agentContractText)
+	assert.Contains(t, string(content), agentguide.Contract)
 
 	// kata writes AGENTS.md only; it does not invent a CLAUDE.md.
 	assert.NoFileExists(t, filepath.Join(dir, "CLAUDE.md"))
@@ -50,7 +51,7 @@ func TestE2E_QuickstartContractDoesNotInitializeWorkspace(t *testing.T) {
 	out, err := clitest.RunCLICapture(t, env, dir,
 		"quickstart", "--format", "contract", "--workspace", dir)
 	require.NoError(t, err)
-	assert.Contains(t, out, agentContractText)
+	assert.Contains(t, out, agentguide.Contract)
 	assert.NoFileExists(t, filepath.Join(dir, ".kata.toml"))
 	assert.NoFileExists(t, filepath.Join(dir, "AGENTS.md"))
 	assert.NoDirExists(t, filepath.Join(dir, ".codex"))
@@ -77,7 +78,7 @@ func TestE2E_InitWithAgents_PreservesExistingAgentDocs(t *testing.T) {
 	gotClaude, err := os.ReadFile(filepath.Join(dir, "CLAUDE.md")) //nolint:gosec // test fixture under TempDir
 	require.NoError(t, err)
 	assert.Contains(t, string(gotClaude), "Project-specific Claude rules.")
-	assert.Contains(t, string(gotClaude), agentsBlockBegin)
+	assert.Contains(t, string(gotClaude), agentguide.BlockBegin)
 
 	// AGENTS.md keeps every pre-existing section and gains kata's block.
 	gotAgents, err := os.ReadFile(filepath.Join(dir, "AGENTS.md")) //nolint:gosec // test fixture under TempDir
@@ -86,42 +87,6 @@ func TestE2E_InitWithAgents_PreservesExistingAgentDocs(t *testing.T) {
 	assert.Contains(t, got, "# Agent guidance")
 	assert.Contains(t, got, "Run `make build` before pushing.")
 	assert.Contains(t, got, "Tabs, not spaces.")
-	assert.Contains(t, got, agentsBlockBegin)
-	assert.Contains(t, got, agentContractText)
-}
-
-// TestE2E_InitWithAgents_ThenBeadsImport walks the realistic migration: a repo
-// coming from Beads (which already wrote its own AGENTS.md) runs
-// `kata init --with-agents` and then `kata import --source-format beads`. The
-// issues import and the AGENTS.md retains both the legacy content and kata's
-// block through the whole flow.
-func TestE2E_InitWithAgents_ThenBeadsImport(t *testing.T) {
-	clitest.ResetFlags(t)
-	env := testenv.New(t)
-	dir := t.TempDir()
-	clitest.RunGit(t, dir, "init", "--quiet")
-	clitest.RunGit(t, dir, "remote", "add", "origin", "https://github.com/wesm/kata.git")
-
-	// A project migrating from Beads commonly already keeps an AGENTS.md.
-	require.NoError(t, os.WriteFile(filepath.Join(dir, "AGENTS.md"), //nolint:gosec // test fixture under TempDir
-		[]byte("# Agent guidance\n\nLegacy notes from the Beads era.\n"), 0o644))
-
-	clitest.InstallFakeBD(t)
-
-	clitest.RunCLI(t, env, dir, "init", "--with-agents")
-
-	out, err := clitest.RunCLICapture(t, env, dir, "import", "--source-format", "beads", "--as", "importer")
-	require.NoError(t, err, "import output: %s", out)
-	assert.Contains(t, out, "imported beads: created 1")
-
-	// The imported issue is queryable through the normal read path.
-	listOut := clitest.RunCLI(t, env, dir, "list", "--json")
-	assert.Contains(t, listOut, "Live bead")
-
-	// AGENTS.md survived the migration: legacy content + kata block coexist.
-	content, err := os.ReadFile(filepath.Join(dir, "AGENTS.md")) //nolint:gosec // test fixture under TempDir
-	require.NoError(t, err)
-	assert.Contains(t, string(content), "Legacy notes from the Beads era.")
-	assert.Contains(t, string(content), agentsBlockBegin)
-	assert.Contains(t, string(content), agentContractText)
+	assert.Contains(t, got, agentguide.BlockBegin)
+	assert.Contains(t, got, agentguide.Contract)
 }

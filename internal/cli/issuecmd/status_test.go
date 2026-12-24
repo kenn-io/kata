@@ -76,8 +76,8 @@ func TestStatusAgentReportsAuthenticatedIdentityAndAssignment(t *testing.T) {
 }
 
 func TestStatusAgentReportsActiveTimedLease(t *testing.T) {
-	env, dir, _, ref := clitest.SetupFederatedHubIssue(t, "report active lease")
-	clitest.RunCLIAs(t, env, dir, "alice", "federation", "lease", "acquire", ref, "--ttl", "30m")
+	env, dir, pid, ref := clitest.SetupFederatedHubIssue(t, "report active lease")
+	clitest.AcquireLease(t, env, pid, ref, "alice", 30*time.Minute)
 
 	out := clitest.RunCLIAs(t, env, dir, "alice", "--agent", "status", ref)
 
@@ -120,8 +120,8 @@ func TestStatusJSONReportsDaemonActorAndHold(t *testing.T) {
 }
 
 func TestStatusHumanShowsLeaseExpiry(t *testing.T) {
-	env, dir, _, ref := clitest.SetupFederatedHubIssue(t, "report lease expiry")
-	clitest.RunCLIAs(t, env, dir, "alice", "federation", "lease", "acquire", ref, "--ttl", "30m")
+	env, dir, pid, ref := clitest.SetupFederatedHubIssue(t, "report lease expiry")
+	clitest.AcquireLease(t, env, pid, ref, "alice", 30*time.Minute)
 
 	out := clitest.RunCLIAs(t, env, dir, "alice", "status", ref)
 

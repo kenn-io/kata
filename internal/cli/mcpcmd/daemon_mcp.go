@@ -62,7 +62,7 @@ func NewDaemonMCPHandler(ctx context.Context, store db.Storage, cfg config.MCPCo
 	if err != nil {
 		return nil, err
 	}
-	observe, stopReporting := startMCPAgentUseReporter(ctx, apiClient, resolved, false)
+	observe, stopReporting := StartMCPAgentUseReporter(ctx, apiClient, resolved, false)
 	// Token administration remains an explicit sidecar-only capability.
 	admission := mcpserver.NewToolAdmission()
 	transcriptConfig, _ := config.ReadCloseTranscriptConfig()

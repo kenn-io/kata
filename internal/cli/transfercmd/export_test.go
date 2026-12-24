@@ -332,72 +332,6 @@ func TestExportRefusesRunningDaemonUnlessAllowed(t *testing.T) {
 	assert.Contains(t, ce.Message, "daemon is running")
 }
 
-func writeActiveExportProfile(t *testing.T, home, profileHome, uid string) {
-	t.Helper()
-	require.NoError(t, os.WriteFile(filepath.Join(home, "config.toml"), []byte(fmt.Sprintf(`active_daemon = "work"
-[[daemon]]
-name = "work"
-local = true
-home = %q
-instance_uid = %q
-`, profileHome, uid)), 0600))
-}
-
-func TestExportActiveLocalProfile(t *testing.T) {
-	home := clitest.SetupKataEnv(t)
-	t.Setenv("KATA_SERVER", "")
-	t.Chdir(t.TempDir())
-	profile := clitest.OpenKataTestDB(t, filepath.Join(home, "kata.db"))
-	_, err := profile.CreateProject(t.Context(), "profile-project")
-	require.NoError(t, err)
-	uid := profile.InstanceUID()
-	require.NoError(t, profile.Close())
-	writeActiveExportProfile(t, home, home, uid)
-
-	path := filepath.Join(t.TempDir(), "requested.db")
-	requested := clitest.OpenKataTestDB(t, path)
-	_, err = requested.CreateProject(t.Context(), "requested-project")
-	require.NoError(t, err)
-	require.NoError(t, requested.Close())
-
-	for _, key := range []string{"KATA_DSN", "KATA_DB"} {
-		t.Run(key, func(t *testing.T) {
-			t.Setenv("KATA_DSN", "")
-			t.Setenv(key, path)
-			output := filepath.Join(home, key+".jsonl")
-			_, err := clitest.RunCmdOutput(t, nil, "export", "--allow-running-daemon", "--output", output)
-			require.NoError(t, err)
-			data, err := os.ReadFile(output) //nolint:gosec // test fixture under TempDir
-			require.NoError(t, err)
-			assert.Contains(t, string(data), "requested-project")
-			assert.NotContains(t, string(data), "profile-project")
-		})
-	}
-
-	t.Setenv("KATA_DB", "")
-	t.Setenv("KATA_DSN", "  ")
-	output := filepath.Join(home, "implicit.jsonl")
-	_, err = clitest.RunCmdOutput(t, nil, "export", "--output", output)
-	ce := clitest.RequireCLIError(t, err, cli.ExitValidation)
-	assert.Contains(t, ce.Message, "KATA_DSN=/path/to/kata.db kata export")
-	help, err := clitest.RunCmdOutput(t, nil, "export", "--help")
-	require.NoError(t, err)
-	assert.Contains(t, help, "KATA_DSN=/path/to/kata.db kata export")
-	assert.Contains(t, help, "KATA_POSTGRES_SCHEMA")
-	assert.NoFileExists(t, output)
-
-	t.Setenv("KATA_DSN", filepath.Join(home, "missing.db"))
-	_, err = clitest.RunCmdOutput(t, nil, "export", "--allow-running-daemon", "--output", output)
-	require.Error(t, err)
-	assert.NoFileExists(t, output)
-	assert.NoFileExists(t, filepath.Join(home, "missing.db"))
-
-	t.Setenv("KATA_DSN", path)
-	_, err = clitest.RunCmdOutput(t, nil, "mcp", "serve", "--all", "--storage-root", t.TempDir(), "--storage-target", "invalid")
-	ce = clitest.RequireCLIError(t, err, cli.ExitValidation)
-	assert.Contains(t, ce.Message, "host-local")
-}
-
 func TestExportRejectsWorkspaceProfileWithExplicitDSN(t *testing.T) {
 	home, _, _, _ := clitest.StoppedProfileCLI(t)
 	t.Setenv("KATA_DSN", filepath.Join(home, "kata.db"))
@@ -438,7 +372,7 @@ func TestExportActiveProfileInAnotherHome(t *testing.T) {
 	d := clitest.OpenKataTestDB(t, path)
 	uid := d.InstanceUID()
 	require.NoError(t, d.Close())
-	writeActiveExportProfile(t, home, profileHome, uid)
+	clitest.WriteActiveExportProfile(t, home, profileHome, uid)
 
 	output := filepath.Join(home, "export.jsonl")
 	_, err := clitest.RunCmdOutput(t, nil, "export", "--output", output)
@@ -501,7 +435,7 @@ func TestExportActiveProfileRequiresExplicitPostgresSchema(t *testing.T) {
 	t.Setenv("KATA_SERVER", "")
 	t.Setenv("KATA_DSN", "postgresql://example@127.0.0.1:1/example")
 	t.Setenv("KATA_POSTGRES_SCHEMA", "  ")
-	writeActiveExportProfile(t, home, t.TempDir(), "01HZZZZZZZZZZZZZZZZZZZZZ01")
+	clitest.WriteActiveExportProfile(t, home, t.TempDir(), "01HZZZZZZZZZZZZZZZZZZZZZ01")
 	_, err := InspectHostLocalStorage(t.Context(), true)
 	ce := clitest.RequireCLIError(t, err, cli.ExitValidation)
 	assert.Contains(t, ce.Message, "KATA_POSTGRES_SCHEMA")

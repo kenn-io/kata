@@ -13,7 +13,7 @@ import (
 )
 
 func TestDaemonWorkerGroupJoinsCancelledWorkers(t *testing.T) {
-	group := newDaemonWorkerGroup()
+	group := NewDaemonWorkerGroup()
 	workerCtx, cancel := context.WithCancel(t.Context())
 	exited := make(chan struct{})
 	group.Go(func() {
@@ -36,7 +36,7 @@ func TestDaemonWorkerGroupJoinsCancelledWorkers(t *testing.T) {
 }
 
 func TestDaemonWorkerGroupReportsUnjoinedWorker(t *testing.T) {
-	group := newDaemonWorkerGroup()
+	group := NewDaemonWorkerGroup()
 	release := make(chan struct{})
 	group.Go(func() { <-release })
 
@@ -66,7 +66,7 @@ func (s *testHookShutdown) Shutdown(ctx context.Context) error {
 
 func TestDaemonShutdownCoordinatorDrainsHookProducersBeforeStoppingHooks(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
-	workers := newDaemonWorkerGroup()
+	workers := NewDaemonWorkerGroup()
 	workerCanceled := make(chan struct{})
 	releaseWorker := make(chan struct{})
 	workerExited := make(chan struct{})
@@ -122,7 +122,7 @@ func TestDaemonShutdownCoordinatorWaitsForHTTPHandlersBeforeStoppingHooks(t *tes
 	ctx, cancel := context.WithCancel(t.Context())
 	hooks := &testHookShutdown{started: make(chan struct{}), release: make(chan struct{})}
 	shutdown := startDaemonShutdownCoordinator(
-		ctx, cancel, newDaemonWorkerGroup(), hooks, nil, time.Second,
+		ctx, cancel, NewDaemonWorkerGroup(), hooks, nil, time.Second,
 	)
 
 	shutdown.Trigger()
@@ -147,7 +147,7 @@ func TestDaemonShutdownCoordinatorRejectsReadinessAfterShutdownStarts(t *testing
 	shutdown := startDaemonShutdownCoordinator(
 		ctx,
 		cancel,
-		newDaemonWorkerGroup(),
+		NewDaemonWorkerGroup(),
 		nil,
 		nil,
 		time.Second,
@@ -171,7 +171,7 @@ func TestDaemonShutdownCoordinatorLetsInFlightReadinessWinBeforeShutdown(t *test
 	shutdown := startDaemonShutdownCoordinator(
 		ctx,
 		cancel,
-		newDaemonWorkerGroup(),
+		NewDaemonWorkerGroup(),
 		nil,
 		nil,
 		time.Second,
@@ -219,7 +219,7 @@ func TestDaemonShutdownCoordinatorLetsInFlightReadinessWinBeforeShutdown(t *test
 
 func TestDaemonShutdownCoordinatorSkipsHookShutdownWhenWorkerRemainsUnjoined(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
-	workers := newDaemonWorkerGroup()
+	workers := NewDaemonWorkerGroup()
 	workerRelease := make(chan struct{})
 	require.True(t, workers.Go(func() { <-workerRelease }))
 	hooks := &testHookShutdown{started: make(chan struct{}), release: make(chan struct{})}
@@ -264,7 +264,7 @@ func TestDaemonShutdownCoordinatorSkipsHookShutdownWhenHTTPRemainsUnjoined(t *te
 	shutdown := startDaemonShutdownCoordinator(
 		ctx,
 		cancel,
-		newDaemonWorkerGroup(),
+		NewDaemonWorkerGroup(),
 		hooks,
 		nil,
 		20*time.Millisecond, //nolint:kennlint // deadlinetest: held producers exhaust the shared shutdown deadline; unsafe cleanup is the asserted result
@@ -285,7 +285,7 @@ func TestDaemonShutdownCoordinatorSkipsHookShutdownWhenHTTPRemainsUnjoined(t *te
 func TestDeferredDaemonWorkerGroup(t *testing.T) {
 	t.Run("holds_workers_until_start", func(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
-			group := newDaemonWorkerGroup()
+			group := NewDaemonWorkerGroup()
 			group.Hold()
 			var ran atomic.Int32
 			require.True(t, group.Go(func() { ran.Add(1) }))
@@ -306,7 +306,7 @@ func TestDeferredDaemonWorkerGroup(t *testing.T) {
 
 	t.Run("drops_queued_workers_on_early_wait", func(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
-			group := newDaemonWorkerGroup()
+			group := NewDaemonWorkerGroup()
 			group.Hold()
 			var ran atomic.Int32
 			require.True(t, group.Go(func() { ran.Add(1) }))
