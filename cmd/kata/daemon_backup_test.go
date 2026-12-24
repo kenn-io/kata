@@ -12,11 +12,12 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/kit/safefileio"
+
 	"go.kenn.io/kata/internal/config"
-	"go.kenn.io/kata/internal/daemon"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/jsonl"
-	"go.kenn.io/kit/safefileio"
 )
 
 // A scheduled full snapshot restores both projects and soft-deleted issues.
@@ -93,7 +94,7 @@ func TestDaemonBackupsApplyReplacesSchedule(t *testing.T) {
 		ctx, cancel := context.WithCancel(t.Context())
 		defer cancel()
 		workers := &daemonWorkerGroup{}
-		idle := daemon.NewIdleController(time.Minute, func() {})
+		idle := httpd.NewIdleController(time.Minute, func() {})
 		idle.Start()
 		defer idle.Stop()
 		backups := &daemonBackups{ctx: ctx, workers: workers, store: store, storageID: "012345abcdef", logger: log.New(io.Discard, "", 0), idle: idle}
@@ -107,7 +108,7 @@ func TestDaemonBackupsApplyReplacesSchedule(t *testing.T) {
 		require.NoError(t, backups.Apply(config.BackupConfig{Dir: first, Interval: "1h", Retain: "5"}))
 		synctest.Wait()
 		require.Equal(t, 1, count(first))
-		require.Equal(t, daemon.IdleStateForeground, idle.Snapshot().State)
+		require.Equal(t, httpd.IdleStateForeground, idle.Snapshot().State)
 
 		require.NoError(t, backups.Apply(config.BackupConfig{Dir: first, Interval: "1h", Retain: "5"}))
 		synctest.Wait()
@@ -140,7 +141,7 @@ func TestDaemonBackupsApplyReplacesSchedule(t *testing.T) {
 		require.Equal(t, 3, count(second))
 
 		require.NoError(t, backups.Apply(config.BackupConfig{}))
-		require.Equal(t, daemon.IdleStateArmed, idle.Snapshot().State)
+		require.Equal(t, httpd.IdleStateArmed, idle.Snapshot().State)
 		time.Sleep(2 * time.Hour)
 		synctest.Wait()
 		require.Equal(t, 3, count(second))

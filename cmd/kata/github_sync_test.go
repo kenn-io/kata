@@ -11,7 +11,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"go.kenn.io/kata/internal/daemon"
+
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/githubsync"
 	"go.kenn.io/kata/internal/testenv"
@@ -205,10 +206,10 @@ func newGitHubSyncCLIFixture(t *testing.T) githubSyncCLIFixture {
 	}
 	runner := &fakeGitHubSyncCLIRunner{}
 	progress := githubsync.NewProgressTracker()
-	env := testenv.New(t, func(cfg *daemon.ServerConfig) {
+	env := testenv.New(t, func(cfg *httpd.Config) {
 		cfg.GitHubSyncProgress = progress
 		cfg.GitHubSyncFetcher = fetcher
-		cfg.GitHubSyncRunnerFactory = func(daemon.GitHubSyncRunnerConfig) daemon.GitHubSyncRunner {
+		cfg.GitHubSyncRunnerFactory = func(httpd.GitHubSyncRunnerConfig) httpd.GitHubSyncRunner {
 			return runner
 		}
 	})

@@ -15,11 +15,12 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/kit/embedlocal"
+
 	"go.kenn.io/kata/internal/config"
-	"go.kenn.io/kata/internal/daemon"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/embedding"
-	"go.kenn.io/kit/embedlocal"
 )
 
 // R7/runtime: daemon startup publishes its root producer assignment through the
@@ -48,8 +49,8 @@ func TestStartEmbeddingReconcilerPublishesProducerSelection(t *testing.T) {
 	ec := config.EmbeddingsConfig{BaseURL: provider.URL, Model: "example-model", Dims: 2, APIKey: "producer-test-secret"}
 	client, _, err := preflightEmbeddingStartup(ec, filepath.Join(home, "kata.db"))
 	require.NoError(t, err)
-	broadcaster := daemon.NewEventBroadcaster()
-	sub := broadcaster.Subscribe(daemon.SubFilter{ProjectID: project.ID})
+	broadcaster := httpd.NewEventBroadcaster()
+	sub := broadcaster.Subscribe(httpd.SubFilter{ProjectID: project.ID})
 	t.Cleanup(sub.Unsub)
 	workers := newDaemonWorkerGroup()
 	_, idx, health, _, err := startEmbeddingReconciler(ctx, workers, nil, ec, client, filepath.Join(home, "vectors.db"), store, broadcaster, log.New(io.Discard, "", 0))

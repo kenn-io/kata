@@ -11,7 +11,8 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
-	"go.kenn.io/kata/internal/daemon"
+
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/linearsync"
 	"go.kenn.io/kata/internal/testenv"
@@ -58,7 +59,7 @@ func TestIssuePublishActionableValidation(t *testing.T) {
 		return &http.Response{StatusCode: status, Header: http.Header{"Content-Type": []string{"application/json"}}, Body: io.NopCloser(bytes.NewReader(raw))}, nil
 	})
 	lookup := func(string) (string, bool) { return secret, true }
-	env := testenv.New(t, func(c *daemon.ServerConfig) {
+	env := testenv.New(t, func(c *httpd.Config) {
 		c.LinearSyncFetcher = linearsync.NewClient(linearsync.ClientConfig{LookupEnv: lookup, Transport: transport})
 	})
 	dir := initBoundWorkspace(t, env.URL, "https://daemon.example/spoke-project.git")

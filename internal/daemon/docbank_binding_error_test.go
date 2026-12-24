@@ -12,7 +12,9 @@ import (
 	"uuid"
 
 	"github.com/stretchr/testify/require"
-	"go.kenn.io/kata/internal/daemon"
+
+	"go.kenn.io/kata/internal/daemon/daemontest"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/docbank"
 	"go.kenn.io/kata/internal/docbank/docbanktest"
@@ -47,22 +49,22 @@ func TestDocbankUpstreamBindingLookupFailsClosed(t *testing.T) {
 		t.Run(operation, func(t *testing.T) {
 			vault := docbanktest.New(t)
 			var fault *failingDocbankBindingStore
-			env := testenv.New(t, func(cfg *daemon.ServerConfig) {
+			env := testenv.New(t, func(cfg *httpd.Config) {
 				fault = &failingDocbankBindingStore{Storage: cfg.DB}
 				cfg.DB = fault
 				cfg.Docbank = docbank.NewClient(vault.Server.URL, func() (string, error) { return "test-key", nil })
 				cfg.DocbankFolder = "/kata"
 			})
-			project, issue := seedProjectAndIssue(t, env)
+			project, issue := daemontest.SeedProjectAndIssue(t, env)
 			_, err := env.DB.EnableProjectFederation(t.Context(), project.ID, "operator")
 			require.NoError(t, err)
 			endpoint := fmt.Sprintf("/api/v1/projects/%d/issues/%s/attachments", project.ID, issue.UID)
 			var status int
 			var body []byte
 			if operation == "upload" {
-				status, body = attachmentUpload(t, env, endpoint, "file.pdf", strings.NewReader("fixture"))
+				status, body = daemontest.AttachmentUpload(t, env, endpoint, "file.pdf", strings.NewReader("fixture"))
 			} else {
-				version := uuid.MustParse(linkVersion)
+				version := uuid.MustParse(daemontest.LinkVersion)
 				vault.Seed("/private/file.pdf", docbank.Node{ID: 42, Name: "file.pdf", Kind: "file", CurrentVersionID: version}, map[uuid.UUID][]byte{version: []byte("fixture")})
 				// The claim gate succeeds; the upstream binding lookup fails.
 				status, body, err = postAttachmentLink(t, env, endpoint+"/links", `{"path":"/private/file.pdf","actor":"operator"}`)

@@ -12,14 +12,15 @@ import (
 	"testing"
 	"time"
 
-	"go.kenn.io/kata/internal/db/pgstore/pgstoretest"
-
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
 	"go.kenn.io/kata/internal/daemon"
 	"go.kenn.io/kata/internal/daemon/daemontest"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/pgstore"
+	"go.kenn.io/kata/internal/db/pgstore/pgstoretest"
 )
 
 func TestCreateConcurrentIdempotencyAcrossPostgresDaemons(t *testing.T) {
@@ -38,13 +39,13 @@ func TestCreateConcurrentIdempotencyAcrossPostgresDaemons(t *testing.T) {
 	project, err := firstStore.CreateProject(ctx, "idempotency-project")
 	require.NoError(t, err)
 
-	firstDaemon := daemon.NewServer(daemon.ServerConfig{
+	firstDaemon := daemon.NewServer(httpd.Config{
 		DB: firstStore, StartedAt: time.Now().UTC(),
 	})
 	t.Cleanup(func() { _ = firstDaemon.Close() })
 	firstServer := httptest.NewServer(firstDaemon.Handler())
 	t.Cleanup(firstServer.Close)
-	secondDaemon := daemon.NewServer(daemon.ServerConfig{
+	secondDaemon := daemon.NewServer(httpd.Config{
 		DB: secondStore, StartedAt: time.Now().UTC(),
 	})
 	t.Cleanup(func() { _ = secondDaemon.Close() })
@@ -124,7 +125,7 @@ func TestPostgresCreateInvalidTitlesReturnBadRequest(t *testing.T) {
 	t.Cleanup(func() { _ = store.Close() })
 	project, err := store.CreateProject(ctx, "invalid-title-project")
 	require.NoError(t, err)
-	server := daemon.NewServer(daemon.ServerConfig{DB: store, StartedAt: time.Now().UTC()})
+	server := daemon.NewServer(httpd.Config{DB: store, StartedAt: time.Now().UTC()})
 	t.Cleanup(func() { _ = server.Close() })
 	httpServer := httptest.NewServer(server.Handler())
 	t.Cleanup(httpServer.Close)
@@ -169,7 +170,7 @@ func TestCreateConcurrentDistinctIdempotencyKeysWithBoundedPostgresPool(t *testi
 
 	const requestCount = 4
 	observed := newObservedMutationStore(store)
-	server := daemon.NewServer(daemon.ServerConfig{
+	server := daemon.NewServer(httpd.Config{
 		DB: observed, StartedAt: time.Now().UTC(),
 	})
 	t.Cleanup(func() { _ = server.Close() })

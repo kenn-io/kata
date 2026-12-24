@@ -14,10 +14,13 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+
 	"go.kenn.io/kata/internal/agentsview"
 	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/daemon"
+	"go.kenn.io/kata/internal/daemon/daemontest"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/testenv"
 )
@@ -34,7 +37,7 @@ func (s *countingEventStore) EventsAfter(ctx context.Context, params db.EventsAf
 
 func TestUISnapshotCachesEffectiveCloseEvent(t *testing.T) {
 	var store *countingEventStore
-	env := testenv.New(t, testenv.WithAuthToken("bootstrap-token"), testenv.WithRequireTokenIdentity(), testenv.Option(func(cfg *daemon.ServerConfig) {
+	env := testenv.New(t, testenv.WithAuthToken("bootstrap-token"), testenv.WithRequireTokenIdentity(), testenv.Option(func(cfg *httpd.Config) {
 		cfg.UIStore = cfg.DB.(db.UIStore)
 		store = &countingEventStore{Storage: cfg.DB}
 		cfg.DB = store
@@ -47,7 +50,7 @@ func TestUISnapshotCachesEffectiveCloseEvent(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, changed)
 	path := "/api/v1/ui/snapshot?view=all-open&include_history=true&selected_issue_uid=" + issue.UID
-	first, body := envDoRaw(t, env, http.MethodGet, path, nil, map[string]string{"Authorization": "Bearer bootstrap-token"})
+	first, body := daemontest.EnvDoRaw(t, env, http.MethodGet, path, nil, map[string]string{"Authorization": "Bearer bootstrap-token"})
 	require.Equal(t, http.StatusOK, first.StatusCode, string(body))
 	var snapshot struct {
 		Selected struct {
@@ -61,7 +64,7 @@ func TestUISnapshotCachesEffectiveCloseEvent(t *testing.T) {
 	reads := store.reads.Load()
 	require.Positive(t, reads)
 
-	second, body := envDoRaw(t, env, http.MethodGet, path, nil, map[string]string{"Authorization": "Bearer bootstrap-token"})
+	second, body := daemontest.EnvDoRaw(t, env, http.MethodGet, path, nil, map[string]string{"Authorization": "Bearer bootstrap-token"})
 	require.Equal(t, http.StatusOK, second.StatusCode, string(body))
 	require.Equal(t, first.Header.Get("ETag"), second.Header.Get("ETag"))
 	snapshot.Selected.EffectiveCloseEvent = nil
@@ -72,7 +75,7 @@ func TestUISnapshotCachesEffectiveCloseEvent(t *testing.T) {
 
 	_, _, err = env.DB.CreateComment(t.Context(), db.CreateCommentParams{IssueID: issue.ID, Author: "tester", Body: "Follow-up"})
 	require.NoError(t, err)
-	third, body := envDoRaw(t, env, http.MethodGet, path, nil, map[string]string{"If-None-Match": first.Header.Get("ETag"), "Authorization": "Bearer bootstrap-token"})
+	third, body := daemontest.EnvDoRaw(t, env, http.MethodGet, path, nil, map[string]string{"If-None-Match": first.Header.Get("ETag"), "Authorization": "Bearer bootstrap-token"})
 	require.Equal(t, http.StatusOK, third.StatusCode, string(body))
 	require.NotEqual(t, first.Header.Get("ETag"), third.Header.Get("ETag"))
 	snapshot.Selected.EffectiveCloseEvent = nil
@@ -93,7 +96,7 @@ func TestUISnapshotProjectsEffectiveCloseEventAndRequiresHistory(t *testing.T) {
 	require.True(t, changed)
 
 	path := "/api/v1/ui/snapshot?view=all-open&include_history=true&selected_issue_uid=" + issue.UID
-	scoped, body := envDoRaw(t, env, http.MethodGet, path, nil, map[string]string{"Authorization": "Bearer worker-token"})
+	scoped, body := daemontest.EnvDoRaw(t, env, http.MethodGet, path, nil, map[string]string{"Authorization": "Bearer worker-token"})
 	require.Equal(t, http.StatusOK, scoped.StatusCode, string(body))
 	var snapshot struct {
 		Selected struct {
@@ -106,7 +109,7 @@ func TestUISnapshotProjectsEffectiveCloseEventAndRequiresHistory(t *testing.T) {
 	require.Empty(t, snapshot.Selected.EffectiveCloseEvent.OriginInstanceUID)
 
 	withoutHistory := "/api/v1/ui/snapshot?view=all-open&selected_issue_uid=" + issue.UID
-	scoped, body = envDoRaw(t, env, http.MethodGet, withoutHistory, nil, map[string]string{"Authorization": "Bearer worker-token"})
+	scoped, body = daemontest.EnvDoRaw(t, env, http.MethodGet, withoutHistory, nil, map[string]string{"Authorization": "Bearer worker-token"})
 	require.Equal(t, http.StatusOK, scoped.StatusCode, string(body))
 	require.NotContains(t, string(body), `"effective_close_event"`)
 }
@@ -148,7 +151,7 @@ func (s *snapshotHookStore) ReadUISnapshot(ctx context.Context, query db.UISnaps
 
 func TestUISnapshotDoesNotReuseOmittedCloseAfterConcurrentCursorAdvance(t *testing.T) {
 	var store *delayedCursorStore
-	env := testenv.New(t, testenv.Option(func(cfg *daemon.ServerConfig) {
+	env := testenv.New(t, testenv.Option(func(cfg *httpd.Config) {
 		store = &delayedCursorStore{
 			snapshotHookStore: &snapshotHookStore{UIStore: cfg.DB.(db.UIStore)},
 			observed:          make(chan struct{}), release: make(chan struct{}),
@@ -179,7 +182,7 @@ func TestUISnapshotDoesNotReuseOmittedCloseAfterConcurrentCursorAdvance(t *testi
 	}
 	result := make(chan response, 1)
 	go func() {
-		resp, body := envDoRaw(t, env, http.MethodGet, path, nil, map[string]string{"If-None-Match": `"old"`})
+		resp, body := daemontest.EnvDoRaw(t, env, http.MethodGet, path, nil, map[string]string{"If-None-Match": `"old"`})
 		result <- response{resp.StatusCode, body}
 	}()
 	select {
@@ -224,7 +227,7 @@ func TestPollProjectEventsIssuePagination(t *testing.T) {
 	for _, ref := range []string{issue.ShortID, issue.UID, project.Name + "#" + issue.ShortID} {
 		after := int64(0)
 		for _, want := range []int64{created.ID, commented.ID, 0} {
-			resp, body := envGetRaw(t, env, fmt.Sprintf("%s?issue=%s&after_id=%d&limit=1", scopedProjectPath(project.ID, "events"), url.QueryEscape(ref), after))
+			resp, body := envGetRaw(t, env, fmt.Sprintf("%s?issue=%s&after_id=%d&limit=1", daemontest.ScopedProjectPath(project.ID, "events"), url.QueryEscape(ref), after))
 			require.Equal(t, http.StatusOK, resp.StatusCode, string(body))
 			require.Equal(t, issue.UID, resp.Header.Get("X-Kata-Events-Issue-UID"))
 			var page api.PollEventsBody
@@ -246,11 +249,11 @@ func TestPollProjectEventsIssuePagination(t *testing.T) {
 	require.NoError(t, err)
 	foreign := mkIssue(t, env, other.ID, "Foreign")
 	for _, ref := range []string{"invalid!", foreign.UID, other.Name + "#" + foreign.ShortID} {
-		resp, body := envGetRaw(t, env, scopedProjectPath(project.ID, "events")+"?issue="+url.QueryEscape(ref))
+		resp, body := envGetRaw(t, env, daemontest.ScopedProjectPath(project.ID, "events")+"?issue="+url.QueryEscape(ref))
 		require.Equal(t, http.StatusNotFound, resp.StatusCode, string(body))
 	}
 	for _, suffix := range []string{"&limit=0", "&after_id=-1"} {
-		resp, _ := envGetRaw(t, env, scopedProjectPath(project.ID, "events")+"?issue="+issue.UID+suffix)
+		resp, _ := envGetRaw(t, env, daemontest.ScopedProjectPath(project.ID, "events")+"?issue="+issue.UID+suffix)
 		require.Equal(t, http.StatusBadRequest, resp.StatusCode)
 	}
 	_, err = env.DB.PurgeIssue(t.Context(), foreign.ID, "tester", nil)
@@ -261,7 +264,7 @@ func TestPollProjectEventsIssuePagination(t *testing.T) {
 	_, err = env.DB.PurgeIssue(t.Context(), doomed.ID, "tester", nil)
 	require.NoError(t, err)
 	for after, want := range map[int64][]int64{0: {created.ID, commented.ID}, created.ID: {commented.ID}} {
-		resp, body := envGetRaw(t, env, fmt.Sprintf("%s?issue=%s&after_id=%d", scopedProjectPath(project.ID, "events"), issue.UID, after))
+		resp, body := envGetRaw(t, env, fmt.Sprintf("%s?issue=%s&after_id=%d", daemontest.ScopedProjectPath(project.ID, "events"), issue.UID, after))
 		require.Equal(t, http.StatusOK, resp.StatusCode)
 		var page api.PollEventsBody
 		require.NoError(t, json.Unmarshal(body, &page))
@@ -283,7 +286,7 @@ func TestPollProjectEventsIssueScopedHistory(t *testing.T) {
 	other := createScopedHTTPTestIssue(t, env, project.ID, "Other hidden peer", nil)
 	newScopedTokens(t, env, project, root)
 	headers := map[string]string{"Authorization": "Bearer worker-token"}
-	resp, body := envDoRaw(t, env, http.MethodGet, scopedProjectPath(project.ID, "events")+"?issue="+hidden.UID, nil, headers)
+	resp, body := daemontest.EnvDoRaw(t, env, http.MethodGet, daemontest.ScopedProjectPath(project.ID, "events")+"?issue="+hidden.UID, nil, headers)
 	require.Equal(t, http.StatusNotFound, resp.StatusCode, string(body))
 	after, err := env.DB.MaxEventID(t.Context())
 	require.NoError(t, err)
@@ -291,15 +294,15 @@ func TestPollProjectEventsIssueScopedHistory(t *testing.T) {
 	// multiple omitted pages must still fill this limit=1 response.
 	for range 2 {
 		peer := createScopedHTTPTestIssue(t, env, project.ID, "Hidden peer", nil)
-		resp, body = envDoRaw(t, env, http.MethodPost, scopedProjectPath(project.ID, "issues/"+root.ShortID+"/links"),
+		resp, body = daemontest.EnvDoRaw(t, env, http.MethodPost, daemontest.ScopedProjectPath(project.ID, "issues/"+root.ShortID+"/links"),
 			map[string]any{"actor": "coordinator", "type": "blocks", "to_ref": peer.UID}, map[string]string{"Authorization": "Bearer coordinator-token"})
 		require.Equal(t, http.StatusOK, resp.StatusCode, string(body))
 	}
 	// A hidden link's type must not be inferable from an empty page's cursor.
-	history := fmt.Sprintf("%s?issue=%s&after_id=%d&limit=1", scopedProjectPath(project.ID, "events"), root.UID, after)
+	history := fmt.Sprintf("%s?issue=%s&after_id=%d&limit=1", daemontest.ScopedProjectPath(project.ID, "events"), root.UID, after)
 	hiddenCursor := func(prefix string) int64 {
 		t.Helper()
-		resp, body := envDoRaw(t, env, http.MethodGet, history+"&type="+prefix, nil, headers)
+		resp, body := daemontest.EnvDoRaw(t, env, http.MethodGet, history+"&type="+prefix, nil, headers)
 		require.Equal(t, http.StatusOK, resp.StatusCode, string(body))
 		var page api.PollEventsBody
 		require.NoError(t, json.Unmarshal(body, &page))
@@ -310,7 +313,7 @@ func TestPollProjectEventsIssueScopedHistory(t *testing.T) {
 	_, comment, err := env.DB.CreateComment(t.Context(), db.CreateCommentParams{IssueID: root.ID, Author: "tester", Body: "Visible progress"})
 	require.NoError(t, err)
 	require.Equal(t, comment.ID, hiddenCursor("issue.linked"))
-	resp, body = envDoRaw(t, env, http.MethodGet, history, nil, headers)
+	resp, body = daemontest.EnvDoRaw(t, env, http.MethodGet, history, nil, headers)
 	require.Equal(t, http.StatusOK, resp.StatusCode, string(body))
 	require.Equal(t, root.UID, resp.Header.Get("X-Kata-Events-Issue-UID"))
 	var page api.PollEventsBody
@@ -321,12 +324,12 @@ func TestPollProjectEventsIssueScopedHistory(t *testing.T) {
 	require.Empty(t, page.Events[0].OriginInstanceUID)
 	require.Empty(t, page.Events[0].ContentHash)
 	// Compound link history survives with its peer-bearing payload redacted.
-	resp, body = envDoRaw(t, env, http.MethodPatch, scopedProjectPath(project.ID, "issues/"+root.ShortID),
+	resp, body = daemontest.EnvDoRaw(t, env, http.MethodPatch, daemontest.ScopedProjectPath(project.ID, "issues/"+root.ShortID),
 		map[string]any{"actor": "coordinator", "links_delta": map[string]any{"add_related": []string{hidden.UID, other.UID}}},
 		map[string]string{"Authorization": "Bearer coordinator-token"})
 	require.Equal(t, http.StatusOK, resp.StatusCode, string(body))
 	require.Contains(t, string(body), "issue.links_changed")
-	resp, body = envDoRaw(t, env, http.MethodGet, fmt.Sprintf("%s?issue=%s&after_id=%d&limit=1", scopedProjectPath(project.ID, "events"), root.UID, comment.ID), nil, headers)
+	resp, body = daemontest.EnvDoRaw(t, env, http.MethodGet, fmt.Sprintf("%s?issue=%s&after_id=%d&limit=1", daemontest.ScopedProjectPath(project.ID, "events"), root.UID, comment.ID), nil, headers)
 	require.Equal(t, http.StatusOK, resp.StatusCode, string(body))
 	page = api.PollEventsBody{}
 	require.NoError(t, json.Unmarshal(body, &page))
@@ -356,8 +359,8 @@ func TestPollProjectEventsIssueReturnsEffectiveCloseEvent(t *testing.T) {
 			`{"reason":"done","evidence":[{"type":"commit","sha":"0123456789abcdef0123456789abcdef01234567"}]}`,
 			closedEvents[0].CreatedAt)
 
-		path := fmt.Sprintf("%s?issue=%s&include_effective_close_event_uid=true", scopedProjectPath(project.ID, "events"), url.QueryEscape(issue.UID))
-		resp, body := envDoRaw(t, env, http.MethodGet, path, nil, map[string]string{"Authorization": "Bearer worker-token"})
+		path := fmt.Sprintf("%s?issue=%s&include_effective_close_event_uid=true", daemontest.ScopedProjectPath(project.ID, "events"), url.QueryEscape(issue.UID))
+		resp, body := daemontest.EnvDoRaw(t, env, http.MethodGet, path, nil, map[string]string{"Authorization": "Bearer worker-token"})
 		require.Equal(t, http.StatusOK, resp.StatusCode, string(body))
 		require.Equal(t, issue.UID, resp.Header.Get("X-Kata-Events-Issue-UID"))
 		var raw map[string]json.RawMessage
@@ -395,8 +398,8 @@ func TestPollProjectEventsIssueReturnsEffectiveCloseEvent(t *testing.T) {
 		insertRemoteIssueHistoryEvent(t, env, project, issue, "00000000000000000000000003", origin, "issue.snapshot",
 			baseHLC+2, 0, `{"uid":"`+issue.UID+`","short_id":"`+issue.ShortID+`","title":"Provider status","body":"","author":"`+issue.Author+`","status":"closed","metadata":{},"created_at":"`+issue.CreatedAt.UTC().Format(db.EventTimestampFormat)+`"}`, createdAt)
 
-		path := fmt.Sprintf("%s?issue=%s&include_effective_close_event_uid=true", scopedProjectPath(project.ID, "events"), url.QueryEscape(issue.UID))
-		resp, body := envDoRaw(t, env, http.MethodGet, path, nil, map[string]string{"Authorization": "Bearer worker-token"})
+		path := fmt.Sprintf("%s?issue=%s&include_effective_close_event_uid=true", daemontest.ScopedProjectPath(project.ID, "events"), url.QueryEscape(issue.UID))
+		resp, body := daemontest.EnvDoRaw(t, env, http.MethodGet, path, nil, map[string]string{"Authorization": "Bearer worker-token"})
 		require.Equal(t, http.StatusOK, resp.StatusCode, string(body))
 		var raw map[string]json.RawMessage
 		require.NoError(t, json.Unmarshal(body, &raw))
@@ -450,8 +453,8 @@ func TestPollProjectEventsIssueReturnsEffectiveCloseEvent(t *testing.T) {
 		})
 		require.NoError(t, err)
 
-		path := fmt.Sprintf("%s?issue=%s&include_effective_close_event_uid=true", scopedProjectPath(visible.ID, "events"), url.QueryEscape(issue.UID))
-		resp, body := envDoRaw(t, env, http.MethodGet, path, nil, map[string]string{"Authorization": "Bearer worker-token"})
+		path := fmt.Sprintf("%s?issue=%s&include_effective_close_event_uid=true", daemontest.ScopedProjectPath(visible.ID, "events"), url.QueryEscape(issue.UID))
+		resp, body := daemontest.EnvDoRaw(t, env, http.MethodGet, path, nil, map[string]string{"Authorization": "Bearer worker-token"})
 		require.Equal(t, http.StatusOK, resp.StatusCode, string(body))
 		var raw map[string]json.RawMessage
 		require.NoError(t, json.Unmarshal(body, &raw))
@@ -492,7 +495,7 @@ func insertRemoteIssueHistoryEvent(
 func TestPollProjectEventsIssueReadsSoftDeletedHistoryForRestoreCaller(t *testing.T) {
 	deletedHistory := func(t *testing.T, env *testenv.Env, project db.Project, ref, query string) (int, []byte) {
 		t.Helper()
-		resp, body := envGetRaw(t, env, scopedProjectPath(project.ID, "events")+"?issue="+url.QueryEscape(ref)+query)
+		resp, body := envGetRaw(t, env, daemontest.ScopedProjectPath(project.ID, "events")+"?issue="+url.QueryEscape(ref)+query)
 		return resp.StatusCode, body
 	}
 
@@ -522,16 +525,16 @@ func TestPollProjectEventsIssueReadsSoftDeletedHistoryForRestoreCaller(t *testin
 		_, _, _, err := env.DB.SoftDeleteIssue(t.Context(), issue.ID, "other", "")
 		require.NoError(t, err)
 
-		restore, raw := envDoRaw(t, env, http.MethodPost, issuePathRef(project.ID, issue.ShortID, "actions/restore"),
+		restore, raw := daemontest.EnvDoRaw(t, env, http.MethodPost, daemontest.IssuePathRef(project.ID, issue.ShortID, "actions/restore"),
 			map[string]string{"actor": "agent"}, nil)
-		assertAPIError(t, restore.StatusCode, raw, http.StatusConflict, "claim_denied")
+		daemontest.AssertAPIError(t, restore.StatusCode, raw, http.StatusConflict, "claim_denied")
 
 		status, body := deletedHistory(t, env, project, issue.ShortID, "&actor=other")
 		require.Equal(t, http.StatusOK, status, string(body))
 
 		for _, query := range []string{"&actor=agent", ""} {
 			status, body = deletedHistory(t, env, project, issue.ShortID, query)
-			assertAPIError(t, status, body, http.StatusNotFound, "issue_not_found")
+			daemontest.AssertAPIError(t, status, body, http.StatusNotFound, "issue_not_found")
 		}
 	})
 
@@ -544,15 +547,15 @@ func TestPollProjectEventsIssueReadsSoftDeletedHistoryForRestoreCaller(t *testin
 		// Naming an actor keeps actor validation from refusing on its own, so
 		// only the read-only refusal can answer 404 here.
 		status, body := deletedHistory(t, env, project, issue.ShortID, "&actor=tester")
-		assertAPIError(t, status, body, http.StatusNotFound, "issue_not_found")
+		daemontest.AssertAPIError(t, status, body, http.StatusNotFound, "issue_not_found")
 	})
 }
 
 // allowAllHostAccess is a host controller that allows every operation.
 type allowAllHostAccess struct{}
 
-func (allowAllHostAccess) Authorize(context.Context, daemon.HostAccessRequest) (daemon.HostAccessDecision, error) {
-	return daemon.HostAccessDecision{
+func (allowAllHostAccess) Authorize(context.Context, httpd.HostAccessRequest) (httpd.HostAccessDecision, error) {
+	return httpd.HostAccessDecision{
 		TransactionFence: func(context.Context, db.Transaction) error { return nil },
 	}, nil
 }
@@ -594,18 +597,18 @@ func TestPollProjectEventsIssueDeletedHistoryIsNotFoundUnderHostAccess(t *testin
 				require.NoError(t, err)
 			}
 
-			server := daemon.NewServer(daemon.ServerConfig{DB: dbh.db, StartedAt: dbh.now, HostAccess: allowAllHostAccess{}})
+			server := daemon.NewServer(httpd.Config{DB: dbh.db, StartedAt: dbh.now, HostAccess: allowAllHostAccess{}})
 			t.Cleanup(func() { _ = server.Close() })
 			ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				ctx := daemon.WithPrincipal(r.Context(), daemon.Principal{
-					Kind: daemon.PrincipalHost, Subject: "host-user", Actor: "agent",
+				ctx := httpd.WithPrincipal(r.Context(), httpd.Principal{
+					Kind: httpd.PrincipalHost, Subject: "host-user", Actor: "agent",
 				})
 				server.Handler().ServeHTTP(w, r.WithContext(ctx))
 			}))
 			t.Cleanup(ts.Close)
 
 			get := func(ref string) (int, []byte) {
-				req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, ts.URL+scopedProjectPath(project.ID, "events")+"?issue="+url.QueryEscape(ref)+"&actor=agent", nil)
+				req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, ts.URL+daemontest.ScopedProjectPath(project.ID, "events")+"?issue="+url.QueryEscape(ref)+"&actor=agent", nil)
 				require.NoError(t, err)
 				resp, err := ts.Client().Do(req)
 				require.NoError(t, err)
@@ -618,7 +621,7 @@ func TestPollProjectEventsIssueDeletedHistoryIsNotFoundUnderHostAccess(t *testin
 			status, body := get(active.ShortID)
 			require.Equal(t, http.StatusOK, status, string(body))
 			status, body = get(deleted.ShortID)
-			assertAPIError(t, status, body, http.StatusNotFound, "issue_not_found")
+			daemontest.AssertAPIError(t, status, body, http.StatusNotFound, "issue_not_found")
 		})
 	}
 }
@@ -626,7 +629,7 @@ func TestPollProjectEventsIssueDeletedHistoryIsNotFoundUnderHostAccess(t *testin
 func TestUISnapshotFormerTranscriptURL(t *testing.T) {
 	svc, err := agentsview.NewService(config.ResolvedAgentsView{BrowserURL: "https://new.example", FormerURLs: []string{"https://old.example/base"}}, false)
 	require.NoError(t, err)
-	env := testenv.New(t, testenv.Option(func(cfg *daemon.ServerConfig) { cfg.AgentsView = svc }))
+	env := testenv.New(t, testenv.Option(func(cfg *httpd.Config) { cfg.AgentsView = svc }))
 	project, err := env.DB.CreateProject(t.Context(), "example-project")
 	require.NoError(t, err)
 	issue := createScopedHTTPTestIssue(t, env, project.ID, "Closed task", nil)
@@ -637,7 +640,7 @@ func TestUISnapshotFormerTranscriptURL(t *testing.T) {
 	path := "/api/v1/ui/snapshot?view=all-open&include_history=true&selected_issue_uid=" + issue.UID
 	var etag string
 	for range 2 {
-		resp, body := envDoRaw(t, env, http.MethodGet, path, nil, nil)
+		resp, body := daemontest.EnvDoRaw(t, env, http.MethodGet, path, nil, nil)
 		require.Equal(t, http.StatusOK, resp.StatusCode, string(body))
 		require.Contains(t, string(body), "https://new.example/sessions/pi/session-1")
 		var snapshot api.UISnapshotResponseBody
@@ -657,16 +660,16 @@ func TestUISnapshotFormerTranscriptURL(t *testing.T) {
 		require.True(t, found)
 		etag = resp.Header.Get("ETag")
 	}
-	unchanged, _ := envDoRaw(t, env, http.MethodGet, path, nil, map[string]string{"If-None-Match": etag})
+	unchanged, _ := daemontest.EnvDoRaw(t, env, http.MethodGet, path, nil, map[string]string{"If-None-Match": etag})
 	require.Equal(t, http.StatusNotModified, unchanged.StatusCode)
 	// A restarted daemon with changed link targets must reject the old validator.
 	changed, err := agentsview.NewService(config.ResolvedAgentsView{BrowserURL: "https://next.example", FormerURLs: []string{"https://old.example/base"}}, false)
 	require.NoError(t, err)
-	server := daemon.NewServer(daemon.ServerConfig{DB: env.DB, AgentsView: changed})
+	server := daemon.NewServer(httpd.Config{DB: env.DB, AgentsView: changed})
 	t.Cleanup(func() { _ = server.Close() })
 	ts := httptest.NewServer(server.Handler())
 	t.Cleanup(ts.Close)
-	resp, body := envDoRaw(t, &testenv.Env{URL: ts.URL, HTTP: ts.Client()}, http.MethodGet, path, nil, map[string]string{"If-None-Match": etag})
+	resp, body := daemontest.EnvDoRaw(t, &testenv.Env{URL: ts.URL, HTTP: ts.Client()}, http.MethodGet, path, nil, map[string]string{"If-None-Match": etag})
 	require.Equal(t, http.StatusOK, resp.StatusCode, string(body))
 	require.Contains(t, string(body), "https://next.example/sessions/pi/session-1")
 	require.NotEqual(t, etag, resp.Header.Get("ETag"))

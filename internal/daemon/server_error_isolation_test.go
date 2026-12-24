@@ -9,6 +9,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/kata/internal/daemon"
+	"go.kenn.io/kata/internal/daemon/httpd"
 )
 
 func TestNewServerLeavesHumaErrorFactoryUntouched(t *testing.T) {
@@ -16,7 +17,7 @@ func TestNewServerLeavesHumaErrorFactoryUntouched(t *testing.T) {
 	t.Cleanup(func() { huma.NewError = original })
 	originalPointer := reflect.ValueOf(original).Pointer()
 
-	_ = daemon.NewServer(daemon.ServerConfig{})
+	_ = daemon.NewServer(httpd.Config{})
 
 	require.Equal(t, originalPointer, reflect.ValueOf(huma.NewError).Pointer())
 	_, ok := huma.NewError(400, "foreign error").(*huma.ErrorModel)
@@ -34,7 +35,7 @@ func TestNewServerConcurrentConstructionLeavesHumaErrorFactoryUntouched(t *testi
 	for range servers {
 		go func() {
 			defer wg.Done()
-			_ = daemon.NewServer(daemon.ServerConfig{})
+			_ = daemon.NewServer(httpd.Config{})
 		}()
 	}
 	wg.Wait()

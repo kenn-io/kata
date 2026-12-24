@@ -6,6 +6,8 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+
+	"go.kenn.io/kata/internal/daemon/daemontest"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/testenv"
 )
@@ -19,10 +21,10 @@ func TestExternalRootOwnershipAndClaimConflictsReturn409(t *testing.T) {
 		project, issue := createExternalRootConflictIssue(t, env, "edit-conflict")
 		createExternalRootConflictBinding(t, env, project, issue, false)
 
-		resp, raw := envDoRaw(t, env, http.MethodPatch,
-			issuePathRef(project.ID, issue.ShortID, ""),
+		resp, raw := daemontest.EnvDoRaw(t, env, http.MethodPatch,
+			daemontest.IssuePathRef(project.ID, issue.ShortID, ""),
 			map[string]any{"actor": "tester", "title": "Local replacement"}, headers)
-		assertAPIError(t, resp.StatusCode, raw, http.StatusConflict, "external_root_content_owned")
+		daemontest.AssertAPIError(t, resp.StatusCode, raw, http.StatusConflict, "external_root_content_owned")
 	})
 
 	t.Run("edit externally owned comment content", func(t *testing.T) {
@@ -44,10 +46,10 @@ func TestExternalRootOwnershipAndClaimConflictsReturn409(t *testing.T) {
 		})
 		require.NoError(t, err)
 
-		resp, raw := envDoRaw(t, env, http.MethodPatch,
-			issuePathRef(project.ID, issue.ShortID, "comments/"+comment.UID),
+		resp, raw := daemontest.EnvDoRaw(t, env, http.MethodPatch,
+			daemontest.IssuePathRef(project.ID, issue.ShortID, "comments/"+comment.UID),
 			map[string]any{"actor": "tester", "body": "Local replacement"}, headers)
-		assertAPIError(t, resp.StatusCode, raw, http.StatusConflict, "external_comment_content_owned")
+		daemontest.AssertAPIError(t, resp.StatusCode, raw, http.StatusConflict, "external_comment_content_owned")
 	})
 
 	t.Run("reopen issue during reconciliation", func(t *testing.T) {
@@ -59,10 +61,10 @@ func TestExternalRootOwnershipAndClaimConflictsReturn409(t *testing.T) {
 		require.NoError(t, err)
 		createExternalRootConflictBinding(t, env, project, issue, true)
 
-		resp, raw := envDoRaw(t, env, http.MethodPost,
-			issuePathRef(project.ID, issue.ShortID, "actions/reopen"),
+		resp, raw := daemontest.EnvDoRaw(t, env, http.MethodPost,
+			daemontest.IssuePathRef(project.ID, issue.ShortID, "actions/reopen"),
 			map[string]any{"actor": "tester"}, headers)
-		assertAPIError(t, resp.StatusCode, raw, http.StatusConflict, "external_root_claim_active")
+		daemontest.AssertAPIError(t, resp.StatusCode, raw, http.StatusConflict, "external_root_claim_active")
 	})
 
 	t.Run("archive project during reconciliation", func(t *testing.T) {
@@ -70,9 +72,9 @@ func TestExternalRootOwnershipAndClaimConflictsReturn409(t *testing.T) {
 		project, issue := createExternalRootConflictIssue(t, env, "archive-conflict")
 		createExternalRootConflictBinding(t, env, project, issue, true)
 
-		resp, raw := envDoRaw(t, env, http.MethodDelete,
-			projectPath(project.ID)+"?actor=tester&force=true", nil, headers)
-		assertAPIError(t, resp.StatusCode, raw, http.StatusConflict, "external_root_claim_active")
+		resp, raw := daemontest.EnvDoRaw(t, env, http.MethodDelete,
+			daemontest.ProjectPath(project.ID)+"?actor=tester&force=true", nil, headers)
+		daemontest.AssertAPIError(t, resp.StatusCode, raw, http.StatusConflict, "external_root_claim_active")
 	})
 
 	t.Run("merge project during reconciliation", func(t *testing.T) {
@@ -82,10 +84,10 @@ func TestExternalRootOwnershipAndClaimConflictsReturn409(t *testing.T) {
 		source, issue := createExternalRootConflictIssue(t, env, "merge-source")
 		createExternalRootConflictBinding(t, env, source, issue, true)
 
-		resp, raw := envDoRaw(t, env, http.MethodPost,
-			projectPath(target.ID)+"/merge",
+		resp, raw := daemontest.EnvDoRaw(t, env, http.MethodPost,
+			daemontest.ProjectPath(target.ID)+"/merge",
 			map[string]any{"actor": "tester", "source_project_id": source.ID}, headers)
-		assertAPIError(t, resp.StatusCode, raw, http.StatusConflict, "external_root_claim_active")
+		daemontest.AssertAPIError(t, resp.StatusCode, raw, http.StatusConflict, "external_root_claim_active")
 	})
 }
 

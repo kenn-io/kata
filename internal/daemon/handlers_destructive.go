@@ -9,30 +9,31 @@ import (
 	"github.com/danielgtaylor/huma/v2"
 
 	"go.kenn.io/kata/internal/api"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 )
 
 // registerDestructiveHandlers installs /actions/delete, /actions/restore, and
 // /actions/purge. Delete and purge gate on the X-Kata-Confirm header per spec
 // §4.4 / §3.5. Restore is reversible and idempotent so it ships unguarded.
-func registerDestructiveHandlers(humaAPI huma.API, cfg ServerConfig) {
+func registerDestructiveHandlers(humaAPI huma.API, cfg httpd.Config) {
 	huma.Register(humaAPI, huma.Operation{
 		OperationID: "deleteIssue",
 		Method:      "POST",
 		Path:        "/api/v1/projects/{project_id}/issues/{ref}/actions/delete",
 	}, func(ctx context.Context, in *api.DestructiveActionRequest) (*api.MutationResponse, error) {
-		actor, err := attributedActor(ctx, in.Body.Actor)
+		actor, err := httpd.AttributedActor(ctx, in.Body.Actor)
 		if err != nil {
 			return nil, err
 		}
 		// Idempotent re-delete must resolve a soft-deleted row.
-		issue, err := activeIssueByRef(ctx, cfg.DB, in.ProjectID, in.Ref, db.IncludeDeletedYes)
+		issue, err := httpd.ActiveIssueByRef(ctx, cfg.DB, in.ProjectID, in.Ref, db.IncludeDeletedYes)
 		if err != nil {
 			return nil, err
 		}
 		project, perr := cfg.DB.ProjectByID(ctx, issue.ProjectID)
 		if perr != nil {
-			return nil, internalAPIError(perr)
+			return nil, httpd.InternalAPIError(perr)
 		}
 		if err := validateConfirm(in.Confirm, "DELETE", project.Name, issue.ShortID); err != nil {
 			return nil, err
@@ -45,13 +46,13 @@ func registerDestructiveHandlers(humaAPI huma.API, cfg ServerConfig) {
 			return nil, api.NewError(404, "issue_not_found", "issue not found", "", nil)
 		}
 		if errors.Is(err, db.ErrFederatedReadOnly) {
-			return nil, federationReadOnlyError(err)
+			return nil, httpd.FederationReadOnlyError(err)
 		}
 		if errors.Is(err, db.ErrExternalRootContentOwned) {
 			return nil, externalRootContentOwnedAPIError()
 		}
 		if err != nil {
-			return nil, internalAPIError(err)
+			return nil, httpd.InternalAPIError(err)
 		}
 		if changed && evt != nil {
 			cfg.Publish().Event(evt.ProjectID, *evt)
@@ -68,12 +69,12 @@ func registerDestructiveHandlers(humaAPI huma.API, cfg ServerConfig) {
 		Method:      "POST",
 		Path:        "/api/v1/projects/{project_id}/issues/{ref}/actions/restore",
 	}, func(ctx context.Context, in *api.RestoreRequest) (*api.MutationResponse, error) {
-		actor, err := attributedActor(ctx, in.Body.Actor)
+		actor, err := httpd.AttributedActor(ctx, in.Body.Actor)
 		if err != nil {
 			return nil, err
 		}
 		// Restore must resolve a soft-deleted row by short_id (§6).
-		issue, err := activeIssueByRef(ctx, cfg.DB, in.ProjectID, in.Ref, db.IncludeDeletedYes)
+		issue, err := httpd.ActiveIssueByRef(ctx, cfg.DB, in.ProjectID, in.Ref, db.IncludeDeletedYes)
 		if err != nil {
 			return nil, err
 		}
@@ -85,10 +86,10 @@ func registerDestructiveHandlers(humaAPI huma.API, cfg ServerConfig) {
 			return nil, api.NewError(404, "issue_not_found", "issue not found", "", nil)
 		}
 		if errors.Is(err, db.ErrFederatedReadOnly) {
-			return nil, federationReadOnlyError(err)
+			return nil, httpd.FederationReadOnlyError(err)
 		}
 		if err != nil {
-			return nil, internalAPIError(err)
+			return nil, httpd.InternalAPIError(err)
 		}
 		if changed && evt != nil {
 			cfg.Publish().Event(evt.ProjectID, *evt)
@@ -105,19 +106,19 @@ func registerDestructiveHandlers(humaAPI huma.API, cfg ServerConfig) {
 		Method:      "POST",
 		Path:        "/api/v1/projects/{project_id}/issues/{ref}/actions/purge",
 	}, func(ctx context.Context, in *api.DestructiveActionRequest) (*api.PurgeResponse, error) {
-		actor, err := attributedActor(ctx, in.Body.Actor)
+		actor, err := httpd.AttributedActor(ctx, in.Body.Actor)
 		if err != nil {
 			return nil, err
 		}
 		// Purge resolves soft-deleted rows so an operator can still confirm
 		// the metadata before the irreversible removal.
-		issue, err := activeIssueByRef(ctx, cfg.DB, in.ProjectID, in.Ref, db.IncludeDeletedYes)
+		issue, err := httpd.ActiveIssueByRef(ctx, cfg.DB, in.ProjectID, in.Ref, db.IncludeDeletedYes)
 		if err != nil {
 			return nil, err
 		}
 		project, perr := cfg.DB.ProjectByID(ctx, issue.ProjectID)
 		if perr != nil {
-			return nil, internalAPIError(perr)
+			return nil, httpd.InternalAPIError(perr)
 		}
 		if err := validateConfirm(in.Confirm, "PURGE", project.Name, issue.ShortID); err != nil {
 			return nil, err
@@ -138,7 +139,7 @@ func registerDestructiveHandlers(humaAPI huma.API, cfg ServerConfig) {
 			if errors.Is(err, db.ErrFederatedSpokeUnsupported) {
 				return nil, api.NewError(409, "federated_admin_required", err.Error(), "", nil)
 			}
-			return nil, federationReadOnlyError(err)
+			return nil, httpd.FederationReadOnlyError(err)
 		}
 		if errors.Is(err, db.ErrExternalRootContentOwned) {
 			return nil, externalRootContentOwnedAPIError()
@@ -147,7 +148,7 @@ func registerDestructiveHandlers(humaAPI huma.API, cfg ServerConfig) {
 			return nil, api.NewError(409, "federation_pending_delivery", "relay delivery is still pending", "sync the retained deliveries or explicitly revoke their enrollments before purging", nil)
 		}
 		if err != nil {
-			return nil, internalAPIError(err)
+			return nil, httpd.InternalAPIError(err)
 		}
 		if pl.PurgeResetAfterEventID != nil {
 			projects := pl.ResetProjectIDs
@@ -158,7 +159,7 @@ func registerDestructiveHandlers(humaAPI huma.API, cfg ServerConfig) {
 				cfg.Publish().Reset(projectID, *pl.PurgeResetAfterEventID)
 			}
 			if err := refreshFederationBaselineAfterPurge(ctx, cfg, pl.ProjectID, actor); err != nil {
-				return nil, internalAPIError(err)
+				return nil, httpd.InternalAPIError(err)
 			}
 		}
 		out := &api.PurgeResponse{}
@@ -167,7 +168,7 @@ func registerDestructiveHandlers(humaAPI huma.API, cfg ServerConfig) {
 	})
 }
 
-func refreshFederationBaselineAfterPurge(ctx context.Context, cfg ServerConfig, projectID int64, actor string) error {
+func refreshFederationBaselineAfterPurge(ctx context.Context, cfg httpd.Config, projectID int64, actor string) error {
 	refreshCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
 	defer cancel()
 	_, _, err := cfg.DB.RefreshProjectFederationBaseline(refreshCtx, projectID, actor)
@@ -179,19 +180,5 @@ func refreshFederationBaselineAfterPurge(ctx context.Context, cfg ServerConfig, 
 // "PURGE <project>#<short_id>"). Missing header → confirm_required; wrong
 // value → confirm_mismatch.
 func validateConfirm(got, verb, projectName, shortID string) error {
-	return validateExactConfirm(got, fmt.Sprintf("%s %s#%s", verb, projectName, shortID))
-}
-
-func validateExactConfirm(got, expected string) error {
-	if got == "" {
-		return api.NewError(412, "confirm_required",
-			"this action requires X-Kata-Confirm",
-			"set the header to "+expected, nil)
-	}
-	if got != expected {
-		return api.NewError(412, "confirm_mismatch",
-			"X-Kata-Confirm header value does not match",
-			"expected "+expected, nil)
-	}
-	return nil
+	return httpd.ValidateExactConfirm(got, fmt.Sprintf("%s %s#%s", verb, projectName, shortID))
 }

@@ -10,8 +10,10 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/daemon"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db/sqlitestore"
 )
 
@@ -20,14 +22,14 @@ import (
 func TestActorlessConnectionsReportDistinctAuthKind(t *testing.T) {
 	for _, tc := range []struct {
 		name   string
-		config daemon.ServerConfig
+		config httpd.Config
 		bearer string
 		want   string
 	}{
 		{name: "owner_local", want: "none"},
-		{name: "shared_token", config: daemon.ServerConfig{Auth: config.AuthConfig{Token: "shared-daemon-test-token"}}, bearer: "shared-daemon-test-token", want: "static_token"},
-		{name: "insecure_readonly", config: daemon.ServerConfig{InsecureReadonly: true}, want: "insecure_readonly"},
-		{name: "unauthenticated_private_network", config: daemon.ServerConfig{Auth: config.AuthConfig{AllowUnauthenticatedPrivateNetworkWrites: true}}, want: "unauthenticated_private_network"},
+		{name: "shared_token", config: httpd.Config{Auth: config.AuthConfig{Token: "shared-daemon-test-token"}}, bearer: "shared-daemon-test-token", want: "static_token"},
+		{name: "insecure_readonly", config: httpd.Config{InsecureReadonly: true}, want: "insecure_readonly"},
+		{name: "unauthenticated_private_network", config: httpd.Config{Auth: config.AuthConfig{AllowUnauthenticatedPrivateNetworkWrites: true}}, want: "unauthenticated_private_network"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			store, err := sqlitestore.Open(t.Context(), filepath.Join(t.TempDir(), "kata.db"))

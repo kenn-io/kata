@@ -20,13 +20,15 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	kitdaemon "go.kenn.io/kit/daemon"
+
 	"go.kenn.io/kata/internal/client"
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/daemon"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/daemonruntime"
 	"go.kenn.io/kata/internal/db/sqlitestore"
 	"go.kenn.io/kata/internal/telemetry"
-	kitdaemon "go.kenn.io/kit/daemon"
 )
 
 func TestDaemonLivenessWatchdog_RecoversFromTransientFailures(t *testing.T) {
@@ -288,11 +290,11 @@ func TestDaemonLivenessWatchdog_RetainsDumpAndExitsWhenStderrBlocked(t *testing.
 }
 
 type countingIdleAdmission struct {
-	inner daemon.IdleForegroundAdmission
+	inner httpd.IdleForegroundAdmission
 	calls atomic.Int32
 }
 
-func (a *countingIdleAdmission) TryForeground() (*daemon.IdleLease, bool) {
+func (a *countingIdleAdmission) TryForeground() (*httpd.IdleLease, bool) {
 	a.calls.Add(1)
 	return a.inner.TryForeground()
 }
@@ -314,10 +316,10 @@ func TestDaemonLivenessProbe_RealServerSocketAndSharedTCPWithoutResettingIdle(t 
 		require.NoError(t, err)
 		defer func() { _ = ln.Close() }()
 
-		idle := daemon.NewIdleController(time.Hour, func() {})
+		idle := httpd.NewIdleController(time.Hour, func() {})
 		defer idle.Stop()
 		admission := &countingIdleAdmission{inner: idle}
-		srv := daemon.NewServer(daemon.ServerConfig{
+		srv := daemon.NewServer(httpd.Config{
 			DB:            store,
 			StartedAt:     time.Now().UTC(),
 			IdleAdmission: admission,
@@ -328,9 +330,9 @@ func TestDaemonLivenessProbe_RealServerSocketAndSharedTCPWithoutResettingIdle(t 
 		defer serveCancel()
 		serveDone := make(chan error, 1)
 		go func() {
-			serveDone <- srv.ServeListeners(serveCtx, daemon.ListenerBinding{
+			serveDone <- srv.ServeListeners(serveCtx, httpd.ListenerBinding{
 				Listener: ln,
-				Policy:   daemon.ListenerPolicy{Kind: daemon.ListenerSocket},
+				Policy:   httpd.ListenerPolicy{Kind: httpd.ListenerSocket},
 			})
 		}()
 		idle.Start()
@@ -379,7 +381,7 @@ func TestDaemonLivenessProbe_RealServerSocketAndSharedTCPWithoutResettingIdle(t 
 			Token:                "secret-daemon-token",
 			RequireTokenIdentity: true,
 		}
-		webSessions, err := daemon.NewWebSessionManager(daemon.WebSessionManagerConfig{
+		webSessions, err := httpd.NewWebSessionManager(httpd.WebSessionManagerConfig{
 			Origin:       "http://127.0.0.1:" + port,
 			OriginStable: true,
 			InstanceID:   "testinstance1",
@@ -390,7 +392,7 @@ func TestDaemonLivenessProbe_RealServerSocketAndSharedTCPWithoutResettingIdle(t 
 		})
 		require.NoError(t, err)
 
-		srv := daemon.NewServer(daemon.ServerConfig{
+		srv := daemon.NewServer(httpd.Config{
 			DB:          store,
 			StartedAt:   time.Now().UTC(),
 			Auth:        authCfg,
@@ -402,10 +404,10 @@ func TestDaemonLivenessProbe_RealServerSocketAndSharedTCPWithoutResettingIdle(t 
 		defer serveCancel()
 		serveDone := make(chan error, 1)
 		go func() {
-			serveDone <- srv.ServeListeners(serveCtx, daemon.ListenerBinding{
+			serveDone <- srv.ServeListeners(serveCtx, httpd.ListenerBinding{
 				Listener: ln,
-				Policy: daemon.ListenerPolicy{
-					Kind:                  daemon.ListenerSharedTCP,
+				Policy: httpd.ListenerPolicy{
+					Kind:                  httpd.ListenerSharedTCP,
 					Origin:                "http://127.0.0.1:" + port,
 					BackendAuthority:      runtimeAddr,
 					RequireBrowserSession: true,

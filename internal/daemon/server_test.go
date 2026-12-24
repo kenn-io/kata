@@ -10,6 +10,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"go.kenn.io/kata/internal/daemon/daemontest"
 )
 
 func TestServer_PingReturnsOK(t *testing.T) {
@@ -119,7 +121,7 @@ func createIssueWithActor(t *testing.T, actor string) *http.Response {
 	ts, handle := startDefaultTestServer(t)
 	project, err := handle.db.CreateProject(t.Context(), "spoke-project")
 	require.NoError(t, err)
-	resp, _ := doReq(t, ts, http.MethodPost, issuesURL(project.ID), map[string]any{
+	resp, _ := doReq(t, ts, http.MethodPost, daemontest.IssuesURL(project.ID), map[string]any{
 		"actor": actor,
 		"title": "example issue",
 	}, nil)

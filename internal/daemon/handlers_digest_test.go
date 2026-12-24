@@ -8,6 +8,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"go.kenn.io/kata/internal/daemon/daemontest"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/testenv"
 )
@@ -121,7 +123,7 @@ func projectDigestPath(projectID int64, since, until, actor string) string {
 	if actor != "" {
 		q.Set("actor", actor)
 	}
-	path := projectPath(projectID) + "/digest"
+	path := daemontest.ProjectPath(projectID) + "/digest"
 	if encoded := q.Encode(); encoded != "" {
 		path += "?" + encoded
 	}
@@ -218,7 +220,7 @@ func TestDigest_RepeatedActorFiltersIncludeEveryActor(t *testing.T) {
 	q.Add("actor", "alice")
 	q.Add("actor", "bob")
 	var body digestBody
-	envGetJSON(t, env, projectPath(pid)+"/digest?"+q.Encode(), &body)
+	envGetJSON(t, env, daemontest.ProjectPath(pid)+"/digest?"+q.Encode(), &body)
 
 	require.Len(t, body.Actors, 2)
 	assert.Equal(t, "alice", body.Actors[0].Actor)
@@ -245,7 +247,7 @@ func TestDigest_CountsCreateTimeLabelsOwnerLinks(t *testing.T) {
 			ShortID string `json:"short_id"`
 		} `json:"issue"`
 	}
-	envPostJSON(t, env, projectPath(pid)+"/issues", map[string]any{
+	envPostJSON(t, env, daemontest.ProjectPath(pid)+"/issues", map[string]any{
 		"actor":  "alice",
 		"title":  "rich",
 		"labels": []string{"bug"},
@@ -297,7 +299,7 @@ func TestDigest_CreateTimeBlockedByEmitsBlockedByAction(t *testing.T) {
 			ShortID string `json:"short_id"`
 		} `json:"issue"`
 	}
-	envPostJSON(t, env, projectPath(pid)+"/issues", map[string]any{
+	envPostJSON(t, env, daemontest.ProjectPath(pid)+"/issues", map[string]any{
 		"actor": "alice",
 		"title": "blocked-thing",
 		"links": []map[string]any{
@@ -330,13 +332,13 @@ func TestDigest_BlockedByRemovedIsPlainUnlink(t *testing.T) {
 	child := createIssueAs(t, env, pid, "alice", "blocked")
 	blockerShortID := shortIDOf(t, env, blocker)
 
-	resp, bs := envDoRaw(t, env, http.MethodPatch, issuePath(pid, child, ""),
+	resp, bs := daemontest.EnvDoRaw(t, env, http.MethodPatch, issuePath(pid, child, ""),
 		map[string]any{
 			"actor":       "alice",
 			"links_delta": map[string]any{"add_blocked_by": []string{blockerShortID}},
 		}, nil)
 	require.Equalf(t, 200, resp.StatusCode, "add: %s", string(bs))
-	resp, bs = envDoRaw(t, env, http.MethodPatch, issuePath(pid, child, ""),
+	resp, bs = daemontest.EnvDoRaw(t, env, http.MethodPatch, issuePath(pid, child, ""),
 		map[string]any{
 			"actor":       "alice",
 			"links_delta": map[string]any{"remove_blocked_by": []string{blockerShortID}},
@@ -379,7 +381,7 @@ func TestDigest_PriorityEvents(t *testing.T) {
 func TestDigest_RejectsBadSince(t *testing.T) {
 	env := testenv.New(t)
 	pid := initLocalWorkspace(t, env, "kata")
-	resp := envDoJSON(t, env, "GET", projectPath(pid)+"/digest?since=not-a-time", nil, nil)
+	resp := envDoJSON(t, env, "GET", daemontest.ProjectPath(pid)+"/digest?since=not-a-time", nil, nil)
 	assert.Equal(t, 400, resp.StatusCode)
 }
 

@@ -16,55 +16,17 @@ import (
 
 	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/config"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/shellquote"
 )
-
-const pathProjectResolve = "/api/v1/projects/resolve"
-
-// activeProjectByID resolves a project by rowid for surface API handlers
-// that should treat archived projects as not-found. Returns the api.NewError
-// envelope directly so call sites can `return nil, err`.
-//
-// Internal helpers (merge, restore, alias resolve) that need to operate on
-// archived rows must use store.ProjectByID directly.
-func activeProjectByID(ctx context.Context, store db.Storage, id int64) (db.Project, error) {
-	p, err := store.ProjectByID(ctx, id)
-	if err != nil {
-		if errors.Is(err, db.ErrNotFound) {
-			return db.Project{}, api.NewError(404, "project_not_found", "project not found", "", nil)
-		}
-		return db.Project{}, internalAPIError(err)
-	}
-	if p.DeletedAt != nil {
-		return db.Project{}, archivedProjectError(ctx, p)
-	}
-	if err := authorizeIssueScopedProject(ctx, p); err != nil {
-		return db.Project{}, err
-	}
-	return p, nil
-}
-
-// archivedProjectError is the 404 for an archived project. A caller who could
-// read the project while it was active (project access policy, host access
-// controller) also gets a hint naming the restore command; every other caller
-// keeps the plain project_not_found, so the hint never confirms that a project
-// the caller cannot read exists.
-func archivedProjectError(ctx context.Context, p db.Project) error {
-	plain := api.NewError(404, "project_not_found", "project not found", "", nil)
-	if !canSeeProject(ctx, p) {
-		return plain
-	}
-	return api.NewError(404, "project_not_found", "project not found",
-		fmt.Sprintf("project %s is archived; run 'kata projects restore id:%d' to bring it back", p.Name, p.ID), nil)
-}
 
 // projectNameExistsError reports a rename to a taken name. It identifies the
 // project that holds the name only to a caller who may read that project.
 func projectNameExistsError(ctx context.Context, store db.Storage, name string) error {
 	owner, hint := "another project", ""
 	p, err := store.ProjectByNameIncludingArchived(ctx, name)
-	if err == nil && canSeeProject(ctx, p) {
+	if err == nil && httpd.CanSeeProject(ctx, p) {
 		owner = fmt.Sprintf("project #%d", p.ID)
 		if p.DeletedAt != nil {
 			owner = "archived " + owner
@@ -75,88 +37,29 @@ func projectNameExistsError(ctx context.Context, store db.Storage, name string) 
 		fmt.Sprintf("project name %q is already used by %s", name, owner), hint, nil)
 }
 
-func canSeeProject(ctx context.Context, p db.Project) bool {
-	if authorizeProjectTarget(ctx, p.UID) != nil {
-		return false
-	}
-	// An issue-scoped credential reads only its subtree, and issue routes
-	// resolve the project before they check containment, so the hint would
-	// confirm that an out-of-subtree issue exists.
-	if issueScopeFromContext(ctx) != nil {
-		return false
-	}
-	if hostAccessGoverns(ctx) {
-		if _, err := authorizeHostProjectScope(ctx, []int64{p.ID}, nil, false); err != nil {
-			return false
-		}
-	}
-	return true
-}
-
-// dbProjectToOut maps a db.Project (internal row) to the API-shape
-// ProjectOut. Metadata carries the JSON blob verbatim so consumers can
-// read keys like `area` without a follow-up fetch. Stats stays nil —
-// that field is populated only by the list-projects handler when
-// ?include=stats is set (Task 3).
-func dbProjectToOut(p db.Project) api.ProjectOut {
-	metadata := p.Metadata
-	if len(metadata) == 0 {
-		metadata = db.JSONBlob(`{}`)
-	}
-	return api.ProjectOut{
-		ID:        p.ID,
-		UID:       p.UID,
-		Name:      p.Name,
-		Metadata:  metadata,
-		Revision:  p.Revision,
-		Active:    p.DeletedAt == nil,
-		CreatedAt: p.CreatedAt,
-		DeletedAt: p.DeletedAt,
-	}
-}
-
-func scopedProjectOut(p db.Project) api.ProjectOut {
-	return api.ProjectOut{
-		ID: p.ID, UID: p.UID, Name: p.Name, Revision: p.Revision, Active: p.DeletedAt == nil,
-		Metadata: db.JSONBlob(`{}`),
-	}
-}
-
 // projectOutForCaller gives an issue-scoped credential the restricted project
 // projection that the project read returns, and everyone else the full one.
 func projectOutForCaller(ctx context.Context, p db.Project) api.ProjectOut {
-	if issueScopeFromContext(ctx) != nil {
-		return scopedProjectOut(p)
+	if httpd.IssueScopeFromContext(ctx) != nil {
+		return httpd.ScopedProjectOut(p)
 	}
-	return dbProjectToOut(p)
-}
-
-// includeContains reports whether the comma-separated ?include= value
-// names the given token. Whitespace is trimmed; matching is case-
-// insensitive on the token side. Spec §7.1.
-func includeContains(includeParam, token string) bool {
-	for part := range strings.SplitSeq(includeParam, ",") {
-		if strings.EqualFold(strings.TrimSpace(part), token) {
-			return true
-		}
-	}
-	return false
+	return httpd.DbProjectToOut(p)
 }
 
 // registerProjectsHandlers installs project-scoped routes (resolve, init, list,
 // show) on humaAPI. Resolution and init semantics live entirely on the daemon
 // per spec §2.4 so all clients (CLI, TUI, future) see identical behavior.
-func registerProjectsHandlers(humaAPI huma.API, cfg ServerConfig) {
+func registerProjectsHandlers(humaAPI huma.API, cfg httpd.Config) {
 	huma.Register(humaAPI, huma.Operation{
 		OperationID: "readProjectByName",
 		Method:      "GET",
-		Path:        pathProjectResolve,
+		Path:        httpd.PathProjectResolve,
 	}, func(ctx context.Context, in *api.ReadProjectByNameRequest) (*api.ResolveProjectResponse, error) {
 		out, err := resolveByName(ctx, cfg.DB, in.Name)
 		if err != nil {
-			return nil, hideMissingProject(ctx, err)
+			return nil, httpd.HideMissingProject(ctx, err)
 		}
-		if _, err := authorizeHostProjectScope(ctx, []int64{out.Project.ID}, nil, false); err != nil {
+		if _, err := httpd.AuthorizeHostProjectScope(ctx, []int64{out.Project.ID}, nil, false); err != nil {
 			return nil, err
 		}
 		return &api.ResolveProjectResponse{Body: *out}, nil
@@ -165,9 +68,9 @@ func registerProjectsHandlers(humaAPI huma.API, cfg ServerConfig) {
 	huma.Register(humaAPI, huma.Operation{
 		OperationID: "resolveProject",
 		Method:      "POST",
-		Path:        pathProjectResolve,
+		Path:        httpd.PathProjectResolve,
 	}, func(ctx context.Context, in *api.ResolveProjectRequest) (*api.ResolveProjectResponse, error) {
-		if issueScopeFromContext(ctx) != nil {
+		if httpd.IssueScopeFromContext(ctx) != nil {
 			if strings.TrimSpace(in.Body.Name) == "" {
 				return nil, api.NewError(http.StatusForbidden, "scoped_operation_forbidden",
 					"operation is not available to an issue-scoped credential", "", nil)
@@ -177,23 +80,23 @@ func registerProjectsHandlers(humaAPI huma.API, cfg ServerConfig) {
 				return nil, api.NewError(404, "project_not_found", "project not found", "", nil)
 			}
 			if err != nil {
-				return nil, internalAPIError(err)
+				return nil, httpd.InternalAPIError(err)
 			}
-			if err := authorizeIssueScopedProject(ctx, project); err != nil {
+			if err := httpd.AuthorizeIssueScopedProject(ctx, project); err != nil {
 				return nil, err
 			}
-			_, issueIDs, err := issueScopedMembership(ctx, cfg.DB)
+			_, issueIDs, err := httpd.IssueScopedMembership(ctx, cfg.DB)
 			if err != nil {
 				return nil, err
 			}
 			if len(issueIDs) == 0 {
 				return nil, api.NewError(404, "project_not_found", "project not found", "", nil)
 			}
-			out := api.ProjectResolveBody{Project: scopedProjectOut(project)}
+			out := api.ProjectResolveBody{Project: httpd.ScopedProjectOut(project)}
 			return &api.ResolveProjectResponse{Body: out}, nil
 		}
-		principal, authenticated := PrincipalFromContext(ctx)
-		if authenticated && principal.Kind == PrincipalBootstrap &&
+		principal, authenticated := httpd.PrincipalFromContext(ctx)
+		if authenticated && principal.Kind == httpd.PrincipalBootstrap &&
 			in.Body.Alias != nil && strings.TrimSpace(in.Body.StartPath) == "" {
 			// Bootstrap may resolve an existing alias, or fall back to the
 			// supplied project name, without attaching a first-seen alias.
@@ -205,14 +108,14 @@ func registerProjectsHandlers(humaAPI huma.API, cfg ServerConfig) {
 		}
 		// Remote clients resolve by name or alias. Never walk the daemon's
 		// filesystem or attach a first-seen alias for anonymous readers.
-		readonly := insecureReadonlyRequest(ctx)
+		readonly := httpd.InsecureReadonlyRequest(ctx)
 		if readonly && strings.TrimSpace(in.Body.StartPath) != "" {
 			return nil, api.NewError(http.StatusUnauthorized, "auth_required",
 				"project lookup by server path requires authentication", "", nil)
 		}
-		allowAttach := !readonly && (!authenticated || !principal.readOnly())
+		allowAttach := !readonly && (!authenticated || !principal.ReadOnly())
 		if allowAttach && resolveProjectRequestCanMutate(in) {
-			if err := ensureAttributedWriteAllowed(ctx); err != nil {
+			if err := httpd.EnsureAttributedWriteAllowed(ctx); err != nil {
 				return nil, err
 			}
 		}
@@ -240,7 +143,7 @@ func registerProjectsHandlers(humaAPI huma.API, cfg ServerConfig) {
 			return nil, err
 		}
 		resp := &api.InitProjectResponse{}
-		if principal, ok := PrincipalFromContext(ctx); ok && principal.Kind == PrincipalWebLocal && in.Body.StartPath != "" {
+		if principal, ok := httpd.PrincipalFromContext(ctx); ok && principal.Kind == httpd.PrincipalWebLocal && in.Body.StartPath != "" {
 			if _, err := config.EnsureGitignoreEntry(out.WorkspaceRoot, ".kata.local.toml"); err != nil {
 				resp.Body.Warning = "Add .kata.local.toml to .gitignore manually."
 			}
@@ -257,15 +160,15 @@ func registerProjectsHandlers(humaAPI huma.API, cfg ServerConfig) {
 	}, func(ctx context.Context, in *struct {
 		Include string `query:"include"`
 	}) (*api.ListProjectsResponse, error) {
-		if issueScopeFromContext(ctx) != nil {
-			project, issueIDs, err := issueScopedMembership(ctx, cfg.DB)
+		if httpd.IssueScopeFromContext(ctx) != nil {
+			project, issueIDs, err := httpd.IssueScopedMembership(ctx, cfg.DB)
 			if err != nil {
 				return nil, err
 			}
 			out := &api.ListProjectsResponse{}
 			out.Body.Projects = []api.ProjectOut{}
 			if len(issueIDs) > 0 {
-				out.Body.Projects = append(out.Body.Projects, scopedProjectOut(project))
+				out.Body.Projects = append(out.Body.Projects, httpd.ScopedProjectOut(project))
 			}
 			return out, nil
 		}
@@ -273,22 +176,22 @@ func registerProjectsHandlers(humaAPI huma.API, cfg ServerConfig) {
 			ps  []db.Project
 			err error
 		)
-		if includeContains(in.Include, "archived") {
+		if httpd.IncludeContains(in.Include, "archived") {
 			ps, err = cfg.DB.ListProjectsIncludingArchived(ctx)
 		} else {
 			ps, err = cfg.DB.ListProjects(ctx)
 		}
 		if err != nil {
-			return nil, internalAPIError(err)
+			return nil, httpd.InternalAPIError(err)
 		}
 		outs := make([]api.ProjectOut, len(ps))
 		for i, p := range ps {
-			outs[i] = dbProjectToOut(p)
+			outs[i] = httpd.DbProjectToOut(p)
 		}
-		if includeContains(in.Include, "stats") {
+		if httpd.IncludeContains(in.Include, "stats") {
 			stats, err := cfg.DB.BatchProjectStats(ctx)
 			if err != nil {
-				return nil, internalAPIError(err)
+				return nil, httpd.InternalAPIError(err)
 			}
 			for i, p := range ps {
 				if s, ok := stats[p.ID]; ok {
@@ -300,10 +203,10 @@ func registerProjectsHandlers(humaAPI huma.API, cfg ServerConfig) {
 				}
 			}
 		}
-		if includeContains(in.Include, "aliases") {
+		if httpd.IncludeContains(in.Include, "aliases") {
 			aliases, err := cfg.DB.BatchProjectAliases(ctx)
 			if err != nil {
-				return nil, internalAPIError(err)
+				return nil, httpd.InternalAPIError(err)
 			}
 			for i, p := range ps {
 				if p.DeletedAt != nil {
@@ -331,12 +234,12 @@ func registerProjectsHandlers(humaAPI huma.API, cfg ServerConfig) {
 	}, func(ctx context.Context, in *struct {
 		ProjectID int64 `path:"project_id"`
 	}) (*api.ShowProjectResponse, error) {
-		p, err := activeProjectByID(ctx, cfg.DB, in.ProjectID)
+		p, err := httpd.ActiveProjectByID(ctx, cfg.DB, in.ProjectID)
 		if err != nil {
 			return nil, err
 		}
-		if issueScopeFromContext(ctx) != nil {
-			_, issueIDs, err := issueScopedMembership(ctx, cfg.DB)
+		if httpd.IssueScopeFromContext(ctx) != nil {
+			_, issueIDs, err := httpd.IssueScopedMembership(ctx, cfg.DB)
 			if err != nil {
 				return nil, err
 			}
@@ -344,15 +247,15 @@ func registerProjectsHandlers(humaAPI huma.API, cfg ServerConfig) {
 				return nil, api.NewError(404, "project_not_found", "project not found", "", nil)
 			}
 			out := &api.ShowProjectResponse{}
-			out.Body.Project = scopedProjectOut(p)
+			out.Body.Project = httpd.ScopedProjectOut(p)
 			return out, nil
 		}
 		aliases, err := cfg.DB.ProjectAliases(ctx, p.ID)
 		if err != nil {
-			return nil, internalAPIError(err)
+			return nil, httpd.InternalAPIError(err)
 		}
 		out := &api.ShowProjectResponse{}
-		out.Body.Project = dbProjectToOut(p)
+		out.Body.Project = httpd.DbProjectToOut(p)
 		out.Body.Aliases = aliases
 		return out, nil
 	})
@@ -369,7 +272,7 @@ func registerProjectsHandlers(humaAPI huma.API, cfg ServerConfig) {
 		if in.Body.SourceProjectID == 0 {
 			return nil, api.NewError(400, "validation", "source_project_id required", "", nil)
 		}
-		ctx, err = authorizeHostProjectScope(ctx, []int64{in.Body.SourceProjectID}, nil, false)
+		ctx, err = httpd.AuthorizeHostProjectScope(ctx, []int64{in.Body.SourceProjectID}, nil, false)
 		if err != nil {
 			return nil, err
 		}
@@ -383,10 +286,10 @@ func registerProjectsHandlers(humaAPI huma.API, cfg ServerConfig) {
 			TargetProjectID: in.ProjectID,
 			TargetName:      namePtr,
 			Actor:           actor,
-			Access:          cronRequestAccess(ctx),
+			Access:          httpd.CronRequestAccess(ctx),
 		})
 		if errors.Is(err, db.ErrCronPermissionDenied) {
-			return nil, cronPermissionAPIError(err, 403)
+			return nil, httpd.CronPermissionAPIError(err, 403)
 		}
 		if errors.Is(err, db.ErrProjectMergeSameProject) {
 			return nil, api.NewError(400, "validation", "cannot merge a project into itself", "", nil)
@@ -446,12 +349,12 @@ func registerProjectsHandlers(humaAPI huma.API, cfg ServerConfig) {
 			return nil, api.NewError(404, "project_not_found", "project not found", "", nil)
 		}
 		if err != nil {
-			return nil, internalAPIError(err)
+			return nil, httpd.InternalAPIError(err)
 		}
 		if merged.MetadataEvent != nil {
-			deliverProjectMutation(cfg, merged.MetadataEvent)
+			httpd.DeliverProjectMutation(cfg, merged.MetadataEvent)
 		}
-		deliverProjectMutation(cfg, &merged.Event)
+		httpd.DeliverProjectMutation(cfg, &merged.Event)
 		cfg.Publish().Reset(in.Body.SourceProjectID, merged.Event.ID)
 		extensions := make([]api.MergeShortIDExtension, 0, len(merged.ShortIDExtensions))
 		for _, ext := range merged.ShortIDExtensions {
@@ -462,8 +365,8 @@ func registerProjectsHandlers(humaAPI huma.API, cfg ServerConfig) {
 			})
 		}
 		return &api.MergeProjectResponse{Body: api.MergeProjectResultOut{
-			Source:            dbProjectToOut(merged.Source),
-			Target:            dbProjectToOut(merged.Target),
+			Source:            httpd.DbProjectToOut(merged.Source),
+			Target:            httpd.DbProjectToOut(merged.Target),
 			IssuesMoved:       merged.IssuesMoved,
 			AliasesMoved:      merged.AliasesMoved,
 			EventsMoved:       merged.EventsMoved,
@@ -477,7 +380,7 @@ func registerProjectsHandlers(humaAPI huma.API, cfg ServerConfig) {
 		Method:      "DELETE",
 		Path:        "/api/v1/projects/{project_id}",
 	}, func(ctx context.Context, in *api.RemoveProjectRequest) (*api.RemoveProjectResponse, error) {
-		actor, err := attributedActor(ctx, in.Actor)
+		actor, err := httpd.AttributedActor(ctx, in.Actor)
 		if err != nil {
 			return nil, err
 		}
@@ -500,11 +403,11 @@ func registerProjectsHandlers(humaAPI huma.API, cfg ServerConfig) {
 				map[string]any{"open_issues": openErr.OpenIssues})
 		}
 		if err != nil {
-			return nil, internalAPIError(err)
+			return nil, httpd.InternalAPIError(err)
 		}
 		cfg.Publish().Event(project.ID, *evt)
 		out := &api.RemoveProjectResponse{}
-		out.Body.Project = dbProjectToOut(project)
+		out.Body.Project = httpd.DbProjectToOut(project)
 		out.Body.Event = evt
 		return out, nil
 	})
@@ -514,20 +417,20 @@ func registerProjectsHandlers(humaAPI huma.API, cfg ServerConfig) {
 		Method:      "POST",
 		Path:        "/api/v1/projects/{project_id}/actions/purge",
 	}, func(ctx context.Context, in *api.ProjectPurgeRequest) (*api.ProjectPurgeResponse, error) {
-		actor, err := attributedActor(ctx, in.Body.Actor)
+		actor, err := httpd.AttributedActor(ctx, in.Body.Actor)
 		if err != nil {
 			return nil, err
 		}
 		// Archived-inclusive lookup: purge requires an archived project, so
-		// activeProjectByID (which 404s archived rows) must not be used.
+		// ActiveProjectByID (which 404s archived rows) must not be used.
 		project, err := cfg.DB.ProjectByID(ctx, in.ProjectID)
 		if errors.Is(err, db.ErrNotFound) {
 			return nil, api.NewError(404, "project_not_found", "project not found", "", nil)
 		}
 		if err != nil {
-			return nil, internalAPIError(err)
+			return nil, httpd.InternalAPIError(err)
 		}
-		if err := validateExactConfirm(in.Confirm, "PURGE "+project.Name); err != nil {
+		if err := httpd.ValidateExactConfirm(in.Confirm, "PURGE "+project.Name); err != nil {
 			return nil, err
 		}
 		var reasonPtr *string
@@ -564,7 +467,7 @@ func registerProjectsHandlers(humaAPI huma.API, cfg ServerConfig) {
 				"run `kata bridge unbind <issue-ref>` for every bound issue before purging the project", nil)
 		}
 		if err != nil {
-			return nil, internalAPIError(err)
+			return nil, httpd.InternalAPIError(err)
 		}
 		if pl.PurgeResetAfterEventID != nil {
 			cfg.Publish().Reset(in.ProjectID, *pl.PurgeResetAfterEventID)
@@ -579,7 +482,7 @@ func registerProjectsHandlers(humaAPI huma.API, cfg ServerConfig) {
 		Method:      "POST",
 		Path:        "/api/v1/projects/{project_id}/restore",
 	}, func(ctx context.Context, in *api.RestoreProjectRequest) (*api.RestoreProjectResponse, error) {
-		actor, err := attributedActor(ctx, in.Actor)
+		actor, err := httpd.AttributedActor(ctx, in.Actor)
 		if err != nil {
 			return nil, err
 		}
@@ -588,14 +491,14 @@ func registerProjectsHandlers(humaAPI huma.API, cfg ServerConfig) {
 			return nil, api.NewError(404, "project_not_found", "project not found", "", nil)
 		}
 		if err != nil {
-			return nil, internalAPIError(err)
+			return nil, httpd.InternalAPIError(err)
 		}
 		if changed && evt != nil {
-			recordProjectAccessCatalogMutation(ctx, project.UID)
+			httpd.RecordProjectAccessCatalogMutation(ctx, project.UID)
 			cfg.Publish().Event(project.ID, *evt)
 		}
 		out := &api.RestoreProjectResponse{}
-		out.Body.Project = dbProjectToOut(project)
+		out.Body.Project = httpd.DbProjectToOut(project)
 		out.Body.Event = evt
 		out.Body.Changed = changed
 		return out, nil
@@ -606,7 +509,7 @@ func registerProjectsHandlers(humaAPI huma.API, cfg ServerConfig) {
 		Method:      "DELETE",
 		Path:        "/api/v1/projects/{project_id}/aliases/{alias_id}",
 	}, func(ctx context.Context, in *api.DetachProjectAliasRequest) (*api.DetachProjectAliasResponse, error) {
-		actor, err := attributedActor(ctx, in.Actor)
+		actor, err := httpd.AttributedActor(ctx, in.Actor)
 		if err != nil {
 			return nil, err
 		}
@@ -626,7 +529,7 @@ func registerProjectsHandlers(humaAPI huma.API, cfg ServerConfig) {
 				"pass --force to drop it anyway, or attach a replacement alias first", nil)
 		}
 		if err != nil {
-			return nil, internalAPIError(err)
+			return nil, httpd.InternalAPIError(err)
 		}
 		cfg.Publish().Event(alias.ProjectID, *evt)
 		out := &api.DetachProjectAliasResponse{}
@@ -648,7 +551,7 @@ func registerProjectsHandlers(humaAPI huma.API, cfg ServerConfig) {
 		if err := config.ValidateProjectName(name); err != nil {
 			return nil, api.NewError(400, "validation", err.Error(), "", nil)
 		}
-		if _, err := activeProjectByID(ctx, cfg.DB, in.ProjectID); err != nil {
+		if _, err := httpd.ActiveProjectByID(ctx, cfg.DB, in.ProjectID); err != nil {
 			return nil, err
 		}
 		p, event, _, err := cfg.DB.RenameProjectAndEvent(ctx, in.ProjectID, name, actor)
@@ -659,25 +562,25 @@ func registerProjectsHandlers(humaAPI huma.API, cfg ServerConfig) {
 			return nil, api.NewError(404, "project_not_found", "project not found", "", nil)
 		}
 		if err != nil {
-			return nil, internalAPIError(err)
+			return nil, httpd.InternalAPIError(err)
 		}
 		if event != nil {
-			deliverProjectMutation(cfg, event)
+			httpd.DeliverProjectMutation(cfg, event)
 		}
 		aliases, err := cfg.DB.ProjectAliases(ctx, p.ID)
 		if err != nil {
-			return nil, internalAPIError(err)
+			return nil, httpd.InternalAPIError(err)
 		}
 		out := &api.ShowProjectResponse{}
-		out.Body.Project = dbProjectToOut(p)
+		out.Body.Project = httpd.DbProjectToOut(p)
 		out.Body.Aliases = aliases
 		return out, nil
 	})
 }
 
 func ensureWebLocalProjectInitAllowed(ctx context.Context, in *api.InitProjectRequest) error {
-	principal, ok := PrincipalFromContext(ctx)
-	if !ok || principal.Kind != PrincipalWebLocal {
+	principal, ok := httpd.PrincipalFromContext(ctx)
+	if !ok || principal.Kind != httpd.PrincipalWebLocal {
 		return nil
 	}
 	if in.Body.Alias != nil || in.Body.Replace || in.Body.Reassign {
@@ -760,10 +663,6 @@ func webProjectInitFieldsAllowed(in *api.InitProjectRequest) bool {
 	return in.Body.StartPath == "" && !in.Body.Replace && !in.Body.Reassign && in.Body.Alias == nil
 }
 
-func deliverProjectMutation(cfg ServerConfig, event *db.Event) {
-	cfg.Publish().Event(event.ProjectID, *event)
-}
-
 type projectInitMutation struct {
 	Event       *db.Event
 	ResetID     int64
@@ -773,18 +672,18 @@ type projectInitMutation struct {
 
 type projectConfigWrite func() error
 
-func deliverProjectInitMutation(cfg ServerConfig, mutation projectInitMutation) {
+func deliverProjectInitMutation(cfg httpd.Config, mutation projectInitMutation) {
 	if mutation.ResetID != 0 {
 		cfg.Publish().Reset(mutation.ProjectID, mutation.ResetID)
 		return
 	}
 	if mutation.Event != nil {
-		deliverProjectMutation(cfg, mutation.Event)
+		httpd.DeliverProjectMutation(cfg, mutation.Event)
 	}
 }
 
 func finishProjectInit(
-	cfg ServerConfig, mutation projectInitMutation, initErr error,
+	cfg httpd.Config, mutation projectInitMutation, initErr error,
 ) error {
 	deliverProjectInitMutation(cfg, mutation)
 	if initErr != nil {
@@ -794,13 +693,13 @@ func finishProjectInit(
 		return nil
 	}
 	if err := mutation.writeConfig(); err != nil {
-		return internalAPIError(err)
+		return httpd.InternalAPIError(err)
 	}
 	return nil
 }
 
 func projectMutationActor(ctx context.Context, actor string) (string, error) {
-	return attributedActor(ctx, actor)
+	return httpd.AttributedActor(ctx, actor)
 }
 
 func resolveProjectRequestCanMutate(in *api.ResolveProjectRequest) bool {
@@ -876,22 +775,22 @@ func resolveByAliasInput(ctx context.Context, store db.Storage, in *api.AliasInp
 	case err == nil:
 		project, err := store.ProjectByID(ctx, alias.ProjectID)
 		if err != nil {
-			return nil, internalAPIError(err)
+			return nil, httpd.InternalAPIError(err)
 		}
 		if project.DeletedAt != nil {
 			return nil, api.NewError(404, "project_not_initialized",
 				"alias "+info.Identity+" points at an archived project",
 				`run "kata init" to bind this workspace to an active project`, map[string]any{"alias": info.Identity})
 		}
-		if err := authorizeIssueScopedProject(ctx, project); err != nil {
+		if err := httpd.AuthorizeIssueScopedProject(ctx, project); err != nil {
 			return nil, err
 		}
 		return &api.ProjectResolveBody{
-			Project: dbProjectToOut(project),
+			Project: httpd.DbProjectToOut(project),
 			Alias:   alias,
 		}, nil
 	case !errors.Is(err, db.ErrNotFound):
-		return nil, internalAPIError(err)
+		return nil, httpd.InternalAPIError(err)
 	}
 
 	// Alias unknown. Fall back to name lookup if supplied so a fresh
@@ -917,13 +816,13 @@ func resolveByAliasInput(ctx context.Context, store db.Storage, in *api.AliasInp
 		return nil, projectNotInitialized(ctx, store, "project "+name+" is not registered", name, fmt.Sprintf(`run "kata init" with --project set to %q`, name), map[string]any{"project": name})
 	}
 	if err != nil {
-		return nil, internalAPIError(err)
+		return nil, httpd.InternalAPIError(err)
 	}
-	if err := authorizeIssueScopedProject(ctx, project); err != nil {
+	if err := httpd.AuthorizeIssueScopedProject(ctx, project); err != nil {
 		return nil, err
 	}
 	if !attachFirstSeen {
-		return &api.ProjectResolveBody{Project: dbProjectToOut(project)}, nil
+		return &api.ProjectResolveBody{Project: httpd.DbProjectToOut(project)}, nil
 	}
 	// First-seen attach: bind the supplied alias to the matched project
 	// so subsequent resolves hit the alias path. Reassign=false matches
@@ -933,11 +832,11 @@ func resolveByAliasInput(ctx context.Context, store db.Storage, in *api.AliasInp
 	if err != nil {
 		return nil, err
 	}
-	if err := authorizeIssueScopedProject(ctx, project); err != nil {
+	if err := httpd.AuthorizeIssueScopedProject(ctx, project); err != nil {
 		return nil, err
 	}
 	return &api.ProjectResolveBody{
-		Project: dbProjectToOut(project),
+		Project: httpd.DbProjectToOut(project),
 		Alias:   attached,
 	}, nil
 }
@@ -950,11 +849,11 @@ func boundProjectName(ctx context.Context, store db.Storage, identity string) (s
 		return "", nil
 	}
 	if err != nil {
-		return "", internalAPIError(err)
+		return "", httpd.InternalAPIError(err)
 	}
 	project, err := store.ProjectByID(ctx, alias.ProjectID)
 	if err != nil {
-		return "", internalAPIError(err)
+		return "", httpd.InternalAPIError(err)
 	}
 	if project.DeletedAt != nil {
 		return "", nil
@@ -992,17 +891,17 @@ func derivedInitName(ctx context.Context, store db.Storage, info config.AliasInf
 			return true, nil
 		}
 		if err != nil {
-			return false, internalAPIError(err)
+			return false, httpd.InternalAPIError(err)
 		}
 		if project.DeletedAt != nil {
 			return info.Kind == "git", nil
 		}
-		if authorizeIssueScopedProject(ctx, project) != nil {
+		if httpd.AuthorizeIssueScopedProject(ctx, project) != nil {
 			return false, nil // another caller's project holds the name
 		}
 		aliases, err := store.ProjectAliases(ctx, project.ID)
 		if err != nil {
-			return false, internalAPIError(err)
+			return false, httpd.InternalAPIError(err)
 		}
 		return len(aliases) == 0, nil
 	}
@@ -1030,9 +929,9 @@ func projectNotInitialized(ctx context.Context, store db.Storage, message, name,
 	if name != "" {
 		project, err := store.ProjectByNameIncludingArchived(ctx, name)
 		if err != nil && !errors.Is(err, db.ErrNotFound) {
-			return internalAPIError(err)
+			return httpd.InternalAPIError(err)
 		}
-		if err == nil && project.DeletedAt != nil && canSeeProject(ctx, project) {
+		if err == nil && project.DeletedAt != nil && httpd.CanSeeProject(ctx, project) {
 			hint = fmt.Sprintf(`run "kata projects restore id:%d"`, project.ID)
 			if initCommand != "" {
 				hint += fmt.Sprintf(`, then %s in this workspace`, initCommand)
@@ -1057,9 +956,9 @@ func resolveByName(ctx context.Context, store db.Storage, name string) (*api.Pro
 		return nil, projectNotInitialized(ctx, store, "project "+name+" is not registered", name, "", map[string]any{"project": name})
 	}
 	if err != nil {
-		return nil, internalAPIError(err)
+		return nil, httpd.InternalAPIError(err)
 	}
-	if err := authorizeIssueScopedProject(ctx, project); err != nil {
+	if err := httpd.AuthorizeIssueScopedProject(ctx, project); err != nil {
 		return nil, err
 	}
 	return &api.ProjectResolveBody{Project: projectOutForCaller(ctx, project)}, nil
@@ -1089,7 +988,7 @@ func resolveByKataToml(ctx context.Context, store db.Storage, disc config.Discov
 		}
 		if allowAttach && cfgFile.Project.Name != "" && body.Project.Name != cfgFile.Project.Name {
 			if err := config.RepairProjectConfig(disc.WorkspaceRoot, body.Project.Name); err != nil {
-				return nil, false, internalAPIError(err)
+				return nil, false, httpd.InternalAPIError(err)
 			}
 		}
 		return body, true, nil
@@ -1099,14 +998,14 @@ func resolveByKataToml(ctx context.Context, store db.Storage, disc config.Discov
 		return nil, false, projectNotInitialized(ctx, store, "project "+cfgFile.Project.Name+" is bound by .kata.toml but not registered", cfgFile.Project.Name, `run "kata init"`, map[string]any{"project": cfgFile.Project.Name})
 	}
 	if err != nil {
-		return nil, false, internalAPIError(err)
+		return nil, false, httpd.InternalAPIError(err)
 	}
-	if err := authorizeIssueScopedProject(ctx, project); err != nil {
+	if err := httpd.AuthorizeIssueScopedProject(ctx, project); err != nil {
 		return nil, false, err
 	}
 	if !allowAttach {
 		return &api.ProjectResolveBody{
-			Project:       dbProjectToOut(project),
+			Project:       httpd.DbProjectToOut(project),
 			WorkspaceRoot: disc.WorkspaceRoot,
 		}, true, nil
 	}
@@ -1114,11 +1013,11 @@ func resolveByKataToml(ctx context.Context, store db.Storage, disc config.Discov
 	if err != nil {
 		return nil, false, err
 	}
-	if err := authorizeIssueScopedProject(ctx, project); err != nil {
+	if err := httpd.AuthorizeIssueScopedProject(ctx, project); err != nil {
 		return nil, false, err
 	}
 	return &api.ProjectResolveBody{
-		Project:       dbProjectToOut(project),
+		Project:       httpd.DbProjectToOut(project),
 		Alias:         alias,
 		WorkspaceRoot: disc.WorkspaceRoot,
 	}, true, nil
@@ -1137,17 +1036,17 @@ func resolveByAliasIfAvailable(ctx context.Context, store db.Storage, disc confi
 		return nil, false, nil
 	}
 	if err != nil {
-		return nil, false, internalAPIError(err)
+		return nil, false, httpd.InternalAPIError(err)
 	}
 	project, err := store.ProjectByID(ctx, alias.ProjectID)
 	if err != nil {
-		return nil, false, internalAPIError(err)
+		return nil, false, httpd.InternalAPIError(err)
 	}
-	if err := authorizeIssueScopedProject(ctx, project); err != nil {
+	if err := httpd.AuthorizeIssueScopedProject(ctx, project); err != nil {
 		return nil, false, err
 	}
 	return &api.ProjectResolveBody{
-		Project:       dbProjectToOut(project),
+		Project:       httpd.DbProjectToOut(project),
 		Alias:         alias,
 		WorkspaceRoot: aliasWorkspaceRoot(disc),
 	}, true, nil
@@ -1169,17 +1068,17 @@ func resolveByAlias(ctx context.Context, store db.Storage, disc config.Discovere
 		return nil, projectNotInitialized(ctx, store, "no kata project is attached to this workspace", name, `run "kata init"`, nil)
 	}
 	if err != nil {
-		return nil, internalAPIError(err)
+		return nil, httpd.InternalAPIError(err)
 	}
 	project, err := store.ProjectByID(ctx, alias.ProjectID)
 	if err != nil {
-		return nil, internalAPIError(err)
+		return nil, httpd.InternalAPIError(err)
 	}
-	if err := authorizeIssueScopedProject(ctx, project); err != nil {
+	if err := httpd.AuthorizeIssueScopedProject(ctx, project); err != nil {
 		return nil, err
 	}
 	return &api.ProjectResolveBody{
-		Project:       dbProjectToOut(project),
+		Project:       httpd.DbProjectToOut(project),
 		Alias:         alias,
 		WorkspaceRoot: aliasWorkspaceRoot(disc),
 	}, nil
@@ -1193,13 +1092,13 @@ func aliasWorkspaceRoot(disc config.DiscoveredPaths) string {
 }
 
 func checkWebProjectConfigLink(ctx context.Context, root string) error {
-	principal, ok := PrincipalFromContext(ctx)
-	if !ok || principal.Kind != PrincipalWebLocal {
+	principal, ok := httpd.PrincipalFromContext(ctx)
+	if !ok || principal.Kind != httpd.PrincipalWebLocal {
 		return nil
 	}
 	linked, err := fslink.IsLink(filepath.Join(root, config.ProjectConfigFilename))
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
-		return internalAPIError(err)
+		return httpd.InternalAPIError(err)
 	}
 	if linked {
 		return api.NewError(409, "project_binding_conflict", ".kata.toml cannot be a symbolic link", "", nil)
@@ -1225,7 +1124,7 @@ func initProject(
 	if err != nil {
 		return nil, projectInitMutation{}, false, projectDiscoveryError(err)
 	}
-	if principal, ok := PrincipalFromContext(ctx); ok && principal.Kind == PrincipalWebLocal {
+	if principal, ok := httpd.PrincipalFromContext(ctx); ok && principal.Kind == httpd.PrincipalWebLocal {
 		if err := checkWebLocalServerConfig(ctx, abs, disc); err != nil {
 			return nil, projectInitMutation{}, false, err
 		}
@@ -1257,8 +1156,8 @@ func initProject(
 	}
 	explicitName := strings.TrimSpace(req.Body.Name) != ""
 	tomlName := tomlCfg != nil && strings.TrimSpace(tomlCfg.Project.Name) != ""
-	principal, hasPrincipal := PrincipalFromContext(ctx)
-	keepWorkspaceName := hasPrincipal && principal.Kind == PrincipalWebLocal && tomlName
+	principal, hasPrincipal := httpd.PrincipalFromContext(ctx)
+	keepWorkspaceName := hasPrincipal && principal.Kind == httpd.PrincipalWebLocal && tomlName
 	boundName, err := boundProjectName(ctx, store, aliasInfo.Identity)
 	if err != nil {
 		return nil, projectInitMutation{}, false, err
@@ -1308,7 +1207,7 @@ func initProject(
 	dest := config.WriteDestination(disc, abs)
 	if tomlCfg == nil || tomlCfg.Project.Name != project.Name {
 		mutation.writeConfig = func() error {
-			if tomlCfg != nil && (!hasPrincipal || principal.Kind != PrincipalWebLocal) {
+			if tomlCfg != nil && (!hasPrincipal || principal.Kind != httpd.PrincipalWebLocal) {
 				return config.RepairProjectConfig(dest, project.Name)
 			}
 			return config.WriteProjectConfig(dest, project.Name)
@@ -1316,7 +1215,7 @@ func initProject(
 	}
 
 	return &api.ProjectResolveBody{
-		Project:       dbProjectToOut(project),
+		Project:       httpd.DbProjectToOut(project),
 		Alias:         alias,
 		WorkspaceRoot: dest,
 	}, mutation, created, nil
@@ -1380,7 +1279,7 @@ func initByName(
 	}
 	mutation := projectInitMutation{Event: event, ProjectID: project.ID}
 
-	body := &api.ProjectResolveBody{Project: dbProjectToOut(project)}
+	body := &api.ProjectResolveBody{Project: httpd.DbProjectToOut(project)}
 	if aliasInfo != nil {
 		alias, err := attachAlias(ctx, store, project.ID, *aliasInfo, req.Body.Reassign)
 		if err != nil {
@@ -1423,7 +1322,7 @@ func pickInitName(ctx context.Context, req *api.InitProjectRequest, disc config.
 	switch {
 	case errors.Is(err, config.ErrNameConflict):
 		hint := "pass replace=true to overwrite"
-		if principal, ok := PrincipalFromContext(ctx); ok && principal.Kind == PrincipalWebLocal {
+		if principal, ok := httpd.PrincipalFromContext(ctx); ok && principal.Kind == httpd.PrincipalWebLocal {
 			hint = ""
 		}
 		return "", api.NewError(http.StatusConflict, "project_binding_conflict", err.Error(), hint, nil)
@@ -1442,16 +1341,16 @@ func pickInitName(ctx context.Context, req *api.InitProjectRequest, disc config.
 func upsertProject(ctx context.Context, store db.Storage, name, actor string) (db.Project, *db.Event, bool, error) {
 	got, err := store.ProjectByName(ctx, name)
 	if err == nil {
-		if err := authorizeIssueScopedProject(ctx, got); err != nil {
+		if err := httpd.AuthorizeIssueScopedProject(ctx, got); err != nil {
 			return db.Project{}, nil, false, err
 		}
 		return got, nil, false, nil
 	}
 	if !errors.Is(err, db.ErrNotFound) {
-		return db.Project{}, nil, false, internalAPIError(err)
+		return db.Project{}, nil, false, httpd.InternalAPIError(err)
 	}
 	if archived, archErr := store.ProjectByNameIncludingArchived(ctx, name); archErr == nil && archived.DeletedAt != nil {
-		if err := authorizeIssueScopedProject(ctx, archived); err != nil {
+		if err := httpd.AuthorizeIssueScopedProject(ctx, archived); err != nil {
 			return db.Project{}, nil, false, err
 		}
 		return db.Project{}, nil, false, api.NewError(409, "project_archived",
@@ -1461,9 +1360,9 @@ func upsertProject(ctx context.Context, store db.Storage, name, actor string) (d
 	}
 	created, event, err := store.CreateProjectAndEvent(ctx, name, actor)
 	if err != nil {
-		return db.Project{}, nil, false, internalAPIError(err)
+		return db.Project{}, nil, false, httpd.InternalAPIError(err)
 	}
-	recordProjectAccessCatalogMutation(ctx, created.UID)
+	httpd.RecordProjectAccessCatalogMutation(ctx, created.UID)
 	return created, &event, true, nil
 }
 
@@ -1485,9 +1384,9 @@ func upsertAliasFor(ctx context.Context, store db.Storage, projectID int64, disc
 func attachAlias(ctx context.Context, store db.Storage, projectID int64, info config.AliasInfo, reassign bool) (db.ProjectAlias, error) {
 	project, err := store.ProjectByID(ctx, projectID)
 	if err != nil {
-		return db.ProjectAlias{}, internalAPIError(err)
+		return db.ProjectAlias{}, httpd.InternalAPIError(err)
 	}
-	if err := authorizeIssueScopedProject(ctx, project); err != nil {
+	if err := httpd.AuthorizeIssueScopedProject(ctx, project); err != nil {
 		return db.ProjectAlias{}, err
 	}
 	existing, err := store.AliasByIdentity(ctx, info.Identity)
@@ -1495,7 +1394,7 @@ func attachAlias(ctx context.Context, store db.Storage, projectID int64, info co
 		return applyExistingAlias(ctx, store, projectID, info, existing, reassign)
 	}
 	if !errors.Is(err, db.ErrNotFound) {
-		return db.ProjectAlias{}, internalAPIError(err)
+		return db.ProjectAlias{}, httpd.InternalAPIError(err)
 	}
 	a, err := store.AttachAlias(ctx, projectID, info.Identity, info.Kind)
 	if err != nil {
@@ -1511,7 +1410,7 @@ func attachAlias(ctx context.Context, store db.Storage, projectID int64, info co
 			}
 			return applyExistingAlias(ctx, store, projectID, info, raced, reassign)
 		}
-		return db.ProjectAlias{}, internalAPIError(err)
+		return db.ProjectAlias{}, httpd.InternalAPIError(err)
 	}
 	return a, nil
 }
@@ -1523,9 +1422,9 @@ func attachAlias(ctx context.Context, store db.Storage, projectID int64, info co
 func applyExistingAlias(ctx context.Context, store db.Storage, projectID int64, info config.AliasInfo, existing db.ProjectAlias, reassign bool) (db.ProjectAlias, error) {
 	source, err := store.ProjectByID(ctx, existing.ProjectID)
 	if err != nil {
-		return db.ProjectAlias{}, internalAPIError(err)
+		return db.ProjectAlias{}, httpd.InternalAPIError(err)
 	}
-	if err := authorizeIssueScopedProject(ctx, source); err != nil {
+	if err := httpd.AuthorizeIssueScopedProject(ctx, source); err != nil {
 		return db.ProjectAlias{}, err
 	}
 	if existing.ProjectID == projectID {
@@ -1540,7 +1439,7 @@ func applyExistingAlias(ctx context.Context, store db.Storage, projectID int64, 
 			})
 	}
 	if execErr := store.ReassignAlias(ctx, existing.ID, projectID); execErr != nil {
-		return db.ProjectAlias{}, internalAPIError(execErr)
+		return db.ProjectAlias{}, httpd.InternalAPIError(execErr)
 	}
 	refreshed, _ := store.AliasByIdentity(ctx, info.Identity)
 	return refreshed, nil
@@ -1559,13 +1458,13 @@ func preflightAliasConflict(ctx context.Context, store db.Storage, info config.A
 		return nil
 	}
 	if err != nil {
-		return internalAPIError(err)
+		return httpd.InternalAPIError(err)
 	}
 	existingProject, err := store.ProjectByID(ctx, existing.ProjectID)
 	if err != nil {
-		return internalAPIError(err)
+		return httpd.InternalAPIError(err)
 	}
-	if err := authorizeIssueScopedProject(ctx, existingProject); err != nil {
+	if err := httpd.AuthorizeIssueScopedProject(ctx, existingProject); err != nil {
 		return err
 	}
 	if existingProject.Name == targetName {
@@ -1576,7 +1475,7 @@ func preflightAliasConflict(ctx context.Context, store db.Storage, info config.A
 		return nil
 	}
 	if err != nil && !errors.Is(err, db.ErrNotFound) {
-		return internalAPIError(err)
+		return httpd.InternalAPIError(err)
 	}
 	return api.NewError(http.StatusConflict, "project_alias_conflict",
 		"alias already attached to a different project",

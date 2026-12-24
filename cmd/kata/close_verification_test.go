@@ -13,7 +13,7 @@ import (
 
 	"go.kenn.io/kata/internal/commentref"
 	"go.kenn.io/kata/internal/config"
-	"go.kenn.io/kata/internal/daemon"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/testenv"
 )
@@ -23,7 +23,7 @@ func TestCloseConfirmedAndFileEvidenceCLI(t *testing.T) {
 	filePath := filepath.Join(root, "artifact.txt")
 	require.NoError(t, os.WriteFile(filePath, []byte("verified output"), 0o600))
 
-	env := testenv.New(t, func(cfg *daemon.ServerConfig) {
+	env := testenv.New(t, func(cfg *httpd.Config) {
 		cfg.FileEvidence = config.FileEvidenceConfig{
 			Sources: map[string]config.FileEvidenceSource{
 				"docs": {Root: root, SHA256: true},
@@ -90,7 +90,7 @@ func TestCloseFileFlag(t *testing.T) {
 	for _, name := range []string{"restore, verify.md", "index.md"} {
 		require.NoError(t, os.WriteFile(filepath.Join(root, name), []byte("runbook"), 0o600))
 	}
-	env := testenv.New(t, func(cfg *daemon.ServerConfig) {
+	env := testenv.New(t, func(cfg *httpd.Config) {
 		cfg.FileEvidence = config.FileEvidenceConfig{
 			Sources: map[string]config.FileEvidenceSource{"docs": {Root: root, SHA256: true}},
 		}
@@ -120,7 +120,7 @@ func TestCloseFileFlag(t *testing.T) {
 func TestCloseAgentEvidenceSummaries(t *testing.T) {
 	root := t.TempDir()
 	require.NoError(t, os.WriteFile(filepath.Join(root, "gauge.txt"), []byte("synthetic log"), 0o600))
-	env := testenv.New(t, func(cfg *daemon.ServerConfig) {
+	env := testenv.New(t, func(cfg *httpd.Config) {
 		cfg.FileEvidence = config.FileEvidenceConfig{Sources: map[string]config.FileEvidenceSource{"logs": {Root: root}}}
 	})
 	project, err := env.DB.CreateProject(t.Context(), "spoke-project")
@@ -225,7 +225,7 @@ func scopedWorkerEnv(t *testing.T, opts ...testenv.Option) (*testenv.Env, db.Iss
 func TestCloseAgentEvidenceWithIssueScopedToken(t *testing.T) {
 	root := t.TempDir()
 	require.NoError(t, os.WriteFile(filepath.Join(root, "gauge.txt"), []byte("synthetic log"), 0o600))
-	env, issue := scopedWorkerEnv(t, func(cfg *daemon.ServerConfig) {
+	env, issue := scopedWorkerEnv(t, func(cfg *httpd.Config) {
 		cfg.FileEvidence = config.FileEvidenceConfig{Sources: map[string]config.FileEvidenceSource{"logs": {Root: root}}}
 	})
 	claim, _, err := env.DB.CreateComment(t.Context(), db.CreateCommentParams{IssueID: issue.ID, Author: "alice", Body: "The gauge readings match the log."})

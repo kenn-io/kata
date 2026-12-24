@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"go.kenn.io/kata/internal/api"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/shortid"
 )
@@ -39,20 +40,20 @@ func visibleSuccessor(ctx context.Context, store db.Storage, names *projectNames
 	if reason := *issue.ClosedReason; reason != "duplicate" && reason != "superseded" {
 		return nil, nil
 	}
-	if issueScopeFromContext(ctx) != nil {
+	if httpd.IssueScopeFromContext(ctx) != nil {
 		return nil, nil
 	}
-	event, err := effectiveIssueCloseEvent(ctx, store, issue)
+	event, err := httpd.EffectiveIssueCloseEvent(ctx, store, issue)
 	if err != nil || event == nil {
 		return nil, err
 	}
 	// Host permission was checked for the issue's current project only. A close
 	// recorded in another project (the issue moved since) is evidence the host
 	// never authorized, so it stays out.
-	if event.ProjectID != issue.ProjectID && hostAccessGoverns(ctx) {
+	if event.ProjectID != issue.ProjectID && httpd.HostAccessGoverns(ctx) {
 		return nil, nil
 	}
-	// The caller's history decides visibility: effectiveIssueCloseEvent hides
+	// The caller's history decides visibility: EffectiveIssueCloseEvent hides
 	// a close the caller's history does not show, and the lookups below filter
 	// by the caller's authorized projects. Embedded host principals are checked
 	// per project by the host controller instead, and names.name consults it:
@@ -63,7 +64,7 @@ func visibleSuccessor(ctx context.Context, store db.Storage, names *projectNames
 	if err != nil || target == nil {
 		return nil, err
 	}
-	if target.ProjectID != issue.ProjectID && hostAccessGoverns(ctx) {
+	if target.ProjectID != issue.ProjectID && httpd.HostAccessGoverns(ctx) {
 		return nil, nil
 	}
 	live, err := names.live(ctx, target.ProjectID)
@@ -117,7 +118,7 @@ func checkSuccessorLoop(ctx context.Context, store db.Storage, closing, target d
 		}
 		seen[current.ID] = true
 		path = append(path, *current)
-		event, err := foldIssueCloseEvent(scan, store, *current, true)
+		event, err := httpd.FoldIssueCloseEvent(scan, store, *current, true)
 		if err != nil || event == nil {
 			return "", err
 		}
@@ -131,7 +132,7 @@ func checkSuccessorLoop(ctx context.Context, store db.Storage, closing, target d
 
 func successorLoopMessage(ctx context.Context, store db.Storage, closing db.Issue, path []db.Issue) (string, error) {
 	const message = "this close would leave closed issues pointing to each other in a loop"
-	if scopedCloseRefusal(ctx, message, "") == "" || hostAccessGoverns(ctx) {
+	if scopedCloseRefusal(ctx, message, "") == "" || httpd.HostAccessGoverns(ctx) {
 		return message, nil
 	}
 	names := &projectNames{store: store}

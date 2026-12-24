@@ -8,7 +8,10 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
 	"go.kenn.io/kata/internal/daemon"
+	"go.kenn.io/kata/internal/daemon/daemontest"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/notification"
 	"go.kenn.io/kata/internal/testenv"
@@ -27,21 +30,21 @@ func TestDueNotificationSweeperPublishesOrdinaryMetadataEvent(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	broadcaster := daemon.NewEventBroadcaster()
-	sub := broadcaster.Subscribe(daemon.SubFilter{ProjectID: project.ID})
+	broadcaster := httpd.NewEventBroadcaster()
+	sub := broadcaster.Subscribe(httpd.SubFilter{ProjectID: project.ID})
 	defer sub.Unsub()
 	hookSink := &captureHookSink{}
 	sweeper := daemon.NewDueNotificationSweeper(
-		env.DB, daemon.NewEventPublisher(broadcaster, hookSink), "UTC",
+		env.DB, httpd.NewEventPublisher(broadcaster, hookSink), "UTC",
 	)
 
 	require.NoError(t, sweeper.RunOnce(ctx,
 		time.Date(2026, 9, 16, 10, 0, 0, 0, time.UTC)))
-	reached := receiveMsg(t, sub.Ch, time.Second, "scheduled reached broadcast")
+	reached := daemontest.ReceiveMsg(t, sub.Ch, time.Second, "scheduled reached broadcast")
 	require.NotNil(t, reached.Event)
 	assert.Equal(t, "issue.scheduled_reached", reached.Event.Type)
 	assert.Equal(t, "system", reached.Event.Actor)
-	msg := receiveMsg(t, sub.Ch, time.Second, "due notification broadcast")
+	msg := daemontest.ReceiveMsg(t, sub.Ch, time.Second, "due notification broadcast")
 	require.NotNil(t, msg.Event)
 	assert.Equal(t, "issue.metadata_updated", msg.Event.Type)
 	assert.Equal(t, "system", msg.Event.Actor)
@@ -79,7 +82,7 @@ func TestDueNotificationSweeperSkipsSchedulesOverdueBeforeFirstSweep(t *testing.
 
 	hookSink := &captureHookSink{}
 	sweeper := daemon.NewDueNotificationSweeper(
-		env.DB, daemon.NewEventPublisher(daemon.NewEventBroadcaster(), hookSink), "UTC",
+		env.DB, httpd.NewEventPublisher(httpd.NewEventBroadcaster(), hookSink), "UTC",
 	)
 	require.NoError(t, sweeper.RunOnce(ctx, time.Now().Add(time.Second)))
 	require.Len(t, hookSink.events, 1)
@@ -99,7 +102,7 @@ func TestDueNotificationSweeperPublishesReachedScheduleForInvalidRecipient(t *te
 
 	hookSink := &captureHookSink{}
 	sweeper := daemon.NewDueNotificationSweeper(
-		env.DB, daemon.NewEventPublisher(daemon.NewEventBroadcaster(), hookSink), "UTC",
+		env.DB, httpd.NewEventPublisher(httpd.NewEventBroadcaster(), hookSink), "UTC",
 	)
 	err = sweeper.RunOnce(ctx, time.Date(2026, 9, 16, 10, 0, 0, 0, time.UTC))
 	require.ErrorContains(t, err, "notification recipient")
@@ -124,10 +127,10 @@ func TestDueNotificationSweeperContinuesAfterInvalidRecipient(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	broadcaster := daemon.NewEventBroadcaster()
+	broadcaster := httpd.NewEventBroadcaster()
 	hookSink := &captureHookSink{}
 	sweeper := daemon.NewDueNotificationSweeper(
-		env.DB, daemon.NewEventPublisher(broadcaster, hookSink), "UTC",
+		env.DB, httpd.NewEventPublisher(broadcaster, hookSink), "UTC",
 	)
 	err = sweeper.RunOnce(ctx, time.Date(2026, 9, 16, 10, 0, 0, 0, time.UTC))
 	require.Error(t, err)
@@ -156,12 +159,12 @@ func TestDueNotificationSweeperNotifiesOwnerWhenLastBlockerClosesOverHTTP(t *tes
 	})
 	require.NoError(t, err)
 
-	broadcaster := daemon.NewEventBroadcaster()
-	sub := broadcaster.Subscribe(daemon.SubFilter{ProjectID: project.ID})
+	broadcaster := httpd.NewEventBroadcaster()
+	sub := broadcaster.Subscribe(httpd.SubFilter{ProjectID: project.ID})
 	defer sub.Unsub()
 	hookSink := &captureHookSink{}
 	sweeper := daemon.NewDueNotificationSweeper(
-		env.DB, daemon.NewEventPublisher(broadcaster, hookSink), "UTC",
+		env.DB, httpd.NewEventPublisher(broadcaster, hookSink), "UTC",
 	)
 	now := time.Date(2026, 9, 16, 10, 0, 0, 0, time.UTC)
 
@@ -173,7 +176,7 @@ func TestDueNotificationSweeperNotifiesOwnerWhenLastBlockerClosesOverHTTP(t *tes
 		"message":  "Closed after verifying the prerequisite is complete and tested.",
 		"evidence": []map[string]any{{"type": "commit", "sha": "abc1234"}},
 	}
-	resp, raw := envDoRaw(t, env, http.MethodPost, issuePathRef(project.ID, blocker.ShortID, "actions/close"), body, nil)
+	resp, raw := daemontest.EnvDoRaw(t, env, http.MethodPost, daemontest.IssuePathRef(project.ID, blocker.ShortID, "actions/close"), body, nil)
 	require.Equal(t, http.StatusOK, resp.StatusCode, string(raw))
 
 	require.NoError(t, sweeper.RunOnce(ctx, now))

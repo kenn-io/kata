@@ -8,7 +8,9 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
-	"go.kenn.io/kata/internal/daemon"
+
+	"go.kenn.io/kata/internal/daemon/daemontest"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/testenv"
 	"go.kenn.io/kata/internal/uid"
@@ -22,7 +24,7 @@ func TestFederationSupplementalAuthorityPreservesRequestScope(t *testing.T) {
 					access := &moveSourceHostAccess{mode: "allow"}
 					var options []testenv.Option
 					if withHost {
-						options = append(options, func(cfg *daemon.ServerConfig) { cfg.HostFederationAccess = access })
+						options = append(options, func(cfg *httpd.Config) { cfg.HostFederationAccess = access })
 					}
 					env := testenv.New(t, options...)
 					source, target, issue := seedMovePair(t, env)
@@ -63,17 +65,17 @@ func TestFederationSupplementalAuthorityPreservesRequestScope(t *testing.T) {
 					require.NoError(t, err)
 					body := federationIngestBody(federationIngestEnvelope(t, 1, remote))
 					body["move_source_tokens"] = map[string]string{supplemental.UID: supplementalToken}
-					headers := bearer(routeToken)
+					headers := daemontest.Bearer(routeToken)
 					headers[db.EventFeaturesHeader] = db.SupportedEventFeatures
 					switch scope {
 					case "both-projects":
-						headers[requestProjectScopeHeader] = requestScopeValue(t, source.UID, target.UID)
+						headers[daemontest.RequestProjectScopeHeader] = daemontest.RequestScopeValue(t, source.UID, target.UID)
 					case "route-only":
-						headers[requestProjectScopeHeader] = requestScopeValue(t, route.UID)
+						headers[daemontest.RequestProjectScopeHeader] = daemontest.RequestScopeValue(t, route.UID)
 					}
 					before, err := env.DB.MaxEventID(t.Context())
 					require.NoError(t, err)
-					response, raw := envDoRaw(t, env, http.MethodPost, projectPath(route.ID)+"/federation/events:ingest", body, headers)
+					response, raw := daemontest.EnvDoRaw(t, env, http.MethodPost, daemontest.ProjectPath(route.ID)+"/federation/events:ingest", body, headers)
 					got, err := env.DB.IssueByID(t.Context(), issue.ID)
 					require.NoError(t, err)
 					if scope == "route-only" {

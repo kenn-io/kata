@@ -16,10 +16,13 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
 	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/config"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/httpurl"
+	"go.kenn.io/kata/internal/testfix"
 )
 
 type observedDoneContext struct {
@@ -87,7 +90,7 @@ func TestWebDaemonGatewayAppliesWebLocalProjectPolicyBeforeForwarding(t *testing
 	handler, manager := newAuthorizedWebDaemonGateway(t, false, true, config.CatalogDaemonConfig{
 		Name: "example-remote", URL: upstream.URL, AllowInsecure: true,
 	})
-	issued, err := manager.IssueSession(Principal{Kind: PrincipalWebLocal}, "/kata")
+	issued, err := manager.IssueSession(httpd.Principal{Kind: httpd.PrincipalWebLocal}, "/kata")
 	require.NoError(t, err)
 
 	for _, test := range []struct {
@@ -108,8 +111,8 @@ func TestWebDaemonGatewayAppliesWebLocalProjectPolicyBeforeForwarding(t *testing
 			request.RemoteAddr = "127.0.0.1:40123"
 			request.Header.Set("Content-Type", "application/json")
 			request.Header.Set(webDaemonHeaderName, "example-remote")
-			request.Header.Set(webSessionHeader, issued.Session)
-			request.Header.Set(webCSRFHeader, issued.CSRF)
+			request.Header.Set(httpd.WebSessionHeader, issued.Session)
+			request.Header.Set(httpd.WebCSRFHeader, issued.CSRF)
 			request.Header.Set("Origin", "http://127.0.0.1:27123")
 			request.AddCookie(manager.Cookie(issued.Cookie))
 			response := httptest.NewRecorder()
@@ -136,7 +139,7 @@ func TestWebDaemonRestrictedRosterFallsBackToLocalMux(t *testing.T) {
 		localMux: localMux,
 	}
 	ctx := db.WithAuthorizedProjects(
-		WithPrincipal(t.Context(), Principal{Kind: PrincipalWebLocal}),
+		httpd.WithPrincipal(t.Context(), httpd.Principal{Kind: httpd.PrincipalWebLocal}),
 		[]string{"example-project-uid"},
 	)
 	request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "http://127.0.0.1/api/v1/ui/daemons", nil).WithContext(ctx)
@@ -163,7 +166,7 @@ func TestWebDaemonRestrictedRosterFallsBackToLocalMux(t *testing.T) {
 
 func TestWebDaemonDefaultsToCurrentHomeWithRemoteCatalog(t *testing.T) {
 	gateway := &webDaemonGateway{catalog: []config.CatalogDaemonConfig{{Name: "team", URL: "https://team.example"}}}
-	ctx := WithPrincipal(t.Context(), Principal{Kind: PrincipalWebLocal})
+	ctx := httpd.WithPrincipal(t.Context(), httpd.Principal{Kind: httpd.PrincipalWebLocal})
 	selected, err := gateway.selectDaemon(ctx, "")
 	require.NoError(t, err)
 	assert.True(t, selected.local)
@@ -183,7 +186,7 @@ func TestWebDaemonGatewayKeepsAutomaticLocalFallbackAfterRecovery(t *testing.T) 
 	}))
 	t.Cleanup(hub.Close)
 	gateway := &webDaemonGateway{catalog: []config.CatalogDaemonConfig{{Name: "hub", URL: hub.URL, AllowInsecure: true}}, syncHubs: map[string]bool{"hub": true}, health: make(map[string]webDaemonHealthEntry), inflight: make(map[string]*webDaemonInflightProbe)}
-	ctx := WithPrincipal(t.Context(), Principal{Kind: PrincipalWebLocal})
+	ctx := httpd.WithPrincipal(t.Context(), httpd.Principal{Kind: httpd.PrincipalWebLocal})
 	down := httptest.NewRecorder()
 	gateway.list(down, httptest.NewRequestWithContext(ctx, http.MethodGet, "http://127.0.0.1/api/v1/ui/daemons", nil))
 	require.Contains(t, down.Body.String(), `"id":"local"`)
@@ -223,7 +226,7 @@ func TestWebDaemonRosterListsRecoveredHubAndKeepsLocalFallback(t *testing.T) {
 		inflight: make(map[string]*webDaemonInflightProbe),
 		proxies:  make(map[string]http.Handler),
 	}
-	ctx := WithPrincipal(t.Context(), Principal{Kind: PrincipalWebLocal})
+	ctx := httpd.WithPrincipal(t.Context(), httpd.Principal{Kind: httpd.PrincipalWebLocal})
 	roster := func() []webDaemonResponse {
 		request := httptest.NewRequestWithContext(ctx, http.MethodGet, "http://127.0.0.1/api/v1/ui/daemons", nil)
 		response := httptest.NewRecorder()
@@ -281,7 +284,7 @@ func TestWebDaemonGatewayIntersectsSnapshotAuthorityAndPreservesConditionalReads
 	handler, manager := newAuthorizedWebDaemonGateway(t, false, true, config.CatalogDaemonConfig{
 		Name: "example-remote", URL: upstream.URL, Token: "target-token", AllowInsecure: true,
 	})
-	issued, err := manager.IssueSession(Principal{Kind: PrincipalBootstrap}, "/kata")
+	issued, err := manager.IssueSession(httpd.Principal{Kind: httpd.PrincipalBootstrap}, "/kata")
 	require.NoError(t, err)
 
 	first := authorizedGatewayRequest(t, handler, manager, issued, http.MethodGet,
@@ -307,7 +310,7 @@ func TestWebDaemonGatewayIntersectsSnapshotAuthorityAndPreservesConditionalReads
 func TestWebDaemonGatewayPreservesIdentitySourceAttribution(t *testing.T) {
 	var mutationCalls int
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if isMutation(r.Method) {
+		if httpd.IsMutation(r.Method) {
 			mutationCalls++
 			w.WriteHeader(http.StatusNoContent)
 			return
@@ -326,7 +329,7 @@ func TestWebDaemonGatewayPreservesIdentitySourceAttribution(t *testing.T) {
 	handler, manager := newAuthorizedWebDaemonGateway(t, false, true, config.CatalogDaemonConfig{
 		Name: "example-remote", URL: upstream.URL, Token: "target-token", AllowInsecure: true,
 	})
-	issued, err := manager.IssueSession(Principal{Kind: PrincipalTrustedProxy, Actor: "user-a"}, "/kata")
+	issued, err := manager.IssueSession(httpd.Principal{Kind: httpd.PrincipalTrustedProxy, Actor: "user-a"}, "/kata")
 	require.NoError(t, err)
 
 	snapshotResponse := authorizedGatewayRequest(t, handler, manager, issued, http.MethodGet,
@@ -383,7 +386,7 @@ func TestWebDaemonGatewayLetsRequestActorSourceWriteThroughAccountBoundTarget(t 
 			handler, manager := newAuthorizedWebDaemonGateway(t, false, true, config.CatalogDaemonConfig{
 				Name: "example-remote", URL: upstream.URL, Token: "target-token", AllowInsecure: true,
 			})
-			issued, err := manager.IssueSession(Principal{Kind: PrincipalWebLocal}, "/kata")
+			issued, err := manager.IssueSession(httpd.Principal{Kind: httpd.PrincipalWebLocal}, "/kata")
 			require.NoError(t, err)
 
 			response := authorizedGatewayRequest(t, handler, manager, issued, http.MethodGet,
@@ -401,14 +404,14 @@ func TestWebDaemonGatewayLetsRequestActorSourceWriteThroughAccountBoundTarget(t 
 // A write through an account-bound hub token lands as that account even when
 // the browser sends another actor, so the gateway grants no actor forgery.
 func TestWebDaemonGatewayAccountBoundTargetAttributesWritesToTokenAccount(t *testing.T) {
-	targetStore := openAuthTestDB(t)
+	targetStore := testfix.OpenStore(t)
 	project, err := targetStore.CreateProject(t.Context(), "example-workspace")
 	require.NoError(t, err)
 	_, _, err = targetStore.CreateAPIToken(t.Context(), db.CreateAPITokenParams{
 		PlaintextToken: "member-token", Actor: "member-one", AdminActor: db.BootstrapActor,
 	})
 	require.NoError(t, err)
-	targetDaemon := NewServer(ServerConfig{
+	targetDaemon := NewServer(httpd.Config{
 		DB: targetStore, StartedAt: time.Now().UTC(),
 		Auth: config.AuthConfig{Token: "bootstrap-token", RequireTokenIdentity: true},
 	})
@@ -419,7 +422,7 @@ func TestWebDaemonGatewayAccountBoundTargetAttributesWritesToTokenAccount(t *tes
 	handler, manager := newAuthorizedWebDaemonGateway(t, false, true, config.CatalogDaemonConfig{
 		Name: "example-remote", URL: target.URL, Token: "member-token", AllowInsecure: true,
 	})
-	issued, err := manager.IssueSession(Principal{Kind: PrincipalWebLocal}, "/kata")
+	issued, err := manager.IssueSession(httpd.Principal{Kind: httpd.PrincipalWebLocal}, "/kata")
 	require.NoError(t, err)
 
 	response := authorizedGatewayRequest(t, handler, manager, issued, http.MethodPost,
@@ -443,7 +446,7 @@ func TestWebDaemonGatewayAccountBoundTargetAttributesWritesToTokenAccount(t *tes
 // supplies an otherwise admitted source; a target never upgrades it to writes.
 func TestDelegatedWebDaemonPolicyPreservesIdentitySourceAttribution(t *testing.T) {
 	gateway := &webDaemonGateway{}
-	source := gateway.sourcePolicy(WithPrincipal(t.Context(), Principal{Kind: PrincipalTrustedProxy, Actor: "user-a"}))
+	source := gateway.sourcePolicy(httpd.WithPrincipal(t.Context(), httpd.Principal{Kind: httpd.PrincipalTrustedProxy, Actor: "user-a"}))
 	require.True(t, source.writable)
 	delegated := delegatedWebDaemonSourcePolicy(source)
 	assert.Equal(t, "identity", delegated.actorPolicy)
@@ -506,7 +509,7 @@ func TestWebDaemonGatewayChecksTargetAuthorityBeforeMutation(t *testing.T) {
 			handler, manager := newAuthorizedWebDaemonGateway(t, false, true, config.CatalogDaemonConfig{
 				Name: "example-remote", URL: upstream.URL, Token: "target-token", AllowInsecure: true,
 			})
-			issued, err := manager.IssueSession(Principal{Kind: PrincipalWebLocal}, "/kata")
+			issued, err := manager.IssueSession(httpd.Principal{Kind: httpd.PrincipalWebLocal}, "/kata")
 			require.NoError(t, err)
 
 			response := authorizedGatewayRequest(t, handler, manager, issued, http.MethodDelete,
@@ -520,7 +523,7 @@ func TestWebDaemonGatewayChecksTargetAuthorityBeforeMutation(t *testing.T) {
 }
 
 func TestWebDaemonGatewayCannotProxyTUIBypassToLoopbackTarget(t *testing.T) {
-	targetStore := openAuthTestDB(t)
+	targetStore := testfix.OpenStore(t)
 	project, err := targetStore.CreateProject(t.Context(), "example-workspace")
 	require.NoError(t, err)
 	issue, _, err := targetStore.CreateIssue(t.Context(), db.CreateIssueParams{
@@ -529,7 +532,7 @@ func TestWebDaemonGatewayCannotProxyTUIBypassToLoopbackTarget(t *testing.T) {
 		Author:    "setup",
 	})
 	require.NoError(t, err)
-	targetDaemon := NewServer(ServerConfig{
+	targetDaemon := NewServer(httpd.Config{
 		DB: targetStore, StartedAt: time.Now().UTC(),
 		Auth: config.AuthConfig{Token: "target-token"},
 	})
@@ -540,7 +543,7 @@ func TestWebDaemonGatewayCannotProxyTUIBypassToLoopbackTarget(t *testing.T) {
 	handler, manager := newAuthorizedWebDaemonGateway(t, false, true, config.CatalogDaemonConfig{
 		Name: "example-remote", URL: target.URL, Token: "target-token", AllowInsecure: true,
 	})
-	issued, err := manager.IssueSession(Principal{Kind: PrincipalWebLocal}, "/kata")
+	issued, err := manager.IssueSession(httpd.Principal{Kind: httpd.PrincipalWebLocal}, "/kata")
 	require.NoError(t, err)
 	body := bytes.NewBufferString(`{"actor":"forged","source":"tui","reason":"done"}`)
 	request := httptest.NewRequestWithContext(t.Context(), http.MethodPost,
@@ -550,8 +553,8 @@ func TestWebDaemonGatewayCannotProxyTUIBypassToLoopbackTarget(t *testing.T) {
 	request.RemoteAddr = "127.0.0.1:40123"
 	request.Header.Set("Content-Type", "application/json")
 	request.Header.Set(webDaemonHeaderName, "example-remote")
-	request.Header.Set(webSessionHeader, issued.Session)
-	request.Header.Set(webCSRFHeader, issued.CSRF)
+	request.Header.Set(httpd.WebSessionHeader, issued.Session)
+	request.Header.Set(httpd.WebCSRFHeader, issued.CSRF)
 	request.Header.Set("Origin", "http://127.0.0.1:27123")
 	request.AddCookie(manager.Cookie(issued.Cookie))
 	response := httptest.NewRecorder()
@@ -588,7 +591,7 @@ func TestWebDaemonGatewayForwardsNonBypassCloseBodiesUnchanged(t *testing.T) {
 	handler, manager := newAuthorizedWebDaemonGateway(t, false, true, config.CatalogDaemonConfig{
 		Name: "example-remote", URL: upstream.URL, Token: "target-token", AllowInsecure: true,
 	})
-	issued, err := manager.IssueSession(Principal{Kind: PrincipalWebLocal}, "/kata")
+	issued, err := manager.IssueSession(httpd.Principal{Kind: httpd.PrincipalWebLocal}, "/kata")
 	require.NoError(t, err)
 	bodies := []string{
 		`{"actor":"agent","reason":"done","message":"A substantive close message that remains intact."}`,
@@ -623,7 +626,7 @@ func TestWebDaemonGatewayForwardsLabelSwapAndRefusesNeighbouringRoutes(t *testin
 	handler, manager := newAuthorizedWebDaemonGateway(t, false, true, config.CatalogDaemonConfig{
 		Name: "example-remote", URL: upstream.URL, Token: "target-token", AllowInsecure: true,
 	})
-	issued, err := manager.IssueSession(Principal{Kind: PrincipalWebLocal}, "/kata")
+	issued, err := manager.IssueSession(httpd.Principal{Kind: httpd.PrincipalWebLocal}, "/kata")
 	require.NoError(t, err)
 	body := `{"actor":"agent","add":["ready-for-human"],"remove":["ready-for-agent"]}`
 
@@ -649,7 +652,7 @@ func TestWebDaemonGatewayRejectsOversizedCloseBeforeContactingTarget(t *testing.
 	handler, manager := newAuthorizedWebDaemonGateway(t, false, true, config.CatalogDaemonConfig{
 		Name: "example-remote", URL: upstream.URL, Token: "target-token", AllowInsecure: true,
 	})
-	issued, err := manager.IssueSession(Principal{Kind: PrincipalWebLocal}, "/kata")
+	issued, err := manager.IssueSession(httpd.Principal{Kind: httpd.PrincipalWebLocal}, "/kata")
 	require.NoError(t, err)
 	body := `{"message":"` + strings.Repeat("x", (1<<20)+1) + `"}`
 	response := authorizedGatewayRequest(t, handler, manager, issued, http.MethodPost,
@@ -688,7 +691,7 @@ func TestWebDaemonGatewayBoundsTargetAuthorityCheck(t *testing.T) {
 	handler, manager := newAuthorizedWebDaemonGateway(t, false, true, config.CatalogDaemonConfig{
 		Name: "example-remote", URL: upstream.URL, Token: "target-token", AllowInsecure: true,
 	})
-	issued, err := manager.IssueSession(Principal{Kind: PrincipalWebLocal}, "/kata")
+	issued, err := manager.IssueSession(httpd.Principal{Kind: httpd.PrincipalWebLocal}, "/kata")
 	require.NoError(t, err)
 
 	response := authorizedGatewayRequest(t, handler, manager, issued, http.MethodDelete,
@@ -714,16 +717,16 @@ func TestWebDaemonGatewayRejectsMutationsForNonWritableSourcePrincipals(t *testi
 		health: make(map[string]webDaemonHealthEntry), inflight: make(map[string]*webDaemonInflightProbe),
 		proxies: make(map[string]http.Handler),
 	}
-	for _, principal := range []Principal{
-		{Kind: PrincipalBootstrap},
-		{Kind: PrincipalTrustedProxyAbsent},
+	for _, principal := range []httpd.Principal{
+		{Kind: httpd.PrincipalBootstrap},
+		{Kind: httpd.PrincipalTrustedProxyAbsent},
 	} {
 		t.Run(string(principal.Kind), func(t *testing.T) {
 			lookup := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/api/v1/projects/resolve",
 				bytes.NewBufferString(`{"name":"example-project"}`))
 			lookup.Header.Set(webDaemonHeaderName, "example-remote")
 			lookup.Header.Set("Content-Type", "application/json")
-			lookup = lookup.WithContext(WithPrincipal(lookup.Context(), principal))
+			lookup = lookup.WithContext(httpd.WithPrincipal(lookup.Context(), principal))
 			lookupResponse := httptest.NewRecorder()
 
 			gateway.ServeHTTP(lookupResponse, lookup)
@@ -734,7 +737,7 @@ func TestWebDaemonGatewayRejectsMutationsForNonWritableSourcePrincipals(t *testi
 				bytes.NewBufferString(`{}`))
 			request.Header.Set(webDaemonHeaderName, "example-remote")
 			request.Header.Set("Content-Type", "application/json")
-			request = request.WithContext(WithPrincipal(request.Context(), principal))
+			request = request.WithContext(httpd.WithPrincipal(request.Context(), principal))
 			response := httptest.NewRecorder()
 
 			gateway.ServeHTTP(response, request)
@@ -761,9 +764,9 @@ func TestWebDaemonGatewayRejectsNestedProxyRoutesWithoutContactingTarget(t *test
 		proxies: make(map[string]http.Handler),
 	}
 	mux := http.NewServeMux()
-	mux.Handle(webDaemonProxyPrefix+"/", http.StripPrefix(webDaemonProxyPrefix, gateway))
+	mux.Handle(httpd.WebDaemonProxyPrefix+"/", http.StripPrefix(httpd.WebDaemonProxyPrefix, gateway))
 	request := httptest.NewRequestWithContext(t.Context(), http.MethodGet,
-		webDaemonProxyPrefix+webDaemonProxyPrefix+pathEventsStreamPath, nil)
+		httpd.WebDaemonProxyPrefix+httpd.WebDaemonProxyPrefix+httpd.PathEventsStreamPath, nil)
 	request.Header.Set(webDaemonHeaderName, "example-remote")
 	response := httptest.NewRecorder()
 
@@ -874,7 +877,7 @@ func TestWebDaemonGatewayRejectsNullSnapshotEnvelope(t *testing.T) {
 	handler, manager := newAuthorizedWebDaemonGateway(t, false, true, config.CatalogDaemonConfig{
 		Name: "example-remote", URL: upstream.URL, AllowInsecure: true,
 	})
-	issued, err := manager.IssueSession(Principal{Kind: PrincipalWebLocal}, "/kata")
+	issued, err := manager.IssueSession(httpd.Principal{Kind: httpd.PrincipalWebLocal}, "/kata")
 	require.NoError(t, err)
 
 	response := authorizedGatewayRequest(t, handler, manager, issued, http.MethodGet,
@@ -894,7 +897,7 @@ func TestWebDaemonGatewayRejectsIncompatibleUIContracts(t *testing.T) {
 	handler, manager := newAuthorizedWebDaemonGateway(t, false, true, config.CatalogDaemonConfig{
 		Name: "example-remote", URL: upstream.URL, AllowInsecure: true,
 	})
-	issued, err := manager.IssueSession(Principal{Kind: PrincipalWebLocal}, "/kata")
+	issued, err := manager.IssueSession(httpd.Principal{Kind: httpd.PrincipalWebLocal}, "/kata")
 	require.NoError(t, err)
 
 	for _, path := range []string{"/api/v1/ui/snapshot", "/api/v1/ui/references"} {
@@ -917,10 +920,10 @@ func TestWebDaemonGatewayRejectsRemoteStreamsAndCredentialedReadonlyTargets(t *t
 	handler, manager := newAuthorizedWebDaemonGateway(t, false, true, config.CatalogDaemonConfig{
 		Name: "example-remote", URL: upstream.URL, Token: "target-token", AllowInsecure: true,
 	})
-	issued, err := manager.IssueSession(Principal{Kind: PrincipalWebLocal}, "/kata")
+	issued, err := manager.IssueSession(httpd.Principal{Kind: httpd.PrincipalWebLocal}, "/kata")
 	require.NoError(t, err)
 	stream := authorizedGatewayRequest(t, handler, manager, issued, http.MethodGet,
-		pathEventsStreamPath, nil, "")
+		httpd.PathEventsStreamPath, nil, "")
 	assert.Equal(t, http.StatusForbidden, stream.Code)
 
 	readonlyHandler, _ := newAuthorizedWebDaemonGateway(t, true, false, config.CatalogDaemonConfig{
@@ -950,19 +953,19 @@ func TestWebDaemonGatewayRejectsRemoteStreamsAndCredentialedReadonlyTargets(t *t
 }
 
 func TestSharedTCPBearerUISnapshotAcceptsCanonicalPublicAuthority(t *testing.T) {
-	store := openAuthTestDB(t)
-	manager, err := NewWebSessionManager(WebSessionManagerConfig{
+	store := testfix.OpenStore(t)
+	manager, err := httpd.NewWebSessionManager(httpd.WebSessionManagerConfig{
 		Origin: "https://daemon.example", InstanceID: "instance_a", Writable: true,
 		Auth: config.AuthConfig{Token: "configured-token"}, DB: store,
 	})
 	require.NoError(t, err)
-	server := NewServer(ServerConfig{
+	server := NewServer(httpd.Config{
 		DB: store, StartedAt: time.Now().UTC(), WebSessions: manager,
 		Auth: config.AuthConfig{Token: "configured-token"},
 	})
 	t.Cleanup(func() { _ = server.Close() })
-	handler, err := server.HandlerFor(ListenerPolicy{
-		Kind: ListenerSharedTCP, Origin: "https://daemon.example", BackendAuthority: "127.0.0.1:7777",
+	handler, err := server.HandlerFor(httpd.ListenerPolicy{
+		Kind: httpd.ListenerSharedTCP, Origin: "https://daemon.example", BackendAuthority: "127.0.0.1:7777",
 		RequireBrowserSession: true,
 	})
 	require.NoError(t, err)
@@ -994,21 +997,27 @@ func TestWebDaemonLogValueSanitizesControlCharacters(t *testing.T) {
 
 func newAuthorizedWebDaemonGateway(
 	t *testing.T, insecureReadonly, writable bool, target config.CatalogDaemonConfig,
-) (http.Handler, *WebSessionManager) {
+) (http.Handler, *httpd.WebSessionManager) {
 	t.Helper()
-	store := openAuthTestDB(t)
-	manager, err := NewWebSessionManager(WebSessionManagerConfig{
+	return newWebDaemonGatewayForStore(t, testfix.OpenStore(t), insecureReadonly, writable, target)
+}
+
+func newWebDaemonGatewayForStore(
+	t *testing.T, store db.Storage, insecureReadonly, writable bool, target config.CatalogDaemonConfig,
+) (http.Handler, *httpd.WebSessionManager) {
+	t.Helper()
+	manager, err := httpd.NewWebSessionManager(httpd.WebSessionManagerConfig{
 		Origin: "http://127.0.0.1:27123", InstanceID: "instance_a", Writable: writable,
 		Updates: "sse", DB: store,
 	})
 	require.NoError(t, err)
-	server := NewServer(ServerConfig{
+	server := NewServer(httpd.Config{
 		DB: store, StartedAt: time.Now().UTC(), WebSessions: manager,
 		InsecureReadonly: insecureReadonly, WebDaemons: []config.CatalogDaemonConfig{target},
 	})
 	t.Cleanup(func() { _ = server.Close() })
-	handler, err := server.HandlerFor(ListenerPolicy{
-		Kind: ListenerBrowser, Origin: "http://127.0.0.1:27123",
+	handler, err := server.HandlerFor(httpd.ListenerPolicy{
+		Kind: httpd.ListenerBrowser, Origin: "http://127.0.0.1:27123",
 		RequireBrowserSession: true, AllowLocalSession: true,
 	})
 	require.NoError(t, err)
@@ -1018,8 +1027,8 @@ func newAuthorizedWebDaemonGateway(
 func authorizedGatewayRequest(
 	t *testing.T,
 	handler http.Handler,
-	manager *WebSessionManager,
-	issued IssuedWebSession,
+	manager *httpd.WebSessionManager,
+	issued httpd.IssuedWebSession,
 	method, innerPath string,
 	body io.Reader,
 	ifNoneMatch string,
@@ -1030,8 +1039,8 @@ func authorizedGatewayRequest(
 	request.Host = "127.0.0.1:27123"
 	request.RemoteAddr = "127.0.0.1:40123"
 	request.Header.Set(webDaemonHeaderName, "example-remote")
-	request.Header.Set(webSessionHeader, issued.Session)
-	request.Header.Set(webCSRFHeader, issued.CSRF)
+	request.Header.Set(httpd.WebSessionHeader, issued.Session)
+	request.Header.Set(httpd.WebCSRFHeader, issued.CSRF)
 	request.Header.Set("Origin", "http://127.0.0.1:27123")
 	request.Header.Set("If-None-Match", ifNoneMatch)
 	if body != nil {
@@ -1048,29 +1057,29 @@ func authorizedGatewayRequest(
 // gateway path. The stream must flush live frames there exactly as it does on
 // the direct path; a buffered read-withholding response cannot carry SSE.
 func TestWebDaemonGatewayStreamsEventsForTokenSessionOnLocalTarget(t *testing.T) {
-	store := openAuthTestDB(t)
+	store := testfix.OpenStore(t)
 	//nolint:gosec // This is a deterministic fixture credential, never an operational secret.
 	token, _, err := store.CreateAPIToken(t.Context(), db.CreateAPITokenParams{PlaintextToken: "member-test-token", Actor: "member", AdminActor: "admin"})
 	require.NoError(t, err)
-	manager, err := NewWebSessionManager(WebSessionManagerConfig{
+	manager, err := httpd.NewWebSessionManager(httpd.WebSessionManagerConfig{
 		Origin: "http://127.0.0.1:27123", InstanceID: "instance_a", Writable: true, Updates: "sse", DB: store,
 	})
 	require.NoError(t, err)
-	server := NewServer(ServerConfig{
+	server := NewServer(httpd.Config{
 		DB: store, StartedAt: time.Now().UTC(), WebSessions: manager,
 		WebDaemons: []config.CatalogDaemonConfig{{Name: "example-local", Local: true}},
 	})
 	t.Cleanup(func() { _ = server.Close() })
-	handler, err := server.HandlerFor(ListenerPolicy{
-		Kind: ListenerBrowser, Origin: "http://127.0.0.1:27123", RequireBrowserSession: true, AllowLocalSession: true,
+	handler, err := server.HandlerFor(httpd.ListenerPolicy{
+		Kind: httpd.ListenerBrowser, Origin: "http://127.0.0.1:27123", RequireBrowserSession: true, AllowLocalSession: true,
 	})
 	require.NoError(t, err)
 	listener := httptest.NewServer(handler)
 	t.Cleanup(listener.Close)
-	issued, err := manager.IssueSession(Principal{Kind: PrincipalDBToken, Actor: "member", TokenID: token.ID}, "/kata")
+	issued, err := manager.IssueSession(httpd.Principal{Kind: httpd.PrincipalDBToken, Actor: "member", TokenID: token.ID}, "/kata")
 	require.NoError(t, err)
 
-	for _, path := range []string{pathEventsStreamPath, webDaemonProxyPrefix + pathEventsStreamPath} {
+	for _, path := range []string{httpd.PathEventsStreamPath, httpd.WebDaemonProxyPrefix + httpd.PathEventsStreamPath} {
 		t.Run(path, func(t *testing.T) {
 			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
@@ -1079,8 +1088,8 @@ func TestWebDaemonGatewayStreamsEventsForTokenSessionOnLocalTarget(t *testing.T)
 			request.Host = "127.0.0.1:27123"
 			request.Header.Set("Accept", "text/event-stream")
 			request.Header.Set(webDaemonHeaderName, "example-local")
-			request.Header.Set(webSessionHeader, issued.Session)
-			request.Header.Set(webCSRFHeader, issued.CSRF)
+			request.Header.Set(httpd.WebSessionHeader, issued.Session)
+			request.Header.Set(httpd.WebCSRFHeader, issued.CSRF)
 			request.Header.Set("Origin", "http://127.0.0.1:27123")
 			request.AddCookie(manager.Cookie(issued.Cookie))
 			response, err := listener.Client().Do(request)
@@ -1100,27 +1109,28 @@ func TestWebDaemonGatewayRestrictsEmbeddingsByViewer(t *testing.T) {
 	for _, administrator := range []bool{false, true} {
 		t.Run(fmt.Sprintf("viewer administrator=%t", administrator), func(t *testing.T) {
 			fixture := &localEmbeddingsFixture{configured: true}
-			targetDaemon := NewServer(ServerConfig{
-				DB: openAuthTestDB(t), StartedAt: time.Now().UTC(),
+			targetDaemon := NewServer(httpd.Config{
+				DB: testfix.OpenStore(t), StartedAt: time.Now().UTC(),
 				Auth:            config.AuthConfig{Token: "target-token"},
 				LocalEmbeddings: fixture,
-				ReconcilerHealth: func() ReconcilerHealth {
-					return ReconcilerHealth{Configured: true, Embedded: 40, Backlog: 172, ETASeconds: new(int64(30))}
+				ReconcilerHealth: func() httpd.ReconcilerHealth {
+					return httpd.ReconcilerHealth{Configured: true, Embedded: 40, Backlog: 172, ETASeconds: new(int64(30))}
 				},
 			})
 			t.Cleanup(func() { _ = targetDaemon.Close() })
 			target := httptest.NewServer(targetDaemon.Handler())
 			t.Cleanup(target.Close)
-			handler, manager := newAuthorizedWebDaemonGateway(t, false, true, config.CatalogDaemonConfig{
+			store := testfix.OpenStore(t)
+			handler, manager := newWebDaemonGatewayForStore(t, store, false, true, config.CatalogDaemonConfig{
 				Name: "example-remote", URL: target.URL, Token: "target-token", AllowInsecure: true,
 			})
-			principal := Principal{Kind: PrincipalBootstrap}
+			principal := httpd.Principal{Kind: httpd.PrincipalBootstrap}
 			if !administrator {
-				token, _, err := manager.db.CreateAPIToken(t.Context(), db.CreateAPITokenParams{
+				token, _, err := store.CreateAPIToken(t.Context(), db.CreateAPITokenParams{
 					PlaintextToken: "member-token", Actor: "member", AdminActor: db.BootstrapActor,
 				})
 				require.NoError(t, err)
-				principal = Principal{Kind: PrincipalDBToken, Actor: "member", TokenID: token.ID}
+				principal = httpd.Principal{Kind: httpd.PrincipalDBToken, Actor: "member", TokenID: token.ID}
 			}
 			issued, err := manager.IssueSession(principal, "/kata")
 			require.NoError(t, err)

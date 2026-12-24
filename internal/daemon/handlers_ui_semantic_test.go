@@ -15,6 +15,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/sqlitestore"
 	"go.kenn.io/kata/internal/embedding"
@@ -54,9 +55,9 @@ type uiSemanticSnapshot struct {
 
 type uiSemanticRead func(query url.Values, ifNoneMatch string) uiSemanticSnapshot
 
-func uiSemanticSessions(t *testing.T, writable bool) *WebSessionManager {
+func uiSemanticSessions(t *testing.T, writable bool) *httpd.WebSessionManager {
 	t.Helper()
-	manager, err := NewWebSessionManager(WebSessionManagerConfig{
+	manager, err := httpd.NewWebSessionManager(httpd.WebSessionManagerConfig{
 		Origin: "http://127.0.0.1:27123", InstanceID: "instance_a", Writable: writable, Updates: "sse",
 	})
 	require.NoError(t, err)
@@ -65,7 +66,7 @@ func uiSemanticSessions(t *testing.T, writable bool) *WebSessionManager {
 
 // uiSemanticServer serves cfg on a browser listener and returns a sign-in
 // whose snapshot reader is bound to one principal.
-func uiSemanticServer(t *testing.T, cfg ServerConfig) func(Principal) uiSemanticRead {
+func uiSemanticServer(t *testing.T, cfg httpd.Config) func(httpd.Principal) uiSemanticRead {
 	t.Helper()
 	if cfg.WebSessions == nil {
 		cfg.WebSessions = uiSemanticSessions(t, true)
@@ -73,13 +74,13 @@ func uiSemanticServer(t *testing.T, cfg ServerConfig) func(Principal) uiSemantic
 	cfg.StartedAt = time.Now().UTC()
 	server := NewServer(cfg)
 	t.Cleanup(func() { _ = server.Close() })
-	handler, err := server.HandlerFor(ListenerPolicy{
-		Kind: ListenerBrowser, Origin: "http://127.0.0.1:27123",
+	handler, err := server.HandlerFor(httpd.ListenerPolicy{
+		Kind: httpd.ListenerBrowser, Origin: "http://127.0.0.1:27123",
 		RequireBrowserSession: true, AllowLocalSession: true,
 	})
 	require.NoError(t, err)
 	manager := cfg.WebSessions
-	return func(principal Principal) uiSemanticRead {
+	return func(principal httpd.Principal) uiSemanticRead {
 		t.Helper()
 		issued, err := manager.IssueSession(principal, "/kata")
 		require.NoError(t, err)
@@ -89,7 +90,7 @@ func uiSemanticServer(t *testing.T, cfg ServerConfig) func(Principal) uiSemantic
 				"http://127.0.0.1:27123/api/v1/ui/snapshot?"+query.Encode(), nil)
 			req.Host = "127.0.0.1:27123"
 			req.RemoteAddr = "127.0.0.1:40123"
-			req.Header.Set(webSessionHeader, issued.Session)
+			req.Header.Set(httpd.WebSessionHeader, issued.Session)
 			req.AddCookie(manager.Cookie(issued.Cookie))
 			if ifNoneMatch != "" {
 				req.Header.Set("If-None-Match", ifNoneMatch)
@@ -151,15 +152,15 @@ func (f uiSemanticFixture) fill(t *testing.T) {
 	fillGeneration(t.Context(), t, f.store, f.idx, f.emb)
 }
 
-func (f uiSemanticFixture) config() ServerConfig {
-	return ServerConfig{DB: f.store, VectorIndex: f.idx, Embedder: f.emb}
+func (f uiSemanticFixture) config() httpd.Config {
+	return httpd.Config{DB: f.store, VectorIndex: f.idx, Embedder: f.emb}
 }
 
 func uiSearch(view, text string) url.Values {
 	return url.Values{"view": {view}, "text": {text}}
 }
 
-var uiWebLocal = Principal{Kind: PrincipalWebLocal}
+var uiWebLocal = httpd.Principal{Kind: httpd.PrincipalWebLocal}
 
 func TestUISnapshotSearchFindsTasksByMeaningAcrossProjects(t *testing.T) {
 	f := newUISemanticFixture(t)
@@ -257,7 +258,7 @@ func TestUISnapshotSearchByMeaningIsForThisComputersBrowser(t *testing.T) {
 		f.fill(t)
 		signIn := uiSemanticServer(t, f.config())
 		local := signIn(uiWebLocal)
-		signedIn := signIn(Principal{Kind: PrincipalStaticToken})
+		signedIn := signIn(httpd.Principal{Kind: httpd.PrincipalStaticToken})
 
 		require.Equal(t, []string{uiSemanticTarget}, local(uiSearch("all-open", uiSemanticQuery), "").titles)
 		got := signedIn(uiSearch("all-open", uiSemanticQuery), "")

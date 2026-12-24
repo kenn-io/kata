@@ -15,8 +15,10 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+
 	"go.kenn.io/kata/internal/activity"
 	"go.kenn.io/kata/internal/daemon"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/hooks"
 	"go.kenn.io/kata/internal/issuesync"
@@ -87,12 +89,12 @@ func TestDaemonTwentyScheduledProgress(t *testing.T) {
 	f := newRuntimeTwentyFetcher()
 	tracker := issuesync.NewProgressTracker()
 	workers := newDaemonWorkerGroup()
-	bcast := daemon.NewEventBroadcaster()
-	sub := bcast.Subscribe(daemon.SubFilter{ProjectID: p.ID})
+	bcast := httpd.NewEventBroadcaster()
+	sub := bcast.Subscribe(httpd.SubFilter{ProjectID: p.ID})
 	defer sub.Unsub()
-	wake := startTwentySyncRunner(ctx, workers, nil, store, f, daemon.NewEventPublisher(bcast, hooks.NewNoop()), nil, tracker)
+	wake := startTwentySyncRunner(ctx, workers, nil, store, f, httpd.NewEventPublisher(bcast, hooks.NewNoop()), nil, tracker)
 	defer func() { cancel(); require.True(t, workers.Wait(t.Context())) }()
-	server := daemon.NewServer(daemon.ServerConfig{DB: store, TwentySyncFetcher: f, TwentySyncProgress: tracker})
+	server := daemon.NewServer(httpd.Config{DB: store, TwentySyncFetcher: f, TwentySyncProgress: tracker})
 	defer func() { require.NoError(t, server.Close()) }()
 	waitRuntimeNotion(t, f.started)
 	status := readRuntimeTwentyStatus(t, server.Handler(), p.ID)
@@ -132,10 +134,10 @@ func TestTwentyWorkerDrainAndShutdown(t *testing.T) {
 			runtimeTwentyBinding(t, store, project.ID)
 			fetcher := newRuntimeTwentyFetcher()
 			idle := make(chan struct{})
-			controller := daemon.NewIdleController(time.Second, func() { close(idle) })
+			controller := httpd.NewIdleController(time.Second, func() { close(idle) })
 			controller.Start()
 			sink := &runtimeNotionForkSink{children: make(chan *activity.Lease, 1)}
-			wake := startTwentySyncRunner(ctx, workers, controller.WaitableDrainAdmission(), store, fetcher, daemon.NewEventPublisher(nil, sink), nil, issuesync.NewProgressTracker())
+			wake := startTwentySyncRunner(ctx, workers, controller.WaitableDrainAdmission(), store, fetcher, httpd.NewEventPublisher(nil, sink), nil, issuesync.NewProgressTracker())
 			synctest.Wait()
 			select {
 			case <-fetcher.started:
@@ -144,7 +146,7 @@ func TestTwentyWorkerDrainAndShutdown(t *testing.T) {
 			}
 			time.Sleep(time.Second)
 			synctest.Wait()
-			require.Equal(t, daemon.IdleStateBlocked, controller.Snapshot().State)
+			require.Equal(t, httpd.IdleStateBlocked, controller.Snapshot().State)
 			_, admitted, _ := controller.WaitableDrainAdmission()()
 			require.False(t, admitted)
 			wake()
@@ -159,7 +161,7 @@ func TestTwentyWorkerDrainAndShutdown(t *testing.T) {
 			default:
 				require.FailNow(t, "committed event did not fork hook delivery")
 			}
-			require.Equal(t, daemon.IdleStateBlocked, controller.Snapshot().State)
+			require.Equal(t, httpd.IdleStateBlocked, controller.Snapshot().State)
 			child.Release()
 			synctest.Wait()
 			select {

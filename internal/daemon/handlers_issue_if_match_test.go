@@ -8,6 +8,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"go.kenn.io/kata/internal/daemon/daemontest"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/testenv"
 )
@@ -27,11 +29,11 @@ func TestIssueWriteRoutesHonorOptionalIfMatch(t *testing.T) {
 					ProjectID: project.ID, Title: "edit me", Author: "tester",
 				})
 				require.NoError(t, err)
-				return iss, http.MethodPatch, issueRoute(project.ID, iss.ShortID, ""),
+				return iss, http.MethodPatch, daemontest.IssueRoute(project.ID, iss.ShortID, ""),
 					map[string]any{"actor": "worker", "set_priority": 1}
 			},
 			assertRan: func(t *testing.T, env *testenv.Env, issueID int64, beforeRev int64, _ []byte) {
-				after := readIssueRevision(t, env.DB, issueID)
+				after := daemontest.ReadIssueRevision(t, env.DB, issueID)
 				require.NotNil(t, after.Priority)
 				assert.Equal(t, int64(1), *after.Priority)
 				assert.Equal(t, beforeRev+1, after.Revision)
@@ -47,11 +49,11 @@ func TestIssueWriteRoutesHonorOptionalIfMatch(t *testing.T) {
 				closed, _, changed, err := env.DB.CloseIssue(t.Context(), iss.ID, "done", "tester", "done", nil)
 				require.NoError(t, err)
 				require.True(t, changed)
-				return closed, http.MethodPost, issueRoute(project.ID, closed.ShortID, "actions/reopen"),
+				return closed, http.MethodPost, daemontest.IssueRoute(project.ID, closed.ShortID, "actions/reopen"),
 					map[string]any{"actor": "worker"}
 			},
 			assertRan: func(t *testing.T, env *testenv.Env, issueID int64, beforeRev int64, _ []byte) {
-				after := readIssueRevision(t, env.DB, issueID)
+				after := daemontest.ReadIssueRevision(t, env.DB, issueID)
 				assert.Equal(t, "open", after.Status)
 				assert.Equal(t, beforeRev+1, after.Revision)
 			},
@@ -67,11 +69,11 @@ func TestIssueWriteRoutesHonorOptionalIfMatch(t *testing.T) {
 					ProjectID: project.ID, Title: "target", Author: "tester",
 				})
 				require.NoError(t, err)
-				return iss, http.MethodPost, issueRoute(project.ID, iss.ShortID, "links"),
+				return iss, http.MethodPost, daemontest.IssueRoute(project.ID, iss.ShortID, "links"),
 					map[string]any{"actor": "worker", "type": "blocks", "to_ref": peer.ShortID}
 			},
 			assertRan: func(t *testing.T, env *testenv.Env, issueID int64, beforeRev int64, _ []byte) {
-				after := readIssueRevision(t, env.DB, issueID)
+				after := daemontest.ReadIssueRevision(t, env.DB, issueID)
 				assert.Equal(t, beforeRev+1, after.Revision)
 				links, err := env.DB.LinksByIssue(t.Context(), issueID)
 				require.NoError(t, err)
@@ -97,13 +99,13 @@ func TestIssueWriteRoutesHonorOptionalIfMatch(t *testing.T) {
 						ToShortID: peer.ShortID, ToUID: peer.UID, Actor: "tester",
 					})
 				require.NoError(t, err)
-				current := readIssueRevision(t, env.DB, iss.ID)
+				current := daemontest.ReadIssueRevision(t, env.DB, iss.ID)
 				return current, http.MethodDelete,
-					fmt.Sprintf("%s?actor=worker", issueRoute(project.ID, current.ShortID, fmt.Sprintf("links/%d", link.ID))),
+					fmt.Sprintf("%s?actor=worker", daemontest.IssueRoute(project.ID, current.ShortID, fmt.Sprintf("links/%d", link.ID))),
 					nil
 			},
 			assertRan: func(t *testing.T, env *testenv.Env, issueID int64, beforeRev int64, _ []byte) {
-				after := readIssueRevision(t, env.DB, issueID)
+				after := daemontest.ReadIssueRevision(t, env.DB, issueID)
 				assert.Equal(t, beforeRev+1, after.Revision)
 				links, err := env.DB.LinksByIssue(t.Context(), issueID)
 				require.NoError(t, err)
@@ -117,11 +119,11 @@ func TestIssueWriteRoutesHonorOptionalIfMatch(t *testing.T) {
 					ProjectID: project.ID, Title: "label me", Author: "tester",
 				})
 				require.NoError(t, err)
-				return iss, http.MethodPost, issueRoute(project.ID, iss.ShortID, "labels"),
+				return iss, http.MethodPost, daemontest.IssueRoute(project.ID, iss.ShortID, "labels"),
 					map[string]any{"actor": "worker", "label": "review-ready"}
 			},
 			assertRan: func(t *testing.T, env *testenv.Env, issueID int64, beforeRev int64, _ []byte) {
-				after := readIssueRevision(t, env.DB, issueID)
+				after := daemontest.ReadIssueRevision(t, env.DB, issueID)
 				assert.Equal(t, beforeRev+1, after.Revision)
 				assert.Equal(t, []string{"review-ready"}, issueLabelNames(t, env, issueID))
 			},
@@ -137,12 +139,12 @@ func TestIssueWriteRoutesHonorOptionalIfMatch(t *testing.T) {
 					EventType: "issue.labeled", Label: "old", Actor: "tester",
 				})
 				require.NoError(t, err)
-				current := readIssueRevision(t, env.DB, iss.ID)
-				return current, http.MethodPatch, issueRoute(project.ID, current.ShortID, "labels"),
+				current := daemontest.ReadIssueRevision(t, env.DB, iss.ID)
+				return current, http.MethodPatch, daemontest.IssueRoute(project.ID, current.ShortID, "labels"),
 					map[string]any{"actor": "worker", "add": []string{"new"}, "remove": []string{"old"}}
 			},
 			assertRan: func(t *testing.T, env *testenv.Env, issueID int64, beforeRev int64, _ []byte) {
-				after := readIssueRevision(t, env.DB, issueID)
+				after := daemontest.ReadIssueRevision(t, env.DB, issueID)
 				assert.Equal(t, beforeRev+1, after.Revision)
 				assert.Equal(t, []string{"new"}, issueLabelNames(t, env, issueID))
 			},
@@ -158,13 +160,13 @@ func TestIssueWriteRoutesHonorOptionalIfMatch(t *testing.T) {
 					EventType: "issue.labeled", Label: "review-ready", Actor: "tester",
 				})
 				require.NoError(t, err)
-				current := readIssueRevision(t, env.DB, iss.ID)
+				current := daemontest.ReadIssueRevision(t, env.DB, iss.ID)
 				return current, http.MethodDelete,
-					fmt.Sprintf("%s?actor=worker", issueRoute(project.ID, current.ShortID, "labels/review-ready")),
+					fmt.Sprintf("%s?actor=worker", daemontest.IssueRoute(project.ID, current.ShortID, "labels/review-ready")),
 					nil
 			},
 			assertRan: func(t *testing.T, env *testenv.Env, issueID int64, beforeRev int64, _ []byte) {
-				after := readIssueRevision(t, env.DB, issueID)
+				after := daemontest.ReadIssueRevision(t, env.DB, issueID)
 				assert.Equal(t, beforeRev+1, after.Revision)
 				assert.Empty(t, issueLabelNames(t, env, issueID))
 			},
@@ -176,11 +178,11 @@ func TestIssueWriteRoutesHonorOptionalIfMatch(t *testing.T) {
 					ProjectID: project.ID, Title: "assign me", Author: "tester",
 				})
 				require.NoError(t, err)
-				return iss, http.MethodPost, issueRoute(project.ID, iss.ShortID, "actions/assign"),
+				return iss, http.MethodPost, daemontest.IssueRoute(project.ID, iss.ShortID, "actions/assign"),
 					map[string]any{"actor": "worker", "owner": "alice"}
 			},
 			assertRan: func(t *testing.T, env *testenv.Env, issueID int64, beforeRev int64, _ []byte) {
-				after := readIssueRevision(t, env.DB, issueID)
+				after := daemontest.ReadIssueRevision(t, env.DB, issueID)
 				require.NotNil(t, after.Owner)
 				assert.Equal(t, "alice", *after.Owner)
 				assert.Equal(t, beforeRev+1, after.Revision)
@@ -194,11 +196,11 @@ func TestIssueWriteRoutesHonorOptionalIfMatch(t *testing.T) {
 					ProjectID: project.ID, Title: "unassign me", Author: "tester", Owner: &owner,
 				})
 				require.NoError(t, err)
-				return iss, http.MethodPost, issueRoute(project.ID, iss.ShortID, "actions/unassign"),
+				return iss, http.MethodPost, daemontest.IssueRoute(project.ID, iss.ShortID, "actions/unassign"),
 					map[string]any{"actor": "worker"}
 			},
 			assertRan: func(t *testing.T, env *testenv.Env, issueID int64, beforeRev int64, _ []byte) {
-				after := readIssueRevision(t, env.DB, issueID)
+				after := daemontest.ReadIssueRevision(t, env.DB, issueID)
 				assert.Nil(t, after.Owner)
 				assert.Equal(t, beforeRev+1, after.Revision)
 			},
@@ -210,11 +212,11 @@ func TestIssueWriteRoutesHonorOptionalIfMatch(t *testing.T) {
 					ProjectID: project.ID, Title: "prioritize me", Author: "tester",
 				})
 				require.NoError(t, err)
-				return iss, http.MethodPost, issueRoute(project.ID, iss.ShortID, "actions/priority"),
+				return iss, http.MethodPost, daemontest.IssueRoute(project.ID, iss.ShortID, "actions/priority"),
 					map[string]any{"actor": "worker", "priority": 2}
 			},
 			assertRan: func(t *testing.T, env *testenv.Env, issueID int64, beforeRev int64, _ []byte) {
-				after := readIssueRevision(t, env.DB, issueID)
+				after := daemontest.ReadIssueRevision(t, env.DB, issueID)
 				require.NotNil(t, after.Priority)
 				assert.Equal(t, int64(2), *after.Priority)
 				assert.Equal(t, beforeRev+1, after.Revision)
@@ -226,15 +228,15 @@ func TestIssueWriteRoutesHonorOptionalIfMatch(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Run("present empty If-Match returns 400 and writes nothing", func(t *testing.T) {
 				env := testenv.New(t)
-				project := seedProject(t, env, "shared-project")
+				project := daemontest.SeedProject(t, env, "shared-project")
 				iss, method, path, body := tc.setup(t, env, project)
 				eventsBefore, err := env.DB.EventsAfter(t.Context(), db.EventsAfterParams{ProjectID: project.ID, Limit: 100})
 				require.NoError(t, err)
 
-				resp, raw := doRawWithExplicitHeader(t, env.URL, method, path, body, map[string]string{"If-Match": ""})
-				assertAPIError(t, resp.StatusCode, raw, http.StatusBadRequest, "validation")
+				resp, raw := daemontest.DoRawWithExplicitHeader(t, env.URL, method, path, body, map[string]string{"If-Match": ""})
+				daemontest.AssertAPIError(t, resp.StatusCode, raw, http.StatusBadRequest, "validation")
 
-				after := readIssueRevision(t, env.DB, iss.ID)
+				after := daemontest.ReadIssueRevision(t, env.DB, iss.ID)
 				assert.Equal(t, iss.Revision, after.Revision)
 				eventsAfter, err := env.DB.EventsAfter(t.Context(), db.EventsAfterParams{ProjectID: project.ID, Limit: 100})
 				require.NoError(t, err)
@@ -243,28 +245,28 @@ func TestIssueWriteRoutesHonorOptionalIfMatch(t *testing.T) {
 
 			t.Run("malformed If-Match returns 400 and writes nothing", func(t *testing.T) {
 				env := testenv.New(t)
-				project := seedProject(t, env, "shared-project")
+				project := daemontest.SeedProject(t, env, "shared-project")
 				iss, method, path, body := tc.setup(t, env, project)
 
-				resp, raw := doRawWithExplicitHeader(t, env.URL, method, path, body, map[string]string{"If-Match": `"bogus"`})
-				assertAPIError(t, resp.StatusCode, raw, http.StatusBadRequest, "validation")
+				resp, raw := daemontest.DoRawWithExplicitHeader(t, env.URL, method, path, body, map[string]string{"If-Match": `"bogus"`})
+				daemontest.AssertAPIError(t, resp.StatusCode, raw, http.StatusBadRequest, "validation")
 
-				after := readIssueRevision(t, env.DB, iss.ID)
+				after := daemontest.ReadIssueRevision(t, env.DB, iss.ID)
 				assert.Equal(t, iss.Revision, after.Revision)
 			})
 
 			t.Run("stale If-Match returns 412 revision_conflict and writes nothing", func(t *testing.T) {
 				env := testenv.New(t)
-				project := seedProject(t, env, "shared-project")
+				project := daemontest.SeedProject(t, env, "shared-project")
 				iss, method, path, body := tc.setup(t, env, project)
 				eventsBefore, err := env.DB.EventsAfter(t.Context(), db.EventsAfterParams{ProjectID: project.ID, Limit: 100})
 				require.NoError(t, err)
 
-				resp, raw := doRawWithExplicitHeader(t, env.URL, method, path, body, map[string]string{"If-Match": revETag(iss.Revision + 99)})
-				assertAPIError(t, resp.StatusCode, raw, http.StatusPreconditionFailed, "revision_conflict")
+				resp, raw := daemontest.DoRawWithExplicitHeader(t, env.URL, method, path, body, map[string]string{"If-Match": daemontest.RevETag(iss.Revision + 99)})
+				daemontest.AssertAPIError(t, resp.StatusCode, raw, http.StatusPreconditionFailed, "revision_conflict")
 				assert.Contains(t, string(raw), fmt.Sprintf("issue revision is %d", iss.Revision))
 
-				after := readIssueRevision(t, env.DB, iss.ID)
+				after := daemontest.ReadIssueRevision(t, env.DB, iss.ID)
 				assert.Equal(t, iss.Revision, after.Revision)
 				eventsAfter, err := env.DB.EventsAfter(t.Context(), db.EventsAfterParams{ProjectID: project.ID, Limit: 100})
 				require.NoError(t, err)
@@ -273,20 +275,20 @@ func TestIssueWriteRoutesHonorOptionalIfMatch(t *testing.T) {
 
 			t.Run("matching If-Match succeeds and advances revision", func(t *testing.T) {
 				env := testenv.New(t)
-				project := seedProject(t, env, "shared-project")
+				project := daemontest.SeedProject(t, env, "shared-project")
 				iss, method, path, body := tc.setup(t, env, project)
 
-				resp, raw := doRawWithExplicitHeader(t, env.URL, method, path, body, map[string]string{"If-Match": revETag(iss.Revision)})
+				resp, raw := daemontest.DoRawWithExplicitHeader(t, env.URL, method, path, body, map[string]string{"If-Match": daemontest.RevETag(iss.Revision)})
 				require.Equalf(t, http.StatusOK, resp.StatusCode, "body: %s", raw)
 				tc.assertRan(t, env, iss.ID, iss.Revision, raw)
 			})
 
 			t.Run("absent If-Match succeeds unconditionally", func(t *testing.T) {
 				env := testenv.New(t)
-				project := seedProject(t, env, "shared-project")
+				project := daemontest.SeedProject(t, env, "shared-project")
 				iss, method, path, body := tc.setup(t, env, project)
 
-				resp, raw := doRawWithExplicitHeader(t, env.URL, method, path, body, nil)
+				resp, raw := daemontest.DoRawWithExplicitHeader(t, env.URL, method, path, body, nil)
 				require.Equalf(t, http.StatusOK, resp.StatusCode, "body: %s", raw)
 				tc.assertRan(t, env, iss.ID, iss.Revision, raw)
 			})
@@ -296,7 +298,7 @@ func TestIssueWriteRoutesHonorOptionalIfMatch(t *testing.T) {
 
 func TestLinkMutationsAdvanceBothEndpointsAndBlockStalePeerWrites(t *testing.T) {
 	env := testenv.New(t)
-	project := seedProject(t, env, "shared-project")
+	project := daemontest.SeedProject(t, env, "shared-project")
 	child, _, err := env.DB.CreateIssue(t.Context(), db.CreateIssueParams{
 		ProjectID: project.ID, Title: "child", Author: "tester",
 	})
@@ -314,29 +316,29 @@ func TestLinkMutationsAdvanceBothEndpointsAndBlockStalePeerWrites(t *testing.T) 
 	parentBRev0 := parentB.Revision
 
 	// POST /links child -> parentA advances both child and parentA.
-	resp, raw := doRawWithExplicitHeader(t, env.URL, http.MethodPost,
-		issueRoute(project.ID, child.ShortID, "links"),
+	resp, raw := daemontest.DoRawWithExplicitHeader(t, env.URL, http.MethodPost,
+		daemontest.IssueRoute(project.ID, child.ShortID, "links"),
 		map[string]any{"actor": "worker", "type": "parent", "to_ref": parentA.ShortID},
-		map[string]string{"If-Match": revETag(child.Revision)})
+		map[string]string{"If-Match": daemontest.RevETag(child.Revision)})
 	require.Equalf(t, http.StatusOK, resp.StatusCode, "body: %s", raw)
 
-	childAfterLink := readIssueRevision(t, env.DB, child.ID)
-	parentAAfterLink := readIssueRevision(t, env.DB, parentA.ID)
+	childAfterLink := daemontest.ReadIssueRevision(t, env.DB, child.ID)
+	parentAAfterLink := daemontest.ReadIssueRevision(t, env.DB, parentA.ID)
 	assert.Equal(t, child.Revision+1, childAfterLink.Revision)
 	assert.Equal(t, parentARev0+1, parentAAfterLink.Revision)
 
 	// A stale If-Match on parentA (captured before child linked to it) must be rejected.
-	resp, raw = doRawWithExplicitHeader(t, env.URL, http.MethodPatch,
-		issueRoute(project.ID, parentA.ShortID, ""),
+	resp, raw = daemontest.DoRawWithExplicitHeader(t, env.URL, http.MethodPatch,
+		daemontest.IssueRoute(project.ID, parentA.ShortID, ""),
 		map[string]any{"actor": "worker", "set_priority": 1},
-		map[string]string{"If-Match": revETag(parentARev0)})
-	assertAPIError(t, resp.StatusCode, raw, http.StatusPreconditionFailed, "revision_conflict")
+		map[string]string{"If-Match": daemontest.RevETag(parentARev0)})
+	daemontest.AssertAPIError(t, resp.StatusCode, raw, http.StatusPreconditionFailed, "revision_conflict")
 
 	// POST /links replace=true swaps parentA -> parentB, advancing child, parentA, and parentB.
-	resp, raw = doRawWithExplicitHeader(t, env.URL, http.MethodPost,
-		issueRoute(project.ID, child.ShortID, "links"),
+	resp, raw = daemontest.DoRawWithExplicitHeader(t, env.URL, http.MethodPost,
+		daemontest.IssueRoute(project.ID, child.ShortID, "links"),
 		map[string]any{"actor": "worker", "type": "parent", "to_ref": parentB.ShortID, "replace": true},
-		map[string]string{"If-Match": revETag(childAfterLink.Revision)})
+		map[string]string{"If-Match": daemontest.RevETag(childAfterLink.Revision)})
 	require.Equalf(t, http.StatusOK, resp.StatusCode, "body: %s", raw)
 	var replaceOut struct {
 		Link struct {
@@ -345,28 +347,28 @@ func TestLinkMutationsAdvanceBothEndpointsAndBlockStalePeerWrites(t *testing.T) 
 	}
 	require.NoError(t, json.Unmarshal(raw, &replaceOut))
 
-	childAfterReplace := readIssueRevision(t, env.DB, child.ID)
-	parentAAfterReplace := readIssueRevision(t, env.DB, parentA.ID)
-	parentBAfterReplace := readIssueRevision(t, env.DB, parentB.ID)
+	childAfterReplace := daemontest.ReadIssueRevision(t, env.DB, child.ID)
+	parentAAfterReplace := daemontest.ReadIssueRevision(t, env.DB, parentA.ID)
+	parentBAfterReplace := daemontest.ReadIssueRevision(t, env.DB, parentB.ID)
 	assert.Equal(t, childAfterLink.Revision+1, childAfterReplace.Revision)
 	assert.Equal(t, parentAAfterLink.Revision+1, parentAAfterReplace.Revision)
 	assert.Equal(t, parentBRev0+1, parentBAfterReplace.Revision)
 
 	// DELETE /links/{id} removes child -> parentB, advancing both child and parentB.
-	resp, raw = doRawWithExplicitHeader(t, env.URL, http.MethodDelete,
-		fmt.Sprintf("%s?actor=worker", issueRoute(project.ID, child.ShortID, fmt.Sprintf("links/%d", replaceOut.Link.ID))),
-		nil, map[string]string{"If-Match": revETag(childAfterReplace.Revision)})
+	resp, raw = daemontest.DoRawWithExplicitHeader(t, env.URL, http.MethodDelete,
+		fmt.Sprintf("%s?actor=worker", daemontest.IssueRoute(project.ID, child.ShortID, fmt.Sprintf("links/%d", replaceOut.Link.ID))),
+		nil, map[string]string{"If-Match": daemontest.RevETag(childAfterReplace.Revision)})
 	require.Equalf(t, http.StatusOK, resp.StatusCode, "body: %s", raw)
 
-	childAfterDelete := readIssueRevision(t, env.DB, child.ID)
-	parentBAfterDelete := readIssueRevision(t, env.DB, parentB.ID)
+	childAfterDelete := daemontest.ReadIssueRevision(t, env.DB, child.ID)
+	parentBAfterDelete := daemontest.ReadIssueRevision(t, env.DB, parentB.ID)
 	assert.Equal(t, childAfterReplace.Revision+1, childAfterDelete.Revision)
 	assert.Equal(t, parentBAfterReplace.Revision+1, parentBAfterDelete.Revision)
 }
 
 func TestEditIssuePreservesExpectedContentRevisionAlongsideIfMatch(t *testing.T) {
 	env := testenv.New(t)
-	project := seedProject(t, env, "shared-project")
+	project := daemontest.SeedProject(t, env, "shared-project")
 	iss, _, err := env.DB.CreateIssue(t.Context(), db.CreateIssueParams{
 		ProjectID: project.ID, Title: "original", Body: "body-0", Author: "tester",
 	})
@@ -374,52 +376,52 @@ func TestEditIssuePreservesExpectedContentRevisionAlongsideIfMatch(t *testing.T)
 
 	// Title-only edit with matching If-Match and expected_content_revision advances
 	// content_revision while leaving revision unchanged.
-	resp, raw := doRawWithExplicitHeader(t, env.URL, http.MethodPatch,
-		issueRoute(project.ID, iss.ShortID, ""),
+	resp, raw := daemontest.DoRawWithExplicitHeader(t, env.URL, http.MethodPatch,
+		daemontest.IssueRoute(project.ID, iss.ShortID, ""),
 		map[string]any{
 			"actor":                     "worker",
 			"title":                     "updated-title",
 			"expected_content_revision": iss.ContentRevision,
 		},
-		map[string]string{"If-Match": revETag(iss.Revision)})
+		map[string]string{"If-Match": daemontest.RevETag(iss.Revision)})
 	require.Equalf(t, http.StatusOK, resp.StatusCode, "body: %s", raw)
-	afterTitle := readIssueRevision(t, env.DB, iss.ID)
+	afterTitle := daemontest.ReadIssueRevision(t, env.DB, iss.ID)
 	assert.Equal(t, iss.Revision, afterTitle.Revision)
 	assert.Equal(t, iss.ContentRevision+1, afterTitle.ContentRevision)
 
 	// Fresh If-Match with stale expected_content_revision fails with 412 and writes nothing.
-	resp, raw = doRawWithExplicitHeader(t, env.URL, http.MethodPatch,
-		issueRoute(project.ID, iss.ShortID, ""),
+	resp, raw = daemontest.DoRawWithExplicitHeader(t, env.URL, http.MethodPatch,
+		daemontest.IssueRoute(project.ID, iss.ShortID, ""),
 		map[string]any{
 			"actor":                     "worker",
 			"set_priority":              1,
 			"expected_content_revision": iss.ContentRevision,
 		},
-		map[string]string{"If-Match": revETag(afterTitle.Revision)})
-	assertAPIError(t, resp.StatusCode, raw, http.StatusPreconditionFailed, "revision_conflict")
-	assert.Nil(t, readIssueRevision(t, env.DB, iss.ID).Priority)
+		map[string]string{"If-Match": daemontest.RevETag(afterTitle.Revision)})
+	daemontest.AssertAPIError(t, resp.StatusCode, raw, http.StatusPreconditionFailed, "revision_conflict")
+	assert.Nil(t, daemontest.ReadIssueRevision(t, env.DB, iss.ID).Priority)
 
 	// Label change advances revision without changing content_revision.
-	resp, raw = doRawWithExplicitHeader(t, env.URL, http.MethodPost,
-		issueRoute(project.ID, iss.ShortID, "labels"),
+	resp, raw = daemontest.DoRawWithExplicitHeader(t, env.URL, http.MethodPost,
+		daemontest.IssueRoute(project.ID, iss.ShortID, "labels"),
 		map[string]any{"actor": "worker", "label": "review-ready"},
-		map[string]string{"If-Match": revETag(afterTitle.Revision)})
+		map[string]string{"If-Match": daemontest.RevETag(afterTitle.Revision)})
 	require.Equalf(t, http.StatusOK, resp.StatusCode, "body: %s", raw)
-	afterLabel := readIssueRevision(t, env.DB, iss.ID)
+	afterLabel := daemontest.ReadIssueRevision(t, env.DB, iss.ID)
 	assert.Equal(t, afterTitle.Revision+1, afterLabel.Revision)
 	assert.Equal(t, afterTitle.ContentRevision, afterLabel.ContentRevision)
 
 	// Stale If-Match with fresh expected_content_revision fails with 412 and writes nothing.
-	resp, raw = doRawWithExplicitHeader(t, env.URL, http.MethodPatch,
-		issueRoute(project.ID, iss.ShortID, ""),
+	resp, raw = daemontest.DoRawWithExplicitHeader(t, env.URL, http.MethodPatch,
+		daemontest.IssueRoute(project.ID, iss.ShortID, ""),
 		map[string]any{
 			"actor":                     "worker",
 			"body":                      "must-not-write",
 			"expected_content_revision": afterLabel.ContentRevision,
 		},
-		map[string]string{"If-Match": revETag(afterTitle.Revision)})
-	assertAPIError(t, resp.StatusCode, raw, http.StatusPreconditionFailed, "revision_conflict")
-	assert.Equal(t, "body-0", readIssueRevision(t, env.DB, iss.ID).Body)
+		map[string]string{"If-Match": daemontest.RevETag(afterTitle.Revision)})
+	daemontest.AssertAPIError(t, resp.StatusCode, raw, http.StatusPreconditionFailed, "revision_conflict")
+	assert.Equal(t, "body-0", daemontest.ReadIssueRevision(t, env.DB, iss.ID).Body)
 }
 
 func TestIssueWriteRoutesNoOpIfMatch(t *testing.T) {
@@ -437,7 +439,7 @@ func TestIssueWriteRoutesNoOpIfMatch(t *testing.T) {
 					ProjectID: project.ID, Title: "same prio", Priority: &p, Author: "tester",
 				})
 				require.NoError(t, err)
-				return iss, http.MethodPatch, issueRoute(project.ID, iss.ShortID, ""),
+				return iss, http.MethodPatch, daemontest.IssueRoute(project.ID, iss.ShortID, ""),
 					map[string]any{"actor": "worker", "set_priority": 2}
 			},
 		},
@@ -449,7 +451,7 @@ func TestIssueWriteRoutesNoOpIfMatch(t *testing.T) {
 					ProjectID: project.ID, Title: "same prio action", Priority: &p, Author: "tester",
 				})
 				require.NoError(t, err)
-				return iss, http.MethodPost, issueRoute(project.ID, iss.ShortID, "actions/priority"),
+				return iss, http.MethodPost, daemontest.IssueRoute(project.ID, iss.ShortID, "actions/priority"),
 					map[string]any{"actor": "worker", "priority": 2}
 			},
 		},
@@ -460,7 +462,7 @@ func TestIssueWriteRoutesNoOpIfMatch(t *testing.T) {
 					ProjectID: project.ID, Title: "already open", Author: "tester",
 				})
 				require.NoError(t, err)
-				return iss, http.MethodPost, issueRoute(project.ID, iss.ShortID, "actions/reopen"),
+				return iss, http.MethodPost, daemontest.IssueRoute(project.ID, iss.ShortID, "actions/reopen"),
 					map[string]any{"actor": "worker"}
 			},
 		},
@@ -475,8 +477,8 @@ func TestIssueWriteRoutesNoOpIfMatch(t *testing.T) {
 					EventType: "issue.labeled", Label: "existing", Actor: "tester",
 				})
 				require.NoError(t, err)
-				current := readIssueRevision(t, env.DB, iss.ID)
-				return current, http.MethodPost, issueRoute(project.ID, current.ShortID, "labels"),
+				current := daemontest.ReadIssueRevision(t, env.DB, iss.ID)
+				return current, http.MethodPost, daemontest.IssueRoute(project.ID, current.ShortID, "labels"),
 					map[string]any{"actor": "worker", "label": "existing"}
 			},
 		},
@@ -491,8 +493,8 @@ func TestIssueWriteRoutesNoOpIfMatch(t *testing.T) {
 					EventType: "issue.labeled", Label: "existing", Actor: "tester",
 				})
 				require.NoError(t, err)
-				current := readIssueRevision(t, env.DB, iss.ID)
-				return current, http.MethodPatch, issueRoute(project.ID, current.ShortID, "labels"),
+				current := daemontest.ReadIssueRevision(t, env.DB, iss.ID)
+				return current, http.MethodPatch, daemontest.IssueRoute(project.ID, current.ShortID, "labels"),
 					map[string]any{"actor": "worker", "add": []string{"existing"}, "remove": []string{"absent"}}
 			},
 		},
@@ -504,7 +506,7 @@ func TestIssueWriteRoutesNoOpIfMatch(t *testing.T) {
 				})
 				require.NoError(t, err)
 				return iss, http.MethodDelete,
-					fmt.Sprintf("%s?actor=worker", issueRoute(project.ID, iss.ShortID, "labels/absent")),
+					fmt.Sprintf("%s?actor=worker", daemontest.IssueRoute(project.ID, iss.ShortID, "labels/absent")),
 					nil
 			},
 		},
@@ -527,8 +529,8 @@ func TestIssueWriteRoutesNoOpIfMatch(t *testing.T) {
 						ToShortID: peer.ShortID, ToUID: peer.UID, Actor: "tester",
 					})
 				require.NoError(t, err)
-				current := readIssueRevision(t, env.DB, iss.ID)
-				return current, http.MethodPost, issueRoute(project.ID, current.ShortID, "links"),
+				current := daemontest.ReadIssueRevision(t, env.DB, iss.ID)
+				return current, http.MethodPost, daemontest.IssueRoute(project.ID, current.ShortID, "links"),
 					map[string]any{"actor": "worker", "type": "blocks", "to_ref": peer.ShortID}
 			},
 		},
@@ -540,7 +542,7 @@ func TestIssueWriteRoutesNoOpIfMatch(t *testing.T) {
 					ProjectID: project.ID, Title: "owned", Owner: &owner, Author: "tester",
 				})
 				require.NoError(t, err)
-				return iss, http.MethodPost, issueRoute(project.ID, iss.ShortID, "actions/assign"),
+				return iss, http.MethodPost, daemontest.IssueRoute(project.ID, iss.ShortID, "actions/assign"),
 					map[string]any{"actor": "worker", "owner": "alice"}
 			},
 		},
@@ -551,7 +553,7 @@ func TestIssueWriteRoutesNoOpIfMatch(t *testing.T) {
 					ProjectID: project.ID, Title: "unowned", Author: "tester",
 				})
 				require.NoError(t, err)
-				return iss, http.MethodPost, issueRoute(project.ID, iss.ShortID, "actions/unassign"),
+				return iss, http.MethodPost, daemontest.IssueRoute(project.ID, iss.ShortID, "actions/unassign"),
 					map[string]any{"actor": "worker"}
 			},
 		},
@@ -560,17 +562,17 @@ func TestIssueWriteRoutesNoOpIfMatch(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			env := testenv.New(t)
-			project := seedProject(t, env, "shared-project")
+			project := daemontest.SeedProject(t, env, "shared-project")
 			iss, method, path, body := tc.setup(t, env, project)
 
 			// Stale If-Match must still be rejected with 412 even when the write would be a no-op.
-			resp, raw := doRawWithExplicitHeader(t, env.URL, method, path, body, map[string]string{"If-Match": revETag(iss.Revision + 5)})
-			assertAPIError(t, resp.StatusCode, raw, http.StatusPreconditionFailed, "revision_conflict")
+			resp, raw := daemontest.DoRawWithExplicitHeader(t, env.URL, method, path, body, map[string]string{"If-Match": daemontest.RevETag(iss.Revision + 5)})
+			daemontest.AssertAPIError(t, resp.StatusCode, raw, http.StatusPreconditionFailed, "revision_conflict")
 
 			// Matching If-Match succeeds without bumping revision.
-			resp, raw = doRawWithExplicitHeader(t, env.URL, method, path, body, map[string]string{"If-Match": revETag(iss.Revision)})
+			resp, raw = daemontest.DoRawWithExplicitHeader(t, env.URL, method, path, body, map[string]string{"If-Match": daemontest.RevETag(iss.Revision)})
 			require.Equalf(t, http.StatusOK, resp.StatusCode, "body: %s", raw)
-			after := readIssueRevision(t, env.DB, iss.ID)
+			after := daemontest.ReadIssueRevision(t, env.DB, iss.ID)
 			assert.Equal(t, iss.Revision, after.Revision, "no-op write must not bump revision")
 		})
 	}
@@ -578,7 +580,7 @@ func TestIssueWriteRoutesNoOpIfMatch(t *testing.T) {
 
 func TestCreateIssueWithInitialLinksAdvancesTargetRevisionAndRejectsStaleIfMatch(t *testing.T) {
 	env := testenv.New(t)
-	project := seedProject(t, env, "shared-project")
+	project := daemontest.SeedProject(t, env, "shared-project")
 	parent, _, err := env.DB.CreateIssue(t.Context(), db.CreateIssueParams{
 		ProjectID: project.ID, Title: "parent", Author: "tester",
 	})
@@ -589,7 +591,7 @@ func TestCreateIssueWithInitialLinksAdvancesTargetRevisionAndRejectsStaleIfMatch
 	require.NoError(t, err)
 
 	// Create a new issue linked to both parent and peer (and linking to parent twice via parent + blocks).
-	resp, raw := doRawWithExplicitHeader(t, env.URL, http.MethodPost,
+	resp, raw := daemontest.DoRawWithExplicitHeader(t, env.URL, http.MethodPost,
 		fmt.Sprintf("/api/v1/projects/%d/issues", project.ID),
 		map[string]any{
 			"actor": "worker",
@@ -610,8 +612,8 @@ func TestCreateIssueWithInitialLinksAdvancesTargetRevisionAndRejectsStaleIfMatch
 	require.NoError(t, json.Unmarshal(raw, &created))
 	assert.Equal(t, int64(1), created.Issue.Revision, "new issue must keep starting revision 1")
 
-	parentAfter := readIssueRevision(t, env.DB, parent.ID)
-	peerAfter := readIssueRevision(t, env.DB, peer.ID)
+	parentAfter := daemontest.ReadIssueRevision(t, env.DB, parent.ID)
+	peerAfter := daemontest.ReadIssueRevision(t, env.DB, peer.ID)
 	assert.Equal(t, parent.Revision+1, parentAfter.Revision, "parent revision must advance once")
 	assert.True(t, parentAfter.UpdatedAt.Equal(parent.UpdatedAt), "parent updated_at must stay unchanged")
 	assert.Equal(t, peer.Revision+1, peerAfter.Revision, "peer revision must advance once")
@@ -619,19 +621,19 @@ func TestCreateIssueWithInitialLinksAdvancesTargetRevisionAndRejectsStaleIfMatch
 
 	// Stale If-Match edit on linked targets must fail with 412 revision_conflict.
 	for _, target := range []db.Issue{parent, peer} {
-		resp, raw = doRawWithExplicitHeader(t, env.URL, http.MethodPatch,
-			issueRoute(project.ID, target.ShortID, ""),
+		resp, raw = daemontest.DoRawWithExplicitHeader(t, env.URL, http.MethodPatch,
+			daemontest.IssueRoute(project.ID, target.ShortID, ""),
 			map[string]any{"actor": "worker", "set_priority": 1},
-			map[string]string{"If-Match": revETag(target.Revision)})
-		assertAPIError(t, resp.StatusCode, raw, http.StatusPreconditionFailed, "revision_conflict")
+			map[string]string{"If-Match": daemontest.RevETag(target.Revision)})
+		daemontest.AssertAPIError(t, resp.StatusCode, raw, http.StatusPreconditionFailed, "revision_conflict")
 	}
 }
 
 func TestCreateLinkDuplicateWithMatchingIfMatchSkipsTargetClaimAndReadOnly(t *testing.T) {
 	t.Run("target leased by another actor", func(t *testing.T) {
 		env := testenv.New(t)
-		sourceProject, src := createClaimHubIssueNamed(t, env, "link-dup-src-project")
-		targetProject, dst := createClaimHubIssueNamed(t, env, "link-dup-dst-project")
+		sourceProject, src := daemontest.CreateClaimHubIssueNamed(t, env, "link-dup-src-project")
+		targetProject, dst := daemontest.CreateClaimHubIssueNamed(t, env, "link-dup-dst-project")
 		otherTarget, _, err := env.DB.CreateIssue(t.Context(), db.CreateIssueParams{
 			ProjectID: targetProject.ID, Title: "other claimed target", Author: "worker",
 		})
@@ -644,44 +646,44 @@ func TestCreateLinkDuplicateWithMatchingIfMatchSkipsTargetClaimAndReadOnly(t *te
 				ToShortID: dst.ShortID, ToUID: dst.UID, Actor: "worker",
 			})
 		require.NoError(t, err)
-		srcAfter := readIssueRevision(t, env.DB, src.ID)
+		srcAfter := daemontest.ReadIssueRevision(t, env.DB, src.ID)
 
 		// Another actor claims both targets after the first link already exists.
 		acquireClaimGateIssue(t, env, targetProject, dst, "other-holder")
 		acquireClaimGateIssue(t, env, targetProject, otherTarget, "other-holder")
 
 		// Duplicate link with matching If-Match must return 200 changed=false.
-		resp, raw := doRawWithExplicitHeader(t, env.URL, http.MethodPost,
-			issueRoute(sourceProject.ID, src.ShortID, "links"),
+		resp, raw := daemontest.DoRawWithExplicitHeader(t, env.URL, http.MethodPost,
+			daemontest.IssueRoute(sourceProject.ID, src.ShortID, "links"),
 			map[string]any{"actor": "worker", "type": "blocks", "to_ref": targetProject.Name + "#" + dst.ShortID},
-			map[string]string{"If-Match": revETag(srcAfter.Revision)})
+			map[string]string{"If-Match": daemontest.RevETag(srcAfter.Revision)})
 		require.Equalf(t, http.StatusOK, resp.StatusCode, "body: %s", raw)
 		var dupOut struct {
 			Changed bool `json:"changed"`
 		}
 		require.NoError(t, json.Unmarshal(raw, &dupOut))
 		assert.False(t, dupOut.Changed)
-		assert.Equal(t, srcAfter.Revision, readIssueRevision(t, env.DB, src.ID).Revision)
+		assert.Equal(t, srcAfter.Revision, daemontest.ReadIssueRevision(t, env.DB, src.ID).Revision)
 
 		// Duplicate link with stale If-Match must still return 412 revision_conflict.
-		resp, raw = doRawWithExplicitHeader(t, env.URL, http.MethodPost,
-			issueRoute(sourceProject.ID, src.ShortID, "links"),
+		resp, raw = daemontest.DoRawWithExplicitHeader(t, env.URL, http.MethodPost,
+			daemontest.IssueRoute(sourceProject.ID, src.ShortID, "links"),
 			map[string]any{"actor": "worker", "type": "blocks", "to_ref": targetProject.Name + "#" + dst.ShortID},
-			map[string]string{"If-Match": revETag(srcAfter.Revision + 5)})
-		assertAPIError(t, resp.StatusCode, raw, http.StatusPreconditionFailed, "revision_conflict")
+			map[string]string{"If-Match": daemontest.RevETag(srcAfter.Revision + 5)})
+		daemontest.AssertAPIError(t, resp.StatusCode, raw, http.StatusPreconditionFailed, "revision_conflict")
 
 		// A genuinely new link to the claimed target still returns 409 claim_denied.
-		resp, raw = doRawWithExplicitHeader(t, env.URL, http.MethodPost,
-			issueRoute(sourceProject.ID, src.ShortID, "links"),
+		resp, raw = daemontest.DoRawWithExplicitHeader(t, env.URL, http.MethodPost,
+			daemontest.IssueRoute(sourceProject.ID, src.ShortID, "links"),
 			map[string]any{"actor": "worker", "type": "blocks", "to_ref": targetProject.Name + "#" + otherTarget.ShortID},
-			map[string]string{"If-Match": revETag(srcAfter.Revision)})
-		assertAPIError(t, resp.StatusCode, raw, http.StatusConflict, "claim_denied")
+			map[string]string{"If-Match": daemontest.RevETag(srcAfter.Revision)})
+		daemontest.AssertAPIError(t, resp.StatusCode, raw, http.StatusConflict, "claim_denied")
 	})
 
 	t.Run("target project is a read-only hub replica", func(t *testing.T) {
 		env := testenv.New(t)
-		sourceProject := seedProject(t, env, "local-src-project")
-		targetProject := seedProject(t, env, "replica-dst-project")
+		sourceProject := daemontest.SeedProject(t, env, "local-src-project")
+		targetProject := daemontest.SeedProject(t, env, "replica-dst-project")
 		src, _, err := env.DB.CreateIssue(t.Context(), db.CreateIssueParams{
 			ProjectID: sourceProject.ID, Title: "local src", Author: "worker",
 		})
@@ -698,7 +700,7 @@ func TestCreateLinkDuplicateWithMatchingIfMatchSkipsTargetClaimAndReadOnly(t *te
 				ToShortID: dst.ShortID, ToUID: dst.UID, Actor: "worker",
 			})
 		require.NoError(t, err)
-		srcAfter := readIssueRevision(t, env.DB, src.ID)
+		srcAfter := daemontest.ReadIssueRevision(t, env.DB, src.ID)
 
 		// Turn targetProject into a read-only spoke replica (PushEnabled=false).
 		_, err = env.DB.UpsertFederationBinding(t.Context(), db.FederationBinding{
@@ -709,10 +711,10 @@ func TestCreateLinkDuplicateWithMatchingIfMatchSkipsTargetClaimAndReadOnly(t *te
 		require.NoError(t, err)
 
 		// Duplicate link with matching If-Match returns 200 changed=false.
-		resp, raw := doRawWithExplicitHeader(t, env.URL, http.MethodPost,
-			issueRoute(sourceProject.ID, src.ShortID, "links"),
+		resp, raw := daemontest.DoRawWithExplicitHeader(t, env.URL, http.MethodPost,
+			daemontest.IssueRoute(sourceProject.ID, src.ShortID, "links"),
 			map[string]any{"actor": "worker", "type": "blocks", "to_ref": targetProject.Name + "#" + dst.ShortID},
-			map[string]string{"If-Match": revETag(srcAfter.Revision)})
+			map[string]string{"If-Match": daemontest.RevETag(srcAfter.Revision)})
 		require.Equalf(t, http.StatusOK, resp.StatusCode, "body: %s", raw)
 		var dupOut struct {
 			Changed bool `json:"changed"`

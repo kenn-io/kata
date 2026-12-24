@@ -17,8 +17,10 @@ import (
 	"uuid"
 
 	"github.com/stretchr/testify/require"
+
 	"go.kenn.io/kata/internal/api"
-	"go.kenn.io/kata/internal/daemon"
+	"go.kenn.io/kata/internal/daemon/daemontest"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/docbank"
 	"go.kenn.io/kata/internal/docbank/docbanktest"
@@ -35,14 +37,14 @@ func TestLegacyAttachmentReadDoesNotRequireFormerOrigins(t *testing.T) {
 	for _, state := range []string{"none", "enabled", "disabled"} {
 		t.Run(state, func(t *testing.T) {
 			vault := docbanktest.New(t)
-			version := uuid.MustParse(linkVersion)
+			version := uuid.MustParse(daemontest.LinkVersion)
 			vault.Seed("/kata/file.pdf", docbank.Node{ID: 42, Name: "file.pdf", Kind: "file", CurrentVersionID: version}, map[uuid.UUID][]byte{version: []byte("fixture")})
-			env := testenv.New(t, func(cfg *daemon.ServerConfig) {
+			env := testenv.New(t, func(cfg *httpd.Config) {
 				cfg.DB = unavailableFormerOriginStore{Storage: cfg.DB}
 				cfg.Docbank = docbank.NewClient(vault.Server.URL, func() (string, error) { return "test-key", nil })
 			})
-			project, issue := seedProjectAndIssue(t, env)
-			_, err := env.DB.PatchIssueMetadata(t.Context(), db.PatchIssueMetadataIn{IssueID: issue.ID, Actor: "operator", Patch: map[string]jsontext.Value{"attachment.file": []byte(`{"name":"file.pdf","media_type":"application/pdf","size":7,"docbank_version":"` + linkVersion + `"}`)}})
+			project, issue := daemontest.SeedProjectAndIssue(t, env)
+			_, err := env.DB.PatchIssueMetadata(t.Context(), db.PatchIssueMetadataIn{IssueID: issue.ID, Actor: "operator", Patch: map[string]jsontext.Value{"attachment.file": []byte(`{"name":"file.pdf","media_type":"application/pdf","size":7,"docbank_version":"` + daemontest.LinkVersion + `"}`)}})
 			require.NoError(t, err)
 			if state != "none" {
 				_, err := env.DB.UpsertFederationBinding(t.Context(), db.FederationBinding{ProjectID: project.ID, Role: db.FederationRoleSpoke, HubURL: "https://hub.example", HubProjectID: 1, HubProjectUID: project.UID, Enabled: state == "enabled"})
@@ -74,17 +76,17 @@ func TestOriginAttachmentReadVerifiesSavedSizeAndChecksum(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			vault := docbanktest.New(t)
-			version := uuid.MustParse(linkVersion)
+			version := uuid.MustParse(daemontest.LinkVersion)
 			vault.Seed("/kata/file.pdf", docbank.Node{ID: 42, Name: "file.pdf", Kind: "file", CurrentVersionID: version}, map[uuid.UUID][]byte{version: []byte("fixture")})
-			env := testenv.New(t, func(cfg *daemon.ServerConfig) {
+			env := testenv.New(t, func(cfg *httpd.Config) {
 				cfg.Docbank = docbank.NewClient(vault.Server.URL, func() (string, error) { return "test-key", nil })
 			})
-			project, issue := seedProjectAndIssue(t, env)
+			project, issue := daemontest.SeedProjectAndIssue(t, env)
 			shaField := ""
 			if tc.sha256 != "" {
 				shaField = fmt.Sprintf(`,"sha256":%q`, tc.sha256)
 			}
-			reference := fmt.Sprintf(`{"origin":%q,"name":"file.pdf","media_type":"application/pdf","size":%d,"docbank_version":%q%s}`, env.DB.InstanceUID(), tc.size, linkVersion, shaField)
+			reference := fmt.Sprintf(`{"origin":%q,"name":"file.pdf","media_type":"application/pdf","size":%d,"docbank_version":%q%s}`, env.DB.InstanceUID(), tc.size, daemontest.LinkVersion, shaField)
 			_, err := env.DB.PatchIssueMetadata(t.Context(), db.PatchIssueMetadataIn{IssueID: issue.ID, Actor: "operator", Patch: map[string]jsontext.Value{"attachment.file": []byte(reference)}})
 			require.NoError(t, err)
 			status, body := env.Get(t, fmt.Sprintf("/api/v1/projects/%d/issues/%s/attachments/file/content", project.ID, issue.UID))
@@ -105,7 +107,7 @@ func TestNonfederatedChecksumReadRejectsUnderstatedLength(t *testing.T) {
 	const full = "full-file-content"
 	sum := sha256.Sum256([]byte(full))
 	fullHash := hex.EncodeToString(sum[:])
-	version := uuid.MustParse(linkVersion)
+	version := uuid.MustParse(daemontest.LinkVersion)
 
 	for _, tc := range []struct {
 		name         string
@@ -132,10 +134,10 @@ func TestNonfederatedChecksumReadRejectsUnderstatedLength(t *testing.T) {
 			}))
 			t.Cleanup(upstream.Close)
 
-			env := testenv.New(t, func(cfg *daemon.ServerConfig) {
+			env := testenv.New(t, func(cfg *httpd.Config) {
 				cfg.Docbank = docbank.NewClient(upstream.URL, func() (string, error) { return "test-key", nil })
 			})
-			project, issue := seedProjectAndIssue(t, env)
+			project, issue := daemontest.SeedProjectAndIssue(t, env)
 			ref := fmt.Sprintf(`{"name":"file.pdf","media_type":"application/pdf","size":%d,"docbank_version":%q,"sha256":%q}`, tc.metaSize, version.String(), fullHash)
 			_, err := env.DB.PatchIssueMetadata(t.Context(), db.PatchIssueMetadataIn{
 				IssueID: issue.ID, Actor: "operator", Patch: map[string]jsontext.Value{"attachment.nonfed": []byte(ref)},
@@ -161,7 +163,7 @@ func TestLinkAttachmentRequiresVerifiedChecksum(t *testing.T) {
 	const data = "linked-document"
 	sum := sha256.Sum256([]byte(data))
 	wantHash := hex.EncodeToString(sum[:])
-	version := uuid.MustParse(linkVersion)
+	version := uuid.MustParse(daemontest.LinkVersion)
 
 	for _, tc := range []struct {
 		name        string
@@ -195,13 +197,13 @@ func TestLinkAttachmentRequiresVerifiedChecksum(t *testing.T) {
 			}))
 			t.Cleanup(upstream.Close)
 
-			env := testenv.New(t, func(cfg *daemon.ServerConfig) {
+			env := testenv.New(t, func(cfg *httpd.Config) {
 				cfg.Docbank = docbank.NewClient(upstream.URL, func() (string, error) { return "test-key", nil })
 				cfg.DocbankFolder = "/kata"
 			})
-			project, issue := seedProjectAndIssue(t, env)
+			project, issue := daemontest.SeedProjectAndIssue(t, env)
 
-			resp, body := envDoRaw(t, env, http.MethodPost, fmt.Sprintf("/api/v1/projects/%d/issues/%s/attachments/links", project.ID, issue.UID), map[string]any{
+			resp, body := daemontest.EnvDoRaw(t, env, http.MethodPost, fmt.Sprintf("/api/v1/projects/%d/issues/%s/attachments/links", project.ID, issue.UID), map[string]any{
 				"actor": "operator",
 				"path":  "/kata/file.pdf",
 			}, nil)

@@ -10,14 +10,16 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"go.kenn.io/kata/internal/daemon"
+
+	"go.kenn.io/kata/internal/daemon/daemontest"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/testenv"
 )
 
 func TestImportEndpoint_CreatesAndReimports(t *testing.T) {
 	env := testenv.New(t)
-	pid := createImportTestProject(t, env, "github.com/wesm/kata", "kata").ID
+	pid := daemontest.CreateImportTestProject(t, env, "github.com/wesm/kata", "kata").ID
 	body := map[string]any{
 		"actor":  "importer",
 		"source": "beads",
@@ -47,7 +49,7 @@ func TestImportEndpoint_CreatesAndReimports(t *testing.T) {
 			IssueShortID string `json:"issue_short_id"`
 		} `json:"items"`
 	}
-	envPostJSON(t, env, importEndpointPath(pid), body, &out)
+	envPostJSON(t, env, daemontest.ImportEndpointPath(pid), body, &out)
 	assert.Equal(t, "beads", out.Source)
 	assert.Equal(t, 1, out.Created)
 	assert.Equal(t, 1, out.Comments)
@@ -60,7 +62,7 @@ func TestImportEndpoint_CreatesAndReimports(t *testing.T) {
 		Unchanged int `json:"unchanged"`
 		Comments  int `json:"comments"`
 	}
-	envPostJSON(t, env, importEndpointPath(pid), body, &second)
+	envPostJSON(t, env, daemontest.ImportEndpointPath(pid), body, &second)
 	assert.Equal(t, 0, second.Created)
 	assert.Equal(t, 1, second.Unchanged)
 	assert.Equal(t, 0, second.Comments)
@@ -75,10 +77,10 @@ func TestImportEndpoint_CreatesAndReimports(t *testing.T) {
 
 func TestImportEndpoint_BroadcastsAndEnqueuesHookEvents(t *testing.T) {
 	sink := &recordingSink{}
-	bcast := daemon.NewEventBroadcaster()
+	bcast := httpd.NewEventBroadcaster()
 	h, pid := bootstrapProject(t, withHooksSink(sink), withBroadcaster(bcast))
 	ts := h.ts.(*httptest.Server)
-	sub := bcast.Subscribe(daemon.SubFilter{ProjectID: pid})
+	sub := bcast.Subscribe(httpd.SubFilter{ProjectID: pid})
 	defer sub.Unsub()
 
 	body := map[string]any{
@@ -101,12 +103,12 @@ func TestImportEndpoint_BroadcastsAndEnqueuesHookEvents(t *testing.T) {
 		}},
 	}
 
-	resp, bs := postJSON(t, ts, importEndpointPath(pid), body)
+	resp, bs := daemontest.PostJSON(t, ts, daemontest.ImportEndpointPath(pid), body)
 	require.Equalf(t, http.StatusOK, resp.StatusCode, "import status: %s", string(bs))
 
 	broadcastTypes := []string{
-		receiveMsg(t, sub.Ch, time.Second, "issue created broadcast").Event.Type,
-		receiveMsg(t, sub.Ch, time.Second, "comment broadcast").Event.Type,
+		daemontest.ReceiveMsg(t, sub.Ch, time.Second, "issue created broadcast").Event.Type,
+		daemontest.ReceiveMsg(t, sub.Ch, time.Second, "comment broadcast").Event.Type,
 	}
 	assert.Equal(t, []string{"issue.created", "issue.commented"}, broadcastTypes)
 
@@ -118,7 +120,7 @@ func TestImportEndpoint_BroadcastsAndEnqueuesHookEvents(t *testing.T) {
 
 func TestImportEndpoint_SourceNewerUpdatesIssue(t *testing.T) {
 	env := testenv.New(t)
-	pid := createImportTestProject(t, env, "github.com/wesm/kata", "kata").ID
+	pid := daemontest.CreateImportTestProject(t, env, "github.com/wesm/kata", "kata").ID
 	body := map[string]any{
 		"actor":  "importer",
 		"source": "beads",
@@ -138,7 +140,7 @@ func TestImportEndpoint_SourceNewerUpdatesIssue(t *testing.T) {
 			IssueShortID string `json:"issue_short_id"`
 		} `json:"items"`
 	}
-	envPostJSON(t, env, importEndpointPath(pid), body, &first)
+	envPostJSON(t, env, daemontest.ImportEndpointPath(pid), body, &first)
 	require.Equal(t, 1, first.Created)
 	require.Len(t, first.Items, 1)
 
@@ -156,7 +158,7 @@ func TestImportEndpoint_SourceNewerUpdatesIssue(t *testing.T) {
 	var second struct {
 		Updated int `json:"updated"`
 	}
-	envPostJSON(t, env, importEndpointPath(pid), body, &second)
+	envPostJSON(t, env, daemontest.ImportEndpointPath(pid), body, &second)
 	assert.Equal(t, 1, second.Updated)
 
 	issue, err := env.DB.IssueByShortID(t.Context(), pid, first.Items[0].IssueShortID, db.IncludeDeletedNo)
@@ -170,17 +172,17 @@ func TestImportEndpoint_SourceNewerUpdatesIssue(t *testing.T) {
 
 func TestImportEndpoint_ExternalRootContentOwnedReturnsNeutralConflict(t *testing.T) {
 	env := testenv.New(t)
-	project := createImportTestProject(t, env, "", "example-project")
+	project := daemontest.CreateImportTestProject(t, env, "", "example-project")
 	initial := map[string]any{
 		"actor":  "importer",
 		"source": "example-import",
-		"items": []map[string]any{importEndpointItem(map[string]any{
+		"items": []map[string]any{daemontest.ImportEndpointItem(map[string]any{
 			"external_id": "bound-root",
 			"title":       "External root",
 			"body":        "External body",
 		})},
 	}
-	envPostJSON(t, env, importEndpointPath(project.ID), initial, &struct{}{})
+	envPostJSON(t, env, daemontest.ImportEndpointPath(project.ID), initial, &struct{}{})
 	mapping, err := env.DB.ImportMappingBySource(
 		t.Context(), project.ID, "example-import", "issue", "bound-root",
 	)
@@ -201,7 +203,7 @@ func TestImportEndpoint_ExternalRootContentOwnedReturnsNeutralConflict(t *testin
 	changed := map[string]any{
 		"actor":  "importer",
 		"source": "example-import",
-		"items": []map[string]any{importEndpointItem(map[string]any{
+		"items": []map[string]any{daemontest.ImportEndpointItem(map[string]any{
 			"external_id": "bound-root",
 			"title":       "Forbidden imported title",
 			"body":        "Forbidden imported body",
@@ -209,9 +211,9 @@ func TestImportEndpoint_ExternalRootContentOwnedReturnsNeutralConflict(t *testin
 			"updated_at":  "2026-05-01T11:00:00Z",
 		})},
 	}
-	resp, raw := envDoRaw(t, env, http.MethodPost, importEndpointPath(project.ID), changed, nil)
+	resp, raw := daemontest.EnvDoRaw(t, env, http.MethodPost, daemontest.ImportEndpointPath(project.ID), changed, nil)
 
-	assertAPIError(t, resp.StatusCode, raw, http.StatusConflict, "external_root_content_owned")
+	daemontest.AssertAPIError(t, resp.StatusCode, raw, http.StatusConflict, "external_root_content_owned")
 	assert.Contains(t, string(raw), "kata bridge unbind")
 	assert.NotContains(t, string(raw), "example-connector")
 	assert.NotContains(t, string(raw), "opaque-root-key")
@@ -229,7 +231,7 @@ func TestImportEndpoint_ExternalRootContentOwnedReturnsNeutralConflict(t *testin
 func TestImportEndpoint_FederatedExistingIssueAllowsUnclaimedUpdate(t *testing.T) {
 	ctx := t.Context()
 	env := testenv.New(t)
-	project := createImportTestProject(t, env, "github.com/wesm/kata", "kata")
+	project := daemontest.CreateImportTestProject(t, env, "github.com/wesm/kata", "kata")
 	initial := map[string]any{
 		"actor":  "importer",
 		"source": "beads",
@@ -248,7 +250,7 @@ func TestImportEndpoint_FederatedExistingIssueAllowsUnclaimedUpdate(t *testing.T
 			IssueShortID string `json:"issue_short_id"`
 		} `json:"items"`
 	}
-	envPostJSON(t, env, importEndpointPath(project.ID), initial, &first)
+	envPostJSON(t, env, daemontest.ImportEndpointPath(project.ID), initial, &first)
 	require.Len(t, first.Items, 1)
 	issue, err := env.DB.IssueByShortID(ctx, project.ID, first.Items[0].IssueShortID, db.IncludeDeletedNo)
 	require.NoError(t, err)
@@ -274,7 +276,7 @@ func TestImportEndpoint_FederatedExistingIssueAllowsUnclaimedUpdate(t *testing.T
 		}},
 	}
 
-	resp, raw := envDoRaw(t, env, http.MethodPost, importEndpointPath(project.ID), update, nil)
+	resp, raw := daemontest.EnvDoRaw(t, env, http.MethodPost, daemontest.ImportEndpointPath(project.ID), update, nil)
 
 	require.Equal(t, http.StatusOK, resp.StatusCode, string(raw))
 	var out struct {
@@ -290,7 +292,7 @@ func TestImportEndpoint_FederatedExistingIssueAllowsUnclaimedUpdate(t *testing.T
 func TestImportEndpoint_FederatedExistingIssueDeniesOtherLeaseHolder(t *testing.T) {
 	ctx := t.Context()
 	env := testenv.New(t)
-	project := createImportTestProject(t, env, "github.com/wesm/kata", "kata")
+	project := daemontest.CreateImportTestProject(t, env, "github.com/wesm/kata", "kata")
 	initial := map[string]any{
 		"actor":  "importer",
 		"source": "beads",
@@ -309,7 +311,7 @@ func TestImportEndpoint_FederatedExistingIssueDeniesOtherLeaseHolder(t *testing.
 			IssueShortID string `json:"issue_short_id"`
 		} `json:"items"`
 	}
-	envPostJSON(t, env, importEndpointPath(project.ID), initial, &first)
+	envPostJSON(t, env, daemontest.ImportEndpointPath(project.ID), initial, &first)
 	require.Len(t, first.Items, 1)
 	issue, err := env.DB.IssueByShortID(ctx, project.ID, first.Items[0].IssueShortID, db.IncludeDeletedNo)
 	require.NoError(t, err)
@@ -350,9 +352,9 @@ func TestImportEndpoint_FederatedExistingIssueDeniesOtherLeaseHolder(t *testing.
 		}},
 	}
 
-	resp, raw := envDoRaw(t, env, http.MethodPost, importEndpointPath(project.ID), update, nil)
+	resp, raw := daemontest.EnvDoRaw(t, env, http.MethodPost, daemontest.ImportEndpointPath(project.ID), update, nil)
 
-	assertAPIError(t, resp.StatusCode, raw, http.StatusConflict, "claim_denied")
+	daemontest.AssertAPIError(t, resp.StatusCode, raw, http.StatusConflict, "claim_denied")
 	unchanged, err := env.DB.IssueByID(ctx, issue.ID)
 	require.NoError(t, err)
 	assert.Equal(t, "Old title", unchanged.Title)
@@ -361,7 +363,7 @@ func TestImportEndpoint_FederatedExistingIssueDeniesOtherLeaseHolder(t *testing.
 func TestImportEndpoint_FederatedPublishedCloseDeniesOtherLeaseHolder(t *testing.T) {
 	ctx := t.Context()
 	env := testenv.New(t)
-	project := createImportTestProject(t, env, "github.com/wesm/kata", "kata")
+	project := daemontest.CreateImportTestProject(t, env, "github.com/wesm/kata", "kata")
 	issue, _, err := env.DB.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: "Published", Author: "alice"})
 	require.NoError(t, err)
 	recorded := time.Date(2026, 5, 1, 11, 0, 0, 0, time.UTC)
@@ -376,9 +378,9 @@ func TestImportEndpoint_FederatedPublishedCloseDeniesOtherLeaseHolder(t *testing
 		"created_at": "2026-05-01T10:00:00Z", "updated_at": "2026-05-01T10:30:00Z", "closed_at": "2026-05-01T10:30:00Z",
 	}}}
 
-	resp, raw := envDoRaw(t, env, http.MethodPost, importEndpointPath(project.ID), closed, nil)
+	resp, raw := daemontest.EnvDoRaw(t, env, http.MethodPost, daemontest.ImportEndpointPath(project.ID), closed, nil)
 
-	assertAPIError(t, resp.StatusCode, raw, http.StatusConflict, "claim_denied")
+	daemontest.AssertAPIError(t, resp.StatusCode, raw, http.StatusConflict, "claim_denied")
 	unchanged, err := env.DB.IssueByID(ctx, issue.ID)
 	require.NoError(t, err)
 	assert.Equal(t, "open", unchanged.Status)
@@ -387,7 +389,7 @@ func TestImportEndpoint_FederatedPublishedCloseDeniesOtherLeaseHolder(t *testing
 func TestImportEndpoint_FederatedCommentOnlyImportBypassesOtherLeaseHolder(t *testing.T) {
 	ctx := t.Context()
 	env := testenv.New(t)
-	project := createImportTestProject(t, env, "github.com/wesm/kata", "kata")
+	project := daemontest.CreateImportTestProject(t, env, "github.com/wesm/kata", "kata")
 	initial := map[string]any{
 		"actor":  "importer",
 		"source": "beads",
@@ -406,7 +408,7 @@ func TestImportEndpoint_FederatedCommentOnlyImportBypassesOtherLeaseHolder(t *te
 			IssueShortID string `json:"issue_short_id"`
 		} `json:"items"`
 	}
-	envPostJSON(t, env, importEndpointPath(project.ID), initial, &first)
+	envPostJSON(t, env, daemontest.ImportEndpointPath(project.ID), initial, &first)
 	require.Len(t, first.Items, 1)
 	issue, err := env.DB.IssueByShortID(ctx, project.ID, first.Items[0].IssueShortID, db.IncludeDeletedNo)
 	require.NoError(t, err)
@@ -444,7 +446,7 @@ func TestImportEndpoint_FederatedCommentOnlyImportBypassesOtherLeaseHolder(t *te
 		}},
 	}
 
-	resp, raw := envDoRaw(t, env, http.MethodPost, importEndpointPath(project.ID), commentOnly, nil)
+	resp, raw := daemontest.EnvDoRaw(t, env, http.MethodPost, daemontest.ImportEndpointPath(project.ID), commentOnly, nil)
 
 	require.Equal(t, http.StatusOK, resp.StatusCode, string(raw))
 	var out struct {
@@ -458,7 +460,7 @@ func TestImportEndpoint_FederatedCommentOnlyImportBypassesOtherLeaseHolder(t *te
 
 func TestImportEndpoint_FederatedIdempotentReimportDoesNotRequireLease(t *testing.T) {
 	env := testenv.New(t)
-	project := createImportTestProject(t, env, "github.com/wesm/kata", "kata")
+	project := daemontest.CreateImportTestProject(t, env, "github.com/wesm/kata", "kata")
 	body := map[string]any{
 		"actor":  "importer",
 		"source": "beads",
@@ -478,7 +480,7 @@ func TestImportEndpoint_FederatedIdempotentReimportDoesNotRequireLease(t *testin
 			}},
 		}},
 	}
-	envPostJSON(t, env, importEndpointPath(project.ID), body, &struct{}{})
+	envPostJSON(t, env, daemontest.ImportEndpointPath(project.ID), body, &struct{}{})
 	_, err := env.DB.EnableProjectFederation(t.Context(), project.ID, "tester")
 	require.NoError(t, err)
 	var out struct {
@@ -486,7 +488,7 @@ func TestImportEndpoint_FederatedIdempotentReimportDoesNotRequireLease(t *testin
 		Comments  int `json:"comments"`
 	}
 
-	envPostJSON(t, env, importEndpointPath(project.ID), body, &out)
+	envPostJSON(t, env, daemontest.ImportEndpointPath(project.ID), body, &out)
 
 	assert.Equal(t, 1, out.Unchanged)
 	assert.Equal(t, 0, out.Comments)
@@ -494,7 +496,7 @@ func TestImportEndpoint_FederatedIdempotentReimportDoesNotRequireLease(t *testin
 
 func TestImportEndpoint_FederatedNewIssueLinkTargetDoesNotRequireTargetLease(t *testing.T) {
 	env := testenv.New(t)
-	project := createImportTestProject(t, env, "github.com/wesm/kata", "kata")
+	project := daemontest.CreateImportTestProject(t, env, "github.com/wesm/kata", "kata")
 	parent := map[string]any{
 		"actor":  "importer",
 		"source": "beads",
@@ -508,7 +510,7 @@ func TestImportEndpoint_FederatedNewIssueLinkTargetDoesNotRequireTargetLease(t *
 			"updated_at":  "2026-05-01T10:00:00Z",
 		}},
 	}
-	envPostJSON(t, env, importEndpointPath(project.ID), parent, &struct{}{})
+	envPostJSON(t, env, daemontest.ImportEndpointPath(project.ID), parent, &struct{}{})
 	_, err := env.DB.EnableProjectFederation(t.Context(), project.ID, "tester")
 	require.NoError(t, err)
 	child := map[string]any{
@@ -533,7 +535,7 @@ func TestImportEndpoint_FederatedNewIssueLinkTargetDoesNotRequireTargetLease(t *
 		Links   int `json:"links"`
 	}
 
-	envPostJSON(t, env, importEndpointPath(project.ID), child, &out)
+	envPostJSON(t, env, daemontest.ImportEndpointPath(project.ID), child, &out)
 
 	assert.Equal(t, 1, out.Created)
 	assert.Equal(t, 1, out.Links)
@@ -542,7 +544,7 @@ func TestImportEndpoint_FederatedNewIssueLinkTargetDoesNotRequireTargetLease(t *
 func TestImportEndpoint_FederatedImportLinkAddDeniesOtherPeerLeaseHolder(t *testing.T) {
 	ctx := t.Context()
 	env := testenv.New(t)
-	project := createImportTestProject(t, env, "github.com/wesm/kata", "kata")
+	project := daemontest.CreateImportTestProject(t, env, "github.com/wesm/kata", "kata")
 	parent := map[string]any{
 		"actor":  "importer",
 		"source": "beads",
@@ -556,7 +558,7 @@ func TestImportEndpoint_FederatedImportLinkAddDeniesOtherPeerLeaseHolder(t *test
 			"updated_at":  "2026-05-01T10:00:00Z",
 		}},
 	}
-	envPostJSON(t, env, importEndpointPath(project.ID), parent, &struct{}{})
+	envPostJSON(t, env, daemontest.ImportEndpointPath(project.ID), parent, &struct{}{})
 	parentMapping, err := env.DB.ImportMappingBySource(ctx, project.ID, "beads", "issue", "parent")
 	require.NoError(t, err)
 	require.NotNil(t, parentMapping.IssueID)
@@ -594,9 +596,9 @@ func TestImportEndpoint_FederatedImportLinkAddDeniesOtherPeerLeaseHolder(t *test
 		}},
 	}
 
-	resp, raw := envDoRaw(t, env, http.MethodPost, importEndpointPath(project.ID), child, nil)
+	resp, raw := daemontest.EnvDoRaw(t, env, http.MethodPost, daemontest.ImportEndpointPath(project.ID), child, nil)
 
-	assertAPIError(t, resp.StatusCode, raw, http.StatusConflict, "claim_denied")
+	daemontest.AssertAPIError(t, resp.StatusCode, raw, http.StatusConflict, "claim_denied")
 	_, err = env.DB.ImportMappingBySource(ctx, project.ID, "beads", "issue", "child")
 	assert.ErrorIs(t, err, db.ErrNotFound)
 }
@@ -604,7 +606,7 @@ func TestImportEndpoint_FederatedImportLinkAddDeniesOtherPeerLeaseHolder(t *test
 func TestImportEndpoint_FederatedImportLinkRemovalDeniesOtherPeerLeaseHolder(t *testing.T) {
 	ctx := t.Context()
 	env := testenv.New(t)
-	project := createImportTestProject(t, env, "github.com/wesm/kata", "kata")
+	project := daemontest.CreateImportTestProject(t, env, "github.com/wesm/kata", "kata")
 	initial := map[string]any{
 		"actor":  "importer",
 		"source": "beads",
@@ -633,7 +635,7 @@ func TestImportEndpoint_FederatedImportLinkRemovalDeniesOtherPeerLeaseHolder(t *
 			},
 		},
 	}
-	envPostJSON(t, env, importEndpointPath(project.ID), initial, &struct{}{})
+	envPostJSON(t, env, daemontest.ImportEndpointPath(project.ID), initial, &struct{}{})
 	sourceMapping, err := env.DB.ImportMappingBySource(ctx, project.ID, "beads", "issue", "source")
 	require.NoError(t, err)
 	require.NotNil(t, sourceMapping.IssueID)
@@ -674,25 +676,25 @@ func TestImportEndpoint_FederatedImportLinkRemovalDeniesOtherPeerLeaseHolder(t *
 		}},
 	}
 
-	resp, raw := envDoRaw(t, env, http.MethodPost, importEndpointPath(project.ID), updateWithoutLink, nil)
+	resp, raw := daemontest.EnvDoRaw(t, env, http.MethodPost, daemontest.ImportEndpointPath(project.ID), updateWithoutLink, nil)
 
-	assertAPIError(t, resp.StatusCode, raw, http.StatusConflict, "claim_denied")
+	daemontest.AssertAPIError(t, resp.StatusCode, raw, http.StatusConflict, "claim_denied")
 	_, err = env.DB.LinkByID(ctx, link.ID)
 	assert.NoError(t, err)
 
 	// A partial replay can't remove the link to the absent peer.
 	replay := updateWithoutLink["items"].([]map[string]any)[0]
 	replay["title"], replay["updated_at"] = "Source", "2026-05-01T10:00:00Z"
-	envPostJSON(t, env, importEndpointPath(project.ID), updateWithoutLink, &struct{}{})
+	envPostJSON(t, env, daemontest.ImportEndpointPath(project.ID), updateWithoutLink, &struct{}{})
 }
 
 func TestImportEndpoint_PriorityRoundtrips(t *testing.T) {
 	env := testenv.New(t)
-	pid := createImportTestProject(t, env, "github.com/wesm/kata", "kata").ID
+	pid := daemontest.CreateImportTestProject(t, env, "github.com/wesm/kata", "kata").ID
 	body := map[string]any{
 		"actor":  "importer",
 		"source": "beads",
-		"items": []map[string]any{importEndpointItem(map[string]any{
+		"items": []map[string]any{daemontest.ImportEndpointItem(map[string]any{
 			"external_id": "beads-prio",
 			"priority":    1,
 		})},
@@ -702,7 +704,7 @@ func TestImportEndpoint_PriorityRoundtrips(t *testing.T) {
 			IssueShortID string `json:"issue_short_id"`
 		} `json:"items"`
 	}
-	envPostJSON(t, env, importEndpointPath(pid), body, &out)
+	envPostJSON(t, env, daemontest.ImportEndpointPath(pid), body, &out)
 	require.Len(t, out.Items, 1)
 	issue, err := env.DB.IssueByShortID(t.Context(), pid, out.Items[0].IssueShortID, db.IncludeDeletedNo)
 	require.NoError(t, err)
@@ -712,22 +714,22 @@ func TestImportEndpoint_PriorityRoundtrips(t *testing.T) {
 
 func TestImportEndpoint_PriorityOutOfRangeIsValidation(t *testing.T) {
 	env := testenv.New(t)
-	pid := createImportTestProject(t, env, "github.com/wesm/kata", "kata").ID
+	pid := daemontest.CreateImportTestProject(t, env, "github.com/wesm/kata", "kata").ID
 	body := map[string]any{
 		"actor":  "importer",
 		"source": "beads",
-		"items": []map[string]any{importEndpointItem(map[string]any{
+		"items": []map[string]any{daemontest.ImportEndpointItem(map[string]any{
 			"external_id": "beads-bad-prio",
 			"priority":    9,
 		})},
 	}
-	resp, raw := envDoRaw(t, env, http.MethodPost, importEndpointPath(pid), body, nil)
-	assertAPIError(t, resp.StatusCode, raw, http.StatusBadRequest, "validation")
+	resp, raw := daemontest.EnvDoRaw(t, env, http.MethodPost, daemontest.ImportEndpointPath(pid), body, nil)
+	daemontest.AssertAPIError(t, resp.StatusCode, raw, http.StatusBadRequest, "validation")
 }
 
 func TestImportEndpoint_RejectsBlankActor(t *testing.T) {
 	env := testenv.New(t)
-	pid := createImportTestProject(t, env, "github.com/wesm/kata", "kata").ID
+	pid := daemontest.CreateImportTestProject(t, env, "github.com/wesm/kata", "kata").ID
 	for _, tc := range []struct {
 		name string
 		body map[string]any
@@ -736,8 +738,8 @@ func TestImportEndpoint_RejectsBlankActor(t *testing.T) {
 		{name: "blank", body: map[string]any{"actor": "   ", "source": "beads", "items": []map[string]any{}}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			resp, body := envDoRaw(t, env, http.MethodPost, importEndpointPath(pid), tc.body, nil)
-			assertAPIError(t, resp.StatusCode, body, http.StatusBadRequest, "validation")
+			resp, body := daemontest.EnvDoRaw(t, env, http.MethodPost, daemontest.ImportEndpointPath(pid), tc.body, nil)
+			daemontest.AssertAPIError(t, resp.StatusCode, body, http.StatusBadRequest, "validation")
 			assert.Contains(t, string(body), "actor")
 		})
 	}
@@ -745,22 +747,22 @@ func TestImportEndpoint_RejectsBlankActor(t *testing.T) {
 
 func TestImportEndpoint_InvalidImportMapsToValidation(t *testing.T) {
 	env := testenv.New(t)
-	pid := createImportTestProject(t, env, "github.com/wesm/kata", "kata").ID
+	pid := daemontest.CreateImportTestProject(t, env, "github.com/wesm/kata", "kata").ID
 	for _, tc := range []struct {
 		name string
 		item map[string]any
 	}{
 		{
 			name: "status",
-			item: importEndpointItem(map[string]any{"status": "bad"}),
+			item: daemontest.ImportEndpointItem(map[string]any{"status": "bad"}),
 		},
 		{
 			name: "label",
-			item: importEndpointItem(map[string]any{"labels": []string{"BadCase"}}),
+			item: daemontest.ImportEndpointItem(map[string]any{"labels": []string{"BadCase"}}),
 		},
 		{
 			name: "empty closed reason",
-			item: importEndpointItem(map[string]any{
+			item: daemontest.ImportEndpointItem(map[string]any{
 				"status":        "closed",
 				"closed_reason": "",
 				"closed_at":     "2026-05-01T10:00:00Z",
@@ -768,12 +770,12 @@ func TestImportEndpoint_InvalidImportMapsToValidation(t *testing.T) {
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			resp, body := envDoRaw(t, env, http.MethodPost, importEndpointPath(pid), map[string]any{
+			resp, body := daemontest.EnvDoRaw(t, env, http.MethodPost, daemontest.ImportEndpointPath(pid), map[string]any{
 				"actor":  "importer",
 				"source": "beads",
 				"items":  []map[string]any{tc.item},
 			}, nil)
-			assertAPIError(t, resp.StatusCode, body, http.StatusBadRequest, "validation")
+			daemontest.AssertAPIError(t, resp.StatusCode, body, http.StatusBadRequest, "validation")
 		})
 	}
 }
@@ -784,7 +786,7 @@ func TestImportEndpoint_InvalidImportMapsToValidation(t *testing.T) {
 // issue bd comments before POSTing, so a 413 wastes minutes of upstream work.
 func TestImportEndpoint_AcceptsLargeBody(t *testing.T) {
 	env := testenv.New(t)
-	pid := createImportTestProject(t, env, "github.com/wesm/kata", "kata").ID
+	pid := daemontest.CreateImportTestProject(t, env, "github.com/wesm/kata", "kata").ID
 	// 1.5 MiB body field puts the serialized request comfortably above
 	// huma's 1 MiB default but well under any reasonable per-endpoint cap.
 	largeBody := strings.Repeat("x", 1500000)
@@ -801,7 +803,7 @@ func TestImportEndpoint_AcceptsLargeBody(t *testing.T) {
 			"updated_at":  "2026-05-01T10:00:00Z",
 		}},
 	}
-	resp, raw := envDoRaw(t, env, http.MethodPost, importEndpointPath(pid), req, nil)
+	resp, raw := daemontest.EnvDoRaw(t, env, http.MethodPost, daemontest.ImportEndpointPath(pid), req, nil)
 	require.Equalf(t, http.StatusOK, resp.StatusCode,
 		"large import body rejected (status=%d body=%s)", resp.StatusCode, string(raw))
 }
@@ -815,7 +817,7 @@ func claimImportIssue(t *testing.T, env *testenv.Env, pid, id int64) {
 
 func postFederatedImport(t *testing.T, env *testenv.Env, pid int64, items ...map[string]any) {
 	t.Helper()
-	envPostJSON(t, env, importEndpointPath(pid), map[string]any{
+	envPostJSON(t, env, daemontest.ImportEndpointPath(pid), map[string]any{
 		"actor": "importer", "source": "beads", "items": items,
 	}, &struct{}{})
 }
@@ -823,10 +825,10 @@ func postFederatedImport(t *testing.T, env *testenv.Env, pid int64, items ...map
 func TestImportEndpoint_FederatedDeletedIssueAndLinkTarget(t *testing.T) {
 	ctx := t.Context()
 	env := testenv.New(t)
-	pid := createImportTestProject(t, env, "github.com/wesm/kata", "kata").ID
+	pid := daemontest.CreateImportTestProject(t, env, "github.com/wesm/kata", "kata").ID
 	_, err := env.DB.EnableProjectFederation(ctx, pid, "tester")
 	require.NoError(t, err)
-	parent := importEndpointItem(map[string]any{"external_id": "parent", "title": "Parent"})
+	parent := daemontest.ImportEndpointItem(map[string]any{"external_id": "parent", "title": "Parent"})
 	postFederatedImport(t, env, pid, parent)
 	mapping, err := env.DB.ImportMappingBySource(ctx, pid, "beads", "issue", "parent")
 	require.NoError(t, err)
@@ -845,11 +847,11 @@ func TestImportEndpoint_FederatedDeletedIssueAndLinkTarget(t *testing.T) {
 		t.Helper()
 		before := stored()
 		edit := map[string]any{"actor": "importer", "source": "beads", "items": []map[string]any{parent}}
-		resp, raw := envDoRaw(t, env, http.MethodPost, importEndpointPath(pid), edit, nil)
-		assertAPIError(t, resp.StatusCode, raw, http.StatusConflict, "claim_denied")
+		resp, raw := daemontest.EnvDoRaw(t, env, http.MethodPost, daemontest.ImportEndpointPath(pid), edit, nil)
+		daemontest.AssertAPIError(t, resp.StatusCode, raw, http.StatusConflict, "claim_denied")
 		assert.Equal(t, before, stored())
 		edit["actor"] = "other"
-		envPostJSON(t, env, importEndpointPath(pid), edit, &struct{}{})
+		envPostJSON(t, env, daemontest.ImportEndpointPath(pid), edit, &struct{}{})
 	}
 	onlyHolderCanImport()
 	assert.Equal(t, "Edited", stored().Title)
@@ -862,7 +864,7 @@ func TestImportEndpoint_FederatedDeletedIssueAndLinkTarget(t *testing.T) {
 	onlyHolderCanImport()
 	assert.Equal(t, created.Unix(), stored().CreatedAt.Unix())
 	postFederatedImport(t, env, pid, parent) // unchanged
-	postFederatedImport(t, env, pid, importEndpointItem(map[string]any{
+	postFederatedImport(t, env, pid, daemontest.ImportEndpointItem(map[string]any{
 		"external_id": "child", "title": "Child",
 		"links": []map[string]any{{"type": "parent", "target_external_id": "parent"}},
 	}))
@@ -873,9 +875,9 @@ func TestImportEndpoint_FederatedDeletedSourceRespectsPeerClaim(t *testing.T) {
 		t.Run(action, func(t *testing.T) {
 			ctx := t.Context()
 			env := testenv.New(t)
-			pid := createImportTestProject(t, env, "github.com/wesm/kata", "kata").ID
-			source := importEndpointItem(map[string]any{"external_id": "source"})
-			peer := importEndpointItem(map[string]any{"external_id": "peer"})
+			pid := daemontest.CreateImportTestProject(t, env, "github.com/wesm/kata", "kata").ID
+			source := daemontest.ImportEndpointItem(map[string]any{"external_id": "source"})
+			peer := daemontest.ImportEndpointItem(map[string]any{"external_id": "peer"})
 			links := []map[string]any{{"type": "blocks", "target_external_id": "peer"}}
 			if action == "remove" {
 				source["links"] = links
@@ -898,8 +900,8 @@ func TestImportEndpoint_FederatedDeletedSourceRespectsPeerClaim(t *testing.T) {
 			} else {
 				delete(source, "links")
 			}
-			resp, raw := envDoRaw(t, env, http.MethodPost, importEndpointPath(pid), req, nil)
-			assertAPIError(t, resp.StatusCode, raw, http.StatusConflict, "claim_denied")
+			resp, raw := daemontest.EnvDoRaw(t, env, http.MethodPost, daemontest.ImportEndpointPath(pid), req, nil)
+			daemontest.AssertAPIError(t, resp.StatusCode, raw, http.StatusConflict, "claim_denied")
 			_, err = env.DB.LinkByEndpoints(ctx, *from.IssueID, *to.IssueID, "blocks")
 			if action == "add" {
 				require.ErrorIs(t, err, db.ErrNotFound)

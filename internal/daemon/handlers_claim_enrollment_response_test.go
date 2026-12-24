@@ -14,9 +14,11 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
 	"go.kenn.io/kata/internal/api"
 	clientpkg "go.kenn.io/kata/internal/client"
 	"go.kenn.io/kata/internal/config"
+	"go.kenn.io/kata/internal/daemon/daemontest"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/federation"
 	"go.kenn.io/kata/internal/testenv"
@@ -85,11 +87,11 @@ func TestClaim_EnrollmentBearerResponseOmitsPrivateIssueContent(t *testing.T) {
 	issue := createPrivateEnrollmentIssue(t, hub, hubProject.ID)
 	spokeUID, err := katauid.New()
 	require.NoError(t, err)
-	enrollment := createClaimEnrollment(t, hub, hubProject.ID, spokeUID, "claim")
+	enrollment := daemontest.CreateClaimEnrollment(t, hub, hubProject.ID, spokeUID, "claim")
 
 	headers := map[string]string{"Authorization": "Bearer " + enrollment.Token}
-	resp, raw := envDoRaw(t, hub, http.MethodPost,
-		issuePathRef(hubProject.ID, issue.ShortID, "actions/claim"),
+	resp, raw := daemontest.EnvDoRaw(t, hub, http.MethodPost,
+		daemontest.IssuePathRef(hubProject.ID, issue.ShortID, "actions/claim"),
 		map[string]any{"ttl_seconds": 300}, headers)
 	require.Equalf(t, http.StatusOK, resp.StatusCode, "body: %s", raw)
 
@@ -120,7 +122,7 @@ func TestClaim_EnrollmentRenewalReplayCarriesOnlyAssignmentEvents(t *testing.T) 
 	issue := createPrivateEnrollmentIssue(t, hub, hubProject.ID)
 	spokeUID, err := katauid.New()
 	require.NoError(t, err)
-	enrollment := createClaimEnrollment(t, hub, hubProject.ID, spokeUID, "claim")
+	enrollment := daemontest.CreateClaimEnrollment(t, hub, hubProject.ID, spokeUID, "claim")
 
 	// An existing timed assignment turns the enrollment claim into a renewal,
 	// which is the path that attaches assignment replay events.
@@ -140,8 +142,8 @@ func TestClaim_EnrollmentRenewalReplayCarriesOnlyAssignmentEvents(t *testing.T) 
 	require.True(t, changed)
 
 	headers := map[string]string{"Authorization": "Bearer " + enrollment.Token}
-	resp, raw := envDoRaw(t, hub, http.MethodPost,
-		issuePathRef(hubProject.ID, issue.ShortID, "actions/claim"),
+	resp, raw := daemontest.EnvDoRaw(t, hub, http.MethodPost,
+		daemontest.IssuePathRef(hubProject.ID, issue.ShortID, "actions/claim"),
 		map[string]any{"ttl_seconds": 300}, headers)
 	require.Equalf(t, http.StatusOK, resp.StatusCode, "body: %s", raw)
 
@@ -204,8 +206,8 @@ func TestClaim_TimedAssignmentForwardingSpokeRepairsWithoutIssueContent(t *testi
 	require.NoError(t, err)
 	require.True(t, refreshed)
 
-	resp, raw := envDoRaw(t, spoke, http.MethodPost,
-		issuePathRef(spokeProject.ID, issue.ShortID, "actions/claim"),
+	resp, raw := daemontest.EnvDoRaw(t, spoke, http.MethodPost,
+		daemontest.IssuePathRef(spokeProject.ID, issue.ShortID, "actions/claim"),
 		map[string]any{"actor": "tester", "ttl_seconds": 300}, nil)
 	require.Equalf(t, http.StatusOK, resp.StatusCode, "body: %s", raw)
 
@@ -399,9 +401,9 @@ func runTimedAssignmentPullsUnseenMove(t *testing.T, pendingDestinationWork bool
 
 	// The all-project claim-only credential can make the move destination's
 	// assignment without seeing the issue snapshot in its response.
-	resp, raw := envDoRaw(t, hub, http.MethodPost,
-		issuePathRef(target.ID, issue.ShortID, "actions/claim"),
-		map[string]any{"ttl_seconds": 300}, bearer(claimEnrollment.Token))
+	resp, raw := daemontest.EnvDoRaw(t, hub, http.MethodPost,
+		daemontest.IssuePathRef(target.ID, issue.ShortID, "actions/claim"),
+		map[string]any{"ttl_seconds": 300}, daemontest.Bearer(claimEnrollment.Token))
 	require.Equalf(t, http.StatusOK, resp.StatusCode, "body: %s", raw)
 	for _, secret := range enrollmentSecrets() {
 		assert.NotContainsf(t, string(raw), secret, "claim-only response leaked project content")
@@ -417,8 +419,8 @@ func runTimedAssignmentPullsUnseenMove(t *testing.T, pendingDestinationWork bool
 	// The spoke forwards from its stale source replica. It must use the
 	// destination's separate pull-only credential to recover the move before
 	// returning the now-current assignment state.
-	resp, raw = envDoRaw(t, spoke, http.MethodPost,
-		issuePathRef(localSource.ID, localIssue.ShortID, "actions/claim"),
+	resp, raw = daemontest.EnvDoRaw(t, spoke, http.MethodPost,
+		daemontest.IssuePathRef(localSource.ID, localIssue.ShortID, "actions/claim"),
 		map[string]any{"actor": "tester", "ttl_seconds": 300}, nil)
 	if pendingDestinationWork {
 		require.Equalf(t, http.StatusBadGateway, resp.StatusCode, "body: %s", raw)

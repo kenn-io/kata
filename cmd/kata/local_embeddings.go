@@ -21,15 +21,17 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/pelletier/go-toml/v2/unstable"
 	"github.com/spf13/cobra"
+	"go.kenn.io/kit/embedconfig"
+	"go.kenn.io/kit/embedlocal"
+
 	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/daemon"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/daemonruntime"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/storeopen"
 	"go.kenn.io/kata/internal/embedding"
-	"go.kenn.io/kit/embedconfig"
-	"go.kenn.io/kit/embedlocal"
 )
 
 var localEmbeddingsEndpoint = embedlocal.Endpoint
@@ -708,7 +710,7 @@ type localEmbeddingsSetup struct {
 	embeddings  config.EmbeddingsConfig
 	bindings    func(context.Context) ([]db.FederationBinding, error)
 	embedder    *embedding.Client
-	idle        daemon.IdleForegroundAdmission
+	idle        httpd.IdleForegroundAdmission
 	start       func(func(context.Context)) bool
 	vectorReady func(context.Context) error
 	restart     func() error

@@ -10,13 +10,14 @@ import (
 	"strings"
 
 	sdkmcp "github.com/modelcontextprotocol/go-sdk/mcp"
+	kitdaemon "go.kenn.io/kit/daemon"
+
 	"go.kenn.io/kata/internal/client"
 	"go.kenn.io/kata/internal/config"
-	"go.kenn.io/kata/internal/daemon"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	mcpserver "go.kenn.io/kata/internal/mcp"
 	"go.kenn.io/kata/internal/version"
-	kitdaemon "go.kenn.io/kit/daemon"
 )
 
 func daemonMCPUnavailableHandler(err error) http.Handler {
@@ -141,7 +142,7 @@ func resolveDaemonMCPStartup(ctx context.Context, cfg *config.DaemonConfig, endp
 			}
 			listener = addr.String()
 		}
-		if daemon.TrustedProxyListener(listener, cfg.Auth.Proxy.TrustedProxyListeners) {
+		if httpd.TrustedProxyListener(listener, cfg.Auth.Proxy.TrustedProxyListeners) {
 			return "", errors.New(`[mcp] enabled cannot be combined with [auth.proxy] trusted_actor_header: the daemon MCP endpoint's REST calls carry no proxy actor header; run "kata mcp serve --http" with REST access through a listener outside trusted_proxy_listeners or through the proxy that sets the actor header`)
 		}
 	}

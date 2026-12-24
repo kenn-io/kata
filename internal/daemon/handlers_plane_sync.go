@@ -9,6 +9,7 @@ import (
 
 	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/config"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/issuesync"
 	"go.kenn.io/kata/internal/planesync"
@@ -28,7 +29,7 @@ func planeSyncEnableRemoteError(err error, message string) error {
 	}
 	return planeSyncValidation(message)
 }
-func planeSyncEnableParams(ctx context.Context, cfg ServerConfig, in *api.EnableIssueSyncRequest) (db.UpsertIssueSyncBindingParams, error) {
+func planeSyncEnableParams(ctx context.Context, cfg httpd.Config, in *api.EnableIssueSyncRequest) (db.UpsertIssueSyncBindingParams, error) {
 	var empty db.UpsertIssueSyncBindingParams
 	daemonConfig, err := config.NormalizePlaneSyncConfig(cfg.PlaneSyncConfig)
 	if err != nil {
@@ -148,12 +149,12 @@ func planeSyncEnableParams(ctx context.Context, cfg ServerConfig, in *api.Enable
 	}
 	return db.UpsertIssueSyncBindingParams{ProjectID: in.ProjectID, Provider: issueSyncProviderPlane, SourceKey: resolved.SourceKey(), RemoteID: resolved.RemoteID(), DisplayName: name, Config: raw, IntervalSeconds: interval, ExpectedBinding: expected}, nil
 }
-func planeSyncFetcher(cfg ServerConfig) planesync.Fetcher {
+func planeSyncFetcher(cfg httpd.Config) planesync.Fetcher {
 	if cfg.PlaneSyncFetcher != nil {
 		return cfg.PlaneSyncFetcher
 	}
 	return planesync.NewClient(planesync.ClientConfig{Daemon: cfg.PlaneSyncConfig})
 }
-func planeSyncRunner(cfg ServerConfig) *issuesync.Runner {
+func planeSyncRunner(cfg httpd.Config) *issuesync.Runner {
 	return planesync.NewRunner(planesync.RunnerConfig{Store: cfg.DB, Fetcher: planeSyncFetcher(cfg), Progress: cfg.PlaneSyncProgress, EventSink: githubSyncEventSink(cfg), Logger: cfg.Logger})
 }

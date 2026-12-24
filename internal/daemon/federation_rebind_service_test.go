@@ -18,9 +18,12 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
 	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/daemon"
+	"go.kenn.io/kata/internal/daemon/daemontest"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/federation"
 	"go.kenn.io/kata/internal/federationcoord"
@@ -135,7 +138,7 @@ func TestRebindFederationReplicaRejectsTargetBeforeCredentialRead(t *testing.T) 
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			store, project, _ := prepareFederationRebind(t, rebindSourceURL)
-			credentials := newReplicaCredentialStore()
+			credentials := daemontest.NewReplicaCredentialStore()
 			fetchCalls := 0
 
 			_, err := daemon.RebindFederationReplica(
@@ -168,8 +171,8 @@ func TestRebindFederationReplicaWaitsForOldEndpointSync(t *testing.T) {
 	t.Cleanup(oldHub.Close)
 
 	store, project, binding := prepareFederationRebind(t, oldHub.URL)
-	credentials := newReplicaCredentialStore()
-	credential := rebindCredential(oldHub.URL, false, false)
+	credentials := daemontest.NewReplicaCredentialStore()
+	credential := daemontest.RebindCredential(oldHub.URL, false, false)
 	credentials.Put(project.UID, credential)
 	syncDone := make(chan error, 1)
 	go func() {
@@ -235,8 +238,8 @@ func TestRebindFederationReplicaWaitsForImmediateClaimForwardCommit(t *testing.T
 			releaseCommit := func() { releaseOnce.Do(func() { close(commitRelease) }) }
 			t.Cleanup(releaseCommit)
 
-			store := openReplicaServiceStore(t)
-			project, err := store.CreateProjectWithUID(ctx, "spoke-project", replicaHubProjectUID)
+			store := daemontest.OpenReplicaServiceStore(t)
+			project, err := store.CreateProjectWithUID(ctx, "spoke-project", daemontest.ReplicaHubProjectUID)
 			require.NoError(t, err)
 			issue, _, err := store.CreateIssue(ctx, db.CreateIssueParams{
 				ProjectID: project.ID,
@@ -247,7 +250,7 @@ func TestRebindFederationReplicaWaitsForImmediateClaimForwardCommit(t *testing.T
 
 			now := time.Now().UTC()
 			claim := &api.IssueClaimOut{
-				ClaimUID:          replicaLocalProjectUID,
+				ClaimUID:          daemontest.ReplicaLocalProjectUID,
 				ProjectID:         42,
 				IssueUID:          issue.UID,
 				Holder:            "sync-agent",
@@ -287,15 +290,15 @@ func TestRebindFederationReplicaWaitsForImmediateClaimForwardCommit(t *testing.T
 				AllowInsecure: true, Enabled: true,
 			})
 			require.NoError(t, err)
-			credentials := newReplicaCredentialStore()
-			credential := rebindCredential(oldHub.URL, false, false)
+			credentials := daemontest.NewReplicaCredentialStore()
+			credential := daemontest.RebindCredential(oldHub.URL, false, false)
 			credential.Capabilities = "claim"
 			credentials.Put(project.UID, credential)
 
 			blockingStore := rebindBlockingClaimCommitStore{
 				Storage: store, commitStarted: commitStarted, commitRelease: commitRelease,
 			}
-			server := startTestServer(t, daemon.ServerConfig{
+			server := daemontest.StartTestServer(t, httpd.Config{
 				DB: blockingStore, StartedAt: now, FederationCredentials: credentials,
 				FederationCatalog: []config.CatalogDaemonConfig{{
 					Name: "primary-hub", URL: rebindTargetURL,
@@ -304,7 +307,7 @@ func TestRebindFederationReplicaWaitsForImmediateClaimForwardCommit(t *testing.T
 					return api.ProjectFederationBody{ProjectID: 42, ProjectUID: project.UID}, nil
 				},
 			})
-			claimPath := issuePathRef(project.ID, issue.ShortID, tc.suffix)
+			claimPath := daemontest.IssuePathRef(project.ID, issue.ShortID, tc.suffix)
 			claimDone := make(chan error, 1)
 			go func() {
 				req, requestErr := http.NewRequestWithContext(
@@ -401,8 +404,8 @@ func TestRebindFederationReplicaDistinguishesReverseProxyPaths(t *testing.T) {
 	const sourceURL = "https://hub.example/old-prefix"
 	const targetURL = "https://hub.example/new-prefix"
 	store, project, _ := prepareFederationRebind(t, sourceURL)
-	credentials := newReplicaCredentialStore()
-	credentials.Put(project.UID, rebindCredential(sourceURL, false, false))
+	credentials := daemontest.NewReplicaCredentialStore()
+	credentials.Put(project.UID, daemontest.RebindCredential(sourceURL, false, false))
 
 	result, err := daemon.RebindFederationReplica(
 		t.Context(), store, credentials,
@@ -428,8 +431,8 @@ func TestRebindFederationReplicaConvergesCanonicalTargetFromRawDefaultPort(t *te
 	binding.AllowInsecure = false
 	_, err := store.UpsertFederationBinding(ctx, binding)
 	require.NoError(t, err)
-	credentials := newReplicaCredentialStore()
-	credentials.Put(project.UID, rebindCredential(equivalentTargetURL, true, false))
+	credentials := daemontest.NewReplicaCredentialStore()
+	credentials.Put(project.UID, daemontest.RebindCredential(equivalentTargetURL, true, false))
 
 	result, err := daemon.RebindFederationReplica(
 		ctx, store, credentials,
@@ -471,8 +474,8 @@ func TestRebindFederationReplicaConvergesEveryDurableState(t *testing.T) {
 				bindingURL = rebindTargetURL
 			}
 			store, project, originalBinding := prepareFederationRebind(t, bindingURL)
-			credentials := newReplicaCredentialStore()
-			credential := rebindCredential(credentialURL, tc.credentialTarget, tc.managed)
+			credentials := daemontest.NewReplicaCredentialStore()
+			credential := daemontest.RebindCredential(credentialURL, tc.credentialTarget, tc.managed)
 			credentials.Put(project.UID, credential)
 			fetchCalls := 0
 
@@ -531,8 +534,8 @@ func TestRebindFederationReplicaConvergesLegacyCredentialOnlyInsecureState(t *te
 	binding.AllowInsecure = false
 	_, err := store.UpsertFederationBinding(ctx, binding)
 	require.NoError(t, err)
-	credentials := newReplicaCredentialStore()
-	credentials.Put(project.UID, rebindCredential(rebindSourceURL, false, false))
+	credentials := daemontest.NewReplicaCredentialStore()
+	credentials.Put(project.UID, daemontest.RebindCredential(rebindSourceURL, false, false))
 
 	result, err := daemon.RebindFederationReplica(
 		ctx, store, credentials,
@@ -562,14 +565,14 @@ func TestRebindFederationReplicaRemoteValidationFailureLeavesLocalStateUnchanged
 		metadata api.ProjectFederationBody
 		fetchErr error
 	}{
-		{name: "project ID mismatch", metadata: api.ProjectFederationBody{ProjectID: 43, ProjectUID: replicaHubProjectUID}},
-		{name: "project UID mismatch", metadata: api.ProjectFederationBody{ProjectID: 42, ProjectUID: replicaLocalProjectUID}},
+		{name: "project ID mismatch", metadata: api.ProjectFederationBody{ProjectID: 43, ProjectUID: daemontest.ReplicaHubProjectUID}},
+		{name: "project UID mismatch", metadata: api.ProjectFederationBody{ProjectID: 42, ProjectUID: daemontest.ReplicaLocalProjectUID}},
 		{name: "enrollment rejected", fetchErr: daemon.ErrFederationReplicaCredentialConflict},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			store, project, originalBinding := prepareFederationRebind(t, rebindSourceURL)
-			credentials := newReplicaCredentialStore()
-			originalCredential := rebindCredential(rebindSourceURL, false, false)
+			credentials := daemontest.NewReplicaCredentialStore()
+			originalCredential := daemontest.RebindCredential(rebindSourceURL, false, false)
 			credentials.Put(project.UID, originalCredential)
 
 			_, err := daemon.RebindFederationReplica(
@@ -597,8 +600,8 @@ func TestRebindFederationReplicaRemoteValidationFailureLeavesLocalStateUnchanged
 
 func TestRebindFederationReplicaResumesAfterBindingWriteFailure(t *testing.T) {
 	store, project, _ := prepareFederationRebind(t, rebindSourceURL)
-	credentials := newReplicaCredentialStore()
-	credentials.Put(project.UID, rebindCredential(rebindSourceURL, false, false))
+	credentials := daemontest.NewReplicaCredentialStore()
+	credentials.Put(project.UID, daemontest.RebindCredential(rebindSourceURL, false, false))
 	params := daemon.RebindFederationReplicaParams{
 		ProjectID:  project.ID,
 		HubCatalog: config.CatalogDaemonConfig{Name: "primary-hub", URL: rebindTargetURL},
@@ -630,8 +633,8 @@ func TestRebindFederationReplicaResumesAfterBindingWriteFailure(t *testing.T) {
 
 func TestRebindFederationReplicaCredentialFailureLeavesBindingUnchanged(t *testing.T) {
 	store, project, originalBinding := prepareFederationRebind(t, rebindSourceURL)
-	credentials := newReplicaCredentialStore()
-	credentials.Put(project.UID, rebindCredential(rebindSourceURL, false, false))
+	credentials := daemontest.NewReplicaCredentialStore()
+	credentials.Put(project.UID, daemontest.RebindCredential(rebindSourceURL, false, false))
 	credentials.ReplaceErr = errors.New("injected credential failure")
 
 	_, err := daemon.RebindFederationReplica(
@@ -653,8 +656,8 @@ func TestRebindFederationReplicaCredentialFailureLeavesBindingUnchanged(t *testi
 
 func TestRebindFederationReplicaManagedCatalogMustMatch(t *testing.T) {
 	store, project, originalBinding := prepareFederationRebind(t, rebindSourceURL)
-	credentials := newReplicaCredentialStore()
-	credential := rebindCredential(rebindSourceURL, false, true)
+	credentials := daemontest.NewReplicaCredentialStore()
+	credential := daemontest.RebindCredential(rebindSourceURL, false, true)
 	credentials.Put(project.UID, credential)
 	fetchCalls := 0
 
@@ -683,8 +686,8 @@ func TestRebindFederationReplicaManagedCatalogMustMatch(t *testing.T) {
 
 func TestRebindFederationReplicaPreservesCursorAdvancementDuringPreflight(t *testing.T) {
 	store, project, _ := prepareFederationRebind(t, rebindSourceURL)
-	credentials := newReplicaCredentialStore()
-	credentials.Put(project.UID, rebindCredential(rebindSourceURL, false, false))
+	credentials := daemontest.NewReplicaCredentialStore()
+	credentials.Put(project.UID, daemontest.RebindCredential(rebindSourceURL, false, false))
 
 	result, err := daemon.RebindFederationReplica(
 		t.Context(), store, credentials,
@@ -708,8 +711,8 @@ func TestRebindFederationReplicaDrainsBeforePreparedLeave(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
 	store, project, originalBinding := prepareFederationRebind(t, rebindSourceURL)
-	credentials := newReplicaCredentialStore()
-	credential := rebindCredential(rebindSourceURL, false, true)
+	credentials := daemontest.NewReplicaCredentialStore()
+	credential := daemontest.RebindCredential(rebindSourceURL, false, true)
 	credentials.Put(project.UID, credential)
 	fetchStarted := make(chan struct{})
 	fetchRelease := make(chan struct{})
@@ -779,9 +782,9 @@ func prepareFederationRebind(
 	bindingURL string,
 ) (db.Storage, db.Project, db.FederationBinding) {
 	t.Helper()
-	store := openReplicaServiceStore(t)
+	store := daemontest.OpenReplicaServiceStore(t)
 	ctx := t.Context()
-	project, err := store.CreateProjectWithUID(ctx, "spoke-project", replicaHubProjectUID)
+	project, err := store.CreateProjectWithUID(ctx, "spoke-project", daemontest.ReplicaHubProjectUID)
 	require.NoError(t, err)
 	bindingTarget := bindingURL == rebindTargetURL
 	binding, err := store.UpsertFederationBinding(ctx, db.FederationBinding{
@@ -815,8 +818,8 @@ func rebindToTarget(t *testing.T, store db.Storage, credentials config.Federatio
 // preparation must make the replica rebindable without a daemon restart.
 func TestAbortedFederationReplicaLeaveAllowsRebind(t *testing.T) {
 	store, project, _ := prepareFederationRebind(t, rebindSourceURL)
-	credentials := newReplicaCredentialStore()
-	credentials.Put(project.UID, rebindCredential(rebindSourceURL, false, false))
+	credentials := daemontest.NewReplicaCredentialStore()
+	credentials.Put(project.UID, daemontest.RebindCredential(rebindSourceURL, false, false))
 	prepared, err := daemon.PrepareFederationReplicaLeave(t.Context(), store, credentials, project.ID, "")
 	require.NoError(t, err)
 	require.ErrorIs(t, rebindToTarget(t, store, credentials, project), daemon.ErrFederationReplicaLeavePending)
@@ -853,7 +856,7 @@ func TestPrepareFederationReplicaLeaveFencesMoveAfterPreflight(t *testing.T) {
 	gate := &rebindLeaveValidationBarrierStore{
 		Storage: store, validated: make(chan struct{}), resume: make(chan struct{}),
 	}
-	credentials := newReplicaCredentialStore()
+	credentials := daemontest.NewReplicaCredentialStore()
 	prepared := make(chan error, 1)
 	go func() {
 		_, err := daemon.PrepareFederationReplicaLeave(ctx, gate, credentials, source.ID, "move-race")
@@ -894,8 +897,8 @@ func TestPrepareNativeLeaveFailureReleasesReplicaMutexBeforeGateWait(t *testing.
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
 	store, project, _ := prepareFederationRebind(t, rebindSourceURL)
-	credentials := newReplicaCredentialStore()
-	credential := rebindCredential(rebindSourceURL, false, false)
+	credentials := daemontest.NewReplicaCredentialStore()
+	credential := daemontest.RebindCredential(rebindSourceURL, false, false)
 	credentials.Put(project.UID, credential)
 	baseline := config.FederationManagedCredentialReservation{
 		ProjectUID: project.UID,
@@ -983,7 +986,7 @@ func TestAbortNativeFederationReplicaLeaveRestoresBindingAfterRestart(t *testing
 	store, project, original := prepareFederationRebind(t, rebindSourceURL)
 	credentials := config.DefaultFederationCredentialStore()
 	require.NoError(t, credentials.StoreFederationCredential(
-		t.Context(), project.UID, rebindCredential(rebindSourceURL, false, false),
+		t.Context(), project.UID, daemontest.RebindCredential(rebindSourceURL, false, false),
 	))
 
 	prepared, err := daemon.PrepareFederationReplicaLeave(t.Context(), store, credentials, project.ID, "restart-abort")
@@ -1009,8 +1012,8 @@ func TestAbortNativeLeaveDoesNotHoldReplicaMutexWhileWaitingForGate(t *testing.T
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
 	store, project, _ := prepareFederationRebind(t, rebindSourceURL)
-	credentials := newReplicaCredentialStore()
-	credential := rebindCredential(rebindSourceURL, false, false)
+	credentials := daemontest.NewReplicaCredentialStore()
+	credential := daemontest.RebindCredential(rebindSourceURL, false, false)
 	credentials.Put(project.UID, credential)
 	prepared, err := daemon.PrepareFederationReplicaLeave(ctx, store, credentials, project.ID, "abort-gate-wait")
 	require.NoError(t, err)
@@ -1086,7 +1089,7 @@ func TestAbortNativeLeaveDoesNotHoldReplicaMutexWhileWaitingForGate(t *testing.T
 func TestNativeFederationReplicaLeavePreparationBlocksRebindAfterRestart(t *testing.T) {
 	t.Setenv("KATA_HOME", t.TempDir())
 	store, project, _ := prepareFederationRebind(t, rebindSourceURL)
-	credential := rebindCredential(rebindSourceURL, false, false)
+	credential := daemontest.RebindCredential(rebindSourceURL, false, false)
 	credentials := config.DefaultFederationCredentialStore()
 	require.NoError(t, credentials.StoreFederationCredential(
 		t.Context(), project.UID, credential,
@@ -1104,7 +1107,7 @@ func TestNativeFederationReplicaLeavePreparationBlocksRebindAfterRestart(t *test
 func TestNativeFederationReplicaLeavePreparationBlocksEnsureAfterRestart(t *testing.T) {
 	t.Setenv("KATA_HOME", t.TempDir())
 	store, project, original := prepareFederationRebind(t, rebindSourceURL)
-	credential := rebindCredential(rebindSourceURL, false, false)
+	credential := daemontest.RebindCredential(rebindSourceURL, false, false)
 	credentials := config.DefaultFederationCredentialStore()
 	require.NoError(t, credentials.StoreFederationCredential(t.Context(), project.UID, credential))
 	prepared, err := daemon.PrepareFederationReplicaLeave(t.Context(), store, credentials, project.ID, "ensure-after-restart")
@@ -1125,7 +1128,7 @@ func TestAbortNativeFederationReplicaLeaveRetainsOtherPreparationAfterRestart(t 
 	store, project, _ := prepareFederationRebind(t, rebindSourceURL)
 	credentials := config.DefaultFederationCredentialStore()
 	require.NoError(t, credentials.StoreFederationCredential(
-		t.Context(), project.UID, rebindCredential(rebindSourceURL, false, false),
+		t.Context(), project.UID, daemontest.RebindCredential(rebindSourceURL, false, false),
 	))
 	first, err := daemon.PrepareFederationReplicaLeave(t.Context(), store, credentials, project.ID, "restart-first")
 	require.NoError(t, err)
@@ -1164,8 +1167,8 @@ func TestAbortFederationReplicaLeaveKeepsLeaveThatMustFinish(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			store, project, _ := prepareFederationRebind(t, rebindSourceURL)
-			credentials := newReplicaCredentialStore()
-			credentials.Put(project.UID, rebindCredential(rebindSourceURL, false, tc.managed))
+			credentials := daemontest.NewReplicaCredentialStore()
+			credentials.Put(project.UID, daemontest.RebindCredential(rebindSourceURL, false, tc.managed))
 			prepared, err := daemon.PrepareFederationReplicaLeave(t.Context(), store, credentials, project.ID, "")
 			require.NoError(t, err)
 			if tc.started != nil {
@@ -1185,8 +1188,8 @@ func TestAbortFederationReplicaLeaveKeepsLeaveThatMustFinish(t *testing.T) {
 // client's leave, which may still revoke and tear down.
 func TestAbortFederationReplicaLeaveReleasesOnlyItsPreparation(t *testing.T) {
 	store, project, _ := prepareFederationRebind(t, rebindSourceURL)
-	credentials := newReplicaCredentialStore()
-	credentials.Put(project.UID, rebindCredential(rebindSourceURL, false, false))
+	credentials := daemontest.NewReplicaCredentialStore()
+	credentials.Put(project.UID, daemontest.RebindCredential(rebindSourceURL, false, false))
 	first, err := daemon.PrepareFederationReplicaLeave(t.Context(), store, credentials, project.ID, "")
 	require.NoError(t, err)
 	second, err := daemon.PrepareFederationReplicaLeave(t.Context(), store, credentials, project.ID, "")
@@ -1207,8 +1210,8 @@ func TestAbortFederationReplicaLeaveReleasesOnlyItsPreparation(t *testing.T) {
 // it chose. Both calls hold the same preparation, so one abort releases it.
 func TestAbortFederationReplicaLeaveReleasesRetriedPreparation(t *testing.T) {
 	store, project, _ := prepareFederationRebind(t, rebindSourceURL)
-	credentials := newReplicaCredentialStore()
-	credentials.Put(project.UID, rebindCredential(rebindSourceURL, false, false))
+	credentials := daemontest.NewReplicaCredentialStore()
+	credentials.Put(project.UID, daemontest.RebindCredential(rebindSourceURL, false, false))
 	for range 2 {
 		prepared, err := daemon.PrepareFederationReplicaLeave(t.Context(), store, credentials, project.ID, "client-preparation")
 		require.NoError(t, err)
@@ -1229,10 +1232,10 @@ func TestAbortFederationReplicaLeaveStaysWithinItsStore(t *testing.T) {
 	second, secondProject, _ := prepareFederationRebind(t, rebindSourceURL)
 	require.Equal(t, firstProject.ID, secondProject.ID)
 	require.NotEqual(t, first.InstanceUID(), second.InstanceUID())
-	firstCredentials := newReplicaCredentialStore()
-	firstCredentials.Put(firstProject.UID, rebindCredential(rebindSourceURL, false, false))
-	secondCredentials := newReplicaCredentialStore()
-	secondCredentials.Put(secondProject.UID, rebindCredential(rebindSourceURL, false, false))
+	firstCredentials := daemontest.NewReplicaCredentialStore()
+	firstCredentials.Put(firstProject.UID, daemontest.RebindCredential(rebindSourceURL, false, false))
+	secondCredentials := daemontest.NewReplicaCredentialStore()
+	secondCredentials.Put(secondProject.UID, daemontest.RebindCredential(rebindSourceURL, false, false))
 	_, err := daemon.PrepareFederationReplicaLeave(t.Context(), first, firstCredentials, firstProject.ID, "shared-preparation")
 	require.NoError(t, err)
 	_, err = daemon.PrepareFederationReplicaLeave(t.Context(), second, secondCredentials, secondProject.ID, "shared-preparation")
@@ -1253,8 +1256,8 @@ func TestAbortFederationReplicaLeaveStaysWithinItsStore(t *testing.T) {
 // the preparation, and only through the project that prepared it.
 func TestAbortFederationReplicaLeaveAfterProjectRename(t *testing.T) {
 	store, project, _ := prepareFederationRebind(t, rebindSourceURL)
-	credentials := newReplicaCredentialStore()
-	credentials.Put(project.UID, rebindCredential(rebindSourceURL, false, false))
+	credentials := daemontest.NewReplicaCredentialStore()
+	credentials.Put(project.UID, daemontest.RebindCredential(rebindSourceURL, false, false))
 	other, err := store.CreateProject(t.Context(), "other-project")
 	require.NoError(t, err)
 	prepared, err := daemon.PrepareFederationReplicaLeave(t.Context(), store, credentials, project.ID, "")
@@ -1288,8 +1291,8 @@ func TestAbortFederationReplicaLeaveRefusesDurablyMarkedLeave(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			store, project, _ := prepareFederationRebind(t, rebindSourceURL)
-			credentials := newReplicaCredentialStore()
-			credential := rebindCredential(rebindSourceURL, false, true)
+			credentials := daemontest.NewReplicaCredentialStore()
+			credential := daemontest.RebindCredential(rebindSourceURL, false, true)
 			if tc.provider {
 				credential.Provider = &config.FederationProviderCredential{
 					RequestID: uuid.New(), Command: []string{"example-credential-provider"},
@@ -1321,8 +1324,8 @@ func TestAbortFederationReplicaLeaveRefusesDurablyMarkedLeave(t *testing.T) {
 func TestCanceledFederationReplicaLeavePreparationIsReleased(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		store, project, _ := prepareFederationRebind(t, rebindSourceURL)
-		credentials := newReplicaCredentialStore()
-		credential := rebindCredential(rebindSourceURL, false, false)
+		credentials := daemontest.NewReplicaCredentialStore()
+		credential := daemontest.RebindCredential(rebindSourceURL, false, false)
 		credentials.Put(project.UID, credential)
 
 		cancelPrepareWhileDraining(t, store, credentials, project, credential, prepareHooks{})
@@ -1350,8 +1353,8 @@ func TestCanceledFederationReplicaLeavePreparationKeepsCompletedLeave(t *testing
 		t.Run(tc.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				store, project, _ := prepareFederationRebind(t, rebindSourceURL)
-				credentials := newReplicaCredentialStore()
-				credential := rebindCredential(rebindSourceURL, false, false)
+				credentials := daemontest.NewReplicaCredentialStore()
+				credential := daemontest.RebindCredential(rebindSourceURL, false, false)
 				credentials.Put(project.UID, credential)
 				completeLeave := func() {
 					_, err := daemon.LeaveFederationReplica(t.Context(), store, credentials, nil, project.ID)
@@ -1384,7 +1387,7 @@ type prepareHooks struct {
 func cancelPrepareWhileDraining(
 	t *testing.T,
 	store db.Storage,
-	credentials *replicaCredentialStore,
+	credentials *daemontest.ReplicaCredentialStore,
 	project db.Project,
 	credential config.FederationCredential,
 	hooks prepareHooks,
@@ -1424,8 +1427,8 @@ func cancelPrepareWhileDraining(
 
 func TestRebindFederationReplicaBusyHub(t *testing.T) {
 	store, project, _ := prepareFederationRebind(t, rebindSourceURL)
-	credentials := newReplicaCredentialStore()
-	originalCredential := rebindCredential(rebindSourceURL, false, false)
+	credentials := daemontest.NewReplicaCredentialStore()
+	originalCredential := daemontest.RebindCredential(rebindSourceURL, false, false)
 	credentials.Put(project.UID, originalCredential)
 	hub := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Retry-After", "2")
@@ -1438,8 +1441,8 @@ func TestRebindFederationReplicaBusyHub(t *testing.T) {
 	previousTransport := http.DefaultTransport
 	http.DefaultTransport = hub.Client().Transport
 	t.Cleanup(func() { http.DefaultTransport = previousTransport })
-	server := startTestServer(t, daemon.ServerConfig{DB: store, FederationCredentials: credentials, FederationCatalog: []config.CatalogDaemonConfig{{Name: "primary-hub", URL: hub.URL, AllowInsecure: true}}})
+	server := daemontest.StartTestServer(t, httpd.Config{DB: store, FederationCredentials: credentials, FederationCatalog: []config.CatalogDaemonConfig{{Name: "primary-hub", URL: hub.URL, AllowInsecure: true}}})
 	path := fmt.Sprintf("/api/v1/federation/replicas/%d/actions/rebind", project.ID)
 	resp, raw := doReq(t, server, http.MethodPost, path, map[string]any{"hub_catalog": "primary-hub"}, nil)
-	assertAPIError(t, resp.StatusCode, raw, 429, "server_busy")
+	daemontest.AssertAPIError(t, resp.StatusCode, raw, 429, "server_busy")
 }

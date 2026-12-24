@@ -11,7 +11,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"go.kenn.io/kata/internal/daemon"
+
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/hooks"
 	"go.kenn.io/kata/internal/version"
 )
@@ -27,7 +28,7 @@ func TestCLIActionHeadersAndTelemetryAdmission(t *testing.T) {
 			case "dev":
 				version.Version = "dev"
 			}
-			env, dir, pid := setupCLIWorkspaceOptions(t, func(cfg *daemon.ServerConfig) { cfg.Telemetry = &cliUseTelemetry{} })
+			env, dir, pid := setupCLIWorkspaceOptions(t, func(cfg *httpd.Config) { cfg.Telemetry = &cliUseTelemetry{} })
 			ref := createIssue(t, env, pid, "Close target")
 			target, err := url.Parse(env.URL)
 			require.NoError(t, err)

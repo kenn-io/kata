@@ -17,6 +17,7 @@ import (
 
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/daemon"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/sqlitestore"
 	"go.kenn.io/kata/internal/mcpevents"
@@ -39,8 +40,8 @@ func startMCPEventsForTest(t *testing.T, store db.Storage, events config.MCPEven
 	cfg := config.DaemonConfig{MCPEvents: events}
 	service, reason := startMCPEvents(ctx, workers, mcpEventsStartup{
 		Config: cfg, KeyPath: keyPath, Store: store,
-		Authority:   daemon.NewMCPEventsAuthority(daemon.ServerConfig{DB: store}),
-		Broadcaster: daemon.NewMCPEventsSubscriber(daemon.NewEventBroadcaster()),
+		Authority:   daemon.NewMCPEventsAuthority(httpd.Config{DB: store}),
+		Broadcaster: daemon.NewMCPEventsSubscriber(httpd.NewEventBroadcaster()),
 		Log:         log.New(io.Discard, "", 0),
 	})
 	stop := func() {
@@ -58,7 +59,7 @@ func startMCPEventsForTest(t *testing.T, store db.Storage, events config.MCPEven
 // given state, and that the status route reports why Events is off.
 func requireDaemonServes(t *testing.T, store db.Storage, service *mcpevents.Service, reason, wantReason string) {
 	t.Helper()
-	server := daemon.NewServer(daemon.ServerConfig{DB: store, Auth: config.AuthConfig{Token: "daemon-token"}, MCPEvents: service, MCPEventsDisabledReason: reason})
+	server := daemon.NewServer(httpd.Config{DB: store, Auth: config.AuthConfig{Token: "daemon-token"}, MCPEvents: service, MCPEventsDisabledReason: reason})
 	t.Cleanup(func() { require.NoError(t, server.Close()) })
 	serve := func(path string) *httptest.ResponseRecorder {
 		request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, path, nil)

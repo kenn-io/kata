@@ -15,6 +15,7 @@ import (
 
 	"go.kenn.io/kata/internal/client"
 	"go.kenn.io/kata/internal/config"
+	"go.kenn.io/kata/internal/daemon/daemontest"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/testenv"
 )
@@ -86,9 +87,9 @@ func TestPatchIssueMetadataBoundsStalledHubLeaseRefresh(t *testing.T) {
 					raw, err := io.ReadAll(resp.Body)
 					require.NoError(t, err)
 					if stall == "forbidden body" {
-						assertAPIError(t, resp.StatusCode, raw, http.StatusForbidden, "hub_claim_failed")
+						daemontest.AssertAPIError(t, resp.StatusCode, raw, http.StatusForbidden, "hub_claim_failed")
 					} else if heldByOther {
-						assertAPIError(t, resp.StatusCode, raw, http.StatusConflict, "claim_denied")
+						daemontest.AssertAPIError(t, resp.StatusCode, raw, http.StatusConflict, "claim_denied")
 					} else {
 						require.Equal(t, http.StatusOK, resp.StatusCode, string(raw))
 					}

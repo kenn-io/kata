@@ -14,9 +14,10 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+
 	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/cron"
-	"go.kenn.io/kata/internal/daemon"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/dbtest/faultsql"
 	"go.kenn.io/kata/internal/testenv"
@@ -39,7 +40,7 @@ func (s referenceReadFaultStore) IngestFederationEvents(ctx context.Context, in 
 func TestCronReferenceReadFailureIsNotPoisonedPush(t *testing.T) {
 	failure := errors.New("reference read unavailable")
 	pool := faultsql.Open(t, &faultsql.Script{Query: func(int64) (driver.Rows, error) { return nil, failure }})
-	env := testenv.New(t, func(cfg *daemon.ServerConfig) { cfg.DB = referenceReadFaultStore{Storage: cfg.DB, pool: pool} })
+	env := testenv.New(t, func(cfg *httpd.Config) { cfg.DB = referenceReadFaultStore{Storage: cfg.DB, pool: pool} })
 	project, err := env.DB.CreateProject(t.Context(), "hub-project")
 	require.NoError(t, err)
 	_, err = env.DB.EnableProjectFederation(t.Context(), project.ID, "worker")

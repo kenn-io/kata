@@ -403,9 +403,10 @@ per-token trees or duplicate policy in clients.
 
 The main implementation locations are:
 
-- `internal/daemon/handlers_tokens.go`, `identity.go`, and `auth.go` for token
-  issuance and principal resolution; `claims_auth.go` also handles lease auth.
-- `internal/daemon/host_operation_policy*.go` for route classifications, with
+- `internal/daemon/handlers_tokens.go` for token issuance.
+- `internal/daemon/httpd/identity.go` and `auth.go` for principal resolution;
+  `claims_auth.go` also handles lease auth.
+- `internal/daemon/httpd/host_operation_policy*.go` for route classifications, with
   explicit scoped decisions added rather than assuming a whole class is safe.
 - `internal/db/storage.go` and both storage implementations for scoped reads,
   atomic authorization, lifecycle persistence, replay, and migration support.

@@ -15,6 +15,8 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/kata/internal/daemon"
+	"go.kenn.io/kata/internal/daemon/daemontest"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/testenv"
 )
@@ -33,9 +35,9 @@ func TestUIIssueReferenceHidesRestrictedProjectName(t *testing.T) {
 		Scope: &db.APITokenScope{Kind: db.APITokenScopeIssueSubtree, ProjectUID: allowed.UID, RootIssueUID: root.UID}, ExpiresAt: &expires,
 	})
 	require.NoError(t, err)
-	server := daemon.NewServer(daemon.ServerConfig{DB: env.DB, StartedAt: time.Now(), HostAccess: historicalUIReferenceHostAccess{deniedProjectID: restricted.ID}})
+	server := daemon.NewServer(httpd.Config{DB: env.DB, StartedAt: time.Now(), HostAccess: historicalUIReferenceHostAccess{deniedProjectID: restricted.ID}})
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		ctx := daemon.WithPrincipal(r.Context(), daemon.Principal{Kind: daemon.PrincipalHost, Subject: "host-user", Actor: "worker"})
+		ctx := httpd.WithPrincipal(r.Context(), httpd.Principal{Kind: httpd.PrincipalHost, Subject: "host-user", Actor: "worker"})
 		server.Handler().ServeHTTP(w, r.WithContext(ctx))
 	}))
 	t.Cleanup(ts.Close)
@@ -57,17 +59,17 @@ func TestUIIssueReferenceHidesRestrictedProjectName(t *testing.T) {
 					ref = hidden.ShortID
 				}
 				query := url.Values{"project": {project}, "ref": {ref}}
-				resp, body := envDoRaw(t, tc.env, http.MethodGet, "/api/v1/ui/issue-reference?"+query.Encode(), nil, tc.headers)
+				resp, body := daemontest.EnvDoRaw(t, tc.env, http.MethodGet, "/api/v1/ui/issue-reference?"+query.Encode(), nil, tc.headers)
 				require.Equal(t, http.StatusNotFound, resp.StatusCode, string(body))
 				bodies = append(bodies, string(body))
 			}
 			require.JSONEq(t, bodies[0], bodies[1])
 			query := url.Values{"project": {allowed.Name}, "ref": {root.ShortID}}
-			resp, body := envDoRaw(t, tc.env, http.MethodGet, "/api/v1/ui/issue-reference?"+query.Encode(), nil, tc.headers)
+			resp, body := daemontest.EnvDoRaw(t, tc.env, http.MethodGet, "/api/v1/ui/issue-reference?"+query.Encode(), nil, tc.headers)
 			require.Equal(t, http.StatusOK, resp.StatusCode, string(body))
 			require.Contains(t, string(body), root.UID)
 			query.Set("ref", hidden.UID)
-			resp, body = envDoRaw(t, tc.env, http.MethodGet, "/api/v1/ui/issue-reference?"+query.Encode(), nil, tc.headers)
+			resp, body = daemontest.EnvDoRaw(t, tc.env, http.MethodGet, "/api/v1/ui/issue-reference?"+query.Encode(), nil, tc.headers)
 			require.Equal(t, http.StatusNotFound, resp.StatusCode, string(body))
 		})
 	}
@@ -75,7 +77,7 @@ func TestUIIssueReferenceHidesRestrictedProjectName(t *testing.T) {
 		outside := createScopedHTTPTestIssue(t, env, allowed.ID, "Outside", nil)
 		headers := map[string]string{"Authorization": "Bearer worker-token"}
 		t.Run("project name", func(t *testing.T) {
-			resp, body := envDoRaw(t, env, http.MethodGet, "/api/v1/ui/issue-reference?project="+url.QueryEscape(allowed.Name)+"&ref="+url.QueryEscape(outside.ShortID), nil, headers)
+			resp, body := daemontest.EnvDoRaw(t, env, http.MethodGet, "/api/v1/ui/issue-reference?project="+url.QueryEscape(allowed.Name)+"&ref="+url.QueryEscape(outside.ShortID), nil, headers)
 			require.Equal(t, http.StatusNotFound, resp.StatusCode, string(body))
 			var result struct {
 				Error struct {
@@ -182,13 +184,13 @@ func TestIssueScopedTokenNarrowsListBeforeLimitAndHidesDirectLookups(t *testing.
 	})
 	require.NoError(t, err)
 	headers := map[string]string{"Authorization": "Bearer worker-token"}
-	healthResp, healthBody := envDoRaw(t, env, http.MethodGet, "/api/v1/health", nil, headers)
+	healthResp, healthBody := daemontest.EnvDoRaw(t, env, http.MethodGet, "/api/v1/health", nil, headers)
 	require.Equalf(t, http.StatusOK, healthResp.StatusCode, "body: %s", healthBody)
 	var health map[string]json.RawMessage
 	require.NoError(t, json.Unmarshal(healthBody, &health))
 	require.NotContains(t, health, "db_path")
 
-	resp, body := envDoRaw(t, env, http.MethodGet,
+	resp, body := daemontest.EnvDoRaw(t, env, http.MethodGet,
 		"/api/v1/projects/"+strconv.FormatInt(project.ID, 10)+"/issues?limit=1", nil, headers)
 	require.Equalf(t, http.StatusOK, resp.StatusCode, "body: %s", body)
 	var listed struct {
@@ -198,7 +200,7 @@ func TestIssueScopedTokenNarrowsListBeforeLimitAndHidesDirectLookups(t *testing.
 	require.Len(t, listed.Issues, 1)
 	require.Equal(t, child.UID, listed.Issues[0].UID)
 
-	resp, body = envDoRaw(t, env, http.MethodGet,
+	resp, body = daemontest.EnvDoRaw(t, env, http.MethodGet,
 		"/api/v1/projects/"+strconv.FormatInt(project.ID, 10)+"/search?q=Outside&mode=lexical&status=open", nil, headers)
 	require.Equalf(t, http.StatusOK, resp.StatusCode, "body: %s", body)
 	var searched struct {
@@ -207,7 +209,7 @@ func TestIssueScopedTokenNarrowsListBeforeLimitAndHidesDirectLookups(t *testing.
 	require.NoError(t, json.Unmarshal(body, &searched))
 	require.Empty(t, searched.Results)
 
-	resp, body = envDoRaw(t, env, http.MethodGet, "/api/v1/ready?limit=1", nil, headers)
+	resp, body = daemontest.EnvDoRaw(t, env, http.MethodGet, "/api/v1/ready?limit=1", nil, headers)
 	require.Equalf(t, http.StatusOK, resp.StatusCode, "body: %s", body)
 	require.NoError(t, json.Unmarshal(body, &listed))
 	require.Len(t, listed.Issues, 1)
@@ -221,26 +223,26 @@ func TestIssueScopedTokenNarrowsListBeforeLimitAndHidesDirectLookups(t *testing.
 		{ref: child.ShortID, want: http.StatusOK},
 		{ref: outside.ShortID, want: http.StatusNotFound},
 	} {
-		resp, _ := envDoRaw(t, env, http.MethodGet,
+		resp, _ := daemontest.EnvDoRaw(t, env, http.MethodGet,
 			"/api/v1/projects/"+strconv.FormatInt(project.ID, 10)+"/issues/"+tc.ref, nil, headers)
 		require.Equal(t, tc.want, resp.StatusCode)
 	}
-	resp, _ = envDoRaw(t, env, http.MethodGet,
+	resp, _ = daemontest.EnvDoRaw(t, env, http.MethodGet,
 		"/api/v1/projects/"+strconv.FormatInt(project.ID, 10)+"/issues/"+outside.ShortID+"/lease",
 		nil, headers)
 	require.Equal(t, http.StatusNotFound, resp.StatusCode)
-	resp, body = envDoRaw(t, env, http.MethodGet,
+	resp, body = daemontest.EnvDoRaw(t, env, http.MethodGet,
 		"/api/v1/projects/"+strconv.FormatInt(project.ID, 10)+"/labels", nil, headers)
 	require.Equalf(t, http.StatusOK, resp.StatusCode, "body: %s", body)
 	require.Contains(t, string(body), `"inside"`)
 	require.NotContains(t, string(body), `"outside"`)
-	resp, body = envDoRaw(t, env, http.MethodPost,
+	resp, body = daemontest.EnvDoRaw(t, env, http.MethodPost,
 		"/api/v1/projects/"+strconv.FormatInt(project.ID, 10)+"/issues/"+child.ShortID+"/actions/close",
 		map[string]any{
 			"reason": "duplicate", "message": "Same delegated work is tracked elsewhere.",
 			"evidence": []map[string]any{{"type": "duplicate-of", "issue_ref": outside.ShortID}},
 		}, headers)
-	assertAPIError(t, resp.StatusCode, body, http.StatusBadRequest, "validation")
+	daemontest.AssertAPIError(t, resp.StatusCode, body, http.StatusBadRequest, "validation")
 }
 
 func TestIssueScopedTokenReadsMetadataOnlyInsideSubtree(t *testing.T) {
@@ -267,20 +269,20 @@ func TestIssueScopedTokenReadsMetadataOnlyInsideSubtree(t *testing.T) {
 	path := func(ref string) string {
 		return "/api/v1/projects/" + strconv.FormatInt(project.ID, 10) + "/issues/" + ref + "/metadata"
 	}
-	resp, body := envDoRaw(t, env, http.MethodGet, path(child.ShortID), nil, headers)
+	resp, body := daemontest.EnvDoRaw(t, env, http.MethodGet, path(child.ShortID), nil, headers)
 	require.Equalf(t, http.StatusOK, resp.StatusCode, "body: %s", body)
 
 	for _, ref := range []string{outside.ShortID, foreign.UID} {
-		resp, body = envDoRaw(t, env, http.MethodGet, path(ref), nil, headers)
-		assertAPIError(t, resp.StatusCode, body, http.StatusNotFound, "issue_not_found")
+		resp, body = daemontest.EnvDoRaw(t, env, http.MethodGet, path(ref), nil, headers)
+		daemontest.AssertAPIError(t, resp.StatusCode, body, http.StatusNotFound, "issue_not_found")
 	}
 
 	_, _, err = env.DB.RemoveProject(t.Context(), db.RemoveProjectParams{
 		ProjectID: project.ID, Actor: "tester", Force: true,
 	})
 	require.NoError(t, err)
-	resp, body = envDoRaw(t, env, http.MethodGet, path(child.ShortID), nil, headers)
-	assertAPIError(t, resp.StatusCode, body, http.StatusUnauthorized, "unauthorized")
+	resp, body = daemontest.EnvDoRaw(t, env, http.MethodGet, path(child.ShortID), nil, headers)
+	daemontest.AssertAPIError(t, resp.StatusCode, body, http.StatusUnauthorized, "unauthorized")
 }
 
 func TestIssueScopedTokenCannotUseLeaseRoutesOutsideSubtree(t *testing.T) {
@@ -302,16 +304,16 @@ func TestIssueScopedTokenCannotUseLeaseRoutesOutsideSubtree(t *testing.T) {
 	headers := map[string]string{"Authorization": "Bearer worker-token"}
 	basePath := "/api/v1/projects/" + strconv.FormatInt(project.ID, 10) + "/issues/" + outside.ShortID + "/lease"
 
-	resp, body := envDoRaw(t, env, http.MethodGet, basePath, nil, headers)
-	assertAPIError(t, resp.StatusCode, body, http.StatusNotFound, "issue_not_found")
+	resp, body := daemontest.EnvDoRaw(t, env, http.MethodGet, basePath, nil, headers)
+	daemontest.AssertAPIError(t, resp.StatusCode, body, http.StatusNotFound, "issue_not_found")
 	for _, action := range []string{"acquire", "renew", "release"} {
-		resp, body = envDoRaw(t, env, http.MethodPost, basePath+"/actions/"+action,
+		resp, body = daemontest.EnvDoRaw(t, env, http.MethodPost, basePath+"/actions/"+action,
 			map[string]any{"holder": "worker-a", "client_kind": "cli"}, headers)
-		assertAPIError(t, resp.StatusCode, body, http.StatusNotFound, "issue_not_found")
+		daemontest.AssertAPIError(t, resp.StatusCode, body, http.StatusNotFound, "issue_not_found")
 	}
-	resp, body = envDoRaw(t, env, http.MethodPost, basePath+"/actions/force_release",
+	resp, body = daemontest.EnvDoRaw(t, env, http.MethodPost, basePath+"/actions/force_release",
 		map[string]any{"actor": "worker-a"}, headers)
-	assertAPIError(t, resp.StatusCode, body, http.StatusForbidden, "scoped_operation_forbidden")
+	daemontest.AssertAPIError(t, resp.StatusCode, body, http.StatusForbidden, "scoped_operation_forbidden")
 }
 
 func TestIssueScopedTokenCannotRemoveParentLink(t *testing.T) {
@@ -333,9 +335,9 @@ func TestIssueScopedTokenCannotRemoveParentLink(t *testing.T) {
 	path := "/api/v1/projects/" + strconv.FormatInt(project.ID, 10) + "/issues/" + child.ShortID +
 		"/links/" + strconv.FormatInt(parentLink.ID, 10) + "?actor=worker-a"
 
-	resp, body := envDoRaw(t, env, http.MethodDelete, path, nil,
+	resp, body := daemontest.EnvDoRaw(t, env, http.MethodDelete, path, nil,
 		map[string]string{"Authorization": "Bearer worker-token"})
-	assertAPIError(t, resp.StatusCode, body, http.StatusForbidden, "scoped_operation_forbidden")
+	daemontest.AssertAPIError(t, resp.StatusCode, body, http.StatusForbidden, "scoped_operation_forbidden")
 	got, err := env.DB.ParentOf(t.Context(), child.ID)
 	require.NoError(t, err)
 	require.Equal(t, parentLink.ID, got.ID)
@@ -361,10 +363,10 @@ func TestIssueScopedTokenStopsWorkingWhenProjectBecomesSpoke(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	resp, body := envDoRaw(t, env, http.MethodGet,
+	resp, body := daemontest.EnvDoRaw(t, env, http.MethodGet,
 		"/api/v1/projects/"+strconv.FormatInt(project.ID, 10)+"/issues/"+root.ShortID, nil,
 		map[string]string{"Authorization": "Bearer worker-token"})
-	assertAPIError(t, resp.StatusCode, body, http.StatusUnauthorized, "unauthorized")
+	daemontest.AssertAPIError(t, resp.StatusCode, body, http.StatusUnauthorized, "unauthorized")
 }
 
 func TestIssueScopedMutationRechecksExpiryAfterReadingBody(t *testing.T) {
@@ -414,7 +416,7 @@ func TestIssueScopedMutationRechecksExpiryAfterReadingBody(t *testing.T) {
 		defer func() { _ = resp.Body.Close() }()
 		body, readErr := io.ReadAll(resp.Body)
 		require.NoError(t, readErr)
-		assertAPIError(t, resp.StatusCode, body, http.StatusUnauthorized, "unauthorized")
+		daemontest.AssertAPIError(t, resp.StatusCode, body, http.StatusUnauthorized, "unauthorized")
 	case <-time.After(2 * time.Second):
 		t.Fatal("delayed-body request did not complete")
 	}
@@ -441,16 +443,16 @@ func TestIssueScopedReceiptReplayRechecksCurrentMembership(t *testing.T) {
 	commentPath := "/api/v1/projects/" + strconv.FormatInt(project.ID, 10) + "/issues/" +
 		commentTarget.ShortID + "/comments"
 	commentBody := map[string]any{"actor": "worker-a", "body": "Completed the delegated investigation."}
-	resp, body := envDoRaw(t, env, http.MethodPost, commentPath, commentBody, headers)
+	resp, body := daemontest.EnvDoRaw(t, env, http.MethodPost, commentPath, commentBody, headers)
 	require.Equalf(t, http.StatusOK, resp.StatusCode, "body: %s", body)
 	commentParent, err := env.DB.ParentOf(t.Context(), commentTarget.ID)
 	require.NoError(t, err)
 	require.NoError(t, env.DB.DeleteLinkByID(t.Context(), commentParent.ID))
-	resp, body = envDoRaw(t, env, http.MethodPost, commentPath, commentBody, headers)
-	assertAPIError(t, resp.StatusCode, body, http.StatusNotFound, "issue_not_found")
+	resp, body = daemontest.EnvDoRaw(t, env, http.MethodPost, commentPath, commentBody, headers)
+	daemontest.AssertAPIError(t, resp.StatusCode, body, http.StatusNotFound, "issue_not_found")
 	commentBody["body"] = "Changed retry body must not reveal the hidden receipt."
-	resp, body = envDoRaw(t, env, http.MethodPost, commentPath, commentBody, headers)
-	assertAPIError(t, resp.StatusCode, body, http.StatusNotFound, "issue_not_found")
+	resp, body = daemontest.EnvDoRaw(t, env, http.MethodPost, commentPath, commentBody, headers)
+	daemontest.AssertAPIError(t, resp.StatusCode, body, http.StatusNotFound, "issue_not_found")
 
 	closeHeaders := map[string]string{
 		"Authorization": "Bearer worker-token", "Idempotency-Key": "scoped-close-replay",
@@ -462,16 +464,16 @@ func TestIssueScopedReceiptReplayRechecksCurrentMembership(t *testing.T) {
 		"message":  "Implemented and verified the delegated change successfully.",
 		"evidence": []map[string]any{{"type": "test", "command": "go test ./..."}},
 	}
-	resp, body = envDoRaw(t, env, http.MethodPost, closePath, closeBody, closeHeaders)
+	resp, body = daemontest.EnvDoRaw(t, env, http.MethodPost, closePath, closeBody, closeHeaders)
 	require.Equalf(t, http.StatusOK, resp.StatusCode, "body: %s", body)
 	closeParent, err := env.DB.ParentOf(t.Context(), closeTarget.ID)
 	require.NoError(t, err)
 	require.NoError(t, env.DB.DeleteLinkByID(t.Context(), closeParent.ID))
-	resp, body = envDoRaw(t, env, http.MethodPost, closePath, closeBody, closeHeaders)
-	assertAPIError(t, resp.StatusCode, body, http.StatusNotFound, "issue_not_found")
+	resp, body = daemontest.EnvDoRaw(t, env, http.MethodPost, closePath, closeBody, closeHeaders)
+	daemontest.AssertAPIError(t, resp.StatusCode, body, http.StatusNotFound, "issue_not_found")
 	closeBody["message"] = "A changed retry still cannot reveal a hidden close receipt."
-	resp, body = envDoRaw(t, env, http.MethodPost, closePath, closeBody, closeHeaders)
-	assertAPIError(t, resp.StatusCode, body, http.StatusNotFound, "issue_not_found")
+	resp, body = daemontest.EnvDoRaw(t, env, http.MethodPost, closePath, closeBody, closeHeaders)
+	daemontest.AssertAPIError(t, resp.StatusCode, body, http.StatusNotFound, "issue_not_found")
 }
 
 func TestIssueScopedUIDPrefixAmbiguityIgnoresHiddenMatches(t *testing.T) {
@@ -495,7 +497,7 @@ func TestIssueScopedUIDPrefixAmbiguityIgnoresHiddenMatches(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	resp, body := envDoRaw(t, env, http.MethodGet, "/api/v1/issues/01HZNQ7V", nil,
+	resp, body := daemontest.EnvDoRaw(t, env, http.MethodGet, "/api/v1/issues/01HZNQ7V", nil,
 		map[string]string{"Authorization": "Bearer worker-token"})
 	require.Equalf(t, http.StatusOK, resp.StatusCode, "body: %s", body)
 	require.Contains(t, string(body), root.UID)
@@ -536,8 +538,8 @@ func TestIssueScopedCloseResponseAndRefusalHideOutsideRelationships(t *testing.T
 		"message":  "Implemented and verified the delegated change successfully.",
 		"evidence": []map[string]any{{"type": "test", "command": "go test ./..."}},
 	}
-	resp, body := envDoRaw(t, env, http.MethodPost, closePath, closeBody, headers)
-	refusal := assertAPIError(t, resp.StatusCode, body, http.StatusConflict, "parent_has_open_children")
+	resp, body := daemontest.EnvDoRaw(t, env, http.MethodPost, closePath, closeBody, headers)
+	refusal := daemontest.AssertAPIError(t, resp.StatusCode, body, http.StatusConflict, "parent_has_open_children")
 	require.Empty(t, refusal.Error.Hint)
 	require.Equal(t, "issue has open children; close them before closing the parent", refusal.Error.Message)
 	require.NotRegexp(t, `\b`+hiddenChild.ShortID+`\b`, string(body))
@@ -548,7 +550,7 @@ func TestIssueScopedCloseResponseAndRefusalHideOutsideRelationships(t *testing.T
 	_, _, _, err = env.DB.CloseIssue(t.Context(), hiddenChild.ID, "done", "coordinator",
 		"Completed hidden prerequisite independently.", nil)
 	require.NoError(t, err)
-	resp, body = envDoRaw(t, env, http.MethodPost, closePath, closeBody, headers)
+	resp, body = daemontest.EnvDoRaw(t, env, http.MethodPost, closePath, closeBody, headers)
 	require.Equalf(t, http.StatusOK, resp.StatusCode, "body: %s", body)
 	require.NotRegexp(t, `\b`+outsideParent.ShortID+`\b`, string(body))
 	for _, secret := range []string{outsideParent.UID, outsideParent.Title} {
@@ -574,7 +576,7 @@ func TestIssueScopedTokenReceivesOnlyItsMinimalProjectIdentity(t *testing.T) {
 	require.NoError(t, err)
 	headers := map[string]string{"Authorization": "Bearer worker-token"}
 
-	resp, body := envDoRaw(t, env, http.MethodGet, "/api/v1/projects?include=stats,archived", nil, headers)
+	resp, body := daemontest.EnvDoRaw(t, env, http.MethodGet, "/api/v1/projects?include=stats,archived", nil, headers)
 	require.Equalf(t, http.StatusOK, resp.StatusCode, "body: %s", body)
 	var listed struct {
 		Projects []map[string]any `json:"projects"`
@@ -583,7 +585,7 @@ func TestIssueScopedTokenReceivesOnlyItsMinimalProjectIdentity(t *testing.T) {
 	require.Len(t, listed.Projects, 1)
 	assertMinimalScopedProject(t, listed.Projects[0], project)
 
-	resp, body = envDoRaw(t, env, http.MethodGet,
+	resp, body = daemontest.EnvDoRaw(t, env, http.MethodGet,
 		"/api/v1/projects/"+strconv.FormatInt(project.ID, 10), nil, headers)
 	require.Equalf(t, http.StatusOK, resp.StatusCode, "body: %s", body)
 	var shown map[string]any
@@ -591,7 +593,7 @@ func TestIssueScopedTokenReceivesOnlyItsMinimalProjectIdentity(t *testing.T) {
 	require.Empty(t, shown["aliases"])
 	assertMinimalScopedProject(t, shown["project"].(map[string]any), project)
 
-	resp, _ = envDoRaw(t, env, http.MethodGet,
+	resp, _ = daemontest.EnvDoRaw(t, env, http.MethodGet,
 		"/api/v1/projects/"+strconv.FormatInt(other.ID, 10), nil, headers)
 	require.Equal(t, http.StatusNotFound, resp.StatusCode)
 }
@@ -614,17 +616,17 @@ func TestIssueScopedTokenCreatesOnlyExplicitChildrenOfAccessibleIssues(t *testin
 	headers := map[string]string{"Authorization": "Bearer worker-token"}
 	path := "/api/v1/projects/" + strconv.FormatInt(project.ID, 10) + "/issues"
 
-	resp, body := envDoRaw(t, env, http.MethodPost, path,
+	resp, body := daemontest.EnvDoRaw(t, env, http.MethodPost, path,
 		map[string]any{"title": "Unparented"}, headers)
-	assertAPIError(t, resp.StatusCode, body, http.StatusForbidden, "scoped_parent_required")
+	daemontest.AssertAPIError(t, resp.StatusCode, body, http.StatusForbidden, "scoped_parent_required")
 
-	resp, body = envDoRaw(t, env, http.MethodPost, path, map[string]any{
+	resp, body = daemontest.EnvDoRaw(t, env, http.MethodPost, path, map[string]any{
 		"title": "Escaped child",
 		"links": []map[string]any{{"type": "parent", "to_ref": outside.ShortID}},
 	}, headers)
-	assertAPIError(t, resp.StatusCode, body, http.StatusNotFound, "issue_not_found")
+	daemontest.AssertAPIError(t, resp.StatusCode, body, http.StatusNotFound, "issue_not_found")
 
-	resp, body = envDoRaw(t, env, http.MethodPost, path, map[string]any{
+	resp, body = daemontest.EnvDoRaw(t, env, http.MethodPost, path, map[string]any{
 		"title": "Delegated child",
 		"links": []map[string]any{{"type": "parent", "to_ref": root.ShortID}},
 	}, headers)
@@ -656,12 +658,12 @@ func TestIssueScopedTokenNarrowsBrowserSnapshotAndReferences(t *testing.T) {
 	headers := map[string]string{"Authorization": "Bearer worker-token"}
 	// Warm the shared snapshot caches under broad authority first. A scoped
 	// request on the same server must still execute against its own candidate set.
-	wideResp, wideBody := envDoRaw(t, env, http.MethodGet,
+	wideResp, wideBody := daemontest.EnvDoRaw(t, env, http.MethodGet,
 		"/api/v1/ui/snapshot?view=all-open&limit=1&include_graph=true&selected_issue_uid="+child.UID, nil,
 		map[string]string{"Authorization": "Bearer bootstrap-token"})
 	require.Equalf(t, http.StatusOK, wideResp.StatusCode, "body: %s", wideBody)
 
-	resp, body := envDoRaw(t, env, http.MethodGet,
+	resp, body := daemontest.EnvDoRaw(t, env, http.MethodGet,
 		"/api/v1/ui/snapshot?view=all-open&limit=1&include_graph=true&selected_issue_uid="+child.UID, nil, headers)
 	require.Equalf(t, http.StatusOK, resp.StatusCode, "body: %s", body)
 	var snapshot struct {
@@ -680,11 +682,11 @@ func TestIssueScopedTokenNarrowsBrowserSnapshotAndReferences(t *testing.T) {
 	require.Equal(t, child.UID, snapshot.Collection[0].UID)
 	require.ElementsMatch(t, []string{root.UID, child.UID}, uiIssueUIDs(snapshot.Graph.Issues))
 
-	resp, body = envDoRaw(t, env, http.MethodGet,
+	resp, body = daemontest.EnvDoRaw(t, env, http.MethodGet,
 		"/api/v1/ui/snapshot?view=all-open&selected_issue_uid="+outside.UID, nil, headers)
-	assertAPIError(t, resp.StatusCode, body, http.StatusNotFound, "issue_not_found")
+	daemontest.AssertAPIError(t, resp.StatusCode, body, http.StatusNotFound, "issue_not_found")
 
-	resp, body = envDoRaw(t, env, http.MethodGet,
+	resp, body = daemontest.EnvDoRaw(t, env, http.MethodGet,
 		"/api/v1/ui/references?q=Outside", nil, headers)
 	require.Equalf(t, http.StatusOK, resp.StatusCode, "body: %s", body)
 	var references struct {
@@ -694,17 +696,17 @@ func TestIssueScopedTokenNarrowsBrowserSnapshotAndReferences(t *testing.T) {
 	require.NoError(t, json.Unmarshal(body, &references))
 	require.Empty(t, references.Issues)
 
-	resp, body = envDoRaw(t, env, http.MethodGet,
+	resp, body = daemontest.EnvDoRaw(t, env, http.MethodGet,
 		"/api/v1/ui/references", nil, headers)
 	require.Equalf(t, http.StatusOK, resp.StatusCode, "body: %s", body)
 	require.NoError(t, json.Unmarshal(body, &references))
 	require.Len(t, references.Projects, 1)
 	assertMinimalScopedProject(t, references.Projects[0], project)
 
-	resp, body = envDoRaw(t, env, http.MethodGet,
+	resp, body = daemontest.EnvDoRaw(t, env, http.MethodGet,
 		"/api/v1/ui/issue-reference?project_id="+strconv.FormatInt(project.ID, 10)+"&ref="+outside.ShortID,
 		nil, headers)
-	assertAPIError(t, resp.StatusCode, body, http.StatusNotFound, "issue_not_found")
+	daemontest.AssertAPIError(t, resp.StatusCode, body, http.StatusNotFound, "issue_not_found")
 }
 
 func TestIssueScopedTokenProjectsEventsWithoutOutsideIdentities(t *testing.T) {
@@ -729,7 +731,7 @@ func TestIssueScopedTokenProjectsEventsWithoutOutsideIdentities(t *testing.T) {
 	require.NoError(t, err)
 	headers := map[string]string{"Authorization": "Bearer worker-token"}
 
-	resp, body := envDoRaw(t, env, http.MethodGet, "/api/v1/events?after_id=0&limit=100", nil, headers)
+	resp, body := daemontest.EnvDoRaw(t, env, http.MethodGet, "/api/v1/events?after_id=0&limit=100", nil, headers)
 	require.Equalf(t, http.StatusOK, resp.StatusCode, "body: %s", body)
 	var polled struct {
 		Events      []map[string]any `json:"events"`
@@ -751,7 +753,7 @@ func TestIssueScopedTokenProjectsEventsWithoutOutsideIdentities(t *testing.T) {
 	require.Equal(t, scannable[len(scannable)-1].ID, polled.NextAfterID,
 		"hidden events must still advance the caller's scan cursor")
 
-	resp, body = envDoRaw(t, env, http.MethodGet,
+	resp, body = daemontest.EnvDoRaw(t, env, http.MethodGet,
 		"/api/v1/projects/"+strconv.FormatInt(project.ID, 10)+"/issues/"+child.ShortID+"/graph?depth=full",
 		nil, headers)
 	require.Equalf(t, http.StatusOK, resp.StatusCode, "body: %s", body)
@@ -791,7 +793,7 @@ func TestIssueScopedPollResetsWhenHiddenBlockerChangesReadiness(t *testing.T) {
 	afterID, err := env.DB.MaxEventID(t.Context())
 	require.NoError(t, err)
 
-	resp, body := envDoRaw(t, env, http.MethodPost,
+	resp, body := daemontest.EnvDoRaw(t, env, http.MethodPost,
 		"/api/v1/projects/"+strconv.FormatInt(otherProject.ID, 10)+"/issues/"+unrelated.ShortID+"/actions/close",
 		map[string]any{
 			"reason": "done", "message": "The unrelated work is complete and independently verified.",
@@ -799,7 +801,7 @@ func TestIssueScopedPollResetsWhenHiddenBlockerChangesReadiness(t *testing.T) {
 		}, map[string]string{"Authorization": "Bearer coordinator-token"})
 	require.Equalf(t, http.StatusOK, resp.StatusCode, "body: %s", body)
 
-	resp, body = envDoRaw(t, env, http.MethodGet,
+	resp, body = daemontest.EnvDoRaw(t, env, http.MethodGet,
 		"/api/v1/events?after_id="+strconv.FormatInt(afterID, 10), nil,
 		map[string]string{"Authorization": "Bearer worker-token"})
 	require.Equalf(t, http.StatusOK, resp.StatusCode, "body: %s", body)
@@ -815,7 +817,7 @@ func TestIssueScopedPollResetsWhenHiddenBlockerChangesReadiness(t *testing.T) {
 	require.NotContains(t, string(body), unrelated.UID)
 	afterID = unrelatedPoll.NextAfterID
 
-	resp, body = envDoRaw(t, env, http.MethodPost,
+	resp, body = daemontest.EnvDoRaw(t, env, http.MethodPost,
 		"/api/v1/projects/"+strconv.FormatInt(otherProject.ID, 10)+"/issues/"+outside.ShortID+"/actions/close",
 		map[string]any{
 			"reason": "done", "message": "The prerequisite work is complete and independently verified.",
@@ -823,7 +825,7 @@ func TestIssueScopedPollResetsWhenHiddenBlockerChangesReadiness(t *testing.T) {
 		}, map[string]string{"Authorization": "Bearer coordinator-token"})
 	require.Equalf(t, http.StatusOK, resp.StatusCode, "body: %s", body)
 
-	resp, body = envDoRaw(t, env, http.MethodGet,
+	resp, body = daemontest.EnvDoRaw(t, env, http.MethodGet,
 		"/api/v1/events?after_id="+strconv.FormatInt(afterID, 10), nil,
 		map[string]string{"Authorization": "Bearer worker-token"})
 	require.Equalf(t, http.StatusOK, resp.StatusCode, "body: %s", body)
@@ -868,7 +870,7 @@ func TestIssueScopedPollResetsWhenHiddenCreatedIssueBlocksAccessibleIssue(t *tes
 	// A hidden issue is created in another project carrying an initial
 	// blocks link to the accessible child, so the child's derived readiness
 	// changes because of an issue the scoped client can never see.
-	resp, body := envDoRaw(t, env, http.MethodPost,
+	resp, body := daemontest.EnvDoRaw(t, env, http.MethodPost,
 		"/api/v1/projects/"+strconv.FormatInt(otherProject.ID, 10)+"/issues",
 		map[string]any{
 			"actor": "coordinator", "title": "Hidden cross-project blocker",
@@ -882,7 +884,7 @@ func TestIssueScopedPollResetsWhenHiddenCreatedIssueBlocksAccessibleIssue(t *tes
 	}
 	require.NoError(t, json.Unmarshal(body, &created))
 
-	resp, body = envDoRaw(t, env, http.MethodGet,
+	resp, body = daemontest.EnvDoRaw(t, env, http.MethodGet,
 		"/api/v1/events?after_id="+strconv.FormatInt(afterID, 10), nil,
 		map[string]string{"Authorization": "Bearer worker-token"})
 	require.Equalf(t, http.StatusOK, resp.StatusCode, "body: %s", body)
@@ -932,7 +934,7 @@ func TestIssueScopedPollResetsWhenScopedProjectRenamed(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, changed)
 
-	resp, body := envDoRaw(t, env, http.MethodGet,
+	resp, body := daemontest.EnvDoRaw(t, env, http.MethodGet,
 		"/api/v1/events?after_id="+strconv.FormatInt(afterID, 10), nil,
 		map[string]string{"Authorization": "Bearer worker-token"})
 	require.Equalf(t, http.StatusOK, resp.StatusCode, "body: %s", body)
@@ -960,7 +962,7 @@ func TestIssueScopedPollResetsWhenScopedProjectRenamed(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, changed)
 
-	resp, body = envDoRaw(t, env, http.MethodGet,
+	resp, body = daemontest.EnvDoRaw(t, env, http.MethodGet,
 		"/api/v1/events?after_id="+strconv.FormatInt(afterID, 10), nil,
 		map[string]string{"Authorization": "Bearer worker-token"})
 	require.Equalf(t, http.StatusOK, resp.StatusCode, "body: %s", body)
@@ -1000,14 +1002,14 @@ func TestIssueScopedPollResetsWhenCompoundEditMovesChildOutsideSubtree(t *testin
 	afterID, err := env.DB.MaxEventID(t.Context())
 	require.NoError(t, err)
 
-	resp, body := envDoRaw(t, env, http.MethodPatch,
+	resp, body := daemontest.EnvDoRaw(t, env, http.MethodPatch,
 		"/api/v1/projects/"+strconv.FormatInt(project.ID, 10)+"/issues/"+child.ShortID,
 		map[string]any{
 			"actor": "coordinator", "links_delta": map[string]any{"set_parent": outside.ShortID},
 		}, map[string]string{"Authorization": "Bearer coordinator-token"})
 	require.Equalf(t, http.StatusOK, resp.StatusCode, "body: %s", body)
 
-	resp, body = envDoRaw(t, env, http.MethodGet,
+	resp, body = daemontest.EnvDoRaw(t, env, http.MethodGet,
 		"/api/v1/events?after_id="+strconv.FormatInt(afterID, 10), nil,
 		map[string]string{"Authorization": "Bearer worker-token"})
 	require.Equalf(t, http.StatusOK, resp.StatusCode, "body: %s", body)
@@ -1061,9 +1063,9 @@ func TestIssueScopedSSELiveResetsWhenHiddenBlockerChangesReadiness(t *testing.T)
 		"project_id="+strconv.FormatInt(project.ID, 10)+"&after_id="+strconv.FormatInt(afterID, 10),
 		headers)
 	defer func() { _ = stream.Body.Close() }()
-	framer := newSSEFramer(stream.Body)
+	framer := daemontest.NewSSEFramer(stream.Body)
 
-	resp, body := envDoRaw(t, env, http.MethodPost,
+	resp, body := daemontest.EnvDoRaw(t, env, http.MethodPost,
 		"/api/v1/projects/"+strconv.FormatInt(otherProject.ID, 10)+"/issues/"+outside.ShortID+"/actions/close",
 		map[string]any{
 			"reason": "done", "message": "The prerequisite work is complete and independently verified.",

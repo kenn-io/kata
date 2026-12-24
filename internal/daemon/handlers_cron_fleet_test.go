@@ -9,7 +9,10 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+
 	"go.kenn.io/kata/internal/daemon"
+	"go.kenn.io/kata/internal/daemon/daemontest"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/testenv"
 )
@@ -28,7 +31,7 @@ type cronFleetRunPage struct {
 // observeCronFleetRun records one run through the public write route.
 func observeCronFleetRun(t *testing.T, env *testenv.Env, projectID int64, job db.CronJob, fields map[string]any) string {
 	t.Helper()
-	id := cronHTTPUID(t)
+	id := daemontest.CronHTTPUID(t)
 	body := map[string]any{"actor": "operator", "job_uid": job.UID, "definition_event_uid": job.DefinitionEventUID, "summary": map[string]any{"version": 1}, "expected_revision": 0}
 	maps.Copy(body, fields)
 	code, raw := cronHTTP(t, env, http.MethodPut, fmt.Sprintf("/api/v1/projects/%d/cron/runs/%s", projectID, id), body)
@@ -60,11 +63,11 @@ func cronFleetRunUIDs(page cronFleetRunPage) []string {
 // keeps a NUL byte), and a cursor outside the selection is not found.
 func TestCronFleetRunReads(t *testing.T) {
 	env := testenv.New(t, testenv.WithAuthToken("tok"))
-	project := seedProject(t, env, "example-project")
-	other := seedProject(t, env, "other-project")
-	job, _, err := env.DB.PutCronJob(t.Context(), db.PutCronJob{ProjectID: project.ID, Name: "Inspect", Actor: "operator", Definition: cronHTTPDefinition(t)})
+	project := daemontest.SeedProject(t, env, "example-project")
+	other := daemontest.SeedProject(t, env, "other-project")
+	job, _, err := env.DB.PutCronJob(t.Context(), db.PutCronJob{ProjectID: project.ID, Name: "Inspect", Actor: "operator", Definition: daemontest.CronHTTPDefinition(t)})
 	require.NoError(t, err)
-	otherJob, _, err := env.DB.PutCronJob(t.Context(), db.PutCronJob{ProjectID: other.ID, Name: "Inspect", Actor: "operator", Definition: cronHTTPDefinition(t)})
+	otherJob, _, err := env.DB.PutCronJob(t.Context(), db.PutCronJob{ProjectID: other.ID, Name: "Inspect", Actor: "operator", Definition: daemontest.CronHTTPDefinition(t)})
 	require.NoError(t, err)
 	issues := make([]string, 3)
 	for n := range issues {
@@ -139,9 +142,9 @@ func TestCronFleetRunReads(t *testing.T) {
 // it.
 func TestCronFleetHostAuthorization(t *testing.T) {
 	env := testenv.New(t)
-	project := seedProject(t, env, "example-project")
+	project := daemontest.SeedProject(t, env, "example-project")
 	host := &capabilitiesReadHost{projectID: project.ID}
-	server := daemon.NewServer(daemon.ServerConfig{DB: env.DB, HostAccess: host})
+	server := daemon.NewServer(httpd.Config{DB: env.DB, HostAccess: host})
 	t.Cleanup(func() { require.NoError(t, server.Close()) })
 	scoped := fmt.Sprintf("?project_ids=%d", project.ID)
 	projectRuns := fmt.Sprintf("/api/v1/projects/%d/cron/runs", project.ID)
@@ -164,7 +167,7 @@ func TestCronFleetHostAuthorization(t *testing.T) {
 	} {
 		before := len(host.calls)
 		request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, tc.target, nil)
-		request = request.WithContext(daemon.WithPrincipal(request.Context(), daemon.Principal{Kind: daemon.PrincipalHost, Subject: "reader", Actor: "reader"}))
+		request = request.WithContext(httpd.WithPrincipal(request.Context(), httpd.Principal{Kind: httpd.PrincipalHost, Subject: "reader", Actor: "reader"}))
 		response := httptest.NewRecorder()
 		server.Handler().ServeHTTP(response, request)
 		require.Equalf(t, tc.want, response.Code, "%s: %s", tc.target, response.Body.String())

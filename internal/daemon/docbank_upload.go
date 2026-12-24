@@ -13,6 +13,8 @@ import (
 
 	"github.com/danielgtaylor/huma/v2"
 	"github.com/danielgtaylor/huma/v2/adapters/humago"
+
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/federationsigning"
 	"go.kenn.io/kata/internal/metadata"
@@ -24,27 +26,27 @@ func attachmentRawBody(ctx huma.Context, next func(huma.Context)) {
 	next(huma.WithContext(ctx, context.WithValue(ctx.Context(), attachmentUploadContextKey{}, http.MaxBytesReader(w, r.Body, federationsigning.AttachmentMaxBodyBytes))))
 }
 
-func uploadDocbankAttachment(ctx context.Context, cfg ServerConfig, iss db.Issue, name string, reader io.Reader, recheck func() error) (metadata.Attachment, error) {
+func uploadDocbankAttachment(ctx context.Context, cfg httpd.Config, iss db.Issue, name string, reader io.Reader, recheck func() error) (metadata.Attachment, error) {
 	if cfg.Docbank == nil {
-		return metadata.Attachment{}, attachmentError(503, "docbank_not_configured")
+		return metadata.Attachment{}, httpd.AttachmentError(503, "docbank_not_configured")
 	}
 	e := metadata.Attachment{Name: name}
 	file, err := os.CreateTemp("", "kata-attachment-*")
 	if err != nil {
-		return metadata.Attachment{}, internalAPIError(err)
+		return metadata.Attachment{}, httpd.InternalAPIError(err)
 	}
 	defer func() { _ = file.Close(); _ = os.Remove(file.Name()) }()
 	hash := sha256.New()
 	e.Size, err = io.Copy(io.MultiWriter(file, hash), reader)
 	if _, ok := errors.AsType[*http.MaxBytesError](err); ok {
-		return metadata.Attachment{}, attachmentError(413, "attachment_too_large")
+		return metadata.Attachment{}, httpd.AttachmentError(413, "attachment_too_large")
 	}
 	if err != nil {
-		return metadata.Attachment{}, internalAPIError(err)
+		return metadata.Attachment{}, httpd.InternalAPIError(err)
 	}
 	sha := hex.EncodeToString(hash.Sum(nil))
 	if _, err = file.Seek(0, io.SeekStart); err != nil {
-		return metadata.Attachment{}, internalAPIError(err)
+		return metadata.Attachment{}, httpd.InternalAPIError(err)
 	}
 	if recheck != nil {
 		if err := recheck(); err != nil {

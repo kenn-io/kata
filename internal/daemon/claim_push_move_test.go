@@ -10,8 +10,10 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+
 	"go.kenn.io/kata/internal/config"
-	"go.kenn.io/kata/internal/daemon"
+	"go.kenn.io/kata/internal/daemon/daemontest"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/federation"
 	"go.kenn.io/kata/internal/testenv"
@@ -39,7 +41,7 @@ func newMoveClaimFixture(t *testing.T, names ...string) *moveClaimFixture {
 		require.NoError(t, err)
 		f.hubProjects = append(f.hubProjects, p)
 	}
-	f.spoke = testenv.New(t, func(cfg *daemon.ServerConfig) {
+	f.spoke = testenv.New(t, func(cfg *httpd.Config) {
 		cfg.FederationPushPending = federation.DirectSpokePushPending(cfg.DB, cfg.Publish().Events, cfg.FederationCredentials)
 	})
 	for _, h := range f.hubProjects {
@@ -71,7 +73,7 @@ func (f *moveClaimFixture) move(t *testing.T, issue db.Issue, from, to int) db.I
 
 func (f *moveClaimFixture) claim(t *testing.T, project int, issue db.Issue) {
 	t.Helper()
-	resp, raw := envDoRaw(t, f.spoke, http.MethodPost, issuePathRef(f.projects[project].ID, issue.ShortID, "actions/claim"), map[string]any{"actor": "tester", "if_unowned": true, "ttl_seconds": 120}, nil)
+	resp, raw := daemontest.EnvDoRaw(t, f.spoke, http.MethodPost, daemontest.IssuePathRef(f.projects[project].ID, issue.ShortID, "actions/claim"), map[string]any{"actor": "tester", "if_unowned": true, "ttl_seconds": 120}, nil)
 	require.Equal(t, http.StatusOK, resp.StatusCode, string(raw))
 }
 
@@ -166,7 +168,7 @@ func TestClaimMovedAcrossPushPagesRefusedAfterProgress(t *testing.T) {
 	f.fillPushPage(t, 2)
 	target := f.move(t, f.issue(t, 1, "second"), 1, 2)
 	require.NoError(t, config.DeleteFederationCredential(f.projects[1].UID))
-	resp, raw := envDoRaw(t, f.spoke, http.MethodPost, issuePathRef(f.projects[2].ID, target.ShortID, "actions/claim"), map[string]any{"actor": "tester", "if_unowned": true, "ttl_seconds": 120}, nil)
+	resp, raw := daemontest.EnvDoRaw(t, f.spoke, http.MethodPost, daemontest.IssuePathRef(f.projects[2].ID, target.ShortID, "actions/claim"), map[string]any{"actor": "tester", "if_unowned": true, "ttl_seconds": 120}, nil)
 	require.Equal(t, http.StatusServiceUnavailable, resp.StatusCode, string(raw))
 	require.Empty(t, f.pending(t, 0), "the first source delivered before the refusal")
 	require.Len(t, f.pending(t, 1), 1, "the undeliverable source creation stays pending")
@@ -207,8 +209,8 @@ func TestClaimMovedCycleThroughThirdProject(t *testing.T) {
 		issue := f.issue(t, 0, "stalled")
 		moved := f.move(t, f.move(t, f.move(t, issue, 0, 1), 1, 2), 2, 1)
 		require.NoError(t, config.DeleteFederationCredential(f.projects[0].UID))
-		resp, raw := envDoRaw(t, f.spoke, http.MethodPost, issuePathRef(f.projects[1].ID, moved.ShortID, "actions/claim"), map[string]any{"actor": "tester", "if_unowned": true, "ttl_seconds": 120}, nil)
-		assertAPIError(t, resp.StatusCode, raw, http.StatusServiceUnavailable, "federation_offline")
+		resp, raw := daemontest.EnvDoRaw(t, f.spoke, http.MethodPost, daemontest.IssuePathRef(f.projects[1].ID, moved.ShortID, "actions/claim"), map[string]any{"actor": "tester", "if_unowned": true, "ttl_seconds": 120}, nil)
+		daemontest.AssertAPIError(t, resp.StatusCode, raw, http.StatusServiceUnavailable, "federation_offline")
 		require.Len(t, f.pending(t, 0), 1)
 	})
 
@@ -339,7 +341,7 @@ func TestClaimMovedSourceRateLimitedPreservesBusy(t *testing.T) {
 	}))
 	t.Cleanup(front.Close)
 
-	spoke := testenv.New(t, func(cfg *daemon.ServerConfig) {
+	spoke := testenv.New(t, func(cfg *httpd.Config) {
 		cfg.FederationPushPending = federation.DirectSpokePushPending(cfg.DB, cfg.Publish().Events, cfg.FederationCredentials)
 	})
 	var projects []db.Project
@@ -359,8 +361,8 @@ func TestClaimMovedSourceRateLimitedPreservesBusy(t *testing.T) {
 	moved, err := spoke.DB.MoveIssueProject(t.Context(), db.MoveIssueProjectIn{IssueID: issue.ID, FromProjectID: projects[0].ID, ToProjectID: projects[1].ID, IfMatchRev: issue.Revision, Actor: "tester"})
 	require.NoError(t, err)
 
-	resp, raw := envDoRaw(t, spoke, http.MethodPost, issuePathRef(projects[1].ID, moved.Issue.ShortID, "actions/claim"), map[string]any{"actor": "tester", "if_unowned": true, "ttl_seconds": 120}, nil)
-	assertAPIError(t, resp.StatusCode, raw, http.StatusTooManyRequests, "server_busy")
+	resp, raw := daemontest.EnvDoRaw(t, spoke, http.MethodPost, daemontest.IssuePathRef(projects[1].ID, moved.Issue.ShortID, "actions/claim"), map[string]any{"actor": "tester", "if_unowned": true, "ttl_seconds": 120}, nil)
+	daemontest.AssertAPIError(t, resp.StatusCode, raw, http.StatusTooManyRequests, "server_busy")
 	require.Equal(t, "7", resp.Header.Get("Retry-After"))
 	_, err = hub.DB.IssueByUID(t.Context(), issue.UID, db.IncludeDeletedNo)
 	require.ErrorIs(t, err, db.ErrNotFound)
@@ -370,8 +372,8 @@ func TestClaimMovedSourceRateLimitedPreservesBusy(t *testing.T) {
 // in excluded same-hub projects (so supplemental source tokens are attached)
 // without leaking those issues into the caller's exposure registry.
 func TestDirectSpokePushPendingResolvesLinksUnderRestrictedCaller(t *testing.T) {
-	hub := testenv.New(t, func(cfg *daemon.ServerConfig) {
-		cfg.AuthorizeFederationReference = func(context.Context, db.Transaction, daemon.HostFederationAccessRequest, daemon.HostFederationAccessRequest) error {
+	hub := testenv.New(t, func(cfg *httpd.Config) {
+		cfg.AuthorizeFederationReference = func(context.Context, db.Transaction, httpd.HostFederationAccessRequest, httpd.HostFederationAccessRequest) error {
 			return nil
 		}
 	})

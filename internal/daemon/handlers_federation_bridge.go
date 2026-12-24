@@ -10,14 +10,16 @@ import (
 	"strings"
 
 	"github.com/danielgtaylor/huma/v2"
+
 	"go.kenn.io/kata/internal/api"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/federationcoord"
 	"go.kenn.io/kata/internal/federationsigning"
 	"go.kenn.io/kata/internal/uid"
 )
 
-func registerRelayHandlers(humaAPI huma.API, cfg ServerConfig) {
+func registerRelayHandlers(humaAPI huma.API, cfg httpd.Config) {
 	huma.Register(humaAPI, huma.Operation{OperationID: "relayRootKeyTransitions", Method: http.MethodPost, Path: "/api/v1/projects/{project_id}/federation/relay/root-key-transitions", MaxBodyBytes: federationsigning.MaxBodyBytes}, func(ctx context.Context, in *api.RelayRootKeyTransitionsRequest) (*api.RelayRootKeyTransitionsResponse, error) {
 		ctx, _, err := authorizeRelayRequest(ctx, cfg, in.Authorization, in.ProjectID, "push", "relayRootKeyTransitions")
 		if err != nil {
@@ -26,7 +28,7 @@ func registerRelayHandlers(humaAPI huma.API, cfg ServerConfig) {
 		conflict := func() error {
 			return api.NewError(http.StatusConflict, "root_signing_key_conflict", "root signing key cannot be recovered from these transitions", "", nil)
 		}
-		project, err := activeProjectByID(ctx, cfg.DB, in.ProjectID)
+		project, err := httpd.ActiveProjectByID(ctx, cfg.DB, in.ProjectID)
 		if err != nil {
 			return nil, err
 		}
@@ -67,7 +69,7 @@ func registerRelayHandlers(humaAPI huma.API, cfg ServerConfig) {
 	})
 	huma.Register(humaAPI, huma.Operation{OperationID: "disconnectRelayEnrollment", Method: http.MethodPost, Path: "/api/v1/projects/{project_id}/federation/relay:disconnect", Summary: "Revoke only the presented relay transport grant"}, func(ctx context.Context, in *api.DisconnectRelayRequest) (*api.DisconnectRelayResponse, error) {
 		token := ""
-		if after, ok := strings.CutPrefix(in.Authorization, authBearerPrefix); ok {
+		if after, ok := strings.CutPrefix(in.Authorization, httpd.AuthBearerPrefix); ok {
 			token = after
 		}
 		revoker, ok := cfg.DB.(db.RelaySelfRevoker)
@@ -102,7 +104,7 @@ func registerRelayHandlers(humaAPI huma.API, cfg ServerConfig) {
 		ctx = db.WithRelayRequestedEpoch(ctx, in.Epoch)
 		checkpoint, err := store.CreateRelayReset(ctx, principal.RelayBindingUID, signer)
 		if err != nil {
-			return nil, relayTransportError(finishPeerFenceRejection(ctx, err))
+			return nil, relayTransportError(httpd.FinishPeerFenceRejection(ctx, err))
 		}
 		required, err := db.RelayResetRequiredFeatures(checkpoint.Snapshot)
 		if err != nil {
@@ -136,7 +138,7 @@ func registerRelayHandlers(humaAPI huma.API, cfg ServerConfig) {
 		ctx = db.WithRelayRequestedEpoch(ctx, in.Epoch)
 		envelopes, err := cfg.DB.PendingRelayDeliveries(ctx, principal.RelayBindingUID, in.Stream, in.Limit)
 		if err != nil {
-			return nil, relayTransportError(finishPeerFenceRejection(ctx, err))
+			return nil, relayTransportError(httpd.FinishPeerFenceRejection(ctx, err))
 		}
 		// Zero is a valid replay baseline. Durable per-hop acceptance rejects
 		// skipped prefixes and deduplicates the retained envelopes after lost ACKs.
@@ -190,13 +192,13 @@ func registerRelayHandlers(humaAPI huma.API, cfg ServerConfig) {
 	})
 }
 
-func authorizeRelayRequest(ctx context.Context, cfg ServerConfig, auth string, projectID int64, capability, operation string) (context.Context, federationPrincipal, error) {
-	ctx, principal, err := authorizeFederationRequest(ctx, cfg, auth, projectID, capability, federationTransportOperation(operation))
+func authorizeRelayRequest(ctx context.Context, cfg httpd.Config, auth string, projectID int64, capability, operation string) (context.Context, httpd.FederationPrincipal, error) {
+	ctx, principal, err := httpd.AuthorizeFederationRequest(ctx, cfg, auth, projectID, capability, httpd.FederationTransportOperation(operation))
 	if err != nil {
 		return ctx, principal, err
 	}
 	if principal.RelayProtocolVersion != db.RelayProtocolVersion || principal.RelayBindingUID == "" {
-		return ctx, principal, federationCredentialDenied()
+		return ctx, principal, httpd.FederationCredentialDenied()
 	}
 	return ctx, principal, nil
 }
@@ -206,12 +208,12 @@ func relayTransportError(err error) error {
 		return federationFeatureError(err)
 	}
 	if errors.Is(err, db.ErrCronPermissionDenied) {
-		return cronPermissionAPIError(err, http.StatusBadRequest)
+		return httpd.CronPermissionAPIError(err, http.StatusBadRequest)
 	}
 	if apiErr := relayCrossProjectLinksAPIError(err); apiErr != nil {
 		return apiErr
 	}
-	if apiErr := rootSigningKeyAPIError(err); apiErr != nil {
+	if apiErr := httpd.RootSigningKeyAPIError(err); apiErr != nil {
 		return apiErr
 	}
 	if apiErr := relayProjectTooLargeAPIError(err); apiErr != nil {
@@ -223,14 +225,14 @@ func relayTransportError(err error) error {
 	if errors.Is(err, db.ErrFederationResetBlockedByPendingPush) || errors.Is(err, db.ErrFederationResetBlockedByQuarantine) || errors.Is(err, db.ErrFederationResetBlockedByExternalRoot) {
 		return api.NewError(http.StatusConflict, "relay_reset_blocked", "relay reset is blocked by retained work or bindings", "", nil)
 	}
-	if errors.Is(err, db.ErrTransactionFinalizationFailed) || errors.Is(err, errHostFederationAccessUnavailable) {
+	if errors.Is(err, db.ErrTransactionFinalizationFailed) || errors.Is(err, httpd.ErrHostFederationAccessUnavailable) {
 		return api.NewError(http.StatusServiceUnavailable, "access_unavailable", "relay storage or authorization is unavailable", "", nil)
 	}
 	if errors.Is(err, db.ErrNotFound) {
-		return federationCredentialDenied()
+		return httpd.FederationCredentialDenied()
 	}
-	if errors.Is(err, ErrHostAccessDenied) {
-		return projectAccessDenied()
+	if errors.Is(err, httpd.ErrHostAccessDenied) {
+		return httpd.ProjectAccessDenied()
 	}
 	if errors.Is(err, db.ErrRemoteEventConflict) {
 		return api.NewError(http.StatusConflict, "relay_conflict", "relay source identity conflicts with retained content", "", nil)
@@ -241,7 +243,7 @@ func relayTransportError(err error) error {
 	}
 	if apiErr, ok := errors.AsType[*api.APIError](err); ok {
 		if apiErr.Status == http.StatusForbidden || apiErr.Status == http.StatusNotFound {
-			return projectAccessDenied()
+			return httpd.ProjectAccessDenied()
 		}
 		if apiErr.Status == http.StatusServiceUnavailable {
 			return api.NewError(http.StatusServiceUnavailable, "access_unavailable", "relay storage or authorization is unavailable", "", nil)
@@ -270,10 +272,10 @@ func relayProjectLinksCheckError(err error) error {
 	if errors.Is(err, db.ErrNotFound) {
 		return api.NewError(http.StatusNotFound, "project_not_found", "project not found", "", nil)
 	}
-	return internalAPIError(err)
+	return httpd.InternalAPIError(err)
 }
 
-func createRelayEnrollment(ctx context.Context, cfg ServerConfig, in *api.CreateFederationEnrollmentRequest) (*api.CreateFederationEnrollmentResponse, error) {
+func createRelayEnrollment(ctx context.Context, cfg httpd.Config, in *api.CreateFederationEnrollmentRequest) (*api.CreateFederationEnrollmentResponse, error) {
 	if in.Body.SpokeName != "" {
 		return nil, api.NewError(http.StatusBadRequest, "validation", "spoke_name requires daemon-owner enrollment; ask the hub owner to name an existing relay spoke", "", nil)
 	}
@@ -281,8 +283,8 @@ func createRelayEnrollment(ctx context.Context, cfg ServerConfig, in *api.Create
 	if options.ProtocolVersion != db.RelayProtocolVersion || in.Body.ProjectID == nil || *in.Body.ProjectID <= 0 || !uid.Valid(in.Body.SpokeInstanceUID) || in.Body.AllowAdoptionSnapshotAuthors {
 		return nil, api.NewError(http.StatusBadRequest, "validation", "relay requires a supported protocol, one project and a valid peer", "", nil)
 	}
-	principal, ok := PrincipalFromContext(ctx)
-	if !ok || principal.Kind != PrincipalDBToken || principal.TokenID <= 0 || principal.Scope != nil {
+	principal, ok := httpd.PrincipalFromContext(ctx)
+	if !ok || principal.Kind != httpd.PrincipalDBToken || principal.TokenID <= 0 || principal.Scope != nil {
 		return nil, api.NewError(http.StatusForbidden, "relay_user_credential_required", "relay enrollment requires an ordinary user credential", "", nil)
 	}
 	if in.Body.Actor != "" && in.Body.Actor != principal.Actor {
@@ -292,7 +294,7 @@ func createRelayEnrollment(ctx context.Context, cfg ServerConfig, in *api.Create
 	if err != nil || caps != "claim,pull,push" {
 		return nil, api.NewError(http.StatusBadRequest, "validation", "relay requires claim,pull,push capabilities", "", nil)
 	}
-	ctx, err = authorizeHostProjectScope(ctx, []int64{*in.Body.ProjectID}, nil, false)
+	ctx, err = httpd.AuthorizeHostProjectScope(ctx, []int64{*in.Body.ProjectID}, nil, false)
 	if err != nil {
 		return nil, err
 	}
@@ -317,7 +319,7 @@ func createRelayEnrollment(ctx context.Context, cfg ServerConfig, in *api.Create
 		return nil, apiErr
 	}
 	if errors.Is(err, db.ErrNotFound) {
-		return nil, projectAccessDenied()
+		return nil, httpd.ProjectAccessDenied()
 	}
 	if err != nil {
 		return nil, relayTransportError(err)
@@ -370,8 +372,8 @@ func signerRootPin(projectUID string, signer db.RootAttributionSigner) db.RootKe
 	return db.RootKeyPin{ProjectUID: projectUID, AuthorityUID: signer.AuthorityUID, KeyID: db.RootPublicKeyID(public), PublicKey: public}
 }
 
-func relayHandshake(ctx context.Context, store db.Storage, signing *RootSigning, projectID int64, peer string, serveDownstream bool) (*api.RelayHandshake, error) {
-	project, err := activeProjectByID(ctx, store, projectID)
+func relayHandshake(ctx context.Context, store db.Storage, signing *httpd.RootSigning, projectID int64, peer string, serveDownstream bool) (*api.RelayHandshake, error) {
+	project, err := httpd.ActiveProjectByID(ctx, store, projectID)
 	if err != nil {
 		return nil, err
 	}
@@ -411,11 +413,11 @@ func relayHandshake(ctx context.Context, store db.Storage, signing *RootSigning,
 	if binding.Role == db.FederationRoleSpoke && binding.RelayConfig != nil {
 		c := binding.RelayConfig
 		if err := c.Validate(store.InstanceUID()); err != nil || !c.ServeDownstream || c.UpstreamRevoked || !binding.PushEnabled || c.AuthorityUID != pin.AuthorityUID {
-			return nil, projectAccessDenied()
+			return nil, httpd.ProjectAccessDenied()
 		}
 		path = slices.Clone(c.HubPath)
 	} else if binding.Role != db.FederationRoleHub || pin.AuthorityUID != store.InstanceUID() {
-		return nil, projectAccessDenied()
+		return nil, httpd.ProjectAccessDenied()
 	}
 	if !binding.Enabled || peer == store.InstanceUID() || slices.Contains(path, peer) || len(path) > db.MaxRelayHubs || (serveDownstream && len(path) == db.MaxRelayHubs) {
 		return nil, api.NewError(http.StatusBadRequest, "validation", "relay peer would exceed the hub limit or create a cycle", "", nil)

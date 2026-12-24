@@ -3,7 +3,6 @@ package daemon
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -12,9 +11,12 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+
 	"go.kenn.io/kata/internal/api"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/sqlitestore"
+	"go.kenn.io/kata/internal/testfix"
 )
 
 type blockingResponseWriter struct {
@@ -32,177 +34,6 @@ func (w *blockingResponseWriter) Write(body []byte) (int, error) {
 	return w.body.Write(body)
 }
 func (w *blockingResponseWriter) Flush() {}
-
-func TestScopedEventPayloadPreservesTypedEmitterFields(t *testing.T) {
-	tests := []struct {
-		name      string
-		eventType string
-		payload   string
-		want      map[string]any
-	}{
-		{
-			name:      "close preserves transcript and strips subject",
-			eventType: "issue.closed",
-			payload:   `{"transcript":{"agent":"codex","session_id":"00000000-0000-4000-8000-000000000001"},"idempotency_key":"private-retry-key","actor_subject":"opaque-host-subject"}`,
-			want:      map[string]any{"evidence": nil, "transcript": map[string]any{"agent": "codex", "session_id": "00000000-0000-4000-8000-000000000001"}},
-		},
-		{
-			name:      "metadata diff and revision",
-			eventType: "issue.metadata_updated",
-			payload:   `{"diff":{"work.attention":"ok"},"revision_new":4,"updated_at":"2026-09-15T01:02:03Z"}`,
-			want: map[string]any{
-				"diff":         map[string]any{"work.attention": "ok"},
-				"revision_new": float64(4),
-				"updated_at":   "2026-09-15T01:02:03Z",
-			},
-		},
-		{
-			name:      "comment edit timestamp",
-			eventType: "issue.comment_edited",
-			payload:   `{"comment_uid":"comment-1","body":"updated","edited_at":"2026-09-15T01:02:03Z"}`,
-			want: map[string]any{
-				"comment_uid": "comment-1",
-				"body":        "updated",
-				"edited_at":   "2026-09-15T01:02:03Z",
-			},
-		},
-		{
-			name:      "scheduled date reached",
-			eventType: "issue.scheduled_reached",
-			payload:   `{"field":"scheduled_on","value":"2026-09-16","timezone":"UTC","instant":"2026-09-16T00:00:00Z"}`,
-			want: map[string]any{
-				"field":    "scheduled_on",
-				"value":    "2026-09-16",
-				"timezone": "UTC",
-				"instant":  "2026-09-16T00:00:00Z",
-			},
-		},
-		{
-			name:      "cleared priority",
-			eventType: "issue.priority_cleared",
-			payload:   `{"old_priority":2,"updated_at":"2026-09-15T01:02:03Z"}`,
-			want: map[string]any{
-				"old_priority": float64(2),
-				"updated_at":   "2026-09-15T01:02:03Z",
-			},
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			projected, projectable := scopedEventPayload(db.Event{Type: tt.eventType, Payload: tt.payload})
-			require.True(t, projectable, "known event type must project")
-			var got map[string]any
-			require.NoError(t, json.Unmarshal([]byte(projected), &got))
-			require.Equal(t, tt.want, got)
-		})
-	}
-}
-
-func TestProjectIssueScopedEventRequiresRecordedProject(t *testing.T) {
-	issueID := int64(7)
-	event := db.Event{
-		ID:         11,
-		ProjectUID: "outside-project-uid",
-		IssueID:    &issueID,
-		Type:       "issue.updated",
-		Payload:    `{"title":"Old project title"}`,
-	}
-
-	_, ok := projectIssueScopedEvent(event, map[int64]struct{}{issueID: {}}, "granted-project-uid")
-
-	require.False(t, ok)
-}
-
-func TestScopedEventPayloadRejectsUnknownTypeWithEmptyPayload(t *testing.T) {
-	_, ok := scopedEventPayload(db.Event{Type: "issue.future_mutation"})
-	require.False(t, ok)
-}
-
-// TestScopedEventPayloadProjectsLifecycleAndMoveEvents pins the typed
-// projection for the ladder verbs and cross-project moves. The emitters
-// (sqlitestore queries_delete.go / queries_move.go and their pgstore twins)
-// write fixed payload shapes: soft_deleted carries deleted_at; restored
-// carries restored_at + updated_at; moved carries the issue, both project
-// UIDs, both short ids, and updated_at. The scoped projection keeps the
-// timestamps plus the arrival identity inside the client's own project
-// and strips the source project's UID and short id — coordinates of a
-// project the scope cannot see.
-func TestScopedEventPayloadProjectsLifecycleAndMoveEvents(t *testing.T) {
-	tests := []struct {
-		name      string
-		eventType string
-		payload   string
-		want      string
-	}{
-		{
-			name:      "soft delete timestamp and reason",
-			eventType: "issue.soft_deleted",
-			payload:   `{"deleted_at":"2026-09-15T01:02:03Z","reason":"duplicate of the import task"}`,
-			want:      `{"deleted_at":"2026-09-15T01:02:03Z","reason":"duplicate of the import task"}`,
-		},
-		{
-			name:      "restore timestamps",
-			eventType: "issue.restored",
-			payload:   `{"restored_at":"2026-09-15T01:02:03Z","updated_at":"2026-09-15T01:02:04Z"}`,
-			want:      `{"restored_at":"2026-09-15T01:02:03Z","updated_at":"2026-09-15T01:02:04Z"}`,
-		},
-		{
-			name:      "move keeps arrival identity, strips source project",
-			eventType: "issue.moved",
-			payload: `{"issue_uid":"01ARZ3NDEKTSV4RRFFQ69G5FAVX","from_project_uid":"01ARZ3NDEKTSV4RRFFQ69G5FAVA",` +
-				`"from_short_id":"ab12","to_project_uid":"01ARZ3NDEKTSV4RRFFQ69G5FAVB","to_short_id":"cd34",` +
-				`"updated_at":"2026-09-15T01:02:03Z"}`,
-			want: `{"to_project_uid":"01ARZ3NDEKTSV4RRFFQ69G5FAVB","to_short_id":"cd34",` +
-				`"updated_at":"2026-09-15T01:02:03Z"}`,
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			projected, ok := scopedEventPayload(db.Event{Type: tt.eventType, Payload: tt.payload})
-			require.True(t, ok, "lifecycle/move event type must project")
-			require.JSONEq(t, tt.want, projected)
-		})
-	}
-}
-
-// TestProjectIssueScopedEventAcceptsLifecycleAndMoveEvents covers the
-// envelope-level projection: an in-scope lifecycle or move event must be
-// delivered (not fail closed into a scoped reset) once its payload type is
-// known, and the redaction of ContentHash / OriginInstanceUID still applies.
-func TestProjectIssueScopedEventAcceptsLifecycleAndMoveEvents(t *testing.T) {
-	issueID := int64(9)
-	tests := []struct {
-		eventType string
-		payload   string
-	}{
-		{eventType: "issue.soft_deleted", payload: `{"deleted_at":"2026-09-15T01:02:03Z"}`},
-		{eventType: "issue.restored", payload: `{"restored_at":"2026-09-15T01:02:03Z","updated_at":"2026-09-15T01:02:03Z"}`},
-		{eventType: "issue.moved", payload: `{"from_project_uid":"01ARZ3NDEKTSV4RRFFQ69G5FAVA","to_project_uid":"granted-project-uid","to_short_id":"cd34","updated_at":"2026-09-15T01:02:03Z"}`},
-	}
-	for _, tt := range tests {
-		t.Run(tt.eventType, func(t *testing.T) {
-			event := db.Event{
-				ID: 21, ProjectUID: "granted-project-uid", IssueID: &issueID,
-				Type: tt.eventType, Payload: tt.payload,
-				ContentHash: "sha-secret", OriginInstanceUID: "instance-uid",
-			}
-			projected, ok := projectIssueScopedEvent(event, map[int64]struct{}{issueID: {}}, "granted-project-uid")
-			require.True(t, ok, "in-scope lifecycle/move event must stay visible")
-			require.Empty(t, projected.ContentHash)
-			require.Empty(t, projected.OriginInstanceUID)
-			require.NotContains(t, projected.Payload, "from_project_uid")
-		})
-	}
-}
-
-func TestScopedLinksChangedReportPayloadRequiresPairedAuthorizedUIDs(t *testing.T) {
-	payload := `{"related_added":["hidden-short-id"],"related_added_uids":[]}`
-	projected := scopedLinksChangedReportPayload(payload, map[string]struct{}{"allowed-uid": {}})
-	require.Empty(t, projected)
-	require.NotContains(t, projected, "hidden-short-id")
-}
 
 type maxJumpStorage struct {
 	db.Storage
@@ -225,8 +56,8 @@ func TestReadVisibleEventsDoesNotHydrateUIDsWithoutCompoundLinkEvents(t *testing
 	t.Cleanup(func() { require.NoError(t, store.Close()) })
 	project, err := store.CreateProject(t.Context(), "example-project")
 	require.NoError(t, err)
-	root := createScopedAuthIssue(t, store, project.ID, "Root", nil)
-	_ = createScopedAuthIssue(t, store, project.ID, "Child", &root)
+	root := testfix.CreateIssue(t, store, project.ID, "Root", nil)
+	_ = testfix.CreateIssue(t, store, project.ID, "Child", &root)
 	expiresAt := time.Now().UTC().Add(time.Hour)
 	token, _, err := store.CreateAPIToken(t.Context(), db.CreateAPITokenParams{
 		PlaintextToken: "worker-token", Actor: "worker-a", AdminActor: db.BootstrapActor,
@@ -237,7 +68,7 @@ func TestReadVisibleEventsDoesNotHydrateUIDsWithoutCompoundLinkEvents(t *testing
 	})
 	require.NoError(t, err)
 	wrapped := &issueByIDCountingStorage{Storage: store}
-	ctx := WithPrincipal(t.Context(), principalFromAPIToken(token))
+	ctx := httpd.WithPrincipal(t.Context(), httpd.PrincipalFromAPIToken(token))
 
 	_, _, _, err = readVisibleEvents(ctx, wrapped, db.EventsAfterParams{ProjectID: project.ID, Limit: 100}, 0)
 
@@ -257,7 +88,7 @@ func TestReadVisibleEventsNeverJumpsToSeparateMaxRead(t *testing.T) {
 	t.Cleanup(func() { require.NoError(t, store.Close()) })
 	project, err := store.CreateProject(t.Context(), "example-project")
 	require.NoError(t, err)
-	root := createScopedAuthIssue(t, store, project.ID, "Root", nil)
+	root := testfix.CreateIssue(t, store, project.ID, "Root", nil)
 	expiresAt := time.Now().UTC().Add(time.Hour)
 	token, _, err := store.CreateAPIToken(t.Context(), db.CreateAPITokenParams{
 		PlaintextToken: "worker-token", Actor: "worker-a", AdminActor: db.BootstrapActor,
@@ -268,8 +99,8 @@ func TestReadVisibleEventsNeverJumpsToSeparateMaxRead(t *testing.T) {
 	})
 	require.NoError(t, err)
 	wrapped := &maxJumpStorage{Storage: store}
-	ctx := WithPrincipal(t.Context(), Principal{
-		Kind: PrincipalDBToken, Actor: token.Actor, TokenID: token.ID,
+	ctx := httpd.WithPrincipal(t.Context(), httpd.Principal{
+		Kind: httpd.PrincipalDBToken, Actor: token.Actor, TokenID: token.ID,
 		Scope: token.Scope, ExpiresAt: token.ExpiresAt,
 	})
 
@@ -304,12 +135,12 @@ func TestReadVisibleEventsScopedEmptyWindowAdvancesCursorToThroughID(t *testing.
 	t.Cleanup(func() { require.NoError(t, store.Close()) })
 	project, err := store.CreateProject(t.Context(), "example-project")
 	require.NoError(t, err)
-	root := createScopedAuthIssue(t, store, project.ID, "Root", nil)
+	root := testfix.CreateIssue(t, store, project.ID, "Root", nil)
 	through, err := store.MaxEventID(t.Context())
 	require.NoError(t, err)
 	require.Greater(t, through, int64(0))
 	lastSent := through - 1
-	ctx := withScopedAuthorizationTestPrincipal(t, store, project, root)
+	ctx := httpd.WithPrincipal(t.Context(), httpd.PrincipalFromAPIToken(testfix.CreateScopedToken(t, store, project, root)))
 	wrapped := &purgedWindowStorage{Storage: store}
 
 	rows, scannedTo, resetTo, err := readVisibleEvents(ctx, wrapped, db.EventsAfterParams{
@@ -331,23 +162,23 @@ func TestLivePhaseScopedPurgedWindowTerminatesDrain(t *testing.T) {
 	t.Cleanup(func() { require.NoError(t, store.Close()) })
 	project, err := store.CreateProject(t.Context(), "example-project")
 	require.NoError(t, err)
-	root := createScopedAuthIssue(t, store, project.ID, "Root", nil)
+	root := testfix.CreateIssue(t, store, project.ID, "Root", nil)
 	through, err := store.MaxEventID(t.Context())
 	require.NoError(t, err)
 	require.Greater(t, through, int64(0))
 	lastSent := through - 1
 
-	ctx, cancel := context.WithCancel(withScopedAuthorizationTestPrincipal(t, store, project, root))
+	ctx, cancel := context.WithCancel(httpd.WithPrincipal(t.Context(), httpd.PrincipalFromAPIToken(testfix.CreateScopedToken(t, store, project, root))))
 	defer cancel()
 	wrapped := &purgedWindowStorage{Storage: store}
 	response := httptest.NewRecorder()
-	messages := make(chan StreamMsg, 1)
-	messages <- NewEventMsg(project.ID, db.Event{ID: through})
+	messages := make(chan httpd.StreamMsg, 1)
+	messages <- httpd.NewEventMsg(project.ID, db.Event{ID: through})
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
 		runLivePhase(ctx, livePhaseDeps{
-			w: response, flusher: response, cfg: ServerConfig{DB: wrapped}, ch: messages,
+			w: response, flusher: response, cfg: httpd.Config{DB: wrapped}, ch: messages,
 		}, project.ID, lastSent)
 	}()
 
@@ -370,9 +201,9 @@ func TestScopedEventFrameDoesNotBlockWritesWhileClientStalls(t *testing.T) {
 	t.Cleanup(func() { require.NoError(t, store.Close()) })
 	project, err := store.CreateProject(t.Context(), "example-project")
 	require.NoError(t, err)
-	root := createScopedAuthIssue(t, store, project.ID, "Root", nil)
-	child := createScopedAuthIssue(t, store, project.ID, "Child", &root)
-	ctx := withScopedAuthorizationTestPrincipal(t, store, project, root)
+	root := testfix.CreateIssue(t, store, project.ID, "Root", nil)
+	child := testfix.CreateIssue(t, store, project.ID, "Child", &root)
+	ctx := httpd.WithPrincipal(t.Context(), httpd.PrincipalFromAPIToken(testfix.CreateScopedToken(t, store, project, root)))
 	writer := &blockingResponseWriter{
 		header: make(http.Header), entered: make(chan struct{}), release: make(chan struct{}),
 	}
@@ -407,9 +238,9 @@ func TestScopedPollBoundsHiddenEventScanAndResumesCursor(t *testing.T) {
 	t.Cleanup(func() { require.NoError(t, store.Close()) })
 	project, err := store.CreateProject(t.Context(), "example-project")
 	require.NoError(t, err)
-	root := createScopedAuthIssue(t, store, project.ID, "Root", nil)
-	hidden := createScopedAuthIssue(t, store, project.ID, "Outside", nil)
-	ctx := withScopedAuthorizationTestPrincipal(t, store, project, root)
+	root := testfix.CreateIssue(t, store, project.ID, "Root", nil)
+	hidden := testfix.CreateIssue(t, store, project.ID, "Outside", nil)
+	ctx := httpd.WithPrincipal(t.Context(), httpd.PrincipalFromAPIToken(testfix.CreateScopedToken(t, store, project, root)))
 	afterID, err := store.MaxEventID(t.Context())
 	require.NoError(t, err)
 	const scanLimit = 5
@@ -428,7 +259,7 @@ func TestScopedPollBoundsHiddenEventScanAndResumesCursor(t *testing.T) {
 	})
 	require.NoError(t, err)
 	for _, filter := range []db.EventTypeFilter{{}, {Prefixes: []string{"issue."}}} {
-		cfg := ServerConfig{DB: store, scopedPollScanLimit: scanLimit}
+		cfg := httpd.Config{DB: store, ScopedPollScanLimit: scanLimit}
 		first, err := doPollEvents(ctx, cfg, afterID, api.OptionalInt{IsSet: true, Value: 1}, project.ID, filter)
 		require.NoError(t, err)
 		require.False(t, first.Body.ResetRequired)
@@ -451,8 +282,8 @@ func TestProjectRestrictedPollScansForSparseMatches(t *testing.T) {
 	require.NoError(t, err)
 	private, err := store.CreateProject(t.Context(), "hidden-project")
 	require.NoError(t, err)
-	root := createScopedAuthIssue(t, store, project.ID, "Root", nil)
-	moving := createScopedAuthIssue(t, store, project.ID, "Moving", nil)
+	root := testfix.CreateIssue(t, store, project.ID, "Root", nil)
+	moving := testfix.CreateIssue(t, store, project.ID, "Moving", nil)
 	afterID, err := store.MaxEventID(t.Context())
 	require.NoError(t, err)
 	comment := func(times int) {
@@ -482,7 +313,7 @@ func TestProjectRestrictedPollScansForSparseMatches(t *testing.T) {
 	ctx := db.WithAuthorizedProjects(t.Context(), []string{project.UID})
 	poll := func(after int64, eventType string) api.PollEventsBody {
 		t.Helper()
-		page, err := doPollEvents(ctx, ServerConfig{DB: store, scopedPollScanLimit: 4}, after,
+		page, err := doPollEvents(ctx, httpd.Config{DB: store, ScopedPollScanLimit: 4}, after,
 			api.OptionalInt{IsSet: true, Value: 1}, 0, db.EventTypeFilter{Prefixes: []string{eventType}})
 		require.NoError(t, err)
 		return page.Body
@@ -535,13 +366,13 @@ func TestScopedPollAuthorizesMembershipAfterReadingEvents(t *testing.T) {
 	t.Cleanup(func() { require.NoError(t, store.Close()) })
 	project, err := store.CreateProject(t.Context(), "example-project")
 	require.NoError(t, err)
-	root := createScopedAuthIssue(t, store, project.ID, "Root", nil)
-	child := createScopedAuthIssue(t, store, project.ID, "Child", &root)
-	ctx := withScopedAuthorizationTestPrincipal(t, store, project, root)
+	root := testfix.CreateIssue(t, store, project.ID, "Root", nil)
+	child := testfix.CreateIssue(t, store, project.ID, "Child", &root)
+	ctx := httpd.WithPrincipal(t.Context(), httpd.PrincipalFromAPIToken(testfix.CreateScopedToken(t, store, project, root)))
 	afterID, err := store.MaxEventID(t.Context())
 	require.NoError(t, err)
 	wrapped := &reparentBeforeEventsStorage{Storage: store, childID: child.ID, rootID: root.ID}
-	response, err := doPollEvents(ctx, ServerConfig{DB: wrapped}, afterID, api.OptionalInt{}, project.ID, db.EventTypeFilter{})
+	response, err := doPollEvents(ctx, httpd.Config{DB: wrapped}, afterID, api.OptionalInt{}, project.ID, db.EventTypeFilter{})
 	require.NoError(t, err)
 	require.Empty(t, response.Body.Events, "events written after a child leaves the subtree must stay hidden")
 	require.True(t, response.Body.ResetRequired)
@@ -555,9 +386,9 @@ func TestReadVisibleEventsBudgetsHiddenRows(t *testing.T) {
 	require.NoError(t, err)
 	hiddenProject, err := store.CreateProject(t.Context(), "hidden-project")
 	require.NoError(t, err)
-	root := createScopedAuthIssue(t, store, project.ID, "Granted root", nil)
-	hidden := createScopedAuthIssue(t, store, hiddenProject.ID, "Unrelated issue", nil)
-	ctx := withScopedAuthorizationTestPrincipal(t, store, project, root)
+	root := testfix.CreateIssue(t, store, project.ID, "Granted root", nil)
+	hidden := testfix.CreateIssue(t, store, hiddenProject.ID, "Unrelated issue", nil)
+	ctx := httpd.WithPrincipal(t.Context(), httpd.PrincipalFromAPIToken(testfix.CreateScopedToken(t, store, project, root)))
 	_, event, err := store.CreateComment(t.Context(), db.CreateCommentParams{
 		IssueID: hidden.ID, Author: "coordinator", Body: "Unrelated update",
 	})
@@ -598,8 +429,8 @@ func TestReadVisibleEventsBudgetsHiddenRows(t *testing.T) {
 		wantCursor int64
 		wantReset  int64
 	}{
-		{"poll partial cursor", event.ID, 0, pollLimitDefault, pollLimitMax, event.ID + pollLimitMax, 0},
-		{"poll resumes", event.ID + pollLimitMax, 0, pollLimitDefault, pollLimitMax, event.ID + 2*pollLimitMax, 0},
+		{"poll partial cursor", event.ID, 0, httpd.PollLimitDefault, httpd.PollLimitMax, event.ID + httpd.PollLimitMax, 0},
+		{"poll resumes", event.ID + httpd.PollLimitMax, 0, httpd.PollLimitDefault, httpd.PollLimitMax, event.ID + 2*httpd.PollLimitMax, 0},
 		{"SSE replay resets", event.ID, through, sseDrainCap + 1, 0, through, through},
 		{"SSE live resets", event.ID, through, sseLiveBatch, 0, through, through},
 		{"SSE completed window", through - sseLiveBatch, through, sseLiveBatch, 0, through, 0},

@@ -13,6 +13,8 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/pgstore"
 	"go.kenn.io/kata/internal/db/sqlitestore"
@@ -267,7 +269,7 @@ func FuzzNotificationProjectionWhitespace(f *testing.F) {
 			return
 		}
 		raw := jsontext.Value(space + `{"metadata":{"notify.reader":` + string(slot) + `},"other":1}`)
-		got, e := walkNotificationJSON(raw, func(value jsontext.Value) (bool, error) { return len(notification.References(value)) == 0, nil })
+		got, e := httpd.WalkNotificationJSON(raw, func(value jsontext.Value) (bool, error) { return len(notification.References(value)) == 0, nil })
 		require.NoError(t, e)
 		require.JSONEq(t, `{"metadata":{},"other":1}`, string(got))
 	})
@@ -291,7 +293,7 @@ func TestCommentNotificationsScopedDiscovery(t *testing.T) {
 	require.NoError(t, e)
 	_, _, e = store.CreateComment(t.Context(), db.CreateCommentParams{IssueID: hidden.ID, Author: "private-linker", Body: "Earlier", ReplyToUID: target.UID, ReplyKind: "reply"})
 	require.NoError(t, e)
-	ctx := WithPrincipal(t.Context(), Principal{Kind: PrincipalDBToken, Actor: "worker", Scope: &db.APITokenScope{Kind: db.APITokenScopeIssueSubtree, ProjectUID: p.UID, RootIssueUID: source.UID}})
+	ctx := httpd.WithPrincipal(t.Context(), httpd.Principal{Kind: httpd.PrincipalDBToken, Actor: "worker", Scope: &db.APITokenScope{Kind: db.APITokenScopeIssueSubtree, ProjectUID: p.UID, RootIssueUID: source.UID}})
 	_, _, e = store.CreateComment(db.WithCommentMetadataHook(ctx, commentNotificationHook(), nil), db.CreateCommentParams{IssueID: source.ID, Author: "worker", Body: "Confirmation", ReplyToUID: target.UID, ReplyKind: "confirm"})
 	require.NoError(t, e)
 	current, e := store.IssueByID(t.Context(), source.ID)
@@ -305,7 +307,7 @@ func TestCommentNotificationsScopedDiscovery(t *testing.T) {
 
 func TestNotificationProjectionLeadingWhitespace(t *testing.T) {
 	raw := jsontext.Value(" \n" + `{"metadata":{"notify.reader":{"re":"hidden","message":"secret"}}}`)
-	got, err := walkNotificationJSON(raw, func(slot jsontext.Value) (bool, error) { return len(notification.References(slot)) == 0, nil })
+	got, err := httpd.WalkNotificationJSON(raw, func(slot jsontext.Value) (bool, error) { return len(notification.References(slot)) == 0, nil })
 	require.NoError(t, err)
 	require.JSONEq(t, `{"metadata":{}}`, string(got))
 }
@@ -336,7 +338,7 @@ func checkNotificationProjectionPreservesOpaqueNestedValues(t *testing.T, messag
 	})
 	require.NoError(t, err)
 
-	got, err := walkNotificationJSON(jsontext.Value(raw), func(value jsontext.Value) (bool, error) {
+	got, err := httpd.WalkNotificationJSON(jsontext.Value(raw), func(value jsontext.Value) (bool, error) {
 		return !slices.Contains(notification.References(value), "hidden-comment"), nil
 	})
 	require.NoError(t, err)

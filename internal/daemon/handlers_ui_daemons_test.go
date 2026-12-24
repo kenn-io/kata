@@ -16,9 +16,11 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
 	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/config"
-	"go.kenn.io/kata/internal/daemon"
+	"go.kenn.io/kata/internal/daemon/daemontest"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 )
 
@@ -26,7 +28,7 @@ func TestWebDaemonRosterRepositoryLinkingAllowed(t *testing.T) {
 	home := t.TempDir()
 	d := openTestDB(t)
 	t.Setenv("KATA_HOME", home)
-	server := startTestServer(t, daemon.ServerConfig{
+	server := daemontest.StartTestServer(t, httpd.Config{
 		DB: d.db, StartedAt: d.now, ActiveWebDaemon: "profile",
 		WebDaemons: []config.CatalogDaemonConfig{{Name: "profile", Local: true, Home: filepath.Join(home, "profile")}},
 	})
@@ -94,7 +96,7 @@ func TestWebDaemonProxyUploadAllowsBothMaximumTransferLegs(t *testing.T) {
 	http.DefaultTransport = attachmentDeadlineTransport{base: base, budget: budgets}
 	defer func() { http.DefaultTransport = base }()
 	d := openTestDB(t)
-	server := startTestServer(t, daemon.ServerConfig{DB: d.db, StartedAt: d.now, ActiveWebDaemon: "example-remote", WebDaemons: []config.CatalogDaemonConfig{{Name: "example-remote", URL: upstream.URL, AllowInsecure: true}}})
+	server := daemontest.StartTestServer(t, httpd.Config{DB: d.db, StartedAt: d.now, ActiveWebDaemon: "example-remote", WebDaemons: []config.CatalogDaemonConfig{{Name: "example-remote", URL: upstream.URL, AllowInsecure: true}}})
 	for _, tc := range []struct{ method, path string }{
 		{http.MethodPost, "/api/v1/projects/1/issues/abc4/attachments?name=screen.png&actor=operator"},
 		{http.MethodGet, "/api/v1/projects/1/issues/abc4/attachments/01JB3Z6V2K8M4Q9T1X5W7Y0RNA/content"},
@@ -131,7 +133,7 @@ func TestWebDaemonRosterIsSanitizedAndReportsHealth(t *testing.T) {
 	t.Cleanup(authRequired.Close)
 
 	d := openTestDB(t)
-	server := startTestServer(t, daemon.ServerConfig{
+	server := daemontest.StartTestServer(t, httpd.Config{
 		DB: d.db, StartedAt: d.now, ActiveWebDaemon: "example-remote",
 		WebDaemons: []config.CatalogDaemonConfig{
 			{Name: "example-local", Local: true},
@@ -189,7 +191,7 @@ func TestWebDaemonRosterMappedHubs(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			d := openTestDB(t)
-			server := startTestServer(t, daemon.ServerConfig{DB: d.db, StartedAt: d.now, WebDaemons: []config.CatalogDaemonConfig{{Name: "local", Local: true}, {Name: "hub", URL: down.URL, AllowInsecure: true}}, WebSyncHubs: []string{"hub"}, ActiveWebDaemon: tc.active})
+			server := daemontest.StartTestServer(t, httpd.Config{DB: d.db, StartedAt: d.now, WebDaemons: []config.CatalogDaemonConfig{{Name: "local", Local: true}, {Name: "hub", URL: down.URL, AllowInsecure: true}}, WebSyncHubs: []string{"hub"}, ActiveWebDaemon: tc.active})
 			req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, server.URL+"/api/v1/ui/daemons", nil)
 			require.NoError(t, err)
 			if tc.selected != "" {
@@ -231,7 +233,7 @@ func TestWebDaemonRosterCachesUnrelatedTargets(t *testing.T) {
 	}))
 	t.Cleanup(other.Close)
 	d := openTestDB(t)
-	server := startTestServer(t, daemon.ServerConfig{DB: d.db, StartedAt: d.now, WebDaemons: []config.CatalogDaemonConfig{{Name: "other", URL: other.URL, AllowInsecure: true}}})
+	server := daemontest.StartTestServer(t, httpd.Config{DB: d.db, StartedAt: d.now, WebDaemons: []config.CatalogDaemonConfig{{Name: "other", URL: other.URL, AllowInsecure: true}}})
 	for range 2 {
 		req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, server.URL+"/api/v1/ui/daemons", nil)
 		require.NoError(t, err)
@@ -251,7 +253,7 @@ func TestWebDaemonRosterReportsTargetsWithoutWebUIContract(t *testing.T) {
 	t.Cleanup(legacy.Close)
 
 	d := openTestDB(t)
-	server := startTestServer(t, daemon.ServerConfig{
+	server := daemontest.StartTestServer(t, httpd.Config{
 		DB: d.db, StartedAt: d.now,
 		WebDaemons: []config.CatalogDaemonConfig{
 			{Name: "example-local", Local: true},
@@ -285,7 +287,7 @@ func TestWebDaemonRosterRejectsPreviousSnapshotContract(t *testing.T) {
 	t.Cleanup(previous.Close)
 
 	d := openTestDB(t)
-	server := startTestServer(t, daemon.ServerConfig{
+	server := daemontest.StartTestServer(t, httpd.Config{
 		DB: d.db, StartedAt: d.now,
 		WebDaemons: []config.CatalogDaemonConfig{
 			{Name: "example-local", Local: true},
@@ -318,7 +320,7 @@ func TestAnonymousReadonlyRosterHidesConfiguredCredentialTargetsBeforeProbing(t 
 	t.Cleanup(upstream.Close)
 
 	d := openTestDB(t)
-	server := startTestServer(t, daemon.ServerConfig{
+	server := daemontest.StartTestServer(t, httpd.Config{
 		DB: d.db, StartedAt: d.now, InsecureReadonly: true, ActiveWebDaemon: "example-remote",
 		WebDaemons: []config.CatalogDaemonConfig{
 			{Name: "example-local", Local: true},
@@ -376,7 +378,7 @@ func TestWebDaemonProxyPinsTargetAndStripsBrowserCredentials(t *testing.T) {
 	t.Cleanup(upstream.Close)
 
 	d := openTestDB(t)
-	server := startTestServer(t, daemon.ServerConfig{
+	server := daemontest.StartTestServer(t, httpd.Config{
 		DB: d.db, StartedAt: d.now,
 		WebDaemons: []config.CatalogDaemonConfig{{
 			Name: "example-remote", URL: upstream.URL, Token: "target-token", AllowInsecure: true,
@@ -423,7 +425,7 @@ func TestWebDaemonProxyRestrictsDownstreamOperations(t *testing.T) {
 	}))
 	t.Cleanup(upstream.Close)
 	d := openTestDB(t)
-	server := startTestServer(t, daemon.ServerConfig{
+	server := daemontest.StartTestServer(t, httpd.Config{
 		DB: d.db, StartedAt: d.now,
 		WebDaemons: []config.CatalogDaemonConfig{{
 			Name: "example-remote", URL: upstream.URL, AllowInsecure: true,
@@ -476,7 +478,7 @@ func TestWebDaemonGatewayAllowsIssueReferenceLookup(t *testing.T) {
 		ProjectID: project.ID, Title: "Example issue", Author: "user-a",
 	})
 	require.NoError(t, err)
-	server := startTestServer(t, daemon.ServerConfig{
+	server := daemontest.StartTestServer(t, httpd.Config{
 		DB: d.db, StartedAt: d.now,
 		WebDaemons: []config.CatalogDaemonConfig{{Name: "example-local", Local: true}},
 	})
@@ -505,7 +507,7 @@ func TestWebDaemonGatewayRejectsDownstreamRosterBeforeProxying(t *testing.T) {
 	}))
 	t.Cleanup(upstream.Close)
 	d := openTestDB(t)
-	server := startTestServer(t, daemon.ServerConfig{
+	server := daemontest.StartTestServer(t, httpd.Config{
 		DB: d.db, StartedAt: d.now,
 		WebDaemons: []config.CatalogDaemonConfig{{
 			Name: "example-remote", URL: upstream.URL, Token: "target-token", AllowInsecure: true,
@@ -532,7 +534,7 @@ func TestWebDaemonGatewayRejectsDeletedIssueLookupBeforeProxying(t *testing.T) {
 	}))
 	t.Cleanup(upstream.Close)
 	d := openTestDB(t)
-	server := startTestServer(t, daemon.ServerConfig{
+	server := daemontest.StartTestServer(t, httpd.Config{
 		DB: d.db, StartedAt: d.now,
 		WebDaemons: []config.CatalogDaemonConfig{{
 			Name: "example-remote", URL: upstream.URL, Token: "target-token", AllowInsecure: true,
@@ -557,7 +559,7 @@ func TestWebDaemonProxyDoesNotMisclassifyUpstreamAuthAsBrowserExpiry(t *testing.
 	}))
 	t.Cleanup(upstream.Close)
 	d := openTestDB(t)
-	server := startTestServer(t, daemon.ServerConfig{
+	server := daemontest.StartTestServer(t, httpd.Config{
 		DB: d.db, StartedAt: d.now,
 		WebDaemons: []config.CatalogDaemonConfig{{
 			Name: "example-remote", URL: upstream.URL, Token: "invalid-token", AllowInsecure: true,
@@ -590,7 +592,7 @@ func TestWebDaemonProxyRejectsUpstreamRedirects(t *testing.T) {
 	t.Cleanup(upstream.Close)
 
 	d := openTestDB(t)
-	server := startTestServer(t, daemon.ServerConfig{
+	server := daemontest.StartTestServer(t, httpd.Config{
 		DB: d.db, StartedAt: d.now,
 		WebDaemons: []config.CatalogDaemonConfig{{
 			Name: "example-remote", URL: upstream.URL, AllowInsecure: true,
@@ -615,7 +617,7 @@ func TestWebDaemonProxyRejectsUpstreamRedirects(t *testing.T) {
 
 func TestWebDaemonProxyDispatchesLocalSelectionInProcess(t *testing.T) {
 	d := openTestDB(t)
-	server := startTestServer(t, daemon.ServerConfig{
+	server := daemontest.StartTestServer(t, httpd.Config{
 		DB: d.db, StartedAt: d.now,
 		WebDaemons: []config.CatalogDaemonConfig{{Name: "example-local", Local: true}},
 	})
@@ -638,7 +640,7 @@ func TestLocalProfileGatewayOmitsAndRejectsHomeEntries(t *testing.T) {
 				if !onlyProfile {
 					entries = append(entries, config.CatalogDaemonConfig{Name: "personal", Local: true})
 				}
-				server := startTestServer(t, daemon.ServerConfig{DB: d.db, StartedAt: d.now, ActiveWebDaemon: name, WebDaemons: entries})
+				server := daemontest.StartTestServer(t, httpd.Config{DB: d.db, StartedAt: d.now, ActiveWebDaemon: name, WebDaemons: entries})
 				req, reqErr := http.NewRequestWithContext(t.Context(), http.MethodGet, server.URL+"/api/v1/ui/daemons", nil)
 				require.NoError(t, reqErr)
 				response, err := http.DefaultClient.Do(req)
@@ -698,7 +700,7 @@ func TestWebDaemonGatewayOmitsUnixTargetsAndKeepsSupportedDefault(t *testing.T) 
 			case "local":
 				entries = append(entries, config.CatalogDaemonConfig{Name: tc.visibleName, Local: true})
 			}
-			server := startTestServer(t, daemon.ServerConfig{
+			server := daemontest.StartTestServer(t, httpd.Config{
 				DB: d.db, StartedAt: d.now, ActiveWebDaemon: tc.socketName, WebDaemons: entries,
 			})
 			req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, server.URL+"/api/v1/ui/daemons", nil)
@@ -744,7 +746,7 @@ func TestWebDaemonGatewayOmitsUnixTargetsAndKeepsSupportedDefault(t *testing.T) 
 			require.NoError(t, json.Unmarshal(body, &ping))
 			assert.True(t, ping.OK)
 			status, body = fetchPing(t.Context(), tc.socketName)
-			assertAPIError(t, status, body, http.StatusBadRequest, "unknown_daemon")
+			daemontest.AssertAPIError(t, status, body, http.StatusBadRequest, "unknown_daemon")
 		})
 	}
 }

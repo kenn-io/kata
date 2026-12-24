@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"go.kenn.io/kata/internal/api"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 )
 
@@ -52,4 +53,17 @@ func issueSyncIntervalSeconds(body api.EnableIssueSyncRequestBody, fallback int,
 		return 0, api.NewError(http.StatusBadRequest, "validation", label+" sync interval must be at least one second", "", nil)
 	}
 	return int(duration.Round(time.Second) / time.Second), nil
+}
+
+// withDefaultSyncFetchers fills each provider fetcher once, so all routes share
+// the fetcher's cached upstream state.
+func withDefaultSyncFetchers(cfg httpd.Config) httpd.Config {
+	cfg.TwentySyncFetcher = twentySyncFetcher(cfg)
+	cfg.TodoistSyncFetcher = todoistSyncFetcher(cfg)
+	cfg.TickTickSyncFetcher = tickTickSyncFetcher(cfg)
+	cfg.GitLabSyncFetcher = gitlabSyncFetcher(cfg)
+	cfg.PlaneSyncFetcher = planeSyncFetcher(cfg)
+	cfg.LinearSyncFetcher = linearSyncFetcher(cfg)
+	cfg.NotionSyncFetcher = notionSyncFetcher(cfg)
+	return cfg
 }

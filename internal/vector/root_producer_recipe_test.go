@@ -13,7 +13,9 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+
 	"go.kenn.io/kata/internal/daemon"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/pgstore"
 	"go.kenn.io/kata/internal/db/sqlitestore"
@@ -118,7 +120,7 @@ func TestEmbeddingRootSelfSelectionFollowsRecipeChange(t *testing.T) {
 	}
 }
 
-func runReconcilerOnce(t *testing.T, source db.Storage, ix *vector.Index, client *embedding.Client) daemon.ReconcilerHealth {
+func runReconcilerOnce(t *testing.T, source db.Storage, ix *vector.Index, client *embedding.Client) httpd.ReconcilerHealth {
 	t.Helper()
 	reconciler := daemon.NewReconciler(source, ix, client, daemon.ReconcilerConfig{SweepEvery: time.Hour})
 	runCtx, cancel := context.WithCancel(t.Context())

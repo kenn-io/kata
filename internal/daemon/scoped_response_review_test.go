@@ -9,7 +9,8 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"go.kenn.io/kata/internal/daemon"
+	"go.kenn.io/kata/internal/daemon/daemontest"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/testenv"
 )
@@ -17,7 +18,7 @@ import (
 func TestScopedCommentResponseRejectsPostCommitOutsideContent(t *testing.T) {
 	var wrapped *commentResponseRaceStore
 	env := testenv.New(t, testenv.WithAuthToken("bootstrap-token"), testenv.WithRequireTokenIdentity(),
-		func(cfg *daemon.ServerConfig) {
+		func(cfg *httpd.Config) {
 			wrapped = &commentResponseRaceStore{Storage: cfg.DB}
 			cfg.DB = wrapped
 		})
@@ -40,7 +41,7 @@ func TestScopedCommentResponseRejectsPostCommitOutsideContent(t *testing.T) {
 		return err
 	}
 
-	_, body := envDoRaw(t, env, http.MethodPost,
+	_, body := daemontest.EnvDoRaw(t, env, http.MethodPost,
 		"/api/v1/projects/"+strconv.FormatInt(project.ID, 10)+"/issues/"+child.ShortID+"/comments",
 		map[string]string{"body": "Authorized comment"},
 		map[string]string{"Authorization": "Bearer worker-token"})
@@ -61,7 +62,7 @@ func TestScopedCollectionsRejectOutsideContentDuringHydration(t *testing.T) {
 		t.Run(route, func(t *testing.T) {
 			var wrapped *collectionResponseRaceStore
 			env := testenv.New(t, testenv.WithAuthToken("bootstrap-token"), testenv.WithRequireTokenIdentity(),
-				func(cfg *daemon.ServerConfig) {
+				func(cfg *httpd.Config) {
 					wrapped = &collectionResponseRaceStore{Storage: cfg.DB}
 					cfg.DB = wrapped
 				})
@@ -92,7 +93,7 @@ func TestScopedCollectionsRejectOutsideContentDuringHydration(t *testing.T) {
 				wrapped.issueID = child.ID
 				path = "/api/v1/projects/" + strconv.FormatInt(project.ID, 10) + "/issues/" + root.ShortID + "/graph"
 			}
-			resp, body := envDoRaw(t, env, http.MethodGet, path, nil,
+			resp, body := daemontest.EnvDoRaw(t, env, http.MethodGet, path, nil,
 				map[string]string{"Authorization": "Bearer worker-token"})
 			require.NotContains(t, string(body), outsideContent)
 			require.Equal(t, http.StatusNotFound, resp.StatusCode, string(body))
@@ -150,7 +151,7 @@ func (s *commentResponseRaceStore) CreateComment(ctx context.Context, p db.Creat
 func TestScopedAuditRejectsParentMovedDuringHydration(t *testing.T) {
 	var wrapped *collectionResponseRaceStore
 	env := testenv.New(t, testenv.WithAuthToken("bootstrap-token"), testenv.WithRequireTokenIdentity(),
-		func(cfg *daemon.ServerConfig) {
+		func(cfg *httpd.Config) {
 			wrapped = &collectionResponseRaceStore{Storage: cfg.DB}
 			cfg.DB = wrapped
 		})
@@ -162,8 +163,8 @@ func TestScopedAuditRejectsParentMovedDuringHydration(t *testing.T) {
 	parent := createScopedHTTPTestIssue(t, env, project.ID, "Parent", &root)
 	child := createScopedHTTPTestIssue(t, env, project.ID, "Child", &parent)
 	newScopedTokens(t, env, project, root)
-	resp, body := envDoRaw(t, env, http.MethodPost,
-		scopedProjectPath(project.ID, "issues/"+child.ShortID+"/actions/close"), map[string]any{
+	resp, body := daemontest.EnvDoRaw(t, env, http.MethodPost,
+		daemontest.ScopedProjectPath(project.ID, "issues/"+child.ShortID+"/actions/close"), map[string]any{
 			"actor": "coordinator", "reason": "done",
 			"message":  "Work landed and was independently verified end to end.",
 			"evidence": []map[string]any{{"type": "test", "command": "go test ./..."}},
@@ -171,7 +172,7 @@ func TestScopedAuditRejectsParentMovedDuringHydration(t *testing.T) {
 	require.Equal(t, http.StatusOK, resp.StatusCode, string(body))
 	auditPath := "/api/v1/audit/closes?project_id=" + strconv.FormatInt(project.ID, 10)
 	worker := map[string]string{"Authorization": "Bearer worker-token"}
-	resp, body = envDoRaw(t, env, http.MethodGet, auditPath, nil, worker)
+	resp, body = daemontest.EnvDoRaw(t, env, http.MethodGet, auditPath, nil, worker)
 	require.Equal(t, http.StatusOK, resp.StatusCode, string(body))
 	require.Contains(t, string(body), parent.UID, "an authorized parent remains visible")
 
@@ -180,8 +181,8 @@ func TestScopedAuditRejectsParentMovedDuringHydration(t *testing.T) {
 	wrapped.afterMembership = func() {
 		current, err := env.DB.IssueByID(t.Context(), parent.ID)
 		require.NoError(t, err)
-		resp, body := envDoRaw(t, env, http.MethodPost,
-			scopedProjectPath(project.ID, "issues/"+parent.ShortID+"/actions/move"), map[string]any{
+		resp, body := daemontest.EnvDoRaw(t, env, http.MethodPost,
+			daemontest.ScopedProjectPath(project.ID, "issues/"+parent.ShortID+"/actions/move"), map[string]any{
 				"actor": "coordinator", "to_project_uid": hidden.UID,
 			}, map[string]string{
 				"Authorization": "Bearer coordinator-token",
@@ -189,7 +190,7 @@ func TestScopedAuditRejectsParentMovedDuringHydration(t *testing.T) {
 			})
 		require.Equal(t, http.StatusOK, resp.StatusCode, string(body))
 	}
-	resp, body = envDoRaw(t, env, http.MethodGet, auditPath, nil, worker)
+	resp, body = daemontest.EnvDoRaw(t, env, http.MethodGet, auditPath, nil, worker)
 	require.Nil(t, wrapped.afterMembership, "the concurrent move ran")
 	require.NotContains(t, string(body), hidden.Name)
 	require.Equal(t, http.StatusNotFound, resp.StatusCode, string(body))

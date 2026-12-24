@@ -13,53 +13,13 @@ import (
 
 	"go.kenn.io/kata/internal/api"
 	connectorclient "go.kenn.io/kata/internal/connector"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/rootbridge"
 	"go.kenn.io/kata/pkg/connector"
 )
 
-var externalRootOperationIDs = map[string]bool{
-	"listConnectors": true, "getConnectorStatus": true, "listConnectorFields": true,
-	"mapConnectorField": true, "unmapConnectorField": true, "bindExternalRoot": true,
-	"getExternalRootBridge": true, "reconcileExternalRootBridge": true,
-	"reconcileExternalRootByKey": true, "pauseExternalRootBridge": true,
-	"resumeExternalRootBridge": true, "resolveExternalField": true,
-	"resolveExternalComment": true, "unbindExternalRoot": true,
-}
-
-func withExternalRootAdministration(humaAPI huma.API, allowIdentityConnectorAdministration bool) {
-	humaAPI.UseMiddleware(func(ctx huma.Context, next func(huma.Context)) {
-		operation := ctx.Operation()
-		if operation == nil || !externalRootOperationIDs[operation.OperationID] {
-			next(ctx)
-			return
-		}
-		if err := ensureExternalRootAdministrationAllowed(ctx.Context(), allowIdentityConnectorAdministration); err != nil {
-			writeHostAccessError(ctx, http.StatusForbidden, "integration_administration_forbidden", "connector administration is unavailable to this principal")
-			return
-		}
-		next(ctx)
-	})
-}
-
-func ensureExternalRootAdministrationAllowed(ctx context.Context, allowIdentityConnectorAdministration bool) error {
-	if webSessionAuthenticated(ctx) || insecureReadonlyRequest(ctx) || unauthenticatedPrivateNetworkRequest(ctx) {
-		return api.NewError(http.StatusForbidden, "integration_administration_forbidden", "connector administration is unavailable to this principal", "", nil)
-	}
-	if principal, ok := PrincipalFromContext(ctx); ok {
-		if principal.Kind == PrincipalDBToken && allowIdentityConnectorAdministration {
-			return nil
-		}
-		switch principal.Kind {
-		case PrincipalDBToken, PrincipalBootstrap, PrincipalTrustedProxy,
-			PrincipalTrustedProxyAbsent, PrincipalWebLocal:
-			return api.NewError(http.StatusForbidden, "integration_administration_forbidden", "connector administration is unavailable to this principal", "", nil)
-		}
-	}
-	return nil
-}
-
-func registerExternalRootHandlers(humaAPI huma.API, cfg ServerConfig) {
+func registerExternalRootHandlers(humaAPI huma.API, cfg httpd.Config) {
 	huma.Register(humaAPI, huma.Operation{OperationID: "listConnectors", Method: http.MethodGet, Path: "/api/v1/connectors"},
 		func(ctx context.Context, _ *struct{}) (*api.ConnectorListResponse, error) {
 			response := &api.ConnectorListResponse{}
@@ -104,7 +64,7 @@ func registerExternalRootHandlers(humaAPI huma.API, cfg ServerConfig) {
 
 	huma.Register(humaAPI, huma.Operation{OperationID: "mapConnectorField", Method: http.MethodPut, Path: "/api/v1/connectors/{instance}/fields/{kata_field}"},
 		func(ctx context.Context, in *api.MapConnectorFieldRequest) (*api.ConnectorFieldMappingResponse, error) {
-			if err := ensureAttributedWriteAllowed(ctx); err != nil {
+			if err := httpd.EnsureAttributedWriteAllowed(ctx); err != nil {
 				return nil, err
 			}
 			if cfg.ExternalRootService == nil {
@@ -121,7 +81,7 @@ func registerExternalRootHandlers(humaAPI huma.API, cfg ServerConfig) {
 
 	huma.Register(humaAPI, huma.Operation{OperationID: "unmapConnectorField", Method: http.MethodDelete, Path: "/api/v1/connectors/{instance}/fields/{kata_field}"},
 		func(ctx context.Context, in *api.UnmapConnectorFieldRequest) (*api.ConnectorFieldMappingResponse, error) {
-			if err := ensureAttributedWriteAllowed(ctx); err != nil {
+			if err := httpd.EnsureAttributedWriteAllowed(ctx); err != nil {
 				return nil, err
 			}
 			if cfg.ExternalRootService == nil {
@@ -136,17 +96,17 @@ func registerExternalRootHandlers(humaAPI huma.API, cfg ServerConfig) {
 
 	huma.Register(humaAPI, huma.Operation{OperationID: "bindExternalRoot", Method: http.MethodPost, Path: "/api/v1/projects/{project_id}/issues/{ref}/bridge"},
 		func(ctx context.Context, in *api.BindExternalRootRequest) (*api.ExternalRootBridgeResponse, error) {
-			if err := ensureAttributedWriteAllowed(ctx); err != nil {
+			if err := httpd.EnsureAttributedWriteAllowed(ctx); err != nil {
 				return nil, err
 			}
 			if cfg.ExternalRootService == nil {
 				return nil, externalRootUnavailable()
 			}
-			issue, err := activeIssueByRef(ctx, cfg.DB, in.ProjectID, in.Ref, db.IncludeDeletedNo)
+			issue, err := httpd.ActiveIssueByRef(ctx, cfg.DB, in.ProjectID, in.Ref, db.IncludeDeletedNo)
 			if err != nil {
 				return nil, err
 			}
-			actor, err := attributedActor(ctx, in.Body.Actor)
+			actor, err := httpd.AttributedActor(ctx, in.Body.Actor)
 			if err != nil {
 				return nil, err
 			}
@@ -169,7 +129,7 @@ func registerExternalRootHandlers(humaAPI huma.API, cfg ServerConfig) {
 
 	huma.Register(humaAPI, huma.Operation{OperationID: "getExternalRootBridge", Method: http.MethodGet, Path: "/api/v1/projects/{project_id}/issues/{ref}/bridge"},
 		func(ctx context.Context, in *api.ExternalRootIssueRequest) (*api.ExternalRootBridgeResponse, error) {
-			issue, err := activeIssueByRef(ctx, cfg.DB, in.ProjectID, in.Ref, db.IncludeDeletedNo)
+			issue, err := httpd.ActiveIssueByRef(ctx, cfg.DB, in.ProjectID, in.Ref, db.IncludeDeletedNo)
 			if err != nil {
 				return nil, err
 			}
@@ -188,7 +148,7 @@ func registerExternalRootHandlers(humaAPI huma.API, cfg ServerConfig) {
 	registerExternalRootActions(humaAPI, cfg)
 }
 
-func registerExternalRootManualReconcile(humaAPI huma.API, cfg ServerConfig) {
+func registerExternalRootManualReconcile(humaAPI huma.API, cfg httpd.Config) {
 	run := func(ctx context.Context, binding db.ExternalRootBinding) (*api.ExternalRootRunResponse, error) {
 		if cfg.ExternalRootReconciler == nil {
 			return nil, externalRootUnavailable()
@@ -214,10 +174,10 @@ func registerExternalRootManualReconcile(humaAPI huma.API, cfg ServerConfig) {
 	}
 	huma.Register(humaAPI, huma.Operation{OperationID: "reconcileExternalRootBridge", Method: http.MethodPost, Path: "/api/v1/projects/{project_id}/issues/{ref}/bridge/actions/reconcile"},
 		func(ctx context.Context, in *api.ExternalRootActionRequest) (*api.ExternalRootRunResponse, error) {
-			if err := ensureAttributedWriteAllowed(ctx); err != nil {
+			if err := httpd.EnsureAttributedWriteAllowed(ctx); err != nil {
 				return nil, err
 			}
-			issue, err := activeIssueByRef(ctx, cfg.DB, in.ProjectID, in.Ref, db.IncludeDeletedNo)
+			issue, err := httpd.ActiveIssueByRef(ctx, cfg.DB, in.ProjectID, in.Ref, db.IncludeDeletedNo)
 			if err != nil {
 				return nil, err
 			}
@@ -229,7 +189,7 @@ func registerExternalRootManualReconcile(humaAPI huma.API, cfg ServerConfig) {
 		})
 	huma.Register(humaAPI, huma.Operation{OperationID: "reconcileExternalRootByKey", Method: http.MethodPost, Path: "/api/v1/connectors/{instance}/actions/reconcile-root"},
 		func(ctx context.Context, in *api.ReconcileExternalRootByKeyRequest) (*api.ExternalRootRunResponse, error) {
-			if err := ensureAttributedWriteAllowed(ctx); err != nil {
+			if err := httpd.EnsureAttributedWriteAllowed(ctx); err != nil {
 				return nil, err
 			}
 			if strings.TrimSpace(in.Body.RootKey) == "" {
@@ -243,9 +203,9 @@ func registerExternalRootManualReconcile(humaAPI huma.API, cfg ServerConfig) {
 		})
 }
 
-func registerExternalRootActions(humaAPI huma.API, cfg ServerConfig) {
+func registerExternalRootActions(humaAPI huma.API, cfg httpd.Config) {
 	issueBinding := func(ctx context.Context, projectID int64, ref string) (db.Issue, db.ExternalRootBinding, error) {
-		issue, err := activeIssueByRef(ctx, cfg.DB, projectID, ref, db.IncludeDeletedNo)
+		issue, err := httpd.ActiveIssueByRef(ctx, cfg.DB, projectID, ref, db.IncludeDeletedNo)
 		if err != nil {
 			return db.Issue{}, db.ExternalRootBinding{}, err
 		}
@@ -261,7 +221,7 @@ func registerExternalRootActions(humaAPI huma.API, cfg ServerConfig) {
 	registerAction := func(operationID, path string, action func(context.Context, int64, string, string) (db.ExternalRootBinding, db.Event, error)) {
 		huma.Register(humaAPI, huma.Operation{OperationID: operationID, Method: http.MethodPost, Path: path},
 			func(ctx context.Context, in *api.ExternalRootActionRequest) (*api.ExternalRootBridgeResponse, error) {
-				if err := ensureAttributedWriteAllowed(ctx); err != nil {
+				if err := httpd.EnsureAttributedWriteAllowed(ctx); err != nil {
 					return nil, err
 				}
 				if cfg.ExternalRootService == nil {
@@ -271,7 +231,7 @@ func registerExternalRootActions(humaAPI huma.API, cfg ServerConfig) {
 				if err != nil {
 					return nil, err
 				}
-				actor, err := attributedActor(ctx, in.Body.Actor)
+				actor, err := httpd.AttributedActor(ctx, in.Body.Actor)
 				if err != nil {
 					return nil, err
 				}
@@ -300,7 +260,7 @@ func registerExternalRootActions(humaAPI huma.API, cfg ServerConfig) {
 
 	huma.Register(humaAPI, huma.Operation{OperationID: "resolveExternalField", Method: http.MethodPost, Path: "/api/v1/projects/{project_id}/issues/{ref}/bridge/actions/resolve-field"},
 		func(ctx context.Context, in *api.ResolveExternalFieldRequest) (*api.ExternalRootBridgeResponse, error) {
-			if err := ensureAttributedWriteAllowed(ctx); err != nil {
+			if err := httpd.EnsureAttributedWriteAllowed(ctx); err != nil {
 				return nil, err
 			}
 			if cfg.ExternalRootService == nil {
@@ -310,7 +270,7 @@ func registerExternalRootActions(humaAPI huma.API, cfg ServerConfig) {
 			if err != nil {
 				return nil, err
 			}
-			actor, err := attributedActor(ctx, in.Body.Actor)
+			actor, err := httpd.AttributedActor(ctx, in.Body.Actor)
 			if err != nil {
 				return nil, err
 			}
@@ -334,7 +294,7 @@ func registerExternalRootActions(humaAPI huma.API, cfg ServerConfig) {
 
 	huma.Register(humaAPI, huma.Operation{OperationID: "resolveExternalComment", Method: http.MethodPost, Path: "/api/v1/projects/{project_id}/issues/{ref}/bridge/actions/resolve-comment"},
 		func(ctx context.Context, in *api.ResolveExternalCommentRequest) (*api.ExternalRootBridgeResponse, error) {
-			if err := ensureAttributedWriteAllowed(ctx); err != nil {
+			if err := httpd.EnsureAttributedWriteAllowed(ctx); err != nil {
 				return nil, err
 			}
 			if cfg.ExternalRootService == nil {
@@ -344,17 +304,17 @@ func registerExternalRootActions(humaAPI huma.API, cfg ServerConfig) {
 			// unbind: it must remain available after project archival so an
 			// operator can clear the pending state, unbind, and satisfy the
 			// project-purge guard without restoring the project.
-			issue, err := resolveIssueRef(ctx, cfg.DB, in.ProjectID, in.Ref, db.IncludeDeletedNo)
+			issue, err := httpd.ResolveIssueRef(ctx, cfg.DB, in.ProjectID, in.Ref, db.IncludeDeletedNo)
 			if err != nil {
 				return nil, err
 			}
 			// Cleanup permits archived projects, but historical routes must
 			// still authorize the project that currently owns the issue.
-			ctx, err = authorizeHostProjectScope(ctx, []int64{issue.ProjectID}, nil, false)
+			ctx, err = httpd.AuthorizeHostProjectScope(ctx, []int64{issue.ProjectID}, nil, false)
 			if err != nil {
 				return nil, err
 			}
-			if err := authorizeIssueScopedIssue(ctx, cfg.DB, issue); err != nil {
+			if err := httpd.AuthorizeIssueScopedIssue(ctx, cfg.DB, issue); err != nil {
 				return nil, err
 			}
 			binding, err := cfg.DB.ExternalRootBindingByIssue(ctx, issue.ID)
@@ -364,7 +324,7 @@ func registerExternalRootActions(humaAPI huma.API, cfg ServerConfig) {
 			if binding.ProjectID != issue.ProjectID || binding.IssueID != issue.ID {
 				return nil, api.NewError(http.StatusNotFound, "bridge_not_found", "external root bridge not found", "", nil)
 			}
-			actor, err := attributedActor(ctx, in.Body.Actor)
+			actor, err := httpd.AttributedActor(ctx, in.Body.Actor)
 			if err != nil {
 				return nil, err
 			}
@@ -390,7 +350,7 @@ func registerExternalRootActions(humaAPI huma.API, cfg ServerConfig) {
 
 	huma.Register(humaAPI, huma.Operation{OperationID: "unbindExternalRoot", Method: http.MethodDelete, Path: "/api/v1/projects/{project_id}/issues/{ref}/bridge"},
 		func(ctx context.Context, in *api.ExternalRootIssueRequest) (*api.ExternalRootBridgeResponse, error) {
-			if err := ensureAttributedWriteAllowed(ctx); err != nil {
+			if err := httpd.EnsureAttributedWriteAllowed(ctx); err != nil {
 				return nil, err
 			}
 			if cfg.ExternalRootService == nil {
@@ -398,17 +358,17 @@ func registerExternalRootActions(humaAPI huma.API, cfg ServerConfig) {
 			}
 			// Unbind is lifecycle cleanup and must remain available after project
 			// archival so an operator can satisfy the project-purge guard.
-			issue, err := resolveIssueRef(ctx, cfg.DB, in.ProjectID, in.Ref, db.IncludeDeletedNo)
+			issue, err := httpd.ResolveIssueRef(ctx, cfg.DB, in.ProjectID, in.Ref, db.IncludeDeletedNo)
 			if err != nil {
 				return nil, err
 			}
 			// Cleanup permits archived projects, but historical routes must
 			// still authorize the project that currently owns the issue.
-			ctx, err = authorizeHostProjectScope(ctx, []int64{issue.ProjectID}, nil, false)
+			ctx, err = httpd.AuthorizeHostProjectScope(ctx, []int64{issue.ProjectID}, nil, false)
 			if err != nil {
 				return nil, err
 			}
-			if err := authorizeIssueScopedIssue(ctx, cfg.DB, issue); err != nil {
+			if err := httpd.AuthorizeIssueScopedIssue(ctx, cfg.DB, issue); err != nil {
 				return nil, err
 			}
 			binding, err := cfg.DB.ExternalRootBindingByIssue(ctx, issue.ID)
@@ -418,7 +378,7 @@ func registerExternalRootActions(humaAPI huma.API, cfg ServerConfig) {
 			if binding.ProjectID != issue.ProjectID || binding.IssueID != issue.ID {
 				return nil, api.NewError(http.StatusNotFound, "bridge_not_found", "external root bridge not found", "", nil)
 			}
-			actor, err := attributedActor(ctx, in.Actor)
+			actor, err := httpd.AttributedActor(ctx, in.Actor)
 			if err != nil {
 				return nil, err
 			}
@@ -508,10 +468,10 @@ func runResultOut(bridge api.ExternalRootBridgeOut, result rootbridge.RunResult)
 	}
 }
 
-func deliverExternalRootEvents(cfg ServerConfig, events []db.Event) {
+func deliverExternalRootEvents(cfg httpd.Config, events []db.Event) {
 	for i := range events {
 		event := events[i]
-		cfg.Broadcaster.Broadcast(StreamMsg{Kind: "event", Event: &event, ProjectID: event.ProjectID})
+		cfg.Broadcaster.Broadcast(httpd.StreamMsg{Kind: "event", Event: &event, ProjectID: event.ProjectID})
 		cfg.Hooks.Enqueue(event)
 	}
 }
@@ -531,7 +491,7 @@ func externalRootHandlerError(err error) error {
 	case errors.Is(err, rootbridge.ErrExternalFieldNotFound):
 		return api.NewError(http.StatusNotFound, "external_field_not_found", "external field was not found", "", nil)
 	case errors.Is(err, db.ErrFederatedReadOnly):
-		return federationReadOnlyError(db.ErrFederatedReadOnly)
+		return httpd.FederationReadOnlyError(db.ErrFederatedReadOnly)
 	case errors.Is(err, db.ErrExternalRootIssueAlreadyBound),
 		errors.Is(err, db.ErrExternalRootAlreadyBound),
 		errors.Is(err, db.ErrExternalRootIssueSyncConflict),

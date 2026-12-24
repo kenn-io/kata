@@ -7,7 +7,9 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+
 	"go.kenn.io/kata/internal/config"
+	"go.kenn.io/kata/internal/daemon/daemontest"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/projectscope"
 	"go.kenn.io/kata/internal/testenv"
@@ -26,7 +28,7 @@ func TestForwardedClaimPreservesIdentityProjectAuthority(t *testing.T) {
 		t.Run(fmt.Sprintf("%s/fixed-%s/member-%t", tc.action, tc.fixed, tc.member), func(t *testing.T) {
 			ctx := t.Context()
 			hub := testenv.New(t)
-			source, issue := createClaimHubIssue(t, hub)
+			source, issue := daemontest.CreateClaimHubIssue(t, hub)
 			target, err := hub.DB.CreateProject(ctx, "effective-target")
 			require.NoError(t, err)
 			_, err = hub.DB.EnableProjectFederation(ctx, target.ID, "tester")
@@ -76,13 +78,13 @@ func TestForwardedClaimPreservesIdentityProjectAuthority(t *testing.T) {
 			require.NoError(t, err)
 			beforeCursor, err := hub.DB.MaxEventID(ctx)
 			require.NoError(t, err)
-			headers := bearer("forward-member-token")
+			headers := daemontest.Bearer("forward-member-token")
 			if tc.fixed != "" {
 				limit := []string{source.UID}
 				if tc.fixed == "both" {
 					limit = append(limit, target.UID)
 				}
-				headers[projectscope.Header] = requestScopeValue(t, limit...)
+				headers[projectscope.Header] = daemontest.RequestScopeValue(t, limit...)
 			}
 			method, path := http.MethodPost, claimActionPath(replicas[0].ID, issue.UID, tc.action)
 			var body any = map[string]any{"holder": "ignored", "client_kind": "cli", "claim_kind": "timed", "ttl_seconds": 600}
@@ -93,7 +95,7 @@ func TestForwardedClaimPreservesIdentityProjectAuthority(t *testing.T) {
 				path = fmt.Sprintf("/api/v1/projects/%d/issues/%s/actions/claim", replicas[0].ID, issue.UID)
 				body = map[string]any{"actor": "ignored", "ttl_seconds": 600}
 			}
-			response, raw := envDoRaw(t, spoke, method, path, body, headers)
+			response, raw := daemontest.EnvDoRaw(t, spoke, method, path, body, headers)
 			if tc.member && tc.fixed != "source" {
 				require.Equal(t, http.StatusOK, response.StatusCode, string(raw))
 				return

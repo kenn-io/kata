@@ -8,8 +8,10 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/daemon"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/testenv"
 )
 
@@ -37,7 +39,7 @@ func TestFederationBridgeCatalogAcceptsEquivalentOriginSpellings(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			env := testenv.New(t)
-			server := daemon.NewServer(daemon.ServerConfig{DB: env.DB, Auth: config.AuthConfig{Token: "local-owner-test-token"}, FederationCatalog: []config.CatalogDaemonConfig{
+			server := daemon.NewServer(httpd.Config{DB: env.DB, Auth: config.AuthConfig{Token: "local-owner-test-token"}, FederationCatalog: []config.CatalogDaemonConfig{
 				{Name: "selected-hub", URL: tc.url, Token: "member-test-token", AllowInsecure: true},
 			}})
 			t.Cleanup(func() { require.NoError(t, server.Close()) })

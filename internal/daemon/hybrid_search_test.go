@@ -12,13 +12,14 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+	kitvec "go.kenn.io/kit/vector"
 
 	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/config"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/embedding"
 	"go.kenn.io/kata/internal/vector"
-	kitvec "go.kenn.io/kit/vector"
 )
 
 func TestHybridSearchHubFiltersAndCeiling(t *testing.T) {
@@ -1307,7 +1308,7 @@ func TestSearchEndpointReturnsAvailablePageAtCandidateCeiling(t *testing.T) {
 
 	idx := openTestVectorIndex(t)
 	fillGeneration(ctx, t, store, idx, labelAxisEmbedClient(t))
-	srv := NewServer(ServerConfig{DB: store, VectorIndex: idx, Embedder: fixedVectorEmbedClient(t, []float32{1, 0, 0, 0})})
+	srv := NewServer(httpd.Config{DB: store, VectorIndex: idx, Embedder: fixedVectorEmbedClient(t, []float32{1, 0, 0, 0})})
 	server := httptest.NewServer(srv.Handler())
 	t.Cleanup(func() {
 		server.Close()
@@ -1372,7 +1373,7 @@ func TestSearchEndpointHybridHonorsRequestedLimitAboveCandidateCap(t *testing.T)
 	})
 	fillGeneration(ctx, t, store, idx, emb)
 
-	srv := NewServer(ServerConfig{DB: store, VectorIndex: idx, Embedder: emb})
+	srv := NewServer(httpd.Config{DB: store, VectorIndex: idx, Embedder: emb})
 	server := httptest.NewServer(srv.Handler())
 	t.Cleanup(func() {
 		server.Close()

@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"go.kenn.io/kata/internal/activity"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 )
 
@@ -18,7 +19,7 @@ const (
 // claim.expired events out through the daemon's normal event surfaces.
 type TimedClaimSweeper struct {
 	DB            db.Storage
-	Publish       EventPublisher
+	Publish       httpd.EventPublisher
 	Interval      time.Duration
 	Limit         int
 	OnError       func(error)
@@ -27,7 +28,7 @@ type TimedClaimSweeper struct {
 
 // NewTimedClaimSweeper creates a timed-claim sweeper that fans expiry events
 // out through publisher.
-func NewTimedClaimSweeper(store db.Storage, publisher EventPublisher) *TimedClaimSweeper {
+func NewTimedClaimSweeper(store db.Storage, publisher httpd.EventPublisher) *TimedClaimSweeper {
 	return &TimedClaimSweeper{DB: store, Publish: publisher}
 }
 

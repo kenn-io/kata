@@ -7,7 +7,9 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
-	"go.kenn.io/kata/internal/daemon"
+
+	"go.kenn.io/kata/internal/daemon/daemontest"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/issuesync"
 	"go.kenn.io/kata/internal/todoistsync"
 )
@@ -38,13 +40,14 @@ func (f *lifecycleTodoist) ReadStatus(context.Context, todoistsync.Config, todoi
 func (f *lifecycleTodoist) WriteStatus(context.Context, todoistsync.Config, todoistsync.StatusTarget, string, func() error) (issuesync.StatusObservation, error) {
 	return issuesync.StatusObservation{}, &issuesync.StatusError{Message: "fixture read-only", Blocked: true}
 }
+
 func TestTodoistEnableMissingToken(t *testing.T) {
 	t.Setenv("KATA_TODOIST_TOKEN", "")
 	d := openTestDB(t)
 	p, err := d.db.CreateProject(t.Context(), "example-project")
 	require.NoError(t, err)
-	s := startTestServer(t, daemon.ServerConfig{DB: d.db})
-	resp, raw := postJSON(t, s, issueSyncEndpoint(p.ID, "todoist", "enable"), map[string]any{"config": map[string]any{"project_id": "project123"}})
+	s := daemontest.StartTestServer(t, httpd.Config{DB: d.db})
+	resp, raw := daemontest.PostJSON(t, s, issueSyncEndpoint(p.ID, "todoist", "enable"), map[string]any{"config": map[string]any{"project_id": "project123"}})
 	require.Equal(t, 400, resp.StatusCode, string(raw))
 	require.Contains(t, string(raw), "Todoist token is missing; set KATA_TODOIST_TOKEN (or the variable named by [todoist_sync].token_env), then stop and start the daemon from an environment that has it (`kata daemon restart` keeps the old one)")
 }
@@ -54,17 +57,16 @@ func TestTodoistEnableAccountErrors(t *testing.T) {
 	p, err := d.db.CreateProject(t.Context(), "example-project")
 	require.NoError(t, err)
 	f := &lifecycleTodoist{}
-	s := startTestServer(t, daemon.ServerConfig{DB: d.db, TodoistSyncFetcher: f})
+	s := daemontest.StartTestServer(t, httpd.Config{DB: d.db, TodoistSyncFetcher: f})
 	for status, want := range map[int]string{401: "Todoist rejected the token (HTTP 401); get a valid token, then stop and start the daemon from an environment that has it (`kata daemon restart` keeps the old one)", 403: "cannot check the Todoist account (HTTP 403)", 503: "cannot check the Todoist account (HTTP 503)"} {
 		f.accountErr = &issuesync.StatusError{HTTPStatus: status, Message: "private-response"}
-		resp, raw := postJSON(t, s, issueSyncEndpoint(p.ID, "todoist", "enable"), map[string]any{"config": map[string]any{"project_id": "project123"}})
+		resp, raw := daemontest.PostJSON(t, s, issueSyncEndpoint(p.ID, "todoist", "enable"), map[string]any{"config": map[string]any{"project_id": "project123"}})
 		require.Equal(t, 400, resp.StatusCode)
 		require.Contains(t, string(raw), want)
 		require.NotContains(t, string(raw), "private-response")
 		require.NotContains(t, string(raw), "KATA_TODOIST_TOKEN")
 	}
 }
-
 func TestTodoistSyncLifecycle(t *testing.T) {
 	d := openTestDB(t)
 	ctx := t.Context()
@@ -72,10 +74,10 @@ func TestTodoistSyncLifecycle(t *testing.T) {
 	require.NoError(t, err)
 	f := &lifecycleTodoist{}
 	var wakes atomic.Int32
-	s := startTestServer(t, daemon.ServerConfig{DB: d.db, TodoistSyncFetcher: f, TodoistSyncWake: func() { wakes.Add(1) }})
+	s := daemontest.StartTestServer(t, httpd.Config{DB: d.db, TodoistSyncFetcher: f, TodoistSyncWake: func() { wakes.Add(1) }})
 	enable := func(body map[string]any, want int) issueSyncResponseBody {
 		t.Helper()
-		resp, raw := postJSON(t, s, issueSyncEndpoint(p.ID, "todoist", "enable"), body)
+		resp, raw := daemontest.PostJSON(t, s, issueSyncEndpoint(p.ID, "todoist", "enable"), body)
 		require.Equal(t, want, resp.StatusCode, string(raw))
 		var out issueSyncResponseBody
 		if want == 200 {
@@ -97,20 +99,20 @@ func TestTodoistSyncLifecycle(t *testing.T) {
 		enable(map[string]any{"config": config}, 400)
 		require.Equal(t, before, f.calls.Load())
 	}
-	resp, raw := postJSON(t, s, issueSyncEndpoint(p.ID, "todoist", "once"), map[string]any{})
+	resp, raw := daemontest.PostJSON(t, s, issueSyncEndpoint(p.ID, "todoist", "once"), map[string]any{})
 	require.Equal(t, 200, resp.StatusCode, string(raw))
 	mapping, err := d.db.ImportMappingBySource(ctx, p.ID, out.Binding.SourceKey, "issue", "task:task123")
 	require.NoError(t, err)
 	issue, err := d.db.IssueByID(ctx, *mapping.IssueID)
 	require.NoError(t, err)
 	require.Equal(t, "Example task", issue.Title)
-	resp, raw = postJSON(t, s, issueSyncEndpoint(p.ID, "todoist", "once"), map[string]any{})
+	resp, raw = daemontest.PostJSON(t, s, issueSyncEndpoint(p.ID, "todoist", "once"), map[string]any{})
 	require.Equal(t, 200, resp.StatusCode, string(raw))
 	require.Contains(t, string(raw), `"unchanged":1`)
 	resp, raw = getStatusBody(t, s, issueSyncEndpoint(p.ID, "todoist", "status"))
 	require.Equal(t, 200, resp.StatusCode, string(raw))
 	require.Contains(t, string(raw), "last_success_at")
-	resp, raw = postJSON(t, s, issueSyncEndpoint(p.ID, "todoist", "disable"), map[string]any{})
+	resp, raw = daemontest.PostJSON(t, s, issueSyncEndpoint(p.ID, "todoist", "disable"), map[string]any{})
 	require.Equal(t, 200, resp.StatusCode, string(raw))
 	binding, err := d.db.IssueSyncBindingByProject(ctx, p.ID)
 	require.NoError(t, err)

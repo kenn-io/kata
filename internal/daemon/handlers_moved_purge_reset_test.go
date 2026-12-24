@@ -12,7 +12,9 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
-	"go.kenn.io/kata/internal/daemon"
+
+	"go.kenn.io/kata/internal/daemon/daemontest"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/testenv"
 )
@@ -55,7 +57,7 @@ func TestMovedIssuePurgeResetsFormerProjectPollAndResume(t *testing.T) {
 			require.NotNil(t, purged.PurgeResetAfterEventID)
 			resetID := *purged.PurgeResetAfterEventID
 			if kind == "poll" {
-				response, raw := envDoRaw(t, env, http.MethodGet, fmt.Sprintf("/api/v1/projects/%d/events?after_id=%d", projects[0].ID, beforeMove), nil, bearer("source-viewer-token"))
+				response, raw := daemontest.EnvDoRaw(t, env, http.MethodGet, fmt.Sprintf("/api/v1/projects/%d/events?after_id=%d", projects[0].ID, beforeMove), nil, daemontest.Bearer("source-viewer-token"))
 				require.Equal(t, http.StatusOK, response.StatusCode, string(raw))
 				var body struct {
 					ResetRequired bool             `json:"reset_required"`
@@ -75,7 +77,7 @@ func TestMovedIssuePurgeResetsFormerProjectPollAndResume(t *testing.T) {
 			response := openSSE(t, env, fmt.Sprintf("project_id=%d", projects[0].ID), http.Header{"Authorization": {"Bearer source-viewer-token"}, "Last-Event-Id": {strconv.FormatInt(beforeMove, 10)}})
 			defer func() { _ = response.Body.Close() }()
 			require.Equal(t, http.StatusOK, response.StatusCode)
-			frame, ok := newSSEFramer(response.Body).Next(t, 2*time.Second)
+			frame, ok := daemontest.NewSSEFramer(response.Body).Next(t, 2*time.Second)
 			require.True(t, ok, "old source reconnect requires a durable reset")
 			require.Equal(t, "sync.reset_required", frame.Event)
 			require.Equal(t, strconv.FormatInt(resetID, 10), frame.ID)
@@ -97,15 +99,15 @@ func TestMovedIssuePurgePublishesEveryAffectedProjectReset(t *testing.T) {
 		t.Run(fmt.Sprintf("baseline-fails-%t", baselineFails), func(t *testing.T) {
 			var opts []testenv.Option
 			if baselineFails {
-				opts = append(opts, func(cfg *daemon.ServerConfig) { cfg.DB = purgeBaselineFailureStore{cfg.DB} })
+				opts = append(opts, func(cfg *httpd.Config) { cfg.DB = purgeBaselineFailureStore{cfg.DB} })
 			}
 			env, projects, issue, _ := movedPurgeResetFixture(t, opts...)
-			subscriptions := make([]daemon.Subscription, len(projects))
+			subscriptions := make([]httpd.Subscription, len(projects))
 			for i, project := range projects {
-				subscriptions[i] = env.Broadcaster.Subscribe(daemon.SubFilter{ProjectID: project.ID})
+				subscriptions[i] = env.Broadcaster.Subscribe(httpd.SubFilter{ProjectID: project.ID})
 				defer subscriptions[i].Unsub()
 			}
-			response, raw := envDoRaw(t, env, http.MethodPost, fmt.Sprintf("/api/v1/projects/%d/issues/%s/actions/purge", projects[2].ID, issue.UID), map[string]string{"actor": "worker"}, map[string]string{"X-Kata-Confirm": "PURGE " + projects[2].Name + "#" + issue.ShortID})
+			response, raw := daemontest.EnvDoRaw(t, env, http.MethodPost, fmt.Sprintf("/api/v1/projects/%d/issues/%s/actions/purge", projects[2].ID, issue.UID), map[string]string{"actor": "worker"}, map[string]string{"X-Kata-Confirm": "PURGE " + projects[2].Name + "#" + issue.ShortID})
 			status := http.StatusOK
 			if baselineFails {
 				status = http.StatusInternalServerError
@@ -116,7 +118,7 @@ func TestMovedIssuePurgePublishesEveryAffectedProjectReset(t *testing.T) {
 			for i, subscription := range subscriptions[:3] {
 				select {
 				case message := <-subscription.Ch:
-					require.Equal(t, daemon.StreamKindReset, message.Kind)
+					require.Equal(t, httpd.StreamKindReset, message.Kind)
 					require.Equal(t, projects[i].ID, message.ProjectID)
 					require.Positive(t, message.ResetID)
 				case <-time.After(time.Second):
@@ -140,11 +142,11 @@ func TestMovedIssuePurgeWakesLiveFormerProjectStream(t *testing.T) {
 	response := openSSE(t, env, fmt.Sprintf("project_id=%d&after_id=%d", projects[0].ID, sentinel.ID-1), nil)
 	defer func() { _ = response.Body.Close() }()
 	require.Equal(t, http.StatusOK, response.StatusCode)
-	framer := newSSEFramer(response.Body)
+	framer := daemontest.NewSSEFramer(response.Body)
 	first, ok := framer.Next(t, 2*time.Second)
 	require.True(t, ok)
 	require.Equal(t, strconv.FormatInt(sentinel.ID, 10), first.ID)
-	purgeResponse, raw := envDoRaw(t, env, http.MethodPost, fmt.Sprintf("/api/v1/projects/%d/issues/%s/actions/purge", projects[2].ID, issue.UID), map[string]string{"actor": "worker"}, map[string]string{"X-Kata-Confirm": "PURGE " + projects[2].Name + "#" + issue.ShortID})
+	purgeResponse, raw := daemontest.EnvDoRaw(t, env, http.MethodPost, fmt.Sprintf("/api/v1/projects/%d/issues/%s/actions/purge", projects[2].ID, issue.UID), map[string]string{"actor": "worker"}, map[string]string{"X-Kata-Confirm": "PURGE " + projects[2].Name + "#" + issue.ShortID})
 	require.Equal(t, http.StatusOK, purgeResponse.StatusCode, string(raw))
 	reset, ok := framer.Next(t, 2*time.Second)
 	require.True(t, ok, "the former project must wake immediately, before a heartbeat")

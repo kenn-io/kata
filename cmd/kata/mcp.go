@@ -18,7 +18,7 @@ import (
 
 	"go.kenn.io/kata/internal/client"
 	"go.kenn.io/kata/internal/config"
-	"go.kenn.io/kata/internal/daemon"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	mcpserver "go.kenn.io/kata/internal/mcp"
 	"go.kenn.io/kata/internal/projectscope"
 	"go.kenn.io/kata/internal/storageadmin"
@@ -364,7 +364,7 @@ func sendMCPIdleKeepalive(ctx context.Context, client *http.Client, baseURL stri
 		return
 	}
 	_, _ = apiClient.PingWithResponse(ctx, func(_ context.Context, request *http.Request) error {
-		request.Header.Set(daemon.IdleKeepaliveHeader, "1")
+		request.Header.Set(httpd.IdleKeepaliveHeader, "1")
 		return nil
 	})
 }

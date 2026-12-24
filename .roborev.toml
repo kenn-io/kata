@@ -312,7 +312,7 @@ path exists, name it concretely.
 
 ## TUI close bypass: intentional trust-on-claim, scoped to reason=done
 
-`tuiBypassAllowed` in `internal/daemon/identity.go` skips
+`tuiBypassAllowed` in `internal/daemon/httpd/identity.go` skips
 substance/evidence validation only when `source == "tui"` AND
 `reason == "done"` (the only shape the interactive close keystroke
 produces) and the request arrived over owner-local transport (the Unix

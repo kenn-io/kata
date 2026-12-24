@@ -10,8 +10,10 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
 	"go.kenn.io/kata/internal/config"
-	"go.kenn.io/kata/internal/daemon"
+	"go.kenn.io/kata/internal/daemon/daemontest"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/embedding"
 	"go.kenn.io/kata/internal/testenv"
@@ -23,7 +25,7 @@ func TestSearchEndpoint_ReturnsHitsWithScores(t *testing.T) {
 	createIssueViaHTTP(t, env, pid, "fix login crash on Safari")
 	createIssueViaHTTP(t, env, pid, "unrelated")
 
-	resp, bs := envGetRaw(t, env, projectPath(pid)+"/search?q="+url.QueryEscape("login Safari"))
+	resp, bs := envGetRaw(t, env, daemontest.ProjectPath(pid)+"/search?q="+url.QueryEscape("login Safari"))
 	require.Equal(t, 200, resp.StatusCode)
 	body := string(bs)
 	assert.Contains(t, body, `"query":"login Safari"`)
@@ -53,7 +55,7 @@ func TestSearchEndpoint_EmbeddingConfigurationHeaderAndReadonlyLexicalSearch(t *
 		{"configured", "true", emb},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			env := testenv.New(t, testenv.WithInsecureReadonly(), func(cfg *daemon.ServerConfig) {
+			env := testenv.New(t, testenv.WithInsecureReadonly(), func(cfg *httpd.Config) {
 				cfg.Embedder = tc.embedder
 			})
 			ctx := t.Context()
@@ -67,7 +69,7 @@ func TestSearchEndpoint_EmbeddingConfigurationHeaderAndReadonlyLexicalSearch(t *
 			})
 			require.NoError(t, err)
 
-			resp, bs := envGetRaw(t, env, projectPath(project.ID)+"/search?q="+url.QueryEscape("credential rotation"))
+			resp, bs := envGetRaw(t, env, daemontest.ProjectPath(project.ID)+"/search?q="+url.QueryEscape("credential rotation"))
 			require.Equal(t, http.StatusOK, resp.StatusCode, string(bs))
 			require.Equal(t, tc.header, resp.Header.Get("X-Kata-Embeddings-Configured"))
 			if tc.embedder != nil {
@@ -88,7 +90,7 @@ func TestSearchEndpoint_InsecureReadonlyUnauthenticatedExplicitVectorModesRequir
 	emb, err := embedding.New(embedding.Config{BaseURL: embedderSrv.URL, Model: "m", Dims: 2})
 	require.NoError(t, err)
 
-	env := testenv.New(t, testenv.WithInsecureReadonly(), func(cfg *daemon.ServerConfig) {
+	env := testenv.New(t, testenv.WithInsecureReadonly(), func(cfg *httpd.Config) {
 		cfg.Embedder = emb
 	})
 	ctx := t.Context()
@@ -96,8 +98,8 @@ func TestSearchEndpoint_InsecureReadonlyUnauthenticatedExplicitVectorModesRequir
 	require.NoError(t, err)
 
 	for _, mode := range []string{"semantic", "hybrid"} {
-		resp, bs := envGetRaw(t, env, projectPath(project.ID)+"/search?q=anything&mode="+mode)
-		assertAPIError(t, resp.StatusCode, bs, http.StatusUnauthorized, "auth_required")
+		resp, bs := envGetRaw(t, env, daemontest.ProjectPath(project.ID)+"/search?q=anything&mode="+mode)
+		daemontest.AssertAPIError(t, resp.StatusCode, bs, http.StatusUnauthorized, "auth_required")
 	}
 	assert.Equal(t, int32(0), embeddingCalls.Load(), "rejected semantic search must not call embedding provider")
 	t.Run("direct spoke without embedder", func(t *testing.T) {
@@ -108,7 +110,7 @@ func TestSearchEndpoint_InsecureReadonlyUnauthenticatedExplicitVectorModesRequir
 		require.NoError(t, err)
 		_, err = spoke.DB.UpsertFederationBinding(t.Context(), db.FederationBinding{ProjectID: shared.ID, Role: db.FederationRoleSpoke, HubURL: "https://hub.example", HubProjectID: 1, HubProjectUID: shared.UID, Enabled: true})
 		require.NoError(t, err)
-		path := projectPath(shared.ID) + "/search?q=claim"
+		path := daemontest.ProjectPath(shared.ID) + "/search?q=claim"
 		resp, body := envGetRaw(t, spoke, path+"&mode=semantic")
 		require.Equal(t, http.StatusUnauthorized, resp.StatusCode, string(body))
 		resp, body = envGetRaw(t, spoke, path)
@@ -122,14 +124,14 @@ func TestSearchEndpoint_EmptyQueryIsValidationError(t *testing.T) {
 	env := testenv.New(t)
 	pid := initLocalWorkspace(t, env, "kata")
 
-	resp, bs := envGetRaw(t, env, projectPath(pid)+"/search?q=")
-	assertAPIError(t, resp.StatusCode, bs, 400, "validation")
+	resp, bs := envGetRaw(t, env, daemontest.ProjectPath(pid)+"/search?q=")
+	daemontest.AssertAPIError(t, resp.StatusCode, bs, 400, "validation")
 }
 
 func TestSearchEndpoint_UnknownProjectIs404(t *testing.T) {
 	env := testenv.New(t)
 	resp, bs := envGetRaw(t, env, "/api/v1/projects/9999/search?q=anything")
-	assertAPIError(t, resp.StatusCode, bs, 404, "not_found")
+	daemontest.AssertAPIError(t, resp.StatusCode, bs, 404, "not_found")
 }
 
 // TestSearchEndpointRepeatedLabelFiltersRequireEveryLabel pins that ?label=
@@ -147,7 +149,7 @@ func TestSearchEndpointRepeatedLabelFiltersRequireEveryLabel(t *testing.T) {
 	postLabel(t, env, pid, bugOnly, "bug")
 	_ = neither
 
-	resp, bs := envGetRaw(t, env, projectPath(pid)+"/search?q=zzzlabeltoken&label=bug&label=urgent")
+	resp, bs := envGetRaw(t, env, daemontest.ProjectPath(pid)+"/search?q=zzzlabeltoken&label=bug&label=urgent")
 	require.Equal(t, 200, resp.StatusCode)
 	body := string(bs)
 	assert.Contains(t, body, `"title":"zzzlabeltoken both bug and urgent"`)
@@ -155,7 +157,7 @@ func TestSearchEndpointRepeatedLabelFiltersRequireEveryLabel(t *testing.T) {
 		"single label=bug entry lacks the urgent label required by the AND filter")
 	assert.NotContains(t, body, `"title":"zzzlabeltoken plain issue"`)
 
-	resp, bs = envGetRaw(t, env, projectPath(pid)+"/search?q=zzzlabeltoken&label=bug")
+	resp, bs = envGetRaw(t, env, daemontest.ProjectPath(pid)+"/search?q=zzzlabeltoken&label=bug")
 	require.Equal(t, 200, resp.StatusCode)
 	body = string(bs)
 	assert.Contains(t, body, `"title":"zzzlabeltoken both bug and urgent"`)
@@ -175,7 +177,7 @@ func TestSearchEndpointExcludeLabel(t *testing.T) {
 	postLabel(t, env, pid, urgent, "urgent")
 	_ = plain
 
-	resp, bs := envGetRaw(t, env, projectPath(pid)+"/search?q=zzzexcludetoken&exclude_label=urgent")
+	resp, bs := envGetRaw(t, env, daemontest.ProjectPath(pid)+"/search?q=zzzexcludetoken&exclude_label=urgent")
 	require.Equal(t, 200, resp.StatusCode)
 	body := string(bs)
 	assert.NotContains(t, body, `"title":"zzzexcludetoken urgent issue"`)
@@ -191,7 +193,7 @@ func TestSearchEndpoint_EmptyResultsIsArrayNotNull(t *testing.T) {
 	env := testenv.New(t)
 	pid := initLocalWorkspace(t, env, "kata")
 
-	resp, bs := envGetRaw(t, env, projectPath(pid)+"/search?q=zxqyq-no-such-token")
+	resp, bs := envGetRaw(t, env, daemontest.ProjectPath(pid)+"/search?q=zxqyq-no-such-token")
 	require.Equal(t, 200, resp.StatusCode)
 	body := string(bs)
 	assert.Contains(t, body, `"results":[]`,
@@ -202,14 +204,14 @@ func TestSearchEndpoint_EmptyResultsIsArrayNotNull(t *testing.T) {
 func TestSearchEndpointMissingKeyIsValidation(t *testing.T) {
 	emb, err := embedding.New(embedding.Config{Credential: config.EmbeddingCredential{Source: "env:EXAMPLE_KEY", Reason: "no embedding API key (env EXAMPLE_KEY is unset)"}, BaseURL: "http://127.0.0.1:9", Model: "m", Dims: 2})
 	require.NoError(t, err)
-	env := testenv.New(t, func(cfg *daemon.ServerConfig) { cfg.Embedder = emb })
+	env := testenv.New(t, func(cfg *httpd.Config) { cfg.Embedder = emb })
 	p, err := env.DB.CreateProject(t.Context(), "spoke-project")
 	require.NoError(t, err)
 	// A configured embedder must explain the credential even before the index
 	// becomes usable. The absent index otherwise looks like unconfigured search.
 	for _, mode := range []string{"semantic", "hybrid"} {
-		resp, bs := envGetRaw(t, env, projectPath(p.ID)+"/search?q=credential&mode="+mode)
-		assertAPIError(t, resp.StatusCode, bs, http.StatusBadRequest, "validation")
+		resp, bs := envGetRaw(t, env, daemontest.ProjectPath(p.ID)+"/search?q=credential&mode="+mode)
+		daemontest.AssertAPIError(t, resp.StatusCode, bs, http.StatusBadRequest, "validation")
 		assert.Contains(t, string(bs), "no embedding API key")
 		assert.NotContains(t, string(bs), "internal")
 	}

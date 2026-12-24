@@ -7,6 +7,7 @@ import (
 
 	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/config"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/federationcoord"
 )
@@ -18,8 +19,8 @@ const federationBridgeLocalOnlyWarning = "the hub grant was not revoked; ask the
 // removes the binding and any retained credential, and keeps the project. The
 // target's database binding is the authority; a saved credential is removed
 // with it but is not required.
-func disconnectFederationBridgeLocally(ctx context.Context, cfg ServerConfig, name string, preflight bool, target federationBridgeDisconnectTarget) (*api.DisconnectFederationBridgeResponse, error) {
-	credentials := cfg.federationCredentialStore()
+func disconnectFederationBridgeLocally(ctx context.Context, cfg httpd.Config, name string, preflight bool, target federationBridgeDisconnectTarget) (*api.DisconnectFederationBridgeResponse, error) {
+	credentials := cfg.FederationCredentialStore()
 	replacer, replaceOK := credentials.(config.FederationCredentialReplacer)
 	remover, removeOK := credentials.(config.FederationCredentialRemover)
 	detacher, detachOK := cfg.DB.(db.RelayLocalDetacher)

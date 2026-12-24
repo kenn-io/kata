@@ -13,6 +13,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/kata/internal/config"
+	"go.kenn.io/kata/internal/daemon/daemontest"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/testenv"
 )
@@ -29,8 +30,8 @@ func TestClaimGateCloseBusyHub(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, config.WriteFederationCredential(project.UID, config.FederationCredential{HubURL: hub.URL, HubProjectID: 99, Token: "test-token", Capabilities: "claim", Actor: "agent"}))
 	body := map[string]any{"actor": "agent", "reason": "done", "message": "Closed after verifying the implementation and tests for this issue.", "evidence": []map[string]any{{"type": "commit", "sha": "abc1234"}}}
-	resp, raw := envDoRaw(t, env, http.MethodPost, issuePathRef(project.ID, issue.ShortID, "actions/close"), body, nil)
-	assertAPIError(t, resp.StatusCode, raw, http.StatusTooManyRequests, "server_busy")
+	resp, raw := daemontest.EnvDoRaw(t, env, http.MethodPost, daemontest.IssuePathRef(project.ID, issue.ShortID, "actions/close"), body, nil)
+	daemontest.AssertAPIError(t, resp.StatusCode, raw, http.StatusTooManyRequests, "server_busy")
 	require.Equal(t, "60", resp.Header.Get("Retry-After"))
 	updated, err := env.DB.IssueByShortID(t.Context(), project.ID, issue.ShortID, db.IncludeDeletedNo)
 	require.NoError(t, err)
@@ -51,7 +52,7 @@ func TestClaimGateEditCloseReopenPriorityAllowsUnclaimedFederatedHubIssueMutatio
 		t.Run(tc.name, func(t *testing.T) {
 			env, req := tc.build(t, true)
 
-			resp, raw := envDoRaw(t, env, req.method, req.path, req.body, req.headers)
+			resp, raw := daemontest.EnvDoRaw(t, env, req.method, req.path, req.body, req.headers)
 
 			require.Equal(t, http.StatusOK, resp.StatusCode, string(raw))
 		})
@@ -75,7 +76,7 @@ func TestClaimGateLinkLabelAssignUnassignMetadataDeleteRestoreAllowsUnclaimedFed
 		t.Run(tc.name, func(t *testing.T) {
 			env, req := tc.build(t, true)
 
-			resp, raw := envDoRaw(t, env, req.method, req.path, req.body, req.headers)
+			resp, raw := daemontest.EnvDoRaw(t, env, req.method, req.path, req.body, req.headers)
 
 			require.Equal(t, http.StatusOK, resp.StatusCode, string(raw))
 		})
@@ -95,7 +96,7 @@ func TestClaimGateStableDenialCodes(t *testing.T) {
 		require.NoError(t, err)
 
 		req := claimGateEditTitleRequestFor(project, issue)
-		resp, raw := envDoRaw(t, env, req.method, req.path, req.body, req.headers)
+		resp, raw := daemontest.EnvDoRaw(t, env, req.method, req.path, req.body, req.headers)
 
 		require.Equal(t, http.StatusOK, resp.StatusCode, string(raw))
 	})
@@ -112,9 +113,9 @@ func TestClaimGateStableDenialCodes(t *testing.T) {
 		require.NoError(t, err)
 
 		req := claimGateEditTitleRequestFor(project, issue)
-		resp, raw := envDoRaw(t, env, req.method, req.path, req.body, req.headers)
+		resp, raw := daemontest.EnvDoRaw(t, env, req.method, req.path, req.body, req.headers)
 
-		assertAPIError(t, resp.StatusCode, raw, http.StatusConflict, "claim_denied")
+		daemontest.AssertAPIError(t, resp.StatusCode, raw, http.StatusConflict, "claim_denied")
 	})
 
 	t.Run("matching timed claim expired is treated as absent", func(t *testing.T) {
@@ -130,7 +131,7 @@ func TestClaimGateStableDenialCodes(t *testing.T) {
 		require.NoError(t, err)
 
 		req := claimGateEditTitleRequestFor(project, issue)
-		resp, raw := envDoRaw(t, env, req.method, req.path, req.body, req.headers)
+		resp, raw := daemontest.EnvDoRaw(t, env, req.method, req.path, req.body, req.headers)
 
 		require.Equal(t, http.StatusOK, resp.StatusCode, string(raw))
 	})
@@ -141,7 +142,7 @@ func TestClaimGateLinkCreateAllowsUnclaimedPeer(t *testing.T) {
 	project, issue, peer := setupClaimGateProject(t, env, true)
 	acquireClaimGateIssue(t, env, project, issue, "agent")
 
-	resp, raw := envDoRaw(t, env, http.MethodPost, issuePathRef(project.ID, issue.ShortID, "links"), map[string]string{
+	resp, raw := daemontest.EnvDoRaw(t, env, http.MethodPost, daemontest.IssuePathRef(project.ID, issue.ShortID, "links"), map[string]string{
 		"actor":  "agent",
 		"type":   "related",
 		"to_ref": peer.ShortID,
@@ -156,13 +157,13 @@ func TestClaimGateLinkCreateDeniesOtherPeerClaimHolder(t *testing.T) {
 	acquireClaimGateIssue(t, env, project, issue, "agent")
 	acquireClaimGateIssue(t, env, project, peer, "other")
 
-	resp, raw := envDoRaw(t, env, http.MethodPost, issuePathRef(project.ID, issue.ShortID, "links"), map[string]string{
+	resp, raw := daemontest.EnvDoRaw(t, env, http.MethodPost, daemontest.IssuePathRef(project.ID, issue.ShortID, "links"), map[string]string{
 		"actor":  "agent",
 		"type":   "related",
 		"to_ref": peer.ShortID,
 	}, nil)
 
-	assertAPIError(t, resp.StatusCode, raw, http.StatusConflict, "claim_denied")
+	daemontest.AssertAPIError(t, resp.StatusCode, raw, http.StatusConflict, "claim_denied")
 }
 
 // TestClaimGateLinkCreateEvaluatesTargetAgainstItsOwnProject pins that the
@@ -188,7 +189,7 @@ func TestClaimGateCreateIdempotentRetryReusesDespiteChangedPeerClaim(t *testing.
 
 	// First create: peer is unclaimed, so the claim gate passes and the
 	// idempotency record is stored.
-	first, raw := envDoRaw(t, env, http.MethodPost, issuesURL(project.ID), body, headers)
+	first, raw := daemontest.EnvDoRaw(t, env, http.MethodPost, daemontest.IssuesURL(project.ID), body, headers)
 	require.Equal(t, http.StatusOK, first.StatusCode, string(raw))
 
 	// A different actor now holds the peer's claim — a fresh claim gate for
@@ -196,7 +197,7 @@ func TestClaimGateCreateIdempotentRetryReusesDespiteChangedPeerClaim(t *testing.
 	acquireClaimGateIssue(t, env, project, peer, "other")
 
 	// Retry with the same key + body: must reuse, not re-run the claim gate.
-	second, raw2 := envDoRaw(t, env, http.MethodPost, issuesURL(project.ID), body, headers)
+	second, raw2 := daemontest.EnvDoRaw(t, env, http.MethodPost, daemontest.IssuesURL(project.ID), body, headers)
 	require.Equal(t, http.StatusOK, second.StatusCode, string(raw2))
 	var out struct {
 		Reused  bool `json:"reused"`
@@ -232,7 +233,7 @@ func TestCreateIdempotentRetryReusesDespiteArchivedLinkTarget(t *testing.T) {
 	headers := map[string]string{"Idempotency-Key": "create-archived-reuse-1"}
 
 	// First create: peer's project is active, so the addable gate passes.
-	first, raw := envDoRaw(t, env, http.MethodPost, issuesURL(subj.ID), body, headers)
+	first, raw := daemontest.EnvDoRaw(t, env, http.MethodPost, daemontest.IssuesURL(subj.ID), body, headers)
 	require.Equal(t, http.StatusOK, first.StatusCode, string(raw))
 
 	// Archive the peer's project after the successful create.
@@ -242,7 +243,7 @@ func TestCreateIdempotentRetryReusesDespiteArchivedLinkTarget(t *testing.T) {
 	require.NoError(t, err)
 
 	// Retry with the same key + body: must reuse, not fail link_target_archived.
-	second, raw2 := envDoRaw(t, env, http.MethodPost, issuesURL(subj.ID), body, headers)
+	second, raw2 := daemontest.EnvDoRaw(t, env, http.MethodPost, daemontest.IssuesURL(subj.ID), body, headers)
 	require.Equal(t, http.StatusOK, second.StatusCode, string(raw2))
 	var out struct {
 		Reused  bool `json:"reused"`
@@ -266,14 +267,14 @@ func TestClaimGateLinkCreateEvaluatesTargetAgainstItsOwnProject(t *testing.T) {
 	tgt, peer, _ := setupClaimGateProject(t, env, true)
 	acquireClaimGateIssue(t, env, tgt, peer, "other")
 
-	resp, raw := envDoRaw(t, env, http.MethodPost,
-		issuePathRef(src.ID, subject.ShortID, "links"), map[string]string{
+	resp, raw := daemontest.EnvDoRaw(t, env, http.MethodPost,
+		daemontest.IssuePathRef(src.ID, subject.ShortID, "links"), map[string]string{
 			"actor":  "agent",
 			"type":   "related",
 			"to_ref": peer.UID,
 		}, nil)
 
-	assertAPIError(t, resp.StatusCode, raw, http.StatusConflict, "claim_denied")
+	daemontest.AssertAPIError(t, resp.StatusCode, raw, http.StatusConflict, "claim_denied")
 }
 
 func TestClaimGateDuplicateLinkCreateDoesNotRequirePeerClaim(t *testing.T) {
@@ -288,7 +289,7 @@ func TestClaimGateDuplicateLinkCreateDoesNotRequirePeerClaim(t *testing.T) {
 	require.NoError(t, err)
 	acquireClaimGateIssue(t, env, project, issue, "agent")
 
-	resp, raw := envDoRaw(t, env, http.MethodPost, issuePathRef(project.ID, issue.ShortID, "links"), map[string]string{
+	resp, raw := daemontest.EnvDoRaw(t, env, http.MethodPost, daemontest.IssuePathRef(project.ID, issue.ShortID, "links"), map[string]string{
 		"actor":  "agent",
 		"type":   "related",
 		"to_ref": peer.ShortID,
@@ -316,8 +317,8 @@ func TestClaimGateLinkDeleteAllowsUnclaimedPeer(t *testing.T) {
 	require.NoError(t, err)
 	acquireClaimGateIssue(t, env, project, issue, "agent")
 
-	resp, raw := envDoRaw(t, env, http.MethodDelete,
-		issuePathRef(project.ID, issue.ShortID, "links/"+strconv.FormatInt(link.ID, 10))+"?actor=agent", nil, nil)
+	resp, raw := daemontest.EnvDoRaw(t, env, http.MethodDelete,
+		daemontest.IssuePathRef(project.ID, issue.ShortID, "links/"+strconv.FormatInt(link.ID, 10))+"?actor=agent", nil, nil)
 
 	require.Equal(t, http.StatusOK, resp.StatusCode, string(raw))
 }
@@ -335,10 +336,10 @@ func TestClaimGateLinkDeleteDeniesOtherPeerClaimHolder(t *testing.T) {
 	acquireClaimGateIssue(t, env, project, issue, "agent")
 	acquireClaimGateIssue(t, env, project, peer, "other")
 
-	resp, raw := envDoRaw(t, env, http.MethodDelete,
-		issuePathRef(project.ID, issue.ShortID, "links/"+strconv.FormatInt(link.ID, 10))+"?actor=agent", nil, nil)
+	resp, raw := daemontest.EnvDoRaw(t, env, http.MethodDelete,
+		daemontest.IssuePathRef(project.ID, issue.ShortID, "links/"+strconv.FormatInt(link.ID, 10))+"?actor=agent", nil, nil)
 
-	assertAPIError(t, resp.StatusCode, raw, http.StatusConflict, "claim_denied")
+	daemontest.AssertAPIError(t, resp.StatusCode, raw, http.StatusConflict, "claim_denied")
 }
 
 func TestClaimGateLinkDeleteSkipsSoftDeletedPeerClaim(t *testing.T) {
@@ -355,8 +356,8 @@ func TestClaimGateLinkDeleteSkipsSoftDeletedPeerClaim(t *testing.T) {
 	require.NoError(t, err)
 	acquireClaimGateIssue(t, env, project, issue, "agent")
 
-	resp, raw := envDoRaw(t, env, http.MethodDelete,
-		issuePathRef(project.ID, issue.ShortID, "links/"+strconv.FormatInt(link.ID, 10))+"?actor=agent", nil, nil)
+	resp, raw := daemontest.EnvDoRaw(t, env, http.MethodDelete,
+		daemontest.IssuePathRef(project.ID, issue.ShortID, "links/"+strconv.FormatInt(link.ID, 10))+"?actor=agent", nil, nil)
 
 	require.Equal(t, http.StatusOK, resp.StatusCode, string(raw))
 }
@@ -380,7 +381,7 @@ func TestClaimGateParentReplaceAllowsUnclaimedOldParent(t *testing.T) {
 	acquireClaimGateIssue(t, env, project, child, "agent")
 	acquireClaimGateIssue(t, env, project, newParent, "agent")
 
-	resp, raw := envDoRaw(t, env, http.MethodPost, issuePathRef(project.ID, child.ShortID, "links"), map[string]any{
+	resp, raw := daemontest.EnvDoRaw(t, env, http.MethodPost, daemontest.IssuePathRef(project.ID, child.ShortID, "links"), map[string]any{
 		"actor":   "agent",
 		"type":    "parent",
 		"to_ref":  newParent.ShortID,
@@ -410,14 +411,14 @@ func TestClaimGateParentReplaceDeniesOtherOldParentClaimHolder(t *testing.T) {
 	acquireClaimGateIssue(t, env, project, newParent, "agent")
 	acquireClaimGateIssue(t, env, project, oldParent, "other")
 
-	resp, raw := envDoRaw(t, env, http.MethodPost, issuePathRef(project.ID, child.ShortID, "links"), map[string]any{
+	resp, raw := daemontest.EnvDoRaw(t, env, http.MethodPost, daemontest.IssuePathRef(project.ID, child.ShortID, "links"), map[string]any{
 		"actor":   "agent",
 		"type":    "parent",
 		"to_ref":  newParent.ShortID,
 		"replace": true,
 	}, nil)
 
-	assertAPIError(t, resp.StatusCode, raw, http.StatusConflict, "claim_denied")
+	daemontest.AssertAPIError(t, resp.StatusCode, raw, http.StatusConflict, "claim_denied")
 }
 
 func TestClaimGateParentReplaceSkipsSoftDeletedOldParentClaim(t *testing.T) {
@@ -441,7 +442,7 @@ func TestClaimGateParentReplaceSkipsSoftDeletedOldParentClaim(t *testing.T) {
 	acquireClaimGateIssue(t, env, project, child, "agent")
 	acquireClaimGateIssue(t, env, project, newParent, "agent")
 
-	resp, raw := envDoRaw(t, env, http.MethodPost, issuePathRef(project.ID, child.ShortID, "links"), map[string]any{
+	resp, raw := daemontest.EnvDoRaw(t, env, http.MethodPost, daemontest.IssuePathRef(project.ID, child.ShortID, "links"), map[string]any{
 		"actor":   "agent",
 		"type":    "parent",
 		"to_ref":  newParent.ShortID,
@@ -456,7 +457,7 @@ func TestClaimGateEditLinksDeltaAllowsUnclaimedPeer(t *testing.T) {
 	project, issue, peer := setupClaimGateProject(t, env, true)
 	acquireClaimGateIssue(t, env, project, issue, "agent")
 
-	resp, raw := envDoRaw(t, env, http.MethodPatch, issuePathRef(project.ID, issue.ShortID, ""), map[string]any{
+	resp, raw := daemontest.EnvDoRaw(t, env, http.MethodPatch, daemontest.IssuePathRef(project.ID, issue.ShortID, ""), map[string]any{
 		"actor":       "agent",
 		"links_delta": map[string]any{"add_related": []string{peer.ShortID}},
 	}, nil)
@@ -470,12 +471,12 @@ func TestClaimGateEditLinksDeltaDeniesOtherPeerClaimHolder(t *testing.T) {
 	acquireClaimGateIssue(t, env, project, issue, "agent")
 	acquireClaimGateIssue(t, env, project, peer, "other")
 
-	resp, raw := envDoRaw(t, env, http.MethodPatch, issuePathRef(project.ID, issue.ShortID, ""), map[string]any{
+	resp, raw := daemontest.EnvDoRaw(t, env, http.MethodPatch, daemontest.IssuePathRef(project.ID, issue.ShortID, ""), map[string]any{
 		"actor":       "agent",
 		"links_delta": map[string]any{"add_related": []string{peer.ShortID}},
 	}, nil)
 
-	assertAPIError(t, resp.StatusCode, raw, http.StatusConflict, "claim_denied")
+	daemontest.AssertAPIError(t, resp.StatusCode, raw, http.StatusConflict, "claim_denied")
 }
 
 func TestClaimGateEditLinksDeltaRemoveSkipsSoftDeletedPeerClaim(t *testing.T) {
@@ -492,7 +493,7 @@ func TestClaimGateEditLinksDeltaRemoveSkipsSoftDeletedPeerClaim(t *testing.T) {
 	require.NoError(t, err)
 	acquireClaimGateIssue(t, env, project, child, "agent")
 
-	resp, raw := envDoRaw(t, env, http.MethodPatch, issuePathRef(project.ID, child.ShortID, ""), map[string]any{
+	resp, raw := daemontest.EnvDoRaw(t, env, http.MethodPatch, daemontest.IssuePathRef(project.ID, child.ShortID, ""), map[string]any{
 		"actor":       "agent",
 		"links_delta": map[string]any{"remove_parent": parent.ShortID},
 	}, nil)
@@ -519,7 +520,7 @@ func TestClaimGateEditLinksDeltaParentReplaceAllowsUnclaimedOldParent(t *testing
 	acquireClaimGateIssue(t, env, project, child, "agent")
 	acquireClaimGateIssue(t, env, project, newParent, "agent")
 
-	resp, raw := envDoRaw(t, env, http.MethodPatch, issuePathRef(project.ID, child.ShortID, ""), map[string]any{
+	resp, raw := daemontest.EnvDoRaw(t, env, http.MethodPatch, daemontest.IssuePathRef(project.ID, child.ShortID, ""), map[string]any{
 		"actor":       "agent",
 		"links_delta": map[string]any{"set_parent": newParent.ShortID},
 	}, nil)
@@ -547,12 +548,12 @@ func TestClaimGateEditLinksDeltaParentReplaceDeniesOtherOldParentClaimHolder(t *
 	acquireClaimGateIssue(t, env, project, newParent, "agent")
 	acquireClaimGateIssue(t, env, project, oldParent, "other")
 
-	resp, raw := envDoRaw(t, env, http.MethodPatch, issuePathRef(project.ID, child.ShortID, ""), map[string]any{
+	resp, raw := daemontest.EnvDoRaw(t, env, http.MethodPatch, daemontest.IssuePathRef(project.ID, child.ShortID, ""), map[string]any{
 		"actor":       "agent",
 		"links_delta": map[string]any{"set_parent": newParent.ShortID},
 	}, nil)
 
-	assertAPIError(t, resp.StatusCode, raw, http.StatusConflict, "claim_denied")
+	daemontest.AssertAPIError(t, resp.StatusCode, raw, http.StatusConflict, "claim_denied")
 }
 
 func TestClaimGateRestoreCanAcquireLeaseAfterSoftDelete(t *testing.T) {
@@ -562,7 +563,7 @@ func TestClaimGateRestoreCanAcquireLeaseAfterSoftDelete(t *testing.T) {
 	require.NoError(t, err)
 	acquireClaimGateIssue(t, env, project, issue, "agent")
 
-	resp, raw := envDoRaw(t, env, http.MethodPost, issuePathRef(project.ID, issue.ShortID, "actions/restore"),
+	resp, raw := daemontest.EnvDoRaw(t, env, http.MethodPost, daemontest.IssuePathRef(project.ID, issue.ShortID, "actions/restore"),
 		map[string]string{"actor": "agent"}, nil)
 
 	require.Equal(t, http.StatusOK, resp.StatusCode, string(raw))
@@ -586,7 +587,7 @@ func TestClaimGateUsesResolvedTokenActorForFederatedMutation(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	resp, raw := envDoRaw(t, env, http.MethodPatch, issuePathRef(project.ID, issue.ShortID, ""),
+	resp, raw := daemontest.EnvDoRaw(t, env, http.MethodPatch, daemontest.IssuePathRef(project.ID, issue.ShortID, ""),
 		map[string]any{"actor": "bob", "title": "token actor should win"},
 		map[string]string{"Authorization": "Bearer alice-token"})
 
@@ -605,7 +606,7 @@ func TestClaimGateCommentsCreateAndNonFederatedProjects(t *testing.T) {
 	t.Run("comments bypass claim gate on federated project", func(t *testing.T) {
 		env, project, issue := setupClaimGateIssue(t, true)
 
-		resp, raw := envDoRaw(t, env, http.MethodPost, issuePathRef(project.ID, issue.ShortID, "comments"),
+		resp, raw := daemontest.EnvDoRaw(t, env, http.MethodPost, daemontest.IssuePathRef(project.ID, issue.ShortID, "comments"),
 			map[string]string{"actor": "agent", "body": "comment without claim"}, nil)
 
 		require.Equal(t, http.StatusOK, resp.StatusCode, string(raw))
@@ -622,7 +623,7 @@ func TestClaimGateCommentsCreateAndNonFederatedProjects(t *testing.T) {
 		})
 		require.NoError(t, err)
 
-		resp, raw := envDoRaw(t, env, http.MethodPost, issuePathRef(project.ID, issue.ShortID, "comments"),
+		resp, raw := daemontest.EnvDoRaw(t, env, http.MethodPost, daemontest.IssuePathRef(project.ID, issue.ShortID, "comments"),
 			map[string]string{"actor": "agent", "body": "comment without claim"}, nil)
 
 		require.Equal(t, http.StatusOK, resp.StatusCode, string(raw))
@@ -630,9 +631,9 @@ func TestClaimGateCommentsCreateAndNonFederatedProjects(t *testing.T) {
 
 	t.Run("issue create bypass on federated project", func(t *testing.T) {
 		env := testenv.New(t)
-		project := createFederatedHubProject(t, env, "claim-gate-create")
+		project := daemontest.CreateFederatedHubProject(t, env, "claim-gate-create")
 
-		resp := envDoJSON(t, env, http.MethodPost, projectPath(project.ID)+"/issues",
+		resp := envDoJSON(t, env, http.MethodPost, daemontest.ProjectPath(project.ID)+"/issues",
 			map[string]string{"actor": "agent", "title": "new issue without claim"}, nil)
 
 		require.Equal(t, http.StatusOK, resp.StatusCode)
@@ -662,7 +663,7 @@ func TestClaimGateCommentsCreateAndNonFederatedProjects(t *testing.T) {
 		t.Run("non-federated "+tc.name, func(t *testing.T) {
 			env, req := tc.build(t, false)
 
-			resp, raw := envDoRaw(t, env, req.method, req.path, req.body, req.headers)
+			resp, raw := daemontest.EnvDoRaw(t, env, req.method, req.path, req.body, req.headers)
 
 			require.Equal(t, http.StatusOK, resp.StatusCode, string(raw))
 		})
@@ -740,7 +741,7 @@ func claimGateEditTitleRequest(t *testing.T, federated bool) (*testenv.Env, clai
 func claimGateEditTitleRequestFor(project db.Project, issue db.Issue) claimGateHTTPRequest {
 	return claimGateHTTPRequest{
 		method: http.MethodPatch,
-		path:   issuePathRef(project.ID, issue.ShortID, ""),
+		path:   daemontest.IssuePathRef(project.ID, issue.ShortID, ""),
 		body:   map[string]any{"actor": "agent", "title": "updated title"},
 	}
 }
@@ -749,7 +750,7 @@ func claimGateEditBodyRequest(t *testing.T, federated bool) (*testenv.Env, claim
 	env, project, issue := setupClaimGateIssue(t, federated)
 	return env, claimGateHTTPRequest{
 		method: http.MethodPatch,
-		path:   issuePathRef(project.ID, issue.ShortID, ""),
+		path:   daemontest.IssuePathRef(project.ID, issue.ShortID, ""),
 		body:   map[string]any{"actor": "agent", "body": "updated body"},
 	}
 }
@@ -758,7 +759,7 @@ func claimGateEditOwnerRequest(t *testing.T, federated bool) (*testenv.Env, clai
 	env, project, issue := setupClaimGateIssue(t, federated)
 	return env, claimGateHTTPRequest{
 		method: http.MethodPatch,
-		path:   issuePathRef(project.ID, issue.ShortID, ""),
+		path:   daemontest.IssuePathRef(project.ID, issue.ShortID, ""),
 		body:   map[string]any{"actor": "agent", "owner": "owner-a"},
 	}
 }
@@ -767,7 +768,7 @@ func claimGateEditPriorityRequest(t *testing.T, federated bool) (*testenv.Env, c
 	env, project, issue := setupClaimGateIssue(t, federated)
 	return env, claimGateHTTPRequest{
 		method: http.MethodPatch,
-		path:   issuePathRef(project.ID, issue.ShortID, ""),
+		path:   daemontest.IssuePathRef(project.ID, issue.ShortID, ""),
 		body:   map[string]any{"actor": "agent", "set_priority": 1},
 	}
 }
@@ -777,7 +778,7 @@ func claimGateEditLinkDeltaRequest(t *testing.T, federated bool) (*testenv.Env, 
 	project, issue, peer := setupClaimGateProject(t, env, federated)
 	return env, claimGateHTTPRequest{
 		method: http.MethodPatch,
-		path:   issuePathRef(project.ID, issue.ShortID, ""),
+		path:   daemontest.IssuePathRef(project.ID, issue.ShortID, ""),
 		body: map[string]any{
 			"actor":       "agent",
 			"links_delta": map[string]any{"add_related": []string{peer.ShortID}},
@@ -789,7 +790,7 @@ func claimGateAssignRequest(t *testing.T, federated bool) (*testenv.Env, claimGa
 	env, project, issue := setupClaimGateIssue(t, federated)
 	return env, claimGateHTTPRequest{
 		method: http.MethodPost,
-		path:   issuePathRef(project.ID, issue.ShortID, "actions/assign"),
+		path:   daemontest.IssuePathRef(project.ID, issue.ShortID, "actions/assign"),
 		body:   map[string]string{"actor": "agent", "owner": "owner-a"},
 	}
 }
@@ -798,7 +799,7 @@ func claimGateClaimOwnerRequest(t *testing.T, federated bool) (*testenv.Env, cla
 	env, project, issue := setupClaimGateIssue(t, federated)
 	return env, claimGateHTTPRequest{
 		method: http.MethodPost,
-		path:   issuePathRef(project.ID, issue.ShortID, "actions/claim"),
+		path:   daemontest.IssuePathRef(project.ID, issue.ShortID, "actions/claim"),
 		body:   map[string]string{"actor": "agent"},
 	}
 }
@@ -819,7 +820,7 @@ func claimGateUnassignRequest(t *testing.T, federated bool) (*testenv.Env, claim
 	}
 	return env, claimGateHTTPRequest{
 		method: http.MethodPost,
-		path:   issuePathRef(project.ID, issue.ShortID, "actions/unassign"),
+		path:   daemontest.IssuePathRef(project.ID, issue.ShortID, "actions/unassign"),
 		body:   map[string]string{"actor": "agent"},
 	}
 }
@@ -828,7 +829,7 @@ func claimGatePriorityRequest(t *testing.T, federated bool) (*testenv.Env, claim
 	env, project, issue := setupClaimGateIssue(t, federated)
 	return env, claimGateHTTPRequest{
 		method: http.MethodPost,
-		path:   issuePathRef(project.ID, issue.ShortID, "actions/priority"),
+		path:   daemontest.IssuePathRef(project.ID, issue.ShortID, "actions/priority"),
 		body:   map[string]any{"actor": "agent", "priority": 2},
 	}
 }
@@ -837,7 +838,7 @@ func claimGateLabelAddRequest(t *testing.T, federated bool) (*testenv.Env, claim
 	env, project, issue := setupClaimGateIssue(t, federated)
 	return env, claimGateHTTPRequest{
 		method: http.MethodPost,
-		path:   issuePathRef(project.ID, issue.ShortID, "labels"),
+		path:   daemontest.IssuePathRef(project.ID, issue.ShortID, "labels"),
 		body:   map[string]string{"actor": "agent", "label": "area:db"},
 	}
 }
@@ -846,7 +847,7 @@ func claimGateLabelSwapRequest(t *testing.T, federated bool) (*testenv.Env, clai
 	env, project, issue := setupClaimGateIssue(t, federated)
 	return env, claimGateHTTPRequest{
 		method: http.MethodPatch,
-		path:   issuePathRef(project.ID, issue.ShortID, "labels"),
+		path:   daemontest.IssuePathRef(project.ID, issue.ShortID, "labels"),
 		body:   map[string]any{"actor": "agent", "add": []string{"area:db"}, "remove": []string{"area:ui"}},
 	}
 }
@@ -866,7 +867,7 @@ func claimGateLabelRemoveRequest(t *testing.T, federated bool) (*testenv.Env, cl
 	}
 	return env, claimGateHTTPRequest{
 		method: http.MethodDelete,
-		path: issuePathRef(project.ID, issue.ShortID, "labels/"+url.PathEscape("area:db")) +
+		path: daemontest.IssuePathRef(project.ID, issue.ShortID, "labels/"+url.PathEscape("area:db")) +
 			"?actor=agent",
 	}
 }
@@ -875,7 +876,7 @@ func claimGateMetadataRequest(t *testing.T, federated bool) (*testenv.Env, claim
 	env, project, issue := setupClaimGateIssue(t, federated)
 	return env, claimGateHTTPRequest{
 		method:  http.MethodPost,
-		path:    issuePathRef(project.ID, issue.ShortID, "metadata"),
+		path:    daemontest.IssuePathRef(project.ID, issue.ShortID, "metadata"),
 		headers: map[string]string{"If-Match": `"rev-` + strconv.FormatInt(issue.Revision, 10) + `"`},
 		body: map[string]any{
 			"actor": "agent",
@@ -888,7 +889,7 @@ func claimGateCloseRequest(t *testing.T, federated bool) (*testenv.Env, claimGat
 	env, project, issue := setupClaimGateIssue(t, federated)
 	return env, claimGateHTTPRequest{
 		method: http.MethodPost,
-		path:   issuePathRef(project.ID, issue.ShortID, "actions/close"),
+		path:   daemontest.IssuePathRef(project.ID, issue.ShortID, "actions/close"),
 		body: map[string]any{
 			"actor":   "agent",
 			"reason":  "done",
@@ -912,7 +913,7 @@ func claimGateReopenRequest(t *testing.T, federated bool) (*testenv.Env, claimGa
 	}
 	return env, claimGateHTTPRequest{
 		method: http.MethodPost,
-		path:   issuePathRef(project.ID, issue.ShortID, "actions/reopen"),
+		path:   daemontest.IssuePathRef(project.ID, issue.ShortID, "actions/reopen"),
 		body:   map[string]string{"actor": "agent"},
 	}
 }
@@ -921,7 +922,7 @@ func claimGateDeleteRequest(t *testing.T, federated bool) (*testenv.Env, claimGa
 	env, project, issue := setupClaimGateIssue(t, federated)
 	return env, claimGateHTTPRequest{
 		method:  http.MethodPost,
-		path:    issuePathRef(project.ID, issue.ShortID, "actions/delete"),
+		path:    daemontest.IssuePathRef(project.ID, issue.ShortID, "actions/delete"),
 		headers: map[string]string{"X-Kata-Confirm": "DELETE " + project.Name + "#" + issue.ShortID},
 		body:    map[string]string{"actor": "agent"},
 	}
@@ -934,7 +935,7 @@ func claimGateRestoreRequest(t *testing.T, federated bool) (*testenv.Env, claimG
 	require.NoError(t, err)
 	return env, claimGateHTTPRequest{
 		method: http.MethodPost,
-		path:   issuePathRef(project.ID, issue.UID, "actions/restore"),
+		path:   daemontest.IssuePathRef(project.ID, issue.UID, "actions/restore"),
 		body:   map[string]string{"actor": "agent"},
 	}
 }
@@ -944,7 +945,7 @@ func claimGateLinkCreateRequest(t *testing.T, federated bool) (*testenv.Env, cla
 	project, issue, peer := setupClaimGateProject(t, env, federated)
 	return env, claimGateHTTPRequest{
 		method: http.MethodPost,
-		path:   issuePathRef(project.ID, issue.ShortID, "links"),
+		path:   daemontest.IssuePathRef(project.ID, issue.ShortID, "links"),
 		body: map[string]string{
 			"actor":  "agent",
 			"type":   "related",
@@ -969,7 +970,7 @@ func claimGateLinkDeleteRequest(t *testing.T, federated bool) (*testenv.Env, cla
 	}
 	return env, claimGateHTTPRequest{
 		method: http.MethodDelete,
-		path: issuePathRef(project.ID, issue.ShortID, "links/"+strconv.FormatInt(link.ID, 10)) +
+		path: daemontest.IssuePathRef(project.ID, issue.ShortID, "links/"+strconv.FormatInt(link.ID, 10)) +
 			"?actor=agent",
 	}
 }

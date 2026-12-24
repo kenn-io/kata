@@ -10,9 +10,11 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+
 	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/cron"
 	"go.kenn.io/kata/internal/daemon"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/testenv"
 )
@@ -91,7 +93,7 @@ func TestCronRecurringChildrenContract(t *testing.T) {
 	require.NoError(t, json.Unmarshal([]byte(parent.Metadata), &values))
 	var progress cron.RecurringProgress
 	require.NoError(t, json.Unmarshal(values["cron.progress."+response.Job.UID], &progress))
-	sweep := daemon.NewDueNotificationSweeper(env.DB, daemon.NewEventPublisher(daemon.NewEventBroadcaster(), nil), "UTC")
+	sweep := daemon.NewDueNotificationSweeper(env.DB, httpd.NewEventPublisher(httpd.NewEventBroadcaster(), nil), "UTC")
 	now := progress.Anchor.Add(2 * time.Hour)
 	require.NoError(t, sweep.RunOnce(t.Context(), now))
 	children, e := env.DB.ListIssues(t.Context(), db.ListIssuesParams{ProjectID: project.ID})

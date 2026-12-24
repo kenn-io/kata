@@ -8,14 +8,16 @@ import (
 	"net/http"
 
 	"github.com/danielgtaylor/huma/v2"
+
 	"go.kenn.io/kata/internal/api"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 )
 
 // cronControls lists the controls this daemon can perform for the project.
 // Job pause and resume forward from a replica to the hub. The rest are root
 // policy, so a replica does not offer them.
-func cronControls(ctx context.Context, cfg ServerConfig, projectID int64) ([]string, error) {
+func cronControls(ctx context.Context, cfg httpd.Config, projectID int64) ([]string, error) {
 	controls := []string{"job_pause"}
 	binding, err := cfg.DB.FederationBindingByProject(ctx, projectID)
 	if err != nil && !errors.Is(err, db.ErrNotFound) {
@@ -27,7 +29,7 @@ func cronControls(ctx context.Context, cfg ServerConfig, projectID int64) ([]str
 	return append(controls, "project_pause", "run_request", "cancel_request", "resume_discard_missed"), nil
 }
 
-func registerCronControlHandlers(h huma.API, cfg ServerConfig) {
+func registerCronControlHandlers(h huma.API, cfg httpd.Config) {
 	for _, action := range []struct {
 		name, method string
 		paused       bool
@@ -40,10 +42,10 @@ func registerCronControlHandlers(h huma.API, cfg ServerConfig) {
 			if err != nil {
 				return nil, err
 			}
-			if _, err := activeProjectByID(ctx, cfg.DB, in.ProjectID); err != nil {
+			if _, err := httpd.ActiveProjectByID(ctx, cfg.DB, in.ProjectID); err != nil {
 				return nil, err
 			}
-			revision, err := parseOptionalIfMatchRevision(in.IfMatch)
+			revision, err := httpd.ParseOptionalIfMatchRevision(in.IfMatch)
 			if err != nil {
 				return nil, err
 			}

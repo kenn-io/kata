@@ -9,6 +9,7 @@ import (
 	"github.com/danielgtaylor/huma/v2"
 
 	"go.kenn.io/kata/internal/api"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 )
 
@@ -25,7 +26,7 @@ import (
 // issue.linked event. The response shape carries only the linked event; the
 // unlinked event still lands in the events table for SSE/poll clients. The
 // in-tx cycle guard in CreateLinkAndEvent stays as the race backstop.
-func registerLinksHandlers(humaAPI huma.API, cfg ServerConfig) {
+func registerLinksHandlers(humaAPI huma.API, cfg httpd.Config) {
 	huma.Register(humaAPI, huma.Operation{
 		OperationID: "createLink",
 		Method:      "POST",
@@ -45,8 +46,8 @@ func registerLinksHandlers(humaAPI huma.API, cfg ServerConfig) {
 // that project's claim state, not the URL issue's project. Soft-deleted
 // peers are skipped (their link rows are still removable, but the issue can't
 // hold a live claim). Duplicates are evaluated once.
-func requireFederatedLinkClaims(ctx context.Context, cfg ServerConfig, actor string, issues ...db.Issue) error {
-	if _, err := authorizeHostProjectScope(ctx, issueProjectIDs(issues), nil, false); err != nil {
+func requireFederatedLinkClaims(ctx context.Context, cfg httpd.Config, actor string, issues ...db.Issue) error {
+	if _, err := httpd.AuthorizeHostProjectScope(ctx, issueProjectIDs(issues), nil, false); err != nil {
 		return err
 	}
 	seen := make(map[int64]struct{}, len(issues))
@@ -65,42 +66,42 @@ func requireFederatedLinkClaims(ctx context.Context, cfg ServerConfig, actor str
 	return nil
 }
 
-func createLinkHandler(cfg ServerConfig) func(context.Context, *api.CreateLinkRequest) (*api.CreateLinkResponse, error) {
+func createLinkHandler(cfg httpd.Config) func(context.Context, *api.CreateLinkRequest) (*api.CreateLinkResponse, error) {
 	return func(ctx context.Context, in *api.CreateLinkRequest) (*api.CreateLinkResponse, error) {
-		actor, err := attributedActor(ctx, in.Body.Actor)
+		actor, err := httpd.AttributedActor(ctx, in.Body.Actor)
 		if err != nil {
 			return nil, err
 		}
-		ifMatchRev, err := parseOptionalIfMatchRevision(in.IfMatch)
+		ifMatchRev, err := httpd.ParseOptionalIfMatchRevision(in.IfMatch)
 		if err != nil {
 			return nil, err
 		}
-		from, err := activeIssueByRef(ctx, cfg.DB, in.ProjectID, in.Ref, db.IncludeDeletedNo)
+		from, err := httpd.ActiveIssueByRef(ctx, cfg.DB, in.ProjectID, in.Ref, db.IncludeDeletedNo)
 		if err != nil {
 			return nil, err
 		}
-		if issueScopeFromContext(ctx) != nil && in.Body.Type == "parent" {
+		if httpd.IssueScopeFromContext(ctx) != nil && in.Body.Type == "parent" {
 			return nil, api.NewError(403, "scoped_operation_forbidden",
 				"issue-scoped credentials cannot change an existing issue parent", "", nil)
 		}
 		if in.Body.Type == "parent" {
-			ctx, err = authorizeHostProjectScope(ctx, nil, nil, true)
+			ctx, err = httpd.AuthorizeHostProjectScope(ctx, nil, nil, true)
 			if err != nil {
 				return nil, err
 			}
 		}
-		to, err := resolveLinkTargetRef(ctx, cfg.DB, in.ProjectID, in.Body.ToRef, db.IncludeDeletedNo)
+		to, err := httpd.ResolveLinkTargetRef(ctx, cfg.DB, in.ProjectID, in.Body.ToRef, db.IncludeDeletedNo)
 		if err != nil {
 			return nil, err
 		}
-		if err := authorizeIssueScopedIssue(ctx, cfg.DB, to); err != nil {
+		if err := httpd.AuthorizeIssueScopedIssue(ctx, cfg.DB, to); err != nil {
 			return nil, err
 		}
-		ctx, err = authorizeHostProjectScope(ctx, []int64{to.ProjectID}, nil, false)
+		ctx, err = httpd.AuthorizeHostProjectScope(ctx, []int64{to.ProjectID}, nil, false)
 		if err != nil {
 			return nil, err
 		}
-		if err := requireLinkTargetAddable(ctx, cfg.DB, in.ProjectID, to); err != nil {
+		if err := httpd.RequireLinkTargetAddable(ctx, cfg.DB, in.ProjectID, to); err != nil {
 			return nil, err
 		}
 		if err := requireFederatedIssueClaim(ctx, cfg, from.ProjectID, from, actor); err != nil {
@@ -111,8 +112,8 @@ func createLinkHandler(cfg ServerConfig) func(context.Context, *api.CreateLinkRe
 		// see that error from CreateLinkAndEvent — leaving us with an
 		// unlinked-but-unreplaced parent and a fired issue.unlinked event.
 		// Links may span projects (storage v16): `to` is resolved globally via
-		// resolveLinkTargetRef and gated against its own project's archive
-		// state by requireLinkTargetAddable above.
+		// ResolveLinkTargetRef and gated against its own project's archive
+		// state by RequireLinkTargetAddable above.
 		if from.ID == to.ID {
 			return nil, api.NewError(400, "validation", "cannot link an issue to itself", "", nil)
 		}
@@ -125,18 +126,18 @@ func createLinkHandler(cfg ServerConfig) func(context.Context, *api.CreateLinkRe
 		names := &projectNames{store: cfg.DB}
 		canonicalFromPeer, err := linkPeerFor(ctx, names, from)
 		if err != nil {
-			return nil, internalAPIError(err)
+			return nil, httpd.InternalAPIError(err)
 		}
 		canonicalToPeer, err := linkPeerFor(ctx, names, to)
 		if err != nil {
-			return nil, internalAPIError(err)
+			return nil, httpd.InternalAPIError(err)
 		}
 		if in.Body.Type == "related" && storageFromID > storageToID {
 			storageFromID, storageToID = storageToID, storageFromID
 			canonicalFromPeer, canonicalToPeer = canonicalToPeer, canonicalFromPeer
 		}
 		if ifMatchRev != nil && from.Revision != *ifMatchRev {
-			return nil, issueRevisionConflictError(from.Revision)
+			return nil, httpd.IssueRevisionConflictError(from.Revision)
 		}
 		if existing, lookupErr := cfg.DB.LinkByEndpoints(ctx, storageFromID, storageToID, in.Body.Type); lookupErr == nil {
 			if ifMatchRev != nil {
@@ -148,7 +149,7 @@ func createLinkHandler(cfg ServerConfig) func(context.Context, *api.CreateLinkRe
 			}
 			return mutationLinkResponse(from, existing, canonicalFromPeer, canonicalToPeer, nil, false), nil
 		} else if !errors.Is(lookupErr, db.ErrNotFound) {
-			return nil, internalAPIError(lookupErr)
+			return nil, httpd.InternalAPIError(lookupErr)
 		}
 		if err := checkLinkBoundaryBeforeMutation(ctx, cfg.DB, from.ID, to.ID); err != nil {
 			return nil, err
@@ -176,7 +177,7 @@ func createLinkHandler(cfg ServerConfig) func(context.Context, *api.CreateLinkRe
 			// the old parent if the new relationship cannot be committed.
 			cycle, cerr := parentReplaceWouldCycle(ctx, cfg.DB, from.ID, to.ID)
 			if cerr != nil {
-				return nil, internalAPIError(cerr)
+				return nil, httpd.InternalAPIError(cerr)
 			}
 			if cycle {
 				// Byte-identical to the insert path's db.ErrParentCycle mapping.
@@ -200,7 +201,7 @@ func createLinkHandler(cfg ServerConfig) func(context.Context, *api.CreateLinkRe
 				// payload records the parent we're actually removing.
 				oldParentIssue, err := cfg.DB.IssueByID(ctx, existing.ToIssueID)
 				if err != nil {
-					return nil, internalAPIError(err)
+					return nil, httpd.InternalAPIError(err)
 				}
 				if err := requireFederatedLinkClaims(ctx, cfg, actor, oldParentIssue); err != nil {
 					return nil, err
@@ -234,16 +235,16 @@ func createLinkHandler(cfg ServerConfig) func(context.Context, *api.CreateLinkRe
 				})
 				if err != nil {
 					if conflict, ok := errors.AsType[*db.RevisionConflictError](err); ok {
-						return nil, issueRevisionConflictError(conflict.CurrentRevision)
+						return nil, httpd.IssueRevisionConflictError(conflict.CurrentRevision)
 					}
 					if errors.Is(err, db.ErrLinkExists) {
 						current, lookupErr := cfg.DB.LinkByEndpoints(ctx, storageFromID, storageToID, in.Body.Type)
 						if lookupErr != nil {
-							return nil, internalAPIError(lookupErr)
+							return nil, httpd.InternalAPIError(lookupErr)
 						}
 						return mutationLinkResponse(from, current, canonicalFromPeer, canonicalToPeer, nil, false), nil
 					}
-					if apiErr := federationReadOnlyError(err); apiErr != nil {
+					if apiErr := httpd.FederationReadOnlyError(err); apiErr != nil {
 						return nil, apiErr
 					}
 					if errors.Is(err, db.ErrParentMismatch) {
@@ -263,26 +264,26 @@ func createLinkHandler(cfg ServerConfig) func(context.Context, *api.CreateLinkRe
 						return nil, api.NewError(http.StatusBadRequest, "validation", "cannot link an issue to itself", "", nil)
 					}
 					if archived, ok := errors.AsType[*db.LinkTargetArchivedError](err); ok {
-						return nil, linkTargetArchivedError(archived)
+						return nil, httpd.LinkTargetArchivedError(archived)
 					}
 					if errors.Is(err, db.ErrNotFound) {
 						return nil, api.NewError(http.StatusNotFound, "not_found", "resource not found", "", nil)
 					}
-					return nil, internalAPIError(err)
+					return nil, httpd.InternalAPIError(err)
 				}
 				cfg.Publish().Event(replaced.UnlinkedEvent.ProjectID, replaced.UnlinkedEvent)
 				cfg.Publish().Event(replaced.LinkedEvent.ProjectID, replaced.LinkedEvent)
 				updatedIssue, err := cfg.DB.IssueByID(ctx, from.ID)
 				if err != nil {
-					return nil, internalAPIError(err)
+					return nil, httpd.InternalAPIError(err)
 				}
-				projected, err := scopedMutationEvent(ctx, cfg.DB, &replaced.LinkedEvent)
+				projected, err := httpd.ScopedMutationEvent(ctx, cfg.DB, &replaced.LinkedEvent)
 				if err != nil {
 					return nil, err
 				}
 				return mutationLinkResponse(updatedIssue, replaced.Link, canonicalFromPeer, canonicalToPeer, projected, true), nil
 			} else if !errors.Is(perr, db.ErrNotFound) {
-				return nil, internalAPIError(perr)
+				return nil, httpd.InternalAPIError(perr)
 			}
 		}
 
@@ -298,14 +299,14 @@ func createLinkHandler(cfg ServerConfig) func(context.Context, *api.CreateLinkRe
 		var revConflict *db.RevisionConflictError
 		switch {
 		case errors.As(err, &revConflict):
-			return nil, issueRevisionConflictError(revConflict.CurrentRevision)
+			return nil, httpd.IssueRevisionConflictError(revConflict.CurrentRevision)
 		case errors.As(err, &archivedTarget):
-			return nil, linkTargetArchivedError(archivedTarget)
+			return nil, httpd.LinkTargetArchivedError(archivedTarget)
 		case errors.Is(err, db.ErrLinkExists):
 			// Duplicate (from, to, type) → no-op. Re-fetch and return existing.
 			existing, lookupErr := cfg.DB.LinkByEndpoints(ctx, storageFromID, storageToID, in.Body.Type)
 			if lookupErr != nil {
-				return nil, internalAPIError(lookupErr)
+				return nil, httpd.InternalAPIError(lookupErr)
 			}
 			return mutationLinkResponse(from, existing, canonicalFromPeer, canonicalToPeer, nil, false), nil
 		case errors.Is(err, db.ErrParentAlreadySet):
@@ -321,17 +322,17 @@ func createLinkHandler(cfg ServerConfig) func(context.Context, *api.CreateLinkRe
 				fmt.Sprintf("set_parent on #%s would create a parent cycle", from.ShortID),
 				"the requested parent is a descendant of this issue", nil)
 		case errors.Is(err, db.ErrFederatedReadOnly):
-			return nil, federationReadOnlyError(err)
+			return nil, httpd.FederationReadOnlyError(err)
 		case err != nil:
-			return nil, internalAPIError(err)
+			return nil, httpd.InternalAPIError(err)
 		}
 
 		cfg.Publish().Event(evt.ProjectID, evt)
 		updatedIssue, err := cfg.DB.IssueByID(ctx, from.ID)
 		if err != nil {
-			return nil, internalAPIError(err)
+			return nil, httpd.InternalAPIError(err)
 		}
-		projected, err := scopedMutationEvent(ctx, cfg.DB, &evt)
+		projected, err := httpd.ScopedMutationEvent(ctx, cfg.DB, &evt)
 		if err != nil {
 			return nil, err
 		}
@@ -348,7 +349,7 @@ func checkLinkBoundaryBeforeMutation(ctx context.Context, store db.Storage, from
 	}
 	if err := checker.CheckLinkBoundary(ctx, fromIssueID, toIssueID); err != nil {
 		if errors.Is(err, db.ErrFederatedReadOnly) {
-			return federationReadOnlyError(err)
+			return httpd.FederationReadOnlyError(err)
 		}
 		if errors.Is(err, db.ErrNotFound) {
 			return api.NewError(http.StatusNotFound, "not_found", "resource not found", "", nil)
@@ -356,7 +357,7 @@ func checkLinkBoundaryBeforeMutation(ctx context.Context, store db.Storage, from
 		if _, ok := errors.AsType[*api.APIError](err); ok {
 			return err
 		}
-		return internalAPIError(err)
+		return httpd.InternalAPIError(err)
 	}
 	return nil
 }
@@ -390,22 +391,22 @@ func parentReplaceWouldCycle(ctx context.Context, store db.Storage, childID, pro
 	return false, fmt.Errorf("parent chain exceeded %d hops walking from issue %d", db.MaxParentDepth, prospectiveParentID)
 }
 
-func deleteLinkHandler(cfg ServerConfig) func(context.Context, *api.DeleteLinkRequest) (*api.MutationResponse, error) {
+func deleteLinkHandler(cfg httpd.Config) func(context.Context, *api.DeleteLinkRequest) (*api.MutationResponse, error) {
 	return func(ctx context.Context, in *api.DeleteLinkRequest) (*api.MutationResponse, error) {
-		actor, err := attributedActor(ctx, in.Actor)
+		actor, err := httpd.AttributedActor(ctx, in.Actor)
 		if err != nil {
 			return nil, err
 		}
-		ifMatchRev, err := parseOptionalIfMatchRevision(in.IfMatch)
+		ifMatchRev, err := httpd.ParseOptionalIfMatchRevision(in.IfMatch)
 		if err != nil {
 			return nil, err
 		}
-		from, err := activeIssueByRef(ctx, cfg.DB, in.ProjectID, in.Ref, db.IncludeDeletedNo)
+		from, err := httpd.ActiveIssueByRef(ctx, cfg.DB, in.ProjectID, in.Ref, db.IncludeDeletedNo)
 		if err != nil {
 			return nil, err
 		}
 		if ifMatchRev != nil && from.Revision != *ifMatchRev {
-			return nil, issueRevisionConflictError(from.Revision)
+			return nil, httpd.IssueRevisionConflictError(from.Revision)
 		}
 
 		link, err := cfg.DB.LinkByID(ctx, in.LinkID)
@@ -425,7 +426,7 @@ func deleteLinkHandler(cfg ServerConfig) func(context.Context, *api.DeleteLinkRe
 			return out, nil
 		}
 		if err != nil {
-			return nil, internalAPIError(err)
+			return nil, httpd.InternalAPIError(err)
 		}
 		// The URL says we're operating on issue {ref}'s links. Reject if
 		// the link's two endpoints don't include this issue — defends against
@@ -447,19 +448,19 @@ func deleteLinkHandler(cfg ServerConfig) func(context.Context, *api.DeleteLinkRe
 		// the stored row holds.
 		linkFrom, err := cfg.DB.IssueByID(ctx, link.FromIssueID)
 		if err != nil {
-			return nil, internalAPIError(err)
+			return nil, httpd.InternalAPIError(err)
 		}
 		linkTo, err := cfg.DB.IssueByID(ctx, link.ToIssueID)
 		if err != nil {
-			return nil, internalAPIError(err)
+			return nil, httpd.InternalAPIError(err)
 		}
 		if link.FromIssueID != from.ID {
 			linkFrom, linkTo = linkTo, linkFrom
 		}
-		if err := authorizeIssueScopedIssue(ctx, cfg.DB, linkTo); err != nil {
+		if err := httpd.AuthorizeIssueScopedIssue(ctx, cfg.DB, linkTo); err != nil {
 			return nil, err
 		}
-		if issueScopeFromContext(ctx) != nil && link.Type == "parent" {
+		if httpd.IssueScopeFromContext(ctx) != nil && link.Type == "parent" {
 			return nil, api.NewError(http.StatusForbidden, "scoped_operation_forbidden",
 				"issue-scoped credentials cannot change existing parent links", "", nil)
 		}
@@ -478,7 +479,7 @@ func deleteLinkHandler(cfg ServerConfig) func(context.Context, *api.DeleteLinkRe
 		}
 		evt, err := cfg.DB.DeleteLinkAndEvent(ctx, link, ev)
 		if conflict, ok := errors.AsType[*db.RevisionConflictError](err); ok {
-			return nil, issueRevisionConflictError(conflict.CurrentRevision)
+			return nil, httpd.IssueRevisionConflictError(conflict.CurrentRevision)
 		}
 		if errors.Is(err, db.ErrNotFound) {
 			// Lost the race against another DELETE; surface as no-op.
@@ -489,17 +490,17 @@ func deleteLinkHandler(cfg ServerConfig) func(context.Context, *api.DeleteLinkRe
 			return out, nil
 		}
 		if errors.Is(err, db.ErrFederatedReadOnly) {
-			return nil, federationReadOnlyError(err)
+			return nil, httpd.FederationReadOnlyError(err)
 		}
 		if err != nil {
-			return nil, internalAPIError(err)
+			return nil, httpd.InternalAPIError(err)
 		}
 		cfg.Publish().Event(evt.ProjectID, evt)
 		updatedIssue, err := cfg.DB.IssueByID(ctx, from.ID)
 		if err != nil {
-			return nil, internalAPIError(err)
+			return nil, httpd.InternalAPIError(err)
 		}
-		projected, perr := scopedMutationEvent(ctx, cfg.DB, &evt)
+		projected, perr := httpd.ScopedMutationEvent(ctx, cfg.DB, &evt)
 		if perr != nil {
 			return nil, perr
 		}
@@ -522,10 +523,10 @@ func recheckLinkIfMatch(ctx context.Context, store db.Storage, issueID, ifMatchR
 		return db.Issue{}, api.NewError(http.StatusNotFound, "issue_not_found", "issue not found", "", nil)
 	}
 	if err != nil {
-		return db.Issue{}, internalAPIError(err)
+		return db.Issue{}, httpd.InternalAPIError(err)
 	}
 	if cur.Revision != ifMatchRev {
-		return db.Issue{}, issueRevisionConflictError(cur.Revision)
+		return db.Issue{}, httpd.IssueRevisionConflictError(cur.Revision)
 	}
 	return cur, nil
 }

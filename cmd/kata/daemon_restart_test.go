@@ -19,10 +19,11 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"go.kenn.io/kata/internal/client"
-	"go.kenn.io/kata/internal/daemon"
-	"go.kenn.io/kata/internal/daemonruntime"
 	kitdaemon "go.kenn.io/kit/daemon"
+
+	"go.kenn.io/kata/internal/client"
+	"go.kenn.io/kata/internal/daemon/httpd"
+	"go.kenn.io/kata/internal/daemonruntime"
 )
 
 func TestDaemonRestartPreservesBrowserAddress(t *testing.T) {
@@ -358,7 +359,7 @@ func TestDaemonRestart_RemovesAbandonedRestartFiles(t *testing.T) {
 func TestDaemonRestartWatch_IdleDeadlineDuringValidationKeepsRestart(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		idleExpired := make(chan struct{})
-		idle := daemon.NewIdleController(time.Second, func() { close(idleExpired) })
+		idle := httpd.NewIdleController(time.Second, func() { close(idleExpired) })
 		idle.Start()
 		sigs := make(chan os.Signal, 1)
 		sigs <- os.Interrupt
@@ -400,7 +401,7 @@ func TestDaemonRestartWatch_IdleDeadlineDuringValidationKeepsRestart(t *testing.
 func TestDaemonRestartWatch_RefusalReleasesIdleHold(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		idleExpired := make(chan struct{})
-		idle := daemon.NewIdleController(time.Second, func() { close(idleExpired) })
+		idle := httpd.NewIdleController(time.Second, func() { close(idleExpired) })
 		idle.Start()
 		ctx, cancel := context.WithCancel(t.Context())
 		defer cancel()

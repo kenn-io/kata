@@ -11,10 +11,12 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+	"pgregory.net/rapid"
+
 	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/config"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
-	"pgregory.net/rapid"
 )
 
 // Inject an I/O failure at the binding lookup to exercise deadline races
@@ -58,7 +60,7 @@ func TestShowClaimRefreshSetupFailureTimingProperty(t *testing.T) {
 		projectFails := rapid.Bool().Draw(rt, "project lookup fails")
 		var got error
 		synctest.Test(t, func(t *testing.T) {
-			cfg := ServerConfig{DB: store, FederationCredentials: showRefreshCredentialFailure{delay: delay}}
+			cfg := httpd.Config{DB: store, FederationCredentials: showRefreshCredentialFailure{delay: delay}}
 			if projectFails {
 				cfg.DB = showRefreshProjectFailure{Storage: store, delay: delay}
 			}
@@ -106,7 +108,7 @@ func TestShowClaimRefreshBudgetErrorProperty(t *testing.T) {
 				case 1:
 					failure = errors.New("fixture storage failure")
 				case 2:
-					failure = errors.Join(failure, ErrHostAccessDenied)
+					failure = errors.Join(failure, httpd.ErrHostAccessDenied)
 				case 3:
 					failure = errors.Join(failure, db.ErrTransactionFinalizationFailed)
 				}
@@ -115,7 +117,7 @@ func TestShowClaimRefreshBudgetErrorProperty(t *testing.T) {
 				}
 				return db.FederationBinding{}, failure
 			}}
-			_, _, got = refreshShowClaimStatus(ctx, ServerConfig{DB: store}, db.Issue{ProjectID: 1})
+			_, _, got = refreshShowClaimStatus(ctx, httpd.Config{DB: store}, db.Issue{ProjectID: 1})
 		})
 		if kind == 0 && !callerCanceled {
 			require.NoError(rt, got)

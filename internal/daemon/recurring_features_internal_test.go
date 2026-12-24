@@ -7,7 +7,9 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+
 	"go.kenn.io/kata/internal/api"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 )
 
@@ -16,7 +18,7 @@ func TestRecurringHintPreservesOtherFederationErrors(t *testing.T) {
 		t.Run(original.Error(), func(t *testing.T) {
 			err := fmt.Errorf("write: %w", original)
 			var response *api.APIError
-			require.ErrorAs(t, federationReadOnlyError(err), &response)
+			require.ErrorAs(t, httpd.FederationReadOnlyError(err), &response)
 			require.Equal(t, http.StatusConflict, response.Status)
 			require.Equal(t, "federated_read_only", response.Code)
 			require.Equal(t, err.Error(), response.Message)
@@ -29,7 +31,7 @@ func TestRecurringSpokeHubHintSurvivesWrapping(t *testing.T) {
 	original := errors.Join(db.ErrFederatedReadOnly, db.ErrFederatedSpokeUnsupported, db.ErrRecurringHubRequired)
 	err := fmt.Errorf("write: %w", original)
 	var response *api.APIError
-	require.ErrorAs(t, federationReadOnlyError(err), &response)
+	require.ErrorAs(t, httpd.FederationReadOnlyError(err), &response)
 	require.Equal(t, http.StatusConflict, response.Status)
 	require.Equal(t, "federated_read_only", response.Code)
 	require.Equal(t, db.ErrRecurringHubRequired.Error(), response.Message)

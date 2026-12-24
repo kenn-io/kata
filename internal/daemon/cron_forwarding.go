@@ -16,6 +16,7 @@ import (
 	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/cron"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/federationcoord"
 	"go.kenn.io/kata/internal/federationsigning"
@@ -28,7 +29,7 @@ func cronForwardUnavailable(message string) error {
 
 // forwardCronJob never applies hub response events locally. Portable event UIDs
 // are authoritative; numeric projection identities become available after pull.
-func forwardCronJob(ctx context.Context, cfg ServerConfig, projectID int64, uid, method, suffix string, put *api.PutCronJobBody, action *api.CronDefinitionActionBody, enrollment bool) (*api.CronJobResponse, bool, error) {
+func forwardCronJob(ctx context.Context, cfg httpd.Config, projectID int64, uid, method, suffix string, put *api.PutCronJobBody, action *api.CronDefinitionActionBody, enrollment bool) (*api.CronJobResponse, bool, error) {
 	if enrollment {
 		return nil, false, nil
 	}
@@ -51,7 +52,7 @@ func forwardCronJob(ctx context.Context, cfg ServerConfig, projectID int64, uid,
 		return nil, false, nil
 	}
 	if err != nil {
-		return nil, true, internalAPIError(err)
+		return nil, true, httpd.InternalAPIError(err)
 	}
 	if put != nil {
 		if err := cron.ValidateJobInputEligibility(put.Definition.Native()); err != nil {
@@ -71,7 +72,7 @@ func forwardCronJob(ctx context.Context, cfg ServerConfig, projectID int64, uid,
 		return nil, true, cronForwardUnavailable("federation binding is unavailable")
 	}
 	if binding.Role != db.FederationRoleSpoke || !binding.Enabled || !binding.PushEnabled || binding.RelayConfig != nil {
-		return nil, true, federationReadOnlyError(errors.Join(db.ErrFederatedReadOnly, db.ErrRecurringHubRequired))
+		return nil, true, httpd.FederationReadOnlyError(errors.Join(db.ErrFederatedReadOnly, db.ErrRecurringHubRequired))
 	}
 	project, cred, client, bindingOrigin, err := cronFederationTransport(ctx, cfg, projectID, binding)
 	if err != nil {
@@ -89,7 +90,7 @@ func forwardCronJob(ctx context.Context, cfg ServerConfig, projectID int64, uid,
 		return nil, true, api.NewError(409, "federated_read_only", "owning hub does not support native cron writes", "Upgrade the hub, or run the command against it with --daemon <hub-name>.", nil)
 	}
 	if err := cfg.FederationPushPending(ctx, binding, cred); err != nil {
-		if busy := syncHubBusy(err, bindingOrigin); busy != nil {
+		if busy := httpd.SyncHubBusy(err, bindingOrigin); busy != nil {
 			return nil, true, busy
 		}
 		return nil, true, cronForwardUnavailable("pending federation push failed; no cron write was sent")
@@ -135,10 +136,10 @@ func forwardCronJob(ctx context.Context, cfg ServerConfig, projectID int64, uid,
 }
 
 // cronFederationTransport resolves the credential pinned to the current binding.
-func cronFederationTransport(ctx context.Context, cfg ServerConfig, projectID int64, binding db.FederationBinding) (db.Project, config.FederationCredential, *http.Client, string, error) {
+func cronFederationTransport(ctx context.Context, cfg httpd.Config, projectID int64, binding db.FederationBinding) (db.Project, config.FederationCredential, *http.Client, string, error) {
 	var empty db.Project
 	var noCredential config.FederationCredential
-	project, err := activeProjectByID(ctx, cfg.DB, projectID)
+	project, err := httpd.ActiveProjectByID(ctx, cfg.DB, projectID)
 	if err != nil {
 		return empty, noCredential, nil, "", err
 	}
@@ -146,13 +147,13 @@ func cronFederationTransport(ctx context.Context, cfg ServerConfig, projectID in
 	if err != nil {
 		return empty, noCredential, nil, "", err
 	}
-	observeHubBusy(client)
+	httpd.ObserveHubBusy(client)
 	return project, cred, client, bindingOrigin, nil
 }
 
 // resolveCronHubTransport pins credentials to the binding and keeps shared clients immutable.
-func resolveCronHubTransport(ctx context.Context, cfg ServerConfig, projectUID string, binding db.FederationBinding) (*http.Client, config.FederationCredential, string, error) {
-	cred, found, err := cfg.federationCredentialStore().FederationCredential(ctx, projectUID)
+func resolveCronHubTransport(ctx context.Context, cfg httpd.Config, projectUID string, binding db.FederationBinding) (*http.Client, config.FederationCredential, string, error) {
+	cred, found, err := cfg.FederationCredentialStore().FederationCredential(ctx, projectUID)
 	if err != nil || !found || cred.Token == "" || cred.RelayEnrollmentPending || cred.LeavePending {
 		return nil, cred, "", cronForwardUnavailable("federation push credentials are unavailable")
 	}
@@ -230,7 +231,7 @@ func cronHubRequest(ctx context.Context, client *http.Client, method, path strin
 	req.Header.Set(db.EventFeaturesHeader, db.SupportedEventFeatures)
 	response, err := client.Do(req)
 	if err != nil {
-		if busy := forwardedHubBusy(err); busy != nil {
+		if busy := httpd.ForwardedHubBusy(err); busy != nil {
 			return busy
 		}
 		if method == http.MethodGet {

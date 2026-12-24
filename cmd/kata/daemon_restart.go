@@ -16,16 +16,15 @@ import (
 	"sync/atomic"
 	"time"
 
-	"go.kenn.io/kata/internal/client"
-	"go.kenn.io/kata/internal/daemon"
-	"go.kenn.io/kata/internal/daemonruntime"
-
 	"go.kenn.io/kit/atomicfile"
 	"go.kenn.io/kit/consolewindow"
 	kitdaemon "go.kenn.io/kit/daemon"
+	"go.kenn.io/kit/pathresolve"
 	"go.kenn.io/kit/safefileio"
 
-	"go.kenn.io/kit/pathresolve"
+	"go.kenn.io/kata/internal/client"
+	"go.kenn.io/kata/internal/daemon/httpd"
+	"go.kenn.io/kata/internal/daemonruntime"
 )
 
 // daemonRestart carries a restart request from the platform signal source to
@@ -116,7 +115,7 @@ func newDaemonRestart(stderr io.Writer) *daemonRestart {
 // A non-nil idle admission is held from the signal until the restart is
 // recorded, so an idle deadline cannot cancel validation and stop the daemon
 // without a replacement.
-func (r *daemonRestart) watch(ctx context.Context, sigs <-chan os.Signal, idle daemon.IdleForegroundAdmission, validate func() error, logger *log.Logger, trigger func()) {
+func (r *daemonRestart) watch(ctx context.Context, sigs <-chan os.Signal, idle httpd.IdleForegroundAdmission, validate func() error, logger *log.Logger, trigger func()) {
 	for {
 		select {
 		case <-ctx.Done():
@@ -129,7 +128,7 @@ func (r *daemonRestart) watch(ctx context.Context, sigs <-chan os.Signal, idle d
 	}
 }
 
-func (r *daemonRestart) handle(idle daemon.IdleForegroundAdmission, validate func() error, logger *log.Logger, trigger func()) bool {
+func (r *daemonRestart) handle(idle httpd.IdleForegroundAdmission, validate func() error, logger *log.Logger, trigger func()) bool {
 	if idle != nil {
 		lease, admitted := idle.TryForeground()
 		if !admitted {

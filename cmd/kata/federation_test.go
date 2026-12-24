@@ -28,10 +28,12 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
 	"go.kenn.io/kata/internal/api"
 	clientpkg "go.kenn.io/kata/internal/client"
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/daemon"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/httpurl"
 	"go.kenn.io/kata/internal/testenv"
@@ -315,11 +317,11 @@ func TestFederationStatusProjectVersionRouting(t *testing.T) {
 
 type federationStatusHostAccess struct{}
 
-func (federationStatusHostAccess) Authorize(_ context.Context, request daemon.HostAccessRequest) (daemon.HostAccessDecision, error) {
+func (federationStatusHostAccess) Authorize(_ context.Context, request httpd.HostAccessRequest) (httpd.HostAccessDecision, error) {
 	if request.Operation.AllProjects {
-		return daemon.HostAccessDecision{}, daemon.ErrHostAccessDenied
+		return httpd.HostAccessDecision{}, httpd.ErrHostAccessDenied
 	}
-	return daemon.HostAccessDecision{}, nil
+	return httpd.HostAccessDecision{}, nil
 }
 
 func TestFederationStatusProjectHostScope(t *testing.T) {
@@ -329,9 +331,9 @@ func TestFederationStatusProjectHostScope(t *testing.T) {
 	_, err = env.DB.UpsertFederationBinding(t.Context(), db.FederationBinding{ProjectID: project.ID, Role: db.FederationRoleSpoke, HubURL: "http://127.0.0.1:7373", HubProjectID: 42, HubProjectUID: project.UID, Actor: "owner", Enabled: true})
 	require.NoError(t, err)
 	require.NoError(t, env.DB.RecordFederationSyncError(t.Context(), project.ID, errors.New("hub offline"), time.Now()))
-	daemonServer := daemon.NewServer(daemon.ServerConfig{DB: env.DB, StartedAt: time.Now(), HostAccess: federationStatusHostAccess{}})
+	daemonServer := daemon.NewServer(httpd.Config{DB: env.DB, StartedAt: time.Now(), HostAccess: federationStatusHostAccess{}})
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		ctx := daemon.WithPrincipal(r.Context(), daemon.Principal{Kind: daemon.PrincipalHost, Subject: "host-user", Actor: "worker"})
+		ctx := httpd.WithPrincipal(r.Context(), httpd.Principal{Kind: httpd.PrincipalHost, Subject: "host-user", Actor: "worker"})
 		daemonServer.Handler().ServeHTTP(w, r.WithContext(ctx))
 	}))
 	t.Cleanup(server.Close)
@@ -3445,17 +3447,17 @@ func noRedirectClient(srv *httptest.Server) *http.Client {
 }
 
 func TestFederationEnrollCLILoginModeHub(t *testing.T) {
-	for _, kind := range []daemon.ListenerKind{daemon.ListenerBrowser, daemon.ListenerSharedTCP} {
+	for _, kind := range []httpd.ListenerKind{httpd.ListenerBrowser, httpd.ListenerSharedTCP} {
 		t.Run(string(kind), func(t *testing.T) {
 			resetFlags(t)
 			env := testenv.New(t)
 			hub := httptest.NewUnstartedServer(nil)
 			origin := "http://" + hub.Listener.Addr().String()
 			auth := config.AuthConfig{Token: "synthetic-admin-token"}
-			manager, err := daemon.NewWebSessionManager(daemon.WebSessionManagerConfig{Origin: origin, InstanceID: env.DB.InstanceUID(), Auth: auth, DB: env.DB, Writable: true})
+			manager, err := httpd.NewWebSessionManager(httpd.WebSessionManagerConfig{Origin: origin, InstanceID: env.DB.InstanceUID(), Auth: auth, DB: env.DB, Writable: true})
 			require.NoError(t, err)
-			server := daemon.NewServer(daemon.ServerConfig{DB: env.DB, Auth: auth, WebSessions: manager})
-			handler, err := server.HandlerFor(daemon.ListenerPolicy{Kind: kind, Origin: origin, RequireBrowserSession: true, WebAuthentication: "login"})
+			server := daemon.NewServer(httpd.Config{DB: env.DB, Auth: auth, WebSessions: manager})
+			handler, err := server.HandlerFor(httpd.ListenerPolicy{Kind: kind, Origin: origin, RequireBrowserSession: true, WebAuthentication: "login"})
 			require.NoError(t, err)
 			hub.Config.Handler = handler
 			hub.Start()
@@ -3633,7 +3635,7 @@ func TestFederationCapabilityAliasesHaveCanonicalCLIOutput(t *testing.T) {
 // Older hubs reject unknown enrollment properties during rolling upgrades.
 func TestFederationEnrollCLIAgainstOlderHub(t *testing.T) {
 	env := testenv.New(t)
-	handler := daemon.NewServer(daemon.ServerConfig{DB: env.DB}).Handler()
+	handler := daemon.NewServer(httpd.Config{DB: env.DB}).Handler()
 	hub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/api/v1/federation/enrollments" {
 			raw, err := io.ReadAll(r.Body)
@@ -3672,7 +3674,7 @@ func TestFederationEnrollCLIUnauthorizedExplainsHubCredentials(t *testing.T) {
 				_, err := env.DB.CreateProject(t.Context(), "hub-project")
 				require.NoError(t, err)
 				t.Setenv("KATA_AUTH_TOKEN", "local-token")
-				handler := daemon.NewServer(daemon.ServerConfig{DB: env.DB}).Handler()
+				handler := daemon.NewServer(httpd.Config{DB: env.DB}).Handler()
 				hub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 					assert.Empty(t, r.Header.Get("Authorization"))
 					if strings.HasSuffix(r.URL.Path, path) {
@@ -3731,7 +3733,7 @@ func TestFederationEnrollCLISignedJoinBindsSpoke(t *testing.T) {
 	binary := kataTestBinary(t)
 	t.Setenv("KATA_AUTH_TOKEN", "admin-token")
 	t.Setenv("TEST_HUB_TOKEN", "admin-token")
-	var hubServer *daemon.Server
+	var hubServer *httpd.Server
 	external := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		hubServer.Handler().ServeHTTP(w, r)
 	}))
@@ -3740,7 +3742,7 @@ func TestFederationEnrollCLISignedJoinBindsSpoke(t *testing.T) {
 	verifier, key := testenv.FederationSigning(t, base, keyID)
 	hubDB := openKataTestDB(t, filepath.Join(t.TempDir(), "hub.db"))
 	t.Cleanup(func() { require.NoError(t, hubDB.Close()) })
-	hubServer = daemon.NewServer(daemon.ServerConfig{DB: hubDB, FederationSigningRequired: true, FederationSigning: verifier, Auth: config.AuthConfig{Token: "admin-token"}})
+	hubServer = daemon.NewServer(httpd.Config{DB: hubDB, FederationSigningRequired: true, FederationSigning: verifier, Auth: config.AuthConfig{Token: "admin-token"}})
 	t.Cleanup(func() { require.NoError(t, hubServer.Close()) })
 	external.StartTLS()
 	t.Cleanup(external.Close)

@@ -13,10 +13,12 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+
 	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/daemon"
 	"go.kenn.io/kata/internal/daemon/daemontest"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/sqlitestore"
 	"go.kenn.io/kata/internal/federationcoord"
@@ -57,9 +59,9 @@ func newRootRepinFixture(t *testing.T, store db.Storage, keyFile ed25519.Private
 	if keyFile != nil {
 		require.NoError(t, os.WriteFile(f.keyFile, []byte(encodeRootKeySeed(keyFile)), 0o600))
 	}
-	signing, err := daemon.LoadRootSigning(ctx, store, f.keyFile)
+	signing, err := httpd.LoadRootSigning(ctx, store, f.keyFile)
 	require.NoError(t, err)
-	server := daemon.NewServer(daemon.ServerConfig{DB: store, RootSigning: signing})
+	server := daemon.NewServer(httpd.Config{DB: store, RootSigning: signing})
 	t.Cleanup(func() { require.NoError(t, server.Close()) })
 	f.server = httptest.NewServer(server.Handler())
 	t.Cleanup(f.server.Close)
@@ -294,7 +296,7 @@ func TestRelayEnrollmentAfterUnsignedRepin(t *testing.T) {
 
 		enroll := func(key ed25519.PrivateKey, spoke, token string) api.RelayHandshake {
 			t.Helper()
-			server := daemon.NewServer(daemon.ServerConfig{DB: store, Auth: config.AuthConfig{Token: "bootstrap-test-token", RequireTokenIdentity: true}, RootSigning: daemon.NewRootSigning(db.RootAttributionSigner{AuthorityUID: store.InstanceUID(), PrivateKey: key})})
+			server := daemon.NewServer(httpd.Config{DB: store, Auth: config.AuthConfig{Token: "bootstrap-test-token", RequireTokenIdentity: true}, RootSigning: httpd.NewRootSigning(db.RootAttributionSigner{AuthorityUID: store.InstanceUID(), PrivateKey: key})})
 			t.Cleanup(func() { require.NoError(t, server.Close()) })
 			endpoint := httptest.NewServer(server.Handler())
 			t.Cleanup(endpoint.Close)
@@ -344,7 +346,7 @@ func TestRelayResetReportsUnavailableRootKey(t *testing.T) {
 		_, private, err := ed25519.GenerateKey(rand.Reader)
 		require.NoError(t, err)
 		start := func(signer db.RootAttributionSigner) daemontest.ProjectAccessFixture {
-			server := daemon.NewServer(daemon.ServerConfig{DB: store, Auth: config.AuthConfig{Token: "bootstrap-test-token", RequireTokenIdentity: true}, RootSigning: daemon.NewRootSigning(signer)})
+			server := daemon.NewServer(httpd.Config{DB: store, Auth: config.AuthConfig{Token: "bootstrap-test-token", RequireTokenIdentity: true}, RootSigning: httpd.NewRootSigning(signer)})
 			t.Cleanup(func() { require.NoError(t, server.Close()) })
 			endpoint := httptest.NewServer(server.Handler())
 			t.Cleanup(endpoint.Close)

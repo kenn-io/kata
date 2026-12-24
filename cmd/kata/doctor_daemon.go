@@ -9,7 +9,7 @@ import (
 	"net/http"
 	"strings"
 
-	"go.kenn.io/kata/internal/daemon"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/diagnostics"
 	"go.kenn.io/kata/internal/version"
 	kataapi "go.kenn.io/kata/pkg/client"
@@ -46,7 +46,7 @@ func (s *doctorState) daemonChecks(ctx context.Context) {
 		if !healthOK {
 			return skippedDoctorCheck("Daemon health is unavailable")
 		}
-		if health.Version != version.Version || reportedAPIVersion(health) != daemon.APISchemaVersion {
+		if health.Version != version.Version || reportedAPIVersion(health) != httpd.APISchemaVersion {
 			return diagnostics.Check{Status: diagnostics.StatusWarn, Summary: "CLI and daemon version or API contract differ", Fix: "Align the CLI and selected daemon versions; restart the daemon explicitly after upgrading it."}
 		}
 		return diagnostics.Check{Status: diagnostics.StatusOK, Summary: "CLI and daemon version and API contract match"}

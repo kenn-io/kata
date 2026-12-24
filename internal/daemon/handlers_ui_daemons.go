@@ -20,18 +20,21 @@ import (
 	"time"
 
 	"github.com/doordash-oss/oapi-codegen-dd/v3/pkg/runtime"
-	"go.kenn.io/kata/internal/daemonruntime"
-	"go.kenn.io/kata/internal/httpurl"
-	"go.kenn.io/kata/pkg/client/generated"
 
 	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/config"
+	"go.kenn.io/kata/internal/daemon/httpd"
+	"go.kenn.io/kata/internal/daemonruntime"
+	"go.kenn.io/kata/internal/httpurl"
 	"go.kenn.io/kata/internal/textsafe"
+	"go.kenn.io/kata/pkg/client/generated"
 )
 
 const (
-	webDaemonHeaderName   = "X-Kata-Web-Daemon"
-	webDaemonProxyPrefix  = "/api/v1/ui/proxy"
+	webDaemonHeaderName = "X-Kata-Web-Daemon"
+)
+
+const (
 	webDaemonHealthTTL    = 5 * time.Second
 	webDaemonProxyTimeout = 30 * time.Second
 )
@@ -81,7 +84,7 @@ type webDaemonGateway struct {
 	syncHubs            map[string]bool
 	active              string
 	localMux            *http.ServeMux
-	sessions            *WebSessionManager
+	sessions            *httpd.WebSessionManager
 	insecureReadonly    bool
 	trustPrivateNetwork bool
 
@@ -92,7 +95,7 @@ type webDaemonGateway struct {
 	proxies       map[string]http.Handler
 }
 
-func registerWebDaemonHandlers(mux *http.ServeMux, cfg ServerConfig) {
+func registerWebDaemonHandlers(mux *http.ServeMux, cfg httpd.Config) {
 	gateway := &webDaemonGateway{
 		catalog:  append([]config.CatalogDaemonConfig(nil), cfg.WebDaemons...),
 		syncHubs: make(map[string]bool, len(cfg.WebSyncHubs)),
@@ -107,7 +110,7 @@ func registerWebDaemonHandlers(mux *http.ServeMux, cfg ServerConfig) {
 		gateway.syncHubs[name] = true
 	}
 	mux.HandleFunc(http.MethodGet+" /api/v1/ui/daemons", gateway.list)
-	mux.Handle(webDaemonProxyPrefix+"/", http.StripPrefix(webDaemonProxyPrefix, gateway))
+	mux.Handle(httpd.WebDaemonProxyPrefix+"/", http.StripPrefix(httpd.WebDaemonProxyPrefix, gateway))
 }
 
 func (g *webDaemonGateway) includeLocalFallback(catalog, visible []config.CatalogDaemonConfig) bool {
@@ -201,7 +204,7 @@ func (g *webDaemonGateway) list(w http.ResponseWriter, r *http.Request) {
 
 func (g *webDaemonGateway) visibleCatalog(ctx context.Context) ([]config.CatalogDaemonConfig, error) {
 	catalog := g.effectiveCatalog()
-	hidesProjects, err := projectPolicyHidesProjects(ctx)
+	hidesProjects, err := httpd.ProjectPolicyHidesProjects(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -217,7 +220,7 @@ func (g *webDaemonGateway) visibleCatalog(ctx context.Context) ([]config.Catalog
 		}
 		catalog = visible
 	}
-	if insecureReadonlyRequest(ctx) {
+	if httpd.InsecureReadonlyRequest(ctx) {
 		visible := make([]config.CatalogDaemonConfig, 0, len(catalog))
 		for _, configured := range catalog {
 			if !webDaemonCredentialsConfigured(configured) {
@@ -226,7 +229,7 @@ func (g *webDaemonGateway) visibleCatalog(ctx context.Context) ([]config.Catalog
 		}
 		catalog = visible
 	}
-	if len(catalog) == 0 && (hidesProjects || insecureReadonlyRequest(ctx)) {
+	if len(catalog) == 0 && (hidesProjects || httpd.InsecureReadonlyRequest(ctx)) {
 		// Preserve the source daemon's ordinary local authority when a
 		// limited or anonymous-read-only principal cannot use any catalog
 		// target. Use the same synthetic ID in selection below.
@@ -237,7 +240,7 @@ func (g *webDaemonGateway) visibleCatalog(ctx context.Context) ([]config.Catalog
 
 func (g *webDaemonGateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Add("Vary", webDaemonHeaderName)
-	if !webDaemonProxyRequestAllowed(r, r.URL.Path) {
+	if !httpd.WebDaemonProxyRequestAllowed(r, r.URL.Path) {
 		writeWebDaemonError(w, http.StatusForbidden, "web_daemon_operation_forbidden")
 		return
 	}
@@ -249,7 +252,7 @@ func (g *webDaemonGateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if rejectWebDaemonTUIClose(w, r) {
 		return
 	}
-	if isMutation(r.Method) && !readOnlyProjectRequest && !policy.writable {
+	if httpd.IsMutation(r.Method) && !readOnlyProjectRequest && !policy.writable {
 		writeWebDaemonError(w, http.StatusForbidden, "read_only")
 		return
 	}
@@ -262,7 +265,7 @@ func (g *webDaemonGateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if requestedDaemon != "" {
-			hidesProjects, err := projectPolicyHidesProjects(r.Context())
+			hidesProjects, err := httpd.ProjectPolicyHidesProjects(r.Context())
 			if err != nil {
 				slog.Error("web daemon proxy project authority", "err", err)
 				writeWebDaemonError(w, http.StatusInternalServerError, "internal")
@@ -283,7 +286,7 @@ func (g *webDaemonGateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !d.local {
-		hidesProjects, err := projectPolicyHidesProjects(r.Context())
+		hidesProjects, err := httpd.ProjectPolicyHidesProjects(r.Context())
 		if err != nil {
 			slog.Error("web daemon proxy project authority", "err", err)
 			writeWebDaemonError(w, http.StatusInternalServerError, "internal")
@@ -296,11 +299,11 @@ func (g *webDaemonGateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		policy = delegatedWebDaemonSourcePolicy(policy)
-		if isMutation(r.Method) && !readOnlyProjectRequest && !policy.writable {
+		if httpd.IsMutation(r.Method) && !readOnlyProjectRequest && !policy.writable {
 			writeWebDaemonError(w, http.StatusForbidden, "read_only")
 			return
 		}
-		if isMutation(r.Method) && !readOnlyProjectRequest {
+		if httpd.IsMutation(r.Method) && !readOnlyProjectRequest {
 			allowed, err := g.targetAllowsWebDaemonMutation(r.Context(), d, policy)
 			if err != nil {
 				writeWebDaemonError(w, http.StatusBadGateway, "daemon_authority_unavailable")
@@ -312,7 +315,7 @@ func (g *webDaemonGateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
-	if r.URL.Path == pathEventsStreamPath && (!d.local || policy.insecureReadonly) {
+	if r.URL.Path == httpd.PathEventsStreamPath && (!d.local || policy.insecureReadonly) {
 		writeWebDaemonError(w, http.StatusForbidden, "web_daemon_stream_forbidden")
 		return
 	}
@@ -418,9 +421,9 @@ type webDaemonSourcePolicy struct {
 }
 
 func (g *webDaemonGateway) sourcePolicy(ctx context.Context) webDaemonSourcePolicy {
-	principal, _ := PrincipalFromContext(ctx)
+	principal, _ := httpd.PrincipalFromContext(ctx)
 	policy := webDaemonSourcePolicy{
-		writable:    !g.insecureReadonly && principalAllowsWebWrites(principal),
+		writable:    !g.insecureReadonly && httpd.PrincipalAllowsWebWrites(principal),
 		actorPolicy: "request",
 	}
 	if strings.TrimSpace(principal.Actor) != "" {
@@ -429,7 +432,7 @@ func (g *webDaemonGateway) sourcePolicy(ctx context.Context) webDaemonSourcePoli
 	if g.sessions != nil {
 		policy.writable = policy.writable && g.sessions.CanWrite(principal)
 	}
-	policy.insecureReadonly = insecureReadonlyRequest(ctx)
+	policy.insecureReadonly = httpd.InsecureReadonlyRequest(ctx)
 	if policy.insecureReadonly {
 		policy.writable = false
 	}
@@ -455,7 +458,7 @@ func (g *webDaemonGateway) targetAllowsWebDaemonMutation(
 	client := &http.Client{Transport: transport, CheckRedirect: func(*http.Request, []*http.Request) error {
 		return errWebDaemonRedirectForbidden
 	}}
-	apiClient, err := generated.NewDefaultClient(daemon.baseURL, runtime.WithHTTPClient(boundedProbeDoer{client: client, limit: 64 << 10}))
+	apiClient, err := generated.NewDefaultClient(daemon.baseURL, runtime.WithHTTPClient(httpd.BoundedProbeDoer{Client: client, Limit: 64 << 10}))
 	if err != nil {
 		return false, err
 	}
@@ -681,7 +684,7 @@ func probeWebDaemon(parent context.Context, d resolvedWebDaemon, trustPrivateNet
 	client := &http.Client{Transport: transport, CheckRedirect: func(*http.Request, []*http.Request) error {
 		return http.ErrUseLastResponse
 	}}
-	apiClient, err := generated.NewDefaultClient(d.baseURL, runtime.WithHTTPClient(boundedProbeDoer{client: client, limit: 16 << 10}))
+	apiClient, err := generated.NewDefaultClient(d.baseURL, runtime.WithHTTPClient(httpd.BoundedProbeDoer{Client: client, Limit: 16 << 10}))
 	if err != nil {
 		return "down"
 	}
@@ -764,7 +767,7 @@ func (g *webDaemonGateway) proxy(d resolvedWebDaemon) (http.Handler, error) {
 				}
 			}
 			if response.Request.URL.Path == "/api/v1/embeddings/local" && response.StatusCode == http.StatusOK {
-				administrator := localEmbeddingsAdministrator(response.Request.Context(), g.insecureReadonly, g.sessions)
+				administrator := httpd.LocalEmbeddingsAdministrator(response.Request.Context(), g.insecureReadonly, g.sessions)
 				return restrictWebDaemonLocalEmbeddings(response, administrator)
 			}
 			return nil
@@ -789,8 +792,8 @@ func (g *webDaemonGateway) proxy(d resolvedWebDaemon) (http.Handler, error) {
 	}
 	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		timeout := webDaemonProxyTimeout
-		if isAttachmentTransfer(r) || isAttachmentLink(r) {
-			timeout = attachmentProxyTimeout
+		if httpd.IsAttachmentTransfer(r) || httpd.IsAttachmentLink(r) {
+			timeout = httpd.AttachmentProxyTimeout
 		}
 		ctx, cancel := context.WithTimeout(r.Context(), timeout)
 		defer cancel()
@@ -886,7 +889,7 @@ func restrictWebDaemonLocalEmbeddings(response *http.Response, administrator boo
 	status.CanRestart = false
 	status.Endpoint, status.Model, status.Dimensions = "", "", 0
 	if !administrator {
-		redactLocalEmbeddingsStatus(&status)
+		httpd.RedactLocalEmbeddingsStatus(&status)
 	}
 	body, err = json.Marshal(status)
 	if err != nil {
@@ -928,7 +931,7 @@ func decodeWebDaemonETag(value string, policy webDaemonSourcePolicy) (string, bo
 
 func stripWebDaemonBrowserCredentials(headers http.Header) {
 	for _, name := range []string{
-		"Authorization", "Cookie", "Origin", webSessionHeader, webCSRFHeader,
+		"Authorization", "Cookie", "Origin", httpd.WebSessionHeader, httpd.WebCSRFHeader,
 		webDaemonHeaderName, "Forwarded", "X-Forwarded-For", "X-Forwarded-Host", "X-Forwarded-Proto",
 	} {
 		headers.Del(name)
@@ -947,38 +950,6 @@ func webDaemonOutboundHeaders(in http.Header) http.Header {
 	return out
 }
 
-func webDaemonProxyRequestAllowed(r *http.Request, path string) bool {
-	if path == "/api/v1/daemon/settings" {
-		return false
-	}
-	if path == "/api/v1/embeddings/local/restart" {
-		return false
-	}
-	if path == "/api/v1/embeddings/local" {
-		return r.Method == http.MethodGet
-	}
-	// Project sync status is a source-origin read. Target credentials must not
-	// expose federation topology through the ordinary SPA gateway.
-	if strings.Contains(path, "/federation/") {
-		return false
-	}
-	if strings.HasPrefix(path, webDaemonProxyPrefix) {
-		return false
-	}
-	// The roster and browser telemetry belong to the daemon serving the page.
-	if path == "/api/v1/ui/daemons" || path == "/api/v1/ui/telemetry" || path == "/api/v1/ui/github-import" || path == "/api/v1/ui/folders" {
-		return false
-	}
-	if (path == pathPing || path == pathHealth) && r.Method == http.MethodGet {
-		return true
-	}
-	if path == "/api/v1/projects/resolve" && r.Method == http.MethodPost {
-		return true
-	}
-	request := &http.Request{Method: r.Method, URL: &url.URL{Path: path, RawQuery: r.URL.RawQuery}}
-	return webLocalSPARequestAllowed(request)
-}
-
 func writeWebDaemonError(w http.ResponseWriter, status int, code string) {
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "private, no-store")
@@ -990,28 +961,4 @@ func writeWebDaemonError(w http.ResponseWriter, status int, code string) {
 	}{}
 	payload.Error.Code = code
 	_ = json.MarshalWrite(w, payload)
-}
-
-// boundedProbeDoer retains probe body limits before generated response parsing.
-type boundedProbeDoer struct {
-	client *http.Client
-	limit  int64
-}
-
-func (d boundedProbeDoer) Do(ctx context.Context, request *http.Request) (*http.Response, error) {
-	response, err := d.client.Do(request.WithContext(ctx)) //nolint:gosec // G704: generated probes use operator-configured daemon targets and their validated transports.
-	if err != nil {
-		return nil, err
-	}
-	limit := d.limit
-	if response.StatusCode < 200 || response.StatusCode >= 300 {
-		limit = 16 << 10
-	}
-	response.Body = boundedProbeBody{Reader: io.LimitReader(response.Body, limit), Closer: response.Body}
-	return response, nil
-}
-
-type boundedProbeBody struct {
-	io.Reader
-	io.Closer
 }

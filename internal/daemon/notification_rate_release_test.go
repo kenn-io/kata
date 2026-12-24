@@ -11,7 +11,9 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+
 	"go.kenn.io/kata/internal/daemon"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 )
 
@@ -40,7 +42,7 @@ func TestNotifyRateErrorRejectsLateDetach(t *testing.T) {
 	_, err = env.DB.PatchIssueMetadata(t.Context(), db.PatchIssueMetadataIn{IssueID: source.ID, Actor: "worker", Patch: map[string]jsontext.Value{"notify.cmVhZGVy": jsontext.Value(fmt.Sprintf(`{"from":"worker","message":"target context","re":%q,"broadcast":true}`, target.UID))}})
 	require.NoError(t, err)
 	wrapped := &notificationDetachRateStore{Storage: env.DB, detach: func() error { return env.DB.DeleteLinkByID(t.Context(), link.ID) }}
-	cfg := daemon.ServerConfig{DB: wrapped, StartedAt: time.Now()}
+	cfg := httpd.Config{DB: wrapped, StartedAt: time.Now()}
 	cfg.Auth.RequireTokenIdentity = true
 	cfg.Auth.Token = "bootstrap-token"
 	d := daemon.NewServer(cfg)

@@ -11,6 +11,7 @@ import (
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/daemon"
 	"go.kenn.io/kata/internal/daemon/daemontest"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/sqlitestore"
 	"go.kenn.io/kata/internal/jsonl"
@@ -136,7 +137,7 @@ func TestMCPEventsRestoreFromBackupPingsOnce(t *testing.T) {
 
 		svc, err = mcpevents.NewService(t.Context(), mcpevents.ServiceConfig{
 			Store: restored, Keys: mcpevents.NewFileKeyProvider(keyPath),
-			Authority: daemon.NewMCPEventsAuthority(daemon.ServerConfig{DB: restored, Auth: config.AuthConfig{Token: "configured", RequireTokenIdentity: true}}),
+			Authority: daemon.NewMCPEventsAuthority(httpd.Config{DB: restored, Auth: config.AuthConfig{Token: "configured", RequireTokenIdentity: true}}),
 			Webhook:   daemontest.MCPEventsWebhookRecording(t, &recorder),
 		})
 		require.NoError(t, err)

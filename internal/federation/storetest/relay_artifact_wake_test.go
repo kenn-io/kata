@@ -16,15 +16,17 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+	kitvec "go.kenn.io/kit/vector"
+
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/daemon"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/pgstore"
 	"go.kenn.io/kata/internal/embedding"
 	"go.kenn.io/kata/internal/federation"
 	"go.kenn.io/kata/internal/federation/federationtest"
 	"go.kenn.io/kata/internal/vector"
-	kitvec "go.kenn.io/kit/vector"
 )
 
 // R7: vector-only transport must wake the existing waiting local worker after
@@ -71,7 +73,7 @@ func TestEmbeddingArtifactOnlyArrivalWakesWorker(t *testing.T) {
 				t.Cleanup(func() { require.NoError(t, ix.Close()) })
 				worker := daemon.NewReconciler(receiver.Store, ix, client, daemon.ReconcilerConfig{SweepEvery: time.Hour})
 				if direction == "push" {
-					server := daemon.NewServer(daemon.ServerConfig{DB: root.Store, RootSigning: daemon.NewRootSigning(root.Signer), FederationCredentials: root.Credentials, EmbeddingWake: worker.RetryNow, Auth: config.AuthConfig{Token: "bootstrap-test-token", RequireTokenIdentity: true}})
+					server := daemon.NewServer(httpd.Config{DB: root.Store, RootSigning: httpd.NewRootSigning(root.Signer), FederationCredentials: root.Credentials, EmbeddingWake: worker.RetryNow, Auth: config.AuthConfig{Token: "bootstrap-test-token", RequireTokenIdentity: true}})
 					t.Cleanup(func() { require.NoError(t, server.Close()) })
 					root.HTTP = httptest.NewServer(server.Handler())
 					t.Cleanup(root.HTTP.Close)

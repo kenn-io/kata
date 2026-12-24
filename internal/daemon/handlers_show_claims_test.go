@@ -17,9 +17,12 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
 	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/daemon"
+	"go.kenn.io/kata/internal/daemon/daemontest"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/sqlitestore"
 	"go.kenn.io/kata/internal/testenv"
@@ -37,9 +40,9 @@ type showIssueClaimBody struct {
 
 func TestShowIssueClaimIncludesLiveHubClaimAndHubNow(t *testing.T) {
 	hub := testenv.New(t)
-	project, issue := createClaimHubIssue(t, hub)
+	project, issue := daemontest.CreateClaimHubIssue(t, hub)
 
-	var acquired claimResponseBody
+	var acquired daemontest.ClaimResponseBody
 	resp := claimPost(t, hub, project.ID, issue.ShortID, "claim", map[string]any{
 		"holder":      "hub-cli",
 		"client_kind": "cli",
@@ -58,8 +61,8 @@ func TestShowIssueClaimIncludesLiveHubClaimAndHubNow(t *testing.T) {
 
 func TestShowIssueClaimHubReturnsWhileSQLiteWriterIsHeld(t *testing.T) {
 	hub := testenv.New(t)
-	project, issue := createClaimHubIssue(t, hub)
-	var acquired claimResponseBody
+	project, issue := daemontest.CreateClaimHubIssue(t, hub)
+	var acquired daemontest.ClaimResponseBody
 	resp := claimPost(t, hub, project.ID, issue.ShortID, "claim", map[string]any{
 		"holder":      "hub-cli",
 		"client_kind": "cli",
@@ -91,7 +94,7 @@ func TestShowIssueClaimHubReturnsWhileSQLiteWriterIsHeld(t *testing.T) {
 func TestShowIssueClaimInsecureReadonlyOmitsUnauthenticatedClaimHydration(t *testing.T) {
 	ctx := t.Context()
 	hub := testenv.New(t, testenv.WithInsecureReadonly())
-	project, issue := createClaimHubIssue(t, hub)
+	project, issue := daemontest.CreateClaimHubIssue(t, hub)
 	_, err := hub.DB.AcquireClaim(ctx, db.AcquireClaimParams{
 		ProjectID: project.ID,
 		IssueRef:  issue.ShortID,
@@ -104,11 +107,11 @@ func TestShowIssueClaimInsecureReadonlyOmitsUnauthenticatedClaimHydration(t *tes
 		Now:       time.Now().UTC(),
 	})
 	require.NoError(t, err)
-	offending := claimAuditDeliveryRemoteEvent(t, project, federationTestSpokeUID, issue.UID,
+	offending := claimAuditDeliveryRemoteEvent(t, project, daemontest.FederationTestSpokeUID, issue.UID,
 		"01HZNQ7VFPK1XGD8R5MABCD4VV", "issue.updated", "remote-agent", time.Now().UTC().UnixMilli())
 	_, err = hub.DB.IngestFederationEvents(ctx, db.FederationIngestParams{
 		ProjectID:        project.ID,
-		SpokeInstanceUID: federationTestSpokeUID,
+		SpokeInstanceUID: daemontest.FederationTestSpokeUID,
 		Events: []db.FederationIngestEvent{{
 			SourceEventID: 1,
 			Event:         offending,
@@ -117,7 +120,7 @@ func TestShowIssueClaimInsecureReadonlyOmitsUnauthenticatedClaimHydration(t *tes
 	require.NoError(t, err)
 	assertShowEventCount(t, hub.DB, "claim.violated", 1)
 
-	resp, raw := envDoRaw(t, hub, http.MethodGet, issuePathRef(project.ID, issue.ShortID, ""), nil, nil)
+	resp, raw := daemontest.EnvDoRaw(t, hub, http.MethodGet, daemontest.IssuePathRef(project.ID, issue.ShortID, ""), nil, nil)
 	require.Equal(t, http.StatusOK, resp.StatusCode, string(raw))
 	var rawBody map[string]jsontext.Value
 	require.NoError(t, json.Unmarshal(raw, &rawBody))
@@ -130,7 +133,7 @@ func TestShowIssueClaimInsecureReadonlyOmitsUnauthenticatedClaimHydration(t *tes
 
 func TestShowIssueClaimOmitsReleasedHubClaim(t *testing.T) {
 	hub := testenv.New(t)
-	project, issue := createClaimHubIssue(t, hub)
+	project, issue := daemontest.CreateClaimHubIssue(t, hub)
 	resp := claimPost(t, hub, project.ID, issue.ShortID, "claim", map[string]any{
 		"holder":      "hub-cli",
 		"client_kind": "cli",
@@ -152,7 +155,7 @@ func TestShowIssueClaimOmitsReleasedHubClaim(t *testing.T) {
 
 func TestShowIssueClaimIncludesTimedClaimExpiresAt(t *testing.T) {
 	hub := testenv.New(t)
-	project, issue := createClaimHubIssue(t, hub)
+	project, issue := daemontest.CreateClaimHubIssue(t, hub)
 	resp := claimPost(t, hub, project.ID, issue.ShortID, "claim", map[string]any{
 		"holder":      "hub-cli",
 		"client_kind": "cli",
@@ -170,13 +173,13 @@ func TestShowIssueClaimIncludesTimedClaimExpiresAt(t *testing.T) {
 func TestShowIssueClaimKeepsViolationsUntilTimedClaimIsSwept(t *testing.T) {
 	ctx := t.Context()
 	hub := testenv.New(t)
-	project, issue := createClaimHubIssue(t, hub)
+	project, issue := daemontest.CreateClaimHubIssue(t, hub)
 	now := time.Now().UTC()
 	_, err := hub.DB.AcquireClaim(ctx, db.AcquireClaimParams{
 		ProjectID: project.ID,
 		IssueRef:  issue.ShortID,
 		Principal: db.ClaimPrincipal{
-			HolderInstanceUID: federationTestSpokeUID,
+			HolderInstanceUID: daemontest.FederationTestSpokeUID,
 			Holder:            "hub-cli",
 			ClientKind:        "cli",
 		},
@@ -215,11 +218,11 @@ func TestShowIssueClaimKeepsViolationsUntilTimedClaimIsSwept(t *testing.T) {
 	assertShowLiveClaimCount(t, hub.DB, issue.UID, 1)
 	assertShowEventCount(t, hub.DB, "claim.expired", 0)
 
-	sub := hub.Broadcaster.Subscribe(daemon.SubFilter{ProjectID: project.ID})
+	sub := hub.Broadcaster.Subscribe(httpd.SubFilter{ProjectID: project.ID})
 	defer sub.Unsub()
-	sweeper := daemon.NewTimedClaimSweeper(hub.DB, daemon.NewEventPublisher(hub.Broadcaster, nil))
+	sweeper := daemon.NewTimedClaimSweeper(hub.DB, httpd.NewEventPublisher(hub.Broadcaster, nil))
 	require.NoError(t, sweeper.RunOnce(ctx, time.Now().UTC()))
-	msg := receiveMsg(t, sub.Ch, time.Second, "sweeper should broadcast claim expiry")
+	msg := daemontest.ReceiveMsg(t, sub.Ch, time.Second, "sweeper should broadcast claim expiry")
 	require.NotNil(t, msg.Event)
 	assert.Equal(t, "claim.expired", msg.Event.Type)
 	assertShowLiveClaimCount(t, hub.DB, issue.UID, 0)
@@ -234,7 +237,7 @@ func TestShowIssueClaimKeepsViolationsUntilTimedClaimIsSwept(t *testing.T) {
 func TestShowIssueClaimHubDefersTimedExpiryToExplicitStatus(t *testing.T) {
 	ctx := t.Context()
 	hub := testenv.New(t)
-	project, issue := createClaimHubIssue(t, hub)
+	project, issue := daemontest.CreateClaimHubIssue(t, hub)
 	now := time.Now().UTC()
 	_, err := hub.DB.AcquireClaim(ctx, db.AcquireClaimParams{
 		ProjectID: project.ID,
@@ -249,7 +252,7 @@ func TestShowIssueClaimHubDefersTimedExpiryToExplicitStatus(t *testing.T) {
 		Now:       now.Add(-2 * time.Minute),
 	})
 	require.NoError(t, err)
-	sub := hub.Broadcaster.Subscribe(daemon.SubFilter{ProjectID: project.ID})
+	sub := hub.Broadcaster.Subscribe(httpd.SubFilter{ProjectID: project.ID})
 	defer sub.Unsub()
 
 	body := getShowIssueClaimBody(t, hub, project.ID, issue.ShortID)
@@ -267,9 +270,9 @@ func TestShowIssueClaimHubDefersTimedExpiryToExplicitStatus(t *testing.T) {
 	}
 
 	// Explicit status remains authoritative even before a sweeper pass.
-	resp, raw := envDoRaw(t, hub, http.MethodGet, claimStatusPath(project.ID, issue.ShortID), nil, nil)
+	resp, raw := daemontest.EnvDoRaw(t, hub, http.MethodGet, claimStatusPath(project.ID, issue.ShortID), nil, nil)
 	require.Equal(t, http.StatusOK, resp.StatusCode, string(raw))
-	var status claimStatusBody
+	var status daemontest.ClaimStatusBody
 	require.NoError(t, json.Unmarshal(raw, &status))
 	assert.False(t, status.Held)
 	assert.Nil(t, status.Claim)
@@ -278,7 +281,7 @@ func TestShowIssueClaimHubDefersTimedExpiryToExplicitStatus(t *testing.T) {
 	assertShowEventCount(t, hub.DB, "claim.expired", 1)
 	body = getShowIssueClaimBody(t, hub, project.ID, issue.ShortID)
 	assert.Nil(t, body.Claim)
-	msg := receiveMsg(t, sub.Ch, time.Second, "explicit status should broadcast claim expiry")
+	msg := daemontest.ReceiveMsg(t, sub.Ch, time.Second, "explicit status should broadcast claim expiry")
 	require.NotNil(t, msg.Event)
 	assert.Equal(t, "claim.expired", msg.Event.Type)
 }
@@ -325,7 +328,7 @@ func TestShowIssueClaimSpokeFallbackDoesNotExpireCachedTimedClaim(t *testing.T) 
 func TestShowIssueClaimIncludesPendingClaimsNewestFirst(t *testing.T) {
 	ctx := t.Context()
 	hub := testenv.New(t)
-	project, issue := createClaimHubIssue(t, hub)
+	project, issue := daemontest.CreateClaimHubIssue(t, hub)
 	oldestAt := time.Date(2026, 5, 23, 12, 0, 0, 0, time.UTC)
 	rejectedAt := oldestAt.Add(time.Minute)
 	newestAt := oldestAt.Add(2 * time.Minute)
@@ -345,10 +348,10 @@ func TestShowIssueClaimIncludesPendingClaimsNewestFirst(t *testing.T) {
 
 func TestShowIssueClaimPendingClaimsUseAPIShape(t *testing.T) {
 	hub := testenv.New(t)
-	project, issue := createClaimHubIssue(t, hub)
+	project, issue := daemontest.CreateClaimHubIssue(t, hub)
 	pending := enqueueShowPendingClaim(t, hub.DB, project.ID, issue.ShortID, "pending-cli", time.Now().UTC())
 
-	resp, raw := envDoRaw(t, hub, http.MethodGet, issuePathRef(project.ID, issue.ShortID, ""), nil, nil)
+	resp, raw := daemontest.EnvDoRaw(t, hub, http.MethodGet, daemontest.IssuePathRef(project.ID, issue.ShortID, ""), nil, nil)
 	require.Equal(t, http.StatusOK, resp.StatusCode, string(raw))
 	var body map[string]any
 	require.NoError(t, json.Unmarshal(raw, &body))
@@ -378,7 +381,7 @@ func TestShowIssueClaimNonFederatedUnclaimedIssueOmitsClaimFields(t *testing.T) 
 	})
 	require.NoError(t, err)
 
-	resp, raw := envDoRaw(t, env, http.MethodGet, issuePathRef(project.ID, issue.ShortID, ""), nil, nil)
+	resp, raw := daemontest.EnvDoRaw(t, env, http.MethodGet, daemontest.IssuePathRef(project.ID, issue.ShortID, ""), nil, nil)
 	require.Equal(t, http.StatusOK, resp.StatusCode, string(raw))
 	var rawBody map[string]jsontext.Value
 	require.NoError(t, json.Unmarshal(raw, &rawBody))
@@ -390,7 +393,7 @@ func TestShowIssueClaimNonFederatedUnclaimedIssueOmitsClaimFields(t *testing.T) 
 func TestShowIssueClaimNonFederatedShowDoesNotExpireFederatedClaims(t *testing.T) {
 	ctx := t.Context()
 	env := testenv.New(t)
-	hubProject, hubIssue := createClaimHubIssue(t, env)
+	hubProject, hubIssue := daemontest.CreateClaimHubIssue(t, env)
 	acquiredAt := time.Now().UTC().Add(-2 * time.Minute)
 	_, err := env.DB.AcquireClaim(ctx, db.AcquireClaimParams{
 		ProjectID: hubProject.ID,
@@ -417,7 +420,7 @@ func TestShowIssueClaimNonFederatedShowDoesNotExpireFederatedClaims(t *testing.T
 	})
 	require.NoError(t, err)
 
-	resp, raw := envDoRaw(t, env, http.MethodGet, issuePathRef(plainProject.ID, plainIssue.ShortID, ""), nil, nil)
+	resp, raw := daemontest.EnvDoRaw(t, env, http.MethodGet, daemontest.IssuePathRef(plainProject.ID, plainIssue.ShortID, ""), nil, nil)
 	require.Equal(t, http.StatusOK, resp.StatusCode, string(raw))
 	var rawBody map[string]jsontext.Value
 	require.NoError(t, json.Unmarshal(raw, &rawBody))
@@ -431,7 +434,7 @@ func TestShowIssueClaimNonFederatedShowDoesNotExpireFederatedClaims(t *testing.T
 func TestShowIssueClaimIncludeDeletedSkipsClaimHydration(t *testing.T) {
 	ctx := t.Context()
 	env := testenv.New(t)
-	project, issue := createClaimHubIssue(t, env)
+	project, issue := daemontest.CreateClaimHubIssue(t, env)
 	_, err := env.DB.AcquireClaim(ctx, db.AcquireClaimParams{
 		ProjectID: project.ID,
 		IssueRef:  issue.ShortID,
@@ -448,7 +451,7 @@ func TestShowIssueClaimIncludeDeletedSkipsClaimHydration(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, changed)
 
-	resp, raw := envDoRaw(t, env, http.MethodGet, issuePathRef(project.ID, issue.ShortID, "")+"?include_deleted=true", nil, nil)
+	resp, raw := daemontest.EnvDoRaw(t, env, http.MethodGet, daemontest.IssuePathRef(project.ID, issue.ShortID, "")+"?include_deleted=true", nil, nil)
 	require.Equal(t, http.StatusOK, resp.StatusCode, string(raw))
 	var rawBody map[string]jsontext.Value
 	require.NoError(t, json.Unmarshal(raw, &rawBody))
@@ -709,7 +712,7 @@ func TestShowIssueClaimRefreshTransportFailureWithoutPendingDoesNotHotLoop(t *te
 
 func getShowIssueClaimBody(t *testing.T, env *testenv.Env, projectID int64, ref string) showIssueClaimBody {
 	t.Helper()
-	resp, raw := envDoRaw(t, env, http.MethodGet, issuePathRef(projectID, ref, ""), nil, nil)
+	resp, raw := daemontest.EnvDoRaw(t, env, http.MethodGet, daemontest.IssuePathRef(projectID, ref, ""), nil, nil)
 	require.Equal(t, http.StatusOK, resp.StatusCode, string(raw))
 	var body showIssueClaimBody
 	require.NoError(t, json.Unmarshal(raw, &body))
@@ -726,7 +729,7 @@ func getShowIssueClaimBodyWithTimeout(
 	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), timeout)
 	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, env.URL+issuePathRef(projectID, ref, ""), nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, env.URL+daemontest.IssuePathRef(projectID, ref, ""), nil)
 	require.NoError(t, err)
 	resp, err := env.HTTP.Do(req) //nolint:gosec // test request to loopback URL
 	require.NoError(t, err)
@@ -807,7 +810,7 @@ func newShowClaimTimeoutEnv(t *testing.T) *testenv.Env {
 	store, err := testfix.OpenSQLite(t.Context(), filepath.Join(home, "kata.db"))
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = store.Close() })
-	server := daemon.NewServer(daemon.ServerConfig{DB: store})
+	server := daemon.NewServer(httpd.Config{DB: store})
 	t.Cleanup(func() { require.NoError(t, server.Close()) })
 	handler := server.Handler()
 	httpServer := httptest.NewTestServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

@@ -12,8 +12,10 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+
 	"go.kenn.io/kata/internal/api"
-	"go.kenn.io/kata/internal/daemon"
+	"go.kenn.io/kata/internal/daemon/daemontest"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/testenv"
 	"go.kenn.io/kata/internal/uid"
@@ -26,24 +28,24 @@ type moveSourceHostAccess struct {
 	afterRollback   func(context.Context) error
 }
 
-func (h *moveSourceHostAccess) AuthorizeFederation(_ context.Context, request daemon.HostFederationAccessRequest) (daemon.HostFederationAccessDecision, error) {
+func (h *moveSourceHostAccess) AuthorizeFederation(_ context.Context, request httpd.HostFederationAccessRequest) (httpd.HostFederationAccessDecision, error) {
 	fence := func(context.Context, db.Transaction) error { return nil }
 	if request.Project.UID != h.sourceUID {
-		return daemon.HostFederationAccessDecision{TransactionFence: fence}, nil
+		return httpd.HostFederationAccessDecision{TransactionFence: fence}, nil
 	}
 	h.sourceChecks.Add(1)
 	switch h.mode {
 	case "admission-denied":
-		return daemon.HostFederationAccessDecision{}, daemon.ErrHostAccessDenied
+		return httpd.HostFederationAccessDecision{}, httpd.ErrHostAccessDenied
 	case "limited":
-		return daemon.HostFederationAccessDecision{}, daemon.ErrHostFederationAdmissionLimited
+		return httpd.HostFederationAccessDecision{}, httpd.ErrHostFederationAdmissionLimited
 	case "missing-fence":
-		return daemon.HostFederationAccessDecision{}, nil
+		return httpd.HostFederationAccessDecision{}, nil
 	case "unavailable":
-		return daemon.HostFederationAccessDecision{}, errors.New("source host unavailable")
+		return httpd.HostFederationAccessDecision{}, errors.New("source host unavailable")
 	case "fence-denied":
 		fence = func(context.Context, db.Transaction) error {
-			return db.AfterTransactionRollback(daemon.ErrHostAccessDenied, func(ctx context.Context) error {
+			return db.AfterTransactionRollback(httpd.ErrHostAccessDenied, func(ctx context.Context) error {
 				if err := h.afterRollback(ctx); err != nil {
 					return err
 				}
@@ -52,7 +54,7 @@ func (h *moveSourceHostAccess) AuthorizeFederation(_ context.Context, request da
 			})
 		}
 	}
-	return daemon.HostFederationAccessDecision{TransactionFence: fence}, nil
+	return httpd.HostFederationAccessDecision{TransactionFence: fence}, nil
 }
 
 // A move using ordinary per-project grants must obtain host authority for both
@@ -67,7 +69,7 @@ func TestFederationMoveSourceHostAuthority(t *testing.T) {
 	} {
 		t.Run(tc.mode, func(t *testing.T) {
 			access := &moveSourceHostAccess{mode: tc.mode}
-			env := testenv.New(t, func(cfg *daemon.ServerConfig) { cfg.HostFederationAccess = access })
+			env := testenv.New(t, func(cfg *httpd.Config) { cfg.HostFederationAccess = access })
 			source, target, issue := seedMovePair(t, env)
 			access.sourceUID = source.UID
 			for _, project := range []db.Project{source, target} {
@@ -141,9 +143,9 @@ func TestFederationMoveSourceHostAuthority(t *testing.T) {
 				}
 				request["move_source_tokens"] = map[string]string{source.UID: proof}
 			}
-			headers := bearer(targetGrant.Token)
+			headers := daemontest.Bearer(targetGrant.Token)
 			headers[db.EventFeaturesHeader] = db.SupportedEventFeatures
-			response, raw := envDoRaw(t, env, http.MethodPost, projectPath(target.ID)+"/federation/events:ingest", request, headers)
+			response, raw := daemontest.EnvDoRaw(t, env, http.MethodPost, daemontest.ProjectPath(target.ID)+"/federation/events:ingest", request, headers)
 			require.Equalf(t, tc.status, response.StatusCode, "%s", raw)
 			if tc.mode != "missing-proof" && tc.mode != "invalid-proof" && !strings.HasPrefix(tc.mode, "proof-") {
 				require.Positive(t, access.sourceChecks.Load(), "source host authority must be checked")

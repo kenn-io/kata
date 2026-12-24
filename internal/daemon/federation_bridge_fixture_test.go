@@ -6,22 +6,25 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/daemon"
+	"go.kenn.io/kata/internal/daemon/daemontest"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 )
 
 type bridgeHubFixture struct {
 	store db.Storage
-	root  projectAccessFixture
+	root  daemontest.ProjectAccessFixture
 }
 
 // newBridgeHubFixture starts a real hub daemon whose restricted project is
 // federated and pinned, so a local daemon can bridge it through a catalog entry.
 func newBridgeHubFixture(t *testing.T) bridgeHubFixture {
 	t.Helper()
-	rootStore := openReplicaServiceStore(t)
-	root := newProjectAccessFixture(t, rootStore)
+	rootStore := daemontest.OpenReplicaServiceStore(t)
+	root := daemontest.NewProjectAccessFixture(t, rootStore)
 	_, err := rootStore.EnableProjectFederation(t.Context(), root.Private.ID, "admin")
 	require.NoError(t, err)
 	public, private, err := ed25519.GenerateKey(nil)
@@ -30,7 +33,7 @@ func newBridgeHubFixture(t *testing.T) bridgeHubFixture {
 	// Relay deliveries need the hub's root attribution signer. The access
 	// fixture's server has none, so serve the same store through one that does.
 	signer := db.RootAttributionSigner{AuthorityUID: rootStore.InstanceUID(), PrivateKey: private}
-	server := daemon.NewServer(daemon.ServerConfig{DB: rootStore, RootSigning: daemon.NewRootSigning(signer), Broadcaster: root.Broadcaster, Auth: config.AuthConfig{Token: "bootstrap-test-token", RequireTokenIdentity: true}})
+	server := daemon.NewServer(httpd.Config{DB: rootStore, RootSigning: httpd.NewRootSigning(signer), Broadcaster: root.Broadcaster, Auth: config.AuthConfig{Token: "bootstrap-test-token", RequireTokenIdentity: true}})
 	t.Cleanup(func() { require.NoError(t, server.Close()) })
 	root.Server = httptest.NewServer(server.Handler())
 	t.Cleanup(root.Server.Close)
@@ -43,13 +46,13 @@ func (h bridgeHubFixture) catalog(url string) []config.CatalogDaemonConfig {
 
 // newBridgeLocalDaemon starts the bridging daemon with the default on-disk
 // credential store under a temporary KATA_HOME.
-func newBridgeLocalDaemon(t *testing.T, store db.Storage, catalog []config.CatalogDaemonConfig) projectAccessFixture {
+func newBridgeLocalDaemon(t *testing.T, store db.Storage, catalog []config.CatalogDaemonConfig) daemontest.ProjectAccessFixture {
 	t.Helper()
-	server := daemon.NewServer(daemon.ServerConfig{DB: store, Auth: config.AuthConfig{Token: "local-owner-test-token"}, FederationCredentials: config.DefaultFederationCredentialStore(), FederationCatalog: catalog})
+	server := daemon.NewServer(httpd.Config{DB: store, Auth: config.AuthConfig{Token: "local-owner-test-token"}, FederationCredentials: config.DefaultFederationCredentialStore(), FederationCatalog: catalog})
 	t.Cleanup(func() { require.NoError(t, server.Close()) })
 	endpoint := httptest.NewServer(server.Handler())
 	t.Cleanup(endpoint.Close)
-	return projectAccessFixture{Store: store, Server: endpoint}
+	return daemontest.ProjectAccessFixture{Store: store, Server: endpoint}
 }
 
 var bridgeOwnerHeaders = map[string]string{"Authorization": "Bearer local-owner-test-token"}

@@ -7,13 +7,15 @@ import (
 	"strings"
 
 	"github.com/danielgtaylor/huma/v2"
+
 	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/config"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/federationsigning"
 )
 
-func registerFederationBridgeStatus(humaAPI huma.API, cfg ServerConfig) {
+func registerFederationBridgeStatus(humaAPI huma.API, cfg httpd.Config) {
 	huma.Register(humaAPI, huma.Operation{OperationID: "getFederationBridgeStatus", Method: http.MethodGet, Path: "/api/v1/federation/bridges/{project_name}", Summary: "Read one local bridge's recorded connection state"}, func(ctx context.Context, in *api.FederationBridgeStatusRequest) (*api.FederationBridgeStatusResponse, error) {
 		if err := config.ValidateProjectName(in.ProjectName); err != nil {
 			return nil, api.NewError(400, "validation", err.Error(), "", nil)
@@ -23,11 +25,11 @@ func registerFederationBridgeStatus(humaAPI huma.API, cfg ServerConfig) {
 			return pendingFederationBridgeStatus(ctx, cfg, in.ProjectName)
 		}
 		if err != nil {
-			return nil, internalAPIError(err)
+			return nil, httpd.InternalAPIError(err)
 		}
 		binding, err := cfg.DB.FederationBindingByProject(ctx, project.ID)
 		if errors.Is(err, db.ErrNotFound) || (err == nil && binding.RelayConfig == nil) {
-			credential, found, credentialErr := cfg.federationCredentialStore().FederationCredential(
+			credential, found, credentialErr := cfg.FederationCredentialStore().FederationCredential(
 				ctx, project.UID,
 			)
 			if credentialErr != nil {
@@ -55,14 +57,14 @@ func registerFederationBridgeStatus(humaAPI huma.API, cfg ServerConfig) {
 			return nil, api.NewError(404, "not_found", "bridge not found", "", nil)
 		}
 		if err != nil {
-			return nil, internalAPIError(err)
+			return nil, httpd.InternalAPIError(err)
 		}
-		credential, found, err := cfg.federationCredentialStore().FederationCredential(ctx, project.UID)
+		credential, found, err := cfg.FederationCredentialStore().FederationCredential(ctx, project.UID)
 		if err != nil {
 			return nil, api.NewError(503, "federation_credentials_unavailable", "cannot read the bridge credential status", "", nil)
 		}
 		metadata := credential.Metadata()
-		status, err := federationProjectStatus(ctx, cfg.DB, cfg.federationCredentialStore(), nil, binding, false)
+		status, err := federationProjectStatus(ctx, cfg.DB, cfg.FederationCredentialStore(), nil, binding, false)
 		if err != nil {
 			return nil, err
 		}
@@ -91,8 +93,8 @@ func registerFederationBridgeStatus(humaAPI huma.API, cfg ServerConfig) {
 	})
 }
 
-func pendingFederationBridgeStatus(ctx context.Context, cfg ServerConfig, name string) (*api.FederationBridgeStatusResponse, error) {
-	reader, ok := cfg.federationCredentialStore().(config.FederationRelayPendingMetadataReader)
+func pendingFederationBridgeStatus(ctx context.Context, cfg httpd.Config, name string) (*api.FederationBridgeStatusResponse, error) {
+	reader, ok := cfg.FederationCredentialStore().(config.FederationRelayPendingMetadataReader)
 	if !ok {
 		return nil, api.NewError(503, "federation_credentials_unavailable", "pending bridge metadata is unavailable", "", nil)
 	}

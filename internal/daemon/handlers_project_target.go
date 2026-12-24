@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"go.kenn.io/kata/internal/api"
+	"go.kenn.io/kata/internal/daemon/httpd"
 )
 
 type projectTargetRequest interface {
@@ -26,7 +27,7 @@ func withResolvedProject[I any, O any, PI interface {
 }, PO interface {
 	*O
 	projectNameResponse
-}](cfg ServerConfig, handler func(context.Context, *I) (*O, error)) func(context.Context, *I) (*O, error) {
+}](cfg httpd.Config, handler func(context.Context, *I) (*O, error)) func(context.Context, *I) (*O, error) {
 	return func(ctx context.Context, in *I) (*O, error) {
 		target := PI(in).Target()
 		name, named := strings.CutPrefix(target.ProjectSelector, "name:")
@@ -34,11 +35,11 @@ func withResolvedProject[I any, O any, PI interface {
 		if named {
 			var alias *api.AliasInput
 			// Resolving an alias can attach it to a project, which exceeds an issue grant.
-			if issueScopeFromContext(ctx) == nil && (target.ProjectAlias != "" || target.ProjectAliasKind != "") {
-				if err := ensureAttributedWriteAllowed(ctx); err != nil {
+			if httpd.IssueScopeFromContext(ctx) == nil && (target.ProjectAlias != "" || target.ProjectAliasKind != "") {
+				if err := httpd.EnsureAttributedWriteAllowed(ctx); err != nil {
 					return nil, err
 				}
-				if principal, ok := PrincipalFromContext(ctx); ok && principal.Kind == PrincipalWebLocal {
+				if principal, ok := httpd.PrincipalFromContext(ctx); ok && principal.Kind == httpd.PrincipalWebLocal {
 					return nil, api.NewError(http.StatusForbidden, "web_local_operation_forbidden",
 						"local web sessions cannot resolve projects through daemon aliases", "", nil)
 				}
@@ -46,7 +47,7 @@ func withResolvedProject[I any, O any, PI interface {
 			}
 			resolved, err := resolveProject(ctx, cfg.DB, alias, name, "", true)
 			if err != nil {
-				return nil, hideMissingProject(ctx, err)
+				return nil, httpd.HideMissingProject(ctx, err)
 			}
 			target.ProjectID = resolved.Project.ID
 			canonicalName = resolved.Project.Name
@@ -60,7 +61,7 @@ func withResolvedProject[I any, O any, PI interface {
 				return nil, api.NewError(http.StatusBadRequest, "validation",
 					"project selector must be a numeric ID or name:<project name>", "", nil)
 			}
-			project, err := activeProjectByID(ctx, cfg.DB, id)
+			project, err := httpd.ActiveProjectByID(ctx, cfg.DB, id)
 			if err != nil {
 				return nil, err
 			}

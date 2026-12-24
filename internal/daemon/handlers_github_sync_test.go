@@ -19,6 +19,8 @@ import (
 
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/daemon"
+	"go.kenn.io/kata/internal/daemon/daemontest"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/githubsync"
 	"go.kenn.io/kata/internal/issuesync"
@@ -45,7 +47,7 @@ func TestGitHubImportAlreadyRunning(t *testing.T) {
 				_, err = h.store.RecordIssueSyncError(t.Context(), db.IssueSyncErrorParams{BindingID: binding.ID, StartedAt: started, At: started.Add(time.Second), Error: "example failure"})
 				require.NoError(t, err)
 			}
-			resp, body := postJSON(t, h.server, "/api/v1/ui/github-import", map[string]any{"repository": "example-owner/example-repo", "actor": "user-a"})
+			resp, body := daemontest.PostJSON(t, h.server, "/api/v1/ui/github-import", map[string]any{"repository": "example-owner/example-repo", "actor": "user-a"})
 			require.Equal(t, http.StatusOK, resp.StatusCode, string(body))
 			require.Equal(t, 1, h.runnerRunCount())
 			// A retry claims an existing binding, so the scheduler must look again.
@@ -62,7 +64,7 @@ func TestGitHubImportInitialSyncDoesNotWakeWorker(t *testing.T) {
 	h := newGitHubSyncHandlerHarness(t)
 	wakes := 0
 	var claimErr error
-	server := startTestServer(t, daemon.ServerConfig{DB: h.store, GitHubSyncFetcher: h.fetcher, GitHubSyncWake: func() {
+	server := daemontest.StartTestServer(t, httpd.Config{DB: h.store, GitHubSyncFetcher: h.fetcher, GitHubSyncWake: func() {
 		wakes++
 		project, err := h.store.ProjectByName(t.Context(), "example-owner/example-repo")
 		if err != nil {
@@ -77,7 +79,7 @@ func TestGitHubImportInitialSyncDoesNotWakeWorker(t *testing.T) {
 		now := time.Now().UTC()
 		_, _, claimErr = h.store.ClaimIssueSyncBinding(t.Context(), binding.ID, "github", now, now.Add(-time.Hour))
 	}})
-	resp, body := postJSON(t, server, "/api/v1/ui/github-import", map[string]any{"repository": "example-owner/example-repo", "actor": "user-a"})
+	resp, body := daemontest.PostJSON(t, server, "/api/v1/ui/github-import", map[string]any{"repository": "example-owner/example-repo", "actor": "user-a"})
 	require.NoError(t, claimErr)
 	require.Equal(t, http.StatusOK, resp.StatusCode, string(body))
 	require.Zero(t, wakes)
@@ -87,13 +89,13 @@ func TestGitHubImportInitialSyncDoesNotWakeWorker(t *testing.T) {
 func TestGitHubImportWebLocal(t *testing.T) {
 	h := newGitHubSyncHandlerHarness(t)
 	const origin = "http://127.0.0.1:27123"
-	manager, err := daemon.NewWebSessionManager(daemon.WebSessionManagerConfig{Origin: origin, InstanceID: "githubimport", Writable: true, Updates: "sse", DB: h.store})
+	manager, err := httpd.NewWebSessionManager(httpd.WebSessionManagerConfig{Origin: origin, InstanceID: "githubimport", Writable: true, Updates: "sse", DB: h.store})
 	require.NoError(t, err)
-	issued, err := manager.IssueSession(daemon.Principal{Kind: daemon.PrincipalWebLocal}, "/kata")
+	issued, err := manager.IssueSession(httpd.Principal{Kind: httpd.PrincipalWebLocal}, "/kata")
 	require.NoError(t, err)
-	server := daemon.NewServer(daemon.ServerConfig{DB: h.store, WebSessions: manager, GitHubSyncFetcher: h.fetcher, GitHubSyncWake: h.wake})
+	server := daemon.NewServer(httpd.Config{DB: h.store, WebSessions: manager, GitHubSyncFetcher: h.fetcher, GitHubSyncWake: h.wake})
 	t.Cleanup(func() { require.NoError(t, server.Close()) })
-	handler, err := server.HandlerFor(daemon.ListenerPolicy{Kind: daemon.ListenerBrowser, Origin: origin, RequireBrowserSession: true, AllowLocalSession: true})
+	handler, err := server.HandlerFor(httpd.ListenerPolicy{Kind: httpd.ListenerBrowser, Origin: origin, RequireBrowserSession: true, AllowLocalSession: true})
 	require.NoError(t, err)
 	request := func(body string) *httptest.ResponseRecorder {
 		req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, origin+"/api/v1/ui/github-import", strings.NewReader(body))
@@ -199,10 +201,10 @@ func TestGitHubSyncHandlers_EnableValidatesStoresStableSourceAndWakesRunner(t *t
 		ID:       12345,
 		FullName: "example-owner/example-repo-renamed",
 	}
-	sub := h.broadcaster.Subscribe(daemon.SubFilter{ProjectID: h.project.ID})
+	sub := h.broadcaster.Subscribe(httpd.SubFilter{ProjectID: h.project.ID})
 	defer sub.Unsub()
 
-	resp, body := postJSON(t, h.server, githubSyncEndpoint(h.project.ID, "enable"), map[string]any{
+	resp, body := daemontest.PostJSON(t, h.server, githubSyncEndpoint(h.project.ID, "enable"), map[string]any{
 		"config": map[string]any{
 			"owner": "example-owner",
 			"repo":  "example-repo",
@@ -258,7 +260,7 @@ func TestIssueSyncHandlers_EnableGitHubUsesProviderNeutralContract(t *testing.T)
 		FullName: "example-owner/example-repo-renamed",
 	}
 
-	resp, body := postJSON(t, h.server, issueSyncEndpoint(h.project.ID, "github", "enable"), map[string]any{
+	resp, body := daemontest.PostJSON(t, h.server, issueSyncEndpoint(h.project.ID, "github", "enable"), map[string]any{
 		"config": map[string]any{
 			"owner": "example-owner",
 			"repo":  "example-repo",
@@ -293,10 +295,10 @@ func TestIssueSyncHandlers_EnableGitHubUsesProviderNeutralContract(t *testing.T)
 func TestGitHubSyncHandlers_EnableValidationErrors(t *testing.T) {
 	t.Run("requires owner before fetching", func(t *testing.T) {
 		h := newGitHubSyncHandlerHarness(t)
-		resp, body := postJSON(t, h.server, githubSyncEndpoint(h.project.ID, "enable"), map[string]any{
+		resp, body := daemontest.PostJSON(t, h.server, githubSyncEndpoint(h.project.ID, "enable"), map[string]any{
 			"config": map[string]any{"repo": "example-repo"},
 		})
-		assertAPIError(t, resp.StatusCode, body, http.StatusBadRequest, "validation")
+		daemontest.AssertAPIError(t, resp.StatusCode, body, http.StatusBadRequest, "validation")
 		assert.Equal(t, 0, h.fetcher.repositoryCalls)
 		assert.Equal(t, 0, h.wakeCount())
 	})
@@ -305,13 +307,13 @@ func TestGitHubSyncHandlers_EnableValidationErrors(t *testing.T) {
 		h := newGitHubSyncHandlerHarness(t)
 		h.fetcher.repositoryErr = errors.New("GitHub API failed: token [redacted] cannot access repository")
 
-		resp, body := postJSON(t, h.server, githubSyncEndpoint(h.project.ID, "enable"), map[string]any{
+		resp, body := daemontest.PostJSON(t, h.server, githubSyncEndpoint(h.project.ID, "enable"), map[string]any{
 			"config": map[string]any{
 				"owner": "example-owner",
 				"repo":  "example-repo",
 			},
 		})
-		assertAPIError(t, resp.StatusCode, body, http.StatusBadRequest, "validation")
+		daemontest.AssertAPIError(t, resp.StatusCode, body, http.StatusBadRequest, "validation")
 		assert.Contains(t, string(body), "[redacted]")
 		assert.NotContains(t, string(body), "ghp_")
 		assert.Equal(t, 1, h.fetcher.repositoryCalls)
@@ -324,7 +326,7 @@ func TestGitHubSyncHandlers_EnableAllowsFederationHub(t *testing.T) {
 	_, err := h.store.EnableProjectFederation(t.Context(), h.project.ID, "tester")
 	require.NoError(t, err)
 
-	resp, body := postJSON(t, h.server, githubSyncEndpoint(h.project.ID, "enable"), map[string]any{
+	resp, body := daemontest.PostJSON(t, h.server, githubSyncEndpoint(h.project.ID, "enable"), map[string]any{
 		"config": map[string]any{
 			"owner": "example-owner",
 			"repo":  "example-repo",
@@ -355,13 +357,13 @@ func TestGitHubSyncHandlers_EnableRejectsFederationSpoke(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	resp, body := postJSON(t, h.server, githubSyncEndpoint(h.project.ID, "enable"), map[string]any{
+	resp, body := daemontest.PostJSON(t, h.server, githubSyncEndpoint(h.project.ID, "enable"), map[string]any{
 		"config": map[string]any{
 			"owner": "example-owner",
 			"repo":  "example-repo",
 		},
 	})
-	assertAPIError(t, resp.StatusCode, body, http.StatusConflict, "issue_sync_federation_conflict")
+	daemontest.AssertAPIError(t, resp.StatusCode, body, http.StatusConflict, "issue_sync_federation_conflict")
 	assert.Contains(t, string(body), "federation spoke")
 	assert.Contains(t, string(body), "hub project")
 	assert.Contains(t, string(body), "project is a federation spoke; enable GitHub sync on the hub project so federation can replicate GitHub issues to spokes")
@@ -373,7 +375,7 @@ func TestGitHubSyncHandlers_DisableDisablesWithoutDeleting(t *testing.T) {
 	h := newGitHubSyncHandlerHarness(t)
 	binding := h.mustUpsertBinding(t, true)
 
-	resp, body := postJSON(t, h.server, githubSyncEndpoint(h.project.ID, "disable"), map[string]any{})
+	resp, body := daemontest.PostJSON(t, h.server, githubSyncEndpoint(h.project.ID, "disable"), map[string]any{})
 	require.Equalf(t, http.StatusOK, resp.StatusCode, "disable: %s", string(body))
 
 	var out issueSyncResponseBody
@@ -457,10 +459,10 @@ func TestGitHubSyncHandlers_OnceRunsSyncAndBroadcastsImportEvents(t *testing.T) 
 		}},
 	}
 	h.mustUpsertBinding(t, true)
-	sub := h.broadcaster.Subscribe(daemon.SubFilter{ProjectID: h.project.ID})
+	sub := h.broadcaster.Subscribe(httpd.SubFilter{ProjectID: h.project.ID})
 	defer sub.Unsub()
 
-	resp, body := postJSON(t, h.server, githubSyncEndpoint(h.project.ID, "once"), map[string]any{})
+	resp, body := daemontest.PostJSON(t, h.server, githubSyncEndpoint(h.project.ID, "once"), map[string]any{})
 	require.Equalf(t, http.StatusOK, resp.StatusCode, "once: %s", string(body))
 	require.Equal(t, 1, h.wakeCount())
 
@@ -473,8 +475,8 @@ func TestGitHubSyncHandlers_OnceRunsSyncAndBroadcastsImportEvents(t *testing.T) 
 	assert.Equal(t, 1, h.fetcher.issueCalls)
 	assert.Equal(t, 1, h.fetcher.commentCalls)
 
-	first := receiveMsg(t, sub.Ch, time.Second, "issue import broadcast")
-	second := receiveMsg(t, sub.Ch, time.Second, "comment import broadcast")
+	first := daemontest.ReceiveMsg(t, sub.Ch, time.Second, "issue import broadcast")
+	second := daemontest.ReceiveMsg(t, sub.Ch, time.Second, "comment import broadcast")
 	assert.Equal(t, []string{"issue.created", "issue.commented"}, []string{first.Event.Type, second.Event.Type})
 	assert.Equal(t, []string{"github-sync", "github-sync"}, []string{first.Event.Actor, second.Event.Actor})
 
@@ -515,7 +517,7 @@ func TestGitHubSyncHandlers_OnceReturnsImportResultForBlockedStatusWarnings(t *t
 			}
 			h.runnerErr = tt.runErr
 
-			resp, body := postJSON(t, h.server, githubSyncEndpoint(h.project.ID, "once"), map[string]any{})
+			resp, body := daemontest.PostJSON(t, h.server, githubSyncEndpoint(h.project.ID, "once"), map[string]any{})
 			require.Equalf(t, tt.wantStatus, resp.StatusCode, "once: %s", string(body))
 			require.Equal(t, 1, h.wakeCount())
 			if tt.wantStatus != http.StatusOK {
@@ -547,7 +549,7 @@ func TestGitHubSyncHandlers_OnceFallbackUsesHTTPFetcher(t *testing.T) {
 	})
 	h.mustUpsertBinding(t, true)
 
-	resp, _ := postJSON(t, h.server, githubSyncEndpoint(h.project.ID, "once"), map[string]any{})
+	resp, _ := daemontest.PostJSON(t, h.server, githubSyncEndpoint(h.project.ID, "once"), map[string]any{})
 
 	assert.Equal(t, http.StatusInternalServerError, resp.StatusCode)
 	assert.Equal(t, 1, h.runnerRunCount())
@@ -559,8 +561,8 @@ func TestGitHubSyncHandlers_OnceRejectsMissingAndDisabledBindings(t *testing.T) 
 	t.Run("missing binding", func(t *testing.T) {
 		h := newGitHubSyncHandlerHarnessWithFakeRunner(t)
 
-		resp, body := postJSON(t, h.server, githubSyncEndpoint(h.project.ID, "once"), map[string]any{})
-		assertAPIError(t, resp.StatusCode, body, http.StatusBadRequest, "validation")
+		resp, body := daemontest.PostJSON(t, h.server, githubSyncEndpoint(h.project.ID, "once"), map[string]any{})
+		daemontest.AssertAPIError(t, resp.StatusCode, body, http.StatusBadRequest, "validation")
 		assert.Equal(t, 0, h.runnerRunCount())
 	})
 
@@ -568,8 +570,8 @@ func TestGitHubSyncHandlers_OnceRejectsMissingAndDisabledBindings(t *testing.T) 
 		h := newGitHubSyncHandlerHarnessWithFakeRunner(t)
 		h.mustUpsertBinding(t, false)
 
-		resp, body := postJSON(t, h.server, githubSyncEndpoint(h.project.ID, "once"), map[string]any{})
-		assertAPIError(t, resp.StatusCode, body, http.StatusBadRequest, "validation")
+		resp, body := daemontest.PostJSON(t, h.server, githubSyncEndpoint(h.project.ID, "once"), map[string]any{})
+		daemontest.AssertAPIError(t, resp.StatusCode, body, http.StatusBadRequest, "validation")
 		assert.Equal(t, 0, h.runnerRunCount())
 	})
 }
@@ -582,13 +584,13 @@ func TestGitHubSyncHandlers_OnceRejectsMissingAndDisabledBindings(t *testing.T) 
 func TestGitHubSyncHandlers_MutationsRejectUnattributedTrustedProxy(t *testing.T) {
 	t.Run("enable", func(t *testing.T) {
 		h := newGitHubSyncHandlerHarnessWithOpts(t, gitHubSyncHarnessOpts{trustedActorHeader: "X-Kata-Actor"})
-		resp, body := postJSON(t, h.server, githubSyncEndpoint(h.project.ID, "enable"), map[string]any{
+		resp, body := daemontest.PostJSON(t, h.server, githubSyncEndpoint(h.project.ID, "enable"), map[string]any{
 			"config": map[string]any{
 				"owner": "example-owner",
 				"repo":  "example-repo",
 			},
 		})
-		assertAPIError(t, resp.StatusCode, body, http.StatusBadRequest, "actor_header_required")
+		daemontest.AssertAPIError(t, resp.StatusCode, body, http.StatusBadRequest, "actor_header_required")
 		assert.Equal(t, 0, h.fetcher.repositoryCalls)
 		assert.Equal(t, 0, h.wakeCount())
 	})
@@ -597,8 +599,8 @@ func TestGitHubSyncHandlers_MutationsRejectUnattributedTrustedProxy(t *testing.T
 		h := newGitHubSyncHandlerHarnessWithOpts(t, gitHubSyncHarnessOpts{trustedActorHeader: "X-Kata-Actor"})
 		binding := h.mustUpsertBinding(t, true)
 
-		resp, body := postJSON(t, h.server, githubSyncEndpoint(h.project.ID, "disable"), map[string]any{})
-		assertAPIError(t, resp.StatusCode, body, http.StatusBadRequest, "actor_header_required")
+		resp, body := daemontest.PostJSON(t, h.server, githubSyncEndpoint(h.project.ID, "disable"), map[string]any{})
+		daemontest.AssertAPIError(t, resp.StatusCode, body, http.StatusBadRequest, "actor_header_required")
 
 		stored, err := h.store.IssueSyncBindingByProject(t.Context(), h.project.ID)
 		require.NoError(t, err)
@@ -613,8 +615,8 @@ func TestGitHubSyncHandlers_MutationsRejectUnattributedTrustedProxy(t *testing.T
 		})
 		h.mustUpsertBinding(t, true)
 
-		resp, body := postJSON(t, h.server, githubSyncEndpoint(h.project.ID, "once"), map[string]any{})
-		assertAPIError(t, resp.StatusCode, body, http.StatusBadRequest, "actor_header_required")
+		resp, body := daemontest.PostJSON(t, h.server, githubSyncEndpoint(h.project.ID, "once"), map[string]any{})
+		daemontest.AssertAPIError(t, resp.StatusCode, body, http.StatusBadRequest, "actor_header_required")
 		assert.Equal(t, 0, h.runnerRunCount())
 	})
 }
@@ -624,7 +626,7 @@ type gitHubSyncHandlerHarness struct {
 	store         db.Storage
 	project       db.Project
 	fetcher       *fakeGitHubSyncFetcher
-	broadcaster   *daemon.EventBroadcaster
+	broadcaster   *httpd.EventBroadcaster
 	hooks         *recordingSink
 	mu            sync.Mutex
 	wakes         int
@@ -665,7 +667,7 @@ func newGitHubSyncHandlerHarnessWithOpts(t *testing.T, opts gitHubSyncHarnessOpt
 		store:       d.db,
 		project:     project,
 		fetcher:     &fakeGitHubSyncFetcher{},
-		broadcaster: daemon.NewEventBroadcaster(),
+		broadcaster: httpd.NewEventBroadcaster(),
 		hooks:       &recordingSink{},
 	}
 	h.fetcher.repo = githubsync.Repository{
@@ -673,7 +675,7 @@ func newGitHubSyncHandlerHarnessWithOpts(t *testing.T, opts gitHubSyncHarnessOpt
 		ID:       12345,
 		FullName: "example-owner/example-repo",
 	}
-	cfg := daemon.ServerConfig{
+	cfg := httpd.Config{
 		GitHubSyncProgress:       opts.progress,
 		DB:                       d.db,
 		StartedAt:                d.now,
@@ -682,14 +684,14 @@ func newGitHubSyncHandlerHarnessWithOpts(t *testing.T, opts gitHubSyncHarnessOpt
 		GitHubSyncWake:           h.wake,
 		GitHubSyncConfig:         opts.syncConfig,
 		GitHubSyncFetcherFactory: opts.fetcherFactory,
-		GitHubSyncRunnerFactory: func(cfg daemon.GitHubSyncRunnerConfig) daemon.GitHubSyncRunner {
+		GitHubSyncRunnerFactory: func(cfg httpd.GitHubSyncRunnerConfig) httpd.GitHubSyncRunner {
 			h.mu.Lock()
 			h.runnerFetcher = cfg.Fetcher
 			h.mu.Unlock()
 			if opts.fakeRunner {
 				return fakeGitHubSyncRunner{h: h}
 			}
-			return daemon.NewDefaultGitHubSyncRunner(cfg)
+			return httpd.NewDefaultGitHubSyncRunner(cfg)
 		},
 	}
 	if !opts.omitFetcher {
@@ -698,7 +700,7 @@ func newGitHubSyncHandlerHarnessWithOpts(t *testing.T, opts gitHubSyncHarnessOpt
 	if opts.trustedActorHeader != "" {
 		h.server = startGitHubSyncTrustedProxyServer(t, cfg, opts.trustedActorHeader)
 	} else {
-		h.server = startTestServer(t, cfg)
+		h.server = daemontest.StartTestServer(t, cfg)
 	}
 	return h
 }
@@ -707,7 +709,7 @@ func newGitHubSyncHandlerHarnessWithOpts(t *testing.T, opts gitHubSyncHarnessOpt
 // in the trusted-proxy allowlist so the server treats requests on it as
 // trusted-proxy traffic. Requests that omit the actor header land in
 // PrincipalTrustedProxyAbsent, which the write-attribution guard must reject.
-func startGitHubSyncTrustedProxyServer(t *testing.T, cfg daemon.ServerConfig, headerName string) *httptest.Server {
+func startGitHubSyncTrustedProxyServer(t *testing.T, cfg httpd.Config, headerName string) *httptest.Server {
 	t.Helper()
 	l, err := new(net.ListenConfig).Listen(t.Context(), "tcp", "127.0.0.1:0")
 	require.NoError(t, err)
@@ -898,12 +900,12 @@ func (r fakeGitHubSyncRunner) RunOnce(_ context.Context, _ int64) (githubsync.Ru
 func TestGitHubSyncSinceValidatesBeforeNetwork(t *testing.T) {
 	for _, value := range []any{"bad", 42, true, []string{"2026-01-01"}} {
 		h := newGitHubSyncHandlerHarness(t)
-		resp, body := postJSON(t, h.server, githubSyncEndpoint(h.project.ID, "enable"), map[string]any{"config": map[string]any{"owner": "example-owner", "repo": "example-repo", "since": value}})
+		resp, body := daemontest.PostJSON(t, h.server, githubSyncEndpoint(h.project.ID, "enable"), map[string]any{"config": map[string]any{"owner": "example-owner", "repo": "example-repo", "since": value}})
 		assert.Equal(t, http.StatusBadRequest, resp.StatusCode, string(body))
 		assert.Zero(t, h.fetcher.repositoryCalls)
 	}
 	h := newGitHubSyncHandlerHarness(t)
-	resp, body := postJSON(t, h.server, githubSyncEndpoint(h.project.ID, "enable"), map[string]any{"config": map[string]any{"owner": "example-owner", "repo": "example-repo", "since": "2026-01-01"}})
+	resp, body := daemontest.PostJSON(t, h.server, githubSyncEndpoint(h.project.ID, "enable"), map[string]any{"config": map[string]any{"owner": "example-owner", "repo": "example-repo", "since": "2026-01-01"}})
 	require.Equal(t, http.StatusOK, resp.StatusCode, string(body))
 	binding, err := h.store.IssueSyncBindingByProject(t.Context(), h.project.ID)
 	require.NoError(t, err)
@@ -923,10 +925,10 @@ func TestGitHubSyncSincePreservesOmittedAndClearsExplicitValues(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			h := newGitHubSyncHandlerHarness(t)
 			endpoint := githubSyncEndpoint(h.project.ID, "enable")
-			resp, body := postJSON(t, h.server, endpoint, map[string]any{"config": map[string]any{"owner": "example-owner", "repo": "example-repo", "since": "2026-01-01"}})
+			resp, body := daemontest.PostJSON(t, h.server, endpoint, map[string]any{"config": map[string]any{"owner": "example-owner", "repo": "example-repo", "since": "2026-01-01"}})
 			require.Equal(t, http.StatusOK, resp.StatusCode, string(body))
 
-			resp, body = postJSON(t, h.server, endpoint, map[string]any{"config": tt.config, "interval": "10m"})
+			resp, body = daemontest.PostJSON(t, h.server, endpoint, map[string]any{"config": tt.config, "interval": "10m"})
 			require.Equal(t, http.StatusOK, resp.StatusCode, string(body))
 			binding, err := h.store.IssueSyncBindingByProject(t.Context(), h.project.ID)
 			require.NoError(t, err)
@@ -988,7 +990,7 @@ func TestGitHubSyncProgressVisibleWhileOnceIsFetching(t *testing.T) {
 	h.fetcher.issuesRelease = make(chan struct{})
 	done := make(chan int, 1)
 	go func() {
-		resp, _ := postJSON(t, h.server, githubSyncEndpoint(h.project.ID, "once"), map[string]any{})
+		resp, _ := daemontest.PostJSON(t, h.server, githubSyncEndpoint(h.project.ID, "once"), map[string]any{})
 		done <- resp.StatusCode
 	}()
 	select {
@@ -1034,7 +1036,7 @@ func TestGitHubSyncIntervalPresenceCompatibility(t *testing.T) {
 			h := newGitHubSyncHandlerHarness(t)
 			body := map[string]any{"config": map[string]any{"owner": "example-owner", "repo": "example-repo"}}
 			maps.Copy(body, tc.fields)
-			resp, raw := postJSON(t, h.server, githubSyncEndpoint(h.project.ID, "enable"), body)
+			resp, raw := daemontest.PostJSON(t, h.server, githubSyncEndpoint(h.project.ID, "enable"), body)
 			require.Equal(t, 200, resp.StatusCode, string(raw))
 			var out issueSyncResponseBody
 			decodeJSON(t, raw, &out)
@@ -1047,9 +1049,9 @@ func TestGitHubSyncReenablePreservesParentBackfill(t *testing.T) {
 	h := newGitHubSyncHandlerHarness(t)
 	endpoint := githubSyncEndpoint(h.project.ID, "enable")
 	request := map[string]any{"config": map[string]any{"owner": "example-owner", "repo": "example-repo"}}
-	resp, body := postJSON(t, h.server, endpoint, request)
+	resp, body := daemontest.PostJSON(t, h.server, endpoint, request)
 	require.Equal(t, http.StatusOK, resp.StatusCode, string(body))
-	resp, body = postJSON(t, h.server, githubSyncEndpoint(h.project.ID, "once"), map[string]any{})
+	resp, body = daemontest.PostJSON(t, h.server, githubSyncEndpoint(h.project.ID, "once"), map[string]any{})
 	require.Equal(t, http.StatusOK, resp.StatusCode, string(body))
 	before, err := h.store.IssueSyncBindingByProject(t.Context(), h.project.ID)
 	require.NoError(t, err)
@@ -1064,7 +1066,7 @@ func TestGitHubSyncReenablePreservesParentBackfill(t *testing.T) {
 	require.NoError(t, err)
 
 	request["interval_seconds"] = 120
-	resp, body = postJSON(t, h.server, endpoint, request)
+	resp, body = daemontest.PostJSON(t, h.server, endpoint, request)
 	require.Equal(t, http.StatusOK, resp.StatusCode, string(body))
 	after, err := h.store.IssueSyncBindingByProject(t.Context(), h.project.ID)
 	require.NoError(t, err)

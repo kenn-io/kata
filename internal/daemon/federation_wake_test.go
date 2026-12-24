@@ -9,7 +9,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"go.kenn.io/kata/internal/daemon"
+
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/sqlitestore"
 	"go.kenn.io/kata/internal/testfix"
@@ -57,8 +58,8 @@ func openWakeStore(t *testing.T) *sqlitestore.Store {
 	return store
 }
 
-func localEvent(store db.Storage, projectID int64) daemon.StreamMsg {
-	return daemon.NewEventMsg(projectID, db.Event{ProjectID: projectID, Type: "issue.updated", OriginInstanceUID: store.InstanceUID()})
+func localEvent(store db.Storage, projectID int64) httpd.StreamMsg {
+	return httpd.NewEventMsg(projectID, db.Event{ProjectID: projectID, Type: "issue.updated", OriginInstanceUID: store.InstanceUID()})
 }
 
 func TestFederationWakesNameTheProjectOfEachLocalEvent(t *testing.T) {
@@ -66,28 +67,28 @@ func TestFederationWakesNameTheProjectOfEachLocalEvent(t *testing.T) {
 	source, err := store.CreateProject(t.Context(), "source-project")
 	require.NoError(t, err)
 	synctest.Test(t, func(t *testing.T) {
-		broadcaster := daemon.NewEventBroadcaster()
+		broadcaster := httpd.NewEventBroadcaster()
 		log := &wakeLog{}
 		ctx, cancel := context.WithCancel(t.Context())
-		forward := daemon.SubscribeFederationWakes(broadcaster, store, log.project, log.all)
+		forward := httpd.SubscribeFederationWakes(broadcaster, store, log.project, log.all)
 		done := make(chan struct{})
 		go func() {
 			defer close(done)
 			forward(ctx)
 		}()
 
-		broadcaster.Broadcast(daemon.NewEventMsg(7, db.Event{ProjectID: 7, Type: "issue.created", OriginInstanceUID: store.InstanceUID()}))
-		broadcaster.Broadcast(daemon.NewEventMsg(8, db.Event{ProjectID: 8, Type: "issue.created", OriginInstanceUID: "hub-instance"}))
+		broadcaster.Broadcast(httpd.NewEventMsg(7, db.Event{ProjectID: 7, Type: "issue.created", OriginInstanceUID: store.InstanceUID()}))
+		broadcaster.Broadcast(httpd.NewEventMsg(8, db.Event{ProjectID: 8, Type: "issue.created", OriginInstanceUID: "hub-instance"}))
 		broadcaster.Broadcast(localEvent(store, 9))
-		broadcaster.Broadcast(daemon.StreamMsg{Kind: daemon.StreamKindReset, ResetID: 5, ProjectID: 9})
+		broadcaster.Broadcast(httpd.StreamMsg{Kind: httpd.StreamKindReset, ResetID: 5, ProjectID: 9})
 		synctest.Wait()
 		assert.Equal(t, []int64{7, 9}, log.taken(), "pulled events and resets wake nothing")
 
-		broadcaster.Broadcast(daemon.NewEventMsg(0, db.Event{Type: "project.created", OriginInstanceUID: store.InstanceUID()}))
+		broadcaster.Broadcast(httpd.NewEventMsg(0, db.Event{Type: "project.created", OriginInstanceUID: store.InstanceUID()}))
 		synctest.Wait()
 		assert.Equal(t, []int64{-1}, log.taken(), "an event without a project wakes every spoke")
 
-		broadcaster.Broadcast(daemon.NewEventMsg(12, db.Event{
+		broadcaster.Broadcast(httpd.NewEventMsg(12, db.Event{
 			ProjectID: 12, Type: "issue.moved", OriginInstanceUID: store.InstanceUID(),
 			Payload: `{"from_project_uid":"` + source.UID + `"}`,
 		}))
@@ -105,9 +106,9 @@ func TestFederationWakesNameTheProjectOfEachLocalEvent(t *testing.T) {
 func TestFederationWakesSeeWritesBeforeTheLoopStarts(t *testing.T) {
 	store := openWakeStore(t)
 	synctest.Test(t, func(t *testing.T) {
-		broadcaster := daemon.NewEventBroadcaster()
+		broadcaster := httpd.NewEventBroadcaster()
 		log := &wakeLog{}
-		forward := daemon.SubscribeFederationWakes(broadcaster, store, log.project, log.all)
+		forward := httpd.SubscribeFederationWakes(broadcaster, store, log.project, log.all)
 		broadcaster.Broadcast(localEvent(store, 4))
 
 		ctx, cancel := context.WithCancel(t.Context())
@@ -127,11 +128,11 @@ func TestFederationWakesSeeWritesBeforeTheLoopStarts(t *testing.T) {
 func TestFederationWakesWakeEverySpokeAfterMissingEvents(t *testing.T) {
 	store := openWakeStore(t)
 	synctest.Test(t, func(t *testing.T) {
-		broadcaster := daemon.NewEventBroadcaster()
+		broadcaster := httpd.NewEventBroadcaster()
 		firstWake, catchUp := make(chan struct{}), make(chan struct{})
 		log := &wakeLog{holdProject: firstWake, holdAll: catchUp}
 		ctx, cancel := context.WithCancel(t.Context())
-		forward := daemon.SubscribeFederationWakes(broadcaster, store, log.project, log.all)
+		forward := httpd.SubscribeFederationWakes(broadcaster, store, log.project, log.all)
 		done := make(chan struct{})
 		go func() {
 			defer close(done)

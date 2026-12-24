@@ -8,6 +8,8 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+
+	"go.kenn.io/kata/internal/daemon/daemontest"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/testenv"
 )
@@ -38,7 +40,7 @@ func TestFullAccessTokenReadsCrossProjectSuccessor(t *testing.T) {
 	base := "/api/v1/projects/" + strconv.FormatInt(project.ID, 10)
 	get := func(path string) []byte {
 		t.Helper()
-		resp, body := envDoRaw(t, env, http.MethodGet, base+path, nil, coordinator)
+		resp, body := daemontest.EnvDoRaw(t, env, http.MethodGet, base+path, nil, coordinator)
 		require.Equal(t, http.StatusOK, resp.StatusCode, string(body))
 		return body
 	}
@@ -89,7 +91,7 @@ func TestClosedIssueReadsCarrySuccessor(t *testing.T) {
 	base := "/api/v1/projects/" + strconv.FormatInt(project.ID, 10)
 	get := func(path string, headers map[string]string) []byte {
 		t.Helper()
-		resp, body := envDoRaw(t, env, http.MethodGet, base+path, nil, headers)
+		resp, body := daemontest.EnvDoRaw(t, env, http.MethodGet, base+path, nil, headers)
 		require.Equal(t, http.StatusOK, resp.StatusCode, string(body))
 		return body
 	}
@@ -153,7 +155,7 @@ func TestCloseSuccessorLoop(t *testing.T) {
 	base := "/api/v1/projects/" + strconv.FormatInt(project.ID, 10) + "/issues/"
 	closeTo := func(from, to db.Issue, reason, kind string, dry bool, status int) string {
 		t.Helper()
-		resp, body := envDoRaw(t, env, http.MethodPost, base+from.ShortID+"/actions/close", map[string]any{
+		resp, body := daemontest.EnvDoRaw(t, env, http.MethodPost, base+from.ShortID+"/actions/close", map[string]any{
 			"actor": "tester", "reason": reason, "message": "Continue work in the designated replacement issue.", "dry_run": dry,
 			"evidence": []map[string]string{{"type": kind, "issue_ref": to.ShortID}},
 		}, nil)
@@ -175,7 +177,7 @@ func TestCloseSuccessorLoop(t *testing.T) {
 	require.NotContains(t, refusal, "example#"+b.ShortID)
 	_, _, _, err = env.DB.RestoreIssue(t.Context(), b.ID, "tester")
 	require.NoError(t, err)
-	resp, body := envDoRaw(t, env, http.MethodPost, base+b.ShortID+"/actions/reopen", map[string]string{"actor": "tester", "message": "Resume this work independently."}, nil)
+	resp, body := daemontest.EnvDoRaw(t, env, http.MethodPost, base+b.ShortID+"/actions/reopen", map[string]string{"actor": "tester", "message": "Resume this work independently."}, nil)
 	require.Equal(t, http.StatusOK, resp.StatusCode, string(body))
 	closeTo(c, a, "duplicate", "duplicate-of", false, http.StatusOK)
 	done := createScopedHTTPTestIssue(t, env, project.ID, "Completed plan", nil)

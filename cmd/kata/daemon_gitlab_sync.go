@@ -8,7 +8,7 @@ import (
 
 	"go.kenn.io/kata/internal/activity"
 	"go.kenn.io/kata/internal/config"
-	"go.kenn.io/kata/internal/daemon"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/gitlabsync"
 	"go.kenn.io/kata/internal/issuesync"
@@ -26,7 +26,7 @@ func startGitLabSyncRunner(
 	drainAdmission activity.WaitableAdmission,
 	store db.Storage,
 	fetcher gitlabsync.Fetcher,
-	publisher daemon.EventPublisher,
+	publisher httpd.EventPublisher,
 	daemonLog *log.Logger,
 	progress *issuesync.ProgressTracker,
 ) func() {

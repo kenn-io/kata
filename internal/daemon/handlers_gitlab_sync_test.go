@@ -9,7 +9,9 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
-	"go.kenn.io/kata/internal/daemon"
+
+	"go.kenn.io/kata/internal/daemon/daemontest"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/gitlabsync"
 	"go.kenn.io/kata/internal/issuesync"
 )
@@ -82,10 +84,10 @@ func TestGitLabSyncLifecycle(t *testing.T) {
 		issues: []gitlabsync.Issue{{ID: 900001, IID: 1, ProjectID: 4242, Title: "Example issue", State: "opened", WebURL: "https://gitlab.com/example-group/sub-group/example-project/-/issues/1", CreatedAt: &at, UpdatedAt: &at}},
 	}
 	var wakes, otherWakes atomic.Int32
-	server := startTestServer(t, daemon.ServerConfig{DB: d.db, StartedAt: d.now, GitLabSyncFetcher: f, GitLabSyncWake: func() { wakes.Add(1) }, GitHubSyncWake: func() { otherWakes.Add(1) }})
+	server := daemontest.StartTestServer(t, httpd.Config{DB: d.db, StartedAt: d.now, GitLabSyncFetcher: f, GitLabSyncWake: func() { wakes.Add(1) }, GitHubSyncWake: func() { otherWakes.Add(1) }})
 	enable := func(body map[string]any, want int) (issueSyncResponseBody, string) {
 		t.Helper()
-		resp, raw := postJSON(t, server, issueSyncEndpoint(p.ID, "gitlab", "enable"), body)
+		resp, raw := daemontest.PostJSON(t, server, issueSyncEndpoint(p.ID, "gitlab", "enable"), body)
 		require.Equal(t, want, resp.StatusCode, string(raw))
 		var out issueSyncResponseBody
 		if want == 200 {
@@ -132,18 +134,18 @@ func TestGitLabSyncLifecycle(t *testing.T) {
 	_, raw := enable(map[string]any{"config": map[string]any{"project_path": "example-group/other-project"}}, 400)
 	require.Contains(t, raw, "source identity is immutable")
 
-	resp, rawOnce := postJSON(t, server, issueSyncEndpoint(p.ID, "gitlab", "once"), map[string]any{})
+	resp, rawOnce := daemontest.PostJSON(t, server, issueSyncEndpoint(p.ID, "gitlab", "once"), map[string]any{})
 	require.Equal(t, 200, resp.StatusCode, string(rawOnce))
 	var once runIssueSyncOnceResponseBody
 	decodeJSON(t, rawOnce, &once)
 	require.Equal(t, 1, once.Import.Created)
-	status := getBody(t, server, issueSyncEndpoint(p.ID, "gitlab", "status"))
+	status := daemontest.GetBody(t, server, issueSyncEndpoint(p.ID, "gitlab", "status"))
 	require.Contains(t, status, `"provider":"gitlab"`)
 	require.Contains(t, status, `"status_sync":"two-way"`)
 
-	resp, rawDisable := postJSON(t, server, issueSyncEndpoint(p.ID, "gitlab", "disable"), map[string]any{})
+	resp, rawDisable := daemontest.PostJSON(t, server, issueSyncEndpoint(p.ID, "gitlab", "disable"), map[string]any{})
 	require.Equal(t, 200, resp.StatusCode, string(rawDisable))
-	resp, rawOnce = postJSON(t, server, issueSyncEndpoint(p.ID, "gitlab", "once"), map[string]any{})
+	resp, rawOnce = daemontest.PostJSON(t, server, issueSyncEndpoint(p.ID, "gitlab", "once"), map[string]any{})
 	require.Equal(t, 400, resp.StatusCode)
 	require.Contains(t, string(rawOnce), "disabled")
 }

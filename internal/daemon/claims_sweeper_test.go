@@ -10,6 +10,8 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/kata/internal/daemon"
+	"go.kenn.io/kata/internal/daemon/daemontest"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/sqlitestore"
 	"go.kenn.io/kata/internal/testenv"
@@ -19,7 +21,7 @@ func TestTimedClaimSweeperExpiresOnlyHubClaimsAndFansOutEvents(t *testing.T) {
 	ctx := t.Context()
 	env := testenv.New(t)
 	now := time.Date(2026, 5, 23, 18, 0, 0, 0, time.UTC)
-	hubProject, hubIssue := createClaimHubIssue(t, env)
+	hubProject, hubIssue := daemontest.CreateClaimHubIssue(t, env)
 	spokeProject, err := env.DB.CreateProject(ctx, "spoke")
 	require.NoError(t, err)
 	spokeIssue, _, err := env.DB.CreateIssue(ctx, db.CreateIssueParams{
@@ -66,15 +68,15 @@ func TestTimedClaimSweeperExpiresOnlyHubClaimsAndFansOutEvents(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	broadcaster := daemon.NewEventBroadcaster()
-	sub := broadcaster.Subscribe(daemon.SubFilter{})
+	broadcaster := httpd.NewEventBroadcaster()
+	sub := broadcaster.Subscribe(httpd.SubFilter{})
 	defer sub.Unsub()
 	hookSink := &captureHookSink{}
-	sweeper := daemon.NewTimedClaimSweeper(env.DB, daemon.NewEventPublisher(broadcaster, hookSink))
+	sweeper := daemon.NewTimedClaimSweeper(env.DB, httpd.NewEventPublisher(broadcaster, hookSink))
 
 	require.NoError(t, sweeper.RunOnce(ctx, now))
 
-	msg := receiveMsg(t, sub.Ch, time.Second, "claim expired broadcast")
+	msg := daemontest.ReceiveMsg(t, sub.Ch, time.Second, "claim expired broadcast")
 	require.NotNil(t, msg.Event)
 	assert.Equal(t, "claim.expired", msg.Event.Type)
 	assert.Equal(t, hubProject.ID, msg.ProjectID)
@@ -96,7 +98,7 @@ func TestTimedClaimSweeperSkipsArchivedHubBindings(t *testing.T) {
 	ctx := t.Context()
 	env := testenv.New(t)
 	now := time.Date(2026, 5, 23, 18, 0, 0, 0, time.UTC)
-	project, issue := createClaimHubIssue(t, env)
+	project, issue := daemontest.CreateClaimHubIssue(t, env)
 	_, err := env.DB.AcquireClaim(ctx, db.AcquireClaimParams{
 		ProjectID: project.ID,
 		IssueRef:  issue.ShortID,
@@ -117,11 +119,11 @@ func TestTimedClaimSweeperSkipsArchivedHubBindings(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	broadcaster := daemon.NewEventBroadcaster()
-	sub := broadcaster.Subscribe(daemon.SubFilter{ProjectID: project.ID})
+	broadcaster := httpd.NewEventBroadcaster()
+	sub := broadcaster.Subscribe(httpd.SubFilter{ProjectID: project.ID})
 	defer sub.Unsub()
 	hookSink := &captureHookSink{}
-	sweeper := daemon.NewTimedClaimSweeper(env.DB, daemon.NewEventPublisher(broadcaster, hookSink))
+	sweeper := daemon.NewTimedClaimSweeper(env.DB, httpd.NewEventPublisher(broadcaster, hookSink))
 
 	require.NoError(t, sweeper.RunOnce(ctx, now))
 	assertNoReceive(t, sub.Ch, 100*time.Millisecond, "archived project should not broadcast claim expiry") //nolint:kennlint // deadlinetest: bounded absence checks that archived project should not broadcast claim expiry
@@ -141,7 +143,7 @@ func TestTimedClaimSweeperRunReportsPassErrorsToOnError(t *testing.T) {
 	require.NoError(t, store.Close())
 	errCh := make(chan error, 1)
 	observed := make(chan error, 1)
-	sweeper := daemon.NewTimedClaimSweeper(store, daemon.NewEventPublisher(nil, nil))
+	sweeper := daemon.NewTimedClaimSweeper(store, httpd.NewEventPublisher(nil, nil))
 	sweeper.Interval = time.Hour
 	sweeper.OnError = func(err error) {
 		observed <- err

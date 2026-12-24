@@ -7,6 +7,8 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+
+	"go.kenn.io/kata/internal/daemon/daemontest"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/testenv"
 )
@@ -27,7 +29,7 @@ func TestMovedIssueLeaseRoutesUseCurrentIdentity(t *testing.T) {
 					ref = issue.UID
 				}
 				if action == "status" {
-					response, raw := envDoRaw(t, env, http.MethodGet, claimStatusPath(source.ID, ref), nil, nil)
+					response, raw := daemontest.EnvDoRaw(t, env, http.MethodGet, claimStatusPath(source.ID, ref), nil, nil)
 					require.Equal(t, http.StatusOK, response.StatusCode, string(raw))
 					var result struct {
 						Held bool `json:"held"`
@@ -35,7 +37,7 @@ func TestMovedIssueLeaseRoutesUseCurrentIdentity(t *testing.T) {
 					require.NoError(t, json.Unmarshal(raw, &result))
 					require.True(t, result.Held)
 				} else {
-					var result claimResponseBody
+					var result daemontest.ClaimResponseBody
 					response := claimPost(t, env, source.ID, ref, action, body, nil, &result)
 					require.Equal(t, http.StatusOK, response.StatusCode)
 					require.True(t, result.Granted)
@@ -48,7 +50,7 @@ func TestMovedIssueLeaseRoutesUseCurrentIdentity(t *testing.T) {
 func TestMovedIssueLeaseRejectsFormerProjectEnrollment(t *testing.T) {
 	env := testenv.New(t, testenv.WithAuthToken("owner-token"))
 	source, target, issue := moveLocalIssueForLeaseTests(t, env)
-	enrollment := createClaimEnrollment(t, env, source.ID, federationTestSpokeUID, "claim")
+	enrollment := daemontest.CreateClaimEnrollment(t, env, source.ID, daemontest.FederationTestSpokeUID, "claim")
 	for _, action := range []string{"claim", "renew", "release", "status"} {
 		t.Run(action, func(t *testing.T) {
 			method, path := http.MethodPost, claimActionPath(source.ID, issue.ShortID, action)
@@ -56,7 +58,7 @@ func TestMovedIssueLeaseRejectsFormerProjectEnrollment(t *testing.T) {
 			if action == "status" {
 				method, path, body = http.MethodGet, claimStatusPath(source.ID, issue.ShortID), nil
 			}
-			response, raw := envDoRaw(t, env, method, path, body, bearer(enrollment.Token))
+			response, raw := daemontest.EnvDoRaw(t, env, method, path, body, daemontest.Bearer(enrollment.Token))
 			require.Equal(t, http.StatusForbidden, response.StatusCode, string(raw))
 		})
 	}
@@ -68,15 +70,15 @@ func TestMovedIssueLeaseRejectsFormerProjectEnrollment(t *testing.T) {
 func TestMovedIssueLeaseAllowsEnrollmentAuthorizedForBothProjects(t *testing.T) {
 	env := testenv.New(t, testenv.WithAuthToken("owner-token"))
 	source, _, issue := moveLocalIssueForLeaseTests(t, env)
-	enrollment, err := env.DB.CreateFederationEnrollment(t.Context(), db.CreateFederationEnrollmentParams{Token: "example-enrollment-token", SpokeInstanceUID: federationTestSpokeUID, Capabilities: "claim", Actor: "tester"})
+	enrollment, err := env.DB.CreateFederationEnrollment(t.Context(), db.CreateFederationEnrollmentParams{Token: "example-enrollment-token", SpokeInstanceUID: daemontest.FederationTestSpokeUID, Capabilities: "claim", Actor: "tester"})
 	require.NoError(t, err)
-	var result claimResponseBody
-	response := claimPost(t, env, source.ID, issue.ShortID, "claim", map[string]any{"holder": "ignored", "claim_kind": "hard"}, bearer(enrollment.Token), &result)
+	var result daemontest.ClaimResponseBody
+	response := claimPost(t, env, source.ID, issue.ShortID, "claim", map[string]any{"holder": "ignored", "claim_kind": "hard"}, daemontest.Bearer(enrollment.Token), &result)
 	require.Equal(t, http.StatusOK, response.StatusCode)
 	require.True(t, result.Granted)
 	require.Equal(t, "tester", result.Holder.Holder)
-	require.Equal(t, federationTestSpokeUID, result.Holder.HolderInstanceUID)
-	status, raw := envDoRaw(t, env, http.MethodGet, claimStatusPath(source.ID, issue.ShortID), nil, bearer(enrollment.Token))
+	require.Equal(t, daemontest.FederationTestSpokeUID, result.Holder.HolderInstanceUID)
+	status, raw := daemontest.EnvDoRaw(t, env, http.MethodGet, claimStatusPath(source.ID, issue.ShortID), nil, daemontest.Bearer(enrollment.Token))
 	require.Equal(t, http.StatusOK, status.StatusCode, string(raw))
 }
 

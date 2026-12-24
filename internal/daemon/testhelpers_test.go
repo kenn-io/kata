@@ -17,7 +17,8 @@ import (
 	"go.kenn.io/kit/stacktest"
 
 	"go.kenn.io/kata/internal/config"
-	"go.kenn.io/kata/internal/daemon"
+	"go.kenn.io/kata/internal/daemon/daemontest"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/sqlitestore"
 	"go.kenn.io/kata/internal/hooks"
@@ -39,22 +40,22 @@ type httptestServerHandle struct {
 // before retrying create-with-idempotency-key).
 func (h *httptestServerHandle) DB() *sqlitestore.Store { return h.db }
 
-// serverOption mutates a daemon.ServerConfig before the test server starts.
+// serverOption mutates a daemon.Config before the test server starts.
 // Used by helpers that wire a fresh server (e.g. newServerWithGitWorkspace,
 // bootstrapProject) so callers can install non-default plumbing such as a
 // recording hooks sink without having to duplicate the bootstrap dance.
-type serverOption func(*daemon.ServerConfig)
+type serverOption func(*httpd.Config)
 
 // withHooksSink installs sink as the daemon's hooks.Sink so tests can observe
 // every Enqueue call without spinning up the real dispatcher.
 func withHooksSink(sink hooks.Sink) serverOption {
-	return func(c *daemon.ServerConfig) { c.Hooks = sink }
+	return func(c *httpd.Config) { c.Hooks = sink }
 }
 
 // withBroadcaster installs b as the daemon's EventBroadcaster so tests can
 // subscribe before invoking handlers that should broadcast mutation events.
-func withBroadcaster(b *daemon.EventBroadcaster) serverOption {
-	return func(c *daemon.ServerConfig) { c.Broadcaster = b }
+func withBroadcaster(b *httpd.EventBroadcaster) serverOption {
+	return func(c *httpd.Config) { c.Broadcaster = b }
 }
 
 // issueURL returns the URL for a specific issue under a project. The int64
@@ -72,7 +73,7 @@ func issueURL(projectID int64, issueID int64, suffix string) string {
 			ref = issue.ShortID
 		}
 	}
-	return issueURLRef(projectID, ref, suffix)
+	return daemontest.IssueURLRef(projectID, ref, suffix)
 }
 
 // issueRefByID returns the short_id of an issue by its row id. Helper for
@@ -138,7 +139,7 @@ func bootstrapProjectWithIssue(t *testing.T) (*httptestServerHandle, *httptest.S
 	t.Helper()
 	h, pid := bootstrapProject(t)
 	ts := h.ts.(*httptest.Server)
-	resp, bs := postJSON(t, ts, issuesURL(pid),
+	resp, bs := daemontest.PostJSON(t, ts, daemontest.IssuesURL(pid),
 		map[string]any{"actor": "x", "title": "x"})
 	require.Equalf(t, 200, resp.StatusCode, "seed issue: %s", string(bs))
 	var body struct {
@@ -164,7 +165,7 @@ type testDBHandle struct {
 }
 
 // openTestDB opens a fresh sqlite DB rooted in t.TempDir() and registers a
-// cleanup to close it. The returned handle is suitable for daemon.ServerConfig.
+// cleanup to close it. The returned handle is suitable for daemon.Config.
 func openTestDB(t *testing.T) testDBHandle {
 	t.Helper()
 	t.Setenv("KATA_HOME", t.TempDir())
@@ -176,19 +177,19 @@ func openTestDB(t *testing.T) testDBHandle {
 }
 
 // startDefaultTestServer opens a fresh test DB and starts an httptest.Server
-// against it with the default ServerConfig. Returns the server and the DB
+// against it with the default Config. Returns the server and the DB
 // handle so tests can inspect or mutate state below the HTTP layer.
 func startDefaultTestServer(t *testing.T) (*httptest.Server, testDBHandle) {
 	t.Helper()
 	d := openTestDB(t)
-	return startTestServer(t, daemon.ServerConfig{DB: d.db, StartedAt: d.now}), d
+	return daemontest.StartTestServer(t, httpd.Config{DB: d.db, StartedAt: d.now}), d
 }
 
 // newServerWithGitWorkspace creates a fresh git repo in t.TempDir(), wires a
 // daemon server against a fresh DB, and returns a handle exposing both. When
 // originURL is non-empty it is added as the "origin" remote so alias
 // derivation has an http(s) URL to chew on. Optional serverOptions tweak the
-// ServerConfig before the http server starts (e.g. installing a hooks sink).
+// Config before the http server starts (e.g. installing a hooks sink).
 func newServerWithGitWorkspace(t *testing.T, originURL string, opts ...serverOption) *httptestServerHandle {
 	t.Helper()
 	dir := t.TempDir()
@@ -197,11 +198,11 @@ func newServerWithGitWorkspace(t *testing.T, originURL string, opts ...serverOpt
 		testfix.RunGit(t, dir, "remote", "add", "origin", originURL)
 	}
 	d := openTestDB(t)
-	cfg := daemon.ServerConfig{DB: d.db, StartedAt: d.now}
+	cfg := httpd.Config{DB: d.db, StartedAt: d.now}
 	for _, opt := range opts {
 		opt(&cfg)
 	}
-	ts := startTestServer(t, cfg)
+	ts := daemontest.StartTestServer(t, cfg)
 	return &httptestServerHandle{ts: ts, dir: dir, db: d.db}
 }
 
@@ -216,11 +217,11 @@ func newServerWithLocalWorkspace(
 	require.NoError(t, err)
 	_, err = d.db.AttachAlias(t.Context(), project.ID, "local://"+dir, "local")
 	require.NoError(t, err)
-	cfg := daemon.ServerConfig{DB: d.db, StartedAt: d.now}
+	cfg := httpd.Config{DB: d.db, StartedAt: d.now}
 	for _, opt := range opts {
 		opt(&cfg)
 	}
-	ts := startTestServer(t, cfg)
+	ts := daemontest.StartTestServer(t, cfg)
 	return &httptestServerHandle{ts: ts, dir: dir, db: d.db}, project.ID
 }
 
@@ -229,7 +230,7 @@ func newServerWithLocalWorkspace(
 // anonymous struct just to extract the ID.
 func resolveProjectID(t *testing.T, ts *httptest.Server, dir string) int64 {
 	t.Helper()
-	_, bs := postJSON(t, ts, "/api/v1/projects/resolve", map[string]any{"start_path": dir})
+	_, bs := daemontest.PostJSON(t, ts, "/api/v1/projects/resolve", map[string]any{"start_path": dir})
 	var rbody struct {
 		Project struct {
 			ID int64 `json:"id"`
@@ -366,7 +367,7 @@ func requireOK(t *testing.T, r httpResp) {
 
 // assertNoReceive asserts that no StreamMsg arrives on ch within the timeout.
 // A delivery is reported via t.Fatalf, surfacing the offending message.
-func assertNoReceive(t *testing.T, ch <-chan daemon.StreamMsg, timeout time.Duration, label string) {
+func assertNoReceive(t *testing.T, ch <-chan httpd.StreamMsg, timeout time.Duration, label string) {
 	t.Helper()
 	select {
 	case got := <-ch:
@@ -378,7 +379,7 @@ func assertNoReceive(t *testing.T, ch <-chan daemon.StreamMsg, timeout time.Dura
 // assertChannelClosed waits up to timeout for ch to be closed, draining any
 // values delivered in the meantime. Any value received before the close is
 // discarded — callers that care about delivered values should drain explicitly.
-func assertChannelClosed(t *testing.T, ch <-chan daemon.StreamMsg, timeout time.Duration, label string) {
+func assertChannelClosed(t *testing.T, ch <-chan httpd.StreamMsg, timeout time.Duration, label string) {
 	t.Helper()
 	deadline := time.Now().Add(timeout)
 	for time.Now().Before(deadline) {
@@ -400,8 +401,8 @@ func assertChannelClosed(t *testing.T, ch <-chan daemon.StreamMsg, timeout time.
 
 // broadcastEvent constructs a synthetic issue.created event with the given
 // IDs and broadcasts it through b.
-func broadcastEvent(b *daemon.EventBroadcaster, projectID, eventID int64) {
-	b.Broadcast(daemon.NewEventMsg(projectID, db.Event{
+func broadcastEvent(b *httpd.EventBroadcaster, projectID, eventID int64) {
+	b.Broadcast(httpd.NewEventMsg(projectID, db.Event{
 		ID: eventID, ProjectID: projectID, Type: "issue.created",
 	}))
 }

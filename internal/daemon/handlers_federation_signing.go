@@ -9,8 +9,10 @@ import (
 	"strings"
 
 	"github.com/danielgtaylor/huma/v2"
+
 	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/config"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/federationsigning/signingpolicy"
 	"go.kenn.io/kata/internal/httpurl"
 )
@@ -18,17 +20,17 @@ import (
 // requireSigningSourceAuthority admits only the daemon owner to select
 // daemon filesystem or environment secrets as signing sources.
 func requireSigningSourceAuthority(ctx context.Context) error {
-	_, attributed := PrincipalFromContext(ctx)
-	if webSessionAuthenticated(ctx) || insecureReadonlyRequest(ctx) ||
-		unauthenticatedPrivateNetworkRequest(ctx) ||
-		(!attributed && !ownerLocalTransport(ctx)) || ensureTokenAdminAllowed(ctx) != nil {
+	_, attributed := httpd.PrincipalFromContext(ctx)
+	if httpd.WebSessionAuthenticated(ctx) || httpd.InsecureReadonlyRequest(ctx) ||
+		httpd.UnauthenticatedPrivateNetworkRequest(ctx) ||
+		(!attributed && !httpd.OwnerLocalTransport(ctx)) || httpd.EnsureTokenAdminAllowed(ctx) != nil {
 		return api.NewError(http.StatusForbidden, "federation_signing_admin_forbidden",
 			"signing configuration requires daemon owner authority", "", nil)
 	}
 	return nil
 }
 
-func registerFederationSigningHandlers(humaAPI huma.API, cfg ServerConfig) {
+func registerFederationSigningHandlers(humaAPI huma.API, cfg httpd.Config) {
 	huma.Register(humaAPI, huma.Operation{
 		OperationID: "configureFederationSigning",
 		Method:      http.MethodPost,
@@ -41,10 +43,10 @@ func registerFederationSigningHandlers(humaAPI huma.API, cfg ServerConfig) {
 		// a concurrent rejoin from restoring the previous signing selection.
 		ensureFederationReplicaMu.Lock()
 		defer ensureFederationReplicaMu.Unlock()
-		store := cfg.federationCredentialStore()
+		store := cfg.FederationCredentialStore()
 		current, found, err := store.FederationCredential(ctx, in.ProjectUID)
 		if err != nil {
-			return nil, internalAPIError(err)
+			return nil, httpd.InternalAPIError(err)
 		}
 		if !found {
 			return nil, api.NewError(http.StatusNotFound, "federation_credential_not_found",
@@ -76,7 +78,7 @@ func registerFederationSigningHandlers(humaAPI huma.API, cfg ServerConfig) {
 		}
 		replacer, ok := store.(config.FederationCredentialReplacer)
 		if !ok {
-			return nil, internalAPIError(fmt.Errorf("credential store does not support exact replacement"))
+			return nil, httpd.InternalAPIError(fmt.Errorf("credential store does not support exact replacement"))
 		}
 		replacement := current
 		replacement.Signing = &source
@@ -88,7 +90,7 @@ func registerFederationSigningHandlers(humaAPI huma.API, cfg ServerConfig) {
 				"federation credential changed; retry signing configuration", "", nil)
 		}
 		if err != nil {
-			return nil, internalAPIError(err)
+			return nil, httpd.InternalAPIError(err)
 		}
 		if cfg.FederationWake != nil {
 			cfg.FederationWake()

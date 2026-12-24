@@ -21,7 +21,8 @@ import (
 
 	"go.kenn.io/kata/internal/config"
 	connectorclient "go.kenn.io/kata/internal/connector"
-	"go.kenn.io/kata/internal/daemon"
+	"go.kenn.io/kata/internal/daemon/daemontest"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/rootbridge"
 	"go.kenn.io/kata/pkg/connector"
@@ -47,7 +48,7 @@ func TestExternalRootIdentityAdministrationRequiresOptIn(t *testing.T) {
 				PlaintextToken: "identity-token", Actor: "operator", AdminActor: db.BootstrapActor,
 			})
 			require.NoError(t, err)
-			ts := startTestServer(t, daemon.ServerConfig{
+			ts := daemontest.StartTestServer(t, httpd.Config{
 				DB: database.db,
 				Auth: config.AuthConfig{
 					Token: "bootstrap-token", RequireTokenIdentity: true,
@@ -106,7 +107,7 @@ func TestExternalRootIdentityAdministrationUsesTokenActor(t *testing.T) {
 			result, reconcileErr := reconciler.Run(ctx, bindingID, rootbridge.RunOptions{ClaimToken: claimToken})
 			return result.Events, reconcileErr
 		})
-	ts := startTestServer(t, daemon.ServerConfig{
+	ts := daemontest.StartTestServer(t, httpd.Config{
 		DB: database.db, StartedAt: now, ExternalRootRegistry: registry,
 		ExternalRootService: service, ExternalRootReconciler: reconciler,
 		Auth: config.AuthConfig{
@@ -172,12 +173,12 @@ func TestExternalRootHandlersFullLifecycleAndDelivery(t *testing.T) {
 	}}, func(config.ConnectorConfig) connectorclient.Client { return client })
 	require.NoError(t, err)
 	reconciler := rootbridge.NewReconciler(database.db, registry, rootbridge.ReconcilerConfig{Now: func() time.Time { return now }})
-	broadcaster := daemon.NewEventBroadcaster()
-	sub := broadcaster.Subscribe(daemon.SubFilter{ProjectID: project.ID})
+	broadcaster := httpd.NewEventBroadcaster()
+	sub := broadcaster.Subscribe(httpd.SubFilter{ProjectID: project.ID})
 	t.Cleanup(sub.Unsub)
 	hookSink := &recordingSink{}
 	eventSink := func(event db.Event) {
-		broadcaster.Broadcast(daemon.StreamMsg{Kind: "event", Event: &event, ProjectID: event.ProjectID})
+		broadcaster.Broadcast(httpd.StreamMsg{Kind: "event", Event: &event, ProjectID: event.ProjectID})
 		hookSink.Enqueue(event)
 	}
 	service := rootbridge.NewServiceWithEventSink(
@@ -204,7 +205,7 @@ func TestExternalRootHandlersFullLifecycleAndDelivery(t *testing.T) {
 			committedAtWake = false
 		}
 	}
-	ts := startTestServer(t, daemon.ServerConfig{
+	ts := daemontest.StartTestServer(t, httpd.Config{
 		DB: database.db, StartedAt: now, Broadcaster: broadcaster, Hooks: hookSink,
 		ExternalRootRegistry: registry, ExternalRootService: service,
 		ExternalRootReconciler: reconciler, ExternalRootWake: wake,
@@ -451,7 +452,7 @@ func TestExternalRootHandlersClassifyFieldAndPublishingErrors(t *testing.T) {
 			result, err := reconciler.Run(ctx, bindingID, rootbridge.RunOptions{ClaimToken: claimToken})
 			return result.Events, err
 		})
-	ts := startTestServer(t, daemon.ServerConfig{
+	ts := daemontest.StartTestServer(t, httpd.Config{
 		DB: database.db, StartedAt: now, ExternalRootRegistry: registry,
 		ExternalRootService: service, ExternalRootReconciler: reconciler,
 	})
@@ -553,12 +554,12 @@ func TestExternalRootHandlersClassifyConnectorAndInternalFailures(t *testing.T) 
 				ID: "example-connector", Command: testExternalRootCommand(t),
 			}}, func(config.ConnectorConfig) connectorclient.Client { return client })
 			require.NoError(t, err)
-			ts := startTestServer(t, daemon.ServerConfig{
+			ts := daemontest.StartTestServer(t, httpd.Config{
 				DB: database.db, StartedAt: database.now, ExternalRootRegistry: registry,
 			})
 
 			status, body := requestExternalRootJSON(t, ts.URL, http.MethodGet, "/api/v1/connectors/example-connector/fields", nil)
-			assertAPIError(t, status, body, http.StatusBadGateway, "connector_error")
+			daemontest.AssertAPIError(t, status, body, http.StatusBadGateway, "connector_error")
 			assert.Contains(t, string(body), `"message":"`+tc.message+`"`)
 			assert.NotContains(t, string(body), rawDiagnostic)
 			assert.NotContains(t, string(body), "opaque")
@@ -614,11 +615,11 @@ func TestExternalRootHandlersClassifyConnectorAndInternalFailures(t *testing.T) 
 			store := &externalRootProjectionFailureStore{
 				Storage: database.db, states: states, err: tc.statesErr,
 			}
-			ts := startTestServer(t, daemon.ServerConfig{DB: store, StartedAt: database.now})
+			ts := daemontest.StartTestServer(t, httpd.Config{DB: store, StartedAt: database.now})
 			path := fmt.Sprintf("/api/v1/projects/%d/issues/%s/bridge", project.ID, issue.ShortID)
 
 			status, body := requestExternalRootJSON(t, ts.URL, http.MethodGet, path, nil)
-			assertAPIError(t, status, body, http.StatusInternalServerError, "internal")
+			daemontest.AssertAPIError(t, status, body, http.StatusInternalServerError, "internal")
 			if tc.private != "" {
 				assert.NotContains(t, string(body), tc.private)
 			}
@@ -773,7 +774,7 @@ func TestArchivedProjectPendingCommentCleanupCoversPurge(t *testing.T) {
 		},
 		func(db.Event) {},
 	)
-	ts := startTestServer(t, daemon.ServerConfig{
+	ts := daemontest.StartTestServer(t, httpd.Config{
 		DB: database.db, StartedAt: now,
 		ExternalRootRegistry: registry, ExternalRootService: service,
 	})

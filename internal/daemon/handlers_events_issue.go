@@ -2,10 +2,9 @@ package daemon
 
 import (
 	"context"
-	"encoding/json/jsontext"
-	"fmt"
 
 	"go.kenn.io/kata/internal/api"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 )
 
@@ -23,13 +22,13 @@ func pollIssueHistory(ctx context.Context, store db.Storage, in *api.PollEventsR
 	if in.AfterID < 0 {
 		return nil, api.NewError(400, "validation", "after_id must be a non-negative integer", "", nil)
 	}
-	limit, err := resolveLimit(in.Limit)
+	limit, err := httpd.ResolveLimit(in.Limit)
 	if err != nil {
 		return nil, err
 	}
-	scope := issueScopeFromContext(ctx)
+	scope := httpd.IssueScopeFromContext(ctx)
 	if scope != nil {
-		if err := revalidateIssueScopedPrincipal(ctx, store); err != nil {
+		if err := httpd.RevalidateIssueScopedPrincipal(ctx, store); err != nil {
 			return nil, err
 		}
 	}
@@ -37,7 +36,7 @@ func pollIssueHistory(ctx context.Context, store db.Storage, in *api.PollEventsR
 	if in.IncludeEffectiveCloseEventUID {
 		uid, err := effectiveIssueCloseEventUID(ctx, store, issue)
 		if err != nil {
-			return nil, internalAPIError(err)
+			return nil, httpd.InternalAPIError(err)
 		}
 		out.Body.EffectiveCloseEventUID = uid
 	}
@@ -47,14 +46,14 @@ func pollIssueHistory(ctx context.Context, store db.Storage, in *api.PollEventsR
 	for len(out.Body.Events) < limit {
 		// Keep batches large enough that omitted rows do not force one
 		// membership read per event.
-		batchLimit := min(pollLimitMax, max(limit-len(out.Body.Events), 100))
+		batchLimit := min(httpd.PollLimitMax, max(limit-len(out.Body.Events), 100))
 		rows, err := store.EventsAfter(ctx, db.EventsAfterParams{
 			AfterID: out.Body.NextAfterID, IssueUID: issue.UID, Limit: batchLimit, TypeFilter: queryFilter,
 		})
 		if err != nil {
-			return nil, internalAPIError(err)
+			return nil, httpd.InternalAPIError(err)
 		}
-		rows = attachResolvedIssueID(issue, rows)
+		rows = httpd.AttachResolvedIssueID(issue, rows)
 		projected := rows
 		visible := make([]bool, len(rows))
 		if scope == nil {
@@ -62,21 +61,21 @@ func pollIssueHistory(ctx context.Context, store db.Storage, in *api.PollEventsR
 				visible[index] = true
 			}
 		} else {
-			allowed, _, err := issueScopedEventMembership(ctx, store, *scope)
+			allowed, _, err := httpd.IssueScopedEventMembership(ctx, store, *scope)
 			if err != nil {
 				return nil, err
 			}
 			var scopedVisible []bool
-			projected, scopedVisible, err = projectIssueScopedEvents(ctx, store, rows, allowed, scope.ProjectUID)
+			projected, scopedVisible, err = httpd.ProjectIssueScopedEvents(ctx, store, rows, allowed, scope.ProjectUID)
 			if err != nil {
-				return nil, internalAPIError(err)
+				return nil, httpd.InternalAPIError(err)
 			}
 			copy(visible, scopedVisible)
 		}
 		for index, event := range rows {
 			out.Body.NextAfterID = event.ID
 			if visible[index] && event.Type != db.ProjectScopeResetEventType && postFilter.Matches(projected[index].Type) {
-				out.Body.Events = append(out.Body.Events, toEnvelopes(projected[index:index+1])...)
+				out.Body.Events = append(out.Body.Events, httpd.ToEnvelopes(projected[index:index+1])...)
 				if len(out.Body.Events) == limit {
 					break
 				}
@@ -89,7 +88,7 @@ func pollIssueHistory(ctx context.Context, store db.Storage, in *api.PollEventsR
 	if len(out.Body.Events) > 0 {
 		names, err := store.ListFederationSpokeNames(ctx)
 		if err != nil {
-			return nil, internalAPIError(err)
+			return nil, httpd.InternalAPIError(err)
 		}
 		for i := range out.Body.Events {
 			out.Body.Events[i].OriginSpokeName = names[out.Body.Events[i].OriginInstanceUID]
@@ -102,127 +101,9 @@ func pollIssueHistory(ctx context.Context, store db.Storage, in *api.PollEventsR
 // native close intent. Scoped history deliberately redacts origin identity and
 // status transitions, so clients cannot safely re-derive this choice.
 func effectiveIssueCloseEventUID(ctx context.Context, store db.Storage, issue db.Issue) (string, error) {
-	event, err := effectiveIssueCloseEvent(ctx, store, issue)
+	event, err := httpd.EffectiveIssueCloseEvent(ctx, store, issue)
 	if err != nil || event == nil {
 		return "", err
 	}
 	return event.UID, nil
-}
-
-func effectiveIssueCloseEvent(ctx context.Context, store db.Storage, issue db.Issue) (*db.Event, error) {
-	return foldIssueCloseEvent(ctx, store, issue, false)
-}
-
-// storedOnly skips response visibility checks for internal chain validation.
-// Never return the resulting event to a caller.
-func foldIssueCloseEvent(ctx context.Context, store db.Storage, issue db.Issue, storedOnly bool) (*db.Event, error) {
-	scope := issueScopeFromContext(ctx)
-	projectUIDs, projectRestricted := db.AuthorizedProjects(ctx)
-	visibleProjects := make(map[string]struct{}, len(projectUIDs))
-	for _, projectUID := range projectUIDs {
-		visibleProjects[projectUID] = struct{}{}
-	}
-	var allowed map[int64]struct{}
-	if storedOnly {
-		scope = nil
-	} else if scope != nil {
-		if err := revalidateIssueScopedPrincipal(ctx, store); err != nil {
-			return nil, err
-		}
-		var err error
-		allowed, _, err = issueScopedEventMembership(ctx, store, *scope)
-		if err != nil {
-			return nil, err
-		}
-	}
-
-	const batchLimit = pollLimitMax
-	afterID := int64(0)
-	var foldEvents []db.FoldEvent
-	visibleCloses := make(map[string]db.Event)
-	eventIssueLookup := newProjectScopeEventIssueLookup(ctx, store)
-	// Status provenance must include transitions in projects the caller cannot
-	// inspect. Only a selected close event whose project, issue scope, and
-	// structured references are visible may be returned to the caller.
-	// Hidden scan endpoints must not become response release dependencies.
-	historyCtx := db.WithExposedIssues(db.WithAuthorizedProjects(ctx, nil))
-	for {
-		rows, err := store.EventsAfter(historyCtx, db.EventsAfterParams{
-			AfterID: afterID, IssueUID: issue.UID, Limit: batchLimit,
-		})
-		if err != nil {
-			return nil, err
-		}
-		rows = attachResolvedIssueID(issue, rows)
-		previousAfterID := afterID
-		for _, event := range rows {
-			projected := event
-			visible := !projectRestricted
-			if projectRestricted {
-				_, visible = visibleProjects[event.ProjectUID]
-			}
-			if visible && scope != nil {
-				projected, visible = projectIssueScopedEvent(event, allowed, scope.ProjectUID)
-			}
-			if !storedOnly && visible && event.Type == "issue.closed" {
-				requiresReset, err := db.EventRequiresProjectScopeReset(
-					ctx, event, eventIssueLookup.IssueByUID, eventIssueLookup.IssueByRef,
-					eventIssueLookup.CommentIssueByUID,
-				)
-				if err != nil {
-					return nil, err
-				}
-				visible = !requiresReset
-			}
-			foldEvents = append(foldEvents, db.FoldEvent{
-				UID: event.UID, OriginInstanceUID: event.OriginInstanceUID,
-				ProjectUID: event.ProjectUID, IssueUID: issue.UID,
-				Type: event.Type, Actor: event.Actor,
-				HLCPhysicalMS: event.HLCPhysicalMS, HLCCounter: event.HLCCounter,
-				CreatedAt: event.CreatedAt.UTC().Format(db.EventTimestampFormat),
-				Payload:   jsontext.Value(event.Payload),
-			})
-			if visible && event.Type == "issue.closed" {
-				visibleCloses[event.UID] = projected
-			}
-			afterID = event.ID
-		}
-		if len(rows) < batchLimit {
-			break
-		}
-		if afterID <= previousAfterID {
-			return nil, fmt.Errorf("issue history cursor did not advance")
-		}
-	}
-
-	state := db.FoldEvents(foldEvents).Issues[issue.UID]
-	if state.Status != "closed" || state.StatusIntentUID == "" {
-		return nil, nil
-	}
-	event, ok := visibleCloses[state.StatusIntentUID]
-	if !ok {
-		return nil, nil
-	}
-	if !storedOnly && event.ProjectUID != "" && event.ProjectUID != issue.ProjectUID {
-		allowed, err := hostAccessAllowsProjectUID(ctx, event.ProjectUID)
-		if err != nil || !allowed {
-			return nil, err
-		}
-	}
-	return &event, nil
-}
-
-// attachResolvedIssueID lets the scoped projection authorize federated history
-// rows, which name their issue by header UID and store a NULL local issue_id.
-// The history query already filtered this exact subject; attach its local ID
-// so clients and scoped projection can identify the issue.
-func attachResolvedIssueID(issue db.Issue, events []db.Event) []db.Event {
-	for index := range events {
-		event := &events[index]
-		if event.IssueID == nil && db.EventIssueUID(event.IssueUID) == issue.UID {
-			issueID := issue.ID
-			event.IssueID = &issueID
-		}
-	}
-	return events
 }

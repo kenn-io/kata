@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/kata/internal/daemon/daemontest"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/testenv"
 	"go.kenn.io/kata/internal/testfix"
@@ -38,14 +39,14 @@ func TestReadOnlyToken_ReadsSucceed(t *testing.T) {
 	pid := mkProject(t, env, "github.com/test/a", "a")
 	mkIssue(t, env, pid, "visible")
 
-	resp, bs := envDoRaw(t, env, http.MethodGet, projectPath(pid)+"/issues", nil, bearer("viewer-token"))
+	resp, bs := daemontest.EnvDoRaw(t, env, http.MethodGet, daemontest.ProjectPath(pid)+"/issues", nil, daemontest.Bearer("viewer-token"))
 	require.Equalf(t, http.StatusOK, resp.StatusCode, "body: %s", bs)
 	assert.Contains(t, string(bs), "visible")
 
-	resp, bs = envDoRaw(t, env, http.MethodGet, "/api/v1/events?after_id=0", nil, bearer("viewer-token"))
+	resp, bs = daemontest.EnvDoRaw(t, env, http.MethodGet, "/api/v1/events?after_id=0", nil, daemontest.Bearer("viewer-token"))
 	require.Equalf(t, http.StatusOK, resp.StatusCode, "body: %s", bs)
 
-	resp, bs = envDoRaw(t, env, http.MethodGet, projectPath(pid)+"/issue-sync/github/status", nil, bearer("viewer-token"))
+	resp, bs = daemontest.EnvDoRaw(t, env, http.MethodGet, daemontest.ProjectPath(pid)+"/issue-sync/github/status", nil, daemontest.Bearer("viewer-token"))
 	require.Equalf(t, http.StatusOK, resp.StatusCode, "body: %s", bs)
 }
 
@@ -54,9 +55,9 @@ func TestReadOnlyToken_MutationsRefused(t *testing.T) {
 	pid := mkProject(t, env, "github.com/test/a", "a")
 	mkIssue(t, env, pid, "existing")
 
-	resp, bs := envDoRaw(t, env, http.MethodPost, projectPath(pid)+"/issues",
-		map[string]any{"actor": "viewer", "title": "new"}, bearer("viewer-token"))
-	assertAPIError(t, resp.StatusCode, bs, http.StatusForbidden, "token_read_only")
+	resp, bs := daemontest.EnvDoRaw(t, env, http.MethodPost, daemontest.ProjectPath(pid)+"/issues",
+		map[string]any{"actor": "viewer", "title": "new"}, daemontest.Bearer("viewer-token"))
+	daemontest.AssertAPIError(t, resp.StatusCode, bs, http.StatusForbidden, "token_read_only")
 	issues, err := env.DB.ListIssues(t.Context(), db.ListIssuesParams{ProjectID: pid})
 	require.NoError(t, err)
 	assert.Len(t, issues, 1)
@@ -64,19 +65,19 @@ func TestReadOnlyToken_MutationsRefused(t *testing.T) {
 	// Without the read-only middleware, token administration would answer
 	// 404 from the owner-only check: this refusal comes only from the
 	// middleware.
-	resp, bs = envDoRaw(t, env, http.MethodPost, "/api/v1/tokens",
-		map[string]any{"actor": "someone"}, bearer("viewer-token"))
-	assertAPIError(t, resp.StatusCode, bs, http.StatusForbidden, "token_read_only")
+	resp, bs = daemontest.EnvDoRaw(t, env, http.MethodPost, "/api/v1/tokens",
+		map[string]any{"actor": "someone"}, daemontest.Bearer("viewer-token"))
+	daemontest.AssertAPIError(t, resp.StatusCode, bs, http.StatusForbidden, "token_read_only")
 
 	// The refusal runs before project authorization, so it does not reveal
 	// whether a project exists.
-	resp, bs = envDoRaw(t, env, http.MethodPost, projectPath(pid+1000)+"/issues",
-		map[string]any{"actor": "viewer", "title": "new"}, bearer("viewer-token"))
-	assertAPIError(t, resp.StatusCode, bs, http.StatusForbidden, "token_read_only")
+	resp, bs = daemontest.EnvDoRaw(t, env, http.MethodPost, daemontest.ProjectPath(pid+1000)+"/issues",
+		map[string]any{"actor": "viewer", "title": "new"}, daemontest.Bearer("viewer-token"))
+	daemontest.AssertAPIError(t, resp.StatusCode, bs, http.StatusForbidden, "token_read_only")
 
 	// A writer on the same daemon is unaffected.
-	resp, bs = envDoRaw(t, env, http.MethodPost, projectPath(pid)+"/issues",
-		map[string]any{"actor": "writer", "title": "new"}, bearer("writer-token"))
+	resp, bs = daemontest.EnvDoRaw(t, env, http.MethodPost, daemontest.ProjectPath(pid)+"/issues",
+		map[string]any{"actor": "writer", "title": "new"}, daemontest.Bearer("writer-token"))
 	require.Equalf(t, http.StatusOK, resp.StatusCode, "body: %s", bs)
 }
 
@@ -88,20 +89,20 @@ func TestReadOnlyToken_SelfAuthenticatedMutationRefused(t *testing.T) {
 	// claimIssue is a self-authenticated mutating route: the bearer middleware
 	// still resolves the identity token into context so the read-only middleware
 	// refuses it before the handler or project lookup runs.
-	resp, bs := envDoRaw(t, env, http.MethodPost, issuePathRef(pid, issue.ShortID, "actions/claim"),
-		map[string]any{"actor": "viewer"}, bearer("viewer-token"))
-	assertAPIError(t, resp.StatusCode, bs, http.StatusForbidden, "token_read_only")
+	resp, bs := daemontest.EnvDoRaw(t, env, http.MethodPost, daemontest.IssuePathRef(pid, issue.ShortID, "actions/claim"),
+		map[string]any{"actor": "viewer"}, daemontest.Bearer("viewer-token"))
+	daemontest.AssertAPIError(t, resp.StatusCode, bs, http.StatusForbidden, "token_read_only")
 	stored, err := env.DB.IssueByID(t.Context(), issue.ID)
 	require.NoError(t, err)
 	assert.Nil(t, stored.Owner)
 
-	resp, bs = envDoRaw(t, env, http.MethodPost, issuePathRef(pid+1000, issue.ShortID, "actions/claim"),
-		map[string]any{"actor": "viewer"}, bearer("viewer-token"))
-	assertAPIError(t, resp.StatusCode, bs, http.StatusForbidden, "token_read_only")
+	resp, bs = daemontest.EnvDoRaw(t, env, http.MethodPost, daemontest.IssuePathRef(pid+1000, issue.ShortID, "actions/claim"),
+		map[string]any{"actor": "viewer"}, daemontest.Bearer("viewer-token"))
+	daemontest.AssertAPIError(t, resp.StatusCode, bs, http.StatusForbidden, "token_read_only")
 
 	// A write token reaches the same self-authenticated route and claims the issue.
-	resp, bs = envDoRaw(t, env, http.MethodPost, issuePathRef(pid, issue.ShortID, "actions/claim"),
-		map[string]any{"actor": "writer"}, bearer("writer-token"))
+	resp, bs = daemontest.EnvDoRaw(t, env, http.MethodPost, daemontest.IssuePathRef(pid, issue.ShortID, "actions/claim"),
+		map[string]any{"actor": "writer"}, daemontest.Bearer("writer-token"))
 	require.Equalf(t, http.StatusOK, resp.StatusCode, "body: %s", bs)
 	stored, err = env.DB.IssueByID(t.Context(), issue.ID)
 	require.NoError(t, err)
@@ -114,11 +115,11 @@ func TestReadOnlyToken_ResolvesProjectWithoutAttachingAlias(t *testing.T) {
 	project, err := env.DB.CreateProject(t.Context(), "target")
 	require.NoError(t, err)
 
-	resp, bs := envDoRaw(t, env, http.MethodPost, "/api/v1/projects/resolve",
+	resp, bs := daemontest.EnvDoRaw(t, env, http.MethodPost, "/api/v1/projects/resolve",
 		map[string]any{
 			"name":  "target",
 			"alias": map[string]any{"identity": "github.com/example/target", "kind": "git"},
-		}, bearer("viewer-token"))
+		}, daemontest.Bearer("viewer-token"))
 	require.Equalf(t, http.StatusOK, resp.StatusCode, "body: %s", bs)
 	var resolved struct {
 		Project struct {
@@ -133,16 +134,16 @@ func TestReadOnlyToken_ResolvesProjectWithoutAttachingAlias(t *testing.T) {
 
 	// A folder that is not a workspace gets the same answer a write token
 	// gets, so the TUI can fall back to the projects view.
-	resp, bs = envDoRaw(t, env, http.MethodPost, "/api/v1/projects/resolve",
-		map[string]any{"start_path": t.TempDir()}, bearer("viewer-token"))
-	assertAPIError(t, resp.StatusCode, bs, http.StatusNotFound, "project_not_initialized")
+	resp, bs = daemontest.EnvDoRaw(t, env, http.MethodPost, "/api/v1/projects/resolve",
+		map[string]any{"start_path": t.TempDir()}, daemontest.Bearer("viewer-token"))
+	daemontest.AssertAPIError(t, resp.StatusCode, bs, http.StatusNotFound, "project_not_initialized")
 
 	// A .kata.toml workspace whose project is already registered resolves by
 	// its recorded project name without attaching a local alias.
 	workspace := t.TempDir()
 	testfix.WriteKataToml(t, workspace, "target")
-	resp, bs = envDoRaw(t, env, http.MethodPost, "/api/v1/projects/resolve",
-		map[string]any{"start_path": workspace}, bearer("viewer-token"))
+	resp, bs = daemontest.EnvDoRaw(t, env, http.MethodPost, "/api/v1/projects/resolve",
+		map[string]any{"start_path": workspace}, daemontest.Bearer("viewer-token"))
 	require.Equalf(t, http.StatusOK, resp.StatusCode, "body: %s", bs)
 	require.NoError(t, json.Unmarshal(bs, &resolved))
 	assert.Equal(t, project.ID, resolved.Project.ID)
@@ -154,9 +155,9 @@ func TestReadOnlyToken_ResolvesProjectWithoutAttachingAlias(t *testing.T) {
 	// without creating or attaching anything.
 	unregisteredWorkspace := t.TempDir()
 	testfix.WriteKataToml(t, unregisteredWorkspace, "unregistered")
-	resp, bs = envDoRaw(t, env, http.MethodPost, "/api/v1/projects/resolve",
-		map[string]any{"start_path": unregisteredWorkspace}, bearer("viewer-token"))
-	assertAPIError(t, resp.StatusCode, bs, http.StatusNotFound, "project_not_initialized")
+	resp, bs = daemontest.EnvDoRaw(t, env, http.MethodPost, "/api/v1/projects/resolve",
+		map[string]any{"start_path": unregisteredWorkspace}, daemontest.Bearer("viewer-token"))
+	daemontest.AssertAPIError(t, resp.StatusCode, bs, http.StatusNotFound, "project_not_initialized")
 	_, err = env.DB.ProjectByName(t.Context(), "unregistered")
 	assert.ErrorIs(t, err, db.ErrNotFound)
 
@@ -169,8 +170,8 @@ func TestReadOnlyToken_ResolvesProjectWithoutAttachingAlias(t *testing.T) {
 	require.NoError(t, err)
 	_, err = env.DB.AttachAlias(t.Context(), project.ID, "local://"+staleWorkspace, "local")
 	require.NoError(t, err)
-	resp, bs = envDoRaw(t, env, http.MethodPost, "/api/v1/projects/resolve",
-		map[string]any{"start_path": staleWorkspace}, bearer("viewer-token"))
+	resp, bs = daemontest.EnvDoRaw(t, env, http.MethodPost, "/api/v1/projects/resolve",
+		map[string]any{"start_path": staleWorkspace}, daemontest.Bearer("viewer-token"))
 	require.Equalf(t, http.StatusOK, resp.StatusCode, "body: %s", bs)
 	require.NoError(t, json.Unmarshal(bs, &resolved))
 	assert.Equal(t, project.ID, resolved.Project.ID)
@@ -181,13 +182,13 @@ func TestReadOnlyToken_ResolvesProjectWithoutAttachingAlias(t *testing.T) {
 	// Discovery in a git folder only reads: an unregistered git folder fails
 	// cleanly, and a registered alias resolves.
 	gitDir := testfix.InitGitRepo(t)
-	resp, bs = envDoRaw(t, env, http.MethodPost, "/api/v1/projects/resolve",
-		map[string]any{"start_path": gitDir}, bearer("viewer-token"))
-	assertAPIError(t, resp.StatusCode, bs, http.StatusNotFound, "project_not_initialized")
+	resp, bs = daemontest.EnvDoRaw(t, env, http.MethodPost, "/api/v1/projects/resolve",
+		map[string]any{"start_path": gitDir}, daemontest.Bearer("viewer-token"))
+	daemontest.AssertAPIError(t, resp.StatusCode, bs, http.StatusNotFound, "project_not_initialized")
 	_, err = env.DB.AttachAlias(t.Context(), project.ID, "local://"+gitDir, "local")
 	require.NoError(t, err)
-	resp, bs = envDoRaw(t, env, http.MethodPost, "/api/v1/projects/resolve",
-		map[string]any{"start_path": gitDir}, bearer("viewer-token"))
+	resp, bs = daemontest.EnvDoRaw(t, env, http.MethodPost, "/api/v1/projects/resolve",
+		map[string]any{"start_path": gitDir}, daemontest.Bearer("viewer-token"))
 	require.Equalf(t, http.StatusOK, resp.StatusCode, "body: %s", bs)
 	require.NoError(t, json.Unmarshal(bs, &resolved))
 	assert.Equal(t, project.ID, resolved.Project.ID)
@@ -202,7 +203,7 @@ func TestReadOnlyToken_InstanceReportsAccess(t *testing.T) {
 		"viewer-token": {access: "read", writable: false},
 		"writer-token": {access: "write", writable: true},
 	} {
-		resp, bs := envDoRaw(t, env, http.MethodGet, "/api/v1/instance", nil, bearer(token))
+		resp, bs := daemontest.EnvDoRaw(t, env, http.MethodGet, "/api/v1/instance", nil, daemontest.Bearer(token))
 		require.Equalf(t, http.StatusOK, resp.StatusCode, "body: %s", bs)
 		var body struct {
 			Auth struct {
@@ -222,10 +223,10 @@ func TestCreateToken_ReadAccess(t *testing.T) {
 	// A local no-auth daemon may pre-provision write tokens, but a read-only
 	// token needs identity mode like a scoped one.
 	local := testenv.New(t)
-	resp, bs := envDoRaw(t, local, http.MethodPost, "/api/v1/tokens",
+	resp, bs := daemontest.EnvDoRaw(t, local, http.MethodPost, "/api/v1/tokens",
 		map[string]any{"actor": "viewer", "access": "read"}, nil)
-	assertAPIError(t, resp.StatusCode, bs, http.StatusConflict, "token_identity_mode_required")
-	resp, bs = envDoRaw(t, local, http.MethodPost, "/api/v1/tokens",
+	daemontest.AssertAPIError(t, resp.StatusCode, bs, http.StatusConflict, "token_identity_mode_required")
+	resp, bs = daemontest.EnvDoRaw(t, local, http.MethodPost, "/api/v1/tokens",
 		map[string]any{"actor": "writer"}, nil)
 	require.Equalf(t, http.StatusOK, resp.StatusCode, "body: %s", bs)
 
@@ -235,7 +236,7 @@ func TestCreateToken_ReadAccess(t *testing.T) {
 		if access != "" {
 			body["access"] = access
 		}
-		resp, bs = envDoRaw(t, env, http.MethodPost, "/api/v1/tokens", body, bearer("bootstrap-token"))
+		resp, bs = daemontest.EnvDoRaw(t, env, http.MethodPost, "/api/v1/tokens", body, daemontest.Bearer("bootstrap-token"))
 		require.Equalf(t, http.StatusOK, resp.StatusCode, "body: %s", bs)
 		var created struct {
 			Token struct {

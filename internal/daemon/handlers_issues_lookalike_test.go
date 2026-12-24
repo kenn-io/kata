@@ -11,7 +11,9 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
 	"go.kenn.io/kata/internal/api"
+	"go.kenn.io/kata/internal/daemon/daemontest"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/testenv"
 )
@@ -19,13 +21,13 @@ import (
 // lookalikeConflict posts a create and returns the candidates of its 409.
 func lookalikeConflict(t *testing.T, env *testenv.Env, projectID int64, body map[string]any) []map[string]any {
 	t.Helper()
-	resp, raw := envDoRaw(t, env, http.MethodPost, issuesURL(projectID), body, nil)
+	resp, raw := daemontest.EnvDoRaw(t, env, http.MethodPost, daemontest.IssuesURL(projectID), body, nil)
 	return conflictCandidates(t, resp.StatusCode, raw)
 }
 
 func conflictCandidates(t *testing.T, status int, raw []byte) []map[string]any {
 	t.Helper()
-	envelope := assertAPIError(t, status, raw, http.StatusConflict, "duplicate_candidates")
+	envelope := daemontest.AssertAPIError(t, status, raw, http.StatusConflict, "duplicate_candidates")
 	encoded, err := json.Marshal(envelope.Error.Data["candidates"])
 	require.NoError(t, err)
 	var candidates []map[string]any
@@ -77,7 +79,7 @@ func TestCreate_LookalikeCandidatesSortedAndEnriched(t *testing.T) {
 
 func TestCreate_LookalikeCandidateHolder(t *testing.T) {
 	hub := testenv.New(t)
-	project, leased := createClaimHubIssue(t, hub)
+	project, leased := daemontest.CreateClaimHubIssue(t, hub)
 	resp := claimPost(t, hub, project.ID, leased.ShortID, "claim", map[string]any{
 		"holder": "hub-cli", "client_kind": "cli", "claim_kind": "hard",
 	}, nil, nil)
@@ -123,7 +125,7 @@ func TestCreate_LookalikeScopedTokenFields(t *testing.T) {
 	}
 	headers := map[string]string{"Authorization": "Bearer worker-token"}
 
-	resp, raw := envDoRaw(t, env, http.MethodPost, issuesURL(project.ID), map[string]any{
+	resp, raw := daemontest.EnvDoRaw(t, env, http.MethodPost, daemontest.IssuesURL(project.ID), map[string]any{
 		"title": source.Title, "links": []map[string]any{{"type": "parent", "to_ref": source.ShortID}},
 	}, headers)
 
@@ -135,7 +137,7 @@ func TestCreate_LookalikeScopedTokenFields(t *testing.T) {
 	assert.Equal(t, "closed", candidates[0]["status"])
 	assert.Equal(t, "done", candidates[0]["closed_reason"])
 	assert.Equal(t, []any{"bug"}, candidates[0]["labels"])
-	showResp, showRaw := envDoRaw(t, env, http.MethodGet,
+	showResp, showRaw := daemontest.EnvDoRaw(t, env, http.MethodGet,
 		fmt.Sprintf("/api/v1/projects/%d/issues/%s", project.ID, source.ShortID), nil, headers)
 	require.Equal(t, http.StatusOK, showResp.StatusCode, string(showRaw))
 	var shown struct {
@@ -151,8 +153,8 @@ func TestCreate_LookalikeScopedTokenFields(t *testing.T) {
 func TestCreate_LookalikesReport(t *testing.T) {
 	env := testenv.New(t)
 	pid := mkProject(t, env, "", "example-project")
-	path := issuesURL(pid)
-	resp, raw := envDoRaw(t, env, http.MethodPost, path, map[string]any{
+	path := daemontest.IssuesURL(pid)
+	resp, raw := daemontest.EnvDoRaw(t, env, http.MethodPost, path, map[string]any{
 		"actor": "agent-1", "title": "Fix login race", "body": "Safari double-submits the callback", "lookalikes": "report",
 	}, nil)
 	require.Equal(t, http.StatusOK, resp.StatusCode, string(raw))
@@ -169,10 +171,10 @@ func TestCreate_LookalikesReport(t *testing.T) {
 	assert.Equal(t, existing, reported.Body.Lookalikes[0].ShortID)
 	assert.True(t, reported.Body.Lookalikes[0].ExactTitle)
 
-	resp, raw = envDoRaw(t, env, http.MethodPost, path, map[string]any{
+	resp, raw = daemontest.EnvDoRaw(t, env, http.MethodPost, path, map[string]any{
 		"actor": "agent-1", "title": "fix login race", "lookalikes": "report", "force_new": true,
 	}, nil)
-	envelope := assertAPIError(t, resp.StatusCode, raw, http.StatusBadRequest, "validation")
+	envelope := daemontest.AssertAPIError(t, resp.StatusCode, raw, http.StatusBadRequest, "validation")
 	assert.Contains(t, envelope.Error.Message, "mutually exclusive")
 	issues, err := env.DB.ListIssues(t.Context(), db.ListIssuesParams{ProjectID: pid, Limit: 10})
 	require.NoError(t, err)
@@ -184,9 +186,9 @@ func TestCreate_LookalikesReport(t *testing.T) {
 func TestCreate_ClosedSameTitleReportsWithoutRefusing(t *testing.T) {
 	env := testenv.New(t)
 	pid := mkProject(t, env, "", "example-project")
-	path := issuesURL(pid)
+	path := daemontest.IssuesURL(pid)
 	create := func(body, lookalikes string) (*http.Response, []byte) {
-		return envDoRaw(t, env, http.MethodPost, path, map[string]any{
+		return daemontest.EnvDoRaw(t, env, http.MethodPost, path, map[string]any{
 			"actor": "agent-1", "title": "Weekly report", "body": body, "lookalikes": lookalikes,
 		}, nil)
 	}
@@ -220,8 +222,8 @@ func TestCreate_ClosedSameTitleReportsWithoutRefusing(t *testing.T) {
 
 func TestCreate_LookalikeDistinctTitles(t *testing.T) {
 	env := testenv.New(t)
-	defaultPath := issuesURL(mkProject(t, env, "", "example-project"))
-	ignorePath := issuesURL(mkProject(t, env, "", "ignore-project"))
+	defaultPath := daemontest.IssuesURL(mkProject(t, env, "", "example-project"))
+	ignorePath := daemontest.IssuesURL(mkProject(t, env, "", "ignore-project"))
 	bodies := [2]string{"alpha", "omega"}
 	distinctPairs := [][2]string{
 		{"Release widget 1.2.1", "Release widget 1.2.2"},

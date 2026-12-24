@@ -7,11 +7,13 @@ import (
 	"strings"
 
 	"github.com/danielgtaylor/huma/v2"
+
 	"go.kenn.io/kata/internal/api"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 )
 
-func cronRequestAPIError(ctx context.Context, cfg ServerConfig, err error, pid int64) error {
+func cronRequestAPIError(ctx context.Context, cfg httpd.Config, err error, pid int64) error {
 	switch {
 	case errors.Is(err, db.ErrCronRequestExpired):
 		return api.NewError(410, "request_expired", err.Error(), "Check clocks and inspect evidence of the original run before choosing a new identifier. A new identifier requests another action.", nil)
@@ -28,12 +30,12 @@ func cronRequestAPIError(ctx context.Context, cfg ServerConfig, err error, pid i
 	}
 }
 
-func admitCronRequest(ctx context.Context, cfg ServerConfig, pid int64, target, kind string, body api.CronRequestBody) (*api.CronRequestResponse, error) {
+func admitCronRequest(ctx context.Context, cfg httpd.Config, pid int64, target, kind string, body api.CronRequestBody) (*api.CronRequestResponse, error) {
 	ctx, actor, err := cronWriteContext(ctx, body.Actor)
 	if err != nil {
 		return nil, err
 	}
-	if _, err := activeProjectByID(ctx, cfg.DB, pid); err != nil {
+	if _, err := httpd.ActiveProjectByID(ctx, cfg.DB, pid); err != nil {
 		return nil, err
 	}
 	ttl := 0
@@ -54,7 +56,7 @@ func admitCronRequest(ctx context.Context, cfg ServerConfig, pid int64, target, 
 	return out, nil
 }
 
-func registerCronRequestHandlers(h huma.API, cfg ServerConfig) {
+func registerCronRequestHandlers(h huma.API, cfg httpd.Config) {
 	base := "/api/v1/projects/{project_id}/cron"
 	// Immediate run and cancel requests use ordinary project write authority;
 	// they do not modify definitions or report run evidence, so cron define
@@ -66,7 +68,7 @@ func registerCronRequestHandlers(h huma.API, cfg ServerConfig) {
 		return admitCronRequest(ctx, cfg, in.ProjectID, in.RunUID, db.CronRequestKindCancel, in.Body)
 	})
 	huma.Register(h, huma.Operation{OperationID: "listCronRequests", Method: http.MethodGet, Path: base + "/requests"}, func(ctx context.Context, in *api.CronRequestListRequest) (*api.CronRequestListResponse, error) {
-		if _, err := activeProjectByID(ctx, cfg.DB, in.ProjectID); err != nil {
+		if _, err := httpd.ActiveProjectByID(ctx, cfg.DB, in.ProjectID); err != nil {
 			return nil, err
 		}
 		requests, err := cfg.DB.ListCronRequests(ctx, db.CronRequestList{ProjectID: in.ProjectID, State: in.State})

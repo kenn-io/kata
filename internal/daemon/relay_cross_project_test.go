@@ -9,7 +9,9 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+
 	"go.kenn.io/kata/internal/config"
+	"go.kenn.io/kata/internal/daemon/daemontest"
 	"go.kenn.io/kata/internal/db"
 )
 
@@ -46,11 +48,11 @@ func TestFederationBridgeCrossProjectLinks(t *testing.T) {
 				hubURL = delayed.URL
 				preflights = []bool{false}
 			}
-			local := newBridgeLocalDaemon(t, openReplicaServiceStore(t), hub.catalog(hubURL))
+			local := newBridgeLocalDaemon(t, daemontest.OpenReplicaServiceStore(t), hub.catalog(hubURL))
 			for _, preflight := range preflights {
 				code, _, raw := local.Request(t, http.MethodPost, "/api/v1/federation/bridges", "", bridgeConnectBody(hub.root.Private.Name, preflight), bridgeOwnerHeaders)
 				require.Equal(t, http.StatusConflict, code, "preflight=%v: %s", preflight, raw)
-				require.Equal(t, "relay_cross_project_links", bridgeErrorCode(t, raw))
+				require.Equal(t, "relay_cross_project_links", daemontest.BridgeErrorCode(t, raw))
 			}
 			if phase == "enrollment" {
 				require.True(t, linked.Load())
@@ -76,7 +78,7 @@ func TestFederationBridgePreflightReportsUncheckedOldHub(t *testing.T) {
 		hub.root.Server.Config.Handler.ServeHTTP(w, r)
 	}))
 	t.Cleanup(oldHub.Close)
-	local := newBridgeLocalDaemon(t, openReplicaServiceStore(t), hub.catalog(oldHub.URL))
+	local := newBridgeLocalDaemon(t, daemontest.OpenReplicaServiceStore(t), hub.catalog(oldHub.URL))
 	code, _, raw := local.Request(t, http.MethodPost, "/api/v1/federation/bridges", "", bridgeConnectBody(hub.root.Private.Name, true), bridgeOwnerHeaders)
 	require.Equal(t, http.StatusOK, code, string(raw))
 	var preview map[string]any
@@ -92,7 +94,7 @@ func TestFederationBridgePreflightReportsUncheckedOldHub(t *testing.T) {
 func TestFederationBridgePreflightReportsCheckedHub(t *testing.T) {
 	t.Setenv("KATA_HOME", t.TempDir())
 	hub := newBridgeHubFixture(t)
-	local := newBridgeLocalDaemon(t, openReplicaServiceStore(t), hub.catalog(hub.root.Server.URL))
+	local := newBridgeLocalDaemon(t, daemontest.OpenReplicaServiceStore(t), hub.catalog(hub.root.Server.URL))
 	code, _, raw := local.Request(t, http.MethodPost, "/api/v1/federation/bridges", "", bridgeConnectBody(hub.root.Private.Name, true), bridgeOwnerHeaders)
 	require.Equal(t, http.StatusOK, code, string(raw))
 	var preview map[string]any
@@ -104,7 +106,7 @@ func TestFederationBridgePreflightReportsCheckedHub(t *testing.T) {
 func TestFederationBridgeLocalCrossProjectLinks(t *testing.T) {
 	t.Setenv("KATA_HOME", t.TempDir())
 	hub := newBridgeHubFixture(t)
-	store := openReplicaServiceStore(t)
+	store := daemontest.OpenReplicaServiceStore(t)
 	project, err := store.CreateProjectWithUID(t.Context(), "shared-replica", hub.root.Private.UID)
 	require.NoError(t, err)
 	issue, _, err := store.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: project.ID, Title: "Local issue", Author: "admin"})
@@ -120,7 +122,7 @@ func TestFederationBridgeLocalCrossProjectLinks(t *testing.T) {
 		t.Run(fmt.Sprintf("preflight=%v", preflight), func(t *testing.T) {
 			code, _, raw := local.Request(t, http.MethodPost, "/api/v1/federation/bridges", "", bridgeConnectBody(hub.root.Private.Name, preflight), bridgeOwnerHeaders)
 			require.Equal(t, http.StatusConflict, code, string(raw))
-			require.Equal(t, "relay_cross_project_links", bridgeErrorCode(t, raw))
+			require.Equal(t, "relay_cross_project_links", daemontest.BridgeErrorCode(t, raw))
 			require.Contains(t, string(raw), "locally")
 		})
 	}
@@ -135,13 +137,13 @@ func TestFederationBridgeLocalCrossProjectLinks(t *testing.T) {
 func TestFederationBridgeLocalProjectGoneDuringLinkCheck(t *testing.T) {
 	t.Setenv("KATA_HOME", t.TempDir())
 	hub := newBridgeHubFixture(t)
-	store := openReplicaServiceStore(t)
+	store := daemontest.OpenReplicaServiceStore(t)
 	_, err := store.CreateProjectWithUID(t.Context(), "shared-replica", hub.root.Private.UID)
 	require.NoError(t, err)
-	local := newBridgeLocalDaemon(t, relayLinkCheckStore{Storage: store, Err: db.ErrNotFound}, hub.catalog(hub.root.Server.URL))
+	local := newBridgeLocalDaemon(t, daemontest.RelayLinkCheckStore{Storage: store, Err: db.ErrNotFound}, hub.catalog(hub.root.Server.URL))
 	code, _, raw := local.Request(t, http.MethodPost, "/api/v1/federation/bridges", "", bridgeConnectBody(hub.root.Private.Name, true), bridgeOwnerHeaders)
 	require.Equal(t, http.StatusNotFound, code, string(raw))
-	require.Equal(t, "project_not_found", bridgeErrorCode(t, raw), "a local race must not look like a local authorization failure")
+	require.Equal(t, "project_not_found", daemontest.BridgeErrorCode(t, raw), "a local race must not look like a local authorization failure")
 }
 
 func TestFederationBridgePreflightAllowsSameHubDirectSpokePeerLink(t *testing.T) {
@@ -152,7 +154,7 @@ func TestFederationBridgePreflightAllowsSameHubDirectSpokePeerLink(t *testing.T)
 	require.NoError(t, err)
 	_, err = hub.store.EnableProjectFederation(ctx, hubPeer.ID, "admin")
 	require.NoError(t, err)
-	store := openReplicaServiceStore(t)
+	store := daemontest.OpenReplicaServiceStore(t)
 	project, err := store.CreateProjectWithUID(ctx, "shared-replica", hub.root.Private.UID)
 	require.NoError(t, err)
 	peer, err := store.CreateProjectWithUID(ctx, "peer-replica", hubPeer.UID)

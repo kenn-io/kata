@@ -8,7 +8,9 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
-	"go.kenn.io/kata/internal/daemon"
+
+	"go.kenn.io/kata/internal/daemon/daemontest"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/testenv"
 )
@@ -31,7 +33,7 @@ func (s *closeEvidenceRaceStore) CloseIssueGuarded(ctx context.Context, p db.Clo
 // validation but before the close transaction rejects and rolls back the close.
 func TestCloseRejectsEvidenceTargetMovedOutOfScope(t *testing.T) {
 	race := &closeEvidenceRaceStore{}
-	env := testenv.New(t, testenv.WithAuthToken("tok"), func(cfg *daemon.ServerConfig) {
+	env := testenv.New(t, testenv.WithAuthToken("tok"), func(cfg *httpd.Config) {
 		race.Storage = cfg.DB
 		cfg.DB = race
 	})
@@ -52,7 +54,7 @@ func TestCloseRejectsEvidenceTargetMovedOutOfScope(t *testing.T) {
 	require.NoError(t, err)
 	req.Header.Set("Authorization", "Bearer tok")
 	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set(requestProjectScopeHeader, requestScopeValue(t, source.UID))
+	req.Header.Set(daemontest.RequestProjectScopeHeader, daemontest.RequestScopeValue(t, source.UID))
 	resp, err := env.HTTP.Do(req) //nolint:gosec // G704: test server URL, not user-controlled
 	require.NoError(t, err)
 	raw := readClose(t, resp)

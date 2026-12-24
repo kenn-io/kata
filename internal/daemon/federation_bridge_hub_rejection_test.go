@@ -6,6 +6,8 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+
+	"go.kenn.io/kata/internal/daemon/daemontest"
 )
 
 // A hub that rejects the catalog credential is reported as an upstream
@@ -15,7 +17,7 @@ func TestFederationBridgeConnectReportsHubCredentialRejection(t *testing.T) {
 	hub := newBridgeHubFixture(t)
 	catalog := hub.catalog(hub.root.Server.URL)
 	catalog[0].Token = "unknown-member-test-token"
-	local := newBridgeLocalDaemon(t, openReplicaServiceStore(t), catalog)
+	local := newBridgeLocalDaemon(t, daemontest.OpenReplicaServiceStore(t), catalog)
 	code, _, raw := local.Request(t, http.MethodPost, "/api/v1/federation/bridges", "", bridgeConnectBody(hub.root.Private.Name, true), bridgeOwnerHeaders)
 	require.Equal(t, http.StatusBadGateway, code, string(raw))
 	var failure struct {
@@ -34,7 +36,7 @@ func TestFederationBridgeConnectReportsHubCredentialRejection(t *testing.T) {
 func TestFederationBridgeConnectReportsMissingHubProject(t *testing.T) {
 	t.Setenv("KATA_HOME", t.TempDir())
 	hub := newBridgeHubFixture(t)
-	local := newBridgeLocalDaemon(t, openReplicaServiceStore(t), hub.catalog(hub.root.Server.URL))
+	local := newBridgeLocalDaemon(t, daemontest.OpenReplicaServiceStore(t), hub.catalog(hub.root.Server.URL))
 	code, _, raw := local.Request(t, http.MethodPost, "/api/v1/federation/bridges", "", bridgeConnectBody("no-such-hub-project", true), bridgeOwnerHeaders)
 	require.Equal(t, http.StatusBadGateway, code, string(raw))
 	var failure struct {

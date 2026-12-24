@@ -6,6 +6,8 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/sqlitestore"
 )
@@ -41,7 +43,7 @@ func BenchmarkShowIssueCommentGraph(b *testing.B) {
 				require.NoError(b, err)
 			}
 			require.NoError(b, tx.Commit())
-			config := ServerConfig{DB: store, InsecureReadonly: true}
+			config := httpd.Config{DB: store, InsecureReadonly: true}
 			b.ReportAllocs()
 			b.ResetTimer()
 			for b.Loop() {

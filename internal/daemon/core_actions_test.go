@@ -10,22 +10,25 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
 	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/config"
+	"go.kenn.io/kata/internal/daemon/httpd"
+	"go.kenn.io/kata/internal/testfix"
 )
 
 // Core actions count committed mutations once, and callers without a surface count nothing.
 func TestCoreActionTelemetry(t *testing.T) {
 	for _, surface := range []string{"web", ""} {
 		t.Run(surface, func(t *testing.T) {
-			store := openAuthTestDB(t)
+			store := testfix.OpenStore(t)
 			project, err := store.CreateProject(t.Context(), "example-project")
 			require.NoError(t, err)
 			reporter := &fakeTelemetryReporter{}
 			if surface == "" {
 				reporter.failNext = true
 			}
-			server := newTelemetryTestServer(t, reporter, Principal{Kind: PrincipalWebLocal}, store)
+			server := newTelemetryTestServer(t, reporter, httpd.Principal{Kind: httpd.PrincipalWebLocal}, store)
 			path := fmt.Sprintf("/api/v1/projects/%d/issues", project.ID)
 			send := func(route, body, key string, status int) api.MutationResponse {
 				t.Helper()
@@ -84,19 +87,19 @@ func coreActionPost(t *testing.T, s telemetryTestServer, path, body, surface, ke
 	}
 	request.Header.Set("Idempotency-Key", key)
 	request.AddCookie(s.manager.Cookie(s.session.Cookie))
-	request.Header.Set(webSessionHeader, s.session.Session)
-	request.Header.Set(webCSRFHeader, s.session.CSRF)
+	request.Header.Set(httpd.WebSessionHeader, s.session.Session)
+	request.Header.Set(httpd.WebCSRFHeader, s.session.CSRF)
 	response := httptest.NewRecorder()
 	s.handler.ServeHTTP(response, request)
 	return response
 }
 
 func TestCoreActionTelemetryCaptureFailure(t *testing.T) {
-	store := openAuthTestDB(t)
+	store := testfix.OpenStore(t)
 	project, err := store.CreateProject(t.Context(), "example-project")
 	require.NoError(t, err)
 	reporter := &fakeTelemetryReporter{failNext: true}
-	server := newTelemetryTestServer(t, reporter, Principal{Kind: PrincipalWebLocal}, store)
+	server := newTelemetryTestServer(t, reporter, httpd.Principal{Kind: httpd.PrincipalWebLocal}, store)
 	response := coreActionPost(t, server, fmt.Sprintf("/api/v1/projects/%d/issues", project.ID), `{"title":"Example task","actor":"user-a"}`, "cli", "")
 	require.Equal(t, 200, response.Code, response.Body.String())
 	assert.False(t, reporter.failNext, "capture was attempted")
@@ -109,13 +112,13 @@ func TestCoreActionTelemetryCaptureFailure(t *testing.T) {
 }
 
 func TestCoreActionTelemetryScopedMutations(t *testing.T) {
-	store := openAuthTestDB(t)
+	store := testfix.OpenStore(t)
 	project, err := store.CreateProject(t.Context(), "example-project")
 	require.NoError(t, err)
-	root := createScopedAuthIssue(t, store, project.ID, "Example task", nil)
-	_ = withScopedAuthorizationTestPrincipal(t, store, project, root)
+	root := testfix.CreateIssue(t, store, project.ID, "Example task", nil)
+	_ = httpd.WithPrincipal(t.Context(), httpd.PrincipalFromAPIToken(testfix.CreateScopedToken(t, store, project, root)))
 	reporter := &fakeTelemetryReporter{}
-	server := NewServer(ServerConfig{DB: store, Telemetry: reporter, Auth: config.AuthConfig{Token: "bootstrap-token", RequireTokenIdentity: true}})
+	server := NewServer(httpd.Config{DB: store, Telemetry: reporter, Auth: config.AuthConfig{Token: "bootstrap-token", RequireTokenIdentity: true}})
 	t.Cleanup(func() { _ = server.Close() })
 	post := func(path, body string) api.MutationResponse {
 		t.Helper()
@@ -140,7 +143,7 @@ func TestCoreActionTelemetryScopedMutations(t *testing.T) {
 
 func TestCoreActionTelemetryRejectsClientPosts(t *testing.T) {
 	reporter := &fakeTelemetryReporter{}
-	server := newTelemetryTestServer(t, reporter, Principal{Kind: PrincipalWebLocal})
+	server := newTelemetryTestServer(t, reporter, httpd.Principal{Kind: httpd.PrincipalWebLocal})
 	for _, event := range []string{"issue_created", "issue_closed", "setup_finished", "sync_failed"} {
 		response := server.post(t.Context(), t, fmt.Sprintf(`{"event":%q,"properties":{"surface":"web"}}`, event))
 		require.Equal(t, 400, response.Code)

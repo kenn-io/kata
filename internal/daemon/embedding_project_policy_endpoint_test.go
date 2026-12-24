@@ -10,8 +10,10 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+
 	"go.kenn.io/kata/internal/config"
-	"go.kenn.io/kata/internal/daemon"
+	"go.kenn.io/kata/internal/daemon/daemontest"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/embedding"
 	"go.kenn.io/kata/internal/testenv"
@@ -33,7 +35,7 @@ func TestEmbeddingProjectPolicySearchEndpoint(t *testing.T) {
 	key := emb.Generation().Fingerprint()
 	require.NoError(t, idx.EnsureBuilding(t.Context(), key, emb.Generation()))
 	require.NoError(t, idx.CutOver(t.Context(), key))
-	env := testenv.New(t, func(cfg *daemon.ServerConfig) {
+	env := testenv.New(t, func(cfg *httpd.Config) {
 		cfg.Embedder = emb
 		cfg.VectorIndex = idx
 		cfg.EmbeddingProjectAllowed = func(context.Context, string) (bool, error) { return false, nil }
@@ -43,10 +45,10 @@ func TestEmbeddingProjectPolicySearchEndpoint(t *testing.T) {
 	_, _, err = env.DB.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: project.ID, Title: "example task", Author: "tester"})
 	require.NoError(t, err)
 	for _, mode := range []string{"semantic", "hybrid"} {
-		resp, body := envGetRaw(t, env, projectPath(project.ID)+"/search?q=example&mode="+mode)
+		resp, body := envGetRaw(t, env, daemontest.ProjectPath(project.ID)+"/search?q=example&mode="+mode)
 		require.Equal(t, http.StatusServiceUnavailable, resp.StatusCode, string(body))
 	}
-	resp, body := envGetRaw(t, env, projectPath(project.ID)+"/search?q=example&mode=auto")
+	resp, body := envGetRaw(t, env, daemontest.ProjectPath(project.ID)+"/search?q=example&mode=auto")
 	require.Equal(t, http.StatusOK, resp.StatusCode, string(body))
 	require.Contains(t, string(body), "example task")
 	require.Contains(t, string(body), `"degraded":true`)
@@ -59,14 +61,14 @@ func TestEmbeddingProjectPolicyErrorSearchEndpoint(t *testing.T) {
 	idx, err := vector.Open(t.Context(), filepath.Join(t.TempDir(), "vectors.db"))
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, idx.Close()) })
-	env := testenv.New(t, func(cfg *daemon.ServerConfig) {
+	env := testenv.New(t, func(cfg *httpd.Config) {
 		cfg.Embedder = emb
 		cfg.VectorIndex = idx
 		cfg.EmbeddingProjectAllowed = func(context.Context, string) (bool, error) { return false, errors.New("internal policy detail") }
 	})
 	project, err := env.DB.CreateProject(t.Context(), "example-project")
 	require.NoError(t, err)
-	resp, body := envGetRaw(t, env, projectPath(project.ID)+"/search?q=example&mode=semantic")
+	resp, body := envGetRaw(t, env, daemontest.ProjectPath(project.ID)+"/search?q=example&mode=semantic")
 	require.Equal(t, http.StatusServiceUnavailable, resp.StatusCode, string(body))
 	require.Contains(t, string(body), "semantic search is unavailable for this project")
 	require.NotContains(t, string(body), "internal policy detail")

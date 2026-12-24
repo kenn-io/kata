@@ -25,16 +25,22 @@ import (
 	"time"
 	"uuid"
 
+	"go.kenn.io/kata/internal/db/sqlitestore"
+
 	"github.com/spf13/cobra"
+	kitdaemon "go.kenn.io/kit/daemon"
+	"go.kenn.io/kit/embedlocal"
+	"go.kenn.io/kit/safefileio"
+
 	"go.kenn.io/kata/internal/activity"
 	"go.kenn.io/kata/internal/agentsview"
 	"go.kenn.io/kata/internal/client"
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/daemon"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/daemonruntime"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/pgstore"
-	"go.kenn.io/kata/internal/db/sqlitestore"
 	"go.kenn.io/kata/internal/db/storeopen"
 	"go.kenn.io/kata/internal/docbank"
 	"go.kenn.io/kata/internal/embedding"
@@ -56,9 +62,6 @@ import (
 	"go.kenn.io/kata/internal/version"
 	kataweb "go.kenn.io/kata/internal/web"
 	kataclient "go.kenn.io/kata/pkg/client"
-	kitdaemon "go.kenn.io/kit/daemon"
-	"go.kenn.io/kit/embedlocal"
-	"go.kenn.io/kit/safefileio"
 )
 
 func newDaemonCmd() *cobra.Command {
@@ -631,13 +634,13 @@ func writeDaemonWebURL(w io.Writer, webURL string) error {
 
 func effectiveDaemonListen(listen string) (string, error) {
 	if listen != "" {
-		return daemon.ResolveInterfaceListen(listen)
+		return httpd.ResolveInterfaceListen(listen)
 	}
 	dcfg, err := config.ReadDaemonConfig()
 	if err != nil {
 		return "", err
 	}
-	return daemon.ResolveInterfaceListen(effectiveDaemonListenWithConfig(listen, dcfg))
+	return httpd.ResolveInterfaceListen(effectiveDaemonListenWithConfig(listen, dcfg))
 }
 
 func effectiveDaemonListenWithConfig(listen string, dcfg *config.DaemonConfig) string {
@@ -1123,7 +1126,7 @@ func preflightDaemonStartup(ctx context.Context, listen string, insecureReadonly
 			dcfg.Sources["listen"] = "PORT"
 		}
 	}
-	listen, err = daemon.ResolveInterfaceListen(effectiveDaemonListenWithConfig(listen, dcfg))
+	listen, err = httpd.ResolveInterfaceListen(effectiveDaemonListenWithConfig(listen, dcfg))
 	if err != nil {
 		return daemonStartupPreflight{}, err
 	}
@@ -1157,12 +1160,12 @@ func preflightDaemonStartup(ctx context.Context, listen string, insecureReadonly
 	if dcfg.Auth.Source == "generated_file" || dcfg.Auth.Source == "persisted_file" {
 		dcfg.Sources["auth"] = dcfg.Auth.Source
 	}
-	if err := daemon.CheckAuthStartup(listen, dcfg.Auth, insecureReadonly); err != nil {
+	if err := httpd.CheckAuthStartup(listen, dcfg.Auth, insecureReadonly); err != nil {
 		return daemonStartupPreflight{}, err
 	}
 	if dcfg.Web.Listen != "" {
 		trustedProxySession := trustedProxyBrowserSession(endpoint, dcfg.Web, dcfg.Auth)
-		if err := daemon.CheckWebStartup(dcfg.Web.Listen, dcfg.Auth, insecureReadonly, trustedProxySession); err != nil {
+		if err := httpd.CheckWebStartup(dcfg.Web.Listen, dcfg.Auth, insecureReadonly, trustedProxySession); err != nil {
 			return daemonStartupPreflight{}, err
 		}
 	}
@@ -1394,9 +1397,9 @@ func newAutostartIdleController(
 	dcfg config.DaemonConfig,
 	autostart bool,
 	daemonEndpoint kitdaemon.Endpoint,
-	webEndpoint daemon.WebEndpoint,
+	webEndpoint httpd.WebEndpoint,
 	onIdle func(timeout time.Duration),
-) (*daemon.IdleController, bool, error) {
+) (*httpd.IdleController, bool, error) {
 	timeout, err := dcfg.AutostartIdleTimeoutDuration()
 	if err != nil {
 		return nil, false, err
@@ -1404,14 +1407,14 @@ func newAutostartIdleController(
 	if !autostart || timeout == 0 {
 		return nil, false, nil
 	}
-	if !daemon.AutostartIdleShutdownEligible(daemonEndpoint, webEndpoint, dcfg) {
+	if !httpd.AutostartIdleShutdownEligible(daemonEndpoint, webEndpoint, dcfg) {
 		return nil, true, nil
 	}
 	return newDaemonIdleController(timeout, func() { onIdle(timeout) }), false, nil
 }
 
 // newDaemonIdleController is a var so tests can wait less than the config floor.
-var newDaemonIdleController = daemon.NewIdleController
+var newDaemonIdleController = httpd.NewIdleController
 
 // announceIdleShutdown records why an auto-started daemon is exiting. The
 // detached daemon's stderr is its daemon.log, so this is the only trace of an
@@ -1494,10 +1497,10 @@ func runDaemonProcess(
 	listen = startup.Listen
 	ns := startup.Namespace
 	endpoint := startup.Endpoint
-	if msg, ok := daemon.TrustPrivateNetworkWarning(listen, dcfg.Auth); ok {
+	if msg, ok := httpd.TrustPrivateNetworkWarning(listen, dcfg.Auth); ok {
 		_, _ = fmt.Fprintln(diagnostics, msg)
 	}
-	if msg, ok := daemon.UnauthenticatedPrivateNetworkWritesWarning(listen, dcfg.Auth); ok {
+	if msg, ok := httpd.UnauthenticatedPrivateNetworkWritesWarning(listen, dcfg.Auth); ok {
 		_, _ = fmt.Fprintln(diagnostics, msg)
 	}
 	if dcfg.SocketActivation != "" {
@@ -1523,7 +1526,7 @@ func runDaemonProcess(
 	listener := startup.Listener
 	if listener == nil {
 		if endpoint.Network == kitdaemon.NetworkTCP && startup.Web.PublicOrigin == "" {
-			if preferred := daemon.PreferredRestartAddress(endpoint.Address, startedForRestartPrimary); preferred != "" {
+			if preferred := httpd.PreferredRestartAddress(endpoint.Address, startedForRestartPrimary); preferred != "" {
 				preferredEndpoint := endpoint
 				preferredEndpoint.Address = preferred
 				listener, err = listenPrimaryDaemon(ctx, preferredEndpoint, kitdaemon.WithRuntimeStore(runtimeStore))
@@ -1599,7 +1602,7 @@ func runDaemonProcess(
 		}
 	}()
 
-	rootSigning, err := daemon.LoadRootSigning(ctx, store, filepath.Join(ns.DataDir, "federation-root.key"))
+	rootSigning, err := httpd.LoadRootSigning(ctx, store, filepath.Join(ns.DataDir, "federation-root.key"))
 	if err != nil {
 		return fmt.Errorf("load root attribution signing key: %w", err)
 	}
@@ -1612,7 +1615,7 @@ func runDaemonProcess(
 	}
 
 	runtimeEndpoint := runtimeEndpointForListener(endpoint, listener)
-	webEndpoint, err := daemon.ResolveWebEndpoint(daemon.WebEndpointOptions{
+	webEndpoint, err := httpd.ResolveWebEndpoint(httpd.WebEndpointOptions{
 		NamespaceID: ns.DBHash,
 		ReuseAddr:   startedForRestartWeb,
 		GOOS:        runtime.GOOS,
@@ -1627,7 +1630,7 @@ func runDaemonProcess(
 	}
 	if restart != nil && startup.Web.PublicOrigin == "" {
 		if webEndpoint.Shared {
-			if daemon.PreferredRestartAddress(endpoint.Address, runtimeEndpoint.Address) != "" {
+			if httpd.PreferredRestartAddress(endpoint.Address, runtimeEndpoint.Address) != "" {
 				restart.primaryAddr = runtimeEndpoint.Address
 			}
 		} else if !webEndpoint.OriginStable {
@@ -1654,8 +1657,8 @@ func runDaemonProcess(
 	}
 	var acquireHookDrain hooks.AcquireActivity
 	var waitableDrainAdmission activity.WaitableAdmission
-	var idleHealth func() daemon.IdleSnapshot
-	var idleAdmission daemon.IdleForegroundAdmission
+	var idleHealth func() httpd.IdleSnapshot
+	var idleAdmission httpd.IdleForegroundAdmission
 	if idleController != nil {
 		acquireHookDrain = idleController.DrainAdmission()
 		waitableDrainAdmission = idleController.WaitableDrainAdmission()
@@ -1722,7 +1725,7 @@ func runDaemonProcess(
 	if !releaseAssets {
 		webCapabilities = append(webCapabilities, daemonruntime.WebCapabilityPlaceholderAssets)
 	}
-	webRuntime, err := daemon.NewWebRuntime(daemon.WebRuntimeOptions{
+	webRuntime, err := httpd.NewWebRuntime(httpd.WebRuntimeOptions{
 		Origin:       webEndpoint.Origin,
 		OriginStable: webEndpoint.OriginStable,
 		Capabilities: webCapabilities,
@@ -1730,7 +1733,7 @@ func runDaemonProcess(
 	if err != nil {
 		return err
 	}
-	webSessions, err := daemon.NewWebSessionManager(daemon.WebSessionManagerConfig{
+	webSessions, err := httpd.NewWebSessionManager(httpd.WebSessionManagerConfig{
 		Origin:       webEndpoint.Origin,
 		OriginStable: webEndpoint.OriginStable,
 		InstanceID:   ns.DBHash,
@@ -1805,8 +1808,8 @@ func runDaemonProcess(
 		}
 	}
 	workers.Go(func() { disp.SeedPruner(ctx) })
-	broadcaster := daemon.NewEventBroadcaster()
-	publisher := daemon.NewEventPublisher(broadcaster, disp)
+	broadcaster := httpd.NewEventBroadcaster()
+	publisher := httpd.NewEventPublisher(broadcaster, disp)
 	embedder, vectorIndex, reconcilerHealth, embeddingWake, err := startEmbeddingReconciler(
 		ctx, workers, waitableDrainAdmission, dcfg.Search.Embeddings, startup.Embedder, startup.VectorsPath, store, broadcaster, daemonLog, publisher,
 	)
@@ -1862,7 +1865,7 @@ func runDaemonProcess(
 	federationRetries := federation.NewSyncRetries()
 	federationWakes := federation.NewWakeQueue()
 	federationWake := federationWakes.WakeAll
-	cronRecorder := daemon.NewCronDispatchRecorder()
+	cronRecorder := httpd.NewCronDispatchRecorder()
 	startDueNotificationSweeper(
 		ctx, workers, waitableDrainAdmission, store, publisher, settings.Timezone, daemonLog, cronRecorder,
 	)
@@ -1930,7 +1933,7 @@ func runDaemonProcess(
 		DefaultTimezone: settings.Timezone,
 	})
 	externalRootEventSinkFrom := func(event db.Event, fork activity.Admission) {
-		broadcaster.Broadcast(daemon.StreamMsg{Kind: "event", Event: &event, ProjectID: event.ProjectID})
+		broadcaster.Broadcast(httpd.StreamMsg{Kind: "event", Event: &event, ProjectID: event.ProjectID})
 		hooks.EnqueueFrom(disp, event, fork)
 	}
 	externalRootEventSink := func(event db.Event) { externalRootEventSinkFrom(event, nil) }
@@ -2039,7 +2042,7 @@ func runDaemonProcess(
 	// Start the Events worker only after the last fallible startup step, so an
 	// earlier failure cannot leave it running past the store closing.
 	mcpEvents, mcpEventsReason := startDaemonMCPEvents(ctx, workers, dcfg, ns.DBHash, store, broadcaster, daemonLog)
-	srv := daemon.NewServer(daemon.ServerConfig{
+	srv := daemon.NewServer(httpd.Config{
 		CronExecution:             dcfg.Cron,
 		LocalEmbeddings:           localSetup,
 		EmbeddingsOff:             dcfg.Search.Embeddings.Off,
@@ -2108,7 +2111,7 @@ func runDaemonProcess(
 		ExternalRootWake:       externalRootWake,
 		FederationPushPending:  federation.DirectSpokePushPending(store, publisher.Events),
 		FederationHubClient:    federation.CredentialHTTPClient,
-		CloseThrottle: daemon.CloseThrottlePolicy{
+		CloseThrottle: httpd.CloseThrottlePolicy{
 			SiblingBurstEnabled: dcfg.Close.Throttle.ThrottleEnabled(),
 			SiblingBurstWindow:  closeThrottleWindow,
 		},
@@ -2160,14 +2163,14 @@ func runDaemonProcess(
 		returnErr = errors.Join(returnErr, result.Err())
 	}()
 
-	mainPolicy := daemon.ListenerPolicy{Kind: daemon.ListenerSocket}
+	mainPolicy := httpd.ListenerPolicy{Kind: httpd.ListenerSocket}
 	if err := backups.Start(dcfg.Backup); err != nil {
 		return err
 	}
-	bindings := []daemon.ListenerBinding{{Listener: listener, Policy: mainPolicy}}
+	bindings := []httpd.ListenerBinding{{Listener: listener, Policy: mainPolicy}}
 	if webEndpoint.Shared {
-		bindings[0].Policy = daemon.ListenerPolicy{
-			Kind:                  daemon.ListenerSharedTCP,
+		bindings[0].Policy = httpd.ListenerPolicy{
+			Kind:                  httpd.ListenerSharedTCP,
 			Origin:                webEndpoint.Origin,
 			BackendAuthority:      runtimeEndpoint.Address,
 			AllowedHosts:          append([]string(nil), dcfg.Web.AllowedHosts...),
@@ -2176,10 +2179,10 @@ func runDaemonProcess(
 			WebAuthentication:     webAuthentication,
 		}
 	} else {
-		bindings = append(bindings, daemon.ListenerBinding{
+		bindings = append(bindings, httpd.ListenerBinding{
 			Listener: webEndpoint.Listener,
-			Policy: daemon.ListenerPolicy{
-				Kind:                  daemon.ListenerBrowser,
+			Policy: httpd.ListenerPolicy{
+				Kind:                  httpd.ListenerBrowser,
 				Origin:                webEndpoint.Origin,
 				RequireBrowserSession: true,
 				AllowLocalSession:     allowLocalSession,
@@ -2196,7 +2199,7 @@ func runDaemonProcess(
 		}
 		defer func() { _ = ingress.Close() }()
 		federationIngressAddress = ingress.Addr().String()
-		bindings = append(bindings, daemon.ListenerBinding{Listener: ingress, Policy: daemon.ListenerPolicy{Kind: daemon.ListenerFederation}})
+		bindings = append(bindings, httpd.ListenerBinding{Listener: ingress, Policy: httpd.ListenerPolicy{Kind: httpd.ListenerFederation}})
 	}
 	var runtimeFile string
 	defer func() {
@@ -2227,13 +2230,13 @@ func runDaemonProcess(
 	}
 	httpHandlersJoined = false
 	serveErr := srv.ServeListenersWithLifecycle(ctx, onReady, shutdown.Trigger, bindings...)
-	httpHandlersJoined = !errors.Is(serveErr, daemon.ErrHTTPHandlersUnjoined)
+	httpHandlersJoined = !errors.Is(serveErr, httpd.ErrHTTPHandlersUnjoined)
 	shutdown.HTTPHandlersDone(httpHandlersJoined)
 	shutdown.Trigger()
 	if runtimeFile != "" {
 		_ = os.Remove(runtimeFile)
 	}
-	if errors.Is(serveErr, daemon.ErrHTTPHandlersUnjoined) {
+	if errors.Is(serveErr, httpd.ErrHTTPHandlersUnjoined) {
 		closeDependencies = false
 	}
 	if errors.Is(serveErr, errDaemonStoppingBeforeReady) {
@@ -2247,10 +2250,10 @@ func startDueNotificationSweeper(
 	workers *daemonWorkerGroup,
 	drainAdmission activity.WaitableAdmission,
 	store db.Storage,
-	publisher daemon.EventPublisher,
+	publisher httpd.EventPublisher,
 	defaultTimezone func() string,
 	daemonLog *log.Logger,
-	cronRecorder *daemon.CronDispatchRecorder,
+	cronRecorder *httpd.CronDispatchRecorder,
 ) {
 	sweeper := daemon.NewDueNotificationSweeper(store, publisher, "")
 	sweeper.LiveDefaultTimezone = defaultTimezone
@@ -2271,7 +2274,7 @@ func startAssignmentSweeper(
 	workers *daemonWorkerGroup,
 	drainAdmission activity.WaitableAdmission,
 	store db.Storage,
-	publisher daemon.EventPublisher,
+	publisher httpd.EventPublisher,
 	daemonLog *log.Logger,
 ) {
 	sweeper := daemon.NewAssignmentSweeper(store, publisher)
@@ -2290,7 +2293,7 @@ func startExternalRootEventWake(
 	ctx context.Context,
 	workers *daemonWorkerGroup,
 	store db.Storage,
-	bcast *daemon.EventBroadcaster,
+	bcast *httpd.EventBroadcaster,
 	wake func(int64),
 ) {
 	if workers == nil || store == nil || bcast == nil || wake == nil {
@@ -2300,7 +2303,7 @@ func startExternalRootEventWake(
 		"issue.commented": true, "issue.comment_edited": true, "issue.updated": true, db.RepeatedImportEventType: true,
 		"issue.metadata_updated": true, "issue.closed": true, "issue.reopened": true,
 	}
-	sub := bcast.Subscribe(daemon.SubFilter{})
+	sub := bcast.Subscribe(httpd.SubFilter{})
 	workers.Go(func() {
 		defer sub.Unsub()
 		for ctx.Err() == nil {
@@ -2332,7 +2335,7 @@ func startExternalRootEventWake(
 			}
 			sub.Unsub()
 			if ctx.Err() == nil {
-				sub = bcast.Subscribe(daemon.SubFilter{})
+				sub = bcast.Subscribe(httpd.SubFilter{})
 			}
 		}
 	})
@@ -2446,7 +2449,7 @@ func startFederationRunner(
 	workers *daemonWorkerGroup,
 	drainAdmission activity.WaitableAdmission,
 	store db.Storage,
-	publisher daemon.EventPublisher,
+	publisher httpd.EventPublisher,
 	daemonLog *log.Logger,
 	retries *federation.SyncRetries,
 	wake *federation.WakeQueue,
@@ -2454,7 +2457,7 @@ func startFederationRunner(
 	onSpokeResult func(string, int64, error),
 	onSyncComplete ...func(),
 ) {
-	forwardWakes := daemon.SubscribeFederationWakes(publisher.Broadcaster, store, wake.WakeProject, wake.WakeAll)
+	forwardWakes := httpd.SubscribeFederationWakes(publisher.Broadcaster, store, wake.WakeProject, wake.WakeAll)
 	workers.Go(func() { forwardWakes(ctx) })
 	runner := &federation.Runner{
 		DB:                store,
@@ -2573,10 +2576,10 @@ func startEmbeddingReconciler(
 	embedder *embedding.Client,
 	vectorsPath string,
 	store db.Storage,
-	bcast *daemon.EventBroadcaster,
+	bcast *httpd.EventBroadcaster,
 	daemonLog *log.Logger,
-	publishers ...daemon.EventPublisher,
-) (*embedding.Client, *vector.Index, func() daemon.ReconcilerHealth, func(), error) {
+	publishers ...httpd.EventPublisher,
+) (*embedding.Client, *vector.Index, func() httpd.ReconcilerHealth, func(), error) {
 	if embedder == nil {
 		return nil, nil, nil, nil, nil
 	}
@@ -2584,7 +2587,7 @@ func startEmbeddingReconciler(
 	if err != nil {
 		return nil, nil, nil, nil, fmt.Errorf("embedding index: %w", err)
 	}
-	publisher := daemon.NewEventPublisher(bcast, nil)
+	publisher := httpd.NewEventPublisher(bcast, nil)
 	if len(publishers) > 0 {
 		publisher = publishers[0]
 	}
@@ -2606,10 +2609,10 @@ func startEmbeddingReconciler(
 func startEmbeddingNudge(
 	ctx context.Context,
 	workers *daemonWorkerGroup,
-	bcast *daemon.EventBroadcaster,
+	bcast *httpd.EventBroadcaster,
 	r *daemon.Reconciler,
 ) {
-	sub := bcast.Subscribe(daemon.SubFilter{})
+	sub := bcast.Subscribe(httpd.SubFilter{})
 	workers.Go(func() {
 		defer sub.Unsub()
 		for {
@@ -2646,7 +2649,7 @@ func startGitHubSyncRunner(
 	drainAdmission activity.WaitableAdmission,
 	store db.Storage,
 	fetcher githubsync.Fetcher,
-	publisher daemon.EventPublisher,
+	publisher httpd.EventPublisher,
 	daemonLog *log.Logger,
 	progress *githubsync.ProgressTracker,
 ) func() {
@@ -2681,7 +2684,7 @@ func startNotionSyncRunner(
 	drainAdmission activity.WaitableAdmission,
 	store db.Storage,
 	fetcher notionsync.Fetcher,
-	publisher daemon.EventPublisher,
+	publisher httpd.EventPublisher,
 	daemonLog *log.Logger,
 	progress *issuesync.ProgressTracker,
 ) func() {
@@ -2711,7 +2714,7 @@ func startPlaneSyncRunner(
 	drainAdmission activity.WaitableAdmission,
 	store db.Storage,
 	fetcher planesync.Fetcher,
-	publisher daemon.EventPublisher,
+	publisher httpd.EventPublisher,
 	daemonLog *log.Logger,
 	progress *issuesync.ProgressTracker,
 ) func() {
@@ -2740,7 +2743,7 @@ func startTwentySyncRunner(
 	drainAdmission activity.WaitableAdmission,
 	store db.Storage,
 	fetcher twentysync.Fetcher,
-	publisher daemon.EventPublisher,
+	publisher httpd.EventPublisher,
 	daemonLog *log.Logger,
 	progress *issuesync.ProgressTracker,
 ) func() {
@@ -2770,7 +2773,7 @@ func startLinearSyncRunner(
 	drainAdmission activity.WaitableAdmission,
 	store db.Storage,
 	fetcher linearsync.Fetcher,
-	publisher daemon.EventPublisher,
+	publisher httpd.EventPublisher,
 	daemonLog *log.Logger,
 	progress *issuesync.ProgressTracker,
 ) func() {
@@ -2800,7 +2803,7 @@ func startTodoistSyncRunner(
 	drainAdmission activity.WaitableAdmission,
 	store db.Storage,
 	fetcher todoistsync.Fetcher,
-	publisher daemon.EventPublisher,
+	publisher httpd.EventPublisher,
 	daemonLog *log.Logger,
 	progress *issuesync.ProgressTracker,
 ) func() {

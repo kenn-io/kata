@@ -10,8 +10,9 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
 	"go.kenn.io/kata/internal/api"
-	"go.kenn.io/kata/internal/daemon"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/federationcoord"
 	"go.kenn.io/kata/internal/testenv"
@@ -92,7 +93,7 @@ func (showClaimClearWaitStore) ClearClaimStatusRefreshError(ctx context.Context,
 }
 
 func TestShowIssueClaimSpokeKeepsCommittedRefreshWhenClearingTimesOut(t *testing.T) {
-	spoke := testenv.New(t, func(cfg *daemon.ServerConfig) {
+	spoke := testenv.New(t, func(cfg *httpd.Config) {
 		cfg.DB = showClaimClearWaitStore{Storage: cfg.DB}
 	})
 	project, issue := createShowClaimSpokeProject(t, spoke)
@@ -119,7 +120,7 @@ func TestShowIssueClaimSpokeKeepsCommittedRefreshWhenClearingTimesOut(t *testing
 // when clearing the old failure marker runs out of budget; otherwise a spoke
 // clock ahead of the hub shows the active lease as expired.
 func TestShowIssueClaimSpokeKeepsHubClockWhenClearingTimesOut(t *testing.T) {
-	spoke := testenv.New(t, func(cfg *daemon.ServerConfig) {
+	spoke := testenv.New(t, func(cfg *httpd.Config) {
 		cfg.DB = showClaimClearWaitStore{Storage: cfg.DB}
 	})
 	project, issue := createShowClaimSpokeProject(t, spoke)

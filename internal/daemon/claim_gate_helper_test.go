@@ -17,6 +17,7 @@ import (
 
 	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/config"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/sqlitestore"
 	"go.kenn.io/kata/internal/testfix"
@@ -28,7 +29,7 @@ func TestClaimGateHelperBypassesProjectsWithoutEnabledFederation(t *testing.T) {
 	store := openClaimGateHelperDB(t)
 	project, issue := createClaimGateHelperIssue(t, store)
 
-	err := requireFederatedIssueClaim(ctx, ServerConfig{DB: store}, project.ID, issue, "agent")
+	err := requireFederatedIssueClaim(ctx, httpd.Config{DB: store}, project.ID, issue, "agent")
 
 	require.NoError(t, err)
 }
@@ -39,7 +40,7 @@ func TestClaimGateHelperHubAllowsUnclaimedIssue(t *testing.T) {
 	project, issue := createClaimGateHelperIssue(t, store)
 	enableClaimGateHelperHub(t, store, project.ID)
 
-	err := requireFederatedIssueClaim(ctx, ServerConfig{DB: store}, project.ID, issue, "agent")
+	err := requireFederatedIssueClaim(ctx, httpd.Config{DB: store}, project.ID, issue, "agent")
 	require.NoError(t, err)
 }
 
@@ -62,7 +63,7 @@ func TestClaimGateHelperHubDeniesOtherLiveClaimHolder(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	err = requireFederatedIssueClaim(ctx, ServerConfig{DB: store}, project.ID, issue, "agent")
+	err = requireFederatedIssueClaim(ctx, httpd.Config{DB: store}, project.ID, issue, "agent")
 	assertClaimGateHelperAPIError(t, err, http.StatusConflict, "claim_denied")
 }
 
@@ -84,7 +85,7 @@ func TestClaimGateHelperPendingClaimDoesNotBlockUnclaimedIssue(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	err = requireFederatedIssueClaim(ctx, ServerConfig{DB: store}, project.ID, issue, "agent")
+	err = requireFederatedIssueClaim(ctx, httpd.Config{DB: store}, project.ID, issue, "agent")
 
 	require.NoError(t, err)
 }
@@ -122,7 +123,7 @@ func TestClaimGateHelperSpokeRefreshesHubStatusBeforeCheckingCache(t *testing.T)
 	t.Cleanup(hub.Close)
 	enableClaimGateHelperSpoke(t, store, project, hub.URL, 99)
 
-	err := requireFederatedIssueClaim(ctx, ServerConfig{DB: store}, project.ID, issue, "agent")
+	err := requireFederatedIssueClaim(ctx, httpd.Config{DB: store}, project.ID, issue, "agent")
 
 	require.NoError(t, err)
 	assert.True(t, called)
@@ -159,7 +160,7 @@ func TestClaimGateHelperSpokeTransportFailureFallsBackToCachedClaim(t *testing.T
 		HubNow: time.Now().UTC(),
 	}))
 
-	err := requireFederatedIssueClaim(ctx, ServerConfig{DB: store}, project.ID, issue, "agent")
+	err := requireFederatedIssueClaim(ctx, httpd.Config{DB: store}, project.ID, issue, "agent")
 
 	require.NoError(t, err)
 }
@@ -195,7 +196,7 @@ func TestClaimGateHelperRelayOfflineResponseFallsBackToCachedClaim(t *testing.T)
 		HubNow: now,
 	}))
 
-	err := requireFederatedIssueClaim(ctx, ServerConfig{DB: store}, project.ID, issue, "agent")
+	err := requireFederatedIssueClaim(ctx, httpd.Config{DB: store}, project.ID, issue, "agent")
 
 	require.NoError(t, err, "a relay's offline status is equivalent to transport unavailability for cached gate state")
 	status, err := store.ClaimStatusReadOnly(ctx, project.ID, issue.UID, now)
@@ -266,7 +267,7 @@ func TestClaimGateHelperTwoRelaysPreserveOfflineFallbackAndErrors(t *testing.T) 
 				HubNow: now,
 			}))
 
-			err := requireFederatedIssueClaim(ctx, ServerConfig{DB: leafStore}, leafProject.ID, issue, "agent")
+			err := requireFederatedIssueClaim(ctx, httpd.Config{DB: leafStore}, leafProject.ID, issue, "agent")
 			if tt.offline {
 				require.NoError(t, err, "offline status must survive both relays so the leaf can use its cached lease")
 				status, statusErr := leafStore.ClaimStatusReadOnly(ctx, leafProject.ID, issue.UID, now)
@@ -289,7 +290,7 @@ func TestShowClaimActorThroughRelay(t *testing.T) {
 	}))
 	t.Cleanup(root.Close)
 	enableClaimGateHelperSpoke(t, relay, relayProject, root.URL, 99)
-	body, err := handleClaimStatus(t.Context(), ServerConfig{DB: relay}, relayProject.ID, issue.UID, "bob")
+	body, err := handleClaimStatus(t.Context(), httpd.Config{DB: relay}, relayProject.ID, issue.UID, "bob")
 	require.NoError(t, err)
 	assert.Equal(t, "alice", body.TimedClaimActor)
 }
@@ -304,7 +305,7 @@ func newClaimGateHelperStatusServer(t *testing.T, store *sqlitestore.Store, proj
 			return
 		}
 		ref := strings.TrimSuffix(r.URL.Path[start+len(issueMarker):], "/lease")
-		body, err := handleClaimStatus(r.Context(), ServerConfig{DB: store}, projectID, ref, "")
+		body, err := handleClaimStatus(r.Context(), httpd.Config{DB: store}, projectID, ref, "")
 		if err != nil {
 			if apiErr, ok := errors.AsType[*api.APIError](err); ok {
 				api.WriteEnvelope(w, apiErr.Status, apiErr.Code, apiErr.Message)
@@ -346,7 +347,7 @@ func TestClaimGateHelperSpokeHubNotFoundFallsBackForPendingPushIssue(t *testing.
 				require.True(t, kept)
 			}
 
-			err := requireFederatedIssueClaim(ctx, ServerConfig{DB: store}, project.ID, issue, "agent")
+			err := requireFederatedIssueClaim(ctx, httpd.Config{DB: store}, project.ID, issue, "agent")
 
 			require.NoError(t, err)
 		})
@@ -375,7 +376,7 @@ func TestClaimGateHelperSpokeHubNotFoundStillFailsAfterIssuePushed(t *testing.T)
 	require.NotEmpty(t, events)
 	require.NoError(t, store.AdvanceFederationPushCursor(ctx, project.ID, events[len(events)-1].ID))
 
-	err = requireFederatedIssueClaim(ctx, ServerConfig{DB: store}, project.ID, issue, "agent")
+	err = requireFederatedIssueClaim(ctx, httpd.Config{DB: store}, project.ID, issue, "agent")
 
 	assertClaimGateHelperAPIError(t, err, http.StatusNotFound, "hub_claim_failed")
 }
@@ -398,7 +399,7 @@ func TestClaimGateHelperSpokeHubProjectNotFoundStillFailsForPendingPushIssue(t *
 	t.Cleanup(hub.Close)
 	enableClaimGateHelperSpoke(t, store, project, hub.URL, 99)
 
-	err := requireFederatedIssueClaim(ctx, ServerConfig{DB: store}, project.ID, issue, "agent")
+	err := requireFederatedIssueClaim(ctx, httpd.Config{DB: store}, project.ID, issue, "agent")
 
 	assertClaimGateHelperAPIError(t, err, http.StatusNotFound, "hub_claim_failed")
 }
@@ -429,7 +430,7 @@ func TestClaimGateHelperPushSpokeUsesBoundActorForGate(t *testing.T) {
 		HubNow: time.Now().UTC(),
 	}))
 
-	err := requireFederatedIssueClaim(ctx, ServerConfig{DB: store}, project.ID, issue, "client-actor")
+	err := requireFederatedIssueClaim(ctx, httpd.Config{DB: store}, project.ID, issue, "client-actor")
 
 	require.NoError(t, err)
 }
@@ -460,7 +461,7 @@ func TestClaimGateHelperPullOnlySpokeRejectsEvenWithCachedClaim(t *testing.T) {
 		HubNow: time.Now().UTC(),
 	}))
 
-	err := requireFederatedIssueClaim(ctx, ServerConfig{DB: store}, project.ID, issue, "agent")
+	err := requireFederatedIssueClaim(ctx, httpd.Config{DB: store}, project.ID, issue, "agent")
 
 	assertClaimGateHelperAPIError(t, err, http.StatusConflict, "federated_read_only")
 }
@@ -557,7 +558,7 @@ func TestRequireDeletedHistoryAccessMapsRefusalsToNotFoundAndKeepsHubErrors(t *t
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			ctx := t.Context()
-			ctx = context.WithValue(ctx, hubBusyKey{}, true)
+			ctx = context.WithValue(ctx, httpd.HubBusyKey{}, true)
 			store := openClaimGateHelperDB(t)
 			project, issue := createClaimGateHelperIssue(t, store)
 			if tt.hubStatus == 0 {
@@ -574,7 +575,7 @@ func TestRequireDeletedHistoryAccessMapsRefusalsToNotFoundAndKeepsHubErrors(t *t
 				enableClaimGateHelperSpoke(t, store, project, hub.URL, 99)
 			}
 
-			err := requireDeletedHistoryAccess(ctx, ServerConfig{DB: store}, project.ID, issue, "agent")
+			err := requireDeletedHistoryAccess(ctx, httpd.Config{DB: store}, project.ID, issue, "agent")
 
 			assertClaimGateHelperAPIError(t, err, tt.wantStatus, tt.wantCode)
 		})

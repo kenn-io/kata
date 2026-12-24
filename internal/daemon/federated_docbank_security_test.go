@@ -15,8 +15,10 @@ import (
 	"uuid"
 
 	"github.com/stretchr/testify/require"
+
 	"go.kenn.io/kata/internal/config"
-	"go.kenn.io/kata/internal/daemon"
+	"go.kenn.io/kata/internal/daemon/daemontest"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/docbank"
 	"go.kenn.io/kata/internal/docbank/docbanktest"
@@ -26,21 +28,21 @@ import (
 
 type rejectingDocbankFence struct{}
 
-func (rejectingDocbankFence) AuthorizeFederation(context.Context, daemon.HostFederationAccessRequest) (daemon.HostFederationAccessDecision, error) {
-	return daemon.HostFederationAccessDecision{TransactionFence: func(context.Context, db.Transaction) error { return daemon.ErrHostAccessDenied }}, nil
+func (rejectingDocbankFence) AuthorizeFederation(context.Context, httpd.HostFederationAccessRequest) (httpd.HostFederationAccessDecision, error) {
+	return httpd.HostFederationAccessDecision{TransactionFence: func(context.Context, db.Transaction) error { return httpd.ErrHostAccessDenied }}, nil
 }
 
 func TestFederatedDocbankContentRejectsRelayLocalOrigin(t *testing.T) {
 	vault := docbanktest.New(t)
-	version := uuid.MustParse(linkVersion)
+	version := uuid.MustParse(daemontest.LinkVersion)
 	vault.Seed("/kata/relay-local.pdf", docbank.Node{ID: 42, Name: "relay-local.pdf", Kind: "file", CurrentVersionID: version}, map[uuid.UUID][]byte{version: []byte("relay-local bytes")})
-	credentials := newReplicaCredentialStore()
-	env := testenv.New(t, func(cfg *daemon.ServerConfig) {
+	credentials := daemontest.NewReplicaCredentialStore()
+	env := testenv.New(t, func(cfg *httpd.Config) {
 		cfg.Docbank = docbank.NewClient(vault.Server.URL, func() (string, error) { return "test-key", nil })
 		cfg.DocbankFolder = "/kata"
 		cfg.FederationCredentials = credentials
 	})
-	project, _ := seedProjectAndIssue(t, env)
+	project, _ := daemontest.SeedProjectAndIssue(t, env)
 	rootUID, err := uid.New()
 	require.NoError(t, err)
 	bindingUID, err := uid.New()
@@ -110,7 +112,7 @@ func TestDocbankOriginServiceRejectsBeforeIO(t *testing.T) {
 	for _, tc := range []struct {
 		name        string
 		wrongOrigin bool
-		access      daemon.HostFederationAccessController
+		access      httpd.HostFederationAccessController
 	}{
 		{name: "host fence"},
 		{name: "wrong origin", wrongOrigin: true},
@@ -128,10 +130,10 @@ func TestDocbankOriginServiceRejectsBeforeIO(t *testing.T) {
 	}
 }
 
-func testDocbankServiceDenial(t *testing.T, operation string, wrongOrigin bool, access ...daemon.HostFederationAccessController) {
+func testDocbankServiceDenial(t *testing.T, operation string, wrongOrigin bool, access ...httpd.HostFederationAccessController) {
 	t.Helper()
 	vault := docbanktest.New(t)
-	env := testenv.New(t, func(cfg *daemon.ServerConfig) {
+	env := testenv.New(t, func(cfg *httpd.Config) {
 		cfg.Docbank = docbank.NewClient(vault.Server.URL, func() (string, error) { return "test-key", nil })
 		cfg.DocbankFolder = "/kata"
 		if !wrongOrigin {
@@ -141,12 +143,12 @@ func testDocbankServiceDenial(t *testing.T, operation string, wrongOrigin bool, 
 			}
 		}
 	})
-	project, issue := seedProjectAndIssue(t, env)
+	project, issue := daemontest.SeedProjectAndIssue(t, env)
 	_, err := env.DB.EnableProjectFederation(t.Context(), project.ID, "operator")
 	require.NoError(t, err)
 	grant, err := env.DB.CreateFederationEnrollment(t.Context(), db.CreateFederationEnrollmentParams{ProjectID: &project.ID, SpokeInstanceUID: "01ARZ3NDEKTSV4RRFFQ69G5FAV", Token: "service-fixture-token", Capabilities: "pull,push", Actor: "operator"})
 	require.NoError(t, err)
-	version := uuid.MustParse(linkVersion)
+	version := uuid.MustParse(daemontest.LinkVersion)
 	vault.Seed("/kata/file.pdf", docbank.Node{ID: 42, Name: "file.pdf", Kind: "file", CurrentVersionID: version}, map[uuid.UUID][]byte{version: []byte("fixture")})
 	origin := env.DB.InstanceUID()
 	want := http.StatusForbidden
@@ -181,8 +183,8 @@ func testDocbankServiceDenial(t *testing.T, operation string, wrongOrigin bool, 
 // transaction also denied authority. It is not a completed denial decision.
 type unavailableDocbankFinalization struct{}
 
-func (unavailableDocbankFinalization) AuthorizeFederation(context.Context, daemon.HostFederationAccessRequest) (daemon.HostFederationAccessDecision, error) {
-	return daemon.HostFederationAccessDecision{TransactionFence: func(context.Context, db.Transaction) error {
-		return db.AfterTransactionRollback(daemon.ErrHostAccessDenied, func(context.Context) error { return errors.New("fixture recording unavailable") })
+func (unavailableDocbankFinalization) AuthorizeFederation(context.Context, httpd.HostFederationAccessRequest) (httpd.HostFederationAccessDecision, error) {
+	return httpd.HostFederationAccessDecision{TransactionFence: func(context.Context, db.Transaction) error {
+		return db.AfterTransactionRollback(httpd.ErrHostAccessDenied, func(context.Context) error { return errors.New("fixture recording unavailable") })
 	}}, nil
 }

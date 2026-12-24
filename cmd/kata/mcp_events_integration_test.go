@@ -22,6 +22,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/kata/internal/daemon"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/mcpevents"
 	"go.kenn.io/kata/internal/testenv"
@@ -106,7 +107,7 @@ func (r *signedReceiver) next(t *testing.T, match func(mcpevents.Envelope) bool)
 // withRunningEventsDaemon enables the daemon-owned Events service with a test
 // key provider, delivering to receiver, and runs its worker for the test.
 func withRunningEventsDaemon(t *testing.T, receiver *signedReceiver) testenv.Option {
-	return func(cfg *daemon.ServerConfig) {
+	return func(cfg *httpd.Config) {
 		roots := x509.NewCertPool()
 		roots.AddCert(receiver.server.Certificate())
 		service, err := mcpevents.NewService(t.Context(), mcpevents.ServiceConfig{
@@ -253,7 +254,7 @@ func TestMCPServeCronNotificationDeliversSignedWebhookThroughTheDaemon(t *testin
 	boundAt, err := time.Parse(time.RFC3339Nano, created["created_at"].(string))
 	require.NoError(t, err)
 	due := boundAt.Add(61 * time.Second)
-	require.NoError(t, daemon.NewDueNotificationSweeper(env.DB, daemon.NewEventPublisher(nil, nil), "UTC").RunOnce(t.Context(), due))
+	require.NoError(t, daemon.NewDueNotificationSweeper(env.DB, httpd.NewEventPublisher(nil, nil), "UTC").RunOnce(t.Context(), due))
 
 	// The cron run's request wakes the recipient with a ping that names only
 	// the recipient.

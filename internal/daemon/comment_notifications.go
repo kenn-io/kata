@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/notification"
 )
@@ -21,14 +22,14 @@ func commentNotificationHook() db.CommentMetadataHook {
 		if reply.ReplyToUID == "" {
 			return nil, nil
 		}
-		allowed, err := notificationAllowedTx(ctx, tx)
+		allowed, err := httpd.NotificationAllowedTx(ctx, tx)
 		if err != nil {
 			return nil, err
 		}
-		if !notificationIssueAllowed(allowed, issue.ID) {
+		if !httpd.NotificationIssueAllowed(allowed, issue.ID) {
 			return nil, db.ErrNotFound
 		}
-		if err := notificationCommentTx(ctx, tx, issue, reply.ReplyToUID, allowed); err != nil {
+		if err := httpd.NotificationCommentTx(ctx, tx, issue, reply.ReplyToUID, allowed); err != nil {
 			return nil, err
 		}
 		in := notification.LinkInput{Sender: notification.Identity{Actor: reply.Author, Teammate: reply.Teammate}, ReplyUID: reply.UID, TargetUID: reply.ReplyToUID, Kind: reply.ReplyKind, PendingTargets: map[string]string{}}
@@ -46,14 +47,14 @@ func commentNotificationHook() db.CommentMetadataHook {
 			var parentID, parentProjectID int64
 			var parentProjectUID string
 			err = tx.QueryRowContext(ctx, `SELECT i.id,i.project_id,p.uid,COALESCE(i.owner,'') FROM links l JOIN issues i ON i.id=l.to_issue_id JOIN projects p ON p.id=i.project_id WHERE l.from_issue_id=$1 AND l.type='parent' AND i.deleted_at IS NULL AND p.deleted_at IS NULL`, issue.ID).Scan(&parentID, &parentProjectID, &parentProjectUID, &in.ParentOwner)
-			if !notificationIssueAllowed(allowed, parentID) {
+			if !httpd.NotificationIssueAllowed(allowed, parentID) {
 				in.ParentOwner = ""
 			}
 			if err != nil && !errors.Is(err, sql.ErrNoRows) {
 				return nil, err
 			}
 			if err == nil && in.ParentOwner != "" && parentProjectID != issue.ProjectID {
-				readable, err := notificationPeerProjectReadableTx(ctx, tx, parentProjectID, parentProjectUID)
+				readable, err := httpd.NotificationPeerProjectReadableTx(ctx, tx, parentProjectID, parentProjectUID)
 				if err != nil {
 					return nil, err
 				}
@@ -91,7 +92,7 @@ func commentNotificationHook() db.CommentMetadataHook {
 					_ = rows.Close()
 					return nil, fmt.Errorf("parse prior reply timestamp %q: %w", createdAt, err)
 				}
-				if notificationIssueAllowed(allowed, linker.issueID) {
+				if httpd.NotificationIssueAllowed(allowed, linker.issueID) {
 					priorLinkers = append(priorLinkers, linker)
 				}
 			}
@@ -160,7 +161,7 @@ func commentNotificationHook() db.CommentMetadataHook {
 				_ = rows.Close()
 				return nil, err
 			}
-			if !notificationIssueAllowed(allowed, issueID) {
+			if !httpd.NotificationIssueAllowed(allowed, issueID) {
 				continue
 			}
 			var slots map[string]jsontext.Value

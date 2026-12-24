@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json/jsontext"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -11,7 +12,9 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
 	"go.kenn.io/kata/internal/api"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 )
 
@@ -32,12 +35,12 @@ func (s *lookalikeQueryRecordingStore) SearchFTSAny(_ context.Context, params db
 }
 
 func TestMatchLookalikesSkipsSearchWhenHostDeniesRead(t *testing.T) {
-	ctx := context.WithValue(t.Context(), hostAccessStateContextKey{},
-		&hostAccessState{controller: denyProjectHost{deniedID: 7}, authorized: true})
+	ctx := context.WithValue(t.Context(), httpd.HostAccessStateContextKey{},
+		&httpd.HostAccessState{Controller: deniedProjectHost{deniedID: 7}, Authorized: true})
 	store := &lookalikeQueryRecordingStore{}
 	in := &api.CreateIssueRequest{ProjectID: 7}
 	in.Body.Title = "Fix login race"
-	matches, err := matchLookalikes(ctx, ServerConfig{DB: store}, in)
+	matches, err := matchLookalikes(ctx, httpd.Config{DB: store}, in)
 	require.NoError(t, err)
 	assert.Empty(t, matches)
 	assert.Empty(t, store.query)
@@ -49,7 +52,7 @@ func TestMatchLookalikesBoundsSearchQuery(t *testing.T) {
 	in.Body.Title = "full issue title"
 	in.Body.Body = strings.Repeat("界", 499) + "留 discard-this-suffix"
 
-	_, err := matchLookalikes(t.Context(), ServerConfig{DB: store}, in)
+	_, err := matchLookalikes(t.Context(), httpd.Config{DB: store}, in)
 
 	require.NoError(t, err)
 	assert.Contains(t, store.query, in.Body.Title)
@@ -63,7 +66,7 @@ func TestMatchLookalikesBoundsSearchQuery(t *testing.T) {
 	in.Body.Title = strings.Repeat("界", 499) + "留 discarded-title-suffix"
 	in.Body.Body = "plain body"
 
-	_, err = matchLookalikes(t.Context(), ServerConfig{DB: store}, in)
+	_, err = matchLookalikes(t.Context(), httpd.Config{DB: store}, in)
 
 	require.NoError(t, err)
 	assert.Contains(t, store.query, "plain body")
@@ -83,7 +86,7 @@ func TestMatchLookalikesIgnoreBodyLeavesBodyOutOfRetrieval(t *testing.T) {
 	in.Body.Body = "Part of the login plan. Todo task."
 	in.Body.LookalikeBody = "ignore"
 
-	_, err := matchLookalikes(t.Context(), ServerConfig{DB: store}, in)
+	_, err := matchLookalikes(t.Context(), httpd.Config{DB: store}, in)
 
 	require.NoError(t, err)
 	assert.Equal(t, "fix login crash", store.query)
@@ -129,7 +132,7 @@ func TestMatchLookalikesExactTitleGate(t *testing.T) {
 			in.Body.Body = "apples bananas cherries dates elderberries figs grapes hazelnuts"
 			in.Body.LookalikeExcludeLabels = []string{"kata-plan"}
 			scope := &db.APITokenScope{Kind: db.APITokenScopeIssueSubtree, ProjectUID: "01HAAAAAAAAAAAAAAAAAAAAAAA", RootIssueUID: "01HBBBBBBBBBBBBBBBBBBBBBBB"}
-			ctx := WithPrincipal(t.Context(), Principal{Kind: PrincipalDBToken, Scope: scope})
+			ctx := httpd.WithPrincipal(t.Context(), httpd.Principal{Kind: httpd.PrincipalDBToken, Scope: scope})
 			store := &lookalikeCandidateStore{}
 			for i := range tc.hits {
 				title, body := "Inventory page loads", "apples"
@@ -160,7 +163,7 @@ func TestMatchLookalikesExactTitleGate(t *testing.T) {
 				}
 				return rows, nil
 			}
-			matches, err := matchLookalikes(ctx, ServerConfig{DB: store}, in)
+			matches, err := matchLookalikes(ctx, httpd.Config{DB: store}, in)
 			require.NoError(t, err)
 			if tc.lookup {
 				assert.Equal(t, 1, calls)
@@ -188,7 +191,7 @@ func TestMatchLookalikesSortsByScoreThenUpdated(t *testing.T) {
 		{Issue: db.Issue{UID: "same-text", Title: in.Body.Title, Body: in.Body.Body, UpdatedAt: older.Add(-time.Hour)}},
 	}}
 
-	matches, err := matchLookalikes(t.Context(), ServerConfig{DB: store}, in)
+	matches, err := matchLookalikes(t.Context(), httpd.Config{DB: store}, in)
 
 	require.NoError(t, err)
 	uids := make([]string, len(matches))
@@ -233,7 +236,7 @@ func TestLookalikeCandidatesBatchesReads(t *testing.T) {
 		matches[i] = lookalikeMatch{issue: closed, score: 1}
 	}
 	local := &lookalikeReadCountingStore{Storage: store}
-	_, err = lookalikeCandidates(ctx, ServerConfig{DB: local}, project.ID, project.Name, matches)
+	_, err = lookalikeCandidates(ctx, httpd.Config{DB: local}, project.ID, project.Name, matches)
 	require.NoError(t, err)
 	assert.Zero(t, local.claims, "a project without leases needs no lease read")
 
@@ -242,7 +245,7 @@ func TestLookalikeCandidatesBatchesReads(t *testing.T) {
 	for _, n := range []int{1, 20} {
 		counting := &lookalikeReadCountingStore{Storage: store}
 
-		candidates, err := lookalikeCandidates(ctx, ServerConfig{DB: counting}, project.ID, project.Name, matches[:n])
+		candidates, err := lookalikeCandidates(ctx, httpd.Config{DB: counting}, project.ID, project.Name, matches[:n])
 
 		require.NoError(t, err)
 		require.Len(t, candidates, n)
@@ -276,16 +279,25 @@ func TestLookalikeCandidatesFollowCallerAccess(t *testing.T) {
 
 	restricted := db.WithAuthorizedProjects(t.Context(), []string{project.UID})
 	counting := &lookalikeReadCountingStore{Storage: store}
-	candidates, err := lookalikeCandidates(restricted, ServerConfig{DB: counting}, project.ID, project.Name, matches)
+	candidates, err := lookalikeCandidates(restricted, httpd.Config{DB: counting}, project.ID, project.Name, matches)
 	require.NoError(t, err)
 	assert.Equal(t, []api.LookalikeCandidate{withFields}, candidates)
 	assert.Equal(t, lookalikeReadCountingStore{Storage: store, labels: 1}, *counting)
 
-	host := context.WithValue(t.Context(), hostAccessStateContextKey{},
-		&hostAccessState{controller: denyProjectHost{}, request: HostAccessRequest{Operation: HostOperation{ID: "createIssue"}}})
+	host := context.WithValue(t.Context(), httpd.HostAccessStateContextKey{},
+		&httpd.HostAccessState{Controller: deniedProjectHost{}, Request: httpd.HostAccessRequest{Operation: httpd.HostOperation{ID: "createIssue"}}})
 	counting = &lookalikeReadCountingStore{Storage: store}
-	candidates, err = lookalikeCandidates(host, ServerConfig{DB: counting}, project.ID, project.Name, matches)
+	candidates, err = lookalikeCandidates(host, httpd.Config{DB: counting}, project.ID, project.Name, matches)
 	require.NoError(t, err)
 	assert.Equal(t, []api.LookalikeCandidate{reference}, candidates)
 	assert.Equal(t, lookalikeReadCountingStore{Storage: store}, *counting)
+}
+
+type deniedProjectHost struct{ deniedID int64 }
+
+func (h deniedProjectHost) Authorize(_ context.Context, request httpd.HostAccessRequest) (httpd.HostAccessDecision, error) {
+	if slices.Contains(request.Operation.ProjectIDs, h.deniedID) {
+		return httpd.HostAccessDecision{}, httpd.ErrHostAccessDenied
+	}
+	return httpd.HostAccessDecision{}, nil
 }

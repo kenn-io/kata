@@ -6,7 +6,9 @@ import (
 	"net/http"
 
 	"github.com/danielgtaylor/huma/v2"
+
 	"go.kenn.io/kata/internal/api"
+	"go.kenn.io/kata/internal/daemon/httpd"
 )
 
 // ErrLocalEmbeddingsBusy reports an already active setup job.
@@ -18,54 +20,27 @@ var ErrLocalEmbeddingsConfigured = errors.New("search by meaning is already conf
 // ErrLocalEmbeddingsOff reports a daemon with no active provider.
 var ErrLocalEmbeddingsOff = errors.New("search by meaning is already off")
 
-// LocalEmbeddings provides setup owned by the daemon process.
-type LocalEmbeddings interface {
-	Status(context.Context) (api.LocalEmbeddingsStatus, error)
-	TurnOn(context.Context) error
-	TurnOff(context.Context) error
-	Restart(context.Context) error
-}
-
-func localEmbeddingsAdministrator(ctx context.Context, insecureReadonly bool, sessions *WebSessionManager) bool {
-	return projectOwnerAuthority(ctx) && !insecureReadonly && (sessions == nil || sessions.Writable())
-}
-
-// redactLocalEmbeddingsStatus removes the setup detail and indexing counts
-// reserved for daemon administrators while keeping the active indexing state.
-// CanTurnOff stays because it also tells viewers that search by meaning is on;
-// the control itself is shown only to administrators.
-func redactLocalEmbeddingsStatus(snapshot *api.LocalEmbeddingsStatus) {
-	snapshot.CanChange = false
-	snapshot.CanRestart = false
-	if snapshot.Job != nil && snapshot.Job.Error != "" {
-		snapshot.Job.Error = "Search by meaning could not be turned on. Ask a daemon administrator for details."
-	}
-	if snapshot.Indexing != nil {
-		snapshot.Indexing.Done, snapshot.Indexing.Total, snapshot.Indexing.ETASeconds, snapshot.Indexing.Cause = 0, 0, nil, ""
-	}
-}
-
 func redactLocalEmbeddingsProvider(snapshot *api.LocalEmbeddingsStatus) {
 	snapshot.Endpoint, snapshot.Model, snapshot.Dimensions = "", "", 0
 }
 
 func localEmbeddingsProviderVisible(ctx context.Context, insecureReadonly bool) bool {
-	return insecureReadonly && ownerLocalTransport(ctx) && !webSessionAuthenticated(ctx) && ensureTokenAdminAllowed(ctx) == nil
+	return insecureReadonly && httpd.OwnerLocalTransport(ctx) && !httpd.WebSessionAuthenticated(ctx) && httpd.EnsureTokenAdminAllowed(ctx) == nil
 }
 
-func registerLocalEmbeddingsHandlers(humaAPI huma.API, cfg ServerConfig) {
+func registerLocalEmbeddingsHandlers(humaAPI huma.API, cfg httpd.Config) {
 	setupStatus := func(ctx context.Context) (api.LocalEmbeddingsStatus, error) {
 		if cfg.LocalEmbeddings == nil {
 			return api.LocalEmbeddingsStatus{}, api.NewError(404, "not_found", "local embeddings setup is unavailable", "", nil)
 		}
 		snapshot, err := cfg.LocalEmbeddings.Status(ctx)
 		if err != nil {
-			return snapshot, internalAPIError(err)
+			return snapshot, httpd.InternalAPIError(err)
 		}
 		return snapshot, nil
 	}
 	status := func(ctx context.Context) (*api.LocalEmbeddingsResponse, error) {
-		administrator := localEmbeddingsAdministrator(ctx, cfg.InsecureReadonly, cfg.WebSessions)
+		administrator := httpd.LocalEmbeddingsAdministrator(ctx, cfg.InsecureReadonly, cfg.WebSessions)
 		providerVisible := administrator || localEmbeddingsProviderVisible(ctx, cfg.InsecureReadonly)
 		snapshot, err := setupStatus(ctx)
 		if err != nil {
@@ -81,7 +56,7 @@ func registerLocalEmbeddingsHandlers(humaAPI huma.API, cfg ServerConfig) {
 			}
 		}
 		if !administrator {
-			redactLocalEmbeddingsStatus(&snapshot)
+			httpd.RedactLocalEmbeddingsStatus(&snapshot)
 		}
 		if !providerVisible {
 			redactLocalEmbeddingsProvider(&snapshot)
@@ -94,14 +69,14 @@ func registerLocalEmbeddingsHandlers(humaAPI huma.API, cfg ServerConfig) {
 			return nil, api.NewError(404, "not_found", "local embeddings setup is unavailable", "", nil)
 		}
 		// Authority is checked apart from setup state, so a busy job reads as a conflict.
-		if !localEmbeddingsAdministrator(ctx, cfg.InsecureReadonly, cfg.WebSessions) {
+		if !httpd.LocalEmbeddingsAdministrator(ctx, cfg.InsecureReadonly, cfg.WebSessions) {
 			return nil, api.NewError(403, "forbidden", "local embeddings setup requires daemon administration", "", nil)
 		}
 		if err := cfg.LocalEmbeddings.TurnOn(ctx); err != nil {
 			if errors.Is(err, ErrLocalEmbeddingsBusy) || errors.Is(err, ErrLocalEmbeddingsConfigured) {
 				return nil, api.NewError(409, "conflict", err.Error(), "", nil)
 			}
-			return nil, internalAPIError(err)
+			return nil, httpd.InternalAPIError(err)
 		}
 		return status(ctx)
 	})
@@ -109,14 +84,14 @@ func registerLocalEmbeddingsHandlers(humaAPI huma.API, cfg ServerConfig) {
 		if cfg.LocalEmbeddings == nil {
 			return nil, api.NewError(404, "not_found", "local embeddings setup is unavailable", "", nil)
 		}
-		if !localEmbeddingsAdministrator(ctx, cfg.InsecureReadonly, cfg.WebSessions) {
+		if !httpd.LocalEmbeddingsAdministrator(ctx, cfg.InsecureReadonly, cfg.WebSessions) {
 			return nil, api.NewError(403, "forbidden", "local embeddings setup requires daemon administration", "", nil)
 		}
 		if err := cfg.LocalEmbeddings.TurnOff(ctx); err != nil {
 			if errors.Is(err, ErrLocalEmbeddingsBusy) || errors.Is(err, ErrLocalEmbeddingsOff) {
 				return nil, api.NewError(409, "conflict", err.Error(), "", nil)
 			}
-			return nil, internalAPIError(err)
+			return nil, httpd.InternalAPIError(err)
 		}
 		return status(ctx)
 	})
@@ -124,14 +99,14 @@ func registerLocalEmbeddingsHandlers(humaAPI huma.API, cfg ServerConfig) {
 		if cfg.LocalEmbeddings == nil {
 			return nil, api.NewError(404, "not_found", "local embeddings setup is unavailable", "", nil)
 		}
-		if !localEmbeddingsAdministrator(ctx, cfg.InsecureReadonly, cfg.WebSessions) {
+		if !httpd.LocalEmbeddingsAdministrator(ctx, cfg.InsecureReadonly, cfg.WebSessions) {
 			return nil, api.NewError(403, "forbidden", "local embeddings setup requires daemon administration", "", nil)
 		}
 		if err := cfg.LocalEmbeddings.Restart(ctx); err != nil {
 			if errors.Is(err, ErrLocalEmbeddingsBusy) {
 				return nil, api.NewError(409, "conflict", err.Error(), "", nil)
 			}
-			return nil, internalAPIError(err)
+			return nil, httpd.InternalAPIError(err)
 		}
 		return &struct{}{}, nil
 	})

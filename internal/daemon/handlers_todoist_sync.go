@@ -10,6 +10,7 @@ import (
 
 	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/config"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/issuesync"
 	"go.kenn.io/kata/internal/todoistsync"
@@ -35,7 +36,7 @@ func todoistSyncRemoteError(err error, message string) error {
 	}
 	return todoistSyncValidation(message + providerHTTPStatus(err))
 }
-func todoistSyncEnableParams(ctx context.Context, cfg ServerConfig, in *api.EnableIssueSyncRequest) (db.UpsertIssueSyncBindingParams, error) {
+func todoistSyncEnableParams(ctx context.Context, cfg httpd.Config, in *api.EnableIssueSyncRequest) (db.UpsertIssueSyncBindingParams, error) {
 	var empty db.UpsertIssueSyncBindingParams
 	daemonConfig, err := config.NormalizeTodoistSyncConfig(cfg.TodoistSyncConfig)
 	if err != nil {
@@ -204,12 +205,12 @@ func todoistSyncVerifySource(ctx context.Context, fetcher todoistsync.Fetcher, c
 	}
 	return raw, name, nil
 }
-func todoistSyncFetcher(cfg ServerConfig) todoistsync.Fetcher {
+func todoistSyncFetcher(cfg httpd.Config) todoistsync.Fetcher {
 	if cfg.TodoistSyncFetcher != nil {
 		return cfg.TodoistSyncFetcher
 	}
 	return todoistsync.NewClient(todoistsync.ClientConfig{Daemon: cfg.TodoistSyncConfig})
 }
-func todoistSyncRunner(cfg ServerConfig) *issuesync.Runner {
+func todoistSyncRunner(cfg httpd.Config) *issuesync.Runner {
 	return todoistsync.NewRunner(todoistsync.RunnerConfig{Store: cfg.DB, Fetcher: todoistSyncFetcher(cfg), Progress: cfg.TodoistSyncProgress, EventSink: githubSyncEventSink(cfg), Logger: cfg.Logger})
 }

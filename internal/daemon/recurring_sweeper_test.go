@@ -11,9 +11,11 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+
 	"go.kenn.io/kata/internal/activity"
 	"go.kenn.io/kata/internal/cron"
 	"go.kenn.io/kata/internal/daemon"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/testenv"
 )
@@ -45,11 +47,11 @@ func TestSweepLifecycle(t *testing.T) {
 	q := env.DB
 	_, e = q.ExecContext(ctx, `UPDATE cron_jobs SET definition_json=$1 WHERE uid=$2`, string(raw), bad.UID)
 	require.NoError(t, e)
-	publisher := daemon.NewEventBroadcaster()
-	sub := publisher.Subscribe(daemon.SubFilter{ProjectID: p.ID})
+	publisher := httpd.NewEventBroadcaster()
+	sub := publisher.Subscribe(httpd.SubFilter{ProjectID: p.ID})
 	defer sub.Unsub()
 	sink := &captureHookSink{}
-	s := daemon.NewDueNotificationSweeper(env.DB, daemon.NewEventPublisher(publisher, sink), "UTC")
+	s := daemon.NewDueNotificationSweeper(env.DB, httpd.NewEventPublisher(publisher, sink), "UTC")
 	now := time.Now().UTC().Add(3 * time.Hour)
 	require.ErrorContains(t, s.RunOnce(ctx, now), bad.UID, "operators can find the failing job")
 	children, e := env.DB.ListIssues(ctx, db.ListIssuesParams{ProjectID: p.ID})
@@ -89,7 +91,7 @@ func TestSweepNativeListingFailureKeepsDateNotifications(t *testing.T) {
 	_, _, e = env.DB.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: p.ID, Title: "Due work", Author: "operator", Metadata: map[string]jsontext.Value{"scheduled_on": []byte(`"2026-01-01"`)}})
 	require.NoError(t, e)
 	sink := &captureHookSink{}
-	s := daemon.NewDueNotificationSweeper(recurringListFailure{env.DB}, daemon.NewEventPublisher(daemon.NewEventBroadcaster(), sink), "UTC")
+	s := daemon.NewDueNotificationSweeper(recurringListFailure{env.DB}, httpd.NewEventPublisher(httpd.NewEventBroadcaster(), sink), "UTC")
 	require.ErrorContains(t, s.RunOnce(t.Context(), time.Date(2026, 1, 2, 0, 0, 0, 0, time.UTC)), "injected native listing failure")
 	require.Len(t, sink.events, 2)
 	require.Equal(t, "issue.scheduled_reached", sink.events[0].Type)
@@ -107,7 +109,7 @@ func TestSweepDrainsRecurringBacklog(t *testing.T) {
 	j := cron.JobDefinition{Version: 1, Kind: "job", Enabled: true, Trigger: cron.Trigger{Kind: "interval", IntervalSeconds: 7200}, Action: cron.Action{Kind: "notify", Recipient: "current-owner-or-author"}, Issue: &cron.IssuePolicy{Kind: "per-run", ParentUID: parent.UID, Title: "Review"}, Overlap: "allow", Catchup: "all"}
 	_, _, e = env.DB.PutCronJob(ctx, db.PutCronJob{ProjectID: p.ID, Name: "Review", Actor: "operator", Definition: j})
 	require.NoError(t, e)
-	s := daemon.NewDueNotificationSweeper(env.DB, daemon.NewEventPublisher(daemon.NewEventBroadcaster(), &captureHookSink{}), "UTC")
+	s := daemon.NewDueNotificationSweeper(env.DB, httpd.NewEventPublisher(httpd.NewEventBroadcaster(), &captureHookSink{}), "UTC")
 	require.NoError(t, s.RunOnce(ctx, time.Now().UTC().Add(10*24*time.Hour+time.Minute)))
 	children, e := env.DB.ChildrenOfIssue(ctx, parent.ID)
 	require.NoError(t, e)
@@ -138,8 +140,8 @@ func (s *repeatingFailureStore) DispatchRecurringCron(context.Context, db.Dispat
 func TestRecurringAlertsEverySweep(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		store := &repeatingFailureStore{}
-		recorder := daemon.NewCronDispatchRecorder()
-		sweeper := daemon.NewDueNotificationSweeper(store, daemon.EventPublisher{}, "UTC")
+		recorder := httpd.NewCronDispatchRecorder()
+		sweeper := daemon.NewDueNotificationSweeper(store, httpd.EventPublisher{}, "UTC")
 		sweeper.CronRecorder = recorder
 		sweeper.Interval = time.Millisecond
 		ctx, cancel := context.WithTimeout(t.Context(), time.Second)

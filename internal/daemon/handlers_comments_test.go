@@ -10,15 +10,18 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
 	"go.kenn.io/kata/internal/commentref"
 	"go.kenn.io/kata/internal/daemon"
+	"go.kenn.io/kata/internal/daemon/daemontest"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 )
 
 func TestCommentEndpoint_AppendsAndEmitsEvent(t *testing.T) {
 	_, ts, pid, num := bootstrapProjectWithIssue(t)
 
-	resp, bs := postJSON(t, ts, issueURL(pid, num, "comments"),
+	resp, bs := daemontest.PostJSON(t, ts, issueURL(pid, num, "comments"),
 		map[string]any{"actor": "agent", "body": "first comment"})
 	require.Equal(t, 200, resp.StatusCode, string(bs))
 	assert.Contains(t, string(bs), `"body":"first comment"`)
@@ -67,7 +70,7 @@ func TestCommentEndpoint_IdempotencyReplaysCommittedCommentAfterMove(t *testing.
 	body := map[string]any{"actor": "agent", "body": "first comment", "teammate": "reviewer-7"}
 	headers := map[string]string{"Idempotency-Key": "comment-request-then-move"}
 
-	first := postWithHeader(t, ts, issueURLRef(sourceProjectID, issue.UID, "comments"), headers, body)
+	first := postWithHeader(t, ts, daemontest.IssueURLRef(sourceProjectID, issue.UID, "comments"), headers, body)
 	requireOK(t, first)
 	target, err := h.DB().CreateProject(t.Context(), "target-project")
 	require.NoError(t, err)
@@ -79,11 +82,11 @@ func TestCommentEndpoint_IdempotencyReplaysCommittedCommentAfterMove(t *testing.
 	})
 	require.NoError(t, err)
 
-	retry := postWithHeader(t, ts, issueURLRef(target.ID, issue.UID, "comments"), headers, body)
+	retry := postWithHeader(t, ts, daemontest.IssueURLRef(target.ID, issue.UID, "comments"), headers, body)
 	requireOK(t, retry)
 	assert.Contains(t, string(retry.body), `"teammate":"reviewer-7"`)
 	changedBody := map[string]any{"actor": "agent", "body": "first comment", "teammate": "implementer-3"}
-	mismatch := postWithHeader(t, ts, issueURLRef(target.ID, issue.UID, "comments"), headers, changedBody)
+	mismatch := postWithHeader(t, ts, daemontest.IssueURLRef(target.ID, issue.UID, "comments"), headers, changedBody)
 	assert.Equal(t, 409, mismatch.status, string(mismatch.body))
 	var reused struct {
 		Changed bool `json:"changed"`
@@ -101,7 +104,7 @@ func TestCommentEndpoint_IdempotencyReauthorizesMovedIssue(t *testing.T) {
 	require.NoError(t, err)
 	body := map[string]any{"actor": "agent", "body": "first comment", "teammate": "reviewer-7"}
 	headers := map[string]string{"Idempotency-Key": "comment-request-before-move"}
-	path := issueURLRef(sourceProjectID, issue.UID, "comments")
+	path := daemontest.IssueURLRef(sourceProjectID, issue.UID, "comments")
 	requireOK(t, postWithHeader(t, initialServer, path, headers, body))
 
 	target, err := dbh.DB().CreateProject(t.Context(), "denied-target")
@@ -114,20 +117,20 @@ func TestCommentEndpoint_IdempotencyReauthorizesMovedIssue(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	server := daemon.NewServer(daemon.ServerConfig{
+	server := daemon.NewServer(httpd.Config{
 		DB: dbh.DB(), StartedAt: time.Now(),
-		HostAccess: commentProjectHostAccess{DeniedProjectID: target.ID},
+		HostAccess: daemontest.CommentProjectHostAccess{DeniedProjectID: target.ID},
 	})
 	hostServer := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
-		ctx := daemon.WithPrincipal(request.Context(), daemon.Principal{
-			Kind: daemon.PrincipalHost, Subject: "host-user", Actor: "agent",
+		ctx := httpd.WithPrincipal(request.Context(), httpd.Principal{
+			Kind: httpd.PrincipalHost, Subject: "host-user", Actor: "agent",
 		})
 		server.Handler().ServeHTTP(writer, request.WithContext(ctx))
 	}))
 	t.Cleanup(hostServer.Close)
 
 	retry := postWithHeader(t, hostServer, path, headers, body)
-	assertAPIError(t, retry.status, retry.body, http.StatusNotFound, "not_found")
+	daemontest.AssertAPIError(t, retry.status, retry.body, http.StatusNotFound, "not_found")
 }
 
 func TestCommentMutationResponsesRedactHostDeniedMovedReplyTargets(t *testing.T) {
@@ -200,13 +203,13 @@ func TestCommentMutationResponsesRedactHostDeniedMovedReplyTargets(t *testing.T)
 			if test.allowed {
 				deniedProjectID = 0
 			}
-			server := daemon.NewServer(daemon.ServerConfig{
+			server := daemon.NewServer(httpd.Config{
 				DB: h.DB(), StartedAt: time.Now(),
-				HostAccess: commentProjectHostAccess{DeniedProjectID: deniedProjectID},
+				HostAccess: daemontest.CommentProjectHostAccess{DeniedProjectID: deniedProjectID},
 			})
 			hostServer := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
-				ctx := daemon.WithPrincipal(request.Context(), daemon.Principal{
-					Kind: daemon.PrincipalHost, Subject: "host-user", Actor: "agent",
+				ctx := httpd.WithPrincipal(request.Context(), httpd.Principal{
+					Kind: httpd.PrincipalHost, Subject: "host-user", Actor: "agent",
 				})
 				server.Handler().ServeHTTP(writer, request.WithContext(ctx))
 			}))
@@ -290,13 +293,13 @@ func TestDeletedSourceShowRedactsHostDeniedMovedReplyTarget(t *testing.T) {
 	_, _, _, err = h.DB().SoftDeleteIssue(t.Context(), sourceIssue.ID, "coordinator", "")
 	require.NoError(t, err)
 
-	server := daemon.NewServer(daemon.ServerConfig{
+	server := daemon.NewServer(httpd.Config{
 		DB: h.DB(), StartedAt: time.Now(),
-		HostAccess: commentProjectHostAccess{DeniedProjectID: deniedProject.ID},
+		HostAccess: daemontest.CommentProjectHostAccess{DeniedProjectID: deniedProject.ID},
 	})
 	hostServer := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
-		ctx := daemon.WithPrincipal(request.Context(), daemon.Principal{
-			Kind: daemon.PrincipalHost, Subject: "host-user", Actor: "agent",
+		ctx := httpd.WithPrincipal(request.Context(), httpd.Principal{
+			Kind: httpd.PrincipalHost, Subject: "host-user", Actor: "agent",
 		})
 		server.Handler().ServeHTTP(writer, request.WithContext(ctx))
 	}))
@@ -334,13 +337,13 @@ func TestCommentEndpoint_IdempotencyRejectsDifferentBody(t *testing.T) {
 	second := postWithHeader(t, ts, path, headers,
 		map[string]any{"actor": "agent", "body": "different comment"})
 
-	assertAPIError(t, second.status, second.body, 409, "idempotency_mismatch")
+	daemontest.AssertAPIError(t, second.status, second.body, 409, "idempotency_mismatch")
 }
 
 func TestCommentEndpoint_EditsCommentAndEmitsEvent(t *testing.T) {
 	_, ts, pid, num := bootstrapProjectWithIssue(t)
 
-	resp, bs := postJSON(t, ts, issueURL(pid, num, "comments"),
+	resp, bs := daemontest.PostJSON(t, ts, issueURL(pid, num, "comments"),
 		map[string]any{"actor": "agent", "body": "token=leaked"})
 	require.Equal(t, 200, resp.StatusCode, string(bs))
 	var created struct {
@@ -366,7 +369,7 @@ type moveIssueBeforeCommentEditStore struct {
 }
 
 func withMoveIssueBeforeCommentEditStore(target **moveIssueBeforeCommentEditStore) serverOption {
-	return func(cfg *daemon.ServerConfig) {
+	return func(cfg *httpd.Config) {
 		wrapped := &moveIssueBeforeCommentEditStore{Storage: cfg.DB}
 		*target = wrapped
 		cfg.DB = wrapped
@@ -406,7 +409,7 @@ const concurrentMoveOriginalBody = "Original evidence"
 
 func checkCommentEditPublishesCommittedProjectAfterConcurrentMove(t *testing.T, body string) {
 	t.Helper()
-	broadcaster := daemon.NewEventBroadcaster()
+	broadcaster := httpd.NewEventBroadcaster()
 	var wrapped *moveIssueBeforeCommentEditStore
 	h, sourceProjectID := bootstrapProject(
 		t,
@@ -424,11 +427,11 @@ func checkCommentEditPublishesCommittedProjectAfterConcurrentMove(t *testing.T, 
 	target, err := h.DB().CreateProject(t.Context(), "hub-project")
 	require.NoError(t, err)
 	wrapped.toProjectID = target.ID
-	sub := broadcaster.Subscribe(daemon.SubFilter{ProjectID: target.ID})
+	sub := broadcaster.Subscribe(httpd.SubFilter{ProjectID: target.ID})
 	defer sub.Unsub()
 
 	resp, responseBody := patchJSON(t, h.ts.(*httptest.Server),
-		issueURLRef(sourceProjectID, issue.ShortID, "comments/"+comment.UID),
+		daemontest.IssueURLRef(sourceProjectID, issue.ShortID, "comments/"+comment.UID),
 		map[string]any{"actor": "redactor", "body": body},
 	)
 	require.Equalf(t, http.StatusOK, resp.StatusCode, "edit comment: %s", responseBody)
@@ -484,13 +487,13 @@ func TestCommentEndpoint_RejectsEditingExternallyOwnedComment(t *testing.T) {
 	resp, body := patchJSON(t, ts, issueURL(pid, issueID, "comments/"+comment.UID),
 		map[string]any{"actor": "redactor", "body": "local replacement"})
 
-	assertAPIError(t, resp.StatusCode, body, 409, "external_comment_content_owned")
+	daemontest.AssertAPIError(t, resp.StatusCode, body, 409, "external_comment_content_owned")
 }
 
 func TestActionsClose_ReopenRoundtrip(t *testing.T) {
 	_, ts, pid, num := bootstrapProjectWithIssue(t)
 
-	resp, bs := postJSON(t, ts, issueURL(pid, num, "actions/close"),
+	resp, bs := daemontest.PostJSON(t, ts, issueURL(pid, num, "actions/close"),
 		map[string]any{
 			"actor":   "agent",
 			"reason":  "wontfix",
@@ -500,7 +503,7 @@ func TestActionsClose_ReopenRoundtrip(t *testing.T) {
 	assert.Contains(t, string(bs), `"status":"closed"`)
 	assert.Contains(t, string(bs), `"closed_reason":"wontfix"`)
 
-	resp2, bs2 := postJSON(t, ts, issueURL(pid, num, "actions/reopen"),
+	resp2, bs2 := daemontest.PostJSON(t, ts, issueURL(pid, num, "actions/reopen"),
 		map[string]any{"actor": "agent"})
 	require.Equal(t, 200, resp2.StatusCode, string(bs2))
 	assert.Contains(t, string(bs2), `"status":"open"`)
@@ -509,9 +512,9 @@ func TestActionsClose_ReopenRoundtrip(t *testing.T) {
 func TestActionsClose_RejectsUnsupportedReason(t *testing.T) {
 	_, ts, pid, num := bootstrapProjectWithIssue(t)
 
-	resp, bs := postJSON(t, ts, issueURL(pid, num, "actions/close"),
+	resp, bs := daemontest.PostJSON(t, ts, issueURL(pid, num, "actions/close"),
 		map[string]any{"actor": "agent", "reason": "obsolete"})
-	assertAPIError(t, resp.StatusCode, bs, 400, "validation")
+	daemontest.AssertAPIError(t, resp.StatusCode, bs, 400, "validation")
 }
 
 func TestActionsClose_AlreadyClosedIsNoOpEnvelope(t *testing.T) {
@@ -521,9 +524,9 @@ func TestActionsClose_AlreadyClosedIsNoOpEnvelope(t *testing.T) {
 		"reason":  "wontfix",
 		"message": "Decided not to fix this; out of scope for this milestone and not aligned with roadmap.",
 	}
-	_, _ = postJSON(t, ts, issueURL(pid, num, "actions/close"), body)
+	_, _ = daemontest.PostJSON(t, ts, issueURL(pid, num, "actions/close"), body)
 
-	resp, bs := postJSON(t, ts, issueURL(pid, num, "actions/close"), body)
+	resp, bs := daemontest.PostJSON(t, ts, issueURL(pid, num, "actions/close"), body)
 	require.Equal(t, 200, resp.StatusCode, string(bs))
 	assert.Contains(t, string(bs), `"changed":false`)
 	assert.Contains(t, string(bs), `"event":null`)
@@ -532,25 +535,25 @@ func TestActionsClose_AlreadyClosedIsNoOpEnvelope(t *testing.T) {
 func TestCreateComment_BlankActorIs400(t *testing.T) {
 	_, ts, pid, num := bootstrapProjectWithIssue(t)
 
-	resp, bs := postJSON(t, ts, issueURL(pid, num, "comments"),
+	resp, bs := daemontest.PostJSON(t, ts, issueURL(pid, num, "comments"),
 		map[string]any{"actor": "   ", "body": "hi"})
-	assertAPIError(t, resp.StatusCode, bs, 400, "validation")
+	daemontest.AssertAPIError(t, resp.StatusCode, bs, 400, "validation")
 }
 
 func TestCloseIssue_BlankActorIs400(t *testing.T) {
 	_, ts, pid, num := bootstrapProjectWithIssue(t)
 
-	resp, bs := postJSON(t, ts, issueURL(pid, num, "actions/close"),
+	resp, bs := daemontest.PostJSON(t, ts, issueURL(pid, num, "actions/close"),
 		map[string]any{"actor": "   "})
-	assertAPIError(t, resp.StatusCode, bs, 400, "validation")
+	daemontest.AssertAPIError(t, resp.StatusCode, bs, 400, "validation")
 }
 
 func TestReopenIssue_BlankActorIs400(t *testing.T) {
 	_, ts, pid, num := bootstrapProjectWithIssue(t)
 
-	resp, bs := postJSON(t, ts, issueURL(pid, num, "actions/reopen"),
+	resp, bs := daemontest.PostJSON(t, ts, issueURL(pid, num, "actions/reopen"),
 		map[string]any{"actor": "   "})
-	assertAPIError(t, resp.StatusCode, bs, 400, "validation")
+	daemontest.AssertAPIError(t, resp.StatusCode, bs, 400, "validation")
 }
 
 func TestCommentEndpoint_IdempotencyKeyIsScopedToIssue(t *testing.T) {
@@ -571,7 +574,7 @@ func TestCommentEndpoint_IdempotencyKeyIsScopedToIssue(t *testing.T) {
 	}
 	require.NoError(t, json.Unmarshal(first.body, &firstOut))
 
-	other := postWithHeader(t, ts, issueURLRef(pid, second.ShortID, "comments"), headers, body)
+	other := postWithHeader(t, ts, daemontest.IssueURLRef(pid, second.ShortID, "comments"), headers, body)
 	requireOK(t, other)
 	var otherOut struct {
 		Comment struct {
@@ -593,12 +596,12 @@ func TestCommentEndpoint_IdempotencyReplayRequiresRelatedProject(t *testing.T) {
 	require.NoError(t, err)
 	body := map[string]any{"actor": "agent", "body": "first comment"}
 	headers := map[string]string{"Idempotency-Key": "comment-request-unrelated-route"}
-	requireOK(t, postWithHeader(t, ts, issueURLRef(pid, issue.UID, "comments"), headers, body))
+	requireOK(t, postWithHeader(t, ts, daemontest.IssueURLRef(pid, issue.UID, "comments"), headers, body))
 
 	unrelated, err := h.DB().CreateProject(t.Context(), "unrelated-project")
 	require.NoError(t, err)
-	retry := postWithHeader(t, ts, issueURLRef(unrelated.ID, issue.UID, "comments"), headers, body)
-	assertAPIError(t, retry.status, retry.body, http.StatusNotFound, "issue_not_found")
+	retry := postWithHeader(t, ts, daemontest.IssueURLRef(unrelated.ID, issue.UID, "comments"), headers, body)
+	daemontest.AssertAPIError(t, retry.status, retry.body, http.StatusNotFound, "issue_not_found")
 }
 
 func TestCommentEndpoint_IdempotencyReplayRejectsArchivedCurrentProject(t *testing.T) {
@@ -607,7 +610,7 @@ func TestCommentEndpoint_IdempotencyReplayRejectsArchivedCurrentProject(t *testi
 	require.NoError(t, err)
 	body := map[string]any{"actor": "agent", "body": "first comment"}
 	headers := map[string]string{"Idempotency-Key": "comment-request-then-archive"}
-	path := issueURLRef(sourceProjectID, issue.UID, "comments")
+	path := daemontest.IssueURLRef(sourceProjectID, issue.UID, "comments")
 	requireOK(t, postWithHeader(t, ts, path, headers, body))
 
 	target, err := h.DB().CreateProject(t.Context(), "archived-target")
@@ -622,7 +625,7 @@ func TestCommentEndpoint_IdempotencyReplayRejectsArchivedCurrentProject(t *testi
 	archiveProject(t, h, target.ID, true)
 
 	retry := postWithHeader(t, ts, path, headers, body)
-	assertAPIError(t, retry.status, retry.body, http.StatusNotFound, "project_not_found")
+	daemontest.AssertAPIError(t, retry.status, retry.body, http.StatusNotFound, "project_not_found")
 }
 
 func TestCommentEndpoint_IdempotencyReplaysShortIDRetryAfterMove(t *testing.T) {
@@ -646,7 +649,7 @@ func TestCommentEndpoint_IdempotencyReplaysShortIDRetryAfterMove(t *testing.T) {
 	requireOK(t, retry)
 	assert.Contains(t, string(retry.body), `"teammate":"reviewer-7"`)
 	changedBody := map[string]any{"actor": "agent", "body": "first comment", "teammate": "implementer-3"}
-	mismatch := postWithHeader(t, ts, issueURLRef(target.ID, issue.UID, "comments"), headers, changedBody)
+	mismatch := postWithHeader(t, ts, daemontest.IssueURLRef(target.ID, issue.UID, "comments"), headers, changedBody)
 	assert.Equal(t, 409, mismatch.status, string(mismatch.body))
 	var reused struct {
 		Changed bool `json:"changed"`
@@ -668,12 +671,12 @@ func TestCommentEndpoint_IdempotencyReplayRejectsSoftDeletedIssue(t *testing.T) 
 	require.NoError(t, err)
 	body := map[string]any{"actor": "agent", "body": "first comment"}
 	headers := map[string]string{"Idempotency-Key": "comment-then-delete"}
-	path := issueURLRef(pid, issue.UID, "comments")
+	path := daemontest.IssueURLRef(pid, issue.UID, "comments")
 	requireOK(t, postWithHeader(t, ts, path, headers, body))
 
 	_, _, _, err = h.DB().SoftDeleteIssue(t.Context(), issueID, "agent", "")
 	require.NoError(t, err)
 
 	retry := postWithHeader(t, ts, path, headers, body)
-	assertAPIError(t, retry.status, retry.body, http.StatusNotFound, "issue_not_found")
+	daemontest.AssertAPIError(t, retry.status, retry.body, http.StatusNotFound, "issue_not_found")
 }

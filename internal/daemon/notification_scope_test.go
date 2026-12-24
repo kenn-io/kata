@@ -13,17 +13,20 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+
 	"go.kenn.io/kata/internal/daemon"
+	"go.kenn.io/kata/internal/daemon/daemontest"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 )
 
 type notificationProjectAccess struct{ denied int64 }
 
-func (a notificationProjectAccess) Authorize(_ context.Context, r daemon.HostAccessRequest) (daemon.HostAccessDecision, error) {
+func (a notificationProjectAccess) Authorize(_ context.Context, r httpd.HostAccessRequest) (httpd.HostAccessDecision, error) {
 	if r.Operation.AllProjects || slices.Contains(r.Operation.ProjectIDs, a.denied) {
-		return daemon.HostAccessDecision{}, daemon.ErrHostAccessDenied
+		return httpd.HostAccessDecision{}, httpd.ErrHostAccessDenied
 	}
-	return daemon.HostAccessDecision{TransactionFence: func(context.Context, db.Transaction) error { return nil }}, nil
+	return httpd.HostAccessDecision{TransactionFence: func(context.Context, db.Transaction) error { return nil }}, nil
 }
 func TestNotifyDiscoveryRespectsHostProjectScope(t *testing.T) {
 	for _, mode := range []string{"broadcast", "confirm"} {
@@ -42,10 +45,10 @@ func TestNotifyDiscoveryRespectsHostProjectScope(t *testing.T) {
 			}
 			_, err = store.CreateLink(t.Context(), db.CreateLinkParams{FromIssueID: from, ToIssueID: to, Type: "parent", Author: "setup"})
 			require.NoError(t, err)
-			d := daemon.NewServer(daemon.ServerConfig{DB: store, StartedAt: time.Now(), HostAccess: notificationProjectAccess{denied: secret.ID}})
+			d := daemon.NewServer(httpd.Config{DB: store, StartedAt: time.Now(), HostAccess: notificationProjectAccess{denied: secret.ID}})
 			t.Cleanup(func() { _ = d.Close() })
 			ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				r = r.WithContext(daemon.WithPrincipal(r.Context(), daemon.Principal{Kind: daemon.PrincipalHost, Subject: "subject", Actor: "worker"}))
+				r = r.WithContext(httpd.WithPrincipal(r.Context(), httpd.Principal{Kind: httpd.PrincipalHost, Subject: "subject", Actor: "worker"}))
 				d.Handler().ServeHTTP(w, r)
 			}))
 			t.Cleanup(ts.Close)
@@ -55,7 +58,7 @@ func TestNotifyDiscoveryRespectsHostProjectScope(t *testing.T) {
 				path = issueURL(pid, sourceID, "comments")
 				body = map[string]any{"reply_to": target.UID, "kind": "confirm", "body": "Confirmed through a full independent reproduction of the finding."}
 			}
-			resp, raw := postJSON(t, ts, path, body)
+			resp, raw := daemontest.PostJSON(t, ts, path, body)
 			require.Equal(t, 200, resp.StatusCode, string(raw))
 			require.NotContains(t, string(raw), "notify.aGlkZGVuLW93bmVy", "host-denied owners must not be discovered or returned")
 		})
@@ -85,7 +88,7 @@ func TestNotifyBufferedProjectionRejectsLateDetach(t *testing.T) {
 	_, err = env.DB.PatchIssueMetadata(t.Context(), db.PatchIssueMetadataIn{IssueID: source.ID, Actor: "lead", Patch: map[string]jsontext.Value{"notify.cmVhZGVy": jsontext.Value(fmt.Sprintf(`{"from":"lead","message":"hidden target context","re":%q}`, target.UID))}})
 	require.NoError(t, err)
 	wrapped := &notificationDetachProjectionStore{Storage: env.DB, detach: func() error { return env.DB.DeleteLinkByID(t.Context(), link.ID) }}
-	cfg := daemon.ServerConfig{DB: wrapped, StartedAt: time.Now()}
+	cfg := httpd.Config{DB: wrapped, StartedAt: time.Now()}
 	cfg.Auth.RequireTokenIdentity = true
 	cfg.Auth.Token = "bootstrap-token"
 	d := daemon.NewServer(cfg)
@@ -104,10 +107,10 @@ func TestNotifyRateErrorRedactsHiddenPointer(t *testing.T) {
 	_, err := env.DB.PatchIssueMetadata(t.Context(), db.PatchIssueMetadataIn{IssueID: source.ID, Actor: "worker", Patch: map[string]jsontext.Value{"notify.cmVhZGVy": jsontext.Value(fmt.Sprintf(`{"from":"worker","message":"hidden target context","re":%q,"broadcast":true}`, target.UID))}})
 	require.NoError(t, err)
 	headers := map[string]string{"Authorization": "Bearer worker-token"}
-	resp, body := envDoRaw(t, env, http.MethodGet, fmt.Sprintf("/api/v1/projects/%d/issues/%s/metadata", p.ID, source.ShortID), nil, headers)
+	resp, body := daemontest.EnvDoRaw(t, env, http.MethodGet, fmt.Sprintf("/api/v1/projects/%d/issues/%s/metadata", p.ID, source.ShortID), nil, headers)
 	require.Equal(t, 200, resp.StatusCode, string(body))
 	require.NotContains(t, string(body), "hidden target context")
-	resp, body = envDoRaw(t, env, http.MethodPost, fmt.Sprintf("/api/v1/projects/%d/issues/%s/notifications", p.ID, source.ShortID), map[string]any{"broadcast": true, "message": "New finding"}, headers)
+	resp, body = daemontest.EnvDoRaw(t, env, http.MethodPost, fmt.Sprintf("/api/v1/projects/%d/issues/%s/notifications", p.ID, source.ShortID), map[string]any{"broadcast": true, "message": "New finding"}, headers)
 	require.Equal(t, 429, resp.StatusCode, string(body))
 	require.NotContains(t, string(body), "hidden target context", "rate errors must respect the notification pointer projection")
 	var result struct {
@@ -160,7 +163,7 @@ func checkNotifySSERejectsLatePointerDetach(t *testing.T, message string) {
 	out, err := env.DB.PatchIssueMetadata(t.Context(), db.PatchIssueMetadataIn{IssueID: source.ID, Actor: "lead", Patch: map[string]jsontext.Value{"notify.cmVhZGVy": jsontext.Value(slot)}})
 	require.NoError(t, err)
 	wrapped := &notificationDetachStreamProjectionStore{Storage: env.DB, detach: func() error { return env.DB.DeleteLinkByID(t.Context(), link.ID) }}
-	cfg := daemon.ServerConfig{DB: wrapped, StartedAt: time.Now()}
+	cfg := httpd.Config{DB: wrapped, StartedAt: time.Now()}
 	cfg.Auth.RequireTokenIdentity = true
 	cfg.Auth.Token = "bootstrap-token"
 	d := daemon.NewServer(cfg)

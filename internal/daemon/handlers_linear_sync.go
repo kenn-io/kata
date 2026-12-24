@@ -9,6 +9,7 @@ import (
 
 	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/config"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/issuesync"
 	"go.kenn.io/kata/internal/linearsync"
@@ -31,7 +32,7 @@ func linearSyncEnableRemoteError(err error, message string) error {
 	}
 	return linearSyncValidation(message + providerHTTPStatus(err))
 }
-func linearSyncEnableParams(ctx context.Context, cfg ServerConfig, in *api.EnableIssueSyncRequest) (db.UpsertIssueSyncBindingParams, error) {
+func linearSyncEnableParams(ctx context.Context, cfg httpd.Config, in *api.EnableIssueSyncRequest) (db.UpsertIssueSyncBindingParams, error) {
 	var empty db.UpsertIssueSyncBindingParams
 	daemonConfig, err := config.NormalizeLinearSyncConfig(cfg.LinearSyncConfig)
 	if err != nil {
@@ -154,12 +155,12 @@ func linearSyncEnableParams(ctx context.Context, cfg ServerConfig, in *api.Enabl
 	}
 	return db.UpsertIssueSyncBindingParams{ProjectID: in.ProjectID, Provider: issueSyncProviderLinear, SourceKey: resolved.SourceKey(), RemoteID: resolved.RemoteID(), DisplayName: name, Config: raw, IntervalSeconds: interval, ExpectedBinding: expected}, nil
 }
-func linearSyncFetcher(cfg ServerConfig) linearsync.Fetcher {
+func linearSyncFetcher(cfg httpd.Config) linearsync.Fetcher {
 	if cfg.LinearSyncFetcher != nil {
 		return cfg.LinearSyncFetcher
 	}
 	return linearsync.NewClient(linearsync.ClientConfig{Daemon: cfg.LinearSyncConfig})
 }
-func linearSyncRunner(cfg ServerConfig) *issuesync.Runner {
+func linearSyncRunner(cfg httpd.Config) *issuesync.Runner {
 	return linearsync.NewRunner(linearsync.RunnerConfig{Store: cfg.DB, Fetcher: linearSyncFetcher(cfg), Progress: cfg.LinearSyncProgress, EventSink: githubSyncEventSink(cfg), Logger: cfg.Logger})
 }

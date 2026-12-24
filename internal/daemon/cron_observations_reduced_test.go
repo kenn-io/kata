@@ -10,11 +10,13 @@ import (
 	"testing"
 	"time"
 
-	"go.kenn.io/kata/internal/config"
-	"go.kenn.io/kata/internal/daemon"
-
 	"github.com/stretchr/testify/require"
+
+	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/cron"
+	"go.kenn.io/kata/internal/daemon"
+	"go.kenn.io/kata/internal/daemon/daemontest"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/testenv"
 )
@@ -24,7 +26,7 @@ import (
 // only its run UID, while changed evidence uses ordinary revision checks.
 func TestCronIndependentRunObservations(t *testing.T) {
 	env := testenv.New(t, testenv.WithAuthToken("tok"))
-	project := seedProject(t, env, "example-project")
+	project := daemontest.SeedProject(t, env, "example-project")
 	job, _, err := env.DB.PutCronJob(t.Context(), db.PutCronJob{
 		ProjectID: project.ID, Name: "Review", Actor: "worker",
 		Definition: cron.JobDefinition{Version: 1, Kind: "job", Trigger: cron.Trigger{Kind: "manual"}, Action: cron.Action{Kind: "execute", Prompt: "Review"}, Issue: &cron.IssuePolicy{Kind: "per-run", Title: "Review"}, Overlap: "allow", Catchup: "skip"},
@@ -35,7 +37,7 @@ func TestCronIndependentRunObservations(t *testing.T) {
 	body := map[string]any{"actor": "worker", "job_uid": job.UID, "definition_event_uid": job.DefinitionEventUID, "occurrence_key": "manual:example", "issue_uid": issue.UID, "teammate": "runner", "executor_label": "example-executor", "status": "running", "summary": map[string]any{"version": 1}, "expected_revision": 0}
 	var first map[string]any
 	for n := range 2 {
-		id := cronHTTPUID(t)
+		id := daemontest.CronHTTPUID(t)
 		path := fmt.Sprintf("/api/v1/projects/%d/cron/runs/%s", project.ID, id)
 		status, raw := cronHTTP(t, env, http.MethodPut, path, body)
 		require.Equalf(t, http.StatusOK, status, "independent run %d: %s", n, raw)
@@ -83,8 +85,8 @@ func TestCronIndependentRunObservations(t *testing.T) {
 
 func TestCronObservationBoundaries(t *testing.T) {
 	env := testenv.New(t, testenv.WithAuthToken("tok"))
-	project := seedProject(t, env, "example-project")
-	other := seedProject(t, env, "other-project")
+	project := daemontest.SeedProject(t, env, "example-project")
+	other := daemontest.SeedProject(t, env, "other-project")
 	definition := cron.JobDefinition{Version: 1, Kind: "job", Trigger: cron.Trigger{Kind: "manual"}, Action: cron.Action{Kind: "execute", Prompt: "Review"}, Issue: &cron.IssuePolicy{Kind: "per-run", Title: "Review"}, Overlap: "allow", Catchup: "skip"}
 	job, _, err := env.DB.PutCronJob(t.Context(), db.PutCronJob{ProjectID: project.ID, Name: "Review", Actor: "worker", Definition: definition})
 	require.NoError(t, err)
@@ -95,17 +97,17 @@ func TestCronObservationBoundaries(t *testing.T) {
 	job, _, err = env.DB.PutCronJob(t.Context(), db.PutCronJob{ProjectID: project.ID, UID: job.UID, Name: job.Name, ExpectedEventUID: job.DefinitionEventUID, Actor: "worker", Definition: definition, Deleted: true})
 	require.NoError(t, err)
 	body := map[string]any{"actor": "worker", "job_uid": job.UID, "definition_event_uid": originalEvent, "teammate": "runner", "status": "succeeded", "summary": map[string]any{"version": 1, "message": "Buffered evidence"}, "expected_revision": 0}
-	path := fmt.Sprintf("/api/v1/projects/%d/cron/runs/%s", project.ID, cronHTTPUID(t))
+	path := fmt.Sprintf("/api/v1/projects/%d/cron/runs/%s", project.ID, daemontest.CronHTTPUID(t))
 	status, raw := cronHTTP(t, env, http.MethodPut, path, body)
 	require.Equalf(t, http.StatusOK, status, "old revision after tombstone is still evidence: %s", raw)
 	before, err := env.DB.MaxEventID(t.Context())
 	require.NoError(t, err)
-	foreignPath := fmt.Sprintf("/api/v1/projects/%d/cron/runs/%s", other.ID, cronHTTPUID(t))
+	foreignPath := fmt.Sprintf("/api/v1/projects/%d/cron/runs/%s", other.ID, daemontest.CronHTTPUID(t))
 	status, raw = cronHTTP(t, env, http.MethodPut, foreignPath, body)
 	require.GreaterOrEqualf(t, status, 400, "foreign definition reference: %s", raw)
 	require.Less(t, status, 500)
-	body["definition_event_uid"] = cronHTTPUID(t)
-	status, raw = cronHTTP(t, env, http.MethodPut, fmt.Sprintf("/api/v1/projects/%d/cron/runs/%s", project.ID, cronHTTPUID(t)), body)
+	body["definition_event_uid"] = daemontest.CronHTTPUID(t)
+	status, raw = cronHTTP(t, env, http.MethodPut, fmt.Sprintf("/api/v1/projects/%d/cron/runs/%s", project.ID, daemontest.CronHTTPUID(t)), body)
 	require.GreaterOrEqualf(t, status, 400, "invented revision reference: %s", raw)
 	require.Less(t, status, 500)
 	after, err := env.DB.MaxEventID(t.Context())
@@ -119,9 +121,9 @@ func TestCronObservationBoundaries(t *testing.T) {
 
 func TestCronRunObservationAcceptsExplicitNullTeammate(t *testing.T) {
 	env := testenv.New(t, testenv.WithAuthToken("tok"))
-	project := seedProject(t, env, "cron-null-teammate")
+	project := daemontest.SeedProject(t, env, "cron-null-teammate")
 	job, _, err := env.DB.PutCronJob(t.Context(), db.PutCronJob{
-		ProjectID: project.ID, Name: "Observe", Actor: "worker", Definition: cronHTTPDefinition(t),
+		ProjectID: project.ID, Name: "Observe", Actor: "worker", Definition: daemontest.CronHTTPDefinition(t),
 	})
 	require.NoError(t, err)
 	body := map[string]any{
@@ -129,7 +131,7 @@ func TestCronRunObservationAcceptsExplicitNullTeammate(t *testing.T) {
 		"teammate": nil, "status": "running",
 		"summary": map[string]any{"version": 1}, "expected_revision": 0,
 	}
-	path := fmt.Sprintf("/api/v1/projects/%d/cron/runs/%s", project.ID, cronHTTPUID(t))
+	path := fmt.Sprintf("/api/v1/projects/%d/cron/runs/%s", project.ID, daemontest.CronHTTPUID(t))
 	status, raw := cronHTTP(t, env, http.MethodPut, path, body)
 	require.Equalf(t, http.StatusOK, status, "direct JSON null observation: %s", raw)
 
@@ -153,18 +155,18 @@ func (s revokingRunObservationStore) ObserveCronRun(ctx context.Context, in db.O
 }
 func TestCronObservationRechecksRevokedActorToken(t *testing.T) {
 	env := testenv.New(t)
-	project := seedProject(t, env, "example-project")
-	job, _, err := env.DB.PutCronJob(t.Context(), db.PutCronJob{ProjectID: project.ID, Name: "Review", Actor: "worker", Definition: cronHTTPDefinition(t)})
+	project := daemontest.SeedProject(t, env, "example-project")
+	job, _, err := env.DB.PutCronJob(t.Context(), db.PutCronJob{ProjectID: project.ID, Name: "Review", Actor: "worker", Definition: daemontest.CronHTTPDefinition(t)})
 	require.NoError(t, err)
 	token, _, err := env.DB.CreateAPIToken(t.Context(), db.CreateAPITokenParams{PlaintextToken: "example-actor-token", Actor: "worker", AdminActor: db.BootstrapActor})
 	require.NoError(t, err)
-	server := daemon.NewServer(daemon.ServerConfig{DB: revokingRunObservationStore{Storage: env.DB, tokenID: token.ID}, Auth: config.AuthConfig{Token: "tok", RequireTokenIdentity: true}})
+	server := daemon.NewServer(httpd.Config{DB: revokingRunObservationStore{Storage: env.DB, tokenID: token.ID}, Auth: config.AuthConfig{Token: "tok", RequireTokenIdentity: true}})
 	t.Cleanup(func() { require.NoError(t, server.Close()) })
 	httpServer := httptest.NewServer(server.Handler())
 	t.Cleanup(httpServer.Close)
 	raw, err := json.Marshal(map[string]any{"actor": "supplied-actor", "job_uid": job.UID, "definition_event_uid": job.DefinitionEventUID, "status": "running", "summary": map[string]any{"version": 1}, "expected_revision": 0})
 	require.NoError(t, err)
-	request, err := http.NewRequestWithContext(t.Context(), http.MethodPut, httpServer.URL+fmt.Sprintf("/api/v1/projects/%d/cron/runs/%s", project.ID, cronHTTPUID(t)), strings.NewReader(string(raw)))
+	request, err := http.NewRequestWithContext(t.Context(), http.MethodPut, httpServer.URL+fmt.Sprintf("/api/v1/projects/%d/cron/runs/%s", project.ID, daemontest.CronHTTPUID(t)), strings.NewReader(string(raw)))
 	require.NoError(t, err)
 	request.Header.Set("Authorization", "Bearer example-actor-token")
 	request.Header.Set("Content-Type", "application/json")
@@ -179,7 +181,7 @@ func TestCronObservationRechecksRevokedActorToken(t *testing.T) {
 
 func TestCronRunStatsWindow(t *testing.T) {
 	env := testenv.New(t, testenv.WithAuthToken("tok"))
-	project := seedProject(t, env, "example-project")
+	project := daemontest.SeedProject(t, env, "example-project")
 	path := fmt.Sprintf("/api/v1/projects/%d/cron/runs/stats", project.ID)
 	status, raw := cronHTTP(t, env, http.MethodGet, path+"?until=2026-11-01T00:00:00Z&bucket=day", nil)
 	require.Equalf(t, http.StatusOK, status, "%s", raw)
@@ -194,9 +196,9 @@ func TestCronRunStatsWindow(t *testing.T) {
 	require.Equal(t, http.StatusBadRequest, status)
 	status, _ = cronHTTP(t, env, http.MethodGet, path+"?since=2026-11-01T00:00:00Z&until=2026-11-01T00:00:00Z", nil)
 	require.Equal(t, http.StatusBadRequest, status)
-	job, _, err := env.DB.PutCronJob(t.Context(), db.PutCronJob{ProjectID: project.ID, Name: "Stats", Actor: "worker", Definition: cronHTTPDefinition(t)})
+	job, _, err := env.DB.PutCronJob(t.Context(), db.PutCronJob{ProjectID: project.ID, Name: "Stats", Actor: "worker", Definition: daemontest.CronHTTPDefinition(t)})
 	require.NoError(t, err)
-	_, err = env.DB.ObserveCronRun(t.Context(), db.ObserveCronRun{ProjectID: project.ID, UID: cronHTTPUID(t), JobUID: &job.UID, DefinitionEventUID: &job.DefinitionEventUID, Actor: "worker", Status: "failed", Summary: cron.Summary{Version: 1}})
+	_, err = env.DB.ObserveCronRun(t.Context(), db.ObserveCronRun{ProjectID: project.ID, UID: daemontest.CronHTTPUID(t), JobUID: &job.UID, DefinitionEventUID: &job.DefinitionEventUID, Actor: "worker", Status: "failed", Summary: cron.Summary{Version: 1}})
 	require.NoError(t, err)
 	status, raw = cronHTTP(t, env, http.MethodGet, path+"?job_uid="+strings.ToLower(job.UID)+"&bucket=day", nil)
 	require.Equalf(t, http.StatusOK, status, "%s", raw)
@@ -243,8 +245,8 @@ func (s truncatedStatsStore) CronRunStats(_ context.Context, _ db.CronRunStatsQu
 }
 func TestCronRunStatsEffectiveSinceAndTimezone(t *testing.T) {
 	env := testenv.New(t)
-	project := seedProject(t, env, "example-project")
-	ts := startTestServer(t, daemon.ServerConfig{DB: truncatedStatsStore{env.DB}})
+	project := daemontest.SeedProject(t, env, "example-project")
+	ts := daemontest.StartTestServer(t, httpd.Config{DB: truncatedStatsStore{env.DB}})
 	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, ts.URL+fmt.Sprintf("/api/v1/projects/%d/cron/runs/stats?since=2026-10-01T00:00:00Z&until=2026-11-02T00:00:00Z&bucket=day&timezone=America%%2FNew_York", project.ID), nil)
 	require.NoError(t, err)
 	resp, err := ts.Client().Do(req)

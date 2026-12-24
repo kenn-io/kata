@@ -10,7 +10,10 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
 	"go.kenn.io/kata/internal/daemon"
+	"go.kenn.io/kata/internal/daemon/daemontest"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 )
 
@@ -54,11 +57,11 @@ func TestClosedIssueReadsOmitSuccessorHostDenied(t *testing.T) {
 			if !allowed {
 				access.deniedProjectID = target.ID
 			}
-			server := daemon.NewServer(daemon.ServerConfig{DB: dbh.db, StartedAt: dbh.now, HostAccess: access})
+			server := daemon.NewServer(httpd.Config{DB: dbh.db, StartedAt: dbh.now, HostAccess: access})
 			t.Cleanup(func() { _ = server.Close() })
 			ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				ctx := daemon.WithPrincipal(r.Context(), daemon.Principal{
-					Kind: daemon.PrincipalHost, Subject: "host-user", Actor: "agent",
+				ctx := httpd.WithPrincipal(r.Context(), httpd.Principal{
+					Kind: httpd.PrincipalHost, Subject: "host-user", Actor: "agent",
 				})
 				server.Handler().ServeHTTP(w, r.WithContext(ctx))
 			}))
@@ -76,7 +79,7 @@ func TestClosedIssueReadsOmitSuccessorHostDenied(t *testing.T) {
 				require.Equal(t, http.StatusOK, resp.StatusCode, string(body))
 				return body
 			}
-			base := issueURLRef(source.ID, closing.ShortID, "")
+			base := daemontest.IssueURLRef(source.ID, closing.ShortID, "")
 			var show struct {
 				Issue successorProbe `json:"issue"`
 			}
@@ -105,7 +108,7 @@ func TestClosedIssueReadsOmitSuccessorHostDenied(t *testing.T) {
 			var sameProject struct {
 				Issue successorProbe `json:"issue"`
 			}
-			require.NoError(t, json.Unmarshal(get(issueURLRef(source.ID, inProject.ShortID, "")), &sameProject))
+			require.NoError(t, json.Unmarshal(get(daemontest.IssueURLRef(source.ID, inProject.ShortID, "")), &sameProject))
 			if assert.NotNil(t, sameProject.Issue.Successor) {
 				assert.Equal(t, "source-project#"+sibling.ShortID, sameProject.Issue.Successor.QualifiedID)
 			}
@@ -144,12 +147,12 @@ func TestClosedIssueReadsOmitSuccessorWhenHostDeniesCloseProject(t *testing.T) {
 		require.NoError(t, err)
 	}
 
-	server := daemon.NewServer(daemon.ServerConfig{DB: dbh.db, StartedAt: dbh.now,
+	server := daemon.NewServer(httpd.Config{DB: dbh.db, StartedAt: dbh.now,
 		HostAccess: closeEvidenceHostAccess{deniedProjectID: oldProject.ID}})
 	t.Cleanup(func() { _ = server.Close() })
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		ctx := daemon.WithPrincipal(r.Context(), daemon.Principal{
-			Kind: daemon.PrincipalHost, Subject: "host-user", Actor: "agent",
+		ctx := httpd.WithPrincipal(r.Context(), httpd.Principal{
+			Kind: httpd.PrincipalHost, Subject: "host-user", Actor: "agent",
 		})
 		server.Handler().ServeHTTP(w, r.WithContext(ctx))
 	}))
@@ -169,7 +172,7 @@ func TestClosedIssueReadsOmitSuccessorWhenHostDeniesCloseProject(t *testing.T) {
 	var show struct {
 		Issue successorProbe `json:"issue"`
 	}
-	require.NoError(t, json.Unmarshal(get(issueURLRef(newProject.ID, closing.ShortID, "")), &show))
+	require.NoError(t, json.Unmarshal(get(daemontest.IssueURLRef(newProject.ID, closing.ShortID, "")), &show))
 	assert.Equal(t, closing.ShortID, show.Issue.ShortID)
 	assert.Nil(t, show.Issue.Successor, "show")
 	var list struct {

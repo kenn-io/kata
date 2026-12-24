@@ -4,8 +4,10 @@ import (
 	"encoding/hex"
 	"testing"
 
-	"go.kenn.io/kata/internal/docbank"
 	"hegel.dev/go/hegel"
+
+	"go.kenn.io/kata/internal/daemon/httpd"
+	"go.kenn.io/kata/internal/docbank"
 )
 
 // A path prefix is a scope boundary only at a complete directory segment.
@@ -15,7 +17,7 @@ func TestDocbankOriginScopeBoundaryProperty(t *testing.T) {
 		segment := "scope-" + hex.EncodeToString(hegel.Draw(ht, hegel.Binary(0, 24)))
 		name := "file-" + hex.EncodeToString(hegel.Draw(ht, hegel.Binary(0, 24)))
 		folder := "/" + segment
-		cfg := ServerConfig{DocbankFolder: folder}
+		cfg := httpd.Config{DocbankFolder: folder}
 		for _, livePath := range []string{folder, folder + "/" + name, folder + "/nested/" + name} {
 			if err := exposedDocbankNode(cfg, docbank.Node{Path: livePath}); err != nil {
 				ht.Fatalf("scoped live path %q rejected: %v", livePath, err)

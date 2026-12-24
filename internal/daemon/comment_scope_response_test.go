@@ -15,8 +15,10 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/kata/internal/commentref"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/sqlitestore"
+	"go.kenn.io/kata/internal/testfix"
 )
 
 func checkTruncatedIncomingScope(t *testing.T, first, second uint32) {
@@ -41,7 +43,7 @@ func checkTruncatedIncomingScope(t *testing.T, first, second uint32) {
 	ctx := db.WithIssueScopeTargets(t.Context())
 	out, err := snapshotResponse(ctx, db.UISnapshotData{
 		SelectedIssue: &db.UIIssue{UID: "finding", ID: rootID}, CommentGraph: db.CommentGraphData{Comments: rows},
-	}, normalizedUISnapshotIntent{SelectedIssueUID: "finding"}, uiPolicy{}, "validator")
+	}, normalizedUISnapshotIntent{SelectedIssueUID: "finding"}, httpd.UIPolicy{}, "validator")
 	require.NoError(t, err)
 	require.Len(t, out.Body.Selected.Comments, 1)
 	require.True(t, out.Body.Selected.Comments[0].BacklinksTruncated)
@@ -76,7 +78,7 @@ func FuzzSnapshotCommentEndpointsRevalidated(f *testing.F) {
 			{Comment: finding, IssueUID: "finding", IssueShortID: "aaaa"},
 			{Comment: reply, IssueUID: "reply", IssueShortID: "bbbb"},
 		}}}
-		out, err := snapshotResponse(ctx, data, normalizedUISnapshotIntent{SelectedIssueUID: selected}, uiPolicy{}, "validator")
+		out, err := snapshotResponse(ctx, data, normalizedUISnapshotIntent{SelectedIssueUID: selected}, httpd.UIPolicy{}, "validator")
 		require.NoError(t, err)
 		require.Len(t, out.Body.Selected.Comments, 1)
 		require.ElementsMatch(t, []int64{finding.IssueID, reply.IssueID}, db.IssueScopeTargets(ctx))
@@ -91,22 +93,22 @@ func TestCommentGraphResponseRejectsReparentedBacklink(t *testing.T) {
 			t.Cleanup(func() { require.NoError(t, store.Close()) })
 			project, err := store.CreateProject(t.Context(), "example-project")
 			require.NoError(t, err)
-			root := createScopedAuthIssue(t, store, project.ID, "Finding", nil)
-			container := createScopedAuthIssue(t, store, project.ID, "Responses", &root)
-			child := createScopedAuthIssue(t, store, project.ID, "Response", &container)
+			root := testfix.CreateIssue(t, store, project.ID, "Finding", nil)
+			container := testfix.CreateIssue(t, store, project.ID, "Responses", &root)
+			child := testfix.CreateIssue(t, store, project.ID, "Response", &container)
 			finding, _, err := store.CreateComment(t.Context(), db.CreateCommentParams{IssueID: root.ID, Author: "finder", Body: "Finding"})
 			require.NoError(t, err)
 			reply, _, err := store.CreateComment(t.Context(), db.CreateCommentParams{IssueID: child.ID, Author: "worker", Body: "Answer", ReplyToUID: finding.UID, ReplyKind: "reply"})
 			require.NoError(t, err)
-			ctx := withScopedAuthorizationTestPrincipal(t, store, project, root)
-			handler := withScopedPrincipalRevalidation(slog.Default(), store, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				require.NoError(t, authorizeIssueScopedIssue(r.Context(), store, root))
+			ctx := httpd.WithPrincipal(t.Context(), httpd.PrincipalFromAPIToken(testfix.CreateScopedToken(t, store, project, root)))
+			handler := httpd.WithScopedPrincipalRevalidation(slog.Default(), store, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				require.NoError(t, httpd.AuthorizeIssueScopedIssue(r.Context(), store, root))
 				var comments []commentref.Record
 				if read == "snapshot" {
-					graph, err := store.ReadCommentGraph(r.Context(), db.CommentGraphQuery{ProjectID: project.ID, IssueScope: issueScopeFromContext(r.Context())})
+					graph, err := store.ReadCommentGraph(r.Context(), db.CommentGraphQuery{ProjectID: project.ID, IssueScope: httpd.IssueScopeFromContext(r.Context())})
 					require.NoError(t, err)
 					data := db.UISnapshotData{SelectedIssue: &db.UIIssue{Issue: root}, CommentGraph: graph}
-					out, err := snapshotResponse(r.Context(), data, normalizedUISnapshotIntent{SelectedIssueUID: root.UID}, uiPolicy{}, "validator")
+					out, err := snapshotResponse(r.Context(), data, normalizedUISnapshotIntent{SelectedIssueUID: root.UID}, httpd.UIPolicy{}, "validator")
 					require.NoError(t, err)
 					comments = out.Body.Selected.Comments
 				} else {
@@ -117,7 +119,7 @@ func TestCommentGraphResponseRejectsReparentedBacklink(t *testing.T) {
 					case "inbound":
 						opts.Inbound = "finder"
 					}
-					out, err := hydrateShowIssueResponse(r.Context(), ServerConfig{DB: store, InsecureReadonly: true}, root, false, opts)
+					out, err := hydrateShowIssueResponse(r.Context(), httpd.Config{DB: store, InsecureReadonly: true}, root, false, opts)
 					require.NoError(t, err)
 					comments = out.Body.Comments
 				}
@@ -144,13 +146,13 @@ func TestDuplicateReplyResponseRejectsReparentedExistingReply(t *testing.T) {
 	t.Cleanup(func() { require.NoError(t, store.Close()) })
 	project, err := store.CreateProject(t.Context(), "example-project")
 	require.NoError(t, err)
-	root := createScopedAuthIssue(t, store, project.ID, "Root", nil)
+	root := testfix.CreateIssue(t, store, project.ID, "Root", nil)
 	finding, _, err := store.CreateComment(t.Context(), db.CreateCommentParams{
 		IssueID: root.ID, Author: "finder", Body: "Finding",
 	})
 	require.NoError(t, err)
-	existingIssue := createScopedAuthIssue(t, store, project.ID, "Existing response", &root)
-	requestIssue := createScopedAuthIssue(t, store, project.ID, "Retry response", &root)
+	existingIssue := testfix.CreateIssue(t, store, project.ID, "Existing response", &root)
+	requestIssue := testfix.CreateIssue(t, store, project.ID, "Retry response", &root)
 	existingReply, _, err := store.CreateComment(t.Context(), db.CreateCommentParams{
 		IssueID: existingIssue.ID, Author: "worker-a", Body: "Existing evidence",
 		ReplyToUID: finding.UID, ReplyKind: "reply",
@@ -158,12 +160,12 @@ func TestDuplicateReplyResponseRejectsReparentedExistingReply(t *testing.T) {
 	require.NoError(t, err)
 	parent, err := store.ParentOf(t.Context(), existingIssue.ID)
 	require.NoError(t, err)
-	ctx := withScopedAuthorizationTestPrincipal(t, store, project, root)
+	ctx := httpd.WithPrincipal(t.Context(), httpd.PrincipalFromAPIToken(testfix.CreateScopedToken(t, store, project, root)))
 	storeWithReparent := &reparentAfterCommentGraphReadStore{
 		Storage: store, parentLinkID: parent.ID, reparentAfter: 2,
 	}
-	server := NewServer(ServerConfig{DB: storeWithReparent, StartedAt: time.Now()})
-	handler := withScopedPrincipalRevalidation(slog.Default(), storeWithReparent, server.baseHandler)
+	server := NewServer(httpd.Config{DB: storeWithReparent, StartedAt: time.Now()})
+	handler := httpd.WithScopedPrincipalRevalidation(slog.Default(), storeWithReparent, server.Handler())
 	body, err := json.Marshal(map[string]any{
 		"actor": "worker-a", "body": "Retry evidence",
 		"reply_to": finding.UID, "kind": "reply",

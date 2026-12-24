@@ -8,6 +8,8 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/kata/internal/daemon"
+	"go.kenn.io/kata/internal/daemon/daemontest"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/testenv"
 )
@@ -43,14 +45,14 @@ func TestAssignmentSweeperExpiresLocalAndHubAssignmentsButSkipsSpokes(t *testing
 	})
 	require.NoError(t, err)
 
-	sub := env.Broadcaster.Subscribe(daemon.SubFilter{})
+	sub := env.Broadcaster.Subscribe(httpd.SubFilter{})
 	defer sub.Unsub()
-	sweeper := daemon.NewAssignmentSweeper(env.DB, daemon.NewEventPublisher(env.Broadcaster, nil))
+	sweeper := daemon.NewAssignmentSweeper(env.DB, httpd.NewEventPublisher(env.Broadcaster, nil))
 	require.NoError(t, sweeper.RunOnce(ctx, now))
 
 	projects := map[int64]bool{}
 	for range 2 {
-		msg := receiveMsg(t, sub.Ch, time.Second, "assignment expiry broadcast")
+		msg := daemontest.ReceiveMsg(t, sub.Ch, time.Second, "assignment expiry broadcast")
 		require.NotNil(t, msg.Event)
 		assert.Equal(t, "issue.assignment_expired", msg.Event.Type)
 		projects[msg.ProjectID] = true

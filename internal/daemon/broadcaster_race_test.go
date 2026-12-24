@@ -8,7 +8,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"go.kenn.io/kata/internal/daemon"
+
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/testenv"
 )
@@ -28,8 +29,8 @@ func TestSSE_OutOfOrderBroadcastsEmitInIDOrder(t *testing.T) {
 	_, evt2 := mkIssueWithEvent(t, env, pid, "second")
 
 	// Inverted: evt2 first, then evt1.
-	env.Broadcaster.Broadcast(daemon.NewEventMsg(pid, evt2))
-	env.Broadcaster.Broadcast(daemon.NewEventMsg(pid, evt1))
+	env.Broadcaster.Broadcast(httpd.NewEventMsg(pid, evt2))
+	env.Broadcaster.Broadcast(httpd.NewEventMsg(pid, evt1))
 
 	first, ok := framer.Next(t, 2*time.Second)
 	require.True(t, ok)
@@ -58,7 +59,7 @@ func TestSSE_LivePhaseChecksPurgeResetBeforeReplay(t *testing.T) {
 	_, err := env.DB.PurgeIssue(t.Context(), sentinelIssue.ID, "tester", nil)
 	require.NoError(t, err)
 
-	env.Broadcaster.Broadcast(daemon.NewEventMsg(pid, evt2))
+	env.Broadcaster.Broadcast(httpd.NewEventMsg(pid, evt2))
 
 	frame, ok := framer.Next(t, 2*time.Second)
 	require.True(t, ok)
@@ -70,14 +71,14 @@ func TestSSE_LivePhaseChecksPurgeResetBeforeReplay(t *testing.T) {
 // concurrent Subscribe/Broadcast/Unsub. It asserts the broadcaster doesn't
 // deadlock, panic, or leak goroutines.
 func TestBroadcaster_ConcurrentSubscribeBroadcastUnsub(_ *testing.T) {
-	b := daemon.NewEventBroadcaster()
+	b := httpd.NewEventBroadcaster()
 	var wg sync.WaitGroup
 	const N = 100
 	for i := range N {
 		wg.Add(1)
 		go func(i int) {
 			defer wg.Done()
-			sub := b.Subscribe(daemon.SubFilter{ProjectID: int64(i % 3)})
+			sub := b.Subscribe(httpd.SubFilter{ProjectID: int64(i % 3)})
 			drain := make(chan struct{})
 			go func() {
 				for range sub.Ch { //nolint:revive // empty body: drain only, values discarded
@@ -94,7 +95,7 @@ func TestBroadcaster_ConcurrentSubscribeBroadcastUnsub(_ *testing.T) {
 		go func(i int) {
 			defer wg.Done()
 			evt := db.Event{ID: int64(i + 1), ProjectID: int64(i % 3), Type: "issue.created"}
-			b.Broadcast(daemon.NewEventMsg(evt.ProjectID, evt))
+			b.Broadcast(httpd.NewEventMsg(evt.ProjectID, evt))
 		}(i)
 	}
 	wg.Wait()

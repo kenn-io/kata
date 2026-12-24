@@ -16,6 +16,8 @@ import (
 	clientpkg "go.kenn.io/kata/internal/client"
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/daemon"
+	"go.kenn.io/kata/internal/daemon/daemontest"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/federation"
 	"go.kenn.io/kata/internal/uid"
@@ -95,7 +97,7 @@ func newUISnapshotServerWithClock(
 ) *httptest.Server {
 	t.Helper()
 	dbh := openTestDB(t)
-	manager, err := daemon.NewWebSessionManager(daemon.WebSessionManagerConfig{
+	manager, err := httpd.NewWebSessionManager(httpd.WebSessionManagerConfig{
 		Origin:       "https://daemon.example",
 		OriginStable: true,
 		InstanceID:   "example",
@@ -105,7 +107,7 @@ func newUISnapshotServerWithClock(
 		DB:           dbh.db,
 	})
 	require.NoError(t, err)
-	server := daemon.NewServer(daemon.ServerConfig{
+	server := daemon.NewServer(httpd.Config{
 		DB:          dbh.db,
 		UIStore:     uiStore,
 		UIClock:     clock,
@@ -306,7 +308,7 @@ func TestUISnapshotTemporalValidation(t *testing.T) {
 	}
 	for _, query := range tests {
 		resp, body := getUISnapshot(t, ts, query, "")
-		assertAPIError(t, resp.StatusCode, body, http.StatusBadRequest, "validation")
+		daemontest.AssertAPIError(t, resp.StatusCode, body, http.StatusBadRequest, "validation")
 	}
 	require.Zero(t, store.cursorReads)
 	require.Zero(t, store.snapshotReads)
@@ -367,7 +369,7 @@ func TestUISnapshotETagRejectsShortRouteReference(t *testing.T) {
 	resp, body := getUISnapshot(t, ts, url.Values{
 		"view": {"inbox"}, "selected_issue_uid": {"abc4"},
 	}, "")
-	assertAPIError(t, resp.StatusCode, body, http.StatusBadRequest, "validation")
+	daemontest.AssertAPIError(t, resp.StatusCode, body, http.StatusBadRequest, "validation")
 	var envelope struct {
 		Error struct {
 			Data map[string]any `json:"data"`
@@ -664,18 +666,18 @@ func TestUIReferencesPreservesExplicitLimitWithStableIssueUIDFilters(t *testing.
 
 type scopedUIReferencesHostAccess struct {
 	deniedProjectID int64
-	requests        []daemon.HostAccessRequest
+	requests        []httpd.HostAccessRequest
 }
 
 func (a *scopedUIReferencesHostAccess) Authorize(
 	_ context.Context,
-	request daemon.HostAccessRequest,
-) (daemon.HostAccessDecision, error) {
+	request httpd.HostAccessRequest,
+) (httpd.HostAccessDecision, error) {
 	a.requests = append(a.requests, request)
 	if slices.Contains(request.Operation.ProjectIDs, a.deniedProjectID) {
-		return daemon.HostAccessDecision{}, daemon.ErrHostAccessDenied
+		return httpd.HostAccessDecision{}, httpd.ErrHostAccessDenied
 	}
-	return daemon.HostAccessDecision{}, nil
+	return httpd.HostAccessDecision{}, nil
 }
 
 func TestUIReferencesHostHydrationAuthorizesCapturedScope(t *testing.T) {
@@ -705,17 +707,17 @@ func TestUIReferencesHostHydrationAuthorizesCapturedScope(t *testing.T) {
 		},
 	}
 	access := &scopedUIReferencesHostAccess{}
-	manager, err := daemon.NewWebSessionManager(daemon.WebSessionManagerConfig{
+	manager, err := httpd.NewWebSessionManager(httpd.WebSessionManagerConfig{
 		Origin: "https://daemon.example", OriginStable: true, InstanceID: "example",
 		Auth: config.AuthConfig{}, DB: dbh.db,
 	})
 	require.NoError(t, err)
-	server := daemon.NewServer(daemon.ServerConfig{
+	server := daemon.NewServer(httpd.Config{
 		DB: dbh.db, UIStore: store, StartedAt: dbh.now, WebSessions: manager, HostAccess: access,
 	})
 	ts := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
-		ctx := daemon.WithPrincipal(request.Context(), daemon.Principal{
-			Kind: daemon.PrincipalHost, Subject: "host-user", Actor: "user-a",
+		ctx := httpd.WithPrincipal(request.Context(), httpd.Principal{
+			Kind: httpd.PrincipalHost, Subject: "host-user", Actor: "user-a",
 		})
 		server.Handler().ServeHTTP(writer, request.WithContext(ctx))
 	}))
@@ -755,17 +757,17 @@ func TestUIReferencesHostHydrationConcealsUnavailableUID(t *testing.T) {
 	}
 	access := &scopedUIReferencesHostAccess{}
 	dbh := openTestDB(t)
-	manager, err := daemon.NewWebSessionManager(daemon.WebSessionManagerConfig{
+	manager, err := httpd.NewWebSessionManager(httpd.WebSessionManagerConfig{
 		Origin: "https://daemon.example", OriginStable: true, InstanceID: "example",
 		Auth: config.AuthConfig{}, DB: dbh.db,
 	})
 	require.NoError(t, err)
-	server := daemon.NewServer(daemon.ServerConfig{
+	server := daemon.NewServer(httpd.Config{
 		DB: dbh.db, UIStore: store, StartedAt: dbh.now, WebSessions: manager, HostAccess: access,
 	})
 	ts := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
-		ctx := daemon.WithPrincipal(request.Context(), daemon.Principal{
-			Kind: daemon.PrincipalHost, Subject: "host-user", Actor: "user-a",
+		ctx := httpd.WithPrincipal(request.Context(), httpd.Principal{
+			Kind: httpd.PrincipalHost, Subject: "host-user", Actor: "user-a",
 		})
 		server.Handler().ServeHTTP(writer, request.WithContext(ctx))
 	}))
@@ -883,7 +885,7 @@ func TestUISnapshotClosedLimitValidation(t *testing.T) {
 		{"view": {"today"}, "local_date": {"2026-08-01"}, "time_zone": {"UTC"}, "closed_limit": {"30"}},
 	} {
 		resp, body := getUISnapshot(t, ts, query, "")
-		assertAPIError(t, resp.StatusCode, body, http.StatusBadRequest, "validation")
+		daemontest.AssertAPIError(t, resp.StatusCode, body, http.StatusBadRequest, "validation")
 	}
 	require.Zero(t, store.snapshotReads)
 }

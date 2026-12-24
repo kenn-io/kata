@@ -6,6 +6,7 @@ import (
 	"github.com/danielgtaylor/huma/v2"
 
 	"go.kenn.io/kata/internal/api"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/version"
 )
@@ -16,7 +17,7 @@ import (
 // init and never changes; this endpoint surfaces it for future federation
 // spoke discovery and lets the spoke negotiate wire/schema compatibility
 // without a follow-up /health round trip.
-func registerInstanceHandlers(humaAPI huma.API, cfg ServerConfig) {
+func registerInstanceHandlers(humaAPI huma.API, cfg httpd.Config) {
 	huma.Register(humaAPI, huma.Operation{
 		OperationID: "instance",
 		Method:      "GET",
@@ -41,9 +42,9 @@ func registerInstanceHandlers(humaAPI huma.API, cfg ServerConfig) {
 		out.Body.ProvenanceProtocolVersion = 1
 		out.Body.EmbeddingArtifactProtocolVersion = 1
 		out.Body.WebUIContractVersion = api.UISnapshotContractVersion
-		policy, err := loadUIPolicy(ctx, cfg)
+		policy, err := httpd.LoadUIPolicy(ctx, cfg)
 		if err != nil {
-			return nil, internalAPIError(err)
+			return nil, httpd.InternalAPIError(err)
 		}
 		out.Body.WebUICapabilities = policy.Capabilities
 		out.Body.IssueSubtreeTokens = true
@@ -55,42 +56,25 @@ func registerInstanceHandlers(humaAPI huma.API, cfg ServerConfig) {
 	})
 }
 
-func instanceAuthInfo(ctx context.Context, cfg ServerConfig) api.AuthInfoOut {
-	principal, ok := PrincipalFromContext(ctx)
+func instanceAuthInfo(ctx context.Context, cfg httpd.Config) api.AuthInfoOut {
+	principal, ok := httpd.PrincipalFromContext(ctx)
 	if !ok {
 		return api.AuthInfoOut{
-			Kind: requestAuthKind(ctx), CloseRequiresEvidence: closeRequiresEvidence(ctx),
-			TokenAuditRead: tokenAuditReadAllowed(ctx),
+			Kind: httpd.RequestAuthKind(ctx), CloseRequiresEvidence: httpd.CloseRequiresEvidence(ctx),
+			TokenAuditRead: httpd.TokenAuditReadAllowed(ctx),
 		}
 	}
 	out := api.AuthInfoOut{
-		Kind:      requestAuthKind(ctx),
+		Kind:      httpd.RequestAuthKind(ctx),
 		Actor:     principal.Actor,
 		ExpiresAt: principal.ExpiresAt,
 		Access:    string(principal.Access),
 	}
 	if principal.Scope != nil {
-		out.Scope = tokenScopeOut(principal.Scope)
-		out.AllowedActions = issueScopedAllowedActions(effectiveUIPolicy(ctx, cfg, false).Capabilities.Writable)
+		out.Scope = httpd.TokenScopeOut(principal.Scope)
+		out.AllowedActions = httpd.IssueScopedAllowedActions(httpd.EffectiveUIPolicy(ctx, cfg, false).Capabilities.Writable)
 	}
-	out.CloseRequiresEvidence = closeRequiresEvidence(ctx)
-	out.TokenAuditRead = tokenAuditReadAllowed(ctx)
+	out.CloseRequiresEvidence = httpd.CloseRequiresEvidence(ctx)
+	out.TokenAuditRead = httpd.TokenAuditReadAllowed(ctx)
 	return out
-}
-
-// requestAuthKind names how the current request authenticated so clients can
-// label a connection that carries no account. Requests without a principal
-// are owner-local unless an explicit unauthenticated network mode admitted them.
-func requestAuthKind(ctx context.Context) string {
-	if principal, ok := PrincipalFromContext(ctx); ok {
-		return string(principal.Kind)
-	}
-	switch {
-	case insecureReadonlyRequest(ctx):
-		return "insecure_readonly"
-	case unauthenticatedPrivateNetworkRequest(ctx):
-		return "unauthenticated_private_network"
-	default:
-		return "none"
-	}
 }

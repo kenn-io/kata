@@ -7,7 +7,8 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"go.kenn.io/kata/internal/daemon"
+	"go.kenn.io/kata/internal/daemon/daemontest"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/testenv"
 )
@@ -26,7 +27,7 @@ func (r *scopedAgentReporter) Capture(event string, _ map[string]any) error {
 
 func TestScopedAgentTelemetryAdmission(t *testing.T) {
 	r := &scopedAgentReporter{}
-	env := testenv.New(t, testenv.WithAuthToken("bootstrap-token"), testenv.WithRequireTokenIdentity(), func(cfg *daemon.ServerConfig) { cfg.Telemetry = r })
+	env := testenv.New(t, testenv.WithAuthToken("bootstrap-token"), testenv.WithRequireTokenIdentity(), func(cfg *httpd.Config) { cfg.Telemetry = r })
 	project, err := env.DB.CreateProject(t.Context(), "example-project")
 	require.NoError(t, err)
 	root := createScopedHTTPTestIssue(t, env, project.ID, "Root", nil)
@@ -43,7 +44,7 @@ func TestScopedAgentTelemetryAdmission(t *testing.T) {
 		{"agent_active", http.StatusAccepted},
 		{"app_opened", http.StatusForbidden}, {"agent_call_count", http.StatusForbidden},
 	} {
-		resp, body := envDoRaw(t, env, http.MethodPost, "/api/v1/ui/telemetry", map[string]any{"event": test.event, "properties": map[string]any{"call_count_bucket": "over-100"}}, map[string]string{"Authorization": "Bearer worker-token"})
+		resp, body := daemontest.EnvDoRaw(t, env, http.MethodPost, "/api/v1/ui/telemetry", map[string]any{"event": test.event, "properties": map[string]any{"call_count_bucket": "over-100"}}, map[string]string{"Authorization": "Bearer worker-token"})
 		require.Equal(t, test.status, resp.StatusCode, string(body))
 	}
 	require.Equal(t, []string{"agent_active"}, r.events)

@@ -14,9 +14,12 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+
 	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/cron"
 	"go.kenn.io/kata/internal/daemon"
+	"go.kenn.io/kata/internal/daemon/daemontest"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/testenv"
 )
@@ -29,9 +32,9 @@ func TestCronDispatchExplanationProjectScopedRead(t *testing.T) {
 			require.NoError(t, err)
 			other, err := env.DB.CreateProject(t.Context(), "hub-project")
 			require.NoError(t, err)
-			job, _, err := env.DB.PutCronJob(t.Context(), db.PutCronJob{ProjectID: p.ID, Name: "Inspect", Actor: "operator", Definition: cronHTTPDefinition(t)})
+			job, _, err := env.DB.PutCronJob(t.Context(), db.PutCronJob{ProjectID: p.ID, Name: "Inspect", Actor: "operator", Definition: daemontest.CronHTTPDefinition(t)})
 			require.NoError(t, err)
-			foreign, _, err := env.DB.PutCronJob(t.Context(), db.PutCronJob{ProjectID: other.ID, Name: "Private", Actor: "operator", Definition: cronHTTPDefinition(t)})
+			foreign, _, err := env.DB.PutCronJob(t.Context(), db.PutCronJob{ProjectID: other.ID, Name: "Private", Actor: "operator", Definition: daemontest.CronHTTPDefinition(t)})
 			require.NoError(t, err)
 			if role != "local" {
 				_, err = env.DB.AdoptProjectIntoFederation(t.Context(), db.AdoptProjectIntoFederationParams{ProjectID: p.ID, HubURL: "https://daemon.example", HubProjectID: 1, HubProjectUID: "01ARZ3NDEKTSV4RRFFQ69G5FAB", Actor: "operator"})
@@ -40,7 +43,7 @@ func TestCronDispatchExplanationProjectScopedRead(t *testing.T) {
 				require.NoError(t, err)
 			}
 			host := &capabilitiesReadHost{projectID: p.ID}
-			server := daemon.NewServer(daemon.ServerConfig{DB: env.DB, HostAccess: host})
+			server := daemon.NewServer(httpd.Config{DB: env.DB, HostAccess: host})
 			t.Cleanup(func() { require.NoError(t, server.Close()) })
 			type readCase struct {
 				id   int64
@@ -53,7 +56,7 @@ func TestCronDispatchExplanationProjectScopedRead(t *testing.T) {
 			}
 			for _, tc := range cases {
 				request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, fmt.Sprintf("/api/v1/projects/%d/cron/jobs/%s/dispatch", tc.id, tc.uid), nil)
-				request = request.WithContext(daemon.WithPrincipal(request.Context(), daemon.Principal{Kind: daemon.PrincipalHost, Subject: "reader", Actor: "reader"}))
+				request = request.WithContext(httpd.WithPrincipal(request.Context(), httpd.Principal{Kind: httpd.PrincipalHost, Subject: "reader", Actor: "reader"}))
 				response := httptest.NewRecorder()
 				server.Handler().ServeHTTP(response, request)
 				require.Equalf(t, tc.want, response.Code, "%s", response.Body.String())
@@ -72,7 +75,7 @@ func TestCronDispatchExplanationProjectScopedRead(t *testing.T) {
 		env := testenv.New(t)
 		p, err := env.DB.CreateProject(t.Context(), "spoke-project")
 		require.NoError(t, err)
-		job, _, err := env.DB.PutCronJob(t.Context(), db.PutCronJob{ProjectID: p.ID, Name: "Inspect", Actor: "operator", Definition: cronHTTPDefinition(t)})
+		job, _, err := env.DB.PutCronJob(t.Context(), db.PutCronJob{ProjectID: p.ID, Name: "Inspect", Actor: "operator", Definition: daemontest.CronHTTPDefinition(t)})
 		require.NoError(t, err)
 		status, raw := cronHTTP(t, env, http.MethodGet, fmt.Sprintf("/api/v1/projects/%d/cron/jobs/%s/dispatch", p.ID, strings.ToLower(job.UID)), nil)
 		require.Equalf(t, 200, status, "%s", raw)
@@ -109,9 +112,9 @@ func TestCronDispatchExplanationProjectArchivedAfterPreflight(t *testing.T) {
 	env := testenv.New(t)
 	p, err := env.DB.CreateProject(t.Context(), "example-project")
 	require.NoError(t, err)
-	job, _, err := env.DB.PutCronJob(t.Context(), db.PutCronJob{ProjectID: p.ID, Name: "Inspect", Actor: "operator", Definition: cronHTTPDefinition(t)})
+	job, _, err := env.DB.PutCronJob(t.Context(), db.PutCronJob{ProjectID: p.ID, Name: "Inspect", Actor: "operator", Definition: daemontest.CronHTTPDefinition(t)})
 	require.NoError(t, err)
-	server := daemon.NewServer(daemon.ServerConfig{DB: archiveBeforeExplanationStore{Storage: env.DB, archive: func() error {
+	server := daemon.NewServer(httpd.Config{DB: archiveBeforeExplanationStore{Storage: env.DB, archive: func() error {
 		// Model a separate writer, outside the read request's transaction fence.
 		_, _, err := env.DB.RemoveProject(t.Context(), db.RemoveProjectParams{ProjectID: p.ID, Actor: "operator", Force: false})
 		return err
@@ -128,9 +131,9 @@ func TestCronDispatchExplanationRedactsFailureAndObservation(t *testing.T) {
 	p, err := env.DB.CreateProject(t.Context(), "spoke-project")
 	require.NoError(t, err)
 	job := nativeDispatchJob(t, env.DB, p.ID)
-	recorder := daemon.NewCronDispatchRecorder()
+	recorder := httpd.NewCronDispatchRecorder()
 	recorder.Record(t.Context(), db.RecurringCronCandidate{JobUID: job.UID, ProjectID: p.ID}, db.DispatchRecurringCronOut{Reason: cron.DispatchIdle}, nil, time.Now())
-	server := daemon.NewServer(daemon.ServerConfig{DB: env.DB, CronRecorder: recorder})
+	server := daemon.NewServer(httpd.Config{DB: env.DB, CronRecorder: recorder})
 	t.Cleanup(func() { require.NoError(t, server.Close()) })
 
 	idleRequest := httptest.NewRequestWithContext(t.Context(), http.MethodGet, fmt.Sprintf("/api/v1/projects/%d/cron/jobs/%s/dispatch", p.ID, job.UID), nil)
@@ -160,7 +163,7 @@ func TestCronDispatchExplanationRedactsFailureAndObservation(t *testing.T) {
 	// Internal explain failures (including errors paired with a tentative gate reason) return HTTP 500 without leaking raw DB detail.
 	for _, reason := range []cron.DispatchReason{cron.DispatchError, cron.DispatchIdle, cron.DispatchJobMissing} {
 		var logs bytes.Buffer
-		failingServer := daemon.NewServer(daemon.ServerConfig{DB: failingExplanationStore{Storage: env.DB, reason: reason}, CronRecorder: recorder, Logger: slog.New(slog.NewTextHandler(&logs, nil))})
+		failingServer := daemon.NewServer(httpd.Config{DB: failingExplanationStore{Storage: env.DB, reason: reason}, CronRecorder: recorder, Logger: slog.New(slog.NewTextHandler(&logs, nil))})
 		t.Cleanup(func() { require.NoError(t, failingServer.Close()) })
 		failRequest := httptest.NewRequestWithContext(t.Context(), http.MethodGet, fmt.Sprintf("/api/v1/projects/%d/cron/jobs/%s/dispatch", p.ID, job.UID), nil)
 		failResponse := httptest.NewRecorder()
@@ -196,7 +199,7 @@ func TestCronDispatchExplanationRedactsFailureAndObservation(t *testing.T) {
 			}
 			require.NoError(t, err)
 			var logs bytes.Buffer
-			server := daemon.NewServer(daemon.ServerConfig{DB: env.DB, Logger: slog.New(slog.NewTextHandler(&logs, nil))})
+			server := daemon.NewServer(httpd.Config{DB: env.DB, Logger: slog.New(slog.NewTextHandler(&logs, nil))})
 			t.Cleanup(func() { require.NoError(t, server.Close()) })
 			request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, fmt.Sprintf("/api/v1/projects/%d/cron/jobs/%s/dispatch", p.ID, job.UID), nil)
 			response := httptest.NewRecorder()

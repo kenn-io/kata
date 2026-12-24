@@ -13,7 +13,8 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
-	"go.kenn.io/kata/internal/daemon"
+
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/docbank"
 	"go.kenn.io/kata/internal/docbank/docbanktest"
@@ -45,7 +46,7 @@ func attachmentCLIEnv(t *testing.T) (*testenv.Env, *docbanktest.Fake, string) {
 	t.Setenv("KATA_AUTHOR", "operator")
 	f := docbanktest.New(t)
 	c := docbank.NewClient(f.Server.URL, func() (string, error) { return "test-key", nil })
-	env := testenv.New(t, func(cfg *daemon.ServerConfig) { cfg.Docbank = c })
+	env := testenv.New(t, func(cfg *httpd.Config) { cfg.Docbank = c })
 	p, err := env.DB.CreateProject(t.Context(), "spoke-project")
 	require.NoError(t, err)
 	iss, _, err := env.DB.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: p.ID, Title: "Attachments", Author: "operator"})

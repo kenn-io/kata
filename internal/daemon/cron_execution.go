@@ -9,10 +9,11 @@ import (
 
 	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/config"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 )
 
-func cronExecutionPolicy(ctx context.Context, cfg ServerConfig, project db.Project) (api.CronExecutionPolicy, error) {
+func cronExecutionPolicy(ctx context.Context, cfg httpd.Config, project db.Project) (api.CronExecutionPolicy, error) {
 	policy := api.CronExecutionPolicy{Mode: string(config.ModeAll), Source: "local"}
 	binding, err := cfg.DB.FederationBindingByProject(ctx, project.ID)
 	if errors.Is(err, db.ErrNotFound) {
@@ -38,7 +39,7 @@ func cronExecutionPolicy(ctx context.Context, cfg ServerConfig, project db.Proje
 	return policy, nil
 }
 
-func checkCronExecution(ctx context.Context, cfg ServerConfig, project db.Project, in *api.ObserveCronRunRequest) error {
+func checkCronExecution(ctx context.Context, cfg httpd.Config, project db.Project, in *api.ObserveCronRunRequest) error {
 	policy, err := cronExecutionPolicy(ctx, cfg, project)
 	if err != nil {
 		return err

@@ -19,9 +19,11 @@ import (
 	sdkmcp "github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
 	clientpkg "go.kenn.io/kata/internal/client"
 	"go.kenn.io/kata/internal/config"
-	"go.kenn.io/kata/internal/daemon"
+	"go.kenn.io/kata/internal/daemon/daemontest"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/embedding"
 	"go.kenn.io/kata/internal/httpurl"
@@ -32,9 +34,9 @@ import (
 	kataclient "go.kenn.io/kata/pkg/client"
 )
 
-func connectSearchMCP(t *testing.T, cfg daemon.ServerConfig) *sdkmcp.ClientSession {
+func connectSearchMCP(t *testing.T, cfg httpd.Config) *sdkmcp.ClientSession {
 	t.Helper()
-	server := startTestServer(t, cfg)
+	server := daemontest.StartTestServer(t, cfg)
 	client, err := kataclient.NewWithHTTPClient(server.URL, server.Client())
 	require.NoError(t, err)
 	mcp, err := mcpserver.New(mcpserver.Options{Client: client, Actor: "tester", Version: "test", Scope: mcpserver.NewAllScope(), StartupSections: []string{"issue_discovery"}})
@@ -51,7 +53,7 @@ func connectSearchMCP(t *testing.T, cfg daemon.ServerConfig) *sdkmcp.ClientSessi
 
 func TestDirectSpokeSearchUnpulledReferenceCannotResolveCollision(t *testing.T) {
 	ctx := t.Context()
-	hub, _, project, issue, _ := newFederationSearchHub(t)
+	hub, _, project, issue, _ := daemontest.NewFederationSearchHub(t)
 	spoke := testenv.New(t)
 	replica, err := spoke.DB.CreateProjectWithUID(ctx, project.Name, project.UID)
 	require.NoError(t, err)
@@ -60,7 +62,7 @@ func TestDirectSpokeSearchUnpulledReferenceCannotResolveCollision(t *testing.T) 
 	require.Equal(t, issue.ShortID, local.ShortID)
 	_, err = spoke.DB.UpsertFederationBinding(ctx, db.FederationBinding{ProjectID: replica.ID, Role: db.FederationRoleSpoke, HubURL: hub.URL, HubProjectID: project.ID, HubProjectUID: project.UID, Actor: "tester", Enabled: true})
 	require.NoError(t, err)
-	grant := createClaimEnrollment(t, hub, project.ID, spoke.DB.InstanceUID(), "pull")
+	grant := daemontest.CreateClaimEnrollment(t, hub, project.ID, spoke.DB.InstanceUID(), "pull")
 	require.NoError(t, config.WriteFederationCredential(replica.UID, config.FederationCredential{HubURL: hub.URL, HubProjectID: project.ID, Token: grant.Token}))
 	resp, raw := envGetRaw(t, spoke, fmt.Sprintf("/api/v1/projects/%d/search?q=concept&mode=semantic", replica.ID))
 	require.Equal(t, http.StatusOK, resp.StatusCode, string(raw))
@@ -73,7 +75,7 @@ func TestDirectSpokeSearchUnpulledReferenceCannotResolveCollision(t *testing.T) 
 	require.Len(t, result.Results, 1)
 	require.Zero(t, result.Results[0].Issue.ID)
 	require.Equal(t, issue.UID, result.Results[0].Issue.ShortID)
-	session := connectSearchMCP(t, daemon.ServerConfig{DB: spoke.DB})
+	session := connectSearchMCP(t, httpd.Config{DB: spoke.DB})
 	shown, err := session.CallTool(ctx, &sdkmcp.CallToolParams{Name: "kata_show", Arguments: map[string]any{"ref": replica.Name + "#" + result.Results[0].Issue.ShortID}})
 	require.NoError(t, err)
 	require.True(t, shown.IsError, "%+v", shown.Content)
@@ -88,16 +90,16 @@ func newDirectSpokeSearchFixture(t *testing.T) (*testenv.Env, db.Project, db.Iss
 func newDirectSpokeSearchFixtureWithHub(t *testing.T) (*testenv.Env, *testenv.Env, db.Project, db.Issue, db.Issue) {
 	t.Helper()
 	ctx := t.Context()
-	hub, idx, project, issue, key := newFederationSearchHub(t)
+	hub, idx, project, issue, key := daemontest.NewFederationSearchHub(t)
 	unpulled, _, err := hub.DB.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: "unpulled issue", Author: "tester"})
 	require.NoError(t, err)
 	_, err = idx.RefreshMirror(ctx, hub.DB, nil)
 	require.NoError(t, err)
-	_, err = idx.Fill(ctx, key, leaseRecoveryEmbedder{}.EncodeFunc(), 64, nil, nil)
+	_, err = idx.Fill(ctx, key, daemontest.LeaseRecoveryEmbedder{}.EncodeFunc(), 64, nil, nil)
 	require.NoError(t, err)
-	manager, err := daemon.NewWebSessionManager(daemon.WebSessionManagerConfig{Origin: "https://spoke.example", InstanceID: "spoke"})
+	manager, err := httpd.NewWebSessionManager(httpd.WebSessionManagerConfig{Origin: "https://spoke.example", InstanceID: "spoke"})
 	require.NoError(t, err)
-	spoke := testenv.New(t, func(cfg *daemon.ServerConfig) {
+	spoke := testenv.New(t, func(cfg *httpd.Config) {
 		cfg.EmbeddingUnavailableReason = "local vector index unavailable"
 		cfg.WebSessions = manager
 	})
@@ -112,7 +114,7 @@ func newDirectSpokeSearchFixtureWithHub(t *testing.T) (*testenv.Env, *testenv.En
 	_, err = spoke.DB.InsertRemoteEvent(ctx, replica.ID, db.RemoteEvent{EventUID: e.UID, OriginInstanceUID: e.OriginInstanceUID, ProjectUID: e.ProjectUID, ProjectName: e.ProjectName, IssueUID: e.IssueUID, RelatedIssueUID: e.RelatedIssueUID, Type: e.Type, Actor: e.Actor, HLCPhysicalMS: e.HLCPhysicalMS, HLCCounter: e.HLCCounter, ContentHash: e.ContentHash, Payload: jsontext.Value(e.Payload), CreatedAt: e.CreatedAt})
 	require.NoError(t, err)
 	require.NoError(t, spoke.DB.MaterializeFederatedProject(ctx, replica.ID))
-	grant := createClaimEnrollment(t, hub, project.ID, spoke.DB.InstanceUID(), "pull")
+	grant := daemontest.CreateClaimEnrollment(t, hub, project.ID, spoke.DB.InstanceUID(), "pull")
 	require.NoError(t, config.WriteFederationCredential(replica.UID, config.FederationCredential{HubURL: hub.URL, HubProjectID: project.ID, Token: grant.Token}))
 	return hub, spoke, replica, issue, unpulled
 }
@@ -181,14 +183,14 @@ func TestFederationSearchIndexUnavailable(t *testing.T) {
 	t.Run("index unavailable", func(t *testing.T) {
 		emb, err := embedding.New(embedding.Config{BaseURL: "https://example.test", Model: "example", Dims: 2})
 		require.NoError(t, err)
-		hub := testenv.New(t, func(cfg *daemon.ServerConfig) {
+		hub := testenv.New(t, func(cfg *httpd.Config) {
 			cfg.Embedder, cfg.EmbeddingUnavailableReason = emb, "vector index unavailable"
 		})
-		project, _ := createClaimHubIssue(t, hub)
+		project, _ := daemontest.CreateClaimHubIssue(t, hub)
 		spoke := testenv.New(t)
-		grant := createClaimEnrollment(t, hub, project.ID, spoke.DB.InstanceUID(), "pull")
+		grant := daemontest.CreateClaimEnrollment(t, hub, project.ID, spoke.DB.InstanceUID(), "pull")
 		path := fmt.Sprintf("/api/v1/projects/%d/federation/search?q=claim&auto=true", project.ID)
-		resp, raw := envDoRaw(t, hub, http.MethodGet, path, nil, map[string]string{"Authorization": "Bearer " + grant.Token})
+		resp, raw := daemontest.EnvDoRaw(t, hub, http.MethodGet, path, nil, map[string]string{"Authorization": "Bearer " + grant.Token})
 		require.Equal(t, http.StatusOK, resp.StatusCode, string(raw))
 		require.Contains(t, string(raw), `"mode":"lexical"`)
 		require.Contains(t, string(raw), "vector index unavailable")
@@ -202,25 +204,25 @@ func TestFederationSearchIndexUnavailable(t *testing.T) {
 		idx, err := vector.Open(ctx, filepath.Join(t.TempDir(), "vectors.db"))
 		require.NoError(t, err)
 		t.Cleanup(func() { require.NoError(t, idx.Close()) })
-		hub := testenv.New(t, func(cfg *daemon.ServerConfig) { cfg.Embedder, cfg.VectorIndex = emb, idx })
-		project, _ := createClaimHubIssue(t, hub)
+		hub := testenv.New(t, func(cfg *httpd.Config) { cfg.Embedder, cfg.VectorIndex = emb, idx })
+		project, _ := daemontest.CreateClaimHubIssue(t, hub)
 		_, err = idx.RefreshMirror(ctx, hub.DB, nil)
 		require.NoError(t, err)
 		key := emb.Generation().Fingerprint()
 		require.NoError(t, idx.EnsureBuilding(ctx, key, emb.Generation()))
-		_, err = idx.Fill(ctx, key, leaseRecoveryEmbedder{}.EncodeFunc(), 64, nil, nil)
+		_, err = idx.Fill(ctx, key, daemontest.LeaseRecoveryEmbedder{}.EncodeFunc(), 64, nil, nil)
 		require.NoError(t, err)
 		require.NoError(t, idx.CutOver(ctx, key))
 		spoke := testenv.New(t)
-		grant := createClaimEnrollment(t, hub, project.ID, spoke.DB.InstanceUID(), "pull")
+		grant := daemontest.CreateClaimEnrollment(t, hub, project.ID, spoke.DB.InstanceUID(), "pull")
 		path := fmt.Sprintf("/api/v1/projects/%d/federation/search?q=claim", project.ID)
 		headers := map[string]string{"Authorization": "Bearer " + grant.Token}
-		resp, raw := envDoRaw(t, hub, http.MethodGet, path+"&auto=true", nil, headers)
+		resp, raw := daemontest.EnvDoRaw(t, hub, http.MethodGet, path+"&auto=true", nil, headers)
 		require.Equal(t, http.StatusOK, resp.StatusCode, string(raw))
 		require.Contains(t, string(raw), `"mode":"lexical"`)
 		require.Contains(t, string(raw), "rejected the API key")
 		require.Contains(t, string(raw), "claim target")
-		resp, raw = envDoRaw(t, hub, http.MethodGet, path, nil, headers)
+		resp, raw = daemontest.EnvDoRaw(t, hub, http.MethodGet, path, nil, headers)
 		require.Equal(t, http.StatusBadRequest, resp.StatusCode, string(raw))
 	})
 }
@@ -232,7 +234,7 @@ func TestOffSpokeUsesLocalWordSearch(t *testing.T) {
 		w.WriteHeader(http.StatusInternalServerError)
 	}))
 	t.Cleanup(hub.Close)
-	spoke := testenv.New(t, func(cfg *daemon.ServerConfig) { cfg.EmbeddingsOff = true })
+	spoke := testenv.New(t, func(cfg *httpd.Config) { cfg.EmbeddingsOff = true })
 	project, err := spoke.DB.CreateProject(t.Context(), "spoke-project")
 	require.NoError(t, err)
 	_, _, err = spoke.DB.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: project.ID, Title: "pending zebra", Author: "tester"})
@@ -272,7 +274,7 @@ func TestDirectSpokeSearchMCPMissingEmbeddings(t *testing.T) {
 	spoke, _, _, unpulled := newDirectSpokeSearchFixture(t)
 	_, err := spoke.DB.CreateProject(ctx, "local-only")
 	require.NoError(t, err)
-	session := connectSearchMCP(t, daemon.ServerConfig{DB: spoke.DB})
+	session := connectSearchMCP(t, httpd.Config{DB: spoke.DB})
 	result, err := session.CallTool(ctx, &sdkmcp.CallToolParams{Name: "kata_search", Arguments: map[string]any{"query": "concept", "mode": "semantic"}})
 	require.NoError(t, err)
 	require.False(t, result.IsError, "%+v", result.Content)
@@ -330,7 +332,7 @@ func TestDirectSpokeSearchMCPLocalAndHubSemantic(t *testing.T) {
 	require.Len(t, inputs, 1)
 	require.Contains(t, inputs[0], "local concept")
 	require.NoError(t, localIndex.CutOver(ctx, localKey))
-	configuredSession := connectSearchMCP(t, daemon.ServerConfig{DB: spoke.DB, Embedder: localEmbedder, VectorIndex: localIndex})
+	configuredSession := connectSearchMCP(t, httpd.Config{DB: spoke.DB, Embedder: localEmbedder, VectorIndex: localIndex})
 	result, err := configuredSession.CallTool(ctx, &sdkmcp.CallToolParams{Name: "kata_search", Arguments: map[string]any{"query": "concept", "mode": "semantic"}})
 	require.NoError(t, err)
 	require.False(t, result.IsError, "%+v", result.Content)
@@ -381,7 +383,7 @@ func TestDirectSpokeSearchReportsUnavailableHub(t *testing.T) {
 	t.Cleanup(busy.Close)
 	setClaimBindingHubURL(t, spoke, replica.ID, busy.URL)
 	resp, body = envGetRaw(t, spoke, fmt.Sprintf("/api/v1/projects/%d/search?q=claim&mode=semantic", replica.ID))
-	assertAPIError(t, resp.StatusCode, body, http.StatusTooManyRequests, "server_busy")
+	daemontest.AssertAPIError(t, resp.StatusCode, body, http.StatusTooManyRequests, "server_busy")
 	resp, body = envGetRaw(t, spoke, fmt.Sprintf("/api/v1/projects/%d/search?q=claim", replica.ID))
 	require.Equal(t, http.StatusOK, resp.StatusCode, string(body))
 	require.Contains(t, string(body), `"degraded":true`)
@@ -480,8 +482,8 @@ func TestDirectSpokeSearchOlderHubLabelsSemantic(t *testing.T) {
 func TestFederationSearchRequiresPullEnrollment(t *testing.T) {
 	hub, spoke, project, _, _, _ := createClaimForwardingPair(t, "pull")
 	path := fmt.Sprintf("/api/v1/projects/%d/federation/search?q=claim", project.ID)
-	push := createClaimEnrollment(t, hub, project.ID, spoke.DB.InstanceUID(), "push")
-	resp, body := envDoRaw(t, hub, http.MethodGet, path, nil, map[string]string{"Authorization": "Bearer " + push.Token})
+	push := daemontest.CreateClaimEnrollment(t, hub, project.ID, spoke.DB.InstanceUID(), "push")
+	resp, body := daemontest.EnvDoRaw(t, hub, http.MethodGet, path, nil, map[string]string{"Authorization": "Bearer " + push.Token})
 	require.Equal(t, http.StatusForbidden, resp.StatusCode, string(body))
 	parent, _, err := hub.DB.CreateAPIToken(t.Context(), db.CreateAPITokenParams{Actor: "tester", AdminActor: "admin", PlaintextToken: "relay-parent-search-token"})
 	require.NoError(t, err)
@@ -490,7 +492,7 @@ func TestFederationSearchRequiresPullEnrollment(t *testing.T) {
 	require.NoError(t, hub.DB.PinRootAuthority(t.Context(), db.RootKeyPin{ProjectUID: project.UID, AuthorityUID: hub.DB.InstanceUID(), KeyID: db.RootPublicKeyID(public), PublicKey: public}))
 	relay, err := hub.DB.CreateRelayEnrollment(t.Context(), db.CreateRelayEnrollmentParams{ProjectID: project.ID, ParentTokenID: parent.ID, SpokeInstanceUID: spoke.DB.InstanceUID(), ProtocolVersion: db.RelayProtocolVersion, Token: "relay-search-token"})
 	require.NoError(t, err)
-	resp, body = envDoRaw(t, hub, http.MethodGet, path, nil, map[string]string{"Authorization": "Bearer " + relay.Token})
+	resp, body = daemontest.EnvDoRaw(t, hub, http.MethodGet, path, nil, map[string]string{"Authorization": "Bearer " + relay.Token})
 	require.Equal(t, http.StatusForbidden, resp.StatusCode, string(body))
 	require.Contains(t, string(body), "relay_protocol_required")
 }
@@ -500,7 +502,7 @@ func TestDirectSpokeSearchProjectAccessPrecedesHub(t *testing.T) {
 	store, err := testfix.OpenSQLite(t.Context(), filepath.Join(t.TempDir(), "kata.db"))
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, store.Close()) })
-	f := newProjectAccessFixture(t, store)
+	f := daemontest.NewProjectAccessFixture(t, store)
 	var calls atomic.Int32
 	hub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		calls.Add(1)

@@ -24,9 +24,12 @@ import (
 	"github.com/oklog/ulid/v2"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
 	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/daemon"
+	"go.kenn.io/kata/internal/daemon/daemontest"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/federation"
 	"go.kenn.io/kata/internal/testenv"
@@ -53,7 +56,7 @@ func (b *syncBuffer) String() string {
 type spokeBudgetFixture struct {
 	hub        *testenv.Env
 	hubProject db.Project
-	spoke      *daemon.Server
+	spoke      *httpd.Server
 	spokeDB    db.Storage
 	project    db.Project
 	binding    db.FederationBinding
@@ -64,12 +67,12 @@ type spokeBudgetFixture struct {
 func newSpokeBudgetFixture(
 	t *testing.T,
 	proxyHandler func(target *url.URL, proxy *httputil.ReverseProxy) http.HandlerFunc,
-	customize func(cfg *daemon.ServerConfig, store db.Storage),
+	customize func(cfg *httpd.Config, store db.Storage),
 ) *spokeBudgetFixture {
 	t.Helper()
 	ctx := t.Context()
 	hub := testenv.New(t)
-	hubProject, _ := createClaimHubIssue(t, hub)
+	hubProject, _ := daemontest.CreateClaimHubIssue(t, hub)
 	hubURL := hub.URL
 	if proxyHandler != nil {
 		target, err := url.Parse(hub.URL)
@@ -87,7 +90,7 @@ func newSpokeBudgetFixture(
 	t.Cleanup(func() { _ = store.Close() })
 
 	logs := &syncBuffer{}
-	cfg := daemon.ServerConfig{
+	cfg := httpd.Config{
 		DB:     store,
 		Logger: slog.New(slog.NewTextHandler(logs, &slog.HandlerOptions{Level: slog.LevelWarn})),
 	}
@@ -112,7 +115,7 @@ func newSpokeBudgetFixture(
 		PushEnabled:          true,
 	})
 	require.NoError(t, err)
-	enrollment := createClaimEnrollment(t, hub, hubProject.ID, store.InstanceUID(), "claim,push")
+	enrollment := daemontest.CreateClaimEnrollment(t, hub, hubProject.ID, store.InstanceUID(), "claim,push")
 	credential := config.FederationCredential{
 		HubURL:       hubURL,
 		HubProjectID: hubProject.ID,
@@ -134,7 +137,7 @@ func newSpokeBudgetFixture(
 }
 
 func (f *spokeBudgetFixture) postClaimWithHeaders(ctx context.Context, shortID, body string, headers map[string]string) (int, []byte) {
-	path := issuePathRef(f.project.ID, shortID, "actions/claim")
+	path := daemontest.IssuePathRef(f.project.ID, shortID, "actions/claim")
 	ctx = context.WithValue(ctx, http.LocalAddrContextKey, &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1), Port: 7777})
 	req := httptest.NewRequestWithContext(ctx, http.MethodPost, path, strings.NewReader(body))
 	req.RemoteAddr = "127.0.0.1:1234"
@@ -167,7 +170,7 @@ func TestClaim_TimedAssignmentPushTimeoutReturnsOfflineBeforeClientBudgetAndLogs
 			r.Host = target.Host
 			proxy.ServeHTTP(w, r)
 		}
-	}, func(cfg *daemon.ServerConfig, _ db.Storage) {
+	}, func(cfg *httpd.Config, _ db.Storage) {
 		cfg.FederationPushPending = func(ctx context.Context, _ db.FederationBinding, _ config.FederationCredential) error {
 			if deadline, ok := ctx.Deadline(); ok {
 				observedPushBudget = time.Until(deadline)
@@ -190,7 +193,7 @@ func TestClaim_TimedAssignmentPushTimeoutReturnsOfflineBeforeClientBudgetAndLogs
 		require.Equal(t, 4*time.Second, elapsed, "push timeout must fit inside the 5s client budget")
 		require.Equal(t, 4*time.Second, observedPushBudget)
 		require.Zero(t, claimCalls.Load(), "claim must not be sent to hub when push times out")
-		assertAPIError(t, status, raw, http.StatusServiceUnavailable, "federation_offline")
+		daemontest.AssertAPIError(t, status, raw, http.StatusServiceUnavailable, "federation_offline")
 
 		var env api.ErrorEnvelope
 		require.NoError(t, json.Unmarshal(raw, &env))
@@ -211,7 +214,7 @@ func TestClaim_TimedAssignmentPushTimeoutReturnsOfflineBeforeClientBudgetAndLogs
 
 func TestClaim_TimedAssignmentClientTimeoutHeaderControlsPushBudget(t *testing.T) {
 	var observedPushBudget time.Duration
-	f := newSpokeBudgetFixture(t, nil, func(cfg *daemon.ServerConfig, _ db.Storage) {
+	f := newSpokeBudgetFixture(t, nil, func(cfg *httpd.Config, _ db.Storage) {
 		cfg.FederationPushPending = func(ctx context.Context, _ db.FederationBinding, _ config.FederationCredential) error {
 			if deadline, ok := ctx.Deadline(); ok {
 				observedPushBudget = time.Until(deadline)
@@ -232,7 +235,7 @@ func TestClaim_TimedAssignmentClientTimeoutHeaderControlsPushBudget(t *testing.T
 
 		require.Equal(t, 39*time.Second, elapsed, "40s client budget must leave 1s headroom")
 		require.Equal(t, 39*time.Second, observedPushBudget)
-		assertAPIError(t, status, raw, http.StatusServiceUnavailable, "federation_offline")
+		daemontest.AssertAPIError(t, status, raw, http.StatusServiceUnavailable, "federation_offline")
 	})
 }
 
@@ -269,7 +272,7 @@ func TestClaim_TimedAssignmentUpstreamClaimPendingRetainsAttemptAndRecovers(t *t
 	require.NoError(t, federation.DirectSpokePushPending(f.spokeDB, nil)(ctx, f.binding, f.credential))
 
 	status, raw := f.postClaim(ctx, issue.ShortID, `{"actor":"tester","if_unowned":true,"ttl_seconds":7200}`, "")
-	assertAPIError(t, status, raw, http.StatusGatewayTimeout, api.CodeClaimPending)
+	daemontest.AssertAPIError(t, status, raw, http.StatusGatewayTimeout, api.CodeClaimPending)
 
 	// Retrying --if-unowned --ttl MUST retain the pending attempt ID across an
 	// upstream coded 504 claim_pending and recover instead of returning 409.
@@ -283,7 +286,7 @@ func TestClaim_TimedAssignmentUpstreamClaimPendingRetainsAttemptAndRecovers(t *t
 
 	// Once delivered, a subsequent --if-unowned claim must still conflict.
 	status, raw = f.postClaim(ctx, issue.ShortID, `{"actor":"tester","if_unowned":true,"ttl_seconds":7200}`, "")
-	assertAPIError(t, status, raw, http.StatusConflict, "already_claimed")
+	daemontest.AssertAPIError(t, status, raw, http.StatusConflict, "already_claimed")
 }
 
 func TestClaim_TimedAssignmentForwardsRemainingBudgetHeaderToHub(t *testing.T) {
@@ -333,7 +336,7 @@ func (s *blockingInsertRemoteEventStore) InsertRemoteEvent(ctx context.Context, 
 
 func TestClaim_TimedAssignmentLocalApplyTimeoutReturnsPendingAndRetainsAttempt(t *testing.T) {
 	var wrapped *blockingInsertRemoteEventStore
-	f := newSpokeBudgetFixture(t, nil, func(cfg *daemon.ServerConfig, store db.Storage) {
+	f := newSpokeBudgetFixture(t, nil, func(cfg *httpd.Config, store db.Storage) {
 		wrapped = &blockingInsertRemoteEventStore{Storage: store}
 		wrapped.blockFirst.Store(true)
 		cfg.DB = wrapped
@@ -350,7 +353,7 @@ func TestClaim_TimedAssignmentLocalApplyTimeoutReturnsPendingAndRetainsAttempt(t
 	// claimCtx expires. The daemon must return 504 claim_pending inside the
 	// client budget and retain the pending attempt ID.
 	status, raw := f.postClaim(ctx, issue.ShortID, `{"actor":"tester","if_unowned":true,"ttl_seconds":7200}`, "800")
-	assertAPIError(t, status, raw, http.StatusGatewayTimeout, api.CodeClaimPending)
+	daemontest.AssertAPIError(t, status, raw, http.StatusGatewayTimeout, api.CodeClaimPending)
 	var env api.ErrorEnvelope
 	require.NoError(t, json.Unmarshal(raw, &env))
 	assert.Equal(t, "apply_local", env.Error.Data["leg"])
@@ -405,7 +408,7 @@ func TestClaim_TimedAssignmentUpstreamRelayPullFailedRetainsAttemptAndRecovers(t
 	require.NoError(t, federation.DirectSpokePushPending(f.spokeDB, nil)(ctx, f.binding, f.credential))
 
 	status, raw := f.postClaim(ctx, issue.ShortID, `{"actor":"tester","if_unowned":true,"ttl_seconds":7200}`, "")
-	assertAPIError(t, status, raw, http.StatusBadGateway, "federation_pull_failed")
+	daemontest.AssertAPIError(t, status, raw, http.StatusBadGateway, "federation_pull_failed")
 
 	// Retrying --if-unowned --ttl MUST retain the pending attempt ID across an
 	// upstream post-commit 502 federation_pull_failed and recover cleanly.
@@ -443,7 +446,7 @@ func (s *blockingBindingLookupStore) ProjectByID(ctx context.Context, id int64) 
 
 func TestClaim_TimedAssignmentBindingTimeoutDoesNotQueryProjectLabelAfterExpiry(t *testing.T) {
 	var wrapped *blockingBindingLookupStore
-	f := newSpokeBudgetFixture(t, nil, func(cfg *daemon.ServerConfig, store db.Storage) {
+	f := newSpokeBudgetFixture(t, nil, func(cfg *httpd.Config, store db.Storage) {
 		wrapped = &blockingBindingLookupStore{Storage: store}
 		cfg.DB = wrapped
 	})
@@ -462,7 +465,7 @@ func TestClaim_TimedAssignmentBindingTimeoutDoesNotQueryProjectLabelAfterExpiry(
 		require.Equal(t, 4*time.Second, elapsed)
 		require.True(t, wrapped.bindingTimedOut.Load())
 		require.Zero(t, wrapped.projectByIDAfterBlock.Load(), "timeout response must not issue a fresh DB lookup on unbounded ctx")
-		assertAPIError(t, status, raw, http.StatusServiceUnavailable, "federation_offline")
+		daemontest.AssertAPIError(t, status, raw, http.StatusServiceUnavailable, "federation_offline")
 		var env api.ErrorEnvelope
 		require.NoError(t, json.Unmarshal(raw, &env))
 		assert.Equal(t, "federation_transport", env.Error.Data["leg"])
@@ -484,9 +487,9 @@ func (s *blockingEventsByUIDsStore) EventsByUIDs(ctx context.Context, projectID 
 }
 
 func TestClaim_TimedAssignmentLocalApplyMaterializeTimeoutPublishesOnRetry(t *testing.T) {
-	bcast := daemon.NewEventBroadcaster()
+	bcast := httpd.NewEventBroadcaster()
 	var wrapped *blockingEventsByUIDsStore
-	f := newSpokeBudgetFixture(t, nil, func(cfg *daemon.ServerConfig, store db.Storage) {
+	f := newSpokeBudgetFixture(t, nil, func(cfg *httpd.Config, store db.Storage) {
 		cfg.Broadcaster = bcast
 		wrapped = &blockingEventsByUIDsStore{Storage: store}
 		cfg.DB = wrapped
@@ -499,7 +502,7 @@ func TestClaim_TimedAssignmentLocalApplyMaterializeTimeoutPublishesOnRetry(t *te
 	require.NoError(t, err)
 	require.NoError(t, federation.DirectSpokePushPending(f.spokeDB, nil)(ctx, f.binding, f.credential))
 
-	sub := bcast.Subscribe(daemon.SubFilter{ProjectID: f.project.ID})
+	sub := bcast.Subscribe(httpd.SubFilter{ProjectID: f.project.ID})
 	defer sub.Unsub()
 
 	// Enable blocking right before Attempt 1 so InsertRemoteEvent commits the
@@ -507,7 +510,7 @@ func TestClaim_TimedAssignmentLocalApplyMaterializeTimeoutPublishesOnRetry(t *te
 	// broadcast publication runs.
 	wrapped.blockFirst.Store(true)
 	status, raw := f.postClaim(ctx, issue.ShortID, `{"actor":"tester","if_unowned":true,"ttl_seconds":7200}`, "800")
-	assertAPIError(t, status, raw, http.StatusGatewayTimeout, api.CodeClaimPending)
+	daemontest.AssertAPIError(t, status, raw, http.StatusGatewayTimeout, api.CodeClaimPending)
 
 	// Nothing was published during the interrupted Attempt 1.
 	select {
@@ -537,7 +540,7 @@ drained:
 }
 
 func TestClaim_TimedAssignmentExpiredTakeoverRetryReplaysBothEvents(t *testing.T) {
-	bcast := daemon.NewEventBroadcaster()
+	bcast := httpd.NewEventBroadcaster()
 	var claimCalls atomic.Int32
 	f := newSpokeBudgetFixture(t, func(target *url.URL, proxy *httputil.ReverseProxy) http.HandlerFunc {
 		return func(w http.ResponseWriter, r *http.Request) {
@@ -556,7 +559,7 @@ func TestClaim_TimedAssignmentExpiredTakeoverRetryReplaysBothEvents(t *testing.T
 			r.Host = target.Host
 			proxy.ServeHTTP(w, r)
 		}
-	}, func(cfg *daemon.ServerConfig, _ db.Storage) {
+	}, func(cfg *httpd.Config, _ db.Storage) {
 		cfg.Broadcaster = bcast
 	})
 
@@ -577,7 +580,7 @@ func TestClaim_TimedAssignmentExpiredTakeoverRetryReplaysBothEvents(t *testing.T
 	})
 	require.NoError(t, err)
 
-	sub := bcast.Subscribe(daemon.SubFilter{ProjectID: f.project.ID})
+	sub := bcast.Subscribe(httpd.SubFilter{ProjectID: f.project.ID})
 	defer sub.Unsub()
 
 	// Attempt 1 commits takeover on hub (2 events), then proxy drops response.
@@ -654,7 +657,7 @@ func TestClaim_TimedAssignmentTransientOfflineDuringRetryPreservesAttempt(t *tes
 
 	// Attempt 2 hits transient 503 federation_offline.
 	status, raw := f.postClaim(ctx, issue.ShortID, `{"actor":"tester","if_unowned":true,"ttl_seconds":7200}`, "")
-	assertAPIError(t, status, raw, http.StatusServiceUnavailable, "federation_offline")
+	daemontest.AssertAPIError(t, status, raw, http.StatusServiceUnavailable, "federation_offline")
 
 	// Attempt 3 still holds the original attempt ID and recovers cleanly.
 	status, raw = f.postClaim(ctx, issue.ShortID, `{"actor":"tester","if_unowned":true,"ttl_seconds":7200}`, "")
@@ -677,7 +680,7 @@ func TestClaim_TimedAssignmentSingleBudgetExhaustedInPushNeverStartsHubClaim(t *
 			r.Host = target.Host
 			proxy.ServeHTTP(w, r)
 		}
-	}, func(cfg *daemon.ServerConfig, store db.Storage) {
+	}, func(cfg *httpd.Config, store db.Storage) {
 		cfg.FederationPushPending = func(ctx context.Context, b db.FederationBinding, _ config.FederationCredential) error {
 			// Acknowledge the target event first so pendingPushMayMaterializeIssue
 			// would return false, then exhaust the shared budget and return nil at
@@ -704,7 +707,7 @@ func TestClaim_TimedAssignmentSingleBudgetExhaustedInPushNeverStartsHubClaim(t *
 
 		require.Equal(t, 4*time.Second, elapsed, "shared budget must expire at 4s inside a 5s client budget")
 		require.Zero(t, claimCalls.Load(), "hub_claim must not start once push_pending consumed the shared budget")
-		assertAPIError(t, status, raw, http.StatusServiceUnavailable, "federation_offline")
+		daemontest.AssertAPIError(t, status, raw, http.StatusServiceUnavailable, "federation_offline")
 		var env api.ErrorEnvelope
 		require.NoError(t, json.Unmarshal(raw, &env))
 		assert.Equal(t, "push_pending", env.Error.Data["leg"])
@@ -742,7 +745,7 @@ func TestClaim_TimedAssignmentConcurrentHubRetriesWaitForRegistration(t *testing
 	wrapped := &pauseAfterClaimCommitStore{
 		Storage: baseStore,
 	}
-	hub := daemon.NewServer(daemon.ServerConfig{DB: wrapped})
+	hub := daemon.NewServer(httpd.Config{DB: wrapped})
 	t.Cleanup(func() { _ = hub.Close() })
 
 	project, err := baseStore.CreateProject(ctx, "hub-project")
@@ -756,7 +759,7 @@ func TestClaim_TimedAssignmentConcurrentHubRetriesWaitForRegistration(t *testing
 		wrapped.committed = make(chan struct{})
 		wrapped.release = make(chan struct{})
 		postAttempt := func(attemptID string) (int, []byte) {
-			path := issuePathRef(project.ID, issue.ShortID, "actions/claim")
+			path := daemontest.IssuePathRef(project.ID, issue.ShortID, "actions/claim")
 			reqCtx := context.WithValue(t.Context(), http.LocalAddrContextKey, &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1), Port: 7777})
 			req := httptest.NewRequestWithContext(reqCtx, http.MethodPost, path, strings.NewReader(`{"actor":"tester","if_unowned":true,"ttl_seconds":7200}`))
 			req.RemoteAddr = "127.0.0.1:1234"
@@ -805,7 +808,7 @@ func TestClaim_TimedAssignmentConcurrentHubRetriesWaitForRegistration(t *testing
 
 		// A competing different attempt ID must still conflict with 409.
 		status, raw := postAttempt("attempt-different-2")
-		assertAPIError(t, status, raw, http.StatusConflict, "already_claimed")
+		daemontest.AssertAPIError(t, status, raw, http.StatusConflict, "already_claimed")
 	})
 }
 
@@ -844,7 +847,7 @@ func TestClaim_TimedAssignmentPostCommit404AnnotatesPendingAndDownstreamRecovers
 
 	// Attempt 1 receives the relay's post-commit 404 with sent=true, pending=true.
 	status, raw := f.postClaim(ctx, issue.ShortID, `{"actor":"tester","if_unowned":true,"ttl_seconds":7200}`, "")
-	assertAPIError(t, status, raw, http.StatusNotFound, "not_found")
+	daemontest.AssertAPIError(t, status, raw, http.StatusNotFound, "not_found")
 
 	// Attempt 2 retains the saved attempt ID and recovers cleanly instead of
 	// returning 409 already_claimed.
@@ -906,7 +909,7 @@ func TestClaim_TimedAssignmentOverlappingOutgoingClaimsSerializeAttemptID(t *tes
 	// behind Attempt 1 so it times out without being sent (claimCalls stays 1)
 	// instead of issuing a competing second upstream claim.
 	status2, raw2 := f.postClaim(ctx, issue.ShortID, `{"actor":"tester","if_unowned":true,"ttl_seconds":7200}`, "400")
-	assertAPIError(t, status2, raw2, http.StatusServiceUnavailable, "federation_offline")
+	daemontest.AssertAPIError(t, status2, raw2, http.StatusServiceUnavailable, "federation_offline")
 	var env2 api.ErrorEnvelope
 	require.NoError(t, json.Unmarshal(raw2, &env2))
 	assert.Equal(t, false, env2.Error.Data["sent"])
@@ -929,7 +932,7 @@ func TestClaim_TimedAssignmentOverlappingOutgoingClaimsSerializeAttemptID(t *tes
 
 	// After recovery delivered, a fresh --if-unowned claim must still conflict.
 	status, raw := f.postClaim(ctx, issue.ShortID, `{"actor":"tester","if_unowned":true,"ttl_seconds":7200}`, "")
-	assertAPIError(t, status, raw, http.StatusConflict, "already_claimed")
+	daemontest.AssertAPIError(t, status, raw, http.StatusConflict, "already_claimed")
 }
 
 func setupMovedDestinationProject(t *testing.T, f *spokeBudgetFixture) (db.Project, db.Project) {
@@ -983,7 +986,7 @@ func setupMovedDestinationProject(t *testing.T, f *spokeBudgetFixture) (db.Proje
 
 func TestClaim_TimedAssignmentPostCommitMoveSyncFailureRetainsAttemptAndRecovers(t *testing.T) {
 	var pullCalls atomic.Int32
-	f := newSpokeBudgetFixture(t, nil, func(cfg *daemon.ServerConfig, store db.Storage) {
+	f := newSpokeBudgetFixture(t, nil, func(cfg *httpd.Config, store db.Storage) {
 		cfg.FederationPullOnce = func(ctx context.Context, binding db.FederationBinding, cred config.FederationCredential) error {
 			if pullCalls.Add(1) == 1 {
 				return errors.New("transient destination pull failure")
@@ -1012,7 +1015,7 @@ func TestClaim_TimedAssignmentPostCommitMoveSyncFailureRetainsAttemptAndRecovers
 	// Attempt 1 commits on the hub, then fails in syncForwardedAssignmentDestination
 	// with a non-timeout 502 federation_pull_failed.
 	status, raw := f.postClaim(ctx, issue.ShortID, `{"actor":"tester","if_unowned":true,"ttl_seconds":7200}`, "")
-	assertAPIError(t, status, raw, http.StatusBadGateway, "federation_pull_failed")
+	daemontest.AssertAPIError(t, status, raw, http.StatusBadGateway, "federation_pull_failed")
 	require.EqualValues(t, 1, pullCalls.Load())
 
 	// Attempt 2 MUST retain the pending attempt ID and recover cleanly instead
@@ -1035,7 +1038,7 @@ func TestClaim_TimedAssignmentPostCommitMoveSyncFailureRetainsAttemptAndRecovers
 	// Once delivered, pending attempt state is cleared so another --if-unowned
 	// claim conflicts as expected.
 	status, raw = f.postClaim(ctx, issue.ShortID, `{"actor":"tester","if_unowned":true,"ttl_seconds":7200}`, "")
-	assertAPIError(t, status, raw, http.StatusConflict, "already_claimed")
+	daemontest.AssertAPIError(t, status, raw, http.StatusConflict, "already_claimed")
 }
 
 func TestClaim_TimedAssignmentHubReplayAfterCrossProjectMoveSucceeds(t *testing.T) {
@@ -1057,7 +1060,7 @@ func TestClaim_TimedAssignmentHubReplayAfterCrossProjectMoveSucceeds(t *testing.
 			r.Host = target.Host
 			proxy.ServeHTTP(w, r)
 		}
-	}, func(cfg *daemon.ServerConfig, store db.Storage) {
+	}, func(cfg *httpd.Config, store db.Storage) {
 		cfg.FederationPullOnce = func(ctx context.Context, binding db.FederationBinding, cred config.FederationCredential) error {
 			return federation.SyncFederationPullOnlyOnce(ctx, store, binding, cred, config.DefaultFederationCredentialStore())
 		}
@@ -1123,7 +1126,7 @@ func TestClaim_TimedAssignmentRelayNamespacesAttemptsPerDownstreamSpoke(t *testi
 			r.Host = target.Host
 			proxy.ServeHTTP(w, r)
 		}
-	}, func(cfg *daemon.ServerConfig, _ db.Storage) {
+	}, func(cfg *httpd.Config, _ db.Storage) {
 		// Require auth on the relay so enrollment tokens cannot silently fall
 		// back to keyless local principal resolution.
 		cfg.Auth.Token = "relay-admin-test-token"
@@ -1179,12 +1182,12 @@ func TestClaim_TimedAssignmentRelayNamespacesAttemptsPerDownstreamSpoke(t *testi
 		"Authorization":        "Bearer " + spokeB.Token,
 		api.ClaimAttemptHeader: "attempt-from-spoke-a",
 	})
-	assertAPIError(t, status, raw, http.StatusConflict, "already_claimed")
+	daemontest.AssertAPIError(t, status, raw, http.StatusConflict, "already_claimed")
 
 	status, raw = f.postClaimWithHeaders(ctx, issue.ShortID, `{"actor":"tester","if_unowned":true,"ttl_seconds":7200}`, map[string]string{
 		"Authorization": "Bearer " + spokeB.Token,
 	})
-	assertAPIError(t, status, raw, http.StatusConflict, "already_claimed")
+	daemontest.AssertAPIError(t, status, raw, http.StatusConflict, "already_claimed")
 
 	// Spoke A retries with its own attempt ID and recovers cleanly.
 	status, raw = f.postClaimWithHeaders(ctx, issue.ShortID, `{"actor":"tester","if_unowned":true,"ttl_seconds":7200}`, map[string]string{
@@ -1239,7 +1242,7 @@ func TestClaim_TimedAssignmentHubTimeoutReturnsPendingAndSafeIfUnownedRetryRecov
 	// Attempt 1 times out in hub_claim after the request is written.
 	status, raw := f.postClaim(t.Context(), issue.ShortID, `{"actor":"tester","if_unowned":true,"ttl_seconds":7200}`, "500")
 	<-firstClaimEntered
-	assertAPIError(t, status, raw, http.StatusGatewayTimeout, api.CodeClaimPending)
+	daemontest.AssertAPIError(t, status, raw, http.StatusGatewayTimeout, api.CodeClaimPending)
 
 	var env api.ErrorEnvelope
 	require.NoError(t, json.Unmarshal(raw, &env))
@@ -1283,7 +1286,7 @@ func TestClaim_TimedAssignmentHubTimeoutReturnsPendingAndSafeIfUnownedRetryRecov
 	// Attempt 3: once delivered, the spoke clears its pending attempt ID, so a
 	// later --if-unowned claim by the same actor MUST still conflict.
 	status, raw = f.postClaim(t.Context(), issue.ShortID, `{"actor":"tester","if_unowned":true,"ttl_seconds":7200}`, "")
-	assertAPIError(t, status, raw, http.StatusConflict, "already_claimed")
+	daemontest.AssertAPIError(t, status, raw, http.StatusConflict, "already_claimed")
 }
 
 func TestClaim_TimedAssignmentGateway502AfterHubCommitRecoversOnRetry(t *testing.T) {
@@ -1356,7 +1359,7 @@ func TestClaim_TimedAssignmentIfUnownedRetryRejectsCompetingSessions(t *testing.
 
 		// Attempt 1 from spoke S1 times out and never commits on the hub.
 		status, raw := f.postClaim(t.Context(), issue.ShortID, `{"actor":"tester","if_unowned":true,"ttl_seconds":7200}`, "500")
-		assertAPIError(t, status, raw, http.StatusGatewayTimeout, api.CodeClaimPending)
+		daemontest.AssertAPIError(t, status, raw, http.StatusGatewayTimeout, api.CodeClaimPending)
 
 		// Another session with the SAME actor "tester" claims the issue on the hub
 		// (different instance / different attempt ID).
@@ -1371,7 +1374,7 @@ func TestClaim_TimedAssignmentIfUnownedRetryRejectsCompetingSessions(t *testing.
 		// Retrying on spoke S1 MUST fail with 409 already_claimed and MUST NOT
 		// take over the other session's claim.
 		status, raw = f.postClaim(t.Context(), issue.ShortID, `{"actor":"tester","if_unowned":true,"ttl_seconds":7200}`, "")
-		assertAPIError(t, status, raw, http.StatusConflict, "already_claimed")
+		daemontest.AssertAPIError(t, status, raw, http.StatusConflict, "already_claimed")
 		hubAfter, err := f.hub.DB.IssueByUID(t.Context(), issue.UID, db.IncludeDeletedNo)
 		require.NoError(t, err)
 		require.Equal(t, otherClaim.Issue.Revision, hubAfter.Revision)
@@ -1403,7 +1406,7 @@ func TestClaim_TimedAssignmentIfUnownedRetryRejectsCompetingSessions(t *testing.
 		require.NoError(t, federation.DirectSpokePushPending(f.spokeDB, nil)(t.Context(), f.binding, f.credential))
 
 		status, raw := f.postClaim(t.Context(), issue.ShortID, `{"actor":"tester","if_unowned":true,"ttl_seconds":7200}`, "500")
-		assertAPIError(t, status, raw, http.StatusGatewayTimeout, api.CodeClaimPending)
+		daemontest.AssertAPIError(t, status, raw, http.StatusGatewayTimeout, api.CodeClaimPending)
 
 		hubIssue, err := f.hub.DB.IssueByUID(t.Context(), issue.UID, db.IncludeDeletedNo)
 		require.NoError(t, err)
@@ -1413,7 +1416,7 @@ func TestClaim_TimedAssignmentIfUnownedRetryRejectsCompetingSessions(t *testing.
 		require.NoError(t, err)
 
 		status, raw = f.postClaim(t.Context(), issue.ShortID, `{"actor":"tester","if_unowned":true,"ttl_seconds":7200}`, "")
-		assertAPIError(t, status, raw, http.StatusConflict, "already_claimed")
+		daemontest.AssertAPIError(t, status, raw, http.StatusConflict, "already_claimed")
 		assert.Contains(t, string(raw), `"current_owner":"bob"`)
 		hubAfter, err := f.hub.DB.IssueByUID(t.Context(), issue.UID, db.IncludeDeletedNo)
 		require.NoError(t, err)
@@ -1452,18 +1455,18 @@ func TestClaim_TimedAssignmentIfUnownedRetryRejectsCompetingSessions(t *testing.
 
 		// Second claim generates fresh attempt A2 and times out.
 		status, raw = f.postClaim(t.Context(), issue.ShortID, `{"actor":"tester","if_unowned":true,"ttl_seconds":7200}`, "500")
-		assertAPIError(t, status, raw, http.StatusGatewayTimeout, api.CodeClaimPending)
+		daemontest.AssertAPIError(t, status, raw, http.StatusGatewayTimeout, api.CodeClaimPending)
 
 		// Retrying attempt A2 MUST conflict because the hub holds attempt A1, not A2.
 		status, raw = f.postClaim(t.Context(), issue.ShortID, `{"actor":"tester","if_unowned":true,"ttl_seconds":7200}`, "")
-		assertAPIError(t, status, raw, http.StatusConflict, "already_claimed")
+		daemontest.AssertAPIError(t, status, raw, http.StatusConflict, "already_claimed")
 	})
 
 	t.Run("timeout-during-push-does-not-bypass-if-unowned", func(t *testing.T) {
 		var blockPush atomic.Bool
 		blockPush.Store(true)
 		var realPush func(context.Context, db.FederationBinding, config.FederationCredential) error
-		f := newSpokeBudgetFixture(t, nil, func(cfg *daemon.ServerConfig, store db.Storage) {
+		f := newSpokeBudgetFixture(t, nil, func(cfg *httpd.Config, store db.Storage) {
 			realPush = federation.DirectSpokePushPending(store, cfg.Publish().Events)
 			cfg.FederationPushPending = func(ctx context.Context, b db.FederationBinding, c config.FederationCredential) error {
 				if blockPush.Load() {
@@ -1480,7 +1483,7 @@ func TestClaim_TimedAssignmentIfUnownedRetryRejectsCompetingSessions(t *testing.
 		require.NoError(t, err)
 
 		status, raw := f.postClaim(t.Context(), issue.ShortID, `{"actor":"tester","if_unowned":true,"ttl_seconds":7200}`, "500")
-		assertAPIError(t, status, raw, http.StatusServiceUnavailable, "federation_offline")
+		daemontest.AssertAPIError(t, status, raw, http.StatusServiceUnavailable, "federation_offline")
 
 		blockPush.Store(false)
 		require.NoError(t, realPush(t.Context(), f.binding, f.credential))
@@ -1492,13 +1495,13 @@ func TestClaim_TimedAssignmentIfUnownedRetryRejectsCompetingSessions(t *testing.
 		require.NoError(t, err)
 
 		status, raw = f.postClaim(t.Context(), issue.ShortID, `{"actor":"tester","if_unowned":true,"ttl_seconds":7200}`, "")
-		assertAPIError(t, status, raw, http.StatusConflict, "already_claimed")
+		daemontest.AssertAPIError(t, status, raw, http.StatusConflict, "already_claimed")
 	})
 }
 
 func TestRequestBudgetMiddlewareLogsCanceledTrackedClaim(t *testing.T) {
 	logs := &syncBuffer{}
-	f := newSpokeBudgetFixture(t, nil, func(cfg *daemon.ServerConfig, _ db.Storage) {
+	f := newSpokeBudgetFixture(t, nil, func(cfg *httpd.Config, _ db.Storage) {
 		cfg.Logger = slog.New(slog.NewTextHandler(logs, &slog.HandlerOptions{Level: slog.LevelWarn}))
 		cfg.FederationPushPending = func(ctx context.Context, _ db.FederationBinding, _ config.FederationCredential) error {
 			<-ctx.Done()

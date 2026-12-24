@@ -6,7 +6,9 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+
 	"go.kenn.io/kata/internal/api"
+	"go.kenn.io/kata/internal/daemon/daemontest"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/testenv"
 )
@@ -16,37 +18,37 @@ import (
 func TestFederationIngestActorRecoveryUsesSeparateGrant(t *testing.T) {
 	env := testenv.New(t, testenv.WithAuthToken("owner-test-token"), testenv.WithRequireTokenIdentity())
 	ctx := t.Context()
-	project := createFederatedHubProject(t, env, "hub-project")
+	project := daemontest.CreateFederatedHubProject(t, env, "hub-project")
 	_, _, err := env.DB.CreateAPIToken(ctx, db.CreateAPITokenParams{
 		PlaintextToken: "historical-account-test-token", Actor: "tester", AdminActor: "bootstrap",
 	})
 	require.NoError(t, err)
 	current, err := env.DB.CreateFederationEnrollment(ctx, db.CreateFederationEnrollmentParams{
-		Token: "current-test-token", SpokeInstanceUID: federationTestSpokeUID,
+		Token: "current-test-token", SpokeInstanceUID: daemontest.FederationTestSpokeUID,
 		ProjectID: &project.ID, Capabilities: "push", Actor: "current-worker",
 	})
 	require.NoError(t, err)
-	historical := federationRemoteIssueCreatedEvent(t, project, federationTestSpokeUID)
+	historical := daemontest.FederationRemoteIssueCreatedEvent(t, project, daemontest.FederationTestSpokeUID)
 	body := federationIngestBody(federationIngestEnvelope(t, 17, historical))
-	path := projectPath(project.ID) + "/federation/events:ingest"
+	path := daemontest.ProjectPath(project.ID) + "/federation/events:ingest"
 	beforeCount := countEvents(t, env.DB)
 
-	resp, raw := envDoRaw(t, env, http.MethodPost, path, body, bearer(current.Token))
-	assertAPIError(t, resp.StatusCode, raw, http.StatusBadRequest, "validation")
+	resp, raw := daemontest.EnvDoRaw(t, env, http.MethodPost, path, body, daemontest.Bearer(current.Token))
+	daemontest.AssertAPIError(t, resp.StatusCode, raw, http.StatusBadRequest, "validation")
 	require.Equal(t, beforeCount, countEvents(t, env.DB), "a current grant cannot admit fresh old-actor history")
 
 	// Create a separate scoped grant, without rotating or replacing the
 	// current enrollment or the spoke's production credential.
-	resp, raw = envDoRaw(t, env, http.MethodPost, "/api/v1/federation/enrollments", map[string]any{
-		"token": "recovery-test-token", "spoke_instance_uid": federationTestSpokeUID,
+	resp, raw = daemontest.EnvDoRaw(t, env, http.MethodPost, "/api/v1/federation/enrollments", map[string]any{
+		"token": "recovery-test-token", "spoke_instance_uid": daemontest.FederationTestSpokeUID,
 		"project_id": project.ID, "capabilities": "push", "actor": historical.Actor,
-	}, bearer("owner-test-token"))
+	}, daemontest.Bearer("owner-test-token"))
 	require.Equal(t, http.StatusOK, resp.StatusCode, "%s", raw)
 	var recovery struct {
 		ID int64 `json:"id"`
 	}
 	require.NoError(t, json.Unmarshal(raw, &recovery))
-	resp, raw = envDoRaw(t, env, http.MethodPost, path, body, bearer("recovery-test-token"))
+	resp, raw = daemontest.EnvDoRaw(t, env, http.MethodPost, path, body, daemontest.Bearer("recovery-test-token"))
 	require.Equal(t, http.StatusOK, resp.StatusCode, "%s", raw)
 	var admitted api.FederationIngestEventsBody
 	require.NoError(t, json.Unmarshal(raw, &admitted))
@@ -57,9 +59,9 @@ func TestFederationIngestActorRecoveryUsesSeparateGrant(t *testing.T) {
 	// Revoking the temporary grant does not revoke the unchanged current one.
 	err = env.DB.RevokeFederationEnrollment(ctx, recovery.ID)
 	require.NoError(t, err)
-	resp, raw = envDoRaw(t, env, http.MethodPost, path, body, bearer("recovery-test-token"))
-	assertAPIError(t, resp.StatusCode, raw, http.StatusForbidden, "auth_invalid")
-	resp, raw = envDoRaw(t, env, http.MethodPost, path, body, bearer(current.Token))
+	resp, raw = daemontest.EnvDoRaw(t, env, http.MethodPost, path, body, daemontest.Bearer("recovery-test-token"))
+	daemontest.AssertAPIError(t, resp.StatusCode, raw, http.StatusForbidden, "auth_invalid")
+	resp, raw = daemontest.EnvDoRaw(t, env, http.MethodPost, path, body, daemontest.Bearer(current.Token))
 	require.Equal(t, http.StatusOK, resp.StatusCode, "%s", raw)
 	var acknowledged api.FederationIngestEventsBody
 	require.NoError(t, json.Unmarshal(raw, &acknowledged))

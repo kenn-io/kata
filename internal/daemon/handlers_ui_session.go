@@ -8,13 +8,14 @@ import (
 	"net/http"
 
 	"go.kenn.io/kata/internal/api"
+	"go.kenn.io/kata/internal/daemon/httpd"
 )
 
 type uiLocalSessionRequest = api.UILocalSessionRequest
 type uiLoginRequest = api.UILoginRequest
 type uiSessionResponse = api.UISessionResponse
 
-func registerUISessionHandlers(mux *http.ServeMux, manager *WebSessionManager) {
+func registerUISessionHandlers(mux *http.ServeMux, manager *httpd.WebSessionManager) {
 	mux.HandleFunc(http.MethodPost+" /api/v1/ui/session/login", func(w http.ResponseWriter, r *http.Request) {
 		var input uiLoginRequest
 		if err := decodeUIJSON(r, &input); err != nil {
@@ -35,7 +36,7 @@ func registerUISessionHandlers(mux *http.ServeMux, manager *WebSessionManager) {
 			api.WriteEnvelope(w, http.StatusBadRequest, "validation", "invalid local session request")
 			return
 		}
-		issued, err := manager.IssueSession(Principal{Kind: PrincipalWebLocal}, input.ReturnPath)
+		issued, err := manager.IssueSession(httpd.Principal{Kind: httpd.PrincipalWebLocal}, input.ReturnPath)
 		if err != nil {
 			api.WriteEnvelope(w, http.StatusBadRequest, "validation", "invalid local session request")
 			return
@@ -49,8 +50,8 @@ func registerUISessionHandlers(mux *http.ServeMux, manager *WebSessionManager) {
 			api.WriteEnvelope(w, http.StatusBadRequest, "validation", "invalid proxy session request")
 			return
 		}
-		principal, ok := PrincipalFromContext(r.Context())
-		if !ok || principal.Kind != PrincipalTrustedProxy {
+		principal, ok := httpd.PrincipalFromContext(r.Context())
+		if !ok || principal.Kind != httpd.PrincipalTrustedProxy {
 			api.WriteEnvelope(w, http.StatusUnauthorized, "proxy_auth_required", "trusted proxy principal required")
 			return
 		}
@@ -63,12 +64,12 @@ func registerUISessionHandlers(mux *http.ServeMux, manager *WebSessionManager) {
 	})
 
 	mux.HandleFunc(http.MethodDelete+" /api/v1/ui/session", func(w http.ResponseWriter, r *http.Request) {
-		manager.Logout(r.Header.Get(webSessionHeader))
+		manager.Logout(r.Header.Get(httpd.WebSessionHeader))
 		w.WriteHeader(http.StatusNoContent)
 	})
 }
 
-func issueHTTPSession(w http.ResponseWriter, manager *WebSessionManager, issued IssuedWebSession) {
+func issueHTTPSession(w http.ResponseWriter, manager *httpd.WebSessionManager, issued httpd.IssuedWebSession) {
 	http.SetCookie(w, manager.Cookie(issued.Cookie))
 	actorPolicy := "request"
 	if issued.Principal.Actor != "" {
@@ -76,15 +77,15 @@ func issueHTTPSession(w http.ResponseWriter, manager *WebSessionManager, issued 
 	}
 	var allowedActions []string
 	if issued.Principal.Scope != nil {
-		allowedActions = issueScopedAllowedActions(issued.Writable)
+		allowedActions = httpd.IssueScopedAllowedActions(issued.Writable)
 	}
 	writeUIJSON(w, http.StatusOK, uiSessionResponse{
 		Session: issued.Session, CSRF: issued.CSRF, ReturnPath: issued.ReturnPath,
 		Writable: issued.Writable, Updates: issued.Updates, ActorPolicy: actorPolicy,
-		Scope: tokenScopeOut(issued.Principal.Scope), ExpiresAt: issued.Principal.ExpiresAt,
+		Scope: httpd.TokenScopeOut(issued.Principal.Scope), ExpiresAt: issued.Principal.ExpiresAt,
 		AllowedActions:        allowedActions,
-		CloseRequiresEvidence: issued.Principal.Kind == PrincipalDBToken,
-		TokenAuditRead:        principalTokenAuditReadAllowed(issued.Principal),
+		CloseRequiresEvidence: issued.Principal.Kind == httpd.PrincipalDBToken,
+		TokenAuditRead:        httpd.PrincipalTokenAuditReadAllowed(issued.Principal),
 	})
 }
 

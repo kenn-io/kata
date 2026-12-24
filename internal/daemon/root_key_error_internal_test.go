@@ -7,11 +7,13 @@ import (
 
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/api"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/testfix"
 )
 
 func TestRootKeyRepinUsesProjectID(t *testing.T) {
-	err := rootSigningKeyAPIError(&db.RootSigningKeyError{ProjectID: 42, Project: "review notes"})
+	err := httpd.RootSigningKeyAPIError(&db.RootSigningKeyError{ProjectID: 42, Project: "review notes"})
 	var got *api.APIError
 	require.ErrorAs(t, err, &got)
 	const command = `kata federation root-key repin --project id:42`
@@ -21,7 +23,7 @@ func TestRootKeyRepinUsesProjectID(t *testing.T) {
 
 func TestRelayHandshakeRepinUsesProjectID(t *testing.T) {
 	ctx := t.Context()
-	store := openAuthTestDB(t)
+	store := testfix.OpenStore(t)
 	project, err := store.CreateProject(ctx, "Sam's notes")
 	require.NoError(t, err)
 	_, err = store.UpsertFederationBinding(ctx, db.FederationBinding{ProjectID: project.ID, Role: db.FederationRoleHub, HubProjectID: project.ID, HubProjectUID: project.UID, Enabled: true})
@@ -35,7 +37,7 @@ func TestRelayHandshakeRepinUsesProjectID(t *testing.T) {
 		"root signing key is unavailable":              nil,
 		"root pin differs from the loaded signing key": newKey,
 	} {
-		signing := NewRootSigning(db.RootAttributionSigner{AuthorityUID: store.InstanceUID(), PrivateKey: key})
+		signing := httpd.NewRootSigning(db.RootAttributionSigner{AuthorityUID: store.InstanceUID(), PrivateKey: key})
 		_, err := relayHandshake(ctx, store, signing, project.ID, "peer", false)
 		var got *api.APIError
 		require.ErrorAs(t, err, &got)

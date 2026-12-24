@@ -11,7 +11,9 @@ import (
 	"github.com/danielgtaylor/huma/v2"
 	"github.com/danielgtaylor/huma/v2/adapters/humago"
 	"github.com/stretchr/testify/require"
+
 	"go.kenn.io/kata/internal/api"
+	"go.kenn.io/kata/internal/daemon/httpd"
 )
 
 type daemonSettingsFixture struct {
@@ -34,27 +36,27 @@ func TestDaemonSettingsAdministration(t *testing.T) {
 	for _, tc := range []struct {
 		name    string
 		fixture *daemonSettingsFixture
-		kind    PrincipalKind
+		kind    httpd.PrincipalKind
 		want    int
 		body    string
 	}{
-		{"unavailable", nil, PrincipalWebLocal, 404, ""},
-		{"owner", &daemonSettingsFixture{}, PrincipalWebLocal, 200, ""},
-		{"member", &daemonSettingsFixture{}, PrincipalDBToken, 403, ""},
-		{"folder", &daemonSettingsFixture{saveErr: api.NewError(422, "validation", "backup folder must be absolute", "", map[string]any{"field": "backup.dir"})}, PrincipalWebLocal, 422, `"field":"backup.dir"`},
-		{"apply failure", &daemonSettingsFixture{saveErr: errors.New("apply failed")}, PrincipalWebLocal, 500, `"code":"internal"`},
+		{"unavailable", nil, httpd.PrincipalWebLocal, 404, ""},
+		{"owner", &daemonSettingsFixture{}, httpd.PrincipalWebLocal, 200, ""},
+		{"member", &daemonSettingsFixture{}, httpd.PrincipalDBToken, 403, ""},
+		{"folder", &daemonSettingsFixture{saveErr: api.NewError(422, "validation", "backup folder must be absolute", "", map[string]any{"field": "backup.dir"})}, httpd.PrincipalWebLocal, 422, `"field":"backup.dir"`},
+		{"apply failure", &daemonSettingsFixture{saveErr: errors.New("apply failed")}, httpd.PrincipalWebLocal, 500, `"code":"internal"`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			mux := http.NewServeMux()
-			b := NewEventBroadcaster()
-			sub := b.Subscribe(SubFilter{})
+			b := httpd.NewEventBroadcaster()
+			sub := b.Subscribe(httpd.SubFilter{})
 			defer sub.Unsub()
-			cfg := ServerConfig{Broadcaster: b}
+			cfg := httpd.Config{Broadcaster: b}
 			if tc.fixture != nil {
 				cfg.DaemonSettings = tc.fixture
 			}
 			registerDaemonSettingsHandlers(humago.New(mux, huma.DefaultConfig("test", "1")), cfg)
-			req := httptest.NewRequestWithContext(WithPrincipal(t.Context(), Principal{Kind: tc.kind}), http.MethodPut, "/api/v1/daemon/settings", strings.NewReader(`{"timezone":"UTC"}`))
+			req := httptest.NewRequestWithContext(httpd.WithPrincipal(t.Context(), httpd.Principal{Kind: tc.kind}), http.MethodPut, "/api/v1/daemon/settings", strings.NewReader(`{"timezone":"UTC"}`))
 			req.Header.Set("Content-Type", "application/json")
 			rec := httptest.NewRecorder()
 			mux.ServeHTTP(rec, req)
@@ -66,12 +68,12 @@ func TestDaemonSettingsAdministration(t *testing.T) {
 				require.Contains(t, rec.Body.String(), `"timezone":"UTC"`, "the response carries the applied settings")
 				select {
 				case msg := <-sub.Ch:
-					require.Equal(t, StreamKindReset, msg.Kind)
+					require.Equal(t, httpd.StreamKindReset, msg.Kind)
 				default:
 					t.Fatal("timezone save did not refresh the subscriber")
 				}
 			}
-			get := httptest.NewRequestWithContext(WithPrincipal(t.Context(), Principal{Kind: tc.kind}), http.MethodGet, "/api/v1/daemon/settings", nil)
+			get := httptest.NewRequestWithContext(httpd.WithPrincipal(t.Context(), httpd.Principal{Kind: tc.kind}), http.MethodGet, "/api/v1/daemon/settings", nil)
 			status := httptest.NewRecorder()
 			mux.ServeHTTP(status, get)
 			getStatus := tc.want

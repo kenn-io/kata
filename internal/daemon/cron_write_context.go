@@ -5,18 +5,19 @@ import (
 	"errors"
 
 	"go.kenn.io/kata/internal/api"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 )
 
 // cronWriteContext applies ordinary actor attribution and credential
 // revalidation. Independent cron grants use the authenticated principal.
 func cronWriteContext(ctx context.Context, requested string) (context.Context, string, error) {
-	actor, err := attributedActor(ctx, requested)
+	actor, err := httpd.AttributedActor(ctx, requested)
 	if err != nil {
 		return ctx, "", err
 	}
-	principal, ok := PrincipalFromContext(ctx)
-	if !ok || principal.Kind != PrincipalDBToken {
+	principal, ok := httpd.PrincipalFromContext(ctx)
+	if !ok || principal.Kind != httpd.PrincipalDBToken {
 		return ctx, actor, nil
 	}
 	fence := db.ActorTokenTransactionFence(db.APIToken{ID: principal.TokenID, Actor: principal.Actor, Scope: principal.Scope, ExpiresAt: principal.ExpiresAt})

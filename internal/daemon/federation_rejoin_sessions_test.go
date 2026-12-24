@@ -11,15 +11,17 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/daemon"
+	"go.kenn.io/kata/internal/daemon/daemontest"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/federation"
 	"go.kenn.io/kata/internal/federationcoord"
 )
 
 type signaledProjectLockStore struct {
-	StorageWithTx
+	daemontest.StorageWithTx
 	lock    sync.RWMutex
 	entered chan struct{}
 }
@@ -41,14 +43,14 @@ func (s *signaledProjectLockStore) AcquireFederationProjectExclusiveLock(context
 func TestRejoinOuterPushGateOrSessionFreeDoesNotProbeMetadata(t *testing.T) {
 	for _, mode := range []string{"session-free", "pull-only", "relay"} {
 		t.Run(mode, func(t *testing.T) {
-			store := openReplicaServiceStore(t)
-			project, err := store.CreateProjectWithUID(t.Context(), "spoke-project", replicaHubProjectUID)
+			store := daemontest.OpenReplicaServiceStore(t)
+			project, err := store.CreateProjectWithUID(t.Context(), "spoke-project", daemontest.ReplicaHubProjectUID)
 			require.NoError(t, err)
-			adoptionRun(t, store, project, mode != "session-free")
-			params := rejoinParams(project, "http://hub.example")
+			daemontest.AdoptionRun(t, store, project, mode != "session-free")
+			params := daemontest.RejoinParams(project, "http://hub.example")
 			switch mode {
 			case "relay":
-				params = relayReplicaParams(t, store)
+				params = daemontest.RelayReplicaParams(t, store)
 				params.ProjectName = project.Name
 			case "pull-only":
 				params.PushEnabled = false
@@ -58,7 +60,7 @@ func TestRejoinOuterPushGateOrSessionFreeDoesNotProbeMetadata(t *testing.T) {
 				calls.Add(1)
 				return nil, fmt.Errorf("unexpected metadata request")
 			}
-			_, err = daemon.EnsureFederationReplica(t.Context(), store, newReplicaCredentialStore(), nil, params)
+			_, err = daemon.EnsureFederationReplica(t.Context(), store, daemontest.NewReplicaCredentialStore(), nil, params)
 			require.NoError(t, err)
 			require.Zero(t, calls.Load())
 		})
@@ -73,18 +75,18 @@ func TestRejoinOuterPushGateOrSessionFreeDoesNotProbeMetadata(t *testing.T) {
 func TestFederationReplicaWaitsForCommittedObservation(t *testing.T) {
 	for _, mode := range []string{"adopt", "rejoin"} {
 		t.Run(mode, func(t *testing.T) {
-			store := openReplicaServiceStore(t)
+			store := daemontest.OpenReplicaServiceStore(t)
 			var project db.Project
 			var err error
 			var params daemon.EnsureFederationReplicaParams
 			if mode == "adopt" {
 				project, err = store.CreateProject(t.Context(), "spoke-project")
 				require.NoError(t, err)
-				params = adoptionParams(project, "http://hub.example")
+				params = daemontest.AdoptionParams(project, "http://hub.example")
 			} else {
-				project, err = store.CreateProjectWithUID(t.Context(), "spoke-project", replicaHubProjectUID)
+				project, err = store.CreateProjectWithUID(t.Context(), "spoke-project", daemontest.ReplicaHubProjectUID)
 				require.NoError(t, err)
-				params = rejoinParams(project, "http://hub.example")
+				params = daemontest.RejoinParams(project, "http://hub.example")
 			}
 			wrapped := &signaledProjectLockStore{StorageWithTx: store, entered: make(chan struct{})}
 			release, err := federationcoord.BeginSync(t.Context(), "other-process-"+federationcoord.Key(store.InstanceUID(), project.ID), wrapped, project.ID)
@@ -92,7 +94,7 @@ func TestFederationReplicaWaitsForCommittedObservation(t *testing.T) {
 			t.Cleanup(release)
 			done := make(chan error, 1)
 			go func() {
-				_, e := daemon.EnsureFederationReplica(t.Context(), wrapped, newReplicaCredentialStore(), nil, params)
+				_, e := daemon.EnsureFederationReplica(t.Context(), wrapped, daemontest.NewReplicaCredentialStore(), nil, params)
 				done <- e
 			}()
 			select {
@@ -102,7 +104,7 @@ func TestFederationReplicaWaitsForCommittedObservation(t *testing.T) {
 			case <-time.After(5 * time.Second):
 				t.Fatal("replica service did not reach the project lock")
 			}
-			adoptionRun(t, store, project, true)
+			daemontest.AdoptionRun(t, store, project, true)
 			release()
 			select {
 			case err := <-done:
@@ -120,34 +122,34 @@ func TestFederationReplicaWaitsForCommittedObservation(t *testing.T) {
 func TestFederationReplicaProbeHoldsAdmissionOutsideReplicaMutex(t *testing.T) {
 	for _, mode := range []string{"adopt", "rejoin"} {
 		t.Run(mode, func(t *testing.T) {
-			store := openReplicaServiceStore(t)
+			store := daemontest.OpenReplicaServiceStore(t)
 			var project db.Project
 			var err error
 			if mode == "adopt" {
 				project, err = store.CreateProject(t.Context(), "spoke-project")
 			} else {
-				project, err = store.CreateProjectWithUID(t.Context(), "spoke-project", replicaHubProjectUID)
+				project, err = store.CreateProjectWithUID(t.Context(), "spoke-project", daemontest.ReplicaHubProjectUID)
 			}
 			require.NoError(t, err)
-			adoptionRun(t, store, project, true)
+			daemontest.AdoptionRun(t, store, project, true)
 			entered, resume := make(chan struct{}), make(chan struct{})
 			hub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 				close(entered)
 				<-resume
 				w.Header().Set(db.EventFeaturesHeader, db.SupportedEventFeatures)
-				_, _ = fmt.Fprintf(w, `{"project_id":42,"project_uid":%q}`, replicaHubProjectUID)
+				_, _ = fmt.Fprintf(w, `{"project_id":42,"project_uid":%q}`, daemontest.ReplicaHubProjectUID)
 			}))
 			t.Cleanup(hub.Close)
-			params := adoptionParams(project, hub.URL)
+			params := daemontest.AdoptionParams(project, hub.URL)
 			if mode == "rejoin" {
-				params = rejoinParams(project, hub.URL)
+				params = daemontest.RejoinParams(project, hub.URL)
 			}
 			params.HubClientFactory = func(context.Context, config.FederationCredential) (*http.Client, error) { return hub.Client(), nil }
 			done := make(chan error, 1)
 			finished := make(chan struct{})
 			go func() {
 				defer close(finished)
-				_, e := daemon.EnsureFederationReplica(t.Context(), store, newReplicaCredentialStore(), nil, params)
+				_, e := daemon.EnsureFederationReplica(t.Context(), store, daemontest.NewReplicaCredentialStore(), nil, params)
 				done <- e
 			}()
 			t.Cleanup(func() {
@@ -172,14 +174,14 @@ func TestFederationReplicaProbeHoldsAdmissionOutsideReplicaMutex(t *testing.T) {
 			require.ErrorIs(t, err, federationcoord.ErrBusy)
 			_, err = store.FederationBindingByProject(t.Context(), project.ID)
 			require.ErrorIs(t, err, db.ErrNotFound)
-			other := replicaServiceParams()
+			other := daemontest.ReplicaServiceParams()
 			other.HubProjectUID = "00000000000000000000000009"
 			other.ProjectName = "other-project"
 			other.HubProjectID = 43
 			other.Credential.HubProjectID = 43
 			completed := make(chan error, 1)
 			go func() {
-				_, e := daemon.EnsureFederationReplica(t.Context(), store, newReplicaCredentialStore(), nil, other)
+				_, e := daemon.EnsureFederationReplica(t.Context(), store, daemontest.NewReplicaCredentialStore(), nil, other)
 				completed <- e
 			}()
 			select {
@@ -232,13 +234,13 @@ func TestRejoinEmptyTokenUsesSavedCredential(t *testing.T) {
 	f := newCronForwardFixture(t, nil)
 	_, err := f.spoke.DB.LeaveFederationReplica(t.Context(), f.sp.ID)
 	require.NoError(t, err)
-	adoptionRunAs(t, f.spoke.DB, f.sp, true, f.credential.Actor)
-	params := rejoinParams(f.sp, f.credential.HubURL)
+	daemontest.AdoptionRunAs(t, f.spoke.DB, f.sp, true, f.credential.Actor)
+	params := daemontest.RejoinParams(f.sp, f.credential.HubURL)
 	params.HubProjectID = f.hp.ID
 	params.Credential = f.credential
 	params.Credential.Token = ""
 	params.ReplayHorizonEventID = 1
-	credentials := newReplicaCredentialStore()
+	credentials := daemontest.NewReplicaCredentialStore()
 	credentials.Put(f.sp.UID, f.credential)
 	calls := 0
 	params.HubClientFactory = func(ctx context.Context, c config.FederationCredential) (*http.Client, error) {

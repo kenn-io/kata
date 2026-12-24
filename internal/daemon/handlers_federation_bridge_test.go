@@ -6,14 +6,16 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+
+	"go.kenn.io/kata/internal/daemon/daemontest"
 	"go.kenn.io/kata/internal/db"
 )
 
 // Downstream relay is an explicit opt-in: an enrollment that omits
 // serve_downstream succeeds and creates a leaf grant.
 func TestRelayEnrollmentDefaultsToLeaf(t *testing.T) {
-	store := openReplicaServiceStore(t)
-	f := newProjectAccessFixture(t, store)
+	store := daemontest.OpenReplicaServiceStore(t)
+	f := daemontest.NewProjectAccessFixture(t, store)
 	ctx := t.Context()
 	_, err := store.UpsertFederationBinding(ctx, db.FederationBinding{ProjectID: f.Private.ID, Role: db.FederationRoleHub, HubProjectID: f.Private.ID, HubProjectUID: f.Private.UID, Enabled: true})
 	require.NoError(t, err)

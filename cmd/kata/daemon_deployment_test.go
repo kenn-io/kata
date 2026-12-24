@@ -11,10 +11,11 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
-	"go.kenn.io/kata/internal/config"
-	"go.kenn.io/kata/internal/daemon"
-	"go.kenn.io/kata/internal/daemonruntime"
 	kitdaemon "go.kenn.io/kit/daemon"
+
+	"go.kenn.io/kata/internal/config"
+	"go.kenn.io/kata/internal/daemon/httpd"
+	"go.kenn.io/kata/internal/daemonruntime"
 )
 
 func deploymentHome(t *testing.T) string {
@@ -400,7 +401,7 @@ func TestDeploymentExternalHTTPSOnlySkipsTokenForUsableBrowserAuth(t *testing.T)
 				require.Empty(t, cfg.Auth.Token)
 			}
 			if tc.checkBackendAuth {
-				require.NoError(t, daemon.CheckAuthStartup(endpoint.Address, cfg.Auth, false))
+				require.NoError(t, httpd.CheckAuthStartup(endpoint.Address, cfg.Auth, false))
 			}
 		})
 	}
@@ -454,7 +455,7 @@ trusted_proxy_listeners = ["[fd00::5]:7777"]
 	require.NoError(t, err)
 	require.Equal(t, listen, startup.Endpoint.Address)
 	require.Empty(t, startup.Config.Auth.Token)
-	require.True(t, (daemon.WebEndpoint{Endpoint: startup.Endpoint}).AllowsTrustedProxySession(startup.Config.Auth))
+	require.True(t, (httpd.WebEndpoint{Endpoint: startup.Endpoint}).AllowsTrustedProxySession(startup.Config.Auth))
 }
 
 // Contract: per-person mode doesn't load the saved auth-token file at startup,

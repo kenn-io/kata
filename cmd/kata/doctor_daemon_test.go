@@ -16,9 +16,12 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+	kitdaemon "go.kenn.io/kit/daemon"
+	"go.kenn.io/kit/safefileio"
+
 	"go.kenn.io/kata/internal/client"
 	"go.kenn.io/kata/internal/config"
-	"go.kenn.io/kata/internal/daemon"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/daemonruntime"
 	"go.kenn.io/kata/internal/db/sqlitestore"
 	"go.kenn.io/kata/internal/diagnostics"
@@ -26,8 +29,6 @@ import (
 	"go.kenn.io/kata/internal/docbank/docbanktest"
 	"go.kenn.io/kata/internal/testenv"
 	"go.kenn.io/kata/internal/version"
-	kitdaemon "go.kenn.io/kit/daemon"
-	"go.kenn.io/kit/safefileio"
 )
 
 func doctorServerContext(t *testing.T, replies map[string]string, statuses map[string]int) context.Context {
@@ -40,7 +41,7 @@ func doctorTestServer(t *testing.T, replies map[string]string, statuses map[stri
 	defaults := map[string]string{
 		"/api/v1/ping":     fmt.Sprintf(`{"ok":true,"service":"kata","version":%q}`, version.Version),
 		"/api/v1/instance": fmt.Sprintf(`{"instance_uid":"01HZZZZZZZZZZZZZZZZZZZZZ01","version":%q,"auth":{"kind":"none"}}`, version.Version),
-		"/api/v1/health":   fmt.Sprintf(`{"ok":true,"schema_version":28,"api_schema_version":%q,"version":%q}`, daemon.APISchemaVersion, version.Version),
+		"/api/v1/health":   fmt.Sprintf(`{"ok":true,"schema_version":28,"api_schema_version":%q,"version":%q}`, httpd.APISchemaVersion, version.Version),
 		"/api/v1/projects": `{"projects":[{"id":1,"name":"example-project"}]}`,
 	}
 	maps.Copy(defaults, replies)
@@ -179,7 +180,7 @@ func TestDoctorReportsLexicalSearchWhenEmbeddingsAreDisabled(t *testing.T) {
 func TestDoctorReportsUnresolvableDocbankKey(t *testing.T) {
 	_, workspace := doctorTestEnv(t)
 	keyFile := filepath.Join(t.TempDir(), "missing", "docbank.key")
-	env := testenv.New(t, func(cfg *daemon.ServerConfig) {
+	env := testenv.New(t, func(cfg *httpd.Config) {
 		cfg.Docbank = docbank.NewClient("http://127.0.0.1:9", config.DocbankConfig{APIKeyFile: keyFile}.ResolveKey)
 	})
 	ctx := context.WithValue(t.Context(), client.BaseURLKey{}, env.URL)
@@ -322,7 +323,7 @@ func TestDoctorProbeOutlastsDaemonDocbankTimeout(t *testing.T) {
 func TestDoctorProbesDocbankByDefault(t *testing.T) {
 	_, workspace := doctorTestEnv(t)
 	fake := docbanktest.New(t)
-	env := testenv.New(t, func(cfg *daemon.ServerConfig) {
+	env := testenv.New(t, func(cfg *httpd.Config) {
 		cfg.Docbank = docbank.NewClient(fake.Server.URL, func() (string, error) { return "other-key", nil })
 	})
 	ctx := context.WithValue(t.Context(), client.BaseURLKey{}, env.URL)
@@ -397,7 +398,7 @@ func setupDoctorLocalProfileTarget(t *testing.T, instanceHandler func(string, ht
 		case "/api/v1/instance":
 			instanceHandler(uid, w, r)
 		case "/api/v1/health":
-			_, _ = fmt.Fprintf(w, `{"ok":true,"schema_version":28,"api_schema_version":%q,"version":%q}`, daemon.APISchemaVersion, version.Version)
+			_, _ = fmt.Fprintf(w, `{"ok":true,"schema_version":28,"api_schema_version":%q,"version":%q}`, httpd.APISchemaVersion, version.Version)
 		case "/api/v1/projects":
 			_, _ = fmt.Fprint(w, `{"projects":[{"id":1,"name":"example-project"}]}`)
 		default:
@@ -446,7 +447,7 @@ func TestDoctorChecksExplicitDaemonWhenWorkspaceCannotResolve(t *testing.T) {
 			pinged = true
 			_, _ = fmt.Fprintf(w, `{"ok":true,"service":"kata","version":%q}`, version.Version)
 		case "/api/v1/health":
-			_, _ = fmt.Fprintf(w, `{"ok":true,"schema_version":28,"api_schema_version":%q,"version":%q}`, daemon.APISchemaVersion, version.Version)
+			_, _ = fmt.Fprintf(w, `{"ok":true,"schema_version":28,"api_schema_version":%q,"version":%q}`, httpd.APISchemaVersion, version.Version)
 		default:
 			w.WriteHeader(http.StatusNotFound)
 		}

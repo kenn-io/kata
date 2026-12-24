@@ -14,6 +14,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"go.kenn.io/kata/internal/daemon/daemontest"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/federationsigning"
 )
@@ -31,11 +33,11 @@ const watchOtherToken = "watch-other-token" //nolint:gosec // test-only bearer t
 func newWatchFixture(t *testing.T) watchFixture {
 	t.Helper()
 	f := watchFixture{longPollFixture: newLongPollFixture(t)}
-	f.other = createFederatedHubProject(t, f.env, "other-hub-project")
+	f.other = daemontest.CreateFederatedHubProject(t, f.env, "other-hub-project")
 	var err error
 	f.otherEnrollment, err = f.env.DB.CreateFederationEnrollment(t.Context(), db.CreateFederationEnrollmentParams{
 		Token:            watchOtherToken,
-		SpokeInstanceUID: federationTestSpokeUID,
+		SpokeInstanceUID: daemontest.FederationTestSpokeUID,
 		ProjectID:        &f.other.ID,
 		Capabilities:     "pull",
 		Actor:            "tester",
@@ -65,9 +67,9 @@ type watchResultForTest struct {
 // otherCursor reads the other project's current cursor with its own token.
 func (f watchFixture) otherCursor(t *testing.T) int64 {
 	t.Helper()
-	resp, raw := envDoRaw(t, f.env, http.MethodGet, projectPath(f.other.ID)+"/federation/events?after_id=0", nil, bearer(watchOtherToken))
+	resp, raw := daemontest.EnvDoRaw(t, f.env, http.MethodGet, daemontest.ProjectPath(f.other.ID)+"/federation/events?after_id=0", nil, daemontest.Bearer(watchOtherToken))
 	require.Equal(t, http.StatusOK, resp.StatusCode, "%s", raw)
-	var body pollBodyForTest
+	var body daemontest.PollBodyForTest
 	require.NoError(t, json.Unmarshal(raw, &body))
 	return body.NextAfterID
 }
@@ -78,7 +80,7 @@ func (f watchFixture) startWatch(t *testing.T, afterID int64, entries []watchEnt
 	t.Helper()
 	before := f.reads.ReadsReturned()
 	done := make(chan watchResultForTest, 1)
-	url := fmt.Sprintf("%s%s/federation/events:watch?wait=%s", f.env.URL, projectPath(f.project.ID), wait)
+	url := fmt.Sprintf("%s%s/federation/events:watch?wait=%s", f.env.URL, daemontest.ProjectPath(f.project.ID), wait)
 	body := map[string]any{"after_id": afterID, "projects": entries}
 	go func() { done <- sendWatch(t.Context(), f.env.HTTP, url, body) }()
 	f.reads.WaitForReads(t, before+reads)
@@ -87,7 +89,7 @@ func (f watchFixture) startWatch(t *testing.T, afterID int64, entries []watchEnt
 
 func (f watchFixture) watch(t *testing.T, afterID int64, entries []watchEntryForTest, wait string) watchResultForTest {
 	t.Helper()
-	url := fmt.Sprintf("%s%s/federation/events:watch?wait=%s", f.env.URL, projectPath(f.project.ID), wait)
+	url := fmt.Sprintf("%s%s/federation/events:watch?wait=%s", f.env.URL, daemontest.ProjectPath(f.project.ID), wait)
 	result := sendWatch(t.Context(), f.env.HTTP, url, map[string]any{"after_id": afterID, "projects": entries})
 	require.NoError(t, result.err)
 	return result
@@ -190,7 +192,7 @@ func TestFederationWatchReturnsNothingReadyWhenTheWaitExpires(t *testing.T) {
 // route bearer and a token for another project grant nothing.
 func TestFederationWatchChecksEachProjectAgainstItsOwnToken(t *testing.T) {
 	f := newWatchFixture(t)
-	third := createFederatedHubProject(t, f.env, "third-hub-project")
+	third := daemontest.CreateFederatedHubProject(t, f.env, "third-hub-project")
 	cursor := f.cursor(t)
 	createIssueAs(t, f.env, f.other.ID, "tester", "Pending in other")
 	createIssueAs(t, f.env, third.ID, "tester", "Pending in third")
@@ -244,7 +246,7 @@ func TestSignedFederationWatchWatchesOnlyTheRouteProject(t *testing.T) {
 	_, err = f.store.EnableProjectFederation(t.Context(), other.ID, "admin")
 	require.NoError(t, err)
 	_, err = f.store.CreateFederationEnrollment(t.Context(), db.CreateFederationEnrollmentParams{
-		Token: watchOtherToken, SpokeInstanceUID: federationTestSpokeUID,
+		Token: watchOtherToken, SpokeInstanceUID: daemontest.FederationTestSpokeUID,
 		ProjectID: &other.ID, Capabilities: "pull", Actor: "admin",
 	})
 	require.NoError(t, err)
@@ -258,7 +260,7 @@ func TestSignedFederationWatchWatchesOnlyTheRouteProject(t *testing.T) {
 			"projects": []watchEntryForTest{{ProjectID: other.ID, AfterID: 0, Token: watchOtherToken}},
 		})
 		require.NoError(t, err)
-		url := fmt.Sprintf("https://hub.example%s/federation/events:watch?wait=0", projectPath(h.project.ID))
+		url := fmt.Sprintf("https://hub.example%s/federation/events:watch?wait=0", daemontest.ProjectPath(h.project.ID))
 		request := httptest.NewRequestWithContext(t.Context(), http.MethodPost, url, bytes.NewReader(raw))
 		request.Header.Set("Authorization", "Bearer "+h.enrollment.Token)
 		request.Header.Set("Content-Type", "application/json")
@@ -280,13 +282,13 @@ func TestFederationWatchKeepsTheRequestProjectScope(t *testing.T) {
 			f := newWatchFixture(t)
 			cursor := f.cursor(t)
 			createIssueAs(t, f.env, f.other.ID, "tester", "Pending in other")
-			headers := bearer("long-poll-token")
-			headers[requestProjectScopeHeader] = requestScopeValue(t, f.project.UID)
+			headers := daemontest.Bearer("long-poll-token")
+			headers[daemontest.RequestProjectScopeHeader] = daemontest.RequestScopeValue(t, f.project.UID)
 			if scope == "both-projects" {
-				headers[requestProjectScopeHeader] = requestScopeValue(t, f.project.UID, f.other.UID)
+				headers[daemontest.RequestProjectScopeHeader] = daemontest.RequestScopeValue(t, f.project.UID, f.other.UID)
 			}
 			body := map[string]any{"after_id": cursor, "projects": []watchEntryForTest{{ProjectID: f.other.ID, AfterID: 0, Token: watchOtherToken}}}
-			response, raw := envDoRaw(t, f.env, http.MethodPost, projectPath(f.project.ID)+"/federation/events:watch?wait=0", body, headers)
+			response, raw := daemontest.EnvDoRaw(t, f.env, http.MethodPost, daemontest.ProjectPath(f.project.ID)+"/federation/events:watch?wait=0", body, headers)
 			require.Equal(t, http.StatusOK, response.StatusCode, "%s", raw)
 			var out watchResultForTest
 			require.NoError(t, json.Unmarshal(raw, &out.body))

@@ -14,9 +14,12 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
 	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/daemon"
+	"go.kenn.io/kata/internal/daemon/daemontest"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/testenv"
 )
@@ -81,7 +84,7 @@ func TestAssign_IdentityModeOverridesBodyActor(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	resp, bs := envDoRaw(t, env, http.MethodPost, issuePath(pid, issue.ID, "actions/assign"),
+	resp, bs := daemontest.EnvDoRaw(t, env, http.MethodPost, issuePath(pid, issue.ID, "actions/assign"),
 		map[string]string{"actor": "someone_else", "owner": "bob"},
 		map[string]string{"Authorization": "Bearer alice-token"})
 	require.Equalf(t, http.StatusOK, resp.StatusCode, "body: %s", string(bs))
@@ -122,7 +125,7 @@ func TestUnassign_ExpectedOwnerMatches(t *testing.T) {
 	resp, _ := postAssign(t, env, pid, n, "tester", "agent-a")
 	require.Equal(t, http.StatusOK, resp.StatusCode)
 
-	resp, raw := envDoRaw(t, env, http.MethodPost, issuePath(pid, n, "actions/unassign"),
+	resp, raw := daemontest.EnvDoRaw(t, env, http.MethodPost, issuePath(pid, n, "actions/unassign"),
 		map[string]any{"actor": "tester", "expected_owner": "agent-a"}, nil)
 
 	require.Equalf(t, http.StatusOK, resp.StatusCode, "body: %s", string(raw))
@@ -138,7 +141,7 @@ func TestUnassign_ExpectedOwnerMismatch(t *testing.T) {
 	resp, _ := postAssign(t, env, pid, n, "tester", "agent-b")
 	require.Equal(t, http.StatusOK, resp.StatusCode)
 
-	resp, raw := envDoRaw(t, env, http.MethodPost, issuePath(pid, n, "actions/unassign"),
+	resp, raw := daemontest.EnvDoRaw(t, env, http.MethodPost, issuePath(pid, n, "actions/unassign"),
 		map[string]any{"actor": "tester", "expected_owner": "agent-a"}, nil)
 
 	assert.Equal(t, http.StatusConflict, resp.StatusCode)
@@ -151,7 +154,7 @@ func TestUnassign_ExpectedOwnerMismatchWhenUnowned(t *testing.T) {
 	env := testenv.New(t)
 	pid, n := setupOneIssue(t, env)
 
-	resp, raw := envDoRaw(t, env, http.MethodPost, issuePath(pid, n, "actions/unassign"),
+	resp, raw := daemontest.EnvDoRaw(t, env, http.MethodPost, issuePath(pid, n, "actions/unassign"),
 		map[string]any{"actor": "tester", "expected_owner": "agent-a"}, nil)
 
 	assert.Equal(t, http.StatusConflict, resp.StatusCode)
@@ -164,7 +167,7 @@ func TestUnassign_BlankExpectedOwnerIs400(t *testing.T) {
 		t.Run("value="+expected, func(t *testing.T) {
 			env := testenv.New(t)
 			pid, n := setupOneIssue(t, env)
-			resp, _ := envDoRaw(t, env, http.MethodPost, issuePath(pid, n, "actions/unassign"),
+			resp, _ := daemontest.EnvDoRaw(t, env, http.MethodPost, issuePath(pid, n, "actions/unassign"),
 				map[string]any{"actor": "tester", "expected_owner": expected}, nil)
 			assert.Equal(t, http.StatusBadRequest, resp.StatusCode)
 		})
@@ -192,7 +195,7 @@ func TestClaim_IdentityModeDerivesActorWhenBodyOmitsIt(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	resp, raw := envDoRaw(t, env, http.MethodPost, issuePath(pid, issue.ID, "actions/claim"),
+	resp, raw := daemontest.EnvDoRaw(t, env, http.MethodPost, issuePath(pid, issue.ID, "actions/claim"),
 		map[string]any{"ttl_seconds": 300},
 		map[string]string{"Authorization": "Bearer alice-token"})
 
@@ -208,7 +211,7 @@ func TestClaim_TimedAssignmentUsesDaemonTimeAndReturnsOrderedEvents(t *testing.T
 	pid, n := setupOneIssue(t, env)
 	before := time.Now().UTC()
 
-	resp, raw := envDoRaw(t, env, http.MethodPost, issuePath(pid, n, "actions/claim"),
+	resp, raw := daemontest.EnvDoRaw(t, env, http.MethodPost, issuePath(pid, n, "actions/claim"),
 		map[string]any{"actor": "alice", "ttl_seconds": 120}, nil)
 	after := time.Now().UTC()
 
@@ -243,10 +246,10 @@ func TestClaim_TimedAssignmentRenewsAndExpiredTakeoverReturnsBothEvents(t *testi
 		Now:     oldNow,
 	})
 	require.NoError(t, err)
-	sub := env.Broadcaster.Subscribe(daemon.SubFilter{ProjectID: pid})
+	sub := env.Broadcaster.Subscribe(httpd.SubFilter{ProjectID: pid})
 	defer sub.Unsub()
 
-	resp, raw := envDoRaw(t, env, http.MethodPost, issuePath(pid, n, "actions/claim"),
+	resp, raw := daemontest.EnvDoRaw(t, env, http.MethodPost, issuePath(pid, n, "actions/claim"),
 		map[string]any{"actor": "bob", "ttl_seconds": 300}, nil)
 
 	require.Equalf(t, http.StatusOK, resp.StatusCode, "body: %s", raw)
@@ -263,8 +266,8 @@ func TestClaim_TimedAssignmentRenewsAndExpiredTakeoverReturnsBothEvents(t *testi
 	assert.Equal(t, out.Events[1].UID, out.Event.UID)
 	require.NotNil(t, out.Issue.Owner)
 	assert.Equal(t, "bob", *out.Issue.Owner)
-	first := receiveMsg(t, sub.Ch, time.Second, "assignment expiry broadcast")
-	second := receiveMsg(t, sub.Ch, time.Second, "replacement assignment broadcast")
+	first := daemontest.ReceiveMsg(t, sub.Ch, time.Second, "assignment expiry broadcast")
+	second := daemontest.ReceiveMsg(t, sub.Ch, time.Second, "replacement assignment broadcast")
 	require.NotNil(t, first.Event)
 	require.NotNil(t, second.Event)
 	assert.Equal(t, "issue.assignment_expired", first.Event.Type)
@@ -274,11 +277,11 @@ func TestClaim_TimedAssignmentRenewsAndExpiredTakeoverReturnsBothEvents(t *testi
 func TestClaim_TimedAssignmentConflictIncludesExpiry(t *testing.T) {
 	env := testenv.New(t)
 	pid, n := setupOneIssue(t, env)
-	resp, raw := envDoRaw(t, env, http.MethodPost, issuePath(pid, n, "actions/claim"),
+	resp, raw := daemontest.EnvDoRaw(t, env, http.MethodPost, issuePath(pid, n, "actions/claim"),
 		map[string]any{"actor": "alice", "ttl_seconds": 300}, nil)
 	require.Equalf(t, http.StatusOK, resp.StatusCode, "body: %s", raw)
 
-	resp, raw = envDoRaw(t, env, http.MethodPost, issuePath(pid, n, "actions/claim"),
+	resp, raw = daemontest.EnvDoRaw(t, env, http.MethodPost, issuePath(pid, n, "actions/claim"),
 		map[string]any{"actor": "bob", "ttl_seconds": 300}, nil)
 
 	assert.Equal(t, http.StatusConflict, resp.StatusCode)
@@ -292,7 +295,7 @@ func TestClaim_TimeoutBounds(t *testing.T) {
 		t.Run(fmt.Sprintf("seconds=%d", seconds), func(t *testing.T) {
 			env := testenv.New(t)
 			pid, n := setupOneIssue(t, env)
-			resp, raw := envDoRaw(t, env, http.MethodPost, issuePath(pid, n, "actions/claim"),
+			resp, raw := daemontest.EnvDoRaw(t, env, http.MethodPost, issuePath(pid, n, "actions/claim"),
 				map[string]any{"actor": "alice", "ttl_seconds": seconds}, nil)
 			assert.Equal(t, http.StatusBadRequest, resp.StatusCode)
 			assert.Contains(t, string(raw), "ttl_seconds")
@@ -313,8 +316,8 @@ func TestClaim_TimedAssignmentForwardsToFederationHubAndProjectsResult(t *testin
 	before := getShowIssueClaimBody(t, spoke, spokeProject.ID, issue.ShortID)
 	assert.Empty(t, before.TimedClaimActor)
 
-	resp, raw := envDoRaw(t, spoke, http.MethodPost,
-		issuePathRef(spokeProject.ID, issue.ShortID, "actions/claim"),
+	resp, raw := daemontest.EnvDoRaw(t, spoke, http.MethodPost,
+		daemontest.IssuePathRef(spokeProject.ID, issue.ShortID, "actions/claim"),
 		map[string]any{"actor": "tester", "ttl_seconds": 300}, nil)
 
 	require.Equalf(t, http.StatusOK, resp.StatusCode, "body: %s", raw)
@@ -344,13 +347,13 @@ func TestClaim_TimedAssignmentForwardsWithExistingFederationLease(t *testing.T) 
 	require.NoError(t, config.WriteFederationCredential(spokeProject.UID, config.FederationCredential{
 		HubURL: hub.URL, HubProjectID: hubProject.ID, Token: token, Capabilities: "claim",
 	}))
-	resp, raw := envDoRaw(t, spoke, http.MethodPost,
+	resp, raw := daemontest.EnvDoRaw(t, spoke, http.MethodPost,
 		claimActionPath(spokeProject.ID, issue.ShortID, "acquire"),
 		map[string]any{"holder": "tester", "claim_kind": "timed", "ttl_seconds": int64(time.Hour / time.Second)}, nil)
 	require.Equalf(t, http.StatusOK, resp.StatusCode, "lease response: %s", raw)
 
-	resp, raw = envDoRaw(t, spoke, http.MethodPost,
-		issuePathRef(spokeProject.ID, issue.ShortID, "actions/claim"),
+	resp, raw = daemontest.EnvDoRaw(t, spoke, http.MethodPost,
+		daemontest.IssuePathRef(spokeProject.ID, issue.ShortID, "actions/claim"),
 		map[string]any{"actor": "tester", "ttl_seconds": 300}, nil)
 	require.Equalf(t, http.StatusOK, resp.StatusCode, "assignment response: %s", raw)
 }
@@ -365,8 +368,8 @@ func TestClaim_TimedAssignmentRenewalRepairsMissingPredecessor(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	resp, raw := envDoRaw(t, spoke, http.MethodPost,
-		issuePathRef(spokeProject.ID, issue.ShortID, "actions/claim"),
+	resp, raw := daemontest.EnvDoRaw(t, spoke, http.MethodPost,
+		daemontest.IssuePathRef(spokeProject.ID, issue.ShortID, "actions/claim"),
 		map[string]any{"actor": "tester", "ttl_seconds": 300}, nil)
 	require.Equalf(t, http.StatusOK, resp.StatusCode, "assignment response: %s", raw)
 	var out api.ClaimResponseBody
@@ -387,8 +390,8 @@ func TestClaim_TimedAssignmentRenewalRepairsMissingIntermediateRenewal(t *testin
 		HubURL: hub.URL, HubProjectID: hubProject.ID, Token: token, Capabilities: "claim",
 	}))
 
-	resp, raw := envDoRaw(t, spoke, http.MethodPost,
-		issuePathRef(spokeProject.ID, issue.ShortID, "actions/claim"),
+	resp, raw := daemontest.EnvDoRaw(t, spoke, http.MethodPost,
+		daemontest.IssuePathRef(spokeProject.ID, issue.ShortID, "actions/claim"),
 		map[string]any{"actor": "tester", "ttl_seconds": 3600}, nil)
 	require.Equalf(t, http.StatusOK, resp.StatusCode, "initial assignment response: %s", raw)
 	intermediate, err := hub.DB.ClaimOwner(t.Context(), db.ClaimOwnerParams{
@@ -398,8 +401,8 @@ func TestClaim_TimedAssignmentRenewalRepairsMissingIntermediateRenewal(t *testin
 	require.True(t, intermediate.Changed)
 	require.Equal(t, "issue.assignment_renewed", intermediate.Events[len(intermediate.Events)-1].Type)
 
-	resp, raw = envDoRaw(t, spoke, http.MethodPost,
-		issuePathRef(spokeProject.ID, issue.ShortID, "actions/claim"),
+	resp, raw = daemontest.EnvDoRaw(t, spoke, http.MethodPost,
+		daemontest.IssuePathRef(spokeProject.ID, issue.ShortID, "actions/claim"),
 		map[string]any{"actor": "tester", "ttl_seconds": 300}, nil)
 	require.Equalf(t, http.StatusOK, resp.StatusCode, "renewal response: %s", raw)
 	var out api.ClaimResponseBody
@@ -429,8 +432,8 @@ func TestClaim_TimedAssignmentPullOnlySpokeReturnsFederatedReadOnly(t *testing.T
 	_, err = spoke.DB.UpsertFederationBinding(t.Context(), binding)
 	require.NoError(t, err)
 
-	resp, raw := envDoRaw(t, spoke, http.MethodPost,
-		issuePathRef(spokeProject.ID, issue.ShortID, "actions/claim"),
+	resp, raw := daemontest.EnvDoRaw(t, spoke, http.MethodPost,
+		daemontest.IssuePathRef(spokeProject.ID, issue.ShortID, "actions/claim"),
 		map[string]any{"actor": "tester", "ttl_seconds": 300}, nil)
 
 	assert.Equalf(t, http.StatusConflict, resp.StatusCode, "body: %s", raw)
@@ -456,8 +459,8 @@ func TestClaim_TimedAssignmentFederationOfflineDoesNotMutateSpoke(t *testing.T) 
 	}))
 	setClaimBindingHubURL(t, spoke, spokeProject.ID, offlineURL)
 
-	resp, raw := envDoRaw(t, spoke, http.MethodPost,
-		issuePathRef(spokeProject.ID, issue.ShortID, "actions/claim"),
+	resp, raw := daemontest.EnvDoRaw(t, spoke, http.MethodPost,
+		daemontest.IssuePathRef(spokeProject.ID, issue.ShortID, "actions/claim"),
 		map[string]any{"actor": "tester", "ttl_seconds": 300}, nil)
 
 	assert.Equalf(t, http.StatusServiceUnavailable, resp.StatusCode, "body: %s", raw)
@@ -475,8 +478,8 @@ func TestClaim_EnrollmentBearerRequiresTTLSeconds(t *testing.T) {
 	require.NoError(t, err)
 
 	headers := map[string]string{"Authorization": "Bearer " + token}
-	resp, raw := envDoRaw(t, hub, http.MethodPost,
-		issuePathRef(hubProject.ID, issue.ShortID, "actions/claim"),
+	resp, raw := daemontest.EnvDoRaw(t, hub, http.MethodPost,
+		daemontest.IssuePathRef(hubProject.ID, issue.ShortID, "actions/claim"),
 		map[string]any{"actor": "spoke-agent", "force": true}, headers)
 	require.Equalf(t, http.StatusBadRequest, resp.StatusCode, "body: %s", raw)
 	assert.Contains(t, string(raw), `"code":"validation"`)
@@ -491,8 +494,8 @@ func TestClaim_EnrollmentBearerRequiresTTLSeconds(t *testing.T) {
 	// A timed enrollment claim stays allowed: force succeeds and the
 	// assignment is bounded by the requested TTL. Enrollment claims
 	// attribute to the enrollment actor, not the body actor.
-	resp, raw = envDoRaw(t, hub, http.MethodPost,
-		issuePathRef(hubProject.ID, issue.ShortID, "actions/claim"),
+	resp, raw = daemontest.EnvDoRaw(t, hub, http.MethodPost,
+		daemontest.IssuePathRef(hubProject.ID, issue.ShortID, "actions/claim"),
 		map[string]any{"actor": "spoke-agent", "force": true, "ttl_seconds": 300}, headers)
 	require.Equalf(t, http.StatusOK, resp.StatusCode, "body: %s", raw)
 	var out api.ClaimResponseBody
@@ -510,7 +513,7 @@ func TestClaim_AlreadyOwnedBySameActor(t *testing.T) {
 	require.Equal(t, 200, resp.StatusCode)
 
 	// Second claim by same actor
-	resp, raw := envDoRaw(t, env, http.MethodPost, issuePath(pid, n, "actions/claim"),
+	resp, raw := daemontest.EnvDoRaw(t, env, http.MethodPost, issuePath(pid, n, "actions/claim"),
 		map[string]any{"actor": "alice"}, nil)
 	require.Equal(t, 200, resp.StatusCode)
 	var out claimResp
@@ -524,7 +527,7 @@ func TestClaim_AlreadyOwnedBySameActor(t *testing.T) {
 func TestClaim_IfUnownedClaimsUnownedIssue(t *testing.T) {
 	env := testenv.New(t)
 	pid, n := setupOneIssue(t, env)
-	resp, raw := envDoRaw(t, env, http.MethodPost, issuePath(pid, n, "actions/claim"),
+	resp, raw := daemontest.EnvDoRaw(t, env, http.MethodPost, issuePath(pid, n, "actions/claim"),
 		map[string]any{"actor": "alice", "if_unowned": true}, nil)
 
 	require.Equalf(t, http.StatusOK, resp.StatusCode, "body: %s", string(raw))
@@ -540,7 +543,7 @@ func TestClaim_IfUnownedRejectsSameActorWithoutForceHint(t *testing.T) {
 	resp, _ := postClaim(t, env, pid, n, "alice", false)
 	require.Equal(t, http.StatusOK, resp.StatusCode)
 
-	resp, raw := envDoRaw(t, env, http.MethodPost, issuePath(pid, n, "actions/claim"),
+	resp, raw := daemontest.EnvDoRaw(t, env, http.MethodPost, issuePath(pid, n, "actions/claim"),
 		map[string]any{"actor": "alice", "if_unowned": true}, nil)
 
 	assert.Equal(t, http.StatusConflict, resp.StatusCode)
@@ -555,7 +558,7 @@ func TestClaim_IfUnownedRejectsDifferentActor(t *testing.T) {
 	resp, _ := postClaim(t, env, pid, n, "alice", false)
 	require.Equal(t, http.StatusOK, resp.StatusCode)
 
-	resp, _ = envDoRaw(t, env, http.MethodPost, issuePath(pid, n, "actions/claim"),
+	resp, _ = daemontest.EnvDoRaw(t, env, http.MethodPost, issuePath(pid, n, "actions/claim"),
 		map[string]any{"actor": "bob", "if_unowned": true}, nil)
 
 	assert.Equal(t, http.StatusConflict, resp.StatusCode)
@@ -564,7 +567,7 @@ func TestClaim_IfUnownedRejectsDifferentActor(t *testing.T) {
 func TestClaim_ForceAndIfUnownedIs400(t *testing.T) {
 	env := testenv.New(t)
 	pid, n := setupOneIssue(t, env)
-	resp, _ := envDoRaw(t, env, http.MethodPost, issuePath(pid, n, "actions/claim"),
+	resp, _ := daemontest.EnvDoRaw(t, env, http.MethodPost, issuePath(pid, n, "actions/claim"),
 		map[string]any{"actor": "alice", "force": true, "if_unowned": true}, nil)
 
 	assert.Equal(t, http.StatusBadRequest, resp.StatusCode)
@@ -575,7 +578,7 @@ func TestClaim_RejectsBlankActor(t *testing.T) {
 		t.Run(strconv.Quote(actor), func(t *testing.T) {
 			env := testenv.New(t)
 			pid, n := setupOneIssue(t, env)
-			resp, raw := envDoRaw(t, env, http.MethodPost, issuePath(pid, n, "actions/claim"),
+			resp, raw := daemontest.EnvDoRaw(t, env, http.MethodPost, issuePath(pid, n, "actions/claim"),
 				map[string]any{"actor": actor}, nil)
 
 			assert.Equal(t, http.StatusBadRequest, resp.StatusCode)
@@ -603,7 +606,7 @@ func TestClaim_TakesOwnerHandedOffInPage(t *testing.T) {
 	resp, _ := postAssign(t, env, pid, n, "kata-web", "claude")
 	require.Equal(t, http.StatusOK, resp.StatusCode)
 
-	resp, raw := envDoRaw(t, env, http.MethodPost, issuePath(pid, n, "actions/claim"),
+	resp, raw := daemontest.EnvDoRaw(t, env, http.MethodPost, issuePath(pid, n, "actions/claim"),
 		map[string]any{"actor": "claude-code", "if_unowned": true}, nil)
 
 	require.Equalf(t, http.StatusOK, resp.StatusCode, "body: %s", raw)
@@ -657,24 +660,24 @@ func TestClaim_HonorsBrowserSessionPrincipal(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	manager, err := daemon.NewWebSessionManager(daemon.WebSessionManagerConfig{
+	manager, err := httpd.NewWebSessionManager(httpd.WebSessionManagerConfig{
 		Origin: "http://127.0.0.1:27123", InstanceID: "instance_a", Writable: true,
 		Updates: "sse", Auth: config.AuthConfig{Token: "static-token"}, DB: d.db,
 	})
 	require.NoError(t, err)
-	issued, err := manager.IssueSession(daemon.Principal{Kind: daemon.PrincipalStaticToken}, "/kata")
+	issued, err := manager.IssueSession(httpd.Principal{Kind: httpd.PrincipalStaticToken}, "/kata")
 	require.NoError(t, err)
-	server := daemon.NewServer(daemon.ServerConfig{
+	server := daemon.NewServer(httpd.Config{
 		DB: d.db, StartedAt: d.now, WebSessions: manager, Auth: config.AuthConfig{Token: "static-token"},
 	})
 	t.Cleanup(func() { _ = server.Close() })
-	handler, err := server.HandlerFor(daemon.ListenerPolicy{
-		Kind: daemon.ListenerBrowser, Origin: "http://127.0.0.1:27123", RequireBrowserSession: true,
+	handler, err := server.HandlerFor(httpd.ListenerPolicy{
+		Kind: httpd.ListenerBrowser, Origin: "http://127.0.0.1:27123", RequireBrowserSession: true,
 	})
 	require.NoError(t, err)
 
 	request := httptest.NewRequestWithContext(t.Context(), http.MethodPost,
-		"http://127.0.0.1:27123"+issuePathRef(project.ID, issue.ShortID, "actions/claim"),
+		"http://127.0.0.1:27123"+daemontest.IssuePathRef(project.ID, issue.ShortID, "actions/claim"),
 		strings.NewReader(`{"actor":"worker","ttl_seconds":300}`))
 	request.Host = "127.0.0.1:27123"
 	request.RemoteAddr = "127.0.0.1:40123"
@@ -705,25 +708,25 @@ func TestClaim_HonorsLocalBrowserSessionPrincipal(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	manager, err := daemon.NewWebSessionManager(daemon.WebSessionManagerConfig{
+	manager, err := httpd.NewWebSessionManager(httpd.WebSessionManagerConfig{
 		Origin: "http://127.0.0.1:27123", InstanceID: "instance_a", Writable: true,
 		Updates: "sse", Auth: config.AuthConfig{}, DB: d.db,
 	})
 	require.NoError(t, err)
-	issued, err := manager.IssueSession(daemon.Principal{Kind: daemon.PrincipalWebLocal}, "/kata")
+	issued, err := manager.IssueSession(httpd.Principal{Kind: httpd.PrincipalWebLocal}, "/kata")
 	require.NoError(t, err)
-	server := daemon.NewServer(daemon.ServerConfig{
+	server := daemon.NewServer(httpd.Config{
 		DB: d.db, StartedAt: d.now, WebSessions: manager, Auth: config.AuthConfig{},
 	})
 	t.Cleanup(func() { _ = server.Close() })
-	handler, err := server.HandlerFor(daemon.ListenerPolicy{
-		Kind: daemon.ListenerBrowser, Origin: "http://127.0.0.1:27123",
+	handler, err := server.HandlerFor(httpd.ListenerPolicy{
+		Kind: httpd.ListenerBrowser, Origin: "http://127.0.0.1:27123",
 		RequireBrowserSession: true, AllowLocalSession: true,
 	})
 	require.NoError(t, err)
 
 	request := httptest.NewRequestWithContext(t.Context(), http.MethodPost,
-		"http://127.0.0.1:27123"+issuePathRef(project.ID, issue.ShortID, "actions/claim"),
+		"http://127.0.0.1:27123"+daemontest.IssuePathRef(project.ID, issue.ShortID, "actions/claim"),
 		strings.NewReader(`{"actor":"worker","ttl_seconds":300}`))
 	request.Host = "127.0.0.1:27123"
 	request.RemoteAddr = "127.0.0.1:40123"
@@ -748,9 +751,9 @@ func TestClaim_HonorsLocalBrowserSessionPrincipal(t *testing.T) {
 type assignmentHostAccess struct{}
 
 func (assignmentHostAccess) Authorize(
-	context.Context, daemon.HostAccessRequest,
-) (daemon.HostAccessDecision, error) {
-	return daemon.HostAccessDecision{
+	context.Context, httpd.HostAccessRequest,
+) (httpd.HostAccessDecision, error) {
+	return httpd.HostAccessDecision{
 		TransactionFence: func(context.Context, db.Transaction) error { return nil },
 	}, nil
 }
@@ -763,16 +766,16 @@ func TestClaim_HostPrincipalUsesAttributedActorForAssignment(t *testing.T) {
 		ProjectID: project.ID, Title: "claim", Author: "setup",
 	})
 	require.NoError(t, err)
-	server := daemon.NewServer(daemon.ServerConfig{
+	server := daemon.NewServer(httpd.Config{
 		DB: d.db, StartedAt: d.now, HostAccess: assignmentHostAccess{},
 	})
 	t.Cleanup(func() { _ = server.Close() })
 	request := httptest.NewRequestWithContext(t.Context(), http.MethodPost,
-		issuePathRef(project.ID, issue.ShortID, "actions/claim"),
+		daemontest.IssuePathRef(project.ID, issue.ShortID, "actions/claim"),
 		strings.NewReader(`{"actor":"ignored","ttl_seconds":300}`))
 	request.Header.Set("Content-Type", "application/json")
-	request = request.WithContext(daemon.WithPrincipal(request.Context(), daemon.Principal{
-		Kind: daemon.PrincipalHost, Subject: "subject-a", Actor: "alice",
+	request = request.WithContext(httpd.WithPrincipal(request.Context(), httpd.Principal{
+		Kind: httpd.PrincipalHost, Subject: "subject-a", Actor: "alice",
 	}))
 	response := httptest.NewRecorder()
 
@@ -803,14 +806,14 @@ func TestClaim_HonorsTrustedProxyActor(t *testing.T) {
 				ProjectID: project.ID, Title: "claim through proxy", Author: "setup",
 			})
 			require.NoError(t, err)
-			server := daemon.NewServer(daemon.ServerConfig{DB: d.db, StartedAt: d.now,
+			server := daemon.NewServer(httpd.Config{DB: d.db, StartedAt: d.now,
 				Auth: config.AuthConfig{Proxy: config.ProxyConfig{
 					TrustedActorHeader: "X-Kata-Actor", TrustedProxyListeners: []string{"127.0.0.1:27123"},
 				}},
 			})
 			t.Cleanup(func() { _ = server.Close() })
 			request := httptest.NewRequestWithContext(t.Context(), http.MethodPost,
-				"http://127.0.0.1:27123"+issuePathRef(project.ID, issue.ShortID, "actions/claim"),
+				"http://127.0.0.1:27123"+daemontest.IssuePathRef(project.ID, issue.ShortID, "actions/claim"),
 				strings.NewReader(`{"actor":"forged"}`))
 			request.Header.Set("Content-Type", "application/json")
 			request.Header.Set("X-Kata-Actor", tc.header)

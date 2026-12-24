@@ -23,7 +23,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	internalclient "go.kenn.io/kata/internal/client"
-	"go.kenn.io/kata/internal/daemon"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/version"
 )
 
@@ -66,7 +66,7 @@ func serveMCPTestHealth(writer http.ResponseWriter, request *http.Request) bool 
 		return false
 	}
 	writer.Header().Set("Content-Type", "application/json")
-	_, _ = fmt.Fprintf(writer, `{"ok":true,"api_schema_version":%q}`, daemon.APISchemaVersion)
+	_, _ = fmt.Fprintf(writer, `{"ok":true,"api_schema_version":%q}`, httpd.APISchemaVersion)
 	return true
 }
 
@@ -535,10 +535,10 @@ func TestMCPServeRenewsAdvertisedAutostartDaemon(t *testing.T) {
 			writer.Header().Set("Content-Type", "application/json")
 			_, _ = fmt.Fprintf(writer,
 				`{"ok":true,"api_schema_version":%q,"idle_shutdown":{"timeout":"15m0s","state":"armed"}}`,
-				daemon.APISchemaVersion,
+				httpd.APISchemaVersion,
 			)
 		case "/api/v1/ping":
-			assert.Equal(t, "1", request.Header.Get(daemon.IdleKeepaliveHeader))
+			assert.Equal(t, "1", request.Header.Get(httpd.IdleKeepaliveHeader))
 			keepalive <- struct{}{}
 			_, _ = writer.Write([]byte(`{"ok":true}`))
 		default:

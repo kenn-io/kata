@@ -12,13 +12,15 @@ import (
 	"syscall"
 	"time"
 
+	"go.kenn.io/kit/embedclient"
+	kitvec "go.kenn.io/kit/vector"
+
 	"go.kenn.io/kata/internal/activity"
 	"go.kenn.io/kata/internal/config"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/embedding"
 	"go.kenn.io/kata/internal/vector"
-	"go.kenn.io/kit/embedclient"
-	kitvec "go.kenn.io/kit/vector"
 )
 
 // embedder is the subset of *embedding.Client the reconciler needs (an
@@ -44,33 +46,6 @@ type ReconcilerConfig struct {
 	EmbeddingProjectAllowed   func(context.Context, string) (bool, error)
 }
 
-// ReconcilerHealth is the operator-visible state surfaced in /health.
-type ReconcilerHealth struct {
-	Configured      bool       `json:"configured"`
-	LastSuccessAt   *time.Time `json:"last_success_at,omitempty"`
-	LastError       string     `json:"-"`
-	FailureCause    string     `json:"-"`
-	LastErrorStatus int        `json:"last_error_status,omitempty"`
-	Embedded        int64      `json:"embedded"`
-	Skipped         int64      `json:"skipped"`
-	Backlog         int64      `json:"backlog"`
-	RatePerSecond   *float64   `json:"rate_per_second,omitempty"`
-	ETASeconds      *int64     `json:"eta_seconds,omitempty"`
-	StartedAt       *time.Time `json:"started_at,omitempty"`
-	LastProgressAt  *time.Time `json:"last_progress_at,omitempty"`
-	// ProducerErrors holds the last failed upstream producer check for each
-	// shared project UID. Project federation status reports it under project
-	// access; /health does not.
-	ProducerErrors map[string]ProducerFailure `json:"-"`
-}
-
-// ProducerFailure is a failed producer check and the selection it was
-// observed under. A later selection makes the failure obsolete.
-type ProducerFailure struct {
-	Message  string
-	Producer db.ProjectEmbeddingProducer
-}
-
 // Reconciler keeps the vector sidecar's active generation fresh: it mirrors
 // live issue content, fills the desired embedding generation via kit, and
 // cuts over to it once fully populated.
@@ -84,7 +59,7 @@ type Reconciler struct {
 	now   func() time.Time
 
 	mu       sync.Mutex
-	health   ReconcilerHealth
+	health   httpd.ReconcilerHealth
 	progress embeddingProgress
 }
 
@@ -101,7 +76,7 @@ type embeddingProgress struct {
 const progressRateAlpha = 0.3
 
 // NewConfiguredEmbeddingReconciler shares the embedding producer policy across hosts.
-func NewConfiguredEmbeddingReconciler(store db.Storage, idx *vector.Index, emb *embedding.Client, cfg config.EmbeddingsConfig, publisher EventPublisher, admission activity.WaitableAdmission, credentials config.FederationCredentialStore, connected, authorized func(context.Context, db.Storage, config.FederationCredentialStore, string, embedding.ArtifactIdentity) (bool, error), allowed func(context.Context, string) (bool, error)) *Reconciler {
+func NewConfiguredEmbeddingReconciler(store db.Storage, idx *vector.Index, emb *embedding.Client, cfg config.EmbeddingsConfig, publisher httpd.EventPublisher, admission activity.WaitableAdmission, credentials config.FederationCredentialStore, connected, authorized func(context.Context, db.Storage, config.FederationCredentialStore, string, embedding.ArtifactIdentity) (bool, error), allowed func(context.Context, string) (bool, error)) *Reconciler {
 	return NewReconciler(store, idx, emb, ReconcilerConfig{
 		BatchSize: cfg.BatchSize, BatchOptions: embedding.BatchOptions(cfg, emb.BatchSize()), DrainAdmission: admission,
 		OnProjectEvent: func(event db.Event, fork activity.Admission) { publisher.EventFrom(event.ProjectID, event, fork) },
@@ -137,7 +112,7 @@ func NewReconciler(store db.Storage, idx *vector.Index, emb embedder, cfg Reconc
 		wake:   make(chan struct{}, 1),
 		retry:  make(chan struct{}, 1),
 		now:    cfg.Now,
-		health: ReconcilerHealth{Configured: true},
+		health: httpd.ReconcilerHealth{Configured: true},
 	}
 }
 
@@ -164,7 +139,7 @@ func (r *Reconciler) RetryNow() {
 // to race on. Deep-copying LastSuccessAt here is defensive isolation: it locks
 // down the "a returned snapshot is never aliased to live state" invariant so a
 // future in-place mutation can't silently start leaking through callers.
-func (r *Reconciler) Health() ReconcilerHealth {
+func (r *Reconciler) Health() httpd.ReconcilerHealth {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	h := r.health

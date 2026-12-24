@@ -17,8 +17,10 @@ import (
 	"github.com/danielgtaylor/huma/v2"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
 	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/config"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/federationcoord"
 )
@@ -46,7 +48,7 @@ func TestDocbankPendingSyncBusy(t *testing.T) {
 		{"offline", errors.New("unavailable"), 503, "federation_offline"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			cfg := ServerConfig{DB: store, FederationCredentials: uiCapabilityCredentials{credential: config.FederationCredential{HubURL: binding.HubURL, HubProjectID: 1, Token: "fixture"}}, FederationSyncOnce: func(context.Context, db.FederationBinding, config.FederationCredential) error { return tc.err }}
+			cfg := httpd.Config{DB: store, FederationCredentials: uiCapabilityCredentials{credential: config.FederationCredential{HubURL: binding.HubURL, HubProjectID: 1, Token: "fixture"}}, FederationSyncOnce: func(context.Context, db.FederationBinding, config.FederationCredential) error { return tc.err }}
 			err := ensureDocbankIssueUpstream(t.Context(), cfg, project, binding, issue, &claimRefreshResult{binding: binding, known: true, missing: true})
 			var apiErr *api.APIError
 			require.ErrorAs(t, err, &apiErr)
@@ -76,7 +78,7 @@ func TestDocbankForwardMapsHubCredentialRejection(t *testing.T) {
 	binding := db.FederationBinding{ProjectID: project.ID, Role: db.FederationRoleSpoke, HubURL: upstream.URL, HubProjectID: 1, HubProjectUID: project.UID, Enabled: true, PushEnabled: true, Actor: "operator", AllowInsecure: true}
 	_, err := store.UpsertFederationBinding(t.Context(), binding)
 	require.NoError(t, err)
-	cfg := ServerConfig{DB: store, FederationCredentials: uiCapabilityCredentials{credential: config.FederationCredential{HubURL: upstream.URL, HubProjectID: 1, Token: "fixture", AllowInsecure: true}}}
+	cfg := httpd.Config{DB: store, FederationCredentials: uiCapabilityCredentials{credential: config.FederationCredential{HubURL: upstream.URL, HubProjectID: 1, Token: "fixture", AllowInsecure: true}}}
 	for _, tc := range []struct {
 		suffix, method string
 		status         int
@@ -123,7 +125,7 @@ func TestForwardDocbankDescriptorRejectsReadOnlyBeforeProbe(t *testing.T) {
 	binding := db.FederationBinding{ProjectID: project.ID, Role: db.FederationRoleSpoke, HubURL: upstream.URL, HubProjectID: 1, HubProjectUID: project.UID, Enabled: true, Actor: "operator", AllowInsecure: true}
 	_, err := store.UpsertFederationBinding(t.Context(), binding)
 	require.NoError(t, err)
-	cfg := ServerConfig{DB: store, FederationCredentials: uiCapabilityCredentials{credential: config.FederationCredential{HubURL: upstream.URL, HubProjectID: 1, Token: "fixture", AllowInsecure: true}}}
+	cfg := httpd.Config{DB: store, FederationCredentials: uiCapabilityCredentials{credential: config.FederationCredential{HubURL: upstream.URL, HubProjectID: 1, Token: "fixture", AllowInsecure: true}}}
 	_, err = forwardDocbankDescriptor(t.Context(), cfg, project, &binding, issue, nil, "", "file.pdf", nil, strings.NewReader("file"))
 	var apiErr *api.APIError
 	require.ErrorAs(t, err, &apiErr)
@@ -143,7 +145,7 @@ func TestForwardDocbankDescriptorRejectsUnexpectedOrigin(t *testing.T) {
 	binding := db.FederationBinding{ProjectID: project.ID, Role: db.FederationRoleSpoke, HubURL: upstream.URL, HubProjectID: 1, HubProjectUID: project.UID, Enabled: true, PushEnabled: true, Actor: "operator", AllowInsecure: true}
 	_, err := store.UpsertFederationBinding(t.Context(), binding)
 	require.NoError(t, err)
-	cfg := ServerConfig{DB: store, FederationCredentials: uiCapabilityCredentials{credential: config.FederationCredential{HubURL: upstream.URL, HubProjectID: 1, Token: "fixture", AllowInsecure: true}}}
+	cfg := httpd.Config{DB: store, FederationCredentials: uiCapabilityCredentials{credential: config.FederationCredential{HubURL: upstream.URL, HubProjectID: 1, Token: "fixture", AllowInsecure: true}}}
 	result := &claimRefreshResult{known: true, binding: binding}
 	_, err = forwardDocbankDescriptor(t.Context(), cfg, project, &binding, issue, result, store.InstanceUID(), "file.pdf", nil, strings.NewReader("data"))
 	require.NoError(t, err)
@@ -172,7 +174,7 @@ func TestDocbankUploadDoesNotBlockRebindOrLaterForwards(t *testing.T) {
 	binding := db.FederationBinding{ProjectID: project.ID, Role: db.FederationRoleSpoke, HubURL: upstream.URL, HubProjectID: 1, HubProjectUID: project.UID, Enabled: true, PushEnabled: true, Actor: "operator", AllowInsecure: true}
 	_, err := store.UpsertFederationBinding(t.Context(), binding)
 	require.NoError(t, err)
-	cfg := ServerConfig{DB: store, FederationCredentials: uiCapabilityCredentials{credential: config.FederationCredential{HubURL: upstream.URL, HubProjectID: 1, Token: "fixture", AllowInsecure: true}}}
+	cfg := httpd.Config{DB: store, FederationCredentials: uiCapabilityCredentials{credential: config.FederationCredential{HubURL: upstream.URL, HubProjectID: 1, Token: "fixture", AllowInsecure: true}}}
 	reader, writer := io.Pipe()
 	t.Cleanup(func() { _ = writer.Close(); _ = reader.Close() })
 	uploadDone := make(chan error, 1)
@@ -228,7 +230,7 @@ func TestDocbankForwardRejectsFormerRouteAfterRebind(t *testing.T) {
 	old := db.FederationBinding{ProjectID: project.ID, Role: db.FederationRoleSpoke, HubURL: former.URL, HubProjectID: 1, HubProjectUID: project.UID, Enabled: true, PushEnabled: true, Actor: "operator", AllowInsecure: true}
 	_, err := store.UpsertFederationBinding(t.Context(), old)
 	require.NoError(t, err)
-	cfg := ServerConfig{DB: store, FederationCredentials: uiCapabilityCredentials{credential: config.FederationCredential{HubURL: former.URL, HubProjectID: 1, Token: "old-token", AllowInsecure: true}}}
+	cfg := httpd.Config{DB: store, FederationCredentials: uiCapabilityCredentials{credential: config.FederationCredential{HubURL: former.URL, HubProjectID: 1, Token: "old-token", AllowInsecure: true}}}
 	_, err = docbankOriginCapabilities(t.Context(), cfg, project, &old, "")
 	require.NoError(t, err)
 	require.Equal(t, []string{"Bearer old-token"}, received)

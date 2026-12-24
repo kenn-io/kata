@@ -6,10 +6,11 @@ import (
 	"github.com/danielgtaylor/huma/v2"
 
 	"go.kenn.io/kata/internal/api"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 )
 
-func registerReadyHandlers(humaAPI huma.API, cfg ServerConfig) {
+func registerReadyHandlers(humaAPI huma.API, cfg httpd.Config) {
 	huma.Register(humaAPI, huma.Operation{
 		OperationID: "readyIssues",
 		Method:      "GET",
@@ -20,7 +21,7 @@ func registerReadyHandlers(humaAPI huma.API, cfg ServerConfig) {
 			return nil, api.NewError(400, "validation",
 				"--unowned and --owner are mutually exclusive", "", nil)
 		}
-		if _, err := activeProjectByID(ctx, cfg.DB, in.ProjectID); err != nil {
+		if _, err := httpd.ActiveProjectByID(ctx, cfg.DB, in.ProjectID); err != nil {
 			return nil, err
 		}
 		filter := db.ReadyIssuesFilter{
@@ -29,16 +30,16 @@ func registerReadyHandlers(humaAPI huma.API, cfg ServerConfig) {
 			Owner:           in.Owner,
 			Labels:          in.Labels,
 			ExcludeLabels:   in.ExcludeLabels,
-			DefaultTimezone: cfg.defaultTimezone(),
-			IssueScope:      issueScopeFromContext(ctx),
+			DefaultTimezone: cfg.EffectiveTimezone(),
+			IssueScope:      httpd.IssueScopeFromContext(ctx),
 		}
 		issues, err := cfg.DB.ReadyIssues(ctx, in.ProjectID, in.Limit, filter)
 		if err != nil {
-			return nil, internalAPIError(err)
+			return nil, httpd.InternalAPIError(err)
 		}
-		issueOuts, err := hydrateIssueOuts(ctx, cfg.DB, cfg.defaultTimezone(), in.ProjectID, issues)
+		issueOuts, err := hydrateIssueOuts(ctx, cfg.DB, cfg.EffectiveTimezone(), in.ProjectID, issues)
 		if err != nil {
-			return nil, internalAPIError(err)
+			return nil, httpd.InternalAPIError(err)
 		}
 		out := &api.ReadyResponse{}
 		addIssueWebURLs(cfg, issueOuts)
@@ -62,24 +63,24 @@ func registerReadyHandlers(humaAPI huma.API, cfg ServerConfig) {
 			Owner:           in.Owner,
 			Labels:          in.Labels,
 			ExcludeLabels:   in.ExcludeLabels,
-			DefaultTimezone: cfg.defaultTimezone(),
-			IssueScope:      issueScopeFromContext(ctx),
+			DefaultTimezone: cfg.EffectiveTimezone(),
+			IssueScope:      httpd.IssueScopeFromContext(ctx),
 		}
 		issues, err := cfg.DB.ReadyIssuesGlobal(ctx, in.Limit, filter)
 		if err != nil {
-			return nil, internalAPIError(err)
+			return nil, httpd.InternalAPIError(err)
 		}
 		bare := make([]db.Issue, len(issues))
 		for i, iss := range issues {
 			bare[i] = iss.Issue
 		}
-		issueOuts, err := hydrateIssueOutsCrossProject(ctx, cfg.DB, cfg.defaultTimezone(), bare)
+		issueOuts, err := hydrateIssueOutsCrossProject(ctx, cfg.DB, cfg.EffectiveTimezone(), bare)
 		if err != nil {
-			return nil, internalAPIError(err)
+			return nil, httpd.InternalAPIError(err)
 		}
 		rows := make([]api.ReadyGlobalIssueOut, len(issueOuts))
 		for i, io := range issueOuts {
-			io.WebURL = issueWebURL(cfg, io.UID)
+			io.WebURL = httpd.IssueWebURL(cfg, io.UID)
 			rows[i] = api.ReadyGlobalIssueOut{IssueOut: io, ProjectName: issues[i].ProjectName}
 		}
 		out := &api.ReadyGlobalResponse{}

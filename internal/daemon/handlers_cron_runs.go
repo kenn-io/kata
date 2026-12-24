@@ -8,13 +8,15 @@ import (
 	"time"
 
 	"github.com/danielgtaylor/huma/v2"
+
 	"go.kenn.io/kata/internal/agentsview"
 	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/cron"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 )
 
-func cronRunAPIError(ctx context.Context, cfg ServerConfig, err error, projectID int64, id string) error {
+func cronRunAPIError(ctx context.Context, cfg httpd.Config, err error, projectID int64, id string) error {
 	if errors.Is(err, db.ErrUnsupportedEventFeatures) {
 		return cronSummaryUnsupported()
 	}
@@ -27,13 +29,13 @@ func cronRunAPIError(ctx context.Context, cfg ServerConfig, err error, projectID
 	}
 	return cronAPIError(ctx, cfg, err, projectID, "", true)
 }
-func registerCronRunHandlers(h huma.API, cfg ServerConfig) {
+func registerCronRunHandlers(h huma.API, cfg httpd.Config) {
 	registerCronReapHandler(h, cfg)
 	registerCronRunPruneHandler(h, cfg)
 	registerCronFleetHandlers(h, cfg)
 	base := "/api/v1/projects/{project_id}/cron"
 	huma.Register(h, huma.Operation{OperationID: "getCronCapabilities", Method: http.MethodGet, Path: base + "/capabilities"}, func(ctx context.Context, in *api.CronProjectRequest) (*api.CronCapabilitiesResponse, error) {
-		project, err := activeProjectByID(ctx, cfg.DB, in.ProjectID)
+		project, err := httpd.ActiveProjectByID(ctx, cfg.DB, in.ProjectID)
 		if err != nil {
 			return nil, err
 		}
@@ -50,8 +52,8 @@ func registerCronRunHandlers(h huma.API, cfg ServerConfig) {
 			return nil, err
 		}
 		out.Body.Execution = &execution
-		if out.Body.Access, err = effectiveCronAccess(ctx, cfg, project); err != nil {
-			return nil, internalAPIError(err)
+		if out.Body.Access, err = httpd.EffectiveCronAccess(ctx, cfg, project); err != nil {
+			return nil, httpd.InternalAPIError(err)
 		}
 		out.Body.ProjectPause = api.CronProjectPauseFromMetadata(project.Metadata)
 		if out.Body.Controls, err = cronControls(ctx, cfg, in.ProjectID); err != nil {
@@ -63,13 +65,13 @@ func registerCronRunHandlers(h huma.API, cfg ServerConfig) {
 		ctx.SetHeader("Cache-Control", api.CronUsageCacheControl)
 		next(ctx)
 	}}}, func(ctx context.Context, in *api.CronRunRequest) (*api.CronUsageResponse, error) {
-		if insecureReadonlyRequest(ctx) {
+		if httpd.InsecureReadonlyRequest(ctx) {
 			return nil, api.NewError(403, "usage_forbidden", "anonymous clients cannot request usage", "", nil)
 		}
 		if cfg.AgentsView == nil || !cfg.AgentsView.Enabled() {
 			return nil, api.NewError(503, "usage_source_disabled", "usage source is disabled", "", nil)
 		}
-		if _, err := activeProjectByID(ctx, cfg.DB, in.ProjectID); err != nil {
+		if _, err := httpd.ActiveProjectByID(ctx, cfg.DB, in.ProjectID); err != nil {
 			return nil, err
 		}
 		run, err := cfg.DB.CronRun(ctx, in.ProjectID, in.RunUID)
@@ -90,7 +92,7 @@ func registerCronRunHandlers(h huma.API, cfg ServerConfig) {
 		if err != nil {
 			return nil, err
 		}
-		project, err := activeProjectByID(ctx, cfg.DB, in.ProjectID)
+		project, err := httpd.ActiveProjectByID(ctx, cfg.DB, in.ProjectID)
 		if err != nil {
 			return nil, err
 		}
@@ -98,7 +100,7 @@ func registerCronRunHandlers(h huma.API, cfg ServerConfig) {
 			return nil, err
 		}
 		observation := in.Body.Native(in.ProjectID, in.RunUID, actor)
-		observation.Access = cronRequestAccess(ctx)
+		observation.Access = httpd.CronRequestAccess(ctx)
 		if in.Body.Summary.HasSessions() {
 			replayCheck := observation
 			replayCheck.ReplayOnly = true
@@ -141,7 +143,7 @@ func registerCronRunHandlers(h huma.API, cfg ServerConfig) {
 		return out, nil
 	})
 	huma.Register(h, huma.Operation{OperationID: "showCronRun", Method: http.MethodGet, Path: base + "/runs/{run_uid}"}, func(ctx context.Context, in *api.CronRunRequest) (*api.CronRunResponse, error) {
-		if _, err := activeProjectByID(ctx, cfg.DB, in.ProjectID); err != nil {
+		if _, err := httpd.ActiveProjectByID(ctx, cfg.DB, in.ProjectID); err != nil {
 			return nil, err
 		}
 		run, err := cfg.DB.CronRun(ctx, in.ProjectID, in.RunUID)
@@ -157,7 +159,7 @@ func registerCronRunHandlers(h huma.API, cfg ServerConfig) {
 		return out, nil
 	})
 	huma.Register(h, huma.Operation{OperationID: "getCronRunStats", Method: http.MethodGet, Path: base + "/runs/stats"}, func(ctx context.Context, in *api.CronRunStatsRequest) (*api.CronRunStatsResponse, error) {
-		project, err := activeProjectByID(ctx, cfg.DB, in.ProjectID)
+		project, err := httpd.ActiveProjectByID(ctx, cfg.DB, in.ProjectID)
 		if err != nil {
 			return nil, err
 		}
@@ -208,7 +210,7 @@ func registerCronRunHandlers(h huma.API, cfg ServerConfig) {
 		return out, nil
 	})
 	huma.Register(h, huma.Operation{OperationID: "listCronRuns", Method: http.MethodGet, Path: base + "/runs"}, func(ctx context.Context, in *api.CronRunsRequest) (*api.CronRunsResponse, error) {
-		if _, err := activeProjectByID(ctx, cfg.DB, in.ProjectID); err != nil {
+		if _, err := httpd.ActiveProjectByID(ctx, cfg.DB, in.ProjectID); err != nil {
 			return nil, err
 		}
 		query, err := in.Native(in.ProjectID, nil)

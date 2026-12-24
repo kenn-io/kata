@@ -9,11 +9,12 @@ import (
 	"github.com/danielgtaylor/huma/v2"
 
 	"go.kenn.io/kata/internal/api"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 )
 
 // registerMoveHandlers installs POST /api/v1/projects/{project_id}/issues/{ref}/actions/move.
-func registerMoveHandlers(humaAPI huma.API, cfg ServerConfig) {
+func registerMoveHandlers(humaAPI huma.API, cfg httpd.Config) {
 	huma.Register(humaAPI, huma.Operation{
 		OperationID: "moveIssue",
 		Method:      "POST",
@@ -21,52 +22,35 @@ func registerMoveHandlers(humaAPI huma.API, cfg ServerConfig) {
 	}, moveIssueHandler(cfg))
 }
 
-// activeProjectByUID resolves a target project by its UID and refuses
-// archived rows. Returns the api.NewError envelope so the caller can
-// `return nil, err`.
-func activeProjectByUID(ctx context.Context, store db.Storage, uid string) (db.Project, error) {
-	p, err := store.ProjectByUID(ctx, uid)
-	if err != nil {
-		if errors.Is(err, db.ErrNotFound) {
-			return db.Project{}, api.NewError(404, "project_not_found", "project not found", "", nil)
-		}
-		return db.Project{}, internalAPIError(err)
-	}
-	if p.DeletedAt != nil {
-		return db.Project{}, api.NewError(404, "project_not_found", "project not found", "", nil)
-	}
-	return p, nil
-}
-
-func moveIssueHandler(cfg ServerConfig) func(context.Context, *api.MoveIssueRequest) (*api.MoveIssueResponse, error) {
+func moveIssueHandler(cfg httpd.Config) func(context.Context, *api.MoveIssueRequest) (*api.MoveIssueResponse, error) {
 	return func(ctx context.Context, in *api.MoveIssueRequest) (*api.MoveIssueResponse, error) {
-		actor, err := attributedActor(ctx, in.Body.Actor)
+		actor, err := httpd.AttributedActor(ctx, in.Body.Actor)
 		if err != nil {
 			return nil, err
 		}
 		if in.Body.ToProjectUID == "" {
 			return nil, api.NewError(400, "validation", "to_project_uid must be non-empty", "", nil)
 		}
-		ctx, err = authorizeHostProjectScope(ctx, nil, []string{in.Body.ToProjectUID}, false)
+		ctx, err = httpd.AuthorizeHostProjectScope(ctx, nil, []string{in.Body.ToProjectUID}, false)
 		if err != nil {
 			return nil, err
 		}
 		var rev int64
 		if !in.Body.DryRun || in.IfMatch != "" {
-			rev, err = parseIfMatchRevision(in.IfMatch)
+			rev, err = httpd.ParseIfMatchRevision(in.IfMatch)
 			if err != nil {
 				return nil, err
 			}
 		}
 
-		iss, err := activeIssueByRef(ctx, cfg.DB, in.ProjectID, in.Ref, db.IncludeDeletedNo)
+		iss, err := httpd.ActiveIssueByRef(ctx, cfg.DB, in.ProjectID, in.Ref, db.IncludeDeletedNo)
 		if err != nil {
 			return nil, err
 		}
 		if in.Body.DryRun && in.IfMatch == "" {
 			rev = iss.Revision
 		}
-		tgt, err := activeProjectByUID(ctx, cfg.DB, in.Body.ToProjectUID)
+		tgt, err := httpd.ActiveProjectByUID(ctx, cfg.DB, in.Body.ToProjectUID)
 		if err != nil {
 			return nil, err
 		}
@@ -84,7 +68,7 @@ func moveIssueHandler(cfg ServerConfig) func(context.Context, *api.MoveIssueRequ
 			DryRun:        true,
 			Single:        in.Body.Single,
 			AuthorizeProjects: func(uids []string) error {
-				_, err := authorizeHostProjectScope(ctx, nil, uids, false)
+				_, err := httpd.AuthorizeHostProjectScope(ctx, nil, uids, false)
 				return err
 			},
 		}
@@ -171,12 +155,12 @@ func moveIssueRuleAPIError(err error) *api.APIError {
 	if errors.Is(err, db.ErrNotFound) {
 		return api.NewError(404, "issue_not_found", "issue not found", "", nil)
 	}
-	mapped := externalRootConflictError(err)
+	mapped := httpd.ExternalRootConflictError(err)
 	if mapped == nil {
-		mapped = federationReadOnlyError(err)
+		mapped = httpd.FederationReadOnlyError(err)
 	}
 	if mapped == nil {
-		mapped = internalAPIError(err)
+		mapped = httpd.InternalAPIError(err)
 	}
 	if apiErr, ok := errors.AsType[*api.APIError](mapped); ok {
 		return apiErr

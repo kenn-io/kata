@@ -10,34 +10,36 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"go.kenn.io/kata/internal/daemon"
+
+	"go.kenn.io/kata/internal/daemon/daemontest"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/testenv"
 )
 
 // withFederationReadProbe installs a probe around the test daemon's store.
-func withFederationReadProbe(probe **federationReadProbe) testenv.Option {
-	return func(cfg *daemon.ServerConfig) {
-		*probe = newFederationReadProbe(cfg.DB)
+func withFederationReadProbe(probe **daemontest.FederationReadProbe) testenv.Option {
+	return func(cfg *httpd.Config) {
+		*probe = daemontest.NewFederationReadProbe(cfg.DB)
 		cfg.DB = (*probe).HubStore()
 	}
 }
 
 type longPollFixture struct {
 	env        *testenv.Env
-	reads      *federationReadProbe
+	reads      *daemontest.FederationReadProbe
 	project    db.Project
 	enrollment db.CreatedFederationEnrollment
 }
 
 func newLongPollFixture(t *testing.T) longPollFixture {
 	t.Helper()
-	var reads *federationReadProbe
+	var reads *daemontest.FederationReadProbe
 	env := testenv.New(t, withFederationReadProbe(&reads))
-	project := createFederatedHubProject(t, env, "hub-project")
+	project := daemontest.CreateFederatedHubProject(t, env, "hub-project")
 	enrollment, err := env.DB.CreateFederationEnrollment(t.Context(), db.CreateFederationEnrollmentParams{ //nolint:gosec // test-only bearer token
 		Token:            "long-poll-token",
-		SpokeInstanceUID: federationTestSpokeUID,
+		SpokeInstanceUID: daemontest.FederationTestSpokeUID,
 		ProjectID:        &project.ID,
 		Capabilities:     "pull",
 		Actor:            "tester",
@@ -46,19 +48,19 @@ func newLongPollFixture(t *testing.T) longPollFixture {
 	return longPollFixture{env: env, reads: reads, project: project, enrollment: enrollment}
 }
 
-func (f longPollFixture) poll(t *testing.T, afterID int64, wait string) longPollResult {
+func (f longPollFixture) poll(t *testing.T, afterID int64, wait string) daemontest.LongPollResult {
 	t.Helper()
-	path := fmt.Sprintf("%s/federation/events?after_id=%d", projectPath(f.project.ID), afterID)
+	path := fmt.Sprintf("%s/federation/events?after_id=%d", daemontest.ProjectPath(f.project.ID), afterID)
 	if wait != "" {
 		path += "&wait=" + wait
 	}
-	resp, raw := envDoRaw(t, f.env, http.MethodGet, path, nil, bearer("long-poll-token"))
+	resp, raw := daemontest.EnvDoRaw(t, f.env, http.MethodGet, path, nil, daemontest.Bearer("long-poll-token"))
 	return longPollResultFrom(t, resp, raw)
 }
 
-func longPollResultFrom(t testing.TB, resp *http.Response, raw []byte) longPollResult {
+func longPollResultFrom(t testing.TB, resp *http.Response, raw []byte) daemontest.LongPollResult {
 	t.Helper()
-	out := longPollResult{Status: resp.StatusCode, Header: resp.Header, Raw: raw}
+	out := daemontest.LongPollResult{Status: resp.StatusCode, Header: resp.Header, Raw: raw}
 	if resp.StatusCode == http.StatusOK {
 		require.NoError(t, json.Unmarshal(raw, &out.Body), "%s", raw)
 	}

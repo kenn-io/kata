@@ -11,6 +11,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"go.kenn.io/kata/internal/daemon/daemontest"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/testenv"
 )
@@ -59,8 +61,8 @@ func TestProjectNotificationActorEndpointBindingModes(t *testing.T) {
 				}
 			}
 
-			resp, raw := envDoRaw(t, env, http.MethodGet,
-				projectPath(project.ID)+"/notifications/actor?requested_actor="+url.QueryEscape("caller"), nil, nil)
+			resp, raw := daemontest.EnvDoRaw(t, env, http.MethodGet,
+				daemontest.ProjectPath(project.ID)+"/notifications/actor?requested_actor="+url.QueryEscape("caller"), nil, nil)
 			require.Equalf(t, http.StatusOK, resp.StatusCode, "response: %s", raw)
 			var body struct {
 				EffectiveActor string `json:"effective_actor"`
@@ -100,7 +102,7 @@ func TestProjectNotificationActorIdentity(t *testing.T) {
 			if tc.token != "" {
 				headers = map[string]string{"Authorization": "Bearer " + tc.token}
 			}
-			resp, raw := envDoRaw(t, env, http.MethodGet, projectPath(project.ID)+"/notifications/actor"+tc.query, nil, headers)
+			resp, raw := daemontest.EnvDoRaw(t, env, http.MethodGet, daemontest.ProjectPath(project.ID)+"/notifications/actor"+tc.query, nil, headers)
 			require.Equalf(t, tc.status, resp.StatusCode, "response: %s", raw)
 			if tc.status != http.StatusOK {
 				assert.Contains(t, string(raw), tc.want)
@@ -132,20 +134,20 @@ func TestProjectNotificationActorHidesProjectsOutsideTokenScope(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	resp, raw := envDoRaw(t, env, http.MethodGet,
-		projectPath(visible.ID)+"/notifications/actor?requested_actor=worker", nil,
+	resp, raw := daemontest.EnvDoRaw(t, env, http.MethodGet,
+		daemontest.ProjectPath(visible.ID)+"/notifications/actor?requested_actor=worker", nil,
 		map[string]string{"Authorization": "Bearer scoped-token"})
 	require.Equalf(t, http.StatusOK, resp.StatusCode, "response: %s", raw)
 
-	resp, raw = envDoRaw(t, env, http.MethodGet,
-		projectPath(hidden.ID)+"/notifications/actor?requested_actor=worker", nil,
+	resp, raw = daemontest.EnvDoRaw(t, env, http.MethodGet,
+		daemontest.ProjectPath(hidden.ID)+"/notifications/actor?requested_actor=worker", nil,
 		map[string]string{"Authorization": "Bearer scoped-token"})
 	require.Equalf(t, http.StatusNotFound, resp.StatusCode, "response: %s", raw)
 
 	_, _, _, err = env.DB.SoftDeleteIssue(t.Context(), root.ID, "worker", "")
 	require.NoError(t, err)
-	resp, raw = envDoRaw(t, env, http.MethodGet,
-		projectPath(visible.ID)+"/notifications/actor?requested_actor=worker", nil,
+	resp, raw = daemontest.EnvDoRaw(t, env, http.MethodGet,
+		daemontest.ProjectPath(visible.ID)+"/notifications/actor?requested_actor=worker", nil,
 		map[string]string{"Authorization": "Bearer scoped-token"})
 	require.Equalf(t, http.StatusUnauthorized, resp.StatusCode, "response: %s", raw)
 }

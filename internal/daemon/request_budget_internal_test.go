@@ -1,11 +1,9 @@
 package daemon
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
-	"log/slog"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -20,52 +18,22 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
 	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/config"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/testfix"
 )
 
-func TestWithRequestBudgetLogsWhenHandlerExceedsClientBudget(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		var logs bytes.Buffer
-		cfg := ServerConfig{
-			Logger: slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelWarn})),
-		}
-		handler := withRequestBudget(cfg, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			setRequestProgress(r.Context(), "claimIssue", "hub_claim",
-				"waiting on hub hub.example to confirm timed claim for project spoke-project",
-				"spoke-project", "hub.example")
-			timer := time.NewTimer(2500 * time.Millisecond)
-			defer timer.Stop()
-			<-timer.C
-			w.WriteHeader(http.StatusOK)
-		}))
-
-		req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/api/v1/projects/1/issues/abc4/actions/claim", nil)
-		req.Header.Set(api.RequestTimeoutHeader, "2000")
-		rec := httptest.NewRecorder()
-		handler.ServeHTTP(rec, req)
-
-		require.Equal(t, http.StatusOK, rec.Code)
-		output := logs.String()
-		assert.Contains(t, output, "request exceeded client budget")
-		assert.Contains(t, output, "handler=claimIssue")
-		assert.Contains(t, output, "leg=hub_claim")
-		assert.Contains(t, output, "project=spoke-project")
-		assert.Contains(t, output, "hub=hub.example")
-		assert.Contains(t, output, "client_budget=2s")
-	})
-}
-
 func TestForwardClaimBudgetAccountsForElapsedHandlerTimeAndDefaults(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		cfg := ServerConfig{}
+		cfg := httpd.Config{}
 
 		// Without header or deadline, non-CLI callers keep the 15s combined ceiling.
 		var noHeaderBudget time.Duration
-		handler := withRequestBudget(cfg, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			noHeaderBudget = forwardClaimBudget(r.Context())
+		handler := httpd.WithRequestBudget(cfg, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			noHeaderBudget = httpd.ForwardClaimBudget(r.Context())
 			w.WriteHeader(http.StatusOK)
 		}))
 		req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/api/v1/projects/1/issues/abc4/actions/claim", nil)
@@ -75,11 +43,11 @@ func TestForwardClaimBudgetAccountsForElapsedHandlerTimeAndDefaults(t *testing.T
 		// With a 5s client timeout header, 1.5s spent before forwarding leaves 2.5s
 		// (5s client - 1s headroom - 1.5s elapsed).
 		var afterElapsedBudget time.Duration
-		handler = withRequestBudget(cfg, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		handler = httpd.WithRequestBudget(cfg, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			timer := time.NewTimer(1500 * time.Millisecond)
 			defer timer.Stop()
 			<-timer.C
-			afterElapsedBudget = forwardClaimBudget(r.Context())
+			afterElapsedBudget = httpd.ForwardClaimBudget(r.Context())
 			w.WriteHeader(http.StatusOK)
 		}))
 		req = httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/api/v1/projects/1/issues/abc4/actions/claim", nil)
@@ -90,7 +58,7 @@ func TestForwardClaimBudgetAccountsForElapsedHandlerTimeAndDefaults(t *testing.T
 		// With a shorter context deadline and no header, respect the deadline headroom.
 		ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
 		defer cancel()
-		assert.Equal(t, 1600*time.Millisecond, forwardClaimBudget(ctx))
+		assert.Equal(t, 1600*time.Millisecond, httpd.ForwardClaimBudget(ctx))
 	})
 }
 
@@ -163,7 +131,7 @@ func TestClaim_TimedAssignmentSingleBudgetSharedAcrossPushAndHubClaim(t *testing
 	}
 	t.Cleanup(func() { claimHubTransportForTest = prevTransport })
 
-	cfg := ServerConfig{
+	cfg := httpd.Config{
 		DB: store,
 		FederationPushPending: func(pushCtx context.Context, _ db.FederationBinding, _ config.FederationCredential) error {
 			if dl, ok := pushCtx.Deadline(); ok {
@@ -213,76 +181,6 @@ func TestClaim_TimedAssignmentSingleBudgetSharedAcrossPushAndHubClaim(t *testing
 		assert.Equal(t, true, env.Error.Data["sent"])
 		assert.Equal(t, true, env.Error.Data["pending"])
 	})
-}
-
-func TestForwardedClaimTrackerCompletedAttemptCannotBeResurrected(t *testing.T) {
-	tracker := newForwardedClaimTracker()
-	now := time.Now().UTC()
-	key := claimAttemptKey{issueUID: "01ARZ3NDEKTSV4RRFFQ69G5FAV", actor: "tester"}
-	const hub = "https://hub.example"
-
-	attempt1 := tracker.attemptFor(key, hub, now)
-	tracker.recordPending(key, attempt1, hub, time.Hour, now)
-	require.Equal(t, attempt1, tracker.attemptFor(key, hub, now))
-
-	// Retry 2 delivers and completes attempt1; Retry 1 finishes late and tries
-	// to restore attempt1 as pending. It must be ignored so a fresh claim gets
-	// a new attempt ID.
-	tracker.completeAttempt(key, attempt1, time.Hour, now)
-	tracker.recordPending(key, attempt1, hub, time.Hour, now)
-	attempt2 := tracker.attemptFor(key, hub, now)
-	require.NotEqual(t, attempt1, attempt2)
-}
-
-func TestForwardedClaimTrackerUnpublishedPreservesMoreThanCapEventsPerIssue(t *testing.T) {
-	tracker := newForwardedClaimTracker()
-	tracker.maxEntries = 4
-	const issueUID = "01ARZ3NDEKTSV4RRFFQ69G5FAV"
-	const count = 10
-
-	pending := tracker.takeUnpublishedIssue(issueUID)
-	for i := range count {
-		pending[fmt.Sprintf("evt-%04d", i)] = struct{}{}
-	}
-	tracker.setUnpublishedIssue(issueUID, pending)
-
-	recovered := tracker.takeUnpublishedIssue(issueUID)
-	require.Len(t, recovered, count, "all unpublished event UIDs for one issue must survive recovery without per-event eviction")
-	require.Empty(t, tracker.takeUnpublishedIssue(issueUID), "taking unpublished issue state must hand ownership to one caller")
-}
-
-func TestForwardedClaimTrackerLockSerializesAndRespectsContext(t *testing.T) {
-	tracker := newForwardedClaimTracker()
-	key := committedClaimKey{issueUID: "01ARZ3NDEKTSV4RRFFQ69G5FAV", actor: "tester"}
-	for range 2 {
-		synctest.Test(t, func(t *testing.T) {
-			unlock1, err := tracker.lockClaim(t.Context(), key)
-			require.NoError(t, err)
-
-			waiterCtx, cancelWaiter := context.WithCancel(t.Context())
-			waiterErr := make(chan error, 1)
-			go func() {
-				_, err := tracker.lockClaim(waiterCtx, key)
-				waiterErr <- err
-			}()
-			synctest.Wait()
-
-			cancelWaiter()
-			require.ErrorIs(t, <-waiterErr, context.Canceled)
-
-			acquired2 := make(chan func(), 1)
-			go func() {
-				unlock2, err := tracker.lockClaim(t.Context(), key)
-				require.NoError(t, err)
-				acquired2 <- unlock2
-			}()
-			synctest.Wait()
-
-			unlock1()
-			unlock2 := <-acquired2
-			unlock2()
-		})
-	}
 }
 
 type slowAuthTokenStore struct {
@@ -344,7 +242,7 @@ func TestRequestBudgetAccountsForTimeSpentInAuthMiddleware(t *testing.T) {
 
 	var observedPushBudget time.Duration
 	store := &slowAuthTokenStore{Storage: baseStore, delay: 2 * time.Second}
-	spoke := NewServer(ServerConfig{
+	spoke := NewServer(httpd.Config{
 		DB: store,
 		Auth: config.AuthConfig{
 			Token:                "admin-fallback-token",

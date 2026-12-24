@@ -8,8 +8,10 @@ import (
 	"time"
 
 	"github.com/danielgtaylor/huma/v2"
+
 	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/config"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/federationcoord"
 	"go.kenn.io/kata/internal/federationsigning"
@@ -19,12 +21,12 @@ import (
 
 var errFederationBridgePendingProjectArchived = errors.New("pending bridge setup belongs to an archived project")
 
-func registerFederationBridgeDisconnect(humaAPI huma.API, cfg ServerConfig) {
+func registerFederationBridgeDisconnect(humaAPI huma.API, cfg httpd.Config) {
 	huma.Register(humaAPI, huma.Operation{OperationID: "disconnectFederationBridge", Method: http.MethodPost, Path: "/api/v1/federation/bridges/{project_name}/disconnect", Summary: "Revoke a selected bridge grant and detach its local replica"}, func(ctx context.Context, in *api.DisconnectFederationBridgeRequest) (*api.DisconnectFederationBridgeResponse, error) {
 		if config.ValidateProjectName(in.ProjectName) != nil {
 			return nil, api.NewError(400, "validation", "valid local project name required", "", nil)
 		}
-		credentials := cfg.federationCredentialStore()
+		credentials := cfg.FederationCredentialStore()
 		replacer, replaceOK := credentials.(config.FederationCredentialReplacer)
 		remover, removeOK := credentials.(config.FederationCredentialRemover)
 		if !replaceOK || !removeOK {
@@ -57,7 +59,7 @@ func registerFederationBridgeDisconnect(humaAPI huma.API, cfg ServerConfig) {
 					"saved bridge signing credential is unavailable", "restore its configured key source before retrying disconnect", nil)
 			}
 		}
-		observeHubBusy(client)
+		httpd.ObserveHubBusy(client)
 		validate := func() error {
 			current, found, err := credentials.FederationCredential(ctx, projectUID)
 			if err != nil {
@@ -164,7 +166,7 @@ func registerFederationBridgeDisconnect(humaAPI huma.API, cfg ServerConfig) {
 		}
 		bridge, err := newFederationBridgeAPIClient(client, hubURL)
 		if err != nil {
-			return nil, internalAPIError(err)
+			return nil, httpd.InternalAPIError(err)
 		}
 		upstreamResponse, callErr := bridge.DisconnectRelayEnrollmentWithResponse(ctx, &generated.DisconnectRelayEnrollmentRequestOptions{
 			PathParams: &generated.DisconnectRelayEnrollmentPath{ProjectID: credential.HubProjectID},
@@ -238,7 +240,7 @@ func resolveFederationBridgeDisconnect(ctx context.Context, store db.Storage, cr
 		if localOnly {
 			binding, bindingErr := store.FederationBindingByProject(ctx, project.ID)
 			if bindingErr != nil && !errors.Is(bindingErr, db.ErrNotFound) {
-				return target, false, internalAPIError(bindingErr)
+				return target, false, httpd.InternalAPIError(bindingErr)
 			}
 			// Any spoke binding qualifies, including one left without relay
 			// configuration by a hub that vanished while enrollment was pending.
@@ -260,7 +262,7 @@ func resolveFederationBridgeDisconnect(ctx context.Context, store db.Storage, cr
 			return target, true, nil
 		}
 	default:
-		return target, false, internalAPIError(err)
+		return target, false, httpd.InternalAPIError(err)
 	}
 	credential, found, err := credentials.FederationCredential(ctx, target.projectUID)
 	if err != nil {
@@ -272,7 +274,7 @@ func resolveFederationBridgeDisconnect(ctx context.Context, store db.Storage, cr
 			return target, true, nil
 		}
 		if bindingErr != nil {
-			return target, false, internalAPIError(bindingErr)
+			return target, false, httpd.InternalAPIError(bindingErr)
 		}
 	}
 	if !found || credential.Token == "" || credential.Provider != nil || credential.ManagedByConfig || credential.SpokeProjectName != name {

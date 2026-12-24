@@ -9,7 +9,9 @@ import (
 	"time"
 
 	"github.com/danielgtaylor/huma/v2"
+
 	"go.kenn.io/kata/internal/api"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/federationsigning"
 )
@@ -22,7 +24,7 @@ const federationWatchMaxProjects = 256
 // federationWatchAdvertised is the watch size a hub advertises: none when it
 // requires signed requests, because a watch cannot prove the signing key of
 // any project but the route's.
-func federationWatchAdvertised(cfg ServerConfig) int {
+func federationWatchAdvertised(cfg httpd.Config) int {
 	if cfg.FederationSigningRequired {
 		return 0
 	}
@@ -34,14 +36,14 @@ func federationWatchAdvertised(cfg ServerConfig) int {
 // they stand in for a project's own poll only where that poll needs nothing
 // more: an unsigned request on a hub that does not require signatures, with no
 // daemon principal composed into it.
-func federationWatchCarriesTokens(ctx context.Context, cfg ServerConfig) bool {
+func federationWatchCarriesTokens(ctx context.Context, cfg httpd.Config) bool {
 	if cfg.FederationSigningRequired {
 		return false
 	}
-	if _, signed := ctx.Value(federationSigningAdmissionContextKey{}).(federationsigning.Admission); signed {
+	if _, signed := ctx.Value(httpd.FederationSigningAdmissionContextKey{}).(federationsigning.Admission); signed {
 		return false
 	}
-	_, authenticated := PrincipalFromContext(ctx)
+	_, authenticated := httpd.PrincipalFromContext(ctx)
 	return !authenticated
 }
 
@@ -63,7 +65,7 @@ type federationWatchEntry struct {
 // belong to the route credential's project, and authorizing another project
 // must neither borrow nor rewrite them.
 func supplementalFederationWatchBase(ctx context.Context) context.Context {
-	ctx = context.WithValue(ctx, projectAccessContextKey{}, (*ProjectAccessDecision)(nil))
+	ctx = context.WithValue(ctx, httpd.ProjectAccessContextKey{}, (*httpd.ProjectAccessDecision)(nil))
 	return db.WithAuthorizedProjects(ctx, nil)
 }
 
@@ -73,8 +75,8 @@ func supplementalFederationWatchBase(ctx context.Context) context.Context {
 // supplemental credentials are refused. A missing project answers the same, so
 // the answer reveals nothing about which projects exist.
 func outsideRequestScope(ctx context.Context, store db.Storage, projectID int64) (bool, error) {
-	decision, _ := ctx.Value(projectAccessContextKey{}).(*ProjectAccessDecision)
-	if decision == nil || decision.fixedUIDs == nil {
+	decision, _ := ctx.Value(httpd.ProjectAccessContextKey{}).(*httpd.ProjectAccessDecision)
+	if decision == nil || decision.FixedUIDs == nil {
 		return false, nil
 	}
 	project, err := store.ProjectByID(supplementalFederationWatchBase(ctx), projectID)
@@ -82,15 +84,15 @@ func outsideRequestScope(ctx context.Context, store db.Storage, projectID int64)
 		return true, nil
 	}
 	if err != nil {
-		return false, internalAPIError(err)
+		return false, httpd.InternalAPIError(err)
 	}
-	return !slices.Contains(decision.fixedUIDs, project.UID), nil
+	return !slices.Contains(decision.FixedUIDs, project.UID), nil
 }
 
 // authorize checks the entry's bearer against its project from scratch, as a
 // project poll by that bearer would be checked.
-func (e *federationWatchEntry) authorize(cfg ServerConfig, operation HostFederationOperation) error {
-	ctx, project, err := reauthorizeFederationPoll(e.base, cfg, e.authHeader, e.projectID, operation)
+func (e *federationWatchEntry) authorize(cfg httpd.Config, operation httpd.HostFederationOperation) error {
+	ctx, project, err := httpd.ReauthorizeFederationPoll(e.base, cfg, e.authHeader, e.projectID, operation)
 	if err != nil {
 		return err
 	}
@@ -101,7 +103,7 @@ func (e *federationWatchEntry) authorize(cfg ServerConfig, operation HostFederat
 // ready reports whether the entry's project has events or a reset after its
 // cursor. A read the spoke's own poll would refuse, such as one needing event
 // features the spoke lacks, also counts: the poll reports why.
-func (e *federationWatchEntry) ready(cfg ServerConfig, features string) (bool, error) {
+func (e *federationWatchEntry) ready(cfg httpd.Config, features string) (bool, error) {
 	result, err := cfg.DB.ReadFederation(e.ctx, db.FederationReadParams{ProjectID: e.projectID, Features: features, AfterID: e.afterID, Limit: 1})
 	if err != nil {
 		apiErr := federationFeatureError(err)
@@ -110,7 +112,7 @@ func (e *federationWatchEntry) ready(cfg ServerConfig, features string) (bool, e
 		}
 		return false, apiErr
 	}
-	return !federationPollCaughtUp(result), nil
+	return !httpd.FederationPollCaughtUp(result), nil
 }
 
 func apiStatus(err error) int {
@@ -161,7 +163,7 @@ func validateFederationWatch(in *api.FederationWatchEventsRequest) error {
 	return nil
 }
 
-func registerFederationWatch(humaAPI huma.API, cfg ServerConfig) {
+func registerFederationWatch(humaAPI huma.API, cfg httpd.Config) {
 	huma.Register(humaAPI, huma.Operation{
 		OperationID:  "watchFederationProjectEvents",
 		Method:       http.MethodPost,
@@ -169,22 +171,22 @@ func registerFederationWatch(humaAPI huma.API, cfg ServerConfig) {
 		MaxBodyBytes: 64 << 10,
 	}, func(ctx context.Context, in *api.FederationWatchEventsRequest) (*api.FederationWatchEventsResponse, error) {
 		requestCtx := ctx
-		operation := federationTransportOperation("watchFederationProjectEvents")
-		ctx, principal, err := authorizeFederationRequest(ctx, cfg, in.Authorization, in.ProjectID, "pull", operation)
+		operation := httpd.FederationTransportOperation("watchFederationProjectEvents")
+		ctx, principal, err := httpd.AuthorizeFederationRequest(ctx, cfg, in.Authorization, in.ProjectID, "pull", operation)
 		if err != nil {
 			return nil, err
 		}
-		if err := rejectRelayCredentialOnLegacyEvents(principal); err != nil {
+		if err := httpd.RejectRelayCredentialOnLegacyEvents(principal); err != nil {
 			return nil, err
 		}
 		if err := validateFederationWatch(in); err != nil {
 			return nil, err
 		}
-		project, err := activeProjectByID(ctx, cfg.DB, in.ProjectID)
+		project, err := httpd.ActiveProjectByID(ctx, cfg.DB, in.ProjectID)
 		if err != nil {
 			return nil, err
 		}
-		wait, err := federationPollWait(requestCtx, in.Wait)
+		wait, err := httpd.FederationPollWait(requestCtx, in.Wait)
 		if err != nil {
 			return nil, err
 		}
@@ -230,7 +232,7 @@ func registerFederationWatch(humaAPI huma.API, cfg ServerConfig) {
 				continue
 			}
 			entry := &federationWatchEntry{
-				projectID: other.ProjectID, afterID: other.AfterID, authHeader: authBearerPrefix + other.Token,
+				projectID: other.ProjectID, afterID: other.AfterID, authHeader: httpd.AuthBearerPrefix + other.Token,
 				base: supplementalFederationWatchBase(requestCtx),
 			}
 			if kept, err := keep(entry); err != nil {
@@ -240,15 +242,15 @@ func registerFederationWatch(humaAPI huma.API, cfg ServerConfig) {
 			}
 		}
 
-		var waiter *federationPollWaiter
-		if wait > 0 && heldFederationPollAllowed(requestCtx) {
+		var waiter *httpd.FederationPollWaiter
+		if wait > 0 && httpd.HeldFederationPollAllowed(requestCtx) {
 			projects := make([]db.Project, len(entries))
 			for i, entry := range entries {
 				projects[i] = entry.project
 			}
 			var admitted bool
-			if waiter, admitted = cfg.federationPollWaits.admit(cfg.Broadcaster, principal.EnrollmentID, projects...); admitted {
-				defer waiter.release()
+			if waiter, admitted = cfg.FederationPollWaits.Admit(cfg.Broadcaster, principal.EnrollmentID, projects...); admitted {
+				defer waiter.Release()
 			}
 		}
 		for _, entry := range entries {
@@ -257,9 +259,9 @@ func registerFederationWatch(humaAPI huma.API, cfg ServerConfig) {
 			}
 		}
 		for waiter != nil && len(ready) == 0 && len(entries) > 0 && time.Now().Before(holdUntil) {
-			woken, err := waiter.wait(requestCtx, holdUntil)
+			woken, err := waiter.Wait(requestCtx, holdUntil)
 			if err != nil {
-				return nil, internalAPIError(fmt.Errorf("held federation watch ended: %w", err))
+				return nil, httpd.InternalAPIError(fmt.Errorf("held federation watch ended: %w", err))
 			}
 			if len(woken) == 0 {
 				break
@@ -302,9 +304,9 @@ func registerFederationWatch(humaAPI huma.API, cfg ServerConfig) {
 		slices.Sort(body.Unwatched)
 		// The body names only projects each credential authorized just
 		// before the answer, and carries none of their data.
-		releaseProjectAccess(requestCtx)
+		httpd.ReleaseProjectAccess(requestCtx)
 		return &api.FederationWatchEventsResponse{
-			PollWaitMax: int(federationPollWaitMax / time.Second),
+			PollWaitMax: int(httpd.FederationPollWaitMax / time.Second),
 			WatchMax:    federationWatchAdvertised(cfg),
 			Body:        body,
 		}, nil

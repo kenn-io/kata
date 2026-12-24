@@ -10,9 +10,12 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/cron"
 	"go.kenn.io/kata/internal/daemon"
+	"go.kenn.io/kata/internal/daemon/daemontest"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/testenv"
 )
@@ -20,7 +23,7 @@ import (
 func nativeCronEnrollmentFixture(t *testing.T, options ...testenv.Option) (*testenv.Env, db.Project, db.Issue, cron.JobDefinition) {
 	t.Helper()
 	env := testenv.New(t, options...)
-	project := seedProject(t, env, "hub-project")
+	project := daemontest.SeedProject(t, env, "hub-project")
 	parent, _, err := env.DB.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: project.ID, Title: "Periodic work", Author: "tester"})
 	require.NoError(t, err)
 	_, err = env.DB.EnableProjectFederation(t.Context(), project.ID, "tester")
@@ -33,7 +36,7 @@ func nativeCronEnrollmentFixture(t *testing.T, options ...testenv.Option) (*test
 // original progress anchor through replacement, archive, and restore.
 func TestCronPushEnrollmentLifecycle(t *testing.T) {
 	env, project, parent, definition := nativeCronEnrollmentFixture(t, testenv.WithAuthToken("owner-token"))
-	enrollment := createClaimEnrollment(t, env, project.ID, cronHTTPUID(t), "push")
+	enrollment := daemontest.CreateClaimEnrollment(t, env, project.ID, daemontest.CronHTTPUID(t), "push")
 	headers := map[string]string{"Authorization": "Bearer " + enrollment.Token}
 	path := fmt.Sprintf("/api/v1/projects/%d/cron/jobs", project.ID)
 	var current db.CronJob
@@ -61,7 +64,7 @@ func TestCronPushEnrollmentLifecycle(t *testing.T) {
 			delete(body, "name")
 			delete(body, "definition")
 		}
-		response, raw := envDoRaw(t, env, method, target, body, headers)
+		response, raw := daemontest.EnvDoRaw(t, env, method, target, body, headers)
 		want := http.StatusOK
 		if operation == "create" {
 			want = http.StatusCreated
@@ -111,7 +114,7 @@ func TestCronEnrollmentWriteBoundaries(t *testing.T) {
 			if kind == "missing-push" {
 				caps = "pull,claim"
 			}
-			enrollment := createClaimEnrollment(t, env, project.ID, cronHTTPUID(t), caps)
+			enrollment := daemontest.CreateClaimEnrollment(t, env, project.ID, daemontest.CronHTTPUID(t), caps)
 			token := enrollment.Token
 			actor := "tester"
 			path := fmt.Sprintf("/api/v1/projects/%d/cron/jobs", project.ID)
@@ -127,7 +130,7 @@ func TestCronEnrollmentWriteBoundaries(t *testing.T) {
 				// cross-project scoping alone. Without the enabled hub binding,
 				// AuthorizeFederationToken would reject for the missing binding
 				// and mask a scoping regression.
-				other := seedProject(t, env, "other-project")
+				other := daemontest.SeedProject(t, env, "other-project")
 				otherParent, _, err := env.DB.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: other.ID, Title: "Other parent", Author: "tester"})
 				require.NoError(t, err)
 				_, err = env.DB.EnableProjectFederation(t.Context(), other.ID, "tester")
@@ -137,7 +140,7 @@ func TestCronEnrollmentWriteBoundaries(t *testing.T) {
 				otherDefinition.Issue.ParentUID = otherParent.UID
 				document = otherDefinition
 			case "global":
-				grant, err := env.DB.CreateFederationEnrollment(t.Context(), db.CreateFederationEnrollmentParams{Token: "global-push-token", SpokeInstanceUID: cronHTTPUID(t), Capabilities: "push", Actor: "tester"})
+				grant, err := env.DB.CreateFederationEnrollment(t.Context(), db.CreateFederationEnrollmentParams{Token: "global-push-token", SpokeInstanceUID: daemontest.CronHTTPUID(t), Capabilities: "push", Actor: "tester"})
 				require.NoError(t, err)
 				token = grant.Token
 			case "actor-mismatch":
@@ -148,11 +151,11 @@ func TestCronEnrollmentWriteBoundaries(t *testing.T) {
 				require.NoError(t, env.DB.PinRootAuthority(t.Context(), db.RootKeyPin{ProjectUID: project.UID, AuthorityUID: env.DB.InstanceUID(), KeyID: db.RootPublicKeyID(public), PublicKey: public}))
 				parent, _, err := env.DB.CreateAPIToken(t.Context(), db.CreateAPITokenParams{PlaintextToken: "relay-parent", Actor: "tester", AdminActor: "admin"})
 				require.NoError(t, err)
-				grant, err := env.DB.CreateRelayEnrollment(t.Context(), db.CreateRelayEnrollmentParams{ProjectID: project.ID, ParentTokenID: parent.ID, SpokeInstanceUID: cronHTTPUID(t), ProtocolVersion: db.RelayProtocolVersion})
+				grant, err := env.DB.CreateRelayEnrollment(t.Context(), db.CreateRelayEnrollmentParams{ProjectID: project.ID, ParentTokenID: parent.ID, SpokeInstanceUID: daemontest.CronHTTPUID(t), ProtocolVersion: db.RelayProtocolVersion})
 				require.NoError(t, err)
 				token = grant.Token
 			case "adapter":
-				document = cronHTTPDefinition(t)
+				document = daemontest.CronHTTPDefinition(t)
 			case "workflow":
 				path = fmt.Sprintf("/api/v1/projects/%d/cron/workflows", project.ID)
 				document = cron.WorkflowDefinition{Version: 1, Steps: []cron.WorkflowStep{{Key: "inspect", Kind: "command", Command: "true"}}}
@@ -174,7 +177,7 @@ func TestCronEnrollmentWriteBoundaries(t *testing.T) {
 			}
 			before, err := env.DB.MaxEventID(t.Context())
 			require.NoError(t, err)
-			response, raw := envDoRaw(t, env, http.MethodPost, path, map[string]any{"actor": actor, "name": "Review", "definition": document}, map[string]string{"Authorization": "Bearer " + token})
+			response, raw := daemontest.EnvDoRaw(t, env, http.MethodPost, path, map[string]any{"actor": actor, "name": "Review", "definition": document}, map[string]string{"Authorization": "Bearer " + token})
 			want := http.StatusForbidden
 			if kind == "membership" {
 				want = http.StatusNotFound
@@ -205,11 +208,11 @@ func TestCronEnrollmentMetadataCapability(t *testing.T) {
 				_, err = env.DB.UpsertFederationBinding(t.Context(), binding)
 				require.NoError(t, err)
 			}
-			enrollment := createClaimEnrollment(t, env, project.ID, cronHTTPUID(t), "push")
-			response, raw := envDoRaw(t, env, http.MethodGet, fmt.Sprintf("/api/v1/projects/%d/federation/metadata", project.ID), nil, map[string]string{"Authorization": "Bearer " + enrollment.Token})
+			enrollment := daemontest.CreateClaimEnrollment(t, env, project.ID, daemontest.CronHTTPUID(t), "push")
+			response, raw := daemontest.EnvDoRaw(t, env, http.MethodGet, fmt.Sprintf("/api/v1/projects/%d/federation/metadata", project.ID), nil, map[string]string{"Authorization": "Bearer " + enrollment.Token})
 			if kind != "enabled-hub" {
 				require.Equalf(t, http.StatusForbidden, response.StatusCode, "%s", raw)
-				response, raw = envDoRaw(t, env, http.MethodGet, fmt.Sprintf("/api/v1/projects/%d/federation", project.ID), nil, map[string]string{"Authorization": "Bearer owner-token"})
+				response, raw = daemontest.EnvDoRaw(t, env, http.MethodGet, fmt.Sprintf("/api/v1/projects/%d/federation", project.ID), nil, map[string]string{"Authorization": "Bearer owner-token"})
 			}
 			require.Equalf(t, http.StatusOK, response.StatusCode, "%s", raw)
 			var metadata struct {
@@ -227,14 +230,14 @@ func TestCronJobWriteRevalidatesAuthority(t *testing.T) {
 	for _, kind := range []string{"enrollment", "identity", "membership"} {
 		t.Run(kind, func(t *testing.T) {
 			env, project, _, definition := nativeCronEnrollmentFixture(t)
-			enrollment := createClaimEnrollment(t, env, project.ID, cronHTTPUID(t), "push")
+			enrollment := daemontest.CreateClaimEnrollment(t, env, project.ID, daemontest.CronHTTPUID(t), "push")
 			actorToken, _, err := env.DB.CreateAPIToken(t.Context(), db.CreateAPITokenParams{PlaintextToken: "actor-token", Actor: "tester", AdminActor: "admin"})
 			require.NoError(t, err)
 			token := enrollment.Token
 			if kind == "identity" {
 				token = "actor-token"
 			}
-			store := beforeCronJobStore{Storage: env.DB, Before: func() error {
+			store := daemontest.BeforeCronJobStore{Storage: env.DB, Before: func() error {
 				switch kind {
 				case "enrollment":
 					return env.DB.RevokeFederationEnrollment(t.Context(), enrollment.Enrollment.ID)
@@ -246,12 +249,12 @@ func TestCronJobWriteRevalidatesAuthority(t *testing.T) {
 					return err
 				}
 			}}
-			server := daemon.NewServer(daemon.ServerConfig{DB: store, Auth: config.AuthConfig{Token: "owner-token", RequireTokenIdentity: true}})
+			server := daemon.NewServer(httpd.Config{DB: store, Auth: config.AuthConfig{Token: "owner-token", RequireTokenIdentity: true}})
 			t.Cleanup(func() { require.NoError(t, server.Close()) })
 			endpoint := httptest.NewServer(server.Handler())
 			t.Cleanup(endpoint.Close)
 			target := &testenv.Env{URL: endpoint.URL, HTTP: endpoint.Client()}
-			response, raw := envDoRaw(t, target, http.MethodPost, fmt.Sprintf("/api/v1/projects/%d/cron/jobs", project.ID), map[string]any{"actor": "tester", "name": "Review", "definition": definition}, map[string]string{"Authorization": "Bearer " + token})
+			response, raw := daemontest.EnvDoRaw(t, target, http.MethodPost, fmt.Sprintf("/api/v1/projects/%d/cron/jobs", project.ID), map[string]any{"actor": "tester", "name": "Review", "definition": definition}, map[string]string{"Authorization": "Bearer " + token})
 			want := http.StatusForbidden
 			if kind == "identity" {
 				want = http.StatusUnauthorized
@@ -266,7 +269,7 @@ func TestCronJobWriteRevalidatesAuthority(t *testing.T) {
 
 func TestCronKeylessOrdinaryWrite(t *testing.T) {
 	env, project, _, definition := nativeCronEnrollmentFixture(t)
-	response, raw := envDoRaw(t, env, http.MethodPost, fmt.Sprintf("/api/v1/projects/%d/cron/jobs", project.ID), map[string]any{"actor": "tester", "name": "Review", "definition": definition}, nil)
+	response, raw := daemontest.EnvDoRaw(t, env, http.MethodPost, fmt.Sprintf("/api/v1/projects/%d/cron/jobs", project.ID), map[string]any{"actor": "tester", "name": "Review", "definition": definition}, nil)
 	require.Equalf(t, http.StatusCreated, response.StatusCode, "%s", raw)
 }
 
@@ -279,15 +282,15 @@ func TestCronEnrollmentCannotConvertAdapterJob(t *testing.T) {
 	for _, kind := range []string{"adapter-target", "adapter-submission"} {
 		t.Run(kind, func(t *testing.T) {
 			env, project, _, definition := nativeCronEnrollmentFixture(t, testenv.WithAuthToken("owner-token"))
-			enrollment := createClaimEnrollment(t, env, project.ID, cronHTTPUID(t), "push")
+			enrollment := daemontest.CreateClaimEnrollment(t, env, project.ID, daemontest.CronHTTPUID(t), "push")
 			headers := map[string]string{"Authorization": "Bearer " + enrollment.Token}
 			owner := map[string]string{"Authorization": "Bearer owner-token"}
 			path := fmt.Sprintf("/api/v1/projects/%d/cron/jobs", project.ID)
 			if kind == "adapter-target" {
-				response, raw := envDoRaw(t, env, http.MethodPost, path, map[string]any{"actor": "tester", "name": "Inspection", "definition": cronHTTPDefinition(t)}, owner)
+				response, raw := daemontest.EnvDoRaw(t, env, http.MethodPost, path, map[string]any{"actor": "tester", "name": "Inspection", "definition": daemontest.CronHTTPDefinition(t)}, owner)
 				require.Equalf(t, http.StatusCreated, response.StatusCode, "%s", raw)
 			} else {
-				response, raw := envDoRaw(t, env, http.MethodPost, path, map[string]any{"actor": "tester", "name": "Review service", "definition": definition}, headers)
+				response, raw := daemontest.EnvDoRaw(t, env, http.MethodPost, path, map[string]any{"actor": "tester", "name": "Review service", "definition": definition}, headers)
 				require.Equalf(t, http.StatusCreated, response.StatusCode, "%s", raw)
 			}
 			jobs, err := env.DB.ListCronJobs(t.Context(), db.CronList{ProjectID: project.ID})
@@ -299,12 +302,12 @@ func TestCronEnrollmentCannotConvertAdapterJob(t *testing.T) {
 			// definition over a native job.
 			submission := definition
 			if kind == "adapter-submission" {
-				submission = cronHTTPDefinition(t)
+				submission = daemontest.CronHTTPDefinition(t)
 			}
 			before, err := env.DB.MaxEventID(t.Context())
 			require.NoError(t, err)
 			body := map[string]any{"actor": "tester", "name": current.Name, "definition": submission, "expected_event_uid": current.DefinitionEventUID}
-			response, raw := envDoRaw(t, env, http.MethodPut, path+"/"+current.UID, body, headers)
+			response, raw := daemontest.EnvDoRaw(t, env, http.MethodPut, path+"/"+current.UID, body, headers)
 			// adapter-target must fail authorization; adapter-submission already
 			// fails validation, because native ownership is immutable in storage.
 			want := http.StatusForbidden
@@ -338,18 +341,18 @@ func TestCronEnrollmentWriteRootReceipts(t *testing.T) {
 				testenv.WithAuthToken("owner-token"), testenv.WithRootSigning(key))
 			headers := map[string]string{"Authorization": "Bearer owner-token", "X-Forwarded-For": "203.0.113.10"}
 			if kind == "enrollment" {
-				enrollment := createClaimEnrollment(t, env, project.ID, cronHTTPUID(t), "push")
+				enrollment := daemontest.CreateClaimEnrollment(t, env, project.ID, daemontest.CronHTTPUID(t), "push")
 				headers = map[string]string{"Authorization": "Bearer " + enrollment.Token, "X-Forwarded-For": "203.0.113.10"}
 			}
 			path := fmt.Sprintf("/api/v1/projects/%d/cron/jobs", project.ID)
-			response, raw := envDoRaw(t, env, http.MethodPost, path, map[string]any{"actor": "tester", "name": "Review service", "definition": definition}, headers)
+			response, raw := daemontest.EnvDoRaw(t, env, http.MethodPost, path, map[string]any{"actor": "tester", "name": "Review service", "definition": definition}, headers)
 			require.Equalf(t, http.StatusCreated, response.StatusCode, "%s", raw)
 			var created struct {
 				Job db.CronJob `json:"job"`
 			}
 			require.NoError(t, json.Unmarshal(raw, &created))
 			for _, action := range []string{"pause", "resume"} {
-				response, raw = envDoRaw(t, env, http.MethodPost, path+"/"+created.Job.UID+"/"+action, map[string]any{"actor": "tester"}, headers)
+				response, raw = daemontest.EnvDoRaw(t, env, http.MethodPost, path+"/"+created.Job.UID+"/"+action, map[string]any{"actor": "tester"}, headers)
 				require.Equalf(t, 200, response.StatusCode, "%s", raw)
 			}
 			pin := db.RootKeyPin{ProjectUID: project.UID, AuthorityUID: env.DB.InstanceUID(), KeyID: db.RootPublicKeyID(public), PublicKey: public}
@@ -386,15 +389,15 @@ func TestCronEnabledEnrollmentBoundaries(t *testing.T) {
 				env, project, _, definition := nativeCronEnrollmentFixture(t, testenv.WithAuthToken("owner-token"))
 				caps := "pull"
 				if kind == "adapter" {
-					definition, caps = cronHTTPDefinition(t), "push"
+					definition, caps = daemontest.CronHTTPDefinition(t), "push"
 				}
 				definition.Enabled = action == "pause"
 				job, _, err := env.DB.PutCronJob(t.Context(), db.PutCronJob{ProjectID: project.ID, Name: "Review", Actor: "tester", Definition: definition})
 				require.NoError(t, err)
-				enrollment := createClaimEnrollment(t, env, project.ID, cronHTTPUID(t), caps)
+				enrollment := daemontest.CreateClaimEnrollment(t, env, project.ID, daemontest.CronHTTPUID(t), caps)
 				before, err := env.DB.MaxEventID(t.Context())
 				require.NoError(t, err)
-				response, raw := envDoRaw(t, env, http.MethodPost, fmt.Sprintf("/api/v1/projects/%d/cron/jobs/%s/%s", project.ID, job.UID, action), map[string]any{"actor": "tester"}, map[string]string{"Authorization": "Bearer " + enrollment.Token})
+				response, raw := daemontest.EnvDoRaw(t, env, http.MethodPost, fmt.Sprintf("/api/v1/projects/%d/cron/jobs/%s/%s", project.ID, job.UID, action), map[string]any{"actor": "tester"}, map[string]string{"Authorization": "Bearer " + enrollment.Token})
 				require.Equalf(t, 403, response.StatusCode, "%s", raw)
 				after, err := env.DB.MaxEventID(t.Context())
 				require.NoError(t, err)

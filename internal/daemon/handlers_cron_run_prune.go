@@ -8,17 +8,19 @@ import (
 	"time"
 
 	"github.com/danielgtaylor/huma/v2"
+
 	"go.kenn.io/kata/internal/api"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 )
 
-func registerCronRunPruneHandler(h huma.API, cfg ServerConfig) {
+func registerCronRunPruneHandler(h huma.API, cfg httpd.Config) {
 	huma.Register(h, huma.Operation{OperationID: "pruneCronRuns", Method: http.MethodPost, Path: "/api/v1/projects/{project_id}/cron/runs/actions/prune"}, func(ctx context.Context, in *api.PruneCronRunsRequest) (*api.PruneCronRunsResponse, error) {
 		ctx, actor, err := cronWriteContext(ctx, in.Body.Actor)
 		if err != nil {
 			return nil, err
 		}
-		project, err := activeProjectByID(ctx, cfg.DB, in.ProjectID)
+		project, err := httpd.ActiveProjectByID(ctx, cfg.DB, in.ProjectID)
 		if err != nil {
 			return nil, err
 		}
@@ -27,7 +29,7 @@ func registerCronRunPruneHandler(h huma.API, cfg ServerConfig) {
 		}
 		dryRun := in.Body.DryRun == nil || *in.Body.DryRun
 		if !dryRun {
-			if err := validateExactConfirm(in.Confirm, fmt.Sprintf("PRUNE %s cron runs", project.Name)); err != nil {
+			if err := httpd.ValidateExactConfirm(in.Confirm, fmt.Sprintf("PRUNE %s cron runs", project.Name)); err != nil {
 				return nil, err
 			}
 		}

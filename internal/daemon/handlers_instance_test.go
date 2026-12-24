@@ -12,7 +12,8 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/kata/internal/api"
-	"go.kenn.io/kata/internal/daemon"
+	"go.kenn.io/kata/internal/daemon/daemontest"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/sqlitestore"
 	"go.kenn.io/kata/internal/testenv"
@@ -54,10 +55,10 @@ func TestInstance_503WhenUIDUnset(t *testing.T) {
 	t.Cleanup(func() { _ = ro.Close() })
 	require.Empty(t, ro.InstanceUID(), "OpenReadOnly must yield empty cached InstanceUID")
 
-	ts := startTestServer(t, daemon.ServerConfig{DB: ro, StartedAt: time.Now().UTC()})
+	ts := daemontest.StartTestServer(t, httpd.Config{DB: ro, StartedAt: time.Now().UTC()})
 
 	resp, bs := getStatusBody(t, ts, "/api/v1/instance")
-	assertAPIError(t, resp.StatusCode, bs, http.StatusServiceUnavailable, "instance_uid_unset")
+	daemontest.AssertAPIError(t, resp.StatusCode, bs, http.StatusServiceUnavailable, "instance_uid_unset")
 }
 
 // TestInstanceEndpointReturnsVersionAndSchemaVersion covers spec §B4:
@@ -98,7 +99,7 @@ func TestInstanceEndpointIncludesDBTokenActor(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	resp, bs := envDoRaw(t, env, http.MethodGet, "/api/v1/instance", nil,
+	resp, bs := daemontest.EnvDoRaw(t, env, http.MethodGet, "/api/v1/instance", nil,
 		map[string]string{"Authorization": "Bearer " + plaintext})
 	require.Equalf(t, http.StatusOK, resp.StatusCode, "body: %s", string(bs))
 
@@ -117,7 +118,7 @@ func TestInstanceEndpointIncludesDBTokenActor(t *testing.T) {
 func TestInstanceEndpointAdvertisesIssueSubtreeTokens(t *testing.T) {
 	env := testenv.New(t, testenv.WithAuthToken("bootstrap-token"), testenv.WithRequireTokenIdentity())
 
-	resp, bs := envDoRaw(t, env, http.MethodGet, "/api/v1/instance", nil,
+	resp, bs := daemontest.EnvDoRaw(t, env, http.MethodGet, "/api/v1/instance", nil,
 		map[string]string{"Authorization": "Bearer bootstrap-token"})
 	require.Equalf(t, http.StatusOK, resp.StatusCode, "body: %s", string(bs))
 
@@ -145,7 +146,7 @@ func TestInstanceEndpointAdvertisesTokenAuditReadIndependentOfIssueWrites(t *tes
 		{name: "ordinary identity", token: "operator-token", want: false},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			resp, body := envDoRaw(t, env, http.MethodGet, "/api/v1/instance", nil,
+			resp, body := daemontest.EnvDoRaw(t, env, http.MethodGet, "/api/v1/instance", nil,
 				map[string]string{"Authorization": "Bearer " + test.token})
 			require.Equalf(t, http.StatusOK, resp.StatusCode, "body: %s", string(body))
 			var out struct {
@@ -182,7 +183,7 @@ func TestInstanceEndpointIncludesScopedTokenGrant(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	resp, bs := envDoRaw(t, env, http.MethodGet, "/api/v1/instance", nil,
+	resp, bs := daemontest.EnvDoRaw(t, env, http.MethodGet, "/api/v1/instance", nil,
 		map[string]string{"Authorization": "Bearer worker-token"})
 	require.Equalf(t, http.StatusOK, resp.StatusCode, "body: %s", string(bs))
 

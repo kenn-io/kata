@@ -13,10 +13,13 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+
 	"go.kenn.io/kata/internal/agentsview"
 	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/daemon"
+	"go.kenn.io/kata/internal/daemon/daemontest"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/testenv"
 )
@@ -27,7 +30,7 @@ func TestCronCapabilitiesEmptyProjectReadOnly(t *testing.T) {
 	require.NoError(t, err)
 	before, err := env.DB.UIEventCursor(t.Context())
 	require.NoError(t, err)
-	response, raw := envDoRaw(t, env, http.MethodGet, fmt.Sprintf("/api/v1/projects/%d/cron/capabilities", project.ID), nil, nil)
+	response, raw := daemontest.EnvDoRaw(t, env, http.MethodGet, fmt.Sprintf("/api/v1/projects/%d/cron/capabilities", project.ID), nil, nil)
 	require.Equalf(t, 200, response.StatusCode, "%s", raw)
 	require.Equal(t, db.SupportedEventFeatures, response.Header.Get(db.EventFeaturesHeader))
 	var body struct {
@@ -46,15 +49,15 @@ func TestCronCapabilitiesEmptyProjectReadOnly(t *testing.T) {
 
 type capabilitiesReadHost struct {
 	projectID int64
-	calls     []daemon.HostOperation
+	calls     []httpd.HostOperation
 }
 
-func (h *capabilitiesReadHost) Authorize(_ context.Context, r daemon.HostAccessRequest) (daemon.HostAccessDecision, error) {
+func (h *capabilitiesReadHost) Authorize(_ context.Context, r httpd.HostAccessRequest) (httpd.HostAccessDecision, error) {
 	h.calls = append(h.calls, r.Operation)
 	if r.Operation.Policy.Mutation || len(r.Operation.ProjectIDs) != 1 || r.Operation.ProjectIDs[0] != h.projectID {
-		return daemon.HostAccessDecision{}, daemon.ErrHostAccessDenied
+		return httpd.HostAccessDecision{}, httpd.ErrHostAccessDenied
 	}
-	return daemon.HostAccessDecision{TransactionFence: allowFence}, nil
+	return httpd.HostAccessDecision{TransactionFence: allowFence}, nil
 }
 
 // allowFence is the read decision's fence: hosted grant evaluation reads inside
@@ -75,11 +78,11 @@ func TestCronCapabilitiesProjectScopedHostRead(t *testing.T) {
 	}{
 		{http.MethodGet, "/api/v1/projects/%d/cron/capabilities", "", "getCronCapabilities", http.StatusOK},
 		{http.MethodPost, "/api/v1/projects/%d/cron/jobs/validate", `{"name":"Inspect","definition":{"version":1,"kind":"job","enabled":true,"trigger":{"kind":"manual"},"action":{"kind":"execute","prompt":"Review"},"issue":{"kind":"per-run","title":"Review"},"overlap":"forbid","catchup":"latest"}}`, "validateCronJob", http.StatusOK},
-		{http.MethodGet, fmt.Sprintf("/api/v1/projects/%%d/cron/runs/%s/usage", cronHTTPUID(t)), "", "getCronRunUsage", http.StatusServiceUnavailable},
+		{http.MethodGet, fmt.Sprintf("/api/v1/projects/%%d/cron/runs/%s/usage", daemontest.CronHTTPUID(t)), "", "getCronRunUsage", http.StatusServiceUnavailable},
 	} {
 		t.Run(op.id, func(t *testing.T) {
 			host := &capabilitiesReadHost{projectID: project.ID}
-			server := daemon.NewServer(daemon.ServerConfig{DB: env.DB, HostAccess: host, AgentsView: service})
+			server := daemon.NewServer(httpd.Config{DB: env.DB, HostAccess: host, AgentsView: service})
 			t.Cleanup(func() { require.NoError(t, server.Close()) })
 			for _, tc := range []struct {
 				id   int64
@@ -89,7 +92,7 @@ func TestCronCapabilitiesProjectScopedHostRead(t *testing.T) {
 				if op.body != "" {
 					request.Header.Set("Content-Type", "application/json")
 				}
-				request = request.WithContext(daemon.WithPrincipal(request.Context(), daemon.Principal{Kind: daemon.PrincipalHost, Subject: "reader", Actor: "reader"}))
+				request = request.WithContext(httpd.WithPrincipal(request.Context(), httpd.Principal{Kind: httpd.PrincipalHost, Subject: "reader", Actor: "reader"}))
 				recorder := httptest.NewRecorder()
 				server.Handler().ServeHTTP(recorder, request)
 				require.Equalf(t, tc.want, recorder.Code, "%s", recorder.Body.String())
@@ -111,7 +114,7 @@ func TestCronCapabilitiesProjectScopedHostRead(t *testing.T) {
 // Effective grants intersect the existing pull-only spoke write gate.
 func TestCronCapabilitiesPullOnlySpoke(t *testing.T) {
 	env := testenv.New(t, testenv.WithAuthToken("tok"))
-	project := seedProject(t, env, "spoke-project")
+	project := daemontest.SeedProject(t, env, "spoke-project")
 	binding, err := env.DB.UpsertFederationBinding(t.Context(), db.FederationBinding{ProjectID: project.ID, Role: db.FederationRoleSpoke, HubURL: "https://daemon.example", HubProjectID: 42, HubProjectUID: project.UID, Enabled: true, Actor: "operator"})
 	require.NoError(t, err)
 	for _, push := range []bool{false, true} {
@@ -130,11 +133,11 @@ func TestCronCapabilitiesPullOnlySpoke(t *testing.T) {
 // capabilities answer can be compared with the host's own write decision.
 type grantHost struct{}
 
-func (grantHost) Authorize(_ context.Context, r daemon.HostAccessRequest) (daemon.HostAccessDecision, error) {
+func (grantHost) Authorize(_ context.Context, r httpd.HostAccessRequest) (httpd.HostAccessDecision, error) {
 	if r.Operation.Policy.Mutation {
-		return daemon.HostAccessDecision{}, daemon.ErrHostAccessDenied
+		return httpd.HostAccessDecision{}, httpd.ErrHostAccessDenied
 	}
-	return daemon.HostAccessDecision{TransactionFence: allowFence}, nil
+	return httpd.HostAccessDecision{TransactionFence: allowFence}, nil
 }
 
 // Hosted callers see the daemon's cron grants; the host controller still
@@ -154,7 +157,7 @@ func TestCronCapabilitiesHostedCallerGrants(t *testing.T) {
 	}, "owner")
 	require.NoError(t, err)
 	host := grantHost{}
-	server := daemon.NewServer(daemon.ServerConfig{DB: env.DB, HostAccess: host})
+	server := daemon.NewServer(httpd.Config{DB: env.DB, HostAccess: host})
 	t.Cleanup(func() { require.NoError(t, server.Close()) })
 	do := func(actor, method, path string, body any) (int, []byte) {
 		var reader io.Reader
@@ -167,7 +170,7 @@ func TestCronCapabilitiesHostedCallerGrants(t *testing.T) {
 		if body != nil {
 			request.Header.Set("Content-Type", "application/json")
 		}
-		request = request.WithContext(daemon.WithPrincipal(request.Context(), daemon.Principal{Kind: daemon.PrincipalHost, Subject: actor, Actor: actor}))
+		request = request.WithContext(httpd.WithPrincipal(request.Context(), httpd.Principal{Kind: httpd.PrincipalHost, Subject: actor, Actor: actor}))
 		recorder := httptest.NewRecorder()
 		server.Handler().ServeHTTP(recorder, request)
 		return recorder.Code, recorder.Body.Bytes()
@@ -187,7 +190,7 @@ func TestCronCapabilitiesHostedCallerGrants(t *testing.T) {
 		require.Equal(t, db.CronAccess{}, access("outsider"))
 	})
 	t.Run("host still denies the write", func(t *testing.T) {
-		body := map[string]any{"actor": "member", "name": "Example job", "definition": cronHTTPDefinition(t)}
+		body := map[string]any{"actor": "member", "name": "Example job", "definition": daemontest.CronHTTPDefinition(t)}
 		code, raw := do("member", http.MethodPost, fmt.Sprintf("/api/v1/projects/%d/cron/jobs", project.ID), body)
 		require.Equal(t, 404, code, string(raw))
 		jobs, err := env.DB.ListCronJobs(t.Context(), db.CronList{ProjectID: project.ID})
@@ -203,7 +206,7 @@ func TestCronCapabilitiesUnauthenticatedPrivateNetworkWrites(t *testing.T) {
 	team, _, err := env.DB.CreateTeam(t.Context(), "cron-team", "owner")
 	require.NoError(t, err)
 
-	server := daemon.NewServer(daemon.ServerConfig{
+	server := daemon.NewServer(httpd.Config{
 		DB:   env.DB,
 		Auth: config.AuthConfig{AllowUnauthenticatedPrivateNetworkWrites: true},
 	})
@@ -252,7 +255,7 @@ func TestCronCapabilitiesUnauthenticatedPrivateNetworkWrites(t *testing.T) {
 		Revision:   policy.Revision + 1,
 	}, "owner")
 	require.NoError(t, err)
-	roServer := daemon.NewServer(daemon.ServerConfig{DB: env.DB, InsecureReadonly: true})
+	roServer := daemon.NewServer(httpd.Config{DB: env.DB, InsecureReadonly: true})
 	t.Cleanup(func() { require.NoError(t, roServer.Close()) })
 	roReq := httptest.NewRequestWithContext(t.Context(), http.MethodGet, fmt.Sprintf("/api/v1/projects/%d/cron/capabilities", project.ID), nil)
 	roReq.RemoteAddr = "192.168.1.10:43210"

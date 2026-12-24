@@ -9,8 +9,11 @@ import (
 	"unicode/utf8"
 
 	"github.com/stretchr/testify/require"
+
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/sqlitestore"
+	"go.kenn.io/kata/internal/testfix"
 )
 
 // A keyed request cannot change either endpoint or kind while keeping its
@@ -42,15 +45,15 @@ func TestTypedReplyTargetMembershipFence(t *testing.T) {
 	t.Cleanup(func() { require.NoError(t, store.Close()) })
 	project, err := store.CreateProject(t.Context(), "example-project")
 	require.NoError(t, err)
-	root := createScopedAuthIssue(t, store, project.ID, "Root", nil)
-	source := createScopedAuthIssue(t, store, project.ID, "Source", &root)
-	target := createScopedAuthIssue(t, store, project.ID, "Target", &root)
+	root := testfix.CreateIssue(t, store, project.ID, "Root", nil)
+	source := testfix.CreateIssue(t, store, project.ID, "Source", &root)
+	target := testfix.CreateIssue(t, store, project.ID, "Target", &root)
 	finding, _, err := store.CreateComment(t.Context(), db.CreateCommentParams{IssueID: target.ID, Author: "finder", Body: "Finding"})
 	require.NoError(t, err)
-	ctx := withScopedAuthorizationTestPrincipal(t, store, project, root)
-	handler := withScopedPrincipalRevalidation(slog.Default(), store, http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
-		require.NoError(t, authorizeIssueScopedIssue(r.Context(), store, source))
-		require.NoError(t, authorizeIssueScopedIssue(r.Context(), store, target))
+	ctx := httpd.WithPrincipal(t.Context(), httpd.PrincipalFromAPIToken(testfix.CreateScopedToken(t, store, project, root)))
+	handler := httpd.WithScopedPrincipalRevalidation(slog.Default(), store, http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		require.NoError(t, httpd.AuthorizeIssueScopedIssue(r.Context(), store, source))
+		require.NoError(t, httpd.AuthorizeIssueScopedIssue(r.Context(), store, target))
 		parent, err := store.ParentOf(t.Context(), target.ID)
 		require.NoError(t, err)
 		require.NoError(t, store.DeleteLinkByID(t.Context(), parent.ID))

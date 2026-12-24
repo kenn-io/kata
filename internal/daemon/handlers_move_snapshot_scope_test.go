@@ -8,7 +8,9 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+
 	"go.kenn.io/kata/internal/api"
+	"go.kenn.io/kata/internal/daemon/daemontest"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/testenv"
 )
@@ -28,11 +30,11 @@ func TestMoveSnapshotHiddenLinkResetsScopedEventPoll(t *testing.T) {
 	require.NoError(t, err)
 	moved, err := env.DB.MoveIssueProject(t.Context(), db.MoveIssueProjectIn{IssueID: issue.ID, FromProjectID: source.ID, ToProjectID: target.ID, IfMatchRev: issue.Revision, Actor: "worker"})
 	require.NoError(t, err)
-	headers := bearer("owner-token")
-	headers[requestProjectScopeHeader] = requestScopeValue(t, source.UID, target.UID)
+	headers := daemontest.Bearer("owner-token")
+	headers[daemontest.RequestProjectScopeHeader] = daemontest.RequestScopeValue(t, source.UID, target.UID)
 	for _, filter := range []string{"", "&exclude_type=issue.moved", "&type=cron."} {
 		query := fmt.Sprintf("after_id=%d%s", moved.EventID-1, filter)
-		response, raw := envDoRaw(t, env, http.MethodGet, "/api/v1/events?"+query, nil, headers)
+		response, raw := daemontest.EnvDoRaw(t, env, http.MethodGet, "/api/v1/events?"+query, nil, headers)
 		require.Equal(t, http.StatusOK, response.StatusCode, string(raw))
 		var result api.PollEventsBody
 		require.NoError(t, json.Unmarshal(raw, &result))
@@ -44,9 +46,9 @@ func TestMoveSnapshotHiddenLinkResetsScopedEventPoll(t *testing.T) {
 		}
 
 		stream := openSSE(t, env, query, http.Header{
-			"Authorization": {headers["Authorization"]}, requestProjectScopeHeader: {headers[requestProjectScopeHeader]},
+			"Authorization": {headers["Authorization"]}, daemontest.RequestProjectScopeHeader: {headers[daemontest.RequestProjectScopeHeader]},
 		})
-		frame, ok := newSSEFramer(stream.Body).Next(t, 2*time.Second)
+		frame, ok := daemontest.NewSSEFramer(stream.Body).Next(t, 2*time.Second)
 		_ = stream.Body.Close()
 		require.True(t, ok)
 		require.Equal(t, "sync.reset_required", frame.Event)

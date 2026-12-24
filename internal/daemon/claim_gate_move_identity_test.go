@@ -9,8 +9,10 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+
 	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/config"
+	"go.kenn.io/kata/internal/daemon/daemontest"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/testenv"
 )
@@ -58,15 +60,15 @@ func TestPendingMovedIssueClaimRefreshIgnoresHubShortIDCollision(t *testing.T) {
 				require.Equal(t, issue.ShortID, moved.Issue.ShortID, "the unpulled collision is absent from the local destination")
 				principal := db.ClaimPrincipal{HolderInstanceUID: env.DB.InstanceUID(), Holder: "cached-holder", ClientKind: "cli"}
 				require.NoError(t, env.DB.ApplyClaimStatus(t.Context(), target.ID, issue.UID, db.ClaimStatus{Held: true, Holder: principal, HubNow: now, Claim: &db.IssueClaim{ClaimUID: "01HZNQ7VFPK1XGD8R5MABCD4CB", IssueUID: issue.UID, HolderInstanceUID: principal.HolderInstanceUID, Holder: principal.Holder, ClientKind: principal.ClientKind, ClaimKind: "hard", AcquiredAt: now, UpdatedAt: now, Revision: 1}}))
-				path := issuePathRef(target.ID, issue.UID, "")
+				path := daemontest.IssuePathRef(target.ID, issue.UID, "")
 				if operation == "mutation" {
-					response, raw := envDoRaw(t, env, http.MethodPatch, path, map[string]any{"actor": "worker", "title": "must remain rejected"}, map[string]string{"If-Match": fmt.Sprintf(`"rev-%d"`, moved.NewRevision)})
-					assertAPIError(t, response.StatusCode, raw, http.StatusConflict, "claim_denied")
+					response, raw := daemontest.EnvDoRaw(t, env, http.MethodPatch, path, map[string]any{"actor": "worker", "title": "must remain rejected"}, map[string]string{"If-Match": fmt.Sprintf(`"rev-%d"`, moved.NewRevision)})
+					daemontest.AssertAPIError(t, response.StatusCode, raw, http.StatusConflict, "claim_denied")
 					stored, err := env.DB.IssueByUID(t.Context(), issue.UID, db.IncludeDeletedNo)
 					require.NoError(t, err)
 					require.Equal(t, issue.Title, stored.Title)
 				} else {
-					response, raw := envDoRaw(t, env, http.MethodGet, path, nil, nil)
+					response, raw := daemontest.EnvDoRaw(t, env, http.MethodGet, path, nil, nil)
 					require.Equal(t, http.StatusOK, response.StatusCode, string(raw))
 					var body api.ShowIssueResponseBody
 					require.NoError(t, json.Unmarshal(raw, &body))

@@ -13,6 +13,7 @@ import (
 
 	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/config"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/githubsync"
 	"go.kenn.io/kata/internal/issuesync"
@@ -21,7 +22,7 @@ import (
 const defaultGitHubSyncIntervalSeconds = 300
 const issueSyncProviderGitHub = "github"
 
-func registerIssueSyncHandlers(humaAPI huma.API, cfg ServerConfig) {
+func registerIssueSyncHandlers(humaAPI huma.API, cfg httpd.Config) {
 	huma.Register(humaAPI, huma.Operation{
 		OperationID: "importGitHubProject",
 		Method:      "POST",
@@ -43,7 +44,7 @@ func registerIssueSyncHandlers(humaAPI huma.API, cfg ServerConfig) {
 		}
 		ghConfig, err := githubsync.DecodeConfig(params.Config)
 		if err != nil {
-			return nil, internalAPIError(err)
+			return nil, httpd.InternalAPIError(err)
 		}
 		projectRequest := &api.InitProjectRequest{}
 		projectRequest.Body.Name = ghConfig.DisplayName()
@@ -100,14 +101,14 @@ func registerIssueSyncHandlers(humaAPI huma.API, cfg ServerConfig) {
 		Method:      "POST",
 		Path:        "/api/v1/projects/{project_id}/issue-sync/{provider}/enable",
 	}, func(ctx context.Context, in *api.EnableIssueSyncRequest) (*api.IssueSyncResponse, error) {
-		if err := ensureAttributedWriteAllowed(ctx); err != nil {
+		if err := httpd.EnsureAttributedWriteAllowed(ctx); err != nil {
 			return nil, err
 		}
 		provider, err := validateIssueSyncProvider(in.Provider)
 		if err != nil {
 			return nil, err
 		}
-		if _, err := activeProjectByID(ctx, cfg.DB, in.ProjectID); err != nil {
+		if _, err := httpd.ActiveProjectByID(ctx, cfg.DB, in.ProjectID); err != nil {
 			return nil, err
 		}
 		params, err := issueSyncEnableParams(ctx, cfg, provider, in)
@@ -137,14 +138,14 @@ func registerIssueSyncHandlers(humaAPI huma.API, cfg ServerConfig) {
 		Method:      "POST",
 		Path:        "/api/v1/projects/{project_id}/issue-sync/{provider}/disable",
 	}, func(ctx context.Context, in *api.DisableIssueSyncRequest) (*api.IssueSyncResponse, error) {
-		if err := ensureAttributedWriteAllowed(ctx); err != nil {
+		if err := httpd.EnsureAttributedWriteAllowed(ctx); err != nil {
 			return nil, err
 		}
 		provider, err := validateIssueSyncProvider(in.Provider)
 		if err != nil {
 			return nil, err
 		}
-		if _, err := activeProjectByID(ctx, cfg.DB, in.ProjectID); err != nil {
+		if _, err := httpd.ActiveProjectByID(ctx, cfg.DB, in.ProjectID); err != nil {
 			return nil, err
 		}
 		if _, err := issueSyncBindingByProjectProvider(ctx, cfg.DB, in.ProjectID, provider); err != nil {
@@ -177,7 +178,7 @@ func registerIssueSyncHandlers(humaAPI huma.API, cfg ServerConfig) {
 		if err != nil {
 			return nil, err
 		}
-		if _, err := activeProjectByID(ctx, cfg.DB, in.ProjectID); err != nil {
+		if _, err := httpd.ActiveProjectByID(ctx, cfg.DB, in.ProjectID); err != nil {
 			return nil, err
 		}
 		binding, err := issueSyncBindingByProjectProvider(ctx, cfg.DB, in.ProjectID, provider)
@@ -236,14 +237,14 @@ func registerIssueSyncHandlers(humaAPI huma.API, cfg ServerConfig) {
 		Method:      "POST",
 		Path:        "/api/v1/projects/{project_id}/issue-sync/{provider}/once",
 	}, func(ctx context.Context, in *api.RunIssueSyncOnceRequest) (*api.RunIssueSyncOnceResponse, error) {
-		if err := ensureAttributedWriteAllowed(ctx); err != nil {
+		if err := httpd.EnsureAttributedWriteAllowed(ctx); err != nil {
 			return nil, err
 		}
 		provider, err := validateIssueSyncProvider(in.Provider)
 		if err != nil {
 			return nil, err
 		}
-		if _, err := activeProjectByID(ctx, cfg.DB, in.ProjectID); err != nil {
+		if _, err := httpd.ActiveProjectByID(ctx, cfg.DB, in.ProjectID); err != nil {
 			return nil, err
 		}
 		binding, err := issueSyncBindingByProjectProvider(ctx, cfg.DB, in.ProjectID, provider)
@@ -256,7 +257,7 @@ func registerIssueSyncHandlers(humaAPI huma.API, cfg ServerConfig) {
 		if !binding.Enabled {
 			return nil, api.NewError(http.StatusBadRequest, "validation", "issue sync is disabled for this project", "", nil)
 		}
-		var runner GitHubSyncRunner
+		var runner httpd.GitHubSyncRunner
 		switch provider {
 		case issueSyncProviderNotion:
 			runner = notionSyncRunner(cfg)
@@ -299,13 +300,13 @@ func registerIssueSyncHandlers(humaAPI huma.API, cfg ServerConfig) {
 }
 
 // retryGitHubImport wakes the scheduler, which may have skipped the binding while the retry held it.
-func retryGitHubImport(ctx context.Context, cfg ServerConfig, bindingID int64) error {
+func retryGitHubImport(ctx context.Context, cfg httpd.Config, bindingID int64) error {
 	_, err := githubSyncRunner(cfg).RunOnce(ctx, bindingID)
 	wakeIssueSync(cfg, issueSyncProviderGitHub)
 	return err
 }
 
-func upsertIssueSync(ctx context.Context, cfg ServerConfig, provider string, params db.UpsertIssueSyncBindingParams) (db.IssueSyncBinding, error) {
+func upsertIssueSync(ctx context.Context, cfg httpd.Config, provider string, params db.UpsertIssueSyncBindingParams) (db.IssueSyncBinding, error) {
 	binding, err := cfg.DB.UpsertIssueSyncBinding(ctx, params)
 	if err != nil {
 		return db.IssueSyncBinding{}, issueSyncStorageError(err, provider)
@@ -313,7 +314,7 @@ func upsertIssueSync(ctx context.Context, cfg ServerConfig, provider string, par
 	return binding, nil
 }
 
-func upsertAndWakeIssueSync(ctx context.Context, cfg ServerConfig, provider string, params db.UpsertIssueSyncBindingParams) (db.IssueSyncBinding, error) {
+func upsertAndWakeIssueSync(ctx context.Context, cfg httpd.Config, provider string, params db.UpsertIssueSyncBindingParams) (db.IssueSyncBinding, error) {
 	binding, err := upsertIssueSync(ctx, cfg, provider, params)
 	if err != nil {
 		return db.IssueSyncBinding{}, err
@@ -322,7 +323,7 @@ func upsertAndWakeIssueSync(ctx context.Context, cfg ServerConfig, provider stri
 	return binding, nil
 }
 
-func wakeIssueSync(cfg ServerConfig, provider string) {
+func wakeIssueSync(cfg httpd.Config, provider string) {
 	wake := cfg.GitHubSyncWake
 	switch provider {
 	case issueSyncProviderNotion:
@@ -356,7 +357,7 @@ func validateIssueSyncProvider(provider string) (string, error) {
 	return provider, nil
 }
 
-func issueSyncEnableParams(ctx context.Context, cfg ServerConfig, provider string, in *api.EnableIssueSyncRequest) (db.UpsertIssueSyncBindingParams, error) {
+func issueSyncEnableParams(ctx context.Context, cfg httpd.Config, provider string, in *api.EnableIssueSyncRequest) (db.UpsertIssueSyncBindingParams, error) {
 	switch provider {
 	case issueSyncProviderGitHub:
 		return githubSyncEnableParams(ctx, cfg, in)
@@ -379,7 +380,7 @@ func issueSyncEnableParams(ctx context.Context, cfg ServerConfig, provider strin
 	}
 }
 
-func githubSyncEnableParams(ctx context.Context, cfg ServerConfig, in *api.EnableIssueSyncRequest) (db.UpsertIssueSyncBindingParams, error) {
+func githubSyncEnableParams(ctx context.Context, cfg httpd.Config, in *api.EnableIssueSyncRequest) (db.UpsertIssueSyncBindingParams, error) {
 	host := strings.ToLower(strings.TrimSpace(issueSyncConfigString(in.Body.Config, "host")))
 	if host == "" {
 		host = "github.com"
@@ -538,7 +539,7 @@ func githubSyncIntervalSeconds(intervalSeconds int, interval string) (int, error
 	return int(d.Round(time.Second) / time.Second), nil
 }
 
-func githubSyncFetcher(cfg ServerConfig) githubsync.Fetcher {
+func githubSyncFetcher(cfg httpd.Config) githubsync.Fetcher {
 	if cfg.GitHubSyncFetcher != nil {
 		return cfg.GitHubSyncFetcher
 	}
@@ -555,12 +556,12 @@ func defaultGitHubSyncHTTPFetcher(cfg config.GitHubSyncConfig) githubsync.Fetche
 	})
 }
 
-func githubSyncRunner(cfg ServerConfig) GitHubSyncRunner {
+func githubSyncRunner(cfg httpd.Config) httpd.GitHubSyncRunner {
 	factory := cfg.GitHubSyncRunnerFactory
 	if factory == nil {
-		factory = NewDefaultGitHubSyncRunner
+		factory = httpd.NewDefaultGitHubSyncRunner
 	}
-	return factory(GitHubSyncRunnerConfig{
+	return factory(httpd.GitHubSyncRunnerConfig{
 		Progress:  cfg.GitHubSyncProgress,
 		Store:     cfg.DB,
 		Fetcher:   githubSyncFetcher(cfg),
@@ -569,7 +570,7 @@ func githubSyncRunner(cfg ServerConfig) GitHubSyncRunner {
 	})
 }
 
-func githubSyncEventSink(cfg ServerConfig) func(context.Context, int64, []db.Event) error {
+func githubSyncEventSink(cfg httpd.Config) func(context.Context, int64, []db.Event) error {
 	return func(_ context.Context, projectID int64, events []db.Event) error {
 		cfg.Publish().Events(projectID, events)
 		return nil
@@ -589,7 +590,7 @@ func issueSyncBindingByProjectProvider(ctx context.Context, store db.Storage, pr
 
 func issueSyncStorageError(err error, provider string) error {
 	if pending, ok := errors.AsType[*db.IssuePublicationPendingError](err); ok {
-		return issuePublicationPendingError(pending)
+		return httpd.IssuePublicationPendingError(pending)
 	}
 	if errors.Is(err, db.ErrIssueSyncBindingChanged) {
 		return api.NewError(http.StatusConflict, "issue_sync_binding_changed", "issue sync binding changed during validation; retry enable", "", nil)
@@ -624,7 +625,7 @@ func issueSyncStorageError(err error, provider string) error {
 	if errors.Is(err, db.ErrIssueSyncProjectAlreadyBound) || errors.Is(err, db.ErrImportValidation) {
 		return api.NewError(http.StatusBadRequest, "validation", err.Error(), "", nil)
 	}
-	return internalAPIError(err)
+	return httpd.InternalAPIError(err)
 }
 
 func issueSyncRunError(err error) error {
@@ -637,7 +638,7 @@ func issueSyncRunError(err error) error {
 	if errors.Is(err, db.ErrImportValidation) {
 		return api.NewError(http.StatusBadRequest, "validation", err.Error(), "", nil)
 	}
-	return internalAPIError(err)
+	return httpd.InternalAPIError(err)
 }
 
 func issueSyncBody(binding *db.IssueSyncBinding, status db.IssueSyncStatus) (api.IssueSyncBody, error) {
@@ -715,7 +716,7 @@ func issueSyncMode(requested *string, saved string) (string, error) {
 func issueSyncStatusSummary(ctx context.Context, store db.Storage, binding db.IssueSyncBinding, status *api.IssueSyncStatusOut) error {
 	mode, err := db.IssueStatusMode(binding.Config)
 	if err != nil {
-		return internalAPIError(err)
+		return httpd.InternalAPIError(err)
 	}
 	status.StatusSync = mode
 	if reader, ok := store.(db.IssuePublicationStore); ok {

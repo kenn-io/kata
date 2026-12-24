@@ -14,9 +14,12 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/cron"
 	"go.kenn.io/kata/internal/daemon"
+	"go.kenn.io/kata/internal/daemon/daemontest"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/testenv"
 )
@@ -25,10 +28,10 @@ import (
 // remains the immutable run actor, even when the request tries to spoof it.
 func TestCronReapAuthenticatedOperator(t *testing.T) {
 	env := testenv.New(t)
-	p := seedProject(t, env, "example-project")
-	job, _, err := env.DB.PutCronJob(t.Context(), db.PutCronJob{ProjectID: p.ID, Name: "Example job", Actor: "starter", Definition: cronHTTPDefinition(t)})
+	p := daemontest.SeedProject(t, env, "example-project")
+	job, _, err := env.DB.PutCronJob(t.Context(), db.PutCronJob{ProjectID: p.ID, Name: "Example job", Actor: "starter", Definition: daemontest.CronHTTPDefinition(t)})
 	require.NoError(t, err)
-	r, err := env.DB.ObserveCronRun(t.Context(), db.ObserveCronRun{ProjectID: p.ID, UID: cronHTTPUID(t), JobUID: &job.UID, DefinitionEventUID: &job.DefinitionEventUID, Actor: "starter", Status: "running", Summary: cron.Summary{Version: 1, Message: "Existing evidence"}})
+	r, err := env.DB.ObserveCronRun(t.Context(), db.ObserveCronRun{ProjectID: p.ID, UID: daemontest.CronHTTPUID(t), JobUID: &job.UID, DefinitionEventUID: &job.DefinitionEventUID, Actor: "starter", Status: "running", Summary: cron.Summary{Version: 1, Message: "Existing evidence"}})
 	require.NoError(t, err)
 	token, _, err := env.DB.CreateAPIToken(t.Context(), db.CreateAPITokenParams{PlaintextToken: "example-operator-token", Actor: "operator", AdminActor: db.BootstrapActor})
 	require.NoError(t, err)
@@ -41,11 +44,11 @@ func TestCronReapAuthenticatedOperator(t *testing.T) {
 		return err
 	}}
 	now := r.Run.UpdatedAt.Add(24 * time.Hour)
-	app := daemon.NewServer(daemon.ServerConfig{DB: store, Broadcaster: env.Broadcaster, UIClock: func() time.Time { return now }, Auth: config.AuthConfig{Token: "tok", RequireTokenIdentity: true}})
+	app := daemon.NewServer(httpd.Config{DB: store, Broadcaster: env.Broadcaster, UIClock: func() time.Time { return now }, Auth: config.AuthConfig{Token: "tok", RequireTokenIdentity: true}})
 	t.Cleanup(func() { require.NoError(t, app.Close()) })
 	s := httptest.NewServer(app.Handler())
 	t.Cleanup(s.Close)
-	sub := env.Broadcaster.Subscribe(daemon.SubFilter{ProjectID: p.ID})
+	sub := env.Broadcaster.Subscribe(httpd.SubFilter{ProjectID: p.ID})
 	defer sub.Unsub()
 	raw, err := json.Marshal(map[string]any{"actor": "starter", "expected_revision": r.Run.Revision})
 	require.NoError(t, err)
@@ -75,7 +78,7 @@ func TestCronReapAuthenticatedOperator(t *testing.T) {
 	}
 
 	t.Run("revoked token is fenced", func(t *testing.T) {
-		next, err := env.DB.ObserveCronRun(t.Context(), db.ObserveCronRun{ProjectID: p.ID, UID: cronHTTPUID(t), JobUID: &job.UID, DefinitionEventUID: &job.DefinitionEventUID, Actor: "starter", Status: "running", Summary: cron.Summary{Version: 1}})
+		next, err := env.DB.ObserveCronRun(t.Context(), db.ObserveCronRun{ProjectID: p.ID, UID: daemontest.CronHTTPUID(t), JobUID: &job.UID, DefinitionEventUID: &job.DefinitionEventUID, Actor: "starter", Status: "running", Summary: cron.Summary{Version: 1}})
 		require.NoError(t, err)
 		revoke.Store(true)
 		body := fmt.Sprintf(`{"actor":"starter","expected_revision":%d,"force":true}`, next.Run.Revision)
@@ -97,11 +100,11 @@ func TestCronReapAuthenticatedOperator(t *testing.T) {
 
 func TestCronReapConflictsAndForce(t *testing.T) {
 	var now time.Time
-	env := testenv.New(t, testenv.WithAuthToken("tok"), func(cfg *daemon.ServerConfig) { cfg.UIClock = func() time.Time { return now } })
-	p := seedProject(t, env, "example-project")
-	job, _, err := env.DB.PutCronJob(t.Context(), db.PutCronJob{ProjectID: p.ID, Name: "Example job", Actor: "starter", Definition: cronHTTPDefinition(t)})
+	env := testenv.New(t, testenv.WithAuthToken("tok"), func(cfg *httpd.Config) { cfg.UIClock = func() time.Time { return now } })
+	p := daemontest.SeedProject(t, env, "example-project")
+	job, _, err := env.DB.PutCronJob(t.Context(), db.PutCronJob{ProjectID: p.ID, Name: "Example job", Actor: "starter", Definition: daemontest.CronHTTPDefinition(t)})
 	require.NoError(t, err)
-	r, err := env.DB.ObserveCronRun(t.Context(), db.ObserveCronRun{ProjectID: p.ID, UID: cronHTTPUID(t), JobUID: &job.UID, DefinitionEventUID: &job.DefinitionEventUID, Actor: "starter", Status: "running", Summary: cron.Summary{Version: 1}})
+	r, err := env.DB.ObserveCronRun(t.Context(), db.ObserveCronRun{ProjectID: p.ID, UID: daemontest.CronHTTPUID(t), JobUID: &job.UID, DefinitionEventUID: &job.DefinitionEventUID, Actor: "starter", Status: "running", Summary: cron.Summary{Version: 1}})
 	require.NoError(t, err)
 	now = r.Run.UpdatedAt
 	path := fmt.Sprintf("/api/v1/projects/%d/cron/runs/%s/reap", p.ID, r.Run.UID)
@@ -122,7 +125,7 @@ func TestCronReapConflictsAndForce(t *testing.T) {
 // Malformed run paths have the same not-found behavior for show and reap.
 func TestCronReapMalformedRunMatchesShow(t *testing.T) {
 	env := testenv.New(t, testenv.WithAuthToken("tok"))
-	p := seedProject(t, env, "example-project")
+	p := daemontest.SeedProject(t, env, "example-project")
 	path := fmt.Sprintf("/api/v1/projects/%d/cron/runs/not-a-uid", p.ID)
 	status, raw := cronHTTP(t, env, http.MethodGet, path, nil)
 	require.Equalf(t, 404, status, "%s", raw)
@@ -132,11 +135,11 @@ func TestCronReapMalformedRunMatchesShow(t *testing.T) {
 
 func TestCronReapUndecodableJobRequiresForce(t *testing.T) {
 	var now time.Time
-	env := testenv.New(t, testenv.WithAuthToken("tok"), func(cfg *daemon.ServerConfig) { cfg.UIClock = func() time.Time { return now } })
-	p := seedProject(t, env, "example-project")
-	job, _, err := env.DB.PutCronJob(t.Context(), db.PutCronJob{ProjectID: p.ID, Name: "Future job", Actor: "starter", Definition: cronHTTPDefinition(t)})
+	env := testenv.New(t, testenv.WithAuthToken("tok"), func(cfg *httpd.Config) { cfg.UIClock = func() time.Time { return now } })
+	p := daemontest.SeedProject(t, env, "example-project")
+	job, _, err := env.DB.PutCronJob(t.Context(), db.PutCronJob{ProjectID: p.ID, Name: "Future job", Actor: "starter", Definition: daemontest.CronHTTPDefinition(t)})
 	require.NoError(t, err)
-	r, err := env.DB.ObserveCronRun(t.Context(), db.ObserveCronRun{ProjectID: p.ID, UID: cronHTTPUID(t), JobUID: &job.UID, DefinitionEventUID: &job.DefinitionEventUID, Actor: "starter", Status: "running", Summary: cron.Summary{Version: 1}})
+	r, err := env.DB.ObserveCronRun(t.Context(), db.ObserveCronRun{ProjectID: p.ID, UID: daemontest.CronHTTPUID(t), JobUID: &job.UID, DefinitionEventUID: &job.DefinitionEventUID, Actor: "starter", Status: "running", Summary: cron.Summary{Version: 1}})
 	require.NoError(t, err)
 	_, err = env.DB.ExecContext(t.Context(), `UPDATE cron_jobs SET definition_json=$1 WHERE uid=$2`, `{"version":1,"unexpected":true}`, job.UID)
 	require.NoError(t, err)
@@ -224,7 +227,7 @@ func TestCronReapFederationFeatureAdmission(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			f := newCronForwardFixture(t, func(_ *cronForwardFixture, cfg *daemon.ServerConfig) {
+			f := newCronForwardFixture(t, func(_ *cronForwardFixture, cfg *httpd.Config) {
 				base := cfg.FederationHubClient
 				cfg.FederationHubClient = func(ctx context.Context, cred config.FederationCredential) (*http.Client, error) {
 					client, err := base(ctx, cred)
@@ -249,13 +252,13 @@ func TestCronReapFederationFeatureAdmission(t *testing.T) {
 				}
 			})
 			job, _, err := f.spoke.DB.PutCronJob(t.Context(), db.PutCronJob{
-				ProjectID: f.sp.ID, Actor: "starter", Name: "Review", Definition: cronHTTPDefinition(t),
+				ProjectID: f.sp.ID, Actor: "starter", Name: "Review", Definition: daemontest.CronHTTPDefinition(t),
 			})
 			require.NoError(t, err)
 			binding, err := f.spoke.DB.FederationBindingByProject(t.Context(), f.sp.ID)
 			require.NoError(t, err)
 			seedCtx := db.WithCronSummaryBinding(t.Context(), &binding)
-			id := cronHTTPUID(t)
+			id := daemontest.CronHTTPUID(t)
 			observed, err := f.spoke.DB.ObserveCronRun(seedCtx, db.ObserveCronRun{
 				ProjectID: f.sp.ID, UID: id, JobUID: &job.UID, DefinitionEventUID: &job.DefinitionEventUID,
 				Actor: "starter", Status: "running", Summary: tc.summary,

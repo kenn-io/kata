@@ -2,7 +2,6 @@ package daemon
 
 import (
 	"context"
-	"crypto/sha256"
 	"encoding/json/v2"
 	"errors"
 	"fmt"
@@ -13,6 +12,7 @@ import (
 	"time"
 
 	"go.kenn.io/kata/internal/api"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/mcpevents"
 	"go.kenn.io/kata/internal/notification"
@@ -21,20 +21,20 @@ import (
 // mcpEventsPrincipal converts an authenticated request principal to the
 // principal that owns an MCP Events subscription (design spec §5.1). Bootstrap
 // and every other kind that cannot be re-acquired later are Forbidden.
-func mcpEventsPrincipal(p Principal) (mcpevents.Principal, error) {
+func mcpEventsPrincipal(p httpd.Principal) (mcpevents.Principal, error) {
 	switch p.Kind {
-	case PrincipalDBToken:
+	case httpd.PrincipalDBToken:
 		if p.TokenID <= 0 {
 			return mcpevents.Principal{}, mcpevents.ErrForbidden
 		}
 		return mcpevents.Principal{Authority: mcpevents.AuthorityDBToken, Subject: strconv.FormatInt(p.TokenID, 10), Actor: p.Actor}, nil
-	case PrincipalStaticToken:
+	case httpd.PrincipalStaticToken:
 		if p.Subject == "" {
 			return mcpevents.Principal{}, mcpevents.ErrForbidden
 		}
 		return mcpevents.Principal{Authority: mcpevents.AuthorityStaticToken, Subject: p.Subject}, nil
-	case PrincipalHost:
-		if !validHostPrincipal(p) {
+	case httpd.PrincipalHost:
+		if !httpd.ValidHostPrincipal(p) {
 			return mcpevents.Principal{}, mcpevents.ErrForbidden
 		}
 		return mcpevents.Principal{Authority: mcpevents.AuthorityHost, Subject: p.Subject, Actor: p.Actor}, nil
@@ -45,21 +45,15 @@ func mcpEventsPrincipal(p Principal) (mcpevents.Principal, error) {
 
 const mcpEventsLocalSubject = "local"
 
-// staticTokenSubject binds durable subscriptions to the authenticating credential
-// without storing that credential. Replacing it revokes the old subscriptions.
-func staticTokenSubject(token string) string {
-	return fmt.Sprintf("%x", sha256.Sum256([]byte(token)))
-}
-
 // MCPEventsPrincipalFromContext derives the subscription owner from the
 // request context. A request with no principal is the owner-local identity
 // only when the daemon already treats it as owner authority.
 func MCPEventsPrincipalFromContext(ctx context.Context) (mcpevents.Principal, error) {
-	principal, ok := PrincipalFromContext(ctx)
+	principal, ok := httpd.PrincipalFromContext(ctx)
 	if ok {
 		return mcpEventsPrincipal(principal)
 	}
-	if !projectOwnerAuthority(ctx) {
+	if !httpd.ProjectOwnerAuthority(ctx) {
 		return mcpevents.Principal{}, mcpevents.ErrForbidden
 	}
 	return mcpevents.Principal{Authority: mcpevents.AuthorityLocal, Subject: mcpEventsLocalSubject}, nil
@@ -72,7 +66,7 @@ type mcpEventsAuthority struct {
 	store           db.Storage
 	token           string
 	requireIdentity bool
-	host            HostAccessController
+	host            httpd.HostAccessController
 	now             func() time.Time
 }
 
@@ -80,7 +74,7 @@ type mcpEventsAuthority struct {
 // Service. The configuration it reads is the one that decides how requests
 // authenticate, so a later change of auth mode is seen at the next
 // re-acquisition.
-func NewMCPEventsAuthority(cfg ServerConfig) mcpevents.Authority {
+func NewMCPEventsAuthority(cfg httpd.Config) mcpevents.Authority {
 	return &mcpEventsAuthority{
 		store: cfg.DB, token: cfg.Auth.Token, requireIdentity: cfg.Auth.RequireTokenIdentity,
 		host: cfg.HostAccess, now: time.Now,
@@ -96,8 +90,8 @@ func (a *mcpEventsAuthority) Reacquire(ctx context.Context, p mcpevents.Principa
 		return nil, mcpevents.ErrAuthorityUnavailable
 	}
 	var (
-		principal *Principal
-		hostGrant *HostAccessDecision
+		principal *httpd.Principal
+		hostGrant *httpd.HostAccessDecision
 	)
 	switch p.Authority {
 	case mcpevents.AuthorityDBToken:
@@ -122,15 +116,15 @@ func (a *mcpEventsAuthority) Reacquire(ctx context.Context, p mcpevents.Principa
 			(token.Scope != nil && token.ExpiresAt == nil) {
 			return nil, mcpevents.ErrPrincipalRevoked
 		}
-		resolved := principalFromAPIToken(token)
+		resolved := httpd.PrincipalFromAPIToken(token)
 		principal = &resolved
 	case mcpevents.AuthorityStaticToken:
 		// The configured token is a static-token principal only outside identity
 		// mode. In identity mode it resolves to bootstrap, which cannot subscribe.
-		if a.token == "" || a.requireIdentity || a.host != nil || p.Subject != staticTokenSubject(a.token) {
+		if a.token == "" || a.requireIdentity || a.host != nil || p.Subject != httpd.StaticTokenSubject(a.token) {
 			return nil, mcpevents.ErrPrincipalRevoked
 		}
-		principal = &Principal{Kind: PrincipalStaticToken}
+		principal = &httpd.Principal{Kind: httpd.PrincipalStaticToken}
 	case mcpevents.AuthorityLocal:
 		if a.token != "" || a.requireIdentity || a.host != nil {
 			return nil, mcpevents.ErrPrincipalRevoked
@@ -141,19 +135,19 @@ func (a *mcpEventsAuthority) Reacquire(ctx context.Context, p mcpevents.Principa
 			// wired in this process.
 			return nil, fmt.Errorf("%w: no host access controller", mcpevents.ErrAuthorityUnavailable)
 		}
-		host := Principal{Kind: PrincipalHost, Subject: p.Subject, Actor: p.Actor}
-		if !validHostPrincipal(host) {
+		host := httpd.Principal{Kind: httpd.PrincipalHost, Subject: p.Subject, Actor: p.Actor}
+		if !httpd.ValidHostPrincipal(host) {
 			return nil, mcpevents.ErrPrincipalRevoked
 		}
-		policy, ok := hostOperationPolicy("pollEvents")
+		policy, ok := httpd.LookupHostOperationPolicy("pollEvents")
 		if !ok {
 			return nil, fmt.Errorf("%w: no host policy", mcpevents.ErrAuthorityUnavailable)
 		}
-		decision, err := a.host.Authorize(ctx, HostAccessRequest{
+		decision, err := a.host.Authorize(ctx, httpd.HostAccessRequest{
 			Subject: host.Subject, Actor: host.Actor,
-			Operation: HostOperation{ID: "pollEvents", Method: http.MethodGet, Path: "/api/v1/events", AllProjects: true, Policy: policy},
+			Operation: httpd.HostOperation{ID: "pollEvents", Method: http.MethodGet, Path: "/api/v1/events", AllProjects: true, Policy: policy},
 		})
-		if errors.Is(err, ErrHostAccessDenied) {
+		if errors.Is(err, httpd.ErrHostAccessDenied) {
 			return nil, mcpevents.ErrPrincipalRevoked
 		}
 		if err != nil {
@@ -168,22 +162,22 @@ func (a *mcpEventsAuthority) Reacquire(ctx context.Context, p mcpevents.Principa
 
 // admit builds the project access decision the middleware builds for a
 // request, from the same functions.
-func (a *mcpEventsAuthority) admit(ctx context.Context, principal *Principal, hostGrant *HostAccessDecision) (mcpevents.Authorized, error) {
+func (a *mcpEventsAuthority) admit(ctx context.Context, principal *httpd.Principal, hostGrant *httpd.HostAccessDecision) (mcpevents.Authorized, error) {
 	authorized := &mcpEventsAuthorized{store: a.store, principal: principal, host: hostGrant, ownerLocal: principal == nil}
 	bound := authorized.attach(ctx)
-	if principal != nil && principal.Kind == PrincipalHost {
-		bound = context.WithValue(bound, projectHostedContextKey{}, true)
+	if principal != nil && principal.Kind == httpd.PrincipalHost {
+		bound = context.WithValue(bound, httpd.ProjectHostedContextKey{}, true)
 	}
 	if principal != nil && principal.Scope != nil {
-		if err := revalidateIssueScopedPrincipal(bound, a.store); err != nil {
+		if err := httpd.RevalidateIssueScopedPrincipal(bound, a.store); err != nil {
 			return nil, scopedAuthorityError(err)
 		}
 	}
-	owner := projectOwnerAuthority(bound)
+	owner := httpd.ProjectOwnerAuthority(bound)
 	if principal == nil && !owner {
 		return nil, mcpevents.ErrPrincipalRevoked
 	}
-	decision := &ProjectAccessDecision{store: a.store, owner: owner}
+	decision := &httpd.ProjectAccessDecision{Store: a.store, Owner: owner}
 	if principal != nil {
 		decision.Actor = principal.Actor
 	}
@@ -193,7 +187,7 @@ func (a *mcpEventsAuthority) admit(ctx context.Context, principal *Principal, ho
 	}
 	decision.PolicyRevision = revision
 	if !owner {
-		decision.ProjectUIDs, err = accessibleProjectUIDs(bound, a.store, decision.Actor)
+		decision.ProjectUIDs, err = httpd.AccessibleProjectUIDs(bound, a.store, decision.Actor)
 		if err != nil {
 			return nil, fmt.Errorf("%w: reading accessible projects", mcpevents.ErrAuthorityUnavailable)
 		}
@@ -216,19 +210,19 @@ func scopedAuthorityError(err error) error {
 // reattaches them to the caller's context for every operation.
 type mcpEventsAuthorized struct {
 	store      db.Storage
-	principal  *Principal
-	host       *HostAccessDecision
-	decision   *ProjectAccessDecision
+	principal  *httpd.Principal
+	host       *httpd.HostAccessDecision
+	decision   *httpd.ProjectAccessDecision
 	ownerLocal bool
 }
 
 // attach adds the principal and the owner-local fact to ctx.
 func (a *mcpEventsAuthorized) attach(ctx context.Context) context.Context {
 	if a.principal != nil {
-		return WithPrincipal(ctx, *a.principal)
+		return httpd.WithPrincipal(ctx, *a.principal)
 	}
 	if a.ownerLocal {
-		return context.WithValue(ctx, ownerLocalTransportContextKey{}, true)
+		return context.WithValue(ctx, httpd.OwnerLocalTransportContextKey{}, true)
 	}
 	return ctx
 }
@@ -241,11 +235,11 @@ func (a *mcpEventsAuthorized) bind(ctx context.Context) (context.Context, error)
 		return nil, mcpevents.ErrAuthorityUnavailable
 	}
 	ctx = a.attach(ctx)
-	if a.principal != nil && a.principal.Kind == PrincipalHost {
-		ctx = context.WithValue(ctx, projectHostedContextKey{}, true)
+	if a.principal != nil && a.principal.Kind == httpd.PrincipalHost {
+		ctx = context.WithValue(ctx, httpd.ProjectHostedContextKey{}, true)
 		if a.host != nil && a.host.Revalidate != nil {
 			if err := a.host.Revalidate(ctx); err != nil {
-				if errors.Is(err, ErrHostAccessDenied) {
+				if errors.Is(err, httpd.ErrHostAccessDenied) {
 					return nil, mcpevents.ErrPrincipalRevoked
 				}
 				return nil, fmt.Errorf("%w: host access revalidation", mcpevents.ErrAuthorityUnavailable)
@@ -254,16 +248,16 @@ func (a *mcpEventsAuthorized) bind(ctx context.Context) (context.Context, error)
 	}
 	// Project grants may narrow without revoking the credential. ResolveProjects
 	// reevaluates the stored explicit or dynamic selection against this catalog.
-	if _, _, _, err := a.decision.refreshProjects(ctx, false); err != nil {
+	if _, _, _, err := a.decision.RefreshProjects(ctx, false); err != nil {
 		return nil, unavailableError("project access refresh", err)
 	}
 	// A private copy: target recording mutates the decision.
 	decision := *a.decision
-	decision.targets = nil
-	ctx = context.WithValue(ctx, projectAccessContextKey{}, &decision)
+	decision.Targets = nil
+	ctx = context.WithValue(ctx, httpd.ProjectAccessContextKey{}, &decision)
 	ctx = db.WithAuthorizedProjects(ctx, decision.ProjectUIDs)
-	if a.principal != nil && a.principal.Kind == PrincipalDBToken {
-		if err := revalidateIssueScopedPrincipal(ctx, a.store); err != nil {
+	if a.principal != nil && a.principal.Kind == httpd.PrincipalDBToken {
+		if err := httpd.RevalidateIssueScopedPrincipal(ctx, a.store); err != nil {
 			return nil, scopedAuthorityError(err)
 		}
 	}
@@ -289,12 +283,12 @@ func (a *mcpEventsAuthorized) VisibleProjects(ctx context.Context, selection []s
 		return nil, err
 	}
 	var projects []db.Project
-	if scope := issueScopeFromContext(ctx); scope != nil {
-		project, issueIDs, err := issueScopedMembership(ctx, a.store)
+	if scope := httpd.IssueScopeFromContext(ctx); scope != nil {
+		project, issueIDs, err := httpd.IssueScopedMembership(ctx, a.store)
 		if err != nil {
 			return nil, unavailableError("scoped membership", err)
 		}
-		if len(issueIDs) > 0 && project.DeletedAt == nil && authorizeProjectTarget(ctx, project.UID) == nil {
+		if len(issueIDs) > 0 && project.DeletedAt == nil && httpd.AuthorizeProjectTarget(ctx, project.UID) == nil {
 			projects = []db.Project{project}
 		}
 	} else if projects, err = a.store.ListProjects(ctx); err != nil {
@@ -324,7 +318,7 @@ func (a *mcpEventsAuthorized) AuthorizeOccurrence(ctx context.Context, o mcpeven
 	if err != nil {
 		return err
 	}
-	scope := issueScopeFromContext(ctx)
+	scope := httpd.IssueScopeFromContext(ctx)
 	if o.ProjectUID != "" {
 		project, err := a.store.ProjectByUID(ctx, o.ProjectUID)
 		if errors.Is(err, db.ErrNotFound) {
@@ -333,7 +327,7 @@ func (a *mcpEventsAuthorized) AuthorizeOccurrence(ctx context.Context, o mcpeven
 		if err != nil {
 			return unavailableError("project", err)
 		}
-		if project.DeletedAt != nil || authorizeProjectTarget(ctx, project.UID) != nil || (scope != nil && project.UID != scope.ProjectUID) {
+		if project.DeletedAt != nil || httpd.AuthorizeProjectTarget(ctx, project.UID) != nil || (scope != nil && project.UID != scope.ProjectUID) {
 			return mcpevents.ErrOccurrenceHidden
 		}
 	}
@@ -348,7 +342,7 @@ func (a *mcpEventsAuthorized) AuthorizeOccurrence(ctx context.Context, o mcpeven
 		return unavailableError("issue", err)
 	}
 	if scope != nil {
-		if err := authorizeIssueScopedIssue(ctx, a.store, issue); err != nil {
+		if err := httpd.AuthorizeIssueScopedIssue(ctx, a.store, issue); err != nil {
 			if apiErr, ok := errors.AsType[*api.APIError](err); ok && apiErr.Status == http.StatusNotFound {
 				return mcpevents.ErrOccurrenceHidden
 			}
@@ -369,7 +363,7 @@ func (a *mcpEventsAuthorized) LifecycleMayChangeInbox(ctx context.Context, issue
 	if err != nil {
 		return false, err
 	}
-	if issueScopeFromContext(ctx) != nil {
+	if httpd.IssueScopeFromContext(ctx) != nil {
 		return true, nil
 	}
 	issue, err := a.store.IssueByUID(ctx, issueUID, db.IncludeDeletedYes)

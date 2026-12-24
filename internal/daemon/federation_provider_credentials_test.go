@@ -7,16 +7,18 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/daemon"
+	"go.kenn.io/kata/internal/daemon/daemontest"
 )
 
 func TestProviderCredentialSurvivesDaemonReservationAndBinding(t *testing.T) {
 	t.Setenv("KATA_HOME", t.TempDir())
 	ctx := t.Context()
-	store := openReplicaServiceStore(t)
+	store := daemontest.OpenReplicaServiceStore(t)
 	credentials := config.DefaultFederationCredentialStore()
-	params := replicaServiceParams()
+	params := daemontest.ReplicaServiceParams()
 	params.HubURL = "https://hub.example/tools/tasks"
 	params.Credential.HubURL = params.HubURL
 	params.Credential.Capabilities = "claim,pull,push"
@@ -25,11 +27,11 @@ func TestProviderCredentialSurvivesDaemonReservationAndBinding(t *testing.T) {
 	params.Credential.Provider = &config.FederationProviderCredential{
 		RequestID: uuid.New(), Command: []string{"example-credential-provider"},
 		Intent: "collaborate", SpokeInstanceUID: store.InstanceUID(),
-		LocalProjectUID: replicaLocalProjectUID, HubProjectUID: replicaHubProjectUID,
+		LocalProjectUID: daemontest.ReplicaLocalProjectUID, HubProjectUID: daemontest.ReplicaHubProjectUID,
 		EnrollmentID: 7, Status: "ready", ExpiresAt: time.Date(2030, 1, 1, 0, 0, 0, 0, time.UTC),
 	}
 	reservation := config.FederationManagedCredentialReservation{
-		ProjectUID: replicaHubProjectUID, Credential: params.Credential,
+		ProjectUID: daemontest.ReplicaHubProjectUID, Credential: params.Credential,
 	}
 	require.NoError(t, credentials.ReserveManagedFederationCredential(ctx, reservation))
 	finish, err := daemon.BeginFederationReplicaHubOperation(ctx, store, credentials, params.ProjectName, reservation)
@@ -39,13 +41,13 @@ func TestProviderCredentialSurvivesDaemonReservationAndBinding(t *testing.T) {
 	assert.False(t, left)
 
 	params.ManagedReservation = &daemon.FederationReplicaManagedReservation{
-		ProjectUID: replicaHubProjectUID, Expected: params.Credential,
+		ProjectUID: daemontest.ReplicaHubProjectUID, Expected: params.Credential,
 	}
 	result, err := daemon.EnsureFederationReplica(ctx, store, credentials, nil, params)
 	require.NoError(t, err)
 	bound, err := store.FederationBindingByProject(ctx, result.Project.ID)
 	require.NoError(t, err)
-	assert.Equal(t, replicaHubProjectUID, bound.HubProjectUID)
+	assert.Equal(t, daemontest.ReplicaHubProjectUID, bound.HubProjectUID)
 	assert.True(t, bound.PushEnabled)
 	saved, found, err := credentials.FederationCredential(ctx, result.Project.UID)
 	require.NoError(t, err)

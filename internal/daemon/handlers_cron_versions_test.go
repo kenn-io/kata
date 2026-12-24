@@ -10,18 +10,20 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+
 	"go.kenn.io/kata/internal/cron"
-	"go.kenn.io/kata/internal/daemon"
+	"go.kenn.io/kata/internal/daemon/daemontest"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/jsonl"
 	"go.kenn.io/kata/internal/testenv"
 )
 
 func TestCronDefinitionVersionsRoutes(t *testing.T) {
-	env := testenv.New(t, testenv.WithAuthToken("tok"), func(cfg *daemon.ServerConfig) { cfg.EmbeddingProfile = daemon.EmbeddingProfile("restricted") })
-	project := seedProject(t, env, "example-project")
-	other := seedProject(t, env, "other-project")
-	job, _, err := env.DB.PutCronJob(t.Context(), db.PutCronJob{ProjectID: project.ID, Name: "Inspect", Definition: cronHTTPDefinition(t), Actor: "operator"})
+	env := testenv.New(t, testenv.WithAuthToken("tok"), func(cfg *httpd.Config) { cfg.EmbeddingProfile = httpd.EmbeddingProfile("restricted") })
+	project := daemontest.SeedProject(t, env, "example-project")
+	other := daemontest.SeedProject(t, env, "other-project")
+	job, _, err := env.DB.PutCronJob(t.Context(), db.PutCronJob{ProjectID: project.ID, Name: "Inspect", Definition: daemontest.CronHTTPDefinition(t), Actor: "operator"})
 	require.NoError(t, err)
 	workflow, _, err := env.DB.PutCronWorkflow(t.Context(), db.PutCronWorkflow{ProjectID: project.ID, Name: "Inspect workflow", Definition: cron.WorkflowDefinition{Version: 1, Steps: []cron.WorkflowStep{{Key: "inspect", Kind: "command", Command: "true"}}}, Actor: "operator"})
 	require.NoError(t, err)
@@ -44,13 +46,13 @@ func TestCronDefinitionVersionsRoutes(t *testing.T) {
 		require.Equal(t, "created", page.Versions[0].Operation)
 		require.Equal(t, "operator", page.Versions[0].Actor)
 		require.Empty(t, page.Next)
-		for _, suffix := range []string{"?limit=-1", "?limit=101", "?before_event_uid=invalid", "?before_event_uid=" + cronHTTPUID(t)} {
+		for _, suffix := range []string{"?limit=-1", "?limit=101", "?before_event_uid=invalid", "?before_event_uid=" + daemontest.CronHTTPUID(t)} {
 			status, _ := cronHTTP(t, env, http.MethodGet, path+suffix, nil)
 			require.Equal(t, http.StatusBadRequest, status, suffix)
 		}
 		status, raw = cronHTTP(t, env, http.MethodGet, fmt.Sprintf("/api/v1/projects/%d/cron/%s/%s/versions", other.ID, tc.kind, tc.uid), nil)
 		require.Equalf(t, http.StatusNotFound, status, "%s", raw)
-		status, _ = cronHTTP(t, env, http.MethodGet, fmt.Sprintf("/api/v1/projects/%d/cron/%s/%s/versions", project.ID, tc.kind, cronHTTPUID(t)), nil)
+		status, _ = cronHTTP(t, env, http.MethodGet, fmt.Sprintf("/api/v1/projects/%d/cron/%s/%s/versions", project.ID, tc.kind, daemontest.CronHTTPUID(t)), nil)
 		require.Equal(t, http.StatusNotFound, status)
 	}
 	job, _, err = env.DB.PutCronJob(t.Context(), db.PutCronJob{ProjectID: project.ID, UID: job.UID, Name: job.Name, Actor: "archiver", Definition: job.Definition, ExpectedEventUID: job.DefinitionEventUID, Deleted: true})
@@ -84,7 +86,7 @@ func TestCronDefinitionVersionsRoutes(t *testing.T) {
 
 func TestCronDefinitionVersionsAllowsNullWorkflowDefinition(t *testing.T) {
 	source := testenv.New(t, testenv.WithAuthToken("tok"))
-	project := seedProject(t, source, "example-project")
+	project := daemontest.SeedProject(t, source, "example-project")
 	workflow, _, err := source.DB.PutCronWorkflow(t.Context(), db.PutCronWorkflow{
 		ProjectID:  project.ID,
 		Name:       "Inspect workflow",

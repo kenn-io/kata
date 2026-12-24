@@ -20,6 +20,8 @@ import (
 
 	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/daemon"
+	"go.kenn.io/kata/internal/daemon/daemontest"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/mcpevents"
 	"go.kenn.io/kata/internal/notification"
@@ -31,12 +33,12 @@ import (
 // mcpEventsWebhook returns a real webhook client whose challenge POST reaches a
 // local TLS receiver that echoes the challenge.
 func mcpEventsWebhook(t *testing.T) *mcpevents.WebhookClient {
-	return mcpEventsWebhookRecording(t, nil)
+	return daemontest.MCPEventsWebhookRecording(t, nil)
 }
 
 // mcpEventsService builds the Events service the way the daemon does, over the
 // server configuration's own authority.
-func mcpEventsService(t *testing.T, cfg daemon.ServerConfig) *mcpevents.Service {
+func mcpEventsService(t *testing.T, cfg httpd.Config) *mcpevents.Service {
 	t.Helper()
 	service, err := mcpevents.NewService(t.Context(), mcpevents.ServiceConfig{
 		Store:     cfg.DB,
@@ -50,7 +52,7 @@ func mcpEventsService(t *testing.T, cfg daemon.ServerConfig) *mcpevents.Service 
 }
 
 func withMCPEvents(t *testing.T) testenv.Option {
-	return func(cfg *daemon.ServerConfig) { cfg.MCPEvents = mcpEventsService(t, *cfg) }
+	return func(cfg *httpd.Config) { cfg.MCPEvents = mcpEventsService(t, *cfg) }
 }
 
 // mcpEventsClock is an Events service clock that runs at real speed and that
@@ -64,7 +66,7 @@ func (c *mcpEventsClock) Advance(d time.Duration) { c.ahead.Add(int64(d)) }
 // withRunningMCPEventsObserved runs the worker with the given webhook client
 // and service clock. A non-nil drains counts completed delivery cycles.
 func withRunningMCPEventsObserved(t *testing.T, webhook *mcpevents.WebhookClient, clock *mcpEventsClock, drains *atomic.Int64) testenv.Option {
-	return func(cfg *daemon.ServerConfig) {
+	return func(cfg *httpd.Config) {
 		var drainHook func()
 		if drains != nil {
 			drainHook = func() { drains.Add(1) }
@@ -100,7 +102,7 @@ func mcpEventsCall(t *testing.T, env *testenv.Env, token, method, path string, b
 	if token != "" {
 		headers["Authorization"] = "Bearer " + token
 	}
-	resp, raw := envDoRaw(t, env, method, path, body, headers)
+	resp, raw := daemontest.EnvDoRaw(t, env, method, path, body, headers)
 	return resp.StatusCode, raw
 }
 
@@ -132,7 +134,7 @@ func subscribeBody(args map[string]any, scope map[string]any) map[string]any {
 	body := map[string]any{
 		"name":      mcpevents.EventName,
 		"arguments": selectionArgs(args),
-		"delivery":  map[string]any{"mode": "webhook", "url": mcpEventsURL, "secret": mcpEventsSecret},
+		"delivery":  map[string]any{"mode": "webhook", "url": daemontest.MCPEventsURL, "secret": daemontest.MCPEventsSecret},
 	}
 	if scope != nil {
 		body["forwarder_scope"] = scope
@@ -144,7 +146,7 @@ func unsubscribeBody(args map[string]any) map[string]any {
 	return map[string]any{
 		"name":      mcpevents.EventName,
 		"arguments": selectionArgs(args),
-		"delivery":  map[string]any{"mode": "webhook", "url": mcpEventsURL},
+		"delivery":  map[string]any{"mode": "webhook", "url": daemontest.MCPEventsURL},
 	}
 }
 
@@ -191,7 +193,7 @@ func TestMCPEventsRoutesRoundTrip(t *testing.T) {
 	assert.Contains(t, subscribed.Body.ID, "sub_")
 	require.NotNil(t, subscribed.Body.RefreshBefore, "an absent ttl gets the 24 hour default")
 	assert.True(t, subscribed.Body.DeliveryStatus.Active)
-	assert.NotContains(t, string(raw), mcpEventsSecret)
+	assert.NotContains(t, string(raw), daemontest.MCPEventsSecret)
 	assert.NotContains(t, string(raw), "example.com/events")
 
 	status, raw = mcpEventsCall(t, f.env, "coordinator-token", http.MethodGet, "/api/v1/mcp-events/subscriptions", nil)
@@ -203,7 +205,7 @@ func TestMCPEventsRoutesRoundTrip(t *testing.T) {
 	assert.Equal(t, subscribed.Body.ID, statuses.Body.Subscriptions[0].ID)
 	assert.Equal(t, "example-user", statuses.Body.Subscriptions[0].Recipient)
 	assert.Equal(t, "active", statuses.Body.Subscriptions[0].State)
-	assert.NotContains(t, string(raw), mcpEventsSecret)
+	assert.NotContains(t, string(raw), daemontest.MCPEventsSecret)
 	assert.NotContains(t, string(raw), "example.com/events")
 
 	// Another principal sees none of it.
@@ -237,7 +239,7 @@ func TestMCPEventsRoutesMapErrorsToTheWireCodes(t *testing.T) {
 	assert.Equal(t, "project_uids_not_sorted_unique", data["reason"])
 
 	body := subscribeBody(args, allProjects)
-	body["delivery"] = map[string]any{"mode": "poll", "url": mcpEventsURL, "secret": mcpEventsSecret}
+	body["delivery"] = map[string]any{"mode": "poll", "url": daemontest.MCPEventsURL, "secret": daemontest.MCPEventsSecret}
 	status, raw = post(body)
 	code, data = mcpEventsFailure(t, status, raw)
 	assert.Equal(t, mcpevents.CodeUnsupported, code)
@@ -388,11 +390,11 @@ func TestMCPEventsRoutesServeStaticTokenAndLocalPrincipals(t *testing.T) {
 	}
 }
 
-type mcpEventsHost struct{ operations []daemon.HostOperation }
+type mcpEventsHost struct{ operations []httpd.HostOperation }
 
-func (h *mcpEventsHost) Authorize(_ context.Context, r daemon.HostAccessRequest) (daemon.HostAccessDecision, error) {
+func (h *mcpEventsHost) Authorize(_ context.Context, r httpd.HostAccessRequest) (httpd.HostAccessDecision, error) {
 	h.operations = append(h.operations, r.Operation)
-	return daemon.HostAccessDecision{
+	return httpd.HostAccessDecision{
 		Revalidate:       func(context.Context) error { return nil },
 		TransactionFence: func(context.Context, db.Transaction) error { return nil },
 	}, nil
@@ -401,7 +403,7 @@ func (h *mcpEventsHost) Authorize(_ context.Context, r daemon.HostAccessRequest)
 func TestMCPEventsRoutesServeHostPrincipals(t *testing.T) {
 	env := testenv.New(t)
 	host := &mcpEventsHost{}
-	cfg := daemon.ServerConfig{DB: env.DB, HostAccess: host}
+	cfg := httpd.Config{DB: env.DB, HostAccess: host}
 	cfg.MCPEvents = mcpEventsService(t, cfg)
 	server := daemon.NewServer(cfg)
 	t.Cleanup(func() { require.NoError(t, server.Close()) })
@@ -417,7 +419,7 @@ func TestMCPEventsRoutesServeHostPrincipals(t *testing.T) {
 		}
 		request := httptest.NewRequestWithContext(t.Context(), method, path, reader)
 		request.Header.Set("Content-Type", "application/json")
-		request = request.WithContext(daemon.WithPrincipal(request.Context(), daemon.Principal{Kind: daemon.PrincipalHost, Subject: subject, Actor: "reader"}))
+		request = request.WithContext(httpd.WithPrincipal(request.Context(), httpd.Principal{Kind: httpd.PrincipalHost, Subject: subject, Actor: "reader"}))
 		recorder := httptest.NewRecorder()
 		server.Handler().ServeHTTP(recorder, request)
 		return recorder.Code, recorder.Body.Bytes()
@@ -457,7 +459,7 @@ func TestMCPEventsRoutesReportADisabledService(t *testing.T) {
 			if want == "" {
 				want = mcpevents.ReasonNotConfigured
 			}
-			f := newMCPEventsFixture(t, func(cfg *daemon.ServerConfig) { cfg.MCPEventsDisabledReason = reason })
+			f := newMCPEventsFixture(t, func(cfg *httpd.Config) { cfg.MCPEventsDisabledReason = reason })
 
 			status, raw := mcpEventsCall(t, f.env, "coordinator-token", http.MethodGet, "/api/v1/mcp-events/subscriptions", nil)
 			require.Equal(t, http.StatusOK, status, string(raw))
@@ -497,10 +499,10 @@ func TestMCPEventsRoutesReportADisabledService(t *testing.T) {
 }
 
 func TestRevokingATokenPromptlyEndsItsMCPEventsSubscriptions(t *testing.T) {
-	var recorder postRecorder
+	var recorder daemontest.PostRecorder
 	var drains atomic.Int64
 	var clock mcpEventsClock
-	f := newMCPEventsFixture(t, withRunningMCPEventsObserved(t, mcpEventsWebhookRecording(t, &recorder), &clock, &drains))
+	f := newMCPEventsFixture(t, withRunningMCPEventsObserved(t, daemontest.MCPEventsWebhookRecording(t, &recorder), &clock, &drains))
 	args := map[string]any{"for": "example-user"}
 	status, raw := mcpEventsCall(t, f.env, "coordinator-token", http.MethodPost, "/api/v1/mcp-events/subscribe", subscribeBody(args, allProjects))
 	require.Equal(t, http.StatusOK, status, string(raw))
@@ -556,7 +558,7 @@ func TestRevokingATokenPromptlyEndsItsMCPEventsSubscriptions(t *testing.T) {
 }
 
 func TestStaticTokenReplacementRevokesPersistedEventsAfterRestart(t *testing.T) {
-	var cfg daemon.ServerConfig
+	var cfg httpd.Config
 	keyPath := filepath.Join(t.TempDir(), "events.key")
 	webhook := mcpEventsWebhook(t)
 	build := func() *mcpevents.Service {
@@ -567,7 +569,7 @@ func TestStaticTokenReplacementRevokesPersistedEventsAfterRestart(t *testing.T) 
 		require.NoError(t, err)
 		return svc
 	}
-	env := testenv.New(t, testenv.WithAuthToken("original-token"), func(c *daemon.ServerConfig) {
+	env := testenv.New(t, testenv.WithAuthToken("original-token"), func(c *httpd.Config) {
 		cfg = *c
 		c.MCPEvents = build()
 	})
@@ -603,7 +605,7 @@ func TestMCPEventsGoClientCannotTurnAnEmptySelectionIntoEveryProject(t *testing.
 		return nil
 	}))
 	require.NoError(t, err)
-	secret := mcpEventsSecret
+	secret := daemontest.MCPEventsSecret
 	subscribe := func(projects []string, all bool) error {
 		args := generated.MCPEventsArguments{For: "example-user", ProjectUids: projects}
 		if all {
@@ -611,7 +613,7 @@ func TestMCPEventsGoClientCannotTurnAnEmptySelectionIntoEveryProject(t *testing.
 		}
 		_, err := client.McpEventsSubscribe(ctx, &generated.McpEventsSubscribeRequestOptions{Body: &generated.McpEventsSubscribeBody{
 			Name: mcpevents.EventName, Arguments: args,
-			Delivery: generated.MCPEventsDelivery{Mode: "webhook", URL: mcpEventsURL, Secret: &secret},
+			Delivery: generated.MCPEventsDelivery{Mode: "webhook", URL: daemontest.MCPEventsURL, Secret: &secret},
 		}})
 		return err
 	}
@@ -627,7 +629,7 @@ func TestMCPEventsGoClientCannotTurnAnEmptySelectionIntoEveryProject(t *testing.
 	requireInvalidSelection(subscribe([]string{}, false))
 	_, err = client.McpEventsUnsubscribe(ctx, &generated.McpEventsUnsubscribeRequestOptions{Body: &generated.McpEventsUnsubscribeBody{
 		Name: mcpevents.EventName, Arguments: generated.MCPEventsArguments{For: "example-user", ProjectUids: []string{}},
-		Delivery: generated.MCPEventsDelivery{Mode: "webhook", URL: mcpEventsURL},
+		Delivery: generated.MCPEventsDelivery{Mode: "webhook", URL: daemontest.MCPEventsURL},
 	}})
 	requireInvalidSelection(err)
 	requireInvalidSelection(subscribe([]string{f.project.UID}, true))

@@ -15,8 +15,11 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/daemon"
+	"go.kenn.io/kata/internal/daemon/daemontest"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/testenv"
 )
@@ -35,7 +38,7 @@ func TestCloseIssue_RejectsWrongCaseDryRunField(t *testing.T) {
 	pid := initLocalWorkspace(t, env, "example-workspace")
 	issueID := createIssueViaHTTP(t, env, pid, "close me")
 
-	resp, body := envDoRaw(t, env, http.MethodPost,
+	resp, body := daemontest.EnvDoRaw(t, env, http.MethodPost,
 		issuePath(pid, issueID, "actions/close"),
 		map[string]any{
 			"actor":   "agent-a",
@@ -47,7 +50,7 @@ func TestCloseIssue_RejectsWrongCaseDryRunField(t *testing.T) {
 			"Dry_Run": true,
 		}, nil)
 
-	assertAPIError(t, resp.StatusCode, body, http.StatusBadRequest, "validation")
+	daemontest.AssertAPIError(t, resp.StatusCode, body, http.StatusBadRequest, "validation")
 	issue, err := env.DB.IssueByID(t.Context(), issueID)
 	require.NoError(t, err)
 	assert.Equal(t, "open", issue.Status)
@@ -64,7 +67,7 @@ func TestCloseIssue_NonLoopbackStaticTokenCannotForgeTUIBypass(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	server := daemon.NewServer(daemon.ServerConfig{
+	server := daemon.NewServer(httpd.Config{
 		DB:        d.db,
 		StartedAt: d.now,
 		Auth:      config.AuthConfig{Token: "static-token"},
@@ -72,7 +75,7 @@ func TestCloseIssue_NonLoopbackStaticTokenCannotForgeTUIBypass(t *testing.T) {
 	t.Cleanup(func() { _ = server.Close() })
 
 	request := httptest.NewRequestWithContext(t.Context(), http.MethodPost,
-		issuePathRef(project.ID, issue.ShortID, "actions/close"),
+		daemontest.IssuePathRef(project.ID, issue.ShortID, "actions/close"),
 		strings.NewReader(`{"actor":"agent","source":"tui","reason":"done"}`))
 	request.Header.Set("Authorization", "Bearer static-token")
 	request.Header.Set("Content-Type", "application/json")
@@ -84,7 +87,7 @@ func TestCloseIssue_NonLoopbackStaticTokenCannotForgeTUIBypass(t *testing.T) {
 
 	server.Handler().ServeHTTP(response, request)
 
-	assertAPIError(t, response.Code, response.Body.Bytes(), http.StatusBadRequest, "validation")
+	daemontest.AssertAPIError(t, response.Code, response.Body.Bytes(), http.StatusBadRequest, "validation")
 	got, err := d.db.IssueByID(t.Context(), issue.ID)
 	require.NoError(t, err)
 	assert.Equal(t, "open", got.Status)
@@ -101,7 +104,7 @@ func TestCloseIssue_NonLoopbackUnauthenticatedWritesCannotForgeTUIBypass(t *test
 	})
 	require.NoError(t, err)
 
-	server := daemon.NewServer(daemon.ServerConfig{
+	server := daemon.NewServer(httpd.Config{
 		DB:        d.db,
 		StartedAt: d.now,
 		Auth: config.AuthConfig{
@@ -111,7 +114,7 @@ func TestCloseIssue_NonLoopbackUnauthenticatedWritesCannotForgeTUIBypass(t *test
 	t.Cleanup(func() { _ = server.Close() })
 
 	request := httptest.NewRequestWithContext(t.Context(), http.MethodPost,
-		issuePathRef(project.ID, issue.ShortID, "actions/close"),
+		daemontest.IssuePathRef(project.ID, issue.ShortID, "actions/close"),
 		strings.NewReader(`{"actor":"agent","source":"tui","reason":"done"}`))
 	request.Header.Set("Content-Type", "application/json")
 	request = request.WithContext(context.WithValue(request.Context(),
@@ -121,7 +124,7 @@ func TestCloseIssue_NonLoopbackUnauthenticatedWritesCannotForgeTUIBypass(t *test
 
 	server.Handler().ServeHTTP(response, request)
 
-	assertAPIError(t, response.Code, response.Body.Bytes(), http.StatusBadRequest, "validation")
+	daemontest.AssertAPIError(t, response.Code, response.Body.Bytes(), http.StatusBadRequest, "validation")
 	got, err := d.db.IssueByID(t.Context(), issue.ID)
 	require.NoError(t, err)
 	assert.Equal(t, "open", got.Status)
@@ -138,7 +141,7 @@ func TestCloseIssue_LoopbackStaticTokenPreservesTUIBypass(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	server := daemon.NewServer(daemon.ServerConfig{
+	server := daemon.NewServer(httpd.Config{
 		DB:        d.db,
 		StartedAt: d.now,
 		Auth:      config.AuthConfig{Token: "static-token"},
@@ -146,7 +149,7 @@ func TestCloseIssue_LoopbackStaticTokenPreservesTUIBypass(t *testing.T) {
 	t.Cleanup(func() { _ = server.Close() })
 
 	request := httptest.NewRequestWithContext(t.Context(), http.MethodPost,
-		issuePathRef(project.ID, issue.ShortID, "actions/close"),
+		daemontest.IssuePathRef(project.ID, issue.ShortID, "actions/close"),
 		strings.NewReader(`{"actor":"agent","source":"tui","reason":"done"}`))
 	request.Header.Set("Authorization", "Bearer static-token")
 	request.Header.Set("Content-Type", "application/json")
@@ -175,25 +178,25 @@ func TestCloseIssue_StaticTokenBrowserSessionCannotForgeTUIBypass(t *testing.T) 
 	})
 	require.NoError(t, err)
 
-	manager, err := daemon.NewWebSessionManager(daemon.WebSessionManagerConfig{
+	manager, err := httpd.NewWebSessionManager(httpd.WebSessionManagerConfig{
 		Origin: "http://127.0.0.1:27123", InstanceID: "instance_a",
 		Writable: true, Updates: "sse", Auth: config.AuthConfig{Token: "static-token"}, DB: d.db,
 	})
 	require.NoError(t, err)
-	issued, err := manager.IssueSession(daemon.Principal{Kind: daemon.PrincipalStaticToken}, "/kata")
+	issued, err := manager.IssueSession(httpd.Principal{Kind: httpd.PrincipalStaticToken}, "/kata")
 	require.NoError(t, err)
-	server := daemon.NewServer(daemon.ServerConfig{
+	server := daemon.NewServer(httpd.Config{
 		DB: d.db, StartedAt: d.now, WebSessions: manager,
 		Auth: config.AuthConfig{Token: "static-token"},
 	})
 	t.Cleanup(func() { _ = server.Close() })
-	handler, err := server.HandlerFor(daemon.ListenerPolicy{
-		Kind: daemon.ListenerBrowser, Origin: "http://127.0.0.1:27123", RequireBrowserSession: true,
+	handler, err := server.HandlerFor(httpd.ListenerPolicy{
+		Kind: httpd.ListenerBrowser, Origin: "http://127.0.0.1:27123", RequireBrowserSession: true,
 	})
 	require.NoError(t, err)
 
 	request := httptest.NewRequestWithContext(t.Context(), http.MethodPost,
-		"http://127.0.0.1:27123"+issuePathRef(project.ID, issue.ShortID, "actions/close"),
+		"http://127.0.0.1:27123"+daemontest.IssuePathRef(project.ID, issue.ShortID, "actions/close"),
 		strings.NewReader(`{"actor":"forged","source":"tui","reason":"done"}`))
 	request.Host = "127.0.0.1:27123"
 	request.RemoteAddr = "127.0.0.1:40123"
@@ -209,7 +212,7 @@ func TestCloseIssue_StaticTokenBrowserSessionCannotForgeTUIBypass(t *testing.T) 
 
 	handler.ServeHTTP(response, request)
 
-	assertAPIError(t, response.Code, response.Body.Bytes(), http.StatusBadRequest, "validation")
+	daemontest.AssertAPIError(t, response.Code, response.Body.Bytes(), http.StatusBadRequest, "validation")
 	got, err := d.db.IssueByID(t.Context(), issue.ID)
 	require.NoError(t, err)
 	assert.Equal(t, "open", got.Status)
@@ -226,19 +229,19 @@ func TestCloseIssue_HostPrincipalCannotForgeTUIBypass(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	server := daemon.NewServer(daemon.ServerConfig{
+	server := daemon.NewServer(httpd.Config{
 		DB:        d.db,
 		StartedAt: d.now,
 	})
 	t.Cleanup(func() { _ = server.Close() })
 
 	request := httptest.NewRequestWithContext(t.Context(), http.MethodPost,
-		issuePathRef(project.ID, issue.ShortID, "actions/close"),
+		daemontest.IssuePathRef(project.ID, issue.ShortID, "actions/close"),
 		strings.NewReader(`{"actor":"forged","source":"tui","reason":"done"}`))
 	request.Header.Set("Content-Type", "application/json")
 	request.RemoteAddr = "127.0.0.1:40123"
-	request = request.WithContext(daemon.WithPrincipal(request.Context(), daemon.Principal{
-		Kind: daemon.PrincipalHost, Subject: "mounted-service", Actor: "host-actor",
+	request = request.WithContext(httpd.WithPrincipal(request.Context(), httpd.Principal{
+		Kind: httpd.PrincipalHost, Subject: "mounted-service", Actor: "host-actor",
 	}))
 	request = request.WithContext(context.WithValue(request.Context(),
 		http.LocalAddrContextKey,
@@ -247,7 +250,7 @@ func TestCloseIssue_HostPrincipalCannotForgeTUIBypass(t *testing.T) {
 
 	server.Handler().ServeHTTP(response, request)
 
-	assertAPIError(t, response.Code, response.Body.Bytes(), http.StatusBadRequest, "validation")
+	daemontest.AssertAPIError(t, response.Code, response.Body.Bytes(), http.StatusBadRequest, "validation")
 	got, err := d.db.IssueByID(t.Context(), issue.ID)
 	require.NoError(t, err)
 	assert.Equal(t, "open", got.Status)
@@ -257,32 +260,32 @@ func TestCloseIssue_HostSubjectBoundToIdempotencyReceipt(t *testing.T) {
 	d := openTestDB(t)
 	project, err := d.db.CreateProject(t.Context(), "example-workspace")
 	require.NoError(t, err)
-	server := daemon.NewServer(daemon.ServerConfig{DB: d.db, StartedAt: d.now})
+	server := daemon.NewServer(httpd.Config{DB: d.db, StartedAt: d.now})
 	t.Cleanup(func() { _ = server.Close() })
-	closeIssue := func(ref, key string, principal daemon.Principal) *httptest.ResponseRecorder {
+	closeIssue := func(ref, key string, principal httpd.Principal) *httptest.ResponseRecorder {
 		t.Helper()
 		request := httptest.NewRequestWithContext(t.Context(), http.MethodPost,
-			issuePathRef(project.ID, ref, "actions/close"),
+			daemontest.IssuePathRef(project.ID, ref, "actions/close"),
 			strings.NewReader(`{"actor":"Alex","reason":"wontfix","message":"Reviewed this task and recorded why the requested work should stop here.","retry_protocol":"close-v1"}`))
 		request.Header.Set("Content-Type", "application/json")
 		request.Header.Set("Idempotency-Key", key)
-		request = request.WithContext(daemon.WithPrincipal(request.Context(), principal))
+		request = request.WithContext(httpd.WithPrincipal(request.Context(), principal))
 		response := httptest.NewRecorder()
 		server.Handler().ServeHTTP(response, request)
 		return response
 	}
 	issue, _, err := d.db.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: project.ID, Title: "host close", Author: "setup"})
 	require.NoError(t, err)
-	host := daemon.Principal{Kind: daemon.PrincipalHost, Actor: "Alex", Subject: "member-1"}
+	host := httpd.Principal{Kind: httpd.PrincipalHost, Actor: "Alex", Subject: "member-1"}
 	first := closeIssue(issue.ShortID, "host-close", host)
 	require.Equal(t, http.StatusOK, first.Code, first.Body.String())
 	host.Subject = "member-2"
 	other := closeIssue(issue.ShortID, "host-close", host)
-	assertAPIError(t, other.Code, other.Body.Bytes(), http.StatusConflict, "idempotency_mismatch")
+	daemontest.AssertAPIError(t, other.Code, other.Body.Bytes(), http.StatusConflict, "idempotency_mismatch")
 
 	legacy, _, err := d.db.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: project.ID, Title: "existing receipt", Author: "setup"})
 	require.NoError(t, err)
-	response := closeIssue(legacy.ShortID, "existing", daemon.Principal{Kind: daemon.PrincipalStaticToken, Subject: "token-subject"})
+	response := closeIssue(legacy.ShortID, "existing", httpd.Principal{Kind: httpd.PrincipalStaticToken, Subject: "token-subject"})
 	require.Equal(t, http.StatusOK, response.Code, response.Body.String())
 	var result struct {
 		Event struct {
@@ -293,7 +296,7 @@ func TestCloseIssue_HostSubjectBoundToIdempotencyReceipt(t *testing.T) {
 	var payload map[string]any
 	require.NoError(t, json.Unmarshal([]byte(result.Event.Payload), &payload))
 	require.NotContains(t, payload, "actor_subject")
-	replayed := closeIssue(legacy.ShortID, "existing", daemon.Principal{Kind: daemon.PrincipalHost, Actor: "Alex", Subject: "member-1"})
+	replayed := closeIssue(legacy.ShortID, "existing", httpd.Principal{Kind: httpd.PrincipalHost, Actor: "Alex", Subject: "member-1"})
 	require.Equal(t, http.StatusOK, replayed.Code, replayed.Body.String())
 	require.Contains(t, replayed.Body.String(), `"reused":true`)
 }
@@ -309,7 +312,7 @@ func TestCloseIssue_MultiValueForwardedLoopbackCannotForgeTUIBypass(t *testing.T
 	})
 	require.NoError(t, err)
 
-	server := daemon.NewServer(daemon.ServerConfig{
+	server := daemon.NewServer(httpd.Config{
 		DB:        d.db,
 		StartedAt: d.now,
 		Auth:      config.AuthConfig{Token: "static-token"},
@@ -317,7 +320,7 @@ func TestCloseIssue_MultiValueForwardedLoopbackCannotForgeTUIBypass(t *testing.T
 	t.Cleanup(func() { _ = server.Close() })
 
 	request := httptest.NewRequestWithContext(t.Context(), http.MethodPost,
-		issuePathRef(project.ID, issue.ShortID, "actions/close"),
+		daemontest.IssuePathRef(project.ID, issue.ShortID, "actions/close"),
 		strings.NewReader(`{"actor":"agent","source":"tui","reason":"done"}`))
 	request.Header.Set("Authorization", "Bearer static-token")
 	request.Header.Set("Content-Type", "application/json")
@@ -330,7 +333,7 @@ func TestCloseIssue_MultiValueForwardedLoopbackCannotForgeTUIBypass(t *testing.T
 
 	server.Handler().ServeHTTP(response, request)
 
-	assertAPIError(t, response.Code, response.Body.Bytes(), http.StatusBadRequest, "validation")
+	daemontest.AssertAPIError(t, response.Code, response.Body.Bytes(), http.StatusBadRequest, "validation")
 	got, err := d.db.IssueByID(t.Context(), issue.ID)
 	require.NoError(t, err)
 	assert.Equal(t, "open", got.Status)
@@ -347,11 +350,11 @@ func TestCloseIssue_IdentityModeDoesNotTrustBodySourceTUI(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	resp, bs := envDoRaw(t, env, http.MethodPost,
-		issuePathRef(pid, issue.ShortID, "actions/close"),
+	resp, bs := daemontest.EnvDoRaw(t, env, http.MethodPost,
+		daemontest.IssuePathRef(pid, issue.ShortID, "actions/close"),
 		map[string]any{"actor": "someone_else", "source": "tui"},
 		map[string]string{"Authorization": "Bearer alice-token"})
-	assertAPIError(t, resp.StatusCode, bs, http.StatusBadRequest, "validation")
+	daemontest.AssertAPIError(t, resp.StatusCode, bs, http.StatusBadRequest, "validation")
 
 	got, err := env.DB.IssueByID(t.Context(), issue.ID)
 	require.NoError(t, err)
@@ -369,11 +372,11 @@ func TestCloseIssue_IdentityModeDBTokenCannotUseTUIBypassForMatchingTokenActor(t
 	})
 	require.NoError(t, err)
 
-	resp, bs := envDoRaw(t, env, http.MethodPost,
-		issuePathRef(pid, issue.ShortID, "actions/close"),
+	resp, bs := daemontest.EnvDoRaw(t, env, http.MethodPost,
+		daemontest.IssuePathRef(pid, issue.ShortID, "actions/close"),
 		map[string]any{"actor": "alice", "source": "tui"},
 		map[string]string{"Authorization": "Bearer alice-token"})
-	assertAPIError(t, resp.StatusCode, bs, http.StatusBadRequest, "validation")
+	daemontest.AssertAPIError(t, resp.StatusCode, bs, http.StatusBadRequest, "validation")
 
 	got, err := env.DB.IssueByID(t.Context(), issue.ID)
 	require.NoError(t, err)
@@ -409,7 +412,7 @@ func closeIssueWithEvidence(
 	if evidence != nil {
 		body["evidence"] = evidence
 	}
-	return envDoRaw(t, env, http.MethodPost,
+	return daemontest.EnvDoRaw(t, env, http.MethodPost,
 		issuePath(projectID, issueNumber, "actions/close"), body, nil)
 }
 
@@ -425,7 +428,7 @@ func TestParentCloseCompleteness_RefusesWhenOpenChildrenExist(t *testing.T) {
 		"Reviewed parent scope and confirmed all children are completed.",
 		[]map[string]any{{"type": "commit", "sha": "abc1234"}})
 	require.Equal(t, http.StatusConflict, resp.StatusCode, string(bs))
-	assertAPIError(t, resp.StatusCode, bs, http.StatusConflict, "parent_has_open_children")
+	daemontest.AssertAPIError(t, resp.StatusCode, bs, http.StatusConflict, "parent_has_open_children")
 	assert.Contains(t, string(bs), "open children")
 	assert.Contains(t, string(bs), "first child")
 }
@@ -468,7 +471,7 @@ func TestParentCloseCompleteness_TruncatesLongChildList(t *testing.T) {
 		"Reviewed every child and confirmed all work is done.",
 		[]map[string]any{{"type": "commit", "sha": "abc1234"}})
 	require.Equal(t, http.StatusConflict, resp.StatusCode, string(bs))
-	envErr := assertAPIError(t, resp.StatusCode, bs, http.StatusConflict, "parent_has_open_children")
+	envErr := daemontest.AssertAPIError(t, resp.StatusCode, bs, http.StatusConflict, "parent_has_open_children")
 	parentRef := refForIssue(t, env, parent)
 	assert.Contains(t, envErr.Error.Message, "open children")
 	show := "kata show --json -- '-example project#" + parentRef + "'"
@@ -491,7 +494,7 @@ func TestCloseDuplicateOf_RejectsMissingTarget(t *testing.T) {
 		"Same Safari race; merge there.",
 		[]map[string]any{{"type": "duplicate-of", "issue_ref": "nope"}})
 	require.Equal(t, http.StatusBadRequest, resp.StatusCode, string(bs))
-	assertAPIError(t, resp.StatusCode, bs, http.StatusBadRequest, "validation")
+	daemontest.AssertAPIError(t, resp.StatusCode, bs, http.StatusBadRequest, "validation")
 	assert.Contains(t, string(bs), "does not exist")
 }
 
@@ -505,7 +508,7 @@ func TestCloseDuplicateOf_RejectsSelfTarget(t *testing.T) {
 		"Same Safari race; merge there.",
 		[]map[string]any{{"type": "duplicate-of", "issue_ref": refForIssue(t, env, issue)}})
 	require.Equal(t, http.StatusBadRequest, resp.StatusCode, string(bs))
-	assertAPIError(t, resp.StatusCode, bs, http.StatusBadRequest, "validation")
+	daemontest.AssertAPIError(t, resp.StatusCode, bs, http.StatusBadRequest, "validation")
 	assert.Contains(t, string(bs), "issue being closed")
 }
 
@@ -519,7 +522,7 @@ func TestCloseSupersededBy_RejectsMissingTarget(t *testing.T) {
 		"Replaced by the rewrite tracked elsewhere.",
 		[]map[string]any{{"type": "superseded-by", "issue_ref": "nope"}})
 	require.Equal(t, http.StatusBadRequest, resp.StatusCode, string(bs))
-	assertAPIError(t, resp.StatusCode, bs, http.StatusBadRequest, "validation")
+	daemontest.AssertAPIError(t, resp.StatusCode, bs, http.StatusBadRequest, "validation")
 	assert.Contains(t, string(bs), "does not exist")
 }
 
@@ -533,7 +536,7 @@ func TestCloseSupersededBy_RejectsSelfTarget(t *testing.T) {
 		"Replaced by the rewrite tracked elsewhere.",
 		[]map[string]any{{"type": "superseded-by", "issue_ref": refForIssue(t, env, issue)}})
 	require.Equal(t, http.StatusBadRequest, resp.StatusCode, string(bs))
-	assertAPIError(t, resp.StatusCode, bs, http.StatusBadRequest, "validation")
+	daemontest.AssertAPIError(t, resp.StatusCode, bs, http.StatusBadRequest, "validation")
 	assert.Contains(t, string(bs), "issue being closed")
 }
 
@@ -599,7 +602,7 @@ func TestSiblingThrottle_FourthCloseUnderSameParentRefusedWhenEnabled(t *testing
 		"Implementation of child 4 complete and tested.",
 		[]map[string]any{{"type": "commit", "sha": "abc1234"}})
 	require.Equal(t, http.StatusTooManyRequests, resp.StatusCode, string(bs))
-	assertAPIError(t, resp.StatusCode, bs, http.StatusTooManyRequests, "sibling_throttle")
+	daemontest.AssertAPIError(t, resp.StatusCode, bs, http.StatusTooManyRequests, "sibling_throttle")
 	body := string(bs)
 	assert.Contains(t, body, "sibling-close throttle")
 	// The error should reference the parent issue short_id.
@@ -640,7 +643,7 @@ func TestSiblingThrottle_CountsCrossProjectSiblings(t *testing.T) {
 		"done",
 		"Implementation of hub child complete and tested.",
 		[]map[string]any{{"type": "commit", "sha": "abc1234"}})
-	assertAPIError(t, resp.StatusCode, bs, http.StatusTooManyRequests, "sibling_throttle")
+	daemontest.AssertAPIError(t, resp.StatusCode, bs, http.StatusTooManyRequests, "sibling_throttle")
 
 	// Short_ids are only unique within a project, so the refusal text and
 	// the close.throttled audit payload must qualify foreign cohort
@@ -701,7 +704,7 @@ func TestRepeatedMessageGuard_CountsCrossProjectSiblings(t *testing.T) {
 	closeResp, bs = closeIssueWithEvidence(t, env, pidA, hubChild, "agent-a",
 		"done", message,
 		[]map[string]any{{"type": "commit", "sha": "def5678"}})
-	assertAPIError(t, closeResp.StatusCode, bs, http.StatusTooManyRequests, "duplicate_message")
+	daemontest.AssertAPIError(t, closeResp.StatusCode, bs, http.StatusTooManyRequests, "duplicate_message")
 
 	// The prior close lives in another project: the refusal text and the
 	// close.throttled payload must reference it qualified, not by a bare
@@ -880,7 +883,7 @@ func TestRepeatedMessageGuard_RefusesIdenticalSiblingMessage(t *testing.T) {
 		"audit-no-change", msg,
 		[]map[string]any{{"type": "no-change-audit", "rationale": "metadata-b"}})
 	require.Equal(t, http.StatusTooManyRequests, resp.StatusCode, string(bs))
-	assertAPIError(t, resp.StatusCode, bs, http.StatusTooManyRequests, "duplicate_message")
+	daemontest.AssertAPIError(t, resp.StatusCode, bs, http.StatusTooManyRequests, "duplicate_message")
 	body := string(bs)
 	assert.Contains(t, body, "identical close message")
 	// The refusal should reference the prior close's issue short_id.
@@ -973,7 +976,7 @@ func TestRepeatedMessageGuard_SkipsSelfAfterReopen(t *testing.T) {
 	require.Equalf(t, http.StatusOK, first.StatusCode,
 		"first close: %s", string(firstBody))
 
-	reopen, reopenBody := envDoRaw(t, env, http.MethodPost,
+	reopen, reopenBody := daemontest.EnvDoRaw(t, env, http.MethodPost,
 		issuePath(pid, a, "actions/reopen"),
 		map[string]any{"actor": "agent-a"}, nil)
 	require.Equalf(t, http.StatusOK, reopen.StatusCode,
@@ -1020,7 +1023,7 @@ func TestSiblingThrottle_SkipsSelfAfterReopen(t *testing.T) {
 	// count, putting recent siblings at 3 and the re-close at #4 →
 	// 429. With the filter it counts at 2 prior siblings (children[1],
 	// [2]) and succeeds.
-	reopen, reopenBody := envDoRaw(t, env, http.MethodPost,
+	reopen, reopenBody := daemontest.EnvDoRaw(t, env, http.MethodPost,
 		issuePath(pid, children[0], "actions/reopen"),
 		map[string]any{"actor": "agent-a"}, nil)
 	require.Equalf(t, http.StatusOK, reopen.StatusCode,
@@ -1052,7 +1055,7 @@ func TestRepeatedMessageGuard_SkipsTUIBypassEmptyMessage(t *testing.T) {
 	postLink(t, env, pid, b, "parent", parent)
 
 	tuiClose := func(issueID int64) (*http.Response, []byte) {
-		return envDoRaw(t, env, http.MethodPost,
+		return daemontest.EnvDoRaw(t, env, http.MethodPost,
 			issuePath(pid, issueID, "actions/close"),
 			map[string]any{"actor": "agent-a", "source": "tui"}, nil)
 	}
@@ -1199,7 +1202,7 @@ func TestThrottle_DryRunDoesNotEmitEvent(t *testing.T) {
 			"close child %d: %s", i+1, string(bs))
 	}
 
-	resp, bs := envDoRaw(t, env, http.MethodPost,
+	resp, bs := daemontest.EnvDoRaw(t, env, http.MethodPost,
 		issuePath(pid, children[3], "actions/close"),
 		map[string]any{
 			"actor":   "agent-a",
@@ -1234,7 +1237,7 @@ func (s *afterCloseStore) CloseIssueGuarded(ctx context.Context, p db.CloseIssue
 
 func TestCloseParentHint_ParentAtClose(t *testing.T) {
 	var wrapped *afterCloseStore
-	env := testenv.New(t, func(cfg *daemon.ServerConfig) {
+	env := testenv.New(t, func(cfg *httpd.Config) {
 		wrapped = &afterCloseStore{Storage: cfg.DB}
 		cfg.DB = wrapped
 	})
@@ -1292,22 +1295,22 @@ func TestCloseIssue_ProofOptionalForLocalBrowserDone(t *testing.T) {
 				})
 				require.NoError(t, err)
 			}
-			manager, err := daemon.NewWebSessionManager(daemon.WebSessionManagerConfig{
+			manager, err := httpd.NewWebSessionManager(httpd.WebSessionManagerConfig{
 				Origin: "http://127.0.0.1:27123", InstanceID: "instance_a",
 				Writable: true, Updates: "sse", DB: d.db,
 			})
 			require.NoError(t, err)
-			issued, err := manager.IssueSession(daemon.Principal{Kind: daemon.PrincipalWebLocal}, "/kata")
+			issued, err := manager.IssueSession(httpd.Principal{Kind: httpd.PrincipalWebLocal}, "/kata")
 			require.NoError(t, err)
-			server := daemon.NewServer(daemon.ServerConfig{DB: d.db, StartedAt: d.now, WebSessions: manager})
+			server := daemon.NewServer(httpd.Config{DB: d.db, StartedAt: d.now, WebSessions: manager})
 			t.Cleanup(func() { _ = server.Close() })
-			handler, err := server.HandlerFor(daemon.ListenerPolicy{
-				Kind: daemon.ListenerBrowser, Origin: "http://127.0.0.1:27123", RequireBrowserSession: true,
+			handler, err := server.HandlerFor(httpd.ListenerPolicy{
+				Kind: httpd.ListenerBrowser, Origin: "http://127.0.0.1:27123", RequireBrowserSession: true,
 			})
 			require.NoError(t, err)
 
 			request := httptest.NewRequestWithContext(t.Context(), http.MethodPost,
-				"http://127.0.0.1:27123"+issuePathRef(project.ID, issue.ShortID, "actions/close"),
+				"http://127.0.0.1:27123"+daemontest.IssuePathRef(project.ID, issue.ShortID, "actions/close"),
 				strings.NewReader(`{"actor":"owner",`+tc.body+`}`))
 			request.Host = "127.0.0.1:27123"
 			request.RemoteAddr = "127.0.0.1:40123"
@@ -1327,7 +1330,7 @@ func TestCloseIssue_ProofOptionalForLocalBrowserDone(t *testing.T) {
 				assert.Equal(t, "closed", got.Status)
 				return
 			}
-			envelope := assertAPIError(t, response.Code, response.Body.Bytes(), tc.status, tc.code)
+			envelope := daemontest.AssertAPIError(t, response.Code, response.Body.Bytes(), tc.status, tc.code)
 			assert.Contains(t, envelope.Error.Message, tc.detail)
 			assert.Equal(t, "open", got.Status)
 		})

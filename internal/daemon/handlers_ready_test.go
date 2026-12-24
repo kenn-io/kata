@@ -6,6 +6,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"go.kenn.io/kata/internal/daemon/daemontest"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/testenv"
 )
@@ -24,7 +26,7 @@ type readyResp struct {
 func getReady(t *testing.T, env *testenv.Env, projectID int64, query string) readyResp {
 	t.Helper()
 	var out readyResp
-	envGetJSON(t, env, projectPath(projectID)+"/ready"+query, &out)
+	envGetJSON(t, env, daemontest.ProjectPath(projectID)+"/ready"+query, &out)
 	return out
 }
 
@@ -66,7 +68,7 @@ func TestReady_PrioritySort(t *testing.T) {
 	})
 	require.NoError(t, err)
 	createIssueViaHTTP(t, env, pid, "newer unprioritized")
-	for _, path := range []string{projectPath(pid) + "/ready", "/api/v1/ready"} {
+	for _, path := range []string{daemontest.ProjectPath(pid) + "/ready", "/api/v1/ready"} {
 		t.Run(path, func(t *testing.T) {
 			var out readyResp
 			envGetJSON(t, env, path+"?sort=priority&limit=1", &out)
@@ -82,7 +84,7 @@ func TestReady_UnownedAndOwnerMutuallyExclusive(t *testing.T) {
 	env := testenv.New(t)
 	pid := initLocalWorkspace(t, env, "kata")
 
-	status, _ := env.Get(t, projectPath(pid)+"/ready?unowned=true&owner=alice")
+	status, _ := env.Get(t, daemontest.ProjectPath(pid)+"/ready?unowned=true&owner=alice")
 	assert.Equal(t, 400, status)
 }
 

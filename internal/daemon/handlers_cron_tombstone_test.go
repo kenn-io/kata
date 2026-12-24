@@ -7,7 +7,9 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+
 	"go.kenn.io/kata/internal/cron"
+	"go.kenn.io/kata/internal/daemon/daemontest"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/testenv"
 )
@@ -19,7 +21,7 @@ type cronTombstoneCase struct {
 
 func cronTombstoneCases() []cronTombstoneCase {
 	return []cronTombstoneCase{
-		{kind: "jobs", field: "job", definition: cronHTTPDefinition(nil)},
+		{kind: "jobs", field: "job", definition: daemontest.CronHTTPDefinition(nil)},
 		{kind: "workflows", field: "workflow", definition: cron.WorkflowDefinition{Version: 1, Steps: []cron.WorkflowStep{{Key: "inspect", Kind: "command", Command: "true"}}}},
 	}
 }
@@ -28,7 +30,7 @@ func cronTombstoneCases() []cronTombstoneCase {
 // item path and current state.
 func cronTombstoneDefinition(t *testing.T, env *testenv.Env, tc cronTombstoneCase) (string, db.CronDefinition) {
 	t.Helper()
-	project := seedProject(t, env, "example-project")
+	project := daemontest.SeedProject(t, env, "example-project")
 	path := fmt.Sprintf("/api/v1/projects/%d/cron/%s", project.ID, tc.kind)
 	status, raw := cronHTTP(t, env, http.MethodPost, path, map[string]any{"actor": "worker", "name": "Inspect", "definition": tc.definition})
 	require.Equalf(t, http.StatusCreated, status, "%s", raw)

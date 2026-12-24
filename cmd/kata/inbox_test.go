@@ -11,6 +11,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/daemon"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 )
 
@@ -218,7 +219,7 @@ func TestInboxReblocked(t *testing.T) {
 	runCLI(t, env, dir, "edit", ref, "--blocked-by", blocker)
 	runCLI(t, env, dir, "meta", "set", ref, "notify_on_unblock", "true", "--json-value")
 	runCLI(t, env, dir, "close", blocker, "--done", "--message", "Completed the review and checked the publication details", "--commit", "deadbeef")
-	sweep := daemon.NewDueNotificationSweeper(env.DB, daemon.NewEventPublisher(nil, nil), "UTC")
+	sweep := daemon.NewDueNotificationSweeper(env.DB, httpd.NewEventPublisher(nil, nil), "UTC")
 	require.NoError(t, sweep.RunOnce(t.Context(), time.Now()))
 	inbox := func() string {
 		t.Helper()

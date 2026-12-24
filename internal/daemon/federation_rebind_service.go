@@ -11,16 +11,16 @@ import (
 	"time"
 
 	"github.com/doordash-oss/oapi-codegen-dd/v3/pkg/runtime"
-	"go.kenn.io/kata/pkg/client/generated"
-
-	"go.kenn.io/kata/internal/federationsigning/signingpolicy"
-	"go.kenn.io/kata/internal/httpurl"
 
 	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/config"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/federationcoord"
 	"go.kenn.io/kata/internal/federationsigning"
+	"go.kenn.io/kata/internal/federationsigning/signingpolicy"
+	"go.kenn.io/kata/internal/httpurl"
+	"go.kenn.io/kata/pkg/client/generated"
 )
 
 const (
@@ -61,19 +61,13 @@ const (
 	FederationRebindStateUnchanged FederationRebindState = "unchanged"
 )
 
-// FederationRebindMetadataFetcher validates the replacement endpoint with the
-// existing project enrollment token.
-type FederationRebindMetadataFetcher func(
-	context.Context, string, string, int64,
-) (api.ProjectFederationBody, error)
-
 // RebindFederationReplicaParams selects one spoke and one server-owned catalog
 // entry. The request-facing API supplies the catalog entry by name; it never
 // supplies a raw URL or credential directly.
 type RebindFederationReplicaParams struct {
 	ProjectID     int64
 	HubCatalog    config.CatalogDaemonConfig
-	FetchMetadata FederationRebindMetadataFetcher
+	FetchMetadata httpd.FederationRebindMetadataFetcher
 }
 
 // RebindFederationReplicaResult reports the converged local state.
@@ -540,14 +534,14 @@ func fetchFederationRebindMetadata(
 			return api.ProjectFederationBody{}, err
 		}
 	}
-	observeHubBusy(httpClient)
-	apiClient, err := generated.NewDefaultClient(hubURL, runtime.WithHTTPClient(boundedProbeDoer{client: httpClient, limit: federationRebindResponseLimit}))
+	httpd.ObserveHubBusy(httpClient)
+	apiClient, err := generated.NewDefaultClient(hubURL, runtime.WithHTTPClient(httpd.BoundedProbeDoer{Client: httpClient, Limit: federationRebindResponseLimit}))
 	if err != nil {
 		return api.ProjectFederationBody{}, federationReplicaError(ErrFederationReplicaInvalidInput, "build replacement hub metadata request", "")
 	}
 	features := db.SupportedEventFeatures
 	result, callErr := apiClient.GetFederationProjectMetadataWithResponse(ctx, &generated.GetFederationProjectMetadataRequestOptions{PathParams: &generated.GetFederationProjectMetadataPath{ProjectID: hubProjectID}, Header: &generated.GetFederationProjectMetadataHeaders{XKataEventFeatures: &features}})
-	if busy := forwardedHubBusy(callErr); busy != nil {
+	if busy := httpd.ForwardedHubBusy(callErr); busy != nil {
 		return api.ProjectFederationBody{}, busy
 	}
 	if result == nil {

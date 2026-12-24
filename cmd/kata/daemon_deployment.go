@@ -12,10 +12,11 @@ import (
 	"path/filepath"
 	"strings"
 
-	"go.kenn.io/kata/internal/config"
-	"go.kenn.io/kata/internal/daemon"
 	kitdaemon "go.kenn.io/kit/daemon"
 	"go.kenn.io/kit/safefileio"
+
+	"go.kenn.io/kata/internal/config"
+	"go.kenn.io/kata/internal/daemon/httpd"
 )
 
 func nonLoopbackListen(listen string) bool {
@@ -66,7 +67,7 @@ func trustedProxyBrowserSession(
 		return false
 	}
 	endpoint.Address = net.TCPAddrFromAddrPort(address).String()
-	return (daemon.WebEndpoint{Endpoint: endpoint}).AllowsTrustedProxySession(auth)
+	return (httpd.WebEndpoint{Endpoint: endpoint}).AllowsTrustedProxySession(auth)
 }
 
 func prepareDaemonAuth(

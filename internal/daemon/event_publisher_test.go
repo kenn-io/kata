@@ -9,7 +9,8 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/kata/internal/activity"
-	"go.kenn.io/kata/internal/daemon"
+	"go.kenn.io/kata/internal/daemon/daemontest"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/hooks"
 )
@@ -20,10 +21,10 @@ func TestNewEventMsgCarriesACopyOfTheEvent(t *testing.T) {
 		{ID: 2, ProjectID: 7, Type: "issue.updated"},
 	}
 
-	first := daemon.NewEventMsg(7, events[0])
-	second := daemon.NewEventMsg(7, events[1])
+	first := httpd.NewEventMsg(7, events[0])
+	second := httpd.NewEventMsg(7, events[1])
 
-	assert.Equal(t, daemon.StreamKindEvent, first.Kind)
+	assert.Equal(t, httpd.StreamKindEvent, first.Kind)
 	assert.Equal(t, int64(7), first.ProjectID)
 	assert.Zero(t, first.ResetID)
 	require.NotNil(t, first.Event)
@@ -34,7 +35,7 @@ func TestNewEventMsgCarriesACopyOfTheEvent(t *testing.T) {
 		"the envelope must hold its own copy so a caller's slice element can be reused")
 }
 
-var _ hooks.Sink = (*publisherSink)(nil)
+var _ hooks.Sink = (*daemontest.PublisherSink)(nil)
 
 type publisherForkSink struct {
 	mu      sync.Mutex
@@ -80,28 +81,28 @@ func (s *publisherForkSink) fromIDs() []int64 {
 }
 
 func TestEventPublisherEventReachesBothSinks(t *testing.T) {
-	broadcaster := daemon.NewEventBroadcaster()
-	sub := broadcaster.Subscribe(daemon.SubFilter{})
+	broadcaster := httpd.NewEventBroadcaster()
+	sub := broadcaster.Subscribe(httpd.SubFilter{})
 	defer sub.Unsub()
-	sink := &publisherSink{}
-	publisher := daemon.NewEventPublisher(broadcaster, sink)
+	sink := &daemontest.PublisherSink{}
+	publisher := httpd.NewEventPublisher(broadcaster, sink)
 
 	publisher.Event(7, db.Event{ID: 11, ProjectID: 7, Type: "issue.created"})
 
-	msg := receiveMsg(t, sub.Ch, time.Second, "published event")
+	msg := daemontest.ReceiveMsg(t, sub.Ch, time.Second, "published event")
 	require.NotNil(t, msg.Event)
-	assert.Equal(t, daemon.StreamKindEvent, msg.Kind)
+	assert.Equal(t, httpd.StreamKindEvent, msg.Kind)
 	assert.Equal(t, int64(11), msg.Event.ID)
 	assert.Equal(t, int64(7), msg.ProjectID)
 	assert.Equal(t, []int64{11}, sink.IDs())
 }
 
 func TestEventPublisherEventsPreserveSliceOrderOnBothSinks(t *testing.T) {
-	broadcaster := daemon.NewEventBroadcaster()
-	sub := broadcaster.Subscribe(daemon.SubFilter{})
+	broadcaster := httpd.NewEventBroadcaster()
+	sub := broadcaster.Subscribe(httpd.SubFilter{})
 	defer sub.Unsub()
-	sink := &publisherSink{}
-	publisher := daemon.NewEventPublisher(broadcaster, sink)
+	sink := &daemontest.PublisherSink{}
+	publisher := httpd.NewEventPublisher(broadcaster, sink)
 
 	publisher.Events(7, []db.Event{
 		{ID: 31, ProjectID: 7, Type: "issue.updated"},
@@ -111,7 +112,7 @@ func TestEventPublisherEventsPreserveSliceOrderOnBothSinks(t *testing.T) {
 
 	var broadcastIDs []int64
 	for range 3 {
-		msg := receiveMsg(t, sub.Ch, time.Second, "published event")
+		msg := daemontest.ReceiveMsg(t, sub.Ch, time.Second, "published event")
 		require.NotNil(t, msg.Event)
 		broadcastIDs = append(broadcastIDs, msg.Event.ID)
 	}
@@ -121,8 +122,8 @@ func TestEventPublisherEventsPreserveSliceOrderOnBothSinks(t *testing.T) {
 }
 
 func TestEventPublisherEventsFromBroadcastsBeforeForkAwareHooksInOrder(t *testing.T) {
-	broadcaster := daemon.NewEventBroadcaster()
-	sub := broadcaster.Subscribe(daemon.SubFilter{ProjectID: 7})
+	broadcaster := httpd.NewEventBroadcaster()
+	sub := broadcaster.Subscribe(httpd.SubFilter{ProjectID: 7})
 	defer sub.Unsub()
 	var broadcastIDs []int64
 	var acquired, released int
@@ -141,7 +142,7 @@ func TestEventPublisherEventsFromBroadcastsBeforeForkAwareHooksInOrder(t *testin
 		acquired++
 		lease.Release()
 	}
-	publisher := daemon.NewEventPublisher(broadcaster, sink)
+	publisher := httpd.NewEventPublisher(broadcaster, sink)
 
 	publisher.EventsFrom(7, []db.Event{
 		{ID: 51, ProjectID: 7, Type: "claim.expired"},
@@ -158,15 +159,15 @@ func TestEventPublisherEventsFromBroadcastsBeforeForkAwareHooksInOrder(t *testin
 }
 
 func TestEventPublisherEventFromNilAdmissionFallsBackToOrdinarySink(t *testing.T) {
-	broadcaster := daemon.NewEventBroadcaster()
-	sub := broadcaster.Subscribe(daemon.SubFilter{ProjectID: 7})
+	broadcaster := httpd.NewEventBroadcaster()
+	sub := broadcaster.Subscribe(httpd.SubFilter{ProjectID: 7})
 	defer sub.Unsub()
 	sink := &publisherForkSink{}
-	publisher := daemon.NewEventPublisher(broadcaster, sink)
+	publisher := httpd.NewEventPublisher(broadcaster, sink)
 
 	publisher.EventFrom(7, db.Event{ID: 61, ProjectID: 7, Type: "claim.expired"}, nil)
 
-	msg := receiveMsg(t, sub.Ch, time.Second, "published fallback event")
+	msg := daemontest.ReceiveMsg(t, sub.Ch, time.Second, "published fallback event")
 	require.NotNil(t, msg.Event)
 	assert.Equal(t, int64(61), msg.Event.ID)
 	assert.Equal(t, []int64{61}, sink.regularIDs())
@@ -174,24 +175,24 @@ func TestEventPublisherEventFromNilAdmissionFallsBackToOrdinarySink(t *testing.T
 }
 
 func TestEventPublisherEventsByProjectUsesEachEventProjectID(t *testing.T) {
-	broadcaster := daemon.NewEventBroadcaster()
-	projectSeven := broadcaster.Subscribe(daemon.SubFilter{ProjectID: 7})
+	broadcaster := httpd.NewEventBroadcaster()
+	projectSeven := broadcaster.Subscribe(httpd.SubFilter{ProjectID: 7})
 	defer projectSeven.Unsub()
-	projectEight := broadcaster.Subscribe(daemon.SubFilter{ProjectID: 8})
+	projectEight := broadcaster.Subscribe(httpd.SubFilter{ProjectID: 8})
 	defer projectEight.Unsub()
-	sink := &publisherSink{}
-	publisher := daemon.NewEventPublisher(broadcaster, sink)
+	sink := &daemontest.PublisherSink{}
+	publisher := httpd.NewEventPublisher(broadcaster, sink)
 
 	publisher.EventsByProject([]db.Event{
 		{ID: 41, ProjectID: 7, Type: "claim.expired"},
 		{ID: 42, ProjectID: 8, Type: "claim.expired"},
 	})
 
-	first := receiveMsg(t, projectSeven.Ch, time.Second, "project seven event")
+	first := daemontest.ReceiveMsg(t, projectSeven.Ch, time.Second, "project seven event")
 	require.NotNil(t, first.Event)
 	assert.Equal(t, int64(41), first.Event.ID)
 	assert.Equal(t, int64(7), first.ProjectID)
-	second := receiveMsg(t, projectEight.Ch, time.Second, "project eight event")
+	second := daemontest.ReceiveMsg(t, projectEight.Ch, time.Second, "project eight event")
 	require.NotNil(t, second.Event)
 	assert.Equal(t, int64(42), second.Event.ID)
 	assert.Equal(t, int64(8), second.ProjectID)
@@ -199,22 +200,22 @@ func TestEventPublisherEventsByProjectUsesEachEventProjectID(t *testing.T) {
 }
 
 func TestEventPublisherResetBroadcastsWithoutEnqueueing(t *testing.T) {
-	broadcaster := daemon.NewEventBroadcaster()
-	sub := broadcaster.Subscribe(daemon.SubFilter{})
+	broadcaster := httpd.NewEventBroadcaster()
+	sub := broadcaster.Subscribe(httpd.SubFilter{})
 	defer sub.Unsub()
-	sink := &publisherSink{}
-	publisher := daemon.NewEventPublisher(broadcaster, sink)
+	sink := &daemontest.PublisherSink{}
+	publisher := httpd.NewEventPublisher(broadcaster, sink)
 
 	publisher.Reset(7, 42)
 
-	msg := receiveMsg(t, sub.Ch, time.Second, "published reset")
-	assert.Equal(t, daemon.StreamKindReset, msg.Kind)
+	msg := daemontest.ReceiveMsg(t, sub.Ch, time.Second, "published reset")
+	assert.Equal(t, httpd.StreamKindReset, msg.Kind)
 	assert.Equal(t, int64(42), msg.ResetID)
 	assert.Empty(t, sink.IDs(), "reset frames are broadcast-only by design")
 }
 
 func TestEventPublisherToleratesMissingSinks(t *testing.T) {
-	publisher := daemon.NewEventPublisher(nil, nil)
+	publisher := httpd.NewEventPublisher(nil, nil)
 
 	assert.NotPanics(t, func() {
 		publisher.Event(7, db.Event{ID: 11, ProjectID: 7, Type: "issue.created"})
