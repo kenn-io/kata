@@ -115,7 +115,7 @@
     collectionIntentKey,
     createUISnapshotRequest,
     projectUISnapshot,
-    selectsInSameList,
+    keepsEditingEnabled,
     SnapshotController,
     isOpenSubview,
     reuseOpenSnapshotIntent,
@@ -339,7 +339,7 @@
   const snapshots = new SnapshotController(
     createUISnapshotRequest(),
     uiSnapshotIntentKey,
-    selectsInSameList,
+    keepsEditingEnabled,
   )
   const mutations = new MutationController({
     authority: () => ({

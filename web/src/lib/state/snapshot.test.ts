@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { parseRoute } from '../router'
 import {
   createUISnapshotRequest,
+  keepsEditingEnabled,
   projectUISnapshot,
   reuseOpenSnapshotIntent,
   selectsInSameList,
@@ -231,6 +232,30 @@ describe('SnapshotController', () => {
     void controller.load({ ...list('01J00000000000000000000001'), view: 'closed' })
     expect(controller.state).toMatchObject({ loading: true, canMutate: false })
   })
+
+  it.each(['today', 'delegated'])(
+    'keeps editing enabled while refreshing a task in %s',
+    async (view) => {
+      const route = parseRoute(new URL('https://daemon.example/kata?view=' + view))
+      if (route.kind === 'route-error') throw new Error('expected a Kata route')
+      const selected = {
+        ...snapshotIntentForRoute(route),
+        selectedIssueUID: '01J00000000000000000000001',
+        includeHistory: true,
+      }
+      const open = { ...selected, view: 'all-open' }
+      delete open.localDate
+      const request: SnapshotRequest<UISnapshotIntent, TestSnapshot> = async () => ({
+        status: 200 as const,
+        etag: '"open"',
+        snapshot: snapshot('task', 3),
+      })
+      const controller = new SnapshotController(request, uiSnapshotIntentKey, keepsEditingEnabled)
+      await controller.load(open)
+      void controller.load(selected)
+      expect(controller.state).toMatchObject({ loading: true, canMutate: true })
+    },
+  )
 
   it('offers the held list when closing the graph after selecting another task', async () => {
     const request = vi.fn<SnapshotRequest<UISnapshotIntent, TestSnapshot>>(async (intent) => ({

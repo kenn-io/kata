@@ -399,6 +399,22 @@ export function selectsInSameList(
   )
 }
 
+export function keepsEditingEnabled(
+  accepted: UISnapshotIntent,
+  requested: UISnapshotIntent,
+): boolean {
+  return (
+    selectsInSameList(accepted, requested) ||
+    (accepted.view === 'all-open' &&
+      isOpenSubview(requested.view) &&
+      !accepted.includeGraph &&
+      !requested.includeGraph &&
+      accepted.daemonID === requested.daemonID &&
+      accepted.selectedIssueUID !== undefined &&
+      accepted.selectedIssueUID === requested.selectedIssueUID)
+  )
+}
+
 type ReadUISnapshot = typeof readUISnapshot
 
 export function createUISnapshotRequest(
