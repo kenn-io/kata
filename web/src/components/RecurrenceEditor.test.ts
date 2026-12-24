@@ -350,14 +350,14 @@ describe('RecurrenceEditor — mode toggle', () => {
 describe('RecurrenceEditor — create mode follows the start date', () => {
   afterEach(() => vi.useRealTimers())
 
-  function renderCreate() {
+  function renderCreate(initialStartDate?: string) {
     // Wednesday
     vi.useFakeTimers({ toFake: ['Date'], now: new Date(2026, 11, 23, 12) })
     const onCreate = vi.fn<CreateRecurrence>().mockResolvedValue(undefined)
     render(RecurrenceEditorDialog, {
       props: {
         open: true,
-        mode: createMode,
+        mode: { ...createMode, initialStartDate },
         actor: 'user-a',
         onClose: vi.fn(),
         onCreate,
@@ -372,6 +372,20 @@ describe('RecurrenceEditor — create mode follows the start date', () => {
     await fireEvent.click(screen.getByRole('button', { name: 'Save' }))
     return onCreate.mock.calls[0]![1].rrule
   }
+
+  test.each([
+    ['2030-03-15', '2030-03-15', 3],
+    [undefined, '2026-12-23', 12],
+    ['legacy-invalid', '2026-12-23', 12],
+  ])(
+    'yearly repeat starts on the scheduled date or today (%s)',
+    async (scheduled, start, month) => {
+      const onCreate = renderCreate(scheduled)
+      await chooseDropdown('Frequency', 'year')
+      expect(await save(onCreate)).toBe(`FREQ=YEARLY;INTERVAL=1;BYMONTH=${month}`)
+      expect(onCreate.mock.calls[0]![1].dtstart).toBe(start)
+    },
+  )
 
   // Monday
   const pickMonday = () => pickStartDate('January 18, 2027', 1)
