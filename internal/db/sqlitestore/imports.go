@@ -883,7 +883,15 @@ func (d *Store) pruneImportLinks(ctx context.Context, tx *sql.Tx, p db.ImportBat
 					return nil, importLinkPlan{}, err
 				}
 				heirID, heirLinkID, kept := db.ImportRelatedLinkHeir(item.ExternalID, m.externalID, peerItem)
-				if heir := states[heirID]; kept && heir != nil {
+				heir := states[heirID]
+				if kept && heir != nil {
+					// The link can go to an issue that has moved away since.
+					kept, err = importLinkMappingMatches(ctx, tx, p, heir.issue, db.ImportLink{Type: "related", TargetExternalID: item.ExternalID}, states, link.ID)
+					if err != nil {
+						return nil, importLinkPlan{}, err
+					}
+				}
+				if kept && heir != nil {
 					if _, err := tx.ExecContext(ctx, `DELETE FROM import_mappings WHERE id = ?`, m.id); err != nil {
 						return nil, importLinkPlan{}, fmt.Errorf("hand over source link mapping: %w", err)
 					}

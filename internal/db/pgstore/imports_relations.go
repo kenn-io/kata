@@ -319,7 +319,15 @@ ORDER BY id FOR UPDATE`, params.ProjectID, params.Source, issue.ID)
 					return nil, importLinkPlan{}, err
 				}
 				heirID, heirLinkID, kept := db.ImportRelatedLinkHeir(item.ExternalID, mapping.externalID, peerItem)
-				if heir := states[heirID]; kept && heir != nil {
+				heir := states[heirID]
+				if kept && heir != nil {
+					// The link can go to an issue that has moved away since.
+					kept, err = importLinkMappingMatches(ctx, tx, params, heir.issue, db.ImportLink{Type: "related", TargetExternalID: item.ExternalID}, states, link.ID)
+					if err != nil {
+						return nil, importLinkPlan{}, err
+					}
+				}
+				if kept && heir != nil {
 					if _, err := tx.ExecContext(ctx, `DELETE FROM import_mappings WHERE id=$1`, mapping.id); err != nil {
 						return nil, importLinkPlan{}, fmt.Errorf("hand over source link mapping: %w", mapSQLError(err, nil))
 					}

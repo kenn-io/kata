@@ -246,9 +246,6 @@ func importItemLinkClaimPeers(
 		if desired[mapping.ExternalID] || !db.ImportLinkCanPrune(source, state.sourceNewer, item.ExternalID, mapping.ExternalID, peerItem) {
 			continue
 		}
-		if _, _, kept := db.ImportRelatedLinkHeir(item.ExternalID, mapping.ExternalID, peerItem); kept {
-			continue // The import keeps the link, because the other issue still lists it.
-		}
 		link, err := store.LinkByID(ctx, *mapping.LinkID)
 		if errors.Is(err, db.ErrNotFound) {
 			continue
@@ -259,6 +256,9 @@ func importItemLinkClaimPeers(
 		peerID := link.ToIssueID
 		if peerID == state.issue.ID {
 			peerID = link.FromIssueID
+		}
+		if heir, _, kept := db.ImportRelatedLinkHeir(item.ExternalID, mapping.ExternalID, peerItem); kept && states[heir].issue.ID == peerID {
+			continue // The import keeps the link, because the other issue still lists it.
 		}
 		peer, err := store.IssueByID(ctx, peerID)
 		if err != nil {
