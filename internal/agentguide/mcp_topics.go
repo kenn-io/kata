@@ -59,12 +59,16 @@ The connection must already authorize the intended project.
    Refuse a file with orphaned, reversed, duplicate or malformed markers; do not
    guess. Continue with the other selected file and report the refusal.
    Both instruction modes use these same markers, so switching replaces one span.
-3. If a complete Beads integration block exists, leave the original untouched.
-   Its begin marker starts with <!-- BEGIN BEADS INTEGRATION and its end is
-   <!-- END BEADS INTEGRATION -->.
-   Propose a sibling <filename>.kata-proposed with that block removed and Kata's
-   block installed. Never overwrite an existing sidecar. If its boundaries are
-   unclear, stop and ask the user to resolve the conflict.
+3. If a complete Beads block exists, leave the original untouched. Beads writes
+   two kinds, and a file can have either or both:
+   - The integration block starts with <!-- BEGIN BEADS INTEGRATION and ends with
+     <!-- END BEADS INTEGRATION -->.
+   - The Codex setup block starts with <!-- BEGIN BEADS CODEX SETUP and ends with
+     <!-- END BEADS CODEX SETUP -->.
+   Propose a sibling <filename>.kata-proposed with every complete Beads block
+   removed and Kata's block installed. Tell the user which lines of the proposal
+   still mention bd. Never overwrite an existing sidecar. If a block's boundaries
+   are unclear, stop and ask the user to resolve the conflict.
 4. Before writing, compare file content and metadata with the preimage; stop if
    either changed. Recheck symlink status. Use an atomic replacement preserving
    permissions, or an exclusive create for a new file/sidecar. Skip identical

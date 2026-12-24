@@ -469,14 +469,14 @@ func (r *statusRun) WriteStatus(ctx context.Context, m db.IssueStatusMapping, de
 	return r.session.WriteStatus(ctx, r.config, t.IssueID, t.IID, desired, admit)
 }
 
-func (r *statusRun) Locators(ctx context.Context, page int) ([]db.IssueStatusLocator, int, error) {
-	rows, next, err := r.session.Locators(ctx, r.config, page)
+func (r *statusRun) Locators(ctx context.Context, page issuesync.LocatorCursor) ([]db.IssueStatusLocator, issuesync.LocatorCursor, error) {
+	rows, next, err := r.session.Locators(ctx, r.config, page.Page)
 	if err != nil {
-		return nil, 0, err
+		return nil, issuesync.LocatorCursor{}, err
 	}
 	out := make([]db.IssueStatusLocator, 0, len(rows))
 	for _, row := range rows {
 		out = append(out, db.IssueStatusLocator{ExternalID: IssueExternalID(row.IssueID), Locator: strconv.Itoa(row.IID)})
 	}
-	return out, next, nil
+	return out, issuesync.LocatorCursor{Page: next}, nil
 }

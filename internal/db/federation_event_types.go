@@ -184,6 +184,11 @@ func FederationSnapshotEventTypesSQL() string {
 	return sqlStringList(names)
 }
 
+// FederationLinkAffectingEventTypesSQL quotes the link event types for use inside IN (...).
+func FederationLinkAffectingEventTypesSQL() string {
+	return sqlStringList(FederationLinkAffectingEventTypes())
+}
+
 // sqlStringList quotes fixed identifiers declared in this package. It is not
 // for caller input.
 func sqlStringList(values []string) string {

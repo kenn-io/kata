@@ -7,6 +7,7 @@ import (
 	"encoding/json/v2"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"go.kenn.io/kata/internal/db"
@@ -19,6 +20,12 @@ const recurrenceSelect = `SELECT r.id, r.uid, r.project_id, r.rrule, r.dtstart, 
        r.template_labels, r.template_metadata, r.next_occurrence_key,
        r.last_materialized_uid, r.author, r.revision, r.created_at, r.updated_at, r.deleted_at
   FROM recurrences r`
+
+// recurrenceListSelect finds last_materialized_uid from the occurrence dates,
+// because older releases could leave the stored one naming an earlier task.
+var recurrenceListSelect = strings.Replace(recurrenceSelect, "r.last_materialized_uid", `COALESCE(
+       (SELECT i.uid FROM issues i WHERE i.recurrence_id = r.id AND i.occurrence_key IS NOT NULL
+        ORDER BY i.occurrence_key COLLATE "C" DESC LIMIT 1), r.last_materialized_uid)`, 1)
 
 type recurrenceDiffEntry struct {
 	From jsontext.Value `json:"from"`
@@ -60,7 +67,7 @@ func (s *Store) CreateRecurrence(ctx context.Context, input db.CreateRecurrenceI
 		if err != nil {
 			return err
 		}
-		if err := ensureFederatedSpokeUnsupportedTx(ctx, tx, project.ID); err != nil {
+		if err := ensureRecurrenceCreateTx(ctx, tx, project.ID); err != nil {
 			return err
 		}
 		var recurrenceID int64
@@ -224,7 +231,7 @@ func (s *Store) CreateRecurrenceForIssue(
 		if err != nil {
 			return fmt.Errorf("compose initial recurrence issue metadata: %w", err)
 		}
-		updatedAt := storedTime(time.Now())
+		updatedAt := mutationTimestamp()
 		if _, err := tx.ExecContext(ctx, `UPDATE issues SET recurrence_id=$1, occurrence_key=$2,
 metadata=$3, revision=revision+1, updated_at=$4 WHERE id=$5`, recurrenceID,
 			*firstOccurrence, string(updatedMetadata), updatedAt, issue.ID); err != nil {
@@ -234,6 +241,18 @@ metadata=$3, revision=revision+1, updated_at=$4 WHERE id=$5`, recurrenceID,
 last_materialized_uid=$2, revision=revision+1, updated_at=$3 WHERE id=$4`,
 			next, issue.UID, updatedAt, recurrenceID); err != nil {
 			return mapSQLError(err, nil)
+		}
+		events := []db.Event{created}
+		schedule, err := db.RecurrenceSchedulePayload(jsontext.Value(issue.Metadata), updatedMetadata, issue.Revision+1, updatedAt)
+		if err != nil {
+			return err
+		}
+		if len(schedule) > 0 {
+			event, err := s.insertEventTx(ctx, tx, issueEventInput(issue, project, "issue.metadata_updated", create.Actor, string(schedule)))
+			if err != nil {
+				return err
+			}
+			events = append(events, event)
 		}
 		materializedPayload, err := json.Marshal(map[string]string{
 			"recurrence_uid": recurrenceUID, "occurrence_key": *firstOccurrence, "issue_uid": issue.UID,
@@ -255,7 +274,7 @@ last_materialized_uid=$2, revision=revision+1, updated_at=$3 WHERE id=$4`,
 			return err
 		}
 		output = db.CreateRecurrenceForIssueOut{
-			Recurrence: result, Events: []db.Event{created, materialized},
+			Recurrence: result, Events: append(events, materialized),
 		}
 		return nil
 	})
@@ -274,7 +293,7 @@ func (s *Store) GetRecurrenceByUID(ctx context.Context, recurrenceUID string) (d
 
 // ListRecurrencesByProject returns live recurrences whose project is active.
 func (s *Store) ListRecurrencesByProject(ctx context.Context, projectID int64) ([]db.Recurrence, error) {
-	rows, err := s.QueryContext(ctx, recurrenceSelect+`
+	rows, err := s.QueryContext(ctx, recurrenceListSelect+`
   JOIN projects p ON p.id = r.project_id
  WHERE r.project_id = $1 AND r.deleted_at IS NULL AND p.deleted_at IS NULL
  ORDER BY r.created_at DESC, r.id DESC`, projectID)
@@ -311,6 +330,9 @@ func (s *Store) PatchRecurrence(ctx context.Context, input db.PatchRecurrenceIn)
 		project, err := scanProject(tx.QueryRowContext(ctx,
 			projectSelect+` WHERE id = $1 AND deleted_at IS NULL FOR SHARE`, current.ProjectID))
 		if err != nil {
+			return err
+		}
+		if err := ensureProjectWritableTx(ctx, tx, current.ProjectID); err != nil {
 			return err
 		}
 		if err := ensureFederatedSpokeUnsupportedTx(ctx, tx, current.ProjectID); err != nil {
@@ -483,7 +505,7 @@ func (s *Store) SoftDeleteRecurrence(ctx context.Context, input db.SoftDeleteRec
 		if err != nil {
 			return err
 		}
-		if err := ensureFederatedSpokeUnsupportedTx(ctx, tx, recurrence.ProjectID); err != nil {
+		if err := ensureProjectWritableTx(ctx, tx, recurrence.ProjectID); err != nil {
 			return err
 		}
 		if input.IfMatchRev != recurrence.Revision {
@@ -517,7 +539,7 @@ func (s *Store) MaterializeNext(
 	var output db.MaterializeNextOut
 	err := s.withSerializableTx(ctx, func(tx *sql.Tx) error {
 		var err error
-		output, err = s.materializeNextTx(ctx, tx, recurrenceID, afterKey, actor)
+		output, err = s.materializeNextTx(ctx, tx, recurrenceID, afterKey, false, actor)
 		return err
 	})
 	return output, err
@@ -528,6 +550,7 @@ func (s *Store) materializeNextTx(
 	tx *sql.Tx,
 	recurrenceID int64,
 	afterKey string,
+	latestOnly bool,
 	actor string,
 ) (db.MaterializeNextOut, error) {
 	var buffer recurrenceScanBuffer
@@ -551,7 +574,22 @@ WHERE r.id = $1 FOR UPDATE OF r`, recurrenceID).Scan(destinations...)
 	if current.DeletedAt != nil {
 		return db.MaterializeNextOut{}, nil
 	}
-	if err := ensureFederatedSpokeUnsupportedTx(ctx, tx, current.ProjectID); err != nil {
+	// Only the latest task advances the series. last_materialized_uid can name an
+	// earlier one, because older releases moved it back when that task closed again.
+	if latestOnly {
+		var superseded bool
+		if err := tx.QueryRowContext(ctx,
+			`SELECT EXISTS(SELECT 1 FROM issues WHERE recurrence_id = $1 AND occurrence_key COLLATE "C" > $2)`,
+			recurrenceID, afterKey,
+		).Scan(&superseded); err != nil || superseded {
+			return db.MaterializeNextOut{}, mapSQLError(err, nil)
+		}
+	}
+	if err := ensureProjectWritableTx(ctx, tx, current.ProjectID); err != nil {
+		return db.MaterializeNextOut{}, err
+	}
+	actor, err = effectiveLocalMutationActorTx(ctx, tx, current.ProjectID, actor)
+	if err != nil {
 		return db.MaterializeNextOut{}, err
 	}
 	next, err := recurrence.Walk(current.RRule, current.DTStart, current.Timezone, afterKey)

@@ -143,7 +143,7 @@ func (p RelayResetProtocol) CreateReset(ctx context.Context, bindingUID string, 
 		return RelayResetCheckpoint{}, err
 	}
 	if pin.AuthorityUID == p.InstanceUID && (signer.AuthorityUID != p.InstanceUID || len(signer.PrivateKey) != ed25519.PrivateKeySize || RootPublicKeyID(signer.PrivateKey.Public().(ed25519.PublicKey)) != pin.KeyID) {
-		return RelayResetCheckpoint{}, &RootSigningKeyError{Project: project.Name}
+		return RelayResetCheckpoint{}, &RootSigningKeyError{ProjectID: project.ID, Project: project.Name}
 	}
 	create := relayResetCreate{bindingUID: bindingUID, grant: grant, project: project, pin: pin, key: RelayResetMetadataPrefix + project.UID + "." + bindingUID}
 	cached, found, err := p.Backend.Meta(ctx, create.key)

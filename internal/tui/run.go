@@ -20,7 +20,7 @@ import (
 
 const defaultHTTPTimeout = 5 * time.Second
 
-type sseStarter func(context.Context, *http.Client, string, *int64, chan tea.Msg, uint64)
+type sseStarter func(context.Context, daemonConnection, chan tea.Msg, uint64)
 
 type sseRestartState struct {
 	root   context.Context
@@ -57,7 +57,7 @@ func (s *sseRestartState) restart(conn daemonConnection, gen uint64, ch chan tea
 		s.mu.Unlock()
 
 		if shouldStart {
-			s.start(sseCtx, conn.sseHC, conn.endpoint, sseProjectScope(conn.init.scope), ch, gen)
+			s.start(sseCtx, conn, ch, gen)
 		}
 		return nil
 	}
@@ -112,27 +112,31 @@ func Run(ctx context.Context, opts Options) error {
 	if !isTerminal(os.Stdin) || !outputIsTerminal(opts.Stdout) {
 		return errNotATTY
 	}
-	c, sseHC, bi, endpoint, conn, err := bootClient(ctx, opts)
+	c, _, bi, _, conn, err := bootClient(ctx, opts)
 	if err != nil {
 		return err
 	}
 	m := buildRunModel(opts, c, bi, conn)
-	sseCtx, cancelSSE := context.WithCancel(ctx)
-	startSSE := func(ctx context.Context, hc *http.Client, endpoint string, projectID *int64, ch chan tea.Msg, gen uint64) {
-		go startSSEForConnection(ctx, hc, endpoint, projectID, ch, gen)
-	}
-	sseRestart := newSSERestartState(ctx, cancelSSE, startSSE)
-	defer sseRestart.cancelCurrent()
 	m.connGen = 1
+	sseRestart := startRunSSE(ctx, conn, m.sseCh, m.connGen)
+	defer sseRestart.cancelCurrent()
 	m.sseRestart = sseRestart.restart
-	if !bi.scope.empty && sseHC != nil {
-		startSSE(sseCtx, sseHC, endpoint, sseProjectScope(bi.scope), m.sseCh, m.connGen)
-	}
 	started := time.Now()
 	err = runProgram(ctx, m, programOpts(ctx, opts)...)
 	elapsed := time.Since(started)
 	c.ReportSessionEnded(elapsed)
 	return err
+}
+
+func startRunSSE(ctx context.Context, conn daemonConnection, ch chan tea.Msg, gen uint64) *sseRestartState {
+	sseCtx, cancel := context.WithCancel(ctx)
+	start := func(ctx context.Context, conn daemonConnection, ch chan tea.Msg, gen uint64) {
+		go startSSEForConnection(ctx, conn.sseHC, conn.endpoint, sseProjectScope(conn.init.scope), ch, gen, conn.init.eventID)
+	}
+	if !conn.init.scope.empty && conn.sseHC != nil {
+		start(sseCtx, conn, ch, gen)
+	}
+	return newSSERestartState(ctx, cancel, start)
 }
 
 // runProgram runs the program with attachment transfers tied to ctx. Once the
@@ -381,6 +385,7 @@ type scope struct {
 // the first frame can render with stats — no second roundtrip. For
 // viewList and viewEmpty, projects is nil.
 type bootInit struct {
+	eventID      int64
 	scope        scope
 	view         viewID
 	projects     []ProjectSummaryWithStats

@@ -37,31 +37,33 @@ powershell -ExecutionPolicy ByPass -c "irm https://katatracker.com/install.ps1 |
 Or install from [PyPI](https://pypi.org/project/kenn-kata/) with
 `uv tool install kenn-kata` or `pip install kenn-kata`.
 
-## New in 0.27.0
+## New in 0.28.0
 
-Built-in [semantic search](guide/semantic-search.md) switches from Nomic to
-Granite (384 dimensions) for faster local indexing and powers meaning matches
-from the [Web UI](guide/web-ui.md) search box. The web app also lets local
-sessions close a task with **Done** without a note or evidence, clear **Needs
-attention** from the task page with **Mark handled**, link repositories from
-the empty Inbox, connect [Docbank](guide/attachments.md) in **Settings ›
-Attachments**, switch shared-token servers to per-person tokens in **Access**,
-and keep unsaved description and comment drafts across views and reloads.
-External sync adds [GitLab issue sync](operations/gitlab-sync.md) and upstream
-issue publishing (`kata sync <provider> publish`). Closing issues now supports
-claim verification (`--confirmed`/`--refuted`, `verify.required`) and local
-[file evidence](reference/configuration.md#file-evidence) (`--file`,
-`kata evidence`), and `kata show`, `search`, and `list` display close reasons
-and successors. [Cron](reference/cron.md) adds cross-project fleet reads and
-latest-run filters, portable export/import/copy bundles, local runtime
-heartbeats, batch run pruning, delivery and `--why` dispatch diagnostics,
-mutation receipts, separate `define` and `observe` team grants, and TUI
-archive/restore and 30-day run stats. This release also adds teammate
-contributor attribution, `notify_on_unblock` wakeups, `kata notify --follow-up`,
-configured-daemon pinning in `.kata.local.toml`, and faster keyed closes and
-comment verdict lookups. Read the [0.27.0 release notes](changelog.md#0270) for
-the schema 62 upgrade, built-in Granite migration, and contributor credits, and
-see [Updating Kata](get-started/install.md#updating-kata) for installation and
+Shared identity-mode servers now support [read-only tokens](reference/http-api.md#read-only-tokens)
+(schema 64), letting viewers browse issues from the CLI, TUI, and Web UI
+without write access. Agent handoffs and long reads get faster with
+`kata brief` / `kata_brief`, comment indexing and line wrapping for `--agent`
+output, and smarter, configurable duplicate checks on `kata create`.
+[Semantic search](guide/semantic-search.md) can be turned off from Settings
+without losing saved provider settings, switches local SQLite setups to a
+shared embeddings server with `kata daemon local-embeddings`, sends model
+prefixes automatically on named shared servers, runs local searches faster in
+ranked batches, and supports full-width PostgreSQL embeddings up to 16,000
+dimensions. [MCP](reference/mcp.md) adds `kata agent setup --mcp` for Claude
+Code and Codex, local stdio repository defaulting, `project#ref` results, and
+`kata_notify` guards. The CLI adds `kata projects meta`, `work.pr_state`,
+`kata ready --sort priority`, `kata edit --expected-content-revision`, and
+`--dry-run` alongside `--dry`. `kata tui` adds cron latest-run status
+filtering, latest issue comments, and AgentsView transcript links (with
+`[agentsview].former_urls`), while the [Web UI](guide/web-ui.md) pages
+**Logbook** 100 tasks at a time, reuses open rows on warm Delegated and Today
+visits, shows duplicate matches and hidden linked-task titles, folds **Today**
+into **Scheduled**, and adds retry buttons. Storage and
+[federation](operations/federation.md) add schema 63 and 65 indexes, SQLite
+read-pool separation, and cleaner relay recovery after restores and migrations.
+Read the [0.28.0 release notes](changelog.md#0280) for the schema 65 upgrade,
+named-server prefix rebuild, and contributor credits, and see
+[Updating Kata](get-started/install.md#updating-kata) for installation and
 federation upgrade guidance.
 
 ## Quickstart

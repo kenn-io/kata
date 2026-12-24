@@ -345,3 +345,11 @@ func TestRunner_EnvUserOverridable_NotForKata(t *testing.T) {
 		t.Fatalf("user env not visible: %q", out)
 	}
 }
+
+func TestBuildEnvDropsDaemonSession(t *testing.T) {
+	base := []string{"KATA_TRANSCRIPT_AGENT=starter", "KATA_TRANSCRIPT_SESSION_ID=starter", "CLAUDE_CODE_SESSION_ID=starter", "CODEX_THREAD_ID=starter", "codex_session_id=starter", "PATH=example"}
+	env := buildEnv(base, []string{"CODEX_THREAD_ID=hook"}, db.Event{}, AliasSnapshot{}, false)
+	if got := strings.Join(env, "\n"); strings.Contains(got, "=starter") || !strings.Contains(got, "CODEX_THREAD_ID=hook") || !strings.Contains(got, "PATH=example") {
+		t.Fatalf("unexpected hook environment: %v", env)
+	}
+}

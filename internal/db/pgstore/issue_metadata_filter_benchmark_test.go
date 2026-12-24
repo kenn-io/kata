@@ -68,7 +68,7 @@ func BenchmarkListAllIssuesMetaKey(b *testing.B) {
 	b.Logf("issues table: %d bytes", tableBytes)
 
 	// The parameters the daemon builds for the CLI command above
-	// (internal/daemon/handlers_issues.go): no status, no limit, newest first,
+	// (internal/daemon/issueapi/handlers_issues.go): no status, no limit, newest first,
 	// every project, one key-only metadata filter.
 	params := db.ListAllIssuesParams{
 		CreatedFirst: true,
