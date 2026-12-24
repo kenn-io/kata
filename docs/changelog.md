@@ -131,6 +131,16 @@ All notable changes to kata, grouped by release. Versioned releases start with
   starting the new binary. See
   [schema 71](development/postgres-migrations.md#schema-71-issue-sync-binding-identity)
   and the [PostgreSQL upgrade procedure](operations/postgres.md#upgrade-ceremony).
+- Read other writers' names and errors safely. `kata events`,
+  `kata audit closes`, `kata labels`, assignment, claim and lease results, and
+  error messages no longer pass terminal escape sequences through, which could
+  change your window title or clear the screen. `--json` output is unchanged.
+- Write long descriptions and comments in the TUI. Its text areas now
+  take up to 10,000 lines instead of refusing new ones past 99.
+- Read Persian and Indic words and joined emoji such as 👨‍💻 as written in
+  titles and in plain or `--agent` output. Descriptions and comments that Kata
+  formats as Markdown on a terminal still lose the joining characters. See
+  [Agent output](reference/agent-output.md).
 - Read an issue's brief even when its `context.paths` or `context.urls` isn't a
   list of strings. `kata brief` and the MCP `kata_brief` tool used to fail; they
   now leave out that list and show a warning naming the key. See

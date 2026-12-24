@@ -169,7 +169,7 @@ func printDestructive(cmd *cobra.Command, ref, verb string, bs []byte) error {
 				}
 			}
 			if m.Issue.ShortID != "" && m.Issue.Title != "" {
-				if _, err := fmt.Fprintf(out, "Issue: %s %s\n", cli.AgentValue(m.Issue.ShortID), cli.AgentValue(m.Issue.Title)); err != nil {
+				if _, err := fmt.Fprintf(out, "Issue: %s %s\n", cli.AgentValue(m.Issue.ShortID), cli.AgentText(m.Issue.Title)); err != nil {
 					return err
 				}
 			}
@@ -196,7 +196,7 @@ func printDestructive(cmd *cobra.Command, ref, verb string, bs []byte) error {
 				}
 			}
 			if b.PurgeLog.IssueTitle != "" {
-				if _, err := fmt.Fprintf(cmd.OutOrStdout(), "Issue: %s %s\n", cli.AgentValue(ref), cli.AgentValue(b.PurgeLog.IssueTitle)); err != nil {
+				if _, err := fmt.Fprintf(cmd.OutOrStdout(), "Issue: %s %s\n", cli.AgentValue(ref), cli.AgentText(b.PurgeLog.IssueTitle)); err != nil {
 					return err
 				}
 			}

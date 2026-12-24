@@ -355,7 +355,7 @@ func PrintMutationWithApplied(cmd *cobra.Command, bs []byte, applied *MutationCh
 		return err
 	}
 	if _, err := fmt.Fprintf(cmd.OutOrStdout(), "%s %s [%s]",
-		b.Issue.ShortID, textsafe.Line(b.Issue.Title), b.Issue.Status); err != nil {
+		b.Issue.ShortID, textsafe.ProseLine(b.Issue.Title), b.Issue.Status); err != nil {
 		return err
 	}
 	if showOwner {

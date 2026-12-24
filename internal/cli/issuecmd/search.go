@@ -338,11 +338,11 @@ func printSearchResults(cmd *cobra.Command, bs []byte, subjectProject string) er
 				cli.AgentOptionalRowField("reason", r.Issue.ClosedReason),
 				cli.AgentOptionalRowField("successor", &successor),
 				cli.AgentRowListField("matched", r.MatchedIn),
-				cli.AgentRowField("title", r.Issue.Title),
+				cli.AgentRowField("title", r.Issue.Title).Text(),
 				cli.AgentOptionalRowField("owner", r.Issue.Owner),
 				cli.AgentRowIntField("priority", r.Issue.Priority),
 				cli.AgentRowField("revision", fmt.Sprint(r.Issue.Revision)),
-				cli.AgentOptionalRowField("excerpt", &excerpt),
+				cli.AgentOptionalRowField("excerpt", &excerpt).Text(),
 				cli.AgentOptionalRowField("web_url", &r.WebURL),
 				cli.AgentOptionalRowField("comment", &r.MatchedComment.Handle),
 				cli.AgentOptionalRowField("comment_excerpt", &r.MatchedComment.Excerpt),
@@ -379,7 +379,7 @@ func printSearchResults(cmd *cobra.Command, bs []byte, subjectProject string) er
 	if b.Mode != "lexical" || b.Degraded {
 		header := "# mode=" + b.Mode
 		if b.Degraded {
-			header += " degraded: " + b.DegradedReason
+			header += " degraded: " + textsafe.Line(b.DegradedReason)
 		}
 		if _, err := fmt.Fprintln(cmd.OutOrStdout(), header); err != nil {
 			return err
@@ -410,8 +410,8 @@ func printSearchResults(cmd *cobra.Command, bs []byte, subjectProject string) er
 	}
 	for i, r := range b.Results {
 		if _, err := fmt.Fprintf(cmd.OutOrStdout(), "%-8s  "+scoreFmt+"  %-*s  %s  (%s)\n",
-			r.Issue.ShortID, r.Score, statusWidth, statuses[i],
-			textsafe.Line(r.Issue.Title),
+			textsafe.Line(r.Issue.ShortID), r.Score, statusWidth, statuses[i],
+			textsafe.ProseLine(r.Issue.Title),
 			strings.Join(r.MatchedIn, ",")); err != nil {
 			return err
 		}

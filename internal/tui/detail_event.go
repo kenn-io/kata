@@ -257,7 +257,7 @@ func eventChunkLines(e tuiclient.EventLogEntry, width int, isCursor bool, curren
 		lines = append(lines, closeDetailLines(e, width, current)...)
 	case "issue.soft_deleted":
 		if reason := payloadString(e, "reason"); reason != "" {
-			lines = append(lines, wrapDetailRow("  reason: ", sanitizeForLine(reason), width)...)
+			lines = append(lines, wrapDetailRow("  reason: ", sanitizeProseLine(reason), width)...)
 		}
 	}
 	return lines
@@ -277,7 +277,7 @@ func eventChunkLines(e tuiclient.EventLogEntry, width int, isCursor bool, curren
 func closeDetailLines(e tuiclient.EventLogEntry, width int, current map[string]metadata.Attachment) []string {
 	var out []string
 	if msg := payloadString(e, "message"); msg != "" {
-		out = append(out, wrapDetailRow("  message: ", sanitizeForLine(msg), width)...)
+		out = append(out, wrapDetailRow("  message: ", sanitizeProseLine(msg), width)...)
 	}
 	for _, line := range closeEvidenceSummaries(e, current) {
 		out = append(out, wrapDetailRow("  evidence: ", sanitizeForLine(line), width)...)

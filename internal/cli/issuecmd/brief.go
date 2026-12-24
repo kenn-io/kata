@@ -106,7 +106,7 @@ func printBrief(w io.Writer, packet *brief.Context, width int) error {
 	for _, issue := range packet.Issues {
 		if err := cli.WriteAgentKVRow(w,
 			cli.AgentRowField("kind", issue.Kind), cli.AgentRowField("ref", issue.Ref),
-			cli.AgentRowField("title", issue.Title), cli.AgentRowField("status", issue.Status),
+			cli.AgentRowField("title", issue.Title).Text(), cli.AgentRowField("status", issue.Status),
 			cli.AgentOptionalRowField("owner", issue.Owner),
 		); err != nil {
 			return err

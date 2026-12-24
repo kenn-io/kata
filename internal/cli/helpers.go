@@ -15,6 +15,8 @@ import (
 
 	"github.com/spf13/cobra"
 	gitcmd "go.kenn.io/kit/git/cmd"
+
+	"go.kenn.io/kata/internal/textsafe"
 )
 
 // Exit codes per spec §4.7.
@@ -200,6 +202,17 @@ func EmitJSON(w io.Writer, v any) error {
 		buf.Write(payload[1 : len(payload)-1])
 	}
 	buf.WriteString("}\n")
-	_, err = w.Write(buf.Bytes())
+	_, err = io.WriteString(w, JSONForDisplay(w, CurrentOutputMode(), buf.String()))
 	return err
+}
+
+// JSONForDisplay returns the JSON text to write to w. JSON escapes ESC but not
+// the C1 controls or direction overrides, so when a command prints JSON to a
+// person's terminal without being asked for it, those are removed. Output for
+// --json, a pipe or a file is unchanged.
+func JSONForDisplay(w io.Writer, mode OutputMode, text string) string {
+	if _, terminal := OutputTerminal(w); terminal && mode == OutputHuman {
+		return textsafe.Prose(text)
+	}
+	return text
 }

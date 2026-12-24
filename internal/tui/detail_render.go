@@ -141,7 +141,7 @@ func renderDocumentTitleStatus(width int, iss tuiclient.Issue) string {
 	prefix := subtleStyle.Render(fmt.Sprintf("#%s", iss.ShortID))
 	prefixW := runewidth.StringWidth(stripANSI(prefix)) + 2
 	titleBudget := max(width-prefixW-statusW-2, 1)
-	title := prefix + "  " + titleStyle.Render(truncate(sanitizeForDisplay(iss.Title), titleBudget))
+	title := prefix + "  " + titleStyle.Render(truncate(sanitizeProse(iss.Title), titleBudget))
 	return padLeftRightInside(title, status, width)
 }
 
@@ -233,7 +233,7 @@ func renderDocumentMetadata(
 		if msg != "" {
 			text += " - " + msg
 		}
-		rows = append(rows, truncate(metadataLabel("attention:")+" "+sanitizeForLine(text), width))
+		rows = append(rows, truncate(metadataLabel("attention:")+" "+sanitizeProseLine(text), width))
 	}
 	if len(iss.Labels) > 0 {
 		labelsBudget := width - runewidth.StringWidth("labels: ")
@@ -317,7 +317,7 @@ func parentDocumentText(parent *tuiclient.IssueRef) string {
 	if parent == nil {
 		return "none"
 	}
-	return fmt.Sprintf("#%s %s", parent.ShortID, sanitizeForDisplay(parent.Title))
+	return fmt.Sprintf("#%s %s", parent.ShortID, sanitizeProse(parent.Title))
 }
 
 // datesDocumentText renders a stored planning date as typed, "none" when unset.
@@ -425,7 +425,7 @@ func (dm detailModel) renderInfoLine(width int, chrome viewChrome, total, scroll
 	case chrome.sseStatus != sseConnected:
 		body = sseDegradedFlash(chrome.sseStatus)
 	case chrome.toast != nil:
-		body = chrome.toast.text
+		body = sanitizeProse(chrome.toast.text)
 	default:
 		if indicator := documentScrollIndicator(total, scroll, visible); indicator != "" {
 			body = rightAlignInside(indicator, titleBarInnerWidth(width))
@@ -622,7 +622,7 @@ func scrollToReveal(scroll, row, visible, total int) int {
 func renderHierarchySummary(width int, parent *tuiclient.IssueRef, children []tuiclient.Issue) string {
 	left := "Parent: -"
 	if parent != nil {
-		left = fmt.Sprintf("Parent: #%s %s", parent.ShortID, sanitizeForDisplay(parent.Title))
+		left = fmt.Sprintf("Parent: #%s %s", parent.ShortID, sanitizeProse(parent.Title))
 	}
 	right := "Children: " + childrenCountSummary(children)
 	rightW := runewidth.StringWidth(right)
@@ -705,7 +705,7 @@ func renderChildIssueRow(child tuiclient.Issue, selected bool, width int) string
 		padToWidth(marker, markerW),
 		padToWidth(fmt.Sprintf("#%s", child.ShortID), numW),
 		padToWidth(statusChip(child), statusW),
-		padToWidth(truncate(sanitizeForDisplay(child.Title), titleW), titleW),
+		padToWidth(truncate(sanitizeProse(child.Title), titleW), titleW),
 		padToWidth(truncate(sanitizeForDisplay(ownerText(child.Owner)), ownerW-1), ownerW),
 		padToWidth(humanizeRelative(child.UpdatedAt), updateW),
 	}

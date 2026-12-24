@@ -487,7 +487,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	if checked, ok := msg.(dateFilterCheckedMsg); ok {
 		if m.isCurrentDateFilterCheck(checked) && checked.err != nil {
-			m.list.status = checked.err.Error()
+			m.list.status = sanitizeProse(checked.err.Error())
 		}
 		return m, nil
 	}

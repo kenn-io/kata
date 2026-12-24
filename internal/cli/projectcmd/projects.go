@@ -423,8 +423,8 @@ func projectsMergeCmd() *cobra.Command {
 			for _, ext := range b.ShortIDExtensions {
 				if _, err := fmt.Fprintf(cmd.OutOrStdout(),
 					"extended %s#%s from %s to %s\n",
-					textsafe.Line(b.Target.Name), ext.PostMergeShortID,
-					ext.PreMergeShortID, ext.PostMergeShortID); err != nil {
+					textsafe.Line(b.Target.Name), textsafe.Line(ext.PostMergeShortID),
+					textsafe.Line(ext.PreMergeShortID), textsafe.Line(ext.PostMergeShortID)); err != nil {
 					return err
 				}
 			}

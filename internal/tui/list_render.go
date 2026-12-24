@@ -162,7 +162,7 @@ func (lm listModel) renderBodyArea(width, bodyRows int, chrome viewChrome) strin
 	case lm.loading:
 		body = statusStyle.Render("loading…")
 	case lm.err != nil:
-		body = errorStyle.Render(lm.err.Error())
+		body = errorStyle.Render(sanitizeProse(lm.err.Error()))
 	default:
 		body = lm.renderBody(width, bodyRows-1 /* header */, chrome)
 	}
@@ -306,7 +306,7 @@ func renderListInfoLine(width int, chrome viewChrome, lm listModel, dataBudget i
 	case chrome.sseStatus != sseConnected:
 		body = sseDegradedFlash(chrome.sseStatus)
 	case chrome.toast != nil:
-		body = chrome.toast.text
+		body = sanitizeProse(chrome.toast.text)
 	case lm.truncated:
 		body = fmt.Sprintf("showing first %d issues; refine filters or raise [tui] limit", lm.workingSetLimit())
 	default:
@@ -725,9 +725,9 @@ func renderToast(t *toast) string {
 		return ""
 	}
 	if t.level == toastError {
-		return errorStyle.Render(t.text)
+		return errorStyle.Render(sanitizeProse(t.text))
 	}
-	return toastStyle.Render(t.text)
+	return toastStyle.Render(sanitizeProse(t.text))
 }
 
 // renderChips returns one chip per active filter slot. Inactive
@@ -932,7 +932,7 @@ func buildRows(queueRows []queueRow, cursor, titleW int, narrow bool, chrome vie
 // In single-project scope the prefix is omitted — every row belongs to
 // the same project so repeating the name on every line is noise.
 func titleForRow(iss tuiclient.Issue, chrome viewChrome, titleW int) string {
-	clean := sanitizeForDisplay(iss.Title)
+	clean := sanitizeProse(iss.Title)
 	if chrome.scope.allProjects {
 		clean = projectPrefix(iss.ProjectID, chrome.projectsByID) + clean
 	}

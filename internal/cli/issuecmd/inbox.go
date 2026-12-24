@@ -284,14 +284,14 @@ func writeInboxAgentRow(w io.Writer, request inboxRequest, allProjects, oversize
 	if allProjects {
 		fields = append(fields, cli.AgentRowField("project", request.Project))
 	}
-	fields = append(fields, cli.AgentRowField("title", request.Title))
+	fields = append(fields, cli.AgentRowField("title", request.Title).Text())
 	if request.From != "" {
 		fields = append(fields, cli.AgentRowField("from", request.From), cli.AgentRowField("from_address", address))
 	}
 	if request.Teammate != "" {
 		fields = append(fields, cli.AgentRowField("teammate", request.Teammate))
 	}
-	fields = append(fields, cli.AgentRowField("message", request.Message))
+	fields = append(fields, cli.AgentRowField("message", request.Message).Text())
 	if request.Re != "" {
 		fields = append(fields, cli.AgentRowField("re", request.Re))
 	}
@@ -341,7 +341,7 @@ func printInbox(cmd *cobra.Command, recipient string, requests []inboxRequest, a
 			message = "from " + from + ": " + message
 		}
 		if _, err := fmt.Fprintf(cmd.OutOrStdout(), "%s  %s\n  %s\n",
-			textsafe.Line(request.Ref), textsafe.Line(request.Title), textsafe.Line(message)); err != nil {
+			textsafe.Line(request.Ref), textsafe.ProseLine(request.Title), textsafe.ProseLine(message)); err != nil {
 			return err
 		}
 	}

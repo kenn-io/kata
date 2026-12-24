@@ -12,6 +12,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"go.kenn.io/kata/internal/cli"
+	"go.kenn.io/kata/internal/textsafe"
 	kataclient "go.kenn.io/kata/pkg/client"
 	"go.kenn.io/kata/pkg/client/generated"
 )
@@ -168,7 +169,7 @@ func printClaimMutation(cmd *cobra.Command, bs []byte, requestedProject string) 
 	if !b.Changed {
 		owner := ""
 		if b.Issue.Owner != nil {
-			owner = *b.Issue.Owner
+			owner = textsafe.Line(*b.Issue.Owner)
 		}
 		_, err := fmt.Fprintf(cmd.OutOrStdout(), "%s already assigned to %s%s (no-op)\n",
 			b.Issue.ShortID, owner, cli.AssignmentExpirySuffix(b.Issue.AssignmentExpiresOn))
@@ -176,11 +177,11 @@ func printClaimMutation(cmd *cobra.Command, bs []byte, requestedProject string) 
 	}
 	owner := ""
 	if b.Issue.Owner != nil {
-		owner = *b.Issue.Owner
+		owner = textsafe.Line(*b.Issue.Owner)
 	}
 	if b.PreviousOwner != nil && *b.PreviousOwner != "" {
 		_, err := fmt.Fprintf(cmd.OutOrStdout(), "%s assigned to %s%s (was: %s)\n",
-			b.Issue.ShortID, owner, cli.AssignmentExpirySuffix(b.Issue.AssignmentExpiresOn), *b.PreviousOwner)
+			b.Issue.ShortID, owner, cli.AssignmentExpirySuffix(b.Issue.AssignmentExpiresOn), textsafe.Line(*b.PreviousOwner))
 		return err
 	}
 	_, err = fmt.Fprintf(cmd.OutOrStdout(), "%s assigned to %s%s\n",

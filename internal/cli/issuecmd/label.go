@@ -228,7 +228,7 @@ func NewLabelsCmd() *cobra.Command {
 				return nil
 			}
 			for _, c := range b.Labels {
-				if _, err := fmt.Fprintf(cmd.OutOrStdout(), "%-32s  %d\n", c.Label, c.Count); err != nil {
+				if _, err := fmt.Fprintf(cmd.OutOrStdout(), "%-32s  %d\n", textsafe.Line(c.Label), c.Count); err != nil {
 					return err
 				}
 			}
