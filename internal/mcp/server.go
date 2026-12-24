@@ -1274,8 +1274,8 @@ type MutationOutput struct {
 // BlockingCycleUndo contains arguments for removing the new link.
 type BlockingCycleUndo struct {
 	Ref             string   `json:"ref" jsonschema:"Issue to edit"`
-	RemoveBlocks    []string `json:"remove_blocks,omitempty" jsonschema:"Remove these blocked issues"`
-	RemoveBlockedBy []string `json:"remove_blocked_by,omitempty" jsonschema:"Remove these blockers"`
+	RemoveBlocks    []string `json:"remove_blocks,omitempty" jsonschema:"Issues this issue stops blocking"`
+	RemoveBlockedBy []string `json:"remove_blocked_by,omitempty" jsonschema:"Issues that stop blocking this issue"`
 }
 
 // BlockingCycleSummary starts with the added edge. The last issue blocks the first.

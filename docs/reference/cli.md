@@ -1290,28 +1290,29 @@ ULID. Adding a link to an archived project fails with a hint to unarchive the
 project first. The `--remove-*` flags work against archived or soft-deleted
 peers.
 
-If a new `--blocks` or `--blocked-by` link forms a visible cycle of open
-issues, the edit succeeds. None of those issues can become ready while the
-cycle stays open. Kata prints the path and an undo command on stderr. Keep
-the link if the cycle is intentional. The command names the project and
-uses both issues' ULIDs. It preserves explicit `--as` and `--teammate` flags,
-including `--teammate=`. If the cycle check times out, the edit still
-succeeds without a warning.
-A mounted host can require access to all projects to remove a link.
+If a new `--blocks` or `--blocked-by` link completes a cycle of open issues
+that you can see, the edit still succeeds. None of those issues can become
+ready until the cycle is broken. Kata prints the cycle and an undo command on
+stderr. Keep the link if the cycle is intentional. If the check fails or takes
+more than one second, Kata prints no warning.
 
-`--quiet` hides the hint and still prints the issue ref. Even with `--quiet`,
-`--json` includes `blocking_cycles` and a `blocking_cycle` entry in `hints`
-for each reported path. If an explicit `--as` value contains a control
-character, Kata shows the cycle but omits the undo command.
+The undo command names the project, uses both issues' ULIDs, and keeps explicit
+`--as` and `--teammate` flags, including `--teammate=`. If the `--as` value
+contains a control character, Kata shows the cycle without the command. A
+mounted host can require access to all projects to remove a link.
 
-If a follow-up `--comment` fails, the edit remains committed. Kata reports
-only the error and includes the cycle hint when available. If the comment
-response was interrupted, check the issue for the comment before retrying it.
+`--quiet` hides the hint on stderr. JSON output, with or without `--quiet`,
+instead includes `blocking_cycles` and a `blocking_cycle` entry in `hints` for
+each cycle.
 
-MCP's `kata_edit` returns `blocking_cycles` only for paths entirely within
-the server's startup scope. The web UI and TUI do not show this hint.
-Direct link creation (`POST …/links`), issue creation, and imports do not
-check for cycles.
+If a follow-up `--comment` fails, the edit remains committed. Kata prints the
+error, with any cycle hint, instead of the edit result. `--quiet` hides that
+hint except in JSON output. If the comment response was interrupted, check the
+issue for the comment before retrying.
+
+MCP's `kata_edit` returns `blocking_cycles` only for cycles entirely within the
+server's startup scope. The web UI and TUI do not show this hint. Direct link
+creation (`POST …/links`), issue creation, and imports do not check for cycles.
 
 ### Move between projects
 

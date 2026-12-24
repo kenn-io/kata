@@ -369,19 +369,21 @@ The field is omitted for retries, dry runs, unchanged closes, inaccessible
 parents, and when the advisory lookup fails.
 
 Starting in API `0.156.0`, a successful issue PATCH can include
-`blocking_cycles`. Each `path` starts with the blocker and blocked issue of
-a newly added link. Each issue blocks the next, and the last blocks the
-first. Each member includes the immutable `project_uid` of its project.
-The daemon reports up to one visible path per such link through open
-issues, as seen after commit. If two new links complete the same cycle,
-the daemon reports it once. Concurrent edits can change that result.
-Repeated links and paths through closed or hidden issues do not qualify.
-The search skips branches a mounted host denies. Each returned path must
-also be authorized together with all other paths in the response. The
-daemon omits the field if it finds no qualifying paths, a lookup fails,
-or the search exceeds its one-second budget. Creating a link
-with `POST /api/v1/projects/{project_id}/issues/{ref}/links`, as the TUI
-does, skips this check.
+`blocking_cycles`, which lists cycles of open issues completed by newly added
+blocking links. Each `path` starts with the new link's blocker, then the issue
+it blocks. Each issue blocks the next, and the last blocks the first. Each
+member includes its project's immutable `project_uid`.
+
+The daemon checks after commit, so concurrent edits can change the result. It
+reports at most one path per new link, and reports a cycle completed by two new
+links once. Links that already existed and paths through closed or hidden issues
+do not count. On a mounted host, the search skips issues in projects the host
+denies, and the host must also authorize all reported projects together.
+
+The daemon omits the field if it finds no cycle, a lookup or that authorization
+fails, or the check takes more than one second. Creating a link with
+`POST /api/v1/projects/{project_id}/issues/{ref}/links`, as the TUI does, skips
+the check.
 
 `api_schema_version` is **optional in the schema** even though current daemons
 always send it. A version-detection field has to survive version skew, so a
