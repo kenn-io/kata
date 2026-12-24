@@ -48,10 +48,14 @@ func FindLocalConfig(ctx context.Context, start string) (root, path string, ok b
 		}
 	}
 
-	if root, _, err := discoveryRoot(dir); err == nil {
-		dir = root
-	} else if !errors.Is(err, os.ErrNotExist) {
-		return "", "", false, err
+	if abs, err := filepath.Abs(dir); err == nil {
+		if resolved, err := pathresolve.EvalSymlinks(abs); err == nil && resolved != abs {
+			if root, _, err := discoveryRoot(dir); err == nil {
+				dir = root
+			} else if !errors.Is(err, os.ErrNotExist) {
+				return "", "", false, err
+			}
+		}
 	}
 
 	// Track the closest .kata.local.toml we see; only return it after

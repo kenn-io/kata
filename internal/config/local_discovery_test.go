@@ -360,7 +360,29 @@ func TestFindLocalConfigGitDiscoveryError(t *testing.T) {
 	if err := os.Symlink(marker, marker); err != nil {
 		t.Skipf("cannot create symlink: %v", err)
 	}
-	_, _, ok, err := FindLocalConfig(t.Context(), dir)
-	require.ErrorContains(t, err, marker)
+	link := filepath.Join(t.TempDir(), "workspace")
+	require.NoError(t, os.Symlink(dir, link))
+	_, _, ok, err := FindLocalConfig(t.Context(), link)
+	require.ErrorContains(t, err, filepath.Join(link, ".git"))
 	assert.False(t, ok)
+}
+
+func TestFindLocalConfigStopsAtWorkspaceBoundary(t *testing.T) {
+	parent, err := filepath.EvalSymlinks(t.TempDir())
+	require.NoError(t, err)
+	marker := filepath.Join(parent, ".git")
+	if err := os.Symlink(marker, marker); err != nil {
+		t.Skipf("cannot create symlink: %v", err)
+	}
+	dir := filepath.Join(parent, "workspace")
+	require.NoError(t, os.Mkdir(dir, 0o700))
+	writeLocalDiscoveryWorkspace(t, dir)
+	local := filepath.Join(dir, LocalConfigFilename)
+	require.NoError(t, os.WriteFile(local, nil, 0o600))
+
+	root, path, ok, err := FindLocalConfig(t.Context(), dir)
+	require.NoError(t, err)
+	require.True(t, ok)
+	assert.Equal(t, dir, root)
+	assert.Equal(t, local, path)
 }
