@@ -302,8 +302,9 @@ every part of a generated client matches the daemon.
 [Additive changes](#compatibility-expectations) don't get a version of their
 own, so `api_schema_version` can't tell you whether the daemon has one. Accept
 missing optional response fields, and handle errors from daemons that lack a
-newer endpoint or request input. Generate clients from the schema of your target
-release.
+newer endpoint or request body field. An older daemon ignores a query parameter
+it doesn't know, so you get a normal response. Generate clients from the schema
+of your target release.
 
 The first-party CLI checks `api_schema_version` before sending requests where an
 older daemon could ignore a filter and return unfiltered rows. Status-filtered
