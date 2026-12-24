@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/dbtest/beads"
 	"go.kenn.io/kata/internal/db/dbtest/claimnext"
 )
 
@@ -1452,12 +1453,12 @@ var storageScenarios = []scenario{
 	{
 		name:    "beads reimport expanded body",
 		methods: []string{"CreateProject", "ImportBatch", "ImportMappingBySource", "EditIssue", "IssueByID"},
-		run:     checkBeadsReimportExpandedBody,
+		run:     beads.ReimportExpandedBody,
 	},
 	{
 		name:    "beads reimport",
 		methods: []string{"CreateProject", "ImportBatch", "ImportMappingBySource", "CreateLink", "LinkByEndpoints", "DeleteLinkByID", "LinkByID", "ParentOf"},
-		run:     checkBeadsReimport,
+		run:     beads.Reimport,
 	},
 	{
 		name: "external import parent cycle",
