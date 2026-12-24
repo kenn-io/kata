@@ -16,10 +16,14 @@
     }, 1000)
     return () => clearInterval(timer)
   })
+  const age = $derived.by(() => {
+    void now
+    return formatRelativeTime(at)
+  })
 </script>
 
 {#if at}
-  <time datetime={at} title={new Date(at).toLocaleString()}>{(now, formatRelativeTime(at))}</time>
+  <time datetime={at} title={new Date(at).toLocaleString()}>{age}</time>
 {:else}
   Never
 {/if}
