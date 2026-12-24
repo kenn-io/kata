@@ -95,7 +95,7 @@ func newSpokeFleet(tb testing.TB, count int) *spokeFleet {
 		if fleet.beforeAnswer != nil {
 			fleet.beforeAnswer()
 		}
-		switch fleet.failureMode.Load() {
+		switch mode := fleet.failureMode.Load(); mode {
 		case 1:
 			http.Error(w, "hub failure", http.StatusInternalServerError)
 			return
@@ -105,8 +105,8 @@ func newSpokeFleet(tb testing.TB, count int) *spokeFleet {
 				_ = conn.Close()
 			}
 			return
-		case http.StatusBadGateway:
-			w.WriteHeader(http.StatusBadGateway)
+		case http.StatusBadGateway, http.StatusGatewayTimeout:
+			w.WriteHeader(int(mode))
 			return
 		case 3:
 			select {
@@ -234,7 +234,11 @@ func TestGatewayRetryAfterOnRegularPass(t *testing.T) {
 				retries.record(1, [32]byte{}, &HubStatusError{StatusCode: code, RetryAfter: wait}, 30*time.Second, now)
 				require.Equal(t, syncRetryUnavailable, retries.waiting(1, true))
 				retries.record(1, [32]byte{}, &HubStatusError{StatusCode: code}, 30*time.Second, now.Add(time.Minute))
-				require.Empty(t, retries.waiting(1, true))
+				if code == http.StatusGatewayTimeout {
+					require.Equal(t, syncRetryUnavailable, retries.waiting(1, true))
+				} else {
+					require.Empty(t, retries.waiting(1, true))
+				}
 				require.Equal(t, syncRetryUnavailable, retries.waiting(1, false))
 			})
 		}
@@ -270,7 +274,7 @@ func TestUnavailableFleetRetryAndRecovery(t *testing.T) {
 		name   string
 		mode   int32
 		status int
-	}{{"500", 1, http.StatusInternalServerError}, {"drop", 2, 0}, {"no response", 3, 0}} {
+	}{{"500", 1, http.StatusInternalServerError}, {"504", http.StatusGatewayTimeout, http.StatusGatewayTimeout}, {"drop", 2, 0}, {"no response", 3, 0}} {
 		t.Run(tc.name, func(t *testing.T) {
 			fleet := newSpokeFleet(t, 1)
 			project := fleet.projects[0]

@@ -327,7 +327,7 @@ func (s *SyncRetries) recordSchedule(projectID int64, identity, target [32]byte,
 }
 
 func fastHubFailure(status int, err error) bool {
-	return status == http.StatusBadGateway || status == http.StatusGatewayTimeout ||
+	return status == http.StatusBadGateway ||
 		status == 0 && (errors.Is(err, connRefused) || errors.Is(err, connReset))
 }
 
