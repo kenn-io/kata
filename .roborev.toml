@@ -20,9 +20,9 @@ Imports using `go.kenn.io/kata/...` are correct for this repository.
 
 ## Federation CLI is registered
 
-`cmd/kata/main.go` includes `newFederationCmd()` in the root command list,
-with implementation in `cmd/kata/federation.go` and lease subcommands in
-`cmd/kata/federation_lease.go`. `cmd/kata/main_test.go` pins that registration.
+`internal/cli/commands/commands.go` includes `newFederationCmd()` in the root command list,
+with implementation in `internal/cli/commands/federation.go` and lease subcommands in
+`internal/cli/commands/federation_lease.go`. `internal/cli/commands/commands_test.go` pins that registration.
 Do not flag public `kata federation ...` docs as advertising an unavailable
 command unless those registrations or tests are removed.
 

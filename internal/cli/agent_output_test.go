@@ -11,6 +11,9 @@ import (
 
 func agentOutputHome(t *testing.T, configTOML string) {
 	t.Helper()
+	for _, key := range []string{"OMPCODE", "KATA_AGENT_LINE_WIDTH", "KATA_AGENT_INDEX_THRESHOLD"} {
+		t.Setenv(key, "")
+	}
 	home := t.TempDir()
 	t.Setenv("KATA_HOME", home)
 	if configTOML != "" {

@@ -454,7 +454,7 @@ jobs:
       - name: Test ANSI screenshot normalizer
         run: python3 -m unittest discover -s docs/screenshots -p test_normalize_ansi.py
 
-      # Tests in a package run one at a time, so cmd/kata alone would set the length
+      # Tests in a package run one at a time, so internal/cli/commands alone would set the length
       # of this step. Run it in two processes beside the other packages.
       - name: Run tests
         env:
@@ -517,13 +517,13 @@ jobs:
               --rerun-fails-report "gotestsum/$name-reruns.txt" \
               --packages "$packages" -- -count=1 "$@"
           }
-          cli_package=$(go list ./cmd/kata)
+          cli_package=$(go list ./internal/cli/commands)
           # shellcheck disable=SC2086 # POSTGRES_PACKAGES holds several arguments.
           postgres_packages=$(go list $POSTGRES_PACKAGES)
           packages=$(go list ./... | grep -vxF -e "$cli_package" -e "$postgres_packages")
           shard='^Test[G-S]'
-          run_tests go-cli-1 ./cmd/kata -run "$shard" -skip "Postgres|$POSTGRES_TESTS" > "$RUNNER_TEMP/go-cli-1.log" 2>&1 & cli_1=$!
-          run_tests go-cli-2 ./cmd/kata -skip "$shard|Postgres|$POSTGRES_TESTS" > "$RUNNER_TEMP/go-cli-2.log" 2>&1 & cli_2=$!
+          run_tests go-cli-1 ./internal/cli/commands -run "$shard" -skip "Postgres|$POSTGRES_TESTS" > "$RUNNER_TEMP/go-cli-1.log" 2>&1 & cli_1=$!
+          run_tests go-cli-2 ./internal/cli/commands -skip "$shard|Postgres|$POSTGRES_TESTS" > "$RUNNER_TEMP/go-cli-2.log" 2>&1 & cli_2=$!
           failed=0
           run_tests go "$packages" -skip "$POSTGRES_TESTS" || failed=1
           # Most pull requests do not start the PostgreSQL job. Run what it would have run
@@ -532,7 +532,7 @@ jobs:
             export KATA_TEST_POSTGRES_AUTO_CONTAINER=0
             run_tests go-no-postgres "$POSTGRES_PACKAGES" || failed=1
             # Keep these packages aligned with the PostgreSQL job's single tests.
-            run_tests go-no-postgres-single "./cmd/kata ./internal/client ./internal/daemon/issueapi ./internal/federation
+            run_tests go-no-postgres-single "./internal/cli/commands ./internal/client ./internal/daemon/issueapi ./internal/federation
               ./internal/mcp ./internal/rootbridge" -run "Postgres|$POSTGRES_TESTS" || failed=1
           fi
           wait "$cli_1" || failed=1
@@ -671,7 +671,7 @@ jobs:
       - name: Compile shared test packages
         run: |
           mkdir -p "$RUNNER_TEMP/shared-tests"
-          for package in ./internal/daemon ./internal/db/pgstore ./cmd/kata; do
+          for package in ./internal/daemon ./internal/db/pgstore ./internal/cli/commands; do
             go test -c -o "$RUNNER_TEMP/shared-tests/" "$package"
           done
 
@@ -698,7 +698,7 @@ jobs:
           check native-agent-plugins go tool gotestsum --format pkgname-and-test-fails --format-icons text \
             --jsonfile gotestsum/native-agent-plugins.json --rerun-fails=2 \
             --rerun-fails-report gotestsum/native-agent-plugins-reruns.txt \
-            --packages ./cmd/kata -- -count=1 -v -run "$native_tests"
+            --packages ./internal/cli/commands -- -count=1 -v -run "$native_tests"
           # The merge queue leaves the stress tests to pull requests and main.
           # Cold CLI compilation inside the harness shares Go's package timeout.
           if [ "$GITHUB_EVENT_NAME" != merge_group ]; then
@@ -798,7 +798,7 @@ jobs:
           retention-days: 14
           if-no-files-found: ignore
 
-      # PostgreSQL tests in cmd/kata carry Postgres in their name or are in POSTGRES_TESTS.
+      # PostgreSQL tests in internal/cli/commands carry Postgres in their name or are in POSTGRES_TESTS.
       - name: Run PostgreSQL CLI tests and single tests
         env: *postgres-test-env
         run: >-
@@ -806,7 +806,7 @@ jobs:
           go tool gotestsum --format pkgname-and-test-fails --format-icons text
           --jsonfile "gotestsum/postgres-pg17-cli.json" --rerun-fails=2
           --rerun-fails-report "gotestsum/postgres-pg17-cli-reruns.txt"
-          --packages "./cmd/kata ./internal/client ./internal/daemon/issueapi ./internal/federation
+          --packages "./internal/cli/commands ./internal/client ./internal/daemon/issueapi ./internal/federation
           ./internal/mcp ./internal/rootbridge ./e2e" -- -count=1 -p 4 -run "Postgres|$POSTGRES_TESTS"
 
       - name: Upload PostgreSQL CLI test results
@@ -890,7 +890,7 @@ jobs:
           KATA_TEST_FAST_SQLITE: "1"
           GOGC: ${{ github.event_name == 'merge_group' && '100' || '400' }}
         run: |
-          cli_package=$(go list ./cmd/kata)
+          cli_package=$(go list ./internal/cli/commands)
           packages=$(go list ./... | grep -vx "$cli_package")
           env -u KATA_AUTH_TOKEN go tool gotestsum --format pkgname-and-test-fails --format-icons text \
             --jsonfile "gotestsum/windows.json" --rerun-fails=2 \
@@ -923,7 +923,7 @@ jobs:
             env -u KATA_AUTH_TOKEN go tool gotestsum --format pkgname-and-test-fails --format-icons text \
               --jsonfile "gotestsum/$name.json" --rerun-fails=2 \
               --rerun-fails-report "gotestsum/$name-reruns.txt" \
-              --packages ./cmd/kata -- -timeout 15m -vet=off "$@"
+              --packages ./internal/cli/commands -- -timeout 15m -vet=off "$@"
           }
           run_tests windows-cli-1 -run '^Test[A-C]' > "$RUNNER_TEMP/windows-cli-1.log" 2>&1 & cli_1=$!
           run_tests windows-cli-2 -run '^Test[D-H]' > "$RUNNER_TEMP/windows-cli-2.log" 2>&1 & cli_2=$!

@@ -8,7 +8,9 @@ documented.
 
 | Path | Responsibility |
 | --- | --- |
-| `cmd/kata` | CLI commands and output modes. |
+| `cmd/kata` | The main package. It only starts the CLI. |
+| `internal/cli` | What every command shares: global flags, output and error formats, the daemon client, and project and issue lookup. |
+| `internal/cli/commands` | The commands, and the root command that contains them. |
 | `internal/daemon` | The complete HTTP server, its OpenAPI document, and the routes that describe the daemon itself, such as health. |
 | `internal/daemon/httpd` | Server code that every route shares: configuration, auth, project authorization, and event publishing. |
 | `internal/daemon/*api` | One package for each area of routes, such as `issueapi`, `claimapi`, `cronapi`, `federationapi`, and `webapi`. |
@@ -101,7 +103,7 @@ Put tests that need a PostgreSQL database in a package of their own, so the Post
 
 Tests that start a server use `internal/testenv`. Each test package sets `testenv.NewServer` in an `init` function. Pass `testenv.Routes` only the route areas that the tests call, because Go reruns a test package when any package it imports changes. Use `daemon.NewServer` for tests of the whole server.
 
-`POSTGRES_PACKAGES` in [test.yml](https://github.com/kenn-io/kata/blob/main/.github/workflows/test.yml) lists the packages that the PostgreSQL job runs and the Go job leaves out. `POSTGRES_TESTS` does the same for single tests that remain in other packages, and `cmd/kata` tests with `Postgres` in their name are included too. Any other test that asks `internal/testenv` for PostgreSQL fails in the Go job, because it would run in no job. The Windows job has no database. It runs the SQLite cases in every package.
+`POSTGRES_PACKAGES` in [test.yml](https://github.com/kenn-io/kata/blob/main/.github/workflows/test.yml) lists the packages that the PostgreSQL job runs and the Go job leaves out. `POSTGRES_TESTS` does the same for single tests that remain in other packages, and `internal/cli/commands` tests with `Postgres` in their name are included too. Any other test that asks `internal/testenv` for PostgreSQL fails in the Go job, because it would run in no job. The Windows job has no database. It runs the SQLite cases in every package.
 
 On your machine these tests start a container, or use the server in `KATA_TEST_POSTGRES_DSN`. They skip when neither is available.
 
@@ -402,7 +404,7 @@ too.
 When changing behavior:
 
 - update CLI help when flags or contracts change;
-  `go test ./cmd/kata -run 'TestHelp'` parses every
+  `go test ./internal/cli/commands -run 'TestHelp'` parses every
   advertised command without running it;
 - update `README.md` if the project overview or quickstart changes;
 - update `docs/` for public user/operator behavior;
