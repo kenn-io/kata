@@ -396,15 +396,15 @@ func TestBridgeErrorsKeepStableSafeEnvelopes(t *testing.T) {
 
 func TestBridgePausedRunHeading(t *testing.T) {
 	clitest.ResetFlags(t)
-	for _, reason := range []string{"external_root_deleted", "external_root_missing", "connector_removed"} {
-		cmd := newBridgeShowCmd()
-		var out strings.Builder
-		cmd.SetOut(&out)
-		run := generated.ExternalRootRunOut{Paused: true, Bridge: generated.ExternalRootBridgeOut{PausedReason: &reason}}
-		require.NoError(t, printBridgeRun(cmd, nil, run))
-		line, _, _ := strings.Cut(out.String(), "\n")
-		assert.Equal(t, "Bridge paused.", line)
-	}
+	reason := "external_connector_missing"
+	cmd := newBridgeShowCmd()
+	var out strings.Builder
+	cmd.SetOut(&out)
+	run := generated.ExternalRootRunOut{Paused: true, Bridge: generated.ExternalRootBridgeOut{PausedReason: &reason}}
+	require.NoError(t, printBridgeRun(cmd, nil, run))
+	line, _, _ := strings.Cut(out.String(), "\n")
+	assert.Equal(t, "Bridge paused.", line)
+	assert.Contains(t, out.String(), "Paused reason: "+reason+"\n")
 }
 
 func TestBridgePausedRunAgentReason(t *testing.T) {

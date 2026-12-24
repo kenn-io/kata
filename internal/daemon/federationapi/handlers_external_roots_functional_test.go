@@ -26,7 +26,6 @@ import (
 	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/rootbridge"
-	"go.kenn.io/kata/internal/testenv"
 	"go.kenn.io/kata/pkg/connector"
 )
 
@@ -956,12 +955,5 @@ func TestExternalRootCommandErrors(t *testing.T) {
 	_, _, err = f.store.UnbindExternalRootBinding(t.Context(), db.ExternalRootActionParams{BindingID: binding.ID, Actor: "operator"})
 	require.NoError(t, err)
 	checkHolder(f.server.URL, ref)
-	server := testenv.NewServer(httpd.Config{DB: f.store, ExternalRootService: f.service, ExternalRootRegistry: f.registry, HostAccess: daemontest.CommentProjectHostAccess{DeniedProjectID: f.target.ID}})
-	t.Cleanup(func() { require.NoError(t, server.Close()) })
-	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		ctx := httpd.WithPrincipal(r.Context(), httpd.Principal{Kind: httpd.PrincipalHost, Subject: "host-user", Actor: "operator"})
-		server.Handler().ServeHTTP(w, r.WithContext(ctx))
-	}))
-	t.Cleanup(ts.Close)
-	checkHolder(ts.URL, "another issue")
+	checkHolder(f.deniedTargetServer(t).URL, "another issue")
 }
