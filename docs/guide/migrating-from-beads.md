@@ -193,11 +193,13 @@ upgrade Kata, including the daemon, and run the import again from the same Beads
 workspace. It replaces the wrong `blocks` links with `parent` or `related` links.
 
 Issues imported by an earlier Kata version may have the Beads creator as owner
-instead of the assignee. Importing again may not correct this, so check the
-owners afterwards and fix any wrong ones with `kata assign <issue-ref> <owner>`
-or `kata unassign <issue-ref>`. Importing again can also replace or remove an
-owner you set in Kata, or release a claim, so note those before you import and
-restore them afterwards.
+instead of the assignee. After v0.28.0 or older, the first import with a newer
+version corrects only issues that changed in Beads and have an assignee. Others
+stay wrong until their assignee changes in Beads, so check owners and fix them
+with `kata assign <issue-ref> <owner>` or `kata unassign <issue-ref>`. Before
+importing again, note links you removed, owners you set, and claims in Kata, and
+redo them afterwards. The import can undo them on issues that changed in Beads,
+or on unchanged ones last imported by a development build made after v0.28.0.
 
 ## Not the same as a kata backup
 
