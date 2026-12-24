@@ -810,9 +810,12 @@ another. A hub that hangs can therefore delay other syncs by one request timeout
 
 After no answer, or a `502` or `504` without `Retry-After`, the next scheduled
 pass tries again, even if less than a full interval has gone by since the
-failure. For other responses, the wait doubles after each failure of the same
-kind, and Kata subtracts up to a quarter at random so spokes spread out their
-retries.
+failure. These waits don't grow, so sync resumes within about one interval of
+the hub's return. The cost is more requests to a hub that is down: with 50
+projects and the default 30-second interval, up to about 6,000 tries an hour.
+
+For other responses, the wait doubles after each failure of the same kind, and
+Kata subtracts up to a quarter at random so spokes spread out their retries.
 
 A `Retry-After` hint, in seconds or as an HTTP date, sets the shortest wait and
 is capped at one hour. When a turn gets several hints, the longest one counts,
