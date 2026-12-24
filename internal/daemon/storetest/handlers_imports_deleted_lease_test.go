@@ -77,6 +77,10 @@ func TestImportDeletedIssueAsksHubForLease(t *testing.T) {
 							Holder: db.ClaimPrincipal{HolderInstanceUID: peer, Holder: "other"},
 							Claim:  &db.IssueClaim{ClaimUID: claimUID, IssueUID: issue.UID, Holder: "other", HolderInstanceUID: peer, ClaimKind: "hard", AcquiredAt: now, UpdatedAt: now, Revision: 1}}))
 					}
+					// The hub has every event, so "not found" cannot mean that it still waits for them.
+					latest, err := backend.store.MaxEventID(ctx)
+					require.NoError(t, err)
+					require.NoError(t, backend.store.AdvanceFederationPushCursor(ctx, project.ID, latest))
 					deleted, _, _, err := backend.store.SoftDeleteIssue(ctx, issue.ID, "other", "")
 					require.NoError(t, err)
 
