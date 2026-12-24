@@ -10567,14 +10567,20 @@ type UISnapshotResponseBody struct {
 	Collection  []UIIssue `json:"collection" validate:"required"`
 
 	// CollectionLinks Every link between two issues the principal can read (non-deleted issues in non-archived projects) that has at least one endpoint in collection, regardless of the collection's view, project_uid, status, owner, label, relationship, text, local_date, time_zone, or limit parameters. Count parent links whose to_issue_uid is a collection issue to get its children: from_status gives each child's status, and the open and total counts equal child_counts from GET /api/v1/issues for the same principal at the same cursor (an absent child_counts means zero).
-	CollectionLinks []UILink             `json:"collection_links" validate:"required"`
-	ContractVersion string               `json:"contract_version" validate:"required"`
-	Cursor          int64                `json:"cursor"`
-	Descendants     *UIDescendants       `json:"descendants,omitempty"`
-	Graph           *UIGraph             `json:"graph,omitempty"`
-	Origin          string               `json:"origin" validate:"required"`
-	OriginStable    bool                 `json:"origin_stable"`
-	Selected        *UISelectedAuthority `json:"selected,omitempty"`
+	CollectionLinks []UILink       `json:"collection_links" validate:"required"`
+	ContractVersion string         `json:"contract_version" validate:"required"`
+	Cursor          int64          `json:"cursor"`
+	Descendants     *UIDescendants `json:"descendants,omitempty"`
+	Graph           *UIGraph       `json:"graph,omitempty"`
+
+	// ListReused When true, catalog, collection, and collection_links are empty arrays. Keep those fields from the matching list.
+	ListReused *bool `json:"list_reused,omitempty"`
+
+	// ListVersion Opaque validator for this list across issue selections.
+	ListVersion  *string              `json:"list_version,omitempty"`
+	Origin       string               `json:"origin" validate:"required"`
+	OriginStable bool                 `json:"origin_stable"`
+	Selected     *UISelectedAuthority `json:"selected,omitempty"`
 }
 
 func (u UISnapshotResponseBody) Validate() error {

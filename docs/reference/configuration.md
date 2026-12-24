@@ -317,6 +317,41 @@ dedicated `kata` schema, prepares it under an advisory lock, and never uses
 shells and scripts keep using their explicit database path after the
 config-file key is introduced.
 
+In `config.toml`, write a SQLite `dsn` as an absolute path or start it with
+`~/`, which means your home folder. Both forms also work after `sqlite://`:
+
+```toml
+[storage]
+dsn = "~/kata-data/kata.db"
+```
+
+Kata refuses a relative path such as `kata.db`, because it would name a
+different file depending on the folder you start the daemon from. If an older
+version accepted your relative path, your database is in the folder that daemon
+was started from. Set `dsn` to the full path of that file, such as
+`/home/ana/work/kata.db`. This rule doesn't apply to `KATA_DSN` or `KATA_DB`,
+which still accept relative paths.
+
+### Moving a database behind a link
+
+The path to your SQLite database can go through a link. Kata names the daemon's
+folder, `<KATA_HOME>/runtime/<storage-id>/`, after the database's real location,
+so pointing the link somewhere else changes the storage ID. That folder holds
+the database's key files, which Kata doesn't move for you.
+
+To move a database and keep its keys:
+
+1. Run `kata daemon diagnose --json` and note `storage_id`.
+2. Stop the daemon with `kata daemon stop`.
+3. Move the database file, along with its `-wal` and `-shm` files if they exist,
+   and point the link at the new location.
+4. Run `kata daemon diagnose --json` again and note the new `storage_id`.
+5. Copy `mcp-events.key` and `federation-root.key`, if you have them, from
+   `<KATA_HOME>/runtime/<old storage_id>/` to
+   `<KATA_HOME>/runtime/<new storage_id>/`. Create the new folder if it doesn't
+   exist, and keep the folder and keys readable only by you.
+6. Start the daemon with `kata daemon start`.
+
 ### SQLite writer waiting
 
 When several clients write through one daemon, local writers wait in a

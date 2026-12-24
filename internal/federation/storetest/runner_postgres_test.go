@@ -10,7 +10,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/db/pgstore"
 	"go.kenn.io/kata/internal/federation"
-	"go.kenn.io/kata/internal/testenv"
+	"go.kenn.io/kata/internal/testenv/pgenv"
 )
 
 func TestPostgresFederationRunnersElectOneLeaderPerSchema(t *testing.T) {
@@ -18,7 +18,7 @@ func TestPostgresFederationRunnersElectOneLeaderPerSchema(t *testing.T) {
 		t.Skip("requires postgres testcontainer")
 	}
 	ctx := t.Context()
-	dsn, cleanup := testenv.NewPostgresContainer(t, ctx)
+	dsn, cleanup := pgenv.NewPostgresContainer(t, ctx)
 	t.Cleanup(cleanup)
 
 	const schema = "federation_runner_lease"
@@ -81,7 +81,7 @@ func TestPostgresFederationRunnerRecoversAfterLeaseSessionLoss(t *testing.T) {
 		t.Skip("requires postgres testcontainer")
 	}
 	ctx := t.Context()
-	dsn, cleanup := testenv.NewPostgresContainer(t, ctx)
+	dsn, cleanup := pgenv.NewPostgresContainer(t, ctx)
 	t.Cleanup(cleanup)
 
 	const schema = "federation_runner_failover"

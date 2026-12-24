@@ -74,13 +74,18 @@ func ResolveLocalProfileForClient(entry CatalogDaemonConfig, clientToken string)
 	dsn := cfg.Storage.DSN
 	if dsn == "" {
 		dsn = filepath.Join(entry.Home, "kata.db")
+	} else {
+		dsn, err = configuredDSN(dsn)
+		if err != nil {
+			return LocalProfileConfig{}, fmt.Errorf("daemon %q: %s: %w", entry.Name, filepath.Join(entry.Home, "config.toml"), err)
+		}
 	}
 	identity, err := localProfileStorageIdentity(dsn)
 	if err != nil {
 		return LocalProfileConfig{}, fmt.Errorf("daemon %q: %w", entry.Name, err)
 	}
 	storageID := DBHash(dsn)
-	if strings.HasPrefix(dsn, "postgres://") || strings.HasPrefix(dsn, "postgresql://") {
+	if IsPostgresDSN(dsn) {
 		schema := cfg.Storage.Postgres.Schema
 		if schema == "" {
 			schema = "kata"
@@ -94,12 +99,8 @@ func ResolveLocalProfileForClient(entry CatalogDaemonConfig, clientToken string)
 // Explicit single-target URLs allow identity inspection and child startup to
 // agree without reparsing a credential-free URL through ambient libpq settings.
 func localProfileStorageIdentity(dsn string) (string, error) {
-	if !strings.HasPrefix(dsn, "postgres://") && !strings.HasPrefix(dsn, "postgresql://") {
-		path := strings.TrimPrefix(dsn, "sqlite://")
-		if !filepath.IsAbs(path) {
-			return "", fmt.Errorf("local profile SQLite storage must be an absolute path")
-		}
-		return path, nil
+	if !IsPostgresDSN(dsn) {
+		return strings.TrimPrefix(dsn, "sqlite://"), nil
 	}
 	u, err := url.Parse(dsn)
 	if err != nil || ambiguousUserinfo(u) {
@@ -251,7 +252,7 @@ func LocalProfileEnvironment(profile LocalProfileConfig, autostart bool) ([]stri
 	values["KATA_HOME"] = profile.Home
 	if profile.DSN != "" {
 		values["KATA_DSN"] = profile.DSN
-		if strings.HasPrefix(profile.DSN, "postgres://") || strings.HasPrefix(profile.DSN, "postgresql://") {
+		if IsPostgresDSN(profile.DSN) {
 			schema := profile.Config.Storage.Postgres.Schema
 			if schema == "" {
 				schema = "kata"

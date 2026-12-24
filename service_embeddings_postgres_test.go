@@ -16,12 +16,13 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata"
 	"go.kenn.io/kata/internal/testenv"
+	"go.kenn.io/kata/internal/testenv/pgenv"
 	"go.kenn.io/kata/pkg/client/generated"
 )
 
 func TestServicePostgresEmbeddingSearch(t *testing.T) {
 	ctx := t.Context()
-	dsn, cleanup := testenv.NewPostgresWithPgvectorContainer(t, ctx)
+	dsn, cleanup := pgenv.NewPostgresWithPgvectorContainer(t, ctx)
 	t.Cleanup(cleanup)
 	var providerCalls atomic.Int32
 	var deniedTextCalls atomic.Int32
@@ -156,7 +157,7 @@ func searchTitles(ctx context.Context, server *httptest.Server, projectID int64,
 
 func TestServicePostgresCommentSearch(t *testing.T) {
 	ctx := t.Context()
-	dsn, cleanup := testenv.NewPostgresWithPgvectorContainer(t, ctx)
+	dsn, cleanup := pgenv.NewPostgresWithPgvectorContainer(t, ctx)
 	t.Cleanup(cleanup)
 	endpoint := testenv.NewEmbeddingServer(t, func(text string) []float32 {
 		if text == "avoid overload" || text == "use bounded concurrency" {

@@ -17,7 +17,7 @@ import (
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/pgstore"
 	"go.kenn.io/kata/internal/embedding"
-	"go.kenn.io/kata/internal/testenv"
+	"go.kenn.io/kata/internal/testenv/pgenv"
 	"go.kenn.io/kata/internal/vector"
 )
 
@@ -27,7 +27,7 @@ func TestVectorCatalogMigrationPreservesVectors(t *testing.T) {
 	}
 	pgstore.ParallelTestSlot(t)
 	ctx := t.Context()
-	dsn, cleanup := testenv.NewPostgresWithPgvectorContainer(t, ctx)
+	dsn, cleanup := pgenv.NewPostgresWithPgvectorContainer(t, ctx)
 	t.Cleanup(cleanup)
 	store, err := pgstore.OpenWithConfig(ctx, dsn, pgstore.Config{Schema: "vector_upgrade", SchemaMode: pgstore.SchemaModeBootstrap})
 	require.NoError(t, err)
@@ -152,7 +152,7 @@ func TestCommentVectorCatalogMigration(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			pgstore.ParallelTestSlot(t)
 			ctx := t.Context()
-			dsn, cleanup := testenv.NewPostgresContainer(t, ctx)
+			dsn, cleanup := pgenv.NewPostgresContainer(t, ctx)
 			t.Cleanup(cleanup)
 			admin, err := sql.Open("pgx", dsn)
 			require.NoError(t, err)

@@ -21,6 +21,10 @@ func init() {
 }
 
 func TestMain(m *testing.M) {
+	realdaemon.PlayProgram(realdaemon.Programs{
+		"kata":           realdaemon.KataProgram(testCommands, "v0.1.0", ""),
+		"leave-provider": leaveProviderProgram,
+	})
 	clitest.PrepareEnvironment()
 	os.Exit(realdaemon.RunTests(m))
 }
