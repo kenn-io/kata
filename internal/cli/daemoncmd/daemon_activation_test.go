@@ -124,7 +124,7 @@ func TestSocketActivationStoppedAdvice(t *testing.T) {
 		out, _, err := clitest.ExecuteRootCapture(t, t.Context(), "daemon", "diagnose", "--json")
 		require.NoError(t, err)
 		assertDiagnosticState(t, out, "stopped_local_profile")
-		require.Contains(t, out, "systemctl --user start kata-managed.service")
+		require.Contains(t, out, "systemctl --user start kata-managed.socket kata-managed.service")
 		require.NotContains(t, out, "kata daemon recover")
 	})
 	for _, args := range [][]string{{"daemon", "diagnose"}, {"health"}} {
@@ -137,7 +137,7 @@ func TestSocketActivationStoppedAdvice(t *testing.T) {
 			if err != nil {
 				message += err.Error()
 			}
-			require.Contains(t, message, "systemctl --user start kata-managed.service")
+			require.Contains(t, message, "systemctl --user start kata-managed.socket kata-managed.service")
 			require.NotContains(t, message, "kata daemon start")
 		})
 	}

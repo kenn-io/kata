@@ -14,10 +14,11 @@ All notable changes to kata, grouped by release. Versioned releases start with
   profile's daemon if one is still running, and the commands that upgrade the
   database. `kata daemon restart` no longer starts a daemon in the current home
   when none is running there and the selected profile uses a different home. It
-  now reports an error that names the profile's home.
+  now reports an error that names the profile's home and says to run
+  `kata daemon diagnose`.
 - See how to start Kata when systemd manages its daemon through a socket and it
   is stopped. `kata daemon status`, `locate`, `diagnose`, and `kata health` now
-  say to start the systemd service. They used to suggest `kata daemon start`
+  say to start its socket and service units. They used to suggest `kata daemon start`
   or `kata daemon recover`, which can't start the daemon in that setup.
 - Read an issue's brief even when its `context.paths` or `context.urls` isn't a
   list of strings. `kata brief` and the MCP `kata_brief` tool used to fail; they

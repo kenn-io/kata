@@ -572,6 +572,9 @@ func StoppedHomeAdvice(ctx context.Context, home, fallback string) string {
 	return fallback
 }
 
+// ProfileEnvAdvice names the inherited variables to clear before administering a profile's home.
+const ProfileEnvAdvice = "unset every KATA_* variable except KATA_HOME and the credential variables the profile's config.toml uses"
+
 const postgresMigrateAdvice = "kata storage postgres migrate (if the daemon uses a separate runtime role, set KATA_DSN to the schema-owner URL for this command only)"
 
 // WithDiagnosisAction adds the next step for the diagnosed state.
@@ -605,7 +608,7 @@ func WithDiagnosisAction(ctx context.Context, result DaemonDiagnosis) DaemonDiag
 		result.NextAction = "project UID assertion requires readable local storage; restore it or select its pinned local profile"
 	case "version_mismatch":
 		if result.Kind == "local_profile" && result.SchemaVersion > 0 && result.SchemaVersion < db.CurrentSchemaVersion() {
-			result.NextAction = "this profile's database has an older schema; to upgrade it, set KATA_HOME to " + result.Home + " and unset KATA_DSN, KATA_DB, and KATA_POSTGRES_* (they override that home's database settings), then "
+			result.NextAction = "this profile's database has an older schema; to upgrade it, set KATA_HOME to " + result.Home + " and " + ProfileEnvAdvice + ", then "
 			if mode, _ := config.ReadSocketActivationForHome(ctx, result.Home); mode == "systemd" {
 				result.NextAction += "stop the systemd socket and service units that run this home's daemon"
 				if result.PostgresValidate {

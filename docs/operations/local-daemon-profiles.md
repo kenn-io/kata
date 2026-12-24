@@ -129,8 +129,8 @@ them.
 | State | Action |
 | --- | --- |
 | `ready` | Continue using the selected daemon. |
-| `stopped_local_profile` | Run `daemon recover` to check and reach that existing profile. If autostart is disabled, start it through its service manager. If systemd starts it through a socket, start its service unit instead. |
-| `local_stopped` | Start the current home explicitly, or its service unit if systemd starts it through a socket. It is not a pinned profile. |
+| `stopped_local_profile` | Run `daemon recover` to check and reach that existing profile. If autostart is disabled, start it through its service manager. If systemd starts it through a socket, start its socket and service units instead. |
+| `local_stopped` | Start the current home explicitly, or its socket and service units if systemd starts it through a socket. It is not a pinned profile. |
 | `local_unreachable` | Check the process evidence in `message` and follow any recovery guidance in `next_action`. If no process evidence is available, inspect transport and credentials. |
 | `selection_error` | Repair routing with `daemon diagnose`; status retains the current-home process list. |
 | `missing_profile_storage` | Restore access to the profile's existing storage. |
@@ -150,8 +150,10 @@ it requires the current binary's exact schema version.
 
 To upgrade a profile whose database has an older schema:
 
-1. Set `KATA_HOME` to the profile's home. Unset `KATA_DSN`, `KATA_DB`, and
-   `KATA_POSTGRES_*`, which would point Kata at a different database.
+1. Set `KATA_HOME` to the profile's home. Unset every `KATA_*`
+   variable except `KATA_HOME` and the credential variables the profile's
+   `config.toml` uses. The others can point Kata at a different database or give
+   the daemon the wrong token.
 2. Run `kata daemon stop` with the new binary.
 3. In PostgreSQL validate mode, run `kata storage postgres migrate`. If the
    daemon uses a separate runtime role, set `KATA_DSN` to the schema-owner URL
@@ -223,8 +225,8 @@ KATA_HOME=/absolute/work-home kata daemon stop
 If the selected home's `socket_activation`
 setting delegates ownership to a service manager, neither implicit startup nor
 profile recovery may replace it. Use the manager to start or restart that home.
-For a stopped profile, start the service unit rather than only the socket, so
-Kata can find the daemon while the profile stays selected. See
+For a stopped profile, start both the socket and service units, so Kata can find
+the daemon while the profile stays selected. See
 [Unix socket activation](socket-activation.md).
 
 These home administration commands, along with restart, reload, and logs, reject

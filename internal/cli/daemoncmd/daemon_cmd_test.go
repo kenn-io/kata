@@ -4618,19 +4618,14 @@ instance_uid = "01HZZZZZZZZZZZZZZZZZZZZZ01"
 				return
 			}
 			require.ErrorContains(t, err, profile)
-			if scenario == "different home" {
-				require.ErrorContains(t, err, "KATA_HOME")
-				return
+			for _, want := range []string{
+				"run kata daemon diagnose with the profile selected and follow its next step",
+				"only if it reports ready",
+				"unset every KATA_* variable except KATA_HOME and the credential variables",
+			} {
+				assert.Contains(t, err.Error(), want)
 			}
 			assert.NotContains(t, err.Error(), "kata daemon restart")
-			switch scenario {
-			case "systemd":
-				require.ErrorContains(t, err, "systemd")
-			case "missing home":
-				assert.Contains(t, err.Error(), "restore")
-				assert.Contains(t, err.Error(), "kata daemon diagnose")
-				assert.NotContains(t, err.Error(), "set KATA_HOME")
-			}
 		})
 	}
 }
