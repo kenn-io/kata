@@ -173,21 +173,21 @@ describe('IssueProperties', () => {
       '2027-01-15',
       '2027-01-22[Asia/Tokyo]',
     ],
-    // A value saved on another day than the one shown still gets the picked day.
+    // Picking January 22 in the viewer’s zone moves the saved day to January 23.
     [
       'deadline_on',
       'Edit due date',
       '2027-01-15T09:00[Asia/Tokyo]',
       '2027-01-14',
-      '2027-01-22T09:00[Asia/Tokyo]',
+      '2027-01-23T09:00[Asia/Tokyo]',
     ],
-    ['deadline_on', 'Edit due date', '2027-01-15T00:30:00Z', '2027-01-14', '2027-01-22T00:30:00Z'],
+    ['deadline_on', 'Edit due date', '2027-01-15T00:30:00Z', '2027-01-14', '2027-01-23T00:30:00Z'],
     [
       'scheduled_on',
       'Edit scheduled',
       '2027-01-15T00:30:00.5Z',
       '2027-01-14',
-      '2027-01-22T00:30:00.5Z',
+      '2027-01-23T00:30:00.5Z',
     ],
     ['deadline_on', 'Edit due date', '2027-01-15T9:00', '2027-01-15', '2027-01-22T9:00'],
     // A value whose time or zone can't be read is replaced whole.

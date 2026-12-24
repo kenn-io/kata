@@ -319,7 +319,7 @@
     const mutationUID = uid()
     const generation = draftResetGeneration
     const ok = await onPatchMetadata(mutationUID, {
-      [key]: value === '' ? null : redate(issue.issue.metadata[key], value),
+      [key]: value === '' ? null : redate(issue.issue.metadata[key], shown, value),
     })
     if (ok) scheduleAcceptedReset(property, mutationUID, generation)
   }
