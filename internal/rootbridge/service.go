@@ -447,7 +447,7 @@ func (s *Service) MapField(ctx context.Context, params MapFieldParams) (db.Exter
 	params.ExternalField = strings.TrimSpace(params.ExternalField)
 	codec, ok := s.fieldCodecs[params.KataField]
 	if !ok {
-		return db.ExternalFieldMapping{}, s.unsupportedKataField(params.KataField)
+		return db.ExternalFieldMapping{}, fmt.Errorf("%w: unsupported Kata field", db.ErrExternalFieldMappingValidation)
 	}
 	instance, err := s.requireInstance(params.ConnectorInstance)
 	if err != nil {

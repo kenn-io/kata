@@ -443,10 +443,6 @@ func printBridgeRun(cmd *cobra.Command, raw []byte, run generated.ExternalRootRu
 	heading := "Reconciled bridge."
 	if run.Paused {
 		heading = "Bridge paused."
-		switch cli.OptionalExternalString(run.Bridge.PausedReason) {
-		case "external_root_deleted", "external_root_missing":
-			heading = "Bridge paused: the external root was not found or was deleted."
-		}
 	}
 	if _, err := fmt.Fprintf(cmd.OutOrStdout(),
 		"%s\nRoot updated: %t\nComments created: %d\nComments edited: %d\nField conflicts: %d\nCompletion requests: %d\nReopen requests: %d\nPaused: %t\n",
