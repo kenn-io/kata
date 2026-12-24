@@ -27,7 +27,7 @@ import (
 // DaemonDiagnosis contains operational identity, never authentication secrets.
 type DaemonDiagnosis struct {
 	StatusReason        string `json:"-"`
-	PostgresValidate    bool   `json:"-"`
+	Postgres            bool   `json:"-"`
 	State               string `json:"state"`
 	Message             string `json:"message,omitempty"`
 	ProjectState        string `json:"project_state,omitempty"`
@@ -246,7 +246,7 @@ func DiagnoseDaemonSelection(
 		if result.SchemaVersion != db.CurrentSchemaVersion() {
 			result.State = "version_mismatch"
 			backend, _ := storeopen.BackendForDSN(dsn)
-			result.PostgresValidate = backend == storeopen.BackendPostgres && profile.Config.Storage.Postgres.IsValidateMode()
+			result.Postgres = backend == storeopen.BackendPostgres
 			if live, _, err := ProbeDaemonSelection(ctx, result, selection); err == nil {
 				switch live.State {
 				case "wrong_database":
@@ -575,7 +575,7 @@ func StoppedHomeAdvice(ctx context.Context, home, fallback string) string {
 // ProfileEnvAdvice names the inherited variables to clear before administering a profile's home.
 const ProfileEnvAdvice = "unset every KATA_* variable except KATA_HOME and the credential variables the profile's config.toml and credentials.toml use"
 
-const postgresMigrateAdvice = "stop every other daemon and import using this database, run kata storage postgres migrate (if the daemon uses a separate runtime role, set KATA_DSN to the schema-owner URL for this command only)"
+const postgresUpgradeAdvice = "stop every other daemon and import using this database; in PostgreSQL validate mode, run kata storage postgres migrate (if the daemon uses a separate runtime role, set KATA_DSN to the schema-owner URL for this command only)"
 
 // WithDiagnosisAction adds the next step for the diagnosed state.
 func WithDiagnosisAction(ctx context.Context, result DaemonDiagnosis) DaemonDiagnosis {
@@ -611,16 +611,16 @@ func WithDiagnosisAction(ctx context.Context, result DaemonDiagnosis) DaemonDiag
 			result.NextAction = "this profile's database has an older schema; to upgrade it, set KATA_HOME to " + result.Home + " and " + ProfileEnvAdvice + ", then "
 			if mode, _ := config.ReadSocketActivationForHome(ctx, result.Home); mode == "systemd" {
 				result.NextAction += "stop the systemd socket and service units that run this home's daemon"
-				if result.PostgresValidate {
-					result.NextAction += ", " + postgresMigrateAdvice + ", set the service unit to run this kata binary, start both units again, and restart the other daemons with this binary"
+				if result.Postgres {
+					result.NextAction += ", " + postgresUpgradeAdvice + "; then set the service unit to run this kata binary, start both units again, and restart the other daemons with this binary"
 					break
 				}
 				result.NextAction += ", set the service unit to run this kata binary, and start both units again"
 				break
 			}
 			result.NextAction += "run kata daemon stop"
-			if result.PostgresValidate {
-				result.NextAction += ", " + postgresMigrateAdvice + ", run kata daemon start with this binary, and restart the other daemons with it too"
+			if result.Postgres {
+				result.NextAction += ", " + postgresUpgradeAdvice + "; then run kata daemon start with this binary, and restart the other daemons with it too"
 			} else {
 				result.NextAction += " and kata daemon start with this binary"
 			}
