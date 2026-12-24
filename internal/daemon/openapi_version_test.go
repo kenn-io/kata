@@ -77,6 +77,9 @@ func TestAPISchemaVersionMatchesRecordedContract(t *testing.T) {
 }
 
 func checkAPIVersionRecord(dir, version string, doc []byte, base []string) error {
+	if err := checkBaseAPIVersionRecords(dir, base); err != nil {
+		return err
+	}
 	digest := fmt.Sprintf("%x", sha256.Sum256(doc))
 	entries, err := os.ReadDir(dir)
 	if err != nil {
@@ -91,8 +94,10 @@ func checkAPIVersionRecord(dir, version string, doc []byte, base []string) error
 			continue
 		}
 		recorded := "v" + strings.Join(parts[:3], ".")
-		if err := checkAPIVersionSummary(filepath.Join(dir, name)); err != nil {
-			return err
+		if !slices.Contains(base, name) {
+			if err := checkAPIVersionSummary(filepath.Join(dir, name)); err != nil {
+				return err
+			}
 		}
 		if records[recorded] == nil {
 			records[recorded] = map[string][]string{}
@@ -133,7 +138,7 @@ func checkAPIVersionRecord(dir, version string, doc []byte, base []string) error
 		return err
 	}
 	suggested := fmt.Sprintf("%s.%d.0", strings.TrimPrefix(semver.Major(next), "v"), minor+1)
-	return fmt.Errorf("API contract version %s has older or conflicting records (%s); for an additive change that needs no feature minimum, delete this branch's marker and keep the base version; otherwise take %s in APISchemaVersion and api/openapi.yaml, and move feature minimum checks introduced by this change (search requireDaemonAPIVersion and requireAPIVersion in cmd/kata/api_compat.go, internal/mcp, internal/tui, and internal/recurrence); regenerate the combined contract and rename this branch's marker with its new version and contract digest %s, retaining the summary suffix", version, strings.Join(collisions, ", "), suggested, digest)
+	return fmt.Errorf("API contract version %s has older or conflicting records (%s); for an additive change that needs no feature minimum, delete this branch's marker and keep the base version; otherwise take %s in APISchemaVersion and api/openapi.yaml, and move feature minimum checks introduced by this change (search for RequireDaemonAPIVersion in internal/cli/api_compat.go and requireAPIVersion in internal/tui/client.go); regenerate the combined contract and rename this branch's marker with its new version and contract digest %s, retaining the summary suffix", version, strings.Join(collisions, ", "), suggested, digest)
 }
 
 func checkAPIVersionSummary(path string) error {
@@ -206,7 +211,6 @@ func TestAPIVersionBaseRecords(t *testing.T) {
 	}
 	records, err := baseAPIVersionRecords(t, ref)
 	require.NoError(t, err)
-	require.NoError(t, checkBaseAPIVersionRecords("testdata/api-contracts", records))
 	doc, err := contractDocument(OpenAPIDocument())
 	require.NoError(t, err)
 	require.NoError(t, checkAPIVersionRecord("testdata/api-contracts", httpd.APISchemaVersion, doc, records))
