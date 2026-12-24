@@ -102,13 +102,9 @@ export function planningLabel(saved: unknown, day: string, taskZone?: unknown): 
   return `${formatDay(day)} (${formatDay(savedDay)}, ${time})`
 }
 
-// A saved day with an optional time and named zone. The server also reads a
-// one-digit hour.
-const PLANNING_VALUE = /^\d{4}-\d{2}-\d{2}(T\d\d?:\d\d(:\d\d([.,]\d+)?)?Z?)?(\[[^\]]+\])?$/
-
 // ISO dates parse at UTC midnight, so the difference counts whole calendar days.
 export function redate(saved: unknown, shown: string, picked: string): string {
-  if (typeof saved !== 'string' || !PLANNING_VALUE.test(saved)) return picked
+  if (typeof saved !== 'string') return picked
   const savedDay = saved.slice(0, 10)
   if (!validISODate(savedDay) || !validISODate(shown) || !validISODate(picked)) return picked
   const shift = Date.parse(picked) - Date.parse(shown)

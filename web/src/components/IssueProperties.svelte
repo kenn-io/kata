@@ -309,18 +309,17 @@
     if (actionsDisabled) return
     const scheduled = property === 'scheduled'
     const key = scheduled ? 'scheduled_on' : 'deadline_on'
-    const shown = (scheduled ? scheduledDate(issue.issue) : deadlineDate(issue.issue)) ?? ''
+    const shown = (scheduled ? issue.issue.scheduled_on_date : issue.issue.deadline_on_date) ?? ''
     if (scheduled) scheduledDraft = value
     else dueDraft = value
-    if (value !== '' && value === shown) {
+    const next = value === '' ? null : redate(issue.issue.metadata[key], shown, value)
+    if (next === issue.issue.metadata[key]) {
       resetDraft(property)
       return
     }
     const mutationUID = uid()
     const generation = draftResetGeneration
-    const ok = await onPatchMetadata(mutationUID, {
-      [key]: value === '' ? null : redate(issue.issue.metadata[key], shown, value),
-    })
+    const ok = await onPatchMetadata(mutationUID, { [key]: next })
     if (ok) scheduleAcceptedReset(property, mutationUID, generation)
   }
 
@@ -554,7 +553,7 @@
       {:else}<button
           type="button"
           class="value-button"
-          aria-label="Edit scheduled"
+          aria-label={`Edit scheduled: ${scheduledLabel()}`}
           disabled={actionsDisabled}
           onclick={() => openProperty('scheduled')}>{scheduledLabel()}</button
         >{/if}
@@ -579,7 +578,7 @@
       {:else}<button
           type="button"
           class="value-button"
-          aria-label="Edit due date"
+          aria-label={`Edit due date: ${dueLabel()}`}
           disabled={actionsDisabled}
           onclick={() => openProperty('due')}>{dueLabel()}</button
         >{/if}
