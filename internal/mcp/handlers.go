@@ -176,9 +176,10 @@ func (h toolHandlers) search(ctx context.Context, _ *sdkmcp.CallToolRequest, inp
 			summary := h.summaryFromIssue(projects[index], hit.Issue)
 			summary.WebURL = hit.WebURL
 			ranked = append(ranked, rankedHit{rank: rank, hit: SearchHit{
-				Issue:     IssueReadSummary{IssueSummary: summary, ClosedReason: hit.Issue.ClosedReason, Successor: successorSummary(h.options.Scope.Mode(), hit.Successor)},
-				Score:     hit.Score,
-				MatchedIn: nonNilStrings(hit.MatchedIn),
+				Issue:          IssueReadSummary{IssueSummary: summary, ClosedReason: hit.Issue.ClosedReason, Successor: successorSummary(h.options.Scope.Mode(), hit.Successor)},
+				Score:          hit.Score,
+				MatchedIn:      nonNilStrings(hit.MatchedIn),
+				MatchedComment: hit.MatchedComment,
 			}})
 		}
 		if response.Degraded != nil && *response.Degraded {
