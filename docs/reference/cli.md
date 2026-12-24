@@ -952,7 +952,10 @@ Use `kata brief abc4 --agent` to hand an issue to someone without the
 conversation history. It adds the parent specification, blocker status and
 owners, related titles, a [reading list](metadata.md#reading-lists), and
 close and handoff guidance to the issue. It follows links one level and
-marks failed lookups as `unavailable`. It never changes the issue.
+marks failed lookups as `unavailable`. If `context.paths` or `context.urls`
+isn't an array of strings, the brief leaves that list out and prints a
+`warning=` row naming the key; with `--json`, the message is in
+`context.warnings`. It never changes the issue.
 
 With `--json`, the usual `show` fields stay at the top level. The extra
 `context` object identifies open findings by comment UID. These are root
