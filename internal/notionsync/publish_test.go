@@ -55,6 +55,8 @@ func TestPublishNotionTitleMarkdownAndRecovery(t *testing.T) {
 			require.NoError(t, err)
 			require.Equal(t, "page:"+testPageID, remote.ExternalID)
 			require.Equal(t, "open", remote.Status)
+			_, err = s.ReadCreated(t.Context(), db.IssuePublicationRemote{ExternalID: "not-a-uuid"})
+			require.Equal(t, issuesync.NewPublicationValidationError(issuesync.PublicationAdoptionIDInvalid), err)
 			adopted, err := s.ReadCreated(t.Context(), db.IssuePublicationRemote{ExternalID: testPageID})
 			require.NoError(t, err)
 			require.Equal(t, remote.ExternalID, adopted.ExternalID)

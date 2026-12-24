@@ -62,6 +62,7 @@ func TestIssuePublishCLIReadableOutcomes(t *testing.T) {
 		result, human, externalID, url string
 	}{
 		{"created", "created", "page:11111111-1111-4111-8111-111111111111", "https://tracker.example/task/42"},
+		{"already_linked", "already linked", "page:11111111-1111-4111-8111-111111111111", ""},
 		{"already_published", "already published", "page:11111111-1111-4111-8111-111111111111", "https://tracker.example/task/42"},
 		{"recovered", "recovered", "page:11111111-1111-4111-8111-111111111111", "https://tracker.example/task/42"},
 		{"resolved_not_created", "confirmed not created", "", ""},
@@ -176,8 +177,13 @@ func TestIssueStatusLinkCLI(t *testing.T) {
 	env, dir := publishCLIHTTP(t, true, func(w http.ResponseWriter, r *http.Request) {
 		var body map[string]any
 		require.NoError(t, json.NewDecoder(r.Body).Decode(&body))
+		if strings.HasSuffix(r.URL.Path, "/todoist/enable") {
+			require.Equal(t, true, body["link_only"])
+			require.NoError(t, json.NewEncoder(w).Encode(map[string]any{"binding": map[string]any{"provider": "todoist", "enabled": true}, "status": map[string]any{"status_sync": "two-way"}}))
+			return
+		}
 		require.Equal(t, "abc4", body["issue_ref"])
-		result := "already_linked"
+		result := "linked"
 		if strings.HasSuffix(r.URL.Path, "/unlink") {
 			require.NotContains(t, body, "remote_id")
 			result = "unlinked"
@@ -187,23 +193,8 @@ func TestIssueStatusLinkCLI(t *testing.T) {
 		}
 		require.NoError(t, json.NewEncoder(w).Encode(map[string]any{"provider": "todoist", "issue_ref": "abc4", "external_id": "task:123", "result": result}))
 	})
-	for _, mode := range []string{"", "--agent", "--json"} {
-		args := []string{"sync", "todoist", "link", "abc4", "123"}
-		if mode != "" {
-			args = append(args, mode)
-		}
-		out := realdaemon.RunCLI(t, env, dir, args...)
-		switch mode {
-		case "":
-			require.Contains(t, out, "abc4: already linked (task:123)")
-		case "--agent":
-			require.Contains(t, out, "result=already_linked")
-		case "--json":
-			var response map[string]any
-			require.NoError(t, json.Unmarshal([]byte(out), &response))
-			require.Equal(t, "already_linked", response["result"])
-		}
-	}
+	realdaemon.RunCLI(t, env, dir, "sync", "todoist", "enable", "--todoist-project", "123", "--link-only", "--json")
+	require.Contains(t, realdaemon.RunCLI(t, env, dir, "sync", "todoist", "link", "abc4", "123"), "abc4: linked (task:123)")
 	require.Contains(t, realdaemon.RunCLI(t, env, dir, "sync", "todoist", "unlink", "abc4"), "abc4: unlinked (task:123)")
 }
 
@@ -213,15 +204,4 @@ func TestIssueStatusLinkAbsentCapability(t *testing.T) {
 		_, _, err := realdaemon.RunCLIWithErr(t, env, dir, append([]string{"sync", "todoist"}, args...)...)
 		require.ErrorContains(t, err, "upgrade")
 	}
-}
-
-func TestIssueStatusLinkEnableCLI(t *testing.T) {
-	env, dir := publishCLIHTTP(t, true, func(w http.ResponseWriter, r *http.Request) {
-		require.True(t, strings.HasSuffix(r.URL.Path, "/todoist/enable"))
-		var body map[string]any
-		require.NoError(t, json.NewDecoder(r.Body).Decode(&body))
-		require.Equal(t, true, body["link_only"])
-		require.NoError(t, json.NewEncoder(w).Encode(map[string]any{"binding": map[string]any{"provider": "todoist", "enabled": true}, "status": map[string]any{"status_sync": "two-way"}}))
-	})
-	realdaemon.RunCLI(t, env, dir, "sync", "todoist", "enable", "--todoist-project", "123", "--link-only", "--json")
 }

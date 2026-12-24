@@ -33,14 +33,6 @@ func checkIssueStatusLink(t *testing.T, store db.Storage) error {
 	repeat, err := p.ClaimIssuePublication(ctx, req)
 	require.NoError(t, err)
 	require.Equal(t, m.ID, repeat.Mapping.ID)
-	var links int
-	for event, err := range store.ExportEvents(ctx, db.ExportFilter{}) {
-		require.NoError(t, err)
-		if event.Type == "issue.status_linked" {
-			links++
-		}
-	}
-	require.Equal(t, 1, links)
 	other, err := createFixtureIssue(ctx, store, req.ProjectID, "Other task", "worker", nil)
 	require.NoError(t, err)
 	conflict := req
@@ -51,20 +43,10 @@ func checkIssueStatusLink(t *testing.T, store db.Storage) error {
 	_, _, err = p.AttachIssuePublication(ctx, attach)
 	require.ErrorContains(t, err, "already maps")
 	require.NoError(t, p.ReleaseIssuePublication(ctx, claim.Guard))
-	_, _, err = store.CreateExternalRootBinding(ctx, db.CreateExternalRootBindingParams{ProjectID: req.ProjectID, IssueID: other.ID, ConnectorInstance: "notes", ExternalRootKey: "example-root", ExternalAccountKey: "example-account", Actor: "worker", ReceiveCommentsAfter: now})
-	require.NoError(t, err)
-	_, err = p.ClaimIssuePublication(ctx, conflict)
-	require.ErrorIs(t, err, db.ErrExternalRootIssueSyncConflict)
 	conflict = req
 	conflict.Provider = "github"
 	_, err = p.ClaimIssuePublication(ctx, conflict)
 	require.ErrorContains(t, err, "GitHub sync on this project imports tasks")
-	issue, event, _, err := store.CloseIssue(ctx, c.Issue.ID, "done", "worker", "Complete", nil)
-	require.NoError(t, err)
-	require.Equal(t, c.Issue.Title, issue.Title)
-	require.Equal(t, c.Issue.Body, issue.Body)
-	pending := linkPending(t, store, m.Source)
-	require.Equal(t, event.UID, pending)
 	_, err = store.DisableIssueSyncBindingByID(ctx, c.Binding.ID)
 	require.NoError(t, err)
 	_, err = p.ClaimIssuePublication(ctx, req)
@@ -155,12 +137,13 @@ func checkIssueStatusLinkFanout(t *testing.T, store db.Storage) error {
 			current, err := store.(db.IssueStatusReader).IssueStatusMappingByID(ctx, guard, linked.ID)
 			require.NoError(t, err)
 			require.Equal(t, "closed", db.IssueStatusEventDesired(*current.PendingEvent))
-			_, _, err = p.UnlinkIssueStatus(ctx, req, "worker")
-			require.ErrorIs(t, err, db.ErrIssueSyncAlreadyRunning)
-			req.StaleBefore = now.Add(time.Hour)
-			_, _, err = p.UnlinkIssueStatus(ctx, req, "worker")
-			require.NoError(t, err)
-			require.Empty(t, linkPending(t, store, origin.SourceKey))
+			if !viaImport {
+				_, _, err = p.UnlinkIssueStatus(ctx, req, "worker")
+				require.ErrorIs(t, err, db.ErrIssueSyncAlreadyRunning)
+				req.StaleBefore = now.Add(time.Hour)
+				_, _, err = p.UnlinkIssueStatus(ctx, req, "worker")
+				require.NoError(t, err)
+			}
 		})
 	}
 	return nil

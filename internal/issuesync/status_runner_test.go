@@ -499,10 +499,19 @@ func TestStatusRunnerPrefetchExcludesPendingMappings(t *testing.T) {
 
 func TestStatusRunnerLinkOnly(t *testing.T) {
 	ctx := t.Context()
-	s, b, ms, at := statusFixture(t, 1)
+	s := testStore(t)
+	b := testBinding(t, s, "example-project", "notion")
+	at := time.Now().UTC().Truncate(time.Millisecond)
 	b, err := s.UpsertIssueSyncBinding(ctx, db.UpsertIssueSyncBindingParams{ProjectID: b.ProjectID, Provider: b.Provider, SourceKey: b.SourceKey, RemoteID: b.RemoteID, DisplayName: b.DisplayName, Config: []byte(`{"status_sync":"two-way","link_only":true}`), IntervalSeconds: 300})
 	require.NoError(t, err)
-	id := *ms[0].Mapping.IssueID
+	local, _, err := s.CreateIssue(ctx, db.CreateIssueParams{ProjectID: b.ProjectID, Title: "Local", Author: "worker"})
+	require.NoError(t, err)
+	id := local.ID
+	claim, err := s.ClaimIssuePublication(ctx, db.IssuePublicationClaimParams{ProjectID: b.ProjectID, IssueID: id, Provider: b.Provider, Link: true, Now: at, StaleBefore: at.Add(-time.Hour)})
+	require.NoError(t, err)
+	_, _, err = s.AttachIssuePublication(ctx, db.IssuePublicationAttach{Guard: claim.Guard, Link: true, Actor: "worker", Remote: db.IssuePublicationRemote{ExternalID: "page:example", Status: "open", Version: at.Add(-time.Minute)}})
+	require.NoError(t, err)
+	require.NoError(t, s.ReleaseIssuePublication(ctx, claim.Guard))
 	_, _, _, err = s.CloseIssue(ctx, id, "done", "worker", "Done", nil)
 	require.NoError(t, err)
 	remote := "open"
