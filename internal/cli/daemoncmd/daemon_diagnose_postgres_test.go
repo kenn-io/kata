@@ -20,7 +20,7 @@ import (
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/pgstore"
 	"go.kenn.io/kata/internal/telemetry"
-	"go.kenn.io/kata/internal/testenv"
+	"go.kenn.io/kata/internal/testenv/pgenv"
 )
 
 func TestDaemonDiagnosePostgresMigrationLock(t *testing.T) {
@@ -29,7 +29,7 @@ func TestDaemonDiagnosePostgresMigrationLock(t *testing.T) {
 	}
 	clitest.ResetFlags(t)
 	ctx := t.Context()
-	dsn, cleanup := testenv.NewPostgresContainer(t, ctx)
+	dsn, cleanup := pgenv.NewPostgresContainer(t, ctx)
 	t.Cleanup(cleanup)
 
 	home := t.TempDir()

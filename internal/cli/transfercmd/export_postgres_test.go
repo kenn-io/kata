@@ -12,7 +12,7 @@ import (
 	"go.kenn.io/kata/internal/cli/realdaemon"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/storeopen"
-	"go.kenn.io/kata/internal/testenv"
+	"go.kenn.io/kata/internal/testenv/pgenv"
 )
 
 func TestExportReadsPostgresThroughConfiguredDSN(t *testing.T) {
@@ -21,7 +21,7 @@ func TestExportReadsPostgresThroughConfiguredDSN(t *testing.T) {
 	}
 	home := clitest.SetupKataEnv(t)
 	ctx := t.Context()
-	dsn, cleanup := testenv.NewPostgresContainer(t, ctx)
+	dsn, cleanup := pgenv.NewPostgresContainer(t, ctx)
 	t.Cleanup(cleanup)
 	t.Setenv("KATA_DSN", dsn)
 
