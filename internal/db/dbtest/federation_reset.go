@@ -168,6 +168,19 @@ func RunFederationResetKeepsRecurrence(t *testing.T, store db.Storage) {
 	before, err := store.IssueByUID(ctx, issue.UID, db.IncludeDeletedYes)
 	require.NoError(t, err)
 	require.NotNil(t, before.RecurrenceID)
+	closeAndCreateNext := func(id int64) db.Event {
+		t.Helper()
+		_, events, _, err := store.CloseIssueWithEvents(ctx, id, "done", "member", "complete", nil)
+		require.NoError(t, err)
+		for _, event := range events {
+			if event.Type == "issue.created" {
+				return event
+			}
+		}
+		t.Fatal("closing standup didn't create the next occurrence")
+		return db.Event{}
+	}
+	original := closeAndCreateNext(issue.ID)
 	_, err = store.UpsertFederationBinding(ctx, db.FederationBinding{
 		ProjectID: project.ID, Role: db.FederationRoleSpoke, HubURL: "https://hub.example",
 		HubProjectID: 42, HubProjectUID: project.UID, ReplayHorizonEventID: 1, Actor: "member", Enabled: true, PushEnabled: true,
@@ -186,4 +199,38 @@ func RunFederationResetKeepsRecurrence(t *testing.T, store db.Storage) {
 	require.NoError(t, err)
 	require.Equal(t, before.RecurrenceID, after.RecurrenceID)
 	require.Equal(t, before.OccurrenceKey, after.OccurrenceKey)
+
+	// Closing the first standup during replay fills the next date before the hub does.
+	replacement := closeAndCreateNext(after.ID)
+	event = newRemoteEvent(t, project, original.IssueUID, "issue.created", "member", hub, 301, jsontext.Value(original.Payload))
+	_, err = store.InsertRemoteEvent(ctx, project.ID, event)
+	require.NoError(t, err)
+	require.NoError(t, store.MaterializeFederatedProject(ctx, project.ID))
+	replayed, err := store.IssueByUID(ctx, *original.IssueUID, db.IncludeDeletedYes)
+	require.NoError(t, err)
+	require.Nil(t, replayed.RecurrenceID)
+	next, err := store.IssueByUID(ctx, *replacement.IssueUID, db.IncludeDeletedYes)
+	require.NoError(t, err)
+	require.Equal(t, before.RecurrenceID, next.RecurrenceID)
+	require.Equal(t, "2027-02-02", *next.OccurrenceKey)
+
+	require.NoError(t, store.ResetFederatedProject(ctx, project.ID, 1, 0))
+	hasSavedLink := func() bool {
+		t.Helper()
+		for row, err := range store.ExportMeta(ctx) {
+			require.NoError(t, err)
+			if row.Key == db.FederationRecurrenceMetadataPrefix+project.UID+"."+issue.UID {
+				return true
+			}
+		}
+		return false
+	}
+	_, err = store.LeaveFederationReplica(ctx, project.ID)
+	require.NoError(t, err)
+	_, _, err = store.RemoveProject(ctx, db.RemoveProjectParams{ProjectID: project.ID, Actor: "member", Force: true})
+	require.NoError(t, err)
+	require.True(t, hasSavedLink())
+	_, err = store.PurgeProject(ctx, db.PurgeProjectParams{ProjectID: project.ID, Actor: "member"})
+	require.NoError(t, err)
+	require.False(t, hasSavedLink())
 }
