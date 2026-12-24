@@ -16,6 +16,7 @@ import (
 	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/rootbridge"
+	"go.kenn.io/kata/internal/shellquote"
 	"go.kenn.io/kata/pkg/connector"
 )
 
@@ -152,32 +153,32 @@ func registerExternalRootHandlers(humaAPI huma.API, cfg httpd.Config) {
 	registerExternalRootActions(humaAPI, cfg)
 }
 
-func externalRootPaused(binding db.ExternalRootBinding, issueRef string) error {
+func externalRootPaused(ctx context.Context, store db.Storage, binding db.ExternalRootBinding, issue db.Issue) error {
+	project, err := store.ProjectByID(ctx, issue.ProjectID)
+	if err != nil {
+		return externalRootHandlerError(err)
+	}
 	message := "external root bridge is paused"
 	if binding.PausedReason != "" {
 		message += ": " + binding.PausedReason
 	}
-	hint := "run kata bridge resume " + issueRef
-	if binding.PausedReason == "external_root_missing" {
-		hint = "restore the external root and " + hint + ", or run kata bridge unbind " + issueRef
-	}
-	return api.NewError(http.StatusConflict, "external_root_paused", message, hint, nil)
+	return api.NewError(http.StatusConflict, "external_root_paused", message, fmt.Sprintf("resolve the cause of the pause, then run kata bridge resume %[1]s, or run kata bridge unbind %[1]s", shellquote.Quote(project.Name+"#"+issue.ShortID)), nil)
 }
 
 func registerExternalRootManualReconcile(humaAPI huma.API, cfg httpd.Config) {
-	run := func(ctx context.Context, binding db.ExternalRootBinding, issueRef string) (*api.ExternalRootRunResponse, error) {
+	run := func(ctx context.Context, binding db.ExternalRootBinding, issue db.Issue) (*api.ExternalRootRunResponse, error) {
 		if cfg.ExternalRootReconciler == nil {
 			return nil, externalRootUnavailable()
 		}
 		if !binding.Enabled {
-			if issueRef == "" {
-				issue, err := cfg.DB.IssueByID(ctx, binding.IssueID)
+			if issue.ID == 0 {
+				var err error
+				issue, err = cfg.DB.IssueByID(ctx, binding.IssueID)
 				if err != nil {
 					return nil, externalRootHandlerError(err)
 				}
-				issueRef = issue.ShortID
 			}
-			return nil, externalRootPaused(binding, issueRef)
+			return nil, externalRootPaused(ctx, cfg.DB, binding, issue)
 		}
 		result, runErr := cfg.ExternalRootReconciler.Run(ctx, binding.ID, rootbridge.RunOptions{
 			Manual: true,
@@ -211,7 +212,7 @@ func registerExternalRootManualReconcile(humaAPI huma.API, cfg httpd.Config) {
 			if err != nil {
 				return nil, externalRootHandlerError(err)
 			}
-			return run(ctx, binding, issue.ShortID)
+			return run(ctx, binding, issue)
 		})
 	huma.Register(humaAPI, huma.Operation{OperationID: "reconcileExternalRootByKey", Method: http.MethodPost, Path: "/api/v1/connectors/{instance}/actions/reconcile-root"},
 		func(ctx context.Context, in *api.ReconcileExternalRootByKeyRequest) (*api.ExternalRootRunResponse, error) {
@@ -233,7 +234,7 @@ func registerExternalRootManualReconcile(humaAPI huma.API, cfg httpd.Config) {
 			if err != nil {
 				return nil, externalRootHandlerError(err)
 			}
-			return run(ctx, binding, "")
+			return run(ctx, binding, db.Issue{})
 		})
 }
 
@@ -309,7 +310,7 @@ func registerExternalRootActions(humaAPI huma.API, cfg httpd.Config) {
 				return nil, err
 			}
 			if !binding.Enabled {
-				return nil, externalRootPaused(binding, issue.ShortID)
+				return nil, externalRootPaused(ctx, cfg.DB, binding, issue)
 			}
 			_, _, callErr := cfg.ExternalRootService.ResolveFieldConflict(ctx, issue.ID, in.Body.KataField, in.Body.Use, actor)
 			if callErr != nil {

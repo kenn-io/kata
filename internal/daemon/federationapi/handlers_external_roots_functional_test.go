@@ -431,11 +431,11 @@ func TestExternalRootHandlersFullLifecycleAndDelivery(t *testing.T) {
 	status, body = daemontest.RequestExternalRootJSON(t, ts.URL, http.MethodPost, bridgePath+"/actions/reconcile", map[string]any{"actor": "operator"})
 	paused := daemontest.AssertAPIError(t, status, body, 409, "external_root_paused")
 	assert.Contains(t, paused.Error.Message, "operator_pause")
-	assert.Equal(t, "run kata bridge resume "+issue.ShortID, paused.Error.Hint)
+	assert.Equal(t, "resolve the cause of the pause, then run kata bridge resume 'example-project#"+issue.ShortID+"', or run kata bridge unbind 'example-project#"+issue.ShortID+"'", paused.Error.Hint)
 	status, body = daemontest.RequestExternalRootJSON(t, ts.URL, http.MethodPost, "/api/v1/connectors/example-connector/actions/reconcile-root", map[string]any{"root_key": "root-1"})
 	paused = daemontest.AssertAPIError(t, status, body, 409, "external_root_paused")
 	assert.Contains(t, paused.Error.Message, "operator_pause")
-	assert.Equal(t, "run kata bridge resume "+issue.ShortID, paused.Error.Hint)
+	assert.Equal(t, "resolve the cause of the pause, then run kata bridge resume 'example-project#"+issue.ShortID+"', or run kata bridge unbind 'example-project#"+issue.ShortID+"'", paused.Error.Hint)
 	status, body = daemontest.RequestExternalRootJSON(t, ts.URL, http.MethodPost, bridgePath+"/actions/resume", map[string]any{"actor": "operator"})
 	require.Equal(t, http.StatusOK, status, string(body))
 	_, _, err = database.Db.RemoveProject(t.Context(), db.RemoveProjectParams{
@@ -583,7 +583,7 @@ func TestExternalRootHandlersClassifyFieldAndPublishingErrors(t *testing.T) {
 		"kata_field": "scheduled_on", "use": "kata", "actor": "operator",
 	})
 	paused := daemontest.AssertAPIError(t, status, body, 409, "external_root_paused")
-	assert.Contains(t, paused.Error.Hint, "kata bridge unbind "+issue.ShortID)
+	assert.Equal(t, "resolve the cause of the pause, then run kata bridge resume 'example-project#"+issue.ShortID+"', or run kata bridge unbind 'example-project#"+issue.ShortID+"'", paused.Error.Hint)
 	status, body = daemontest.RequestExternalRootJSON(t, ts.URL, http.MethodPost, bridgePath+"/actions/resume", map[string]any{"actor": "operator"})
 	assert.Equal(t, http.StatusConflict, status, string(body))
 	assert.Contains(t, string(body), `"code":"external_root_conflict"`)
