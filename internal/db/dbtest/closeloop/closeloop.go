@@ -1,4 +1,5 @@
-package dbtest
+// Package closeloop checks that closed issues cannot point at each other.
+package closeloop
 
 import (
 	"fmt"
@@ -9,9 +10,9 @@ import (
 	"go.kenn.io/kata/internal/db"
 )
 
-// Two closes at once each point to the other issue, and both read it while it was
-// open. Only one of them may commit.
-func checkOppositeClosesCommitOnce(t *testing.T, store db.Storage) error {
+// CheckOppositeCloses closes two issues at once, each in favor of the other. Both
+// closes read the other issue while it was open. Only one of them may commit.
+func CheckOppositeCloses(t *testing.T, store db.Storage) error {
 	ctx := t.Context()
 	project, err := store.CreateProject(ctx, "opposite-closes")
 	require.NoError(t, err)
