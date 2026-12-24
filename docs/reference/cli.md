@@ -2125,13 +2125,17 @@ claim another issue.
 JSON and agent output add two fields:
 
 - `changed` is `true` if this command assigned the issue.
-- `held` is `true` if you still have the issue from this claim. Start work only
-  when it is `true`.
+- `held` is `true` if the issue is open, your actor name owns it, and that
+  ownership hasn't expired. Start work only when it is `true`.
 
-If your claim expired, or the issue was closed or reassigned, a retry prints the
-issue with `held` set to `false` and exits with a conflict error. If no issue is
-ready, the command still succeeds. With `--quiet`, it prints only the issue's
-reference, and prints nothing if you don't hold an issue.
+Otherwise, a retry prints the issue with `held` set to `false` and exits with a
+conflict error. `held` compares actor names, not claims: a retry also reports
+`true` if the issue was released or expired and then claimed again under your
+actor name. If concurrent runs need to tell their claims apart, give each run a
+different actor name with `--as`.
+
+If no issue is ready, the command still succeeds. With `--quiet`, it prints only
+the issue's reference, and prints nothing if you don't hold an issue.
 
 ## External sync
 

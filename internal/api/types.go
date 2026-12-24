@@ -1417,7 +1417,7 @@ type ClaimNextReadyIssueResponse struct {
 
 // ClaimNextReadyIssueResponseBody reports the current assignment.
 type ClaimNextReadyIssueResponseBody struct {
-	Held    bool      `json:"held" doc:"True if the caller still had the issue from this claim when the daemon answered. Start work only when it is true. The issue can still be reassigned before the reply arrives."`
+	Held    bool      `json:"held" doc:"True if the issue was open and its unexpired owner was the caller's actor name when the daemon answered, even if it was released or expired and claimed again under that name. Concurrent runs that need to tell their claims apart should use different actor names. Start work only when it is true. The issue can still be reassigned before the reply arrives."`
 	Issue   *IssueOut `json:"issue"`
 	Changed bool      `json:"changed"`
 }

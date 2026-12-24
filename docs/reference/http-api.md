@@ -1032,15 +1032,19 @@ The response has three fields:
 
 - `issue` is the claimed issue, or `null` if no issue is ready.
 - `changed` is `true` if this request assigned the issue.
-- `held` is `true` if the caller still has the issue from this claim. Start work
-  only when it is `true`.
+- `held` is `true` if the issue is open, the caller's actor name owns it, and that
+  ownership hasn't expired. Start work only when it is `true`.
 
 To retry safely, send an `Idempotency-Key` header (up to 256 characters). Within
 a project, repeating a request with the same key returns the same issue, with
-its current details. On a retry, `held` is `false` if the issue was closed or
-reassigned, or if the claim expired. If no issue was
-ready, the key stays unused and you can send it again. Purging the issue also
-removes its key, so the same key can then claim another issue.
+its current details. If no issue was ready, the key stays unused and you can send
+it again. Purging the issue also removes its key, so the same key can then claim
+another issue.
+
+`held` compares actor names, not claims. A retry also reports `true` if the issue
+was released or expired and then claimed again under the same actor name. If
+concurrent runs need to tell their claims apart, use a different actor name for
+each run.
 
 The daemon returns HTTP 409 if:
 
