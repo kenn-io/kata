@@ -1,13 +1,20 @@
 ---
 title: Changelog
 description: Release history for kata
-last_edited: 2026-12-21
+last_edited: 2026-12-24
 ---
 
 All notable changes to kata, grouped by release. Versioned releases start with
 0.5.0; earlier entries are a retroactive project history grouped by ISO week.
 
 ## Unreleased
+- Attach a workspace to an existing project with `kata projects attach <project>`,
+  which writes no file and refuses an alias that another project holds unless
+  you pass `--reassign`. It also refuses a workspace whose `.kata.toml` names
+  another project. In a folder with no Git repository and no `.kata.toml`,
+  later commands still need `--project` or `kata init`. It needs daemon API
+  `0.153.0` or newer. See [Projects](reference/cli.md#projects).
+
 - Preview a close, move, or agent hook or instruction change with `--dry-run`.
   Existing scripts can keep using `--dry`. Conflicting values stop the command
   before it makes changes. This restores the spelling removed in

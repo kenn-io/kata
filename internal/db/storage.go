@@ -210,6 +210,12 @@ type Storage interface {
 	AttachAlias(ctx context.Context, projectID int64, identity, kind string) (ProjectAlias, error)
 	ReassignAlias(ctx context.Context, aliasID, projectID int64) error
 	DetachProjectAlias(ctx context.Context, p DetachAliasParams) (ProjectAlias, *Event, error)
+	// AttachProjectAlias attaches or moves an alias and records the change in
+	// the same transaction. changed is false, with no events, when the alias is
+	// already on the project. It returns ErrNotFound for a missing or archived
+	// project and ErrAliasExists for an alias on a project other than
+	// FromProjectID.
+	AttachProjectAlias(ctx context.Context, p AttachProjectAliasParams) (alias ProjectAlias, events []Event, changed bool, err error)
 	ProjectAliases(ctx context.Context, projectID int64) ([]ProjectAlias, error)
 	LatestAliasForProject(ctx context.Context, projectID int64) (AliasRow, bool, error)
 

@@ -1,7 +1,7 @@
 ---
 title: CLI reference
 description: Reference Kata's command-line flags, issue relationships, output modes, and administration workflows.
-last_edited: 2026-12-21
+last_edited: 2026-12-24
 ---
 
 # CLI reference
@@ -2426,6 +2426,7 @@ kata projects merge <source> <target> [--rename-target NAME]
 kata projects remove <project> [--force]
 kata projects restore <project>
 kata projects purge <project> --force --confirm "PURGE <project>" [--reason TEXT] [--json]
+kata projects attach <project> [--reassign]
 kata projects detach <alias-identity>
 kata projects rewrite-author [<project>] --from <old-author> --to <new-author>
 ```
@@ -2435,6 +2436,16 @@ writing workspace files, attaching aliases, or changing `.kata.toml`. Use it for
 projects that are not tied one-to-one with a repository workspace. If the same
 name belongs to an archived project, restore it first or choose a different
 name.
+
+`projects attach` attaches the alias Kata derives for the current workspace, or
+for `--workspace <path>`, to an existing project. It writes no file. Attaching
+the same project again changes nothing and succeeds. An alias that belongs to
+another project is refused, and the refusal names that project; pass
+`--reassign` to move it. If the workspace's `.kata.toml` names a different
+project, the command refuses and prints the `kata init --replace` command that
+switches the binding. Outside a Git repository and without `.kata.toml`, the
+alias is the `local://` path `kata init` derives, but commands run in that folder
+do not look it up: they still need `--project` or `kata init`.
 
 `projects merge` moves the issues, events, aliases, and other project data from
 `<source>`, including portable embedding artifacts, into `<target>`, then

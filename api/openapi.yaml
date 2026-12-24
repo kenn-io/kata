@@ -223,6 +223,42 @@ components:
       required:
         - owner
       type: object
+    AttachProjectAliasRequestBody:
+      additionalProperties: false
+      properties:
+        actor:
+          type: string
+        identity:
+          description: alias identity (normalized git remote or local://<abs>)
+          type: string
+        kind:
+          description: "\"git\" or \"local\""
+          type: string
+        reassign:
+          type: boolean
+      required:
+        - identity
+        - kind
+      type: object
+    AttachProjectAliasResponseBody:
+      additionalProperties: true
+      properties:
+        alias:
+          $ref: "#/components/schemas/ProjectAlias"
+        changed:
+          type: boolean
+        events:
+          items:
+            $ref: "#/components/schemas/Event"
+          type: array
+        project:
+          $ref: "#/components/schemas/ProjectOut"
+      required:
+        - project
+        - alias
+        - changed
+        - events
+      type: object
     Attachment:
       additionalProperties: true
       properties:
@@ -10189,7 +10225,7 @@ components:
       type: object
 info:
   title: kata
-  version: 0.152.0
+  version: 0.153.0
 openapi: 3.1.0
 paths:
   /api/v1/audit/closes:
@@ -11848,6 +11884,35 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/RewriteAuthorIdentityResult"
+          description: OK
+        default:
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+          description: Error
+  /api/v1/projects/{project_id}/aliases:
+    post:
+      operationId: attachProjectAlias
+      parameters:
+        - in: path
+          name: project_id
+          required: true
+          schema:
+            format: int64
+            type: integer
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AttachProjectAliasRequestBody"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AttachProjectAliasResponseBody"
           description: OK
         default:
           content:

@@ -9,7 +9,7 @@ func registerProjectOperationPolicies(policies map[string]HostOperationPolicy) {
 		Kind: hostOperationProjectAdministration, Capability: hostCapabilityManage,
 		Mutation: true, restricted: true,
 	}, "resolveProject", "initProject", "mergeProject", "removeProject", "purgeProject",
-		"restoreProject", "detachProjectAlias", "renameProject", "patchProjectMetadata")
+		"restoreProject", "detachProjectAlias", "attachProjectAlias", "renameProject", "patchProjectMetadata")
 
 	registerHostOperations(policies, HostOperationPolicy{
 		Kind: hostOperationTokenAdministration, Capability: hostCapabilityManage,

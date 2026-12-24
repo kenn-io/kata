@@ -669,6 +669,13 @@ var storageScenarios = []scenario{
 		run: checkProjectAliases,
 	},
 	{
+		name: "attach project alias",
+		methods: []string{
+			"AliasByIdentity", "AttachProjectAlias", "CreateProject", "RemoveProject",
+		},
+		run: checkAttachProjectAlias,
+	},
+	{
 		name:    "idempotency",
 		methods: []string{"AcquireIdempotencyLock", "CreateComment", "CreateIssue", "CreateProject", "LookupCommentIdempotency", "LookupIdempotency", "LookupIssueMutationIdempotency"},
 		run:     checkIdempotency,

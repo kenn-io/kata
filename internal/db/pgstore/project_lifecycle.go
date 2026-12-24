@@ -188,18 +188,13 @@ func (s *Store) DetachProjectAlias(ctx context.Context, params db.DetachAliasPar
 			`DELETE FROM project_aliases WHERE id = $1 AND project_id = $2`, alias.ID, alias.ProjectID); err != nil {
 			return mapSQLError(err, nil)
 		}
-		payload, err := json.Marshal(struct {
-			AliasIdentity string `json:"alias_identity"`
-			AliasKind     string `json:"alias_kind"`
-			WasLast       bool   `json:"was_last,omitzero"`
-			Force         bool   `json:"force,omitzero"`
-		}{AliasIdentity: alias.AliasIdentity, AliasKind: alias.AliasKind, WasLast: siblings <= 1, Force: params.Force})
+		payload, err := db.AliasRemovedPayload(alias, siblings <= 1, params.Force)
 		if err != nil {
 			return err
 		}
 		event, err = s.insertEventTx(ctx, tx, eventInsert{
 			ProjectID: project.ID, ProjectUID: project.UID, ProjectName: project.Name,
-			Type: "project.alias_removed", Actor: params.Actor, Payload: string(payload),
+			Type: "project.alias_removed", Actor: params.Actor, Payload: payload,
 		})
 		return err
 	})
@@ -207,6 +202,92 @@ func (s *Store) DetachProjectAlias(ctx context.Context, params db.DetachAliasPar
 		return db.ProjectAlias{}, nil, err
 	}
 	return alias, &event, nil
+}
+
+// AttachProjectAlias attaches an alias to a project, moving it only off the
+// project the caller allows, and records the change.
+func (s *Store) AttachProjectAlias(ctx context.Context, params db.AttachProjectAliasParams) (db.ProjectAlias, []db.Event, bool, error) {
+	var alias db.ProjectAlias
+	var events []db.Event
+	var changed bool
+	err := s.withSerializableTx(ctx, func(tx *sql.Tx) error {
+		alias, events, changed = db.ProjectAlias{}, nil, false
+		existing, err := scanAlias(tx.QueryRowContext(ctx,
+			aliasSelect+` WHERE alias_identity = $1 FOR UPDATE`, params.Identity))
+		attached := err == nil
+		if err != nil && !errors.Is(err, db.ErrNotFound) {
+			return err
+		}
+		project, err := scanProject(tx.QueryRowContext(ctx, projectSelect+` WHERE id = $1 FOR SHARE`, params.ProjectID))
+		if err != nil {
+			return err
+		}
+		if project.DeletedAt != nil {
+			return db.ErrNotFound
+		}
+		switch {
+		case attached && existing.ProjectID == project.ID:
+			alias = existing
+			return nil
+		case attached && existing.ProjectID != params.FromProjectID:
+			return db.ErrAliasExists
+		case attached:
+			source, err := scanProject(tx.QueryRowContext(ctx, projectSelect+` WHERE id = $1 FOR SHARE`, existing.ProjectID))
+			if err != nil {
+				return err
+			}
+			var siblings int64
+			if err := tx.QueryRowContext(ctx,
+				`SELECT COUNT(*) FROM project_aliases WHERE project_id = $1`, source.ID).Scan(&siblings); err != nil {
+				return mapSQLError(err, nil)
+			}
+			if _, err := tx.ExecContext(ctx,
+				`UPDATE project_aliases SET project_id = $1 WHERE id = $2`, project.ID, existing.ID); err != nil {
+				return mapSQLError(err, nil)
+			}
+			alias = existing
+			alias.ProjectID = project.ID
+			payload, err := db.AliasRemovedPayload(existing, siblings <= 1, false)
+			if err != nil {
+				return err
+			}
+			removed, err := s.insertEventTx(ctx, tx, eventInsert{
+				ProjectID: source.ID, ProjectUID: source.UID, ProjectName: source.Name,
+				Type: "project.alias_removed", Actor: params.Actor, Payload: payload,
+			})
+			if err != nil {
+				return err
+			}
+			events = append(events, removed)
+		default:
+			alias, err = scanAlias(tx.QueryRowContext(ctx,
+				`INSERT INTO project_aliases(project_id, alias_identity, alias_kind) VALUES($1, $2, $3) `+
+					`RETURNING id, project_id, alias_identity, alias_kind, created_at`,
+				project.ID, params.Identity, params.Kind))
+			if err != nil {
+				return mapSQLError(err, map[string]error{
+					"project_aliases_alias_identity_key": db.ErrAliasExists,
+				})
+			}
+		}
+		payload, err := db.AliasAttachedPayload(alias)
+		if err != nil {
+			return err
+		}
+		event, err := s.insertEventTx(ctx, tx, eventInsert{
+			ProjectID: project.ID, ProjectUID: project.UID, ProjectName: project.Name,
+			Type: "project.alias_attached", Actor: params.Actor, Payload: payload,
+		})
+		if err != nil {
+			return err
+		}
+		events, changed = append(events, event), true
+		return nil
+	})
+	if err != nil {
+		return db.ProjectAlias{}, nil, false, err
+	}
+	return alias, events, changed, nil
 }
 
 const batchProjectStatsSQL = `

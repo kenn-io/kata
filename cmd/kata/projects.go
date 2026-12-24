@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"runtime"
 	"strconv"
 	"strings"
 	"time"
@@ -48,7 +49,7 @@ func newProjectsCmd() *cobra.Command {
 	cmd := &cobra.Command{Use: "projects", Short: "list and inspect kata projects"}
 	cmd.AddCommand(projectsListCmd(), projectsCreateCmd(), projectsShowCmd(), projectsRenameCmd(),
 		projectsMergeCmd(), projectsRemoveCmd(), projectsRestoreCmd(),
-		projectsDetachCmd(), projectsPurgeCmd(), projectsRewriteAuthorCmd(), projectsAccessCmd(), projectsMetaCmd())
+		projectsAttachCmd(), projectsDetachCmd(), projectsPurgeCmd(), projectsRewriteAuthorCmd(), projectsAccessCmd(), projectsMetaCmd())
 	return cmd
 }
 
@@ -856,6 +857,125 @@ func projectsRestoreCmd() *cobra.Command {
 			return err
 		},
 	}
+}
+
+// projectsAttachCmd attaches the alias of the current workspace to an
+// existing project: POST /api/v1/projects/{id}/aliases. It writes no file.
+func projectsAttachCmd() *cobra.Command {
+	var reassign bool
+	cmd := &cobra.Command{
+		Use:   "attach <project>",
+		Short: "attach this workspace's alias to an existing project",
+		Args:  cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			ctx := cmd.Context()
+			start, err := resolveStartPath(flags.Workspace)
+			if err != nil {
+				return err
+			}
+			disc, err := config.DiscoverPaths(start)
+			if err != nil {
+				return &cliError{Message: err.Error(), Kind: kindValidation, ExitCode: ExitValidation}
+			}
+			alias, err := computeAliasInfo(ctx, disc, start)
+			if err != nil {
+				return &cliError{Message: err.Error(), Kind: kindValidation, ExitCode: ExitValidation}
+			}
+			a, err := dialDaemon(ctx)
+			if err != nil {
+				return err
+			}
+			if err := requireDaemonAPIVersion(ctx, a.client, a.baseURL, apiVersionProjectAliasAttach, "projects attach"); err != nil {
+				return err
+			}
+			project, err := resolveProjectSelector(a, args[0])
+			if err != nil {
+				return err
+			}
+			if err := refuseOtherWorkspaceBinding(cmd, disc, project.Name, reassign); err != nil {
+				return err
+			}
+			actor, _ := resolveActor(ctx, flags.As, nil)
+			apiClient, err := kataclient.NewWithHTTPClient(a.baseURL, a.client)
+			if err != nil {
+				return err
+			}
+			response, callErr := apiClient.AttachProjectAliasWithResponse(a.ctx, &generated.AttachProjectAliasRequestOptions{
+				PathParams: &generated.AttachProjectAliasPath{ProjectID: project.ID},
+				Body:       &generated.AttachProjectAliasBody{Identity: alias.Identity, Kind: alias.Kind, Reassign: &reassign, Actor: &actor},
+			})
+			if err := externalCLITransportError(response, callErr); err != nil {
+				return err
+			}
+			if err := externalCLIResponseError(response.StatusCode, response.Body, callErr); err != nil {
+				return err
+			}
+			bs, emitted, err := emitPassthrough(cmd, response.Body)
+			if err != nil || emitted {
+				return err
+			}
+			var b struct {
+				Changed bool `json:"changed"`
+			}
+			if err := json.Unmarshal(bs, &b); err != nil {
+				return err
+			}
+			if currentOutputMode() == outputAgent {
+				return writeAgentProjectAction(cmd.OutOrStdout(), "attach",
+					agentRowField("project", project.Name),
+					agentRowField("alias", alias.Identity),
+					agentRowField("changed", strconv.FormatBool(b.Changed)),
+				)
+			}
+			format := "attached alias %q to project #%d (%s)\n"
+			if !b.Changed {
+				format = "alias %q is already attached to project #%d (%s)\n"
+			}
+			_, err = fmt.Fprintf(cmd.OutOrStdout(), format, alias.Identity, project.ID, textsafe.Line(project.Name))
+			return err
+		},
+	}
+	cmd.Flags().BoolVar(&reassign, "reassign", false, "move the alias from another project")
+	return cmd
+}
+
+// refuseOtherWorkspaceBinding stops an attach when .kata.toml names another
+// project: the alias would win during resolve, and the next command would
+// rewrite the file.
+func refuseOtherWorkspaceBinding(cmd *cobra.Command, disc config.DiscoveredPaths, name string, reassign bool) error {
+	if disc.WorkspaceRoot == "" {
+		return nil
+	}
+	bound, err := config.ReadProjectConfig(disc.WorkspaceRoot)
+	if errors.Is(err, config.ErrProjectConfigMissing) {
+		return nil
+	}
+	if err != nil {
+		return &cliError{Message: err.Error(), Kind: kindValidation, ExitCode: ExitValidation}
+	}
+	if bound.Project.Name == name {
+		return nil
+	}
+	set := []string{"--replace"}
+	if reassign {
+		set = append(set, "--reassign")
+	}
+	// --project is global: setting it here names the target once, replacing
+	// any value the caller passed.
+	if err := cmd.Flags().Set("project", name); err != nil {
+		return err
+	}
+	commands, err := retryCommandArgs(cmd, "init", set, nil, nil)
+	if err != nil {
+		return err
+	}
+	next := commands.POSIX
+	if runtime.GOOS == "windows" {
+		next = commands.PowerShell
+	}
+	return initBindingConflict(
+		fmt.Sprintf(".kata.toml binds this workspace to project %q, not %q", bound.Project.Name, name),
+		"run: "+next)
 }
 
 // projectsDetachCmd drops a single alias from a project: DELETE

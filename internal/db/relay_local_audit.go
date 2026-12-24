@@ -6,7 +6,7 @@ package db
 // retain relay delivery intent.
 func RelayEventIsLocalAudit(eventType string) bool {
 	switch eventType {
-	case "project.created", "project.renamed", "project.merged", "project.author_rewritten", "project.cron_runs_pruned", "project.federation_enabled", "project.alias_removed",
+	case "project.created", "project.renamed", "project.merged", "project.author_rewritten", "project.cron_runs_pruned", "project.federation_enabled", "project.alias_attached", "project.alias_removed",
 		"recurrence.created", "recurrence.updated", "recurrence.deleted", "recurrence.materialized", "recurrence.materialization_skipped",
 		"close.throttled", "claim.acquired", "claim.released", "claim.expired", "claim.force_released", "claim.violated",
 		"issue.scheduled_reached":
@@ -21,5 +21,5 @@ func RelayEventIsLocalAudit(eventType string) bool {
 // catalog, carry no root receipt, and never feed the replica projection fold,
 // unlike an author rewrite, which the authoritative snapshot supersedes.
 func RelayResetRetainedEventTypesSQL() string {
-	return sqlStringList([]string{"project.created", "project.renamed", "project.merged", "project.alias_removed", "project.removed", "project.restored"})
+	return sqlStringList([]string{"project.created", "project.renamed", "project.merged", "project.alias_attached", "project.alias_removed", "project.removed", "project.restored"})
 }

@@ -1257,6 +1257,28 @@ type DetachProjectAliasResponse struct {
 	}
 }
 
+// AttachProjectAliasRequest is POST /api/v1/projects/{id}/aliases.
+// Reassign=true moves an alias off the project that holds it.
+type AttachProjectAliasRequest struct {
+	ProjectID int64 `path:"project_id" required:"true"`
+	Body      struct {
+		AliasInput
+		Reassign bool   `json:"reassign,omitempty,omitzero"`
+		Actor    string `json:"actor,omitempty"`
+	}
+}
+
+// AttachProjectAliasResponse carries the project, its alias and the recorded
+// events. An alias already on the project returns changed=false and no events.
+type AttachProjectAliasResponse struct {
+	Body struct {
+		Project ProjectOut      `json:"project"`
+		Alias   db.ProjectAlias `json:"alias"`
+		Changed bool            `json:"changed"`
+		Events  []db.Event      `json:"events"`
+	}
+}
+
 // AddLabelRequest is POST /api/v1/projects/{id}/issues/{ref}/labels.
 type AddLabelRequest struct {
 	ProjectTarget

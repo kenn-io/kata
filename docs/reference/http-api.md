@@ -1,7 +1,7 @@
 ---
 title: HTTP API schema
 description: Generate clients and inspect Kata's versioned OpenAPI schema, compatibility rules, and authentication.
-last_edited: 2026-12-22
+last_edited: 2026-12-24
 ---
 
 # HTTP API schema
@@ -474,6 +474,7 @@ This table highlights notable changes. Marker history starts at `0.44.0`.
 
 | Version | Change |
 | --- | --- |
+| `0.153.0` | Adds `POST /api/v1/projects/{project_id}/aliases`, which attaches a workspace alias to an existing project. See [Project aliases](#project-aliases). |
 | `0.152.0` | Issue create accepts `lookalike_body: "ignore"`, which compares titles only with order-preserving unstemmed word overlap, and `lookalike_exclude_labels`, which leaves issues with those labels out of the look-alike check. An existing issue with the same normalized title, as the linked reference defines it, now matches whatever the bodies say, though a closed one does not cause a conflict unless its text is similar too, and a single ASCII word no longer matches without body overlap unless `lookalike_body` is `ignore`. A `duplicate_candidates` conflict lists its `candidates` by score, then last update, and each one adds `exact_title`, `status`, `closed_reason`, `owner`, `metadata`, `labels`, `holder`, and `close_message`. With `lookalikes: "report"` the create succeeds and returns the same list as `lookalikes`; combining it with `force_new` is a `validation` error. See [issue lifecycle](cli.md#issue-lifecycle) for the rule, including what counts as a word, and the fields. |
 | `0.151.0` | Adds the token access level: `POST /api/v1/tokens` accepts `access: "read"`, token listings report `access`, and `GET /api/v1/instance` reports `auth.access`. Mutations made with a read-only token return `403 token_read_only`. See [Read-only tokens](#read-only-tokens). |
 | `0.146.0` | Health diagnostics report Docbank configuration separately from key health. |
@@ -763,10 +764,12 @@ validators include the principal and policy revision.
 
 Project administration follows project access. Any credential that can access a
 project can rename it, archive it (`DELETE /api/v1/projects/{project_id}`),
-restore it, purge it, detach its aliases, purge its issues, rewrite its author
+restore it, purge it, attach and detach its aliases, purge its issues, rewrite its author
 identities, prune its old cron runs, and enable, disable, inspect, or run its issue sync. Merging
 requires access to both the source and target projects. Every operation rechecks
 access to all projects it names inside its transaction.
+Moving an alias with `reassign` also requires access to the project that holds
+it.
 
 Daemon-owner credentials keep administration that reaches beyond a single
 project: listing, creating, and revoking tokens; managing teams and project
@@ -1009,6 +1012,20 @@ local browser sessions. When a host access controller is installed, named
 resolution requires all-project authority before resolution or attachment,
 matching the standalone project-resolve endpoint. Project-scoped clients can
 continue using numeric IDs.
+
+## Project aliases
+
+`POST /api/v1/projects/{project_id}/aliases` attaches a workspace alias to an
+existing project. The body takes `identity`, `kind` (`git` or `local`),
+`actor`, and an optional `reassign`. The response carries `project`, `alias`,
+`changed`, and `events`; an alias already on the project returns
+`changed: false` with no events. An alias on another project returns
+`409 project_alias_conflict`, whose message and `data.existing_project_name`
+name that project for a caller who may see it. `reassign: true` moves it,
+recording `project.alias_removed` on the old project before
+`project.alias_attached` on the target. Local web sessions are refused.
+
+`DELETE /api/v1/projects/{project_id}/aliases/{alias_id}` detaches one.
 
 ## Closed issue successor
 

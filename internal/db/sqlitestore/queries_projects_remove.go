@@ -6,6 +6,7 @@ import (
 	"encoding/json/v2"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"go.kenn.io/kata/internal/db"
@@ -248,26 +249,16 @@ func (d *Store) detachProjectAlias(ctx context.Context, p db.DetachAliasParams) 
 		return db.ProjectAlias{}, nil, fmt.Errorf("delete alias: %w", err)
 	}
 
-	payload, err := json.Marshal(struct {
-		AliasIdentity string `json:"alias_identity"`
-		AliasKind     string `json:"alias_kind"`
-		WasLast       bool   `json:"was_last,omitzero"`
-		Force         bool   `json:"force,omitzero"`
-	}{
-		AliasIdentity: alias.AliasIdentity,
-		AliasKind:     alias.AliasKind,
-		WasLast:       siblingCount <= 1,
-		Force:         p.Force,
-	})
+	payload, err := db.AliasRemovedPayload(alias, siblingCount <= 1, p.Force)
 	if err != nil {
-		return db.ProjectAlias{}, nil, fmt.Errorf("marshal project.alias_removed payload: %w", err)
+		return db.ProjectAlias{}, nil, err
 	}
 	evt, err := d.insertEventTx(ctx, tx, eventInsert{
 		ProjectID:   project.ID,
 		ProjectName: project.Name,
 		Type:        "project.alias_removed",
 		Actor:       p.Actor,
-		Payload:     string(payload),
+		Payload:     payload,
 	})
 	if err != nil {
 		return db.ProjectAlias{}, nil, err
@@ -276,6 +267,105 @@ func (d *Store) detachProjectAlias(ctx context.Context, p db.DetachAliasParams) 
 		return db.ProjectAlias{}, nil, fmt.Errorf("commit detach alias: %w", err)
 	}
 	return alias, &evt, nil
+}
+
+// AttachProjectAlias attaches an alias to a project, moving it only off the
+// project the caller allows, and records the change.
+func (d *Store) AttachProjectAlias(ctx context.Context, p db.AttachProjectAliasParams) (db.ProjectAlias, []db.Event, bool, error) {
+	return retryWrite3(ctx, d, func() (db.ProjectAlias, []db.Event, bool, error) {
+		return d.attachProjectAlias(ctx, p)
+	})
+}
+
+func (d *Store) attachProjectAlias(ctx context.Context, p db.AttachProjectAliasParams) (db.ProjectAlias, []db.Event, bool, error) {
+	fail := func(err error) (db.ProjectAlias, []db.Event, bool, error) {
+		return db.ProjectAlias{}, nil, false, err
+	}
+	tx, err := d.BeginTx(ctx, nil)
+	if err != nil {
+		return fail(fmt.Errorf("begin attach alias: %w", err))
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	alias, err := scanAlias(tx.QueryRowContext(ctx, aliasSelect+` WHERE alias_identity = ?`, p.Identity))
+	attached := err == nil
+	if err != nil && !errors.Is(err, db.ErrNotFound) {
+		return fail(err)
+	}
+	project, err := scanProject(tx.QueryRowContext(ctx, projectSelect+` WHERE id = ?`, p.ProjectID))
+	if err != nil {
+		return fail(err)
+	}
+	if project.DeletedAt != nil {
+		return fail(db.ErrNotFound)
+	}
+
+	var events []db.Event
+	switch {
+	case attached && alias.ProjectID == project.ID:
+		return alias, nil, false, nil
+	case attached && alias.ProjectID != p.FromProjectID:
+		return fail(db.ErrAliasExists)
+	case attached:
+		source, err := scanProject(tx.QueryRowContext(ctx, projectSelect+` WHERE id = ?`, alias.ProjectID))
+		if err != nil {
+			return fail(err)
+		}
+		var siblingCount int64
+		if err := tx.QueryRowContext(ctx,
+			`SELECT COUNT(*) FROM project_aliases WHERE project_id = ?`, source.ID).Scan(&siblingCount); err != nil {
+			return fail(fmt.Errorf("count sibling aliases: %w", err))
+		}
+		if _, err := tx.ExecContext(ctx,
+			`UPDATE project_aliases SET project_id = ? WHERE id = ?`, project.ID, alias.ID); err != nil {
+			return fail(fmt.Errorf("move alias: %w", err))
+		}
+		payload, err := db.AliasRemovedPayload(alias, siblingCount <= 1, false)
+		if err != nil {
+			return fail(err)
+		}
+		removed, err := d.insertEventTx(ctx, tx, eventInsert{
+			ProjectID: source.ID, ProjectName: source.Name,
+			Type: "project.alias_removed", Actor: p.Actor, Payload: payload,
+		})
+		if err != nil {
+			return fail(err)
+		}
+		events = append(events, removed)
+		alias.ProjectID = project.ID
+	default:
+		res, err := tx.ExecContext(ctx,
+			`INSERT INTO project_aliases(project_id, alias_identity, alias_kind) VALUES(?, ?, ?)`,
+			project.ID, p.Identity, p.Kind)
+		if err != nil {
+			if strings.Contains(err.Error(), "UNIQUE constraint failed: project_aliases.alias_identity") {
+				return fail(db.ErrAliasExists)
+			}
+			return fail(fmt.Errorf("insert alias: %w", err))
+		}
+		id, err := res.LastInsertId()
+		if err != nil {
+			return fail(err)
+		}
+		if alias, err = aliasByIDTx(ctx, tx, id); err != nil {
+			return fail(err)
+		}
+	}
+	payload, err := db.AliasAttachedPayload(alias)
+	if err != nil {
+		return fail(err)
+	}
+	event, err := d.insertEventTx(ctx, tx, eventInsert{
+		ProjectID: project.ID, ProjectName: project.Name,
+		Type: "project.alias_attached", Actor: p.Actor, Payload: payload,
+	})
+	if err != nil {
+		return fail(err)
+	}
+	if err := tx.Commit(); err != nil {
+		return fail(fmt.Errorf("commit attach alias: %w", err))
+	}
+	return alias, append(events, event), true, nil
 }
 
 // CountOpenIssues returns the number of open, non-deleted issues for one
