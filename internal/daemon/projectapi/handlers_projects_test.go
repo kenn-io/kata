@@ -1,7 +1,6 @@
 package projectapi_test
 
 import (
-	"go.kenn.io/kata/internal/api"
 	"encoding/json"
 	"encoding/json/jsontext"
 	"fmt"
@@ -15,6 +14,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/cron"
 	"go.kenn.io/kata/internal/daemon/daemontest"

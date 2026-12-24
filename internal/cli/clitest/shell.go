@@ -17,11 +17,13 @@ func RetryShellArgs(t *testing.T, command string) []string {
 	if runtime.GOOS != "windows" {
 		words, err := shlex.Split(command)
 		require.NoError(t, err)
+		require.NotEmpty(t, words)
 		return words[1:]
 	}
-	var words []string
+	words := []string{}
 	for _, quoted := range regexp.MustCompile(`'(?:[^']|'')*'`).FindAllString(command, -1) {
 		words = append(words, strings.ReplaceAll(quoted[1:len(quoted)-1], "''", "'"))
 	}
+	require.NotEmpty(t, words)
 	return words[1:]
 }
