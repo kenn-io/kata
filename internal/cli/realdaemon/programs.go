@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/spf13/cobra"
@@ -67,16 +68,30 @@ func Program(t *testing.T, name string) string {
 	return InstallProgram(t, filepath.Join(t.TempDir(), name))
 }
 
+// shared is the copy of this test program that Windows links to.
+var shared struct {
+	sync.Mutex
+	path string
+}
+
 func sharedCopy(t *testing.T, source string) string {
 	t.Helper()
-	externalFixtures.Lock()
-	defer externalFixtures.Unlock()
-	path := filepath.Join(externalFixtureDir(t), "test-program.exe")
-	if externalFixtures.binaries[path] == "" {
-		copyProgram(t, source, path)
-		externalFixtures.binaries[path] = path
+	shared.Lock()
+	defer shared.Unlock()
+	if shared.path == "" {
+		dir, err := os.MkdirTemp("", "kata-test-program-")
+		require.NoError(t, err)
+		shared.path = filepath.Join(dir, "test-program.exe")
+		copyProgram(t, source, shared.path)
 	}
-	return path
+	return shared.path
+}
+
+func removeSharedCopy() error {
+	if shared.path == "" {
+		return nil
+	}
+	return os.RemoveAll(filepath.Dir(shared.path))
 }
 
 func copyProgram(t *testing.T, source, target string) {
