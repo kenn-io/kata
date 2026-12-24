@@ -565,7 +565,7 @@
           disabled={actionsDisabled}
           clearable
           initiallyOpen
-          onEscape={() => {
+          onDismiss={() => {
             activeProperty = null
           }}
           onchange={(value: string) => void patchScheduled(value)}
@@ -590,7 +590,7 @@
           disabled={actionsDisabled}
           clearable
           initiallyOpen
-          onEscape={() => {
+          onDismiss={() => {
             activeProperty = null
           }}
           onchange={(value: string) => void patchDue(value)}

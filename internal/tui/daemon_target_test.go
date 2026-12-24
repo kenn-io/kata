@@ -371,6 +371,12 @@ func TestBootDaemonConnectionIgnoresUnusedInvalidWebConfig(t *testing.T) {
 	assert.Equal(t, server.URL, conn.endpoint)
 }
 
+func bootNotFoundClient() *http.Client {
+	return &http.Client{Transport: roundTripFunc(func(*http.Request) (*http.Response, error) {
+		return &http.Response{StatusCode: http.StatusNotFound, Body: http.NoBody}, nil
+	})}
+}
+
 func TestBootDaemonConnectionWithoutActiveKeepsRemoteAwareEnsureRunningPath(t *testing.T) {
 	oldRead := readDaemonConfigForTUI
 	oldEnsure := ensureResolvedForTUI
@@ -402,7 +408,7 @@ func TestBootDaemonConnectionWithoutActiveKeepsRemoteAwareEnsureRunningPath(t *t
 		return clientpkg.RunningDaemon{}, nil
 	}
 	newHTTPClientForTUI = func(_ context.Context, _ string, _ daemonTarget, _ clientOptsKind) (*http.Client, error) {
-		return &http.Client{}, nil
+		return bootNotFoundClient(), nil
 	}
 	var resolvedWorkspace string
 	bootResolveScopeForTUI = func(_ context.Context, _ *Client, start string) (bootInit, error) {
@@ -1167,7 +1173,7 @@ func TestLocalProfileBootUsesSharedSelectionBeforeActive(t *testing.T) {
 	newHTTPClientForTUI = func(_ context.Context, _ string, target daemonTarget, _ clientOptsKind) (*http.Client, error) {
 		require.NotNil(t, target.resolved.LocalProfile)
 		assert.Equal(t, "work", target.Name)
-		return &http.Client{}, nil
+		return bootNotFoundClient(), nil
 	}
 	conn, err := bootDaemonConnection(t.Context(), Options{Workspace: "/example-workspace", ProjectName: "spoke-project"})
 	require.NoError(t, err)
@@ -1255,4 +1261,214 @@ func TestLocalProfileAPIAndSSEUseSameSocketAndCredentialAfterReconnect(t *testin
 		require.NoError(t, response.Body.Close())
 		assert.Contains(t, string(body), "heartbeat")
 	}
+}
+
+// stubDaemonHTTPAndScope lets a test connect to a daemon target without a server.
+func stubDaemonHTTPAndScope(t *testing.T) {
+	t.Helper()
+	oldNewClient := newHTTPClientForTUI
+	oldBootScope := bootResolveScopeForTUI
+	t.Cleanup(func() {
+		newHTTPClientForTUI = oldNewClient
+		bootResolveScopeForTUI = oldBootScope
+	})
+	newHTTPClientForTUI = func(context.Context, string, daemonTarget, clientOptsKind) (*http.Client, error) {
+		return bootNotFoundClient(), nil
+	}
+	bootResolveScopeForTUI = func(context.Context, *Client, string) (bootInit, error) {
+		return bootInit{view: viewEmpty, scope: scope{empty: true}}, nil
+	}
+}
+
+func TestBootDaemonConnectionOffersDefaultLocalDaemonBesideRemotes(t *testing.T) {
+	stubDaemonHTTPAndScope(t)
+	oldRead := readDaemonConfigForTUI
+	oldEnsure := ensureResolvedForTUI
+	oldPathFree := bootResolveScopePathFreeForTUI
+	t.Cleanup(func() {
+		readDaemonConfigForTUI = oldRead
+		ensureResolvedForTUI = oldEnsure
+		bootResolveScopePathFreeForTUI = oldPathFree
+	})
+	bootResolveScopePathFreeForTUI = bootResolveScopeForTUI
+	local := clientpkg.ResolvedDaemon{Source: clientpkg.DaemonSourceLocalRuntime, BaseURL: clientpkg.UnixBase}
+	envRemote := clientpkg.ResolvedDaemon{Source: clientpkg.DaemonSourceServerEnv, BaseURL: "https://team.example"}
+	team := config.CatalogDaemonConfig{Name: "team", URL: "https://team.example"}
+
+	for name, tc := range map[string]struct {
+		cfg      config.DaemonConfig
+		resolved clientpkg.ResolvedDaemon
+		want     []string
+		header   string
+	}{
+		"remote only": {
+			cfg:    config.DaemonConfig{Daemons: []config.CatalogDaemonConfig{team}},
+			want:   []string{"team", "local"},
+			header: "local",
+		},
+		"remote named local": {
+			cfg: config.DaemonConfig{Daemons: []config.CatalogDaemonConfig{
+				{Name: "local", URL: "https://team.example"},
+			}},
+			want:   []string{"local", "local-local"},
+			header: "local",
+		},
+		"another home's profile": {
+			cfg: config.DaemonConfig{Daemons: []config.CatalogDaemonConfig{
+				{Name: "other", Local: true, Home: "/srv/other"},
+			}},
+			want:   []string{"other", "local"},
+			header: "local",
+		},
+		"local entry": {
+			cfg: config.DaemonConfig{Daemons: []config.CatalogDaemonConfig{
+				{Name: "mine", Local: true}, team,
+			}},
+			want:   []string{"mine", "team"},
+			header: "local",
+		},
+		"local profiles with different credentials": {
+			cfg: config.DaemonConfig{Daemons: []config.CatalogDaemonConfig{
+				{Name: "reader", Local: true, Token: "reader-token"},
+				{Name: "writer", Local: true, Token: "writer-token"},
+			}},
+			resolved: clientpkg.ResolvedDaemon{Source: clientpkg.DaemonSourceLocalRuntime, BaseURL: clientpkg.UnixBase, Token: "global-token"},
+			want:     []string{"reader", "writer"},
+			header:   "local",
+		},
+		"active daemon": {
+			cfg: config.DaemonConfig{ActiveDaemon: "team", Daemons: []config.CatalogDaemonConfig{team}},
+			resolved: clientpkg.ResolvedDaemon{
+				Source: clientpkg.DaemonSourceActiveDaemon, Name: "team", BaseURL: "https://team.example",
+			},
+			want:   []string{"team"},
+			header: "team",
+		},
+		"empty catalog": {want: []string{}, header: "local"},
+		"env remote in the catalog": {
+			cfg:      config.DaemonConfig{Daemons: []config.CatalogDaemonConfig{team}},
+			resolved: envRemote,
+			want:     []string{"team", "local"},
+			header:   "team.example",
+		},
+		"env remote alone": {
+			resolved: envRemote,
+			want:     []string{},
+			header:   "team.example",
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			readDaemonConfigForTUI = func() (*config.DaemonConfig, error) { return &tc.cfg, nil }
+			ensureResolvedForTUI = func(context.Context, string) (clientpkg.ResolvedDaemon, error) {
+				if tc.resolved.BaseURL != "" {
+					return tc.resolved, nil
+				}
+				return local, nil
+			}
+
+			conn, err := bootDaemonConnection(t.Context(), Options{})
+
+			require.NoError(t, err)
+			names := []string{}
+			for _, target := range conn.catalog {
+				names = append(names, target.Name)
+			}
+			assert.Equal(t, tc.want, names)
+			assert.Equal(t, tc.header, activeDaemonDisplay(conn.target))
+		})
+	}
+}
+
+func TestAddedLocalDaemonIgnoresConfiguredServers(t *testing.T) {
+	stubDaemonHTTPAndScope(t)
+	oldNamed := ensureResolvedNamedForTUI
+	oldDefault := ensureDefaultLocalForTUI
+	t.Cleanup(func() {
+		ensureResolvedNamedForTUI = oldNamed
+		ensureDefaultLocalForTUI = oldDefault
+	})
+	ensureResolvedNamedForTUI = func(_ context.Context, name string) (clientpkg.ResolvedDaemon, error) {
+		return clientpkg.ResolvedDaemon{}, fmt.Errorf("%w: %q", clientpkg.ErrNamedDaemonNotFound, name)
+	}
+	ensureDefaultLocalForTUI = func(context.Context) (clientpkg.ResolvedDaemon, error) {
+		return clientpkg.ResolvedDaemon{Source: clientpkg.DaemonSourceLocalRuntime, BaseURL: "http://kata.invalid"}, nil
+	}
+	cfg := &config.DaemonConfig{Daemons: []config.CatalogDaemonConfig{{Name: "team", URL: "https://team.example"}}}
+	targets := withDefaultLocalTarget(daemonTargetsFromConfig(cfg.Daemons), cfg)
+	require.Len(t, targets, 2)
+
+	msg, ok := switchDaemonCmd(targets[1], 1, Options{})().(daemonSwitchResultMsg)
+
+	require.True(t, ok)
+	require.NoError(t, msg.err)
+	assert.Equal(t, "http://kata.invalid", msg.conn.endpoint)
+	assert.True(t, msg.conn.target.Local)
+	assert.Empty(t, msg.conn.target.URL)
+
+	_, hub, err := newHubAdminClient(t.Context(), targets[1])
+
+	require.NoError(t, err)
+	assert.Equal(t, "http://kata.invalid", hub.resolved.BaseURL)
+	assert.True(t, hub.Local)
+	assert.Empty(t, hub.URL)
+}
+
+func TestBootDaemonConnectionKeepsAddedLocalDaemonPickerOnly(t *testing.T) {
+	oldRead := readDaemonConfigForTUI
+	oldConnect := connectDaemonTargetForTUI
+	t.Cleanup(func() {
+		readDaemonConfigForTUI = oldRead
+		connectDaemonTargetForTUI = oldConnect
+	})
+	readDaemonConfigForTUI = func() (*config.DaemonConfig, error) {
+		return &config.DaemonConfig{Daemons: []config.CatalogDaemonConfig{
+			{Name: "team", URL: "https://team.example"},
+		}}, nil
+	}
+	connectDaemonTargetForTUI = func(_ context.Context, target daemonTarget) (daemonConnection, error) {
+		return daemonConnection{target: target}, nil
+	}
+
+	_, err := bootDaemonConnection(t.Context(), Options{DaemonName: "local"})
+
+	require.EqualError(t, err, `daemon "local" is not in daemon catalog`)
+
+	conn, err := bootDaemonConnection(t.Context(), Options{DaemonName: "team"})
+
+	require.NoError(t, err)
+	require.Len(t, conn.catalog, 2)
+	assert.Equal(t, "team", conn.target.Name)
+	assert.Equal(t, "local", conn.catalog[1].Name)
+}
+
+func TestImplicitRemoteKeepsEveryRowForItsURLCurrent(t *testing.T) {
+	stubDaemonHTTPAndScope(t)
+	oldRead := readDaemonConfigForTUI
+	oldEnsure := ensureResolvedForTUI
+	oldPathFree := bootResolveScopePathFreeForTUI
+	t.Cleanup(func() {
+		readDaemonConfigForTUI = oldRead
+		ensureResolvedForTUI = oldEnsure
+		bootResolveScopePathFreeForTUI = oldPathFree
+	})
+	bootResolveScopePathFreeForTUI = bootResolveScopeForTUI
+	readDaemonConfigForTUI = func() (*config.DaemonConfig, error) {
+		return &config.DaemonConfig{Daemons: []config.CatalogDaemonConfig{
+			{Name: "reader", URL: "https://team.example"},
+			{Name: "writer", URL: "https://team.example"},
+		}}, nil
+	}
+	ensureResolvedForTUI = func(context.Context, string) (clientpkg.ResolvedDaemon, error) {
+		return clientpkg.ResolvedDaemon{Source: clientpkg.DaemonSourceServerEnv, BaseURL: "https://team.example"}, nil
+	}
+
+	conn, err := bootDaemonConnection(t.Context(), Options{})
+	require.NoError(t, err)
+	require.Len(t, conn.catalog, 3)
+
+	rows := daemonRows(conn.catalog, conn.target)
+	assert.True(t, rows[0].current)
+	assert.True(t, rows[1].current)
+	m, _ := Model{activeDaemon: conn.target}.selectFederationHub(conn.catalog[1])
+	require.EqualError(t, m.federation.op.err, "active daemon cannot be selected as hub")
 }

@@ -138,6 +138,27 @@ func checkRestrictedRelationshipReads(t *testing.T, store db.Storage) error {
 		return fmt.Errorf("restricted hidden-only children: %w", err)
 	}
 	assert.Empty(t, children)
+
+	// The project access release rechecks every issue a read exposed, so each
+	// batch records what it returned and nothing it withheld.
+	exposed := db.WithExposedIssues(scoped)
+	linkedChildren, err := store.LinkedChildrenByIssues(exposed, []int64{f.visibleParent.ID, f.parentOfHiddenOnly.ID})
+	if err != nil {
+		return fmt.Errorf("restricted linked children: %w", err)
+	}
+	require.Len(t, linkedChildren, 1)
+	require.Len(t, linkedChildren[f.visibleParent.ID], 1)
+	assert.Equal(t, f.childOfVisible.ID, linkedChildren[f.visibleParent.ID][0].ID)
+	assert.Equal(t, []int64{f.childOfVisible.ID}, db.ExposedIssues(exposed))
+	exposed = db.WithExposedIssues(scoped)
+	linked, err := store.LinkedIssuesByIDs(exposed, []int64{f.relatedPeer.ID, f.hiddenPeer.ID})
+	if err != nil {
+		return fmt.Errorf("restricted linked issues: %w", err)
+	}
+	require.Len(t, linked, 1)
+	assert.Equal(t, f.relatedPeer.UID, linked[f.relatedPeer.ID].UID)
+	assert.Equal(t, []int64{f.relatedPeer.ID}, db.ExposedIssues(exposed))
+
 	parents, err := store.ParentShortIDsByIssues(scoped, []int64{f.childOfHidden.ID, f.childOfVisible.ID})
 	if err != nil {
 		return fmt.Errorf("restricted parent short ids: %w", err)

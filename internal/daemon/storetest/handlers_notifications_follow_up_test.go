@@ -11,8 +11,10 @@ import (
 	_ "time/tzdata"
 
 	"github.com/stretchr/testify/require"
+
 	"go.kenn.io/kata/internal/daemon"
 	"go.kenn.io/kata/internal/daemon/daemontest"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/notification"
 )
@@ -37,7 +39,7 @@ func TestNotifyFollowUpAtomicMetadata(t *testing.T) {
 		seeded, err := store.IssueByID(t.Context(), issue.ID)
 		require.NoError(t, err)
 
-		server := daemon.NewServer(daemon.ServerConfig{DB: store, StartedAt: time.Now()})
+		server := daemon.NewServer(httpd.Config{DB: store, StartedAt: time.Now()})
 		t.Cleanup(func() { _ = server.Close() })
 		ts := httptest.NewServer(server.Handler())
 		t.Cleanup(ts.Close)

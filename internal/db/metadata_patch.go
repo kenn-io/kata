@@ -79,3 +79,29 @@ func CheckMetadataPatchGuard(current jsontext.Value, patch map[string]jsontext.V
 	}
 	return nil
 }
+
+type metadataKeyDiffPayload struct {
+	From jsontext.Value `json:"from"`
+	To   jsontext.Value `json:"to"`
+}
+
+type issueMetadataUpdatePayload struct {
+	Diff        map[string]metadataKeyDiffPayload `json:"diff"`
+	RevisionNew int64                             `json:"revision_new"`
+	UpdatedAt   string                            `json:"updated_at"`
+}
+
+// MarshalIssueMetadataUpdatePayload encodes a replayable issue metadata change.
+func MarshalIssueMetadataUpdatePayload(
+	diff map[string]metadata.KeyDiff,
+	revision int64,
+	updatedAt string,
+) ([]byte, error) {
+	payloadDiff := make(map[string]metadataKeyDiffPayload, len(diff))
+	for key, value := range diff {
+		payloadDiff[key] = metadataKeyDiffPayload{From: value.From, To: value.To}
+	}
+	return json.Marshal(issueMetadataUpdatePayload{
+		Diff: payloadDiff, RevisionNew: revision, UpdatedAt: updatedAt,
+	})
+}

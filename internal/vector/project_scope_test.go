@@ -13,17 +13,19 @@ import (
 	"testing"
 	"time"
 
-	"go.kenn.io/kata/internal/config"
-	"go.kenn.io/kata/internal/daemon"
-
 	"github.com/stretchr/testify/require"
+	kitvec "go.kenn.io/kit/vector"
+
+	"go.kenn.io/kata/internal/config"
+	"go.kenn.io/kata/internal/daemon/httpd"
+	"go.kenn.io/kata/internal/daemon/issueapi"
+	"go.kenn.io/kata/internal/daemon/search"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/pgstore"
 	"go.kenn.io/kata/internal/db/sqlitestore"
 	"go.kenn.io/kata/internal/embedding"
 	"go.kenn.io/kata/internal/testenv"
 	"go.kenn.io/kata/internal/vector"
-	kitvec "go.kenn.io/kit/vector"
 )
 
 func openVectorBackend(t *testing.T, backend string) (db.Storage, *vector.Index) {
@@ -115,7 +117,7 @@ func TestProjectAccessVectorCandidatesBeforeLimit(t *testing.T) {
 			require.NoError(t, err)
 			_, _, err = store.CreateAPIToken(ctx, db.CreateAPITokenParams{PlaintextToken: "search-test-token", Actor: "member", AdminActor: "admin"})
 			require.NoError(t, err)
-			server := daemon.NewServer(daemon.ServerConfig{DB: store, Embedder: embedder, VectorIndex: idx, Auth: config.AuthConfig{Token: "bootstrap-test-token", RequireTokenIdentity: true}})
+			server := testenv.Routes(issueapi.Register)(httpd.Config{DB: store, Embedder: embedder, VectorIndex: idx, Auth: config.AuthConfig{Token: "bootstrap-test-token", RequireTokenIdentity: true}})
 			t.Cleanup(func() { require.NoError(t, server.Close()) })
 			httpServer := httptest.NewServer(server.Handler())
 			t.Cleanup(httpServer.Close)
@@ -273,7 +275,7 @@ func TestEmbeddingArtifactReuseBeforeFill(t *testing.T) {
 			require.NoError(t, err)
 			require.True(t, durable)
 			runCtx, cancel := context.WithCancel(ctx)
-			reconciler := daemon.NewReconciler(store, idx, embedder, daemon.ReconcilerConfig{SweepEvery: time.Hour})
+			reconciler := search.NewReconciler(store, idx, embedder, search.ReconcilerConfig{SweepEvery: time.Hour})
 			done := make(chan error, 1)
 			go func() { done <- reconciler.Run(runCtx) }()
 			t.Cleanup(cancel)

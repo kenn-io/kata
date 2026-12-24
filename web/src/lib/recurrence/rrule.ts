@@ -1,3 +1,5 @@
+import { formatDay } from '../kata/dates'
+
 // Parse/serialize RRULE strings into a Common/Advanced/Invalid tri-state.
 // The classification rule of thumb:
 //   Invalid  = Kata (rrule-go) would reject the string
@@ -594,6 +596,12 @@ const ORDINAL = ['', '1st', '2nd', '3rd', '4th', '5th']
 // a non-empty string for ordinal >= 1; -1 renders as "last".
 function formatOrdinal(ordinal: Ordinal): string {
   return ordinal === -1 ? 'last' : ORDINAL[ordinal]!
+}
+
+// formatNextOccurrence says when a series continues. A rule with no next date
+// has run out.
+export function formatNextOccurrence(next: string | undefined): string {
+  return next ? `Next ${formatDay(next)} once the latest task is done` : 'Ended'
 }
 
 // formatRRule produces the one-line summary used in the project header list and task views.

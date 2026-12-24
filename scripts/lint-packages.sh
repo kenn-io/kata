@@ -5,6 +5,9 @@
 # analyzing any other package cannot add a result. A change to the linter or to
 # the module graph selects every package.
 #
+# LINT_GOOS=linux,windows selects for a run that lints for several systems. One
+# list has to fit them all, so if they need different packages, it is every one.
+#
 # Usage: scripts/lint-packages.sh <base-commit>
 set -euo pipefail
 
@@ -30,6 +33,21 @@ if ((${#dirs[@]} == 0)); then exit 0; fi
 
 # go list prints nothing for a deleted directory, or one without files for this GOOS.
 sorted=$(printf '%s\n' "${dirs[@]}" | sort -u)
-while IFS= read -r dir; do
-    go list -e -f "{{if or .GoFiles .CgoFiles .TestGoFiles .XTestGoFiles}}$dir{{end}}" "$dir"
-done <<<"$sorted"
+list() {
+    while IFS= read -r dir; do
+        go list -e -f "{{if or .GoFiles .CgoFiles .TestGoFiles .XTestGoFiles}}$dir{{end}}" "$dir"
+    done <<<"$sorted"
+}
+if [ -z "${LINT_GOOS:-}" ]; then
+    list
+    exit 0
+fi
+IFS=, read -ra systems <<<"$LINT_GOOS"
+packages=$(GOOS=${systems[0]} list)
+for goos in "${systems[@]:1}"; do
+    if [ "$(GOOS=$goos list)" != "$packages" ]; then
+        echo ./...
+        exit 0
+    fi
+done
+if [ -n "$packages" ]; then echo "$packages"; fi

@@ -8,6 +8,8 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+
+	"go.kenn.io/kata/internal/daemon/httpd"
 )
 
 type agentTelemetry struct {
@@ -124,7 +126,7 @@ func TestAgentUseDailyThresholds(t *testing.T) {
 func TestAgentTelemetryRouteOwnsBuckets(t *testing.T) {
 	t.Setenv("KATA_HOME", t.TempDir())
 	r := &agentTelemetry{}
-	server := newTelemetryTestServer(t, r, Principal{Kind: PrincipalWebLocal})
+	server := newTelemetryTestServer(t, r, httpd.Principal{Kind: httpd.PrincipalWebLocal})
 	response := server.post(t.Context(), t, `{"event":"agent_active","properties":{"call_count_bucket":"over-100","path":"/example","actor":"example-agent"}}`)
 	require.Equal(t, 202, response.Code, response.Body.String())
 	require.JSONEq(t, `{"status":"queued"}`, response.Body.String())
@@ -137,13 +139,13 @@ func TestAgentTelemetryRouteOwnsBuckets(t *testing.T) {
 	require.JSONEq(t, `{"status":"full"}`, response.Body.String())
 	response = server.post(t.Context(), t, `{"event":"agent_call_count"}`)
 	require.Equal(t, 400, response.Code)
-	disabled := newTelemetryTestServer(t, newDisabledReporter(t), Principal{Kind: PrincipalWebLocal})
+	disabled := newTelemetryTestServer(t, newDisabledReporter(t), httpd.Principal{Kind: httpd.PrincipalWebLocal})
 	response = disabled.post(t.Context(), t, `{"event":"agent_active"}`)
 	require.Equal(t, 202, response.Code)
 	require.JSONEq(t, `{"status":"disabled"}`, response.Body.String())
 }
 
-func captureAgentUse(t *testing.T, gate *agentUseGate, reporter TelemetryReporter) bool {
+func captureAgentUse(t *testing.T, gate *agentUseGate, reporter httpd.TelemetryReporter) bool {
 	t.Helper()
 	full, err := gate.capture(reporter)
 	require.NoError(t, err)
