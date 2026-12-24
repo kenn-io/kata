@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/uid"
@@ -105,11 +106,7 @@ func checkAdoptionCloses(t *testing.T, source db.Storage, backend Backend) error
 			require.Equal(t, original.IssueUID, row.IssueUID)
 			require.True(t, original.CreatedAt.Equal(row.CreatedAt))
 			require.Equal(t, row.ContentHash, remoteEventHash(t, portableNativeEvent(row)))
-			if store == hub {
-				require.Equal(t, original.HLCPhysicalMS/1000, row.HLCPhysicalMS)
-			} else {
-				require.Equal(t, original.HLCPhysicalMS, row.HLCPhysicalMS)
-			}
+			assert.Equal(t, original.HLCPhysicalMS/1000, row.HLCPhysicalMS)
 			require.Equal(t, original.HLCCounter, row.HLCCounter)
 			require.JSONEq(t, original.Payload, row.Payload)
 			batch = append(batch, portableNativeEvent(row))
@@ -167,6 +164,15 @@ func checkAdoptionCloses(t *testing.T, source db.Storage, backend Backend) error
 		require.Equal(t, count, result.Accepted)
 		require.Empty(t, result.Events)
 	}
+	fresh, err := uid.New()
+	require.NoError(t, err)
+	fields["close_uid"] = mustNativeJSON(t, fresh)
+	retry := &params.Events[0].Event
+	retry.Payload = mustNativeJSON(t, fields)
+	resignNativeEvent(t, retry)
+	_, err = hub.IngestFederationEvents(ctx, params)
+	require.ErrorIs(t, err, db.ErrFederationIngestValidation)
+	require.ErrorContains(t, err, "retry contains fresh event")
 	records, err := hub.EventsByUIDs(ctx, target.ID, []string{extra})
 	require.NoError(t, err)
 	require.Len(t, records, 1)

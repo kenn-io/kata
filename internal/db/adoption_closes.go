@@ -29,6 +29,11 @@ const adoptionCloseSQL = `type='issue.closed' AND issue_uid IN (SELECT uid FROM 
 // DeleteAdoptionEventsSQL retains original closes even if the spoke leaves before uploading.
 const DeleteAdoptionEventsSQL = `DELETE FROM events WHERE project_id=$1 AND type <> 'issue.closed'`
 
+// RetainAdoptionClosesSQL puts local closes on the same clock as their hub copies.
+const RetainAdoptionClosesSQL = `UPDATE events SET hlc_physical_ms =
+	CASE WHEN hlc_physical_ms >= $2 THEN hlc_physical_ms / 1000 ELSE hlc_physical_ms END
+	WHERE project_id=$1 AND type='issue.closed' RETURNING id`
+
 func AdoptionCloseFeatures(ctx context.Context, tx Transaction, projectID int64) (string, error) {
 	var found bool
 	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM events WHERE `+adoptionCloseSQL+`)`, projectID).Scan(&found); err != nil {
@@ -87,6 +92,25 @@ func IsImportedClose(kind string, physicalMS int64) bool {
 func (c AdoptionClose) HistoryPayload() (string, error) {
 	raw, err := json.Marshal(c)
 	return string(raw), err
+}
+
+func FreshAdoptionRetryError(item RemoteEvent) error {
+	return fmt.Errorf("%w: adoption baseline retry contains fresh event %s", ErrFederationIngestValidation, item.EventUID)
+}
+
+func ValidateAdoptionCloseRetry(ctx context.Context, tx Transaction, item RemoteEvent) error {
+	event, err := AdoptionCloseEvent(item)
+	if err != nil {
+		return err
+	}
+	var exists bool
+	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM events WHERE uid=$1 AND type='issue.closed')`, event.EventUID).Scan(&exists); err != nil {
+		return err
+	}
+	if !exists {
+		return FreshAdoptionRetryError(item)
+	}
+	return nil
 }
 
 // ImportAdoptionCloses runs after authorization and projection. Only the

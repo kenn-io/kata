@@ -101,14 +101,15 @@ func (s *Store) IngestFederationEvents(
 			if input.SourceEventID <= 0 {
 				return fmt.Errorf("%w: source event id must be positive", db.ErrFederationIngestValidation)
 			}
-			if input.SourceEventID > result.PushCursorEventID {
-				result.PushCursorEventID = input.SourceEventID
-			}
+			result.PushCursorEventID = max(result.PushCursorEventID, input.SourceEventID)
 			event := input.Event
 			if len(event.Payload) == 0 {
 				event.Payload = jsontext.Value(`{}`)
 			}
 			if event.Type == "issue.close_history" && adoptionState.duplicateOnly {
+				if err := db.ValidateAdoptionCloseRetry(ctx, tx, event); err != nil {
+					return err
+				}
 				result.Duplicates++
 				continue
 			}
@@ -237,8 +238,7 @@ func (s *Store) IngestFederationEvents(
 				continue
 			}
 			if adoptionState.duplicateOnly {
-				return fmt.Errorf("%w: adoption baseline retry contains fresh event %s",
-					db.ErrFederationIngestValidation, event.EventUID)
+				return db.FreshAdoptionRetryError(event)
 			}
 			if adoptionState.overrideSnapshotAuthors {
 				event, err = db.CanonicalizeFederationSnapshotAuthors(event, boundActor)

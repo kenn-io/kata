@@ -3857,7 +3857,7 @@ func (d *Store) adoptProjectIntoFederation(
 		return db.AdoptProjectIntoFederationResult{}, fmt.Errorf("delete pre-adoption local events: %w", err)
 	}
 
-	rows, err := tx.QueryContext(ctx, `SELECT id FROM events WHERE project_id=$1 AND type='issue.closed'`, project.ID)
+	rows, err := tx.QueryContext(ctx, db.RetainAdoptionClosesSQL, project.ID, db.ImportedCloseClockLimit)
 	if err != nil {
 		return db.AdoptProjectIntoFederationResult{}, err
 	}
