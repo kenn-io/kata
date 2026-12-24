@@ -126,7 +126,9 @@ func TestDelete_RequiresAdministratorToUnbindExternalRootFirst(t *testing.T) {
 		map[string]string{"X-Kata-Confirm": confirmHeader(t, h, pid, num, "DELETE")},
 		map[string]any{"actor": "agent"})
 
-	daemontest.AssertAPIError(t, resp.Status, resp.Body, 409, "external_root_content_owned")
+	env := daemontest.AssertAPIError(t, resp.Status, resp.Body, 409, "external_root_content_owned")
+	assert.Equal(t, "the issue is bound to an external root", env.Error.Message)
+	assert.Equal(t, "run kata bridge unbind <issue-ref> before deleting or purging it", env.Error.Hint)
 	retainedIssue, err := h.DB().IssueByID(t.Context(), issue.ID)
 	require.NoError(t, err)
 	assert.Nil(t, retainedIssue.DeletedAt)
@@ -216,7 +218,9 @@ func TestPurge_RequiresAdministratorToUnbindExternalRootFirst(t *testing.T) {
 		map[string]string{"X-Kata-Confirm": confirmHeader(t, h, pid, num, "PURGE")},
 		map[string]any{"actor": "agent"})
 
-	daemontest.AssertAPIError(t, resp.Status, resp.Body, 409, "external_root_content_owned")
+	env := daemontest.AssertAPIError(t, resp.Status, resp.Body, 409, "external_root_content_owned")
+	assert.Equal(t, "the issue is bound to an external root", env.Error.Message)
+	assert.Equal(t, "run kata bridge unbind <issue-ref> before deleting or purging it", env.Error.Hint)
 	_, err = h.DB().IssueByID(t.Context(), issue.ID)
 	require.NoError(t, err)
 	retainedBinding, err := h.DB().ExternalRootBindingByID(t.Context(), binding.ID)
