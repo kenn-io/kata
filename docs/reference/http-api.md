@@ -1338,6 +1338,21 @@ daemon captures the response cursor in the same consistent storage read.
 Browser events act as invalidations: the SPA refreshes the snapshot instead of
 building a second state store from event payloads.
 
+To load another issue without downloading the same list again, pass the
+`list_version` from an earlier snapshot, unchanged, as the `list_version` query
+parameter. If the list is still current, the response has `list_reused: true`
+and empty `catalog`, `collection`, and `collection_links` arrays; keep those
+three from the snapshot that supplied the version. Keep its `closed_total` too,
+because a reused response can omit it even when you pass `closed_limit`.
+`selected` and the other fields are returned as usual.
+
+Changing `selected_issue_uid` or `include_history` keeps the version valid. A
+new event cursor, or a change to the view, filters, limits, or the caller's
+access, returns the full list with a new `list_version` and no `list_reused`.
+Requests with the Ready filter, requests with `include_descendants=true`, and text searches that report the
+`search_by_meaning` capability never reuse the list and omit both fields.
+Older daemons ignore the parameter and also omit both.
+
 An `issue.closed` event includes `actor_subject` when an embedding host supplies
 a nonempty closing principal subject that is valid UTF-8 without NUL bytes.
 The field is absent for other principals, empty or invalid subjects, and older
