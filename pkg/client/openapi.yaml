@@ -9931,13 +9931,6 @@ paths:
           schema:
             description: Filter by the actor who closed the issue
             type: string
-        - description: Actor requesting a soft-deleted issue's history. An authenticated principal's actor takes precedence.
-          explode: false
-          in: query
-          name: caller
-          schema:
-            description: Actor requesting a soft-deleted issue's history. An authenticated principal's actor takes precedence.
-            type: string
         - description: Issue reference in the audited project
           explode: false
           in: query

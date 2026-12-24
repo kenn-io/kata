@@ -755,7 +755,6 @@ func (c *Client) AuditCloses(ctx context.Context, options *AuditClosesRequestOpt
 
 	queryEncoding := map[string]runtime.QueryEncoding{
 		"actor":       {Style: "form", Explode: &[]bool{false}[0]},
-		"caller":      {Style: "form", Explode: &[]bool{false}[0]},
 		"issue":       {Style: "form", Explode: &[]bool{false}[0]},
 		"no_evidence": {Style: "form", Explode: &[]bool{false}[0]},
 		"parent":      {Style: "form", Explode: &[]bool{false}[0]},

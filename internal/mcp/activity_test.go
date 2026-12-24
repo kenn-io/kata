@@ -207,7 +207,7 @@ func TestAuditClosesRejectsBlankSelectors(t *testing.T) {
 		})
 		require.NoError(t, err)
 		require.True(t, result.IsError)
-		require.Contains(t, result.Content[0].(*sdkmcp.TextContent).Text, key+" must not be empty")
+		require.Contains(t, result.Content[0].(*sdkmcp.TextContent).Text, key+" must not be blank")
 	}
 }
 

@@ -603,16 +603,6 @@ func (h toolHandlers) destructiveTarget(ctx context.Context, rawRef, confirm, ve
 }
 
 func (h toolHandlers) auditCloses(ctx context.Context, _ *sdkmcp.CallToolRequest, input AuditClosesInput) (*sdkmcp.CallToolResult, AuditClosesOutput, error) {
-	if input.Issue != "" && strings.TrimSpace(input.Issue) == "" {
-		return nil, AuditClosesOutput{}, errors.New("issue must not be empty")
-	}
-	if input.Session != "" && strings.TrimSpace(input.Session) == "" {
-		return nil, AuditClosesOutput{}, errors.New("session must not be empty")
-	}
-	var caller *string
-	if input.Issue != "" {
-		caller = &h.options.Actor
-	}
 	if input.Issue != "" || input.Session != "" {
 		if err := h.requireDaemonAPI(ctx, api.AuditClosesFiltersAPIVersion, "audit closes by issue or session"); err != nil {
 			return nil, AuditClosesOutput{}, err
@@ -641,7 +631,7 @@ func (h toolHandlers) auditCloses(ctx context.Context, _ *sdkmcp.CallToolRequest
 	response, err := h.options.Client.AuditCloses(ctx, &generated.AuditClosesRequestOptions{Query: &generated.AuditClosesQuery{
 		ProjectID: project.ID, Since: optionalString(input.Since), Until: optionalString(input.Until),
 		Actor: optionalString(input.Actor), Parent: optionalString(input.Parent), Reason: optionalString(input.Reason),
-		Caller: caller, Issue: nonEmptyString(input.Issue), Session: nonEmptyString(input.Session),
+		Issue: nonEmptyString(input.Issue), Session: nonEmptyString(input.Session),
 		NoEvidence: optionalTrue(input.NoEvidence),
 	}})
 	if err != nil {

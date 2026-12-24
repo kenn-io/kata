@@ -365,10 +365,8 @@ includes the issue's closes from every project it has been in that the caller
 can access. With `session`, it includes the session's closes from every project
 the caller can access. Without either filter, it includes only closes recorded
 in `project_id`. If the issue now belongs to a project other than `project_id`,
-the row's `issue` field contains its full UID.
+the row's `issue` field contains its current `project#short_id`.
 
-For a soft-deleted `issue`, the caller must have restore access. Supply
-`caller` for this check when authentication does not identify an actor.
 The `actor` filter selects who closed the issue. Check the daemon version
 before using these filters because older daemons can silently ignore them.
 

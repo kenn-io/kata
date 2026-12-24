@@ -1678,7 +1678,6 @@ type AuditClosesRequest struct {
 	Since      string `query:"since,omitempty" doc:"RFC3339 timestamp (default: zero time)"`
 	Until      string `query:"until,omitempty" doc:"RFC3339 timestamp (default: now)"`
 	Actor      string `query:"actor,omitempty" doc:"Filter by the actor who closed the issue"`
-	Caller     string `query:"caller,omitempty" doc:"Actor requesting a soft-deleted issue's history. An authenticated principal's actor takes precedence."`
 	Issue      string `query:"issue,omitempty" doc:"Issue reference in the audited project"`
 	Session    string `query:"session,omitempty" doc:"Exact session_id recorded on the close"`
 	Parent     string `query:"parent,omitempty" doc:"filter to closes of children of parent <ref>"`

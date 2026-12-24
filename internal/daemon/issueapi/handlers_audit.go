@@ -12,7 +12,6 @@ import (
 	"github.com/danielgtaylor/huma/v2"
 
 	"go.kenn.io/kata/internal/api"
-	"go.kenn.io/kata/internal/daemon/claimapi"
 	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/shortid"
@@ -52,7 +51,7 @@ func doAuditCloses(
 	}
 	var issueUID string
 	if in.Issue != "" {
-		issue, err := claimapi.ResolveHistoryIssue(ctx, cfg, in.ProjectID, in.Issue, in.Caller)
+		issue, err := httpd.ActiveIssueByRef(ctx, cfg.DB, in.ProjectID, in.Issue, db.IncludeDeletedYes)
 		if err != nil {
 			return nil, err
 		}
@@ -253,12 +252,11 @@ func buildAuditRows(
 			EventID:    ev.ID,
 		}
 		// A moved subject's live suffix can name a different issue here.
-		// Its UID identifies it without disclosing the destination project.
 		uid := db.EventIssueUID(ev.IssueUID)
 		if q, ok := qualifiers[uid]; ok {
 			row.Issue = q.ShortID
 			if q.ProjectID != in.ProjectID {
-				row.Issue = uid
+				row.Issue = httpd.QualifiedID(q.ProjectName, q.ShortID)
 			}
 		} else if ev.IssueShortID != nil {
 			row.Issue = *ev.IssueShortID

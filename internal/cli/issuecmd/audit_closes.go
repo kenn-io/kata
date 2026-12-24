@@ -63,7 +63,7 @@ and optional URL. Use --json to read them as a transcript object.`,
 					return err
 				}
 			}
-			var project, caller string
+			var project string
 			if issue != "" {
 				parsed, err := shortid.Parse(issue)
 				if err != nil {
@@ -71,7 +71,6 @@ and optional URL. Use --json to read them as a transcript object.`,
 				}
 				// Only an explicit qualifier overrides workspace alias resolution.
 				project = parsed.Project
-				caller, _ = cli.ResolveActor(a.Ctx, cli.Flags.As, nil)
 			}
 			pid, _, err := cli.ResolveProjectIDAndNameForRef(a, start, project, false)
 			if err != nil {
@@ -83,7 +82,7 @@ and optional URL. Use --json to read them as a transcript object.`,
 			}
 			response, callErr := apiClient.AuditClosesWithResponse(a.Ctx, &generated.AuditClosesRequestOptions{Query: &generated.AuditClosesQuery{
 				ProjectID: pid, Since: &since, Until: &until, Actor: &actor,
-				Caller: cli.OptionalString(caller), Issue: cli.OptionalString(issue), Session: cli.OptionalString(session),
+				Issue: cli.OptionalString(issue), Session: cli.OptionalString(session),
 				Parent: &parent, Reason: &reason, NoEvidence: &noEvidence,
 			}})
 			if err := cli.ExternalCLITransportError(response, callErr); err != nil {

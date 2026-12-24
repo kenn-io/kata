@@ -17,10 +17,6 @@ export type AuditClosesParams = {
    */
   actor?: string
   /**
-   * Actor requesting a soft-deleted issue's history. An authenticated principal's actor takes precedence.
-   */
-  caller?: string
-  /**
    * Issue reference in the audited project
    */
   issue?: string

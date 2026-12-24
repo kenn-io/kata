@@ -1,4 +1,4 @@
-package claimapi
+package eventapi
 
 import (
 	"context"
