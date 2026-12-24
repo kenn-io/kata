@@ -3,11 +3,15 @@ package endtoend
 import (
 	"encoding/json"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/kata/internal/cli/realdaemon"
+	"go.kenn.io/kata/internal/daemon/httpd"
+	"go.kenn.io/kata/internal/daemon/sweep"
+	"go.kenn.io/kata/internal/notification"
 )
 
 func TestInboxFiltersRecipientAndTracksIssueLifecycle(t *testing.T) {
@@ -47,4 +51,33 @@ func TestInboxFiltersRecipientAndTracksIssueLifecycle(t *testing.T) {
 	assert.Empty(t, realdaemon.RunCLI(t, env, dir, "inbox", "--for", "reviewer", "--context"))
 	realdaemon.RunCLI(t, env, dir, "reopen", ref)
 	assert.Contains(t, realdaemon.RunCLI(t, env, dir, "inbox", "--for", "reviewer"), ref)
+}
+
+func TestInboxReblocked(t *testing.T) {
+	env, dir, pid, ref := realdaemon.SetupWorkspaceWithIssue(t, "Publish")
+	blocker := realdaemon.CreateIssue(t, env, pid, "Review")
+	realdaemon.RunCLI(t, env, dir, "assign", ref, "reviewer")
+	realdaemon.RunCLI(t, env, dir, "edit", ref, "--blocked-by", blocker)
+	realdaemon.RunCLI(t, env, dir, "meta", "set", ref, "notify_on_unblock", "true", "--json-value")
+	realdaemon.RunCLI(t, env, dir, "close", blocker, "--done", "--message", "Completed the review and checked the publication details", "--commit", "deadbeef")
+	sweeper := sweep.NewDueNotificationSweeper(env.DB, httpd.NewEventPublisher(nil, nil), "UTC")
+	require.NoError(t, sweeper.RunOnce(t.Context(), time.Now()))
+	inbox := func() string {
+		t.Helper()
+		return realdaemon.RunCLI(t, env, dir, "inbox", "--for", "reviewer")
+	}
+	require.Contains(t, inbox(), "No open blockers remain.")
+	realdaemon.RunCLI(t, env, dir, "reopen", blocker)
+	out, warnings, err := realdaemon.RunCLIWithErr(t, env, dir, "inbox", "--for", "reviewer", "--agent")
+	require.NoError(t, err)
+	assert.Empty(t, warnings)
+	assert.Contains(t, out, "OK inbox count=0")
+	global, err := realdaemon.RunCmdOutput(t, env, "inbox", "--for", "reviewer", "--agent", "--all")
+	require.NoError(t, err)
+	assert.Contains(t, global, "OK inbox count=0")
+	listed := realdaemon.RunCLI(t, env, dir, "list", "--meta", notification.MetadataKey("reviewer"), "--agent")
+	assert.Contains(t, listed, "OK list count=1")
+	assert.Contains(t, listed, ref)
+	realdaemon.RunCLI(t, env, dir, "notify", ref, "--to", "reviewer", "--message", "Review changes")
+	assert.Contains(t, inbox(), "Review changes")
 }

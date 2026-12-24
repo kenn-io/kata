@@ -171,6 +171,8 @@ func TestMetaRejectsBadArgumentsBeforeAnyRequest(t *testing.T) {
 		{"blank revision", []string{"set", "--if-match", "   ", "abc4", "work.attention", "ok"}, "--if-match"},
 		{"empty unset revision", []string{"unset", "--if-match", "", "abc4", "work.branch"}, "--if-match"},
 		{"false guard", []string{"set", "--if-absent=false", "abc4", "deck.rank", "first"}, "--if-absent=false is not allowed"},
+		{"null guard", []string{"set", "--json-value", "--if-value", "null", "abc4", "deck.rank", "1"}, "use --if-absent to match a missing key"},
+		{"null unset guard", []string{"unset", "--json-value", "--if-value", "null", "abc4", "deck.rank"}, "skip the removal if the key was absent, otherwise pass the non-null value you observed"},
 		{"two guards", []string{"set", "--if-value", "current", "--if-absent", "abc4", "deck.rank", "next"}, "--if-value and --if-absent are mutually exclusive"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

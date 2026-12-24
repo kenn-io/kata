@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/kata/internal/cli/clitest"
@@ -62,6 +63,21 @@ func TestAttachmentCLIDownloadSizeFailurePreservesDestination(t *testing.T) {
 					require.ErrorIs(t, err, os.ErrNotExist)
 				}
 			})
+		}
+	}
+}
+
+func TestAttachmentCLIAddFailure(t *testing.T) {
+	for _, files := range [][]string{{"missing.txt"}, {"notes.txt", "missing.txt"}} {
+		d := newBoundFakeDaemon(t)
+		respondAttachments(d)
+		require.NoError(t, os.WriteFile("notes.txt", []byte("sample"), 0o600))
+		out, _, err := d.Run(append([]string{"--agent", "docbank", "attachments", "add", "abc4"}, files...)...)
+		require.Error(t, err)
+		assert.NotContains(t, out, "OK ")
+		assert.Regexp(t, `- file=missing.txt attachment_id="" error=".+missing.txt.*"`, out)
+		if len(files) == 2 {
+			assert.Contains(t, out, `- file=notes.txt attachment_id=01ATTACHMENT error=""`)
 		}
 	}
 }

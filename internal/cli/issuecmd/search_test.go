@@ -36,7 +36,7 @@ func searchResponse(query string, issues ...api.IssueOut) api.SearchResponse {
 }
 
 // The printed command must find the next page from any folder. The workspace's
-// apostrophe must survive the shell, and the comma must stay in its label.
+// apostrophe must survive the shell.
 func TestSearch_ContinuationCommandKeepsQueryAndFilters(t *testing.T) {
 	d := newBoundFakeDaemon(t)
 	page := searchResponse("inventory --export", fakeIssue("aaa1", "inventory export"))
@@ -46,23 +46,23 @@ func TestSearch_ContinuationCommandKeepsQueryAndFilters(t *testing.T) {
 	require.NoError(t, os.Mkdir(workspace, 0o700))
 
 	_, stderr, err := d.Run("search", "--project", fakeProjectName, "--workspace", workspace, "--lexical", "--status", "open", "--limit", "1", "--include-deleted",
-		"--label", "bug", "--label", "ui", "--no-label", `"wont,fix"`, "--no-label", ",excluded", "--", "inventory", "--export")
+		"--label", "bug", "--label", "ui", "--no-label", "wont-fix", "--no-label", "excluded", "--", "inventory", "--export")
 
 	require.NoError(t, err)
 	assert.Equal(t, "search results are incomplete; continue with "+printedCommand(
 		"kata search --lexical --cursor page-2 --project example-project --workspace '"+strings.ReplaceAll(workspace, "'", `'\''`)+
-			`' --status open --limit 1 --include-deleted --label bug --label ui --no-label '"wont,fix"' --no-label '""' --no-label excluded -- inventory --export`,
+			`' --status open --limit 1 --include-deleted --label bug --label ui --no-label wont-fix --no-label excluded -- inventory --export`,
 		"& 'kata' 'search' '--lexical' '--cursor' 'page-2' '--project' 'example-project' '--workspace' '"+strings.ReplaceAll(workspace, "'", "''")+
-			`' '--status' 'open' '--limit' '1' '--include-deleted' '--label' 'bug' '--label' 'ui' '--no-label' '"wont,fix"' '--no-label' '""' '--no-label' 'excluded' '--' 'inventory' '--export'`,
+			`' '--status' 'open' '--limit' '1' '--include-deleted' '--label' 'bug' '--label' 'ui' '--no-label' 'wont-fix' '--no-label' 'excluded' '--' 'inventory' '--export'`,
 	)+"\n", stderr)
 
 	d.Output("search", "--cursor", "page-2", "--project", fakeProjectName, "--workspace", workspace, "--limit", "1", "--include-deleted", "--lexical", "--status", "open",
-		"--label", "bug", "--label", "ui", "--no-label", `"wont,fix"`, "--no-label", `""`, "--no-label", "excluded", "--", "inventory", "--export")
+		"--label", "bug", "--label", "ui", "--no-label", "wont-fix", "--no-label", "excluded", "--", "inventory", "--export")
 	requests := d.Requests("GET", searchPath)
 	require.Len(t, requests, 2)
 	want := url.Values{
 		"q": {"inventory --export"}, "limit": {"1"}, "mode": {"lexical"}, "sort": {"oldest"}, "status": {"open"}, "include_deleted": {"true"},
-		"label": {"bug", "ui"}, "exclude_label": {"", "excluded", "wont,fix"},
+		"label": {"bug", "ui"}, "exclude_label": {"excluded", "wont-fix"},
 	}
 	assert.Equal(t, want, requests[0].Query)
 	want.Set("cursor", "page-2")

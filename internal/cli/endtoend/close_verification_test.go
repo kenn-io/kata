@@ -100,24 +100,30 @@ func TestCloseConfirmedAndFileEvidenceCLI(t *testing.T) {
 	assert.Equal(t, "changed", evResp.Status)
 }
 
-func TestCloseAgentEvidenceWithIssueScopedToken(t *testing.T) {
-	root := t.TempDir()
-	require.NoError(t, os.WriteFile(filepath.Join(root, "gauge.txt"), []byte("synthetic log"), 0o600))
-	env := testenv.New(t, testenv.WithAuthToken("bootstrap-token"), testenv.WithRequireTokenIdentity(), func(cfg *httpd.Config) {
-		cfg.FileEvidence = config.FileEvidenceConfig{Sources: map[string]config.FileEvidenceSource{"logs": {Root: root}}}
-	})
+func scopedWorkerEnv(t *testing.T, opts ...testenv.Option) (*testenv.Env, db.Issue) {
+	t.Helper()
+	env := testenv.New(t, append([]testenv.Option{testenv.WithAuthToken("bootstrap-token"), testenv.WithRequireTokenIdentity()}, opts...)...)
 	project, err := env.DB.CreateProject(t.Context(), "spoke-project")
 	require.NoError(t, err)
 	issue, _, err := env.DB.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: project.ID, Title: "Scoped gauge", Author: "alice"})
-	require.NoError(t, err)
-	claim, _, err := env.DB.CreateComment(t.Context(), db.CreateCommentParams{IssueID: issue.ID, Author: "alice", Body: "The gauge readings match the log."})
-	require.NoError(t, err)
-	_, _, err = env.DB.CreateComment(t.Context(), db.CreateCommentParams{IssueID: issue.ID, Author: "bob", Body: "Checked all gauge readings against every row.", ReplyToUID: claim.UID, ReplyKind: "confirm"})
 	require.NoError(t, err)
 	expiry := time.Now().UTC().Add(time.Hour)
 	_, _, err = env.DB.CreateAPIToken(t.Context(), db.CreateAPITokenParams{PlaintextToken: "worker-token", Actor: "worker", AdminActor: db.BootstrapActor, Scope: &db.APITokenScope{Kind: db.APITokenScopeIssueSubtree, ProjectUID: project.UID, RootIssueUID: issue.UID}, ExpiresAt: &expiry})
 	require.NoError(t, err)
 	t.Setenv("KATA_AUTH_TOKEN", "worker-token")
+	return env, issue
+}
+
+func TestCloseAgentEvidenceWithIssueScopedToken(t *testing.T) {
+	root := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(root, "gauge.txt"), []byte("synthetic log"), 0o600))
+	env, issue := scopedWorkerEnv(t, func(cfg *httpd.Config) {
+		cfg.FileEvidence = config.FileEvidenceConfig{Sources: map[string]config.FileEvidenceSource{"logs": {Root: root}}}
+	})
+	claim, _, err := env.DB.CreateComment(t.Context(), db.CreateCommentParams{IssueID: issue.ID, Author: "alice", Body: "The gauge readings match the log."})
+	require.NoError(t, err)
+	_, _, err = env.DB.CreateComment(t.Context(), db.CreateCommentParams{IssueID: issue.ID, Author: "bob", Body: "Checked all gauge readings against every row.", ReplyToUID: claim.UID, ReplyKind: "confirm"})
+	require.NoError(t, err)
 	out, err := runCloseVerification(t, env.URL, "close", issue.ShortID, "--done", "--confirmed", claim.UID, "--file", "logs:gauge.txt", "--test", "true", "--agent", "--message", "Compared all gauge readings against the synthetic daily log.")
 	require.NoError(t, err, out)
 	require.Equal(t, []string{"Evidence: confirmed:" + claim.UID, "Evidence: test:true", "Evidence: file:logs:gauge.txt"}, clitest.CloseEvidenceLines(out))

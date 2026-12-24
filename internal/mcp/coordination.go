@@ -180,7 +180,7 @@ func (h toolHandlers) inbox(ctx context.Context, request *sdkmcp.CallToolRequest
 			continue
 		}
 		// Skip malformed requests the same way the CLI inbox does.
-		value, valid := parseInboxNotification(issue.metadata[key])
+		value, valid := parseInboxNotification(issue.Blocked != nil && *issue.Blocked, key, issue.metadata[key])
 		if !valid {
 			continue
 		}

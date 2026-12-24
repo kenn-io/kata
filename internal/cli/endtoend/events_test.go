@@ -67,7 +67,7 @@ func TestEvents_OneShotJSONResetRequiredHintAndFollowup(t *testing.T) {
 
 	// Running the emitted next command advances past the purge marker and picks up new events.
 	afterPurge := realdaemon.CreateIssueViaHTTP(t, env, dir, "after purge")
-	followOut, followStderr, err := clitest.ExecuteRootCapture(t, ctx, retryShellArgs(t, got.Hints[0].Next)...)
+	followOut, followStderr, err := clitest.ExecuteRootCapture(t, ctx, clitest.RetryShellArgs(t, got.Hints[0].Next)...)
 	require.NoError(t, err, followStderr)
 	assert.Empty(t, followStderr)
 	var follow struct {

@@ -215,7 +215,7 @@ func IssueScopedEventInScope(event db.Event, allowed map[int64]struct{}, project
 func scopedEventPayload(event db.Event) (string, bool) {
 	allowedKeys := map[string]map[string]struct{}{
 		"issue.created":            keySet("title", "body", "owner", "priority", "labels", "metadata", "created_at"),
-		"issue.updated":            keySet("title", "body", "owner", "changes", "updated_at"),
+		"issue.updated":            keySet("title", "body", "owner", "old_owner", "changes", "updated_at"),
 		db.RepeatedImportEventType: keySet("title", "body", "owner", "updated_at"),
 		"issue.commented":          keySet("comment_uid", "author", "teammate", "body", "created_at"),
 		"issue.comment_edited":     keySet("comment_uid", "body", "edited_at"),
@@ -470,6 +470,13 @@ func projectAppearedAfter(ctx context.Context, store db.Storage, projectUID stri
 // EffectiveIssueCloseEvent returns the event that closed issue, limited to
 // what the caller may read.
 func EffectiveIssueCloseEvent(ctx context.Context, store db.Storage, issue db.Issue) (*db.Event, error) {
+	return FoldIssueCloseEvent(ctx, store, issue, false)
+}
+
+// FoldIssueCloseEvent returns the close event that explains the current status of
+// issue, or nil. storedOnly skips response visibility checks for internal chain validation.
+// Never return the resulting event to a caller.
+func FoldIssueCloseEvent(ctx context.Context, store db.Storage, issue db.Issue, storedOnly bool) (*db.Event, error) {
 	scope := IssueScopeFromContext(ctx)
 	projectUIDs, projectRestricted := db.AuthorizedProjects(ctx)
 	visibleProjects := make(map[string]struct{}, len(projectUIDs))
@@ -477,7 +484,9 @@ func EffectiveIssueCloseEvent(ctx context.Context, store db.Storage, issue db.Is
 		visibleProjects[projectUID] = struct{}{}
 	}
 	var allowed map[int64]struct{}
-	if scope != nil {
+	if storedOnly {
+		scope = nil
+	} else if scope != nil {
 		if err := RevalidateIssueScopedPrincipal(ctx, store); err != nil {
 			return nil, err
 		}
@@ -516,7 +525,7 @@ func EffectiveIssueCloseEvent(ctx context.Context, store db.Storage, issue db.Is
 			if visible && scope != nil {
 				projected, visible = projectIssueScopedEvent(event, allowed, scope.ProjectUID)
 			}
-			if visible && event.Type == "issue.closed" {
+			if !storedOnly && visible && event.Type == "issue.closed" {
 				requiresReset, err := db.EventRequiresProjectScopeReset(
 					ctx, event, eventIssueLookup.IssueByUID, eventIssueLookup.IssueByRef,
 					eventIssueLookup.CommentIssueByUID,
@@ -555,7 +564,7 @@ func EffectiveIssueCloseEvent(ctx context.Context, store db.Storage, issue db.Is
 	if !ok {
 		return nil, nil
 	}
-	if event.ProjectUID != "" && event.ProjectUID != issue.ProjectUID {
+	if !storedOnly && event.ProjectUID != "" && event.ProjectUID != issue.ProjectUID {
 		allowed, err := HostAccessAllowsProjectUID(ctx, event.ProjectUID)
 		if err != nil || !allowed {
 			return nil, err

@@ -1,6 +1,7 @@
 package projectapi_test
 
 import (
+	"go.kenn.io/kata/internal/api"
 	"encoding/json"
 	"encoding/json/jsontext"
 	"fmt"
@@ -193,6 +194,34 @@ func TestProjectMutations_RequireAttributedActor(t *testing.T) {
 			assert.Contains(t, string(raw), "actor is required")
 		})
 	}
+}
+
+func TestResolveProject_InsecureReadonly(t *testing.T) {
+	env := testenv.New(t, testenv.WithInsecureReadonly())
+	project, err := env.DB.CreateProject(t.Context(), "target")
+	require.NoError(t, err)
+
+	const path = "/api/v1/projects/resolve"
+	registered, err := env.DB.AttachAlias(t.Context(), project.ID, "github.com/example/target", "git")
+	require.NoError(t, err)
+
+	for _, body := range []map[string]any{
+		{"name": "target"},
+		{"name": "target", "alias": map[string]any{"identity": "github.com/example/new", "kind": "git"}},
+		{"alias": map[string]any{"identity": registered.AliasIdentity, "kind": registered.AliasKind}},
+	} {
+		var resolved api.ProjectResolveBody
+		daemontest.EnvPostJSON(t, env, path, body, &resolved)
+		assert.Equal(t, project.ID, resolved.Project.ID)
+	}
+
+	aliases, err := env.DB.ProjectAliases(t.Context(), project.ID)
+	require.NoError(t, err)
+	require.Len(t, aliases, 1)
+	assert.Equal(t, registered.ID, aliases[0].ID)
+
+	resp, bs := daemontest.EnvDoRaw(t, env, http.MethodPost, path, map[string]any{"start_path": t.TempDir()}, nil)
+	daemontest.AssertAPIError(t, resp.StatusCode, bs, http.StatusUnauthorized, "auth_required")
 }
 
 func TestResolveProject_IdentityModeBootstrapCanResolveWithoutMutatingAliases(t *testing.T) {

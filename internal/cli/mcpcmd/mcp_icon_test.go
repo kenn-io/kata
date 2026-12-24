@@ -8,13 +8,14 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/kata/internal/cli/clitest"
+	"go.kenn.io/kata/internal/cli/realdaemon"
 )
 
 func TestMCPServeHTTPPublicIcon(t *testing.T) {
 	clitest.SetupKataEnv(t)
 	t.Setenv("KATA_AUTHOR", "example-agent")
 	daemon := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if !serveMCPTestHealth(w, r) {
+		if !realdaemon.ServeMCPTestHealth(w, r) {
 			http.NotFound(w, r)
 		}
 	}))

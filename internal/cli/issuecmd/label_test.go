@@ -3,6 +3,7 @@ package issuecmd
 import (
 	"net/http"
 	"net/url"
+	"slices"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -88,4 +89,37 @@ func TestCreate_RejectsWhitespaceLabel(t *testing.T) {
 	_, _, err := clitest.ExecuteRootCapture(t, t.Context(), "create", "title", "--label", "   ")
 	ce := clitest.RequireCLIError(t, err, cli.ExitValidation)
 	assert.Contains(t, ce.Message, "label must not be empty")
+}
+
+func TestLabelFilters(t *testing.T) {
+	for _, command := range [][]string{{"list"}, {"ready"}, {"next"}, {"search", "candidate"}} {
+		t.Run(command[0], func(t *testing.T) {
+			sent := func(flags ...string) url.Values {
+				t.Helper()
+				d := newBoundFakeDaemon(t)
+				var query url.Values
+				for _, path := range []string{listPath, "/api/v1/issues", fakeProjectPath + "/ready", fakeProjectPath + "/search"} {
+					d.Handle("GET "+path, func(w http.ResponseWriter, r *http.Request) {
+						if query == nil { // An empty list asks for the closed issues too.
+							query = r.URL.Query()
+						}
+						clitest.WriteJSON(w, http.StatusOK, map[string]any{"complete": true, "issues": []any{}, "results": []any{}})
+					})
+				}
+				d.Output(append(slices.Clone(command), flags...)...)
+				return query
+			}
+			assert.Equal(t, []string{"hold"}, sent("--label", `"hold"`)["label"])
+			assert.Contains(t, sent("--label", "", "--label", " HOLD ")["label"], "hold")
+			assert.ElementsMatch(t, []string{"parked", "hold"}, sent("--no-label", "parked, hold")["exclude_label"])
+			for _, value := range []string{"bug, on hold", "bug, ", "\u212A", "hold,"} {
+				for _, flag := range []string{"--label", "--no-label"} {
+					_, _, err := newBoundFakeDaemon(t).Run(append(slices.Clone(command), flag, value, "--json")...)
+					got := clitest.RequireCLIError(t, err, cli.ExitValidation)
+					assert.Equal(t, db.InvalidLabelMessage, got.Message)
+					assert.Equal(t, "validation", got.Code)
+				}
+			}
+		})
+	}
 }

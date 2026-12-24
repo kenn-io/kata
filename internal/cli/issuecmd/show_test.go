@@ -218,6 +218,7 @@ func TestShowOutput(t *testing.T) {
 	plain := fakeShow(fakeStoredIssue("abc4", "plain issue"))
 	issue := fakeStoredIssue("abc4", "full issue", func(i *db.Issue) {
 		i.Body, i.Owner, i.AssignmentExpiresOn, i.Priority, i.Revision = "Two\nlines.", new("worker"), new(fakeTime), new(int64(2)), 5
+		i.ContentRevision = 3
 		i.Metadata = `{"work.branch":"feature/x","work.attention":"stuck"}`
 	})
 	full := fakeShow(issue, func(b *api.ShowIssueResponseBody) {
@@ -241,14 +242,14 @@ func TestShowOutput(t *testing.T) {
 		want string
 	}{
 		{"plain", nil, plain, "abc4  plain issue  [open]  by tester\n"},
-		{"plain for agents", []string{"--agent"}, plain, "OK show abc4\nIssue: abc4 \"plain issue\"\nStatus: open\nRevision: 1\nBody:\n```text\n\n```\n"},
+		{"plain for agents", []string{"--agent"}, plain, "OK show abc4\nIssue: abc4 \"plain issue\"\nStatus: open\nRevision: 1\nContent-Revision: 0\nBody:\n```text\n\n```\n"},
 		{"full", nil, full, "abc4  full issue  [open]  by tester\nowner: worker until 2026-05-24T12:00:00Z\n" +
 			"\nTwo\nlines.\n" +
 			"\n--- labels ---\narea:ui, bug\n" +
 			"\n--- links ---\nparent: aaa1\nchild: bbb2\nblocks: ccc3\nblocked-by: ddd4\nrelated: target-project#eee5\n" +
 			"\n--- metadata ---\nwork.attention = \"stuck\"\nwork.branch = \"feature/x\"\n"},
 		{"full for agents", []string{"--agent"}, full, "OK show abc4\nIssue: abc4 \"full issue\"\nStatus: open\nOwner: worker\n" +
-			"Assignment-Expires-On: 2026-05-24T12:00:00Z\nLabels: area:ui,bug\nPriority: 2\nRevision: 5\n" +
+			"Assignment-Expires-On: 2026-05-24T12:00:00Z\nLabels: area:ui,bug\nPriority: 2\nRevision: 5\nContent-Revision: 3\n" +
 			"Metadata:\n" + `- key=work.attention value="\"stuck\""` + "\n" + `- key=work.branch value="\"feature/x\""` + "\n" +
 			"Body:\n```text\nTwo\nlines.\n```\n" +
 			"Links:\n- type=parent issue=aaa1\n- type=child issue=bbb2\n- type=blocks issue=ccc3\n- type=blocked-by issue=ddd4\n- type=related issue=target-project#eee5\n"},
@@ -292,7 +293,7 @@ func TestShowLeaseOutput(t *testing.T) {
 			d := newBoundFakeDaemon(t)
 			respondShow(d, fakeShow(fakeStoredIssue("abc4", "claimed issue"), tc.edit))
 			assert.Equal(t, "abc4  claimed issue  [open]  by tester\n"+tc.human, d.Output("show", "abc4"))
-			assert.Equal(t, "OK show abc4\nIssue: abc4 \"claimed issue\"\nStatus: open\nRevision: 1\n"+tc.agent+"Body:\n```text\n\n```\n",
+			assert.Equal(t, "OK show abc4\nIssue: abc4 \"claimed issue\"\nStatus: open\nRevision: 1\nContent-Revision: 0\n"+tc.agent+"Body:\n```text\n\n```\n",
 				d.Output("--agent", "show", "abc4"))
 		})
 	}
@@ -424,4 +425,14 @@ func TestBriefPathsRequireMatchingProject(t *testing.T) {
 	for _, project := range []string{"other-project", ""} {
 		assert.Equal(t, []brief.Path{{Path: ".kata.toml"}, {Path: "missing"}}, briefPaths([]string{".kata.toml", "missing"}, project), project)
 	}
+}
+
+func TestShow_AgentOutputOmitsMissingContentRevision(t *testing.T) {
+	var response showResponseForCLI
+	require.NoError(t, json.Unmarshal([]byte(`{"issue":{"short_id":"abc4","revision":2}}`), &response))
+
+	var out bytes.Buffer
+	require.NoError(t, printShowAgent(&out, response, "example-workspace", "show", showView{}))
+	assert.Contains(t, out.String(), "Revision: 2\n")
+	assert.NotContains(t, out.String(), "Content-Revision:")
 }

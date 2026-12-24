@@ -191,6 +191,12 @@ func TestCloseAndReopenOutput(t *testing.T) {
 		d.Output(append([]string{"--agent"}, args...)...))
 	assert.Equal(t, "abc4 test issue [open]\n", d.Output("reopen", "abc4"))
 	assert.Equal(t, "OK reopen abc4\nIssue: abc4 \"test issue\"\nStatus: open\n", d.Output("--agent", "reopen", "abc4"))
+
+	// A reopened issue keeps its owner, so the output names it.
+	d = newBoundFakeDaemon(t)
+	d.Respond("POST "+reopenPath, fakeMutationWith(t, fakeIssue("abc4", "test issue", func(i *api.IssueOut) { i.Owner = new("worker") }), nil))
+	assert.Equal(t, "abc4 test issue [open] assigned to worker (no expiry)\n", d.Output("reopen", "abc4"))
+	assert.Equal(t, "OK reopen abc4\nIssue: abc4 \"test issue\"\nStatus: open\nOwner: worker\nAssignment-Expires-On: never\n", d.Output("--agent", "reopen", "abc4"))
 }
 
 // A dry run changes nothing, so it must not leave its comment either. The fake

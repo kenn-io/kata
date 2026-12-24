@@ -484,7 +484,7 @@ issue, claim it, and close it with evidence. It points agents to
 [agent orchestration](../operations/agent-orchestration.md)), and planning
 dates. Rerunning refreshes only Kata's block, so a repository initialized with
 an older version of Kata gets the current contract on the next run. If a target
-file still carries a Beads integration block, Kata leaves it untouched and
+file has a Beads integration or Codex setup block, Kata leaves it untouched and
 writes a `<file>.kata-proposed` sidecar for you to adopt or discard; see
 [`--with-agents`](../get-started/quickstart.md#initialize-a-workspace). If
 `AGENTS.md` is a symlink, Kata refuses to manage it before reading the target,

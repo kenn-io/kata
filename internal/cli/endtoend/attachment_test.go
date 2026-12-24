@@ -5,6 +5,7 @@ import (
 	"encoding/json/jsontext"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -37,6 +38,7 @@ func TestAttachmentCLIWorkflow(t *testing.T) {
 	require.NoError(t, os.WriteFile(file, []byte("sample bytes"), 0600))
 	out, err := clitest.ExecuteAttachmentCLIWithRootFlags(t, env.URL, []string{"--agent"}, "add", ref, file)
 	require.NoError(t, err)
+	require.True(t, strings.HasPrefix(out, "OK docbank-attachments-add count=1\n"))
 	require.Contains(t, out, "attachment_id=")
 	out, err = clitest.ExecuteAttachmentCLI(t, env.URL, "add", ref, file, file, "--json")
 	require.NoError(t, err)

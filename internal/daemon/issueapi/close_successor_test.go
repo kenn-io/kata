@@ -200,3 +200,44 @@ func TestClosedIssueReadsCarrySuccessor(t *testing.T) {
 	require.NoError(t, json.Unmarshal(get("/issues/"+old.ShortID, map[string]string{"Authorization": "Bearer worker-token"}), &scoped))
 	require.Nil(t, scoped.Issue.Successor, "an issue-scoped caller never sees successor evidence")
 }
+
+func TestCloseSuccessorLoop(t *testing.T) {
+	env := testenv.New(t)
+	project, err := env.DB.CreateProject(t.Context(), "example")
+	require.NoError(t, err)
+	a := testfix.CreateIssue(t, env.DB, project.ID, "First plan", nil)
+	b := testfix.CreateIssue(t, env.DB, project.ID, "Second plan", nil)
+	c := testfix.CreateIssue(t, env.DB, project.ID, "Third plan", nil)
+	base := "/api/v1/projects/" + strconv.FormatInt(project.ID, 10) + "/issues/"
+	closeTo := func(from, to db.Issue, reason, kind string, dry bool, status int) string {
+		t.Helper()
+		resp, body := daemontest.EnvDoRaw(t, env, http.MethodPost, base+from.ShortID+"/actions/close", map[string]any{
+			"actor": "tester", "reason": reason, "message": "Continue work in the designated replacement issue.", "dry_run": dry,
+			"evidence": []map[string]string{{"type": kind, "issue_ref": to.ShortID}},
+		}, nil)
+		require.Equal(t, status, resp.StatusCode, string(body))
+		return string(body)
+	}
+	closeTo(a, b, "duplicate", "duplicate-of", false, http.StatusOK)
+	for _, dry := range []bool{true, false} {
+		require.Contains(t, closeTo(b, a, "superseded", "superseded-by", dry, http.StatusBadRequest), "example#"+b.ShortID+" -> example#"+a.ShortID+" -> example#"+b.ShortID)
+	}
+	closeTo(b, c, "superseded", "superseded-by", false, http.StatusOK)
+	for _, dry := range []bool{true, false} {
+		require.Contains(t, closeTo(c, a, "duplicate", "duplicate-of", dry, http.StatusBadRequest), "example#"+c.ShortID+" -> example#"+a.ShortID+" -> example#"+b.ShortID+" -> example#"+c.ShortID)
+	}
+	_, _, _, err = env.DB.SoftDeleteIssue(t.Context(), b.ID, "tester", "")
+	require.NoError(t, err)
+	refusal := closeTo(c, a, "duplicate", "duplicate-of", true, http.StatusBadRequest)
+	require.Contains(t, refusal, "loop")
+	require.NotContains(t, refusal, "example#"+b.ShortID)
+	_, _, _, err = env.DB.RestoreIssue(t.Context(), b.ID, "tester")
+	require.NoError(t, err)
+	resp, body := daemontest.EnvDoRaw(t, env, http.MethodPost, base+b.ShortID+"/actions/reopen", map[string]string{"actor": "tester", "message": "Resume this work independently."}, nil)
+	require.Equal(t, http.StatusOK, resp.StatusCode, string(body))
+	closeTo(c, a, "duplicate", "duplicate-of", false, http.StatusOK)
+	done := testfix.CreateIssue(t, env.DB, project.ID, "Completed plan", nil)
+	_, _, _, err = env.DB.CloseIssueWithEvents(t.Context(), done.ID, "done", "tester", "All work landed.", []db.Evidence{{Type: "reviewed-paths", Paths: []string{"a.go"}}})
+	require.NoError(t, err)
+	closeTo(b, done, "duplicate", "duplicate-of", false, http.StatusOK)
+}

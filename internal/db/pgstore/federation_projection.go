@@ -857,7 +857,7 @@ func (s *Store) materializeFederatedProjectScopedTx(
 			if err := publications.EnsureNoPending(ctx, tx, source, id); err != nil {
 				return err
 			}
-			if err := publications.EnsureMoveAllowed(ctx, tx, id, source, target); err != nil {
+			if err := publications.EnsureReplayedMoveAllowed(ctx, tx, id, source, target); err != nil {
 				return err
 			}
 			collisions, err := issueMoveImportMappingCollisionsTx(ctx, tx, id, source, target)

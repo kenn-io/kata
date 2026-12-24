@@ -605,6 +605,7 @@ type showResponseForCLI struct {
 		AssignmentExpiresOn *time.Time                `json:"assignment_expires_on"`
 		Priority            *int64                    `json:"priority"`
 		Revision            int64                     `json:"revision"`
+		ContentRevision     *int64                    `json:"content_revision"`
 		Metadata            map[string]jsontext.Value `json:"metadata"`
 	} `json:"issue"`
 	Comments          []cliShowComment `json:"comments"`
@@ -842,6 +843,11 @@ func printShowAgent(out io.Writer, b showResponseForCLI, subjectProject, operati
 	}
 	if err := cli.WriteAgentField(w, "Revision", fmt.Sprint(b.Issue.Revision)); err != nil {
 		return err
+	}
+	if revision := b.Issue.ContentRevision; revision != nil {
+		if err := cli.WriteAgentField(w, "Content-Revision", fmt.Sprint(*revision)); err != nil {
+			return err
+		}
 	}
 	if b.Verification != nil {
 		if _, err := fmt.Fprintln(w, "Verification: "+verificationSummary(*b.Verification)); err != nil {

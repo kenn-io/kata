@@ -93,7 +93,7 @@ func TestList_AgentOutput(t *testing.T) {
 			respondList(d, completePage, listFixture[0], listFixture[2], fakeIssue("fff6", `quoted "title"`))
 			assert.Equal(t, "OK list count=3 complete=true\n"+
 				"- issue="+tc.prefix+`aaa1 status=open priority=1 owner=worker labels=bug,ui title="parent epic" revision=1`+"\n"+
-				"- issue="+tc.prefix+`bbb2 status=open title="blocked child" revision=1`+"\n"+
+				"- issue="+tc.prefix+`bbb2 status=open title="blocked child" revision=1 blocked=true`+"\n"+
 				"- issue="+tc.prefix+`fff6 status=open title="quoted \"title\"" revision=1`+"\n",
 				d.Output(tc.args...))
 		})
@@ -156,7 +156,7 @@ func TestList_SendsEveryFilter(t *testing.T) {
 		{[]string{"--limit", "0"}, url.Values{}},
 		{[]string{"--limit", "3", "--unowned"}, url.Values{"limit": {"3"}, "unowned": {"true"}}},
 		{[]string{"--limit", "0", "--owner", "worker", "--priority", "0"}, url.Values{"owner": {"worker"}, "priority": {"0"}}},
-		{[]string{"--limit", "0", "--label", "HANDOFF", "--label", "beta"}, url.Values{"label": {"HANDOFF", "beta"}}},
+		{[]string{"--limit", "0", "--label", "HANDOFF", "--label", "beta"}, url.Values{"label": {"beta", "handoff"}}},
 		{[]string{"--limit", "0", "--no-label", "alpha", "--no-label", "beta"}, url.Values{"exclude_label": {"alpha", "beta"}}},
 		{[]string{"--limit", "0", "--meta", "work.branch=main", "--max-priority", "2"}, url.Values{"meta": {"work.branch=main"}, "max_priority": {"2"}}},
 	} {

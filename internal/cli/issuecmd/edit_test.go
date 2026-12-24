@@ -13,6 +13,7 @@ import (
 	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/cli"
 	"go.kenn.io/kata/internal/cli/clitest"
+	"go.kenn.io/kata/internal/db"
 )
 
 const fakePeerUID = "01HZNQ7VFPK1XGD8R5MABCD4EX"
@@ -177,23 +178,32 @@ func TestEditOutput(t *testing.T) {
 	for _, tc := range []struct {
 		name         string
 		unchanged    bool
+		events       []db.Event
 		changes      *api.LinkChanges
 		args         []string
 		human, agent string
 	}{
 		{
-			"fields and links", false, &api.LinkChanges{BlocksAdded: []api.LinkPeer{local}, RelatedAdded: []api.LinkPeer{foreign}},
+			"fields and links", false,
+			[]db.Event{{Type: "issue.updated", Payload: `{"title":"subject","owner":"worker"}`}, {Type: "issue.links_changed", Payload: `{}`}},
+			&api.LinkChanges{BlocksAdded: []api.LinkPeer{local}, RelatedAdded: []api.LinkPeer{foreign}},
 			[]string{"--title", "subject", "--owner", "worker", "--blocks", "d4ex", "--related", "spoke-project#f5gh"},
-			"abc4 subject [open] links: +blocks d4ex, +related spoke-project#f5gh\n",
-			"OK edit abc4 changed=true\nIssue: abc4 subject\nStatus: open\nChanges: title, owner, links\n",
+			"abc4 subject [open] assigned to worker (no expiry) links: +blocks d4ex, +related spoke-project#f5gh\n",
+			"OK edit abc4 changed=true\nIssue: abc4 subject\nStatus: open\nChanges: title, owner, links\nOwner: worker\nAssignment-Expires-On: never\n",
 		},
 		{
-			"a link that was already gone", false, &api.LinkChanges{}, []string{"--title", "subject", "--remove-blocks", "d4ex"},
+			"a link that was already gone", false, []db.Event{{Type: "issue.updated", Payload: `{"title":"subject"}`}}, &api.LinkChanges{}, []string{"--title", "subject", "--remove-blocks", "d4ex"},
 			"abc4 subject [open]\n",
 			"OK edit abc4 changed=true\nIssue: abc4 subject\nStatus: open\nChanges: title\n",
 		},
 		{
-			"nothing changed", true, &api.LinkChanges{}, []string{"--remove-blocks", "d4ex"},
+			"a permanent owner instead of a timed claim", false, []db.Event{{Type: "issue.updated", Payload: `{"owner":"worker","old_owner":"worker"}`}}, nil,
+			[]string{"--owner", "worker"},
+			"abc4 subject [open] assigned to worker (no expiry)\n",
+			"OK edit abc4 changed=true\nIssue: abc4 subject\nStatus: open\nChanges: expiry\nOwner: worker\nAssignment-Expires-On: never\n",
+		},
+		{
+			"nothing changed", true, nil, &api.LinkChanges{}, []string{"--remove-blocks", "d4ex"},
 			"abc4 subject [open] (no changes applied)\n",
 			"OK edit abc4 changed=false\nIssue: abc4 subject\nStatus: open\n",
 		},
@@ -203,10 +213,12 @@ func TestEditOutput(t *testing.T) {
 			issue := fakeIssue("abc4", "subject")
 			var response api.EditIssueResponse
 			response.Body.Issue, response.Body.Changed, response.Body.Changes = issue.Issue, !tc.unchanged, tc.changes
+			response.Body.Issue.Owner, response.Body.Events = new("worker"), tc.events
 			if !tc.unchanged {
 				response.Body.Event = fakeEventWith(t, issue, nil)
 			}
 			d.Respond("PATCH "+editLinkPath, response)
+			d.Respond("PATCH "+editPath, response)
 			args := append([]string{"edit", "abc4"}, tc.args...)
 			assert.Equal(t, tc.human, d.Output(args...))
 			assert.Equal(t, tc.agent, d.Output(append([]string{"--agent"}, args...)...))
