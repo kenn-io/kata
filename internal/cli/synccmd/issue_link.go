@@ -34,13 +34,10 @@ func newIssueLinkCmd(provider string, unlink bool) *cobra.Command {
 	long := `Link a Kata issue to a task that already exists in ` + db.IssueSyncLabel(provider) + `. Closing or
 reopening either one then changes the other. Titles, bodies, and other fields
 stay separate. Both must be open, or both closed, when you link them.
-Enable sync with --link-only first.`
-	if provider == "ticktick" {
-		long += `
+Enable sync with --link-only first.
 
-Kata can't reopen a TickTick task. If you reopen the issue in Kata, reopen
-the task in TickTick too.`
-	}
+Each tool's two-way limits still apply: for example, Kata can't reopen a
+TickTick task or complete a recurring Todoist task.`
 	if unlink {
 		long = `Remove the link between a Kata issue and its ` + db.IssueSyncLabel(provider) + ` task. Both stay as they
 are. A close or reopen that Kata has not sent yet is dropped.`
