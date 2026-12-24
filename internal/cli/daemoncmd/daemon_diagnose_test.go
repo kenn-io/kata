@@ -646,7 +646,7 @@ func TestDaemonDiagnoseOlderProfileSchema(t *testing.T) {
 				assert.Equal(t, os.Getpid(), result.PID)
 				assert.Equal(t, home, result.Home)
 				assert.Contains(t, result.NextAction, home)
-				assert.Contains(t, result.NextAction, "unset every KATA_* variable except KATA_HOME and the credential variables")
+				assert.Contains(t, result.NextAction, "unset every KATA_* variable except KATA_HOME and the credential variables the profile's config.toml and credentials.toml use")
 				assert.Contains(t, result.NextAction, "kata daemon stop")
 				assert.Contains(t, result.NextAction, "kata daemon start")
 				continue

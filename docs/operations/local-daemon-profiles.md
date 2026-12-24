@@ -152,18 +152,22 @@ To upgrade a profile whose database has an older schema:
 
 1. Set `KATA_HOME` to the profile's home. Unset every `KATA_*`
    variable except `KATA_HOME` and the credential variables the profile's
-   `config.toml` uses. The others can point Kata at a different database or give
-   the daemon the wrong token.
-2. Run `kata daemon stop` with the new binary.
+   `config.toml` and `credentials.toml` use. The others can point Kata at a
+   different database or give the daemon the wrong token.
+2. Run `kata daemon stop` with the new binary. If the profile uses PostgreSQL,
+   also stop every other daemon and import using that database, because the
+   upgrade changes it for all of them.
 3. In PostgreSQL validate mode, run `kata storage postgres migrate`. If the
    daemon uses a separate runtime role, set `KATA_DSN` to the schema-owner URL
    for this command only. See [PostgreSQL operations](postgres.md).
-4. Run `kata daemon start` with the new binary.
+4. Run `kata daemon start` with the new binary, and restart any other daemons you
+   stopped with it too.
 
 If a service manager runs the daemon, use it to stop and start the daemon
 instead. If systemd starts the daemon through a socket, stop both the socket and
-service units, run the migration in step 3 if it applies, set the service unit to
-run the new binary, and start both units again.
+service units, stop the other daemons and imports as in step 2 and run the
+migration in step 3 if they apply, set the service unit to run the new binary,
+start both units again, and restart any other daemons with the new binary.
 
 If a running process has a compatible schema and a different binary version,
 recovery can replace it after identity checks pass. Missing storage, a wrong

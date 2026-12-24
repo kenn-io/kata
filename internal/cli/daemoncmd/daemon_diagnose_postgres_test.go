@@ -206,13 +206,12 @@ func TestDaemonDiagnoseOlderPostgresValidateProfile(t *testing.T) {
 	out, _, err := clitest.ExecuteRootCapture(t, ctx, "daemon", "diagnose", "--json")
 	require.NoError(t, err)
 	assertDiagnosticState(t, out, "version_mismatch")
-	const migrate = "kata storage postgres migrate (if the daemon uses a separate runtime role, set KATA_DSN to the schema-owner URL for this command only)"
-	assert.Contains(t, out, migrate)
+	const migrate = "stop every other daemon and import using this database, run kata storage postgres migrate (if the daemon uses a separate runtime role, set KATA_DSN to the schema-owner URL for this command only)"
+	assert.Contains(t, out, "run kata daemon stop, "+migrate+", run kata daemon start with this binary, and restart the other daemons with it too")
 
 	require.NoError(t, os.WriteFile(filepath.Join(home, "config.toml"), []byte("socket_activation = 'systemd'\n"+cfg), 0600))
 	out, _, err = clitest.ExecuteRootCapture(t, ctx, "daemon", "diagnose", "--json")
 	require.NoError(t, err)
 	assertDiagnosticState(t, out, "version_mismatch")
-	assert.Contains(t, out, "systemd")
-	assert.Contains(t, out, migrate)
+	assert.Contains(t, out, "stop the systemd socket and service units that run this home's daemon, "+migrate+", set the service unit to run this kata binary, start both units again, and restart the other daemons with this binary")
 }

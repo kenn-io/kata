@@ -4621,7 +4621,7 @@ instance_uid = "01HZZZZZZZZZZZZZZZZZZZZZ01"
 			for _, want := range []string{
 				"run kata daemon diagnose with the profile selected and follow its next step",
 				"only if it reports ready",
-				"unset every KATA_* variable except KATA_HOME and the credential variables",
+				"unset every KATA_* variable except KATA_HOME and the credential variables the profile's config.toml and credentials.toml use",
 			} {
 				assert.Contains(t, err.Error(), want)
 			}
