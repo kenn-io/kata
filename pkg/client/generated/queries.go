@@ -845,10 +845,28 @@ func (r ReadUILaunchTargetQuery) Validate() error {
 }
 
 type ReadUIReferencesQuery struct {
-	Q          *string  `json:"q,omitempty"`
-	ProjectUID *string  `json:"project_uid,omitempty"`
-	IssueUID   []string `json:"issue_uid,omitempty"`
-	Limit      *int64   `json:"limit,omitempty"`
+	Q *string `json:"q,omitempty"`
+
+	// Status Issue status; omit to search open and closed issues
+	Status     *ReadUIReferencesQueryStatus `json:"status,omitempty"`
+	ProjectUID *string                      `json:"project_uid,omitempty"`
+	IssueUID   []string                     `json:"issue_uid,omitempty"`
+	Limit      *int64                       `json:"limit,omitempty"`
+}
+
+func (r ReadUIReferencesQuery) Validate() error {
+	var errors runtime.ValidationErrors
+	if r.Status != nil {
+		if v, ok := any(r.Status).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append("Status", err)
+			}
+		}
+	}
+	if len(errors) == 0 {
+		return nil
+	}
+	return errors
 }
 
 type ReadUISnapshotQuery struct {
