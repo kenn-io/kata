@@ -498,6 +498,27 @@ func RunUISnapshotCollectionContract(t *testing.T, open func(*testing.T) db.Stor
 	require.NotEmpty(t, graph.GraphLinks)
 }
 
+// RunUIReferenceSearchContract checks case-insensitive task picker searches.
+func RunUIReferenceSearchContract(t *testing.T, open func(*testing.T) db.Storage) {
+	t.Helper()
+	store := open(t)
+	uiStore, ok := store.(db.UIStore)
+	require.True(t, ok)
+	ctx := t.Context()
+	project, err := store.CreateProject(ctx, "Équipe")
+	require.NoError(t, err)
+	report := createCursorIssue(ctx, t, store, project.ID, "Отчёт по продажам")
+	other := createCursorProject(ctx, t, store)
+	createCursorIssue(ctx, t, store, other.ID, "Other task")
+
+	for _, query := range []string{"Отчёт", "отчёт", "équipe", "équipe#" + report.ShortID} {
+		references, err := uiStore.ReadUIReferences(ctx, db.UIReferencesQuery{Query: query, Limit: 20})
+		require.NoError(t, err)
+		require.Len(t, references.Issues, 1, "query %q", query)
+		require.Equal(t, report.UID, references.Issues[0].UID, "query %q", query)
+	}
+}
+
 // RunUISnapshotChildLinkContract verifies that the parent links in a browser
 // snapshot's collection_links let a client count a parent's open and total
 // children exactly as the store's child counts do, on every storage backend.
