@@ -524,6 +524,37 @@ describe('projectUISnapshot', () => {
 })
 
 describe('createUISnapshotRequest', () => {
+  it('keeps the current list and closed count when dismissing a task', async () => {
+    const current = {
+      list_version: 'v1',
+      catalog: [],
+      collection: [],
+      collection_links: [],
+      closed_total: 42,
+    } as unknown as UISnapshot
+    const transport = vi.fn(async () => ({
+      status: 200 as const,
+      headers: new Headers(),
+      data: { list_reused: true, capabilities: { writable: true, updates: 'poll' } } as UISnapshot,
+    }))
+    const route = parseRoute(new URL('https://daemon.example/kata?layout=board'))
+    if (route.kind === 'route-error') throw new Error('expected a Kata route')
+    const result = await createUISnapshotRequest(transport)(
+      snapshotIntentForRoute(route),
+      { signal: new AbortController().signal, full: false },
+      current,
+    )
+    expect(transport).toHaveBeenCalledWith(
+      expect.objectContaining({ list_version: 'v1' }),
+      expect.anything(),
+    )
+    if (result.status !== 200) throw new Error('expected a snapshot')
+    expect(result.snapshot.collection).toBe(current.collection)
+    expect(result.snapshot.collection_links).toBe(current.collection_links)
+    expect(result.snapshot.catalog).toBe(current.catalog)
+    expect(result.snapshot.closed_total).toBe(42)
+  })
+
   it('delegates snapshot transport and query serialization to the generated client', async () => {
     const generatedRequest = vi.fn(async () => ({
       status: 200 as const,

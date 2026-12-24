@@ -416,7 +416,7 @@ export function createUISnapshotRequest(
     if (intent.projectUID) params.project_uid = intent.projectUID
     if (intent.text) params.text = intent.text
     if (intent.selectedIssueUID) params.selected_issue_uid = intent.selectedIssueUID
-    if (intent.selectedIssueUID && currentList?.list_version) {
+    if (currentList?.list_version) {
       params.list_version = currentList.list_version
     }
     if (intent.localDate) params.local_date = intent.localDate
@@ -436,10 +436,8 @@ export function createUISnapshotRequest(
     if (status !== 200) throw new Error('Snapshot unavailable')
     const snapshot = response.data as UISnapshot
     assertValidIssueScopedCapabilities(snapshot.capabilities, 'Invalid issue-scoped authority')
-    if (snapshot.list_reused) {
-      if (!currentList?.list_version || snapshot.list_version !== currentList.list_version) {
-        throw new Error('Snapshot list version mismatch')
-      }
+    if (snapshot.list_reused && currentList) {
+      if (currentList.closed_total !== undefined) snapshot.closed_total = currentList.closed_total
       snapshot.catalog = currentList.catalog
       snapshot.collection = currentList.collection
       snapshot.collection_links = currentList.collection_links

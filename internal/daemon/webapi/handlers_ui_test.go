@@ -504,6 +504,17 @@ func TestUISnapshotReusesOnlyCurrentList(t *testing.T) {
 		require.Empty(t, detail.Collection)
 		require.NotNil(t, detail.Selected)
 	}
+	// A fresh server has the same empty caches as one whose entries expired.
+	ts = newUISnapshotServer(t, store, true)
+	require.True(t, read().ListReused)
+	require.Equal(t, &store.cursor, store.lastSnapshot.ReuseAuthorityCursor)
+	query.Del("selected_issue_uid")
+	query.Del("include_history")
+	require.True(t, read().ListReused)
+	require.Equal(t, &store.cursor, store.lastSnapshot.ReuseAuthorityCursor)
+	query.Del("list_version")
+	require.Len(t, read().Collection, 1, "reused lists must not populate the cache with empty rows")
+	query.Set("list_version", list.ListVersion)
 	query.Set("label", "urgent")
 	require.Len(t, read().Collection, 1)
 	query.Del("label")
