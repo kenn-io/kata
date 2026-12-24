@@ -238,6 +238,22 @@ func (d *Store) createRecurrenceForIssue(
 		WHERE id = ?`, next, issueUID, updatedAt, rec.ID); err != nil {
 		return out, err
 	}
+	events := []db.Event{created}
+	schedule, err := db.RecurrenceSchedulePayload(jsontext.Value(metadataJSON), updatedMetadata, revision+1, updatedAt)
+	if err != nil {
+		return out, err
+	}
+	if len(schedule) > 0 {
+		event, err := d.insertEventTx(ctx, tx, eventInsert{
+			ProjectID: in.Recurrence.ProjectID, ProjectName: projectName,
+			IssueID: &in.IssueID, IssueUID: &issueUID, Type: "issue.metadata_updated",
+			Actor: in.Recurrence.Actor, Payload: string(schedule),
+		})
+		if err != nil {
+			return out, err
+		}
+		events = append(events, event)
+	}
 	payload, err := json.Marshal(map[string]string{
 		"recurrence_uid": rec.UID, "occurrence_key": *requireFirst, "issue_uid": issueUID,
 	})
@@ -260,7 +276,7 @@ func (d *Store) createRecurrenceForIssue(
 		return out, err
 	}
 	out.Recurrence = rec
-	out.Events = []db.Event{created, materialized}
+	out.Events = append(events, materialized)
 	return out, nil
 }
 
