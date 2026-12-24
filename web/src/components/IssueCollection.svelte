@@ -209,6 +209,11 @@
     phone: 'minmax(80px, 1fr)',
   }
 
+  const SORT_HINTS = {
+    id: { label: 'ID', asc: 'ascending', desc: 'descending' },
+    owner: { label: 'Owner', asc: 'A to Z', desc: 'Z to A' },
+    updated: { label: 'Updated', asc: 'oldest first', desc: 'newest first' },
+  }
   const DEFAULT_COLUMN_WIDTHS: Record<KataOptionalTaskColumn | 'date' | 'closed', number> = {
     date: 128,
     closed: 150,
@@ -1328,23 +1333,19 @@
                 {/if}
               </button>
             {/if}
-            {#if effectiveSort?.key === 'updated' || effectiveSort?.key === 'owner'}
-              {@const byOwner = effectiveSort.key === 'owner'}
+            {#if effectiveSort?.key === 'updated' || effectiveSort?.key === 'owner' || effectiveSort?.key === 'id'}
+              {@const hint = SORT_HINTS[effectiveSort.key]}
               {@const ascending = effectiveSort.direction === 'asc'}
               <!-- Names the order when a narrow list hides the sorted column. -->
-              <span class="sort-hint" class:sort-hint--owner={byOwner}>
-                <span aria-hidden="true">{byOwner ? 'Owner' : 'Updated'}</span>
+              <span class={`sort-hint sort-hint--${effectiveSort.key}`}>
+                <span aria-hidden="true">{hint.label}</span>
                 {#if ascending}
                   <ChevronUpIcon size={11} strokeWidth={2} aria-hidden="true" />
                 {:else}
                   <ChevronDownIcon size={11} strokeWidth={2} aria-hidden="true" />
                 {/if}
                 <span class="kit-sr-only">
-                  {#if byOwner}
-                    Sorted by Owner, {ascending ? 'A to Z' : 'Z to A'}
-                  {:else}
-                    Sorted by Updated, {ascending ? 'oldest first' : 'newest first'}
-                  {/if}
+                  Sorted by {hint.label}, {ascending ? hint.asc : hint.desc}
                 </span>
               </span>
             {/if}
@@ -1462,8 +1463,7 @@
   {@const isExpanded = expanded[issue.uid] === true}
   {@const titleId = `kata-issue-title-${issue.uid}`}
   {@const attention = attentionReasons(issue, viewer)}
-  {@const showIDHover =
-    !columnVisibility.id && (hoveredRowUID === issue.uid || focusedRowUID === issue.uid)}
+  {@const showIDHover = hoveredRowUID === issue.uid || focusedRowUID === issue.uid}
   <div class="row-frame" data-row-uid={issue.uid} style:--task-depth={String(depth)}>
     <button
       class="row issue-row"
@@ -1759,6 +1759,7 @@
     --table-cols: var(--table-cols-wide);
     --table-gap: 14px;
     --table-min-width: 650px;
+    --subtask-indent: 18px;
   }
 
   .table-header {
@@ -2089,7 +2090,7 @@
 
   .status-action {
     position: absolute;
-    left: calc(var(--list-inset) + 20px + var(--task-depth) * 18px);
+    left: calc(var(--list-inset) + 20px + var(--task-depth) * var(--subtask-indent));
     top: 11px;
     width: 14px;
     height: 14px;
@@ -2325,11 +2326,11 @@
   }
 
   .row--child .cell-title {
-    padding-left: calc(var(--task-depth, 1) * 18px);
+    padding-left: calc(var(--task-depth, 1) * var(--subtask-indent));
   }
 
   .children-status {
-    padding: 4px 14px 4px calc(14px + (var(--task-depth, 1) * 18px));
+    padding: 4px 14px 4px calc(14px + (var(--task-depth, 1) * var(--subtask-indent)));
     color: var(--text-muted);
     font-size: var(--font-size-2xs);
     font-style: italic;
@@ -2384,8 +2385,7 @@
       display: none;
     }
 
-    /* The Owner column is still showing at this width. */
-    .sort-hint:not(.sort-hint--owner) {
+    .sort-hint--updated {
       display: inline-flex;
     }
 
@@ -2418,7 +2418,8 @@
       display: none;
     }
 
-    .sort-hint--owner {
+    .sort-hint--owner,
+    .sort-hint--id {
       display: inline-flex;
     }
 
@@ -2430,6 +2431,7 @@
     .table,
     .table.table--keep-owner-sort {
       --table-cols: var(--table-cols-phone);
+      --subtask-indent: 6px;
       --table-min-width: min-content;
     }
   }

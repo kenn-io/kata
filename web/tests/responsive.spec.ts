@@ -261,15 +261,30 @@ test.describe('on a phone', () => {
       await expectPriorityOnScreen()
     }
 
-    await page.evaluate(() =>
-      localStorage.setItem('kata:issue-sort/v1', '{"key":"owner","direction":"asc"}'),
-    )
-    await page.reload()
-    await expect(page.locator('.sort-hint')).toBeVisible()
+    const hint = page.locator('.sort-hint')
     const next = page.locator('.column-heading-title ~ .column-heading').filter({ visible: true })
-    expect(right(await page.locator('.sort-hint').boundingBox())).toBeLessThanOrEqual(
-      (await next.first().boundingBox())!.x,
-    )
+    for (const [key, sorted] of [
+      ['owner', 'Sorted by Owner, A to Z'],
+      ['id', 'Sorted by ID, ascending'],
+    ]) {
+      await page.evaluate(
+        (value) => localStorage.setItem('kata:issue-sort/v1', value),
+        JSON.stringify({ key, direction: 'asc' }),
+      )
+      await page.reload()
+      await expect(hint).toBeVisible()
+      await expect(hint).toContainText(sorted!)
+      expect(right(await hint.boundingBox())).toBeLessThanOrEqual(
+        (await next.first().boundingBox())!.x,
+      )
+    }
+
+    // A list wide enough for the ID column lets its heading name the sort.
+    await page.setViewportSize({ width: 500, height: 800 })
+    await page.evaluate(() => localStorage.setItem('kata:issue-columns/v2', '["id","priority"]'))
+    await page.reload()
+    await expect(page.locator('.column-heading-id')).toBeVisible()
+    await expect(hint).toBeHidden()
   })
 
   test('a deeply nested title stays visible with the ID column on', async ({ page, kata }) => {
@@ -289,15 +304,23 @@ test.describe('on a phone', () => {
     await page.evaluate(() =>
       localStorage.setItem('kata:issue-columns/v2', '["id","project","priority","due"]'),
     )
-    await page.goto(`${kata.origin}/kata?view=scheduled`)
-    for (const title of titles.slice(0, -1)) {
-      await page.getByRole('button', { name: new RegExp(title) }).press('ArrowRight')
-    }
     const deepest = page.getByRole('button', { name: /Check the links/ })
-    await expect(deepest).toBeVisible()
-    expect((await deepest.locator('.title-text').boundingBox())?.width ?? 0).toBeGreaterThanOrEqual(
-      20,
-    )
+    for (const width of [390, 320]) {
+      await page.setViewportSize({ width, height: 800 })
+      await page.goto(`${kata.origin}/kata?view=scheduled`)
+      for (const title of titles.slice(0, -1)) {
+        await page.getByRole('button', { name: new RegExp(title) }).press('ArrowRight')
+      }
+      await expect(deepest).toBeVisible()
+      expect(
+        (await deepest.locator('.title-text').boundingBox())?.width ?? 0,
+      ).toBeGreaterThanOrEqual(20)
+      // The status circle's click target indents with the circle.
+      const frame = page.locator('.row-frame').filter({ has: deepest })
+      expect((await frame.locator('.status-action').boundingBox())!.x).toBe(
+        (await frame.locator('.status-mark').boundingBox())!.x,
+      )
+    }
   })
 })
 
