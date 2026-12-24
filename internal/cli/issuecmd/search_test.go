@@ -264,35 +264,6 @@ func TestSearchAgentIncludesBoundedTaskContext(t *testing.T) {
 	assert.NotContains(t, out, "body=")
 }
 
-func TestSearchAgentExcerptKeepsMatchAfterLongContext(t *testing.T) {
-	prefix := strings.Repeat("supercalifragilisticexpialidociousword ", 8)
-	excerpt := searchAgentExcerpt("needle", prefix+"needle useful context after the match")
-
-	assert.Contains(t, excerpt, "needle")
-	assert.LessOrEqual(t, len([]rune(excerpt)), agentSearchExcerptLimit)
-}
-
-func TestSearchAgentExcerptSplitsQueryPunctuationLikeSearch(t *testing.T) {
-	prefix := strings.Repeat("prefix ", 30)
-	excerpt := searchAgentExcerpt("foo-bar", prefix+"foo bar useful context")
-
-	assert.Contains(t, excerpt, "foo bar useful context")
-}
-
-func TestSearchAgentExcerptDoesNotMatchInsideAnotherToken(t *testing.T) {
-	body := "catalog " + strings.Repeat("filler ", 30) + "log useful context"
-	excerpt := searchAgentExcerpt("log", body)
-
-	assert.Contains(t, excerpt, "log useful context")
-}
-
-func TestSearchAgentExcerptFoldsDiacriticsLikeSearch(t *testing.T) {
-	prefix := strings.Repeat("prefix ", 30)
-
-	assert.Contains(t, searchAgentExcerpt("cafe", prefix+"café useful context"), "café useful context")
-	assert.Contains(t, searchAgentExcerpt("café", prefix+"cafe useful context"), "cafe useful context")
-}
-
 // TestSearchHumanDegradedLexicalKeepsTwoDecimals pins that degraded-lexical
 // results (BM25 scores) keep %.2f — only hybrid/semantic use %.4f.
 func TestSearchHumanDegradedLexicalKeepsTwoDecimals(t *testing.T) {

@@ -109,8 +109,8 @@ func CheckSearchCommentPage(t *testing.T, store db.Storage) {
 		require.Equal(t, []string{hit.MatchedComment.UID}, hit.MatchedComment.SuffixPeerUIDs)
 	}
 	require.Empty(t, hits[20].MatchedComment.Excerpt)
-	_, _, _, err = store.EditComment(ctx, db.EditCommentParams{IssueID: root.ID, CommentUID: visible.UID, Actor: "tester", Body: "blue boxes"})
+	_, _, _, err = store.EditComment(ctx, db.EditCommentParams{IssueID: root.ID, CommentUID: visible.UID, Actor: "tester", Body: "amber boxes"})
 	require.NoError(t, err)
 	require.NoError(t, store.SearchComments(ctx, p, hits[:1]))
-	require.Empty(t, hits[0].MatchedComment.Excerpt)
+	require.Equal(t, "amber boxes", hits[0].MatchedComment.Excerpt)
 }

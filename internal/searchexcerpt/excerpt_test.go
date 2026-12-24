@@ -1,0 +1,37 @@
+package searchexcerpt
+
+import (
+	"strings"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+)
+
+func TestExcerptKeepsMatchAfterLongContext(t *testing.T) {
+	prefix := strings.Repeat("supercalifragilisticexpialidociousword ", 8)
+	excerpt := Excerpt("needle", prefix+"needle useful context after the match")
+
+	assert.Contains(t, excerpt, "needle")
+	assert.LessOrEqual(t, len([]rune(excerpt)), agentSearchExcerptLimit)
+}
+
+func TestExcerptSplitsQueryPunctuationLikeSearch(t *testing.T) {
+	prefix := strings.Repeat("prefix ", 30)
+	excerpt := Excerpt("foo-bar", prefix+"foo bar useful context")
+
+	assert.Contains(t, excerpt, "foo bar useful context")
+}
+
+func TestExcerptDoesNotMatchInsideAnotherToken(t *testing.T) {
+	body := "catalog " + strings.Repeat("filler ", 30) + "log useful context"
+	excerpt := Excerpt("log", body)
+
+	assert.Contains(t, excerpt, "log useful context")
+}
+
+func TestExcerptFoldsDiacriticsLikeSearch(t *testing.T) {
+	prefix := strings.Repeat("prefix ", 30)
+
+	assert.Contains(t, Excerpt("cafe", prefix+"café useful context"), "café useful context")
+	assert.Contains(t, Excerpt("café", prefix+"cafe useful context"), "cafe useful context")
+}

@@ -267,8 +267,8 @@ possible, folding case and diacritics the same way lexical search does.
 
 When only comments match the words locally, even if the issue also matches by meaning, the row gives
 the same comment handle as `kata show` and up to 160 characters of plain
-text around a matched term. Even if the terms span several comments, the
-issue keeps one row with one matching comment and its original body excerpt.
+text from the newest matching comment. The excerpt starts at the beginning
+when it can’t locate the term. Terms spread across comments still give one row with the original body excerpt.
 
 ```text
 OK search count=1 query=zephyr mode=lexical complete=true

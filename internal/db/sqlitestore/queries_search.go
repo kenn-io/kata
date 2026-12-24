@@ -355,11 +355,11 @@ func (d *Store) searchFTS(ctx context.Context, r searchFTSReq) ([]db.SearchCandi
   WHERE e.type = 'issue.closed' AND json_type(e.payload, '$.message') = 'text'
    AND instr(lower(json_extract(e.payload, '$.message')), lower(phrase.value)) > 0 AND %s
  ), word_hits AS (
-  SELECT issue_id, word, max(score) AS score, min(nullif(comment_id,0)) AS comment_id, max(in_close) AS in_close
+  SELECT issue_id, word, max(score) AS score, max(comment_id) AS comment_id, max(in_close) AS in_close
   FROM hits GROUP BY issue_id, word
  ), candidates AS (
   SELECT issue_id AS doc_key, CASE WHEN count(score) = count(*) THEN sum(score) ELSE 0 END AS score,
-         min(nullif(comment_id,0)) AS comment_id, max(in_close) AS in_close
+         max(comment_id) AS comment_id, max(in_close) AS in_close
   FROM word_hits GROUP BY issue_id HAVING count(*) >= ?`, anchorCTE, issueIn, rowFilter, commentIn, rowFilter, rowFilter, rowFilter, closeIn, closeFilter, closeFilter)
 	}
 	query := candidates + fmt.Sprintf(`
@@ -664,52 +664,9 @@ func (d *Store) lookalikeMatch(ctx context.Context, p db.SearchFTSParams, colPhr
 	return strings.Join(titles[:len(titles)/2+1], " OR "), false, nil
 }
 
-// SearchComments probes the page in one transaction because comments_fts is contentless.
 func (d *Store) SearchComments(ctx context.Context, p db.SearchFTSParams, hits []db.SearchCandidate) error {
-	matches, err := db.ReadSearchComments(ctx, d, p, hits, "c.body", nil, func(b *strings.Builder, args *[]any) {
+	return db.ReadSearchComments(ctx, d, p, hits, func(b *strings.Builder, args *[]any) {
 		appendAllowedIssueIDsSQLite(b, args, p.AllowedIssueIDs)
 		appendIssueScopeSQLite(b, args, p.IssueScope)
 	})
-	if err != nil || len(matches) == 0 {
-		return err
-	}
-	fields, runs := db.SearchWords(p.Query, true)
-	phrases, _, err := searchablePhrases(ctx, fields, runs)
-	if err != nil {
-		return err
-	}
-	probe, err := initializedSearchProbe(ctx)
-	if err != nil {
-		return err
-	}
-	tx, err := probe.BeginTx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = tx.Rollback() }()
-	clean := strings.NewReplacer("\x01", " ", "\x02", " ")
-	for id, m := range matches {
-		body := clean.Replace(m.Excerpt)
-		m.Excerpt = db.SearchSubstringExcerpt(body, runs)
-		if m.Excerpt != "" {
-			continue
-		}
-		if _, err := tx.ExecContext(ctx, `INSERT INTO query_fts(rowid,text) VALUES (?,?)`, id, body); err != nil {
-			return err
-		}
-	}
-	rows, err := tx.QueryContext(ctx, `SELECT rowid,snippet(query_fts,0,?,?,'…',16) FROM query_fts WHERE query_fts MATCH ?`, db.SearchMatchStart, db.SearchMatchEnd, strings.Join(phrases, " OR "))
-	if err != nil {
-		return err
-	}
-	defer func() { _ = rows.Close() }()
-	for rows.Next() {
-		var id int64
-		var snippet string
-		if err := rows.Scan(&id, &snippet); err != nil {
-			return err
-		}
-		matches[id].Excerpt = db.SearchCommentExcerpt(snippet)
-	}
-	return rows.Err()
 }

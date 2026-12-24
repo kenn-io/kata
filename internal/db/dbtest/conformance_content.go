@@ -1341,7 +1341,7 @@ func checkReadyQueuesAndDiscovery(t *testing.T, store db.Storage) error {
 	require.NotNil(t, commentMatches[0].MatchedComment)
 	assert.Equal(t, comment.UID, commentMatches[0].MatchedComment.UID)
 	assert.Equal(t, "watermelon note", commentMatches[0].MatchedComment.Excerpt)
-	_, _, err = store.CreateComment(ctx, db.CreateCommentParams{
+	newer, _, err := store.CreateComment(ctx, db.CreateCommentParams{
 		IssueID: primary.Issue.ID, Author: "discovery-author", Body: "safari timeout",
 	})
 	if err != nil {
@@ -1371,8 +1371,8 @@ func checkReadyQueuesAndDiscovery(t *testing.T, store db.Storage) error {
 			require.Len(t, hits, 1)
 			require.NoError(t, store.SearchComments(ctx, db.SearchFTSParams{ProjectID: primary.Project.ID, Query: "safari watermelon"}, hits))
 			require.NotNil(t, hits[0].MatchedComment)
-			assert.Equal(t, comment.UID, hits[0].MatchedComment.UID)
-			assert.Equal(t, "watermelon note", hits[0].MatchedComment.Excerpt)
+			assert.Equal(t, newer.UID, hits[0].MatchedComment.UID)
+			assert.Equal(t, "safari timeout", hits[0].MatchedComment.Excerpt)
 		}
 	})
 	var distinctTerms []string
@@ -1630,51 +1630,43 @@ func checkSearchTokenizerWords(t *testing.T, store db.Storage, backend Backend) 
 		body := strings.Repeat("context ", 60) + strings.Repeat("界", 210) + " (CAFÉ!)\nStraße " + strings.Repeat("tail ", 60)
 		comment, _, err := store.CreateComment(ctx, db.CreateCommentParams{IssueID: plain.ID, Author: "tester", Body: body})
 		require.NoError(t, err)
-		queries := map[string]string{"cafe": "CAFÉ"}
-		if backend.Name == "postgres" {
-			queries["strasse"] = "Straße"
-		}
-		for query, spelling := range queries {
-			hits, err := store.SearchFTS(ctx, db.SearchFTSParams{ProjectID: project.ID, Query: query})
+		query := "cafe"
+		hits, err := store.SearchFTS(ctx, db.SearchFTSParams{ProjectID: project.ID, Query: query})
+		require.NoError(t, err)
+		require.Len(t, hits, 1)
+		require.NoError(t, store.SearchComments(ctx, db.SearchFTSParams{ProjectID: project.ID, Query: query}, hits))
+		match := hits[0].MatchedComment
+		require.NotNil(t, match)
+		assert.Equal(t, comment.UID, match.UID)
+		assert.Contains(t, match.SuffixPeerUIDs, comment.UID)
+		assert.Contains(t, match.Excerpt, "CAFÉ")
+		assert.NotContains(t, match.Excerpt, "<b>")
+		assert.False(t, strings.ContainsAny(match.Excerpt, "\n\r\t\x01\x02"))
+		assert.LessOrEqual(t, len([]rune(match.Excerpt)), 160)
+	})
+	for _, tc := range []struct{ name, body, query string }{
+		{"dotted setting", "set config.timeout to five", "timeout"},
+		{"email", "mail user@example.org", "user"},
+		{"filename", "open report.txt", "report"},
+		{"URL path", "visit https://example.org/docs/guide", "guide"},
+		{"version", "release 12.34.56", "34"},
+		{"ellipsis", strings.Repeat("……", 210) + "配送方式確認", "方式"},
+		{"sharp s", strings.Repeat("ß", 210) + "配送方式確認", "方式"},
+	} {
+		t.Run("comment excerpt "+tc.name, func(t *testing.T) {
+			comment, _, err := store.CreateComment(ctx, db.CreateCommentParams{IssueID: plain.ID, Author: "tester", Body: strings.Repeat("context ", 60) + tc.body})
+			require.NoError(t, err)
+			params := db.SearchFTSParams{ProjectID: project.ID, Query: tc.query}
+			hits, err := store.SearchFTS(ctx, params)
 			require.NoError(t, err)
 			require.Len(t, hits, 1)
-			require.NoError(t, store.SearchComments(ctx, db.SearchFTSParams{ProjectID: project.ID, Query: query}, hits))
+			require.NoError(t, store.SearchComments(ctx, params, hits))
 			match := hits[0].MatchedComment
 			require.NotNil(t, match)
 			assert.Equal(t, comment.UID, match.UID)
-			assert.Contains(t, match.SuffixPeerUIDs, comment.UID)
-			assert.Contains(t, match.Excerpt, spelling)
-			assert.NotContains(t, match.Excerpt, "<b>")
-			assert.False(t, strings.ContainsAny(match.Excerpt, "\n\r\t\x01\x02"))
-			assert.LessOrEqual(t, len([]rune(match.Excerpt)), 160)
-		}
-	})
-	t.Run("comment excerpt marker collision", func(t *testing.T) {
-		for _, tc := range []struct {
-			name, body, query string
-		}{
-			{"substring", strings.Repeat("文", 210) + "配送方式確認", "方式"},
-			{"long", "before \x01+\x02 " + strings.Repeat("x", 200) + " zephyrmarker after", "zephyrmarker"},
-			{"literal signs", "before \x01+\x02 plus \x01-\x02 minus quartzmarker after", "quartzmarker"},
-		} {
-			t.Run(tc.name, func(t *testing.T) {
-				_, _, err := store.CreateComment(ctx, db.CreateCommentParams{IssueID: plain.ID, Author: "tester", Body: tc.body})
-				require.NoError(t, err)
-				hits, err := store.SearchFTS(ctx, db.SearchFTSParams{ProjectID: project.ID, Query: tc.query})
-				require.NoError(t, err)
-				require.Len(t, hits, 1)
-				require.NotNil(t, hits[0].MatchedComment)
-				require.NoError(t, store.SearchComments(ctx, db.SearchFTSParams{ProjectID: project.ID, Query: tc.query}, hits))
-				excerpt := hits[0].MatchedComment.Excerpt
-				assert.Contains(t, excerpt, tc.query)
-				assert.NotContains(t, excerpt, "\x01")
-				assert.NotContains(t, excerpt, "\x02")
-				if tc.name == "literal signs" {
-					assert.Contains(t, excerpt, "+ plus - minus")
-				}
-			})
-		}
-	})
+			assert.Contains(t, match.Excerpt, tc.query)
+		})
+	}
 	var emojiIDs []int64
 	mixedIDs := []int64{tagged.ID, plain.ID}
 	if backend.SearchIndexesEmoji {

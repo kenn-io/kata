@@ -165,6 +165,9 @@ func registerSearchHandlers(humaAPI huma.API, cfg httpd.Config) {
 		}
 		// A missing or edited comment must not discard the search page.
 		commentsErr := cfg.DB.SearchComments(ctx, db.SearchFTSParams{ProjectID: in.ProjectID, Query: in.Query, IssueScope: httpd.IssueScopeFromContext(ctx), IncludeDeleted: in.IncludeDeleted}, res.Hits)
+		if commentsErr != nil {
+			cfg.EffectiveLogger().WarnContext(ctx, "search results omitted matching comments", "err", commentsErr)
+		}
 		out := &api.SearchResponse{EmbeddingsConfigured: strconv.FormatBool(cfg.Embedder != nil || direct)}
 		out.Body.PageMetadata = page
 		out.Body.Query = in.Query

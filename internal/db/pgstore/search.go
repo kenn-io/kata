@@ -164,11 +164,11 @@ func (s *Store) searchFTS(ctx context.Context, request searchFTSRequest) ([]db.S
    AND (strpos(terms.q::text, '<') = 0 OR kata_search_vector(i.title) @@ terms.q
         OR kata_search_vector(i.body) @@ terms.q)%s
 ), word_hits AS (
- SELECT issue_id, word, max(score) AS score, min(comment_id) AS comment_id, bool_or(in_close) AS in_close
+ SELECT issue_id, word, max(score) AS score, max(comment_id) AS comment_id, bool_or(in_close) AS in_close
  FROM hits GROUP BY issue_id, word
 ), candidates AS (
  SELECT issue_id AS doc_key, CASE WHEN count(score) = count(*) THEN sum(score) END AS score,
-        min(comment_id) AS comment_id, bool_or(in_close) AS in_close
+        max(comment_id) AS comment_id, bool_or(in_close) AS in_close
  FROM word_hits GROUP BY issue_id HAVING count(*) >= %s
 ), page AS MATERIALIZED (
  SELECT * FROM candidates ORDER BY %s LIMIT %s
@@ -231,38 +231,9 @@ SELECT `+issueColumns+`,
 	return candidates, nil
 }
 
-// SearchComments asks the same dictionary as search to mark the matching words.
 func (s *Store) SearchComments(ctx context.Context, p db.SearchFTSParams, hits []db.SearchCandidate) error {
-	fields, runs := db.SearchWords(p.Query, true)
-	words, err := json.Marshal(append(fields, runs...))
-	if err != nil {
-		return err
-	}
-	const snippet = `ts_headline('kata_simple_unaccent',translate(c.body,chr(1)||chr(2),'  '),
- (SELECT string_agg(quote_literal(word),' | ')::tsquery FROM jsonb_array_elements_text($1::jsonb) t(value),unnest(tsvector_to_array(kata_search_vector(value))) w(word)),
- 'StartSel=` + db.SearchMatchStart + `, StopSel=` + db.SearchMatchEnd + `, MaxFragments=1, MinWords=8, MaxWords=16')`
-	needles, err := json.Marshal(runs)
-	if err != nil {
-		return err
-	}
-	const text = `coalesce((SELECT substr(clean,1,pos-1)||'` + db.SearchMatchStart + `'||substr(clean,pos,length(value))||'` + db.SearchMatchEnd + `'||substr(clean,pos+length(value))
- FROM jsonb_array_elements_text($2::jsonb) t(value)
- CROSS JOIN LATERAL (SELECT translate(c.body,chr(1)||chr(2),'  ') AS clean) b
- CROSS JOIN LATERAL (SELECT strpos(lower(public.unaccent(clean)),lower(public.unaccent(value))) AS pos) m
- WHERE pos>0 AND value<>'' LIMIT 1),` + snippet + `, '')`
-	matches, err := db.ReadSearchComments(ctx, s, p, hits, text, []any{string(words), string(needles)}, func(b *strings.Builder, args *[]any) {
+	return db.ReadSearchComments(ctx, s, p, hits, func(b *strings.Builder, args *[]any) {
 		appendAllowedIssueIDsPostgresBuilder(b, args, p.AllowedIssueIDs)
 		appendIssueScopePostgres(b, args, p.IssueScope)
 	})
-	if err != nil {
-		return err
-	}
-	for _, m := range matches {
-		if strings.Contains(m.Excerpt, db.SearchMatchStart) {
-			m.Excerpt = db.SearchCommentExcerpt(m.Excerpt)
-		} else {
-			m.Excerpt = ""
-		}
-	}
-	return nil
 }

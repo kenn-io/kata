@@ -570,7 +570,7 @@ This table highlights notable changes. Marker history starts at `0.44.0`.
 
 | Version | Change |
 | --- | --- |
-| `0.156.0` | When only comments match the search words locally, results can include `matched_comment` with the `c:` handle and a plain-text `excerpt` of up to 160 characters around a matched term in one comment. |
+| `0.157.0` | When only comments match the search words locally, results can include `matched_comment` with the `c:` handle and a plain-text `excerpt` of up to 160 characters from the newest matching comment. |
 | `0.156.0` | Issue edits can report open blocking cycles through newly added links in `blocking_cycles`. |
 | `0.155.0` | Filter issue references by status before applying the result limit. |
 | `0.154.0` | Filter event polls and streams by repeatable `type` and `exclude_type` prefixes. Older daemons ignore these parameters. See [Event type filters](#event-type-filters). |
