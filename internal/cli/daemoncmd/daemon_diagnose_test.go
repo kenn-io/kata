@@ -579,7 +579,8 @@ func serveEarlierDaemon(t *testing.T, home, uid string) string {
 	return server.URL
 }
 
-func TestDaemonDiagnoseOlderProfileSchema(t *testing.T) {
+func olderProfile(t *testing.T) (string, string) {
+	t.Helper()
 	home, _, uid, _ := realdaemon.StoppedProfileCLI(t)
 	path := filepath.Join(home, "kata.db")
 	store, err := sqlitestore.Open(t.Context(), path)
@@ -588,6 +589,40 @@ func TestDaemonDiagnoseOlderProfileSchema(t *testing.T) {
 	_, err = store.ExecContext(t.Context(), "UPDATE meta SET value=? WHERE key='schema_version'", fmt.Sprint(older))
 	require.NoError(t, err)
 	require.NoError(t, store.Close())
+	return home, uid
+}
+
+func TestDaemonDiagnoseOlderProfileWrongDatabase(t *testing.T) {
+	home, _ := olderProfile(t)
+	const observed = "01HZZZZZZZZZZZZZZZZZZZZZ01"
+	serveEarlierDaemon(t, home, observed)
+	out, _, err := clitest.ExecuteRootCapture(t, t.Context(), "daemon", "diagnose", "--json")
+	require.NoError(t, err)
+	assertDiagnosticState(t, out, "wrong_database")
+	assert.Contains(t, out, observed)
+	assert.NotContains(t, out, "kata daemon stop")
+}
+
+func TestDaemonDiagnoseOlderSQLiteProfileWithPostgresSettings(t *testing.T) {
+	home, _ := olderProfile(t)
+	require.NoError(t, os.WriteFile(filepath.Join(home, "config.toml"), []byte("[storage.postgres]\nmode = 'validate'\n"), 0600))
+	out, _, err := clitest.ExecuteRootCapture(t, t.Context(), "daemon", "diagnose", "--json")
+	require.NoError(t, err)
+	assertDiagnosticState(t, out, "version_mismatch")
+	assert.NotContains(t, out, "kata storage postgres migrate")
+}
+
+func TestDaemonDiagnoseOlderPostgresValidateProfile(t *testing.T) {
+	result := cli.WithDiagnosisAction(t.Context(), cli.DaemonDiagnosis{
+		Kind: "local_profile", State: "version_mismatch", SchemaVersion: db.CurrentSchemaVersion() - 1, PostgresValidate: true,
+	})
+	assert.Contains(t, result.NextAction, "kata storage postgres migrate")
+}
+
+func TestDaemonDiagnoseOlderProfileSchema(t *testing.T) {
+	home, uid := olderProfile(t)
+	path := filepath.Join(home, "kata.db")
+	older := db.CurrentSchemaVersion() - 1
 	serveEarlierDaemon(t, home, uid)
 	for _, mode := range []string{"--json", "--agent", "--format=human"} {
 		out, _, err := clitest.ExecuteRootCapture(t, t.Context(), "daemon", "diagnose", mode)

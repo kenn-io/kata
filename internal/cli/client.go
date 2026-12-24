@@ -160,7 +160,7 @@ func DiscoverDaemon(ctx context.Context) (string, error) {
 
 func noDaemonRunningError(ctx context.Context) error {
 	return &Error{
-		Message:  "no daemon running (" + stoppedHomeAdvice(ctx, "start one with `kata daemon start`") + ")",
+		Message:  "no daemon running (" + StoppedHomeAdvice(ctx, "", "start one with `kata daemon start`") + ")",
 		Kind:     KindDaemonUnavail,
 		ExitCode: ExitDaemonUnavail,
 	}

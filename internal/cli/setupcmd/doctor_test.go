@@ -119,6 +119,19 @@ func TestDoctorWarningsExitSuccessfullyAndInvalidModesKeepCLIError(t *testing.T)
 	require.Equal(t, cli.ExitUsage, cli.ExitCodeForErr(err, false))
 }
 
+func TestDoctorStoppedSocketActivatedProfile(t *testing.T) {
+	personal, workspace := doctorTestEnv(t)
+	home := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(home, "config.toml"), []byte("socket_activation = 'systemd'\n"), 0600))
+	cfg := "[[daemon]]\nname = 'work'\nlocal = true\nhome = '" + home + "'\ninstance_uid = '01HZZZZZZZZZZZZZZZZZZZZZ01'\n"
+	require.NoError(t, os.WriteFile(filepath.Join(personal, "config.toml"), []byte(cfg), 0600))
+	out, _, err := clitest.ExecuteRootCapture(t, t.Context(), "doctor", "--daemon", "work", "--workspace", workspace, "--json")
+	require.NoError(t, err, out)
+	require.Contains(t, out, "systemctl --user start kata-managed.socket")
+	require.Contains(t, out, "; then rerun kata doctor.")
+	require.NotContains(t, out, "kata daemon start")
+}
+
 func TestDoctorStoppedDaemonReportsWithoutCreatingFiles(t *testing.T) {
 	home, workspace := doctorTestEnv(t)
 	out, _, err := clitest.ExecuteRootCapture(t, t.Context(), "doctor", "--workspace", workspace, "--json")

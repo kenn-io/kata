@@ -245,9 +245,15 @@ func DiagnoseDaemonSelection(
 		}
 		if result.SchemaVersion != db.CurrentSchemaVersion() {
 			result.State = "version_mismatch"
-			result.PostgresValidate = profile.Config.Storage.Postgres.IsValidateMode()
-			if live, _, err := ProbeDaemonSelection(ctx, result, selection); err == nil && live.State == "ready" {
-				result.PID, result.RuntimeVersion, result.Endpoint = live.PID, live.RuntimeVersion, live.Endpoint
+			backend, _ := storeopen.BackendForDSN(dsn)
+			result.PostgresValidate = backend == storeopen.BackendPostgres && profile.Config.Storage.Postgres.IsValidateMode()
+			if live, _, err := ProbeDaemonSelection(ctx, result, selection); err == nil {
+				switch live.State {
+				case "wrong_database":
+					result = live
+				case "ready":
+					result.PID, result.RuntimeVersion, result.Endpoint = live.PID, live.RuntimeVersion, live.Endpoint
+				}
 			}
 			return report(), selection, nil
 		}
@@ -553,9 +559,12 @@ func diagnosisUnreachable(result DaemonDiagnosis, err error) DaemonDiagnosis {
 	return result
 }
 
-func stoppedHomeAdvice(ctx context.Context, fallback string) string {
-	home, err := config.KataHome()
-	if err == nil {
+// StoppedHomeAdvice returns socket activation instructions for home, defaulting to KATA_HOME.
+func StoppedHomeAdvice(ctx context.Context, home, fallback string) string {
+	if home == "" {
+		home, _ = config.KataHome()
+	}
+	if home != "" {
 		if mode, _ := config.ReadSocketActivationForHome(ctx, home); mode == "systemd" {
 			return "systemd starts this home's daemon; start its socket unit, for example systemctl --user start kata-managed.socket, then set KATA_SERVER=unix:///path/to/api.sock with that socket's path"
 		}
@@ -573,7 +582,7 @@ func WithDiagnosisAction(ctx context.Context, result DaemonDiagnosis) DaemonDiag
 	case "stopped_local_profile":
 		result.NextAction = "run kata daemon recover to check and reach this existing profile; if autostart is disabled, start it through its service manager"
 	case "local_stopped":
-		result.NextAction = stoppedHomeAdvice(ctx, "start the current home with kata daemon start")
+		result.NextAction = StoppedHomeAdvice(ctx, "", "start the current home with kata daemon start")
 	case "unknown_loopback_endpoint":
 		result.NextAction = "start the configured server or tunnel; retain the workspace URL"
 	case "unavailable_remote":
