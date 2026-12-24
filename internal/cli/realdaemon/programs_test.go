@@ -8,6 +8,8 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func TestMain(m *testing.M) { os.Exit(RunTests(m)) }
+
 // The program at the path can be a link to this test program, so installing over
 // it must not write through the link.
 func TestInstallProgramKeepsItsSource(t *testing.T) {
