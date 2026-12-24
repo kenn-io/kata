@@ -147,7 +147,7 @@ func (s *Store) ReconcileDueNotification(ctx context.Context, input db.Reconcile
 				return fmt.Errorf("validate %q: %w", key, err)
 			}
 		}
-		updated, diff, err := patchedMetadata(issue.Metadata, patch)
+		updated, diff, err := patchAndDiffMetadata(issue.Metadata, patch)
 		if err != nil {
 			return err
 		}
@@ -161,11 +161,7 @@ func (s *Store) ReconcileDueNotification(ctx context.Context, input db.Reconcile
 			string(updated), newRevision, updatedAt, issue.ID); err != nil {
 			return mapSQLError(err, nil)
 		}
-		payload, err := json.Marshal(struct {
-			Diff        map[string]metadataKeyDiffPayload `json:"diff"`
-			RevisionNew int64                             `json:"revision_new"`
-			UpdatedAt   string                            `json:"updated_at"`
-		}{Diff: diff, RevisionNew: newRevision, UpdatedAt: updatedAt})
+		payload, err := db.MarshalIssueMetadataUpdatePayload(diff, newRevision, updatedAt)
 		if err != nil {
 			return fmt.Errorf("marshal due notification event: %w", err)
 		}

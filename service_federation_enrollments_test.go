@@ -11,7 +11,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata"
-	"go.kenn.io/kata/internal/testenv"
+	"go.kenn.io/kata/internal/testenv/pgenv"
 )
 
 func TestServiceEnsureFederationEnrollment(t *testing.T) {
@@ -24,7 +24,7 @@ func TestServiceEnsureFederationEnrollment(t *testing.T) {
 				Profile: kata.EmbeddingProfileRestricted,
 			}
 			if backend == "postgres" {
-				dsn, cleanup := testenv.NewPostgresContainer(t, ctx)
+				dsn, cleanup := pgenv.NewPostgresContainer(t, ctx)
 				t.Cleanup(cleanup)
 				cfg.DSN = dsn
 				cfg.Postgres = kata.PostgresConfig{Schema: "kata", SchemaMode: kata.PostgresSchemaBootstrap}

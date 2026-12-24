@@ -139,7 +139,7 @@ func (s *Store) validateRuntimeSequencePrivileges(ctx context.Context) error {
 }
 
 func isCanonicalSequence(name string) bool {
-	if name == optionalVectorSequenceName {
+	if name == optionalVectorSequenceName || name == "comment_vector_generations_ordinal_seq" {
 		return true
 	}
 	return slices.Contains(canonicalSequenceNames, name)

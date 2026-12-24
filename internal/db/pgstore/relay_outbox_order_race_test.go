@@ -10,7 +10,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/embedding"
-	"go.kenn.io/kata/internal/testenv"
+	"go.kenn.io/kata/internal/testenv/pgenv"
 )
 
 // Relay sequence numbers are outbox row ids, and a receiver rejects any
@@ -20,7 +20,7 @@ import (
 // not commit while an earlier outbox row is still in flight.
 func TestRelayArtifactOutboxCommitsInIDOrder(t *testing.T) {
 	ctx := t.Context()
-	dsn, cleanup := testenv.NewPostgresContainer(t, ctx)
+	dsn, cleanup := pgenv.NewPostgresContainer(t, ctx)
 	t.Cleanup(cleanup)
 	store, err := Open(ctx, dsn)
 	require.NoError(t, err)

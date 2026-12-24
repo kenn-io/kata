@@ -204,6 +204,11 @@ func TestTokensCreateCommand_RequiresCompleteScopedArguments(t *testing.T) {
 		{"tokens", "create", "--actor", "worker-a", "--issue", "example-project#abc4", "--expires-in", "0s", "--token-file", tokenFile},
 		{"tokens", "create", "--actor", "worker-a", "--issue", "example-project#abc4", "--expires-in", "1ns", "--token-file", tokenFile},
 		{"tokens", "create", "--actor", "worker-a", "--issue", "example-project#abc4", "--expires-in", "2562048h", "--token-file", tokenFile},
+		// An unset shell variable must not widen the token.
+		{"tokens", "create", "--actor", "worker-a", "--expires-in", ""},
+		{"tokens", "create", "--actor", "worker-a", "--expires-in", " "},
+		{"tokens", "create", "--actor", "worker-a", "--issue", ""},
+		{"tokens", "create", "--actor", "worker-a", "--issue", "", "--expires-in", "1h", "--token-file", ""},
 	} {
 		_, err := realdaemon.RunCmdOutput(t, env, args...)
 		require.Error(t, err)

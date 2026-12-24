@@ -48,6 +48,7 @@
   import { closedReasonLabel } from '../lib/kata/view'
   import type { KataTaskCloseRequest, KataTaskSummary } from '../lib/kata/types'
   import CompleteIssueDialog from './CompleteIssueDialog.svelte'
+  import type { UIIssueReference } from '../lib/api/generated'
   import MatchingTasks, { type MatchingTask } from './MatchingTasks.svelte'
   import Modal from './Modal.svelte'
 
@@ -68,6 +69,9 @@
     /** Whose attention the board reads; see AttentionViewer. */
     viewer?: AttentionViewer | undefined
     onCompleteIssue: (issue: KataTaskSummary, request: KataTaskCloseRequest) => Promise<boolean>
+    searchReferences?:
+      | ((query: string, projectUID?: string) => Promise<UIIssueReference[]>)
+      | undefined
     /** Closed issues the server counted; set when Closed is paged on the server. */
     doneTotal?: number | undefined
     /** Asks the server for the next page of closed issues. */
@@ -134,6 +138,7 @@
     onOpenIssue,
     onMoveIssue,
     onCompleteIssue,
+    searchReferences = undefined,
     onAskIssue = undefined,
     viewer = undefined,
     doneTotal = undefined,
@@ -1254,6 +1259,8 @@
   open={completing !== null}
   title={completing?.title ?? ''}
   qualifiedId={completing?.qualified_id ?? ''}
+  projectUid={completing?.project_uid ?? ''}
+  {searchReferences}
   blockedPreview={completing ? (openDependents?.(completing.uid) ?? 0) : 0}
   error={completeError ?? undefined}
   disabled={completeUnavailable}

@@ -1,7 +1,7 @@
 ---
 title: CLI reference
 description: Reference Kata's command-line flags, issue relationships, output modes, and administration workflows.
-last_edited: 2026-12-23
+last_edited: 2026-12-24
 ---
 
 # CLI reference
@@ -87,7 +87,7 @@ Kata writes errors to stderr in your selected output mode.
 | --- | --- |
 | 0 | Success, including an empty `next` result. |
 | 1 | Internal error. |
-| 2 | Usage error. |
+| 2 | Usage error, including extra words after a command that takes none. |
 | 3 | Validation error. |
 | 4 | Not found. |
 | 5 | Conflict. |
@@ -1278,6 +1278,12 @@ kata edit <issue-ref> \
 `--body`, `--body-file`, and `--body-stdin` are mutually exclusive; pass at
 most one. An empty file or stdin is rejected; pass `--body ""` to clear the body.
 
+On `kata create`, `kata edit`, `kata comment`, and `kata comment edit`,
+`--body-file` and `--body-stdin` accept only UTF-8 text. In Windows PowerShell
+5.1, `>` writes UTF-16, so convert that file to UTF-8 first. Pass the converted
+file with `--body-file`, because piping it in PowerShell 5.1 replaces non-ASCII
+characters with `?`.
+
 Use `--expected-content-revision N` with the `content_revision` from `kata show --json`, or the `Content-Revision:` line from `kata show --agent` (omitted when an older daemon sends none), to prevent overwriting a newer title or body. Zero is valid. A stale revision rejects the entire edit; omitting the flag leaves the edit unconditional. This guard requires daemon API 0.53.0 or newer. A stale revision returns `revision_conflict` (exit 6); re-read and compare before retrying, since a previous attempt may have succeeded even if its response was lost.
 
 `--owner` makes a timed claim permanent, even if the owner is unchanged. To
@@ -1586,6 +1592,16 @@ the parent. An exact retry with the same `--idempotency-key` prints no hint.
 JSON output includes a `parent_ready` entry in `hints`; `--quiet` hides the
 stderr hint. Kata leaves the parent open. The web UI, TUI, and MCP do not
 display this hint.
+
+Closing an issue with `--duplicate-of` or `--superseded-by` can leave issues it
+blocked with no open blocker while the replacement is still open. Kata prints a
+hint on stderr that names each one and the replacement. The close does not make
+the issue wait for the replacement. Add that link yourself if the issue still
+depends on the work and the link won't create a cycle. `--dry-run` prints the
+same hints before you close. JSON output includes a `dependent_unblocked` entry
+in `hints` for each issue; `--quiet` hides the stderr hints. An exact retry with
+the same `--idempotency-key` prints no hint. The web UI, TUI, and MCP don't show
+this hint.
 
 Other close reasons and verification flags:
 
@@ -2143,7 +2159,7 @@ kata sync <provider> publish abc4 --resolve-not-created --attempt <attempt-uid> 
 
 `<provider>` is `github`, `notion`, `linear`, `plane`, `ticktick`, `todoist`,
 or `twenty`. Publish sends only the initial title and body of an open native
-issue through that project's existing enabled binding. Archived projects,
+issue through the enabled binding for the named provider. Archived projects,
 federation spokes, conflicting external ownership, and a mismatched provider
 are rejected. The daemon keeps credentials; browser local-web authority cannot
 administer integrations or publish issues.
@@ -2180,8 +2196,10 @@ setup or preflight failure reports a generic binding/access hint.
 
 Kata records an attempt before sending a create. Once dispatch begins, it never
 automatically repeats the create, even after a timeout, restart, malformed
-response, or server error. An unresolved attempt blocks ordinary import and
-identity-changing operations until recovery. `status` exposes only the attempt
+response, or server error. A project can have one unresolved publication at a
+time across all providers. An unresolved publication blocks ordinary import
+from its source and identity-changing operations until recovery. `status`
+exposes only the attempt
 UID, issue UID, provider, and phase. `dispatching` means the create may or may
 not have reached the provider; `created` means Kata holds a confirmed remote
 identity. Neither exposes issue content.
@@ -2505,7 +2523,8 @@ runs a reconciliation pass immediately instead of waiting for the daemon's
 workers.
 
 `pause` stops reconciliation with an optional operator-visible reason, and
-`resume` validates the binding before restarting reconciliation. When a mapped
+`resume` validates the binding before restarting reconciliation. The bridge then
+syncs on the daemon's next pass, which runs every 30 seconds. When a mapped
 field has changed on both sides, use `resolve-field` to pick the winning side
 explicitly. When outbound comment delivery is uncertain, use `resolve-comment`
 to adopt the exact external comment ID that was published, retry publication, or
@@ -3403,7 +3422,9 @@ kata import --source-format beads
 ```
 
 Run `kata export` on the daemon host. It reads storage directly and refuses
-`--daemon`, workspace profile selections, and remote daemon targets.
+`--daemon`, workspace profile selections, and remote daemon targets. To export
+every project, omit `--project`; an empty value, as from an unset shell
+variable, is refused.
 
 If `active_daemon` selects a local profile, specify the database with
 `KATA_DSN` or the legacy `KATA_DB`. Export uses the caller's environment and
@@ -3506,7 +3527,8 @@ does not broaden their issue grant.
 
 For an expiring ordinary account credential, you can set `--expires-in 4h`
 without `--issue`. It keeps its normal account authority until it expires. To
-create a non-expiring ordinary credential, omit the flag.
+create a non-expiring ordinary credential, omit the flag. Kata refuses an empty
+`--expires-in`, `--issue`, or `--token-file`, as from an unset shell variable.
 
 When you create an issue-scoped credential, you must pass `--issue`,
 `--expires-in`, and `--token-file` together. `--expires-in` accepts a positive

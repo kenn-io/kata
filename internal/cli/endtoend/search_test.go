@@ -1,9 +1,11 @@
 package endtoend
 
 import (
+	"encoding/json"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/kata/internal/cli"
 	"go.kenn.io/kata/internal/cli/clitest"
@@ -44,4 +46,38 @@ func TestSearch_RejectsNonPositiveLimit(t *testing.T) {
 		_, err := realdaemon.RunCmdOutput(t, nil, "search", "x", "--limit", lim)
 		_ = clitest.RequireCLIError(t, err, cli.ExitValidation)
 	}
+}
+
+func TestSearchMatchingComment(t *testing.T) {
+	env, dir, _ := realdaemon.SetupCLIWorkspace(t)
+	var created struct {
+		Issue struct {
+			ShortID string `json:"short_id"`
+		} `json:"issue"`
+	}
+	out := realdaemon.RunCLI(t, env, dir, "create", "Packing list", "--body", "Order blue boxes", "--json")
+	require.NoError(t, json.Unmarshal([]byte(out), &created))
+	ref := created.Issue.ShortID
+	const decision = "Use amber crates for the zephyr batch"
+	realdaemon.RunCLI(t, env, dir, "comment", ref, "-m", decision)
+	show := realdaemon.RunCLI(t, env, dir, "show", ref, "--agent")
+
+	var got struct {
+		Results []struct {
+			Comment *struct{ Handle, Excerpt string } `json:"matched_comment"`
+		} `json:"results"`
+	}
+	out, _, err := realdaemon.RunCLIWithErr(t, env, dir, "search", "zephyr", "--lexical", "--json")
+	require.NoError(t, err)
+	require.NoError(t, json.Unmarshal([]byte(out), &got))
+	require.Len(t, got.Results, 1)
+	comment := got.Results[0].Comment
+	require.NotNil(t, comment)
+	assert.Regexp(t, "^c:[a-z0-9]{6,26}$", comment.Handle)
+	assert.Contains(t, show, " handle="+comment.Handle+" ")
+	assert.Equal(t, decision, comment.Excerpt)
+	out = realdaemon.RunCLI(t, env, dir, "search", "zephyr", "--lexical", "--agent")
+	assert.Contains(t, out, `excerpt="Order blue boxes" comment=`+comment.Handle+` comment_excerpt="`+decision+`"`)
+	out = realdaemon.RunCLI(t, env, dir, "search", "boxes zephyr", "--lexical", "--json")
+	assert.NotContains(t, out, "matched_comment")
 }

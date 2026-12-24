@@ -362,6 +362,7 @@ type Storage interface {
 	RecentSameMessageClose(ctx context.Context, parentIssueID, excludeIssueID int64, actor, normalizedMessage string, since time.Time) (*Event, error)
 
 	// search
+	SearchComments(ctx context.Context, p SearchFTSParams, hits []SearchCandidate) error
 	SearchFTS(ctx context.Context, p SearchFTSParams) ([]SearchCandidate, error)
 	// SearchFTSAny finds at least one query term in title and body documents only
 	// for look-alike checks. Comments don't contribute candidates, scores, or MatchedIn flags.
@@ -381,6 +382,10 @@ type Storage interface {
 	// afterID, ordered by id ascending, at most limit rows. It feeds the
 	// vector mirror.
 	ListIssueContent(ctx context.Context, afterID int64, limit int) ([]IssueContent, error)
+	// Only live comments outside spoke projects can reach the provider.
+	// The batch lookup rechecks the same projection at dispatch.
+	ListCommentContent(ctx context.Context, afterID int64, limit int) ([]CommentContent, error)
+	CommentContentByUIDs(ctx context.Context, uids []string) ([]CommentContent, error)
 
 	// import support
 	ImportBatch(ctx context.Context, p ImportBatchParams) (ImportBatchResult, []Event, error)
@@ -421,10 +426,10 @@ type Storage interface {
 
 	// GitHub sync
 	UpsertIssueSyncBinding(ctx context.Context, p UpsertIssueSyncBindingParams) (IssueSyncBinding, error)
-	DisableIssueSyncBinding(ctx context.Context, projectID int64) (IssueSyncBinding, error)
-	IssueSyncBindingByProject(ctx context.Context, projectID int64) (IssueSyncBinding, error)
+	IssueSyncBindingByProjectProvider(ctx context.Context, projectID int64, provider string) (IssueSyncBinding, error)
+	IssueSyncStatusByBinding(ctx context.Context, bindingID int64) (IssueSyncStatus, error)
+	DisableIssueSyncBindingByID(ctx context.Context, bindingID int64) (IssueSyncBinding, error)
 	IssueSyncBindingByID(ctx context.Context, bindingID int64) (IssueSyncBinding, error)
-	IssueSyncStatusByProject(ctx context.Context, projectID int64) (IssueSyncStatus, error)
 	NextIssueSyncDue(ctx context.Context, provider string, staleBefore time.Time) (time.Time, error)
 	ListDueIssueSyncBindings(ctx context.Context, provider string, now, staleBefore time.Time, limit int) ([]IssueSyncBinding, error)
 	ClaimIssueSyncBinding(ctx context.Context, bindingID int64, provider string, now, staleBefore time.Time) (IssueSyncBinding, bool, error)

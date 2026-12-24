@@ -75,17 +75,27 @@ func printDaemonDiagnosis(cmd *cobra.Command, result cli.DaemonDiagnosis) error 
 	if cli.CurrentOutputMode() == cli.OutputJSON {
 		return cli.EmitJSON(cmd.OutOrStdout(), result)
 	}
+	showDaemon := result.State == "version_mismatch" && result.PID > 0
 	if cli.CurrentOutputMode() == cli.OutputAgent {
 		writable := "unknown"
 		if result.Writable != nil {
 			writable = strconv.FormatBool(*result.Writable)
 		}
-		_, err := fmt.Fprintf(cmd.OutOrStdout(), "OK daemon state=%s source=%s kind=%s profile=%s home=%s instance_uid=%s project_uid=%s writable=%s actor_policy=%s project_state=%s message=%s next_action=%s\n", result.State, cli.AgentValue(result.Source), result.Kind, cli.AgentValue(result.Profile), cli.AgentValue(result.Home), cli.AgentValue(result.ObservedInstanceUID), cli.AgentValue(result.ProjectUID), writable, cli.AgentValue(result.ActorPolicy), cli.AgentValue(result.ProjectState), cli.AgentValue(result.Message), cli.AgentValue(result.NextAction))
+		process := ""
+		if showDaemon {
+			process = fmt.Sprintf(" pid=%d runtime_version=%s", result.PID, cli.AgentValue(result.RuntimeVersion))
+		}
+		_, err := fmt.Fprintf(cmd.OutOrStdout(), "OK daemon state=%s source=%s kind=%s profile=%s home=%s instance_uid=%s project_uid=%s writable=%s actor_policy=%s project_state=%s message=%s next_action=%s%s\n", result.State, cli.AgentValue(result.Source), result.Kind, cli.AgentValue(result.Profile), cli.AgentValue(result.Home), cli.AgentValue(result.ObservedInstanceUID), cli.AgentValue(result.ProjectUID), writable, cli.AgentValue(result.ActorPolicy), cli.AgentValue(result.ProjectState), cli.AgentValue(result.Message), cli.AgentValue(result.NextAction), process)
 		return err
 	}
 	_, err := fmt.Fprintf(cmd.OutOrStdout(), "Selected daemon: %s\n  source: %s\n", result.State, result.Source)
 	if err != nil {
 		return err
+	}
+	if showDaemon {
+		if _, err = fmt.Fprintf(cmd.OutOrStdout(), "  daemon: pid=%d version=%s\n", result.PID, result.RuntimeVersion); err != nil {
+			return err
+		}
 	}
 	if result.Message != "" {
 		if _, err = fmt.Fprintf(cmd.OutOrStdout(), "  reason: %s\n", result.Message); err != nil {

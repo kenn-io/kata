@@ -46,7 +46,9 @@ export interface IssueEditorProps {
   today?: string | undefined
   events?: readonly KataTaskEvent[] | undefined
   issueCatalog?: readonly KataTaskSummary[] | undefined
-  searchReferences?: ((query: string) => Promise<UIIssueReference[]>) | undefined
+  searchReferences?:
+    | ((query: string, projectUID?: string) => Promise<UIIssueReference[]>)
+    | undefined
   linkFilters?: KataLinkFilters | undefined
   onLinkFiltersChange?: ((next: KataLinkFilters) => void) | undefined
   projects: KataProjectSummary[]

@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { KataTaskDetail } from '../lib/kata/types'
 
 import IssueStateDialog from './IssueStateDialog.svelte'
+import { reference } from '../test/reference'
 
 function makeIssue(status: 'open' | 'closed' = 'open'): KataTaskDetail {
   return {
@@ -27,6 +28,39 @@ function makeIssue(status: 'open' | 'closed' = 'open'): KataTaskDetail {
     labels: [],
     links: [],
   }
+}
+
+const targetNote = 'The same work is already tracked by the referenced example issue.'
+
+async function openTargetPicker(
+  searchReferences: (query: string) => Promise<ReturnType<typeof reference>[]>,
+  options: {
+    reason?: RegExp
+    onCloseIssue?: () => Promise<boolean>
+    error?: string
+  } = {},
+) {
+  const issue = makeIssue()
+  issue.issue.qualified_id = 'demo#self'
+  render(IssueStateDialog, {
+    props: {
+      issue,
+      searchReferences,
+      error: options.error,
+      onCloseIssue: options.onCloseIssue ?? vi.fn(),
+      onReopenIssue: vi.fn(),
+    },
+  })
+  await fireEvent.click(screen.getByRole('button', { name: 'Complete…' }))
+  const dialog = screen.getByRole('dialog', { name: 'Complete task' })
+  await fireEvent.click(within(dialog).getByRole('radio', { name: options.reason ?? /Duplicate/ }))
+  await fireEvent.input(within(dialog).getByLabelText(/Completion note/), {
+    target: { value: targetNote },
+  })
+  const open = () => fireEvent.click(within(dialog).getByRole('button', { name: /^Target issue/ }))
+  await open()
+  const search = () => within(dialog).getByRole('combobox', { name: 'Target issue' })
+  return { dialog, search, open }
 }
 
 describe('IssueStateDialog', () => {
@@ -308,28 +342,91 @@ describe('IssueStateDialog', () => {
     })
   })
 
-  it('collects the target reference for duplicate closes', async () => {
+  it.each([
+    { reason: /Duplicate/, type: 'duplicate-of', close: 'duplicate' },
+    { reason: /Superseded/, type: 'superseded-by', close: 'superseded' },
+  ])('closes against the picked task as $close', async ({ reason, type, close }) => {
     const onCloseIssue = vi.fn(async () => true)
-
-    render(IssueStateDialog, {
-      props: { issue: makeIssue(), onCloseIssue, onReopenIssue: vi.fn() },
-    })
-    await fireEvent.click(screen.getByRole('button', { name: 'Complete…' }))
-    const dialog = screen.getByRole('dialog', { name: 'Complete task' })
-    await fireEvent.click(within(dialog).getByRole('radio', { name: /Duplicate/ }))
-    await fireEvent.input(within(dialog).getByLabelText('Target issue'), {
-      target: { value: 'example-project#d4ex' },
-    })
-    await fireEvent.input(within(dialog).getByLabelText(/Completion note/), {
-      target: { value: 'The same work is already tracked by the referenced example issue.' },
-    })
+    const { dialog, search } = await openTargetPicker(
+      async () => [reference('demo', 'bbbb', 'Login fails on retry')],
+      { reason, onCloseIssue },
+    )
+    await within(dialog).findByRole('option', { name: /Login fails on retry/ })
+    await fireEvent.keyDown(search(), { key: 'Enter' })
     await fireEvent.click(within(dialog).getByRole('button', { name: 'Complete' }))
 
     expect(onCloseIssue).toHaveBeenCalledWith({
-      reason: 'duplicate',
-      message: 'The same work is already tracked by the referenced example issue.',
-      evidence: [{ type: 'duplicate-of', issue_ref: 'example-project#d4ex' }],
+      reason: close,
+      message: targetNote,
+      evidence: [{ type, issue_ref: 'demo#bbbb' }],
     })
+  })
+
+  it('shows full IDs, marks closed tasks, never offers itself, and keeps the choice', async () => {
+    const onCloseIssue = vi.fn(async () => false)
+    const searchReferences = vi.fn(async () => [
+      reference('demo', 'self', 'Ship the thing'),
+      reference('demo', 'bbbb', 'Login fails on retry', 'closed'),
+      reference('other', 'cccc', 'Retry never ends'),
+    ])
+    const { dialog } = await openTargetPicker(searchReferences, {
+      onCloseIssue,
+      error: 'That would make a loop.',
+    })
+    const rows = await within(dialog).findAllByRole('option')
+    expect(rows.map((row) => row.textContent?.replace(/\s+/g, ' ').trim())).toEqual([
+      'Login fails on retry demo#bbbb · closed',
+      'Retry never ends other#cccc',
+    ])
+    await fireEvent.mouseDown(rows[0]!)
+    const chosen = 'Target issue: demo#bbbb Login fails on retry'
+    await within(dialog).findByRole('button', { name: chosen })
+    await fireEvent.click(within(dialog).getByRole('radio', { name: /Done/ }))
+    expect(within(dialog).queryByRole('button', { name: chosen })).toBeNull()
+    await fireEvent.click(within(dialog).getByRole('radio', { name: /Duplicate/ }))
+    await fireEvent.click(within(dialog).getByRole('button', { name: 'Complete' }))
+
+    expect(await within(dialog).findByText('That would make a loop.')).toBeTruthy()
+    expect(within(dialog).getByRole('button', { name: chosen })).toBeTruthy()
+  })
+
+  it('retries a failed search from the list without leaving the form', async () => {
+    const searchReferences = vi.fn(async () => [reference('demo', 'bbbb', 'Login fails on retry')])
+    searchReferences.mockRejectedValueOnce(new Error('offline'))
+    const { dialog, search } = await openTargetPicker(searchReferences)
+    expect((await within(dialog).findByRole('alert')).textContent?.trim()).toBe(
+      'Could not search tasks.',
+    )
+    await fireEvent.keyDown(search(), { key: 'Enter' })
+
+    await within(dialog).findByRole('option', { name: /Login fails on retry/ })
+    expect(searchReferences.mock.calls).toEqual([
+      ['', 'project-1'],
+      ['', 'project-1'],
+    ])
+    expect(within(dialog).queryByRole('alert')).toBeNull()
+  })
+
+  it('submits with Cmd/Ctrl+Enter from the note but never from the open list', async () => {
+    const onCloseIssue = vi.fn(async () => true)
+    const { dialog, search, open } = await openTargetPicker(
+      async () => [reference('demo', 'bbbb', 'Login fails on retry')],
+      { onCloseIssue },
+    )
+    await fireEvent.mouseDown(await within(dialog).findByRole('option'))
+    // Safari reports a composing key only by key code 229.
+    for (const composing of [{ isComposing: true }, { keyCode: 229 }, {}]) {
+      await open()
+      await within(dialog).findByRole('option')
+      await fireEvent.keyDown(search(), { key: 'Enter', ctrlKey: true, ...composing })
+    }
+    expect(onCloseIssue).not.toHaveBeenCalled()
+    await fireEvent.keyDown(within(dialog).getByLabelText(/Completion note/), {
+      key: 'Enter',
+      ctrlKey: true,
+    })
+
+    expect(onCloseIssue).toHaveBeenCalledTimes(1)
   })
 
   it('reopens a closed task', async () => {

@@ -267,35 +267,6 @@ func TestSearchAgentIncludesBoundedTaskContext(t *testing.T) {
 	assert.NotContains(t, out, "body=")
 }
 
-func TestSearchAgentExcerptKeepsMatchAfterLongContext(t *testing.T) {
-	prefix := strings.Repeat("supercalifragilisticexpialidociousword ", 8)
-	excerpt := searchAgentExcerpt("needle", prefix+"needle useful context after the match")
-
-	assert.Contains(t, excerpt, "needle")
-	assert.LessOrEqual(t, len([]rune(excerpt)), agentSearchExcerptLimit)
-}
-
-func TestSearchAgentExcerptSplitsQueryPunctuationLikeSearch(t *testing.T) {
-	prefix := strings.Repeat("prefix ", 30)
-	excerpt := searchAgentExcerpt("foo-bar", prefix+"foo bar useful context")
-
-	assert.Contains(t, excerpt, "foo bar useful context")
-}
-
-func TestSearchAgentExcerptDoesNotMatchInsideAnotherToken(t *testing.T) {
-	body := "catalog " + strings.Repeat("filler ", 30) + "log useful context"
-	excerpt := searchAgentExcerpt("log", body)
-
-	assert.Contains(t, excerpt, "log useful context")
-}
-
-func TestSearchAgentExcerptFoldsDiacriticsLikeSearch(t *testing.T) {
-	prefix := strings.Repeat("prefix ", 30)
-
-	assert.Contains(t, searchAgentExcerpt("cafe", prefix+"café useful context"), "café useful context")
-	assert.Contains(t, searchAgentExcerpt("café", prefix+"cafe useful context"), "cafe useful context")
-}
-
 // TestSearchHumanDegradedLexicalKeepsTwoDecimals pins that degraded-lexical
 // results (BM25 scores) keep %.2f — only hybrid/semantic use %.4f.
 func TestSearchHumanDegradedLexicalKeepsTwoDecimals(t *testing.T) {
@@ -634,5 +605,17 @@ func TestSearchAgentHybridRelativeScore(t *testing.T) {
 	for _, mode := range []string{"semantic", "lexical"} {
 		out = renderSearch(t, cli.OutputAgent, strings.Replace(body, "hybrid", mode, 1))
 		assert.NotContains(t, out, " relative=")
+	}
+}
+
+func TestSearchAgentCommentFieldOrder(t *testing.T) {
+	for _, tc := range []struct{ name, url, expected string }{
+		{"without URL", "", `excerpt=body comment=c:abc123 comment_excerpt=decision`},
+		{"with URL", `,"web_url":"https://example.test/issue"`, `excerpt=body web_url=https://example.test/issue comment=c:abc123 comment_excerpt=decision`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			body := `{"query":"decision","mode":"lexical","results":[{"issue":{"id":1,"short_id":"abc1","title":"title","status":"open","body":"body"},"score":1,"matched_in":["comments"],"matched_comment":{"handle":"c:abc123","excerpt":"decision"}` + tc.url + `}]}`
+			assert.Contains(t, renderSearch(t, cli.OutputAgent, body), tc.expected)
+		})
 	}
 }

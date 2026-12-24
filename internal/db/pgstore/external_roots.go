@@ -433,7 +433,7 @@ func (d *Store) CreateExternalRootBinding(
  WHERE connector_instance=$1 AND external_root_key=$2 ORDER BY id LIMIT 1 FOR SHARE`,
 			params.ConnectorInstance, params.ExternalRootKey).Scan(&historicalIssueID)
 		if historyErr == nil && historicalIssueID != issueID {
-			return db.ExternalRootBinding{}, db.Event{}, db.ErrExternalRootAlreadyBound
+			return db.ExternalRootBinding{}, db.Event{}, &db.ExternalRootHolderError{IssueID: historicalIssueID}
 		}
 		if historyErr != nil && !errors.Is(historyErr, sql.ErrNoRows) {
 			return db.ExternalRootBinding{}, db.Event{}, mapSQLError(historyErr, nil)
@@ -441,8 +441,8 @@ func (d *Store) CreateExternalRootBinding(
 		existingMapping, mappingErr := importMappingBySourceTx(
 			ctx, tx, params.ProjectID, "connector:"+params.ConnectorInstance, "issue", params.ExternalRootKey,
 		)
-		if mappingErr == nil && (existingMapping.IssueID == nil || *existingMapping.IssueID != issueID) {
-			return db.ExternalRootBinding{}, db.Event{}, db.ErrExternalRootAlreadyBound
+		if mappingErr == nil && existingMapping.IssueID != nil && *existingMapping.IssueID != issueID {
+			return db.ExternalRootBinding{}, db.Event{}, &db.ExternalRootHolderError{IssueID: *existingMapping.IssueID}
 		}
 		if mappingErr != nil && !errors.Is(mappingErr, db.ErrNotFound) {
 			return db.ExternalRootBinding{}, db.Event{}, mappingErr
@@ -1438,7 +1438,8 @@ func (d *Store) ResumeExternalRootBinding(
 	params db.ExternalRootActionParams,
 ) (db.ExternalRootBinding, db.Event, error) {
 	return d.externalRootAction(ctx, params, "resumed", "issue.external_root_resumed", `
- enabled=1, paused_reason='', next_attempt_at=NULL, updated_at=?`)
+ enabled=1, paused_reason='', next_attempt_at=NULL, last_error='', last_error_at=NULL,
+ consecutive_failures=0, updated_at=?`)
 }
 
 func (d *Store) UnbindExternalRootBinding(
@@ -1904,7 +1905,7 @@ func (d *Store) ApplyExternalFieldProjection(
 		if err := ensureProjectWritableTx(ctx, tx, issue.ProjectID); err != nil {
 			return db.Issue{}, nil, false, err
 		}
-		updated, diff, err := patchedMetadata(issue.Metadata, params.Patch)
+		updated, diff, err := patchAndDiffMetadata(issue.Metadata, params.Patch)
 		if err != nil {
 			return db.Issue{}, nil, false, err
 		}
@@ -1920,11 +1921,7 @@ func (d *Store) ApplyExternalFieldProjection(
  SET metadata=$1, revision=$2, updated_at=$3 WHERE id=$4`, string(updated), newRevision, updatedAt, issue.ID); err != nil {
 			return db.Issue{}, nil, false, mapSQLError(err, nil)
 		}
-		payload, err := json.Marshal(struct {
-			Diff        map[string]metadataKeyDiffPayload `json:"diff"`
-			RevisionNew int64                             `json:"revision_new"`
-			UpdatedAt   string                            `json:"updated_at"`
-		}{Diff: diff, RevisionNew: newRevision, UpdatedAt: updatedAt})
+		payload, err := db.MarshalIssueMetadataUpdatePayload(diff, newRevision, updatedAt)
 		if err != nil {
 			return db.Issue{}, nil, false, fmt.Errorf("marshal external field projection event: %w", err)
 		}
