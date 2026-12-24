@@ -1682,8 +1682,8 @@
        media query would miss that. */
     container-type: inline-size;
     container-name: list;
-    /* The toolbar, headings, and selected row all end this far inside the
-       pane; cells stop a further --row-inset inside the selection. */
+    /* The toolbar and headings sit this far inside the pane, and cells a
+       further --row-inset; row highlights and the heading line span it. */
     --list-inset: 12px;
     --row-inset: 10px;
   }
@@ -1784,7 +1784,7 @@
 
   .table-header::after {
     position: absolute;
-    right: var(--list-inset);
+    right: 0;
     bottom: 0;
     left: 0;
     height: 1px;
@@ -1901,6 +1901,8 @@
   }
 
   .table-body {
+    /* Keeps the sticky header's z-index below the sidebar resize handle. */
+    isolation: isolate;
     flex: 1;
     overflow: auto;
     padding: 0 0 12px;
@@ -1951,9 +1953,10 @@
     margin-left: -5px;
   }
 
-  /* The selection reaches past the cells to the list's shared right edge. */
+  /* Highlights reach both edges of the row; padding keeps cells in place. */
   .row {
-    width: calc(100% + var(--row-inset));
+    width: calc(100% + 2 * var(--list-inset) + var(--row-inset));
+    margin-left: calc(-1 * var(--list-inset));
     min-width: 0;
     grid-column: 1 / -1;
     grid-row: 1;
@@ -1964,7 +1967,7 @@
     height: 36px;
     min-height: 36px;
     box-sizing: border-box;
-    padding: 0 var(--row-inset) 0 0;
+    padding: 0 calc(var(--list-inset) + var(--row-inset)) 0 var(--list-inset);
     border-radius: 0;
     text-align: left;
     border: 0;
