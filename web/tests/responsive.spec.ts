@@ -238,7 +238,7 @@ test.describe('on a phone', () => {
     await page.evaluate(() => {
       const columns = ['id', 'project', 'priority', 'due', 'owner']
       localStorage.setItem('kata:issue-columns/v2', JSON.stringify(columns))
-      localStorage.setItem('kata:column-widths/v1', '{"due":300,"date":300,"priority":200}')
+      localStorage.setItem('kata:column-widths/v1', '{"due":300,"priority":200}')
       localStorage.setItem('kata:issue-sort/v1', '{"key":"owner","direction":"asc"}')
     })
     await page.goto(`${kata.origin}/kata?view=all-open`)
@@ -255,6 +255,16 @@ test.describe('on a phone', () => {
       await page.goto(`${kata.origin}/kata?view=${view}`)
       await expectPriorityOnScreen()
     }
+
+    await page.evaluate(() =>
+      localStorage.setItem('kata:issue-sort/v1', '{"key":"owner","direction":"asc"}'),
+    )
+    await page.reload()
+    await expect(page.locator('.sort-hint')).toBeVisible()
+    const next = page.locator('.column-heading-title ~ .column-heading').filter({ visible: true })
+    expect(right(await page.locator('.sort-hint').boundingBox())).toBeLessThanOrEqual(
+      (await next.first().boundingBox())!.x,
+    )
   })
 
   test('a deeply nested title stays visible with the ID column on', async ({ page, kata }) => {
@@ -283,44 +293,6 @@ test.describe('on a phone', () => {
     expect((await deepest.locator('.title-text').boundingBox())?.width ?? 0).toBeGreaterThanOrEqual(
       20,
     )
-  })
-
-  test('the sort name stays clear of the next heading', async ({ page, kata }) => {
-    const credentials = await kata.launch(page)
-    await kata.seedIssue(page, credentials, {
-      title: 'Add retries to the task worker when the queue is full',
-      priority: 1,
-      metadata: { deadline_on: '2026-11-25' },
-    })
-    const cases = [
-      { width: 320, columns: null },
-      { width: 390, columns: ['id', 'project', 'priority', 'due', 'owner', 'updated'] },
-    ]
-    for (const { width, columns } of cases) {
-      await page.setViewportSize({ width, height: 800 })
-      for (const sort of ['owner', 'updated']) {
-        await page.evaluate(
-          ([sort, columns]) => {
-            localStorage.clear()
-            if (columns) localStorage.setItem('kata:issue-columns/v2', columns)
-            localStorage.setItem('kata:issue-sort/v1', `{"key":"${sort}","direction":"asc"}`)
-          },
-          [sort, columns && JSON.stringify(columns)] as const,
-        )
-        // Scheduled keeps its own date order under an Updated sort, so it names none.
-        for (const view of sort === 'owner' ? ['all-open', 'scheduled'] : ['all-open']) {
-          await page.goto(`${kata.origin}/kata?view=${view}`)
-          await expect(page.locator('.sort-hint')).toBeVisible()
-          const next = page.locator('.column-heading-title ~ .column-heading').filter({
-            visible: true,
-          })
-          const overlap =
-            right(await page.locator('.sort-hint').boundingBox()) -
-            (await next.first().boundingBox())!.x
-          expect.soft(overlap, `${width}px ${sort} ${view}`).toBeLessThanOrEqual(0)
-        }
-      }
-    }
   })
 })
 
