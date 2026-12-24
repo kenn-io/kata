@@ -70,11 +70,13 @@ describe('App', () => {
   })
 
   it.each([
-    { account: 'grace', kept: undefined },
-    { account: 'ada', kept: 'Half typed' },
+    { method: 'login', account: 'grace', kept: undefined },
+    { method: 'login', account: 'ada', kept: 'Half typed' },
+    { method: 'proxy', account: 'grace', kept: undefined },
+    { method: 'proxy', account: 'ada', kept: 'Half typed' },
   ])(
-    'shows nothing after signing in again until the $account data arrives',
-    async ({ account, kept }) => {
+    'shows nothing after a $method sign-in until the $account data arrives',
+    async ({ method, account, kept }) => {
       history.replaceState(null, '', '/kata?issue=01J00000000000000000000001')
       const data = snapshot()
       Object.assign(data.capabilities, { account: 'ada' })
@@ -88,7 +90,8 @@ describe('App', () => {
       const held = new Promise<void>((resolve) => (release = resolve))
       vi.mocked(fetch).mockImplementation(async (input, init) => {
         const { pathname } = new URL(requestOf(input, init).url)
-        if (pathname === '/api/v1/ui/session/login') {
+        if (pathname === `/api/v1/ui/session/${method}`) {
+          Object.assign(data.capabilities, { account })
           expired = false
           signedInAgain = true
           return Response.json({
@@ -104,7 +107,7 @@ describe('App', () => {
           if (expired)
             return new Response('', {
               status: 401,
-              headers: { 'X-Kata-Web-Authentication': 'login' },
+              headers: { 'X-Kata-Web-Authentication': method },
             })
           if (signedInAgain) await held
         }
@@ -119,14 +122,19 @@ describe('App', () => {
       expired = true
       window.dispatchEvent(new Event('pagehide'))
       window.dispatchEvent(new Event('focus'))
-      await fireEvent.input(await screen.findByLabelText('Token'), {
-        target: { value: 'example-token' },
-      })
-      Object.assign(data.capabilities, { account })
-      await fireEvent.click(screen.getByRole('button', { name: 'Log in' }))
+      if (method === 'login') {
+        await fireEvent.input(await screen.findByLabelText('Token'), {
+          target: { value: 'example-token' },
+        })
+        await fireEvent.click(screen.getByRole('button', { name: 'Log in' }))
+        await waitFor(() => expect(screen.queryByRole('form', { name: 'Log in' })).toBeNull())
+      } else {
+        await waitFor(() => expect(signedInAgain).toBe(true))
+      }
 
-      await waitFor(() => expect(screen.queryByRole('form', { name: 'Log in' })).toBeNull())
-      expect(screen.queryByRole('region', { name: 'Kata workspace' })).toBeNull()
+      await waitFor(() =>
+        expect(screen.queryByRole('region', { name: 'Kata workspace' })).toBeNull(),
+      )
       expect(screen.queryByRole('textbox', { name: 'Edit description' })).toBeNull()
 
       release()

@@ -556,11 +556,7 @@
     const session = await exchangeLoginToken(token, requestedPath)
     // What is loaded may be another account's; show nothing until this sign-in's
     // own data arrives.
-    snapshots.clear()
-    referenceGeneration += 1
-    referenceAbort?.abort()
-    references = undefined
-    acceptedRoute = undefined
+    clearLoadedData()
     invalidateDaemonRoster()
     await navigateAfterAuthentication(session.returnPath)
   }
@@ -570,6 +566,14 @@
     daemonRefreshAbort?.abort()
     directLinkingAbort?.abort()
     if (!directDaemonTarget) daemonRosterLoaded = false
+  }
+
+  function clearLoadedData(): void {
+    snapshots.clear()
+    referenceGeneration += 1
+    referenceAbort?.abort()
+    references = undefined
+    acceptedRoute = undefined
   }
 
   async function navigateAfterAuthentication(target: string): Promise<boolean> {
@@ -1598,6 +1602,9 @@
           : await openLocalSession(requestedPath)
       if (destroyed) return false
       if (session) {
+        // A proxy may sign in another account, as a token login can; loopback
+        // cannot, so it keeps the screen and what is typed on it.
+        if (authentication === 'proxy') clearLoadedData()
         invalidateDaemonRoster()
         let accepted = false
         try {
@@ -1689,11 +1696,7 @@
         loadedDaemons.find((daemon) => daemon.health !== 'upgrade_required')?.id
       if (retainedDaemonID !== undefined && nextDaemonID !== retainedDaemonID) {
         logbookLimit = logbookPageSize
-        snapshots.clear()
-        referenceGeneration += 1
-        referenceAbort?.abort()
-        references = undefined
-        acceptedRoute = undefined
+        clearLoadedData()
         mode = 'loading'
       }
       daemonInfos = loadedDaemons
@@ -1724,11 +1727,7 @@
         daemonError = undefined
         return false
       }
-      snapshots.clear()
-      referenceGeneration += 1
-      referenceAbort?.abort()
-      references = undefined
-      acceptedRoute = undefined
+      clearLoadedData()
       mode = 'loading'
       daemonError = rosterUnavailable
       return false
@@ -1777,16 +1776,12 @@
     stream.stop()
     invalidations.pause()
     fenceCredentialAudit()
-    snapshots.clear()
-    referenceGeneration += 1
-    referenceAbort?.abort()
-    references = undefined
+    clearLoadedData()
     activeDaemonID = id
     saveDaemonSelection(id)
     explicitDaemonID = id
     linkUpgradeRequired = false
     route = restored
-    acceptedRoute = undefined
     history.replaceState(null, '', serializeRoute(restored))
     mode = 'loading'
     authenticationRecoveryCompletion = undefined
