@@ -268,3 +268,47 @@ func TestMCPSearchAllRejectsOlderDaemon(t *testing.T) {
 	assert.Contains(t, result.Content[0].(*sdkmcp.TextContent).Text, "all-projects search requires daemon API 0.157.0 or newer")
 	assert.Zero(t, searches.Load())
 }
+
+func TestMCPSearchAllBlankFilters(t *testing.T) {
+	daemon := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/v1/health":
+			writeJSON(w, map[string]any{"ok": true, "api_schema_version": "0.157.0"})
+		case "/api/v1/search":
+			if r.URL.Query().Get("cursor") == " " {
+				http.Error(w, "invalid cursor", http.StatusBadRequest)
+				return
+			}
+			writeJSON(w, map[string]any{"mode": "lexical", "complete": true, "results": []any{}})
+		default:
+			_, _ = w.Write(daemonResponse(r))
+		}
+	}))
+	t.Cleanup(daemon.Close)
+	client, err := kataclient.NewWithHTTPClient(daemon.URL, daemon.Client())
+	require.NoError(t, err)
+	session := connectTestServerWithOptions(t, Options{Client: client, Scope: NewAllScope(), Actor: "tester", Version: "test"})
+	for key, value := range map[string]any{"labels": []string{" "}, "exclude_labels": []string{" "}, "cursor": " "} {
+		t.Run(key, func(t *testing.T) {
+			callToolError(t, session, "kata_search", map[string]any{"query": "work", "mode": "lexical", "all": true, key: value})
+		})
+	}
+}
+
+func TestMCPSearchProjectDeletedAt(t *testing.T) {
+	daemon := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/search") {
+			deleted := issueJSON(1, "spoke-project", "del1")
+			deleted["deleted_at"] = "2026-08-12T00:00:00Z"
+			writeJSON(w, map[string]any{"mode": "lexical", "complete": true, "results": []any{map[string]any{"issue": deleted, "score": 1, "matched_in": []string{"title"}}}})
+			return
+		}
+		_, _ = w.Write(daemonResponse(r))
+	}))
+	t.Cleanup(daemon.Close)
+	client, err := kataclient.NewWithHTTPClient(daemon.URL, daemon.Client())
+	require.NoError(t, err)
+	out := callWorkflowTool(t, connectTestServerWithClient(t, client), "kata_search", map[string]any{"query": "work", "include_deleted": true})
+	require.Len(t, out["results"], 1)
+	assert.Equal(t, "2026-08-12T00:00:00Z", out["results"].([]any)[0].(map[string]any)["deleted_at"])
+}

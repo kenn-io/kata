@@ -55,8 +55,36 @@ func (h toolHandlers) searchHit(project ProjectIdentity, hit generated.SearchHit
 	summary.WebURL = hit.WebURL
 	return SearchHit{
 		Issue: IssueReadSummary{IssueSummary: summary, ClosedReason: hit.Issue.ClosedReason, Successor: successorSummary(h.options.Scope.Mode(), hit.Successor)},
-		Score: hit.Score, MatchedIn: nonNilStrings(hit.MatchedIn),
+		Score: hit.Score, MatchedIn: nonNilStrings(hit.MatchedIn), DeletedAt: formatOptionalTime(hit.Issue.DeletedAt),
 	}
+}
+
+func (h toolHandlers) validateSearchFilters(input SearchInput) error {
+	if input.All {
+		switch {
+		case input.Mode != "lexical":
+			return errors.New("all requires mode=lexical")
+		case input.Project != "":
+			return errors.New("all and project are mutually exclusive")
+		case h.options.Scope.Mode() == ScopeBound:
+			return errors.New("all requires all or allowlist project scope")
+		}
+	}
+	for _, labels := range [][]string{input.Labels, input.ExcludeLabels} {
+		for _, label := range labels {
+			if strings.TrimSpace(label) == "" {
+				return errors.New("label must not be empty")
+			}
+		}
+	}
+	return nil
+}
+
+func searchCursor(cursor string) *string {
+	if cursor == "" {
+		return nil
+	}
+	return &cursor
 }
 
 func (h toolHandlers) search(ctx context.Context, _ *sdkmcp.CallToolRequest, input SearchInput) (*sdkmcp.CallToolResult, SearchOutput, error) {
@@ -68,15 +96,8 @@ func (h toolHandlers) search(ctx context.Context, _ *sdkmcp.CallToolRequest, inp
 	if err != nil {
 		return nil, SearchOutput{}, err
 	}
-	if input.All {
-		switch {
-		case input.Mode != "lexical":
-			return nil, SearchOutput{}, errors.New("all requires mode=lexical")
-		case input.Project != "":
-			return nil, SearchOutput{}, errors.New("all and project are mutually exclusive")
-		case h.options.Scope.Mode() == ScopeBound:
-			return nil, SearchOutput{}, errors.New("all requires all or allowlist project scope")
-		}
+	if err := h.validateSearchFilters(input); err != nil {
+		return nil, SearchOutput{}, err
 	}
 	var mode *generated.SearchIssuesQueryMode
 	if input.Mode != "" {
@@ -113,7 +134,7 @@ func (h toolHandlers) search(ctx context.Context, _ *sdkmcp.CallToolRequest, inp
 	if input.All {
 		params := &generated.SearchAllIssuesQuery{
 			Q: query, Mode: generated.SearchAllIssuesQueryModeLexical,
-			Limit: new(int64(limit)), Cursor: optionalString(input.Cursor), IncludeDeleted: new(input.IncludeDeleted),
+			Limit: new(int64(limit)), Cursor: searchCursor(input.Cursor), IncludeDeleted: new(input.IncludeDeleted),
 			Label: compactStrings(input.Labels), ExcludeLabel: compactStrings(input.ExcludeLabels),
 		}
 		if status != nil {
@@ -132,7 +153,6 @@ func (h toolHandlers) search(ctx context.Context, _ *sdkmcp.CallToolRequest, inp
 		for _, hit := range page.Results {
 			result := h.searchHit(ProjectIdentity{Name: hit.ProjectName}, generated.SearchHit{Issue: hit.Issue, WebURL: hit.WebURL, Successor: hit.Successor, Score: hit.Score, MatchedIn: hit.MatchedIn})
 			result.ProjectName, result.ProjectUID = hit.ProjectName, hit.Issue.ProjectUID
-			result.DeletedAt = formatOptionalTime(hit.Issue.DeletedAt)
 			results = append(results, result)
 		}
 		var project *ProjectIdentity
@@ -181,7 +201,7 @@ func (h toolHandlers) search(ctx context.Context, _ *sdkmcp.CallToolRequest, inp
 				PathParams: &generated.SearchIssuesPath{ProjectID: projects[index].ID},
 				Query: &generated.SearchIssuesQuery{
 					Q:      query,
-					Cursor: optionalString(input.Cursor), Sort: sortOrder,
+					Cursor: searchCursor(input.Cursor), Sort: sortOrder,
 					Status:         status,
 					IncludeDeleted: new(input.IncludeDeleted),
 					Limit:          &limit64,
