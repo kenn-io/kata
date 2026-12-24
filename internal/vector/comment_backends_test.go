@@ -295,3 +295,30 @@ func TestCommentDispatchDefersAmbiguousTextUntilRefresh(t *testing.T) {
 		})
 	}
 }
+
+func TestCommentFillWithQueuedWake(t *testing.T) {
+	ctx := t.Context()
+	store, idx := openVectorBackend(t, "sqlite")
+	idx.SetCommentEmbeddings(true)
+	project, err := store.CreateProject(ctx, "example")
+	require.NoError(t, err)
+	issue, _, err := store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: "topic", Author: "tester"})
+	require.NoError(t, err)
+	for _, body := range []string{"first", "second"} {
+		_, _, err = store.CreateComment(ctx, db.CreateCommentParams{IssueID: issue.ID, Author: "tester", Body: body})
+		require.NoError(t, err)
+	}
+	_, err = idx.RefreshCommentMirror(ctx, store, nil)
+	require.NoError(t, err)
+
+	gen := kitvec.Generation{Model: "example", Dimensions: 2}
+	wake := make(chan struct{}, 1)
+	wake <- struct{}{}
+	for pass := 1; pass <= 2; pass++ {
+		err = idx.FillComments(ctx, gen.Fingerprint(), gen, store, constantEncoder, 1, nil, nil, nil, wake)
+		require.NoError(t, err)
+		_, chunks, err := idx.CommentCountsForTest(ctx)
+		require.NoError(t, err)
+		require.Equal(t, pass, chunks)
+	}
+}

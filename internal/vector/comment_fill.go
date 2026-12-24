@@ -62,7 +62,7 @@ type commentFillStore struct {
 }
 
 func (s *commentFillStore) PendingForGeneration(ctx context.Context, key string, after *string, limit int) ([]kitvec.Pending[string], error) {
-	if len(s.wake) > 0 {
+	if s.prepared != nil && len(s.wake) > 0 {
 		return nil, nil
 	}
 	pending, err := s.Store.PendingForGeneration(ctx, key, after, min(limit, 128))
