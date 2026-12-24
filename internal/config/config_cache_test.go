@@ -142,7 +142,7 @@ url = "https://daemon.example"
 	require.NoError(t, err)
 	assert.False(t, enabled)
 
-	storage, err := readStorageConfig()
+	storage, _, err := readStorageConfig()
 	require.NoError(t, err)
 	assert.Equal(t, "sqlite:///tmp/example-narrow.db", storage.DSN)
 

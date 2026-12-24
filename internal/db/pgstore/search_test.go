@@ -9,6 +9,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/dbtest"
 	"go.kenn.io/kata/internal/db/pgstore"
 )
 
@@ -202,4 +203,14 @@ END $$`)
 	}
 	require.Zero(t, reads("server"))
 	require.Zero(t, reads("server error request"))
+}
+
+func TestSearchCommentPage(t *testing.T) {
+	if testing.Short() {
+		t.Skip("requires isolated PostgreSQL")
+	}
+	t.Cleanup(pgstore.CountStatementsForTest())
+	store, _ := openConformanceStore(t)
+	t.Cleanup(func() { require.NoError(t, store.Close()) })
+	dbtest.CheckSearchCommentPage(t, store)
 }

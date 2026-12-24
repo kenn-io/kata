@@ -190,10 +190,13 @@ left out, and the column hides at narrow list widths.
 
 At narrow window widths the task list stays primary: at 760px and below the menu button opens the sidebar
 in a drawer, and filter controls wrap to fit the list pane, including
-side-by-side detail layouts. On wider windows, drag the sidebar edge to resize
-it between 180px and 600px, or use the collapse button beside **New task** to
-fold it into a thin strip. Kata saves the width and collapsed state with your
-other browser preferences.
+side-by-side detail layouts. When a task list is 440px wide or less, on a phone
+or in a narrow side pane, it shows each task's project as its color without the
+name, hides the ID and owner columns, and keeps the other columns at fixed
+widths, so the title takes the remaining space.
+On wider windows, drag the sidebar edge to resize it between 180px and 600px, or
+use the collapse button beside **New task** to fold it into a thin strip. Kata
+saves the width and collapsed state with your other browser preferences.
 
 ## Work on a board
 

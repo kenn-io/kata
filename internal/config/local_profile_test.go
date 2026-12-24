@@ -670,3 +670,13 @@ func TestLocalProfileEnvironmentIncludesAgentsViewTokenEnv(t *testing.T) {
 		require.ErrorContains(t, err, "names a reserved environment key")
 	}
 }
+
+func TestResolveLocalProfileExpandsHome(t *testing.T) {
+	home, work := t.TempDir(), t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	require.NoError(t, os.WriteFile(filepath.Join(work, "config.toml"), []byte("[storage]\ndsn = '~/work.db'\n"), 0o600))
+	profile, err := config.ResolveLocalProfile(config.CatalogDaemonConfig{Name: "work", Local: true, Home: work, InstanceUID: "01HZZZZZZZZZZZZZZZZZZZZZ01"})
+	require.NoError(t, err)
+	assert.Equal(t, home+"/work.db", profile.DSN)
+}
