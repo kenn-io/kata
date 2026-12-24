@@ -326,3 +326,31 @@ url = "`+serverURL+`"
 	assert.False(t, ok, "a git-tracked .kata.local.toml must not be honored as a server override")
 	assert.Empty(t, path)
 }
+
+func TestFindLocalConfigLinkIntoRepository(t *testing.T) {
+	sub := filepath.Join(initLocalDiscoveryGitRepo(t), "sub")
+	require.NoError(t, os.Mkdir(sub, 0o700))
+	require.NoError(t, os.WriteFile(filepath.Join(sub, LocalConfigFilename), nil, 0o600))
+	physical, err := filepath.EvalSymlinks(sub)
+	require.NoError(t, err)
+	for _, from := range []string{t.TempDir(), initLocalDiscoveryGitRepo(t)} {
+		link := filepath.Join(from, "link")
+		if err := os.Symlink(sub, link); err != nil {
+			t.Skipf("cannot create symlink: %v", err)
+		}
+		_, path, ok, err := FindLocalConfig(t.Context(), link)
+		require.NoError(t, err)
+		require.True(t, ok)
+		assert.Equal(t, filepath.Join(physical, LocalConfigFilename), path)
+	}
+}
+
+func TestFindLocalConfigMissingStart(t *testing.T) {
+	dir := initLocalDiscoveryGitRepo(t)
+	file := filepath.Join(dir, LocalConfigFilename)
+	require.NoError(t, os.WriteFile(file, nil, 0o600))
+	_, path, ok, err := FindLocalConfig(t.Context(), filepath.Join(dir, "missing"))
+	require.NoError(t, err)
+	require.True(t, ok)
+	assert.Equal(t, file, path)
+}

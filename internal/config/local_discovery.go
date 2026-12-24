@@ -54,6 +54,10 @@ func FindLocalConfig(ctx context.Context, start string) (root, path string, ok b
 		}
 	}
 
+	if root, _, err := discoveryRoot(dir); err == nil {
+		dir = root
+	}
+
 	// Track the closest .kata.local.toml we see; only return it after
 	// we confirm we hit a workspace boundary at or above its level.
 	var localRoot, localPath string
