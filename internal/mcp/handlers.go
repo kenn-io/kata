@@ -109,12 +109,6 @@ func (h toolHandlers) search(ctx context.Context, _ *sdkmcp.CallToolRequest, inp
 	if input.All && (!validVersion || semver.Compare("v"+reported, "v0.157.0") < 0) {
 		return nil, SearchOutput{}, errors.New("all-projects search requires daemon API 0.157.0 or newer")
 	}
-	if status != nil && (!validVersion || semver.Compare("v"+reported, "v0.20.0") < 0) {
-		return nil, SearchOutput{}, fmt.Errorf("status-filtered search requires daemon API 0.20.0 or newer; this daemon reports %q; upgrade the daemon", reported)
-	}
-	// Older supported daemons omit complete. Preserve their extra-row probe
-	// contract instead of treating an absent bool as explicit incompleteness.
-	pageMetadata := validVersion && semver.Compare("v"+reported, "v0.27.0") >= 0
 	projects, err := h.searchProjects(ctx, input)
 	if err != nil {
 		return nil, SearchOutput{}, err
@@ -155,6 +149,12 @@ func (h toolHandlers) search(ctx context.Context, _ *sdkmcp.CallToolRequest, inp
 			Hints: searchhint.EmptyLexical(query, page.Mode, len(results), input.Cursor == ""),
 		}, nil
 	}
+	if status != nil && (!validVersion || semver.Compare("v"+reported, "v0.20.0") < 0) {
+		return nil, SearchOutput{}, fmt.Errorf("status-filtered search requires daemon API 0.20.0 or newer; this daemon reports %q; upgrade the daemon", reported)
+	}
+	// Older supported daemons omit complete. Preserve their extra-row probe
+	// contract instead of treating an absent bool as explicit incompleteness.
+	pageMetadata := validVersion && semver.Compare("v"+reported, "v0.27.0") >= 0
 	stable := len(projects) == 1 && input.Mode == "lexical"
 	if input.Cursor != "" && !stable {
 		return nil, SearchOutput{}, errors.New("cursor requires single-project explicit lexical search or all=true with mode=lexical")
