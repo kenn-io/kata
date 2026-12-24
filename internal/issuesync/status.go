@@ -11,6 +11,7 @@ type StatusObservation struct {
 	ClosedAt     *time.Time
 	Version      time.Time
 	Locator      string
+	Archived     bool
 }
 
 // StatusError classifies delivery failures without displaying remote response

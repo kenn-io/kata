@@ -63,6 +63,7 @@ func suggestMenuRows(
 	if rows, ok := placeholderRows(s, suggestions, entry); ok {
 		return rows, false
 	}
+	s.suggestHighlight %= len(suggestions)
 	visible, scroll := windowedSuggestions(suggestions, s.suggestHighlight, s.suggestScroll)
 	rows := make([]string, len(visible))
 	for i, v := range visible {
