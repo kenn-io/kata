@@ -371,8 +371,7 @@ parents, and when the advisory lookup fails.
 Starting in API `0.156.0`, a successful issue PATCH can include
 `blocking_cycles`, which lists cycles of open issues completed by newly added
 blocking links. Each `path` starts with the new link's blocker, then the issue
-it blocks. Each issue blocks the next, and the last blocks the first. Each
-member includes its project's immutable `project_uid`.
+it blocks. Each issue blocks the next, and the last blocks the first.
 
 The daemon checks after commit, so concurrent edits can change the result. It
 reports at most one path per new link, and reports a cycle completed by two new

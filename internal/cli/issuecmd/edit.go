@@ -282,14 +282,8 @@ func blockingCycleHints(cmd *cobra.Command, project *cli.ProjectMutation, edited
 	scope := blockingCycleScope(cmd, project)
 	for _, cycle := range edited.BlockingCycles {
 		path := cycle.Path
-		if len(path) < 2 {
-			continue
-		}
 		flag, peer := "--remove-blocks", path[1].UID
 		if path[0].UID != edited.Issue.UID {
-			if path[1].UID != edited.Issue.UID {
-				continue
-			}
 			flag, peer = "--remove-blocked-by", path[0].UID
 		}
 		var next string

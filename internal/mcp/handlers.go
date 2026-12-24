@@ -1728,19 +1728,13 @@ func blockingCycleSummaries(mode ScopeMode, response *generated.EditIssueRespons
 				UID: member.UID, ShortID: member.ShortID, QualifiedID: member.QualifiedID, Status: member.Status,
 			}))
 		}
-		if len(path) < 2 {
-			continue
-		}
 		var undo BlockingCycleUndo
-		switch response.Issue.UID {
-		case path[0].UID:
+		if response.Issue.UID == path[0].UID {
 			undo.Ref = path[0].QualifiedRef
 			undo.RemoveBlocks = []string{path[1].QualifiedRef}
-		case path[1].UID:
+		} else {
 			undo.Ref = path[1].QualifiedRef
 			undo.RemoveBlockedBy = []string{path[0].QualifiedRef}
-		default:
-			continue
 		}
 		result = append(result, BlockingCycleSummary{Path: path, Undo: undo})
 	}

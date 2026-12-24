@@ -1008,15 +1008,9 @@ type LinkChanges struct {
 	RelatedRemoved   []LinkPeer `json:"related_removed,omitempty"`
 }
 
-// BlockingCycleMember identifies an issue and its project at the time of the walk.
-type BlockingCycleMember struct {
-	IssueRef
-	ProjectUID string `json:"project_uid"`
-}
-
 // BlockingCycle describes a loop of open issues through a newly added link.
 type BlockingCycle struct {
-	Path []BlockingCycleMember `json:"path" doc:"The first issue blocks the second via the added link. Each issue blocks the next, and the last blocks the first."`
+	Path []IssueRef `json:"path" doc:"The first issue blocks the second via the added link. Each issue blocks the next, and the last blocks the first."`
 }
 
 // EditIssueResponse extends MutationResponse with a Changes block describing

@@ -46,7 +46,7 @@ func ReportHint(cmd *cobra.Command, body []byte, hints ...Hint) ([]byte, error) 
 // RetryCommand returns a shell command that runs kata command with set, then
 // each daemon, scope, output, and keep flag the caller changed, then cmd's
 // positional arguments.
-// Keep actor flags only when explicitly requested.
+// Actor flags are included only when listed in keep.
 func RetryCommand(cmd *cobra.Command, command string, set, keep []string) (agenthook.Commands, error) {
 	return RetryCommandArgs(cmd, command, set, keep, cmd.Flags().Args())
 }

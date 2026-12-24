@@ -328,7 +328,7 @@ func (w *graphWalk) blockingCycles(ctx context.Context, paths [][]int64, members
 	var projectIDs []int64
 	var projectUIDs []string
 	for _, ids := range paths {
-		path := make([]api.BlockingCycleMember, 0, len(ids))
+		path := make([]api.IssueRef, 0, len(ids))
 		for _, id := range ids {
 			if err := ctx.Err(); err != nil {
 				return nil, err
@@ -342,9 +342,7 @@ func (w *graphWalk) blockingCycles(ctx context.Context, paths [][]int64, members
 				projectIDs = append(projectIDs, project.ID)
 				projectUIDs = append(projectUIDs, project.UID)
 			}
-			path = append(path, api.BlockingCycleMember{
-				IssueRef: issueRefFromDB(member, project.Name), ProjectUID: project.UID,
-			})
+			path = append(path, issueRefFromDB(member, project.Name))
 		}
 		for _, id := range ids {
 			members[id] = struct{}{}

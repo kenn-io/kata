@@ -17,6 +17,7 @@ import (
 	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/sqlitestore"
+	"go.kenn.io/kata/internal/testfix"
 	kataclient "go.kenn.io/kata/pkg/client"
 )
 
@@ -98,12 +99,9 @@ func mcpFixedScopeFixture(t *testing.T) (*sqlitestore.Store, *mcpMoveBeforeWrite
 
 func TestFixedMCPScopeFiltersBlockingCycles(t *testing.T) {
 	store, wrapped, session, source, target, excluded, subject := mcpFixedScopeFixture(t)
-	create := func(project db.Project) db.Issue {
-		issue, _, err := store.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: project.ID, Title: "Task", Author: "worker"})
-		require.NoError(t, err)
-		return issue
-	}
-	visible, peer, hidden := create(target), create(source), create(excluded)
+	visible := testfix.CreateIssue(t, store, target.ID, "Visible", nil)
+	peer := testfix.CreateIssue(t, store, source.ID, "Peer", nil)
+	hidden := testfix.CreateIssue(t, store, excluded.ID, "Hidden", nil)
 	for _, edge := range [][2]db.Issue{{visible, subject}, {peer, hidden}, {hidden, subject}} {
 		_, err := store.CreateLink(t.Context(), db.CreateLinkParams{
 			FromIssueID: edge[0].ID, ToIssueID: edge[1].ID, Type: "blocks", Author: "worker",
@@ -137,12 +135,10 @@ func TestFixedMCPScopeFiltersBlockingCycles(t *testing.T) {
 
 func TestBlockingCycleFindsPathWithinMCPStartupScope(t *testing.T) {
 	store, _, session, source, target, excluded, subject := mcpFixedScopeFixture(t)
-	create := func(project db.Project) db.Issue {
-		issue, _, err := store.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: project.ID, Title: "Task", Author: "worker"})
-		require.NoError(t, err)
-		return issue
-	}
-	peer, hidden, visible, longer := create(source), create(excluded), create(target), create(target)
+	peer := testfix.CreateIssue(t, store, source.ID, "Peer", nil)
+	hidden := testfix.CreateIssue(t, store, excluded.ID, "Hidden", nil)
+	visible := testfix.CreateIssue(t, store, target.ID, "Visible", nil)
+	longer := testfix.CreateIssue(t, store, target.ID, "Longer", nil)
 	for _, edge := range [][2]db.Issue{{peer, hidden}, {hidden, subject}, {peer, visible}, {visible, longer}, {longer, subject}} {
 		_, err := store.CreateLink(t.Context(), db.CreateLinkParams{FromIssueID: edge[0].ID, ToIssueID: edge[1].ID, Type: "blocks", Author: "worker"})
 		require.NoError(t, err)

@@ -207,8 +207,6 @@ func TestEditBlockingCycleHostAccess(t *testing.T) {
 			path := out.Body.BlockingCycles[0].Path
 			require.Len(t, path, 4)
 			assert.Equal(t, private.Name+"#"+chain[1].ShortID, path[2].QualifiedID)
-			assert.Equal(t, private.UID, path[2].ProjectUID)
-			assert.Equal(t, public.UID, path[0].ProjectUID)
 		})
 	}
 }
