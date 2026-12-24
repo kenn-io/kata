@@ -453,8 +453,9 @@ export KATA_TEAMMATE=teammate-1
 export KATA_INBOX_USER=coordinator/teammate-1
 ```
 
-Without an explicit teammate, CLI issue history can show `coordinator / claude`
-or `coordinator / codex` automatically. This [session attribution](../reference/cli.md#session-attribution)
+Without an explicit teammate, issue history can show `coordinator / claude`
+or `coordinator / codex` for CLI writes. If Codex runs inside Claude Code, or
+the reverse, it shows `coordinator` alone unless you set `KATA_TEAMMATE`. This [session attribution](../reference/cli.md#session-attribution)
 never moves replies to a different inbox. Set `KATA_TEAMMATE=` to opt out.
 `KATA_INBOX_USER` only selects the exact inbox to read. It does not change the
 actor or set attribution.

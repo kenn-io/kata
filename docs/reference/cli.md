@@ -81,8 +81,9 @@ still use `--all-projects` to `--all`; Kata no longer accepts the old spelling.
 
 ### Session attribution
 
-When you write to an issue from Claude Code or Codex, `kata events` and
-comment history can show `alice / claude` or `alice / codex`. The inferred name
+When you write to an issue with the CLI from Claude Code or Codex, history can
+show `alice / claude` or `alice / codex` in the CLI, TUI, and web app. Writes
+through MCP or the TUI don't get an inferred name. The inferred name
 is for display only. It leaves the actor, comment teammate, issue metadata,
 notification sender and reply address unchanged.
 That name is not an inbox: send requests to `alice`, not `alice/codex`. Kata
@@ -97,6 +98,12 @@ are absent does the CLI check `CLAUDE_CODE_SESSION_ID` for Claude Code or
 `CODEX_THREAD_ID` and `CODEX_SESSION_ID` for Codex. All nonempty values must
 be UUIDs from one harness. Two different Codex IDs still identify Codex.
 With no markers, mixed harnesses or an invalid ID, the actor appears alone.
+
+When Codex runs from inside Claude Code, or the reverse, the inner agent
+usually inherits the outer one's ID, so history shows `alice` alone. To name the
+inner agent, set `KATA_TEAMMATE`, for example `KATA_TEAMMATE=codex`. Unlike an
+inferred name, this also sets the teammate on comments and new issues.
+
 When `PI_SESSION_ID` is nonempty, including in pi or oh-my-pi sessions that
 inherit Claude Code or Codex markers, Kata also skips inference. Explicit
 teammate selection still applies.
