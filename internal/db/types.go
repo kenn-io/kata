@@ -437,6 +437,12 @@ type IssueContent struct {
 	ContentRevision int64
 }
 
+// CommentContent identifies a live comment and its current embedding scope.
+type CommentContent struct {
+	ID                              int64
+	UID, IssueUID, ProjectUID, Body string
+}
+
 // Comment mirrors a row in comments.
 type Comment struct {
 	// AttributedTeammate is the display-only creation contributor.
