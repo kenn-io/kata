@@ -27,8 +27,14 @@ func (d *Store) MaxEventID(ctx context.Context) (int64, error) {
 	return n.Int64, nil
 }
 
-func eventsAfterQuery(ctx context.Context, p db.EventsAfterParams) (string, []any) {
-	baselineOnly := len(p.Types) == 1 && p.Types[0] == "project.federation_enabled"
+// EventsAfter returns up to Limit events ordered by id ASC. The issue and
+// related_issue short_ids are joined from the live `issues` table so events
+// render with display ids that stay current even after `kata projects merge`
+// or a future federation merge shifts a peer's short_id. UIDs remain stable.
+// The joins match by row id / UID alone — both globally unique — with no
+// project filter: a link event's related issue may live in another project,
+// and `kata move` rehomes an issue while its historical events stay put.
+func (d *Store) EventsAfter(ctx context.Context, p db.EventsAfterParams) ([]db.Event, error) {
 	conds := []string{"e.id > ?", "p.name <> ?"}
 	args := []any{p.AfterID, db.SystemProjectName}
 	conds = append(conds, authorizedEventStreamPredicate(ctx, &args))
@@ -40,10 +46,7 @@ func eventsAfterQuery(ctx context.Context, p db.EventsAfterParams) (string, []an
 		conds = append(conds, "e.issue_uid = ?")
 		args = append(args, p.IssueUID)
 	}
-	// A literal lets the planner use the partial index even for generic plans.
-	if baselineOnly {
-		conds = append(conds, "e.type = 'project.federation_enabled'")
-	} else if len(p.Types) > 0 {
+	if len(p.Types) > 0 {
 		placeholders := make([]string, len(p.Types))
 		for i, eventType := range p.Types {
 			placeholders[i] = "?"
@@ -60,10 +63,7 @@ func eventsAfterQuery(ctx context.Context, p db.EventsAfterParams) (string, []an
 	}
 	where := strings.Join(conds, " AND ")
 	var q string
-	if p.ProjectID != 0 && baselineOnly {
-		q = eventSelect + " WHERE " + where + " AND e.project_id = ? ORDER BY e.id ASC LIMIT ?"
-		args = append(args, p.ProjectID)
-	} else if p.ProjectID != 0 {
+	if p.ProjectID != 0 {
 		sharedArgs := args
 		q = eventSelect + " WHERE " + where + " AND e.project_id = ?"
 		args = append(args, p.ProjectID)
@@ -81,18 +81,6 @@ func eventsAfterQuery(ctx context.Context, p db.EventsAfterParams) (string, []an
 		q = eventSelect + " WHERE " + where + " ORDER BY e.id ASC LIMIT ?"
 	}
 	args = append(args, p.Limit)
-	return q, args
-}
-
-// EventsAfter returns up to Limit events ordered by id ASC. The issue and
-// related_issue short_ids are joined from the live `issues` table so events
-// render with display ids that stay current even after `kata projects merge`
-// or a future federation merge shifts a peer's short_id. UIDs remain stable.
-// The joins match by row id / UID alone — both globally unique — with no
-// project filter: a link event's related issue may live in another project,
-// and `kata move` rehomes an issue while its historical events stay put.
-func (d *Store) EventsAfter(ctx context.Context, p db.EventsAfterParams) ([]db.Event, error) {
-	q, args := eventsAfterQuery(ctx, p)
 	rows, err := d.QueryContext(ctx, q, args...)
 	if err != nil {
 		return nil, fmt.Errorf("events after: %w", err)

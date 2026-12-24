@@ -777,11 +777,3 @@ pre-upgrade backup and matching older binary. SQLite upgrades
 ## Schema 70: SQLite link history
 
 Schema 70 advances the version without changing the PostgreSQL schema or data.
-
-## Schema 71: Federation baseline index
-
-The 70→71 migration adds `idx_events_federation_enabled` on `events(project_id, id)` for `project.federation_enabled` events and runs `ANALYZE events`.
-Federation status can then find a project's first baseline without reading its issue snapshots, even before the first pull.
-
-Run the migration as the table owner during a quiet period. Building the index blocks writes to `events` but allows reads.
-The runtime role needs no new grants. SQLite adds the same index in place.

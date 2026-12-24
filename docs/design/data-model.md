@@ -279,8 +279,6 @@ after a reopen.
 
 Schema 70 adds `idx_events_link_history` to SQLite for federation link replay.
 
-Schema 71 adds `idx_events_federation_enabled` on both backends so status can find the first federation baseline by project and event ID.
-
 Changes to existing tables, triggers, or FTS indexes use JSONL cutover. Kata exports the current
 database to JSONL exactly as stored, imports that JSONL
 into a fresh database at the binary's current schema, applies deterministic fill

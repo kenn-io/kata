@@ -14,8 +14,6 @@ All notable changes to kata, grouped by release. Versioned releases start with
   prints the date its local history starts, so you know when to look on the hub
   instead. `--json` and `--agent` include it as `history_starts_at`. See
   [Federation](operations/federation.md#operator-commands).
-  Schema 71 indexes federation baselines so status can skip issue snapshots.
-  SQLite upgrades in place. PostgreSQL blocks event writes while it builds the index.
 - Read an issue's brief even when its `context.paths` or `context.urls` isn't a
   list of strings. `kata brief` and the MCP `kata_brief` tool used to fail; they
   now leave out that list and show a warning naming the key. See

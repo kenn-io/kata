@@ -1838,6 +1838,10 @@ func checkFederationProjectionLifecycle(t *testing.T, store db.Storage) error {
 	if err != nil {
 		return err
 	}
+	first, err := store.EventsAfter(ctx, db.EventsAfterParams{ProjectID: hub.ID, Types: []string{"project.federation_enabled"}, Limit: 1})
+	require.NoError(t, err)
+	require.Len(t, first, 1)
+	assert.Equal(t, enableEvent.ID, first[0].ID)
 	assert.True(t, changed)
 	assert.Greater(t, refreshed.ReplayHorizonEventID, binding.ReplayHorizonEventID)
 	assert.Equal(t, refreshed.ReplayHorizonEventID-1, refreshed.PullCursorEventID)
