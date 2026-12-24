@@ -144,6 +144,7 @@ func Closes(t *testing.T, source db.Storage, open func(*testing.T) db.Storage, p
 	}
 	require.NotEmpty(t, item.EventUID)
 	item.OriginInstanceUID = origin
+	require.NotEmpty(t, older)
 	item.HLCPhysicalMS = older[0].HLCPhysicalMS
 	item.EventUID, err = uid.New()
 	require.NoError(t, err)
