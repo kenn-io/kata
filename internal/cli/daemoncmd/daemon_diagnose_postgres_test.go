@@ -180,3 +180,42 @@ schema_owner = "runtime_schema_owner"
 	assert.Equal(t, "validate", string(startup.StoreConfig.Postgres.SchemaMode))
 	assert.Equal(t, "runtime_schema_owner", startup.StoreConfig.Postgres.SchemaOwner)
 }
+
+func TestDaemonDiagnoseOlderPostgresProfile(t *testing.T) {
+	if testing.Short() {
+		t.Skip("requires postgres testcontainer")
+	}
+	clitest.ResetFlags(t)
+	clientHome := clitest.SetupKataEnv(t)
+	t.Chdir(t.TempDir())
+	ctx := t.Context()
+	dsn, cleanup := testenv.NewPostgresContainer(t, ctx)
+	t.Cleanup(cleanup)
+	store, err := pgstore.Open(ctx, dsn)
+	require.NoError(t, err)
+	uid := store.InstanceUID()
+	_, err = store.DB.ExecContext(ctx, "UPDATE kata.meta SET value = $1 WHERE key = 'schema_version'", fmt.Sprint(db.CurrentSchemaVersion()-1))
+	require.NoError(t, err)
+	require.NoError(t, store.Close())
+
+	home := t.TempDir()
+	cfg := fmt.Sprintf("active_daemon = 'work'\n[[daemon]]\nname = 'work'\nlocal = true\nhome = %q\ninstance_uid = %q\n", home, uid)
+	require.NoError(t, os.WriteFile(filepath.Join(clientHome, "config.toml"), []byte(cfg), 0600))
+	const migrate = "stop every other daemon and import using this database; in PostgreSQL validate mode, run kata storage postgres migrate (if the daemon uses a separate runtime role, set KATA_DSN to the schema-owner URL for this command only); then "
+	for name, mode := range map[string]string{"default": "", "validate": "mode = 'validate'\n"} {
+		t.Run(name, func(t *testing.T) {
+			cfg := fmt.Sprintf("[storage]\ndsn = %q\n[storage.postgres]\nschema = 'kata'\n%sallow_insecure = true\n", dsn, mode)
+			require.NoError(t, os.WriteFile(filepath.Join(home, "config.toml"), []byte(cfg), 0600))
+			out, _, err := clitest.ExecuteRootCapture(t, t.Context(), "daemon", "diagnose", "--json")
+			require.NoError(t, err)
+			assertDiagnosticState(t, out, "version_mismatch")
+			assert.Contains(t, out, "run kata daemon stop, "+migrate+"run kata daemon start with this binary, and restart the other daemons with it too")
+
+			require.NoError(t, os.WriteFile(filepath.Join(home, "config.toml"), []byte("socket_activation = 'systemd'\n"+cfg), 0600))
+			out, _, err = clitest.ExecuteRootCapture(t, t.Context(), "daemon", "diagnose", "--json")
+			require.NoError(t, err)
+			assertDiagnosticState(t, out, "version_mismatch")
+			assert.Contains(t, out, "stop the systemd socket and service units that run this home's daemon, "+migrate+"set the service unit to run this kata binary, reload systemd (systemctl daemon-reload, with --user for user units), start both units again, and restart the other daemons with this binary")
+		})
+	}
+}

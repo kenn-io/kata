@@ -1278,6 +1278,12 @@ kata edit <issue-ref> \
 `--body`, `--body-file`, and `--body-stdin` are mutually exclusive; pass at
 most one. An empty file or stdin is rejected; pass `--body ""` to clear the body.
 
+On `kata create`, `kata edit`, `kata comment`, and `kata comment edit`,
+`--body-file` and `--body-stdin` accept only UTF-8 text. In Windows PowerShell
+5.1, `>` writes UTF-16, so convert that file to UTF-8 first. Pass the converted
+file with `--body-file`, because piping it in PowerShell 5.1 replaces non-ASCII
+characters with `?`.
+
 Use `--expected-content-revision N` with the `content_revision` from `kata show --json`, or the `Content-Revision:` line from `kata show --agent` (omitted when an older daemon sends none), to prevent overwriting a newer title or body. Zero is valid. A stale revision rejects the entire edit; omitting the flag leaves the edit unconditional. This guard requires daemon API 0.53.0 or newer. A stale revision returns `revision_conflict` (exit 6); re-read and compare before retrying, since a previous attempt may have succeeded even if its response was lost.
 
 `--owner` makes a timed claim permanent, even if the owner is unchanged. To
@@ -2507,7 +2513,8 @@ runs a reconciliation pass immediately instead of waiting for the daemon's
 workers.
 
 `pause` stops reconciliation with an optional operator-visible reason, and
-`resume` validates the binding before restarting reconciliation. When a mapped
+`resume` validates the binding before restarting reconciliation. The bridge then
+syncs on the daemon's next pass, which runs every 30 seconds. When a mapped
 field has changed on both sides, use `resolve-field` to pick the winning side
 explicitly. When outbound comment delivery is uncertain, use `resolve-comment`
 to adopt the exact external comment ID that was published, retry publication, or

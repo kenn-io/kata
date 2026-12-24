@@ -4575,3 +4575,58 @@ func TestSetupHooksDropsConfiguredSession(t *testing.T) {
 	require.NoError(t, err)
 	require.Empty(t, string(data))
 }
+
+func TestDaemonRestart_SelectedProfileHome(t *testing.T) {
+	for _, scenario := range []string{"same home", "different home", "systemd", "missing home"} {
+		t.Run(scenario, func(t *testing.T) {
+			orig := startDetachedDaemon
+			t.Cleanup(func() { startDetachedDaemon = orig })
+			called := false
+			startDetachedDaemon = func(context.Context, string, bool, bool, bool) (daemonStartOutput, error) {
+				called = true
+				return daemonStartOutput{}, nil
+			}
+
+			var profile string
+			switch scenario {
+			case "systemd":
+				profile, _ = olderProfile(t)
+				require.NoError(t, os.WriteFile(filepath.Join(profile, "config.toml"), []byte("socket_activation = 'systemd'\n"), 0600))
+			case "missing home":
+				profile, _, _, _ = realdaemon.StoppedProfileCLI(t)
+				require.NoError(t, os.RemoveAll(profile))
+			default:
+				clitest.ResetFlags(t)
+				home := clitest.SetupKataEnv(t)
+				t.Chdir(t.TempDir())
+				profile = home
+				if scenario == "different home" {
+					profile = t.TempDir()
+				}
+				cfg := fmt.Sprintf(`active_daemon = "work"
+[[daemon]]
+name = "work"
+local = true
+home = %q
+instance_uid = "01HZZZZZZZZZZZZZZZZZZZZZ01"
+`, profile)
+				require.NoError(t, os.WriteFile(filepath.Join(home, "config.toml"), []byte(cfg), 0600))
+			}
+			_, _, err := clitest.ExecuteRootCapture(t, t.Context(), "daemon", "restart")
+			assert.Equal(t, scenario == "same home", called)
+			if scenario == "same home" {
+				require.NoError(t, err)
+				return
+			}
+			require.ErrorContains(t, err, profile)
+			for _, want := range []string{
+				"run kata daemon diagnose with the profile selected and follow its next step",
+				"only if it reports ready",
+				"unset every KATA_* variable except KATA_HOME and the credential variables the profile's config.toml and credentials.toml use",
+			} {
+				assert.Contains(t, err.Error(), want)
+			}
+			assert.NotContains(t, err.Error(), "kata daemon restart")
+		})
+	}
+}

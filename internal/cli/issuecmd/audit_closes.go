@@ -12,6 +12,7 @@ import (
 	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/authorname"
 	"go.kenn.io/kata/internal/cli"
+	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/shortid"
 	kataclient "go.kenn.io/kata/pkg/client"
 	"go.kenn.io/kata/pkg/client/generated"
@@ -49,6 +50,9 @@ and optional URL. Use --json to read them as a transcript object.`,
 			}
 			if cmd.Flags().Changed("session") && strings.TrimSpace(session) == "" {
 				return cli.ExternalCLIValidation("--session must not be empty")
+			}
+			if cmd.Flags().Changed("reason") && reason == "" {
+				return &cli.Error{Message: db.InvalidClosedReasonMessage, Code: "validation", Kind: cli.KindValidation, ExitCode: cli.ExitValidation}
 			}
 			start, err := cli.ResolveStartPath(cli.Flags.Workspace)
 			if err != nil {

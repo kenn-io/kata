@@ -4,6 +4,10 @@
 import type { ReadUISnapshotRelationshipItem } from './readUISnapshotRelationshipItem.ts'
 
 export type ReadUISnapshotParams = {
+  /**
+   * Version of the list held by the browser when selecting an issue.
+   */
+  list_version?: string
   view?: string
   project_uid?: string
   status?: string[]
