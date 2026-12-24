@@ -2837,6 +2837,12 @@ describe('AppShell', () => {
 
     await fireEvent.click(screen.getByRole('button', { name: 'Open navigation' }))
     let drawer = screen.getByRole('dialog', { name: 'Navigation' })
+    // jsdom applies no CSS, so the sidebar hidden behind the drawer would still take focus.
+    // eslint-disable-next-line @typescript-eslint/unbound-method -- called with `this` below
+    const focus = HTMLElement.prototype.focus
+    vi.spyOn(HTMLInputElement.prototype, 'focus').mockImplementation(function (this: HTMLElement) {
+      if (!this.closest('.desktop-navigation')) focus.call(this)
+    })
     await fireEvent.click(within(drawer).getByRole('button', { name: 'New project' }))
     expect(within(drawer).getByRole('textbox', { name: 'New project name' })).not.toBeNull()
     await fireEvent.click(within(drawer).getByRole('button', { name: 'New task' }))

@@ -136,10 +136,7 @@
     createProjectButtonEl?.focus()
   }
 
-  function closeEmptyCreateField(event: FocusEvent): void {
-    // The drawer's sidebar and the hidden desktop one both mount this field.
-    const next = event.relatedTarget
-    if (next instanceof Element && next.closest('.project-create-form')) return
+  function closeEmptyCreateField(): void {
     // Switching windows also blurs the field, but leaves it the active element.
     if (!createDraft.trim() && document.activeElement !== createInput) cancelCreatingProject()
   }
