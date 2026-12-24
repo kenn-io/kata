@@ -2174,7 +2174,7 @@ During setup and preflight, locally validated publication failures return a
 specific error code and remedy for content limits, invalid bindings, unavailable destinations,
 missing write permission, and incompatible fields or workflow targets. These
 checks cover all seven providers. Correct the reported setting or content and
-publish again. Provider response diagnostics remain private; an unclassified
+retry. Provider response diagnostics remain private; an unclassified
 setup or preflight failure reports a generic binding/access hint.
 
 #### Recover an uncertain result

@@ -103,7 +103,7 @@ func TestPublishRetainsPartialIdentityForRecovery(t *testing.T) {
 					return db.IssuePublicationRemote{}, errors.New("404 secret")
 				}
 				_, err = p.Publish(t.Context(), req)
-				require.ErrorContains(t, err, "publication_recovery_read_failed")
+				require.ErrorContains(t, err, "remote_read_failed")
 				require.NotContains(t, err.Error(), "secret")
 				saved, err := s.PendingIssuePublication(t.Context(), b.ProjectID)
 				require.NoError(t, err)

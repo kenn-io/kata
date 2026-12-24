@@ -56,35 +56,35 @@ func (e *publicationValidationError) Error() string {
 func publicationValidationDetails(code, provider string) (message, hint string, ok bool) {
 	switch PublicationValidation(code) {
 	case PublicationBindingInvalid:
-		return "Invalid sync settings.", "Check the daemon provider origin and credential account, then run sync enable with valid source and status settings and publish again.", true
+		return "Invalid sync settings.", "Check the daemon provider origin and credential account, then run sync enable with valid source and status settings and retry.", true
 	case PublicationTwentyRequiredField:
-		return "Twenty requires an additional task field before publication.", "Make the additional required task field optional or give it a default in Twenty, then publish again.", true
+		return "Twenty requires an additional task field before publication.", "Make the additional required task field optional or give it a default in Twenty, then retry.", true
 	case PublicationGitHubAdoptionInvalid:
-		return "GitHub adoption requires a repository issue number.", "Use the issue number from the bound repository, then publish again.", true
+		return "GitHub requires a repository issue number.", "Use the issue number from the bound repository, then retry.", true
 	case PublicationContentInvalid:
 		message = "Publication content is invalid or exceeds its limits."
 		switch provider {
 		case "github":
-			return message, "Use valid UTF-8, a nonempty title of at most 256 characters, and a body of at most 65536 characters, then publish again.", true
+			return message, "Use valid UTF-8, a nonempty title of at most 256 characters, and a body of at most 65536 characters, then retry.", true
 		case "linear":
-			return message, "Use valid UTF-8 without NUL characters, a nonempty title, and a description of at most 1 MiB, then publish again.", true
+			return message, "Use valid UTF-8 without NUL characters, a nonempty title, and a description of at most 1 MiB, then retry.", true
 		case "plane":
-			return message, "Use valid UTF-8 without NUL characters, a nonempty title of at most 255 characters, and a body whose escaped HTML fits 1 MiB, then publish again.", true
+			return message, "Use valid UTF-8 without NUL characters, a nonempty title of at most 255 characters, and a body whose escaped HTML fits 1 MiB, then retry.", true
 		case "notion":
-			return message, "Use valid UTF-8, a nonempty title of at most 200000 characters, and shorten the title or body until the serialized request fits 500 KiB, then publish again.", true
+			return message, "Use valid UTF-8, a nonempty title of at most 200000 characters, and shorten the title or body until the serialized request fits 500 KiB, then retry.", true
 		}
-		return message, "Use valid UTF-8 without NUL characters, a nonempty title, and a title and body of at most 1 MiB each, then publish again.", true
+		return message, "Use valid UTF-8 without NUL characters, a nonempty title, and a title and body of at most 1 MiB each, then retry.", true
 	case PublicationDestinationUnavailable:
-		return "The publication destination is unavailable or does not match the binding.", "Restore an active destination with creation enabled, or re-enable sync against the intended source, then publish again.", true
+		return "The destination is unavailable or does not match the binding.", "Restore an active destination with creation enabled, or re-enable sync against the intended source, then retry.", true
 	case PublicationWritePermissionRequired:
-		return "The publication destination requires write permission.", "Grant the daemon credential create/write access to the selected project, then publish again.", true
+		return "The publication destination requires write permission.", "Grant the daemon credential create/write access to the selected project, then retry.", true
 	case PublicationOpenTargetRequired:
 		if provider == "notion" {
 			return "Choose an open Notion status.", "Re-enable Notion sync with workflow groups and --todo-group; use --open-status to select the initial status when needed.", true
 		}
-		return "No valid open status is configured.", "Add an open status to the destination workflow or update the binding's open status selection, then publish again.", true
+		return "No valid open status is configured.", "Add an open status to the destination workflow or update the binding's open status selection, then retry.", true
 	case PublicationSchemaInvalid:
-		return "The destination’s fields or statuses don’t match your sync settings.", "Restore the destination's required fields and statuses or re-enable sync with current field and status mappings, then publish again.", true
+		return "The destination’s fields or statuses don’t match your sync settings.", "Restore the destination's required fields and statuses or re-enable sync with current field and status mappings, then retry.", true
 	default:
 		return "", "", false
 	}

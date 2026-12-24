@@ -132,7 +132,7 @@ func (r *publishRun) read(ctx context.Context, identity db.IssuePublicationRemot
 	}
 	remote, err := session.ReadCreated(ctx, identity)
 	if err != nil {
-		return remote, r.failure(ctx, publicationValidationCode(err, "publication_recovery_read_failed"), pending)
+		return remote, r.failure(ctx, publicationValidationCode(err, "remote_read_failed"), pending)
 	}
 	return remote, nil
 }
