@@ -323,7 +323,7 @@ func runShow(cmd *cobra.Command, issueRef, agentOperation string, opts showRunOp
 	width := cli.TerminalWidth(terminal)
 	renderer := cli.ConfiguredShowMarkdownRenderer(display, rows)
 	return renderAndPrintShowHuman(
-		cmd.Context(), rows.downsample(out), b, renderer, width, view,
+		cmd.Context(), rows.Downsample(out), b, renderer, width, view,
 	)
 }
 
@@ -386,7 +386,7 @@ func printShowHuman(
 ) error {
 	status := b.Issue.Status
 	if status == "closed" {
-		status = closedStatusLabel(b.Issue.ClosedReason, successorDisplay(b.Issue.Successor, ""))
+		status = cli.ClosedStatusLabel(b.Issue.ClosedReason, cli.SuccessorDisplay(b.Issue.Successor, ""))
 	}
 	if _, err := fmt.Fprintf(out, "%s  %s  [%s]  by %s\n",
 		b.Issue.ShortID,
@@ -747,7 +747,7 @@ func renderAndPrintShowHuman(
 	ctx context.Context,
 	out io.Writer,
 	response showResponseForCLI,
-	renderer showMarkdownRenderer,
+	renderer cli.ShowMarkdownRenderer,
 	width int,
 	view showView,
 ) error {
@@ -813,8 +813,8 @@ func printShowAgent(out io.Writer, b showResponseForCLI, operation string, view 
 			return err
 		}
 	}
-	if successor := successorDisplay(b.Issue.Successor, ""); successor != "" {
-		if err := writeAgentField(w, "Successor", agentValue(successor)); err != nil {
+	if successor := cli.SuccessorDisplay(b.Issue.Successor, ""); successor != "" {
+		if err := cli.WriteAgentField(w, "Successor", cli.AgentValue(successor)); err != nil {
 			return err
 		}
 	}
@@ -983,9 +983,9 @@ func printShowAgent(out io.Writer, b showResponseForCLI, operation string, view 
 		}
 		for _, l := range b.Links {
 			label, other := linkLabelFromPOV(l.Type, b.Issue.UID, l.From, l.To)
-			if err := writeAgentKVRow(w,
-				agentRowField("type", label),
-				agentRowField("issue", other),
+			if err := cli.WriteAgentKVRow(w,
+				cli.AgentRowField("type", label),
+				cli.AgentRowField("issue", other),
 			); err != nil {
 				return err
 			}
@@ -1188,29 +1188,14 @@ func formatClaimTimeLeft(d time.Duration) string {
 	}
 }
 
-// peerRefForDisplay renders a peer's ref bare when its project is
-// subjectProject, and qualified ("project#short_id") otherwise. An empty
-// subjectProject qualifies every ref.
-// QualifiedID embeds a project name — user-supplied data that can reach the
-// DB unvalidated through crafted import envelopes — and this helper feeds
-// human terminal sinks only (show link lines, create/edit echoes), so it
-// sanitizes like every other user-authored field. JSON paths marshal the
-// wire structs directly and keep the daemon's raw bytes.
-func peerRefForDisplay(p linkPeerForCLI, subjectProject string) string {
-	if p.Project != "" && p.Project != subjectProject {
-		return textsafe.Line(p.QualifiedID)
-	}
-	return textsafe.Line(p.ShortID)
-}
-
 // linkLabelFromPOV returns the label and the OTHER endpoint's display ref,
 // framed from the viewing issue's point of view. The display matches the
 // relationship-flag vocabulary on `kata create` / `kata edit`: "parent" /
 // "child" for the parent slot, "blocks" / "blocked-by" for the directed
 // blocks edge, and "related" for the symmetric one.
-func linkLabelFromPOV(linkType, viewerUID string, from, to linkPeerForCLI) (label, other string) {
+func linkLabelFromPOV(linkType, viewerUID string, from, to cli.LinkPeerForCLI) (label, other string) {
 	if from.UID == viewerUID {
-		return linkType, peerRefForDisplay(to, "")
+		return linkType, cli.PeerRefForDisplay(to, "")
 	}
 	switch linkType {
 	case "parent":
@@ -1218,7 +1203,7 @@ func linkLabelFromPOV(linkType, viewerUID string, from, to linkPeerForCLI) (labe
 	case "blocks":
 		linkType = "blocked-by"
 	}
-	return linkType, peerRefForDisplay(from, "")
+	return linkType, cli.PeerRefForDisplay(from, "")
 }
 
 func verificationSummary(v db.Verification) string {
