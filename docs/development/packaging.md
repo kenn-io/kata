@@ -27,7 +27,7 @@ To build a local image:
 docker buildx bake image --load --set image.tags=kata:local
 ```
 
-The workflow-validation check builds both platform archives, loads the native
+The `release-image` job in `release-validation.yml` builds both platform archives, loads the native
 image, and exercises its version, user, embedded web UI, env-only foreground
 startup, health probes, token permissions, and scheduled backups without
 publishing.

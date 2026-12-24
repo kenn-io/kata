@@ -103,6 +103,9 @@ func (p RelayResetProtocol) ActivateCheckpoint(ctx context.Context, grant Federa
 			return grant, err
 		}
 	}
+	if err := p.Backend.DeleteMeta(ctx, RelayResetBootstrapMetadataKey(projectUID, grant.RelayBindingUID)); err != nil {
+		return grant, err
+	}
 	grant.RelayResetEpoch = requested
 	for _, envelope := range retained {
 		queueCtx := WithRelayArtifactSourceUID(WithRelayForwardPath(ctx, envelope.Path), envelope.SourceUID)

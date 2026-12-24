@@ -14,6 +14,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/dbtest/syncfixture"
 	"go.kenn.io/kata/internal/db/sqlitestore"
 	"go.kenn.io/kata/internal/jsonl"
 	"go.kenn.io/kata/internal/uid"
@@ -353,6 +354,7 @@ func TestRoundtrip_ReplaysAPITokensFromTokenEvents(t *testing.T) {
 		Actor:          "wesm",
 		Name:           &name,
 		AdminActor:     db.BootstrapActor,
+		Access:         db.APITokenAccessRead,
 	})
 	require.NoError(t, err)
 	revoked, _, err := src.CreateAPIToken(ctx, db.CreateAPITokenParams{
@@ -380,6 +382,7 @@ func TestRoundtrip_ReplaysAPITokensFromTokenEvents(t *testing.T) {
 	assert.Empty(t, tokens[0].TokenHash)
 	assert.Nil(t, tokens[0].LastUsedAt, "last_used_at is projection-only and resets on import")
 	assert.NotNil(t, tokens[1].RevokedAt)
+	assert.Equal(t, db.APITokenAccessWrite, tokens[1].Access)
 
 	got, err := dst.ResolveAPIToken(ctx, "active-token")
 	require.NoError(t, err)
@@ -387,6 +390,7 @@ func TestRoundtrip_ReplaysAPITokensFromTokenEvents(t *testing.T) {
 	assert.Equal(t, "wesm", got.Actor)
 	require.NotNil(t, got.Name)
 	assert.Equal(t, "laptop", *got.Name)
+	assert.Equal(t, db.APITokenAccessRead, got.Access)
 
 	_, err = dst.ResolveAPIToken(ctx, "revoked-token")
 	assert.ErrorIs(t, err, db.ErrNotFound)
@@ -581,7 +585,7 @@ func TestGitHubSyncRoundTrip(t *testing.T) {
 	dstDB := openImportTargetDB(t)
 	require.NoError(t, jsonl.Import(ctx, bytes.NewReader(buf.Bytes()), dstDB))
 
-	gotBinding, err := dstDB.IssueSyncBindingByProject(ctx, p.ID)
+	gotBinding, err := syncfixture.SingleIssueSyncBinding(ctx, dstDB, p.ID)
 	require.NoError(t, err)
 	assert.Equal(t, binding.ID, gotBinding.ID)
 	assert.Equal(t, "github", gotBinding.Provider)
@@ -593,7 +597,7 @@ func TestGitHubSyncRoundTrip(t *testing.T) {
 	assert.Equal(t, 900, gotBinding.IntervalSeconds)
 	assertTimePtrEqual(t, mustParseTime(t, "2026-06-01T10:00:00.000Z"), gotBinding.LastCursorAt)
 
-	gotStatus, err := dstDB.IssueSyncStatusByProject(ctx, p.ID)
+	gotStatus, err := syncfixture.SingleIssueSyncStatus(ctx, dstDB, p.ID)
 	require.NoError(t, err)
 	assert.Equal(t, binding.ID, gotStatus.BindingID)
 	assert.Nil(t, gotStatus.SyncStartedAt, "ordinary restore discards host-local claims")

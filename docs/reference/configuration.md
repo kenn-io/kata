@@ -1,7 +1,7 @@
 ---
 title: Configuration
 description: Reference Kata environment variables, workspace files, daemon settings, authentication, and integrations.
-last_edited: 2026-12-16
+last_edited: 2026-12-23
 ---
 
 # Configuration
@@ -185,7 +185,7 @@ when the candidate session is unchanged. Retrying from another chat with
 different automatic context conflicts; set `KATA_TRANSCRIPT_SESSION_ID` to the
 original session ID and `KATA_TRANSCRIPT_AGENT` to the original agent. If the
 original close turned attachment on with `KATA_CLOSE_TRANSCRIPT_ENABLED`, set
-it again for the retry. Passing `--dry-run` (`--dry` on Kata 0.27.0) validates without writing an event or
+it again for the retry. Passing `--dry-run` (or `--dry`) validates without writing an event or
 attaching persistent provenance.
 
 You can open the session link in the web issue's **Events** history, or
@@ -201,6 +201,40 @@ For a larger history, continue with `next_after_id` until you find the event. A
 saved close receipt also contains `event.payload` encoded as a JSON string, and
 a keyed retry uses `original_event.payload`. Both contain the same `transcript`
 object as the parsed event stream.
+
+### Sessions on other issue events
+
+The same settings also record the session on the content events an agent
+writes: `issue.updated`, `issue.metadata_updated`, `issue.labeled`,
+`issue.unlabeled`, `issue.priority_set`, `issue.priority_cleared`,
+`issue.linked`, `issue.unlinked`, `issue.links_changed`, `issue.reopened`,
+`issue.soft_deleted`, `issue.restored`, and `issue.moved`. A command that writes
+several of these events records the session on each one.
+
+Kata records it when a `kata` command, a hook command, or a standalone MCP server
+runs in a named agent session found by the rules above. Over stdio, `kata mcp serve`
+[reads its session once at startup](mcp.md#project-scope). Over HTTP, only a
+`transcript` supplied by the caller records a session. Each project's
+`enabled` and `agentsview_url` apply, along with
+`KATA_CLOSE_TRANSCRIPT_ENABLED`. A move is judged by its destination project,
+and each row of a batch by its own project. When the file has project entries
+and Kata cannot tell the project, it records nothing. With project entries, the
+client picks the setting by the project name it knows when it sends the write.
+A workspace still bound to a project's former name after a rename or merge
+records no session on that write, and the write repairs the binding so later
+writes are recorded. The web UI, a person in
+the TUI or a shell with no session, the daemon's own writes, assignment and
+claim events, and imported or replicated history get no session.
+
+This is silent: no output, warning, or extra request, and a missing, invalid,
+or ambiguous session simply records nothing. Write responses, including
+`--json` output, omit `transcript` from the events they return; read it from
+`kata events --json` or the events API. `kata close --json` still returns its
+transcript.
+
+A recorded session stays in the issue's history and replicates with it,
+including after a move. Turning attachment off stops new records and removes
+none.
 
 ## Environment variables
 
@@ -228,6 +262,8 @@ object as the parsed event stream.
 | `KATA_WEB_LISTEN` | Overrides `[web].listen`, the separate browser listener used with a Unix-socket API. |
 | `KATA_WEB_PUBLIC_ORIGIN` | Overrides `[web].public_origin`, the exact root browser origin. Non-loopback plain HTTP requires private-network trust. |
 | `KATA_MCP_ENABLED` | Overrides `[mcp].enabled`. Takes a boolean; an invalid value stops startup. |
+| `KATA_AGENT_LINE_WIDTH` | Overrides `[agent_output].line_width` for `kata show --agent`, `kata next --full --agent`, and `kata brief --agent`. See [Agent output layout](#agent-output-layout). |
+| `KATA_AGENT_INDEX_THRESHOLD` | Overrides `[agent_output].index_threshold` for `kata show --agent`, `kata next --full --agent`, and `kata brief --agent`. See [Agent output layout](#agent-output-layout). |
 | `KATA_MCP_ACTOR` | Overrides `[mcp].actor`, the actor for daemon MCP mutations. |
 | `KATA_MCP_ALL_PROJECTS` | Overrides `[mcp].all_projects`. Takes a boolean; an invalid value stops startup. |
 | `KATA_MCP_PROJECTS` | Overrides `[mcp].projects` with comma-separated project names. Names are trimmed and resolve at startup. Missing or archived listed projects disable `/mcp` (503, reason logged); REST and the web UI keep serving. Create or restore the project, then restart. |
@@ -262,7 +298,7 @@ object as the parsed event stream.
 | `KATA_GITHUB_SYNC_ALLOWED_HOSTS` | Comma-separated exact GitHub Enterprise hostnames trusted for GitHub sync and git-remote inference. `github.com` is always trusted. |
 | `KATA_FEDERATION_PULL_INTERVAL_MS` | Federation runner poll interval for tests or latency-sensitive private deployments. |
 | `PORT` | Hosted-mode listener port when no explicit listener is configured and the daemon is not an auto-start child. |
-| `XDG_RUNTIME_DIR` | Runtime socket parent on Unix when applicable. |
+| `XDG_RUNTIME_DIR` | Runtime socket parent on Unix when applicable; `TMPDIR` is used when unset. Set it to a short directory if the daemon reports that its socket path is too long. |
 
 ## Database selection
 
@@ -588,6 +624,39 @@ The daemon ignores `[agent_hooks]`, `kata doctor` validates it alongside other
 client sections in `<KATA_HOME>/config.toml`, and TOML syntax errors still fail
 common config parsing.
 
+## Agent output layout
+
+`kata show --agent`, `kata next --full --agent`, and `kata brief --agent` print
+the whole issue in one output. Two client settings shape it for the agent
+harness that reads it:
+
+```toml
+[agent_output]
+line_width = 720
+index_threshold = 16384
+```
+
+- `line_width` is the most bytes on one line of a description or comment.
+  Longer lines are wrapped as described in
+  [Agent output format](agent-output.md#wrapped-text). `0` leaves lines whole;
+  other values start at `80`.
+- `index_threshold` adds a comment index after the description when the output
+  would be larger than this many bytes. `0` never adds it; other values start at
+  `4096`. The default is `16384`.
+
+When `line_width` is not set, Kata wraps at 720 bytes when the `OMPCODE=1`
+marker shows it runs under omp, which cuts every output line at 768 bytes. Other
+harnesses checked (pi, Claude Code, Codex, Gemini CLI, opencode) keep long lines
+whole, so Kata leaves lines whole there and when no harness is detected.
+
+`KATA_AGENT_LINE_WIDTH` and `KATA_AGENT_INDEX_THRESHOLD` override the file.
+Mistakes print a `warning:` line on stderr and the command still succeeds: a
+value out of range, or an environment value that is not a whole number, is
+skipped so the next source applies, and an `[agent_output]` section that cannot
+be read (a misspelled key, a value that is not a number) is skipped as a whole.
+`kata doctor` reports mistakes in the file. The daemon ignores `[agent_output]`, and
+the settings do not change `--json`, human output, or API responses.
+
 ## TUI preferences
 
 You can configure the terminal UI in `<KATA_HOME>/config.toml`:
@@ -763,6 +832,10 @@ Kata trims whitespace and a trailing newline. An unusable selected file or
 named environment variable fails loudly without falling back. For example,
 mount a `0600` secret file owned by the daemon user and set
 `KATA_AUTH_TOKEN_FILE=/run/secrets/daemon-token`.
+
+An auto-started daemon checks its Kata home and local SQLite database every
+five seconds. It exits if either disappears or is replaced, even when idle
+shutdown is off. Explicitly started daemons skip this check.
 
 `autostart_idle_timeout` lets an implicitly started, owner-local daemon exit
 after a period without client activity. It is off by default. Kata ignores this
@@ -1141,6 +1214,19 @@ Unscoped `tokens create` prints the plaintext token once, and the daemon stores
 only a SHA-256 hash. If you lose a token, revoke it and create a new one. To
 bound an ordinary token's lifetime, pass `--expires-in 4h`; omitting it keeps
 the existing non-expiring lifetime.
+
+For a viewer who should read the daemon's issues but never appear as an
+author, create a read-only token:
+
+```sh
+kata tokens create --actor viewer --name laptop --read-only
+```
+
+The token reads what its account can read, except a deleted issue's history
+view and connector administration, and cannot change issues, projects, tokens
+or settings from the CLI, TUI, web UI, or MCP tools; the TUI and web UI show
+the connection as read-only. See [Read-only tokens](http-api.md#read-only-tokens)
+for the error codes.
 
 Kata refuses `tokens create` when a shared token is configured but
 `require_token_identity` is false, preventing you from minting a credential

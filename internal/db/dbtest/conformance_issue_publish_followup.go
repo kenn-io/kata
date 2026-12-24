@@ -15,7 +15,7 @@ import (
 func checkIssuePublishFederationAdoption(t *testing.T, store db.Storage, _ Backend) error {
 	ctx := t.Context()
 	p, claim, pending := publicationFixture(t, store, `{}`)
-	_, err := store.DisableIssueSyncBinding(ctx, claim.Guard.ProjectID)
+	_, err := store.DisableIssueSyncBindingByID(ctx, claim.Binding.ID)
 	require.NoError(t, err)
 	for _, action := range []string{"adopt", "spoke"} {
 		t.Run(action, func(t *testing.T) {
@@ -212,7 +212,7 @@ func checkIssuePublishMovePendingBaseline(t *testing.T, store db.Storage, _ Back
 			IssueID: claim.Issue.ID, FromProjectID: claim.Issue.ProjectID, ToProjectID: target.ID,
 			IfMatchRev: claim.Issue.Revision, Actor: "worker", DryRun: dryRun,
 		})
-		require.ErrorIs(t, err, db.ErrImportValidation)
+		require.ErrorAs(t, err, new(*db.IssueMoveSyncError))
 	}
 	current, err := store.IssueByID(ctx, claim.Issue.ID)
 	require.NoError(t, err)
@@ -245,7 +245,7 @@ func checkIssuePublishEditDuringCreate(t *testing.T, store db.Storage, _ Backend
 			require.NoError(t, err)
 			if observationOnly {
 				require.Nil(t, mapping.SourceUpdatedAt, "an observation-only provider has no source clock to date")
-				saved, err := store.IssueSyncBindingByProject(ctx, f.Project.ID)
+				saved, err := store.IssueSyncBindingByID(ctx, binding.ID)
 				require.NoError(t, err)
 				var config struct {
 					Checkpoint struct {

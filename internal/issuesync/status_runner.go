@@ -162,20 +162,20 @@ func (p *statusPass) stopsPass(err error) bool {
 
 func (p *statusPass) refreshLocators(run StatusLocatorRun) error {
 	page := p.state.LocatorPage
-	if page == 0 {
+	if page == 0 && p.state.LocatorAfter == "" {
 		page = 1
 	}
-	locators, next, err := run.Locators(p.statusCtx, page)
+	locators, next, err := run.Locators(p.statusCtx, LocatorCursor{Page: page, After: p.state.LocatorAfter})
 	if err != nil {
 		return err
 	}
-	if len(locators) > statusPageSize || next < 0 || (next != 0 && next != page+1) {
+	if len(locators) > statusPageSize || next.Page < 0 || (next.Page != 0 && next.Page != page+1) || (next.After != "" && next.Page != 0) {
 		return fmt.Errorf("invalid bounded status locator page")
 	}
 	if err := p.r.saveStatusLocators(p.statusCtx, p.guard, locators); err != nil {
 		return err
 	}
-	p.state.LocatorPage = next
+	p.state.LocatorPage, p.state.LocatorAfter = next.Page, next.After
 	refreshed, err := p.scans.UpdateIssueStatusScan(p.statusCtx, p.guard, p.state)
 	if err != nil {
 		return err
@@ -305,6 +305,9 @@ func (p *statusPass) service(m db.IssueStatusMapping, pending bool) error {
 		desired = "closed"
 	}
 	obs, err := p.run.WriteStatus(p.statusCtx, m, desired, p.admission(m))
+	if blockedStatusError(err) && m.PendingEvent.IssueShortID != nil {
+		return fmt.Errorf("status change for %s not sent: %w", *m.PendingEvent.IssueShortID, err)
+	}
 	if err != nil {
 		return err
 	}
@@ -357,10 +360,16 @@ func (p *statusPass) observe(m db.IssueStatusMapping, obs StatusObservation, ser
 	return nil
 }
 
+// LocatorCursor selects a numbered page or an opaque provider cursor.
+type LocatorCursor struct {
+	Page  int
+	After string
+}
+
 // StatusLocatorRun enumerates one verified provider page without fetching any
 // title/body/comments or applying the content since cutoff.
 type StatusLocatorRun interface {
-	Locators(context.Context, int) ([]db.IssueStatusLocator, int, error)
+	Locators(context.Context, LocatorCursor) ([]db.IssueStatusLocator, LocatorCursor, error)
 }
 
 func (r *Runner) saveStatusLocators(ctx context.Context, guard db.IssueSyncImportGuard, locators []db.IssueStatusLocator) error {

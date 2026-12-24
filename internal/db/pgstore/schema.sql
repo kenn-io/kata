@@ -12,7 +12,7 @@
 --   x NOT GLOB '*pat*'                 -> x NOT LIKE '%pat%'
 --   x NOT GLOB '*[^...]*'              -> x !~ '[^...]'                     (POSIX regex)
 --   json_extract(p, '$.k')             -> (p::jsonb ->> 'k')
---   FTS5 tables + triggers            -> issue search table + 2 triggers, comment expression index
+--   FTS5 tables + triggers            -> issue search table + 2 triggers, comment and close message expression indexes
 --   SQLite RAISE(ABORT, msg) trigger   -> PL/pgSQL function + trigger
 --
 -- Table order is FK-dependency: parents before children. recurrences appears
@@ -350,6 +350,7 @@ CREATE INDEX idx_events_issue_uid ON events(issue_uid) WHERE issue_uid IS NOT NU
 CREATE INDEX idx_events_issue_uid_id ON events(issue_uid, id) WHERE issue_uid IS NOT NULL;
 CREATE INDEX idx_events_moved_from ON events((payload::jsonb->>'from_project_uid'), (payload::jsonb->>'from_short_id')) WHERE type = 'issue.moved';
 CREATE INDEX idx_events_moved_from_id ON events((payload::jsonb->>'from_project_uid'), id) WHERE type = 'issue.moved';
+CREATE INDEX idx_events_claim_violated ON events(project_id, id) WHERE type = 'claim.violated';
 CREATE INDEX idx_events_project_moves ON events(project_id, id) WHERE type = 'issue.moved';
 CREATE INDEX idx_events_reset_from ON events((payload::jsonb->>'from_project_uid'), (payload::jsonb->>'from_short_id')) WHERE type = 'sync.reset_required';
 CREATE INDEX idx_events_reply_to ON events((payload::jsonb->>'reply_to_uid')) WHERE type = 'issue.commented' AND (payload::jsonb->>'reply_to_uid') IS NOT NULL;
@@ -378,6 +379,7 @@ CREATE TABLE api_tokens (
   created_at   TEXT NOT NULL DEFAULT to_char(now() AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),
   last_used_at TEXT,
   revoked_at   TEXT,
+  access       TEXT NOT NULL DEFAULT 'write',
   CHECK (length(token_hash) = 64),
   CHECK (length(trim(actor)) > 0),
   CHECK (actor <> 'bootstrap'),
@@ -506,7 +508,7 @@ CREATE TABLE federation_sync_status (
 
 CREATE TABLE issue_sync_bindings (
   id               BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
-  project_id       BIGINT NOT NULL UNIQUE REFERENCES projects(id) ON DELETE CASCADE,
+  project_id       BIGINT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
   provider         TEXT NOT NULL,
   source_key       TEXT NOT NULL,
   remote_id        TEXT NOT NULL,
@@ -523,6 +525,10 @@ CREATE TABLE issue_sync_bindings (
   CHECK (length(trim(display_name)) > 0),
   CHECK (interval_seconds > 0)
 );
+CREATE UNIQUE INDEX idx_issue_sync_bindings_identity
+  ON issue_sync_bindings(project_id, source_key);
+CREATE UNIQUE INDEX idx_issue_sync_bindings_provider
+  ON issue_sync_bindings(project_id, provider);
 CREATE INDEX idx_issue_sync_bindings_due
   ON issue_sync_bindings(enabled, project_id, interval_seconds);
 
@@ -641,6 +647,7 @@ CREATE TABLE issue_claims (
 CREATE UNIQUE INDEX uniq_issue_claims_live_issue
   ON issue_claims(issue_uid)
   WHERE released_at IS NULL;
+CREATE INDEX idx_issue_claims_issue ON issue_claims(issue_id);
 CREATE INDEX idx_issue_claims_project_issue
   ON issue_claims(project_id, issue_id, released_at);
 CREATE INDEX idx_issue_claims_timed_expiry
@@ -672,6 +679,7 @@ CREATE TABLE pending_claim_requests (
 CREATE UNIQUE INDEX uniq_pending_claim_active
   ON pending_claim_requests(issue_uid, holder_instance_uid, holder, client_kind)
   WHERE rejected_at IS NULL AND resolved_at IS NULL;
+CREATE INDEX idx_pending_claim_requests_issue ON pending_claim_requests(issue_id);
 
 -- ----------------------------------------------------------------------
 -- FTS surface: separate issue and comment documents with constant-cost writes.
@@ -684,10 +692,23 @@ CREATE TABLE issues_search (
 );
 CREATE INDEX idx_issues_search_tsv ON issues_search USING GIN(tsv);
 
+CREATE OR REPLACE FUNCTION kata_search_text(value text) RETURNS text LANGUAGE sql IMMUTABLE PARALLEL SAFE AS $$
+  SELECT translate(value, $punct$!"#$%&'()*+,-./:;<=>?@[\]^_`{|}~$punct$, repeat(' ', 32))
+$$;
+
+CREATE OR REPLACE FUNCTION kata_search_vector(value text) RETURNS tsvector
+LANGUAGE plpgsql COST 10000 IMMUTABLE STRICT SET search_path FROM CURRENT AS $$
+BEGIN
+  RETURN to_tsvector('kata_simple_unaccent', kata_search_text(value)) || strip(to_tsvector('kata_simple_unaccent', value));
+EXCEPTION WHEN program_limit_exceeded THEN
+  -- Keep documents that fit before schema 68 searchable by their original words.
+  RETURN to_tsvector('kata_simple_unaccent', value);
+END $$;
+
 CREATE OR REPLACE FUNCTION rebuild_issue_search(p_issue_id BIGINT) RETURNS void LANGUAGE plpgsql AS $$
 BEGIN
   INSERT INTO issues_search (issue_id, tsv)
-    SELECT id, to_tsvector('kata_simple_unaccent', title || ' ' || coalesce(body, ''))
+    SELECT id, kata_search_vector(title || ' ' || coalesce(body, ''))
     FROM issues WHERE id = p_issue_id
     ON CONFLICT (issue_id) DO UPDATE SET tsv = EXCLUDED.tsv;
 END $$;
@@ -705,7 +726,14 @@ CREATE TRIGGER issues_search_after_issue_update
   AFTER UPDATE OF title, body ON issues
   FOR EACH ROW EXECUTE FUNCTION issues_search_trigger_on_issue();
 
-CREATE INDEX idx_comments_search ON comments USING GIN (to_tsvector('kata_simple_unaccent', body));
+-- Stored so a search doesn't rebuild the vector of every matching comment.
+ALTER TABLE comments ADD COLUMN tsv tsvector GENERATED ALWAYS AS (kata_search_vector(body)) STORED;
+CREATE INDEX idx_comments_search ON comments USING GIN (tsv);
+
+-- Pad complete messages so trimming the cut word preserves the last whole word.
+CREATE INDEX idx_events_close_message_search ON events
+  USING GIN (kata_search_vector(regexp_replace(left((payload::jsonb ->> 'message') || ' ', 100001), '[^[:space:][:punct:]]*$', '')))
+  WHERE type = 'issue.closed' AND jsonb_typeof(payload::jsonb -> 'message') = 'string';
 
 -- ----------------------------------------------------------------------
 -- import_mappings: cross-source ID map, last (no FK targets above it).
@@ -726,6 +754,7 @@ CREATE TABLE import_mappings (
   observed_status_at TEXT,
   pending_event_uid  TEXT,
   remote_locator     TEXT,
+  source_snapshot       TEXT,
   UNIQUE(source, external_id, object_type, project_id),
   CHECK (length(trim(source)) > 0),
   CHECK (length(trim(external_id)) > 0),

@@ -9,6 +9,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/dbtest/syncfixture"
 )
 
 func checkIssueStatusNativeIntent(t *testing.T, store db.Storage, backend Backend) error {
@@ -32,7 +33,7 @@ func checkIssueStatusNativeIntent(t *testing.T, store db.Storage, backend Backen
 			binding, err := store.UpsertIssueSyncBinding(ctx, db.UpsertIssueSyncBindingParams{ProjectID: fixture.Project.ID, Provider: provider, SourceKey: provider + ":example-source", RemoteID: "example-source", DisplayName: "Example tasks", Config: jsontext.Value(config), IntervalSeconds: 60})
 			require.NoError(t, err)
 			if mode == "paused" {
-				_, err = store.DisableIssueSyncBinding(ctx, fixture.Project.ID)
+				_, err = syncfixture.DisableSingleIssueSyncBinding(ctx, store, fixture.Project.ID)
 				require.NoError(t, err)
 			}
 			mapping, err := store.UpsertImportMapping(ctx, db.ImportMappingParams{ProjectID: fixture.Project.ID, Source: binding.SourceKey, ExternalID: fixture.Issue.UID, ObjectType: "issue", IssueID: &fixture.Issue.ID})

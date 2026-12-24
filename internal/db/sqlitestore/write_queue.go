@@ -168,6 +168,7 @@ func (c queuedConnector) Driver() driver.Driver { return c.driver }
 // needs no lock.
 type queuedConn struct {
 	inner   sqliteConn
+	stmts   statementCache
 	queue   *writeQueue
 	inTx    bool
 	holding bool
@@ -237,6 +238,9 @@ func (c *queuedConn) ExecContext(ctx context.Context, query string, args []drive
 			return nil, err
 		}
 	}
+	if c.inTx {
+		return c.stmts.exec(ctx, c.inner, query, args)
+	}
 	return c.inner.ExecContext(ctx, query, args)
 }
 
@@ -247,6 +251,9 @@ func (c *queuedConn) QueryContext(ctx context.Context, query string, args []driv
 		if err := c.join(ctx); err != nil {
 			return nil, err
 		}
+	}
+	if c.inTx {
+		return c.stmts.query(ctx, c.inner, query, args)
 	}
 	return c.inner.QueryContext(ctx, query, args)
 }
@@ -276,6 +283,7 @@ func (c *queuedConn) join(ctx context.Context) error {
 }
 
 func (c *queuedConn) endTx() {
+	c.stmts.close()
 	c.inTx = false
 	if c.holding {
 		c.holding = false

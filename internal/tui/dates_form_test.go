@@ -145,7 +145,11 @@ func TestDatesFormWritesRelativeAndLocalTimeForms(t *testing.T) {
 func TestDatesFormOpensFromListAndDetail(t *testing.T) {
 	for _, view := range []viewID{viewList, viewDetail} {
 		h := newDatesHarness(t, map[string]string{"scheduled_on": "2026-11-02", "deadline_on": "2026-11-20T17:00"}, view)
+		h.m.list = h.m.list.armPendingPriority()
+		require.True(t, h.m.list.pendingPriority)
 		h.openForm()
+		assert.False(t, h.m.list.pendingPriority)
+		assert.Empty(t, h.m.list.status)
 		assert.Equal(t, "2026-11-02", h.m.input.fieldValue(fieldScheduled))
 		assert.Equal(t, "2026-11-20T17:00", h.m.input.fieldValue(fieldDeadline), "prefilled with the stored value, not a projection")
 	}

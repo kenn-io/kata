@@ -11,13 +11,14 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"go.kenn.io/kata/internal/daemon"
+	kitvec "go.kenn.io/kit/vector"
+
+	"go.kenn.io/kata/internal/daemon/search"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/pgstore"
 	"go.kenn.io/kata/internal/embedding"
 	"go.kenn.io/kata/internal/testenv"
 	"go.kenn.io/kata/internal/vector"
-	kitvec "go.kenn.io/kit/vector"
 )
 
 func TestVectorCatalogMigrationPreservesVectors(t *testing.T) {
@@ -122,7 +123,7 @@ func TestVectorCatalogMigrationPreservesVectors(t *testing.T) {
 	require.NoError(t, release())
 	release = nil
 	reconcileCtx, cancel := context.WithCancel(ctx)
-	reconciler := daemon.NewReconciler(upgraded, idx, embedder, daemon.ReconcilerConfig{BatchSize: 64, SweepEvery: time.Hour})
+	reconciler := search.NewReconciler(upgraded, idx, embedder, search.ReconcilerConfig{BatchSize: 64, SweepEvery: time.Hour})
 	done := make(chan error, 1)
 	go func() { done <- reconciler.Run(reconcileCtx) }()
 	t.Cleanup(func() {

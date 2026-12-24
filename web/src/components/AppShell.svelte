@@ -637,13 +637,14 @@
   // relationship filter, hides it, and so does a search its title does not
   // match.
   function filtersHideNewCard(filters: ShareableFilters, title: string): boolean {
-    const text = filters.text?.trim().toLowerCase()
+    const words = filters.text?.toLowerCase().split(/\s+/) ?? []
+    const lowerTitle = title.toLowerCase()
     return (
       (filters.status.length > 0 && filters.status.every((status) => status === 'closed')) ||
       filters.owner.length > 0 ||
       filters.label.length > 0 ||
       filters.relationship.length > 0 ||
-      (Boolean(text) && !title.toLowerCase().includes(text!))
+      words.some((word) => !lowerTitle.includes(word))
     )
   }
 
@@ -818,6 +819,7 @@
   })
 
   let githubRepository = $state('')
+  let importing = $state(false)
   let githubError = $state('')
   $effect(() => {
     void draftFenceGeneration
@@ -856,7 +858,7 @@
       !readOnly &&
       snapshot.capabilities.writable &&
       !scopedAuthority &&
-      ((!loading && emptyInbox) || firstDraft.trim() !== ''),
+      (((!loading || canMutate) && emptyInbox) || firstDraft.trim() !== ''),
   )
   let lastFirstDraftFence: number | undefined
   $effect(() => {
@@ -882,9 +884,10 @@
 
   async function importGitHub(): Promise<void> {
     githubError = ''
+    importing = true
     const generation = draftFenceGeneration
     try {
-      await onImportGitHub(githubRepository.trim())
+      await onImportGitHub(githubRepository.trim()).finally(() => (importing = false))
     } catch (error) {
       if (generation === draftFenceGeneration)
         githubError = error instanceof Error ? error.message : 'Could not import GitHub issues.'
@@ -1116,7 +1119,7 @@
             inline
             bind:draft={firstDraft}
             {mutationMessage}
-            disabled={mutationPending || loading || writeBlockedReason !== undefined}
+            disabled={mutationPending || writeBlockedReason !== undefined}
             {draftFenceGeneration}
             onClose={() => {}}
             onSubmit={writeFirstTask}
@@ -1152,7 +1155,7 @@
               <Button
                 size="sm"
                 label="Add"
-                disabled={mutationPending || loading || writeBlockedReason !== undefined}
+                disabled={mutationPending || writeBlockedReason !== undefined}
                 onclick={() => void onShowAround()}
               />
             </div>
@@ -1177,12 +1180,13 @@
                     aria-label="GitHub repository"
                     placeholder="dana/site"
                     bind:value={githubRepository}
-                    disabled={mutationPending}
+                    disabled={mutationPending || importing}
                   />
                   <Button
                     size="sm"
                     label="Bring in"
                     type="submit"
+                    busy={importing}
                     disabled={mutationPending || !githubRepository.trim()}
                   />
                 </form>
@@ -1421,6 +1425,7 @@
               <SearchSettings
                 postFetch={searchSettingsPostFetch}
                 {canAdministerDaemon}
+                writable={!readOnly && snapshot.capabilities.writable}
                 remoteHost={settingsHost}
               />
             {/key}

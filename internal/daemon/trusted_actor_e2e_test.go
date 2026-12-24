@@ -2,7 +2,6 @@ package daemon_test
 
 import (
 	"encoding/json"
-	"log/slog"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -13,9 +12,9 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/kata/internal/config"
-	"go.kenn.io/kata/internal/daemon"
+	"go.kenn.io/kata/internal/daemon/daemontest"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
-	"go.kenn.io/kata/internal/db/sqlitestore"
 	"go.kenn.io/kata/internal/testenv"
 )
 
@@ -30,10 +29,10 @@ func startTrustedProxyTestServer(t *testing.T, headerName string) *httptest.Serv
 	l, err := new(net.ListenConfig).Listen(t.Context(), "tcp", "127.0.0.1:0")
 	require.NoError(t, err)
 
-	d := openTestDB(t)
-	cfg := daemon.ServerConfig{
-		DB:        d.db,
-		StartedAt: d.now,
+	d := daemontest.OpenTestDB(t)
+	cfg := httpd.Config{
+		DB:        d.Db,
+		StartedAt: d.Now,
 		Auth: config.AuthConfig{
 			Proxy: config.ProxyConfig{
 				TrustedActorHeader:    headerName,
@@ -41,7 +40,7 @@ func startTrustedProxyTestServer(t *testing.T, headerName string) *httptest.Serv
 			},
 		},
 	}
-	srv := daemon.NewServer(cfg)
+	srv := testenv.NewServer(cfg)
 	t.Cleanup(func() { _ = srv.Close() })
 	ts := httptest.NewUnstartedServer(srv.Handler())
 	require.NoError(t, ts.Listener.Close())
@@ -51,64 +50,14 @@ func startTrustedProxyTestServer(t *testing.T, headerName string) *httptest.Serv
 	return ts
 }
 
-// bearerProxyOpts carries the per-test bearer policy for
-// startBearerProxyTestServer. Token is the static or bootstrap value
-// requireBearer compares the Authorization header against; identity-mode is
-// opt-in (RequireTokenIdentity must be true AND Token must be non-empty since
-// checkAuthStartup enforces that pairing, but Serve uses raw NewServer so the
-// constraint is also relied on by the tests below).
-type bearerProxyOpts struct {
-	Token                string
-	RequireTokenIdentity bool
-}
-
-// startBearerProxyTestServer is the sibling of startTrustedProxyTestServer
-// that also wires bearer auth. The two layers stack in production: requireBearer
-// runs first and admits/refuses; withTrustedProxyActor runs second and
-// overwrites the principal on trusted listeners. None of the original
-// trusted-proxy e2e tests exercise that stacking, so this helper exists to add
-// targeted coverage. Returns the server, the DB (so identity-mode tests can
-// mint DB tokens against the same store the daemon resolves through), and a
-// log capture so tests can assert on the slog warning emitted when a
-// trusted-proxy header overwrites an upstream bearer-derived principal.
-func startBearerProxyTestServer(t *testing.T, headerName string, auth bearerProxyOpts) (*httptest.Server, *sqlitestore.Store, *testenv.SyncBuffer) {
-	t.Helper()
-	l, err := new(net.ListenConfig).Listen(t.Context(), "tcp", "127.0.0.1:0")
-	require.NoError(t, err)
-
-	d := openTestDB(t)
-	logs := &testenv.SyncBuffer{}
-	cfg := daemon.ServerConfig{
-		DB:        d.db,
-		StartedAt: d.now,
-		Logger:    slog.New(slog.NewTextHandler(logs, &slog.HandlerOptions{Level: slog.LevelWarn})),
-		Auth: config.AuthConfig{
-			Token:                auth.Token,
-			RequireTokenIdentity: auth.RequireTokenIdentity,
-			Proxy: config.ProxyConfig{
-				TrustedActorHeader:    headerName,
-				TrustedProxyListeners: []string{l.Addr().String()},
-			},
-		},
-	}
-	srv := daemon.NewServer(cfg)
-	t.Cleanup(func() { _ = srv.Close() })
-	ts := httptest.NewUnstartedServer(srv.Handler())
-	require.NoError(t, ts.Listener.Close())
-	ts.Listener = l
-	ts.Start()
-	t.Cleanup(ts.Close)
-	return ts, d.db, logs
-}
-
 // trustedProxyCreateProject posts to /api/v1/projects with a path-free init
 // (name only) so the test does not need a git workspace on disk. Returns the
-// new project's rowid. The headers map is passed through to doReq so callers
+// new project's rowid. The headers map is passed through to DoReq so callers
 // can carry an X-Kata-Actor header on the setup call when token-identity mode
 // or trusted-proxy mode requires attribution.
 func trustedProxyCreateProject(t *testing.T, ts *httptest.Server, headers map[string]string) int64 {
 	t.Helper()
-	resp, raw := doReq(t, ts, "POST", "/api/v1/projects",
+	resp, raw := daemontest.DoReq(t, ts, "POST", "/api/v1/projects",
 		map[string]any{"name": "trusted-proxy-e2e", "actor": "user-a"}, headers)
 	require.Equalf(t, http.StatusOK, resp.StatusCode, "init project: %s", raw)
 	var body struct {
@@ -123,11 +72,11 @@ func trustedProxyCreateProject(t *testing.T, ts *httptest.Server, headers map[st
 
 // trustedProxyCreateIssue posts to /api/v1/projects/{id}/issues and returns
 // the new issue's short_id, which is the wire-format ref the close action
-// expects. Headers are forwarded to doReq so the call can carry the trusted
+// expects. Headers are forwarded to DoReq so the call can carry the trusted
 // actor header along with the body actor.
 func trustedProxyCreateIssue(t *testing.T, ts *httptest.Server, projectID int64, headers map[string]string) string {
 	t.Helper()
-	resp, raw := doReq(t, ts, "POST",
+	resp, raw := daemontest.DoReq(t, ts, "POST",
 		"/api/v1/projects/"+strconv.FormatInt(projectID, 10)+"/issues",
 		map[string]any{"actor": "setup", "title": "trusted proxy header e2e"}, headers)
 	require.Equalf(t, http.StatusOK, resp.StatusCode, "create issue: %s", raw)
@@ -143,24 +92,24 @@ func trustedProxyCreateIssue(t *testing.T, ts *httptest.Server, projectID int64,
 
 // TestTrustedProxyHeader_CreditsHeaderActor exercises the full pipeline:
 // withTrustedProxyActor turns the X-Kata-Actor header into a PrincipalTrustedProxy
-// on the trusted listener, attributedActor prefers the principal's actor over
+// on the trusted listener, AttributedActor prefers the principal's actor over
 // the request body's actor, and the close event row records the header value
 // rather than the body value.
 func TestTrustedProxyHeader_CreditsHeaderActor(t *testing.T) {
 	ts := startTrustedProxyTestServer(t, "X-Kata-Actor")
 
 	// Seed via the HTTP surface so the trusted-proxy principal is the
-	// only writer in scope. initProject (POST /api/v1/projects) does
-	// not call attributedActor, but the header is still applied by the
+	// only writer in scope. InitProject (POST /api/v1/projects) does
+	// not call AttributedActor, but the header is still applied by the
 	// middleware so passing it here is harmless and keeps the test
-	// uniform. createIssue does call attributedActor, so the header is
+	// uniform. createIssue does call AttributedActor, so the header is
 	// required for the seed issue to materialize.
 	projectID := trustedProxyCreateProject(t, ts, map[string]string{"X-Kata-Actor": "setup"})
 	issueRef := trustedProxyCreateIssue(t, ts, projectID,
 		map[string]string{"X-Kata-Actor": "setup"})
 
 	// The body carries actor="client-claim"; the trusted header carries
-	// "proxy-user". A passing test proves attributedActor preferred the
+	// "proxy-user". A passing test proves AttributedActor preferred the
 	// principal's actor over the body's.
 	body := map[string]any{
 		"actor":    "client-claim",
@@ -168,7 +117,7 @@ func TestTrustedProxyHeader_CreditsHeaderActor(t *testing.T) {
 		"message":  "verified end-to-end after the trusted proxy actor fix landed.",
 		"evidence": []map[string]any{{"type": "commit", "sha": "abc1234"}},
 	}
-	resp, raw := doReq(t, ts, "POST",
+	resp, raw := daemontest.DoReq(t, ts, "POST",
 		"/api/v1/projects/"+strconv.FormatInt(projectID, 10)+"/issues/"+issueRef+"/actions/close",
 		body, map[string]string{"X-Kata-Actor": "proxy-user"})
 	require.Equalf(t, http.StatusOK, resp.StatusCode, "close: %s", raw)
@@ -187,7 +136,7 @@ func TestTrustedProxyHeader_CreditsHeaderActor(t *testing.T) {
 // TestTrustedProxyHeader_MissingHeaderRejects verifies the negative path:
 // when the trusted listener is configured but the client omits the actor
 // header, withTrustedProxyActor installs PrincipalTrustedProxyAbsent and
-// ensureAttributedWriteAllowed rejects the write with actor_header_required.
+// EnsureAttributedWriteAllowed rejects the write with actor_header_required.
 // Without this guard a misconfigured proxy could silently let body-supplied
 // actor values through on a listener that callers expect to be header-attributed.
 func TestTrustedProxyHeader_MissingHeaderRejects(t *testing.T) {
@@ -203,15 +152,15 @@ func TestTrustedProxyHeader_MissingHeaderRejects(t *testing.T) {
 		"message": "should be rejected because the trusted header is missing.",
 		"source":  "tui",
 	}
-	resp, raw := doReq(t, ts, "POST",
+	resp, raw := daemontest.DoReq(t, ts, "POST",
 		"/api/v1/projects/"+strconv.FormatInt(projectID, 10)+"/issues/"+issueRef+"/actions/close",
 		body, nil) // no X-Kata-Actor on the close call
-	assertAPIError(t, resp.StatusCode, raw, http.StatusBadRequest, "actor_header_required")
+	daemontest.AssertAPIError(t, resp.StatusCode, raw, http.StatusBadRequest, "actor_header_required")
 }
 
 // TestTrustedProxyHeader_ReadsNotBlocked verifies that a header-less GET on a
 // trusted listener still returns 2xx. The middleware stores PrincipalTrustedProxyAbsent
-// for the read, but read handlers never call attributedActor, so the missing
+// for the read, but read handlers never call AttributedActor, so the missing
 // header must not reject the request.
 func TestTrustedProxyHeader_ReadsNotBlocked(t *testing.T) {
 	ts := startTrustedProxyTestServer(t, "X-Kata-Actor")
@@ -219,8 +168,8 @@ func TestTrustedProxyHeader_ReadsNotBlocked(t *testing.T) {
 	// GET /api/v1/health is a read with no actor and no required setup.
 	// On a trusted listener with no header, the middleware stores a
 	// trusted-but-absent principal; the health handler never calls
-	// attributedActor, so it must still return 200.
-	resp, raw := doReq(t, ts, "GET", "/api/v1/health", nil, nil)
+	// AttributedActor, so it must still return 200.
+	resp, raw := daemontest.DoReq(t, ts, "GET", "/api/v1/health", nil, nil)
 	require.Equal(t, http.StatusOK, resp.StatusCode, "body: %s", raw)
 }
 
@@ -243,7 +192,7 @@ func TestTrustedProxyHeader_ModeOffUnchanged(t *testing.T) {
 		"message": "mode off; body actor must be used.",
 		"source":  "tui",
 	}
-	resp, raw := doReq(t, ts, "POST",
+	resp, raw := daemontest.DoReq(t, ts, "POST",
 		"/api/v1/projects/"+strconv.FormatInt(projectID, 10)+"/issues/"+issueRef+"/actions/close",
 		body, map[string]string{"X-Kata-Actor": "should-be-ignored"})
 	require.Equal(t, http.StatusOK, resp.StatusCode, "body: %s", raw)
@@ -261,7 +210,7 @@ func TestTrustedProxyHeader_ModeOffUnchanged(t *testing.T) {
 
 // TestTrustedProxyHeader_TokenAdminForbidden pins the trusted-proxy boundary.
 // Project-operation authorization rejects token administration with 404
-// not_found before dispatch. The handler retains ensureTokenAdminAllowed as
+// not_found before dispatch. The handler retains EnsureTokenAdminAllowed as
 // a second check; a trusted actor header never grants token administration.
 func TestTrustedProxyHeader_TokenAdminForbidden(t *testing.T) {
 	ts := startTrustedProxyTestServer(t, "X-Kata-Actor")
@@ -270,7 +219,7 @@ func TestTrustedProxyHeader_TokenAdminForbidden(t *testing.T) {
 		"actor": "alice",
 		"name":  "test-token",
 	}
-	resp, raw := doReq(t, ts, "POST", "/api/v1/tokens",
+	resp, raw := daemontest.DoReq(t, ts, "POST", "/api/v1/tokens",
 		body, map[string]string{"X-Kata-Actor": "alice"})
 	require.Equal(t, http.StatusNotFound, resp.StatusCode, "body: %s", raw)
 
@@ -284,18 +233,18 @@ func TestTrustedProxyHeader_TokenAdminForbidden(t *testing.T) {
 		"trusted-proxy principals must not be allowed to mint or revoke tokens")
 
 	// And the same boundary holds for list and revoke.
-	resp, raw = doReq(t, ts, "GET", "/api/v1/tokens", nil,
+	resp, raw = daemontest.DoReq(t, ts, "GET", "/api/v1/tokens", nil,
 		map[string]string{"X-Kata-Actor": "alice"})
 	require.Equal(t, http.StatusNotFound, resp.StatusCode, "list body: %s", raw)
 
-	resp, raw = doReq(t, ts, "POST", "/api/v1/tokens/42/actions/revoke", nil,
+	resp, raw = daemontest.DoReq(t, ts, "POST", "/api/v1/tokens/42/actions/revoke", nil,
 		map[string]string{"X-Kata-Actor": "alice"})
 	require.Equal(t, http.StatusNotFound, resp.StatusCode, "revoke body: %s", raw)
 }
 
 // TestTrustedProxyHeader_TokenAdminForbiddenWithoutHeader pins the same
 // boundary for PrincipalTrustedProxyAbsent. Project-operation authorization
-// returns 404 not_found before dispatch, and ensureTokenAdminAllowed remains
+// returns 404 not_found before dispatch, and EnsureTokenAdminAllowed remains
 // a second check in the handler for both trusted-proxy principal variants.
 func TestTrustedProxyHeader_TokenAdminForbiddenWithoutHeader(t *testing.T) {
 	ts := startTrustedProxyTestServer(t, "X-Kata-Actor")
@@ -304,7 +253,7 @@ func TestTrustedProxyHeader_TokenAdminForbiddenWithoutHeader(t *testing.T) {
 		"actor": "alice",
 		"name":  "test-token",
 	}
-	resp, raw := doReq(t, ts, "POST", "/api/v1/tokens", body, nil)
+	resp, raw := daemontest.DoReq(t, ts, "POST", "/api/v1/tokens", body, nil)
 	require.Equal(t, http.StatusNotFound, resp.StatusCode, "body: %s", raw)
 
 	var env struct {
@@ -316,10 +265,10 @@ func TestTrustedProxyHeader_TokenAdminForbiddenWithoutHeader(t *testing.T) {
 	assert.Equal(t, "not_found", env.Error.Code,
 		"trusted-proxy absent principals must also be rejected from token admin")
 
-	resp, raw = doReq(t, ts, "GET", "/api/v1/tokens", nil, nil)
+	resp, raw = daemontest.DoReq(t, ts, "GET", "/api/v1/tokens", nil, nil)
 	require.Equal(t, http.StatusNotFound, resp.StatusCode, "list body: %s", raw)
 
-	resp, raw = doReq(t, ts, "POST", "/api/v1/tokens/42/actions/revoke", nil, nil)
+	resp, raw = daemontest.DoReq(t, ts, "POST", "/api/v1/tokens/42/actions/revoke", nil, nil)
 	require.Equal(t, http.StatusNotFound, resp.StatusCode, "revoke body: %s", raw)
 }
 
@@ -339,10 +288,10 @@ func TestTrustedProxyHeader_TUIBypassRequiresCloseValidation(t *testing.T) {
 		"reason": "done",
 		"source": "tui",
 	}
-	resp, raw := doReq(t, ts, "POST",
+	resp, raw := daemontest.DoReq(t, ts, "POST",
 		"/api/v1/projects/"+strconv.FormatInt(projectID, 10)+"/issues/"+issueRef+"/actions/close",
 		body, map[string]string{"X-Kata-Actor": "proxy-user"})
-	assertAPIError(t, resp.StatusCode, raw, http.StatusBadRequest, "validation")
+	daemontest.AssertAPIError(t, resp.StatusCode, raw, http.StatusBadRequest, "validation")
 }
 
 // TestTrustedProxyHeader_StaticBearerHeaderWins exercises the simplest
@@ -352,8 +301,8 @@ func TestTrustedProxyHeader_TUIBypassRequiresCloseValidation(t *testing.T) {
 // value credited as the actor (not the body actor, and not anything derived
 // from the bearer — static tokens have no associated actor).
 func TestTrustedProxyHeader_StaticBearerHeaderWins(t *testing.T) {
-	ts, _, logs := startBearerProxyTestServer(t, "X-Kata-Actor",
-		bearerProxyOpts{Token: "static-bearer"})
+	ts, _, logs := daemontest.StartBearerProxyTestServer(t, "X-Kata-Actor",
+		daemontest.BearerProxyOpts{Token: "static-bearer"})
 	authed := map[string]string{
 		"Authorization": "Bearer static-bearer",
 		"X-Kata-Actor":  "proxy-user",
@@ -368,7 +317,7 @@ func TestTrustedProxyHeader_StaticBearerHeaderWins(t *testing.T) {
 		"message":  "stacked bearer + proxy must credit the proxy-asserted header value.",
 		"evidence": []map[string]any{{"type": "commit", "sha": "abc1234"}},
 	}
-	resp, raw := doReq(t, ts, "POST",
+	resp, raw := daemontest.DoReq(t, ts, "POST",
 		"/api/v1/projects/"+strconv.FormatInt(projectID, 10)+"/issues/"+issueRef+"/actions/close",
 		body, authed)
 	require.Equalf(t, http.StatusOK, resp.StatusCode, "close: %s", raw)
@@ -396,8 +345,8 @@ func TestTrustedProxyHeader_StaticBearerHeaderWins(t *testing.T) {
 // fail with 400 actor_header_required (not 401 — bearer was fine — and not a
 // silent body-actor fallback).
 func TestTrustedProxyHeader_StaticBearerMissingHeaderRejects(t *testing.T) {
-	ts, _, _ := startBearerProxyTestServer(t, "X-Kata-Actor",
-		bearerProxyOpts{Token: "static-bearer"})
+	ts, _, _ := daemontest.StartBearerProxyTestServer(t, "X-Kata-Actor",
+		daemontest.BearerProxyOpts{Token: "static-bearer"})
 	authed := map[string]string{
 		"Authorization": "Bearer static-bearer",
 		"X-Kata-Actor":  "setup",
@@ -413,10 +362,10 @@ func TestTrustedProxyHeader_StaticBearerMissingHeaderRejects(t *testing.T) {
 		"source":  "tui",
 	}
 	// Same Authorization header, but no X-Kata-Actor.
-	resp, raw := doReq(t, ts, "POST",
+	resp, raw := daemontest.DoReq(t, ts, "POST",
 		"/api/v1/projects/"+strconv.FormatInt(projectID, 10)+"/issues/"+issueRef+"/actions/close",
 		body, map[string]string{"Authorization": "Bearer static-bearer"})
-	assertAPIError(t, resp.StatusCode, raw, http.StatusBadRequest, "actor_header_required")
+	daemontest.AssertAPIError(t, resp.StatusCode, raw, http.StatusBadRequest, "actor_header_required")
 }
 
 // TestTrustedProxyHeader_BadBearerStops401BeforeProxy verifies the middleware
@@ -426,8 +375,8 @@ func TestTrustedProxyHeader_StaticBearerMissingHeaderRejects(t *testing.T) {
 // middleware order in composition could quietly let the header through on
 // unauthenticated requests.
 func TestTrustedProxyHeader_BadBearerStops401BeforeProxy(t *testing.T) {
-	ts, _, _ := startBearerProxyTestServer(t, "X-Kata-Actor",
-		bearerProxyOpts{Token: "static-bearer"})
+	ts, _, _ := daemontest.StartBearerProxyTestServer(t, "X-Kata-Actor",
+		daemontest.BearerProxyOpts{Token: "static-bearer"})
 
 	// Setup uses the right bearer so we have something to close.
 	authed := map[string]string{
@@ -445,13 +394,13 @@ func TestTrustedProxyHeader_BadBearerStops401BeforeProxy(t *testing.T) {
 		"message": "wrong bearer must reject before the proxy header is considered.",
 		"source":  "tui",
 	}
-	resp, raw := doReq(t, ts, "POST",
+	resp, raw := daemontest.DoReq(t, ts, "POST",
 		"/api/v1/projects/"+strconv.FormatInt(projectID, 10)+"/issues/"+issueRef+"/actions/close",
 		body, map[string]string{
 			"Authorization": "Bearer wrong-bearer",
 			"X-Kata-Actor":  "proxy-user",
 		})
-	assertAPIError(t, resp.StatusCode, raw, http.StatusForbidden, "auth_invalid")
+	daemontest.AssertAPIError(t, resp.StatusCode, raw, http.StatusForbidden, "auth_invalid")
 }
 
 // TestTrustedProxyHeader_DBTokenIdentityHeaderOverwrites exercises the
@@ -463,8 +412,8 @@ func TestTrustedProxyHeader_BadBearerStops401BeforeProxy(t *testing.T) {
 // "bob" (token), not "client-claim" (body). Pin this so a future change that
 // reverses the precedence (or silently merges the two principals) fails here.
 func TestTrustedProxyHeader_DBTokenIdentityHeaderOverwrites(t *testing.T) {
-	ts, store, logs := startBearerProxyTestServer(t, "X-Kata-Actor",
-		bearerProxyOpts{Token: "bootstrap-token", RequireTokenIdentity: true})
+	ts, store, logs := daemontest.StartBearerProxyTestServer(t, "X-Kata-Actor",
+		daemontest.BearerProxyOpts{Token: "bootstrap-token", RequireTokenIdentity: true})
 
 	// Mint a DB-registered token for "bob" so requireIdentityBearer sets
 	// PrincipalDBToken on his requests.
@@ -493,7 +442,7 @@ func TestTrustedProxyHeader_DBTokenIdentityHeaderOverwrites(t *testing.T) {
 		"message":  "DB-token identity + proxy header: the header must overwrite the DB identity.",
 		"evidence": []map[string]any{{"type": "commit", "sha": "abc1234"}},
 	}
-	resp, raw := doReq(t, ts, "POST",
+	resp, raw := daemontest.DoReq(t, ts, "POST",
 		"/api/v1/projects/"+strconv.FormatInt(projectID, 10)+"/issues/"+issueRef+"/actions/close",
 		body, map[string]string{
 			"Authorization": "Bearer " + bobPlain,
@@ -520,4 +469,55 @@ func TestTrustedProxyHeader_DBTokenIdentityHeaderOverwrites(t *testing.T) {
 	assert.Contains(t, out, "trusted-proxy header overwriting upstream principal")
 	assert.Contains(t, out, "upstream_kind=db_token",
 		"the close request used a DB token; that kind must appear in at least one warning")
+}
+
+// A trusted-proxy header names the actor but cannot lift a read-only token's
+// access: creates and closes still answer 403 token_read_only.
+func TestTrustedProxyHeader_ReadOnlyDBTokenStaysReadOnly(t *testing.T) {
+	ts, store, _ := daemontest.StartBearerProxyTestServer(t, "X-Kata-Actor",
+		daemontest.BearerProxyOpts{Token: "bootstrap-token", RequireTokenIdentity: true})
+	viewerPlain := "viewer-db-token"
+	_, _, err := store.CreateAPIToken(t.Context(), db.CreateAPITokenParams{
+		PlaintextToken: viewerPlain,
+		Actor:          "viewer",
+		AdminActor:     db.BootstrapActor,
+		Access:         db.APITokenAccessRead,
+	})
+	require.NoError(t, err)
+	setup := map[string]string{"Authorization": "Bearer bootstrap-token", "X-Kata-Actor": "setup"}
+	projectID := trustedProxyCreateProject(t, ts, setup)
+	issueRef := trustedProxyCreateIssue(t, ts, projectID, setup)
+	viewer := map[string]string{"Authorization": "Bearer " + viewerPlain, "X-Kata-Actor": "alice"}
+
+	resp, raw := daemontest.DoReq(t, ts, "POST",
+		"/api/v1/projects/"+strconv.FormatInt(projectID, 10)+"/issues",
+		map[string]any{"actor": "alice", "title": "proxied write"}, viewer)
+	daemontest.AssertAPIError(t, resp.StatusCode, raw, http.StatusForbidden, "token_read_only")
+
+	resp, raw = daemontest.DoReq(t, ts, "POST",
+		"/api/v1/projects/"+strconv.FormatInt(projectID, 10)+"/issues/"+issueRef+"/actions/close",
+		map[string]any{"actor": "alice", "reason": "done", "message": "closing through the proxy as a read-only viewer"},
+		viewer)
+	daemontest.AssertAPIError(t, resp.StatusCode, raw, http.StatusForbidden, "token_read_only")
+
+	resp, raw = daemontest.DoReq(t, ts, "GET",
+		"/api/v1/projects/"+strconv.FormatInt(projectID, 10)+"/issues/"+issueRef, nil, viewer)
+	require.Equalf(t, http.StatusOK, resp.StatusCode, "read: %s", raw)
+	assert.Contains(t, string(raw), `"status":"open"`)
+
+	// Reads keep the token's own actor, so the header cannot pick whose
+	// projects the token sees.
+	resp, raw = daemontest.DoReq(t, ts, "GET", "/api/v1/instance", nil, viewer)
+	require.Equalf(t, http.StatusOK, resp.StatusCode, "instance: %s", raw)
+	var instance struct {
+		Auth struct {
+			Kind   string `json:"kind"`
+			Actor  string `json:"actor"`
+			Access string `json:"access"`
+		} `json:"auth"`
+	}
+	require.NoError(t, json.Unmarshal(raw, &instance), string(raw))
+	assert.Equal(t, "db_token", instance.Auth.Kind)
+	assert.Equal(t, "viewer", instance.Auth.Actor)
+	assert.Equal(t, "read", instance.Auth.Access)
 }

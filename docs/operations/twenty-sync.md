@@ -1,7 +1,7 @@
 ---
 title: Twenty sync
 description: Mirror Twenty workspace tasks into native Kata issues with self-hosted support and optional two-way status sync.
-last_edited: 2026-12-10
+last_edited: 2026-12-23
 ---
 
 # Twenty sync
@@ -26,7 +26,7 @@ kata sync twenty status
 The binding must be enabled for a new publication. Only the initial title and
 body are sent. Twenty then owns the imported content: the next ordinary sync
 updates the same Kata issue UID, with the existing source formatting and
-source-newer rules. Upstream changes normally replace local edits; see the [recovery exception](../reference/cli.md#publish-a-native-issue). Publishing preserves
+source-newer rules. The first newer Twenty version can replace local edits unless a sync has already read the issue unchanged; see the [recovery exception](../reference/cli.md#publish-a-native-issue). Publishing preserves
 the binding's one-way or two-way status setting and adds no second binding.
 
 The daemon API key needs task-create access in the bound workspace. The live task schema must accept the configured open status and `bodyV2` Markdown. Required custom fields without defaults prevent publishing because this command does not supply custom fields.
@@ -90,9 +90,9 @@ is the source. Once saved, a binding's API origin and workspace UUID cannot
 change. If you rotate the key to a different workspace, sync fails before any
 import or status write, even if both workspaces share the same origin.
 
-Each native Kata project can have only one external issue-sync binding. Twenty,
-Plane, Notion, and GitHub bindings cannot replace each other, even after you
-disable one. To sync another source, use another Kata project. If you use
+A native Kata project can have one binding per provider. Twenty can sync
+alongside Plane, Notion, and GitHub. To sync a second Twenty source, use another
+Kata project, even if the original binding is disabled. If you use
 federation spokes, they receive imports from their hub, and you enable Twenty
 sync on the hub.
 
@@ -144,9 +144,12 @@ polling rather than an atomic Twenty snapshot.
 | Source timestamps | UTC timestamps normalized to persisted milliseconds. |
 
 Kata does not map external member identities to local users automatically.
-Title, body, and owner update only when Twenty's timestamps are strictly newer
-than the native issue, and equal or older imports keep your local scalar edits.
-Imported priority is unset, so a newer content import clears any local priority.
+
+Kata compares the title, body, owner, and one-way status with the last values it saw in Twenty. A field you changed only in Kata keeps your value. A local comment or label doesn't block a Twenty edit or close. If both sides change the same field, Twenty wins, except that a reopen in Kata made after Twenty closed the issue keeps the issue open. In one-way mode, editing a completed task in Twenty after you reopen its issue in Kata leaves the issue open.
+
+After upgrading to schema 67, one sync that finds an issue unchanged saves Twenty's current values, so the next Twenty update keeps your edits to fields it didn't change. If the first sync already finds a newer version, that version supplies the title, body, owner, and one-way status, and can replace local edits to them.
+
+Twenty sync sends no priority, so a priority you set in Kata stays.
 Changing the title prefix refreshes source-owned titles at the same source
 version while keeping local title edits. The source label can refresh on its
 own, and local labels stay intact. Ordinary external-root ownership protections

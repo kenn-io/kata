@@ -116,6 +116,10 @@ var (
 	// Force on the only remaining alias for a project.
 	ErrAliasIsLast = errors.New("alias is the last alias for its project")
 
+	// ErrProjectNameExists is returned when a rename asks for a name that
+	// another active or archived project holds.
+	ErrProjectNameExists = errors.New("project name already exists")
+
 	// ErrProjectMergeSameProject is returned when source and target are the
 	// same project row.
 	ErrProjectMergeSameProject = errors.New("cannot merge a project into itself")
@@ -182,8 +186,13 @@ var (
 	ErrIssueSyncAlreadyRunning = errors.New("issue sync already running")
 
 	// ErrIssueSyncProjectAlreadyBound is returned when a project is already
-	// bound to a different provider source.
-	ErrIssueSyncProjectAlreadyBound = errors.New("issue sync project already bound")
+	// bound to a different source for the same provider.
+	ErrIssueSyncProjectAlreadyBound = errors.New("issue sync provider already bound to another source")
+
+	// ErrIssueSyncSourceInUse is returned when another binding on the project
+	// already has the source key. Import mappings name a source by project and
+	// source key only, so two bindings cannot share one.
+	ErrIssueSyncSourceInUse = errors.New("another issue sync binding on this project already uses this source")
 
 	// ErrIssueSyncFederationBinding is returned when issue sync conflicts with
 	// a federation spoke binding. Issue sync may run on federation hubs.

@@ -11,6 +11,7 @@ type StatusObservation struct {
 	ClosedAt     *time.Time
 	Version      time.Time
 	Locator      string
+	Archived     bool
 	// SourceOnly reports a verified read of a read-only item in a two-way
 	// binding. Its current state supersedes the exact pending local edit.
 	SourceOnly bool

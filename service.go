@@ -20,9 +20,16 @@ import (
 	"sync"
 	"time"
 
+	"go.kenn.io/kit/embedlocal"
+
+	"go.kenn.io/kata/internal/api"
 	clientpkg "go.kenn.io/kata/internal/client"
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/daemon"
+	"go.kenn.io/kata/internal/daemon/eventapi"
+	"go.kenn.io/kata/internal/daemon/httpd"
+	"go.kenn.io/kata/internal/daemon/search"
+	"go.kenn.io/kata/internal/daemon/sweep"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/pgstore"
 	"go.kenn.io/kata/internal/db/storeopen"
@@ -42,7 +49,6 @@ import (
 	"go.kenn.io/kata/internal/todoistsync"
 	"go.kenn.io/kata/internal/twentysync"
 	"go.kenn.io/kata/internal/vector"
-	"go.kenn.io/kit/embedlocal"
 )
 
 // PostgresSchemaMode controls how a PostgreSQL-backed service treats its
@@ -295,10 +301,10 @@ type serviceDeps struct {
 // Service is a mountable Kata HTTP application and its owned lifecycle.
 type Service struct {
 	store                  db.Storage
-	embeddingReconciler    *daemon.Reconciler
-	server                 *daemon.Server
-	broadcaster            *daemon.EventBroadcaster
-	publish                daemon.EventPublisher
+	embeddingReconciler    *search.Reconciler
+	server                 *httpd.Server
+	broadcaster            *httpd.EventBroadcaster
+	publish                httpd.EventPublisher
 	federationWake         *federation.WakeQueue
 	federationRetries      *federation.SyncRetries
 	gitHubSyncWake         chan struct{}
@@ -509,12 +515,12 @@ func newService(ctx context.Context, cfg Config, deps serviceDeps) (*Service, er
 	}
 	// The service outlives New's ctx; Close cancels this lifetime root.
 	lifetimeCtx, lifetimeCancel := context.WithCancel(context.Background())
-	broadcaster := daemon.NewEventBroadcaster()
+	broadcaster := httpd.NewEventBroadcaster()
 	hookSink := hooks.NewNoop()
-	publisher := daemon.NewEventPublisher(broadcaster, hookSink)
-	var reconciler *daemon.Reconciler
+	publisher := httpd.NewEventPublisher(broadcaster, hookSink)
+	var reconciler *search.Reconciler
 	if index != nil && embedder != nil {
-		reconciler = daemon.NewConfiguredEmbeddingReconciler(store, index, embedder, cfg.Embeddings, publisher, nil, federationCredentials, federation.EmbeddingProducerConnected, federation.EmbeddingProducerAuthorized, cfg.EmbeddingProjectAllowed)
+		reconciler = search.NewConfiguredEmbeddingReconciler(store, index, embedder, cfg.Embeddings, publisher, nil, federationCredentials, federation.EmbeddingProducerConnected, federation.EmbeddingProducerAuthorized, cfg.EmbeddingProjectAllowed)
 	}
 	federationWake := federation.NewWakeQueue()
 	gitHubSyncWake := make(chan struct{}, 1)
@@ -642,18 +648,18 @@ func newService(ctx context.Context, cfg Config, deps serviceDeps) (*Service, er
 		gitLabSyncFetcher = gitlabsync.NewHTTPFetcher(gitlabsync.HTTPFetcherConfig{Credentials: gitlabsync.NewCredentialResolver(gitLabSyncConfig, nil)})
 	}
 	gitLabSyncProgress := issuesync.NewProgressTracker()
-	var hostAccess daemon.HostAccessController
+	var hostAccess httpd.HostAccessController
 	if cfg.Access != nil {
 		hostAccess = hostAccessControllerAdapter{controller: cfg.Access}
 	}
-	var hostFederationAccess daemon.HostFederationAccessController
+	var hostFederationAccess httpd.HostFederationAccessController
 	if cfg.FederationAccess != nil {
 		hostFederationAccess = hostFederationAccessControllerAdapter{
 			controller: cfg.FederationAccess,
 		}
 	}
 	federationRetries := federation.NewSyncRetries()
-	serverConfig := daemon.ServerConfig{
+	serverConfig := httpd.Config{
 		DB:            store,
 		EmbeddingsOff: cfg.Embeddings.Off,
 		Embedder:      embedder, VectorIndex: index, EmbeddingUnavailableReason: unavailable,
@@ -719,14 +725,14 @@ func newService(ctx context.Context, cfg Config, deps serviceDeps) (*Service, er
 		HostAccess:                hostAccess,
 		TrustCallerAuthentication: cfg.Auth.TrustCallerAuthentication,
 		HostFederationAccess:      hostFederationAccess,
-		EmbeddingProfile:          daemon.EmbeddingProfile(cfg.Profile),
+		EmbeddingProfile:          httpd.EmbeddingProfile(cfg.Profile),
 		Logger:                    logger,
 	}
 	if controller, ok := cfg.FederationAccess.(FederationReferenceAccessController); ok {
-		serverConfig.AuthorizeFederationReference = func(ctx context.Context, tx db.Transaction, route, peer daemon.HostFederationAccessRequest) error {
+		serverConfig.AuthorizeFederationReference = func(ctx context.Context, tx db.Transaction, route, peer httpd.HostFederationAccessRequest) error {
 			err := controller.AuthorizeFederationReference(ctx, tx, publicFederationRequest(route), publicFederationRequest(peer))
 			if errors.Is(err, ErrAccessDenied) {
-				return errors.Join(daemon.ErrHostAccessDenied, err)
+				return errors.Join(httpd.ErrHostAccessDenied, err)
 			}
 			return err
 		}
@@ -796,8 +802,8 @@ func newService(ctx context.Context, cfg Config, deps serviceDeps) (*Service, er
 func newMCPEventsService(
 	ctx context.Context,
 	cfg MCPEventsConfig,
-	server daemon.ServerConfig,
-	broadcaster *daemon.EventBroadcaster,
+	server httpd.Config,
+	broadcaster *httpd.EventBroadcaster,
 	webhook *mcpevents.WebhookClient,
 	logger *slog.Logger,
 ) *mcpevents.Service {
@@ -811,11 +817,11 @@ func newMCPEventsService(
 	service, err := mcpevents.NewService(ctx, mcpevents.ServiceConfig{
 		Store:          server.DB,
 		Keys:           keys,
-		Authority:      daemon.NewMCPEventsAuthority(server),
+		Authority:      eventapi.NewMCPEventsAuthority(server),
 		Webhook:        webhook,
 		MaxTTL:         cfg.MaxTTL,
 		RefuseNoExpiry: cfg.RefuseNoExpiry,
-		Broadcaster:    daemon.NewMCPEventsSubscriber(broadcaster),
+		Broadcaster:    eventapi.NewMCPEventsSubscriber(broadcaster),
 	})
 	if err != nil {
 		logger.Error("kata MCP Events disabled", "err", err)
@@ -906,15 +912,15 @@ func (s *Service) serveHTTP(w http.ResponseWriter, r *http.Request) {
 	s.mu.Unlock()
 	defer s.handlerWG.Done()
 
-	requestCtx, cancel := context.WithCancel(r.Context())
-	stopLifetimeCancel := context.AfterFunc(lifetimeCtx, cancel)
+	requestCtx, cancel := context.WithCancelCause(r.Context())
+	stopLifetimeCancel := context.AfterFunc(lifetimeCtx, func() { cancel(api.ErrShuttingDown) })
 	defer func() {
 		stopLifetimeCancel()
-		cancel()
+		cancel(nil)
 	}()
 	if principal, ok := principalFromContext(requestCtx); s.hostAccessEnabled && ok {
-		requestCtx = daemon.WithPrincipal(requestCtx, daemon.Principal{
-			Kind: daemon.PrincipalHost, Subject: principal.Subject, Actor: principal.Actor,
+		requestCtx = httpd.WithPrincipal(requestCtx, httpd.Principal{
+			Kind: httpd.PrincipalHost, Subject: principal.Subject, Actor: principal.Actor,
 		})
 	}
 	s.server.Handler().ServeHTTP(w, r.WithContext(requestCtx))
@@ -940,35 +946,35 @@ type hostFederationAccessControllerAdapter struct {
 
 func (a hostFederationAccessControllerAdapter) AuthorizeFederation(
 	ctx context.Context,
-	request daemon.HostFederationAccessRequest,
-) (daemon.HostFederationAccessDecision, error) {
+	request httpd.HostFederationAccessRequest,
+) (httpd.HostFederationAccessDecision, error) {
 	if a.controller == nil {
-		return daemon.HostFederationAccessDecision{}, nil
+		return httpd.HostFederationAccessDecision{}, nil
 	}
 	decision, err := a.controller.AuthorizeFederation(ctx, publicFederationRequest(request))
 	if errors.Is(err, ErrAccessDenied) {
-		return daemon.HostFederationAccessDecision{}, daemon.ErrHostAccessDenied
+		return httpd.HostFederationAccessDecision{}, httpd.ErrHostAccessDenied
 	}
 	if errors.Is(err, ErrFederationAdmissionLimited) {
-		return daemon.HostFederationAccessDecision{}, daemon.ErrHostFederationAdmissionLimited
+		return httpd.HostFederationAccessDecision{}, httpd.ErrHostFederationAdmissionLimited
 	}
 	if err != nil {
-		return daemon.HostFederationAccessDecision{}, err
+		return httpd.HostFederationAccessDecision{}, err
 	}
 	var transactionFence db.TransactionFence
 	if decision.TransactionFence != nil {
 		transactionFence = func(ctx context.Context, transaction db.Transaction) error {
 			err := decision.TransactionFence(ctx, transaction)
 			if errors.Is(err, ErrAccessDenied) {
-				return errors.Join(daemon.ErrHostAccessDenied, err)
+				return errors.Join(httpd.ErrHostAccessDenied, err)
 			}
 			return err
 		}
 	}
-	return daemon.HostFederationAccessDecision{TransactionFence: transactionFence}, nil
+	return httpd.HostFederationAccessDecision{TransactionFence: transactionFence}, nil
 }
 
-func publicFederationRequest(request daemon.HostFederationAccessRequest) FederationAccessRequest {
+func publicFederationRequest(request httpd.HostFederationAccessRequest) FederationAccessRequest {
 	return FederationAccessRequest{
 		Enrollment: publicFederationEnrollment(request.Enrollment, request.EnrollmentProjectUID),
 		Project:    publicProject(request.Project),
@@ -981,10 +987,10 @@ func publicFederationRequest(request daemon.HostFederationAccessRequest) Federat
 
 func (a hostAccessControllerAdapter) Authorize(
 	ctx context.Context,
-	request daemon.HostAccessRequest,
-) (daemon.HostAccessDecision, error) {
+	request httpd.HostAccessRequest,
+) (httpd.HostAccessDecision, error) {
 	if a.controller == nil {
-		return daemon.HostAccessDecision{}, nil
+		return httpd.HostAccessDecision{}, nil
 	}
 	decision, err := a.controller.Authorize(ctx, AccessRequest{
 		Principal: Principal{Subject: request.Subject, Actor: request.Actor},
@@ -1003,17 +1009,17 @@ func (a hostAccessControllerAdapter) Authorize(
 		},
 	})
 	if errors.Is(err, ErrAccessDenied) {
-		return daemon.HostAccessDecision{}, daemon.ErrHostAccessDenied
+		return httpd.HostAccessDecision{}, httpd.ErrHostAccessDenied
 	}
 	if err != nil {
-		return daemon.HostAccessDecision{}, err
+		return httpd.HostAccessDecision{}, err
 	}
 	var revalidate func(context.Context) error
 	if decision.Lease != nil {
 		revalidate = func(ctx context.Context) error {
 			err := decision.Lease.Revalidate(ctx)
 			if errors.Is(err, ErrAccessDenied) {
-				return errors.Join(daemon.ErrHostAccessDenied, err)
+				return errors.Join(httpd.ErrHostAccessDenied, err)
 			}
 			return err
 		}
@@ -1023,12 +1029,12 @@ func (a hostAccessControllerAdapter) Authorize(
 		transactionFence = func(ctx context.Context, transaction db.Transaction) error {
 			err := decision.TransactionFence(ctx, transaction)
 			if errors.Is(err, ErrAccessDenied) {
-				return errors.Join(daemon.ErrHostAccessDenied, err)
+				return errors.Join(httpd.ErrHostAccessDenied, err)
 			}
 			return err
 		}
 	}
-	return daemon.HostAccessDecision{
+	return httpd.HostAccessDecision{
 		Revalidate: revalidate, TransactionFence: transactionFence,
 	}, nil
 }
@@ -1098,13 +1104,13 @@ func (s *Service) runWorkers(ctx context.Context, selection workerSelection) err
 		close(done)
 		s.mu.Unlock()
 	}()
-	forwardFederationWakes := daemon.SubscribeFederationWakes(s.broadcaster, s.store, s.federationWake.WakeProject, s.federationWake.WakeAll)
+	forwardFederationWakes := httpd.SubscribeFederationWakes(s.broadcaster, s.store, s.federationWake.WakeProject, s.federationWake.WakeAll)
 	federationWakeDone := make(chan struct{})
 	go func() {
 		defer close(federationWakeDone)
 		forwardFederationWakes(runCtx)
 	}()
-	embeddingSub := s.broadcaster.Subscribe(daemon.SubFilter{})
+	embeddingSub := s.broadcaster.Subscribe(httpd.SubFilter{})
 	embeddingWakeDone := make(chan struct{})
 	go func() {
 		defer close(embeddingWakeDone)
@@ -1116,7 +1122,7 @@ func (s *Service) runWorkers(ctx context.Context, selection workerSelection) err
 				if !ok {
 					return
 				}
-				if msg.Kind == daemon.StreamKindEvent && s.embeddingReconciler != nil {
+				if msg.Kind == httpd.StreamKindEvent && s.embeddingReconciler != nil {
 					s.embeddingReconciler.Wake()
 				}
 			}
@@ -1293,15 +1299,15 @@ func (s *Service) serviceWorkers() []namedWorker {
 			return nil
 		},
 	})
-	sweeper := daemon.NewTimedClaimSweeper(s.store, s.publish)
+	sweeper := sweep.NewTimedClaimSweeper(s.store, s.publish)
 	sweeper.OnError = func(err error) {
 		s.logger.Error("kata timed-claim worker", "err", err)
 	}
-	dueNotificationSweeper := daemon.NewDueNotificationSweeper(s.store, s.publish, s.defaultTimezone)
+	dueNotificationSweeper := sweep.NewDueNotificationSweeper(s.store, s.publish, s.defaultTimezone)
 	dueNotificationSweeper.OnError = func(err error) {
 		s.logger.Error("kata due-notification worker", "err", err)
 	}
-	assignmentSweeper := daemon.NewAssignmentSweeper(s.store, s.publish)
+	assignmentSweeper := sweep.NewAssignmentSweeper(s.store, s.publish)
 	assignmentSweeper.OnError = func(err error) {
 		s.logger.Error("kata assignment-expiry worker", "err", err)
 	}

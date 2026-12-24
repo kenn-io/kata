@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -15,11 +16,14 @@ import (
 	"github.com/danielgtaylor/huma/v2"
 	"github.com/stretchr/testify/require"
 	"golang.org/x/mod/semver"
+
+	"go.kenn.io/kata/internal/daemon/httpd"
 )
 
 func TestCheckAPIVersionRecord(t *testing.T) {
 	const a = `{"info":{"version":""},"paths":{"/a":{}}}`
 	const b = `{"info":{"version":""},"paths":{"/b":{}}}`
+	const ab = `{"info":{"version":""},"paths":{"/a":{},"/b":{}}}`
 	const hashA = "a796a0b24a661cae44ecfaf054e4e53ee32d80f219424fb40c319a1d036aba5f"
 	const hashB = "95abbaa7a1794b458dae61670a105f01339b2978a65310dc6575f987536650c9"
 	const summaryA = "Add route\n"
@@ -27,20 +31,23 @@ func TestCheckAPIVersionRecord(t *testing.T) {
 	marker := func(version, hash, summary string) string {
 		return fmt.Sprintf("%s.%s.%x.sha256", version, hash, sha256.Sum256([]byte(summary)))
 	}
+	recordA := marker("0.45.0", hashA, summaryA)
 	for _, tc := range []struct {
 		name, doc, version string
-		markers            []string
+		markers, base      []string
 		contains           []string
 		summary            string
 	}{
-		{"collision", a, "0.45.0", []string{marker("0.45.0", hashA, summaryA), marker("0.45.0", hashB, summaryB)}, []string{"0.46.0", marker("0.45.0", hashA, summaryA), marker("0.45.0", hashB, summaryB), "feature minimum"}, ""},
-		{"historical collision", b, "0.46.0", []string{marker("0.45.0", hashA, summaryA), marker("0.45.0", hashB, summaryB), marker("0.46.0", hashB, summaryA)}, []string{"0.45.0", "0.47.0"}, ""},
-		{"matching contracts with different summaries", a, "0.45.0", []string{marker("0.45.0", hashA, summaryA), marker("0.45.0", hashA, summaryB)}, nil, ""},
-		{"stale", b, "0.45.0", []string{marker("0.45.0", hashA, summaryA)}, []string{"not yet on origin/main", hashB, "0.46.0"}, ""},
-		{"next recorded", b, "0.46.0", []string{marker("0.45.0", hashA, summaryA), marker("0.46.0", hashB, summaryB)}, nil, ""},
-		{"older matching", a, "0.45.0", []string{marker("0.45.0", hashA, summaryA), marker("0.46.0", hashB, summaryB)}, []string{"0.47.0"}, ""},
-		{"missing", a, "0.45.0", nil, []string{hashA, "sha256sum"}, ""},
-		{"multiline summary", a, "0.45.0", []string{marker("0.45.0", hashA, "Add route\nAdd field\n")}, []string{"one-line summary"}, "Add route\nAdd field\n"},
+		{"collision", a, "0.45.0", []string{recordA, marker("0.45.0", hashB, summaryB)}, nil, []string{"0.46.0", recordA, marker("0.45.0", hashB, summaryB), "feature minimum", "delete this branch's marker"}, ""},
+		{"historical collision", b, "0.46.0", []string{recordA, marker("0.45.0", hashB, summaryB), marker("0.46.0", hashB, summaryA)}, nil, []string{"0.45.0", "0.47.0"}, ""},
+		{"matching contracts with different summaries", a, "0.45.0", []string{recordA, marker("0.45.0", hashA, summaryB)}, nil, nil, ""},
+		{"new record matches", a, "0.45.0", []string{recordA}, []string{}, nil, ""},
+		{"new record has stale digest", ab, "0.45.0", []string{recordA}, []string{}, []string{fmt.Sprintf("%x", sha256.Sum256([]byte(ab)))}, ""},
+		{"additive change keeps the version", ab, "0.45.0", []string{recordA}, []string{recordA}, nil, ""},
+		{"next recorded", b, "0.46.0", []string{recordA, marker("0.46.0", hashB, summaryB)}, nil, nil, ""},
+		{"older matching", a, "0.45.0", []string{recordA, marker("0.46.0", hashB, summaryB)}, nil, []string{"0.47.0"}, ""},
+		{"missing", a, "0.45.0", nil, nil, []string{hashA, "sha256sum"}, ""},
+		{"multiline summary", a, "0.45.0", []string{marker("0.45.0", hashA, "Add route\nAdd field\n")}, nil, []string{"one-line summary"}, "Add route\nAdd field\n"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := t.TempDir()
@@ -51,7 +58,7 @@ func TestCheckAPIVersionRecord(t *testing.T) {
 				}
 				require.NoError(t, os.WriteFile(filepath.Join(dir, name), []byte(cmp.Or(tc.summary, summary)), 0600))
 			}
-			err := checkAPIVersionRecord(dir, tc.version, []byte(tc.doc))
+			err := checkAPIVersionRecord(dir, tc.version, []byte(tc.doc), tc.base)
 			if len(tc.contains) == 0 {
 				require.NoError(t, err)
 				return
@@ -66,10 +73,13 @@ func TestCheckAPIVersionRecord(t *testing.T) {
 func TestAPISchemaVersionMatchesRecordedContract(t *testing.T) {
 	doc, err := contractDocument(OpenAPIDocument())
 	require.NoError(t, err)
-	require.NoError(t, checkAPIVersionRecord("testdata/api-contracts", APISchemaVersion, doc))
+	require.NoError(t, checkAPIVersionRecord("testdata/api-contracts", httpd.APISchemaVersion, doc, nil))
 }
 
-func checkAPIVersionRecord(dir, version string, doc []byte) error {
+func checkAPIVersionRecord(dir, version string, doc []byte, base []string) error {
+	if err := checkBaseAPIVersionRecords(dir, base); err != nil {
+		return err
+	}
 	digest := fmt.Sprintf("%x", sha256.Sum256(doc))
 	entries, err := os.ReadDir(dir)
 	if err != nil {
@@ -84,8 +94,10 @@ func checkAPIVersionRecord(dir, version string, doc []byte) error {
 			continue
 		}
 		recorded := "v" + strings.Join(parts[:3], ".")
-		if err := checkAPIVersionSummary(filepath.Join(dir, name)); err != nil {
-			return err
+		if !slices.Contains(base, name) {
+			if err := checkAPIVersionSummary(filepath.Join(dir, name)); err != nil {
+				return err
+			}
 		}
 		if records[recorded] == nil {
 			records[recorded] = map[string][]string{}
@@ -107,23 +119,26 @@ func checkAPIVersionRecord(dir, version string, doc []byte) error {
 		}
 	}
 	if len(collisions) == 0 && semver.Compare("v"+version, next) == 0 {
-		if len(current[digest]) > 0 {
-			return nil
-		}
 		if len(current) == 0 {
 			return fmt.Errorf("API contract has no record; %s", create)
 		}
+		if base != nil && len(current[digest]) == 0 {
+			for _, paths := range current {
+				for _, path := range paths {
+					if !slices.Contains(base, filepath.Base(path)) {
+						return fmt.Errorf("rename new API contract record %s with contract digest %s, retaining the summary suffix", path, digest)
+					}
+				}
+			}
+		}
+		return nil
 	}
 	minor, err := strconv.Atoi(strings.TrimPrefix(semver.MajorMinor(next), semver.Major(next)+"."))
 	if err != nil {
 		return err
 	}
 	suggested := fmt.Sprintf("%s.%d.0", strings.TrimPrefix(semver.Major(next), "v"), minor+1)
-	hint := ""
-	if len(collisions) == 0 && semver.Compare("v"+version, next) == 0 && len(current) == 1 {
-		hint = fmt.Sprintf("if %s is not yet on origin/main, replace your marker's contract digest with %s while retaining its summary suffix; otherwise ", version, digest)
-	}
-	return fmt.Errorf("API contract version %s has older, conflicting, or stale records (%s); %stake %s in APISchemaVersion and api/openapi.yaml, and move feature minimum checks introduced by this change (search requireDaemonAPIVersion and requireAPIVersion in cmd/kata/api_compat.go, internal/mcp, internal/tui, and internal/recurrence); regenerate the combined contract and rename this branch's marker with its new version and contract digest %s, retaining the summary suffix", version, strings.Join(collisions, ", "), hint, suggested, digest)
+	return fmt.Errorf("API contract version %s has older or conflicting records (%s); for an additive change that needs no feature minimum, delete this branch's marker and keep the base version; otherwise take %s in APISchemaVersion and api/openapi.yaml, and move feature minimum checks introduced by this change (search for RequireDaemonAPIVersion in internal/cli/api_compat.go and requireAPIVersion in internal/tui/client.go); regenerate the combined contract and rename this branch's marker with its new version and contract digest %s, retaining the summary suffix", version, strings.Join(collisions, ", "), suggested, digest)
 }
 
 func checkAPIVersionSummary(path string) error {
@@ -196,7 +211,9 @@ func TestAPIVersionBaseRecords(t *testing.T) {
 	}
 	records, err := baseAPIVersionRecords(t, ref)
 	require.NoError(t, err)
-	require.NoError(t, checkBaseAPIVersionRecords("testdata/api-contracts", records))
+	doc, err := contractDocument(OpenAPIDocument())
+	require.NoError(t, err)
+	require.NoError(t, checkAPIVersionRecord("testdata/api-contracts", httpd.APISchemaVersion, doc, records))
 }
 
 func baseAPIVersionRecords(t *testing.T, ref string) ([]string, error) {
@@ -207,7 +224,7 @@ func baseAPIVersionRecords(t *testing.T, ref string) ([]string, error) {
 	if err != nil {
 		return nil, fmt.Errorf("read API version records at %q: %w", ref, err)
 	}
-	var names []string
+	names := []string{}
 	for name := range strings.SplitSeq(strings.TrimSpace(string(out)), "\n") {
 		if name != "" {
 			names = append(names, filepath.Base(name))
@@ -233,7 +250,7 @@ func TestAPIContractDocument(t *testing.T) {
 		return string(b)
 	}
 	initial := contract()
-	for _, op := range documentOperations(doc) {
+	for _, op := range httpd.DocumentOperations(doc) {
 		op.Description = "changed wording"
 		op.Summary = "changed summary"
 		op.Tags = []string{"changed"}

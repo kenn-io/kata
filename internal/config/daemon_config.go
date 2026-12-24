@@ -409,6 +409,13 @@ func ValidateTUILimit(limit int) error {
 	return nil
 }
 
+// AgentOutputConfig holds client-only --agent output settings from the
+// [agent_output] section of <KATA_HOME>/config.toml. A nil field is unset.
+type AgentOutputConfig struct {
+	LineWidth      *int `toml:"line_width"`
+	IndexThreshold *int `toml:"index_threshold"`
+}
+
 // DisplayConfig holds client-only display preferences from <KATA_HOME>/config.toml.
 type DisplayConfig struct {
 	MarkdownRenderer []string `toml:"markdown_renderer"`
@@ -735,6 +742,19 @@ func readDaemonConfig(path string, mergeEnv, skipSupervisedAuth bool) (*DaemonCo
 	return &cfg, nil
 }
 
+// ReadAgentOutputConfig parses the [agent_output] section of
+// <KATA_HOME>/config.toml. Range checks belong to the caller, which falls back
+// to its defaults instead of failing a read.
+func ReadAgentOutputConfig() (AgentOutputConfig, error) {
+	var file struct {
+		AgentOutput AgentOutputConfig `toml:"agent_output"`
+	}
+	if _, err := decodeConfigSection("agent_output", &file); err != nil {
+		return AgentOutputConfig{}, err
+	}
+	return file.AgentOutput, nil
+}
+
 // ReadDisplayConfig parses client-only display preferences from
 // <KATA_HOME>/config.toml. It validates only the [display] section so
 // unrelated daemon and client settings do not affect renderer selection.
@@ -863,7 +883,7 @@ func isClientConfigKey(key toml.Key) bool {
 	if isSearchClientKey(key) {
 		return true
 	}
-	return len(key) > 0 && (key[0] == "display" || key[0] == "create" || key[0] == "agent_hooks")
+	return len(key) > 0 && (key[0] == "display" || key[0] == "create" || key[0] == "agent_hooks" || key[0] == "agent_output")
 }
 
 func normalizeWebConfig(cfg *WebConfig, trustPrivateNetwork bool) error {

@@ -1,7 +1,7 @@
 ---
 title: Apple Reminders sync
 description: Mirror one macOS Apple Reminders list into Kata with optional non-recurring completion, reopen, and publication recovery.
-last_edited: 2026-12-19
+last_edited: 2026-12-24
 ---
 
 # Apple Reminders sync
@@ -53,11 +53,11 @@ contains no credentials.
 ```sh
 kata sync apple-reminders once
 kata sync apple-reminders status
-kata sync apple-reminders disable
 kata sync apple-reminders publish abc4
 kata sync apple-reminders publish abc4 --adopt REMINDER_ID
 kata sync apple-reminders publish abc4 --resolve-not-created --attempt ATTEMPT_UID \
   --message 'Inspected the selected list; no reminder was created.'
+kata sync apple-reminders disable
 ```
 
 One-way import is the default. `--status-sync=two-way` sends only explicit

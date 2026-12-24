@@ -25,6 +25,24 @@ func (d *Store) seedRelayEnrollmentTx(ctx context.Context, tx *sql.Tx, grant db.
 	if compacted {
 		return nil
 	}
+	pin, err := rootPinTx(ctx, tx, projectUID, "")
+	if err != nil {
+		return err
+	}
+	if pin.AuthorityUID == d.instanceUID {
+		hasSpokeOrigin, err := relayHistoryHasSpokeOriginTx(ctx, tx, projectID, grant.SpokeInstanceUID)
+		if err != nil {
+			return err
+		}
+		if hasSpokeOrigin {
+			// Self-origin events cannot be emitted in the relay event stream
+			// without violating path cycle checks; bootstrap via signed reset.
+			if _, err := tx.ExecContext(ctx, `INSERT INTO meta(key,value) VALUES($1,'1') ON CONFLICT(key) DO UPDATE SET value=excluded.value`, db.RelayResetBootstrapMetadataKey(projectUID, grant.RelayBindingUID)); err != nil {
+				return mapSQLError(err, nil)
+			}
+			return nil
+		}
+	}
 	var after int64
 	for {
 		// #nosec G202 -- The event-type predicate is fixed native SQL; all project and cursor values remain bound.
@@ -206,6 +224,11 @@ func (d *Store) RelayEnrollmentNeedsReset(ctx context.Context, bindingUID string
 		// Only the root's reset boundary represents discarded source history.
 		// A relay also records local adoption resets with complete history.
 		if pin.AuthorityUID == d.instanceUID {
+			var bootstrapRequired bool
+			if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM meta WHERE key=$1)`, db.RelayResetBootstrapMetadataKey(projectUID, bindingUID)).Scan(&bootstrapRequired); err != nil || bootstrapRequired {
+				required = bootstrapRequired
+				return mapSQLError(err, nil)
+			}
 			cursor, err := db.ProjectStreamResetAfter(ctx, tx, 0, *grant.ProjectID)
 			if err != nil || cursor > 0 {
 				required = cursor > 0
@@ -216,6 +239,13 @@ func (d *Store) RelayEnrollmentNeedsReset(ctx context.Context, bindingUID string
 		return err
 	})
 	return required, err
+}
+
+func relayHistoryHasSpokeOriginTx(ctx context.Context, tx *sql.Tx, projectID int64, spokeInstanceUID string) (bool, error) {
+	var found bool
+	// #nosec G202 -- The event-type predicate is fixed native SQL; all project and origin values remain bound.
+	err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM events e WHERE e.project_id=$1 AND e.origin_instance_uid=$2 AND `+pgFederationPushEventTypeCondition("e.type")+`)`, projectID, spokeInstanceUID).Scan(&found)
+	return found, mapSQLError(err, nil)
 }
 
 func relayHistoryNeedsResetTx(ctx context.Context, tx *sql.Tx, projectID int64, projectUID string) (bool, error) {

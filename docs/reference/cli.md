@@ -1,7 +1,7 @@
 ---
 title: CLI reference
 description: Reference Kata's command-line flags, issue relationships, output modes, and administration workflows.
-last_edited: 2026-12-18
+last_edited: 2026-12-24
 ---
 
 # CLI reference
@@ -13,9 +13,9 @@ codes.
 
 ## Preview changes
 
-On unreleased main, use `--dry-run` with `close`, `move`, and the install and
-uninstall commands under `agent-hook` and `agent-hook instructions`. Kata 0.27.0
-uses `--dry`, which still works on main. If you repeat a flag or use both
+Use `--dry-run` (or `--dry`) with `close`, `move`, and the install and
+uninstall commands under `agent-hook` and `agent-hook instructions`. Kata
+0.27.0 and earlier accept only `--dry`. If you repeat a flag or use both
 spellings, all values must agree. For example, `--dry --dry-run=false` exits
 with code 2 before the command runs.
 
@@ -67,7 +67,7 @@ flag names compactly, and `kata --help` has their full descriptions.
 | `--quiet` | Suppress non-essential output. |
 
 When `kata create` refuses a look-alike issue in human mode, it includes the
-matching issues' qualified refs, as agent mode does.
+matching issues' qualified refs and status, as agent mode does.
 
 `kata --version` prints the same build identity as the `version` command below
 and honors `--json` and `--agent`. Because it is a root-level flag, subcommands
@@ -87,7 +87,7 @@ Kata writes errors to stderr in your selected output mode.
 | --- | --- |
 | 0 | Success, including an empty `next` result. |
 | 1 | Internal error. |
-| 2 | Usage error. |
+| 2 | Usage error, including extra words after a command that takes none. |
 | 3 | Validation error. |
 | 4 | Not found. |
 | 5 | Conflict. |
@@ -109,7 +109,8 @@ gives its restore command. With an explicit `--project`, the hint gives a create
 or restore command for that project.
 
 When you pass `--json`, a `project_not_initialized` error names the alias or
-project Kata looked up in `error.data`. For details, see
+project Kata looked up in `error.data`. For an unattached Git remote,
+`error.data.project` is the project the hint names. For details, see
 [HTTP API errors](http-api.md#errors).
 
 ## Workspace initialization
@@ -160,9 +161,10 @@ Assistants without a shell can get the same managed text and a client-side edit
 plan from [`kata_skills` setup](mcp.md#install-mcp-only-instructions).
 
 If you are migrating from Beads and an existing `AGENTS.md` or real `CLAUDE.md`
-still has a Beads integration block, Kata leaves that file untouched and writes
-a `<file>.kata-proposed` sidecar with the Beads block removed and Kata guidance
-added. Review the sidecar before replacing the original file.
+has a Beads integration or Codex setup block, Kata leaves the original untouched
+and writes a `<file>.kata-proposed` sidecar with the Beads blocks removed and
+Kata guidance added. If the sidecar still mentions `bd`, Kata prints the line or
+range of lines to check. Review the sidecar before replacing the original file.
 
 Kata refuses a symlinked `AGENTS.md` before reading it; replace it with a
 regular file before using `--with-agents`. Kata skips a symlinked `CLAUDE.md`.
@@ -780,7 +782,7 @@ missing one. For the reported endpoints and token-file paths, see
 
 ## Issue lifecycle
 
-Create:
+### Create
 
 ```sh
 kata create <title> \
@@ -794,7 +796,10 @@ kata create <title> \
   [--related <ref>] \
   [--meta key=value] \
   [--idempotency-key KEY] \
-  [--force-new]
+  [--force-new] \
+  [--boilerplate-body] \
+  [--lookalike-exclude-label LABEL] \
+  [--lookalikes report]
 ```
 
 If you omit `--priority`, `kata create` uses the optional
@@ -805,24 +810,105 @@ configured default, priority stays unset.
 
 You can repeat `--meta` to set string-valued metadata when you create an issue.
 
-Before creating an issue, the daemon checks for existing non-deleted
-look-alikes, including closed ones, using the first 500 Unicode code points of
-the title and body. When either body has no searchable words, the check requires
-identical full title text, where case, whitespace, and punctuation changes make
-titles different. That exact-title lookup checks at most 20 issues with the
-shortest bodies, and it may miss a longer body with no searchable words if 20
-shorter same-title issues come first and full-text search also misses it. Pass
-`--force-new` to skip the look-alike check; a matching idempotency key still
-wins. If creation times out, the request is canceled or the connection drops
-before the response arrives, or the response is cut off before it completes, the
-CLI reports `create_outcome_unknown`. Check whether the issue exists before you
-retry, and pass `--force-new` only after you confirm that no issue was created.
+Before creating an issue, the daemon compares it with the project's existing
+non-deleted issues, closed ones included, over the first 500 Unicode code
+points of the title and body. The comparison works on words: runs of letters
+and digits at least two characters long, in lowercase, with common words such
+as `the` left out and the endings `-ing`, `-ed`, `-es`, and `-s` removed. An
+ending is cut as written, so `tests` and `test` are the same word, and `races`
+and `race` are not. An existing issue is a look-alike when either rule holds:
+
+- **Same title.** The first 500 Unicode code points of both titles match after
+  Unicode NFC normalization, collapsing whitespace, lowercasing, and trimming
+  trailing `.`, `!`, or `?`, whatever the bodies say. Word order, repeats,
+  common words, endings, and inner symbols (`1.2.1`, `2026-11-12`, `C++`) stay
+  significant so distinct titles do not collide. A title needs at least two
+  distinct searchable words (or an unspaced multi-character non-ASCII title) to
+  match this way. A closed issue that matches only this way does not stop the
+  create, so you can reuse the title of finished work such as `Weekly report`.
+  It still appears in the list when another issue stops the create, and with
+  `--lookalikes report`.
+- **Similar text.** Its score is 0.7 or more. The score is 0.6 × the title
+  word overlap plus 0.4 × the body word overlap.
+
+A single ASCII word such as `Cleanup` does not match on the title alone: it
+needs body overlap to reach 0.7. When either body has no searchable words,
+byte-identical full titles still score 1 (including unspaced non-ASCII titles
+and punctuation-only or stop-word-only titles), except for a single ASCII word.
+
+Three flags tune the check for clients that create issues in code. Each needs
+daemon API `0.152.0` or newer. With an older daemon the CLI asks you to
+upgrade and creates no issue.
+
+- `--boilerplate-body` leaves the submitted body out of the search query
+  and scores titles alone using order-preserving, unstemmed word overlap (keeping
+  version numbers, dates, stop words, and symbols like `C++` distinct). Two
+  one-word titles can match. Punctuation and emoji alone still need identical
+  title text.
+- `--lookalike-exclude-label LABEL` leaves issues that carry the label out of
+  the check, so a client's own plan items cannot crowd out a backlog issue
+  with the same title. Repeat the flag for several labels.
+- `--lookalikes report` creates the issue even when look-alikes exist, and
+  lists them in the result instead of refusing. With `--json` the list is in
+  `.lookalikes` and has the candidate fields below. With `--agent` each match
+  is a `Lookalike:` line, and human output adds a `look-alikes:` line. A
+  create with no look-alikes carries no list, and neither does a repeated
+  idempotency key, which returns the original issue. You cannot combine
+  `--lookalikes report` with `--force-new`.
+
+Kata scores a search page of up to 20 issues and returns at most 20 matches.
+Full-text ranking can use words in stored bodies even with `--boilerplate-body`.
+The search uses the title's composed Unicode form, so a Korean or Japanese title
+pasted in decomposed form, as macOS file names often are, still finds the issue.
+It can miss an issue whose own title was saved in decomposed form.
+A title that differs only in case or punctuation can fall off that page.
+Search can also miss titles like `Load test` and `loading tests` that share
+words only after removing endings.
+
+If fewer than 20 issues match, Kata also checks up to 20 byte-identical titles,
+shortest bodies first, when the search page is full or the title contains
+punctuation, non-ASCII text, no searchable words, or more than 500 characters.
+Label exclusions apply before both limits.
+
+Pass `--force-new` to skip the look-alike check; a matching idempotency key
+still wins. If creation times out, the request is canceled or the connection
+drops before the response arrives, or the response is cut off before it
+completes, the CLI reports `create_outcome_unknown`. Check whether the issue
+exists before you retry, and pass `--force-new` only after you confirm that no
+issue was created.
 
 Create conflicts identify the existing issues. With `--json`, `error.data` holds
 the prior issue's `uid`, `short_id`, and `qualified_id` for an idempotency
-conflict, or a `candidates` list with those fields, titles, and similarity
-scores for a look-alike conflict. With `--agent`, the error line includes the
-qualified refs.
+conflict. For a look-alike conflict it holds a `candidates` list, highest
+score first, then most recently updated. Each candidate has these fields:
+
+| Field | Value |
+| --- | --- |
+| `uid`, `short_id`, `qualified_id`, `title` | The existing issue. |
+| `score` | Similarity from 0 to 1. A same-title match can score below 0.7. |
+| `exact_title` | `true` when the same-title rule matched. |
+| `status` | `open` or `closed`. |
+| `closed_reason` | The close reason of a closed issue. |
+| `owner` | The owner, when the issue has one. |
+| `labels` | The issue's labels; an empty list when it has none. |
+| `metadata` | The issue's metadata. |
+| `holder` | The holder of the issue's live lease, in a hub or spoke project, as this daemon last recorded it. A spoke does not ask its hub for this. |
+| `close_message` | The first 160 characters of a closed issue's close message. |
+
+Candidates follow the caller's token. An issue-scoped token gets candidates
+only from the issues it may read, with the metadata `kata show` gives it.
+`close_message` is left out for issue-scoped and project-restricted tokens.
+If an embedded host allows creation but denies listing the project's issues,
+Kata skips the duplicate check and creates the issue without returning
+candidates, even in report mode. If the host allows listing, candidates
+include only the issue reference, `score`, `exact_title`, and `status`, with
+empty `labels` and `metadata`.
+
+With `--agent`, the error line lists each match as `ref (status)`, or
+`ref (closed: reason)` for a closed issue, for example
+`example-project#abc4 (closed: done)`. A daemon older than API `0.152.0` sends
+only `uid`, `short_id`, `qualified_id`, `title`, and `score`, and the line
+shows the bare ref.
 
 Both conflict types come from duplicate prevention. If you reuse an idempotency
 key within seven days with the same request fields, Kata returns the original
@@ -836,7 +922,7 @@ retrying a request with a value that is now invalid, such as
 original issue before trying again. Changing or removing the value changes
 the request and can cause `idempotency_mismatch`.
 
-List and inspect:
+### List and inspect
 
 ```sh
 kata list [--status open|closed|all] [--sort oldest|created] [--limit N]
@@ -849,6 +935,8 @@ kata list --all [--status open|closed|all] [--sort oldest|created] [--limit N]
 kata show <issue-ref> [--render]
 kata show <issue-ref> [--thread COMMENT | --inbound[=AUTHOR[/TEAMMATE]]]
                      [--kind reply|confirm|refute|supersede] [--since COMMENT]
+                     [--comments all|index|none]
+kata show <issue-ref> --comment COMMENT|last
 kata brief <issue-ref>
 kata status <issue-ref>
 kata search <query> [--limit N] [--include-deleted]
@@ -856,11 +944,18 @@ kata search <query> [--lexical [--cursor CURSOR] | --hybrid | --semantic]
 kata search <query> [--status open|closed|all] [--label LABEL] [--no-label LABEL]
 ```
 
+In `kata list`, `ready`, `next` and `search`, a `--label` or `--no-label` value
+can list several labels separated by commas, and Kata ignores spaces around each
+one. An invalid label fails with a validation error.
+
 Use `kata brief abc4 --agent` to hand an issue to someone without the
 conversation history. It adds the parent specification, blocker status and
 owners, related titles, a [reading list](metadata.md#reading-lists), and
 close and handoff guidance to the issue. It follows links one level and
-marks failed lookups as `unavailable`. It never changes the issue.
+marks failed lookups as `unavailable`. If `context.paths` or `context.urls`
+isn't an array of strings, the brief leaves that list out and prints a
+`warning=` row naming the key; with `--json`, the message is in
+`context.warnings`. It never changes the issue.
 
 With `--json`, the usual `show` fields stay at the top level. The extra
 `context` object identifies open findings by comment UID. These are root
@@ -886,6 +981,17 @@ You cannot combine `--render` with `--json` or `--agent`. Redirected output and
 pipelines, including `kata show <issue-ref> --render | less -R`, intentionally
 stay plain text. This version has no force-render option for non-terminal
 output.
+
+`--comments index` lists the comments one row each (handle, author, time, size
+and the start of the text) instead of printing them, and `--comments none`
+leaves them out. `--comment` prints only the named comment, or the newest with
+`last`, without the description; it cannot be combined with `--thread`,
+`--inbound`, `--kind`, `--since` or `--comments`. Both work in human and agent output;
+`--json` rejects them because it always returns every comment. In agent output,
+long issues also get a comment index and, under omp, wrapped lines; the same
+holds for `kata next --full --agent` and `kata brief --agent` (which has no
+`--comments` or `--comment` flag); see
+[Agent output format](agent-output.md#wrapped-text).
 
 `kata show --json` returns `.issue.labels` as a string array, matching the shape
 of `.issues[].labels` from `kata list --json`. On `show`, the key is always
@@ -923,10 +1029,13 @@ successor in an archived project or on a search hit whose row comes from a
 shared server. Older daemons and those callers show the reason alone.
 
 If an issue belongs to a recurrence, `kata show` prints a `repeat:` line with
-the rule, start, timezone, and next occurrence, and `kata show --json` returns
-the same fields under `.recurrence` (`id`, `uid`, `rrule`, `dtstart`,
-`timezone`, `next_occurrence_key`, `revision`). Once the rule is exhausted,
-`next_occurrence_key` is `null`. For an issue with no recurrence, the
+the rule, start, timezone, and next date. The next task appears only
+[once the latest task is closed as done](#resume-a-stopped-series); if
+the latest task was closed for another reason, its line says `stopped` and how
+to resume. If the latest task was deleted, the line on the other tasks says
+`stopped` and names the `kata restore` command. `kata show --json` returns the recurrence under `.recurrence` (`id`, `uid`, `rrule`, `dtstart`,
+`timezone`, `next_occurrence_key`, `revision`). A `null`
+`next_occurrence_key` means the rule is used up or the series is stopped. For an issue with no recurrence, the
 `.recurrence` key is absent.
 
 On daemon API `0.28.0` or newer, comments include copyable handles, typed reply
@@ -1017,12 +1126,56 @@ command keeps your scope, output, and filter flags and omits `--as` and
 `--cursor`. Retry commands use POSIX syntax on Unix and PowerShell syntax on
 Windows.
 
-Lexical search returns only issues whose title, body, or comments contain every
-query word. If the first page of a multi-word lexical search finds nothing,
+Lexical search matches every query word across an issue's title, body,
+comments, and close messages. For example, `kata search "retry timeout"` can
+match `retry` in the title and `timeout` in an earlier close message. Reopening
+an issue keeps its close messages searchable. Status filters use the current
+status. JSON results include `close_message` in `matched_in` when a close
+message matches a query word. Close evidence is excluded. After an issue moves
+to another project, close messages written before the move match only if you can
+access the project they were written in. Under a host access controller, they
+never match.
+
+In a lexical search, an issue scores zero if any query word appears only in its
+close messages, and an extra match in a close message leaves an existing
+match's score unchanged. In ranked results for a project, issues that need a
+close message to match rank last, after all matches found through titles,
+bodies, and comments alone. On a
+direct spoke, that order holds within the local results and within the hub
+results, which Kata then interleaves. Cursor pages use creation order.
+
+If the first page of a multi-word lexical search finds nothing,
 `kata search` prints
 `Hint: no issue contains every word; search again with fewer words` to stderr,
 even when status or label filters are set. `--quiet` suppresses this hint. JSON
 output adds a `hints` entry with code `every_word_required` and that message.
+
+Search for parts of paths and dotted names in titles, bodies, comments, and close
+messages.
+For example, `session.go` finds `auth/session.go`, and `MenuService` finds
+`com.example.MenuService.save`. The words in `session.go` must be adjacent.
+
+On PostgreSQL, a part of a path or dotted name may not be found after 256 occurrences of a word, past 16,383 words, or in text with too many distinct paths to index their parts. Search for the full path instead.
+
+On PostgreSQL, only words in the first 100,000 characters of a close message are guaranteed to match.
+
+Lexical search finds Chinese, Japanese, Korean, Thai, Lao, Khmer, and Burmese
+words, and words with full-width digits, inside unspaced text: `kata search 登录`
+finds `修复登录页面崩溃问题`. These limits apply:
+
+- An English word joined to such text isn't found on its own. `API超时` and
+  `超时` find `修复API超时`, but `API` doesn't.
+- In a query word that contains such text, commas, semicolons, and Chinese or
+  Japanese sentence punctuation separate words. `注册，api` searches for `注册`
+  and the whole word `api`. Khmer (`។`, `៕`) and Burmese (`၊`, `။`) punctuation
+  also separates words. The comma in `1,000元` doesn't separate it.
+- Quotes, brackets, and closing punctuation around a query word are ignored.
+  Other punctuation must match as typed within unspaced text: `C#中` finds
+  `学习C#中文`. Between separate words it is ignored, so
+  `C#中` also finds `C 中`.
+- On SQLite, type accents and the case of non-ASCII letters as they appear in
+  the unspaced text. PostgreSQL ignores both.
+- The duplicate check in `kata create` doesn't look inside unspaced text.
 
 `--status` takes `open`, `closed` or `all`. When you omit it, `kata search` uses
 `[search].default_status` from your config and otherwise searches both statuses;
@@ -1102,7 +1255,7 @@ requires API 0.21.0 or newer. Against an older daemon, the command fails before
 running the query with `daemon_api_too_old` and an upgrade message. See
 [HTTP API compatibility](http-api.md#detecting-the-api-version).
 
-Edit:
+### Edit
 
 ```sh
 kata edit <issue-ref> \
@@ -1125,7 +1278,10 @@ kata edit <issue-ref> \
 `--body`, `--body-file`, and `--body-stdin` are mutually exclusive; pass at
 most one. An empty file or stdin is rejected; pass `--body ""` to clear the body.
 
-Use `--expected-content-revision N` with the `content_revision` from `kata show --json` to prevent overwriting a newer title or body. Zero is valid. A stale revision rejects the entire edit; omitting the flag leaves the edit unconditional. This guard requires daemon API 0.53.0 or newer. A stale revision returns `revision_conflict` (exit 6); re-read and compare before retrying, since a previous attempt may have succeeded even if its response was lost.
+Use `--expected-content-revision N` with the `content_revision` from `kata show --json`, or the `Content-Revision:` line from `kata show --agent` (omitted when an older daemon sends none), to prevent overwriting a newer title or body. Zero is valid. A stale revision rejects the entire edit; omitting the flag leaves the edit unconditional. This guard requires daemon API 0.53.0 or newer. A stale revision returns `revision_conflict` (exit 6); re-read and compare before retrying, since a previous attempt may have succeeded even if its response was lost.
+
+`--owner` makes a timed claim permanent, even if the owner is unchanged. To
+restore the time limit, claim the issue again with `--ttl`.
 
 Link flags (`--parent`, `--blocks`, `--blocked-by`, `--related`, and their
 `--remove-*` counterparts) accept a same-project `short_id`, a
@@ -1137,7 +1293,31 @@ ULID. Adding a link to an archived project fails with a hint to unarchive the
 project first. The `--remove-*` flags work against archived or soft-deleted
 peers.
 
-Move between projects:
+If a new `--blocks` or `--blocked-by` link completes a cycle of open issues
+that you can see, the edit still succeeds. None of those issues can become
+ready until the cycle is broken. Kata prints the cycle and an undo command on
+stderr. Keep the link if the cycle is intentional. If the check fails or takes
+more than one second, Kata prints no warning.
+
+The undo command names the project, uses both issues' ULIDs, and keeps explicit
+`--as` and `--teammate` flags, including `--teammate=`. If the `--as` value
+contains a control character, Kata shows the cycle without the command. A
+mounted host can require access to all projects to remove a link.
+
+`--quiet` hides the hint on stderr. JSON output, with or without `--quiet`,
+instead includes `blocking_cycles` and a `blocking_cycle` entry in `hints` for
+each cycle.
+
+If a follow-up `--comment` fails, the edit remains committed. Kata prints the
+error, with any cycle hint, instead of the edit result. `--quiet` hides that
+hint except in JSON output. If the comment response was interrupted, check the
+issue for the comment before retrying.
+
+MCP's `kata_edit` returns `blocking_cycles` only for cycles entirely within the
+server's startup scope. The web UI and TUI do not show this hint. Direct link
+creation (`POST …/links`), issue creation, and imports do not check for cycles.
+
+### Move between projects
 
 ```sh
 kata move <issue-ref> <project> [--single] [--dry-run] [--comment TEXT]
@@ -1161,16 +1341,26 @@ the current reference returned by the move instead. When an old reference
 resolves a moved issue, human and agent output from `show`, `edit`, and label
 commands qualifies its current project.
 
+[Daemon event hooks](../design/architecture.md#hooks-local-automation-with-a-hard-boundary)
+subscribed to `issue.moved`, `issue.*`, or `*` receive one event for each moved
+issue. The hook's `project` is the target project; `payload.from_project_uid`
+and `payload.from_short_id` identify where the issue came from.
+
 Pass `--dry-run` to ask the daemon to validate the same move restrictions without
 changing issues, claims, comments, or the event cursor. The preview lists every
 issue that would move and ignores `--comment`. The daemon assigns the target
-short ID only during the real move. Like a real move, a preview rejects
-recurrence-pinned issues, archived projects, incompatible federation bindings,
-active external root claims, and import mapping or issue-sync ownership
-conflicts. If any descendant fails a rule, the whole move fails and the error
-names that descendant. A descendant in an archived project fails the move with
+short ID only during the real move. Like a real move, a preview rejects issues
+that repeat or have repeated, archived projects, incompatible federation
+bindings, active external root claims, and import mapping or issue-sync
+ownership conflicts. An issue's repeat history stays in its project even after
+you stop the repeat, so create a new issue in the other project instead. To move
+the parent of such an issue, remove the parent link first. If any descendant
+fails a rule, the whole move fails and the error names that descendant. A
+descendant in an archived project fails the move with
 `issue_move_descendant_archived`; restore its project or remove its parent link
 first. A preview validates the current state, and a later move checks it again.
+Issues synced with an external service can't move, even while that sync is
+disabled.
 Because a preview is a move request, it requires the same write authority as a
 real move; read-only tokens and `--insecure-readonly` clients cannot preview.
 
@@ -1414,6 +1604,9 @@ kata close <ref> --audit-no-change \
 For `--duplicate-of` and `--superseded-by`, use `project#short_id` or a full
 issue ULID to point to a target you can access in another project. A bare
 short ID resolves in the project selected for the close command.
+Kata refuses either close if it would leave issues pointing at each other in a
+loop. For example, if B is already closed as a duplicate of A, you can't close
+A as a duplicate of B. `--dry-run` reports the same error.
 
 Setting `verify.required` to JSON `true` (`kata meta set <ref> verify.required true --json-value`)
 requires at least one `--confirmed` citation on `--done`. Cite the claim
@@ -1502,8 +1695,10 @@ claiming again with `--ttl`, without `--if-unowned`. A new claim leaves the
 attention state and message unchanged.
 
 To make an existing temporary assignment permanent, run
-`kata assign <ref> <owner>`. Closing an issue also removes the expiry while
-keeping its owner, and reopening does not restart the timer.
+`kata assign <ref> <owner>`. `kata edit <ref> --owner <owner>` does the same.
+Closing an issue also removes the expiry while keeping its owner, and reopening
+does not restart the timer. The `reopen` result shows the owner and that the
+assignment has no expiry.
 
 On a push-enabled federated spoke, timed claims use the enrollment's bound actor
 as the owner. People sharing that enrollment share one claim identity, and their
@@ -1625,12 +1820,37 @@ Run `kata schedule <ref> --repeat -` to stop a recurrence. Occurrences that
 already exist stay. Stopping an issue with no active recurrence fails and writes
 nothing. Because a stopped recurrence leaves the issue linked to it, that issue
 cannot start another recurrence; start a new recurrence from a new issue
-instead. Spokes and issue-scoped tokens receive a refusal from the daemon.
+instead. The daemon refuses issue-scoped tokens. A federated spoke can
+[stop a recurrence it held before joining](../operations/federation.md), but not
+start or change one.
 
 Kata refuses an issue that parents a recurring cron job, one with
 `cron.progress.*` keys in its metadata, because closing it as done would pause
 the job. Put the repeating work under the issue with
 `kata cron job create --parent` instead.
+
+#### Resume a stopped series
+
+Only closing the latest task as done creates the next one. If you close it with
+`--wontfix`, `--duplicate-of`, `--superseded-by`, or `--audit-no-change`, the
+series stops, and the CLI prints a hint on stderr with the missing date and the
+reopen command. JSON output includes the hint in `hints` with code
+`recurrence_stopped`; `--quiet` hides it on stderr. MCP does not return this hint.
+
+To resume a series that stopped, reopen its latest task and close it as done, with
+evidence:
+
+```sh
+kata reopen abc4
+kata close abc4 --done --message "Finished this week's review and recorded the outcome." \
+  --reviewed docs/weekly-review.md
+```
+
+Deleting the latest task also stops the series, because a deleted task still
+counts as the latest and closing older tasks creates nothing. `kata show` on
+those older tasks names the `kata restore` command. Restore the task, reopen it
+if it was closed before you deleted it, then close it as done to resume. A purged task can't be restored, so Kata never suggests it.
+The TUI and web UI don't show that the latest task was deleted.
 
 ## Teammate requests
 
@@ -1923,7 +2143,7 @@ kata sync <provider> publish abc4 --resolve-not-created --attempt <attempt-uid> 
 
 `<provider>` is `github`, `notion`, `linear`, `plane`, `ticktick`, `todoist`,
 `twenty`, or `apple-reminders`. Publish sends only the initial title and body of an open native
-issue through that project's existing enabled binding. Archived projects,
+issue through the enabled binding for the named provider. Archived projects,
 federation spokes, conflicting external ownership, and a mismatched provider
 are rejected. The daemon keeps credentials; browser local-web authority cannot
 administer integrations or publish issues.
@@ -1933,8 +2153,10 @@ an `issue.published` event naming the actor, provider, and remote identity.
 Repeating a completed adoption records nothing. Ordinary imports then manage
 its content using that provider's existing formatting and source-newer rules.
 Publishing does not change the status-sync mode, add a binding, or enable later
-outbound title/body edits. Assignees, labels, comments,
-parents, dates, and custom fields are not copied.
+outbound title/body edits. Priority, assignees, labels, comments,
+parents, dates, and custom fields are not copied. Except on TickTick, later
+imports keep the issue's Kata priority until it changes in the provider, and its
+owner until the provider assigns someone.
 
 If a create response was lost and you edited the native issue while publication
 was in flight, an upstream edit made before adoption is not imported. The local
@@ -1958,8 +2180,10 @@ setup or preflight failure reports a generic binding/access hint.
 
 Kata records an attempt before sending a create. Once dispatch begins, it never
 automatically repeats the create, even after a timeout, restart, malformed
-response, or server error. An unresolved attempt blocks ordinary import and
-identity-changing operations until recovery. `status` exposes only the attempt
+response, or server error. A project can have one unresolved publication at a
+time across all providers. An unresolved publication blocks ordinary import
+from its source and identity-changing operations until recovery. `status`
+exposes only the attempt
 UID, issue UID, provider, and phase. `dispatching` means the create may or may
 not have reached the provider; `created` means Kata holds a confirmed remote
 identity. Neither exposes issue content.
@@ -2032,9 +2256,10 @@ unknown.
 Notion completion maps to closed/done, and other statuses map to open. Local
 changes update Notion status only through explicit close and reopen events
 accepted while `--status-sync=two-way` is configured; other local fields stay in
-Kata. Equal or older source observations preserve local scalar edits, while
-newer Notion imports can overwrite those fields and clear local priority because
-Notion supplies nil priority. Deletion and archive reconciliation, dates,
+Kata. A field you changed only in Kata keeps your value, and Notion wins when
+both sides change the same field. A local comment or label doesn't block a
+Notion edit or close, and a local priority stays because Notion sync sends none.
+Deletion and archive reconciliation, dates,
 comments, relations, and outbound fields other than status are outside v1. For
 setup, limits, and recovery, see the
 [Notion sync operating guide](../operations/notion-sync.md).
@@ -2178,8 +2403,8 @@ kata sync apple-reminders enable [--interval 5m] [--since 2026-01-01] [--title-p
 kata sync apple-reminders enable --status-sync two-way
 kata sync apple-reminders status
 kata sync apple-reminders once
-kata sync apple-reminders disable
 kata sync apple-reminders publish abc4 [--adopt REMINDER_ID]
+kata sync apple-reminders disable
 ```
 
 For a Homebrew Core package built from the repository's formula template, start
@@ -2332,11 +2557,25 @@ keeping the binding's history.
 ## Events and audit
 
 ```sh
-kata events [--after N] [--limit N] [--project-id N | --all]
-kata events --tail [--last-event-id N] [--project-id N | --all]
+kata events [--after N] [--limit N] [--project-id N | --all] [--type PREFIX ...] [--exclude-type PREFIX ...]
+kata events --tail [--last-event-id N] [--project-id N | --all] [--type PREFIX ...] [--exclude-type PREFIX ...]
 kata digest --since 24h [--until ...] [--project-id N | --all] [--actor NAME ...]
 kata audit closes [--actor NAME] [--reason done|wontfix|duplicate|superseded|audit-no-change]
 ```
+
+Use `kata events --exclude-type cron.run.` to hide cron run events.
+One-shot polling and `--tail` both accept repeatable `--type` and
+`--exclude-type` flags with daemon API `0.154.0` or newer; the CLI refuses to
+filter against older daemons, which ignore these parameters. Each value
+matches a literal, case-sensitive prefix. For example,
+`kata events --tail --type issue. --type project.` follows either family.
+Exclusions win. See [event type filters](http-api.md#event-type-filters) for
+cursor behavior.
+
+When a filtered poll advances the cursor past the last displayed event, or
+returns an empty page with a newer cursor, human output prints a command to
+resume with the new cursor, scope, and filters. Use it even when the page is
+empty.
 
 When `--after` predates a purge or scope reset, or sits past the daemon's
 current head, one-shot `kata events` sets `reset_required`, returns no events,
@@ -2344,7 +2583,7 @@ and advances `next_after_id` to `reset_after_id`. Reload current state, then run
 `--after <reset_after_id>`. Human output prints that command, `--agent` appends
 `next="..."` to the `OK events` line, and `--json` adds a `reset_required`
 entry to `hints` with `message` and `next`. Each follow-up command keeps your
-scope, output, and `--limit` flags and omits `--as`.
+scope, type filters, output, and `--limit` flags and omits `--as`.
 
 `kata events --tail` follows live events over SSE. When `--last-event-id` falls
 behind a purge or sits past the daemon's current head, the stream emits a reset
@@ -2356,6 +2595,7 @@ close discipline and find lazy or duplicate closes.
 In `--agent` output, pass an `actor_filter` from an audit row to `--actor`.
 Digest rows contain `actor_filters` as a JSON array encoded as an agent field;
 pass individual values to `--actor`. Quote values containing spaces in a shell.
+To include several people in a digest, repeat the flag: `--actor a --actor b`.
 
 ## Projects
 
@@ -2375,6 +2615,32 @@ kata projects detach <alias-identity>
 kata projects rewrite-author [<project>] --from <old-author> --to <new-author>
 ```
 
+In these commands, `<project>`, `<source>`, and `<target>` accept a name, numeric
+ID, or alias. If a number is one project's ID and another project's name, the
+command stops before changing anything and lists both. Pass `id:2` for the
+project whose ID is 2, or `name:2` for the project named `2`:
+
+```text
+project selector "2" is ambiguous: #2 orchard, #5 2; pass id:<ID> or name:<name>
+```
+
+Archived projects count when Kata checks a bare number for this conflict.
+
+The same rules apply to the project you pass to:
+
+- `kata move`, including `--refs-from` targets
+- `kata projects access`
+- `kata cron access`, `kata cron copy --to-project`, and `kata cron` commands
+  that use `--project`
+- `--map-issue` targets in `kata cron import` and `copy`, such as `2#abc4`
+- `kata federation enable <project>` and `kata federation enroll <project>`, as
+  an argument only
+- `kata federation leave`, as an argument or with `--project`
+
+`kata federation enable --project` and `kata federation enroll --project` take a
+literal project name, so `--project 2` means the project named `2`, never the
+project whose ID is 2.
+
 `projects create` creates or returns an active daemon project by name without
 writing workspace files, attaching aliases, or changing `.kata.toml`. Use it for
 projects that are not tied one-to-one with a repository workspace. If the same
@@ -2389,6 +2655,18 @@ exactly the same teams; otherwise, the merge fails with
 `project_merge_access_policy` and changes nothing. A source open to all users
 can merge into any target. You cannot merge projects that have a federation
 binding or an issue sync binding.
+
+The target also takes over the source's project metadata, including the Inbox
+role, for each key it does not have. If both projects have a key with different
+values, the target keeps its own value and the command prints the source's
+value. With `--json`, compare `source.metadata`, which holds the source's old
+values, with `target.metadata`. A project-wide cron pause, pending cron run
+requests, and the `federation_embedding` setting are never copied; the command
+prints them too.
+
+`--rename-target` and `projects rename` fail with `project_name_exists` if
+another project, active or archived, already has the name. A merge can give the
+target the source's name.
 
 `projects remove` archives a project, which you can reverse with `restore`. Its
 name stays reserved while it is archived. If you pass an archived project's name
@@ -2891,6 +3169,10 @@ pages. Leaving the job detail drops them, so reopening it reads the newest page.
 Run details distinguish the recorded definition revision from the current job or
 workflow, including definitions that have changed or disappeared.
 
+When a look-alike stops a new issue, press `Ctrl+f` in the form to create it
+anyway. If you change the title or body, the warning goes away and Kata checks
+the issue again when you save it.
+
 In the detail **Comments** tab, press `R` to reply to the selected comment.
 Press `Ctrl+r` to change the reply kind and `Ctrl+o` to submit. After a
 duplicate-reply refusal, press `Ctrl+f` to enable a forced retry. Use `[` and
@@ -2963,9 +3245,9 @@ TUI cannot read the jobs, it reopens the issue without a prompt.
 In the issue list or detail view, press `u` to undo the latest eligible issue
 edit from this TUI session. Repeated presses walk back through up to 20 edits,
 including close, reopen, owner, priority, label, body, dates, delete, and newly
-added parent, blocker, or related links. Undo follows the recorded issue across
-navigation and projects rather than targeting whichever row is currently
-selected. It makes a new attributed change, so the original audit event remains.
+added parent, blocker, or related links. Undoing a parent swap restores the
+previous parent. Undo follows the recorded issue across navigation and projects
+rather than targeting whichever row is currently selected. It makes a new attributed change, so the original audit event remains.
 Undoing a reopen may open the normal completion form when the daemon requires
 evidence. There is no redo. If you undo by mistake, repeat the action manually.
 Issue edits run one at a time, and quick successive edits wait for the current
@@ -3092,7 +3374,8 @@ refreshes, press `Esc`, then `O`. If the issue belongs to a recurrence that
 cannot be read or has stopped, `O` shows a message instead of opening the form.
 An issue that parents a recurring cron job is refused on save, exactly as the
 CLI refuses it. The issue detail shows a `repeats:` line with the rule, the next
-occurrence, and the zone. A recurrence change clears the undo history, because
+date, and the zone. If closing the latest task for a reason other than done
+stopped the series, the line shows how to resume it instead of the next date. A recurrence change clears the undo history, because
 `u` cannot reverse it.
 
 In the issue list, press `v` to toggle between nested and flat views. Nested
@@ -3162,7 +3445,9 @@ kata import --source-format beads
 ```
 
 Run `kata export` on the daemon host. It reads storage directly and refuses
-`--daemon`, workspace profile selections, and remote daemon targets.
+`--daemon`, workspace profile selections, and remote daemon targets. To export
+every project, omit `--project`; an empty value, as from an unset shell
+variable, is refused.
 
 If `active_daemon` selects a local profile, specify the database with
 `KATA_DSN` or the legacy `KATA_DB`. Export uses the caller's environment and
@@ -3183,9 +3468,10 @@ explicitly upgrade the existing target before retrying. If a destination appears
 during import, `kata import` does not overwrite it.
 
 Pass `--as-standalone` to create an independent copy with a new instance
-identity and no source federation or API-token authority. It keeps content and
-cross-project links from a full export, requires a fresh target, and cannot be
-combined with `--force` or `--merge`. An ordinary restore, including
+identity and no source federation or API-token authority. It drops federation
+write leases but keeps issue owners, `kata claim --ttl` deadlines, content,
+and cross-project links from a full export. It requires a fresh target and
+cannot be combined with `--force` or `--merge`. An ordinary restore, including
 `--new-instance`, retains source authority. See
 [Make an independent copy](../operations/backup-restore.md#make-an-independent-copy-of-a-federated-hub)
 for the exact retained and omitted data and an isolated-home example.
@@ -3230,7 +3516,7 @@ membership and credential rules.
 ## Remote and identity tokens
 
 ```sh
-kata tokens create --actor <actor> [--name <name>] [--expires-in <duration>] [--team <team>]
+kata tokens create --actor <actor> [--name <name>] [--read-only] [--expires-in <duration>] [--team <team>]
 kata tokens create --actor <actor> --issue <project#ref> \
   --expires-in <duration> --token-file <new-private-path>
 kata tokens list
@@ -3244,6 +3530,11 @@ restart the daemon in that mode, or
 in the web UI. If identity mode is disabled on a shared-token
 daemon, it refuses token creation rather than minting a bearer credential it
 does not accept.
+
+Pass `--read-only` to create a token that reads what its account can read,
+except a deleted issue's history view and connector administration, and cannot
+change issues, projects, tokens or settings. Token listings show each token's
+`access`, `read` or `write`. You can combine `--read-only` with `--issue`.
 
 The `--issue` form creates a finite-lived credential for that issue and its
 current descendants. Creating an issue-scoped token always requires identity
@@ -3259,7 +3550,8 @@ does not broaden their issue grant.
 
 For an expiring ordinary account credential, you can set `--expires-in 4h`
 without `--issue`. It keeps its normal account authority until it expires. To
-create a non-expiring ordinary credential, omit the flag.
+create a non-expiring ordinary credential, omit the flag. Kata refuses an empty
+`--expires-in`, `--issue`, or `--token-file`, as from an unset shell variable.
 
 When you create an issue-scoped credential, you must pass `--issue`,
 `--expires-in`, and `--token-file` together. `--expires-in` accepts a positive
@@ -3487,7 +3779,8 @@ See the
 `kata federation root-key repin --project <project>` pins a hub project that
 this daemon roots to the daemon's loaded `federation-root.key`, and creates the
 key file when it is missing. Use it to restore signed writes after the key is
-lost or replaced. Without `--previous-key-file`, the command retires the old
+lost or replaced. Pass the exact project name or its local ID, such as
+`--project id:42`. Recovery hints use the ID. Without `--previous-key-file`, the command retires the old
 pin, and downstream relays that pinned the old key can no longer sync the
 project. While the project has active relay enrollments, the command refuses a
 repin without `--previous-key-file` unless you pass `--strand-relays`.

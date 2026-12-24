@@ -1,7 +1,7 @@
 ---
 title: Todoist sync
 description: Import one Todoist project and optionally synchronize standalone task completion and reopening.
-last_edited: 2026-12-10
+last_edited: 2026-12-23
 ---
 
 # Todoist sync
@@ -11,6 +11,9 @@ daemon imports active tasks and completion history every five minutes. If you
 enable two-way status sync, explicit close and reopen actions in Kata also
 update standalone, non-recurring tasks in Todoist. All other fields remain
 incoming-only.
+
+A Kata project can have one Todoist binding alongside bindings for other
+providers.
 
 ## Publish a native issue
 
@@ -26,7 +29,7 @@ kata sync todoist status
 The binding must be enabled for a new publication. Only the initial title and
 body are sent. Todoist then owns the imported content: the next ordinary sync
 updates the same Kata issue UID, with the existing source formatting and
-source-newer rules. Upstream changes normally replace local edits; see the [recovery exception](../reference/cli.md#publish-a-native-issue). Publishing preserves
+source-newer rules. Local edits stay until Todoist changes the same field; see the [recovery exception](../reference/cli.md#publish-a-native-issue). Kata keeps the issue's priority until it changes in Todoist, and its owner until Todoist assigns someone. Publishing preserves
 the binding's one-way or two-way status setting and adds no second binding.
 
 The daemon token needs task-create access to the bound account and project. The project must be active.
@@ -57,7 +60,8 @@ before resuming sync or publishing.
    token_env = "EXAMPLE_TODOIST_TOKEN"
    ```
 
-3. Restart the daemon after changing its service environment or configuration.
+3. Stop and start the daemon after changing its service environment or
+   configuration. `kata daemon restart` keeps the old environment.
 
 The daemon sends all requests to the public `https://api.todoist.com` origin and
 rejects redirects. It captures the token once per run and never writes it into
@@ -108,10 +112,14 @@ broadening an existing binding.
 
 | Field | Ownership |
 |---|---|
-| Title, description, labels, priority, author and assignee | Imported from Todoist under Kata's existing import conflict rules; local edits are never sent upstream. |
+| Title, description, labels, priority, author and assignee | Imported from Todoist; local edits stay in Kata until Todoist changes the same field, and are never sent upstream. |
 | Open/closed status | Incoming in one-way mode; explicit Kata close/reopen events also deliver in two-way mode. |
 | Due dates, deadlines, recurrence, reminders, comments, sections and parent relationships | Remain in Todoist; not projected or written back. |
 | Task creation, deletion and project membership | Remain in Todoist; Kata never deletes or moves provider tasks and creates one only through `kata sync todoist publish`. |
+
+Kata compares the title, description, labels, priority, assignee, and one-way status with the last values it saw in Todoist. A field you changed only in Kata keeps your value. A local comment or label doesn't block a Todoist edit or close. If both sides change the same field, Todoist wins, except that a reopen in Kata made after Todoist closed the issue keeps the issue open.
+
+After upgrading to schema 67, one sync that finds an issue unchanged saves Todoist's current values, so the next Todoist update keeps your edits to fields it didn't change. If the first sync already finds a newer version, that version supplies the title, description, labels, priority, assignee, and one-way status, and can replace local edits to them.
 
 Todoist priority 4 maps to Kata priority 1, and Todoist priority 1 maps to Kata
 priority 4. Imported labels use Kata's canonical import spelling: lowercase
@@ -120,6 +128,11 @@ names with duplicates removed. Original labels stay in Todoist. Imported issue
 bodies include a link to the Todoist task. A completed task maps to closed with
 reason `done`, and a local close reason does not change Todoist's completion
 type.
+
+Labels with non-English letters get a short code so they stay distinct: `Büro`
+becomes `b-ro-2616f09c` and `работа` becomes `imported-4913b122`. Labels
+already imported as `imported` or with letters missing are corrected only when
+the item next changes upstream.
 
 Pending Kata intent wins until a fresh provider read verifies it; otherwise,
 fresh provider observations determine status. Repeated imports and verified
@@ -162,10 +175,9 @@ configured floor.
 Todoist sometimes reports unknown, `null`, creation or update times. When that
 happens, Kata uses the task's other known timestamps instead, or falls back to
 the history floor if none are known. Two-way status scans and imports never move
-such a task behind the version Kata already stored. While no one has edited the
-issue in Kata, its status and title still follow Todoist. Other fields update
-only when a newer timestamp, such as a later completion time, moves the task
-past that version.
+such a task behind the version Kata already stored. When `updated_at` is `null`,
+Kata compares the task with the values it saved at the last import or when you
+published the issue, so title, label, and other field changes still arrive.
 
 An active task always wins over historical completions with the same ID,
 including old recurring occurrences. Kata never treats a missing task as
