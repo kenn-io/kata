@@ -800,19 +800,20 @@ waits before it tries again:
 | Hub response | First wait | Longest wait | Retries at once when |
 | --- | --- | --- | --- |
 | `401` or `403`, the credential was refused | 1 minute | 15 minutes | the credential, binding, or enabled state changes, or another sync of the project succeeds |
-| `502`, `504`, or a refused or reset connection | the sync interval | the sync interval, or longer when the hub sends `Retry-After` | the credential, binding, or enabled state changes, or another sync of the project succeeds |
-| `429`, `500`, `503`, a timeout, or any other missing answer | the sync interval | 5 minutes, or longer when the hub sends `Retry-After` | the credential, binding, or enabled state changes, or another sync of the project succeeds |
+| `502` or a refused or reset connection | the sync interval | the sync interval, or longer when the hub sends `Retry-After` | the credential, binding, or enabled state changes, or another sync of the project succeeds |
+| `429`, `500`, `503`, `504`, a timeout, or any other missing answer | the sync interval | 5 minutes, or longer when the hub sends `Retry-After` | the credential, binding, or enabled state changes, or another sync of the project succeeds |
 
-After a refused or reset connection, or a `502` or `504` without `Retry-After`,
-every scheduled pass tries again, so sync resumes within about one interval of
-the hub's return. With 50 projects and the default 30-second interval, that's
-up to about 6,000 tries an hour while the hub is down.
+After a refused or reset connection, or a `502` without `Retry-After`, every
+scheduled pass tries again, so sync resumes within about one interval of the
+hub's return. With 50 projects and the default 30-second interval, that's up to
+about 6,000 tries an hour while the hub is down.
 
 Other waits double after each failure of the same kind, minus up to a quarter
-at random so spokes spread out their retries. This includes tries that time
-out, as with a frozen hub: projects sync one at a time, so each of those tries
-holds up the rest for a full request timeout (60 seconds by default). After a
-long freeze, a project can take up to 5 minutes to try again.
+at random so spokes spread out their retries. A frozen hub causes
+these waits, whether the try times out or a gateway in front of the hub answers
+`504`. Projects sync one at a time, so each try that times out holds up the rest
+for a full request timeout (60 seconds by default). After a long freeze, a
+project can take up to 5 minutes to try again.
 
 A `Retry-After` hint, in seconds or as an HTTP date, sets the shortest wait and
 is capped at one hour. When a turn gets several hints, the longest one counts,
