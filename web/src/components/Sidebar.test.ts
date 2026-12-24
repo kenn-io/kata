@@ -1,6 +1,6 @@
 import { FlashBanner } from '@kenn-io/kit-ui'
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/svelte'
-import type { ComponentProps } from 'svelte'
+import { tick, type ComponentProps } from 'svelte'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import type { KataProjectSummary, KataTaskSearchFilters } from '../lib/kata/types'
@@ -330,6 +330,7 @@ describe('Sidebar', () => {
     const input = await openCreateField()
     await fireEvent.input(input, { target: { value: 'example-project' } })
     input.blur()
+    await tick()
     expect(screen.getByRole<HTMLInputElement>('textbox').value).toBe('example-project')
 
     input.focus()
