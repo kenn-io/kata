@@ -203,6 +203,308 @@ func TestUndoClientRealDaemonCloseAndParentLink(t *testing.T) {
 	require.Empty(t, links)
 }
 
+func TestModelRealDaemonReplaceParentAndUndo(t *testing.T) {
+	ctx := t.Context()
+	env := testenv.New(t)
+	project, err := env.DB.CreateProject(ctx, "example-project")
+	require.NoError(t, err)
+	create := func(title string) db.Issue {
+		issue, _, err := env.DB.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: title, Author: "alice"})
+		require.NoError(t, err)
+		return issue
+	}
+	oldParent, newParent, child := create("Old parent"), create("New parent"), create("Child")
+	client := newConnectedUndoClient(t, NewClient(env.URL, env.HTTP))
+	m := initialModel(Options{})
+	m.api = client
+	m.view = viewDetail
+	m.projectsByID = map[int64]string{project.ID: project.Name}
+	priority := int64(1)
+	edited, err := client.SetPriority(ctx, project.ID, oldParent.UID, &priority, "alice")
+	require.NoError(t, err)
+	m = recordMutation(m, edited)
+	linked, err := client.AddLink(ctx, project.ID, child.UID, LinkBody{Type: "parent", ToRef: oldParent.UID}, "alice")
+	require.NoError(t, err)
+	m = recordMutation(m, linked)
+	parentUID := func() string {
+		detail, err := client.GetIssueDetail(ctx, project.ID, child.UID)
+		require.NoError(t, err)
+		require.NotNil(t, detail.Parent)
+		return detail.Parent.UID
+	}
+
+	detail, err := client.GetIssueDetail(ctx, project.ID, child.UID)
+	require.NoError(t, err)
+	m.detail.issue, m.detail.parent = detail.Issue, detail.Parent
+	m.detail.scopePID, m.detail.actor = project.ID, "alice"
+	m, cmd := updateModel(m, runeKey('p'))
+	require.NotNil(t, cmd)
+	m, _ = updateModel(m, cmd())
+	for _, r := range newParent.ShortID {
+		m, _ = updateModel(m, runeKey(r))
+	}
+	m, cmd = updateModel(m, tea.KeyPressMsg{Code: tea.KeyEnter})
+	require.Nil(t, cmd, "nothing is written until the user confirms")
+	view := stripANSI(m.renderActiveConfirmModal())
+	require.Contains(t, view, "#"+oldParent.ShortID)
+	require.Contains(t, view, "#"+newParent.ShortID)
+
+	m, cmd = updateModel(m, runeKey('y'))
+	require.NotNil(t, cmd)
+	m, _ = updateModel(m, cmd())
+	require.Equal(t, newParent.UID, parentUID())
+
+	m = runUndoKey(t, m)
+	require.Contains(t, m.toast.text, "undid link.add")
+	require.Equal(t, oldParent.UID, parentUID())
+
+	// The restored link has a new ID; the older entry must still undo it.
+	m = runUndoKey(t, m)
+	require.Contains(t, m.toast.text, "undid link.add")
+	detail, err = client.GetIssueDetail(ctx, project.ID, child.UID)
+	require.NoError(t, err)
+	require.Nil(t, detail.Parent)
+
+	m = runUndoKey(t, m)
+	require.Contains(t, m.toast.text, "undid priority.set")
+}
+
+// reparentingAPI lets another client move the issue just before a write lands.
+type reparentingAPI struct {
+	*Client
+	before func()
+}
+
+func (a *reparentingAPI) AddLink(ctx context.Context, projectID int64, ref string, body LinkBody, actor string) (*MutationResp, error) {
+	if a.before != nil {
+		a.before()
+		a.before = nil
+	}
+	return a.Client.AddLink(ctx, projectID, ref, body, actor)
+}
+
+func TestModelRealDaemonReplaceParentKeepsConcurrentChange(t *testing.T) {
+	ctx := t.Context()
+	env := testenv.New(t)
+	project, err := env.DB.CreateProject(ctx, "example-project")
+	require.NoError(t, err)
+	create := func(title string) db.Issue {
+		issue, _, err := env.DB.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: title, Author: "alice"})
+		require.NoError(t, err)
+		return issue
+	}
+	first, second, other, child := create("First"), create("Second"), create("Other"), create("Child")
+	base := NewClient(env.URL, env.HTTP)
+	api := &reparentingAPI{Client: base}
+	client := newConnectedUndoClient(t, api)
+	_, err = base.AddLink(ctx, project.ID, child.UID, LinkBody{Type: "parent", ToRef: first.UID}, "alice")
+	require.NoError(t, err)
+	otherClientMoves := func(to db.Issue) {
+		_, err := base.AddLink(ctx, project.ID, child.UID, LinkBody{Type: "parent", ToRef: to.UID, Replace: true}, "bob")
+		require.NoError(t, err)
+	}
+	read := func() *IssueDetail {
+		detail, err := base.GetIssueDetail(ctx, project.ID, child.UID)
+		require.NoError(t, err)
+		require.NotNil(t, detail.Parent)
+		return detail
+	}
+	m := initialModel(Options{})
+	m.api = client
+	m.view = viewDetail
+	m.projectsByID = map[int64]string{project.ID: project.Name}
+	m.detail.scopePID, m.detail.actor = project.ID, "alice"
+	replaceWith := func(ref string) tea.Cmd {
+		detail := read()
+		m.detail.issue, m.detail.parent = detail.Issue, detail.Parent
+		var cmd tea.Cmd
+		m, cmd = updateModel(m, runeKey('p'))
+		m, _ = updateModel(m, cmd())
+		for _, r := range ref {
+			m, _ = updateModel(m, runeKey(r))
+		}
+		m, cmd = updateModel(m, tea.KeyPressMsg{Code: tea.KeyEnter})
+		return cmd
+	}
+
+	// Retyping the current parent asks nothing and changes nothing.
+	cmd := replaceWith(first.ShortID)
+	require.NotNil(t, cmd)
+	require.Equal(t, modalNone, m.modal)
+	m, _ = updateModel(m, cmd())
+	require.Equal(t, first.UID, read().Parent.UID)
+
+	require.Nil(t, replaceWith(second.ShortID))
+	otherClientMoves(other)
+	m, cmd = updateModel(m, runeKey('y'))
+	require.NotNil(t, cmd)
+	m, _ = updateModel(m, cmd())
+	require.Equal(t, other.UID, read().Parent.UID)
+	require.NotEmpty(t, m.input.err)
+	m.input = inputState{}
+
+	require.Nil(t, replaceWith(second.ShortID))
+	m, cmd = updateModel(m, runeKey('y'))
+	m, _ = updateModel(m, cmd())
+	require.Equal(t, second.UID, read().Parent.UID)
+
+	// The other client moves the issue between undo's check and its write.
+	api.before = func() { otherClientMoves(first) }
+	m = runUndoKey(t, m)
+	require.Contains(t, m.toast.text, "issue changed since the action")
+	require.Equal(t, first.UID, read().Parent.UID)
+}
+
+func TestModelRealDaemonUndoParentSwapThenReplaceBeforeRefresh(t *testing.T) {
+	ctx := t.Context()
+	env := testenv.New(t)
+	project, err := env.DB.CreateProject(ctx, "example-project")
+	require.NoError(t, err)
+	create := func(title string) db.Issue {
+		issue, _, err := env.DB.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: title, Author: "alice"})
+		require.NoError(t, err)
+		return issue
+	}
+	first, second, third, child := create("First"), create("Second"), create("Third"), create("Child")
+	base := NewClient(env.URL, env.HTTP)
+	client := newConnectedUndoClient(t, base)
+	_, err = base.AddLink(ctx, project.ID, child.UID, LinkBody{Type: "parent", ToRef: first.UID}, "alice")
+	require.NoError(t, err)
+	read := func() *IssueDetail {
+		detail, err := base.GetIssueDetail(ctx, project.ID, child.UID)
+		require.NoError(t, err)
+		require.NotNil(t, detail.Parent)
+		return detail
+	}
+	m := initialModel(Options{})
+	m.api = client
+	m.view = viewDetail
+	m.projectsByID = map[int64]string{project.ID: project.Name}
+	m.detail.scopePID, m.detail.actor = project.ID, "alice"
+	replaceWith := func(ref string) {
+		var cmd tea.Cmd
+		m, cmd = updateModel(m, runeKey('p'))
+		m, _ = updateModel(m, cmd())
+		for _, r := range ref {
+			m, _ = updateModel(m, runeKey(r))
+		}
+		m, _ = updateModel(m, tea.KeyPressMsg{Code: tea.KeyEnter})
+		m, cmd = updateModel(m, runeKey('y'))
+		require.NotNil(t, cmd)
+		m, _ = updateModel(m, cmd())
+	}
+
+	priority := int64(1)
+	resp, err := client.SetPriority(ctx, project.ID, child.UID, &priority, "alice")
+	require.NoError(t, err)
+	m = recordMutation(m, resp)
+	detail := read()
+	m.detail.issue, m.detail.parent = detail.Issue, detail.Parent
+	replaceWith(second.ShortID)
+	require.Equal(t, second.UID, read().Parent.UID)
+
+	// The view has refreshed after the swap, then undo's refresh is still pending.
+	detail = read()
+	m.detail.issue, m.detail.parent = detail.Issue, detail.Parent
+	m = runUndoKey(t, m)
+	require.Equal(t, first.UID, read().Parent.UID)
+
+	replaceWith(third.ShortID)
+	require.Equal(t, first.UID, read().Parent.UID, "a confirmation naming the old parent must not write")
+
+	// A second undo must not make the stale parent look current.
+	m.input = inputState{}
+	m = runUndoKey(t, m)
+	require.Nil(t, read().Issue.Priority)
+	replaceWith(third.ShortID)
+	require.Equal(t, first.UID, read().Parent.UID, "a confirmation naming the old parent must not write")
+}
+
+func TestModelRealDaemonUndoParentAddKeepsConcurrentRemoval(t *testing.T) {
+	ctx := t.Context()
+	env := testenv.New(t)
+	project, err := env.DB.CreateProject(ctx, "example-project")
+	require.NoError(t, err)
+	create := func(title string) db.Issue {
+		issue, _, err := env.DB.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: title, Author: "alice"})
+		require.NoError(t, err)
+		return issue
+	}
+	first, second, child := create("First"), create("Second"), create("Child")
+	base := NewClient(env.URL, env.HTTP)
+	api := &reparentingAPI{Client: base}
+	client := newConnectedUndoClient(t, api)
+	seeded, err := base.AddLink(ctx, project.ID, child.UID, LinkBody{Type: "parent", ToRef: first.UID}, "alice")
+	require.NoError(t, err)
+	m := initialModel(Options{})
+	m.api = client
+	m.view = viewList
+
+	api.before = func() {
+		_, err := base.RemoveLink(ctx, project.ID, child.UID, seeded.Link.ID, "bob")
+		require.NoError(t, err)
+	}
+	added, err := client.AddLink(ctx, project.ID, child.UID, LinkBody{Type: "parent", ToRef: second.UID}, "alice")
+	require.NoError(t, err)
+	m = recordMutation(m, added)
+
+	m = runUndoKey(t, m)
+	require.Contains(t, m.toast.text, "undid link.add")
+	detail, err := base.GetIssueDetail(ctx, project.ID, child.UID)
+	require.NoError(t, err)
+	require.Nil(t, detail.Parent)
+}
+
+func TestModelRealDaemonUndoParentSwapDropsUnavailableParent(t *testing.T) {
+	for _, gone := range []string{"deleted", "archived"} {
+		t.Run(gone, func(t *testing.T) {
+			ctx := t.Context()
+			env := testenv.New(t)
+			project, err := env.DB.CreateProject(ctx, "example-project")
+			require.NoError(t, err)
+			parents, err := env.DB.CreateProject(ctx, "parent-project")
+			require.NoError(t, err)
+			create := func(projectID int64, title string) db.Issue {
+				issue, _, err := env.DB.CreateIssue(ctx, db.CreateIssueParams{ProjectID: projectID, Title: title, Author: "alice"})
+				require.NoError(t, err)
+				return issue
+			}
+			first := create(parents.ID, "First")
+			second, child, unrelated := create(project.ID, "Second"), create(project.ID, "Child"), create(project.ID, "Unrelated")
+			base := NewClient(env.URL, env.HTTP)
+			client := newConnectedUndoClient(t, base)
+			_, err = base.AddLink(ctx, project.ID, child.UID, LinkBody{Type: "parent", ToRef: first.UID}, "alice")
+			require.NoError(t, err)
+			m := initialModel(Options{})
+			m.api = client
+			m.view = viewList
+			priority := int64(1)
+			edited, err := client.SetPriority(ctx, project.ID, unrelated.UID, &priority, "alice")
+			require.NoError(t, err)
+			m = recordMutation(m, edited)
+			detail, err := base.GetIssueDetail(ctx, project.ID, child.UID)
+			require.NoError(t, err)
+			swapped, err := client.AddLink(ctx, project.ID, child.UID, LinkBody{
+				Type: "parent", ToRef: second.UID, Replace: true, IfMatchRevision: detail.Issue.Revision,
+			}, "alice")
+			require.NoError(t, err)
+			m = recordMutation(m, swapped)
+
+			if gone == "deleted" {
+				_, _, _, err = env.DB.SoftDeleteIssue(ctx, first.ID, "bob", "example reason")
+			} else {
+				_, _, err = env.DB.RemoveProject(ctx, db.RemoveProjectParams{ProjectID: parents.ID, Actor: "bob", Force: true})
+			}
+			require.NoError(t, err)
+
+			m = runUndoKey(t, m)
+			require.Contains(t, m.toast.text, "previous parent is no longer available")
+			m = runUndoKey(t, m)
+			require.Contains(t, m.toast.text, "undid priority.set")
+		})
+	}
+}
+
 func TestUndoClientRealDaemonScopedReopenRequiresEvidence(t *testing.T) {
 	ctx := t.Context()
 	env := testenv.New(t, testenv.WithAuthToken("bootstrap-token"), testenv.WithRequireTokenIdentity())
@@ -627,4 +929,96 @@ func TestModelRealDaemonLinkUndoRebasesPeerHistory(t *testing.T) {
 	require.NoError(t, err)
 	require.NotNil(t, gotB.Priority)
 	require.Equal(t, p1, *gotB.Priority)
+}
+
+func TestModelRealDaemonReplaceParentWithSameShortIDFromOwnProject(t *testing.T) {
+	ctx := t.Context()
+	env := testenv.New(t)
+	project, err := env.DB.CreateProject(ctx, "example-project")
+	require.NoError(t, err)
+	parents, err := env.DB.CreateProject(ctx, "parent-project")
+	require.NoError(t, err)
+	create := func(projectID int64, uid, title string) db.Issue {
+		issue, _, err := env.DB.CreateIssue(ctx, db.CreateIssueParams{ProjectID: projectID, UID: uid, Title: title, Author: "alice"})
+		require.NoError(t, err)
+		return issue
+	}
+	// Both parents share a short ID, each in its own project.
+	foreign := create(parents.ID, "01ARZ3NDEKTSV4RRFFQ69G5FAV", "Foreign parent")
+	local := create(project.ID, "01BRZ3NDEKTSV4RRFFQ69G5FAV", "Local parent")
+	require.Equal(t, foreign.ShortID, local.ShortID)
+	child := create(project.ID, "", "Child")
+	base := NewClient(env.URL, env.HTTP)
+	_, err = base.AddLink(ctx, project.ID, child.UID, LinkBody{Type: "parent", ToRef: foreign.UID}, "alice")
+	require.NoError(t, err)
+	detail, err := base.GetIssueDetail(ctx, project.ID, child.UID)
+	require.NoError(t, err)
+	m := initialModel(Options{})
+	m.api = newConnectedUndoClient(t, base)
+	m.view = viewDetail
+	m.projectsByID = map[int64]string{project.ID: project.Name}
+	m.detail.issue, m.detail.parent = detail.Issue, detail.Parent
+	m.detail.scopePID, m.detail.actor = project.ID, "alice"
+
+	m, cmd := updateModel(m, runeKey('p'))
+	require.NotNil(t, cmd)
+	m, _ = updateModel(m, cmd())
+	for _, r := range local.ShortID {
+		m, _ = updateModel(m, runeKey(r))
+	}
+	m, cmd = updateModel(m, tea.KeyPressMsg{Code: tea.KeyEnter})
+	require.Nil(t, cmd, "nothing is written until the user confirms")
+	require.Contains(t, stripANSI(m.renderActiveConfirmModal()),
+		"Replace parent parent-project#"+foreign.ShortID+" with #"+local.ShortID+"?")
+
+	m, cmd = updateModel(m, runeKey('y'))
+	require.NotNil(t, cmd)
+	_, _ = updateModel(m, cmd())
+	detail, err = base.GetIssueDetail(ctx, project.ID, child.UID)
+	require.NoError(t, err)
+	require.NotNil(t, detail.Parent)
+	require.Equal(t, local.UID, detail.Parent.UID)
+}
+
+func TestModelRealDaemonUndoParentSwapDropsParentNowBelow(t *testing.T) {
+	ctx := t.Context()
+	env := testenv.New(t)
+	project, err := env.DB.CreateProject(ctx, "example-project")
+	require.NoError(t, err)
+	create := func(title string) db.Issue {
+		issue, _, err := env.DB.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: title, Author: "alice"})
+		require.NoError(t, err)
+		return issue
+	}
+	first, second, child, unrelated := create("First"), create("Second"), create("Child"), create("Unrelated")
+	grandchild := create("Grandchild")
+	base := NewClient(env.URL, env.HTTP)
+	client := newConnectedUndoClient(t, base)
+	_, err = base.AddLink(ctx, project.ID, child.UID, LinkBody{Type: "parent", ToRef: first.UID}, "alice")
+	require.NoError(t, err)
+	m := initialModel(Options{})
+	m.api = client
+	m.view = viewList
+	priority := int64(1)
+	edited, err := client.SetPriority(ctx, project.ID, unrelated.UID, &priority, "alice")
+	require.NoError(t, err)
+	m = recordMutation(m, edited)
+	_, err = base.AddLink(ctx, project.ID, grandchild.UID, LinkBody{Type: "parent", ToRef: child.UID}, "alice")
+	require.NoError(t, err)
+	detail, err := base.GetIssueDetail(ctx, project.ID, child.UID)
+	require.NoError(t, err)
+	swapped, err := client.AddLink(ctx, project.ID, child.UID, LinkBody{
+		Type: "parent", ToRef: second.UID, Replace: true, IfMatchRevision: detail.Issue.Revision,
+	}, "alice")
+	require.NoError(t, err)
+	m = recordMutation(m, swapped)
+
+	// Moving the old parent below the grandchild leaves the child's revision alone.
+	_, err = base.AddLink(ctx, project.ID, first.UID, LinkBody{Type: "parent", ToRef: grandchild.UID}, "bob")
+	require.NoError(t, err)
+
+	m = runUndoKey(t, m)
+	require.Contains(t, m.toast.text, "previous parent is now below this issue")
+	m = runUndoKey(t, m)
+	require.Contains(t, m.toast.text, "undid priority.set")
 }

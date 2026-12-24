@@ -670,6 +670,7 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.activeAuth.ExpiresAt.Equal(expired.expiresAt) && !m.toastNow().Before(expired.expiresAt) {
 			m.authCapabilitiesReady = false
 			m.input = inputState{}
+			m = m.closeReplaceParentConfirm()
 		}
 		return m, nil
 	}
@@ -2163,8 +2164,20 @@ func (m Model) commitInput() (Model, tea.Cmd) {
 		if isAttachmentPrompt(kind) {
 			return m.commitAttachmentPrompt(trimmed)
 		}
+		if kind == inputParentPrompt && m.modal != modalReplaceParent {
+			m.input.replaceParent, m.input.replaceRevision = "", 0
+			if issue := m.detail.issue; issue != nil {
+				project := m.projectsByID[issue.ProjectID]
+				if changesParent(project, m.detail.parent, trimmed) {
+					m.input.replaceParent = parentRefFrom(project, m.detail.parent)
+					m.input.replaceRevision = issue.Revision
+					m.modal = modalReplaceParent
+					return m, nil
+				}
+			}
+		}
 		var cmd tea.Cmd
-		m.detail, cmd = m.detail.dispatchPanelPromptCommit(m.api, kind, trimmed)
+		m.detail, cmd = m.detail.dispatchPanelPromptCommit(m.api, kind, trimmed, m.input.replaceRevision)
 		if cmd != nil {
 			m.input.saving = true
 			m.input.err = ""
@@ -3514,6 +3527,16 @@ func (m Model) routeModalKey(msg tea.KeyPressMsg) (Model, tea.Cmd) {
 			return m.confirmReopenBacklog()
 		case "n", "N", "esc":
 			return m.cancelReopenBacklog(), nil
+		}
+	case modalReplaceParent:
+		switch msg.String() {
+		case "y", "Y":
+			next, cmd := m.commitInput()
+			next.modal = modalNone
+			return next, cmd
+		case "n", "N", "esc":
+			m.modal = modalNone
+			return m, nil
 		}
 	case modalDiscardComment, modalDiscardNewIssue:
 		switch msg.String() {
