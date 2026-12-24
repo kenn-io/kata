@@ -339,7 +339,6 @@ export function reuseOpenSnapshotIntent(
   if (
     loaded?.view === 'all-open' &&
     isOpenSubview(request.view) &&
-    !request.selectedIssueUID &&
     !request.text &&
     request.closedLimit === undefined &&
     !request.statuses.length &&
@@ -349,7 +348,7 @@ export function reuseOpenSnapshotIntent(
   ) {
     const open = { ...request, view: 'all-open' }
     delete open.localDate
-    if (uiSnapshotIntentKey(open) === uiSnapshotIntentKey(loaded)) return loaded
+    if (selectsInSameList(loaded, open)) return open
   }
   return request
 }

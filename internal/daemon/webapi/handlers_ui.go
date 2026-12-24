@@ -240,7 +240,7 @@ func registerUIHandlers(humaAPI huma.API, cfg httpd.Config) {
 			if err != nil {
 				return nil, httpd.InternalAPIError(err)
 			}
-			canReuseList := intent.ReadyAt == "" && !intent.SearchByMeaning && !intent.IncludeGraph && !intent.IncludeDescendants
+			canReuseList := intent.ReadyAt == "" && !intent.SearchByMeaning
 			listPolicy := policy
 			listPolicy.HistoryTargets = nil
 			finish := func(out *api.UISnapshotResponse, err error) (*api.UISnapshotResponse, error) {

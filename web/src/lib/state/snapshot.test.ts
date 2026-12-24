@@ -384,6 +384,15 @@ describe('snapshotRequestIntent', () => {
     const target = request(view)
     expect(reuseOpenSnapshotIntent(snapshotRequestIntent(target))).toEqual(target)
     expect(reuseOpenSnapshotIntent(snapshotRequestIntent(target), open)).toEqual(open)
+    let held = reuseOpenSnapshotIntent(target, open)
+    for (const selectedIssueUID of ['01J00000000000000000000001', '01J00000000000000000000002']) {
+      const selection = { selectedIssueUID, includeHistory: true }
+      const next = reuseOpenSnapshotIntent({ ...target, ...selection }, held)
+      expect(next).toEqual({ ...open, ...selection })
+      expect(selectsInSameList(held, next)).toBe(true)
+      held = next
+    }
+    expect(selectsInSameList(held, open)).toBe(true)
     const scoped = snapshotRequestIntent({ ...target, projectUID: '01J00000000000000000000002' })
     expect(reuseOpenSnapshotIntent(scoped, open)).toEqual(open)
     for (const overrides of [
@@ -394,7 +403,7 @@ describe('snapshotRequestIntent', () => {
       { labels: ['ready'] },
       { relationships: ['parent'] },
       { text: 'search' },
-      { selectedIssueUID: '01J00000000000000000000002', includeHistory: true },
+      { selectedIssueUID: '01J00000000000000000000002', includeHistory: true, includeGraph: true },
     ]) {
       const filtered = { ...target, ...overrides }
       expect(
