@@ -428,6 +428,14 @@ func TestFold_MetadataDiffsMergeNestedObjectPaths(t *testing.T) {
 	require.JSONEq(t, `{"settings":{"theme":"dark","size":2}}`, string(got.IssueMetadata["issue-1"]))
 }
 
+func TestFold_MetadataDiffsPreserveNestedNull(t *testing.T) {
+	got := FoldEvents([]FoldEvent{
+		testEvent("issue.created", 1, `{"uid":"issue-1","metadata":{"settings":{"theme":"dark","size":1}}}`),
+		testEvent("issue.metadata_updated", 2, `{"diff":{"settings":{"from":{"size":1},"to":{"size":null}}}}`),
+	})
+	require.JSONEq(t, `{"settings":{"theme":"dark","size":null}}`, string(got.IssueMetadata["issue-1"]))
+}
+
 func TestFold_MetadataDiffsProduceDeterministicJSON(t *testing.T) {
 	events := []FoldEvent{
 		testEvent("issue.created", 1, `{"uid":"issue-1","short_id":"abcd","title":"t","body":"","author":"agent","status":"open","metadata":{"z":1},"created_at":"2026-05-23T12:00:00.000Z"}`),
@@ -564,6 +572,7 @@ func TestFold_ChecklistReplay(t *testing.T) {
 	const ab = "[" + a + "," + b + "]"
 	const ba = "[" + b + "," + a + "]"
 	for _, tc := range []struct{ name, current, from, to, want string }{
+		{"set empty checklist", "{}", "null", "[]", `{"checklist":[]}`},
 		{"clear then tick", "{}", "[" + a + "]", "[" + tick + "]", "{}"},
 		{"unchanged null", `{"checklist":[` + noted + "]}", "[" + a + "]", "[" + tick + "]", `{"checklist":[{"id":"a","done":true,"note":"ready"}]}`},
 		{"insert after tick", `{"checklist":[` + tick + "," + b + "]}", ab, "[" + a + "," + c + "," + b + "]", `{"checklist":[` + tick + "," + c + "," + b + "]}"},

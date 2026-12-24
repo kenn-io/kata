@@ -938,7 +938,7 @@ func checklistItems(raw jsontext.Value) ([]string, map[string]jsontext.Value, bo
 }
 
 func mergeChecklist(current, from, to jsontext.Value) jsontext.Value {
-	if jsonRawEqual(current, from) {
+	if jsonRawEqual(current, from) || (len(current) == 0 && string(from) == "null") {
 		return to
 	}
 	order, live, ok := checklistItems(current)
