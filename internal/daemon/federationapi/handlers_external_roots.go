@@ -166,8 +166,7 @@ func externalRootLookupError(ctx context.Context, store db.Storage, issue db.Iss
 	if lookupErr != nil {
 		return externalRootHandlerError(err)
 	}
-	return api.NewError(http.StatusNotFound, "bridge_not_found", ref+" has no bridge",
-		"run kata bridge bind "+shellquote.Quote(ref)+" --connector <instance> --external <locator>", nil)
+	return api.NewError(http.StatusNotFound, "bridge_not_found", ref+" has no bridge", "", nil)
 }
 
 func externalRootHolderName(ctx context.Context, store db.Storage, id int64) string {

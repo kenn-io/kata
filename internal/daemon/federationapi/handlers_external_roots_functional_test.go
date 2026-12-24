@@ -926,7 +926,6 @@ func TestExternalRootCommandErrors(t *testing.T) {
 		status, body := daemontest.RequestExternalRootJSON(t, f.server.URL, req.method, f.path+req.suffix, req.body)
 		missing := daemontest.AssertAPIError(t, status, body, 404, "bridge_not_found")
 		assert.Equal(t, ref+" has no bridge", missing.Error.Message)
-		assert.Contains(t, missing.Error.Hint, "run kata bridge bind '"+ref+"' --connector <instance> --external <locator>")
 	}
 	status, body := daemontest.RequestExternalRootJSON(t, f.server.URL, http.MethodDelete, "/api/v1/connectors/example-connector/fields/sheduled_on", nil)
 	bad := daemontest.AssertAPIError(t, status, body, 400, "validation")
