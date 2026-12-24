@@ -91,7 +91,7 @@ verify() {
     if printf '%s\n' "$version" | grep -Eq '^v0\.([0-9]|1[0-3])\.(0|[1-9][0-9]*)$'; then
         return 0
     fi
-    "$program" _web-assets-check >/dev/null 2>&1 || fail "Downloaded release does not contain the validated Kata web UI"
+    "$program" _web-assets-check >/dev/null 2>&1 || fail "The downloaded kata cannot run on this computer or is missing its web UI"
 }
 
 

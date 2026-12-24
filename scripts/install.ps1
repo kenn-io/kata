@@ -178,7 +178,7 @@ function Install-kata {
               & $source '_web-assets-check' *> $null
               if ($LASTEXITCODE -ne 0) { throw 'Web assets check failed' }
           } catch {
-              throw 'Downloaded release does not contain the validated Kata web UI'
+              throw 'The downloaded kata cannot run on this computer or is missing its web UI'
           }
       }
 

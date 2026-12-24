@@ -38,7 +38,7 @@ try {
             & "$PSScriptRoot/install.ps1"
             throw "Accepted invalid release $tag"
         } catch {
-            if ($_.Exception.Message -notlike '*validated Kata web UI*') { throw }
+            if ($_.Exception.Message -notlike '*cannot run on this computer or is missing its web UI*') { throw }
         }
         if ((Get-Content -LiteralPath $dest) -ne 'previous') { throw 'Replaced working program' }
     }
