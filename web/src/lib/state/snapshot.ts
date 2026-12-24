@@ -382,10 +382,11 @@ export function collectionIntentKey(intent: UISnapshotIntent): string {
   })
 }
 
-// Reports whether the requested intent keeps the accepted task writable: the
-// same task on the same server, however it is shown, or the accepted list with
-// only its selected task changed. A graph loads more than the list, so a
-// selection with one open never counts.
+// Reports whether the accepted task stays writable while the requested intent
+// loads. It does when the same task is selected and the graph is turned on or
+// off, whatever else that changes. Otherwise neither intent may have a graph,
+// which loads more than the list, and both must load the same list; the selected
+// task may differ.
 export function selectsInSameList(
   accepted: UISnapshotIntent,
   requested: UISnapshotIntent,
@@ -393,7 +394,7 @@ export function selectsInSameList(
   if (
     accepted.selectedIssueUID !== undefined &&
     accepted.selectedIssueUID === requested.selectedIssueUID &&
-    accepted.daemonID === requested.daemonID
+    accepted.includeGraph !== requested.includeGraph
   ) {
     return true
   }

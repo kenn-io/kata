@@ -232,27 +232,23 @@ describe('SnapshotController', () => {
     expect(controller.state).toMatchObject({ loading: true, canMutate: false })
   })
 
-  it('keeps write authority for the same task on the same server only', () => {
+  it('keeps write authority for the same task across a graph toggle only', () => {
     const uid = '01J00000000000000000000001'
-    const board: UISnapshotIntent = {
-      daemonID: 'example-local',
-      view: 'board',
-      statuses: [],
-      owners: [],
-      labels: [],
-      relationships: [],
-      selectedIssueUID: uid,
-      includeGraph: false,
-      includeHistory: true,
+    const intent = (search: string) => {
+      const route = parseRoute(new URL(`https://daemon.example/kata${search}`))
+      if (route.kind === 'route-error') throw new Error('expected a Kata route')
+      return snapshotIntentForRoute(route)
     }
-    const graph: UISnapshotIntent = { ...board, view: 'all-open', includeGraph: true }
+    const board = intent(`?layout=board&issue=${uid}`)
+    const graph = intent(`?issue=${uid}&graph=1`)
 
     expect(selectsInSameList(board, graph)).toBe(true)
     expect(selectsInSameList(graph, board)).toBe(true)
-    expect(
-      selectsInSameList(graph, { ...graph, selectedIssueUID: '01J00000000000000000000002' }),
-    ).toBe(false)
-    expect(selectsInSameList(board, { ...graph, daemonID: 'example-remote' })).toBe(false)
+    expect(selectsInSameList(graph, intent('?issue=01J00000000000000000000002&graph=1'))).toBe(
+      false,
+    )
+    expect(selectsInSameList(graph, intent(`?issue=${uid}&graph=1&label=bug`))).toBe(false)
+    expect(selectsInSameList(board, intent(`?layout=board&issue=${uid}&label=bug`))).toBe(false)
   })
 
   it('clears accepted authority before changing daemon ownership', async () => {
