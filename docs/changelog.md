@@ -131,6 +131,13 @@ All notable changes to kata, grouped by release. Versioned releases start with
   starting the new binary. See
   [schema 71](development/postgres-migrations.md#schema-71-issue-sync-binding-identity)
   and the [PostgreSQL upgrade procedure](operations/postgres.md#upgrade-ceremony).
+- Keep work that exists only on your computer when the team hub purges a task.
+  The purge used to delete tasks and comments you had passed over with
+  `kata federation quarantine skip`, and tasks you created offline before
+  joining again without `--push`. An offline edit to the purged task could also
+  stop a read-only project from syncing. After a skip, move that project's tasks
+  on the hub, because the spoke refuses moves. See
+  [Purge and reset](operations/federation.md#purge-and-reset).
 - Read an issue's brief even when its `context.paths` or `context.urls` isn't a
   list of strings. `kata brief` and the MCP `kata_brief` tool used to fail; they
   now leave out that list and show a warning naming the key. See

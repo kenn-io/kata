@@ -462,7 +462,8 @@ quarantines and negotiated relay quarantines. A legacy pull retry returns
 `federation_quarantine_retry_unsupported`.
 
 Only legacy push quarantine supports an intentional skip. It advances past the
-batch without delivering that work. Negotiated relays reject skip because a
+batch without delivering that work, and marks the skipped events local-only so a
+later reset keeps them. Negotiated relays reject skip because a
 legacy cursor change cannot satisfy their acknowledgement and root-acceptance
 rules. See [Quarantine](../operations/federation.md#quarantine) for commands,
 confirmation phrases and recovery choices.
@@ -483,6 +484,10 @@ state. A spoke whose pull cursor is below that boundary receives
 `reset_required` and re-bootstrap from the current federation horizon. A
 push-enabled spoke refuses to reset while it has unaccepted local-origin events
 or an active quarantine. `kata federation status` reports these reset blockers.
+A read-only spoke has no push that could clear a blocker, so its reset runs and
+keeps the events held since it last left. After clearing the project, a reset
+rebuilds it from the held and local-only events. Edits to an issue the hub does
+not send again stay in the event log without an issue.
 
 ## Cron Replay And Compatibility
 

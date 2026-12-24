@@ -238,7 +238,8 @@ func RestoreFederationPushCursor(ctx context.Context, tx *sql.Tx, projectID, cur
 	return max(held, bindingCursor), err
 }
 
-// federationKeptLocalSQL identifies events the hub refused after rejoin.
+// federationKeptLocalSQL identifies events the hub refused after rejoin or that
+// a quarantine skip passed over.
 func federationKeptLocalSQL(alias string) string {
 	return `EXISTS (SELECT 1 FROM meta WHERE key='` + FederationAcknowledgedEventPrefix + `' || (SELECT uid FROM projects WHERE id=` + alias + `.project_id) || '.' || ` + alias + `.uid AND value='local')`
 }
@@ -323,6 +324,32 @@ func keepFederationLocalTx(ctx context.Context, tx *sql.Tx, projectID, eventID i
 		return false, err
 	}
 	return true, FoldFederationAcknowledgedEvents(ctx, tx, projectID, origin)
+}
+
+// KeepSkippedFederationEvents marks the local events that a quarantine skip
+// passes over as local-only, so a later hub reset keeps them. Call it before
+// the push cursor advances to through.
+func KeepSkippedFederationEvents(ctx context.Context, tx *sql.Tx, projectID, through int64, origin string) error {
+	//nolint:gosec // G202: the SQL fragment uses a fixed alias; values are bound.
+	_, err := tx.ExecContext(ctx, `INSERT INTO meta(key,value)
+ SELECT $1 || p.uid || '.' || e.uid,'local' FROM events e JOIN projects p ON p.id=e.project_id JOIN federation_bindings b ON b.project_id=e.project_id
+ WHERE e.project_id=$2 AND e.origin_instance_uid=$3 AND e.id>b.push_cursor_event_id AND e.id<=$4
+ AND `+FederationUnresolvedEventSQL("e")+`
+ ON CONFLICT(key) DO NOTHING`, FederationAcknowledgedEventPrefix, projectID, origin, through)
+	return err
+}
+
+// HasFederationEventsToRestore reports whether a reset left local events that
+// the project's rows must be rebuilt from.
+func HasFederationEventsToRestore(ctx context.Context, tx *sql.Tx, projectID int64, origin string) (bool, error) {
+	kept, err := HasKeptFederationEvents(ctx, tx, projectID)
+	if err != nil || kept {
+		return kept, err
+	}
+	var held bool
+	//nolint:gosec // G202: the SQL fragment uses a fixed alias; values are bound.
+	err = tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM events e WHERE e.project_id=$1 AND e.origin_instance_uid=$2 AND `+federationAfterHeldCursorSQL("e")+`)`, projectID, origin).Scan(&held)
+	return held, err
 }
 
 // HasKeptFederationEvents reports whether a project has retained events.
@@ -1148,29 +1175,48 @@ func ClearFederatedMovedIssueHistory(ctx context.Context, tx *sql.Tx, projectID 
 	if err := PreserveFederationProjectIdentityDependencies(ctx, tx, projectID); err != nil {
 		return fmt.Errorf("preserve former project identity dependencies: %w", err)
 	}
-	// Keep this spoke's edits that a left project never had acknowledged.
+	// Keep this spoke's edits that a left project never had acknowledged, and
+	// every event of a task whose creation this project still holds unsent.
 	//nolint:gosec // Only the fixed snapshot type list is joined; values are bound.
 	_, err = tx.ExecContext(ctx, `DELETE FROM events AS e WHERE e.issue_uid IN (SELECT uid FROM issues WHERE project_id=$1)
  AND NOT (`+federationKeptLocalSQL("e")+`)
+ AND NOT EXISTS (SELECT 1 FROM events held WHERE held.project_id=$1 AND held.issue_uid=e.issue_uid AND held.origin_instance_uid=$2 AND `+federationHeldBaselineSQL("held")+`)
  AND NOT (e.origin_instance_uid=$2 AND e.type NOT IN ('issue.created','issue.moved',`+FederationSnapshotEventTypesSQL()+`) AND (`+FederationHeldEventSQL("e")+` OR (EXISTS (SELECT 1 FROM federation_bindings b WHERE b.project_id=e.project_id AND e.id>b.push_cursor_event_id) AND `+FederationEventReferencesMovedIssueSQL("e", postgres)+`)))`, projectID, originInstanceUID)
 	return err
 }
 
 // FederationHeldEventSQL selects local edits beyond a departed source's cursor.
 func FederationHeldEventSQL(alias string) string {
-	return alias + `.type NOT IN ('issue.created','issue.moved',` + FederationSnapshotEventTypesSQL() + `)
- AND EXISTS (SELECT 1 FROM projects p JOIN meta h ON h.key='` + FederationHeldCursorPrefix + `' || p.uid
+	return alias + `.type NOT IN (` + federationBaselineEventTypesSQL() + `)
+ AND ` + federationAfterHeldCursorSQL(alias)
+}
+
+// federationHeldBaselineSQL selects creations, moves, and snapshots a departed
+// spoke never sent. A read-only rejoin leaves them held until push is enabled,
+// so the tasks they create exist only on this spoke.
+func federationHeldBaselineSQL(alias string) string {
+	return alias + `.type IN (` + federationBaselineEventTypesSQL() + `)
+ AND ` + federationAfterHeldCursorSQL(alias) + ` AND ` + FederationUnresolvedEventSQL(alias)
+}
+
+func federationBaselineEventTypesSQL() string {
+	return `'issue.created','issue.moved',` + FederationSnapshotEventTypesSQL()
+}
+
+func federationAfterHeldCursorSQL(alias string) string {
+	return `EXISTS (SELECT 1 FROM projects p JOIN meta h ON h.key='` + FederationHeldCursorPrefix + `' || p.uid
  WHERE p.id=` + alias + `.project_id AND CASE WHEN h.key='` + FederationHeldCursorPrefix + `' || p.uid THEN CAST(h.value AS BIGINT) END<` + alias + `.id)`
 }
 
 // ClearFederatedProjectEvents retains source envelopes still contributing to
-// issues now owned elsewhere. A source reset cannot rewind those destinations.
+// issues now owned elsewhere, because a source reset cannot rewind those
+// destinations, and the work this spoke still holds unsent.
 func ClearFederatedProjectEvents(ctx context.Context, tx *sql.Tx, projectID int64, originInstanceUID string, postgres bool) error {
 	//nolint:gosec // G202: SQL fragments use fixed aliases; values are bound.
 	if _, err := tx.ExecContext(ctx, `DELETE FROM events AS e WHERE e.project_id=$1
 	 AND NOT (`+federationKeptLocalSQL("e")+`)
 	 AND NOT (`+FederationEventReferencesMovedIssueSQL("e", postgres)+`)
- AND NOT (e.origin_instance_uid=$2 AND `+FederationHeldEventSQL("e")+`)`, projectID, originInstanceUID); err != nil {
+ AND NOT (e.origin_instance_uid=$2 AND (`+FederationHeldEventSQL("e")+` OR `+federationHeldBaselineSQL("e")+`))`, projectID, originInstanceUID); err != nil {
 		return err
 	}
 	// Retained envelopes may still refer numerically to a peer being reset.
