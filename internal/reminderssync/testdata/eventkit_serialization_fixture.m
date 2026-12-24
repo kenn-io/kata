@@ -47,6 +47,10 @@
 @interface KataFakeStore : EKEventStore
 @property(nonatomic, strong) EKCalendar *fakeCalendar;
 @property(nonatomic, strong) EKReminder *fakeReminder;
+@property(nonatomic) NSUInteger saveCount;
+@property(nonatomic, strong) EKReminder *savedReminder;
+@property(nonatomic) BOOL completedAtSave;
+@property(nonatomic) BOOL committedAtSave;
 @end
 
 @implementation KataFakeStore
@@ -67,6 +71,10 @@
     return nil;
 }
 - (BOOL)saveReminder:(EKReminder *)reminder commit:(BOOL)commit error:(NSError **)error {
+    self.saveCount++;
+    self.savedReminder = reminder;
+    self.completedAtSave = reminder.isCompleted;
+    self.committedAtSave = commit;
     return YES;
 }
 @end
@@ -131,7 +139,7 @@ int main(void) {
         }
         error_code = KataRemindersOK;
         void *blocked = kata_set_completed(store, @"fixture-list", @"fixture-reminder", YES, &length, &error_code);
-        if (blocked != NULL || error_code != KataRemindersUnsupported || reminder.fakeCompleted) {
+        if (blocked != NULL || error_code != KataRemindersUnsupported || reminder.fakeCompleted || store.saveCount != 0) {
             return 5;
         }
         reminder.fakeRecurrenceRules = @[];
@@ -139,6 +147,11 @@ int main(void) {
         id set = KataDecode(kata_set_completed(store, @"fixture-list", @"fixture-reminder", YES, &length, &error_code), length);
         if (set == nil || error_code != KataRemindersOK) {
             return 3;
+        }
+
+        if (store.saveCount != 1 || store.savedReminder != reminder ||
+            !store.completedAtSave || !store.committedAtSave) {
+            return 6;
         }
 
         KataFakeCalendar *other = [KataFakeCalendar alloc];
