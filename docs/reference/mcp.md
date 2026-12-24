@@ -1005,7 +1005,8 @@ Because enabling issue synchronization selects which external repository the
 daemon's configured GitHub credentials read, `kata_sync_update` with
 `action: "enable"` requires the `--all` daemon-wide scope. Scoped servers can
 still disable an operator-configured binding and run `kata_sync_once` against
-it.
+it. HTTP MCP cannot enable Apple Reminders, even with `--all`. Select the
+list locally with [the Apple Reminders CLI](../operations/apple-reminders-sync.md).
 
 Federation leave exposes `preflight`, `prepare`, `abort`, and `commit` phases
 so an operator can keep the normal revoke-before-local-teardown order, and the
