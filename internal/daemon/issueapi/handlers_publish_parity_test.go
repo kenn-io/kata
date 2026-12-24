@@ -59,12 +59,17 @@ func TestMutationRoutesPublishToBothSinks(t *testing.T) {
 
 	broadcastIDs := daemontest.DrainBroadcastIDs(t, sub.Ch, 250*time.Millisecond)
 
+	var assignedID int64
 	var hookIDs []int64
 	for _, evt := range sink.Snapshot() {
+		if evt.Type == "issue.assigned" {
+			assignedID = evt.ID
+		}
 		hookIDs = append(hookIDs, evt.ID)
 	}
 
-	require.NotEmpty(t, broadcastIDs, "the driven routes must publish at least one event")
+	require.NotZero(t, assignedID)
+	require.Contains(t, broadcastIDs, assignedID)
 	assert.Equal(t, broadcastIDs, hookIDs,
 		"every broadcast event must also reach the hook sink, in the same order")
 }
