@@ -12,11 +12,11 @@ import (
 
 const (
 	canonicalColumnFingerprint     = "9bc90ef24af6117a04ea5de95634d345bcc7489243b6b0259a3da09e7e693874"
-	canonicalConstraintFingerprint = "c52894a13a6b750b89916fae8bbcc5773836618025f04e82ed40462443a5affe"
-	canonicalIndexFingerprint      = "c5e5707943268e44e1756ab1c026432f48ebef022449ab29b7a4a22be276da76"
-	vectorColumnFingerprint        = "fee1ce70eef6dbbf6bb0bb4bc609d03ddbdedde3b7450b34968a146ff1a58502"
-	vectorConstraintFingerprint    = "f6b16cccad4298a1b9c6ee173c3795c08b2c1f9d92a6ede2f51da4ea53318bd7"
-	vectorIndexFingerprint         = "5c1dfd69d86bac3e4936fdf3ac3197ba3107684a2dff560649110c9b6df47f67"
+	canonicalConstraintFingerprint = "213ea92fe4e18e8bdf05dcbe43fa780c4a8ca7b9a3eca319a077ff6aa37b0ed5"
+	canonicalIndexFingerprint      = "0f4c545c2e8a975971096250ae993341f69435e04149231312f80be9b8e97db0"
+	vectorColumnFingerprint        = "79c45b237bd5c3ebde5b5e3ebeac7434c9716c22cbe93be8930bcf8cafcd4dbf"
+	vectorConstraintFingerprint    = "21720245303bd7899f306e54e014699f5581ef805b6dbe91feef0aa2ab2e2248"
+	vectorIndexFingerprint         = "c568673c94b3f004651c07a692e705a10a8c011b855caefdbf94672ec864577a"
 	canonicalTriggerFingerprint    = "d027a602b31936d09dee01e5182c092c9245faf34edb2c0445ac36795a4a3b46"
 	canonicalFunctionFingerprint   = "db938e2b9ac50a4b272f5c6b3c934c60dd015f9bcac8ee04517aa593644fc586"
 	canonicalTextSearchFingerprint = "1206eb613d5e4cf9c00c447998c337ece326819f8b3261668f7a8c685571db06"

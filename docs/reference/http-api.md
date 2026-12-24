@@ -584,7 +584,8 @@ This table highlights notable changes. Marker history starts at `0.44.0`.
 
 | Version | Change |
 | --- | --- |
-| `0.156.0` | Federation status reports `history_starts_at`, when a direct spoke's copy of the project's history starts. |
+| `0.157.0` | Federation status reports `history_starts_at`, when a direct spoke's copy of the project's history starts. |
+| `0.156.0` | Issue edits can report open blocking cycles through newly added links in `blocking_cycles`. |
 | `0.155.0` | Filter issue references by status before applying the result limit. |
 | `0.154.0` | Filter event polls and streams by repeatable `type` and `exclude_type` prefixes. Older daemons ignore these parameters. See [Event type filters](#event-type-filters). |
 | `0.153.0` | `GET /api/v1/ui/snapshot` reports `from_title` and `to_title` on `selected.links`, so a client can name a linked issue that its filters omit. Links elsewhere in the snapshot omit both fields. |
@@ -776,7 +777,7 @@ capacity limit that refuses new relay enrollments and resets once exceeded. If
 the measurement fails, the project includes `relay_checkpoint_error` instead of
 the size fields, and the rest of the response is unaffected.
 
-Starting with API 0.156.0, a project pulled directly from a hub includes
+Starting with API 0.157.0, a project pulled directly from a hub includes
 `history_starts_at`, the time the spoke's copy of the project's history starts.
 The field is absent for hubs, relay spokes, and spokes that have not pulled the
 project yet.
