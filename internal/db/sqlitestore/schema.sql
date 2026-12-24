@@ -243,6 +243,7 @@ CREATE INDEX idx_events_issue_uid ON events(issue_uid) WHERE issue_uid IS NOT NU
 CREATE INDEX idx_events_issue_uid_id ON events(issue_uid, id) WHERE issue_uid IS NOT NULL;
 CREATE INDEX idx_events_moved_from ON events(json_extract(payload, '$.from_project_uid'), json_extract(payload, '$.from_short_id')) WHERE type = 'issue.moved';
 CREATE INDEX idx_events_moved_from_id ON events(json_extract(payload, '$.from_project_uid'), id) WHERE type = 'issue.moved';
+CREATE INDEX idx_events_federation_enabled ON events(project_id, id) WHERE type = 'project.federation_enabled';
 CREATE INDEX idx_events_claim_violated ON events(project_id, id) WHERE type = 'claim.violated';
 CREATE INDEX idx_events_project_moves ON events(project_id, id) WHERE type = 'issue.moved';
 CREATE INDEX idx_events_reset_from ON events(json_extract(payload, '$.from_project_uid'), json_extract(payload, '$.from_short_id')) WHERE type = 'sync.reset_required';

@@ -250,10 +250,8 @@ If indexing path parts would exceed PostgreSQL’s search vector limit, Kata ind
 Schema 69 adds the partial index `idx_events_close_message_search` for close
 message search; see the
 [schema 69 migration requirements](../development/postgres-migrations.md#schema-69-close-message-search).
-Schema 71 changes issue sync binding uniqueness. Apply the forward migration
-before starting the matching binary. See the
-[schema 71 migration requirements](../development/postgres-migrations.md#schema-71-issue-sync-binding-identity)
-for locking, grants, SQLite upgrade, and rollback details.
+Schema 71 indexes federation baselines. Plan for a pause in event writes during the
+[schema 71 migration](../development/postgres-migrations.md#schema-71-federation-baseline-index).
 An upgrade from schema 60 or earlier needs runtime role grants on the two
 schema 61 tables; the default privileges below cover them if you set those
 before migrating. Schemas 56 through 60, 62 through 67, 69 through 71, and 73 add no new tables,

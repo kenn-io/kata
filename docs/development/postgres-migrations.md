@@ -778,31 +778,10 @@ pre-upgrade backup and matching older binary. SQLite upgrades
 
 Schema 70 advances the version without changing the PostgreSQL schema or data.
 
-## Schema 71: issue sync binding identity
+## Schema 71: Federation baseline index
 
-Schema 71 replaces the project-only uniqueness constraint on issue sync
-bindings with two unique indexes. The index on project and provider lets a
-project hold one binding for each provider. The index on project and source key
-stops two bindings from sharing a source key, because import mappings name a
-source by project and source key only. Existing data cannot break either index,
-because earlier schemas allowed one binding per project.
+The 70→71 migration adds `idx_events_federation_enabled` on `events(project_id, id)` for `project.federation_enabled` events and runs `ANALYZE events`.
+Federation status can then find a project's first baseline without reading its issue snapshots, even before the first pull.
 
-Stop the daemon and back up the database. On PostgreSQL, run the forward
-migration as the schema owner before starting the matching binary. The
-migration locks the binding table while replacing the constraint and creating
-the indexes. Existing grants suffice. SQLite rebuilds the binding table in one
-transaction on first start. Older binaries cannot open schema 71. To roll back,
-restore the backup and use the matching older binary.
-
-## Schema 72: comment vectors
-
-Stop daemons and imports, back up the database, and run
-`kata storage postgres migrate` as the schema owner. Allow a stopped window
-for creating four empty `comment_vector_*` tables, their indexes and the
-generation sequence when the issue vector catalog exists. Existing issue
-vectors stay intact. Without pgvector the migration advances the version
-alone. Preparing the schema after installing pgvector creates both catalogs.
-
-Apply the [runtime role grants](../operations/postgres.md) to the new tables
-and sequence before restarting. Older binaries cannot open schema 72.
-Rollback requires the pre-upgrade backup and matching older binary.
+Run the migration as the table owner during a quiet period. Building the index blocks writes to `events` but allows reads.
+The runtime role needs no new grants. SQLite adds the same index in place.

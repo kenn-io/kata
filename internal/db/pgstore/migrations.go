@@ -137,11 +137,8 @@ var closeMessageSearchMigrationSQL string
 //go:embed migrations/000070_link_documents.up.sql
 var linkDocumentsMigrationSQL string
 
-//go:embed migrations/000071_issue_sync_binding_identity.up.sql
-var issueSyncBindingIdentityMigrationSQL string
-
-//go:embed migrations/000072_comment_vector_tables.up.sql
-var commentVectorTablesMigrationSQL string
+//go:embed migrations/000071_federation_enabled_index.up.sql
+var federationEnabledIndexMigrationSQL string
 
 //go:embed migrations/000073_next_claim.up.sql
 var nextClaimMigrationSQL string
@@ -227,9 +224,7 @@ var migrationAssets = []Migration{
 	{FromVersion: 67, ToVersion: 68, Name: "000068_search_punctuation.up.sql", SQL: searchPunctuationMigrationSQL},
 	{FromVersion: 68, ToVersion: 69, Name: "000069_close_message_search.up.sql", SQL: closeMessageSearchMigrationSQL},
 	{FromVersion: 69, ToVersion: 70, Name: "000070_link_documents.up.sql", SQL: linkDocumentsMigrationSQL},
-	{FromVersion: 70, ToVersion: 71, Name: "000071_issue_sync_binding_identity.up.sql", SQL: issueSyncBindingIdentityMigrationSQL},
-	{FromVersion: 71, ToVersion: 72, Name: "000072_comment_vector_tables.up.sql", SQL: commentVectorTablesMigrationSQL},
-	{FromVersion: 72, ToVersion: 73, Name: "000073_next_claim.up.sql", SQL: nextClaimMigrationSQL},
+	{FromVersion: 70, ToVersion: 71, Name: "000071_federation_enabled_index.up.sql", SQL: federationEnabledIndexMigrationSQL},
 }
 
 // Migrations returns forward migrations from previously released Postgres

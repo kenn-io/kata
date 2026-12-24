@@ -80,9 +80,7 @@ WHERE m.issue_id = i.id AND m.object_type = 'issue' AND m.source_snapshot IS NUL
    AND json_extract(payload, '$.message') <> ''`},
 	},
 	{69, 70, nil, []string{"idx_events_link_history"}, nil, nil, nil},
-	{70, 71, nil, nil, nil, nil, nil},
-	{71, 72, nil, nil, nil, nil, nil},
-	{72, 73, nil, []string{"idx_events_next_claim"}, nil, nil, nil},
+	{70, 71, nil, []string{"idx_events_federation_enabled"}, nil, nil, nil},
 }
 
 // UpgradesInPlace reports whether in-place steps reach the current schema.

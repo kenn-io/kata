@@ -56,7 +56,11 @@ func (s *Store) EventsAfter(ctx context.Context, params db.EventsAfterParams) ([
 	conditions := []string{"e.id > $1", "p.name <> $2"}
 	args := []any{params.AfterID, db.SystemProjectName}
 	conditions = append(conditions, authorizedEventStreamPredicate(ctx, &args))
-	if params.ProjectID != 0 {
+	baselineOnly := len(params.Types) == 1 && params.Types[0] == "project.federation_enabled"
+	if params.ProjectID != 0 && baselineOnly {
+		args = append(args, params.ProjectID)
+		conditions = append(conditions, fmt.Sprintf("e.project_id = $%d", len(args)))
+	} else if params.ProjectID != 0 {
 		args = append(args, params.ProjectID)
 		projectPosition := len(args)
 		args = append(args, params.ProjectID)
@@ -71,7 +75,10 @@ func (s *Store) EventsAfter(ctx context.Context, params db.EventsAfterParams) ([
 		args = append(args, params.IssueUID)
 		conditions = append(conditions, fmt.Sprintf("e.issue_uid = $%d", len(args)))
 	}
-	if len(params.Types) > 0 {
+	// A literal lets the planner use the partial index even for generic plans.
+	if baselineOnly {
+		conditions = append(conditions, "e.type = 'project.federation_enabled'")
+	} else if len(params.Types) > 0 {
 		positions := make([]string, 0, len(params.Types))
 		for _, eventType := range params.Types {
 			args = append(args, eventType)
