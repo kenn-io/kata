@@ -334,19 +334,19 @@ func TestBuildBeadsImportRequestLegacyFields(t *testing.T) {
 	tests := []struct {
 		name             string
 		export           string
-		wantOwner        string
+		wantOwner        *string
 		wantCommentCount int
 	}{
 		{
 			name:             "assignee sets owner and explicit count is preserved",
 			export:           `{"id":"legacy-1","title":"Legacy","owner":"creator@example.com","assignee":" alice ","created_at":"2025-10-20T10:00:00Z","updated_at":"2025-10-20T10:00:00Z","comment_count":0}`,
-			wantOwner:        "alice",
+			wantOwner:        new("alice"),
 			wantCommentCount: 0,
 		},
 		{
 			name:             "missing assignee leaves issue unowned and omitted count uses comments",
 			export:           `{"id":"legacy-1","title":"Legacy","owner":"creator@example.com","created_at":"2025-10-20T10:00:00Z","updated_at":"2025-10-20T10:00:00Z"}`,
-			wantOwner:        "",
+			wantOwner:        nil,
 			wantCommentCount: 1,
 		},
 	}
@@ -360,12 +360,7 @@ func TestBuildBeadsImportRequestLegacyFields(t *testing.T) {
 
 			require.NoError(t, err)
 			require.Len(t, req.Items, 1)
-			if tc.wantOwner == "" {
-				assert.Nil(t, req.Items[0].Owner)
-			} else {
-				require.NotNil(t, req.Items[0].Owner)
-				assert.Equal(t, tc.wantOwner, *req.Items[0].Owner)
-			}
+			assert.Equal(t, tc.wantOwner, req.Items[0].Owner)
 			assert.Contains(t, req.Items[0].Body, "beads_comment_count: "+clitest.Itoa(int64(tc.wantCommentCount)))
 		})
 	}
