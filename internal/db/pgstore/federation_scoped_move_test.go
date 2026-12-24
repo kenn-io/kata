@@ -14,6 +14,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/dbtest"
 	"go.kenn.io/kata/internal/shortid"
 	katauid "go.kenn.io/kata/internal/uid"
 )
@@ -863,4 +864,11 @@ func TestPGAcknowledgeSupersededFederationSnapshotsReturnsAffectedIssueUIDs(t *t
 	require.False(t, again.FullScope)
 	require.Empty(t, again.IssueUIDs)
 	require.NoError(t, tx.Commit())
+}
+
+func TestLinkHistoryPayload(t *testing.T) {
+	d := openScopedPGStore(t)
+	dbtest.CheckLinkHistoryPayload(t, d, func(id int64) (string, []any) {
+		return federationFoldEventsForProjectsQuery([]int64{id}, nil, true)
+	})
 }

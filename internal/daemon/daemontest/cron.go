@@ -2,6 +2,9 @@ package daemontest
 
 import (
 	"context"
+	"fmt"
+	"maps"
+	"net/http"
 	"sync"
 	"testing"
 
@@ -12,6 +15,7 @@ import (
 	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/federation"
+	"go.kenn.io/kata/internal/testenv"
 	"go.kenn.io/kata/internal/uid"
 )
 
@@ -79,4 +83,15 @@ func CronHTTPUID(t *testing.T) string {
 // CronHTTPDefinition returns a valid job definition that runs every minute.
 func CronHTTPDefinition(_ *testing.T) cron.JobDefinition {
 	return cron.JobDefinition{Version: 1, Kind: "job", Enabled: true, Trigger: cron.Trigger{Kind: "interval", IntervalSeconds: 60}, Action: cron.Action{Kind: "execute", Prompt: "Inspect"}, Issue: &cron.IssuePolicy{Kind: "per-run", Title: "Inspection result"}, Overlap: "forbid", Catchup: "all", Options: []byte(`{"model":"example"}`)}
+}
+
+// ObserveCronFleetRun records one run through the public write route.
+func ObserveCronFleetRun(t *testing.T, env *testenv.Env, projectID int64, job db.CronJob, fields map[string]any) string {
+	t.Helper()
+	id := CronHTTPUID(t)
+	body := map[string]any{"actor": "operator", "job_uid": job.UID, "definition_event_uid": job.DefinitionEventUID, "summary": map[string]any{"version": 1}, "expected_revision": 0}
+	maps.Copy(body, fields)
+	code, raw := CronHTTP(t, env, http.MethodPut, fmt.Sprintf("/api/v1/projects/%d/cron/runs/%s", projectID, id), body)
+	require.Equalf(t, 200, code, "%s", raw)
+	return id
 }

@@ -30,7 +30,7 @@ func TestSweepLifecycle(t *testing.T) {
 	parent, _, e := env.DB.CreateIssue(ctx, db.CreateIssueParams{ProjectID: p.ID, Title: "Continuing commitment", Author: "operator"})
 	require.NoError(t, e)
 	var jobs []db.CronJob
-	for i := range 102 {
+	for i := range 5 {
 		j := cron.JobDefinition{Version: 1, Kind: "job", Enabled: true, Trigger: cron.Trigger{Kind: "interval", IntervalSeconds: 7200}, Action: cron.Action{Kind: "notify", Recipient: "current-owner-or-author"}, Issue: &cron.IssuePolicy{Kind: "per-run", ParentUID: parent.UID, Title: "Review"}, Overlap: "allow", Catchup: "latest"}
 		job, _, e := env.DB.PutCronJob(ctx, db.PutCronJob{ProjectID: p.ID, Name: fmt.Sprintf("Review %03d", i), Actor: "operator", Definition: j})
 		require.NoError(t, e)
@@ -53,12 +53,13 @@ func TestSweepLifecycle(t *testing.T) {
 	defer sub.Unsub()
 	sink := &daemontest.CaptureHookSink{}
 	s := sweep.NewDueNotificationSweeper(env.DB, httpd.NewEventPublisher(publisher, sink), "UTC")
+	s.RecurringPageSize = 3
 	now := time.Now().UTC().Add(3 * time.Hour)
 	require.ErrorContains(t, s.RunOnce(ctx, now), bad.UID, "operators can find the failing job")
 	children, e := env.DB.ListIssues(ctx, db.ListIssuesParams{ProjectID: p.ID})
 	require.NoError(t, e)
-	require.Len(t, children, 100, "one malformed and 99 healthy candidates on first page")
-	require.Len(t, sink.Events, 198)
+	require.Len(t, children, 3, "the parent, and the children of the two healthy jobs on the first page")
+	require.Len(t, sink.Events, 4)
 	for _, event := range sink.Events {
 		if event.Type == "issue.created" {
 			require.NotNil(t, event.IssueUID)
@@ -69,10 +70,10 @@ func TestSweepLifecycle(t *testing.T) {
 	require.NoError(t, s.RunOnce(ctx, now))
 	children, e = env.DB.ListIssues(ctx, db.ListIssuesParams{ProjectID: p.ID})
 	require.NoError(t, e)
-	require.Len(t, children, 102, "remaining jobs are delivered on the next tick")
+	require.Len(t, children, 5, "remaining jobs are delivered on the next tick")
 	s.IdleAdmission = func() (*activity.Lease, bool, <-chan struct{}) { return nil, false, nil }
 	require.NoError(t, s.RunOnce(ctx, now.Add(3*time.Hour)))
-	require.Len(t, sink.Events, 202, "withdrawn admission writes and publishes nothing")
+	require.Len(t, sink.Events, 8, "withdrawn admission writes and publishes nothing")
 	canceled, cancel := context.WithCancel(ctx)
 	cancel()
 	s.IdleAdmission = nil
@@ -99,7 +100,17 @@ func TestSweepNativeListingFailureKeepsDateNotifications(t *testing.T) {
 	require.Equal(t, "issue.metadata_updated", sink.Events[1].Type)
 }
 
-// One sweep drains an all-catch-up backlog larger than a single dispatch batch.
+// batchedStore reports a backlog that needs a number of dispatches.
+type batchedStore struct {
+	db.Storage
+	batches, calls int
+}
+
+func (s *batchedStore) DispatchRecurringCron(context.Context, db.DispatchRecurringCronIn) (db.DispatchRecurringCronOut, error) {
+	s.calls++
+	return db.DispatchRecurringCronOut{More: s.calls < s.batches}, nil
+}
+
 func TestSweepDrainsRecurringBacklog(t *testing.T) {
 	ctx := t.Context()
 	env := testenv.New(t)
@@ -110,11 +121,15 @@ func TestSweepDrainsRecurringBacklog(t *testing.T) {
 	j := cron.JobDefinition{Version: 1, Kind: "job", Enabled: true, Trigger: cron.Trigger{Kind: "interval", IntervalSeconds: 7200}, Action: cron.Action{Kind: "notify", Recipient: "current-owner-or-author"}, Issue: &cron.IssuePolicy{Kind: "per-run", ParentUID: parent.UID, Title: "Review"}, Overlap: "allow", Catchup: "all"}
 	_, _, e = env.DB.PutCronJob(ctx, db.PutCronJob{ProjectID: p.ID, Name: "Review", Actor: "operator", Definition: j})
 	require.NoError(t, e)
-	s := sweep.NewDueNotificationSweeper(env.DB, httpd.NewEventPublisher(httpd.NewEventBroadcaster(), &daemontest.CaptureHookSink{}), "UTC")
-	require.NoError(t, s.RunOnce(ctx, time.Now().UTC().Add(10*24*time.Hour+time.Minute)))
-	children, e := env.DB.ChildrenOfIssue(ctx, parent.ID)
-	require.NoError(t, e)
-	require.Equal(t, 120, len(children), "ten days of two-hour occurrences arrive in one sweep")
+	for _, tc := range []struct{ batches, want int }{
+		{3, 3},
+		{100, 20}, // The next sweep continues, so that one job cannot hold up the others.
+	} {
+		store := &batchedStore{Storage: env.DB, batches: tc.batches}
+		s := sweep.NewDueNotificationSweeper(store, httpd.NewEventPublisher(httpd.NewEventBroadcaster(), &daemontest.CaptureHookSink{}), "UTC")
+		require.NoError(t, s.RunOnce(ctx, time.Now().UTC()))
+		require.Equal(t, tc.want, store.calls)
+	}
 }
 
 type repeatingFailureStore struct {

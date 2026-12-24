@@ -335,6 +335,7 @@ var alreadyImplemented = map[string]bool{
 	"CountIssues":                          true,
 	"CountAllIssues":                       true,
 	"ListAllIssues":                        true, // issues.go
+	"NextIssueSyncDue":                     true, // issue_sync.go
 	"ListDueIssueSyncBindings":             true, // issue_sync.go
 	"ListDueExternalRootBindings":          true, // external_roots.go
 	"ListDueNotificationIssueIDs":          true, // due_notifications.go

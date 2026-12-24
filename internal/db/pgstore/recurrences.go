@@ -67,7 +67,7 @@ func (s *Store) CreateRecurrence(ctx context.Context, input db.CreateRecurrenceI
 		if err != nil {
 			return err
 		}
-		if err := ensureFederatedSpokeUnsupportedTx(ctx, tx, project.ID); err != nil {
+		if err := ensureRecurrenceCreateTx(ctx, tx, project.ID); err != nil {
 			return err
 		}
 		var recurrenceID int64
@@ -318,6 +318,9 @@ func (s *Store) PatchRecurrence(ctx context.Context, input db.PatchRecurrenceIn)
 		project, err := scanProject(tx.QueryRowContext(ctx,
 			projectSelect+` WHERE id = $1 AND deleted_at IS NULL FOR SHARE`, current.ProjectID))
 		if err != nil {
+			return err
+		}
+		if err := ensureProjectWritableTx(ctx, tx, current.ProjectID); err != nil {
 			return err
 		}
 		if err := ensureFederatedSpokeUnsupportedTx(ctx, tx, current.ProjectID); err != nil {
