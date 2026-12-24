@@ -90,14 +90,15 @@ export function formatDay(value: string): string {
 
 // planningLabel names the shown day of a saved value and, when it has one, its
 // time. A value saved on another day than the one shown names that day too. A
-// value with no zone of its own is read in the task's zone, when it has one.
+// value with no zone of its own is read in the task's zone. With neither, the
+// label says the time is as saved, so nobody reads it as their own.
 export function planningLabel(saved: unknown, day: string, taskZone?: unknown): string {
   const match =
     typeof saved === 'string' ? /^(.{10})T([\d:.,]+?)(Z?)(?:\[(.+)\])?$/.exec(saved) : null
   if (!match) return formatDay(day)
-  const ownZone = typeof taskZone === 'string' ? taskZone : ''
+  const ownZone = (typeof taskZone === 'string' && taskZone) || '(saved time)'
   const [, savedDay = '', clock = '', utc, zone = utc ? 'UTC' : ownZone] = match
-  const time = `${clock.replace(/^(\d\d:\d\d):00$/, '$1')}${zone ? ` ${zone}` : ''}`
+  const time = `${clock.replace(/^(\d\d:\d\d):00$/, '$1')} ${zone}`
   if (savedDay === day) return `${formatDay(day)}, ${time}`
   return `${formatDay(day)} (${formatDay(savedDay)}, ${time})`
 }
