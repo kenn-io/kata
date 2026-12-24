@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"net/http"
 	"runtime"
 	"slices"
 	"strconv"
@@ -692,9 +693,6 @@ func projectsAttachCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if err := cli.RequireDaemonAPIVersion(ctx, a.Client, a.BaseURL, cli.APIVersionProjectAliasAttach, "projects attach"); err != nil {
-				return err
-			}
 			selector := strings.TrimSpace(args[0])
 			_, notNumber := strconv.ParseInt(strings.TrimPrefix(selector, "id:"), 10, 64)
 			// A bare name is matched exactly, never as a suffix: attaching to a
@@ -740,6 +738,16 @@ func projectsAttachCmd() *cobra.Command {
 				return err
 			}
 			if err := cli.ExternalCLIResponseError(response.StatusCode, response.Body, callErr); err != nil {
+				// A daemon without this route answers 404 without an API error code.
+				if missing, ok := errors.AsType[*cli.Error](err); ok && missing.HTTPStatus == http.StatusNotFound && missing.Code == "" {
+					return &cli.Error{
+						Message:  "this daemon does not support projects attach",
+						Hint:     "upgrade the daemon and retry",
+						Kind:     cli.KindValidation,
+						Code:     "daemon_api_too_old",
+						ExitCode: cli.ExitValidation,
+					}
+				}
 				return err
 			}
 			bs, emitted, err := cli.EmitPassthrough(cmd, response.Body)

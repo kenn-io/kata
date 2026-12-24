@@ -9913,7 +9913,7 @@ components:
       type: object
 info:
   title: kata
-  version: 0.158.0
+  version: 0.156.0
 openapi: 3.0.3
 paths:
   /api/v1/audit/closes:

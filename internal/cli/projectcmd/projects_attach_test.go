@@ -1,13 +1,11 @@
 package projectcmd
 
 import (
-	"encoding/json/v2"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strconv"
-	"sync/atomic"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -105,18 +103,14 @@ func TestProjectsAttachRepeatsAfterAProjectRename(t *testing.T) {
 	assert.Equal(t, "OK project action=attach project=new-name alias=example.com/org/example-workspace changed=false", out)
 }
 
-func TestProjectsAttachRejectsOlderDaemonBeforeWriting(t *testing.T) {
-	var writes atomic.Int32
+// An older daemon answers the missing route without an API error envelope.
+func TestProjectsAttachTellsToUpgradeADaemonWithoutTheRoute(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		switch {
-		case r.URL.Path == "/api/v1/health":
-			_ = json.MarshalWrite(w, map[string]any{"ok": true, "api_schema_version": "0.157.0"})
-		case r.Method != http.MethodGet:
-			writes.Add(1)
+		if r.Method != http.MethodGet {
 			http.NotFound(w, r)
-		default:
-			_, _ = w.Write([]byte(`{"projects":[{"id":1,"name":"alpha","aliases":[]}]}`))
+			return
 		}
+		_, _ = w.Write([]byte(`{"projects":[{"id":1,"name":"alpha","aliases":[]}]}`))
 	}))
 	t.Cleanup(server.Close)
 
@@ -125,5 +119,5 @@ func TestProjectsAttachRejectsOlderDaemonBeforeWriting(t *testing.T) {
 
 	refusal := clitest.RequireCLIError(t, err, cli.ExitValidation)
 	assert.Equal(t, "daemon_api_too_old", refusal.Code)
-	assert.Zero(t, writes.Load())
+	assert.Contains(t, refusal.Hint, "upgrade")
 }

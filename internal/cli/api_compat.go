@@ -50,7 +50,6 @@ const (
 	APIVersionCronReap                  = "0.108.0"
 	APIVersionHeldWorkflowUIDs          = api.CronHeldWorkflowsAPIVersion
 	APIVersionReadOnlyTokens            = "0.151.0"
-	APIVersionProjectAliasAttach        = "0.158.0"
 	// Inbox watch requires compact issue rows and complete cursor pagination.
 	APIVersionInboxWatch = "0.43.0"
 	// APIVersionMCPServer is the oldest daemon the native MCP server can
