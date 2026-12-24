@@ -31,20 +31,26 @@ func runInboxStream(hctx huma.Context, cfg httpd.Config, recipient string, proje
 	// concurrent with a read is always followed by another comparison.
 	sub := cfg.Broadcaster.Subscribe(httpd.SubFilter{Inbox: true})
 	defer func() { sub.Unsub() }()
-	read := func() ([sha256.Size]byte, context.Context, error) {
+	// Each successful read replaces the authority the next checks run under.
+	readCtx := base
+	read := func() ([sha256.Size]byte, error) {
 		ctx, err := revalidateEventStreamAuthority(base, cfg.DB)
 		if err != nil {
-			return [sha256.Size]byte{}, nil, err
+			return [sha256.Size]byte{}, err
 		}
 		ctx = db.WithIssueScopeTargets(db.WithExposedIssues(ctx))
 		if httpd.HostAccessGoverns(ctx) {
 			ctx, err = httpd.AuthorizeAdditionalHostOperation(ctx, "listInbox")
 			if err != nil {
-				return [sha256.Size]byte{}, nil, err
+				return [sha256.Size]byte{}, err
 			}
 		}
-		rows, err := issueapi.InboxDigest(ctx, cfg, recipient, projectID)
-		return rows, ctx, err
+		digest, err := issueapi.InboxDigest(ctx, cfg, recipient, projectID)
+		if err != nil {
+			return [sha256.Size]byte{}, err
+		}
+		readCtx = ctx
+		return digest, nil
 	}
 	validate := func(ctx context.Context) error {
 		if _, err := revalidateEventStreamFrameAuthority(ctx, cfg.DB); err != nil {
@@ -65,7 +71,7 @@ func runInboxStream(hctx huma.Context, cfg httpd.Config, recipient string, proje
 		}
 		return nil
 	}
-	previous, readCtx, err := read()
+	previous, err := read()
 	if err != nil {
 		writeInboxBaselineError(w, err)
 		return
@@ -120,11 +126,10 @@ func runInboxStream(hctx huma.Context, cfg httpd.Config, recipient string, proje
 			if !dirty {
 				continue
 			}
-			current, nextCtx, err := read()
+			current, err := read()
 			if err != nil {
 				return
 			}
-			readCtx = nextCtx //nolint:fatcontext // Freshly revalidated context replaces the previous snapshot authority.
 			if previous == current {
 				continue
 			}
