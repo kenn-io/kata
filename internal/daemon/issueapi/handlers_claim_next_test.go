@@ -116,14 +116,15 @@ func TestClaimNextReadyScoped(t *testing.T) {
 	require.NotContains(t, string(raw), hidden.UID)
 }
 
-func TestClaimNextReadyFederation(t *testing.T) {
-	hub, spoke, hp, sp, issue, _ := daemontest.CreateClaimForwardingPair(t, "claim,pull,push")
-	body := map[string]any{"actor": "tester", "ttl_seconds": 300}
-	path := daemontest.ProjectPath(hp.ID) + "/ready/actions/claim"
-	resp, raw := daemontest.EnvDoRaw(t, hub, http.MethodPost, path, body, nil)
-	require.Equal(t, 200, resp.StatusCode, string(raw))
-	require.Contains(t, string(raw), issue.UID)
-	path = daemontest.ProjectPath(sp.ID) + "/ready/actions/claim"
-	resp, raw = daemontest.EnvDoRaw(t, spoke, http.MethodPost, path, body, nil)
-	daemontest.AssertAPIError(t, resp.StatusCode, raw, 409, "federated_claim_next_unsupported")
+func TestClaimNextReadyEnrollmentRequiresAllGrants(t *testing.T) {
+	for _, caps := range []string{"claim,pull", "claim,push", "pull,push"} {
+		t.Run(caps, func(t *testing.T) {
+			hub, _, hp, _, issue, token := daemontest.CreateClaimForwardingPair(t, caps)
+			resp, raw := daemontest.EnvDoRaw(t, hub, http.MethodPost, daemontest.ProjectPath(hp.ID)+"/ready/actions/claim", map[string]any{"actor": "tester", "ttl_seconds": 300}, map[string]string{"Authorization": "Bearer " + token})
+			daemontest.AssertAPIError(t, resp.StatusCode, raw, 403, "auth_invalid")
+			current, err := hub.DB.IssueByID(t.Context(), issue.ID)
+			require.NoError(t, err)
+			require.Nil(t, current.Owner)
+		})
+	}
 }

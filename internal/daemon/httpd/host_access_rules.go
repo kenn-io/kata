@@ -64,7 +64,7 @@ func buildHostAccessRules() map[string]hostAccessRule {
 		SelfAuthenticated: true, AcceptsFederationBearer: true,
 	}, "getRelayReset", "relayRootKeyTransitions", "offerRelayDeliveries", "acceptRelayDeliveries", "ackRelayDeliveries", "getFederationProjectMetadata", "searchFederationProject",
 		"ingestFederationProjectEvents", "acquireIssueLease", "renewIssueLease",
-		"releaseIssueLease", "getIssueLeaseStatus", "claimIssue",
+		"releaseIssueLease", "getIssueLeaseStatus", "claimIssue", "claimNextReadyIssue",
 		"createCronJob", "replaceCronJob", "archiveCronJob", "restoreCronJob", "pauseCronJob", "resumeCronJob")
 	registerHostAccessRules(rules, hostAccessRule{
 		SelfAuthenticated: true, AcceptsFederationBearer: true, URLProjectAuthority: true,
@@ -76,7 +76,7 @@ func buildHostAccessRules() map[string]hostAccessRule {
 		"readUILaunchTarget", "patchProjectMetadata", "createFederationEnrollment",
 		"rotateFederationEnrollment", "getLocalEmbeddings", "turnOnLocalEmbeddings", "turnOffLocalEmbeddings", "getDaemonSettings", "saveDaemonSettings")
 	registerHostAccessRules(rules, hostAccessRule{RequiresAllProjects: true},
-		"purgeIssue", "purgeProject", "closeIssue", "readyIssues", "claimNextReadyIssue", "showIssueByUID",
+		"purgeIssue", "purgeProject", "closeIssue", "readyIssues", "showIssueByUID",
 		"importIssues", "pollProjectEvents", "streamEvents", "auditCloses",
 		"digestProject", "deleteLink", "rewriteAuthorIdentity", "mcpEventsSubscribe")
 	registerHostAccessRules(rules, hostAccessRule{NoProjectData: true},

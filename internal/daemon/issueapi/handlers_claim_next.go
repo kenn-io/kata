@@ -18,9 +18,15 @@ import (
 func claimNextReadyIssueHandler(cfg httpd.Config) func(context.Context, *api.ClaimNextReadyIssueRequest) (*api.ClaimNextReadyIssueResponse, error) {
 	return func(ctx context.Context, in *api.ClaimNextReadyIssueRequest) (*api.ClaimNextReadyIssueResponse, error) {
 		ctx, principal, err := httpd.ResolveClaimPrincipal(ctx, cfg, in.ProjectID, in.Authorization,
-			api.ClaimActionBody{Holder: in.Body.Actor}, httpd.HostFederationOperation{}, false)
+			api.ClaimActionBody{Holder: in.Body.Actor}, httpd.FederationTransportOperation("claimNextReadyIssue"), true)
 		if err != nil {
 			return nil, err
+		}
+		if principal.Enrollment {
+			caps := strings.Split(principal.Federation.Capabilities, ",")
+			if !slices.Contains(caps, "pull") || !slices.Contains(caps, "push") {
+				return nil, api.NewError(403, "auth_invalid", "claiming the next issue requires claim, pull, and push access", "", nil)
+			}
 		}
 		ctx, err = httpd.AuthorizeHostProjectScope(ctx, []int64{in.ProjectID}, nil, false)
 		if err != nil {
@@ -52,25 +58,35 @@ func claimNextReadyIssueHandler(cfg httpd.Config) func(context.Context, *api.Cla
 				DefaultTimezone: cfg.EffectiveTimezone(), IssueScope: httpd.IssueScopeFromContext(ctx)},
 		}
 		result, err := claimNextReady(ctx, cfg, project, params, in.IdempotencyKey)
+		if errors.Is(err, db.ErrFederatedSpokeUnsupported) {
+			if principal.Enrollment || params.Filter.IssueScope != nil {
+				return nil, nextUnsupported()
+			}
+			return forwardNextClaim(ctx, cfg, project, in)
+		}
 		if err != nil {
 			return nil, err
 		}
 		if result.Changed {
 			cfg.Publish().EventsByProject(result.Events)
 		}
-		out := &api.ClaimNextReadyIssueResponse{}
-		out.Body.Changed = result.Changed
-		out.Body.Held = nextClaimHeld(result.Issue, actor, time.Now())
-		if result.Issue.ID != 0 {
-			issues, err := hydrateIssueOuts(ctx, cfg.DB, params.Filter.DefaultTimezone, result.Issue.ProjectID, []db.Issue{result.Issue})
-			if err != nil {
-				return nil, httpd.InternalAPIError(err)
-			}
-			addIssueWebURLs(cfg, issues)
-			out.Body.Issue = &issues[0]
-		}
-		return out, nil
+		return nextClaimResponse(ctx, cfg, result, nextClaimHeld(result.Issue, actor, time.Now()))
 	}
+}
+
+func nextClaimResponse(ctx context.Context, cfg httpd.Config, result db.ClaimResult, held bool) (*api.ClaimNextReadyIssueResponse, error) {
+	out := &api.ClaimNextReadyIssueResponse{}
+	out.Body.Changed = result.Changed
+	out.Body.Held = held
+	if result.Issue.ID != 0 {
+		issues, err := hydrateIssueOuts(ctx, cfg.DB, cfg.EffectiveTimezone(), result.Issue.ProjectID, []db.Issue{result.Issue})
+		if err != nil {
+			return nil, httpd.InternalAPIError(err)
+		}
+		addIssueWebURLs(cfg, issues)
+		out.Body.Issue = &issues[0]
+	}
+	return out, nil
 }
 
 func claimNextReady(ctx context.Context, cfg httpd.Config, project db.Project, p db.ClaimNextReadyParams, key string) (db.ClaimResult, error) {
@@ -84,13 +100,21 @@ func claimNextReady(ctx context.Context, cfg httpd.Config, project db.Project, p
 	}
 	result, err := cfg.DB.ClaimNextReady(ctx, project.ID, p)
 	if errors.Is(err, db.ErrFederatedSpokeUnsupported) {
-		return db.ClaimResult{}, api.NewError(409, "federated_claim_next_unsupported", "this project is a synced copy (a spoke); claim the next ready issue on its hub", "", nil)
+		return db.ClaimResult{}, err
 	}
 	if err != nil {
 		if apiErr := httpd.FederationReadOnlyError(err); apiErr != nil {
 			return db.ClaimResult{}, apiErr
 		}
 		return db.ClaimResult{}, httpd.InternalAPIError(err)
+	}
+	// After leaving federation the enrollment name can differ from the local actor.
+	if result.ReplayFingerprint != "" && result.ReplayOrigin != cfg.DB.InstanceUID() {
+		p.Actor, p.Principal.Holder = result.ReplayActor, result.ReplayActor
+		p.IdempotencyFingerprint, err = claimNextFingerprint(project.UID, p)
+		if err != nil {
+			return db.ClaimResult{}, httpd.InternalAPIError(err)
+		}
 	}
 	if err := authorizeNextClaimReplay(ctx, cfg.DB, project.ID, result, p.IdempotencyFingerprint); err != nil {
 		return db.ClaimResult{}, err
