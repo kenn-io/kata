@@ -15,8 +15,10 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/daemon"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/sqlitestore"
 	"go.kenn.io/kata/internal/testfix"
@@ -134,7 +136,7 @@ func newFederationNode(t testing.TB) (*sqlitestore.Store, string) {
 	store, err := testfix.OpenSQLite(t.Context(), filepath.Join(t.TempDir(), "kata.db"))
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = store.Close() })
-	server := daemon.NewServer(daemon.ServerConfig{DB: store, StartedAt: time.Now().UTC()})
+	server := daemon.NewServer(httpd.Config{DB: store, StartedAt: time.Now().UTC()})
 	t.Cleanup(func() { _ = server.Close() })
 	listener := httptest.NewServer(server.Handler())
 	t.Cleanup(listener.Close)

@@ -130,16 +130,18 @@ type UISnapshotResponse struct {
 type UIReferencesRequest struct {
 	IfNoneMatch string      `header:"If-None-Match"`
 	Query       string      `query:"q"`
+	Status      string      `query:"status,omitempty" enum:"open,closed" doc:"Issue status; omit to search open and closed issues"`
 	ProjectUID  string      `query:"project_uid"`
 	IssueUID    []string    `query:"issue_uid"`
 	Limit       OptionalInt `query:"limit"`
 }
 
-// Resolve preserves every repeated stable issue identifier.
+// Resolve preserves repeated issue identifiers and rejects an empty status.
 func (in *UIReferencesRequest) Resolve(ctx huma.Context) []error {
 	requestURL := ctx.URL()
-	in.IssueUID = append([]string(nil), requestURL.Query()["issue_uid"]...)
-	return nil
+	query := requestURL.Query()
+	in.IssueUID = append([]string(nil), query["issue_uid"]...)
+	return validateIssueStatusQuery(query)
 }
 
 // UIReferencesResponseBody contains bounded, coherent reference choices.

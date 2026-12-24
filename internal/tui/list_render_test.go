@@ -1,11 +1,15 @@
 package tui
 
 import (
+	"context"
 	"strings"
 	"testing"
 	"unicode"
 
 	"github.com/mattn/go-runewidth"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kit/tui/splitlayout"
 )
 
@@ -557,6 +561,30 @@ func TestRenderListInfoLine_TruncationNotice(t *testing.T) {
 	wantCustom := "showing first 500 issues; refine filters or raise [tui] limit"
 	if !strings.Contains(gotCustom, wantCustom) {
 		t.Fatalf("custom truncation notice missing %q in %q", wantCustom, gotCustom)
+	}
+}
+
+// The shutdown message must tell the user to check for a saved change even on
+// an 80-column terminal, where the status line cuts off longer text. The
+// action name comes first, so the message has to fit after the longest one.
+func TestShutdownErrorTellsUserToCheckAt80Columns(t *testing.T) {
+	useNoColor(t)
+	ctx, cancel := context.WithCancelCause(t.Context())
+	cancel(api.ErrShuttingDown)
+	refusal := api.NewRequestCanceledError(ctx)
+	shutdown := &APIError{Status: refusal.Status, Code: refusal.Code, Message: refusal.Message}
+
+	for kind := range successTemplates {
+		t.Run(kind, func(t *testing.T) {
+			lm, _ := listModel{}.applyMutation(
+				mutationDoneMsg{origin: "list", kind: kind, err: shutdown}, nil, scope{})
+			assert.Contains(t, renderListInfoLine(80, viewChrome{}, lm, 10), "check any change was saved")
+
+			dm, applied := detailModel{}.applyMutationState(
+				mutationDoneMsg{origin: "detail", kind: kind, err: shutdown})
+			require.True(t, applied)
+			assert.Contains(t, dm.renderInfoLine(80, viewChrome{}, 0, 0, 0), "check any change was saved")
+		})
 	}
 }
 

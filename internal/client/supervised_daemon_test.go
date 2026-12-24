@@ -57,6 +57,58 @@ func TestManagedExternallyDoesNotAutostart(t *testing.T) {
 	}
 }
 
+func TestSupervisedProfileIdentityTimeoutPendingTick(t *testing.T) {
+	// select chooses randomly between the pending retry tick and context expiry.
+	for range 64 {
+		synctest.Test(t, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(t.Context(), 125*time.Millisecond)
+			defer cancel()
+			probe := &profileIdentityTimeout{profile: "work"}
+			_, err := waitForSupervisedDaemon(ctx, "/example/config.toml", "SQLite",
+				func(context.Context) bool { return false },
+				func(ctx context.Context) (ensureDiscovery, error) {
+					if ctx.Err() != nil {
+						return ensureDiscovery{}, &LocalDaemonUnreachableError{cause: ctx.Err()}
+					}
+					// The identity request outlasts the retry interval.
+					<-ctx.Done()
+					return ensureDiscovery{}, probe
+				})
+			require.ErrorIs(t, err, probe)
+			var advised interface{ RecoveryAdvice() string }
+			require.ErrorAs(t, err, &advised)
+			require.Contains(t, advised.RecoveryAdvice(), probe.RecoveryAdvice())
+		})
+	}
+}
+
+func TestSupervisedProfileIdentityTimeout(t *testing.T) {
+	for _, migrating := range []bool{false, true} {
+		t.Run(fmt.Sprintf("migrating=%t", migrating), func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
+				defer cancel()
+				probe := &profileIdentityTimeout{profile: "work"}
+				_, err := waitForSupervisedDaemon(ctx, "/example/config.toml", "SQLite",
+					func(context.Context) bool { return migrating },
+					func(context.Context) (ensureDiscovery, error) { return ensureDiscovery{}, probe })
+				require.ErrorIs(t, err, ErrDaemonManagedExternally)
+				require.ErrorIs(t, err, context.DeadlineExceeded)
+				var advised interface{ RecoveryAdvice() string }
+				require.ErrorAs(t, err, &advised)
+				hint := advised.RecoveryAdvice()
+				if migrating {
+					require.ErrorContains(t, err, "do not interrupt the daemon")
+					require.NotContains(t, hint, "restart")
+				} else {
+					require.Contains(t, hint, "service manager")
+				}
+				require.Contains(t, hint, probe.RecoveryAdvice())
+			})
+		})
+	}
+}
+
 func TestManagedExternallyUnreachableDetail(t *testing.T) {
 	t.Run("wrapped deadline", func(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {

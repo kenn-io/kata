@@ -94,8 +94,14 @@ func checkIssuePublishAttach(t *testing.T, store db.Storage, _ Backend) error {
 	require.NoError(t, err)
 	_, latest, _, err := store.ReopenIssue(ctx, claim.Issue.ID, "worker")
 	require.NoError(t, err)
+	// The retry reads a task edited after the create returned only its identity.
+	remote.SourceSnapshot = &db.SourceSnapshot{Title: new("Renamed"), Body: new("Edited description"), Priority: new(int64(2)), Assignee: new("worker")}
 	mapping, events, err := p.AttachIssuePublication(ctx, db.IssuePublicationAttach{Guard: claim.Guard, AttemptUID: pending.AttemptUID, Remote: remote, Actor: "worker"})
 	require.NoError(t, err)
+	require.Equal(t, &claim.Issue.Title, mapping.SourceSnapshot.Title)
+	require.Equal(t, &claim.Issue.Body, mapping.SourceSnapshot.Body)
+	require.Equal(t, remote.SourceSnapshot.Priority, mapping.SourceSnapshot.Priority)
+	require.Equal(t, remote.SourceSnapshot.Assignee, mapping.SourceSnapshot.Assignee)
 	require.Equal(t, claim.Issue.ID, *mapping.IssueID)
 	require.Equal(t, claim.Binding.SourceKey, mapping.Source)
 	require.Len(t, events, 1, "a publication is audited")
@@ -124,6 +130,58 @@ func checkIssuePublishAttach(t *testing.T, store db.Storage, _ Backend) error {
 	require.Equal(t, latest.UID, state.State.PendingEventUID)
 	require.Equal(t, "todo", *state.State.Observed.Raw)
 	require.NoError(t, p.ReleaseIssuePublication(ctx, claim.Guard))
+	return nil
+}
+
+// A retry that finds the created object already completed lets the next import
+// close the issue. Local edits and a later reopen in Kata stand.
+func checkIssuePublishRemoteClose(t *testing.T, _ db.Storage, backend Backend) error {
+	for _, tc := range []struct {
+		name              string
+		snapshot, editing bool
+	}{{"snapshot", true, false}, {"timestamp only", false, false}, {"edited during create", true, true}, {"edited, timestamp only", false, true}} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := t.Context()
+			store := backend.Open(t)
+			t.Cleanup(func() { require.NoError(t, store.Close()) })
+			p, claim, pending := publicationFixture(t, store, `{}`)
+			title := claim.Issue.Title
+			if tc.editing {
+				title = "Local title"
+				_, _, _, err := store.EditIssue(ctx, db.EditIssueParams{IssueID: claim.Issue.ID, Title: &title, Actor: "worker"})
+				require.NoError(t, err)
+			}
+			_, err := store.AddLabel(ctx, claim.Issue.ID, "local", "worker")
+			require.NoError(t, err)
+			at := time.Now().UTC().Truncate(time.Millisecond)
+			item := db.ImportItem{ExternalID: "page:example-page", Title: claim.Issue.Title, Author: "worker", Status: "closed", ClosedReason: new("done"), ClosedAt: &at, CreatedAt: at, UpdatedAt: at}
+			batch := db.ImportBatchParams{ProjectID: claim.Issue.ProjectID, Source: claim.Binding.SourceKey, Actor: "notion-sync", SourceOwnsContent: true, Items: []db.ImportItem{item}}
+			remote := publicationRemote()
+			remote.Status, remote.RawStatus, remote.Version, remote.SourceUpdatedAt = "closed", new("done"), at, &at
+			if tc.snapshot {
+				remote.SourceSnapshot = db.SnapshotImport(batch, item)
+			}
+			_, _, err = p.AttachIssuePublication(ctx, db.IssuePublicationAttach{Guard: claim.Guard, AttemptUID: pending.AttemptUID, Remote: remote, Actor: "worker"})
+			require.NoError(t, err)
+			require.NoError(t, p.ReleaseIssuePublication(ctx, claim.Guard))
+			pull := func() db.Issue {
+				_, _, err := store.ImportBatch(ctx, batch)
+				require.NoError(t, err)
+				issue, err := store.IssueByID(ctx, claim.Issue.ID)
+				require.NoError(t, err)
+				return issue
+			}
+			issue := pull()
+			require.Equal(t, "closed", issue.Status)
+			require.Equal(t, title, issue.Title)
+			labels, err := store.LabelsByIssue(ctx, issue.ID)
+			require.NoError(t, err)
+			require.Len(t, labels, 1)
+			_, _, _, err = store.ReopenIssue(ctx, issue.ID, "worker")
+			require.NoError(t, err)
+			require.Equal(t, "open", pull().Status)
+		})
+	}
 	return nil
 }
 
