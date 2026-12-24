@@ -399,12 +399,18 @@ export function selectsInSameList(
   )
 }
 
+// Opening or closing the graph of the selected task keeps it writable. Opening a
+// graph from the board changes the list and replaces the detail pane, which would
+// discard a draft, so it doesn't count.
 export function keepsEditingEnabled(
   accepted: UISnapshotIntent,
   requested: UISnapshotIntent,
 ): boolean {
   return (
     selectsInSameList(accepted, requested) ||
+    (accepted.includeGraph !== requested.includeGraph &&
+      accepted.selectedIssueUID === requested.selectedIssueUID &&
+      collectionIntentKey(accepted) === collectionIntentKey(requested)) ||
     (accepted.view === 'all-open' &&
       isOpenSubview(requested.view) &&
       !accepted.includeGraph &&
