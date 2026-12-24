@@ -71,6 +71,11 @@ Although the process client redacts values from the instance's explicit
 `connector.env` mapping, your connector is still responsible for returning
 safe errors.
 
+Kata shows operators the message for `invalid_locator` and `authentication`.
+For `resolve_root` and `read_root`, it also shows the message for
+`not_found`, `root_not_found`, `deleted`, and `gone`. Use these codes only
+when the requested root is missing.
+
 ## Methods and capabilities
 
 Every handler implements these methods:

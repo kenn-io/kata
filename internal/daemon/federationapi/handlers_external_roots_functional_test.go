@@ -477,6 +477,46 @@ func TestExternalRootHandlersClassifyFieldAndPublishingErrors(t *testing.T) {
 	assert.NotContains(t, string(body), "readonly-text")
 
 	bridgePath := fmt.Sprintf("/api/v1/projects/%d/issues/%s/bridge", project.ID, issue.ShortID)
+	for _, tc := range []struct {
+		code     string
+		status   int
+		wantCode string
+	}{
+		{"invalid_locator", 400, "invalid_locator"},
+		{"root_not_found", 404, "external_root_not_found"},
+		{"authentication", 400, "connector_authentication"},
+	} {
+		t.Run(tc.code, func(t *testing.T) {
+			client.resolveErr = &connector.Error{Code: tc.code, Message: "provider explanation"}
+			defer func() { client.resolveErr = nil }()
+			status, body := daemontest.RequestExternalRootJSON(t, ts.URL, http.MethodPost, bridgePath, map[string]any{
+				"connector": "example-connector", "external": "example", "actor": "operator",
+			})
+			env := daemontest.AssertAPIError(t, status, body, tc.status, tc.wantCode)
+			assert.Equal(t, "provider explanation", env.Error.Message)
+		})
+	}
+	t.Run("missing account is not a missing root", func(t *testing.T) {
+		client.describeErr = &connector.Error{Code: "not_found", Message: "missing account"}
+		defer func() { client.describeErr = nil }()
+		status, body := daemontest.RequestExternalRootJSON(t, ts.URL, http.MethodPost, bridgePath, map[string]any{
+			"connector": "example-connector", "external": "example", "actor": "operator",
+		})
+		env := daemontest.AssertAPIError(t, status, body, 502, "connector_error")
+		assert.Equal(t, "external connector request failed", env.Error.Message)
+	})
+	t.Run("unknown connector", func(t *testing.T) {
+		status, body := daemontest.RequestExternalRootJSON(t, ts.URL, http.MethodPost, bridgePath, map[string]any{
+			"connector": "forgejoo", "external": "example", "actor": "operator",
+		})
+		env := daemontest.AssertAPIError(t, status, body, 404, "connector_not_found")
+		assert.Contains(t, env.Error.Message, "forgejoo")
+	})
+	t.Run("unmapped field", func(t *testing.T) {
+		status, body := daemontest.RequestExternalRootJSON(t, ts.URL, http.MethodDelete, "/api/v1/connectors/example-connector/fields/deadline_on", nil)
+		env := daemontest.AssertAPIError(t, status, body, 404, "external_field_mapping_not_found")
+		assert.Equal(t, "deadline_on is not mapped on connector example-connector", env.Error.Message)
+	})
 	client.description.Capabilities = []connector.Capability{
 		connector.CapabilityFields,
 		connector.CapabilityConditionalFields,
@@ -629,6 +669,8 @@ func TestExternalRootHandlersClassifyConnectorAndInternalFailures(t *testing.T) 
 }
 
 type daemonExternalRootClient struct {
+	describeErr   error
+	resolveErr    error
 	description   connector.Description
 	root          connector.Root
 	comments      []connector.Comment
@@ -654,10 +696,10 @@ func (s *externalRootProjectionFailureStore) ExternalFieldStates(
 }
 
 func (c *daemonExternalRootClient) Describe(context.Context) (connector.Description, error) {
-	return c.description, nil
+	return c.description, c.describeErr
 }
 func (c *daemonExternalRootClient) ResolveRoot(context.Context, connector.ResolveRootParams) (connector.Root, error) {
-	return c.root, nil
+	return c.root, c.resolveErr
 }
 
 func (c *daemonExternalRootClient) ReadRoot(ctx context.Context, _ connector.ReadRootParams) (connector.Root, error) {
