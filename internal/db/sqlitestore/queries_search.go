@@ -183,7 +183,7 @@ func (d *Store) searchFTS(ctx context.Context, r searchFTSReq) ([]db.SearchCandi
 					return nil, err
 				}
 				hydrationArgs := append([]any{string(encoded), r.params.ProjectID}, filterArgs...)
-				out, err := searchCandidates(ctx, tx, `SELECT `+issueColumns+`, 0, 0, 0
+				out, err := searchCandidates(ctx, tx, `SELECT `+issueColumns+`, 0, 0, '', 0
  FROM issues i JOIN projects p ON p.id = i.project_id
  WHERE i.id IN (SELECT value FROM json_each(?)) AND i.project_id = ? `+rowFilter, hydrationArgs...)
 				if err != nil {
@@ -232,8 +232,8 @@ func (d *Store) searchFTS(ctx context.Context, r searchFTSReq) ([]db.SearchCandi
 	var candidates string
 	var args []any
 	if r.mode == searchAny {
-		candidates = fmt.Sprintf(`WITH candidates AS (
-  SELECT i.id AS doc_key, -bm25(issues_fts) AS score, 0 AS comment_id, 0 AS in_close
+		candidates = fmt.Sprintf(`WITH hits AS (SELECT NULL AS issue_id, NULL AS comment_id WHERE false), candidates AS (
+  SELECT i.id AS doc_key, -bm25(issues_fts) AS score, 0 AS in_close
   FROM issues_fts
   CROSS JOIN issues i ON i.id = issues_fts.rowid
   WHERE issues_fts MATCH ? AND i.project_id = ? %s`, rowFilter)
@@ -355,11 +355,11 @@ func (d *Store) searchFTS(ctx context.Context, r searchFTSReq) ([]db.SearchCandi
   WHERE e.type = 'issue.closed' AND json_type(e.payload, '$.message') = 'text'
    AND instr(lower(json_extract(e.payload, '$.message')), lower(phrase.value)) > 0 AND %s
  ), word_hits AS (
-  SELECT issue_id, word, max(score) AS score, max(comment_id) AS comment_id, max(in_close) AS in_close
+  SELECT issue_id, word, max(score) AS score, max(in_close) AS in_close
   FROM hits GROUP BY issue_id, word
  ), candidates AS (
   SELECT issue_id AS doc_key, CASE WHEN count(score) = count(*) THEN sum(score) ELSE 0 END AS score,
-         max(comment_id) AS comment_id, max(in_close) AS in_close
+         max(in_close) AS in_close
   FROM word_hits GROUP BY issue_id HAVING count(*) >= ?`, anchorCTE, issueIn, rowFilter, commentIn, rowFilter, rowFilter, rowFilter, closeIn, closeFilter, closeFilter)
 	}
 	query := candidates + fmt.Sprintf(`
@@ -368,9 +368,9 @@ func (d *Store) searchFTS(ctx context.Context, r searchFTSReq) ([]db.SearchCandi
  )
  SELECT `+issueColumns+`,
         candidates.score,
-        coalesce(candidates.comment_id,0), candidates.in_close
+        coalesce(matched.id,0), coalesce(matched.body,''), candidates.in_close
  FROM page AS candidates
- JOIN issues i ON i.id = candidates.doc_key
+ JOIN issues i ON i.id = candidates.doc_key`+db.SearchCommentJoin+`
  JOIN projects p ON p.id = i.project_id
  ORDER BY %s`, pageOrder, order)
 	args = append(args, limit)
@@ -396,28 +396,28 @@ func searchCandidates(ctx context.Context, q readQuerier, query string, args ...
 	for rows.Next() {
 		var i db.Issue
 		var score float64
-		var commentID int64
+		var comment db.SearchCommentMatch
 		var inClose bool
 		if err := rows.Scan(&i.ID, &i.UID, &i.ProjectID, &i.ProjectUID, &i.ShortID, &i.Title, &i.Body, &i.Status,
 			&i.ClosedReason, &i.Owner, &i.AssignmentExpiresOn, &i.Priority, &i.Author, &i.Metadata, &i.Revision, &i.ContentRevision,
 			&i.RecurrenceID, &i.OccurrenceKey,
 			&i.CreatedAt, &i.UpdatedAt, &i.ClosedAt, &i.DeletedAt, &i.AttributionView,
-			&score, &commentID, &inClose); err != nil {
+			&score, &comment.ID, &comment.Body, &inClose); err != nil {
 			return nil, fmt.Errorf("scan search row: %w", err)
 		}
 		handle, _ := db.IssueTeammate(i.Metadata)
 		i.SourceFallback(i.Author, handle)
 		db.RecordExposedIssue(ctx, i.ID)
 		var matched []string
-		if commentID != 0 {
+		if comment.ID != 0 {
 			matched = []string{"comments"}
 		}
 		if inClose {
 			matched = append(matched, "close_message")
 		}
 		hit := db.SearchCandidate{Issue: i, Score: score, MatchedIn: matched}
-		if commentID != 0 && !inClose {
-			hit.MatchedComment = &db.SearchCommentMatch{ID: commentID}
+		if comment.ID != 0 && !inClose {
+			hit.MatchedComment = &comment
 		}
 		out = append(out, hit)
 	}

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -198,7 +199,7 @@ func registerSearchHandlers(humaAPI huma.API, cfg httpd.Config) {
 				Score:     c.Score,
 				MatchedIn: c.MatchedIn,
 			}
-			if m := c.MatchedComment; m != nil && commentsErr == nil && m.Excerpt != "" {
+			if m := c.MatchedComment; m != nil && commentsErr == nil && m.Excerpt != "" && !slices.Contains(c.MatchedIn, "title") && !slices.Contains(c.MatchedIn, "body") && !slices.Contains(c.MatchedIn, "close_message") {
 				if suffix := commentref.Handles(m.SuffixPeerUIDs)[m.UID]; suffix != "" {
 					hit.MatchedComment = &api.SearchComment{Handle: "c:" + suffix, Excerpt: m.Excerpt}
 				}

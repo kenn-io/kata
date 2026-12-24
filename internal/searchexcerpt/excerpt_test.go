@@ -35,3 +35,8 @@ func TestExcerptFoldsDiacriticsLikeSearch(t *testing.T) {
 	assert.Contains(t, Excerpt("cafe", prefix+"café useful context"), "café useful context")
 	assert.Contains(t, Excerpt("café", prefix+"cafe useful context"), "cafe useful context")
 }
+
+func TestExcerptMixedCaseUnspaced(t *testing.T) {
+	body := strings.Repeat("前", 200) + "配送ABC方式確認"
+	assert.Contains(t, Excerpt("配送abc", body), "配送ABC")
+}

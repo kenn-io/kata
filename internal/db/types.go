@@ -607,6 +607,7 @@ type SearchCandidate struct {
 
 // SearchCommentMatch carries a comment-only hit and its visible handle collisions.
 type SearchCommentMatch struct {
+	Body           string
 	ID             int64
 	UID            string
 	Excerpt        string

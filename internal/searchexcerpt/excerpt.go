@@ -33,8 +33,8 @@ func Excerpt(query, body string) string {
 		for _, candidate := range tokenizeSearchExcerpt(word) {
 			for _, queryToken := range queryTokens {
 				if lexical.ContainsUnspaced(queryToken.value) {
-					raw := candidate.raw
-					if at := strings.Index(raw, queryToken.raw); at >= 0 {
+					raw := strings.ToLower(candidate.raw)
+					if at := strings.Index(raw, strings.ToLower(queryToken.raw)); at >= 0 {
 						hit = i
 						matchOffset = candidate.runeOffset + utf8.RuneCountInString(raw[:at])
 						matchLength = queryToken.runeLength

@@ -9,6 +9,14 @@ import (
 	"go.kenn.io/kata/internal/searchexcerpt"
 )
 
+// SearchCommentJoin selects the newest matching comment for each issue on the page.
+const SearchCommentJoin = `
+ LEFT JOIN comments matched ON matched.id = (
+  SELECT c.id FROM hits h JOIN comments c ON c.id = h.comment_id
+  WHERE h.issue_id = candidates.doc_key
+  ORDER BY c.created_at DESC, c.id DESC LIMIT 1
+ )`
+
 // ReadSearchComments reads only the selected page. A peer can lengthen a handle
 // only if it shares the suffix and is visible independently of search filters.
 func ReadSearchComments(ctx context.Context, q SpokeNameReader, p SearchFTSParams, hits []SearchCandidate, scope func(*strings.Builder, *[]any)) error {
@@ -21,7 +29,7 @@ func ReadSearchComments(ctx context.Context, q SpokeNameReader, p SearchFTSParam
 		if m := hit.MatchedComment; m != nil {
 			ids = append(ids, bind(m.ID))
 			issueUIDs[m.ID] = hit.Issue.UID
-			*m = SearchCommentMatch{ID: m.ID}
+			*m = SearchCommentMatch{ID: m.ID, Body: m.Body}
 			matches[m.ID] = m
 		}
 	}
@@ -30,7 +38,7 @@ func ReadSearchComments(ctx context.Context, q SpokeNameReader, p SearchFTSParam
 	}
 	// CROSS JOIN keeps SQLite on the selected comment IDs without planner statistics.
 	var query strings.Builder
-	query.WriteString(`SELECT c.id,c.uid,src.uid,c.body,peer.uid
+	query.WriteString(`SELECT c.id,c.uid,src.uid,peer.uid
  FROM comments c CROSS JOIN issues src CROSS JOIN projects p
  LEFT JOIN comments peer ON lower(substr(peer.uid,21))=lower(substr(c.uid,21)) AND peer.id<>c.id
  AND (peer.issue_id=src.id OR EXISTS (SELECT 1 FROM issues i WHERE i.id=peer.issue_id AND i.project_id=src.project_id AND i.deleted_at IS NULL`)
@@ -46,9 +54,9 @@ func ReadSearchComments(ctx context.Context, q SpokeNameReader, p SearchFTSParam
 	defer func() { _ = rows.Close() }()
 	for rows.Next() {
 		var id int64
-		var uid, issueUID, body string
+		var uid, issueUID string
 		var peer sql.NullString
-		if err := rows.Scan(&id, &uid, &issueUID, &body, &peer); err != nil {
+		if err := rows.Scan(&id, &uid, &issueUID, &peer); err != nil {
 			return err
 		}
 		if issueUIDs[id] != issueUID {
@@ -57,7 +65,7 @@ func ReadSearchComments(ctx context.Context, q SpokeNameReader, p SearchFTSParam
 		m := matches[id]
 		if m.UID == "" {
 			m.UID = uid
-			m.Excerpt = searchexcerpt.Excerpt(p.Query, body)
+			m.Excerpt = searchexcerpt.Excerpt(p.Query, m.Body)
 			m.SuffixPeerUIDs = []string{uid}
 		}
 		if peer.Valid {

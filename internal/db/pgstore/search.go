@@ -164,11 +164,11 @@ func (s *Store) searchFTS(ctx context.Context, request searchFTSRequest) ([]db.S
    AND (strpos(terms.q::text, '<') = 0 OR kata_search_vector(i.title) @@ terms.q
         OR kata_search_vector(i.body) @@ terms.q)%s
 ), word_hits AS (
- SELECT issue_id, word, max(score) AS score, max(comment_id) AS comment_id, bool_or(in_close) AS in_close
+ SELECT issue_id, word, max(score) AS score, bool_or(in_close) AS in_close
  FROM hits GROUP BY issue_id, word
 ), candidates AS (
  SELECT issue_id AS doc_key, CASE WHEN count(score) = count(*) THEN sum(score) END AS score,
-        max(comment_id) AS comment_id, bool_or(in_close) AS in_close
+        bool_or(in_close) AS in_close
  FROM word_hits GROUP BY issue_id HAVING count(*) >= %s
 ), page AS MATERIALIZED (
  SELECT * FROM candidates ORDER BY %s LIMIT %s
@@ -177,9 +177,9 @@ SELECT `+issueColumns+`,
        coalesce(candidates.score, 0),
        EXISTS (SELECT 1 FROM terms WHERE kata_search_vector(i.title) @@ terms.q OR (terms.needle IS NOT NULL AND strpos(lower(public.unaccent(i.title)), terms.needle) > 0)) AS in_title,
        EXISTS (SELECT 1 FROM terms WHERE kata_search_vector(i.body) @@ terms.q OR (terms.needle IS NOT NULL AND strpos(lower(public.unaccent(i.body)), terms.needle) > 0)) AS in_body,
-       coalesce(candidates.comment_id,0), candidates.in_close
+       coalesce(matched.id,0), coalesce(matched.body,''), candidates.in_close
  FROM page AS candidates
- JOIN issues i ON i.id = candidates.doc_key
+ JOIN issues i ON i.id = candidates.doc_key`+db.SearchCommentJoin+`
  JOIN projects p ON p.id = i.project_id
  ORDER BY %s`, termQuery, phraseTerms, rowFilter.String(), historyHits, minimum, pageOrder, bind(limit), order)
 	rows, err := s.QueryContext(ctx, query, predicateArgs...)
@@ -193,10 +193,10 @@ SELECT `+issueColumns+`,
 		var issue db.Issue
 		var assignmentExpiresOn, closedAt, deletedAt storedNullTime
 		var score float64
-		var commentID int64
+		var comment db.SearchCommentMatch
 		var inTitle, inBody, inClose bool
 		destinations := append(issueDestinations(&issue, &assignmentExpiresOn, &closedAt, &deletedAt),
-			&score, &inTitle, &inBody, &commentID, &inClose)
+			&score, &inTitle, &inBody, &comment.ID, &comment.Body, &inClose)
 		if err := rows.Scan(destinations...); err != nil {
 			return nil, fmt.Errorf("scan search candidate: %w", mapSQLError(err, nil))
 		}
@@ -213,15 +213,15 @@ SELECT `+issueColumns+`,
 		if inBody {
 			matchedIn = append(matchedIn, "body")
 		}
-		if commentID != 0 {
+		if comment.ID != 0 {
 			matchedIn = append(matchedIn, "comments")
 		}
 		if inClose {
 			matchedIn = append(matchedIn, "close_message")
 		}
 		hit := db.SearchCandidate{Issue: issue, Score: score, MatchedIn: matchedIn}
-		if commentID != 0 && len(matchedIn) == 1 {
-			hit.MatchedComment = &db.SearchCommentMatch{ID: commentID}
+		if comment.ID != 0 && len(matchedIn) == 1 {
+			hit.MatchedComment = &comment
 		}
 		candidates = append(candidates, hit)
 	}

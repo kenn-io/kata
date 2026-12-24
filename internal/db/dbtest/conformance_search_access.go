@@ -109,8 +109,23 @@ func CheckSearchCommentPage(t *testing.T, store db.Storage) {
 		require.Equal(t, []string{hit.MatchedComment.UID}, hit.MatchedComment.SuffixPeerUIDs)
 	}
 	require.Empty(t, hits[20].MatchedComment.Excerpt)
-	_, _, _, err = store.EditComment(ctx, db.EditCommentParams{IssueID: root.ID, CommentUID: visible.UID, Actor: "tester", Body: "amber boxes"})
+	_, _, _, err = store.EditComment(ctx, db.EditCommentParams{IssueID: root.ID, CommentUID: visible.UID, Actor: "tester", Body: "unrelated"})
 	require.NoError(t, err)
 	require.NoError(t, store.SearchComments(ctx, p, hits[:1]))
-	require.Equal(t, "amber boxes", hits[0].MatchedComment.Excerpt)
+	assert.Equal(t, "amber crates", hits[0].MatchedComment.Excerpt)
+
+	newest, _, err := store.CreateComment(ctx, db.CreateCommentParams{IssueID: root.ID, Author: "tester", Body: "amber boxes"})
+	require.NoError(t, err)
+	older, _, err := store.CreateComment(ctx, db.CreateCommentParams{IssueID: root.ID, Author: "tester", Body: "amber bags"})
+	require.NoError(t, err)
+	_, err = store.(interface {
+		ExecContext(context.Context, string, ...any) (sql.Result, error)
+	}).ExecContext(ctx, "UPDATE comments SET created_at='2001-01-01T00:00:00Z' WHERE id=$1", older.ID)
+	require.NoError(t, err)
+	hits, err = store.SearchFTS(ctx, p)
+	require.NoError(t, err)
+	require.NotEmpty(t, hits)
+	require.NoError(t, store.SearchComments(ctx, p, hits[:1]))
+	assert.Equal(t, newest.UID, hits[0].MatchedComment.UID)
+	assert.Equal(t, "amber boxes", hits[0].MatchedComment.Excerpt)
 }
