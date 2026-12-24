@@ -4,6 +4,7 @@ import (
 	"database/sql/driver"
 	"encoding/json/v2"
 	"fmt"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -358,6 +359,18 @@ func ImportNeedsReopenTime(mapping ImportMapping, item ImportItem, incoming *Sou
 		((previous == nil || !equalImportOptionalString(previous.State, incoming.State)) && ImportSourceNewer(mapping, Issue{}, item, incoming))
 }
 
+var beadsDependencyLines = regexp.MustCompile(`(?m)(^beads_external_dependency: .*\n?)+\z`)
+
+// BeadsSourceBody omits the trailing dependency lines the Beads importer adds:
+// they can change while the Beads issue's updated_at does not.
+func BeadsSourceBody(source, body string) *string {
+	if source != "beads" {
+		return nil
+	}
+	body = beadsDependencyLines.ReplaceAllString(body, "")
+	return &body
+}
+
 // ImportedContent merges source changes with local edits and reports whether to apply the update.
 func ImportedContent(params ImportBatchParams, mapping ImportMapping, existing Issue, item ImportItem, incoming *SourceSnapshot, reopenedAt time.Time) (ImportItem, bool) {
 	newer := ImportSourceNewer(mapping, existing, item, incoming)
@@ -371,7 +384,7 @@ func ImportedContent(params ImportBatchParams, mapping ImportMapping, existing I
 	if equalImportOptionalString(previous.Title, incoming.Title) && !previous.matchesTitle(item, existing.Title) {
 		item.Title = existing.Title
 	}
-	if equalImportOptionalString(previous.Body, incoming.Body) || params.Source == "beads" && previous.Body != nil && existing.Body != *previous.Body &&
+	if equalImportOptionalString(previous.Body, incoming.Body) || params.Source == "beads" && previous.Body != nil && beadsDependencyLines.ReplaceAllString(existing.Body, "") != *previous.Body &&
 		mapping.SourceUpdatedAt != nil && SameImportTimestamp(*mapping.SourceUpdatedAt, item.UpdatedAt) {
 		item.Body = existing.Body
 	}
