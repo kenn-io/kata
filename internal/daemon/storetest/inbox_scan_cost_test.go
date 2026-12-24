@@ -21,6 +21,7 @@ import (
 	"go.kenn.io/kata/internal/db/sqlitestore"
 	"go.kenn.io/kata/internal/notification"
 	"go.kenn.io/kata/internal/testenv"
+	"go.kenn.io/kata/internal/testenv/pgenv"
 )
 
 type inboxScanCounter struct {
@@ -63,7 +64,7 @@ func TestInboxUnrelatedScanCostByBackend(t *testing.T) {
 			var store db.Storage
 			var err error
 			if backend == "postgres" {
-				dsn, cleanup := testenv.NewPostgresContainer(t, t.Context())
+				dsn, cleanup := pgenv.NewPostgresContainer(t, t.Context())
 				t.Cleanup(cleanup)
 				store, err = pgstore.Open(t.Context(), dsn)
 			} else {
