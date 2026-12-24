@@ -164,7 +164,7 @@ func KindForExit(exit int) ErrKind {
 // daemon-supplied error code is reserved for future per-code overrides.
 func KindForStatus(status int) ErrKind {
 	switch status {
-	case http.StatusBadRequest:
+	case http.StatusBadRequest, http.StatusRequestEntityTooLarge:
 		return KindValidation
 	case http.StatusNotFound:
 		return KindNotFound
@@ -351,7 +351,7 @@ func mapStatusToExit(status int, code string) int {
 		return ExitDaemonUnavail
 	}
 	switch status {
-	case http.StatusBadRequest:
+	case http.StatusBadRequest, http.StatusRequestEntityTooLarge:
 		return ExitValidation
 	case http.StatusNotFound:
 		return ExitNotFound

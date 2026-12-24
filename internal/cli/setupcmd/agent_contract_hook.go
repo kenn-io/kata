@@ -138,14 +138,22 @@ func readAgentContractSource(path string, specified bool) (string, error) {
 		return "", fmt.Errorf("inspect prompt source %q: %w", path, err)
 	}
 	if !info.Mode().IsRegular() {
-		return "", fmt.Errorf("prompt source %q must be a regular UTF-8 text file", path)
+		return "", &cli.Error{
+			Message:  fmt.Sprintf("prompt source %q must be a regular UTF-8 text file", path),
+			Kind:     cli.KindValidation,
+			ExitCode: cli.ExitValidation,
+		}
 	}
 	content, err := io.ReadAll(file)
 	if err != nil {
 		return "", fmt.Errorf("read prompt source %q: %w", path, err)
 	}
 	if !utf8.Valid(content) {
-		return "", fmt.Errorf("prompt source %q is not valid UTF-8", path)
+		return "", &cli.Error{
+			Message:  fmt.Sprintf("prompt source %q is not valid UTF-8", path),
+			Kind:     cli.KindValidation,
+			ExitCode: cli.ExitValidation,
+		}
 	}
 	return string(content), nil
 }
