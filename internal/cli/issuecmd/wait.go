@@ -354,8 +354,8 @@ func runWait(cmd *cobra.Command, args []string, opts waitOptions) error {
 	// ref: leave the ref pending with its fails counter primed so the poll
 	// loop's tolerance absorbs a startup blip (e.g. a daemon restarting)
 	// instead of misreporting it as an unresolvable not-found.
-	var firstFetchErr error
-	var badRefs []string
+	var firstFetchErr *cli.Error
+	var badMessages []string
 	for _, t := range targets {
 		st, msg, ferr := waitFetchState(ctx, client, baseURL, t)
 		if ferr != nil {
@@ -363,14 +363,22 @@ func runWait(cmd *cobra.Command, args []string, opts waitOptions) error {
 				return waitCanceledError()
 			}
 			if classifyFetchErr(ferr) {
+				cliErr, _ := errors.AsType[*cli.Error](ferr)
 				if firstFetchErr == nil {
-					firstFetchErr = ferr
+					firstFetchErr = cliErr
 				}
-				ref := t.arg
-				if reporter.mode != cli.OutputJSON {
-					ref = cli.AgentValue(ref)
+				if len(targets) > 1 {
+					ref := t.arg
+					if reporter.mode != cli.OutputJSON {
+						ref = cli.AgentValue(ref)
+					}
+					if project, found := strings.CutPrefix(cliErr.Message, "issue "+t.refForAPI+" not found in project "); found {
+						cliErr.Message = "issue " + ref + " not found in project " + project
+					} else {
+						cliErr.Message = ref + ": " + cliErr.Message
+					}
 				}
-				badRefs = append(badRefs, ref)
+				badMessages = append(badMessages, cliErr.Message)
 			} else {
 				t.fails = 1
 			}
@@ -393,16 +401,13 @@ func runWait(cmd *cobra.Command, args []string, opts waitOptions) error {
 	// rather than failing on them. --all is unaffected (any bad ref still
 	// fails fast); in --any, bad refs still fail fast when the join is not
 	// yet satisfied.
-	if len(badRefs) > 0 && (run.join == joinAll || !waitComplete(targets, run.join)) {
-		if len(badRefs) == 1 {
-			if cli, ok := errors.AsType[*cli.Error](firstFetchErr); ok && len(targets) > 1 {
-				// All output modes read the daemon error's Message directly.
-				cli.Message = badRefs[0] + ": " + cli.Message
-			}
+	if firstFetchErr != nil && (run.join == joinAll || !waitComplete(targets, run.join)) {
+		if len(badMessages) == 1 {
 			return firstFetchErr
 		}
 		return &cli.Error{
-			Message:  "cannot resolve refs: " + strings.Join(badRefs, ", "),
+			Message:  "cannot resolve refs: " + strings.Join(badMessages, ", "),
+			Hint:     firstFetchErr.Hint,
 			Kind:     cli.KindNotFound,
 			ExitCode: cli.ExitNotFound,
 		}
