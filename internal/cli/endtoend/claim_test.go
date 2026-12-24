@@ -41,14 +41,15 @@ func TestClaim_TTLAssignsUntilDaemonDeadline(t *testing.T) {
 			issue := realdaemon.CreateIssueViaHTTPFull(t, env, dir, "timed claim "+ttl.String())
 
 			clitest.ResetFlags(t)
+			before := time.Now()
 			out := realdaemon.RunCLIAs(t, env, dir, "agent1", "claim", issue.ShortID, "--ttl", ttl.String())
+			after := time.Now()
 
 			assert.Contains(t, out, "assigned to agent1 until ")
 			stored := mustGetIssueViaHTTP(t, env.URL, pid, issue.ShortID)
 			require.NotNil(t, stored.AssignmentExpiresOn)
-			remaining := time.Until(*stored.AssignmentExpiresOn)
-			assert.Greater(t, remaining, ttl-5*time.Second)
-			assert.LessOrEqual(t, remaining, ttl)
+			assert.WithinRange(t, *stored.AssignmentExpiresOn,
+				before.Add(ttl).Truncate(time.Millisecond), after.Add(ttl))
 		})
 	}
 }
