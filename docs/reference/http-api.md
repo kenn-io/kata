@@ -289,16 +289,22 @@ The response includes three version fields that answer different questions:
 
 | Field | Meaning |
 | --- | --- |
-| `api_schema_version` | The HTTP API contract version; match this against the schema you generated your client from. |
+| `api_schema_version` | The HTTP API contract version. It changes for breaking changes and for features that clients must check for. Daemons on the same version can still have different optional fields and endpoints. |
 | `schema_version` | The database/storage schema version (`meta.schema_version`), an internal storage concern. |
 | `version` | The daemon build version. |
 
-You can read `api_schema_version` before using a versioned request feature.
-Because versions increase in semantic-version order, your client can compare the
-daemon's version against the first version that added the feature. That check
-confirms the request field exists, not that every part of a generated client
-matches a different schema version. Generate clients from the schema of your
-target release.
+Some request features have a minimum API version, such as the filters listed
+below. Read `api_schema_version` before using one. Because versions increase in
+semantic-version order, your client can compare the daemon's version against
+that minimum. The check confirms that the daemon supports the feature, not that
+every part of a generated client matches the daemon.
+
+[Additive changes](#compatibility-expectations) don't get a version of their
+own, so `api_schema_version` can't tell you whether the daemon has one. Accept
+missing optional response fields, and handle errors from daemons that lack a
+newer endpoint or request body field. An older daemon ignores a query parameter
+it doesn't know, so you get a normal response. Generate clients from the schema
+of your target release.
 
 The first-party CLI checks `api_schema_version` before sending requests where an
 older daemon could ignore a filter and return unfiltered rows. Status-filtered
@@ -570,7 +576,6 @@ This table highlights notable changes. Marker history starts at `0.44.0`.
 
 | Version | Change |
 | --- | --- |
-| `0.157.0` | When only comments match the search words locally, results can include `matched_comment` with the `c:` handle and a plain-text `excerpt` of up to 160 characters from the newest matching comment. |
 | `0.156.0` | Issue edits can report open blocking cycles through newly added links in `blocking_cycles`. |
 | `0.155.0` | Filter issue references by status before applying the result limit. |
 | `0.154.0` | Filter event polls and streams by repeatable `type` and `exclude_type` prefixes. Older daemons ignore these parameters. See [Event type filters](#event-type-filters). |
@@ -1196,9 +1201,10 @@ candidate window as the whole matching set.
 
 These are the current intentions, not a contractual guarantee:
 
-- **Contract changes bump `api_schema_version`.** New endpoints and schema
-  fields, including optional response fields, get a new version, while
-  documentation-only edits keep the existing version. Response objects use
+- **Additive changes keep `api_schema_version`.** New endpoints, optional
+  response fields, and optional request inputs can arrive without a new
+  version, so two daemons that report the same version can differ by them.
+  Clients must accept a missing optional field. Response objects use
   `additionalProperties: true`, so older clients accept unknown optional
   response fields. Request schemas stay strict by default and reject unknown
   fields unless a type explicitly opts in. The OpenAPI 3.0 flavor
@@ -1210,6 +1216,10 @@ These are the current intentions, not a contractual guarantee:
   bumps `api_schema_version`. A client that pins or checks the version it was
   generated against can catch the mismatch upfront instead of failing at an
   arbitrary call site.
+- **Features that clients must check for bump `api_schema_version`.** If an
+  older daemon could ignore a new filter and return unfiltered rows, the filter
+  gets a new version. Clients can then
+  [check the version](#detecting-the-api-version) and refuse an older daemon.
 - **Regeneration stays honest.** A committed golden test fails if
   `api/openapi.yaml` drifts from the routes, so the published schema cannot
   silently fall out of date with the daemon it describes.
@@ -1683,7 +1693,7 @@ discarding the reachable graph.
 Issue sync endpoints are project-scoped and provider-qualified, configuring
 one-way external issue sync into a Kata project. The `github` and `notion`
 providers back the `kata sync github ...` and `kata sync notion ...` commands.
-Each project can have only one external issue-sync binding.
+Each project can have one external issue-sync binding per provider.
 
 The daemon handles all GitHub access itself. For the `github` provider, v1
 accepts `github.com` and exact GitHub Enterprise hostnames listed in
