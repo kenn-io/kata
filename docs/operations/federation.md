@@ -2816,7 +2816,7 @@ list and error. The TUI shows the same retained errors in a spoke row's detail
 view.
 
 For a project pulled directly from a hub, a line such as `history on this spoke
-starts on 2026-11-14` gives the UTC date when this computer's copy of the
+starts on 2026-11-14 UTC` gives the date when this computer's copy of the
 project's history begins. The date can be earlier than the day you joined.
 Look on the hub for older changes, though a purge there may have deleted them.
 The date marks only the start, so a spoke that left and later rejoined can be

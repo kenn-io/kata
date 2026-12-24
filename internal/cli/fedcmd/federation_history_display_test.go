@@ -25,7 +25,7 @@ func TestFederationStatusHistoryDisplay(t *testing.T) {
 			require.NotContains(t, human.String(), "history on this spoke")
 			require.NotContains(t, agent.String(), "history_starts_at")
 		} else {
-			require.Contains(t, human.String(), "history on this spoke starts on 2026-11-14")
+			require.Contains(t, human.String(), "history on this spoke starts on 2026-11-14 UTC")
 			require.Contains(t, agent.String(), "history_starts_at=2026-11-14T02:30:00Z")
 		}
 	}

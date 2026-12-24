@@ -2390,7 +2390,7 @@ func printFederationStatus(cmd *cobra.Command, body api.FederationStatusBody) er
 			lines = append(lines, "access expires: "+formatFederationStatusTime(status.CredentialExpiresAt))
 		}
 		if status.HistoryStartsAt != nil {
-			lines = append(lines, "history on this spoke starts on "+status.HistoryStartsAt.UTC().Format(time.DateOnly))
+			lines = append(lines, "history on this spoke starts on "+status.HistoryStartsAt.UTC().Format(time.DateOnly)+" UTC")
 		}
 		if status.SyncRetry != nil {
 			lines = append(lines, "sync retry: "+formatFederationSyncRetry(*status.SyncRetry, status.ProviderStatus != ""))
