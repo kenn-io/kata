@@ -61,7 +61,7 @@ func TestOpenClawContractSurvivesSlowAgentTelemetry(t *testing.T) {
 	opts := openClawTestOptions(t)
 	opts.Attention = false
 	opts.Dir = workspace
-	opts.Executable = realdaemon.TestBinary(t, "kata-telemetry-release", "-buildvcs=false", "-ldflags", "-X go.kenn.io/kata/internal/version.Version=v1.2.3 -X go.kenn.io/kata/internal/version.Commit=1234567", "go.kenn.io/kata/cmd/kata")
+	opts.Executable = realdaemon.Program(t, "kata-telemetry-release")
 	plan, err := planOpenClawAgentHooks(opts, false)
 	require.NoError(t, err)
 	_, err = publishNativeAgentHookPlan(plan)
@@ -108,7 +108,7 @@ func TestOpenClawInboxIsOffByDefault(t *testing.T) {
 		t.Skip("node unavailable")
 	}
 	opts := openClawTestOptions(t)
-	opts.Executable = openClawInstallRecorder(t, filepath.Join(opts.Home, "record-kata"))
+	opts.Executable = realdaemon.InstallProgram(t, filepath.Join(opts.Home, "record-kata"))
 	require.NoError(t, os.MkdirAll(opts.Dir, 0700))
 	plan, err := planOpenClawAgentHooks(opts, false)
 	require.NoError(t, err)
@@ -449,7 +449,7 @@ func TestOpenClawSubagentSessionsDoNotOwnAttention(t *testing.T) {
 		t.Skip("node unavailable")
 	}
 	opts := openClawTestOptions(t)
-	opts.Executable = openClawInstallRecorder(t, filepath.Join(opts.Home, "record-kata"))
+	opts.Executable = realdaemon.InstallProgram(t, filepath.Join(opts.Home, "record-kata"))
 	require.NoError(t, os.MkdirAll(opts.Dir, 0700))
 	plan, err := planOpenClawAgentHooks(opts, false)
 	require.NoError(t, err)
@@ -484,7 +484,7 @@ func openClawGeneratedNativeBehaviorWithContract(t *testing.T, platform, contrac
 	opts.SourceSet = true
 	opts.Dir = filepath.Join(opts.Home, "workspace")
 	require.NoError(t, os.MkdirAll(opts.Dir, 0700))
-	opts.Executable = openClawInstallRecorder(t, opts.Executable)
+	opts.Executable = realdaemon.InstallProgram(t, opts.Executable)
 	p, err := planOpenClawAgentHooks(opts, false)
 	require.NoError(t, err)
 	_, err = publishNativeAgentHookPlan(p)
@@ -514,7 +514,7 @@ func openClawProjectPrecedence(t *testing.T, attentionOnly bool) {
 	}
 	opts := openClawTestOptions(t)
 	opts.Executable = filepath.Join(opts.Home, "record-kata")
-	opts.Executable = openClawInstallRecorder(t, opts.Executable)
+	opts.Executable = realdaemon.InstallProgram(t, opts.Executable)
 	require.NoError(t, os.MkdirAll(opts.Dir, 0700))
 	plugins := []string{}
 	for _, scope := range []string{"user", "project"} {
@@ -554,7 +554,7 @@ func TestOpenClawPublishedNativeLoader(t *testing.T) {
 	opts := openClawTestOptions(t)
 	opts.ShareInbox, opts.ShareInboxSet = true, true
 	opts.Executable = filepath.Join(opts.Home, "record-kata")
-	opts.Executable = openClawInstallRecorder(t, opts.Executable)
+	opts.Executable = realdaemon.InstallProgram(t, opts.Executable)
 	require.NoError(t, os.MkdirAll(opts.Dir, 0700))
 	for name, text := range map[string]string{"contract": "native-contract", "inbox": "native-request"} {
 		require.NoError(t, os.WriteFile(filepath.Join(opts.Home, name), []byte(text), 0600))
@@ -580,7 +580,7 @@ func TestOpenClawPublishedNativeLoader(t *testing.T) {
 			content := strings.ReplaceAll(string(c.Content), opts.Home, destination)
 			require.NoError(t, os.WriteFile(target, []byte(content), 0600)) //nolint:gosec // G703: native fixture writes stay inside the isolated SDK and workspace paths.
 		}
-		openClawCopyRecorder(t, opts.Executable, filepath.Join(destination, filepath.Base(opts.Executable)))
+		realdaemon.InstallProgram(t, filepath.Join(destination, filepath.Base(opts.Executable)))
 		for name, text := range map[string]string{"contract": "native-contract", "inbox": "native-request"} {
 			require.NoError(t, os.WriteFile(filepath.Join(destination, name), []byte(text), 0600)) //nolint:gosec // G703: native fixture writes stay inside the isolated SDK and workspace paths.
 		}
@@ -719,7 +719,7 @@ func TestOpenClawSessionEndBoundsQueuedCleanup(t *testing.T) {
 	opts := openClawTestOptions(t)
 	opts.Contract = false
 	opts.Executable = filepath.Join(opts.Home, "record-kata")
-	opts.Executable = openClawInstallRecorder(t, opts.Executable)
+	opts.Executable = realdaemon.InstallProgram(t, opts.Executable)
 	require.NoError(t, os.MkdirAll(opts.Dir, 0700))
 	p, err := planOpenClawAgentHooks(opts, false)
 	require.NoError(t, err)

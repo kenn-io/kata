@@ -14,6 +14,7 @@ import (
 	"go.kenn.io/kata/internal/cli/clitest"
 	"go.kenn.io/kata/internal/cli/realdaemon"
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/dbtest/syncfixture"
 	"go.kenn.io/kata/internal/githubsync"
 )
 
@@ -32,7 +33,7 @@ func TestGitHubSyncEnableExplicitRepoForwardsHostRepoAndInterval(t *testing.T) {
 		Owner: "example-owner",
 		Repo:  "example-repo",
 	}}, f.Fetcher.Calls)
-	binding, err := f.Env.DB.IssueSyncBindingByProject(t.Context(), f.ProjectID)
+	binding, err := syncfixture.SingleIssueSyncBinding(t.Context(), f.Env.DB, f.ProjectID)
 	require.NoError(t, err)
 	assert.True(t, binding.Enabled)
 	assert.Equal(t, "github", binding.Provider)
@@ -119,7 +120,7 @@ func TestGitHubSyncEnableRejectsMissingAndAmbiguousInferredRepo(t *testing.T) {
 func TestIssueSyncStatusDisableAndOnceUseDaemonEndpointsAndOutputModes(t *testing.T) {
 	f := realdaemon.NewGitHubSyncCLIFixture(t)
 	realdaemon.RunCLI(t, f.Env, f.Dir, "sync", "github", "enable", "--repo", "example-owner/example-repo")
-	binding, err := f.Env.DB.IssueSyncBindingByProject(t.Context(), f.ProjectID)
+	binding, err := syncfixture.SingleIssueSyncBinding(t.Context(), f.Env.DB, f.ProjectID)
 	require.NoError(t, err)
 	now := time.Now().UTC()
 	_, claimed, err := f.Env.DB.ClaimIssueSyncBinding(t.Context(), binding.ID, "github", now.Add(-time.Minute), now.Add(-time.Hour))
@@ -168,7 +169,7 @@ func TestIssueSyncStatusDisableAndOnceUseDaemonEndpointsAndOutputModes(t *testin
 
 	disableOut := realdaemon.RunCLI(t, f.Env, f.Dir, "sync", "github", "disable")
 	assert.Contains(t, disableOut, "GitHub sync disabled")
-	disabled, err := f.Env.DB.IssueSyncBindingByProject(t.Context(), f.ProjectID)
+	disabled, err := syncfixture.SingleIssueSyncBinding(t.Context(), f.Env.DB, f.ProjectID)
 	require.NoError(t, err)
 	assert.False(t, disabled.Enabled)
 }
@@ -188,20 +189,20 @@ func TestGitHubSyncOnceAllowsLongRunningRequest(t *testing.T) {
 func TestGitHubSyncSinceEnableAndValidation(t *testing.T) {
 	f := realdaemon.NewGitHubSyncCLIFixture(t)
 	realdaemon.RunCLI(t, f.Env, f.Dir, "sync", "github", "enable", "--repo", "example-owner/example-repo", "--since", "2026-01-01")
-	binding, err := f.Env.DB.IssueSyncBindingByProject(t.Context(), f.ProjectID)
+	binding, err := syncfixture.SingleIssueSyncBinding(t.Context(), f.Env.DB, f.ProjectID)
 	require.NoError(t, err)
 	assert.Contains(t, string(binding.Config), `"since":"2026-01-01T00:00:00Z"`)
 	_, _, err = realdaemon.RunCLIWithErr(t, f.Env, f.Dir, "sync", "github", "enable", "--repo", "example-owner/example-repo", "--since", "bad")
 	_ = clitest.RequireCLIError(t, err, cli.ExitValidation)
 	assert.Len(t, f.Fetcher.Calls, 1, "invalid cutoff must reject before repository lookup")
 	realdaemon.RunCLI(t, f.Env, f.Dir, "sync", "github", "enable", "--repo", "example-owner/example-repo", "--interval", "10m")
-	binding, err = f.Env.DB.IssueSyncBindingByProject(t.Context(), f.ProjectID)
+	binding, err = syncfixture.SingleIssueSyncBinding(t.Context(), f.Env.DB, f.ProjectID)
 	require.NoError(t, err)
 	assert.Contains(t, string(binding.Config), `"since":"2026-01-01T00:00:00Z"`)
 	assert.Equal(t, 600, binding.IntervalSeconds)
 
 	realdaemon.RunCLI(t, f.Env, f.Dir, "sync", "github", "enable", "--repo", "example-owner/example-repo", "--since=")
-	binding, err = f.Env.DB.IssueSyncBindingByProject(t.Context(), f.ProjectID)
+	binding, err = syncfixture.SingleIssueSyncBinding(t.Context(), f.Env.DB, f.ProjectID)
 	require.NoError(t, err)
 	assert.NotContains(t, string(binding.Config), `"since"`)
 }
@@ -209,7 +210,7 @@ func TestGitHubSyncSinceEnableAndValidation(t *testing.T) {
 func TestGitHubSyncProgressDetailedStatusAllModes(t *testing.T) {
 	f := realdaemon.NewGitHubSyncCLIFixture(t)
 	realdaemon.RunCLI(t, f.Env, f.Dir, "sync", "github", "enable", "--repo", "example-owner/example-repo", "--since", "2026-01-01")
-	binding, err := f.Env.DB.IssueSyncBindingByProject(t.Context(), f.ProjectID)
+	binding, err := syncfixture.SingleIssueSyncBinding(t.Context(), f.Env.DB, f.ProjectID)
 	require.NoError(t, err)
 	at := time.Now().UTC().Truncate(time.Millisecond)
 	_, claimed, err := f.Env.DB.ClaimIssueSyncBinding(t.Context(), binding.ID, "github", at, at.Add(-time.Hour))
@@ -248,7 +249,7 @@ func TestGitHubSyncProgressDetailedStatusAllModes(t *testing.T) {
 func TestGitHubSyncDetailedStatusLabelsPreviousSuccessAfterFailure(t *testing.T) {
 	f := realdaemon.NewGitHubSyncCLIFixture(t)
 	realdaemon.RunCLI(t, f.Env, f.Dir, "sync", "github", "enable", "--repo", "example-owner/example-repo")
-	binding, err := f.Env.DB.IssueSyncBindingByProject(t.Context(), f.ProjectID)
+	binding, err := syncfixture.SingleIssueSyncBinding(t.Context(), f.Env.DB, f.ProjectID)
 	require.NoError(t, err)
 	at := time.Now().UTC().Truncate(time.Millisecond)
 	_, _, err = f.Env.DB.ClaimIssueSyncBinding(t.Context(), binding.ID, "github", at, at.Add(-time.Hour))
@@ -280,7 +281,7 @@ func TestGitHubTitlePrefixReenablePresence(t *testing.T) {
 		{nil, true}, {[]string{"--title-prefix=false"}, false}, {nil, false}, {[]string{"--title-prefix=true"}, true},
 	} {
 		realdaemon.RunCLI(t, f.Env, f.Dir, append([]string{"sync", "github", "enable", "--repo", "example-owner/example-repo"}, tc.args...)...)
-		b, err := f.Env.DB.IssueSyncBindingByProject(t.Context(), f.ProjectID)
+		b, err := syncfixture.SingleIssueSyncBinding(t.Context(), f.Env.DB, f.ProjectID)
 		require.NoError(t, err)
 		c, err := githubsync.DecodeConfig(b.Config)
 		require.NoError(t, err)
@@ -295,7 +296,7 @@ func TestGitHubTitlePrefixStatus(t *testing.T) {
 				f := realdaemon.NewGitHubSyncCLIFixture(t)
 				realdaemon.RunCLI(t, f.Env, f.Dir, "sync", "github", "enable", "--repo", "example-owner/example-repo", "--title-prefix="+fmt.Sprint(choice != "false"))
 				if choice == "legacy" {
-					binding, err := f.Env.DB.IssueSyncBindingByProject(t.Context(), f.ProjectID)
+					binding, err := syncfixture.SingleIssueSyncBinding(t.Context(), f.Env.DB, f.ProjectID)
 					require.NoError(t, err)
 					var fields map[string]any
 					require.NoError(t, json.Unmarshal(binding.Config, &fields))

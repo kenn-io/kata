@@ -47,6 +47,7 @@ func applyDeploymentEnv(cfg *DaemonConfig) error {
 		cfg.Sources["mcp_startup_sections"] = "KATA_MCP_STARTUP_SECTIONS"
 	}
 	for name, field := range map[string]*bool{
+		"KATA_SEARCH_EMBEDDINGS_COMMENTS":    &cfg.Search.Embeddings.Comments,
 		"KATA_DOCBANK_TRUST_PRIVATE_NETWORK": &cfg.Docbank.TrustPrivateNetwork,
 		"KATA_MCP_ENABLED":                   &cfg.MCP.Enabled,
 		"KATA_MCP_ALL_PROJECTS":              &cfg.MCP.AllProjects,

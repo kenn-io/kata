@@ -40,6 +40,7 @@ func NewAttentionHookCmd() *cobra.Command {
 		Long:               "Track work.attention for the issue in KATA_REF.\nStdin is ignored; daemon failures remain silent.",
 		Hidden:             true,
 		DisableFlagParsing: true,
+		Args:               cobra.ArbitraryArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			// Released launchers use an optional ownership marker and expect
 			// malformed lifecycle calls to remain silent, including unknown flags.

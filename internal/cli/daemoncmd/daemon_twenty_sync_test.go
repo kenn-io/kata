@@ -21,6 +21,7 @@ import (
 	"go.kenn.io/kata/internal/daemon"
 	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/dbtest/syncfixture"
 	"go.kenn.io/kata/internal/hooks"
 	"go.kenn.io/kata/internal/issuesync"
 	"go.kenn.io/kata/internal/twentysync"
@@ -153,7 +154,7 @@ func TestTwentyWorkerDrainAndShutdown(t *testing.T) {
 			wake()
 			close(fetcher.release)
 			synctest.Wait()
-			status, err := store.IssueSyncStatusByProject(ctx, project.ID)
+			status, err := syncfixture.SingleIssueSyncStatus(ctx, store, project.ID)
 			require.NoError(t, err)
 			require.NotNil(t, status.LastSuccessAt)
 			var child *activity.Lease

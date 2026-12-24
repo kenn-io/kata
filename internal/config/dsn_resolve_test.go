@@ -354,3 +354,35 @@ func TestKataDSN_TolerantOfMissingStorageSection(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, filepath.Join(home, "kata.db"), got)
 }
+
+func TestKataDSNConfiguredSQLitePaths(t *testing.T) {
+	home := setupTestHome(t)
+	t.Setenv("KATA_DSN", "")
+	t.Setenv("KATA_DB", "")
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	file := filepath.Join(home, "config.toml")
+	abs := filepath.Join(home, "kata.db")
+	for _, prefix := range []string{"", "sqlite://"} {
+		for _, tc := range []struct{ path, want string }{
+			{"kata.db", ""},
+			{"~/kata.db", home + "/kata.db"},
+			{"~/link/../kata.db", home + "/link/../kata.db"},
+			{abs, abs},
+		} {
+			require.NoError(t, os.WriteFile(file, []byte("[storage]\ndsn = '"+prefix+tc.path+"'\n"), 0o600))
+			got, err := config.KataDSN(t.Context())
+			if tc.want == "" {
+				require.ErrorContains(t, err, file)
+				assert.ErrorContains(t, err, "absolute path")
+				continue
+			}
+			require.NoError(t, err)
+			assert.Equal(t, prefix+tc.want, got)
+		}
+	}
+	t.Setenv("KATA_DB", "relative.db")
+	got, err := config.KataDSN(t.Context())
+	require.NoError(t, err)
+	assert.Equal(t, "relative.db", got)
+}

@@ -1,7 +1,7 @@
 ---
 title: Twenty sync
 description: Mirror Twenty workspace tasks into native Kata issues with self-hosted support and optional two-way status sync.
-last_edited: 2026-12-22
+last_edited: 2026-12-23
 ---
 
 # Twenty sync
@@ -90,9 +90,9 @@ is the source. Once saved, a binding's API origin and workspace UUID cannot
 change. If you rotate the key to a different workspace, sync fails before any
 import or status write, even if both workspaces share the same origin.
 
-Each native Kata project can have only one external issue-sync binding. Twenty,
-Plane, Notion, and GitHub bindings cannot replace each other, even after you
-disable one. To sync another source, use another Kata project. If you use
+A native Kata project can have one binding per provider. Twenty can sync
+alongside Plane, Notion, and GitHub. To sync a second Twenty source, use another
+Kata project, even if the original binding is disabled. If you use
 federation spokes, they receive imports from their hub, and you enable Twenty
 sync on the hub.
 

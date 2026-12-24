@@ -46,7 +46,11 @@
   import { attentionViewer } from '../lib/kata/attention'
   import { TaskDrafts } from '../lib/kata/taskDrafts'
   import { createKataLinkFilters, type KataLinkFilters } from '../lib/kata/linkFilters'
-  import { normalizeKataUISnapshot, withPendingSelection } from '../lib/kata/projection'
+  import {
+    normalizeKataUIList,
+    normalizeKataUISnapshot,
+    withPendingSelection,
+  } from '../lib/kata/projection'
   import { localDateString } from '../lib/kata/dates'
   import type {
     KataCreatedProject,
@@ -78,6 +82,7 @@
   import type { MutationContext, MutationResult } from '../lib/mutations/controller'
   import CredentialAudit from './CredentialAudit.svelte'
   import ProjectSyncStatus from './ProjectSyncStatus.svelte'
+  import IssueSyncStatus from './IssueSyncStatus.svelte'
   import { maxDoneLimit } from '../lib/kata/doneLimits'
   import IssueCollection from './IssueCollection.svelte'
   import IssueDetail from './IssueDetail.svelte'
@@ -162,7 +167,7 @@
       target?: string | { id: number; uid: string },
       forceNew?: boolean,
     ) => void | Promise<void>
-    searchReferences: (query: string) => Promise<UIIssueReference[]>
+    searchReferences: (query: string, projectUID?: string) => Promise<UIIssueReference[]>
     onMoveIssue: (toProjectUID: string) => boolean | Promise<boolean>
     onPatchMetadata: (uid: string, patch: Record<string, unknown>) => boolean | Promise<boolean>
     onUploadAttachment?: ((uid: string, file: File) => Promise<void>) | undefined
@@ -289,7 +294,15 @@
     onCreateBoardIssue = undefined,
   }: Props = $props()
 
-  let acceptedProjection = $derived(normalizeKataUISnapshot(snapshot))
+  // A detail response keeps the same list arrays. Track them independently
+  // so changing selection doesn't normalize and sort every task again.
+  const catalog = $derived(snapshot.catalog)
+  const collection = $derived(snapshot.collection)
+  const collectionLinks = $derived(snapshot.collection_links)
+  const list = $derived(
+    normalizeKataUIList({ catalog, collection, collection_links: collectionLinks }),
+  )
+  let acceptedProjection = $derived(normalizeKataUISnapshot(snapshot, list.fetched_at, list))
   // A click on another task in the loaded list shows that task at once, from the
   // list's copy of it, while App loads the snapshot that carries its comments,
   // links, and history. Any other route change waits for its snapshot.
@@ -374,7 +387,8 @@
   const mediumScreen = new MediaQuery(MEDIA.medium)
   let linkFilters = $state(createKataLinkFilters('all'))
   let navigationGeneration = $state(0)
-  let viewer = $derived(attentionViewer(snapshot.capabilities.account))
+  const account = $derived(snapshot.capabilities.account)
+  let viewer = $derived(attentionViewer(account))
   let daemonRoute = $derived(route.view === 'settings')
   let settingsHost = $derived.by(() => {
     const remote = activeConnection && !activeConnection.local ? activeConnection.url : undefined
@@ -439,12 +453,18 @@
         (route.board ? 'all' : defaultKataTaskSearchFilters(viewName).status),
     ),
   )
+  const listStatus = $derived(searchFilters.status)
+  const listProject = $derived(route.projectUID)
   let currentView = $derived(
     projectKataWorkspaceView({
       view: viewName,
-      filters: searchFilters,
-      snapshot: projection,
-      issues: projection.issues,
+      filters: {
+        ...defaultKataTaskSearchFilters(viewName),
+        status: listStatus,
+        scope: listProject ? { kind: 'project', project_uid: listProject } : { kind: 'all' },
+      },
+      snapshot: list,
+      issues: list.issues,
       today,
       viewer,
     }),
@@ -1540,6 +1560,11 @@
         projectUID={selectedProject.uid}
         refreshGeneration={syncRefreshGeneration}
       />
+      <IssueSyncStatus
+        projectID={selectedProject.id}
+        projectName={selectedProject.name}
+        refreshGeneration={syncRefreshGeneration}
+      />
     {/key}
   {/if}
 {/snippet}
@@ -1630,7 +1655,7 @@
         resultsKey={JSON.stringify([route.projectUID ?? null, route.filters])}
         {navigationGeneration}
         currentView={collectionView}
-        issueCatalog={projection.issues}
+        issueCatalog={list.issues}
         scopeLabel={scopeLabel()}
         scopedProjectName={selectedProject?.name ?? null}
         {projectView}
@@ -1639,8 +1664,8 @@
         onSplitDirectionChange={setSplitDirection}
         {selectedIssueUID}
         {loading}
-        statusFilter={searchFilters.status}
-        readyIssueUIDs={projection.member_issue_uid_set}
+        statusFilter={listStatus}
+        readyIssueUIDs={list.member_issue_uid_set}
         onSelect={(issue: KataTaskSummary) => selectIssue(issue.uid)}
         onStatusAction={canMutate && !mutationPending
           ? (issue: KataTaskSummary) => {
@@ -1704,6 +1729,9 @@
     <!-- The same header as the list, so switching layouts keeps every control in place. -->
     <div class="board-header">
       <PageHeader level={2} title={scopeLabel()}>
+        {#snippet trailing()}
+          {@render projectSync()}
+        {/snippet}
         {#snippet actions()}
           {@render layoutControl()}
           <DisplayMenu>
@@ -1755,6 +1783,7 @@
         onOpenMatch={selectIssue}
         onMoveIssue={onMoveBoardIssue}
         onCompleteIssue={onCompleteBoardIssue}
+        {searchReferences}
         onAskIssue={onAskBoardIssue}
         {viewer}
         doneTotal={snapshot.closed_total}
@@ -1812,7 +1841,7 @@
         {selfActor}
         attentionViewer={viewer}
         events={[...projection.selected_history]}
-        issueCatalog={projection.issues}
+        issueCatalog={list.issues}
         {searchReferences}
         {linkFilters}
         onLinkFiltersChange={(next: KataLinkFilters) => {

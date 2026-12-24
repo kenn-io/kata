@@ -313,7 +313,7 @@ func waitForSupervisedProfile(ctx context.Context, resolved ResolvedDaemon, prof
 
 func profileCutoverLocked(profile config.LocalProfileConfig) func(context.Context) bool {
 	return func(ctx context.Context) bool {
-		if isPostgresDSN(profile.DSN) {
+		if config.IsPostgresDSN(profile.DSN) {
 			if profile.Config.Storage.Postgres.IsValidateMode() {
 				return false
 			}

@@ -26,7 +26,7 @@ import (
 	"go.kenn.io/kata/internal/db/pgstore"
 	"go.kenn.io/kata/internal/db/sqlitestore"
 	"go.kenn.io/kata/internal/embedding"
-	"go.kenn.io/kata/internal/testenv"
+	"go.kenn.io/kata/internal/testenv/pgenv"
 	"go.kenn.io/kata/internal/uid"
 	"go.kenn.io/kata/internal/vector"
 )
@@ -470,7 +470,7 @@ func embeddingStatusBackends(t *testing.T, check func(*testing.T, db.Storage)) {
 				require.NoError(t, err)
 				store = native
 			} else {
-				dsn, cleanup := testenv.NewPostgresWithPgvectorContainer(t, t.Context())
+				dsn, cleanup := pgenv.NewPostgresWithPgvectorContainer(t, t.Context())
 				t.Cleanup(cleanup)
 				native, err := pgstore.Open(t.Context(), dsn)
 				require.NoError(t, err)

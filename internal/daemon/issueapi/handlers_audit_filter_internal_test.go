@@ -86,6 +86,17 @@ func (h auditHistory) closes(request api.AuditClosesRequest) []string {
 	return messages
 }
 
+func TestDoAuditCloses_RejectsUnknownReason(t *testing.T) {
+	h := newAuditHistory(t)
+	for _, reason := range []string{"wont-fix", "Done"} {
+		_, err := doAuditCloses(t.Context(), httpd.Config{DB: h.store}, &api.AuditClosesRequest{ProjectID: h.alpha.ID, Reason: reason})
+		var apiErr *api.APIError
+		require.ErrorAs(t, err, &apiErr)
+		assert.Equal(t, http.StatusBadRequest, apiErr.Status)
+		assert.Contains(t, apiErr.Message, "reason")
+	}
+}
+
 func TestDoAuditCloses_FiltersByReasonActorAndEvidence(t *testing.T) {
 	h := newAuditHistory(t)
 	h.close(h.issue(h.alpha, "a"), "agent-a", "done", "with evidence", db.Evidence{Type: "commit", SHA: "abc1234"})
