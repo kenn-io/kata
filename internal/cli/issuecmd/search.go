@@ -147,26 +147,22 @@ per match.`,
 				}
 				project = &generated.SearchIssuesPath{ProjectID: pid}
 				projectName = name
+				if lexical {
+					if err := cli.RequireDaemonAPIVersion(ctx, daemon.Client, baseURL, cli.APIVersionDiscoveryPagination, "lexical search pagination"); err != nil {
+						return err
+					}
+				} else if statusFilter != "" {
+					if err := cli.RequireDaemonAPIVersion(ctx, daemon.Client, baseURL, cli.APIVersionSearchStatus, "status-filtered search"); err != nil {
+						return err
+					}
+				} else if len(labels) > 0 || len(noLabels) > 0 {
+					if err := cli.RequireDaemonAPIVersion(ctx, daemon.Client, baseURL,
+						cli.APIVersionReadyAndSearchFilters, "filtered search"); err != nil {
+						return err
+					}
+				}
 			}
 			client := daemon.Client
-			if all {
-				if err := cli.RequireDaemonAPIVersion(ctx, client, baseURL, cli.APIVersionSearchAll, "all-projects search"); err != nil {
-					return err
-				}
-			} else if lexical {
-				if err := cli.RequireDaemonAPIVersion(ctx, client, baseURL, cli.APIVersionDiscoveryPagination, "lexical search pagination"); err != nil {
-					return err
-				}
-			} else if statusFilter != "" {
-				if err := cli.RequireDaemonAPIVersion(ctx, client, baseURL, cli.APIVersionSearchStatus, "status-filtered search"); err != nil {
-					return err
-				}
-			} else if len(labels) > 0 || len(noLabels) > 0 {
-				if err := cli.RequireDaemonAPIVersion(ctx, client, baseURL,
-					cli.APIVersionReadyAndSearchFilters, "filtered search"); err != nil {
-					return err
-				}
-			}
 			apiClient, err := kataclient.NewWithHTTPClient(baseURL, client)
 			if err != nil {
 				return err

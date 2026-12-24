@@ -21,7 +21,6 @@ const (
 	APIVersionCronDelivery              = "0.119.0"
 	APIVersionSearchStatus              = "0.20.0"
 	APIVersionListSort                  = "0.21.0"
-	APIVersionSearchAll                 = "0.157.0"
 	APIVersionDiscoveryPagination       = "0.27.0"
 	APIVersionMoveDryRun                = "0.23.0"
 	APIVersionMoveSubtree               = "0.35.0"

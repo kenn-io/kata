@@ -2,9 +2,6 @@ package endtoend
 
 import (
 	"encoding/json"
-	"io"
-	"net/http"
-	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -115,11 +112,4 @@ func TestSearchAllValidation(t *testing.T) {
 			require.ErrorContains(t, err, "--all requires --lexical")
 		}
 	}
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		assert.Equal(t, "/api/v1/health", r.URL.Path)
-		_, _ = io.WriteString(w, `{"ok":true,"api_schema_version":"0.156.0"}`)
-	}))
-	t.Cleanup(server.Close)
-	_, _, err := clitest.ExecuteRootCapture(t, clitest.ContextWithBaseURL(t.Context(), server.URL), "search", "history", "--all", "--lexical")
-	require.ErrorContains(t, err, "requires daemon API 0.157.0 or newer")
 }

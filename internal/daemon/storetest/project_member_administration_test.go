@@ -14,6 +14,7 @@ import (
 	"go.kenn.io/kata/internal/daemon/daemontest"
 	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/dbtest/syncfixture"
 )
 
 // Project administration follows project access: a principal that can see a
@@ -182,7 +183,7 @@ func TestProjectAccessAliasAndIssueSyncAdministration(t *testing.T) {
 			assert.Equal(t, http.StatusBadRequest, code, "%s: %s", action, body)
 			assert.Contains(t, string(body), `"validation"`)
 		}
-		_, err = store.IssueSyncBindingByProject(t.Context(), f.Private.ID)
+		_, err = syncfixture.SingleIssueSyncBinding(t.Context(), store, f.Private.ID)
 		assert.ErrorIs(t, err, db.ErrNotFound, "no sync binding was created")
 
 		detach := fmt.Sprintf("/api/v1/projects/%d/aliases/%d?force=true&actor=", f.Private.ID, alias.ID)

@@ -16,6 +16,7 @@ import (
 	"go.kenn.io/kata/internal/daemon/daemontest"
 	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/dbtest/syncfixture"
 	"go.kenn.io/kata/internal/githubsync"
 	"go.kenn.io/kata/internal/issuesync"
 	"go.kenn.io/kata/internal/notionsync"
@@ -134,7 +135,7 @@ func TestNotionEnableLifecycle(t *testing.T) {
 			body := notionEnableBody()
 			tc.change(h, body)
 			out := h.enable(t, body, tc.want)
-			stored, err := h.store.IssueSyncBindingByProject(t.Context(), h.project.ID)
+			stored, err := syncfixture.SingleIssueSyncBinding(t.Context(), h.store, h.project.ID)
 			if tc.want != 200 {
 				require.ErrorIs(t, err, db.ErrNotFound)
 				require.Zero(t, h.wakes.Load())
@@ -214,7 +215,7 @@ func TestNotionEnableUntitledDataSourceUsesFallbackDisplayName(t *testing.T) {
 	out := h.enable(t, notionEnableBody(), http.StatusOK)
 	want := "Notion data source " + notionSourceID
 	require.Equal(t, want, out.Binding.DisplayName)
-	stored, err := h.store.IssueSyncBindingByProject(t.Context(), h.project.ID)
+	stored, err := syncfixture.SingleIssueSyncBinding(t.Context(), h.store, h.project.ID)
 	require.NoError(t, err)
 	require.Equal(t, want, stored.DisplayName)
 }
@@ -254,7 +255,7 @@ func TestNotionEnableRejectsFederationSpokeWithNotionGuidance(t *testing.T) {
 			require.Zero(t, h.fetcher.forRunCalls.Load(), "local rejection must precede credential resolution")
 			require.Zero(t, h.fetcher.databaseCalls.Load())
 			require.Zero(t, h.fetcher.sourceCalls.Load())
-			_, err := h.store.IssueSyncBindingByProject(t.Context(), h.project.ID)
+			_, err := syncfixture.SingleIssueSyncBinding(t.Context(), h.store, h.project.ID)
 			require.ErrorIs(t, err, db.ErrNotFound)
 			require.Zero(t, h.wakes.Load())
 			require.Zero(t, h.githubWakes.Load())
@@ -287,7 +288,7 @@ func TestNotionEnableFederationPreflightAllowsEligibleProjects(t *testing.T) {
 	}
 }
 
-func TestNotionEnableForeignBindingPrecedesCredentialResolution(t *testing.T) {
+func TestNotionEnableWithExistingGitHubBinding(t *testing.T) {
 	for _, enabled := range []bool{true, false} {
 		t.Run(fmt.Sprintf("enabled=%t", enabled), func(t *testing.T) {
 			h := newNotionLifecycleHarness(t, nil)
@@ -298,22 +299,26 @@ func TestNotionEnableForeignBindingPrecedesCredentialResolution(t *testing.T) {
 			})
 			require.NoError(t, err)
 			if !enabled {
-				_, err = h.store.DisableIssueSyncBinding(t.Context(), h.project.ID)
+				binding, err = syncfixture.DisableSingleIssueSyncBinding(t.Context(), h.store, h.project.ID)
 				require.NoError(t, err)
 			}
-			h.fetcher.credentialErr = errors.New("credentials unavailable")
-			resp, body := daemontest.PostJSON(t, h.server, issueSyncEndpoint(h.project.ID, "notion", "enable"), notionEnableBody())
-			daemontest.AssertAPIError(t, resp.StatusCode, body, http.StatusBadRequest, "validation")
-			require.NotContains(t, string(body), "token is missing")
-			require.Zero(t, h.fetcher.forRunCalls.Load())
-			require.Zero(t, h.fetcher.databaseCalls.Load())
-			require.Zero(t, h.fetcher.sourceCalls.Load())
-			stored, err := h.store.IssueSyncBindingByProject(t.Context(), h.project.ID)
+			out := h.enable(t, notionEnableBody(), http.StatusOK)
+			require.True(t, out.Binding.Enabled)
+			require.Equal(t, "notion", out.Binding.Provider)
+			require.Equal(t, "notion:"+notionSourceID, out.Binding.SourceKey)
+			require.NotEqual(t, binding.ID, out.Binding.ID)
+			require.Equal(t, out.Binding.ID, out.Status.BindingID)
+			require.Equal(t, int32(1), h.fetcher.forRunCalls.Load())
+			resp, body := daemontest.GetStatusBody(t, h.server, issueSyncEndpoint(h.project.ID, "notion", "status"))
+			require.Equal(t, http.StatusOK, resp.StatusCode, string(body))
+			var status issueSyncResponseBody
+			decodeJSON(t, body, &status)
+			require.Equal(t, out.Binding.ID, status.Status.BindingID)
+			stored, err := h.store.IssueSyncBindingByID(t.Context(), binding.ID)
 			require.NoError(t, err)
-			require.Equal(t, binding.ID, stored.ID)
-			require.Equal(t, "github", stored.Provider)
+			require.Equal(t, binding, stored)
 			require.Equal(t, enabled, stored.Enabled)
-			require.Zero(t, h.wakes.Load())
+			require.Equal(t, int32(1), h.wakes.Load())
 			require.Zero(t, h.githubWakes.Load())
 		})
 	}
@@ -327,7 +332,7 @@ func TestNotionEnableFederationChangeDuringValidationRemainsFenced(t *testing.T)
 	resp, body := daemontest.PostJSON(t, h.server, issueSyncEndpoint(h.project.ID, "notion", "enable"), notionEnableBody())
 	daemontest.AssertAPIError(t, resp.StatusCode, body, http.StatusConflict, "issue_sync_federation_conflict")
 	require.Contains(t, string(body), "enable Notion sync on the hub project")
-	_, err := h.store.IssueSyncBindingByProject(t.Context(), h.project.ID)
+	_, err := syncfixture.SingleIssueSyncBinding(t.Context(), h.store, h.project.ID)
 	require.ErrorIs(t, err, db.ErrNotFound)
 	require.Zero(t, h.wakes.Load())
 	require.Zero(t, h.githubWakes.Load())
@@ -363,7 +368,7 @@ func TestNotionEnableSincePresence(t *testing.T) {
 	body := notionEnableBody()
 	body["config"].(map[string]any)["since"] = "2026-01-01"
 	h.enable(t, body, 200)
-	binding, err := h.store.IssueSyncBindingByProject(t.Context(), h.project.ID)
+	binding, err := syncfixture.SingleIssueSyncBinding(t.Context(), h.store, h.project.ID)
 	require.NoError(t, err)
 	started := time.Now().UTC().Truncate(time.Second)
 	_, claimed, err := h.store.ClaimIssueSyncBinding(t.Context(), binding.ID, "notion", started, started.Add(-time.Hour))
@@ -373,12 +378,12 @@ func TestNotionEnableSincePresence(t *testing.T) {
 	require.NoError(t, err)
 	out := h.enable(t, map[string]any{}, 200)
 	require.Equal(t, "2026-01-01T00:00:00Z", out.Binding.Config["since"])
-	binding, err = h.store.IssueSyncBindingByProject(t.Context(), h.project.ID)
+	binding, err = syncfixture.SingleIssueSyncBinding(t.Context(), h.store, h.project.ID)
 	require.NoError(t, err)
 	require.NotNil(t, binding.LastCursorAt)
 	out = h.enable(t, map[string]any{"config": map[string]any{"since": ""}}, 200)
 	require.Equal(t, "", out.Binding.Config["since"])
-	binding, err = h.store.IssueSyncBindingByProject(t.Context(), h.project.ID)
+	binding, err = syncfixture.SingleIssueSyncBinding(t.Context(), h.store, h.project.ID)
 	require.NoError(t, err)
 	require.Nil(t, binding.LastCursorAt)
 	_, claimed, err = h.store.ClaimIssueSyncBinding(t.Context(), binding.ID, "notion", started, started.Add(-time.Hour))
@@ -388,7 +393,7 @@ func TestNotionEnableSincePresence(t *testing.T) {
 	require.NoError(t, err)
 	out = h.enable(t, map[string]any{"config": map[string]any{"since": "2026-02-01T01:00:00+01:00"}}, 200)
 	require.Equal(t, "2026-02-01T00:00:00Z", out.Binding.Config["since"])
-	binding, err = h.store.IssueSyncBindingByProject(t.Context(), h.project.ID)
+	binding, err = syncfixture.SingleIssueSyncBinding(t.Context(), h.store, h.project.ID)
 	require.NoError(t, err)
 	require.Nil(t, binding.LastCursorAt)
 }
@@ -405,7 +410,7 @@ func TestNotionEnableImmutableMapping(t *testing.T) {
 	h.fetcher.source.ID = notionDatabaseID
 	h.fetcher.database.DataSources = []notionsync.Option{{ID: notionDatabaseID, Name: "Other source"}}
 	h.enable(t, map[string]any{"config": map[string]any{"data_source_id": notionDatabaseID}}, 400)
-	binding, err := h.store.IssueSyncBindingByProject(t.Context(), h.project.ID)
+	binding, err := syncfixture.SingleIssueSyncBinding(t.Context(), h.store, h.project.ID)
 	require.NoError(t, err)
 	require.Equal(t, notionSourceID, binding.RemoteID)
 }
@@ -459,7 +464,7 @@ func TestNotionEnableConcurrentConfig(t *testing.T) {
 			case <-time.After(5 * time.Second):
 				t.Fatal("stale enable did not finish")
 			}
-			after, err := h.store.IssueSyncBindingByProject(t.Context(), h.project.ID)
+			after, err := syncfixture.SingleIssueSyncBinding(t.Context(), h.store, h.project.ID)
 			require.NoError(t, err)
 			require.Equal(t, out.Binding.IntervalSeconds, after.IntervalSeconds)
 			config, err := notionsync.DecodeConfig(after.Config)
@@ -559,7 +564,7 @@ func TestNotionRouteAuthority(t *testing.T) {
 				}
 				require.Equal(t, want, resp.StatusCode, string(raw))
 			}
-			_, err = env.DB.IssueSyncBindingByProject(t.Context(), project.ID)
+			_, err = syncfixture.SingleIssueSyncBinding(t.Context(), env.DB, project.ID)
 			require.ErrorIs(t, err, db.ErrNotFound)
 		})
 	}
@@ -647,7 +652,7 @@ func TestNotionEnableTitlePrefixPresence(t *testing.T) {
 			want = choice.(bool)
 		}
 		require.Equal(t, want, out.Binding.Config["title_prefix"])
-		stored, err := h.store.IssueSyncBindingByProject(t.Context(), h.project.ID)
+		stored, err := syncfixture.SingleIssueSyncBinding(t.Context(), h.store, h.project.ID)
 		require.NoError(t, err)
 		decoded, err := notionsync.DecodeConfig(stored.Config)
 		require.NoError(t, err)

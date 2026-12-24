@@ -369,9 +369,8 @@ Set `include_deleted: true` on an `all: true` search to include deleted issues,
 whose hits carry `deleted_at`. Archived projects stay excluded.
 Each hit includes `project_name` and `project_uid`. Unrestricted searches
 omit the project catalog because it can change between pages.
-Pass the returned `next_cursor` as `cursor` on the next call. This requires
-daemon API `0.157.0` or newer. A bound server, an older daemon, or an
-issue-scoped token returns an error.
+Pass the returned `next_cursor` as `cursor` on the next call.
+A bound server, a daemon without this endpoint, or an issue-scoped token returns an error.
 
 Other search modes and multi-project searches without `all: true` return
 ranked, bounded results without continuation. Check `complete` before

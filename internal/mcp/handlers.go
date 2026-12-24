@@ -115,18 +115,6 @@ func (h toolHandlers) search(ctx context.Context, _ *sdkmcp.CallToolRequest, inp
 		}
 		status = &value
 	}
-	health, err := h.options.Client.Health(ctx)
-	if err != nil {
-		return nil, SearchOutput{}, err
-	}
-	reported := ""
-	if health.APISchemaVersion != nil {
-		reported = strings.TrimSpace(*health.APISchemaVersion)
-	}
-	validVersion := semver.IsValid("v" + reported)
-	if input.All && (!validVersion || semver.Compare("v"+reported, "v0.157.0") < 0) {
-		return nil, SearchOutput{}, errors.New("all-projects search requires daemon API 0.157.0 or newer")
-	}
 	projects, err := h.searchProjects(ctx, input)
 	if err != nil {
 		return nil, SearchOutput{}, err
@@ -166,6 +154,15 @@ func (h toolHandlers) search(ctx context.Context, _ *sdkmcp.CallToolRequest, inp
 			Hints: searchhint.EmptyLexical(query, page.Mode, len(results), input.Cursor == ""),
 		}, nil
 	}
+	health, err := h.options.Client.Health(ctx)
+	if err != nil {
+		return nil, SearchOutput{}, err
+	}
+	reported := ""
+	if health.APISchemaVersion != nil {
+		reported = strings.TrimSpace(*health.APISchemaVersion)
+	}
+	validVersion := semver.IsValid("v" + reported)
 	if status != nil && (!validVersion || semver.Compare("v"+reported, "v0.20.0") < 0) {
 		return nil, SearchOutput{}, fmt.Errorf("status-filtered search requires daemon API 0.20.0 or newer; this daemon reports %q; upgrade the daemon", reported)
 	}

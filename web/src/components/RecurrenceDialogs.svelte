@@ -1,6 +1,7 @@
 <script lang="ts">
   import RecurrenceDeleteDialog from './RecurrenceDeleteDialog.svelte'
   import RecurrenceEditorDialog from './RecurrenceEditorDialog.svelte'
+  import { scheduledDate } from '../lib/kata/view'
   import type {
     KataCreateRecurrenceInput,
     KataPatchRecurrenceInput,
@@ -163,6 +164,7 @@
           kind: 'create',
           projectID: selectedIssue.issue.project_id,
           initialIssueRef: selectedIssue.issue.short_id,
+          initialStartDate: scheduledDate(selectedIssue.issue),
           prefill: {
             title: selectedIssue.issue.title,
             body: selectedIssue.issue.body,

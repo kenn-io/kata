@@ -101,7 +101,7 @@ func TestMCPSearchAll(t *testing.T) {
 		w.Header().Set("Content-Type", "application/json")
 		switch r.URL.Path {
 		case "/api/v1/health":
-			writeJSON(w, map[string]any{"ok": true, "api_schema_version": "0.157.0"})
+			writeJSON(w, map[string]any{"ok": true, "api_schema_version": "0.156.0"})
 		case "/api/v1/projects":
 			catalog.Add(1)
 			writeJSON(w, map[string]any{"projects": []any{projectJSON(1, projects[0].UID, projects[0].Name), projectJSON(2, projects[1].UID, projects[1].Name)}})
@@ -243,37 +243,12 @@ func TestMCPSearchAllValidation(t *testing.T) {
 	check(session, args, "all and project are mutually exclusive")
 	delete(args, "project")
 	check(connectTestServer(t), args, "all requires all or allowlist project scope")
-	check(session, args, "all-projects search requires daemon API 0.157.0 or newer")
 	assert.Empty(t, *requests)
-}
-
-func TestMCPSearchAllRejectsOlderDaemon(t *testing.T) {
-	var searches atomic.Int32
-	daemon := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		if r.URL.Path == "/api/v1/health" {
-			writeJSON(w, map[string]any{"ok": true, "api_schema_version": "0.156.0"})
-			return
-		}
-		searches.Add(1)
-		http.NotFound(w, r)
-	}))
-	t.Cleanup(daemon.Close)
-	client, err := kataclient.NewWithHTTPClient(daemon.URL, daemon.Client())
-	require.NoError(t, err)
-	session := connectTestServerWithOptions(t, Options{Client: client, Scope: NewAllScope(), Actor: "tester", Version: "test"})
-	result, err := session.CallTool(t.Context(), &sdkmcp.CallToolParams{Name: "kata_search", Arguments: map[string]any{"query": "work", "all": true, "mode": "lexical"}})
-	require.NoError(t, err)
-	require.True(t, result.IsError)
-	assert.Contains(t, result.Content[0].(*sdkmcp.TextContent).Text, "all-projects search requires daemon API 0.157.0 or newer")
-	assert.Zero(t, searches.Load())
 }
 
 func TestMCPSearchAllBlankFilters(t *testing.T) {
 	daemon := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
-		case "/api/v1/health":
-			writeJSON(w, map[string]any{"ok": true, "api_schema_version": "0.157.0"})
 		case "/api/v1/search":
 			if r.URL.Query().Get("cursor") == " " {
 				http.Error(w, "invalid cursor", http.StatusBadRequest)

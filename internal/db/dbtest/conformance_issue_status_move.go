@@ -47,7 +47,7 @@ func checkIssueStatusMove(t *testing.T, store db.Storage) error {
 		require.NoError(t, err)
 		_, err = store.UpsertImportMapping(ctx, db.ImportMappingParams{ProjectID: source.ID, Source: binding.SourceKey, ExternalID: "old-page", ObjectType: "issue", IssueID: &issue.ID})
 		require.NoError(t, err)
-		_, err = store.DisableIssueSyncBinding(ctx, source.ID)
+		_, err = store.DisableIssueSyncBindingByID(ctx, binding.ID)
 		require.NoError(t, err)
 		prepareRehomePull(t, store, source, target, "pull")
 		replayFederatedRehome(t, store, target, event, "pull")
@@ -59,6 +59,10 @@ func checkIssueStatusMove(t *testing.T, store db.Storage) error {
 	fixture, err := createIssueFixture(ctx, store, "example-source-project", "Mapped task", "worker", nil)
 	require.NoError(t, err)
 	target, err := store.CreateProject(ctx, "example-target-project")
+	require.NoError(t, err)
+	// A binding that does not track the issue neither hides the one that does
+	// nor blocks the move once that one is gone.
+	_, err = store.UpsertIssueSyncBinding(ctx, db.UpsertIssueSyncBindingParams{ProjectID: fixture.Project.ID, Provider: "github", SourceKey: "github:example-source", RemoteID: "example-source", DisplayName: "Example repository", Config: jsontext.Value(`{}`), IntervalSeconds: 60})
 	require.NoError(t, err)
 	binding, err := store.UpsertIssueSyncBinding(ctx, db.UpsertIssueSyncBindingParams{ProjectID: fixture.Project.ID, Provider: "notion", SourceKey: "notion:example-source", RemoteID: "example-source", DisplayName: "Example tasks", Config: jsontext.Value(`{"status_sync":"two-way"}`), IntervalSeconds: 60})
 	require.NoError(t, err)
