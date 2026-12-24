@@ -156,7 +156,7 @@ func TestClientCompletionVerifiedAndUnsafeWritesBlocked(t *testing.T) {
 	status = 0
 	recurring = true
 	_, err = s.(StatusSession).WriteStatus(t.Context(), StatusTarget{ID: "task-1"}, "closed", func() error { return nil })
-	require.Error(t, err)
+	require.EqualError(t, err, "Kata can't complete recurring TickTick tasks; if you haven't completed this occurrence in TickTick, complete it there")
 	require.Equal(t, 1, posts)
 	recurring = false
 	_, err = s.(StatusSession).WriteStatus(t.Context(), StatusTarget{ID: "task-1"}, "closed", func() error { return errors.New("new intent replaced it") })

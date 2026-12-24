@@ -74,7 +74,7 @@ func (s *clientSession) WriteStatus(ctx context.Context, target StatusTarget, de
 		return zero, blocked("TickTick reopening is unsupported by the public status API; reopen the task in TickTick")
 	}
 	if task.RepeatFlag != "" {
-		return zero, blocked("TickTick recurring task completion requires manual action in TickTick")
+		return zero, blocked("Kata can't complete recurring TickTick tasks; if you haven't completed this occurrence in TickTick, complete it there")
 	}
 	if err = s.client.admit(ctx); err != nil {
 		return zero, err
