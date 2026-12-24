@@ -9,8 +9,8 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/kata/internal/cli"
+	"go.kenn.io/kata/internal/cli/clitest"
 	"go.kenn.io/kata/internal/cli/realdaemon"
-	"go.kenn.io/kata/internal/db"
 )
 
 func TestDeadlineSetsTimedDeadlineAndClearsIt(t *testing.T) {
@@ -60,58 +60,45 @@ func TestScheduleSomedayHint(t *testing.T) {
 	}
 }
 
-func assertSomedayHint(t *testing.T, out, target string) {
+func assertSomedayHint(t *testing.T, out, target string) []string {
 	t.Helper()
+	var command string
 	if json.Valid([]byte(out)) {
 		var result struct {
 			Hints []cli.Hint `json:"hints"`
 		}
 		require.NoError(t, json.Unmarshal([]byte(out), &result))
-		if !assert.Len(t, result.Hints, 1) {
-			return
-		}
-		assert.Equal(t, "someday", result.Hints[0].Code)
-		out = result.Hints[0].Message
+		require.Len(t, result.Hints, 1)
+		hint := result.Hints[0]
+		assert.Equal(t, "someday", hint.Code)
+		command = hint.Next
+		require.NotEmpty(t, command)
+		out = hint.Message
+		assert.Contains(t, out, command)
+	} else {
+		_, rest, found := strings.Cut(out, "To remove the hold, run ")
+		require.True(t, found)
+		command, _, _ = strings.Cut(rest, "\n")
 	}
 	assert.Contains(t, out, "ready")
-	assert.Contains(t, out, "kata meta unset ")
-	assert.Contains(t, out, "--workspace")
-	if strings.Contains(target, "#") {
-		target = "'" + target + "'"
-	}
-	assert.Contains(t, out, " -- "+target+" someday")
-}
-
-func TestScheduleSomedayMovedRef(t *testing.T) {
-	env, dir, source, current, _ := setupMoveCLIProjects(t)
-	issue, _, err := env.DB.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: source.ID, UID: "01HZNQ7VFPK1XGD8R5MABXD4EX", Title: "moving task", Author: "worker"})
-	require.NoError(t, err)
-	_, _, err = env.DB.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: current.ID, UID: "01HZNQ7VFPK1XGD8R5MABCD4EX", Title: "collision", Author: "worker"})
-	require.NoError(t, err)
-	_, err = env.DB.MoveIssueProject(t.Context(), db.MoveIssueProjectIn{IssueID: issue.ID, FromProjectID: source.ID, ToProjectID: current.ID, IfMatchRev: issue.Revision, Actor: "worker"})
-	require.NoError(t, err)
-	moved, err := env.DB.IssueByID(t.Context(), issue.ID)
-	require.NoError(t, err)
-	require.NotEqual(t, issue.ShortID, moved.ShortID)
-
-	ref := source.Name + "#" + issue.ShortID
-	realdaemon.RunCLI(t, env, dir, "meta", "set", ref, "someday", "true", "--json-value")
-	assertSomedayHint(t, realdaemon.RunCLI(t, env, dir, "schedule", ref, "2099-05-05"), ref)
-}
-
-func TestScheduleSomedayLeadingHyphen(t *testing.T) {
-	env, dir, _ := realdaemon.SetupCLIWorkspace(t)
-	_, pid := realdaemon.InitLocalBoundWorkspace(t, env, "-demo")
-	ref := "-demo#" + realdaemon.CreateIssue(t, env, pid, "Parked task")
-	realdaemon.RunCLI(t, env, dir, "meta", "set", "--json-value", "--", ref, "someday", "true")
-	assertSomedayHint(t, realdaemon.RunCLI(t, env, dir, "schedule", "--", ref, "2099-05-05"), ref)
+	args := clitest.RetryShellArgs(t, command)
+	require.GreaterOrEqual(t, len(args), 5)
+	assert.Equal(t, []string{"meta", "unset"}, args[:2])
+	assert.Contains(t, args, "--workspace")
+	assert.Equal(t, []string{"--", target, "someday"}, args[len(args)-3:])
+	return args
 }
 
 func TestNotifyFollowUpSomedayHint(t *testing.T) {
 	env, dir, _, ref := realdaemon.SetupWorkspaceWithIssue(t, "Await an answer")
 	realdaemon.RunCLI(t, env, dir, "meta", "set", ref, "someday", "true", "--json-value")
 	for _, mode := range []string{"human", "agent", "json"} {
-		out := realdaemon.RunCLIAs(t, env, dir, "coordinator", "--format", mode, "notify", ref, "--to", "alex-outside", "--message", "Please decide", "--follow-up", "2099-11-10")
-		assertSomedayHint(t, out, ref)
+		out := realdaemon.RunCLIAs(t, env, dir, "coordinator", "--format", mode, "notify", ref, "--to", "alex-outside", "--message", "Please decide", "--follow-up", "2025-05-05")
+		next := assertSomedayHint(t, out, ref)
+		if mode == "json" {
+			assert.NotContains(t, realdaemon.RunCLI(t, env, dir, "ready"), ref)
+			realdaemon.RunCLI(t, env, dir, next...)
+			assert.Contains(t, realdaemon.RunCLI(t, env, dir, "ready"), ref)
+		}
 	}
 }

@@ -7,6 +7,7 @@ import (
 	"encoding/json/v2"
 	"fmt"
 	"net/http"
+	"runtime"
 	"sort"
 	"strconv"
 	"strings"
@@ -380,13 +381,18 @@ func scheduleSomedayHint(cmd *cobra.Command, body []byte, issue cli.MetaIssueWir
 	if issue.Metadata["someday"].Kind() != 't' {
 		return body, nil
 	}
-	next, err := cli.RetryCommandArgs(cmd, "meta", []string{"unset"}, nil, []string{cmd.Flags().Arg(0), "someday"})
+	commands, err := cli.RetryCommandArgs(cmd, "meta", []string{"unset"}, nil, []string{cmd.Flags().Arg(0), "someday"})
 	if err != nil {
 		return body, err
 	}
+	next := commands.POSIX
+	if runtime.GOOS == "windows" {
+		next = commands.PowerShell
+	}
 	return cli.ReportHint(cmd, body, cli.Hint{
 		Code:    "someday",
-		Message: "Someday keeps this issue out of ready even after the scheduled date. To remove the hold, run " + next.Native,
+		Next:    next,
+		Message: "Someday keeps this issue out of ready even after the scheduled date. To remove the hold, run " + next,
 	})
 }
 

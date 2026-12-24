@@ -309,11 +309,16 @@ func recurrenceConflict(ctx context.Context, api *kataclient.Client, pid int64, 
 }
 
 func printScheduleRepeat(cmd *cobra.Command, r scheduleRepeatResult, issue cli.MetaIssueWire) error {
-	jsonResult := r
-	jsonResult.Recurrence = recurrenceForJSON(r.Recurrence, issue)
-	body, err := json.Marshal(jsonResult)
-	if err != nil {
-		return err
+	mode := cli.CurrentOutputMode()
+	var body []byte
+	var err error
+	if mode == cli.OutputJSON {
+		jsonResult := r
+		jsonResult.Recurrence = recurrenceForJSON(r.Recurrence, issue)
+		body, err = json.Marshal(jsonResult)
+		if err != nil {
+			return err
+		}
 	}
 	if r.Action == repeatStarted {
 		body, err = scheduleSomedayHint(cmd, body, issue)
@@ -322,7 +327,7 @@ func printScheduleRepeat(cmd *cobra.Command, r scheduleRepeatResult, issue cli.M
 		}
 	}
 	out := cmd.OutOrStdout()
-	switch cli.CurrentOutputMode() {
+	switch mode {
 	case cli.OutputJSON:
 		return cli.EmitJSON(out, jsontext.Value(body))
 	case cli.OutputAgent:
