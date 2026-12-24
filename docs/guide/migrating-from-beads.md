@@ -151,11 +151,6 @@ to `2027-01-05T00:00:00-08:00` gets the scheduled date `2027-01-05T08:00:00Z`
 and can appear in `kata ready` from that moment. Read in another time zone, a
 date can fall on a different calendar day.
 
-You can change either date in Kata with
-[`kata deadline` or `kata schedule`](../reference/cli.md#issue-metadata).
-[Re-running is safe](#re-running-is-safe) explains what a later import does
-with your change.
-
 ## What does not carry over
 
 - **Dolt history, branches, and merges.** The importer reads one current
@@ -169,8 +164,7 @@ with your change.
 - **Exact dependency types.** Kata keeps only the link in the table above. For
   example, `conditional-blocks` becomes a plain `blocks` link.
 - **In-progress states.** Kept as `beads-status:` labels, not as a Kata status.
-- **Deferral without a date.** The task stays ready in Kata. To park it, run
-  `kata meta set <ref> someday true --json-value`.
+- **Deferral without a date.** The task stays ready in Kata.
 - **Deferral through a parent.** Children of a deferred parent stay ready in
   Kata. Schedule each child you want to hold back.
 - **Out-of-range priorities.** Dropped; the original priority is not preserved

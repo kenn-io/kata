@@ -384,9 +384,7 @@ func (d *Store) importIssue(ctx context.Context, tx *sql.Tx, p db.ImportBatchPar
 			if err != nil {
 				return nil, nil, err
 			}
-			if out.Changed {
-				*dateEvent = out.Event
-			}
+			*dateEvent = out.Event
 		}
 		// Leave the source version for content reconciliation below.
 		mapping, err = upsertImportMapping(ctx, tx, db.ImportMappingParams{

@@ -375,9 +375,7 @@ func (s *Store) importIssue(
 			if err != nil {
 				return nil, nil, err
 			}
-			if out.Changed {
-				*dateEvent = out.Event
-			}
+			*dateEvent = out.Event
 		}
 		// Leave the source version for content reconciliation below.
 		mapping, err = upsertImportMappingTx(ctx, tx, db.ImportMappingParams{
