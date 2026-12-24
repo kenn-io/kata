@@ -42,7 +42,7 @@ func TestClaimCloseReleaseBroadcastsAndEnqueuesGeneratedClaimAudit(t *testing.T)
 
 	sub := bcast.Subscribe(httpd.SubFilter{ProjectID: project.ID})
 	defer sub.Unsub()
-	resp, raw := doReq(t, ts, http.MethodPost, daemontest.IssuePathRef(project.ID, issue.ShortID, "actions/close"),
+	resp, raw := daemontest.DoReq(t, ts, http.MethodPost, daemontest.IssuePathRef(project.ID, issue.ShortID, "actions/close"),
 		map[string]any{"actor": "agent", "source": "tui"}, nil)
 	require.Equal(t, http.StatusOK, resp.StatusCode, string(raw))
 
@@ -91,7 +91,7 @@ func TestIngestClaimViolationBroadcastsAndEnqueuesGeneratedClaimAudit(t *testing
 		"01HZNQ7VFPK1XGD8R5MABCD4ED", "issue.updated", "tester", 101)
 	sub := bcast.Subscribe(httpd.SubFilter{ProjectID: project.ID})
 	defer sub.Unsub()
-	resp, raw := doReq(t, ts, http.MethodPost, daemontest.ProjectPath(project.ID)+"/federation/events:ingest",
+	resp, raw := daemontest.DoReq(t, ts, http.MethodPost, daemontest.ProjectPath(project.ID)+"/federation/events:ingest",
 		federationIngestBody(federationIngestEnvelope(t, 1, ev)), daemontest.Bearer(enrollment.Token))
 	require.Equal(t, http.StatusOK, resp.StatusCode, string(raw))
 
@@ -141,7 +141,7 @@ func TestIngestClaimCloseReleaseBroadcastsAndEnqueuesGeneratedClaimAudit(t *test
 		"01HZNQ7VFPK1XGD8R5MABCD4EE", "issue.closed", "tester", 102)
 	sub := bcast.Subscribe(httpd.SubFilter{ProjectID: project.ID})
 	defer sub.Unsub()
-	resp, raw := doReq(t, ts, http.MethodPost, daemontest.ProjectPath(project.ID)+"/federation/events:ingest",
+	resp, raw := daemontest.DoReq(t, ts, http.MethodPost, daemontest.ProjectPath(project.ID)+"/federation/events:ingest",
 		federationIngestBody(federationIngestEnvelope(t, 1, ev)), daemontest.Bearer(enrollment.Token))
 	require.Equal(t, http.StatusOK, resp.StatusCode, string(raw))
 

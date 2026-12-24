@@ -93,7 +93,7 @@ func TestServer_ExposesStandardPprofHandlers(t *testing.T) {
 func TestServer_RejectsNonEmptyOrigin(t *testing.T) {
 	ts, _ := startDefaultTestServer(t)
 
-	resp, _ := doReq(t, ts, http.MethodGet, "/api/v1/ping", nil, map[string]string{
+	resp, _ := daemontest.DoReq(t, ts, http.MethodGet, "/api/v1/ping", nil, map[string]string{
 		"Origin": "https://attacker.example.com",
 	})
 	assert.Equal(t, http.StatusForbidden, resp.StatusCode)
@@ -121,7 +121,7 @@ func createIssueWithActor(t *testing.T, actor string) *http.Response {
 	ts, handle := startDefaultTestServer(t)
 	project, err := handle.db.CreateProject(t.Context(), "spoke-project")
 	require.NoError(t, err)
-	resp, _ := doReq(t, ts, http.MethodPost, daemontest.IssuesURL(project.ID), map[string]any{
+	resp, _ := daemontest.DoReq(t, ts, http.MethodPost, daemontest.IssuesURL(project.ID), map[string]any{
 		"actor": actor,
 		"title": "example issue",
 	}, nil)

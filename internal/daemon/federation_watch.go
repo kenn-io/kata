@@ -12,6 +12,7 @@ import (
 
 	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/daemon/httpd"
+	"go.kenn.io/kata/internal/daemon/replica"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/federationsigning"
 )
@@ -106,7 +107,7 @@ func (e *federationWatchEntry) authorize(cfg httpd.Config, operation httpd.HostF
 func (e *federationWatchEntry) ready(cfg httpd.Config, features string) (bool, error) {
 	result, err := cfg.DB.ReadFederation(e.ctx, db.FederationReadParams{ProjectID: e.projectID, Features: features, AfterID: e.afterID, Limit: 1})
 	if err != nil {
-		apiErr := federationFeatureError(err)
+		apiErr := replica.FederationFeatureError(err)
 		if status := apiStatus(apiErr); status >= 400 && status < 500 {
 			return true, nil
 		}

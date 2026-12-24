@@ -15,6 +15,7 @@ import (
 	"go.kenn.io/kata/internal/daemon"
 	"go.kenn.io/kata/internal/daemon/daemontest"
 	"go.kenn.io/kata/internal/daemon/httpd"
+	"go.kenn.io/kata/internal/daemon/replica"
 	"go.kenn.io/kata/internal/db/sqlitestore"
 )
 
@@ -25,7 +26,7 @@ func TestFederationBridgeStatusShowsSyncRetry(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, store.Close()) })
 	credentials := daemontest.NewReplicaCredentialStore()
-	result, err := daemon.EnsureFederationReplica(t.Context(), store, credentials, nil, daemontest.RelayReplicaParams(t, store))
+	result, err := replica.EnsureFederationReplica(t.Context(), store, credentials, nil, daemontest.RelayReplicaParams(t, store))
 	require.NoError(t, err)
 	retry := api.FederationSyncRetry{Reason: "refused", HTTPStatus: http.StatusForbidden, Failures: 5, NextAttemptAt: time.Date(2026, 1, 1, 0, 15, 0, 0, time.UTC)}
 	server := daemon.NewServer(httpd.Config{

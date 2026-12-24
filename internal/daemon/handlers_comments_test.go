@@ -215,7 +215,7 @@ func TestCommentMutationResponsesRedactHostDeniedMovedReplyTargets(t *testing.T)
 			}))
 			t.Cleanup(hostServer.Close)
 
-			show, showBody := doReq(t, hostServer, http.MethodGet,
+			show, showBody := daemontest.DoReq(t, hostServer, http.MethodGet,
 				issueURL(projectID, sourceIssueID, ""), nil, nil)
 			require.Equalf(t, http.StatusOK, show.StatusCode, "show response: %s", showBody)
 			var shown struct {
@@ -244,11 +244,11 @@ func TestCommentMutationResponsesRedactHostDeniedMovedReplyTargets(t *testing.T)
 			var response *http.Response
 			var responseBody []byte
 			if test.operation == "edit" {
-				response, responseBody = doReq(t, hostServer, http.MethodPatch,
+				response, responseBody = daemontest.DoReq(t, hostServer, http.MethodPatch,
 					issueURL(projectID, sourceIssueID, "comments/"+replyUID),
 					map[string]any{"actor": "agent", "body": "Edited response"}, nil)
 			} else {
-				response, responseBody = doReq(t, hostServer, http.MethodPost,
+				response, responseBody = daemontest.DoReq(t, hostServer, http.MethodPost,
 					issueURL(projectID, sourceIssueID, "comments"), writeBody,
 					map[string]string{"Idempotency-Key": idempotencyKey})
 			}
@@ -305,7 +305,7 @@ func TestDeletedSourceShowRedactsHostDeniedMovedReplyTarget(t *testing.T) {
 	}))
 	t.Cleanup(hostServer.Close)
 
-	response, body := doReq(t, hostServer, http.MethodGet,
+	response, body := daemontest.DoReq(t, hostServer, http.MethodGet,
 		issueURL(projectID, sourceIssueID, "")+"?include_deleted=true", nil, nil)
 	require.Equalf(t, http.StatusOK, response.StatusCode, "show response: %s", body)
 	var shown struct {

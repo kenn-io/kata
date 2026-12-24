@@ -6,8 +6,10 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+
 	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/config"
+	"go.kenn.io/kata/internal/daemon/replica"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/sqlitestore"
 )
@@ -152,20 +154,20 @@ func TestBridgeConnectCanRejoinAfterCompletedLeave(t *testing.T) {
 	credential, err := reserveFederationBridgeCredential(ctx, store, credentials, body, false, nil)
 	require.NoError(t, err)
 	require.True(t, credential.RelayEnrollmentPending)
-	key := federationReplicaOperationKey(store, body.ProjectName, credential)
-	ensureFederationReplicaMu.Lock()
-	federationReplicaTransitions.markLeft(key)
-	ensureFederationReplicaMu.Unlock()
+	key := replica.FederationReplicaOperationKey(store, body.ProjectName, credential)
+	replica.EnsureFederationReplicaMu.Lock()
+	replica.FederationReplicaTransitions.MarkLeft(key)
+	replica.EnsureFederationReplicaMu.Unlock()
 	t.Cleanup(func() {
-		ensureFederationReplicaMu.Lock()
-		federationReplicaTransitions.clearLeave(key)
-		ensureFederationReplicaMu.Unlock()
+		replica.EnsureFederationReplicaMu.Lock()
+		replica.FederationReplicaTransitions.ClearLeave(key)
+		replica.EnsureFederationReplicaMu.Unlock()
 	})
 
 	finish, err := beginFederationBridgeEnrollment(ctx, store, credentials, body.ProjectName, body.HubProjectUID, credential)
 	require.NoError(t, err, "an explicit connect must be able to rejoin after the prior leave completed")
 	require.NotNil(t, finish)
-	require.Equal(t, federationReplicaIdle, federationReplicaTransitions.state(key), "the rejoin clears completed leave state while registering its in-flight enrollment")
+	require.Equal(t, replica.FederationReplicaIdle, replica.FederationReplicaTransitions.State(key), "the rejoin clears completed leave state while registering its in-flight enrollment")
 	finish()
 	current, found, err := credentials.FederationCredential(ctx, body.HubProjectUID)
 	require.NoError(t, err)
@@ -182,14 +184,14 @@ func TestBridgeConnectDoesNotReserveWhileLeaveIsPending(t *testing.T) {
 		HubProjectUID: "00000000000000000000000008", ProjectName: "spoke-project",
 		LocalAccount: "example-actor", UpstreamAccount: "upstream-actor",
 	}
-	key := federationReplicaTransitionKey(store, body.ProjectName)
-	ensureFederationReplicaMu.Lock()
-	federationReplicaTransitions.markLeavePending(key, newFederationReplicaPreparation(store, 1, ""))
-	ensureFederationReplicaMu.Unlock()
+	key := replica.FederationReplicaTransitionKey(store, body.ProjectName)
+	replica.EnsureFederationReplicaMu.Lock()
+	replica.FederationReplicaTransitions.MarkLeavePending(key, replica.NewFederationReplicaPreparation(store, 1, ""))
+	replica.EnsureFederationReplicaMu.Unlock()
 	t.Cleanup(func() {
-		ensureFederationReplicaMu.Lock()
-		federationReplicaTransitions.clearLeave(key)
-		ensureFederationReplicaMu.Unlock()
+		replica.EnsureFederationReplicaMu.Lock()
+		replica.FederationReplicaTransitions.ClearLeave(key)
+		replica.EnsureFederationReplicaMu.Unlock()
 	})
 
 	_, err := reserveFederationBridgeCredential(ctx, store, credentials, body, false, nil)

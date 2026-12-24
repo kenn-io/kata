@@ -11,6 +11,7 @@ import (
 	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/daemon/httpd"
+	"go.kenn.io/kata/internal/daemon/replica"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/federationsigning"
 )
@@ -86,7 +87,7 @@ func registerFederationBridgeStatus(humaAPI huma.API, cfg httpd.Config) {
 		addFederationSyncRetryStatus(ctx, cfg, retryStatuses)
 		status = retryStatuses[0]
 		direction := "bidirectional"
-		if !binding.PushEnabled || !federationCapabilitiesContain(credential.Capabilities, "push") {
+		if !binding.PushEnabled || !replica.FederationCapabilitiesContain(credential.Capabilities, "push") {
 			direction = "pull_only"
 		}
 		return &api.FederationBridgeStatusResponse{Body: api.FederationBridgeStatusBody{ProjectID: project.ID, ProjectUID: project.UID, ProjectName: project.Name, HubURL: binding.HubURL, HubCatalog: metadata.HubCatalog, LocalAccount: binding.RelayConfig.LocalActor, UpstreamAccount: binding.Actor, Direction: direction, State: state, CredentialStatus: metadata.Status, Relay: binding.RelayConfig, Federation: &status}}, nil

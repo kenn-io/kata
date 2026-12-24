@@ -16,6 +16,7 @@ import (
 	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/testfix"
 )
 
 type lookalikeQueryRecordingStore struct {
@@ -224,7 +225,7 @@ func (s *lookalikeReadCountingStore) EffectiveCloseMessages(ctx context.Context,
 // Enriching candidates costs the same store reads for one match as for twenty.
 func TestLookalikeCandidatesBatchesReads(t *testing.T) {
 	ctx := t.Context()
-	store := newReconcilerTestStore(t)
+	store := testfix.OpenStore(t)
 	project, err := store.CreateProject(ctx, "example-project")
 	require.NoError(t, err)
 	matches := make([]lookalikeMatch, 20)
@@ -258,7 +259,7 @@ func TestLookalikeCandidatesBatchesReads(t *testing.T) {
 // no close message with restricted projects, and nothing beyond the reference
 // when an embedded host decides access, since the host may deny it issue reads.
 func TestLookalikeCandidatesFollowCallerAccess(t *testing.T) {
-	store := newReconcilerTestStore(t)
+	store := testfix.OpenStore(t)
 	project, err := store.CreateProject(t.Context(), "example-project")
 	require.NoError(t, err)
 	issue, _, err := store.CreateIssue(t.Context(), db.CreateIssueParams{

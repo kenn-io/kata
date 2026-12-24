@@ -15,10 +15,13 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/kata/internal/daemon/daemontest"
 	"go.kenn.io/kata/internal/daemon/httpd"
+	"go.kenn.io/kata/internal/daemon/search"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/sqlitestore"
 	"go.kenn.io/kata/internal/embedding"
+	"go.kenn.io/kata/internal/testfix"
 	"go.kenn.io/kata/internal/vector"
 )
 
@@ -33,7 +36,7 @@ const (
 // document ranks above it.
 func uiSemanticEmbedClient(t *testing.T) *embedding.Client {
 	t.Helper()
-	return mappedVectorEmbedClient(t, "m", 4, uiSemanticVector)
+	return daemontest.MappedVectorEmbedClient(t, "m", 4, uiSemanticVector)
 }
 
 func uiSemanticVector(text string) []float32 {
@@ -129,12 +132,12 @@ type uiSemanticFixture struct {
 func newUISemanticFixture(t *testing.T) uiSemanticFixture {
 	t.Helper()
 	ctx := t.Context()
-	store := newReconcilerTestStore(t)
+	store := testfix.OpenStore(t)
 	login, err := store.CreateProject(ctx, "spoke-project")
 	require.NoError(t, err)
 	other, err := store.CreateProject(ctx, "example-workspace")
 	require.NoError(t, err)
-	f := uiSemanticFixture{store: store, idx: openTestVectorIndex(t), emb: uiSemanticEmbedClient(t), login: login, other: other}
+	f := uiSemanticFixture{store: store, idx: daemontest.OpenTestVectorIndex(t), emb: uiSemanticEmbedClient(t), login: login, other: other}
 	f.ratelim = f.create(t, login.ID, uiSemanticTarget)
 	f.create(t, other.ID, "Buy a domain")
 	return f
@@ -149,7 +152,7 @@ func (f uiSemanticFixture) create(t *testing.T, projectID int64, title string) d
 
 func (f uiSemanticFixture) fill(t *testing.T) {
 	t.Helper()
-	fillGeneration(t.Context(), t, f.store, f.idx, f.emb)
+	fillSearchGeneration(t.Context(), t, f.store, f.idx, f.emb)
 }
 
 func (f uiSemanticFixture) config() httpd.Config {
@@ -174,7 +177,7 @@ func TestUISnapshotSearchFindsTasksByMeaningAcrossProjects(t *testing.T) {
 	f.fill(t)
 	var queries atomic.Int64
 	cfg := f.config()
-	cfg.Embedder = mappedVectorEmbedClient(t, "m", 4, func(text string) []float32 {
+	cfg.Embedder = daemontest.MappedVectorEmbedClient(t, "m", 4, func(text string) []float32 {
 		if text == uiSemanticQuery {
 			queries.Add(1)
 		}
@@ -212,7 +215,7 @@ func TestUISnapshotSearchByMeaningFillsInOnlyWhenWordsMatchNothing(t *testing.T)
 	f.fill(t)
 	var queries atomic.Int64
 	cfg := f.config()
-	cfg.Embedder = mappedVectorEmbedClient(t, "m", 4, func(text string) []float32 {
+	cfg.Embedder = daemontest.MappedVectorEmbedClient(t, "m", 4, func(text string) []float32 {
 		if text == uiSemanticQuery {
 			queries.Add(1)
 		}
@@ -228,7 +231,7 @@ func TestUISnapshotSearchByMeaningFailureStillAnswers(t *testing.T) {
 	f := newUISemanticFixture(t)
 	f.fill(t)
 	cfg := f.config()
-	cfg.Embedder = failingEmbedClient(t, http.StatusInternalServerError)
+	cfg.Embedder = daemontest.FailingEmbedClient(t, http.StatusInternalServerError)
 	got := uiSemanticServer(t, cfg)(uiWebLocal)(uiSearch("all-open", uiSemanticQuery), "")
 	require.Equal(t, http.StatusOK, got.status)
 	assert.Empty(t, got.titles)
@@ -313,4 +316,10 @@ func TestUISnapshotSearchByMeaningIsForThisComputersBrowser(t *testing.T) {
 		require.Equal(t, http.StatusOK, got.status)
 		assert.Empty(t, got.titles)
 	})
+}
+
+// fillSearchGeneration runs one reconciler cycle, so emb's vectors are searchable.
+func fillSearchGeneration(ctx context.Context, t *testing.T, store db.Storage, idx *vector.Index, emb *embedding.Client) {
+	t.Helper()
+	require.NoError(t, search.NewReconciler(store, idx, emb, search.ReconcilerConfig{BatchSize: 64}).ReconcileOnce(ctx))
 }

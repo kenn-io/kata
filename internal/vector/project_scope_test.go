@@ -19,6 +19,7 @@ import (
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/daemon"
 	"go.kenn.io/kata/internal/daemon/httpd"
+	"go.kenn.io/kata/internal/daemon/search"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/pgstore"
 	"go.kenn.io/kata/internal/db/sqlitestore"
@@ -274,7 +275,7 @@ func TestEmbeddingArtifactReuseBeforeFill(t *testing.T) {
 			require.NoError(t, err)
 			require.True(t, durable)
 			runCtx, cancel := context.WithCancel(ctx)
-			reconciler := daemon.NewReconciler(store, idx, embedder, daemon.ReconcilerConfig{SweepEvery: time.Hour})
+			reconciler := search.NewReconciler(store, idx, embedder, search.ReconcilerConfig{SweepEvery: time.Hour})
 			done := make(chan error, 1)
 			go func() { done <- reconciler.Run(runCtx) }()
 			t.Cleanup(cancel)

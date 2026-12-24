@@ -20,6 +20,7 @@ import (
 	"go.kenn.io/kata/internal/daemon"
 	"go.kenn.io/kata/internal/daemon/daemontest"
 	"go.kenn.io/kata/internal/daemon/httpd"
+	"go.kenn.io/kata/internal/daemon/replica"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/federationcoord"
 )
@@ -284,9 +285,9 @@ func TestFederationBridgeCatalogPreflight(t *testing.T) {
 					other := daemontest.ReplicaServiceParams()
 					other.HubProjectUID = "00000000000000000000000009"
 					other.ProjectName = "unrelated-replica"
-					_, err = daemon.EnsureFederationReplica(t.Context(), store, credentials, nil, other)
+					_, err = replica.EnsureFederationReplica(t.Context(), store, credentials, nil, other)
 					require.NoError(t, err)
-					_, err = daemon.PrepareFederationReplicaLeave(t.Context(), store, credentials, project.ID, "")
+					_, err = replica.PrepareFederationReplicaLeave(t.Context(), store, credentials, project.ID, "")
 					require.NoError(t, err)
 					release()
 					select {

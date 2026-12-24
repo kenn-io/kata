@@ -13,9 +13,9 @@ import (
 	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/cron"
-	"go.kenn.io/kata/internal/daemon"
 	"go.kenn.io/kata/internal/daemon/daemontest"
 	"go.kenn.io/kata/internal/daemon/httpd"
+	"go.kenn.io/kata/internal/daemon/replica"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/federation"
 	"go.kenn.io/kata/internal/testenv"
@@ -239,7 +239,7 @@ func TestAdoptionAndRejoinPreflightWithArgvWorkflow(t *testing.T) {
 		params.HubClientFactory = func(_ context.Context, _ config.FederationCredential) (*http.Client, error) {
 			return hub.Client(), nil
 		}
-		_, err = daemon.EnsureFederationReplica(t.Context(), store, credentials, nil, params)
+		_, err = replica.EnsureFederationReplica(t.Context(), store, credentials, nil, params)
 		require.ErrorIs(t, err, db.ErrUnsupportedEventFeatures)
 		require.Contains(t, err.Error(), db.CronWorkflowArgvEventFeature)
 		current, err := store.ProjectByID(t.Context(), project.ID)
@@ -266,7 +266,7 @@ func TestAdoptionAndRejoinPreflightWithArgvWorkflow(t *testing.T) {
 		params.HubClientFactory = func(_ context.Context, _ config.FederationCredential) (*http.Client, error) {
 			return hub.Client(), nil
 		}
-		_, err = daemon.EnsureFederationReplica(t.Context(), store, credentials, nil, params)
+		_, err = replica.EnsureFederationReplica(t.Context(), store, credentials, nil, params)
 		require.NoError(t, err)
 		adopted, err := store.CronWorkflow(t.Context(), project.ID, wf.UID)
 		require.NoError(t, err)
@@ -292,7 +292,7 @@ func TestAdoptionAndRejoinPreflightWithArgvWorkflow(t *testing.T) {
 		params.HubClientFactory = func(_ context.Context, _ config.FederationCredential) (*http.Client, error) {
 			return hub.Client(), nil
 		}
-		_, err = daemon.EnsureFederationReplica(t.Context(), store, credentials, nil, params)
+		_, err = replica.EnsureFederationReplica(t.Context(), store, credentials, nil, params)
 		require.ErrorIs(t, err, db.ErrUnsupportedEventFeatures)
 		require.Contains(t, err.Error(), db.CronWorkflowArgvEventFeature)
 		_, err = store.FederationBindingByProject(t.Context(), project.ID)

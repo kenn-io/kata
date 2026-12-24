@@ -14,6 +14,8 @@ import (
 	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/daemon/httpd"
+	"go.kenn.io/kata/internal/daemon/replica"
+	"go.kenn.io/kata/internal/daemon/search"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/federation/joincommand"
 	"go.kenn.io/kata/internal/federationsigning/signingpolicy"
@@ -128,19 +130,19 @@ func registerFederationHandlers(humaAPI huma.API, cfg httpd.Config) {
 		if limit <= 0 {
 			limit = 20
 		}
-		limit = min(limit, fetchCap)
+		limit = min(limit, search.FetchCap)
 		mode := "semantic"
 		if in.Auto {
 			mode = "auto"
 		}
-		res, err := hybridSearch(ctx, cfg.DB, cfg.VectorIndex, cfg.Embedder, hybridParams{ProjectID: in.ProjectID, Query: in.Query, ProbeLimit: limit, Requested: mode, Status: in.Status, Labels: in.Labels, ExcludeLabels: in.ExcludeLabels, EmbeddingProjectAllowed: cfg.EmbeddingProjectAllowed})
+		res, err := search.Hybrid(ctx, cfg.DB, cfg.VectorIndex, cfg.Embedder, search.HybridParams{ProjectID: in.ProjectID, Query: in.Query, ProbeLimit: limit, Requested: mode, Status: in.Status, Labels: in.Labels, ExcludeLabels: in.ExcludeLabels, EmbeddingProjectAllowed: cfg.EmbeddingProjectAllowed})
 		if err != nil {
-			if me, ok := errors.AsType[*modeError](err); ok {
+			if me, ok := errors.AsType[*search.ModeError](err); ok {
 				return nil, api.NewError(me.Status(), "unavailable", me.Error(), "", nil)
 			}
 			return nil, httpd.InternalAPIError(err)
 		}
-		markEmbeddingUnavailable(&res, cfg.EmbeddingUnavailableReason, mode)
+		search.MarkEmbeddingUnavailable(&res, cfg.EmbeddingUnavailableReason, mode)
 		out := &api.FederationSearchResponse{}
 		out.Body.Hits = make([]api.FederationSearchHit, 0, len(res.Hits))
 		for _, hit := range res.Hits {
@@ -148,10 +150,10 @@ func registerFederationHandlers(humaAPI huma.API, cfg httpd.Config) {
 		}
 		out.Body.Mode = string(res.Mode)
 		out.Body.DegradedReason = res.DegradedReason
-		if mode == "auto" && res.Mode == modeLexical && !res.Degraded {
+		if mode == "auto" && res.Mode == search.ModeLexical && !res.Degraded {
 			out.Body.DegradedReason = "semantic search is unavailable; results are keyword-only"
 		}
-		out.Body.Bounded = res.DegradedReason == filterCeilingReason
+		out.Body.Bounded = res.DegradedReason == search.FilterCeilingReason
 		return out, nil
 	})
 	registerFederationSigningHandlers(humaAPI, cfg)
@@ -192,7 +194,7 @@ func registerFederationHandlers(humaAPI huma.API, cfg httpd.Config) {
 			return nil, err
 		}
 		if _, err := cfg.DB.EnableProjectFederation(ctx, in.ProjectID, actor); err != nil {
-			return nil, federationError(err)
+			return nil, replica.FederationError(err)
 		}
 		body, err := projectFederationBody(ctx, cfg.DB, in.ProjectID)
 		if err != nil {
@@ -363,7 +365,7 @@ func registerFederationHandlers(humaAPI huma.API, cfg httpd.Config) {
 		}
 		result, err := cfg.DB.ReadFederation(ctx, db.FederationReadParams{ProjectID: in.ProjectID, Features: in.EventFeatures, Metadata: true})
 		if err != nil {
-			return nil, federationFeatureError(err)
+			return nil, replica.FederationFeatureError(err)
 		}
 		body := api.ProjectFederationBody{NativeCronWrites: result.Binding.Role == db.FederationRoleHub && result.Binding.Enabled, ProjectID: result.Project.ID, ProjectUID: result.Project.UID, ProjectName: result.Project.Name, ReplayHorizonEventID: result.Binding.ReplayHorizonEventID, BaselineThroughEventID: result.BaselineThroughEventID}
 		return &api.ProjectFederationResponse{Body: body, EventFeatures: db.SupportedEventFeatures, RequiredEventFeatures: result.RequiredFeatures}, nil
@@ -622,12 +624,12 @@ func registerFederationHandlers(humaAPI huma.API, cfg httpd.Config) {
 		if err := db.ValidateTokenActor(actor); err != nil {
 			return nil, api.NewError(400, "validation", err.Error(), "", nil)
 		}
-		result, err := EnsureFederationReplica(
+		result, err := replica.EnsureFederationReplica(
 			ctx,
 			cfg.DB,
 			cfg.FederationCredentialStore(),
 			cfg.FederationWake,
-			EnsureFederationReplicaParams{
+			replica.EnsureFederationReplicaParams{
 				HubClientFactory:     cfg.FederationHubClient,
 				HubURL:               in.Body.HubURL,
 				HubProjectID:         in.Body.HubProjectID,
@@ -655,7 +657,7 @@ func registerFederationHandlers(humaAPI huma.API, cfg httpd.Config) {
 			httpd.RecordProjectAccessCatalogMutation(ctx, result.Project.UID)
 		}
 		if err != nil {
-			return nil, federationReplicaAPIError(err)
+			return nil, replica.FederationReplicaAPIError(err)
 		}
 		return &api.CreateFederationReplicaResponse{Body: api.CreateFederationReplicaResponseBody{
 			Project:               httpd.DbProjectToOut(result.Project),
@@ -678,18 +680,18 @@ func registerFederationHandlers(humaAPI huma.API, cfg httpd.Config) {
 			if err != nil {
 				return nil, err
 			}
-			result, err := RebindFederationReplica(
+			result, err := replica.RebindFederationReplica(
 				ctx,
 				cfg.DB,
 				cfg.FederationCredentialStore(),
-				RebindFederationReplicaParams{
+				replica.RebindFederationReplicaParams{
 					ProjectID:     in.ProjectID,
 					HubCatalog:    catalog,
 					FetchMetadata: cfg.FederationRebindFetchMetadata,
 				},
 			)
 			if err != nil {
-				return nil, federationReplicaAPIError(err)
+				return nil, replica.FederationReplicaAPIError(err)
 			}
 			oldOrigin, err := httpurl.CanonicalHTTPOrigin(result.PreviousHubURL)
 			if err != nil {
@@ -776,17 +778,17 @@ func registerFederationHandlers(humaAPI huma.API, cfg httpd.Config) {
 				}
 				saved, found, err := config.FindProjectManagedCredential(ctx, managed, project.UID, project.Name)
 				if err != nil {
-					return nil, federationReplicaAPIError(err)
+					return nil, replica.FederationReplicaAPIError(err)
 				}
 				skipLifecycle = found && saved.Credential.Provider != nil
 			}
 			if lifecycle, ok := cfg.DB.(db.RelayLifecycleStore); ok && !skipLifecycle {
-				if err := validateFederationLeaveDisposition(ctx, lifecycle, in.ProjectID, disposition == "detach"); err != nil {
+				if err := replica.ValidateFederationLeaveDisposition(ctx, lifecycle, in.ProjectID, disposition == "detach"); err != nil {
 					ended := false
 					if disposition == "detach" {
 						project, projectErr := cfg.DB.ProjectByID(ctx, in.ProjectID)
 						if projectErr == nil {
-							_, ended, err = providerAccessEnded(ctx, cfg.DB, managed, project, err)
+							_, ended, err = replica.ProviderAccessEnded(ctx, cfg.DB, managed, project, err)
 						}
 					}
 					if !ended {
@@ -847,7 +849,7 @@ func registerFederationHandlers(humaAPI huma.API, cfg httpd.Config) {
 					findErr error
 				)
 				if in.Body.Prepare {
-					prepared, prepareErr := prepareFederationReplicaLeave(ctx, cfg.DB, managed, project, preparationID, disposition == "detach")
+					prepared, prepareErr := replica.PrepareFederationReplicaLeaveForProject(ctx, cfg.DB, managed, project, preparationID, disposition == "detach")
 					match = prepared.ManagedReservation
 					found = prepared.ManagedReservationFound
 					findErr = prepareErr
@@ -865,7 +867,7 @@ func registerFederationHandlers(humaAPI huma.API, cfg httpd.Config) {
 						nil,
 					)
 				case findErr != nil:
-					return nil, federationReplicaAPIError(findErr)
+					return nil, replica.FederationReplicaAPIError(findErr)
 				case found:
 					body.PendingEnrollment = &api.PendingFederationEnrollmentCleanup{
 						ProviderManaged: match.Credential.Provider != nil,
@@ -906,7 +908,7 @@ func registerFederationHandlers(humaAPI huma.API, cfg httpd.Config) {
 				// the project fill below uses ProjectByID, which includes
 				// archived rows.
 			case err != nil:
-				return nil, federationReplicaAPIError(err)
+				return nil, replica.FederationReplicaAPIError(err)
 			default:
 				cfg.Publish().Event(project.ID, *evt)
 				body.Project = httpd.DbProjectToOut(project)
@@ -927,9 +929,9 @@ func registerFederationHandlers(humaAPI huma.API, cfg httpd.Config) {
 				return nil, httpd.InternalAPIError(err)
 			}
 			if found && match.Credential.Provider != nil {
-				if _, err := releaseFederationProvider(ctx, cfg.DB, managed, project, match.Credential.Provider.RequestID); err != nil {
+				if _, err := replica.ReleaseFederationProvider(ctx, cfg.DB, managed, project, match.Credential.Provider.RequestID); err != nil {
 					if errors.Is(err, db.ErrFederationResetBlockedByPendingPush) || errors.Is(err, db.ErrFederationResetBlockedByDownstream) {
-						return nil, federationReplicaAPIError(err)
+						return nil, replica.FederationReplicaAPIError(err)
 					}
 					return nil, api.NewError(http.StatusServiceUnavailable, "federation_cleanup_pending",
 						"provider connection cleanup is pending",
@@ -937,7 +939,7 @@ func registerFederationHandlers(humaAPI huma.API, cfg httpd.Config) {
 				}
 			}
 		}
-		res, err := LeaveFederationReplica(
+		res, err := replica.LeaveFederationReplica(
 			ctx,
 			cfg.DB,
 			cfg.FederationCredentialStore(),
@@ -949,7 +951,7 @@ func registerFederationHandlers(humaAPI huma.API, cfg httpd.Config) {
 			return nil, api.NewError(http.StatusNotFound, "project_not_found", "project not found", "", nil)
 		case errors.Is(err, db.ErrFederationNotSpoke):
 			return nil, api.NewError(http.StatusConflict, "not_a_spoke", "federation binding is not a spoke", "", nil)
-		case errors.Is(err, ErrFederationReplicaCredentialConflict),
+		case errors.Is(err, replica.ErrFederationReplicaCredentialConflict),
 			errors.Is(err, config.ErrFederationCredentialConflict):
 			return nil, api.NewError(
 				http.StatusConflict,
@@ -1016,7 +1018,7 @@ func registerFederationHandlers(humaAPI huma.API, cfg httpd.Config) {
 		read := func(readCtx context.Context) (db.FederationReadResult, error) {
 			result, err := cfg.DB.ReadFederation(readCtx, db.FederationReadParams{ProjectID: in.ProjectID, Features: in.EventFeatures, AfterID: in.AfterID, IssueUID: in.IssueUID, Limit: limit})
 			if err != nil {
-				return result, federationFeatureError(err)
+				return result, replica.FederationFeatureError(err)
 			}
 			return result, nil
 		}
@@ -1082,7 +1084,7 @@ func registerFederationHandlers(humaAPI huma.API, cfg httpd.Config) {
 				return nil, federationIngestError(fmt.Errorf("%w: %w", db.ErrFederationIngestValidation, err))
 			}
 			if err := db.RequireEventFeatures(in.EventFeatures, required); err != nil {
-				return nil, federationFeatureError(err)
+				return nil, replica.FederationFeatureError(err)
 			}
 		}
 		if err := validateFederationIngestSchemaVersion(in.Body.SchemaVersion); err != nil {
@@ -1213,7 +1215,7 @@ func federationIngestError(err error) error {
 		return httpd.CronPermissionAPIError(err, http.StatusBadRequest)
 	}
 	if errors.Is(err, db.ErrUnsupportedEventFeatures) {
-		return federationFeatureError(err)
+		return replica.FederationFeatureError(err)
 	}
 	switch {
 	case errors.Is(err, db.ErrTransactionFinalizationFailed):
@@ -1247,11 +1249,11 @@ func federationIngestError(err error) error {
 // acknowledged, and only the local-only bridge disconnect may discard them.
 func federationRelayLeaveAPIError(ctx context.Context, store db.Storage, binding db.FederationBinding, err error) error {
 	if binding.RelayConfig == nil || (!errors.Is(err, db.ErrFederationResetBlockedByPendingPush) && !errors.Is(err, db.ErrFederationResetBlockedByDownstream)) {
-		return federationReplicaAPIError(err)
+		return replica.FederationReplicaAPIError(err)
 	}
 	project, lookupErr := store.ProjectByID(ctx, binding.ProjectID)
 	if lookupErr != nil {
-		return federationReplicaAPIError(err)
+		return replica.FederationReplicaAPIError(err)
 	}
 	hint := fmt.Sprintf("let the bridge sync its retained deliveries, or detach a bridge whose hub is gone with `kata federation bridge disconnect --project %s --local-only`", shellquote.Quote(project.Name))
 	if errors.Is(err, db.ErrFederationResetBlockedByDownstream) {
@@ -1288,11 +1290,11 @@ func requireFederatedProjectForArchiveLeave(ctx context.Context, store db.Storag
 func abortFederationReplicaLeave(
 	ctx context.Context, cfg httpd.Config, projectID int64, disposition, preparationID string,
 ) (*api.LeaveFederationReplicaResponse, error) {
-	if err := AbortFederationReplicaLeave(ctx, cfg.DB, cfg.FederationCredentialStore(), projectID, preparationID); err != nil {
+	if err := replica.AbortFederationReplicaLeave(ctx, cfg.DB, cfg.FederationCredentialStore(), projectID, preparationID); err != nil {
 		switch {
 		case errors.Is(err, db.ErrNotFound):
 			return nil, api.NewError(http.StatusNotFound, "project_not_found", "project not found", "", nil)
-		case errors.Is(err, ErrFederationReplicaLeaveStarted):
+		case errors.Is(err, replica.ErrFederationReplicaLeaveStarted):
 			return nil, api.NewError(http.StatusConflict, "federation_leave_started", err.Error(),
 				"finish the leave with kata federation leave, or kata federation leave --local-only", nil)
 		case errors.Is(err, config.ErrFederationCredentialConflict):
@@ -1300,7 +1302,7 @@ func abortFederationReplicaLeave(
 				"managed federation credential reservations conflict",
 				"resolve the conflicting credentials, then retry leave", nil)
 		default:
-			return nil, federationReplicaAPIError(err)
+			return nil, replica.FederationReplicaAPIError(err)
 		}
 	}
 	project, err := cfg.DB.ProjectByID(ctx, projectID)
@@ -1311,106 +1313,6 @@ func abortFederationReplicaLeave(
 		Disposition: disposition,
 		Project:     httpd.DbProjectToOut(project),
 	}}, nil
-}
-
-// federationLifecycleBlockedAPIError checks unconfirmed provider access first
-// because that refusal also carries the pending-push error that prompted it.
-func federationLifecycleBlockedAPIError(err error) *api.APIError {
-	if errors.Is(err, errFederationProviderAccessUnconfirmed) {
-		return api.NewError(http.StatusConflict, "federation_provider_access_unconfirmed", errFederationProviderAccessUnconfirmed.Error(), "retry leave once the credential provider confirms access ended", nil)
-	}
-	if errors.Is(err, db.ErrFederationResetBlockedByPendingPush) || errors.Is(err, db.ErrFederationResetBlockedByDownstream) {
-		return api.NewError(http.StatusConflict, "federation_lifecycle_blocked", "federation change requires resolved deliveries and detached downstream enrollments", "sync retained work through root acceptance and explicitly revoke or detach descendants, then retry", nil)
-	}
-	return nil
-}
-
-func federationReplicaAPIError(err error) error {
-	if busy := httpd.ForwardedHubBusy(err); busy != nil {
-		return busy
-	}
-	if apiErr := relayCrossProjectLinksAPIError(err); apiErr != nil {
-		return apiErr
-	}
-	if errors.Is(err, db.ErrFederationProjectIdentityRequired) {
-		return api.NewError(http.StatusConflict, "federation_project_identity_required", db.ErrFederationProjectIdentityRequired.Error(),
-			"leave the joined projects still replaying this history before adopting this former project under a different UID", nil)
-	}
-	if apiErr := federationLifecycleBlockedAPIError(err); apiErr != nil {
-		return apiErr
-	}
-	if errors.Is(err, db.ErrFederationNotSpoke) {
-		return api.NewError(
-			http.StatusConflict, "not_a_spoke",
-			"federation binding is not a spoke", "", nil,
-		)
-	}
-	if errors.Is(err, db.ErrUnsupportedEventFeatures) {
-		return federationFeatureError(err)
-	}
-	var serviceErr *FederationReplicaError
-	if !errors.As(err, &serviceErr) {
-		return httpd.InternalAPIError(err)
-	}
-	switch {
-	case errors.Is(err, errFederationReplicaCapabilityMismatch):
-		return api.NewError(
-			http.StatusBadRequest, "federation_capability_mismatch",
-			serviceErr.message, serviceErr.hint, nil,
-		)
-	case errors.Is(err, ErrFederationReplicaInvalidInput):
-		return api.NewError(
-			http.StatusBadRequest, "validation",
-			serviceErr.message, serviceErr.hint, nil,
-		)
-	case errors.Is(err, ErrFederationReplicaBindingConflict):
-		return api.NewError(
-			http.StatusConflict, "federation_binding_conflict",
-			serviceErr.message, serviceErr.hint, nil,
-		)
-	case errors.Is(err, errFederationReplicaSigningRequired):
-		return api.NewError(
-			http.StatusPreconditionRequired, "hub_signing_required",
-			serviceErr.message, serviceErr.hint, nil,
-		)
-	case errors.Is(err, ErrFederationReplicaCredentialConflict):
-		return api.NewError(
-			http.StatusConflict, "federation_credential_conflict",
-			serviceErr.message, serviceErr.hint, nil,
-		)
-	case errors.Is(err, ErrFederationReplicaHubUnavailable):
-		return api.NewError(
-			http.StatusBadGateway, "federation_hub_unavailable",
-			serviceErr.message, serviceErr.hint, nil,
-		)
-	case errors.Is(err, errFederationReplicaProjectCollision):
-		return api.NewError(
-			http.StatusConflict, "federation_project_collision",
-			serviceErr.message, serviceErr.hint, nil,
-		)
-	case errors.Is(err, errFederationReplicaProjectNotFound):
-		return api.NewError(
-			http.StatusNotFound, "federation_project_not_found",
-			serviceErr.message, serviceErr.hint, nil,
-		)
-	case errors.Is(err, errFederationReplicaRejoinNameMismatch):
-		return api.NewError(
-			http.StatusConflict, "federation_rejoin_name_mismatch",
-			serviceErr.message, serviceErr.hint, nil,
-		)
-	case errors.Is(err, errFederationReplicaIssueSyncConflict):
-		return api.NewError(
-			http.StatusConflict, "issue_sync_federation_conflict",
-			serviceErr.message, serviceErr.hint, nil,
-		)
-	case errors.Is(err, errFederationReplicaExternalRootConflict):
-		return api.NewError(
-			http.StatusConflict, "external_root_federation_conflict",
-			serviceErr.message, serviceErr.hint, nil,
-		)
-	default:
-		return httpd.InternalAPIError(err)
-	}
 }
 
 func federationRebindCatalogByName(
@@ -1957,7 +1859,7 @@ func latestTime(times ...*time.Time) *time.Time {
 func enabledHubFederationBody(ctx context.Context, store db.Storage, projectID int64) (api.ProjectFederationBody, error) {
 	binding, err := store.FederationBindingByProject(ctx, projectID)
 	if err != nil {
-		return api.ProjectFederationBody{}, federationError(err)
+		return api.ProjectFederationBody{}, replica.FederationError(err)
 	}
 	if binding.Role != db.FederationRoleHub || !binding.Enabled {
 		return api.ProjectFederationBody{}, api.NewError(http.StatusConflict, "federation_not_enabled", "project must be an enabled federation hub", "", nil)
@@ -1976,7 +1878,7 @@ func buildProjectFederationBody(ctx context.Context, store db.Storage, projectID
 	}
 	binding, err := store.FederationBindingByProject(ctx, projectID)
 	if err != nil {
-		return api.ProjectFederationBody{}, federationError(err)
+		return api.ProjectFederationBody{}, replica.FederationError(err)
 	}
 	if refreshBaseline && binding.Role == db.FederationRoleHub && binding.Enabled {
 		resetTo, err := store.PurgeResetCheck(ctx, binding.ReplayHorizonEventID, projectID)
@@ -2006,34 +1908,4 @@ func buildProjectFederationBody(ctx context.Context, store db.Storage, projectID
 		ReplayHorizonEventID:   binding.ReplayHorizonEventID,
 		BaselineThroughEventID: through,
 	}, nil
-}
-
-func federationError(err error) error {
-	if errors.Is(err, db.ErrNotFound) {
-		return api.NewError(404, "federation_not_found", "federation metadata not found", "", nil)
-	}
-	if errors.Is(err, db.ErrIssueSyncFederationBinding) {
-		return httpd.IssueSyncFederationConflict()
-	}
-	if errors.Is(err, db.ErrFederationNotEnabled) {
-		return api.NewError(http.StatusConflict, "federation_not_enabled", err.Error(), "", nil)
-	}
-	return httpd.InternalAPIError(err)
-}
-
-func federationFeatureError(err error) error {
-	if errors.Is(err, db.ErrFederationCursorAhead) {
-		return api.NewError(http.StatusConflict, "federation_cursor_ahead", err.Error(), "If the administrator restored a backup, run `kata federation leave <project>` on this computer. Get a fresh `kata federation join` command from the hub administrator and run it without `--adopt-existing`. Changes the backup lost stay on this computer and aren't sent back. If the administrator is rebuilding the hub's local project copy, wait for its next successful sync, then retry. Ask the administrator which operation ran if you're unsure. Restore guide: https://katatracker.com/docs/operations/backup-restore/", nil)
-	}
-	if errors.Is(err, db.ErrUnsupportedEventFeatures) {
-		return api.NewError(http.StatusConflict, "unsupported_event_features", err.Error(), "Upgrade the peer to support the required event features listed in this error", nil)
-	}
-	return federationError(err)
-}
-
-func validateFederationLeaveDisposition(ctx context.Context, lifecycle db.RelayLifecycleStore, projectID int64, detach bool) error {
-	if detach {
-		return lifecycle.ValidateFederationLeave(ctx, projectID)
-	}
-	return lifecycle.ValidateRelayLifecycle(ctx, projectID)
 }

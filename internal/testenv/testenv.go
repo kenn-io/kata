@@ -5,7 +5,6 @@ package testenv
 import (
 	"context"
 	"crypto/ed25519"
-	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -15,7 +14,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/doordash-oss/oapi-codegen-dd/v3/pkg/runtime"
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/kata/internal/config"
@@ -23,7 +21,6 @@ import (
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/sqlitestore"
 	"go.kenn.io/kata/internal/testfix"
-	"go.kenn.io/kata/pkg/client/generated"
 )
 
 const (
@@ -190,7 +187,7 @@ func (e *Env) RequireOK(t *testing.T, path string) []byte {
 }
 
 // serveDaemon binds a loopback listener, runs the daemon against d in a
-// background goroutine, and waits for /ping to return 200. Cleanup (server
+// background goroutine, and waits for it to answer. Cleanup (server
 // shutdown wait) is wired via t.Cleanup. Callers are responsible for closing d
 // in a separately registered cleanup so LIFO ordering closes the DB after
 // Serve returns.
@@ -230,39 +227,16 @@ func serveDaemon(t testing.TB, d *sqlitestore.Store, opts ...Option) (string, *h
 		<-done
 	})
 
-	// Wait for /ping to answer with 200; if the daemon never becomes ready, or
-	// if some other service won the port and answered with a non-200, fail
-	// loudly here rather than letting the test report a confusing failure on
-	// its first real request.
+	// This process owns the listener, so any answer comes from srv, and a 404
+	// means it is ready.
 	url := "http://" + addr
-	deadline := time.Now().Add(daemonReadyTimeout)
-	probeClient := &http.Client{Timeout: daemonReadyTimeout}
-	apiClient, err := generated.NewDefaultClient(url, runtime.WithHTTPClient(testenvProbeRequestDoer{probeClient}))
+	probe, err := http.NewRequestWithContext(ctx, http.MethodGet, url+"/", nil)
 	require.NoError(t, err)
-	var lastErr error
-	ready := false
-	for time.Now().Before(deadline) {
-		ping, err := apiClient.Ping(ctx)
-		if err == nil && ping != nil && ping.Ok && ping.Service == "kata" {
-			ready = true
-			break
-		}
-		if err != nil {
-			lastErr = err
-		} else {
-			lastErr = fmt.Errorf("unexpected /ping response")
-		}
-		time.Sleep(20 * time.Millisecond)
-	}
-	require.Truef(t, ready, "daemon did not become ready within %s: %v", daemonReadyTimeout, lastErr)
+	resp, err := (&http.Client{Timeout: daemonReadyTimeout}).Do(probe) //nolint:gosec // The URL is this helper's own loopback listener.
+	require.NoErrorf(t, err, "daemon did not become ready within %s", daemonReadyTimeout)
+	require.NoError(t, resp.Body.Close())
 	client := &http.Client{Timeout: daemonRequestTimeout}
 	return url, client, bcast
-}
-
-type testenvProbeRequestDoer struct{ client *http.Client }
-
-func (d testenvProbeRequestDoer) Do(ctx context.Context, req *http.Request) (*http.Response, error) {
-	return d.client.Do(req.WithContext(ctx)) //nolint:gosec // The URL targets this helper's test-owned loopback listener.
 }
 
 // trackingListener lets cleanup close connections that never sent a byte.

@@ -27,6 +27,8 @@ import (
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/daemon"
 	"go.kenn.io/kata/internal/daemon/httpd"
+	"go.kenn.io/kata/internal/daemon/search"
+	"go.kenn.io/kata/internal/daemon/sweep"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/pgstore"
 	"go.kenn.io/kata/internal/db/storeopen"
@@ -289,7 +291,7 @@ type serviceDeps struct {
 // Service is a mountable Kata HTTP application and its owned lifecycle.
 type Service struct {
 	store                  db.Storage
-	embeddingReconciler    *daemon.Reconciler
+	embeddingReconciler    *search.Reconciler
 	server                 *httpd.Server
 	broadcaster            *httpd.EventBroadcaster
 	publish                httpd.EventPublisher
@@ -499,9 +501,9 @@ func newService(ctx context.Context, cfg Config, deps serviceDeps) (*Service, er
 	broadcaster := httpd.NewEventBroadcaster()
 	hookSink := hooks.NewNoop()
 	publisher := httpd.NewEventPublisher(broadcaster, hookSink)
-	var reconciler *daemon.Reconciler
+	var reconciler *search.Reconciler
 	if index != nil && embedder != nil {
-		reconciler = daemon.NewConfiguredEmbeddingReconciler(store, index, embedder, cfg.Embeddings, publisher, nil, federationCredentials, federation.EmbeddingProducerConnected, federation.EmbeddingProducerAuthorized, cfg.EmbeddingProjectAllowed)
+		reconciler = search.NewConfiguredEmbeddingReconciler(store, index, embedder, cfg.Embeddings, publisher, nil, federationCredentials, federation.EmbeddingProducerConnected, federation.EmbeddingProducerAuthorized, cfg.EmbeddingProjectAllowed)
 	}
 	federationWake := federation.NewWakeQueue()
 	gitHubSyncWake := make(chan struct{}, 1)
@@ -1241,15 +1243,15 @@ func (s *Service) serviceWorkers() []namedWorker {
 			return nil
 		},
 	})
-	sweeper := daemon.NewTimedClaimSweeper(s.store, s.publish)
+	sweeper := sweep.NewTimedClaimSweeper(s.store, s.publish)
 	sweeper.OnError = func(err error) {
 		s.logger.Error("kata timed-claim worker", "err", err)
 	}
-	dueNotificationSweeper := daemon.NewDueNotificationSweeper(s.store, s.publish, s.defaultTimezone)
+	dueNotificationSweeper := sweep.NewDueNotificationSweeper(s.store, s.publish, s.defaultTimezone)
 	dueNotificationSweeper.OnError = func(err error) {
 		s.logger.Error("kata due-notification worker", "err", err)
 	}
-	assignmentSweeper := daemon.NewAssignmentSweeper(s.store, s.publish)
+	assignmentSweeper := sweep.NewAssignmentSweeper(s.store, s.publish)
 	assignmentSweeper.OnError = func(err error) {
 		s.logger.Error("kata assignment-expiry worker", "err", err)
 	}

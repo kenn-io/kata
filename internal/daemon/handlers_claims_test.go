@@ -642,8 +642,8 @@ func TestClaimActionDoesNotBroadcastRolledBackOpportunisticExpiry(t *testing.T) 
 		map[string]any{"holder": "agent-denied", "client_kind": "cli", "claim_kind": "hard"}, nil, nil)
 
 	require.Equal(t, http.StatusOK, resp.StatusCode)
-	assertNoReceive(t, subA.Ch, 100*time.Millisecond, "denied claim should not broadcast rolled-back expiration") //nolint:kennlint // deadlinetest: bounded absence checks that denied claim should not broadcast rolled-back expiration
-	assertNoReceive(t, subB.Ch, 100*time.Millisecond, "denied claim should not broadcast rolled-back expiration") //nolint:kennlint // deadlinetest: bounded absence checks that denied claim should not broadcast rolled-back expiration
+	daemontest.AssertNoReceive(t, subA.Ch, 100*time.Millisecond, "denied claim should not broadcast rolled-back expiration") //nolint:kennlint // deadlinetest: bounded absence checks that denied claim should not broadcast rolled-back expiration
+	daemontest.AssertNoReceive(t, subB.Ch, 100*time.Millisecond, "denied claim should not broadcast rolled-back expiration") //nolint:kennlint // deadlinetest: bounded absence checks that denied claim should not broadcast rolled-back expiration
 }
 
 func TestClaimStatusBroadcastsOpportunisticExpiry(t *testing.T) {
@@ -671,7 +671,7 @@ func TestClaimStatusBroadcastsOpportunisticExpiry(t *testing.T) {
 	msg := daemontest.ReceiveMsg(t, sub.Ch, time.Second, "claim expired broadcast")
 	require.NotNil(t, msg.Event)
 	assert.Equal(t, "claim.expired", msg.Event.Type)
-	assertNoReceive(t, sub.Ch, 100*time.Millisecond, "status should emit only one expiry") //nolint:kennlint // deadlinetest: bounded absence checks that status should emit only one expiry
+	daemontest.AssertNoReceive(t, sub.Ch, 100*time.Millisecond, "status should emit only one expiry") //nolint:kennlint // deadlinetest: bounded absence checks that status should emit only one expiry
 }
 
 func TestClaimActionForceReleaseDefaultAndExplicitReasons(t *testing.T) {
@@ -740,7 +740,7 @@ func TestClaimActionEmittedEventsBroadcastAndEnqueueHooks(t *testing.T) {
 	sub := bcast.Subscribe(httpd.SubFilter{ProjectID: project.ID})
 	defer sub.Unsub()
 
-	resp, raw := doReq(t, ts, http.MethodPost, claimActionPath(project.ID, issue.ShortID, "claim"),
+	resp, raw := daemontest.DoReq(t, ts, http.MethodPost, claimActionPath(project.ID, issue.ShortID, "claim"),
 		map[string]any{"holder": "agent-a", "client_kind": "cli", "claim_kind": "hard"}, nil)
 	require.Equal(t, http.StatusOK, resp.StatusCode, string(raw))
 
@@ -753,7 +753,7 @@ func TestClaimActionEmittedEventsBroadcastAndEnqueueHooks(t *testing.T) {
 	require.Len(t, captured, 1)
 	assert.Equal(t, "claim.acquired", captured[0].Type)
 
-	resp, raw = doReq(t, ts, http.MethodPost, claimActionPath(project.ID, issue.ShortID, "release"),
+	resp, raw = daemontest.DoReq(t, ts, http.MethodPost, claimActionPath(project.ID, issue.ShortID, "release"),
 		map[string]any{"holder": "agent-a", "client_kind": "cli", "reason": "done"}, nil)
 	require.Equal(t, http.StatusOK, resp.StatusCode, string(raw))
 

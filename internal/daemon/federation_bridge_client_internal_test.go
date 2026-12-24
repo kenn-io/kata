@@ -9,7 +9,9 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+
 	"go.kenn.io/kata/internal/api"
+	"go.kenn.io/kata/internal/daemon/replica"
 	"go.kenn.io/kata/internal/db"
 )
 
@@ -88,7 +90,7 @@ func TestFederationBridgeGeneratedTransportBounds(t *testing.T) {
 
 func TestRelayCrossProjectLinksErrorMapping(t *testing.T) {
 	err := errors.Join(db.ErrFederatedReadOnly, db.ErrFederationCrossProjectBoundary)
-	mapped := federationReplicaAPIError(err)
+	mapped := replica.FederationReplicaAPIError(err)
 	failure, ok := errors.AsType[*api.APIError](mapped)
 	require.True(t, ok)
 	require.Equal(t, http.StatusConflict, failure.Status)

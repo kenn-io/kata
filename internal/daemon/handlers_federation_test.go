@@ -26,6 +26,7 @@ import (
 	"go.kenn.io/kata/internal/daemon"
 	"go.kenn.io/kata/internal/daemon/daemontest"
 	"go.kenn.io/kata/internal/daemon/httpd"
+	"go.kenn.io/kata/internal/daemon/replica"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/sqlitestore"
 	"go.kenn.io/kata/internal/federation"
@@ -559,7 +560,7 @@ func TestFederationRebindHandlerUsesNamedServerCatalog(t *testing.T) {
 		},
 	})
 
-	resp, body := doReq(t, ts, http.MethodPost,
+	resp, body := daemontest.DoReq(t, ts, http.MethodPost,
 		fmt.Sprintf("/api/v1/federation/replicas/%d/actions/rebind", project.ID),
 		map[string]any{"hub_catalog": "primary-hub"}, nil)
 
@@ -607,7 +608,7 @@ func TestFederationRebindHandlerRejectsUnknownOrDuplicateCatalog(t *testing.T) {
 				},
 			})
 
-			resp, body := doReq(t, ts, http.MethodPost,
+			resp, body := daemontest.DoReq(t, ts, http.MethodPost,
 				fmt.Sprintf("/api/v1/federation/replicas/%d/actions/rebind", project.ID),
 				map[string]any{"hub_catalog": "primary-hub"}, nil)
 
@@ -632,7 +633,7 @@ func TestFederationRebindHandlerRejectsHubBinding(t *testing.T) {
 		FederationCatalog: []config.CatalogDaemonConfig{{Name: "primary-hub", URL: "https://hub.example"}},
 	})
 
-	resp, body := doReq(t, ts, http.MethodPost,
+	resp, body := daemontest.DoReq(t, ts, http.MethodPost,
 		fmt.Sprintf("/api/v1/federation/replicas/%d/actions/rebind", project.ID),
 		map[string]any{"hub_catalog": "primary-hub"}, nil)
 
@@ -2404,7 +2405,7 @@ func TestRotateFederationEnrollment(t *testing.T) {
 		require.NoError(t, err)
 		replacementToken := "rotation-proxy-guard-replacement-token"
 
-		resp, raw := doReq(
+		resp, raw := daemontest.DoReq(
 			t, server, http.MethodPost, "/api/v1/federation/enrollments/actions/rotate",
 			map[string]any{
 				"spoke_instance_uid": daemontest.FederationTestSpokeUID,
@@ -2496,7 +2497,7 @@ func TestTrustedProxyMembersCannotManageLegacyFederationEnrollments(t *testing.T
 		require.NoError(t, err)
 		headers := daemontest.Bearer("federation-enrollment-proxy-token")
 		headers["X-Kata-Actor"] = "project-member"
-		response, raw := doReq(t, server, http.MethodPost, "/api/v1/federation/enrollments", map[string]any{ //nolint:gosec // Fixed test-only enrollment token.
+		response, raw := daemontest.DoReq(t, server, http.MethodPost, "/api/v1/federation/enrollments", map[string]any{ //nolint:gosec // Fixed test-only enrollment token.
 			"spoke_instance_uid": daemontest.FederationTestSpokeUID,
 			"project_id":         project.ID,
 			"capabilities":       "pull",
@@ -2527,7 +2528,7 @@ func TestTrustedProxyMembersCannotManageLegacyFederationEnrollments(t *testing.T
 		require.NoError(t, err)
 		headers := daemontest.Bearer("federation-enrollment-rotate-proxy-token")
 		headers["X-Kata-Actor"] = "project-member"
-		response, raw := doReq(t, server, http.MethodPost, "/api/v1/federation/enrollments/actions/rotate", map[string]any{
+		response, raw := daemontest.DoReq(t, server, http.MethodPost, "/api/v1/federation/enrollments/actions/rotate", map[string]any{
 			"spoke_instance_uid": daemontest.FederationTestSpokeUID,
 			"project_id":         project.ID,
 			"capabilities":       "pull",
@@ -3116,7 +3117,7 @@ func TestFederationIngestPersistsBroadcastsAndReturnsAck(t *testing.T) {
 	assert.Equal(t, int64(0), out.Accepted)
 	assert.Equal(t, int64(1), out.Duplicates)
 	assert.Equal(t, int64(17), out.PushCursorEventID)
-	assertNoReceive(t, sub.Ch, 100*time.Millisecond, "duplicate ingest should not rebroadcast") //nolint:kennlint // deadlinetest: bounded absence checks that duplicate ingest should not rebroadcast
+	daemontest.AssertNoReceive(t, sub.Ch, 100*time.Millisecond, "duplicate ingest should not rebroadcast") //nolint:kennlint // deadlinetest: bounded absence checks that duplicate ingest should not rebroadcast
 }
 
 func TestFederationIngestRejectsFutureSchemaVersion(t *testing.T) {
@@ -3233,7 +3234,7 @@ func TestFederationIngestInvalidBatchReturnsErrorAndDoesNotBroadcast(t *testing.
 	assert.Contains(t, string(raw), "validation")
 	assert.Equal(t, beforeEvents, countEvents(t, env.DB))
 	assert.Equal(t, beforeIssues, countIssues(t, env.DB))
-	assertNoReceive(t, sub.Ch, 100*time.Millisecond, "invalid ingest should not broadcast") //nolint:kennlint // deadlinetest: bounded absence checks that invalid ingest should not broadcast
+	daemontest.AssertNoReceive(t, sub.Ch, 100*time.Millisecond, "invalid ingest should not broadcast") //nolint:kennlint // deadlinetest: bounded absence checks that invalid ingest should not broadcast
 }
 
 func TestFederationIngestMalformedWorkflowReturnsValidation(t *testing.T) {
@@ -3282,7 +3283,7 @@ func TestFederationIngestRejectsInvalidSourceCursor(t *testing.T) {
 	assert.Equal(t, http.StatusBadRequest, resp.StatusCode, "invalid cursor response: %s", raw)
 	assert.Contains(t, string(raw), "validation")
 	assert.Equal(t, beforeEvents, countEvents(t, env.DB))
-	assertNoReceive(t, sub.Ch, 100*time.Millisecond, "invalid cursor should not broadcast") //nolint:kennlint // deadlinetest: bounded absence checks that invalid cursor should not broadcast
+	daemontest.AssertNoReceive(t, sub.Ch, 100*time.Millisecond, "invalid cursor should not broadcast") //nolint:kennlint // deadlinetest: bounded absence checks that invalid cursor should not broadcast
 }
 
 func TestFederationAuthProjectScopedTokenRejectsNonFederatedProject(t *testing.T) {
@@ -3661,7 +3662,7 @@ func TestLeaveFederationReplicaRouteAbortReleasesPreparedLeave(t *testing.T) {
 	require.NoError(t, err)
 	path := fmt.Sprintf("/api/v1/federation/replicas/%d/actions/leave", project.ID)
 	preparationID := prepareLeaveThroughRoute(t, env, path)
-	require.True(t, daemon.FederationReplicaMappingSuppressed(env.DB, project.Name))
+	require.True(t, replica.FederationReplicaMappingSuppressed(env.DB, project.Name))
 
 	for _, body := range []map[string]any{
 		{"disposition": "detach", "actor": "wesm", "prepare": true, "abort": true, "preparation_id": preparationID},
@@ -3671,14 +3672,14 @@ func TestLeaveFederationReplicaRouteAbortReleasesPreparedLeave(t *testing.T) {
 		resp, raw := daemontest.EnvDoRaw(t, env, http.MethodPost, path, body, nil)
 		daemontest.AssertAPIError(t, resp.StatusCode, raw, http.StatusBadRequest, "validation")
 	}
-	require.True(t, daemon.FederationReplicaMappingSuppressed(env.DB, project.Name),
+	require.True(t, replica.FederationReplicaMappingSuppressed(env.DB, project.Name),
 		"a rejected abort must not release the preparation")
 
 	resp, raw := daemontest.EnvDoRaw(t, env, http.MethodPost, path,
 		map[string]any{"disposition": "detach", "actor": "wesm", "abort": true, "preparation_id": preparationID}, nil)
 
 	require.Equal(t, http.StatusOK, resp.StatusCode, "response: %s", raw)
-	assert.False(t, daemon.FederationReplicaMappingSuppressed(env.DB, project.Name))
+	assert.False(t, replica.FederationReplicaMappingSuppressed(env.DB, project.Name))
 	stored, err := env.DB.FederationBindingByProject(t.Context(), project.ID)
 	require.NoError(t, err)
 	assert.Equal(t, binding.Enabled, stored.Enabled, "abort restores the original enabled state")
@@ -3721,11 +3722,11 @@ func TestLeaveFederationReplicaRouteAbortKeepsFenceUntilFinalPreparation(t *test
 		require.NoError(t, err)
 		if preparationID == first {
 			assert.False(t, stored.PushEnabled, "the first abort must retain another leave's write fence")
-			assert.True(t, daemon.FederationReplicaMappingSuppressed(env.DB, project.Name))
+			assert.True(t, replica.FederationReplicaMappingSuppressed(env.DB, project.Name))
 		} else {
 			assert.Equal(t, binding.Enabled, stored.Enabled)
 			assert.Equal(t, binding.PushEnabled, stored.PushEnabled, "the final abort restores the original push state")
-			assert.False(t, daemon.FederationReplicaMappingSuppressed(env.DB, project.Name))
+			assert.False(t, replica.FederationReplicaMappingSuppressed(env.DB, project.Name))
 		}
 	}
 }
@@ -3742,7 +3743,7 @@ func TestLeaveFederationReplicaRouteAbortRefusesStartedTeardown(t *testing.T) {
 		map[string]any{"disposition": "detach", "actor": "wesm", "abort": true, "preparation_id": preparationID}, nil)
 
 	daemontest.AssertAPIError(t, resp.StatusCode, raw, http.StatusConflict, "federation_leave_started")
-	assert.True(t, daemon.FederationReplicaMappingSuppressed(env.DB, project.Name))
+	assert.True(t, replica.FederationReplicaMappingSuppressed(env.DB, project.Name))
 }
 
 // A client names its preparation before prepare, so after a lost response it
@@ -3756,7 +3757,7 @@ func TestLeaveFederationReplicaRouteAbortsClientNamedPreparation(t *testing.T) {
 		"disposition": "detach", "actor": "wesm", "prepare": true, "preparation_id": strings.Repeat("x", 129),
 	}, nil)
 	daemontest.AssertAPIError(t, resp.StatusCode, raw, http.StatusBadRequest, "validation")
-	require.False(t, daemon.FederationReplicaMappingSuppressed(env.DB, project.Name),
+	require.False(t, replica.FederationReplicaMappingSuppressed(env.DB, project.Name),
 		"an oversized preparation ID must not prepare a leave")
 
 	for range 2 {
@@ -3770,13 +3771,13 @@ func TestLeaveFederationReplicaRouteAbortsClientNamedPreparation(t *testing.T) {
 		require.NoError(t, json.Unmarshal(raw, &prepared))
 		require.Equal(t, "client-preparation", prepared.PreparationID)
 	}
-	require.True(t, daemon.FederationReplicaMappingSuppressed(env.DB, project.Name))
+	require.True(t, replica.FederationReplicaMappingSuppressed(env.DB, project.Name))
 
 	resp, raw = daemontest.EnvDoRaw(t, env, http.MethodPost, path,
 		map[string]any{"disposition": "detach", "actor": "wesm", "abort": true, "preparation_id": "client-preparation"}, nil)
 
 	require.Equal(t, http.StatusOK, resp.StatusCode, "response: %s", raw)
-	assert.False(t, daemon.FederationReplicaMappingSuppressed(env.DB, project.Name))
+	assert.False(t, replica.FederationReplicaMappingSuppressed(env.DB, project.Name))
 }
 
 // prepareLeaveThroughRoute runs the prepare phase and returns the preparation
@@ -3802,10 +3803,10 @@ func TestLeaveFederationReplicaManagedConflictRemainsRetryable(t *testing.T) {
 		Token:        "manual-token",
 		Actor:        "example-actor",
 	}
-	credentials := &managedCleanupConflictCredentialStore{
+	credentials := &daemontest.ManagedCleanupConflictCredentialStore{
 		ReplicaCredentialStore: delegate,
-		replacement:            manual,
-		conflictOnDelete:       true,
+		Replacement:            manual,
+		ConflictOnDelete:       true,
 	}
 	env := testenv.New(t, func(cfg *httpd.Config) {
 		cfg.FederationCredentials = credentials
@@ -3848,7 +3849,7 @@ func TestLeaveFederationReplicaManagedConflictRemainsRetryable(t *testing.T) {
 	require.NoError(t, readErr)
 	require.True(t, found)
 	assert.Equal(t, manual, stored)
-	assert.Equal(t, 1, credentials.managedDeleteCallCount())
+	assert.Equal(t, 1, credentials.ManagedDeleteCallCount())
 
 	// Resolve the manual edit back to the exact managed reservation and retry.
 	// The binding is already gone, so reaching exact cleanup again proves the
@@ -3862,12 +3863,12 @@ func TestLeaveFederationReplicaManagedConflictRemainsRetryable(t *testing.T) {
 	_, found, readErr = credentials.FederationCredential(ctx, project.UID)
 	require.NoError(t, readErr)
 	assert.False(t, found)
-	assert.Equal(t, 2, credentials.managedDeleteCallCount())
+	assert.Equal(t, 2, credentials.ManagedDeleteCallCount())
 }
 
 func TestLeaveFederationReplicaWaitsForEnsureCredentialPersistence(t *testing.T) {
-	credentials := newReplicaCredentialStoreBarrier()
-	defer credentials.releaseStore()
+	credentials := daemontest.NewReplicaCredentialStoreBarrier()
+	defer credentials.ReleaseStore()
 	wakes := make(chan struct{}, 2)
 	env := testenv.New(t, func(cfg *httpd.Config) {
 		cfg.FederationCredentials = credentials
@@ -3878,14 +3879,14 @@ func TestLeaveFederationReplicaWaitsForEnsureCredentialPersistence(t *testing.T)
 	params.PushEnabled = false
 	ensureDone := make(chan error, 1)
 	go func() {
-		_, err := daemon.EnsureFederationReplica(
+		_, err := replica.EnsureFederationReplica(
 			ctx, env.DB, credentials, func() { wakes <- struct{}{} }, params,
 		)
 		ensureDone <- err
 	}()
 
 	select {
-	case <-credentials.storeStarted:
+	case <-credentials.StoreStarted:
 	case <-time.After(time.Second):
 		t.Fatal("ensure did not reach credential persistence")
 	}
@@ -3914,7 +3915,7 @@ func TestLeaveFederationReplicaWaitsForEnsureCredentialPersistence(t *testing.T)
 		returnedBeforePersistence = true
 	case <-time.After(100 * time.Millisecond): //nolint:kennlint // deadlinetest: absence window; releaseStore holds credential persistence, so leave must not return
 	}
-	credentials.releaseStore()
+	credentials.ReleaseStore()
 	require.NoError(t, <-ensureDone)
 	if !returnedBeforePersistence {
 		select {

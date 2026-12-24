@@ -21,6 +21,7 @@ import (
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/daemon"
 	"go.kenn.io/kata/internal/daemon/httpd"
+	"go.kenn.io/kata/internal/daemon/search"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/pgstore"
 	"go.kenn.io/kata/internal/embedding"
@@ -71,7 +72,7 @@ func TestEmbeddingArtifactOnlyArrivalWakesWorker(t *testing.T) {
 				}
 				require.NoError(t, err)
 				t.Cleanup(func() { require.NoError(t, ix.Close()) })
-				worker := daemon.NewReconciler(receiver.Store, ix, client, daemon.ReconcilerConfig{SweepEvery: time.Hour})
+				worker := search.NewReconciler(receiver.Store, ix, client, search.ReconcilerConfig{SweepEvery: time.Hour})
 				if direction == "push" {
 					server := daemon.NewServer(httpd.Config{DB: root.Store, RootSigning: httpd.NewRootSigning(root.Signer), FederationCredentials: root.Credentials, EmbeddingWake: worker.RetryNow, Auth: config.AuthConfig{Token: "bootstrap-test-token", RequireTokenIdentity: true}})
 					t.Cleanup(func() { require.NoError(t, server.Close()) })

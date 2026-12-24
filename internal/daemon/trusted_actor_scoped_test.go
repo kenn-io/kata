@@ -8,6 +8,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/kata/internal/daemon/daemontest"
 	"go.kenn.io/kata/internal/db"
 )
 
@@ -36,12 +37,12 @@ func TestTrustedProxyPreservesIssueScopedBearer(t *testing.T) {
 	for _, actor := range []string{"", "proxy-admin"} {
 		t.Run("actor="+actor, func(t *testing.T) {
 			headers := map[string]string{"Authorization": "Bearer worker-token", "X-Kata-Actor": actor}
-			resp, raw := doReq(t, ts, http.MethodGet, base+outside.ShortID, nil, headers)
+			resp, raw := daemontest.DoReq(t, ts, http.MethodGet, base+outside.ShortID, nil, headers)
 			require.Equal(t, http.StatusNotFound, resp.StatusCode, string(raw))
-			resp, raw = doReq(t, ts, http.MethodPost, base+outside.ShortID+"/comments",
+			resp, raw = daemontest.DoReq(t, ts, http.MethodPost, base+outside.ShortID+"/comments",
 				map[string]string{"actor": "worker", "body": "Forbidden"}, headers)
 			require.Equal(t, http.StatusNotFound, resp.StatusCode, string(raw))
-			resp, raw = doReq(t, ts, http.MethodPost, base+root.ShortID+"/comments",
+			resp, raw = daemontest.DoReq(t, ts, http.MethodPost, base+root.ShortID+"/comments",
 				map[string]string{"actor": "worker", "body": "Allowed"}, headers)
 			require.Equal(t, http.StatusOK, resp.StatusCode, string(raw))
 			require.Contains(t, string(raw), `"author":"worker"`)

@@ -19,6 +19,7 @@ import (
 	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/commentref"
 	"go.kenn.io/kata/internal/daemon/httpd"
+	"go.kenn.io/kata/internal/daemon/search"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/shortid"
 	"go.kenn.io/kata/internal/uid"
@@ -521,13 +522,13 @@ func uiMeaningMatches(ctx context.Context, cfg httpd.Config, query db.UISnapshot
 			}
 		}
 		if embedded == nil {
-			if key, embedded, err = embedSearchQuery(ctx, cfg.VectorIndex, cfg.Embedder, text); err != nil {
+			if key, embedded, err = search.EmbedQuery(ctx, cfg.VectorIndex, cfg.Embedder, text); err != nil {
 				return nil, err
 			}
 		}
-		hits, _, err := searchVectorIndex(db.WithAuthorizedProjects(ctx, []string{project.UID}),
+		hits, _, err := search.QueryIndex(db.WithAuthorizedProjects(ctx, []string{project.UID}),
 			cfg.DB, cfg.VectorIndex, key, embedded,
-			hybridParams{ProjectID: project.ID, Limit: uiMeaningMatchLimit, AllowedIssueIDs: candidates[project.ID]},
+			search.HybridParams{ProjectID: project.ID, Limit: uiMeaningMatchLimit, AllowedIssueIDs: candidates[project.ID]},
 			uiMeaningMatchLimit)
 		if err != nil {
 			return nil, err

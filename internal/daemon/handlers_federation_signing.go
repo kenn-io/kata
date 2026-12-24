@@ -13,6 +13,7 @@ import (
 	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/daemon/httpd"
+	"go.kenn.io/kata/internal/daemon/replica"
 	"go.kenn.io/kata/internal/federationsigning/signingpolicy"
 	"go.kenn.io/kata/internal/httpurl"
 )
@@ -41,8 +42,8 @@ func registerFederationSigningHandlers(humaAPI huma.API, cfg httpd.Config) {
 		}
 		// Rejoin rewrites the whole credential under this lock; holding it keeps
 		// a concurrent rejoin from restoring the previous signing selection.
-		ensureFederationReplicaMu.Lock()
-		defer ensureFederationReplicaMu.Unlock()
+		replica.EnsureFederationReplicaMu.Lock()
+		defer replica.EnsureFederationReplicaMu.Unlock()
 		store := cfg.FederationCredentialStore()
 		current, found, err := store.FederationCredential(ctx, in.ProjectUID)
 		if err != nil {

@@ -7,6 +7,8 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+
+	"go.kenn.io/kata/internal/daemon/replica"
 	"go.kenn.io/kata/internal/federationsigning/signingpolicy"
 )
 
@@ -35,7 +37,7 @@ func TestNativeLeaseAndRebindClientsSignEveryAttempt(t *testing.T) {
 		require.NoError(t, err)
 		_ = r.Body.Close()
 	}
-	_, err = fetchFederationRebindMetadata(t.Context(), hub.URL, "enrollment", 1, &s)
+	_, err = replica.FetchFederationRebindMetadata(t.Context(), hub.URL, "enrollment", 1, &s)
 	require.NoError(t, err)
 	require.Len(t, inputs, 3)
 }
