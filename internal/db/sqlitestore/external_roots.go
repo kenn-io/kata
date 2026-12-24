@@ -324,9 +324,6 @@ func (d *Store) CreateExternalRootBinding(
 		if mappingErr == nil && existingMapping.IssueID != nil && *existingMapping.IssueID != issueID {
 			return db.ExternalRootBinding{}, db.Event{}, &db.ExternalRootHolderError{IssueID: *existingMapping.IssueID}
 		}
-		if mappingErr == nil && existingMapping.IssueID == nil {
-			return db.ExternalRootBinding{}, db.Event{}, db.ErrExternalRootAlreadyBound
-		}
 		if mappingErr != nil && !errors.Is(mappingErr, db.ErrNotFound) {
 			return db.ExternalRootBinding{}, db.Event{}, mappingErr
 		}
