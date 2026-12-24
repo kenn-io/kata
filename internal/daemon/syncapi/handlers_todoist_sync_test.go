@@ -14,11 +14,14 @@ import (
 	"go.kenn.io/kata/internal/todoistsync"
 )
 
-type lifecycleTodoist struct{ calls atomic.Int32 }
+type lifecycleTodoist struct {
+	calls      atomic.Int32
+	accountErr error
+}
 
 func (f *lifecycleTodoist) Account(context.Context) (string, error) {
 	f.calls.Add(1)
-	return "1234567", nil
+	return "1234567", f.accountErr
 }
 func (f *lifecycleTodoist) ForRun(context.Context, todoistsync.Config) (todoistsync.Session, error) {
 	f.calls.Add(1)
@@ -36,6 +39,33 @@ func (f *lifecycleTodoist) ReadStatus(context.Context, todoistsync.Config, todoi
 }
 func (f *lifecycleTodoist) WriteStatus(context.Context, todoistsync.Config, todoistsync.StatusTarget, string, func() error) (issuesync.StatusObservation, error) {
 	return issuesync.StatusObservation{}, &issuesync.StatusError{Message: "fixture read-only", Blocked: true}
+}
+
+func TestTodoistEnableMissingToken(t *testing.T) {
+	t.Setenv("KATA_TODOIST_TOKEN", "")
+	d := daemontest.OpenTestDB(t)
+	p, err := d.Db.CreateProject(t.Context(), "example-project")
+	require.NoError(t, err)
+	s := daemontest.StartTestServer(t, httpd.Config{DB: d.Db})
+	resp, raw := daemontest.PostJSON(t, s, issueSyncEndpoint(p.ID, "todoist", "enable"), map[string]any{"config": map[string]any{"project_id": "project123"}})
+	require.Equal(t, 400, resp.StatusCode, string(raw))
+	require.Contains(t, string(raw), "Todoist token is missing; set KATA_TODOIST_TOKEN (or the variable named by [todoist_sync].token_env), then stop and start the daemon from an environment that has it (`kata daemon restart` keeps the old one)")
+}
+
+func TestTodoistEnableAccountErrors(t *testing.T) {
+	d := daemontest.OpenTestDB(t)
+	p, err := d.Db.CreateProject(t.Context(), "example-project")
+	require.NoError(t, err)
+	f := &lifecycleTodoist{}
+	s := daemontest.StartTestServer(t, httpd.Config{DB: d.Db, TodoistSyncFetcher: f})
+	for status, want := range map[int]string{401: "Todoist rejected the token (HTTP 401); get a valid token, then stop and start the daemon from an environment that has it (`kata daemon restart` keeps the old one)", 403: "cannot check the Todoist account (HTTP 403)", 503: "cannot check the Todoist account (HTTP 503)"} {
+		f.accountErr = &issuesync.StatusError{HTTPStatus: status, Message: "private-response"}
+		resp, raw := daemontest.PostJSON(t, s, issueSyncEndpoint(p.ID, "todoist", "enable"), map[string]any{"config": map[string]any{"project_id": "project123"}})
+		require.Equal(t, 400, resp.StatusCode)
+		require.Contains(t, string(raw), want)
+		require.NotContains(t, string(raw), "private-response")
+		require.NotContains(t, string(raw), "KATA_TODOIST_TOKEN")
+	}
 }
 func TestTodoistSyncLifecycle(t *testing.T) {
 	d := daemontest.OpenTestDB(t)

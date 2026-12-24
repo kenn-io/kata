@@ -489,3 +489,51 @@ func TestEditContentPreconditionOldDaemon(t *testing.T) {
 	require.ErrorContains(t, err, "requires daemon API 0.53.0")
 	assert.Zero(t, patches.Load())
 }
+
+func TestEditAgentActualChanges(t *testing.T) {
+	env, dir := clitest.SetupCLIEnv(t)
+	ref := clitest.CreateIssue(t, env, clitest.ResolvePIDViaHTTP(t, env.URL, dir), "Fixture topic")
+	path := filepath.Join(t.TempDir(), "report.txt")
+	clitest.WriteStringFile(t, path, "New from file")
+	for _, args := range [][]string{
+		{"--body-file", path},
+		{"--body", "From literal", "--title", "Fixture topic"},
+		{"--body-file", path, "--title", "Fixture topic"},
+		{"--body-stdin"},
+	} {
+		out, _, err := clitest.ExecuteRootCaptureWithInput(clitest.ContextWithBaseURL(t.Context(), env.URL), t, "stdin", append([]string{"--workspace", dir, "edit", ref, "--agent"}, args...)...)
+		require.NoError(t, err)
+		t.Log(out)
+		assert.Regexp(t, "(?m)^Changes: body$", out)
+	}
+	claim := func() { clitest.RunCLI(t, env, dir, "claim", ref, "--as", "builder-test", "--ttl", "2h") }
+	claim()
+	out := clitest.RunCLI(t, env, dir, "edit", ref, "--owner", "builder-test", "--agent")
+	t.Log(out)
+	assert.Contains(t, out, "Changes: expiry\nOwner: builder-test\nAssignment-Expires-On: never")
+	claim()
+	out = clitest.RunCLI(t, env, dir, "edit", ref, "--owner", "builder-test")
+	t.Log(out)
+	assert.Contains(t, out, "[open] assigned to builder-test (no expiry)")
+	claim()
+	clitest.RunCLI(t, env, dir, "close", ref, "--done", "--message", "Completed the sample review with the fixture and recorded the observed output.", "--test", "test -d .")
+	out = clitest.RunCLI(t, env, dir, "reopen", ref, "--agent")
+	t.Log(out)
+	assert.Contains(t, out, "Owner: builder-test\nAssignment-Expires-On: never")
+	clitest.RunCLI(t, env, dir, "close", ref, "--done", "--message", "Completed the sample review with the fixture and recorded the observed output.", "--test", "test -d .")
+	out = clitest.RunCLI(t, env, dir, "reopen", ref)
+	t.Log(out)
+	assert.Contains(t, out, "[open] assigned to builder-test (no expiry)")
+}
+
+func TestEditAgentScopedOwner(t *testing.T) {
+	env, issue := scopedWorkerEnv(t)
+	out, err := executeSpokeCLI(t, env.URL, "claim", issue.ShortID, "--ttl", "30m")
+	require.NoError(t, err, out)
+	out, err = executeSpokeCLI(t, env.URL, "edit", issue.ShortID, "--owner", "worker", "--agent")
+	require.NoError(t, err, out)
+	assert.Contains(t, out, "Changes: expiry\n")
+	out, err = executeSpokeCLI(t, env.URL, "edit", issue.ShortID, "--owner", "other", "--agent")
+	require.NoError(t, err, out)
+	assert.Contains(t, out, "Changes: owner\n")
+}

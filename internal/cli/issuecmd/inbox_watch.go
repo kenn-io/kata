@@ -195,6 +195,7 @@ func inboxWatchReaderForAPI(ctx context.Context, api cli.DaemonAPI, cmd *cobra.C
 					ProjectName string                    `json:"project_name"`
 					Title       string                    `json:"title"`
 					Oversized   bool                      `json:"oversized"`
+					Blocked     bool                      `json:"blocked"`
 					Metadata    map[string]jsontext.Value `json:"metadata"`
 				} `json:"issues"`
 			}
@@ -214,6 +215,9 @@ func inboxWatchReaderForAPI(ctx context.Context, api cli.DaemonAPI, cmd *cobra.C
 					request.Ref, request.Project = issue.QualifiedID, issue.ProjectName
 				}
 				if !issue.Oversized {
+					if notification.StaleUnblock(issue.Blocked, key, issue.Metadata[key]) {
+						continue
+					}
 					value, invalidTeammate, err := notification.DecodeValue(issue.Metadata[key])
 					if err != nil {
 						warn(ctx, request, issue.Metadata[key], "skipped malformed notification")

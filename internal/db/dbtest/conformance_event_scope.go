@@ -179,6 +179,8 @@ func RunEventReferenceProjectScope(t *testing.T, store db.Storage) {
 	require.NoError(t, err)
 
 	scoped := db.WithExposedIssues(db.WithAuthorizedProjects(ctx, []string{visibleProject.UID}))
+	checkCloseSearchScope(scoped, t, store, visibleProject.ID, closedWithHiddenParent.ID,
+		[]int64{closedWithVisibleParent.ID, closedWithVisibleEvidence.ID, closedWithVisibleUIDEvidence.ID})
 	hiddenUIDs := []string{
 		hiddenCreateEvent.UID,
 		hiddenSnapshot.EventUID,
@@ -429,4 +431,18 @@ func RunUIDOnlyEventSubjectOutOfReach(t *testing.T, store db.Storage, backend Ba
 	require.Len(t, streamPage, 1)
 	assert.Equal(t, db.ProjectScopeResetEventType, streamPage[0].Type,
 		"a stream read, which keeps no exposure registry, fails closed the same way")
+}
+
+func checkCloseSearchScope(scoped context.Context, t *testing.T, store db.Storage, projectID, hiddenParentID int64, visible []int64) {
+	t.Helper()
+	// The same hidden parent, UID and qualified short-ID references must
+	// suppress close hits before the search limit.
+	hits, err := store.SearchFTS(scoped, db.SearchFTSParams{ProjectID: projectID, Query: "completed", Limit: 3})
+	require.NoError(t, err)
+	require.ElementsMatch(t, visible, searchCandidateIDs(hits))
+	hits, err = store.SearchFTS(scoped, db.SearchFTSParams{ProjectID: projectID, Query: "task restricted"})
+	require.NoError(t, err)
+	require.Len(t, hits, 1)
+	require.Equal(t, hiddenParentID, hits[0].Issue.ID)
+	require.Equal(t, []string{"title"}, hits[0].MatchedIn)
 }

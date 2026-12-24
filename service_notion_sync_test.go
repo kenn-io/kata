@@ -231,7 +231,7 @@ func TestServiceNotionExplicitCredentialDoesNotFallBack(t *testing.T) {
 	enable := httptest.NewRecorder()
 	service.Handler().ServeHTTP(enable, newRuntimeNotionPost(t.Context(), fmt.Sprintf("/api/v1/projects/%d/issue-sync/notion/enable", project.ID), strings.NewReader(`{"config":{"data_source_id":"11111111-1111-1111-1111-111111111111","done_statuses":["Delivered"]}}`)))
 	require.Equal(t, http.StatusBadRequest, enable.Code, enable.Body.String())
-	require.Contains(t, enable.Body.String(), "credentials")
+	require.Contains(t, enable.Body.String(), "token is missing")
 	runtimeNotionBinding(t, service.store, project.ID)
 	recording := &runtimeNotionRecordingStore{Storage: service.store, recorded: make(chan db.IssueSyncStatus, 1)}
 	service.store = recording

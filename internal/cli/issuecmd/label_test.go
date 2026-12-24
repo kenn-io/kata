@@ -4,6 +4,8 @@ import (
 	"strings"
 	"testing"
 
+	"go.kenn.io/kata/internal/db"
+
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -117,4 +119,37 @@ func TestCreate_RejectsWhitespaceLabel(t *testing.T) {
 	_, _, err := clitest.ExecuteRootCapture(t, t.Context(), "create", "title", "--label", "   ")
 	ce := clitest.RequireCLIError(t, err, cli.ExitValidation)
 	assert.Contains(t, ce.Message, "label must not be empty")
+}
+
+func TestLabelFilters(t *testing.T) {
+	env, dir, pid, held := clitest.SetupWorkspaceWithIssue(t, "candidate held")
+	free := clitest.CreateIssue(t, env, pid, "candidate free")
+	clitest.RunCLI(t, env, dir, "label", "add", held, "hold")
+	for _, command := range []string{"list", "ready", "next", "search"} {
+		t.Run(command, func(t *testing.T) {
+			args := []string{command}
+			if command == "search" {
+				args = append(args, "candidate")
+			}
+			out := clitest.RunCLI(t, env, dir, append(args, "--label", `"hold"`)...)
+			assert.Contains(t, out, held)
+			assert.NotContains(t, out, free)
+			out = clitest.RunCLI(t, env, dir, append(args, "--label", "", "--label", " HOLD ")...)
+			assert.Contains(t, out, held)
+			assert.NotContains(t, out, free)
+			out = clitest.RunCLI(t, env, dir, append(args, "--no-label", "parked, hold")...)
+			assert.Contains(t, out, free)
+			assert.NotContains(t, out, held)
+			for _, value := range []string{"bug, on hold", "bug, ", "\u212A", "hold,"} {
+				t.Run(value, func(t *testing.T) {
+					for _, flag := range []string{"--label", "--no-label"} {
+						_, err := clitest.RunCLICapture(t, env, dir, append(args, flag, value, "--json")...)
+						got := clitest.RequireCLIError(t, err, cli.ExitValidation)
+						assert.Equal(t, db.InvalidLabelMessage, got.Message)
+						assert.Equal(t, "validation", got.Code)
+					}
+				})
+			}
+		})
+	}
 }
