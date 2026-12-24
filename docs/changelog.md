@@ -9,16 +9,10 @@ All notable changes to kata, grouped by release. Versioned releases start with
 
 ## Unreleased
 
-- Keep a task description you're still typing in the browser when Kata restarts
-  or your browser session renews or expires. If you have to sign in again, an
-  unsaved description or unposted comment comes back in the same tab when your
-  token names the same account. Edit the comment before you post it. After you
-  sign in again with a shared token, which names no account, the old text is no
-  longer shown. On a remote daemon, the old text is never shown after you sign
-  in again. If someone else changed the task, a description that comes back
-  shows a warning when it opens; an editor that stayed open warns when you
-  save. Text kept by an earlier release doesn't carry over, so save
-  descriptions and post comments before you upgrade.
+- Keep a task description you're typing in the browser when Kata restarts or your
+  sign-in renews. If you have to sign in again, it comes back only for the same
+  account, and not with a shared token or on a remote daemon. Drafts from earlier
+  releases don't carry over.
 - Sync one project with different providers, such as GitHub and Notion, at the
   same time. A project can have one source for each provider, and that source
   stays fixed. Schema 71 rebuilds SQLite's issue sync bindings in
