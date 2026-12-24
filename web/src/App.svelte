@@ -10,6 +10,7 @@
     KataCreatedProject,
     KataTaskSummary,
   } from './lib/kata/types'
+  import { searchTaskReferences } from './lib/kata/referenceSearch'
   import { webActor } from './lib/kata/attention'
   import { defaultDoneLimit, maxDoneLimit, type BoardMovePlan } from './lib/kata/board'
   import { logbookPageSize } from './lib/kata/doneLimits'
@@ -921,25 +922,7 @@
     const daemonID = activeDaemonID
     const stale = () =>
       destroyed || generation !== referenceGeneration || daemonID !== activeDaemonID
-    // A pasted ID names one task, which a text search can rank out of reach.
-    let uid = ''
-    const ref = query.trim()
-    if (project && ref) {
-      const resolved = await resolveUIIssueReference({ ref, project })
-      if (stale()) return []
-      if (resolved.status === 200) uid = resolved.data.issue.uid
-      // Not found means the text isn't an ID. An older daemon answers 422.
-      else if (resolved.status !== 404 && resolved.status !== 422) {
-        throw new Error('task lookup failed')
-      }
-    }
-    const result = await readUIReferences({
-      ...(uid ? { issue_uid: [uid] } : { q: ref }),
-      limit: project ? 200 : 20,
-    })
-    if (stale()) return []
-    if (result.status !== 200) throw new Error('task search failed')
-    return result.data.issues ?? []
+    return searchTaskReferences(query, stale, project, authority?.snapshot?.catalog)
   }
 
   async function editIssue(uid: string, patch: KataTaskEditPatch): Promise<boolean> {

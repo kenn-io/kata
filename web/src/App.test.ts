@@ -7085,6 +7085,76 @@ describe('App', () => {
     await waitFor(() => expect([...limits]).toEqual(['20']))
   })
 
+  const closeTargetRow = (shortID: string, title: string) => ({
+    uid: `uid-${shortID}`,
+    qualified_id: `demo#${shortID}`,
+    short_id: shortID,
+    project_uid: 'project-b',
+    project_name: 'demo',
+    title,
+    status: 'open',
+  })
+
+  async function closeTargetOptions(
+    typed: string,
+    references: (target: URL) => ReturnType<typeof closeTargetRow>[],
+  ): Promise<void> {
+    history.replaceState(null, '', '/kata?issue=01J00000000000000000000001')
+    stubShortLink(
+      (target) =>
+        target.searchParams.get('ref') === 'sync'
+          ? Response.json({ issue: { uid: 'uid-sync', project_uid: 'project-b' } })
+          : Response.json({}, { status: 404 }),
+      daemonRoster(),
+      snapshot(),
+      (target) => Response.json({ issues: references(target) }),
+    )
+    render(App)
+    await fireEvent.click(await screen.findByRole('button', { name: 'Complete…' }))
+    const dialog = screen.getByRole('dialog', { name: 'Complete task' })
+    await fireEvent.click(within(dialog).getByRole('radio', { name: /Duplicate/ }))
+    await fireEvent.click(within(dialog).getByRole('button', { name: /^Target issue/ }))
+    if (typed) {
+      await fireEvent.input(within(dialog).getByRole('combobox', { name: 'Target issue' }), {
+        target: { value: typed },
+      })
+    }
+  }
+
+  const closeTargetTitles = () =>
+    screen.queryAllByRole('option').map((row) => row.textContent?.replace(/\s+/g, ' ').trim())
+
+  it('lists a task whose ID is the typed word before the tasks that mention it', async () => {
+    const exact = closeTargetRow('sync', 'Login fails on retry')
+    const mention = closeTargetRow('bbbb', 'Sync stalls')
+    await closeTargetOptions('sync', (target) => {
+      if (target.searchParams.get('issue_uid')) return [exact]
+      return target.searchParams.get('q') ? [mention, exact] : []
+    })
+
+    await waitFor(() =>
+      expect(closeTargetTitles()).toEqual([
+        expect.stringContaining('Login fails on retry'),
+        expect.stringContaining('Sync stalls'),
+      ]),
+    )
+  })
+
+  it("lists the closing task's project first, past the other projects' matches", async () => {
+    const own = closeTargetRow('cccc', 'Own project task')
+    const other = { ...closeTargetRow('bbbb', 'Earlier project task'), qualified_id: 'a#bbbb' }
+    await closeTargetOptions('', (target) =>
+      target.searchParams.get('project_uid') ? [own] : [other],
+    )
+
+    await waitFor(() =>
+      expect(closeTargetTitles()).toEqual([
+        expect.stringContaining('Own project task'),
+        expect.stringContaining('Earlier project task'),
+      ]),
+    )
+  })
+
   it('replaces the shell with a visible version mismatch after guarded recovery fails', async () => {
     render(App)
     window.dispatchEvent(new Event('kata:versionMismatch'))
