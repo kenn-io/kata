@@ -2190,8 +2190,9 @@
     outline: none;
   }
 
-  /* Without hover these stay invisible over the row until its tap reveals
-     them, and then take it. The detail pane offers both. */
+  /* On a touch screen, tapping a row triggers :hover, so these controls would
+     appear under the finger and take the tap meant to open the task. The
+     detail pane has the task ID and the graph button. */
   @media (hover: none) {
     .id-hover,
     .graph-action {
