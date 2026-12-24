@@ -15,6 +15,8 @@ import (
 	"github.com/danielgtaylor/huma/v2"
 	"github.com/stretchr/testify/require"
 	"golang.org/x/mod/semver"
+
+	"go.kenn.io/kata/internal/daemon/httpd"
 )
 
 func TestCheckAPIVersionRecord(t *testing.T) {
@@ -66,7 +68,7 @@ func TestCheckAPIVersionRecord(t *testing.T) {
 func TestAPISchemaVersionMatchesRecordedContract(t *testing.T) {
 	doc, err := contractDocument(OpenAPIDocument())
 	require.NoError(t, err)
-	require.NoError(t, checkAPIVersionRecord("testdata/api-contracts", APISchemaVersion, doc))
+	require.NoError(t, checkAPIVersionRecord("testdata/api-contracts", httpd.APISchemaVersion, doc))
 }
 
 func checkAPIVersionRecord(dir, version string, doc []byte) error {
@@ -233,7 +235,7 @@ func TestAPIContractDocument(t *testing.T) {
 		return string(b)
 	}
 	initial := contract()
-	for _, op := range documentOperations(doc) {
+	for _, op := range httpd.DocumentOperations(doc) {
 		op.Description = "changed wording"
 		op.Summary = "changed summary"
 		op.Tags = []string{"changed"}

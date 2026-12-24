@@ -107,6 +107,9 @@ func checkIssueSyncLifecycleProvider(t *testing.T, store db.Storage, provider st
 	assert.Nil(t, status.SyncStartedAt)
 	assert.Equal(t, &failedAt, status.LastErrorAt)
 	assert.Equal(t, "rate limited", status.LastError)
+	next, err := store.NextIssueSyncDue(ctx, provider, started.Add(-time.Hour))
+	require.NoError(t, err)
+	assert.Equal(t, started.Add(time.Minute), next)
 	due, err = store.ListDueIssueSyncBindings(ctx, provider, started.Add(30*time.Second), started.Add(-time.Hour), 10)
 	if err != nil {
 		return fmt.Errorf("list issue sync binding before interval: %w", err)

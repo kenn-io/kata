@@ -14,6 +14,8 @@ func TestBriefReadingListShapes(t *testing.T) {
 	for _, key := range []string{"context.paths", "context.urls"} {
 		for _, value := range []any{"text", []any{"ok", 3}, []any{"ok", nil}, map[string]any{}} {
 			t.Run(fmt.Sprint(key, value), func(t *testing.T) {
+				metadata := map[string]any{"context.paths": []string{"README.md"}, "context.urls": []string{"https://example.com"}}
+				metadata[key] = value
 				client := reviewClient(t, func(w http.ResponseWriter, r *http.Request) {
 					switch r.URL.Path {
 					case "/api/v1/health":
@@ -21,17 +23,31 @@ func TestBriefReadingListShapes(t *testing.T) {
 					case "/api/v1/projects":
 						writeJSON(w, map[string]any{"projects": []any{projectJSON(1, "01HAAAAAAAAAAAAAAAAAAAAAAA", "example-project")}})
 					default:
-						writeJSON(w, map[string]any{"issue": map[string]any{"uid": "source", "project_id": 1, "metadata": map[string]any{key: value}}})
+						writeJSON(w, map[string]any{"issue": map[string]any{"uid": "source", "project_id": 1, "metadata": metadata}})
 					}
 				})
 				scope, err := NewAllowlistScope([]ProjectIdentity{{ID: 1, UID: "01HAAAAAAAAAAAAAAAAAAAAAAA", Name: "example-project"}})
 				require.NoError(t, err)
 				h := toolHandlers{options: Options{Client: client, Scope: scope, Actor: "worker"}}
-				_, _, err = h.brief(t.Context(), nil, BriefInput{Ref: "example-project#aaaa"})
-				require.ErrorContains(t, err, key)
+				_, out, err := h.brief(t.Context(), nil, BriefInput{Ref: "example-project#aaaa"})
+				require.NoError(t, err)
+				require.Len(t, out.Context.Warnings, 1)
+				require.Contains(t, out.Context.Warnings[0], key)
+				if key == "context.paths" {
+					require.Equal(t, []string{"https://example.com"}, out.Context.URLs)
+				} else {
+					require.Len(t, out.Context.Paths, 1)
+					require.Equal(t, "README.md", out.Context.Paths[0].Path)
+				}
 			})
 		}
 	}
+	var out BriefOutput
+	briefReadingList(&out.Context, map[string]any{"context.paths": "bad", "context.urls": "bad"})
+	require.Len(t, out.Context.Warnings, 2)
+	require.Contains(t, out.Context.Warnings[0], "context.paths")
+	require.Contains(t, out.Context.Warnings[1], "context.urls")
+
 	for _, value := range []any{nil, []any{}, []any{"one", "two"}} {
 		got, err := briefStrings("context.paths", value)
 		require.NoError(t, err)
@@ -48,7 +64,7 @@ func TestBriefOutputSchemaDescribesContext(t *testing.T) {
 	for _, key := range []string{"project", "issue", "context"} {
 		require.NotEmpty(t, schema.Properties[key].Properties, key)
 	}
-	for _, key := range []string{"issues", "findings", "paths", "urls", "guidance"} {
+	for _, key := range []string{"issues", "findings", "paths", "urls", "warnings", "guidance"} {
 		require.Contains(t, schema.Properties["context"].Properties, key)
 	}
 }

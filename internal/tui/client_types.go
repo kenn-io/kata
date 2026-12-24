@@ -157,7 +157,7 @@ func (i Issue) deadlineOn() string  { return rawString(i.Metadata.DeadlineOn) }
 func (i Issue) timezone() string    { return rawString(i.Metadata.Timezone) }
 
 // The work.attention levels the TUI shows, in the issue list, the issue
-// detail and the Attention view. cmd/kata keeps its own copy in package main.
+// detail and the Attention view. internal/cli/setupcmd keeps its own copy.
 const (
 	workAttentionOK         = "ok"
 	workAttentionStuck      = "stuck"
@@ -306,6 +306,10 @@ type CreateIssueBody struct {
 type LinkBody struct {
 	Type  string `json:"type"`
 	ToRef string `json:"to_ref"`
+	// Replace swaps an existing parent (type=parent only).
+	Replace bool `json:"replace,omitempty"`
+	// IfMatchRevision refuses the write if the issue has since changed.
+	IfMatchRevision int64 `json:"-"`
 }
 
 // MutationResp mirrors the §4.5 mutation envelope.

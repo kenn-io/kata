@@ -227,6 +227,7 @@ var alreadyImplemented = map[string]bool{
 	"ClaimOwner":                           true, // issue_lifecycle.go
 	"ClaimStatus":                          true, // claims_core.go
 	"ClaimStatusReadOnly":                  true, // claims_core.go
+	"LiveClaimsByIssues":                   true, // claims_core.go
 	"ClaimStatusRefreshError":              true, // claims_pending.go
 	"CheckClaimGate":                       true, // claims_pending.go
 	"ClearClaimStatusRefreshError":         true, // claims_pending.go
@@ -334,6 +335,7 @@ var alreadyImplemented = map[string]bool{
 	"CountIssues":                          true,
 	"CountAllIssues":                       true,
 	"ListAllIssues":                        true, // issues.go
+	"NextIssueSyncDue":                     true, // issue_sync.go
 	"ListDueIssueSyncBindings":             true, // issue_sync.go
 	"ListDueExternalRootBindings":          true, // external_roots.go
 	"ListDueNotificationIssueIDs":          true, // due_notifications.go
@@ -367,6 +369,8 @@ var alreadyImplemented = map[string]bool{
 	"OpenChildrenOf":                       true, // relationship_queries.go
 	"ParentOf":                             true, // links.go
 	"ParentShortIDsByIssues":               true, // relationship_queries.go
+	"LinkedIssuesByIDs":                    true, // relationship_queries.go
+	"LinkedChildrenByIssues":               true, // relationship_queries.go
 	"PauseExternalRootBinding":             true, // external_roots.go
 	"PatchIssueMetadata":                   true, // metadata.go
 	"PatchProjectMetadata":                 true, // metadata.go
@@ -384,6 +388,7 @@ var alreadyImplemented = map[string]bool{
 	"ReadyIssues":                          true, // discovery.go
 	"ReadyIssuesGlobal":                    true, // discovery.go
 	"RecentSameMessageClose":               true, // events.go
+	"EffectiveCloseMessages":               true, // events.go
 	"RecentSiblingCloses":                  true, // events.go
 	"EnsureScheduledReachedFloor":          true, // due_notifications.go
 	"ReconcileDueNotification":             true, // due_notifications.go

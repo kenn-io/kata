@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"fmt"
 	"strings"
 	"unicode/utf8"
 
@@ -24,6 +25,7 @@ const (
 	modalMoveIssue
 	modalCronAction
 	modalUnlinkAttachment
+	modalReplaceParent
 )
 
 // renderQuitConfirmModal returns the centered "Are you sure?" panel.
@@ -216,5 +218,29 @@ func (m Model) renderActiveConfirmModal() string {
 	if m.modal == modalCronAction {
 		return renderCronActionModal(m.cron.action)
 	}
+	if m.modal == modalReplaceParent {
+		return renderReplaceParentModal(m.input.replaceParent, m.input.fieldValue(fieldPrompt))
+	}
 	return renderConfirmModal(m.modal, m.reopenPrompt)
+}
+
+// closeReplaceParentConfirm drops the confirmation along with the parent
+// prompt under it, as a permission change does.
+func (m Model) closeReplaceParentConfirm() Model {
+	if m.modal == modalReplaceParent {
+		m.modal = modalNone
+	}
+	return m
+}
+
+// renderReplaceParentModal asks before the parent prompt swaps a parent.
+func renderReplaceParentModal(current, typed string) string {
+	next, _ := normalizeParentRef(typed)
+	label := func(ref string) string {
+		if !strings.Contains(ref, "#") {
+			ref = "#" + ref
+		}
+		return sanitizeForLine(ref)
+	}
+	return modalBoxStyle.Render(fmt.Sprintf("Replace parent %s with %s?", label(current), label(next)))
 }

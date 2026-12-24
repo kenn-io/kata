@@ -22,6 +22,7 @@ func deleteProjectRelayMetadata(ctx context.Context, execer contextExecer, proje
 	transitionPrefix := db.RootKeyTransitionMetadataPrefix + projectUID + "."
 	pendingPrefix := db.PendingCreationMetadataPrefix + projectUID + "."
 	supersededPrefix := db.RelayResetSupersededMetadataPrefix + projectUID + "."
+	bootstrapPrefix := db.RelayResetBootstrapMetadataPrefix + projectUID + "."
 	identityDependencyPrefix := db.FederationProjectIdentityDependencyPrefix + projectUID + "."
 	ackPrefix := db.FederationAcknowledgedEventPrefix + projectUID + "."
 	prunedCronPrefix := db.CronPrunedEventMetadataPrefix + projectUID + "."
@@ -35,10 +36,12 @@ func deleteProjectRelayMetadata(ctx context.Context, execer contextExecer, proje
 		   OR substr(key, 1, length(?)) = ?
 		   OR substr(key, 1, length(?)) = ?
 		   OR substr(key, 1, length(?)) = ?
+		   OR substr(key, 1, length(?)) = ?
 		   OR substr(key, 1, length(?)) = ?`,
 		resetKey, db.AttributionUIResetMetadataPrefix+projectUID, db.ProjectStreamResetMetadataPrefix+projectUID,
 		resetPrefix, resetPrefix, transitionPrefix, transitionPrefix, pendingPrefix, pendingPrefix,
-		supersededPrefix, supersededPrefix, identityDependencyPrefix, identityDependencyPrefix, ackPrefix, ackPrefix,
+		supersededPrefix, supersededPrefix, bootstrapPrefix, bootstrapPrefix,
+		identityDependencyPrefix, identityDependencyPrefix, ackPrefix, ackPrefix,
 		prunedCronPrefix, prunedCronPrefix)
 	if err != nil {
 		return err

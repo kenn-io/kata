@@ -12,6 +12,7 @@ import (
 	"go.kenn.io/kata/internal/db/dbtest"
 	"go.kenn.io/kata/internal/db/sqlitestore"
 	"go.kenn.io/kata/internal/similarity"
+	"go.kenn.io/kata/internal/testenv/sqlcount"
 )
 
 type lookalikeBudgetCase struct {
@@ -445,5 +446,100 @@ func TestSearchFTSAny_LookalikeStopWordTitle(t *testing.T) {
 			require.NotEmpty(t, hits)
 			require.Equal(t, original.ID, hits[0].Issue.ID)
 		})
+	}
+}
+
+// With TitleOnly the large-store title filter and its ranking ignore bodies:
+// a title that needs body overlap to reach the threshold drops out, and a
+// same-title issue ranks first whatever its body says.
+func TestSearchFTSAny_LookalikeTitleOnly(t *testing.T) {
+	store, ctx, project := setupTestProject(t)
+	sqlitestore.SetLookalikeLargeStoreThresholdForTest(store, 1)
+	create := func(title, body string) db.Issue {
+		t.Helper()
+		return createTesterIssueWithBody(ctx, t, store, project.ID, title, body)
+	}
+	search := func(title, body string, titleOnly bool, limit int) []db.SearchCandidate {
+		t.Helper()
+		hits, err := store.SearchFTSAny(ctx, db.SearchFTSParams{
+			ProjectID: project.ID, Query: similarity.LookalikeQuery(title, body),
+			TitleQuery: title, TitleBody: body, TitleOnly: titleOnly, Limit: limit,
+		})
+		require.NoError(t, err)
+		return hits
+	}
+	const title, body = "login callback drop session token", "paper tray sensor jams after pickup"
+	partial := create("login callback token", body)
+	sameTitle := create(strings.ToUpper(title), "completely different words here")
+	withBody := search(title, body, false, 20)
+	require.Len(t, withBody, 2)
+	require.Equal(t, partial.ID, withBody[0].Issue.ID)
+	require.InDelta(t, 0.76, withBody[0].Score, 1e-9)
+
+	// The partial match now scores 0.66. Only the same-title issue (0.60) qualifies.
+	page := search(title, body+" red light", false, 1)
+	require.Len(t, page, 1)
+	require.Equal(t, sameTitle.ID, page[0].Issue.ID)
+
+	// Title-only scoring counts single letters and digits. They can both
+	// disqualify a numbered variant and supply the only shared terms.
+	create("migrate table 1 2", "")
+	require.Empty(t, search("migrate table", "", true, 20))
+	lettered := create("x y z", "")
+	// Repeated common words count toward title-only overlap.
+	repeated := create("is it on or is it on", "")
+	// The title lookup must keep the backlog issue even when 21 shorter
+	// partial matches would fill the relevance-ranked page.
+	for n := range 21 {
+		create(fmt.Sprintf("phase 2 rollout plan step %d", n+10), "short")
+	}
+	backlog := create("phase 2: rollout plan", strings.Repeat("unrelated log detail ", 300))
+	for _, tc := range []struct {
+		query string
+		want  db.Issue
+		score float64
+	}{
+		{title, sameTitle, 1},
+		{"x y z coordinates", lettered, 0.75},
+		{"is it on or is it off", repeated, 0.75},
+		{"Phase 2 rollout plan", backlog, 1},
+	} {
+		hits := search(tc.query, "", true, 20)
+		require.Len(t, hits, 1, tc.query)
+		require.Equal(t, tc.want.ID, hits[0].Issue.ID, tc.query)
+		require.InDelta(t, tc.score, hits[0].Score, 1e-9, tc.query)
+	}
+
+	// With two qualifying issues, BM25 must still exclude the partial match.
+	create(title, strings.Repeat("other details ", 100))
+	page = search(title, body+" red light", false, 1)
+	require.Len(t, page, 1)
+	require.Equal(t, sameTitle.ID, page[0].Issue.ID)
+}
+
+// The look-alike candidate reads cost one statement whatever the candidate count.
+func TestLookalikeBatchReadsUseOneStatement(t *testing.T) {
+	t.Cleanup(sqlitestore.CountStatementsForTest())
+	store, ctx, project := setupTestProject(t)
+	var ids []int64
+	var uids []string
+	for n := range 20 {
+		issue := createTesterIssueWithBody(ctx, t, store, project.ID, fmt.Sprintf("closed work %d", n), "")
+		_, _, _, err := store.CloseIssue(ctx, issue.ID, "done", "tester", "finished", nil)
+		require.NoError(t, err)
+		ids = append(ids, issue.ID)
+		uids = append(uids, issue.UID)
+	}
+	for _, n := range []int{1, 20} {
+		var claimStatements, messageStatements sqlcount.Counter
+		claims, err := store.LiveClaimsByIssues(claimStatements.Context(ctx), project.ID, ids[:n])
+		require.NoError(t, err)
+		require.Empty(t, claims)
+		require.Equal(t, int64(1), claimStatements.Count(), "live claims for %d issues", n)
+
+		messages, err := store.EffectiveCloseMessages(messageStatements.Context(ctx), project.ID, uids[:n])
+		require.NoError(t, err)
+		require.Len(t, messages, n)
+		require.Equal(t, int64(1), messageStatements.Count(), "close messages for %d issues", n)
 	}
 }

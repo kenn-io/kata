@@ -1,7 +1,7 @@
 ---
 title: Agent output format
 description: Reference Kata's compact, stable agent output format and its command-specific response contracts.
-last_edited: 2026-12-16
+last_edited: 2026-12-22
 ---
 
 # Agent output format
@@ -42,10 +42,13 @@ structure:
 - In non-quiet agent mode, the first token is always `OK` on success or `ERR`
   on failure. Success output goes to stdout, and failures go to stderr with a
   nonzero exit code.
-- `kata daemon status` is the one exception. It always writes its `OK daemon`
+- `kata daemon status` is an exception. It always writes its `OK daemon`
   report to stdout, and if the selected daemon is not ready, it also writes an
   `ERR status` line to stderr and exits nonzero. Check its exit code rather
   than its first token to tell whether the daemon is ready.
+- `kata docbank attachments add` and `kata federation rebind --all` are also
+  exceptions. If any item fails, they still write the per-item rows to stdout,
+  but with no `OK` line. The `ERR` line goes to stderr with a nonzero exit code.
 - The second token names the command or record kind, such as `create`,
   `comment`, `list`, `show`, or `event`. You see the literal `kata` only on a
   top-level parse error before a subcommand runs.
@@ -85,10 +88,11 @@ Hint: run "kata init --project <name>" in the workspace root, or pass --project 
 
 - The first line has the form `ERR <command> <kind>: <message>`.
 - Create idempotency and look-alike conflicts append the existing issues'
-  qualified refs, for example
-  `ERR create conflict: 1 existing issue matches this title (example-project#abc4)`.
+  qualified refs. A look-alike conflict adds each issue's status, or
+  `closed: <reason>` for a closed issue, for example
+  `ERR create conflict: 1 existing issue matches this title (example-project#abc4 (closed: done))`.
   Human-mode look-alike refusals include the same refs after the message,
-  for example `kata: 1 existing issue matches this title (example-project#abc4)`.
+  for example `kata: 1 existing issue matches this title (example-project#abc4 (open))`.
 - `<kind>` uses the CLI error taxonomy: `usage`, `validation`, `not_found`,
   `conflict`, `confirm`, `daemon_unavailable`, `checks_failed`, `internal`,
   `timeout`, or `canceled`.
@@ -120,6 +124,17 @@ Issue: abc4 "Fix login race"
 Status: open
 ```
 
+A create sent with `--lookalikes report` adds one `Lookalike:` line for each
+existing issue the look-alike check matched, in the format the refusal line
+uses:
+
+```text
+OK create abc5
+Issue: abc5 "Fix login race"
+Status: open
+Lookalike: example-project#abc4 (closed: done)
+```
+
 ```text
 OK close abc4
 Issue: abc4 "Fix login race"
@@ -136,6 +151,24 @@ Deleted: true
 Undo: kata restore abc4 --agent
 ```
 
+An edit lists the fields it changed under `Changes:`, using `title`, `body`,
+`owner`, `expiry`, `priority`, and `links`. A field set to its current value is
+not listed. `expiry` means the edit kept the owner but made a timed claim
+permanent:
+
+```text
+OK edit abc4 changed=true
+Issue: abc4 "Fix login race"
+Status: open
+Changes: expiry
+Owner: agent-a
+Assignment-Expires-On: never
+```
+
+If the issue still has an owner, a `reopen`, or an edit that changes the owner or
+clears its expiry, prints `Owner:` and `Assignment-Expires-On:`. The second line
+is `never` for a permanent assignment. Removing the owner prints neither line.
+
 Kata emits an `Undo:` line only when the follow-up command is factual and
 mechanically correct. Generic `Next:` guidance is intentionally left out of the
 format.
@@ -148,9 +181,12 @@ per record:
 ```text
 OK list count=3
 - issue=abc4 status=open priority=2 owner=agent-a labels=bug,safari title="Fix login race" revision=4
-- issue=def7 status=open labels=architecture title="Control channel" revision=1
+- issue=def7 status=open labels=architecture title="Control channel" revision=1 blocked=true
 - issue=j9k2 status=closed title="Old task" revision=3
 ```
+
+In `kata list`, `blocked=true` marks an open issue with an open blocker. Other
+rows omit it.
 
 When the daemon returns page metadata, list and search headers include
 `complete=true|false`. A page with more results adds `next_cursor=...`, and a
@@ -229,7 +265,7 @@ Search rows append owner, priority, revision, and a body excerpt when present.
 The body `excerpt` is at most 160 characters and centers the first query match when
 possible, folding case and diacritics the same way lexical search does.
 
-When a local hit has `matched=comments` alone, the row also gives
+When only comments match the words locally, even if the issue also matches by meaning, the row gives
 the same comment handle as `kata show` and up to 160 characters of plain
 text around a matched term. Even if the terms span several comments, the
 issue keeps one row with one matching comment and its original body excerpt.
@@ -305,6 +341,7 @@ Owner: agent-a
 Labels: bug
 Priority: 1
 Revision: 4
+Content-Revision: 0
 Body:
 ```text
 The callback can submit twice after the auth redirect.
@@ -381,6 +418,7 @@ OK show abc4
 Issue: abc4 "Fix login race"
 Status: open
 Revision: 4
+Content-Revision: 0
 Body:
 ```text
 Safari can double-submit the callback.
@@ -394,6 +432,78 @@ Safari can double-submit the callback.
 - Each fenced block uses at least three backticks and the `text` info string.
   If the content itself contains a triple-backtick sequence, Kata picks a
   longer fence so the block stays valid Markdown.
+
+### Wrapped text
+
+Some agent harnesses cut long output lines, so `kata show --agent`,
+`kata next --full --agent` and `kata brief --agent` can wrap description and
+comment text to a line width. In `kata brief --agent` the `Parent body:` block
+is wrapped the same way and can carry `Body-Wrapped: true`. Wrapping is on under omp and off elsewhere unless you set it; see
+[Agent output layout](configuration.md#agent-output-layout). Header fields and
+`- key=value` rows are never wrapped.
+
+A block whose text was wrapped has a `Body-Wrapped: true` line directly before
+its fence:
+
+````text
+Body:
+Body-Wrapped: true
+```text
+The callback can submit twice after the auth redirect when the session
+cookie is refreshed in the same request.
+```
+````
+
+- Paragraph lines, including those in list items and blockquotes, wrap at
+  single spaces. A list item's continuation is indented to its text and a
+  quote's repeats `> `, so the Markdown renders the same.
+- A wrapped line never starts with text that would begin a new block (a list
+  marker, `>`, `#`, a fence) and never ends in a backslash or a space. If the
+  wrapped text would still render differently, Kata splits the long lines as
+  below instead of wrapping them.
+- Other lines that are too long (code, table rows, headings, HTML) and words
+  longer than the width are split, and each piece ends with ` ⏎`. Joining the
+  next line onto a line that ends in ` ⏎` restores it. A soft wrap never ends a
+  line that way, but text that already ends a line in ` ⏎` is printed as it is.
+- Use `kata show <ref> --json` for the exact stored text, for example before
+  editing a description.
+
+### Comment index
+
+When the whole output would exceed the index threshold (16 KiB by default), a
+`Comment-Index:` section follows the description and comes before `Comments:`.
+For `kata brief --agent` the output includes the brief context that follows the
+comments. `kata brief` has no `--comments` or `--comment` flag, and its index
+hint still points to `kata show --comment …`.
+It has one row per comment and ends with a hint whose command keeps the daemon,
+project and workspace of the read that printed it and names the issue so the
+command finds it from any directory:
+
+```text
+Comment-Index:
+- handle=c:7k2m9q uid=01JCCCCCCCCCCCCCCCCCCCAAAA author=alice created_at=2026-12-14T10:00:00Z bytes=5222 excerpt="Repro: the callback fires twice"
+- handle=c:x81bd4 uid=01JCCCCCCCCCCCCCCCCCCCBBBB author=bob created_at=2026-12-14T11:30:00Z bytes=120 reply_kind=reply reply_to=c:7k2m9q excerpt="Fixed in a1b2c3d"
+Hint: kata show --comment last --agent -- example-project#abc4 prints the issue's newest comment; put a handle from this index in place of last to read another
+```
+
+`bytes` is the comment's stored size and `excerpt` its first 80 bytes. Replies
+add `reply_kind` and `reply_to`. Edited comments include `edited_at`. Replies
+include `target_edited=true` only when the target changed after the reply.
+
+A harness that keeps only the start and end of
+a long output keeps the index at the start, unless the description alone fills
+that part, and the newest comments at the end (in `kata brief --agent` the
+brief context follows them, so the index is what lists them). Read a comment it dropped with
+`kata show <ref> --comment <handle> --agent`; every `handle=` in the index works
+there, including replies from other issues in a `--thread` read.
+
+`--comments index` prints this section instead of the comments whatever the
+size, and `--comments none` prints neither. `--comment <handle|last>` prints the
+issue's fields and that one comment, without `Body:`.
+
+When `--thread` returns its 50-comment maximum, `Comments truncated: true` is
+followed by `Next:` with the command that continues the thread after the last
+reply shown.
 
 ## Guarantees
 

@@ -7,6 +7,7 @@ import (
 	"time"
 
 	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kit/tui/splitlayout"
@@ -99,7 +100,7 @@ func TestSharedTabHeaderEveryView(t *testing.T) {
 				}
 				body := stripANSI(m.viewContent())
 				first, _, _ := strings.Cut(body, "\n")
-				selected := "[kata] カタ jobs runs workflows"
+				selected := "[kata カタ] jobs runs workflows"
 				if view == viewCron {
 					selected = "kata カタ [jobs] runs workflows"
 				}
@@ -115,6 +116,32 @@ func TestSharedTabHeaderEveryView(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// Only the selected label is tinted: the whole row equals its plain text with
+// just the bracketed label styled once by an independent bold pink foreground,
+// so no background, extra tint, or other escape (in any encoding) can pass.
+func TestTabHeaderKeepsNormalBackground(t *testing.T) {
+	t.Cleanup(applyDefaultColorMode)
+	for _, mode := range []colorMode{colorDark, colorLight} {
+		pink := "125"
+		if mode == colorDark {
+			pink = "205"
+		}
+		want := lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color(pink))
+		applyColorMode(mode, mode == colorDark)
+		for tab := range cronTabNames {
+			row := renderTabHeader(80, tab, scope{projectName: "example-project"}, "v0.1.0", "")
+			label := "[" + cronTabNames[tab]
+			if tab == cronKata {
+				label += " カタ"
+			}
+			label += "]"
+			require.Contains(t, stripANSI(row), label, "mode %d tab %d", mode, tab)
+			expected := strings.Replace(stripANSI(row), label, want.Render(label), 1)
+			require.Equal(t, expected, row, "mode %d tab %d", mode, tab)
+		}
 	}
 }
 
@@ -155,7 +182,7 @@ func TestSharedTabHeaderShortAndNarrow(t *testing.T) {
 		m.sseStatus = sseReconnecting
 		body := stripANSI(m.viewContent())
 		first, _, _ := strings.Cut(body, "\n")
-		require.Contains(t, first, "[kata]")
+		require.Contains(t, first, "[kata カタ]")
 		require.LessOrEqual(t, len(strings.Split(body, "\n")), m.height)
 	}
 }
@@ -167,7 +194,7 @@ func TestSharedTabHeaderKeepsShortDetailContent(t *testing.T) {
 	iss.Title = "Keep this issue visible"
 	m.detail.issue = &iss
 	body := stripANSI(m.viewContent())
-	require.Contains(t, body, "[kata]")
+	require.Contains(t, body, "[kata カタ]")
 	require.Contains(t, body, iss.Title)
 	require.LessOrEqual(t, len(strings.Split(body, "\n")), m.height)
 }
@@ -247,7 +274,7 @@ func TestFederationDetailKeepsReadableRowUnderTabHeader(t *testing.T) {
 		m.federation.detailScroll = scroll
 		lines := strings.Split(stripANSI(m.viewBody()), "\n")
 		require.Len(t, lines, 3)
-		require.Contains(t, lines[0], "[kata]")
+		require.Contains(t, lines[0], "[kata カタ]")
 		require.NotEqual(t, "...", strings.TrimSpace(lines[1]), "scroll %d", scroll)
 		shown = append(shown, lines[1])
 	}

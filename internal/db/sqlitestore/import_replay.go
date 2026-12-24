@@ -914,10 +914,10 @@ func importMapping(ctx context.Context, tx *sql.Tx, m *db.ImportMappingExport, s
 		raw, at, pending, locator = normalized.ObservedStatus, normalized.ObservedStatusAt, normalized.PendingEventUID, normalized.RemoteLocator
 	}
 	_, err = tx.ExecContext(ctx,
-		`INSERT INTO import_mappings(id, source, external_id, object_type, project_id, issue_id, comment_id, link_id, label, source_updated_at, imported_at, observed_status,observed_status_at,pending_event_uid,remote_locator)
-		 VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		`INSERT INTO import_mappings(id, source, external_id, object_type, project_id, issue_id, comment_id, link_id, label, source_updated_at, imported_at, observed_status,observed_status_at,pending_event_uid,remote_locator,source_snapshot)
+		 VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		m.ID, m.Source, m.ExternalID, m.ObjectType, m.ProjectID, m.IssueID, m.CommentID,
-		m.LinkID, m.Label, m.SourceUpdatedAt, m.ImportedAt, raw, at, pending, locator)
+		m.LinkID, m.Label, m.SourceUpdatedAt, m.ImportedAt, raw, at, pending, locator, m.SourceSnapshot)
 	return linkSkipNone, wrapImportErr(db.ImportKindImportMapping, err)
 }
 
@@ -1482,10 +1482,11 @@ func replayAPITokenProjection(ctx context.Context, tx *sql.Tx) error {
 			if _, err := tx.ExecContext(ctx,
 				`INSERT INTO api_tokens(
 					id, token_hash, actor, name, scope_kind, scope_project_uid,
-					scope_root_issue_uid, expires_at, created_at
-				) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+					scope_root_issue_uid, expires_at, created_at, access
+				) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 				rec.TokenID, rec.TokenHash, rec.TargetActor, rec.Name, scopeKind,
-				scopeProjectUID, scopeRootIssueUID, formatOptionalSQLiteTime(rec.ExpiresAt), createdAt); err != nil {
+				scopeProjectUID, scopeRootIssueUID, formatOptionalSQLiteTime(rec.ExpiresAt), createdAt,
+				string(rec.Access)); err != nil {
 				return fmt.Errorf("replay token.created %d: %w", rec.TokenID, err)
 			}
 		case "token.revoked":

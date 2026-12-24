@@ -38,8 +38,19 @@ func (m Model) deleteHidden() bool {
 	return !m.mutationAllowed(false)
 }
 
-// helpKeymap is the keymap the help overlay lists: without the delete and
-// move keys when they are not on offer.
+// writesHidden keeps write hints aligned with credentials that cannot write
+// at all, such as a read-only token; dispatch refuses the same keys through
+// mutationAllowed.
+func (m Model) writesHidden() bool {
+	return !m.mutationAllowed(true)
+}
+
+func (m Model) detailFooter() detailFooter {
+	return detailFooter{deleteHidden: m.deleteHidden(), writesHidden: m.writesHidden(), undoAvailable: len(m.undoHistory.entries) > 0}
+}
+
+// helpKeymap is the keymap the help overlay lists: without the delete, move
+// and write keys when they are not on offer.
 func (m Model) helpKeymap() keymap {
 	km := m.keymap
 	if m.deleteHidden() {
@@ -50,6 +61,13 @@ func (m Model) helpKeymap() keymap {
 	}
 	if !m.attachmentsEnabled {
 		km.UploadAttachment, km.SaveAttachment, km.UnlinkAttachment = key{}, key{}, key{}
+	}
+	if m.writesHidden() {
+		km.NewIssue, km.NewChild, km.EditBody, km.NewComment, km.ReplyComment = key{}, key{}, key{}, key{}, key{}
+		km.Close, km.CloseWithEvidence, km.Reopen, km.Undo, km.SetDates, km.SetRecurrence = key{}, key{}, key{}, key{}, key{}, key{}
+		km.SetParent, km.AddBlocker, km.AddLink, km.SetPriority = key{}, key{}, key{}, key{}
+		km.AddLabel, km.RemoveLabel, km.AssignOwner, km.ClearOwner, km.TimedAssignment = key{}, key{}, key{}, key{}, key{}
+		km.UploadAttachment, km.UnlinkAttachment = key{}, key{}
 	}
 	return km
 }
@@ -65,6 +83,7 @@ func (m Model) routeDeleteKey(msg tea.KeyPressMsg) (Model, tea.Cmd, bool) {
 	if !ok {
 		return m, nil, true
 	}
+	m.list = m.list.cancelPriorityPrompt()
 	expected, ok := m.deleteConfirmation(issue)
 	if !ok {
 		next, cmd := m.undoNotice("Cannot delete issue: project name is unknown", toastError)
@@ -226,6 +245,7 @@ func (lm listModel) droppingIssues(anchor string, gone []string) listModel {
 	rows := lm.visibleRows()
 	at := slices.IndexFunc(rows, func(row queueRow) bool { return row.issue.UID == anchor })
 	lm.issues = slices.DeleteFunc(slices.Clone(lm.issues), func(issue Issue) bool { return isGone(issue.UID) })
+	lm.rows = &queueRowsCache{}
 	lm.ranked.hits = slices.DeleteFunc(slices.Clone(lm.ranked.hits), func(issue Issue) bool { return isGone(issue.UID) })
 	if at < 0 || lm.selectedUID != anchor {
 		return lm.restoreCursorToSelection()

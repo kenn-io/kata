@@ -1,4 +1,4 @@
- [kata] カタ jobs runs workflows                                                                    Project: kata · dev
+ [kata カタ] jobs runs workflows                                                                    Project: kata · dev
 
   #42aa  fix login bug on Safari                                                            [open]
   authored by wesm

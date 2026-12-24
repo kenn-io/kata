@@ -125,9 +125,19 @@ func TestRecurrenceDetailScheduleFieldsAt80Columns(t *testing.T) {
 
 	got := stripANSI(dm.View(80, 40, viewChrome{}))
 	assertLinesFitWidth(t, got, 80)
-	for _, want := range []string{"repeats:", "FREQ=WEEKLY;INTERVAL=2;BYDAY=MO,TU,WE,TH,FR", "next 2026-11-09", "Europe/Paris"} {
+	for _, want := range []string{"repeats:", "FREQ=WEEKLY;INTERVAL=2;BYDAY=MO,TU,WE,TH,FR", "next 2026-11-09 once the latest task is done", "Europe/Paris"} {
 		assert.Contains(t, got, want)
 	}
+
+	dm.issue.Status, dm.issue.ClosedReason = "closed", new("audit-no-change")
+	dm.recurrence.LastMaterializedUID = &dm.issue.UID
+	dm.recurrence.Timezone = "America/Argentina/Buenos_Aires"
+
+	got = stripANSI(dm.View(80, 40, viewChrome{}))
+	assertLinesFitWidth(t, got, 80)
+	joined := strings.Join(strings.Fields(got), " ")
+	assert.Contains(t, joined, "stopped: closed as audit-no-change; reopen this task and close it as done to resume · America/Argentina/Buenos_Aires")
+	assert.NotContains(t, joined, "next 2026-11-09")
 }
 
 func TestRecurrenceFormOpensPrefilledFromDetail(t *testing.T) {

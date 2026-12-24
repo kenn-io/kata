@@ -568,6 +568,15 @@ type ChildCounts struct {
 	Total int `json:"total"`
 }
 
+// LinkedIssue is the part of an issue that a link to it shows.
+type LinkedIssue struct {
+	ID        int64
+	UID       string
+	ProjectID int64
+	ShortID   string
+	Status    string
+}
+
 // IssueRelationships is every link-derived fact one issue row needs. The six
 // per-kind queries behind it keep their distinct predicates: BlockedBy is
 // full relationship hydration (it includes blockers in archived projects)

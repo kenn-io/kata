@@ -2,11 +2,13 @@ package dbtest
 
 import (
 	"context"
+	"database/sql"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/testenv/sqlcount"
 )
 
 // checkRestrictedSearchReads proves that search never returns an issue from a
@@ -70,4 +72,45 @@ func checkRestrictedSearchReads(t *testing.T, store db.Storage) error {
 		})
 	}
 	return nil
+}
+
+// CheckSearchCommentPage verifies that a page shares one scoped read, even
+// when a comment outside the subtree has the same handle as the root's.
+func CheckSearchCommentPage(t *testing.T, store db.Storage) {
+	ctx := t.Context()
+	project, err := store.CreateProject(ctx, "example-project")
+	require.NoError(t, err)
+	create := func(parent ...db.InitialLink) (db.Issue, db.Comment) {
+		issue, _, err := store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: "Packing", Author: "tester", Links: parent})
+		require.NoError(t, err)
+		comment, _, err := store.CreateComment(ctx, db.CreateCommentParams{IssueID: issue.ID, Author: "tester", Body: "amber crates"})
+		require.NoError(t, err)
+		return issue, comment
+	}
+	_, hidden := create()
+	root, visible := create()
+	_, err = store.(interface {
+		ExecContext(context.Context, string, ...any) (sql.Result, error)
+	}).ExecContext(ctx, "UPDATE comments SET uid=$1 WHERE id=$2", "01AAAAAAAAAAAAAAAAAA"+visible.UID[20:], hidden.ID)
+	require.NoError(t, err)
+	for range 20 {
+		create(db.InitialLink{Type: "parent", ToNumber: root.ID})
+	}
+	p := db.SearchFTSParams{ProjectID: project.ID, Query: "amber", StableOrder: true, Limit: 21, IssueScope: &db.APITokenScope{Kind: db.APITokenScopeIssueSubtree, ProjectUID: project.UID, RootIssueUID: root.UID}}
+	hits, err := store.SearchFTS(ctx, p)
+	require.NoError(t, err)
+	require.Len(t, hits, 21)
+	var statements sqlcount.Counter
+	require.NoError(t, store.SearchComments(statements.Context(ctx), p, hits[:20]))
+	require.EqualValues(t, 1, statements.Count())
+	require.Equal(t, visible.UID, hits[0].MatchedComment.UID)
+	for _, hit := range hits[:20] {
+		require.Equal(t, "amber crates", hit.MatchedComment.Excerpt)
+		require.Equal(t, []string{hit.MatchedComment.UID}, hit.MatchedComment.SuffixPeerUIDs)
+	}
+	require.Empty(t, hits[20].MatchedComment.Excerpt)
+	_, _, _, err = store.EditComment(ctx, db.EditCommentParams{IssueID: root.ID, CommentUID: visible.UID, Actor: "tester", Body: "blue boxes"})
+	require.NoError(t, err)
+	require.NoError(t, store.SearchComments(ctx, p, hits[:1]))
+	require.Empty(t, hits[0].MatchedComment.Excerpt)
 }
