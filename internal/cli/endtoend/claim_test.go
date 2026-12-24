@@ -34,6 +34,27 @@ func TestClaim_Success(t *testing.T) {
 	assert.Equal(t, "agent1", *iss.Owner)
 }
 
+func TestClaim_TTLAssignsUntilDaemonDeadline(t *testing.T) {
+	env, dir := realdaemon.SetupCLIEnv(t)
+	pid := clitest.ResolvePIDViaHTTP(t, env.URL, dir)
+	for _, ttl := range []time.Duration{time.Minute, 2 * time.Minute, 24 * time.Hour} {
+		t.Run(ttl.String(), func(t *testing.T) {
+			issue := realdaemon.CreateIssueViaHTTPFull(t, env, dir, "timed claim "+ttl.String())
+
+			clitest.ResetFlags(t)
+			before := time.Now()
+			out := realdaemon.RunCLIAs(t, env, dir, "agent1", "claim", issue.ShortID, "--ttl", ttl.String())
+			after := time.Now()
+
+			assert.Contains(t, out, "assigned to agent1 until ")
+			stored := mustGetIssueViaHTTP(t, env.URL, pid, issue.ShortID)
+			require.NotNil(t, stored.AssignmentExpiresOn)
+			assert.WithinRange(t, *stored.AssignmentExpiresOn,
+				before.Add(ttl).Truncate(time.Millisecond), after.Add(ttl))
+		})
+	}
+}
+
 func TestClaim_AgentGuardedConflict(t *testing.T) {
 	env, dir := realdaemon.SetupCLIEnv(t)
 	pid := clitest.ResolvePIDViaHTTP(t, env.URL, dir)

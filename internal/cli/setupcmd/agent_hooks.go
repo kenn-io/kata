@@ -98,8 +98,6 @@ func newAgentHooksCmdWithTerminalCheck(isTerminal func(io.Reader) bool) *cobra.C
 		Use:   "attention",
 		Short: "Track workspace attention at session start and end",
 		Long:  "Track work.attention for the workspace issue in KATA_REF.\nThese hooks do not read stdin.",
-		Args:  cobra.NoArgs,
-		RunE:  func(cmd *cobra.Command, _ []string) error { return cmd.Help() },
 	}
 	attention.AddCommand(newAgentHookAttentionCmd("start"), newAgentHookAttentionCmd("end"))
 	group.AddCommand(contract, attention, newNativeAgentAttentionCmd(), newNativeAgentHooksMutationCmdWithTerminalCheck(false, isTerminal), newAgentHooksUninstallCmd(), newAgentHooksStatusCmd(), newAgentInstructionsCmd())
