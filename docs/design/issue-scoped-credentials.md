@@ -341,7 +341,9 @@ On expiry or revocation the browser drops its authority and requires fresh
 authentication; it must not silently acquire owner-local authority. It clears
 unsaved edits except description and comment drafts, which stay in the tab's
 session storage. They come back only for the same account, whichever token it
-signs in with. A kept comment can't be posted until it's edited.
+signs in with. A shared token names no account, so signing in with one again
+doesn't bring them back. After a session is rejected, or after any token
+sign-in, a kept comment can't be posted until it's edited.
 
 Expose the effective root/project and fixed allowed actions through existing
 caller capability metadata, so TUI, browser, CLI, and MCP can present the same
