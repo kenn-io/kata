@@ -435,7 +435,7 @@ func runActionWithHeaders(
 		return fmt.Errorf("unknown issue action %q", action)
 	}
 	finish := func(commentErr error) error {
-		if commentErr != nil && len(hints) == 0 {
+		if commentErr != nil && parent == nil && len(hints) == 0 {
 			return commentErr
 		}
 		body, err := cli.ReportHint(cmd, bs, hints...)

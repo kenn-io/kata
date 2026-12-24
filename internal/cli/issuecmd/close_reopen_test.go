@@ -351,7 +351,7 @@ func (failingHintWriter) Write([]byte) (int, error) { return 0, errors.New("stde
 // hide the other result.
 func TestCloseCommentAndHintFailures(t *testing.T) {
 	const hint = "Hint: parent example-project#d4ex has no open children. Review it with kata show"
-	run := func(t *testing.T, commentStatus, graphStatus int, stderr io.Writer) error {
+	run := func(t *testing.T, commentStatus, graphStatus int, stderr io.Writer, flags ...string) error {
 		d := newBoundFakeDaemon(t)
 		response := fakeClosed(t)
 		parent := fakeIssue("d4ex", "Parent")
@@ -363,13 +363,18 @@ func TestCloseCommentAndHintFailures(t *testing.T) {
 		d.RespondStatus("GET "+graph, graphStatus, api.ReachableGraphResponse{})
 		clitest.ResetFlags(t)
 		cmd := clitest.NewRootCmd()
-		cmd.SetOut(io.Discard)
+		var stdout bytes.Buffer
+		cmd.SetOut(&stdout)
 		cmd.SetErr(stderr)
-		cmd.SetArgs([]string{"close", "abc4", "--done", "-m", closeMessage, "--commit", "abc1234", "--comment", "follow-up note", "--idempotency-key", "close-child"})
+		cmd.SetArgs(append([]string{"close", "abc4", "--done", "-m", closeMessage, "--commit", "abc1234", "--comment", "follow-up note", "--idempotency-key", "close-child"}, flags...))
 		cmd.SetContext(d.Context())
 		err := cmd.Execute()
 		assert.Equal(t, []string{"follow-up note"}, commentBodies(t, d, comments))
-		d.Request(http.MethodGet, graph)
+		if len(flags) == 0 {
+			d.Request(http.MethodGet, graph)
+		} else {
+			assert.Contains(t, stdout.String(), "abc4")
+		}
 		return err
 	}
 	t.Run("none", func(t *testing.T) {
@@ -389,5 +394,8 @@ func TestCloseCommentAndHintFailures(t *testing.T) {
 		var stderr bytes.Buffer
 		require.ErrorContains(t, run(t, http.StatusServiceUnavailable, http.StatusOK, &stderr), "appending --comment failed")
 		assert.Contains(t, stderr.String(), hint)
+	})
+	t.Run("quiet comment", func(t *testing.T) {
+		require.ErrorContains(t, run(t, http.StatusServiceUnavailable, http.StatusOK, io.Discard, "--quiet"), "appending --comment failed")
 	})
 }
