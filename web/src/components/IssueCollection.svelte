@@ -2398,6 +2398,11 @@
 
   /* Project shrinks to its color; the row's screen-reader text keeps the name. */
   @container list (max-width: 440px) {
+    /* The sort name needs the room the Title indent would take. */
+    .column-heading-title .col {
+      padding-left: 0;
+    }
+
     .project-name,
     .column-heading-owner,
     .cell-owner,
