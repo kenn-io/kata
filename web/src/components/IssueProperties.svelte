@@ -211,12 +211,16 @@
 
   function scheduledLabel(): string {
     const day = scheduledDate(issue.issue)
-    return day ? planningLabel(issue.issue.metadata.scheduled_on, day) : ''
+    return day
+      ? planningLabel(issue.issue.metadata.scheduled_on, day, issue.issue.metadata.timezone)
+      : ''
   }
 
   function dueLabel(): string {
     const day = deadlineDate(issue.issue)
-    return day ? planningLabel(issue.issue.metadata.deadline_on, day) : ''
+    return day
+      ? planningLabel(issue.issue.metadata.deadline_on, day, issue.issue.metadata.timezone)
+      : ''
   }
 
   const hasPriority = $derived(issue.issue.priority !== undefined && issue.issue.priority !== null)

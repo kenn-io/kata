@@ -132,11 +132,24 @@ describe('IssueProperties', () => {
     ],
     ['scheduled_on', 'Edit scheduled', '2025-01-15T17:00', 'Jan 15, 2025, 17:00'],
     ['deadline_on', 'Edit due date', '2025-01-15T17:00:00Z', 'Jan 15, 2025, 17:00 UTC'],
+    ['deadline_on', 'Edit due date', '2025-01-15T17:00:00,5', 'Jan 15, 2025, 17:00:00,5'],
   ])('shows the saved time of %s, %s %s', (key, edit, raw, label) => {
     renderProperties({
       issue: makeIssue({ [`${key}_date`]: '2025-01-15', metadata: { [key]: raw } }),
     })
     expect(screen.getByRole('button', { name: edit }).textContent?.trim()).toBe(label)
+  })
+
+  it("names the task's zone for a time saved without one", () => {
+    renderProperties({
+      issue: makeIssue({
+        deadline_on_date: '2025-01-16',
+        metadata: { deadline_on: '2025-01-15T23:00', timezone: 'America/Chicago' },
+      }),
+    })
+    expect(screen.getByRole('button', { name: 'Edit due date' }).textContent?.trim()).toBe(
+      'Jan 16, 2025 (Jan 15, 2025, 23:00 America/Chicago)',
+    )
   })
 
   it.each([
@@ -176,6 +189,8 @@ describe('IssueProperties', () => {
       '2027-01-14',
       '2027-01-22T00:30:00.5Z',
     ],
+    // A value with no time or zone after its day is replaced whole.
+    ['deadline_on', 'Edit due date', '2027-01-15 17:00', '2027-01-15', '2027-01-22'],
   ])('keeps the time of %s, %s %s, on a new day', async (key, edit, raw, shown, saved) => {
     const onPatchMetadata = vi.fn(async () => true)
     renderProperties({

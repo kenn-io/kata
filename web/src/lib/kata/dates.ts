@@ -89,12 +89,14 @@ export function formatDay(value: string): string {
 }
 
 // planningLabel names the shown day of a saved value and, when it has one, its
-// time. A value saved on another day than the one shown names that day too.
-export function planningLabel(saved: unknown, day: string): string {
+// time. A value saved on another day than the one shown names that day too. A
+// value with no zone of its own is read in the task's zone, when it has one.
+export function planningLabel(saved: unknown, day: string, taskZone?: unknown): string {
   const match =
-    typeof saved === 'string' ? /^(.{10})T([\d:.]+?)(Z?)(?:\[(.+)\])?$/.exec(saved) : null
+    typeof saved === 'string' ? /^(.{10})T([\d:.,]+?)(Z?)(?:\[(.+)\])?$/.exec(saved) : null
   if (!match) return formatDay(day)
-  const [, savedDay = '', clock = '', utc, zone = utc ? 'UTC' : ''] = match
+  const ownZone = typeof taskZone === 'string' ? taskZone : ''
+  const [, savedDay = '', clock = '', utc, zone = utc ? 'UTC' : ownZone] = match
   const time = `${clock.replace(/^(\d\d:\d\d):00$/, '$1')}${zone ? ` ${zone}` : ''}`
   if (savedDay === day) return `${formatDay(day)}, ${time}`
   return `${formatDay(day)} (${formatDay(savedDay)}, ${time})`
@@ -102,5 +104,6 @@ export function planningLabel(saved: unknown, day: string): string {
 
 // redate puts the picked day on a saved value, keeping its time and named zone.
 export function redate(saved: unknown, picked: string): string {
-  return typeof saved === 'string' ? picked + saved.slice(10) : picked
+  if (typeof saved !== 'string' || !/^\d{4}-\d{2}-\d{2}[T[]/.test(saved)) return picked
+  return picked + saved.slice(10)
 }
