@@ -50,13 +50,6 @@ var externalFixtures struct {
 	binaries map[string]string
 }
 
-// ExternalFixtureBinary builds a program below the caller's testdata directory.
-// Compile and share test binaries before their behavioral deadlines start.
-func ExternalFixtureBinary(t *testing.T, name string) string {
-	t.Helper()
-	return TestBinary(t, name, "./testdata/"+name)
-}
-
 // KataTestBinary returns the kata v0.1.0 build that tests share, because linking
 // one per test takes a large part of the package's time limit. It has no commit,
 // which keeps telemetry off.
@@ -74,23 +67,31 @@ func TestBinary(t *testing.T, name string, args ...string) string {
 	if bin := externalFixtures.binaries[name]; bin != "" {
 		return bin
 	}
-	if externalFixtures.dir == "" {
-		dir, err := os.MkdirTemp("", "kata-contract-fixtures-")
-		require.NoError(t, err)
-		externalFixtures.dir = dir
-		externalFixtures.binaries = map[string]string{}
-	}
 	filename := name
 	if runtime.GOOS == "windows" {
 		filename += ".exe"
 	}
-	bin := filepath.Join(externalFixtures.dir, filename)
+	bin := filepath.Join(externalFixtureDir(t), filename)
 	//nolint:gosec // Fixed test build arguments and owned binary destination.
 	output, err := exec.CommandContext(t.Context(), "go", append([]string{"build", "-o", bin}, args...)...).CombinedOutput()
 	require.NoError(t, err, "build test binary: %s", output)
 	externalFixtures.binaries[name] = bin
 	return bin
 }
+
+// externalFixtureDir returns the folder that the tests of this process share.
+// The caller holds the lock.
+func externalFixtureDir(t *testing.T) string {
+	t.Helper()
+	if externalFixtures.dir == "" {
+		dir, err := os.MkdirTemp("", "kata-contract-fixtures-")
+		require.NoError(t, err)
+		externalFixtures.dir = dir
+		externalFixtures.binaries = map[string]string{}
+	}
+	return externalFixtures.dir
+}
+
 func cleanupExternalFixtures() error {
 	if externalFixtures.dir == "" {
 		return nil

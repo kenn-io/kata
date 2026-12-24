@@ -20,7 +20,18 @@ func init() {
 	clitest.NewRootCmd = func() *cobra.Command { return cli.NewRootCmd(testCommands) }
 }
 
+// kataProgramVersion is the version of the kata program that tests start.
+const kataProgramVersion = "v0.1.0"
+
 func TestMain(m *testing.M) {
+	realdaemon.PlayProgram(realdaemon.Programs{
+		"kata": realdaemon.KataProgram(testCommands, kataProgramVersion, ""),
+		// A release with a commit sends telemetry.
+		"kata-telemetry-release": realdaemon.KataProgram(testCommands, "v1.2.3", "1234567"),
+		"codex":                  codexProgram,
+		"claude":                 codexProgram,
+		"record-kata":            func() { os.Exit(openClawRecordNative(os.Args[1:])) },
+	})
 	clitest.PrepareEnvironment()
 	os.Exit(realdaemon.RunTests(m))
 }
