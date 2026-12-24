@@ -235,17 +235,21 @@ func TestRunnerTickClearsUnansweredPush(t *testing.T) {
 	fleet.runner.Interval = 20 * time.Millisecond
 	retries := newSyncRetries(noJitter)
 	fleet.runner.Retries = retries
-	ctx, cancel := context.WithCancel(t.Context())
-	done := make(chan error, 1)
-	go func() { done <- fleet.runner.run(ctx, nil) }()
-	t.Cleanup(func() {
-		cancel()
-		require.ErrorIs(t, <-done, context.Canceled)
-	})
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
 
-	require.Eventually(t, func() bool { return fleet.scheduled(retries) == 1 }, 2*time.Second, time.Millisecond)
-	fleet.failureMode.Store(0)
-	require.Eventually(t, func() bool { return fleet.scheduled(retries) == 0 }, 2*time.Second, time.Millisecond)
+	// Observe the schedule at the next lease check, after the previous
+	// turn has recorded its result and before shutdown resets retries.
+	err := fleet.runner.run(ctx, func(context.Context) error {
+		if fleet.scheduled(retries) == 1 {
+			fleet.failureMode.Store(0)
+		} else if fleet.failureMode.Load() == 0 {
+			cancel()
+			return ctx.Err()
+		}
+		return nil
+	})
+	require.ErrorIs(t, err, context.Canceled)
 }
 
 func TestUnavailableFleetRetryAndRecovery(t *testing.T) {
