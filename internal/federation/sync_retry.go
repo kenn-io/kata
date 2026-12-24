@@ -15,7 +15,6 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"syscall"
 	"time"
 
 	"go.kenn.io/kata/internal/api"
@@ -329,7 +328,7 @@ func (s *SyncRetries) recordSchedule(projectID int64, identity, target [32]byte,
 
 func fastHubFailure(status int, err error) bool {
 	return status == http.StatusBadGateway || status == http.StatusGatewayTimeout ||
-		status == 0 && (errors.Is(err, syscall.ECONNREFUSED) || errors.Is(err, syscall.ECONNRESET))
+		status == 0 && (errors.Is(err, connRefused) || errors.Is(err, connReset))
 }
 
 func nextRetryDelay(previous time.Duration, continuing bool, initial, limit time.Duration) time.Duration {

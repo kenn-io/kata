@@ -11,7 +11,6 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
-	"syscall"
 	"testing"
 	"time"
 
@@ -218,7 +217,7 @@ func TestSpokeRetriesWithinThirtySecondsAfterTenMinuteOutage(t *testing.T) {
 }
 
 func TestConnectionFailureRetriesOnRegularPass(t *testing.T) {
-	for _, cause := range []error{syscall.ECONNREFUSED, syscall.ECONNRESET} {
+	for _, cause := range []error{connRefused, connReset} {
 		retries := newSyncRetries(noJitter)
 		retries.record(1, [32]byte{}, fmt.Errorf("dial: %w", cause), 30*time.Second, time.Now())
 		require.Equal(t, syncRetryUnavailable, retries.waiting(1, false))
