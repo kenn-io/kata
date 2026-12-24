@@ -564,6 +564,7 @@
     return WEEKDAY_LONG[d as Weekday] ?? d
   }
   function initialDtstart(): string {
+    if (mode.kind === 'create' && mode.initialStartDate) return mode.initialStartDate
     const today = new Date()
     const y = today.getFullYear()
     const m = String(today.getMonth() + 1).padStart(2, '0')

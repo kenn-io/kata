@@ -492,9 +492,13 @@ describe('IssueDetail', () => {
   })
 
   it('prefills a repeating task from the selected task', async () => {
-    renderDetail({ issue: makeIssue({ owner: 'user-a', priority: 2 }), selectedRecurrences: [] })
+    renderDetail({
+      issue: makeIssue({ owner: 'user-a', priority: 2, metadata: { scheduled_on: '2030-03-15' } }),
+      selectedRecurrences: [],
+    })
     await fireEvent.click(screen.getByRole('button', { name: 'Repeats…' }))
     const dialog = screen.getByRole('dialog')
+    expect(within(dialog).getByRole('button', { name: /^Start date: Mar 15/ })).toBeTruthy()
     expect(within(dialog).getByLabelText<HTMLInputElement>('Title').value).toBe('Ship the thing')
     expect(within(dialog).getByLabelText<HTMLTextAreaElement>('Body').value).toBe('Initial body')
     expect(within(dialog).getByLabelText<HTMLInputElement>('Owner').value).toBe('user-a')
