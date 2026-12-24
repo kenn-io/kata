@@ -382,14 +382,26 @@ export function collectionIntentKey(intent: UISnapshotIntent): string {
   })
 }
 
-// Whether the accepted snapshot remains the write-authority basis: same issue
-// collection (view, filters, project scope, etc.). Selection, graph, and
-// history are read-side enrichments and may differ while a load is in flight.
-export function retainsWriteAuthority(
+// Reports whether the requested intent keeps the accepted task writable: the
+// same task on the same server, however it is shown, or the accepted list with
+// only its selected task changed. A graph loads more than the list, so a
+// selection with one open never counts.
+export function selectsInSameList(
   accepted: UISnapshotIntent,
   requested: UISnapshotIntent,
 ): boolean {
-  return collectionIntentKey(accepted) === collectionIntentKey(requested)
+  if (
+    accepted.selectedIssueUID !== undefined &&
+    accepted.selectedIssueUID === requested.selectedIssueUID &&
+    accepted.daemonID === requested.daemonID
+  ) {
+    return true
+  }
+  return (
+    !accepted.includeGraph &&
+    !requested.includeGraph &&
+    collectionIntentKey(accepted) === collectionIntentKey(requested)
+  )
 }
 
 type ReadUISnapshot = typeof readUISnapshot

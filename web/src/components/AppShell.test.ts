@@ -4499,7 +4499,7 @@ describe('AppShell', () => {
       history: [],
     }
 
-    const view = render(AppShell, {
+    render(AppShell, {
       props: {
         route: {
           kind: 'kata',
@@ -4537,12 +4537,6 @@ describe('AppShell', () => {
     expect(screen.queryByRole('button', { name: /^Project:/ })).toBeNull()
     expect(screen.queryByText('Repeats')).toBeNull()
 
-    await view.rerender({ selectedTaskReady: false })
-    expect(screen.getByRole('button', { name: 'New task' }).getAttribute('aria-disabled')).toBe(
-      'true',
-    )
-    await view.rerender({ selectedTaskReady: true })
-
     await fireEvent.click(screen.getByRole('button', { name: 'New task' }))
     await fireEvent.input(screen.getByRole('textbox', { name: 'Quick capture' }), {
       target: { value: 'Scoped child task' },
@@ -4566,7 +4560,6 @@ describe('AppShell', () => {
 function mutationProps(overrides: Record<string, unknown> = {}) {
   return {
     canMutate: true,
-    selectedTaskReady: true,
     mutationPending: false,
     mutationMessage: undefined,
     draftResetGeneration: 0,
@@ -4813,12 +4806,7 @@ describe('AppShell task selection', () => {
     await fireEvent.click(screen.getByRole('button', { name: /Second issue/ }))
     expect(onNavigate).toHaveBeenLastCalledWith({ ...listRoute, issueUID: secondUID })
     // App keeps the accepted route and snapshot until the new snapshot lands.
-    await rerender({
-      ...props,
-      loading: true,
-      requestedRoute: onNavigate.mock.lastCall![0],
-      selectedTaskReady: false,
-    })
+    await rerender({ ...props, loading: true, requestedRoute: onNavigate.mock.lastCall![0] })
 
     expect(shownTitle()).toContain('Second issue')
     expect(await screen.findAllByText('Second body')).not.toHaveLength(0)
@@ -4839,7 +4827,6 @@ describe('AppShell task selection', () => {
       route: { ...listRoute, issueUID: secondUID },
       snapshot: arrived,
       requestedRoute: undefined,
-      selectedTaskReady: true,
     })
     expect(await screen.findAllByText('Second comment')).not.toHaveLength(0)
     expect(screen.queryByRole('status', { name: 'Loading comments' })).toBeNull()

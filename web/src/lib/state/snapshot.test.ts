@@ -5,7 +5,7 @@ import {
   createUISnapshotRequest,
   projectUISnapshot,
   reuseOpenSnapshotIntent,
-  retainsWriteAuthority,
+  selectsInSameList,
   SnapshotController,
   snapshotIntentForRoute,
   snapshotRequestIntent,
@@ -208,7 +208,7 @@ describe('SnapshotController', () => {
       pending.push(deferred)
       return deferred.promise
     }
-    const controller = new SnapshotController(request, uiSnapshotIntentKey, retainsWriteAuthority)
+    const controller = new SnapshotController(request, uiSnapshotIntentKey, selectsInSameList)
     const list = (selectedIssueUID?: string, includeGraph = false): UISnapshotIntent => ({
       view: 'all-open',
       statuses: [],
@@ -227,9 +227,32 @@ describe('SnapshotController', () => {
     expect(controller.state).toMatchObject({ loading: true, canMutate: true })
 
     void controller.load(list('01J00000000000000000000001', true))
-    expect(controller.state).toMatchObject({ loading: true, canMutate: true })
+    expect(controller.state).toMatchObject({ loading: true, canMutate: false })
     void controller.load({ ...list('01J00000000000000000000001'), view: 'closed' })
     expect(controller.state).toMatchObject({ loading: true, canMutate: false })
+  })
+
+  it('keeps write authority for the same task on the same server only', () => {
+    const uid = '01J00000000000000000000001'
+    const board: UISnapshotIntent = {
+      daemonID: 'example-local',
+      view: 'board',
+      statuses: [],
+      owners: [],
+      labels: [],
+      relationships: [],
+      selectedIssueUID: uid,
+      includeGraph: false,
+      includeHistory: true,
+    }
+    const graph: UISnapshotIntent = { ...board, view: 'all-open', includeGraph: true }
+
+    expect(selectsInSameList(board, graph)).toBe(true)
+    expect(selectsInSameList(graph, board)).toBe(true)
+    expect(
+      selectsInSameList(graph, { ...graph, selectedIssueUID: '01J00000000000000000000002' }),
+    ).toBe(false)
+    expect(selectsInSameList(board, { ...graph, daemonID: 'example-remote' })).toBe(false)
   })
 
   it('clears accepted authority before changing daemon ownership', async () => {
