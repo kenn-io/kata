@@ -70,11 +70,7 @@ func TestScheduleRepeatResetsChecklistOnNextTask(t *testing.T) {
 		{"id": "01HZNQ7VFPK1XGD8R5MABCD4EX", "text": "Build", "done": true},
 		{"id": "01HZNQ7VFPK1XGD8R5MABCD4EY", "text": "Publish", "done": false},
 	}
-	created := clitest.PostJSON[struct {
-		Issue struct {
-			ShortID string `json:"short_id"`
-		} `json:"issue"`
-	}](t, env.URL+"/api/v1/projects/"+clitest.Itoa(pid)+"/issues", map[string]any{
+	created := clitest.PostJSON[metaIssueResponse](t, env.URL+"/api/v1/projects/"+clitest.Itoa(pid)+"/issues", map[string]any{
 		"actor": "tester", "title": "Weekly release",
 		"metadata": map[string]any{"checklist": items, "custom": "work"},
 	})
