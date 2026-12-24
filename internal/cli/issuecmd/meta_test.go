@@ -88,9 +88,9 @@ func TestMetaPatchRequest(t *testing.T) {
 func TestMetaPatchOutput(t *testing.T) {
 	d := newBoundFakeDaemon(t)
 	respondMetaPatch(d)
-	assert.Equal(t, "meta set abc4 work.attention rev-2\n", d.Output("meta", "set", "abc4", "work.attention", "ok"))
-	assert.Equal(t, "meta unset abc4 work.branch rev-2\n", d.Output("meta", "unset", "abc4", "work.branch"))
-	assert.Equal(t, "OK meta set abc4 key=work.attention revision=rev-2 changed=true\n- ref=abc4 key=work.attention revision=rev-2 changed=true\n",
+	assert.Equal(t, "meta set example-project#abc4 work.attention rev-2\n", d.Output("meta", "set", "abc4", "work.attention", "ok"))
+	assert.Equal(t, "meta unset example-project#abc4 work.branch rev-2\n", d.Output("meta", "unset", "abc4", "work.branch"))
+	assert.Equal(t, "OK meta set example-project#abc4 key=work.attention revision=rev-2 changed=true\n- ref=example-project#abc4 key=work.attention revision=rev-2 changed=true\n",
 		d.Output("--agent", "meta", "set", "abc4", "work.attention", "ok"))
 	var got struct {
 		KataAPIVersion int `json:"kata_api_version"`

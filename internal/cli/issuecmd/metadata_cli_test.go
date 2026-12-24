@@ -20,7 +20,7 @@ func TestCreateSendsMetadata(t *testing.T) {
 	var created api.MutationResponse
 	created.Body.Issue, created.Body.Changed = fakeStoredIssue("abc4", "meta issue"), true
 	d.Respond("POST "+fakeCreatePath, created)
-	assert.Equal(t, "abc4\n", d.Output("--quiet", "create", "meta issue", "--meta", "work.branch=feature/x", "--meta", "work.attention=stuck"))
+	assert.Equal(t, "example-project#abc4\n", d.Output("--quiet", "create", "meta issue", "--meta", "work.branch=feature/x", "--meta", "work.attention=stuck"))
 	var sent api.CreateIssueRequest
 	d.Request("POST", fakeCreatePath).Decode(t, &sent.Body)
 	assert.Equal(t, "meta issue", sent.Body.Title)

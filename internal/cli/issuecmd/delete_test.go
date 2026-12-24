@@ -53,7 +53,7 @@ func TestDeleteSendsItsConfirmationAndReason(t *testing.T) {
 	args := []string{"--as", "worker", "delete", "abc4", "--force", "--confirm", "DELETE example-project#abc4", "--reason", "duplicate of the import task"}
 
 	assert.Equal(t, "example-project#abc4 deleted (use `kata restore example-project#abc4` to undo)\n", d.Output(args...))
-	assert.Equal(t, "OK delete abc4\nIssue: abc4 \"to be deleted\"\nStatus: deleted\nDeleted: true\nUndo: kata restore example-project#abc4 --agent\n",
+	assert.Equal(t, "OK delete example-project#abc4\nIssue: example-project#abc4 \"to be deleted\"\nStatus: deleted\nDeleted: true\nUndo: kata restore example-project#abc4 --agent\n",
 		d.Output(append([]string{"--agent"}, args...)...))
 
 	for _, r := range d.Requests(http.MethodPost, deletePath) {

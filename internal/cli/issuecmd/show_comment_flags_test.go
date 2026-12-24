@@ -60,7 +60,7 @@ func TestShowCommentFlagReadsOneComment(t *testing.T) {
 	assert.Equal(t, agent(second), d.Output("--agent", "show", "abc4", "--comment", "last"))
 	assert.Equal(t, agent(first), d.Output("--agent", "show", "abc4", "--comment", strings.ToLower(first.UID)))
 	assert.Equal(t, agent(second), d.Output("--agent", "show", "abc4", "--comment", second.Handle))
-	assert.Equal(t, "abc4  Long discussion  [open]  by tester\n\n--- comments ---\n"+second.Handle+" ("+second.UID+") tester: second comment\n",
+	assert.Equal(t, "example-project#abc4  Long discussion  [open]  by tester\n\n--- comments ---\n"+second.Handle+" ("+second.UID+") tester: second comment\n",
 		d.Output("show", "abc4", "--comment", "last"))
 
 	// The index's hint is a command that runs as printed, with the workspace
@@ -80,7 +80,7 @@ func TestShowCommentLastWithoutComments(t *testing.T) {
 	d := newBoundFakeDaemon(t)
 	respondShow(d, fakeShow(fakeStoredIssue("abc4", "quiet")))
 	_, _, err := d.Run("--agent", "show", "abc4", "--comment", "last")
-	assert.Equal(t, "abc4 has no comments", clitest.RequireCLIError(t, err, cli.ExitNotFound).Message)
+	assert.Equal(t, "example-project#abc4 has no comments", clitest.RequireCLIError(t, err, cli.ExitNotFound).Message)
 }
 
 // The project that now holds the issue cannot be shown, so its ref falls back
@@ -156,7 +156,7 @@ func TestShowCommentsIndexInHumanOutput(t *testing.T) {
 	c := fakeComment(issue, 1, "a comment worth indexing\nwith a second line")
 	respondShow(d, fakeShow(issue, func(b *api.ShowIssueResponseBody) { b.Comments = []api.CommentOut{c} }))
 
-	assert.Equal(t, "abc4  Long discussion  [open]  by tester\n\n--- comment index ---\n"+
+	assert.Equal(t, "example-project#abc4  Long discussion  [open]  by tester\n\n--- comment index ---\n"+
 		c.Handle+"  tester  2026-05-24T12:01:00Z  43 bytes  a comment worth indexing\n", d.Output("show", "abc4", "--comments", "index"))
 }
 
