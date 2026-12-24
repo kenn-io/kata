@@ -10,6 +10,8 @@ import (
 
 	"go.kenn.io/kata/internal/daemon/daemontest"
 	"go.kenn.io/kata/internal/daemon/httpd"
+	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/dbtest/syncfixture"
 	"go.kenn.io/kata/internal/issuesync"
 	"go.kenn.io/kata/internal/todoistsync"
 )
@@ -114,9 +116,36 @@ func TestTodoistSyncLifecycle(t *testing.T) {
 	require.Contains(t, string(raw), "last_success_at")
 	resp, raw = daemontest.PostJSON(t, s, issueSyncEndpoint(p.ID, "todoist", "disable"), map[string]any{})
 	require.Equal(t, 200, resp.StatusCode, string(raw))
-	binding, err := d.Db.IssueSyncBindingByProject(ctx, p.ID)
+	binding, err := syncfixture.SingleIssueSyncBinding(ctx, d.Db, p.ID)
 	require.NoError(t, err)
 	require.False(t, binding.Enabled)
 	_, err = d.Db.IssueByID(ctx, *mapping.IssueID)
 	require.NoError(t, err)
+}
+
+func TestIssueSyncProvidersRemainIndependent(t *testing.T) {
+	d := daemontest.OpenTestDB(t)
+	p, err := d.Db.CreateProject(t.Context(), "example-project")
+	require.NoError(t, err)
+	github, err := d.Db.UpsertIssueSyncBinding(t.Context(), db.UpsertIssueSyncBindingParams{ProjectID: p.ID, Provider: "github", SourceKey: "github:example", RemoteID: "example", DisplayName: "Example", Config: []byte(`{}`), IntervalSeconds: 300})
+	require.NoError(t, err)
+	s := daemontest.StartTestServer(t, httpd.Config{DB: d.Db, TodoistSyncFetcher: &lifecycleTodoist{}})
+	resp, raw := daemontest.PostJSON(t, s, issueSyncEndpoint(p.ID, "todoist", "enable"), map[string]any{"config": map[string]any{"project_id": "project123"}})
+	require.Equal(t, 200, resp.StatusCode, string(raw))
+	var out issueSyncResponseBody
+	decodeJSON(t, raw, &out)
+	require.Equal(t, "todoist", out.Binding.Provider)
+	require.Equal(t, out.Binding.ID, out.Status.BindingID)
+	resp, raw = daemontest.GetStatusBody(t, s, issueSyncEndpoint(p.ID, "todoist", "status"))
+	require.Equal(t, 200, resp.StatusCode, string(raw))
+	var status issueSyncResponseBody
+	decodeJSON(t, raw, &status)
+	require.Equal(t, out.Binding.ID, status.Status.BindingID)
+	resp, raw = daemontest.PostJSON(t, s, issueSyncEndpoint(p.ID, "todoist", "once"), map[string]any{})
+	require.Equal(t, 200, resp.StatusCode, string(raw))
+	resp, raw = daemontest.PostJSON(t, s, issueSyncEndpoint(p.ID, "todoist", "disable"), map[string]any{})
+	require.Equal(t, 200, resp.StatusCode, string(raw))
+	still, err := d.Db.IssueSyncBindingByID(t.Context(), github.ID)
+	require.NoError(t, err)
+	require.True(t, still.Enabled)
 }

@@ -142,7 +142,7 @@ func TestVectorCatalogMigrationPreservesVectors(t *testing.T) {
 	assert.Equal(t, hits, after)
 }
 
-// A 70 database can have the issue catalog or acquire pgvector after upgrade.
+// A 71 database can have the issue catalog or acquire pgvector after upgrade.
 func TestCommentVectorCatalogMigration(t *testing.T) {
 	for _, installed := range []bool{true, false} {
 		name := "late"
@@ -176,7 +176,7 @@ func TestCommentVectorCatalogMigration(t *testing.T) {
 				require.NoError(t, err)
 			}
 			require.NoError(t, store.Close())
-			stampSchemaVersion(ctx, t, admin, cfg.Schema, "70")
+			stampSchemaVersion(ctx, t, admin, cfg.Schema, "71")
 			store = open()
 			var version int
 			require.NoError(t, store.QueryRowContext(ctx, "SELECT value FROM meta WHERE key='schema_version'").Scan(&version))

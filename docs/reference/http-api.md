@@ -1682,7 +1682,7 @@ discarding the reachable graph.
 Issue sync endpoints are project-scoped and provider-qualified, configuring
 one-way external issue sync into a Kata project. The `github` and `notion`
 providers back the `kata sync github ...` and `kata sync notion ...` commands.
-Each project can have only one external issue-sync binding.
+Each project can have one external issue-sync binding per provider.
 
 The daemon handles all GitHub access itself. For the `github` provider, v1
 accepts `github.com` and exact GitHub Enterprise hostnames listed in

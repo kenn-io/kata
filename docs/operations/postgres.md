@@ -1,7 +1,7 @@
 ---
 title: PostgreSQL operations
 description: Operate Kata on PostgreSQL with split migration and runtime roles, backups, upgrades, and health checks.
-last_edited: 2026-12-22
+last_edited: 2026-12-23
 ---
 
 # PostgreSQL operations
@@ -250,14 +250,18 @@ If indexing path parts would exceed PostgreSQL’s search vector limit, Kata ind
 Schema 69 adds the partial index `idx_events_close_message_search` for close
 message search; see the
 [schema 69 migration requirements](../development/postgres-migrations.md#schema-69-close-message-search).
+Schema 71 changes issue sync binding uniqueness. Apply the forward migration
+before starting the matching binary. See the
+[schema 71 migration requirements](../development/postgres-migrations.md#schema-71-issue-sync-binding-identity)
+for locking, grants, SQLite upgrade, and rollback details.
 An upgrade from schema 60 or earlier needs runtime role grants on the two
 schema 61 tables; the default privileges below cover them if you set those
-before migrating. Schemas 56 through 60 and schemas 62 through 67 add no new tables,
+before migrating. Schemas 56 through 60, 62 through 67, and 69 through 71 add no new tables,
 sequences, or functions.
 
-Schema 71 adds four optional comment vector tables and a sequence. Apply the
+Schema 72 adds four optional comment vector tables and a sequence. Apply the
 runtime grants below if default privileges did not cover the new objects.
-See [schema 71 migration requirements](../development/postgres-migrations.md#schema-71-comment-vectors).
+See [schema 72 migration requirements](../development/postgres-migrations.md#schema-72-comment-vectors).
 
 Once the schema is prepared, grant the runtime role DML access and set default
 privileges for objects that future migrations create:
