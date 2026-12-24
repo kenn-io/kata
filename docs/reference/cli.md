@@ -2577,9 +2577,10 @@ kata projects rewrite-author [<project>] --from <old-author> --to <new-author>
 ```
 
 In these commands, `<project>`, `<source>`, and `<target>` accept a name, numeric
-ID, or alias, except that `projects attach` takes no alias. If a number is one project's ID and another project's name, the
-command stops before changing anything and lists both. Pass `id:2` for the
-project whose ID is 2, or `name:2` for the project named `2`:
+ID, or alias, except that `projects attach` takes no alias. If a number is one
+project's ID and another project's name, the command stops before changing
+anything and lists both. Pass `id:2` for the project whose ID is 2, or `name:2`
+for the project named `2`:
 
 ```text
 project selector "2" is ambiguous: #2 orchard, #5 2; pass id:<ID> or name:<name>
@@ -2614,9 +2615,9 @@ ID. It writes no file. Attaching the same project again changes nothing and
 succeeds. An alias that belongs to another project is refused, and the refusal
 names that project if you have access to it; pass `--reassign` to move it. If
 the workspace's `.kata.toml` names a different project, the command refuses,
-unless the alias is already on the project you asked for, and prints the `kata
-init --replace` command that switches the binding. It checks only the binding of
-this workspace: clones, worktrees and subdirectories that share the Git remote
+unless the alias is already on the project you asked for, and prints the
+`kata init --replace` command that switches the binding. It checks only the
+binding of this workspace: clones, worktrees and subdirectories that share the Git remote
 share the alias, and a different `.kata.toml` there is rewritten to match on its
 next use. Outside a Git repository and without `.kata.toml`, the alias is the
 `local://` path `kata init` derives, but commands run in that folder do not look

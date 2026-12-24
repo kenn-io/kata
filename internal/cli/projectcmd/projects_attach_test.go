@@ -128,6 +128,7 @@ func TestProjectsAttachTellsToUpgradeOnlyWithoutTheRoute(t *testing.T) {
 			var refusal *cli.Error
 			require.ErrorAs(t, err, &refusal)
 			assert.Equal(t, code, refusal.Code)
+			assert.Equal(t, code == "daemon_api_too_old", strings.Contains(refusal.Hint, "upgrade the daemon"), refusal.Hint)
 		})
 	}
 }
