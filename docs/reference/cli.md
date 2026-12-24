@@ -1281,7 +1281,9 @@ most one. An empty file or stdin is rejected; pass `--body ""` to clear the body
 On `kata create`, `kata edit`, `kata comment`, and `kata comment edit`,
 `--body-file` and `--body-stdin` accept only UTF-8 text. Kata rejects anything
 else with exit 3 and saves nothing. In Windows PowerShell 5.1, `>` writes
-UTF-16, so convert that file to UTF-8 first.
+UTF-16, so convert that file to UTF-8 first. Pass the converted file with
+`--body-file`, because piping it in PowerShell 5.1 replaces non-ASCII characters
+with `?`.
 
 Use `--expected-content-revision N` with the `content_revision` from `kata show --json`, or the `Content-Revision:` line from `kata show --agent` (omitted when an older daemon sends none), to prevent overwriting a newer title or body. Zero is valid. A stale revision rejects the entire edit; omitting the flag leaves the edit unconditional. This guard requires daemon API 0.53.0 or newer. A stale revision returns `revision_conflict` (exit 6); re-read and compare before retrying, since a previous attempt may have succeeded even if its response was lost.
 
