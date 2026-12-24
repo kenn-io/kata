@@ -9,6 +9,7 @@ import type {
 } from '../lib/kata/types'
 import type { UIIssueReference } from '../lib/api/generated'
 
+import { formatDay } from '../lib/kata/dates'
 import { TaskDrafts } from '../lib/kata/taskDrafts'
 import IssueDetail from './IssueDetail.svelte'
 
@@ -493,12 +494,17 @@ describe('IssueDetail', () => {
 
   it('prefills a repeating task from the selected task', async () => {
     renderDetail({
-      issue: makeIssue({ owner: 'user-a', priority: 2, metadata: { scheduled_on: '2030-03-15' } }),
+      issue: makeIssue({
+        owner: 'user-a',
+        priority: 2,
+        metadata: { scheduled_on: '2030-03-14T23:30:00-07:00' },
+        scheduled_on_date: '2030-03-15',
+      }),
       selectedRecurrences: [],
     })
     await fireEvent.click(screen.getByRole('button', { name: 'Repeats…' }))
     const dialog = screen.getByRole('dialog')
-    expect(within(dialog).getByRole('button', { name: /^Start date: Mar 15/ })).toBeTruthy()
+    expect(within(dialog).getByRole('button', { name: `Start date: ${formatDay('2030-03-15')}` })).toBeTruthy()
     expect(within(dialog).getByLabelText<HTMLInputElement>('Title').value).toBe('Ship the thing')
     expect(within(dialog).getByLabelText<HTMLTextAreaElement>('Body').value).toBe('Initial body')
     expect(within(dialog).getByLabelText<HTMLInputElement>('Owner').value).toBe('user-a')

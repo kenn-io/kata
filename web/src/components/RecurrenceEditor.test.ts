@@ -376,6 +376,7 @@ describe('RecurrenceEditor — create mode follows the start date', () => {
   test.each([
     ['2030-03-15', '2030-03-15', 3],
     [undefined, '2026-12-23', 12],
+    ['legacy-invalid', '2026-12-23', 12],
   ])(
     'yearly repeat starts on the scheduled date or today (%s)',
     async (scheduled, start, month) => {
