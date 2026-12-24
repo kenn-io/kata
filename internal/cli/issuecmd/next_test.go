@@ -167,7 +167,7 @@ func TestNextRejectsInvalidFlags(t *testing.T) {
 	assert.ErrorContains(t, err, "unknown flag: --limit")
 	for _, flag := range []string{"--label", "--no-label"} {
 		t.Run(flag, func(t *testing.T) {
-			d := newBoundFakeDaemon(t, withAPIVersion("0.155.0"))
+			d := newBoundFakeDaemon(t, withAPIVersion("0.156.0"))
 			_, _, err := d.Run("next", "--claim", "--ttl", "2h", flag, "")
 			require.ErrorContains(t, err, flag+" must not be blank")
 		})
@@ -175,9 +175,9 @@ func TestNextRejectsInvalidFlags(t *testing.T) {
 }
 
 func TestNextClaimOldDaemon(t *testing.T) {
-	d := newBoundFakeDaemon(t, withAPIVersion("0.155.0"))
+	d := newBoundFakeDaemon(t, withAPIVersion("0.156.0"))
 	_, _, err := d.Run("next", "--claim", "--ttl", "2h")
-	require.ErrorContains(t, err, "0.156.0")
+	require.ErrorContains(t, err, "0.157.0")
 }
 
 func TestNextClaimResponse(t *testing.T) {

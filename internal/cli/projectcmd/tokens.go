@@ -75,14 +75,15 @@ func tokensCreateCmd() *cobra.Command {
 			if actor == "" {
 				return &cli.Error{Message: "actor is required", Kind: cli.KindUsage, ExitCode: cli.ExitUsage}
 			}
-			scoped := strings.TrimSpace(issue) != "" || strings.TrimSpace(tokenFile) != ""
-			if scoped {
+			// An explicitly empty flag must not widen the token: it stays scoped
+			// or expiring, and fails validation.
+			if cmd.Flags().Changed("issue") || cmd.Flags().Changed("token-file") {
 				return createScopedToken(cmd, actor, name, issue, expiresIn, tokenFile, readOnly, teamNames)
 			}
 
 			var lifetimeSeconds *int64
-			if expiresIn = strings.TrimSpace(expiresIn); expiresIn != "" {
-				duration, err := time.ParseDuration(expiresIn)
+			if cmd.Flags().Changed("expires-in") {
+				duration, err := time.ParseDuration(strings.TrimSpace(expiresIn))
 				if err != nil || duration <= 0 || duration < time.Second || duration%time.Second != 0 {
 					return &cli.Error{Message: "--expires-in must be a positive whole-second duration", Kind: cli.KindValidation, Code: "invalid_token_expiration", ExitCode: cli.ExitValidation}
 				}

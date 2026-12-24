@@ -15,6 +15,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/dbtest/syncfixture"
 	"go.kenn.io/kata/internal/db/sqlitestore"
 )
 
@@ -100,10 +101,10 @@ func TestRunnerAdapterIsolationAndReplay(t *testing.T) {
 	require.ErrorIs(t, err, db.ErrIssueSyncAlreadyRunning)
 	close(release)
 	require.NoError(t, receive(t, done))
-	status, err := s.IssueSyncStatusByProject(t.Context(), b.ProjectID)
+	status, err := syncfixture.SingleIssueSyncStatus(t.Context(), s, b.ProjectID)
 	require.NoError(t, err)
 	require.Equal(t, 1, status.LastCreated)
-	untouched, err := s.IssueSyncStatusByProject(t.Context(), other.ProjectID)
+	untouched, err := syncfixture.SingleIssueSyncStatus(t.Context(), s, other.ProjectID)
 	require.NoError(t, err)
 	require.Nil(t, untouched.LastAttemptAt)
 	eventsAfterFirst := events
@@ -186,7 +187,7 @@ func TestRunnerBindingDeadlineKeepsSchedulerAlive(t *testing.T) {
 	failed, err := s.IssueSyncBindingByID(t.Context(), bad.ID)
 	require.NoError(t, err)
 	require.Nil(t, failed.LastCursorAt)
-	status, err := s.IssueSyncStatusByProject(t.Context(), bad.ProjectID)
+	status, err := syncfixture.SingleIssueSyncStatus(t.Context(), s, bad.ProjectID)
 	require.NoError(t, err)
 	require.Contains(t, status.LastError, "deadline exceeded")
 	select {
@@ -230,7 +231,7 @@ func TestRunnerClaimFences(t *testing.T) {
 				}
 				switch mode {
 				case "disable-reenable":
-					_, err := s.DisableIssueSyncBinding(ctx, b.ProjectID)
+					_, err := syncfixture.DisableSingleIssueSyncBinding(ctx, s, b.ProjectID)
 					require.NoError(t, err)
 					_, err = s.UpsertIssueSyncBinding(ctx, db.UpsertIssueSyncBindingParams{ProjectID: b.ProjectID, Provider: b.Provider, SourceKey: b.SourceKey, RemoteID: b.RemoteID, DisplayName: "new metadata", Config: []byte(`{}`), IntervalSeconds: 300})
 					require.NoError(t, err)
@@ -282,7 +283,7 @@ func TestRunnerClaimFences(t *testing.T) {
 			failedBinding, err := s.IssueSyncBindingByID(t.Context(), b.ID)
 			require.NoError(t, err)
 			require.Equal(t, &originalCursor, failedBinding.LastCursorAt)
-			status, err := s.IssueSyncStatusByProject(t.Context(), b.ProjectID)
+			status, err := syncfixture.SingleIssueSyncStatus(t.Context(), s, b.ProjectID)
 			require.NoError(t, err)
 			if mode == "stale-replacement" || mode == "stale-finalizer" {
 				require.NotNil(t, status.SyncStartedAt)
