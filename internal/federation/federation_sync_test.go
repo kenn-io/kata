@@ -4881,6 +4881,7 @@ func matrixAdoptProject(
 		HubProjectID:         project.hub.ID,
 		HubProjectUID:        project.hub.UID,
 		ReplayHorizonEventID: hubBinding.ReplayHorizonEventID,
+		HubEventFeatures:     db.SupportedEventFeatures,
 		Actor:                "tester",
 	})
 	require.NoError(t, err)
