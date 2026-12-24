@@ -63,6 +63,10 @@ All notable changes to kata, grouped by release. Versioned releases start with
   used to stop with `identity contains disallowed characters`. Upgrade a shared
   daemon as well. See
   [Workspaces and projects](guide/workspaces-projects.md#initialize).
+- Edit descriptions longer than 10,000 lines in `kata tui` without losing the
+  rest. The built-in editor used to drop everything past that line when you
+  saved. It now keeps the full text and asks you to edit it with `Ctrl+e`, and
+  it refuses a paste that would go over the limit instead of cutting it.
 - See when a repeating task has stopped and how to resume it. Only closing the
   latest task as done creates the next one, but closing it as `wontfix` or for
   another reason used to end the series silently while `kata show` still gave a

@@ -3133,6 +3133,11 @@ When a look-alike stops a new issue, press `Ctrl+f` in the form to create it
 anyway. If you change the title or body, the warning goes away and Kata checks
 the issue again when you save it.
 
+Text boxes in issue forms hold up to 10,000 lines. For a longer description or
+comment, press `Ctrl+e` to edit it in `$VISUAL` or `$EDITOR`, then `Ctrl+o` to
+save it in full. A paste that would pass the limit is refused, and your draft
+stays as it was.
+
 In the detail **Comments** tab, press `R` to reply to the selected comment.
 Press `Ctrl+r` to change the reply kind and `Ctrl+o` to submit. After a
 duplicate-reply refusal, press `Ctrl+f` to enable a forced retry. Use `[` and
