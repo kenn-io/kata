@@ -27,8 +27,8 @@ func ValidateImportBatch(params ImportBatchParams) error {
 		if strings.TrimSpace(item.ExternalID) == "" || strings.TrimSpace(item.Title) == "" || strings.TrimSpace(item.Author) == "" {
 			return fmt.Errorf("%w: external_id, title, and author are required", ErrImportValidation)
 		}
-		if strings.ContainsRune(item.Title, '\x00') {
-			return fmt.Errorf("%w: title must not contain NUL bytes", ErrImportValidation)
+		if strings.ContainsRune(item.Title, '\x00') || strings.ContainsRune(item.Body, '\x00') {
+			return fmt.Errorf("%w: title and body must not contain NUL bytes", ErrImportValidation)
 		}
 		if item.CreatedAt.IsZero() || item.UpdatedAt.IsZero() {
 			return fmt.Errorf("%w: created_at and updated_at are required", ErrImportValidation)
@@ -231,19 +231,6 @@ type SourceSnapshot struct {
 	Priority           *int64   `json:"priority,omitzero"`
 	Assignee           *string  `json:"assignee,omitzero"`
 	Labels             []string `json:"labels,omitzero"`
-	// firstDatesSameVersion marks the first import with dates at the same Beads timestamp. Not stored.
-	firstDatesSameVersion bool
-}
-
-// MarkFirstDates flags a command upgrade at the same source version. Call it before
-// ImportedDates saves the dates that tell older and newer commands apart.
-func (s *SourceSnapshot) MarkFirstDates(mapping ImportMapping, updatedAt time.Time) *SourceSnapshot {
-	if s != nil {
-		previous := mapping.SourceSnapshot
-		s.firstDatesSameVersion = previous != nil && previous.ScheduledOn == nil && s.ScheduledOn != nil &&
-			mapping.SourceUpdatedAt != nil && SameImportTimestamp(*mapping.SourceUpdatedAt, updatedAt)
-	}
-	return s
 }
 
 // Value encodes the snapshot as JSON text for storage.
@@ -426,9 +413,9 @@ func ImportSourceNewer(mapping ImportMapping, existing Issue, item ImportItem, i
 	if mapping.SourceUpdatedAt == nil || !SameImportTimestamp(item.UpdatedAt, *mapping.SourceUpdatedAt) {
 		return true
 	}
-	// Edits can share a timestamp. Older mappings lack a snapshot; older commands send no dates.
+	// Edits can share a timestamp. Older mappings lack a snapshot. Older Beads commands omit dates and sections.
 	previous := mapping.SourceSnapshot
-	return previous != nil && previous.Title != nil && (previous.ScheduledOn == nil || item.ScheduledOn != nil) && (!equalImportOptionalString(previous.Title, incoming.Title) ||
+	return previous != nil && previous.Title != nil && (mapping.Source != "beads" || previous.ScheduledOn == nil || item.ScheduledOn != nil) && (!equalImportOptionalString(previous.Title, incoming.Title) ||
 		!equalImportOptionalString(previous.Body, incoming.Body) ||
 		!equalImportOptionalString(previous.State, incoming.State) ||
 		!equalImportOptionalString(previous.Assignee, incoming.Assignee) ||
@@ -458,6 +445,11 @@ func BeadsSourceBody(source, body string) *string {
 	return &body
 }
 
+func (m ImportMapping) keepEditedBeadsBody(previous *string, body string, updatedAt time.Time) bool {
+	return m.Source == "beads" && previous != nil && equalImportOptionalTime(m.SourceUpdatedAt, &updatedAt) &&
+		beadsDependencyLines.ReplaceAllString(body, "") != *previous
+}
+
 // ImportedContent merges source changes with local edits and reports whether to apply the update.
 func ImportedContent(params ImportBatchParams, mapping ImportMapping, existing Issue, item ImportItem, incoming *SourceSnapshot, reopenedAt time.Time) (ImportItem, bool) {
 	newer := ImportSourceNewer(mapping, existing, item, incoming)
@@ -471,7 +463,7 @@ func ImportedContent(params ImportBatchParams, mapping ImportMapping, existing I
 	if equalImportOptionalString(previous.Title, incoming.Title) && !previous.matchesTitle(item, existing.Title) {
 		item.Title = existing.Title
 	}
-	if equalImportOptionalString(previous.Body, incoming.Body) || incoming.firstDatesSameVersion && previous.Body != nil && beadsDependencyLines.ReplaceAllString(existing.Body, "") != *previous.Body {
+	if equalImportOptionalString(previous.Body, incoming.Body) || mapping.keepEditedBeadsBody(previous.Body, existing.Body, item.UpdatedAt) {
 		item.Body = existing.Body
 	}
 	if equalImportOptionalString(previous.State, incoming.State) || (item.Status == "closed" && reopenedAt.After(*item.ClosedAt)) {

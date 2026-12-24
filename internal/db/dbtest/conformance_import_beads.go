@@ -120,13 +120,14 @@ func checkBeadsReimportExpandedBody(t *testing.T, d db.Storage) error {
 	const local = "Edited in Kata"
 	empty := ""
 	for _, tc := range []struct {
-		name               string
-		edited, newerFirst bool
-		sourceUpdated      bool
+		name, wantLater          string
+		edited, newerFirst       bool
+		sourceUpdated, roundTrip bool
 	}{
-		{name: "upgrade"},
-		{name: "upgrade-edited", edited: true},
-		{name: "upgrade-edited-new-version", edited: true, sourceUpdated: true},
+		{name: "upgrade", wantLater: changed},
+		{name: "upgrade-edited", edited: true, wantLater: local},
+		{name: "round-trip-edited", roundTrip: true, edited: true, wantLater: local},
+		{name: "upgrade-edited-new-version", edited: true, sourceUpdated: true, wantLater: changed},
 		{name: "downgrade", newerFirst: true},
 		{name: "downgrade-edited", newerFirst: true, edited: true},
 	} {
@@ -142,6 +143,11 @@ func checkBeadsReimportExpandedBody(t *testing.T, d db.Storage) error {
 				require.NoError(t, err)
 				return result, events
 			}
+			if tc.roundTrip {
+				apply(newer)
+				older.UpdatedAt = ts.Add(time.Hour)
+				newer.UpdatedAt = older.UpdatedAt
+			}
 			if tc.newerFirst {
 				apply(newer)
 			} else {
@@ -150,12 +156,6 @@ func checkBeadsReimportExpandedBody(t *testing.T, d db.Storage) error {
 			mapping, err := d.ImportMappingBySource(ctx, p.ID, "beads", "issue", tc.name)
 			require.NoError(t, err)
 			id := *mapping.IssueID
-			read := func() db.Issue {
-				t.Helper()
-				issue, err := d.IssueByID(ctx, id)
-				require.NoError(t, err)
-				return issue
-			}
 			want := expanded
 			if tc.edited {
 				want = local
@@ -163,11 +163,11 @@ func checkBeadsReimportExpandedBody(t *testing.T, d db.Storage) error {
 				require.NoError(t, err)
 			}
 			if tc.newerFirst {
-				before := read()
+				before := readBeadsIssue(t, d, id)
 				result, events := apply(older)
 				assert.Equal(t, 1, result.Unchanged)
 				assert.Empty(t, events)
-				assert.Equal(t, before, read())
+				assert.Equal(t, before, readBeadsIssue(t, d, id))
 				after, err := d.ImportMappingBySource(ctx, p.ID, "beads", "issue", tc.name)
 				require.NoError(t, err)
 				assert.Equal(t, mapping.SourceSnapshot, after.SourceSnapshot)
@@ -179,13 +179,20 @@ func checkBeadsReimportExpandedBody(t *testing.T, d db.Storage) error {
 				want = expanded
 			}
 			apply(newer)
-			assert.Equal(t, want, read().Body, "first import with sections")
+			assert.Equal(t, want, readBeadsIssue(t, d, id).Body, "import with sections after older command")
 			newer.Body = changed
 			apply(newer)
-			assert.Equal(t, changed, read().Body, "source changed at the same timestamp")
+			assert.Equal(t, tc.wantLater, readBeadsIssue(t, d, id).Body, "source changed at the same timestamp")
 		})
 	}
 	return nil
+}
+
+func readBeadsIssue(t *testing.T, d db.Storage, id int64) db.Issue {
+	t.Helper()
+	issue, err := d.IssueByID(t.Context(), id)
+	require.NoError(t, err)
+	return issue
 }
 
 func checkBeadsImportDates(t *testing.T, d db.Storage) error {

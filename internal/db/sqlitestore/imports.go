@@ -353,7 +353,7 @@ func (d *Store) importIssue(ctx context.Context, tx *sql.Tx, p db.ImportBatchPar
 		return nil, nil, err
 	}
 	presentationLabels, observedPresentation := p.ReconcileLabelsForUnchanged[item.ExternalID]
-	incoming := db.SnapshotImport(p, item).MarkFirstDates(mapping, item.UpdatedAt)
+	incoming := db.SnapshotImport(p, item)
 	if !found {
 		issue, evt, err := d.insertImportedIssue(ctx, tx, p, item, projectName, projectUID)
 		if err != nil {

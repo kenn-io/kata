@@ -682,14 +682,13 @@ func checkImportValidationAndWriteGate(ctx context.Context, t *testing.T, store 
 	at := time.Date(2026, 7, 1, 10, 0, 0, 0, time.UTC)
 	_, _, err = store.ImportBatch(ctx, db.ImportBatchParams{ProjectID: project.ID, Actor: "import-agent"})
 	assert.ErrorIs(t, err, db.ErrImportValidation)
-	_, _, err = store.ImportBatch(ctx, db.ImportBatchParams{
-		ProjectID: project.ID, Source: "tracker", Actor: "import-agent",
-		Items: []db.ImportItem{{
-			ExternalID: "invalid-title", Title: "before\x00after", Author: "alice",
-			Status: "open", CreatedAt: at, UpdatedAt: at,
-		}},
-	})
-	assert.ErrorIs(t, err, db.ErrImportValidation)
+	for _, item := range []db.ImportItem{
+		{ExternalID: "invalid-title", Title: "before\x00after", Author: "alice", Status: "open", CreatedAt: at, UpdatedAt: at},
+		{ExternalID: "invalid-body", Title: "Task", Body: "before\x00after", Author: "alice", Status: "open", CreatedAt: at, UpdatedAt: at},
+	} {
+		_, _, err = store.ImportBatch(ctx, db.ImportBatchParams{ProjectID: project.ID, Source: "tracker", Actor: "import-agent", Items: []db.ImportItem{item}})
+		assert.ErrorIs(t, err, db.ErrImportValidation, item.ExternalID)
+	}
 	issues, listErr := store.ListIssues(ctx, db.ListIssuesParams{ProjectID: project.ID, Limit: 100})
 	if listErr != nil {
 		return listErr
