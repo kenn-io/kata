@@ -13,6 +13,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/dbtest/claimnext"
+	"go.kenn.io/kata/internal/db/dbtest/statuslink"
 )
 
 // Backend configures one conformance run. Open must return a fresh store for
@@ -130,7 +131,7 @@ var storageScenarios = []scenario{
 
 	{name: "IssuePublishLifecycleFence", runWithBackend: checkIssuePublishLifecycleFence},
 	{name: "IssueStatusLink", run: checkIssueStatusLink},
-	{name: "IssueStatusLinkFanout", run: checkIssueStatusLinkFanout},
+	{name: "IssueStatusLinkFanout", run: statuslink.Fanout(CollectImportRecords)},
 	{name: "IssuePublishCrossProviderPending", run: checkIssuePublishCrossProviderPending},
 	{name: "IssuePublishLifecycleRace", runWithBackend: checkIssuePublishLifecycleRace},
 	{name: "IssuePublishLifecycleAllowsRecovery", runWithBackend: checkIssuePublishLifecycleAllowsRecovery},
