@@ -79,7 +79,7 @@ func TestImportBeadsFromLiveBD(t *testing.T) {
 
 	out, err := realdaemon.RunCLICapture(t, env, dir, "import", "--source-format", "beads", "--as", "importer")
 	require.NoError(t, err)
-	assert.Contains(t, out, "imported beads: created 1, updated 0, unchanged 0, comments 1, links 0")
+	assert.Contains(t, out, "imported beads: created 1, updated 0, unchanged 0, comments 1, links 0, skipped external dependencies 2")
 
 	// The importer created exactly one issue; look it up via the DB to get
 	// its short_id, then show it.
@@ -93,7 +93,10 @@ func TestImportBeadsFromLiveBD(t *testing.T) {
 
 	show := realdaemon.FetchIssueViaHTTPWithComments(t, env, clitest.ResolvePIDViaHTTP(t, env.URL, dir), short)
 	assert.Contains(t, show.Issue.Body, "Imported from Beads")
+	assert.Equal(t, new("alice"), show.Issue.Owner)
 	assert.Contains(t, show.Issue.Body, "beads_id: b1")
+	assert.Contains(t, show.Issue.Body, "beads_external_dependency: external:other:api")
+	assert.Contains(t, show.Issue.Body, "beads_external_dependency: external:other:db")
 	require.Len(t, show.Comments, 1)
 	assert.Contains(t, show.Comments[0].Body, "Comment body from beads")
 }
@@ -133,21 +136,24 @@ func TestImportBeadsJSONSummaryFromLiveBD(t *testing.T) {
 	require.NoError(t, err)
 
 	var summary struct {
-		Source    string   `json:"source"`
-		Created   int      `json:"created"`
-		Updated   int      `json:"updated"`
-		Unchanged int      `json:"unchanged"`
-		Comments  int      `json:"comments"`
-		Links     int      `json:"links"`
-		Errors    []string `json:"errors"`
+		Source                      string   `json:"source"`
+		Created                     int      `json:"created"`
+		Updated                     int      `json:"updated"`
+		Unchanged                   int      `json:"unchanged"`
+		Comments                    int      `json:"comments"`
+		Links                       int      `json:"links"`
+		SkippedExternalDependencies int      `json:"skipped_external_dependencies"`
+		Errors                      []string `json:"errors"`
 	}
 	require.NoError(t, json.Unmarshal([]byte(out), &summary), "json output: %s", out)
+	assert.True(t, strings.HasSuffix(out, "\n"), "json output must end in a newline: %q", out)
 	assert.Equal(t, "beads", summary.Source)
 	assert.Equal(t, 1, summary.Created)
 	assert.Equal(t, 0, summary.Updated)
 	assert.Equal(t, 0, summary.Unchanged)
 	assert.Equal(t, 1, summary.Comments)
 	assert.Equal(t, 0, summary.Links)
+	assert.Equal(t, 2, summary.SkippedExternalDependencies)
 	assert.Empty(t, summary.Errors)
 }
 
@@ -158,7 +164,7 @@ func TestImportBeadsAgentSummaryFromLiveBD(t *testing.T) {
 	out, err := realdaemon.RunCLICapture(t, env, dir, "import", "--source-format", "beads", "--agent", "--as", "importer")
 	require.NoError(t, err)
 
-	assert.Equal(t, "OK import source_format=beads project="+clitest.Itoa(pid)+" created=1 updated=0 unchanged=0 comments=1 links=0\n", out)
+	assert.Equal(t, "OK import source_format=beads project="+clitest.Itoa(pid)+" created=1 updated=0 unchanged=0 comments=1 links=0 skipped_external_dependencies=2\n", out)
 	assert.NotContains(t, out, "target=")
 }
 
@@ -334,19 +340,19 @@ func TestBuildBeadsImportRequestLegacyFields(t *testing.T) {
 	tests := []struct {
 		name             string
 		export           string
-		wantOwner        string
+		wantOwner        *string
 		wantCommentCount int
 	}{
 		{
-			name:             "owner wins and explicit count is preserved",
-			export:           `{"id":"legacy-1","title":"Legacy","owner":" user-a ","assignee":"user-b","created_at":"2025-10-20T10:00:00Z","updated_at":"2025-10-20T10:00:00Z","comment_count":0}`,
-			wantOwner:        "user-a",
+			name:             "assignee sets owner and explicit count is preserved",
+			export:           `{"id":"legacy-1","title":"Legacy","owner":"creator@example.com","assignee":" alice ","created_at":"2025-10-20T10:00:00Z","updated_at":"2025-10-20T10:00:00Z","comment_count":0}`,
+			wantOwner:        new("alice"),
 			wantCommentCount: 0,
 		},
 		{
-			name:             "blank owner falls back to assignee and omitted count uses comments",
-			export:           `{"id":"legacy-1","title":"Legacy","owner":"   ","assignee":" user-b ","created_at":"2025-10-20T10:00:00Z","updated_at":"2025-10-20T10:00:00Z"}`,
-			wantOwner:        "user-b",
+			name:             "missing assignee leaves issue unowned and omitted count uses comments",
+			export:           `{"id":"legacy-1","title":"Legacy","owner":"creator@example.com","created_at":"2025-10-20T10:00:00Z","updated_at":"2025-10-20T10:00:00Z"}`,
+			wantOwner:        nil,
 			wantCommentCount: 1,
 		},
 	}
@@ -360,15 +366,14 @@ func TestBuildBeadsImportRequestLegacyFields(t *testing.T) {
 
 			require.NoError(t, err)
 			require.Len(t, req.Items, 1)
-			require.NotNil(t, req.Items[0].Owner)
-			assert.Equal(t, tc.wantOwner, *req.Items[0].Owner)
+			assert.Equal(t, tc.wantOwner, req.Items[0].Owner)
 			assert.Contains(t, req.Items[0].Body, "beads_comment_count: "+clitest.Itoa(int64(tc.wantCommentCount)))
 		})
 	}
 }
 
 func TestParseBeadsExportAndBuildImportRequest(t *testing.T) {
-	export := strings.NewReader(`{"id":"b1","title":"Blocker","description":"blocker body","status":"open","priority":1,"issue_type":"task","owner":"alice","created_at":"2026-05-01T10:00:00Z","created_by":"Alice","updated_at":"2026-05-01T10:00:00Z","labels":["Needs Review","bad label!","` + strings.Repeat("Very Long Label ", 8) + `"],"dependency_count":0,"dependent_count":1,"comment_count":0}
+	export := strings.NewReader(`{"id":"b1","title":"Blocker","description":"blocker body","status":"open","priority":1,"issue_type":"task","assignee":"alice","created_at":"2026-05-01T10:00:00Z","created_by":"Alice","updated_at":"2026-05-01T10:00:00Z","labels":["Needs Review","bad label!","` + strings.Repeat("Very Long Label ", 8) + `"],"dependency_count":0,"dependent_count":1,"comment_count":0}
 {"id":"b2","title":"Blocked","description":"blocked body","status":"closed","priority":2,"issue_type":"bug","owner":"bob","created_at":"2026-05-01T11:00:00Z","created_by":"Bob","updated_at":"2026-05-01T12:00:00Z","closed_at":"2026-05-01T12:00:00Z","close_reason":"fixed elsewhere","labels":[],"dependencies":[{"issue_id":"b2","depends_on_id":"b1","type":"blocks","created_at":"2026-05-01T11:30:00Z","created_by":"Bob","metadata":"{}"}],"comment_count":1}
 `)
 	commentJSON := strings.NewReader(`[{"id":"c1","issue_id":"b2","author":"Bob","text":"comment","created_at":"2026-05-01T11:45:00Z"}]`)

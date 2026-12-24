@@ -1045,7 +1045,10 @@ func writeAgentCommentIndex(w io.Writer, b showResponseForCLI, newest string) er
 			fields = append(fields, cli.AgentRowField("reply_kind", c.Reply.Kind), cli.AgentOptionalRowField("reply_to", &c.Reply.Handle))
 		}
 		excerpt := commentExcerpt(c.Body)
-		fields = append(fields, cli.AgentOptionalRowField("excerpt", &excerpt))
+		fields = append(fields, cli.AgentOptionalRowField("excerpt", &excerpt), cli.AgentOptionalRowField("edited_at", &c.EditedAt))
+		if c.Reply != nil && c.Reply.TargetEdited {
+			fields = append(fields, cli.AgentRowField("target_edited", "true"))
+		}
 		if err := cli.WriteAgentKVRow(w, fields...); err != nil {
 			return err
 		}

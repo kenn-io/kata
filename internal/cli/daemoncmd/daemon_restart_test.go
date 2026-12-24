@@ -12,7 +12,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -296,28 +295,35 @@ func TestDaemonRestartExec_ReportsExecFailureToWaitingCaller(t *testing.T) {
 }
 
 func TestDaemonRestartAccept_WaitsForSlowReplacementCheck(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("uses a shell script as the replacement executable")
-	}
-	dir := t.TempDir()
+	previous := runReplacementCheck
+	t.Cleanup(func() { runReplacementCheck = previous })
 	// A freshly installed binary can take several seconds to start, for
 	// example while a scanner inspects it.
-	slow := filepath.Join(dir, "slow-kata")
-	require.NoError(t, os.WriteFile(slow, []byte("#!/bin/sh\nsleep 6\n"), 0o700)) //nolint:gosec // G306: test-owned executable script
-	rec := kitdaemon.RuntimeRecord{PID: os.Getpid(), StartedAt: time.Now()}
-	payload, err := json.Marshal(restartRequest{Executable: slow, Reply: "restart-reply"})
-	require.NoError(t, err)
-	require.NoError(t, os.WriteFile(restartRequestPath(dir, rec), payload, 0o600))
-	reply := filepath.Join(dir, "restart-reply")
-	require.NoError(t, os.WriteFile(reply, nil, 0o600))
-	restart := &daemonRestart{executable: "original-kata"}
+	runReplacementCheck = func(ctx context.Context, _ string, _ []string) ([]byte, error) {
+		select {
+		case <-time.After(6 * time.Second):
+			return nil, nil
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}
+	synctest.Test(t, func(t *testing.T) {
+		dir := t.TempDir()
+		rec := kitdaemon.RuntimeRecord{PID: os.Getpid(), StartedAt: time.Now()}
+		payload, err := json.Marshal(restartRequest{Executable: "slow-kata", Reply: "restart-reply"})
+		require.NoError(t, err)
+		require.NoError(t, os.WriteFile(restartRequestPath(dir, rec), payload, 0o600))
+		reply := filepath.Join(dir, "restart-reply")
+		require.NoError(t, os.WriteFile(reply, nil, 0o600))
+		restart := &daemonRestart{executable: "original-kata"}
 
-	require.NoError(t, restart.accept(t.Context(), dir, rec))
+		require.NoError(t, restart.accept(t.Context(), dir, rec))
 
-	assert.Equal(t, slow, restart.executable)
-	failure, err := os.ReadFile(reply) //nolint:gosec // test-owned reply under t.TempDir
-	require.NoError(t, err)
-	assert.Empty(t, failure)
+		assert.Equal(t, "slow-kata", restart.executable)
+		failure, err := os.ReadFile(reply) //nolint:gosec // test-owned reply under t.TempDir
+		require.NoError(t, err)
+		assert.Empty(t, failure)
+	})
 }
 
 func TestRestartLocalDaemon_UnresolvableExecutableKeepsCallerStderrQuiet(t *testing.T) {

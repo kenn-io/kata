@@ -68,7 +68,9 @@ func (r *builtinShowMarkdownRenderer) Render(
 	width int,
 ) (string, error) {
 	return markdownrender.Render(markdown, markdownrender.Options{
-		Width: width, CodeBlockBackground: r.codeBlockBackground,
+		ShowRawHTML:         true,
+		Width:               width,
+		CodeBlockBackground: r.codeBlockBackground,
 	})
 }
 

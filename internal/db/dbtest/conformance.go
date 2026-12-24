@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/dbtest/claimnext"
 )
 
 // Backend configures one conformance run. Open must return a fresh store for
@@ -103,7 +104,7 @@ var storageScenarios = []scenario{
 	{name: "close verification fence", methods: []string{"CloseIssueGuarded", "PatchIssueMetadata", "CreateComment", "SoftDeleteIssue", "PurgeIssue", "PurgeResetCheck", "MoveIssueProject", "RewriteAuthorIdentity", "CreateLinkAndEvent", "AddLabel", "EnableProjectFederation", "IngestFederationEvents"}, run: checkCloseVerificationFence},
 	{name: "search paths", methods: []string{"CreateProject", "CreateIssue", "CreateComment", "SearchFTS", "SearchFTSAny"}, run: checkSearchPaths},
 	{name: "search CJK", methods: []string{"CreateProject", "CreateIssue", "CreateComment", "CloseIssue", "SearchFTS"}, runWithBackend: checkSearchCJK},
-	{name: "search tokenizer words", methods: []string{"CreateProject", "CreateIssue", "SearchFTS", "SearchFTSAny"}, runWithBackend: checkSearchTokenizerWords},
+	{name: "search tokenizer words", methods: []string{"CreateProject", "CreateIssue", "SearchFTS", "SearchFTSAny", "SearchComments"}, runWithBackend: checkSearchTokenizerWords},
 	{name: "cron definition versions", methods: []string{"ListCronJobVersions", "ListCronWorkflowVersions"}, run: checkCronDefinitionVersions},
 	{name: "cron definition versions snapshots", run: checkCronDefinitionVersionsSnapshots},
 	{name: "cron definition versions corruption merge", run: checkCronDefinitionVersionsCorruptionMerge},
@@ -128,6 +129,7 @@ var storageScenarios = []scenario{
 	{name: "IssuePublishKnownRemoteMappingFence", runWithBackend: checkIssuePublishKnownRemoteMappingFence},
 
 	{name: "IssuePublishLifecycleFence", runWithBackend: checkIssuePublishLifecycleFence},
+	{name: "IssuePublishCrossProviderPending", run: checkIssuePublishCrossProviderPending},
 	{name: "IssuePublishLifecycleRace", runWithBackend: checkIssuePublishLifecycleRace},
 	{name: "IssuePublishLifecycleAllowsRecovery", runWithBackend: checkIssuePublishLifecycleAllowsRecovery},
 	{name: "IssuePublishExportIsolation", runWithBackend: checkIssuePublishExportIsolation},
@@ -495,6 +497,7 @@ var storageScenarios = []scenario{
 	{name: "external import derived status", methods: []string{"CreateProject", "ImportBatch", "ImportMappingBySource", "IssueByID", "EditIssue"}, run: checkImportDerivedStatus},
 	{name: "external import status expiry after mode switch", methods: []string{"ClaimOwner", "CreateProject", "EventsAfter", "ExpireAssignments", "ImportBatch", "ImportMappingBySource", "IssueByID"}, run: checkImportStatusCloseClearsAssignmentExpiry},
 	{name: "external import status observation acknowledgement", methods: []string{"CreateProject", "ImportBatch", "ImportMappingBySource", "IssueByID", "ReopenIssue"}, run: checkImportStatusObservationAcknowledgement},
+	{name: "external import occurrence clears close", methods: []string{"CloseIssue", "EditIssue", "ImportBatch"}, run: checkImportOccurrenceClearsClose},
 	{name: "external import status keeps local closure", methods: []string{"CloseIssueWithEvents", "CreateProject", "ImportBatch", "ImportMappingBySource", "IssueByID"}, run: checkImportStatusKeepsLocalClosure},
 	{name: "external import keeps source actors in a relayed project", methods: []string{"CommentsByIssue", "CreateProject", "ImportBatch", "ImportMappingBySource", "IssueByID", "PinRootAuthority", "SetRelayBindingConfig", "UpsertFederationBinding"}, run: checkImportRelayActor},
 	{name: "issue status federation intent", methods: []string{"IngestFederationEvents", "MaterializeFederatedProject", "CreateIssue", "UpsertIssueSyncBinding"}, run: checkIssueStatusFederationIntent},
@@ -504,7 +507,7 @@ var storageScenarios = []scenario{
 	{name: "issue status observation", methods: []string{"CreateProject", "CreateIssue", "ClaimIssueSyncBinding", "UpsertIssueSyncBinding"}, runWithBackend: checkIssueStatusObservation},
 	{name: "issue status content isolation", methods: []string{"CreateProject", "ImportBatch", "ClaimIssueSyncBinding", "UpsertIssueSyncBinding"}, run: checkIssueStatusContentIsolation},
 	{name: "issue status close metadata", methods: []string{"CreateProject", "ClaimIssueSyncBinding", "UpsertIssueSyncBinding", "UpsertImportMapping"}, run: checkIssueStatusProviderCloseMetadata},
-	{name: "issue status archive fence", methods: []string{"CreateProject", "ClaimIssueSyncBinding", "UpsertIssueSyncBinding", "RemoveProject", "RestoreProject"}, run: checkIssueStatusArchiveFence},
+	{name: "issue status archive fence", methods: []string{"CreateProject", "ClaimIssueSyncBinding", "UpsertIssueSyncBinding", "RemoveProject", "RestoreProject", "IssueSyncStatusByBinding"}, run: checkIssueStatusArchiveFence},
 	{name: "issue status locator", methods: []string{"CreateIssue", "CreateProject", "CloseIssue", "ClaimIssueSyncBinding", "SoftDeleteIssue", "UpsertIssueSyncBinding", "UpsertImportMapping"}, runWithBackend: checkIssueStatusLocator},
 	{name: "issue status locator providers", methods: []string{"CreateIssue", "CreateProject", "ClaimIssueSyncBinding", "UpsertIssueSyncBinding", "UpsertImportMapping"}, run: checkIssueStatusLocatorProviders},
 	{name: "federated move cron metadata", methods: []string{"DispatchRecurringCron", "IngestFederationEvents"}, run: checkFederatedMoveCronMetadata},
@@ -564,7 +567,7 @@ var storageScenarios = []scenario{
 	{name: "issue status move", methods: []string{"CreateProject", "CreateIssue", "CloseIssueWithEvents", "MoveIssueProject", "UpsertIssueSyncBinding", "UpsertImportMapping"}, run: checkIssueStatusMove},
 	{name: "issue status settings keep content cursor", methods: []string{"CreateProject", "UpsertIssueSyncBinding"}, run: checkIssueStatusSettingsKeepContentCursor},
 	{name: "issue status page isolates invalid mapping", methods: []string{"CreateProject", "CreateIssue", "ClaimIssueSyncBinding", "UpsertIssueSyncBinding", "UpsertImportMapping"}, run: checkIssueStatusPageIsolatesInvalidMapping},
-	{name: "issue status claim recovery", methods: []string{"CreateProject", "ClaimIssueSyncBinding", "UpsertIssueSyncBinding", "DisableIssueSyncBinding"}, run: checkIssueStatusClaimRecovery},
+	{name: "issue status claim recovery", methods: []string{"CreateProject", "ClaimIssueSyncBinding", "UpsertIssueSyncBinding"}, run: checkIssueStatusClaimRecovery},
 	{name: "external import local activity", methods: []string{"CreateProject", "ImportBatch", "ImportMappingBySource", "IssueByID", "CreateComment", "EditIssueAtomic", "EditIssue", "ReopenIssue"}, run: checkImportLocalActivity},
 	{name: "external import presentation labels stale replay", methods: []string{"CreateProject", "ImportBatch", "ImportMappingBySource", "IssueByID", "LabelsByIssue", "EditIssue"}, run: checkImportPresentationLabelStaleReplay},
 	{name: "external import presentation labels", methods: []string{"CreateProject", "ImportBatch", "ImportMappingBySource", "IssueByID", "LabelsByIssue", "AddLabel", "RemoveLabelAndEvent", "EditIssue"}, run: checkImportPresentationLabels},
@@ -872,6 +875,10 @@ var storageScenarios = []scenario{
 		methods: []string{"CreateIssue", "CreateProject"},
 		run:     checkConcurrentIssueIdentity,
 	},
+	{name: "claim next ready after merge", methods: []string{"ClaimNextReady", "MergeProjects"}, run: claimnext.AfterMerge},
+	{name: "claim next ready concurrent", methods: []string{"ClaimNextReady"}, run: claimnext.Concurrent},
+	{name: "claim next ready selection", methods: []string{"ClaimNextReady"}, run: claimnext.Selection},
+	{name: "claim next ready leases", methods: []string{"ClaimNextReady", "AcquireClaim"}, run: claimnext.Leases},
 	{
 		name:    "concurrent owner claim",
 		methods: []string{"ClaimOwner", "CreateIssue", "CreateProject"},
@@ -973,6 +980,11 @@ var storageScenarios = []scenario{
 		run:     checkReadyAssignmentExpiry,
 	},
 	{
+		name:    "comment embedding content",
+		methods: []string{"ListCommentContent", "CommentContentByUIDs"},
+		run:     checkCommentEmbeddingContent,
+	},
+	{
 		name: "ready queues and discovery",
 		methods: []string{
 			"AddLabel", "CloseIssue", "CreateComment", "CreateIssue", "CreateLink", "CreateProject", "EditIssue",
@@ -1029,19 +1041,24 @@ var storageScenarios = []scenario{
 	},
 	{
 		name:    "issue_sync_expected_binding",
-		methods: []string{"CreateProject", "UpsertIssueSyncBinding", "IssueSyncBindingByProject"},
+		methods: []string{"CreateProject", "UpsertIssueSyncBinding"},
 		run:     checkIssueSyncExpectedBinding,
 	},
 	{
 		name:    "issue_status_content_warning",
-		methods: []string{"CreateProject", "UpsertIssueSyncBinding", "ClaimIssueSyncBinding", "RecordIssueSyncSuccess", "IssueSyncBindingByID", "IssueSyncStatusByProject"},
+		methods: []string{"CreateProject", "UpsertIssueSyncBinding", "ClaimIssueSyncBinding", "RecordIssueSyncSuccess", "IssueSyncBindingByID", "IssueSyncStatusByBinding"},
 		run:     checkIssueStatusContentWarning,
+	},
+	{
+		name:    "issue sync distinct providers",
+		methods: []string{"CreateProject", "UpsertIssueSyncBinding", "IssueSyncBindingByProjectProvider", "IssueSyncStatusByBinding", "DisableIssueSyncBindingByID", "IssueSyncBindingByID", "CreateIssue", "UpsertImportMapping", "CloseIssue", "ReopenIssue"},
+		run:     checkIssueSyncDistinctProviders,
 	},
 	{
 		name: "issue sync lifecycle",
 		methods: []string{
-			"ClaimIssueSyncBinding", "CreateProject", "DisableIssueSyncBinding", "IssueSyncBindingByID",
-			"IssueSyncBindingByProject", "IssueSyncStatusByProject", "ListDueIssueSyncBindings", "NextIssueSyncDue",
+			"ClaimIssueSyncBinding", "CreateProject", "DisableIssueSyncBindingByID", "IssueSyncBindingByID",
+			"IssueSyncStatusByBinding", "ListDueIssueSyncBindings", "NextIssueSyncDue",
 			"RecordIssueSyncError", "RecordIssueSyncSuccess", "RefreshIssueSyncBinding", "UpsertIssueSyncBinding",
 		},
 		run: checkIssueSyncLifecycle,
@@ -1049,8 +1066,8 @@ var storageScenarios = []scenario{
 	{
 		name: "notion_sync",
 		methods: []string{
-			"ClaimIssueSyncBinding", "CreateProject", "DisableIssueSyncBinding", "IssueSyncBindingByID",
-			"IssueSyncBindingByProject", "IssueSyncStatusByProject", "ListDueIssueSyncBindings",
+			"ClaimIssueSyncBinding", "CreateProject", "DisableIssueSyncBindingByID", "IssueSyncBindingByID",
+			"IssueSyncStatusByBinding", "ListDueIssueSyncBindings",
 			"RecordIssueSyncError", "RecordIssueSyncSuccess", "RefreshIssueSyncBinding", "UpsertIssueSyncBinding",
 			"ImportBatch", "UpsertFederationBinding", "CreateExternalRootBinding", "RemoveProject",
 			"CreateIssue", "UpsertImportMapping", "ImportMappingBySource", "PauseExternalRootBinding",
@@ -1499,19 +1516,19 @@ var storageScenarios = []scenario{
 			"ExportExternalFieldStates", "ExportExternalRootBindings", "ExportImportMappings",
 			"ExportProjectPurgeLog", "ExportPurgeLog", "ExportSequences", "FederationBindingByProject",
 			"FederationSyncStatusByProject", "GetRecurrenceByUID", "ImportReplay", "IssueByUID",
-			"IssueSyncBindingByProject", "IssueSyncStatusByProject", "LabelsByIssue",
+			"LabelsByIssue",
 			"ListFederationEnrollments", "ListPendingClaimRequests", "ProjectAliases", "ProjectByUID",
 		},
 		run: checkSnapshotReplayExtendedState,
 	},
 	{
 		name:    "snapshot replay rejects malformed retained status scan",
-		methods: []string{"ImportReplay", "CreateProject", "ProjectByUID", "IssueSyncBindingByProject"},
+		methods: []string{"ImportReplay", "CreateProject", "ProjectByUID"},
 		run:     checkSnapshotReplayRejectsMalformedRetainedStatusScan,
 	},
 	{
 		name:    "snapshot replay preserves published content revisions",
-		methods: []string{"ImportReplay", "IssueByID", "IssueSyncBindingByProject", "ImportMappingBySource"},
+		methods: []string{"ImportReplay", "IssueByID", "IssueSyncBindingByID", "ImportMappingBySource"},
 		run:     checkSnapshotReplayPreservesPublishedRevision,
 	},
 	{
@@ -1540,8 +1557,7 @@ var storageScenarios = []scenario{
 	{
 		name: "snapshot replay compatibility options",
 		methods: []string{
-			"EventsByUIDs", "ImportReplay", "IssueSyncBindingByProject",
-			"ListPendingClaimRequests", "ProjectByUID",
+			"EventsByUIDs", "ImportReplay", "ListPendingClaimRequests", "ProjectByUID",
 		},
 		run: checkSnapshotReplayCompatibilityOptions,
 	},

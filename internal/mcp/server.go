@@ -1142,9 +1142,10 @@ type ReadyOutput = issueListOutput[IssueSummary]
 
 // SearchHit adds relevance information to a compact issue.
 type SearchHit struct {
-	Issue     IssueReadSummary `json:"issue"`
-	Score     float64          `json:"score"`
-	MatchedIn []string         `json:"matched_in"`
+	Issue          IssueReadSummary         `json:"issue"`
+	Score          float64                  `json:"score"`
+	MatchedIn      []string                 `json:"matched_in"`
+	MatchedComment *generated.SearchComment `json:"matched_comment,omitempty"`
 }
 
 // SearchOutput reports the effective mode and any semantic fallback.
@@ -1279,15 +1280,29 @@ type MutationOutput struct {
 	PreviousOwner *string         `json:"previous_owner,omitempty"`
 }
 
+// BlockingCycleUndo contains arguments for removing the new link.
+type BlockingCycleUndo struct {
+	Ref             string   `json:"ref" jsonschema:"Issue to edit"`
+	RemoveBlocks    []string `json:"remove_blocks,omitempty" jsonschema:"Issues this issue stops blocking"`
+	RemoveBlockedBy []string `json:"remove_blocked_by,omitempty" jsonschema:"Issues that stop blocking this issue"`
+}
+
+// BlockingCycleSummary starts with the added edge. The last issue blocks the first.
+type BlockingCycleSummary struct {
+	Path []LinkPeerSummary `json:"path"`
+	Undo BlockingCycleUndo `json:"undo" jsonschema:"Arguments for kata_edit to remove the new link"`
+}
+
 // EditOutput preserves every ordered event and applied relationship change.
 type EditOutput struct {
-	Project ProjectIdentity     `json:"project"`
-	Issue   IssueSummary        `json:"issue"`
-	Changed bool                `json:"changed"`
-	Reused  *bool               `json:"reused,omitempty"`
-	Event   *EventSummary       `json:"event,omitempty"`
-	Events  []EventSummary      `json:"events"`
-	Changes *LinkChangesSummary `json:"changes,omitempty"`
+	Project        ProjectIdentity        `json:"project"`
+	Issue          IssueSummary           `json:"issue"`
+	Changed        bool                   `json:"changed"`
+	Reused         *bool                  `json:"reused,omitempty"`
+	Event          *EventSummary          `json:"event,omitempty"`
+	Events         []EventSummary         `json:"events"`
+	Changes        *LinkChangesSummary    `json:"changes,omitempty"`
+	BlockingCycles []BlockingCycleSummary `json:"blocking_cycles,omitempty"`
 }
 
 // CommentOutput reports the appended or reused comment.

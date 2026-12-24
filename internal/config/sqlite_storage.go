@@ -37,7 +37,7 @@ func applySQLiteStorageEnv(cfg *SQLiteStorageConfig) {
 // operations do not depend on unrelated daemon settings.
 func KataSQLiteStorageConfig(ctx context.Context) (SQLiteStorageConfig, error) {
 	_ = ctx
-	storage, err := readStorageConfig()
+	storage, _, err := readStorageConfig()
 	if err != nil {
 		return SQLiteStorageConfig{}, err
 	}

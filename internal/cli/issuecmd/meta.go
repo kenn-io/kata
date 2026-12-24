@@ -8,12 +8,14 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"runtime"
 	"sort"
 	"strconv"
 	"strings"
 
 	"github.com/spf13/cobra"
 
+	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/cli"
 	"go.kenn.io/kata/internal/commentref"
 	"go.kenn.io/kata/internal/metadata"
@@ -374,15 +376,39 @@ func metaAPIError(status int, bs []byte) *cli.Error {
 	return err
 }
 
+func scheduleSomedayHint(cmd *cobra.Command, body []byte, issue metadataclient.MetaIssueWire) ([]byte, error) {
+	if issue.Status == "closed" || issue.Metadata[api.MetadataKeySomeday].Kind() != 't' {
+		return body, nil
+	}
+	commands, err := cli.RetryCommandArgs(cmd, "meta", []string{"unset"}, nil, []string{cmd.Flags().Arg(0), api.MetadataKeySomeday})
+	if err != nil {
+		return body, err
+	}
+	next := commands.POSIX
+	if runtime.GOOS == "windows" {
+		next = commands.PowerShell
+	}
+	return cli.ReportHint(cmd, body, cli.Hint{
+		Code:    api.MetadataKeySomeday,
+		Next:    next,
+		Message: "Someday keeps this issue out of ready even after the scheduled date. To remove the hold, run " + next,
+	})
+}
+
 func printMetaPatch(cmd *cobra.Command, bs []byte, verb, key, requestedProject string) error {
 	mode := cli.CurrentOutputMode()
-	if mode == cli.OutputJSON {
-		var buf bytes.Buffer
-		if err := cli.EmitJSON(&buf, jsontext.Value(bs)); err != nil {
+	if cmd.Name() == "schedule" && verb == "set" {
+		var out metaPatchResponse
+		if err := json.Unmarshal(bs, &out); err != nil {
 			return err
 		}
-		_, err := fmt.Fprint(cmd.OutOrStdout(), buf.String())
-		return err
+		var err error
+		if bs, err = scheduleSomedayHint(cmd, bs, out.Issue); err != nil {
+			return err
+		}
+	}
+	if mode == cli.OutputJSON {
+		return cli.EmitJSON(cmd.OutOrStdout(), jsontext.Value(bs))
 	}
 	display, rev, changed, err := metaPatchForOutput(cmd, bs, requestedProject)
 	if err != nil {

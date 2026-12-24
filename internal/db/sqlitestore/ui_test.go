@@ -174,6 +174,13 @@ func TestUISnapshotReadyAssignmentExpiryContract(t *testing.T) {
 	})
 }
 
+func TestUIReferenceSearchContract(t *testing.T) {
+	t.Parallel()
+	dbtest.RunUIReferenceSearchContract(t, func(t *testing.T) db.Storage {
+		return openUIStore(t)
+	})
+}
+
 func TestUISnapshotCollectionContract(t *testing.T) {
 	t.Parallel()
 	dbtest.RunUISnapshotCollectionContract(t, func(t *testing.T) db.Storage {

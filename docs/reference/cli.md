@@ -1,7 +1,7 @@
 ---
 title: CLI reference
 description: Reference Kata's command-line flags, issue relationships, output modes, and administration workflows.
-last_edited: 2026-12-23
+last_edited: 2026-12-24
 ---
 
 # CLI reference
@@ -87,7 +87,7 @@ Kata writes errors to stderr in your selected output mode.
 | --- | --- |
 | 0 | Success, including an empty `next` result. |
 | 1 | Internal error. |
-| 2 | Usage error. |
+| 2 | Usage error, including extra words after a command that takes none. |
 | 3 | Validation error. |
 | 4 | Not found. |
 | 5 | Conflict. |
@@ -117,7 +117,7 @@ project Kata looked up in `error.data`. For an unattached Git remote,
 
 ```sh
 kata init [--project <name>] [--with-agents [--agent-mode cli|mcp]] [--with-hooks] [--with-codex-hooks]
-kata init [--replace | --reassign]
+kata init [--replace] [--reassign]
 ```
 
 `kata init` writes a secret-free `.kata.toml` binding for your current
@@ -126,6 +126,22 @@ from the git remote, pass `--project`.
 With `--workspace <dir>`, init refuses when the binding it would change lies
 outside `<dir>`: an enclosing folder's `.kata.toml`, or a `<dir>/.kata.toml`
 symlink to a file elsewhere.
+
+To move a workspace to another project, pass `--project <name>` with the flags
+for what's already bound:
+
+- `--replace` lets init change the project name in `.kata.toml`. On its own, it
+  fails if the workspace's Git remote or local path is attached to another
+  project.
+- `--reassign` moves that Git remote or local path to the named project. On its
+  own, it fails if `.kata.toml` names another project. Clones and worktrees with
+  the same Git remote that use the same Kata database all move together, even if
+  their `.kata.toml` still names the old project, so you can't split them this
+  way.
+
+If both are bound to the old project, pass both flags. Existing tasks stay in
+the old project. See the
+[split example](../guide/workspaces-projects.md#initialize).
 
 When a command that changes data runs in a folder Kata hasn't linked yet, and
 you're at a terminal, Kata asks `No Kata project here. Run kata init now? [y/N]`
@@ -952,7 +968,10 @@ Use `kata brief abc4 --agent` to hand an issue to someone without the
 conversation history. It adds the parent specification, blocker status and
 owners, related titles, a [reading list](metadata.md#reading-lists), and
 close and handoff guidance to the issue. It follows links one level and
-marks failed lookups as `unavailable`. It never changes the issue.
+marks failed lookups as `unavailable`. If `context.paths` or `context.urls`
+isn't an array of strings, the brief leaves that list out and prints a
+`warning=` row naming the key; with `--json`, the message is in
+`context.warnings`. It never changes the issue.
 
 With `--json`, the usual `show` fields stay at the top level. The extra
 `context` object identifies open findings by comment UID. These are root
@@ -1275,6 +1294,12 @@ kata edit <issue-ref> \
 `--body`, `--body-file`, and `--body-stdin` are mutually exclusive; pass at
 most one. An empty file or stdin is rejected; pass `--body ""` to clear the body.
 
+On `kata create`, `kata edit`, `kata comment`, and `kata comment edit`,
+`--body-file` and `--body-stdin` accept only UTF-8 text. In Windows PowerShell
+5.1, `>` writes UTF-16, so convert that file to UTF-8 first. Pass the converted
+file with `--body-file`, because piping it in PowerShell 5.1 replaces non-ASCII
+characters with `?`.
+
 Use `--expected-content-revision N` with the `content_revision` from `kata show --json`, or the `Content-Revision:` line from `kata show --agent` (omitted when an older daemon sends none), to prevent overwriting a newer title or body. Zero is valid. A stale revision rejects the entire edit; omitting the flag leaves the edit unconditional. This guard requires daemon API 0.53.0 or newer. A stale revision returns `revision_conflict` (exit 6); re-read and compare before retrying, since a previous attempt may have succeeded even if its response was lost.
 
 `--owner` makes a timed claim permanent, even if the owner is unchanged. To
@@ -1289,6 +1314,30 @@ echoes link refs as you supplied them; for example, a ULID input echoes the
 ULID. Adding a link to an archived project fails with a hint to unarchive the
 project first. The `--remove-*` flags work against archived or soft-deleted
 peers.
+
+If a new `--blocks` or `--blocked-by` link completes a cycle of open issues
+that you can see, the edit still succeeds. None of those issues can become
+ready until the cycle is broken. Kata prints the cycle and an undo command on
+stderr. Keep the link if the cycle is intentional. If the check fails or takes
+more than one second, Kata prints no warning.
+
+The undo command names the project, uses both issues' ULIDs, and keeps explicit
+`--as` and `--teammate` flags, including `--teammate=`. If the `--as` value
+contains a control character, Kata shows the cycle without the command. A
+mounted host can require access to all projects to remove a link.
+
+`--quiet` hides the hint on stderr. JSON output, with or without `--quiet`,
+instead includes `blocking_cycles` and a `blocking_cycle` entry in `hints` for
+each cycle.
+
+If a follow-up `--comment` fails, the edit remains committed. Kata prints the
+error, with any cycle hint, instead of the edit result. `--quiet` hides that
+hint except in JSON output. If the comment response was interrupted, check the
+issue for the comment before retrying.
+
+MCP's `kata_edit` returns `blocking_cycles` only for cycles entirely within the
+server's startup scope. The web UI and TUI do not show this hint. Direct link
+creation (`POST …/links`), issue creation, and imports do not check for cycles.
 
 ### Move between projects
 
@@ -1560,6 +1609,16 @@ JSON output includes a `parent_ready` entry in `hints`; `--quiet` hides the
 stderr hint. Kata leaves the parent open. The web UI, TUI, and MCP do not
 display this hint.
 
+Closing an issue with `--duplicate-of` or `--superseded-by` can leave issues it
+blocked with no open blocker while the replacement is still open. Kata prints a
+hint on stderr that names each one and the replacement. The close does not make
+the issue wait for the replacement. Add that link yourself if the issue still
+depends on the work and the link won't create a cycle. `--dry-run` prints the
+same hints before you close. JSON output includes a `dependent_unblocked` entry
+in `hints` for each issue; `--quiet` hides the stderr hints. An exact retry with
+the same `--idempotency-key` prints no hint. The web UI, TUI, and MCP don't show
+this hint.
+
 Other close reasons and verification flags:
 
 ```sh
@@ -1788,6 +1847,11 @@ kata meta set abc4 notify_on_unblock true --json-value
 kata meta unset abc4 someday
 ```
 
+A scheduled date leaves the Someday hold in place. Even after the date
+arrives, the issue stays out of `ready` and `next`. When you set a date
+with `kata schedule` or `kata notify --follow-up`, human, agent, and JSON
+output show how to remove an active hold with `kata meta unset <ref> someday`.
+
 For all reserved and standard keys, see the
 [metadata conventions](metadata.md).
 
@@ -1799,7 +1863,11 @@ Starting a recurrence rewrites the issue's `scheduled_on` to the first
 occurrence, so a future date takes the issue out of `ready` until then. The
 command prints the issue's `scheduled_on` and `timezone` along with the rule as
 it now stands. The recurrence template copies the issue's title, body, priority,
-and labels, and never its owner or metadata. The issue keeps its `work.attention`
+labels, and checklist, with every checklist item unticked, and never its owner or
+other metadata. Later edits to an issue's checklist don't change the template. To
+change the template's checklist, open the repeating-tasks count in the web UI's
+project header, then **Edit > More options > Metadata**.
+The issue keeps its `work.attention`
 and `work.pr_state` even when Kata no longer accepts those values. New occurrences
 omit unsupported values for these keys, but the template keeps them.
 If the issue already belongs to a
@@ -2057,7 +2125,7 @@ harness integration contract, see
 
 ```sh
 kata wait <ref> [<ref>...] [--until closed|attention|needs-human|stuck|reply] \
-  [--timeout <dur>] [--any|--all] [--poll-interval <dur>]
+  [--timeout <dur>] [--any|--all] [--poll-interval <dur>] [--recheck]
 ```
 
 `kata wait` is a read-only blocking wait that defaults to `--until closed` and
@@ -2070,9 +2138,35 @@ with `--any`. When you wait on several issues, the first state check names
 any missing refs in the error. With `--any`, that check succeeds if another
 issue already meets the condition.
 
+By default, Kata remembers each ref's first match and doesn't read that ref
+again. If an issue closes and then reopens while you wait on others, it still
+counts as closed. Pass `--recheck` to reread matched refs on every poll. With
+`--all`, the wait then succeeds only when every ref matches in the same pass.
+
+Kata reads refs one at a time, so `--recheck` misses a change made after a
+ref's read, even in the pass that succeeds. Matched refs print when the wait
+succeeds or times out, instead of as they match.
+
 `--until reply` waits for your notification slot to change after the first
 successful poll, using any existing request as the baseline. `KATA_INBOX_USER`
 selects the inbox address; otherwise, Kata uses your actor and teammate.
+
+The wait also returns when someone answers a request you sent on that issue with
+`notify --re` while another request fills your slot. The other request stays in
+your inbox, and `kata inbox` doesn't list the answer. Upgrade the daemon that
+saves the reply too; an older one doesn't record the answer for the wait.
+
+When `reason` is `reply`, `--json` and `--agent` output say what woke the wait:
+
+| What happened | Fields |
+| --- | --- |
+| Someone replied to a comment | `from`, `kind` (`reply`, `confirm`, `refute`, or `supersede`), and `re`, the UID of their reply |
+| Someone sent you a request | `from`, plus `re` if the request names a comment |
+| A scheduled date or deadline arrived, or an issue with `notify_on_unblock` set has no open blockers left | `automatic` is `scheduled_on`, `deadline_on`, or `unblocked`, respectively |
+| Your slot was cleared | `cleared` is `true` |
+
+`teammate` appears when the sender has one. An answer saved before the wait's
+first check doesn't wake it, so check the issue's comments before waiting again.
 
 Both duration flags require an explicit unit in Go duration syntax, such as
 `30s`, `5m`, or `1h30m`. Kata rejects a bare number as ambiguous and suggests
@@ -2120,8 +2214,7 @@ same way for `next` as for `ready`, and `--unowned` and `--owner` are mutually
 exclusive. `next --all` searches all non-archived projects and composes with the
 scoped filters like `ready --all`, though you cannot combine it with
 `--project`. `next` has no `--limit` flag because it always returns zero or one
-result. Because there is no summary or footer to suppress, `--quiet` does not
-change either the selected record or the empty result.
+result. Unless you pass `--claim`, `--quiet` does not change the output.
 
 Compact output contains either exactly one selected issue or a successful empty
 result. Human mode prints one ready-style row or `No ready issues.`, agent mode
@@ -2131,6 +2224,42 @@ prints one `OK next ...` record or `OK next found=false`, and JSON returns
 `example-project#abc4` reference. To display the selected issue with the same
 detail and sections as `kata show`, pass `--full`. An empty `next --full` result
 uses the same successful empty output as compact mode.
+
+### Claim the next ready issue
+
+```sh
+kata next --claim --ttl 2h --label bug --idempotency-key run-17 --json
+```
+
+`--claim` picks the next ready issue that has no owner and assigns it to you in
+the same step, so two agents can't take the same issue. `--ttl` is required and
+sets how long you keep the issue, from 1 minute to 24 hours. You can filter with
+`--label` and `--no-label`, but you can't combine `--claim` with `--owner`,
+`--all`, or `--full`.
+
+`--claim` needs daemon API 0.157.0 or newer. It fails on a spoke, which holds a
+synced copy of a hub's project, so run it on the hub.
+
+If you don't get a reply, run the command again with the same options and the
+same `--idempotency-key` to get the same issue. Without a key, running it again
+can claim a second issue. If no issue was ready, the key stays unused and you can
+send it again. Purging the issue also removes its key, so the same key can then
+claim another issue.
+
+JSON and agent output add two fields:
+
+- `changed` is `true` if this command assigned the issue.
+- `held` is `true` if the issue is open, your actor name owns it, and that
+  ownership hasn't expired. Start work only when it is `true`.
+
+Otherwise, a retry prints the issue with `held` set to `false` and exits with a
+conflict error. `held` compares actor names, not claims: a retry also reports
+`true` if the issue was released or expired and then claimed again under your
+actor name. If concurrent runs need to tell their claims apart, give each run a
+different actor name with `--as`.
+
+If no issue is ready, the command still succeeds. With `--quiet`, it prints only
+the issue's reference, and prints nothing if you don't hold an issue.
 
 ## External sync
 
@@ -2149,7 +2278,7 @@ kata sync <provider> publish abc4 --resolve-not-created --attempt <attempt-uid> 
 
 `<provider>` is `github`, `notion`, `linear`, `plane`, `ticktick`, `todoist`,
 or `twenty`. Publish sends only the initial title and body of an open native
-issue through that project's existing enabled binding. Archived projects,
+issue through the enabled binding for the named provider. Archived projects,
 federation spokes, conflicting external ownership, and a mismatched provider
 are rejected. The daemon keeps credentials; browser local-web authority cannot
 administer integrations or publish issues.
@@ -2186,8 +2315,10 @@ setup or preflight failure reports a generic binding/access hint.
 
 Kata records an attempt before sending a create. Once dispatch begins, it never
 automatically repeats the create, even after a timeout, restart, malformed
-response, or server error. An unresolved attempt blocks ordinary import and
-identity-changing operations until recovery. `status` exposes only the attempt
+response, or server error. A project can have one unresolved publication at a
+time across all providers. An unresolved publication blocks ordinary import
+from its source and identity-changing operations until recovery. `status`
+exposes only the attempt
 UID, issue UID, provider, and phase. `dispatching` means the create may or may
 not have reached the provider; `created` means Kata holds a confirmed remote
 identity. Neither exposes issue content.
@@ -2511,7 +2642,8 @@ runs a reconciliation pass immediately instead of waiting for the daemon's
 workers.
 
 `pause` stops reconciliation with an optional operator-visible reason, and
-`resume` validates the binding before restarting reconciliation. When a mapped
+`resume` validates the binding before restarting reconciliation. The bridge then
+syncs on the daemon's next pass, which runs every 30 seconds. When a mapped
 field has changed on both sides, use `resolve-field` to pick the winning side
 explicitly. When outbound comment delivery is uncertain, use `resolve-comment`
 to adopt the exact external comment ID that was published, retry publication, or
@@ -3409,7 +3541,9 @@ kata import --source-format beads
 ```
 
 Run `kata export` on the daemon host. It reads storage directly and refuses
-`--daemon`, workspace profile selections, and remote daemon targets.
+`--daemon`, workspace profile selections, and remote daemon targets. To export
+every project, omit `--project`; an empty value, as from an unset shell
+variable, is refused.
 
 If `active_daemon` selects a local profile, specify the database with
 `KATA_DSN` or the legacy `KATA_DB`. Export uses the caller's environment and
@@ -3512,7 +3646,8 @@ does not broaden their issue grant.
 
 For an expiring ordinary account credential, you can set `--expires-in 4h`
 without `--issue`. It keeps its normal account authority until it expires. To
-create a non-expiring ordinary credential, omit the flag.
+create a non-expiring ordinary credential, omit the flag. Kata refuses an empty
+`--expires-in`, `--issue`, or `--token-file`, as from an unset shell variable.
 
 When you create an issue-scoped credential, you must pass `--issue`,
 `--expires-in`, and `--token-file` together. `--expires-in` accepts a positive

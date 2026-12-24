@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"os/exec"
+	"strconv"
 	"strings"
 	"time"
 
@@ -33,7 +34,6 @@ type beadsIssue struct {
 	Status       string            `json:"status"`
 	Priority     int               `json:"priority"`
 	IssueType    string            `json:"issue_type"`
-	Owner        string            `json:"owner"`
 	Assignee     string            `json:"assignee"`
 	CreatedAt    time.Time         `json:"created_at"`
 	CreatedBy    string            `json:"created_by"`
@@ -87,9 +87,10 @@ func (c *beadsComment) UnmarshalJSON(data []byte) error {
 }
 
 type beadsImportRequest struct {
-	Actor  string                  `json:"actor"`
-	Source string                  `json:"source"`
-	Items  []beadsImportIssueInput `json:"items"`
+	skippedExternalDependencies int
+	Actor                       string                  `json:"actor"`
+	Source                      string                  `json:"source"`
+	Items                       []beadsImportIssueInput `json:"items"`
 }
 
 type beadsImportIssueInput struct {
@@ -177,7 +178,7 @@ func runBeadsImport(cmd *cobra.Command) error {
 	if err := cli.ExternalCLIResponseError(response.StatusCode, response.Body, callErr); err != nil {
 		return err
 	}
-	return printBeadsImportResult(cmd, response.Body, projectID)
+	return printBeadsImportResult(cmd, response.Body, projectID, req.skippedExternalDependencies)
 }
 
 func collectBeadsImportRequest(ctx context.Context, workspace, actor string) (beadsImportRequest, error) {
@@ -280,9 +281,13 @@ func beadsInitRequiredError() error {
 	return &cli.Error{Message: "run kata init first", Kind: cli.KindValidation, ExitCode: cli.ExitValidation}
 }
 
-func printBeadsImportResult(cmd *cobra.Command, bs []byte, projectID int64) error {
+func printBeadsImportResult(cmd *cobra.Command, bs []byte, projectID int64, skipped int) error {
 	if cli.CurrentOutputMode() == cli.OutputJSON {
-		_, err := cmd.OutOrStdout().Write(bs)
+		out, err := withSkippedExternalDependencies(bs, skipped)
+		if err != nil {
+			return err
+		}
+		_, err = cmd.OutOrStdout().Write(out)
 		return err
 	}
 	if cli.Flags.Quiet {
@@ -292,16 +297,34 @@ func printBeadsImportResult(cmd *cobra.Command, bs []byte, projectID int64) erro
 	if err := json.Unmarshal(bs, &summary); err != nil {
 		return err
 	}
+	format, label := "imported beads: created %d, updated %d, unchanged %d, comments %d, links %d", ", skipped external dependencies "
+	args := []any{summary.Created, summary.Updated, summary.Unchanged, summary.Comments, summary.Links}
 	if cli.CurrentOutputMode() == cli.OutputAgent {
-		_, err := fmt.Fprintf(cmd.OutOrStdout(),
-			"OK import source_format=beads project=%d created=%d updated=%d unchanged=%d comments=%d links=%d\n",
-			projectID, summary.Created, summary.Updated, summary.Unchanged, summary.Comments, summary.Links)
-		return err
+		format = "OK import source_format=beads project=%d created=%d updated=%d unchanged=%d comments=%d links=%d"
+		label, args = " skipped_external_dependencies=", append([]any{projectID}, args...)
 	}
-	_, err := fmt.Fprintf(cmd.OutOrStdout(),
-		"imported beads: created %d, updated %d, unchanged %d, comments %d, links %d\n",
-		summary.Created, summary.Updated, summary.Unchanged, summary.Comments, summary.Links)
+	if skipped > 0 {
+		format += label + strconv.Itoa(skipped)
+	}
+	_, err := fmt.Fprintf(cmd.OutOrStdout(), format+"\n", args...)
 	return err
+}
+
+// withSkippedExternalDependencies adds a non-zero skip count to the import response.
+func withSkippedExternalDependencies(bs []byte, skipped int) ([]byte, error) {
+	if skipped <= 0 {
+		return bs, nil
+	}
+	var result map[string]jsontext.Value
+	if err := json.Unmarshal(bs, &result); err != nil {
+		return nil, err
+	}
+	if result == nil {
+		result = map[string]jsontext.Value{}
+	}
+	result["skipped_external_dependencies"] = jsontext.Value(strconv.Itoa(skipped))
+	encoded, err := json.Marshal(result, json.Deterministic(true))
+	return append(encoded, '\n'), err
 }
 
 func parseBeadsExport(r io.Reader) ([]beadsIssue, error) {
@@ -383,13 +406,6 @@ func buildBeadsImportRequest(r io.Reader, comments map[string][]beadsComment, ac
 			labels = importlabels.AppendNormalized(labels, seenLabels, label)
 		}
 
-		var owner *string
-		for _, candidate := range []string{b.Owner, b.Assignee} {
-			if trimmed := strings.TrimSpace(candidate); trimmed != "" {
-				owner = &trimmed
-				break
-			}
-		}
 		author := strings.TrimSpace(b.CreatedBy)
 		if author == "" {
 			author = actor
@@ -419,7 +435,7 @@ func buildBeadsImportRequest(r io.Reader, comments map[string][]beadsComment, ac
 			Title:        b.Title,
 			Body:         strings.TrimRight(b.Description, "\n") + beadsFooter(b, commentCount),
 			Author:       author,
-			Owner:        owner,
+			Owner:        cli.OptionalString(strings.TrimSpace(b.Assignee)),
 			Priority:     mapBeadsPriority(b.Priority),
 			Status:       status,
 			ClosedReason: closedReason,
@@ -448,9 +464,14 @@ func buildBeadsImportRequest(r io.Reader, comments map[string][]beadsComment, ac
 		indexByID[b.ID] = len(req.Items) - 1
 	}
 
-	for _, b := range issues {
+	for i, b := range issues {
 		for _, dep := range b.Dependencies {
 			if strings.TrimSpace(dep.DependsOnID) == "" {
+				continue
+			}
+			if strings.HasPrefix(dep.DependsOnID, "external:") {
+				req.Items[i].Body += "beads_external_dependency: " + dep.DependsOnID + "\n"
+				req.skippedExternalDependencies++
 				continue
 			}
 			idx, ok := indexByID[dep.DependsOnID]

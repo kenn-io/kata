@@ -7,6 +7,7 @@
     RadioGroup,
     SelectDropdown,
   } from '@kenn-io/kit-ui'
+  import { validISODate } from '../lib/kata/dates'
   import type {
     KataCreateRecurrenceInput,
     KataPatchRecurrenceInput,
@@ -149,7 +150,7 @@
   // --- Prefill --------------------------------------------------
   // Runs once at component instantiation. Mutates the $state vars
   // declared above so the form reflects the incoming Recurrence, or in
-  // create mode the task it starts from (never its metadata).
+  // create mode the task it starts from (including its reset checklist).
   // Must run AFTER all `let X = $state(...)` declarations and BEFORE
   // the first `$derived` that reads them. We read `mode` (a prop)
   // directly here rather than `baselineRecurrence` (a $state) to
@@ -168,6 +169,10 @@
     owner = task.owner ?? ''
     priority = task.priority ?? null
     labelsText = (task.labels ?? []).join(', ')
+    if (task.checklist?.length) {
+      const checklist = task.checklist.map((item) => ({ ...item, done: false }))
+      metadataText = JSON.stringify({ checklist }, null, 2)
+    }
   }
 
   function applyRecurrenceToForm(rec: KataRecurrence): void {
@@ -564,6 +569,9 @@
     return WEEKDAY_LONG[d as Weekday] ?? d
   }
   function initialDtstart(): string {
+    if (mode.kind === 'create' && mode.initialStartDate && validISODate(mode.initialStartDate)) {
+      return mode.initialStartDate
+    }
     const today = new Date()
     const y = today.getFullYear()
     const m = String(today.getMonth() + 1).padStart(2, '0')

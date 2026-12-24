@@ -262,8 +262,19 @@ OK search count=1 query="auth redirect duplicates" mode=hybrid
 ```
 
 Search rows append owner, priority, revision, and a body excerpt when present.
-Each excerpt is at most 160 characters and centers the first query match when
+The body `excerpt` is at most 160 characters and centers the first query match when
 possible, folding case and diacritics the same way lexical search does.
+
+When only comments match the words locally, even if the issue also matches by meaning, the row gives
+the same comment handle as `kata show` and up to 160 characters of plain
+text from the newest matching comment. The excerpt starts at the beginning
+when it can’t locate the term. Terms spread across comments still give one row with the original body excerpt.
+
+```text
+OK search count=1 query=zephyr mode=lexical complete=true
+- issue=abc4 score=1.20 status=open matched=comments title="Packing list" revision=2 excerpt="Order blue boxes" comment=c:7xk2qd comment_excerpt="Use amber crates for the zephyr batch"
+```
+
 `kata show <ref> --agent` remains the complete record and prints `Revision:`
 after `Priority:`, while list rows append revision after title. Existing fields
 keep their names, positions, and meanings, so `agent_format` stays `1`. A
@@ -490,7 +501,10 @@ Hint: kata show --comment last --agent -- example-project#abc4 prints the issue'
 ```
 
 `bytes` is the comment's stored size and `excerpt` its first 80 bytes. Replies
-add `reply_kind` and `reply_to`. A harness that keeps only the start and end of
+add `reply_kind` and `reply_to`. Edited comments include `edited_at`. Replies
+include `target_edited=true` only when the target changed after the reply.
+
+A harness that keeps only the start and end of
 a long output keeps the index at the start, unless the description alone fills
 that part, and the newest comments at the end (in `kata brief --agent` the
 brief context follows them, so the index is what lists them). Read a comment it dropped with

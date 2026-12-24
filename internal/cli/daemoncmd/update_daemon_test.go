@@ -30,29 +30,10 @@ import (
 	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/cli"
 	"go.kenn.io/kata/internal/cli/clitest"
-	"go.kenn.io/kata/internal/cli/realdaemon"
 	"go.kenn.io/kata/internal/client"
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/daemonruntime"
 )
-
-func copyTestExecutable(t *testing.T, srcPath, dstPath string) {
-	t.Helper()
-	src, err := os.Open(srcPath) //nolint:gosec // G304: srcPath is a test-built binary in a temporary directory.
-	require.NoError(t, err)
-	defer func() {
-		if err := src.Close(); err != nil {
-			t.Errorf("close source binary: %v", err)
-		}
-	}()
-
-	dst, err := os.OpenFile(dstPath, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o755) //nolint:gosec // G304: dstPath is a test-owned temporary executable.
-	require.NoError(t, err)
-	_, copyErr := io.Copy(dst, src)
-	closeErr := dst.Close()
-	require.NoError(t, copyErr)
-	require.NoError(t, closeErr)
-}
 
 type daemonLifecycleFixture struct {
 	binary, cli, home string
@@ -64,28 +45,9 @@ type daemonLifecycleFixture struct {
 func daemonLifecycle(t *testing.T) func(*testing.T, string) *daemonLifecycleFixture {
 	t.Helper()
 	if testing.Short() {
-		t.Skip("builds and runs isolated daemon binaries")
+		t.Skip("runs isolated daemons")
 	}
-	// Build before the child environment clears GOFLAGS, so these builds reuse
-	// the package cache and run from the module directory.
-	moduleDir, err := os.Getwd()
-	require.NoError(t, err)
-	source := filepath.Join(moduleDir, "..", "..", "..", "internal", "config", "daemon_config.go")
-	contents, err := os.ReadFile(source) //nolint:gosec // test-owned source overlay
-	require.NoError(t, err)
-	overlaySource := filepath.Join(t.TempDir(), "daemon_config.go")
-	contents = bytes.Replace(contents, []byte("type DaemonConfig struct {"), []byte("type DaemonConfig struct {\n FutureSetting string `toml:\"future_setting\"`"), 1)
-	require.NoError(t, os.WriteFile(overlaySource, contents, 0600)) //nolint:gosec // G703: source overlay lives in a test-owned temporary directory
-	overlay, err := json.Marshal(map[string]any{"Replace": map[string]string{source: overlaySource}})
-	require.NoError(t, err)
-	overlayPath := filepath.Join(t.TempDir(), "overlay.json")
-	require.NoError(t, os.WriteFile(overlayPath, overlay, 0600))
-	binaries := map[string]string{
-		"v0.1.0": realdaemon.KataTestBinary(t),
-		// The fixture tag keeps the settings helper from finding an embedding
-		// service on the host.
-		"v0.2.0": realdaemon.TestBinary(t, "kata-v0.2.0-future-setting", "-buildvcs=false", "-tags=kata_browser_fixture", "-overlay="+overlayPath, "-ldflags", "-X go.kenn.io/kata/internal/version.Version=v0.2.0", "go.kenn.io/kata/cmd/kata"),
-	}
+	newKata := installKata(t, filepath.Join(t.TempDir(), "kata"), newRelease)
 	childEnv := daemonLifecycleEnvironment(t)
 	workspace := t.TempDir()
 	t.Chdir(workspace)
@@ -94,18 +56,11 @@ func daemonLifecycle(t *testing.T) func(*testing.T, string) *daemonLifecycleFixt
 		clitest.ResetFlags(t)
 		home, err := config.KataHome()
 		require.NoError(t, err)
-		binary := filepath.Join(t.TempDir(), "kata")
-		if runtime.GOOS == "windows" {
-			binary += ".exe"
-		}
-		// This is a fresh test path, so a direct copy is enough. Keep the
-		// staged replacement exercised by fake.install below, where the
-		// existing daemon binary really must be replaced.
-		original := binaries["v0.1.0"]
+		release := oldRelease
 		if scenario == "settings helper exit" {
-			original = binaries["v0.2.0"]
+			release = newRelease
 		}
-		copyTestExecutable(t, original, binary)
+		binary := installKata(t, filepath.Join(t.TempDir(), "kata"), release)
 		env := append(append([]string(nil), childEnv...), "KATA_HOME="+home, "KATA_DB="+filepath.Join(home, "kata.db"), "KATA_WORKSPACE="+workspace, "KATA_AUTHOR=user-a")
 		if scenario == "settings helper exit" {
 			env = append(env, "HOME="+home, "USERPROFILE="+home)
@@ -149,7 +104,7 @@ func daemonLifecycle(t *testing.T) func(*testing.T, string) *daemonLifecycleFixt
 		}
 		t.Cleanup(func() {
 			// t.Context() is already canceled when cleanup runs.
-			stop := exec.CommandContext(context.WithoutCancel(t.Context()), binaries["v0.2.0"], "daemon", "stop") //nolint:gosec // test-owned binary
+			stop := exec.CommandContext(context.WithoutCancel(t.Context()), newKata, "daemon", "stop") //nolint:gosec // test-owned binary
 			stop.Env = env
 			output, err := stop.CombinedOutput()
 			assert.NoError(t, err, "%s", output)
@@ -182,7 +137,7 @@ func daemonLifecycle(t *testing.T) func(*testing.T, string) *daemonLifecycleFixt
 			})
 			require.Eventually(t, func() bool { return record().PID != 0 }, 10*time.Second, 20*time.Millisecond) //nolint:kennlint // sleeptest: external daemon readiness is published through its runtime record
 		}
-		return &daemonLifecycleFixture{binary: binary, cli: binaries["v0.2.0"], home: home, env: env, store: store, record: record}
+		return &daemonLifecycleFixture{binary: binary, cli: newKata, home: home, env: env, store: store, record: record}
 	}
 }
 
@@ -305,12 +260,12 @@ func testUpdateInstallDaemonLifecycle(t *testing.T, fixture func(*testing.T, str
 			installed := f.binary
 			if scenario == "second installation" || scenario == "signal-only second installation" {
 				installed = filepath.Join(t.TempDir(), filepath.Base(f.binary))
-				copyTestExecutable(t, f.binary, installed)
+				installKata(t, installed, oldRelease)
 			}
 			updater := installed
 			if scenario == "renamed updater" {
 				updater = filepath.Join(filepath.Dir(installed), "kata-preview"+filepath.Ext(installed))
-				copyTestExecutable(t, installed, updater)
+				installKata(t, updater, oldRelease)
 			}
 			stubDaemonExecutable(t, func() (string, error) { return updater, nil })
 			if strings.HasPrefix(scenario, "signal-only") {
@@ -339,7 +294,7 @@ func testUpdateInstallDaemonLifecycle(t *testing.T, fixture func(*testing.T, str
 				if err := selfupdate.InstallBinary(f.cli, destination); err != nil {
 					return err
 				}
-				return nil
+				return setRelease(destination, newRelease)
 			}
 			if scenario == "check only" || scenario == "cancelled" {
 				if scenario == "check only" {
@@ -467,12 +422,20 @@ func testDaemonRestartLifecycle(t *testing.T, fixture func(*testing.T, string) *
 			if strings.Contains(scenario, "during drain") {
 				release := filepath.Join(f.home, "hook-release")
 				t.Cleanup(func() { _ = os.WriteFile(release, nil, 0600) })
-				for _, args := range [][]string{{"init", "--project", "example/project"}, {"create", "hold restart drain", "--json"}} {
-					command := exec.CommandContext(t.Context(), f.binary, args...) //nolint:gosec // test-built executable
-					command.Env = f.env
-					output, err := command.CombinedOutput()
-					require.NoError(t, err, "%s", output)
+				httpClient, baseURL := client.LocalHTTPClient(before.Endpoint().ConfigAddress())
+				post := func(path, body string) []byte {
+					status, response, err := clitest.HTTPDoJSONHeaders(t.Context(), httpClient, http.MethodPost, baseURL+path, json.RawMessage(body), map[string]string{"Authorization": "Bearer fixture-token"})
+					require.NoError(t, err)
+					require.Less(t, status, 300, "%s", response)
+					return response
 				}
+				var created struct {
+					Project struct {
+						ID int64 `json:"id"`
+					} `json:"project"`
+				}
+				require.NoError(t, json.Unmarshal(post("/api/v1/projects", `{"name":"example/project","actor":"user-a"}`), &created))
+				post(fmt.Sprintf("/api/v1/projects/%d/issues", created.Project.ID), `{"title":"hold restart drain","actor":"user-a"}`)
 				require.Eventually(t, func() bool { //nolint:kennlint // sleeptest: the real hook reports it has started
 					_, err := os.Stat(filepath.Join(f.home, "hook-ready"))
 					return err == nil
@@ -571,7 +534,7 @@ func testDaemonRestartLifecycle(t *testing.T, fixture func(*testing.T, string) *
 				if runtime.GOOS != "windows" {
 					require.NoError(t, os.Remove(f.binary))
 				}
-				require.NoError(t, os.WriteFile(filepath.Join(f.home, "config.toml"), []byte("future_setting = 'accepted'\n"), 0600))
+				require.NoError(t, os.WriteFile(filepath.Join(f.home, "config.toml"), []byte(newReleaseConfig), 0600))
 			}
 			args := []string{"--json"}
 			if scenario == "new config" {

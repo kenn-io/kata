@@ -1,7 +1,6 @@
 package issuecmd
 
 import (
-	"bytes"
 	"context"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
@@ -311,16 +310,27 @@ func recurrenceConflict(ctx context.Context, api *kataclient.Client, pid int64, 
 }
 
 func printScheduleRepeat(cmd *cobra.Command, r scheduleRepeatResult, issue metadataclient.MetaIssueWire) error {
-	out := cmd.OutOrStdout()
-	switch cli.CurrentOutputMode() {
-	case cli.OutputJSON:
-		r.Recurrence = recurrenceForJSON(r.Recurrence, issue)
-		var buf bytes.Buffer
-		if err := cli.EmitJSON(&buf, r); err != nil {
+	mode := cli.CurrentOutputMode()
+	var body []byte
+	var err error
+	if mode == cli.OutputJSON {
+		jsonResult := r
+		jsonResult.Recurrence = recurrenceForJSON(r.Recurrence, issue)
+		body, err = json.Marshal(jsonResult)
+		if err != nil {
 			return err
 		}
-		_, err := fmt.Fprint(out, buf.String())
-		return err
+	}
+	if r.Action == repeatStarted {
+		body, err = scheduleSomedayHint(cmd, body, issue)
+		if err != nil {
+			return err
+		}
+	}
+	out := cmd.OutOrStdout()
+	switch mode {
+	case cli.OutputJSON:
+		return cli.EmitJSON(out, jsontext.Value(body))
 	case cli.OutputAgent:
 		if cli.Flags.Quiet {
 			return nil
@@ -367,7 +377,7 @@ func printScheduleRepeat(cmd *cobra.Command, r scheduleRepeatResult, issue metad
 	if r.Recurrence == nil {
 		return nil
 	}
-	_, err := fmt.Fprintln(out, recurrenceLine(r.Recurrence, issue.UID, issue.Status, issue.ClosedReason))
+	_, err = fmt.Fprintln(out, recurrenceLine(r.Recurrence, issue.UID, issue.Status, issue.ClosedReason))
 	return err
 }
 

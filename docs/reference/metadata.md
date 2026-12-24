@@ -58,6 +58,10 @@ kata meta set abc4 context.urls '["https://example.com/spec"]' --json-value
 whether each path exists. Paths for another project, paths outside that
 workspace, and paths it cannot check have unknown existence. Neither client downloads URLs.
 
+If either value isn't an array of strings, `kata brief` and the MCP
+`kata_brief` tool leave that list out, add a warning naming the key, and still
+return the rest of the brief.
+
 ## Reserved keys vs opaque pass-through
 
 The daemon validates reserved keys by type when you write them and rejects
@@ -351,6 +355,11 @@ key starts with `notify.` followed by the unpadded base64url encoding of the
 trimmed, case-sensitive recipient handle. Its value is an object containing
 `from` and `message` strings, plus an optional `teammate` string identifying
 the sender participant. These keys remain opaque to the daemon.
+
+If a recipient's own request is answered while another request fills their key,
+Kata saves a link to the answer under the same key plus `.answer`, for
+`kata wait --until reply` to read. A later answer replaces it. `kata inbox`
+doesn't list it, and `--clear` doesn't remove it.
 
 To read requests on open issues in the selected project, run
 `kata inbox --for <actor>[/<teammate>]`. Add `--all` to read across the

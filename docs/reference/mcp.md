@@ -1,7 +1,7 @@
 ---
 title: Model Context Protocol server
 description: Configure Kata's MCP server and use its typed issue, administration, and event tools.
-last_edited: 2026-12-22
+last_edited: 2026-12-23
 ---
 
 # Model Context Protocol server
@@ -511,6 +511,8 @@ supersede reply among the returned comments,
 [reading lists](metadata.md#reading-lists), and completion guidance. The
 server leaves paths as supplied and never checks its own filesystem. These
 comment UIDs are reading hints, distinct from the verification verdict.
+If `context.paths` or `context.urls` isn't an array of strings, the result
+leaves that list out and names the key in `context.warnings`.
 Check `comments_truncated` for an incomplete window, including on older pages.
 The daemon redacts the reply link when its target is invisible to the caller,
 so the visible reply can appear as an open finding. `kata_brief` requires
@@ -545,6 +547,13 @@ assignment expiry and previous owner when present. When a timed claim on an open
 owner, priority, relationship, scheduling, and generic metadata changes. Keep
 issue-field or relationship changes separate from metadata changes in distinct
 `kata_edit` calls so one failed request cannot leave a partial edit.
+
+When `add_blocks` or `add_blocked_by` completes a cycle of open issues,
+`kata_edit` still succeeds and can return `blocking_cycles`. Each `path` starts
+with the new link's blocker, then the issue it blocks. Each issue blocks the
+next, and the last blocks the first. To remove the new link, pass the `undo`
+fields to `kata_edit`: `ref` and either `remove_blocks` or `remove_blocked_by`.
+Kata returns only paths whose issues are all in the server's startup scope.
 
 For issue-field edits, pass `expected_content_revision` from `kata_show` to reject the entire edit if the title or body changed since that read. Zero is valid; omit the field for an unconditional edit. The guard requires daemon API 0.53.0 or newer and cannot guard metadata edits. MCP issue reads include `content_revision`, but on older daemons it appears as 0 and is not meaningful. A guarded edit that resolves to no issue-field or relationship write is refused rather than checked. After a conflict, re-read and compare the issue before retrying; a previous attempt may have succeeded even if its response was lost.
 
@@ -837,6 +846,15 @@ keeps that recipient if the issue moves. The first successful poll establishes
 the baseline; a later change or clear returns
 `reason: "reply"`. Existing requests, JSON property order changes, and absent
 versus null values do not wake it. Waiting never clears a request.
+
+The wait also returns when someone answers a request that recipient sent on the
+issue with `re` while another request fills the slot. `kata_inbox` doesn't list
+that answer. Upgrade the daemon that saves the reply too; an older one doesn't
+record the answer for the wait. In each state, `from` and `teammate` name the
+sender, `kind` marks a comment reply, and `re` is the linked comment's UID.
+`automatic` identifies a date reminder (`scheduled_on` or `deadline_on`) or a
+notice that no open blockers remain (`unblocked`).
+`cleared: true` means the slot was emptied.
 
 The default timeout is 30 seconds; `timeout_seconds` accepts 1–300 and covers
 setup as well as polling. Top-level `reason` remains `matched` or `timeout`.

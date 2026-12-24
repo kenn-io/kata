@@ -21,7 +21,7 @@ untracked=$(git ls-files --others --exclude-standard)
 dirs=()
 while IFS= read -r file; do
     case "/$file" in
-        /go.mod | /go.sum | /Makefile | /.golangci.yml | /.custom-gcl.yml | /scripts/lint-packages.sh)
+        /go.mod | /go.sum | /Makefile | /.golangci.yml | /.golangci.size.yml | /.custom-gcl.yml | /scripts/lint-packages.sh)
             echo ./...
             exit 0
             ;;

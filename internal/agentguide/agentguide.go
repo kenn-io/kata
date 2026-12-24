@@ -447,8 +447,9 @@ const fragDaemonRecovery = `# Selected daemon recovery
 Never remove a workspace override to repair a stopped daemon. Start
 with kata daemon diagnose --json. A registered local profile uses
 [server].daemon in .kata.local.toml and pins an existing home/instance_uid.
-For stopped_local_profile, run kata daemon recover; optionally add
---expect-project-uid <uid>. Recovery never initializes storage or projects.
+For stopped_local_profile, follow next_action. If it names
+kata daemon recover, optionally add --expect-project-uid <uid>.
+Recovery never initializes storage or projects.
 Explicit server URLs stay pinned; restore their server or tunnel.
 Daemon start/stop/restart/reload/logs administer the current KATA_HOME and
 reject --daemon. Set KATA_HOME explicitly for those operations.
