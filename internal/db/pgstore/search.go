@@ -231,6 +231,7 @@ SELECT `+issueColumns+`,
 	return candidates, nil
 }
 
+// SearchComments fills in matching comment details for the current page of hits.
 func (s *Store) SearchComments(ctx context.Context, p db.SearchFTSParams, hits []db.SearchCandidate) error {
 	return db.ReadSearchComments(ctx, s, p, hits, func(b *strings.Builder, args *[]any) {
 		appendAllowedIssueIDsPostgresBuilder(b, args, p.AllowedIssueIDs)

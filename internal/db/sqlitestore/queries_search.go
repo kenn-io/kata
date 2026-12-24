@@ -664,6 +664,7 @@ func (d *Store) lookalikeMatch(ctx context.Context, p db.SearchFTSParams, colPhr
 	return strings.Join(titles[:len(titles)/2+1], " OR "), false, nil
 }
 
+// SearchComments fills in matching comment details for the current page of hits.
 func (d *Store) SearchComments(ctx context.Context, p db.SearchFTSParams, hits []db.SearchCandidate) error {
 	return db.ReadSearchComments(ctx, d, p, hits, func(b *strings.Builder, args *[]any) {
 		appendAllowedIssueIDsSQLite(b, args, p.AllowedIssueIDs)

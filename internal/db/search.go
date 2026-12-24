@@ -60,10 +60,10 @@ func ReadSearchComments(ctx context.Context, q SpokeNameReader, p SearchFTSParam
 		if err := rows.Scan(&id, &uid, &issueUID, &peer); err != nil {
 			return err
 		}
-		if issueUIDs[id] != issueUID {
+		m := matches[id]
+		if m == nil || issueUIDs[id] != issueUID {
 			continue
 		}
-		m := matches[id]
 		if m.UID == "" {
 			m.UID = uid
 			m.Excerpt = searchexcerpt.Excerpt(p.Query, m.Body)
