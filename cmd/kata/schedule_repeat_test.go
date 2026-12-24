@@ -244,6 +244,17 @@ func TestScheduleRepeatNeverSendsLocal(t *testing.T) {
 	ref := createIssue(t, env, pid, "local zone")
 	_, _, err := runCLIWithErr(t, env, dir, "schedule", ref, "2026-11-02", "--repeat", "FREQ=DAILY", "--timezone", "Local")
 	_ = requireCLIError(t, err, ExitValidation)
+
+	issue, _, err := env.DB.CreateIssue(t.Context(), db.CreateIssueParams{
+		ProjectID: pid, Title: "legacy zone", Author: "tester",
+		Metadata: map[string]jsontext.Value{"timezone": jsontext.Value(`"Local"`)},
+	})
+	require.NoError(t, err)
+	_, _, err = runCLIWithErr(t, env, dir, "schedule", issue.ShortID, "2026-11-02", "--repeat", "FREQ=DAILY")
+	cliErr := requireCLIError(t, err, ExitValidation)
+	assert.Equal(t, kindValidation, cliErr.Kind)
+	assert.Contains(t, cliErr.Message, `issue timezone "Local"`)
+	assert.Contains(t, cliErr.Message, "--timezone")
 	assert.Empty(t, listRecurrencesViaHTTP(t, env, pid))
 }
 

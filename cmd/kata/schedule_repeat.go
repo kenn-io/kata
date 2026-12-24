@@ -251,8 +251,10 @@ func repeatZone(flagZone, recurrenceZone string, metadata map[string]jsontext.Va
 	switch {
 	case errors.Is(err, recurrenceclient.ErrLocalZone):
 		return "", &cliError{Message: `"Local" is not an IANA zone; pass --timezone with a name like Europe/Paris`, Kind: kindValidation, ExitCode: ExitValidation}
+	case err != nil:
+		return "", &cliError{Message: err.Error() + " with --timezone", Kind: kindValidation, ExitCode: ExitValidation}
 	}
-	return zone, err
+	return zone, nil
 }
 
 // recurrenceCLIError maps what the shared recurrence calls return to the
