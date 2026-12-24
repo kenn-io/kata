@@ -6699,6 +6699,10 @@ type MutationResponseBody struct {
 	OriginalEvent *Event               `json:"original_event,omitempty"`
 	ParentReady   *IssueRef            `json:"parent_ready,omitempty"`
 	Reused        *bool                `json:"reused,omitempty"`
+	Successor     *IssueRef            `json:"successor,omitempty"`
+
+	// Unblocked Other open issues this close leaves with no open blocker; set only by a close or close preview.
+	Unblocked []IssueRef `json:"unblocked,omitempty"`
 }
 
 func (m MutationResponseBody) Validate() error {
@@ -6731,6 +6735,20 @@ func (m MutationResponseBody) Validate() error {
 		if v, ok := any(m.ParentReady).(runtime.Validator); ok {
 			if err := v.Validate(); err != nil {
 				errors = errors.Append("ParentReady", err)
+			}
+		}
+	}
+	if m.Successor != nil {
+		if v, ok := any(m.Successor).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append("Successor", err)
+			}
+		}
+	}
+	for i, item := range m.Unblocked {
+		if v, ok := any(item).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append(fmt.Sprintf("Unblocked[%d]", i), err)
 			}
 		}
 	}

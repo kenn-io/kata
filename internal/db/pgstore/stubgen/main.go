@@ -340,6 +340,8 @@ var alreadyImplemented = map[string]bool{
 	"ListDueExternalRootBindings":          true, // external_roots.go
 	"ListDueNotificationIssueIDs":          true, // due_notifications.go
 	"ListExternalFieldMappings":            true, // external_roots.go
+	"ListCommentContent":                   true, // discovery.go
+	"CommentContentByUIDs":                 true, // discovery.go
 	"ListIssueContent":                     true, // discovery.go
 	"ListIssues":                           true, // issues.go
 	"ListPendingClaimRequests":             true, // claims_pending.go

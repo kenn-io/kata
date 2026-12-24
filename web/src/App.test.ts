@@ -14,6 +14,7 @@ import { TaskDrafts } from './lib/kata/taskDrafts'
 import { normalizeKataUISnapshot } from './lib/kata/projection'
 import { preferencesStorageKey } from './lib/state/preferences'
 import { isRecord, jsonRecord, requestJSON, requestURL } from './test/fetch'
+import { reference } from './test/reference'
 
 // The app sidebar's footer is also a navigation named Settings; the categories are the one `SettingsLayout` renders.
 function settingsCategories() {
@@ -6998,6 +6999,124 @@ describe('App', () => {
     }
   })
 
+  it('looks up a pasted task ID or qualified ID exactly in the close target', async () => {
+    history.replaceState(null, '', '/kata?issue=01J00000000000000000000001')
+    const uid = '01JB3Z6V2K8M4Q9T1X5W7Y0RNA'
+    const match = (shortID: string, title: string, status = 'open') => ({
+      issues: [reference('demo', shortID, title, status)],
+      labels: [],
+      owners: [],
+      projects: [],
+    })
+    const found: Record<string, string> = {
+      bbbb: uid,
+      'demo#bbbb': uid,
+      [uid.toLowerCase()]: uid,
+    }
+    const projects = new Set<string | null>()
+    const limits = new Set<string | null>()
+    const queries = new Set<string | null>()
+    stubShortLink(
+      (target) => {
+        const ref = target.searchParams.get('ref') ?? ''
+        projects.add(target.searchParams.get('project'))
+        if (found[ref])
+          return Response.json({ issue: { uid: found[ref], project_uid: 'project-b' } })
+        return Response.json({}, { status: ref === 'broken' ? 500 : 404 })
+      },
+      daemonRoster(),
+      snapshot(),
+      (target) => {
+        limits.add(target.searchParams.get('limit'))
+        if (target.searchParams.get('issue_uid') === uid)
+          return Response.json(match('bbbb', 'Login fails on retry', 'closed'))
+        const q = target.searchParams.get('q')
+        queries.add(q)
+        if (q === 'nothing') return Response.json({ issues: [] })
+        return Response.json(match('bbxx', `Text match for ${q}`))
+      },
+    )
+    render(App)
+    await fireEvent.click(await screen.findByRole('button', { name: 'Complete…' }))
+    const dialog = screen.getByRole('dialog', { name: 'Complete task' })
+    await fireEvent.click(within(dialog).getByRole('radio', { name: /Duplicate/ }))
+    await fireEvent.click(within(dialog).getByRole('button', { name: /^Target issue/ }))
+    const paste = (value: string) =>
+      fireEvent.input(within(dialog).getByRole('combobox', { name: 'Target issue' }), {
+        target: { value },
+      })
+
+    const exact = () =>
+      waitFor(() =>
+        expect(within(dialog).getAllByRole('option')[0]!.textContent).toContain(
+          'Login fails on retry',
+        ),
+      )
+    const text = (query: string) =>
+      within(dialog).findByRole('option', { name: new RegExp(`Text match for ${query}`) })
+
+    for (const pasted of [uid.toLowerCase(), 'demo#bbbb', 'bbbb']) {
+      await paste(pasted)
+      await exact()
+      await paste('nothing')
+      await within(dialog).findByText('No matching tasks')
+    }
+    await paste(' demo#bb ')
+    await text('demo#bb')
+    expect(queries).toContain('demo#bb')
+    expect(queries).not.toContain(' demo#bb ')
+    await paste('broken')
+    await within(dialog).findByRole('alert')
+    expect([...projects]).toEqual(['01J00000000000000000000002'])
+    expect([...limits]).toEqual(['200'])
+
+    // Link search keeps the short list.
+    await fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }))
+    limits.clear()
+    await fireEvent.click(screen.getByRole('button', { name: 'Add' }))
+    await fireEvent.click(screen.getByRole('button', { name: 'Search tasks: Find task' }))
+    await waitFor(() => expect([...limits]).toEqual(['20']))
+  })
+
+  it("lists the closing task's project first, and open tasks before closed ones", async () => {
+    history.replaceState(null, '', '/kata?issue=01J00000000000000000000001')
+    const own = reference('example-project', 'cccc', 'Own open task')
+    const ownClosed = reference('example-project', 'dddd', 'Own closed task', 'closed')
+    const other = reference('demo', 'bbbb', 'Other open task')
+    const otherClosed = reference('demo', 'eeee', 'Other closed task', 'closed')
+    stubShortLink(
+      () => Response.json({}, { status: 404 }),
+      daemonRoster(),
+      snapshot(),
+      (target) => {
+        const issues = target.searchParams.get('project_uid')
+          ? [ownClosed, own]
+          : [otherClosed, ownClosed, other, own]
+        // The daemon cuts by ID, so closed tasks can fill a search for any status.
+        const status = target.searchParams.get('status') ?? 'closed'
+        return Response.json({ issues: issues.filter((task) => task.status === status) })
+      },
+    )
+    render(App)
+    await fireEvent.click(await screen.findByRole('button', { name: 'Complete…' }))
+    const dialog = screen.getByRole('dialog', { name: 'Complete task' })
+    await fireEvent.click(within(dialog).getByRole('radio', { name: /Duplicate/ }))
+    await fireEvent.click(within(dialog).getByRole('button', { name: /^Target issue/ }))
+
+    await waitFor(() =>
+      expect(
+        within(dialog)
+          .getAllByRole('option')
+          .map((option) => option.textContent?.replace(/\s+/g, ' ').trim()),
+      ).toEqual([
+        expect.stringContaining('Own open task'),
+        expect.stringContaining('Own closed task'),
+        expect.stringContaining('Other open task'),
+        expect.stringContaining('Other closed task'),
+      ]),
+    )
+  })
+
   it('keeps Complete enabled while a graph toggle loads', async () => {
     const uid = '01J00000000000000000000001'
     history.replaceState(null, '', `/kata?issue=${uid}#direct=1`)
@@ -7141,6 +7260,8 @@ function stubShortLink(
   resolve: (target: URL) => Response | Promise<Response>,
   roster = daemonRoster(),
   data = snapshot(),
+  references: (target: URL) => Response = () =>
+    Response.json({ issues: [], labels: [], owners: [], projects: [] }),
 ): URL[] {
   sessionStorage.setItem(
     'kata.web.session.v1',
@@ -7154,8 +7275,7 @@ function stubShortLink(
       if (target.pathname === '/api/v1/ui/daemons') return Response.json(roster)
       if (target.pathname === '/api/v1/ui/telemetry') return telemetryAccepted()
       if (target.pathname.endsWith('/api/v1/ui/issue-reference')) return resolve(target)
-      if (target.pathname.endsWith('/api/v1/ui/references'))
-        return Response.json({ issues: [], labels: [], owners: [], projects: [] })
+      if (target.pathname.endsWith('/api/v1/ui/references')) return references(target)
       if (target.pathname.endsWith('/api/v1/ui/snapshot')) {
         snapshots.push(target)
         const selected = target.searchParams.has('selected_issue_uid')

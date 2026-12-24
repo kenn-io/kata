@@ -251,13 +251,13 @@ and searching for it right away works as before, which keeps the agent
 search-before-create flow reliable.
 
 The vector index is **eventually consistent**. A background reconciler embeds
-new and edited issues a few seconds after they change, faster against a fast local
-endpoint and slower against a busy cloud API. A brand-new issue is missing from
+new and edited issues, usually within a few seconds. A busy endpoint or a
+large backfill can delay the next refresh. A brand-new issue is missing from
 the vector leg until its first embedding lands, though lexical search still
 finds it. An edited issue keeps serving its previous vector until the
 reconciler re-embeds it, so the vector leg can rank it on the old text while
 the lexical leg already matches the new text in the same results. In both
-cases, staleness is brief and bounded by reconciler lag.
+cases, freshness depends on the reconciler catching up.
 
 You can monitor the reconciler in `kata health --json` under `embeddings`:
 
@@ -266,8 +266,8 @@ You can monitor the reconciler in `kata health --json` under `embeddings`:
   configured generation.
 - `skipped`. How many issues were deliberately stamped without vectors after
   the configured model rejected their content.
-- `backlog`. How many issues are waiting to be embedded or re-embedded; this
-  decreases as each issue is persisted and trends toward 0.
+- `backlog`. How many issues are waiting to be embedded or re-embedded,
+  plus pending comments during comment indexing.
 - `rate_per_second` and `eta_seconds`. A smoothed measured rate and estimated
   time remaining, omitted until at least two positive progress samples exist.
 - `started_at` and `last_progress_at`. When the current backfill began and when
@@ -298,14 +298,14 @@ mode. Omitting the flag uses `[search].default_status` from the client's config
 and otherwise searches both statuses. Both retrieval legs filter before applying
 their result limits. Because the vector leg checks the current issue status,
 closing or reopening an issue takes effect without waiting for embeddings to
-refresh. Comments remain lexical-only matches.
+refresh. Comments match by word by default. You can also
+[include comments in searches by meaning](#find-decisions-in-comments).
 
 Status- and label-filtered vector retrieval is bounded. If filtering exhausts
 that candidate ceiling before filling the requested result limit, an auto
 search returns the reachable results with `degraded` set. Explicit `--hybrid`
 and `--semantic` searches return HTTP 503 instead, because they cannot
-guarantee a complete result page. When the candidates fill the requested limit,
-Kata emits no degraded signal.
+guarantee a complete result page. Kata also warns when a filter leaves too few candidates to check for another page.
 
 A persistent endpoint problem shows up in health output as a growing `backlog`
 and a stale `last_success_at`, while the reconciler backs off and retries. When
@@ -336,13 +336,59 @@ generation's storage. If you keep the same model name but its weights change
 underneath you, for example after re-pulling an Ollama tag, bump
 `fingerprint_salt` to force the same re-embed.
 
+## Find decisions in comments
+
+To include comment bodies in searches by meaning, add `comments = true` to
+`[search.embeddings]` or set `KATA_SEARCH_EMBEDDINGS_COMMENTS=true` and
+restart the daemon. **This sends existing and new comment bodies to the
+configured provider.** The default is false. The setting alone does not
+enable a provider.
+
+Enabling comment embeddings slows searches on large installations: with 40,000 issues and 40,000 comments, search time rose from about 0.3 seconds to 0.9 seconds.
+
+Every daemon sharing a PostgreSQL schema must use the same `comments`
+value. The daemon holding the reconciler lease decides whether to build
+or remove comment vectors for all of them.
+
+The daemon indexes comments in batches after the configured issue index
+becomes active. You can search while it catches up. The daemon checks for new and edited issues
+between batches. During comment indexing, `backlog` includes pending
+comments. The embedded and skipped counts, rate, and ETA refer to issues.
+
+If the model rejects a comment as too long or refuses its content, Kata
+skips that comment without increasing the issue `skipped` count. Word
+search still finds it. For the current index, Kata retries it when the
+comment changes.
+
+A matching comment returns its issue once, using the best
+similarity across the issue and all its comments. This applies to semantic and
+hybrid searches in the CLI and MCP and to the Web UI's search by meaning.
+Word search continues to include comments regardless of the setting.
+
+To opt out, leave the provider configured and set `comments = false` in the
+file. If `KATA_SEARCH_EMBEDDINGS_COMMENTS` is set, unset it or set it to
+`false` too, because it overrides the file. Restart the daemon to stop using
+comment vectors immediately. The next index refresh removes the mirrored
+comment text and vectors. Turning the setting back on rebuilds only comment
+vectors. A refresh also removes comments of deleted issues and archived
+projects. An edit can match its old wording until the next refresh.
+
 ## Privacy and federation
 
 Configuring an embedding endpoint sends issue titles and bodies to that
 endpoint on every embed. That is the consent boundary. For sensitive projects,
 prefer a local endpoint such as Ollama on loopback so issue text never leaves
 the host. Kata sends the embedding API key only to the configured `base_url`
-origin.
+origin. Comment bodies require the separate opt-in above.
+
+Before each call to the encoder, Kata checks project access and verifies
+that the comment is still live and unchanged. The provider client can retry
+or split that call internally, for example after a timeout or HTTP 413.
+Those requests reuse the original check.
+
+The hub's setting controls comment matches for direct spokes. Relay spokes
+keep issue-only vectors for relayed projects. Shared embedding artifacts
+contain only issue vectors.
 
 The search index is local derived state, and it is not copied to a direct
 spoke. A direct spoke searches shared projects by meaning through its hub and
@@ -370,9 +416,6 @@ skips those records and the reconciler rebuilds the vectors.
 
 ## Scope and limits
 
-- **Title and body only.** Kata embeds only issue titles and bodies today.
-  Comments and close messages contribute only to lexical matches, including
-  the lexical part of hybrid search.
 - **PostgreSQL requirements.** PostgreSQL semantic search requires pgvector 0.7
   or later, while core task and lexical-search storage do not. Its first
   implementation uses bounded exact cosine scans, and SQLite uses sqlite-vec

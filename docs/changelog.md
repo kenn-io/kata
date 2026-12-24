@@ -9,6 +9,10 @@ All notable changes to kata, grouped by release. Versioned releases start with
 
 ## Unreleased
 
+- When you close an issue as a duplicate or superseded, or preview that close,
+  `kata close` names each issue left with no open blocker while the replacement
+  is still open, so you can decide whether the issue should wait for the
+  replacement.
 - Keep using the same daemon when you open a Git repository's folder through a
   link from outside that repository. If `~/api` links to `~/work/repo/sub`,
   commands run in `~/api` now follow the `.kata.local.toml` in `sub` or a folder
