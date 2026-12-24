@@ -103,6 +103,7 @@ func checkSearchCloseMessages(t *testing.T, store db.Storage, backend Backend) e
 	params.ProjectID = target.ID
 	hits, err = store.SearchFTS(ctx, params)
 	require.NoError(t, err)
+	require.Len(t, hits, 1)
 	require.Equal(t, []int64{history.ID}, searchCandidateIDs(hits))
 	require.Contains(t, hits[0].MatchedIn, "close_message")
 	hits, err = store.SearchFTS(db.WithAuthorizedProjects(ctx, []string{target.UID}), params)
