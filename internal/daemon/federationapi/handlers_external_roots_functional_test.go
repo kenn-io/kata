@@ -402,6 +402,12 @@ func TestExternalRootHandlersFullLifecycleAndDelivery(t *testing.T) {
 	require.Equal(t, http.StatusOK, status, string(body))
 	status, body = daemontest.RequestExternalRootJSON(t, ts.URL, http.MethodPost, bridgePath+"/actions/pause", map[string]any{"actor": "operator", "reason": "operator_pause"})
 	require.Equal(t, http.StatusOK, status, string(body))
+	status, body = daemontest.RequestExternalRootJSON(t, ts.URL, http.MethodPost, bridgePath+"/actions/reconcile", map[string]any{"actor": "operator"})
+	paused := daemontest.AssertAPIError(t, status, body, 409, "external_root_paused")
+	assert.Equal(t, "run kata bridge resume <issue-ref>", paused.Error.Hint)
+	status, body = daemontest.RequestExternalRootJSON(t, ts.URL, http.MethodPost, "/api/v1/connectors/example-connector/actions/reconcile-root", map[string]any{"root_key": "root-1"})
+	paused = daemontest.AssertAPIError(t, status, body, 409, "external_root_paused")
+	assert.Equal(t, "run kata bridge resume <issue-ref>", paused.Error.Hint)
 	status, body = daemontest.RequestExternalRootJSON(t, ts.URL, http.MethodPost, bridgePath+"/actions/resume", map[string]any{"actor": "operator"})
 	require.Equal(t, http.StatusOK, status, string(body))
 	_, _, err = database.Db.RemoveProject(t.Context(), db.RemoveProjectParams{

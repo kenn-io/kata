@@ -157,6 +157,10 @@ func registerExternalRootManualReconcile(humaAPI huma.API, cfg httpd.Config) {
 		if cfg.ExternalRootReconciler == nil {
 			return nil, externalRootUnavailable()
 		}
+		if !binding.Enabled {
+			return nil, api.NewError(http.StatusConflict, "external_root_paused", "external root bridge is paused",
+				"run kata bridge resume <issue-ref>", nil)
+		}
 		result, runErr := cfg.ExternalRootReconciler.Run(ctx, binding.ID, rootbridge.RunOptions{
 			Manual: true,
 			EventSink: func(event db.Event) {
