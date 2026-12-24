@@ -95,8 +95,6 @@ The sidebar lists **Inbox**, **Needs attention**, **Scheduled**, **Delegated**, 
 - **Scheduled** is the agenda of every open task with a start date or deadline:
   missed deadlines under **Overdue**, actionable tasks under **Today**, then
   one group per future date.
-  Picking another **Scheduled** or **Due** day on a task keeps its saved time
-  and named timezone. Clear the field to drop them.
 - **Delegated** groups open teammate work by its `author/teammate` attribution.
 - **All open** and **Logbook** are bookmarkable views for
   active and completed work. Logbook starts with the 100 most recently closed
@@ -318,6 +316,11 @@ linked issue references open the referenced issue. The panel also supports:
   blocking, blocked-by, and related links;
 - completing, reopening, and moving issues; and
 - making an issue repeat. A repeated task shows its rule in **Repeats**.
+
+If an issue's **Scheduled** or **Due** date has a time, the panel shows it
+after the day, such as **Dec 28, 09:00 America/New_York**. Picking another day
+keeps that time and any named timezone. Clearing the field removes the date,
+time, and timezone.
 
 The project header lists its repeating tasks. Open the count to edit a rule or
 select **Stop repeating**. Tasks the rule already created stay in the project.
