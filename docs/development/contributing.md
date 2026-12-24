@@ -12,7 +12,9 @@ documented.
 | `internal/cli` | What every command shares: global flags, output and error formats, the daemon client, and project and issue lookup. |
 | `internal/cli/setupcmd` | The commands that set up and check a folder and its agents: `init`, `agent`, `agent-hook`, `doctor`, and `quickstart`. |
 | `internal/cli/issuecmd` | The commands that read and change issues, from `create` and `list` to `inbox` and `wait`. |
-| `internal/cli/daemoncmd` | The commands that run and look after the daemon: `daemon`, `mcp`, `update`, `export`, `import`, and `storage`. |
+| `internal/cli/daemoncmd` | The commands that run and look after the daemon: `daemon`, `update`, and embedding setup. |
+| `internal/cli/mcpcmd` | `kata mcp`, and the MCP endpoint and events that the daemon serves. |
+| `internal/cli/transfercmd` | `export`, `import`, and `storage`. |
 | `internal/cli/projectcmd`, `croncmd`, `synccmd`, `fedcmd` | One package each for projects, teams and tokens; cron; provider sync; and federation, bridges and connectors. |
 | `internal/cli/commands` | The root command that joins these packages, plus small commands such as `ui`, `tui`, and `health`. |
 | `internal/cli/clitest` | Fixtures that the command tests share. |
@@ -108,7 +110,7 @@ Put tests that need a PostgreSQL database in a package of their own, so the Post
 
 Tests that start a server use `internal/testenv`. Each test package sets `testenv.NewServer` in an `init` function. Pass `testenv.Routes` only the route areas that the tests call, because Go reruns a test package when any package it imports changes. Use `daemon.NewServer` for tests of the whole server.
 
-`POSTGRES_PACKAGES` in [test.yml](https://github.com/kenn-io/kata/blob/main/.github/workflows/test.yml) lists the packages that the PostgreSQL job runs and the Go job leaves out. `POSTGRES_TESTS` does the same for single tests that remain in other packages, and `internal/cli/daemoncmd` tests with `Postgres` in their name are included too. Any other test that asks `internal/testenv` for PostgreSQL fails in the Go job, because it would run in no job. The Windows job has no database. It runs the SQLite cases in every package.
+`POSTGRES_PACKAGES` in [test.yml](https://github.com/kenn-io/kata/blob/main/.github/workflows/test.yml) lists the packages that the PostgreSQL job runs and the Go job leaves out. `POSTGRES_TESTS` does the same for single tests that remain in other packages, and tests with `Postgres` in their name in `internal/cli/daemoncmd` and `internal/cli/transfercmd` are included too. Any other test that asks `internal/testenv` for PostgreSQL fails in the Go job, because it would run in no job. The Windows job has no database. It runs the SQLite cases in every package.
 
 On your machine these tests start a container, or use the server in `KATA_TEST_POSTGRES_DSN`. They skip when neither is available.
 

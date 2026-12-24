@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -28,10 +27,7 @@ import (
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/hooks"
 	"go.kenn.io/kata/internal/telemetry"
-	"go.kenn.io/kata/internal/testenv"
-	"go.kenn.io/kata/internal/tui"
 	"go.kenn.io/kata/internal/version"
-	kataclient "go.kenn.io/kata/pkg/client"
 )
 
 func waitCLIUseMarker(t *testing.T, prefix string) {
@@ -61,39 +57,29 @@ func TestCLIUseSkipsTaggedGoInstall(t *testing.T) {
 	t.Setenv("KATA_HOME", t.TempDir())
 	clitest.StubIsTTY(t, true)
 	assert.False(t, cli.ReportsCLIUse(clitest.FindCommand(t, "projects", "list")))
-	target := newCLIUseDaemon(t)
+	target := clitest.NewCLIUseDaemon(t)
 	clitest.SettledCLIUse(t, func(t *testing.T) {
 		cmd := clitest.FindCommand(t, "agent-contract-hook")
 		cmd.SetContext(t.Context())
-		cli.UseTarget.Store(&client.ResolvedDaemon{BaseURL: target.url})
+		cli.UseTarget.Store(&client.ResolvedDaemon{BaseURL: target.URL})
 		t.Cleanup(func() { cli.UseTarget.Store(nil) })
 		require.True(t, cli.ReportsAgentUse(cmd))
 		cli.ReportCLIUse(cmd)
 		synctest.Wait()
-		assert.Zero(t, target.posts.Load())
+		assert.Zero(t, target.Posts.Load())
 		version.Commit = "1234567"
 		require.True(t, telemetry.Eligible())
 		cli.ReportCLIUse(cmd)
 		synctest.Wait()
-		target.waitForPosts(t, 1)
+		target.WaitForPosts(t, 1)
 	})
 }
 
-// newCLIUseEnv boots a daemon whose reporter is reporter, for a person at a
-// terminal with no hook marker inherited.
-func newCLIUseEnv(t *testing.T, reporter httpd.TelemetryReporter) *testenv.Env {
-	t.Helper()
-	t.Setenv(hooks.HookVersionEnv, "")
-	clitest.StubIsTTY(t, true)
-	t.Cleanup(func() { cli.UseTarget.Store(nil) })
-	return testenv.New(t, func(cfg *httpd.Config) { cfg.Telemetry = reporter })
-}
-
 func TestCLIUseReportsThroughDaemon(t *testing.T) {
-	baseline, err := clitest.RunCmdOutput(t, newCLIUseEnv(t, nil), "projects", "list")
+	baseline, err := clitest.RunCmdOutput(t, clitest.NewCLIUseEnv(t, nil), "projects", "list")
 	require.NoError(t, err)
 	capture := &clitest.CLIUseTelemetry{}
-	env := newCLIUseEnv(t, capture)
+	env := clitest.NewCLIUseEnv(t, capture)
 
 	first, err := clitest.RunCmdOutput(t, env, "projects", "list")
 	require.NoError(t, err)
@@ -121,7 +107,7 @@ func TestCLIUseSkipsAgentCallers(t *testing.T) {
 		} {
 			t.Run(test.name, func(t *testing.T) {
 				capture := &clitest.CLIUseTelemetry{}
-				env := newCLIUseEnv(t, capture)
+				env := clitest.NewCLIUseEnv(t, capture)
 				t.Setenv(hooks.HookVersionEnv, test.hook)
 
 				clitest.SettledCLIUse(t, func(t *testing.T) {
@@ -257,7 +243,7 @@ func TestCLIUseNeverStartsDaemon(t *testing.T) {
 
 func TestCLIUseSkipsProbes(t *testing.T) {
 	capture := &clitest.CLIUseTelemetry{}
-	env := newCLIUseEnv(t, capture)
+	env := clitest.NewCLIUseEnv(t, capture)
 	t.Setenv("KATA_SERVER", env.URL)
 	for _, test := range []struct {
 		hook string
@@ -280,7 +266,7 @@ func TestCLIUseSkipsProbes(t *testing.T) {
 
 func TestCLIUseReportsAfterCanceledContext(t *testing.T) {
 	capture := &clitest.CLIUseTelemetry{}
-	env := newCLIUseEnv(t, capture)
+	env := clitest.NewCLIUseEnv(t, capture)
 	cmd := clitest.FindCommand(t, "events")
 	cli.UseTarget.Store(&client.ResolvedDaemon{BaseURL: env.URL})
 	ctx, cancel := context.WithCancel(t.Context())
@@ -293,98 +279,45 @@ func TestCLIUseReportsAfterCanceledContext(t *testing.T) {
 	assert.Equal(t, cliSurface, capture.Recorded())
 }
 
-// cliUseDaemon counts telemetry posts and returns the configured status and receipt.
-type cliUseDaemon struct {
-	url     string
-	status  atomic.Int32
-	posts   atomic.Int32
-	receipt atomic.Value
-}
-
-func newCLIUseDaemon(t *testing.T) *cliUseDaemon {
-	t.Helper()
-	d := &cliUseDaemon{}
-	d.status.Store(http.StatusAccepted)
-	d.receipt.Store("queued")
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != http.MethodPost || r.URL.Path != "/api/v1/ui/telemetry" {
-			http.NotFound(w, r)
-			return
-		}
-		status, receipt := int(d.status.Load()), d.receipt.Load()
-		w.Header().Set("Content-Type", "application/json")
-		w.WriteHeader(status)
-		_, _ = fmt.Fprintf(w, `{"status":%q}`, receipt)
-		d.posts.Add(1)
-	}))
-	server.Config.SetKeepAlivesEnabled(false)
-	t.Cleanup(server.Close)
-	d.url = server.URL
-	return d
-}
-
-func (d *cliUseDaemon) waitForPosts(t *testing.T, want int32) {
-	t.Helper()
-	//nolint:kennlint // sleeptest: Wait for real HTTP handlers before asserting counts or changing their response.
-	require.Eventually(t, func() bool { return d.posts.Load() == want }, 5*time.Second, time.Millisecond)
-}
-
-func setCLIUseClock(t *testing.T, now time.Time) {
-	t.Helper()
-	saved := cli.CLIUseNow
-	cli.CLIUseNow = func() time.Time { return now }
-	t.Cleanup(func() { cli.CLIUseNow = saved })
-}
-
-// reportCLIUseTo runs the use report for a typed command that used the daemon at url.
-func reportCLIUseTo(t *testing.T, url string) {
-	t.Helper()
-	cmd := clitest.FindCommand(t, "projects", "list")
-	cmd.SetContext(t.Context())
-	cli.UseTarget.Store(&client.ResolvedDaemon{BaseURL: url})
-	t.Cleanup(func() { cli.UseTarget.Store(nil) })
-	cli.ReportCLIUse(cmd)
-}
-
 func TestCLIUseReportsOncePerDayPerDaemon(t *testing.T) {
 	t.Setenv("KATA_HOME", t.TempDir())
 	t.Setenv(hooks.HookVersionEnv, "")
 	clitest.StubIsTTY(t, true)
-	first, second := newCLIUseDaemon(t), newCLIUseDaemon(t)
-	setCLIUseClock(t, time.Date(2026, 10, 2, 23, 0, 0, 0, time.UTC))
+	first, second := clitest.NewCLIUseDaemon(t), clitest.NewCLIUseDaemon(t)
+	clitest.SetCLIUseClock(t, time.Date(2026, 10, 2, 23, 0, 0, 0, time.UTC))
 
-	reportCLIUseTo(t, first.url)
+	clitest.ReportCLIUseTo(t, first.URL)
 	waitCLIUseMarker(t, "cli-opened-")
-	reportCLIUseTo(t, first.url)
-	reportCLIUseTo(t, second.url)
+	clitest.ReportCLIUseTo(t, first.URL)
+	clitest.ReportCLIUseTo(t, second.URL)
 	waitCLIUseMarker(t, "cli-opened-")
-	assert.Equal(t, int32(1), first.posts.Load(), "a later command the same day sends nothing")
-	assert.Equal(t, int32(1), second.posts.Load(), "each daemon counts its own day")
+	assert.Equal(t, int32(1), first.Posts.Load(), "a later command the same day sends nothing")
+	assert.Equal(t, int32(1), second.Posts.Load(), "each daemon counts its own day")
 
-	setCLIUseClock(t, time.Date(2026, 10, 3, 0, 1, 0, 0, time.UTC))
-	reportCLIUseTo(t, first.url)
+	clitest.SetCLIUseClock(t, time.Date(2026, 10, 3, 0, 1, 0, 0, time.UTC))
+	clitest.ReportCLIUseTo(t, first.URL)
 	waitCLIUseMarker(t, "cli-opened-")
-	assert.Equal(t, int32(2), first.posts.Load(), "the next UTC day reports again")
+	assert.Equal(t, int32(2), first.Posts.Load(), "the next UTC day reports again")
 }
 
 func TestCLIUseRetriesUntilTheDaemonAccepts(t *testing.T) {
 	t.Setenv("KATA_HOME", t.TempDir())
 	t.Setenv(hooks.HookVersionEnv, "")
 	clitest.StubIsTTY(t, true)
-	target := newCLIUseDaemon(t)
-	target.status.Store(http.StatusServiceUnavailable)
+	target := clitest.NewCLIUseDaemon(t)
+	target.Status.Store(http.StatusServiceUnavailable)
 
-	reportCLIUseTo(t, target.url)
-	target.waitForPosts(t, 1)
+	clitest.ReportCLIUseTo(t, target.URL)
+	target.WaitForPosts(t, 1)
 	attempt := client.TelemetryDayMarkerPath(*cli.UseTarget.Load(), "cli-opened-try-")
 	//nolint:kennlint // sleeptest: Observe the handled failure before invoking the next command.
 	require.Eventually(t, func() bool { return client.ReadTelemetryDayMarker(attempt) == "" }, 5*time.Second, time.Millisecond)
-	target.status.Store(http.StatusAccepted)
-	reportCLIUseTo(t, target.url)
+	target.Status.Store(http.StatusAccepted)
+	clitest.ReportCLIUseTo(t, target.URL)
 	waitCLIUseMarker(t, "cli-opened-")
-	reportCLIUseTo(t, target.url)
+	clitest.ReportCLIUseTo(t, target.URL)
 
-	assert.Equal(t, int32(2), target.posts.Load(), "only an accepted report ends the day's reporting")
+	assert.Equal(t, int32(2), target.Posts.Load(), "only an accepted report ends the day's reporting")
 }
 
 func TestCLIUseBacksOffUnobservedReports(t *testing.T) {
@@ -455,10 +388,10 @@ func TestCLIUseBackoffProcess(t *testing.T) {
 	clitest.StubIsTTY(t, true)
 	now, err := time.Parse(time.RFC3339, os.Getenv("KATA_CLI_USE_TEST_NOW"))
 	require.NoError(t, err)
-	setCLIUseClock(t, now)
+	clitest.SetCLIUseClock(t, now)
 	mode := os.Getenv("KATA_CLI_USE_TEST_MODE")
 	cli.UseReportTimeout = 30 * time.Second
-	reportCLIUseTo(t, url)
+	clitest.ReportCLIUseTo(t, url)
 	if mode == "exit" {
 		_, err := io.Copy(io.Discard, os.Stdin)
 		require.NoError(t, err)
@@ -487,7 +420,7 @@ func TestCLIUseBoundsExitWait(t *testing.T) {
 				http.DefaultTransport = server.Client().Transport
 				defer func() { http.DefaultTransport = saved }()
 				start := time.Now()
-				reportCLIUseTo(t, "http://127.0.0.1:7777")
+				clitest.ReportCLIUseTo(t, "http://127.0.0.1:7777")
 				assert.Equal(t, 50*time.Millisecond, time.Since(start))
 				close(release)
 				synctest.Wait()
@@ -532,7 +465,7 @@ func TestAgentUseExitWaitsForTheReportToBeWritten(t *testing.T) {
 				http.DefaultTransport = transport
 				defer func() { http.DefaultTransport = saved }()
 				start := time.Now()
-				reportCLIUseTo(t, "http://127.0.0.1:7777")
+				clitest.ReportCLIUseTo(t, "http://127.0.0.1:7777")
 				assert.Equal(t, test.after, time.Since(start), "the hook waits for its report to be written, never for the reply")
 				synctest.Wait()
 				assert.Equal(t, test.posts, posts.Load())
@@ -554,10 +487,10 @@ func TestCLIUseSkipsOutputThatIsNotATerminal(t *testing.T) {
 }
 
 func TestAgentContractUsePreservesOutput(t *testing.T) {
-	baseline, err := clitest.RunCmdOutput(t, newCLIUseEnv(t, nil), "agent-contract-hook")
+	baseline, err := clitest.RunCmdOutput(t, clitest.NewCLIUseEnv(t, nil), "agent-contract-hook")
 	require.NoError(t, err)
 	capture := &clitest.CLIUseTelemetry{}
-	env := newCLIUseEnv(t, capture)
+	env := clitest.NewCLIUseEnv(t, capture)
 	var output, stderr string
 	clitest.SettledCLIUse(t, func(t *testing.T) {
 		output, stderr, err = clitest.RunCmdCapture(t, env, "agent-contract-hook")
@@ -581,34 +514,34 @@ func TestAgentUseFullDay(t *testing.T) {
 			t.Setenv("KATA_HOME", t.TempDir())
 			t.Setenv("KATA_AUTH_TOKEN", "")
 			t.Setenv(hooks.HookVersionEnv, "1")
-			setCLIUseClock(t, time.Date(2026, 10, 2, 23, 59, 0, 0, time.UTC))
-			target := newCLIUseDaemon(t)
-			target.receipt.Store(test.receipt)
-			reportCLIUseTo(t, target.url)
-			target.waitForPosts(t, 1)
+			clitest.SetCLIUseClock(t, time.Date(2026, 10, 2, 23, 59, 0, 0, time.UTC))
+			target := clitest.NewCLIUseDaemon(t)
+			target.Receipt.Store(test.receipt)
+			clitest.ReportCLIUseTo(t, target.URL)
+			target.WaitForPosts(t, 1)
 			if test.want == 1 {
 				waitCLIUseMarker(t, "agent-full-")
 			}
-			reportCLIUseTo(t, target.url)
+			clitest.ReportCLIUseTo(t, target.URL)
 			if test.want == 2 {
-				target.waitForPosts(t, 2)
+				target.WaitForPosts(t, 2)
 			}
-			require.Equal(t, test.want, target.posts.Load())
+			require.Equal(t, test.want, target.Posts.Load())
 			if test.want == 1 {
 				// A fresh hook process must reuse the target's marker.
 				process := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^TestAgentUseFullDayProcess$") //nolint:gosec // Current test executable with fixed fixture arguments.
-				process.Env = append(os.Environ(), "KATA_AGENT_USE_TEST_SERVER="+target.url)
+				process.Env = append(os.Environ(), "KATA_AGENT_USE_TEST_SERVER="+target.URL)
 				output, err := process.CombinedOutput()
 				require.NoError(t, err, "%s", output)
-				require.EqualValues(t, 1, target.posts.Load())
+				require.EqualValues(t, 1, target.Posts.Load())
 			}
-			setCLIUseClock(t, time.Date(2026, 10, 3, 0, 0, 0, 0, time.UTC))
-			reportCLIUseTo(t, target.url)
-			target.waitForPosts(t, test.want+1)
+			clitest.SetCLIUseClock(t, time.Date(2026, 10, 3, 0, 0, 0, 0, time.UTC))
+			clitest.ReportCLIUseTo(t, target.URL)
+			target.WaitForPosts(t, test.want+1)
 			if test.want == 1 {
 				waitCLIUseMarker(t, "agent-full-")
 			}
-			require.Equal(t, test.want+1, target.posts.Load(), "UTC rollover resumes reporting")
+			require.Equal(t, test.want+1, target.Posts.Load(), "UTC rollover resumes reporting")
 		})
 	}
 }
@@ -619,7 +552,7 @@ func TestAgentUseFullDayProcess(t *testing.T) {
 		return
 	}
 	cli.AgentUseReportTimeout = 5 * time.Second
-	setCLIUseClock(t, time.Date(2026, 10, 2, 23, 59, 0, 0, time.UTC))
+	clitest.SetCLIUseClock(t, time.Date(2026, 10, 2, 23, 59, 0, 0, time.UTC))
 	if os.Getenv("KATA_AGENT_USE_TEST_DISCOVER") == "1" {
 		cmd := clitest.FindCommand(t, "agent-contract-hook")
 		cli.Flags.Daemon = os.Getenv("KATA_AGENT_USE_TEST_DAEMON")
@@ -633,55 +566,7 @@ func TestAgentUseFullDayProcess(t *testing.T) {
 		waitCLIUseMarkerPath(t, marker)
 		return
 	}
-	reportCLIUseTo(t, url)
-}
-
-func TestDisabledTelemetrySharedAcrossTerminalCallers(t *testing.T) {
-	for _, first := range []string{"cli", "hook", "tui", "mcp", "cli-outcome", "tui-outcome"} {
-		t.Run(first, func(t *testing.T) {
-			t.Setenv("KATA_HOME", t.TempDir())
-			t.Setenv("KATA_AUTH_TOKEN", "")
-			clitest.StubIsTTY(t, true)
-			target := newCLIUseDaemon(t)
-			target.receipt.Store("disabled")
-			synctest.Test(t, func(t *testing.T) {
-				report := func(caller string) {
-					switch caller {
-					case "mcp":
-						c, err := kataclient.NewWithHTTPClient(target.url, http.DefaultClient)
-						require.NoError(t, err)
-						observe, stop := startMCPAgentUseReporter(t.Context(), c, client.ResolvedDaemon{BaseURL: target.url}, false)
-						observe()
-						synctest.Wait()
-						stop()
-					case "cli-outcome":
-						t.Setenv(hooks.HookVersionEnv, "")
-						cmd := clitest.NewRootCmd()
-						cmd, _, err := cmd.Find([]string{"search"})
-						require.NoError(t, err)
-						cli.UseTarget.Store(&client.ResolvedDaemon{BaseURL: target.url})
-						cli.ReportCLIOutcome(cmd, "search_empty", "")
-					case "tui-outcome":
-						require.NoError(t, tui.NewClient(target.url, http.DefaultClient).ReportOutcome(t.Context(), "search_empty", ""))
-					case "tui":
-						require.NoError(t, tui.NewClient(target.url, http.DefaultClient).ReportScreenViewed(t.Context(), "issues"))
-					default:
-						t.Setenv(hooks.HookVersionEnv, "")
-						if caller == "hook" {
-							t.Setenv(hooks.HookVersionEnv, "1")
-						}
-						reportCLIUseTo(t, target.url)
-					}
-				}
-				report(first)
-				require.Equal(t, int32(1), target.posts.Load())
-				for _, caller := range []string{"cli", "hook", "tui", "mcp", "cli-outcome", "tui-outcome"} {
-					report(caller)
-				}
-				require.Equal(t, int32(1), target.posts.Load())
-			})
-		})
-	}
+	clitest.ReportCLIUseTo(t, url)
 }
 
 func TestOutcomesEmptySearchCLI(t *testing.T) {
@@ -699,7 +584,7 @@ func TestOutcomesEmptySearchCLI(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			capture := &clitest.CLIUseTelemetry{}
-			env := newCLIUseEnv(t, capture)
+			env := clitest.NewCLIUseEnv(t, capture)
 			clitest.StubIsTTY(t, tc.tty)
 			if tc.name == "continuation page" {
 				project, err := env.DB.CreateProject(t.Context(), "kata")
@@ -784,7 +669,7 @@ func TestOutcomesCLIShownErrors(t *testing.T) {
 		{[]string{"close", "--format", "human"}, 0},
 	} {
 		t.Run(strings.Join(tc.args, " "), func(t *testing.T) {
-			env := newCLIUseEnv(t, nil)
+			env := clitest.NewCLIUseEnv(t, nil)
 			t.Setenv("KATA_SERVER", env.URL)
 			type report struct {
 				Event      string         `json:"event"`

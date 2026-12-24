@@ -15,6 +15,7 @@ import (
 	kitdaemon "go.kenn.io/kit/daemon"
 
 	"go.kenn.io/kata/internal/cli"
+	"go.kenn.io/kata/internal/cli/mcpcmd"
 	"go.kenn.io/kata/internal/client"
 )
 
@@ -143,7 +144,7 @@ func runDaemonLivenessWatchdog(ctx context.Context, cfg daemonLivenessConfig) {
 }
 
 func newDaemonLivenessProbe(endpoint kitdaemon.Endpoint) (func(context.Context) error, error) {
-	target, err := daemonMCPSelfEndpoint(endpoint)
+	target, err := mcpcmd.DaemonMCPSelfEndpoint(endpoint)
 	if err != nil {
 		return nil, fmt.Errorf("resolve liveness probe endpoint: %w", err)
 	}

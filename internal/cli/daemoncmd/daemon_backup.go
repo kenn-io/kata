@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"go.kenn.io/kata/internal/backup"
+	"go.kenn.io/kata/internal/cli/transfercmd"
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
@@ -73,7 +74,7 @@ func (b *daemonBackups) apply(cfg config.BackupConfig, initialDelay time.Duratio
 		schedule, err = backup.New(backup.Settings{
 			Dir: cfg.Dir, StorageID: b.storageID, Interval: interval, InitialDelay: min(interval, initialDelay), Retain: retain, Keep: keep,
 			Export: func(ctx context.Context, path string) error {
-				err := writeExportOutput(ctx, b.store, path, jsonl.ExportOptions{IncludeDeleted: true})
+				err := transfercmd.WriteExportOutput(ctx, b.store, path, jsonl.ExportOptions{IncludeDeleted: true})
 				if err == nil {
 					b.lastError.Store(nil)
 				}

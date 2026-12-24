@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -957,4 +958,50 @@ func StubDistribution(t *testing.T, distribution string) {
 	orig := version.Distribution
 	version.Distribution = distribution
 	t.Cleanup(func() { version.Distribution = orig })
+}
+
+// DeploymentHome creates an owner-only KATA_HOME and clears the settings that
+// would override it.
+func DeploymentHome(t *testing.T) string {
+	t.Helper()
+	home := t.TempDir()
+	// umask 002 makes temp dirs group-writable, which the key file rules refuse.
+	require.NoError(t, os.Chmod(home, 0o700)) //nolint:gosec // G302: a directory needs its execute bit
+	t.Setenv("KATA_HOME", home)
+	t.Setenv("KATA_DB", filepath.Join(home, "kata.db"))
+	for _, name := range []string{"KATA_DSN", "KATA_SERVER", "KATA_AUTH_TOKEN", "KATA_AUTH_TOKEN_FILE", "KATA_AUTOSTART", "KATA_LISTEN", "KATA_WEB_LISTEN", "KATA_WEB_PUBLIC_ORIGIN", "KATA_MCP_ENABLED", "KATA_MCP_ACTOR", "KATA_MCP_PROJECTS", "KATA_MCP_STARTUP_SECTIONS", "KATA_MCP_TOKEN_FILE", "PORT", "KATA_ALLOW_UNAUTHENTICATED_PRIVATE_NETWORK_WRITES"} {
+		t.Setenv(name, "")
+	}
+	t.Setenv("KATA_TRUST_PRIVATE_NETWORK", "1")
+	return home
+}
+
+// StoppedProfileCLI creates a workspace bound to a named local daemon that is
+// not running.
+func StoppedProfileCLI(t *testing.T) (home, workspace, instanceUID, projectUID string) {
+	t.Helper()
+	personal := t.TempDir()
+	home, workspace = t.TempDir(), t.TempDir()
+	t.Setenv("KATA_HOME", personal)
+	t.Setenv("KATA_DB", "")
+	t.Setenv("KATA_DSN", "")
+	t.Setenv("KATA_SERVER", "")
+	t.Setenv("KATA_AUTH_TOKEN", "personal-token")
+	t.Chdir(workspace)
+	store, err := sqlitestore.Open(t.Context(), filepath.Join(home, "kata.db"))
+	require.NoError(t, err)
+	instanceUID = store.InstanceUID()
+	project, err := store.CreateProject(t.Context(), "spoke-project")
+	require.NoError(t, err)
+	projectUID = project.UID
+	require.NoError(t, store.Close())
+	require.NoError(t, os.WriteFile(filepath.Join(personal, "config.toml"), []byte(fmt.Sprintf(`[[daemon]]
+name = "work"
+local = true
+home = %q
+instance_uid = %q
+`, home, instanceUID)), 0600))
+	require.NoError(t, os.WriteFile(filepath.Join(workspace, ".kata.toml"), []byte("version = 1\n[project]\nname = \"spoke-project\"\n"), 0600))
+	require.NoError(t, os.WriteFile(filepath.Join(workspace, ".kata.local.toml"), []byte("version = 1\n[server]\ndaemon = \"work\"\n"), 0600))
+	return
 }
