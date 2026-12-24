@@ -192,17 +192,13 @@ func (req beadsImportRequest) warnMissingDependencies(ctx context.Context, cmd *
 	for _, result := range results {
 		byID[result.ExternalID] = result
 	}
-	open := make(map[string]bool, len(req.Items))
-	for _, item := range req.Items {
-		open[item.ExternalID] = item.Status == "open"
-	}
 	type pair struct{ blocker, waiting string }
 	var pairs []pair
 	seen := make(map[pair]bool)
 	for _, item := range req.Items {
 		for _, link := range item.Links {
 			p := pair{item.ExternalID, link.TargetExternalID}
-			if link.Type == "blocks" && open[p.blocker] && open[p.waiting] && !seen[p] {
+			if link.Type == "blocks" && !seen[p] {
 				seen[p] = true
 				pairs = append(pairs, p)
 			}
@@ -213,7 +209,7 @@ func (req beadsImportRequest) warnMissingDependencies(ctx context.Context, cmd *
 	}
 	resp, err := client.ListIssuesWithResponse(ctx, &generated.ListIssuesRequestOptions{
 		PathParams: &generated.ListIssuesPath{ProjectID: projectID},
-		Query:      &generated.ListIssuesQuery{Status: new(generated.ListIssuesQueryStatus("open")), Compact: new(true)},
+		Query:      &generated.ListIssuesQuery{Status: new(generated.ListIssuesQueryStatus("open"))},
 	})
 	if resp == nil {
 		err = externalCLITransportError(resp, err)

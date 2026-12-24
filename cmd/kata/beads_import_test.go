@@ -22,6 +22,7 @@ import (
 	"go.kenn.io/kata/internal/importlabels"
 	"go.kenn.io/kata/internal/shortid"
 	"go.kenn.io/kata/internal/testenv"
+	"go.kenn.io/kata/pkg/client/generated"
 	kitdaemon "go.kenn.io/kit/daemon"
 )
 
@@ -652,6 +653,49 @@ func TestImportBeadsReimportDependencies(t *testing.T) {
 	dependent := func(kind string) string {
 		return strings.TrimSuffix(both, "}") + `,"dependencies":[{"depends_on_id":"b1","type":"` + kind + `"}]}`
 	}
+	importRefs := func(t *testing.T, env *testenv.Env, dir, export string) map[string]string {
+		t.Helper()
+		t.Setenv("KATA_TEST_BD_EXPORT", export)
+		out := runCLI(t, env, dir, "import", "--source-format", "beads", "--json")
+		var result generated.ImportBatchResult
+		require.NoError(t, json.Unmarshal([]byte(out), &result))
+		refs := make(map[string]string)
+		for _, item := range result.Items {
+			refs[item.ExternalID] = item.IssueShortID
+		}
+		require.NotEmpty(t, refs["b1"])
+		require.NotEmpty(t, refs["b2"])
+		return refs
+	}
+	t.Run("reopened blocker", func(t *testing.T) {
+		env, dir, _ := setupCLIWorkspace(t)
+		installFakeBD(t)
+		closed := func(export string) string {
+			return strings.Replace(export, `"status":"open"`, `"status":"closed","closed_at":"2026-05-01T10:00:00Z","close_reason":"done"`, 1)
+		}
+		refs := importRefs(t, env, dir, closed(both))
+		runCLI(t, env, dir, "reopen", refs["b1"])
+		t.Setenv("KATA_TEST_BD_EXPORT", closed(dependent("blocks")))
+		_, warn, err := runCLIWithErr(t, env, dir, "import", "--source-format", "beads")
+		require.NoError(t, err)
+		assert.Contains(t, warn, "Beads issue b2 ("+refs["b2"]+") depends on b1 ("+refs["b1"]+")")
+	})
+	t.Run("oversized blocker", func(t *testing.T) {
+		env, dir, _ := setupCLIWorkspace(t)
+		installFakeBD(t)
+		refs := importRefs(t, env, dir, dependent("blocks"))
+		env.URL = interceptingProxy(t, env, func(w http.ResponseWriter, r *http.Request) bool {
+			if r.Method != http.MethodGet || !strings.HasSuffix(r.URL.Path, "/issues") || r.URL.Query().Get("compact") != "true" {
+				return false
+			}
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = fmt.Fprintf(w, `{"issues":[{"short_id":%q,"uid":"foundation","oversized":true},{"short_id":%q,"uid":"walls"}]}`, refs["b1"], refs["b2"])
+			return true
+		})
+		_, warn, err := runCLIWithErr(t, env, dir, "import", "--source-format", "beads")
+		require.NoError(t, err)
+		assert.Empty(t, warn)
+	})
 	t.Run("dependency only", func(t *testing.T) {
 		env, dir, _ := setupCLIWorkspace(t)
 		installFakeBD(t)
@@ -675,7 +719,7 @@ func TestImportBeadsReimportDependencies(t *testing.T) {
 			env.URL = interceptingProxy(t, env, func(w http.ResponseWriter, r *http.Request) bool {
 				if r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/issues") {
 					assert.Equal(t, "open", r.URL.Query().Get("status"))
-					assert.Equal(t, "true", r.URL.Query().Get("compact"))
+					assert.False(t, r.URL.Query().Has("compact"))
 					if lists.Add(1) == 1 && tc.name == "failed list" {
 						http.Error(w, "refused", http.StatusForbidden)
 						return true
