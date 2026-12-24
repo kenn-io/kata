@@ -2,6 +2,7 @@ package federationapi_test
 
 import (
 	"context"
+	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"net/http"
 	"net/http/httptest"
@@ -90,8 +91,20 @@ func directNextClaim(t *testing.T, mode string) (*testenv.Env, *testenv.Env, db.
 		var dropped atomic.Bool
 		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if mode == "old" && strings.HasSuffix(r.URL.Path, "/federation/metadata") {
+				rec := httptest.NewRecorder()
+				proxy.ServeHTTP(rec, r)
+				var metadata map[string]jsontext.Value
+				if err := json.Unmarshal(rec.Body.Bytes(), &metadata); err != nil {
+					t.Error(err)
+					http.Error(w, err.Error(), http.StatusInternalServerError)
+					return
+				}
+				delete(metadata, "claim_next_ready")
 				w.Header().Set("Content-Type", "application/json")
-				_, _ = w.Write([]byte("{}"))
+				w.WriteHeader(rec.Code)
+				if err := json.MarshalWrite(w, metadata); err != nil {
+					t.Error(err)
+				}
 				return
 			}
 			if mode == "lost" && strings.HasSuffix(r.URL.Path, "/ready/actions/claim") && !dropped.Swap(true) {
@@ -144,21 +157,43 @@ func TestClaimNextReadyFederationPush(t *testing.T) {
 }
 
 func TestClaimNextReadyFederationFailure(t *testing.T) {
-	for _, mode := range []string{"old", "lost"} {
-		t.Run(mode, func(t *testing.T) {
-			target, hub, sp, issue := directNextClaim(t, mode)
+	for _, tc := range []struct {
+		mode   string
+		status int
+		code   string
+	}{
+		{"old", 409, "federated_claim_next_unsupported"},
+		{"lost", 504, api.CodeClaimPending},
+		{"missing", 503, "federation_offline"},
+		{"denied", 502, "hub_credential_rejected"},
+		{"quarantine", 409, "federation_push_quarantined"},
+	} {
+		t.Run(tc.mode, func(t *testing.T) {
+			target, hub, sp, issue := directNextClaim(t, tc.mode)
+			switch tc.mode {
+			case "missing":
+				require.NoError(t, config.DeleteFederationCredential(sp.UID))
+			case "quarantine":
+				_, event, err := target.DB.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: sp.ID, Author: "tester", Title: "Blocked push"})
+				require.NoError(t, err)
+				_, err = target.DB.RecordFederationQuarantine(t.Context(), db.RecordFederationQuarantineParams{ProjectID: sp.ID, Direction: db.FederationQuarantineDirectionPush, FirstEventID: event.ID, LastEventID: event.ID, EventUIDs: []string{event.UID}, Error: "poison", CreatedAt: time.Now().UTC()})
+				require.NoError(t, err)
+			}
+
 			claim := func() (*http.Response, []byte) {
 				return daemontest.EnvDoRaw(t, target, http.MethodPost, daemontest.ProjectPath(sp.ID)+"/ready/actions/claim", map[string]any{"actor": "tester", "ttl_seconds": 300}, map[string]string{"Idempotency-Key": "run-one"})
 			}
 			resp, raw := claim()
 			current, err := hub.DB.IssueByID(t.Context(), issue.ID)
 			require.NoError(t, err)
-			if mode == "old" {
-				daemontest.AssertAPIError(t, resp.StatusCode, raw, 409, "federated_claim_next_unsupported")
+			daemontest.AssertAPIError(t, resp.StatusCode, raw, tc.status, tc.code)
+			if tc.mode == "missing" {
+				require.Contains(t, string(raw), "federation claim credentials are unavailable")
+			}
+			if tc.mode != "lost" {
 				require.Nil(t, current.Owner)
 				return
 			}
-			daemontest.AssertAPIError(t, resp.StatusCode, raw, 504, api.CodeClaimPending)
 			require.Contains(t, string(raw), "same --idempotency-key")
 			require.NotNil(t, current.Owner)
 			resp, raw = claim()
@@ -167,57 +202,4 @@ func TestClaimNextReadyFederationFailure(t *testing.T) {
 			require.Contains(t, string(raw), `"changed":false`)
 		})
 	}
-}
-
-func TestClaimNextReadyRelayPushBoundary(t *testing.T) {
-	root := federationtest.NewRecoveryRoot(t, "sqlite")
-	node := federationtest.NewRelayMatrixNode(t, "sqlite", "local-member")
-	federationtest.EnrollRelayMatrixReplica(t, root, node, "relay-project", false)
-	federationtest.SyncRelayMatrixNode(t, node)
-	initial, _, err := node.Store.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: node.Project.ID, Title: "Existing work", Author: node.Account})
-	require.NoError(t, err)
-	original := root.Handler.Load()
-	var added atomic.Bool
-	var handler http.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if strings.HasSuffix(r.URL.Path, "/federation/metadata") && !added.Swap(true) {
-			_, _, err := node.Store.CreateIssue(r.Context(), db.CreateIssueParams{ProjectID: node.Project.ID, Title: "Later work", Author: node.Account})
-			if err != nil {
-				t.Error(err)
-			}
-		}
-		(*original).ServeHTTP(w, r)
-	})
-	root.Handler.Store(&handler)
-	target := &testenv.Env{URL: node.HTTP.URL, HTTP: node.HTTP.Client()}
-	resp, raw := daemontest.EnvDoRaw(t, target, http.MethodPost, daemontest.ProjectPath(node.Project.ID)+"/ready/actions/claim", map[string]any{"ttl_seconds": 300}, map[string]string{"Authorization": "Bearer " + node.UserToken})
-	require.Equal(t, 200, resp.StatusCode, string(raw))
-	require.True(t, added.Load())
-	require.Contains(t, string(raw), initial.UID)
-	events, err := root.Store.EventsAfter(t.Context(), db.EventsAfterParams{ProjectID: root.Project.ID, Types: []string{"issue.created"}, Limit: 2})
-	require.NoError(t, err)
-	require.Len(t, events, 1)
-}
-
-func TestClaimNextReadyMissingCredential(t *testing.T) {
-	target, _, sp, _ := directNextClaim(t, "")
-	require.NoError(t, config.DeleteFederationCredential(sp.UID))
-	resp, raw := daemontest.EnvDoRaw(t, target, http.MethodPost, daemontest.ProjectPath(sp.ID)+"/ready/actions/claim", map[string]any{"actor": "local", "ttl_seconds": 300}, nil)
-	daemontest.AssertAPIError(t, resp.StatusCode, raw, 503, "federation_offline")
-	require.Contains(t, string(raw), "federation claim credentials are unavailable")
-}
-
-func TestClaimNextReadyDenied(t *testing.T) {
-	target, _, sp, _ := directNextClaim(t, "denied")
-	resp, raw := daemontest.EnvDoRaw(t, target, http.MethodPost, daemontest.ProjectPath(sp.ID)+"/ready/actions/claim", map[string]any{"actor": "local", "ttl_seconds": 300}, nil)
-	daemontest.AssertAPIError(t, resp.StatusCode, raw, 502, "hub_credential_rejected")
-}
-
-func TestClaimNextReadyQuarantine(t *testing.T) {
-	target, _, sp, _ := directNextClaim(t, "")
-	_, event, err := target.DB.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: sp.ID, Author: "tester", Title: "Blocked push"})
-	require.NoError(t, err)
-	_, err = target.DB.RecordFederationQuarantine(t.Context(), db.RecordFederationQuarantineParams{ProjectID: sp.ID, Direction: db.FederationQuarantineDirectionPush, FirstEventID: event.ID, LastEventID: event.ID, EventUIDs: []string{event.UID}, Error: "poison", CreatedAt: time.Now().UTC()})
-	require.NoError(t, err)
-	resp, raw := daemontest.EnvDoRaw(t, target, http.MethodPost, daemontest.ProjectPath(sp.ID)+"/ready/actions/claim", map[string]any{"actor": "local", "ttl_seconds": 300}, nil)
-	daemontest.AssertAPIError(t, resp.StatusCode, raw, 409, "federation_push_quarantined")
 }

@@ -191,7 +191,7 @@ func TestNextClaimResponse(t *testing.T) {
 	require.Equal(t, "run", req.Header.Get("Idempotency-Key"))
 	budget, err := strconv.Atoi(req.Header.Get(api.RequestTimeoutHeader))
 	require.NoError(t, err)
-	assert.Greater(t, budget, 12_000)
+	assert.Greater(t, budget, int(cli.DefaultHTTPTimeout.Milliseconds()))
 	assert.LessOrEqual(t, budget, 15_000)
 	var body api.ClaimNextReadyIssueRequestBody
 	req.Decode(t, &body)

@@ -11,6 +11,7 @@ import (
 	"go.kenn.io/kata/internal/daemon/daemontest"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/testenv"
+	katauid "go.kenn.io/kata/internal/uid"
 )
 
 func TestClaimNextReadyValidation(t *testing.T) {
@@ -119,7 +120,11 @@ func TestClaimNextReadyScoped(t *testing.T) {
 func TestClaimNextReadyEnrollmentRequiresAllGrants(t *testing.T) {
 	for _, caps := range []string{"claim,pull", "claim,push", "pull,push"} {
 		t.Run(caps, func(t *testing.T) {
-			hub, _, hp, _, issue, token := daemontest.CreateClaimForwardingPair(t, caps)
+			hub := testenv.New(t)
+			hp, issue := daemontest.CreateClaimHubIssue(t, hub)
+			spokeUID, err := katauid.New()
+			require.NoError(t, err)
+			token := daemontest.CreateClaimEnrollment(t, hub, hp.ID, spokeUID, caps).Token
 			resp, raw := daemontest.EnvDoRaw(t, hub, http.MethodPost, daemontest.ProjectPath(hp.ID)+"/ready/actions/claim", map[string]any{"actor": "tester", "ttl_seconds": 300}, map[string]string{"Authorization": "Bearer " + token})
 			daemontest.AssertAPIError(t, resp.StatusCode, raw, 403, "auth_invalid")
 			current, err := hub.DB.IssueByID(t.Context(), issue.ID)
