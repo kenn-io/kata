@@ -118,10 +118,12 @@ func TestEmbedKeyOnlyToConfiguredOrigin(t *testing.T) {
 	}
 }
 
-func TestNewRejectsUnsafeBaseURLWithoutAPIKey(t *testing.T) {
-	_, err := New(Config{BaseURL: "http://example.com/v1", Model: "m", Dims: 2})
-	if err == nil {
-		t.Fatal("expected unsafe plaintext public URL to be rejected without an API key")
+func TestNewTrustsPrivateNetworkOnlyWhenConfigured(t *testing.T) {
+	for _, trust := range []bool{false, true} {
+		_, err := New(Config{BaseURL: "http://192.168.0.10/v1", Model: "m", Dims: 2, TrustPrivateNetwork: trust})
+		if (err == nil) != trust {
+			t.Errorf("TrustPrivateNetwork %v: err = %v", trust, err)
+		}
 	}
 }
 
