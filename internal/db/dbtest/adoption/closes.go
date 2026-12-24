@@ -2,6 +2,8 @@
 package adoption
 
 import (
+	"context"
+	"database/sql"
 	"encoding/json/v2"
 	"testing"
 
@@ -40,12 +42,27 @@ func CloseRejoin(t *testing.T, source db.Storage, push Push) error {
 	require.NoError(t, err)
 	want = append(want, ev)
 
+	// The earlier close shared a millisecond with another edit, but the
+	// later close was the first edit in the next millisecond.
+	q := source.(interface {
+		ExecContext(context.Context, string, ...any) (sql.Result, error)
+	})
+	_, err = q.ExecContext(ctx, `UPDATE events SET hlc_physical_ms=1700000000100, hlc_counter=1 WHERE uid=$1`, want[0].UID)
+	require.NoError(t, err)
+	_, err = q.ExecContext(ctx, `UPDATE events SET hlc_physical_ms=1700000000101, hlc_counter=0 WHERE uid=$1`, ev.UID)
+	require.NoError(t, err)
+
 	_, err = source.AdoptProjectIntoFederation(ctx, db.AdoptProjectIntoFederationParams{ProjectID: project.ID, HubURL: "https://first.example", HubProjectID: 42, HubProjectUID: "01HZZZZZZZZZZZZZZZZZZZZZ01", HubEventFeatures: db.SupportedEventFeatures, Actor: "operator"})
 	require.NoError(t, err)
 	_, err = source.LeaveFederationReplica(ctx, project.ID)
 	require.NoError(t, err)
 	hub, _, _, _ := push(t, source, project)
 	for _, store := range []db.Storage{hub, source} {
+		issue, err := store.IssueByUID(ctx, first.UID, db.IncludeDeletedNo)
+		require.NoError(t, err)
+		messages, err := store.EffectiveCloseMessages(ctx, issue.ProjectID, []string{first.UID})
+		require.NoError(t, err)
+		assert.Equal(t, "Fixed again", messages[first.UID])
 		ui := store.(db.UIStore)
 		view, err := ui.ReadUISnapshot(ctx, db.UISnapshotQuery{View: "all-open", SelectedIssueUID: first.UID, IncludeHistory: true})
 		require.NoError(t, err)
@@ -122,7 +139,7 @@ func Closes(t *testing.T, source db.Storage, open func(*testing.T) db.Storage, p
 			_, _, err := db.ValidateRemoteEventContentHash(db.RemoteEventFromStored(row))
 			require.NoError(t, err)
 			assert.Equal(t, original.HLCPhysicalMS/1000, row.HLCPhysicalMS)
-			require.Equal(t, original.HLCCounter, row.HLCCounter)
+			require.Equal(t, (original.HLCPhysicalMS%1000)<<32+original.HLCCounter, row.HLCCounter)
 			require.JSONEq(t, original.Payload, row.Payload)
 			batch = append(batch, db.RemoteEventFromStored(row))
 		}

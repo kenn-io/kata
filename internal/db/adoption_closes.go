@@ -30,8 +30,9 @@ const adoptionCloseSQL = `type='issue.closed' AND issue_uid IN (SELECT uid FROM 
 const DeleteAdoptionEventsSQL = `DELETE FROM events WHERE project_id=$1 AND type NOT IN ('issue.closed','close.throttled')`
 
 // RetainAdoptionClosesSQL puts local closes on the same clock as their hub copies.
-const RetainAdoptionClosesSQL = `UPDATE events SET hlc_physical_ms =
-	CASE WHEN hlc_physical_ms >= $2 THEN hlc_physical_ms / 1000 ELSE hlc_physical_ms END
+const RetainAdoptionClosesSQL = `UPDATE events SET
+	hlc_counter = CASE WHEN hlc_physical_ms >= $2 THEN (hlc_physical_ms % 1000) * 4294967296 + hlc_counter ELSE hlc_counter END,
+	hlc_physical_ms = CASE WHEN hlc_physical_ms >= $2 THEN hlc_physical_ms / 1000 ELSE hlc_physical_ms END
 	WHERE project_id=$1 AND type IN ('issue.closed','close.throttled') RETURNING id`
 
 // AdoptionCloseFeatures reports the hub feature needed to preserve existing closes.
@@ -149,6 +150,8 @@ func AdoptionCloseEvent(item RemoteEvent) (RemoteEvent, error) {
 		return RemoteEvent{}, fmt.Errorf("%w: invalid adoption close %s", ErrFederationIngestValidation, item.EventUID)
 	}
 	if c.PhysicalMS >= ImportedCloseClockLimit {
+		// Keep milliseconds above the original 32-bit counter, as in RetainAdoptionClosesSQL.
+		c.Counter += (c.PhysicalMS % 1000) << 32
 		c.PhysicalMS /= 1000
 	}
 	item.Type, item.EventUID, item.Actor, item.CreatedAt = "issue.closed", c.UID, c.Author, c.CreatedAt
