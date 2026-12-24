@@ -70,10 +70,10 @@ func doAuditCloses(
 	if err != nil {
 		return nil, err
 	}
-	// Issue history follows the immutable UID across moves. Storage still
+	// Issues can move and sessions can span projects. Storage still
 	// limits historical events to projects the caller may access.
 	projectID := in.ProjectID
-	if issueUID != "" {
+	if issueUID != "" || in.Session != "" {
 		projectID = 0
 	}
 	// Every close ends a throttle cycle, even if a row filter hides it.

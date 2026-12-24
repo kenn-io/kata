@@ -627,6 +627,11 @@ func TestIssueScopedAuditClosesTranscriptFilters(t *testing.T) {
 		require.NoError(t, err)
 	}
 	path := "/api/v1/audit/closes?project_id=" + strconv.FormatInt(project.ID, 10)
+	for _, query := range []string{"&issue=", "&session=", "&issue=%20", "&session=%20"} {
+		resp, body := daemontest.EnvDoRaw(t, env, http.MethodGet, path+query, nil, headers)
+		require.Equalf(t, http.StatusBadRequest, resp.StatusCode, "%s", body)
+		require.Contains(t, string(body), "validation")
+	}
 	for _, query := range []string{"&session=Example-1", "&issue=" + child.UID, "&issue=example-project%23" + child.ShortID} {
 		resp, body := daemontest.EnvDoRaw(t, env, http.MethodGet, path+query, nil, headers)
 		require.Equalf(t, http.StatusOK, resp.StatusCode, "%s", body)
