@@ -724,7 +724,7 @@ func projectsAttachCmd() *cobra.Command {
 				return err
 			}
 			if !held || holder.ID != project.ID {
-				if err := refuseOtherWorkspaceBinding(start, disc, project.Name, holder.Name); err != nil {
+				if err := refuseOtherWorkspaceBinding(disc, project.Name); err != nil {
 					return err
 				}
 			}
@@ -784,9 +784,8 @@ func projectsAttachCmd() *cobra.Command {
 
 // refuseOtherWorkspaceBinding stops an attach when .kata.toml names another
 // project: the alias would win during resolve, and the next command would
-// rewrite the file. holder is the other project that holds the alias, if any:
-// init then has to move it too.
-func refuseOtherWorkspaceBinding(start string, disc config.DiscoveredPaths, name, holder string) error {
+// rewrite the file.
+func refuseOtherWorkspaceBinding(disc config.DiscoveredPaths, name string) error {
 	if disc.WorkspaceRoot == "" {
 		return nil
 	}
@@ -800,22 +799,10 @@ func refuseOtherWorkspaceBinding(start string, disc config.DiscoveredPaths, name
 	if bound.Project.Name == name {
 		return nil
 	}
-	message := fmt.Sprintf("%q binds this workspace to project %q, not %q",
-		filepath.Join(disc.WorkspaceRoot, config.ProjectConfigFilename), bound.Project.Name, name)
-	flags := "--replace"
-	if holder != "" {
-		flags += ", --reassign"
-		if holder != bound.Project.Name {
-			message += fmt.Sprintf(", and its alias belongs to project %q", holder)
-		}
-	}
-	// The hint names the caller's folder, not the one with the binding: a
-	// .kata.local.toml in between can select another daemon. init finds the
-	// enclosing binding from there, but refuses it with --workspace.
 	return &cli.Error{
-		Message: message,
-		Hint: fmt.Sprintf(`to switch on the same daemon, run "kata init" from %q with %s and --project set to %q; leave out --workspace and keep your other options`,
-			start, flags, name),
+		Message: fmt.Sprintf("%q binds this workspace to project %q, not %q",
+			filepath.Join(disc.WorkspaceRoot, config.ProjectConfigFilename), bound.Project.Name, name),
+		Hint:     fmt.Sprintf("attach to project %q, or change the binding first with kata init --replace", bound.Project.Name),
 		Kind:     cli.KindConflict,
 		Code:     "project_binding_conflict",
 		ExitCode: cli.ExitConflict,

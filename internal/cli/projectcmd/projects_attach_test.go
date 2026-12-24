@@ -16,6 +16,7 @@ import (
 	"go.kenn.io/kata/internal/cli/clitest"
 	"go.kenn.io/kata/internal/cli/realdaemon"
 	"go.kenn.io/kata/internal/config"
+	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/testenv"
 )
 
@@ -82,7 +83,8 @@ func TestProjectsAttachRefusesOtherBindingBeforeAnyAlias(t *testing.T) {
 
 	refusal := clitest.RequireCLIError(t, err, cli.ExitConflict)
 	assert.Equal(t, "project_binding_conflict", refusal.Code)
-	assert.NotContains(t, refusal.Hint, "--reassign")
+	_, err = env.DB.AliasByIdentity(t.Context(), "local://"+dir)
+	assert.ErrorIs(t, err, db.ErrNotFound)
 }
 
 // The file still has the old name of the project that holds the alias.
