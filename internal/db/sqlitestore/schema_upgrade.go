@@ -80,6 +80,7 @@ WHERE m.issue_id = i.id AND m.object_type = 'issue' AND m.source_snapshot IS NUL
    AND json_extract(payload, '$.message') <> ''`},
 	},
 	{69, 70, nil, []string{"idx_events_link_history"}, nil, nil, nil},
+	{70, 71, nil, nil, nil, nil, nil},
 }
 
 // UpgradesInPlace reports whether in-place steps reach the current schema.
@@ -128,17 +129,7 @@ func UpgradeInPlace(ctx context.Context, path string) error {
 		if err != nil {
 			return err
 		}
-		// retired holds every index any remaining step drops, regardless of
-		// order. This assumes no step re-adds a name an earlier step dropped;
-		// such a step would be skipped here and the index never created.
-		retired := map[string]bool{}
-		for _, step := range inPlaceUpgrades {
-			if step.From >= version {
-				for _, name := range step.DropIndexes {
-					retired[name] = true
-				}
-			}
-		}
+		retired := retiredIndexes(version)
 		skipped := map[string]bool{}
 		for _, step := range inPlaceUpgrades {
 			if step.From < version {
@@ -182,6 +173,11 @@ func UpgradeInPlace(ctx context.Context, path string) error {
 				}
 				if _, err := tx.ExecContext(ctx, ddl); err != nil {
 					return fmt.Errorf("add index %s: %w", name, err)
+				}
+			}
+			if rebuild := inPlaceRebuilds[step.From]; rebuild != nil {
+				if err := rebuild(ctx, tx, tablesAndTriggers, indexes); err != nil {
+					return err
 				}
 			}
 		}

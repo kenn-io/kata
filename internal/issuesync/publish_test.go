@@ -194,7 +194,7 @@ func TestPublishRecoveryAndDispatchFences(t *testing.T) {
 			now := time.Now().UTC()
 			dispatched := 0
 			disable := func() {
-				_, err := s.DisableIssueSyncBinding(t.Context(), b.ProjectID)
+				_, err := s.DisableIssueSyncBindingByID(t.Context(), b.ID)
 				require.NoError(t, err)
 			}
 			f := &publishFake{}
@@ -315,7 +315,7 @@ func TestPublishRejectsContentEditedDuringPreflight(t *testing.T) {
 	pending, err := s.PendingIssuePublication(t.Context(), b.ProjectID)
 	require.NoError(t, err)
 	require.Nil(t, pending, "an attempt that sent nothing leaves nothing to recover")
-	status, err := s.IssueSyncStatusByProject(t.Context(), b.ProjectID)
+	status, err := s.IssueSyncStatusByBinding(t.Context(), b.ID)
 	require.NoError(t, err)
 	require.Nil(t, status.SyncStartedAt)
 }

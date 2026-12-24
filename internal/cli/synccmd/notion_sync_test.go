@@ -22,6 +22,7 @@ import (
 	"go.kenn.io/kata/internal/cli/realdaemon"
 	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/dbtest/syncfixture"
 	"go.kenn.io/kata/internal/notionsync"
 	"go.kenn.io/kata/internal/testenv"
 )
@@ -334,7 +335,7 @@ func TestNotionSyncReadOnlyAcceptance(t *testing.T) {
 	t.Setenv("KATA_HTTP_TIMEOUT", "100ms")
 	enable := pacing.runHeldCLI(t, env, dir, "sync", "notion", "enable", "--data-source", cliNotionSource, "--done-status", "Delivered")
 	require.NotContains(t, enable, token)
-	binding, err := env.DB.IssueSyncBindingByProject(t.Context(), projectID)
+	binding, err := syncfixture.SingleIssueSyncBinding(t.Context(), env.DB, projectID)
 	require.NoError(t, err)
 	require.Equal(t, "Notion data source "+cliNotionSource, binding.DisplayName)
 	sourceTitle.Store([]any{map[string]any{"plain_text": "Tasks"}})
@@ -346,7 +347,7 @@ func TestNotionSyncReadOnlyAcceptance(t *testing.T) {
 	issue := issues[0]
 	require.Equal(t, "open", issue.Status)
 	require.Equal(t, "[Notion] Imported task", issue.Title)
-	binding, err = env.DB.IssueSyncBindingByProject(t.Context(), projectID)
+	binding, err = syncfixture.SingleIssueSyncBinding(t.Context(), env.DB, projectID)
 	require.NoError(t, err)
 	require.Equal(t, "Tasks", binding.DisplayName)
 	require.Contains(t, issue.Body, "Task body")
@@ -354,7 +355,7 @@ func TestNotionSyncReadOnlyAcceptance(t *testing.T) {
 	completed.Store(true)
 	sourceTitle.Store([]any{})
 	require.Contains(t, realdaemon.RunCLI(t, env, dir, "sync", "notion", "once"), "updated=1")
-	binding, err = env.DB.IssueSyncBindingByProject(t.Context(), projectID)
+	binding, err = syncfixture.SingleIssueSyncBinding(t.Context(), env.DB, projectID)
 	require.NoError(t, err)
 	require.Equal(t, "Notion data source "+cliNotionSource, binding.DisplayName)
 	closed, err := env.DB.IssueByID(t.Context(), issue.ID)
