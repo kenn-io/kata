@@ -528,3 +528,11 @@ func (e *FederationProjectNotEnrolledError) Error() string {
 }
 
 func (e *FederationProjectNotEnrolledError) Unwrap() error { return e.Err }
+
+// ExternalRootHolderError identifies the issue that owns a tracker issue's history.
+type ExternalRootHolderError struct {
+	IssueID int64
+}
+
+func (e *ExternalRootHolderError) Error() string { return ErrExternalRootAlreadyBound.Error() }
+func (e *ExternalRootHolderError) Unwrap() error { return ErrExternalRootAlreadyBound }

@@ -121,6 +121,18 @@ func TestFullIssueLocatorNormalizesOrigin(t *testing.T) {
 	}
 }
 
+func TestUnauthorizedProviderReportsAuthentication(t *testing.T) {
+	for _, status := range []int{http.StatusUnauthorized, http.StatusForbidden} {
+		s := provider(t, func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(status)
+		})
+		response := exchange(t, New("secret-test-token"), s.URL, "describe", connector.DescribeParams{})
+		if response.Error == nil || response.Error.Code != "authentication" || response.Error.Message != "Forgejo rejected the access token or its permissions" {
+			t.Errorf("HTTP %d: unexpected error %#v", status, response.Error)
+		}
+	}
+}
+
 func TestRedirectAndProviderErrorsAreSafe(t *testing.T) {
 	escaped := 0
 	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { escaped++; _, _ = w.Write([]byte(`{"id":8}`)) }))

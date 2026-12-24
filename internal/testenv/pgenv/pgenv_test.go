@@ -1,4 +1,4 @@
-package testenv_test
+package pgenv_test
 
 import (
 	"context"
@@ -10,7 +10,7 @@ import (
 	_ "github.com/jackc/pgx/v5/stdlib" // register pgx driver as "pgx"
 	"github.com/stretchr/testify/require"
 
-	"go.kenn.io/kata/internal/testenv"
+	"go.kenn.io/kata/internal/testenv/pgenv"
 )
 
 func TestExplicitPostgresServiceUsesConfiguredServer(t *testing.T) {
@@ -28,7 +28,7 @@ func TestExplicitPostgresServiceUsesConfiguredServer(t *testing.T) {
 	var baseStart, baseName string
 	require.NoError(t, base.QueryRowContext(ctx, `SELECT pg_postmaster_start_time()::text, current_database()`).Scan(&baseStart, &baseName))
 
-	isolatedDSN, isolatedCleanup := testenv.NewPostgresContainer(t, ctx)
+	isolatedDSN, isolatedCleanup := pgenv.NewPostgresContainer(t, ctx)
 	t.Cleanup(isolatedCleanup)
 
 	db, err := sql.Open("pgx", isolatedDSN)
@@ -50,7 +50,7 @@ func TestAutomaticPostgresContainersShareOneServerWithIsolatedDatabases(t *testi
 	ctx := t.Context()
 	open := func(t *testing.T) (*sql.DB, func()) {
 		t.Helper()
-		dsn, cleanup := testenv.NewPostgresContainer(t, ctx)
+		dsn, cleanup := pgenv.NewPostgresContainer(t, ctx)
 		database, err := sql.Open("pgx", dsn)
 		require.NoError(t, err)
 		return database, func() {
@@ -84,7 +84,7 @@ func TestPostgresTemplateClonesPreparedDatabase(t *testing.T) {
 	}
 	ctx := t.Context()
 	prepared := 0
-	template := testenv.NewPostgresTemplate(func(ctx context.Context, dsn string) error {
+	template := pgenv.NewPostgresTemplate(func(ctx context.Context, dsn string) error {
 		prepared++
 		database, err := sql.Open("pgx", dsn)
 		if err != nil {
@@ -128,7 +128,7 @@ func TestPostgresTemplateDropsAbandonedTemplates(t *testing.T) {
 		t.Skip("PostgreSQL template test skipped on -short")
 	}
 	ctx := t.Context()
-	serverDSN, serverCleanup := testenv.NewPostgresContainer(t, ctx)
+	serverDSN, serverCleanup := pgenv.NewPostgresContainer(t, ctx)
 	t.Cleanup(serverCleanup)
 	t.Setenv("KATA_TEST_POSTGRES_DSN", serverDSN)
 	server, err := sql.Open("pgx", serverDSN)
@@ -148,7 +148,7 @@ func TestPostgresTemplateDropsAbandonedTemplates(t *testing.T) {
 	}
 	noop := func(context.Context, string) error { return nil }
 
-	_, firstCleanup := testenv.NewPostgresTemplate(noop).NewDatabase(t, ctx)
+	_, firstCleanup := pgenv.NewPostgresTemplate(noop).NewDatabase(t, ctx)
 	t.Cleanup(firstCleanup)
 	require.False(t, exists(abandoned), "a template without a live owner must be dropped")
 	var live []string
@@ -162,7 +162,7 @@ func TestPostgresTemplateDropsAbandonedTemplates(t *testing.T) {
 	require.NoError(t, rows.Err())
 	require.NotEmpty(t, live)
 
-	_, secondCleanup := testenv.NewPostgresTemplate(noop).NewDatabase(t, ctx)
+	_, secondCleanup := pgenv.NewPostgresTemplate(noop).NewDatabase(t, ctx)
 	t.Cleanup(secondCleanup)
 	for _, name := range live {
 		require.True(t, exists(name), "a template whose owner is still running must survive: %s", name)

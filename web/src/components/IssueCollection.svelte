@@ -142,7 +142,7 @@
   let columnWidths = $state<KataTaskColumnWidths>(restoredColumnWidths)
   if (initialSort !== restoredSort) persistSort(initialSort)
 
-  type TaskGridLayout = 'wide' | 'medium' | 'compact' | 'narrow'
+  type TaskGridLayout = 'wide' | 'medium' | 'compact' | 'narrow' | 'phone'
 
   const TASK_COLUMN_TRACKS: Record<
     TaskGridLayout,
@@ -188,6 +188,17 @@
       blockedBy: null,
       tags: null,
     },
+    // Fixed widths: a minmax() column grows before the title's 1fr does.
+    phone: {
+      id: null,
+      project: '16px',
+      updated: null,
+      priority: '62px',
+      due: '72px',
+      owner: null,
+      blockedBy: null,
+      tags: null,
+    },
   }
 
   const TASK_TITLE_TRACKS: Record<TaskGridLayout, string> = {
@@ -195,8 +206,14 @@
     medium: 'minmax(160px, 1fr)',
     compact: 'minmax(150px, 1fr)',
     narrow: 'minmax(140px, 1fr)',
+    phone: 'minmax(80px, 1fr)',
   }
 
+  const SORT_HINTS = {
+    id: { label: 'ID', asc: 'ascending', desc: 'descending' },
+    owner: { label: 'Owner', asc: 'A to Z', desc: 'Z to A' },
+    updated: { label: 'Updated', asc: 'oldest first', desc: 'newest first' },
+  }
   const DEFAULT_COLUMN_WIDTHS: Record<KataOptionalTaskColumn | 'date' | 'closed', number> = {
     date: 128,
     closed: 150,
@@ -272,6 +289,8 @@
   })
 
   function trackForColumn(layout: TaskGridLayout, column: KataOptionalTaskColumn): string | null {
+    // A phone keeps its fixed tracks, whatever widths were saved or sort is on.
+    if (layout === 'phone') return TASK_COLUMN_TRACKS.phone[column]
     if (column === 'project' && detailBeside) return '16px'
     const base =
       TASK_COLUMN_TRACKS[layout][column] ??
@@ -287,14 +306,18 @@
     return [
       TASK_TITLE_TRACKS[layout],
       ...renderedColumns.map((column) => {
-        if (column.kind === 'date')
+        if (column.kind === 'date') {
+          if (layout === 'phone') return '96px'
           return columnWidths.date === undefined
             ? 'minmax(96px, 128px)'
             : `minmax(48px, ${columnWidths.date}px)`
-        if (column.kind === 'closed')
+        }
+        if (column.kind === 'closed') {
+          if (layout === 'phone') return '110px'
           return columnWidths.closed === undefined
             ? 'minmax(110px, 150px)'
             : `minmax(48px, ${columnWidths.closed}px)`
+        }
         return trackForColumn(layout, column.id) ?? ''
       }),
     ].join(' ')
@@ -304,6 +327,7 @@
   let mediumGridColumns = $derived(taskGridColumns('medium'))
   let compactGridColumns = $derived(taskGridColumns('compact'))
   let narrowGridColumns = $derived(taskGridColumns('narrow'))
+  let phoneGridColumns = $derived(taskGridColumns('phone'))
 
   let expanded: Record<string, boolean> = $state({})
   let hoveredRowUID = $state<string | null>(null)
@@ -1259,6 +1283,7 @@
       style:--table-cols-medium={mediumGridColumns}
       style:--table-cols-compact={compactGridColumns}
       style:--table-cols-narrow={narrowGridColumns}
+      style:--table-cols-phone={phoneGridColumns}
     >
       <!-- The table-body is the keyboard-nav root: any row inside this
          container is reachable via ↓/↑ (j/k), Home/End (g/G), and
@@ -1308,19 +1333,19 @@
                 {/if}
               </button>
             {/if}
-            {#if effectiveSort?.key === 'updated'}
-              <!-- Names the order when a narrow list hides the Updated column. -->
-              <span class="sort-hint">
-                <span aria-hidden="true">Updated</span>
-                {#if effectiveSort.direction === 'asc'}
+            {#if effectiveSort?.key === 'updated' || effectiveSort?.key === 'owner' || effectiveSort?.key === 'id'}
+              {@const hint = SORT_HINTS[effectiveSort.key]}
+              {@const ascending = effectiveSort.direction === 'asc'}
+              <!-- Names the order when a narrow list hides the sorted column. -->
+              <span class={`sort-hint sort-hint--${effectiveSort.key}`}>
+                <span aria-hidden="true">{hint.label}</span>
+                {#if ascending}
                   <ChevronUpIcon size={11} strokeWidth={2} aria-hidden="true" />
                 {:else}
                   <ChevronDownIcon size={11} strokeWidth={2} aria-hidden="true" />
                 {/if}
                 <span class="kit-sr-only">
-                  Sorted by Updated, {effectiveSort.direction === 'asc'
-                    ? 'oldest first'
-                    : 'newest first'}
+                  Sorted by {hint.label}, {ascending ? hint.asc : hint.desc}
                 </span>
               </span>
             {/if}
@@ -1438,8 +1463,7 @@
   {@const isExpanded = expanded[issue.uid] === true}
   {@const titleId = `kata-issue-title-${issue.uid}`}
   {@const attention = attentionReasons(issue, viewer)}
-  {@const showIDHover =
-    !columnVisibility.id && (hoveredRowUID === issue.uid || focusedRowUID === issue.uid)}
+  {@const showIDHover = hoveredRowUID === issue.uid || focusedRowUID === issue.uid}
   <div class="row-frame" data-row-uid={issue.uid} style:--task-depth={String(depth)}>
     <button
       class="row issue-row"
@@ -1735,6 +1759,7 @@
     --table-cols: var(--table-cols-wide);
     --table-gap: 14px;
     --table-min-width: 650px;
+    --subtask-indent: 18px;
   }
 
   .table-header {
@@ -2065,7 +2090,7 @@
 
   .status-action {
     position: absolute;
-    left: calc(var(--list-inset) + 20px + var(--task-depth) * 18px);
+    left: calc(var(--list-inset) + 20px + var(--task-depth) * var(--subtask-indent));
     top: 11px;
     width: 14px;
     height: 14px;
@@ -2308,11 +2333,13 @@
   }
 
   .row--child .cell-title {
-    padding-left: calc(var(--task-depth, 1) * 18px);
+    padding-left: calc(var(--task-depth, 1) * var(--subtask-indent));
   }
 
+  /* Starts under the parent's status circle, one level up. */
   .children-status {
-    padding: 4px 14px 4px calc(14px + (var(--task-depth, 1) * 18px));
+    padding: 4px 14px 4px
+      calc(var(--list-inset) + 20px + (var(--task-depth) - 1) * var(--subtask-indent));
     color: var(--text-muted);
     font-size: var(--font-size-2xs);
     font-style: italic;
@@ -2367,7 +2394,7 @@
       display: none;
     }
 
-    .sort-hint {
+    .sort-hint--updated {
       display: inline-flex;
     }
 
@@ -2375,6 +2402,46 @@
       --table-cols: var(--table-cols-narrow);
       --table-gap: 10px;
       --table-min-width: 400px;
+    }
+  }
+
+  /* Project shrinks to its color; the row's screen-reader text keeps the name. */
+  @container list (max-width: 440px) {
+    /* The Title indent gives way only when the sort name needs its room. */
+    .column-heading-title::before {
+      flex: 0 1 40px;
+      margin-right: calc(-1 * var(--space-3));
+      content: '';
+    }
+
+    .column-heading-title .col {
+      padding-left: 0;
+    }
+
+    .project-name,
+    .column-heading-id,
+    .cell-id,
+    .column-heading-owner,
+    .cell-owner,
+    .column-resize {
+      display: none;
+    }
+
+    .sort-hint--owner,
+    .sort-hint--id {
+      display: inline-flex;
+    }
+
+    .column-heading-project {
+      visibility: hidden;
+    }
+
+    /* The second selector outranks the Owner sort's wider minimum. */
+    .table,
+    .table.table--keep-owner-sort {
+      --table-cols: var(--table-cols-phone);
+      --subtask-indent: 6px;
+      --table-min-width: min-content;
     }
   }
 </style>

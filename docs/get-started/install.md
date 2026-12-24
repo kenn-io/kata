@@ -54,13 +54,17 @@ that predate that check. If you prefer to inspect the scripts first,
 read them at <https://katatracker.com/install.sh> and
 <https://katatracker.com/install.ps1>.
 
-The shell installer shows a download progress line when you run it in a
-terminal. It aborts transfers that stall for 30 seconds and tries each download
+The shell installer shows a progress bar with curl and downloads quietly with
+wget. It aborts transfers that stall for 30 seconds and tries each download
 up to three times. If every attempt fails, it suggests running the installer
 again, installing with Homebrew, or downloading the release manually. The shell
 installer places `kata` in `/usr/local/bin` or `~/.local/bin`, while the
 PowerShell installer places `kata.exe` in `%USERPROFILE%\.kata\bin` by default
-and adds that directory to your user `Path`.
+and adds that directory to your user `Path`. If the install
+directory isn't on your `PATH`, the shell installer adds it to your Bash, Zsh,
+or Fish startup files. Set
+`KATA_INSTALL_DIR` to choose another directory or `KATA_NO_MODIFY_PATH=1`
+to manage your own `PATH`.
 
 ### Python (PyPI)
 

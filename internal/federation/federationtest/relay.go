@@ -24,7 +24,7 @@ import (
 	"go.kenn.io/kata/internal/db/pgstore/pgstoretest"
 	"go.kenn.io/kata/internal/db/sqlitestore"
 	"go.kenn.io/kata/internal/federation"
-	"go.kenn.io/kata/internal/testenv"
+	"go.kenn.io/kata/internal/testenv/pgenv"
 	"go.kenn.io/kata/internal/testfix"
 	"go.kenn.io/kata/pkg/client"
 	"go.kenn.io/kata/pkg/client/generated"
@@ -91,7 +91,7 @@ func OpenRelayMatrixStore(t *testing.T, backend string, withVectors bool, opts .
 		var dsn string
 		var cleanup func()
 		if withVectors {
-			dsn, cleanup = testenv.NewPostgresWithPgvectorContainer(t, t.Context())
+			dsn, cleanup = pgenv.NewPostgresWithPgvectorContainer(t, t.Context())
 		} else {
 			dsn, cleanup = pgstoretest.NewDatabase(t, t.Context())
 		}

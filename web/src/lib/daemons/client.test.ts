@@ -98,15 +98,18 @@ describe('web daemon transport', () => {
     ).toEqual(paths)
   })
 
-  test('keeps scoped project sync on the source origin with a daemon selected', async () => {
-    const upstream = vi.fn<typeof fetch>(async () => new Response('{}'))
-    const fetcher = createDaemonFetch(() => 'example-remote', upstream)
-    await fetcher('/api/v1/projects/7/federation/status')
-    const [input, init] = upstream.mock.calls[0]!
-    const request = new Request(new URL(requestURL(input), window.location.origin), init)
-    expect(new URL(request.url).pathname).toBe('/api/v1/projects/7/federation/status')
-    expect(request.headers.has('X-Kata-Web-Daemon')).toBe(false)
-  })
+  test.each(['federation', 'issue-sync/github'])(
+    'keeps scoped project %s status on the source origin with a daemon selected',
+    async (kind) => {
+      const upstream = vi.fn<typeof fetch>(async () => new Response('{}'))
+      const fetcher = createDaemonFetch(() => 'example-remote', upstream)
+      await fetcher(`/api/v1/projects/7/${kind}/status`)
+      const [input, init] = upstream.mock.calls[0]!
+      const request = new Request(new URL(requestURL(input), window.location.origin), init)
+      expect(new URL(request.url).pathname).toBe(`/api/v1/projects/7/${kind}/status`)
+      expect(request.headers.has('X-Kata-Web-Daemon')).toBe(false)
+    },
+  )
 
   test('keeps GitHub import on the serving daemon', async () => {
     const upstream = vi.fn<typeof fetch>(async () => new Response('{}'))
