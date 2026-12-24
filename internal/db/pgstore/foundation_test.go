@@ -579,6 +579,20 @@ func TestOpenWithConfigIsolatesAndValidatesSchema(t *testing.T) {
 	}, db.ReadOnly())
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "schema_version 999 does not match")
+
+	// An older schema version that is missing columns added in newer migrations
+	// must report the schema_version mismatch rather than a missing column.
+	_, err = admin.ExecContext(ctx, `ALTER TABLE stale_store.comments DROP COLUMN tsv`)
+	require.NoError(t, err)
+	stampSchemaVersion(ctx, t, admin, "stale_store", "39")
+	_, err = pgstore.OpenWithConfig(ctx, dsn, pgstore.Config{
+		Schema:      "stale_store",
+		SchemaMode:  pgstore.SchemaModeValidate,
+		SchemaOwner: schemaOwner,
+	}, db.ReadOnly())
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "schema_version 39 does not match")
+	assert.NotContains(t, err.Error(), "missing canonical column")
 }
 
 func TestValidationRejectsUnexpectedSchemaAndObjectOwnership(t *testing.T) {

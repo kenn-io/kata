@@ -505,9 +505,6 @@ func (s *Store) validateSchema(ctx context.Context) error {
 	if err := s.validateRuntimePrivileges(ctx); err != nil {
 		return err
 	}
-	if err := s.validateSchemaManifest(ctx); err != nil {
-		return err
-	}
 	current, err := s.currentVersion(ctx)
 	if err != nil {
 		return err
@@ -518,6 +515,9 @@ func (s *Store) validateSchema(ctx context.Context) error {
 	currentBinary := db.CurrentSchemaVersion()
 	if current != currentBinary {
 		return fmt.Errorf("postgres schema_version %d does not match binary schema %d", current, currentBinary)
+	}
+	if err := s.validateSchemaManifest(ctx); err != nil {
+		return err
 	}
 	return nil
 }
