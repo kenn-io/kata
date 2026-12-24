@@ -23,8 +23,8 @@ type IssuePublicationSQL struct {
 	Time func(time.Time) any
 	// Binding returns one issue sync binding or ErrNotFound.
 	Binding func(ctx context.Context, tx Transaction, bindingID int64) (IssueSyncBinding, error)
-	// Issue returns a live issue in a live project.
-	Issue           func(ctx context.Context, tx *sql.Tx, projectID, issueID int64) (Issue, error)
+	// Issue returns an issue in a live project, including deleted issues only for unlink.
+	Issue           func(ctx context.Context, tx *sql.Tx, projectID, issueID int64, include IncludeDeleted) (Issue, error)
 	RejectSpoke     func(ctx context.Context, tx *sql.Tx, projectID int64) error
 	MappingByID     func(ctx context.Context, tx *sql.Tx, id int64) (ImportMapping, error)
 	MappingBySource func(ctx context.Context, tx *sql.Tx, projectID int64, source, externalID string) (ImportMapping, error)
@@ -165,7 +165,7 @@ func (a IssuePublicationSQL) claimedBinding(ctx context.Context, tx *sql.Tx, g I
 }
 
 func (a IssuePublicationSQL) guardedIssue(ctx context.Context, tx *sql.Tx, g IssuePublicationGuard) (Issue, error) {
-	issue, err := a.Issue(ctx, tx, g.ProjectID, g.IssueID)
+	issue, err := a.Issue(ctx, tx, g.ProjectID, g.IssueID, IncludeDeletedNo)
 	if err != nil {
 		return issue, err
 	}
@@ -193,7 +193,7 @@ func (a IssuePublicationSQL) ClaimIssuePublication(ctx context.Context, in Issue
 		if err != nil {
 			return err
 		}
-		issue, err := a.Issue(ctx, tx, in.ProjectID, in.IssueID)
+		issue, err := a.Issue(ctx, tx, in.ProjectID, in.IssueID, IncludeDeletedNo)
 		if err != nil {
 			return err
 		}
@@ -749,7 +749,7 @@ func (a IssuePublicationSQL) UnlinkIssueStatus(ctx context.Context, in IssuePubl
 		if err := a.RejectSpoke(ctx, tx, in.ProjectID); err != nil {
 			return err
 		}
-		issue, err := a.Issue(ctx, tx, in.ProjectID, in.IssueID)
+		issue, err := a.Issue(ctx, tx, in.ProjectID, in.IssueID, IncludeDeletedYes)
 		if err != nil {
 			return err
 		}

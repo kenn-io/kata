@@ -62,7 +62,11 @@ func publishIssue(ctx context.Context, cfg httpd.Config, in *api.PublishIssueReq
 	if err := issueSyncEnableAuthority(ctx, cfg.DB, in.ProjectID, provider); err != nil {
 		return nil, err
 	}
-	issue, err := httpd.ActiveIssueByRef(ctx, cfg.DB, in.ProjectID, b.IssueRef, db.IncludeDeletedNo)
+	include := db.IncludeDeletedNo
+	if op == "unlink" {
+		include = db.IncludeDeletedYes
+	}
+	issue, err := httpd.ActiveIssueByRef(ctx, cfg.DB, in.ProjectID, b.IssueRef, include)
 	if err != nil {
 		return nil, err
 	}

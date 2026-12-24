@@ -576,7 +576,6 @@ This table highlights notable changes. Marker history starts at `0.44.0`.
 
 | Version | Change |
 | --- | --- |
-| `0.157.0` | Link an existing issue to an existing tracker task so that open and closed stay in step, with `POST /projects/{project_id}/issue-sync/{provider}/link` and `/unlink`. The enable request accepts `link_only`, and `GET /api/v1/instance` reports `issue_status_link`. See [Link endpoints](#link-endpoints). |
 | `0.156.0` | Issue edits can report open blocking cycles through newly added links in `blocking_cycles`. |
 | `0.155.0` | Filter issue references by status before applying the result limit. |
 | `0.154.0` | Filter event polls and streams by repeatable `type` and `exclude_type` prefixes. Older daemons ignore these parameters. See [Event type filters](#event-type-filters). |

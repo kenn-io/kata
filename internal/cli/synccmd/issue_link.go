@@ -4,6 +4,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"go.kenn.io/kata/internal/cli"
+	"go.kenn.io/kata/internal/db"
 	kataclient "go.kenn.io/kata/pkg/client"
 	"go.kenn.io/kata/pkg/client/generated"
 )
@@ -26,16 +27,16 @@ func applyLinkOnly(cmd *cobra.Command, a cli.DaemonAPI, body *generated.EnableIs
 }
 
 func newIssueLinkCmd(provider string, unlink bool) *cobra.Command {
-	use, short, n := "link <issue-ref> <remote-id>", "link an issue to an existing "+issueSyncLabel(provider)+" task to sync open and closed", 2
+	use, short, n := "link <issue-ref> <remote-id>", "link an issue to an existing "+db.IssueSyncLabel(provider)+" task to sync open and closed", 2
 	if unlink {
-		use, short, n = "unlink <issue-ref>", "stop syncing an issue's status with "+issueSyncLabel(provider), 1
+		use, short, n = "unlink <issue-ref>", "stop syncing an issue's status with "+db.IssueSyncLabel(provider), 1
 	}
-	long := `Link a Kata issue to a task that already exists in ` + issueSyncLabel(provider) + `. Closing or
+	long := `Link a Kata issue to a task that already exists in ` + db.IssueSyncLabel(provider) + `. Closing or
 reopening either one then changes the other. Titles, bodies, and other fields
 stay separate. Both must be open, or both closed, when you link them.
 Enable sync with --link-only first.`
 	if unlink {
-		long = `Remove the link between a Kata issue and its ` + issueSyncLabel(provider) + ` task. Both stay as they
+		long = `Remove the link between a Kata issue and its ` + db.IssueSyncLabel(provider) + ` task. Both stay as they
 are. A close or reopen that Kata has not sent yet is dropped.`
 	}
 	return &cobra.Command{Use: use, Short: short, Long: long, Args: cobra.ExactArgs(n), RunE: func(cmd *cobra.Command, args []string) error {

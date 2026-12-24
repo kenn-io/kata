@@ -13,8 +13,6 @@ import (
 	"go.kenn.io/kata/pkg/client/generated"
 )
 
-func issueSyncLabel(provider string) string { return db.IssueSyncLabel(provider) }
-
 // issueSyncIntervalFlag accepts a duration or whole seconds, at least one second.
 func issueSyncIntervalFlag(provider, value string) (string, error) {
 	value = strings.TrimSpace(value)
@@ -28,14 +26,14 @@ func issueSyncIntervalFlag(provider, value string) (string, error) {
 			return value, nil
 		}
 	}
-	return "", &cli.Error{Message: issueSyncLabel(provider) + " sync interval must be at least one second", Kind: cli.KindValidation, ExitCode: cli.ExitValidation}
+	return "", &cli.Error{Message: db.IssueSyncLabel(provider) + " sync interval must be at least one second", Kind: cli.KindValidation, ExitCode: cli.ExitValidation}
 }
 
 func newIssueSyncDisableCmd(provider string) *cobra.Command {
 	return &cobra.Command{
 		Use:     "disable",
-		Short:   "disable " + issueSyncLabel(provider) + " polling and retain imported issues",
-		Long:    "Stop " + issueSyncLabel(provider) + " polling for this project. Imported issues stay.",
+		Short:   "disable " + db.IssueSyncLabel(provider) + " polling and retain imported issues",
+		Long:    "Stop " + db.IssueSyncLabel(provider) + " polling for this project. Imported issues stay.",
 		Example: "  kata sync " + provider + " disable --agent",
 		Args:    cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
@@ -62,8 +60,8 @@ func newIssueSyncDisableCmd(provider string) *cobra.Command {
 func newIssueSyncStatusCmd(provider string) *cobra.Command {
 	return &cobra.Command{
 		Use:     "status",
-		Short:   "show " + issueSyncLabel(provider) + " source and sync progress",
-		Long:    "Show the bound " + issueSyncLabel(provider) + " source and sync progress for this project.",
+		Short:   "show " + db.IssueSyncLabel(provider) + " source and sync progress",
+		Long:    "Show the bound " + db.IssueSyncLabel(provider) + " source and sync progress for this project.",
 		Example: "  kata sync " + provider + " status --agent",
 		Args:    cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
@@ -90,8 +88,8 @@ func newIssueSyncStatusCmd(provider string) *cobra.Command {
 func newIssueSyncOnceCmd(provider string) *cobra.Command {
 	return &cobra.Command{
 		Use:     "once",
-		Short:   "run one daemon-side " + issueSyncLabel(provider) + " sync now",
-		Long:    "Run one " + issueSyncLabel(provider) + " sync pass now instead of waiting for the poll interval.",
+		Short:   "run one daemon-side " + db.IssueSyncLabel(provider) + " sync now",
+		Long:    "Run one " + db.IssueSyncLabel(provider) + " sync pass now instead of waiting for the poll interval.",
 		Example: "  kata sync " + provider + " once --agent",
 		Args:    cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {

@@ -2,9 +2,11 @@ package syncapi_test
 
 import (
 	"context"
+	"encoding/json"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -253,13 +255,22 @@ func (linkTransport) Transport(_ context.Context, _ githubsync.Binding, base htt
 }
 
 func TestIssueStatusLinkHTTP(t *testing.T) {
+	var state atomic.Value
+	state.Store("open")
 	remote := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		require.Equal(t, http.MethodGet, r.Method)
 		switch r.URL.Path {
 		case "/repos/example-owner/example-repo":
 			_, _ = io.WriteString(w, `{"id":123,"node_id":"R_example","full_name":"example-owner/example-repo","has_issues":true}`)
 		case "/repos/example-owner/example-repo/issues/7":
-			_, _ = io.WriteString(w, `{"id":456,"node_id":"I_example","number":7,"url":"https://api.github.com/repos/example-owner/example-repo/issues/7","html_url":"https://github.com/example-owner/example-repo/issues/7","title":"Remote","state":"open","created_at":"2026-09-01T00:00:00Z","updated_at":"2026-09-02T00:00:00Z","user":{"login":"example-user"}}`)
+			if r.Method == http.MethodPatch {
+				var patch struct{ State string }
+				if err := json.NewDecoder(r.Body).Decode(&patch); err != nil {
+					http.Error(w, err.Error(), 400)
+					return
+				}
+				state.Store(patch.State)
+			}
+			_, _ = io.WriteString(w, `{"id":456,"node_id":"I_example","number":7,"url":"https://api.github.com/repos/example-owner/example-repo/issues/7","html_url":"https://github.com/example-owner/example-repo/issues/7","title":"Remote","state":"`+state.Load().(string)+`","created_at":"2026-09-01T00:00:00Z","updated_at":"2026-09-02T00:00:00Z","user":{"login":"example-user"}}`)
 		default:
 			http.NotFound(w, r)
 		}
@@ -271,18 +282,38 @@ func TestIssueStatusLinkHTTP(t *testing.T) {
 	require.NoError(t, err)
 	issue, _, err := d.Db.CreateIssue(ctx, db.CreateIssueParams{ProjectID: p.ID, Title: "Local", Author: "worker"})
 	require.NoError(t, err)
-	f := githubsync.NewHTTPFetcher(githubsync.HTTPFetcherConfig{Client: remote.Client(), CredentialResolver: linkTransport{}, RESTBaseURLOverride: remote.URL})
+	f := githubsync.NewHTTPFetcher(githubsync.HTTPFetcherConfig{Client: remote.Client(), CredentialResolver: linkTransport{}, RESTBaseURLOverride: remote.URL, GraphQLURLOverride: remote.URL + "/graphql"})
 	server := daemontest.StartTestServer(t, httpd.Config{DB: d.Db, GitHubSyncFetcher: f})
 	_, err = d.Db.UpsertIssueSyncBinding(ctx, db.UpsertIssueSyncBindingParams{ProjectID: p.ID, Provider: "github", SourceKey: "github:R_example", RemoteID: "R_example", DisplayName: "Example", Config: []byte(`{"link_only":true,"status_sync":"two-way","host":"github.com","owner":"example-owner","repo":"example-repo","repo_id":123,"title_prefix":true}`), IntervalSeconds: 300})
 	require.NoError(t, err)
 	body := map[string]any{"actor": "worker", "issue_ref": issue.ShortID, "remote_id": "7"}
-	for _, op := range []string{"link", "unlink"} {
-		resp, raw := daemontest.PostJSON(t, server, issueSyncEndpoint(p.ID, "github", op), body)
-		require.Equal(t, 200, resp.StatusCode, string(raw))
-		require.Contains(t, string(raw), op+"ed")
-		require.Contains(t, string(raw), "issue-id:456")
-		delete(body, "remote_id")
+	post := func(op string, payload map[string]any) string {
+		t.Helper()
+		resp, raw := daemontest.PostJSON(t, server, issueSyncEndpoint(p.ID, "github", op), payload)
+		require.Equal(t, http.StatusOK, resp.StatusCode, string(raw))
+		return string(raw)
 	}
+	linked := post("link", body)
+	require.Contains(t, linked, "linked")
+	require.Contains(t, linked, "issue-id:456")
+	_, _, _, err = d.Db.CloseIssue(ctx, issue.ID, "done", "worker", "Completed example task", nil)
+	require.NoError(t, err)
+	post("once", map[string]any{})
+	require.Equal(t, "closed", state.Load())
+	state.Store("open")
+	post("once", map[string]any{})
+	reopened, err := d.Db.IssueByID(ctx, issue.ID)
+	require.NoError(t, err)
+	require.Equal(t, "open", reopened.Status)
+	_, _, _, err = d.Db.SoftDeleteIssue(ctx, issue.ID, "worker", "Duplicate")
+	require.NoError(t, err)
+	unlinked := post("unlink", map[string]any{"actor": "worker", "issue_ref": issue.ShortID})
+	require.Contains(t, unlinked, "unlinked")
+	require.Contains(t, unlinked, "issue-id:456")
+	replacement, _, err := d.Db.CreateIssue(ctx, db.CreateIssueParams{ProjectID: p.ID, Title: "Replacement", Author: "worker"})
+	require.NoError(t, err)
+	body["issue_ref"] = replacement.ShortID
+	require.Contains(t, post("link", body), "issue-id:456")
 }
 
 type linkTickTick struct {

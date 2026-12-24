@@ -14,8 +14,7 @@ All notable changes to kata, grouped by release. Versioned releases start with
   other. Run `kata sync todoist enable --todoist-project <id> --link-only`, then
   `kata sync todoist link abc4 <task-id>`. Nothing else is imported, and both
   sides keep their own title and body. An issue linked to several trackers passes
-  a close or reopen from one to the others. Upgrade a shared daemon as well (API
-  `0.157.0`). See
+  a close or reopen from one to the others. Upgrade a shared daemon as well. See
   [Link an existing task](reference/cli.md#link-an-existing-task).
 - Sync one project with different providers, such as GitHub and Notion, at the
   same time. A project can have one source for each provider, and that source
