@@ -1079,7 +1079,8 @@ each run.
 
 The daemon returns HTTP 409 if:
 
-- the key was already used with a different actor or options
+- the key was already used with a different actor or options, or from another
+  spoke
 - the issue claimed with the key was deleted or moved, or the caller can't
   access it
 - the project is on a read-only spoke (`federated_read_only`)
@@ -1091,10 +1092,8 @@ returns the issue after syncing the assignment, or `issue: null` if the hub has
 no ready issue. The owner is the enrollment's actor, whatever `actor` the
 request names. The spoke never picks an issue itself.
 
-After leaving the hub, the spoke compares retries of claims made elsewhere
-using the actor recorded on the assignment. A different local actor can replay
-the claim. Use a unique key across spokes to avoid replaying another spoke's
-claim.
+After leaving the hub, a spoke can still replay the claims it sent, even with a
+different local actor. It can't replay claims made on the hub or another spoke.
 
 If the spoke gets no confirmed result, it returns one of these errors:
 

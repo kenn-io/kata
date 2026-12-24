@@ -76,7 +76,11 @@ func forwardNextClaim(ctx context.Context, cfg httpd.Config, project db.Project,
 	if err != nil {
 		return nil, nextOffline()
 	}
-	meta, err := client.GetFederationProjectMetadataWithResponse(ctx, &generated.GetFederationProjectMetadataRequestOptions{PathParams: &generated.GetFederationProjectMetadataPath{ProjectID: b.HubProjectID}})
+	features := db.SupportedEventFeatures
+	meta, err := client.GetFederationProjectMetadataWithResponse(ctx, &generated.GetFederationProjectMetadataRequestOptions{
+		PathParams: &generated.GetFederationProjectMetadataPath{ProjectID: b.HubProjectID},
+		Header:     &generated.GetFederationProjectMetadataHeaders{XKataEventFeatures: &features},
+	})
 	if err != nil || meta == nil || meta.JSON200 == nil {
 		return nil, nextSyncError(err)
 	}

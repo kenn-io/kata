@@ -23,6 +23,7 @@ import (
 	"go.kenn.io/kata/internal/federation"
 	"go.kenn.io/kata/internal/federation/federationtest"
 	"go.kenn.io/kata/internal/testenv"
+	"go.kenn.io/kata/internal/uid"
 )
 
 func TestClaimNextReadyFederation(t *testing.T) {
@@ -140,6 +141,61 @@ func directNextClaim(t *testing.T, mode string) (*testenv.Env, *testenv.Env, db.
 	server := httptest.NewServer(srv.Handler())
 	t.Cleanup(server.Close)
 	return &testenv.Env{URL: server.URL, HTTP: server.Client(), DB: spoke.DB}, hub, sp, issue
+}
+
+func TestClaimNextReadyKeyBelongsToOneSpoke(t *testing.T) {
+	target, hub, sp, first := directNextClaim(t, "")
+	second, _, err := hub.DB.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: first.ProjectID, Author: "tester", Title: "Second"})
+	require.NoError(t, err)
+	claim := func(env *testenv.Env, projectID int64, token, key string) (int, []byte) {
+		headers := map[string]string{"Idempotency-Key": key}
+		if token != "" {
+			headers["Authorization"] = "Bearer " + token
+		}
+		resp, raw := daemontest.EnvDoRaw(t, env, http.MethodPost, daemontest.ProjectPath(projectID)+"/ready/actions/claim", map[string]any{"actor": "tester", "ttl_seconds": 300}, headers)
+		return resp.StatusCode, raw
+	}
+	other, err := uid.New()
+	require.NoError(t, err)
+	enrolled := daemontest.CreateClaimEnrollment(t, hub, first.ProjectID, other, "claim,pull,push")
+	status, raw := claim(hub, first.ProjectID, enrolled.Token, "shared")
+	require.Equal(t, 200, status, string(raw))
+	require.Contains(t, string(raw), `"changed":true`)
+
+	again, err := hub.DB.CreateFederationEnrollment(t.Context(), db.CreateFederationEnrollmentParams{Token: "new-token", SpokeInstanceUID: other, ProjectID: &first.ProjectID, Capabilities: "claim,pull,push", Actor: "tester"})
+	require.NoError(t, err)
+	status, raw = claim(hub, first.ProjectID, again.Token, "shared")
+	require.Equal(t, 200, status, string(raw))
+	require.Contains(t, string(raw), `"changed":false`)
+
+	status, raw = claim(target, sp.ID, "", "shared")
+	daemontest.AssertAPIError(t, status, raw, 409, "idempotency_mismatch")
+	status, raw = claim(target, sp.ID, "", "mine")
+	require.Equal(t, 200, status, string(raw))
+	require.Contains(t, string(raw), `"changed":true`)
+	owned, err := hub.DB.IssueByID(t.Context(), second.ID)
+	require.NoError(t, err)
+	require.NotNil(t, owned.Owner)
+
+	_, err = target.DB.LeaveFederationReplica(t.Context(), sp.ID)
+	require.NoError(t, err)
+	status, raw = claim(target, sp.ID, "", "shared")
+	daemontest.AssertAPIError(t, status, raw, 409, "idempotency_mismatch")
+	status, raw = claim(target, sp.ID, "", "mine")
+	require.Equal(t, 200, status, string(raw))
+	require.Contains(t, string(raw), `"changed":false`)
+}
+
+func TestClaimNextReadyWithMovedIssueHistory(t *testing.T) {
+	target, hub, sp, issue := directNextClaim(t, "")
+	moved, _, err := hub.DB.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: issue.ProjectID, Author: "tester", Title: "Moved away"})
+	require.NoError(t, err)
+	elsewhere := daemontest.CreateFederatedHubProject(t, hub, "elsewhere")
+	_, err = hub.DB.MoveIssueProject(t.Context(), db.MoveIssueProjectIn{IssueID: moved.ID, FromProjectID: issue.ProjectID, ToProjectID: elsewhere.ID, IfMatchRev: moved.Revision, Actor: "tester"})
+	require.NoError(t, err)
+	resp, raw := daemontest.EnvDoRaw(t, target, http.MethodPost, daemontest.ProjectPath(sp.ID)+"/ready/actions/claim", map[string]any{"actor": "tester", "ttl_seconds": 300}, nil)
+	require.Equal(t, 200, resp.StatusCode, string(raw))
+	require.Contains(t, string(raw), issue.UID)
 }
 
 func TestClaimNextReadyFederationPush(t *testing.T) {

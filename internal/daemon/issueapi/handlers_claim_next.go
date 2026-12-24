@@ -57,7 +57,11 @@ func claimNextReadyIssueHandler(cfg httpd.Config) func(context.Context, *api.Cla
 			Filter: db.ReadyIssuesFilter{Labels: labels, ExcludeLabels: excluded,
 				DefaultTimezone: cfg.EffectiveTimezone(), IssueScope: httpd.IssueScopeFromContext(ctx)},
 		}
-		result, err := claimNextReady(ctx, cfg, project, params, in.IdempotencyKey)
+		var spoke string
+		if principal.Enrollment {
+			spoke = principal.HolderInstanceUID
+		}
+		result, err := claimNextReady(ctx, cfg, project, params, spoke, in.IdempotencyKey)
 		if errors.Is(err, db.ErrFederatedSpokeUnsupported) {
 			if principal.Enrollment || params.Filter.IssueScope != nil {
 				return nil, nextUnsupported()
@@ -89,10 +93,10 @@ func nextClaimResponse(ctx context.Context, cfg httpd.Config, result db.ClaimRes
 	return out, nil
 }
 
-func claimNextReady(ctx context.Context, cfg httpd.Config, project db.Project, p db.ClaimNextReadyParams, key string) (db.ClaimResult, error) {
+func claimNextReady(ctx context.Context, cfg httpd.Config, project db.Project, p db.ClaimNextReadyParams, spoke, key string) (db.ClaimResult, error) {
 	if key != "" {
 		p.IdempotencyKey = key
-		fingerprint, err := claimNextFingerprint(project.UID, p)
+		fingerprint, err := claimNextFingerprint(project.UID, spoke, p)
 		if err != nil {
 			return db.ClaimResult{}, httpd.InternalAPIError(err)
 		}
@@ -108,10 +112,11 @@ func claimNextReady(ctx context.Context, cfg httpd.Config, project db.Project, p
 		}
 		return db.ClaimResult{}, httpd.InternalAPIError(err)
 	}
-	// After leaving federation the enrollment name can differ from the local actor.
+	// After leaving federation, only this spoke's own forwarded claims replay.
+	// The name it was enrolled under can differ from the local actor.
 	if result.ReplayFingerprint != "" && result.ReplayOrigin != cfg.DB.InstanceUID() {
 		p.Actor, p.Principal.Holder = result.ReplayActor, result.ReplayActor
-		p.IdempotencyFingerprint, err = claimNextFingerprint(project.UID, p)
+		p.IdempotencyFingerprint, err = claimNextFingerprint(project.UID, cfg.DB.InstanceUID(), p)
 		if err != nil {
 			return db.ClaimResult{}, httpd.InternalAPIError(err)
 		}
@@ -147,17 +152,20 @@ func authorizeNextClaimReplay(ctx context.Context, store db.Storage, projectID i
 		return err
 	}
 	if result.ReplayFingerprint != fingerprint {
-		return api.NewError(409, "idempotency_mismatch", "this idempotency key was already used with a different actor or options; repeat the original request or use a new key", "", nil)
+		return api.NewError(409, "idempotency_mismatch", "this idempotency key was already used with a different actor, options, or computer; repeat the original request or use a new key", "", nil)
 	}
 	return nil
 }
 
-func claimNextFingerprint(projectUID string, p db.ClaimNextReadyParams) (string, error) {
+// claimNextFingerprint identifies a request. spoke is the instance that
+// forwarded it, or empty for a claim made on this daemon.
+func claimNextFingerprint(projectUID, spoke string, p db.ClaimNextReadyParams) (string, error) {
 	encoded, err := json.Marshal(struct {
 		ProjectUID, Actor, Holder string
 		TTLSeconds                int64
 		Labels, ExcludeLabels     []string
-	}{projectUID, p.Actor, p.Principal.Holder, int64(p.TTL / time.Second), p.Filter.Labels, p.Filter.ExcludeLabels})
+		Spoke                     string `json:",omitzero"`
+	}{projectUID, p.Actor, p.Principal.Holder, int64(p.TTL / time.Second), p.Filter.Labels, p.Filter.ExcludeLabels, spoke})
 	if err != nil {
 		return "", err
 	}
