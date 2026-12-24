@@ -230,8 +230,13 @@ test.describe('on a phone', () => {
       expect(
         Math.abs(heading - right(await row.locator('.cell-priority').boundingBox())),
       ).toBeLessThan(1)
-      if (view === 'all-open')
-        expect((await row.locator('.title-text').boundingBox())!.width).toBeGreaterThanOrEqual(130)
+      if (view === 'all-open') {
+        const title = (await row.locator('.title-text').boundingBox())!
+        expect(title.width).toBeGreaterThanOrEqual(130)
+        // The Title heading stays over the titles while the sort name has room.
+        const label = page.locator('.column-heading-title .col span')
+        expect(Math.abs((await label.boundingBox())!.x - title.x)).toBeLessThan(8)
+      }
     }
 
     // Desktop column choices and the Owner sort don't take the title's room.

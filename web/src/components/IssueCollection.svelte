@@ -2398,7 +2398,13 @@
 
   /* Project shrinks to its color; the row's screen-reader text keeps the name. */
   @container list (max-width: 440px) {
-    /* The sort name needs the room the Title indent would take. */
+    /* The Title indent gives way only when the sort name needs its room. */
+    .column-heading-title::before {
+      flex: 0 1 40px;
+      margin-right: calc(-1 * var(--space-3));
+      content: '';
+    }
+
     .column-heading-title .col {
       padding-left: 0;
     }
