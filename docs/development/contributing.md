@@ -213,7 +213,7 @@ To bump the version:
 1. Raise `APISchemaVersion` and run `make api-generate`.
 2. Run `go test ./internal/daemon -run '^TestAPISchemaVersionMatchesRecordedContract$'`.
 3. Add the suggested marker with a one-line summary. Keep all base markers and their summaries; you may correct a summary in its existing file.
-4. Run `make api-breaking`. If the contract changes again before merge, rename your new marker with the digest the check reports, keeping the summary suffix.
+4. Run `make api-breaking`.
 
 If another change takes your version, move your marker and any feature minimum checks introduced by your change to the next minor version. Regenerate the combined contract and use its digest in the marker name, retaining the summary suffix.
 
