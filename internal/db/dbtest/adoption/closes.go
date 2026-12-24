@@ -138,8 +138,13 @@ func Closes(t *testing.T, source db.Storage, open func(*testing.T) db.Storage, p
 			require.True(t, original.CreatedAt.Equal(row.CreatedAt))
 			_, _, err := db.ValidateRemoteEventContentHash(db.RemoteEventFromStored(row))
 			require.NoError(t, err)
-			assert.Equal(t, original.HLCPhysicalMS/1000, row.HLCPhysicalMS)
-			require.Equal(t, (original.HLCPhysicalMS%1000)<<32+original.HLCCounter, row.HLCCounter)
+			if store == source {
+				require.Equal(t, original.HLCPhysicalMS, row.HLCPhysicalMS)
+				require.Equal(t, original.HLCCounter, row.HLCCounter)
+			} else {
+				require.Equal(t, original.HLCPhysicalMS/1000, row.HLCPhysicalMS)
+				require.Equal(t, (original.HLCPhysicalMS%1000)<<32+original.HLCCounter, row.HLCCounter)
+			}
 			require.JSONEq(t, original.Payload, row.Payload)
 			batch = append(batch, db.RemoteEventFromStored(row))
 		}

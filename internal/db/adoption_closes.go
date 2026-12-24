@@ -26,14 +26,11 @@ type AdoptionClose struct {
 // A close follows its issue even when it was recorded in a former project.
 const adoptionCloseSQL = `type='issue.closed' AND issue_uid IN (SELECT uid FROM issues WHERE project_id=$1)`
 
+// AdoptionRetainedEventIDsSQL selects events to rehash when the project UID changes.
+const AdoptionRetainedEventIDsSQL = `SELECT id FROM events WHERE project_id=$1 AND type IN ('issue.closed','close.throttled')`
+
 // DeleteAdoptionEventsSQL retains original closes even if the spoke leaves before uploading.
 const DeleteAdoptionEventsSQL = `DELETE FROM events WHERE project_id=$1 AND type NOT IN ('issue.closed','close.throttled')`
-
-// RetainAdoptionClosesSQL puts local closes on the same clock as their hub copies.
-const RetainAdoptionClosesSQL = `UPDATE events SET
-	hlc_counter = CASE WHEN hlc_physical_ms >= $2 THEN (hlc_physical_ms % 1000) * 4294967296 + hlc_counter ELSE hlc_counter END,
-	hlc_physical_ms = CASE WHEN hlc_physical_ms >= $2 THEN hlc_physical_ms / 1000 ELSE hlc_physical_ms END
-	WHERE project_id=$1 AND type IN ('issue.closed','close.throttled') RETURNING id`
 
 // AdoptionCloseFeatures reports the hub feature needed to preserve existing closes.
 func AdoptionCloseFeatures(ctx context.Context, tx Transaction, projectID int64) (string, error) {
@@ -150,7 +147,7 @@ func AdoptionCloseEvent(item RemoteEvent) (RemoteEvent, error) {
 		return RemoteEvent{}, fmt.Errorf("%w: invalid adoption close %s", ErrFederationIngestValidation, item.EventUID)
 	}
 	if c.PhysicalMS >= ImportedCloseClockLimit {
-		// Keep milliseconds above the original 32-bit counter, as in RetainAdoptionClosesSQL.
+		// Keep milliseconds above the original 32-bit counter.
 		c.Counter += (c.PhysicalMS % 1000) << 32
 		c.PhysicalMS /= 1000
 	}

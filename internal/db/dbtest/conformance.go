@@ -420,6 +420,8 @@ var storageScenarios = []scenario{
 	{name: "native cron adoption author", methods: []string{}, runWithBackend: checkNativeCronAdoptionAuthor},
 	{name: "adoption conflicting mappings", methods: []string{"ImportBatch", "IngestFederationEvents"}, runWithBackend: withAdoptionHelpers(adoption.ConflictingMappings)},
 	{name: "adoption sync mappings", methods: []string{"AdoptProjectIntoFederation", "IngestFederationEvents", "ImportBatch"}, runWithBackend: withAdoptionHelpers(adoption.SyncMappings)},
+	{name: "federation adoption moved close", methods: []string{"MoveIssueProject", "EffectiveCloseMessages"}, runWithBackend: checkAdoptionMovedClose},
+	{name: "federation adoption synced close", methods: []string{"LeaveFederationReplica", "InsertRemoteEvents"}, runWithBackend: checkAdoptionSyncedClose},
 	{name: "federation adoption close rejoin", methods: []string{"AdoptProjectIntoFederation", "IngestFederationEvents", "LeaveFederationReplica"}, runWithBackend: func(t *testing.T, source db.Storage, backend Backend) error {
 		return adoption.CloseRejoin(t, source, backend.pushAdoption)
 	}},

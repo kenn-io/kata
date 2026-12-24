@@ -140,6 +140,17 @@ func (s *Store) AdoptProjectIntoFederation(
 			if err := bumpProjectAccess(ctx, tx); err != nil {
 				return fmt.Errorf("advance project access revision after federation adoption: %w", mapSQLError(err, nil))
 			}
+			rows, err := tx.QueryContext(ctx, db.AdoptionRetainedEventIDsSQL, project.ID)
+			if err != nil {
+				return err
+			}
+			retained, err := collectEventIDs(rows)
+			if err != nil {
+				return err
+			}
+			if err := recomputeEventContentHashesTx(ctx, tx, retained); err != nil {
+				return err
+			}
 			project.UID = params.HubProjectUID
 		}
 		if err := clearProjectClaimStateTx(ctx, tx, project.ID); err != nil {
@@ -165,17 +176,6 @@ func (s *Store) AdoptProjectIntoFederation(
 			return fmt.Errorf("delete pre-adoption local events: %w", mapSQLError(err, nil))
 		}
 
-		rows, err := tx.QueryContext(ctx, db.RetainAdoptionClosesSQL, project.ID, db.ImportedCloseClockLimit)
-		if err != nil {
-			return err
-		}
-		retained, err := collectEventIDs(rows)
-		if err != nil {
-			return err
-		}
-		if err := recomputeEventContentHashesTx(ctx, tx, retained); err != nil {
-			return err
-		}
 		pullCursor := max(params.ReplayHorizonEventID-1, 0)
 		allowInsecure := 0
 		if params.AllowInsecure {
