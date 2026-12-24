@@ -50,7 +50,7 @@ func registerDestructiveHandlers(humaAPI huma.API, cfg httpd.Config) {
 			return nil, httpd.FederationReadOnlyError(err)
 		}
 		if errors.Is(err, db.ErrExternalRootContentOwned) {
-			return nil, externalRootDeletionAPIError()
+			return nil, externalRootDeletionAPIError(issue.ShortID)
 		}
 		if err != nil {
 			return nil, httpd.InternalAPIError(err)
@@ -143,7 +143,7 @@ func registerDestructiveHandlers(humaAPI huma.API, cfg httpd.Config) {
 			return nil, httpd.FederationReadOnlyError(err)
 		}
 		if errors.Is(err, db.ErrExternalRootContentOwned) {
-			return nil, externalRootDeletionAPIError()
+			return nil, externalRootDeletionAPIError(issue.ShortID)
 		}
 		if errors.Is(err, db.ErrFederationResetBlockedByPendingPush) {
 			return nil, api.NewError(409, "federation_pending_delivery", "relay delivery is still pending", "sync the retained deliveries or explicitly revoke their enrollments before purging", nil)
@@ -184,7 +184,7 @@ func validateConfirm(got, verb, projectName, shortID string) error {
 	return httpd.ValidateExactConfirm(got, fmt.Sprintf("%s %s#%s", verb, projectName, shortID))
 }
 
-func externalRootDeletionAPIError() error {
+func externalRootDeletionAPIError(shortID string) error {
 	return api.NewError(409, "external_root_content_owned", "the issue is bound to an external root",
-		"run kata bridge unbind <issue-ref> before deleting or purging it", nil)
+		"run kata bridge unbind "+shortID+" before deleting or purging it", nil)
 }

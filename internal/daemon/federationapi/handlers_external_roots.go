@@ -157,7 +157,11 @@ func externalRootPaused(binding db.ExternalRootBinding, issueRef string) error {
 	if binding.PausedReason != "" {
 		message += ": " + binding.PausedReason
 	}
-	return api.NewError(http.StatusConflict, "external_root_paused", message, "run kata bridge resume "+issueRef, nil)
+	hint := "run kata bridge resume " + issueRef
+	if binding.PausedReason == "external_root_missing" {
+		hint = "restore the external root and " + hint + ", or run kata bridge unbind " + issueRef
+	}
+	return api.NewError(http.StatusConflict, "external_root_paused", message, hint, nil)
 }
 
 func registerExternalRootManualReconcile(humaAPI huma.API, cfg httpd.Config) {
@@ -217,13 +221,15 @@ func registerExternalRootManualReconcile(humaAPI huma.API, cfg httpd.Config) {
 			if strings.TrimSpace(in.Body.RootKey) == "" {
 				return nil, api.NewError(http.StatusBadRequest, "validation", "root key is required", "", nil)
 			}
-			if cfg.ExternalRootRegistry == nil {
-				return nil, externalRootHandlerError(rootbridge.ErrConnectorInstanceNotFound)
-			}
-			if _, ok := cfg.ExternalRootRegistry.Snapshot(in.Instance); !ok {
-				return nil, externalRootHandlerError(fmt.Errorf("%w: %s", rootbridge.ErrConnectorInstanceNotFound, in.Instance))
-			}
 			binding, err := cfg.DB.ExternalRootBindingByExternalKey(ctx, in.Instance, in.Body.RootKey)
+			if errors.Is(err, db.ErrNotFound) {
+				if cfg.ExternalRootRegistry == nil {
+					return nil, externalRootHandlerError(rootbridge.ErrConnectorInstanceNotFound)
+				}
+				if _, ok := cfg.ExternalRootRegistry.Snapshot(in.Instance); !ok {
+					return nil, externalRootHandlerError(fmt.Errorf("%w: %s", rootbridge.ErrConnectorInstanceNotFound, in.Instance))
+				}
+			}
 			if err != nil {
 				return nil, externalRootHandlerError(err)
 			}
