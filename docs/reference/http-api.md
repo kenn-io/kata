@@ -1178,9 +1178,10 @@ candidate window as the whole matching set.
 
 These are the current intentions, not a contractual guarantee:
 
-- **Contract changes bump `api_schema_version`.** New endpoints and schema
-  fields, including optional response fields, get a new version, while
-  documentation-only edits keep the existing version. Response objects use
+- **Additive changes keep `api_schema_version`.** New endpoints, optional
+  response fields, and optional request inputs can arrive without a new
+  version, so two daemons that report the same version can differ by them.
+  Clients must accept a missing optional field. Response objects use
   `additionalProperties: true`, so older clients accept unknown optional
   response fields. Request schemas stay strict by default and reject unknown
   fields unless a type explicitly opts in. The OpenAPI 3.0 flavor
@@ -1192,6 +1193,10 @@ These are the current intentions, not a contractual guarantee:
   bumps `api_schema_version`. A client that pins or checks the version it was
   generated against can catch the mismatch upfront instead of failing at an
   arbitrary call site.
+- **Features that clients must check for bump `api_schema_version`.** If an
+  older daemon could ignore a new filter and return unfiltered rows, the filter
+  gets a new version. Clients can then
+  [check the version](#detecting-the-api-version) and refuse an older daemon.
 - **Regeneration stays honest.** A committed golden test fails if
   `api/openapi.yaml` drifts from the routes, so the published schema cannot
   silently fall out of date with the daemon it describes.
