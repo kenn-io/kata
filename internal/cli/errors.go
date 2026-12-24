@@ -220,7 +220,7 @@ func LocalDerive(ctx context.Context, startPath string, opts CallInitOpts) (Loca
 	if err != nil {
 		return LocalInit{}, err
 	}
-	alias, err := computeAliasInfo(ctx, disc, startPath)
+	alias, err := ComputeAliasInfo(ctx, disc, startPath)
 	if err != nil {
 		return LocalInit{}, err
 	}
@@ -233,13 +233,13 @@ func LocalDerive(ctx context.Context, startPath string, opts CallInitOpts) (Loca
 	}, nil
 }
 
-// computeAliasInfo derives the alias metadata the daemon needs to
+// ComputeAliasInfo derives the alias metadata the daemon needs to
 // attach an alias on the client's behalf. Mirrors the daemon-side
 // path-based init: when the workspace has neither a git ancestor
 // nor a .kata.toml ancestor, we synthesize a workspace root at the
 // start path so ComputeAliasIdentity has something to anchor on
 // (matching the path-based local:// fallback).
-func computeAliasInfo(ctx context.Context, disc config.DiscoveredPaths, startPath string) (*config.AliasInfo, error) {
+func ComputeAliasInfo(ctx context.Context, disc config.DiscoveredPaths, startPath string) (*config.AliasInfo, error) {
 	if disc.GitRoot == "" && disc.WorkspaceRoot == "" {
 		disc.WorkspaceRoot = startPath
 	}

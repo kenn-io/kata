@@ -294,7 +294,9 @@ This section describes direct-spoke event cursors. Negotiated relays use the
 A spoke polls the hub transport route for events after its pull cursor. It
 applies hub events in order, deduplicates by event UID and content hash, folds
 portable payloads into the local projection, and advances its pull cursor only
-after successful application.
+after successful application. The hub leaves `project.alias_attached` and
+`project.alias_removed` out of the poll: they describe its own workspaces, and an
+alias can be a local path.
 
 A poll that finds no events returns the newest hub event ID it checked as
 `next_after_id`, and the spoke advances to it. The hub read every event up to

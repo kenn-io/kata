@@ -261,6 +261,7 @@ var alreadyImplemented = map[string]bool{
 	"CreateRecurrenceForIssue":             true, // recurrences.go
 	"DesignateInboxProject":                true, // metadata.go
 	"DetachProjectAlias":                   true, // project_lifecycle.go
+	"AttachProjectAlias":                   true, // project_lifecycle.go
 	"DeleteLinkAndEvent":                   true, // links.go
 	"DeleteLinkByID":                       true, // links.go
 	"DisableIssueSyncBindingByID":          true, // issue_sync.go

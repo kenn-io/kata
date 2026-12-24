@@ -717,6 +717,91 @@ func checkPurgeReset(t *testing.T, store db.Storage) error {
 	return nil
 }
 
+func checkAttachProjectAlias(t *testing.T, store db.Storage) error {
+	t.Helper()
+	ctx := t.Context()
+	var projects [3]db.Project
+	for i, name := range []string{"attach-source", "attach-target", "attach-archived"} {
+		project, err := store.CreateProject(ctx, name)
+		if err != nil {
+			return fmt.Errorf("create %s: %w", name, err)
+		}
+		projects[i] = project
+	}
+	source, target, archived := projects[0], projects[1], projects[2]
+	attach := func(projectID int64, identity string, from int64) (db.ProjectAlias, []db.Event, bool, error) {
+		return store.AttachProjectAlias(ctx, db.AttachProjectAliasParams{
+			ProjectID: projectID, Identity: identity, Kind: "local", Actor: "conformance-agent", FromProjectID: from,
+		})
+	}
+	assertEvent := func(event db.Event, projectID int64, eventType, payload string) {
+		t.Helper()
+		assert.Equal(t, projectID, event.ProjectID)
+		assert.Equal(t, eventType, event.Type)
+		assert.Equal(t, "conformance-agent", event.Actor)
+		assert.JSONEq(t, payload, event.Payload)
+	}
+	assertOwner := func(identity string, projectID int64) {
+		t.Helper()
+		stored, err := store.AliasByIdentity(ctx, identity)
+		require.NoError(t, err)
+		assert.Equal(t, projectID, stored.ProjectID)
+	}
+	const first, second = "local:///example-workspace", "local:///other-workspace"
+
+	alias, events, changed, err := attach(source.ID, first, 0)
+	require.NoError(t, err)
+	assert.True(t, changed)
+	assert.Equal(t, source.ID, alias.ProjectID)
+	require.Len(t, events, 1)
+	assertEvent(events[0], source.ID, "project.alias_attached",
+		`{"alias_identity":"local:///example-workspace","alias_kind":"local"}`)
+
+	repeated, events, changed, err := attach(source.ID, first, 0)
+	require.NoError(t, err)
+	assert.False(t, changed)
+	assert.Empty(t, events)
+	assert.Equal(t, alias, repeated)
+
+	_, events, _, err = attach(target.ID, first, 0)
+	assert.ErrorIs(t, err, db.ErrAliasExists)
+	assert.Empty(t, events)
+	_, _, _, err = attach(target.ID, first, archived.ID)
+	assert.ErrorIs(t, err, db.ErrAliasExists, "the alias left the project the caller allowed")
+	assertOwner(first, source.ID)
+
+	_, _, _, err = attach(source.ID, second, 0)
+	require.NoError(t, err)
+	moved, events, changed, err := attach(target.ID, first, source.ID)
+	require.NoError(t, err)
+	assert.True(t, changed)
+	assert.Equal(t, alias.ID, moved.ID)
+	assert.Equal(t, target.ID, moved.ProjectID)
+	require.Len(t, events, 2)
+	assertEvent(events[0], source.ID, "project.alias_removed",
+		`{"alias_identity":"local:///example-workspace","alias_kind":"local"}`)
+	assertEvent(events[1], target.ID, "project.alias_attached",
+		`{"alias_identity":"local:///example-workspace","alias_kind":"local"}`)
+	assert.Less(t, events[0].ID, events[1].ID)
+
+	_, events, _, err = attach(target.ID, second, source.ID)
+	require.NoError(t, err)
+	require.Len(t, events, 2)
+	assertEvent(events[0], source.ID, "project.alias_removed",
+		`{"alias_identity":"local:///other-workspace","alias_kind":"local","was_last":true}`)
+
+	_, _, err = store.RemoveProject(ctx, db.RemoveProjectParams{ProjectID: archived.ID, Actor: "conformance-agent"})
+	require.NoError(t, err)
+	_, _, _, err = attach(archived.ID, "local:///third-workspace", 0)
+	assert.ErrorIs(t, err, db.ErrNotFound)
+	_, _, _, err = attach(archived.ID, first, target.ID)
+	assert.ErrorIs(t, err, db.ErrNotFound)
+	assertOwner(first, target.ID)
+	_, err = store.AliasByIdentity(ctx, "local:///third-workspace")
+	assert.ErrorIs(t, err, db.ErrNotFound)
+	return nil
+}
+
 func checkProjectLifecycle(t *testing.T, store db.Storage) error {
 	t.Helper()
 	ctx := t.Context()

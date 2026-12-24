@@ -255,6 +255,10 @@ type RewriteAuthorIdentityResponse = RewriteAuthorIdentityResult
 
 type RewriteAuthorIdentityErrorResponse = ErrorEnvelope
 
+type AttachProjectAliasResponse = AttachProjectAliasResponseBody
+
+type AttachProjectAliasErrorResponse = ErrorEnvelope
+
 type DetachProjectAliasResponse = DetachProjectAliasResponseBody
 
 type DetachProjectAliasErrorResponse = ErrorEnvelope
@@ -1288,6 +1292,14 @@ type RewriteAuthorIdentityResp struct {
 	StatusCode   int
 	JSON200      *RewriteAuthorIdentityResponse
 	JSONDefault  *RewriteAuthorIdentityErrorResponse
+}
+
+type AttachProjectAliasResp struct {
+	HTTPResponse *http.Response
+	Body         []byte
+	StatusCode   int
+	JSON200      *AttachProjectAliasResponse
+	JSONDefault  *AttachProjectAliasErrorResponse
 }
 
 type DetachProjectAliasResp struct {

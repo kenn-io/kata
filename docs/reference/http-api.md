@@ -1,7 +1,7 @@
 ---
 title: HTTP API schema
 description: Generate clients and inspect Kata's versioned OpenAPI schema, compatibility rules, and authentication.
-last_edited: 2026-12-23
+last_edited: 2026-12-24
 ---
 
 # HTTP API schema
@@ -870,10 +870,12 @@ validators include the principal and policy revision.
 
 Project administration follows project access. Any credential that can access a
 project can rename it, archive it (`DELETE /api/v1/projects/{project_id}`),
-restore it, purge it, detach its aliases, purge its issues, rewrite its author
+restore it, purge it, attach and detach its aliases, purge its issues, rewrite its author
 identities, prune its old cron runs, and enable, disable, inspect, or run its issue sync. Merging
 requires access to both the source and target projects. Every operation rechecks
 access to all projects it names inside its transaction.
+Moving an alias with `reassign` also requires access to the project that holds
+it.
 
 Daemon-owner credentials keep administration that reaches beyond a single
 project: listing, creating, and revoking tokens; managing teams and project
@@ -1119,6 +1121,23 @@ local browser sessions. When a host access controller is installed, named
 resolution requires all-project authority before resolution or attachment,
 matching the standalone project-resolve endpoint. Project-scoped clients can
 continue using numeric IDs.
+
+## Project aliases
+
+`POST /api/v1/projects/{project_id}/aliases` attaches a workspace alias to an
+existing project. The body takes `identity`, `kind` (`git` or `local`), an
+optional `reassign`, and `actor`, which only a credential that names its own
+actor can omit. The response carries `project`, `alias`, `changed`, and
+`events`; an alias already on the project returns `changed: false` with no
+events. An alias on another project returns
+`409 project_alias_conflict`, whose message and `data.existing_project_name`
+name that project; a caller without access to it gets a `404` instead.
+A `project_alias_conflict` without a project name means the alias changed during
+the request: retry it. `reassign: true` moves the alias, recording
+`project.alias_removed` on the old project before `project.alias_attached` on
+the target. Local web sessions are refused.
+
+`DELETE /api/v1/projects/{project_id}/aliases/{alias_id}` detaches one.
 
 ## Closed issue successor
 

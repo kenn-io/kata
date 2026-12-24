@@ -20,6 +20,9 @@ import type {
   ArchiveCronWorkflowPathParameters,
   AssignIssuePathParameters,
   AssignRequestBody,
+  AttachProjectAliasPathParameters,
+  AttachProjectAliasRequestBody,
+  AttachProjectAliasResponseBody,
   AttachmentContentPathParameters,
   AuditClosesParams,
   AuditClosesResponseBody,
@@ -2905,6 +2908,52 @@ export const rewriteAuthorIdentity = async (
     method: 'POST',
     headers: { 'Content-Type': 'application/json', ...getHeaders(options?.headers) },
     body: JSON.stringify(rewriteAuthorIdentityRequestBody),
+  })
+}
+
+export type attachProjectAliasResponse200 = {
+  data: AttachProjectAliasResponseBody
+  status: 200
+}
+
+export type attachProjectAliasResponseDefault = {
+  data: ErrorEnvelope
+  status: Exclude<HTTPStatusCodes, 200>
+}
+
+export type attachProjectAliasResponseSuccess = attachProjectAliasResponse200 & {
+  headers: Headers
+}
+export type attachProjectAliasResponseError = attachProjectAliasResponseDefault & {
+  headers: Headers
+}
+
+export type attachProjectAliasResponse =
+  | attachProjectAliasResponseSuccess
+  | attachProjectAliasResponseError
+
+export const getAttachProjectAliasUrl = ({ projectId }: AttachProjectAliasPathParameters) => {
+  return `/api/v1/projects/${encodeURIComponent(String(projectId))}/aliases`
+}
+
+export const attachProjectAlias = async (
+  { projectId }: AttachProjectAliasPathParameters,
+  attachProjectAliasRequestBody: AttachProjectAliasRequestBody,
+  options?: Parameters<typeof orvalFetch>[1],
+): Promise<attachProjectAliasResponse> => {
+  const getHeaders = (
+    h?: NonNullable<RequestInit['headers']>,
+  ): Record<string, string | readonly string[]> => {
+    if (!h) return {}
+    if (h instanceof Headers) return Object.fromEntries(h.entries())
+    if (Array.isArray(h)) return Object.fromEntries(h)
+    return h
+  }
+  return orvalFetch<attachProjectAliasResponse>(getAttachProjectAliasUrl({ projectId }), {
+    ...options,
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...getHeaders(options?.headers) },
+    body: JSON.stringify(attachProjectAliasRequestBody),
   })
 }
 

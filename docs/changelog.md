@@ -9,6 +9,13 @@ All notable changes to kata, grouped by release. Versioned releases start with
 
 ## Unreleased
 
+- Attach a workspace to an existing project with `kata projects attach <project>`,
+  which writes no file. It refuses an alias that another project holds unless
+  you pass `--reassign`, and a conflicting `.kata.toml`. An older
+  daemon must be upgraded first. A change records `project.alias_attached`;
+  direct federation spokes no longer receive alias events, which can hold a
+  local path. See [Projects](reference/cli.md#projects) for when it refuses and
+  for folders without Git.
 - Sync one project with different providers, such as GitHub and Notion, at the
   same time. A project can have one source for each provider, and that source
   stays fixed. Schema 71 rebuilds SQLite's issue sync bindings in

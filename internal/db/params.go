@@ -618,6 +618,17 @@ type DetachAliasParams struct {
 	Force     bool
 }
 
+// AttachProjectAliasParams attaches an alias identity to ProjectID. An alias
+// already on another project moves only when that project is FromProjectID;
+// zero refuses every move.
+type AttachProjectAliasParams struct {
+	ProjectID     int64
+	Identity      string
+	Kind          string
+	Actor         string
+	FromProjectID int64
+}
+
 // MergeProjectsParams identifies a source project to fold into a surviving
 // target project. The target keeps its id.
 type MergeProjectsParams struct {

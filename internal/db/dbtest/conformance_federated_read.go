@@ -43,6 +43,17 @@ func checkFederatedReadPages(t *testing.T, store db.Storage, backend Backend) {
 		require.NoError(t, err)
 	}
 
+	alias, _, _, err := store.AttachProjectAlias(ctx, db.AttachProjectAliasParams{ProjectID: quiet.ID, Identity: "local:///example-workspace", Kind: "local", Actor: "tester"})
+	require.NoError(t, err)
+	_, _, err = store.DetachProjectAlias(ctx, db.DetachAliasParams{ProjectID: quiet.ID, AliasID: alias.ID, Actor: "tester", Force: true})
+	require.NoError(t, err)
+	newest, err := store.MaxEventID(ctx)
+	require.NoError(t, err)
+	poll, err := store.ReadFederation(ctx, db.FederationReadParams{ProjectID: quiet.ID, Features: db.SupportedEventFeatures, AfterID: after, Limit: 100})
+	require.NoError(t, err)
+	require.Empty(t, poll.Events, "alias records name a path on this machine")
+	require.Equal(t, newest, poll.NextAfterID)
+
 	gap()
 	title := "Incoming history"
 	incoming, history, _, err := store.EditIssue(ctx, db.EditIssueParams{IssueID: incoming.ID, Title: &title, Actor: "tester"})

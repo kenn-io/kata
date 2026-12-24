@@ -500,7 +500,7 @@ func QuietFederationPoll(ctx context.Context, q interface {
  EXISTS(SELECT 1 FROM meta WHERE key=$3 || p.uid AND CASE WHEN key=$3 || p.uid THEN CAST(value AS BIGINT) END>$2),
  CASE WHEN bounds.newest<=$2 THEN false
  WHEN (SELECT COUNT(*) FROM (SELECT 1 FROM issues WHERE project_id=$1 LIMIT (SELECT newest-$2+1 FROM bounds)) owned) >= bounds.newest-$2
- THEN EXISTS(SELECT 1 FROM events e WHERE e.id>$2 AND e.id<=bounds.newest AND e.type<>'sync.reset_required' AND
+ THEN EXISTS(SELECT 1 FROM events e WHERE e.id>$2 AND e.id<=bounds.newest AND ` + federationEventSharedSQL + ` AND
  (e.project_id=$1 OR (SELECT i.project_id FROM issues i WHERE i.uid=e.issue_uid)=$1 OR (e.type='issue.moved' AND ` + movedFrom + `=p.uid)))
  ELSE EXISTS(SELECT 1 FROM (` + candidates + `) candidates WHERE id IS NOT NULL) END
  FROM projects p CROSS JOIN bounds WHERE p.id=$1 AND p.deleted_at IS NULL`

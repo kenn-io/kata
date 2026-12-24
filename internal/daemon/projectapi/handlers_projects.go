@@ -550,6 +550,50 @@ func registerProjectsHandlers(humaAPI huma.API, cfg httpd.Config) {
 	})
 
 	huma.Register(humaAPI, huma.Operation{
+		OperationID: "attachProjectAlias",
+		Method:      "POST",
+		Path:        "/api/v1/projects/{project_id}/aliases",
+	}, func(ctx context.Context, in *api.AttachProjectAliasRequest) (*api.AttachProjectAliasResponse, error) {
+		actor, err := httpd.AttributedActor(ctx, in.Body.Actor)
+		if err != nil {
+			return nil, err
+		}
+		info := config.AliasInfo{Identity: in.Body.Identity, Kind: in.Body.Kind}
+		if err := config.ValidateAliasInfo(info); err != nil {
+			return nil, api.NewError(400, "validation", err.Error(), "", nil)
+		}
+		project, err := httpd.ActiveProjectByID(ctx, cfg.DB, in.ProjectID)
+		if err != nil {
+			return nil, err
+		}
+		params := db.AttachProjectAliasParams{ProjectID: project.ID, Identity: info.Identity, Kind: info.Kind, Actor: actor}
+		alias, events, changed, err := cfg.DB.AttachProjectAlias(ctx, params)
+		if errors.Is(err, db.ErrAliasExists) {
+			alias, events, changed, err = attachExistingProjectAlias(ctx, cfg.DB, params, in.Body.Reassign)
+		}
+		switch {
+		case errors.Is(err, db.ErrNotFound):
+			return nil, api.NewError(404, "project_not_found", "project not found", "", nil)
+		case errors.Is(err, db.ErrAliasExists):
+			return nil, api.NewError(409, "project_alias_conflict",
+				"alias changed while attaching", "retry the command",
+				map[string]any{"alias_identity": info.Identity})
+		}
+		if err != nil {
+			return nil, httpd.InternalAPIError(err)
+		}
+		for i := range events {
+			httpd.DeliverProjectMutation(cfg, &events[i])
+		}
+		out := &api.AttachProjectAliasResponse{}
+		out.Body.Project = httpd.DbProjectToOut(project)
+		out.Body.Alias = alias
+		out.Body.Changed = changed
+		out.Body.Events = append([]db.Event{}, events...)
+		return out, nil
+	})
+
+	huma.Register(humaAPI, huma.Operation{
 		OperationID: "renameProject",
 		Method:      "PATCH",
 		Path:        "/api/v1/projects/{project_id}",
@@ -1465,6 +1509,50 @@ func applyExistingAlias(ctx context.Context, store db.Storage, projectID int64, 
 	}
 	refreshed, _ := store.AliasByIdentity(ctx, info.Identity)
 	return refreshed, nil
+}
+
+// attachExistingProjectAlias handles an alias the store refused to attach
+// because another project holds it. The caller must be allowed to see that
+// project before the refusal names it or the alias moves off it.
+func attachExistingProjectAlias(ctx context.Context, store db.Storage, params db.AttachProjectAliasParams, reassign bool) (db.ProjectAlias, []db.Event, bool, error) {
+	fail := func(err error) (db.ProjectAlias, []db.Event, bool, error) {
+		return db.ProjectAlias{}, nil, false, err
+	}
+	existing, err := store.AliasByIdentity(ctx, params.Identity)
+	if errors.Is(err, db.ErrNotFound) {
+		// Detached since the refusal: the caller retries.
+		return fail(db.ErrAliasExists)
+	}
+	if err != nil {
+		return fail(httpd.InternalAPIError(err))
+	}
+	source, err := store.ProjectByID(ctx, existing.ProjectID)
+	if errors.Is(err, db.ErrNotFound) {
+		// Merged away since: the alias moved with it.
+		return fail(db.ErrAliasExists)
+	}
+	if err != nil {
+		return fail(httpd.InternalAPIError(err))
+	}
+	if err := httpd.AuthorizeIssueScopedProject(ctx, source); err != nil {
+		return fail(err)
+	}
+	ctx, err = httpd.AuthorizeHostProjectScope(ctx, []int64{source.ID}, nil, false)
+	if err != nil {
+		return fail(err)
+	}
+	// A concurrent attach may already have put the alias on the target.
+	if source.ID != params.ProjectID && !reassign {
+		return fail(api.NewError(http.StatusConflict, "project_alias_conflict",
+			"alias already attached to project "+source.Name,
+			"pass --reassign to move it", map[string]any{
+				"alias_identity":        params.Identity,
+				"existing_project_id":   source.ID,
+				"existing_project_name": source.Name,
+			}))
+	}
+	params.FromProjectID = source.ID
+	return store.AttachProjectAlias(ctx, params)
 }
 
 // preflightAliasConflict returns 409 project_alias_conflict when an existing
