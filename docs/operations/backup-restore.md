@@ -242,7 +242,25 @@ against volume loss.
 
 To return a SQLite database to a full backup (for a single-project export,
 [merge it](#merge-a-single-project-snapshot) instead), replace its contents
-while the daemon is stopped. This discards everything that isn't in the backup:
+while the daemon is stopped. This discards everything that isn't in the backup.
+
+First, make sure the commands act on the database you want to replace:
+
+- **Default database:** the commands below replace `kata.db` in the current
+  `KATA_HOME`, or in `~/.kata` when it is unset.
+- **Another database:** if `KATA_DSN`, `KATA_DB`, or `[storage].dsn` is set,
+  change `--target` to the path of the
+  [database it selects](../reference/configuration.md#database-selection).
+- **Local daemon profile:** the commands ignore the
+  [profile](local-daemon-profiles.md) that a workspace selects. To restore a
+  profile's database, first clear the overrides and select its home. In
+  Bash/Zsh, run `unset KATA_DSN KATA_DB` and
+  `export KATA_HOME=/absolute/profile-home`. In PowerShell, run
+  `Remove-Item Env:KATA_DSN, Env:KATA_DB -ErrorAction SilentlyContinue` and
+  `$env:KATA_HOME = "C:/absolute/profile-home"`. If the profile's `config.toml`
+  sets `[storage].dsn`, change `--target` as above.
+
+In Bash/Zsh, run:
 
 ```sh
 kata daemon stop &&
@@ -250,14 +268,14 @@ kata daemon stop &&
   kata daemon start
 ```
 
-These steps act on the current `KATA_HOME`, even when the workspace selects a
-[local daemon profile](local-daemon-profiles.md). To restore a profile's
-database, first run `unset KATA_DSN KATA_DB` and
-`export KATA_HOME=/absolute/profile-home`, then run the steps above.
+In PowerShell, run:
 
-If `KATA_DSN`, `KATA_DB`, or `[storage].dsn` is set, use the path of the
-[database it selects](../reference/configuration.md#database-selection) as
-`--target` instead.
+```powershell
+$kataHome = if ($env:KATA_HOME) { $env:KATA_HOME } else { "$HOME/.kata" }
+kata daemon stop
+if ($LASTEXITCODE -eq 0) { kata import --force --input backups/kata-20260531.jsonl --target "$kataHome/kata.db" }
+if ($LASTEXITCODE -eq 0) { kata daemon start }
+```
 
 To restore into a separate copy, omit `--force` and choose a new path.
 Import checks for a running daemon in the current `KATA_HOME` before it
