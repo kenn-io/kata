@@ -18,6 +18,35 @@ func nextClaim(store db.Storage, actor string) db.ClaimNextReadyParams {
 		Principal: db.ClaimPrincipal{HolderInstanceUID: store.InstanceUID(), Holder: actor, ClientKind: "agent"},
 	}
 }
+
+func checkClaimNextAfterMerge(t *testing.T, store db.Storage) error {
+	ctx := t.Context()
+	p := nextClaim(store, "worker")
+	p.IdempotencyKey = "run"
+	p.TTL = time.Hour
+	claim := func(name string) db.Project {
+		t.Helper()
+		project, err := store.CreateProject(ctx, name)
+		require.NoError(t, err)
+		_, err = createFixtureIssue(ctx, store, project.ID, name, "author", nil)
+		require.NoError(t, err)
+		p.IdempotencyFingerprint = project.UID
+		result, err := store.ClaimNextReady(ctx, project.ID, p)
+		require.NoError(t, err)
+		require.True(t, result.Changed)
+		return project
+	}
+	target, source := claim("target"), claim("source")
+	_, err := store.MergeProjects(ctx, db.MergeProjectsParams{SourceProjectID: source.ID, TargetProjectID: target.ID, Actor: "operator"})
+	require.NoError(t, err)
+	p.IdempotencyFingerprint = target.UID
+	replay, err := store.ClaimNextReady(ctx, target.ID, p)
+	require.NoError(t, err)
+	require.False(t, replay.Changed)
+	require.Equal(t, "target", replay.Issue.Title)
+	return nil
+}
+
 func checkClaimNextConcurrent(t *testing.T, store db.Storage) error {
 	ctx := t.Context()
 	project, err := store.CreateProject(ctx, "concurrent-queue")
@@ -64,7 +93,7 @@ func checkClaimNextConcurrent(t *testing.T, store db.Storage) error {
 			require.Len(t, claimed, 1)
 			for _, a := range attempts {
 				if !a.result.Changed {
-					require.True(t, a.result.AssignmentCurrent)
+					require.Equal(t, "same-request", a.result.ReplayFingerprint)
 					require.Equal(t, uid, a.result.Issue.UID)
 				}
 			}

@@ -14,24 +14,19 @@ func (d *Store) ClaimNextReady(ctx context.Context, projectID int64, p db.ClaimN
 	if p.TTL < 0 {
 		return db.ClaimResult{}, fmt.Errorf("assignment timeout must not be negative")
 	}
-	return retryWrite1(ctx, d, func() (db.ClaimResult, error) {
-		tx, err := d.BeginTx(ctx, nil)
-		if err != nil {
-			return db.ClaimResult{}, err
+	var result db.ClaimResult
+	err := d.withProjectAccessTx(ctx, func(tx *sql.Tx) error {
+		if err := db.LockCronProject(ctx, tx, projectID); err != nil {
+			return err
 		}
-		defer func() { _ = tx.Rollback() }()
-		if _, err := tx.ExecContext(ctx, `UPDATE projects SET id=id WHERE id=$1`, projectID); err != nil {
-			return db.ClaimResult{}, err
-		}
-		result, err := d.claimNextReadyTx(ctx, tx, projectID, p)
-		if err != nil {
-			return db.ClaimResult{}, err
-		}
-		if err := tx.Commit(); err != nil {
-			return db.ClaimResult{}, err
-		}
-		return result, nil
+		var err error
+		result, err = d.claimNextReadyTx(ctx, tx, projectID, p)
+		return err
 	})
+	if err != nil {
+		return db.ClaimResult{}, err
+	}
+	return result, nil
 }
 
 func nextClaimAuthority(ctx context.Context, tx *sql.Tx, projectID int64, principal db.ClaimPrincipal) (bool, error) {
@@ -70,7 +65,7 @@ func (d *Store) claimNextReadyTx(ctx context.Context, tx *sql.Tx, projectID int6
 		return db.ClaimResult{}, err
 	}
 	if p.IdempotencyKey != "" {
-		row := tx.QueryRowContext(ctx, nextClaimQuery, projectID, p.IdempotencyKey)
+		row := tx.QueryRowContext(ctx, nextClaimQuery, projectID, p.IdempotencyKey, p.IdempotencyFingerprint)
 		replay, err := db.ReadNextClaim(row, func(uid string) (db.Issue, error) { return eventIssueByUID(ctx, tx, uid) })
 		if err != nil || replay.ReplayFingerprint != "" {
 			return replay, err
@@ -109,4 +104,4 @@ func (d *Store) selectAndClaimTx(ctx context.Context, tx *sql.Tx, projectID int6
 	return result, err
 }
 
-const nextClaimQuery = `SELECT issue_uid, payload FROM events WHERE project_id = $1 AND type = 'issue.assigned' AND json_extract(payload, '$.idempotency_key') = $2 ORDER BY id DESC LIMIT 1`
+const nextClaimQuery = `SELECT issue_uid, json_extract(payload, '$.idempotency_fingerprint') FROM events WHERE project_id = $1 AND type = 'issue.assigned' AND json_extract(payload, '$.idempotency_key') = $2 ORDER BY (json_extract(payload, '$.idempotency_fingerprint') = $3) DESC NULLS LAST, id DESC LIMIT 1`

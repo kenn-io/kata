@@ -213,7 +213,7 @@ func printNext(cmd *cobra.Command, selected readyIssueForCLI, found, all, full b
 		}
 		return cli.NewRowRenderer(cmd.OutOrStdout()).RenderRows(cmd.OutOrStdout(), []cli.IssueRow{{
 			ID: issueRef, Title: selected.Title, Owner: owner,
-			Priority: selected.Priority, Status: "open",
+			Priority: selected.Priority, Status: selected.Status,
 		}})
 	}
 }

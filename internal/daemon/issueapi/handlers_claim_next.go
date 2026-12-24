@@ -6,7 +6,6 @@ import (
 	"encoding/hex"
 	"encoding/json/v2"
 	"errors"
-	"slices"
 	"strings"
 	"time"
 
@@ -45,19 +44,18 @@ func claimNextReadyIssueHandler(cfg httpd.Config) func(context.Context, *api.Cla
 		if err := httpd.ValidateActor(actor); err != nil {
 			return nil, err
 		}
-		for _, labels := range [][]string{in.Body.Labels, in.Body.ExcludeLabels} {
-			for i, label := range labels {
-				labels[i] = strings.TrimSpace(label)
-			}
+		labels, err := db.NormalizeRecurrenceLabels(in.Body.Labels)
+		if err != nil {
+			return nil, api.NewError(400, "validation", db.InvalidLabelMessage, "", nil)
 		}
-		invalidLabel := func(label string) bool { return !db.ValidLabel(strings.ToLower(label)) }
-		if slices.ContainsFunc(in.Body.Labels, invalidLabel) || slices.ContainsFunc(in.Body.ExcludeLabels, invalidLabel) {
+		excluded, err := db.NormalizeRecurrenceLabels(in.Body.ExcludeLabels)
+		if err != nil {
 			return nil, api.NewError(400, "validation", db.InvalidLabelMessage, "", nil)
 		}
 		params := db.ClaimNextReadyParams{
 			Actor: actor, Principal: principal.ClaimPrincipal,
 			TTL: time.Duration(in.Body.TTLSeconds) * time.Second,
-			Filter: db.ReadyIssuesFilter{Labels: in.Body.Labels, ExcludeLabels: in.Body.ExcludeLabels,
+			Filter: db.ReadyIssuesFilter{Labels: labels, ExcludeLabels: excluded,
 				DefaultTimezone: cfg.EffectiveTimezone(), IssueScope: httpd.IssueScopeFromContext(ctx)},
 		}
 		result, err := claimNextReady(ctx, cfg, project, params, in.IdempotencyKey)
@@ -70,7 +68,7 @@ func claimNextReadyIssueHandler(cfg httpd.Config) func(context.Context, *api.Cla
 		out := &api.ClaimNextReadyIssueResponse{}
 
 		out.Body.Changed = result.Changed
-		out.Body.Held = (result.Changed || result.AssignmentCurrent) && nextClaimHeld(result.Issue, actor, time.Now())
+		out.Body.Held = nextClaimHeld(result.Issue, actor, time.Now())
 		if result.Issue.ID != 0 {
 			var issues []api.IssueOut
 			err := cfg.DB.RetryTransient(ctx, func() error {
@@ -121,7 +119,7 @@ func claimNextReady(ctx context.Context, cfg httpd.Config, project db.Project, p
 
 func nextClaimHeld(issue db.Issue, actor string, now time.Time) bool {
 	return issue.Status == "open" && issue.Owner != nil && *issue.Owner == actor &&
-		issue.AssignmentExpiresOn != nil && issue.AssignmentExpiresOn.After(now)
+		(issue.AssignmentExpiresOn == nil || issue.AssignmentExpiresOn.After(now))
 }
 
 func claimNextUnavailable() error {
@@ -137,14 +135,7 @@ func authorizeNextClaimReplay(ctx context.Context, store db.Storage, projectID i
 		return claimNextUnavailable()
 	}
 	// Reauthorize the current issue before even revealing a mismatch.
-	ctx, err := httpd.AuthorizeHostProjectScope(ctx, []int64{current.ProjectID}, nil, false)
-	if err == nil {
-		_, err = httpd.ActiveProjectByID(ctx, store, current.ProjectID)
-	}
-	if err == nil {
-		err = httpd.AuthorizeIssueScopedIssue(ctx, store, current)
-	}
-	if err != nil {
+	if err := httpd.AuthorizeIssueScopedIssue(ctx, store, current); err != nil {
 		if apiErr, ok := errors.AsType[*api.APIError](err); ok && apiErr.Status < 500 {
 			return claimNextUnavailable()
 		}
@@ -157,21 +148,12 @@ func authorizeNextClaimReplay(ctx context.Context, store db.Storage, projectID i
 }
 
 func claimNextFingerprint(projectUID string, p db.ClaimNextReadyParams) (string, error) {
-	normalize := func(labels []string) []string {
-		normalized := make([]string, len(labels))
-		for i, label := range labels {
-			normalized[i] = strings.ToLower(label)
-		}
-		slices.Sort(normalized)
-		return slices.Compact(normalized)
-	}
-
 	encoded, err := json.Marshal(struct {
 		Version                                      int
 		ProjectUID, Actor, Holder, HolderInstanceUID string
 		TTLSeconds                                   int64
 		Labels, ExcludeLabels                        []string
-	}{1, projectUID, p.Actor, p.Principal.Holder, p.Principal.HolderInstanceUID, int64(p.TTL / time.Second), normalize(p.Filter.Labels), normalize(p.Filter.ExcludeLabels)})
+	}{1, projectUID, p.Actor, p.Principal.Holder, p.Principal.HolderInstanceUID, int64(p.TTL / time.Second), p.Filter.Labels, p.Filter.ExcludeLabels})
 	if err != nil {
 		return "", err
 	}

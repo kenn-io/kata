@@ -301,7 +301,6 @@ func (p ClaimNextReadyParams) ReadyFilter(at time.Time) ReadyIssuesFilter {
 // ClaimResult contains the result of a ClaimOwner or ClaimNextReady operation. Event is the
 // final event for compatibility; Events preserves an expiry+assignment batch.
 type ClaimResult struct {
-	AssignmentCurrent bool // On replay, the original assignment has not been replaced or released.
 	ReplayFingerprint string
 	Issue             Issue
 	Event             *Event

@@ -53,7 +53,7 @@ func (s *Store) claimNextReadyTx(ctx context.Context, tx *sql.Tx, projectID int6
 	}
 
 	if p.IdempotencyKey != "" {
-		row := tx.QueryRowContext(ctx, nextClaimQuery, projectID, p.IdempotencyKey)
+		row := tx.QueryRowContext(ctx, nextClaimQuery, projectID, p.IdempotencyKey, p.IdempotencyFingerprint)
 		replay, err := db.ReadNextClaim(row, func(uid string) (db.Issue, error) { return eventIssueByUID(ctx, tx, uid) })
 		if err != nil || replay.ReplayFingerprint != "" {
 			return replay, err
@@ -92,4 +92,4 @@ func (s *Store) selectAndClaimTx(ctx context.Context, tx *sql.Tx, projectID int6
 	return result, err
 }
 
-const nextClaimQuery = `SELECT issue_uid, payload FROM events WHERE project_id = $1 AND type = 'issue.assigned' AND left(payload::jsonb ->> 'idempotency_key', 256) = $2 ORDER BY id DESC LIMIT 1`
+const nextClaimQuery = `SELECT issue_uid, payload::jsonb ->> 'idempotency_fingerprint' FROM events WHERE project_id = $1 AND type = 'issue.assigned' AND left(payload::jsonb ->> 'idempotency_key', 256) = $2 ORDER BY (payload::jsonb ->> 'idempotency_fingerprint' = $3) DESC NULLS LAST, id DESC LIMIT 1`

@@ -1038,7 +1038,7 @@ The response has three fields:
 To retry safely, send an `Idempotency-Key` header (up to 256 characters). Within
 a project, repeating a request with the same key returns the same issue, with
 its current details. On a retry, `held` is `false` if the issue was closed or
-reassigned, or if the claim expired or its expiry changed. If no issue was
+reassigned, or if the claim expired. If no issue was
 ready, the key stays unused and you can send it again. Purging the issue also
 removes its key, so the same key can then claim another issue.
 

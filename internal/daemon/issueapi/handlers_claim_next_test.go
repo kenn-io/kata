@@ -88,7 +88,7 @@ func TestClaimNextReadyReplay(t *testing.T) {
 	first := claim()
 	require.True(t, first.Changed)
 	env = testenv.NewFromDB(t, filepath.Join(env.Home, "kata.db"))
-	body["labels"] = []string{"QUEUE", "Api", "api"}
+	body["labels"] = []string{" QUEUE", "Api", "api"}
 	body["exclude_labels"] = []string{"Later", "paused", "later"}
 	retry := claim()
 	require.False(t, retry.Changed)
@@ -97,9 +97,15 @@ func TestClaimNextReadyReplay(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, "issue.assignment_renewed", renewed.Event.Type)
 	retry = claim()
-	require.False(t, retry.Held)
+	require.True(t, retry.Held)
 	require.False(t, retry.Changed)
 	require.Equal(t, renewed.Issue.AssignmentExpiresOn, retry.Issue.AssignmentExpiresOn)
+	_, _, _, err = env.DB.UpdateOwner(t.Context(), issue.ID, nil, "alice")
+	require.NoError(t, err)
+	require.False(t, claim().Held)
+	_, _, _, err = env.DB.UpdateOwner(t.Context(), issue.ID, new("alice"), "alice")
+	require.NoError(t, err)
+	require.True(t, claim().Held)
 	for field, value := range map[string]any{"actor": "bob", "ttl_seconds": 301, "labels": []string{}, "exclude_labels": []string{"paused"}} {
 		old := body[field]
 		body[field] = value

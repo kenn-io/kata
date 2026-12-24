@@ -3,10 +3,8 @@ package db
 import (
 	"context"
 	"database/sql"
-	"encoding/json/v2"
 	"errors"
 	"fmt"
-	"time"
 )
 
 // SelectReady reads growing prefixes of a stable ready queue. A live lease
@@ -32,31 +30,23 @@ func SelectReady(ctx context.Context, read func(int) ([]Issue, error), try func(
 	}
 }
 
-// ReadNextClaim compares the recorded expiry with the current assignment.
+// ReadNextClaim loads the current issue for a recorded claim.
 func ReadNextClaim(row *sql.Row, lookup func(string) (Issue, error)) (ClaimResult, error) {
-	var uid, payload string
-	if err := row.Scan(&uid, &payload); err != nil {
+	var uid, fingerprint string
+	if err := row.Scan(&uid, &fingerprint); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return ClaimResult{}, nil
 		}
 		return ClaimResult{}, err
 	}
-	var recorded struct {
-		Fingerprint string    `json:"idempotency_fingerprint"`
-		Expiry      time.Time `json:"assignment_expires_on"`
-	}
-	if err := json.Unmarshal([]byte(payload), &recorded); err != nil {
-		return ClaimResult{}, err
-	}
-	if recorded.Fingerprint == "" {
+	if fingerprint == "" {
 		return ClaimResult{}, fmt.Errorf("missing claim fingerprint")
 	}
-	result := ClaimResult{ReplayFingerprint: recorded.Fingerprint}
+	result := ClaimResult{ReplayFingerprint: fingerprint}
 	issue, err := lookup(uid)
 	if errors.Is(err, ErrNotFound) || issue.DeletedAt != nil {
 		return result, nil
 	}
 	result.Issue = issue
-	result.AssignmentCurrent = issue.AssignmentExpiresOn != nil && issue.AssignmentExpiresOn.Equal(recorded.Expiry)
 	return result, err
 }
