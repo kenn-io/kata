@@ -210,9 +210,10 @@ configure_path() {
 
 resolve_install_dir() {
     install_dir="${KATA_INSTALL_DIR:-}"
+    if [ -z "$install_dir" ] && [ -w /usr/local/bin ]; then install_dir=/usr/local/bin; fi
     if [ -z "$install_dir" ]; then
+        [ -n "$HOME" ] || fail "Set HOME or KATA_INSTALL_DIR to choose an install directory."
         install_dir="$HOME/.local/bin"
-        if [ -w /usr/local/bin ]; then install_dir=/usr/local/bin; fi
     elif [ "$os" = windows ]; then
         case "$install_dir" in
             /*) ;;
