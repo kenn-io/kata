@@ -290,14 +290,6 @@ type ClaimNextReadyParams struct {
 	IdempotencyFingerprint string
 }
 
-// ReadyFilter forces the same unowned priority queue for probes and writes.
-func (p ClaimNextReadyParams) ReadyFilter(at time.Time) ReadyIssuesFilter {
-	filter := p.Filter
-	filter.At = at
-	filter.PriorityFirst, filter.Unowned, filter.Owner = true, true, ""
-	return filter
-}
-
 // ClaimResult contains the result of a ClaimOwner or ClaimNextReady operation. Event is the
 // final event for compatibility; Events preserves an expiry+assignment batch.
 type ClaimResult struct {

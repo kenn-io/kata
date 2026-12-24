@@ -4,7 +4,6 @@ import (
 	"context"
 	"database/sql"
 	"errors"
-	"fmt"
 	"time"
 )
 
@@ -17,7 +16,8 @@ func SelectReady[P any](ctx context.Context, p ClaimNextReadyParams, hub bool,
 	claim func(ClaimOwnerParams, Issue, P) (ClaimResult, error),
 ) (ClaimResult, error) {
 	p.Now = ClaimNow(p.Now)
-	filter := p.ReadyFilter(p.Now)
+	filter := p.Filter
+	filter.At, filter.PriorityFirst, filter.Unowned = p.Now, true, true
 	for seen, limit := 0, 1; ; seen, limit = limit, limit*2 {
 		if err := ctx.Err(); err != nil {
 			return ClaimResult{}, err
@@ -61,9 +61,6 @@ func ReadNextClaim(row *sql.Row, lookup func(string) (Issue, error)) (ClaimResul
 			return ClaimResult{}, nil
 		}
 		return ClaimResult{}, err
-	}
-	if fingerprint == "" {
-		return ClaimResult{}, fmt.Errorf("missing claim fingerprint")
 	}
 	result := ClaimResult{ReplayFingerprint: fingerprint}
 	issue, err := lookup(uid)

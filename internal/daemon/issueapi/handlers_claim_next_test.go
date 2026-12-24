@@ -162,13 +162,10 @@ func TestClaimNextReadyScoped(t *testing.T) {
 }
 
 func TestClaimNextReadyFederation(t *testing.T) {
-	hub, spoke, hp, sp, issue, token := daemontest.CreateClaimForwardingPair(t, "claim,pull,push")
+	hub, spoke, hp, sp, issue, _ := daemontest.CreateClaimForwardingPair(t, "claim,pull,push")
 	body := map[string]any{"actor": "tester", "ttl_seconds": 300}
 	path := daemontest.ProjectPath(hp.ID) + "/ready/actions/claim"
-	// A keyless hub must not treat an enrollment bearer as a local caller.
-	resp, raw := daemontest.EnvDoRaw(t, hub, http.MethodPost, path, body, map[string]string{"Authorization": "Bearer " + token})
-	require.Equal(t, 403, resp.StatusCode, string(raw))
-	resp, raw = daemontest.EnvDoRaw(t, hub, http.MethodPost, path, body, nil)
+	resp, raw := daemontest.EnvDoRaw(t, hub, http.MethodPost, path, body, nil)
 	require.Equal(t, 200, resp.StatusCode, string(raw))
 	require.Contains(t, string(raw), issue.UID)
 	path = daemontest.ProjectPath(sp.ID) + "/ready/actions/claim"

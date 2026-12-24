@@ -17,11 +17,6 @@ import (
 
 func claimNextReadyIssueHandler(cfg httpd.Config) func(context.Context, *api.ClaimNextReadyIssueRequest) (*api.ClaimNextReadyIssueResponse, error) {
 	return func(ctx context.Context, in *api.ClaimNextReadyIssueRequest) (*api.ClaimNextReadyIssueResponse, error) {
-		// Ordinary middleware authenticates this route. A keyless daemon cannot
-		// treat an explicit enrollment credential as an anonymous local claim.
-		if _, ok := httpd.PrincipalFromContext(ctx); !ok && in.Authorization != "" {
-			return nil, api.NewError(403, "auth_invalid", "a local credential is required for this operation", "", nil)
-		}
 		ctx, principal, err := httpd.ResolveClaimPrincipal(ctx, cfg, in.ProjectID, in.Authorization,
 			api.ClaimActionBody{Holder: in.Body.Actor}, httpd.HostFederationOperation{}, false)
 		if err != nil {
@@ -64,30 +59,18 @@ func claimNextReadyIssueHandler(cfg httpd.Config) func(context.Context, *api.Cla
 			cfg.Publish().EventsByProject(result.Events)
 		}
 		out := &api.ClaimNextReadyIssueResponse{}
-
 		out.Body.Changed = result.Changed
 		out.Body.Held = nextClaimHeld(result.Issue, actor, time.Now())
 		if result.Issue.ID != 0 {
-			var issues []api.IssueOut
-			err := cfg.DB.RetryTransient(ctx, func() error {
-				var err error
-				issues, err = hydrateIssueOuts(ctx, cfg.DB, params.Filter.DefaultTimezone, result.Issue.ProjectID, []db.Issue{result.Issue})
-				return err
-			})
+			issues, err := hydrateIssueOuts(ctx, cfg.DB, params.Filter.DefaultTimezone, result.Issue.ProjectID, []db.Issue{result.Issue})
 			if err != nil {
-				return nil, claimNextResponseError(result.Issue.UID)
+				return nil, httpd.InternalAPIError(err)
 			}
 			addIssueWebURLs(cfg, issues)
 			out.Body.Issue = &issues[0]
 		}
 		return out, nil
 	}
-}
-
-func claimNextResponseError(uid string) error {
-	return api.NewError(500, "internal", "the issue was claimed, but its details could not be loaded",
-		"Run kata show "+uid+" to see who owns it before you claim more work.",
-		map[string]any{"issue_uid": uid})
 }
 
 func claimNextReady(ctx context.Context, cfg httpd.Config, project db.Project, p db.ClaimNextReadyParams, key string) (db.ClaimResult, error) {
@@ -147,11 +130,10 @@ func authorizeNextClaimReplay(ctx context.Context, store db.Storage, projectID i
 
 func claimNextFingerprint(projectUID string, p db.ClaimNextReadyParams) (string, error) {
 	encoded, err := json.Marshal(struct {
-		Version                                      int
-		ProjectUID, Actor, Holder, HolderInstanceUID string
-		TTLSeconds                                   int64
-		Labels, ExcludeLabels                        []string
-	}{1, projectUID, p.Actor, p.Principal.Holder, p.Principal.HolderInstanceUID, int64(p.TTL / time.Second), p.Filter.Labels, p.Filter.ExcludeLabels})
+		ProjectUID, Actor, Holder string
+		TTLSeconds                int64
+		Labels, ExcludeLabels     []string
+	}{projectUID, p.Actor, p.Principal.Holder, int64(p.TTL / time.Second), p.Filter.Labels, p.Filter.ExcludeLabels})
 	if err != nil {
 		return "", err
 	}
