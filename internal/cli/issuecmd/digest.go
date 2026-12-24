@@ -97,6 +97,9 @@ cross-project digest.`,
 			if err != nil {
 				return err
 			}
+			for i, actor := range actors {
+				actors[i] = strings.TrimSpace(actor)
+			}
 			bs, err := fetchDigest(ctx, client, baseURL, digestURLOpts{
 				ProjectIDArg: projectIDArg,
 				AllProjects:  allProjects,

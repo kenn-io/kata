@@ -60,7 +60,7 @@ func (o readyOptions) validate(cmd *cobra.Command) error {
 	if o.Limit < 0 {
 		return &cli.Error{Message: "--limit must be non-negative", Kind: cli.KindValidation, ExitCode: cli.ExitValidation}
 	}
-	if o.Unowned && o.Owner != "" {
+	if o.Unowned && strings.TrimSpace(o.Owner) != "" {
 		return &cli.Error{Message: "--unowned and --owner are mutually exclusive", Kind: cli.KindValidation, ExitCode: cli.ExitValidation}
 	}
 	if o.All && (strings.TrimSpace(cli.Flags.Project) != "" || strings.TrimSpace(cli.Flags.Workspace) != "") {
@@ -74,6 +74,7 @@ func (o readyOptions) validate(cmd *cobra.Command) error {
 }
 
 func (o readyOptions) fetch(cmd *cobra.Command) (readyResultForCLI, error) {
+	o.Owner = strings.TrimSpace(o.Owner)
 	if err := o.validate(cmd); err != nil {
 		return readyResultForCLI{}, err
 	}

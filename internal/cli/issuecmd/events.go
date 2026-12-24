@@ -54,6 +54,12 @@ runs until SIGINT/SIGTERM.`,
 		Example: `  kata events --after 0 --limit 100 --agent
   kata events --tail --exclude-type cron.run. --agent`,
 		RunE: func(cmd *cobra.Command, _ []string) error {
+			for i, prefix := range filter.Prefixes {
+				filter.Prefixes[i] = strings.TrimSpace(prefix)
+			}
+			for i, prefix := range filter.ExcludePrefixes {
+				filter.ExcludePrefixes[i] = strings.TrimSpace(prefix)
+			}
 			if !filter.Valid() {
 				return &cli.Error{Message: "--type and --exclude-type require nonempty text prefixes", Kind: cli.KindUsage, ExitCode: cli.ExitUsage}
 			}

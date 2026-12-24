@@ -86,6 +86,8 @@ and optional URL. Use --json to read them as a transcript object.`,
 			if err != nil {
 				return err
 			}
+			actor = strings.TrimSpace(actor)
+			reason = strings.TrimSpace(reason)
 			response, callErr := apiClient.AuditClosesWithResponse(a.Ctx, &generated.AuditClosesRequestOptions{Query: &generated.AuditClosesQuery{
 				ProjectID: pid, Since: &since, Until: &until, Actor: &actor,
 				Issue: cli.OptionalString(issue), Session: cli.OptionalString(session),

@@ -59,6 +59,7 @@ For what to work on next, use kata ready or kata next instead.`,
 			if cmd.Flags().Changed("max-priority") && (maxPriority < 0 || maxPriority > 4) {
 				return &cli.Error{Message: "--max-priority must be between 0 and 4", Kind: cli.KindValidation, ExitCode: cli.ExitValidation}
 			}
+			owner = strings.TrimSpace(owner)
 			if unowned && owner != "" {
 				return &cli.Error{Message: "--unowned and --owner are mutually exclusive", Kind: cli.KindValidation, ExitCode: cli.ExitValidation}
 			}
