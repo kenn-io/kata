@@ -222,7 +222,7 @@ const fragSearchCreateUpdate = `3. Search before creating:
 
    kata checklist add abc4 "Review logs"
    kata show abc4 --agent
-   kata checklist done abc4 <item-id> --if-match <revision-from-show>
+   kata checklist done abc4 <item-id>
 
    Answer a specific comment with a typed reply, using the handle shown
    by kata show. --confirm and --refute take evidence in the body. Use
