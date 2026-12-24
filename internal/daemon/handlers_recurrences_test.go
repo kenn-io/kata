@@ -907,3 +907,59 @@ func TestRecurrenceOpaqueLargeNumber(t *testing.T) {
 	resp := doPatch(t, env, url, `{"actor":"tester","template":{"metadata":{"big":1}}}`, `"rev-1"`)
 	require.Equal(t, http.StatusOK, resp.StatusCode, string(readClose(t, resp)))
 }
+
+func TestRecurrencePullOnlySpoke(t *testing.T) {
+	env := testenv.New(t, testenv.WithAuthToken("tok"))
+	p := seedProject(t, env, "spoke-project")
+	_, err := env.DB.UpsertFederationBinding(t.Context(), db.FederationBinding{
+		ProjectID: p.ID, Role: db.FederationRoleSpoke, HubURL: "https://daemon.example",
+		HubProjectID: 42, HubProjectUID: p.UID, Enabled: true, PushEnabled: false, Actor: "tester",
+	})
+	require.NoError(t, err)
+
+	resp, raw := envDoRaw(t, env, http.MethodPost, projectPath(p.ID)+"/recurrences", map[string]any{
+		"actor": "tester", "rrule": "FREQ=WEEKLY", "dtstart": "2027-02-01", "timezone": "UTC",
+		"template": map[string]string{"title": "Weekly report"},
+	}, map[string]string{"Authorization": "Bearer tok"})
+	require.Equalf(t, http.StatusConflict, resp.StatusCode, "%s", raw)
+	var response api.ErrorEnvelope
+	require.NoError(t, json.Unmarshal(raw, &response))
+	assert.Equal(t, "federated_read_only", response.Error.Code)
+	assert.NotContains(t, response.Error.Hint, "--repeat -")
+}
+
+func TestRecurrenceWritableSpoke(t *testing.T) {
+	env := testenv.New(t, testenv.WithAuthToken("tok"))
+	p := seedProject(t, env, "spoke-project")
+	rec := seedRecurrence(t, env, p.ID, "FREQ=WEEKLY", "2027-02-01", "UTC", "Weekly review")
+	_, err := env.DB.UpsertFederationBinding(t.Context(), db.FederationBinding{
+		ProjectID: p.ID, Role: db.FederationRoleSpoke, HubURL: "https://daemon.example",
+		HubProjectID: 42, HubProjectUID: p.UID, Enabled: true, PushEnabled: true, Actor: "tester",
+	})
+	require.NoError(t, err)
+
+	path := projectPath(p.ID) + "/recurrences"
+	headers := map[string]string{"Authorization": "Bearer tok", "If-Match": `"rev-1"`}
+	check := func(method, path string, body any, headers map[string]string, message, hint string) {
+		t.Helper()
+		resp, raw := envDoRaw(t, env, method, path, body, headers)
+		require.Equalf(t, http.StatusConflict, resp.StatusCode, "%s", raw)
+		var response api.ErrorEnvelope
+		require.NoError(t, json.Unmarshal(raw, &response))
+		assert.Equal(t, "federated_read_only", response.Error.Code)
+		assert.Equal(t, message, response.Error.Message)
+		assert.Equal(t, hint, response.Error.Hint)
+	}
+	check(http.MethodPost, path, map[string]any{
+		"actor": "tester", "rrule": "FREQ=WEEKLY", "dtstart": "2027-02-01", "timezone": "UTC",
+		"template": map[string]string{"title": "Weekly report"},
+	}, map[string]string{"Authorization": "Bearer tok"},
+		"repeating tasks are set up and changed on the project's owning hub",
+		"If this issue already repeats on this computer, stop that first with kata schedule <ref> --repeat - here. Then set up the repeat on the project's owning hub with --daemon <hub-name>.")
+	path += "/" + rec.UID
+	check(http.MethodPatch, path, map[string]string{"actor": "tester", "rrule": "FREQ=DAILY"}, headers,
+		"this repeat is held on this computer; stop it here first, then set it up on the project's owning hub",
+		"Run kata schedule <ref> --repeat - here, then set up the repeat with --daemon <hub-name>.")
+	resp, raw := envDoRaw(t, env, http.MethodDelete, path+"?actor=tester", nil, headers)
+	require.Equalf(t, http.StatusNoContent, resp.StatusCode, "%s", raw)
+}

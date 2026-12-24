@@ -7,6 +7,8 @@ import (
 	"go.kenn.io/kata/internal/db"
 )
 
+const owningHubHint = "Run the same command against the project's owning hub, for example with --daemon <hub-name>."
+
 func federationReadOnlyError(err error) error {
 	if errors.Is(err, db.ErrFederatedMoveUnsharedHistory) {
 		return api.NewError(409, "federated_move_unsupported", db.ErrFederatedMoveUnsharedHistory.Error(), "", nil)
@@ -26,7 +28,7 @@ func federationReadOnlyError(err error) error {
 		}
 		if errors.Is(err, db.ErrRecurringHubRequired) {
 			return api.NewError(409, "federated_read_only", db.ErrRecurringHubRequired.Error(),
-				"Run the same command against the project's owning hub, for example with --daemon <hub-name>.", nil)
+				owningHubHint, nil)
 		}
 		return api.NewError(409, "federated_read_only", err.Error(), "", nil)
 	}

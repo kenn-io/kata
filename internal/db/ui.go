@@ -202,6 +202,7 @@ type UISnapshotData struct {
 // UIReferencesQuery bounds and filters browser reference choices.
 type UIReferencesQuery struct {
 	Query      string
+	Status     string
 	ProjectUID string
 	IssueUIDs  []string
 	Limit      int
