@@ -18,7 +18,8 @@ import (
 	"github.com/creack/pty"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"go.kenn.io/kata/internal/daemon"
+
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/testenv"
 )
 
@@ -51,7 +52,7 @@ func TestRunQuitReportsSessionWhileDeliveryIsStalled(t *testing.T) {
 		opened: make(chan struct{}), ended: make(chan map[string]any, 1), release: release,
 		finished: make(chan struct{}),
 	}
-	env := testenv.New(t, func(cfg *daemon.ServerConfig) { cfg.Telemetry = recorder })
+	env := testenv.New(t, func(cfg *httpd.Config) { cfg.Telemetry = recorder })
 	releaseReport := sync.OnceFunc(func() { close(release) })
 	t.Cleanup(releaseReport)
 	t.Setenv("KATA_SERVER", env.URL)

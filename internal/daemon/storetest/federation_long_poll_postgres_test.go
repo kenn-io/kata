@@ -9,8 +9,10 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+
 	"go.kenn.io/kata/internal/daemon"
 	"go.kenn.io/kata/internal/daemon/daemontest"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/pgstore"
 	"go.kenn.io/kata/internal/db/pgstore/pgstoretest"
@@ -28,7 +30,7 @@ func newPostgresHubProcess(t testing.TB, dsn string) postgresHubProcess {
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = store.Close() })
 	reads := daemontest.NewFederationReadProbe(store)
-	hub := daemon.NewServer(daemon.ServerConfig{DB: reads.HubStore(), StartedAt: time.Now().UTC()})
+	hub := daemon.NewServer(httpd.Config{DB: reads.HubStore(), StartedAt: time.Now().UTC()})
 	t.Cleanup(func() { _ = hub.Close() })
 	server := httptest.NewServer(hub.Handler())
 	t.Cleanup(server.Close)

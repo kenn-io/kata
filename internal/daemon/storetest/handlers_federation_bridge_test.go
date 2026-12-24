@@ -14,9 +14,11 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/daemon"
 	"go.kenn.io/kata/internal/daemon/daemontest"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/testfix"
 )
@@ -48,7 +50,7 @@ func TestRelayReceiptRevisionOfferRequiresFeature(t *testing.T) {
 		grant, err := store.CreateRelayEnrollment(ctx, db.CreateRelayEnrollmentParams{ProjectID: f.Private.ID, ParentTokenID: parent.ID, SpokeInstanceUID: "00000000000000000000000006", ProtocolVersion: 1, Token: "receipt-feature-test-token", ServeDownstream: true})
 		require.NoError(t, err)
 		offer := &receiptFeatureOfferStore{Storage: store, envelope: db.RelayEnvelope{SourceUID: "01ARZ3NDEKTSV4RRFFQ69G5FAV"}}
-		server := daemon.NewServer(daemon.ServerConfig{DB: offer, Auth: config.AuthConfig{Token: "bootstrap-test-token", RequireTokenIdentity: true}})
+		server := daemon.NewServer(httpd.Config{DB: offer, Auth: config.AuthConfig{Token: "bootstrap-test-token", RequireTokenIdentity: true}})
 		t.Cleanup(func() { require.NoError(t, server.Close()) })
 		f.Server = httptest.NewServer(server.Handler())
 		t.Cleanup(f.Server.Close)
@@ -206,7 +208,7 @@ func TestRelayEnrollmentHTTPAccountAndHandshake(t *testing.T) {
 // including on the small ACK route. Scope is resolved from the URL and grant.
 func TestRelayHTTPAuthenticatesBeforeReadingBody(t *testing.T) {
 	projectAccessBackends(t, func(t *testing.T, store db.Storage) {
-		server := daemon.NewServer(daemon.ServerConfig{DB: store, Auth: config.AuthConfig{Token: "bootstrap-test-token", RequireTokenIdentity: true}})
+		server := daemon.NewServer(httpd.Config{DB: store, Auth: config.AuthConfig{Token: "bootstrap-test-token", RequireTokenIdentity: true}})
 		t.Cleanup(func() { require.NoError(t, server.Close()) })
 		for _, suffix := range []string{":accept", ":ack"} {
 			t.Run(suffix, func(t *testing.T) {
@@ -239,7 +241,7 @@ func TestRelayHTTPTransportPrefixAndRevocation(t *testing.T) {
 		pin := db.RootKeyPin{ProjectUID: f.Private.UID, AuthorityUID: store.InstanceUID(), KeyID: db.RootPublicKeyID(pub), PublicKey: pub}
 		require.NoError(t, store.PinRootAuthority(ctx, pin))
 		signer := db.RootAttributionSigner{AuthorityUID: store.InstanceUID(), PrivateKey: private}
-		server := daemon.NewServer(daemon.ServerConfig{DB: store, RootSigning: daemon.NewRootSigning(signer), Auth: config.AuthConfig{Token: "bootstrap-test-token", RequireTokenIdentity: true}})
+		server := daemon.NewServer(httpd.Config{DB: store, RootSigning: httpd.NewRootSigning(signer), Auth: config.AuthConfig{Token: "bootstrap-test-token", RequireTokenIdentity: true}})
 		t.Cleanup(func() { require.NoError(t, server.Close()) })
 		httpServer := httptest.NewServer(server.Handler())
 		t.Cleanup(httpServer.Close)
@@ -334,9 +336,9 @@ func TestRelayHTTPPublishesAcceptedEventsAfterCommitWithoutLookup(t *testing.T) 
 
 		sink := &daemontest.PublisherSink{}
 		wakes := &daemontest.RecordedWakes{}
-		server := daemon.NewServer(daemon.ServerConfig{
+		server := daemon.NewServer(httpd.Config{
 			DB:                    relayEventLookupFailureStore{Storage: store},
-			RootSigning:           daemon.NewRootSigning(db.RootAttributionSigner{AuthorityUID: store.InstanceUID(), PrivateKey: private}),
+			RootSigning:           httpd.NewRootSigning(db.RootAttributionSigner{AuthorityUID: store.InstanceUID(), PrivateKey: private}),
 			Broadcaster:           f.Broadcaster,
 			Hooks:                 sink,
 			Auth:                  config.AuthConfig{Token: "bootstrap-test-token", RequireTokenIdentity: true},
@@ -347,7 +349,7 @@ func TestRelayHTTPPublishesAcceptedEventsAfterCommitWithoutLookup(t *testing.T) 
 		httpServer := httptest.NewServer(server.Handler())
 		t.Cleanup(httpServer.Close)
 		f.Server = httpServer
-		subscription := f.Broadcaster.Subscribe(daemon.SubFilter{ProjectID: f.Private.ID})
+		subscription := f.Broadcaster.Subscribe(httpd.SubFilter{ProjectID: f.Private.ID})
 		t.Cleanup(subscription.Unsub)
 
 		const peer = "00000000000000000000000007"
@@ -371,7 +373,7 @@ func TestRelayHTTPPublishesAcceptedEventsAfterCommitWithoutLookup(t *testing.T) 
 		require.Equal(t, http.StatusOK, status, string(raw))
 		require.Equal(t, []int64{committed[0].ID}, sink.IDs())
 		msg := daemontest.ReceiveMsg(t, subscription.Ch, time.Second, "accepted relay event broadcast")
-		require.Equal(t, daemon.StreamKindEvent, msg.Kind)
+		require.Equal(t, httpd.StreamKindEvent, msg.Kind)
 		require.NotNil(t, msg.Event)
 		require.Equal(t, committed[0].ID, msg.Event.ID)
 		projects, all := wakes.Snapshot()

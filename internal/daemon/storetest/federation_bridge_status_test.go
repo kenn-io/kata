@@ -11,10 +11,13 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
 	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/daemon"
 	"go.kenn.io/kata/internal/daemon/daemontest"
+	"go.kenn.io/kata/internal/daemon/httpd"
+	"go.kenn.io/kata/internal/daemon/replica"
 	"go.kenn.io/kata/internal/db"
 )
 
@@ -30,7 +33,7 @@ func TestFederationBridgePendingStatus(t *testing.T) {
 		//nolint:gosec // This is a deterministic fixture credential, never an operational secret.
 		_, _, err := store.CreateAPIToken(t.Context(), db.CreateAPITokenParams{PlaintextToken: "local-member-test-token", Actor: "local-member", AdminActor: "admin"})
 		require.NoError(t, err)
-		server := daemon.NewServer(daemon.ServerConfig{DB: store, Auth: config.AuthConfig{Token: "local-owner-test-token", RequireTokenIdentity: true}})
+		server := daemon.NewServer(httpd.Config{DB: store, Auth: config.AuthConfig{Token: "local-owner-test-token", RequireTokenIdentity: true}})
 		t.Cleanup(func() { require.NoError(t, server.Close()) })
 		endpoint := httptest.NewServer(server.Handler())
 		t.Cleanup(endpoint.Close)
@@ -101,7 +104,7 @@ func TestFederationBridgeStatusReportsPendingEnrollmentForPartialProject(t *test
 				require.NoError(t, config.DefaultFederationCredentialStore().StoreFederationCredential(
 					t.Context(), project.UID, credential,
 				))
-				server := daemon.NewServer(daemon.ServerConfig{
+				server := daemon.NewServer(httpd.Config{
 					DB: store, Auth: config.AuthConfig{Token: "local-owner-test-token"},
 				})
 				t.Cleanup(func() { require.NoError(t, server.Close()) })
@@ -133,9 +136,9 @@ func TestFederationBridgeActiveStatus(t *testing.T) {
 		credentials := daemontest.NewReplicaCredentialStore()
 		params := daemontest.RelayReplicaParams(t, store)
 		params.Credential.HubCatalog = "example-hub"
-		result, err := daemon.EnsureFederationReplica(t.Context(), store, credentials, nil, params)
+		result, err := replica.EnsureFederationReplica(t.Context(), store, credentials, nil, params)
 		require.NoError(t, err)
-		server := daemon.NewServer(daemon.ServerConfig{DB: store, Auth: config.AuthConfig{Token: "local-owner-test-token"}, FederationCredentials: credentials})
+		server := daemon.NewServer(httpd.Config{DB: store, Auth: config.AuthConfig{Token: "local-owner-test-token"}, FederationCredentials: credentials})
 		t.Cleanup(func() { require.NoError(t, server.Close()) })
 		endpoint := httptest.NewServer(server.Handler())
 		t.Cleanup(endpoint.Close)
@@ -183,7 +186,7 @@ func TestFederationStatusCountsRelayDescendants(t *testing.T) {
 		credentials := daemontest.NewReplicaCredentialStore()
 		params := daemontest.RelayReplicaParams(t, store)
 		params.Credential.HubCatalog = "example-hub"
-		result, err := daemon.EnsureFederationReplica(t.Context(), store, credentials, nil, params)
+		result, err := replica.EnsureFederationReplica(t.Context(), store, credentials, nil, params)
 		require.NoError(t, err)
 
 		parent, _, err := store.CreateAPIToken(t.Context(), db.CreateAPITokenParams{
@@ -202,7 +205,7 @@ func TestFederationStatusCountsRelayDescendants(t *testing.T) {
 		})
 		require.NoError(t, err)
 
-		server := daemon.NewServer(daemon.ServerConfig{
+		server := daemon.NewServer(httpd.Config{
 			DB: store, Auth: config.AuthConfig{Token: "local-owner-test-token"},
 			FederationCredentials: credentials,
 		})

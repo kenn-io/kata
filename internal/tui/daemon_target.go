@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"slices"
 	"strings"
 
 	"go.kenn.io/kata/internal/client"
@@ -48,6 +49,7 @@ var (
 	ensureResolvedForTUI           = client.EnsureResolvedInWorkspaceForTUI
 	ensureLocalRunningTargetForTUI = client.EnsureLocalRunningTarget
 	ensureResolvedNamedForTUI      = client.EnsureResolvedNamed
+	ensureDefaultLocalForTUI       = client.EnsureResolvedDefaultLocal
 	normalizeRemoteURLForTUI       = func(v string, allowInsecure bool) (string, error) {
 		return client.NormalizeRemoteURL(v, allowInsecure)
 	}
@@ -85,6 +87,18 @@ func daemonTargetsFromConfig(daemons []config.CatalogDaemonConfig) []daemonTarge
 	return out
 }
 
+// withDefaultLocalTarget keeps the default local daemon in the picker when the
+// TUI starts on it implicitly and no catalog entry leads back to it. The added
+// target is Implicit and Local: it has no catalog entry to resolve by name.
+func withDefaultLocalTarget(targets []daemonTarget, cfg *config.DaemonConfig) []daemonTarget {
+	if cfg.ActiveDaemon != "" || len(targets) == 0 ||
+		slices.ContainsFunc(targets, func(t daemonTarget) bool { return t.Local && t.Home == "" }) {
+		return targets
+	}
+	name := config.LocalFallbackDaemon(cfg.Daemons).Name
+	return append(targets, daemonTarget{Name: name, Local: true, Implicit: true})
+}
+
 func activeDaemonTarget(targets []daemonTarget, active string) (daemonTarget, bool) {
 	if active == "" {
 		return daemonTarget{}, false
@@ -107,13 +121,14 @@ func bootDaemonConnection(ctx context.Context, opts Options) (daemonConnection, 
 		return daemonConnection{}, err
 	}
 	catalog := daemonTargetsWithLaunchSelectors(
-		daemonTargetsFromConfig(cfg.Daemons), opts,
+		withDefaultLocalTarget(daemonTargetsFromConfig(cfg.Daemons), cfg), opts,
 	)
 	targetName := ""
 	if strings.TrimSpace(opts.DaemonName) != "" {
 		targetName = strings.TrimSpace(opts.DaemonName)
 	}
-	target, ok := activeDaemonTarget(catalog, targetName)
+	// The added local row is picker-only; --daemon names configured entries.
+	target, ok := activeDaemonTarget(catalog[:len(cfg.Daemons)], targetName)
 	if !ok {
 		if targetName != "" {
 			return daemonConnection{}, fmt.Errorf("daemon %q is not in daemon catalog", targetName)
@@ -188,7 +203,7 @@ func initialScopeDirective(opts Options) (string, bool, error) {
 }
 
 func connectDaemonTarget(ctx context.Context, target daemonTarget) (daemonConnection, error) {
-	resolved, err := ensureResolvedNamedForTUI(ctx, target.Name)
+	resolved, err := resolveDaemonTarget(ctx, target)
 	if err != nil {
 		return daemonConnection{}, err
 	}
@@ -199,6 +214,15 @@ func connectDaemonTarget(ctx context.Context, target daemonTarget) (daemonConnec
 		target.URL = resolvedDaemonTargetURL(resolved)
 	}
 	return connectResolvedDaemonTarget(ctx, target, resolved.BaseURL)
+}
+
+// resolveDaemonTarget reaches a picker entry. The added local entry is not in
+// the catalog, so it resolves to the current home's default daemon.
+func resolveDaemonTarget(ctx context.Context, target daemonTarget) (client.ResolvedDaemon, error) {
+	if target.Local && target.Implicit {
+		return ensureDefaultLocalForTUI(ctx)
+	}
+	return ensureResolvedNamedForTUI(ctx, target.Name)
 }
 
 func connectResolvedDaemonTarget(ctx context.Context, target daemonTarget, endpoint string) (daemonConnection, error) {

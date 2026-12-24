@@ -819,6 +819,7 @@
   })
 
   let githubRepository = $state('')
+  let importing = $state(false)
   let githubError = $state('')
   $effect(() => {
     void draftFenceGeneration
@@ -857,7 +858,7 @@
       !readOnly &&
       snapshot.capabilities.writable &&
       !scopedAuthority &&
-      ((!loading && emptyInbox) || firstDraft.trim() !== ''),
+      (((!loading || canMutate) && emptyInbox) || firstDraft.trim() !== ''),
   )
   let lastFirstDraftFence: number | undefined
   $effect(() => {
@@ -883,9 +884,10 @@
 
   async function importGitHub(): Promise<void> {
     githubError = ''
+    importing = true
     const generation = draftFenceGeneration
     try {
-      await onImportGitHub(githubRepository.trim())
+      await onImportGitHub(githubRepository.trim()).finally(() => (importing = false))
     } catch (error) {
       if (generation === draftFenceGeneration)
         githubError = error instanceof Error ? error.message : 'Could not import GitHub issues.'
@@ -1117,7 +1119,7 @@
             inline
             bind:draft={firstDraft}
             {mutationMessage}
-            disabled={mutationPending || loading || writeBlockedReason !== undefined}
+            disabled={mutationPending || writeBlockedReason !== undefined}
             {draftFenceGeneration}
             onClose={() => {}}
             onSubmit={writeFirstTask}
@@ -1153,7 +1155,7 @@
               <Button
                 size="sm"
                 label="Add"
-                disabled={mutationPending || loading || writeBlockedReason !== undefined}
+                disabled={mutationPending || writeBlockedReason !== undefined}
                 onclick={() => void onShowAround()}
               />
             </div>
@@ -1178,12 +1180,13 @@
                     aria-label="GitHub repository"
                     placeholder="dana/site"
                     bind:value={githubRepository}
-                    disabled={mutationPending}
+                    disabled={mutationPending || importing}
                   />
                   <Button
                     size="sm"
                     label="Bring in"
                     type="submit"
+                    busy={importing}
                     disabled={mutationPending || !githubRepository.trim()}
                   />
                 </form>

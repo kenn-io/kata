@@ -556,9 +556,9 @@ func tableColumns(t *testing.T, raw *sql.DB, table string) map[string]bool {
 func TestDatabaseOpenTerminologyAvoidsMigrationLanguage(t *testing.T) {
 	repoRoot := filepath.Clean("../../..")
 	files := []string{
-		"cmd/kata/testhelpers_test.go",
-		"cmd/kata/export_test.go",
-		"cmd/kata/import_test.go",
+		"internal/cli/clitest/helpers.go",
+		"internal/cli/transfercmd/export_test.go",
+		"internal/cli/transfercmd/import_test.go",
 		"internal/db/pgstore/open.go",
 		"internal/db/pgstore/store.go",
 		"internal/db/pgstore/stubs_gen.go",

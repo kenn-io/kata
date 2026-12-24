@@ -10,11 +10,13 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+
 	"go.kenn.io/kata/internal/agentsview"
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/cron"
 	"go.kenn.io/kata/internal/daemon"
 	"go.kenn.io/kata/internal/daemon/daemontest"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/testenv"
 )
@@ -58,7 +60,7 @@ func assertCronUsageReadDoesNotChangeRunOrEvents(ctx context.Context, t *testing
 	t.Cleanup(upstream.Close)
 	svc, err := agentsview.NewService(config.ResolvedAgentsView{URL: upstream.URL, BrowserURL: upstream.URL}, false)
 	require.NoError(t, err)
-	server := daemon.NewServer(daemon.ServerConfig{DB: store, AgentsView: svc})
+	server := daemon.NewServer(httpd.Config{DB: store, AgentsView: svc})
 	t.Cleanup(func() { _ = server.Close() })
 	req := httptest.NewRequestWithContext(ctx, http.MethodGet, fmt.Sprintf("/api/v1/projects/%d/cron/runs/%s/usage", project.ID, strings.ToLower(uid)), nil)
 	out := httptest.NewRecorder()

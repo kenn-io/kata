@@ -16,10 +16,12 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
 	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/daemon"
 	"go.kenn.io/kata/internal/daemon/daemontest"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/pgstore"
 	"go.kenn.io/kata/internal/db/sqlitestore"
@@ -210,7 +212,7 @@ func TestEmbeddingProducerStatusExactRecipe(t *testing.T) {
 		durable, err := store.(db.EmbeddingArtifactStorage).RetainEmbeddingArtifact(ctx, artifact)
 		require.NoError(t, err)
 		require.True(t, durable)
-		server := daemon.NewServer(daemon.ServerConfig{DB: store, VectorIndex: ix, Embedder: client, Auth: config.AuthConfig{Token: "bootstrap-test-token", RequireTokenIdentity: true}})
+		server := daemon.NewServer(httpd.Config{DB: store, VectorIndex: ix, Embedder: client, Auth: config.AuthConfig{Token: "bootstrap-test-token", RequireTokenIdentity: true}})
 		t.Cleanup(func() { require.NoError(t, server.Close()) })
 		f.Server = httptest.NewServer(server.Handler())
 		t.Cleanup(f.Server.Close)
@@ -442,7 +444,7 @@ func embeddingStatusReader(t *testing.T, f *daemontest.ProjectAccessFixture, sto
 	}
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, ix.Close()) })
-	server := daemon.NewServer(daemon.ServerConfig{DB: store, VectorIndex: ix, Embedder: client, Auth: config.AuthConfig{Token: "bootstrap-test-token", RequireTokenIdentity: true}})
+	server := daemon.NewServer(httpd.Config{DB: store, VectorIndex: ix, Embedder: client, Auth: config.AuthConfig{Token: "bootstrap-test-token", RequireTokenIdentity: true}})
 	t.Cleanup(func() { require.NoError(t, server.Close()) })
 	f.Server = httptest.NewServer(server.Handler())
 	t.Cleanup(f.Server.Close)
@@ -520,7 +522,7 @@ func TestEmbeddingProducerStatusReportsRejectedArtifact(t *testing.T) {
 		require.NoError(t, err)
 		_, err = ix.ReconcileArtifacts(ctx, key, store, recipe, nil)
 		require.NoError(t, err)
-		server := daemon.NewServer(daemon.ServerConfig{DB: store, VectorIndex: ix, Embedder: client, Auth: config.AuthConfig{Token: "bootstrap-test-token", RequireTokenIdentity: true}})
+		server := daemon.NewServer(httpd.Config{DB: store, VectorIndex: ix, Embedder: client, Auth: config.AuthConfig{Token: "bootstrap-test-token", RequireTokenIdentity: true}})
 		t.Cleanup(func() { require.NoError(t, server.Close()) })
 		f.Server = httptest.NewServer(server.Handler())
 		t.Cleanup(f.Server.Close)
@@ -579,7 +581,7 @@ func TestEmbeddingProducerStatusReportsChangedLocalRecipe(t *testing.T) {
 		require.NoError(t, err)
 		configured, err := embedding.New(embedding.Config{BaseURL: "http://127.0.0.1:1", Model: "example-model-b", Dims: 2})
 		require.NoError(t, err)
-		server := daemon.NewServer(daemon.ServerConfig{DB: store, Embedder: configured, Auth: config.AuthConfig{Token: "bootstrap-test-token", RequireTokenIdentity: true}})
+		server := daemon.NewServer(httpd.Config{DB: store, Embedder: configured, Auth: config.AuthConfig{Token: "bootstrap-test-token", RequireTokenIdentity: true}})
 		t.Cleanup(func() { require.NoError(t, server.Close()) })
 		f.Server = httptest.NewServer(server.Handler())
 		t.Cleanup(f.Server.Close)
@@ -589,7 +591,7 @@ func TestEmbeddingProducerStatusReportsChangedLocalRecipe(t *testing.T) {
 		require.Contains(t, string(response), `"embedding":{"producer":`)
 		require.Contains(t, string(response), `"reason":"producer_recipe_changed"`)
 
-		matching := daemon.NewServer(daemon.ServerConfig{DB: store, Embedder: selected, Auth: config.AuthConfig{Token: "bootstrap-test-token", RequireTokenIdentity: true}})
+		matching := daemon.NewServer(httpd.Config{DB: store, Embedder: selected, Auth: config.AuthConfig{Token: "bootstrap-test-token", RequireTokenIdentity: true}})
 		t.Cleanup(func() { require.NoError(t, matching.Close()) })
 		f.Server = httptest.NewServer(matching.Handler())
 		t.Cleanup(f.Server.Close)
@@ -622,8 +624,8 @@ func TestEmbeddingProducerStatusReportsProducerFailure(t *testing.T) {
 		}
 		selectProducer(selected)
 		message := "embedding producer unavailable: fetch hub project metadata: 503 Service Unavailable"
-		health := daemon.ReconcilerHealth{Configured: true, ProducerErrors: map[string]daemon.ProducerFailure{f.Private.UID: {Message: message, Producer: selected}}}
-		server := daemon.NewServer(daemon.ServerConfig{DB: store, Embedder: client, ReconcilerHealth: func() daemon.ReconcilerHealth { return health }, Auth: config.AuthConfig{Token: "bootstrap-test-token", RequireTokenIdentity: true}})
+		health := httpd.ReconcilerHealth{Configured: true, ProducerErrors: map[string]httpd.ProducerFailure{f.Private.UID: {Message: message, Producer: selected}}}
+		server := daemon.NewServer(httpd.Config{DB: store, Embedder: client, ReconcilerHealth: func() httpd.ReconcilerHealth { return health }, Auth: config.AuthConfig{Token: "bootstrap-test-token", RequireTokenIdentity: true}})
 		t.Cleanup(func() { require.NoError(t, server.Close()) })
 		f.Server = httptest.NewServer(server.Handler())
 		t.Cleanup(f.Server.Close)
@@ -664,7 +666,7 @@ func TestEmbeddingProducerStatusReportsOutdatedRecipeVersion(t *testing.T) {
 		recipe, err := client.ArtifactIdentity("", "", "")
 		require.NoError(t, err)
 		path := fmt.Sprintf("/api/v1/projects/%d/federation/status", f.Private.ID)
-		server := daemon.NewServer(daemon.ServerConfig{DB: store, Embedder: client, Auth: config.AuthConfig{Token: "bootstrap-test-token", RequireTokenIdentity: true}})
+		server := daemon.NewServer(httpd.Config{DB: store, Embedder: client, Auth: config.AuthConfig{Token: "bootstrap-test-token", RequireTokenIdentity: true}})
 		t.Cleanup(func() { require.NoError(t, server.Close()) })
 		f.Server = httptest.NewServer(server.Handler())
 		t.Cleanup(f.Server.Close)

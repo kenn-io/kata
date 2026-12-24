@@ -5,7 +5,6 @@ package testenv
 import (
 	"context"
 	"crypto/ed25519"
-	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -15,14 +14,14 @@ import (
 	"testing"
 	"time"
 
-	"github.com/doordash-oss/oapi-codegen-dd/v3/pkg/runtime"
+	"github.com/danielgtaylor/huma/v2"
 	"github.com/stretchr/testify/require"
+
 	"go.kenn.io/kata/internal/config"
-	"go.kenn.io/kata/internal/daemon"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/sqlitestore"
 	"go.kenn.io/kata/internal/testfix"
-	"go.kenn.io/kata/pkg/client/generated"
 )
 
 const (
@@ -36,19 +35,43 @@ type Env struct {
 	HTTP        *http.Client
 	DB          *sqlitestore.Store
 	Home        string
-	Broadcaster *daemon.EventBroadcaster
+	Broadcaster *httpd.EventBroadcaster
 }
 
-// Option configures the test daemon. Applied to a ServerConfig before
-// daemon.NewServer; tests use options to opt into non-default policy
+// NewServer builds the server that this package starts. Each test package sets
+// it in an init function, to daemon.NewServer or to a server with only the
+// routes under test. Importing the daemon here would make every package that
+// uses any testenv helper depend on every daemon handler.
+var NewServer = func(httpd.Config) *httpd.Server {
+	panic("testenv.NewServer is not set: assign daemon.NewServer in an init function of this test package")
+}
+
+// Routes returns a NewServer that serves only the given route groups. Any other
+// API request gets a 501, so a test that expects a 404 cannot pass because it
+// left out a group.
+func Routes(groups ...httpd.RegisterRoutes) func(httpd.Config) *httpd.Server {
+	return func(cfg httpd.Config) *httpd.Server {
+		return httpd.New(cfg, func(humaAPI huma.API, mux *http.ServeMux, cfg httpd.Config) {
+			for _, register := range groups {
+				register(humaAPI, mux, cfg)
+			}
+			mux.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) {
+				http.Error(w, "this test server has no route group for "+r.Method+" "+r.URL.Path, http.StatusNotImplemented)
+			})
+		})
+	}
+}
+
+// Option configures the test daemon. Applied to a httpd.Config before
+// NewServer; tests use options to opt into non-default policy
 // (e.g. throttle enabled) without forking the constructor.
-type Option func(*daemon.ServerConfig)
+type Option func(*httpd.Config)
 
 // WithCloseThrottleEnabled tells the test daemon to enforce the sibling-burst
 // close throttle, mirroring [close.throttle] enabled=true in
 // <KATA_HOME>/config.toml.
 func WithCloseThrottleEnabled() Option {
-	return func(cfg *daemon.ServerConfig) {
+	return func(cfg *httpd.Config) {
 		cfg.CloseThrottle.SiblingBurstEnabled = true
 	}
 }
@@ -56,7 +79,7 @@ func WithCloseThrottleEnabled() Option {
 // WithCloseThrottleWindow tells the test daemon to use a non-default
 // sibling-burst close throttle window.
 func WithCloseThrottleWindow(window time.Duration) Option {
-	return func(cfg *daemon.ServerConfig) {
+	return func(cfg *httpd.Config) {
 		cfg.CloseThrottle.SiblingBurstWindow = window
 	}
 }
@@ -64,7 +87,7 @@ func WithCloseThrottleWindow(window time.Duration) Option {
 // WithFederationPullOnce installs the synchronous pull callback used when a
 // forwarded timed claim follows an issue into another joined project.
 func WithFederationPullOnce(pull func(context.Context, db.FederationBinding, config.FederationCredential) error) Option {
-	return func(cfg *daemon.ServerConfig) {
+	return func(cfg *httpd.Config) {
 		cfg.FederationPullOnce = pull
 	}
 }
@@ -77,14 +100,14 @@ func WithFederationPullOnce(pull func(context.Context, db.FederationBinding, con
 // process so client-side construction resolves the same token via
 // client.NewHTTPClient.
 func WithAuthToken(token string) Option {
-	return func(cfg *daemon.ServerConfig) {
+	return func(cfg *httpd.Config) {
 		cfg.Auth.Token = token
 	}
 }
 
 // WithRequireTokenIdentity enables DB-backed bearer identity for tests.
 func WithRequireTokenIdentity() Option {
-	return func(cfg *daemon.ServerConfig) {
+	return func(cfg *httpd.Config) {
 		cfg.Auth.RequireTokenIdentity = true
 	}
 }
@@ -94,8 +117,8 @@ func WithRequireTokenIdentity() Option {
 // RootSigning-enabled hub. Tests keep the matching public key to pin and
 // verify receipts.
 func WithRootSigning(key ed25519.PrivateKey) Option {
-	return func(cfg *daemon.ServerConfig) {
-		cfg.RootSigning = daemon.NewRootSigning(db.RootAttributionSigner{AuthorityUID: cfg.DB.InstanceUID(), PrivateKey: key})
+	return func(cfg *httpd.Config) {
+		cfg.RootSigning = httpd.NewRootSigning(db.RootAttributionSigner{AuthorityUID: cfg.DB.InstanceUID(), PrivateKey: key})
 	}
 }
 
@@ -103,7 +126,7 @@ func WithRootSigning(key ed25519.PrivateKey) Option {
 // KATA_AUTH_TOKEN env var inside the test process so any in-process
 // client construction picks the token up automatically. Called by
 // New / NewFromDB after options are folded into cfg.
-func applyClientAuthEnv(t testing.TB, cfg daemon.ServerConfig) {
+func applyClientAuthEnv(t testing.TB, cfg httpd.Config) {
 	t.Helper()
 	if cfg.Auth.Token != "" {
 		t.Setenv("KATA_AUTH_TOKEN", cfg.Auth.Token)
@@ -112,7 +135,7 @@ func applyClientAuthEnv(t testing.TB, cfg daemon.ServerConfig) {
 
 // WithInsecureReadonly enables the dev escape hatch in the test daemon.
 func WithInsecureReadonly() Option {
-	return func(cfg *daemon.ServerConfig) {
+	return func(cfg *httpd.Config) {
 		cfg.InsecureReadonly = true
 	}
 }
@@ -181,11 +204,11 @@ func (e *Env) RequireOK(t *testing.T, path string) []byte {
 }
 
 // serveDaemon binds a loopback listener, runs the daemon against d in a
-// background goroutine, and waits for /ping to return 200. Cleanup (server
+// background goroutine, and waits for it to answer. Cleanup (server
 // shutdown wait) is wired via t.Cleanup. Callers are responsible for closing d
 // in a separately registered cleanup so LIFO ordering closes the DB after
 // Serve returns.
-func serveDaemon(t testing.TB, d *sqlitestore.Store, opts ...Option) (string, *http.Client, *daemon.EventBroadcaster) {
+func serveDaemon(t testing.TB, d *sqlitestore.Store, opts ...Option) (string, *http.Client, *httpd.EventBroadcaster) {
 	t.Helper()
 	// Bind the listener once and hand it directly to Server.Serve so no other
 	// process can grab the port between bind and serve (the close-then-reopen
@@ -195,8 +218,8 @@ func serveDaemon(t testing.TB, d *sqlitestore.Store, opts ...Option) (string, *h
 	l := &trackingListener{Listener: tcp, conns: map[*trackedConn]struct{}{}}
 	addr := l.Addr().(*net.TCPAddr).String() //nolint:forcetypeassert // a "tcp" listener always returns *net.TCPAddr
 
-	bcast := daemon.NewEventBroadcaster()
-	cfg := daemon.ServerConfig{
+	bcast := httpd.NewEventBroadcaster()
+	cfg := httpd.Config{
 		DB:          d,
 		StartedAt:   time.Now().UTC(),
 		Broadcaster: bcast,
@@ -205,7 +228,7 @@ func serveDaemon(t testing.TB, d *sqlitestore.Store, opts ...Option) (string, *h
 		opt(&cfg)
 	}
 	applyClientAuthEnv(t, cfg)
-	srv := daemon.NewServer(cfg)
+	srv := NewServer(cfg)
 
 	// t.Context() is canceled before cleanups run; later-registered cleanups
 	// may still call the daemon, so this cleanup owns the shutdown instead.
@@ -221,39 +244,16 @@ func serveDaemon(t testing.TB, d *sqlitestore.Store, opts ...Option) (string, *h
 		<-done
 	})
 
-	// Wait for /ping to answer with 200; if the daemon never becomes ready, or
-	// if some other service won the port and answered with a non-200, fail
-	// loudly here rather than letting the test report a confusing failure on
-	// its first real request.
+	// This process owns the listener, so any answer comes from srv, and a 404
+	// means it is ready.
 	url := "http://" + addr
-	deadline := time.Now().Add(daemonReadyTimeout)
-	probeClient := &http.Client{Timeout: daemonReadyTimeout}
-	apiClient, err := generated.NewDefaultClient(url, runtime.WithHTTPClient(testenvProbeRequestDoer{probeClient}))
+	probe, err := http.NewRequestWithContext(ctx, http.MethodGet, url+"/", nil)
 	require.NoError(t, err)
-	var lastErr error
-	ready := false
-	for time.Now().Before(deadline) {
-		ping, err := apiClient.Ping(ctx)
-		if err == nil && ping != nil && ping.Ok && ping.Service == "kata" {
-			ready = true
-			break
-		}
-		if err != nil {
-			lastErr = err
-		} else {
-			lastErr = fmt.Errorf("unexpected /ping response")
-		}
-		time.Sleep(20 * time.Millisecond)
-	}
-	require.Truef(t, ready, "daemon did not become ready within %s: %v", daemonReadyTimeout, lastErr)
+	resp, err := (&http.Client{Timeout: daemonReadyTimeout}).Do(probe) //nolint:gosec // The URL is this helper's own loopback listener.
+	require.NoErrorf(t, err, "daemon did not become ready within %s", daemonReadyTimeout)
+	require.NoError(t, resp.Body.Close())
 	client := &http.Client{Timeout: daemonRequestTimeout}
 	return url, client, bcast
-}
-
-type testenvProbeRequestDoer struct{ client *http.Client }
-
-func (d testenvProbeRequestDoer) Do(ctx context.Context, req *http.Request) (*http.Response, error) {
-	return d.client.Do(req.WithContext(ctx)) //nolint:gosec // The URL targets this helper's test-owned loopback listener.
 }
 
 // trackingListener lets cleanup close connections that never sent a byte.
