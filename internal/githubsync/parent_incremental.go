@@ -24,16 +24,16 @@ const (
 var parentIssueAlias = lazyre.New(`i[0-9]+:issue\(number:([0-9]+)\)`)
 
 func targetedParentGraphQLQuery(numbers []int) string {
-	return targetedIssueGraphQLQuery(numbers, "number fullDatabaseId parent { number fullDatabaseId }")
+	return targetedIssueGraphQLQuery(numbers, " databaseId", "number fullDatabaseId repository { databaseId } parent { number fullDatabaseId }")
 }
 
 func targetedStatusGraphQLQuery(numbers []int) string {
-	return targetedIssueGraphQLQuery(numbers, "fullDatabaseId number state stateReason closedAt updatedAt repository { databaseId }")
+	return targetedIssueGraphQLQuery(numbers, "", "fullDatabaseId number state stateReason closedAt updatedAt repository { databaseId }")
 }
 
-func targetedIssueGraphQLQuery(numbers []int, fields string) string {
+func targetedIssueGraphQLQuery(numbers []int, repositoryFields, fields string) string {
 	var query strings.Builder
-	query.WriteString("query($owner: String!, $repo: String!) { repository(owner: $owner, name: $repo) {")
+	query.WriteString("query($owner: String!, $repo: String!) { repository(owner: $owner, name: $repo) {" + repositoryFields)
 	for i, number := range numbers {
 		_, _ = fmt.Fprintf(&query, " i%d: issue(number: %d) { %s }", i, number, fields)
 	}

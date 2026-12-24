@@ -9,6 +9,8 @@ import (
 	"fmt"
 	"log/slog"
 	"maps"
+	"net/http"
+	"net/http/httptest"
 	"path/filepath"
 	"sync"
 	"sync/atomic"
@@ -1994,57 +1996,102 @@ func TestRunnerIncrementalParentScopeUsesCursorAndEligibleIssueNumbers(t *testin
 	assert.Equal(t, cutoff, *h.fetcher.issueCalls[0].since)
 }
 
+// parentGraphQLFetcher reads parents through the real GraphQL client.
+type parentGraphQLFetcher struct {
+	*fakeRunnerFetcher
+
+	parents *HTTPFetcher
+}
+
+func (f *parentGraphQLFetcher) ParentData(ctx context.Context, binding Binding, request ParentRequest) (ParentData, error) {
+	f.parentRequests = append(f.parentRequests, request)
+	return f.parents.ParentData(ctx, binding, request)
+}
+
 // Removing the conflicting local parent changes nothing on GitHub, so the run
-// itself has to remember which child to check again.
+// itself has to remember which child to check again. It must also forget a child
+// that left the repository, because GitHub then answers with another issue.
 func TestRunnerRetriesParentSkippedForLocalCycle(t *testing.T) {
-	h := newRunnerHarness(t)
-	setParentRunnerConfig(t, h, true, nil)
-	old := h.now.Add(-time.Hour)
-	batch := BuildImportBatch(h.binding.SourceKey, []Issue{testIssue(101, 1, "alpha", old), testIssue(102, 2, "beta", old)}, nil, h.now)
-	batch.ProjectID = h.project.ID
-	_, _, err := h.db.ImportBatch(h.ctx, batch)
-	require.NoError(t, err)
-	recordSuccessfulCursor(h.ctx, t, h.db, h.binding.ID, h.now.Add(-10*time.Minute))
-	issueID := func(externalID string) int64 {
-		mapping, err := h.db.ImportMappingBySource(h.ctx, h.project.ID, h.binding.SourceKey, "issue", externalID)
-		require.NoError(t, err)
-		require.NotNil(t, mapping.IssueID)
-		return *mapping.IssueID
+	for _, transferred := range []bool{false, true} {
+		t.Run(fmt.Sprintf("transferred=%v", transferred), func(t *testing.T) {
+			h := newRunnerHarness(t)
+			setParentRunnerConfig(t, h, true, nil)
+			old := h.now.Add(-time.Hour)
+			batch := BuildImportBatch(h.binding.SourceKey, []Issue{
+				testIssue(101, 1, "alpha", old), testIssue(102, 2, "beta", old), testIssue(104, 4, "delta", old),
+			}, nil, h.now)
+			batch.ProjectID = h.project.ID
+			batch.Items[2].Links = []db.ImportLink{{Type: "parent", TargetExternalID: "issue-id:101"}}
+			_, _, err := h.db.ImportBatch(h.ctx, batch)
+			require.NoError(t, err)
+			recordSuccessfulCursor(h.ctx, t, h.db, h.binding.ID, h.now.Add(-10*time.Minute))
+			issueID := func(externalID string) int64 {
+				mapping, err := h.db.ImportMappingBySource(h.ctx, h.project.ID, h.binding.SourceKey, "issue", externalID)
+				require.NoError(t, err)
+				require.NotNil(t, mapping.IssueID)
+				return *mapping.IssueID
+			}
+			local, err := h.db.CreateLink(h.ctx, db.CreateLinkParams{
+				FromIssueID: issueID("issue-id:101"), ToIssueID: issueID("issue-id:102"), Type: "parent", Author: "user-a",
+			})
+			require.NoError(t, err)
+
+			run := func(issues ...Issue) (RunResult, []int) {
+				t.Helper()
+				h.advance(10 * time.Minute)
+				h.fetcher.issues = issues
+				h.fetcher.parentRequests = nil
+				result, err := h.runner.RunOnce(h.ctx, h.binding.ID)
+				require.NoError(t, err)
+				require.Len(t, h.fetcher.parentRequests, 1)
+				return result, h.fetcher.parentRequests[0].IssueNumbers
+			}
+			h.fetcher.parentDataSet = true
+			h.fetcher.parentData = ParentData{
+				Scan: ParentScanIncremental, ScannedChildIDs: map[int]int64{2: 102}, ParentByChild: map[int]int64{2: 101},
+			}
+			result, _ := run(testIssue(103, 3, "gamma", h.now))
+			assert.Equal(t, 1, result.Import.Created, "the rest of the batch must import")
+			assertNoParent(t, h, "issue-id:102")
+
+			_, requested := run()
+			assert.Equal(t, []int{2}, requested)
+			assertNoParent(t, h, "issue-id:102")
+
+			if transferred {
+				server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					if r.Method == http.MethodGet {
+						_, _ = fmt.Fprint(w, `[]`)
+						return
+					}
+					var request parentGraphQLRequest
+					assert.NoError(t, json.UnmarshalRead(r.Body, &request))
+					nodes := map[string]any{"databaseId": 101}
+					for _, match := range testParentAlias.FindAllStringSubmatch(request.Query, -1) {
+						nodes["i"+match[1]] = map[string]any{
+							"number": 57, "fullDatabaseId": 957, "parent": nil, "repository": map[string]any{"databaseId": 999},
+						}
+					}
+					assert.NoError(t, json.MarshalWrite(w, map[string]any{"data": map[string]any{"repository": nodes}}))
+				}))
+				defer server.Close()
+				parents := newParentGraphQLTestFetcher(server.URL + "/graphql")
+				parents.restBaseURLOverride = server.URL + "/"
+				h.runner.config.Fetcher = &parentGraphQLFetcher{fakeRunnerFetcher: h.fetcher, parents: parents}
+				_, requested = run(testIssue(104, 4, "delta edited", h.now))
+				assert.ElementsMatch(t, []int{2, 4}, requested)
+				assertSourceParent(t, h, "issue-id:104", "issue-id:101")
+			} else {
+				require.NoError(t, h.db.DeleteLinkByID(h.ctx, local.ID))
+				_, requested = run()
+				assert.Equal(t, []int{2}, requested)
+				assertSourceParent(t, h, "issue-id:102", "issue-id:101")
+				h.fetcher.parentData = ParentData{Scan: ParentScanIncremental}
+			}
+			_, requested = run()
+			assert.Empty(t, requested, "the child needs no further check")
+		})
 	}
-	local, err := h.db.CreateLink(h.ctx, db.CreateLinkParams{
-		FromIssueID: issueID("issue-id:101"), ToIssueID: issueID("issue-id:102"), Type: "parent", Author: "user-a",
-	})
-	require.NoError(t, err)
-
-	run := func(issues ...Issue) (RunResult, []int) {
-		h.advance(10 * time.Minute)
-		h.fetcher.issues = issues
-		h.fetcher.parentRequests = nil
-		result, err := h.runner.RunOnce(h.ctx, h.binding.ID)
-		require.NoError(t, err)
-		require.Len(t, h.fetcher.parentRequests, 1)
-		return result, h.fetcher.parentRequests[0].IssueNumbers
-	}
-	h.fetcher.parentDataSet = true
-	h.fetcher.parentData = ParentData{
-		Scan: ParentScanIncremental, ScannedChildIDs: map[int]int64{2: 102}, ParentByChild: map[int]int64{2: 101},
-	}
-	result, _ := run(testIssue(103, 3, "gamma", h.now))
-	assert.Equal(t, 1, result.Import.Created, "the rest of the batch must import")
-	assertNoParent(t, h, "issue-id:102")
-
-	_, requested := run()
-	assert.Equal(t, []int{2}, requested)
-	assertNoParent(t, h, "issue-id:102")
-
-	require.NoError(t, h.db.DeleteLinkByID(h.ctx, local.ID))
-	_, requested = run()
-	assert.Equal(t, []int{2}, requested)
-	assertSourceParent(t, h, "issue-id:102", "issue-id:101")
-
-	h.fetcher.parentData = ParentData{Scan: ParentScanIncremental}
-	_, requested = run()
-	assert.Empty(t, requested, "an applied link needs no further check")
 }
 
 func TestRunnerIncrementalParentReconcilesEventOnlyChildOutsideCutoff(t *testing.T) {
