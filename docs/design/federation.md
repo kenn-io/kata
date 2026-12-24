@@ -683,8 +683,9 @@ while a leaf whose value is `null` in `to` is a real null value and is preserved
 Arrays are atomic leaves, except an issue's `checklist`, which merges by item ID:
 concurrent additions are kept, edits to one item merge by field, and a stale edit
 cannot restore a removed item. Concurrent reorders are dropped. A checklist with
-missing or duplicate item IDs is replaced wholesale. The only place `null` acts as a marker is the top-level
-"clear this key" convention, which surfaces as structural absence anyway.
+missing or duplicate item IDs is replaced wholesale. The only place
+`null` acts as a marker is the top-level "clear this key" convention, which
+surfaces as structural absence anyway.
 
 ### Why Leases Are Optional Coordination, Not An Edit Gate
 
