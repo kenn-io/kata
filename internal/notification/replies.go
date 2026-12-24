@@ -45,14 +45,18 @@ func RecipientOf(id Identity) string {
 // the reply by its shortest possible handle; inbox resolves the current handle
 // from Re when it lists the slot.
 func LinkValue(sender Identity, replyUID, kind string) (jsontext.Value, error) {
+	return json.Marshal(Value{
+		From: sender.Actor, Teammate: sender.Teammate, Re: replyUID, Kind: kind,
+		Message: linkNote(kind, replyUID, Address(sender.Actor, sender.Teammate)),
+	})
+}
+
+func linkNote(kind, replyUID, address string) string {
 	handle := strings.ToLower(replyUID)
 	if len(handle) > 6 {
 		handle = handle[len(handle)-6:]
 	}
-	return json.Marshal(Value{
-		From: sender.Actor, Teammate: sender.Teammate, Re: replyUID, Kind: kind,
-		Message: fmt.Sprintf("latest: %s c:%s by %s", kind, handle, Address(sender.Actor, sender.Teammate)),
-	})
+	return fmt.Sprintf("latest: %s c:%s by %s", kind, handle, address)
 }
 
 // LinkPatch computes one explicit metadata patch. Replay never calls it.
