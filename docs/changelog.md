@@ -116,6 +116,8 @@ All notable changes to kata, grouped by release. Versioned releases start with
   and the [PostgreSQL upgrade procedure](operations/postgres.md#upgrade-ceremony).
 - Get the next task when a synced issue with a Kata repeat is closed as done in
   GitHub, Linear, or another provider. The series used to stop without notice.
+  Issues that GitHub closed as duplicates now import as `wontfix` instead of
+  `done`, so they don't continue a series.
   To resume one that already stopped, see
   [Resume a stopped series](reference/cli.md#resume-a-stopped-series).
 - Read an issue's brief even when its `context.paths` or `context.urls` isn't a

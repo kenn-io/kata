@@ -82,6 +82,17 @@ func checkProviderClosedRecurrence(t *testing.T, store db.Storage) error {
 			require.Len(t, observe("closed", "wontfix"), 1)
 			require.Equal(t, []string{"2026-10-12"}, occurrences())
 			observe("open", "")
+
+			// Imports still update a deleted task, but closing it advances nothing.
+			if mode == "one-way" {
+				_, _, _, err = store.SoftDeleteIssue(ctx, issue.ID, "user-a", "")
+				require.NoError(t, err)
+				require.Len(t, observe("closed", "done"), 1)
+				require.Empty(t, occurrences())
+				_, _, _, err = store.RestoreIssue(ctx, issue.ID, "user-a")
+				require.NoError(t, err)
+				observe("open", "")
+			}
 			events := observe("closed", "done")
 			types := make([]string, 0, len(events))
 			for _, event := range events {
