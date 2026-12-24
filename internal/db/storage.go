@@ -364,6 +364,7 @@ type Storage interface {
 	RecentSameMessageClose(ctx context.Context, parentIssueID, excludeIssueID int64, actor, normalizedMessage string, since time.Time) (*Event, error)
 
 	// search
+	SearchComments(ctx context.Context, p SearchFTSParams, hits []SearchCandidate) error
 	SearchFTS(ctx context.Context, p SearchFTSParams) ([]SearchCandidate, error)
 	// SearchFTSAny finds at least one query term in title and body documents only
 	// for look-alike checks. Comments don't contribute candidates, scores, or MatchedIn flags.
@@ -383,6 +384,10 @@ type Storage interface {
 	// afterID, ordered by id ascending, at most limit rows. It feeds the
 	// vector mirror.
 	ListIssueContent(ctx context.Context, afterID int64, limit int) ([]IssueContent, error)
+	// Only live comments outside spoke projects can reach the provider.
+	// The batch lookup rechecks the same projection at dispatch.
+	ListCommentContent(ctx context.Context, afterID int64, limit int) ([]CommentContent, error)
+	CommentContentByUIDs(ctx context.Context, uids []string) ([]CommentContent, error)
 
 	// import support
 	ImportBatch(ctx context.Context, p ImportBatchParams) (ImportBatchResult, []Event, error)

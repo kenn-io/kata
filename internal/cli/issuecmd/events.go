@@ -555,7 +555,7 @@ func (f *frameState) flushAgentEvent(out io.Writer) (streamResult, error) {
 // heartbeat comment, for this long. The daemon sends a heartbeat every 25 s,
 // so two must go missing before the reconnect loop opens a new stream. Without
 // it, a stream through a peer that went offline waits for TCP to give up.
-var sseIdleTimeout = 60 * time.Second
+const sseIdleTimeout = 60 * time.Second
 
 var errStreamIdle = errors.New("event stream sent no data or heartbeat")
 

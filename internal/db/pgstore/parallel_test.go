@@ -8,7 +8,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"go.kenn.io/kata/internal/db"
-	"go.kenn.io/kata/internal/testenv"
+	"go.kenn.io/kata/internal/testenv/pgenv"
 )
 
 // pgTestSlots bounds concurrent PostgreSQL tests across both package pgstore
@@ -30,7 +30,7 @@ func ParallelTestSlot(t *testing.T) {
 
 // defaultSchemaTemplate clones the default Kata schema for internal package
 // pgstore tests that cannot import pgstoretest without an import cycle.
-var defaultSchemaTemplate = testenv.NewPostgresTemplate(func(ctx context.Context, dsn string) error {
+var defaultSchemaTemplate = pgenv.NewPostgresTemplate(func(ctx context.Context, dsn string) error {
 	store, err := Open(ctx, dsn)
 	if err != nil {
 		return fmt.Errorf("install default schema: %w", err)

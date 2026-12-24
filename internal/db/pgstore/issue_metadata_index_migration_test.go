@@ -15,7 +15,7 @@ import (
 
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/pgstore"
-	"go.kenn.io/kata/internal/testenv"
+	"go.kenn.io/kata/internal/testenv/pgenv"
 )
 
 // rewindSchema55 removes schema objects added after version 55.
@@ -27,23 +27,21 @@ func rewindSchema55(ctx context.Context, t *testing.T, admin *sql.DB, schema str
 	require.NoError(t, err)
 }
 
-// stampSchemaVersion marks schema as at version. Below 71 it restores project-only
-// issue sync uniqueness, below 69 it drops the close message index, below 68 comments.tsv,
-// below 66 source_snapshot, below 65 the claim issue indexes, below 64 the api_tokens.access column, below 63 the claim
-// violation index, below 62 the close idempotency index, below 61 the cron
-// access tables, below 60 the schema 60 cron summary indexes, and below 59 it
-// returns cron_runs to its shape before schema 59 (the status constraint a fresh schema no longer has, and no
-// skipped-run index), so a fixture cannot leave a newer shape behind an older
-// stamp. Every fixture that downgrades a schema stamps through here. The
-// api_tokens and cron_runs steps are skipped when the table is gone.
+// stampSchemaVersion removes newer optional vector tables, indexes and cron
+// objects before stamping a fixture. This keeps the physical schema consistent
+// with the version that the migration under test will read.
 func stampSchemaVersion(ctx context.Context, t *testing.T, admin *sql.DB, schema, version string) {
 	t.Helper()
-	if n, err := strconv.Atoi(version); err != nil || n < 71 {
-		restoreIssueSyncBindingsBefore71(ctx, t, admin, schema)
-	}
-	if n, err := strconv.Atoi(version); err != nil || n < 72 {
+	if n, err := strconv.Atoi(version); err != nil || n < 73 {
 		_, err := admin.ExecContext(ctx, fmt.Sprintf(`DROP INDEX IF EXISTS %[1]s.idx_events_next_claim`, schema)) // #nosec G201 -- schema is a fixed test identifier.
 		require.NoError(t, err)
+	}
+	if n, err := strconv.Atoi(version); err != nil || n < 72 {
+		_, err := admin.ExecContext(ctx, fmt.Sprintf(`DROP TABLE IF EXISTS %[1]s.comment_vector_chunks, %[1]s.comment_vector_stamps, %[1]s.comment_vector_generations, %[1]s.comment_vector_mirror`, schema)) // #nosec G201 -- schema is a fixed test identifier.
+		require.NoError(t, err)
+	}
+	if n, err := strconv.Atoi(version); err != nil || n < 71 {
+		restoreIssueSyncBindingsBefore71(ctx, t, admin, schema)
 	}
 	if n, err := strconv.Atoi(version); err != nil || n < 69 {
 		_, err := admin.ExecContext(ctx, fmt.Sprintf(`DROP INDEX IF EXISTS %[1]s.idx_events_close_message_search`, schema)) // #nosec G201 -- schema is a fixed test identifier.
@@ -134,7 +132,7 @@ func TestIssueMetadataIndexAndClaimAcceptanceMigrationsUpgradeVersion55(t *testi
 	}
 	pgstore.ParallelTestSlot(t)
 	ctx := t.Context()
-	dsn, cleanup := testenv.NewPostgresContainer(t, ctx)
+	dsn, cleanup := pgenv.NewPostgresContainer(t, ctx)
 	t.Cleanup(cleanup)
 	const schema = "issue_metadata_index_upgrade"
 	store, err := pgstore.OpenWithConfig(ctx, dsn, pgstore.Config{Schema: schema, SchemaMode: pgstore.SchemaModeBootstrap})
@@ -215,7 +213,7 @@ func TestIssueSyncBindingMigrationUpgradesVersion70(t *testing.T) {
 		t.Skip("requires PostgreSQL")
 	}
 	ctx := t.Context()
-	dsn, cleanup := testenv.NewPostgresContainer(t, ctx)
+	dsn, cleanup := pgenv.NewPostgresContainer(t, ctx)
 	t.Cleanup(cleanup)
 	for _, version := range []string{"67", "68", "69", "70"} {
 		t.Run(version, func(t *testing.T) { checkIssueSyncBindingMigration(t, dsn, version) })

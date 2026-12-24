@@ -311,3 +311,20 @@ func readReadyBatches[T any](ctx context.Context, q exportQueryer, query string,
 		}
 	}
 }
+
+// ListCommentContent returns live, non-spoke comments for the embedding mirror.
+func (s *Store) ListCommentContent(ctx context.Context, afterID int64, limit int) ([]db.CommentContent, error) {
+	out, err := db.ListCommentContent(ctx, s, afterID, limit)
+	return out, mapSQLError(err, nil)
+}
+
+// CommentContentByUIDs rechecks live comments in authorized projects before dispatch.
+func (s *Store) CommentContentByUIDs(ctx context.Context, uids []string) ([]db.CommentContent, error) {
+	if len(uids) == 0 {
+		return nil, nil
+	}
+	args := []any{uids}
+	scope := authorizedProjectPredicate(ctx, "p.uid", &args)
+	out, err := db.ReadCommentContent(ctx, s, `c.uid = ANY($1::text[]) AND `+scope, args...)
+	return out, mapSQLError(err, nil)
+}

@@ -169,7 +169,7 @@ func TestNextRejectsInvalidFlags(t *testing.T) {
 		t.Run(flag, func(t *testing.T) {
 			d := newBoundFakeDaemon(t, withAPIVersion("0.156.0"))
 			_, _, err := d.Run("next", "--claim", "--ttl", "2h", flag, "")
-			require.ErrorContains(t, err, flag+" must not be blank")
+			require.ErrorContains(t, err, flag+" must not be empty")
 		})
 	}
 }

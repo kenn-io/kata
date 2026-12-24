@@ -82,14 +82,8 @@ project), --claim fails, so run it on the hub.`,
 }
 
 func runNextClaim(cmd *cobra.Command, options readyOptions, ttl time.Duration, key string) error {
-	if err := options.validate(); err != nil {
+	if err := options.validate(cmd); err != nil {
 		return err
-	}
-	if cmd.Flags().Changed("label") && len(options.Labels) == 0 {
-		return cli.ExternalCLIValidation("--label must not be blank")
-	}
-	if cmd.Flags().Changed("no-label") && len(options.NoLabels) == 0 {
-		return cli.ExternalCLIValidation("--no-label must not be blank")
 	}
 	if cmd.Flags().Changed("idempotency-key") && strings.TrimSpace(key) == "" {
 		return cli.ExternalCLIValidation("--idempotency-key must not be blank")
