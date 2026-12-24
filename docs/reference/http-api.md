@@ -1349,7 +1349,7 @@ because a reused response can omit it even when you pass `closed_limit`.
 Changing `selected_issue_uid` or `include_history` keeps the version valid. A
 new event cursor, or a change to the view, filters, limits, or the caller's
 access, returns the full list with a new `list_version` and no `list_reused`.
-Requests with the Ready filter and text searches that report the
+Requests with the Ready filter, requests with `include_descendants=true`, and text searches that report the
 `search_by_meaning` capability never reuse the list and omit both fields.
 Older daemons ignore the parameter and also omit both.
 

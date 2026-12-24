@@ -955,6 +955,7 @@ func TestUISnapshotDescendantsSurviveAuthorityReuse(t *testing.T) {
 	}
 	ts := newUISnapshotServer(t, store, true)
 	type envelope struct {
+		ListVersion string `json:"list_version"`
 		Descendants *struct {
 			Issues []struct {
 				UID string `json:"uid"`
@@ -990,13 +991,20 @@ func TestUISnapshotDescendantsSurviveAuthorityReuse(t *testing.T) {
 		require.Equal(t, childUID, got.Descendants.Links[0].FromIssueUID)
 		require.Equal(t, epicUID, got.Descendants.Links[0].ToIssueUID)
 	}
-	requireDescendants(read(query))
+	list := read(query)
+	requireDescendants(list)
 	require.True(t, store.lastSnapshot.IncludeDescendants)
 	require.Nil(t, store.lastSnapshot.ReuseAuthorityCursor)
 
 	query.Set("selected_issue_uid", epicUID)
 	requireDescendants(read(query))
 	require.NotNil(t, store.lastSnapshot.ReuseAuthorityCursor)
+
+	// After cache expiry the client retains the list, but not its descendants.
+	ts = newUISnapshotServer(t, store, true)
+	query.Set("list_version", list.ListVersion)
+	requireDescendants(read(query))
+	require.Empty(t, list.ListVersion)
 }
 
 func TestUISnapshotDescendantsProjectDoesNotReuseGlobalBuild(t *testing.T) {
