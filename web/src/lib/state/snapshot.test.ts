@@ -240,11 +240,14 @@ describe('SnapshotController', () => {
       return snapshotRequestIntent(snapshotIntentForRoute(route))
     }
     const scope = '01J00000000000000000000009'
+    const list = intent(`?scope=${scope}&issue=${uid}`)
     const board = intent(`?layout=board&scope=${scope}&issue=${uid}`)
     const graph = intent(`?scope=${scope}&issue=${uid}&graph=1`)
 
-    expect(selectsInSameList(board, graph)).toBe(true)
-    expect(selectsInSameList(graph, board)).toBe(true)
+    expect(selectsInSameList(list, graph)).toBe(true)
+    expect(selectsInSameList(graph, list)).toBe(true)
+    expect(selectsInSameList(board, graph)).toBe(false)
+    expect(selectsInSameList(graph, board)).toBe(false)
     expect(selectsInSameList(graph, intent('?issue=01J00000000000000000000002&graph=1'))).toBe(
       false,
     )

@@ -7034,10 +7034,10 @@ describe('App', () => {
     render(App)
     const complete = () => screen.getByRole<HTMLButtonElement>('button', { name: 'Complete…' })
     const graph = () => screen.queryByRole('region', { name: 'Reachable task graph' })
-    const toggle = async (act: () => unknown, graphShown: boolean) => {
+    const toggleGraph = async (graphShown: boolean) => {
       hold = true
       release = undefined
-      await act()
+      await fireEvent.click(screen.getByRole('button', { name: 'Graph' }))
       await waitFor(() => expect(release).toBeDefined())
       expect(complete().disabled).toBe(false)
       release!()
@@ -7045,19 +7045,10 @@ describe('App', () => {
       await waitFor(() => expect(graph() !== null).toBe(graphShown))
       expect(complete().disabled).toBe(false)
     }
-    const pressGraph = () => fireEvent.click(screen.getByRole('button', { name: 'Graph' }))
 
     await waitFor(() => expect(complete().disabled).toBe(false))
-    await toggle(pressGraph, true)
-    await toggle(pressGraph, false)
-
-    cleanup()
-    history.replaceState(null, '', `/kata?layout=board&issue=${uid}#direct=1`)
-    render(App)
-    await waitFor(() => expect(complete().disabled).toBe(false))
-    await toggle(pressGraph, true)
-    await toggle(() => history.back(), false)
-    expect(window.location.search).toContain('layout=board')
+    await toggleGraph(true)
+    await toggleGraph(false)
   })
 
   it('replaces the shell with a visible version mismatch after guarded recovery fails', async () => {

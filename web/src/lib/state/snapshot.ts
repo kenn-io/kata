@@ -383,19 +383,16 @@ export function collectionIntentKey(intent: UISnapshotIntent): string {
 }
 
 // Reports whether the accepted task stays writable while the requested intent
-// loads. Turning a graph on or off keeps the same selected task writable.
-// Otherwise neither may have a graph, and both must load the same list.
+// loads: both must show the same list, and only its selected task or its graph
+// may change, not both. Opening a graph from the board changes the list and
+// replaces the detail pane, which would discard a draft, so it doesn't count.
 export function selectsInSameList(
   accepted: UISnapshotIntent,
   requested: UISnapshotIntent,
 ): boolean {
-  if (accepted.includeGraph !== requested.includeGraph) {
-    return (
-      accepted.selectedIssueUID !== undefined &&
-      accepted.selectedIssueUID === requested.selectedIssueUID
-    )
-  }
-  return !accepted.includeGraph && collectionIntentKey(accepted) === collectionIntentKey(requested)
+  if (collectionIntentKey(accepted) !== collectionIntentKey(requested)) return false
+  if (accepted.includeGraph === requested.includeGraph) return !accepted.includeGraph
+  return accepted.selectedIssueUID === requested.selectedIssueUID
 }
 
 type ReadUISnapshot = typeof readUISnapshot
