@@ -27,6 +27,7 @@
   import PlusIcon from '@lucide/svelte/icons/plus'
 
   import type { TokenOut, UIFoldersResponseBody, UIIssueReference } from '../lib/api/generated'
+  import { applicationRoutePath } from '../lib/applicationBase'
   import { loadLoginID, loadSessionCredentials } from '../lib/auth/session'
   import type { WebDaemonInfo } from '../lib/daemons/client'
   import {
@@ -846,16 +847,21 @@
     githubRepository = ''
     githubError = ''
   })
-  // Unsaved description and comment text outlives a task view and a reload; a
-  // new login never sees it. A renewal clears descriptions here, while comments
-  // stay and the composer blocks posting them until edited.
-  const taskDrafts = new TaskDrafts(() => [activeDaemonID ?? 'direct'], loadLoginID)
-  let lastTaskDraftFence: number | null = null
-  $effect(() => {
-    const generation = draftFenceGeneration
-    if (lastTaskDraftFence !== null && generation !== lastTaskDraftFence) taskDrafts.bodies.clear()
-    lastTaskDraftFence = generation
-  })
+  // Unsaved description and comment text outlives a task view, a reload, and a
+  // sign-in renewal; another account never sees it. Without a reported account,
+  // only the same login does. A remote daemon reports its configured token's
+  // account, so there both must match. After a renewal, the composer blocks
+  // posting a kept comment until it's edited.
+  const taskDrafts = new TaskDrafts(
+    // Installations mounted under other paths on this address share tab storage.
+    () => [applicationRoutePath(), activeDaemonID ?? 'direct'],
+    () => {
+      const account = snapshot.capabilities.account
+      return daemons.find((daemon) => daemon.id === activeDaemonID)?.local === false
+        ? JSON.stringify([account, loadLoginID()])
+        : account || loadLoginID()
+    },
+  )
   let firstDraft = $state('')
   let firstDraftKey: string | undefined
   function firstTaskDraftKey(): string {

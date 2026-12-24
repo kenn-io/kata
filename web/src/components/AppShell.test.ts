@@ -6,10 +6,17 @@ vi.mock('../lib/kata/projection', async (importOriginal) => {
   return { ...original, normalizeKataUISnapshot: vi.fn(original.normalizeKataUISnapshot) }
 })
 
+const mount = vi.hoisted(() => ({ path: '/kata' }))
+vi.mock('../lib/applicationBase', async (importOriginal) => {
+  const original = await importOriginal<typeof import('../lib/applicationBase')>()
+  return { ...original, applicationRoutePath: () => mount.path }
+})
+
 import { setGeneratedFetch } from '../lib/api/client'
 import { clearSessionCredentials, sessionStorageKey } from '../lib/auth/session'
 import { normalizeKataUISnapshot } from '../lib/kata/projection'
 import { TaskDrafts } from '../lib/kata/taskDrafts'
+import type { WebDaemonInfo } from '../lib/daemons/client'
 import type { MutationContext, MutationResult } from '../lib/mutations/controller'
 import type { KataRoute, SettingsSection, ShareableFilters } from '../lib/router'
 import { defaultPreferences, type Preferences } from '../lib/state/preferences'
@@ -4872,7 +4879,7 @@ describe('AppShell task selection', () => {
     expect(screen.queryByRole('status', { name: 'Loading comments' })).toBeNull()
   })
 
-  test('keeps an unsaved description while another task is open, until authority renews', async () => {
+  test('keeps an unsaved description while another task is open and after authority renews', async () => {
     const props = {
       route: { ...listRoute, issueUID: firstUID },
       snapshot: twoTaskSnapshot(),
@@ -4908,7 +4915,79 @@ describe('AppShell task selection', () => {
     new TaskDrafts().renewed()
     await rerender({ draftFenceGeneration: 1 })
     await rerender({ ...props, draftFenceGeneration: 1 })
+    expect(description()?.value).toBe('Half typed')
+  })
+
+  test.each([
+    { account: 'ada', login: 'second', kept: 'Half typed' },
+    { account: 'grace', login: 'first', kept: undefined },
+    { account: undefined, login: 'first', kept: 'Half typed' },
+    { account: undefined, login: 'second', kept: undefined },
+    // A remote daemon reports its configured token's account, not who signed in here.
+    { account: 'ada', login: 'second', remote: true, kept: undefined },
+    { account: 'ada', login: 'first', remote: true, kept: 'Half typed' },
+    { account: 'grace', login: 'first', remote: true, kept: undefined },
+  ])(
+    'offers a stored description to account $account under the $login login (remote $remote): $kept',
+    async ({ account, login, remote, kept }) => {
+      const props = (owner: string | undefined) => {
+        const current = twoTaskSnapshot()
+        current.capabilities = { ...current.capabilities, ...(owner && { account: owner }) }
+        return {
+          route: { ...listRoute, issueUID: firstUID },
+          snapshot: current,
+          loading: false,
+          ...(remote && {
+            daemons: [{ id: 'hub', local: false } as WebDaemonInfo],
+            activeDaemonID: 'hub',
+          }),
+          ...mutationProps(),
+          onNavigate: vi.fn(),
+          onCreateProject: vi.fn(async () => ({ changed: true })),
+        }
+      }
+      sessionStorage.setItem('kata.web.login-id.v1', 'first')
+      const first = render(AppShell, { props: props(account && 'ada') })
+      await fireEvent.click(screen.getByRole('button', { name: 'Edit description' }))
+      await fireEvent.input(screen.getByLabelText('Edit description'), {
+        target: { value: 'Half typed' },
+      })
+      first.unmount()
+      sessionStorage.setItem('kata.web.login-id.v1', login)
+      render(AppShell, { props: props(account) })
+      expect(
+        screen.queryByRole<HTMLTextAreaElement>('textbox', { name: 'Edit description' })?.value,
+      ).toBe(kept)
+    },
+  )
+
+  test('keeps a description draft to the installation that stored it', async () => {
+    const props = {
+      route: { ...listRoute, issueUID: firstUID },
+      snapshot: twoTaskSnapshot(),
+      loading: false,
+      ...mutationProps(),
+      onNavigate: vi.fn(),
+      onCreateProject: vi.fn(async () => ({ changed: true })),
+    }
+    const description = () =>
+      screen.queryByRole<HTMLTextAreaElement>('textbox', { name: 'Edit description' })
+    const openAt = (path: string) => {
+      cleanup()
+      mount.path = path
+      render(AppShell, { props })
+    }
+
+    openAt('/one/')
+    await fireEvent.click(screen.getByRole('button', { name: 'Edit description' }))
+    await fireEvent.input(screen.getByLabelText('Edit description'), {
+      target: { value: 'Half typed' },
+    })
+    openAt('/two/')
     expect(description()).toBeNull()
+    openAt('/one/')
+    expect(description()?.value).toBe('Half typed')
+    mount.path = '/kata'
   })
 
   test('keeps a half-typed comment when the open task moves from the board to the list', async () => {
