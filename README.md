@@ -312,8 +312,18 @@ deduplication and the separate attention lifecycle.
 [kata-plugin](https://github.com/Dangerboi/kata-plugin) tracks agent plans
 and delegated work in Kata. Kata does not ship or support it.
 
+## Development
+
+See the [development guide](docs/development/contributing.md) for the repository
+layout and local checks (`make test`, `make lint`, `make vet`, `make nilaway`).
+
 ## Contributing
 
-See [Contributing](docs/development/contributing.md) for the repository layout
-and local checks (`make test`, `make lint`, `make vet`, `make nilaway`).
+We welcome bug reports and feature requests from everyone. To protect our users'
+security, we accept pull requests only from trusted collaborators, so please do
+not send unsolicited ones. See [CONTRIBUTING.md](CONTRIBUTING.md) for how to
+report a problem, request a feature, or become a collaborator.
+
+## License
+
 Licensed under the terms in [LICENSE](LICENSE).
