@@ -557,6 +557,7 @@ func SameImportTimestamp(left, right time.Time) bool {
 	return left.UTC().Format(EventTimestampFormat) == right.UTC().Format(EventTimestampFormat)
 }
 
+// InvalidClosedReasonMessage lists the reasons accepted by ValidClosedReason.
 const InvalidClosedReasonMessage = "reason must be one of done, wontfix, duplicate, superseded, or audit-no-change"
 
 // ValidClosedReason reports whether reason identifies a supported issue closure.
