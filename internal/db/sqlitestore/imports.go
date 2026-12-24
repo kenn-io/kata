@@ -399,8 +399,6 @@ func (d *Store) importIssue(ctx context.Context, tx *sql.Tx, p db.ImportBatchPar
 			return nil, nil, err
 		}
 	}
-	if p.ManageStatusSeparately {
-}
 
 	var statusPlan db.ImportStatusPlan
 	observation, hasStatusObservation := p.ImportStatusObservations[item.ExternalID]
