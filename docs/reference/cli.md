@@ -1726,9 +1726,9 @@ retrying to avoid adding the same step twice.
 
 With `--json`, each action returns `item_id` and the updated
 `issue.metadata.checklist`. `kata show` prints each step with `[ ]` or `[x]`
-and its full ID, under the issue revision to pass to `--if-match`. When an
-item has extra fields, `kata show` also keeps the raw `checklist` metadata row
-so those fields stay visible. If two items share an ID, repair the array with `kata meta set --if-match` before editing that ID.
+and its full ID, under the issue revision to pass to `--if-match`. If two items
+share an ID, repair the array with `kata meta set --if-match` before editing
+that ID.
 
 Each checklist command reads the current array, keeps unrecognized item
 fields, and writes only `checklist` using the issue revision it read. Add

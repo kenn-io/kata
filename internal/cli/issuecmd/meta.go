@@ -146,8 +146,8 @@ func newMetaGetCmd() *cobra.Command {
 }
 
 type metaPatchResponse struct {
-	Issue   cli.MetaIssueWire `json:"issue"`
-	Changed bool              `json:"changed"`
+	Issue   metadataclient.MetaIssueWire `json:"issue"`
+	Changed bool                         `json:"changed"`
 }
 
 // metaGetWholeJSON is the CLI-composed --json envelope for `kata meta get
@@ -315,28 +315,28 @@ func sendMetaPatch(ctx context.Context, client *http.Client, baseURL string, opt
 	return response.Body, callErr
 }
 
-func fetchIssueMetadata(ctx context.Context, client *http.Client, baseURL string, pid int64, ref string) (cli.MetaIssueWire, error) {
+func fetchIssueMetadata(ctx context.Context, client *http.Client, baseURL string, pid int64, ref string) (metadataclient.MetaIssueWire, error) {
 	apiClient, err := kataclient.NewWithHTTPClient(baseURL, client)
 	if err != nil {
-		return cli.MetaIssueWire{}, err
+		return metadataclient.MetaIssueWire{}, err
 	}
 	issue, response, callErr := metadataclient.Fetch(ctx, apiClient, pid, ref)
 	if response == nil {
-		return cli.MetaIssueWire{}, cli.ExternalCLITransportError(response, callErr)
+		return metadataclient.MetaIssueWire{}, cli.ExternalCLITransportError(response, callErr)
 	}
 	if err := cli.ExternalCLIResponseError(response.StatusCode, response.Body, callErr); err != nil {
-		return cli.MetaIssueWire{}, err
+		return metadataclient.MetaIssueWire{}, err
 	}
 	if issue.Metadata == nil {
 		issue.Metadata = map[string]jsontext.Value{}
 	}
-	return cli.MetaIssueWire{ShortID: issue.ShortID, Metadata: issue.Metadata, Revision: issue.Revision}, nil
+	return issue, nil
 }
 
-func fetchMetaIssue(ctx context.Context, client *http.Client, baseURL string, pid int64, ref string, selectors ...commentref.Options) (cli.MetaIssueWire, []byte, error) {
+func fetchMetaIssue(ctx context.Context, client *http.Client, baseURL string, pid int64, ref string, selectors ...commentref.Options) (metadataclient.MetaIssueWire, []byte, error) {
 	apiClient, err := kataclient.NewWithHTTPClient(baseURL, client)
 	if err != nil {
-		return cli.MetaIssueWire{}, nil, err
+		return metadataclient.MetaIssueWire{}, nil, err
 	}
 	opts := commentref.Options{}
 	if len(selectors) > 0 {
@@ -347,15 +347,15 @@ func fetchMetaIssue(ctx context.Context, client *http.Client, baseURL string, pi
 		PathParams: &generated.ShowIssuePath{ProjectID: pid, Ref: ref},
 	})
 	if response == nil {
-		return cli.MetaIssueWire{}, nil, cli.ExternalCLITransportError(response, callErr)
+		return metadataclient.MetaIssueWire{}, nil, cli.ExternalCLITransportError(response, callErr)
 	}
 	if err := cli.ExternalCLIResponseError(response.StatusCode, response.Body, callErr); err != nil {
-		return cli.MetaIssueWire{}, nil, err
+		return metadataclient.MetaIssueWire{}, nil, err
 	}
 	bs := response.Body
 	var out cli.MetaShowResponse
 	if err := json.Unmarshal(bs, &out); err != nil {
-		return cli.MetaIssueWire{}, nil, err
+		return metadataclient.MetaIssueWire{}, nil, err
 	}
 	if out.Issue.Metadata == nil {
 		out.Issue.Metadata = map[string]jsontext.Value{}
@@ -411,7 +411,7 @@ func printMetaPatch(cmd *cobra.Command, bs []byte, verb, key, requestedProject s
 	return err
 }
 
-func printMetaGet(cmd *cobra.Command, issue cli.MetaIssueWire, key string) error {
+func printMetaGet(cmd *cobra.Command, issue metadataclient.MetaIssueWire, key string) error {
 	mode := cli.CurrentOutputMode()
 	if key != "" {
 		value, ok := issue.Metadata[key]
@@ -465,7 +465,7 @@ func printMetaGet(cmd *cobra.Command, issue cli.MetaIssueWire, key string) error
 	return nil
 }
 
-func printMetaValue(cmd *cobra.Command, key string, value jsontext.Value, issue cli.MetaIssueWire, mode cli.OutputMode) error {
+func printMetaValue(cmd *cobra.Command, key string, value jsontext.Value, issue metadataclient.MetaIssueWire, mode cli.OutputMode) error {
 	compact := cli.CompactRaw(value)
 	if mode == cli.OutputJSON {
 		var buf bytes.Buffer
@@ -489,7 +489,7 @@ func printMetaValue(cmd *cobra.Command, key string, value jsontext.Value, issue 
 	return cli.PrintMetaTextValue(cmd, compact)
 }
 
-func printMetaAgentSummary(cmd *cobra.Command, issue cli.MetaIssueWire, count int) error {
+func printMetaAgentSummary(cmd *cobra.Command, issue metadataclient.MetaIssueWire, count int) error {
 	_, err := fmt.Fprintf(cmd.OutOrStdout(), "OK meta get %s count=%d revision=rev-%d\n", cli.AgentValue(issue.ShortID), count, issue.Revision)
 	return err
 }

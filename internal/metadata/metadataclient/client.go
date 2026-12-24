@@ -10,25 +10,39 @@ import (
 	"go.kenn.io/kata/pkg/client/generated"
 )
 
-// Read raw metadata so large integers survive an edit.
-type Metadata struct {
-	ShortID  string                    `json:"short_id"`
-	Metadata map[string]jsontext.Value `json:"metadata"`
-	Revision int64                     `json:"revision"`
+// MetaIssueWire is the minimal shared decode of the show-issue response body
+// (`{"issue": {...}}`) used by meta, wait, and the attention hook: short_id,
+// status, metadata, and revision are the only fields those consumers read.
+// show.go keeps its own richer struct for the full `kata show` surface. Status
+// is unused by meta but lets waitFetchState and liveAttnDaemon.lookup decode the
+// lifecycle status through the same struct instead of anonymous copies. The
+// content fields, ProjectID and RecurrenceID are read by kata schedule --repeat.
+type MetaIssueWire struct {
+	ClosedReason *string                   `json:"closed_reason"`
+	ProjectID    int64                     `json:"project_id"`
+	UID          string                    `json:"uid"`
+	ShortID      string                    `json:"short_id"`
+	Status       string                    `json:"status"`
+	Title        string                    `json:"title"`
+	Body         string                    `json:"body"`
+	Priority     *int64                    `json:"priority"`
+	Metadata     map[string]jsontext.Value `json:"metadata"`
+	Revision     int64                     `json:"revision"`
+	RecurrenceID *int64                    `json:"recurrence_id"`
 }
 
 // Fetch decodes the raw body rather than the generated map, whose float64
 // values would round large integers on write-back. It retains the response for
 // CLI status and error reporting.
-func Fetch(ctx context.Context, client *kataclient.Client, pid int64, ref string) (Metadata, *generated.GetIssueMetadataResp, error) {
+func Fetch(ctx context.Context, client *kataclient.Client, pid int64, ref string) (MetaIssueWire, *generated.GetIssueMetadataResp, error) {
 	response, err := client.GetIssueMetadataWithResponse(ctx, &generated.GetIssueMetadataRequestOptions{
 		PathParams: &generated.GetIssueMetadataPath{ProjectID: pid, Ref: ref},
 	})
 	if err != nil {
-		return Metadata{}, response, err
+		return MetaIssueWire{}, response, err
 	}
 	var out struct {
-		Issue Metadata `json:"issue"`
+		Issue MetaIssueWire `json:"issue"`
 	}
 	err = json.Unmarshal(response.Body, &out)
 	return out.Issue, response, err

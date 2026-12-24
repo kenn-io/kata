@@ -524,17 +524,8 @@ func printShowHuman(
 	md := b.Issue.Metadata
 	items := showChecklist(md)
 	if len(items) > 0 {
-		hasExtra := false
-		for _, item := range items {
-			if len(item.Extra) > 0 && string(item.Extra) != "{}" {
-				hasExtra = true
-				break
-			}
-		}
-		if !hasExtra {
-			md = maps.Clone(md)
-			delete(md, "checklist")
-		}
+		md = maps.Clone(md)
+		delete(md, "checklist")
 		// The IDs below feed guarded edits, so print the revision to pass to --if-match.
 		if _, err := fmt.Fprintf(out, "\n--- checklist ---\nrevision: rev-%d\n", b.Issue.Revision); err != nil {
 			return err

@@ -14,6 +14,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"go.kenn.io/kata/internal/cli"
+	"go.kenn.io/kata/internal/metadata/metadataclient"
 	"go.kenn.io/kata/internal/recurrence/recurrenceclient"
 	"go.kenn.io/kata/internal/textsafe"
 	kataclient "go.kenn.io/kata/pkg/client"
@@ -41,7 +42,7 @@ func recurrenceLine(r *recurrenceView, uid, status string, reason *string) strin
 // setRestoreCommand sets rec's RestoreCommand when the series stopped because
 // its latest task, not the shown one, was deleted. It is best effort: if that
 // task cannot be read or named, rec stays as it is.
-func setRestoreCommand(cmd *cobra.Command, a cli.DaemonAPI, api *kataclient.Client, rec *recurrenceView, shown cli.MetaIssueWire, requestedPID int64, requestedProject string) {
+func setRestoreCommand(cmd *cobra.Command, a cli.DaemonAPI, api *kataclient.Client, rec *recurrenceView, shown metadataclient.MetaIssueWire, requestedPID int64, requestedProject string) {
 	if rec == nil || rec.NextOccurrenceKey == nil || rec.LastMaterializedUID == nil || *rec.LastMaterializedUID == shown.UID {
 		return
 	}
@@ -309,7 +310,7 @@ func recurrenceConflict(ctx context.Context, api *kataclient.Client, pid int64, 
 	return errRevisionConflict(message + " (the recurrence was stopped meanwhile)")
 }
 
-func printScheduleRepeat(cmd *cobra.Command, r scheduleRepeatResult, issue cli.MetaIssueWire) error {
+func printScheduleRepeat(cmd *cobra.Command, r scheduleRepeatResult, issue metadataclient.MetaIssueWire) error {
 	out := cmd.OutOrStdout()
 	switch cli.CurrentOutputMode() {
 	case cli.OutputJSON:
@@ -372,7 +373,7 @@ func printScheduleRepeat(cmd *cobra.Command, r scheduleRepeatResult, issue cli.M
 
 // recurrenceForJSON drops the next date when the series stopped, because of the
 // issue's close or because the latest task was deleted.
-func recurrenceForJSON(rec *recurrenceView, issue cli.MetaIssueWire) *recurrenceView {
+func recurrenceForJSON(rec *recurrenceView, issue metadataclient.MetaIssueWire) *recurrenceView {
 	if rec == nil || rec.RestoreCommand == "" && !rec.Stopped(issue.UID, issue.Status, issue.ClosedReason) {
 		return rec
 	}

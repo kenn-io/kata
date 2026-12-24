@@ -17,6 +17,7 @@ import (
 	"go.kenn.io/kata/internal/cli"
 	"go.kenn.io/kata/internal/cli/clitest"
 	"go.kenn.io/kata/internal/cli/realdaemon"
+	"go.kenn.io/kata/internal/metadata/metadataclient"
 	"go.kenn.io/kata/internal/uid"
 )
 
@@ -27,8 +28,8 @@ func TestChecklistActionsAndShow(t *testing.T) {
 	realdaemon.RunCLI(t, env, dir, "meta", "set", ref, "context", "keep")
 	out := realdaemon.RunCLI(t, env, dir, "--json", "checklist", "add", ref, "Review output", "--if-match", "rev-2")
 	var patch struct {
-		Issue  cli.MetaIssueWire `json:"issue"`
-		ItemID string            `json:"item_id"`
+		Issue  metadataclient.MetaIssueWire `json:"issue"`
+		ItemID string                       `json:"item_id"`
 	}
 	require.NoError(t, json.Unmarshal([]byte(out), &patch))
 	var items []struct{ ID, Text string }
@@ -129,7 +130,7 @@ func TestChecklistKeepsSiblingsAndExtraFields(t *testing.T) {
 	shown := realdaemon.RunCLI(t, env, dir, "show", ref)
 	assert.Contains(t, shown, "[ ] "+first+" First")
 	assert.Contains(t, shown, "[x] "+second+" Second")
-	assert.Contains(t, shown, `"extra":{"n":9007199254740993}`)
+	assert.NotContains(t, shown, "checklist =")
 	assert.Contains(t, shown, "Fixture comment")
 
 	// 2^53+1 does not fit a float64, so a rounded write-back would change it.
