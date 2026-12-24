@@ -8,13 +8,11 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net"
 	"net/http"
 	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
@@ -27,12 +25,7 @@ import (
 
 	"go.kenn.io/kata/internal/cli"
 	"go.kenn.io/kata/internal/client"
-	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/daemonruntime"
-	"go.kenn.io/kata/internal/db"
-	"go.kenn.io/kata/internal/db/sqlitestore"
-	"go.kenn.io/kata/internal/testenv"
-	"go.kenn.io/kata/internal/testfix"
 	"go.kenn.io/kata/internal/version"
 	kataclient "go.kenn.io/kata/pkg/client"
 	"go.kenn.io/kata/pkg/client/generated"
@@ -48,15 +41,6 @@ func SetupKataEnv(t *testing.T) string {
 	t.Setenv("HOME", tmp)
 	t.Setenv("USERPROFILE", tmp)
 	return tmp
-}
-
-// OpenKataTestDB opens a SQLite store at path.
-func OpenKataTestDB(t *testing.T, path string) *sqlitestore.Store {
-	t.Helper()
-	ctx := t.Context()
-	d, err := testfix.OpenSQLite(ctx, path)
-	require.NoError(t, err)
-	return d
 }
 
 // ExecuteRoot runs the given cobra command with args and returns stdout. It
@@ -92,28 +76,6 @@ func ExecuteRootCapture(t *testing.T, ctx context.Context, args ...string) (stdo
 		cli.EmitRootError(&se, cmd, args, err, cli.RunEEntered)
 	}
 	return so.String(), se.String(), err
-}
-
-// PipeServer starts a TCP listener on a random loopback port, registers
-// GET /api/v1/ping, and returns the host:port address and a cleanup function.
-func PipeServer(t *testing.T) (addr string, cleanup func()) {
-	t.Helper()
-	l, err := new(net.ListenConfig).Listen(t.Context(), "tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatalf("pipeServer: listen: %v", err)
-	}
-	mux := http.NewServeMux()
-	mux.HandleFunc("/api/v1/ping", func(w http.ResponseWriter, _ *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		_ = json.MarshalWrite(w, map[string]any{
-			"ok":      true,
-			"service": "kata",
-			"version": version.Version,
-			"pid":     os.Getpid(),
-		})
-	})
-	go func() { _ = http.Serve(l, mux) }() //nolint:gosec // test-only, loopback only
-	return l.Addr().String(), func() { _ = l.Close() }
 }
 
 // WriteRuntimeFor writes a daemon.<pid>.json inside the namespace DataDir that
@@ -206,7 +168,7 @@ func InitBoundWorkspace(t *testing.T, baseURL, origin string) string {
 	dir, actor := t.TempDir(), "user-a"
 	RunGit(t, dir, "init", "--quiet")
 	RunGit(t, dir, "remote", "add", "origin", origin)
-	resp, err := apiClient(t, baseURL).InitProjectWithResponse(t.Context(), &generated.InitProjectRequestOptions{
+	resp, err := APIClient(t, baseURL).InitProjectWithResponse(t.Context(), &generated.InitProjectRequestOptions{
 		Body: &generated.InitProjectBody{StartPath: &dir, Actor: &actor},
 	})
 	require.NoError(t, err)
@@ -214,34 +176,19 @@ func InitBoundWorkspace(t *testing.T, baseURL, origin string) string {
 	return dir
 }
 
-// apiClient returns an API client for a test daemon that needs no token.
-func apiClient(t *testing.T, baseURL string) *kataclient.Client {
+// APIClient returns an API client for a test daemon that needs no token.
+func APIClient(t *testing.T, baseURL string) *kataclient.Client {
 	t.Helper()
 	client, err := kataclient.NewWithHTTPClient(baseURL, http.DefaultClient)
 	require.NoError(t, err)
 	return client
 }
 
-// InitLocalBoundWorkspace creates a workspace binding without shelling out to
-// git or exercising the daemon init endpoint. Most CLI tests only need a
-// resolved project; init/git-specific tests should keep using InitBoundWorkspace.
-func InitLocalBoundWorkspace(t testing.TB, env *testenv.Env, projectName string) (string, int64) {
-	t.Helper()
-	ctx := t.Context()
-	dir := t.TempDir()
-	require.NoError(t, config.WriteProjectConfig(dir, projectName))
-	project, err := env.DB.CreateProject(ctx, projectName)
-	require.NoError(t, err)
-	_, err = env.DB.AttachAlias(ctx, project.ID, "local://"+dir, "local")
-	require.NoError(t, err)
-	return dir, project.ID
-}
-
 // ResolvePIDViaHTTP calls POST /api/v1/projects/resolve with start_path and
 // returns the resolved project ID.
 func ResolvePIDViaHTTP(t *testing.T, baseURL, startPath string) int64 {
 	t.Helper()
-	resp, err := apiClient(t, baseURL).ResolveProjectWithResponse(t.Context(), &generated.ResolveProjectRequestOptions{
+	resp, err := APIClient(t, baseURL).ResolveProjectWithResponse(t.Context(), &generated.ResolveProjectRequestOptions{
 		Body: &generated.ResolveProjectBody{StartPath: &startPath},
 	})
 	require.NoError(t, err)
@@ -263,34 +210,6 @@ type CreatedIssue struct {
 	ShortID    string
 }
 
-// CreateIssueViaHTTP creates an issue in dir's project via the testenv daemon.
-// Returns the short_id from the response. Reused across destructive-ladder
-// tests so each test doesn't have to resolve the project ID itself.
-func CreateIssueViaHTTP(t *testing.T, env *testenv.Env, dir, title string) string {
-	t.Helper()
-	return CreateIssueViaHTTPFull(t, env, dir, title).ShortID
-}
-
-// CreateIssueViaHTTPFull is the same as CreateIssueViaHTTP but returns every
-// identifier the test might need (row id, UID, short_id).
-func CreateIssueViaHTTPFull(t *testing.T, env *testenv.Env, dir, title string) CreatedIssue {
-	t.Helper()
-	return postIssue(t, env, ResolvePIDViaHTTP(t, env.URL, dir), title)
-}
-
-func postIssue(t *testing.T, env *testenv.Env, projectID int64, title string) CreatedIssue {
-	t.Helper()
-	resp, err := apiClient(t, env.URL).CreateIssueWithResponse(t.Context(), &generated.CreateIssueRequestOptions{
-		PathParams: &generated.CreateIssuePath{ProjectID: Itoa(projectID)},
-		Body:       &generated.CreateIssueBody{Actor: new("tester"), Title: title},
-	})
-	require.NoError(t, err)
-	require.Equal(t, http.StatusOK, resp.StatusCode, string(resp.Body))
-	issue := resp.JSON200.Issue
-	require.NotNil(t, issue.ProjectUID)
-	return CreatedIssue{ID: issue.ID, UID: issue.UID, ProjectUID: *issue.ProjectUID, ShortID: issue.ShortID}
-}
-
 // ResetFlags restores global flag state for cobra tests. Use t.Cleanup so
 // LIFO ordering plays nicely with other cleanups.
 func ResetFlags(t testing.TB) {
@@ -309,225 +228,6 @@ func StubIsTTY(t *testing.T, want bool) {
 	saved := cli.IsTTY
 	cli.IsTTY = func(*os.File) bool { return want }
 	t.Cleanup(func() { cli.IsTTY = saved })
-}
-
-// RunCmdOutput executes a fresh root command with args and returns captured
-// stdout plus any Execute error. ResetFlags is applied. If env is non-nil the
-// daemon base URL is injected into the context. Use for non-workspace tests
-// that need the daemon URL but not the --workspace flag.
-func RunCmdOutput(t testing.TB, env *testenv.Env, args ...string) (string, error) {
-	t.Helper()
-	ResetFlags(t)
-	cmd := NewRootCmd()
-	var buf bytes.Buffer
-	cmd.SetOut(&buf)
-	cmd.SetArgs(args)
-	ctx := t.Context()
-	if env != nil {
-		ctx = ContextWithBaseURL(ctx, env.URL)
-	}
-	cmd.SetContext(ctx)
-	err := cmd.Execute()
-	return buf.String(), err
-}
-
-// RunCmdCapture is RunCmdOutput with stdout and stderr kept separate.
-func RunCmdCapture(t *testing.T, env *testenv.Env, args ...string) (stdout, stderr string, err error) {
-	t.Helper()
-	ResetFlags(t)
-	cmd := NewRootCmd()
-	var so, se bytes.Buffer
-	cmd.SetOut(&so)
-	cmd.SetErr(&se)
-	cmd.SetArgs(args)
-	ctx := t.Context()
-	if env != nil {
-		ctx = ContextWithBaseURL(ctx, env.URL)
-	}
-	cmd.SetContext(ctx)
-	err = cmd.Execute()
-	return so.String(), se.String(), err
-}
-
-// RequireCmdOutput is RunCmdOutput with require.NoError on the result.
-func RequireCmdOutput(t testing.TB, env *testenv.Env, args ...string) string {
-	t.Helper()
-	out, err := RunCmdOutput(t, env, args...)
-	require.NoError(t, err)
-	return out
-}
-
-// SetupMergeProjects creates the canonical "alpha" and "beta" projects, each
-// with a matching git alias, used by ProjectsMerge tests.
-func SetupMergeProjects(t *testing.T, env *testenv.Env) (alpha, beta db.Project) {
-	t.Helper()
-	ctx := t.Context()
-	var err error
-	alpha, err = env.DB.CreateProject(ctx, "alpha")
-	require.NoError(t, err)
-	beta, err = env.DB.CreateProject(ctx, "beta")
-	require.NoError(t, err)
-	_, err = env.DB.AttachAlias(ctx, alpha.ID, "github.com/wesm/alpha", "git")
-	require.NoError(t, err)
-	_, err = env.DB.AttachAlias(ctx, beta.ID, "github.com/wesm/beta", "git")
-	require.NoError(t, err)
-	return alpha, beta
-}
-
-// RunCLI executes a root command and returns the output.
-func RunCLI(t testing.TB, env *testenv.Env, dir string, args ...string) string {
-	t.Helper()
-	ResetFlags(t)
-	cmd := NewRootCmd()
-	var buf bytes.Buffer
-	cmd.SetOut(&buf)
-	cmd.SetErr(&buf)
-	fullArgs := append([]string{"--workspace", dir}, args...)
-	cmd.SetArgs(fullArgs)
-	cmd.SetContext(ContextWithBaseURL(t.Context(), env.URL))
-	require.NoError(t, cmd.Execute())
-	return strings.TrimSpace(buf.String())
-}
-
-// RunCLIAs is RunCLI with an explicit actor. It threads `--as <actor>`
-// through so each invocation records the named actor rather than the
-// test process's resolved default. Use when a test needs distinct
-// actors on otherwise identical commands (e.g. audit filter-by-actor).
-func RunCLIAs(t *testing.T, env *testenv.Env, dir, actor string, args ...string) string {
-	t.Helper()
-	return RunCLI(t, env, dir, append([]string{"--as", actor}, args...)...)
-}
-
-// RunCLICapture is the error-tolerant sibling of RunCLI: it runs a fresh root
-// command bound to dir under env's daemon URL and returns combined
-// stdout+stderr plus the Execute error. Use when a test needs to assert on a
-// specific failure (Error code, exit status) instead of just succeeding.
-func RunCLICapture(t *testing.T, env *testenv.Env, dir string, args ...string) (string, error) {
-	t.Helper()
-	ResetFlags(t)
-	cmd := NewRootCmd()
-	var buf bytes.Buffer
-	cmd.SetOut(&buf)
-	cmd.SetErr(&buf)
-	cmd.SetArgs(append([]string{"--workspace", dir}, args...))
-	cmd.SetContext(ContextWithBaseURL(t.Context(), env.URL))
-	err := cmd.Execute()
-	return buf.String(), err
-}
-
-// RunCLIWithErr is RunCLICapture with stdout and stderr captured separately.
-// On Execute failure the error message is also written to the stderr buffer
-// (mirroring main.go's emitError for the human path) so tests can assert on
-// stderr as the user would see it.
-func RunCLIWithErr(t *testing.T, env *testenv.Env, dir string, args ...string) (stdout, stderr string, err error) {
-	t.Helper()
-	ResetFlags(t)
-	cmd := NewRootCmd()
-	var so, se bytes.Buffer
-	cmd.SetOut(&so)
-	cmd.SetErr(&se)
-	cmd.SetArgs(append([]string{"--workspace", dir}, args...))
-	cmd.SetContext(ContextWithBaseURL(t.Context(), env.URL))
-	err = cmd.Execute()
-	if err != nil {
-		cli.EmitErrorForMode(&se, err, cli.OutputHuman, true)
-	}
-	return so.String(), se.String(), err
-}
-
-// SetupWorkspaceWithIssue initializes a test environment and workspace with
-// a single issue. Returns the environment, workspace dir, project ID, and the
-// created issue's short_id (suitable for use as a positional ref).
-func SetupWorkspaceWithIssue(t *testing.T, issueTitle string) (*testenv.Env, string, int64, string) {
-	env, dir, pid := SetupCLIWorkspace(t)
-	short := CreateIssue(t, env, pid, issueTitle)
-	return env, dir, pid, short
-}
-
-// SetupWorkspaceWithIssueOptions is SetupWorkspaceWithIssue with server
-// options.
-func SetupWorkspaceWithIssueOptions(
-	t *testing.T, issueTitle string, opts ...testenv.Option,
-) (*testenv.Env, string, int64, string) {
-	env, dir, pid := SetupCLIWorkspaceOptions(t, opts...)
-	short := CreateIssue(t, env, pid, issueTitle)
-	return env, dir, pid, short
-}
-
-// SetupCLIWorkspace bundles ResetFlags, testenv.New, InitBoundWorkspace, and
-// project ID resolution into one call. Use for CLI tests that seed their own
-// issues; SetupWorkspaceWithIssue is the one-issue convenience wrapper.
-func SetupCLIWorkspace(t testing.TB) (*testenv.Env, string, int64) {
-	return SetupCLIWorkspaceOptions(t)
-}
-
-// SetupCLIWorkspaceOptions is SetupCLIWorkspace with server options.
-func SetupCLIWorkspaceOptions(t testing.TB, opts ...testenv.Option) (*testenv.Env, string, int64) {
-	t.Helper()
-	ResetFlags(t)
-	env := testenv.New(t, opts...)
-	dir, pid := InitLocalBoundWorkspace(t, env, "kata")
-	return env, dir, pid
-}
-
-// CreateIssue creates an issue via HTTP and returns its short_id. Tests can
-// use the short_id directly as the positional ref on subsequent CLI calls.
-func CreateIssue(t *testing.T, env *testenv.Env, projectID int64, title string) string {
-	t.Helper()
-	return postIssue(t, env, projectID, title).ShortID
-}
-
-// CreateLinkViaHTTP creates a link between two issues via HTTP. Used by tests
-// that need a pre-existing link to exercise unlink/show/etc. Refs are
-// short_ids or ULIDs (anything the daemon's {ref} path accepts).
-func CreateLinkViaHTTP(t *testing.T, env *testenv.Env, projectID int64, fromRef, linkType, toRef string) {
-	t.Helper()
-	resp, err := apiClient(t, env.URL).CreateLinkWithResponse(t.Context(), &generated.CreateLinkRequestOptions{
-		PathParams: &generated.CreateLinkPath{ProjectID: projectID, Ref: fromRef},
-		Body:       &generated.CreateLinkBody{Actor: new("tester"), Type: generated.CreateLinkRequestBodyType(linkType), ToRef: toRef},
-	})
-	require.NoError(t, err)
-	require.Equal(t, http.StatusOK, resp.StatusCode, string(resp.Body))
-}
-
-// SetupCLIEnv combines the standard workspace initialization and server startup.
-func SetupCLIEnv(t *testing.T) (*testenv.Env, string) {
-	t.Helper()
-	ResetFlags(t)
-	env := testenv.New(t)
-	dir, _ := InitLocalBoundWorkspace(t, env, "kata")
-	return env, dir
-}
-
-// Fixture bundles a workspace-bound test environment with a fresh root
-// command whose stdout/stderr write into a single shared buffer and whose
-// context already carries the test daemon's base URL. Use NewFixture for
-// CLI tests that need to inspect output or expect specific errors; RunCLI is
-// preferable for plain success-path checks.
-type Fixture struct {
-	Env *testenv.Env
-	Dir string
-	cmd *cobra.Command
-	Buf *bytes.Buffer
-}
-
-// NewFixture sets up ResetFlags, a fresh testenv, a bound workspace, and a
-// new root command wired to a shared buffer and the daemon base URL context.
-func NewFixture(t *testing.T) *Fixture {
-	t.Helper()
-	env, dir := SetupCLIEnv(t)
-	cmd := NewRootCmd()
-	var buf bytes.Buffer
-	cmd.SetOut(&buf)
-	cmd.SetErr(&buf)
-	cmd.SetContext(ContextWithBaseURL(t.Context(), env.URL))
-	return &Fixture{Env: env, Dir: dir, cmd: cmd, Buf: &buf}
-}
-
-// Execute runs the fixture's command with --workspace prepended to args.
-func (f *Fixture) Execute(args ...string) error {
-	f.cmd.SetArgs(append([]string{"--workspace", f.Dir}, args...))
-	return f.cmd.Execute()
 }
 
 // RootSubcommands returns the freshly constructed root command's subcommands
@@ -612,79 +312,6 @@ type IssueResponse struct {
 	} `json:"comments"`
 }
 
-// FetchIssueViaHTTPWithComments is FetchIssueViaHTTP — it already returns the
-// Comments field on IssueResponse — kept as a named alias so tests reading
-// comments document their intent and survive future shape changes.
-func FetchIssueViaHTTPWithComments(t *testing.T, env *testenv.Env, pid int64, ref string) IssueResponse {
-	t.Helper()
-	return FetchIssueViaHTTP(t, env, pid, ref)
-}
-
-// AsyncCLI wraps a long-running cobra command executing in a background
-// goroutine. Use AwaitOutput to poll the captured stdout/stderr for expected
-// substrings and stop to cancel the derived context and wait for completion.
-type AsyncCLI struct {
-	buf    *testenv.SyncBuffer
-	cancel context.CancelFunc
-	wg     sync.WaitGroup
-}
-
-// StartAsyncCLI builds a fresh root command with args, attaches a buffer to
-// stdout/stderr, and runs Execute in a background goroutine under a context
-// derived from ctx. ResetFlags is applied. Callers stop it via stop().
-//
-//nolint:revive // test helper: t *testing.T conventionally precedes ctx.
-func StartAsyncCLI(t *testing.T, ctx context.Context, args ...string) *AsyncCLI {
-	t.Helper()
-	ResetFlags(t)
-	derived, cancel := context.WithCancel(ctx)
-	cmd := NewRootCmd()
-	buf := &testenv.SyncBuffer{}
-	cmd.SetOut(buf)
-	cmd.SetErr(buf)
-	cmd.SetArgs(args)
-	cmd.SetContext(derived)
-	a := &AsyncCLI{buf: buf, cancel: cancel}
-	a.wg.Go(func() {
-		_ = cmd.Execute()
-	})
-	return a
-}
-
-// AwaitOutput polls the snapshot until predicate returns true or timeout
-// expires. Returns the final snapshot in either case so callers can assert on
-// the captured output.
-func (a *AsyncCLI) AwaitOutput(predicate func(string) bool, timeout time.Duration) string {
-	deadline := time.Now().Add(timeout)
-	for time.Now().Before(deadline) {
-		if predicate(a.buf.String()) {
-			break
-		}
-		//nolint:kennlint // sleeptest: The command writes to a buffer and sends no signal.
-		time.Sleep(50 * time.Millisecond)
-	}
-	return a.buf.String()
-}
-
-// Stop cancels the derived context and waits for Execute to return.
-func (a *AsyncCLI) Stop() {
-	a.cancel()
-	a.wg.Wait()
-}
-
-// FetchIssueViaHTTP reads an issue.
-func FetchIssueViaHTTP(t *testing.T, env *testenv.Env, pid int64, ref string) IssueResponse {
-	t.Helper()
-	resp, err := apiClient(t, env.URL).ShowIssueWithResponse(t.Context(), &generated.ShowIssueRequestOptions{
-		PathParams: &generated.ShowIssuePath{ProjectID: pid, Ref: ref},
-	})
-	require.NoError(t, err)
-	require.Equal(t, http.StatusOK, resp.StatusCode, string(resp.Body))
-	var out IssueResponse
-	require.NoError(t, json.Unmarshal(resp.Body, &out))
-	return out
-}
-
 // ExtraFailWriter refuses every write.
 type ExtraFailWriter struct{}
 
@@ -713,23 +340,6 @@ func ExecuteAgentHookRoot(t *testing.T, cmd *cobra.Command, input io.Reader, arg
 		cli.EmitRootError(&diagnostic, cmd, args, err, cli.RunEEntered)
 	}
 	return out.String(), diagnostic.String(), err
-}
-
-// RunAttnHook runs the real hidden command against env's live daemon. The
-// launcher project directory, rather than hook stdin or process cwd, anchors
-// normal workspace/project resolution.
-func RunAttnHook(t *testing.T, env *testenv.Env, dir string, args ...string) error {
-	t.Helper()
-	ResetFlags(t)
-	t.Setenv("CLAUDE_PROJECT_DIR", dir)
-	cmd := NewRootCmd()
-	var buf strings.Builder
-	cmd.SetOut(&buf)
-	cmd.SetErr(&buf)
-	cmd.SetIn(strings.NewReader(""))
-	cmd.SetArgs(args)
-	cmd.SetContext(ContextWithBaseURL(t.Context(), env.URL))
-	return cmd.Execute()
 }
 
 // ResetRunEEntered restores the package-level sentinel via t.Cleanup so tests
@@ -770,16 +380,6 @@ func FindCommand(t *testing.T, path ...string) *cobra.Command {
 	cmd, _, err := NewRootCmd().Find(path)
 	require.NoError(t, err)
 	return cmd
-}
-
-// ClosedLoopbackAddr returns a loopback address that nothing listens on.
-func ClosedLoopbackAddr(t *testing.T) string {
-	t.Helper()
-	listener, err := new(net.ListenConfig).Listen(t.Context(), "tcp", "127.0.0.1:0")
-	require.NoError(t, err)
-	addr := listener.Addr().String()
-	require.NoError(t, listener.Close())
-	return addr
 }
 
 // RoundTripFunc adapts a function to http.RoundTripper.
@@ -859,55 +459,6 @@ func HTTPDoJSONHeaders(ctx context.Context, client *http.Client, method, path st
 	return resp.StatusCode, bs, nil
 }
 
-// RunAtTerminal runs kata in dir as a person at a terminal typing input.
-func RunAtTerminal(t *testing.T, env *testenv.Env, dir, input string, args ...string) (stdout, stderr string, err error) {
-	t.Helper()
-	StubIsTTY(t, true)
-	return RunTyped(t, env, dir, input, args...)
-}
-
-// RunTyped runs kata in dir with input on a file stdin; callers set IsTTY.
-func RunTyped(t *testing.T, env *testenv.Env, dir, input string, args ...string) (stdout, stderr string, err error) {
-	t.Helper()
-	stdinPath := filepath.Join(t.TempDir(), "stdin")
-	require.NoError(t, os.WriteFile(stdinPath, []byte(input), 0o600))
-	stdin, err := os.Open(stdinPath) //nolint:gosec // test-controlled path
-	require.NoError(t, err)
-	defer func() { _ = stdin.Close() }()
-	return RunWithStdin(t, env, dir, stdin, args...)
-}
-
-// RunWithStdin runs a command with a file as standard input and output, so the
-// command can check for a terminal.
-func RunWithStdin(t *testing.T, env *testenv.Env, dir string, stdin *os.File, args ...string) (stdout, stderr string, err error) {
-	t.Helper()
-	ResetFlags(t)
-	stdoutPath := filepath.Join(t.TempDir(), "stdout")
-	out, err := os.Create(stdoutPath) //nolint:gosec // test-controlled path
-	require.NoError(t, err)
-	defer func() { _ = out.Close() }()
-	stderrPath := filepath.Join(t.TempDir(), "stderr")
-	errFile, err := os.Create(stderrPath) //nolint:gosec // test-controlled path
-	require.NoError(t, err)
-	defer func() { _ = errFile.Close() }()
-	cmd := NewRootCmd()
-	cmd.SetIn(stdin)
-	cmd.SetOut(out)
-	cmd.SetErr(errFile)
-	cmd.SetArgs(append([]string{"--workspace", dir}, args...))
-	ctx := t.Context()
-	if env != nil {
-		ctx = ContextWithBaseURL(ctx, env.URL)
-	}
-	cmd.SetContext(ctx)
-	runErr := cmd.Execute()
-	bs, readErr := os.ReadFile(stdoutPath) //nolint:gosec // test-controlled path
-	require.NoError(t, readErr)
-	es, readErr := os.ReadFile(stderrPath) //nolint:gosec // test-controlled path
-	require.NoError(t, readErr)
-	return string(bs), string(es), runErr
-}
-
 // ClearLocalEmbeddingsEnv isolates a test from the embedding settings of the
 // machine and returns the new home folder.
 func ClearLocalEmbeddingsEnv(t *testing.T) string {
@@ -977,36 +528,6 @@ func DeploymentHome(t *testing.T) string {
 	return home
 }
 
-// StoppedProfileCLI creates a workspace bound to a named local daemon that is
-// not running.
-func StoppedProfileCLI(t *testing.T) (home, workspace, instanceUID, projectUID string) {
-	t.Helper()
-	personal := t.TempDir()
-	home, workspace = t.TempDir(), t.TempDir()
-	t.Setenv("KATA_HOME", personal)
-	t.Setenv("KATA_DB", "")
-	t.Setenv("KATA_DSN", "")
-	t.Setenv("KATA_SERVER", "")
-	t.Setenv("KATA_AUTH_TOKEN", "personal-token")
-	t.Chdir(workspace)
-	store, err := sqlitestore.Open(t.Context(), filepath.Join(home, "kata.db"))
-	require.NoError(t, err)
-	instanceUID = store.InstanceUID()
-	project, err := store.CreateProject(t.Context(), "spoke-project")
-	require.NoError(t, err)
-	projectUID = project.UID
-	require.NoError(t, store.Close())
-	require.NoError(t, os.WriteFile(filepath.Join(personal, "config.toml"), []byte(fmt.Sprintf(`[[daemon]]
-name = "work"
-local = true
-home = %q
-instance_uid = %q
-`, home, instanceUID)), 0600))
-	require.NoError(t, os.WriteFile(filepath.Join(workspace, ".kata.toml"), []byte("version = 1\n[project]\nname = \"spoke-project\"\n"), 0600))
-	require.NoError(t, os.WriteFile(filepath.Join(workspace, ".kata.local.toml"), []byte("version = 1\n[server]\ndaemon = \"work\"\n"), 0600))
-	return
-}
-
 // WriteActiveExportProfile writes a config whose active daemon is a local
 // profile.
 func WriteActiveExportProfile(t *testing.T, home, profileHome, uid string) {
@@ -1028,3 +549,51 @@ type CLISearchErrorWriter struct{}
 
 // Write fails.
 func (CLISearchErrorWriter) Write([]byte) (int, error) { return 0, ErrCLISearchWrite }
+
+// CloseEvidenceLines returns the lines of a close output that list evidence.
+func CloseEvidenceLines(out string) []string {
+	var lines []string
+	for line := range strings.SplitSeq(out, "\n") {
+		if strings.HasPrefix(line, "Evidence: ") {
+			lines = append(lines, line)
+		}
+	}
+	return lines
+}
+
+// IsolateCallerZone points both caller-zone sources at nothing so a test sees
+// only the zone it sets itself, whatever the machine running it is set to.
+func IsolateCallerZone(t *testing.T) {
+	t.Helper()
+	t.Setenv("TZ", "")
+	require.NoError(t, os.Unsetenv("TZ"))
+	prev := cli.LocaltimePath
+	cli.LocaltimePath = filepath.Join(t.TempDir(), "no-localtime")
+	t.Cleanup(func() { cli.LocaltimePath = prev })
+}
+
+// WaitSafetyNet is a --timeout that only a hanging kata wait reaches.
+const WaitSafetyNet = "5s"
+
+// ExecuteAttachmentCLI runs a docbank attachments command against the daemon
+// at base.
+func ExecuteAttachmentCLI(t *testing.T, base string, args ...string) (string, error) {
+	return ExecuteAttachmentCLIWithRootFlags(t, base, nil, args...)
+}
+
+// ExecuteAttachmentCLIWithRootFlags is ExecuteAttachmentCLI with flags before
+// the command.
+func ExecuteAttachmentCLIWithRootFlags(t *testing.T, base string, rootFlags []string, args ...string) (string, error) {
+	t.Helper()
+	ResetFlags(t)
+	cmd := NewRootCmd()
+	var b bytes.Buffer
+	cmd.SetOut(&b)
+	cmd.SetErr(&b)
+	cmd.SetContext(ContextWithBaseURL(t.Context(), base))
+	commandArgs := append([]string(nil), rootFlags...)
+	commandArgs = append(commandArgs, "--project", "spoke-project", "docbank", "attachments")
+	cmd.SetArgs(append(commandArgs, args...))
+	err := cmd.Execute()
+	return b.String(), err
+}

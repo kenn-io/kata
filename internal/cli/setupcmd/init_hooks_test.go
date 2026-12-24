@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/kata/internal/cli/clitest"
+	"go.kenn.io/kata/internal/cli/realdaemon"
 	"go.kenn.io/kata/internal/testenv"
 )
 
@@ -188,7 +189,7 @@ func TestInitMachineModesNameForeignHookOwner(t *testing.T) {
 				path := filepath.Join(dir, tc.file)
 				writeAgentHookConfig(t, path, map[string]any{"hooks": map[string]any{"SessionStart": []any{map[string]any{"hooks": []any{map[string]any{"type": "command", "command": "kata agent-hook attention-native " + tc.agent + " start", "_managedBy": "fixture-manager:x"}}}}}})
 				stderr := captureProcessStderr(t, func() {
-					clitest.RunCLI(t, env, dir, append([]string{"init", mode}, tc.args...)...)
+					realdaemon.RunCLI(t, env, dir, append([]string{"init", mode}, tc.args...)...)
 				})
 				assert.Equal(t, 1, strings.Count(stderr, "fixture-manager"), stderr)
 			})

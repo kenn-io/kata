@@ -13,6 +13,7 @@ import (
 
 	"go.kenn.io/kata/internal/cli/clitest"
 	"go.kenn.io/kata/internal/cli/projectcmd"
+	"go.kenn.io/kata/internal/cli/realdaemon"
 	"go.kenn.io/kata/internal/testenv"
 )
 
@@ -20,12 +21,12 @@ func TestHistoricalMetadataJSONReferenceRoundTrip(t *testing.T) {
 	for _, key := range []string{"", "example.key"} {
 		for _, qualified := range []bool{false, true} {
 			t.Run(fmt.Sprintf("key=%s/qualified=%t", key, qualified), func(t *testing.T) {
-				env, dir, _, moved, oldRef := clitest.HistoricalOutputFixture(t)
+				env, dir, _, moved, oldRef := realdaemon.HistoricalOutputFixture(t)
 				requestedRef := oldRef
 				if qualified {
 					requestedRef = "source-project#" + oldRef
 				}
-				clitest.RunCLI(t, env, dir, "meta", "set", requestedRef, "example.key", "value")
+				realdaemon.RunCLI(t, env, dir, "meta", "set", requestedRef, "example.key", "value")
 				args := []string{"meta", "get", requestedRef, "--json"}
 				if key != "" {
 					args = append(args, key)
@@ -33,13 +34,13 @@ func TestHistoricalMetadataJSONReferenceRoundTrip(t *testing.T) {
 				var result struct {
 					Ref string `json:"ref"`
 				}
-				require.NoError(t, json.Unmarshal([]byte(clitest.RunCLI(t, env, dir, args...)), &result))
+				require.NoError(t, json.Unmarshal([]byte(realdaemon.RunCLI(t, env, dir, args...)), &result))
 				var shown struct {
 					Issue struct {
 						UID string `json:"uid"`
 					} `json:"issue"`
 				}
-				require.NoError(t, json.Unmarshal([]byte(clitest.RunCLI(t, env, dir, "show", result.Ref, "--json")), &shown))
+				require.NoError(t, json.Unmarshal([]byte(realdaemon.RunCLI(t, env, dir, "show", result.Ref, "--json")), &shown))
 				require.Equal(t, moved.UID, shown.Issue.UID, "metadata JSON must retain a usable reference from the source workspace")
 				require.Equal(t, requestedRef, result.Ref)
 			})
@@ -55,7 +56,7 @@ func TestHistoricalSynthesizedJSONRetainsCurrentIdentity(t *testing.T) {
 				if operation == "scoped token" {
 					options = []testenv.Option{testenv.WithAuthToken("bootstrap-token"), testenv.WithRequireTokenIdentity()}
 				}
-				env, dir, target, moved, oldRef := clitest.HistoricalOutputFixtureWithTarget(t, `target project "review"`, options...)
+				env, dir, target, moved, oldRef := realdaemon.HistoricalOutputFixtureWithTarget(t, `target project "review"`, options...)
 				if displayUnavailable {
 					upstream, err := url.Parse(env.URL)
 					require.NoError(t, err)
@@ -81,7 +82,7 @@ func TestHistoricalSynthesizedJSONRetainsCurrentIdentity(t *testing.T) {
 					Project string                 `json:"project"`
 					Token   projectcmd.TokenCLIOut `json:"token"`
 				}
-				require.NoError(t, json.Unmarshal([]byte(clitest.RunCLI(t, env, dir, args...)), &result))
+				require.NoError(t, json.Unmarshal([]byte(realdaemon.RunCLI(t, env, dir, args...)), &result))
 				expectedRef := target.Name + "#" + moved.ShortID
 				if operation == "status" {
 					expectedRef = moved.ShortID
@@ -108,7 +109,7 @@ func TestHistoricalSynthesizedJSONRetainsCurrentIdentity(t *testing.T) {
 				if operation == "status" && result.Project != "" {
 					roundtripRef = result.Project + "#" + result.Issue
 				}
-				require.NoError(t, json.Unmarshal([]byte(clitest.RunCLI(t, env, dir, "show", roundtripRef, "--json")), &shown))
+				require.NoError(t, json.Unmarshal([]byte(realdaemon.RunCLI(t, env, dir, "show", roundtripRef, "--json")), &shown))
 				require.Equal(t, moved.UID, shown.Issue.UID, "JSON reference must identify the moved issue from the source workspace")
 			})
 		}

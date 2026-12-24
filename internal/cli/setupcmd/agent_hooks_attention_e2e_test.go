@@ -3,6 +3,7 @@ package setupcmd
 import (
 	"bytes"
 	"encoding/json"
+	"encoding/json/jsontext"
 	"fmt"
 	"io"
 	"strings"
@@ -11,10 +12,9 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"encoding/json/jsontext"
-
 	"go.kenn.io/kata/internal/cli"
 	"go.kenn.io/kata/internal/cli/clitest"
+	"go.kenn.io/kata/internal/cli/realdaemon"
 	"go.kenn.io/kata/internal/testenv"
 )
 
@@ -74,7 +74,7 @@ func executeAttentionAtDaemon(t *testing.T, env *testenv.Env, input io.Reader, a
 }
 
 func TestE2E_AgentHooksAttentionParity(t *testing.T) {
-	env, dir, pid := clitest.SetupCLIWorkspace(t)
+	env, dir, pid := realdaemon.SetupCLIWorkspace(t)
 	t.Setenv("CLAUDE_PROJECT_DIR", dir)
 	for _, scenario := range []struct {
 		name        string
@@ -97,17 +97,17 @@ func TestE2E_AgentHooksAttentionParity(t *testing.T) {
 			var snapshots []agentHookAttentionSnapshot
 			var deltas []int64
 			for _, visible := range []bool{false, true} {
-				ref := clitest.CreateIssue(t, env, pid, fmt.Sprintf("example tracked work %s visible=%t", scenario.name, visible))
-				clitest.SetIssueMetadata(t, env, pid, ref, cli.AttentionMsgKey, "existing context")
+				ref := realdaemon.CreateIssue(t, env, pid, fmt.Sprintf("example tracked work %s visible=%t", scenario.name, visible))
+				realdaemon.SetIssueMetadata(t, env, pid, ref, cli.AttentionMsgKey, "existing context")
 				if scenario.name == "end number" {
 					// Seed a legacy value that metadata validation now rejects.
 					_, err := env.DB.ExecContext(t.Context(), `UPDATE issues SET metadata=json_set(metadata, '$."work.attention"', 7) WHERE short_id=?`, ref)
 					require.NoError(t, err)
 				} else if scenario.initial != "" {
-					clitest.SetIssueMetadata(t, env, pid, ref, cli.AttentionKey, jsontext.Value(scenario.initial))
+					realdaemon.SetIssueMetadata(t, env, pid, ref, cli.AttentionKey, jsontext.Value(scenario.initial))
 				}
 				if scenario.closed {
-					clitest.CloseIssue(t, env, pid, ref, "example-actor")
+					realdaemon.CloseIssue(t, env, pid, ref, "example-actor")
 				}
 				before := attentionSnapshot(t, env, pid, ref)
 				t.Setenv("KATA_REF", ref)

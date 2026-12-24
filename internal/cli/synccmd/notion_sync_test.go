@@ -19,6 +19,7 @@ import (
 
 	"go.kenn.io/kata/internal/cli"
 	"go.kenn.io/kata/internal/cli/clitest"
+	"go.kenn.io/kata/internal/cli/realdaemon"
 	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/notionsync"
@@ -33,7 +34,7 @@ const cliNotionPage = "33333333-3333-4333-8333-333333333333"
 func notionCLIHTTP(t *testing.T, handler http.HandlerFunc) (*testenv.Env, string) {
 	t.Helper()
 	env := testenv.New(t)
-	dir, _ := clitest.InitLocalBoundWorkspace(t, env, "spoke-project")
+	dir, _ := realdaemon.InitLocalBoundWorkspace(t, env, "spoke-project")
 	target, err := url.Parse(env.URL)
 	require.NoError(t, err)
 	proxy := httputil.NewSingleHostReverseProxy(target)
@@ -68,14 +69,14 @@ func TestNotionSyncCommands(t *testing.T) {
 		}
 		require.NoError(t, json.NewEncoder(w).Encode(cliNotionResponse()))
 	})
-	out := clitest.RunCLI(t, env, dir, "sync", "notion", "enable", "--data-source", cliNotionSource, "--status-property", "Workflow", "--assignee-property", "Responsible", "--done-status", "Delivered", "--done-status", "Accepted", "--interval", "10m")
+	out := realdaemon.RunCLI(t, env, dir, "sync", "notion", "enable", "--data-source", cliNotionSource, "--status-property", "Workflow", "--assignee-property", "Responsible", "--done-status", "Delivered", "--done-status", "Accepted", "--interval", "10m")
 	require.Contains(t, out, "Notion sync enabled")
-	out = clitest.RunCLI(t, env, dir, "--json", "sync", "notion", "status")
+	out = realdaemon.RunCLI(t, env, dir, "--json", "sync", "notion", "status")
 	var decoded map[string]any
 	require.NoError(t, json.Unmarshal([]byte(out), &decoded))
 	require.Equal(t, "notion", decoded["binding"].(map[string]any)["provider"])
-	require.Contains(t, clitest.RunCLI(t, env, dir, "--agent", "sync", "notion", "once"), "OK notion-sync action=once")
-	require.Contains(t, clitest.RunCLI(t, env, dir, "sync", "notion", "disable"), "Notion sync disabled")
+	require.Contains(t, realdaemon.RunCLI(t, env, dir, "--agent", "sync", "notion", "once"), "OK notion-sync action=once")
+	require.Contains(t, realdaemon.RunCLI(t, env, dir, "sync", "notion", "disable"), "Notion sync disabled")
 	require.Len(t, paths, 4)
 	for i, action := range []string{"enable", "status", "once", "disable"} {
 		method := "POST"
@@ -109,7 +110,7 @@ func TestNotionSincePresence(t *testing.T) {
 			if tc.present {
 				args = append(args, "--since", tc.value)
 			}
-			clitest.RunCLI(t, env, dir, args...)
+			realdaemon.RunCLI(t, env, dir, args...)
 		})
 	}
 }
@@ -124,7 +125,7 @@ func TestNotionCLIIsDaemonOwned(t *testing.T) {
 		require.Equal(t, cliNotionDatabase, body.Config["database"])
 		require.NoError(t, json.NewEncoder(w).Encode(cliNotionResponse()))
 	})
-	require.Contains(t, clitest.RunCLI(t, env, dir, "sync", "notion", "enable", "--database", "https://www.notion.so/Tasks-22222222222242228222222222222222?v=ignored", "--done-status", "Delivered"), "Notion sync enabled")
+	require.Contains(t, realdaemon.RunCLI(t, env, dir, "sync", "notion", "enable", "--database", "https://www.notion.so/Tasks-22222222222242228222222222222222?v=ignored", "--done-status", "Delivered"), "Notion sync enabled")
 }
 
 func TestNotionSyncInvalidInputsRejectBeforeDaemon(t *testing.T) {
@@ -137,7 +138,7 @@ func TestNotionSyncInvalidInputsRejectBeforeDaemon(t *testing.T) {
 	} {
 		t.Run(strings.Join(args, " "), func(t *testing.T) {
 			env, dir := notionCLIHTTP(t, func(http.ResponseWriter, *http.Request) { t.Error("invalid input reached daemon") })
-			_, _, err := clitest.RunCLIWithErr(t, env, dir, append([]string{"sync", "notion", "enable"}, args...)...)
+			_, _, err := realdaemon.RunCLIWithErr(t, env, dir, append([]string{"sync", "notion", "enable"}, args...)...)
 			_ = clitest.RequireCLIError(t, err, cli.ExitValidation)
 		})
 	}
@@ -148,7 +149,7 @@ func TestNotionSyncDaemonAmbiguity(t *testing.T) {
 		w.WriteHeader(http.StatusBadRequest)
 		_, _ = io.WriteString(w, `{"error":{"code":"validation_error","message":"select exactly one Notion status property; choices: Workflow (state), Review (review)"}}`)
 	})
-	_, stderr, err := clitest.RunCLIWithErr(t, env, dir, "sync", "notion", "enable", "--data-source", cliNotionSource, "--done-status", "Delivered")
+	_, stderr, err := realdaemon.RunCLIWithErr(t, env, dir, "sync", "notion", "enable", "--data-source", cliNotionSource, "--done-status", "Delivered")
 	require.Error(t, err)
 	require.Contains(t, stderr, "Workflow (state)")
 }
@@ -171,7 +172,7 @@ func TestNotionStatusModes(t *testing.T) {
 			if mode != "human" {
 				args = append([]string{"--" + mode}, args...)
 			}
-			out := clitest.RunCLI(t, env, dir, args...)
+			out := realdaemon.RunCLI(t, env, dir, args...)
 			require.NotContains(t, out, "token_env")
 			switch mode {
 			case "human":
@@ -197,7 +198,7 @@ func TestNotionStatusModes(t *testing.T) {
 			env, dir := notionCLIHTTP(t, func(w http.ResponseWriter, _ *http.Request) {
 				require.NoError(t, json.NewEncoder(w).Encode(map[string]any{"status": map[string]any{"provider": "notion", "state": state, "enabled": false}}))
 			})
-			out := clitest.RunCLI(t, env, dir, "sync", "notion", "status")
+			out := realdaemon.RunCLI(t, env, dir, "sync", "notion", "status")
 			require.Contains(t, out, "Notion sync "+state)
 			require.Contains(t, out, "No successful run yet")
 		})
@@ -247,7 +248,7 @@ func (p *cliSyncPacing) Wait(ctx context.Context, delay time.Duration) error {
 func (p *cliSyncPacing) runHeldCLI(t *testing.T, env *testenv.Env, dir string, args ...string) string {
 	t.Helper()
 	p.hold.Store(true)
-	out := clitest.RunCLI(t, env, dir, args...)
+	out := realdaemon.RunCLI(t, env, dir, args...)
 	require.False(t, p.hold.Load(), "%v must wait for a paced upstream read", args)
 	return out
 }
@@ -328,7 +329,7 @@ func TestNotionSyncReadOnlyAcceptance(t *testing.T) {
 	pacing := newCLISyncPacing()
 	client := notionsync.NewClient(notionsync.ClientConfig{Transport: transport, LookupEnv: func(string) (string, bool) { return token, true }, Now: pacing.Now, Wait: pacing.Wait})
 	env := testenv.New(t, func(cfg *httpd.Config) { cfg.NotionSyncFetcher = client })
-	dir, projectID := clitest.InitLocalBoundWorkspace(t, env, "spoke-project")
+	dir, projectID := realdaemon.InitLocalBoundWorkspace(t, env, "spoke-project")
 	// Enable must also wait for paced Notion reads beyond the ordinary CLI timeout.
 	t.Setenv("KATA_HTTP_TIMEOUT", "100ms")
 	enable := pacing.runHeldCLI(t, env, dir, "sync", "notion", "enable", "--data-source", cliNotionSource, "--done-status", "Delivered")
@@ -352,7 +353,7 @@ func TestNotionSyncReadOnlyAcceptance(t *testing.T) {
 	editedAt.Store(time.Now().UTC().Format(time.RFC3339Nano))
 	completed.Store(true)
 	sourceTitle.Store([]any{})
-	require.Contains(t, clitest.RunCLI(t, env, dir, "sync", "notion", "once"), "updated=1")
+	require.Contains(t, realdaemon.RunCLI(t, env, dir, "sync", "notion", "once"), "updated=1")
 	binding, err = env.DB.IssueSyncBindingByProject(t.Context(), projectID)
 	require.NoError(t, err)
 	require.Equal(t, "Notion data source "+cliNotionSource, binding.DisplayName)
@@ -362,11 +363,11 @@ func TestNotionSyncReadOnlyAcceptance(t *testing.T) {
 	// The short timeout above only tests the sync commands' long-running client.
 	t.Setenv("KATA_HTTP_TIMEOUT", "")
 	before := requests.Load()
-	clitest.ReopenIssue(t, env, issue.ProjectID, issue.ShortID)
+	realdaemon.ReopenIssue(t, env, issue.ProjectID, issue.ShortID)
 	reopened, err := env.DB.IssueByID(t.Context(), issue.ID)
 	require.NoError(t, err)
 	require.Equal(t, "open", reopened.Status)
-	clitest.CloseIssue(t, env, issue.ProjectID, issue.ShortID, "tester")
+	realdaemon.CloseIssue(t, env, issue.ProjectID, issue.ShortID, "tester")
 	closed, err = env.DB.IssueByID(t.Context(), issue.ID)
 	require.NoError(t, err)
 	require.Equal(t, "closed", closed.Status)
@@ -391,7 +392,7 @@ func TestNotionTitlePrefixPresence(t *testing.T) {
 				}
 				require.NoError(t, json.NewEncoder(w).Encode(cliNotionResponse()))
 			})
-			clitest.RunCLI(t, env, dir, append([]string{"sync", "notion", "enable"}, args...)...)
+			realdaemon.RunCLI(t, env, dir, append([]string{"sync", "notion", "enable"}, args...)...)
 		})
 	}
 }
@@ -410,7 +411,7 @@ func TestNotionTitlePrefixStatus(t *testing.T) {
 				if mode == "agent" {
 					args = append([]string{"--agent"}, args...)
 				}
-				out := clitest.RunCLI(t, env, dir, args...)
+				out := realdaemon.RunCLI(t, env, dir, args...)
 				prefix := "Title prefix: "
 				if mode == "agent" {
 					prefix = "title_prefix="

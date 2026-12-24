@@ -1,6 +1,7 @@
 package issueapi_test
 
 import (
+	"encoding/json/v2"
 	"fmt"
 	"net/http"
 	"strings"
@@ -43,6 +44,41 @@ func TestMoveIssue_Preview(t *testing.T) {
 	case event := <-sub.Ch:
 		t.Fatalf("preview broadcast %+v", event)
 	default:
+	}
+}
+
+func TestMoveIssue_SingleLeavesDescendants(t *testing.T) {
+	for _, single := range []bool{true, false} {
+		t.Run(fmt.Sprint(single), func(t *testing.T) {
+			env := testenv.New(t, testenv.WithAuthToken("tok"))
+			src, tgt, iss := daemontest.SeedMovePair(t, env)
+			child, _, err := env.DB.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: src.ID, Title: "child", Author: "tester", Links: []db.InitialLink{{Type: "parent", ToNumber: iss.ID}}})
+			require.NoError(t, err)
+			root, err := env.DB.IssueByID(t.Context(), iss.ID)
+			require.NoError(t, err)
+			wantMoved, wantChildProject := []string{iss.UID, child.UID}, tgt.ID
+			if single {
+				wantMoved, wantChildProject = []string{iss.UID}, src.ID
+			}
+			for _, dry := range []bool{true, false} {
+				body := fmt.Sprintf(`{"actor":"tester","to_project_uid":%q,"dry_run":%t,"single":%t}`, tgt.UID, dry, single)
+				resp := daemontest.DoPostWithIfMatch(t, env, moveURL(env, src.ID, iss.ShortID), body, fmt.Sprintf(`"rev-%d"`, root.Revision))
+				raw := daemontest.ReadClose(t, resp)
+				require.Equal(t, http.StatusOK, resp.StatusCode, string(raw))
+				var out struct {
+					Issues []db.Issue `json:"issues"`
+				}
+				require.NoError(t, json.Unmarshal(raw, &out))
+				var moved []string
+				for _, issue := range out.Issues {
+					moved = append(moved, issue.UID)
+				}
+				assert.Equal(t, wantMoved, moved, "dry run: %t", dry)
+			}
+			stored, err := env.DB.IssueByID(t.Context(), child.ID)
+			require.NoError(t, err)
+			assert.Equal(t, wantChildProject, stored.ProjectID)
+		})
 	}
 }
 

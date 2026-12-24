@@ -9,6 +9,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/kata/internal/cli/clitest"
+	"go.kenn.io/kata/internal/cli/realdaemon"
 	"go.kenn.io/kata/internal/testenv"
 )
 
@@ -25,7 +26,7 @@ func TestE2E_InitWithHooks_ComposesWithAgents(t *testing.T) {
 	clitest.RunGit(t, dir, "init", "--quiet")
 	clitest.RunGit(t, dir, "remote", "add", "origin", "https://github.com/example-org/example-workspace.git")
 
-	out := clitest.RunCLI(t, env, dir, "init", "--with-agents", "--with-hooks")
+	out := realdaemon.RunCLI(t, env, dir, "init", "--with-agents", "--with-hooks")
 	assert.Contains(t, out, "project")
 
 	content, err := os.ReadFile(filepath.Join(dir, "AGENTS.md")) //nolint:gosec // test fixture under TempDir

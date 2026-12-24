@@ -5,8 +5,10 @@ import (
 	"testing"
 
 	"github.com/spf13/cobra"
+
 	"go.kenn.io/kata/internal/cli"
 	"go.kenn.io/kata/internal/cli/clitest"
+	"go.kenn.io/kata/internal/cli/realdaemon"
 )
 
 // Existing workspace-hook tests assume no user hook. Isolate the test process
@@ -36,5 +38,5 @@ func TestMain(m *testing.M) {
 	if os.Getenv("KATA_STARTUP_FIXTURE") == "1" && len(os.Args) > 1 && os.Args[1] == "daemon" {
 		runStartupFixture()
 	}
-	os.Exit(clitest.RunTests(m))
+	os.Exit(realdaemon.RunTests(m))
 }

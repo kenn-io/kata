@@ -19,6 +19,7 @@ import (
 
 	"go.kenn.io/kata/internal/cli"
 	"go.kenn.io/kata/internal/cli/clitest"
+	"go.kenn.io/kata/internal/cli/realdaemon"
 	clientpkg "go.kenn.io/kata/internal/client"
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/testenv"
@@ -74,7 +75,7 @@ func TestFederationEnrollAnonymousSpokeIgnoresUnselectedCredentialFailure(t *tes
 				t.Cleanup(spoke.Close)
 				endpoint := spoke.URL
 				if network == "unix" {
-					socket, _ := clitest.UnixConsumerEndpoint(t, spoke.URL)
+					socket, _ := realdaemon.UnixConsumerEndpoint(t, spoke.URL)
 					endpoint = "unix://" + socket
 				}
 				workspace := t.TempDir()
@@ -147,7 +148,7 @@ func TestFederationEnrollUnixCatalogSpokeKeepsIndependentHubAuth(t *testing.T) {
 			spoke := testenv.New(t, testenv.WithAuthToken("spoke-token"))
 			_, err := spoke.DB.CreateProject(t.Context(), "spoke-project")
 			require.NoError(t, err)
-			socket, _ := clitest.UnixConsumerEndpoint(t, spoke.URL)
+			socket, _ := realdaemon.UnixConsumerEndpoint(t, spoke.URL)
 			configBody := fmt.Sprintf("[[daemon]]\nname = \"spoke\"\nurl = %q\ntoken = \"spoke-token\"\n", "unix://"+socket)
 			if hubSource == "catalog" {
 				configBody += fmt.Sprintf("[[daemon]]\nname = \"hub\"\nurl = %q\ntoken = \"hub-token\"\n", hub.URL)

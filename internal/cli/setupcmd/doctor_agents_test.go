@@ -11,7 +11,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"go.kenn.io/kata/internal/cli/clitest"
+	"go.kenn.io/kata/internal/cli/realdaemon"
 	"go.kenn.io/kata/internal/diagnostics"
 )
 
@@ -19,7 +19,7 @@ func TestDoctorSelectedWorkspace(t *testing.T) {
 	isolateAgentHookHomes(t)
 	_, workspace := doctorTestEnv(t)
 	t.Setenv("KATA_SERVER", "http://127.0.0.1:1")
-	binary := clitest.KataTestBinary(t)
+	binary := realdaemon.KataTestBinary(t)
 	installCodexAgentFixture(t, "normal")
 	dir := t.TempDir()
 	require.NoError(t, os.WriteFile(filepath.Join(dir, executableName("claude")), []byte("fixture"), 0700)) //nolint:gosec // Executable fixture in a temporary directory.

@@ -3,10 +3,9 @@ package issuecmd
 import (
 	"context"
 	"crypto/tls"
+	"errors"
 	"net"
 	"net/http"
-	"net/http/httptest"
-	"sync/atomic"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -17,12 +16,14 @@ import (
 )
 
 func TestDaemonClientPreTransmissionFailure(t *testing.T) {
-	var requests atomic.Int64
-	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		requests.Add(1)
-		w.WriteHeader(http.StatusCreated)
-	}))
-	t.Cleanup(server.Close)
+	rejected := &tls.CertificateVerificationError{Err: errors.New("certificate signed by unknown authority")}
+	transport := clitest.RoundTripFunc(func(r *http.Request) (*http.Response, error) {
+		if err := r.Context().Err(); err != nil {
+			return nil, err
+		}
+		return nil, rejected
+	})
+	const daemonURL = "https://daemon.example"
 
 	for _, canceled := range []bool{false, true} {
 		name := "certificate rejection"
@@ -30,14 +31,14 @@ func TestDaemonClientPreTransmissionFailure(t *testing.T) {
 			name = "canceled request"
 		}
 		t.Run(name, func(t *testing.T) {
-			hc, err := cli.MarkDaemonHTTPClient(server.URL, &http.Client{})
+			hc, err := cli.MarkDaemonHTTPClient(daemonURL, &http.Client{Transport: transport})
 			require.NoError(t, err)
 			ctx, cancel := context.WithCancel(t.Context())
 			t.Cleanup(cancel)
 			if canceled {
 				cancel()
 			}
-			req, err := http.NewRequestWithContext(ctx, http.MethodPost, server.URL, nil)
+			req, err := http.NewRequestWithContext(ctx, http.MethodPost, daemonURL, nil)
 			require.NoError(t, err)
 			_, err = hc.Do(req) //nolint:gosec // loopback fixture only
 			require.Error(t, err)
@@ -47,8 +48,6 @@ func TestDaemonClientPreTransmissionFailure(t *testing.T) {
 				var certificateErr *tls.CertificateVerificationError
 				require.ErrorAs(t, err, &certificateErr)
 			}
-			assert.Zero(t, requests.Load())
-
 			for _, commandErr := range []error{err, createRequestError(err, false)} {
 				classified := cli.ErrorFor(commandErr, true)
 				assert.Equal(t, "daemon_unavailable", classified.Code)

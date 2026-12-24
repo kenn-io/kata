@@ -10,13 +10,14 @@ import (
 
 	"go.kenn.io/kata/internal/cli"
 	"go.kenn.io/kata/internal/cli/clitest"
+	"go.kenn.io/kata/internal/cli/realdaemon"
 )
 
 func TestExportActiveLocalProfile(t *testing.T) {
 	home := clitest.SetupKataEnv(t)
 	t.Setenv("KATA_SERVER", "")
 	t.Chdir(t.TempDir())
-	profile := clitest.OpenKataTestDB(t, filepath.Join(home, "kata.db"))
+	profile := realdaemon.OpenKataTestDB(t, filepath.Join(home, "kata.db"))
 	_, err := profile.CreateProject(t.Context(), "profile-project")
 	require.NoError(t, err)
 	uid := profile.InstanceUID()
@@ -24,7 +25,7 @@ func TestExportActiveLocalProfile(t *testing.T) {
 	clitest.WriteActiveExportProfile(t, home, home, uid)
 
 	path := filepath.Join(t.TempDir(), "requested.db")
-	requested := clitest.OpenKataTestDB(t, path)
+	requested := realdaemon.OpenKataTestDB(t, path)
 	_, err = requested.CreateProject(t.Context(), "requested-project")
 	require.NoError(t, err)
 	require.NoError(t, requested.Close())
@@ -34,7 +35,7 @@ func TestExportActiveLocalProfile(t *testing.T) {
 			t.Setenv("KATA_DSN", "")
 			t.Setenv(key, path)
 			output := filepath.Join(home, key+".jsonl")
-			_, err := clitest.RunCmdOutput(t, nil, "export", "--allow-running-daemon", "--output", output)
+			_, err := realdaemon.RunCmdOutput(t, nil, "export", "--allow-running-daemon", "--output", output)
 			require.NoError(t, err)
 			data, err := os.ReadFile(output) //nolint:gosec // test fixture under TempDir
 			require.NoError(t, err)
@@ -46,23 +47,23 @@ func TestExportActiveLocalProfile(t *testing.T) {
 	t.Setenv("KATA_DB", "")
 	t.Setenv("KATA_DSN", "  ")
 	output := filepath.Join(home, "implicit.jsonl")
-	_, err = clitest.RunCmdOutput(t, nil, "export", "--output", output)
+	_, err = realdaemon.RunCmdOutput(t, nil, "export", "--output", output)
 	ce := clitest.RequireCLIError(t, err, cli.ExitValidation)
 	assert.Contains(t, ce.Message, "KATA_DSN=/path/to/kata.db kata export")
-	help, err := clitest.RunCmdOutput(t, nil, "export", "--help")
+	help, err := realdaemon.RunCmdOutput(t, nil, "export", "--help")
 	require.NoError(t, err)
 	assert.Contains(t, help, "KATA_DSN=/path/to/kata.db kata export")
 	assert.Contains(t, help, "KATA_POSTGRES_SCHEMA")
 	assert.NoFileExists(t, output)
 
 	t.Setenv("KATA_DSN", filepath.Join(home, "missing.db"))
-	_, err = clitest.RunCmdOutput(t, nil, "export", "--allow-running-daemon", "--output", output)
+	_, err = realdaemon.RunCmdOutput(t, nil, "export", "--allow-running-daemon", "--output", output)
 	require.Error(t, err)
 	assert.NoFileExists(t, output)
 	assert.NoFileExists(t, filepath.Join(home, "missing.db"))
 
 	t.Setenv("KATA_DSN", path)
-	_, err = clitest.RunCmdOutput(t, nil, "mcp", "serve", "--all", "--storage-root", t.TempDir(), "--storage-target", "invalid")
+	_, err = realdaemon.RunCmdOutput(t, nil, "mcp", "serve", "--all", "--storage-root", t.TempDir(), "--storage-target", "invalid")
 	ce = clitest.RequireCLIError(t, err, cli.ExitValidation)
 	assert.Contains(t, ce.Message, "host-local")
 }

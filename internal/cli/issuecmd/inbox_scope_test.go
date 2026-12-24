@@ -3,14 +3,15 @@ package issuecmd
 import (
 	"fmt"
 	"net/http"
-	"net/http/httptest"
 	"strings"
 	"testing"
 
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/cli/clitest"
-	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/notification"
 )
 
 func TestInboxBroadcastRetainsPointer(t *testing.T) {
@@ -21,45 +22,25 @@ func TestInboxBroadcastRetainsPointer(t *testing.T) {
 	}
 }
 
-func TestInboxRefreshesLaterHandleCollision(t *testing.T) {
-	env, dir, pid := clitest.SetupCLIWorkspace(t)
-	issue, _, err := env.DB.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: pid, Title: "Finding", Author: "coordinator"})
-	require.NoError(t, err)
-	target, _, err := env.DB.CreateComment(t.Context(), db.CreateCommentParams{IssueID: issue.ID, Author: "reader", Body: "Original finding"})
-	require.NoError(t, err)
-	_, err = clitest.RunCLICapture(t, env, dir, "--as", "worker", "comment", issue.ShortID, "--refute", target.UID, "--body", "The finding does not reproduce under independent verification.")
-	require.NoError(t, err)
-	comments, err := env.DB.CommentsByIssue(t.Context(), issue.ID)
-	require.NoError(t, err)
-	require.Len(t, comments, 2)
-	var reply db.Comment
-	for _, c := range comments {
-		if c.UID != target.UID {
-			reply = c
-		}
-	}
-	later, _, err := env.DB.CreateComment(t.Context(), db.CreateCommentParams{IssueID: issue.ID, Author: "other-reader", Body: "Later unrelated comment"})
-	require.NoError(t, err)
-	collision := []byte(reply.UID)
-	pos := len(collision) - 7
-	if collision[pos] == '0' {
-		collision[pos] = '1'
-	} else {
-		collision[pos] = '0'
-	}
-	_, err = env.DB.ExecContext(t.Context(), "UPDATE comments SET uid=? WHERE id=?", string(collision), later.ID)
-	require.NoError(t, err)
-	out, err := clitest.RunCLICapture(t, env, dir, "inbox", "--for", "reader")
-	require.NoError(t, err)
-	t.Log(out)
-	require.Contains(t, out, "c:"+strings.ToLower(reply.UID[len(reply.UID)-7:]), "inbox handles must remain unambiguous when later comments collide")
+// A later comment can make a stored handle ambiguous, so the inbox shows the
+// handle that the comment has now.
+func TestInboxShowsTheCurrentHandleOfAComment(t *testing.T) {
+	const uid = "01ARZ3NDEKTSV4RRFFQ69G5FAV"
+	d := newBoundFakeDaemon(t)
+	issue := fakeIssue("aaa1", "Finding", withRequest(notification.Value{From: "worker", Message: "latest: refute c:9g5fav by worker", Kind: "refute", Re: uid}))
+	respondInbox(d, issue)
+	respondShow(d, fakeShow(issue.Issue, func(b *api.ShowIssueResponseBody) {
+		b.Comments = []api.CommentOut{{UID: "01ARZ3NDEKTSV4RRFFQ60G5FAV", Handle: "c:0g5fav"}, {UID: uid, Handle: "c:69g5fav"}}
+	}))
+	assert.Equal(t, "aaa1  Finding\n  from worker: latest: refute c:69g5fav by worker\n", d.Output("inbox", "--for", "reviewer"))
+	assert.Equal(t, uid, d.Request(http.MethodGet, fakeIssuesPath+"/aaa1").Query.Get("thread"))
 }
 
 func TestInboxRefreshFailurePreservesOtherRequests(t *testing.T) {
 	for _, status := range []int{403, 503} {
 		t.Run(fmt.Sprint(status), func(t *testing.T) {
 			const uid = "01ARZ3NDEKTSV4RRFFQ69G5FAV"
-			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			server := clitest.NewMemoryServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				w.Header().Set("Content-Type", "application/json")
 				switch r.URL.Path {
 				case "/api/v1/projects/resolve":

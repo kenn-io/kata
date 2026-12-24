@@ -9,7 +9,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"go.kenn.io/kata/internal/cli/clitest"
+	"go.kenn.io/kata/internal/cli/realdaemon"
 )
 
 const cliLinearProject = "11111111-1111-4111-8111-111111111111"
@@ -37,13 +37,13 @@ func TestLinearSyncCommands(t *testing.T) {
 		}
 		require.NoError(t, json.NewEncoder(w).Encode(cliLinearResponse()))
 	})
-	require.Contains(t, clitest.RunCLI(t, env, dir, "sync", "linear", "enable", "--linear-workspace", cliLinearItem, "--linear-team", cliLinearProject, "--interval", "10m", "--title-prefix=false"), "Linear sync enabled")
-	require.Contains(t, clitest.RunCLI(t, env, dir, "--agent", "sync", "linear", "once"), "OK linear-sync action=once")
-	out := clitest.RunCLI(t, env, dir, "--json", "sync", "linear", "status")
+	require.Contains(t, realdaemon.RunCLI(t, env, dir, "sync", "linear", "enable", "--linear-workspace", cliLinearItem, "--linear-team", cliLinearProject, "--interval", "10m", "--title-prefix=false"), "Linear sync enabled")
+	require.Contains(t, realdaemon.RunCLI(t, env, dir, "--agent", "sync", "linear", "once"), "OK linear-sync action=once")
+	out := realdaemon.RunCLI(t, env, dir, "--json", "sync", "linear", "status")
 	var body map[string]any
 	require.NoError(t, json.Unmarshal([]byte(out), &body))
 	require.Equal(t, "linear", body["binding"].(map[string]any)["provider"])
-	require.Contains(t, clitest.RunCLI(t, env, dir, "sync", "linear", "disable"), "Linear sync disabled")
+	require.Contains(t, realdaemon.RunCLI(t, env, dir, "sync", "linear", "disable"), "Linear sync disabled")
 	for i, a := range []string{"enable", "once", "status", "disable"} {
 		m := "POST"
 		if a == "status" {
@@ -69,13 +69,13 @@ func TestLinearOptionsPresence(t *testing.T) {
 			}
 			require.NoError(t, json.NewEncoder(w).Encode(cliLinearResponse()))
 		})
-		clitest.RunCLI(t, env, dir, append([]string{"sync", "linear", "enable"}, tc.args...)...)
+		realdaemon.RunCLI(t, env, dir, append([]string{"sync", "linear", "enable"}, tc.args...)...)
 	}
 }
 func TestLinearInvalidInputsRejectBeforeDaemon(t *testing.T) {
 	for _, args := range [][]string{{"--linear-workspace", ""}, {"--linear-workspace", "bad/slug"}, {"--linear-project", "bad"}, {"--linear-project", "https://linear.example/project"}, {"--since", "0000-01-01"}, {"--since", "bad"}, {"--interval", "0"}, {"--interval", "bad"}, {"--interval", "1ms"}, {"--token", "secret"}, {"--api-origin", "https://linear.example"}} {
 		env, dir := notionCLIHTTP(t, func(http.ResponseWriter, *http.Request) { t.Error("invalid input reached daemon") })
-		_, _, err := clitest.RunCLIWithErr(t, env, dir, append([]string{"sync", "linear", "enable"}, args...)...)
+		_, _, err := realdaemon.RunCLIWithErr(t, env, dir, append([]string{"sync", "linear", "enable"}, args...)...)
 		require.Error(t, err)
 	}
 }
@@ -91,7 +91,7 @@ func TestLinearStatusModes(t *testing.T) {
 		if mode != "human" {
 			args = append([]string{"--" + mode}, args...)
 		}
-		out := clitest.RunCLI(t, env, dir, args...)
+		out := realdaemon.RunCLI(t, env, dir, args...)
 		require.NotContains(t, out, "token_env")
 		if mode == "json" {
 			var decoded map[string]any

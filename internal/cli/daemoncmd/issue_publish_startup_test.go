@@ -8,6 +8,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/kata/internal/cli/clitest"
+	"go.kenn.io/kata/internal/cli/realdaemon"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/testenv"
 	kataclient "go.kenn.io/kata/pkg/client"
@@ -18,7 +19,7 @@ func TestIssuePublishDaemonStartupAllProviders(t *testing.T) {
 	upstream := testenv.InstallPublicationUpstream(t)
 	_, record := readRuntimeRecordFromStartedDaemon(t, "127.0.0.1:0")
 	env := &testenv.Env{URL: "http://" + record.Address}
-	store := clitest.OpenKataTestDB(t, os.Getenv("KATA_DB"))
+	store := realdaemon.OpenKataTestDB(t, os.Getenv("KATA_DB"))
 	defer func() { _ = store.Close() }()
 	client, err := kataclient.NewWithHTTPClient(env.URL, http.DefaultClient)
 	require.NoError(t, err)

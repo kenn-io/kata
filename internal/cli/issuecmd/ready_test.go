@@ -1,429 +1,147 @@
 package issuecmd
 
 import (
-	"encoding/json"
+	"encoding/json/v2"
+	"fmt"
+	"net/url"
 	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/kata/internal/api"
+	"go.kenn.io/kata/internal/cli"
 	"go.kenn.io/kata/internal/cli/clitest"
+	"go.kenn.io/kata/internal/config"
 )
 
-// TestReady_OutputsShortIDNotNumber pins the JSON wire shape: each ready
-// row carries short_id; the legacy `number` field is gone.
-func TestReady_OutputsShortIDNotNumber(t *testing.T) {
-	env, dir, pid := clitest.SetupCLIWorkspace(t)
-	clitest.CreateIssue(t, env, pid, "first")
-
-	out, err := clitest.RunCmdOutput(t, env, "--workspace", dir, "--json", "ready")
-	require.NoError(t, err)
-	var got struct {
-		Issues []map[string]any `json:"issues"`
+func respondReady(d *clitest.FakeDaemon, issues ...api.IssueOut) {
+	var scoped api.ReadyResponse
+	scoped.Body.Issues = issues
+	d.Respond(fmt.Sprintf("GET /api/v1/projects/%d/ready", fakeProjectID), scoped)
+	var global api.ReadyGlobalResponse
+	for _, issue := range issues {
+		global.Body.Issues = append(global.Body.Issues, api.ReadyGlobalIssueOut{IssueOut: issue, ProjectName: fakeProjectName})
 	}
-	require.NoError(t, json.Unmarshal([]byte(out), &got))
-	require.NotEmpty(t, got.Issues)
-	first := got.Issues[0]
-	_, hasShort := first["short_id"]
-	_, hasNumber := first["number"]
-	assert.True(t, hasShort, "short_id missing from ready row: %v", first)
-	assert.False(t, hasNumber, "number still present in ready row: %v", first)
+	d.Respond("GET /api/v1/ready", global)
 }
 
-func TestReady_FiltersBlocked(t *testing.T) {
-	env, dir, pid := clitest.SetupCLIWorkspace(t)
-	blocker := clitest.CreateIssue(t, env, pid, "blocker")
-	blocked := clitest.CreateIssue(t, env, pid, "blocked")
-	clitest.CreateIssue(t, env, pid, "standalone")
-	clitest.CreateLinkViaHTTP(t, env, pid, blocker, "blocks", blocked)
-
-	out := clitest.RunCLI(t, env, dir, "ready")
-	assert.Contains(t, out, "blocker")
-	assert.Contains(t, out, "standalone")
-	assert.False(t, strings.Contains(out, "blocked"),
-		"blocked is hidden while blocker is open")
+// readyScopes runs a check for one project and for --all. Both print the same
+// rows, except that --all qualifies each issue with its project.
+func readyScopes(t *testing.T, issues []api.IssueOut, check func(t *testing.T, d *clitest.FakeDaemon, prefix string, args ...string)) {
+	t.Run("project", func(t *testing.T) {
+		d := newBoundFakeDaemon(t)
+		respondReady(d, issues...)
+		check(t, d, "", "ready")
+	})
+	t.Run("all", func(t *testing.T) {
+		d := newFakeDaemon(t)
+		respondReady(d, issues...)
+		check(t, d, fakeProjectName+"#", "ready", "--all")
+	})
 }
 
-func TestReady_ExcludesParkedMetadata(t *testing.T) {
-	env, dir, pid := clitest.SetupCLIWorkspace(t)
-	someday := clitest.CreateIssue(t, env, pid, "someday parked")
-	future := clitest.CreateIssue(t, env, pid, "future parked")
-	falseSomeday := clitest.CreateIssue(t, env, pid, "false someday actionable")
-	past := clitest.CreateIssue(t, env, pid, "past scheduled actionable")
-	clitest.RunCLI(t, env, dir, "meta", "set", "--json-value", someday, "someday", "true")
-	clitest.RunCLI(t, env, dir, "meta", "set", future, "scheduled_on", "2100-01-01")
-	clitest.RunCLI(t, env, dir, "meta", "set", "--json-value", falseSomeday, "someday", "false")
-	clitest.RunCLI(t, env, dir, "meta", "set", past, "scheduled_on", "2000-01-01")
-
-	out := clitest.RunCLI(t, env, dir, "ready")
-	assert.NotContains(t, out, "someday parked")
-	assert.NotContains(t, out, "future parked")
-	assert.Contains(t, out, "false someday actionable")
-	assert.Contains(t, out, "past scheduled actionable")
+var readyFixture = []api.IssueOut{
+	fakeIssue("aaa1", "plain work"),
+	fakeIssue("bbb2", "urgent fix", func(i *api.IssueOut) {
+		i.Priority, i.Owner, i.Labels = new(int64(1)), new("worker"), []string{"bug", "epic"}
+	}),
 }
 
-func TestReady_RepeatedLabelFiltersRequireEveryLabel(t *testing.T) {
-	env, dir, pid := clitest.SetupCLIWorkspace(t)
-	alphaOnly := clitest.CreateIssue(t, env, pid, "alpha only")
-	alphaBeta := clitest.CreateIssue(t, env, pid, "alpha beta")
-	clitest.RunCLI(t, env, dir, "label", "add", alphaOnly, "alpha")
-	clitest.RunCLI(t, env, dir, "label", "add", alphaBeta, "alpha")
-	clitest.RunCLI(t, env, dir, "label", "add", alphaBeta, "beta")
-
-	out := clitest.RunCLI(t, env, dir, "ready", "--label", "alpha", "--label", "beta")
-	assert.Contains(t, out, "alpha beta")
-	assert.NotContains(t, out, "alpha only")
+func TestReadyHumanOutput(t *testing.T) {
+	readyScopes(t, readyFixture, func(t *testing.T, d *clitest.FakeDaemon, prefix string, args ...string) {
+		rows := "○ " + prefix + "aaa1        plain work (-)\n" +
+			"○ " + prefix + "bbb2  • P1  [epic] [bug] urgent fix (worker)\n"
+		footer := func(summary string) string {
+			return "\n" + strings.Repeat("─", 50) + "\n" + summary + "\n\nStatus: ○ open\n"
+		}
+		assert.Equal(t, rows+footer("Ready: 2 issues with no active blockers"), d.Output(args...))
+		assert.Equal(t, rows+footer("Ready: 2 issues with no active blockers"), d.Output(append(args, "--limit", "10")...))
+		// A full page may leave out rows, so the summary must not read as a total.
+		assert.Equal(t, rows+footer("Showing: 2 ready issues with no active blockers"), d.Output(append(args, "--limit", "2")...))
+		assert.Equal(t, rows, d.Output(append([]string{"--quiet"}, args...)...))
+	})
 }
 
-func TestReady_RepeatedNoLabelFiltersExcludeEveryLabel(t *testing.T) {
-	env, dir, pid := clitest.SetupCLIWorkspace(t)
-	alpha := clitest.CreateIssue(t, env, pid, "alpha candidate")
-	beta := clitest.CreateIssue(t, env, pid, "beta candidate")
-	clitest.CreateIssue(t, env, pid, "plain candidate")
-	clitest.RunCLI(t, env, dir, "label", "add", alpha, "alpha")
-	clitest.RunCLI(t, env, dir, "label", "add", beta, "beta")
-
-	out := clitest.RunCLI(t, env, dir, "ready", "--no-label", "alpha", "--no-label", "beta")
-	assert.Contains(t, out, "plain candidate")
-	assert.NotContains(t, out, "alpha candidate")
-	assert.NotContains(t, out, "beta candidate")
+func TestReadyPrintsNoFooterWithoutRows(t *testing.T) {
+	readyScopes(t, nil, func(t *testing.T, d *clitest.FakeDaemon, _ string, args ...string) {
+		assert.NotContains(t, d.Output(args...), "Ready:")
+	})
 }
 
-func TestReady_AgentOutputRowsOmitAbsentOwner(t *testing.T) {
-	env, dir, pid := clitest.SetupCLIWorkspace(t)
-	clitest.CreateIssue(t, env, pid, "ready unowned")
-
-	out := clitest.RunCLI(t, env, dir, "--agent", "ready")
-
-	assert.Contains(t, out, "OK ready count=1\n")
-	assert.Contains(t, out, `title="ready unowned"`)
-	assert.NotContains(t, out, "owner=")
+// The order of agent fields is part of the documented output, and an absent
+// field is left out.
+func TestReadyAgentOutput(t *testing.T) {
+	readyScopes(t, readyFixture, func(t *testing.T, d *clitest.FakeDaemon, prefix string, args ...string) {
+		assert.Equal(t, "OK ready count=2\n"+
+			"- issue="+prefix+`aaa1 title="plain work"`+"\n"+
+			"- issue="+prefix+`bbb2 priority=1 owner=worker title="urgent fix" labels=bug,epic`+"\n",
+			d.Output(append([]string{"--agent"}, args...)...))
+	})
 }
 
-// TestReady_AgentAllEmitsKVRows pins the agent-mode contract for the global
-// path: `--agent ready --all` emits the structured `OK ready count=N` header
-// plus one kv row per issue whose issue field is the qualified
-// "<project>#<short_id>" ref — never the human glyph rows.
-func TestReady_AgentAllEmitsKVRows(t *testing.T) {
-	env, _, pid := clitest.SetupCLIWorkspace(t)
-	sid := clitest.CreateIssue(t, env, pid, "agent all row")
-
-	out, err := clitest.RunCmdOutput(t, env, "--agent", "ready", "--all")
-	require.NoError(t, err)
-
-	assert.Contains(t, out, "OK ready count=1\n")
-	assert.Contains(t, out, "- issue=kata#"+sid)
-	assert.Contains(t, out, `title="agent all row"`)
-	assert.NotContains(t, out, "○ ", "agent mode must not emit human glyph rows")
-	assert.NotContains(t, out, "Ready:", "agent mode must not emit the human footer")
+func TestReadyJSONPassesTheRowsThrough(t *testing.T) {
+	readyScopes(t, readyFixture, func(t *testing.T, d *clitest.FakeDaemon, prefix string, args ...string) {
+		var got struct {
+			Issues []map[string]any `json:"issues"`
+		}
+		require.NoError(t, json.Unmarshal([]byte(d.Output(append([]string{"--json"}, args...)...)), &got))
+		require.Len(t, got.Issues, 2)
+		assert.Equal(t, "aaa1", got.Issues[0]["short_id"])
+		assert.NotContains(t, got.Issues[0], "number")
+		if prefix != "" {
+			assert.Equal(t, fakeProjectName, got.Issues[0]["project_name"])
+		}
+	})
 }
 
-// TestReady_AgentAllRowCarriesPriorityAndOmitsAbsentOwner pins the field set
-// on --all agent rows: priority is rendered when set, owner is omitted when
-// absent (same optional-field idiom as the project-scoped agent path).
-func TestReady_AgentAllRowCarriesPriorityAndOmitsAbsentOwner(t *testing.T) {
-	env, _, pid := clitest.SetupCLIWorkspace(t)
-	clitest.PostJSON[map[string]any](t, env.URL+"/api/v1/projects/"+clitest.Itoa(pid)+"/issues",
-		map[string]any{"actor": "tester", "title": "urgent fix", "priority": int64(1)})
-
-	out, err := clitest.RunCmdOutput(t, env, "--agent", "ready", "--all")
-	require.NoError(t, err)
-
-	assert.Contains(t, out, "priority=1")
-	assert.NotContains(t, out, "owner=")
-}
-
-// TestReady_AgentRowEmitsLabels pins that ready agent rows carry a
-// labels= field when the issue has labels. Per the agent stability
-// contract (docs/reference/agent-output.md) field order is part of the
-// contract and new fields append to the line, so labels goes AFTER the
-// pre-existing issue/priority/owner/title fields.
-func TestReady_AgentRowEmitsLabels(t *testing.T) {
-	env, dir, pid := clitest.SetupCLIWorkspace(t)
-	ref := clitest.CreateIssue(t, env, pid, "labeled ready")
-	clitest.RunCLI(t, env, dir, "label", "add", ref, "bug")
-	clitest.RunCLI(t, env, dir, "label", "add", ref, "epic")
-
-	out := clitest.RunCLI(t, env, dir, "--agent", "ready")
-
-	assert.Contains(t, out,
-		`- issue=`+ref+` title="labeled ready" labels=bug,epic`,
-		"labels append after the existing fields, order-stable")
-}
-
-// TestReady_AgentAllRowEmitsLabels pins the same appended labels= field
-// on the --all agent path.
-func TestReady_AgentAllRowEmitsLabels(t *testing.T) {
-	env, dir, pid := clitest.SetupCLIWorkspace(t)
-	ref := clitest.CreateIssue(t, env, pid, "labeled global ready")
-	clitest.RunCLI(t, env, dir, "label", "add", ref, "epic")
-
-	out, err := clitest.RunCmdOutput(t, env, "--agent", "ready", "--all")
-	require.NoError(t, err)
-
-	assert.Contains(t, out,
-		`- issue=kata#`+ref+` title="labeled global ready" labels=epic`,
-		"labels append after the existing fields, order-stable")
-}
-
-func TestReady_UnownedAndOwnerMutualExclusion(t *testing.T) {
-	env, dir := clitest.SetupCLIEnv(t)
-	clitest.ResetFlags(t)
-	_, err := clitest.RunCLICapture(t, env, dir, "ready", "--unowned", "--owner", "alice")
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "mutually exclusive")
-}
-
-func TestReady_AllFlagListsAcrossProjects(t *testing.T) {
-	env, _, pid := clitest.SetupCLIWorkspace(t)
-	clitest.CreateIssue(t, env, pid, "in-bound-project")
-
-	out, err := clitest.RunCmdOutput(t, env, "ready", "--all")
-	require.NoError(t, err)
-	// Text rows must use the qualified short-ref form: "<project>#<short_id>".
-	// We don't pin the project name (depends on SetupCLIWorkspace), but the
-	// "#" separator is the contract.
-	assert.Contains(t, out, "#",
-		"--all output uses qualified refs (project#short_id), got: %q", out)
-}
-
-func TestReady_AllFlagJSONIncludesProjectName(t *testing.T) {
-	env, _, pid := clitest.SetupCLIWorkspace(t)
-	clitest.CreateIssue(t, env, pid, "first")
-
-	out, err := clitest.RunCmdOutput(t, env, "--json", "ready", "--all")
-	require.NoError(t, err)
-	var got struct {
-		Issues []map[string]any `json:"issues"`
+func TestReadySendsEveryFilter(t *testing.T) {
+	for _, tc := range []struct {
+		args []string
+		want url.Values
+	}{
+		{nil, url.Values{}},
+		{[]string{"--limit", "3", "--unowned"}, url.Values{"limit": {"3"}, "unowned": {"true"}}},
+		{[]string{"--owner", "worker", "--sort", "priority"}, url.Values{"owner": {"worker"}, "sort": {"priority"}}},
+		{[]string{"--label", "alpha", "--label", "beta", "--no-label", "delta", "--no-label", "gamma"}, url.Values{"label": {"alpha", "beta"}, "exclude_label": {"delta", "gamma"}}},
+	} {
+		t.Run(strings.Join(tc.args, " "), func(t *testing.T) {
+			readyScopes(t, nil, func(t *testing.T, d *clitest.FakeDaemon, prefix string, args ...string) {
+				d.Output(append(args, tc.args...)...)
+				path := fmt.Sprintf("/api/v1/projects/%d/ready", fakeProjectID)
+				if prefix != "" {
+					path = "/api/v1/ready"
+				}
+				assert.Equal(t, tc.want, d.Request("GET", path).Query)
+			})
+		})
 	}
-	require.NoError(t, json.Unmarshal([]byte(out), &got))
-	require.NotEmpty(t, got.Issues)
-	first := got.Issues[0]
-	_, hasProject := first["project_name"]
-	assert.True(t, hasProject, "project_name missing from --all JSON row: %v", first)
 }
 
-func TestReady_AllAndProjectAreMutuallyExclusive(t *testing.T) {
-	env, dir, _ := clitest.SetupCLIWorkspace(t)
-
-	_, err := clitest.RunCmdOutput(t, env, "--workspace", dir,
-		"--project", "anything", "ready", "--all")
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "mutually exclusive")
+// An agent in a bound folder can still ask for every project. The fake daemon
+// fails the test if the command looks up the project of the folder.
+func TestReadyAllIgnoresTheBoundProject(t *testing.T) {
+	d := newFakeDaemon(t)
+	require.NoError(t, config.WriteProjectConfig(d.Dir, fakeProjectName))
+	respondReady(d, readyFixture...)
+	assert.Contains(t, d.Output("ready", "--all"), "example-project#aaa1")
 }
 
-// TestReady_AllFromBoundDirSkipsLocalProject pins that --all does not require
-// (or use) the local .kata.toml project context: an agent in a bound workspace
-// can still get the global view.
-func TestReady_AllFromBoundDirSkipsLocalProject(t *testing.T) {
-	env, dir, pid := clitest.SetupCLIWorkspace(t)
-	clitest.CreateIssue(t, env, pid, "from-bound-project")
-
-	t.Chdir(dir)
-	out, err := clitest.RunCmdOutput(t, env, "ready", "--all")
-	require.NoError(t, err)
-	assert.Contains(t, out, "#",
-		"--all from bound dir still emits qualified refs, got: %q", out)
-}
-
-// TestReady_AllRejectsFilterFlags pins that --all errors out when combined
-// with per-project filter flags rather than silently dropping them: the
-// global ready endpoint does not apply --unowned / --owner / --label /
-// --no-label, so accepting those alongside --all would return misleading
-// (unfiltered) results.
-// TestReady_HumanRowUsesGlyphLayout pins that the project-scoped human
-// path renders through the shared row renderer: open glyph + title.
-func TestReady_HumanRowUsesGlyphLayout(t *testing.T) {
-	env, dir, pid := clitest.SetupCLIWorkspace(t)
-	clitest.CreateIssue(t, env, pid, "alpha")
-
-	out := clitest.RunCLI(t, env, dir, "ready")
-
-	assert.Contains(t, out, "○ ", "expected open glyph prefix in human ready output")
-	assert.Contains(t, out, "alpha")
-}
-
-// TestReady_HumanRowRendersPriorityChip pins that a ready issue with a
-// priority renders the "• P<n>" chip in project-scoped human output.
-func TestReady_HumanRowRendersPriorityChip(t *testing.T) {
-	env, dir, pid := clitest.SetupCLIWorkspace(t)
-	clitest.PostJSON[map[string]any](t, env.URL+"/api/v1/projects/"+clitest.Itoa(pid)+"/issues",
-		map[string]any{"actor": "tester", "title": "urgent fix", "priority": int64(1)})
-
-	out := clitest.RunCLI(t, env, dir, "ready")
-
-	assert.Contains(t, out, "• P1")
-}
-
-// TestReady_HumanRowRendersLabelChips pins that a labeled ready issue
-// renders the well-known "[epic] " / "[bug] " chips in project-scoped
-// human output, now that the ready payload carries labels.
-func TestReady_HumanRowRendersLabelChips(t *testing.T) {
-	env, dir, pid := clitest.SetupCLIWorkspace(t)
-	ref := clitest.CreateIssue(t, env, pid, "broken thing")
-	clitest.RunCLI(t, env, dir, "label", "add", ref, "bug")
-
-	out := clitest.RunCLI(t, env, dir, "ready")
-
-	assert.Contains(t, out, "[bug] ")
-}
-
-// TestReady_AllHumanRowRendersLabelChips pins the same label-chip
-// rendering on the --all (global) human path.
-func TestReady_AllHumanRowRendersLabelChips(t *testing.T) {
-	env, dir, pid := clitest.SetupCLIWorkspace(t)
-	ref := clitest.CreateIssue(t, env, pid, "big effort")
-	clitest.RunCLI(t, env, dir, "label", "add", ref, "epic")
-
-	out, err := clitest.RunCmdOutput(t, env, "ready", "--all")
-	require.NoError(t, err)
-
-	assert.Contains(t, out, "[epic] ")
-}
-
-// TestReady_HumanFooterShowsSummaryAndLegend pins the ready footer: rule,
-// "Ready: N issues with no active blockers" summary, and the
-// "Status: ○ open" legend (no "● blocked" clause since ready results are
-// by definition unblocked).
-func TestReady_HumanFooterShowsSummaryAndLegend(t *testing.T) {
-	env, dir, pid := clitest.SetupCLIWorkspace(t)
-	clitest.CreateIssue(t, env, pid, "alpha")
-
-	out := clitest.RunCLI(t, env, dir, "ready")
-
-	assert.Contains(t, out, "Ready: 1 issue with no active blockers")
-	assert.Contains(t, out, "Status: ○ open")
-	assert.NotContains(t, out, "● blocked")
-}
-
-// TestReady_HumanFooterAbsentUnderQuiet pins that --quiet suppresses the
-// ready footer even when rows were printed.
-func TestReady_HumanFooterAbsentUnderQuiet(t *testing.T) {
-	env, dir, pid := clitest.SetupCLIWorkspace(t)
-	clitest.CreateIssue(t, env, pid, "alpha")
-
-	out := clitest.RunCLI(t, env, dir, "--quiet", "ready")
-
-	assert.NotContains(t, out, "Ready:")
-	assert.NotContains(t, out, "Status: ○ open")
-}
-
-// TestReady_HumanFooterAbsentOnZeroRows pins that an empty ready result
-// prints no footer at all.
-func TestReady_HumanFooterAbsentOnZeroRows(t *testing.T) {
-	env, dir, _ := clitest.SetupCLIWorkspace(t)
-
-	out := clitest.RunCLI(t, env, dir, "ready")
-
-	assert.NotContains(t, out, "Ready:")
-}
-
-// TestReady_HumanFooterShowsShowingWhenTruncated pins that when the
-// returned page is exactly --limit rows, the scoped ready footer swaps
-// "Ready:" for "Showing:" so the summary doesn't misread as a full count
-// of ready issues.
-func TestReady_HumanFooterShowsShowingWhenTruncated(t *testing.T) {
-	env, dir, pid := clitest.SetupCLIWorkspace(t)
-	for _, title := range []string{"alpha", "beta", "gamma"} {
-		clitest.CreateIssue(t, env, pid, title)
+func TestReadyRejectsConflictingFlags(t *testing.T) {
+	for _, tc := range []struct {
+		args []string
+		want string
+		exit int
+	}{
+		{[]string{"ready", "--unowned", "--owner", "worker"}, "--unowned and --owner are mutually exclusive", cli.ExitValidation},
+		{[]string{"ready", "--all", "--project", "example-project"}, "--all is mutually exclusive with --project and --workspace", cli.ExitUsage},
+		{[]string{"ready", "--all", "--workspace", "."}, "--all is mutually exclusive with --project and --workspace", cli.ExitUsage},
+		{[]string{"ready", "--limit", "-1"}, "--limit must be non-negative", cli.ExitValidation},
+	} {
+		t.Run(strings.Join(tc.args, " "), func(t *testing.T) {
+			_, _, err := clitest.NewFakeDaemon(t).Run(tc.args...)
+			assert.Equal(t, tc.want, clitest.RequireCLIError(t, err, tc.exit).Message)
+		})
 	}
-
-	out := clitest.RunCLI(t, env, dir, "ready", "--limit", "2")
-
-	assert.Contains(t, out, "Showing: 2 ready issues with no active blockers")
-	assert.NotContains(t, out, "Ready:")
-}
-
-// TestReady_HumanFooterShowsReadyWhenNotTruncated pins the non-truncated
-// counterpart: when all ready rows fit under --limit, the footer keeps
-// the "Ready:" wording.
-func TestReady_HumanFooterShowsReadyWhenNotTruncated(t *testing.T) {
-	env, dir, pid := clitest.SetupCLIWorkspace(t)
-	for _, title := range []string{"alpha", "beta"} {
-		clitest.CreateIssue(t, env, pid, title)
-	}
-
-	out := clitest.RunCLI(t, env, dir, "ready", "--limit", "10")
-
-	assert.Contains(t, out, "Ready: 2 issues with no active blockers")
-	assert.NotContains(t, out, "Showing:")
-}
-
-// TestReady_AllHumanFooterShowsShowingWhenTruncated pins the --all path's
-// truncation wording, mirroring the scoped-project case above.
-func TestReady_AllHumanFooterShowsShowingWhenTruncated(t *testing.T) {
-	env, _, pid := clitest.SetupCLIWorkspace(t)
-	for _, title := range []string{"alpha", "beta", "gamma"} {
-		clitest.CreateIssue(t, env, pid, title)
-	}
-
-	out, err := clitest.RunCmdOutput(t, env, "ready", "--all", "--limit", "2")
-	require.NoError(t, err)
-
-	assert.Contains(t, out, "Showing: 2 ready issues with no active blockers")
-	assert.NotContains(t, out, "Ready:")
-}
-
-// TestReady_AllHumanRowUsesGlyphLayoutAndQualifiedID pins that the --all
-// human path renders through the shared row renderer with the qualified
-// "project#short_id" id and the open glyph.
-func TestReady_AllHumanRowUsesGlyphLayoutAndQualifiedID(t *testing.T) {
-	env, _, pid := clitest.SetupCLIWorkspace(t)
-	clitest.CreateIssue(t, env, pid, "alpha")
-
-	out, err := clitest.RunCmdOutput(t, env, "ready", "--all")
-	require.NoError(t, err)
-
-	assert.Contains(t, out, "○ ", "expected open glyph prefix in --all human ready output")
-	assert.Contains(t, out, "#")
-	assert.Contains(t, out, "alpha")
-}
-
-// TestReady_AllHumanRowRendersPriorityChip pins that --all human output
-// renders the priority chip for a ready issue created with a priority.
-func TestReady_AllHumanRowRendersPriorityChip(t *testing.T) {
-	env, _, pid := clitest.SetupCLIWorkspace(t)
-	clitest.PostJSON[map[string]any](t, env.URL+"/api/v1/projects/"+clitest.Itoa(pid)+"/issues",
-		map[string]any{"actor": "tester", "title": "urgent fix", "priority": int64(1)})
-
-	out, err := clitest.RunCmdOutput(t, env, "ready", "--all")
-	require.NoError(t, err)
-
-	assert.Contains(t, out, "• P1")
-}
-
-// TestReady_AllHumanFooterShowsSummaryAndLegend pins the --all footer.
-func TestReady_AllHumanFooterShowsSummaryAndLegend(t *testing.T) {
-	env, _, pid := clitest.SetupCLIWorkspace(t)
-	clitest.CreateIssue(t, env, pid, "alpha")
-
-	out, err := clitest.RunCmdOutput(t, env, "ready", "--all")
-	require.NoError(t, err)
-
-	assert.Contains(t, out, "Ready: 1 issue with no active blockers")
-	assert.Contains(t, out, "Status: ○ open")
-}
-
-func TestReady_AllAcceptsFilterFlags(t *testing.T) {
-	// --all composes with the scoped filters: cross-project queue views like
-	// "every unowned issue labeled X anywhere" are the point of the flag.
-	env, _, pid := clitest.SetupCLIWorkspace(t)
-	clitest.CreateIssue(t, env, pid, "alpha")
-
-	out, err := clitest.RunCmdOutput(t, env, "ready", "--all", "--unowned")
-	require.NoError(t, err)
-	assert.Contains(t, out, "alpha")
-
-	out, err = clitest.RunCmdOutput(t, env, "ready", "--all", "--label", "no-such-label")
-	require.NoError(t, err)
-	assert.NotContains(t, out, "alpha")
-
-	out, err = clitest.RunCmdOutput(t, env, "ready", "--all", "--no-label", "no-such-label")
-	require.NoError(t, err)
-	assert.Contains(t, out, "alpha")
-
-	out, err = clitest.RunCmdOutput(t, env, "ready", "--all", "--owner", "somebody-else")
-	require.NoError(t, err)
-	assert.NotContains(t, out, "alpha")
 }

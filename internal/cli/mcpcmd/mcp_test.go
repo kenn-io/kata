@@ -24,6 +24,7 @@ import (
 
 	"go.kenn.io/kata/internal/cli"
 	"go.kenn.io/kata/internal/cli/clitest"
+	"go.kenn.io/kata/internal/cli/realdaemon"
 	internalclient "go.kenn.io/kata/internal/client"
 	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/version"
@@ -137,7 +138,7 @@ func TestMCPServePublishesTaskToolsInFirstCatalog(t *testing.T) {
 	clitest.SetupKataEnv(t)
 	t.Setenv("KATA_AUTHOR", "example-agent")
 	daemon := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if !clitest.ServeMCPTestHealth(w, r) {
+		if !realdaemon.ServeMCPTestHealth(w, r) {
 			http.NotFound(w, r)
 		}
 	}))
@@ -175,7 +176,7 @@ func TestMCPServeHTTPServesStreamableEndpointAndHealth(t *testing.T) {
 	clitest.SetupKataEnv(t)
 	t.Setenv("KATA_AUTHOR", "example-agent")
 	daemon := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
-		if clitest.ServeMCPTestHealth(writer, request) {
+		if realdaemon.ServeMCPTestHealth(writer, request) {
 			return
 		}
 		http.NotFound(writer, request)
@@ -207,7 +208,7 @@ func TestMCPServeHTTPBearerProtectsMCPButNotHealth(t *testing.T) {
 	t.Setenv("KATA_AUTHOR", "example-agent")
 	t.Setenv("KATA_MCP_TEST_TOKEN", "test-mcp-token")
 	daemon := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
-		if clitest.ServeMCPTestHealth(writer, request) {
+		if realdaemon.ServeMCPTestHealth(writer, request) {
 			return
 		}
 		http.NotFound(writer, request)
@@ -244,7 +245,7 @@ func TestMCPServeHTTPPerRequestProtocolListsTools(t *testing.T) {
 	clitest.SetupKataEnv(t)
 	t.Setenv("KATA_AUTHOR", "example-agent")
 	daemon := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
-		if clitest.ServeMCPTestHealth(writer, request) {
+		if realdaemon.ServeMCPTestHealth(writer, request) {
 			return
 		}
 		http.NotFound(writer, request)
@@ -281,7 +282,7 @@ func TestMCPServeHTTPCrossOriginBrowserMutationRejected(t *testing.T) {
 	clitest.SetupKataEnv(t)
 	t.Setenv("KATA_AUTHOR", "example-agent")
 	daemon := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
-		if clitest.ServeMCPTestHealth(writer, request) {
+		if realdaemon.ServeMCPTestHealth(writer, request) {
 			return
 		}
 		http.NotFound(writer, request)
@@ -306,7 +307,7 @@ func TestMCPServeHTTPLocalhostProtectionRejectsForeignHost(t *testing.T) {
 	clitest.SetupKataEnv(t)
 	t.Setenv("KATA_AUTHOR", "example-agent")
 	daemon := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
-		if clitest.ServeMCPTestHealth(writer, request) {
+		if realdaemon.ServeMCPTestHealth(writer, request) {
 			return
 		}
 		http.NotFound(writer, request)
@@ -328,7 +329,7 @@ func TestMCPServeHTTPRejectsLoopbackHostThatDoesNotMatchConfiguredAuthority(t *t
 	clitest.SetupKataEnv(t)
 	t.Setenv("KATA_AUTHOR", "example-agent")
 	daemon := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
-		if clitest.ServeMCPTestHealth(writer, request) {
+		if realdaemon.ServeMCPTestHealth(writer, request) {
 			return
 		}
 		http.NotFound(writer, request)
@@ -477,7 +478,7 @@ func TestMCPServeAllProjectsServesDaemonWideScope(t *testing.T) {
 	t.Setenv("KATA_AUTHOR", "example-agent")
 	var requests int
 	daemon := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
-		if clitest.ServeMCPTestHealth(writer, request) {
+		if realdaemon.ServeMCPTestHealth(writer, request) {
 			return
 		}
 		requests++
@@ -600,7 +601,7 @@ func TestMCPServeDefaultRequiresWorkspaceBinding(t *testing.T) {
 	t.Setenv("KATA_AUTHOR", "example-agent")
 	t.Chdir(t.TempDir())
 	daemon := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
-		if clitest.ServeMCPTestHealth(writer, request) {
+		if realdaemon.ServeMCPTestHealth(writer, request) {
 			return
 		}
 		http.NotFound(writer, request)
@@ -619,11 +620,11 @@ func TestMCPServeDefaultRequiresWorkspaceBinding(t *testing.T) {
 
 func TestMCPStorageRootRejectsExplicitLocalProfileBeforeStorageSetup(t *testing.T) {
 	home := clitest.SetupKataEnv(t)
-	currentDB := clitest.OpenKataTestDB(t, filepath.Join(home, "kata.db"))
+	currentDB := realdaemon.OpenKataTestDB(t, filepath.Join(home, "kata.db"))
 	require.NoError(t, currentDB.Close())
 
 	profileHome := t.TempDir()
-	profileDB := clitest.OpenKataTestDB(t, filepath.Join(profileHome, "kata.db"))
+	profileDB := realdaemon.OpenKataTestDB(t, filepath.Join(profileHome, "kata.db"))
 	profileUID := profileDB.InstanceUID()
 	require.NoError(t, profileDB.Close())
 	require.NoError(t, os.WriteFile(filepath.Join(home, "config.toml"), []byte(fmt.Sprintf(`[[daemon]]
@@ -636,7 +637,7 @@ instance_uid = %q
 	t.Chdir(t.TempDir())
 
 	storageRoot := t.TempDir()
-	_, err := clitest.RunCmdOutput(t, nil,
+	_, err := realdaemon.RunCmdOutput(t, nil,
 		"--daemon", "work", "mcp", "serve", "--all",
 		"--storage-root", storageRoot, "--runtime-dir", t.TempDir())
 	ce := clitest.RequireCLIError(t, err, cli.ExitValidation)
@@ -669,7 +670,7 @@ func TestMCPServeSyncOutlivesHandshakeTimeout(t *testing.T) {
 	t.Cleanup(func() { cli.SSEHandshakeTimeout = savedHandshake })
 	workspace := t.TempDir()
 	daemon := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
-		if clitest.ServeMCPTestHealth(writer, request) {
+		if realdaemon.ServeMCPTestHealth(writer, request) {
 			return
 		}
 		switch request.URL.Path {
@@ -747,7 +748,7 @@ func TestMCPServeEventWaitOutlivesDefaultClientTimeout(t *testing.T) {
 	workspace := t.TempDir()
 	var streamOpened, streamCanceled atomic.Bool
 	daemon := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
-		if clitest.ServeMCPTestHealth(writer, request) {
+		if realdaemon.ServeMCPTestHealth(writer, request) {
 			return
 		}
 		switch request.URL.Path {
@@ -841,7 +842,7 @@ func TestMCPServeOrdinaryRequestsUseDefaultClientTimeout(t *testing.T) {
 	t.Setenv("KATA_HTTP_TIMEOUT", "100ms")
 	var requestCanceled atomic.Bool
 	daemon := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
-		if clitest.ServeMCPTestHealth(writer, request) {
+		if realdaemon.ServeMCPTestHealth(writer, request) {
 			return
 		}
 		if request.URL.Path != "/api/v1/instance" {
@@ -897,7 +898,7 @@ func TestMCPServeBindsProjectAndUsesStdoutOnlyForProtocol(t *testing.T) {
 	var resolved bool
 	var cataloged bool
 	daemon := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
-		if clitest.ServeMCPTestHealth(writer, request) {
+		if realdaemon.ServeMCPTestHealth(writer, request) {
 			return
 		}
 		writer.Header().Set("Content-Type", "application/json")

@@ -19,6 +19,7 @@ import (
 
 	"go.kenn.io/kata/internal/cli"
 	"go.kenn.io/kata/internal/cli/clitest"
+	"go.kenn.io/kata/internal/cli/realdaemon"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/testenv"
 )
@@ -26,7 +27,7 @@ import (
 func TestTokensCreateCommand_PrintsPlaintextOnce(t *testing.T) {
 	env := testenv.New(t, testenv.WithAuthToken("bootstrap-token"), testenv.WithRequireTokenIdentity())
 
-	out := clitest.RequireCmdOutput(t, env, "tokens", "create", "--actor", "wesm", "--name", "laptop")
+	out := realdaemon.RequireCmdOutput(t, env, "tokens", "create", "--actor", "wesm", "--name", "laptop")
 
 	assert.Contains(t, out, "created token id=")
 	assert.Contains(t, out, "actor=wesm")
@@ -47,7 +48,7 @@ func TestTokensCreateCommand_PrintsPlaintextOnce(t *testing.T) {
 func TestTokensCreateCommand_QuietSuppressesAdvisoryText(t *testing.T) {
 	env := testenv.New(t, testenv.WithAuthToken("bootstrap-token"), testenv.WithRequireTokenIdentity())
 
-	out := clitest.RequireCmdOutput(t, env, "--quiet", "tokens", "create", "--actor", "wesm")
+	out := realdaemon.RequireCmdOutput(t, env, "--quiet", "tokens", "create", "--actor", "wesm")
 
 	assert.NotContains(t, out, "Copy this token now")
 	assert.NotContains(t, out, "Store it")
@@ -58,7 +59,7 @@ func TestTokensCreateCommand_QuietSuppressesAdvisoryText(t *testing.T) {
 func TestTokensCreateCommand_ExplainsIdentityModeBeforeMinting(t *testing.T) {
 	env := testenv.New(t, testenv.WithAuthToken("bootstrap-token"))
 
-	_, err := clitest.RunCmdOutput(t, env, "tokens", "create", "--actor", "wesm")
+	_, err := realdaemon.RunCmdOutput(t, env, "tokens", "create", "--actor", "wesm")
 	cliErr := clitest.RequireCLIError(t, err, cli.ExitConflict)
 	assert.Equal(t, "token_identity_mode_required", cliErr.Code)
 	assert.Contains(t, cliErr.Message, "require_token_identity")
@@ -79,7 +80,7 @@ func TestTokensCreateCommand_WritesScopedTokenToOwnerOnlyFile(t *testing.T) {
 	require.NoError(t, err)
 	tokenFile := clitest.PrivateTokenFilePath(t)
 
-	out := clitest.RequireCmdOutput(t, env, "tokens", "create",
+	out := realdaemon.RequireCmdOutput(t, env, "tokens", "create",
 		"--issue", project.Name+"#"+root.ShortID,
 		"--actor", "worker-a",
 		"--name", "remote-worktree",
@@ -110,7 +111,7 @@ func TestTokensCreateCommand_WritesScopedTokenToOwnerOnlyFile(t *testing.T) {
 	assert.Equal(t, root.UID, resolved.Scope.RootIssueUID)
 	require.NotNil(t, resolved.ExpiresAt)
 
-	listed := clitest.RequireCmdOutput(t, env, "--agent", "tokens", "list")
+	listed := realdaemon.RequireCmdOutput(t, env, "--agent", "tokens", "list")
 	assert.Contains(t, listed, "scope=issue_subtree")
 	assert.Contains(t, listed, "project_uid="+project.UID)
 	assert.Contains(t, listed, "root_issue_uid="+root.UID)
@@ -135,7 +136,7 @@ func TestTokensCreateCommand_ScopedOutputNeverContainsPlaintext(t *testing.T) {
 			require.NoError(t, err)
 			tokenFile := clitest.PrivateTokenFilePath(t)
 
-			out := clitest.RequireCmdOutput(t, env, mode.arg, "tokens", "create",
+			out := realdaemon.RequireCmdOutput(t, env, mode.arg, "tokens", "create",
 				"--issue", project.Name+"#"+root.ShortID,
 				"--actor", "worker-a",
 				"--expires-in", "1h",
@@ -174,7 +175,7 @@ func TestTokensCreateCommand_ReservesScopedTokenFileBeforeMinting(t *testing.T) 
 	tokenFile := clitest.PrivateTokenFilePath(t)
 	require.NoError(t, os.WriteFile(tokenFile, []byte("keep-me"), 0o600))
 
-	_, err = clitest.RunCmdOutput(t, env, "tokens", "create",
+	_, err = realdaemon.RunCmdOutput(t, env, "tokens", "create",
 		"--issue", project.Name+"#"+root.ShortID,
 		"--actor", "worker-a",
 		"--expires-in", "1h",
@@ -202,7 +203,7 @@ func TestTokensCreateCommand_RequiresCompleteScopedArguments(t *testing.T) {
 		{"tokens", "create", "--actor", "worker-a", "--issue", "example-project#abc4", "--expires-in", "1ns", "--token-file", tokenFile},
 		{"tokens", "create", "--actor", "worker-a", "--issue", "example-project#abc4", "--expires-in", "2562048h", "--token-file", tokenFile},
 	} {
-		_, err := clitest.RunCmdOutput(t, env, args...)
+		_, err := realdaemon.RunCmdOutput(t, env, args...)
 		require.Error(t, err)
 	}
 
@@ -223,7 +224,7 @@ func TestTokensCreateCommand_RejectsConflictingExplicitProject(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	_, err = clitest.RunCmdOutput(t, env,
+	_, err = realdaemon.RunCmdOutput(t, env,
 		"--project", "other-project",
 		"tokens", "create",
 		"--issue", project.Name+"#"+root.ShortID,
@@ -256,7 +257,7 @@ func TestTokensCreateCommand_RejectsSymlinkTokenFileWithoutTouchingTarget(t *tes
 	tokenFile := filepath.Join(dir, "worker.token")
 	require.NoError(t, os.Symlink(victim, tokenFile))
 
-	_, err = clitest.RunCmdOutput(t, env, "tokens", "create",
+	_, err = realdaemon.RunCmdOutput(t, env, "tokens", "create",
 		"--issue", project.Name+"#"+root.ShortID,
 		"--actor", "worker-a",
 		"--expires-in", "1h",
@@ -288,7 +289,7 @@ func TestTokensCreateCommand_RejectsNonPrivateTokenDirectoryBeforeMinting(t *tes
 	require.NoError(t, os.Chmod(dir, 0o755)) //nolint:gosec // Deliberately tests rejecting a public directory.
 	tokenFile := filepath.Join(dir, "worker.token")
 
-	_, err = clitest.RunCmdOutput(t, env, "tokens", "create",
+	_, err = realdaemon.RunCmdOutput(t, env, "tokens", "create",
 		"--issue", project.Name+"#"+root.ShortID,
 		"--actor", "worker-a",
 		"--expires-in", "1h",
@@ -316,7 +317,7 @@ func TestTokensCreateCommand_RejectsUnsupportedServerBeforeMinting(t *testing.T)
 	env := &testenv.Env{URL: server.URL}
 	tokenFile := clitest.PrivateTokenFilePath(t)
 
-	_, err := clitest.RunCmdOutput(t, env, "tokens", "create",
+	_, err := realdaemon.RunCmdOutput(t, env, "tokens", "create",
 		"--issue", "example-project#abc4",
 		"--actor", "worker-a",
 		"--expires-in", "1h",
@@ -347,7 +348,7 @@ func TestTokensCreateCommand_RevokesMismatchedScopedResponseWithoutWritingSecret
 	t.Cleanup(server.Close)
 	tokenFile := clitest.PrivateTokenFilePath(t)
 
-	out, err := clitest.RunCmdOutput(t, &testenv.Env{URL: server.URL}, "tokens", "create",
+	out, err := realdaemon.RunCmdOutput(t, &testenv.Env{URL: server.URL}, "tokens", "create",
 		"--issue", "example-project#abc4",
 		"--actor", "worker-a",
 		"--expires-in", "1h",
@@ -373,7 +374,7 @@ func TestTokensCreateCommand_ReportsAmbiguousUndecodableResponse(t *testing.T) {
 	t.Cleanup(server.Close)
 	tokenFile := clitest.PrivateTokenFilePath(t)
 
-	_, err := clitest.RunCmdOutput(t, &testenv.Env{URL: server.URL}, "tokens", "create",
+	_, err := realdaemon.RunCmdOutput(t, &testenv.Env{URL: server.URL}, "tokens", "create",
 		"--issue", "example-project#abc4",
 		"--actor", "worker-a",
 		"--expires-in", "1h",
@@ -405,10 +406,10 @@ func TestCleanupScopedTokenCreationSurvivesCanceledCommandContext(t *testing.T) 
 
 func TestTokensListCommand_RedactsPlaintextAndHash(t *testing.T) {
 	env := testenv.New(t, testenv.WithAuthToken("bootstrap-token"), testenv.WithRequireTokenIdentity())
-	createOut := clitest.RequireCmdOutput(t, env, "tokens", "create", "--actor", "wesm", "--name", "laptop")
+	createOut := realdaemon.RequireCmdOutput(t, env, "tokens", "create", "--actor", "wesm", "--name", "laptop")
 	plaintext := clitest.ExtractTokenPlaintext(t, createOut)
 
-	out := clitest.RequireCmdOutput(t, env, "tokens", "list")
+	out := realdaemon.RequireCmdOutput(t, env, "tokens", "list")
 
 	assert.Contains(t, out, "id  actor  name")
 	assert.Contains(t, out, "wesm")
@@ -426,7 +427,7 @@ func TestTokensRevokeCommand_RevokesToken(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	out := clitest.RequireCmdOutput(t, env, "tokens", "revoke", strconv.FormatInt(tok.ID, 10))
+	out := realdaemon.RequireCmdOutput(t, env, "tokens", "revoke", strconv.FormatInt(tok.ID, 10))
 
 	assert.Contains(t, out, "revoked token id="+strconv.FormatInt(tok.ID, 10))
 	assert.Contains(t, out, "actor=alice")
@@ -437,7 +438,7 @@ func TestTokensRevokeCommand_RevokesToken(t *testing.T) {
 func TestTokensCommands_JSONAndAgentOutput(t *testing.T) {
 	env := testenv.New(t, testenv.WithAuthToken("bootstrap-token"), testenv.WithRequireTokenIdentity())
 
-	jsonOut := clitest.RequireCmdOutput(t, env, "--json", "tokens", "create", "--actor", "wesm")
+	jsonOut := realdaemon.RequireCmdOutput(t, env, "--json", "tokens", "create", "--actor", "wesm")
 	var created struct {
 		APIVersion int `json:"kata_api_version"`
 		Token      struct {
@@ -453,7 +454,7 @@ func TestTokensCommands_JSONAndAgentOutput(t *testing.T) {
 	assert.Equal(t, 1, strings.Count(jsonOut, created.Plaintext))
 	assert.NotContains(t, jsonOut, "token_hash")
 
-	agentOut := clitest.RequireCmdOutput(t, env, "--agent", "tokens", "list")
+	agentOut := realdaemon.RequireCmdOutput(t, env, "--agent", "tokens", "list")
 	assert.Contains(t, agentOut, "OK tokens count=1\n")
 	assert.Contains(t, agentOut, "- id="+strconv.FormatInt(created.Token.ID, 10)+" actor=wesm")
 	assert.NotContains(t, agentOut, created.Plaintext)
@@ -488,23 +489,23 @@ func TestTokensCreateCommand_ReadOnly(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	out := clitest.RequireCmdOutput(t, env, "tokens", "create", "--actor", "viewer", "--read-only")
+	out := realdaemon.RequireCmdOutput(t, env, "tokens", "create", "--actor", "viewer", "--read-only")
 	assert.Contains(t, out, "access=read")
 	viewer, err := env.DB.ResolveAPIToken(t.Context(), clitest.ExtractTokenPlaintext(t, out))
 	require.NoError(t, err)
 	assert.Equal(t, db.APITokenAccessRead, viewer.Access)
 
-	agentOut := clitest.RequireCmdOutput(t, env, "--agent", "tokens", "create", "--actor", "agent-viewer", "--name", "laptop", "--read-only")
+	agentOut := realdaemon.RequireCmdOutput(t, env, "--agent", "tokens", "create", "--actor", "agent-viewer", "--name", "laptop", "--read-only")
 	assert.Contains(t, agentOut, " actor=agent-viewer name=laptop access=read\n")
 
-	out = clitest.RequireCmdOutput(t, env, "tokens", "create", "--actor", "writer")
+	out = realdaemon.RequireCmdOutput(t, env, "tokens", "create", "--actor", "writer")
 	assert.Contains(t, out, "access=write")
 	writer, err := env.DB.ResolveAPIToken(t.Context(), clitest.ExtractTokenPlaintext(t, out))
 	require.NoError(t, err)
 	assert.Equal(t, db.APITokenAccessWrite, writer.Access)
 
 	tokenFile := clitest.PrivateTokenFilePath(t)
-	clitest.RequireCmdOutput(t, env, "tokens", "create", "--read-only",
+	realdaemon.RequireCmdOutput(t, env, "tokens", "create", "--read-only",
 		"--issue", project.Name+"#"+root.ShortID, "--actor", "scoped-viewer",
 		"--expires-in", "1h", "--token-file", tokenFile)
 	secret, err := os.ReadFile(tokenFile) //nolint:gosec // tokenFile is a test-owned temporary path.
@@ -514,10 +515,10 @@ func TestTokensCreateCommand_ReadOnly(t *testing.T) {
 	assert.Equal(t, db.APITokenAccessRead, scoped.Access)
 	require.NotNil(t, scoped.Scope)
 
-	listed := clitest.RequireCmdOutput(t, env, "tokens", "list")
+	listed := realdaemon.RequireCmdOutput(t, env, "tokens", "list")
 	assert.Contains(t, listed, "id  actor  name  access  scope")
 	assert.Contains(t, listed, strconv.FormatInt(viewer.ID, 10)+"  viewer    read  ")
-	agentOut = clitest.RequireCmdOutput(t, env, "--agent", "tokens", "list")
+	agentOut = realdaemon.RequireCmdOutput(t, env, "--agent", "tokens", "list")
 	assert.Contains(t, agentOut, "- id="+strconv.FormatInt(viewer.ID, 10)+" actor=viewer access=read")
 	assert.Contains(t, agentOut, "- id="+strconv.FormatInt(writer.ID, 10)+" actor=writer access=write")
 }
@@ -543,7 +544,7 @@ func TestTokensCreateCommand_ReadOnlyAsksOlderDaemonToUpgrade(t *testing.T) {
 		})
 		t.Cleanup(server.Close)
 
-		_, err := clitest.RunCmdOutput(t, &testenv.Env{URL: server.URL}, args...)
+		_, err := realdaemon.RunCmdOutput(t, &testenv.Env{URL: server.URL}, args...)
 		var cliErr *cli.Error
 		require.ErrorAs(t, err, &cliErr, args)
 		assert.Equal(t, "daemon_api_too_old", cliErr.Code, args)

@@ -18,6 +18,7 @@ import (
 	kitdaemon "go.kenn.io/kit/daemon"
 
 	"go.kenn.io/kata/internal/cli/clitest"
+	"go.kenn.io/kata/internal/cli/realdaemon"
 	"go.kenn.io/kata/internal/daemonruntime"
 )
 
@@ -65,7 +66,7 @@ func writeForeignRuntimeRecord(t *testing.T) {
 	require.NoError(t, ns.EnsureDirs())
 	_, err = (kitdaemon.RuntimeStore{Dir: ns.DataDir}).Write(kitdaemon.RuntimeRecord{
 		PID: 1, ProcessIdentityV2: identity, StartedAt: time.Now().UTC(),
-		Network: "tcp", Address: clitest.ClosedLoopbackAddr(t),
+		Network: "tcp", Address: realdaemon.ClosedLoopbackAddr(t),
 	})
 	require.NoError(t, err)
 }

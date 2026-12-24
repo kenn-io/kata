@@ -19,6 +19,7 @@ import (
 
 	"go.kenn.io/kata/internal/activity"
 	"go.kenn.io/kata/internal/cli/clitest"
+	"go.kenn.io/kata/internal/cli/realdaemon"
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
@@ -72,7 +73,7 @@ func TestEmbeddingCredentialReloadRetriesRejectedBacklog(t *testing.T) {
 	home := clitest.SetupKataEnv(t)
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
-	store := clitest.OpenKataTestDB(t, filepath.Join(home, "kata.db"))
+	store := realdaemon.OpenKataTestDB(t, filepath.Join(home, "kata.db"))
 	defer func() { require.NoError(t, store.Close()) }()
 	proj, err := store.CreateProject(ctx, "spoke-project")
 	require.NoError(t, err)

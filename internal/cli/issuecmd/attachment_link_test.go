@@ -1,45 +1,64 @@
 package issuecmd
 
 import (
-	"bytes"
-	"encoding/json"
-	"encoding/json/jsontext"
-	"io"
+	"encoding/json/v2"
 	"net/http"
-	"net/http/httptest"
-	"net/http/httputil"
 	"net/url"
 	"os"
 	"path/filepath"
-	"sync/atomic"
 	"testing"
 	"uuid"
 
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/cli"
 	"go.kenn.io/kata/internal/cli/clitest"
 	"go.kenn.io/kata/internal/db"
-	"go.kenn.io/kata/internal/docbank"
+	"go.kenn.io/kata/internal/metadata"
 )
 
 const cliLinkVersion = "6f1c2e8a-2222-4222-8222-222222222222"
 const cliOldLinkVersion = "6f1c2e8a-2222-4222-8222-222222222223"
 
+// respondAttachments accepts uploads and links to abc4.
+func respondAttachments(d *clitest.FakeDaemon) (upload, link string) {
+	upload = fakeIssuePathIn(fakeProjectID, "abc4") + "/attachments"
+	link = upload + "/links"
+	saved := api.AddAttachmentResponse{Body: api.AddAttachmentResponseBody{ID: "01ATTACHMENT", Attachment: metadata.Attachment{
+		Name: "report.pdf", MediaType: "application/pdf", Size: 7, DocbankVersion: uuid.MustParse(cliLinkVersion),
+	}}}
+	d.Respond("POST "+upload, saved)
+	d.Respond("POST "+link, saved)
+	return upload, link
+}
+
 func TestAttachmentLinkCLI(t *testing.T) {
-	env, f, ref := attachmentCLIEnv(t)
-	f.Seed("/reports/report.pdf", docbank.Node{ID: 42, Name: "report.pdf", Kind: "file", CurrentVersionID: uuid.MustParse(cliLinkVersion)}, map[uuid.UUID][]byte{uuid.MustParse(cliLinkVersion): []byte("sample bytes"), uuid.MustParse(cliOldLinkVersion): []byte("old pdf")})
-	out, err := executeAttachmentCLI(t, env.URL, "link", ref, "/reports/report.pdf", "--json")
-	require.NoError(t, err)
+	for _, tc := range []struct {
+		name string
+		args []string
+		want api.LinkAttachmentInput
+	}{
+		{"path", []string{"/reports/report.pdf"}, api.LinkAttachmentInput{Path: new("/reports/report.pdf"), Actor: "worker"}},
+		{"node at a version", []string{"42", "--version", cliOldLinkVersion}, api.LinkAttachmentInput{NodeID: new(int64(42)), VersionID: new(uuid.MustParse(cliOldLinkVersion)), Actor: "worker"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			d := newBoundFakeDaemon(t)
+			_, link := respondAttachments(d)
+			assert.Equal(t, "OK docbank-attachments-link attachment_id=01ATTACHMENT name=report.pdf media_type=application/pdf size=7\n",
+				d.Output(append([]string{"--agent", "--as", "worker", "docbank", "attachments", "link", "abc4"}, tc.args...)...))
+			var sent api.LinkAttachmentInput
+			d.Request("POST", link).Decode(t, &sent)
+			assert.Equal(t, tc.want, sent)
+		})
+	}
+	d := newBoundFakeDaemon(t)
+	respondAttachments(d)
 	var linked api.AddAttachmentResponseBody
-	require.NoError(t, json.Unmarshal([]byte(out), &linked))
-	require.NotEmpty(t, linked.ID)
-	require.Equal(t, cliLinkVersion, linked.Attachment.DocbankVersion.String())
-	out, err = executeAttachmentCLIWithRootFlags(t, env.URL, []string{"--agent"}, "link", ref, "42", "--version", cliOldLinkVersion)
-	require.NoError(t, err)
-	require.Contains(t, out, "OK docbank-attachments-link")
-	require.Contains(t, out, "size=7")
+	require.NoError(t, json.Unmarshal([]byte(d.Output("--json", "docbank", "attachments", "link", "abc4", "42")), &linked))
+	assert.Equal(t, "01ATTACHMENT", linked.ID)
+	assert.Equal(t, cliLinkVersion, linked.Attachment.DocbankVersion.String())
 }
 
 func TestAttachmentCLIReuseAPIVersion(t *testing.T) {
@@ -47,106 +66,67 @@ func TestAttachmentCLIReuseAPIVersion(t *testing.T) {
 		name, version, floor string
 		args                 []string
 	}{
-		{"link", "0.37.0", "0.38.0", []string{"link", "$ref", "42"}},
-		{"link reuse unsupported", "0.38.0", "0.39.0", []string{"link", "$ref", "42", "--reuse-existing"}},
-		{"link reuse supported", "0.39.0", "", []string{"link", "$ref", "42", "--reuse-existing"}},
-		{"add reuse unsupported", "0.46.0", "0.47.0", []string{"add", "$ref", "$file", "--reuse-existing"}},
-		{"add reuse supported", "0.47.0", "", []string{"add", "$ref", "$file", "--reuse-existing"}},
+		{"link", "0.37.0", "0.38.0", []string{"link", "abc4", "42"}},
+		{"link reuse unsupported", "0.38.0", "0.39.0", []string{"link", "abc4", "42", "--reuse-existing"}},
+		{"link reuse supported", "0.39.0", "", []string{"link", "abc4", "42", "--reuse-existing"}},
+		{"add reuse unsupported", "0.46.0", "0.47.0", []string{"add", "abc4", "upload.txt", "--reuse-existing"}},
+		{"add reuse supported", "0.47.0", "", []string{"add", "abc4", "upload.txt", "--reuse-existing"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			env, f, ref := attachmentCLIEnv(t)
-			f.Seed("/reports/report.pdf", docbank.Node{ID: 42, Name: "report.pdf", Kind: "file", CurrentVersionID: uuid.MustParse(cliLinkVersion)}, map[uuid.UUID][]byte{uuid.MustParse(cliLinkVersion): []byte("sample bytes")})
-			project, err := env.DB.ProjectByName(t.Context(), "spoke-project")
-			require.NoError(t, err)
-			target, err := url.Parse(env.URL)
-			require.NoError(t, err)
-			proxy := httputil.NewSingleHostReverseProxy(target)
-			var writes atomic.Int32
-			var reuseForwarded atomic.Bool
-			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				if r.URL.Path == "/api/v1/health" {
-					w.Header().Set("Content-Type", "application/json")
-					_, _ = w.Write([]byte(`{"ok":true,"api_schema_version":"` + tc.version + `"}`))
-					return
-				}
-				base := "/api/v1/projects/" + clitest.Itoa(project.ID) + "/issues/" + ref + "/attachments"
-				if r.Method == http.MethodPost && (r.URL.Path == base || r.URL.Path == base+"/links") {
-					writes.Add(1)
-					if r.URL.Path == base {
-						reuseForwarded.Store(r.URL.Query().Get("reuse_existing") == "true")
-					} else {
-						body, err := io.ReadAll(r.Body)
-						if err != nil {
-							http.Error(w, err.Error(), http.StatusBadRequest)
-							return
-						}
-						r.Body = io.NopCloser(bytes.NewReader(body))
-						var input struct {
-							ReuseExisting bool `json:"reuse_existing"`
-						}
-						if err := json.Unmarshal(body, &input); err != nil {
-							http.Error(w, err.Error(), http.StatusBadRequest)
-							return
-						}
-						reuseForwarded.Store(input.ReuseExisting)
-					}
-				}
-				// Keep the fixture request owner-local through the version proxy.
-				r.Host = target.Host
-				r.Header["X-Forwarded-For"] = nil
-				proxy.ServeHTTP(w, r)
-			}))
-			t.Cleanup(server.Close)
-			args := append([]string(nil), tc.args...)
-			args[1] = ref
-			if args[2] == "$file" {
-				args[2] = filepath.Join(t.TempDir(), "upload.txt")
-				require.NoError(t, os.WriteFile(args[2], []byte("upload bytes"), 0600))
-			}
-			_, err = executeAttachmentCLI(t, server.URL, args...)
-			if tc.floor == "" {
-				require.NoError(t, err)
-				require.EqualValues(t, 1, writes.Load())
-				require.True(t, reuseForwarded.Load())
-			} else {
+			d := newBoundFakeDaemon(t, withAPIVersion(tc.version))
+			upload, link := respondAttachments(d)
+			require.NoError(t, os.WriteFile(filepath.Join(d.Dir, "upload.txt"), []byte("upload bytes"), 0o600))
+			_, _, err := d.Run(append([]string{"--as", "worker", "docbank", "attachments"}, tc.args...)...)
+			if tc.floor != "" {
 				require.ErrorContains(t, err, "requires daemon API "+tc.floor+" or newer")
-				require.Zero(t, writes.Load())
+				assert.Empty(t, d.Requests("POST", upload))
+				assert.Empty(t, d.Requests("POST", link))
+				return
 			}
+			require.NoError(t, err)
+			if tc.args[0] == "add" {
+				sent := d.Request("POST", upload)
+				assert.Equal(t, url.Values{"name": {"upload.txt"}, "actor": {"worker"}, "reuse_existing": {"true"}}, sent.Query)
+				assert.Equal(t, "upload bytes", string(sent.Body))
+				return
+			}
+			var sent api.LinkAttachmentInput
+			d.Request("POST", link).Decode(t, &sent)
+			assert.True(t, sent.ReuseExisting)
 		})
 	}
 }
 
 func TestAttachmentLinkCLIInvalidSelector(t *testing.T) {
 	requests := 0
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { requests++; http.Error(w, "unexpected", 500) }))
+	server := clitest.NewMemoryServer(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { requests++; http.Error(w, "unexpected", 500) }))
 	defer server.Close()
 	for _, selector := range []string{"report.pdf", "0"} {
 		t.Run(selector, func(t *testing.T) {
-			_, err := executeAttachmentCLI(t, server.URL, "link", "abc4", selector)
+			_, err := clitest.ExecuteAttachmentCLI(t, server.URL, "link", "abc4", selector)
 			require.ErrorContains(t, err, "Docbank file must be a positive node ID or an absolute path")
 			require.Zero(t, requests)
 		})
 	}
 }
 
-func TestAttachmentReuseCLIIdentifiesUnreadableReference(t *testing.T) {
-	env, f, ref := attachmentCLIEnv(t)
-	f.Seed("/reports/report.pdf", docbank.Node{ID: 42, Name: "report.pdf", Kind: "file", CurrentVersionID: uuid.MustParse(cliLinkVersion)}, map[uuid.UUID][]byte{uuid.MustParse(cliLinkVersion): []byte("sample bytes")})
-	project, err := env.DB.ProjectByName(t.Context(), "spoke-project")
-	require.NoError(t, err)
-	issue, err := env.DB.IssueByShortID(t.Context(), project.ID, ref, db.IncludeDeletedNo)
-	require.NoError(t, err)
-	_, err = env.DB.PatchIssueMetadata(t.Context(), db.PatchIssueMetadataIn{IssueID: issue.ID, Actor: "operator", Patch: map[string]jsontext.Value{"attachment.BAD1": jsontext.Value(`"junk"`)}})
-	require.NoError(t, err)
-	file := filepath.Join(t.TempDir(), "report.pdf")
-	require.NoError(t, os.WriteFile(file, []byte("sample bytes"), 0600))
-	args := []string{"add", ref, file, "--reuse-existing"}
-	_, err = executeAttachmentCLI(t, env.URL, args...)
-	var cliErr *cli.Error
-	require.ErrorAs(t, err, &cliErr)
-	require.Equal(t, http.StatusBadRequest, cliErr.HTTPStatus)
-	_, err = executeAttachmentCLI(t, env.URL, "rm", ref, "BAD1")
-	require.NoError(t, err)
-	_, err = executeAttachmentCLI(t, env.URL, args...)
-	require.NoError(t, err)
+func TestAttachmentReuseCLIReportsAnUnreadableReference(t *testing.T) {
+	d := newBoundFakeDaemon(t)
+	d.RespondStatus("POST "+fakeIssuePathIn(fakeProjectID, "abc4")+"/attachments", http.StatusBadRequest,
+		fakeError(http.StatusBadRequest, "attachment_invalid", "attachment BAD1 cannot be read"))
+	require.NoError(t, os.WriteFile(filepath.Join(d.Dir, "report.pdf"), []byte("sample bytes"), 0o600))
+	_, _, err := d.Run("docbank", "attachments", "add", "abc4", "report.pdf", "--reuse-existing")
+	ce := clitest.RequireCLIError(t, err, cli.ExitValidation)
+	assert.Equal(t, http.StatusBadRequest, ce.HTTPStatus)
+	assert.Contains(t, ce.Message, "BAD1")
+}
+
+func TestAttachmentRemoveAcceptsAnUnreadableReference(t *testing.T) {
+	d := newBoundFakeDaemon(t)
+	respondShow(d, fakeShow(fakeStoredIssue("abc4", "Attachments", func(i *db.Issue) { i.Metadata = `{"attachment.BAD1":"junk"}` })))
+	respondMetaPatch(d)
+	d.Output("docbank", "attachments", "rm", "abc4", "BAD1")
+	var sent api.PatchIssueMetadataRequest
+	d.Request("POST", fakeIssuePathIn(fakeProjectID, "abc4")+"/metadata").Decode(t, &sent.Body)
+	assert.Equal(t, api.JSONRawMap{"attachment.BAD1": []byte("null")}, sent.Body.Patch)
 }

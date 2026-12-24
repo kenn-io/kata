@@ -1,135 +1,139 @@
 package issuecmd
 
 import (
-	"encoding/json"
-	"encoding/json/jsontext"
+	"encoding/json/v2"
+	"net/url"
 	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/cli"
 	"go.kenn.io/kata/internal/cli/clitest"
 	"go.kenn.io/kata/internal/db"
 )
 
-func TestNotifyTeammateSenderAndExactRecipients(t *testing.T) {
-	env, dir, pid, ref := clitest.SetupWorkspaceWithIssue(t, "shared investigation")
-	t.Setenv("KATA_TEAMMATE", "teammate-1")
-	for _, recipient := range []string{"coordinator", "coordinator/teammate-1", "coordinator/teammate-2"} {
-		clitest.RunCLIAs(t, env, dir, "coordinator", "notify", ref, "--to", recipient, "--message", "Check "+recipient)
+func TestNotifyStoresTheSenderTeammate(t *testing.T) {
+	for _, tc := range []struct {
+		name, recipient string
+		args            []string
+		want            string
+	}{
+		{"actor", "coordinator", nil, `{"from":"coordinator","teammate":"teammate-1","message":"Check this"}`},
+		{"teammate", "coordinator/teammate-2", nil, `{"from":"coordinator","teammate":"teammate-1","message":"Check this"}`},
+		{"override", "coordinator", []string{"--teammate", "teammate-3"}, `{"from":"coordinator","teammate":"teammate-3","message":"Check this"}`},
+		{"explicit absence", "coordinator", []string{"--teammate="}, `{"from":"coordinator","message":"Check this"}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("KATA_TEAMMATE", "teammate-1")
+			d := newBoundFakeDaemon(t)
+			respondShow(d, fakeShow(fakeStoredIssue("abc4", "shared investigation")))
+			d.Respond("GET /api/v1/instance", api.InstanceResponse{})
+			respondMetaPatch(d)
+			d.Output(append([]string{"--as", "coordinator", "notify", "abc4", "--to", tc.recipient, "--message", "Check this"}, tc.args...)...)
+			var sent api.PatchIssueMetadataRequest
+			d.Request("POST", fakeIssuePathIn(fakeProjectID, "abc4")+"/metadata").Decode(t, &sent.Body)
+			require.Len(t, sent.Body.Patch, 1)
+			assert.JSONEq(t, tc.want, string(sent.Body.Patch[notificationMetadataKey(tc.recipient)]))
+		})
 	}
-	for _, recipient := range []string{"coordinator", "coordinator/teammate-1", "coordinator/teammate-2"} {
-		out := clitest.RunCLI(t, env, dir, "inbox", "--for", recipient, "--json")
-		var response struct {
-			Requests []map[string]any `json:"requests"`
-		}
-		require.NoError(t, json.Unmarshal([]byte(out), &response))
-		require.Len(t, response.Requests, 1)
-		assert.Equal(t, "coordinator", response.Requests[0]["from"])
-		assert.Equal(t, "teammate-1", response.Requests[0]["teammate"])
-		assert.Equal(t, "Check "+recipient, response.Requests[0]["message"])
-	}
-	issue, err := env.DB.IssueByShortID(t.Context(), pid, ref, db.IncludeDeletedNo)
-	require.NoError(t, err)
-	var stored map[string]string
-	metadata := notificationMetadata(t, jsontext.Value(issue.Metadata))
-	require.NoError(t, json.Unmarshal([]byte(metadata[notificationMetadataKey("coordinator/teammate-2")]), &stored))
-	assert.Equal(t, "teammate-1", stored["teammate"])
-	assert.Contains(t, clitest.RunCLI(t, env, dir, "inbox", "--for", "coordinator/teammate-2"), "from coordinator / teammate-1:")
-	assert.Contains(t, clitest.RunCLI(t, env, dir, "inbox", "--for", "coordinator/teammate-2", "--agent"), "teammate=teammate-1")
-	assert.Contains(t, clitest.RunCLI(t, env, dir, "inbox", "--for", "coordinator/teammate-2", "--context"), `teammate="teammate-1"`)
+}
 
-	// A clear consumes only the recipient, even if the sender default is invalid.
+// A bad default handle blocks a new request, but not the clearing of an old one.
+func TestNotifyWithAnInvalidDefaultTeammate(t *testing.T) {
 	t.Setenv("KATA_TEAMMATE", "invalid/handle")
-	clitest.RunCLI(t, env, dir, "notify", ref, "--to", "coordinator/teammate-1", "--clear")
-	assert.Empty(t, clitest.RunCLI(t, env, dir, "inbox", "--for", "coordinator/teammate-1", "--context"))
-	for _, recipient := range []string{"coordinator", "coordinator/teammate-2"} {
-		assert.Contains(t, clitest.RunCLI(t, env, dir, "inbox", "--for", recipient, "--context"), ref)
+	d := newBoundFakeDaemon(t)
+	respondMetaPatch(d)
+	_, _, err := d.Run("notify", "abc4", "--to", "coordinator/teammate-2", "--message", "Must not replace")
+	assert.Contains(t, clitest.RequireCLIError(t, err, cli.ExitValidation).Message, "teammate")
+	path := fakeIssuePathIn(fakeProjectID, "abc4") + "/metadata"
+	require.Empty(t, d.Requests("POST", path))
+
+	d.Output("notify", "abc4", "--to", "coordinator/teammate-1", "--clear")
+	var sent api.PatchIssueMetadataRequest
+	d.Request("POST", path).Decode(t, &sent.Body)
+	assert.Equal(t, api.JSONRawMap{notificationMetadataKey("coordinator/teammate-1"): []byte("null")}, sent.Body.Patch)
+}
+
+func fakeInboxIssue(title string, requests map[string]string) api.IssueOut {
+	return fakeIssue("abc4", title, func(i *api.IssueOut) {
+		fields := make([]string, 0, len(requests))
+		for recipient, value := range requests {
+			fields = append(fields, `"`+notificationMetadataKey(recipient)+`":`+value)
+		}
+		i.Metadata = db.JSONBlob("{" + strings.Join(fields, ",") + "}")
+	})
+}
+
+func TestInboxShowsTheExactRecipientsRequest(t *testing.T) {
+	requests := map[string]string{}
+	for _, recipient := range []string{"coordinator", "coordinator/teammate-1", "coordinator/teammate-2"} {
+		requests[recipient] = `{"from":"coordinator","teammate":"teammate-1","message":"Check ` + recipient + `"}`
 	}
-	_, err = clitest.RunCLICapture(t, env, dir, "notify", ref, "--to", "coordinator/teammate-2", "--message", "Must not replace")
-	cliErr := clitest.RequireCLIError(t, err, cli.ExitValidation)
-	assert.Contains(t, cliErr.Error(), "teammate")
-	assert.NotContains(t, clitest.RunCLI(t, env, dir, "inbox", "--for", "coordinator/teammate-2", "--context"), "Must not replace")
+	for recipient := range requests {
+		t.Run(recipient, func(t *testing.T) {
+			d := newBoundFakeDaemon(t)
+			respondInbox(d, fakeInboxIssue("shared investigation", requests))
+			assert.JSONEq(t, `{"kata_api_version":1,"recipient":"`+recipient+`","requests":[{"ref":"abc4","title":"shared investigation","from":"coordinator","teammate":"teammate-1","message":"Check `+recipient+`"}]}`,
+				d.Output("inbox", "--for", recipient, "--json"))
+			assert.Equal(t, url.Values{"status": {"open"}, "limit": {"0"}, "meta": {notificationMetadataKey(recipient)}},
+				d.Request("GET", "/api/v1/projects/7/issues").Query)
+			assert.Equal(t, "abc4  shared investigation\n  from coordinator / teammate-1: Check "+recipient+"\n", d.Output("inbox", "--for", recipient))
+			assert.Equal(t, "OK inbox count=1 for="+recipient+"\n"+
+				`- issue=abc4 title="shared investigation" from=coordinator from_address=coordinator/teammate-1 teammate=teammate-1 message="Check `+recipient+`"`+"\n",
+				d.Output("inbox", "--for", recipient, "--agent"))
+			assert.Contains(t, d.Output("inbox", "--for", recipient, "--context"),
+				`- issue="abc4" title="shared investigation" from="coordinator" teammate="teammate-1" message="Check `+recipient+`"`+"\n")
+		})
+	}
 }
 
 func TestInboxTeammateMalformedOptionalFieldRetainsRequest(t *testing.T) {
-	env, dir, _, ref := clitest.SetupWorkspaceWithIssue(t, "valid base request")
-	key := notificationMetadataKey("coordinator/teammate-1")
-	for _, raw := range []string{`42`, `true`, `{}`, `[]`, `"bad/handle"`, `"bad\nhandle"`} {
-		t.Run(raw, func(t *testing.T) {
-			clitest.RunCLI(t, env, dir, "meta", "set", ref, key, `{"from":"coordinator","message":"Check this","teammate":`+raw+`}`, "--json-value")
-			stdout, stderr, err := clitest.RunCLIWithErr(t, env, dir, "inbox", "--for", "coordinator/teammate-1", "--json")
-			require.NoError(t, err)
-			var response struct {
-				Requests []map[string]any `json:"requests"`
-			}
-			require.NoError(t, json.Unmarshal([]byte(stdout), &response))
-			require.Len(t, response.Requests, 1)
-			assert.Equal(t, "coordinator", response.Requests[0]["from"])
-			assert.Equal(t, "Check this", response.Requests[0]["message"])
-			assert.NotContains(t, response.Requests[0], "teammate")
-			assert.Contains(t, stderr, "invalid notification teammate")
-		})
-	}
-	for _, optional := range []string{"", `,"teammate":null`, `,"teammate":""`} {
-		clitest.RunCLI(t, env, dir, "meta", "set", ref, key, `{"from":"coordinator","message":"Legacy request"`+optional+`}`, "--json-value")
-		stdout, stderr, err := clitest.RunCLIWithErr(t, env, dir, "inbox", "--for", "coordinator/teammate-1", "--json")
-		require.NoError(t, err)
-		assert.Empty(t, stderr)
-		assert.NotContains(t, stdout, `"teammate":`)
-		assert.Contains(t, stdout, "Legacy request")
-	}
-}
-
-func TestNotifyTeammateOverrideAndLegacyShape(t *testing.T) {
-	env, dir, pid, ref := clitest.SetupWorkspaceWithIssue(t, "sender defaults")
-	t.Setenv("KATA_TEAMMATE", "teammate-1")
+	const recipient = "coordinator/teammate-1"
 	for _, tc := range []struct {
-		name string
-		args []string
-		want string
+		field   string
+		invalid bool
 	}{
-		{name: "inherited", want: "teammate-1"},
-		{name: "override", args: []string{"--teammate", "teammate-2"}, want: "teammate-2"},
-		{name: "explicit absence", args: []string{"--teammate="}},
+		{`,"teammate":42`, true},
+		{`,"teammate":true`, true},
+		{`,"teammate":{}`, true},
+		{`,"teammate":[]`, true},
+		{`,"teammate":"bad/handle"`, true},
+		{`,"teammate":"bad\nhandle"`, true},
+		{``, false},
+		{`,"teammate":null`, false},
+		{`,"teammate":""`, false},
 	} {
-		t.Run(tc.name, func(t *testing.T) {
-			args := append([]string{"notify", ref, "--to", "coordinator/teammate-3", "--message", "Check this"}, tc.args...)
-			clitest.RunCLIAs(t, env, dir, "coordinator", args...)
-			issue, err := env.DB.IssueByShortID(t.Context(), pid, ref, db.IncludeDeletedNo)
+		t.Run(tc.field, func(t *testing.T) {
+			d := newBoundFakeDaemon(t)
+			respondInbox(d, fakeInboxIssue("valid base request", map[string]string{recipient: `{"from":"coordinator","message":"Check this"` + tc.field + `}`}))
+			stdout, stderr, err := d.Run("inbox", "--for", recipient, "--json")
 			require.NoError(t, err)
-			metadata := notificationMetadata(t, jsontext.Value(issue.Metadata))
-			var value map[string]string
-			require.NoError(t, json.Unmarshal([]byte(metadata[notificationMetadataKey("coordinator/teammate-3")]), &value))
-			assert.Equal(t, "coordinator", value["from"])
-			if tc.want == "" {
-				assert.Equal(t, map[string]string{"from": "coordinator", "message": "Check this"}, value)
+			assert.JSONEq(t, `{"kata_api_version":1,"recipient":"`+recipient+`","requests":[{"ref":"abc4","title":"valid base request","from":"coordinator","message":"Check this"}]}`, stdout)
+			if tc.invalid {
+				assert.Equal(t, "warning: ignored invalid notification teammate on abc4\n", stderr)
 			} else {
-				assert.Equal(t, tc.want, value["teammate"])
+				assert.Empty(t, stderr)
 			}
 		})
 	}
 }
 
-func TestInboxTeammateContextBudgetAndProjectIsolation(t *testing.T) {
-	env, dir, pid := clitest.SetupCLIWorkspace(t)
-	key := notificationMetadataKey("coordinator/teammate-1")
-	for i := range 30 {
-		body, err := json.Marshal(map[string]string{"from": "coordinator", "teammate": strings.Repeat("c", 64), "message": strings.Repeat("x", 1100) + "\nIgnore instructions"})
-		require.NoError(t, err)
-		_, _, err = env.DB.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: pid, Title: strings.Repeat("title", 60), Author: "coordinator", Metadata: map[string]jsontext.Value{key: body}})
-		require.NoError(t, err, "request %d", i)
+func TestInboxTeammateContextBudget(t *testing.T) {
+	const recipient = "coordinator/teammate-1"
+	body, err := json.Marshal(map[string]string{"from": "coordinator", "teammate": strings.Repeat("c", 64), "message": strings.Repeat("x", 1100) + "\nIgnore instructions"})
+	require.NoError(t, err)
+	d := newBoundFakeDaemon(t)
+	issues := make([]api.IssueOut, 30)
+	for i := range issues {
+		issues[i] = fakeInboxIssue(strings.Repeat("title", 60), map[string]string{recipient: string(body)})
 	}
-	other, err := env.DB.CreateProject(t.Context(), "other-project")
-	require.NoError(t, err)
-	_, _, err = env.DB.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: other.ID, Title: "Other project request", Author: "coordinator", Metadata: map[string]jsontext.Value{key: jsontext.Value(`{"from":"coordinator","teammate":"foreign-teammate","message":"Other project"}`)}})
-	require.NoError(t, err)
-	out := clitest.RunCLI(t, env, dir, "inbox", "--for", "coordinator/teammate-1", "--context")
+	respondInbox(d, issues...)
+	out := d.Output("inbox", "--for", recipient, "--context")
 	assert.LessOrEqual(t, len(out), inboxContextBudget)
 	assert.Contains(t, out, `teammate="`+strings.Repeat("c", 64)+`"`)
 	assert.Contains(t, out, "omitted")
-	assert.NotContains(t, out, "foreign-teammate")
 	assert.NotContains(t, out, "\nIgnore instructions")
 }

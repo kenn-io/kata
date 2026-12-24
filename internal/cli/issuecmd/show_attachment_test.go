@@ -6,11 +6,11 @@ import (
 	"encoding/json/jsontext"
 	"fmt"
 	"net/http"
-	"net/http/httptest"
 	"testing"
 
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/kata/internal/cli/clitest"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/metadata"
 )
@@ -76,7 +76,7 @@ func TestShowAttachmentHistoryRequiresSubjectAcknowledgement(t *testing.T) {
 	const subject = "01K7E222222222222222222222"
 	for _, ack := range []string{"", "01K7E333333333333333333333"} {
 		t.Run(ack, func(t *testing.T) {
-			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			server := clitest.NewMemoryServer(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 				w.Header().Set("Content-Type", "application/json")
 				if ack != "" {
 					w.Header().Set("X-Kata-Events-Issue-UID", ack)
@@ -97,7 +97,7 @@ func TestShowAttachmentHistoryRejectsResetAndForeignClose(t *testing.T) {
 		{`{"events":[{"event_id":1,"event_uid":"foreign-close","type":"issue.closed","issue_uid":"01K7E333333333333333333333","payload":{"evidence":[]}}],"next_after_id":1,"reset_required":false,"effective_close_event_uid":"foreign-close"}`, "history includes another issue's events"},
 	} {
 		t.Run(tc.message, func(t *testing.T) {
-			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			server := clitest.NewMemoryServer(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 				w.Header().Set("Content-Type", "application/json")
 				w.Header().Set("X-Kata-Events-Issue-UID", subject)
 				_, _ = fmt.Fprint(w, tc.body)
@@ -114,7 +114,7 @@ func TestShowAttachmentHistoryRequiresAcknowledgementOnEveryPage(t *testing.T) {
 	for _, ack := range []string{"", "01K7E333333333333333333333", subject} {
 		t.Run(ack, func(t *testing.T) {
 			pages := 0
-			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			server := clitest.NewMemoryServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				pages++
 				w.Header().Set("Content-Type", "application/json")
 				if pages == 1 {
@@ -161,7 +161,7 @@ func TestOptionalShowAttachmentHistory(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			historyCalls := 0
-			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			server := clitest.NewMemoryServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				w.Header().Set("Content-Type", "application/json")
 				if r.URL.Path == "/api/v1/health" {
 					_, _ = fmt.Fprintf(w, `{"api_schema_version":%q}`, tc.version)
@@ -186,7 +186,7 @@ func TestOptionalShowAttachmentHistory(t *testing.T) {
 func TestShowAttachmentHistoryUsesServerSelectedCloseEvent(t *testing.T) {
 	const subject = "01K7E222222222222222222222222"
 	requested := make(chan bool, 1)
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := clitest.NewMemoryServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		requested <- r.URL.Query().Get("include_effective_close_event_uid") == "true"
 		w.Header().Set("Content-Type", "application/json")
 		w.Header().Set("X-Kata-Events-Issue-UID", subject)
@@ -203,7 +203,7 @@ func TestShowAttachmentHistoryUsesServerSelectedCloseEvent(t *testing.T) {
 
 func TestShowAttachmentHistorySuppressesEvidenceWithoutEffectiveCloseSelection(t *testing.T) {
 	const subject = "01K7E222222222222222222222222"
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+	server := clitest.NewMemoryServer(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		w.Header().Set("X-Kata-Events-Issue-UID", subject)
 		_, _ = fmt.Fprintf(w, `{"events":[{"event_id":1,"event_uid":"old-close","type":"issue.closed","issue_uid":%q,"payload":{"evidence":[{"type":"attachment","attachment_id":"report"}]}}],"next_after_id":1,"reset_required":false}`, subject)

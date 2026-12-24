@@ -10,6 +10,7 @@ import (
 
 	"go.kenn.io/kata/internal/cli"
 	"go.kenn.io/kata/internal/cli/clitest"
+	"go.kenn.io/kata/internal/cli/realdaemon"
 	internalclient "go.kenn.io/kata/internal/client"
 	"go.kenn.io/kata/internal/db"
 	mcpserver "go.kenn.io/kata/internal/mcp"
@@ -103,7 +104,7 @@ func TestMCPUnlinkedCreateRequiresProject(t *testing.T) {
 	env := testenv.New(t)
 	workspace := linkedCreateWorkspace(t, "")
 	t.Chdir(workspace)
-	server, recorder := clitest.ProjectResolutionProxy(t, env, "")
+	server, recorder := realdaemon.ProjectResolutionProxy(t, env, "")
 	result := linkedCreateCall(linkedCreateSession(t, server.URL, "--all"), 2, "unlinked")
 	require.Equal(t, true, result["isError"], "%v", result)
 	require.Contains(t, result["content"], map[string]any{"type": "text", "text": "multi-project operations require project: no .kata.toml ancestor and no git ancestor"})

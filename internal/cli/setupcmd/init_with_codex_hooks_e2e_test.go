@@ -9,6 +9,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/kata/internal/cli/clitest"
+	"go.kenn.io/kata/internal/cli/realdaemon"
 	"go.kenn.io/kata/internal/testenv"
 )
 
@@ -24,7 +25,7 @@ func TestE2E_InitWithCodexHooks(t *testing.T) {
 	clitest.RunGit(t, dir, "init", "--quiet")
 	clitest.RunGit(t, dir, "remote", "add", "origin", "https://github.com/example-org/example-workspace.git")
 
-	out := clitest.RunCLI(t, env, dir, "init", "--with-codex-hooks")
+	out := realdaemon.RunCLI(t, env, dir, "init", "--with-codex-hooks")
 	assert.Contains(t, out, "project")
 
 	assert.FileExists(t, filepath.Join(dir, ".kata.toml"))
@@ -46,7 +47,7 @@ func TestE2E_InitWithCodexHooks_ComposesWithAgentsAndHooks(t *testing.T) {
 	clitest.RunGit(t, dir, "init", "--quiet")
 	clitest.RunGit(t, dir, "remote", "add", "origin", "https://github.com/example-org/example-workspace.git")
 
-	clitest.RunCLI(t, env, dir, "init", "--with-agents", "--with-hooks", "--with-codex-hooks")
+	realdaemon.RunCLI(t, env, dir, "init", "--with-agents", "--with-hooks", "--with-codex-hooks")
 
 	// All three artifacts exist.
 	content, err := os.ReadFile(filepath.Join(dir, "AGENTS.md")) //nolint:gosec // test fixture under TempDir
@@ -77,7 +78,7 @@ func TestE2E_InitWithCodexHooks_ComposesWithAgentsAndHooks(t *testing.T) {
 	// Re-running the same init leaves the Codex hooks byte-for-byte unchanged.
 	before, err := os.ReadFile(codexPath) //nolint:gosec // test fixture under TempDir
 	require.NoError(t, err)
-	clitest.RunCLI(t, env, dir, "init", "--with-agents", "--with-hooks", "--with-codex-hooks")
+	realdaemon.RunCLI(t, env, dir, "init", "--with-agents", "--with-hooks", "--with-codex-hooks")
 	after, err := os.ReadFile(codexPath) //nolint:gosec // test fixture under TempDir
 	require.NoError(t, err)
 	assert.Equal(t, before, after)

@@ -18,6 +18,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/kata/internal/cli/clitest"
+	"go.kenn.io/kata/internal/cli/realdaemon"
 )
 
 func openClawTestOptions(t *testing.T) nativeAgentHookOptions {
@@ -31,7 +32,7 @@ func TestOpenClawContractSurvivesSlowAgentTelemetry(t *testing.T) {
 	if err != nil {
 		t.Skip("node unavailable")
 	}
-	env, workspace, _ := clitest.SetupCLIWorkspace(t)
+	env, workspace, _ := realdaemon.SetupCLIWorkspace(t)
 	target, err := url.Parse(env.URL)
 	require.NoError(t, err)
 	proxy := httputil.NewSingleHostReverseProxy(target)
@@ -60,7 +61,7 @@ func TestOpenClawContractSurvivesSlowAgentTelemetry(t *testing.T) {
 	opts := openClawTestOptions(t)
 	opts.Attention = false
 	opts.Dir = workspace
-	opts.Executable = clitest.TestBinary(t, "kata-telemetry-release", "-buildvcs=false", "-ldflags", "-X go.kenn.io/kata/internal/version.Version=v1.2.3 -X go.kenn.io/kata/internal/version.Commit=1234567", "go.kenn.io/kata/cmd/kata")
+	opts.Executable = realdaemon.TestBinary(t, "kata-telemetry-release", "-buildvcs=false", "-ldflags", "-X go.kenn.io/kata/internal/version.Version=v1.2.3 -X go.kenn.io/kata/internal/version.Commit=1234567", "go.kenn.io/kata/cmd/kata")
 	plan, err := planOpenClawAgentHooks(opts, false)
 	require.NoError(t, err)
 	_, err = publishNativeAgentHookPlan(plan)

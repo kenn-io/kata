@@ -15,7 +15,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/kata/internal/cli"
-	"go.kenn.io/kata/internal/cli/clitest"
+	"go.kenn.io/kata/internal/cli/realdaemon"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/testenv"
 )
@@ -26,8 +26,8 @@ func TestCronAccessCommands(t *testing.T) {
 	require.NoError(t, err)
 	team, _, err := env.DB.CreateTeam(t.Context(), "operators", "owner")
 	require.NoError(t, err)
-	require.Equal(t, "OK cron-access project=example-project revision=0 define=any observe=any\n", clitest.RequireCmdOutput(t, env, "--agent", "cron", "access", "show", project.Name))
-	out := clitest.RequireCmdOutput(t, env, "--json", "cron", "access", "set", project.Name, "--define", "teams", "--define-team", "operators")
+	require.Equal(t, "OK cron-access project=example-project revision=0 define=any observe=any\n", realdaemon.RequireCmdOutput(t, env, "--agent", "cron", "access", "show", project.Name))
+	out := realdaemon.RequireCmdOutput(t, env, "--json", "cron", "access", "set", project.Name, "--define", "teams", "--define-team", "operators")
 	var result struct {
 		Policy db.ProjectCronAccessPolicy `json:"policy"`
 	}
@@ -35,12 +35,12 @@ func TestCronAccessCommands(t *testing.T) {
 	require.Equal(t, []string{team.UID}, result.Policy.Define.TeamUIDs)
 	require.Equal(t, "any", result.Policy.Observe.Mode)
 	require.Equal(t, int64(1), result.Policy.Revision)
-	require.Equal(t, "OK cron-access project=example-project revision=2 define=teams observe=teams define_teams="+team.UID+"\n", clitest.RequireCmdOutput(t, env, "--agent", "cron", "access", "set", project.Name, "--observe", "teams"))
-	out = clitest.RequireCmdOutput(t, env, "--json", "cron", "access", "set", project.Name, "--observe-team", team.UID)
+	require.Equal(t, "OK cron-access project=example-project revision=2 define=teams observe=teams define_teams="+team.UID+"\n", realdaemon.RequireCmdOutput(t, env, "--agent", "cron", "access", "set", project.Name, "--observe", "teams"))
+	out = realdaemon.RequireCmdOutput(t, env, "--json", "cron", "access", "set", project.Name, "--observe-team", team.UID)
 	require.NoError(t, json.Unmarshal([]byte(out), &result))
 	require.Equal(t, []string{team.UID}, result.Policy.Observe.TeamUIDs)
 	require.Equal(t, []string{team.UID}, result.Policy.Define.TeamUIDs)
-	clitest.RequireCmdOutput(t, env, "cron", "access", "set", project.Name, "--define", "any")
+	realdaemon.RequireCmdOutput(t, env, "cron", "access", "set", project.Name, "--define", "any")
 	policy, err := env.DB.CronAccessPolicy(t.Context(), project.UID)
 	require.NoError(t, err)
 	require.Equal(t, "any", policy.Define.Mode)
@@ -71,7 +71,7 @@ func TestCronAccessSetListsTeamsOnce(t *testing.T) {
 	t.Cleanup(server.Close)
 	cliEnv := *env
 	cliEnv.URL = server.URL
-	clitest.RequireCmdOutput(t, &cliEnv, "cron", "access", "set", project.Name,
+	realdaemon.RequireCmdOutput(t, &cliEnv, "cron", "access", "set", project.Name,
 		"--define", "teams", "--define-team", "authors", "--define-team", runtimes.UID,
 		"--observe", "teams", "--observe-team", "observers")
 	policy, err := env.DB.CronAccessPolicy(t.Context(), project.UID)
@@ -111,7 +111,7 @@ func TestCronAccessCommandConflict(t *testing.T) {
 	t.Cleanup(server.Close)
 	cliEnv := *env
 	cliEnv.URL = server.URL
-	_, err = clitest.RunCmdOutput(t, &cliEnv, "--json", "cron", "access", "set", project.Name, "--define", "teams")
+	_, err = realdaemon.RunCmdOutput(t, &cliEnv, "--json", "cron", "access", "set", project.Name, "--define", "teams")
 	var failure *cli.Error
 	require.True(t, errors.As(err, &failure))
 	require.Equal(t, cli.ExitConflict, failure.ExitCode)

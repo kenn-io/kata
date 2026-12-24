@@ -21,6 +21,7 @@ import (
 	kitdaemon "go.kenn.io/kit/daemon"
 
 	"go.kenn.io/kata/internal/cli/clitest"
+	"go.kenn.io/kata/internal/cli/realdaemon"
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/daemon"
 	"go.kenn.io/kata/internal/daemon/httpd"
@@ -60,7 +61,7 @@ func TestDaemonMCPSelfCallsBypassHTTPProxy(t *testing.T) {
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			home := clitest.DeploymentHome(t)
-			store := clitest.OpenKataTestDB(t, filepath.Join(home, "kata.db"))
+			store := realdaemon.OpenKataTestDB(t, filepath.Join(home, "kata.db"))
 			t.Cleanup(func() { require.NoError(t, store.Close()) })
 			t.Setenv("KATA_TRUST_PRIVATE_NETWORK", "")
 			authorization := ""
@@ -152,7 +153,7 @@ func TestDaemonMCPProjectScope(t *testing.T) {
 			require.NoError(t, os.WriteFile(filepath.Join(home, "config.toml"), []byte(contents), 0o600))
 			cfg, err := config.ReadDaemonConfig()
 			require.NoError(t, err)
-			store := clitest.OpenKataTestDB(t, filepath.Join(home, "kata.db"))
+			store := realdaemon.OpenKataTestDB(t, filepath.Join(home, "kata.db"))
 			t.Cleanup(func() { require.NoError(t, store.Close()) })
 			alpha, err := store.CreateProject(t.Context(), "alpha")
 			require.NoError(t, err)

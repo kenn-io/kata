@@ -8,13 +8,14 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/kata/internal/cli/clitest"
+	"go.kenn.io/kata/internal/cli/realdaemon"
 	"go.kenn.io/kata/internal/testenv"
 )
 
 func TestUnixConsumerHealthAndDiagnosisPreserveEndpoint(t *testing.T) {
 	clitest.ResetFlags(t)
 	env := testenv.New(t, testenv.WithAuthToken("endpoint-test-token"))
-	path, _ := clitest.UnixConsumerEndpoint(t, env.URL)
+	path, _ := realdaemon.UnixConsumerEndpoint(t, env.URL)
 	t.Setenv("KATA_SERVER", "unix://"+path)
 	for _, tc := range []struct {
 		name string

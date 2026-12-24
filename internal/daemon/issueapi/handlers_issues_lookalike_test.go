@@ -28,6 +28,7 @@ func lookalikeConflict(t *testing.T, env *testenv.Env, projectID int64, body map
 func conflictCandidates(t *testing.T, status int, raw []byte) []map[string]any {
 	t.Helper()
 	envelope := daemontest.AssertAPIError(t, status, raw, http.StatusConflict, "duplicate_candidates")
+	assert.Equal(t, "comment on an existing issue, or pass --force-new to create anyway", envelope.Error.Hint)
 	encoded, err := json.Marshal(envelope.Error.Data["candidates"])
 	require.NoError(t, err)
 	var candidates []map[string]any

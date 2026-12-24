@@ -14,6 +14,7 @@ import (
 
 	"go.kenn.io/kata/internal/cli"
 	"go.kenn.io/kata/internal/cli/clitest"
+	"go.kenn.io/kata/internal/cli/realdaemon"
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/storeopen"
@@ -27,7 +28,7 @@ func TestImportPostgresMergeAfterPurgeAddsOneProjectWithoutChangingExistingProje
 	}
 	home := clitest.SetupKataEnv(t)
 	ctx := t.Context()
-	source := clitest.OpenKataTestDB(t, filepath.Join(home, "source-merge.db"))
+	source := realdaemon.OpenKataTestDB(t, filepath.Join(home, "source-merge.db"))
 	importedProject, err := source.CreateProject(ctx, "spoke-project")
 	require.NoError(t, err)
 	importedIssue, _, err := source.CreateIssue(ctx, db.CreateIssueParams{
@@ -85,7 +86,7 @@ func TestImportPostgresMergeAfterPurgeAddsOneProjectWithoutChangingExistingProje
 	require.NoError(t, err)
 	require.NoError(t, target.Close())
 
-	_, err = clitest.RunCmdOutput(t, nil,
+	_, err = realdaemon.RunCmdOutput(t, nil,
 		"import", "--merge", "--input", input, "--target", dsn)
 	require.NoError(t, err)
 
@@ -172,7 +173,7 @@ func TestImportPostgresTargetCreatesThenAtomicallyReplacesSnapshot(t *testing.T)
 	wantTarget, err := config.CanonicalDSNIdentity(dsn)
 	require.NoError(t, err)
 
-	out, err := clitest.RunCmdOutput(t, nil, "import", "--input", input, "--target", dsn)
+	out, err := realdaemon.RunCmdOutput(t, nil, "import", "--input", input, "--target", dsn)
 	require.NoError(t, err)
 	assert.Contains(t, out, wantTarget)
 	assert.NotContains(t, out, "kata:kata@",
@@ -198,11 +199,11 @@ func TestImportPostgresTargetCreatesThenAtomicallyReplacesSnapshot(t *testing.T)
 	require.NoError(t, err)
 	require.NoError(t, store.Close())
 
-	_, err = clitest.RunCmdOutput(t, nil, "import", "--input", input, "--target", dsn)
+	_, err = realdaemon.RunCmdOutput(t, nil, "import", "--input", input, "--target", dsn)
 	ce := clitest.RequireCLIError(t, err, cli.ExitValidation)
 	assert.Contains(t, ce.Message, "target already exists")
 
-	_, err = clitest.RunCmdOutput(t, nil, "import", "--force", "--input", input, "--target", dsn)
+	_, err = realdaemon.RunCmdOutput(t, nil, "import", "--force", "--input", input, "--target", dsn)
 	require.NoError(t, err)
 	restored, err := storeopen.OpenReadOnly(ctx, runtimeDSN)
 	require.NoError(t, err)
@@ -223,7 +224,7 @@ func TestImportPostgresFailureRemovesFreshTargetSchema(t *testing.T) {
 	t.Cleanup(cleanup)
 	t.Setenv("KATA_POSTGRES_SCHEMA", "restore_store")
 
-	_, err := clitest.RunCmdOutput(t, nil, "import", "--input", input, "--target", dsn)
+	_, err := realdaemon.RunCmdOutput(t, nil, "import", "--input", input, "--target", dsn)
 	require.Error(t, err)
 	version, peekErr := storeopen.PeekSchemaVersion(ctx, dsn)
 	require.NoError(t, peekErr)
@@ -254,7 +255,7 @@ func TestImportPostgresFailurePreservesPreexistingEmptySchema(t *testing.T) {
 	_, err = admin.ExecContext(ctx, `CREATE SCHEMA preexisting_store`)
 	require.NoError(t, err)
 
-	_, err = clitest.RunCmdOutput(t, nil, "import", "--input", input, "--target", dsn)
+	_, err = realdaemon.RunCmdOutput(t, nil, "import", "--input", input, "--target", dsn)
 	require.Error(t, err)
 
 	var exists bool

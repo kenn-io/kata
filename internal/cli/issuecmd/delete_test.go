@@ -2,98 +2,17 @@ package issuecmd
 
 import (
 	"bytes"
-	"encoding/json/v2"
 	"net/http"
-	"net/http/httptest"
-	"net/http/httputil"
-	"net/url"
-	"strings"
-	"sync/atomic"
 	"testing"
 
 	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/cli"
 	"go.kenn.io/kata/internal/cli/clitest"
-	"go.kenn.io/kata/internal/db"
 )
-
-func TestDelete_NoForceIsValidationError(t *testing.T) {
-	f := clitest.NewFixture(t)
-	short := clitest.CreateIssueViaHTTP(t, f.Env, f.Dir, "to be deleted")
-
-	err := f.Execute("delete", short)
-	ce := clitest.RequireCLIError(t, err, cli.ExitValidation)
-	assert.Contains(t, ce.Message, "--force")
-}
-
-func TestDelete_ForceWithConfirmSoftDeletes(t *testing.T) {
-	f := clitest.NewFixture(t)
-	short := clitest.CreateIssueViaHTTP(t, f.Env, f.Dir, "to be deleted")
-
-	require.NoError(t, f.Execute("delete", short, "--force", "--confirm", "DELETE kata#"+short))
-	assert.Contains(t, f.Buf.String(), "deleted")
-}
-
-func TestDelete_ReasonIsRecordedOnTheDeleteEvent(t *testing.T) {
-	f := clitest.NewFixture(t)
-	issue := clitest.CreateIssueViaHTTPFull(t, f.Env, f.Dir, "to be deleted")
-
-	require.NoError(t, f.Execute("delete", issue.ShortID, "--force", "--confirm", "DELETE kata#"+issue.ShortID,
-		"--reason", "duplicate of the import task"))
-
-	events, err := f.Env.DB.EventsAfter(t.Context(), db.EventsAfterParams{
-		IssueUID: issue.UID, Types: []string{"issue.soft_deleted"}, Limit: 10,
-	})
-	require.NoError(t, err)
-	require.Len(t, events, 1)
-	var payload struct {
-		Reason string `json:"reason"`
-	}
-	require.NoError(t, json.Unmarshal([]byte(events[0].Payload), &payload))
-	assert.Equal(t, "duplicate of the import task", payload.Reason)
-}
-
-func TestDelete_ReasonRejectsOldDaemon(t *testing.T) {
-	env, dir, _ := clitest.SetupCLIWorkspace(t)
-	short := clitest.CreateIssueViaHTTP(t, env, dir, "to be deleted")
-	target, err := url.Parse(env.URL)
-	require.NoError(t, err)
-	proxy := httputil.NewSingleHostReverseProxy(target)
-	var deletes atomic.Int32
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/api/v1/health" {
-			_, _ = w.Write([]byte(`{"ok":true,"api_schema_version":"0.72.0"}`))
-			return
-		}
-		if strings.HasSuffix(r.URL.Path, "/actions/delete") {
-			deletes.Add(1)
-		}
-		proxy.ServeHTTP(w, r)
-	}))
-	defer server.Close()
-	old := *env
-	old.URL = server.URL
-
-	_, err = clitest.RunCLICapture(t, &old, dir, "delete", short, "--force", "--confirm", "DELETE kata#"+short,
-		"--reason", "duplicate of the import task")
-	require.ErrorContains(t, err, "requires daemon API 0.73.0")
-	assert.Zero(t, deletes.Load())
-}
-
-func TestDelete_AgentOutput(t *testing.T) {
-	env, dir, _ := clitest.SetupCLIWorkspace(t)
-	short := clitest.CreateIssueViaHTTP(t, env, dir, "to be deleted")
-
-	out := clitest.RunCLI(t, env, dir, "--agent", "delete", short, "--force", "--confirm", "DELETE kata#"+short)
-
-	assert.Regexp(t, `(?m)^OK delete \S+`, out)
-	assert.Contains(t, out, "Status: deleted")
-	assert.NotContains(t, out, "Status: open")
-	assert.Contains(t, out, "Undo: kata restore kata#"+short+" --agent")
-}
 
 func TestDelete_AgentUndoUsesQualifiedRef(t *testing.T) {
 	clitest.ResetFlags(t)
@@ -125,23 +44,57 @@ func TestDelete_AgentUndoQuotesQualifiedRefForShell(t *testing.T) {
 	assert.NotContains(t, out, "Undo: kata restore Kata Tracker#abc4 --agent")
 }
 
-func TestDelete_ConfirmMismatchIsExit6(t *testing.T) {
-	f := clitest.NewFixture(t)
-	short := clitest.CreateIssueViaHTTP(t, f.Env, f.Dir, "to be deleted")
+var deletePath = fakeIssuePath("abc4", "/actions/delete")
 
-	err := f.Execute("delete", short, "--force", "--confirm", "DELETE wrong")
-	ce := clitest.RequireCLIError(t, err, cli.ExitConfirm)
-	assert.True(t, strings.Contains(ce.Code, "confirm_mismatch"))
+func TestDeleteSendsItsConfirmationAndReason(t *testing.T) {
+	d := newBoundFakeDaemon(t)
+	d.Respond("GET "+fakeIssuePath("abc4", ""), fakeShow(fakeIssue("abc4", "to be deleted")))
+	d.Respond("POST "+deletePath, fakeMutationWith(t, fakeIssue("abc4", "to be deleted"), nil))
+	args := []string{"--as", "worker", "delete", "abc4", "--force", "--confirm", "DELETE example-project#abc4", "--reason", "duplicate of the import task"}
+
+	assert.Equal(t, "example-project#abc4 deleted (use `kata restore example-project#abc4` to undo)\n", d.Output(args...))
+	assert.Equal(t, "OK delete abc4\nIssue: abc4 \"to be deleted\"\nStatus: deleted\nDeleted: true\nUndo: kata restore example-project#abc4 --agent\n",
+		d.Output(append([]string{"--agent"}, args...)...))
+
+	for _, r := range d.Requests(http.MethodPost, deletePath) {
+		var got api.DestructiveActionRequest
+		r.Decode(t, &got.Body)
+		assert.Equal(t, "worker", got.Body.Actor)
+		assert.Equal(t, "duplicate of the import task", got.Body.Reason)
+		assert.Equal(t, "DELETE example-project#abc4", r.Header.Get("X-Kata-Confirm"))
+	}
 }
 
-// TestDelete_NoTTYNoConfirmIsConfirmRequired pins the ResolveConfirm branch
-// where stdin isn't a TTY and --confirm wasn't passed.
-func TestDelete_NoTTYNoConfirmIsConfirmRequired(t *testing.T) {
+// No case may send the delete. The fake daemon fails the test if one does.
+func TestDeleteStopsBeforeTheRequest(t *testing.T) {
 	clitest.StubIsTTY(t, false)
-	f := clitest.NewFixture(t)
-	short := clitest.CreateIssueViaHTTP(t, f.Env, f.Dir, "to be deleted")
+	for _, tc := range []struct {
+		name, version string
+		args          []string
+		exit          int
+		code, message string
+	}{
+		{"no --force", "999.0.0", nil, cli.ExitValidation, "validation", "deletion requires --force"},
+		{"no confirmation without a terminal", "999.0.0", []string{"--force"}, cli.ExitConfirm, "confirm_required", `pass --confirm "DELETE example-project#abc4"`},
+		{"old daemon cannot record a reason", "0.72.0", []string{"--force", "--confirm", "DELETE example-project#abc4", "--reason", "duplicate"}, cli.ExitValidation, "daemon_api_too_old", "requires daemon API 0.73.0"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			d := newTwoProjectFakeDaemon(t, withAPIVersion(tc.version))
+			d.Respond("GET "+fakeIssuePath("abc4", ""), fakeShow(fakeIssue("abc4", "to be deleted")))
+			_, _, err := d.Run(append([]string{"delete", "abc4"}, tc.args...)...)
+			got := clitest.RequireCLIError(t, err, tc.exit)
+			assert.Equal(t, tc.code, got.Code)
+			assert.Contains(t, got.Message, tc.message)
+		})
+	}
+}
 
-	err := f.Execute("delete", short, "--force")
-	ce := clitest.RequireCLIError(t, err, cli.ExitConfirm)
-	assert.Equal(t, "confirm_required", ce.Code)
+// The daemon compares the confirmation, so the command must send what it was given.
+func TestDeleteReportsAConfirmationMismatch(t *testing.T) {
+	d := newBoundFakeDaemon(t)
+	d.Respond("GET "+fakeIssuePath("abc4", ""), fakeShow(fakeIssue("abc4", "to be deleted")))
+	d.RespondStatus("POST "+deletePath, http.StatusPreconditionFailed, fakeErrorHint("confirm_mismatch", "confirmation does not match", ""))
+	_, _, err := d.Run("delete", "abc4", "--force", "--confirm", "DELETE wrong")
+	assert.Equal(t, "confirm_mismatch", clitest.RequireCLIError(t, err, cli.ExitConfirm).Code)
+	assert.Equal(t, "DELETE wrong", d.Request(http.MethodPost, deletePath).Header.Get("X-Kata-Confirm"))
 }

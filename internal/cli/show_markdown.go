@@ -78,6 +78,10 @@ type ExternalShowMarkdownRenderer struct {
 	Argv    []string
 	Timeout time.Duration
 	Grace   time.Duration
+
+	// start runs the prepared program and returns a function that waits for it.
+	// Tests replace it, so that they need no other program.
+	start func(*exec.Cmd, *processtree.Tree) (wait func() error, err error)
 }
 
 // NewExternalShowMarkdownRenderer returns a renderer that runs argv.
@@ -86,7 +90,12 @@ func NewExternalShowMarkdownRenderer(argv []string) ShowMarkdownRenderer {
 		Argv:    append([]string(nil), argv...),
 		Timeout: rendererTimeout,
 		Grace:   rendererGrace,
+		start:   startRenderer,
 	}
+}
+
+func startRenderer(_ *exec.Cmd, tree *processtree.Tree) (func() error, error) {
+	return tree.Wait, tree.Start()
 }
 
 // Render sends markdown to the program and returns its output.
@@ -115,10 +124,11 @@ func (r *ExternalShowMarkdownRenderer) Render(
 		return tree.TerminateWithGrace(r.Grace)
 	}
 
-	if err := tree.Start(); err != nil {
+	wait, err := r.start(cmd, tree)
+	if err != nil {
 		return "", rendererError(r.Argv[0], kind, err)
 	}
-	if err := tree.Wait(); err != nil {
+	if err := wait(); err != nil {
 		// Prefer the context cause: a killed renderer reports the timeout or
 		// cancellation rather than its incidental exit status.
 		if cause := renderCtx.Err(); cause != nil {

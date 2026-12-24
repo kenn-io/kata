@@ -7,7 +7,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"go.kenn.io/kata/internal/cli/clitest"
+	"go.kenn.io/kata/internal/cli/realdaemon"
 	"go.kenn.io/kata/internal/testenv"
 )
 
@@ -15,13 +15,13 @@ func TestCrossProjectCommandsUseAllFlag(t *testing.T) {
 	for _, command := range [][]string{{"inbox"}, {"events"}, {"digest"}, {"mcp", "serve"}} {
 		t.Run(strings.Join(command, "_"), func(t *testing.T) {
 			args := append(append([]string{}, command...), "--all", "--help")
-			out, err := clitest.RunCmdOutput(t, nil, args...)
+			out, err := realdaemon.RunCmdOutput(t, nil, args...)
 			require.NoError(t, err)
 			assert.Regexp(t, `--all[ [=]`, out)
 			assert.NotContains(t, out, "--all-projects")
 
 			args = append(append([]string{}, command...), "--all-projects", "--help")
-			_, err = clitest.RunCmdOutput(t, nil, args...)
+			_, err = realdaemon.RunCmdOutput(t, nil, args...)
 			require.ErrorContains(t, err, "unknown flag: --all-projects")
 		})
 	}
@@ -40,7 +40,7 @@ func TestCrossProjectCommandsRejectExplicitScope(t *testing.T) {
 					value = t.TempDir()
 				}
 				args := append(append([]string{}, command...), "--all", scope, value)
-				_, err := clitest.RunCmdOutput(t, env, args...)
+				_, err := realdaemon.RunCmdOutput(t, env, args...)
 				require.Error(t, err)
 				assert.Contains(t, err.Error(), "--all")
 				assert.Contains(t, err.Error(), scope)

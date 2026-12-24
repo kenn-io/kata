@@ -1,27 +1,28 @@
 package issuecmd
 
 import (
-	"encoding/json"
+	"encoding/json/v2"
 	"testing"
 
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/kata/internal/cli/clitest"
+	"go.kenn.io/kata/internal/db"
 )
 
+// A clear that leaves the request alone sends no change, so the command builds
+// the reply. Scripts read the same shape as after a change.
 func TestNotifyClearIfFromMismatchJSONMutationResult(t *testing.T) {
-	env, dir, _, ref := clitest.SetupWorkspaceWithIssue(t, "guarded clear")
-	clitest.RunCLIAs(t, env, dir, "agent-a", "notify", ref, "--to", "reader", "--message", "look")
-	out, err := clitest.RunCLICapture(t, env, dir, "--json", "notify", ref, "--to", "reader", "--clear", "--if-from", "agent-b")
-	require.NoError(t, err)
-	var result struct {
-		Issue struct {
-			ShortID string `json:"short_id"`
-		} `json:"issue"`
-		Changed *bool `json:"changed"`
+	issue := notifiedIssue(`{"` + clitest.InboxReviewerKey + `":{"from":"agent-a","message":"look"}}`)
+	d := newBoundFakeDaemon(t)
+	respondShow(d, fakeShow(issue))
+	out := d.Output("--json", "notify", "aaa1", "--to", "reviewer", "--clear", "--if-from", "agent-b")
+	var got struct {
+		Issue   db.Issue `json:"issue"`
+		Changed *bool    `json:"changed"`
 	}
-	require.NoError(t, json.Unmarshal([]byte(out), &result))
-	require.Equal(t, ref, result.Issue.ShortID)
-	require.NotNil(t, result.Changed, "notification mutations include changed")
-	require.False(t, *result.Changed)
+	require.NoError(t, json.Unmarshal([]byte(out), &got))
+	assert.Equal(t, issue, got.Issue)
+	assert.Equal(t, new(false), got.Changed)
 }

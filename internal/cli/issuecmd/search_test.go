@@ -4,9 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
-	"io"
 	"net/http"
-	"net/http/httptest"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -20,37 +18,55 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/cli"
 	"go.kenn.io/kata/internal/cli/clitest"
-	"go.kenn.io/kata/internal/db"
 )
 
-func TestSearch_ContinuationCommandKeepsQueryAndFilters(t *testing.T) {
-	env, dir, pid := clitest.SetupCLIWorkspace(t)
-	for _, title := range []string{"inventory export first", "inventory export second", "inventory export third"} {
-		ref := clitest.CreateIssue(t, env, pid, title)
-		clitest.RunCLI(t, env, dir, "label", "add", ref, "bug")
-		clitest.RunCLI(t, env, dir, "label", "add", ref, "ui")
-		clitest.RunCLI(t, env, dir, "label", "add", ref, "wont")
+const searchPath = fakeProjectPath + "/search"
+
+// searchResponse is a complete lexical page with one hit for each issue.
+func searchResponse(query string, issues ...api.IssueOut) api.SearchResponse {
+	var out api.SearchResponse
+	out.Body.Query, out.Body.Mode, out.Body.Complete, out.Body.Results = query, "lexical", true, []api.SearchHit{}
+	for _, issue := range issues {
+		out.Body.Results = append(out.Body.Results, api.SearchHit{Issue: issue.Issue, Score: 1, MatchedIn: []string{"title"}})
 	}
-	clitest.CreateIssue(t, env, pid, "inventory export distractor")
+	return out
+}
+
+// The printed command must find the next page from any folder. The workspace's
+// apostrophe must survive the shell.
+func TestSearch_ContinuationCommandKeepsQueryAndFilters(t *testing.T) {
+	d := newBoundFakeDaemon(t)
+	page := searchResponse("inventory --export", fakeIssue("aaa1", "inventory export"))
+	page.Body.Complete, page.Body.NextCursor = false, "page-2"
+	d.Respond("GET "+searchPath, page)
 	workspace := filepath.Join(t.TempDir(), "reader's workspace")
 	require.NoError(t, os.Mkdir(workspace, 0o700))
-	t.Chdir(t.TempDir())
-	ctx := clitest.ContextWithBaseURL(t.Context(), env.URL)
-	out, stderr, err := clitest.ExecuteRootCapture(t, ctx, "search", "--project", "kata", "--workspace", workspace, "--lexical", "--status", "open", "--limit", "1", "--include-deleted", "--label", "bug", "--label", "ui", "--no-label", "wont-fix", "--no-label", "excluded", "--", "inventory", "--export")
-	require.NoError(t, err, stderr)
-	assert.Contains(t, out, "inventory export first")
-	for _, title := range []string{"inventory export second", "inventory export third"} {
-		_, command, ok := strings.Cut(stderr, "search results are incomplete; continue with ")
-		require.True(t, ok, stderr)
-		command, _, _ = strings.Cut(command, "\n")
-		out, stderr, err = clitest.ExecuteRootCapture(t, ctx, retryShellArgs(t, command)...)
-		require.NoError(t, err, stderr)
-		assert.Contains(t, out, title)
-		assert.NotContains(t, out, "distractor")
-		assert.Equal(t, 1, strings.Count(out, "inventory export"))
+
+	_, stderr, err := d.Run("search", "--project", fakeProjectName, "--workspace", workspace, "--lexical", "--status", "open", "--limit", "1", "--include-deleted",
+		"--label", "bug", "--label", "ui", "--no-label", "wont-fix", "--no-label", "excluded", "--", "inventory", "--export")
+
+	require.NoError(t, err)
+	assert.Equal(t, "search results are incomplete; continue with "+printedCommand(
+		"kata search --lexical --cursor page-2 --project example-project --workspace '"+strings.ReplaceAll(workspace, "'", `'\''`)+
+			`' --status open --limit 1 --include-deleted --label bug --label ui --no-label wont-fix --no-label excluded -- inventory --export`,
+		"& 'kata' 'search' '--lexical' '--cursor' 'page-2' '--project' 'example-project' '--workspace' '"+strings.ReplaceAll(workspace, "'", "''")+
+			`' '--status' 'open' '--limit' '1' '--include-deleted' '--label' 'bug' '--label' 'ui' '--no-label' 'wont-fix' '--no-label' 'excluded' '--' 'inventory' '--export'`,
+	)+"\n", stderr)
+
+	d.Output("search", "--cursor", "page-2", "--project", fakeProjectName, "--workspace", workspace, "--limit", "1", "--include-deleted", "--lexical", "--status", "open",
+		"--label", "bug", "--label", "ui", "--no-label", "wont-fix", "--no-label", "excluded", "--", "inventory", "--export")
+	requests := d.Requests("GET", searchPath)
+	require.Len(t, requests, 2)
+	want := url.Values{
+		"q": {"inventory --export"}, "limit": {"1"}, "mode": {"lexical"}, "sort": {"oldest"}, "status": {"open"}, "include_deleted": {"true"},
+		"label": {"bug", "ui"}, "exclude_label": {"excluded", "wont-fix"},
 	}
+	assert.Equal(t, want, requests[0].Query)
+	want.Set("cursor", "page-2")
+	assert.Equal(t, want, requests[1].Query)
 }
 
 func TestSearch_ContinuationRendering(t *testing.T) {
@@ -118,128 +134,66 @@ func TestSearchShowsWebURLs(t *testing.T) {
 	}
 }
 
-// TestSearch_OutputsShortIDNotNumber pins the JSON wire shape: each search
-// result's nested issue carries short_id; the legacy `number` field is gone.
-func TestSearch_OutputsShortIDNotNumber(t *testing.T) {
-	env, dir, pid := clitest.SetupCLIWorkspace(t)
-	clitest.CreateIssue(t, env, pid, "matchable title")
-
-	out, err := clitest.RunCmdOutput(t, env, "--workspace", dir, "--json", "search", "matchable")
-	require.NoError(t, err)
-	var got struct {
-		Results []struct {
-			Issue map[string]any `json:"issue"`
-		} `json:"results"`
-	}
-	require.NoError(t, json.Unmarshal([]byte(out), &got))
-	require.NotEmpty(t, got.Results)
-	issue := got.Results[0].Issue
-	_, hasShort := issue["short_id"]
-	_, hasNumber := issue["number"]
-	assert.True(t, hasShort, "short_id missing from search hit: %v", issue)
-	assert.False(t, hasNumber, "number still present in search hit: %v", issue)
-}
-
-func TestSearch_ReturnsMatchedIssues(t *testing.T) {
-	env, dir, pid := clitest.SetupCLIWorkspace(t)
-	clitest.CreateIssue(t, env, pid, "fix login crash on Safari")
-	clitest.CreateIssue(t, env, pid, "unrelated issue")
-
-	out := clitest.RunCLI(t, env, dir, "search", "login Safari")
-	assert.Contains(t, out, "fix login crash on Safari")
-	assert.NotContains(t, out, "unrelated issue")
-}
-
-func TestSearch_AgentOutputEmptyEmitsOnlyHeader(t *testing.T) {
-	env, dir, _ := clitest.SetupCLIWorkspace(t)
-
-	out, stderr, err := clitest.RunCLIWithErr(t, env, dir, "--agent", "search", "login")
-
-	require.NoError(t, err)
-	assert.Empty(t, stderr)
-	assert.Equal(t, "OK search count=0 query=login mode=lexical complete=true\n", out)
-}
-
 // Lexical search returns only issues that contain every word. An agent that
 // adds context words to its query gets nothing back and files a duplicate, so
-// an empty multi-word search says why on stderr.
-func TestSearch_EmptyMultiWordSearchHintsEveryWordMustMatch(t *testing.T) {
-	env, dir, pid := clitest.SetupCLIWorkspace(t)
-	clitest.CreateIssue(t, env, pid, "paginate drops the last partial page")
-	const hint = "Hint: no issue contains every word; search again with fewer words\n"
+// an empty multi-word search says why.
+func TestSearch_EmptyOutput(t *testing.T) {
+	const hint = "no issue contains every word; search again with fewer words"
+	for _, tc := range []struct {
+		name           string
+		args           []string
+		stdout, stderr string
+	}{
+		{"one word", []string{"--agent", "search", "login"}, "OK search count=0 query=login mode=lexical complete=true\n", ""},
+		{"agent", []string{"--agent", "search", "paginate inventory"}, "OK search count=0 query=\"paginate inventory\" mode=lexical complete=true\n", "Hint: " + hint + "\n"},
+		{"human", []string{"search", "paginate", "inventory"}, "no matches\n", "Hint: " + hint + "\n"},
+		{"quiet", []string{"--quiet", "search", "paginate inventory"}, "", ""},
+		{"later page", []string{"--agent", "search", "--lexical", "--cursor", "next", "paginate inventory"}, "OK search count=0 query=\"paginate inventory\" mode=lexical complete=true\n", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			d := newBoundFakeDaemon(t)
+			d.Handle("GET "+searchPath, func(w http.ResponseWriter, r *http.Request) {
+				clitest.WriteJSON(w, http.StatusOK, searchResponse(r.URL.Query().Get("q")).Body)
+			})
+			stdout, stderr, err := d.Run(tc.args...)
+			require.NoError(t, err)
+			assert.Equal(t, tc.stdout, stdout)
+			assert.Equal(t, tc.stderr, stderr)
+		})
+	}
+	for name, tc := range map[string]struct {
+		args []string
+		want any
+	}{
+		"json":            {[]string{"--json", "search", "paginate inventory"}, []any{map[string]any{"code": "every_word_required", "message": hint}}},
+		"json later page": {[]string{"--json", "search", "--lexical", "--cursor", "next", "paginate inventory"}, nil},
+	} {
+		t.Run(name, func(t *testing.T) {
+			d := newBoundFakeDaemon(t)
+			d.Respond("GET "+searchPath, searchResponse("paginate inventory"))
+			stdout, stderr, err := d.Run(tc.args...)
+			require.NoError(t, err)
+			assert.Empty(t, stderr)
+			var got map[string]any
+			require.NoError(t, json.Unmarshal([]byte(stdout), &got))
+			assert.Equal(t, []any{}, got["results"])
+			assert.Equal(t, tc.want, got["hints"])
+		})
+	}
+}
 
-	out, stderr, err := clitest.RunCLIWithErr(t, env, dir, "--agent", "search", "paginate inventory")
+func TestSearch_ResultsNeedNoHint(t *testing.T) {
+	d := newBoundFakeDaemon(t)
+	d.Respond("GET "+searchPath, searchResponse("paginate partial", fakeIssue("aaa1", "paginate drops the last partial page")))
+	stdout, stderr, err := d.Run("--agent", "search", "paginate partial")
 	require.NoError(t, err)
-	assert.Equal(t, "OK search count=0 query=\"paginate inventory\" mode=lexical complete=true\n", out)
-	assert.Equal(t, hint, stderr)
-
-	out, stderr, err = clitest.RunCLIWithErr(t, env, dir, "search", "paginate", "inventory")
-	require.NoError(t, err)
-	assert.Equal(t, "no matches\n", out)
-	assert.True(t, strings.HasPrefix(stderr, hint))
-
-	_, stderr, err = clitest.RunCLIWithErr(t, env, dir, "--quiet", "search", "paginate inventory")
-	require.NoError(t, err)
-	assert.Empty(t, stderr, "--quiet suppresses hints")
-
-	out, stderr, err = clitest.RunCLIWithErr(t, env, dir, "--agent", "search", "paginate partial")
-	require.NoError(t, err)
-	assert.Contains(t, out, "count=1")
-	assert.Empty(t, stderr, "a search with results needs no hint")
+	assert.Contains(t, stdout, "count=1")
+	assert.Empty(t, stderr)
 }
 
 func TestSearch_EmptyQueryIsValidationError(t *testing.T) {
-	f := clitest.NewFixture(t)
-	_ = clitest.RequireCLIError(t, f.Execute("search", "  "), cli.ExitValidation)
-}
-
-func TestSearch_JSONEmptyMultiWordHint(t *testing.T) {
-	env, dir, pid := clitest.SetupCLIWorkspace(t)
-	clitest.CreateIssue(t, env, pid, "inventory export stalls")
-	out, stderr, err := clitest.RunCLIWithErr(t, env, dir, "--json", "search", "paginate inventory")
-	require.NoError(t, err, stderr)
-	var got map[string]any
-	require.NoError(t, json.Unmarshal([]byte(out), &got))
-	assert.Equal(t, []any{map[string]any{"code": "every_word_required", "message": "no issue contains every word; search again with fewer words"}}, got["hints"])
-	assert.NotContains(t, stderr, "Hint:")
-}
-
-func TestSearch_EmptyContinuationHasNoHint(t *testing.T) {
-	env, dir, pid := clitest.SetupCLIWorkspace(t)
-	var ids []int64
-	for _, title := range []string{"inventory export stalls", "inventory export retries"} {
-		issue, _, err := env.DB.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: pid, Author: "tester", Title: title})
-		require.NoError(t, err)
-		ids = append(ids, issue.ID)
-	}
-	out, _, err := clitest.RunCLIWithErr(t, env, dir, "--json", "search", "--lexical", "--limit", "1", "inventory export")
-	require.NoError(t, err)
-	var first map[string]any
-	require.NoError(t, json.Unmarshal([]byte(out), &first))
-	require.NotEmpty(t, first["next_cursor"])
-	for _, id := range ids {
-		_, _, _, err := env.DB.EditIssue(t.Context(), db.EditIssueParams{IssueID: id, Title: new("unrelated"), Actor: "tester"})
-		require.NoError(t, err)
-	}
-	out, _, err = clitest.RunCLIWithErr(t, env, dir, "--json", "search", "--lexical", "--limit", "1", "--cursor", first["next_cursor"].(string), "inventory export")
-	require.NoError(t, err)
-	var continued map[string]any
-	require.NoError(t, json.Unmarshal([]byte(out), &continued))
-	assert.Empty(t, continued["results"])
-	assert.NotContains(t, continued, "hints")
-}
-
-// TestSearch_UnquotedMultiTerm verifies that `kata search login Safari`
-// (no quotes) joins the args with spaces and matches the same way as the
-// quoted form. Required by the BM25 implicit-AND contract.
-func TestSearch_UnquotedMultiTerm(t *testing.T) {
-	env, dir, pid := clitest.SetupCLIWorkspace(t)
-	clitest.CreateIssue(t, env, pid, "fix login crash on Safari")
-	clitest.CreateIssue(t, env, pid, "unrelated issue")
-
-	out := clitest.RunCLI(t, env, dir, "search", "login", "Safari")
-	assert.Contains(t, out, "fix login crash on Safari")
-	assert.NotContains(t, out, "unrelated issue")
+	_, _, err := clitest.NewFakeDaemon(t).Run("search", "  ")
+	assert.Equal(t, "query must be non-empty", clitest.RequireCLIError(t, err, cli.ExitValidation).Message)
 }
 
 // TestSearchHumanBaselineLexicalUnchanged pins that plain lexical output (the
@@ -339,21 +293,6 @@ func TestSearchAgentExcerptFoldsDiacriticsLikeSearch(t *testing.T) {
 	assert.Contains(t, searchAgentExcerpt("café", prefix+"cafe useful context"), "cafe useful context")
 }
 
-// TestSearch_ModeFlagsMutuallyExclusive pins that --lexical/--hybrid/--semantic
-// cannot be combined; each conflicting pair is a validation error.
-func TestSearch_ModeFlagsMutuallyExclusive(t *testing.T) {
-	pairs := [][]string{
-		{"--lexical", "--hybrid"},
-		{"--lexical", "--semantic"},
-		{"--hybrid", "--semantic"},
-	}
-	for _, p := range pairs {
-		args := append([]string{"search", "x"}, p...)
-		_, err := clitest.RunCmdOutput(t, nil, args...)
-		_ = clitest.RequireCLIError(t, err, cli.ExitValidation)
-	}
-}
-
 // TestSearchHumanDegradedLexicalKeepsTwoDecimals pins that degraded-lexical
 // results (BM25 scores) keep %.2f — only hybrid/semantic use %.4f.
 func TestSearchHumanDegradedLexicalKeepsTwoDecimals(t *testing.T) {
@@ -380,48 +319,22 @@ func TestSearchHumanOldDaemonEmptyModeRendersAsLexical(t *testing.T) {
 	}
 }
 
-// TestSearch_RepeatedLabelFiltersRequireEveryLabel mirrors
-// TestList_RepeatedLabelFiltersRequireEveryLabel: repeated --label flags on
-// `kata search` must AND together, matching only issues carrying every
-// named label.
-func TestSearch_RepeatedLabelFiltersRequireEveryLabel(t *testing.T) {
-	env, dir, pid := clitest.SetupCLIWorkspace(t)
-	alphaOnly := clitest.CreateIssue(t, env, pid, "sprocket alpha only")
-	alphaBeta := clitest.CreateIssue(t, env, pid, "sprocket alpha beta")
-	clitest.RunCLI(t, env, dir, "label", "add", alphaOnly, "alpha")
-	clitest.RunCLI(t, env, dir, "label", "add", alphaBeta, "alpha")
-	clitest.RunCLI(t, env, dir, "label", "add", alphaBeta, "beta")
-
-	out := clitest.RunCLI(t, env, dir, "search", "sprocket", "--label", "alpha", "--label", "beta")
-	assert.Contains(t, out, "sprocket alpha beta")
-	assert.NotContains(t, out, "sprocket alpha only")
-}
-
-// TestSearch_RepeatedNoLabelFiltersExcludeEveryLabel mirrors
-// TestList_RepeatedNoLabelFiltersExcludeEveryLabel: repeated --no-label
-// flags on `kata search` exclude any issue carrying any named label.
-func TestSearch_RepeatedNoLabelFiltersExcludeEveryLabel(t *testing.T) {
-	env, dir, pid := clitest.SetupCLIWorkspace(t)
-	alpha := clitest.CreateIssue(t, env, pid, "widget alpha candidate")
-	beta := clitest.CreateIssue(t, env, pid, "widget beta candidate")
-	clitest.CreateIssue(t, env, pid, "widget plain candidate")
-	clitest.RunCLI(t, env, dir, "label", "add", alpha, "alpha")
-	clitest.RunCLI(t, env, dir, "label", "add", beta, "beta")
-
-	out := clitest.RunCLI(t, env, dir, "search", "widget", "--no-label", "alpha", "--no-label", "beta")
-	assert.Contains(t, out, "widget plain candidate")
-	assert.NotContains(t, out, "widget alpha candidate")
-	assert.NotContains(t, out, "widget beta candidate")
-}
-
-// TestSearch_RejectsNonPositiveLimit covers hammer-test #5: --limit
-// 0/-1 used to be silently treated as "no limit" because
-// the request only set the param when limit > 0. Now mirrors
-// list/ready/events/daemon-logs validation.
-func TestSearch_RejectsNonPositiveLimit(t *testing.T) {
-	for _, lim := range []string{"0", "-1"} {
-		_, err := clitest.RunCmdOutput(t, nil, "search", "x", "--limit", lim)
-		_ = clitest.RequireCLIError(t, err, cli.ExitValidation)
+func TestSearch_SendsEveryFilter(t *testing.T) {
+	for _, tc := range []struct {
+		args []string
+		want url.Values
+	}{
+		{[]string{"sprocket"}, url.Values{"q": {"sprocket"}, "limit": {"20"}}},
+		{[]string{"sprocket", "teeth", "--limit", "3"}, url.Values{"q": {"sprocket teeth"}, "limit": {"3"}}},
+		{[]string{"sprocket", "--label", "alpha", "--label", "beta"}, url.Values{"q": {"sprocket"}, "limit": {"20"}, "label": {"alpha", "beta"}}},
+		{[]string{"sprocket", "--no-label", "alpha", "--no-label", "beta"}, url.Values{"q": {"sprocket"}, "limit": {"20"}, "exclude_label": {"alpha", "beta"}}},
+	} {
+		t.Run(strings.Join(tc.args, " "), func(t *testing.T) {
+			d := newBoundFakeDaemon(t)
+			d.Respond("GET "+searchPath, searchResponse("sprocket", fakeIssue("aaa1", "sprocket teeth")))
+			d.Output(append([]string{"search"}, tc.args...)...)
+			assert.Equal(t, tc.want, d.Request("GET", searchPath).Query)
+		})
 	}
 }
 
@@ -461,193 +374,137 @@ func TestSearchPlainLexicalHasNoFallbackWarning(t *testing.T) {
 func TestSearchSuggestsSettings(t *testing.T) {
 	const hint = "Search by meaning is off; turn it on in Settings (kata ui) or run kata daemon local-embeddings.\n"
 	for _, tc := range []struct {
-		name                                            string
-		flags                                           []string
-		want, configured, remote, missingHeader, cursor bool
+		name       string
+		flags      []string
+		configured string // the header; "" for an older daemon that does not send it
+		remote     bool
+		want       string
 	}{
-		{name: "human", want: true},
-		{name: "quiet", flags: []string{"--quiet"}},
-		{name: "agent", flags: []string{"--agent"}},
-		{name: "explicit", flags: []string{"--lexical"}, want: true},
-		{name: "json", flags: []string{"--json"}, want: true},
-		{name: "configured", flags: []string{"--lexical", "--json"}, configured: true},
-		{name: "remote", flags: []string{"--json"}, remote: true},
-		{name: "missing header", missingHeader: true},
-		{name: "continuation", flags: []string{"--lexical"}, cursor: true},
+		{name: "human", configured: "false", want: hint},
+		{name: "quiet", flags: []string{"--quiet"}, configured: "false"},
+		{name: "agent", flags: []string{"--agent"}, configured: "false"},
+		{name: "explicit", flags: []string{"--lexical"}, configured: "false", want: hint},
+		{name: "json", flags: []string{"--json"}, configured: "false", want: hint},
+		{name: "configured", flags: []string{"--lexical", "--json"}, configured: "true"},
+		{name: "remote", flags: []string{"--json"}, configured: "false", remote: true},
+		{name: "missing header"},
+		{name: "continuation", flags: []string{"--lexical", "--cursor", "next"}, configured: "false"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			env, dir, pid := clitest.SetupCLIWorkspace(t)
-			clitest.CreateIssue(t, env, pid, "login crash")
-			if tc.missingHeader || tc.configured {
-				upstream := env.URL
-				proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-					req, err := http.NewRequestWithContext(r.Context(), r.Method, upstream+r.URL.RequestURI(), r.Body) // #nosec G704 -- fixed loopback test daemon
-					require.NoError(t, err)
-					req.Header = r.Header.Clone()
-					response, err := env.HTTP.Do(req) // #nosec G704 -- fixed loopback test daemon
-					require.NoError(t, err)
-					defer func() { _ = response.Body.Close() }()
-					for name, values := range response.Header {
-						if strings.EqualFold(name, "X-Kata-Embeddings-Configured") {
-							continue
-						}
-						for _, value := range values {
-							w.Header().Add(name, value)
-						}
-					}
-					if tc.configured {
-						w.Header().Set("X-Kata-Embeddings-Configured", "true")
-					}
-					w.WriteHeader(response.StatusCode)
-					_, err = io.Copy(w, response.Body)
-					require.NoError(t, err)
-				}))
-				t.Cleanup(proxy.Close)
-				env.URL = proxy.URL
-			}
-			args := append([]string{"search", "login"}, tc.flags...)
-			if tc.cursor {
-				clitest.CreateIssue(t, env, pid, "login crash again")
-				first, _, err := clitest.RunCLIWithErr(t, env, dir, "search", "login", "--lexical", "--json", "--limit", "1")
-				require.NoError(t, err)
-				var page struct {
-					NextCursor string `json:"next_cursor"`
+			d := newBoundFakeDaemon(t)
+			d.Handle("GET "+searchPath, func(w http.ResponseWriter, _ *http.Request) {
+				if tc.configured != "" {
+					w.Header().Set("X-Kata-Embeddings-Configured", tc.configured)
 				}
-				require.NoError(t, json.Unmarshal([]byte(first), &page))
-				require.NotEmpty(t, page.NextCursor)
-				args = append(args, "--cursor", page.NextCursor)
+				clitest.WriteJSON(w, http.StatusOK, searchResponse("login", fakeIssue("aaa1", "login crash")).Body)
+			})
+			ctx := d.Context()
+			if tc.remote {
+				// The settings of a remote daemon belong to someone else.
+				t.Setenv("KATA_SERVER", d.URL)
+				ctx = t.Context()
+				d.Respond("GET /api/v1/ping", map[string]any{"ok": true, "service": "kata"})
 			}
-			run := func(args []string) (string, string, error) {
-				if !tc.remote {
-					return clitest.RunCLIWithErr(t, env, dir, args...)
-				}
-				t.Chdir(dir)
-				t.Setenv("KATA_SERVER", "")
-				require.NoError(t, os.WriteFile(filepath.Join(dir, ".kata.local.toml"), []byte(fmt.Sprintf("version = 1\n[server]\nurl = %q\n", env.URL)), 0600))
-				clitest.ResetFlags(t)
-				cmd := clitest.NewRootCmd()
-				var out, stderr bytes.Buffer
-				cmd.SetOut(&out)
-				cmd.SetErr(&stderr)
-				cmd.SetArgs(append([]string{"--workspace", dir}, args...))
-				err := cmd.ExecuteContext(t.Context())
-				return out.String(), stderr.String(), err
-			}
-			out, stderr, err := run(args)
+			stdout, stderr, err := clitest.ExecuteRootCapture(t, ctx, append([]string{"search", "login"}, tc.flags...)...)
 			require.NoError(t, err)
-			require.Contains(t, out, "login crash")
-			if tc.want {
-				require.Equal(t, hint, stderr)
-			} else {
-				require.Empty(t, stderr)
-			}
+			assert.Contains(t, stdout, "login crash")
+			assert.Equal(t, tc.want, stderr)
 		})
 	}
+}
+
+// writeSearchConfig sets the kata configuration of this test.
+func writeSearchConfig(t *testing.T, content string) {
+	t.Helper()
+	require.NoError(t, os.WriteFile(filepath.Join(clitest.SetupKataEnv(t), "config.toml"), []byte(content), 0o600))
 }
 
 func TestSearchDefaultStatus(t *testing.T) {
 	for _, tc := range []struct {
 		name, config string
 		args         []string
-		wantOpen     bool
-		wantClosed   bool
+		want         []string // the status sent
 		wantErr      string
 	}{
-		{name: "no config", wantOpen: true, wantClosed: true},
-		{name: "default open", config: "[search]\ndefault_status = 'open'", wantOpen: true},
-		{name: "default closed", config: "[search]\ndefault_status = 'closed'", wantClosed: true},
-		{name: "default all", config: "[search]\ndefault_status = 'all'", wantOpen: true, wantClosed: true},
-		{name: "flag all overrides", config: "[search]\ndefault_status = 'open'", args: []string{"--status", "all"}, wantOpen: true, wantClosed: true},
-		{name: "flag closed overrides", config: "[search]\ndefault_status = 'open'", args: []string{"--status", "closed"}, wantClosed: true},
+		{name: "no config"},
+		{name: "default open", config: "[search]\ndefault_status = 'open'", want: []string{"open"}},
+		{name: "default closed", config: "[search]\ndefault_status = 'closed'", want: []string{"closed"}},
+		{name: "default all", config: "[search]\ndefault_status = 'all'"},
+		{name: "flag all overrides", config: "[search]\ndefault_status = 'open'", args: []string{"--status", "all"}},
+		{name: "flag closed overrides", config: "[search]\ndefault_status = 'open'", args: []string{"--status", "closed"}, want: []string{"closed"}},
 		{name: "invalid default", config: "[search]\ndefault_status = 'bogus'", wantErr: "search.default_status must be open, closed or all"},
-		{name: "explicit status skips invalid default", config: "[search]\ndefault_status = 'bogus'", args: []string{"--status", "open"}, wantOpen: true},
+		{name: "explicit status skips invalid default", config: "[search]\ndefault_status = 'bogus'", args: []string{"--status", "open"}, want: []string{"open"}},
 		{name: "invalid flag", args: []string{"--status", "bogus"}, wantErr: "--status must be open, closed or all"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			env, dir, pid := clitest.SetupCLIWorkspace(t)
-			if tc.config != "" {
-				require.NoError(t, os.WriteFile(filepath.Join(env.Home, "config.toml"), []byte(tc.config), 0o600))
-			}
-			clitest.CreateIssue(t, env, pid, "needle still open")
-			closedRef := clitest.CreateIssue(t, env, pid, "needle already closed")
-			clitest.RunCLI(t, env, dir, "close", closedRef, "--done", "--message", "finished the example work for this fixture", "--commit", "deadbeef")
-			args := append([]string{"search", "needle", "--json"}, tc.args...)
-			out, _, err := clitest.RunCLIWithErr(t, env, dir, args...)
+			writeSearchConfig(t, tc.config)
+			d := newBoundFakeDaemon(t)
+			d.Respond("GET "+searchPath, searchResponse("needle", fakeIssue("aaa1", "needle")))
+			_, _, err := d.Run(append([]string{"search", "needle"}, tc.args...)...)
 			if tc.wantErr != "" {
-				require.ErrorContains(t, err, tc.wantErr)
+				assert.Contains(t, clitest.RequireCLIError(t, err, cli.ExitValidation).Message, tc.wantErr)
+				assert.Empty(t, d.Requests("GET", searchPath))
 				return
 			}
 			require.NoError(t, err)
-			assert.Equal(t, tc.wantOpen, strings.Contains(out, "needle still open"), out)
-			assert.Equal(t, tc.wantClosed, strings.Contains(out, "needle already closed"), out)
+			assert.Equal(t, tc.want, d.Request("GET", searchPath).Query["status"])
 		})
 	}
 }
 
 func TestSearch_ContinuationKeepsEffectiveStatus(t *testing.T) {
+	const config = "[search]\ndefault_status = 'open'"
 	for _, tc := range []struct {
 		name, config string
 		args         []string
-		want         string
+		posix, ps    string // the status in the printed command
 	}{
-		{name: "config default", config: "[search]\ndefault_status = 'open'", want: "--status open"},
-		{name: "explicit all over config", config: "[search]\ndefault_status = 'open'", args: []string{"--status", "all"}, want: "--status all"},
-		{name: "no status", want: ""},
+		{name: "config default", config: config, posix: " --status open", ps: " '--status' 'open'"},
+		{name: "explicit all over config", config: config, args: []string{"--status", "all"}, posix: " --status all", ps: " '--status' 'all'"},
+		{name: "no status"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			env, dir, pid := clitest.SetupCLIWorkspace(t)
-			if tc.config != "" {
-				require.NoError(t, os.WriteFile(filepath.Join(env.Home, "config.toml"), []byte(tc.config), 0o600))
-			}
-			for _, title := range []string{"paging first", "paging second"} {
-				clitest.CreateIssue(t, env, pid, title)
-			}
-			args := append([]string{"search", "paging", "--lexical", "--limit", "1"}, tc.args...)
-			_, stderr, err := clitest.RunCLIWithErr(t, env, dir, args...)
-			require.NoError(t, err, stderr)
-			_, command, ok := strings.Cut(stderr, "continue with ")
-			require.True(t, ok, stderr)
-			command, _, _ = strings.Cut(command, "\n")
-			// Windows prints a PowerShell command; compare the arguments it passes.
-			command = strings.Join(retryShellArgs(t, command), " ")
-			if tc.want == "" {
-				assert.NotContains(t, command, "--status")
-			} else {
-				assert.Contains(t, command, tc.want)
-			}
+			writeSearchConfig(t, tc.config)
+			d := newBoundFakeDaemon(t)
+			page := searchResponse("paging", fakeIssue("aaa1", "paging first"))
+			page.Body.Complete, page.Body.NextCursor = false, "page-2"
+			d.Respond("GET "+searchPath, page)
+			_, stderr, err := d.Run(append([]string{"search", "paging", "--lexical", "--limit", "1"}, tc.args...)...)
+			require.NoError(t, err)
+			assert.Equal(t, "search results are incomplete; continue with "+printedCommand(
+				"kata search --lexical --cursor page-2"+tc.posix+" --limit 1 -- paging",
+				"& 'kata' 'search' '--lexical' '--cursor' 'page-2'"+tc.ps+" '--limit' '1' '--' 'paging'")+"\n", stderr)
 		})
 	}
 }
 
 // An empty first page narrowed by [search].default_status names the hidden
-// status, and its retry finds the issue the default hid.
+// status and a command that shows it. The JSON form is in
+// TestSearch_DefaultStatusHintRequests.
 func TestSearch_DefaultStatusHint(t *testing.T) {
-	env, dir, pid := clitest.SetupCLIWorkspace(t)
-	require.NoError(t, os.WriteFile(filepath.Join(env.Home, "config.toml"), []byte("[search]\ndefault_status = 'open'\n"), 0o600))
-	ref := clitest.CreateIssue(t, env, pid, "needle hidden match")
-	clitest.RunCLI(t, env, dir, "close", ref, "--done", "--message", "finished the example work for this fixture", "--commit", "deadbeef")
-	out, stderr, err := clitest.RunCLIWithErr(t, env, dir, "search", "needle", "--json")
-	require.NoError(t, err, stderr)
-	var got struct {
-		Results []any      `json:"results"`
-		Hints   []cli.Hint `json:"hints"`
+	writeSearchConfig(t, "[search]\ndefault_status = 'open'\n")
+	d := newBoundFakeDaemon(t)
+	d.Handle("GET "+searchPath, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Get("status") == "open" {
+			clitest.WriteJSON(w, http.StatusOK, searchResponse("needle").Body)
+			return
+		}
+		hidden := fakeIssue("aaa1", "needle hidden match", func(i *api.IssueOut) { i.Status = "closed" })
+		clitest.WriteJSON(w, http.StatusOK, searchResponse("needle", hidden).Body)
+	})
+	const message = "Hint: no open issues match; [search].default_status hides closed matches; see "
+	for _, tc := range []struct {
+		args    []string
+		command string
+	}{
+		{[]string{"search", "needle"}, printedCommand("kata search --status all -- needle", "& 'kata' 'search' '--status' 'all' '--' 'needle'")},
+		{[]string{"--agent", "search", "needle"}, printedCommand("kata search --status all --agent -- needle", "& 'kata' 'search' '--status' 'all' '--agent' '--' 'needle'")},
+	} {
+		_, stderr, err := d.Run(tc.args...)
+		require.NoError(t, err)
+		assert.Equal(t, message+tc.command+"\n", stderr)
 	}
-	require.NoError(t, json.Unmarshal([]byte(out), &got))
-	require.Empty(t, got.Results)
-	require.Len(t, got.Hints, 1)
-	assert.Equal(t, cli.Hint{Code: "excluded_closed", Message: "no open issues match; [search].default_status hides closed matches; see " + got.Hints[0].Next, Next: got.Hints[0].Next}, got.Hints[0])
-	out, stderr, err = clitest.RunCLIWithErr(t, env, dir, retryShellArgs(t, got.Hints[0].Next)...)
-	require.NoError(t, err, stderr)
-	assert.Contains(t, out, "needle hidden match")
-
-	_, stderr, err = clitest.RunCLIWithErr(t, env, dir, "--agent", "search", "needle")
-	require.NoError(t, err)
-	assert.Equal(t, "Hint: "+strings.Replace(got.Hints[0].Message, "--json", "--agent", 1)+"\n", stderr)
-
-	// Human output may also carry the search-by-meaning setup hint.
-	_, stderr, err = clitest.RunCLIWithErr(t, env, dir, "search", "needle")
-	require.NoError(t, err)
-	assert.Contains(t, stderr, "Hint: "+strings.NewReplacer(" --json", "", " '--json'", "").Replace(got.Hints[0].Message)+"\n")
+	assert.Contains(t, d.Output("search", "--status", "all", "--", "needle"), "needle hidden match")
 }
 
 // The probe for the hidden status runs once, lexical unless the search is
@@ -701,7 +558,7 @@ func TestSearch_DefaultStatusHintRequests(t *testing.T) {
 				require.NoError(t, os.WriteFile(filepath.Join(home, "config.toml"), []byte("[search]\ndefault_status = '"+tt.config+"'\n"), 0o600))
 			}
 			var calls atomic.Int32
-			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			server := clitest.NewMemoryServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				w.Header().Set("Content-Type", "application/json")
 				switch r.URL.Path {
 				case "/api/v1/health":

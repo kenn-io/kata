@@ -30,7 +30,6 @@ func TestContractHookQuietPreflight(t *testing.T) {
 			t.Setenv("KATA_SERVER", "")
 			t.Setenv("KATA_AUTH_TOKEN", "")
 			t.Setenv(hooks.HookVersionEnv, "1")
-			t.Setenv("KATA_AGENT_USE_TEST_DISCOVER", "1")
 			const uid = "01HZZZZZZZZZZZZZZZZZZZZZ01"
 			var posts, probes atomic.Int32
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -81,7 +80,7 @@ func TestContractHookQuietPreflight(t *testing.T) {
 				t.Setenv("KATA_AGENT_USE_TEST_INJECT", "1")
 			}
 			report := func() {
-				process := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^TestAgentUseFullDayProcess$") //nolint:gosec // Current test executable with fixed fixture arguments.
+				process := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^TestContractHookQuietPreflightProcess$") //nolint:gosec // Current test executable with fixed fixture arguments.
 				process.Env = append(os.Environ(), "KATA_AGENT_USE_TEST_SERVER="+server.URL)
 				output, err := process.CombinedOutput()
 				require.NoError(t, err, "%s", output)

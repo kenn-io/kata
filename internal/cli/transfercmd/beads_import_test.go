@@ -16,6 +16,7 @@ import (
 
 	"go.kenn.io/kata/internal/cli"
 	"go.kenn.io/kata/internal/cli/clitest"
+	"go.kenn.io/kata/internal/cli/realdaemon"
 	"go.kenn.io/kata/internal/importlabels"
 	"go.kenn.io/kata/internal/shortid"
 	"go.kenn.io/kata/internal/testenv"
@@ -24,11 +25,11 @@ import (
 func TestImportBeadsRejectsInputAndTargetFlags(t *testing.T) {
 	clitest.SetupKataEnv(t)
 
-	_, err := clitest.RunCmdOutput(t, nil, "import", "--source-format", "beads", "--input", "beads.jsonl")
+	_, err := realdaemon.RunCmdOutput(t, nil, "import", "--source-format", "beads", "--input", "beads.jsonl")
 	ce := clitest.RequireCLIError(t, err, cli.ExitValidation)
 	assert.Contains(t, ce.Message, "--input")
 
-	_, err = clitest.RunCmdOutput(t, nil, "import", "--source-format", "beads", "--target", "target.db")
+	_, err = realdaemon.RunCmdOutput(t, nil, "import", "--source-format", "beads", "--target", "target.db")
 	ce = clitest.RequireCLIError(t, err, cli.ExitValidation)
 	assert.Contains(t, ce.Message, "--target")
 }
@@ -36,7 +37,7 @@ func TestImportBeadsRejectsInputAndTargetFlags(t *testing.T) {
 func TestImportRejectsUnsupportedSourceFormat(t *testing.T) {
 	clitest.SetupKataEnv(t)
 
-	_, err := clitest.RunCmdOutput(t, nil, "import", "--source-format", "bogus")
+	_, err := realdaemon.RunCmdOutput(t, nil, "import", "--source-format", "bogus")
 	ce := clitest.RequireCLIError(t, err, cli.ExitValidation)
 	assert.Contains(t, ce.Message, "unsupported import format")
 }
@@ -44,7 +45,7 @@ func TestImportRejectsUnsupportedSourceFormat(t *testing.T) {
 func TestImportLegacyFormatBeadsStillSelectsSource(t *testing.T) {
 	clitest.SetupKataEnv(t)
 
-	_, err := clitest.RunCmdOutput(t, nil, "import", "--format", "beads", "--input", "beads.jsonl")
+	_, err := realdaemon.RunCmdOutput(t, nil, "import", "--format", "beads", "--input", "beads.jsonl")
 	ce := clitest.RequireCLIError(t, err, cli.ExitValidation)
 	assert.Contains(t, ce.Message, "--input")
 }
@@ -54,7 +55,7 @@ func TestImportBeadsMissingProjectUnattended(t *testing.T) {
 	env := testenv.New(t)
 	dir := t.TempDir()
 
-	_, err := clitest.RunCLICapture(t, env, dir, "import", "--source-format", "beads", "--json")
+	_, err := realdaemon.RunCLICapture(t, env, dir, "import", "--source-format", "beads", "--json")
 	ce := clitest.RequireCLIError(t, err, cli.ExitValidation)
 	assert.Contains(t, ce.Message, "run kata init first")
 }
@@ -65,7 +66,7 @@ func TestImportBeadsAgentMissingProjectDoesNotPrompt(t *testing.T) {
 	env := testenv.New(t)
 	dir := t.TempDir()
 
-	stdout, stderr, err := clitest.RunAtTerminal(t, env, dir, "y\n", "import", "--source-format", "beads", "--agent")
+	stdout, stderr, err := realdaemon.RunAtTerminal(t, env, dir, "y\n", "import", "--source-format", "beads", "--agent")
 
 	ce := clitest.RequireCLIError(t, err, cli.ExitValidation)
 	assert.Contains(t, ce.Message, "run kata init first")
@@ -73,10 +74,10 @@ func TestImportBeadsAgentMissingProjectDoesNotPrompt(t *testing.T) {
 }
 
 func TestImportBeadsFromLiveBD(t *testing.T) {
-	env, dir, pid := clitest.SetupCLIWorkspace(t)
-	clitest.InstallFakeBD(t)
+	env, dir, pid := realdaemon.SetupCLIWorkspace(t)
+	realdaemon.InstallFakeBD(t)
 
-	out, err := clitest.RunCLICapture(t, env, dir, "import", "--source-format", "beads", "--as", "importer")
+	out, err := realdaemon.RunCLICapture(t, env, dir, "import", "--source-format", "beads", "--as", "importer")
 	require.NoError(t, err)
 	assert.Contains(t, out, "imported beads: created 1, updated 0, unchanged 0, comments 1, links 0")
 
@@ -90,7 +91,7 @@ func TestImportBeadsFromLiveBD(t *testing.T) {
 	var short string
 	require.NoError(t, rows.Scan(&short))
 
-	show := clitest.FetchIssueViaHTTPWithComments(t, env, clitest.ResolvePIDViaHTTP(t, env.URL, dir), short)
+	show := realdaemon.FetchIssueViaHTTPWithComments(t, env, clitest.ResolvePIDViaHTTP(t, env.URL, dir), short)
 	assert.Contains(t, show.Issue.Body, "Imported from Beads")
 	assert.Contains(t, show.Issue.Body, "beads_id: b1")
 	require.Len(t, show.Comments, 1)
@@ -98,10 +99,10 @@ func TestImportBeadsFromLiveBD(t *testing.T) {
 }
 
 func TestImportBeadsFromLegacyBD(t *testing.T) {
-	env, dir, pid := clitest.SetupCLIWorkspace(t)
+	env, dir, pid := realdaemon.SetupCLIWorkspace(t)
 	installLegacyFakeBD(t)
 
-	out, err := clitest.RunCLICapture(t, env, dir, "import", "--source-format", "beads", "--as", "importer")
+	out, err := realdaemon.RunCLICapture(t, env, dir, "import", "--source-format", "beads", "--as", "importer")
 	require.NoError(t, err)
 	assert.Contains(t, out, "imported beads: created 1, updated 0, unchanged 0, comments 1, links 0")
 
@@ -114,21 +115,21 @@ func TestImportBeadsFromLegacyBD(t *testing.T) {
 	require.NoError(t, rows.Scan(&short, &owner))
 	assert.Equal(t, "user-a", owner)
 
-	show := clitest.FetchIssueViaHTTPWithComments(t, env, clitest.ResolvePIDViaHTTP(t, env.URL, dir), short)
+	show := realdaemon.FetchIssueViaHTTPWithComments(t, env, clitest.ResolvePIDViaHTTP(t, env.URL, dir), short)
 	require.Len(t, show.Comments, 1)
 	assert.Contains(t, show.Comments[0].Body, "Legacy comment")
 	assert.Contains(t, show.Issue.Body, "beads_comment_count: 1")
 
-	out, err = clitest.RunCLICapture(t, env, dir, "import", "--source-format", "beads", "--as", "importer")
+	out, err = realdaemon.RunCLICapture(t, env, dir, "import", "--source-format", "beads", "--as", "importer")
 	require.NoError(t, err)
 	assert.Contains(t, out, "imported beads: created 0, updated 0, unchanged 1, comments 0, links 0")
 }
 
 func TestImportBeadsJSONSummaryFromLiveBD(t *testing.T) {
-	env, dir, _ := clitest.SetupCLIWorkspace(t)
-	clitest.InstallFakeBD(t)
+	env, dir, _ := realdaemon.SetupCLIWorkspace(t)
+	realdaemon.InstallFakeBD(t)
 
-	out, err := clitest.RunCLICapture(t, env, dir, "import", "--source-format", "beads", "--json", "--as", "importer")
+	out, err := realdaemon.RunCLICapture(t, env, dir, "import", "--source-format", "beads", "--json", "--as", "importer")
 	require.NoError(t, err)
 
 	var summary struct {
@@ -151,10 +152,10 @@ func TestImportBeadsJSONSummaryFromLiveBD(t *testing.T) {
 }
 
 func TestImportBeadsAgentSummaryFromLiveBD(t *testing.T) {
-	env, dir, pid := clitest.SetupCLIWorkspace(t)
-	clitest.InstallFakeBD(t)
+	env, dir, pid := realdaemon.SetupCLIWorkspace(t)
+	realdaemon.InstallFakeBD(t)
 
-	out, err := clitest.RunCLICapture(t, env, dir, "import", "--source-format", "beads", "--agent", "--as", "importer")
+	out, err := realdaemon.RunCLICapture(t, env, dir, "import", "--source-format", "beads", "--agent", "--as", "importer")
 	require.NoError(t, err)
 
 	assert.Equal(t, "OK import source_format=beads project="+clitest.Itoa(pid)+" created=1 updated=0 unchanged=0 comments=1 links=0\n", out)
@@ -166,10 +167,10 @@ func TestImportBeadsAgentSummaryFromLiveBD(t *testing.T) {
 // creates fresh kata ULIDs and the short_id flows through unchanged in
 // the per-item JSON output.
 func TestBeadsImport_AssignsShortIDs(t *testing.T) {
-	env, dir, _ := clitest.SetupCLIWorkspace(t)
-	clitest.InstallFakeBD(t)
+	env, dir, _ := realdaemon.SetupCLIWorkspace(t)
+	realdaemon.InstallFakeBD(t)
 
-	out, err := clitest.RunCLICapture(t, env, dir, "import", "--source-format", "beads", "--json", "--as", "importer")
+	out, err := realdaemon.RunCLICapture(t, env, dir, "import", "--source-format", "beads", "--json", "--as", "importer")
 	require.NoError(t, err)
 
 	var result struct {
@@ -194,7 +195,7 @@ func TestImportBeadsPromptNoReturnsInitValidation(t *testing.T) {
 	env := testenv.New(t)
 	dir := t.TempDir()
 
-	_, stderr, err := clitest.RunAtTerminal(t, env, dir, "n\n", "import", "--source-format", "beads")
+	_, stderr, err := realdaemon.RunAtTerminal(t, env, dir, "n\n", "import", "--source-format", "beads")
 	ce := clitest.RequireCLIError(t, err, cli.ExitValidation)
 	assert.Contains(t, ce.Message, "run kata init first")
 	assert.Contains(t, stderr, "No Kata project here. Run kata init now? [y/N]")

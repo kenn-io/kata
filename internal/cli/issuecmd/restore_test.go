@@ -1,30 +1,21 @@
 package issuecmd
 
 import (
+	"net/http"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 
-	"go.kenn.io/kata/internal/cli/clitest"
+	"go.kenn.io/kata/internal/api"
 )
 
-func TestRestore_ClearsDeletedAt(t *testing.T) {
-	env, dir, pid := clitest.SetupCLIWorkspace(t)
-	short := clitest.CreateIssue(t, env, pid, "delete me")
-
-	clitest.RunCLI(t, env, dir, "delete", short, "--force", "--confirm", "DELETE kata#"+short)
-	output := clitest.RunCLI(t, env, dir, "restore", short)
-	assert.Contains(t, output, "restored")
-}
-
-func TestRestore_AgentOutput(t *testing.T) {
-	env, dir, pid := clitest.SetupCLIWorkspace(t)
-	short := clitest.CreateIssue(t, env, pid, "delete me")
-	clitest.RunCLI(t, env, dir, "delete", short, "--force", "--confirm", "DELETE kata#"+short)
-
-	clitest.ResetFlags(t)
-	out := clitest.RunCLI(t, env, dir, "--agent", "restore", short)
-
-	assert.Regexp(t, `(?m)^OK restore \S+ changed=true`, out)
-	assert.Contains(t, out, "Deleted: false")
+func TestRestoreOutput(t *testing.T) {
+	d := newBoundFakeDaemon(t)
+	path := fakeIssuePath("abc4", "/actions/restore")
+	d.Respond("POST "+path, fakeMutationWith(t, fakeIssue("abc4", "delete me"), nil))
+	assert.Equal(t, "abc4 restored\n", d.Output("--as", "worker", "restore", "abc4"))
+	var got api.RestoreRequest
+	d.Request(http.MethodPost, path).Decode(t, &got.Body)
+	assert.Equal(t, "worker", got.Body.Actor)
+	assert.Equal(t, "OK restore abc4 changed=true\nIssue: abc4 \"delete me\"\nStatus: open\nDeleted: false\n", d.Output("--agent", "restore", "abc4"))
 }

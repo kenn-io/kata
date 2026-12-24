@@ -16,6 +16,7 @@ import (
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/sqlitestore"
 	"go.kenn.io/kata/internal/testenv"
+	"go.kenn.io/kata/internal/testfix"
 )
 
 // HistoricalUIReferenceHostAccess is a host that refuses one project.
@@ -90,13 +91,13 @@ type BearerProxyOpts struct {
 // mint DB tokens against the same store the daemon resolves through), and a
 // log capture so tests can assert on the slog warning emitted when a
 // trusted-proxy header overwrites an upstream bearer-derived principal.
-func StartBearerProxyTestServer(t *testing.T, headerName string, auth BearerProxyOpts) (*httptest.Server, *sqlitestore.Store, *testenv.SyncBuffer) {
+func StartBearerProxyTestServer(t *testing.T, headerName string, auth BearerProxyOpts) (*httptest.Server, *sqlitestore.Store, *testfix.SyncBuffer) {
 	t.Helper()
 	l, err := new(net.ListenConfig).Listen(t.Context(), "tcp", "127.0.0.1:0")
 	require.NoError(t, err)
 
 	d := OpenTestDB(t)
-	logs := &testenv.SyncBuffer{}
+	logs := &testfix.SyncBuffer{}
 	cfg := httpd.Config{
 		DB:        d.Db,
 		StartedAt: d.Now,

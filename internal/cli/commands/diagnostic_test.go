@@ -11,13 +11,14 @@ import (
 
 	"go.kenn.io/kata/internal/cli"
 	"go.kenn.io/kata/internal/cli/clitest"
+	"go.kenn.io/kata/internal/cli/realdaemon"
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/testenv"
 )
 
 func TestWhoami_FlagOverride(t *testing.T) {
-	out := clitest.RequireCmdOutput(t, nil, "whoami", "--as", "claude-4.7")
+	out := realdaemon.RequireCmdOutput(t, nil, "whoami", "--as", "claude-4.7")
 	assert.Contains(t, out, "claude-4.7")
 	assert.Contains(t, out, "flag")
 }
@@ -45,7 +46,7 @@ func TestWhoami_AgentIncludesActorAndSource(t *testing.T) {
 
 func TestHealth_PrintsSchemaVersion(t *testing.T) {
 	env := testenv.New(t)
-	out := clitest.RequireCmdOutput(t, env, "health")
+	out := realdaemon.RequireCmdOutput(t, env, "health")
 	assert.Contains(t, out, "schema_version="+strconv.Itoa(db.CurrentSchemaVersion()))
 }
 
@@ -53,7 +54,7 @@ func TestProjectsList_PrintsKnown(t *testing.T) {
 	env := testenv.New(t)
 	_ = clitest.InitBoundWorkspace(t, env.URL, "https://github.com/wesm/kata.git")
 
-	out := clitest.RequireCmdOutput(t, env, "projects", "list")
+	out := realdaemon.RequireCmdOutput(t, env, "projects", "list")
 	assert.True(t, strings.Contains(out, "kata"))
 }
 
@@ -62,10 +63,10 @@ func TestProjectsRename_RenamesProject(t *testing.T) {
 	dir := clitest.InitBoundWorkspace(t, env.URL, "https://github.com/wesm/kata.git")
 	projectID := clitest.ResolvePIDViaHTTP(t, env.URL, dir)
 
-	out := clitest.RequireCmdOutput(t, env, "projects", "rename", clitest.Itoa(projectID), "Kata Tracker")
+	out := realdaemon.RequireCmdOutput(t, env, "projects", "rename", clitest.Itoa(projectID), "Kata Tracker")
 	assert.Contains(t, out, "renamed project #"+clitest.Itoa(projectID)+" to Kata Tracker")
 
-	show := clitest.RequireCmdOutput(t, env, "projects", "show", clitest.Itoa(projectID))
+	show := realdaemon.RequireCmdOutput(t, env, "projects", "show", clitest.Itoa(projectID))
 	assert.Contains(t, show, "Kata Tracker")
 	assert.NotContains(t, show, "next #")
 }
@@ -74,20 +75,20 @@ func TestProjectsRename_AcceptsProjectSelector(t *testing.T) {
 	env := testenv.New(t)
 	_ = clitest.InitBoundWorkspace(t, env.URL, "https://github.com/wesm/alpha.git")
 
-	out := clitest.RequireCmdOutput(t, env, "projects", "rename", "alpha", "beta")
+	out := realdaemon.RequireCmdOutput(t, env, "projects", "rename", "alpha", "beta")
 	assert.Contains(t, out, "renamed project #")
 	assert.Contains(t, out, "to beta")
 }
 
 func TestProjectsMerge_MergesSourceSelectorIntoSurvivingTarget(t *testing.T) {
 	env := testenv.New(t)
-	alpha, beta := clitest.SetupMergeProjects(t, env)
+	alpha, beta := realdaemon.SetupMergeProjects(t, env)
 	created, _, err := env.DB.CreateIssue(t.Context(), db.CreateIssueParams{
 		ProjectID: alpha.ID, Title: "carry history forward", Author: "tester",
 	})
 	require.NoError(t, err)
 
-	out := clitest.RequireCmdOutput(t, env, "projects", "merge", "alpha", "beta")
+	out := realdaemon.RequireCmdOutput(t, env, "projects", "merge", "alpha", "beta")
 	assert.Contains(t, out, "merged project #"+clitest.Itoa(alpha.ID)+" into #"+clitest.Itoa(beta.ID))
 	assert.Contains(t, out, "moved 1 issue")
 
@@ -102,12 +103,12 @@ func TestProjectsMerge_MergesSourceSelectorIntoSurvivingTarget(t *testing.T) {
 
 func TestProjectsMerge_RewritesWorkspaceBindingFromSourceToTarget(t *testing.T) {
 	env := testenv.New(t)
-	clitest.SetupMergeProjects(t, env)
+	realdaemon.SetupMergeProjects(t, env)
 
 	dir := t.TempDir()
 	require.NoError(t, config.WriteProjectConfig(dir, "alpha"))
 
-	_ = clitest.RequireCmdOutput(t, env, "--workspace", dir, "projects", "merge", "alpha", "beta")
+	_ = realdaemon.RequireCmdOutput(t, env, "--workspace", dir, "projects", "merge", "alpha", "beta")
 
 	cfg, err := config.ReadProjectConfig(dir)
 	require.NoError(t, err)
@@ -115,7 +116,7 @@ func TestProjectsMerge_RewritesWorkspaceBindingFromSourceToTarget(t *testing.T) 
 }
 
 func TestProjectsRename_RejectsBlankName(t *testing.T) {
-	_, err := clitest.RunCmdOutput(t, nil, "projects", "rename", "1", "   ")
+	_, err := realdaemon.RunCmdOutput(t, nil, "projects", "rename", "1", "   ")
 	ce := clitest.RequireCLIError(t, err, cli.ExitValidation)
 	assert.Contains(t, ce.Message, "project name must be non-empty")
 }

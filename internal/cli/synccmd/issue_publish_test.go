@@ -13,6 +13,7 @@ import (
 
 	"go.kenn.io/kata/internal/cli"
 	"go.kenn.io/kata/internal/cli/clitest"
+	"go.kenn.io/kata/internal/cli/realdaemon"
 	"go.kenn.io/kata/internal/testenv"
 )
 
@@ -51,8 +52,8 @@ func TestIssuePublishCLI(t *testing.T) {
 		require.NotContains(t, body, "adopt")
 		require.NoError(t, json.NewEncoder(w).Encode(map[string]any{"provider": provider, "issue_uid": "example-uid", "issue_ref": "abc4", "source_key": provider + ":source", "external_id": "page:11111111-1111-4111-8111-111111111111", "result": "created", "url": "https://tracker.example/task/42"}))
 	})
-	clitest.RunCLI(t, env, dir, "sync", provider, "publish", "abc4")
-	clitest.RunCLI(t, env, dir, "sync", provider, "publish", "spoke-project#abc4")
+	realdaemon.RunCLI(t, env, dir, "sync", provider, "publish", "abc4")
+	realdaemon.RunCLI(t, env, dir, "sync", provider, "publish", "spoke-project#abc4")
 	require.Equal(t, 2, calls)
 }
 
@@ -82,7 +83,7 @@ func TestIssuePublishCLIReadableOutcomes(t *testing.T) {
 				if mode != "human" {
 					args = append(args, "--"+mode)
 				}
-				out := clitest.RunCLI(t, env, dir, args...)
+				out := realdaemon.RunCLI(t, env, dir, args...)
 				switch mode {
 				case "human":
 					require.Contains(t, out, "abc4: "+tc.human)
@@ -119,7 +120,7 @@ func TestIssuePublishCLIReadableOutcomes(t *testing.T) {
 
 func TestIssuePublishCLIAbsentCapability(t *testing.T) {
 	env, dir := publishCLIHTTP(t, false, func(http.ResponseWriter, *http.Request) { t.Error("unsupported publish reached daemon") })
-	_, _, err := clitest.RunCLIWithErr(t, env, dir, "sync", "notion", "publish", "abc4")
+	_, _, err := realdaemon.RunCLIWithErr(t, env, dir, "sync", "notion", "publish", "abc4")
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "upgrade")
 }
@@ -140,7 +141,7 @@ func TestIssuePublishCLIStatusRecoveryIdentity(t *testing.T) {
 				if mode == "agent" {
 					args = append(args, "--agent")
 				}
-				out := clitest.RunCLI(t, env, dir, args...)
+				out := realdaemon.RunCLI(t, env, dir, args...)
 				require.Contains(t, out, "attempt-example")
 				require.Contains(t, out, "issue-example")
 				require.Contains(t, out, "dispatching")
@@ -153,7 +154,7 @@ func TestIssuePublishCLIRecoveryValidation(t *testing.T) {
 	env, dir := publishCLIHTTP(t, true, func(http.ResponseWriter, *http.Request) { t.Error("invalid recovery reached daemon") })
 	for _, extra := range [][]string{{"--adopt", "7", "--resolve-not-created"}, {"--adopt", ""}, {"--adopt", "  "}, {"--resolve-not-created"}, {"--attempt", "attempt-example"}, {"--message", "inspection"}} {
 		args := append([]string{"sync", "github", "publish", "abc4"}, extra...)
-		_, _, err := clitest.RunCLIWithErr(t, env, dir, args...)
+		_, _, err := realdaemon.RunCLIWithErr(t, env, dir, args...)
 		require.Error(t, err)
 	}
 }

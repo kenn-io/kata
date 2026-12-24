@@ -12,6 +12,7 @@ import (
 
 	"go.kenn.io/kata/internal/cli"
 	"go.kenn.io/kata/internal/cli/clitest"
+	"go.kenn.io/kata/internal/cli/realdaemon"
 	"go.kenn.io/kata/internal/tui"
 )
 
@@ -24,7 +25,7 @@ import (
 // capability the wire cannot deliver. Both gates land at the daemon
 // boundary; re-add when handlers_issues.go grows the routes.
 func TestTUI_CommandRegistered(t *testing.T) {
-	out, err := clitest.RunCmdOutput(t, nil, "tui", "--help")
+	out, err := realdaemon.RunCmdOutput(t, nil, "tui", "--help")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -49,7 +50,7 @@ func TestTUI_CommandRegistered(t *testing.T) {
 }
 
 func TestTUI_RejectsInvalidUIDFormatBeforeTTYCheck(t *testing.T) {
-	_, err := clitest.RunCmdOutput(t, nil, "tui", "--uid-format", "wide")
+	_, err := realdaemon.RunCmdOutput(t, nil, "tui", "--uid-format", "wide")
 	if err == nil {
 		t.Fatal("expected invalid uid format error")
 	}
@@ -85,7 +86,7 @@ func TestTUI_AcceptsOptionalIssueRef(t *testing.T) {
 	}
 	t.Cleanup(func() { runTUI = old })
 
-	_, err := clitest.RunCmdOutput(t, nil, "tui", "abc4")
+	_, err := realdaemon.RunCmdOutput(t, nil, "tui", "abc4")
 	require.NoError(t, err)
 	assert.Equal(t, "abc4", got.InitialIssueRef)
 }
@@ -100,7 +101,7 @@ func TestTUI_ThreadsProjectAndWorkspaceSelectors(t *testing.T) {
 	t.Cleanup(func() { runTUI = old })
 	workspace := t.TempDir()
 
-	_, err := clitest.RunCmdOutput(
+	_, err := realdaemon.RunCmdOutput(
 		t, nil,
 		"--project", "project-b",
 		"--workspace", workspace,
@@ -116,7 +117,7 @@ func TestTUI_ThreadsProjectAndWorkspaceSelectors(t *testing.T) {
 // TestTUI_RejectsMoreThanOneIssueRef guards the one-ref CLI contract:
 // accepting two refs would make the direct-open target ambiguous.
 func TestTUI_RejectsMoreThanOneIssueRef(t *testing.T) {
-	_, err := clitest.RunCmdOutput(t, nil, "tui", "abc4", "def5")
+	_, err := realdaemon.RunCmdOutput(t, nil, "tui", "abc4", "def5")
 	if err == nil {
 		t.Fatal("expected error for more than one issue ref")
 	}
@@ -142,7 +143,7 @@ func TestTUI_ConfirmQuitConfigAccepted(t *testing.T) {
 	}
 	t.Cleanup(func() { runTUI = old })
 
-	_, err := clitest.RunCmdOutput(t, nil, "tui")
+	_, err := realdaemon.RunCmdOutput(t, nil, "tui")
 	require.NoError(t, err)
 	assert.True(t, run, "runTUI hook did not run")
 }
@@ -178,7 +179,7 @@ func TestTUI_ConfirmQuitConfigModes(t *testing.T) {
 			}
 			t.Cleanup(func() { runTUI = old })
 
-			_, err := clitest.RunCmdOutput(t, nil, "tui")
+			_, err := realdaemon.RunCmdOutput(t, nil, "tui")
 			require.NoError(t, err)
 			assert.Equal(t, tt.wantSkip, got.SkipQuitConfirm)
 			assert.Equal(t, tt.wantMouse, got.Mouse)
@@ -251,7 +252,7 @@ func TestTUI_LimitConfigAndFlag(t *testing.T) {
 			}
 			t.Cleanup(func() { runTUI = old })
 
-			_, err := clitest.RunCmdOutput(t, nil, tt.args...)
+			_, err := realdaemon.RunCmdOutput(t, nil, tt.args...)
 			require.NoError(t, err)
 			assert.Equal(t, tt.wantLimit, got.Limit)
 		})
@@ -268,14 +269,14 @@ func TestTUI_RejectsInvalidLimitBeforeLaunch(t *testing.T) {
 	}
 	t.Cleanup(func() { runTUI = old })
 
-	_, err := clitest.RunCmdOutput(t, nil, "tui", "--limit", "-1")
+	_, err := realdaemon.RunCmdOutput(t, nil, "tui", "--limit", "-1")
 	require.Error(t, err)
 	ce := clitest.RequireCLIError(t, err, cli.ExitValidation)
 	assert.Equal(t, cli.KindValidation, ce.Kind)
 	assert.Contains(t, ce.Message, "--limit")
 
 	require.NoError(t, os.WriteFile(filepath.Join(home, "config.toml"), []byte("[tui]\nlimit = -1\n"), 0o600))
-	_, err = clitest.RunCmdOutput(t, nil, "tui")
+	_, err = realdaemon.RunCmdOutput(t, nil, "tui")
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "tui.limit")
 }

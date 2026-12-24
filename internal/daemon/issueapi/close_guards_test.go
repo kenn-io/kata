@@ -426,10 +426,10 @@ func TestParentCloseCompleteness_RefusesWhenOpenChildrenExist(t *testing.T) {
 		"done",
 		"Reviewed parent scope and confirmed all children are completed.",
 		[]map[string]any{{"type": "commit", "sha": "abc1234"}})
-	require.Equal(t, http.StatusConflict, resp.StatusCode, string(bs))
-	daemontest.AssertAPIError(t, resp.StatusCode, bs, http.StatusConflict, "parent_has_open_children")
-	assert.Contains(t, string(bs), "open children")
-	assert.Contains(t, string(bs), "first child")
+	envelope := daemontest.AssertAPIError(t, resp.StatusCode, bs, http.StatusConflict, "parent_has_open_children")
+	childRef := daemontest.RefForIssue(t, env, child)
+	assert.Contains(t, envelope.Error.Message, "refusing — issue has 1 open children:\n  "+childRef+"  first child\n")
+	assert.Equal(t, "Close open children first: 'kata#"+childRef+"'", envelope.Error.Hint)
 }
 
 func TestParentCloseCompleteness_AllowsWhenChildrenClosed(t *testing.T) {
@@ -1065,6 +1065,23 @@ func TestRepeatedMessageGuard_SkipsTUIBypassEmptyMessage(t *testing.T) {
 	require.Equalf(t, http.StatusOK, secondResp.StatusCode,
 		"second TUI close must not 429 on empty-message match: %s",
 		string(secondBody))
+}
+
+// Only reason=done may skip validation for a local TUI close. Otherwise a
+// caller could claim to be the TUI and close as a duplicate of nothing.
+func TestCloseIssue_TUISourceStillNeedsTargetForOtherReasons(t *testing.T) {
+	env := testenv.New(t)
+	pid := daemontest.InitLocalWorkspace(t, env, "kata")
+	issueID := daemontest.CreateIssueViaHTTP(t, env, pid, "close me")
+	for reason, evidence := range map[string]string{"duplicate": "duplicate-of", "superseded": "superseded-by"} {
+		resp, bs := daemontest.EnvDoRaw(t, env, http.MethodPost, daemontest.IssuePath(pid, issueID, "actions/close"),
+			map[string]any{"actor": "agent", "source": "tui", "reason": reason, "message": "The other issue already covers this work."}, nil)
+		envelope := daemontest.AssertAPIError(t, resp.StatusCode, bs, http.StatusBadRequest, "validation")
+		assert.Contains(t, envelope.Error.Message, evidence)
+	}
+	issue, err := env.DB.IssueByID(t.Context(), issueID)
+	require.NoError(t, err)
+	assert.Equal(t, "open", issue.Status)
 }
 
 func TestThrottle_EmitsCloseThrottledEvent_SiblingBurst(t *testing.T) {

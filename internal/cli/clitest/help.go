@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 // HelpCommandLines returns the kata commands in help text, joining trailing
@@ -145,4 +146,33 @@ func AssertClaimsCarryTTL(t *testing.T, name, text string) {
 		}
 		assert.Contains(t, command, "--ttl", "%s: %q", name, command)
 	}
+}
+
+// PrintedArgs splits a command that kata printed for a shell into the arguments
+// after the program name. The fixtures need no escaped quotes.
+func PrintedArgs(t *testing.T, command string) []string {
+	t.Helper()
+	require.NotContains(t, command, `\'`)
+	var args []string
+	var word strings.Builder
+	quoted, started := false, false
+	for _, r := range strings.TrimPrefix(command, "& ") + " " {
+		switch {
+		case r == '\'':
+			quoted, started = !quoted, true
+		case r == ' ' && !quoted:
+			if started {
+				args = append(args, word.String())
+			}
+			word.Reset()
+			started = false
+		default:
+			word.WriteRune(r)
+			started = true
+		}
+	}
+	require.False(t, quoted, command)
+	require.NotEmpty(t, args)
+	require.Equal(t, "kata", args[0])
+	return args[1:]
 }

@@ -16,6 +16,7 @@ import (
 
 	"go.kenn.io/kata/internal/cli"
 	"go.kenn.io/kata/internal/cli/clitest"
+	"go.kenn.io/kata/internal/cli/realdaemon"
 	clientpkg "go.kenn.io/kata/internal/client"
 	"go.kenn.io/kata/internal/testenv"
 )
@@ -51,7 +52,7 @@ func testUnixConsumerFederationTarget(t *testing.T, selection string) {
 		_, err = hub.DB.CreateProject(t.Context(), "only-hub")
 		require.NoError(t, err)
 		authorization := make(chan []string, 4)
-		path, stop := clitest.UnixConsumerEndpoint(t, spoke.URL, func(r *http.Request) {
+		path, stop := realdaemon.UnixConsumerEndpoint(t, spoke.URL, func(r *http.Request) {
 			if r.URL.Path == "/api/v1/projects" {
 				authorization <- r.Header.Values("Authorization")
 			}

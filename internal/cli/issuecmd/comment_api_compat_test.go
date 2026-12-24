@@ -3,7 +3,6 @@ package issuecmd
 import (
 	"encoding/json/v2"
 	"net/http"
-	"net/http/httptest"
 	"sync/atomic"
 	"testing"
 
@@ -27,7 +26,7 @@ func TestCommentFeaturesRejectDaemonsWithoutCommentLinks(t *testing.T) {
 		} {
 			t.Run(version+"/"+tc.name, func(t *testing.T) {
 				var featureCalls atomic.Int32
-				server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				server := clitest.NewMemoryServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 					switch r.URL.Path {
 					case "/api/v1/health":
 						_ = json.MarshalWrite(w, map[string]any{"ok": true, "api_schema_version": version})

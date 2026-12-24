@@ -11,6 +11,7 @@ import (
 
 	"go.kenn.io/kata/internal/cli"
 	"go.kenn.io/kata/internal/cli/clitest"
+	"go.kenn.io/kata/internal/cli/realdaemon"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/storeopen"
 	"go.kenn.io/kata/internal/jsonl"
@@ -20,7 +21,7 @@ import (
 func TestImportAsStandaloneDetachesCopyOnSQLiteAndPostgres(t *testing.T) {
 	home := clitest.SetupKataEnv(t)
 	ctx := t.Context()
-	source := clitest.OpenKataTestDB(t, filepath.Join(home, "source.db"))
+	source := realdaemon.OpenKataTestDB(t, filepath.Join(home, "source.db"))
 	t.Cleanup(func() { require.NoError(t, source.Close()) })
 	project, err := source.CreateProject(ctx, "hub-project")
 	require.NoError(t, err)
@@ -55,7 +56,7 @@ func TestImportAsStandaloneDetachesCopyOnSQLiteAndPostgres(t *testing.T) {
 						t.Cleanup(cleanup)
 						target = dsn
 					}
-					_, err := clitest.RunCmdOutput(t, nil, "import", "--input", input, "--target", target, mode)
+					_, err := realdaemon.RunCmdOutput(t, nil, "import", "--input", input, "--target", target, mode)
 					require.NoError(t, err)
 					copied, err := storeopen.Open(ctx, target)
 					require.NoError(t, err)
@@ -72,7 +73,7 @@ func TestImportAsStandaloneDetachesCopyOnSQLiteAndPostgres(t *testing.T) {
 						assert.ErrorIs(t, apiErr, db.ErrNotFound)
 						assert.Error(t, federationErr)
 						assert.Empty(t, bindings)
-						_, err = clitest.RunCmdOutput(t, nil, "import", "--as-standalone", "--input", input, "--target", target)
+						_, err = realdaemon.RunCmdOutput(t, nil, "import", "--as-standalone", "--input", input, "--target", target)
 						ce := clitest.RequireCLIError(t, err, cli.ExitValidation)
 						assert.Contains(t, ce.Message, "choose another --target")
 						assert.NotContains(t, ce.Message, "--force")
@@ -99,7 +100,7 @@ func TestImportAsStandaloneRejectsReplacementAndMerge(t *testing.T) {
 	clitest.SetupKataEnv(t)
 	for _, incompatible := range []string{"--force", "--merge"} {
 		t.Run(incompatible, func(t *testing.T) {
-			_, err := clitest.RunCmdOutput(t, nil, "import", "--as-standalone", incompatible,
+			_, err := realdaemon.RunCmdOutput(t, nil, "import", "--as-standalone", incompatible,
 				"--input", "source.jsonl", "--target", "copy.db")
 			ce := clitest.RequireCLIError(t, err, cli.ExitValidation)
 			assert.Contains(t, ce.Message, "--as-standalone cannot be combined with "+incompatible)

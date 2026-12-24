@@ -7,23 +7,19 @@ import (
 	"fmt"
 	"net"
 	"net/http"
-	"net/http/httptest"
 	"net/url"
 	"os"
 	"path/filepath"
-	"runtime"
 	"sync/atomic"
 	"testing"
 	"time"
-
-	"go.kenn.io/kata/internal/notification"
 
 	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/kata/internal/cli"
 	"go.kenn.io/kata/internal/cli/clitest"
-	daemonclient "go.kenn.io/kata/internal/client"
+	"go.kenn.io/kata/internal/notification"
 )
 
 // loadInboxWatchSnapshot accepts a complete scan or nothing. It deliberately
@@ -46,7 +42,7 @@ func TestInboxWatchReadsInitialBacklog(t *testing.T) {
 	require.NoError(t, err)
 	var gotMethod string
 	var gotQuery url.Values
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := clitest.NewMemoryServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		switch r.URL.Path {
 		case "/api/v1/health":
@@ -121,7 +117,7 @@ func TestInboxWatchRequiresCompactPaginatedAPI(t *testing.T) {
 			clitest.ResetFlags(t)
 			cli.Flags.Project = "example-project"
 			var healthCalls, resolveCalls, listCalls atomic.Int32
-			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			server := clitest.NewMemoryServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				w.Header().Set("Content-Type", "application/json")
 				switch r.URL.Path {
 				case "/api/v1/health":
@@ -158,7 +154,7 @@ func TestInboxWatchRequiresCompactPaginatedAPI(t *testing.T) {
 func TestInboxWatchDrainsEmptyPagesAndSurfacesOversized(t *testing.T) {
 	key := notificationMetadataKey("reader/worker")
 	var cursors []string
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := clitest.NewMemoryServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		if r.URL.Path == "/api/v1/health" {
 			_, _ = fmt.Fprint(w, `{"ok":true,"api_schema_version":"0.43.0"}`)
@@ -252,7 +248,7 @@ func TestInboxWatchDiscardsIncompleteScans(t *testing.T) {
 		{name: "forbidden", ending: "forbidden"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			server := clitest.NewMemoryServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				w.Header().Set("Content-Type", "application/json")
 				if r.URL.Path == "/api/v1/health" {
 					_, _ = fmt.Fprint(w, `{"ok":true,"api_schema_version":"0.43.0"}`)
@@ -286,27 +282,23 @@ func TestInboxWatchDiscardsIncompleteScans(t *testing.T) {
 	}
 }
 
-func TestInboxWatchFiltersExactRecipientAgainstDaemon(t *testing.T) {
-	env, dir, _, ref := clitest.SetupWorkspaceWithIssue(t, "Attention finding")
+// A teammate's watch shows neither the lead's requests nor another teammate's.
+func TestInboxWatchFiltersExactRecipient(t *testing.T) {
+	d := newBoundFakeDaemon(t)
+	requests := map[string]string{}
 	for _, recipient := range []string{"coordinator", "coordinator/worker", "coordinator/sibling"} {
-		clitest.RunCLI(t, env, dir, "notify", ref, "--to", recipient, "--message", recipient)
+		requests[recipient] = fmt.Sprintf(`{"from":"tester","message":%q}`, recipient)
 	}
-	clitest.ResetFlags(t)
-	cli.Flags.Workspace = dir
-	requests, err := loadInboxWatchSnapshot(clitest.ContextWithBaseURL(t.Context(), env.URL), NewInboxCmd(), "coordinator/worker", false)
+	issue := fakeInboxIssue("Attention finding", requests)
+	d.Handle("GET "+fakeIssuesPath, func(w http.ResponseWriter, _ *http.Request) {
+		clitest.WriteJSON(w, http.StatusOK, map[string]any{"complete": true, "truncated": false, "issues": []map[string]any{{
+			"uid": issue.UID, "project_uid": "01HZNQ7VFPK1XGD8R5MABCD4PR", "short_id": issue.ShortID, "metadata": issue.Metadata,
+		}}})
+	})
+	got, err := loadInboxWatchSnapshot(d.Context(), NewInboxCmd(), "coordinator/worker", false)
 	require.NoError(t, err)
-	require.Len(t, requests, 1)
-	require.Equal(t, "coordinator/worker", requests[0].Message)
-	require.NotEmpty(t, requests[0].IssueUID)
-	require.NotEmpty(t, requests[0].ProjectUID)
-	// Reading does not acknowledge the exact request or its sibling slots.
-	for _, recipient := range []string{"coordinator", "coordinator/worker", "coordinator/sibling"} {
-		var snapshot inboxOutput
-		require.NoError(t, json.Unmarshal([]byte(clitest.RunCLI(t, env, dir, "inbox", "--for", recipient, "--json")), &snapshot))
-		require.Equal(t, recipient, snapshot.Recipient)
-		require.Len(t, snapshot.Requests, 1)
-		require.Equal(t, recipient, snapshot.Requests[0].Message)
-	}
+	require.Len(t, got, 1)
+	require.Equal(t, "coordinator/worker", got[0].Message)
 }
 
 func TestInboxWatchRejectsInvalidFlagCombinations(t *testing.T) {
@@ -397,12 +389,12 @@ func TestInboxWatchPinsSelectedDaemonForItsLifetime(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
 	var reads atomic.Int32
-	other := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+	other := clitest.NewMemoryServer(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		t.Error("watcher followed changed target configuration")
 		w.WriteHeader(http.StatusServiceUnavailable)
 	}))
 	t.Cleanup(other.Close)
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := clitest.NewMemoryServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		switch r.URL.Path {
 		case "/api/v1/health":
@@ -431,44 +423,28 @@ func TestInboxWatchPinsSelectedDaemonForItsLifetime(t *testing.T) {
 	require.Equal(t, int32(2), reads.Load())
 }
 
-func TestInboxWatchReusesUnixConnectionAcrossScans(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("Windows does not use the Unix-socket daemon transport")
-	}
+func TestInboxWatchReusesItsConnectionAcrossScans(t *testing.T) {
 	clitest.ResetFlags(t)
 	cli.Flags.Project = "example-project"
-	socketDir, err := os.MkdirTemp("", "inbox-uds-")
-	require.NoError(t, err)
-	t.Cleanup(func() { require.NoError(t, os.RemoveAll(socketDir)) })
-	socket := filepath.Join(socketDir, "daemon.sock")
-	listener, err := new(net.ListenConfig).Listen(t.Context(), "unix", socket)
-	require.NoError(t, err)
-	var connections atomic.Int32
-	server := &http.Server{
-		ReadHeaderTimeout: time.Second,
-		ConnState: func(_ net.Conn, state http.ConnState) {
-			if state == http.StateNew {
-				connections.Add(1)
-			}
-		},
-		Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			w.Header().Set("Content-Type", "application/json")
-			if r.URL.Path == "/api/v1/projects/resolve" {
-				_, _ = fmt.Fprint(w, `{"project":{"id":1,"name":"example-project"}}`)
-				return
-			}
-			if r.URL.Path == "/api/v1/health" {
-				_, _ = fmt.Fprint(w, `{"ok":true,"api_schema_version":"0.43.0"}`)
-				return
-			}
+	server := clitest.NewMemoryServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/api/v1/projects/resolve":
+			_, _ = fmt.Fprint(w, `{"project":{"id":1,"name":"example-project"}}`)
+		case "/api/v1/health":
+			_, _ = fmt.Fprint(w, `{"ok":true,"api_schema_version":"0.43.0"}`)
+		default:
 			_, _ = fmt.Fprintf(w, `{"complete":true,"truncated":false,"issues":[{"uid":"issue","project_uid":"project","short_id":"abcd","metadata":{%q:{"from":"sender","message":"pending"}}}]}`, notificationMetadataKey("reader"))
-		}),
+		}
+	}))
+	var connections atomic.Int32
+	transport := http.DefaultTransport.(*http.Transport).Clone()
+	dial := transport.DialContext
+	transport.DialContext = func(ctx context.Context, network, address string) (net.Conn, error) {
+		connections.Add(1)
+		return dial(ctx, network, address)
 	}
-	go func() { _ = server.Serve(listener) }()
-	t.Cleanup(func() { _ = server.Close() })
-	httpClient, err := daemonclient.NewHTTPClientForUnixSocket(socket, "", daemonclient.Opts{Timeout: 5 * time.Second})
-	require.NoError(t, err)
-	api := cli.DaemonAPI{Ctx: t.Context(), Client: httpClient, BaseURL: daemonclient.UnixBase}
+	api := cli.DaemonAPI{Ctx: t.Context(), Client: &http.Client{Transport: transport}, BaseURL: server.URL}
 	read, closeIdle, err := inboxWatchReaderForAPI(t.Context(), api, NewInboxCmd(), "reader", false)
 	require.NoError(t, err)
 	defer closeIdle()
@@ -485,7 +461,7 @@ func TestInboxWatchGlobalScopeSkipsMalformedRowsWithoutEnrichment(t *testing.T) 
 	clitest.ResetFlags(t)
 	key := notificationMetadataKey("reader/worker")
 	var gotMeta string
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := clitest.NewMemoryServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		switch r.URL.Path {
 		case "/api/v1/health":
@@ -518,7 +494,7 @@ func TestInboxWatchWarnsOnlyWhenMalformedValueChanges(t *testing.T) {
 	clitest.ResetFlags(t)
 	cli.Flags.Project = "example-project"
 	var reads atomic.Int32
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := clitest.NewMemoryServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		if r.URL.Path == "/api/v1/health" {
 			_, _ = fmt.Fprint(w, `{"ok":true,"api_schema_version":"0.43.0"}`)
@@ -566,7 +542,7 @@ func TestInboxWatchCancellationDuringSetupIsClean(t *testing.T) {
 			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
 			var calls atomic.Int32
-			server := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+			server := clitest.NewMemoryServer(t, http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
 				calls.Add(1)
 				cancel()
 			}))

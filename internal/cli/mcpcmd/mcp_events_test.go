@@ -16,6 +16,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/kata/internal/cli/clitest"
+	"go.kenn.io/kata/internal/cli/realdaemon"
 	internalclient "go.kenn.io/kata/internal/client"
 )
 
@@ -37,7 +38,7 @@ func TestMCPServeForwardsEventsWithoutWritingState(t *testing.T) {
 	t.Setenv("KATA_AUTHOR", "example-agent")
 	var forwarded []string
 	daemon := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
-		if clitest.ServeMCPTestHealth(writer, request) {
+		if realdaemon.ServeMCPTestHealth(writer, request) {
 			return
 		}
 		writer.Header().Set("Content-Type", "application/json")

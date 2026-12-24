@@ -30,6 +30,7 @@ import (
 	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/cli"
 	"go.kenn.io/kata/internal/cli/clitest"
+	"go.kenn.io/kata/internal/cli/realdaemon"
 	"go.kenn.io/kata/internal/client"
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/daemonruntime"
@@ -80,10 +81,10 @@ func daemonLifecycle(t *testing.T) func(*testing.T, string) *daemonLifecycleFixt
 	overlayPath := filepath.Join(t.TempDir(), "overlay.json")
 	require.NoError(t, os.WriteFile(overlayPath, overlay, 0600))
 	binaries := map[string]string{
-		"v0.1.0": clitest.KataTestBinary(t),
+		"v0.1.0": realdaemon.KataTestBinary(t),
 		// The fixture tag keeps the settings helper from finding an embedding
 		// service on the host.
-		"v0.2.0": clitest.TestBinary(t, "kata-v0.2.0-future-setting", "-buildvcs=false", "-tags=kata_browser_fixture", "-overlay="+overlayPath, "-ldflags", "-X go.kenn.io/kata/internal/version.Version=v0.2.0", "go.kenn.io/kata/cmd/kata"),
+		"v0.2.0": realdaemon.TestBinary(t, "kata-v0.2.0-future-setting", "-buildvcs=false", "-tags=kata_browser_fixture", "-overlay="+overlayPath, "-ldflags", "-X go.kenn.io/kata/internal/version.Version=v0.2.0", "go.kenn.io/kata/cmd/kata"),
 	}
 	childEnv := daemonLifecycleEnvironment(t)
 	workspace := t.TempDir()

@@ -12,6 +12,7 @@ import (
 
 	"go.kenn.io/kata/internal/cli"
 	"go.kenn.io/kata/internal/cli/clitest"
+	"go.kenn.io/kata/internal/cli/realdaemon"
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/testenv"
@@ -51,7 +52,7 @@ func TestFederationEnrollBootstrapScoped(t *testing.T) {
 			if selector == "flag" {
 				args = append(args, "--project", project.Name)
 			}
-			out := clitest.RunCLI(t, env, dir, args...)
+			out := realdaemon.RunCLI(t, env, dir, args...)
 			assert.Contains(t, out, project.UID)
 			assert.Contains(t, out, "federation join")
 			var result struct {
@@ -84,7 +85,7 @@ func TestFederationEnrollBootstrapRequiresEnabledHub(t *testing.T) {
 	t.Setenv("TEST_ENROLL_OWNER", "owner-fixture")
 	project, err := env.DB.CreateProject(t.Context(), "hub-project")
 	require.NoError(t, err)
-	_, err = clitest.RunCLICapture(t, env, t.TempDir(), "federation", "enroll", project.Name, "--spoke-instance", env.DB.InstanceUID(), "--hub-url", env.URL, "--hub-token-env", "TEST_ENROLL_OWNER", "--actor", "member", "--capabilities", "pull")
+	_, err = realdaemon.RunCLICapture(t, env, t.TempDir(), "federation", "enroll", project.Name, "--spoke-instance", env.DB.InstanceUID(), "--hub-url", env.URL, "--hub-token-env", "TEST_ENROLL_OWNER", "--actor", "member", "--capabilities", "pull")
 	require.Error(t, err)
 	var failure *cli.Error
 	require.ErrorAs(t, err, &failure)

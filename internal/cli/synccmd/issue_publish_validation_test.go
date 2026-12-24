@@ -14,6 +14,7 @@ import (
 
 	"go.kenn.io/kata/internal/cli"
 	"go.kenn.io/kata/internal/cli/clitest"
+	"go.kenn.io/kata/internal/cli/realdaemon"
 	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/linearsync"
@@ -76,7 +77,7 @@ func TestIssuePublishActionableValidation(t *testing.T) {
 	require.NoError(t, err)
 	_, err = env.DB.UpsertIssueSyncBinding(t.Context(), binding)
 	require.NoError(t, err)
-	_, _, err = clitest.RunCLIWithErr(t, env, dir, "sync", "linear", "publish", issue.ShortID)
+	_, _, err = realdaemon.RunCLIWithErr(t, env, dir, "sync", "linear", "publish", issue.ShortID)
 	cliErr, ok := errors.AsType[*cli.Error](err)
 	require.True(t, ok, "%v", err)
 	require.Equal(t, "publication_preflight_failed", cliErr.Code)
@@ -84,7 +85,7 @@ func TestIssuePublishActionableValidation(t *testing.T) {
 	require.Contains(t, cliErr.Hint, "Check the binding")
 	require.NotContains(t, fmt.Sprintf("%+v", cliErr), secret)
 	known = true
-	_, _, err = clitest.RunCLIWithErr(t, env, dir, "sync", "linear", "publish", issue.ShortID)
+	_, _, err = realdaemon.RunCLIWithErr(t, env, dir, "sync", "linear", "publish", issue.ShortID)
 	cliErr, ok = errors.AsType[*cli.Error](err)
 	require.True(t, ok, "%v", err)
 	require.Equal(t, "publication_open_target_required", cliErr.Code)

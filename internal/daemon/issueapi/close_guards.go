@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/shellquote"
@@ -245,7 +246,7 @@ func CheckRepeatedMessageGuard(
 		// failure rather than blocking the close.
 		return "", "", nil
 	}
-	norm := NormalizeMessage(message)
+	norm := api.NormalizeMessage(message)
 	// An empty normalized message carries no signature to match against.
 	// Skip the guard so the TUI bypass path (which stores message="") and
 	// any legitimate caller that forgot to supply a message do not get

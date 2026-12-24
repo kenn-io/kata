@@ -5,12 +5,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
 	"net/http"
-	"net/http/httptest"
-	"net/http/httputil"
-	"net/url"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -20,9 +16,10 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/cli"
 	"go.kenn.io/kata/internal/cli/clitest"
-	"go.kenn.io/kata/internal/testenv"
+	"go.kenn.io/kata/internal/db"
 )
 
 func TestWaitClassifyFetchErr(t *testing.T) {
@@ -200,155 +197,159 @@ func TestWaitParseModeRejectsUnknown(t *testing.T) {
 	}
 }
 
-// --- integration tests --------------------------------------------------
+// waitStep is the state of an issue at one read. The last step repeats.
+type waitStep struct {
+	status, attention, message string
+	missing                    bool // the daemon answers 404
+}
 
-const (
-	waitFastPoll  = "25ms"
-	waitSafetyNet = "5s"
-	waitMutDelay  = 120 * time.Millisecond
+var (
+	stepOpen    = waitStep{status: "open"}
+	stepClosed  = waitStep{status: "closed"}
+	stepMissing = waitStep{missing: true}
 )
 
-func TestWaitAlreadyClosedReturnsImmediately(t *testing.T) {
-	env, dir, pid := clitest.SetupCLIWorkspace(t)
-	ref := clitest.CreateIssue(t, env, pid, "finished work")
-	require.NoError(t, closeIssueHTTP(t.Context(), env, pid, ref))
-
-	stdout, _, err := clitest.RunCLIWithErr(t, env, dir,
-		"wait", ref, "--poll-interval", "10m", "--timeout", "1s")
-	require.NoError(t, err, "already-closed should not enter the poll loop")
-	assert.Contains(t, stdout, ref)
-	assert.Contains(t, stdout, "closed")
+// newWaitDaemon returns a fake daemon whose issues change state from one read to
+// the next. It knows no other issue. reads returns how often the command read an
+// issue.
+func newWaitDaemon(t *testing.T, issues map[string][]waitStep) (d *clitest.FakeDaemon, reads func(ref string) int) {
+	t.Helper()
+	d = newBoundFakeDaemon(t)
+	reads = func(ref string) int { return len(d.Requests("GET", fakeProjectPath+"/issues/"+ref)) }
+	d.Handle("GET "+fakeProjectPath+"/issues/{ref}", func(w http.ResponseWriter, r *http.Request) {
+		ref := r.PathValue("ref")
+		step := stepMissing
+		if steps := issues[ref]; len(steps) > 0 {
+			step = steps[min(reads(ref), len(steps))-1]
+		}
+		if step.missing {
+			writeError(w, http.StatusNotFound, "issue_not_found", "issue not found")
+			return
+		}
+		issue := fakeIssue(ref, "example work", func(i *api.IssueOut) { i.Status = step.status })
+		metadata, err := json.Marshal(map[string]string{cli.AttentionKey: step.attention, cli.AttentionMsgKey: step.message})
+		assert.NoError(t, err)
+		if step.attention != "" {
+			issue.Metadata = db.JSONBlob(metadata)
+		}
+		clitest.WriteJSON(w, http.StatusOK, fakeShow(issue).Body)
+	})
+	return d, reads
 }
 
-func TestWaitClosesAfterDelay(t *testing.T) {
-	env, dir, pid := clitest.SetupCLIWorkspace(t)
-	ref := clitest.CreateIssue(t, env, pid, "will close soon")
-
-	errc := make(chan error, 1)
-	go func() {
-		time.Sleep(waitMutDelay)
-		errc <- closeIssueHTTP(t.Context(), env, pid, ref)
-	}()
-
-	stdout, _, err := clitest.RunCLIWithErr(t, env, dir,
-		"wait", ref, "--poll-interval", waitFastPoll, "--timeout", waitSafetyNet)
-	require.NoError(t, <-errc)
-	require.NoError(t, err)
-	assert.Contains(t, stdout, ref)
-	assert.Contains(t, stdout, "closed")
+func TestWaitCompletes(t *testing.T) {
+	type steps = map[string][]waitStep
+	closed := func(ref string) waitResult { return waitResult{Ref: ref, Reason: "closed"} }
+	for _, tc := range []struct {
+		name         string
+		issues       steps
+		args         []string
+		reads        map[string]int
+		human, agent string
+		json         waitJSONOutput
+	}{
+		{
+			// The poll interval is too long to pass this test by polling.
+			"already closed", steps{"aaa1": {stepClosed}}, []string{"aaa1", "--poll-interval", "10m"},
+			map[string]int{"aaa1": 1},
+			"aaa1 closed\n", "OK wait aaa1 reason=closed\n", waitJSONOutput{Results: []waitResult{closed("aaa1")}},
+		},
+		{
+			"needs-human", steps{"aaa1": {stepOpen, {status: "open", attention: "stuck"}, {status: "open", attention: "needs-human", message: "blocked on database migration"}}},
+			[]string{"aaa1", "--until", "needs-human"},
+			map[string]int{"aaa1": 3},
+			"aaa1 attention: needs-human — blocked on database migration\n",
+			"OK wait aaa1 reason=attention attention=needs-human message=\"blocked on database migration\"\n",
+			waitJSONOutput{Results: []waitResult{{Ref: "aaa1", Reason: "attention", Attention: "needs-human", AttentionMsg: "blocked on database migration"}}},
+		},
+		{
+			"attention", steps{"aaa1": {stepOpen, {status: "open", attention: "stuck"}}}, []string{"aaa1", "--until", "attention"},
+			map[string]int{"aaa1": 2},
+			"aaa1 attention: stuck\n", "OK wait aaa1 reason=attention attention=stuck\n",
+			waitJSONOutput{Results: []waitResult{{Ref: "aaa1", Reason: "attention", Attention: "stuck"}}},
+		},
+		{
+			// The issue still open is not reported as pending, which would make the
+			// result look incomplete.
+			"any returns on the first", steps{"aaa1": {stepOpen, stepClosed}, "bbb2": {stepOpen}}, []string{"aaa1", "bbb2", "--any"},
+			map[string]int{"aaa1": 2, "bbb2": 1},
+			"aaa1 closed\n", "OK wait aaa1 reason=closed\n", waitJSONOutput{Results: []waitResult{closed("aaa1")}},
+		},
+		{
+			"all waits for every issue", steps{"aaa1": {stepOpen, stepClosed}, "bbb2": {stepOpen, stepOpen, stepClosed}}, []string{"aaa1", "bbb2", "--all"},
+			map[string]int{"aaa1": 2, "bbb2": 3},
+			"aaa1 closed\nbbb2 closed\n", "OK wait aaa1 reason=closed\nOK wait bbb2 reason=closed\n",
+			waitJSONOutput{Results: []waitResult{closed("aaa1"), closed("bbb2")}},
+		},
+		{
+			"any with a bad ref last", steps{"aaa1": {stepClosed}}, []string{"aaa1", "zzzz", "--any", "--poll-interval", "10m"},
+			map[string]int{"aaa1": 1, "zzzz": 0},
+			"aaa1 closed\n", "OK wait aaa1 reason=closed\n", waitJSONOutput{Results: []waitResult{closed("aaa1")}},
+		},
+		{
+			"any with a bad ref first", steps{"aaa1": {stepClosed}}, []string{"zzzz", "aaa1", "--any", "--poll-interval", "10m"},
+			map[string]int{"aaa1": 1, "zzzz": 1},
+			"aaa1 closed\n", "OK wait aaa1 reason=closed\n", waitJSONOutput{Results: []waitResult{closed("aaa1")}},
+		},
+		{
+			// ERR means that the command failed, so the deleted issue gets an OK row.
+			"any drops a deleted issue", steps{"aaa1": {stepOpen, stepMissing}, "bbb2": {stepOpen, stepOpen, stepClosed}}, []string{"aaa1", "bbb2", "--any"},
+			map[string]int{"aaa1": 2, "bbb2": 3},
+			"aaa1 error: issue not found\nbbb2 closed\n",
+			"OK wait aaa1 reason=abandoned message=\"issue not found\"\nOK wait bbb2 reason=closed\n",
+			waitJSONOutput{Results: []waitResult{closed("bbb2")}, Abandoned: []waitAbandoned{{Ref: "aaa1", Reason: "error", Error: "issue not found"}}},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			run := func(mode ...string) string {
+				d, reads := newWaitDaemon(t, tc.issues)
+				args := append(append(mode, "wait", "--timeout", clitest.WaitSafetyNet, "--poll-interval", "1ms"), tc.args...)
+				out := d.Output(args...)
+				for ref, want := range tc.reads {
+					assert.Equal(t, want, reads(ref), "reads of %s", ref)
+				}
+				return out
+			}
+			assert.Equal(t, tc.human, run())
+			assert.Equal(t, tc.agent, run("--agent"))
+			got := parseWaitJSON(t, run("--json"))
+			for i := range got.Results {
+				assert.GreaterOrEqual(t, got.Results[i].WaitedMs, int64(0))
+				got.Results[i].WaitedMs = 0
+			}
+			tc.json.Pending = []string{}
+			assert.Equal(t, tc.json, got)
+		})
+	}
 }
 
-func TestWaitUntilNeedsHumanSurfacesMessage(t *testing.T) {
-	env, dir, pid := clitest.SetupCLIWorkspace(t)
-	ref := clitest.CreateIssue(t, env, pid, "needs a human")
-
-	errc := make(chan error, 1)
-	go func() {
-		time.Sleep(waitMutDelay)
-		errc <- setAttentionHTTP(t.Context(), env, pid, ref, "needs-human", "blocked on database migration")
-	}()
-
-	stdout, _, err := clitest.RunCLIWithErr(t, env, dir,
-		"wait", ref, "--until", "needs-human", "--poll-interval", waitFastPoll, "--timeout", waitSafetyNet)
-	require.NoError(t, <-errc)
-	require.NoError(t, err)
-	assert.Contains(t, stdout, "needs-human")
-	assert.Contains(t, stdout, "blocked on database migration")
-}
-
-func TestWaitUntilAttentionFiresOnStuck(t *testing.T) {
-	env, dir, pid := clitest.SetupCLIWorkspace(t)
-	ref := clitest.CreateIssue(t, env, pid, "stuck work")
-
-	errc := make(chan error, 1)
-	go func() {
-		time.Sleep(waitMutDelay)
-		errc <- setAttentionHTTP(t.Context(), env, pid, ref, "stuck", "")
-	}()
-
-	stdout, _, err := clitest.RunCLIWithErr(t, env, dir,
-		"wait", ref, "--until", "attention", "--poll-interval", waitFastPoll, "--timeout", waitSafetyNet)
-	require.NoError(t, <-errc)
-	require.NoError(t, err)
-	assert.Contains(t, stdout, "stuck")
-}
-
-func TestWaitUntilAttentionFiresOnNovelLevel(t *testing.T) {
-	env, dir, pid := clitest.SetupCLIWorkspace(t)
-	ref := clitest.CreateIssue(t, env, pid, "novel level")
-
-	errc := make(chan error, 1)
-	go func() {
-		time.Sleep(waitMutDelay)
-		_, err := env.DB.ExecContext(t.Context(), `UPDATE issues SET metadata='{"work.attention":"on-fire"}' WHERE short_id=?`, ref)
-		errc <- err
-	}()
-
-	stdout, _, err := clitest.RunCLIWithErr(t, env, dir,
-		"wait", ref, "--until", "attention", "--poll-interval", waitFastPoll, "--timeout", waitSafetyNet)
-	require.NoError(t, <-errc)
-	require.NoError(t, err)
-	assert.Contains(t, stdout, "on-fire")
-}
-
-func TestWaitAttentionModeCompletesOnClose(t *testing.T) {
-	env, dir, pid := clitest.SetupCLIWorkspace(t)
-	ref := clitest.CreateIssue(t, env, pid, "closes instead of flagging")
-
-	errc := make(chan error, 1)
-	go func() {
-		time.Sleep(waitMutDelay)
-		errc <- closeIssueHTTP(t.Context(), env, pid, ref)
-	}()
-
-	stdout, _, err := clitest.RunCLIWithErr(t, env, dir,
-		"wait", ref, "--until", "needs-human", "--poll-interval", waitFastPoll, "--timeout", waitSafetyNet)
-	require.NoError(t, <-errc)
-	require.NoError(t, err)
-	assert.Contains(t, stdout, "closed")
-}
-
-func TestWaitAnyReturnsOnFirst(t *testing.T) {
-	env, dir, pid := clitest.SetupCLIWorkspace(t)
-	ref1 := clitest.CreateIssue(t, env, pid, "first ref")
-	ref2 := clitest.CreateIssue(t, env, pid, "second ref never closes")
-
-	errc := make(chan error, 1)
-	go func() {
-		time.Sleep(waitMutDelay)
-		errc <- closeIssueHTTP(t.Context(), env, pid, ref1)
-	}()
-
-	// --timeout is a safety net; if --any did not short-circuit, ref2 never
-	// closes and the command would time out (nonzero exit) instead.
-	stdout, _, err := clitest.RunCLIWithErr(t, env, dir,
-		"wait", ref1, ref2, "--any", "--poll-interval", waitFastPoll, "--timeout", waitSafetyNet)
-	require.NoError(t, <-errc)
-	require.NoError(t, err)
-	assert.Contains(t, stdout, ref1)
-}
-
-func TestWaitAllWaitsForEvery(t *testing.T) {
-	env, dir, pid := clitest.SetupCLIWorkspace(t)
-	ref1 := clitest.CreateIssue(t, env, pid, "first of two")
-	ref2 := clitest.CreateIssue(t, env, pid, "second of two")
-
-	errc := make(chan error, 1)
-	go func() {
-		e1 := (error)(nil)
-		time.Sleep(waitMutDelay)
-		e1 = closeIssueHTTP(t.Context(), env, pid, ref1)
-		time.Sleep(waitMutDelay)
-		e2 := closeIssueHTTP(t.Context(), env, pid, ref2)
-		errc <- errors.Join(e1, e2)
-	}()
-
-	stdout, _, err := clitest.RunCLIWithErr(t, env, dir,
-		"wait", ref1, ref2, "--all", "--poll-interval", waitFastPoll, "--timeout", waitSafetyNet)
-	require.NoError(t, <-errc)
-	require.NoError(t, err)
-	assert.Contains(t, stdout, ref1)
-	assert.Contains(t, stdout, ref2)
+// A ref that the daemon does not know ends the wait with the daemon's error,
+// unless --any can still complete on another ref.
+func TestWaitFailsOnMissingIssues(t *testing.T) {
+	type steps = map[string][]waitStep
+	for _, tc := range []struct {
+		name   string
+		issues steps
+		args   []string
+		want   string
+		reads  map[string]int
+	}{
+		{"bad ref", nil, []string{"zzzz"}, "issue not found", map[string]int{"zzzz": 1}},
+		{"any, not complete", steps{"aaa1": {stepOpen}}, []string{"aaa1", "zzzz", "--any"}, "zzzz: issue not found", map[string]int{"aaa1": 1, "zzzz": 1}},
+		{"all, other ref complete", steps{"aaa1": {stepClosed}}, []string{"aaa1", "zzzz", "--all"}, "zzzz: issue not found", map[string]int{"aaa1": 1, "zzzz": 1}},
+		{"all, deleted while waiting", steps{"aaa1": {stepOpen, stepMissing}, "bbb2": {stepOpen}}, []string{"aaa1", "bbb2"}, "issue not found", map[string]int{"aaa1": 2, "bbb2": 1}},
+		{"any, every issue deleted", steps{"aaa1": {stepOpen, stepMissing}, "bbb2": {stepOpen, stepMissing}}, []string{"aaa1", "bbb2", "--any"}, "issue not found", map[string]int{"aaa1": 2, "bbb2": 2}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			d, reads := newWaitDaemon(t, tc.issues)
+			_, _, err := d.Run(append([]string{"wait", "--timeout", clitest.WaitSafetyNet, "--poll-interval", "1ms"}, tc.args...)...)
+			cliErr := clitest.RequireCLIError(t, err, cli.ExitNotFound)
+			assert.Equal(t, tc.want, cliErr.Message)
+			for ref, want := range tc.reads {
+				assert.Equal(t, want, reads(ref), "reads of %s", ref)
+			}
+		})
+	}
 }
 
 func TestWaitCanceledDuringPollSleep(t *testing.T) {
@@ -383,72 +384,36 @@ func TestWaitCanceledBeforeDeadlineResumesAfterDeadline(t *testing.T) {
 }
 
 func TestWaitTimeoutReportsPendingAndExitCode(t *testing.T) {
-	env, dir, pid := clitest.SetupCLIWorkspace(t)
-	ref := clitest.CreateIssue(t, env, pid, "never changes")
+	d, _ := newWaitDaemon(t, map[string][]waitStep{"aaa1": {stepOpen}, "bbb2": {stepOpen}})
+	args := []string{"wait", "aaa1", "bbb2", "--poll-interval", "1ms", "--timeout", "50ms"}
 
-	_, stderr, err := clitest.RunCLIWithErr(t, env, dir,
-		"wait", ref, "--poll-interval", waitFastPoll, "--timeout", "200ms")
+	stdout, stderr, err := clitest.ExecuteRootCapture(t, d.Context(), args...)
 	_ = clitest.RequireCLIError(t, err, ExitWaitTimeout)
-	assert.Contains(t, stderr, "pending")
-	assert.Contains(t, stderr, ref)
-}
+	assert.Empty(t, stdout)
+	assert.Equal(t, "kata: wait timed out after 50ms; pending: aaa1, bbb2\n", stderr)
 
-func TestWaitTimeoutJSONEmitsObject(t *testing.T) {
-	env, dir, pid := clitest.SetupCLIWorkspace(t)
-	ref := clitest.CreateIssue(t, env, pid, "never changes json")
-
-	stdout, _, err := clitest.RunCLIWithErr(t, env, dir,
-		"--json", "wait", ref, "--poll-interval", waitFastPoll, "--timeout", "200ms")
+	stdout, _, err = clitest.ExecuteRootCapture(t, d.Context(), append(args, "--json")...)
 	_ = clitest.RequireCLIError(t, err, ExitWaitTimeout)
-
-	obj := parseWaitJSON(t, stdout)
-	assert.True(t, obj.TimedOut)
-	assert.Contains(t, obj.Pending, ref)
-	assert.Empty(t, obj.Results)
+	assert.Equal(t, waitJSONOutput{Results: []waitResult{}, TimedOut: true, Pending: []string{"aaa1", "bbb2"}}, parseWaitJSON(t, stdout))
 }
 
-func TestWaitUsageAnyAllConflict(t *testing.T) {
-	env, dir, pid := clitest.SetupCLIWorkspace(t)
-	ref := clitest.CreateIssue(t, env, pid, "conflict")
-
-	_, err := clitest.RunCLICapture(t, env, dir, "wait", ref, "--any", "--all")
-	_ = clitest.RequireCLIError(t, err, cli.ExitUsage)
-}
-
-func TestWaitUsageZeroPollInterval(t *testing.T) {
-	env, dir, pid := clitest.SetupCLIWorkspace(t)
-	ref := clitest.CreateIssue(t, env, pid, "bad poll")
-
-	_, err := clitest.RunCLICapture(t, env, dir, "wait", ref, "--poll-interval", "0s")
-	_ = clitest.RequireCLIError(t, err, cli.ExitValidation)
-}
-
-// TestWaitUsageNegativeTimeout: a negative --timeout must be rejected, not
-// silently treated like 0 (wait forever) because the poll loop only arms a
-// deadline when timeout > 0. A typo like --timeout=-1s must fail fast.
-func TestWaitUsageNegativeTimeout(t *testing.T) {
-	env, dir, pid := clitest.SetupCLIWorkspace(t)
-	ref := clitest.CreateIssue(t, env, pid, "bad timeout")
-
-	_, err := clitest.RunCLICapture(t, env, dir, "wait", ref, "--timeout", "-1s")
-	_ = clitest.RequireCLIError(t, err, cli.ExitValidation)
-}
-
-// TestWaitUsageBareTimeoutSuggestsUnit: "--timeout 1800" (no unit) is the
-// first mistake real agents make (kenn-io/kata#159). It must fail at flag
-// parsing with an error suggesting the "1800s" spelling, not Go's stock
-// parse failure.
-func TestWaitUsageBareTimeoutSuggestsUnit(t *testing.T) {
-	env, dir, pid := clitest.SetupCLIWorkspace(t)
-	ref := clitest.CreateIssue(t, env, pid, "bare timeout")
-
-	_, err := clitest.RunCLICapture(t, env, dir, "wait", ref, "--timeout", "1800")
-	if err == nil {
-		t.Fatal("bare --timeout 1800: want error, got nil")
+func TestWaitRejectsInvalidFlags(t *testing.T) {
+	for _, tc := range []struct {
+		args []string
+		want string
+		exit int
+	}{
+		{[]string{"--any", "--all"}, "--any and --all are mutually exclusive", cli.ExitUsage},
+		{[]string{"--poll-interval", "0s"}, "--poll-interval must be greater than 0", cli.ExitValidation},
+		// Without this check, a negative timeout would wait forever, like 0.
+		{[]string{"--timeout", "-1s"}, "--timeout must not be negative (0 = wait forever)", cli.ExitValidation},
+	} {
+		_, _, err := clitest.NewFakeDaemon(t).Run(append([]string{"wait", "aaa1"}, tc.args...)...)
+		assert.Equal(t, tc.want, clitest.RequireCLIError(t, err, tc.exit).Message)
 	}
-	if !strings.Contains(err.Error(), `"1800s"`) {
-		t.Fatalf("bare --timeout error %q does not suggest \"1800s\"", err)
-	}
+	// Agents often forget the unit, so the error must name the spelling to use.
+	_, _, err := clitest.NewFakeDaemon(t).Run("wait", "aaa1", "--timeout", "1800")
+	assert.ErrorContains(t, err, `"1800s"`)
 }
 
 // TestWaitTimeoutBoundsHungFetch: a daemon state fetch that never returns must
@@ -457,7 +422,7 @@ func TestWaitUsageBareTimeoutSuggestsUnit(t *testing.T) {
 // server's hard cap rather than blocking on the stuck request.
 func TestWaitTimeoutBoundsHungFetch(t *testing.T) {
 	var canceled atomic.Bool
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := clitest.NewMemoryServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case r.URL.Path == "/api/v1/projects/resolve":
 			_, _ = w.Write([]byte(`{"project":{"id":1,"name":"kata"}}`))
@@ -494,7 +459,7 @@ func TestWaitTimeoutBoundsHungFetch(t *testing.T) {
 // of waiting for the default per-request HTTP timeout.
 func TestWaitTimeoutBoundsRefResolution(t *testing.T) {
 	var canceled atomic.Bool
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := clitest.NewMemoryServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/api/v1/projects/resolve":
 			// The server notices a client disconnect only after the body is read.
@@ -540,7 +505,7 @@ func TestWaitInterruptedRequest(t *testing.T) {
 			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
 			var gets atomic.Int32
-			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			srv := clitest.NewMemoryServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				switch r.URL.Path {
 				case "/api/v1/projects/resolve":
 					if tc.interruptAt != 0 {
@@ -587,7 +552,7 @@ func TestWaitInterruptedRequest(t *testing.T) {
 // ExitWaitTimeout with timed_out=true — the wait command's own timeout budget
 // was never exhausted.
 func TestWaitParentDeadlineDuringResolutionIsNotWaitTimeout(t *testing.T) {
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := clitest.NewMemoryServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/api/v1/projects/resolve":
 			// The server notices a client disconnect only after the body is read.
@@ -623,7 +588,7 @@ func TestWaitParentDeadlineDuringResolutionIsNotWaitTimeout(t *testing.T) {
 // met.
 func TestWaitAnyInitialPassStopsAfterJoinMet(t *testing.T) {
 	var laterFetches atomic.Int32
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := clitest.NewMemoryServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case r.URL.Path == "/api/v1/projects/resolve":
 			_, _ = w.Write([]byte(`{"project":{"id":1,"name":"kata"}}`))
@@ -648,29 +613,17 @@ func TestWaitAnyInitialPassStopsAfterJoinMet(t *testing.T) {
 		"--any must stop fetching once the initial pass satisfies the join")
 }
 
-func TestWaitBadRefFailsFast(t *testing.T) {
-	env, dir, _ := clitest.SetupCLIWorkspace(t)
-
-	_, err := clitest.RunCLICapture(t, env, dir,
-		"wait", "zzzz", "--poll-interval", "10m", "--timeout", "1s")
-	require.Error(t, err)
-	_ = clitest.RequireCLIError(t, err, cli.ExitNotFound)
-}
-
 func TestWaitBatchIdentifiesBadRefs(t *testing.T) {
-	env, dir, pid := clitest.SetupCLIWorkspace(t)
-	first := clitest.CreateIssue(t, env, pid, "Pack crates")
-	last := clitest.CreateIssue(t, env, pid, "Print labels")
+	d, _ := newWaitDaemon(t, map[string][]waitStep{"aaa1": {stepOpen}, "bbb2": {stepOpen}})
 	run := func(missing string, extra ...string) string {
 		t.Helper()
-		args := []string{"--workspace", dir, "wait", first, missing, last, "--all", "--timeout", "1s"}
-		_, stderr, err := clitest.ExecuteRootCapture(t, clitest.ContextWithBaseURL(t.Context(), env.URL), append(args, extra...)...)
+		_, stderr, err := clitest.ExecuteRootCapture(t, d.Context(), append([]string{"wait", "aaa1", missing, "bbb2", "--all"}, extra...)...)
 		_ = clitest.RequireCLIError(t, err, cli.ExitNotFound)
 		return stderr
 	}
 
-	assert.Contains(t, run("zzzz"), "kata: zzzz: issue not found")
-	assert.Contains(t, run("zzzz", "--agent"), "ERR wait not_found: zzzz: issue not found")
+	assert.Equal(t, "kata: zzzz: issue not found\n", run("zzzz"))
+	assert.Equal(t, "ERR wait not_found: zzzz: issue not found\n", run("zzzz", "--agent"))
 	assert.JSONEq(t, `{"error":{"kind":"not_found","code":"issue_not_found","message":"zzzz: issue not found","exit_code":4}}`, run("zzzz", "--json"))
 	assert.Equal(t, "ERR wait not_found: \"kata\\n#zzzz\": issue not found\n", run("kata\n#zzzz", "--agent"))
 	assert.Equal(t, "ERR wait not_found: cannot resolve refs: \"kata\\n#zzzz\", zzzy\n", run("kata\n#zzzz", "zzzy", "--agent"))
@@ -678,254 +631,6 @@ func TestWaitBatchIdentifiesBadRefs(t *testing.T) {
 		run("kata\r#zzzz", "--json"))
 	assert.JSONEq(t, `{"error":{"kind":"not_found","message":"cannot resolve refs: kata\r#zzzz, zzzy","exit_code":4}}`,
 		run("kata\r#zzzz", "zzzy", "--json"))
-}
-
-func TestWaitAnySucceedsWhenOtherRefAlreadySatisfiedBadRefLast(t *testing.T) {
-	env, dir, pid := clitest.SetupCLIWorkspace(t)
-	ref := clitest.CreateIssue(t, env, pid, "already closed, bad ref last")
-	require.NoError(t, closeIssueHTTP(t.Context(), env, pid, ref))
-
-	stdout, _, err := clitest.RunCLIWithErr(t, env, dir,
-		"wait", ref, "zzzz", "--any", "--poll-interval", "10m", "--timeout", "1s")
-	require.NoError(t, err, "already-satisfied --any join should not enter the poll loop")
-	assert.Contains(t, stdout, ref)
-	assert.Contains(t, stdout, "closed")
-}
-
-func TestWaitAnySucceedsWhenOtherRefAlreadySatisfiedBadRefFirst(t *testing.T) {
-	env, dir, pid := clitest.SetupCLIWorkspace(t)
-	ref := clitest.CreateIssue(t, env, pid, "already closed, bad ref first")
-	require.NoError(t, closeIssueHTTP(t.Context(), env, pid, ref))
-
-	stdout, _, err := clitest.RunCLIWithErr(t, env, dir,
-		"wait", "zzzz", ref, "--any", "--poll-interval", "10m", "--timeout", "1s")
-	require.NoError(t, err, "already-satisfied --any join should not enter the poll loop")
-	assert.Contains(t, stdout, ref)
-	assert.Contains(t, stdout, "closed")
-}
-
-func TestWaitAnyStillFailsFastOnBadRefWhenJoinUnsatisfied(t *testing.T) {
-	env, dir, pid := clitest.SetupCLIWorkspace(t)
-	ref := clitest.CreateIssue(t, env, pid, "still open, never closes")
-
-	_, err := clitest.RunCLICapture(t, env, dir,
-		"wait", ref, "zzzz", "--any", "--poll-interval", "10m", "--timeout", "1s")
-	require.Error(t, err)
-	_ = clitest.RequireCLIError(t, err, cli.ExitNotFound)
-}
-
-func TestWaitAllStillFailsOnBadRefEvenWhenOtherRefAlreadySatisfied(t *testing.T) {
-	env, dir, pid := clitest.SetupCLIWorkspace(t)
-	ref := clitest.CreateIssue(t, env, pid, "already closed, but --all with bad ref")
-	require.NoError(t, closeIssueHTTP(t.Context(), env, pid, ref))
-
-	_, err := clitest.RunCLICapture(t, env, dir,
-		"wait", ref, "zzzz", "--all", "--poll-interval", waitFastPoll, "--timeout", waitSafetyNet)
-	require.Error(t, err)
-	_ = clitest.RequireCLIError(t, err, cli.ExitNotFound)
-}
-
-// deleteAfterWaitRead forwards to the real daemon, deleting ref only after
-// its first successful GET has captured the open issue. Once the wait observes
-// the 404, it closes closeRef, if supplied. This orders mutations by reads rather
-// than assuming the CLI starts and polls within waitMutDelay.
-func deleteAfterWaitRead(t *testing.T, env *testenv.Env, pid int64, ref, closeRef string) string {
-	t.Helper()
-	backend, err := url.Parse(env.URL)
-	require.NoError(t, err)
-	proxy := &httputil.ReverseProxy{
-		Rewrite: func(r *httputil.ProxyRequest) { r.SetURL(backend) },
-		ModifyResponse: func(resp *http.Response) error {
-			if resp.Request.Method != http.MethodGet || resp.Request.URL.Path !=
-				fmt.Sprintf("/api/v1/projects/%d/issues/%s", pid, ref) {
-				return nil
-			}
-			var err error
-			switch resp.StatusCode {
-			case http.StatusOK:
-				err = deleteIssueHTTP(resp.Request.Context(), env, pid, ref)
-			case http.StatusNotFound:
-				if closeRef != "" {
-					err = closeIssueHTTP(resp.Request.Context(), env, pid, closeRef)
-				}
-			}
-			assert.NoError(t, err, "mutate issue after wait read")
-			return err
-		},
-	}
-	srv := httptest.NewServer(proxy)
-	t.Cleanup(srv.Close)
-	return srv.URL
-}
-
-// TestWaitAllAbortsOnDeletedRefMidWait: a ref deleted while --all is polling
-// is a permanent 404, so the wait aborts promptly with the daemon's not-found
-// exit code (4) rather than treating it as a transient blip and eventually
-// failing with a generic internal error.
-func TestWaitAllAbortsOnDeletedRefMidWait(t *testing.T) {
-	env, dir, pid := clitest.SetupCLIWorkspace(t)
-	ref := clitest.CreateIssue(t, env, pid, "deleted mid-wait")
-
-	waitURL := deleteAfterWaitRead(t, env, pid, ref, "")
-
-	ctx, cancel := context.WithTimeout(clitest.ContextWithBaseURL(t.Context(), waitURL), 3*time.Second)
-	defer cancel()
-	_, _, err := clitest.ExecuteRootCapture(t, ctx, "--workspace", dir,
-		"wait", ref, "--poll-interval", waitFastPoll, "--timeout", waitSafetyNet)
-	_ = clitest.RequireCLIError(t, err, cli.ExitNotFound)
-	require.NoError(t, ctx.Err(),
-		"a permanent 404 should abort promptly, not burn the whole timeout")
-}
-
-// TestWaitAnyAbandonsDeletedRefCompletesOnOther: in --any mode a ref that is
-// deleted mid-wait is abandoned (reported, no longer polled) while the wait
-// keeps running and completes on the second ref that closes later.
-func TestWaitAnyAbandonsDeletedRefCompletesOnOther(t *testing.T) {
-	env, dir, pid := clitest.SetupCLIWorkspace(t)
-	ref1 := clitest.CreateIssue(t, env, pid, "abandoned ref")
-	ref2 := clitest.CreateIssue(t, env, pid, "closes later")
-
-	waitURL := deleteAfterWaitRead(t, env, pid, ref1, ref2)
-
-	stdout, _, err := clitest.ExecuteRootCapture(t, clitest.ContextWithBaseURL(t.Context(), waitURL), "--workspace", dir,
-		"wait", ref1, ref2, "--any", "--poll-interval", waitFastPoll, "--timeout", waitSafetyNet)
-	require.NoError(t, err)
-	assert.Contains(t, stdout, ref2)
-	assert.Contains(t, stdout, "closed")
-	// The abandoned ref is surfaced on its own line noting the error.
-	assert.Contains(t, stdout, ref1)
-	assert.Contains(t, stdout, "error")
-}
-
-// TestWaitAnyAbandonedAgentUsesNonErrorRow: in --agent --any mode a ref
-// abandoned mid-wait must not emit an ERR line (the agent contract reserves
-// ERR for command failure) when the overall command later succeeds on another
-// ref. The abandoned ref is surfaced as a non-error row instead.
-func TestWaitAnyAbandonedAgentUsesNonErrorRow(t *testing.T) {
-	env, dir, pid := clitest.SetupCLIWorkspace(t)
-	ref1 := clitest.CreateIssue(t, env, pid, "abandoned agent ref")
-	ref2 := clitest.CreateIssue(t, env, pid, "closes later agent")
-
-	waitURL := deleteAfterWaitRead(t, env, pid, ref1, ref2)
-
-	stdout, _, err := clitest.ExecuteRootCapture(t, clitest.ContextWithBaseURL(t.Context(), waitURL), "--workspace", dir,
-		"--agent", "wait", ref1, ref2, "--any", "--poll-interval", waitFastPoll, "--timeout", waitSafetyNet)
-	require.NoError(t, err)
-
-	// Command succeeded, so no streamed line may carry the ERR failure prefix.
-	assert.NotContains(t, stdout, "ERR ")
-	// The completed ref is a normal OK completion row.
-	assert.Contains(t, stdout, "reason=closed")
-	assert.Contains(t, stdout, ref2)
-	// The abandoned ref is surfaced as a non-error row keyed by reason.
-	assert.Contains(t, stdout, "reason=abandoned")
-	assert.Contains(t, stdout, ref1)
-}
-
-// TestWaitAnyAbandonedRefAppearsInJSON: the --json payload carries an
-// abandoned ref in its own per-ref list (not in results or pending).
-func TestWaitAnyAbandonedRefAppearsInJSON(t *testing.T) {
-	env, dir, pid := clitest.SetupCLIWorkspace(t)
-	ref1 := clitest.CreateIssue(t, env, pid, "abandoned json ref")
-	ref2 := clitest.CreateIssue(t, env, pid, "closes later json")
-
-	waitURL := deleteAfterWaitRead(t, env, pid, ref1, ref2)
-
-	stdout, _, err := clitest.ExecuteRootCapture(t, clitest.ContextWithBaseURL(t.Context(), waitURL), "--workspace", dir,
-		"--json", "wait", ref1, ref2, "--any", "--poll-interval", waitFastPoll, "--timeout", waitSafetyNet)
-	require.NoError(t, err)
-
-	obj := parseWaitJSON(t, stdout)
-	assert.False(t, obj.TimedOut)
-	assert.NotContains(t, obj.Pending, ref1, "abandoned ref must not be reported as pending")
-	require.Len(t, obj.Results, 1)
-	assert.Equal(t, ref2, obj.Results[0].Ref)
-	require.Len(t, obj.Abandoned, 1)
-	assert.Equal(t, ref1, obj.Abandoned[0].Ref)
-	assert.Equal(t, "error", obj.Abandoned[0].Reason)
-}
-
-// TestWaitAnyJSONSuccessLeavesPendingEmpty: a successful --any --json wait
-// must not report the un-needed second ref in `pending`. `pending` is
-// documented as timeout-only (refs still unmet when the wait times out); on a
-// successful join it must be empty so the result does not look incomplete.
-func TestWaitAnyJSONSuccessLeavesPendingEmpty(t *testing.T) {
-	env, dir, pid := clitest.SetupCLIWorkspace(t)
-	ref1 := clitest.CreateIssue(t, env, pid, "closes first json any")
-	ref2 := clitest.CreateIssue(t, env, pid, "never satisfied json any")
-
-	errc := make(chan error, 1)
-	go func() {
-		time.Sleep(waitMutDelay)
-		errc <- closeIssueHTTP(t.Context(), env, pid, ref1)
-	}()
-
-	stdout, _, err := clitest.RunCLIWithErr(t, env, dir,
-		"--json", "wait", ref1, ref2, "--any", "--poll-interval", waitFastPoll, "--timeout", waitSafetyNet)
-	require.NoError(t, <-errc)
-	require.NoError(t, err)
-
-	obj := parseWaitJSON(t, stdout)
-	assert.False(t, obj.TimedOut)
-	require.Len(t, obj.Results, 1)
-	assert.Equal(t, ref1, obj.Results[0].Ref)
-	assert.Empty(t, obj.Pending,
-		"a successful --any wait must not list the un-needed ref as pending")
-}
-
-// TestWaitAnyAllRefsDeletedReturnsFirstError: when every ref is deleted
-// mid-wait in --any mode, the wait returns the first permanent error rather
-// than spinning forever.
-func TestWaitAnyAllRefsDeletedReturnsFirstError(t *testing.T) {
-	env, dir, pid := clitest.SetupCLIWorkspace(t)
-	ref1 := clitest.CreateIssue(t, env, pid, "both deleted 1")
-	ref2 := clitest.CreateIssue(t, env, pid, "both deleted 2")
-
-	errc := make(chan error, 2)
-	go func() {
-		time.Sleep(waitMutDelay)
-		errc <- deleteIssueHTTP(t.Context(), env, pid, ref1)
-		errc <- deleteIssueHTTP(t.Context(), env, pid, ref2)
-	}()
-
-	_, err := clitest.RunCLICapture(t, env, dir,
-		"wait", ref1, ref2, "--any", "--poll-interval", waitFastPoll, "--timeout", waitSafetyNet)
-	require.NoError(t, <-errc)
-	require.NoError(t, <-errc)
-	_ = clitest.RequireCLIError(t, err, cli.ExitNotFound)
-}
-
-func TestWaitAgentOutput(t *testing.T) {
-	env, dir, pid := clitest.SetupCLIWorkspace(t)
-	ref := clitest.CreateIssue(t, env, pid, "agent output")
-	require.NoError(t, closeIssueHTTP(t.Context(), env, pid, ref))
-
-	stdout, _, err := clitest.RunCLIWithErr(t, env, dir,
-		"--agent", "wait", ref, "--poll-interval", waitFastPoll, "--timeout", waitSafetyNet)
-	require.NoError(t, err)
-	assert.Contains(t, stdout, "OK wait")
-	assert.Contains(t, stdout, ref)
-	assert.Contains(t, stdout, "reason=closed")
-}
-
-func TestWaitJSONOutput(t *testing.T) {
-	env, dir, pid := clitest.SetupCLIWorkspace(t)
-	ref := clitest.CreateIssue(t, env, pid, "json output")
-	require.NoError(t, setAttentionHTTP(t.Context(), env, pid, ref, "needs-human", "please look"))
-
-	stdout, _, err := clitest.RunCLIWithErr(t, env, dir,
-		"--json", "wait", ref, "--until", "needs-human", "--poll-interval", waitFastPoll, "--timeout", waitSafetyNet)
-	require.NoError(t, err)
-
-	obj := parseWaitJSON(t, stdout)
-	assert.False(t, obj.TimedOut)
-	assert.Empty(t, obj.Pending)
-	require.Len(t, obj.Results, 1)
-	assert.Equal(t, ref, obj.Results[0].Ref)
-	assert.Equal(t, "attention", obj.Results[0].Reason)
-	assert.Equal(t, "needs-human", obj.Results[0].Attention)
-	assert.Equal(t, "please look", obj.Results[0].AttentionMsg)
-	assert.GreaterOrEqual(t, obj.Results[0].WaitedMs, int64(0))
 }
 
 // --- test-local HTTP seeding helpers (goroutine-safe: no *testing.T) ----
@@ -937,114 +642,4 @@ func parseWaitJSON(t *testing.T, stdout string) waitJSONOutput {
 	require.NoErrorf(t, json.Unmarshal([]byte(strings.TrimSpace(stdout)), &obj),
 		"wait --json output must be parseable; got %q", stdout)
 	return obj
-}
-
-// closeIssueHTTP closes an issue via the daemon's close action using the TUI
-// bypass (reason=done, no evidence). Returns an error instead of failing a
-// *testing.T so it is safe to call from a background goroutine.
-func closeIssueHTTP(ctx context.Context, env *testenv.Env, pid int64, ref string) error {
-	return postJSONExpectOK(ctx,
-		fmt.Sprintf("%s/api/v1/projects/%d/issues/%s/actions/close", env.URL, pid, ref),
-		map[string]any{"actor": "tester", "source": "tui", "reason": "done"}, "")
-}
-
-// deleteIssueHTTP soft-deletes an issue via the daemon's delete action,
-// supplying the X-Kata-Confirm header the daemon requires. The workspace binds
-// the project name "kata", so the confirm value is "DELETE kata#<short_id>".
-// After this returns, a GET on the ref yields a permanent 404. Goroutine-safe
-// (returns error, no *testing.T).
-func deleteIssueHTTP(ctx context.Context, env *testenv.Env, pid int64, ref string) error {
-	bs, err := json.Marshal(map[string]any{"actor": "tester"})
-	if err != nil {
-		return err
-	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost,
-		fmt.Sprintf("%s/api/v1/projects/%d/issues/%s/actions/delete", env.URL, pid, ref),
-		bytes.NewReader(bs))
-	if err != nil {
-		return err
-	}
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("X-Kata-Confirm", "DELETE kata#"+ref)
-	resp, err := http.DefaultClient.Do(req) //nolint:gosec // test-only loopback
-	if err != nil {
-		return err
-	}
-	defer func() { _ = resp.Body.Close() }()
-	if resp.StatusCode != http.StatusOK {
-		body, _ := io.ReadAll(resp.Body)
-		return fmt.Errorf("DELETE %s: %d %s", ref, resp.StatusCode, body)
-	}
-	return nil
-}
-
-// setAttentionHTTP patches the work.attention (and optional work.attention_msg)
-// metadata keys. It first reads the current revision for the required If-Match
-// precondition. Goroutine-safe (returns error, no *testing.T).
-func setAttentionHTTP(ctx context.Context, env *testenv.Env, pid int64, ref, value, msg string) error {
-	rev, err := issueRevisionHTTP(ctx, env, pid, ref)
-	if err != nil {
-		return err
-	}
-	patch := map[string]any{"work.attention": value}
-	if msg != "" {
-		patch["work.attention_msg"] = msg
-	}
-	return postJSONExpectOK(ctx,
-		fmt.Sprintf("%s/api/v1/projects/%d/issues/%s/metadata", env.URL, pid, ref),
-		map[string]any{"actor": "tester", "patch": patch},
-		fmt.Sprintf(`"rev-%d"`, rev))
-}
-
-// issueRevisionHTTP GETs an issue and returns its current revision.
-func issueRevisionHTTP(ctx context.Context, env *testenv.Env, pid int64, ref string) (int64, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, fmt.Sprintf("%s/api/v1/projects/%d/issues/%s", env.URL, pid, ref), nil)
-	if err != nil {
-		return 0, err
-	}
-	resp, err := http.DefaultClient.Do(req) //nolint:gosec // test-only loopback
-	if err != nil {
-		return 0, err
-	}
-	defer func() { _ = resp.Body.Close() }()
-	if resp.StatusCode != http.StatusOK {
-		body, _ := io.ReadAll(resp.Body)
-		return 0, fmt.Errorf("GET issue: %d %s", resp.StatusCode, body)
-	}
-	var out struct {
-		Issue struct {
-			Revision int64 `json:"revision"`
-		} `json:"issue"`
-	}
-	if err := json.NewDecoder(resp.Body).Decode(&out); err != nil {
-		return 0, err
-	}
-	return out.Issue.Revision, nil
-}
-
-// postJSONExpectOK POSTs body as JSON, optionally with an If-Match header, and
-// returns an error unless the daemon answers 200.
-func postJSONExpectOK(ctx context.Context, url string, body any, ifMatch string) error {
-	bs, err := json.Marshal(body)
-	if err != nil {
-		return err
-	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(bs))
-	if err != nil {
-		return err
-	}
-	req.Header.Set("Content-Type", "application/json")
-	if ifMatch != "" {
-		req.Header.Set("If-Match", ifMatch)
-	}
-	resp, err := http.DefaultClient.Do(req) //nolint:gosec // test-only loopback
-	if err != nil {
-		return err
-	}
-	defer func() { _ = resp.Body.Close() }()
-	if resp.StatusCode != http.StatusOK {
-		respBody, _ := io.ReadAll(resp.Body)
-		return fmt.Errorf("POST %s: %d %s", url, resp.StatusCode, respBody)
-	}
-	return nil
 }

@@ -13,6 +13,7 @@ import (
 
 	"go.kenn.io/kata/internal/cli"
 	"go.kenn.io/kata/internal/cli/clitest"
+	"go.kenn.io/kata/internal/cli/realdaemon"
 	"go.kenn.io/kata/internal/client"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/testenv"
@@ -40,10 +41,10 @@ func TestRemoteProjectResolutionWithoutBinding(t *testing.T) {
 					if daemonState == "missing" {
 						daemonPath = filepath.Join(t.TempDir(), "missing-daemon-directory")
 					}
-					server, recorder := clitest.ProjectResolutionProxy(t, env, daemonPath)
+					server, recorder := realdaemon.ProjectResolutionProxy(t, env, daemonPath)
 					workspace := t.TempDir()
 					t.Chdir(workspace)
-					selection := clitest.SelectProjectResolutionRemote(t, env, workspace, server.URL, source)
+					selection := realdaemon.SelectProjectResolutionRemote(t, env, workspace, server.URL, source)
 					for _, missing := range []bool{false, true} {
 						for _, command := range [][]string{{"list"}, {"search", "example"}, {"create", "Example task"}} {
 							for _, mode := range []string{"--agent", "--json"} {
@@ -113,8 +114,8 @@ func TestRemoteProjectResolutionSelectorsStayPathFree(t *testing.T) {
 					_, err = env.DB.AttachAlias(t.Context(), project.ID, "github.com/example-org/example-project", "git")
 					require.NoError(t, err)
 				}
-				server, recorder := clitest.ProjectResolutionProxy(t, env, "")
-				args = append(args, clitest.SelectProjectResolutionRemote(t, env, workspace, server.URL, source)...)
+				server, recorder := realdaemon.ProjectResolutionProxy(t, env, "")
+				args = append(args, realdaemon.SelectProjectResolutionRemote(t, env, workspace, server.URL, source)...)
 				stdout, stderr, err := clitest.ExecuteRootCapture(t, t.Context(), args...)
 				require.NoError(t, err, stderr)
 				var response struct {
@@ -144,8 +145,8 @@ func TestRemoteProjectResolutionWorkspaceURLMissingPath(t *testing.T) {
 	workspace := t.TempDir()
 	testfix.WriteKataToml(t, workspace, "example-project")
 	t.Chdir(workspace)
-	server, recorder := clitest.ProjectResolutionProxy(t, env, "")
-	clitest.SelectProjectResolutionRemote(t, env, workspace, server.URL, "workspace")
+	server, recorder := realdaemon.ProjectResolutionProxy(t, env, "")
+	realdaemon.SelectProjectResolutionRemote(t, env, workspace, server.URL, "workspace")
 	for _, command := range [][]string{{"list"}, {"search", "example"}, {"create", "Example task"}} {
 		missing := filepath.Join(workspace, "missing")
 		args := append(append([]string{}, command...), "--json", "--workspace", missing)
@@ -160,8 +161,8 @@ func TestRemoteProjectResolutionMalformedBinding(t *testing.T) {
 	workspace := t.TempDir()
 	require.NoError(t, os.WriteFile(filepath.Join(workspace, ".kata.toml"), []byte("version = ["), 0o600))
 	t.Chdir(workspace)
-	server, recorder := clitest.ProjectResolutionProxy(t, env, "")
-	clitest.SelectProjectResolutionRemote(t, env, workspace, server.URL, "environment")
+	server, recorder := realdaemon.ProjectResolutionProxy(t, env, "")
+	realdaemon.SelectProjectResolutionRemote(t, env, workspace, server.URL, "environment")
 	_, _, err := clitest.ExecuteRootCapture(t, t.Context(), "list", "--json")
 	ce := clitest.RequireCLIError(t, err, cli.ExitValidation)
 	assert.Equal(t, cli.KindValidation, ce.Kind)
@@ -178,8 +179,8 @@ func TestRemoteMCPProjectResolutionWithoutBinding(t *testing.T) {
 				testfix.WriteKataToml(t, workspace, "example-project")
 			}
 			t.Chdir(workspace)
-			server, recorder := clitest.ProjectResolutionProxy(t, env, filepath.Join(t.TempDir(), "missing"))
-			selection := clitest.SelectProjectResolutionRemote(t, env, workspace, server.URL, source)
+			server, recorder := realdaemon.ProjectResolutionProxy(t, env, filepath.Join(t.TempDir(), "missing"))
+			selection := realdaemon.SelectProjectResolutionRemote(t, env, workspace, server.URL, source)
 			for _, missing := range []bool{false, true} {
 				if source == "workspace" && !missing {
 					// Workspace URLs require an ancestor binding; only the
@@ -206,7 +207,7 @@ func TestRemoteFederationProjectResolutionWithoutBinding(t *testing.T) {
 	workspace := t.TempDir()
 	t.Chdir(workspace)
 	t.Setenv("EXAMPLE_HUB_TOKEN", "fixture-token")
-	server, recorder := clitest.ProjectResolutionProxy(t, env, filepath.Join(t.TempDir(), "missing"))
+	server, recorder := realdaemon.ProjectResolutionProxy(t, env, filepath.Join(t.TempDir(), "missing"))
 	for _, missing := range []bool{false, true} {
 		args := []string{"federation", "enroll", "--json", "--hub-url", server.URL,
 			"--spoke-instance", "01ARZ3NDEKTSV4RRFFQ69G5FAV", "--capabilities", "pull",

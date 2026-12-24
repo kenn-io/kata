@@ -14,7 +14,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/kata/internal/api"
-	"go.kenn.io/kata/internal/cli/clitest"
+	"go.kenn.io/kata/internal/cli/realdaemon"
 	"go.kenn.io/kata/internal/db"
 )
 
@@ -23,7 +23,7 @@ import (
 // answers the CLI.
 func TestHubForwardingCommandsSendBudgetThatOutlivesHubRequest(t *testing.T) {
 	t.Setenv("KATA_HTTP_TIMEOUT", "")
-	env, dir := clitest.SetupCLIEnv(t)
+	env, dir := realdaemon.SetupCLIEnv(t)
 	project, err := env.DB.ProjectByName(t.Context(), "kata")
 	require.NoError(t, err)
 	_, err = env.DB.UpsertFederationBinding(t.Context(), db.FederationBinding{
@@ -54,7 +54,7 @@ func TestHubForwardingCommandsSendBudgetThatOutlivesHubRequest(t *testing.T) {
 			proxied := *env
 			proxied.URL = front.URL
 
-			out, cliErr := clitest.RunCLICapture(t, &proxied, dir, tc.args...)
+			out, cliErr := realdaemon.RunCLICapture(t, &proxied, dir, tc.args...)
 
 			raw, _ := budget.Load().(string)
 			ms, err := strconv.ParseInt(raw, 10, 64)

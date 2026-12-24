@@ -18,6 +18,7 @@ import (
 	kitdaemon "go.kenn.io/kit/daemon"
 
 	"go.kenn.io/kata/internal/cli/clitest"
+	"go.kenn.io/kata/internal/cli/realdaemon"
 	"go.kenn.io/kata/internal/daemonruntime"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/telemetry"
@@ -71,7 +72,7 @@ all_projects = true
 `+tokenConfig+"\n"+tt.startup+`
 [web]
 `+tt.web), 0o600))
-			store := clitest.OpenKataTestDB(t, filepath.Join(home, "kata.db"))
+			store := realdaemon.OpenKataTestDB(t, filepath.Join(home, "kata.db"))
 			_, err := store.CreateProject(t.Context(), "example-project")
 			require.NoError(t, err)
 			if tt.identity {

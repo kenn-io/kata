@@ -8,7 +8,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"go.kenn.io/kata/internal/cli/clitest"
+	"go.kenn.io/kata/internal/cli/realdaemon"
 )
 
 func TestHistoricalAgentReferencesQuoteProjectNames(t *testing.T) {
@@ -16,7 +16,7 @@ func TestHistoricalAgentReferencesQuoteProjectNames(t *testing.T) {
 	// rendering boundaries. Other mutations use the same shared printer.
 	for _, operation := range []string{"show", "edit", "delete", "purge"} {
 		t.Run(operation, func(t *testing.T) {
-			env, dir, target, moved, oldRef := clitest.HistoricalOutputFixtureWithTarget(t, `target project "review"`)
+			env, dir, target, moved, oldRef := realdaemon.HistoricalOutputFixtureWithTarget(t, `target project "review"`)
 			qualified := target.Name + "#" + moved.ShortID
 			args := []string{operation, oldRef}
 			switch operation {
@@ -25,7 +25,7 @@ func TestHistoricalAgentReferencesQuoteProjectNames(t *testing.T) {
 			case "delete", "purge":
 				args = append(args, "--force", "--confirm", strings.ToUpper(operation)+" "+qualified)
 			}
-			output := clitest.RunCLI(t, env, dir, append(args, "--agent")...)
+			output := realdaemon.RunCLI(t, env, dir, append(args, "--agent")...)
 			lines := strings.Split(output, "\n")
 			var displayed string
 			for _, prefix := range []string{"OK " + operation + " ", "Issue: "} {
@@ -46,14 +46,14 @@ func TestHistoricalAgentReferencesQuoteProjectNames(t *testing.T) {
 				return // The receipt identifies the removed issue in its former project.
 			}
 			if operation == "delete" {
-				clitest.RunCLI(t, env, dir, "restore", displayed)
+				realdaemon.RunCLI(t, env, dir, "restore", displayed)
 			}
 			var response struct {
 				Issue struct {
 					UID string `json:"uid"`
 				} `json:"issue"`
 			}
-			require.NoError(t, json.Unmarshal([]byte(clitest.RunCLI(t, env, dir, "show", displayed, "--json")), &response))
+			require.NoError(t, json.Unmarshal([]byte(realdaemon.RunCLI(t, env, dir, "show", displayed, "--json")), &response))
 			require.Equal(t, moved.UID, response.Issue.UID, "decoded agent reference must roundtrip to the moved issue")
 		})
 	}

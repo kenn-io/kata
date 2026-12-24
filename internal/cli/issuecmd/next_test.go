@@ -1,291 +1,168 @@
 package issuecmd
 
 import (
-	"encoding/json"
-	"encoding/json/jsontext"
-	"regexp"
+	"encoding/json/v2"
+	"net/url"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/kata/internal/api"
+	"go.kenn.io/kata/internal/cli"
 	"go.kenn.io/kata/internal/cli/clitest"
-	"go.kenn.io/kata/internal/testenv"
+	"go.kenn.io/kata/internal/db"
 )
 
-func createNextTestIssue(t *testing.T, env *testenv.Env, projectID int64, title string, priority *int64) string {
-	t.Helper()
-	payload := map[string]any{"actor": "tester", "title": title}
-	if priority != nil {
-		payload["priority"] = *priority
-	}
-	type response struct {
-		Issue struct {
-			ShortID string `json:"short_id"`
-		} `json:"issue"`
-	}
-	created := clitest.PostJSON[response](t, env.URL+"/api/v1/projects/"+clitest.Itoa(projectID)+"/issues", payload)
-	return created.Issue.ShortID
-}
+var nextFixture = fakeIssue("bbb2", "urgent fix", func(i *api.IssueOut) {
+	i.Priority, i.Owner, i.Labels = new(int64(0)), new("worker"), []string{"bug"}
+	i.Body, i.Metadata = "Detailed issue context.", `{"work.mode":"full"}`
+})
 
-func createFullNextTestIssue(t *testing.T, env *testenv.Env, dir, title string) string {
-	t.Helper()
-	ref := trimLine(clitest.RunCLI(t, env, dir, "--as", "tester", "--quiet", "create", title,
-		"--body", "Detailed issue context.",
-		"--priority", "1",
-		"--label", "bug",
-		"--label", "ready",
-		"--meta", "work.mode=full"))
-	clitest.RunCLI(t, env, dir, "--as", "tester", "comment", ref, "--body", "Detailed comment record.")
-	return ref
-}
+func TestNextOutput(t *testing.T) {
+	readyScopes(t, []api.IssueOut{nextFixture}, func(t *testing.T, d *clitest.FakeDaemon, prefix string, args ...string) {
+		args = append([]string{"next"}, args[1:]...)
+		assert.Equal(t, "○ "+prefix+"bbb2  • P0  urgent fix (worker)\n", d.Output(args...))
+		assert.Equal(t, "OK next issue="+prefix+`bbb2 priority=0 owner=worker title="urgent fix"`+"\n", d.Output(append(args, "--agent")...))
 
-func TestNext_HumanSelectsP0AndPrintsOneReadyRow(t *testing.T) {
-	env, dir, pid := clitest.SetupCLIWorkspace(t)
-	p0 := int64(0)
-	highest := createNextTestIssue(t, env, pid, "highest priority", &p0)
-	createNextTestIssue(t, env, pid, "newer unprioritized", nil)
-
-	out := clitest.RunCLI(t, env, dir, "next")
-
-	assert.Len(t, strings.Split(out, "\n"), 1, "next prints exactly one row")
-	assert.Contains(t, out, highest)
-	assert.Contains(t, out, "• P0")
-	assert.Contains(t, out, "highest priority")
-	assert.NotContains(t, out, "newer unprioritized")
-	assert.NotContains(t, out, "Ready:")
-}
-
-func TestNext_SkipsParkedMetadata(t *testing.T) {
-	env, dir, pid := clitest.SetupCLIWorkspace(t)
-	actionable := clitest.CreateIssue(t, env, pid, "actionable candidate")
-	someday := clitest.CreateIssue(t, env, pid, "someday parked")
-	future := clitest.CreateIssue(t, env, pid, "future parked")
-	clitest.RunCLI(t, env, dir, "meta", "set", "--json-value", someday, "someday", "true")
-	clitest.RunCLI(t, env, dir, "meta", "set", future, "scheduled_on", "2100-01-01")
-
-	out := clitest.RunCLI(t, env, dir, "next")
-	assert.Contains(t, out, actionable)
-	assert.NotContains(t, out, someday)
-	assert.NotContains(t, out, future)
-}
-
-func TestNext_AgentOutputIsOneLine(t *testing.T) {
-	env, dir, pid := clitest.SetupCLIWorkspace(t)
-	p0 := int64(0)
-	ref := createNextTestIssue(t, env, pid, "highest priority", &p0)
-
-	out := clitest.RunCLI(t, env, dir, "--agent", "next")
-
-	assert.Equal(t, `OK next issue=`+ref+` priority=0 title="highest priority"`, out)
-	assert.NotContains(t, out, "owner=")
-}
-
-func TestNext_JSONWrapsSelectedRawIssue(t *testing.T) {
-	env, dir, pid := clitest.SetupCLIWorkspace(t)
-	ref := createNextTestIssue(t, env, pid, "json candidate", nil)
-
-	out := clitest.RunCLI(t, env, dir, "--json", "next")
-	var got map[string]jsontext.Value
-	require.NoError(t, json.Unmarshal([]byte(out), &got))
-	require.Contains(t, got, "issue")
-	assert.NotContains(t, got, "issues")
-	var issue map[string]any
-	require.NoError(t, json.Unmarshal(got["issue"], &issue))
-	assert.Equal(t, ref, issue["short_id"])
-	assert.Equal(t, "json candidate", issue["title"])
-}
-
-func TestNext_EmptyOutputs(t *testing.T) {
-	tests := []struct {
-		name string
-		args []string
-		want string
-	}{
-		{name: "human", args: []string{"next"}, want: "No ready issues."},
-		{name: "agent", args: []string{"--agent", "next"}, want: "OK next found=false"},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			env, dir, _ := clitest.SetupCLIWorkspace(t)
-			assert.Equal(t, tt.want, clitest.RunCLI(t, env, dir, tt.args...))
-		})
-	}
-
-	t.Run("json", func(t *testing.T) {
-		env, dir, _ := clitest.SetupCLIWorkspace(t)
-		out := clitest.RunCLI(t, env, dir, "--json", "next")
-		var got map[string]jsontext.Value
-		require.NoError(t, json.Unmarshal([]byte(out), &got))
-		assert.Equal(t, "null", string(got["issue"]))
+		var got map[string]any
+		require.NoError(t, json.Unmarshal([]byte(d.Output(append(args, "--json")...)), &got))
 		assert.NotContains(t, got, "issues")
+		issue, _ := got["issue"].(map[string]any)
+		assert.Equal(t, "bbb2", issue["short_id"])
+		assert.Equal(t, "urgent fix", issue["title"])
+		if prefix != "" {
+			assert.Equal(t, fakeProjectName, issue["project_name"])
+		}
 	})
 }
 
-func TestNext_HumanFullUsesShowDetail(t *testing.T) {
-	env, dir, _ := clitest.SetupCLIWorkspace(t)
-	ref := createFullNextTestIssue(t, env, dir, "full detail candidate")
-
-	out := clitest.RunCLI(t, env, dir, "next", "--full")
-
-	assert.Contains(t, out, ref+"  full detail candidate  [open]  by tester")
-	assert.Contains(t, out, "Detailed issue context.")
-	assert.Contains(t, out, "--- comments ---")
-	assert.Contains(t, out, "Detailed comment record.")
-	assert.Contains(t, out, "--- labels ---")
-	assert.Contains(t, out, "bug, ready")
-	assert.Contains(t, out, "--- metadata ---")
-	assert.Contains(t, out, `work.mode = "full"`)
-	assert.NotContains(t, out, "• P1")
+func TestNextAgentOutputOmitsAbsentFields(t *testing.T) {
+	d := newBoundFakeDaemon(t)
+	respondReady(d, fakeIssue("aaa1", "plain work"))
+	assert.Equal(t, "OK next issue=aaa1 title=\"plain work\"\n", d.Output("--agent", "next"))
 }
 
-func TestNext_AgentFullUsesNextHeaderAndShowSections(t *testing.T) {
-	t.Setenv("KATA_TEAMMATE", "")
-	env, dir, _ := clitest.SetupCLIWorkspace(t)
-	ref := createFullNextTestIssue(t, env, dir, "agent full candidate")
-
-	out := clitest.RunCLI(t, env, dir, "--agent", "next", "--full")
-
-	assert.True(t, strings.HasPrefix(out, "OK next "+ref+"\n"), out)
-	assert.Contains(t, out, "Issue: "+ref+` "agent full candidate"`)
-	assert.Contains(t, out, "Status: open\n")
-	assert.Contains(t, out, "Labels: bug,ready\n")
-	assert.Contains(t, out, "Priority: 1\n")
-	assert.Contains(t, out, "Body:\n```text\nDetailed issue context.\n```\n")
-	assert.Contains(t, out, "Comments:\n")
-	assert.Regexp(t, regexp.MustCompile(`(?m)^- uid=[0-9A-HJKMNP-TV-Z]{26} author=tester handle=c:[0-9a-hjkmnp-tv-z]{6,26} issue_uid=[0-9A-HJKMNP-TV-Z]{26} issue_short_id=[0-9a-z]{4,26} attributed_teammate="" creation="attribution=legacy source=tester" created_at=[^ \n]+ author_filter=tester$`), out)
-	assert.Contains(t, out, "Detailed comment record.")
+// With an empty queue, --full prints the same as without it. The fake daemon
+// fails the test if the command then asks for an issue.
+func TestNext_EmptyOutputs(t *testing.T) {
+	readyScopes(t, nil, func(t *testing.T, d *clitest.FakeDaemon, _ string, args ...string) {
+		args = append([]string{"next"}, args[1:]...)
+		for _, full := range [][]string{nil, {"--full"}} {
+			run := func(mode ...string) string { return d.Output(append(append(mode, args...), full...)...) }
+			assert.Equal(t, "No ready issues.\n", run())
+			assert.Equal(t, "OK next found=false\n", run("--agent"))
+			var got map[string]any
+			require.NoError(t, json.Unmarshal([]byte(run("--json")), &got))
+			assert.Contains(t, got, "issue")
+			assert.Nil(t, got["issue"])
+			assert.NotContains(t, got, "issues")
+		}
+	})
 }
 
-func TestNext_JSONFullUsesShowEnvelope(t *testing.T) {
-	env, dir, _ := clitest.SetupCLIWorkspace(t)
-	ref := createFullNextTestIssue(t, env, dir, "json full candidate")
+// --full prints the issue as show does. With --all, the command must look up the
+// project of the selected issue first, because the folder is not bound to it.
+func TestNextFull(t *testing.T) {
+	readyScopes(t, []api.IssueOut{nextFixture}, func(t *testing.T, d *clitest.FakeDaemon, prefix string, args ...string) {
+		t.Setenv("KATA_TEAMMATE", "")
+		if prefix != "" {
+			respondResolve(d, fakeProjectName)
+		}
+		show := fakeShow(nextFixture)
+		show.Body.Labels = []db.IssueLabel{{Label: "bug"}, {Label: "ready"}}
+		show.Body.Comments = []api.CommentOut{{
+			UID: "01HZNQ7VFPK1XGD8R5MABCCMT1", Author: "tester", Body: "Detailed comment record.", CreatedAt: time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC),
+			Handle: "c:abcmt1", IssueUID: nextFixture.UID, IssueShortID: "bbb2",
+		}}
+		show.Body.Links = []api.LinkOut{{
+			Type: "related",
+			From: api.LinkPeer{UID: nextFixture.UID, ShortID: "bbb2", Project: fakeProjectName, QualifiedID: fakeProjectName + "#bbb2"},
+			To:   api.LinkPeer{UID: "01HZNQ7VFPK1XGD8R5MABCPEER", ShortID: "peer", Project: "spoke-project", QualifiedID: "spoke-project#peer"},
+		}}
+		respondShow(d, show)
+		args = append([]string{"next", "--full"}, args[1:]...)
 
-	out := clitest.RunCLI(t, env, dir, "--json", "next", "--full")
-	var got map[string]jsontext.Value
-	require.NoError(t, json.Unmarshal([]byte(out), &got))
+		human := d.Output(args...)
+		assert.Contains(t, human, "bbb2  urgent fix  [open]  by tester\n")
+		assert.Contains(t, human, "Detailed issue context.\n")
+		assert.Contains(t, human, "--- comments ---\n")
+		assert.Contains(t, human, "Detailed comment record.\n")
+		assert.Contains(t, human, "--- labels ---\nbug, ready\n")
+		assert.Contains(t, human, "--- metadata ---\nwork.mode = \"full\"\n")
+		assert.Contains(t, human, "related: spoke-project#peer\n")
+		assert.NotContains(t, human, "• P0", "--full replaces the row")
 
-	for _, key := range []string{"issue", "comments", "labels", "links"} {
-		assert.Contains(t, got, key)
-	}
-	assert.NotContains(t, got, "issues")
-	var issue map[string]any
-	require.NoError(t, json.Unmarshal(got["issue"], &issue))
-	assert.Equal(t, ref, issue["short_id"])
-	assert.Equal(t, "json full candidate", issue["title"])
+		agent := d.Output(append(args, "--agent")...)
+		assert.True(t, strings.HasPrefix(agent, "OK next bbb2\n"), agent)
+		assert.Contains(t, agent, "Issue: bbb2 \"urgent fix\"\n")
+		assert.Contains(t, agent, "Status: open\n")
+		assert.Contains(t, agent, "Labels: bug,ready\n")
+		assert.Contains(t, agent, "Priority: 0\n")
+		assert.Contains(t, agent, "Body:\n```text\nDetailed issue context.\n```\n")
+		assert.Contains(t, agent, "Comments:\n- uid=01HZNQ7VFPK1XGD8R5MABCCMT1 author=tester handle=c:abcmt1 issue_uid="+nextFixture.UID+" issue_short_id=bbb2 ")
+		assert.Contains(t, agent, " created_at=2026-01-02T03:04:05Z author_filter=tester\n")
+		assert.Contains(t, agent, "Detailed comment record.")
+
+		var got struct {
+			Issue    map[string]any   `json:"issue"`
+			Comments []map[string]any `json:"comments"`
+			Labels   []map[string]any `json:"labels"`
+			Links    []map[string]any `json:"links"`
+		}
+		require.NoError(t, json.Unmarshal([]byte(d.Output(append(args, "--json")...)), &got))
+		assert.Equal(t, "bbb2", got.Issue["short_id"])
+		assert.Len(t, got.Comments, 1)
+		assert.Len(t, got.Labels, 2)
+		assert.Len(t, got.Links, 1)
+		if prefix != "" {
+			var resolve map[string]any
+			d.Requests("POST", "/api/v1/projects/resolve")[0].Decode(t, &resolve)
+			assert.Equal(t, fakeProjectName, resolve["name"])
+		}
+	})
 }
 
-func TestNext_AllFullResolvesQualifiedProject(t *testing.T) {
-	env, _, pid := clitest.SetupCLIWorkspace(t)
-	peer := clitest.CreateIssue(t, env, pid, "local peer")
-	project, err := env.DB.CreateProject(t.Context(), "example-project")
-	require.NoError(t, err)
-	target := createNextTestIssue(t, env, project.ID, "global full candidate", new(int64(0)))
-	clitest.PostJSONOK(t, env.URL+"/api/v1/projects/"+clitest.Itoa(project.ID)+"/issues/"+target+"/links",
-		map[string]any{"actor": "tester", "type": "related", "to_ref": "kata#" + peer})
-
-	out := clitest.RequireCmdOutput(t, env, "next", "--all", "--full")
-
-	assert.Contains(t, out, target+"  global full candidate  [open]  by tester")
-	assert.Contains(t, out, "related: kata#"+peer)
-}
-
-func TestNext_EmptyFullMatchesCompactOutputs(t *testing.T) {
-	tests := []struct {
-		name string
+// next asks the daemon for one issue in priority order.
+func TestNextSendsEveryFilter(t *testing.T) {
+	for _, tc := range []struct {
 		args []string
+		want url.Values
 	}{
-		{name: "human", args: []string{"next"}},
-		{name: "agent", args: []string{"--agent", "next"}},
-		{name: "json", args: []string{"--json", "next"}},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			env, dir, _ := clitest.SetupCLIWorkspace(t)
-			compact := clitest.RunCLI(t, env, dir, tt.args...)
-			fullArgs := append(append([]string(nil), tt.args...), "--full")
-			assert.Equal(t, compact, clitest.RunCLI(t, env, dir, fullArgs...))
+		{nil, url.Values{}},
+		{[]string{"--unowned"}, url.Values{"unowned": {"true"}}},
+		{[]string{"--owner", "alice"}, url.Values{"owner": {"alice"}}},
+		{[]string{"--label", "bug", "--label", "ui", "--no-label", "parked", "--no-label", "wont"}, url.Values{"label": {"bug", "ui"}, "exclude_label": {"parked", "wont"}}},
+	} {
+		t.Run(strings.Join(tc.args, " "), func(t *testing.T) {
+			tc.want.Set("limit", "1")
+			tc.want.Set("sort", "priority")
+			readyScopes(t, nil, func(t *testing.T, d *clitest.FakeDaemon, prefix string, args ...string) {
+				d.Output(append(append([]string{"next"}, args[1:]...), tc.args...)...)
+				path := fakeProjectPath + "/ready"
+				if prefix != "" {
+					path = "/api/v1/ready"
+				}
+				assert.Equal(t, tc.want, d.Request("GET", path).Query)
+			})
 		})
 	}
 }
 
-func TestNext_OwnershipAndLabelFiltersMirrorReady(t *testing.T) {
-	t.Run("ownership", func(t *testing.T) {
-		env, dir, pid := clitest.SetupCLIWorkspace(t)
-		unowned := clitest.CreateIssue(t, env, pid, "unowned candidate")
-		owned := clitest.CreateIssue(t, env, pid, "owned candidate")
-		clitest.RunCLI(t, env, dir, "assign", owned, "alice")
-
-		assert.Contains(t, clitest.RunCLI(t, env, dir, "next", "--unowned"), unowned)
-		assert.Contains(t, clitest.RunCLI(t, env, dir, "next", "--owner", "alice"), owned)
-	})
-
-	t.Run("labels", func(t *testing.T) {
-		env, dir, pid := clitest.SetupCLIWorkspace(t)
-		plain := clitest.CreateIssue(t, env, pid, "plain candidate")
-		bug := clitest.CreateIssue(t, env, pid, "bug candidate")
-		clitest.RunCLI(t, env, dir, "label", "add", bug, "bug")
-
-		assert.Contains(t, clitest.RunCLI(t, env, dir, "next", "--label", "bug"), bug)
-		assert.Contains(t, clitest.RunCLI(t, env, dir, "next", "--no-label", "bug"), plain)
-	})
-}
-
-func TestNext_AllQualifiesRefAndPreservesProjectNameInJSON(t *testing.T) {
-	env, _, pid := clitest.SetupCLIWorkspace(t)
-	ref := clitest.CreateIssue(t, env, pid, "global candidate")
-
-	agentOut := clitest.RequireCmdOutput(t, env, "--agent", "next", "--all")
-	assert.Contains(t, agentOut, "issue=kata#"+ref)
-
-	jsonOut := clitest.RequireCmdOutput(t, env, "--json", "next", "--all")
-	var got struct {
-		Issue map[string]any `json:"issue"`
-	}
-	require.NoError(t, json.Unmarshal([]byte(jsonOut), &got))
-	assert.Equal(t, "kata", got.Issue["project_name"])
-}
-
-func TestNext_AllValidationMirrorsReady(t *testing.T) {
-	tests := []struct {
-		name string
+func TestNextRejectsInvalidFlags(t *testing.T) {
+	for _, tc := range []struct {
 		args []string
 		want string
+		exit int
 	}{
-		{name: "project", args: []string{"--project", "anything", "next", "--all"}, want: "mutually exclusive"},
+		{[]string{"next", "--unowned", "--owner", "alice"}, "--unowned and --owner are mutually exclusive", cli.ExitValidation},
+		{[]string{"--project", "anything", "next", "--all"}, "--all is mutually exclusive with --project and --workspace", cli.ExitUsage},
+	} {
+		_, _, err := clitest.NewFakeDaemon(t).Run(tc.args...)
+		assert.Equal(t, tc.want, clitest.RequireCLIError(t, err, tc.exit).Message)
 	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			env, dir, _ := clitest.SetupCLIWorkspace(t)
-			_, err := clitest.RunCLICapture(t, env, dir, tt.args...)
-			require.Error(t, err)
-			assert.Contains(t, err.Error(), tt.want)
-		})
-	}
-}
-
-func TestNext_AllAcceptsFilterFlags(t *testing.T) {
-	// next shares ready's option validation: the scoped filters compose with
-	// --all so an agent can pick, e.g., the next unowned issue anywhere.
-	env, _, pid := clitest.SetupCLIWorkspace(t)
-	clitest.CreateIssue(t, env, pid, "alpha")
-
-	out, err := clitest.RunCmdOutput(t, env, "next", "--all", "--unowned")
-	require.NoError(t, err)
-	assert.Contains(t, out, "alpha")
-}
-
-func TestNext_UnownedAndOwnerAreMutuallyExclusive(t *testing.T) {
-	env, dir, _ := clitest.SetupCLIWorkspace(t)
-	_, err := clitest.RunCLICapture(t, env, dir, "next", "--unowned", "--owner", "alice")
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "mutually exclusive")
-}
-
-func TestNext_HasNoLimitFlag(t *testing.T) {
-	env, dir, _ := clitest.SetupCLIWorkspace(t)
-	_, err := clitest.RunCLICapture(t, env, dir, "next", "--limit", "1")
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "unknown flag: --limit")
+	_, _, err := clitest.NewFakeDaemon(t).Run("next", "--limit", "1")
+	assert.ErrorContains(t, err, "unknown flag: --limit")
 }

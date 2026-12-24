@@ -19,11 +19,12 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
 	clientpkg "go.kenn.io/kata/internal/client"
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/federationcoord"
-	"go.kenn.io/kata/internal/testenv"
+	"go.kenn.io/kata/internal/testfix"
 )
 
 func TestFederationRunnerAppliesHubEventsBeforeItsNextInterval(t *testing.T) {
@@ -121,7 +122,7 @@ func TestFederationRunnerKeepsIntervalPullsForHubsWithoutLongPoll(t *testing.T) 
 // debugLog collects the default logger's records, debug level included,
 // written from the runner's goroutines.
 type debugLog struct {
-	testenv.SyncBuffer
+	testfix.SyncBuffer
 }
 
 // captureDebugLog sends the default logger to a debugLog at debug level until

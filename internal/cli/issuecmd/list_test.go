@@ -4,12 +4,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
-	"net/http/httptest"
-	"os"
-	"os/exec"
-	"path/filepath"
+	"net/url"
 	"runtime"
-	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -17,610 +13,218 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/cli"
 	"go.kenn.io/kata/internal/cli/clitest"
-	"go.kenn.io/kata/internal/db"
-	"go.kenn.io/kata/internal/testenv"
 )
 
-// TestList_OutputsShortIDNotNumber pins the JSON wire shape: each issue
-// row carries short_id and qualified_id; the legacy `number` field is gone.
-func TestList_OutputsShortIDNotNumber(t *testing.T) {
-	f := clitest.NewFixture(t)
-	clitest.CreateIssueViaHTTP(t, f.Env, f.Dir, "first")
+const listPath = fakeProjectPath + "/issues"
 
-	require.NoError(t, f.Execute("--json", "list"))
-	var got struct {
-		Issues []map[string]any `json:"issues"`
+// respondList answers a list of one project and of all projects.
+func respondList(d *clitest.FakeDaemon, page api.PageMetadata, issues ...api.IssueOut) {
+	var scoped api.ListIssuesResponse
+	scoped.Body.PageMetadata, scoped.Body.Issues = page, issues
+	d.Respond("GET "+listPath, scoped)
+	var global api.ListAllIssuesResponse
+	global.Body.PageMetadata = page
+	for _, issue := range issues {
+		global.Body.Issues = append(global.Body.Issues, api.ListGlobalIssueOut{IssueOut: issue, ProjectName: fakeProjectName})
 	}
-	require.NoError(t, json.Unmarshal(f.Buf.Bytes(), &got))
-	require.NotEmpty(t, got.Issues)
-	first := got.Issues[0]
-	_, hasShort := first["short_id"]
-	_, hasQualified := first["qualified_id"]
-	_, hasNumber := first["number"]
-	assert.True(t, hasShort, "short_id missing from list row: %v", first)
-	assert.True(t, hasQualified, "qualified_id missing from list row: %v", first)
-	assert.False(t, hasNumber, "number still present in list row: %v", first)
+	d.Respond("GET /api/v1/issues", global)
 }
 
-func TestList_DefaultsToOpenIssuesInProject(t *testing.T) {
-	env, dir, pid := clitest.SetupCLIWorkspace(t)
-	for _, title := range []string{"alpha", "beta"} {
-		clitest.CreateIssue(t, env, pid, title)
-	}
+var completePage = api.PageMetadata{Complete: true}
 
-	out := clitest.RunCLI(t, env, dir, "list")
-	assert.Contains(t, out, "alpha")
-	assert.Contains(t, out, "beta")
+func childOf(parent string) func(*api.IssueOut) {
+	return func(i *api.IssueOut) {
+		i.Parent = &api.LinkPeer{ShortID: parent, Project: fakeProjectName, QualifiedID: fakeProjectName + "#" + parent}
+	}
 }
 
-func TestList_AllFiltersAcrossProjectsAndUsesQualifiedRefs(t *testing.T) {
-	env, _, primaryID := clitest.SetupCLIWorkspace(t)
-	secondary, err := env.DB.CreateProject(t.Context(), "spoke-project")
-	require.NoError(t, err)
+// listFixture has every row form: a tree of three levels, a child whose parent
+// is not in the results, and a title with terminal control characters.
+var listFixture = []api.IssueOut{
+	fakeIssue("aaa1", "parent epic", func(i *api.IssueOut) {
+		i.Priority, i.Owner, i.Labels = new(int64(1)), new("worker"), []string{"bug", "ui"}
+	}),
+	fakeIssue("ccc3", "grandchild", childOf("bbb2")),
+	fakeIssue("bbb2", "blocked child", childOf("aaa1"), func(i *api.IssueOut) { i.Blocked = true }),
+	fakeIssue("ddd4", "last child", childOf("aaa1")),
+	fakeIssue("eee5", "orphan child", childOf("zzz9")),
+	fakeIssue("fff6", "evil\x1b[2J \"title\"\nwith newline"),
+}
 
-	primaryMatch := clitest.CreateIssue(t, env, primaryID, "primary handoff")
-	secondaryMatch := clitest.CreateIssue(t, env, secondary.ID, "secondary handoff")
-	secondaryOther := clitest.CreateIssue(t, env, secondary.ID, "secondary unrelated")
-	for projectID, ref := range map[int64]string{
-		primaryID:    primaryMatch,
-		secondary.ID: secondaryMatch,
+func TestList_HumanOutput(t *testing.T) {
+	for _, tc := range []struct {
+		name, prefix string
+		args         []string
+	}{
+		{"project", "", []string{"list"}},
+		{"all", fakeProjectName + "#", []string{"list", "--all"}},
 	} {
-		clitest.PostJSONOK(t,
-			env.URL+"/api/v1/projects/"+clitest.Itoa(projectID)+"/issues/"+ref+"/labels",
-			map[string]any{"actor": "tester", "label": "handoff"})
+		t.Run(tc.name, func(t *testing.T) {
+			d := newBoundFakeDaemon(t)
+			respondList(d, completePage, listFixture...)
+			ref := func(short string) string { return tc.prefix + short + "        " }
+			rows := "○ " + tc.prefix + "aaa1  • P1  [bug] parent epic (worker)\n" +
+				"├─ ● " + ref("bbb2") + "blocked child (unowned)\n" +
+				"│  └─ ○ " + ref("ccc3") + "grandchild (unowned)\n" +
+				"└─ ○ " + ref("ddd4") + "last child (unowned)\n" +
+				"○ " + ref("eee5") + "orphan child (unowned)\n" +
+				"○ " + ref("fff6") + `evil "title"\nwith newline (unowned)` + "\n"
+			footer := "\n" + strings.Repeat("─", 50) + "\nTotal: 6 issues (5 open, 1 blocked)\n\nStatus: ○ open  ● blocked  ✓ closed\n"
+			assert.Equal(t, rows+footer, d.Output(tc.args...))
+			assert.Equal(t, rows, d.Output(append([]string{"--quiet"}, tc.args...)...))
+		})
 	}
-
-	out := clitest.RequireCmdOutput(t, env, "--agent", "list", "--all", "--label", "HANDOFF", "--limit", "0")
-	assert.Contains(t, out, "issue=kata#"+primaryMatch)
-	assert.Contains(t, out, "issue=spoke-project#"+secondaryMatch)
-	assert.NotContains(t, out, secondaryOther)
 }
 
-func TestList_AllJSONIncludesProjectName(t *testing.T) {
-	env, _, pid := clitest.SetupCLIWorkspace(t)
-	clitest.CreateIssue(t, env, pid, "global row")
-
-	out := clitest.RequireCmdOutput(t, env, "--json", "list", "--all")
-	var got struct {
-		Issues []map[string]any `json:"issues"`
+// Agent rows stay flat, in the order of the response, without absent fields.
+func TestList_AgentOutput(t *testing.T) {
+	for _, tc := range []struct {
+		name, prefix string
+		args         []string
+	}{
+		{"project", "", []string{"--agent", "list"}},
+		{"all", fakeProjectName + "#", []string{"--agent", "list", "--all"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			d := newBoundFakeDaemon(t)
+			respondList(d, completePage, listFixture[0], listFixture[2], fakeIssue("fff6", `quoted "title"`))
+			assert.Equal(t, "OK list count=3 complete=true\n"+
+				"- issue="+tc.prefix+`aaa1 status=open priority=1 owner=worker labels=bug,ui title="parent epic" revision=1`+"\n"+
+				"- issue="+tc.prefix+`bbb2 status=open title="blocked child" revision=1 blocked=true`+"\n"+
+				"- issue="+tc.prefix+`fff6 status=open title="quoted \"title\"" revision=1`+"\n",
+				d.Output(tc.args...))
+		})
 	}
-	require.NoError(t, json.Unmarshal([]byte(out), &got))
-	require.NotEmpty(t, got.Issues)
-	assert.Equal(t, "kata", got.Issues[0]["project_name"])
-	assert.Equal(t, "kata#"+got.Issues[0]["short_id"].(string), got.Issues[0]["qualified_id"])
 }
 
+// Older daemons do not say whether a page is complete, so a full page counts as
+// a partial one. The hint goes to stderr, where it stays out of pipelines.
+func TestList_ReportsPartialPages(t *testing.T) {
+	const hint = "... showing 2 (raise --limit to see more)\n"
+	two := listFixture[4:]
+	for _, tc := range []struct {
+		name            string
+		respond         func(d *clitest.FakeDaemon)
+		args            []string
+		summary, stderr string
+	}{
+		{"partial", func(d *clitest.FakeDaemon) { respondList(d, api.PageMetadata{}, two...) }, []string{"--limit", "2"}, "Showing: 2 issues (2 open)", hint},
+		{"complete page of exactly the limit", func(d *clitest.FakeDaemon) { respondList(d, completePage, two...) }, []string{"--limit", "2"}, "Total: 2 issues (2 open)", ""},
+		{"complete", func(d *clitest.FakeDaemon) { respondList(d, completePage, two...) }, []string{"--limit", "10"}, "Total: 2 issues (2 open)", ""},
+		{"older daemon, full page", func(d *clitest.FakeDaemon) { d.Respond("GET "+listPath, map[string]any{"issues": two}) }, []string{"--limit", "2"}, "Showing: 2 issues (2 open)", hint},
+		{"older daemon, short page", func(d *clitest.FakeDaemon) { d.Respond("GET "+listPath, map[string]any{"issues": two}) }, []string{"--limit", "10"}, "Total: 2 issues (2 open)", ""},
+		{"quiet", func(d *clitest.FakeDaemon) { respondList(d, api.PageMetadata{}, two...) }, []string{"--limit", "2", "--quiet"}, "", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			d := newBoundFakeDaemon(t)
+			tc.respond(d)
+			stdout, stderr, err := d.Run(append([]string{"list"}, tc.args...)...)
+			require.NoError(t, err)
+			assert.Equal(t, tc.stderr, stderr)
+			rows, footer, _ := strings.Cut(stdout, "\n\n")
+			assert.Len(t, strings.Split(strings.TrimSpace(rows), "\n"), 2)
+			if tc.summary == "" {
+				assert.Empty(t, footer)
+			} else {
+				assert.Contains(t, footer, "\n"+tc.summary+"\n")
+			}
+		})
+	}
+	t.Run("json", func(t *testing.T) {
+		d := newBoundFakeDaemon(t)
+		respondList(d, api.PageMetadata{}, two...)
+		stdout, stderr, err := d.Run("--json", "list", "--limit", "2")
+		require.NoError(t, err)
+		assert.Empty(t, stderr)
+		var got struct {
+			Issues []map[string]any `json:"issues"`
+		}
+		require.NoError(t, json.Unmarshal([]byte(stdout), &got))
+		assert.Len(t, got.Issues, 2)
+	})
+}
+
+func TestList_SendsEveryFilter(t *testing.T) {
+	for _, tc := range []struct {
+		args []string
+		want url.Values // besides status=open
+	}{
+		{nil, url.Values{"limit": {"200"}}},
+		{[]string{"--limit", "0"}, url.Values{}},
+		{[]string{"--limit", "3", "--unowned"}, url.Values{"limit": {"3"}, "unowned": {"true"}}},
+		{[]string{"--limit", "0", "--owner", "worker", "--priority", "0"}, url.Values{"owner": {"worker"}, "priority": {"0"}}},
+		{[]string{"--limit", "0", "--label", "HANDOFF", "--label", "beta"}, url.Values{"label": {"beta", "handoff"}}},
+		{[]string{"--limit", "0", "--no-label", "alpha", "--no-label", "beta"}, url.Values{"exclude_label": {"alpha", "beta"}}},
+		{[]string{"--limit", "0", "--meta", "work.branch=main", "--max-priority", "2"}, url.Values{"meta": {"work.branch=main"}, "max_priority": {"2"}}},
+	} {
+		tc.want.Set("status", "open")
+		t.Run(strings.Join(tc.args, " "), func(t *testing.T) {
+			d := newBoundFakeDaemon(t)
+			respondList(d, completePage, listFixture...)
+			d.Output(append([]string{"list"}, tc.args...)...)
+			assert.Equal(t, tc.want, d.Request("GET", listPath).Query)
+		})
+		// A list of every project has no default limit.
+		t.Run("all "+strings.Join(tc.args, " "), func(t *testing.T) {
+			if tc.args == nil {
+				tc.want.Del("limit")
+			}
+			d := newBoundFakeDaemon(t)
+			respondList(d, completePage, listFixture...)
+			d.Output(append([]string{"list", "--all"}, tc.args...)...)
+			assert.Equal(t, tc.want, d.Request("GET", "/api/v1/issues").Query)
+		})
+	}
+}
+
+// The fake daemon fails the test if the command looks up a project.
 func TestList_AllDoesNotRequireWorkspaceProject(t *testing.T) {
-	env := testenv.New(t)
-	project, err := env.DB.CreateProject(t.Context(), "spoke-project")
-	require.NoError(t, err)
-	ref := clitest.CreateIssue(t, env, project.ID, "global without workspace")
-
-	out, err := clitest.RunCmdOutput(t, env, "--agent", "list", "--all")
-	require.NoError(t, err)
-	assert.Contains(t, out, "issue=spoke-project#"+ref)
+	d := newFakeDaemon(t)
+	respondList(d, completePage, listFixture...)
+	assert.Contains(t, d.Output("--agent", "list", "--all"), "issue=example-project#aaa1")
 }
 
 func TestList_AllAndProjectAreMutuallyExclusive(t *testing.T) {
-	env, dir, _ := clitest.SetupCLIWorkspace(t)
-
-	_, err := clitest.RunCmdOutput(t, env, "--workspace", dir,
-		"--project", "spoke-project", "list", "--all")
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "mutually exclusive")
-}
-
-func TestList_LimitZeroMeansUnlimited(t *testing.T) {
-	env, dir, pid := clitest.SetupCLIWorkspace(t)
-	for _, title := range []string{"first", "second", "third"} {
-		clitest.CreateIssue(t, env, pid, title)
-	}
-
-	out := clitest.RunCLI(t, env, dir, "list", "--limit", "0")
-	for _, title := range []string{"first", "second", "third"} {
-		assert.Contains(t, out, title)
-	}
-}
-
-func TestList_RejectsNegativeLimit(t *testing.T) {
-	_, err := clitest.RunCmdOutput(t, nil, "list", "--limit", "-1")
-	_ = clitest.RequireCLIError(t, err, cli.ExitValidation)
-}
-
-func TestList_RepeatedLabelFiltersRequireEveryLabel(t *testing.T) {
-	env, dir, pid := clitest.SetupCLIWorkspace(t)
-	alphaOnly := clitest.CreateIssue(t, env, pid, "alpha only")
-	alphaBeta := clitest.CreateIssue(t, env, pid, "alpha beta")
-	clitest.RunCLI(t, env, dir, "label", "add", alphaOnly, "alpha")
-	clitest.RunCLI(t, env, dir, "label", "add", alphaBeta, "alpha")
-	clitest.RunCLI(t, env, dir, "label", "add", alphaBeta, "beta")
-
-	out := clitest.RunCLI(t, env, dir, "list", "--label", "alpha", "--label", "beta")
-	assert.Contains(t, out, "alpha beta")
-	assert.NotContains(t, out, "alpha only")
-}
-
-func TestList_RepeatedNoLabelFiltersExcludeEveryLabel(t *testing.T) {
-	env, dir, pid := clitest.SetupCLIWorkspace(t)
-	alpha := clitest.CreateIssue(t, env, pid, "alpha candidate")
-	beta := clitest.CreateIssue(t, env, pid, "beta candidate")
-	clitest.CreateIssue(t, env, pid, "plain candidate")
-	clitest.RunCLI(t, env, dir, "label", "add", alpha, "alpha")
-	clitest.RunCLI(t, env, dir, "label", "add", beta, "beta")
-
-	out := clitest.RunCLI(t, env, dir, "list", "--no-label", "alpha", "--no-label", "beta")
-	assert.Contains(t, out, "plain candidate")
-	assert.NotContains(t, out, "alpha candidate")
-	assert.NotContains(t, out, "beta candidate")
-}
-
-// TestList_HumanRowUsesGlyphLayout pins the new row renderer's layout: an
-// open issue renders the open glyph "○ " ahead of its title, replacing the
-// old "%-8s  %-8s" column format.
-func TestList_HumanRowUsesGlyphLayout(t *testing.T) {
-	env, dir, pid := clitest.SetupCLIWorkspace(t)
-	clitest.CreateIssue(t, env, pid, "alpha")
-
-	out := clitest.RunCLI(t, env, dir, "list")
-
-	assert.Contains(t, out, "○ ", "expected open glyph prefix in human list output")
-	assert.Contains(t, out, "alpha")
-}
-
-// TestList_HumanRowRendersPriorityChip pins that an issue created with a
-// priority renders the "• P<n>" chip in human list output.
-func TestList_HumanRowRendersPriorityChip(t *testing.T) {
-	env, dir, pid := clitest.SetupCLIWorkspace(t)
-	type createResp struct {
-		Issue struct {
-			ShortID string `json:"short_id"`
-		} `json:"issue"`
-	}
-	clitest.PostJSON[createResp](t, env.URL+"/api/v1/projects/"+clitest.Itoa(pid)+"/issues",
-		map[string]any{"actor": "tester", "title": "urgent fix", "priority": int64(1)})
-
-	out := clitest.RunCLI(t, env, dir, "list")
-
-	assert.Contains(t, out, "• P1")
-}
-
-// TestList_HumanRowRendersBugLabelChip pins that a bug-labeled issue renders
-// the "[bug] " chip in human list output.
-func TestList_HumanRowRendersBugLabelChip(t *testing.T) {
-	env, dir, pid := clitest.SetupCLIWorkspace(t)
-	ref := clitest.CreateIssue(t, env, pid, "broken thing")
-	clitest.RunCLI(t, env, dir, "label", "add", ref, "bug")
-
-	out := clitest.RunCLI(t, env, dir, "list")
-
-	assert.Contains(t, out, "[bug] ")
-}
-
-// TestList_HumanTreeIndentsChildrenUnderParent pins bd-style tree
-// rendering: children move directly beneath their parent, non-last
-// children connect with "├─ ", the last child with "└─ ", and the
-// parent row stays unindented.
-func TestList_HumanTreeIndentsChildrenUnderParent(t *testing.T) {
-	env, dir, pid := clitest.SetupCLIWorkspace(t)
-	parent := clitest.CreateIssue(t, env, pid, "parent epic")
-	childA := clitest.CreateIssue(t, env, pid, "child alpha")
-	childB := clitest.CreateIssue(t, env, pid, "child beta")
-	clitest.RunCLI(t, env, dir, "edit", childA, "--parent", parent)
-	clitest.RunCLI(t, env, dir, "edit", childB, "--parent", parent)
-
-	out := clitest.RunCLI(t, env, dir, "list")
-
-	assert.Contains(t, out, "├─ ○ ", "non-last child connects with ├─")
-	assert.Contains(t, out, "└─ ○ ", "last child connects with └─")
-	parentIdx := strings.Index(out, "parent epic")
-	require.GreaterOrEqual(t, parentIdx, 0)
-	for _, title := range []string{"child alpha", "child beta"} {
-		idx := strings.Index(out, title)
-		require.GreaterOrEqual(t, idx, 0)
-		assert.Greater(t, idx, parentIdx, "%s renders beneath its parent", title)
-	}
-}
-
-// TestList_HumanTreeRendersGrandchildRecursively pins recursion through
-// parent chains: a grandchild nests one level deeper with the rail
-// continuation prefix.
-func TestList_HumanTreeRendersGrandchildRecursively(t *testing.T) {
-	env, dir, pid := clitest.SetupCLIWorkspace(t)
-	root := clitest.CreateIssue(t, env, pid, "tree root")
-	mid := clitest.CreateIssue(t, env, pid, "tree mid")
-	leaf := clitest.CreateIssue(t, env, pid, "tree leaf")
-	clitest.RunCLI(t, env, dir, "edit", mid, "--parent", root)
-	clitest.RunCLI(t, env, dir, "edit", leaf, "--parent", mid)
-
-	out := clitest.RunCLI(t, env, dir, "list")
-
-	assert.Contains(t, out, "└─ ○ ", "mid connects under root")
-	assert.Contains(t, out, "   └─ ○ ", "leaf nests one level deeper")
-}
-
-// TestList_HumanTreeOrphanedChildRendersFlat pins the filter-mismatch
-// fallback: when a child's parent does not match the active filter
-// (here excluded via --no-label), the child renders flat at top level
-// rather than being dropped or indented.
-func TestList_HumanTreeOrphanedChildRendersFlat(t *testing.T) {
-	env, dir, pid := clitest.SetupCLIWorkspace(t)
-	parent := clitest.CreateIssue(t, env, pid, "filtered parent")
-	child := clitest.CreateIssue(t, env, pid, "orphan child")
-	clitest.RunCLI(t, env, dir, "edit", child, "--parent", parent)
-	clitest.RunCLI(t, env, dir, "label", "add", parent, "hidden")
-
-	out := clitest.RunCLI(t, env, dir, "list", "--no-label", "hidden")
-
-	assert.NotContains(t, out, "filtered parent")
-
-	assert.Contains(t, out, "orphan child")
-	assert.NotContains(t, out, "├─", "orphan renders flat, no connector")
-	assert.NotContains(t, out, "└─", "orphan renders flat, no connector")
-}
-
-// TestList_AgentOutputUnchangedByTree pins that tree rendering is human
-// mode only: agent rows keep the flat "- issue=..." shape with no
-// box-drawing connectors.
-func TestList_AgentOutputUnchangedByTree(t *testing.T) {
-	env, dir, pid := clitest.SetupCLIWorkspace(t)
-	parent := clitest.CreateIssue(t, env, pid, "agent parent")
-	child := clitest.CreateIssue(t, env, pid, "agent child")
-	clitest.RunCLI(t, env, dir, "edit", child, "--parent", parent)
-
-	out := clitest.RunCLI(t, env, dir, "--agent", "list")
-
-	assert.NotContains(t, out, "├─")
-	assert.NotContains(t, out, "└─")
-	assert.Contains(t, out, "- issue=")
-}
-
-// TestList_HumanRowBlockedGlyphFollowsOpenBlocker pins the Blocked
-// derivation: an open issue with an OPEN blocker renders the blocked glyph
-// "●", and once the blocker is closed (or the blocker starts out closed)
-// the same issue renders the open glyph "○" instead.
-func TestList_HumanRowBlockedGlyphFollowsOpenBlocker(t *testing.T) {
-	env, dir, pid := clitest.SetupCLIWorkspace(t)
-	blocker := clitest.CreateIssue(t, env, pid, "blocker issue")
-	blocked := clitest.CreateIssue(t, env, pid, "blocked issue")
-	clitest.CreateLinkViaHTTP(t, env, pid, blocker, "blocks", blocked)
-
-	out := clitest.RunCLI(t, env, dir, "list")
-	blockedLine := findLineContaining(t, out, "blocked issue")
-	assert.Contains(t, blockedLine, "●", "expected blocked glyph while blocker is open")
-
-	clitest.RunCLI(t, env, dir, "close", blocker, "--done", "--message",
-		"resolved for test; blocker no longer applies", "--commit", "abc1234")
-
-	out = clitest.RunCLI(t, env, dir, "list", "--status", "all")
-	blockedLine = findLineContaining(t, out, "blocked issue")
-	assert.Contains(t, blockedLine, "○", "expected open glyph once blocker is closed")
-	assert.NotContains(t, blockedLine, "●")
-}
-
-// TestList_HumanRowIgnoresBlockerInArchivedProject pins that `kata list`
-// agrees with `kata ready`: an open blocker whose project has been archived
-// must not mark the blocked issue as blocked. The issue lives in the bound
-// workspace project; the blocker lives in a separate project that gets
-// archived via the same path `kata projects remove` uses (RemoveProject).
-func TestList_HumanRowIgnoresBlockerInArchivedProject(t *testing.T) {
-	env, dir, pid := clitest.SetupCLIWorkspace(t)
-	ctx := t.Context()
-	blockerProject, err := env.DB.CreateProject(ctx, "blocker-project")
-	require.NoError(t, err)
-
-	blocked := clitest.CreateIssue(t, env, pid, "blocked issue")
-	blocker := clitest.CreateIssue(t, env, blockerProject.ID, "blocker issue")
-	// Cross-project link target must be qualified ("project#short_id"); a
-	// bare short_id resolves within the subject's own (blocker) project.
-	clitest.CreateLinkViaHTTP(t, env, blockerProject.ID, blocker, "blocks", "kata#"+blocked)
-
-	_, _, err = env.DB.RemoveProject(ctx, db.RemoveProjectParams{
-		ProjectID: blockerProject.ID, Actor: "tester", Force: true,
-	})
-	require.NoError(t, err)
-
-	out := clitest.RunCLI(t, env, dir, "list")
-	blockedLine := findLineContaining(t, out, "blocked issue")
-	assert.Contains(t, blockedLine, "○",
-		"blocker in an archived project must not render the blocked glyph")
-	assert.NotContains(t, blockedLine, "●")
-	assert.Contains(t, out, "Total: 1 issue (1 open)",
-		"footer must count the issue as open, not blocked")
-}
-
-// TestList_HumanFooterShowsTotalsAndLegend pins the footer: non-quiet human
-// list output includes the rule, a "Total: N issues" summary, and the
-// "Status: ○ open" legend.
-func TestList_HumanFooterShowsTotalsAndLegend(t *testing.T) {
-	env, dir, pid := clitest.SetupCLIWorkspace(t)
-	clitest.CreateIssue(t, env, pid, "alpha")
-
-	out := clitest.RunCLI(t, env, dir, "list")
-
-	assert.Contains(t, out, "Total: 1 issue")
-	assert.Contains(t, out, "Status: ○ open")
-}
-
-// TestList_HumanFooterAbsentUnderQuiet pins that --quiet suppresses the
-// footer entirely, even when rows were printed.
-func TestList_HumanFooterAbsentUnderQuiet(t *testing.T) {
-	env, dir, pid := clitest.SetupCLIWorkspace(t)
-	clitest.CreateIssue(t, env, pid, "alpha")
-
-	out := clitest.RunCLI(t, env, dir, "--quiet", "list")
-
-	assert.NotContains(t, out, "Total:")
-	assert.NotContains(t, out, "Status: ○ open")
-}
-
-// TestList_HumanFooterAbsentOnZeroRows pins that an empty result set prints
-// no footer (no rule, no "Total:" line).
-func TestList_HumanFooterAbsentOnZeroRows(t *testing.T) {
-	env, dir, _ := clitest.SetupCLIWorkspace(t)
-
-	out := clitest.RunCLI(t, env, dir, "list")
-
-	assert.Empty(t, out)
-	assert.NotContains(t, out, "Total:")
-}
-
-// rowLines returns the leading non-blank lines of human list output — the
-// issue rows themselves, stopping before the footer's blank separator line.
-func rowLines(out string) []string {
-	var lines []string
-	for ln := range strings.SplitSeq(out, "\n") {
-		if ln == "" {
-			break
-		}
-		lines = append(lines, ln)
-	}
-	return lines
-}
-
-// findLineContaining returns the single line of out containing substr,
-// failing the test if zero or more than one line matches.
-func findLineContaining(t *testing.T, out, substr string) string {
-	t.Helper()
-	var matches []string
-	for ln := range strings.SplitSeq(out, "\n") {
-		if strings.Contains(ln, substr) {
-			matches = append(matches, ln)
-		}
-	}
-	require.Len(t, matches, 1, "expected exactly one line containing %q, got %v", substr, matches)
-	return matches[0]
-}
-
-func TestList_AgentMarksOnlyBlockedRows(t *testing.T) {
-	env, dir, pid := clitest.SetupCLIWorkspace(t)
-	blocker := clitest.CreateIssue(t, env, pid, "Check artifact")
-	blocked := clitest.CreateIssue(t, env, pid, "Publish artifact")
-	clitest.CreateLinkViaHTTP(t, env, pid, blocker, "blocks", blocked)
-
-	for _, out := range []string{
-		clitest.RunCLI(t, env, dir, "list", "--agent"),
-		clitest.RequireCmdOutput(t, env, "list", "--agent", "--all"),
-	} {
-		assert.Contains(t, findLineContaining(t, out, "Publish artifact"), " blocked=true")
-		assert.NotContains(t, findLineContaining(t, out, "Check artifact"), " blocked=")
-	}
-}
-
-func TestList_AgentOutputRowsOmitAbsentOwner(t *testing.T) {
-	env, dir, pid := clitest.SetupCLIWorkspace(t)
-	clitest.CreateIssue(t, env, pid, "unowned task")
-
-	out := clitest.RunCLI(t, env, dir, "--agent", "list")
-
-	assert.Contains(t, out, "OK list count=1 complete=true\n")
-	assert.Contains(t, out, `title="unowned task"`)
-	assert.Contains(t, out, "revision=1")
-	assert.NotContains(t, out, "owner=")
-}
-
-func TestList_AgentOutputEscapesQuotedTitle(t *testing.T) {
-	env, dir, pid := clitest.SetupCLIWorkspace(t)
-	clitest.CreateIssue(t, env, pid, `quoted "title"`)
-
-	out := clitest.RunCLI(t, env, dir, "--agent", "list")
-
-	assert.Contains(t, out, "OK list count=1 complete=true\n")
-	assert.Contains(t, out, "title="+strconv.Quote(`quoted "title"`))
-}
-
-// TestList_SanitizesAnsiAndNewlinesInTitle covers hammer-test
-// finding #2: a malicious title containing ANSI escape sequences or
-// embedded newlines must not reach stdout raw, where it could clear
-// the screen, set the window title, or break row layout. Sanitized
-// at the human-output boundary; the JSON path is exempt (agents need
-// the raw bytes).
-func TestList_SanitizesAnsiAndNewlinesInTitle(t *testing.T) {
-	env, dir, pid := clitest.SetupCLIWorkspace(t)
-	clitest.CreateIssue(t, env, pid, "evil\x1b[2Jtitle\nwith newline")
-
-	out := clitest.RunCLI(t, env, dir, "list")
-	assert.NotContains(t, out, "\x1b", "ESC reached stdout")
-	// The newline in the title must be escaped (\n literal) so the
-	// list row stays on one visual line. Only the row section (before
-	// the footer's intentional blank separator lines) is checked.
-	lines := strings.SplitSeq(strings.TrimRight(out, "\n"), "\n")
-	for ln := range lines {
-		if ln == "" {
-			break // footer begins with a blank separator line
-		}
-		assert.NotEmpty(t, ln, "list output produced a blank row from injected newline")
-	}
-}
-
-// TestList_HumanFooterShowsShowingWhenTruncated pins that when the returned
-// page is exactly --limit rows, the human footer swaps "Total:" for
-// "Showing:" so the summary doesn't misread as a project-wide total.
-func TestList_HumanFooterShowsShowingWhenTruncated(t *testing.T) {
-	env, dir, pid := clitest.SetupCLIWorkspace(t)
-	for _, title := range []string{"alpha", "beta", "gamma"} {
-		clitest.CreateIssue(t, env, pid, title)
-	}
-
-	out := clitest.RunCLI(t, env, dir, "list", "--limit", "2")
-
-	assert.Contains(t, out, "Showing: 2 issues")
-	assert.NotContains(t, out, "Total:")
-}
-
-// TestList_HumanFooterShowsTotalWhenNotTruncated pins the non-truncated
-// counterpart: when all matching rows fit under --limit, the footer keeps
-// the "Total:" wording.
-func TestList_HumanFooterShowsTotalWhenNotTruncated(t *testing.T) {
-	env, dir, pid := clitest.SetupCLIWorkspace(t)
-	for _, title := range []string{"alpha", "beta"} {
-		clitest.CreateIssue(t, env, pid, title)
-	}
-
-	out := clitest.RunCLI(t, env, dir, "list", "--limit", "10")
-
-	assert.Contains(t, out, "Total: 2 issues")
-	assert.NotContains(t, out, "Showing:")
-}
-
-// TestList_HintsWhenTruncated covers the silent-truncation pitfall: when the
-// returned page is exactly --limit rows, the CLI prints a stderr hint so users
-// realize there may be more. Hint goes to stderr so it doesn't pollute pipes
-// (kata list | grep ...) and is suppressed in --json mode.
-func TestList_HintsWhenTruncated(t *testing.T) {
-	env, dir, pid := clitest.SetupCLIWorkspace(t)
-	for _, title := range []string{"alpha", "beta", "gamma"} {
-		clitest.CreateIssue(t, env, pid, title)
-	}
-
-	stdout, stderr, err := clitest.RunCLIWithErr(t, env, dir, "list", "--limit", "2")
-	require.NoError(t, err)
-	// Two rows on stdout (before the footer's blank separator line), no
-	// hint on stdout.
-	rows := rowLines(strings.TrimRight(stdout, "\n"))
-	assert.Len(t, rows, 2, "stdout should carry exactly --limit rows")
-	assert.NotContains(t, stdout, "--limit", "hint must go to stderr, not stdout")
-	// Hint on stderr.
-	assert.Contains(t, stderr, "--limit",
-		"stderr should hint that more rows may exist (stderr=%q)", stderr)
-}
-
-// TestList_NoHintWhenAllRowsFit guards the false-negative direction: when the
-// page is shorter than --limit, no hint should fire.
-func TestList_NoHintWhenAllRowsFit(t *testing.T) {
-	env, dir, pid := clitest.SetupCLIWorkspace(t)
-	for _, title := range []string{"alpha", "beta"} {
-		clitest.CreateIssue(t, env, pid, title)
-	}
-
-	stdout, stderr, err := clitest.RunCLIWithErr(t, env, dir, "list", "--limit", "10")
-	require.NoError(t, err)
-	assert.Contains(t, stdout, "alpha")
-	assert.Contains(t, stdout, "beta")
-	assert.NotContains(t, stderr, "--limit", "no hint expected when rows < limit")
-}
-
-// TestList_JSONOmitsHint pins that the JSON output path stays pure JSON. The
-// hint is human-facing; agents consuming --json must not get extra stderr
-// noise that breaks parsers expecting silent success.
-func TestList_JSONOmitsHint(t *testing.T) {
-	env, dir, pid := clitest.SetupCLIWorkspace(t)
-	for _, title := range []string{"alpha", "beta", "gamma"} {
-		clitest.CreateIssue(t, env, pid, title)
-	}
-
-	stdout, stderr, err := clitest.RunCLIWithErr(t, env, dir, "--json", "list", "--limit", "2")
-	require.NoError(t, err)
-	assert.NotContains(t, stderr, "--limit", "JSON mode must suppress the hint")
-	// stdout should still parse as JSON.
-	var got struct {
-		Issues []map[string]any `json:"issues"`
-	}
-	require.NoError(t, json.Unmarshal([]byte(stdout), &got))
-	assert.Len(t, got.Issues, 2)
+	_, _, err := clitest.NewFakeDaemon(t).Run("--project", "spoke-project", "list", "--all")
+	assert.Equal(t, "--all is mutually exclusive with --project and --workspace", clitest.RequireCLIError(t, err, cli.ExitUsage).Message)
 }
 
 // An empty open list counts the project's closed issues, and agent output
-// keeps its header.
+// keeps its header. No footer follows an empty list.
 func TestList_EmptyStatusHints(t *testing.T) {
-	env, dir, pid := clitest.SetupCLIWorkspace(t)
-	for _, title := range []string{"first", "second", "third", "fourth"} {
-		ref := clitest.CreateIssue(t, env, pid, title)
-		clitest.RunCLI(t, env, dir, "close", ref, "--done", "--message", "completed the work for this closed issue fixture", "--commit", "abc1234")
-	}
-	t.Chdir(dir)
-	ctx := clitest.ContextWithBaseURL(t.Context(), env.URL)
-	next, agentFlag := "kata list --status all", " --agent"
-	if runtime.GOOS == "windows" {
-		next, agentFlag = "& 'kata' 'list' '--status' 'all'", " '--agent'"
-	}
-	out, stderr, err := clitest.ExecuteRootCapture(t, ctx, "list")
-	require.NoError(t, err)
-	assert.Empty(t, out)
-	assert.Equal(t, "Hint: no open issues; 4 closed; see "+next+"\n", stderr)
+	hint := "Hint: no open issues; 4 closed; see " + printedCommand("kata list --status all", "& 'kata' 'list' '--status' 'all'")
+	for _, tc := range []struct {
+		name           string
+		total          int64
+		args           []string
+		stdout, stderr string
+	}{
+		{"human", 4, []string{"list"}, "", hint + "\n"},
+		{"agent", 4, []string{"--agent", "list"}, "OK list count=0 complete=true\n", hint + printedCommand(" --agent", " '--agent'") + "\n"},
+		{"nothing closed", 0, []string{"list"}, "", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			d := newBoundFakeDaemon(t)
+			d.Respond("GET "+listPath, api.ListIssuesResponse{Body: struct {
+				api.PageMetadata
 
-	out, stderr, err = clitest.ExecuteRootCapture(t, ctx, "--agent", "list")
-	require.NoError(t, err)
-	assert.Equal(t, "OK list count=0 complete=true\n", out)
-	assert.Equal(t, "Hint: no open issues; 4 closed; see "+next+agentFlag+"\n", stderr)
-}
+				Issues []api.IssueOut `json:"issues"`
+			}{PageMetadata: completePage, Issues: []api.IssueOut{}}})
+			var count api.ListAllIssuesResponse
+			count.Body.PageMetadata, count.Body.Issues = api.PageMetadata{Total: &tc.total}, []api.ListGlobalIssueOut{}
+			d.Respond("GET /api/v1/issues", count)
 
-// The retry retains the scope, output mode, limit, and membership filters.
-// Executing it from an unbound directory finds the counted issue.
-// The quoted comma filter excludes one nonexistent label. Splitting it would
-// exclude the counted issue's "wont" label. The workspace's apostrophe must
-// survive this platform's shell.
-func TestList_EmptyStatusHintRetryKeepsFilters(t *testing.T) {
-	env, dir, pid := clitest.SetupCLIWorkspace(t)
-	hidden := clitest.CreateIssue(t, env, pid, "hidden match")
-	clitest.RunCLI(t, env, dir, "label", "add", hidden, "bug")
-	clitest.RunCLI(t, env, dir, "label", "add", hidden, "ui")
-	clitest.RunCLI(t, env, dir, "label", "add", hidden, "wont")
-	clitest.RunCLI(t, env, dir, "meta", "set", hidden, "work.branch", "needs review")
-	for _, title := range []string{"unrelated open", "unrelated closed"} {
-		ref := clitest.CreateIssue(t, env, pid, title)
-		clitest.RunCLI(t, env, dir, "label", "add", ref, "bug")
-		if title == "unrelated closed" {
-			clitest.RunCLI(t, env, dir, "close", ref, "--done", "--message", "completed the work for this closed issue fixture", "--commit", "abc1234")
-		}
-	}
-	workspace := filepath.Join(t.TempDir(), "reader's workspace")
-	require.NoError(t, os.Mkdir(workspace, 0o700))
-	t.Chdir(t.TempDir())
-	ctx := clitest.ContextWithBaseURL(t.Context(), env.URL)
+			stdout, stderr, err := d.Run(tc.args...)
 
-	out, stderr, err := clitest.ExecuteRootCapture(t, ctx, "list", "--project", "kata", "--workspace", workspace, "--json", "--quiet", "--as", "example-agent",
-		"--status", "closed", "--label", "bug", "--label", "ui", "--no-label", "wont-fix", "--meta", "work.branch=needs review", "--limit", "1")
-	require.NoError(t, err, stderr)
-	assert.Empty(t, stderr)
-	var got struct {
-		Hints []cli.Hint `json:"hints"`
+			require.NoError(t, err)
+			assert.Equal(t, tc.stdout, stdout)
+			assert.Equal(t, tc.stderr, stderr)
+			assert.Equal(t, url.Values{"project_id": {"7"}, "status": {"closed"}, "limit": {"1"}, "include_total": {"true"}}, d.Request("GET", "/api/v1/issues").Query)
+		})
 	}
-	require.NoError(t, json.Unmarshal([]byte(out), &got))
-	require.Len(t, got.Hints, 1)
-	next := "kata list --status all --project kata --workspace '" + strings.ReplaceAll(workspace, "'", `'\''`) + "' --json --quiet --limit 1 --label bug --label ui --no-label wont-fix --meta 'work.branch=needs review'"
-	if runtime.GOOS == "windows" {
-		next = "& 'kata' 'list' '--status' 'all' '--project' 'kata' '--workspace' '" + strings.ReplaceAll(workspace, "'", "''") + "' '--json' '--quiet' '--limit' '1' '--label' 'bug' '--label' 'ui' '--no-label' 'wont-fix' '--meta' 'work.branch=needs review'"
-	}
-	assert.Equal(t, cli.Hint{Code: "excluded_open", Message: "no closed issues match the filters; 1 open match; see " + next, Next: next}, got.Hints[0])
-
-	out, stderr, err = clitest.ExecuteRootCapture(t, ctx, retryShellArgs(t, got.Hints[0].Next)...)
-	require.NoError(t, err, stderr)
-	assert.Contains(t, out, "hidden match")
-	assert.NotContains(t, out, "unrelated")
-}
-
-func retryShellArgs(t *testing.T, command string) []string {
-	t.Helper()
-	// The shell prints the arguments it would pass to kata, one per line.
-	shell := []string{"sh", "-c", `kata() { printf '%s\n' "$@"; }; ` + command}
-	if runtime.GOOS == "windows" {
-		shell = []string{"pwsh", "-NoProfile", "-Command", "function kata { $args }; " + command}
-	}
-	output, err := exec.CommandContext(t.Context(), shell[0], shell[1:]...).Output() //nolint:gosec // G204: the test runs the emitted retry.
-	require.NoError(t, err)
-	return strings.Split(strings.TrimSpace(strings.ReplaceAll(string(output), "\r\n", "\n")), "\n")
 }
 
 // The count runs once, scoped to the listed project, only for an empty first
@@ -647,7 +251,7 @@ func TestList_EmptyStatusHintRequests(t *testing.T) {
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			var calls atomic.Int32
-			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			server := clitest.NewMemoryServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				w.Header().Set("Content-Type", "application/json")
 				switch r.URL.Path {
 				case "/api/v1/health":

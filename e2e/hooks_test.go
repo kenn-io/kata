@@ -21,12 +21,13 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
-	"go.kenn.io/kata/internal/config"
-	"go.kenn.io/kata/internal/testenv"
 	kitdaemon "go.kenn.io/kit/daemon"
+
+	"go.kenn.io/kata/internal/config"
+	"go.kenn.io/kata/internal/testfix"
 )
 
-type safeBuffer = testenv.SyncBuffer
+type safeBuffer = testfix.SyncBuffer
 
 // TestE2E_Hooks_IssueCreatedTriggersHook spawns a real `kata daemon`
 // subprocess, drops a hooks.toml that runs a tiny shell script writing

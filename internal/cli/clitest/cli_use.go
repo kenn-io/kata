@@ -3,7 +3,6 @@ package clitest
 import (
 	"fmt"
 	"net/http"
-	"net/http/httptest"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -12,20 +11,7 @@ import (
 
 	"go.kenn.io/kata/internal/cli"
 	"go.kenn.io/kata/internal/client"
-	"go.kenn.io/kata/internal/daemon/httpd"
-	"go.kenn.io/kata/internal/hooks"
-	"go.kenn.io/kata/internal/testenv"
 )
-
-// NewCLIUseEnv boots a daemon whose reporter is reporter, for a person at a
-// terminal with no hook marker inherited.
-func NewCLIUseEnv(t *testing.T, reporter httpd.TelemetryReporter) *testenv.Env {
-	t.Helper()
-	t.Setenv(hooks.HookVersionEnv, "")
-	StubIsTTY(t, true)
-	t.Cleanup(func() { cli.UseTarget.Store(nil) })
-	return testenv.New(t, func(cfg *httpd.Config) { cfg.Telemetry = reporter })
-}
 
 // CLIUseDaemon counts telemetry posts and returns the configured status and receipt.
 type CLIUseDaemon struct {
@@ -41,19 +27,18 @@ func NewCLIUseDaemon(t *testing.T) *CLIUseDaemon {
 	d := &CLIUseDaemon{}
 	d.Status.Store(http.StatusAccepted)
 	d.Receipt.Store("queued")
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := NewMemoryServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost || r.URL.Path != "/api/v1/ui/telemetry" {
 			http.NotFound(w, r)
 			return
 		}
 		status, receipt := int(d.Status.Load()), d.Receipt.Load()
 		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set("Connection", "close") // A synctest bubble ends only when its connections do.
 		w.WriteHeader(status)
 		_, _ = fmt.Fprintf(w, `{"status":%q}`, receipt)
 		d.Posts.Add(1)
 	}))
-	server.Config.SetKeepAlivesEnabled(false)
-	t.Cleanup(server.Close)
 	d.URL = server.URL
 	return d
 }

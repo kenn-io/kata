@@ -8,11 +8,12 @@ import (
 
 	"go.kenn.io/kata/internal/cli"
 	"go.kenn.io/kata/internal/cli/clitest"
+	"go.kenn.io/kata/internal/cli/realdaemon"
 )
 
 func TestE2E_LegacyStartSupersedesNativeSession(t *testing.T) {
-	env, dir, pid := clitest.SetupCLIWorkspace(t)
-	ref := clitest.CreateIssue(t, env, pid, "native session")
+	env, dir, pid := realdaemon.SetupCLIWorkspace(t)
+	ref := realdaemon.CreateIssue(t, env, pid, "native session")
 	clitest.ResetFlags(t)
 	cmd := clitest.NewRootCmd()
 	cmd.SetContext(clitest.ContextWithBaseURL(t.Context(), env.URL))

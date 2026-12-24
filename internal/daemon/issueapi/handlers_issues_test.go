@@ -509,9 +509,20 @@ func TestEditIssue_ExpectedContentRevision(t *testing.T) {
 		map[string]any{"actor": "second", "body": "second editor's body", "expected_content_revision": opened}, nil)
 	envelope := daemontest.AssertAPIError(t, resp.StatusCode, bs, http.StatusPreconditionFailed, "revision_conflict")
 	assert.Contains(t, envelope.Error.Message, "content revision is 1")
+	peer, _, err := env.DB.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: projectID, Title: "peer", Author: "tester"})
+	require.NoError(t, err)
+	resp, bs = daemontest.EnvDoRaw(t, env, http.MethodPatch, url, map[string]any{
+		"actor": "second", "body": "second editor's body", "owner": "second", "expected_content_revision": opened,
+		"links_delta": map[string]any{"add_related": []string{peer.ShortID}},
+	}, nil)
+	daemontest.AssertAPIError(t, resp.StatusCode, bs, http.StatusPreconditionFailed, "revision_conflict")
 	stored, err := env.DB.IssueByID(t.Context(), created.ID)
 	require.NoError(t, err)
 	assert.Equal(t, "first editor's body", stored.Body)
+	assert.Nil(t, stored.Owner)
+	links, err := env.DB.LinksByIssue(t.Context(), created.ID)
+	require.NoError(t, err)
+	assert.Empty(t, links, "a stale edit must not add its link")
 
 	resp, bs = daemontest.EnvDoRaw(t, env, http.MethodPatch, url,
 		map[string]any{"actor": "third", "body": "unguarded body"}, nil)
@@ -1320,51 +1331,58 @@ func TestEditIssue_LinksDelta_RemoveRelated(t *testing.T) {
 }
 
 // TestEditIssue_LinksDelta_ConflictAddRemoveSameTarget rejects a delta that
-// asks to both add and remove the same (type, target) pair in one call.
-// Caught client-side-of-DB before any link mutation runs.
+// asks to both add and remove the same (type, target) pair in one call, also
+// when the two sides spell the target differently.
 func TestEditIssue_LinksDelta_ConflictAddRemoveSameTarget(t *testing.T) {
-	_, ts, pid, _ := daemontest.BootstrapProjectWithIssue(t)
-	resp, _ := daemontest.PostJSON(t, ts, daemontest.IssuesURL(pid),
-		map[string]any{"actor": "tester", "title": "target"})
-	require.Equal(t, 200, resp.StatusCode)
-
-	resp, bs := daemontest.PatchJSON(t, ts, daemontest.IssueURL(pid, 1, ""), map[string]any{
-		"actor": "tester",
-		"links_delta": map[string]any{
-			"add_blocks":    []int64{2},
-			"remove_blocks": []int64{2},
-		},
-	})
-	daemontest.AssertAPIError(t, resp.StatusCode, bs, 400, "validation")
+	h, ts, pid, subject := daemontest.BootstrapProjectWithIssue(t)
+	target, _, err := h.DB().CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: pid, Title: "target", Author: "tester"})
+	require.NoError(t, err)
+	for _, kind := range []string{"blocks", "blocked_by", "related"} {
+		for spelling, remove := range map[string]string{"same ref": target.ShortID, "short ID and UID": target.UID} {
+			t.Run(kind+" "+spelling, func(t *testing.T) {
+				requireRejectedLinksDelta(t, h, ts, pid, subject, map[string]any{
+					"add_" + kind: []string{target.ShortID}, "remove_" + kind: []string{remove},
+				}, "appears in both add_"+kind+" and remove_"+kind)
+			})
+		}
+	}
 }
 
 // TestEditIssue_LinksDelta_ConflictParentBoth rejects set_parent + remove_parent
 // in the same call.
 func TestEditIssue_LinksDelta_ConflictParentBoth(t *testing.T) {
-	_, ts, pid, _ := daemontest.BootstrapProjectWithIssue(t)
-	resp, _ := daemontest.PostJSON(t, ts, daemontest.IssuesURL(pid),
-		map[string]any{"actor": "tester", "title": "p"})
-	require.Equal(t, 200, resp.StatusCode)
-
-	resp, bs := daemontest.PatchJSON(t, ts, daemontest.IssueURL(pid, 1, ""), map[string]any{
-		"actor": "tester",
-		"links_delta": map[string]any{
-			"set_parent":    int64(2),
-			"remove_parent": int64(2),
-		},
-	})
-	daemontest.AssertAPIError(t, resp.StatusCode, bs, 400, "validation")
+	h, ts, pid, subject := daemontest.BootstrapProjectWithIssue(t)
+	parent, _, err := h.DB().CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: pid, Title: "p", Author: "tester"})
+	require.NoError(t, err)
+	requireRejectedLinksDelta(t, h, ts, pid, subject,
+		map[string]any{"set_parent": parent.ShortID, "remove_parent": parent.ShortID}, "set_parent and remove_parent")
 }
 
 // TestEditIssue_LinksDelta_SelfLinkRejected rejects an add that targets the
 // URL issue itself.
 func TestEditIssue_LinksDelta_SelfLinkRejected(t *testing.T) {
-	_, ts, pid, _ := daemontest.BootstrapProjectWithIssue(t)
-	resp, bs := daemontest.PatchJSON(t, ts, daemontest.IssueURL(pid, 1, ""), map[string]any{
-		"actor":       "tester",
-		"links_delta": map[string]any{"add_blocks": []int64{1}},
+	h, ts, pid, subject := daemontest.BootstrapProjectWithIssue(t)
+	requireRejectedLinksDelta(t, h, ts, pid, subject,
+		map[string]any{"add_blocks": []string{daemontest.IssueRefByID(t, h, subject)}}, "cannot link an issue to itself")
+}
+
+// requireRejectedLinksDelta checks the message as well as the code, because a
+// request that the API cannot decode is also a validation error.
+func requireRejectedLinksDelta(
+	t *testing.T, h *daemontest.HttptestServerHandle, ts *httptest.Server, pid, issueID int64, delta map[string]any, message string,
+) {
+	t.Helper()
+	resp, bs := daemontest.PatchJSON(t, ts, daemontest.IssueURL(pid, issueID, ""), map[string]any{
+		"actor": "tester", "title": "must not land", "links_delta": delta,
 	})
-	daemontest.AssertAPIError(t, resp.StatusCode, bs, 400, "validation")
+	envelope := daemontest.AssertAPIError(t, resp.StatusCode, bs, 400, "validation")
+	assert.Contains(t, envelope.Error.Message, message)
+	stored, err := h.DB().IssueByID(t.Context(), issueID)
+	require.NoError(t, err)
+	assert.NotEqual(t, "must not land", stored.Title)
+	links, err := h.DB().LinksByIssue(t.Context(), issueID)
+	require.NoError(t, err)
+	assert.Empty(t, links)
 }
 
 // TestEditIssue_Priority_SetViaPATCH sets priority via PATCH with set_priority
@@ -2084,6 +2102,7 @@ func TestCreate_IdempotencyMismatch(t *testing.T) {
 		map[string]any{"actor": "agent-1", "title": "different title", "body": "different body"})
 	require.Equal(t, 409, second.Status, string(second.Body))
 	assert.Contains(t, string(second.Body), `"code":"idempotency_mismatch"`)
+	assert.Contains(t, string(second.Body), `"hint":"use a fresh --idempotency-key, or repeat the original create exactly"`)
 	// Decode the response and pin the short_id echo so a future regression
 	// that drops the data field surfaces immediately. The wire envelope is
 	// {status, error: {code, message, data: {...}}}.
@@ -2547,6 +2566,25 @@ func TestListIssues_BlockedFieldFollowsReadyPredicate(t *testing.T) {
 		"closed issue with an open blocker must not serialize blocked:true")
 	require.Len(t, closedRow.blockedBy, 1,
 		"closed issue's blocker edge must still hydrate into blocked_by")
+}
+
+// Clients name an issue by the refs in its row. The old "number" field would
+// give them a second identity that no command accepts.
+func TestListIssues_RowsCarryRefs(t *testing.T) {
+	env := testenv.New(t)
+	pid := daemontest.MakeProject(t, env, "", "example-project")
+	issue := daemontest.MakeIssue(t, env, pid, "example work")
+
+	for _, path := range []string{daemontest.ProjectPath(pid) + "/issues", "/api/v1/issues"} {
+		var out struct {
+			Issues []map[string]any `json:"issues"`
+		}
+		daemontest.EnvGetJSON(t, env, path, &out)
+		require.Len(t, out.Issues, 1)
+		assert.Equal(t, issue.ShortID, out.Issues[0]["short_id"], path)
+		assert.Equal(t, "example-project#"+issue.ShortID, out.Issues[0]["qualified_id"], path)
+		assert.NotContains(t, out.Issues[0], "number", path)
+	}
 }
 
 // TestListAllIssues_AcrossProjects pins #22's wire contract: GET /api/v1/issues

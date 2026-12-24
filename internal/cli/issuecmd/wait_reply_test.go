@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"net/http/httptest"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -16,20 +15,8 @@ import (
 
 	"go.kenn.io/kata/internal/cli"
 	"go.kenn.io/kata/internal/cli/clitest"
-	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/notification"
 )
-
-func TestWaitReplyInitialSlotIsBaseline(t *testing.T) {
-	env, dir, pid := clitest.SetupCLIWorkspace(t)
-	t.Setenv("KATA_INBOX_USER", "reader")
-	issue, _, e := env.DB.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: pid, Title: "Existing reply", Author: "worker"})
-	require.NoError(t, e)
-	_, e = env.DB.PatchIssueMetadata(t.Context(), db.PatchIssueMetadataIn{IssueID: issue.ID, Actor: "worker", Patch: map[string]jsontext.Value{"notify.cmVhZGVy": jsontext.Value(`{"from":"worker","message":"old","re":"old"}`)}})
-	require.NoError(t, e)
-	_, _, e = clitest.RunCLIWithErr(t, env, dir, "wait", issue.ShortID, "--until", "reply", "--poll-interval", waitFastPoll, "--timeout", "200ms")
-	_ = clitest.RequireCLIError(t, e, ExitWaitTimeout)
-}
 
 func TestWaitReplyDiscoveryTimeoutUsesWaitDeadline(t *testing.T) {
 	stdout, err := runWaitReplyDiscoveryUntilContextDone(t, time.Second, 0)
@@ -51,7 +38,7 @@ func TestWaitReplyDiscoveryParentDeadlineIsNotWaitTimeout(t *testing.T) {
 func runWaitReplyDiscoveryUntilContextDone(t *testing.T, waitTimeout, parentTimeout time.Duration) (string, error) {
 	t.Helper()
 	var instanceRequests atomic.Int32
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := clitest.NewMemoryServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/api/v1/projects/resolve":
 			_, _ = w.Write([]byte(`{"project":{"id":1,"name":"example-project"}}`))
@@ -85,7 +72,7 @@ func runWaitReplyDiscoveryUntilContextDone(t *testing.T, waitTimeout, parentTime
 // mutation of another inbox must not satisfy a reply wait.
 func TestWaitReplyTransientBaselineAndRecipientIsolation(t *testing.T) {
 	var polls atomic.Int32
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := clitest.NewMemoryServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		switch {
 		case r.URL.Path == "/api/v1/projects/resolve":
@@ -121,7 +108,7 @@ func TestWaitReplyExplicitActorOverridesAuthenticatedActor(t *testing.T) {
 	var polls atomic.Int32
 	authenticatedKey := notification.MetadataKey("authenticated-user")
 	requestedKey := notification.MetadataKey("requested-user")
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := clitest.NewMemoryServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		switch {
 		case r.URL.Path == "/api/v1/projects/resolve":
@@ -179,7 +166,7 @@ func TestWaitReplyJoinAndClosedCompletion(t *testing.T) {
 func TestWaitReplyInfersNormalizedTeammateInbox(t *testing.T) {
 	var polls atomic.Int32
 	deliveredKey := notification.MetadataKey("worker/review")
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := clitest.NewMemoryServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		switch {
 		case r.URL.Path == "/api/v1/projects/resolve":
