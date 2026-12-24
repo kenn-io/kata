@@ -23,6 +23,17 @@ func federationLifecycleBlockedAPIError(err error) *api.APIError {
 	return nil
 }
 
+func federationAdoptionAPIError(err error) *api.APIError {
+	if errors.Is(err, db.ErrAdoptionPendingStatus) {
+		return api.NewError(http.StatusConflict, "federation_lifecycle_blocked", "a status change is queued", "enable sync, wait for delivery, disable sync, and join again", nil)
+	}
+	if errors.Is(err, db.ErrFederationProjectIdentityRequired) {
+		return api.NewError(http.StatusConflict, "federation_project_identity_required", db.ErrFederationProjectIdentityRequired.Error(),
+			"leave the joined projects still replaying this history before adopting this former project under a different UID", nil)
+	}
+	return nil
+}
+
 // FederationReplicaAPIError maps a failure to join, leave, or rebind a replica
 // to an API error.
 func FederationReplicaAPIError(err error) error {
@@ -32,9 +43,8 @@ func FederationReplicaAPIError(err error) error {
 	if apiErr := RelayCrossProjectLinksAPIError(err); apiErr != nil {
 		return apiErr
 	}
-	if errors.Is(err, db.ErrFederationProjectIdentityRequired) {
-		return api.NewError(http.StatusConflict, "federation_project_identity_required", db.ErrFederationProjectIdentityRequired.Error(),
-			"leave the joined projects still replaying this history before adopting this former project under a different UID", nil)
+	if apiErr := federationAdoptionAPIError(err); apiErr != nil {
+		return apiErr
 	}
 	if apiErr := federationLifecycleBlockedAPIError(err); apiErr != nil {
 		return apiErr

@@ -6,9 +6,11 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/daemon/daemontest"
 	"go.kenn.io/kata/internal/daemon/replica"
@@ -208,4 +210,29 @@ func TestAdoptionPreflightSyncMappings(t *testing.T) {
 	current, err := store.ProjectByID(ctx, project.ID)
 	require.NoError(t, err)
 	require.Equal(t, project.UID, current.UID)
+}
+
+func TestAdoptionQueuedStatusConflict(t *testing.T) {
+	ctx := t.Context()
+	source := daemontest.OpenReplicaServiceStore(t)
+	project, err := source.CreateProject(ctx, "laptop")
+	require.NoError(t, err)
+	b, err := source.UpsertIssueSyncBinding(ctx, db.UpsertIssueSyncBindingParams{ProjectID: project.ID, Provider: "github", SourceKey: "github:R", RemoteID: "R", DisplayName: "o/r", Config: []byte(`{"status_sync":"two-way"}`), IntervalSeconds: 60})
+	require.NoError(t, err)
+	at := time.Now().UTC()
+	_, _, err = source.ImportBatch(ctx, db.ImportBatchParams{ProjectID: project.ID, Actor: "operator", Source: b.SourceKey, Items: []db.ImportItem{{ExternalID: "I1", Title: "First", Author: "alice", Status: "open", CreatedAt: at, UpdatedAt: at}}})
+	require.NoError(t, err)
+	m, err := source.ImportMappingBySource(ctx, project.ID, b.SourceKey, "issue", "I1")
+	require.NoError(t, err)
+	_, _, _, err = source.CloseIssue(ctx, *m.IssueID, "done", "operator", "Fixed", nil)
+	require.NoError(t, err)
+	_, err = source.DisableIssueSyncBindingByID(ctx, b.ID)
+	require.NoError(t, err)
+
+	_, err = source.AdoptProjectIntoFederation(ctx, db.AdoptProjectIntoFederationParams{ProjectID: project.ID, HubURL: "https://daemon.example", HubProjectID: 42, HubProjectUID: daemontest.ReplicaHubProjectUID, Actor: "operator", HubEventFeatures: db.SupportedEventFeatures})
+	require.ErrorContains(t, err, "status change is queued")
+	var response *api.APIError
+	require.ErrorAs(t, replica.FederationReplicaAPIError(err), &response)
+	require.Equal(t, http.StatusConflict, response.Status)
+	require.Contains(t, response.Hint, "enable sync")
 }

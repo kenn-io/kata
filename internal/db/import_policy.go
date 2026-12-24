@@ -247,6 +247,7 @@ func ImportedCreatedAtHealedPayload(source, externalID string, existing Issue, i
 // SourceSnapshot records the last observed values, including an empty assignee
 // for unassigned issues. Labels omit the provider's own presentation labels.
 type SourceSnapshot struct {
+	LegacyExternalIDs []string `json:"legacy_external_ids,omitempty"`
 	// KeepPublishedOwner retains the native owner until the tracker assigns someone.
 	KeepPublishedOwner bool `json:"keep_published_owner,omitzero"`
 	// ClosedBeforeAttach marks an object that was closed upstream before its
@@ -303,7 +304,7 @@ func SnapshotImport(params ImportBatchParams, item ImportItem) *SourceSnapshot {
 	if item.SourceBody == nil {
 		item.SourceBody = &item.Body
 	}
-	return &SourceSnapshot{Title: item.SourceTitle, ImportedTitle: &item.Title, Body: item.SourceBody, State: &state, Assignee: owner, Priority: item.Priority, Labels: slices.Compact(labels)}
+	return &SourceSnapshot{LegacyExternalIDs: item.LegacyExternalIDs, Title: item.SourceTitle, ImportedTitle: &item.Title, Body: item.SourceBody, State: &state, Assignee: owner, Priority: item.Priority, Labels: slices.Compact(labels)}
 }
 
 // ImportChangedLabels lists the labels the source added or removed since the

@@ -21,6 +21,9 @@ type AdoptionMapping struct {
 	Observed        *IssueStatusObservation `json:"observed,omitzero"`
 }
 
+// ErrAdoptionPendingStatus blocks joining until the provider receives local changes.
+var ErrAdoptionPendingStatus = errors.New("a status change is queued: enable sync, wait for delivery, disable sync, and join again")
+
 const adoptionMappingRows = ` FROM import_mappings m
  JOIN issues i ON i.id=m.issue_id AND i.project_id=m.project_id
  LEFT JOIN comments c ON c.id=m.comment_id AND c.issue_id=i.id
@@ -57,7 +60,7 @@ func AdoptionMappings(ctx context.Context, tx *sql.Tx, projectID int64, features
 			return nil, err
 		}
 		if pending {
-			return nil, errors.New("a status change is queued: enable sync, wait for delivery, disable sync, and join again")
+			return nil, ErrAdoptionPendingStatus
 		}
 		if updated != nil {
 			stamp, err := time.Parse(time.RFC3339Nano, *updated)
@@ -94,13 +97,52 @@ func ApplyAdoptionMappings(ctx context.Context, tx *sql.Tx, projectID int64, eve
 		if err := tx.QueryRowContext(ctx, `SELECT id FROM issues WHERE project_id=$1 AND uid=$2`, projectID, *ev.IssueUID).Scan(&issueID); err != nil {
 			return err
 		}
-		for _, m := range doc.ImportMappings {
-			if err := m.apply(ctx, tx, projectID, issueID); err != nil {
-				return err
-			}
+		if err := applySnapshotMappings(ctx, tx, projectID, issueID, doc.ImportMappings); err != nil {
+			return err
 		}
 	}
 	return nil
+}
+
+// Resolve issue ownership before comments and labels, regardless of snapshot order.
+func applySnapshotMappings(ctx context.Context, tx *sql.Tx, projectID, issueID int64, mappings []AdoptionMapping) error {
+	conflicts := make(map[string]bool)
+	for _, m := range mappings {
+		if m.Label != nil || m.CommentUID != "" {
+			continue
+		}
+		owner, err := m.issueOwner(ctx, tx, projectID)
+		if err != nil {
+			return err
+		}
+		if owner != 0 && owner != issueID {
+			conflicts[m.Source] = true
+		}
+	}
+	for _, m := range mappings {
+		if conflicts[m.Source] {
+			continue
+		}
+		if err := m.apply(ctx, tx, projectID, issueID); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (m AdoptionMapping) issueOwner(ctx context.Context, tx *sql.Tx, projectID int64) (int64, error) {
+	keys := []string{m.ExternalID}
+	if m.SourceSnapshot != nil {
+		keys = append(keys, m.SourceSnapshot.LegacyExternalIDs...)
+	}
+	for _, key := range keys {
+		var owner int64
+		err := tx.QueryRowContext(ctx, `SELECT issue_id FROM import_mappings WHERE project_id=$1 AND source=$2 AND object_type='issue' AND external_id=$3`, projectID, m.Source, key).Scan(&owner)
+		if !errors.Is(err, sql.ErrNoRows) {
+			return owner, err
+		}
+	}
+	return 0, nil
 }
 
 func (m AdoptionMapping) apply(ctx context.Context, tx *sql.Tx, projectID, issueID int64) error {

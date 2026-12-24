@@ -6,6 +6,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/githubsync"
 )
 
 func checkAdoptionMappings(t *testing.T, source db.Storage, backend Backend) error {
@@ -161,4 +162,62 @@ func checkAdoptionAfterDelete(t *testing.T, source db.Storage, issueID int64, pa
 	require.NoError(t, err)
 	_, err = source.AdoptProjectIntoFederation(ctx, params)
 	return err
+}
+
+func checkConflictingMappings(t *testing.T, source db.Storage, backend Backend) error {
+	ctx := t.Context()
+	project, err := source.CreateProject(ctx, "laptop")
+	require.NoError(t, err)
+	b, err := source.UpsertIssueSyncBinding(ctx, db.UpsertIssueSyncBindingParams{ProjectID: project.ID, Provider: "github", SourceKey: "github:R", RemoteID: "R", DisplayName: "o/r", Config: []byte("{}"), IntervalSeconds: 60})
+	require.NoError(t, err)
+	hub := backend.Open(t)
+	t.Cleanup(func() { require.NoError(t, hub.Close()) })
+	target, err := hub.CreateProject(ctx, "server")
+	require.NoError(t, err)
+	at := time.Now().UTC().Add(-time.Hour)
+	remote := []githubsync.Issue{{ID: 1, Number: 1, NodeID: "I1", Title: "First", State: "open"}, {Number: 2, NodeID: "I2", Title: "Second", State: "open"}}
+	old := githubsync.BuildImportBatch(b.SourceKey, remote, nil, at)
+	old.ProjectID = target.ID
+	_, _, err = hub.ImportBatch(ctx, old)
+	require.NoError(t, err)
+	original, err := hub.ImportMappingBySource(ctx, target.ID, b.SourceKey, "issue", "issue:I2")
+	require.NoError(t, err)
+	remote[1].ID = 2
+	batch := githubsync.BuildImportBatch(b.SourceKey, remote, map[int][]githubsync.Comment{1: {{ID: 3, Body: "New comment"}}}, at.Add(time.Minute))
+	batch.ProjectID = project.ID
+	_, _, err = source.ImportBatch(ctx, batch)
+	require.NoError(t, err)
+	_, err = source.DisableIssueSyncBindingByID(ctx, b.ID)
+	require.NoError(t, err)
+	_, err = hub.EnableProjectFederation(ctx, target.ID, "operator")
+	require.NoError(t, err)
+	enrollment, err := hub.CreateFederationEnrollment(ctx, db.CreateFederationEnrollmentParams{SpokeInstanceUID: source.InstanceUID(), ProjectID: &target.ID, Actor: "operator", Capabilities: "pull,push", AllowAdoptionSnapshotAuthors: true})
+	require.NoError(t, err)
+	adopted, err := source.AdoptProjectIntoFederation(ctx, db.AdoptProjectIntoFederationParams{ProjectID: project.ID, HubURL: "https://daemon.example", HubProjectID: target.ID, HubProjectUID: target.UID, Actor: "operator", HubEventFeatures: db.SupportedEventFeatures})
+	require.NoError(t, err)
+	events, err := source.PendingFederationPushEvents(ctx, project.ID, source.InstanceUID(), adopted.Binding.PushCursorEventID, 100)
+	require.NoError(t, err)
+	var inputs []db.RemoteEvent
+	for _, event := range events {
+		inputs = append(inputs, portableNativeEvent(event))
+	}
+	_, err = pushRepeatedImportBaseline(t, hub, target.ID, enrollment.Enrollment.ID, source.InstanceUID(), inputs)
+	require.NoError(t, err)
+	batch.ProjectID = target.ID
+	t.Run("new comment", func(t *testing.T) {
+		next := batch
+		next.Items = batch.Items[:1]
+		_, _, err := hub.ImportBatch(ctx, next)
+		require.NoError(t, err)
+	})
+	t.Run("legacy issue", func(t *testing.T) {
+		next := batch
+		next.Items = batch.Items[1:]
+		_, _, err := hub.ImportBatch(ctx, next)
+		require.NoError(t, err)
+		current, err := hub.ImportMappingBySource(ctx, target.ID, b.SourceKey, "issue", "issue-id:2")
+		require.NoError(t, err)
+		require.Equal(t, *original.IssueID, *current.IssueID)
+	})
+	return nil
 }
