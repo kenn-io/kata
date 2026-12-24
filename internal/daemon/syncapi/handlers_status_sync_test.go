@@ -293,6 +293,9 @@ func TestIssueStatusLinkHTTP(t *testing.T) {
 		require.Equal(t, http.StatusOK, resp.StatusCode, string(raw))
 		return string(raw)
 	}
+	resp, raw := daemontest.PostJSON(t, server, issueSyncEndpoint(p.ID, "github", "link"), map[string]any{"actor": "worker", "issue_ref": issue.ShortID, "remote_id": "999"})
+	daemontest.AssertAPIError(t, resp.StatusCode, raw, http.StatusConflict, "remote_read_failed")
+	require.Contains(t, string(raw), "any task ID you gave")
 	linked := post("link", body)
 	require.Contains(t, linked, "linked")
 	require.Contains(t, linked, "issue-id:456")

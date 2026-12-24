@@ -128,7 +128,7 @@ func issuePublishError(err error, provider, attempt string) error {
 		if publication.Code == "invalid_publish_request" {
 			status = http.StatusBadRequest
 		}
-		return api.NewError(status, publication.Code, strings.ReplaceAll(publication.Code, "_", " "), "Check the binding and provider access; inspect sync status before retrying.", nil)
+		return api.NewError(status, publication.Code, strings.ReplaceAll(publication.Code, "_", " "), "Check the binding, provider access, and any task ID you gave; inspect sync status before retrying.", nil)
 	}
 	if errors.Is(err, db.ErrIssueSyncAlreadyRunning) {
 		return issueSyncRunError(err)

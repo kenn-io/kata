@@ -1081,3 +1081,15 @@ func TestGitHubImportAddsGitHubBesideAnotherProvider(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, other, kept)
 }
+
+func TestGitHubImportRefusesLinkOnlyBinding(t *testing.T) {
+	h := newGitHubSyncHandlerHarnessWithFakeRunner(t)
+	project, err := h.store.CreateProject(t.Context(), "example-owner/example-repo")
+	require.NoError(t, err)
+	resp, body := daemontest.PostJSON(t, h.server, githubSyncEndpoint(project.ID, "enable"), map[string]any{"link_only": true, "config": map[string]any{"owner": "example-owner", "repo": "example-repo"}})
+	require.Equal(t, http.StatusOK, resp.StatusCode, string(body))
+	resp, body = daemontest.PostJSON(t, h.server, "/api/v1/ui/github-import", map[string]any{"repository": "example-owner/example-repo", "actor": "user-a"})
+	daemontest.AssertAPIError(t, resp.StatusCode, body, http.StatusConflict, "issue_sync_project_bound")
+	require.Contains(t, string(body), "link-only")
+	require.Zero(t, h.runnerRunCount())
+}

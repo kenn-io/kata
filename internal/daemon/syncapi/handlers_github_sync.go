@@ -56,8 +56,8 @@ func registerIssueSyncHandlers(humaAPI huma.API, cfg httpd.Config) {
 		params.ProjectID = out.Project.ID
 		existing, err := cfg.DB.IssueSyncBindingByProjectProvider(ctx, params.ProjectID, issueSyncProviderGitHub)
 		if err == nil {
-			if existing.SourceKey != params.SourceKey {
-				return nil, api.NewError(http.StatusConflict, "issue_sync_project_bound", "project already syncs with a different GitHub repository", "", nil)
+			if err := githubImportBindingError(existing, params.SourceKey); err != nil {
+				return nil, err
 			}
 			if !existing.Enabled {
 				storedConfig, decodeErr := githubsync.DecodeConfig(existing.Config)
@@ -299,6 +299,20 @@ func registerIssueSyncHandlers(humaAPI huma.API, cfg httpd.Config) {
 			Import:        result.Import,
 		}}, nil
 	})
+}
+
+// githubImportBindingError refuses an existing binding that cannot take an import.
+func githubImportBindingError(existing db.IssueSyncBinding, sourceKey string) error {
+	message := ""
+	switch {
+	case existing.SourceKey != sourceKey:
+		message = "project already syncs with a different GitHub repository"
+	case db.IssueSyncLinkOnly(existing.Config):
+		message = "GitHub sync on this project is link-only, so it cannot import this repository's issues"
+	default:
+		return nil
+	}
+	return api.NewError(http.StatusConflict, "issue_sync_project_bound", message, "", nil)
 }
 
 // retryGitHubImport wakes the scheduler, which may have skipped the binding while the retry held it.
