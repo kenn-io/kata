@@ -10,6 +10,7 @@ import { setGeneratedFetch } from '../lib/api/client'
 import { clearSessionCredentials, sessionStorageKey } from '../lib/auth/session'
 import { normalizeKataUISnapshot } from '../lib/kata/projection'
 import { TaskDrafts } from '../lib/kata/taskDrafts'
+import type { WebDaemonInfo } from '../lib/daemons/client'
 import type { MutationContext, MutationResult } from '../lib/mutations/controller'
 import type { KataRoute, SettingsSection, ShareableFilters } from '../lib/router'
 import { defaultPreferences, type Preferences } from '../lib/state/preferences'
@@ -4876,9 +4877,12 @@ describe('AppShell task selection', () => {
     { account: 'grace', login: 'first', kept: undefined },
     { account: undefined, login: 'first', kept: 'Half typed' },
     { account: undefined, login: 'second', kept: undefined },
+    // A remote daemon reports its configured token's account, not who signed in here.
+    { account: 'ada', login: 'second', remote: true, kept: undefined },
+    { account: 'ada', login: 'first', remote: true, kept: 'Half typed' },
   ])(
-    'offers a stored description to account $account under the $login login: $kept',
-    async ({ account, login, kept }) => {
+    'offers a stored description to account $account under the $login login (remote $remote): $kept',
+    async ({ account, login, remote, kept }) => {
       const props = (owner: string | undefined) => {
         const current = twoTaskSnapshot()
         current.capabilities = { ...current.capabilities, ...(owner && { account: owner }) }
@@ -4886,6 +4890,10 @@ describe('AppShell task selection', () => {
           route: { ...listRoute, issueUID: firstUID },
           snapshot: current,
           loading: false,
+          ...(remote && {
+            daemons: [{ id: 'hub', local: false } as WebDaemonInfo],
+            activeDaemonID: 'hub',
+          }),
           ...mutationProps(),
           onNavigate: vi.fn(),
           onCreateProject: vi.fn(async () => ({ changed: true })),
