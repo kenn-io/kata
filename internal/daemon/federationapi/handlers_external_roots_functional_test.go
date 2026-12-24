@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -25,6 +26,7 @@ import (
 	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/rootbridge"
+	"go.kenn.io/kata/internal/testenv"
 	"go.kenn.io/kata/pkg/connector"
 )
 
@@ -215,17 +217,15 @@ func TestExternalRootHandlersFullLifecycleAndDelivery(t *testing.T) {
 		},
 		eventSink,
 	)
-	var wakeMu sync.Mutex
-	var wakes []int64
-	committedAtWake := true
+	var simulateWorker atomic.Bool
+	simulateWorker.Store(true)
 	wake := func(bindingID int64) {
-		wakeMu.Lock()
-		defer wakeMu.Unlock()
-		wakes = append(wakes, bindingID)
-		binding, readErr := database.Db.ExternalRootBindingByID(t.Context(), bindingID)
-		if readErr != nil || binding.ClaimToken != "" {
-			committedAtWake = false
+		if !simulateWorker.Load() {
+			return
 		}
+		_, acquired, err := database.Db.ClaimExternalRootBindingForManualReconcile(t.Context(), bindingID, "worker", now, now.Add(-time.Minute))
+		assert.NoError(t, err)
+		assert.True(t, acquired)
 	}
 	ts := daemontest.StartTestServer(t, httpd.Config{
 		DB: database.Db, StartedAt: now, Broadcaster: broadcaster, Hooks: hookSink,
@@ -265,10 +265,11 @@ func TestExternalRootHandlersFullLifecycleAndDelivery(t *testing.T) {
 	assert.NotContains(t, string(body), "root-1")
 	binding, err := database.Db.ExternalRootBindingByIssue(t.Context(), issue.ID)
 	require.NoError(t, err)
-	wakeMu.Lock()
-	assert.Contains(t, wakes, binding.ID)
-	assert.True(t, committedAtWake)
-	wakeMu.Unlock()
+	for _, action := range []string{"reconcile", "pause", "resume", "reconcile", "pause", "resume"} {
+		status, body = daemontest.RequestExternalRootJSON(t, ts.URL, http.MethodPost, bridgePath+"/actions/"+action, map[string]any{"actor": "operator"})
+		require.Equal(t, http.StatusOK, status, "%s: %s", action, body)
+	}
+	simulateWorker.Store(false)
 	assert.Contains(t, daemontest.EventTypesFromSink(hookSink.Snapshot()), "issue.external_root_bound")
 	//nolint:kennlint // sleeptest: Skips other events until the bound event arrives on the subscription.
 	require.Eventually(t, func() bool {
@@ -910,4 +911,57 @@ func TestPurgeProjectHandler_RequiresExternalRootsToBeUnboundFirst(t *testing.T)
 	require.Equal(t, http.StatusOK, resp.Status, string(resp.Body))
 	_, err = h.DB().ProjectByID(t.Context(), pid)
 	assert.ErrorIs(t, err, db.ErrNotFound)
+}
+
+func TestExternalRootCommandErrors(t *testing.T) {
+	f := newHistoricalBridgeFixture(t)
+	ref := f.target.Name + "#" + f.issue.ShortID
+	for _, req := range []struct {
+		method, suffix string
+		body           map[string]any
+	}{
+		{http.MethodGet, "", nil},
+		{http.MethodPost, "/actions/pause", map[string]any{"actor": "operator"}},
+		{http.MethodDelete, "?actor=operator", nil},
+	} {
+		status, body := daemontest.RequestExternalRootJSON(t, f.server.URL, req.method, f.path+req.suffix, req.body)
+		missing := daemontest.AssertAPIError(t, status, body, 404, "bridge_not_found")
+		assert.Equal(t, ref+" has no bridge", missing.Error.Message)
+		assert.Contains(t, missing.Error.Hint, "kata bridge bind '"+ref+"' --connector <instance> --external <locator>")
+	}
+	status, body := daemontest.RequestExternalRootJSON(t, f.server.URL, http.MethodDelete, "/api/v1/connectors/example-connector/fields/sheduled_on", nil)
+	bad := daemontest.AssertAPIError(t, status, body, 400, "validation")
+	assert.Equal(t, `unsupported Kata field "sheduled_on": use deadline_on or scheduled_on`, bad.Error.Message)
+
+	binding := f.bind(t)
+	input := map[string]any{"actor": "operator", "connector": "example-connector", "external": "opaque-locator"}
+	status, body = daemontest.RequestExternalRootJSON(t, f.server.URL, http.MethodPost, f.path, input)
+	duplicate := daemontest.AssertAPIError(t, status, body, 409, "external_root_conflict")
+	assert.Equal(t, ref+" is already bound through connector example-connector", duplicate.Error.Message)
+	assert.Contains(t, duplicate.Error.Hint, "kata bridge unbind '"+ref+"'")
+
+	project, err := f.store.CreateProject(t.Context(), "other-project")
+	require.NoError(t, err)
+	other, _, err := f.store.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: project.ID, Title: "Other task", Author: "operator"})
+	require.NoError(t, err)
+	path := fmt.Sprintf("/api/v1/projects/%d/issues/%s/bridge", project.ID, other.ShortID)
+	checkHolder := func(url, holder string) {
+		t.Helper()
+		status, body := daemontest.RequestExternalRootJSON(t, url, http.MethodPost, path, input)
+		conflict := daemontest.AssertAPIError(t, status, body, 409, "external_root_conflict")
+		assert.Equal(t, "external root belongs to "+holder+" and can only be bound to that issue", conflict.Error.Message)
+		assert.Empty(t, conflict.Error.Hint)
+	}
+	checkHolder(f.server.URL, ref)
+	_, _, err = f.store.UnbindExternalRootBinding(t.Context(), db.ExternalRootActionParams{BindingID: binding.ID, Actor: "operator"})
+	require.NoError(t, err)
+	checkHolder(f.server.URL, ref)
+	server := testenv.NewServer(httpd.Config{DB: f.store, ExternalRootService: f.service, ExternalRootRegistry: f.registry, HostAccess: daemontest.CommentProjectHostAccess{DeniedProjectID: f.target.ID}})
+	t.Cleanup(func() { require.NoError(t, server.Close()) })
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		ctx := httpd.WithPrincipal(r.Context(), httpd.Principal{Kind: httpd.PrincipalHost, Subject: "host-user", Actor: "operator"})
+		server.Handler().ServeHTTP(w, r.WithContext(ctx))
+	}))
+	t.Cleanup(ts.Close)
+	checkHolder(ts.URL, "another issue")
 }

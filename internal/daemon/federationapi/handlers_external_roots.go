@@ -119,11 +119,8 @@ func registerExternalRootHandlers(humaAPI huma.API, cfg httpd.Config) {
 				ProjectID: issue.ProjectID, IssueID: issue.ID, ConnectorInstance: in.Body.Connector,
 				Locator: in.Body.External, Actor: actor, PublishComments: in.Body.PublishComments,
 			})
-			if binding.ID != 0 && cfg.ExternalRootWake != nil {
-				cfg.ExternalRootWake(binding.ID)
-			}
 			if callErr != nil {
-				return nil, externalRootHandlerError(callErr)
+				return nil, externalRootBindError(ctx, cfg.DB, issue, callErr)
 			}
 			out, err := externalRootBridgeOut(ctx, cfg.DB, binding)
 			if err != nil {
@@ -140,7 +137,7 @@ func registerExternalRootHandlers(humaAPI huma.API, cfg httpd.Config) {
 			}
 			binding, err := cfg.DB.ExternalRootBindingByIssue(ctx, issue.ID)
 			if err != nil {
-				return nil, externalRootHandlerError(err)
+				return nil, externalRootLookupError(ctx, cfg.DB, issue, err)
 			}
 			out, err := externalRootBridgeOut(ctx, cfg.DB, binding)
 			if err != nil {
@@ -151,6 +148,57 @@ func registerExternalRootHandlers(humaAPI huma.API, cfg httpd.Config) {
 
 	registerExternalRootManualReconcile(humaAPI, cfg)
 	registerExternalRootActions(humaAPI, cfg)
+}
+
+func externalRootLookupError(ctx context.Context, store db.Storage, issue db.Issue, err error) error {
+	if !errors.Is(err, db.ErrNotFound) {
+		return externalRootHandlerError(err)
+	}
+	project, lookupErr := store.ProjectByID(ctx, issue.ProjectID)
+	if lookupErr != nil {
+		return externalRootHandlerError(err)
+	}
+	ref := httpd.QualifiedID(project.Name, issue.ShortID)
+	return api.NewError(http.StatusNotFound, "bridge_not_found", ref+" has no bridge",
+		"kata bridge bind "+shellquote.Quote(ref)+" --connector <instance> --external <locator>", nil)
+}
+
+func externalRootHolderName(ctx context.Context, store db.Storage, id int64) string {
+	issue, err := store.IssueByID(ctx, id)
+	if err != nil {
+		return "another issue"
+	}
+	ctx, err = httpd.AuthorizeHostProjectScope(ctx, []int64{issue.ProjectID}, nil, false)
+	if err != nil || httpd.AuthorizeIssueScopedIssue(ctx, store, issue) != nil {
+		return "another issue"
+	}
+	project, err := store.ProjectByID(ctx, issue.ProjectID)
+	if err != nil {
+		return "another issue"
+	}
+	return httpd.QualifiedID(project.Name, issue.ShortID)
+}
+
+func externalRootBindError(ctx context.Context, store db.Storage, issue db.Issue, err error) error {
+	if holder, ok := errors.AsType[*db.ExternalRootHolderError](err); ok {
+		name := externalRootHolderName(ctx, store, holder.IssueID)
+		return api.NewError(http.StatusConflict, "external_root_conflict",
+			"external root belongs to "+name+" and can only be bound to that issue", "", nil)
+	}
+	if !errors.Is(err, db.ErrExternalRootAlreadyBound) && !errors.Is(err, db.ErrExternalRootIssueAlreadyBound) {
+		return externalRootHandlerError(err)
+	}
+	binding, lookupErr := store.ExternalRootBindingByIssue(ctx, issue.ID)
+	if lookupErr != nil {
+		return externalRootHandlerError(err)
+	}
+	project, lookupErr := store.ProjectByID(ctx, issue.ProjectID)
+	if lookupErr != nil {
+		return externalRootHandlerError(err)
+	}
+	ref := httpd.QualifiedID(project.Name, issue.ShortID)
+	return api.NewError(http.StatusConflict, "external_root_conflict",
+		ref+" is already bound through connector "+binding.ConnectorInstance, "kata bridge unbind "+shellquote.Quote(ref), nil)
 }
 
 func externalRootPaused(ctx context.Context, store db.Storage, binding db.ExternalRootBinding) error {
@@ -207,7 +255,7 @@ func registerExternalRootManualReconcile(humaAPI huma.API, cfg httpd.Config) {
 			}
 			binding, err := cfg.DB.ExternalRootBindingByIssue(ctx, issue.ID)
 			if err != nil {
-				return nil, externalRootHandlerError(err)
+				return nil, externalRootLookupError(ctx, cfg.DB, issue, err)
 			}
 			return run(ctx, binding)
 		})
@@ -243,7 +291,7 @@ func registerExternalRootActions(humaAPI huma.API, cfg httpd.Config) {
 		}
 		binding, err := cfg.DB.ExternalRootBindingByIssue(ctx, issue.ID)
 		if err != nil {
-			return db.Issue{}, db.ExternalRootBinding{}, externalRootHandlerError(err)
+			return db.Issue{}, db.ExternalRootBinding{}, externalRootLookupError(ctx, cfg.DB, issue, err)
 		}
 		if binding.ProjectID != issue.ProjectID || binding.IssueID != issue.ID {
 			return db.Issue{}, db.ExternalRootBinding{}, api.NewError(http.StatusNotFound, "bridge_not_found", "external root bridge not found", "", nil)
@@ -270,9 +318,6 @@ func registerExternalRootActions(humaAPI huma.API, cfg httpd.Config) {
 				binding, _, err := action(ctx, issue.ID, actor, in.Body.Reason)
 				if err != nil {
 					return nil, externalRootHandlerError(err)
-				}
-				if cfg.ExternalRootWake != nil {
-					cfg.ExternalRootWake(binding.ID)
 				}
 				out, err := externalRootBridgeOut(ctx, cfg.DB, binding)
 				if err != nil {
@@ -351,7 +396,7 @@ func registerExternalRootActions(humaAPI huma.API, cfg httpd.Config) {
 			}
 			binding, err := cfg.DB.ExternalRootBindingByIssue(ctx, issue.ID)
 			if err != nil {
-				return nil, externalRootHandlerError(err)
+				return nil, externalRootLookupError(ctx, cfg.DB, issue, err)
 			}
 			if binding.ProjectID != issue.ProjectID || binding.IssueID != issue.ID {
 				return nil, api.NewError(http.StatusNotFound, "bridge_not_found", "external root bridge not found", "", nil)
@@ -405,7 +450,7 @@ func registerExternalRootActions(humaAPI huma.API, cfg httpd.Config) {
 			}
 			binding, err := cfg.DB.ExternalRootBindingByIssue(ctx, issue.ID)
 			if err != nil {
-				return nil, externalRootHandlerError(err)
+				return nil, externalRootLookupError(ctx, cfg.DB, issue, err)
 			}
 			if binding.ProjectID != issue.ProjectID || binding.IssueID != issue.ID {
 				return nil, api.NewError(http.StatusNotFound, "bridge_not_found", "external root bridge not found", "", nil)
@@ -514,6 +559,8 @@ func externalRootUnavailable() error {
 
 func externalRootHandlerError(err error) error {
 	switch {
+	case errors.Is(err, rootbridge.ErrUnsupportedKataField):
+		return api.NewError(http.StatusBadRequest, "validation", err.Error(), "", nil)
 	case errors.Is(err, rootbridge.ErrConnectorInstanceNotFound):
 		return api.NewError(http.StatusNotFound, "connector_not_found", err.Error(), "", nil)
 	case errors.Is(err, db.ErrNotFound):
@@ -528,10 +575,12 @@ func externalRootHandlerError(err error) error {
 		return httpd.FederationReadOnlyError(db.ErrFederatedReadOnly)
 	case errors.Is(err, db.ErrExternalRootIssueAlreadyBound),
 		errors.Is(err, db.ErrExternalRootAlreadyBound),
-		errors.Is(err, db.ErrExternalRootIssueSyncConflict),
-		errors.Is(err, db.ErrExternalRootClaimActive),
 		errors.Is(err, rootbridge.ErrConnectorIdentityChanged):
 		return api.NewError(http.StatusConflict, "external_root_conflict", "external root operation conflicts with an existing binding or connector identity", "", nil)
+	case errors.Is(err, db.ErrExternalRootIssueSyncConflict):
+		return api.NewError(http.StatusConflict, "external_root_conflict", "project issue sync manages this issue, so it can't be bound", "", nil)
+	case errors.Is(err, db.ErrExternalRootClaimActive):
+		return httpd.ExternalRootConflictError(err)
 	case errors.Is(err, db.ErrExternalRootClaimLost):
 		return api.NewError(http.StatusConflict, "external_root_claim_lost", "external root bridge is busy or unavailable", "", nil)
 	case errors.Is(err, rootbridge.ErrPendingCommentResolutionRequired), errors.Is(err, db.ErrExternalCommentPending):

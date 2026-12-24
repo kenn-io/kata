@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"time"
@@ -14,6 +15,8 @@ import (
 )
 
 var (
+	// ErrUnsupportedKataField reports a field without a bridge codec.
+	ErrUnsupportedKataField = errors.New("unsupported Kata field")
 	// ErrExternalFieldNotFound reports an unknown external field selector.
 	ErrExternalFieldNotFound = errors.New("external field not found")
 	// ErrExternalFieldAmbiguous reports a selector that matches multiple fields.
@@ -444,7 +447,7 @@ func (s *Service) MapField(ctx context.Context, params MapFieldParams) (db.Exter
 	params.ExternalField = strings.TrimSpace(params.ExternalField)
 	codec, ok := s.fieldCodecs[params.KataField]
 	if !ok {
-		return db.ExternalFieldMapping{}, fmt.Errorf("%w: unsupported Kata field", db.ErrExternalFieldMappingValidation)
+		return db.ExternalFieldMapping{}, s.unsupportedKataField(params.KataField)
 	}
 	instance, err := s.requireInstance(params.ConnectorInstance)
 	if err != nil {
@@ -482,7 +485,7 @@ func (s *Service) UnmapField(ctx context.Context, connectorInstance, kataField s
 	connectorInstance = strings.TrimSpace(connectorInstance)
 	kataField = strings.TrimSpace(kataField)
 	if _, ok := s.fieldCodecs[kataField]; !ok {
-		return db.ExternalFieldMapping{}, fmt.Errorf("%w: unsupported Kata field", db.ErrExternalFieldMappingValidation)
+		return db.ExternalFieldMapping{}, s.unsupportedKataField(kataField)
 	}
 	if _, err := s.requireInstance(connectorInstance); err != nil {
 		return db.ExternalFieldMapping{}, err
@@ -825,4 +828,8 @@ func resolveExternalField(fields []connector.FieldDescriptor, selector string) (
 	default:
 		return connector.FieldDescriptor{}, fmt.Errorf("%w: display name %q", ErrExternalFieldAmbiguous, selector)
 	}
+}
+
+func (s *Service) unsupportedKataField(field string) error {
+	return fmt.Errorf("%w %q: use %s", ErrUnsupportedKataField, field, strings.Join(slices.Sorted(maps.Keys(s.fieldCodecs)), " or "))
 }

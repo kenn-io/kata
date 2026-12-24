@@ -393,3 +393,32 @@ func TestBridgeErrorsKeepStableSafeEnvelopes(t *testing.T) {
 		})
 	}
 }
+
+func TestBridgePausedRunHeading(t *testing.T) {
+	clitest.ResetFlags(t)
+	for reason, want := range map[string]string{
+		"external_root_deleted": "Bridge paused: the tracker issue was not found or was deleted.",
+		"external_root_missing": "Bridge paused: the tracker issue was not found or was deleted.",
+		"connector_removed":     "Bridge paused.",
+	} {
+		cmd := newBridgeShowCmd()
+		var out strings.Builder
+		cmd.SetOut(&out)
+		run := generated.ExternalRootRunOut{Paused: true, Bridge: generated.ExternalRootBridgeOut{PausedReason: &reason}}
+		require.NoError(t, printBridgeRun(cmd, nil, run))
+		line, _, _ := strings.Cut(out.String(), "\n")
+		assert.Equal(t, want, line)
+	}
+}
+
+func TestBridgePausedRunAgentReason(t *testing.T) {
+	clitest.ResetFlags(t)
+	cli.Flags.Mode = cli.OutputAgent
+	cmd := newBridgeShowCmd()
+	var out strings.Builder
+	cmd.SetOut(&out)
+	reason := "external_root_deleted"
+	run := generated.ExternalRootRunOut{Paused: true, Bridge: generated.ExternalRootBridgeOut{PausedReason: &reason}}
+	require.NoError(t, printBridgeRun(cmd, nil, run))
+	assert.Contains(t, out.String(), "paused=true paused_reason=external_root_deleted")
+}

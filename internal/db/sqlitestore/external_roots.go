@@ -313,7 +313,7 @@ func (d *Store) CreateExternalRootBinding(
  WHERE connector_instance=? AND external_root_key=? ORDER BY id LIMIT 1`,
 			params.ConnectorInstance, params.ExternalRootKey).Scan(&historicalIssueID)
 		if historyErr == nil && historicalIssueID != issueID {
-			return db.ExternalRootBinding{}, db.Event{}, db.ErrExternalRootAlreadyBound
+			return db.ExternalRootBinding{}, db.Event{}, &db.ExternalRootHolderError{IssueID: historicalIssueID}
 		}
 		if historyErr != nil && !errors.Is(historyErr, sql.ErrNoRows) {
 			return db.ExternalRootBinding{}, db.Event{}, historyErr
@@ -321,7 +321,10 @@ func (d *Store) CreateExternalRootBinding(
 		existingMapping, mappingErr := importMappingBySource(
 			ctx, tx, params.ProjectID, "connector:"+params.ConnectorInstance, "issue", params.ExternalRootKey,
 		)
-		if mappingErr == nil && (existingMapping.IssueID == nil || *existingMapping.IssueID != issueID) {
+		if mappingErr == nil && existingMapping.IssueID != nil && *existingMapping.IssueID != issueID {
+			return db.ExternalRootBinding{}, db.Event{}, &db.ExternalRootHolderError{IssueID: *existingMapping.IssueID}
+		}
+		if mappingErr == nil && existingMapping.IssueID == nil {
 			return db.ExternalRootBinding{}, db.Event{}, db.ErrExternalRootAlreadyBound
 		}
 		if mappingErr != nil && !errors.Is(mappingErr, db.ErrNotFound) {
@@ -1322,7 +1325,8 @@ func (d *Store) ResumeExternalRootBinding(
 	params db.ExternalRootActionParams,
 ) (db.ExternalRootBinding, db.Event, error) {
 	return d.externalRootAction(ctx, params, "resumed", "issue.external_root_resumed", `
- enabled=1, paused_reason='', next_attempt_at=NULL, updated_at=?`)
+ enabled=1, paused_reason='', next_attempt_at=NULL, last_error='', last_error_at=NULL,
+ consecutive_failures=0, updated_at=?`)
 }
 
 func (d *Store) UnbindExternalRootBinding(

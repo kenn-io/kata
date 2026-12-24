@@ -90,7 +90,7 @@ func TestExternalRootHandlerErrorClassifiesExpectedConflicts(t *testing.T) {
 		{name: "issue already bound", err: db.ErrExternalRootIssueAlreadyBound, code: "external_root_conflict"},
 		{name: "root already bound", err: db.ErrExternalRootAlreadyBound, code: "external_root_conflict"},
 		{name: "issue sync owns content", err: db.ErrExternalRootIssueSyncConflict, code: "external_root_conflict"},
-		{name: "bridge worker is active", err: db.ErrExternalRootClaimActive, code: "external_root_conflict"},
+		{name: "bridge worker is active", err: db.ErrExternalRootClaimActive, code: "external_root_claim_active"},
 		{name: "connector identity changed", err: rootbridge.ErrConnectorIdentityChanged, code: "external_root_conflict"},
 		{name: "fields capability unavailable", err: rootbridge.ErrFieldSynchronizationUnavailable, code: "external_root_conflict"},
 		{name: "federated spoke is read only", err: db.ErrFederatedReadOnly, code: "federated_read_only"},
