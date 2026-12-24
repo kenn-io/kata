@@ -125,7 +125,7 @@ interval_seconds,last_cursor_at,created_at,updated_at
 		binding.ID, binding.ProjectID, binding.Provider, binding.SourceKey, binding.RemoteID,
 		binding.DisplayName, string(configJSON), pgReplayBoolInt(enabled), binding.IntervalSeconds,
 		binding.LastCursorAt, binding.CreatedAt, binding.UpdatedAt)
-	return pgReplayError(db.ImportKindIssueSyncBinding, err)
+	return pgReplayError(db.ImportKindIssueSyncBinding, issueSyncBindingInsertError(err, binding.SourceKey))
 }
 
 func pgReplayIssueSyncStatus(ctx context.Context, tx *sql.Tx, status *db.IssueSyncStatusExport, preserveClaim bool) error {
