@@ -93,6 +93,7 @@ func TestImportBeadsFromLiveBD(t *testing.T) {
 
 	show := realdaemon.FetchIssueViaHTTPWithComments(t, env, clitest.ResolvePIDViaHTTP(t, env.URL, dir), short)
 	assert.Contains(t, show.Issue.Body, "Imported from Beads")
+	assert.Equal(t, new("alice"), show.Issue.Owner)
 	assert.Contains(t, show.Issue.Body, "beads_id: b1")
 	assert.Contains(t, show.Issue.Body, "beads_external_dependency: external:other:api")
 	assert.Contains(t, show.Issue.Body, "beads_external_dependency: external:other:db")
