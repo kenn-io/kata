@@ -2234,8 +2234,10 @@ upgrade the selected daemon.
   refused.
 - A project has one binding per provider, so it can import GitHub issues and
   link to Todoist tasks, but it can't both import from and link to GitHub.
-- After renaming a linked GitHub repository, run `enable` again with the new
-  `--repo`. Link-only sync doesn't pick up the new name itself.
+- After renaming or transferring a GitHub repository with link-only sync, run
+  `kata sync github enable --repo <new-owner>/<new-repo> --link-only`. Until you
+  do, closes and reopens won't be sent. Pass `--host` and `--interval` again if
+  you set them.
 
 **Link.** Pass the task's ID in the tracker: an issue number for GitHub, a UUID
 for Notion, Linear, Plane, and Twenty, or a task ID for TickTick and Todoist.
