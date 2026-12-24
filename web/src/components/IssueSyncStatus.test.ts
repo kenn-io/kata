@@ -17,6 +17,7 @@ function daemon(fields: () => object) {
 afterEach(() => {
   cleanup()
   vi.restoreAllMocks()
+  vi.useRealTimers()
 })
 
 describe('IssueSyncStatus', () => {
@@ -40,6 +41,18 @@ describe('IssueSyncStatus', () => {
     await waitFor(() => expect(screen.queryByRole('button', { name: /sync failed/ })).toBeNull())
     expect(screen.queryByRole('dialog')).toBeNull()
     expect(fetch).toHaveBeenCalledTimes(1)
+  })
+
+  it('keeps the age of the last sync current while the panel stays open', async () => {
+    vi.useFakeTimers()
+    const lastSuccess = new Date(Date.now() - 5 * 60_000).toISOString()
+    setGeneratedFetch(daemon(() => ({ last_success_at: lastSuccess, last_error: lastError })))
+    render(IssueSyncStatus, { props })
+    await vi.advanceTimersByTimeAsync(0)
+    await fireEvent.click(screen.getByRole('button', { name: /GitHub sync failed/ }))
+    expect(screen.getByText('5m ago')).not.toBeNull()
+    await vi.advanceTimersByTimeAsync(60 * 60_000)
+    expect(screen.getByText('1h ago')).not.toBeNull()
   })
 
   it('says when the sync has never worked', async () => {
