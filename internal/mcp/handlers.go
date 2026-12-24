@@ -22,6 +22,7 @@ import (
 	"go.kenn.io/kata/internal/authorname"
 	"go.kenn.io/kata/internal/brief"
 	"go.kenn.io/kata/internal/commentref"
+	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/metadata"
 	"go.kenn.io/kata/internal/searchhint"
 	"go.kenn.io/kata/internal/shortid"
@@ -1013,7 +1014,7 @@ func (h toolHandlers) close(ctx context.Context, _ *sdkmcp.CallToolRequest, inpu
 	}
 	reason := generated.CloseActionRequestBodyReason(input.Reason)
 	if err := reason.Validate(); err != nil || reason == generated.CloseActionRequestBodyReasonEmpty {
-		return nil, MutationOutput{}, fmt.Errorf("reason must be one of done, wontfix, duplicate, superseded, or audit-no-change")
+		return nil, MutationOutput{}, errors.New(db.InvalidClosedReasonMessage)
 	}
 	if strings.TrimSpace(input.Message) == "" {
 		return nil, MutationOutput{}, errors.New("message must not be empty")
