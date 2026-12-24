@@ -1482,54 +1482,62 @@ func TestFederationStatusNoBindingsIsEmpty(t *testing.T) {
 }
 
 func TestFederationStatusHistoryStartsAt(t *testing.T) {
+	ctx := t.Context()
+	hub := testenv.New(t)
+	project, err := hub.DB.CreateProject(ctx, "spoke-project")
+	require.NoError(t, err)
+	initial, err := hub.DB.EnableProjectFederation(ctx, project.ID, "tester")
+	require.NoError(t, err)
+	refreshed, ok, err := hub.DB.RefreshProjectFederationBaseline(ctx, project.ID, "tester")
+	require.NoError(t, err)
+	require.True(t, ok)
+	events, err := hub.DB.EventsAfter(ctx, db.EventsAfterParams{ProjectID: project.ID, AfterID: initial.ReplayHorizonEventID - 1, ThroughID: refreshed.ReplayHorizonEventID, Limit: 2})
+	require.NoError(t, err)
+	require.Len(t, events, 2)
+	var status api.FederationStatusBody
+	daemontest.EnvGetJSON(t, hub, "/api/v1/federation/status", &status)
+	require.Len(t, status.Statuses, 1)
+	require.Nil(t, status.Statuses[0].HistoryStartsAt)
+
 	first := time.Date(2026, 1, 2, 12, 0, 0, 0, time.UTC)
 	next := first.AddDate(0, 1, 0)
 	for _, tc := range []struct {
-		name                           string
-		hub, beforePull, reset, second bool
-		want                           *time.Time
+		name                      string
+		beforePull, reset, second bool
+		want                      *time.Time
 	}{
 		{name: "late join", want: &first},
 		{name: "held both baselines", second: true, want: &first},
 		{name: "reset", reset: true, second: true, want: &next},
 		{name: "before first pull", beforePull: true},
-		{name: "hub", hub: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			env := testenv.New(t)
 			ctx := t.Context()
-			project, err := env.DB.CreateProject(ctx, "example")
-			require.NoError(t, err)
-			binding := db.FederationBinding{ProjectID: project.ID, Role: db.FederationRoleHub, HubProjectUID: project.UID, Enabled: true}
-			if !tc.hub {
-				binding.Role = db.FederationRoleSpoke
-				binding.HubURL = "http://127.0.0.1:7373"
-				binding.HubProjectID = 42
-			}
-			_, err = env.DB.UpsertFederationBinding(ctx, binding)
-			require.NoError(t, err)
-			insert := func(uid, kind string, at time.Time) {
+			spoke, _ := newSpokeProject(t, env)
+			insert := func(event db.RemoteEvent, at time.Time) {
 				t.Helper()
-				event := db.RemoteEvent{
-					EventUID: uid, OriginInstanceUID: "01HZNQ7VFPK1XGD8R5MABCD4EA",
-					ProjectUID: project.UID, ProjectName: project.Name,
-					Type: kind, Actor: "tester", Payload: jsontext.Value(`{}`),
-					HLCPhysicalMS: at.UnixMilli(), CreatedAt: at,
-				}
-				event.ContentHash, err = db.RemoteEventContentHash(event)
+				event.ProjectUID = spoke.UID
+				event.CreatedAt = at
+				hash, err := db.RemoteEventContentHash(event)
 				require.NoError(t, err)
-				_, err = env.DB.InsertRemoteEvents(ctx, project.ID, []db.RemoteEvent{event})
+				event.ContentHash = hash
+				_, err = env.DB.InsertRemoteEvents(ctx, spoke.ID, []db.RemoteEvent{event})
 				require.NoError(t, err)
 			}
 			if !tc.beforePull {
-				insert("01HZNQ7VFPK1XGD8R5MABCD4EB", "project.federation_enabled", first)
-				insert("01HZNQ7VFPK1XGD8R5MABCD4EC", "project.renamed", first.Add(-time.Hour))
+				insert(db.RemoteEventFromStored(events[0]), first)
+				insert(db.RemoteEvent{
+					EventUID: "01HZNQ7VFPK1XGD8R5MABCD4EC", OriginInstanceUID: events[0].OriginInstanceUID,
+					ProjectName: spoke.Name, Type: "project.renamed", Actor: "tester",
+					Payload: jsontext.Value(`{}`), HLCPhysicalMS: first.Add(-time.Hour).UnixMilli(),
+				}, first.Add(-time.Hour))
 			}
 			if tc.reset {
-				require.NoError(t, env.DB.ResetFederatedProject(ctx, project.ID, 20, 19))
+				require.NoError(t, env.DB.ResetFederatedProject(ctx, spoke.ID, 20, 19))
 			}
 			if tc.second {
-				insert("01HZNQ7VFPK1XGD8R5MABCD4ED", "project.federation_enabled", next)
+				insert(db.RemoteEventFromStored(events[1]), next)
 			}
 			var got api.FederationStatusBody
 			daemontest.EnvGetJSON(t, env, "/api/v1/federation/status", &got)
