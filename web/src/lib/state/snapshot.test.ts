@@ -237,10 +237,11 @@ describe('SnapshotController', () => {
     const intent = (search: string) => {
       const route = parseRoute(new URL(`https://daemon.example/kata${search}`))
       if (route.kind === 'route-error') throw new Error('expected a Kata route')
-      return snapshotIntentForRoute(route)
+      return snapshotRequestIntent(snapshotIntentForRoute(route))
     }
-    const board = intent(`?layout=board&issue=${uid}`)
-    const graph = intent(`?issue=${uid}&graph=1`)
+    const scope = '01J00000000000000000000009'
+    const board = intent(`?layout=board&scope=${scope}&issue=${uid}`)
+    const graph = intent(`?scope=${scope}&issue=${uid}&graph=1`)
 
     expect(selectsInSameList(board, graph)).toBe(true)
     expect(selectsInSameList(graph, board)).toBe(true)
@@ -249,6 +250,8 @@ describe('SnapshotController', () => {
     )
     expect(selectsInSameList(graph, intent(`?issue=${uid}&graph=1&label=bug`))).toBe(false)
     expect(selectsInSameList(board, intent(`?layout=board&issue=${uid}&label=bug`))).toBe(false)
+    expect(selectsInSameList(graph, intent(`?scope=${scope}&issue=${uid}&text=flash`))).toBe(false)
+    expect(selectsInSameList(board, intent(`?issue=${uid}&graph=1&status=open`))).toBe(false)
   })
 
   it('clears accepted authority before changing daemon ownership', async () => {

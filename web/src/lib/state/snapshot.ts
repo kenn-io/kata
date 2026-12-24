@@ -383,26 +383,41 @@ export function collectionIntentKey(intent: UISnapshotIntent): string {
 }
 
 // Reports whether the accepted task stays writable while the requested intent
-// loads. It does when the same task is selected and the graph is turned on or
-// off, whatever else that changes. Otherwise neither intent may have a graph,
-// which loads more than the list, and both must load the same list; the selected
-// task may differ.
+// loads. Both must be scoped and filtered to the same list; the selected task
+// may differ only while neither has a graph, which loads more than the list.
+// Turning the same task's graph on or off also allows what the board layout
+// changes about the request.
 export function selectsInSameList(
   accepted: UISnapshotIntent,
   requested: UISnapshotIntent,
 ): boolean {
-  if (
-    accepted.selectedIssueUID !== undefined &&
-    accepted.selectedIssueUID === requested.selectedIssueUID &&
-    accepted.includeGraph !== requested.includeGraph
-  ) {
-    return true
+  if (accepted.includeGraph === requested.includeGraph) {
+    return (
+      !accepted.includeGraph && collectionIntentKey(accepted) === collectionIntentKey(requested)
+    )
   }
-  return (
-    !accepted.includeGraph &&
-    !requested.includeGraph &&
-    collectionIntentKey(accepted) === collectionIntentKey(requested)
+  if (
+    accepted.selectedIssueUID === undefined ||
+    accepted.selectedIssueUID !== requested.selectedIssueUID
+  ) {
+    return false
+  }
+  // The board adds a closed limit and, with no status filter, loads every
+  // status. Its request also keeps the project that other layouts drop.
+  const board = [accepted, requested].some(
+    (intent) => intent.closedLimit !== undefined && intent.view !== 'logbook',
   )
+  const bothNameProject = Boolean(accepted.projectUID && requested.projectUID)
+  const key = (intent: UISnapshotIntent): string => {
+    const list: UISnapshotIntent = {
+      ...intent,
+      statuses: board && !intent.statuses.length ? ['all'] : intent.statuses,
+    }
+    delete list.closedLimit
+    if (!bothNameProject) delete list.projectUID
+    return collectionIntentKey(list)
+  }
+  return key(accepted) === key(requested)
 }
 
 type ReadUISnapshot = typeof readUISnapshot
