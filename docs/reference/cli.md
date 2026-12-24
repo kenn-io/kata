@@ -1793,7 +1793,11 @@ Starting a recurrence rewrites the issue's `scheduled_on` to the first
 occurrence, so a future date takes the issue out of `ready` until then. The
 command prints the issue's `scheduled_on` and `timezone` along with the rule as
 it now stands. The recurrence template copies the issue's title, body, priority,
-and labels, and never its owner or metadata. The issue keeps its `work.attention`
+labels, and checklist, with every checklist item unticked, and never its owner or
+other metadata. Later edits to an issue's checklist don't change the template. To
+change the template's checklist, open the repeating-tasks count in the web UI's
+project header, then **Edit > More options > Metadata**.
+The issue keeps its `work.attention`
 and `work.pr_state` even when Kata no longer accepts those values. New occurrences
 omit unsupported values for these keys, but the template keeps them.
 If the issue already belongs to a
