@@ -132,9 +132,17 @@ func (r *publishRun) read(ctx context.Context, identity db.IssuePublicationRemot
 	}
 	remote, err := session.ReadCreated(ctx, identity)
 	if err != nil {
-		return remote, r.failure(ctx, publicationValidationCode(err, "remote_read_failed"), pending)
+		return remote, r.failure(ctx, publicationValidationCode(err, r.readFailureCode()), pending)
 	}
 	return remote, nil
+}
+
+// readFailureCode keeps publication wording out of link errors.
+func (r *publishRun) readFailureCode() string {
+	if r.request.Link {
+		return "remote_read_failed"
+	}
+	return "publication_recovery_read_failed"
 }
 
 // cleanup bounds a write that must finish even though the caller went away.

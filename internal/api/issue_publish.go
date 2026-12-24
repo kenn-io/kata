@@ -50,5 +50,6 @@ type IssueStatusLinkRequest struct {
 type IssueStatusLinkBody struct {
 	IssueRef string `json:"issue_ref" minLength:"1"`
 	Actor    string `json:"actor,omitempty"`
-	RemoteID string `json:"remote_id,omitempty"`
+	// RemoteID is a pointer so unlink can refuse an explicitly empty value.
+	RemoteID *string `json:"remote_id,omitempty"`
 }

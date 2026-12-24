@@ -2196,7 +2196,9 @@ identity. Neither exposes issue content.
    with the confirmed remote identity. GitHub takes an issue number; Notion,
    Linear, Plane, and Twenty take UUIDs; TickTick and Todoist take task IDs.
    Kata verifies the object belongs to the same bound source and never creates
-   an object during adoption.
+   an object during adoption. It refuses an ID in the wrong form and says which
+   ID the provider takes; a failed read of a well-formed ID returns
+   `publication_recovery_read_failed`.
 3. Only after confirming no remote object exists, use `--resolve-not-created`
    with the exact pending `--attempt` and a nonempty inspection `--message`.
    This records an audit event and clears the attempt. It does not publish;

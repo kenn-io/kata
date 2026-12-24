@@ -159,7 +159,7 @@ func (s *twentyPublishSession) ReadCreated(ctx context.Context, identity db.Issu
 	var zero db.IssuePublicationRemote
 	id, err := CanonicalID(strings.TrimPrefix(identity.ExternalID, "task:"))
 	if err != nil {
-		return zero, fmt.Errorf("twenty adoption requires a task UUID")
+		return zero, issuesync.NewPublicationValidationError(issuesync.PublicationAdoptionIDInvalid)
 	}
 	obs, err := s.session.ReadStatus(ctx, s.config, id)
 	if err != nil {

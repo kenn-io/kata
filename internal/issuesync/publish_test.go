@@ -103,8 +103,12 @@ func TestPublishRetainsPartialIdentityForRecovery(t *testing.T) {
 					return db.IssuePublicationRemote{}, errors.New("404 secret")
 				}
 				_, err = p.Publish(t.Context(), req)
-				require.ErrorContains(t, err, "remote_read_failed")
+				require.ErrorContains(t, err, "publication_recovery_read_failed")
 				require.NotContains(t, err.Error(), "secret")
+				adopt := req
+				adopt.Adopt = "page:remote"
+				_, err = p.Publish(t.Context(), adopt)
+				require.ErrorContains(t, err, "publication_recovery_read_failed")
 				saved, err := s.PendingIssuePublication(t.Context(), b.ProjectID)
 				require.NoError(t, err)
 				require.Equal(t, pending.AttemptUID, saved.AttemptUID)
@@ -366,7 +370,9 @@ func TestLinkReadsWithoutCreatingAndReleasesAfterFailure(t *testing.T) {
 	p := NewPublisher(PublisherConfig{Store: s, Adapter: f})
 	req := PublishRequest{ProjectID: b.ProjectID, IssueID: i.ID, Provider: "notion", Actor: "worker", Link: true, Adopt: "remote"}
 	_, err = p.Publish(ctx, req)
-	require.Error(t, err)
+	require.ErrorContains(t, err, "remote_read_failed")
+	require.NotContains(t, err.Error(), "publication")
+	require.NotContains(t, err.Error(), "recovery")
 	f.read = nil
 	for _, want := range []string{"linked", "already_linked"} {
 		result, err := p.Publish(ctx, req)

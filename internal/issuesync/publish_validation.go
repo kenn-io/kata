@@ -17,6 +17,8 @@ const (
 	PublicationTwentyRequiredField PublicationValidation = "publication_twenty_required_field"
 	// PublicationGitHubAdoptionInvalid means GitHub needs a repository issue number.
 	PublicationGitHubAdoptionInvalid PublicationValidation = "publication_github_adoption_invalid"
+	// PublicationAdoptionIDInvalid means the provider needs a different form of task ID.
+	PublicationAdoptionIDInvalid PublicationValidation = "publication_adoption_id_invalid"
 	// PublicationContentInvalid means content requires valid UTF-8, no NULs, and bounded title and body.
 	PublicationContentInvalid PublicationValidation = "publication_content_invalid"
 	// PublicationDestinationUnavailable means the destination is unavailable or mismatched.
@@ -59,8 +61,8 @@ func publicationValidationDetails(code, provider string) (message, hint string, 
 		return "Invalid sync settings.", "Check the daemon provider origin and credential account, then run sync enable with valid source and status settings and retry.", true
 	case PublicationTwentyRequiredField:
 		return "Twenty requires an additional task field before publication.", "Make the additional required task field optional or give it a default in Twenty, then retry.", true
-	case PublicationGitHubAdoptionInvalid:
-		return "GitHub requires a repository issue number.", "Use the issue number from the bound repository, then retry.", true
+	case PublicationGitHubAdoptionInvalid, PublicationAdoptionIDInvalid:
+		return adoptionIDDetails(PublicationValidation(code), provider)
 	case PublicationContentInvalid:
 		message = "Publication content is invalid or exceeds its limits."
 		switch provider {
@@ -87,6 +89,27 @@ func publicationValidationDetails(code, provider string) (message, hint string, 
 		return "The destination’s fields or statuses don’t match your sync settings.", "Restore the destination's required fields and statuses or re-enable sync with current field and status mappings, then retry.", true
 	default:
 		return "", "", false
+	}
+}
+
+// adoptionIDDetails names the ID a provider takes for an existing task.
+func adoptionIDDetails(code PublicationValidation, provider string) (message, hint string, ok bool) {
+	if code == PublicationGitHubAdoptionInvalid {
+		provider = "github"
+	}
+	switch provider {
+	case "github":
+		return "GitHub requires a repository issue number.", "Use the issue number from the bound repository, then retry.", true
+	case "linear":
+		return "Linear requires an issue UUID.", "Use the UUID of an issue in the bound team, then retry.", true
+	case "notion":
+		return "Notion requires a page ID.", "Use the ID of a page in the bound data source, then retry.", true
+	case "plane":
+		return "Plane requires a work item UUID.", "Use the UUID of a work item in the bound project, then retry.", true
+	case "twenty":
+		return "Twenty requires a task UUID.", "Use the UUID of a task in the bound workspace, then retry.", true
+	default:
+		return "The task ID is invalid.", "Use the provider's ID for the task, then retry.", true
 	}
 }
 

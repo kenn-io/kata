@@ -29,15 +29,30 @@ func registerIssuePublishHandlers(humaAPI huma.API, cfg httpd.Config) {
 	for _, op := range []string{"link", "unlink"} {
 		huma.Register(humaAPI, huma.Operation{OperationID: op + "IssueStatus", Method: "POST", Path: "/api/v1/projects/{project_id}/issue-sync/{provider}/" + op}, func(ctx context.Context, in *api.IssueStatusLinkRequest) (*api.PublishIssueResponse, error) {
 			body := api.PublishIssueRequestBody{IssueRef: in.Body.IssueRef, Actor: in.Body.Actor}
-			if (op == "link") != (strings.TrimSpace(in.Body.RemoteID) != "") {
-				return nil, api.NewError(http.StatusBadRequest, "validation", "link requires remote_id; unlink does not accept it.", "", nil)
+			if err := validateStatusLink(op, in.Provider, in.Body.RemoteID); err != nil {
+				return nil, err
 			}
 			if op == "link" {
-				body.Adopt = &in.Body.RemoteID
+				body.Adopt = in.Body.RemoteID
 			}
 			return publishIssue(ctx, cfg, &api.PublishIssueRequest{ProjectID: in.ProjectID, Provider: in.Provider, Body: body}, op)
 		})
 	}
+}
+
+// validateStatusLink rejects link and unlink requests that could never succeed.
+// An unlink may not send remote_id at all, even an empty one.
+func validateStatusLink(op, provider string, remoteID *string) error {
+	message := ""
+	switch {
+	case strings.EqualFold(strings.TrimSpace(provider), "gitlab"):
+		message = "GitLab has no links."
+	case (op == "link") != (remoteID != nil), remoteID != nil && strings.TrimSpace(*remoteID) == "":
+		message = "link requires remote_id; unlink does not accept it."
+	default:
+		return nil
+	}
+	return api.NewError(http.StatusBadRequest, "validation", message, "", nil)
 }
 
 func publishIssue(ctx context.Context, cfg httpd.Config, in *api.PublishIssueRequest, op string) (*api.PublishIssueResponse, error) {

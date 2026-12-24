@@ -1922,10 +1922,16 @@ Content-Type: application/json
 {"issue_ref": "abc4", "actor": "agent"}
 ```
 
-`link` requires `remote_id`, and `unlink` refuses it. Both return `provider`,
-`issue_uid`, `issue_ref`, `source_key`, `external_id`, and a `result` of
-`linked`, `already_linked`, or `unlinked`. A refused link, such as one where the
-two statuses differ, returns HTTP `400` with code `validation` and changes
-nothing. A sync in progress returns HTTP `409` with code
-`issue_sync_already_running`. For the rules on what can be linked, see
+`link` requires `remote_id`, and `unlink` refuses it, even when empty. Both
+return `provider`, `issue_uid`, `issue_ref`, `source_key`, `external_id`, and a
+`result` of `linked`, `already_linked`, or `unlinked`. A refused link, such as
+one where the two statuses differ, returns HTTP `400` with code `validation` and
+changes nothing. A sync in progress returns HTTP `409` with code
+`issue_sync_already_running`.
+
+GitLab has no links, so both endpoints return HTTP `400` with code `validation`.
+A malformed ID returns HTTP `400` with `publication_github_adoption_invalid` for
+GitHub, or `publication_adoption_id_invalid` for Notion, Linear, Plane, and
+Twenty. A task Kata can't read returns HTTP `409` with `remote_read_failed`. For
+the rules on what can be linked, see
 [Link an existing task](cli.md#link-an-existing-task).

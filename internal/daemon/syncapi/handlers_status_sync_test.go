@@ -3,6 +3,7 @@ package syncapi_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -12,6 +13,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/daemon/daemontest"
 	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
@@ -19,7 +21,9 @@ import (
 	"go.kenn.io/kata/internal/githubsync"
 	"go.kenn.io/kata/internal/linearsync"
 	"go.kenn.io/kata/internal/notionsync"
+	"go.kenn.io/kata/internal/planesync"
 	"go.kenn.io/kata/internal/tickticksync"
+	"go.kenn.io/kata/internal/twentysync"
 )
 
 func TestGitHubStatusSyncEnablePreservesMode(t *testing.T) {
@@ -247,6 +251,81 @@ func TestNotionLinkOnlyEnable(t *testing.T) {
 		delete(body, "link_only")
 	}
 }
+
+func TestIssueStatusLinkRequestRejections(t *testing.T) {
+	d := daemontest.OpenTestDB(t)
+	server := daemontest.StartTestServer(t, httpd.Config{DB: d.Db})
+	p, err := d.Db.CreateProject(t.Context(), "example-project")
+	require.NoError(t, err)
+	for _, remoteID := range []string{"", " "} {
+		resp, raw := daemontest.PostJSON(t, server, issueSyncEndpoint(p.ID, "github", "unlink"), map[string]any{"actor": "worker", "issue_ref": "abc4", "remote_id": remoteID})
+		daemontest.AssertAPIError(t, resp.StatusCode, raw, http.StatusBadRequest, "validation")
+		require.Contains(t, string(raw), "unlink does not accept it")
+	}
+	for op, body := range map[string]map[string]any{
+		"link":   {"actor": "worker", "issue_ref": "abc4", "remote_id": "7"},
+		"unlink": {"actor": "worker", "issue_ref": "abc4"},
+	} {
+		resp, raw := daemontest.PostJSON(t, server, issueSyncEndpoint(p.ID, "gitlab", op), body)
+		daemontest.AssertAPIError(t, resp.StatusCode, raw, http.StatusBadRequest, "validation")
+		require.Contains(t, string(raw), "GitLab has no links")
+	}
+}
+
+// Fake fetchers enable each binding; real clients then open publish sessions,
+// which refuse a malformed ID before any request.
+func TestIssueStatusLinkMalformedID(t *testing.T) {
+	d := daemontest.OpenTestDB(t)
+	linear := newLifecycleLinearFetcher()
+	linear.states = []linearsync.State{{ID: linearStateID, Type: "unstarted"}, {ID: linearItemID, Type: "completed"}}
+	enabler := daemontest.StartTestServer(t, httpd.Config{DB: d.Db, LinearSyncFetcher: linear, PlaneSyncFetcher: newStatusLifecyclePlaneFetcher(), TwentySyncFetcher: newLifecycleTwentyFetcher()})
+	token := func(string) (string, bool) { return "example-key", true }
+	offline := roundTripFunc(func(*http.Request) (*http.Response, error) { return nil, errors.New("no requests expected") })
+	notion := newNotionLifecycleHarness(t, nil)
+	notion.fetcher.source.Properties[1].Options = append(notion.fetcher.source.Properties[1].Options, notionsync.Option{ID: "todo", Name: "Ready"})
+	notion.fetcher.source.Properties[1].Groups = []notionsync.Group{{ID: "complete", Name: "Complete", OptionIDs: []string{"done", "closed"}}, {ID: "todo-group", Name: "To-do", OptionIDs: []string{"todo"}}}
+	notion.enable(t, map[string]any{"link_only": true, "config": map[string]any{"data_source_id": notionSourceID, "closed_status": "Closed"}}, 200)
+	reject := func(store db.Storage, projectID int64, provider, message string, cfg httpd.Config) {
+		t.Helper()
+		cfg.DB = store
+		server := daemontest.StartTestServer(t, cfg)
+		issue, _, err := store.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: projectID, Title: "Local", Author: "worker"})
+		require.NoError(t, err)
+		resp, raw := daemontest.PostJSON(t, server, issueSyncEndpoint(projectID, provider, "link"), map[string]any{"actor": "worker", "issue_ref": issue.ShortID, "remote_id": "not-a-uuid"})
+		daemontest.AssertAPIError(t, resp.StatusCode, raw, http.StatusBadRequest, "publication_adoption_id_invalid")
+		require.Contains(t, string(raw), message)
+	}
+	reject(notion.store, notion.project.ID, "notion", "Notion requires a page ID.", httpd.Config{NotionSyncFetcher: notionsync.NewClient(notionsync.ClientConfig{LookupEnv: token, Transport: offline})})
+	for provider, tc := range map[string]struct {
+		body    map[string]any
+		message string
+	}{
+		"linear": {linearEnableBody(), "Linear requires an issue UUID."},
+		"plane":  {planeEnableBody(), "Plane requires a work item UUID."},
+		"twenty": {map[string]any{}, "Twenty requires a task UUID."},
+	} {
+		project, err := d.Db.CreateProject(t.Context(), "tasks-"+provider)
+		require.NoError(t, err)
+		tc.body["link_only"] = true
+		resp, raw := daemontest.PostJSON(t, enabler, issueSyncEndpoint(project.ID, provider, "enable"), tc.body)
+		require.Equal(t, http.StatusOK, resp.StatusCode, string(raw))
+		binding, err := d.Db.IssueSyncBindingByProjectProvider(t.Context(), project.ID, provider)
+		require.NoError(t, err)
+		var source struct {
+			APIOrigin string `json:"api_origin"`
+		}
+		decodeJSON(t, binding.Config, &source)
+		reject(d.Db, project.ID, provider, tc.message, httpd.Config{
+			LinearSyncFetcher: linearsync.NewClient(linearsync.ClientConfig{LookupEnv: token, Transport: offline}),
+			PlaneSyncFetcher:  planesync.NewClient(planesync.ClientConfig{Daemon: config.PlaneSyncConfig{APIOrigin: source.APIOrigin}, LookupEnv: token, Transport: offline}),
+			TwentySyncFetcher: twentysync.NewClient(twentysync.ClientConfig{Daemon: config.TwentySyncConfig{APIOrigin: source.APIOrigin}, LookupEnv: token, Transport: offline}),
+		})
+	}
+}
+
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
 
 type linkTransport struct{}
 
