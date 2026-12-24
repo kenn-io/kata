@@ -724,7 +724,7 @@ func projectsAttachCmd() *cobra.Command {
 				return err
 			}
 			if !held || holder.ID != project.ID {
-				if err := refuseOtherWorkspaceBinding(disc, project.Name, holder.Name); err != nil {
+				if err := refuseOtherWorkspaceBinding(start, disc, project.Name, holder.Name); err != nil {
 					return err
 				}
 			}
@@ -786,7 +786,7 @@ func projectsAttachCmd() *cobra.Command {
 // project: the alias would win during resolve, and the next command would
 // rewrite the file. holder is the other project that holds the alias, if any:
 // init then has to move it too.
-func refuseOtherWorkspaceBinding(disc config.DiscoveredPaths, name, holder string) error {
+func refuseOtherWorkspaceBinding(start string, disc config.DiscoveredPaths, name, holder string) error {
 	if disc.WorkspaceRoot == "" {
 		return nil
 	}
@@ -809,10 +809,13 @@ func refuseOtherWorkspaceBinding(disc config.DiscoveredPaths, name, holder strin
 			message += fmt.Sprintf(", and its alias belongs to project %q", holder)
 		}
 	}
+	// The hint names the caller's folder, not the one with the binding: a
+	// .kata.local.toml in between can select another daemon. init finds the
+	// enclosing binding from there, but refuses it with --workspace.
 	return &cli.Error{
 		Message: message,
-		Hint: fmt.Sprintf(`to switch, run "kata init" in %q with %s and --project set to %q, and keep your other options`,
-			disc.WorkspaceRoot, flags, name),
+		Hint: fmt.Sprintf(`to switch on the same daemon, run "kata init" from %q with %s and --project set to %q; leave out --workspace and keep your other options`,
+			start, flags, name),
 		Kind:     cli.KindConflict,
 		Code:     "project_binding_conflict",
 		ExitCode: cli.ExitConflict,
