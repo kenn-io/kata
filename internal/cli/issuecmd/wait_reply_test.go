@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/require"
@@ -19,20 +20,24 @@ import (
 )
 
 func TestWaitReplyDiscoveryTimeoutUsesWaitDeadline(t *testing.T) {
-	stdout, err := runWaitReplyDiscoveryUntilContextDone(t, time.Second, 0)
-	_ = clitest.RequireCLIError(t, err, ExitWaitTimeout)
+	synctest.Test(t, func(t *testing.T) {
+		stdout, err := runWaitReplyDiscoveryUntilContextDone(t, time.Second, 0)
+		_ = clitest.RequireCLIError(t, err, ExitWaitTimeout)
 
-	result := parseWaitJSON(t, stdout)
-	require.True(t, result.TimedOut)
-	require.Equal(t, []string{"example-project#abcd"}, result.Pending)
+		result := parseWaitJSON(t, stdout)
+		require.True(t, result.TimedOut)
+		require.Equal(t, []string{"example-project#abcd"}, result.Pending)
+	})
 }
 
 func TestWaitReplyDiscoveryParentDeadlineIsNotWaitTimeout(t *testing.T) {
-	_, err := runWaitReplyDiscoveryUntilContextDone(t, 4*time.Second, 2*time.Second)
-	require.Error(t, err)
-	if cliErr, ok := errors.AsType[*cli.Error](err); ok {
-		require.NotEqual(t, ExitWaitTimeout, cliErr.ExitCode)
-	}
+	synctest.Test(t, func(t *testing.T) {
+		_, err := runWaitReplyDiscoveryUntilContextDone(t, 4*time.Second, 2*time.Second)
+		require.Error(t, err)
+		if cliErr, ok := errors.AsType[*cli.Error](err); ok {
+			require.NotEqual(t, ExitWaitTimeout, cliErr.ExitCode)
+		}
+	})
 }
 
 func runWaitReplyDiscoveryUntilContextDone(t *testing.T, waitTimeout, parentTimeout time.Duration) (string, error) {
