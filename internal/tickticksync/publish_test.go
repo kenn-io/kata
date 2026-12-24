@@ -5,6 +5,7 @@ import (
 	"encoding/json/v2"
 	"errors"
 	"net/http"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -67,7 +68,7 @@ func TestPublishTickTickContentAndRecovery(t *testing.T) {
 	}
 }
 func TestPublishTickTickOneSendAndProjectPolicy(t *testing.T) {
-	for _, scenario := range []string{"NOTE", "comment", "wrong_project", "drop", "503", "empty", "malformed", "redirect", "closed_task", "incomplete", "admission", "oversize"} {
+	for _, scenario := range []string{"NOTE", "comment", "wrong_project", "drop", "400", "409", "503", "empty", "malformed", "redirect", "closed_task", "incomplete", "admission", "oversize"} {
 		t.Run(scenario, func(t *testing.T) {
 			creates := 0
 			c, _ := testClient(t, func(r *http.Request) (*http.Response, error) {
@@ -88,8 +89,10 @@ func TestPublishTickTickOneSendAndProjectPolicy(t *testing.T) {
 				switch scenario {
 				case "drop":
 					return nil, errors.New("lost response")
-				case "503":
-					return reply(503, "secret body"), nil
+				case "400", "409", "503":
+					status, err := strconv.Atoi(scenario)
+					require.NoError(t, err)
+					return reply(status, "secret body"), nil
 				case "empty":
 					return reply(201, ""), nil
 				case "malformed":
@@ -136,7 +139,9 @@ func TestPublishTickTickOneSendAndProjectPolicy(t *testing.T) {
 				return
 			}
 			require.Error(t, err)
-			if scenario == "503" {
+			_, definitive := errors.AsType[*issuesync.DefinitiveCreateError](err)
+			require.Equal(t, scenario == "400", definitive, "only a proven rejection may allow another create")
+			if scenario == "400" || scenario == "503" {
 				require.NotContains(t, err.Error(), "secret")
 			}
 			if scenario == "admission" {

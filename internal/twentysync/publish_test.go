@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"sync/atomic"
 	"testing"
 
@@ -21,7 +22,7 @@ func TestPublishTwenty(t *testing.T) {
 		w.WriteHeader(http.StatusBadGateway)
 	}))
 	defer destination.Close()
-	for _, scenario := range []string{"success", "empty_body", "optional_custom", "required_custom", "schema", "drop", "503", "malformed", "empty_response", "redirect", "read_failure", "closed", "admission"} {
+	for _, scenario := range []string{"success", "empty_body", "optional_custom", "required_custom", "schema", "drop", "400", "401", "403", "503", "malformed", "empty_response", "redirect", "read_failure", "closed", "admission"} {
 		t.Run(scenario, func(t *testing.T) {
 			creates, admissions := 0, 0
 			client, c, _ := testClient(t, func(w http.ResponseWriter, r *http.Request) {
@@ -63,8 +64,10 @@ func TestPublishTwenty(t *testing.T) {
 						require.NoError(t, err)
 						_ = conn.Close()
 						return
-					case "503":
-						w.WriteHeader(503)
+					case "400", "401", "403", "503":
+						status, err := strconv.Atoi(scenario)
+						require.NoError(t, err)
+						w.WriteHeader(status)
 						_, _ = w.Write([]byte("secret diagnostic"))
 						return
 					case "malformed":
@@ -128,6 +131,9 @@ func TestPublishTwenty(t *testing.T) {
 				require.Equal(t, remote.ExternalID, adopted.ExternalID)
 			} else {
 				require.Error(t, err)
+				// Twenty can answer 400 and 403 after it created the task.
+				_, definitive := errors.AsType[*issuesync.DefinitiveCreateError](err)
+				require.Equal(t, scenario == "401", definitive, "only a proven rejection may allow another create")
 				if scenario == "503" {
 					require.NotContains(t, err.Error(), "secret")
 				}

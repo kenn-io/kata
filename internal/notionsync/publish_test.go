@@ -5,6 +5,7 @@ import (
 	"encoding/json/v2"
 	"errors"
 	"net/http"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -107,7 +108,7 @@ func TestPublishNotionOneSendAndSourceFences(t *testing.T) {
 	})
 	_, err := NewAdapter(nil, c).OpenPublish(t.Context(), db.IssueSyncBinding{Provider: "notion", Config: []byte(`{}`)})
 	require.Equal(t, issuesync.NewPublicationValidationError(issuesync.PublicationBindingInvalid), err)
-	for _, scenario := range []string{"drop", "503", "malformed", "async", "redirect", "wrong_parent", "incomplete", "title_removed", "admission", "oversize", "no_open"} {
+	for _, scenario := range []string{"drop", "400", "409", "503", "malformed", "async", "redirect", "wrong_parent", "incomplete", "title_removed", "admission", "oversize", "no_open"} {
 		t.Run(scenario, func(t *testing.T) {
 			creates, admissions := 0, 0
 			c, _ := testClient(t, func(r *http.Request) (*http.Response, error) {
@@ -126,8 +127,10 @@ func TestPublishNotionOneSendAndSourceFences(t *testing.T) {
 					switch scenario {
 					case "drop":
 						return nil, errors.New("connection lost")
-					case "503":
-						return response(503, `{"message":"secret"}`), nil
+					case "400", "409", "503":
+						status, err := strconv.Atoi(scenario)
+						require.NoError(t, err)
+						return response(status, `{"message":"secret"}`), nil
 					case "malformed":
 						return response(200, `{"id":`), nil
 					case "async":
@@ -183,7 +186,9 @@ func TestPublishNotionOneSendAndSourceFences(t *testing.T) {
 				return
 			}
 			require.Error(t, err)
-			if scenario == "503" {
+			_, definitive := errors.AsType[*issuesync.DefinitiveCreateError](err)
+			require.Equal(t, scenario == "400", definitive, "only a proven rejection may allow another create")
+			if scenario == "400" || scenario == "503" {
 				require.NotContains(t, err.Error(), "secret")
 			}
 			if scenario == "admission" {

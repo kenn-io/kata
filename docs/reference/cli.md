@@ -2405,6 +2405,16 @@ checks cover all seven providers. Correct the reported setting or content and
 publish again. Provider response diagnostics remain private; an unclassified
 setup or preflight failure reports a generic binding/access hint.
 
+A provider can also refuse the create itself, for example because the body is
+over its limit. When the answer proves that nothing was created, Kata clears the
+attempt and names the reason: `publication_rejected`,
+`publication_write_permission_required`, or
+`publication_destination_unavailable`. Correct the cause and publish again; no
+recovery is needed. The proof is HTTP 400, 401, 403, 404, 410, 413, or 422, with
+two exceptions. Twenty can answer most of these after it has created the task,
+so only 401 and 413 count there. Linear must also report that it never ran the
+request. Every other failure is an uncertain result.
+
 #### Recover an uncertain result
 
 Kata records an attempt before sending a create. Once dispatch begins, it never

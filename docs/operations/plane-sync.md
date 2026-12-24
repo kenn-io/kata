@@ -1,7 +1,7 @@
 ---
 title: Plane sync
 description: Mirror a Plane project into native Kata issues with daemon-owned API credentials and optional two-way status sync.
-last_edited: 2026-12-23
+last_edited: 2026-12-24
 ---
 
 # Plane sync
@@ -28,7 +28,7 @@ updates the same Kata issue UID, with the existing source formatting and
 source-newer rules. The first newer Plane version can replace local edits unless a sync has already read the issue unchanged; see the [recovery exception](../reference/cli.md#publish-a-native-issue). Publishing preserves
 the binding's one-way or two-way status setting and adds no second binding.
 
-The daemon API key needs work-item create access to the bound project. Publishing selects an open workflow state and sends the Markdown body as escaped readable HTML; it does not execute embedded HTML.
+The daemon API key needs work-item create access to the bound project. Publishing selects an open workflow state and sends the Markdown body as escaped readable HTML; it does not execute embedded HTML. Text in angle brackets, such as `<ref>`, `Vec<String>`, or an HTML tag, appears in Plane as you wrote it. When a later import updates the Kata body, that text reads the same but is stored in escaped form, such as `&lt;ref&gt;`.
 
 If the result is uncertain, inspect the pending attempt in `status` and inspect
 Plane before acting. To attach a confirmed object without creating another,

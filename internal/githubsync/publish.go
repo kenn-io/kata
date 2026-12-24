@@ -2,10 +2,8 @@ package githubsync
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"net/http"
-	"slices"
 	"strconv"
 	"strings"
 	"unicode/utf8"
@@ -76,14 +74,7 @@ func (s *githubPublishSession) Create(ctx context.Context, issue db.Issue, admit
 	}
 	var wire statusIssue
 	if err := s.session.statusRequest(ctx, http.MethodPost, repositoryEndpoint(s.session.binding)+"/issues", body, &wire, func() error { return admit(ctx) }); err != nil {
-		if status, ok := errors.AsType[*issuesync.StatusError](err); ok && !status.Ambiguous && slices.Contains([]int{400, 401, 403, 404, 410, 422}, status.HTTPStatus) {
-			reason := issuesync.PublicationDestinationUnavailable
-			if status.HTTPStatus == 401 || status.HTTPStatus == 403 {
-				reason = issuesync.PublicationWritePermissionRequired
-			}
-			return zero, &issuesync.DefinitiveCreateError{Cause: issuesync.NewPublicationValidationError(reason)}
-		}
-		return zero, err
+		return zero, issuesync.RejectedCreate(err)
 	}
 	return s.observation(wire, wire.ID, wire.Number)
 }
