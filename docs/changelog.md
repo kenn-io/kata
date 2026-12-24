@@ -9,6 +9,10 @@ All notable changes to kata, grouped by release. Versioned releases start with
 
 ## Unreleased
 
+- Read an issue's brief even when its `context.paths` or `context.urls` isn't a
+  list of strings. `kata brief` and the MCP `kata_brief` tool used to fail; they
+  now leave out that list and show a warning naming the key. See
+  [Reading lists](reference/metadata.md#reading-lists).
 - Keep creating, commenting on, and completing tasks in the browser while
   Kata reloads the current list during a sync.
 - Trust "No open blockers remain." in your inbox. When a blocker is added or
@@ -87,7 +91,7 @@ All notable changes to kata, grouped by release. Versioned releases start with
   correct a project you already imported. See
   [Migrating from Beads](guide/migrating-from-beads.md#re-running-is-safe).
 - Keep blocked work out of `kata ready` when you import from Beads again. A new
-  or updated issue now gets its new blocking dependencies even if the blocker
+  or updated issue gets its new local blocking dependencies even if the blocker
   hasn't changed. This also brings back such a link you removed in Kata. If you
   add only a blocking dependency in Beads and both issues are open in Kata, it
   warns that the dependency is missing and prints the command to add it.

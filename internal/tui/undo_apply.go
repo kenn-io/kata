@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"reflect"
 	"slices"
+	"strings"
 	"time"
 
 	"go.kenn.io/kata/internal/api"
@@ -263,7 +264,7 @@ func (c *undoClient) undo(ctx context.Context, entry undoEntry, opts undoOptions
 			}
 		}
 		if !found && !replaced {
-			if entry.link.Type == "parent" && detail.Parent != nil {
+			if entry.link.Type == "parent" && parentUID(detail.Parent) != entry.priorParent {
 				out.conflict = "issue parent changed since the action"
 			} else {
 				out.already = true
@@ -277,6 +278,26 @@ func (c *undoClient) undo(ctx context.Context, entry undoEntry, opts undoOptions
 		if current.Revision != entry.revision {
 			out.conflict = "issue changed since the action"
 			return out
+		}
+		if entry.priorParent != "" {
+			out.resp, out.err = c.KataAPI.AddLink(ctx, entry.projectID, entry.uid,
+				LinkBody{Type: "parent", ToRef: entry.priorParent, Replace: true, IfMatchRevision: entry.revision}, entry.actor)
+			if isRevisionConflict(out.err) {
+				out.err = nil
+				out.conflict = "issue changed since the action"
+				return out
+			}
+			if isLinkTargetGone(out.err) {
+				out.err = nil
+				out.conflict = "previous parent is no longer available"
+				return out
+			}
+			if isParentCycle(out.err) {
+				out.err = nil
+				out.conflict = "previous parent is now below this issue"
+				return out
+			}
+			break
 		}
 		remover, ok := c.KataAPI.(interface {
 			RemoveLink(context.Context, int64, string, int64, string) (*MutationResp, error)
@@ -351,7 +372,7 @@ func (c *undoClient) restoredAfterNoop(ctx context.Context, entry undoEntry) (bo
 				return false, nil
 			}
 		}
-		return entry.link != nil && (entry.link.Type != "parent" || detail.Parent == nil), nil
+		return entry.link != nil && (entry.link.Type != "parent" || parentUID(detail.Parent) == entry.priorParent), nil
 	}
 	return false, fmt.Errorf("unsupported undo action %q", entry.kind)
 }
@@ -365,6 +386,21 @@ func ambiguousWriteError(err error) bool {
 		return false
 	}
 	return err != nil
+}
+
+// isLinkTargetGone reports a link refused because its target was deleted or
+// its project archived.
+func isLinkTargetGone(err error) bool {
+	apiErr, ok := errors.AsType[*APIError](err)
+	// A mounted daemon answers a missing target with the generic not_found.
+	return ok && (apiErr.Code == "issue_not_found" || apiErr.Code == "not_found" || apiErr.Code == "link_target_archived")
+}
+
+// isParentCycle reports a parent link refused because the target is now a
+// descendant. The daemon codes it only as a validation error.
+func isParentCycle(err error) bool {
+	apiErr, ok := errors.AsType[*APIError](err)
+	return ok && apiErr.Code == "validation" && strings.Contains(apiErr.Message, "would create a parent cycle")
 }
 
 var dateKeys = []string{api.MetadataKeyScheduledOn, api.MetadataKeyDeadlineOn}
@@ -407,6 +443,13 @@ func equalInt64Ptr(a, b *int64) bool {
 
 func sameLinkEndpoints(a, b *LinkEntry) bool {
 	return a != nil && b != nil && a.Type == b.Type && a.From.UID == b.From.UID && a.To.UID == b.To.UID
+}
+
+func parentUID(parent *IssueRef) string {
+	if parent == nil {
+		return ""
+	}
+	return parent.UID
 }
 
 func sameStatus(a, b *Issue) bool {
