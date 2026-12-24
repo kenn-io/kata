@@ -158,7 +158,7 @@ func (dm detailModel) applyMutationState(m mutationDoneMsg) (detailModel, bool) 
 	if m.err != nil {
 		dm.err = m.err
 		dm.status = errorStyle.Render(
-			fmt.Sprintf("%s failed: %s", m.kind, sanitizeProse(m.err.Error())),
+			fmt.Sprintf("%s failed: %s", m.kind, sanitizeProseLine(m.err.Error())),
 		)
 		return dm, true
 	}

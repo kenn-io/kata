@@ -260,9 +260,14 @@ func loadInbox(cmd *cobra.Command, recipient string, allProjects bool) ([]inboxR
 	return requests, nil
 }
 
+// displayInboxRequest cleans a request for text output. Names are cleaned here,
+// before they are joined with the message, because only the message may keep
+// joiners. --json prints the request as it is.
 func displayInboxRequest(request inboxRequest) inboxRequest {
 	value := notification.DisplayValue(notification.Value{From: request.From, Teammate: request.Teammate, Message: request.Message, Re: request.Re, Kind: request.Kind})
-	request.From, request.Message = value.From, value.Message
+	request.Message = notification.TerminalMessage(value)
+	request.From, request.Teammate = textsafe.Line(value.From), textsafe.Line(value.Teammate)
+	request.Re, request.Kind = textsafe.Line(value.Re), textsafe.Line(value.Kind)
 	return request
 }
 

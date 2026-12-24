@@ -4,8 +4,11 @@ import (
 	"bytes"
 	"context"
 	"encoding/json/jsontext"
+	"encoding/json/v2"
 	"errors"
 	"io"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"testing/iotest"
@@ -196,6 +199,32 @@ func TestEmitJSON_AddsAPIVersion(t *testing.T) {
 	assert.Contains(t, out, `"kata_api_version":1`)
 	assert.Contains(t, out, `"x":"y"`)
 	assert.True(t, strings.HasSuffix(out, "\n"))
+}
+
+func TestEmitJSON_EscapesHiddenCharactersOnATerminal(t *testing.T) {
+	const text = "a\u009b2Jb\u202ec می\u200cشود\U000e0067"
+	clitest.ResetFlags(t)
+	clitest.StubIsTTY(t, true)
+	for _, mode := range []cli.OutputMode{cli.OutputHuman, cli.OutputJSON} {
+		cli.Flags.Mode = mode
+		path := filepath.Join(t.TempDir(), "terminal")
+		terminal, err := os.Create(path) //nolint:gosec // G304: the test's own temp file.
+		require.NoError(t, err)
+		require.NoError(t, cli.EmitJSON(terminal, map[string]string{"text": text}))
+		require.NoError(t, terminal.Close())
+		raw, err := os.ReadFile(path) //nolint:gosec // G304: the test's own temp file.
+		require.NoError(t, err)
+		if mode == cli.OutputHuman {
+			assert.Contains(t, string(raw), `a\u009b2Jb\u202ec می\u200cشود\udb40\udc67`)
+		} else {
+			assert.Contains(t, string(raw), text, "--json stays as written")
+		}
+		var got struct {
+			Text string `json:"text"`
+		}
+		require.NoError(t, json.Unmarshal(raw, &got))
+		assert.Equal(t, text, got.Text)
+	}
 }
 
 func TestEmitJSON_EmptyObject(t *testing.T) {

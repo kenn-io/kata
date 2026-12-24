@@ -132,7 +132,7 @@ func splitInfoBody(m Model) string {
 		return sseDegradedFlash(chrome.sseStatus)
 	}
 	if chrome.toast != nil {
-		return sanitizeProse(chrome.toast.text)
+		return sanitizeProseLine(chrome.toast.text)
 	}
 	if m.focus == focusList {
 		return rightAlignInside(

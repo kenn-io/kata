@@ -82,6 +82,8 @@ func TestProse(t *testing.T) {
 		{"drops_between_latin_letters", "ad\u200cmin ad\u200dmin", "admin admin"},
 		{"drops_joiner_between_arabic_letters", "می\u200dشود", "میشود"},
 		{"drops_between_indic_letters_without_virama", "क\u200dम", "कम"},
+		{"drops_next_to_virama_between_latin_letters", "a\u094d\u200db a\u200c\u094db", "a\u094db a\u094db"},
+		{"drops_after_virama_before_latin_letter", "क्\u200da", "क्a"},
 		{"drops_between_emoji_and_letter", "👨\u200da a\u200d👨", "👨a a👨"},
 		{"drops_non_joiner_between_emoji", "👨\u200c💻", "👨💻"},
 		{"drops_at_start_and_end", "\u200cمی\u200c", "می"},

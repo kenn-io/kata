@@ -11,6 +11,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"unicode/utf16"
 	"unicode/utf8"
 
 	"github.com/spf13/cobra"
@@ -207,12 +208,23 @@ func EmitJSON(w io.Writer, v any) error {
 }
 
 // JSONForDisplay returns the JSON text to write to w. JSON escapes ESC but not
-// the C1 controls or direction overrides, so when a command prints JSON to a
-// person's terminal without being asked for it, those are removed. Output for
+// the C1 controls or invisible characters, so when a command prints JSON to a
+// terminal without --json, those are written as \u escapes. They occur only
+// inside JSON strings, so every parser still reads the exact text. Output for
 // --json, a pipe or a file is unchanged.
 func JSONForDisplay(w io.Writer, mode OutputMode, text string) string {
-	if _, terminal := OutputTerminal(w); terminal && mode == OutputHuman {
-		return textsafe.Prose(text)
+	if _, terminal := OutputTerminal(w); !terminal || mode != OutputHuman {
+		return text
 	}
-	return text
+	var b strings.Builder
+	for _, r := range text {
+		if !textsafe.IsUnsafeTerminalRune(r) {
+			b.WriteRune(r)
+			continue
+		}
+		for _, unit := range utf16.AppendRune(nil, r) {
+			fmt.Fprintf(&b, `\u%04x`, unit)
+		}
+	}
+	return b.String()
 }

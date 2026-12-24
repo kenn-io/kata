@@ -122,9 +122,9 @@ const (
 // ending in prev, whose last base character is base, and next.
 func joinerShows(joiner, base, prev, next rune) bool {
 	switch {
-	case unicode.IsLetter(base) && strings.ContainsRune(viramas, prev):
-		return unicode.IsLetter(next)
-	case unicode.IsLetter(base) && strings.ContainsRune(viramas, next):
+	case isIndicLetter(base) && strings.ContainsRune(viramas, prev):
+		return isIndicLetter(next)
+	case isIndicLetter(base) && strings.ContainsRune(viramas, next):
 		return true
 	case joiner == zwnj:
 		return unicode.IsLetter(base) && unicode.Is(unicode.Arabic, base) &&
@@ -132,6 +132,11 @@ func joinerShows(joiner, base, prev, next rune) bool {
 	default:
 		return isEmoji(base) && isEmoji(next)
 	}
+}
+
+// isIndicLetter covers the blocks of the viramas, Devanagari to Sinhala.
+func isIndicLetter(r rune) bool {
+	return r >= 0x0900 && r <= 0x0DFF && unicode.IsLetter(r)
 }
 
 // isEmoji covers the characters used in joined emoji.

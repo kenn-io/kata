@@ -1009,7 +1009,7 @@ func (lm listModel) applyMutation(
 	}
 	if m.err != nil {
 		lm.status = errorStyle.Render(
-			fmt.Sprintf("%s failed: %s", m.kind, sanitizeProse(m.err.Error())),
+			fmt.Sprintf("%s failed: %s", m.kind, sanitizeProseLine(m.err.Error())),
 		)
 		return lm, reportShownError(api, m.kind)
 	}

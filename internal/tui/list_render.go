@@ -306,7 +306,7 @@ func renderListInfoLine(width int, chrome viewChrome, lm listModel, dataBudget i
 	case chrome.sseStatus != sseConnected:
 		body = sseDegradedFlash(chrome.sseStatus)
 	case chrome.toast != nil:
-		body = sanitizeProse(chrome.toast.text)
+		body = sanitizeProseLine(chrome.toast.text)
 	case lm.truncated:
 		body = fmt.Sprintf("showing first %d issues; refine filters or raise [tui] limit", lm.workingSetLimit())
 	default:
@@ -725,9 +725,9 @@ func renderToast(t *toast) string {
 		return ""
 	}
 	if t.level == toastError {
-		return errorStyle.Render(sanitizeProse(t.text))
+		return errorStyle.Render(sanitizeProseLine(t.text))
 	}
-	return toastStyle.Render(sanitizeProse(t.text))
+	return toastStyle.Render(sanitizeProseLine(t.text))
 }
 
 // renderChips returns one chip per active filter slot. Inactive

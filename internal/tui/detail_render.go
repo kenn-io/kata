@@ -425,7 +425,7 @@ func (dm detailModel) renderInfoLine(width int, chrome viewChrome, total, scroll
 	case chrome.sseStatus != sseConnected:
 		body = sseDegradedFlash(chrome.sseStatus)
 	case chrome.toast != nil:
-		body = sanitizeProse(chrome.toast.text)
+		body = sanitizeProseLine(chrome.toast.text)
 	default:
 		if indicator := documentScrollIndicator(total, scroll, visible); indicator != "" {
 			body = rightAlignInside(indicator, titleBarInnerWidth(width))
@@ -457,14 +457,14 @@ func renderInfoPrompt(s inputState, innerWidth int) string {
 	if s.saving {
 		switch {
 		case s.err != "":
-			return ansi.Truncate(s.title+": "+s.err, innerWidth, "…")
+			return ansi.Truncate(s.title+": "+sanitizeProseLine(s.err), innerWidth, "…")
 		case isAttachmentPrompt(s.kind):
 			return ansi.Truncate(s.title+": saving… (esc cancels)", innerWidth, "…")
 		}
 		return ansi.Truncate(s.title+": saving…", innerWidth, "…")
 	}
 	if s.err != "" {
-		return ansi.Truncate(renderFormStatus(s), innerWidth, "…")
+		return ansi.Truncate(errorStyle.Render(sanitizeProseLine(s.err)), innerWidth, "…")
 	}
 	field := s.activeField()
 	if field == nil {

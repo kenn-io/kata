@@ -212,7 +212,7 @@ func isPlaceholderChunks(chunks []entryChunk, ts tabState, n int) bool {
 func tabPlaceholder(ts tabState, tab, emptyHint string, n int) *entryChunk {
 	if ts.err != nil {
 		return &entryChunk{lines: []string{
-			errorStyle.Render(tab + ": " + sanitizeProse(ts.err.Error())),
+			errorStyle.Render(tab + ": " + sanitizeProseLine(ts.err.Error())),
 		}}
 	}
 	if ts.loading {
