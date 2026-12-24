@@ -1225,7 +1225,7 @@ func readUIHistory(ctx context.Context, tx *sql.Tx, issueUID string) ([]db.Event
 		JOIN projects p ON p.id = e.project_id
 		LEFT JOIN issues i ON i.id = e.issue_id OR (e.issue_id IS NULL AND e.issue_uid IS NOT NULL AND i.uid = e.issue_uid)
 		LEFT JOIN issues ri ON ri.id = e.related_issue_id OR (e.related_issue_id IS NULL AND e.related_issue_uid IS NOT NULL AND ri.uid = e.related_issue_uid)
-		WHERE (e.issue_uid = ? OR e.related_issue_uid = ?) AND ` + authorizedEventPredicate(ctx, &args) + ` ORDER BY e.id DESC LIMIT 500`
+		WHERE (e.issue_uid = ? OR e.related_issue_uid = ?) AND ` + visibleCloseHistory + " AND " + authorizedEventPredicate(ctx, &args) + ` ORDER BY e.id DESC LIMIT 500`
 	rows, err := tx.QueryContext(ctx, statement, args...)
 	if err != nil {
 		return nil, fmt.Errorf("read UI history: %w", err)

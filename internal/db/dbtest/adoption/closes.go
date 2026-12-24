@@ -46,6 +46,13 @@ func CloseRejoin(t *testing.T, source db.Storage, push Push) error {
 	require.NoError(t, err)
 	hub, _, _, _ := push(t, source, project)
 	for _, store := range []db.Storage{hub, source} {
+		ui := store.(db.UIStore)
+		view, err := ui.ReadUISnapshot(ctx, db.UISnapshotQuery{View: "all-open", SelectedIssueUID: first.UID, IncludeHistory: true})
+		require.NoError(t, err)
+		require.NotEmpty(t, view.History)
+		for _, event := range view.History {
+			assert.NotEqual(t, "issue.close_history", event.Type)
+		}
 		rows, err := store.EventsAfter(ctx, db.EventsAfterParams{Types: []string{"issue.closed"}, Limit: 100})
 		require.NoError(t, err)
 		require.Len(t, rows, len(want))

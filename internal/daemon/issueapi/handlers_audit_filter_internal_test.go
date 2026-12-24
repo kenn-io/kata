@@ -324,3 +324,23 @@ func closeByAnotherActorAfterThrottle(h auditHistory, issue db.Issue) {
 	h.reopen(issue)
 	h.close(issue, "agent-a", "done", "second cycle")
 }
+
+func TestAuditAdoptedClose(t *testing.T) {
+	h := newAuditHistory(t)
+	issue := h.issue(h.alpha, "retry")
+	h.throttle(issue, "alice")
+	h.close(issue, "alice", "done", "retry")
+	before := h.audit(api.AuditClosesRequest{})
+	require.Len(t, before, 1)
+	require.Contains(t, before[0].Flags, "throttled")
+	_, err := h.store.AdoptProjectIntoFederation(t.Context(), db.AdoptProjectIntoFederationParams{ProjectID: h.alpha.ID, HubURL: "https://hub.example", HubProjectID: 42, HubProjectUID: "01HZZZZZZZZZZZZZZZZZZZZZ01", HubEventFeatures: db.SupportedEventFeatures, Actor: "operator"})
+	require.NoError(t, err)
+	after := h.audit(api.AuditClosesRequest{})
+	require.Len(t, after, 1)
+	assert.Contains(t, after[0].Flags, "throttled")
+	events, err := h.store.EventsAfter(t.Context(), db.EventsAfterParams{IssueUID: issue.UID, Limit: 100})
+	require.NoError(t, err)
+	for _, event := range events {
+		assert.NotEqual(t, "issue.close_history", event.Type)
+	}
+}

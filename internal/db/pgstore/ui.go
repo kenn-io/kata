@@ -1109,7 +1109,7 @@ func readUIRecurrences(ctx context.Context, tx *sql.Tx, projectUID string) ([]db
 func readUIHistory(ctx context.Context, tx *sql.Tx, issueUID string) ([]db.Event, error) {
 	args := []any{issueUID}
 	// #nosec G202 -- Authorization predicates use fixed SQL identifiers and generated placeholders; all identities remain bound values.
-	statement := eventSelect + ` WHERE (e.issue_uid = $1 OR e.related_issue_uid = $1) AND ` + authorizedEventPredicate(ctx, &args) + ` ORDER BY e.id DESC LIMIT 500`
+	statement := eventSelect + ` WHERE (e.issue_uid = $1 OR e.related_issue_uid = $1) AND ` + visibleCloseHistory + " AND " + authorizedEventPredicate(ctx, &args) + ` ORDER BY e.id DESC LIMIT 500`
 	rows, err := tx.QueryContext(ctx, statement, args...)
 	if err != nil {
 		return nil, fmt.Errorf("read UI history: %w", mapSQLError(err, nil))
