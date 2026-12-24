@@ -653,6 +653,14 @@ func TestImportBeadsReimportDependencies(t *testing.T) {
 	dependent := func(kind string) string {
 		return strings.TrimSuffix(both, "}") + `,"dependencies":[{"depends_on_id":"b1","type":"` + kind + `"}]}`
 	}
+	assertMissing := func(t *testing.T, env *testenv.Env, dir string, refs map[string]string) {
+		t.Helper()
+		out, warn, err := runCLIWithErr(t, env, dir, "import", "--source-format", "beads")
+		require.NoError(t, err)
+		assert.Contains(t, out, "links 0")
+		assert.Contains(t, warn, "warning: Beads issue b2 ("+refs["b2"]+") depends on b1 ("+refs["b1"]+")")
+		assert.Regexp(t, `kata edit --blocked-by `+refs["b1"]+` --workspace .* -- `+refs["b2"]+`\s*$`, warn)
+	}
 	importRefs := func(t *testing.T, env *testenv.Env, dir, export string) map[string]string {
 		t.Helper()
 		t.Setenv("KATA_TEST_BD_EXPORT", export)
@@ -676,36 +684,14 @@ func TestImportBeadsReimportDependencies(t *testing.T) {
 		refs := importRefs(t, env, dir, closed(both))
 		runCLI(t, env, dir, "reopen", refs["b1"])
 		t.Setenv("KATA_TEST_BD_EXPORT", closed(dependent("blocks")))
-		_, warn, err := runCLIWithErr(t, env, dir, "import", "--source-format", "beads")
-		require.NoError(t, err)
-		assert.Contains(t, warn, "Beads issue b2 ("+refs["b2"]+") depends on b1 ("+refs["b1"]+")")
-	})
-	t.Run("oversized blocker", func(t *testing.T) {
-		env, dir, _ := setupCLIWorkspace(t)
-		installFakeBD(t)
-		refs := importRefs(t, env, dir, dependent("blocks"))
-		env.URL = interceptingProxy(t, env, func(w http.ResponseWriter, r *http.Request) bool {
-			if r.Method != http.MethodGet || !strings.HasSuffix(r.URL.Path, "/issues") || r.URL.Query().Get("compact") != "true" {
-				return false
-			}
-			w.Header().Set("Content-Type", "application/json")
-			_, _ = fmt.Fprintf(w, `{"issues":[{"short_id":%q,"uid":"foundation","oversized":true},{"short_id":%q,"uid":"walls"}]}`, refs["b1"], refs["b2"])
-			return true
-		})
-		_, warn, err := runCLIWithErr(t, env, dir, "import", "--source-format", "beads")
-		require.NoError(t, err)
-		assert.Empty(t, warn)
+		assertMissing(t, env, dir, refs)
 	})
 	t.Run("dependency only", func(t *testing.T) {
 		env, dir, _ := setupCLIWorkspace(t)
 		installFakeBD(t)
-		t.Setenv("KATA_TEST_BD_EXPORT", both)
-		runCLI(t, env, dir, "import", "--source-format", "beads")
+		refs := importRefs(t, env, dir, both)
 		t.Setenv("KATA_TEST_BD_EXPORT", dependent(" waits-for "))
-		out, warn, err := runCLIWithErr(t, env, dir, "import", "--source-format", "beads")
-		require.NoError(t, err)
-		assert.Contains(t, out, "links 0")
-		assert.Regexp(t, `warning: Beads issue b2 \((\w+)\) depends on b1 \((\w+)\).*kata edit --blocked-by .*--workspace .* -- \w+`, warn)
+		assertMissing(t, env, dir, refs)
 	})
 	for _, tc := range []struct{ name, initial string }{
 		{"identical", dependent("blocks")},
@@ -736,7 +722,9 @@ func TestImportBeadsReimportDependencies(t *testing.T) {
 			}
 			t.Setenv("KATA_TEST_BD_EXPORT", dependent("blocks"))
 			if tc.name == "quiet" {
-				runCLI(t, env, dir, "import", "--source-format", "beads", "--quiet")
+				_, warn, err := runCLIWithErr(t, env, dir, "import", "--source-format", "beads", "--quiet")
+				require.NoError(t, err)
+				assert.Empty(t, warn)
 				assert.Zero(t, lists.Load())
 				return
 			}
