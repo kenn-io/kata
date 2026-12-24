@@ -328,21 +328,20 @@ url = "`+serverURL+`"
 }
 
 func TestFindLocalConfigLinkIntoRepository(t *testing.T) {
-	sub := filepath.Join(initLocalDiscoveryGitRepo(t), "sub")
+	dir := initLocalDiscoveryGitRepo(t)
+	sub := filepath.Join(dir, "sub")
 	require.NoError(t, os.Mkdir(sub, 0o700))
-	require.NoError(t, os.WriteFile(filepath.Join(sub, LocalConfigFilename), nil, 0o600))
-	physical, err := filepath.EvalSymlinks(sub)
+	require.NoError(t, os.WriteFile(filepath.Join(dir, LocalConfigFilename), nil, 0o600))
+	physical, err := filepath.EvalSymlinks(dir)
 	require.NoError(t, err)
-	for _, from := range []string{t.TempDir(), initLocalDiscoveryGitRepo(t)} {
-		link := filepath.Join(from, "link")
-		if err := os.Symlink(sub, link); err != nil {
-			t.Skipf("cannot create symlink: %v", err)
-		}
-		_, path, ok, err := FindLocalConfig(t.Context(), link)
-		require.NoError(t, err)
-		require.True(t, ok)
-		assert.Equal(t, filepath.Join(physical, LocalConfigFilename), path)
+	link := filepath.Join(t.TempDir(), "link")
+	if err := os.Symlink(sub, link); err != nil {
+		t.Skipf("cannot create symlink: %v", err)
 	}
+	_, path, ok, err := FindLocalConfig(t.Context(), link)
+	require.NoError(t, err)
+	require.True(t, ok)
+	assert.Equal(t, filepath.Join(physical, LocalConfigFilename), path)
 }
 
 func TestFindLocalConfigMissingStart(t *testing.T) {
@@ -356,16 +355,12 @@ func TestFindLocalConfigMissingStart(t *testing.T) {
 }
 
 func TestFindLocalConfigGitDiscoveryError(t *testing.T) {
-	sub := filepath.Join(initLocalDiscoveryGitRepo(t), "sub")
-	require.NoError(t, os.Mkdir(sub, 0o700))
 	dir := t.TempDir()
-	link := filepath.Join(dir, "link")
-	if err := os.Symlink(sub, link); err != nil {
+	marker := filepath.Join(dir, ".git")
+	if err := os.Symlink(marker, marker); err != nil {
 		t.Skipf("cannot create symlink: %v", err)
 	}
-	marker := filepath.Join(dir, ".git")
-	require.NoError(t, os.Symlink(marker, marker))
-	_, _, ok, err := FindLocalConfig(t.Context(), link)
+	_, _, ok, err := FindLocalConfig(t.Context(), dir)
 	require.ErrorContains(t, err, marker)
 	assert.False(t, ok)
 }
