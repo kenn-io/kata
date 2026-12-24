@@ -357,7 +357,10 @@ export function reuseOpenSnapshotIntent(
 // Filters a snapshot of every project to one project the way the daemon's
 // project view does: that project's issues, and the links with an endpoint
 // among them.
-export function projectUISnapshot(snapshot: UISnapshot, projectUID: string): UISnapshot {
+export function projectUISnapshot<T extends Pick<UISnapshot, 'collection' | 'collection_links'>>(
+  snapshot: T,
+  projectUID: string,
+): T {
   const collection = snapshot.collection.filter((issue) => issue.project_uid === projectUID)
   const uids = new Set(collection.map((issue) => issue.uid))
   return {

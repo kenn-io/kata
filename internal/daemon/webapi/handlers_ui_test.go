@@ -126,8 +126,11 @@ func TestUISnapshotReadyTimeAdvanceInvalidatesETagAndAuthorityCache(t *testing.T
 	ts := newUISnapshotServerWithClock(t, store, true, func() time.Time { return now })
 	query := url.Values{"view": {"all-open"}, "status": {"ready"}}
 
-	first, _ := getUISnapshot(t, ts, query, "")
+	first, firstBody := getUISnapshot(t, ts, query, "")
 	require.Equal(t, http.StatusOK, first.StatusCode)
+	var snapshot api.UISnapshotResponseBody
+	require.NoError(t, json.Unmarshal(firstBody, &snapshot))
+	require.Empty(t, snapshot.ListVersion)
 	require.Equal(t, "2026-08-08T23:59:00Z", store.lastSnapshot.ReadyAt)
 	require.Equal(t, 1, store.snapshotReads)
 

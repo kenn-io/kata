@@ -159,13 +159,20 @@
   let shownSnapshot:
     | { source: UISnapshot; projectUID: string | undefined; listOnly: boolean; value: UISnapshot }
     | undefined
+  const sourceRows = $derived(authority?.snapshot?.collection)
+  const sourceLinks = $derived(authority?.snapshot?.collection_links)
+  const projectUID = $derived(acceptedRoute?.projectUID)
+  const projectList = $derived(
+    projectUID && sourceRows && sourceLinks
+      ? projectUISnapshot({ collection: sourceRows, collection_links: sourceLinks }, projectUID)
+      : undefined,
+  )
   // The daemon sends every project's tasks; the shell shows the accepted route's
   // share of them. The same inputs keep the same object, so an unchanged
   // revalidation does not re-render the list.
   const shellSnapshot = $derived.by(() => {
     const source = authority?.snapshot
     if (!source) return undefined
-    const projectUID = acceptedRoute?.projectUID
     // A list shown from a task's snapshot leaves that task's detail behind.
     const listOnly = acceptedRoute !== undefined && acceptedRoute === listFromLoadedSnapshot
     if (
@@ -175,7 +182,7 @@
     ) {
       return shownSnapshot.value
     }
-    let value = projectUID ? projectUISnapshot(source, projectUID) : source
+    let value = projectList ? { ...source, ...projectList } : source
     if (listOnly && (value.selected || value.graph)) {
       value = { ...value }
       delete value.selected
