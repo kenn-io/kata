@@ -10,7 +10,10 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
+
+	"go.kenn.io/kit/pathresolve"
 )
 
 // KataHome returns the resolved data directory honoring $KATA_HOME, falling back
@@ -38,7 +41,7 @@ func KataHome() (string, error) {
 // prefer KataDSN.
 func KataDB() (string, error) { return KataDSN(context.Background()) }
 
-// DBHash returns the first 12 lower-hex chars of sha256(absolute(dbPath)).
+// DBHash returns the first 12 lower-hex chars of sha256 of the resolved database path.
 // Used to namespace runtime files, sockets, and hook output per database.
 // A postgres:// DSN is hashed by its credential-free effective connection
 // targets so runtime files never derive from a password or collide across
@@ -64,9 +67,16 @@ func DBHash(dbPath string) string {
 		return hex.EncodeToString(sum[:])[:12]
 	}
 	path := strings.TrimPrefix(dbPath, "sqlite://")
-	abs, err := filepath.Abs(path)
+	if runtime.GOOS == "windows" {
+		// Windows removes parent components before following junctions.
+		path = filepath.Clean(path)
+	}
+	abs, err := pathresolve.EvalSymlinksAllowMissing(path)
 	if err != nil {
-		abs = path
+		abs, err = filepath.Abs(path)
+		if err != nil {
+			abs = path
+		}
 	}
 	sum := sha256.Sum256([]byte(abs))
 	return hex.EncodeToString(sum[:])[:12]
