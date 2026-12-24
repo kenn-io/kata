@@ -17,9 +17,11 @@ import (
 	sdkmcp "github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
 	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/daemon"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/sqlitestore"
 	"go.kenn.io/kata/internal/uid"
@@ -42,7 +44,7 @@ func newCronFixture(t *testing.T) cronFixture {
 	t.Cleanup(func() { require.NoError(t, store.Close()) })
 	project, err := store.CreateProject(t.Context(), "spoke-project")
 	require.NoError(t, err)
-	server := daemon.NewServer(daemon.ServerConfig{DB: store, StartedAt: time.Now().UTC()})
+	server := daemon.NewServer(httpd.Config{DB: store, StartedAt: time.Now().UTC()})
 	t.Cleanup(func() { require.NoError(t, server.Close()) })
 	httpServer := httptest.NewServer(server.Handler())
 	t.Cleanup(httpServer.Close)
@@ -349,7 +351,7 @@ func TestCronInvalidDefinitionsAndUIDs(t *testing.T) {
 }
 func TestCronReadonlyAndIssueScopedCredentials(t *testing.T) {
 	f := newCronFixture(t)
-	readonly := daemon.NewServer(daemon.ServerConfig{DB: f.store, InsecureReadonly: true})
+	readonly := daemon.NewServer(httpd.Config{DB: f.store, InsecureReadonly: true})
 	t.Cleanup(func() { require.NoError(t, readonly.Close()) })
 	httpServer := httptest.NewServer(readonly.Handler())
 	t.Cleanup(httpServer.Close)
@@ -364,7 +366,7 @@ func TestCronReadonlyAndIssueScopedCredentials(t *testing.T) {
 	scopedToken := strings.Repeat("t", 32)
 	_, _, err = f.store.CreateAPIToken(t.Context(), db.CreateAPITokenParams{PlaintextToken: scopedToken, Actor: "example-agent", AdminActor: db.BootstrapActor, ExpiresAt: &expires, Scope: &db.APITokenScope{Kind: db.APITokenScopeIssueSubtree, ProjectUID: f.project.UID, RootIssueUID: parent.UID}})
 	require.NoError(t, err)
-	authenticated := daemon.NewServer(daemon.ServerConfig{DB: f.store, Auth: config.AuthConfig{Token: "fixture-bootstrap-token", RequireTokenIdentity: true}})
+	authenticated := daemon.NewServer(httpd.Config{DB: f.store, Auth: config.AuthConfig{Token: "fixture-bootstrap-token", RequireTokenIdentity: true}})
 	t.Cleanup(func() { require.NoError(t, authenticated.Close()) })
 	tokenServer := httptest.NewServer(authenticated.Handler())
 	t.Cleanup(tokenServer.Close)

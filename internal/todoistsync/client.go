@@ -69,6 +69,9 @@ func NewClient(cfg ClientConfig) *Client {
 	return &Client{cfg: cfg, configErr: err, http: httpClient}
 }
 
+// ErrTokenUnset indicates that the daemon has no Todoist token.
+var ErrTokenUnset = blocked("Todoist daemon token environment variable is unset")
+
 func (c *Client) session(ctx context.Context) (*clientSession, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
@@ -79,7 +82,7 @@ func (c *Client) session(ctx context.Context) (*clientSession, error) {
 	token, ok := c.cfg.LookupEnv(c.cfg.Daemon.TokenEnv)
 	token = strings.TrimSpace(token)
 	if !ok || token == "" {
-		return nil, blocked("Todoist daemon token environment variable is unset")
+		return nil, ErrTokenUnset
 	}
 	api, err := todoistapi.NewDefaultClient(c.cfg.Daemon.APIOrigin,
 		runtime.WithHTTPClient(retryingDoer{http: c.http, backOff: c.cfg.BackOff}),

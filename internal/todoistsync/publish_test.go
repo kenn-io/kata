@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/config"
@@ -143,4 +144,37 @@ func TestPublishTodoist(t *testing.T) {
 		})
 	}
 	require.Zero(t, redirectRequests.Load(), "publication redirects must not reach another origin")
+}
+
+func TestUnknownVersionChanges(t *testing.T) {
+	row := testTask()
+	remote := todoistPublicationObservation(testConfig(), row)
+	batchFor := func(task Task) db.ImportBatchParams {
+		batch, err := BuildImportBatch(testConfig(), []Task{task})
+		require.NoError(t, err)
+		return batch
+	}
+	initial := batchFor(row)
+	mapping := db.ImportMapping{SourceUpdatedAt: remote.SourceUpdatedAt, SourceSnapshot: remote.SourceSnapshot}
+	existing := db.Issue{Title: row.Content, Body: "Local edit", UpdatedAt: row.UpdatedAt.Add(time.Minute)}
+	row.UpdatedAtUnknown = true
+	t.Run("published title", func(t *testing.T) {
+		task := row
+		task.Content = "Renamed"
+		batch := batchFor(task)
+		item := batch.Items[0]
+		content, newer := db.ImportedContent(batch, mapping, existing, item, db.SnapshotImport(batch, item), time.Time{})
+		require.True(t, newer)
+		require.Equal(t, item.Title, content.Title)
+		require.Equal(t, existing.Body, content.Body)
+	})
+	t.Run("label alone", func(t *testing.T) {
+		task := row
+		task.Labels = []string{"urgent"}
+		batch := batchFor(task)
+		item := batch.Items[0]
+		imported := mapping
+		imported.SourceSnapshot = db.SnapshotImport(initial, initial.Items[0])
+		require.True(t, db.ImportSourceNewer(imported, existing, item, db.SnapshotImport(batch, item)))
+	})
 }

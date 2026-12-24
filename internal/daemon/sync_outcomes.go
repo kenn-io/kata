@@ -7,12 +7,13 @@ import (
 	"net"
 	"sync"
 
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/issuesync"
 )
 
 // NewSyncOutcomeObserver counts each binding or spoke's first failure until it recovers.
 // State lives only in this daemon process, so a restart may count an outage twice.
-func NewSyncOutcomeObserver(reporter TelemetryReporter) func(string, int64, error) {
+func NewSyncOutcomeObserver(reporter httpd.TelemetryReporter) func(string, int64, error) {
 	var mu sync.Mutex
 	failing := map[string]bool{}
 	return func(provider string, id int64, err error) {

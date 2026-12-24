@@ -78,13 +78,13 @@ func (r *githubStatusRun) WriteStatus(ctx context.Context, m db.IssueStatusMappi
 
 var _ issuesync.StatusAdapter = (*adapter)(nil)
 
-func (r *githubStatusRun) Locators(ctx context.Context, page int) ([]db.IssueStatusLocator, int, error) {
+func (r *githubStatusRun) Locators(ctx context.Context, page issuesync.LocatorCursor) ([]db.IssueStatusLocator, issuesync.LocatorCursor, error) {
 	if r.locators == nil {
-		return nil, 0, nil
+		return nil, issuesync.LocatorCursor{}, nil
 	}
 	rows, next, err := r.locators.StatusLocators(ctx, r.config, page)
 	if err != nil {
-		return nil, 0, err
+		return nil, issuesync.LocatorCursor{}, err
 	}
 	locators := make([]db.IssueStatusLocator, 0, len(rows))
 	for _, row := range rows {

@@ -321,6 +321,12 @@ type Storage interface {
 	ParentOf(ctx context.Context, childIssueID int64) (Link, error)
 	RelationshipsByIssues(ctx context.Context, issueIDs []int64) (map[int64]IssueRelationships, error)
 	ParentShortIDsByIssues(ctx context.Context, issueIDs []int64) (map[int64]string, error)
+	// LinkedIssuesByIDs applies IssueByID's filters to a batch, keyed by ID.
+	// Unknown and out-of-scope IDs are omitted.
+	LinkedIssuesByIDs(ctx context.Context, issueIDs []int64) (map[int64]LinkedIssue, error)
+	// LinkedChildrenByIssues applies ChildrenOfIssue's filters to a batch of
+	// parents, keyed by parent ID, with each parent's children in ID order.
+	LinkedChildrenByIssues(ctx context.Context, parentIssueIDs []int64) (map[int64][]LinkedIssue, error)
 
 	// recurrences
 	CreateRecurrence(ctx context.Context, in CreateRecurrenceIn) (Recurrence, Event, error)
@@ -419,6 +425,7 @@ type Storage interface {
 	IssueSyncBindingByProject(ctx context.Context, projectID int64) (IssueSyncBinding, error)
 	IssueSyncBindingByID(ctx context.Context, bindingID int64) (IssueSyncBinding, error)
 	IssueSyncStatusByProject(ctx context.Context, projectID int64) (IssueSyncStatus, error)
+	NextIssueSyncDue(ctx context.Context, provider string, staleBefore time.Time) (time.Time, error)
 	ListDueIssueSyncBindings(ctx context.Context, provider string, now, staleBefore time.Time, limit int) ([]IssueSyncBinding, error)
 	ClaimIssueSyncBinding(ctx context.Context, bindingID int64, provider string, now, staleBefore time.Time) (IssueSyncBinding, bool, error)
 	RecordIssueSyncSuccess(ctx context.Context, p IssueSyncSuccessParams) (IssueSyncStatus, error)

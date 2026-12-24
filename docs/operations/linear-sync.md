@@ -1,7 +1,7 @@
 ---
 title: Linear sync
 description: "Mirror one Linear team or project into Kata and optionally synchronize completion and reopen."
-last_edited: 2026-12-10
+last_edited: 2026-12-22
 ---
 
 # Linear sync
@@ -25,7 +25,7 @@ kata sync linear status
 The binding must be enabled for a new publication. Only the initial title and
 body are sent. Linear then owns the imported content: the next ordinary sync
 updates the same Kata issue UID, with the existing source formatting and
-source-newer rules. Upstream changes normally replace local edits; see the [recovery exception](../reference/cli.md#publish-a-native-issue). Publishing preserves
+source-newer rules. The first newer Linear version can replace local edits unless a sync has already read the issue unchanged; see the [recovery exception](../reference/cli.md#publish-a-native-issue). Kata keeps the issue's priority until you set one in Linear, and its owner until Linear assigns someone. Publishing preserves
 the binding's one-way or two-way status setting and adds no second binding.
 
 The daemon API key needs issue-create access to the bound team and optional project. The team must expose an active open workflow state.
@@ -49,7 +49,8 @@ before resuming sync or publishing.
    details, see [Linear's API permissions](https://linear.app/docs/api-and-webhooks).
 2. Set `KATA_LINEAR_TOKEN` in the environment that starts the Kata daemon. Keep
    the credential out of workspace files and command-line arguments.
-3. Restart the daemon after changing its environment.
+3. Stop and start the daemon after changing its environment. `kata daemon
+   restart` keeps the old one.
 
 To read the token from a different environment variable, add this block to
 `<KATA_HOME>/config.toml`:
@@ -158,11 +159,13 @@ Kata creates a Linear issue for a native issue only when you run
 `kata sync linear publish`, and it never uploads native comments or evidence. When you close or reopen an issue
 in Kata, the newest pending local change wins delivery. When there is no pending
 local change, verified Linear status applies locally. Status updates read from
-Linear do not trigger outbound echoes back to Linear. Local edits to imported
-content follow Kata's existing
-[import conflict rules](../reference/cli.md#backup-and-import). The assignee is
-the exception: a Linear version that Kata has not seen yet sets the owner even
-when a later Kata comment, metadata change or claim made the local issue newer.
+Linear do not trigger outbound echoes back to Linear.
+
+Kata compares the title, body, priority, and one-way status with the last values it saw in Linear. A field you changed only in Kata keeps your value. A local comment or label doesn't block a Linear edit or close. If both sides change the same field, Linear wins, except that a reopen in Kata made after Linear closed the issue keeps the issue open. The assignee is the exception: each new Linear version sets the owner, even when you claimed the issue in Kata and the Linear assignee didn't change. An issue you published keeps its Kata owner until Linear assigns someone.
+
+The link back to Linear in the body updates only when the Linear description changes.
+
+After upgrading to schema 67, one sync that finds an issue unchanged saves Linear's current values, so the next Linear update keeps your edits to fields it didn't change. If the first sync already finds a newer version, that version supplies the title, body, priority, and one-way status, and can replace local edits to them. If it has no priority, Kata keeps the issue's current priority.
 
 ## Recovery and limits
 
@@ -200,7 +203,10 @@ keeping your mappings and pending intent, and re-enabling resumes it.
 
 If a Linear issue is archived, trashed, missing, or moved out of scope, Kata
 keeps its last imported local copy and blocks outbound updates until the issue
-is available in the same scope again. Kata never infers deletion, purges the
+is available in the same scope again. Archived issues sync without error, and
+two-way sync still applies their Linear status. If a pending close or reopen in
+Kata differs from that status, Kata keeps the change pending and reports an
+error until you unarchive the issue. Kata never infers deletion, purges the
 local issue, restores a remote issue, or unarchives it. A trashed Linear project
 also blocks its selected scope. See
 [Linear deletion and archives](https://linear.app/docs/delete-archive-issues)
