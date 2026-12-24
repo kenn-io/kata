@@ -475,9 +475,14 @@ The hub uses the GitHub IDs to match existing issues and comments.
 It also removes synced labels when GitHub removes them. With
 two-way status sync, closing the original task also closes the GitHub issue.
 
-If the hub already synced the repository, it keeps only its own GitHub links.
-The laptop still uploads its tasks and comments, but future syncs update
-only the linked copies.
+The hub keeps its existing links and imports links for issues it hasn't
+seen, including their comments and labels. If both computers imported the
+same issue independently, future syncs update the hub's copy.
+
+From the time you disable laptop sync until the hub finishes its first
+sync, avoid closing or reopening synced tasks. GitHub's status can undo
+those changes. If that happens, close or reopen the task again after the
+sync finishes.
 
 Kata rejects direct GitHub sync on federation spokes. Because spokes are
 replicas of hub state, letting each spoke poll GitHub directly would create

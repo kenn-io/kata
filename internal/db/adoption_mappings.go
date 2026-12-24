@@ -37,7 +37,7 @@ func HasAdoptionMappings(ctx context.Context, tx *sql.Tx, projectID int64) (bool
 // AdoptionMappings checks the actual baseline again inside the adoption transaction.
 func AdoptionMappings(ctx context.Context, tx *sql.Tx, projectID int64, features string) (map[int64][]AdoptionMapping, error) {
 	rows, err := tx.QueryContext(ctx, `SELECT i.id,m.source,m.external_id,COALESCE(c.uid,''),m.label,m.source_updated_at,m.source_snapshot,
- m.observed_status,CAST(m.observed_status_at AS TEXT)`+adoptionMappingRows+` ORDER BY m.id`, projectID)
+ m.observed_status,CAST(m.observed_status_at AS TEXT)`+adoptionMappingRows+` ORDER BY CASE WHEN m.object_type='issue' THEN 0 ELSE 1 END, m.id`, projectID)
 	if err != nil {
 		return nil, err
 	}
@@ -74,7 +74,6 @@ func AdoptionMappings(ctx context.Context, tx *sql.Tx, projectID int64, features
 
 // ApplyAdoptionMappings also visits snapshots skipped in favor of the hub's copy.
 func ApplyAdoptionMappings(ctx context.Context, tx *sql.Tx, projectID int64, events []FederationIngestEvent) error {
-	synced := make(map[string]bool)
 	for _, input := range events {
 		ev := input.Event
 		if ev.Type != "issue.snapshot" || ev.IssueUID == nil {
@@ -92,19 +91,17 @@ func ApplyAdoptionMappings(ctx context.Context, tx *sql.Tx, projectID int64, eve
 			return err
 		}
 		for _, m := range doc.ImportMappings {
-			if _, checked := synced[m.Source]; !checked {
-				// Earlier chunks of this upload may already have added links.
-				var completed bool
-				err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM issue_sync_bindings b
- JOIN issue_sync_status s ON s.binding_id=b.id
- WHERE b.project_id=$1 AND b.source_key=$2 AND s.last_success_at IS NOT NULL)`, projectID, m.Source).Scan(&completed)
+			if m.CommentUID != "" || m.Label != nil {
+				// A conflicting issue link leaves the hub's copy in charge of its comments and labels.
+				var linked bool
+				err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM import_mappings
+ WHERE project_id=$1 AND source=$2 AND object_type='issue' AND issue_id=$3)`, projectID, m.Source, issueID).Scan(&linked)
 				if err != nil {
 					return err
 				}
-				synced[m.Source] = completed
-			}
-			if synced[m.Source] {
-				continue
+				if !linked {
+					continue
+				}
 			}
 			if err := m.apply(ctx, tx, projectID, issueID); err != nil {
 				return err

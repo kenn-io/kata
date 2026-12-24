@@ -109,6 +109,15 @@ func SyncMappings(t *testing.T, source db.Storage, h Helpers) error {
 
 // ConflictingMappings checks that an existing hub mapping survives adoption.
 func ConflictingMappings(t *testing.T, source db.Storage, h Helpers) error {
+	return conflict(t, source, h, true)
+}
+
+// PartialSync checks adoption after the hub imported an issue but didn't finish syncing.
+func PartialSync(t *testing.T, source db.Storage, h Helpers) error {
+	return conflict(t, source, h, false)
+}
+
+func conflict(t *testing.T, source db.Storage, h Helpers, completed bool) error {
 	ctx := t.Context()
 	project, err := source.CreateProject(ctx, "laptop")
 	require.NoError(t, err)
@@ -131,8 +140,11 @@ func ConflictingMappings(t *testing.T, source db.Storage, h Helpers) error {
 	}}}
 	_, _, err = hub.ImportBatch(ctx, batch)
 	require.NoError(t, err)
-	_, err = hub.RecordIssueSyncSuccess(ctx, db.IssueSyncSuccessParams{BindingID: binding.ID, StartedAt: at, At: at, CursorAt: at})
-	require.NoError(t, err)
+	if completed {
+		_, err = hub.RecordIssueSyncSuccess(ctx, db.IssueSyncSuccessParams{BindingID: binding.ID, StartedAt: at, At: at, CursorAt: at})
+		require.NoError(t, err)
+	}
+	batch.Items[0].Comments = []db.ImportComment{{ExternalID: "C1", Author: "alice", Body: "Later", CreatedAt: at}}
 	original, err := hub.ImportMappingBySource(ctx, target.ID, b.SourceKey, "issue", "I1")
 	require.NoError(t, err)
 	batch.Items = append(batch.Items, db.ImportItem{
@@ -161,9 +173,13 @@ func ConflictingMappings(t *testing.T, source db.Storage, h Helpers) error {
 	current, err := hub.ImportMappingBySource(ctx, target.ID, b.SourceKey, "issue", "I1")
 	require.NoError(t, err)
 	require.Equal(t, original.IssueID, current.IssueID)
-	_, err = hub.ImportMappingBySource(ctx, target.ID, b.SourceKey, "issue", "I2")
-	require.ErrorIs(t, err, db.ErrNotFound)
-	_, err = hub.ImportMappingBySource(ctx, target.ID, b.SourceKey, "comment", "C2")
-	require.ErrorIs(t, err, db.ErrNotFound)
+	batch.ProjectID = target.ID
+	result, _, err := hub.ImportBatch(ctx, batch)
+	require.NoError(t, err)
+	require.Zero(t, result.Created)
+	require.EqualValues(t, 1, result.Comments)
+	comment, err := hub.ImportMappingBySource(ctx, target.ID, b.SourceKey, "comment", "C1")
+	require.NoError(t, err)
+	require.Equal(t, original.IssueID, comment.IssueID)
 	return nil
 }
