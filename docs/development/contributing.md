@@ -10,6 +10,7 @@ documented.
 | --- | --- |
 | `cmd/kata` | The main package. It only starts the CLI. |
 | `internal/cli` | What every command shares: global flags, output and error formats, the daemon client, and project and issue lookup. |
+| `internal/cli/setupcmd` | The commands that set up and check a folder and its agents: `init`, `agent`, `agent-hook`, `doctor`, and `quickstart`. |
 | `internal/cli/commands` | The commands, and the root command that contains them. |
 | `internal/daemon` | The complete HTTP server, its OpenAPI document, and the routes that describe the daemon itself, such as health. |
 | `internal/daemon/httpd` | Server code that every route shares: configuration, auth, project authorization, and event publishing. |

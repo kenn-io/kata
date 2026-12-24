@@ -13,9 +13,11 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/kit/embedlocal"
+
+	"go.kenn.io/kata/internal/cli/clitest"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/embedding"
-	"go.kenn.io/kit/embedlocal"
 )
 
 // R7/R9: owners can export an exact preferred recipe from local configuration
@@ -30,7 +32,7 @@ func TestFederationEmbeddingRecipeExport(t *testing.T) {
 	t.Setenv("KATA_TRUST_PRIVATE_NETWORK", "")
 	t.Setenv("KATA_SERVER", "https://unreachable.example")
 	t.Setenv("KATA_DSN", "invalid://database")
-	require.NoError(t, os.WriteFile(filepath.Join(home, "config.toml"), []byte("[search.embeddings]\nbase_url = \""+provider.URL+"\"\nmodel = \"example-model\"\ndims = 2\napi_key = \"recipe-test-secret-never-export\"\n"+untrustedWebConfig), 0600))
+	require.NoError(t, os.WriteFile(filepath.Join(home, "config.toml"), []byte("[search.embeddings]\nbase_url = \""+provider.URL+"\"\nmodel = \"example-model\"\ndims = 2\napi_key = \"recipe-test-secret-never-export\"\n"+clitest.UntrustedWebConfig), 0600))
 	var output bytes.Buffer
 	cmd := newFederationCmd()
 	cmd.SilenceUsage = true

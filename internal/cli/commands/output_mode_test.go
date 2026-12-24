@@ -16,7 +16,7 @@ func TestDryRunParseErrorPreservesOutputMode(t *testing.T) {
 	for _, flag := range []string{"--dry", "--dry-run"} {
 		for _, mode := range []string{"--json", "--agent"} {
 			t.Run(flag+"/"+mode, func(t *testing.T) {
-				resetRunEEntered(t)
+				clitest.ResetRunEEntered(t)
 				clitest.ResetFlags(t)
 				_, stderr, err := clitest.ExecuteRootCapture(t, t.Context(), "close", flag, mode, "--bogus")
 				require.Error(t, err)

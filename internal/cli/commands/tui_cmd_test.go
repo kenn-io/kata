@@ -190,7 +190,7 @@ func TestTUI_MouseOptionReadsConfigToml(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("KATA_HOME", home)
 	t.Setenv("KATA_TRUST_PRIVATE_NETWORK", "")
-	if err := os.WriteFile(filepath.Join(home, "config.toml"), []byte("[tui]\nmouse = true\n"+untrustedWebConfig), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(home, "config.toml"), []byte("[tui]\nmouse = true\n"+clitest.UntrustedWebConfig), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	cmd := newTUICmd()

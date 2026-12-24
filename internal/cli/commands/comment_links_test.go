@@ -168,7 +168,7 @@ func checkShowInboundActor(t *testing.T, authActor, workspaceActor string) {
 }
 
 func TestCommentTypedFlagsMutuallyExclusive(t *testing.T) {
-	resetRunEEntered(t)
+	clitest.ResetRunEEntered(t)
 	clitest.ResetFlags(t)
 	_, stderr, err := clitest.ExecuteRootCapture(t, t.Context(), "comment", "abc4", "--reply", "c:abc123", "--refute", "c:abc123", "-m", "body")
 	require.Error(t, err)

@@ -671,7 +671,7 @@ jobs:
       - name: Compile shared test packages
         run: |
           mkdir -p "$RUNNER_TEMP/shared-tests"
-          for package in ./internal/daemon ./internal/db/pgstore ./internal/cli/commands; do
+          for package in ./internal/daemon ./internal/db/pgstore ./internal/cli/setupcmd; do
             go test -c -o "$RUNNER_TEMP/shared-tests/" "$package"
           done
 
@@ -698,7 +698,7 @@ jobs:
           check native-agent-plugins go tool gotestsum --format pkgname-and-test-fails --format-icons text \
             --jsonfile gotestsum/native-agent-plugins.json --rerun-fails=2 \
             --rerun-fails-report gotestsum/native-agent-plugins-reruns.txt \
-            --packages ./internal/cli/commands -- -count=1 -v -run "$native_tests"
+            --packages ./internal/cli/setupcmd -- -count=1 -v -run "$native_tests"
           # The merge queue leaves the stress tests to pull requests and main.
           # Cold CLI compilation inside the harness shares Go's package timeout.
           if [ "$GITHUB_EVENT_NAME" != merge_group ]; then

@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
+	"io"
 	"net"
 	"net/http"
 	"os"
@@ -679,4 +680,82 @@ func FetchIssueViaHTTP(t *testing.T, env *testenv.Env, pid int64, ref string) Is
 	var out IssueResponse
 	require.NoError(t, json.Unmarshal(resp.Body, &out))
 	return out
+}
+
+// ExtraFailWriter refuses every write.
+type ExtraFailWriter struct{}
+
+// Write returns io.ErrClosedPipe.
+func (ExtraFailWriter) Write([]byte) (int, error) { return 0, io.ErrClosedPipe }
+
+// ExecuteAgentHook runs a command the way an agent runs a hook, with input on
+// stdin.
+func ExecuteAgentHook(t *testing.T, input io.Reader, args ...string) (stdout, stderr string, err error) {
+	t.Helper()
+	ResetFlags(t)
+	return ExecuteAgentHookRoot(t, NewRootCmd(), input, args...)
+}
+
+// ExecuteAgentHookRoot is ExecuteAgentHook for a command that the caller
+// built.
+func ExecuteAgentHookRoot(t *testing.T, cmd *cobra.Command, input io.Reader, args ...string) (stdout, stderr string, err error) {
+	t.Helper()
+	var out, diagnostic bytes.Buffer
+	cmd.SetOut(&out)
+	cmd.SetErr(&diagnostic)
+	cmd.SetIn(input)
+	cmd.SetArgs(args)
+	err = cmd.ExecuteContext(t.Context())
+	if err != nil {
+		cli.EmitRootError(&diagnostic, cmd, args, err, cli.RunEEntered)
+	}
+	return out.String(), diagnostic.String(), err
+}
+
+// RunAttnHook runs the real hidden command against env's live daemon. The
+// launcher project directory, rather than hook stdin or process cwd, anchors
+// normal workspace/project resolution.
+func RunAttnHook(t *testing.T, env *testenv.Env, dir string, args ...string) error {
+	t.Helper()
+	ResetFlags(t)
+	t.Setenv("CLAUDE_PROJECT_DIR", dir)
+	cmd := NewRootCmd()
+	var buf strings.Builder
+	cmd.SetOut(&buf)
+	cmd.SetErr(&buf)
+	cmd.SetIn(strings.NewReader(""))
+	cmd.SetArgs(args)
+	cmd.SetContext(ContextWithBaseURL(t.Context(), env.URL))
+	return cmd.Execute()
+}
+
+// ResetRunEEntered restores the package-level sentinel via t.Cleanup so tests
+// don't leak state across the shuffled order.
+func ResetRunEEntered(t *testing.T) {
+	t.Helper()
+	saved := cli.RunEEntered
+	cli.RunEEntered = false
+	t.Cleanup(func() { cli.RunEEntered = saved })
+}
+
+// UntrustedWebConfig is a config.toml that the daemon refuses.
+const UntrustedWebConfig = "[web]\npublic_origin = \"http://daemon.example\"\n"
+
+// ExecuteRootCaptureWithInput runs a command with stdin as its input and
+// returns its output.
+func ExecuteRootCaptureWithInput(ctx context.Context, t *testing.T, stdin string, args ...string) (stdout, stderr string, err error) {
+	t.Helper()
+	ResetFlags(t)
+	cmd := NewRootCmd()
+	var so, se bytes.Buffer
+	cmd.SetOut(&so)
+	cmd.SetErr(&se)
+	cmd.SetIn(strings.NewReader(stdin))
+	cmd.SetArgs(args)
+	cmd.SetContext(ctx)
+	err = cmd.Execute()
+	if err != nil {
+		cli.EmitRootError(&se, cmd, args, err, cli.RunEEntered)
+	}
+	return so.String(), se.String(), err
 }

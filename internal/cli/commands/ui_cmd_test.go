@@ -144,7 +144,7 @@ func TestUICommandOutputFailurePreventsBrowser(t *testing.T) {
 	}
 	clitest.ResetFlags(t)
 	cmd := clitest.NewRootCmd()
-	cmd.SetOut(extraFailWriter{})
+	cmd.SetOut(clitest.ExtraFailWriter{})
 	cmd.SetArgs([]string{"ui"})
 	cmd.SetContext(t.Context())
 	require.ErrorIs(t, cmd.Execute(), io.ErrClosedPipe)

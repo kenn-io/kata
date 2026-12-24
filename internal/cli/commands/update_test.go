@@ -1,7 +1,6 @@
 package commands
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -324,7 +323,7 @@ func TestUpdateInstall_HumanShowsDownloadDetailsBeforeConfirmation(t *testing.T)
 	}}}
 	stubUpdateClient(t, fake)
 
-	stdout, stderr, err := executeRootCaptureWithInput(t.Context(), t, "n\n", "update")
+	stdout, stderr, err := clitest.ExecuteRootCaptureWithInput(t.Context(), t, "n\n", "update")
 
 	ce := clitest.RequireCLIError(t, err, cli.ExitConfirm)
 	assert.Equal(t, cli.KindConfirm, ce.Kind)
@@ -407,7 +406,7 @@ func TestUpdateInstall_JSONRequiresConfirmation(t *testing.T) {
 	}}}
 	stubUpdateClient(t, fake)
 
-	stdout, stderr, err := executeRootCaptureWithInput(t.Context(), t, "n\n", "--json", "update")
+	stdout, stderr, err := clitest.ExecuteRootCaptureWithInput(t.Context(), t, "n\n", "--json", "update")
 
 	ce := clitest.RequireCLIError(t, err, cli.ExitConfirm)
 	assert.Equal(t, cli.KindConfirm, ce.Kind)
@@ -426,7 +425,7 @@ func TestUpdateInstall_JSONOutputAfterConfirmation(t *testing.T) {
 	}}}
 	stubUpdateClient(t, fake)
 
-	stdout, stderr, err := executeRootCaptureWithInput(t.Context(), t, "y\n", "--json", "update")
+	stdout, stderr, err := clitest.ExecuteRootCaptureWithInput(t.Context(), t, "y\n", "--json", "update")
 
 	require.NoError(t, err)
 	assert.Contains(t, stderr, "Install kata update v0.4.0 -> v0.5.0?")
@@ -596,21 +595,4 @@ func requireDefaultSelfUpdateClient(t *testing.T, current string) selfupdate.Cli
 		t.Fatalf("newSelfUpdateClient returned %T, want selfupdate.Client", client)
 	}
 	return selfupdate.Client{}
-}
-
-func executeRootCaptureWithInput(ctx context.Context, t *testing.T, stdin string, args ...string) (stdout, stderr string, err error) {
-	t.Helper()
-	clitest.ResetFlags(t)
-	cmd := clitest.NewRootCmd()
-	var so, se bytes.Buffer
-	cmd.SetOut(&so)
-	cmd.SetErr(&se)
-	cmd.SetIn(strings.NewReader(stdin))
-	cmd.SetArgs(args)
-	cmd.SetContext(ctx)
-	err = cmd.Execute()
-	if err != nil {
-		cli.EmitRootError(&se, cmd, args, err, cli.RunEEntered)
-	}
-	return so.String(), se.String(), err
 }
