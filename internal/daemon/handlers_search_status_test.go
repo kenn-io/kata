@@ -13,17 +13,19 @@ import (
 
 	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/daemon/daemontest"
+	"go.kenn.io/kata/internal/daemon/search"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/testenv"
 )
 
 // Closed comment history must not consume the lexical candidate budget.
 func TestSearchStatusFiltersCommentsBeforeCandidateLimit(t *testing.T) {
+	search.SetCandidateLimitsForTest(t, 20, 60)
 	env := testenv.New(t)
 	ctx := t.Context()
 	project, err := env.DB.CreateProject(ctx, "spoke-project")
 	require.NoError(t, err)
-	for i := range 205 {
+	for i := range search.FetchCap + 5 {
 		issue, _, err := env.DB.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: fmt.Sprintf("historical task %d", i), Author: "tester"})
 		require.NoError(t, err)
 		_, _, err = env.DB.CreateComment(ctx, db.CreateCommentParams{IssueID: issue.ID, Author: "tester", Body: strings.Repeat("runnerrefused ", 10)})

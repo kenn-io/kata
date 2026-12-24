@@ -18,6 +18,7 @@ import (
 )
 
 func TestSearchEndpointReturnsAvailablePageAtCandidateCeiling(t *testing.T) {
+	search.SetCandidateLimitsForTest(t, 20, 60)
 	ctx := t.Context()
 	store := testfix.OpenStore(t)
 	project, err := store.CreateProject(ctx, "spoke-project")
@@ -62,12 +63,13 @@ func TestSearchEndpointReturnsAvailablePageAtCandidateCeiling(t *testing.T) {
 }
 
 func TestSearchEndpointHybridHonorsRequestedLimitAboveCandidateCap(t *testing.T) {
+	search.SetCandidateLimitsForTest(t, 20, 60)
 	ctx := t.Context()
 	store := testfix.OpenStore(t)
 	project, err := store.CreateProject(ctx, "example-project")
 	require.NoError(t, err)
 
-	const perLeg = 150
+	const perLeg = 15 // together more than the fetch cap
 	for i := range perLeg {
 		_, _, err := store.CreateIssue(ctx, db.CreateIssueParams{
 			ProjectID: project.ID, Title: fmt.Sprintf("hybridresultneedle lexical %03d", i), Author: "example-author",

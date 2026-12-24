@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/kata/internal/daemon/search"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/testenv"
 )
@@ -213,10 +214,11 @@ func TestHTTPListPriorityPartitionsAndCursorValidation(t *testing.T) {
 }
 
 func TestHTTPLexicalPaginationBeyondCandidateCap(t *testing.T) {
-	env, pid, _ := paginationFixture(t, 205)
-	base := fmt.Sprintf("/api/v1/projects/%d/search?q=needle&mode=lexical&sort=oldest&limit=200", pid)
+	search.SetCandidateLimitsForTest(t, 20, 60)
+	env, pid, _ := paginationFixture(t, 25)
+	base := fmt.Sprintf("/api/v1/projects/%d/search?q=needle&mode=lexical&sort=oldest&limit=20", pid)
 	first := getDiscoveryPage(t, env, base)
-	require.Len(t, first.Results, 200)
+	require.Len(t, first.Results, 20)
 	require.False(t, first.Complete)
 	require.NotEmpty(t, first.NextCursor)
 	second := getDiscoveryPage(t, env, base+"&cursor="+url.QueryEscape(first.NextCursor))
@@ -227,7 +229,7 @@ func TestHTTPLexicalPaginationBeyondCandidateCap(t *testing.T) {
 		require.False(t, seen[hit.Issue.ID])
 		seen[hit.Issue.ID] = true
 	}
-	require.Len(t, seen, 205)
+	require.Len(t, seen, 25)
 	for _, q := range []string{"q=needle&mode=hybrid&sort=oldest", "q=needle&mode=lexical&cursor=" + url.QueryEscape(first.NextCursor), "q=changed&mode=lexical&sort=oldest&cursor=" + url.QueryEscape(first.NextCursor)} {
 		resp, body := envGetRaw(t, env, fmt.Sprintf("/api/v1/projects/%d/search?%s", pid, q))
 		require.Equal(t, http.StatusBadRequest, resp.StatusCode, string(body))

@@ -74,10 +74,10 @@ const queryEmbedTimeout = 3 * time.Second
 // fetchFloor and FetchCap bound the per-leg candidate depth. Each leg fetches
 // max(probeLimit*3, fetchFloor) rows (capped at FetchCap) so RRF has enough
 // overlap to fuse before the final truncation to the retrieval limit.
-const (
-	fetchFloor = 50
-	FetchCap   = 200
-)
+// FetchCap is a var so that tests can reach it with a small corpus.
+const fetchFloor = 50
+
+var FetchCap = 200
 
 // cosineFloor drops weak vector hits so they do not pad results. Vectors are
 // L2-normalized, so the dot product is cosine similarity in [-1, 1].
@@ -94,7 +94,15 @@ const scopedSemanticUnavailableReason = "semantic search is unavailable for issu
 // KnnDeepLimit caps the single retry when too few issues qualify and
 // the next chunk scores at least cosineFloor. The extra probe beyond
 // this limit tells us whether filters may have hidden more matches.
-const KnnDeepLimit = 1000
+var KnnDeepLimit = 1000 // var for tests, like FetchCap
+
+// SetCandidateLimitsForTest replaces FetchCap and KnnDeepLimit until the test
+// ends. The test must not run in parallel with other searches.
+func SetCandidateLimitsForTest(t interface{ Cleanup(func()) }, fetchCap, knnDeepLimit int) {
+	savedCap, savedDeep := FetchCap, KnnDeepLimit
+	FetchCap, KnnDeepLimit = fetchCap, knnDeepLimit
+	t.Cleanup(func() { FetchCap, KnnDeepLimit = savedCap, savedDeep })
+}
 
 // Hybrid runs the lexical and (when applicable) vector legs and merges
 // them. The lexical leg never waits on the embedder. A vector-leg failure in
