@@ -365,7 +365,7 @@ func (m Model) handleMovePreview(msg movePreviewMsg) Model {
 	s := m.move
 	s.sending = false
 	if msg.err != nil {
-		s.preview = nil
+		s.preview, s.note = nil, ""
 		s.err = sanitizeForDisplay(msg.err.Error())
 		m.move = s
 		return m

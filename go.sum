@@ -410,8 +410,8 @@ github.com/yuin/goldmark/v2 v2.1.16 h1:MXvCVo+Cb2SVJ5cwJUzXetDjI7HECRJCkcqylEQtc
 github.com/yuin/goldmark/v2 v2.1.16/go.mod h1:G6M4/qOFtfn01/o14BU1UR2Lo5N3S9Qo7xCuz/sHjGQ=
 github.com/yusufpapurcu/wmi v1.2.4 h1:zFUKzehAFReQwLys1b/iSMl+JQGSCSjtVqQn9bBrPo0=
 github.com/yusufpapurcu/wmi v1.2.4/go.mod h1:SBZ9tNy3G9/m5Oi98Zks0QjeHVDvuK0qfxQmPyzfmi0=
-go.kenn.io/kit v0.70.1-0.20261218014413-4197a79e73b5 h1:ZsW28quQoCMw+Kh1aIzBKeH2/1DE90P3JW2kYZjPfVc=
-go.kenn.io/kit v0.70.1-0.20261218014413-4197a79e73b5/go.mod h1:wi5ZOG9MA7pMtzKc7x048GjW8FaD18yopMstsrusbv8=
+go.kenn.io/kit v0.72.1-0.20261224060207-bd8f686e5acf h1:ho8/zkXFDsYZ0/PHmGHpIBpKNRQPawCnpZnVZQSTTQU=
+go.kenn.io/kit v0.72.1-0.20261224060207-bd8f686e5acf/go.mod h1:wi5ZOG9MA7pMtzKc7x048GjW8FaD18yopMstsrusbv8=
 go.opentelemetry.io/auto/sdk v1.2.2 h1:ErNn7NW2t1F9CFBLb9iyPMyLRbcEd07l5m/StCe9AEE=
 go.opentelemetry.io/auto/sdk v1.2.2/go.mod h1:Ca3X8ec6gdTYjAirla//dnp05ECtQPfN4Ut74OJLVsQ=
 go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp v0.72.0 h1:LxwW/9ctSCv+QkE/cLR7M91ZIkXNMqJtEMi1vCw9U8s=

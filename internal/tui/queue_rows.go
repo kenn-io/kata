@@ -173,6 +173,7 @@ func newQueueBuildState(
 	issues []Issue, filter ListFilter, expanded expansionSet, childSort childSortMode,
 ) *queueBuildState {
 	state := &queueBuildState{
+		rows:             make([]queueRow, 0, len(issues)),
 		byKey:            make(map[issueKey]Issue, len(issues)),
 		keysByUID:        issueKeysByUID(issues),
 		childrenByParent: make(map[issueKey][]issueKey),

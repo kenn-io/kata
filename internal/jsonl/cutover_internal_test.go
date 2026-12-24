@@ -15,6 +15,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/sqlitestore"
+	"go.kenn.io/kata/internal/testfix"
 	"go.kenn.io/kit/atomicfile"
 )
 
@@ -121,7 +122,7 @@ func TestAutoCutoverRefusesSourceChangedAfterExport(t *testing.T) {
 func TestAutoCutoverPreservesArtifactsWhenRestoreFails(t *testing.T) {
 	t.Setenv("KATA_HOME", t.TempDir())
 	ctx := t.Context()
-	path := filepath.Join(t.TempDir(), "kata.db")
+	path := cutoverFilePath(filepath.Join(t.TempDir(), "kata.db"))
 	source, err := sqlitestore.Open(ctx, path)
 	require.NoError(t, err)
 	_, err = source.ExecContext(ctx, `UPDATE meta SET value='28' WHERE key='schema_version'`)
@@ -192,6 +193,9 @@ func TestAutoCutoverAddsIndexOnlyVersionsInPlace(t *testing.T) {
 					if entry[0].String == "table" && entry[1].String == "api_tokens" {
 						entry[3].String = strings.Replace(entry[3].String, ", access TEXT NOT NULL DEFAULT 'write',\n", ",\n  access       TEXT NOT NULL DEFAULT 'write',\n", 1)
 					}
+					if entry[0].String == "table" && entry[1].String == "import_mappings" {
+						entry[3].String = strings.Replace(entry[3].String, ", source_snapshot TEXT,\n", ",\n  source_snapshot       TEXT,\n", 1)
+					}
 					entries = append(entries, entry)
 				}
 				require.NoError(t, rows.Err())
@@ -241,9 +245,11 @@ func indexOnlySource(t *testing.T, version int) string {
 	source, err := sqlitestore.Open(t.Context(), path)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = source.Close() })
-	_, err = source.ExecContext(t.Context(), `ALTER TABLE pending_claim_requests DROP COLUMN accepted_upstream`)
+	_, err = source.ExecContext(t.Context(), testfix.DropCloseMessageSearchSQL+`ALTER TABLE pending_claim_requests DROP COLUMN accepted_upstream`)
 	require.NoError(t, err)
 	_, err = source.ExecContext(t.Context(), `ALTER TABLE api_tokens DROP COLUMN access`)
+	require.NoError(t, err)
+	_, err = source.ExecContext(t.Context(), `ALTER TABLE import_mappings DROP COLUMN source_snapshot`)
 	require.NoError(t, err)
 	if version < 51 {
 		// Schema 51 replaced the released schema 43 index with a header-UID index.
@@ -278,6 +284,7 @@ func indexOnlySource(t *testing.T, version int) string {
 		{62, []string{"idx_events_close_idempotency"}, nil},
 		{63, []string{"idx_events_claim_violated"}, nil},
 		{65, []string{"idx_issue_claims_issue", "idx_pending_claim_requests_issue"}, nil},
+		{70, []string{"idx_events_link_history"}, nil},
 	} {
 		if step.to > version {
 			for _, name := range step.indexes {
@@ -294,4 +301,46 @@ func indexOnlySource(t *testing.T, version int) string {
 	require.NoError(t, err)
 	require.NoError(t, source.Close())
 	return path
+}
+
+func TestAutoCutoverIndexesHistoricalCloseMessages(t *testing.T) {
+	t.Setenv("KATA_HOME", t.TempDir())
+	ctx := t.Context()
+	path := filepath.Join(t.TempDir(), "kata.db")
+	source, err := sqlitestore.Open(ctx, path)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = source.Close() })
+	_, err = source.ExecContext(ctx, testfix.DropCloseMessageSearchSQL+`DROP INDEX idx_events_link_history; UPDATE meta SET value='68' WHERE key='schema_version'`)
+	require.NoError(t, err)
+	project, err := source.CreateProject(ctx, "example-project")
+	require.NoError(t, err)
+	issue, _, err := source.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: "Upgrade", Author: "tester"})
+	require.NoError(t, err)
+	_, _, _, err = source.CloseIssue(ctx, issue.ID, "wontfix", "tester", "Retired the old formatter", nil)
+	require.NoError(t, err)
+	require.NoError(t, source.Close())
+
+	require.NoError(t, autoCutover(ctx, path, cutoverOperations{
+		exportSource: func(context.Context, string, string) (int64, error) {
+			t.Fatal("schema 68 must upgrade without exporting")
+			return 0, nil
+		},
+		replaceFile: atomicfile.Replace,
+	}))
+	upgraded, err := sqlitestore.Open(ctx, path)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = upgraded.Close() })
+	version, err := upgraded.SchemaVersion(ctx)
+	require.NoError(t, err)
+	require.Equal(t, db.CurrentSchemaVersion(), version)
+	hits, err := upgraded.SearchFTS(ctx, db.SearchFTSParams{ProjectID: project.ID, Query: "formatter"})
+	require.NoError(t, err)
+	require.Len(t, hits, 1)
+	require.Equal(t, issue.UID, hits[0].Issue.UID)
+	require.Equal(t, []string{"close_message"}, hits[0].MatchedIn)
+	_, err = upgraded.PurgeIssue(ctx, hits[0].Issue.ID, "tester", nil)
+	require.NoError(t, err)
+	var count int
+	require.NoError(t, upgraded.QueryRowContext(ctx, `SELECT count(*) FROM close_messages_fts WHERE close_messages_fts MATCH 'formatter'`).Scan(&count))
+	require.Zero(t, count)
 }

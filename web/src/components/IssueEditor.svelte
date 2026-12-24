@@ -27,7 +27,7 @@
   import { closingAttachments } from '../lib/history/attachments'
   import { createKataLinkFilters } from '../lib/kata/linkFilters'
   import type { BodyDraft } from '../lib/kata/taskDrafts'
-  import type { KataTaskEvent } from '../lib/kata/types'
+  import type { KataRecurrence, KataTaskEvent } from '../lib/kata/types'
   import Checklist from './Checklist.svelte'
   import Comments from './Comments.svelte'
   import IssueHistory from './IssueHistory.svelte'
@@ -170,6 +170,19 @@
     }
     return []
   })
+
+  // Only closing as done creates the next task, so closing the latest one for
+  // any other reason leaves the series with a date that never arrives.
+  function seriesStopped(recurrence: KataRecurrence): boolean {
+    const { uid, status, closed_reason: reason } = issue.issue
+    return (
+      !!recurrence.next_occurrence_key &&
+      recurrence.last_materialized_uid === uid &&
+      status === 'closed' &&
+      !!reason &&
+      reason !== 'done'
+    )
+  }
 
   function bodySnapshot(uid: string): BodyDraft | undefined {
     if (!editingBody) return undefined
@@ -831,7 +844,10 @@
 
 {#snippet repeats()}
   {#each visibleRecurrences as recurrence (recurrence.uid)}
-    <span>{recurrence.template_title} · {formatRRule(recurrence.rrule)}</span>
+    <span class="rule">{recurrence.template_title} · {formatRRule(recurrence.rrule)}</span>
+    {#if seriesStopped(recurrence)}
+      <span class="stopped">Stopped. Reopen this task and mark it done to continue.</span>
+    {/if}
   {/each}
 {/snippet}
 
@@ -856,6 +872,14 @@
 />
 
 <style>
+  /* A 24px line centers the rule on the row label, like the other values. */
+  .rule {
+    line-height: 24px;
+  }
+  .stopped {
+    flex-basis: 100%;
+    color: var(--text-muted);
+  }
   .kata-detail-frame {
     display: flex;
     flex: 1 1 auto;

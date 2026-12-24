@@ -391,6 +391,87 @@ describe('IssueProperties', () => {
     expect(onPatchMetadata).toHaveBeenCalledWith('issue-1', { deadline_on: null })
   })
 
+  async function pressOutside(
+    picker: string | RegExp,
+    target: Element = document.body,
+  ): Promise<void> {
+    for (const press of [fireEvent.pointerDown, fireEvent.mouseDown]) {
+      await press(target)
+      expect(screen.getByRole('button', { name: picker })).toBeTruthy()
+      expect(screen.getByRole('dialog')).toBeTruthy()
+    }
+  }
+
+  it('keeps focus on an outside input when Escape dismisses Due', async () => {
+    const { container } = renderProperties({ issue: makeIssue() })
+    const input = container.appendChild(document.createElement('input'))
+    await fireEvent.click(screen.getByRole('button', { name: 'Due' }))
+    input.focus()
+    await fireEvent.keyDown(input, { key: 'Escape' })
+
+    expect(screen.getByRole('button', { name: 'Due' })).toBeTruthy()
+    expect(document.activeElement).toBe(input)
+  })
+
+  it.each(['Scheduled', 'Due'])(
+    'removes an added %s row on an outside click without a date',
+    async (name) => {
+      const onPatchMetadata = vi.fn(async () => true)
+      renderProperties({ issue: makeIssue(), onPatchMetadata })
+
+      await fireEvent.click(screen.getByRole('button', { name }))
+      await pressOutside(`${name}: Pick date`)
+      await fireEvent.click(document.body)
+
+      expect(screen.queryByRole('button', { name: `${name}: Pick date` })).toBeNull()
+      expect(screen.getByRole('button', { name })).toBeTruthy()
+      expect(onPatchMetadata).not.toHaveBeenCalled()
+    },
+  )
+
+  it.each([
+    ['Edit scheduled', /Scheduled: Jun 1/],
+    ['Edit due date', /Due: Jun 5/],
+  ])('returns to %s on an outside click with a saved date', async (edit, picker) => {
+    renderProperties()
+
+    await fireEvent.click(screen.getByRole('button', { name: edit }))
+    await pressOutside(picker)
+    await fireEvent.click(document.body)
+
+    expect(screen.queryByRole('button', { name: picker })).toBeNull()
+    expect(screen.getByRole('button', { name: edit })).toBeTruthy()
+  })
+
+  it('switches from an empty Scheduled row to the owner editor on one click', async () => {
+    renderProperties({ issue: makeIssue() })
+
+    await fireEvent.click(screen.getByRole('button', { name: 'Scheduled' }))
+    const owner = screen.getByRole('button', { name: /^Owner:/ })
+    await pressOutside('Scheduled: Pick date', owner)
+    await fireEvent.click(owner)
+
+    expect(screen.queryByRole('button', { name: /^Scheduled:/ })).toBeNull()
+    expect(screen.getByRole('combobox', { name: 'Owner' })).toBeTruthy()
+  })
+
+  it.each(['Scheduled', 'Due'])(
+    'keeps a failed %s editor open on an outside click',
+    async (name) => {
+      const onPatchMetadata = vi.fn(async () => false)
+      renderProperties({ issue: makeIssue(), onPatchMetadata })
+
+      await fireEvent.click(screen.getByRole('button', { name }))
+      await fireEvent.click(screen.getAllByRole('gridcell')[10]!)
+      expect(onPatchMetadata).toHaveBeenCalledTimes(1)
+      await fireEvent.pointerDown(document.body)
+      await fireEvent.mouseDown(document.body)
+      await fireEvent.click(document.body)
+
+      expect(screen.getByRole('button', { name: new RegExp(`^${name}: `) })).toBeTruthy()
+    },
+  )
+
   it('keeps the property editor open when a property mutation fails', async () => {
     const onPatchMetadata = vi.fn(async () => false)
     const view = renderProperties({

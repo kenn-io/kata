@@ -9,6 +9,7 @@ import type {
 } from '../lib/kata/types'
 import type { UIIssueReference } from '../lib/api/generated'
 
+import { formatDay } from '../lib/kata/dates'
 import { TaskDrafts } from '../lib/kata/taskDrafts'
 import IssueDetail from './IssueDetail.svelte'
 
@@ -494,10 +495,29 @@ describe('IssueDetail', () => {
     expect(screen.queryByRole('button', { name: 'Repeats…' })).toBeNull()
   })
 
-  it('prefills a repeating task from the selected task', async () => {
-    renderDetail({ issue: makeIssue({ owner: 'user-a', priority: 2 }), selectedRecurrences: [] })
+  it.each([
+    { schedule: { metadata: { scheduled_on: '2030-03-15' } }, start: '2030-03-15' },
+    {
+      schedule: {
+        metadata: { scheduled_on: '2027-05-12T08:30[Asia/Tokyo]' },
+        scheduled_on_date: '2027-05-11',
+      },
+      start: '2027-05-11',
+    },
+  ])('prefills a repeating task from the selected task for $start', async ({ schedule, start }) => {
+    renderDetail({
+      issue: makeIssue({
+        owner: 'user-a',
+        priority: 2,
+        ...schedule,
+      }),
+      selectedRecurrences: [],
+    })
     await fireEvent.click(screen.getByRole('button', { name: 'Repeats…' }))
     const dialog = screen.getByRole('dialog')
+    expect(
+      within(dialog).getByRole('button', { name: `Start date: ${formatDay(start)}` }),
+    ).toBeTruthy()
     expect(within(dialog).getByLabelText<HTMLInputElement>('Title').value).toBe('Ship the thing')
     expect(within(dialog).getByLabelText<HTMLTextAreaElement>('Body').value).toBe('Initial body')
     expect(within(dialog).getByLabelText<HTMLInputElement>('Owner').value).toBe('user-a')
@@ -520,6 +540,7 @@ describe('IssueDetail', () => {
       template_labels: [],
       template_metadata: {},
       next_occurrence_key: '2026-05-27',
+      last_materialized_uid: 'issue-1',
       author: 'user-a',
       revision: 1,
       created_at: '2026-05-15T12:00:00Z',
@@ -529,6 +550,16 @@ describe('IssueDetail', () => {
     expect(screen.queryByText('Repeats')).toBeNull()
     await view.rerender({ issue: makeIssue({ recurrence_id: 1 }) })
     expect(screen.getByText(/Weekly task/)).toBeTruthy()
+
+    const stopped = 'Stopped. Reopen this task and mark it done to continue.'
+    await view.rerender({
+      issue: makeIssue({ recurrence_id: 1, status: 'closed', closed_reason: 'done' }),
+    })
+    expect(screen.queryByText(stopped)).toBeNull()
+    await view.rerender({
+      issue: makeIssue({ recurrence_id: 1, status: 'closed', closed_reason: 'wontfix' }),
+    })
+    expect(screen.getByText(stopped)).toBeTruthy()
   })
 
   it('closes a recurrence draft after authentication authority changes', async () => {

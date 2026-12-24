@@ -1210,11 +1210,11 @@ func selectedFederationBrowseHub(m Model) (daemonTarget, int, bool) {
 		return daemonTarget{}, 0, false
 	}
 	cursor := clampFederationIndex(m.federation.hubCursor, len(rows), 0)
-	if !daemonTargetsMatch(rows[cursor].target, m.activeDaemon) {
+	if !rows[cursor].target.Local && !daemonTargetsMatch(rows[cursor].target, m.activeDaemon) {
 		return rows[cursor].target, cursor, true
 	}
 	for i, row := range rows {
-		if !daemonTargetsMatch(row.target, m.activeDaemon) {
+		if !row.target.Local && !daemonTargetsMatch(row.target, m.activeDaemon) {
 			return row.target, i, true
 		}
 	}

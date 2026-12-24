@@ -11,8 +11,10 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+
 	"go.kenn.io/kata/internal/daemon"
 	"go.kenn.io/kata/internal/daemon/daemontest"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/notification"
 )
@@ -27,9 +29,9 @@ type peerFencedHostAccess struct {
 	finishErr       *error
 }
 
-func (a peerFencedHostAccess) Authorize(_ context.Context, request daemon.HostAccessRequest) (daemon.HostAccessDecision, error) {
+func (a peerFencedHostAccess) Authorize(_ context.Context, request httpd.HostAccessRequest) (httpd.HostAccessDecision, error) {
 	fenced := slices.Contains(request.Operation.ProjectIDs, a.fencedProjectID)
-	return daemon.HostAccessDecision{
+	return httpd.HostAccessDecision{
 		Revalidate: func(context.Context) error { return nil },
 		TransactionFence: func(ctx context.Context, tx db.Transaction) error {
 			if !fenced {
@@ -38,7 +40,7 @@ func (a peerFencedHostAccess) Authorize(_ context.Context, request daemon.HostAc
 			if err := a.fenceWrite(ctx, tx); err != nil {
 				return err
 			}
-			return db.AfterTransactionRollback(daemon.ErrHostAccessDenied, func(context.Context) error {
+			return db.AfterTransactionRollback(httpd.ErrHostAccessDenied, func(context.Context) error {
 				a.finished.Add(1)
 				return *a.finishErr
 			})
@@ -62,10 +64,10 @@ func TestNotificationDiscoveryAppliesPeerHostTransactionFence(t *testing.T) {
 				_, err := tx.ExecContext(ctx, `UPDATE issues SET title='fence wrote' WHERE id=$1`, fenceTarget)
 				return err
 			}}
-		server := daemon.NewServer(daemon.ServerConfig{DB: store, HostAccess: access})
+		server := daemon.NewServer(httpd.Config{DB: store, HostAccess: access})
 		t.Cleanup(func() { _ = server.Close() })
 		f.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			r = r.WithContext(daemon.WithPrincipal(r.Context(), daemon.Principal{Kind: daemon.PrincipalHost, Subject: "member", Actor: "member"}))
+			r = r.WithContext(httpd.WithPrincipal(r.Context(), httpd.Principal{Kind: httpd.PrincipalHost, Subject: "member", Actor: "member"}))
 			server.Handler().ServeHTTP(w, r)
 		}))
 		t.Cleanup(f.Server.Close)
@@ -145,10 +147,10 @@ func TestNonFanoutCommentRepliesSkipParentHostFence(t *testing.T) {
 				_, err := tx.ExecContext(ctx, `UPDATE issues SET title='fence wrote' WHERE id=$1`, fenceTarget)
 				return err
 			}}
-		server := daemon.NewServer(daemon.ServerConfig{DB: store, HostAccess: access})
+		server := daemon.NewServer(httpd.Config{DB: store, HostAccess: access})
 		t.Cleanup(func() { _ = server.Close() })
 		f.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			r = r.WithContext(daemon.WithPrincipal(r.Context(), daemon.Principal{Kind: daemon.PrincipalHost, Subject: "member", Actor: "member"}))
+			r = r.WithContext(httpd.WithPrincipal(r.Context(), httpd.Principal{Kind: httpd.PrincipalHost, Subject: "member", Actor: "member"}))
 			server.Handler().ServeHTTP(w, r)
 		}))
 		t.Cleanup(f.Server.Close)
