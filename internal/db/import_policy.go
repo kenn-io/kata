@@ -557,6 +557,8 @@ func SameImportTimestamp(left, right time.Time) bool {
 	return left.UTC().Format(EventTimestampFormat) == right.UTC().Format(EventTimestampFormat)
 }
 
+const InvalidClosedReasonMessage = "reason must be one of done, wontfix, duplicate, superseded, or audit-no-change"
+
 // ValidClosedReason reports whether reason identifies a supported issue closure.
 func ValidClosedReason(reason string) bool {
 	switch reason {

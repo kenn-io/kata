@@ -91,25 +91,21 @@ func TestCreate_RejectsWhitespaceLabel(t *testing.T) {
 	assert.Contains(t, ce.Message, "label must not be empty")
 }
 
-func TestEmptyIssueFilters(t *testing.T) {
-	for _, command := range [][]string{{"list"}, {"ready"}, {"next"}, {"search", "candidate"}} {
-		flags := []string{"--label", "--no-label"}
-		if command[0] != "search" {
-			flags = append(flags, "--owner")
-		}
-		for _, flag := range flags {
-			t.Run(command[0]+"/"+flag, func(t *testing.T) {
-				_, _, err := newBoundFakeDaemon(t).Run(append(slices.Clone(command), flag, "")...)
-				got := clitest.RequireCLIError(t, err, cli.ExitValidation)
-				assert.Contains(t, got.Message, flag)
-			})
-		}
-	}
-}
-
 func TestLabelFilters(t *testing.T) {
 	for _, command := range [][]string{{"list"}, {"ready"}, {"next"}, {"search", "candidate"}} {
 		t.Run(command[0], func(t *testing.T) {
+			emptyFlags := []string{"--label", "--no-label"}
+			if command[0] != "search" {
+				emptyFlags = append(emptyFlags, "--owner")
+			}
+			for _, flag := range emptyFlags {
+				t.Run("empty/"+flag, func(t *testing.T) {
+					_, _, err := newBoundFakeDaemon(t).Run(append(slices.Clone(command), flag, "")...)
+					got := clitest.RequireCLIError(t, err, cli.ExitValidation)
+					assert.Contains(t, got.Message, flag)
+				})
+			}
+
 			sent := func(flags ...string) url.Values {
 				t.Helper()
 				d := newBoundFakeDaemon(t)

@@ -12,6 +12,7 @@ import (
 	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/authorname"
 	"go.kenn.io/kata/internal/cli"
+	"go.kenn.io/kata/internal/db"
 	kataclient "go.kenn.io/kata/pkg/client"
 	"go.kenn.io/kata/pkg/client/generated"
 )
@@ -38,7 +39,7 @@ analysis. The text output is a wide table; pass --json for tooling.`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if cmd.Flags().Changed("reason") && reason == "" {
-				return &cli.Error{Message: "reason must be one of done, wontfix, duplicate, superseded, or audit-no-change", Code: "validation", Kind: cli.KindValidation, ExitCode: cli.ExitValidation}
+				return &cli.Error{Message: db.InvalidClosedReasonMessage, Code: "validation", Kind: cli.KindValidation, ExitCode: cli.ExitValidation}
 			}
 			ctx := cmd.Context()
 			start, err := cli.ResolveStartPath(cli.Flags.Workspace)
