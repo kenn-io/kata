@@ -68,6 +68,8 @@ type undoEntry struct {
 	after       Issue
 	revision    int64
 	link        *LinkEntry
+	// priorParent is the UID of the parent a new parent link replaced.
+	priorParent string
 	label       string
 }
 
@@ -221,7 +223,8 @@ func (m Model) refreshAfterUndo(entry undoEntry, resp *MutationResp) (Model, tea
 		cmds = append(cmds, refresh)
 	}
 	if m.detail.issue != nil && (entry.kind == "delete" || m.detail.issue.UID == entry.uid ||
-		(entry.link != nil && (m.detail.issue.UID == entry.link.From.UID || m.detail.issue.UID == entry.link.To.UID))) {
+		(entry.link != nil && (m.detail.issue.UID == entry.link.From.UID || m.detail.issue.UID == entry.link.To.UID)) ||
+		m.detail.issue.UID == entry.priorParent) {
 		if m.detail.issue.UID == entry.uid && resp != nil && resp.Issue != nil {
 			m.detail.issue = mergeUndoIssue(m.detail.issue, resp.Issue, entry)
 		}
@@ -244,7 +247,11 @@ func (m Model) refreshAfterUndo(entry undoEntry, resp *MutationResp) (Model, tea
 
 func mergeUndoIssue(current, updated *Issue, entry undoEntry) *Issue {
 	merged := *current
-	merged.Revision = updated.Revision
+	// Fields an earlier change left stale keep their old revision until the
+	// refetch, so a confirmation that names them is refused.
+	if current.Revision == entry.revision {
+		merged.Revision = updated.Revision
+	}
 	merged.UpdatedAt = updated.UpdatedAt
 	switch entry.kind {
 	case "close", "reopen":
@@ -264,6 +271,10 @@ func mergeUndoIssue(current, updated *Issue, entry undoEntry) *Issue {
 			merged.Labels = append(slices.Clone(merged.Labels), entry.label)
 			slices.Sort(merged.Labels)
 		}
+	default:
+		// No field to merge, so the view keeps its old revision: a confirmation
+		// made before the refetch is refused instead of acting on stale fields.
+		return current
 	}
 	return &merged
 }
@@ -341,15 +352,17 @@ func (m *Model) rebasePeerUndoRevision(entry undoEntry, delta int64) {
 	if entry.kind != "link.add" || delta != 1 {
 		return
 	}
-	peerUID := linkPeerUID(entry)
-	if peerUID == "" || peerUID == entry.uid {
-		return
-	}
-	for i := len(m.undoHistory.entries) - 1; i >= 0; i-- {
-		older := &m.undoHistory.entries[i]
-		if older.instanceUID == entry.instanceUID && older.uid == peerUID {
-			older.revision += delta
-			return
+	// A parent swap also bumps the parent it drops or restores.
+	for _, peerUID := range []string{linkPeerUID(entry), entry.priorParent} {
+		if peerUID == "" || peerUID == entry.uid {
+			continue
+		}
+		for i := len(m.undoHistory.entries) - 1; i >= 0; i-- {
+			older := &m.undoHistory.entries[i]
+			if older.instanceUID == entry.instanceUID && older.uid == peerUID {
+				older.revision += delta
+				break
+			}
 		}
 	}
 }
@@ -364,8 +377,15 @@ func (m *Model) rebaseUndoRevisions(entry undoEntry, resp *MutationResp) {
 	}
 	for i := range m.undoHistory.entries {
 		older := &m.undoHistory.entries[i]
-		if older.instanceUID == entry.instanceUID && older.projectID == entry.projectID && older.uid == entry.uid && older.revision == entry.before.Revision {
+		if older.instanceUID != entry.instanceUID || older.projectID != entry.projectID || older.uid != entry.uid {
+			continue
+		}
+		if older.revision == entry.before.Revision {
 			older.revision = resp.Issue.Revision
+		}
+		// Restoring a parent recreates its link under a new ID.
+		if sameLinkEndpoints(older.link, resp.Link) {
+			older.link = resp.Link
 		}
 	}
 	m.rebasePeerUndoRevision(entry, resp.Issue.Revision-entry.revision)

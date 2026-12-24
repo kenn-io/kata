@@ -136,7 +136,40 @@ func NewRootCmd(build func() []*cobra.Command) *cobra.Command {
 	cmd.AddCommand(build()...)
 	cmd.AddCommand(newCLICmd(cmd))
 	applyRootHelp(cmd)
+	cmd.InitDefaultCompletionCmd()
+	validateCommandGroups(cmd)
 	return cmd
+}
+
+// Cobra skips argument validation on non-runnable groups. Give them a
+// help action so unknown subcommands fail before PersistentPreRunE.
+func validateCommandGroups(cmd *cobra.Command) {
+	if cmd.HasSubCommands() && !cmd.Runnable() {
+		if cmd.Annotations == nil {
+			cmd.Annotations = make(map[string]string)
+		}
+		cmd.Annotations["kataHelpOnly"] = "true"
+		cmd.Args = commandGroupArgs
+		cmd.RunE = func(cmd *cobra.Command, _ []string) error {
+			return cmd.Help()
+		}
+	}
+	for _, child := range cmd.Commands() {
+		validateCommandGroups(child)
+	}
+}
+
+// Cobra's NoArgs omits the suggestions its root validator adds.
+func commandGroupArgs(cmd *cobra.Command, args []string) error {
+	err := cobra.NoArgs(cmd, args)
+	if err == nil {
+		return nil
+	}
+	cmd.SuggestionsMinimumDistance = 2 // Cobra's root default
+	if suggestions := cmd.SuggestionsFor(args[0]); len(suggestions) > 0 {
+		return fmt.Errorf("%w\n\nDid you mean this?\n\t%s", err, strings.Join(suggestions, "\n\t"))
+	}
+	return err
 }
 
 // ExecuteRootCmd runs cmd with args and returns the process exit code. It

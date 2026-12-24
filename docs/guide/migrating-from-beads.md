@@ -144,6 +144,10 @@ form a cycle abort the import.
   snapshot.
 - **Beads memories.** Excluded with `--no-memories`; versions without that flag
   predate memories.
+- **External dependencies.** Every import summary counts all
+  `external:` links skipped on this run. Kata adds a `beads_external_dependency`
+  footer line per target only when it creates the issue or updates it from
+  a newer Beads version. A missing local target still stops the import.
 - **Exact dependency types.** Kata keeps only the link in the table above. For
   example, `conditional-blocks` becomes a plain `blocks` link.
 - **In-progress states.** Kept as `beads-status:` labels, not as a Kata status.
