@@ -205,7 +205,7 @@ func TestEmitJSON_EscapesHiddenCharactersOnATerminal(t *testing.T) {
 	const text = "a\u009b2Jb\u202ec می\u200cشود\U000e0067"
 	clitest.ResetFlags(t)
 	clitest.StubIsTTY(t, true)
-	for _, mode := range []cli.OutputMode{cli.OutputHuman, cli.OutputJSON} {
+	for _, mode := range []cli.OutputMode{cli.OutputHuman, cli.OutputAgent, cli.OutputJSON} {
 		cli.Flags.Mode = mode
 		path := filepath.Join(t.TempDir(), "terminal")
 		terminal, err := os.Create(path) //nolint:gosec // G304: the test's own temp file.
@@ -214,7 +214,7 @@ func TestEmitJSON_EscapesHiddenCharactersOnATerminal(t *testing.T) {
 		require.NoError(t, terminal.Close())
 		raw, err := os.ReadFile(path) //nolint:gosec // G304: the test's own temp file.
 		require.NoError(t, err)
-		if mode == cli.OutputHuman {
+		if mode != cli.OutputJSON {
 			assert.Contains(t, string(raw), `a\u009b2Jb\u202ec می\u200cشود\udb40\udc67`)
 		} else {
 			assert.Contains(t, string(raw), text, "--json stays as written")

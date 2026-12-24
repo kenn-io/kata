@@ -213,7 +213,7 @@ func EmitJSON(w io.Writer, v any) error {
 // inside JSON strings, so every parser still reads the exact text. Output for
 // --json, a pipe or a file is unchanged.
 func JSONForDisplay(w io.Writer, mode OutputMode, text string) string {
-	if _, terminal := OutputTerminal(w); !terminal || mode != OutputHuman {
+	if _, terminal := OutputTerminal(w); !terminal || mode == OutputJSON {
 		return text
 	}
 	var b strings.Builder
