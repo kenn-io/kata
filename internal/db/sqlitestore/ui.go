@@ -1545,10 +1545,8 @@ func readUIReferenceIssues(
 	if query.Query != "" {
 		needle := strings.ToLower(query.Query)
 		statement += ` AND (kata_contains_lower(i.title, ?)
-			OR kata_contains_lower(i.short_id, ?)
-			OR kata_contains_lower(p.name, ?)
 			OR kata_contains_lower(p.name || '#' || i.short_id, ?))`
-		args = append(args, needle, needle, needle, needle)
+		args = append(args, needle, needle)
 	}
 	statement += ` ORDER BY p.name, i.short_id LIMIT ?`
 	args = append(args, limit)

@@ -507,11 +507,11 @@ func RunUIReferenceSearchContract(t *testing.T, open func(*testing.T) db.Storage
 	ctx := t.Context()
 	project, err := store.CreateProject(ctx, "Équipe")
 	require.NoError(t, err)
-	report := createCursorIssue(ctx, t, store, project.ID, "Отчёт по продажам")
+	report := createCursorIssue(ctx, t, store, project.ID, "Отчёт по продажам: snake_case done")
 	other := createCursorProject(ctx, t, store)
-	createCursorIssue(ctx, t, store, other.ID, "Other task")
+	createCursorIssue(ctx, t, store, other.ID, "snakeXcase done")
 
-	for _, query := range []string{"Отчёт", "отчёт", "équipe", "équipe#" + report.ShortID} {
+	for _, query := range []string{"Отчёт", "отчёт", "snake_case", "équipe", "équipe#" + report.ShortID} {
 		references, err := uiStore.ReadUIReferences(ctx, db.UIReferencesQuery{Query: query, Limit: 20})
 		require.NoError(t, err)
 		require.Len(t, references.Issues, 1, "query %q", query)
