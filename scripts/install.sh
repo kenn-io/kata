@@ -141,7 +141,7 @@ install_release() {
     [ -f "$program" ] || return 1
     chmod +x "$program" || return 1
     verify || return 1
-    if ! mkdir -p "$install_dir" 2>/dev/null && ! sudo mkdir -p "$install_dir"; then
+    if ! mkdir -p "$install_dir" 2>/dev/null; then
         echo "Cannot create $install_dir" >&2
         return 1
     fi
@@ -251,18 +251,18 @@ Try again, or install with Homebrew on macOS (brew install kata).
 INSTALL_FAILURE
         exit 1
     fi
+    dest="$install_dir/$binary"
+    [ -f "$dest" ] && [ -x "$dest" ] || fail "Missing or not executable: $dest"
     printf 'Installed kata in %s\n' "$install_dir"
     configure_path
-    cat <<'INSTALL_NEXT'
-Check the install:
-  kata version
-  kata update --check
-
-Get started:
-  cd your-repo
-  kata init
-  kata tui
-INSTALL_NEXT
+    printf '%s\n' 'Check the install:'
+    printf '%s\n' '  kata version'
+    printf '%s\n' '  kata update --check'
+    printf '%s\n' ''
+    printf '%s\n' 'Get started:'
+    printf '%s\n' '  cd your-repo'
+    printf '%s\n' '  kata init'
+    printf '%s\n' '  kata tui'
 }
 
 main "$@"
