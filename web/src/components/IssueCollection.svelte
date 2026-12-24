@@ -142,7 +142,7 @@
   let columnWidths = $state<KataTaskColumnWidths>(restoredColumnWidths)
   if (initialSort !== restoredSort) persistSort(initialSort)
 
-  type TaskGridLayout = 'wide' | 'medium' | 'compact' | 'narrow'
+  type TaskGridLayout = 'wide' | 'medium' | 'compact' | 'narrow' | 'phone'
 
   const TASK_COLUMN_TRACKS: Record<
     TaskGridLayout,
@@ -188,6 +188,17 @@
       blockedBy: null,
       tags: null,
     },
+    // Fixed widths: a minmax() column grows before the title's 1fr does.
+    phone: {
+      id: '56px',
+      project: '16px',
+      updated: null,
+      priority: '62px',
+      due: '54px',
+      owner: null,
+      blockedBy: null,
+      tags: null,
+    },
   }
 
   const TASK_TITLE_TRACKS: Record<TaskGridLayout, string> = {
@@ -195,6 +206,7 @@
     medium: 'minmax(160px, 1fr)',
     compact: 'minmax(150px, 1fr)',
     narrow: 'minmax(140px, 1fr)',
+    phone: 'minmax(80px, 1fr)',
   }
 
   const DEFAULT_COLUMN_WIDTHS: Record<KataOptionalTaskColumn | 'date' | 'closed', number> = {
@@ -272,11 +284,13 @@
   })
 
   function trackForColumn(layout: TaskGridLayout, column: KataOptionalTaskColumn): string | null {
-    if (column === 'project' && detailBeside) return '16px'
+    if (column === 'project' && (detailBeside || layout === 'phone')) return '16px'
     const base =
       TASK_COLUMN_TRACKS[layout][column] ??
       (column === 'owner' && effectiveSort?.key === 'owner'
-        ? TASK_COLUMN_TRACKS.medium.owner
+        ? layout === 'phone'
+          ? '72px'
+          : TASK_COLUMN_TRACKS.medium.owner
         : null)
     if (!base) return null
     const width = columnWidths[column]
@@ -289,11 +303,15 @@
       ...renderedColumns.map((column) => {
         if (column.kind === 'date')
           return columnWidths.date === undefined
-            ? 'minmax(96px, 128px)'
+            ? layout === 'phone'
+              ? '96px'
+              : 'minmax(96px, 128px)'
             : `minmax(48px, ${columnWidths.date}px)`
         if (column.kind === 'closed')
           return columnWidths.closed === undefined
-            ? 'minmax(110px, 150px)'
+            ? layout === 'phone'
+              ? '110px'
+              : 'minmax(110px, 150px)'
             : `minmax(48px, ${columnWidths.closed}px)`
         return trackForColumn(layout, column.id) ?? ''
       }),
@@ -304,6 +322,7 @@
   let mediumGridColumns = $derived(taskGridColumns('medium'))
   let compactGridColumns = $derived(taskGridColumns('compact'))
   let narrowGridColumns = $derived(taskGridColumns('narrow'))
+  let phoneGridColumns = $derived(taskGridColumns('phone'))
 
   let expanded: Record<string, boolean> = $state({})
   let hoveredRowUID = $state<string | null>(null)
@@ -1259,6 +1278,7 @@
       style:--table-cols-medium={mediumGridColumns}
       style:--table-cols-compact={compactGridColumns}
       style:--table-cols-narrow={narrowGridColumns}
+      style:--table-cols-phone={phoneGridColumns}
     >
       <!-- The table-body is the keyboard-nav root: any row inside this
          container is reachable via ↓/↑ (j/k), Home/End (g/G), and
@@ -2368,6 +2388,24 @@
       --table-cols: var(--table-cols-narrow);
       --table-gap: 10px;
       --table-min-width: 400px;
+    }
+  }
+
+  /* Project shrinks to its color; the row's screen-reader text keeps the name. */
+  @container list (max-width: 440px) {
+    .project-name {
+      display: none;
+    }
+
+    .column-heading-project {
+      visibility: hidden;
+    }
+
+    /* The second selector outranks the Owner sort's wider minimum. */
+    .table,
+    .table.table--keep-owner-sort {
+      --table-cols: var(--table-cols-phone);
+      --table-min-width: min-content;
     }
   }
 </style>

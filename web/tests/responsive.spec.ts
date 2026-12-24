@@ -203,6 +203,41 @@ test.describe('on a phone', () => {
     await expect(page).toHaveURL(/section=access/)
     await expect(buttons.last()).toHaveAttribute('aria-current', 'true')
   })
+
+  test('task titles and priorities fit the list', async ({ page, kata }) => {
+    const credentials = await kata.launch(page)
+    await kata.seedIssue(page, credentials, {
+      title: 'Add retries to the task worker when the queue is full',
+      priority: 1,
+      metadata: { deadline_on: '2026-11-25' },
+    })
+    const row = page.getByRole('button', { name: /Add retries to the task worker/ })
+    const body = page.locator('.table-body')
+    const right = async (target: Locator) => {
+      const box = (await target.boundingBox())!
+      return box.x + box.width
+    }
+    const expectPriorityOnScreen = async () => {
+      await expect(row).toBeVisible()
+      expect(await right(row.locator('.pri-pill'))).toBeLessThanOrEqual(await right(body))
+      expect(await body.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(0)
+    }
+
+    for (const view of ['all-open', 'scheduled']) {
+      await page.goto(`${kata.origin}/kata?view=${view}`)
+      await expectPriorityOnScreen()
+      const heading = await right(page.locator('.column-heading-priority .col'))
+      expect(Math.abs(heading - (await right(row.locator('.cell-priority'))))).toBeLessThan(1)
+      if (view === 'all-open')
+        expect((await row.locator('.title-text').boundingBox())!.width).toBeGreaterThanOrEqual(150)
+    }
+
+    await page.setViewportSize({ width: 320, height: 800 })
+    for (const view of ['all-open', 'scheduled']) {
+      await page.goto(`${kata.origin}/kata?view=${view}`)
+      await expectPriorityOnScreen()
+    }
+  })
 })
 
 test('Settings pills all fit the row at 600px', async ({ page, kata }) => {
