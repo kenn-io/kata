@@ -31,17 +31,12 @@ func readStorageConfig() (StorageConfig, string, error) {
 	if err != nil {
 		return StorageConfig{}, "", err
 	}
-	storage, err := readStorageConfigAt(path)
-	return storage, path, err
-}
-
-func readStorageConfigAt(path string) (StorageConfig, error) {
 	data, err := os.ReadFile(path) //nolint:gosec // path derived from KATA_HOME
 	switch {
 	case errors.Is(err, os.ErrNotExist):
-		return StorageConfig{}, nil
+		return StorageConfig{}, path, nil
 	case err != nil:
-		return StorageConfig{}, fmt.Errorf("read %s: %w", path, err)
+		return StorageConfig{}, path, fmt.Errorf("read %s: %w", path, err)
 	}
 	if parsed := parseDaemonConfigCached(data); parsed.err == nil {
 		var unknown []string
@@ -51,17 +46,17 @@ func readStorageConfigAt(path string) (StorageConfig, error) {
 			}
 		}
 		if len(unknown) > 0 {
-			return StorageConfig{}, fmt.Errorf("parse %s [storage]: unknown key(s): %s", path, strings.Join(unknown, ", "))
+			return StorageConfig{}, path, fmt.Errorf("parse %s [storage]: unknown key(s): %s", path, strings.Join(unknown, ", "))
 		}
 		storage := parsed.cfg.Storage
 		storage.DSN = strings.TrimSpace(storage.DSN)
 		storage.Postgres.Schema = strings.TrimSpace(storage.Postgres.Schema)
 		storage.Postgres.Mode = strings.TrimSpace(storage.Postgres.Mode)
-		return storage, nil
+		return storage, path, nil
 	}
 	subset := extractStorageSection(data)
 	if len(bytes.TrimSpace(subset)) == 0 {
-		return StorageConfig{}, nil
+		return StorageConfig{}, path, nil
 	}
 	// Decode against a single-field shadow struct. Since the pre-pass removed
 	// unrelated sections, every undecoded key here is an unsafe storage typo.
@@ -70,19 +65,19 @@ func readStorageConfigAt(path string) (StorageConfig, error) {
 	}
 	metadata, err := toml.Decode(string(subset), &shadow)
 	if err != nil {
-		return StorageConfig{}, fmt.Errorf("parse %s [storage]: %w", path, err)
+		return StorageConfig{}, path, fmt.Errorf("parse %s [storage]: %w", path, err)
 	}
 	if undecoded := metadata.Undecoded(); len(undecoded) > 0 {
 		keys := make([]string, 0, len(undecoded))
 		for _, key := range undecoded {
 			keys = append(keys, key.String())
 		}
-		return StorageConfig{}, fmt.Errorf("parse %s [storage]: unknown key(s): %s", path, strings.Join(keys, ", "))
+		return StorageConfig{}, path, fmt.Errorf("parse %s [storage]: unknown key(s): %s", path, strings.Join(keys, ", "))
 	}
 	shadow.Storage.DSN = strings.TrimSpace(shadow.Storage.DSN)
 	shadow.Storage.Postgres.Schema = strings.TrimSpace(shadow.Storage.Postgres.Schema)
 	shadow.Storage.Postgres.Mode = strings.TrimSpace(shadow.Storage.Postgres.Mode)
-	return shadow.Storage, nil
+	return shadow.Storage, path, nil
 }
 
 // extractStorageSection returns the lines of data that belong to the

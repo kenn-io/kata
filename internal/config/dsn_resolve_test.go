@@ -373,6 +373,10 @@ func TestKataDSNConfiguredSQLitePaths(t *testing.T) {
 				continue
 			}
 			require.NoError(t, err)
+			if path == "~/kata.db" {
+				assert.Equal(t, prefix+home+"/kata.db", got)
+				continue
+			}
 			assert.Equal(t, prefix+abs, got)
 		}
 	}
@@ -380,4 +384,23 @@ func TestKataDSNConfiguredSQLitePaths(t *testing.T) {
 	got, err := config.KataDSN(t.Context())
 	require.NoError(t, err)
 	assert.Equal(t, "relative.db", got)
+}
+
+func TestKataDSNPreservesHomeLinkBeforeParent(t *testing.T) {
+	home := setupTestHome(t)
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	t.Setenv("KATA_DSN", "")
+	t.Setenv("KATA_DB", "")
+	target := filepath.Join(home, "data", "sub")
+	require.NoError(t, os.MkdirAll(target, 0o700))
+	if err := os.Symlink(target, filepath.Join(home, "link")); err != nil {
+		t.Skipf("symlink unavailable: %v", err)
+	}
+	for _, prefix := range []string{"", "sqlite://"} {
+		require.NoError(t, os.WriteFile(filepath.Join(home, "config.toml"), []byte("[storage]\ndsn = '"+prefix+"~/link/../kata.db'\n"), 0o600))
+		got, err := config.KataDSN(t.Context())
+		require.NoError(t, err)
+		assert.Equal(t, prefix+home+"/link/../kata.db", got)
+	}
 }

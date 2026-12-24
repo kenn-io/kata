@@ -6,8 +6,6 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-
-	"go.kenn.io/kit/embedlocal/embedassets"
 )
 
 // KataDSN returns the effective database DSN honoring (in precedence order)
@@ -152,18 +150,23 @@ func firstPGOnlyQueryParam(dsn string) (string, bool) {
 	return "", false
 }
 
-func isPostgresDSN(dsn string) bool {
+// IsPostgresDSN reports whether the DSN uses a PostgreSQL scheme.
+func IsPostgresDSN(dsn string) bool {
 	return strings.HasPrefix(dsn, "postgres://") || strings.HasPrefix(dsn, "postgresql://")
 }
 
 func configuredDSN(dsn string) (string, error) {
-	if isPostgresDSN(dsn) {
+	if IsPostgresDSN(dsn) {
 		return dsn, nil
 	}
 	path, sqlite := strings.CutPrefix(dsn, "sqlite://")
-	path, err := embedassets.ExpandHome(path)
-	if err != nil {
-		return "", fmt.Errorf("expand storage.dsn: %w", err)
+	if path == "~" || (len(path) > 1 && path[0] == '~' && os.IsPathSeparator(path[1])) {
+		home, err := os.UserHomeDir()
+		if err != nil {
+			return "", fmt.Errorf("expand storage.dsn: %w", err)
+		}
+		// Joining would clean .. before the filesystem follows symlinks.
+		path = home + path[1:]
 	}
 	if !filepath.IsAbs(path) {
 		return "", fmt.Errorf("storage.dsn must be an absolute path or start with ~/; if you already have a database, use the full path of its file")

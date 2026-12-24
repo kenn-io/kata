@@ -45,7 +45,7 @@ func KataDB() (string, error) { return KataDSN(context.Background()) }
 // normalization the two forms produce different hashes and the second one
 // could start a duplicate daemon against the same database.
 func DBHash(dbPath string) string {
-	if isPostgresDSN(dbPath) {
+	if IsPostgresDSN(dbPath) {
 		identity, err := postgresTargetIdentity(dbPath)
 		if err != nil {
 			// Never hash a raw postgres DSN — it may carry credentials. Fall
@@ -86,7 +86,7 @@ func StorageHash(dsn, postgresSchema string) string {
 // unparsable DSN, the hash then falls back to the redacted DSN, which does not
 // match the daemon's runtime namespace.
 func storageHash(dsn, postgresSchema string) (string, error) {
-	if !isPostgresDSN(dsn) {
+	if !IsPostgresDSN(dsn) {
 		return DBHash(dsn), nil
 	}
 	schema := strings.TrimSpace(postgresSchema)
