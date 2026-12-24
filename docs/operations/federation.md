@@ -2165,17 +2165,8 @@ pre-adoption local events, queues fresh snapshots for the hub with each issue's
 links embedded in the snapshot payloads, and reports how many snapshots it
 queued.
 
-If the project has synced issues, upgrade the hub and join it directly.
-A relay can't carry the sync records during adoption. Disable polling on
-the spoke and wait for the initial push to finish before starting it on the hub.
-The hub keeps its existing links and imports links for issues it hasn't
-seen, including their comments and labels. If both computers imported the
-same issue independently, future syncs update the hub's copy.
-
-From the time you disable laptop sync until the hub finishes its first
-sync, avoid closing or reopening synced tasks. GitHub's status can undo
-those changes. If that happens, close or reopen the task again after the
-sync finishes. See [GitHub sync](github-sync.md) for the steps.
+If the project has synced issues, upgrade the hub and join it directly, not through a relay.
+See [GitHub sync](github-sync.md) for the steps.
 
 The hub stores a cross-project link event even when its peer issue has not
 arrived yet, and materializes the edge after both endpoint projects reach the

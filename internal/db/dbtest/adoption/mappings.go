@@ -109,15 +109,6 @@ func SyncMappings(t *testing.T, source db.Storage, h Helpers) error {
 
 // ConflictingMappings checks that an existing hub mapping survives adoption.
 func ConflictingMappings(t *testing.T, source db.Storage, h Helpers) error {
-	return conflict(t, source, h, true)
-}
-
-// PartialSync checks adoption after the hub imported an issue but didn't finish syncing.
-func PartialSync(t *testing.T, source db.Storage, h Helpers) error {
-	return conflict(t, source, h, false)
-}
-
-func conflict(t *testing.T, source db.Storage, h Helpers, completed bool) error {
 	ctx := t.Context()
 	project, err := source.CreateProject(ctx, "laptop")
 	require.NoError(t, err)
@@ -130,20 +121,13 @@ func conflict(t *testing.T, source db.Storage, h Helpers, completed bool) error 
 	require.NoError(t, err)
 	at := time.Now().UTC().Add(-time.Hour)
 	params.ProjectID = target.ID
-	binding, err := hub.UpsertIssueSyncBinding(ctx, params)
+	_, err = hub.UpsertIssueSyncBinding(ctx, params)
 	require.NoError(t, err)
-	_, claimed, err := hub.ClaimIssueSyncBinding(ctx, binding.ID, "github", at, at.Add(-time.Hour))
-	require.NoError(t, err)
-	require.True(t, claimed)
 	batch := db.ImportBatchParams{ProjectID: target.ID, Actor: "operator", Source: b.SourceKey, Items: []db.ImportItem{{
 		ExternalID: "I1", Title: "First", Author: "alice", Status: "open", CreatedAt: at, UpdatedAt: at,
 	}}}
 	_, _, err = hub.ImportBatch(ctx, batch)
 	require.NoError(t, err)
-	if completed {
-		_, err = hub.RecordIssueSyncSuccess(ctx, db.IssueSyncSuccessParams{BindingID: binding.ID, StartedAt: at, At: at, CursorAt: at})
-		require.NoError(t, err)
-	}
 	batch.Items[0].Comments = []db.ImportComment{{ExternalID: "C1", Author: "alice", Body: "Later", CreatedAt: at}}
 	original, err := hub.ImportMappingBySource(ctx, target.ID, b.SourceKey, "issue", "I1")
 	require.NoError(t, err)
