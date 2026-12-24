@@ -344,7 +344,7 @@ func runWait(cmd *cobra.Command, args []string, opts waitOptions) error {
 	// ref: leave the ref pending with its fails counter primed so the poll
 	// loop's tolerance absorbs a startup blip (e.g. a daemon restarting)
 	// instead of misreporting it as an unresolvable not-found.
-	var firstFetchErr *cliError
+	var firstFetchErr *cli.Error
 	var badMessages []string
 	for _, t := range targets {
 		st, msg, ferr := waitFetchState(ctx, client, baseURL, t)
@@ -353,22 +353,22 @@ func runWait(cmd *cobra.Command, args []string, opts waitOptions) error {
 				return waitCanceledError()
 			}
 			if classifyFetchErr(ferr) {
-				cli, _ := errors.AsType[*cliError](ferr)
+				cliErr, _ := errors.AsType[*cli.Error](ferr)
 				if firstFetchErr == nil {
-					firstFetchErr = cli
+					firstFetchErr = cliErr
 				}
 				if len(targets) > 1 {
 					ref := t.arg
-					if reporter.mode != outputJSON {
-						ref = agentValue(ref)
+					if reporter.mode != cli.OutputJSON {
+						ref = cli.AgentValue(ref)
 					}
-					if project, found := strings.CutPrefix(cli.Message, "issue "+t.refForAPI+" not found in project "); found {
-						cli.Message = "issue " + ref + " not found in project " + project
+					if project, found := strings.CutPrefix(cliErr.Message, "issue "+t.refForAPI+" not found in project "); found {
+						cliErr.Message = "issue " + ref + " not found in project " + project
 					} else {
-						cli.Message = ref + ": " + cli.Message
+						cliErr.Message = ref + ": " + cliErr.Message
 					}
 				}
-				badMessages = append(badMessages, cli.Message)
+				badMessages = append(badMessages, cliErr.Message)
 			} else {
 				t.fails = 1
 			}
@@ -395,11 +395,11 @@ func runWait(cmd *cobra.Command, args []string, opts waitOptions) error {
 		if len(badMessages) == 1 {
 			return firstFetchErr
 		}
-		return &cliError{
+		return &cli.Error{
 			Message:  "cannot resolve refs: " + strings.Join(badMessages, ", "),
 			Hint:     firstFetchErr.Hint,
-			Kind:     kindNotFound,
-			ExitCode: ExitNotFound,
+			Kind:     cli.KindNotFound,
+			ExitCode: cli.ExitNotFound,
 		}
 	}
 

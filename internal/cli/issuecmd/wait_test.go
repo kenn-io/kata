@@ -223,7 +223,10 @@ func newWaitDaemon(t *testing.T, issues map[string][]waitStep) (d *clitest.FakeD
 			step = steps[min(reads(ref), len(steps))-1]
 		}
 		if step.missing {
-			writeError(w, http.StatusNotFound, "issue_not_found", "issue not found")
+			clitest.WriteJSON(w, http.StatusNotFound, api.ErrorEnvelope{Status: http.StatusNotFound, Error: api.ErrorBody{
+				Code: "issue_not_found", Message: "issue " + ref + " not found in project " + fakeProjectName,
+				Hint: "Use project#id to target another project.",
+			}})
 			return
 		}
 		issue := fakeIssue(ref, "example work", func(i *api.IssueOut) { i.Status = step.status })
@@ -622,14 +625,15 @@ func TestWaitBatchIdentifiesBadRefs(t *testing.T) {
 		return stderr
 	}
 
-	assert.Equal(t, "kata: zzzz: issue not found\n", run("zzzz"))
-	assert.Equal(t, "ERR wait not_found: zzzz: issue not found\n", run("zzzz", "--agent"))
-	assert.JSONEq(t, `{"error":{"kind":"not_found","code":"issue_not_found","message":"zzzz: issue not found","exit_code":4}}`, run("zzzz", "--json"))
-	assert.Equal(t, "ERR wait not_found: \"kata\\n#zzzz\": issue not found\n", run("kata\n#zzzz", "--agent"))
-	assert.Equal(t, "ERR wait not_found: cannot resolve refs: \"kata\\n#zzzz\", zzzy\n", run("kata\n#zzzz", "zzzy", "--agent"))
-	assert.JSONEq(t, `{"error":{"kind":"not_found","code":"issue_not_found","message":"kata\r#zzzz: issue not found","exit_code":4}}`,
+	assert.Contains(t, run("zzzz"), "kata: issue zzzz not found in project example-project")
+	assert.Contains(t, run("zzzz", "--agent"), "ERR wait not_found: issue zzzz not found in project example-project")
+	assert.JSONEq(t, `{"error":{"kind":"not_found","code":"issue_not_found","message":"issue zzzz not found in project example-project","hint":"Use project#id to target another project.","exit_code":4}}`, run("zzzz", "--json"))
+	assert.Equal(t, "ERR wait not_found: issue \"kata\\n#zzzz\" not found in project example-project\nHint: Use project#id to target another project.\n", run("kata\n#zzzz", "--agent"))
+	assert.Equal(t, "kata: cannot resolve refs: issue y2ta not found in project example-project, issue zzzy not found in project example-project\nhint: Use project#id to target another project.\n", run("y2ta", "zzzy"))
+	assert.Equal(t, "ERR wait not_found: cannot resolve refs: issue \"kata\\n#zzzz\" not found in project example-project, issue zzzy not found in project example-project\nHint: Use project#id to target another project.\n", run("kata\n#zzzz", "zzzy", "--agent"))
+	assert.JSONEq(t, `{"error":{"kind":"not_found","code":"issue_not_found","message":"issue kata\r#zzzz not found in project example-project","hint":"Use project#id to target another project.","exit_code":4}}`,
 		run("kata\r#zzzz", "--json"))
-	assert.JSONEq(t, `{"error":{"kind":"not_found","message":"cannot resolve refs: kata\r#zzzz, zzzy","exit_code":4}}`,
+	assert.JSONEq(t, `{"error":{"kind":"not_found","message":"cannot resolve refs: issue kata\r#zzzz not found in project example-project, issue zzzy not found in project example-project","hint":"Use project#id to target another project.","exit_code":4}}`,
 		run("kata\r#zzzz", "zzzy", "--json"))
 }
 

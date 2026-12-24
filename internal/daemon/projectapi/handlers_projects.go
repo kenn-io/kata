@@ -32,33 +32,16 @@ func Register(humaAPI huma.API, _ *http.ServeMux, cfg httpd.Config) {
 	registerAuthorRewriteHandlers(humaAPI, cfg)
 }
 
-// archivedProjectError is the 404 for an archived project. A caller who could
-// read the project while it was active (project access policy, host access
-// controller) also gets a hint naming the restore command; every other caller
-// keeps the plain project_not_found, so the hint never confirms that a project
-// the caller cannot read exists.
-func archivedProjectError(ctx context.Context, p db.Project) error {
-	plain := api.NewError(404, "project_not_found", "project not found", "", nil)
-	if !canSeeProjectDetails(ctx, p) {
-		return plain
-	}
-	return api.NewError(404, "project_not_found", "project not found",
-		"project "+p.Name+" is archived; run 'kata projects restore "+p.Name+"' to bring it back", nil)
-}
-
-func canSeeProjectDetails(ctx context.Context, p db.Project) bool {
-	if authorizeProjectTarget(ctx, p.UID) != nil {
-		return false
-	}
-	// An issue-scoped credential reads only its subtree, and issue routes
-	// resolve the project before they check containment, so the hint would
-	// confirm that an out-of-subtree issue exists.
-	if issueScopeFromContext(ctx) != nil {
-		return false
-	}
-	if hostAccessGoverns(ctx) {
-		if _, err := authorizeHostProjectScope(ctx, []int64{p.ID}, nil, false); err != nil {
-			return false
+// projectNameExistsError reports a rename to a taken name. It identifies the
+// project that holds the name only to a caller who may read that project.
+func projectNameExistsError(ctx context.Context, store db.Storage, name string) error {
+	owner, hint := "another project", ""
+	p, err := store.ProjectByNameIncludingArchived(ctx, name)
+	if err == nil && httpd.CanSeeProject(ctx, p) {
+		owner = fmt.Sprintf("project #%d", p.ID)
+		if p.DeletedAt != nil {
+			owner = "archived " + owner
+			hint = "an archived project keeps its name until it is purged; pick a different name"
 		}
 	}
 	return api.NewError(409, "project_name_exists",
@@ -968,8 +951,8 @@ func projectNotInitialized(ctx context.Context, store db.Storage, message, name,
 		if err != nil && !errors.Is(err, db.ErrNotFound) {
 			return httpd.InternalAPIError(err)
 		}
-		if err == nil && project.DeletedAt != nil && canSeeProjectDetails(ctx, project) {
-			hint = fmt.Sprintf(`run "kata projects restore %d"`, project.ID)
+		if err == nil && project.DeletedAt != nil && httpd.CanSeeProject(ctx, project) {
+			hint = fmt.Sprintf(`run "kata projects restore id:%d"`, project.ID)
 			if initCommand != "" {
 				hint += fmt.Sprintf(`, then %s in this workspace`, initCommand)
 			}

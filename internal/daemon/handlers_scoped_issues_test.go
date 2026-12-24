@@ -80,7 +80,7 @@ func TestIssueScopedTokenNarrowsListBeforeLimitAndHidesDirectLookups(t *testing.
 		{ref: outside.ShortID, want: http.StatusNotFound},
 		{ref: "01ZZZZZZZZZZZZZZZZZZZZZZZZ", want: http.StatusNotFound},
 	} {
-		resp, body := envDoRaw(t, env, http.MethodGet,
+		resp, body := daemontest.EnvDoRaw(t, env, http.MethodGet,
 			"/api/v1/projects/"+strconv.FormatInt(project.ID, 10)+"/issues/"+tc.ref, nil, headers)
 		require.Equal(t, tc.want, resp.StatusCode)
 		if tc.want == http.StatusNotFound {

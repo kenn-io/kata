@@ -109,14 +109,14 @@ func QualifiedID(projectName, shortID string) string {
 
 func issueRefNotFound(ctx context.Context, store db.Storage, projectID int64, ref string) error {
 	project, err := store.ProjectByID(ctx, projectID)
-	if err != nil || !canSeeProjectDetails(ctx, project) {
+	if err != nil || !CanSeeProject(ctx, project) {
 		return api.NewError(404, "issue_not_found", "issue not found", "", nil)
 	}
 	const hint = "Use project#id to target another project."
 	return api.NewError(404, "issue_not_found", fmt.Sprintf("issue %s not found in project %s", ref, project.Name), hint, nil)
 }
 
-// resolveLinkTargetRef resolves a link-target ref. Unlike resolveIssueRef
+// ResolveLinkTargetRef resolves a link-target ref. Unlike ResolveIssueRef
 // (the URL-subject resolver, which scopes every ref form to the URL project
 // as an anti-fishing guard), link targets may live in any project: a bare
 // short_id resolves in the subject issue's project, a qualified
@@ -125,7 +125,7 @@ func issueRefNotFound(ctx context.Context, store db.Storage, projectID int64, re
 // not_found response as an access denial so target state is not an oracle.
 func ResolveLinkTargetRef(ctx context.Context, store db.Storage, subjectProjectID int64, ref string, include db.IncludeDeleted) (db.Issue, error) {
 	notFound := api.NewError(404, "issue_not_found", "issue not found", "", nil)
-	_, mounted := ctx.Value(hostAccessStateContextKey{}).(*hostAccessState)
+	_, mounted := ctx.Value(HostAccessStateContextKey{}).(*HostAccessState)
 	if mounted {
 		notFound = api.NewError(404, "not_found", "resource not found", "", nil)
 	}
