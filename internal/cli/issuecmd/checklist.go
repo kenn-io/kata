@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"strconv"
+	"strings"
 
 	"github.com/spf13/cobra"
 	"go.kenn.io/kata/internal/cli"
@@ -18,8 +19,6 @@ import (
 func NewChecklistCmd() *cobra.Command {
 	root := &cobra.Command{
 		Use:   "checklist",
-		Args:  cobra.NoArgs,
-		RunE:  func(cmd *cobra.Command, _ []string) error { return cmd.Help() },
 		Short: "manage small steps inside one issue",
 		Long: `Use kata show to find checklist item IDs. Each edit checks the issue
 revision it read. On conflict, review the issue before trying again.`,
@@ -46,8 +45,8 @@ func newChecklistAction(use, short string) *cobra.Command {
 	}
 	cmd.Flags().StringVar(&ifMatch, "if-match", "", "also require this issue revision (N or rev-N)")
 	cmd.RunE = func(cmd *cobra.Command, args []string) error {
-		if err := cli.ValidateMetaIfMatchFlag(cmd, ifMatch); err != nil {
-			return err
+		if cmd.Flags().Changed("if-match") && strings.TrimSpace(ifMatch) == "" {
+			return cli.RefError(errors.New("--if-match must not be blank; omit the flag to use the current revision"))
 		}
 		var id, text string
 		switch cmd.Name() {

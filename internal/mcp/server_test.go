@@ -27,7 +27,6 @@ import (
 	"go.kenn.io/kata/internal/db/sqlitestore"
 	"go.kenn.io/kata/internal/storageadmin"
 	"go.kenn.io/kata/internal/testenv"
-	"go.kenn.io/kata/internal/testfix/checklist"
 	kataclient "go.kenn.io/kata/pkg/client"
 	"go.kenn.io/kata/pkg/client/generated"
 )
@@ -1284,10 +1283,10 @@ func TestToolValidationStopsBeforeDaemonRequest(t *testing.T) {
 		{name: "missing schedule mutation", tool: "kata_set_schedule", arguments: map[string]any{"ref": "abc1"}},
 		{name: "conflicting schedule mutation", tool: "kata_set_schedule", arguments: map[string]any{"ref": "abc1", "schedule": "2026-09-01", "clear_schedule": true}},
 		{name: "null checklist revision", tool: "kata_checklist", arguments: map[string]any{"ref": "abc1", "action": "add", "text": "Read", "revision": nil}},
-		{name: "add with supplied item ID", tool: "kata_checklist", arguments: map[string]any{"ref": "abc1", "action": "add", "item_id": checklist.ID, "text": "Read"}},
-		{name: "rename without text", tool: "kata_checklist", arguments: map[string]any{"ref": "abc1", "action": "rename", "item_id": checklist.ID}},
+		{name: "add with supplied item ID", tool: "kata_checklist", arguments: map[string]any{"ref": "abc1", "action": "add", "item_id": checklistItemID, "text": "Read"}},
+		{name: "rename without text", tool: "kata_checklist", arguments: map[string]any{"ref": "abc1", "action": "rename", "item_id": checklistItemID}},
 		{name: "remove without ID", tool: "kata_checklist", arguments: map[string]any{"ref": "abc1", "action": "remove"}},
-		{name: "done with text", tool: "kata_checklist", arguments: map[string]any{"ref": "abc1", "action": "done", "item_id": checklist.ID, "text": "Read"}},
+		{name: "done with text", tool: "kata_checklist", arguments: map[string]any{"ref": "abc1", "action": "done", "item_id": checklistItemID, "text": "Read"}},
 		{name: "empty metadata patch", tool: "kata_set_metadata", arguments: map[string]any{"ref": "abc1", "patch": map[string]any{}}},
 		{name: "invalid close reason", tool: "kata_close", arguments: map[string]any{"ref": "abc1", "reason": "finished", "message": "done", "evidence": []any{}}},
 		{name: "incomplete close evidence", tool: "kata_close", arguments: map[string]any{"ref": "abc1", "reason": "done", "message": "done", "evidence": []any{map[string]any{"type": "commit"}}}},

@@ -5,7 +5,6 @@ import (
 	"context"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
-	"fmt"
 
 	kataclient "go.kenn.io/kata/pkg/client"
 	"go.kenn.io/kata/pkg/client/generated"
@@ -33,15 +32,6 @@ func Fetch(ctx context.Context, client *kataclient.Client, pid int64, ref string
 	}
 	err = json.Unmarshal(response.Body, &out)
 	return out.Issue, response, err
-}
-
-// CheckRevision rejects a stale caller before applying an edit to the snapshot.
-// The patch still needs If-Match to guard against a subsequent write.
-func CheckRevision(expected *int64, revision int64) error {
-	if expected != nil && *expected != revision {
-		return fmt.Errorf("issue revision is %d, not rev-%d; nothing was written", revision, *expected)
-	}
-	return nil
 }
 
 // PatchOptions builds a metadata patch, conditional when an ETag is supplied.

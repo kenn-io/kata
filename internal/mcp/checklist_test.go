@@ -9,8 +9,9 @@ import (
 	sdkmcp "github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"go.kenn.io/kata/internal/testfix/checklist"
 )
+
+const checklistItemID = "01ARZ3NDEKTSV4RRFFQ69G5FAV"
 
 func TestChecklistRoundTrip(t *testing.T) {
 	session, _ := newCoordinationSession(t)
@@ -51,7 +52,7 @@ func TestChecklistGuardsSnapshotAndPreservesFields(t *testing.T) {
 		assert.Equal(t, "/api/v1/projects/42/issues/abc1/metadata", r.URL.Path)
 		w.Header().Set("Content-Type", "application/json")
 		if r.Method == http.MethodGet {
-			_, _ = w.Write([]byte(`{"issue":{"short_id":"abc1","revision":7,"metadata":{"other":"keep","checklist":[{"id":"` + checklist.ID + `","text":"Read","done":false,"extra":{"n":9007199254740993}}]}}}`))
+			_, _ = w.Write([]byte(`{"issue":{"short_id":"abc1","revision":7,"metadata":{"other":"keep","checklist":[{"id":"` + checklistItemID + `","text":"Read","done":false,"extra":{"n":9007199254740993}}]}}}`))
 			return
 		}
 		writes.Add(1)
@@ -61,7 +62,7 @@ func TestChecklistGuardsSnapshotAndPreservesFields(t *testing.T) {
 		_, _ = w.Write([]byte(`{"status":412,"error":{"code":"revision_conflict","message":"issue revision is 8"}}`))
 	})
 	session := connectTestServerWithClient(t, client)
-	result, err := session.CallTool(t.Context(), &sdkmcp.CallToolParams{Name: "kata_checklist", Arguments: map[string]any{"ref": "abc1", "action": "done", "item_id": checklist.ID}})
+	result, err := session.CallTool(t.Context(), &sdkmcp.CallToolParams{Name: "kata_checklist", Arguments: map[string]any{"ref": "abc1", "action": "done", "item_id": checklistItemID}})
 	require.NoError(t, err)
 	require.True(t, result.IsError)
 	require.Contains(t, string(mustJSON(t, result.Content)), "revision_conflict")
@@ -75,7 +76,7 @@ func assertChecklistDonePatch(t *testing.T, r *http.Request) {
 	var body map[string]any
 	if assert.NoError(t, decoder.Decode(&body)) {
 		item := map[string]any{
-			"id": checklist.ID, "text": "Read", "done": true,
+			"id": checklistItemID, "text": "Read", "done": true,
 			"extra": map[string]any{"n": json.Number("9007199254740993")},
 		}
 		assert.Equal(t, map[string]any{"checklist": []any{item}}, body["patch"])
@@ -89,10 +90,10 @@ func TestChecklistInvalidArgumentsNameFieldBeforeLookup(t *testing.T) {
 		fields map[string]any
 		want   string
 	}{
-		{"add", map[string]any{"text": "Read", "item_id": checklist.ID}, "item_id"},
-		{"done", map[string]any{"item_id": checklist.ID, "text": "Read"}, "text"},
+		{"add", map[string]any{"text": "Read", "item_id": checklistItemID}, "item_id"},
+		{"done", map[string]any{"item_id": checklistItemID, "text": "Read"}, "text"},
 		{"add", map[string]any{"text": ""}, "blank"},
-		{"rename", map[string]any{"item_id": checklist.ID, "text": "   "}, "blank"},
+		{"rename", map[string]any{"item_id": checklistItemID, "text": "   "}, "blank"},
 		{"remove", map[string]any{"item_id": "01arz3ndektsv4rrffq69g5fav"}, "uppercase Crockford"},
 	} {
 		t.Run(tc.action, func(t *testing.T) {

@@ -17,9 +17,10 @@ import (
 	"go.kenn.io/kata/internal/cli"
 	"go.kenn.io/kata/internal/cli/clitest"
 	"go.kenn.io/kata/internal/cli/realdaemon"
-	"go.kenn.io/kata/internal/testfix/checklist"
 	"go.kenn.io/kata/internal/uid"
 )
+
+const checklistItemID = "01ARZ3NDEKTSV4RRFFQ69G5FAV"
 
 func TestChecklistActionsAndShow(t *testing.T) {
 	env, dir, _, ref := realdaemon.SetupWorkspaceWithIssue(t, "Prepare export")
@@ -69,7 +70,7 @@ func TestChecklistActionsAndShow(t *testing.T) {
 
 func TestChecklistRejectsAmbiguousItemAndBlankText(t *testing.T) {
 	env, dir, _, ref := realdaemon.SetupWorkspaceWithIssue(t, "Check inputs")
-	const id = checklist.ID
+	const id = checklistItemID
 	raw := fmt.Sprintf(`[{"id":%q,"text":"One","done":true},{"id":%q,"text":"Two","done":false}]`, id, id)
 	realdaemon.RunCLI(t, env, dir, "meta", "set", ref, "checklist", raw, "--json-value")
 	_, stderr, err := realdaemon.RunCLIWithErr(t, env, dir, "checklist", "remove", ref, id)
@@ -78,13 +79,13 @@ func TestChecklistRejectsAmbiguousItemAndBlankText(t *testing.T) {
 	_, _, err = realdaemon.RunCLIWithErr(t, env, dir, "checklist", "add", ref, "  ")
 	assert.Contains(t, clitest.RequireCLIError(t, err, cli.ExitValidation).Message, "text must not be blank")
 	_, _, err = realdaemon.RunCLIWithErr(t, env, dir, "checklist", "add", ref, "New", "--if-match", " ")
-	assert.Contains(t, clitest.RequireCLIError(t, err, cli.ExitValidation).Message, "--if-match must not be blank")
+	assert.Contains(t, clitest.RequireCLIError(t, err, cli.ExitValidation).Message, "--if-match must not be blank; omit the flag to use the current revision")
 	assert.JSONEq(t, raw, realdaemon.RunCLI(t, env, dir, "meta", "get", ref, "checklist"))
 }
 
 func TestChecklistGuardsSnapshotWithoutExplicitRevision(t *testing.T) {
 	env, dir, pid, ref := realdaemon.SetupWorkspaceWithIssue(t, "Review export")
-	const competing = `[{"id":"` + checklist.ID + `","text":"Keep me","done":false}]`
+	const competing = `[{"id":"` + checklistItemID + `","text":"Keep me","done":false}]`
 	var writes atomic.Int32
 	target, err := url.Parse(env.URL)
 	require.NoError(t, err)
@@ -107,7 +108,7 @@ func TestChecklistGuardsSnapshotWithoutExplicitRevision(t *testing.T) {
 
 func TestChecklistRemovedItem(t *testing.T) {
 	env, dir, _, ref := realdaemon.SetupWorkspaceWithIssue(t, "Check removal")
-	const id = checklist.ID
+	const id = checklistItemID
 	assert.NotContains(t, realdaemon.RunCLI(t, env, dir, "show", ref), "checklist =")
 	realdaemon.RunCLI(t, env, dir, "meta", "set", ref, "checklist", `[{"id":"`+id+`","text":"Read","done":false}]`, "--json-value")
 	realdaemon.RunCLI(t, env, dir, "checklist", "remove", ref, id)
@@ -120,8 +121,8 @@ func TestChecklistRemovedItem(t *testing.T) {
 
 func TestChecklistKeepsSiblingsAndExtraFields(t *testing.T) {
 	env, dir, _, ref := realdaemon.SetupWorkspaceWithIssue(t, "Review fixture")
-	const first = checklist.ID
-	const second = checklist.Sibling
+	const first = checklistItemID
+	const second = "01ARZ3NDEKTSV4RRFFQ69G5FAW"
 	raw := `[{"id":"` + first + `","text":"First","done":false,"extra":{"n":9007199254740993}},{"id":"` + second + `","text":"Second","done":true}]`
 	realdaemon.RunCLI(t, env, dir, "meta", "set", ref, "checklist", raw, "--json-value")
 	realdaemon.RunCLI(t, env, dir, "comment", ref, "--body", "Fixture comment")

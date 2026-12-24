@@ -2,6 +2,7 @@ package mcpserver
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 
 	"github.com/google/jsonschema-go/jsonschema"
@@ -9,12 +10,14 @@ import (
 
 	"go.kenn.io/kata/internal/metadata"
 	"go.kenn.io/kata/internal/metadata/metadataclient"
+	"go.kenn.io/kata/internal/teammate/selection"
 	"go.kenn.io/kata/pkg/client/generated"
 )
 
 // ChecklistInput changes one step in the issue's checklist.
 type ChecklistInput struct {
 	ContributionInput
+	TranscriptOverrideInput
 	Ref      string `json:"ref" jsonschema:"Issue reference; use project#ref in multi-project mode"`
 	Action   string `json:"action" jsonschema:"Action to perform on one item"`
 	ItemID   string `json:"item_id,omitempty" jsonschema:"Full item ID from kata_show, required except for add"`
@@ -56,14 +59,15 @@ func (h toolHandlers) checklist(ctx context.Context, _ *sdkmcp.CallToolRequest, 
 	if err != nil {
 		return nil, ChecklistOutput{}, err
 	}
+	ctx = selection.WithTranscriptProject(ctx, project.Name)
 	issue, _, err := metadataclient.Fetch(ctx, h.options.Client, project.ID, ref)
 	if err != nil {
 		return nil, ChecklistOutput{}, err
 	}
-	if err := metadataclient.CheckRevision(input.Revision, issue.Revision); err != nil {
+	if input.Revision != nil && *input.Revision != issue.Revision {
 		return nil, ChecklistOutput{}, generated.ErrorEnvelope{
 			Status:    http.StatusPreconditionFailed,
-			ErrorData: generated.ErrorBody{Code: "revision_conflict", Message: err.Error()},
+			ErrorData: generated.ErrorBody{Code: "revision_conflict", Message: fmt.Sprintf("issue revision is %d, not rev-%d; nothing was written", issue.Revision, *input.Revision)},
 		}
 	}
 	value, id, err := edit.Apply(issue.Metadata["checklist"])
