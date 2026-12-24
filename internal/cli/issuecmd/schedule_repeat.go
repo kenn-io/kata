@@ -92,7 +92,7 @@ func errNoActiveRecurrence() error {
 }
 
 func errRevisionConflict(message string) error {
-	return &cli.Error{HTTPStatus: http.StatusPreconditionFailed, Message: message, Kind: cli.KindConfirm, ExitCode: cli.ExitConfirm}
+	return &cli.Error{Code: "revision_conflict", HTTPStatus: http.StatusPreconditionFailed, Message: message, Kind: cli.KindConfirm, ExitCode: cli.ExitConfirm}
 }
 
 func runScheduleRepeat(cmd *cobra.Command, args []string, opts scheduleRepeatOptions) error {

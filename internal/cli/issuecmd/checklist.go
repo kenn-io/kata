@@ -1,4 +1,4 @@
-package main
+package issuecmd
 
 import (
 	"encoding/json/jsontext"
@@ -7,13 +7,15 @@ import (
 	"strconv"
 
 	"github.com/spf13/cobra"
+	"go.kenn.io/kata/internal/cli"
 	"go.kenn.io/kata/internal/metadata"
 	"go.kenn.io/kata/internal/metadata/metadataclient"
 	"go.kenn.io/kata/internal/recurrence/recurrenceclient"
 	"go.kenn.io/kata/internal/textsafe"
 )
 
-func newChecklistCmd() *cobra.Command {
+// NewChecklistCmd builds the checklist command.
+func NewChecklistCmd() *cobra.Command {
 	root := &cobra.Command{
 		Use:   "checklist",
 		Args:  cobra.NoArgs,
@@ -44,13 +46,8 @@ func newChecklistAction(use, short string) *cobra.Command {
 	}
 	cmd.Flags().StringVar(&ifMatch, "if-match", "", "also require this issue revision (N or rev-N)")
 	cmd.RunE = func(cmd *cobra.Command, args []string) error {
-		var expected *int64
-		if cmd.Flags().Changed("if-match") {
-			revision, err := parseMetaRevision(ifMatch)
-			if err != nil {
-				return err
-			}
-			expected = &revision
+		if err := cli.ValidateMetaIfMatchFlag(cmd, ifMatch); err != nil {
+			return err
 		}
 		var id, text string
 		switch cmd.Name() {
@@ -63,19 +60,19 @@ func newChecklistAction(use, short string) *cobra.Command {
 		}
 		edit, err := metadata.NewChecklistEdit(cmd.Name(), id, text)
 		if err != nil {
-			return refError(err)
+			return cli.RefError(err)
 		}
-		return runChecklist(cmd, args[0], edit, expected)
+		return runChecklist(cmd, args[0], edit, ifMatch)
 	}
 	return cmd
 }
 
-func runChecklist(cmd *cobra.Command, rawRef string, edit metadata.ChecklistEdit, expected *int64) error {
-	ctx, baseURL, pid, ref, err := resolveIssueRefForWrite(cmd, rawRef, false)
+func runChecklist(cmd *cobra.Command, rawRef string, edit metadata.ChecklistEdit, ifMatch string) error {
+	ctx, baseURL, pid, ref, err := cli.ResolveIssueRefForWrite(cmd, rawRef, false)
 	if err != nil {
 		return err
 	}
-	client, err := httpClientFor(ctx, baseURL)
+	client, err := cli.HTTPClientFor(ctx, baseURL)
 	if err != nil {
 		return err
 	}
@@ -83,15 +80,15 @@ func runChecklist(cmd *cobra.Command, rawRef string, edit metadata.ChecklistEdit
 	if err != nil {
 		return err
 	}
-	if err := checkExpectedRevision(expected, issue.Revision); err != nil {
+	if err := checkIssueIfMatch(ifMatch, issue.Revision); err != nil {
 		return err
 	}
 	value, id, err := edit.Apply(issue.Metadata["checklist"])
 	if errors.Is(err, metadata.ErrChecklistItemNotFound) {
-		return &cliError{Message: err.Error(), Kind: kindNotFound, ExitCode: ExitNotFound, cause: err}
+		return &cli.Error{Message: err.Error(), Kind: cli.KindNotFound, ExitCode: cli.ExitNotFound, Cause: err}
 	}
 	if err != nil {
-		return refError(err)
+		return cli.RefError(err)
 	}
 	opts := metadataclient.PatchOptions(pid, ref.RefForAPI, map[string]any{"checklist": value}, recurrenceclient.ETag(issue.Revision))
 	body, err := sendMetaPatch(ctx, client, baseURL, opts)
@@ -102,25 +99,25 @@ func runChecklist(cmd *cobra.Command, rawRef string, edit metadata.ChecklistEdit
 }
 
 func printChecklist(cmd *cobra.Command, body []byte, project, id string) error {
-	if currentOutputMode() == outputJSON {
-		return emitJSON(cmd.OutOrStdout(), struct {
+	if cli.CurrentOutputMode() == cli.OutputJSON {
+		return cli.EmitJSON(cmd.OutOrStdout(), struct {
 			ItemID string         `json:"item_id"`
 			Patch  jsontext.Value `json:",embed"`
 		}{id, body})
 	}
-	if flags.Quiet {
+	if cli.Flags.Quiet {
 		return nil
 	}
 	display, rev, changed, err := metaPatchForOutput(cmd, body, project)
 	if err != nil {
 		return err
 	}
-	if currentOutputMode() == outputAgent {
-		return writeAgentOKLine(cmd.OutOrStdout(), "checklist "+cmd.Name(),
-			agentRowField("ref", display),
-			agentRowField("item_id", id),
-			agentRowField("revision", rev),
-			agentRowField("changed", strconv.FormatBool(changed)),
+	if cli.CurrentOutputMode() == cli.OutputAgent {
+		return cli.WriteAgentOKLine(cmd.OutOrStdout(), "checklist "+cmd.Name(),
+			cli.AgentRowField("ref", display),
+			cli.AgentRowField("item_id", id),
+			cli.AgentRowField("revision", rev),
+			cli.AgentRowField("changed", strconv.FormatBool(changed)),
 		)
 	}
 	_, err = fmt.Fprintf(cmd.OutOrStdout(), "checklist %s %s %s %s\n", cmd.Name(), textsafe.Line(display), id, rev)
