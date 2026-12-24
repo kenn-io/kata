@@ -16,7 +16,7 @@ func TestHistoricalAgentReferencesQuoteProjectNames(t *testing.T) {
 	// rendering boundaries. Other mutations use the same shared printer.
 	for _, operation := range []string{"show", "edit", "delete", "purge"} {
 		t.Run(operation, func(t *testing.T) {
-			env, dir, target, moved, oldRef := historicalOutputFixtureWithTarget(t, `target project "review"`)
+			env, dir, target, moved, oldRef := clitest.HistoricalOutputFixtureWithTarget(t, `target project "review"`)
 			qualified := target.Name + "#" + moved.ShortID
 			args := []string{operation, oldRef}
 			switch operation {

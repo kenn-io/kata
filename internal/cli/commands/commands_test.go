@@ -38,7 +38,7 @@ func TestRootHelpMentionsFederationWithoutStorageInternals(t *testing.T) {
 
 func TestDaemonHelpDoesNotMentionFederation(t *testing.T) {
 	out := string(clitest.ExecuteRoot(t, clitest.NewRootCmd(), "daemon", "--help"))
-	assertNoFederationInternals(t, out)
+	clitest.AssertNoFederationInternals(t, out)
 }
 
 func TestImportHelpDoesNotMentionFederationInternals(t *testing.T) {
@@ -46,7 +46,7 @@ func TestImportHelpDoesNotMentionFederationInternals(t *testing.T) {
 	assert.Contains(t, out, "write leases")
 	assert.Contains(t, out, "issue owners")
 	assert.Contains(t, out, "--ttl deadlines")
-	assertNoFederationInternals(t, out)
+	clitest.AssertNoFederationInternals(t, out)
 }
 
 func TestNormalCommandsDoNotMentionFederation(t *testing.T) {
@@ -60,24 +60,7 @@ func TestNormalCommandsDoNotMentionFederation(t *testing.T) {
 		"projects list": clitest.RequireCmdOutput(t, env, "projects", "list"),
 		"projects show": clitest.RequireCmdOutput(t, env, "projects", "show", clitest.Itoa(pid)),
 	} {
-		assertNoFederationInternals(t, out, name)
-	}
-}
-
-func assertNoFederationInternals(t *testing.T, out string, msgAndArgs ...any) {
-	t.Helper()
-	lower := strings.ToLower(out)
-	for _, forbidden := range []string{
-		"federation",
-		"enrollment",
-		"enrollments",
-		"hlc",
-		"origin_instance_uid",
-		"push",
-		"pull",
-		"hidden setup",
-	} {
-		assert.NotContains(t, lower, forbidden, msgAndArgs...)
+		clitest.AssertNoFederationInternals(t, out, name)
 	}
 }
 

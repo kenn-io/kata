@@ -133,8 +133,3 @@ func TestProjectSelector_AmbiguousAcrossNameAndAliasSuffix(t *testing.T) {
 	assert.Contains(t, ce.Message, "#1 foo")
 	assert.Contains(t, ce.Message, "#2 bar")
 }
-
-func TestPluralCount_PluralizesAlias(t *testing.T) {
-	assert.Equal(t, "1 alias", pluralCount(1, "alias"))
-	assert.Equal(t, "2 aliases", pluralCount(2, "alias"))
-}

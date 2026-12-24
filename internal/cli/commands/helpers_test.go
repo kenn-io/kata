@@ -4,11 +4,8 @@ import (
 	"bytes"
 	"context"
 	"encoding/json/jsontext"
-	"encoding/json/v2"
 	"errors"
 	"io"
-	"net/http"
-	"os"
 	"strings"
 	"testing"
 	"testing/iotest"
@@ -19,12 +16,6 @@ import (
 	"go.kenn.io/kata/internal/cli"
 	"go.kenn.io/kata/internal/cli/clitest"
 )
-
-// writeStringFile is a test-only helper for building --body-file fixtures.
-func writeStringFile(t *testing.T, path, body string) {
-	t.Helper()
-	require.NoError(t, os.WriteFile(path, []byte(body), 0o600))
-}
 
 // runEmitJSON invokes EmitJSON against a fresh buffer and returns its output,
 // removing the var-buf-then-String dance from each test case.
@@ -62,7 +53,7 @@ func TestResolveBody(t *testing.T) {
 			name: "from file",
 			setup: func(t *testing.T) (cli.BodySources, io.Reader) {
 				path := t.TempDir() + "/b.txt"
-				writeStringFile(t, path, "from `file`\n\n")
+				clitest.WriteStringFile(t, path, "from `file`\n\n")
 				return cli.BodySources{File: path, FileSet: true}, nil
 			},
 			want: "from `file`",
@@ -210,65 +201,4 @@ func TestEmitJSON_RejectsEscapedReservedKey(t *testing.T) {
 	_, err := runEmitJSON(t, payload)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "kata_api_version")
-}
-
-// httpDoJSON sends a request body, returns (status, response body bytes).
-func httpDoJSON(ctx context.Context, client *http.Client, method, url string, body any) (int, []byte, error) {
-	var rdr io.Reader
-	if body != nil {
-		bs, err := json.Marshal(body)
-		if err != nil {
-			return 0, nil, err
-		}
-		rdr = bytes.NewReader(bs)
-	}
-	req, err := http.NewRequestWithContext(ctx, method, url, rdr) //nolint:gosec // daemon targets come from trusted routing; external refs are path-escaped
-	if err != nil {
-		return 0, nil, err
-	}
-	if body != nil {
-		req.Header.Set("Content-Type", "application/json")
-	}
-	//nolint:gosec // G107: callers in cmd/kata/* always pass daemon-local URLs; this helper is package-internal.
-	resp, err := client.Do(req)
-	if err != nil {
-		return 0, nil, err
-	}
-	defer func() { _ = resp.Body.Close() }()
-	bs, err := io.ReadAll(resp.Body)
-	if err != nil {
-		return 0, nil, err
-	}
-	return resp.StatusCode, bs, nil
-}
-
-func httpDoJSONHeaders(ctx context.Context, client *http.Client, method, path string, body any, headers map[string]string) (int, []byte, error) {
-	var rdr io.Reader
-	if body != nil {
-		bs, err := json.Marshal(body)
-		if err != nil {
-			return 0, nil, err
-		}
-		rdr = bytes.NewReader(bs)
-	}
-	req, err := http.NewRequestWithContext(ctx, method, path, rdr) //nolint:gosec // daemon targets come from trusted routing; external refs are path-escaped
-	if err != nil {
-		return 0, nil, err
-	}
-	if body != nil {
-		req.Header.Set("Content-Type", "application/json")
-	}
-	for k, v := range headers {
-		req.Header.Set(k, v)
-	}
-	resp, err := client.Do(req) //nolint:gosec // daemon-local URL, same as httpDoJSON.
-	if err != nil {
-		return 0, nil, err
-	}
-	defer func() { _ = resp.Body.Close() }()
-	bs, err := io.ReadAll(resp.Body)
-	if err != nil {
-		return 0, nil, err
-	}
-	return resp.StatusCode, bs, nil
 }

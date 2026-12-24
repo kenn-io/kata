@@ -67,3 +67,37 @@ func SplitHelpWords(line string) ([]string, error) {
 	}
 	return words, nil
 }
+
+// ValidateHelpCommand parses a command from help text with the real command
+// tree, without running it.
+func ValidateHelpCommand(line string) error {
+	argv, err := SplitHelpWords(line)
+	if err != nil {
+		return err
+	}
+	if len(argv) == 0 || argv[0] != "kata" {
+		return fmt.Errorf("expected kata command")
+	}
+	root := NewRootCmd()
+	root.InitDefaultHelpCmd()
+	root.InitDefaultCompletionCmd()
+	cmd, rest, err := root.Find(argv[1:])
+	if err != nil {
+		return err
+	}
+	cmd.InitDefaultHelpFlag()
+	if err := cmd.ParseFlags(rest); err != nil {
+		return err
+	}
+	args := cmd.Flags().Args()
+	// Find stops at the deepest known command, leaving a mistyped
+	// subcommand as a positional argument of a non-runnable parent.
+	if (!cmd.Runnable() || cmd == root) && len(args) > 0 {
+		return fmt.Errorf("unresolved command path: %v", args)
+	}
+	if err := cmd.ValidateArgs(args); err != nil {
+		return err
+	}
+	// An advertised command must also carry every flag it requires.
+	return cmd.ValidateRequiredFlags()
+}

@@ -3,7 +3,6 @@ package commands
 import (
 	"bytes"
 	"context"
-	"crypto/tls"
 	"errors"
 	"fmt"
 	"io"
@@ -14,7 +13,6 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
-	"sync/atomic"
 	"testing"
 	"time"
 
@@ -315,54 +313,6 @@ func TestDaemonTransportErrorOutputModes(t *testing.T) {
 	assert.Equal(t, cli.ExitDaemonUnavail, envelope.Error.ExitCode)
 }
 
-func TestDaemonClientPreTransmissionFailure(t *testing.T) {
-	var requests atomic.Int64
-	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		requests.Add(1)
-		w.WriteHeader(http.StatusCreated)
-	}))
-	t.Cleanup(server.Close)
-
-	for _, canceled := range []bool{false, true} {
-		name := "certificate rejection"
-		if canceled {
-			name = "canceled request"
-		}
-		t.Run(name, func(t *testing.T) {
-			hc, err := cli.MarkDaemonHTTPClient(server.URL, &http.Client{})
-			require.NoError(t, err)
-			ctx, cancel := context.WithCancel(t.Context())
-			t.Cleanup(cancel)
-			if canceled {
-				cancel()
-			}
-			req, err := http.NewRequestWithContext(ctx, http.MethodPost, server.URL, nil)
-			require.NoError(t, err)
-			_, err = hc.Do(req) //nolint:gosec // loopback fixture only
-			require.Error(t, err)
-			if canceled {
-				require.ErrorIs(t, err, context.Canceled)
-			} else {
-				var certificateErr *tls.CertificateVerificationError
-				require.ErrorAs(t, err, &certificateErr)
-			}
-			assert.Zero(t, requests.Load())
-
-			for _, commandErr := range []error{err, createRequestError(err, false)} {
-				classified := cli.ErrorFor(commandErr, true)
-				assert.Equal(t, "daemon_unavailable", classified.Code)
-				assert.NotContains(t, classified.Message, "mutation result may be unknown")
-				assert.NotContains(t, classified.Message, "create outcome unknown")
-				if canceled {
-					assert.Contains(t, classified.Message, "canceled")
-				} else {
-					assert.Contains(t, classified.Message, "certificate")
-				}
-			}
-		})
-	}
-}
-
 func TestDaemonTransportErrorMutationUncertainty(t *testing.T) {
 	failures := []struct {
 		name                string
@@ -553,24 +503,6 @@ func newUnixGeneratedTestClient(t *testing.T, handler http.Handler, timeout time
 	api, err := kataclient.NewWithHTTPClient(client.UnixBase, httpClient)
 	require.NoError(t, err)
 	return api
-}
-
-func TestDaemonDialTimeoutDoesNotClaimCreateOutcomeUnknown(t *testing.T) {
-	hc, err := cli.MarkDaemonHTTPClient("https://daemon.example", &http.Client{
-		Transport: roundTripFunc(func(*http.Request) (*http.Response, error) {
-			return nil, &net.OpError{Op: "dial", Net: "tcp", Err: &net.DNSError{IsTimeout: true}}
-		}),
-	})
-	require.NoError(t, err)
-	req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, "https://daemon.example/issues", nil)
-	require.NoError(t, err)
-	_, err = hc.Do(req) //nolint:gosec // fixture transport does not make network requests
-	require.Error(t, err)
-	classified := cli.ErrorFor(createRequestError(err, false), true)
-	assert.Equal(t, "daemon_unavailable", classified.Code)
-	assert.Equal(t, cli.ExitDaemonUnavail, classified.ExitCode)
-	assert.NotContains(t, classified.Message, "outcome unknown")
-	assert.NotContains(t, classified.Message, "mutation result may be unknown")
 }
 
 func TestEnsureDaemonResolvedPreservesInjectedResolution(t *testing.T) {
@@ -798,29 +730,6 @@ func assertEnvDurationOverride(t *testing.T, envKey, envVal string, fallback, wa
 	got := parseFn(fallback)
 	if got != want {
 		t.Fatalf("%s=%q override failed: got %v, want %v", envKey, envVal, got, want)
-	}
-}
-
-func TestLocalProfileCompatibilityClientsKeepResolvedCredential(t *testing.T) {
-	clitest.ResetFlags(t)
-	t.Setenv("KATA_HOME", t.TempDir())
-	t.Setenv("KATA_AUTH_TOKEN", "personal-token")
-	t.Setenv("KATA_SERVER", "")
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		assert.Equal(t, "Bearer work-token", r.Header.Get("Authorization"))
-		w.WriteHeader(http.StatusNoContent)
-	}))
-	defer server.Close()
-	resolved := client.ResolvedDaemon{BaseURL: server.URL, Token: "work-token", LocalProfile: &client.LocalProfileIdentity{Home: t.TempDir()}}
-	ctx := context.WithValue(t.Context(), cli.ResolvedDaemonContextKey{}, resolved)
-	for _, build := range []func(context.Context, string) (*http.Client, error){cli.HTTPClientFor, cli.LongRunningClientFor, cli.StreamingClientFor, federationSpokeHTTPClient} {
-		hc, err := build(ctx, server.URL)
-		require.NoError(t, err)
-		req, err := http.NewRequestWithContext(ctx, http.MethodGet, server.URL+"/api/v1/projects", nil)
-		require.NoError(t, err)
-		resp, err := hc.Do(req)
-		require.NoError(t, err)
-		require.NoError(t, resp.Body.Close())
 	}
 }
 

@@ -14,29 +14,10 @@ import (
 	"go.kenn.io/kata/internal/version"
 )
 
-// stubVersionInfo overrides the exported version.* package variables for
-// the duration of the test so the version command produces a deterministic
-// output regardless of how the test binary was built.
-func stubVersionInfo(t *testing.T, ver, commit, built string) {
-	t.Helper()
-	origVer, origCommit, origBuilt := version.Version, version.Commit, version.BuildDate
-	version.Version, version.Commit, version.BuildDate = ver, commit, built
-	t.Cleanup(func() {
-		version.Version, version.Commit, version.BuildDate = origVer, origCommit, origBuilt
-	})
-}
-
-func stubDistribution(t *testing.T, distribution string) {
-	t.Helper()
-	orig := version.Distribution
-	version.Distribution = distribution
-	t.Cleanup(func() { version.Distribution = orig })
-}
-
 func TestVersion_HumanFormatIncludesBuildMetadata(t *testing.T) {
 	clitest.ResetFlags(t)
-	stubVersionInfo(t, "v0.0.1-test", "abc1234", "2026-05-12T11:17:12Z")
-	stubDistribution(t, "homebrew")
+	clitest.StubVersionInfo(t, "v0.0.1-test", "abc1234", "2026-05-12T11:17:12Z")
+	clitest.StubDistribution(t, "homebrew")
 
 	out := string(clitest.ExecuteRoot(t, cli.NewVersionCmd()))
 
@@ -53,8 +34,8 @@ func TestVersion_HumanFormatIncludesBuildMetadata(t *testing.T) {
 
 func TestVersion_JSONEnvelope(t *testing.T) {
 	clitest.ResetFlags(t)
-	stubVersionInfo(t, "v0.0.1-test", "abc1234", "2026-05-12T11:17:12Z")
-	stubDistribution(t, "homebrew")
+	clitest.StubVersionInfo(t, "v0.0.1-test", "abc1234", "2026-05-12T11:17:12Z")
+	clitest.StubDistribution(t, "homebrew")
 	t.Chdir(t.TempDir())
 	t.Setenv("KATA_SERVER", "http://127.0.0.1:1")
 
@@ -85,7 +66,7 @@ func TestVersion_JSONEnvelope(t *testing.T) {
 
 func TestVersion_AgentIncludesFormatVersion(t *testing.T) {
 	clitest.ResetFlags(t)
-	stubDistribution(t, "homebrew")
+	clitest.StubDistribution(t, "homebrew")
 	out := string(clitest.ExecuteRoot(t, clitest.NewRootCmd(), "--agent", "version"))
 	assert.Equal(t, "OK version version="+cli.AgentValue(version.Version)+" agent_format=1\n", out)
 }
@@ -113,7 +94,7 @@ func TestVersion_IsWiredOnRoot(t *testing.T) {
 // `version` subcommand produces, so tooling that probes either spelling gets
 // the same answer.
 func TestVersion_RootFlagMatchesSubcommand(t *testing.T) {
-	stubVersionInfo(t, "v0.0.1-test", "abc1234", "2026-05-12T11:17:12Z")
+	clitest.StubVersionInfo(t, "v0.0.1-test", "abc1234", "2026-05-12T11:17:12Z")
 
 	want := string(clitest.ExecuteRoot(t, clitest.NewRootCmd(), "version"))
 	require.Contains(t, want, "kata v0.0.1-test")
@@ -131,7 +112,7 @@ func TestVersion_RootFlagHasNoShorthand(t *testing.T) {
 }
 
 func TestVersion_RootFlagHonorsOutputMode(t *testing.T) {
-	stubVersionInfo(t, "v0.0.1-test", "abc1234", "2026-05-12T11:17:12Z")
+	clitest.StubVersionInfo(t, "v0.0.1-test", "abc1234", "2026-05-12T11:17:12Z")
 
 	out := clitest.ExecuteRoot(t, clitest.NewRootCmd(), "--version", "--json")
 	var got struct {

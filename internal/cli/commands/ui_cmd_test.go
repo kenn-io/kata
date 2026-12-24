@@ -282,7 +282,7 @@ var (
 func stubUICommandLaunch(t *testing.T, prepared client.PreparedWebUI) {
 	t.Helper()
 	if prepared.ConfiguredRemote && prepared.AnonymousClient == nil {
-		prepared.AnonymousClient = &http.Client{Transport: roundTripFunc(func(*http.Request) (*http.Response, error) {
+		prepared.AnonymousClient = &http.Client{Transport: clitest.RoundTripFunc(func(*http.Request) (*http.Response, error) {
 			header := make(http.Header)
 			header.Set("X-Kata-Web-Origin", prepared.BaseURL)
 			header.Set("X-Kata-Web-Authentication", "login")
