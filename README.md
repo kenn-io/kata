@@ -65,18 +65,6 @@ macOS:
 brew install kata
 ```
 
-On macOS 14 or newer, the Homebrew Core build can sync a Reminders list.
-Run this from an existing Kata project on the Mac running the daemon.
-
-```sh
-kata sync apple-reminders enable --list-name "Work"
-```
-
-Release and tap binaries use `CGO_ENABLED=0` and do not support Apple Reminders.
-Only a local owner enabling sync can request permission; background sync never
-prompts. If access was denied or revoked, turn on the app macOS lists under
-System Settings > Privacy & Security > Reminders, then retry.
-
 Linux, or macOS without Homebrew:
 
 ```sh
