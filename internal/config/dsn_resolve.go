@@ -6,12 +6,14 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"go.kenn.io/kit/embedlocal/embedassets"
 )
 
 // KataDSN returns the effective database DSN honoring (in precedence order)
 // $KATA_DSN, $KATA_DB (legacy env override), [storage].dsn from
 // <KATA_HOME>/config.toml, and the <KATA_HOME>/kata.db default. The returned
-// string is whatever the user supplied: a bare path, sqlite:// DSN, or
+// string is a resolved DSN: a bare path, sqlite:// DSN, or
 // postgres:// DSN. Callers pass it directly to storeopen.Open. Shape
 // validation rejects unknown schemes and libpq query params on sqlite/bare
 // DSNs with credential-free errors; validation is shape-only and never dials.
@@ -42,7 +44,15 @@ func KataDSN(ctx context.Context) (string, error) {
 		if err := validateDSN(v); err != nil {
 			return "", err
 		}
-		return v, nil
+		dsn, err := configuredDSN(v)
+		if err != nil {
+			path, pathErr := DaemonConfigPath()
+			if pathErr != nil {
+				return "", pathErr
+			}
+			return "", fmt.Errorf("%s: %w", path, err)
+		}
+		return dsn, nil
 	}
 	home, err := KataHome()
 	if err != nil {
@@ -144,4 +154,22 @@ func firstPGOnlyQueryParam(dsn string) (string, bool) {
 		}
 	}
 	return "", false
+}
+
+func configuredDSN(dsn string) (string, error) {
+	if strings.HasPrefix(dsn, "postgres://") || strings.HasPrefix(dsn, "postgresql://") {
+		return dsn, nil
+	}
+	path, sqlite := strings.CutPrefix(dsn, "sqlite://")
+	path, err := embedassets.ExpandHome(path)
+	if err != nil {
+		return "", fmt.Errorf("expand storage.dsn: %w", err)
+	}
+	if !filepath.IsAbs(path) {
+		return "", fmt.Errorf("storage.dsn must be an absolute path; use the full path to the existing database")
+	}
+	if sqlite {
+		return "sqlite://" + path, nil
+	}
+	return path, nil
 }

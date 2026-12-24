@@ -74,6 +74,11 @@ func ResolveLocalProfileForClient(entry CatalogDaemonConfig, clientToken string)
 	dsn := cfg.Storage.DSN
 	if dsn == "" {
 		dsn = filepath.Join(entry.Home, "kata.db")
+	} else {
+		dsn, err = configuredDSN(dsn)
+		if err != nil {
+			return LocalProfileConfig{}, fmt.Errorf("daemon %q: %w", entry.Name, err)
+		}
 	}
 	identity, err := localProfileStorageIdentity(dsn)
 	if err != nil {
@@ -95,11 +100,7 @@ func ResolveLocalProfileForClient(entry CatalogDaemonConfig, clientToken string)
 // agree without reparsing a credential-free URL through ambient libpq settings.
 func localProfileStorageIdentity(dsn string) (string, error) {
 	if !strings.HasPrefix(dsn, "postgres://") && !strings.HasPrefix(dsn, "postgresql://") {
-		path := strings.TrimPrefix(dsn, "sqlite://")
-		if !filepath.IsAbs(path) {
-			return "", fmt.Errorf("local profile SQLite storage must be an absolute path")
-		}
-		return path, nil
+		return strings.TrimPrefix(dsn, "sqlite://"), nil
 	}
 	u, err := url.Parse(dsn)
 	if err != nil || ambiguousUserinfo(u) {
