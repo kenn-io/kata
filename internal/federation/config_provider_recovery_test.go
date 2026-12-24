@@ -16,8 +16,11 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/daemon"
+	"go.kenn.io/kata/internal/daemon/httpd"
+	"go.kenn.io/kata/internal/daemon/replica"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/sqlitestore"
 	"go.kenn.io/kata/internal/federation"
@@ -111,7 +114,7 @@ func newProviderRecoveryHarness(t *testing.T) *providerRecoveryHarness {
 	}
 	h.allowGrant.Store(true)
 	h.actor.Store("Example User")
-	hubDaemon := daemon.NewServer(daemon.ServerConfig{DB: hubDB, StartedAt: time.Now().UTC()})
+	hubDaemon := daemon.NewServer(httpd.Config{DB: hubDB, StartedAt: time.Now().UTC()})
 	t.Cleanup(func() { _ = hubDaemon.Close() })
 	hubServer := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if token := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer "); token != "" {
@@ -403,7 +406,7 @@ func TestProviderUnboundMetadataRefusalRecoversEndedRequest(t *testing.T) {
 	ctx := t.Context()
 	_, err := h.spokeDB.CreateProject(ctx, h.mapping.SpokeProject)
 	require.NoError(t, err)
-	first, err := daemon.AuthorizeFederationProvider(ctx, h.spokeDB, h.credentials, h.catalog, h.mapping)
+	first, err := replica.AuthorizeFederationProvider(ctx, h.spokeDB, h.credentials, h.catalog, h.mapping)
 	require.NoError(t, err)
 	h.revokeOnHub(t, first.Credential.Provider.RequestID)
 
@@ -436,7 +439,7 @@ func TestProviderEndedRotationRefusesDifferentActorAndUnblocksPeerPush(t *testin
 	_, err = h.spokeDB.CreateProject(ctx, "peer-spoke")
 	require.NoError(t, err)
 	credB := config.FederationCredential{HubURL: h.catalog.URL, HubProjectID: hubB.ID, Token: grantB.Token, Actor: "Example User", Capabilities: "pull,push"}
-	_, err = daemon.EnsureFederationReplica(ctx, h.spokeDB, h.credentials, nil, daemon.EnsureFederationReplicaParams{
+	_, err = replica.EnsureFederationReplica(ctx, h.spokeDB, h.credentials, nil, replica.EnsureFederationReplicaParams{
 		HubURL: h.catalog.URL, HubProjectID: hubB.ID, HubProjectUID: hubB.UID,
 		ProjectName: "peer-spoke", ReplayHorizonEventID: 1, Credential: credB, PushEnabled: true, AttachEmpty: true,
 	})
@@ -448,7 +451,7 @@ func TestProviderEndedRotationRefusesDifferentActorAndUnblocksPeerPush(t *testin
 	// Kata refuses to save it as ready, keeping A unapproved with no split-brain.
 	h.revokeOnHub(t, firstA.Credential.Provider.RequestID)
 	h.actor.Store("Other User")
-	ended, err := daemon.ConfirmEndedFederationProvider(ctx, h.spokeDB, h.credentials, h.catalog, h.mapping, firstA.Credential.Provider.RequestID)
+	ended, err := replica.ConfirmEndedFederationProvider(ctx, h.spokeDB, h.credentials, h.catalog, h.mapping, firstA.Credential.Provider.RequestID)
 	require.NoError(t, err)
 	require.True(t, ended)
 	err = federation.ReconcileMapping(ctx, h.spokeDB, h.credentials, nil, h.catalog, h.mapping, nil)

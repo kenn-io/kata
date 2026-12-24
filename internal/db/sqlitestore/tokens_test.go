@@ -4,20 +4,13 @@ import (
 	"context"
 	"database/sql"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/db"
-	"go.kenn.io/kata/internal/db/sqlitestore"
 )
-
-func TestHashTokenSHA256Hex(t *testing.T) {
-	t.Parallel()
-	got := sqlitestore.HashTokenForTest("secret")
-	assert.Equal(t, "2bb80d537b1da3e38bd30361aa855686bde0eacd7162fef6a25fe97bf527a25b", got)
-	assert.Len(t, got, 64)
-}
 
 func TestSystemProjectInitializedAndHidden(t *testing.T) {
 	t.Parallel()
@@ -100,7 +93,7 @@ func TestCreateAPITokenStoresHashAndEmitsEvent(t *testing.T) {
 	var storedHash string
 	require.NoError(t, d.QueryRowContext(ctx,
 		`SELECT token_hash FROM api_tokens WHERE id = ?`, tok.ID).Scan(&storedHash))
-	assert.Equal(t, sqlitestore.HashTokenForTest("secret-token"), storedHash)
+	assert.Equal(t, db.APITokenDigest("secret-token", db.APITokenAccessWrite), storedHash)
 	assert.NotContains(t, storedHash, "secret-token")
 
 	assert.Equal(t, "token.created", evt.Type)
@@ -161,7 +154,7 @@ func TestRevokeAPITokenSetsRevokedAtAndEmitsEvent(t *testing.T) {
 	assert.Equal(t, "wesm", payload["target_actor"])
 	assert.Equal(t, "laptop", payload["name"])
 	assert.NotContains(t, evt.Payload, "secret-token")
-	assert.NotContains(t, evt.Payload, sqlitestore.HashTokenForTest("secret-token"))
+	assert.NotContains(t, evt.Payload, db.APITokenDigest("secret-token", db.APITokenAccessWrite))
 }
 
 func TestRevokeAPITokenAlreadyRevokedDoesNotEmitDuplicateEvent(t *testing.T) {
@@ -237,6 +230,86 @@ func TestResolveAPITokenEnforcesExpiry(t *testing.T) {
 	require.NoError(t, err)
 	_, err = d.ResolveAPIToken(ctx, "expired-scoped-token")
 	assert.ErrorIs(t, err, db.ErrNotFound)
+}
+
+func TestResolveAPITokenRecordsUsageAfterShortWrite(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		ctx := t.Context()
+		d := openTestDB(t)
+		_, _, err := d.CreateAPIToken(ctx, db.CreateAPITokenParams{
+			PlaintextToken: "secret-token",
+			Actor:          "alice",
+			AdminActor:     db.BootstrapActor,
+		})
+		require.NoError(t, err)
+
+		tx, err := d.BeginTx(ctx, nil)
+		require.NoError(t, err)
+		released := make(chan error, 1)
+		time.AfterFunc(50*time.Millisecond, func() { released <- tx.Rollback() })
+		got, err := d.ResolveAPIToken(ctx, "secret-token")
+		require.NoError(t, <-released)
+		require.NoError(t, err)
+		require.NotNil(t, got.LastUsedAt)
+	})
+}
+
+func TestResolveAPITokenBoundsWriterWait(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name     string
+		fresh    bool
+		conns    int
+		external bool
+	}{
+		{name: "fresh", fresh: true, conns: 2},
+		{name: "unused", conns: 2},
+		{name: "full writer pool", conns: 1},
+		{name: "external writer", external: true, conns: 2},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			ctx := t.Context()
+			d, path := openTestDBWithPath(t)
+			d.SetMaxOpenConns(tc.conns)
+			tok, _, err := d.CreateAPIToken(ctx, db.CreateAPITokenParams{
+				PlaintextToken: "secret-token",
+				Actor:          "alice",
+				AdminActor:     db.BootstrapActor,
+			})
+			require.NoError(t, err)
+			if tc.fresh {
+				tok, err = d.ResolveAPIToken(ctx, "secret-token")
+				require.NoError(t, err)
+				require.NotNil(t, tok.LastUsedAt)
+			}
+
+			var release func() error
+			if tc.external {
+				conn := holdSQLiteWriteLock(ctx, t, path)
+				release = func() error {
+					_, err := conn.ExecContext(ctx, "ROLLBACK")
+					return err
+				}
+			} else {
+				tx, err := d.BeginTx(ctx, nil)
+				require.NoError(t, err)
+				defer func() { _ = tx.Rollback() }()
+				release = tx.Rollback
+			}
+			// Keep the writer locked until the lookup returns.
+			got, err := d.ResolveAPIToken(ctx, "secret-token")
+			require.NoError(t, err)
+			require.Equal(t, tok.ID, got.ID)
+			require.Equal(t, tok.LastUsedAt, got.LastUsedAt)
+
+			require.NoError(t, release())
+			got, err = d.ResolveAPIToken(ctx, "secret-token")
+			require.NoError(t, err)
+			require.NotNil(t, got.LastUsedAt)
+		})
+	}
 }
 
 func TestResolveAPITokenLazilyUpdatesLastUsedAt(t *testing.T) {

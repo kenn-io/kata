@@ -8,6 +8,7 @@ import (
 	"encoding/json/v2"
 	"errors"
 	"fmt"
+	"maps"
 	"net"
 	"net/url"
 	"slices"
@@ -1636,7 +1637,7 @@ func (d *Store) rehomeFederatedMovedIssues(ctx context.Context, tx *sql.Tx, move
 		if err := publications.EnsureNoPending(ctx, tx, source, id); err != nil {
 			return err
 		}
-		if err := publications.EnsureMoveAllowed(ctx, tx, id, source, target); err != nil {
+		if err := publications.EnsureReplayedMoveAllowed(ctx, tx, id, source, target); err != nil {
 			return err
 		}
 		collisions, err := issueMoveImportMappingCollisions(ctx, tx, id, source, target)
@@ -2237,25 +2238,32 @@ func federationFoldEventsQueryWithScope(projectID int64, eventTypes []string, sc
 	if len(scope.issueUIDs) > 0 {
 		return federationFoldEventsScopedQuery(projectID, eventTypes, scope)
 	}
-	return federationFoldEventsForProjectsQuery([]int64{projectID}, eventTypes)
+	return federationFoldEventsForProjectsQuery([]int64{projectID}, eventTypes, false)
 }
 
 func federationFoldEventsForProjects(
 	ctx context.Context,
 	tx *sql.Tx,
 	projectIDs []int64,
-	eventTypes []string,
 ) ([]db.FoldEvent, error) {
 	if len(projectIDs) == 0 {
 		return nil, nil
 	}
-	query, args := federationFoldEventsForProjectsQuery(projectIDs, eventTypes)
+	query, args := federationFoldEventsForProjectsQuery(projectIDs, nil, true)
 	rows, err := tx.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, fmt.Errorf("list federated events: %w", err)
 	}
 	return scanFederationFoldEvents(rows)
 }
+
+// Keep document clocks and ownership for move baselines and author rewrites.
+// Fetch payloads separately so the history scan can use the covering index.
+const linkHistoryPayload = `(SELECT CASE
+   WHEN e.type NOT IN ('issue.created','issue.snapshot') THEN payload
+   WHEN COALESCE(payload -> 'links', 'null') IN ('null','[]') THEN '{}'
+   ELSE json_object('links', payload -> 'links')
+ END FROM events WHERE id = e.id)`
 
 // federationFoldEventsForProjectsQuery reads own history for the target
 // projects through idx_events_project and external moved/relocated issue
@@ -2269,7 +2277,7 @@ func federationFoldEventsForProjects(
 // project's own pull may accept it. An issue with a retained move already joins
 // every project's history through the moved clause, so this gate never applies
 // to it.
-func federationFoldEventsForProjectsQuery(projectIDs []int64, eventTypes []string) (string, []any) {
+func federationFoldEventsForProjectsQuery(projectIDs []int64, eventTypes []string, linksOnly bool) (string, []any) {
 	args := []any{encodeFederationProjectIDArray(projectIDs)}
 	typeFilter := ""
 	if len(eventTypes) > 0 {
@@ -2280,6 +2288,18 @@ func federationFoldEventsForProjectsQuery(projectIDs []int64, eventTypes []strin
 		}
 		//nolint:gosec // G202: generated ? placeholders only; values are bound separately.
 		typeFilter = " AND e.type IN (" + strings.Join(placeholders, ",") + ")"
+	}
+	payload, order := "e.payload", " ORDER BY id ASC"
+	external := "events e ON e.issue_uid = u.uid"
+	relocation := "events m ON m.uid = json_extract(reset.payload,'$.move_event_uid')"
+	if linksOnly {
+		payload, order = linkHistoryPayload, "" // FoldEvents sorts by logical clock.
+		// SQLite matches the partial index only with literal event types.
+		types := " IN (" + db.FederationLinkAffectingEventTypesSQL() + ")"
+		typeFilter = " AND e.type" + types
+		// Seek by issue or event UID, then read clocks past payload from the covering index.
+		external = "events h ON h.issue_uid = u.uid CROSS JOIN events e INDEXED BY idx_events_link_history ON e.project_id = h.project_id AND e.id = h.id"
+		relocation = "events h ON h.uid = json_extract(reset.payload,'$.move_event_uid') CROSS JOIN events m INDEXED BY idx_events_link_history ON m.project_id = h.project_id AND m.id = h.id AND m.type" + types
 	}
 	//nolint:gosec // G202: only fixed SQL clauses and bound placeholder indices are concatenated.
 	query := `
@@ -2302,7 +2322,7 @@ WITH target_projects(id) AS MATERIALIZED (
        SELECT reset.issue_uid, reset.project_id, m.project_id,
               m.hlc_physical_ms, m.hlc_counter, m.origin_instance_uid, m.uid
          FROM events reset
-         JOIN events m ON m.uid = json_extract(reset.payload,'$.move_event_uid') AND m.type = 'issue.snapshot'
+         JOIN ` + relocation + ` AND m.type = 'issue.snapshot'
         WHERE reset.type = 'sync.reset_required'
           AND +reset.issue_uid IS NOT NULL
           AND reset.issue_uid NOT IN (SELECT uid FROM moved_uids)
@@ -2318,16 +2338,16 @@ SELECT uid, origin_instance_uid, project_uid, issue_uid, related_issue_uid,
        type, actor, payload, hlc_physical_ms, hlc_counter, created_at
 FROM (
   SELECT e.id, e.uid, e.origin_instance_uid, p.uid AS project_uid, e.issue_uid, e.related_issue_uid,
-         e.type, e.actor, e.payload, e.hlc_physical_ms, e.hlc_counter, e.created_at
+         e.type, e.actor, ` + payload + ` AS payload, e.hlc_physical_ms, e.hlc_counter, e.created_at
     FROM target_projects tp
     CROSS JOIN events e ON e.project_id = tp.id
     JOIN projects p ON p.id = e.project_id
    WHERE 1=1` + typeFilter + `
   UNION ALL
   SELECT e.id, e.uid, e.origin_instance_uid, p.uid AS project_uid, e.issue_uid, e.related_issue_uid,
-         e.type, e.actor, e.payload, e.hlc_physical_ms, e.hlc_counter, e.created_at
+         e.type, e.actor, ` + payload + ` AS payload, e.hlc_physical_ms, e.hlc_counter, e.created_at
     FROM ext_uids u
-    CROSS JOIN events e ON e.issue_uid = u.uid
+    CROSS JOIN ` + external + `
     JOIN projects p ON p.id = e.project_id
    WHERE e.project_id NOT IN (SELECT id FROM target_projects)
      AND (e.issue_uid IN (SELECT uid FROM moved_uids)
@@ -2339,8 +2359,7 @@ FROM (
                  WHERE back.issue_uid = e.issue_uid AND back.move_project_id = e.project_id
                    AND (back.m_ms, back.m_cnt, back.m_orig, back.m_uid) > (r.m_ms, r.m_cnt, r.m_orig, r.m_uid)
                    AND (back.m_ms, back.m_cnt, back.m_orig, back.m_uid) <= (e.hlc_physical_ms, e.hlc_counter, e.origin_instance_uid, e.uid))))))` + typeFilter + `
-)
-ORDER BY id ASC`
+)` + order
 	return query, args
 }
 
@@ -3421,7 +3440,7 @@ func federationGroupFoldProjection(
 	// Only Links is read from this projection, so the fold is restricted to the
 	// events that can affect it. Reading all group projects in one indexed pass
 	// avoids repeating a full-table scan for every project in the group.
-	events, err := federationFoldEventsForProjects(ctx, tx, projectIDs, db.FederationLinkAffectingEventTypes())
+	events, err := federationFoldEventsForProjects(ctx, tx, projectIDs)
 	if err != nil {
 		return db.FoldProjection{}, err
 	}
@@ -3568,44 +3587,56 @@ func pruneFederatedIssues(ctx context.Context, tx *sql.Tx, projectID int64, issu
 }
 
 // deleteUnreferencedFederatedIssues removes stale projection rows, keyed by
-// issue UID, that no stored event still references.
+// issue UID, that no stored event or claim still references.
 func deleteUnreferencedFederatedIssues(ctx context.Context, tx *sql.Tx, candidates map[string]int64) error {
+	if len(candidates) == 0 {
+		return nil
+	}
+	encoded, err := json.Marshal(slices.Collect(maps.Values(candidates)))
+	if err != nil {
+		return fmt.Errorf("encode stale federated issues: %w", err)
+	}
+	// A reset can replay the issue in a later batch while a claim still references it.
+	rows, err := tx.QueryContext(ctx, `
+		SELECT i.id, p.id, p.uid, p.name
+		  FROM issues i JOIN projects p ON p.id = i.project_id
+		 WHERE i.id IN (SELECT value FROM json_each(?))
+		   AND NOT EXISTS (SELECT 1 FROM events e WHERE e.issue_id = i.id)
+		   AND NOT EXISTS (SELECT 1 FROM events e WHERE e.related_issue_id = i.id)
+		   AND NOT EXISTS (
+		     SELECT 1 FROM pending_claim_requests r
+		      WHERE r.issue_id = i.id AND r.rejected_at IS NULL AND r.resolved_at IS NULL)
+		   AND NOT EXISTS (SELECT 1 FROM issue_claims c WHERE c.issue_id = i.id)`, string(encoded))
+	if err != nil {
+		return fmt.Errorf("list unreferenced federated issues: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	var unreferenced []int64
 	projects := map[int64]db.Project{}
-	for uid, id := range candidates {
-		var refs int
-		if err := tx.QueryRowContext(ctx, `
-			SELECT count(*)
-			  FROM events
-			 WHERE issue_id = ? OR related_issue_id = ?`, id, id).Scan(&refs); err != nil {
-			return fmt.Errorf("count federated issue event refs %s: %w", uid, err)
-		}
-		if refs > 0 {
-			continue
-		}
-		// A reset can replay the issue in a later batch while a claim still references it.
-		if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM pending_claim_requests WHERE issue_id = ? AND rejected_at IS NULL AND resolved_at IS NULL`, id).Scan(&refs); err != nil {
-			return fmt.Errorf("count pending claims for federated issue %s: %w", uid, err)
-		}
-		if refs > 0 {
-			continue
-		}
-		if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM issue_claims WHERE issue_id = ?`, id).Scan(&refs); err != nil {
-			return fmt.Errorf("count claims for federated issue %s: %w", uid, err)
-		}
-		if refs > 0 {
-			continue
-		}
+	for rows.Next() {
+		var id int64
 		var project db.Project
-		if err := tx.QueryRowContext(ctx, `SELECT p.id,p.uid,p.name FROM projects p JOIN issues i ON i.project_id=p.id WHERE i.id=?`, id).Scan(&project.ID, &project.UID, &project.Name); err != nil {
-			return err
+		if err := rows.Scan(&id, &project.ID, &project.UID, &project.Name); err != nil {
+			return fmt.Errorf("scan unreferenced federated issue: %w", err)
 		}
-		if _, err := tx.ExecContext(ctx, `DELETE FROM pending_claim_requests WHERE issue_id = ?`, id); err != nil {
-			return fmt.Errorf("delete terminal claims for federated issue %s: %w", uid, err)
-		}
-		if _, err := tx.ExecContext(ctx, `DELETE FROM issues WHERE id = ?`, id); err != nil {
-			return fmt.Errorf("delete stale federated issue %s: %w", uid, err)
-		}
+		unreferenced = append(unreferenced, id)
 		projects[project.ID] = project
+	}
+	if err := rows.Err(); err != nil {
+		return fmt.Errorf("iterate unreferenced federated issues: %w", err)
+	}
+	if len(unreferenced) == 0 {
+		return nil
+	}
+	encoded, err = json.Marshal(unreferenced)
+	if err != nil {
+		return fmt.Errorf("encode unreferenced federated issues: %w", err)
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM pending_claim_requests WHERE issue_id IN (SELECT value FROM json_each(?))`, string(encoded)); err != nil {
+		return fmt.Errorf("delete terminal claims for stale federated issues: %w", err)
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM issues WHERE id IN (SELECT value FROM json_each(?))`, string(encoded)); err != nil {
+		return fmt.Errorf("delete stale federated issues: %w", err)
 	}
 	for _, project := range projects {
 		cursor, err := reserveEventSequence(ctx, tx, true)

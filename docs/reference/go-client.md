@@ -123,8 +123,7 @@ For a client built from an explicit endpoint, such as `New` or `NewForTarget`,
 ### Connect to a catalog daemon by name
 
 `client.DaemonCatalog` lists the `[[daemon]]` entries in
-`<KATA_HOME>/config.toml` in file order, matching the choices in the TUI daemon
-switcher:
+`<KATA_HOME>/config.toml` in file order:
 
 ```go
 daemons, err := client.DaemonCatalog()

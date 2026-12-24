@@ -1,4 +1,4 @@
- [kata] カタ jobs runs workflows       Project: —
+ [kata カタ] jobs runs workflows       Project: —
 
   #42aa  Review a finding                   [open]
   authored by worker

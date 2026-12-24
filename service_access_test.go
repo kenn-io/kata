@@ -290,16 +290,17 @@ func TestServiceAccessControllerReceivesOperationPolicy(t *testing.T) {
 	require.Equal(t, http.StatusForbidden, response.Code)
 
 	requests := controller.snapshot()
-	require.Len(t, requests, 3)
+	require.Len(t, requests, 4)
 	assert.Equal(t, kata.OperationPolicy{
 		Kind: kata.OperationTaskRead, Capability: kata.CapabilityRead,
 	}, requests[0].Operation.Policy)
 	assert.Equal(t, kata.OperationPolicy{
 		Kind: kata.OperationTaskMutation, Capability: kata.CapabilityWrite, Mutation: true,
 	}, requests[1].Operation.Policy)
+	assert.Equal(t, requests[0], requests[2], "duplicate lookup requires the same access as listing issues")
 	assert.Equal(t, kata.OperationPolicy{
 		Kind: kata.OperationTokenAdministration, Capability: kata.CapabilityManage,
-	}, requests[2].Operation.Policy)
+	}, requests[3].Operation.Policy)
 }
 
 func TestRestrictedEmbeddingProfileDeniesNativeAdministration(t *testing.T) {
@@ -397,11 +398,8 @@ func TestServiceAccessControllerSuppliesTheMutationActor(t *testing.T) {
 	require.NoError(t, json.NewDecoder(response.Body).Decode(&created))
 	assert.Equal(t, "Example User", created.Issue.Author)
 
-	requests := controller.snapshot()
-	require.GreaterOrEqual(t, len(requests), 2)
-	issueRequest := requests[len(requests)-1]
+	issueRequest := operationRequest(t, controller.snapshot(), "createIssue", 0)
 	assert.Equal(t, principal, issueRequest.Principal)
-	assert.Equal(t, "createIssue", issueRequest.Operation.ID)
 	assert.Equal(t, strconv.FormatInt(project.Project.ID, 10), issueRequest.Operation.PathParams["project_id"])
 }
 

@@ -444,23 +444,41 @@ func TestEvidenceKeyOpensTheCloseFormWithoutRequiredEvidence(t *testing.T) {
 	assert.Equal(t, inputNone, got.input.kind, "x keeps closing at once")
 }
 
-func TestOpeningTheCloseFormClearsThePriorityPrefix(t *testing.T) {
-	for _, key := range []rune{'V', 'x'} {
-		t.Run(string(key), func(t *testing.T) {
+func TestCloseClearsThePriorityPrefix(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		key  rune
+		view viewID
+		form bool
+	}{
+		{"V", 'V', viewList, true},
+		{"x with evidence", 'x', viewList, true},
+		{"immediate from list", 'x', viewList, false},
+		{"immediate from detail", 'x', viewDetail, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
 			m := initialModel(Options{})
 			m.view = viewList
 			m.scope = scope{projectID: 7}
-			m.closeRequiresEvidence = true
-			m.list.issues = []Issue{attachmentIssue(t, "report.pdf")}
+			m.closeRequiresEvidence = tc.form
+			issue := attachmentIssue(t, "report.pdf")
+			m.list.issues = []Issue{issue}
 			m, _ = stepModel(m, runeKey('!'))
 			require.True(t, m.list.pendingPriority)
 			require.NotEmpty(t, m.list.status)
+			if tc.view == viewDetail {
+				m.view = viewDetail
+				m.detail = detailModel{scopePID: 7, issue: &issue}
+			}
 
-			m, _ = stepModel(m, runeKey(key))
-
-			require.Equal(t, inputCloseForm, m.input.kind)
-			assert.False(t, m.list.pendingPriority, "the form cancels the priority prompt")
-			assert.Empty(t, m.list.status, "and its status line")
+			m, cmd := stepModel(m, runeKey(tc.key))
+			if tc.form {
+				require.Equal(t, inputCloseForm, m.input.kind)
+			} else {
+				require.NotNil(t, cmd)
+			}
+			assert.False(t, m.list.pendingPriority)
+			assert.Empty(t, m.list.status)
 		})
 	}
 }
@@ -545,4 +563,21 @@ func TestCloseFormAttachmentSelectorCyclesThroughEveryAttachment(t *testing.T) {
 	assert.NotContains(t, view(), "report.pdf")
 	m, _ = stepModel(m, tea.KeyPressMsg{Code: tea.KeyLeft})
 	assert.Contains(t, view(), "report.pdf · 2048 bytes (3 of 3)", "left from none wraps to the last attachment")
+}
+
+// A read-only connection hides N and ! from the list footer, so the keys do
+// nothing there either: one predicate decides both.
+func TestReadOnlyConnectionListIgnoresChildAndPriorityKeys(t *testing.T) {
+	m := initialModel(Options{})
+	m.view = viewList
+	m.scope = scope{projectID: 7}
+	m.list.issues = []Issue{attachmentIssue(t, "report.pdf")}
+	m, _ = m.handleAuthCapabilities(authCapabilitiesMsg{auth: AuthInfo{Kind: "db_token", Actor: "viewer", Access: "read"}})
+
+	m, _ = stepModel(m, runeKey('!'))
+	assert.False(t, m.list.pendingPriority)
+	// N opens its form through a returned command, so no command means no form.
+	m, cmd := stepModel(m, runeKey('N'))
+	assert.Nil(t, cmd)
+	assert.Equal(t, inputNone, m.input.kind)
 }

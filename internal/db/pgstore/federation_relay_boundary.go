@@ -103,6 +103,16 @@ func (d *Store) CheckRelayProjectLinks(ctx context.Context, projectID int64) err
 
 // relaySharedProjectsTx checks the binding group and its root authority.
 func relaySharedProjectsTx(ctx context.Context, tx *sql.Tx, projectID, peerID int64, localWrite bool) (bool, error) {
+	return relaySharedProjectsWithConfigTx(ctx, tx, projectID, peerID, localWrite, nil)
+}
+
+func relaySharedProjectsWithConfigTx(
+	ctx context.Context,
+	tx *sql.Tx,
+	projectID, peerID int64,
+	localWrite bool,
+	pendingConfig *db.RelayBindingConfig,
+) (bool, error) {
 	binding, err := scanFederationBinding(tx.QueryRowContext(ctx, federationBindingSelect+` WHERE project_id=$1`, projectID))
 	if errors.Is(err, db.ErrNotFound) {
 		return false, nil
@@ -112,6 +122,10 @@ func relaySharedProjectsTx(ctx context.Context, tx *sql.Tx, projectID, peerID in
 	}
 	if !binding.Enabled || (localWrite && binding.Role != db.FederationRoleHub) {
 		return false, nil
+	}
+	if pendingConfig != nil && binding.RelayConfig == nil {
+		cfg := *pendingConfig
+		binding.RelayConfig = &cfg
 	}
 	peer, err := scanFederationBinding(tx.QueryRowContext(ctx, federationBindingSelect+` WHERE project_id=$1`, peerID))
 	if errors.Is(err, db.ErrNotFound) {
@@ -134,25 +148,53 @@ func relaySharedProjectsTx(ctx context.Context, tx *sql.Tx, projectID, peerID in
 	if err := tx.QueryRowContext(ctx, `SELECT value FROM meta WHERE key='instance_uid'`).Scan(&instance); err != nil {
 		return false, err
 	}
-	root := func(id int64, binding db.FederationBinding) (string, error) {
+	root := func(id int64, binding db.FederationBinding) (string, string, error) {
 		var uid string
 		if err := tx.QueryRowContext(ctx, `SELECT uid FROM projects WHERE id=$1 AND deleted_at IS NULL`, id).Scan(&uid); err != nil {
 			if errors.Is(err, sql.ErrNoRows) {
-				return "", nil
+				return "", "", nil
 			}
-			return "", err
+			return "", "", err
 		}
-		return relayProjectRootTx(ctx, tx, uid, binding, instance)
+		authority, err := relayProjectRootTx(ctx, tx, uid, binding, instance)
+		return uid, authority, err
 	}
-	first, err := root(projectID, binding)
+	firstUID, first, err := root(projectID, binding)
 	if err != nil {
 		return false, err
 	}
-	second, err := root(peerID, peer)
+	secondUID, second, err := root(peerID, peer)
 	if err != nil {
 		return false, err
+	}
+	if !localWrite && binding.Role == db.FederationRoleSpoke && peer.Role == db.FederationRoleSpoke {
+		// Direct spokes only ever connect to a project's root hub. While a
+		// daemon migrates linked projects from direct spoke to bridge connect
+		// one at a time, an unpinned direct spoke at the same root hub origin
+		// shares that root authority with a direct-to-root relay spoke.
+		if first != "" && second == "" && isDirectToRootRelaySpoke(binding, first) && isUnpinnedDirectSpoke(peer, secondUID) {
+			second = first
+		} else if second != "" && first == "" && isDirectToRootRelaySpoke(peer, second) && isUnpinnedDirectSpoke(binding, firstUID) {
+			first = second
+		}
 	}
 	return first != "" && first == second && (!localWrite || first == instance), nil
+}
+
+func isDirectToRootRelaySpoke(binding db.FederationBinding, rootAuthority string) bool {
+	return binding.Role == db.FederationRoleSpoke &&
+		binding.Enabled &&
+		binding.RelayConfig != nil &&
+		binding.RelayConfig.AuthorityUID == rootAuthority &&
+		binding.RelayConfig.UpstreamInstanceUID == rootAuthority
+}
+
+func isUnpinnedDirectSpoke(binding db.FederationBinding, projectUID string) bool {
+	return binding.Role == db.FederationRoleSpoke &&
+		binding.Enabled &&
+		binding.RelayConfig == nil &&
+		projectUID != "" &&
+		binding.HubProjectUID == projectUID
 }
 
 func relayProjectRootTx(ctx context.Context, tx *sql.Tx, projectUID string, binding db.FederationBinding, instance string) (string, error) {
@@ -171,6 +213,10 @@ func relayProjectRootTx(ctx context.Context, tx *sql.Tx, projectUID string, bind
 
 // Enrollment retains links only when their projects share a root and group.
 func rejectRelayProjectLinksTx(ctx context.Context, tx *sql.Tx, projectID int64) error {
+	return rejectRelayProjectLinksWithConfigTx(ctx, tx, projectID, nil)
+}
+
+func rejectRelayProjectLinksWithConfigTx(ctx context.Context, tx *sql.Tx, projectID int64, pendingConfig *db.RelayBindingConfig) error {
 	rows, err := tx.QueryContext(ctx, `SELECT DISTINCT CASE WHEN f.project_id=$1 THEN t.project_id ELSE f.project_id END FROM links l JOIN issues f ON f.id=l.from_issue_id JOIN issues t ON t.id=l.to_issue_id WHERE f.project_id<>t.project_id AND (f.project_id=$2 OR t.project_id=$3)`, projectID, projectID, projectID)
 	if err != nil {
 		return err
@@ -191,7 +237,7 @@ func rejectRelayProjectLinksTx(ctx context.Context, tx *sql.Tx, projectID int64)
 		return err
 	}
 	for _, peer := range peers {
-		shared, err := relayPeerRetainedTx(ctx, tx, projectID, peer)
+		shared, err := relayPeerRetainedWithConfigTx(ctx, tx, projectID, peer, pendingConfig)
 		if err != nil {
 			return err
 		}
@@ -202,12 +248,12 @@ func rejectRelayProjectLinksTx(ctx context.Context, tx *sql.Tx, projectID int64)
 	return nil
 }
 
-// relayPeerRetainedTx keeps a link to a live peer that shares the project's
+// relayPeerRetainedWithConfigTx keeps a link to a live peer that shares the project's
 // relay audience. A live relay connection also keeps a link to an archived
 // peer, as link admission does, so the connection can recover while the peer
 // is archived. A new enrollment has no such connection and still needs a
 // live peer in the same audience.
-func relayPeerRetainedTx(ctx context.Context, tx *sql.Tx, projectID, peerID int64) (bool, error) {
+func relayPeerRetainedWithConfigTx(ctx context.Context, tx *sql.Tx, projectID, peerID int64, pendingConfig *db.RelayBindingConfig) (bool, error) {
 	var archived bool
 	if err := tx.QueryRowContext(ctx, `SELECT deleted_at IS NOT NULL FROM projects WHERE id=$1`, peerID).Scan(&archived); err != nil {
 		return false, err
@@ -217,7 +263,72 @@ func relayPeerRetainedTx(ctx context.Context, tx *sql.Tx, projectID, peerID int6
 		err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM federation_bindings b WHERE b.project_id=$1 AND (b.relay_config IS NOT NULL OR EXISTS(SELECT 1 FROM federation_enrollments e WHERE e.project_id=b.project_id AND e.relay_protocol_version=1 AND e.revoked_at IS NULL)))`, projectID).Scan(&active)
 		return active, err
 	}
-	return relaySharedProjectsTx(ctx, tx, projectID, peerID, false)
+	shared, err := relaySharedProjectsWithConfigTx(ctx, tx, projectID, peerID, false, pendingConfig)
+	if err != nil || shared {
+		return shared, err
+	}
+	if target, ok := db.RelayConnectTargetFromContext(ctx); ok && pendingConfig == nil {
+		return relayConnectTargetPeerAllowedTx(ctx, tx, projectID, peerID, target)
+	}
+	return false, nil
+}
+
+func relayConnectTargetPeerAllowedTx(ctx context.Context, tx *sql.Tx, projectID, peerID int64, target db.RelayConnectTarget) (bool, error) {
+	targetOrigin, err := normalizedFederationHubOrigin(target.HubURL)
+	if err != nil {
+		return false, nil
+	}
+	var projectUID string
+	if err := tx.QueryRowContext(ctx, `SELECT uid FROM projects WHERE id=$1 AND deleted_at IS NULL`, projectID).Scan(&projectUID); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return false, nil
+		}
+		return false, err
+	}
+	if existing, err := scanFederationBinding(tx.QueryRowContext(ctx, federationBindingSelect+` WHERE project_id=$1`, projectID)); err == nil {
+		if existing.Role != db.FederationRoleSpoke || !existing.Enabled {
+			return false, nil
+		}
+		origin, err := normalizedFederationHubOrigin(existing.HubURL)
+		if err != nil || origin != targetOrigin {
+			return false, nil
+		}
+	} else if !errors.Is(err, db.ErrNotFound) {
+		return false, err
+	}
+	if pin, err := rootPinTx(ctx, tx, projectUID, ""); err == nil {
+		if pin.AuthorityUID != target.UpstreamInstanceUID {
+			return false, nil
+		}
+	} else if !errors.Is(err, db.ErrNotFound) {
+		return false, err
+	}
+	peer, err := scanFederationBinding(tx.QueryRowContext(ctx, federationBindingSelect+` WHERE project_id=$1`, peerID))
+	if errors.Is(err, db.ErrNotFound) {
+		return false, nil
+	}
+	if err != nil || peer.Role != db.FederationRoleSpoke || !peer.Enabled {
+		return false, err
+	}
+	peerOrigin, err := normalizedFederationHubOrigin(peer.HubURL)
+	if err != nil || peerOrigin != targetOrigin {
+		return false, nil
+	}
+	var peerUID string
+	if err := tx.QueryRowContext(ctx, `SELECT uid FROM projects WHERE id=$1 AND deleted_at IS NULL`, peerID).Scan(&peerUID); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return false, nil
+		}
+		return false, err
+	}
+	pin, err := rootPinTx(ctx, tx, peerUID, "")
+	if errors.Is(err, db.ErrNotFound) {
+		return isUnpinnedDirectSpoke(peer, peerUID), nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return pin.AuthorityUID == target.UpstreamInstanceUID && isDirectToRootRelaySpoke(peer, target.UpstreamInstanceUID), nil
 }
 
 // Original cross-project event bytes remain on the owner store. Initial relay

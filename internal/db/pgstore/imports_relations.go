@@ -239,6 +239,10 @@ func (s *Store) pruneImportLinks(
 	project db.Project,
 	linkTypeFilter map[string]bool,
 ) ([]db.Event, importLinkPlan, error) {
+	state := states[item.ExternalID]
+	if state == nil {
+		return nil, importLinkPlan{}, fmt.Errorf("import item %q has no issue", item.ExternalID)
+	}
 	events := []db.Event{}
 	desired := map[string]db.ImportLink{}
 	for _, link := range item.Links {
@@ -294,6 +298,15 @@ ORDER BY id FOR UPDATE`, params.ProjectID, params.Source, issue.ID)
 			}
 			continue
 		}
+		if !db.ImportLinkCanPrune(params.Source, state.sourceNewer, item.ExternalID, mapping.externalID, func(target string) (db.ImportItem, bool) {
+			peer := states[target]
+			if peer == nil {
+				return db.ImportItem{}, false
+			}
+			return peer.item, peer.sourceCurrent || peer.sourceNewer
+		}) {
+			continue
+		}
 		if mapping.linkID.Valid {
 			link, err := scanLink(tx.QueryRowContext(ctx, linkSelect+` WHERE id=$1`, mapping.linkID.Int64))
 			if err == nil {
@@ -312,6 +325,12 @@ ORDER BY id FOR UPDATE`, params.ProjectID, params.Source, issue.ID)
 				)
 				if err != nil {
 					return nil, importLinkPlan{}, err
+				}
+				if link.Type == "blocks" && params.Source == "beads" {
+					if state.prunedBlocks == nil {
+						state.prunedBlocks = make(map[int64]bool)
+					}
+					state.prunedBlocks[link.ToIssueID] = true
 				}
 				events = append(events, event)
 			} else if !errors.Is(err, db.ErrNotFound) {
@@ -338,12 +357,29 @@ func (s *Store) addImportLinks(
 	project db.Project,
 	plan importLinkPlan,
 ) ([]db.Event, int, error) {
+	state := states[item.ExternalID]
+	if state == nil {
+		return nil, 0, fmt.Errorf("import item %q has no issue", item.ExternalID)
+	}
 	events := []db.Event{}
 	created := 0
 	desired, mappedLinks := plan.desired, plan.mapped
-	for externalID, importLink := range desired {
+	// Preserve export order when multiple links compete for the one parent slot.
+	for _, importLink := range item.Links {
+		externalID := db.ImportLinkExternalID(item.ExternalID, importLink)
+		if _, ok := desired[externalID]; !ok {
+			continue
+		}
+		delete(desired, externalID)
 		if _, exists := mappedLinks[externalID]; exists {
 			continue
+		}
+		// The old importer put the blocker on the opposite end of the link.
+		if params.Source == "beads" && !state.created && !state.sourceNewer {
+			blocker := states[importLink.TargetExternalID]
+			if importLink.Type == "blocks" || blocker == nil || !blocker.prunedBlocks[issue.ID] {
+				continue
+			}
 		}
 		fromID, toID, err := importLinkEndpoints(ctx, tx, params, issue, importLink, states)
 		if err != nil {
@@ -519,8 +555,7 @@ func resolveImportLinkTarget(
 	if mapping.IssueID == nil {
 		return db.Issue{}, fmt.Errorf("%w: import link target %q", db.ErrNotFound, externalID)
 	}
-	issue, err := scanIssue(ctx, tx.QueryRowContext(ctx,
-		issueSelect+` WHERE i.id=$1 AND i.deleted_at IS NULL`, *mapping.IssueID))
+	issue, err := atomicIssueByIDTx(ctx, tx, *mapping.IssueID, true)
 	if err != nil {
 		if errors.Is(err, db.ErrNotFound) {
 			return db.Issue{}, fmt.Errorf("%w: import link target %q", db.ErrNotFound, externalID)

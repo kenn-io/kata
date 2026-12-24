@@ -86,6 +86,7 @@ func TestExportImport_PreservesImportMappings(t *testing.T) {
 		ProjectID:       p.ID,
 		IssueID:         &issue.ID,
 		SourceUpdatedAt: &srcUpdated,
+		SourceSnapshot:  &db.SourceSnapshot{Assignee: new(string)},
 	})
 	require.NoError(t, err)
 	_, err = src.UpsertImportMapping(ctx, db.ImportMappingParams{
@@ -110,6 +111,8 @@ func TestExportImport_PreservesImportMappings(t *testing.T) {
 	require.Len(t, got, 2)
 	assert.Equal(t, "issue-1", got[0].ExternalID)
 	assert.Equal(t, "comment-1", got[1].ExternalID)
+	require.Equal(t, &db.SourceSnapshot{Assignee: new(string)}, got[0].SourceSnapshot)
+	require.Nil(t, got[1].SourceSnapshot)
 	require.NotNil(t, got[0].SourceUpdatedAt)
 	assert.True(t, got[0].SourceUpdatedAt.Equal(srcUpdated), "got %s, want %s", got[0].SourceUpdatedAt, srcUpdated)
 }

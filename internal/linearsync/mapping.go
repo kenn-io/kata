@@ -121,7 +121,7 @@ func BuildImportBatch(source string, c Config, scope Scope, states []State, issu
 	if err != nil {
 		return db.ImportBatchParams{}, err
 	}
-	batch := db.ImportBatchParams{Source: source, Actor: "linear-sync", ReconcileLabelsForUnchanged: map[string][]string{}, ReconcileStatusForUnchanged: true, SourceOwnsOwner: true, Items: make([]db.ImportItem, 0, len(issues))}
+	batch := db.ImportBatchParams{Source: source, Actor: "linear-sync", SourceOwnsContent: true, ReconcileLabelsForUnchanged: map[string][]string{}, ReconcileStatusForUnchanged: true, SourceOwnsOwner: true, Items: make([]db.ImportItem, 0, len(issues))}
 	seen := map[string]bool{}
 	size := 0
 	for _, i := range issues {
@@ -154,6 +154,7 @@ func BuildImportBatch(source string, c Config, scope Scope, states []State, issu
 			title = "(untitled)"
 		}
 		item := db.ImportItem{ExternalID: "issue:" + id, Title: title, Body: i.Description + "\n\n---\nImported from Linear: " + i.URL, Author: "linear-unknown", CreatedAt: i.CreatedAt.UTC().Truncate(time.Millisecond), UpdatedAt: i.UpdatedAt.UTC().Truncate(time.Millisecond)}
+		item.SourceTitle, item.SourceBody = &i.Title, &i.Description
 		if c.UseTitlePrefix() {
 			item.Title = "[Linear " + i.Identifier + "] " + title
 		} else {
@@ -181,6 +182,9 @@ func BuildImportBatch(source string, c Config, scope Scope, states []State, issu
 		item.Status, item.ClosedReason, item.ClosedAt, err = issueStatus(i, typ)
 		if err != nil {
 			return db.ImportBatchParams{}, err
+		}
+		if item.Status == "closed" {
+			item.ClosedAtFromEdit = (typ == "completed" && i.CompletedAt == nil) || (typ != "completed" && i.CanceledAt == nil)
 		}
 		raw, err := json.Marshal(item)
 		if err != nil {

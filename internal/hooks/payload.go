@@ -123,6 +123,11 @@ func buildPayloadBlock(ctx context.Context, evt db.Event, rc commentResolver, lo
 			maps.Copy(payload, raw)
 		}
 	}
+	if evt.Type == "issue.moved" {
+		// Federation's full issue copy can push the input past maxStdinBytes,
+		// which would drop the whole payload, including where the issue came from.
+		delete(payload, "snapshot")
+	}
 	if evt.Type == "issue.commented" || evt.Type == "issue.comment_edited" {
 		if body, ok := payload["body"].(string); ok {
 			truncStringField(payload, "comment_body", body, maxCommentBodyBytes)

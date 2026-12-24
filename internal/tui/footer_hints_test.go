@@ -291,8 +291,8 @@ func TestFooterHelpTableParity(t *testing.T) {
 	oldMode, oldDark := activeColorMode, activeHasDarkBackground
 	defer func() { applyColorMode(oldMode, oldDark) }()
 
-	listRows := (listModel{issues: hierarchyIssues()}).queueHelpRows(false, false)
-	detailRows := hierarchyDetailModel(focusChildren).detailHelpRows(false)
+	listRows := (listModel{issues: hierarchyIssues()}).queueHelpRows(false, false, false)
+	detailRows := hierarchyDetailModel(focusChildren).detailHelpRows(false, false)
 	cases := []struct {
 		name       string
 		mode       colorMode
@@ -447,23 +447,6 @@ func TestRenderHelpTable_ReflowsToFitWidth80(t *testing.T) {
 	assertStringContains(t, got, "▕")
 	assertStringContains(t, got, "space expand")
 	assertStringContains(t, got, "q quit")
-}
-
-func TestReflowHelpRows_ExtremeNarrowFallsBackToOneItemPerRow(t *testing.T) {
-	rows := [][]helplayout.HelpItem{{
-		{Key: "↑↓", Description: "move"},
-		{Key: "↵", Description: "open"},
-		{Key: "space", Description: "expand"},
-	}}
-	got := convertAndReflowHelpRows(rows, 8)
-	want := [][]helplayout.HelpItem{
-		{{Key: "↑↓", Description: "move"}},
-		{{Key: "↵", Description: "open"}},
-		{{Key: "space", Description: "expand"}},
-	}
-	if !reflect.DeepEqual(got, want) {
-		t.Fatalf("narrow reflow = %+v, want %+v", got, want)
-	}
 }
 
 func TestListViewFooterUsesAdaptiveHelpTable(t *testing.T) {

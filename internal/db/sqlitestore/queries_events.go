@@ -42,17 +42,13 @@ func (d *Store) EventsAfter(ctx context.Context, p db.EventsAfterParams) ([]db.E
 		conds = append(conds, "e.id <= ?")
 		args = append(args, p.ThroughID)
 	}
-	if p.IssueUID != "" {
-		conds = append(conds, "e.issue_uid = ?")
-		args = append(args, p.IssueUID)
-	}
-	if len(p.Types) > 0 {
-		placeholders := make([]string, len(p.Types))
-		for i, eventType := range p.Types {
-			placeholders[i] = "?"
-			args = append(args, eventType)
-		}
-		conds = append(conds, "e.type IN ("+strings.Join(placeholders, ",")+")")
+	conds, args = eventSubjectAndTypeFilters(conds, args, p.IssueUID, p.Types)
+	if p.TypeFilter.Active() {
+		conds = append(conds, p.TypeFilter.Predicate(func(prefixes []string) string {
+			encoded, _ := json.Marshal(prefixes)
+			args = append(args, string(encoded))
+			return "EXISTS (SELECT 1 FROM json_each(?) AS prefix WHERE instr(e.type, prefix.value) = 1)"
+		}))
 	}
 	where := strings.Join(conds, " AND ")
 	var q string
@@ -254,16 +250,7 @@ func (d *Store) EventsInWindow(ctx context.Context, p db.EventsInWindowParams) (
 		conds = append(conds, "e.project_id = ?")
 		args = append(args, p.ProjectID)
 	}
-	if p.IssueUID != "" {
-		conds = append(conds, "e.issue_uid = ?")
-		args = append(args, p.IssueUID)
-	}
-	if len(p.Types) > 0 {
-		conds = append(conds, "e.type IN ("+strings.TrimSuffix(strings.Repeat("?,", len(p.Types)), ",")+")")
-		for _, eventType := range p.Types {
-			args = append(args, eventType)
-		}
-	}
+	conds, args = eventSubjectAndTypeFilters(conds, args, p.IssueUID, p.Types)
 	if len(p.Actors) > 0 {
 		placeholders := make([]string, len(p.Actors))
 		for i, a := range p.Actors {
@@ -421,6 +408,39 @@ func (d *Store) RecentSameMessageClose(
 	return nil, nil
 }
 
+// EffectiveCloseMessages returns the close message each closed issue of
+// projectID still rests on. Status history is read by issue UID in every
+// project, because a move leaves an issue's earlier events where they were.
+func (d *Store) EffectiveCloseMessages(ctx context.Context, projectID int64, issueUIDs []string) (map[string]string, error) {
+	if len(issueUIDs) == 0 {
+		return map[string]string{}, nil
+	}
+	encoded, err := json.Marshal(issueUIDs)
+	if err != nil {
+		return nil, err
+	}
+	eventTypes := db.FoldStatusEventTypes()
+	args := []any{projectID, string(encoded)}
+	for _, eventType := range eventTypes {
+		args = append(args, eventType)
+	}
+	rows, err := d.QueryContext(ctx, `
+ SELECT e.uid, e.origin_instance_uid, p.uid, e.issue_uid, e.related_issue_uid,
+        e.type, e.actor, e.payload, e.hlc_physical_ms, e.hlc_counter, e.created_at
+ FROM events e JOIN projects p ON p.id = e.project_id
+ WHERE e.issue_uid IN (SELECT candidate.uid FROM issues candidate
+                        WHERE candidate.project_id = ? AND candidate.uid IN (SELECT value FROM json_each(?)))
+   AND e.type IN (?`+strings.Repeat(",?", len(eventTypes)-1)+`)`, args...)
+	if err != nil {
+		return nil, fmt.Errorf("effective close messages: %w", err)
+	}
+	events, err := scanFederationFoldEvents(rows)
+	if err != nil {
+		return nil, err
+	}
+	return db.EffectiveCloseMessages(events), nil
+}
+
 // MaxLocalOriginEventID returns the largest events.id row whose project_id
 // matches and whose origin_instance_uid is this database's instance. Federation
 // uses it to seed the push cursor at "everything we authored so far". Returns 0
@@ -514,4 +534,18 @@ func purgeResetProjectFilter(projectID int64) string {
 		return ""
 	}
 	return ` AND project_id = ?`
+}
+
+func eventSubjectAndTypeFilters(conds []string, args []any, issueUID string, types []string) ([]string, []any) {
+	if issueUID != "" {
+		conds = append(conds, "e.issue_uid = ?")
+		args = append(args, issueUID)
+	}
+	if len(types) > 0 {
+		conds = append(conds, "e.type IN ("+uiSQLitePlaceholders(len(types))+")")
+		for _, eventType := range types {
+			args = append(args, eventType)
+		}
+	}
+	return conds, args
 }
