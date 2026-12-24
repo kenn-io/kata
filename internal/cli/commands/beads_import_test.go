@@ -130,12 +130,13 @@ func TestImportBeadsReimportDependencies(t *testing.T) {
 	dependent := func(kind string) string {
 		return strings.TrimSuffix(both, "}") + `,"dependencies":[{"depends_on_id":"b1","type":"` + kind + `"}]}`
 	}
-	assertMissing := func(t *testing.T, env *testenv.Env, dir string, refs map[string]string) {
+	assertMissing := func(t *testing.T, env *testenv.Env, dir, formatFlag string, refs map[string]string) {
 		t.Helper()
-		out, warn, err := realdaemon.RunCLIWithErr(t, env, dir, "import", "--source-format", "beads")
+		out, warn, err := realdaemon.RunCLIWithErr(t, env, dir, "import", formatFlag, "beads")
 		require.NoError(t, err)
 		assert.Contains(t, out, "links 0")
 		assert.Contains(t, warn, "warning: Beads issue b2 ("+refs["b2"]+") depends on b1 ("+refs["b1"]+")")
+		assert.NotContains(t, warn, "--format beads")
 		assert.Regexp(t, `kata edit --blocked-by `+refs["b1"]+` --workspace .* -- `+refs["b2"]+`\s*$`, warn)
 	}
 	importRefs := func(t *testing.T, env *testenv.Env, dir, export string) map[string]string {
@@ -161,14 +162,14 @@ func TestImportBeadsReimportDependencies(t *testing.T) {
 		refs := importRefs(t, env, dir, closed(both))
 		realdaemon.RunCLI(t, env, dir, "reopen", refs["b1"])
 		t.Setenv("KATA_TEST_BD_EXPORT", closed(dependent("blocks")))
-		assertMissing(t, env, dir, refs)
+		assertMissing(t, env, dir, "--source-format", refs)
 	})
 	t.Run("dependency only", func(t *testing.T) {
 		env, dir, _ := realdaemon.SetupCLIWorkspace(t)
 		realdaemon.InstallFakeBD(t)
 		refs := importRefs(t, env, dir, both)
 		t.Setenv("KATA_TEST_BD_EXPORT", dependent(" waits-for "))
-		assertMissing(t, env, dir, refs)
+		assertMissing(t, env, dir, "--format", refs)
 	})
 	for _, tc := range []struct{ name, initial string }{
 		{"identical", dependent("blocks")},

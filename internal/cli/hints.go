@@ -57,7 +57,7 @@ func RetryCommandArgs(cmd *cobra.Command, command string, set, keep, args []stri
 	parts := append([]string{command}, set...)
 	for _, name := range slices.Concat([]string{"daemon", "project", "workspace", "format", "json", "agent", "quiet"}, keep) {
 		f := cmd.Flags().Lookup(name)
-		if f == nil || !f.Changed {
+		if f == nil || !f.Changed || (name == "format" && IsImportCommand(cmd) && IsImportLegacySourceFormat(f.Value.String())) {
 			continue
 		}
 		values := []string{f.Value.String()}
