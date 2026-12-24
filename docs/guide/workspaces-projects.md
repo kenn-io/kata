@@ -1,7 +1,7 @@
 ---
 title: Workspaces and projects
 description: Understand how workspaces resolve Kata projects and configure local or remote daemon targets.
-last_edited: 2026-12-22
+last_edited: 2026-12-23
 ---
 
 # Workspaces and projects
