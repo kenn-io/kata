@@ -58,13 +58,19 @@ flag names compactly, and `kata --help` has their full descriptions.
 | --- | --- |
 | `--workspace <path>` | Resolve project context from a specific workspace. |
 | `--project <name-or-id>` | Select a project by name; `show` and `comment` also accept a numeric project ID for bare UID refs. Otherwise resolve `.kata.toml` at or above `--workspace`. Qualified refs select their project by exact name. |
-| `--daemon <name>` | Target a named daemon catalog entry. Without it, select `KATA_SERVER`, workspace config, `active_daemon`, then local. |
+| `--daemon <name>` | Target a named daemon catalog entry. Without it, select `KATA_SERVER`, workspace config, `active_daemon`, then local. Every command refuses an empty value, as from an unset shell variable. |
 | `--as <actor>` | Override the actor for this command. An explicitly empty value is a validation error; actor fallback applies only when the flag is absent. |
 | `--teammate <handle>` | Attribute native issue actions, supported comments, new issues, and cron run observations to one teammate under the accountable actor. Overrides `KATA_TEAMMATE`. An empty value also disables [automatic session attribution](#session-attribution). |
 | `--agent` | Emit an `OK` or `ERR` status line, then command-specific details. Use in agent sessions. |
 | `--json` | Emit the full JSON envelope for scripts. |
 | `--format <mode>` | Select an output mode explicitly. General commands accept `human`, `json`, or `agent`; `quickstart` also accepts `contract`. |
 | `--quiet` | Suppress non-essential output. |
+
+Commands that Kata suggests, such as the `kata restore` that undoes a delete,
+name the daemon you were using when a config file selected it. You can then run
+them from another folder. They pass `--daemon <name>`, or `--workspace <folder>`
+when that folder's `.kata.local.toml` gives only a URL. They do not repeat
+`KATA_SERVER`, so keep it set.
 
 When `kata create` refuses a look-alike issue in human mode, it includes the
 matching issues' qualified refs and status, as agent mode does.
@@ -3650,8 +3656,8 @@ kata import --source-format beads
 
 Run `kata export` on the daemon host. It reads storage directly and refuses
 `--daemon`, workspace profile selections, and remote daemon targets. To export
-every project, omit `--project`; an empty value, as from an unset shell
-variable, is refused.
+every project, omit `--project`; to use a default file name, omit `--output`.
+Kata refuses an empty value for either, as from an unset shell variable.
 
 If `active_daemon` selects a local profile, specify the database with
 `KATA_DSN` or the legacy `KATA_DB`. Export uses the caller's environment and

@@ -265,6 +265,14 @@ All notable changes to kata, grouped by release. Versioned releases start with
   now runs the new version before installing it. If that fails, it leaves the
   installed version in place and shows the reason. It used to replace the
   working version without checking the new one.
+- Suggested commands, such as the `kata restore` shown after a delete, now name
+  the daemon when a config file selected it. Before, running one from another
+  folder could act on a different daemon.
+- An empty `--daemon`, as from an unset shell variable, is now an error in every
+  command. Before, `kata daemon stop --daemon ""` stopped the local daemon. Kata
+  also refuses an empty `--output` in `kata export`, `--status` or `--meta` in
+  `kata list`, `--event-type` in `kata daemon logs`, and `--expect-project-uid`
+  in `kata daemon diagnose` and `recover`.
 
 ## 0.28.0
 <small>2026-12-23</small>

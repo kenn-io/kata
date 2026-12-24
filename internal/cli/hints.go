@@ -5,12 +5,15 @@ import (
 	"encoding/csv"
 	"encoding/json/v2"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
 	"go.kenn.io/kit/agenthook"
+
+	"go.kenn.io/kata/internal/client"
 )
 
 // Hint suggests the next command to a person or an agent.
@@ -57,11 +60,48 @@ func RetryCommandArgs(cmd *cobra.Command, command string, set, keep, args []stri
 	return RetryCommandWithScope(cmd, command, set, keep, nil, args)
 }
 
+// daemonScope returns the --daemon and --workspace values that make a suggested
+// command reach the daemon this command used, whatever folder it runs from. A
+// daemon chosen by configuration is named by its catalog entry. A URL in
+// .kata.local.toml has no name, and may hold a credential, so its folder is
+// given instead. The default local daemon and KATA_SERVER add nothing.
+func daemonScope() map[string]string {
+	scope := map[string]string{"daemon": Flags.Daemon, "workspace": Flags.Workspace}
+	if Flags.Daemon != "" {
+		return scope
+	}
+	target := UseTarget.Load()
+	if target != nil {
+		scope["daemon"] = target.Name
+	}
+	if Flags.Workspace != "" || target != nil && target.Name == "" && target.Source == client.DaemonSourceLocalConfig {
+		if start, err := ResolveStartPath(Flags.Workspace); err == nil {
+			scope["workspace"] = start
+		}
+	}
+	return scope
+}
+
+// DaemonScopeFlags returns daemonScope as shell text to append to a suggested
+// command, or "" when the default selection is enough.
+func DaemonScopeFlags() string {
+	scope, flags := daemonScope(), ""
+	for _, name := range []string{"daemon", "workspace"} {
+		if value := scope[name]; value != "" {
+			flags += " --" + name + " " + ShellQuote(value)
+		}
+	}
+	return flags
+}
+
 // RetryCommandWithScope pins resolved flags for commands run from another workspace.
+// The daemon is always pinned; see daemonScope.
 func RetryCommandWithScope(cmd *cobra.Command, command string, set, keep []string, overrides map[string]string, args []string) (agenthook.Commands, error) {
+	scope := daemonScope()
+	maps.Copy(scope, overrides)
 	parts := append([]string{command}, set...)
 	for _, name := range slices.Concat([]string{"daemon", "project", "workspace", "format", "json", "agent", "quiet"}, keep) {
-		if value := overrides[name]; value != "" {
+		if value := scope[name]; value != "" {
 			parts = append(parts, "--"+name, value)
 			continue
 		}

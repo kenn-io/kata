@@ -222,7 +222,7 @@ func postMoveBatchComments(cmd *cobra.Command, a cli.DaemonAPI, results []moveBa
 	if comment == "" {
 		return nil
 	}
-	suffix := moveBatchRecoveryFlags()
+	suffix := cli.DaemonScopeFlags()
 	if cmd.Flags().Changed("as") {
 		suffix += " --as " + cli.ShellQuote(cli.Flags.As)
 	}
@@ -431,19 +431,8 @@ func moveBatchComplete(moved moveResponseWire, targetID int64, uid string) bool 
 }
 
 func moveBatchUnknownHint(uid string, targetID, sourceID int64) string {
-	flags := moveBatchRecoveryFlags()
+	flags := cli.DaemonScopeFlags()
 	return fmt.Sprintf("outcome unconfirmed; inspect the target with kata show %s --project %d --json%s and the source with kata show %s --project %d --json%s. Check move history before retrying if the issue may have moved more than once.", uid, targetID, flags, uid, sourceID, flags)
-}
-
-func moveBatchRecoveryFlags() string {
-	var result string
-	if cli.Flags.Daemon != "" {
-		result += " --daemon " + cli.ShellQuote(cli.Flags.Daemon)
-	}
-	if cli.Flags.Workspace != "" {
-		result += " --workspace " + cli.ShellQuote(cli.Flags.Workspace)
-	}
-	return result
 }
 
 func moveBatchRefusalError(printErr error) error {

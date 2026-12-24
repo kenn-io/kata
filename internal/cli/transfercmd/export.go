@@ -53,6 +53,9 @@ Export refuses --daemon, workspace profiles, and remote daemon targets.`,
 			if cmd.Flags().Changed("project") && strings.TrimSpace(cli.Flags.Project) == "" {
 				return &cli.Error{Message: "--project must not be empty (omit the flag to export every project)", Kind: cli.KindValidation, ExitCode: cli.ExitValidation}
 			}
+			if cmd.Flags().Changed("output") && strings.TrimSpace(output) == "" {
+				return &cli.Error{Message: "--output must not be empty (omit the flag to use a default file name)", Kind: cli.KindValidation, ExitCode: cli.ExitValidation}
+			}
 			if !allowRunningDaemon {
 				if err := refuseRunningDaemon(ctx, profileHome); err != nil {
 					return err
