@@ -1,7 +1,7 @@
 ---
 title: Metadata
 description: Reference Kata's issue and project metadata model, reserved keys, scheduling fields, and update rules.
-last_edited: 2026-12-16
+last_edited: 2026-12-23
 ---
 
 # Metadata
@@ -133,10 +133,15 @@ through ordinary `notify.*` metadata, addressing the current owner or falling
 back to the author when the issue is unowned. A reached `scheduled_on` last changed
 as `kata-web`, the web UI's actor without sign-in, raises no request, since the
 date already puts the task in Today. Setting the same date again doesn't restore
-the reminder. Existing manual inbox content
-wins until cleared. Clearing a generated request acknowledges that exact date
-and recipient, while a changed date or assignment can surface again. Kata
-stores no separate reminder record. A reached `scheduled_on` also records an
+the reminder. Existing manual inbox content wins until cleared.
+
+When you clear a reminder, you acknowledge that exact date and recipient.
+A changed date or assignment can trigger a new reminder. If Kata withdraws
+an unread reminder, it can return. For example, if changing the issue timezone
+moves the date into the future, Kata sends the reminder again at the new time
+once the inbox slot is free.
+
+Kata stores no separate reminder record. A reached `scheduled_on` also records an
 `issue.scheduled_reached` event for adapters; see
 [Reached schedules](cron.md#reached-schedules).
 
@@ -149,7 +154,11 @@ in another project. Reads drop it from the issue's metadata and events for
 every restricted token or host when a blocker is in another project, and for an
 issue-scoped token unless every blocker is a live issue in its subtree.
 A new blocker, or a reopened one, clears an unread request, and the issue is
-notified again when its last blocker closes.
+notified again when its last blocker closes. Inbox reads and
+the browser's **Needs attention** list and task editor hide the request as soon
+as the issue is blocked again; the daemon removes the stored value on its next
+successful sweep, which runs every 30 seconds by default. Until then, `kata show`
+and `kata list --meta` still return it.
 Existing manual inbox content wins until cleared. Closing, deleting or
 archiving a blocker counts, including a close that arrives from another
 instance. Opting in when every blocker is already closed notifies at once. An
@@ -202,6 +211,9 @@ With `--json`, the result includes the project ID and name, its revision, the
 key, and its JSON value. Writes also report `changed`. A missing key prints
 nothing in text mode or returns `value: null` in JSON. A missing project is an
 error.
+
+`kata projects merge` copies the source project's metadata to the target; see
+[Projects](cli.md#projects) for what happens when both have a key.
 
 ## Project Inbox designation
 

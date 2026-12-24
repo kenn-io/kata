@@ -149,6 +149,7 @@ func newMetaGetCmd() *cobra.Command {
 // lifecycle status through the same struct instead of anonymous copies. The
 // content fields, ProjectID and RecurrenceID are read by kata schedule --repeat.
 type metaIssueWire struct {
+	ClosedReason *string                   `json:"closed_reason"`
 	ProjectID    int64                     `json:"project_id"`
 	UID          string                    `json:"uid"`
 	ShortID      string                    `json:"short_id"`
@@ -198,11 +199,6 @@ func parseMetaSetValue(key, raw string, asJSON bool) (jsontext.Value, error) {
 		message = metadata.PRStateValuesMessage + "; " + message
 	}
 	return parseMetaValue(raw, asJSON, message)
-}
-
-func parseMetaGuardValue(raw string, asJSON bool) (jsontext.Value, error) {
-	return parseMetaValue(raw, asJSON,
-		"null is not allowed for --if-value; use --if-absent to match a missing key")
 }
 
 func parseMetaValue(raw string, asJSON bool, nullMessage string) (jsontext.Value, error) {
@@ -282,7 +278,8 @@ func metaSetGuardFromFlags(
 	if !hasValue {
 		return nil, nil
 	}
-	expected, err := parseMetaGuardValue(ifValue, asJSON)
+	expected, err := parseMetaValue(ifValue, asJSON,
+		"null is not allowed for --if-value; use --if-absent to match a missing key")
 	if err != nil {
 		return nil, err
 	}
@@ -304,7 +301,8 @@ func metaUnsetGuardFromFlags(
 		}
 		return nil, nil
 	}
-	expected, err := parseMetaGuardValue(ifValue, asJSON)
+	expected, err := parseMetaValue(ifValue, asJSON,
+		"null is not allowed for --if-value; skip the removal if the key was absent, otherwise pass the non-null value you observed")
 	if err != nil {
 		return nil, err
 	}
@@ -387,7 +385,11 @@ func runMetaPatchGuarded(
 		return callErr
 	}
 	if response.StatusCode >= 400 {
-		return metaAPIError(response.StatusCode, response.Body)
+		err := metaAPIError(response.StatusCode, response.Body)
+		if err.Code == "invalid_metadata_value" && metadata.IssueRegistry[key].Type == metadata.TypeBool && value.Kind() == '"' {
+			err.Hint = "use true --json-value or false --json-value"
+		}
+		return err
 	}
 	if callErr != nil {
 		return callErr

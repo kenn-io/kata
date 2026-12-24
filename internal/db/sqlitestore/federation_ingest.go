@@ -339,6 +339,7 @@ func (d *Store) ingestFederationEventsOnce(
 	}
 
 	cronValidator := db.NewCronReplayValidator(tx, false)
+	var closes []db.FoldEvent
 	freshEvents := make([]db.RemoteEvent, 0, len(prepared))
 	for _, input := range prepared {
 		if !input.Duplicate {
@@ -449,6 +450,9 @@ func (d *Store) ingestFederationEventsOnce(
 		})
 		if err != nil {
 			return db.FederationIngestResult{}, err
+		}
+		if ev.Type == "issue.closed" {
+			closes = append(closes, db.FoldEvent{UID: ev.EventUID, IssueUID: db.EventIssueUID(ev.IssueUID), Actor: ev.Actor})
 		}
 		result.Accepted++
 		result.InsertedEventUIDs = append(result.InsertedEventUIDs, ev.EventUID)
@@ -565,6 +569,14 @@ func (d *Store) ingestFederationEventsOnce(
 		}
 	}
 
+	generated, err := db.AdvancePushedCloses(ctx, tx, p.ProjectID, closes, federationFoldEventsForIssues, d.materializeNextTx, eventsAfterTx)
+	if err != nil {
+		return db.FederationIngestResult{}, err
+	}
+	for _, event := range generated {
+		result.InsertedEventUIDs = append(result.InsertedEventUIDs, event.UID)
+	}
+	result.Events = append(result.Events, generated...)
 	result.InsertedEventUIDs, result.Events, err = db.RetainFederationEvents(ctx, result.InsertedEventUIDs, result.Events, func(ctx context.Context, ids []string) ([]db.Event, error) {
 		return eventsByUIDs(ctx, tx, p.ProjectID, ids)
 	})
