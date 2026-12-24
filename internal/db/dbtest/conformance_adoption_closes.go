@@ -10,6 +10,49 @@ import (
 	"go.kenn.io/kata/internal/uid"
 )
 
+func checkAdoptionCloseOrder(t *testing.T, source db.Storage, backend Backend, rejoin bool) error {
+	ctx := t.Context()
+	project, err := source.CreateProject(ctx, "spoke-project")
+	require.NoError(t, err)
+	var want []*db.Event
+	var first db.Issue
+	for _, title := range []string{"First", "Second"} {
+		issue, _, err := source.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: title, Author: "operator"})
+		require.NoError(t, err)
+		if title == "First" {
+			first = issue
+		}
+		_, ev, _, err := source.CloseIssue(ctx, issue.ID, "done", "alice", title, []db.Evidence{{Type: "commit", SHA: "abc1234"}})
+		require.NoError(t, err)
+		want = append(want, ev)
+	}
+	_, _, _, err = source.ReopenIssue(ctx, first.ID, "alice")
+	require.NoError(t, err)
+	_, ev, _, err := source.CloseIssue(ctx, first.ID, "done", "alice", "Fixed again", []db.Evidence{{Type: "test", Command: "make test"}})
+	require.NoError(t, err)
+	want = append(want, ev)
+	if rejoin {
+		_, err = source.AdoptProjectIntoFederation(ctx, db.AdoptProjectIntoFederationParams{ProjectID: project.ID, HubURL: "https://first.example", HubProjectID: 42, HubProjectUID: "01HZZZZZZZZZZZZZZZZZZZZZ01", HubEventFeatures: db.SupportedEventFeatures, Actor: "operator"})
+		require.NoError(t, err)
+		_, err = source.LeaveFederationReplica(ctx, project.ID)
+		require.NoError(t, err)
+	}
+	hub, _, _, _ := adoptAndPush(t, source, backend, project)
+	for _, store := range []db.Storage{hub, source} {
+		rows, err := store.EventsAfter(ctx, db.EventsAfterParams{Types: []string{"issue.closed"}, Limit: 100})
+		require.NoError(t, err)
+		require.Len(t, rows, len(want))
+		for i, row := range rows {
+			require.Equal(t, want[i].UID, row.UID)
+			require.Equal(t, want[i].IssueUID, row.IssueUID)
+			require.Equal(t, want[i].Actor, row.Actor)
+			require.True(t, want[i].CreatedAt.Equal(row.CreatedAt))
+			require.JSONEq(t, want[i].Payload, row.Payload)
+		}
+	}
+	return nil
+}
+
 func checkAdoptionCloses(t *testing.T, source db.Storage, backend Backend) error {
 	ctx := t.Context()
 	project, err := source.CreateProject(ctx, "spoke-project")
@@ -62,7 +105,7 @@ func checkAdoptionCloses(t *testing.T, source db.Storage, backend Backend) error
 			require.Equal(t, original.IssueUID, row.IssueUID)
 			require.True(t, original.CreatedAt.Equal(row.CreatedAt))
 			require.Equal(t, row.ContentHash, remoteEventHash(t, portableNativeEvent(row)))
-			if row.ProjectID == id {
+			if store == hub {
 				require.Equal(t, original.HLCPhysicalMS/1000, row.HLCPhysicalMS)
 			} else {
 				require.Equal(t, original.HLCPhysicalMS, row.HLCPhysicalMS)

@@ -13,6 +13,8 @@ import (
 
 // AdoptionClose keeps the original close identity and ordering across adoption.
 type AdoptionClose struct {
+	IssueID    int64                     `json:"-"`
+	IssueUID   string                    `json:"-"`
 	UID        string                    `json:"close_uid"`
 	Author     string                    `json:"author"`
 	CreatedAt  time.Time                 `json:"created_at"`
@@ -24,8 +26,8 @@ type AdoptionClose struct {
 // A close follows its issue even when it was recorded in a former project.
 const adoptionCloseSQL = `type='issue.closed' AND issue_uid IN (SELECT uid FROM issues WHERE project_id=$1)`
 
-// DeleteAdoptionEventsSQL keeps closes of issues that have since moved away.
-const DeleteAdoptionEventsSQL = `DELETE FROM events WHERE (project_id=$1 AND type <> 'issue.closed') OR (` + adoptionCloseSQL + ` AND (project_id=$1 OR NOT EXISTS (SELECT 1 FROM federation_bindings b WHERE b.project_id=events.project_id)))`
+// DeleteAdoptionEventsSQL retains original closes even if the spoke leaves before uploading.
+const DeleteAdoptionEventsSQL = `DELETE FROM events WHERE project_id=$1 AND type <> 'issue.closed'`
 
 func AdoptionCloseFeatures(ctx context.Context, tx Transaction, projectID int64) (string, error) {
 	var found bool
@@ -39,17 +41,17 @@ func AdoptionCloseFeatures(ctx context.Context, tx Transaction, projectID int64)
 }
 
 // AdoptionCloses includes earlier closes even if the issue was reopened.
-func AdoptionCloses(ctx context.Context, tx projectStreamResetQuery, projectID int64, hubFeatures string) (map[string][]AdoptionClose, error) {
-	rows, err := tx.QueryContext(ctx, `SELECT issue_uid,uid,actor,created_at,hlc_physical_ms,hlc_counter,payload FROM events WHERE `+adoptionCloseSQL+` ORDER BY id`, projectID)
+func AdoptionCloses(ctx context.Context, tx projectStreamResetQuery, projectID int64, hubFeatures string) ([]AdoptionClose, error) {
+	rows, err := tx.QueryContext(ctx, `SELECT (SELECT id FROM issues WHERE uid=events.issue_uid),issue_uid,uid,actor,created_at,hlc_physical_ms,hlc_counter,payload FROM events WHERE `+adoptionCloseSQL+` ORDER BY events.id`, projectID)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	out := map[string][]AdoptionClose{}
+	var out []AdoptionClose
 	for rows.Next() {
-		var issue, created, payload string
+		var created, payload string
 		var c AdoptionClose
-		if err := rows.Scan(&issue, &c.UID, &c.Author, &created, &c.PhysicalMS, &c.Counter, &payload); err != nil {
+		if err := rows.Scan(&c.IssueID, &c.IssueUID, &c.UID, &c.Author, &created, &c.PhysicalMS, &c.Counter, &payload); err != nil {
 			return nil, err
 		}
 		c.CreatedAt, err = ParseFederatedTimestamp(created)
@@ -66,7 +68,7 @@ func AdoptionCloses(ctx context.Context, tx projectStreamResetQuery, projectID i
 		if err := json.Unmarshal([]byte(payload), &c.Payload); err != nil {
 			return nil, err
 		}
-		out[issue] = append(out[issue], c)
+		out = append(out, c)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err

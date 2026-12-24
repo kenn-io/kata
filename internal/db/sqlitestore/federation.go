@@ -3948,18 +3948,16 @@ func (d *Store) adoptProjectIntoFederation(
 		snapshotCount++
 	}
 
-	for _, issue := range issues {
-		for _, close := range history[issue.UID] {
-			payload, err := close.HistoryPayload()
-			if err != nil {
-				return db.AdoptProjectIntoFederationResult{}, err
-			}
-			inserted, err := d.insertEventTx(ctx, tx, eventInsert{ProjectID: project.ID, ProjectUID: project.UID, ProjectName: project.Name, IssueID: &issue.ID, IssueUID: &issue.UID, Type: "issue.close_history", Actor: actor, Payload: payload, HLC: &boundary, CreatedAt: baselineCreatedAt})
-			if err != nil {
-				return db.AdoptProjectIntoFederationResult{}, err
-			}
-			resetCursor = inserted.ID
+	for _, close := range history {
+		payload, err := close.HistoryPayload()
+		if err != nil {
+			return db.AdoptProjectIntoFederationResult{}, err
 		}
+		inserted, err := d.insertEventTx(ctx, tx, eventInsert{ProjectID: project.ID, ProjectUID: project.UID, ProjectName: project.Name, IssueID: &close.IssueID, IssueUID: &close.IssueUID, Type: "issue.close_history", Actor: actor, Payload: payload, HLC: &boundary, CreatedAt: baselineCreatedAt})
+		if err != nil {
+			return db.AdoptProjectIntoFederationResult{}, err
+		}
+		resetCursor = inserted.ID
 	}
 	for _, event := range cron {
 		inserted, err := d.insertEventTx(ctx, tx, eventInsert{ProjectID: project.ID, ProjectUID: project.UID, ProjectName: project.Name, Type: event.Type, Actor: actor, Payload: event.Payload, HLC: &boundary, CreatedAt: baselineCreatedAt})
