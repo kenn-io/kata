@@ -1,22 +1,13 @@
 ---
 title: Changelog
 description: Release history for kata
-last_edited: 2026-12-22
+last_edited: 2026-12-24
 ---
 
 All notable changes to kata, grouped by release. Versioned releases start with
 0.5.0; earlier entries are a retroactive project history grouped by ISO week.
 
 ## Unreleased
-- Catch issues that reopen during a wait with `kata wait --recheck`. It rereads
-  matched issues on every poll, and `--all` succeeds only when every issue
-  matches in the same pass. See
-  [Coordination and wait](reference/cli.md#coordination-and-wait).
-
-- Preview a close, move, or agent hook or instruction change with `--dry-run`.
-  Existing scripts can keep using `--dry`. Conflicting values stop the command
-  before it makes changes. This restores the spelling removed in
-  [0.19.0](#0190).
 
 - When you close an issue as a duplicate or superseded, or preview that close,
   `kata close` names each issue left with no open blocker while the replacement
@@ -122,6 +113,10 @@ All notable changes to kata, grouped by release. Versioned releases start with
   task is a subtask, removing its parent link lets the parent move. The
   TUI and `kata move`, including `--dry-run`, used to suggest unpinning the
   task, which Kata has no way to do, and the web Move dialog gave no next step.
+- Catch issues that reopen during a wait with `kata wait --recheck`. It rereads
+  matched issues on every poll, and `--all` succeeds only when every issue
+  matches in the same pass. See
+  [Coordination and wait](reference/cli.md#coordination-and-wait).
 - On SQLite, requests with an API token wait less time for busy writers
   when recording the token's last use.
 - Run daemon hooks when an issue moves to another project. `hooks.toml` now

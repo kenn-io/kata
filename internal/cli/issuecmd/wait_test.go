@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"strings"
@@ -643,3 +644,30 @@ func parseWaitJSON(t *testing.T, stdout string) waitJSONOutput {
 		"wait --json output must be parseable; got %q", stdout)
 	return obj
 }
+
+func TestWaitRecheckReopenedStaysPending(t *testing.T) {
+	t.Run("reopened stays pending", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			targets := waitStateTargets(targetSatisfied, targetPending)
+			for _, target := range targets {
+				target.refForAPI = target.arg
+			}
+			client := &http.Client{Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+				status := "closed"
+				if strings.HasSuffix(req.URL.Path, "/a") {
+					status = "open"
+				}
+				body := fmt.Sprintf(`{"issue":{"status":%q}}`, status)
+				return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(body))}, nil
+			})}
+			run := waitRun{mode: waitClosed, recheck: true, poll: time.Second, deadline: time.Now().Add(2 * time.Second)}
+			require.NoError(t, waitPollLoop(t.Context(), client, "http://daemon.example", run, targets, &waitReporter{hold: true}))
+			assert.Equal(t, []string{"a"}, pendingRefs(targets))
+			assert.Equal(t, []string{"b"}, waitResultRefs(collectResults(targets)))
+		})
+	})
+}
+
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripFunc) RoundTrip(req *http.Request) (*http.Response, error) { return f(req) }

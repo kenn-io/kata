@@ -299,7 +299,7 @@ func runWait(cmd *cobra.Command, args []string, opts waitOptions) error {
 		defer cmd.SetContext(originalCtx)
 	}
 
-	reporter := &waitReporter{hold: run.recheck, mode: currentOutputMode(), w: cmd.OutOrStdout()}
+	reporter := &waitReporter{hold: run.recheck, mode: cli.CurrentOutputMode(), w: cmd.OutOrStdout()}
 	targets := make([]*waitTarget, 0, len(args))
 	var baseURL string
 	for _, arg := range args {
@@ -775,7 +775,7 @@ func firstAbandonErr(targets []*waitTarget) error {
 // is a no-op there.
 type waitReporter struct {
 	hold bool
-	mode outputMode
+	mode cli.OutputMode
 	w    io.Writer
 }
 
