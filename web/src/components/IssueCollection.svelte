@@ -190,11 +190,11 @@
     },
     // Fixed widths: a minmax() column grows before the title's 1fr does.
     phone: {
-      id: '56px',
+      id: null,
       project: '16px',
       updated: null,
       priority: '62px',
-      due: '54px',
+      due: '72px',
       owner: null,
       blockedBy: null,
       tags: null,
@@ -284,13 +284,13 @@
   })
 
   function trackForColumn(layout: TaskGridLayout, column: KataOptionalTaskColumn): string | null {
-    if (column === 'project' && (detailBeside || layout === 'phone')) return '16px'
+    // A phone keeps its fixed tracks, whatever widths were saved or sort is on.
+    if (layout === 'phone') return TASK_COLUMN_TRACKS.phone[column]
+    if (column === 'project' && detailBeside) return '16px'
     const base =
       TASK_COLUMN_TRACKS[layout][column] ??
       (column === 'owner' && effectiveSort?.key === 'owner'
-        ? layout === 'phone'
-          ? '72px'
-          : TASK_COLUMN_TRACKS.medium.owner
+        ? TASK_COLUMN_TRACKS.medium.owner
         : null)
     if (!base) return null
     const width = columnWidths[column]
@@ -301,18 +301,18 @@
     return [
       TASK_TITLE_TRACKS[layout],
       ...renderedColumns.map((column) => {
-        if (column.kind === 'date')
+        if (column.kind === 'date') {
+          if (layout === 'phone') return '96px'
           return columnWidths.date === undefined
-            ? layout === 'phone'
-              ? '96px'
-              : 'minmax(96px, 128px)'
+            ? 'minmax(96px, 128px)'
             : `minmax(48px, ${columnWidths.date}px)`
-        if (column.kind === 'closed')
+        }
+        if (column.kind === 'closed') {
+          if (layout === 'phone') return '110px'
           return columnWidths.closed === undefined
-            ? layout === 'phone'
-              ? '110px'
-              : 'minmax(110px, 150px)'
+            ? 'minmax(110px, 150px)'
             : `minmax(48px, ${columnWidths.closed}px)`
+        }
         return trackForColumn(layout, column.id) ?? ''
       }),
     ].join(' ')
@@ -2393,7 +2393,12 @@
 
   /* Project shrinks to its color; the row's screen-reader text keeps the name. */
   @container list (max-width: 440px) {
-    .project-name {
+    .project-name,
+    .column-heading-id,
+    .cell-id,
+    .column-heading-owner,
+    .cell-owner,
+    .column-resize {
       display: none;
     }
 

@@ -166,6 +166,8 @@ test('Settings pills, heading, and section share one left edge and the column st
   }
 })
 
+const right = (box: { x: number; width: number } | null) => box!.x + box!.width
+
 test.describe('on a phone', () => {
   test.use({ viewport: { width: 390, height: 800 }, isMobile: true, hasTouch: true })
 
@@ -213,24 +215,36 @@ test.describe('on a phone', () => {
     })
     const row = page.getByRole('button', { name: /Add retries to the task worker/ })
     const body = page.locator('.table-body')
-    const right = async (target: Locator) => {
-      const box = (await target.boundingBox())!
-      return box.x + box.width
-    }
     const expectPriorityOnScreen = async () => {
       await expect(row).toBeVisible()
-      expect(await right(row.locator('.pri-pill'))).toBeLessThanOrEqual(await right(body))
+      expect(right(await row.locator('.pri-pill').boundingBox())).toBeLessThanOrEqual(
+        right(await body.boundingBox()),
+      )
       expect(await body.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(0)
     }
 
     for (const view of ['all-open', 'scheduled']) {
       await page.goto(`${kata.origin}/kata?view=${view}`)
       await expectPriorityOnScreen()
-      const heading = await right(page.locator('.column-heading-priority .col'))
-      expect(Math.abs(heading - (await right(row.locator('.cell-priority'))))).toBeLessThan(1)
+      const heading = right(await page.locator('.column-heading-priority .col').boundingBox())
+      expect(
+        Math.abs(heading - right(await row.locator('.cell-priority').boundingBox())),
+      ).toBeLessThan(1)
       if (view === 'all-open')
-        expect((await row.locator('.title-text').boundingBox())!.width).toBeGreaterThanOrEqual(150)
+        expect((await row.locator('.title-text').boundingBox())!.width).toBeGreaterThanOrEqual(130)
     }
+
+    // Desktop column choices and the Owner sort don't take the title's room.
+    await page.evaluate(() => {
+      const columns = ['id', 'project', 'priority', 'due', 'owner']
+      localStorage.setItem('kata:issue-columns/v2', JSON.stringify(columns))
+      localStorage.setItem('kata:column-widths/v1', '{"due":300,"date":300,"priority":200}')
+      localStorage.setItem('kata:issue-sort/v1', '{"key":"owner","direction":"asc"}')
+    })
+    await page.goto(`${kata.origin}/kata?view=all-open`)
+    await expectPriorityOnScreen()
+    expect((await row.locator('.title-text').boundingBox())!.width).toBeGreaterThanOrEqual(130)
+    await page.evaluate(() => localStorage.clear())
 
     await page.setViewportSize({ width: 320, height: 800 })
     for (const view of ['all-open', 'scheduled']) {
@@ -418,7 +432,6 @@ test('the task list and pane stay aligned beside an open task', async ({ page, k
     expect(Math.abs(header.x + header.width - cell.x - cell.width)).toBeLessThan(1)
   }
 
-  const right = (box: { x: number; width: number } | null) => box!.x + box!.width
   const toolbar = right(await page.locator('.kata-search-toolbar').boundingBox())
   const displayRight = right(await page.getByRole('button', { name: 'Display' }).boundingBox())
   const selection = right(await row.boundingBox())
