@@ -87,7 +87,7 @@ The sidebar lists **Inbox**, **Needs attention**, **Scheduled**, **Delegated**, 
   panel clears once the workspace has a task. A direct local session links a
   repository with **Add repository**, which opens the folder picker; other
   local pages show `kata init` to run in the repository's folder.
-  Choose **Bring in GitHub issues** and enter `owner/repo` to import open issues and keep them in sync. Kata uses a GitHub credential available to the daemon.
+  Choose **Bring in GitHub issues** and enter `owner/repo` to import open issues and keep them in sync. Kata uses a GitHub credential available to the daemon. If GitHub sync fails, the selected project's header shows **GitHub sync failed** until a sync succeeds; choose it to see the error and when the last successful sync ran.
   This is separate from `kata inbox`,
   which reads
   [attention requests](../reference/cli.md#teammate-requests) for an actor or
