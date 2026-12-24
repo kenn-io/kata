@@ -129,8 +129,7 @@ export class SnapshotController<TIntent, TSnapshot extends SnapshotAuthority> {
       if (sameAuthority && this.state.etag && !requestOptions.full) {
         requestOptions.etag = this.state.etag
       }
-      const currentList =
-        selection && usable && !requestOptions.full ? this.state.snapshot : undefined
+      const currentList = usable && !requestOptions.full ? this.state.snapshot : undefined
       const response = await this.#request(intent, requestOptions, currentList)
       if (abort.signal.aborted || generation !== this.state.generation) return false
 

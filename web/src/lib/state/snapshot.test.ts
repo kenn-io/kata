@@ -232,6 +232,32 @@ describe('SnapshotController', () => {
     expect(controller.state).toMatchObject({ loading: true, canMutate: false })
   })
 
+  it('offers the held list when closing the graph after selecting another task', async () => {
+    const request = vi.fn<SnapshotRequest<UISnapshotIntent, TestSnapshot>>(async (intent) => ({
+      status: 200 as const,
+      etag: '"graph"',
+      snapshot: snapshot(intent.selectedIssueUID ?? '', 3),
+    }))
+    const controller = new SnapshotController(request, uiSnapshotIntentKey, selectsInSameList)
+    const graph: UISnapshotIntent = {
+      view: 'all-open',
+      statuses: [],
+      owners: [],
+      labels: [],
+      relationships: [],
+      selectedIssueUID: '01J00000000000000000000001',
+      includeGraph: true,
+      includeHistory: true,
+    }
+    await controller.load(graph)
+    const next = { ...graph, selectedIssueUID: '01J00000000000000000000002' }
+    await controller.load(next)
+    const held = controller.state.snapshot
+    await controller.load({ ...next, includeGraph: false })
+
+    expect(request.mock.calls[2]?.[2]).toBe(held)
+  })
+
   it('clears accepted authority before changing daemon ownership', async () => {
     const controller = new SnapshotController<TestIntent, TestSnapshot>(
       async () => ({ status: 200, etag: '"first"', snapshot: snapshot('first', 9) }),
