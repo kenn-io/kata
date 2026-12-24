@@ -4081,6 +4081,10 @@ components:
         has_sync_error:
           description: True when a sync error was recorded and omit_errors removed its text.
           type: boolean
+        history_starts_at:
+          description: First federation baseline held on this direct spoke. Omitted on hubs, relay spokes, and before the first baseline arrives.
+          format: date-time
+          type: string
         hub_project_id:
           format: int64
           type: integer

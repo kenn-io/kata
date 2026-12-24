@@ -22,6 +22,8 @@ export interface FederationProjectStatus {
   enrollment_count: number
   /** True when a sync error was recorded and omit_errors removed its text. */
   has_sync_error?: boolean
+  /** First federation baseline held on this direct spoke. Omitted on hubs, relay spokes, and before the first baseline arrives. */
+  history_starts_at?: string
   hub_project_id?: number
   hub_project_uid?: string
   hub_url?: string

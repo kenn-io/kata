@@ -1696,18 +1696,32 @@ func federationProjectStatus(
 		lastError = &formatted
 		lastHubErrors = federationStatusHubErrors(*syncStatus.LastError)
 	}
+	var historyStartsAt *time.Time
+	if binding.IsDirectSpoke() {
+		// A later baseline doesn't replace history the spoke still holds.
+		events, err := store.EventsAfter(ctx, db.EventsAfterParams{
+			ProjectID: project.ID, Types: []string{"project.federation_enabled"}, Limit: 1,
+		})
+		if err != nil {
+			return api.FederationProjectStatus{}, httpd.InternalAPIError(err)
+		}
+		if len(events) > 0 {
+			historyStartsAt = &events[0].CreatedAt
+		}
+	}
 	return api.FederationProjectStatus{
-		ProjectID:     project.ID,
-		ProjectUID:    project.UID,
-		ProjectName:   project.Name,
-		Role:          string(binding.Role),
-		Enabled:       binding.Enabled,
-		PushEnabled:   binding.PushEnabled,
-		BoundActor:    binding.Actor,
-		HubURL:        binding.HubURL,
-		HubProjectID:  binding.HubProjectID,
-		HubProjectUID: binding.HubProjectUID,
-		Capabilities:  credentialMetadata.Capabilities,
+		HistoryStartsAt: historyStartsAt,
+		ProjectID:       project.ID,
+		ProjectUID:      project.UID,
+		ProjectName:     project.Name,
+		Role:            string(binding.Role),
+		Enabled:         binding.Enabled,
+		PushEnabled:     binding.PushEnabled,
+		BoundActor:      binding.Actor,
+		HubURL:          binding.HubURL,
+		HubProjectID:    binding.HubProjectID,
+		HubProjectUID:   binding.HubProjectUID,
+		Capabilities:    credentialMetadata.Capabilities,
 		// Opt-ins union: the binding is the durable record (it survives a
 		// credential loss during leave recovery); the same-hub credential copy
 		// keeps bindings recorded before allow_insecure was persisted working.

@@ -187,6 +187,7 @@ type FederationProjectStatus struct {
 	UnresolvedViolationCount    int64                                 `json:"unresolved_violation_count"`
 	RecentViolationCount        int64                                 `json:"recent_violation_count"`
 	RecentViolations            []FederationViolationSummary          `json:"recent_violations"`
+	HistoryStartsAt             *time.Time                            `json:"history_starts_at,omitempty" doc:"First federation baseline held on this direct spoke. Omitted on hubs, relay spokes, and before the first baseline arrives."`
 	LastSyncAt                  *time.Time                            `json:"last_sync_at,omitempty"`
 	LastSuccessfulSyncAt        *time.Time                            `json:"last_successful_sync_at,omitempty"`
 	LastPullStartedAt           *time.Time                            `json:"last_pull_started_at,omitempty"`

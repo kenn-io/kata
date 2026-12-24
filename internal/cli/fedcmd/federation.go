@@ -2389,6 +2389,9 @@ func printFederationStatus(cmd *cobra.Command, body api.FederationStatusBody) er
 		if status.CredentialExpiresAt != nil {
 			lines = append(lines, "access expires: "+formatFederationStatusTime(status.CredentialExpiresAt))
 		}
+		if status.HistoryStartsAt != nil {
+			lines = append(lines, "history on this spoke starts on "+status.HistoryStartsAt.UTC().Format(time.DateOnly))
+		}
 		if status.SyncRetry != nil {
 			lines = append(lines, "sync retry: "+formatFederationSyncRetry(*status.SyncRetry, status.ProviderStatus != ""))
 		}
@@ -2575,6 +2578,10 @@ func printFederationStatusAgent(cmd *cobra.Command, body api.FederationStatusBod
 			checkpointCapacity = strconv.FormatInt(status.RelayCheckpointCapacity, 10)
 		}
 		checkpointError := status.RelayCheckpointError
+		var historyStartsAt string
+		if status.HistoryStartsAt != nil {
+			historyStartsAt = formatFederationStatusTime(status.HistoryStartsAt)
+		}
 		var retryReason, retryStatus, retryFailures, retryNext string
 		if retry := status.SyncRetry; retry != nil {
 			retryReason, retryStatus, retryFailures = retry.Reason, strconv.Itoa(retry.HTTPStatus), strconv.Itoa(retry.Failures)
@@ -2598,6 +2605,7 @@ func printFederationStatusAgent(cmd *cobra.Command, body api.FederationStatusBod
 			cli.AgentRowField("enrollments", strconv.FormatInt(status.EnrollmentCount, 10)),
 			cli.AgentRowField("active_quarantine", strconv.FormatInt(status.ActiveQuarantineCount, 10)),
 			cli.AgentRowField("reset_blocker", formatFederationResetBlocker(status.ResetBlocker)),
+			cli.AgentOptionalRowField("history_starts_at", &historyStartsAt),
 			cli.AgentOptionalRowField("reconciliation", &recState),
 			cli.AgentOptionalRowField("reconciliation_error", &recError),
 			cli.AgentOptionalRowField("reconciliation_status", &recStatus),

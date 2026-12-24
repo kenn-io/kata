@@ -4291,12 +4291,15 @@ type FederationProjectStatus struct {
 	EnrollmentCount       int64                         `json:"enrollment_count"`
 
 	// HasSyncError True when a sync error was recorded and omit_errors removed its text.
-	HasSyncError  *bool      `json:"has_sync_error,omitempty"`
-	HubProjectID  *int64     `json:"hub_project_id,omitempty"`
-	HubProjectUID *string    `json:"hub_project_uid,omitempty"`
-	HubURL        *string    `json:"hub_url,omitempty"`
-	LastError     *string    `json:"last_error,omitempty"`
-	LastErrorAt   *time.Time `json:"last_error_at,omitempty"`
+	HasSyncError *bool `json:"has_sync_error,omitempty"`
+
+	// HistoryStartsAt First federation baseline held on this direct spoke. Omitted on hubs, relay spokes, and before the first baseline arrives.
+	HistoryStartsAt *time.Time `json:"history_starts_at,omitempty"`
+	HubProjectID    *int64     `json:"hub_project_id,omitempty"`
+	HubProjectUID   *string    `json:"hub_project_uid,omitempty"`
+	HubURL          *string    `json:"hub_url,omitempty"`
+	LastError       *string    `json:"last_error,omitempty"`
+	LastErrorAt     *time.Time `json:"last_error_at,omitempty"`
 
 	// LastHubErrors Hub error responses in the last sync error, in order, with the code, message, hint, and data each hub sent. Absent when that error holds no hub error response or when omit_errors removed the error text.
 	LastHubErrors               []ErrorBody                           `json:"last_hub_errors,omitempty"`

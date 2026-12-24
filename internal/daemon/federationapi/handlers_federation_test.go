@@ -1481,6 +1481,64 @@ func TestFederationStatusNoBindingsIsEmpty(t *testing.T) {
 	assert.Empty(t, scoped.Statuses)
 }
 
+func TestFederationStatusHistoryStartsAt(t *testing.T) {
+	first := time.Date(2026, 1, 2, 12, 0, 0, 0, time.UTC)
+	next := first.AddDate(0, 1, 0)
+	for _, tc := range []struct {
+		name                           string
+		hub, beforePull, reset, second bool
+		want                           *time.Time
+	}{
+		{name: "late join", want: &first},
+		{name: "held both baselines", second: true, want: &first},
+		{name: "reset", reset: true, second: true, want: &next},
+		{name: "before first pull", beforePull: true},
+		{name: "hub", hub: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			env := testenv.New(t)
+			ctx := t.Context()
+			project, err := env.DB.CreateProject(ctx, "example")
+			require.NoError(t, err)
+			binding := db.FederationBinding{ProjectID: project.ID, Role: db.FederationRoleHub, HubProjectUID: project.UID, Enabled: true}
+			if !tc.hub {
+				binding.Role = db.FederationRoleSpoke
+				binding.HubURL = "http://127.0.0.1:7373"
+				binding.HubProjectID = 42
+			}
+			_, err = env.DB.UpsertFederationBinding(ctx, binding)
+			require.NoError(t, err)
+			insert := func(uid, kind string, at time.Time) {
+				t.Helper()
+				event := db.RemoteEvent{
+					EventUID: uid, OriginInstanceUID: "01HZNQ7VFPK1XGD8R5MABCD4EA",
+					ProjectUID: project.UID, ProjectName: project.Name,
+					Type: kind, Actor: "tester", Payload: jsontext.Value(`{}`),
+					HLCPhysicalMS: at.UnixMilli(), CreatedAt: at,
+				}
+				event.ContentHash, err = db.RemoteEventContentHash(event)
+				require.NoError(t, err)
+				_, err = env.DB.InsertRemoteEvents(ctx, project.ID, []db.RemoteEvent{event})
+				require.NoError(t, err)
+			}
+			if !tc.beforePull {
+				insert("01HZNQ7VFPK1XGD8R5MABCD4EB", "project.federation_enabled", first)
+				insert("01HZNQ7VFPK1XGD8R5MABCD4EC", "project.renamed", first.Add(-time.Hour))
+			}
+			if tc.reset {
+				require.NoError(t, env.DB.ResetFederatedProject(ctx, project.ID, 20, 19))
+			}
+			if tc.second {
+				insert("01HZNQ7VFPK1XGD8R5MABCD4ED", "project.federation_enabled", next)
+			}
+			var got api.FederationStatusBody
+			daemontest.EnvGetJSON(t, env, "/api/v1/federation/status", &got)
+			require.Len(t, got.Statuses, 1)
+			require.Equal(t, tc.want, got.Statuses[0].HistoryStartsAt)
+		})
+	}
+}
+
 func TestFederationStatusSpokeIncludesCursorsQueuesAndLastSync(t *testing.T) {
 	env := testenv.New(t)
 	ctx := t.Context()
