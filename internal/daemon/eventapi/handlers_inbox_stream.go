@@ -49,7 +49,7 @@ func runInboxStream(hctx huma.Context, cfg httpd.Config, recipient string, proje
 		if err != nil {
 			return [sha256.Size]byte{}, err
 		}
-		readCtx = ctx
+		readCtx = ctx //nolint:fatcontext // Each read starts from base, so contexts do not nest.
 		return digest, nil
 	}
 	validate := func(ctx context.Context) error {
