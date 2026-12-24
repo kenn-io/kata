@@ -131,7 +131,7 @@ func TestSettlePatchPreservesRequestsAndSkipsNotices(t *testing.T) {
 	request := jsontext.Value(`{"from":"lead","teammate":"plan","message":"respond","re":"original"}`)
 
 	patch := SettlePatch(map[string]jsontext.Value{key: request, MetadataKey("lead/plan"): jsontext.Value(`{"from":"other","message":"human"}`)}, sender, "original", link)
-	require.Equal(t, map[string]jsontext.Value{key: jsontext.Value("null")}, patch, "the requester's own request is preserved")
+	require.Equal(t, map[string]jsontext.Value{key: jsontext.Value("null"), MetadataKey("lead/plan") + ".answer": link}, patch, "the requester's own request is preserved")
 
 	notice := jsontext.Value(`{"from":"lead","message":"latest: reply","re":"original","kind":"reply"}`)
 	patch = SettlePatch(map[string]jsontext.Value{key: notice}, sender, "original", link)
