@@ -17,8 +17,8 @@ import (
 )
 
 // expandHome preserves .. so the filesystem can follow preceding symlinks.
-func expandHome(path, separators string) (string, error) {
-	if path == "" || path[0] != '~' || (len(path) > 1 && strings.IndexByte(separators, path[1]) < 0) {
+func expandHome(path string) (string, error) {
+	if path != "~" && !strings.HasPrefix(path, "~/") {
 		return path, nil
 	}
 	home, err := os.UserHomeDir()

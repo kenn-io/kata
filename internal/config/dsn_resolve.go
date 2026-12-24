@@ -160,7 +160,7 @@ func configuredDSN(dsn string) (string, error) {
 		return dsn, nil
 	}
 	path, sqlite := strings.CutPrefix(dsn, "sqlite://")
-	path, err := expandHome(path, "/"+string(filepath.Separator))
+	path, err := expandHome(path)
 	if err != nil {
 		return "", fmt.Errorf("expand storage.dsn: %w", err)
 	}

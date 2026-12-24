@@ -9,16 +9,20 @@ All notable changes to kata, grouped by release. Versioned releases start with
 
 ## Unreleased
 
-- Keep using the same daemon when you open a repository folder through a link.
-  If `~/api` links to `~/work/repo/sub`, commands run in `~/api` now follow the
-  `.kata.local.toml` in the real folder or its repository. Kata used to miss
-  that file and could save a new issue in the default daemon's database.
+- Keep using the same daemon when you open a Git repository's folder through a
+  link from outside that repository. If `~/api` links to `~/work/repo/sub`,
+  commands run in `~/api` now follow the `.kata.local.toml` in `sub` or a folder
+  above it in `repo`. Kata used to miss that file and could save a new issue in
+  the default daemon's database.
 
     This holds even when the link sits inside another repository. If
     `~/app/api` links to `~/work/repo/sub`, and `app` and `repo` are separate
     repositories, Kata now follows the `.kata.local.toml` in `repo` and ignores
     the one in `app`. If you relied on the file in `app`, copy its settings to
     `~/work/repo/.kata.local.toml`.
+
+    For a link within one repository, or to a folder outside any Git repository,
+    Kata still searches from the path you typed.
 - Open the same database whichever folder you start the daemon from.
   `[storage].dsn` in `config.toml` now accepts `~/kata.db` for a file in your
   home folder. Kata refuses a relative path such as `kata.db`, which used to

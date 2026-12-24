@@ -351,16 +351,6 @@ To move a database and keep its keys:
    exist, and keep the folder and keys readable only by you.
 6. Start the daemon with `kata daemon start`.
 
-Without `mcp-events.key`,
-[MCP Events](../operations/mcp-events.md#back-up-and-restore-the-key)
-notifications stay off. Without `federation-root.key`, writes to
-[federation hub projects](../operations/federation.md#root-signing-key) that use
-it fail.
-
-Copy the keys only when you move the same database. If you point the link at a
-different database, leave the keys where they are, because each key belongs
-to the database it was created for.
-
 ### SQLite writer waiting
 
 When several clients write through one daemon, local writers wait in a

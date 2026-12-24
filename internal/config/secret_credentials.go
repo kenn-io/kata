@@ -55,7 +55,7 @@ func ResolveSecret(inline, file, env string) (key, source string, err error) {
 }
 
 func readSecretFile(path string) (string, error) {
-	path, err := expandHome(path, "/")
+	path, err := expandHome(path)
 	if err != nil {
 		return "", errors.New("file home directory is unavailable")
 	}
