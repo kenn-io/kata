@@ -54,26 +54,17 @@ func buildBrief(ctx context.Context, client *kataclient.Client, raw []byte, proj
 	for _, comment := range b.Comments {
 		packet.AddComment(comment.UID, comment.Reply, comment.Backlinks)
 	}
-	if err := briefReadingList(&packet, b.Issue.Metadata, project); err != nil {
-		return nil, err
-	}
+	briefReadingList(&packet, b.Issue.Metadata, project)
 	return &packet, nil
 }
 
-func briefReadingList(packet *brief.Context, metadata map[string]jsontext.Value, project string) error {
-	urls, err := brief.Strings("context.urls", metadata["context.urls"])
-	if err != nil {
-		return err
-	}
-	packet.URLs = urls
-	paths, err := brief.Strings("context.paths", metadata["context.paths"])
-	if err != nil {
-		return err
-	}
+func briefReadingList(packet *brief.Context, metadata map[string]jsontext.Value, project string) {
+	paths := packet.LoadReadingList(func(key string) ([]string, error) {
+		return brief.Strings(key, metadata[key])
+	})
 	if len(paths) > 0 {
 		packet.Paths = briefPaths(paths, project)
 	}
-	return nil
 }
 
 func briefPaths(paths []string, project string) []brief.Path {
@@ -149,6 +140,11 @@ func printBrief(w io.Writer, packet *brief.Context, width int) error {
 	}
 	for _, uid := range packet.Findings {
 		if err := cli.WriteAgentKVRow(w, cli.AgentRowField("open_finding", uid)); err != nil {
+			return err
+		}
+	}
+	for _, warning := range packet.Warnings {
+		if err := cli.WriteAgentKVRow(w, cli.AgentRowField("warning", warning)); err != nil {
 			return err
 		}
 	}

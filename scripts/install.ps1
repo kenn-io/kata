@@ -182,7 +182,7 @@ function Install-kata {
           }
       }
 
-        $staged = Join-Path $installDirectory ".kata-install-$([guid]::NewGuid()).exe"
+        $staged = Join-Path $installDirectory ".kata-$([guid]::NewGuid().ToString('N').Substring(0, 8))"
         Copy-Item -LiteralPath $source -Destination $staged
         # Windows can rename a running executable but can't overwrite it.
         $previous = $null

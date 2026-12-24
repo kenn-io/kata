@@ -378,14 +378,19 @@ func printScopedTokenCreated(cmd *cobra.Command, token TokenCLIOut, issue, path 
 		return cli.WriteAgentKVRow(cmd.OutOrStdout(),
 			cli.AgentRowField("id", strconv.FormatInt(token.ID, 10)),
 			cli.AgentRowField("actor", token.Actor),
+			cli.AgentOptionalRowField("access", &token.Access),
 			cli.AgentRowField("issue", issue),
 			cli.AgentRowField("expires_at", token.ExpiresAt.UTC().Format(time.RFC3339)),
 			cli.AgentRowField("token_file", path),
 		)
 	}
+	access := ""
+	if token.Access != "" {
+		access = " access=" + textsafe.Line(token.Access)
+	}
 	_, err := fmt.Fprintf(cmd.OutOrStdout(),
-		"created scoped token id=%d actor=%s issue=%s expires_at=%s token_file=%s\n",
-		token.ID, textsafe.Line(token.Actor), textsafe.Line(issue),
+		"created scoped token id=%d actor=%s%s issue=%s expires_at=%s token_file=%s\n",
+		token.ID, textsafe.Line(token.Actor), access, textsafe.Line(issue),
 		token.ExpiresAt.UTC().Format(time.RFC3339), textsafe.Line(path))
 	return err
 }

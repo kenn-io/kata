@@ -246,6 +246,10 @@ func waitForSupervisedDaemon(
 	var running RunningDaemon
 	var unreachable error
 	err := waitForDaemonStartup(ctx, nil, daemonStartupWait, nil, func(ctx context.Context) (bool, error) {
+		// A pending tick can win after expiry. Preserve the last probe failure.
+		if ctx.Err() != nil {
+			return false, nil
+		}
 		found, err := scan(ctx)
 		if err != nil && !errors.Is(err, ErrLocalDaemonUnreachable) {
 			return false, err
@@ -300,6 +304,12 @@ func waitForSupervisedDaemon(
 			}
 			message = &supervisedWaitError{message: message.Error() + ": " + e.Summary(), cause: errors.Join(message, unreachable)}
 		} else {
+			if timeout, ok := errors.AsType[*profileIdentityTimeout](unreachable); ok && !errors.Is(caller.Err(), context.Canceled) {
+				if advice != "" {
+					advice += ". "
+				}
+				advice += timeout.RecoveryAdvice()
+			}
 			message = fmt.Errorf("%w: %w", message, unreachable)
 		}
 	}

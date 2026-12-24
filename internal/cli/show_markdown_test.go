@@ -194,3 +194,11 @@ func TestConfiguredShowMarkdownRendererSelectsOverride(t *testing.T) {
 	require.True(t, ok)
 	assert.Equal(t, []string{"renderer", "--flag"}, external.Argv)
 }
+
+func TestBuiltinShowMarkdownRendererPreservesPlaceholders(t *testing.T) {
+	rows := NewRowRendererFor(colorprofile.ANSI256)
+	const body = "Run kata show <ref> under /home/<user>/x."
+	got, err := rows.MarkdownRenderer().Render(t.Context(), MarkdownDescription, body, 80)
+	require.NoError(t, err)
+	assert.Contains(t, textsafe.StripANSI(got), body)
+}
