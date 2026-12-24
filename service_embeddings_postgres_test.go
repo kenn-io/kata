@@ -16,11 +16,12 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata"
 	"go.kenn.io/kata/internal/testenv"
+	"go.kenn.io/kata/internal/testenv/pgenv"
 )
 
 func TestServicePostgresEmbeddingSearch(t *testing.T) {
 	ctx := t.Context()
-	dsn, cleanup := testenv.NewPostgresWithPgvectorContainer(t, ctx)
+	dsn, cleanup := pgenv.NewPostgresWithPgvectorContainer(t, ctx)
 	t.Cleanup(cleanup)
 	var providerCalls atomic.Int32
 	var deniedTextCalls atomic.Int32

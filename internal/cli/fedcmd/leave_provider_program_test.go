@@ -1,4 +1,4 @@
-package main
+package fedcmd
 
 import (
 	"os"
@@ -8,9 +8,9 @@ import (
 	"go.kenn.io/kata/pkg/federationprovider"
 )
 
-// The external fixture accepts only the saved request after the daemon has
+// leaveProviderProgram plays an enrollment provider. It accepts only the saved request after the daemon has
 // durably marked its connection as leaving.
-func main() {
+func leaveProviderProgram() {
 	if os.Getenv("KATA_TEST_LEAVE_PROVIDER") != "1" {
 		return
 	}
