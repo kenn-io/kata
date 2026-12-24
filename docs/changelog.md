@@ -114,6 +114,10 @@ All notable changes to kata, grouped by release. Versioned releases start with
   starting the new binary. See
   [schema 71](development/postgres-migrations.md#schema-71-issue-sync-binding-identity)
   and the [PostgreSQL upgrade procedure](operations/postgres.md#upgrade-ceremony).
+- Get the next task when a synced issue with a Kata repeat is closed as done in
+  GitHub, Linear, or another provider. The series used to stop without notice.
+  To resume one that already stopped, see
+  [Resume a stopped series](reference/cli.md#resume-a-stopped-series).
 - Read an issue's brief even when its `context.paths` or `context.urls` isn't a
   list of strings. `kata brief` and the MCP `kata_brief` tool used to fail; they
   now leave out that list and show a warning naming the key. See

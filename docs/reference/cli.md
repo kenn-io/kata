@@ -1948,7 +1948,12 @@ the job. Put the repeating work under the issue with
 
 #### Resume a stopped series
 
-Only closing the latest task as done creates the next one. If you close it with
+Only closing the latest task as done creates the next one. A synced issue counts
+too: when its provider closes it as done, the next sync creates the next task in
+Kata. That task stays only in Kata unless you publish it. A provider close for
+any other reason, such as GitHub's "not planned", stops the series.
+
+If you close the latest task in Kata with
 `--wontfix`, `--duplicate-of`, `--superseded-by`, or `--audit-no-change`, the
 series stops, and the CLI prints a hint on stderr with the missing date and the
 reopen command. JSON output includes the hint in `hints` with code

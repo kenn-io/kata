@@ -119,5 +119,13 @@ func (s *Store) observeIssueStatusTx(ctx context.Context, tx *sql.Tx, p db.Issue
 	if err != nil {
 		return false, nil, err
 	}
-	return true, []db.Event{event}, nil
+	events := []db.Event{event}
+	if reason == "done" {
+		generated, err := s.advanceRecurrenceTx(ctx, tx, issue, actorParams.Actor, event.ID)
+		if err != nil {
+			return false, nil, err
+		}
+		events = append(events, generated...)
+	}
+	return true, events, nil
 }
