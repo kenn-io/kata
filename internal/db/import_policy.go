@@ -125,7 +125,7 @@ func (p ImportBatchParams) PlanImportStatusObservation(current, incoming *IssueS
 		after, date, hasDate := strings.Cut(*incoming.Raw, "#")
 		status, _, _ := strings.Cut(after, "@")
 		rollover := oldDate != "" && date != "" && oldDate != date && status == "0"
-		if p.ManageStatusSeparately {
+		if p.ManageStatusSeparately && !rollover {
 			// A content fetch must not acknowledge a completion the status
 			// pass missed: a later switch to one-way still needs to apply it.
 			raw := before
@@ -133,7 +133,7 @@ func (p ImportBatchParams) PlanImportStatusObservation(current, incoming *IssueS
 				raw += "#" + date
 			}
 			incoming.Raw = &raw
-			return ImportStatusPlan{Save: raw != *current.Raw, Apply: rollover, ClearClose: rollover}, nil
+			return ImportStatusPlan{Save: raw != *current.Raw}, nil
 		}
 		if before == after || rollover {
 			// Learning or forgetting a date doesn't identify a new occurrence.
