@@ -168,7 +168,7 @@ func TestErrorHintsNameCLIFlags(t *testing.T) {
 			ref := newIssue(t)
 			realdaemon.RunCLI(t, env, dir, "--as", "alice", "claim", ref)
 			return []string{"--as", "bob", "claim", ref, "--if-unowned"}
-		}, "choose another issue, or omit --if-unowned only for a deliberate retry"},
+		}, "choose another issue or check kata status <ref>"},
 		{"list empty meta key", func(*testing.T) []string {
 			return []string{"list", "--meta", "=value"}
 		}, "pass --meta key or --meta key=value"},

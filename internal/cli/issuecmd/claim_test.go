@@ -23,21 +23,43 @@ func TestClaim_HelpOmitsWorkAttention(t *testing.T) {
 }
 
 func TestClaim_TTLValidation(t *testing.T) {
+	clitest.SetupKataEnv(t)
+	const bounds = "between 1m and 24h, such as 5m"
 	for _, tc := range []struct {
 		value string
+		kind  string
+		exit  int
 		want  string
 	}{
-		{value: "59s", want: "between 1m and 24h"},
-		{value: "24h1s", want: "between 1m and 24h"},
-		{value: "90.5s", want: "whole number of seconds"},
-		{value: "120", want: "missing unit"},
+		{"5s", "validation", cli.ExitValidation, bounds},
+		{"59s", "validation", cli.ExitValidation, bounds},
+		{"0s", "validation", cli.ExitValidation, bounds},
+		{"0", "validation", cli.ExitValidation, bounds},
+		{"-1m", "validation", cli.ExitValidation, bounds},
+		{"24h1s", "validation", cli.ExitValidation, bounds},
+		{"61.5s", "validation", cli.ExitValidation, "whole number of seconds"},
+		{"5", "usage", cli.ExitUsage, `invalid duration "5": use a duration ` + bounds},
+		{"banana", "usage", cli.ExitUsage, `invalid duration "banana": use a duration ` + bounds},
 	} {
-		t.Run(tc.value, func(t *testing.T) {
-			_, _, err := clitest.ExecuteRootCapture(t, t.Context(),
-				"claim", "abcd", "--ttl", tc.value)
-			require.Error(t, err)
-			assert.Contains(t, err.Error(), tc.want)
-		})
+		for _, mode := range []string{"--agent", "--json"} {
+			t.Run(tc.value+"/"+mode, func(t *testing.T) {
+				_, stderr, err := clitest.ExecuteRootCapture(t, t.Context(),
+					"claim", "abcd", "--ttl", tc.value, mode)
+				require.Error(t, err)
+				assert.Equal(t, tc.exit, cli.ExitCodeForErr(err, cli.RunEEntered))
+
+				message := stderr
+				if mode == "--json" {
+					got := clitest.ParseErrorEnvelope(t, []byte(stderr))
+					assert.Equal(t, tc.kind, got.Error.Kind)
+					assert.Equal(t, tc.exit, got.Error.ExitCode)
+					message = got.Error.Message
+				} else {
+					assert.Truef(t, strings.HasPrefix(stderr, "ERR claim "+tc.kind+":"), "got %q", stderr)
+				}
+				assert.Contains(t, message, tc.want)
+			})
+		}
 	}
 }
 

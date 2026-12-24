@@ -177,7 +177,7 @@ endif
 # a faster engine. Each fastgcl release supports exactly one golangci-lint
 # version, so update both together. The directory also holds the per-package
 # results that lint and nilaway reuse.
-FASTGCL_VERSION := v0.0.3
+FASTGCL_VERSION := v0.0.4
 GOLANGCI_LINT_DIR := $(CURDIR)/.cache/golangci-lint
 CUSTOM_GCL := $(GOLANGCI_LINT_DIR)/custom-gcl-$(FASTGCL_VERSION)
 
@@ -200,7 +200,9 @@ lint: $(CUSTOM_GCL) lint-workflow-retries
 	if [ -z "$$packages" ]; then base=$$(git merge-base origin/main HEAD); packages=$$(LINT_GOOS="$(LINT_GOOS)" scripts/lint-packages.sh "$$base"); fi; \
 	if [ -z "$$packages" ]; then echo 'No changed Go packages to lint.'; exit 0; fi; \
 	echo "Linting:" $$packages; \
-	GOMEMLIMIT="$${GOMEMLIMIT:-5GiB}" GOLANGCI_LINT_CACHE="$(GOLANGCI_LINT_DIR)" "$(CUSTOM_GCL)" $(LINT_RUN) --config .golangci.yml $(LINT_NEW_FLAGS) $$packages
+	export GOMEMLIMIT="$${GOMEMLIMIT:-5GiB}" GOLANGCI_LINT_CACHE="$(GOLANGCI_LINT_DIR)"; \
+	"$(CUSTOM_GCL)" run --config .golangci.size.yml $$packages; \
+	"$(CUSTOM_GCL)" $(LINT_RUN) --config .golangci.yml $(LINT_NEW_FLAGS) $$packages
 
 vet:
 	go vet ./...

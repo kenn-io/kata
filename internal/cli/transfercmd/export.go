@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -49,6 +50,9 @@ Export refuses --daemon, workspace profiles, and remote daemon targets.`,
 			if cmd.Flags().Changed("project-id") && projectID <= 0 {
 				return exportProjectIDNotFound(projectID)
 			}
+			if cmd.Flags().Changed("project") && strings.TrimSpace(cli.Flags.Project) == "" {
+				return &cli.Error{Message: "--project must not be empty (omit the flag to export every project)", Kind: cli.KindValidation, ExitCode: cli.ExitValidation}
+			}
 			if !allowRunningDaemon {
 				if err := refuseRunningDaemon(ctx, profileHome); err != nil {
 					return err
@@ -71,6 +75,25 @@ Export refuses --daemon, workspace profiles, and remote daemon targets.`,
 				return err
 			}
 			defer func() { _ = d.Close() }()
+			if backend, _ := storeopen.BackendForDSN(dbPath); backend == storeopen.BackendSQLite {
+				sourcePath, err := filepath.EvalSymlinks(d.Path())
+				if err != nil {
+					return fmt.Errorf("resolve source database: %w", err)
+				}
+				target, err := os.Stat(output)
+				if err != nil && !errors.Is(err, os.ErrNotExist) {
+					return fmt.Errorf("inspect export output: %w", err)
+				}
+				for _, path := range sqliteFileSetPaths(sourcePath) {
+					source, err := os.Stat(path)
+					if err != nil && !errors.Is(err, os.ErrNotExist) {
+						return fmt.Errorf("inspect source database: %w", err)
+					}
+					if os.SameFile(source, target) {
+						return &cli.Error{Message: fmt.Sprintf("--output %s is the source database; choose another path", output), Kind: cli.KindValidation, ExitCode: cli.ExitValidation}
+					}
+				}
+			}
 			projectID, err = resolveExportProject(ctx, d, projectID)
 			if err != nil {
 				return err

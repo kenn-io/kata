@@ -66,7 +66,7 @@ func Validate(registry map[string]Entry, key string, raw jsontext.Value) error {
 	case TypeTimezoneIANA:
 		return validateTimezoneIANA(raw)
 	case TypeSchedule:
-		return validateSchedule(raw)
+		return validateSchedule(key, raw)
 	case TypeAttention:
 		return validateAttention(raw)
 	case TypePRState:
@@ -98,12 +98,12 @@ func validateEnum(raw jsontext.Value, message string, allowed ...string) error {
 	return nil
 }
 
-func validateSchedule(raw jsontext.Value) error {
+func validateSchedule(key string, raw jsontext.Value) error {
 	var s string
 	if err := json.Unmarshal(raw, &s); err != nil {
 		return fmt.Errorf("%w: schedule must be a JSON string: %v", ErrInvalidValue, err)
 	}
-	if _, _, _, err := classifyScheduledOn(s); err != nil {
+	if _, _, _, err := classifyScheduledOn(key, s); err != nil {
 		return fmt.Errorf("%w: %v", ErrInvalidValue, err)
 	}
 	return nil

@@ -122,6 +122,22 @@ func discoverLocalProfileWithVerifier(
 	return resolved, false, unreachable
 }
 
+type profileIdentityTimeout struct{ profile string }
+
+func (e *profileIdentityTimeout) Error() string {
+	return e.Summary()
+}
+
+func (e *profileIdentityTimeout) Unwrap() error { return ErrLocalDaemonUnreachable }
+
+func (e *profileIdentityTimeout) Summary() string {
+	return "local profile identity check timed out"
+}
+
+func (e *profileIdentityTimeout) RecoveryAdvice() string {
+	return "To inspect the selected profile, " + profileCommandAdvice(e.profile, "diagnose")
+}
+
 func verifyLocalProfileInstance(ctx context.Context, resolved ResolvedDaemon) error {
 	timeout, _ := ParseHTTPTimeout(os.Getenv(HTTPTimeoutEnvVar), DefaultHTTPTimeout)
 	hc, err := NewHTTPClientForResolved(ctx, resolved, Opts{Timeout: timeout})
@@ -134,6 +150,9 @@ func verifyLocalProfileInstance(ctx context.Context, resolved ResolvedDaemon) er
 	}
 	resp, err := apiClient.InstanceWithResponse(ctx)
 	if resp == nil {
+		if errors.Is(err, context.DeadlineExceeded) {
+			return &profileIdentityTimeout{profile: resolved.Name}
+		}
 		return fmt.Errorf("local profile instance is unavailable: %w", ErrLocalDaemonUnreachable)
 	}
 	if resp.StatusCode != 200 {

@@ -246,6 +246,10 @@ func waitForSupervisedDaemon(
 	var running RunningDaemon
 	var unreachable error
 	err := waitForDaemonStartup(ctx, nil, daemonStartupWait, nil, func(ctx context.Context) (bool, error) {
+		// A pending tick can win after expiry. Preserve the last probe failure.
+		if ctx.Err() != nil {
+			return false, nil
+		}
 		found, err := scan(ctx)
 		if err != nil && !errors.Is(err, ErrLocalDaemonUnreachable) {
 			return false, err
@@ -300,6 +304,12 @@ func waitForSupervisedDaemon(
 			}
 			message = &supervisedWaitError{message: message.Error() + ": " + e.Summary(), cause: errors.Join(message, unreachable)}
 		} else {
+			if timeout, ok := errors.AsType[*profileIdentityTimeout](unreachable); ok && !errors.Is(caller.Err(), context.Canceled) {
+				if advice != "" {
+					advice += ". "
+				}
+				advice += timeout.RecoveryAdvice()
+			}
 			message = fmt.Errorf("%w: %w", message, unreachable)
 		}
 	}
@@ -341,12 +351,17 @@ func restartLocalDaemon(ctx context.Context, ns *daemonruntime.Namespace, previo
 	return runningDaemonForLive(liveDaemon{Record: record, BaseURL: baseURL}), nil
 }
 
+// StoppedSocketAdvice explains how to start a stopped systemd-managed home. It
+// names the service as well as the socket so the daemon is discovered without
+// KATA_SERVER, which would override a selected profile.
+const StoppedSocketAdvice = "systemd starts this home's daemon; start its socket and service units, for example `systemctl --user start kata-managed.socket kata-managed.service`"
+
 func stoppedActivatedHomeError(ctx context.Context, home string) error {
 	mode, err := config.ReadSocketActivationForHome(ctx, home)
 	if err != nil || mode == "" {
 		return err
 	}
-	return fmt.Errorf("%w; socket_activation=%q and no daemon is running: only its activation socket can start it; select that socket with KATA_SERVER=unix:///path/to/api.sock", ErrDaemonManagedExternally, mode)
+	return fmt.Errorf("%w; socket_activation=%q and no daemon is running: %s", ErrDaemonManagedExternally, mode, StoppedSocketAdvice)
 }
 
 func requireUnmanagedEnsureHome(ctx context.Context, record kitdaemon.RuntimeRecord) error {

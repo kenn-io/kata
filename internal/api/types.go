@@ -743,7 +743,7 @@ type ListAllIssuesResponse struct {
 	}
 }
 
-// IssueRef is the compact issue identity used for parent context. UID is
+// IssueRef is the compact issue identity used for relationship context. UID is
 // canonical; ShortID and QualifiedID are display projections rendered at the
 // API boundary.
 type IssueRef struct {
@@ -1008,6 +1008,11 @@ type LinkChanges struct {
 	RelatedRemoved   []LinkPeer `json:"related_removed,omitempty"`
 }
 
+// BlockingCycle describes a loop of open issues through a newly added link.
+type BlockingCycle struct {
+	Path []IssueRef `json:"path" doc:"The first issue blocks the second via the added link. Each issue blocks the next, and the last blocks the first."`
+}
+
 // EditIssueResponse extends MutationResponse with a Changes block describing
 // link mutations actually applied. Field-only edits leave Changes empty.
 //
@@ -1021,11 +1026,12 @@ type LinkChanges struct {
 type EditIssueResponse struct {
 	ProjectNameHeader
 	Body struct {
-		Issue   db.Issue     `json:"issue"`
-		Event   *db.Event    `json:"event"`
-		Events  []db.Event   `json:"events,omitempty"`
-		Changed bool         `json:"changed"`
-		Changes *LinkChanges `json:"changes,omitzero"`
+		Issue          db.Issue        `json:"issue"`
+		Event          *db.Event       `json:"event"`
+		Events         []db.Event      `json:"events,omitempty"`
+		Changed        bool            `json:"changed"`
+		Changes        *LinkChanges    `json:"changes,omitzero"`
+		BlockingCycles []BlockingCycle `json:"blocking_cycles,omitempty" doc:"Distinct cycles of open issues visible after commit, with at most one path per added blocking link."`
 	}
 }
 

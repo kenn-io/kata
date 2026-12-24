@@ -141,7 +141,7 @@ KATA_INBOX_USER inbox address (actor or actor/teammate); KATA_SERVER remote
 daemon URL; KATA_HOME local daemon state; KATA_AUTH_TOKEN daemon bearer token.`
 
 // Cobra v1.10.2 default usage template, with compact inherited flags.
-const kataUsageTemplate = `Usage:{{if .Runnable}}
+const kataUsageTemplate = `Usage:{{if and .Runnable (not .Annotations.kataHelpOnly)}}
   {{.UseLine}}{{end}}{{if .HasAvailableSubCommands}}
   {{.CommandPath}} [command]{{end}}{{if gt (len .Aliases) 0}}
 
