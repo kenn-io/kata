@@ -196,6 +196,9 @@ func (s *Store) insertRemoteEventTx(
 		}
 	}
 	var existingHash string
+	if err := db.ReplaceRetainedClose(ctx, tx, remote); err != nil {
+		return false, mapSQLError(err, nil)
+	}
 	err = tx.QueryRowContext(ctx, `SELECT content_hash FROM events WHERE uid=$1 FOR UPDATE`,
 		remote.EventUID).Scan(&existingHash)
 	if err == nil {

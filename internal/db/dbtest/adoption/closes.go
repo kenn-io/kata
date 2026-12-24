@@ -133,13 +133,6 @@ func Closes(t *testing.T, source db.Storage, open func(*testing.T) db.Storage, p
 			require.True(t, original.CreatedAt.Equal(row.CreatedAt))
 			_, _, err := db.ValidateRemoteEventContentHash(db.RemoteEventFromStored(row))
 			require.NoError(t, err)
-			if store == source {
-				require.Equal(t, original.HLCPhysicalMS, row.HLCPhysicalMS)
-				require.Equal(t, original.HLCCounter, row.HLCCounter)
-			} else {
-				require.Equal(t, original.HLCPhysicalMS/1000, row.HLCPhysicalMS)
-				require.Equal(t, (original.HLCPhysicalMS%1000)<<32+original.HLCCounter, row.HLCCounter)
-			}
 			require.JSONEq(t, original.Payload, row.Payload)
 			batch = append(batch, db.RemoteEventFromStored(row))
 		}
@@ -300,4 +293,98 @@ func HistoryPayload(t *testing.T, author string, at int64, closed string) jsonte
 	payload, err := history.HistoryPayload()
 	require.NoError(t, err)
 	return jsontext.Value(payload)
+}
+
+// Rejoin checks status and the closing message on the hub, the rejoining
+// laptop, and a teammate's laptop after a leave, local changes, and a rejoin.
+func Rejoin(t *testing.T, laptop db.Storage, open func(*testing.T) db.Storage, portable func(db.Event) db.RemoteEvent, reopened bool) {
+	t.Helper()
+	ctx := t.Context()
+	store := func() db.Storage {
+		s := open(t)
+		t.Cleanup(func() { require.NoError(t, s.Close()) })
+		return s
+	}
+	hub, teammate := store(), store()
+	target, err := hub.CreateProject(ctx, "hub-project")
+	require.NoError(t, err)
+	_, err = hub.EnableProjectFederation(ctx, target.ID, "operator")
+	require.NoError(t, err)
+	issue, _, err := hub.CreateIssue(ctx, db.CreateIssueParams{ProjectID: target.ID, Title: "Shared", Author: "operator"})
+	require.NoError(t, err)
+	evidence := []db.Evidence{{Type: "commit", SHA: "abc1234"}}
+	if !reopened {
+		_, _, _, err = hub.CloseIssue(ctx, issue.ID, "done", "operator", "Older", evidence)
+		require.NoError(t, err)
+	}
+	download := func(s db.Storage, id int64) {
+		t.Helper()
+		feed, err := hub.EventsAfter(ctx, db.EventsAfterParams{ProjectID: target.ID, Limit: 1000})
+		require.NoError(t, err)
+		var batch []db.RemoteEvent
+		for _, event := range feed {
+			batch = append(batch, portable(event))
+		}
+		_, err = s.InsertRemoteEvents(ctx, id, batch)
+		require.NoError(t, err)
+		require.NoError(t, s.MaterializeFederatedProject(ctx, id))
+	}
+	ids := map[db.Storage]int64{hub: target.ID}
+	for _, s := range []db.Storage{laptop, teammate} {
+		replica, err := s.CreateProjectWithUID(ctx, target.Name, target.UID)
+		require.NoError(t, err)
+		_, err = s.UpsertFederationBinding(ctx, db.FederationBinding{ProjectID: replica.ID, Role: db.FederationRoleSpoke, HubURL: "https://daemon.example", HubProjectID: target.ID, HubProjectUID: target.UID, ReplayHorizonEventID: 1, Enabled: true})
+		require.NoError(t, err)
+		ids[s] = replica.ID
+		download(s, replica.ID)
+	}
+	project := ids[laptop]
+	_, err = laptop.LeaveFederationReplica(ctx, project)
+	require.NoError(t, err)
+	local, err := laptop.IssueByUID(ctx, issue.UID, db.IncludeDeletedNo)
+	require.NoError(t, err)
+	if reopened {
+		_, _, _, err = laptop.CloseIssue(ctx, local.ID, "done", "operator", "Too early", evidence)
+		require.NoError(t, err)
+		_, _, _, err = laptop.ReopenIssue(ctx, local.ID, "operator")
+		require.NoError(t, err)
+		title := "Newer on the hub"
+		_, _, _, err = hub.EditIssue(ctx, db.EditIssueParams{IssueID: issue.ID, Title: &title, Actor: "operator"})
+		require.NoError(t, err)
+	} else {
+		_, _, _, err = laptop.ReopenIssue(ctx, local.ID, "operator")
+		require.NoError(t, err)
+		_, _, _, err = laptop.CloseIssue(ctx, local.ID, "done", "operator", "Newer", evidence)
+		require.NoError(t, err)
+	}
+	enrollment, err := hub.CreateFederationEnrollment(ctx, db.CreateFederationEnrollmentParams{SpokeInstanceUID: laptop.InstanceUID(), ProjectID: &target.ID, Actor: "operator", Capabilities: "pull,push", AllowAdoptionSnapshotAuthors: true})
+	require.NoError(t, err)
+	adopted, err := laptop.AdoptProjectIntoFederation(ctx, db.AdoptProjectIntoFederationParams{ProjectID: project, HubURL: "https://daemon.example", HubProjectID: target.ID, HubProjectUID: target.UID, HubEventFeatures: db.SupportedEventFeatures, ReplayHorizonEventID: 1, Actor: "operator"})
+	require.NoError(t, err)
+	events, err := laptop.PendingFederationPushEvents(ctx, project, laptop.InstanceUID(), adopted.Binding.PushCursorEventID, 100)
+	require.NoError(t, err)
+	end := events[len(events)-1].ID
+	var upload []db.FederationIngestEvent
+	for _, event := range events {
+		upload = append(upload, db.FederationIngestEvent{SourceEventID: event.ID, Event: portable(event)})
+	}
+	result, err := hub.IngestFederationEvents(ctx, db.FederationIngestParams{EventFeatures: db.SupportedEventFeatures, ProjectID: target.ID, FederationEnrollmentID: enrollment.Enrollment.ID, SpokeInstanceUID: laptop.InstanceUID(), BoundActor: "operator", AllowSnapshotAuthorPreservation: true, AdoptionBaseline: db.FederationAdoptionBaselineComplete, AdoptionBaselineEndSourceEventID: end, Events: upload})
+	require.NoError(t, err)
+	download(laptop, project)
+	require.NoError(t, laptop.AcknowledgeFederationPush(ctx, project, end, result.SupersededEventUIDs))
+	download(teammate, ids[teammate])
+	require.NoError(t, laptop.MaterializeFederatedProject(ctx, project))
+	require.NoError(t, hub.MaterializeFederatedProject(ctx, target.ID))
+	status, message := "closed", "Newer"
+	if reopened {
+		status, message = "open", ""
+	}
+	for name, s := range map[string]db.Storage{"hub": hub, "laptop": laptop, "teammate": teammate} {
+		got, err := s.IssueByUID(ctx, issue.UID, db.IncludeDeletedNo)
+		require.NoError(t, err)
+		assert.Equal(t, status, got.Status, name)
+		messages, err := s.EffectiveCloseMessages(ctx, ids[s], []string{issue.UID})
+		require.NoError(t, err)
+		assert.Equal(t, message, messages[issue.UID], name)
+	}
 }

@@ -32,6 +32,19 @@ const AdoptionRetainedEventIDsSQL = `SELECT id FROM events WHERE project_id=$1 A
 // DeleteAdoptionEventsSQL retains original closes even if the spoke leaves before uploading.
 const DeleteAdoptionEventsSQL = `DELETE FROM events WHERE project_id=$1 AND type NOT IN ('issue.closed','close.throttled')`
 
+// MarkAdoptionClosesSQL turns retained closes into history, as on the hub.
+var MarkAdoptionClosesSQL = fmt.Sprintf(`UPDATE events SET hlc_physical_ms=hlc_physical_ms/1000 WHERE project_id=$1 AND `+adoptionCloseSQL+` AND hlc_physical_ms>=%d`, int64(ImportedCloseClockLimit))
+
+// ReplaceRetainedClose drops the retained copy of a close the hub sends as a
+// live event, which then decides status again.
+func ReplaceRetainedClose(ctx context.Context, tx Transaction, event RemoteEvent) error {
+	if event.Type != "issue.closed" || IsImportedClose(event.Type, event.HLCPhysicalMS) {
+		return nil
+	}
+	_, err := tx.ExecContext(ctx, `DELETE FROM events WHERE uid=$1 AND type='issue.closed' AND hlc_physical_ms>=$2 AND hlc_physical_ms<$3`, event.EventUID, importedCloseClockFloor, ImportedCloseClockLimit)
+	return err
+}
+
 // AdoptionCloseFeatures reports the hub feature needed to preserve existing closes.
 func AdoptionCloseFeatures(ctx context.Context, tx Transaction, projectID int64) (string, error) {
 	var found bool
@@ -82,11 +95,14 @@ func AdoptionCloses(ctx context.Context, tx projectStreamResetQuery, projectID i
 
 // ImportedCloseClockLimit separates imported clocks in seconds from local clocks in milliseconds.
 // Keep the timestamp in seconds on subsequent adoptions too.
-const ImportedCloseClockLimit = 10_000_000_000
+const (
+	importedCloseClockFloor = 1_000_000_000
+	ImportedCloseClockLimit = 10_000_000_000
+)
 
 // IsImportedClose identifies historical closes by their clock units.
 func IsImportedClose(kind string, physicalMS int64) bool {
-	return kind == "issue.closed" && physicalMS < ImportedCloseClockLimit
+	return kind == "issue.closed" && physicalMS >= importedCloseClockFloor && physicalMS < ImportedCloseClockLimit
 }
 
 // HistoryPayload encodes the original close inside an adoption snapshot.
@@ -147,8 +163,6 @@ func AdoptionCloseEvent(item RemoteEvent) (RemoteEvent, error) {
 		return RemoteEvent{}, fmt.Errorf("%w: invalid adoption close %s", ErrFederationIngestValidation, item.EventUID)
 	}
 	if c.PhysicalMS >= ImportedCloseClockLimit {
-		// Keep milliseconds above the original 32-bit counter.
-		c.Counter += (c.PhysicalMS % 1000) << 32
 		c.PhysicalMS /= 1000
 	}
 	item.Type, item.EventUID, item.Actor, item.CreatedAt = "issue.closed", c.UID, c.Author, c.CreatedAt

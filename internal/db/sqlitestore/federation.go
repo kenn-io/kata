@@ -896,6 +896,9 @@ func (d *Store) insertRemoteEventTx(
 			return false, err
 		}
 	}
+	if err := db.ReplaceRetainedClose(ctx, tx, ev); err != nil {
+		return false, err
+	}
 	var existingHash string
 	err = tx.QueryRowContext(ctx,
 		`SELECT content_hash FROM events WHERE uid = ?`, ev.EventUID).Scan(&existingHash)
@@ -3826,17 +3829,6 @@ func (d *Store) adoptProjectIntoFederation(
 		if err := bumpProjectAccess(ctx, tx); err != nil {
 			return db.AdoptProjectIntoFederationResult{}, fmt.Errorf("advance project access revision after federation adoption: %w", err)
 		}
-		rows, err := tx.QueryContext(ctx, db.AdoptionRetainedEventIDsSQL, project.ID)
-		if err != nil {
-			return db.AdoptProjectIntoFederationResult{}, err
-		}
-		retained, err := collectEventIDs(rows)
-		if err != nil {
-			return db.AdoptProjectIntoFederationResult{}, err
-		}
-		if err := recomputeEventContentHashesTx(ctx, tx, retained); err != nil {
-			return db.AdoptProjectIntoFederationResult{}, err
-		}
 		project.UID = p.HubProjectUID
 	}
 	if err := clearProjectClaimStateTx(ctx, tx, project.ID); err != nil {
@@ -3849,6 +3841,20 @@ func (d *Store) adoptProjectIntoFederation(
 	baselineCreatedAt := time.Now().UTC().Format(sqliteTimeFormat)
 	history, err := db.AdoptionCloses(ctx, tx, project.ID, p.HubEventFeatures)
 	if err != nil {
+		return db.AdoptProjectIntoFederationResult{}, err
+	}
+	if _, err := tx.ExecContext(ctx, db.MarkAdoptionClosesSQL, project.ID); err != nil {
+		return db.AdoptProjectIntoFederationResult{}, err
+	}
+	rows, err := tx.QueryContext(ctx, db.AdoptionRetainedEventIDsSQL, project.ID)
+	if err != nil {
+		return db.AdoptProjectIntoFederationResult{}, err
+	}
+	retained, err := collectEventIDs(rows)
+	if err != nil {
+		return db.AdoptProjectIntoFederationResult{}, err
+	}
+	if err := recomputeEventContentHashesTx(ctx, tx, retained); err != nil {
 		return db.AdoptProjectIntoFederationResult{}, err
 	}
 	snapshotPayloads := make([]string, len(issues))

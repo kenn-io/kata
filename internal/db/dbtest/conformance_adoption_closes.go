@@ -26,3 +26,10 @@ func checkAdoptionMovedClose(t *testing.T, source db.Storage, backend Backend) e
 func checkAdoptionSyncedClose(t *testing.T, source db.Storage, backend Backend) error {
 	return adoption.SyncedClose(t, source, backend.pushAdoption, portableNativeEvent)
 }
+
+func checkAdoptionRejoin(reopened bool) func(*testing.T, db.Storage, Backend) error {
+	return func(t *testing.T, source db.Storage, backend Backend) error {
+		adoption.Rejoin(t, source, backend.Open, portableNativeEvent, reopened)
+		return nil
+	}
+}

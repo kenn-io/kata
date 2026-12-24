@@ -140,17 +140,6 @@ func (s *Store) AdoptProjectIntoFederation(
 			if err := bumpProjectAccess(ctx, tx); err != nil {
 				return fmt.Errorf("advance project access revision after federation adoption: %w", mapSQLError(err, nil))
 			}
-			rows, err := tx.QueryContext(ctx, db.AdoptionRetainedEventIDsSQL, project.ID)
-			if err != nil {
-				return err
-			}
-			retained, err := collectEventIDs(rows)
-			if err != nil {
-				return err
-			}
-			if err := recomputeEventContentHashesTx(ctx, tx, retained); err != nil {
-				return err
-			}
 			project.UID = params.HubProjectUID
 		}
 		if err := clearProjectClaimStateTx(ctx, tx, project.ID); err != nil {
@@ -158,6 +147,20 @@ func (s *Store) AdoptProjectIntoFederation(
 		}
 		history, err := db.AdoptionCloses(ctx, tx, project.ID, params.HubEventFeatures)
 		if err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, db.MarkAdoptionClosesSQL, project.ID); err != nil {
+			return err
+		}
+		rows, err := tx.QueryContext(ctx, db.AdoptionRetainedEventIDsSQL, project.ID)
+		if err != nil {
+			return err
+		}
+		retained, err := collectEventIDs(rows)
+		if err != nil {
+			return err
+		}
+		if err := recomputeEventContentHashesTx(ctx, tx, retained); err != nil {
 			return err
 		}
 		snapshotPayloads := make([]string, len(issues))
