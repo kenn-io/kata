@@ -372,7 +372,7 @@ func (d *Store) searchFTS(ctx context.Context, r searchFTSReq) ([]db.SearchCandi
  FROM page AS candidates
  JOIN issues i ON i.id = candidates.doc_key`+db.SearchCommentJoin+`
  JOIN projects p ON p.id = i.project_id
- ORDER BY %s`, pageOrder, order)
+ ORDER BY %s`, pageOrder, creationKeySQL("c"), order)
 	args = append(args, limit)
 
 	out, err := searchCandidates(ctx, searchQ, query, args...)

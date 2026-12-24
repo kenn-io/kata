@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"strconv"
 	"strings"
 
 	"go.kenn.io/kata/internal/searchexcerpt"
@@ -14,7 +15,7 @@ const SearchCommentJoin = `
  LEFT JOIN comments matched ON matched.id = (
   SELECT c.id FROM hits h JOIN comments c ON c.id = h.comment_id
   WHERE h.issue_id = candidates.doc_key
-  ORDER BY c.created_at DESC, c.id DESC LIMIT 1
+  ORDER BY %s DESC, c.id DESC LIMIT 1
  )`
 
 // ReadSearchComments reads only the selected page. A peer can lengthen a handle
@@ -27,7 +28,7 @@ func ReadSearchComments(ctx context.Context, q SpokeNameReader, p SearchFTSParam
 	bind := func(v any) string { args = append(args, v); return fmt.Sprintf("$%d", len(args)) }
 	for _, hit := range hits {
 		if m := hit.MatchedComment; m != nil {
-			ids = append(ids, bind(m.ID))
+			ids = append(ids, strconv.FormatInt(m.ID, 10))
 			issueUIDs[m.ID] = hit.Issue.UID
 			*m = SearchCommentMatch{ID: m.ID, Body: m.Body}
 			matches[m.ID] = m

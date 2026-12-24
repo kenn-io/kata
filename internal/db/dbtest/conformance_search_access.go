@@ -100,6 +100,16 @@ func CheckSearchCommentPage(t *testing.T, store db.Storage) {
 	hits, err := store.SearchFTS(ctx, p)
 	require.NoError(t, err)
 	require.Len(t, hits, 21)
+	t.Run("page beyond bind limit", func(t *testing.T) {
+		page := make([]db.SearchCandidate, 1<<16)
+		for i := range page {
+			page[i].MatchedComment = &db.SearchCommentMatch{ID: -int64(i + 1)}
+		}
+		page[0] = hits[0]
+		page[0].MatchedComment = &db.SearchCommentMatch{ID: visible.ID, Body: visible.Body}
+		require.NoError(t, store.SearchComments(ctx, p, page))
+		require.Equal(t, visible.UID, page[0].MatchedComment.UID)
+	})
 	var statements sqlcount.Counter
 	require.NoError(t, store.SearchComments(statements.Context(ctx), p, hits[:20]))
 	require.EqualValues(t, 1, statements.Count())
@@ -120,7 +130,7 @@ func CheckSearchCommentPage(t *testing.T, store db.Storage) {
 	require.NoError(t, err)
 	_, err = store.(interface {
 		ExecContext(context.Context, string, ...any) (sql.Result, error)
-	}).ExecContext(ctx, "UPDATE comments SET created_at='2001-01-01T00:00:00Z' WHERE id=$1", older.ID)
+	}).ExecContext(ctx, "UPDATE comments SET created_at=CASE WHEN id=$1 THEN '2001-01-01T00:00:00Z' ELSE '2001-01-01T00:00:00.500000000Z' END WHERE id IN ($1,$2)", older.ID, newest.ID)
 	require.NoError(t, err)
 	hits, err = store.SearchFTS(ctx, p)
 	require.NoError(t, err)

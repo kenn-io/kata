@@ -181,7 +181,7 @@ SELECT `+issueColumns+`,
  FROM page AS candidates
  JOIN issues i ON i.id = candidates.doc_key`+db.SearchCommentJoin+`
  JOIN projects p ON p.id = i.project_id
- ORDER BY %s`, termQuery, phraseTerms, rowFilter.String(), historyHits, minimum, pageOrder, bind(limit), order)
+ ORDER BY %s`, termQuery, phraseTerms, rowFilter.String(), historyHits, minimum, pageOrder, bind(limit), instantKeySQL("c", "created_at"), order)
 	rows, err := s.QueryContext(ctx, query, predicateArgs...)
 	if err != nil {
 		return nil, fmt.Errorf("search fts: %w", mapSQLError(err, nil))
