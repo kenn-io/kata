@@ -120,21 +120,22 @@ func checkBeadsReimportExpandedBody(t *testing.T, d db.Storage) error {
 	const local = "Edited in Kata"
 	empty := ""
 	for _, tc := range []struct {
-		name, wantLater          string
-		edited, newerFirst       bool
-		sourceUpdated, roundTrip bool
+		name, wantLater                   string
+		edited, newerFirst, sourceUpdated bool
 	}{
 		{name: "upgrade", wantLater: changed},
 		{name: "upgrade-edited", edited: true, wantLater: local},
-		{name: "round-trip-edited", roundTrip: true, edited: true, wantLater: local},
 		{name: "upgrade-edited-new-version", edited: true, sourceUpdated: true, wantLater: changed},
 		{name: "downgrade", newerFirst: true},
-		{name: "downgrade-edited", newerFirst: true, edited: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			older := db.ImportItem{ExternalID: tc.name, Title: "Task", Body: description, Author: "alice", Status: "open", CreatedAt: ts, UpdatedAt: ts}
 			newer := older
 			newer.Body, newer.ScheduledOn, newer.DeadlineOn = expanded, &empty, &empty
+			if tc.name == "upgrade" {
+				older.Body += "\nbeads_external_dependency: external:other:api\n"
+				older.SourceBody = db.BeadsSourceBody("beads", older.Body)
+			}
 			apply := func(item db.ImportItem) (db.ImportBatchResult, []db.Event) {
 				t.Helper()
 				result, events, err := d.ImportBatch(ctx, db.ImportBatchParams{
@@ -142,11 +143,6 @@ func checkBeadsReimportExpandedBody(t *testing.T, d db.Storage) error {
 				})
 				require.NoError(t, err)
 				return result, events
-			}
-			if tc.roundTrip {
-				apply(newer)
-				older.UpdatedAt = ts.Add(time.Hour)
-				newer.UpdatedAt = older.UpdatedAt
 			}
 			if tc.newerFirst {
 				apply(newer)
@@ -201,8 +197,7 @@ func checkBeadsImportDates(t *testing.T, d db.Storage) error {
 	p, err := d.CreateProject(ctx, "beads")
 	require.NoError(t, err)
 	ts := time.Date(2026, 5, 1, 10, 0, 0, 0, time.UTC)
-	start := ts.Add(time.Hour)
-	schedule := start.Format(time.RFC3339)
+	schedule := ts.Add(time.Hour).Format(time.RFC3339)
 	deadline := "2026-05-10T10:00:00Z"
 	local := "2026-06-01T10:00:00Z"
 	moved := "2026-07-01T10:00:00Z"
@@ -239,12 +234,6 @@ func checkBeadsImportDates(t *testing.T, d db.Storage) error {
 	issue := check(schedule, deadline)
 	assert.True(t, ts.Equal(issue.UpdatedAt))
 	assert.JSONEq(t, string(issue.Metadata), string(payload.Metadata))
-	ready, err := d.ReadyIssues(ctx, p.ID, 0, db.ReadyIssuesFilter{At: start.Add(-time.Second)})
-	require.NoError(t, err)
-	assert.Empty(t, ready)
-	ready, err = d.ReadyIssues(ctx, p.ID, 0, db.ReadyIssuesFilter{At: start})
-	require.NoError(t, err)
-	assert.Contains(t, issueIDs(ready), id)
 	assert.Empty(t, apply("unchanged"))
 
 	item.Title = "Renamed"

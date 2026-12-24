@@ -685,6 +685,7 @@ func checkImportValidationAndWriteGate(ctx context.Context, t *testing.T, store 
 	for _, item := range []db.ImportItem{
 		{ExternalID: "invalid-title", Title: "before\x00after", Author: "alice", Status: "open", CreatedAt: at, UpdatedAt: at},
 		{ExternalID: "invalid-body", Title: "Task", Body: "before\x00after", Author: "alice", Status: "open", CreatedAt: at, UpdatedAt: at},
+		{ExternalID: "invalid-date", Title: "Task", DeadlineOn: new("tomorrow"), Author: "alice", Status: "open", CreatedAt: at, UpdatedAt: at},
 	} {
 		_, _, err = store.ImportBatch(ctx, db.ImportBatchParams{ProjectID: project.ID, Source: "tracker", Actor: "import-agent", Items: []db.ImportItem{item}})
 		assert.ErrorIs(t, err, db.ErrImportValidation, item.ExternalID)

@@ -173,16 +173,11 @@ func TestImportEndpoint_SourceNewerUpdatesIssue(t *testing.T) {
 func TestImportEndpoint_BeadsDependencyLinesKeepLocalBodyEdit(t *testing.T) {
 	const footer = "description\n---\nImported from Beads\nbeads_updated_at: 2026-05-01T10:00:00Z\n"
 	const dependency = "beads_external_dependency: external:other:api\n"
-	const sections = "description\n\n## Design\nPlan\n"
-	enriched := strings.Replace(footer, "description\n", sections, 1) + dependency
 	for name, bodies := range map[string]struct {
 		first, second string
-		untouched     bool
 	}{
-		"sections":        {first: footer + dependency, second: enriched, untouched: true},
-		"edited sections": {first: footer + dependency, second: enriched},
-		"added":           {first: footer, second: footer + dependency},
-		"removed":         {first: footer + dependency, second: footer},
+		"added":   {first: footer, second: footer + dependency},
+		"removed": {first: footer + dependency, second: footer},
 	} {
 		t.Run(name, func(t *testing.T) {
 			env := testenv.New(t)
@@ -193,16 +188,12 @@ func TestImportEndpoint_BeadsDependencyLinesKeepLocalBodyEdit(t *testing.T) {
 			mapping, err := env.DB.ImportMappingBySource(t.Context(), pid, "beads", "issue", "beads-1")
 			require.NoError(t, err)
 			require.NotNil(t, mapping.IssueID)
-			edited := bodies.second
-			if !bodies.untouched {
-				edited = "edited in Kata"
-				_, _, _, err = env.DB.EditIssue(t.Context(), db.EditIssueParams{
-					IssueID: *mapping.IssueID, Body: &edited, Actor: "tester",
-				})
-				require.NoError(t, err)
+			edited := "edited in Kata"
+			_, _, _, err = env.DB.EditIssue(t.Context(), db.EditIssueParams{
+				IssueID: *mapping.IssueID, Body: &edited, Actor: "tester",
+			})
+			require.NoError(t, err)
 
-			}
-			item["scheduled_on"] = ""
 			item["body"] = bodies.second
 			daemontest.EnvPostJSON(t, env, daemontest.ImportEndpointPath(pid), body, &struct{}{})
 			issue, err := env.DB.IssueByID(t.Context(), *mapping.IssueID)

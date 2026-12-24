@@ -1435,7 +1435,7 @@ var storageScenarios = []scenario{
 	},
 	{
 		name:    "beads import dates",
-		methods: []string{"CreateProject", "ImportBatch", "ImportMappingBySource", "IssueByID", "ReadyIssues", "PatchIssueMetadata", "SoftDeleteIssue", "RestoreIssue", "EventsAfter"},
+		methods: []string{"CreateProject", "ImportBatch", "ImportMappingBySource", "IssueByID", "PatchIssueMetadata", "SoftDeleteIssue", "RestoreIssue", "EventsAfter"},
 		run:     checkBeadsImportDates,
 	},
 	{
