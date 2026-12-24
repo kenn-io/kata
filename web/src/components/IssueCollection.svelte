@@ -190,7 +190,7 @@
     },
     // Fixed widths: a minmax() column grows before the title's 1fr does.
     phone: {
-      id: '56px',
+      id: null,
       project: '16px',
       updated: null,
       priority: '62px',
@@ -2404,6 +2404,8 @@
     }
 
     .project-name,
+    .column-heading-id,
+    .cell-id,
     .column-heading-owner,
     .cell-owner,
     .column-resize {

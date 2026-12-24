@@ -234,7 +234,7 @@ test.describe('on a phone', () => {
         expect((await row.locator('.title-text').boundingBox())!.width).toBeGreaterThanOrEqual(130)
     }
 
-    // Saved widths and the Owner sort don't take the title's room; an ID the user turned on stays.
+    // Desktop column choices and the Owner sort don't take the title's room.
     await page.evaluate(() => {
       const columns = ['id', 'project', 'priority', 'due', 'owner']
       localStorage.setItem('kata:issue-columns/v2', JSON.stringify(columns))
@@ -243,11 +243,11 @@ test.describe('on a phone', () => {
     })
     await page.goto(`${kata.origin}/kata?view=all-open`)
     await expectPriorityOnScreen()
-    await expect(row.locator('.cell-id')).toBeVisible()
+    await expect(row.locator('.cell-id')).toBeHidden()
     // The Owner column is hidden here, so the sort is named beside Title.
     await expect(page.locator('.sort-hint')).toBeVisible()
     await expect(page.locator('.sort-hint')).toContainText('Sorted by Owner, A to Z')
-    expect((await row.locator('.title-text').boundingBox())!.width).toBeGreaterThanOrEqual(60)
+    expect((await row.locator('.title-text').boundingBox())!.width).toBeGreaterThanOrEqual(130)
     await page.evaluate(() => localStorage.clear())
 
     await page.setViewportSize({ width: 320, height: 800 })
@@ -255,6 +255,34 @@ test.describe('on a phone', () => {
       await page.goto(`${kata.origin}/kata?view=${view}`)
       await expectPriorityOnScreen()
     }
+  })
+
+  test('a deeply nested title stays visible with the ID column on', async ({ page, kata }) => {
+    const credentials = await kata.launch(page)
+    const titles = ['Plan the release', 'Draft the notes', 'List the changes', 'Check the links']
+    let parent: string | undefined
+    for (const title of titles) {
+      const issue = await kata.seedIssue(page, credentials, {
+        title,
+        priority: 1,
+        // Only the root is dated, so Scheduled lists the rest as its subtasks.
+        metadata: parent ? {} : { deadline_on: '2026-11-25' },
+        links: parent ? [{ type: 'parent', to_ref: parent }] : [],
+      })
+      parent = issue.uid
+    }
+    await page.evaluate(() =>
+      localStorage.setItem('kata:issue-columns/v2', '["id","project","priority","due"]'),
+    )
+    await page.goto(`${kata.origin}/kata?view=scheduled`)
+    for (const title of titles.slice(0, -1)) {
+      await page.getByRole('button', { name: new RegExp(title) }).press('ArrowRight')
+    }
+    const deepest = page.getByRole('button', { name: /Check the links/ })
+    await expect(deepest).toBeVisible()
+    expect((await deepest.locator('.title-text').boundingBox())?.width ?? 0).toBeGreaterThanOrEqual(
+      20,
+    )
   })
 
   test('the sort name stays clear of the next heading', async ({ page, kata }) => {
