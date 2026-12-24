@@ -121,6 +121,6 @@ func TestServiceLinearConfigAndExplicitCredentials(t *testing.T) {
 	w := httptest.NewRecorder()
 	s.Handler().ServeHTTP(w, linearRuntimePost(t.Context(), p.ID, "enable", strings.NewReader(`{"config":{"workspace_id":"44444444-4444-4444-8444-444444444444","team_id":"11111111-1111-4111-8111-111111111111"}}`)))
 	require.Equal(t, 400, w.Code, w.Body.String())
-	require.Contains(t, w.Body.String(), "credentials")
+	require.Contains(t, w.Body.String(), "token is missing")
 	require.NotContains(t, w.Body.String(), "unrelated-example-secret")
 }

@@ -8,19 +8,18 @@ import (
 
 // SearchWords splits query terms and optionally separates words that match inside unspaced text.
 // Keep punctuation within identifiers such as C#中, .NET版, and 1,000元.
-func SearchWords(query string, matchUnspaced bool) (ordinary, cjk []string) {
-	scripts := lexical.EnableCharacterPhrase()
+func SearchWords(query string, matchUnspaced bool) (ordinary, unspaced []string) {
 	for field := range strings.FieldsSeq(query) {
 		for _, word := range splitSearchField(field) {
-			if matchUnspaced && scripts.IndexFor(word) == lexical.IndexCJK {
+			if matchUnspaced && lexical.ContainsUnspaced(word) {
 				word = strings.TrimLeft(word, searchBrackets)
-				cjk = append(cjk, strings.TrimRight(word, searchBrackets+".:!?…．｡"))
+				unspaced = append(unspaced, strings.TrimRight(word, searchBrackets+".:!?…．｡"))
 			} else {
 				ordinary = append(ordinary, word)
 			}
 		}
 	}
-	return ordinary, cjk
+	return ordinary, unspaced
 }
 
 const searchBrackets = "\"'“”‘’「」『』《》〈〉【】（）()[]"
@@ -29,7 +28,7 @@ func splitSearchField(field string) []string {
 	var words []string
 	start := 0
 	for i, r := range field {
-		if !strings.ContainsRune(",;，、；：。！？", r) ||
+		if !strings.ContainsRune(",;，、；：。！？។៕၊။", r) ||
 			r == ',' && i > 0 && i+1 < len(field) && isASCIIDigit(field[i-1]) && isASCIIDigit(field[i+1]) {
 			continue
 		}

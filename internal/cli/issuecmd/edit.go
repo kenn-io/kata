@@ -59,7 +59,7 @@ idempotent. Labels use kata label; metadata uses kata meta.`,
 	cmd.Flags().StringVar(&src.Body, "body", "", "new body")
 	cmd.Flags().StringVar(&src.File, "body-file", "", "read body from file")
 	cmd.Flags().BoolVar(&src.Stdin, "body-stdin", false, "read body from stdin")
-	cmd.Flags().StringVar(&owner, "owner", "", "new owner")
+	cmd.Flags().StringVar(&owner, "owner", "", "set owner; makes a timed claim permanent, even if the owner is unchanged")
 	cmd.Flags().StringVar(&priority, "priority", "",
 		"new priority (0..4; 0 = highest). Pass '-' to clear.")
 

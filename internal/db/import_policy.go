@@ -566,6 +566,9 @@ func validImportClosedReason(reason string) bool {
 	}
 }
 
+// InvalidLabelMessage describes the rule enforced by ValidLabel.
+const InvalidLabelMessage = "label must match charset [a-z0-9._:-] and length 1..64"
+
 // ValidLabel reports whether label satisfies the stored label rule: charset
 // [a-z0-9._:-] and length 1..64.
 func ValidLabel(label string) bool {

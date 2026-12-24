@@ -34,15 +34,8 @@ func WithResolvedProject[I any, O any, PI interface {
 		var canonicalName string
 		if named {
 			var alias *api.AliasInput
-			if target.ProjectAlias != "" || target.ProjectAliasKind != "" {
-				// Alias resolution mutates: a first-seen alias attaches to the
-				// matched project. Issue-scoped credentials must be refused
-				// before that resolution runs, or a rejected request could
-				// leave an alias attached to an out-of-scope project.
-				if httpd.IssueScopeFromContext(ctx) != nil {
-					return nil, api.NewError(http.StatusForbidden, "scoped_operation_forbidden",
-						"operation is not available to an issue-scoped credential", "", nil)
-				}
+			// Resolving an alias can attach it to a project, which exceeds an issue grant.
+			if httpd.IssueScopeFromContext(ctx) == nil && (target.ProjectAlias != "" || target.ProjectAliasKind != "") {
 				if err := httpd.EnsureAttributedWriteAllowed(ctx); err != nil {
 					return nil, err
 				}
@@ -54,7 +47,7 @@ func WithResolvedProject[I any, O any, PI interface {
 			}
 			resolved, err := resolveProject(ctx, cfg.DB, alias, name, "", true)
 			if err != nil {
-				return nil, err
+				return nil, httpd.HideMissingProject(ctx, err)
 			}
 			target.ProjectID = resolved.Project.ID
 			canonicalName = resolved.Project.Name

@@ -178,11 +178,6 @@ func parseMetaSetValue(key, raw string, asJSON bool) (jsontext.Value, error) {
 	return cli.ParseMetaValue(raw, asJSON, message)
 }
 
-func parseMetaGuardValue(raw string, asJSON bool) (jsontext.Value, error) {
-	return cli.ParseMetaValue(raw, asJSON,
-		"null is not allowed for --if-value; use --if-absent to match a missing key")
-}
-
 type metaPatchGuard struct {
 	Key      string  `json:"key"`
 	IfValue  *string `json:"if_value,omitempty"`
@@ -214,7 +209,8 @@ func metaSetGuardFromFlags(
 	if !hasValue {
 		return nil, nil
 	}
-	expected, err := parseMetaGuardValue(ifValue, asJSON)
+	expected, err := cli.ParseMetaValue(ifValue, asJSON,
+		"null is not allowed for --if-value; use --if-absent to match a missing key")
 	if err != nil {
 		return nil, err
 	}
@@ -236,7 +232,8 @@ func metaUnsetGuardFromFlags(
 		}
 		return nil, nil
 	}
-	expected, err := parseMetaGuardValue(ifValue, asJSON)
+	expected, err := cli.ParseMetaValue(ifValue, asJSON,
+		"null is not allowed for --if-value; skip the removal if the key was absent, otherwise pass the non-null value you observed")
 	if err != nil {
 		return nil, err
 	}

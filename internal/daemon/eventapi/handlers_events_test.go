@@ -2,12 +2,17 @@ package eventapi_test
 
 import (
 	"context"
+	"encoding/json/jsontext"
+	"encoding/json/v2"
+	"fmt"
 	"net/http"
 	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"go.kenn.io/kata/internal/api"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -58,6 +63,64 @@ func setupLiveSSE(t *testing.T, env *testenv.Env) (int64, db.Issue, *daemontest.
 	require.True(t, ok, "sentinel drain frame should arrive")
 	require.Equal(t, strconv.FormatInt(sentinelEvt.ID, 10), first.ID)
 	return pid, sentinelIssue, framer
+}
+
+func eventFilterFixture(t *testing.T) (*testenv.Env, int64, func()) {
+	t.Helper()
+	env := testenv.New(t)
+	pid := daemontest.MakeProject(t, env, "", "example-project")
+	job, _, err := env.DB.PutCronJob(t.Context(), db.PutCronJob{ProjectID: pid, Name: "Inspect", Actor: "operator", Definition: daemontest.CronHTTPDefinition(t)})
+	require.NoError(t, err)
+	return env, pid, func() {
+		daemontest.ObserveCronFleetRun(t, env, pid, job, map[string]any{"status": "succeeded"})
+	}
+}
+
+func TestPollEvents_TypeFilters(t *testing.T) {
+	env, pid, observe := eventFilterFixture(t)
+	ctx := t.Context()
+	after, err := env.DB.MaxEventID(ctx)
+	require.NoError(t, err)
+	observe()
+	issue := daemontest.MakeIssue(t, env, pid, "Work")
+	observe()
+	_, err = env.DB.PatchIssueMetadata(ctx, db.PatchIssueMetadataIn{
+		IssueID: issue.ID, Actor: "tester", Patch: map[string]jsontext.Value{"color": jsontext.Value(`"blue"`)},
+	})
+	require.NoError(t, err)
+	_, closed, _, err := env.DB.CloseIssueWithEvents(ctx, issue.ID, "done", "tester", "Finished the work.", nil)
+	require.NoError(t, err)
+	require.Len(t, closed, 1)
+	observe()
+	head, err := env.DB.MaxEventID(ctx)
+	require.NoError(t, err)
+
+	project := daemontest.ProjectPath(pid) + "/events"
+	for _, path := range []string{project, "/api/v1/events"} {
+		var page api.PollEventsBody
+		daemontest.EnvGetJSON(t, env, fmt.Sprintf("%s?after_id=%d&exclude_type=cron.run.&limit=3", path, after), &page)
+		require.Len(t, page.Events, 3)
+		require.Equal(t, "issue.created", page.Events[0].Type)
+		require.Equal(t, "issue.metadata_updated", page.Events[1].Type)
+		require.Equal(t, "issue.closed", page.Events[2].Type)
+		require.Equal(t, closed[0].ID, page.NextAfterID)
+
+		daemontest.EnvGetJSON(t, env, fmt.Sprintf("%s?after_id=%d&exclude_type=cron.run.", path, page.NextAfterID), &page)
+		require.Empty(t, page.Events)
+		require.Equal(t, head, page.NextAfterID)
+		require.False(t, page.ResetRequired)
+
+		daemontest.EnvGetJSON(t, env, path+"?type=issue.", &page)
+		require.Len(t, page.Events, 3)
+	}
+	var history api.PollEventsBody
+	daemontest.EnvGetJSON(t, env, project+"?issue="+issue.UID+"&type=issue.meta&limit=1&include_effective_close_event_uid=true", &history)
+	require.Len(t, history.Events, 1)
+	require.Equal(t, "issue.metadata_updated", history.Events[0].Type)
+	require.Equal(t, closed[0].UID, history.EffectiveCloseEventUID)
+	daemontest.EnvGetJSON(t, env, fmt.Sprintf("%s?issue=%s&type=cron.&after_id=%d", project, issue.UID, after), &history)
+	require.Empty(t, history.Events)
+	require.Equal(t, after, history.NextAfterID)
 }
 
 func TestPollEvents_EmptyResultIsNonNullArray(t *testing.T) {
@@ -346,6 +409,74 @@ func TestPollEvents_ResetRequiredAfterPurge(t *testing.T) {
 		daemontest.EnvGetJSON(t, env, path+resume, &r)
 		assert.False(t, r.ResetRequired, path)
 		assert.Equal(t, b.ResetAfterID, r.NextAfterID, path)
+	}
+}
+
+// purgeAfterResetCheckStore runs afterCheck once, right after the poll's reset
+// check, to place a purge between that check and the event read.
+type purgeAfterResetCheckStore struct {
+	db.Storage
+	afterCheck func()
+}
+
+func (s *purgeAfterResetCheckStore) PurgeResetCheck(ctx context.Context, after, projectID int64) (int64, error) {
+	reset, err := s.Storage.PurgeResetCheck(ctx, after, projectID)
+	if run := s.afterCheck; run != nil {
+		s.afterCheck = nil
+		run()
+	}
+	return reset, err
+}
+
+func TestPollEvents_TypeFilterDoesNotSkipConcurrentPurge(t *testing.T) {
+	for _, scope := range []string{"unrestricted", "project", "issue"} {
+		t.Run(scope, func(t *testing.T) {
+			store := &purgeAfterResetCheckStore{}
+			env := testenv.New(t, testenv.WithAuthToken("owner-token"), func(cfg *httpd.Config) {
+				cfg.Auth.RequireTokenIdentity = scope == "issue"
+				store.Storage, cfg.DB = cfg.DB, store
+			})
+			project, err := env.DB.CreateProject(t.Context(), "example-project")
+			require.NoError(t, err)
+			root := daemontest.MakeIssue(t, env, project.ID, "Root")
+			headers := daemontest.Bearer("owner-token")
+			switch scope {
+			case "project":
+				headers[daemontest.RequestProjectScopeHeader] = daemontest.RequestScopeValue(t, project.UID)
+			case "issue":
+				daemontest.NewScopedTokens(t, env, project, root)
+				headers = daemontest.Bearer("worker-token")
+			}
+			issue, head := daemontest.MakeIssueWithEvent(t, env, project.ID, "Removed")
+			store.afterCheck = func() {
+				_, err := env.DB.PurgeIssue(t.Context(), issue.ID, "tester", nil)
+				assert.NoError(t, err)
+				// This excluded event moves the head past the reserved reset ID.
+				_, _, err = env.DB.CreateComment(t.Context(), db.CreateCommentParams{IssueID: root.ID, Author: "tester", Body: "Later"})
+				assert.NoError(t, err)
+			}
+			poll := func(after int64) api.PollEventsBody {
+				path := fmt.Sprintf("/api/v1/events?after_id=%d&type=issue.created", after)
+				resp, body := daemontest.EnvDoRaw(t, env, http.MethodGet, path, nil, headers)
+				require.Equal(t, http.StatusOK, resp.StatusCode, string(body))
+				var page api.PollEventsBody
+				require.NoError(t, json.Unmarshal(body, &page))
+				return page
+			}
+			after := head.ID - 1
+			page := poll(after)
+			require.Empty(t, page.Events)
+			require.False(t, page.ResetRequired)
+			if scope == "unrestricted" {
+				require.Equal(t, head.ID, page.NextAfterID)
+			} else {
+				// Restricted polls can only advance over rows they scanned.
+				require.Equal(t, after, page.NextAfterID)
+			}
+			next := poll(page.NextAfterID)
+			require.True(t, next.ResetRequired)
+			require.Greater(t, next.ResetAfterID, head.ID)
+		})
 	}
 }
 
@@ -1084,4 +1215,39 @@ func TestSSE_CursorAheadOfHeadResetsAndCloses(t *testing.T) {
 		require.True(t, ok)
 		assert.Equal(t, "issue.created", live.Event)
 	})
+}
+
+func TestEventTypeFiltersRejectInvalidPrefixes(t *testing.T) {
+	env := testenv.New(t)
+	pid := daemontest.MakeProject(t, env, "", "example-project")
+	for _, path := range []string{"/api/v1/events", daemontest.ProjectPath(pid) + "/events", "/api/v1/events/stream"} {
+		queries := []string{"type=", "exclude_type="}
+		if path == "/api/v1/events" {
+			queries = append(queries, "type=issue.&type=", "exclude_type=&exclude_type=cron.", "type=%20", "exclude_type=%00", "type=%FF", "type=%ZZ")
+		}
+		for _, query := range queries {
+			t.Run(path+"?"+query, func(t *testing.T) {
+				resp, body := daemontest.EnvDoRaw(t, env, http.MethodGet, path+"?"+query, nil, map[string]string{"Accept": "*/*"})
+				daemontest.AssertAPIError(t, resp.StatusCode, body, http.StatusBadRequest, "validation")
+			})
+		}
+	}
+}
+
+func TestSSE_TypeFiltersReplayAndLive(t *testing.T) {
+	env, pid, observe := eventFilterFixture(t)
+	observe()
+	issue := daemontest.MakeIssue(t, env, pid, "Work")
+	resp := daemontest.OpenStream(t, env, "/api/v1/events/stream?type=cron.&type=issue.&exclude_type=cron.job.&exclude_type=cron.run.", nil)
+	defer func() { _ = resp.Body.Close() }()
+	framer := daemontest.NewSSEFramer(resp.Body)
+	first, ok := framer.Next(t, 2*time.Second)
+	require.True(t, ok)
+	require.Equal(t, "issue.created", first.Event)
+
+	observe()
+	daemontest.EnvPostJSON(t, env, daemontest.IssuePathRef(pid, issue.ShortID, "comments"), map[string]string{"actor": "tester", "body": "Progress"}, nil)
+	next, ok := framer.Next(t, 2*time.Second)
+	require.True(t, ok)
+	require.Equal(t, "issue.commented", next.Event)
 }

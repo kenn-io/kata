@@ -8,6 +8,9 @@ import (
 	"io"
 	"net/http"
 	"strings"
+	"unicode"
+
+	"go.kenn.io/kata/internal/db"
 
 	"github.com/spf13/cobra"
 
@@ -16,6 +19,24 @@ import (
 	kataclient "go.kenn.io/kata/pkg/client"
 	"go.kenn.io/kata/pkg/client/generated"
 )
+
+func normalizeLabelFilters(filters ...[]string) error {
+	invalid := &cli.Error{Message: db.InvalidLabelMessage, Code: "validation", Kind: cli.KindValidation, ExitCode: cli.ExitValidation}
+	for _, labels := range filters {
+		for i, value := range labels {
+			label := strings.TrimSpace(value)
+			if strings.ContainsFunc(label, func(r rune) bool { return r > unicode.MaxASCII }) {
+				return invalid
+			}
+			label = strings.ToLower(label)
+			if !db.ValidLabel(label) {
+				return invalid
+			}
+			labels[i] = label
+		}
+	}
+	return nil
+}
 
 // NewLabelCmd builds the `kata label` command.
 func NewLabelCmd() *cobra.Command {

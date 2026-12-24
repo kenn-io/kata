@@ -105,22 +105,17 @@ export class SnapshotController<TIntent, TSnapshot extends SnapshotAuthority> {
     const abort = new AbortController()
     this.#abort = abort
     const sameAuthority = requestedKey === this.#acceptedKey
-    // Revalidating the shown intent keeps it usable: a 304 or a newer copy of
-    // the same intent replaces it, and a failure still withdraws authority. A
-    // full reload or another intent hides authority until its snapshot arrives.
-    const usable = options.full !== true && this.state.snapshot !== undefined && !this.state.stale
-    const revalidation = sameAuthority && usable
-    // Selecting another task in the shown list keeps that list's write
-    // authority: the list and its projects stay as they are while the selected
-    // task's detail loads.
-    const selection =
-      usable && this.state.intent !== undefined && this.#sameList(this.state.intent, intent)
+    // A full reload still shows loading, but the shown list stays writable
+    // until the reload fails or the daemon reports a change in access.
+    const usable = this.state.snapshot !== undefined && !this.state.stale
+    const revalidation = options.full !== true && sameAuthority && usable
+    const selection = this.state.intent !== undefined && this.#sameList(this.state.intent, intent)
     this.#setState({
       ...this.state,
       generation,
       loading: !revalidation,
       error: undefined,
-      canMutate: (revalidation || selection) && this.state.canMutate,
+      canMutate: usable && (sameAuthority || selection) && this.state.canMutate,
       authenticationRequired: false,
     })
 

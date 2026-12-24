@@ -14,7 +14,7 @@ func TestMCPServeHTTPPublicIcon(t *testing.T) {
 	clitest.SetupKataEnv(t)
 	t.Setenv("KATA_AUTHOR", "example-agent")
 	daemon := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if !serveMCPTestHealth(w, r) {
+		if !clitest.ServeMCPTestHealth(w, r) {
 			http.NotFound(w, r)
 		}
 	}))

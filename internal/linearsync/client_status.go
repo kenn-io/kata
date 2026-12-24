@@ -66,8 +66,8 @@ func (s *clientSession) readStatusCached(ctx context.Context, c Config, id strin
 	if err != nil {
 		return zero, schema, statusReadError(err)
 	}
-	if i.ID != canonical || i.ArchivedAt != nil || i.Trashed {
-		return zero, schema, blockedStatus("Linear mapped issue is unavailable or archived")
+	if i.ID != canonical || i.Trashed {
+		return zero, schema, blockedStatus("linked Linear issue is in the trash or unavailable")
 	}
 	typ, ok := schema.types[i.StateID]
 	if !ok {
@@ -94,7 +94,7 @@ func statusObservation(i Issue, typ string) (issuesync.StatusObservation, error)
 	if err != nil {
 		return issuesync.StatusObservation{}, err
 	}
-	obs := issuesync.StatusObservation{RawStatus: &i.StateID, Status: status, ClosedAt: at, Version: i.UpdatedAt.UTC().Truncate(time.Millisecond)}
+	obs := issuesync.StatusObservation{RawStatus: &i.StateID, Archived: i.ArchivedAt != nil, Status: status, ClosedAt: at, Version: i.UpdatedAt.UTC().Truncate(time.Millisecond)}
 	if reason != nil {
 		obs.ClosedReason = *reason
 	}
@@ -117,6 +117,9 @@ func (s *clientSession) WriteStatus(ctx context.Context, c Config, id, desired s
 	obs, schema, err := s.readStatusCached(ctx, c, id, nil)
 	if err != nil || obs.Status == desired {
 		return obs, err
+	}
+	if obs.Archived {
+		return zero, blockedStatus("linked Linear issue is archived; unarchive it in Linear to sync")
 	}
 	target, err := schema.target(c, desired)
 	if err != nil {

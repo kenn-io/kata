@@ -187,4 +187,6 @@ func TestClosedIssueReadsOmitSuccessorWhenHostDeniesCloseProject(t *testing.T) {
 	require.NoError(t, json.Unmarshal(get("/api/v1/projects/"+strconv.FormatInt(newProject.ID, 10)+"/search?q=zebrafish"), &search))
 	require.Len(t, search.Results, 1)
 	assert.Nil(t, search.Results[0].Successor, "search")
+	require.NoError(t, json.Unmarshal(get("/api/v1/projects/"+strconv.FormatInt(newProject.ID, 10)+"/search?q=newer"), &search))
+	assert.Empty(t, search.Results, "a close written in the denied project must not match")
 }

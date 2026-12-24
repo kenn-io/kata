@@ -204,6 +204,18 @@ func TestFederationView_HelpAndFooterIncludeFederationBinding(t *testing.T) {
 	assertHelpItemPresent(t, flattenHelpRows(m.queueHelpRows()), helplayout.HelpItem{Key: "F", Description: "federation"})
 }
 
+func TestFederationBrowse_SkipsLocalPickerTarget(t *testing.T) {
+	m := setupFederationView()
+	m.activeDaemon = daemonTarget{Name: "team", URL: "https://team.example"}
+	m.daemonTargets = []daemonTarget{m.activeDaemon, {Name: "local", Local: true}}
+	for cursor := range m.daemonTargets {
+		m.federation.hubCursor = cursor
+		out, cmd := m.routeFederationViewKey(keyRune('b'))
+		assert.Nil(t, cmd)
+		assert.EqualError(t, out.federation.op.err, "no catalog hub daemons configured")
+	}
+}
+
 func TestFederationBrowse_BKeyListsCatalogHubProjectsWithoutSwitchingActiveDaemon(t *testing.T) {
 	spokeAPI := NewClient("http://daemon.example", nil)
 	spokeTarget := daemonTargetWithResolvedAuth("spoke", "https://spoke.example", "spoke-auth", false)

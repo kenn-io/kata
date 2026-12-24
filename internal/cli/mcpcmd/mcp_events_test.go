@@ -37,7 +37,7 @@ func TestMCPServeForwardsEventsWithoutWritingState(t *testing.T) {
 	t.Setenv("KATA_AUTHOR", "example-agent")
 	var forwarded []string
 	daemon := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
-		if serveMCPTestHealth(writer, request) {
+		if clitest.ServeMCPTestHealth(writer, request) {
 			return
 		}
 		writer.Header().Set("Content-Type", "application/json")
