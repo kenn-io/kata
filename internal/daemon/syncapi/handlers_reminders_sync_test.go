@@ -342,3 +342,27 @@ func TestRemindersSyncEnableRejectsNonlocalBeforeAuthorization(t *testing.T) {
 	require.Zero(t, f.authCalls.Load(), "nonlocal setup must fail before authorization")
 	require.Zero(t, f.calls.Load(), "nonlocal setup must fail before opening a session")
 }
+
+func TestRemindersEnableRequiresLocalWriterInIdentityMode(t *testing.T) {
+	d := daemontest.OpenTestDB(t)
+	project, err := d.Db.CreateProject(t.Context(), "example-project")
+	require.NoError(t, err)
+	f := &remindersLifecycleFetcher{list: reminderssync.List{ID: "list-1", Name: "Work"}}
+	server := daemontest.StartTestServer(t, httpd.Config{DB: d.Db, StartedAt: d.Now, Auth: config.AuthConfig{Token: "test-bootstrap", RequireTokenIdentity: true}, RemindersSyncFetcher: f})
+	for _, access := range []db.APITokenAccess{db.APITokenAccessRead, db.APITokenAccessWrite} {
+		_, _, err = d.Db.CreateAPIToken(t.Context(), db.CreateAPITokenParams{PlaintextToken: "fixture-" + string(access), Actor: "worker", AdminActor: "owner", Access: access})
+		require.NoError(t, err)
+	}
+	enable := func(token string, body map[string]any, want int) {
+		t.Helper()
+		resp, raw := daemontest.DoRawWithExplicitHeader(t, server.URL, http.MethodPost, issueSyncEndpoint(project.ID, "apple-reminders", "enable"), body, daemontest.Bearer(token))
+		require.Equal(t, want, resp.StatusCode, string(raw))
+	}
+	body := map[string]any{"config": map[string]any{"list_id": "list-1"}}
+	enable("test-bootstrap", body, http.StatusForbidden)
+	enable("fixture-read", body, http.StatusForbidden)
+	require.Zero(t, f.authCalls.Load())
+	enable("fixture-write", body, http.StatusOK)
+	enable("fixture-write", map[string]any{"interval": "10m"}, http.StatusOK)
+	require.Equal(t, int32(2), f.authCalls.Load())
+}

@@ -139,7 +139,7 @@ func TestPublicationFirstImport(t *testing.T) {
 			_, _, err = store.AttachIssuePublication(ctx, db.IssuePublicationAttach{Guard: claim.Guard, AttemptUID: attempt.AttemptUID, Remote: reminderPublicationObservation(r), Actor: "worker"})
 			require.NoError(t, err)
 			require.NoError(t, store.ReleaseIssuePublication(ctx, claim.Guard))
-			_, _, _, err = store.EditIssue(ctx, db.EditIssueParams{IssueID: issue.ID, Title: new("Local edit"), Actor: "worker"})
+			_, _, _, err = store.EditIssue(ctx, db.EditIssueParams{IssueID: issue.ID, Title: new("Local edit"), Body: new("Local notes"), Actor: "worker"})
 			require.NoError(t, err)
 			source := &remindersRecoverySource{snapshot: Snapshot{List: List{ID: b.RemoteID, Name: "Work"}, Complete: true, Reminders: []Reminder{r}}}
 			at := now.Add(time.Minute)
@@ -158,6 +158,7 @@ func TestPublicationFirstImport(t *testing.T) {
 			require.NoError(t, err)
 			got := remindersRecoveryIssue(t, store, b, r.ID)
 			require.Equal(t, "Local edit", got.Title)
+			require.Equal(t, "Local notes", got.Body)
 			if tc.completed {
 				require.Equal(t, "closed", got.Status)
 				_, _, _, err = store.ReopenIssue(ctx, issue.ID, "worker")
@@ -174,6 +175,37 @@ func TestPublicationFirstImport(t *testing.T) {
 			got = remindersRecoveryIssue(t, store, b, r.ID)
 			require.Equal(t, "open", got.Status)
 			require.Equal(t, "Local edit", got.Title)
+			require.Equal(t, "Local notes", got.Body)
 		})
+	}
+}
+
+func TestPublishedReminderKeepsNativeAssignmentAndPriority(t *testing.T) {
+	ctx := t.Context()
+	store, b := remindersRecoveryDB(t)
+	issue, _, err := store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: b.ProjectID, Title: "Published", Author: "worker", Owner: new("assignee"), Priority: new(int64(1))})
+	require.NoError(t, err)
+	now := time.Now().UTC().Truncate(time.Millisecond)
+	claim, err := store.ClaimIssuePublication(ctx, db.IssuePublicationClaimParams{ProjectID: b.ProjectID, IssueID: issue.ID, Provider: b.Provider, Now: now, StaleBefore: now.Add(-time.Hour)})
+	require.NoError(t, err)
+	attempt, err := store.BeginIssuePublication(ctx, claim.Guard, "01ARZ3NDEKTSV4RRFFQ69G5FAV")
+	require.NoError(t, err)
+	r := Reminder{ID: "r1", ListID: b.RemoteID, Title: issue.Title, UpdatedAt: new(now.Add(time.Minute))}
+	_, _, err = store.AttachIssuePublication(ctx, db.IssuePublicationAttach{Guard: claim.Guard, AttemptUID: attempt.AttemptUID, Remote: reminderPublicationObservation(r), Actor: "worker"})
+	require.NoError(t, err)
+	require.NoError(t, store.ReleaseIssuePublication(ctx, claim.Guard))
+	source := &remindersRecoverySource{snapshot: Snapshot{List: List{ID: b.RemoteID, Name: "Work"}, Complete: true, Reminders: []Reminder{r}}}
+	runner := NewRunner(RunnerConfig{Store: store, Fetcher: remindersRecoveryFetcher{source}})
+	for _, priority := range []int{0, 9} {
+		source.snapshot.Reminders[0].Priority = priority
+		_, err = runner.RunOnce(ctx, b.ID)
+		require.NoError(t, err)
+		got := remindersRecoveryIssue(t, store, b, r.ID)
+		require.Equal(t, issue.Owner, got.Owner)
+		if priority == 0 {
+			require.Equal(t, issue.Priority, got.Priority)
+		} else {
+			require.Equal(t, new(int64(3)), got.Priority)
+		}
 	}
 }

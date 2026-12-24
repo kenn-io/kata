@@ -254,6 +254,12 @@ func SnapshotImport(params ImportBatchParams, item ImportItem) *SourceSnapshot {
 	if item.ClosedAt != nil && !item.ClosedAtFromEdit {
 		state += ":" + item.ClosedAt.UTC().Format(time.RFC3339Nano)
 	}
+	// A provider observation can distinguish two open occurrences of a
+	// repeating task. Use the same identity for field comparisons as the
+	// workflow reconciler so the content merge preserves that transition.
+	if observation, ok := params.ImportStatusObservations[item.ExternalID]; ok && observation.Raw != nil {
+		state = *observation.Raw
+	}
 	labels := slices.DeleteFunc(append([]string{}, item.Labels...), func(label string) bool {
 		return slices.Contains(presentationLabels, label)
 	})

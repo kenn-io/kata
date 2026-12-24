@@ -41,8 +41,14 @@ func remindersSyncEnableParams(ctx context.Context, cfg httpd.Config, in *api.En
 	if !httpd.OwnerLocalTransport(ctx) || httpd.WebSessionAuthenticated(ctx) {
 		return empty, api.NewError(http.StatusForbidden, "forbidden", "Reminders setup requires the local owner transport", "", nil)
 	}
-	if err := httpd.EnsureTokenAdminAllowed(ctx); err != nil {
-		return empty, err
+	// In identity mode the route requires an attributed writer, so the
+	// bootstrap credential cannot enable sync. Keep setup local and exclude
+	// scoped credentials, proxy identities and browser sessions.
+	principal, _ := httpd.PrincipalFromContext(ctx)
+	if !cfg.Auth.RequireTokenIdentity || principal.Kind != httpd.PrincipalDBToken || principal.Scope != nil {
+		if err := httpd.EnsureTokenAdminAllowed(ctx); err != nil {
+			return empty, err
+		}
 	}
 	if err := issueSyncEnableAuthority(ctx, cfg.DB, in.ProjectID, issueSyncProviderReminders); err != nil {
 		return empty, err

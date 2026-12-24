@@ -25,6 +25,9 @@ permission request; background sync never prompts. If denied or revoked, go to
 System Settings > Privacy & Security > Reminders, turn on the app macOS lists
 as requesting access (for example, Kata or the terminal), and retry.
 
+When the daemon requires token identity, use an unscoped user token with write
+access from the local Mac. The bootstrap token cannot perform attributed writes.
+
 Run the first enable from Terminal in the logged-in macOS session and the local
 daemon from that same session. macOS may list the launching app under Privacy &
 Security > Reminders; host or background-service launches are not guaranteed to

@@ -128,11 +128,16 @@ func reminderPublicationObservation(item Reminder) db.IssuePublicationRemote {
 	}
 	remote := db.IssuePublicationRemote{
 		ExternalID: "reminder:" + item.ID,
-		Locator:    item.ID,
-		URL:        item.URL,
-		Status:     status,
-		RawStatus:  &rawStatus,
-		Version:    version.UTC().Truncate(time.Millisecond),
+		// Publication sends only title and notes. An unassigned reminder
+		// without a priority must leave both native fields intact.
+		SourceSnapshot: &db.SourceSnapshot{
+			Title: &item.Title, Body: &item.Notes, Assignee: new(""), State: new("open"),
+		},
+		Locator:   item.ID,
+		URL:       item.URL,
+		Status:    status,
+		RawStatus: &rawStatus,
+		Version:   version.UTC().Truncate(time.Millisecond),
 		// A recovered completion must reach the first import as a new
 		// observation, even when EventKit supplies a modification date.
 		ObservationOnly: item.UpdatedAt == nil || item.Completed,

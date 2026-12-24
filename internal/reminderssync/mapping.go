@@ -45,6 +45,7 @@ func BuildImportBatch(c Config, snapshot Snapshot, old Checkpoint, at time.Time)
 	maps.Copy(cp.Versions, old.Versions)
 	batch := db.ImportBatchParams{
 		Source:                      c.SourceKey(),
+		SourceOwnsContent:           true,
 		Actor:                       "apple-reminders-sync",
 		Items:                       []db.ImportItem{},
 		ReconcileLabelsForUnchanged: map[string][]string{},
@@ -129,19 +130,22 @@ func BuildImportBatch(c Config, snapshot Snapshot, old Checkpoint, at time.Time)
 		if title == "" {
 			title = "(untitled)"
 		}
+		sourceTitle := title
 		if c.UseTitlePrefix() {
 			title = "[Apple Reminders] " + title
 		}
-		body := reminderBody(c, reminder)
+		body, sourceBody := reminderBody(c, reminder)
 		item := db.ImportItem{
-			ExternalID: "reminder:" + reminder.ID,
-			Title:      title,
-			Body:       body,
-			Author:     "apple-reminders-unknown",
-			Status:     "open",
-			CreatedAt:  previous.FirstSeen,
-			UpdatedAt:  previous.Version,
-			Priority:   priority,
+			ExternalID:  "reminder:" + reminder.ID,
+			Title:       title,
+			SourceTitle: &sourceTitle,
+			SourceBody:  &sourceBody,
+			Body:        body,
+			Author:      "apple-reminders-unknown",
+			Status:      "open",
+			CreatedAt:   previous.FirstSeen,
+			UpdatedAt:   previous.Version,
+			Priority:    priority,
 		}
 		if !c.UseTitlePrefix() {
 			item.Labels = []string{"apple-reminders"}
@@ -244,7 +248,7 @@ func reminderStatusRaw(reminder Reminder) string {
 	return "recurring:" + status + ":" + when.UTC().Format(time.RFC3339Nano)
 }
 
-func reminderBody(c Config, reminder Reminder) string {
+func reminderBody(c Config, reminder Reminder) (display, source string) {
 	parts := make([]string, 0, 5)
 	if reminder.Notes != "" {
 		parts = append(parts, reminder.Notes)
@@ -265,10 +269,12 @@ func reminderBody(c Config, reminder Reminder) string {
 		}
 		parts = append(parts, "Repeats: "+summary+". Complete in Apple Reminders.")
 	}
+	// The attribution footer is presentation, not an edit to published notes.
+	source = strings.Join(parts, "\n\n")
 	link := reminder.URL
 	if link == "" {
 		link = "reminders://" + url.PathEscape(c.ListID) + "/" + url.PathEscape(reminder.ID)
 	}
 	parts = append(parts, "---\nImported from Apple Reminders: "+link)
-	return strings.Join(parts, "\n\n")
+	return strings.Join(parts, "\n\n"), source
 }
