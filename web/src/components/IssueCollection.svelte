@@ -1857,8 +1857,8 @@
   }
 
   .table-body {
-    position: relative;
-    z-index: var(--z-kata-pane, 0);
+    /* Keeps the sticky header's z-index below the sidebar resize handle. */
+    isolation: isolate;
     flex: 1;
     overflow: auto;
     padding: 0 0 12px;

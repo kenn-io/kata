@@ -2144,16 +2144,9 @@
     min-height: 0;
     flex: 1;
     display: flex;
-    /* Shell stacking: navigation above the issue-list scroll body. Sticky table
-       header z-index is scoped in IssueCollection (.table-body), not filters. */
-    /* TODO: define and document global z-index layers for the entire UI. */
-    --z-kata-pane: 0;
-    --z-kata-chrome: 1;
   }
 
   .desktop-navigation {
-    position: relative;
-    z-index: var(--z-kata-chrome);
     flex: none;
     min-height: 0;
     display: flex;
@@ -2197,11 +2190,11 @@
   }
 
   .kata-main {
-    position: relative;
     flex: 1;
     min-width: 0;
     min-height: 0;
     display: flex;
+    position: relative;
     overflow: hidden;
   }
 
