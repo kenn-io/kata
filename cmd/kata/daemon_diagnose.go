@@ -14,10 +14,12 @@ import (
 
 	"github.com/oklog/ulid/v2"
 	"github.com/spf13/cobra"
+	"go.kenn.io/kit/safefileio"
+
 	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/client"
 	"go.kenn.io/kata/internal/config"
-	"go.kenn.io/kata/internal/daemon"
+	"go.kenn.io/kata/internal/daemon/federationapi"
 	"go.kenn.io/kata/internal/daemonruntime"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/storeopen"
@@ -25,7 +27,6 @@ import (
 	"go.kenn.io/kata/internal/storageinspect"
 	"go.kenn.io/kata/internal/version"
 	kataapi "go.kenn.io/kata/pkg/client"
-	"go.kenn.io/kit/safefileio"
 )
 
 // daemonDiagnosis contains operational identity, never authentication secrets.
@@ -679,7 +680,7 @@ func printDaemonDiagnosis(cmd *cobra.Command, result daemonDiagnosis) error {
 		}
 	}
 	if result.RootSigning != nil {
-		if _, err = fmt.Fprintf(cmd.OutOrStdout(), "  warning: %s\n", daemon.RootSigningWarning(*result.RootSigning)); err != nil {
+		if _, err = fmt.Fprintf(cmd.OutOrStdout(), "  warning: %s\n", federationapi.RootSigningWarning(*result.RootSigning)); err != nil {
 			return err
 		}
 	}

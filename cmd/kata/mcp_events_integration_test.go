@@ -21,7 +21,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"go.kenn.io/kata/internal/daemon"
+	"go.kenn.io/kata/internal/daemon/eventapi"
 	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/daemon/sweep"
 	"go.kenn.io/kata/internal/db"
@@ -114,7 +114,7 @@ func withRunningEventsDaemon(t *testing.T, receiver *signedReceiver) testenv.Opt
 		service, err := mcpevents.NewService(t.Context(), mcpevents.ServiceConfig{
 			Store:     cfg.DB,
 			Keys:      mcpevents.NewFileKeyProvider(t.TempDir() + "/mcp-events.key"),
-			Authority: daemon.NewMCPEventsAuthority(*cfg),
+			Authority: eventapi.NewMCPEventsAuthority(*cfg),
 			Webhook: mcpevents.NewWebhookClient(mcpevents.WebhookOptions{
 				Resolve: func(context.Context, string, string) ([]netip.Addr, error) {
 					return []netip.Addr{netip.MustParseAddr("8.8.8.8")}, nil

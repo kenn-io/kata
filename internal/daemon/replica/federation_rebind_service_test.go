@@ -1,15 +1,11 @@
 package replica_test
 
 import (
-	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"net/http"
 	"net/http/httptest"
-	"sync"
 	"sync/atomic"
 	"testing"
 	"testing/synctest"
@@ -31,18 +27,11 @@ import (
 
 const (
 	rebindSourceURL = "http://192.0.2.10:7777"
-	rebindTargetURL = "https://hub.example/kata"
 )
 
 type rebindFailingStore struct {
 	db.Storage
 	err error
-}
-
-type rebindBlockingClaimCommitStore struct {
-	db.Storage
-	commitStarted chan struct{}
-	commitRelease chan struct{}
 }
 
 type rebindLeaveValidationBarrierStore struct {
@@ -103,21 +92,6 @@ func (s *rebindFailingLeaveFenceStore) FenceRelayDisconnect(ctx context.Context,
 	return s.Storage.(db.RelayDisconnectFenceStore).FenceRelayDisconnect(ctx, projectID)
 }
 
-func (s rebindBlockingClaimCommitStore) ApplyClaimStatus(
-	ctx context.Context,
-	projectID int64,
-	issueUID string,
-	status db.ClaimStatus,
-) error {
-	close(s.commitStarted)
-	select {
-	case <-ctx.Done():
-		return ctx.Err()
-	case <-s.commitRelease:
-	}
-	return s.Storage.ApplyClaimStatus(ctx, projectID, issueUID, status)
-}
-
 func (s rebindFailingStore) RebindFederationBinding(context.Context, db.RebindFederationBindingParams) (db.FederationBinding, error) {
 	return db.FederationBinding{}, s.err
 }
@@ -127,7 +101,7 @@ func TestRebindFederationReplicaRejectsTargetBeforeCredentialRead(t *testing.T) 
 		name    string
 		catalog config.CatalogDaemonConfig
 	}{
-		{name: "missing name", catalog: config.CatalogDaemonConfig{URL: rebindTargetURL}},
+		{name: "missing name", catalog: config.CatalogDaemonConfig{URL: daemontest.RebindTargetURL}},
 		{name: "local entry", catalog: config.CatalogDaemonConfig{Name: "primary-hub", Local: true}},
 		{name: "plaintext", catalog: config.CatalogDaemonConfig{Name: "primary-hub", URL: rebindSourceURL}},
 		{name: "user info", catalog: config.CatalogDaemonConfig{Name: "primary-hub", URL: "https://user@hub.example"}},
@@ -190,7 +164,7 @@ func TestRebindFederationReplicaWaitsForOldEndpointSync(t *testing.T) {
 			t.Context(), store, credentials,
 			replica.RebindFederationReplicaParams{
 				ProjectID:  project.ID,
-				HubCatalog: config.CatalogDaemonConfig{Name: "primary-hub", URL: rebindTargetURL},
+				HubCatalog: config.CatalogDaemonConfig{Name: "primary-hub", URL: daemontest.RebindTargetURL},
 				FetchMetadata: func(context.Context, string, string, int64) (api.ProjectFederationBody, error) {
 					return api.ProjectFederationBody{ProjectID: 42, ProjectUID: project.UID}, nil
 				},
@@ -213,191 +187,7 @@ func TestRebindFederationReplicaWaitsForOldEndpointSync(t *testing.T) {
 	require.NoError(t, <-rebindDone)
 	currentBinding, err = store.FederationBindingByProject(t.Context(), project.ID)
 	require.NoError(t, err)
-	assert.Equal(t, rebindTargetURL, currentBinding.HubURL)
-}
-
-func TestRebindFederationReplicaWaitsForImmediateClaimForwardCommit(t *testing.T) {
-	for _, tc := range []struct {
-		name   string
-		method string
-		suffix string
-		body   []byte
-	}{
-		{name: "acquire", method: http.MethodPost, suffix: "lease/actions/acquire", body: []byte(`{"holder":"spoke-cli","client_kind":"cli","claim_kind":"hard"}`)},
-		{name: "renew", method: http.MethodPost, suffix: "lease/actions/renew", body: []byte(`{"holder":"spoke-cli","client_kind":"cli","ttl_seconds":300}`)},
-		{name: "release", method: http.MethodPost, suffix: "lease/actions/release", body: []byte(`{"holder":"spoke-cli","client_kind":"cli","reason":"done"}`)},
-		{name: "status", method: http.MethodGet, suffix: "lease"},
-		{name: "show refresh", method: http.MethodGet},
-		{name: "claim gate refresh", method: http.MethodPatch, body: []byte(`{"actor":"sync-agent","title":"updated title"}`)},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			ctx := t.Context()
-			commitStarted := make(chan struct{})
-			commitRelease := make(chan struct{})
-			var releaseOnce sync.Once
-			releaseCommit := func() { releaseOnce.Do(func() { close(commitRelease) }) }
-			t.Cleanup(releaseCommit)
-
-			store := daemontest.OpenReplicaServiceStore(t)
-			project, err := store.CreateProjectWithUID(ctx, "spoke-project", daemontest.ReplicaHubProjectUID)
-			require.NoError(t, err)
-			issue, _, err := store.CreateIssue(ctx, db.CreateIssueParams{
-				ProjectID: project.ID,
-				Title:     "claim target",
-				Author:    "tester",
-			})
-			require.NoError(t, err)
-
-			now := time.Now().UTC()
-			claim := &api.IssueClaimOut{
-				ClaimUID:          daemontest.ReplicaLocalProjectUID,
-				ProjectID:         42,
-				IssueUID:          issue.UID,
-				Holder:            "sync-agent",
-				HolderInstanceUID: store.InstanceUID(),
-				ClientKind:        "cli",
-				ClaimKind:         "hard",
-				AcquiredAt:        now,
-				Revision:          1,
-				UpdatedAt:         now,
-			}
-			oldHub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				w.Header().Set("Content-Type", "application/json")
-				if r.Method == http.MethodGet {
-					require.NoError(t, json.NewEncoder(w).Encode(api.ClaimStatusBody{
-						Held: true,
-						Holder: api.ClaimPrincipalOut{
-							HolderInstanceUID: store.InstanceUID(), Holder: "sync-agent", ClientKind: "cli",
-						},
-						Claim: claim, HubNow: now,
-					}))
-					return
-				}
-				require.NoError(t, json.NewEncoder(w).Encode(api.ClaimActionResponseBody{
-					Granted: true,
-					Holder: api.ClaimPrincipalOut{
-						HolderInstanceUID: store.InstanceUID(), Holder: "sync-agent", ClientKind: "cli",
-					},
-					Claim: claim,
-				}))
-			}))
-			t.Cleanup(oldHub.Close)
-
-			binding, err := store.UpsertFederationBinding(ctx, db.FederationBinding{
-				ProjectID: project.ID, Role: db.FederationRoleSpoke,
-				HubURL: oldHub.URL, HubProjectID: 42, HubProjectUID: project.UID,
-				ReplayHorizonEventID: 1, PushEnabled: true, Actor: "sync-agent",
-				AllowInsecure: true, Enabled: true,
-			})
-			require.NoError(t, err)
-			credentials := daemontest.NewReplicaCredentialStore()
-			credential := daemontest.RebindCredential(oldHub.URL, false, false)
-			credential.Capabilities = "claim"
-			credentials.Put(project.UID, credential)
-
-			blockingStore := rebindBlockingClaimCommitStore{
-				Storage: store, commitStarted: commitStarted, commitRelease: commitRelease,
-			}
-			server := daemontest.StartTestServer(t, httpd.Config{
-				DB: blockingStore, StartedAt: now, FederationCredentials: credentials,
-				FederationCatalog: []config.CatalogDaemonConfig{{
-					Name: "primary-hub", URL: rebindTargetURL,
-				}},
-				FederationRebindFetchMetadata: func(context.Context, string, string, int64) (api.ProjectFederationBody, error) {
-					return api.ProjectFederationBody{ProjectID: 42, ProjectUID: project.UID}, nil
-				},
-			})
-			claimPath := daemontest.IssuePathRef(project.ID, issue.ShortID, tc.suffix)
-			claimDone := make(chan error, 1)
-			go func() {
-				req, requestErr := http.NewRequestWithContext(
-					ctx, tc.method, server.URL+claimPath, bytes.NewReader(tc.body),
-				)
-				if requestErr != nil {
-					claimDone <- requestErr
-					return
-				}
-				if len(tc.body) > 0 {
-					req.Header.Set("Content-Type", "application/json")
-				}
-				resp, requestErr := http.DefaultClient.Do(req)
-				if requestErr != nil {
-					claimDone <- requestErr
-					return
-				}
-				_, copyErr := io.Copy(io.Discard, resp.Body)
-				closeErr := resp.Body.Close()
-				if copyErr != nil {
-					claimDone <- copyErr
-					return
-				}
-				if closeErr != nil {
-					claimDone <- closeErr
-					return
-				}
-				if resp.StatusCode != http.StatusOK {
-					claimDone <- fmt.Errorf("claim request returned HTTP %d", resp.StatusCode)
-					return
-				}
-				claimDone <- nil
-			}()
-
-			select {
-			case <-commitStarted:
-			case <-time.After(time.Second):
-				t.Fatal("forwarded claim response did not reach its local commit")
-			}
-
-			rebindDone := make(chan error, 1)
-			go func() {
-				req, requestErr := http.NewRequestWithContext(
-					ctx,
-					http.MethodPost,
-					fmt.Sprintf("%s/api/v1/federation/replicas/%d/actions/rebind", server.URL, project.ID),
-					bytes.NewBufferString(`{"hub_catalog":"primary-hub"}`),
-				)
-				if requestErr != nil {
-					rebindDone <- requestErr
-					return
-				}
-				req.Header.Set("Content-Type", "application/json")
-				resp, requestErr := http.DefaultClient.Do(req)
-				if requestErr != nil {
-					rebindDone <- requestErr
-					return
-				}
-				_, copyErr := io.Copy(io.Discard, resp.Body)
-				closeErr := resp.Body.Close()
-				if copyErr != nil {
-					rebindDone <- copyErr
-					return
-				}
-				if closeErr != nil {
-					rebindDone <- closeErr
-					return
-				}
-				if resp.StatusCode != http.StatusOK {
-					rebindDone <- fmt.Errorf("rebind request returned HTTP %d", resp.StatusCode)
-					return
-				}
-				rebindDone <- nil
-			}()
-
-			select {
-			case rebindErr := <-rebindDone:
-				releaseCommit()
-				t.Fatalf("rebind completed before the forwarded claim committed: %v", rebindErr)
-			case <-time.After(100 * time.Millisecond): //nolint:kennlint // deadlinetest: absence window; releaseCommit holds the forwarded claim, so the rebind must not complete
-			}
-
-			releaseCommit()
-			require.NoError(t, <-claimDone)
-			require.NoError(t, <-rebindDone)
-			converged, err := store.FederationBindingByProject(ctx, binding.ProjectID)
-			require.NoError(t, err)
-			assert.Equal(t, rebindTargetURL, converged.HubURL)
-		})
-	}
+	assert.Equal(t, daemontest.RebindTargetURL, currentBinding.HubURL)
 }
 
 func TestRebindFederationReplicaDistinguishesReverseProxyPaths(t *testing.T) {
@@ -426,7 +216,7 @@ func TestRebindFederationReplicaDistinguishesReverseProxyPaths(t *testing.T) {
 func TestRebindFederationReplicaConvergesCanonicalTargetFromRawDefaultPort(t *testing.T) {
 	const equivalentTargetURL = "https://hub.example:443/kata"
 	ctx := t.Context()
-	store, project, binding := prepareFederationRebind(t, rebindTargetURL)
+	store, project, binding := prepareFederationRebind(t, daemontest.RebindTargetURL)
 	binding.HubURL = equivalentTargetURL
 	binding.AllowInsecure = false
 	_, err := store.UpsertFederationBinding(ctx, binding)
@@ -438,7 +228,7 @@ func TestRebindFederationReplicaConvergesCanonicalTargetFromRawDefaultPort(t *te
 		ctx, store, credentials,
 		replica.RebindFederationReplicaParams{
 			ProjectID:  project.ID,
-			HubCatalog: config.CatalogDaemonConfig{Name: "primary-hub", URL: rebindTargetURL},
+			HubCatalog: config.CatalogDaemonConfig{Name: "primary-hub", URL: daemontest.RebindTargetURL},
 			FetchMetadata: func(context.Context, string, string, int64) (api.ProjectFederationBody, error) {
 				return api.ProjectFederationBody{ProjectID: 42, ProjectUID: project.UID}, nil
 			},
@@ -449,7 +239,7 @@ func TestRebindFederationReplicaConvergesCanonicalTargetFromRawDefaultPort(t *te
 	assert.Equal(t, replica.FederationRebindStateUnchanged, result.State)
 	converged, err := store.FederationBindingByProject(ctx, project.ID)
 	require.NoError(t, err)
-	assert.Equal(t, rebindTargetURL, converged.HubURL)
+	assert.Equal(t, daemontest.RebindTargetURL, converged.HubURL)
 }
 
 func TestRebindFederationReplicaConvergesEveryDurableState(t *testing.T) {
@@ -468,10 +258,10 @@ func TestRebindFederationReplicaConvergesEveryDurableState(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			credentialURL, bindingURL := rebindSourceURL, rebindSourceURL
 			if tc.credentialTarget {
-				credentialURL = rebindTargetURL
+				credentialURL = daemontest.RebindTargetURL
 			}
 			if tc.bindingTarget {
-				bindingURL = rebindTargetURL
+				bindingURL = daemontest.RebindTargetURL
 			}
 			store, project, originalBinding := prepareFederationRebind(t, bindingURL)
 			credentials := daemontest.NewReplicaCredentialStore()
@@ -484,13 +274,13 @@ func TestRebindFederationReplicaConvergesEveryDurableState(t *testing.T) {
 				replica.RebindFederationReplicaParams{
 					ProjectID: project.ID,
 					HubCatalog: config.CatalogDaemonConfig{ //nolint:gosec // contains a non-secret test sentinel
-						Name: "primary-hub", URL: rebindTargetURL,
+						Name: "primary-hub", URL: daemontest.RebindTargetURL,
 						Token:    "catalog-admin-secret",
 						TokenEnv: "CATALOG_TOKEN_ENV",
 					},
 					FetchMetadata: func(_ context.Context, hubURL, token string, projectID int64) (api.ProjectFederationBody, error) {
 						fetchCalls++
-						assert.Equal(t, rebindTargetURL, hubURL)
+						assert.Equal(t, daemontest.RebindTargetURL, hubURL)
 						assert.Equal(t, "enrollment-secret", token)
 						assert.Equal(t, int64(42), projectID)
 						return api.ProjectFederationBody{ProjectID: 42, ProjectUID: project.UID}, nil
@@ -502,7 +292,7 @@ func TestRebindFederationReplicaConvergesEveryDurableState(t *testing.T) {
 			assert.Equal(t, tc.wantState, result.State)
 			wantPreviousURL := rebindSourceURL
 			if tc.credentialTarget && tc.bindingTarget {
-				wantPreviousURL = rebindTargetURL
+				wantPreviousURL = daemontest.RebindTargetURL
 			}
 			assert.Equal(t, wantPreviousURL, result.PreviousHubURL)
 			assert.Equal(t, 1, fetchCalls)
@@ -512,12 +302,12 @@ func TestRebindFederationReplicaConvergesEveryDurableState(t *testing.T) {
 			require.NoError(t, readErr)
 			require.True(t, found)
 			wantCredential := credential
-			wantCredential.HubURL = rebindTargetURL
+			wantCredential.HubURL = daemontest.RebindTargetURL
 			wantCredential.AllowInsecure = false
 			assert.Equal(t, wantCredential, storedCredential)
 			storedBinding, readErr := store.FederationBindingByProject(t.Context(), project.ID)
 			require.NoError(t, readErr)
-			assert.Equal(t, rebindTargetURL, storedBinding.HubURL)
+			assert.Equal(t, daemontest.RebindTargetURL, storedBinding.HubURL)
 			assert.False(t, storedBinding.AllowInsecure)
 			assert.Equal(t, originalBinding.ReplayHorizonEventID, storedBinding.ReplayHorizonEventID)
 			assert.Equal(t, originalBinding.PullCursorEventID, storedBinding.PullCursorEventID)
@@ -541,7 +331,7 @@ func TestRebindFederationReplicaConvergesLegacyCredentialOnlyInsecureState(t *te
 		ctx, store, credentials,
 		replica.RebindFederationReplicaParams{
 			ProjectID:  project.ID,
-			HubCatalog: config.CatalogDaemonConfig{Name: "primary-hub", URL: rebindTargetURL},
+			HubCatalog: config.CatalogDaemonConfig{Name: "primary-hub", URL: daemontest.RebindTargetURL},
 			FetchMetadata: func(context.Context, string, string, int64) (api.ProjectFederationBody, error) {
 				return api.ProjectFederationBody{ProjectID: 42, ProjectUID: project.UID}, nil
 			},
@@ -550,12 +340,12 @@ func TestRebindFederationReplicaConvergesLegacyCredentialOnlyInsecureState(t *te
 
 	require.NoError(t, err)
 	assert.Equal(t, replica.FederationRebindStateRebound, result.State)
-	assert.Equal(t, rebindTargetURL, result.Binding.HubURL)
+	assert.Equal(t, daemontest.RebindTargetURL, result.Binding.HubURL)
 	assert.False(t, result.Binding.AllowInsecure)
 	credential, found, err := credentials.FederationCredential(ctx, project.UID)
 	require.NoError(t, err)
 	require.True(t, found)
-	assert.Equal(t, rebindTargetURL, credential.HubURL)
+	assert.Equal(t, daemontest.RebindTargetURL, credential.HubURL)
 	assert.False(t, credential.AllowInsecure)
 }
 
@@ -579,7 +369,7 @@ func TestRebindFederationReplicaRemoteValidationFailureLeavesLocalStateUnchanged
 				t.Context(), store, credentials,
 				replica.RebindFederationReplicaParams{
 					ProjectID:  project.ID,
-					HubCatalog: config.CatalogDaemonConfig{Name: "primary-hub", URL: rebindTargetURL},
+					HubCatalog: config.CatalogDaemonConfig{Name: "primary-hub", URL: daemontest.RebindTargetURL},
 					FetchMetadata: func(context.Context, string, string, int64) (api.ProjectFederationBody, error) {
 						return tc.metadata, tc.fetchErr
 					},
@@ -604,7 +394,7 @@ func TestRebindFederationReplicaResumesAfterBindingWriteFailure(t *testing.T) {
 	credentials.Put(project.UID, daemontest.RebindCredential(rebindSourceURL, false, false))
 	params := replica.RebindFederationReplicaParams{
 		ProjectID:  project.ID,
-		HubCatalog: config.CatalogDaemonConfig{Name: "primary-hub", URL: rebindTargetURL},
+		HubCatalog: config.CatalogDaemonConfig{Name: "primary-hub", URL: daemontest.RebindTargetURL},
 		FetchMetadata: func(context.Context, string, string, int64) (api.ProjectFederationBody, error) {
 			return api.ProjectFederationBody{ProjectID: 42, ProjectUID: project.UID}, nil
 		},
@@ -618,7 +408,7 @@ func TestRebindFederationReplicaResumesAfterBindingWriteFailure(t *testing.T) {
 	credentialAfterFailure, found, readErr := credentials.FederationCredential(t.Context(), project.UID)
 	require.NoError(t, readErr)
 	require.True(t, found)
-	assert.Equal(t, rebindTargetURL, credentialAfterFailure.HubURL)
+	assert.Equal(t, daemontest.RebindTargetURL, credentialAfterFailure.HubURL)
 	bindingAfterFailure, readErr := store.FederationBindingByProject(t.Context(), project.ID)
 	require.NoError(t, readErr)
 	assert.Equal(t, rebindSourceURL, bindingAfterFailure.HubURL)
@@ -628,7 +418,7 @@ func TestRebindFederationReplicaResumesAfterBindingWriteFailure(t *testing.T) {
 	assert.Equal(t, replica.FederationRebindStateResumed, result.State)
 	converged, readErr := store.FederationBindingByProject(t.Context(), project.ID)
 	require.NoError(t, readErr)
-	assert.Equal(t, rebindTargetURL, converged.HubURL)
+	assert.Equal(t, daemontest.RebindTargetURL, converged.HubURL)
 }
 
 func TestRebindFederationReplicaCredentialFailureLeavesBindingUnchanged(t *testing.T) {
@@ -641,7 +431,7 @@ func TestRebindFederationReplicaCredentialFailureLeavesBindingUnchanged(t *testi
 		t.Context(), store, credentials,
 		replica.RebindFederationReplicaParams{
 			ProjectID:  project.ID,
-			HubCatalog: config.CatalogDaemonConfig{Name: "primary-hub", URL: rebindTargetURL},
+			HubCatalog: config.CatalogDaemonConfig{Name: "primary-hub", URL: daemontest.RebindTargetURL},
 			FetchMetadata: func(context.Context, string, string, int64) (api.ProjectFederationBody, error) {
 				return api.ProjectFederationBody{ProjectID: 42, ProjectUID: project.UID}, nil
 			},
@@ -665,7 +455,7 @@ func TestRebindFederationReplicaManagedCatalogMustMatch(t *testing.T) {
 		t.Context(), store, credentials,
 		replica.RebindFederationReplicaParams{
 			ProjectID:  project.ID,
-			HubCatalog: config.CatalogDaemonConfig{Name: "another-hub", URL: rebindTargetURL},
+			HubCatalog: config.CatalogDaemonConfig{Name: "another-hub", URL: daemontest.RebindTargetURL},
 			FetchMetadata: func(context.Context, string, string, int64) (api.ProjectFederationBody, error) {
 				fetchCalls++
 				return api.ProjectFederationBody{}, nil
@@ -693,7 +483,7 @@ func TestRebindFederationReplicaPreservesCursorAdvancementDuringPreflight(t *tes
 		t.Context(), store, credentials,
 		replica.RebindFederationReplicaParams{
 			ProjectID:  project.ID,
-			HubCatalog: config.CatalogDaemonConfig{Name: "primary-hub", URL: rebindTargetURL},
+			HubCatalog: config.CatalogDaemonConfig{Name: "primary-hub", URL: daemontest.RebindTargetURL},
 			FetchMetadata: func(ctx context.Context, _ string, _ string, _ int64) (api.ProjectFederationBody, error) {
 				require.NoError(t, store.AdvanceFederationPullCursor(ctx, project.ID, 25))
 				require.NoError(t, store.AdvanceFederationPushCursor(ctx, project.ID, 26))
@@ -722,7 +512,7 @@ func TestRebindFederationReplicaDrainsBeforePreparedLeave(t *testing.T) {
 			ctx, store, credentials,
 			replica.RebindFederationReplicaParams{
 				ProjectID:  project.ID,
-				HubCatalog: config.CatalogDaemonConfig{Name: "primary-hub", URL: rebindTargetURL},
+				HubCatalog: config.CatalogDaemonConfig{Name: "primary-hub", URL: daemontest.RebindTargetURL},
 				FetchMetadata: func(context.Context, string, string, int64) (api.ProjectFederationBody, error) {
 					close(fetchStarted)
 					select {
@@ -787,7 +577,7 @@ func prepareFederationRebind(
 	ctx := t.Context()
 	project, err := store.CreateProjectWithUID(ctx, "spoke-project", daemontest.ReplicaHubProjectUID)
 	require.NoError(t, err)
-	bindingTarget := bindingURL == rebindTargetURL
+	bindingTarget := bindingURL == daemontest.RebindTargetURL
 	binding, err := store.UpsertFederationBinding(ctx, db.FederationBinding{
 		ProjectID: project.ID, Role: db.FederationRoleSpoke,
 		HubURL: bindingURL, HubProjectID: 42, HubProjectUID: project.UID,
@@ -806,7 +596,7 @@ func rebindToTarget(t *testing.T, store db.Storage, credentials config.Federatio
 		t.Context(), store, credentials,
 		replica.RebindFederationReplicaParams{
 			ProjectID:  project.ID,
-			HubCatalog: config.CatalogDaemonConfig{Name: "primary-hub", URL: rebindTargetURL},
+			HubCatalog: config.CatalogDaemonConfig{Name: "primary-hub", URL: daemontest.RebindTargetURL},
 			FetchMetadata: func(context.Context, string, string, int64) (api.ProjectFederationBody, error) {
 				return api.ProjectFederationBody{ProjectID: 42, ProjectUID: project.UID}, nil
 			},
@@ -831,7 +621,7 @@ func TestAbortedFederationReplicaLeaveAllowsRebind(t *testing.T) {
 	require.NoError(t, rebindToTarget(t, store, credentials, project))
 	binding, err := store.FederationBindingByProject(t.Context(), project.ID)
 	require.NoError(t, err)
-	assert.Equal(t, rebindTargetURL, binding.HubURL)
+	assert.Equal(t, daemontest.RebindTargetURL, binding.HubURL)
 }
 
 func TestPrepareFederationReplicaLeaveFencesMoveAfterPreflight(t *testing.T) {

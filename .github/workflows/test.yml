@@ -532,7 +532,7 @@ jobs:
             export KATA_TEST_POSTGRES_AUTO_CONTAINER=0
             run_tests go-no-postgres "$POSTGRES_PACKAGES" || failed=1
             # Keep these packages aligned with the PostgreSQL job's single tests.
-            run_tests go-no-postgres-single "./cmd/kata ./internal/client ./internal/daemon ./internal/federation
+            run_tests go-no-postgres-single "./cmd/kata ./internal/client ./internal/daemon/issueapi ./internal/federation
               ./internal/mcp ./internal/rootbridge" -run "Postgres|$POSTGRES_TESTS" || failed=1
           fi
           wait "$cli_1" || failed=1
@@ -806,7 +806,7 @@ jobs:
           go tool gotestsum --format pkgname-and-test-fails --format-icons text
           --jsonfile "gotestsum/postgres-pg17-cli.json" --rerun-fails=2
           --rerun-fails-report "gotestsum/postgres-pg17-cli-reruns.txt"
-          --packages "./cmd/kata ./internal/client ./internal/daemon ./internal/federation
+          --packages "./cmd/kata ./internal/client ./internal/daemon/issueapi ./internal/federation
           ./internal/mcp ./internal/rootbridge ./e2e" -- -count=1 -p 4 -run "Postgres|$POSTGRES_TESTS"
 
       - name: Upload PostgreSQL CLI test results

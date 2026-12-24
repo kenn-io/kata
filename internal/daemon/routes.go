@@ -8,9 +8,13 @@ import (
 	"go.kenn.io/kata/internal/daemon/attachmentapi"
 	"go.kenn.io/kata/internal/daemon/claimapi"
 	"go.kenn.io/kata/internal/daemon/cronapi"
+	"go.kenn.io/kata/internal/daemon/eventapi"
+	"go.kenn.io/kata/internal/daemon/federationapi"
 	"go.kenn.io/kata/internal/daemon/httpd"
+	"go.kenn.io/kata/internal/daemon/issueapi"
 	"go.kenn.io/kata/internal/daemon/projectapi"
 	"go.kenn.io/kata/internal/daemon/syncapi"
+	"go.kenn.io/kata/internal/daemon/webapi"
 )
 
 // NewServer builds a daemon server that serves every route.
@@ -27,14 +31,14 @@ func registerRoutes(humaAPI huma.API, mux *http.ServeMux, cfg httpd.Config) {
 	registerOpenAPIYAML(mux, cfg.HostAccess)
 	for _, register := range []httpd.RegisterRoutes{
 		projectapi.Register,
-		registerIssueRoutes,
+		issueapi.Register,
 		claimapi.Register,
 		attachmentapi.Register,
-		registerEventRoutes,
+		eventapi.Register,
 		cronapi.Register,
-		registerFederationRoutes,
+		federationapi.Register,
 		syncapi.Register,
-		registerWebRoutes,
+		webapi.Register,
 	} {
 		register(humaAPI, mux, cfg)
 	}

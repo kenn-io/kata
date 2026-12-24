@@ -2,13 +2,16 @@ package daemontest
 
 import (
 	"bytes"
+	"context"
 	"encoding/json/v2"
 	"io"
 	"net/http"
+	"sync"
 	"testing"
 
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/githubsync"
 )
@@ -104,4 +107,37 @@ func MustDaemonGitHubSyncConfig(t testing.TB, host, owner, repo string, repoID i
 	})
 	require.NoError(t, err)
 	return config
+}
+
+const (
+	// RebindTargetURL is the hub address that a rebind moves to.
+	RebindTargetURL = "https://hub.example/kata"
+)
+
+// CountingFederationAccess records every host federation authorization the
+// daemon asks for, so a test can assert how many times one request was
+// evaluated.
+type CountingFederationAccess struct {
+	mu         sync.Mutex
+	operations []httpd.HostFederationOperation
+}
+
+// AuthorizeFederation records the operation and allows it.
+func (c *CountingFederationAccess) AuthorizeFederation(
+	_ context.Context,
+	request httpd.HostFederationAccessRequest,
+) (httpd.HostFederationAccessDecision, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.operations = append(c.operations, request.Operation)
+	return httpd.HostFederationAccessDecision{
+		TransactionFence: func(context.Context, db.Transaction) error { return nil },
+	}, nil
+}
+
+// Snapshot returns a copy of the recorded operations.
+func (c *CountingFederationAccess) Snapshot() []httpd.HostFederationOperation {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return append([]httpd.HostFederationOperation(nil), c.operations...)
 }

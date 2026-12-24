@@ -38,6 +38,7 @@ import (
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/daemon"
 	"go.kenn.io/kata/internal/daemon/cronapi"
+	"go.kenn.io/kata/internal/daemon/federationapi"
 	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/daemon/search"
 	"go.kenn.io/kata/internal/daemon/sweep"
@@ -780,7 +781,7 @@ func daemonStatusCmd() *cobra.Command {
 				}
 			}
 			if selected.RootSigning != nil {
-				if _, err := fmt.Fprintf(cmd.OutOrStdout(), "  warning: %s\n", daemon.RootSigningWarning(*selected.RootSigning)); err != nil {
+				if _, err := fmt.Fprintf(cmd.OutOrStdout(), "  warning: %s\n", federationapi.RootSigningWarning(*selected.RootSigning)); err != nil {
 					return err
 				}
 			}
@@ -1614,7 +1615,7 @@ func runDaemonProcess(
 		return fmt.Errorf("check root attribution signing key: %w", err)
 	}
 	if rootSigningHealth != nil {
-		_, _ = fmt.Fprintln(diagnostics, "kata daemon: "+daemon.RootSigningWarning(*rootSigningHealth))
+		_, _ = fmt.Fprintln(diagnostics, "kata daemon: "+federationapi.RootSigningWarning(*rootSigningHealth))
 	}
 
 	runtimeEndpoint := runtimeEndpointForListener(endpoint, listener)

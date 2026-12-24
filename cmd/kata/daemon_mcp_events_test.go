@@ -17,6 +17,7 @@ import (
 
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/daemon"
+	"go.kenn.io/kata/internal/daemon/eventapi"
 	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/sqlitestore"
@@ -40,8 +41,8 @@ func startMCPEventsForTest(t *testing.T, store db.Storage, events config.MCPEven
 	cfg := config.DaemonConfig{MCPEvents: events}
 	service, reason := startMCPEvents(ctx, workers, mcpEventsStartup{
 		Config: cfg, KeyPath: keyPath, Store: store,
-		Authority:   daemon.NewMCPEventsAuthority(httpd.Config{DB: store}),
-		Broadcaster: daemon.NewMCPEventsSubscriber(httpd.NewEventBroadcaster()),
+		Authority:   eventapi.NewMCPEventsAuthority(httpd.Config{DB: store}),
+		Broadcaster: eventapi.NewMCPEventsSubscriber(httpd.NewEventBroadcaster()),
 		Log:         log.New(io.Discard, "", 0),
 	})
 	stop := func() {

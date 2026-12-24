@@ -207,7 +207,7 @@ metadata optimistic-concurrency semantics. So this design adds a dedicated
 `issues.content_revision`, monotonic, bumped by every writer that actually
 changes title or body and by nothing else. Today those writers are
 `EditIssue`, `EditIssueAtomic` (the active PATCH route,
-`internal/daemon/handlers_issues.go`), and issue import
+`internal/daemon/issueapi/handlers_issues.go`), and issue import
 (`updateImportedIssue`, `internal/db/sqlitestore/imports.go`). The two
 interactive paths already funnel field changes through
 `issueFieldUpdatePlan`, which is the natural bump site (it must distinguish

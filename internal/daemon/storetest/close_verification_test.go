@@ -22,6 +22,7 @@ import (
 	"go.kenn.io/kata/internal/daemon"
 	"go.kenn.io/kata/internal/daemon/daemontest"
 	"go.kenn.io/kata/internal/daemon/httpd"
+	"go.kenn.io/kata/internal/daemon/issueapi"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/pgstore"
 	"go.kenn.io/kata/internal/db/pgstore/pgstoretest"
@@ -650,7 +651,7 @@ func exerciseFileEvidenceRoundTrip(t *testing.T, env *testenv.Env, root string, 
 	evURL := fmt.Sprintf("/api/v1/projects/%d/issues/%s/file-evidence", projectID, issueRef)
 	resp, raw = daemontest.EnvDoRaw(t, env, http.MethodGet, evURL+"?index=0", nil, nil)
 	require.Equal(t, 200, resp.StatusCode, string(raw))
-	var body daemon.FileEvidenceBody
+	var body issueapi.FileEvidenceBody
 	require.NoError(t, json.Unmarshal(raw, &body))
 	assert.Equal(t, "unchanged", body.Status)
 	assert.Empty(t, body.Content)
