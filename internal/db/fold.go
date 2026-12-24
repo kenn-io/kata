@@ -981,8 +981,8 @@ func mergeChecklist(current, from, to jsontext.Value) jsontext.Value {
 		return nil
 	}
 	// Only a change in relative order of shared IDs overrides the current order.
-	sharedBefore := slices.DeleteFunc(original, func(id string) bool { return after[id] == nil })
-	sharedAfter := slices.DeleteFunc(slices.Clone(incoming), func(id string) bool { return before[id] == nil })
+	sharedBefore := slices.DeleteFunc(original, func(id string) bool { return live[id] == nil })
+	sharedAfter := slices.DeleteFunc(slices.Clone(incoming), func(id string) bool { return before[id] == nil || live[id] == nil })
 	if !slices.Equal(sharedBefore, sharedAfter) {
 		for _, id := range order {
 			if after[id] == nil {

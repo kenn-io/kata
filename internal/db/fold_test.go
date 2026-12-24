@@ -580,6 +580,7 @@ func TestFold_ChecklistReplay(t *testing.T) {
 		{"add null after tick", `{"checklist":[{"id":"a","done":true}]}`, `[{"id":"a","done":false}]`, "[" + a + "]", `{"checklist":[` + tick + "]}"},
 		{"duplicate IDs replace", `{"checklist":[` + c + "]}", ab, "[" + b + "," + b + "]", `{"checklist":[` + b + "," + b + "]}"},
 		{"uncontested reorder", `{"checklist":` + ab + "}", ab, ba, `{"checklist":` + ba + "}"},
+		{"move deleted item", `{"checklist":[` + c + "," + b + "]}", "[" + a + "," + b + "," + c + "]", "[" + b + "," + a + "," + c + "]", `{"checklist":[` + c + "," + b + "]}"},
 		{"reorder after tick and add", `{"checklist":[` + c + "," + tick + "," + b + "]}", ab, ba, `{"checklist":[` + b + "," + tick + "," + c + "]}"},
 		{"tick after reorder", `{"checklist":` + ba + "}", ab, "[" + tick + "," + b + "]", `{"checklist":[` + b + "," + tick + "]}"},
 	} {
