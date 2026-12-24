@@ -115,6 +115,7 @@ func TestQuickstartExplainsTeammateFlow(t *testing.T) {
 		"alice / claude",
 		"alice / codex",
 		"KATA_TEAMMATE= to opt out",
+		"send requests to alice, not alice/codex",
 		"KATA_INBOX_USER=coordinator/teammate-1",
 		"metadata.teammate",
 		"kata comment abc4 --body-stdin <<-'EOF'\n\tThe retry path reuses the original export ID.\n\tEOF\n",

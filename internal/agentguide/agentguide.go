@@ -333,6 +333,8 @@ const fragTeammates = `9. Attribute swarm contributions and request attention wi
    In Claude Code or Codex sessions, CLI issue history can show alice / claude
    or alice / codex automatically. Set KATA_TEAMMATE= to opt out. Inference
    never changes the accountable actor, reply routing or inbox address.
+   That name is not an inbox: send requests to alice, not alice/codex. Kata
+   doesn't change where requests are delivered.
 
    Comment creation stores the teammate in its dedicated field. New issue
    creation stores metadata.teammate. The author remains the accountable

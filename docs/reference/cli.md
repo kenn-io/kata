@@ -85,6 +85,9 @@ When you write to an issue from Claude Code or Codex, `kata events` and
 comment history can show `alice / claude` or `alice / codex`. The inferred name
 is for display only. It leaves the actor, comment teammate, issue metadata,
 notification sender and reply address unchanged.
+That name is not an inbox: send requests to `alice`, not `alice/codex`. Kata
+doesn't change where requests are delivered.
+
 Cron run observations use only an explicitly supplied teammate; session
 attribution does not fill their teammate field.
 
