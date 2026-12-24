@@ -18,10 +18,11 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
 	"go.kenn.io/kata/internal/activity"
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/cron"
-	"go.kenn.io/kata/internal/daemon"
+	"go.kenn.io/kata/internal/daemon/replica"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/sqlitestore"
 	"go.kenn.io/kata/internal/federation"
@@ -210,25 +211,6 @@ func (h *fakeHub) RevokeEnrollment(_ context.Context, enrollmentID int64) error 
 	return h.revokeErr
 }
 
-type fakeCredentialStore struct {
-	mu                  sync.Mutex
-	credentials         map[string]config.FederationCredential
-	storeCalls          []credentialStoreCall
-	managedReserveCalls []config.FederationManagedCredentialReservation
-	managedDeleteCalls  []config.FederationManagedCredentialReservation
-	deleteCalls         []string
-	rekeyCalls          []config.FederationCredentialRekey
-	readErr             error
-	storeErr            error
-	rekeyErr            error
-	failStoreAt         int
-}
-
-type credentialStoreCall struct {
-	projectUID string
-	credential config.FederationCredential
-}
-
 type baseCredentialStore struct {
 	delegate *fakeCredentialStore
 }
@@ -317,8 +299,8 @@ func (s *orderedReplicaServiceStore) ProjectByUID(
 func (s *failAdoptionLookupAfterRekeyStore) ProjectByUID(
 	ctx context.Context, projectUID string,
 ) (db.Project, error) {
-	_, localFound := s.credentials.get(s.localUID)
-	_, hubFound := s.credentials.get(s.hubUID)
+	_, localFound := s.credentials.Get(s.localUID)
+	_, hubFound := s.credentials.Get(s.hubUID)
 	s.mu.Lock()
 	if projectUID == s.hubUID && !s.failed && hubFound && !localFound {
 		s.failed = true
@@ -327,161 +309,6 @@ func (s *failAdoptionLookupAfterRekeyStore) ProjectByUID(
 	}
 	s.mu.Unlock()
 	return s.Store.ProjectByUID(ctx, projectUID)
-}
-
-func newFakeCredentialStore() *fakeCredentialStore {
-	return &fakeCredentialStore{credentials: make(map[string]config.FederationCredential)}
-}
-
-func (s *fakeCredentialStore) FederationCredential(
-	_ context.Context, projectUID string,
-) (config.FederationCredential, bool, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.readErr != nil {
-		return config.FederationCredential{}, false, s.readErr
-	}
-	credential, ok := s.credentials[projectUID]
-	return credential, ok, nil
-}
-
-func (s *fakeCredentialStore) StoreFederationCredential(
-	_ context.Context, projectUID string, credential config.FederationCredential,
-) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.storeCalls = append(s.storeCalls, credentialStoreCall{projectUID: projectUID, credential: credential})
-	if s.storeErr != nil && (s.failStoreAt == 0 || len(s.storeCalls) == s.failStoreAt) {
-		return s.storeErr
-	}
-	s.credentials[projectUID] = credential
-	return nil
-}
-
-func (s *fakeCredentialStore) DeleteFederationCredential(
-	_ context.Context, projectUID string,
-) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.deleteCalls = append(s.deleteCalls, projectUID)
-	delete(s.credentials, projectUID)
-	return nil
-}
-
-func (s *fakeCredentialStore) RekeyFederationCredential(
-	_ context.Context, rekey config.FederationCredentialRekey,
-) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.rekeyCalls = append(s.rekeyCalls, rekey)
-	if s.rekeyErr != nil {
-		return s.rekeyErr
-	}
-	source, sourceFound := s.credentials[rekey.FromProjectUID]
-	target, targetFound := s.credentials[rekey.ToProjectUID]
-	if !sourceFound {
-		if targetFound && target == rekey.Replacement {
-			return nil
-		}
-		return config.ErrFederationCredentialConflict
-	}
-	if source != rekey.Expected ||
-		(targetFound && target != rekey.Expected && target != rekey.Replacement) {
-		return config.ErrFederationCredentialConflict
-	}
-	s.credentials[rekey.ToProjectUID] = rekey.Replacement
-	delete(s.credentials, rekey.FromProjectUID)
-	return nil
-}
-
-func (s *fakeCredentialStore) ReserveManagedFederationCredential(
-	_ context.Context, reservation config.FederationManagedCredentialReservation,
-) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.managedReserveCalls = append(s.managedReserveCalls, reservation)
-	if existing, found := s.credentials[reservation.ProjectUID]; found &&
-		existing != reservation.Credential {
-		return config.ErrFederationCredentialConflict
-	}
-	s.credentials[reservation.ProjectUID] = reservation.Credential
-	return nil
-}
-
-func (s *fakeCredentialStore) FindManagedFederationCredential(
-	_ context.Context, projectName string,
-) (config.FederationManagedCredentialReservation, bool, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	var match config.FederationManagedCredentialReservation
-	found := false
-	for projectUID, credential := range s.credentials {
-		if !credential.ManagedByConfig || credential.SpokeProjectName != projectName {
-			continue
-		}
-		if found {
-			return config.FederationManagedCredentialReservation{}, false,
-				config.ErrFederationCredentialConflict
-		}
-		match = config.FederationManagedCredentialReservation{
-			ProjectUID: projectUID,
-			Credential: credential,
-		}
-		found = true
-	}
-	return match, found, nil
-}
-
-func (s *fakeCredentialStore) ListManagedFederationCredentials(_ context.Context) ([]config.FederationManagedCredentialReservation, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	var result []config.FederationManagedCredentialReservation
-	for uid, credential := range s.credentials {
-		if credential.ManagedByConfig {
-			result = append(result, config.FederationManagedCredentialReservation{ProjectUID: uid, Credential: credential})
-		}
-	}
-	return result, nil
-}
-
-func (s *fakeCredentialStore) DeleteManagedFederationCredential(
-	_ context.Context, reservation config.FederationManagedCredentialReservation,
-) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.managedDeleteCalls = append(s.managedDeleteCalls, reservation)
-	current, found := s.credentials[reservation.ProjectUID]
-	if !found {
-		return nil
-	}
-	if current != reservation.Credential || !current.ManagedByConfig {
-		return config.ErrFederationCredentialConflict
-	}
-	delete(s.credentials, reservation.ProjectUID)
-	return nil
-}
-
-func (s *fakeCredentialStore) ReplaceManagedFederationCredential(
-	_ context.Context,
-	expected config.FederationManagedCredentialReservation,
-	replacement config.FederationManagedCredentialReservation,
-) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	current, found := s.credentials[expected.ProjectUID]
-	if !found || current != expected.Credential ||
-		replacement.ProjectUID != expected.ProjectUID {
-		return config.ErrFederationCredentialConflict
-	}
-	s.credentials[expected.ProjectUID] = replacement.Credential
-	return nil
-}
-
-func (s *fakeCredentialStore) get(projectUID string) (config.FederationCredential, bool) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	credential, ok := s.credentials[projectUID]
-	return credential, ok
 }
 
 // leaveAfterHubOperationStore commits an explicit-leave stamp in the window
@@ -525,15 +352,15 @@ func (s *leaveAfterHubOperationStore) FindManagedFederationCredential(
 }
 
 func (s *leaveAfterHubOperationStore) stampLeavePending(projectName string) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	for projectUID, credential := range s.credentials {
+	s.Mu.Lock()
+	defer s.Mu.Unlock()
+	for projectUID, credential := range s.Credentials {
 		if !credential.ManagedByConfig || credential.SpokeProjectName != projectName {
 			continue
 		}
 		credential.LeavePending = true
 		credential.PendingEnrollmentID = 0
-		s.credentials[projectUID] = credential
+		s.Credentials[projectUID] = credential
 	}
 }
 
@@ -595,14 +422,14 @@ func (s *tokenRotatedDuringConvergenceStore) FindManagedFederationCredential(
 }
 
 func (s *tokenRotatedDuringConvergenceStore) rotateToken(projectName string) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	for projectUID, credential := range s.credentials {
+	s.Mu.Lock()
+	defer s.Mu.Unlock()
+	for projectUID, credential := range s.Credentials {
 		if !credential.ManagedByConfig || credential.SpokeProjectName != projectName {
 			continue
 		}
 		credential.Token = "rotated-" + credential.Token
-		s.credentials[projectUID] = credential
+		s.Credentials[projectUID] = credential
 	}
 }
 
@@ -619,9 +446,9 @@ func TestReconcileMappingCreatesEnrollsAdoptsPushesAndWakes(t *testing.T) {
 		project, err := store.ProjectByName(t.Context(), "spoke-project")
 		require.NoError(t, err, "local project must exist before hub enrollment")
 		assert.NotEqual(t, hubProjectUID, project.UID)
-		_, ok := credentials.get(project.UID)
+		_, ok := credentials.Get(project.UID)
 		assert.False(t, ok, "generated reservation must not use the local UID")
-		persisted, ok := credentials.get(hubProjectUID)
+		persisted, ok := credentials.Get(hubProjectUID)
 		require.True(t, ok, "enrollment token must be durable before hub enrollment")
 		assert.Equal(t, persisted.Token, request.Token)
 		assert.NotEmpty(t, request.Token)
@@ -653,7 +480,7 @@ func TestReconcileMappingCreatesEnrollsAdoptsPushesAndWakes(t *testing.T) {
 	assert.True(t, request.AllowAdoptionSnapshotAuthors)
 	assert.Empty(t, hub.rotationCalls)
 
-	credential, ok := credentials.get(project.UID)
+	credential, ok := credentials.Get(project.UID)
 	require.True(t, ok)
 	assert.Equal(t, request.Token, credential.Token)
 	assert.Equal(t, "identity-user", credential.Actor)
@@ -732,7 +559,7 @@ func TestReconcileMappingGeneratedReservationRequiresManagedStore(t *testing.T) 
 	projects, listErr := store.ListProjects(ctx)
 	require.NoError(t, listErr)
 	assert.Empty(t, projects)
-	assert.Empty(t, delegate.credentials)
+	assert.Empty(t, delegate.Credentials)
 }
 
 func TestReconcileMappingLeaveDuringConvergenceRevokesTheStampedEnrollment(t *testing.T) {
@@ -754,7 +581,7 @@ func TestReconcileMappingLeaveDuringConvergenceRevokesTheStampedEnrollment(t *te
 
 		require.NoError(t, err, "an explicit leave wins over a convergence conflict")
 		assert.Equal(t, []int64{hub.enrollment.ID}, hub.revokeCalls)
-		stamped, found := credentials.get(hubProjectUID)
+		stamped, found := credentials.Get(hubProjectUID)
 		require.True(t, found)
 		assert.True(t, stamped.LeavePending)
 		assert.Equal(t, hub.enrollment.ID, stamped.PendingEnrollmentID,
@@ -818,7 +645,7 @@ func TestReconcileMappingSuppressedLeaveToleratesFailedRevocation(t *testing.T) 
 		require.NoError(t, err)
 		prepared := make(chan error, 1)
 		go func() {
-			_, prepareErr := daemon.PrepareFederationReplicaLeave(
+			_, prepareErr := replica.PrepareFederationReplicaLeave(
 				ctx, store, credentials, localProject.ID, "",
 			)
 			prepared <- prepareErr
@@ -830,7 +657,7 @@ func TestReconcileMappingSuppressedLeaveToleratesFailedRevocation(t *testing.T) 
 			_ = preparedDone()
 		}()
 		synctest.Wait()
-		credential, found := credentials.get(hubProjectUID)
+		credential, found := credentials.Get(hubProjectUID)
 		require.True(t, found)
 		require.True(t, credential.LeavePending)
 		release()
@@ -841,7 +668,7 @@ func TestReconcileMappingSuppressedLeaveToleratesFailedRevocation(t *testing.T) 
 			"a suppressed mapping must not fail reconciliation for an unreachable hub")
 		require.NoError(t, preparedDone())
 		assert.Equal(t, []int64{hub.enrollment.ID}, hub.revokeCalls)
-		retained, found := credentials.get(hubProjectUID)
+		retained, found := credentials.Get(hubProjectUID)
 		require.True(t, found)
 		assert.True(t, retained.LeavePending)
 		assert.Equal(t, hub.enrollment.ID, retained.PendingEnrollmentID,
@@ -868,7 +695,7 @@ func TestReconcileMappingUnsuppressedLeaveSurfacesFailedRevocation(t *testing.T)
 	require.ErrorIs(t, err, federation.ErrHubUnavailable,
 		"a mapping that was not locally left must retry the revocation")
 	assert.Equal(t, []int64{hub.enrollment.ID}, hub.revokeCalls)
-	stamped, found := credentials.get(hubProjectUID)
+	stamped, found := credentials.Get(hubProjectUID)
 	require.True(t, found)
 	assert.Equal(t, hub.enrollment.ID, stamped.PendingEnrollmentID)
 }
@@ -885,7 +712,7 @@ func TestReconcileMappingUnsuppressedReservationChangeSurfacesConvergenceConflic
 	require.NoError(t, err)
 
 	credentials := newTokenRotatedDuringConvergenceStore()
-	credentials.credentials[project.UID] = managedCredential()
+	credentials.Credentials[project.UID] = managedCredential()
 	// The reconciled binding reuses its enrollment, so no hub enrollment call
 	// exists to arm on. The managed lookups before EnsureFederationReplica's
 	// revalidation are the pending-leave probe, the preflight reservation
@@ -937,7 +764,7 @@ func TestReconcileMappingManagedCleanupLookupRequiresManagedStore(t *testing.T) 
 	delegate := newFakeCredentialStore()
 	pending := managedCredential()
 	pending.Actor = ""
-	delegate.credentials[hubProjectUID] = pending
+	delegate.Credentials[hubProjectUID] = pending
 	credentials := &baseCredentialStore{delegate: delegate}
 	hub := newFakeHub()
 
@@ -953,7 +780,7 @@ func TestReconcileMappingManagedCleanupLookupRequiresManagedStore(t *testing.T) 
 	projects, listErr := store.ListProjects(ctx)
 	require.NoError(t, listErr)
 	assert.Empty(t, projects)
-	final, found := delegate.get(hubProjectUID)
+	final, found := delegate.Get(hubProjectUID)
 	require.True(t, found)
 	assert.Equal(t, pending, final)
 }
@@ -970,7 +797,7 @@ func TestReconcileMappingManualCredentialMovesLocalUIDToHubUID(t *testing.T) {
 	manual.HubProjectName = ""
 	manual.RequestedActor = ""
 	manual.SpokeProjectName = ""
-	credentials.credentials[project.UID] = manual
+	credentials.Credentials[project.UID] = manual
 
 	err = federation.ReconcileMapping(
 		ctx, store, credentials, newFakeHub(), testCatalog(), testMapping(), nil,
@@ -1108,8 +935,8 @@ func TestReconcileMappingAtomicRekeyFailureLeavesStandaloneStateRetryable(t *tes
 	manual.HubCatalog = ""
 	manual.HubProjectName = ""
 	manual.RequestedActor = ""
-	credentials.credentials[project.UID] = manual
-	credentials.rekeyErr = errors.New("injected atomic rekey failure")
+	credentials.Credentials[project.UID] = manual
+	credentials.RekeyErr = errors.New("injected atomic rekey failure")
 	hub := newFakeHub()
 	wakes := 0
 
@@ -1121,14 +948,14 @@ func TestReconcileMappingAtomicRekeyFailureLeavesStandaloneStateRetryable(t *tes
 	assert.ErrorIs(t, firstErr, federation.ErrCredentialIO)
 	require.Len(t, hub.enrollmentCalls, 1)
 	assert.Equal(t, manual.Token, hub.enrollmentCalls[0].Token)
-	require.Len(t, credentials.rekeyCalls, 1)
-	assert.Equal(t, project.UID, credentials.rekeyCalls[0].FromProjectUID)
-	assert.Equal(t, hubProjectUID, credentials.rekeyCalls[0].ToProjectUID)
-	assert.Equal(t, manual, credentials.rekeyCalls[0].Expected)
-	assert.Equal(t, "identity-user", credentials.rekeyCalls[0].Replacement.Actor)
-	assert.True(t, credentials.rekeyCalls[0].Replacement.ManagedByConfig)
-	assert.Empty(t, credentials.storeCalls)
-	assert.Empty(t, credentials.deleteCalls)
+	require.Len(t, credentials.RekeyCalls, 1)
+	assert.Equal(t, project.UID, credentials.RekeyCalls[0].FromProjectUID)
+	assert.Equal(t, hubProjectUID, credentials.RekeyCalls[0].ToProjectUID)
+	assert.Equal(t, manual, credentials.RekeyCalls[0].Expected)
+	assert.Equal(t, "identity-user", credentials.RekeyCalls[0].Replacement.Actor)
+	assert.True(t, credentials.RekeyCalls[0].Replacement.ManagedByConfig)
+	assert.Empty(t, credentials.StoreCalls)
+	assert.Empty(t, credentials.DeleteCalls)
 	assert.Zero(t, wakes)
 
 	unchanged, err := store.ProjectByName(t.Context(), project.Name)
@@ -1136,13 +963,13 @@ func TestReconcileMappingAtomicRekeyFailureLeavesStandaloneStateRetryable(t *tes
 	assert.Equal(t, project, unchanged)
 	_, bindingErr := store.FederationBindingByProject(t.Context(), project.ID)
 	assert.ErrorIs(t, bindingErr, db.ErrNotFound)
-	localCredential, ok := credentials.get(project.UID)
+	localCredential, ok := credentials.Get(project.UID)
 	require.True(t, ok)
 	assert.Equal(t, manual, localCredential)
-	_, ok = credentials.get(hubProjectUID)
+	_, ok = credentials.Get(hubProjectUID)
 	assert.False(t, ok)
 
-	credentials.rekeyErr = nil
+	credentials.RekeyErr = nil
 	secondErr := federation.ReconcileMapping(
 		t.Context(), store, credentials, hub,
 		testCatalog(), testMapping(), func() { wakes++ },
@@ -1150,7 +977,7 @@ func TestReconcileMappingAtomicRekeyFailureLeavesStandaloneStateRetryable(t *tes
 	require.NoError(t, secondErr)
 	require.Len(t, hub.enrollmentCalls, 2)
 	assert.Equal(t, hub.enrollmentCalls[0], hub.enrollmentCalls[1])
-	require.Len(t, credentials.rekeyCalls, 2)
+	require.Len(t, credentials.RekeyCalls, 2)
 	assert.Empty(t, hub.rotationCalls)
 	assert.Equal(t, 1, wakes)
 
@@ -1161,14 +988,14 @@ func TestReconcileMappingAtomicRekeyFailureLeavesStandaloneStateRetryable(t *tes
 	require.NoError(t, err)
 	assert.True(t, binding.Enabled)
 	assert.True(t, binding.PushEnabled)
-	final, ok := credentials.get(hubProjectUID)
+	final, ok := credentials.Get(hubProjectUID)
 	require.True(t, ok)
 	assert.Equal(t, manual.Token, final.Token)
 	assert.Equal(t, "identity-user", final.Actor)
 	assert.True(t, final.ManagedByConfig)
-	_, ok = credentials.get(project.UID)
+	_, ok = credentials.Get(project.UID)
 	assert.False(t, ok)
-	assert.Empty(t, credentials.deleteCalls)
+	assert.Empty(t, credentials.DeleteCalls)
 }
 
 func TestReconcileMappingAtomicRekeyCrashBeforeAdoptionReusesHubKeyOnRestart(t *testing.T) {
@@ -1185,7 +1012,7 @@ func TestReconcileMappingAtomicRekeyCrashBeforeAdoptionReusesHubKeyOnRestart(t *
 	manual.HubCatalog = ""
 	manual.HubProjectName = ""
 	manual.RequestedActor = ""
-	credentials.credentials[project.UID] = manual
+	credentials.Credentials[project.UID] = manual
 	hub := newFakeHub()
 	wakes := 0
 
@@ -1198,11 +1025,11 @@ func TestReconcileMappingAtomicRekeyCrashBeforeAdoptionReusesHubKeyOnRestart(t *
 	assert.True(t, store.failed, "the injected lookup failure must occur after rekey")
 	require.Len(t, hub.enrollmentCalls, 1)
 	assert.Equal(t, manual.Token, hub.enrollmentCalls[0].Token)
-	require.Len(t, credentials.rekeyCalls, 1)
-	assert.Equal(t, project.UID, credentials.rekeyCalls[0].FromProjectUID)
-	assert.Equal(t, hubProjectUID, credentials.rekeyCalls[0].ToProjectUID)
-	assert.Empty(t, credentials.storeCalls)
-	assert.Empty(t, credentials.deleteCalls)
+	require.Len(t, credentials.RekeyCalls, 1)
+	assert.Equal(t, project.UID, credentials.RekeyCalls[0].FromProjectUID)
+	assert.Equal(t, hubProjectUID, credentials.RekeyCalls[0].ToProjectUID)
+	assert.Empty(t, credentials.StoreCalls)
+	assert.Empty(t, credentials.DeleteCalls)
 	assert.Zero(t, wakes)
 
 	unchanged, err := baseStore.ProjectByName(t.Context(), project.Name)
@@ -1210,9 +1037,9 @@ func TestReconcileMappingAtomicRekeyCrashBeforeAdoptionReusesHubKeyOnRestart(t *
 	assert.Equal(t, project, unchanged)
 	_, bindingErr := baseStore.FederationBindingByProject(t.Context(), project.ID)
 	assert.ErrorIs(t, bindingErr, db.ErrNotFound)
-	_, ok := credentials.get(project.UID)
+	_, ok := credentials.Get(project.UID)
 	assert.False(t, ok)
-	rekeyed, ok := credentials.get(hubProjectUID)
+	rekeyed, ok := credentials.Get(hubProjectUID)
 	require.True(t, ok)
 	assert.Equal(t, manual.Token, rekeyed.Token)
 	assert.Equal(t, "identity-user", rekeyed.Actor)
@@ -1226,19 +1053,19 @@ func TestReconcileMappingAtomicRekeyCrashBeforeAdoptionReusesHubKeyOnRestart(t *
 	require.Len(t, hub.enrollmentCalls, 2)
 	assert.Equal(t, hub.enrollmentCalls[0], hub.enrollmentCalls[1])
 	assert.Empty(t, hub.rotationCalls)
-	require.Len(t, credentials.rekeyCalls, 1)
+	require.Len(t, credentials.RekeyCalls, 1)
 	assert.Equal(t, 1, wakes)
 
 	adopted, err := baseStore.ProjectByName(t.Context(), project.Name)
 	require.NoError(t, err)
 	assert.Equal(t, hubProjectUID, adopted.UID)
-	final, ok := credentials.get(hubProjectUID)
+	final, ok := credentials.Get(hubProjectUID)
 	require.True(t, ok)
 	assert.Equal(t, manual.Token, final.Token)
 	assert.Equal(t, "identity-user", final.Actor)
-	_, ok = credentials.get(project.UID)
+	_, ok = credentials.Get(project.UID)
 	assert.False(t, ok)
-	assert.Empty(t, credentials.deleteCalls)
+	assert.Empty(t, credentials.DeleteCalls)
 }
 
 func TestReconcileMappingManualH2JoinWinsBeforeH1ReservationWithoutEnrollment(t *testing.T) {
@@ -1265,7 +1092,7 @@ func TestReconcileMappingManualH2JoinWinsBeforeH1ReservationWithoutEnrollment(t 
 		}
 	}
 
-	manualParams := daemon.EnsureFederationReplicaParams{
+	manualParams := replica.EnsureFederationReplicaParams{
 		HubURL:               "https://hub.example",
 		HubProjectID:         43,
 		HubProjectUID:        recreatedProjectUID,
@@ -1280,7 +1107,7 @@ func TestReconcileMappingManualH2JoinWinsBeforeH1ReservationWithoutEnrollment(t 
 	}
 	manualResult := make(chan error, 1)
 	go func() {
-		_, callErr := daemon.EnsureFederationReplica(
+		_, callErr := replica.EnsureFederationReplica(
 			context.WithValue(ctx, replicaCallKindContextKey{}, manualCall),
 			store, credentials, nil, manualParams,
 		)
@@ -1324,11 +1151,11 @@ func TestReconcileMappingManualH2JoinWinsBeforeH1ReservationWithoutEnrollment(t 
 	adopted, err := baseStore.ProjectByName(ctx, project.Name)
 	require.NoError(t, err)
 	assert.Equal(t, recreatedProjectUID, adopted.UID)
-	_, found := credentials.get(project.UID)
+	_, found := credentials.Get(project.UID)
 	assert.False(t, found)
-	_, found = credentials.get(hubProjectUID)
+	_, found = credentials.Get(hubProjectUID)
 	assert.False(t, found, "losing H1 reconciliation must not reserve a credential")
-	winner, found := credentials.get(recreatedProjectUID)
+	winner, found := credentials.Get(recreatedProjectUID)
 	require.True(t, found)
 	assert.Equal(t, "manual-token-b", winner.Token)
 	assert.False(t, winner.ManagedByConfig)
@@ -1363,10 +1190,10 @@ func TestReconcileMappingRacesManualJoinWithoutManagedOverwrite(t *testing.T) {
 		require.FailNow(t, "wait for enrollment after config reservation", "error: %v", ctx.Err())
 	}
 
-	reserved, ok := credentials.get(hubProjectUID)
+	reserved, ok := credentials.Get(hubProjectUID)
 	require.True(t, ok)
 	assert.True(t, reserved.ManagedByConfig)
-	manualParams := daemon.EnsureFederationReplicaParams{
+	manualParams := replica.EnsureFederationReplicaParams{
 		HubURL:               "https://hub.example",
 		HubProjectID:         43,
 		HubProjectUID:        recreatedProjectUID,
@@ -1379,11 +1206,11 @@ func TestReconcileMappingRacesManualJoinWithoutManagedOverwrite(t *testing.T) {
 		},
 		PushEnabled: true, AdoptExisting: true,
 	}
-	_, manualErr := daemon.EnsureFederationReplica(
+	_, manualErr := replica.EnsureFederationReplica(
 		ctx, store, credentials, nil, manualParams,
 	)
-	require.ErrorIs(t, manualErr, daemon.ErrFederationReplicaCredentialConflict)
-	stillReserved, ok := credentials.get(hubProjectUID)
+	require.ErrorIs(t, manualErr, replica.ErrFederationReplicaCredentialConflict)
+	stillReserved, ok := credentials.Get(hubProjectUID)
 	require.True(t, ok)
 	assert.Equal(t, reserved, stillReserved)
 	unchanged, projectErr := store.ProjectByName(ctx, project.Name)
@@ -1402,13 +1229,13 @@ func TestReconcileMappingRacesManualJoinWithoutManagedOverwrite(t *testing.T) {
 	adopted, err := store.ProjectByName(ctx, project.Name)
 	require.NoError(t, err)
 	assert.Equal(t, hubProjectUID, adopted.UID)
-	final, ok := credentials.get(hubProjectUID)
+	final, ok := credentials.Get(hubProjectUID)
 	require.True(t, ok)
 	assert.Equal(t, reserved.Token, final.Token)
 	assert.True(t, final.ManagedByConfig)
-	_, ok = credentials.get(project.UID)
+	_, ok = credentials.Get(project.UID)
 	assert.False(t, ok, "generated credentials must never use the local UID")
-	_, ok = credentials.get(recreatedProjectUID)
+	_, ok = credentials.Get(recreatedProjectUID)
 	assert.False(t, ok, "losing manual H2 join must not write an H2 credential")
 }
 
@@ -1426,7 +1253,7 @@ func TestReconcileMappingHubReturnedActorWinsCredentialAndBinding(t *testing.T) 
 
 	project, err := store.ProjectByName(t.Context(), "spoke-project")
 	require.NoError(t, err)
-	credential, ok := credentials.get(project.UID)
+	credential, ok := credentials.Get(project.UID)
 	require.True(t, ok)
 	assert.Equal(t, "token-bound-user", credential.Actor)
 	assert.Equal(t, "user-a", credential.RequestedActor)
@@ -1453,8 +1280,8 @@ func TestReconcileMappingRejectsMalformedHubProjectUIDBeforeFederationMutation(t
 	assert.ErrorIs(t, err, federation.ErrHubValidation)
 	assert.NotContains(t, err.Error(), malformedUID)
 	assert.NotContains(t, err.Error(), testCatalogBearer)
-	assert.Empty(t, credentials.storeCalls)
-	assert.Empty(t, credentials.deleteCalls)
+	assert.Empty(t, credentials.StoreCalls)
+	assert.Empty(t, credentials.DeleteCalls)
 	assert.Empty(t, hub.enrollmentCalls)
 	assert.Empty(t, hub.rotationCalls)
 	assert.Zero(t, wakes)
@@ -1490,7 +1317,7 @@ func TestReconcileMappingRejectsInvalidEnrollmentActorWithoutStateOverwrite(t *t
 			credentials := newFakeCredentialStore()
 			original := managedCredential()
 			original.Actor = ""
-			credentials.credentials[project.UID] = original
+			credentials.Credentials[project.UID] = original
 			hub := newFakeHub()
 			hub.enrollment.Actor = tt.actor
 			wakes := 0
@@ -1504,8 +1331,8 @@ func TestReconcileMappingRejectsInvalidEnrollmentActorWithoutStateOverwrite(t *t
 			assert.NotContains(t, err.Error(), testCatalogBearer)
 			assert.NotContains(t, err.Error(), original.Token)
 			assert.NotContains(t, err.Error(), tt.actor)
-			assert.Empty(t, credentials.storeCalls)
-			assert.Empty(t, credentials.deleteCalls)
+			assert.Empty(t, credentials.StoreCalls)
+			assert.Empty(t, credentials.DeleteCalls)
 			require.Len(t, hub.rotationCalls, 1)
 			assert.Empty(t, hub.enrollmentCalls)
 			assert.Zero(t, wakes)
@@ -1513,7 +1340,7 @@ func TestReconcileMappingRejectsInvalidEnrollmentActorWithoutStateOverwrite(t *t
 			afterBinding, readErr := store.FederationBindingByProject(t.Context(), project.ID)
 			require.NoError(t, readErr)
 			assert.Equal(t, beforeBinding, afterBinding)
-			final, ok := credentials.get(project.UID)
+			final, ok := credentials.Get(project.UID)
 			require.True(t, ok)
 			assert.Equal(t, original, final)
 		})
@@ -1536,9 +1363,9 @@ func TestReconcileMappingCrashAfterCredentialPersistenceReusesToken(t *testing.T
 	assert.NotEmpty(t, firstToken)
 	project, err := store.ProjectByName(t.Context(), "spoke-project")
 	require.NoError(t, err)
-	_, ok := credentials.get(project.UID)
+	_, ok := credentials.Get(project.UID)
 	assert.False(t, ok)
-	persisted, ok := credentials.get(hubProjectUID)
+	persisted, ok := credentials.Get(hubProjectUID)
 	require.True(t, ok)
 	assert.Equal(t, firstToken, persisted.Token)
 
@@ -1550,9 +1377,9 @@ func TestReconcileMappingCrashAfterCredentialPersistenceReusesToken(t *testing.T
 	require.NoError(t, secondErr)
 	require.Len(t, hub.enrollmentCalls, 2)
 	assert.Equal(t, firstToken, hub.enrollmentCalls[1].Token)
-	_, ok = credentials.get(project.UID)
+	_, ok = credentials.Get(project.UID)
 	assert.False(t, ok, "generated credentials must never use the local UID")
-	final, ok := credentials.get(hubProjectUID)
+	final, ok := credentials.Get(hubProjectUID)
 	require.True(t, ok)
 	assert.Equal(t, firstToken, final.Token)
 }
@@ -1587,7 +1414,7 @@ func TestReconcileMappingRetriesDurablePendingLeaveRevocation(t *testing.T) {
 	pending := managedCredential()
 	pending.LeavePending = true
 	pending.PendingEnrollmentID = 77
-	credentials.credentials[hubProjectUID] = pending
+	credentials.Credentials[hubProjectUID] = pending
 	hub := newFakeHub()
 	hub.revokeErr = &federation.HubError{
 		Kind: federation.ErrHubUnavailable, Operation: "revoke enrollment",
@@ -1600,7 +1427,7 @@ func TestReconcileMappingRetriesDurablePendingLeaveRevocation(t *testing.T) {
 
 	require.ErrorIs(t, err, federation.ErrHubUnavailable)
 	assert.Equal(t, []int64{77}, hub.revokeCalls)
-	retained, found := credentials.get(hubProjectUID)
+	retained, found := credentials.Get(hubProjectUID)
 	require.True(t, found)
 	assert.True(t, retained.LeavePending)
 	assert.Equal(t, int64(77), retained.PendingEnrollmentID)
@@ -1613,7 +1440,7 @@ func TestReconcileMappingRetriesDurablePendingLeaveRevocation(t *testing.T) {
 		testCatalog(), testMapping(), nil,
 	))
 	assert.Equal(t, []int64{77, 77}, hub.revokeCalls)
-	cleared, found := credentials.get(hubProjectUID)
+	cleared, found := credentials.Get(hubProjectUID)
 	require.True(t, found)
 	assert.True(t, cleared.LeavePending)
 	assert.Equal(t, int64(77), cleared.PendingEnrollmentID)
@@ -1635,7 +1462,7 @@ func TestReconcileMappingPendingLeaveRejectsChangedCatalogOrigin(t *testing.T) {
 			pending := managedCredential()
 			pending.LeavePending = true
 			pending.PendingEnrollmentID = pendingEnrollmentID
-			credentials.credentials[hubProjectUID] = pending
+			credentials.Credentials[hubProjectUID] = pending
 			hub := newFakeHub()
 			catalog := testCatalog()
 			catalog.URL = "https://replacement.example"
@@ -1675,7 +1502,7 @@ func TestReconcileMappingRecoversPendingLeaveWithoutEnrollmentID(t *testing.T) {
 			pending := managedCredential()
 			pending.LeavePending = true
 			pending.PendingEnrollmentID = 0
-			credentials.credentials[hubProjectUID] = pending
+			credentials.Credentials[hubProjectUID] = pending
 			hub := newFakeHub()
 
 			require.NoError(t, federation.ReconcileMapping(
@@ -1686,7 +1513,7 @@ func TestReconcileMappingRecoversPendingLeaveWithoutEnrollmentID(t *testing.T) {
 			assert.Len(t, hub.enrollmentCalls, tc.wantEnsures)
 			assert.Len(t, hub.rotationCalls, tc.wantRotates)
 			assert.Equal(t, []int64{hub.enrollment.ID}, hub.revokeCalls)
-			retained, found := credentials.get(hubProjectUID)
+			retained, found := credentials.Get(hubProjectUID)
 			require.True(t, found)
 			assert.True(t, retained.LeavePending)
 			assert.Equal(t, hub.enrollment.ID, retained.PendingEnrollmentID)
@@ -1711,7 +1538,7 @@ func TestPrepareLeaveDrainsPendingEnrollmentRecovery(t *testing.T) {
 	credentials := newFakeCredentialStore()
 	pending := managedCredential()
 	pending.LeavePending = true
-	credentials.credentials[hubProjectUID] = pending
+	credentials.Credentials[hubProjectUID] = pending
 	hub := newFakeHub()
 	hub.ensureEnrollmentStarted = make(chan struct{})
 	hub.releaseEnsureEnrollment = make(chan struct{})
@@ -1730,7 +1557,7 @@ func TestPrepareLeaveDrainsPendingEnrollmentRecovery(t *testing.T) {
 	}
 	prepared := make(chan error, 1)
 	go func() {
-		_, prepareErr := daemon.PrepareFederationReplicaLeave(
+		_, prepareErr := replica.PrepareFederationReplicaLeave(
 			ctx, store, credentials, localProject.ID, "",
 		)
 		prepared <- prepareErr
@@ -1745,7 +1572,7 @@ func TestPrepareLeaveDrainsPendingEnrollmentRecovery(t *testing.T) {
 	require.NoError(t, <-reconciled)
 	require.NoError(t, <-prepared)
 	assert.Equal(t, []int64{hub.enrollment.ID}, hub.revokeCalls)
-	retained, found := credentials.get(hubProjectUID)
+	retained, found := credentials.Get(hubProjectUID)
 	require.True(t, found)
 	assert.True(t, retained.LeavePending)
 	assert.Equal(t, hub.enrollment.ID, retained.PendingEnrollmentID)
@@ -1787,7 +1614,7 @@ func TestReconcileMappingLeaveDuringEnrollmentDoesNotResurrectCredential(t *test
 		require.NoError(t, err)
 		prepared := make(chan error, 1)
 		go func() {
-			_, prepareErr := daemon.PrepareFederationReplicaLeave(
+			_, prepareErr := replica.PrepareFederationReplicaLeave(
 				ctx, store, credentials, localProject.ID, "",
 			)
 			prepared <- prepareErr
@@ -1799,7 +1626,7 @@ func TestReconcileMappingLeaveDuringEnrollmentDoesNotResurrectCredential(t *test
 			_ = preparedDone()
 		}()
 		synctest.Wait()
-		credential, found := credentials.get(hubProjectUID)
+		credential, found := credentials.Get(hubProjectUID)
 		require.True(t, found)
 		require.True(t, credential.LeavePending)
 		release()
@@ -1809,7 +1636,7 @@ func TestReconcileMappingLeaveDuringEnrollmentDoesNotResurrectCredential(t *test
 		require.NoError(t, err)
 		require.NoError(t, preparedDone())
 		assert.Equal(t, []int64{hub.enrollment.ID}, hub.revokeCalls)
-		_, err = daemon.LeaveFederationReplica(
+		_, err = replica.LeaveFederationReplica(
 			ctx, store, credentials, nil, localProject.ID,
 		)
 		require.NoError(t, err)
@@ -1862,7 +1689,7 @@ func TestReconcileMappingLeaveDuringRotationDoesNotResurrectCredential(t *testin
 		}
 		prepared := make(chan error, 1)
 		go func() {
-			_, prepareErr := daemon.PrepareFederationReplicaLeave(
+			_, prepareErr := replica.PrepareFederationReplicaLeave(
 				ctx, store, credentials, localProject.ID, "",
 			)
 			prepared <- prepareErr
@@ -1874,7 +1701,7 @@ func TestReconcileMappingLeaveDuringRotationDoesNotResurrectCredential(t *testin
 			_ = preparedDone()
 		}()
 		synctest.Wait()
-		credential, found := credentials.get(hubProjectUID)
+		credential, found := credentials.Get(hubProjectUID)
 		require.True(t, found)
 		require.True(t, credential.LeavePending)
 		release()
@@ -1885,7 +1712,7 @@ func TestReconcileMappingLeaveDuringRotationDoesNotResurrectCredential(t *testin
 		require.NoError(t, err)
 		require.NoError(t, preparedDone())
 		assert.Equal(t, []int64{hub.enrollment.ID}, hub.revokeCalls)
-		_, err = daemon.LeaveFederationReplica(
+		_, err = replica.LeaveFederationReplica(
 			ctx, store, credentials, nil, localProject.ID,
 		)
 		require.NoError(t, err)
@@ -1910,7 +1737,7 @@ func TestReconcileMappingMissingCredentialRotatesEnrollment(t *testing.T) {
 	hub := newFakeHub()
 	wakes := 0
 	hub.onRotation = func(request federation.EnrollmentRequest) {
-		persisted, ok := credentials.get(project.UID)
+		persisted, ok := credentials.Get(project.UID)
 		require.True(t, ok, "replacement token must be durable before rotation")
 		assert.Equal(t, persisted.Token, request.Token)
 		assert.NotEmpty(t, request.Token)
@@ -1924,7 +1751,7 @@ func TestReconcileMappingMissingCredentialRotatesEnrollment(t *testing.T) {
 	assert.Empty(t, hub.enrollmentCalls)
 	require.Len(t, hub.rotationCalls, 1)
 	assert.Equal(t, store.InstanceUID(), hub.rotationCalls[0].SpokeInstanceUID)
-	credential, ok := credentials.get(project.UID)
+	credential, ok := credentials.Get(project.UID)
 	require.True(t, ok)
 	assert.Equal(t, hub.rotationCalls[0].Token, credential.Token)
 	assert.True(t, credential.ManagedByConfig)
@@ -1947,7 +1774,7 @@ func TestReconcileMappingIncompleteReplacementReplaysRotation(t *testing.T) {
 	assert.ErrorIs(t, firstErr, federation.ErrHubUnavailable)
 	require.Len(t, hub.rotationCalls, 1)
 	first := hub.rotationCalls[0]
-	pending, ok := credentials.get(project.UID)
+	pending, ok := credentials.Get(project.UID)
 	require.True(t, ok)
 	assert.Equal(t, first.Token, pending.Token)
 
@@ -1959,7 +1786,7 @@ func TestReconcileMappingIncompleteReplacementReplaysRotation(t *testing.T) {
 	require.NoError(t, secondErr)
 	require.Len(t, hub.rotationCalls, 2)
 	assert.Equal(t, first, hub.rotationCalls[1])
-	final, ok := credentials.get(project.UID)
+	final, ok := credentials.Get(project.UID)
 	require.True(t, ok)
 	assert.Equal(t, "identity-user", final.Actor)
 	assert.True(t, final.ManagedByConfig)
@@ -1968,8 +1795,8 @@ func TestReconcileMappingIncompleteReplacementReplaysRotation(t *testing.T) {
 func TestReconcileMappingCredentialFailureInsideReplicaServiceStaysClassified(t *testing.T) {
 	store := openReconcileStore(t)
 	credentials := newFakeCredentialStore()
-	credentials.storeErr = errors.New("credential backend unavailable")
-	credentials.failStoreAt = 1
+	credentials.StoreErr = errors.New("credential backend unavailable")
+	credentials.FailStoreAt = 1
 	hub := newFakeHub()
 
 	err := federation.ReconcileMapping(
@@ -1980,15 +1807,15 @@ func TestReconcileMappingCredentialFailureInsideReplicaServiceStaysClassified(t 
 	assert.ErrorIs(t, err, federation.ErrCredentialIO)
 	assert.NotContains(t, err.Error(), testCatalogBearer)
 	require.Len(t, hub.enrollmentCalls, 1)
-	require.Len(t, credentials.managedReserveCalls, 1)
-	require.Len(t, credentials.storeCalls, 1)
+	require.Len(t, credentials.ManagedReserveCalls, 1)
+	require.Len(t, credentials.StoreCalls, 1)
 }
 
 func TestReconcileMappingMatchingBindingAndCredentialIsImmediatelyConverged(t *testing.T) {
 	store := openReconcileStore(t)
 	project := createMatchingBoundProject(t, store)
 	credentials := newFakeCredentialStore()
-	credentials.credentials[project.UID] = managedCredential()
+	credentials.Credentials[project.UID] = managedCredential()
 	hub := newFakeHub()
 	wakes := 0
 
@@ -1999,7 +1826,7 @@ func TestReconcileMappingMatchingBindingAndCredentialIsImmediatelyConverged(t *t
 	require.NoError(t, err)
 	assert.Empty(t, hub.enrollmentCalls)
 	assert.Empty(t, hub.rotationCalls)
-	assert.Empty(t, credentials.storeCalls)
+	assert.Empty(t, credentials.StoreCalls)
 	assert.Zero(t, wakes)
 }
 
@@ -2007,7 +1834,7 @@ func TestReconcileMappingRejectsPathOnlyCatalogChange(t *testing.T) {
 	store := openReconcileStore(t)
 	project := createMatchingBoundProject(t, store)
 	credentials := newFakeCredentialStore()
-	credentials.credentials[project.UID] = managedCredential()
+	credentials.Credentials[project.UID] = managedCredential()
 	hub := newFakeHub()
 	catalog := testCatalog()
 	catalog.URL = "https://hub.example/replacement-prefix"
@@ -2021,14 +1848,14 @@ func TestReconcileMappingRejectsPathOnlyCatalogChange(t *testing.T) {
 	assert.Zero(t, hub.resolveCalls)
 	assert.Empty(t, hub.enrollmentCalls)
 	assert.Empty(t, hub.rotationCalls)
-	assert.Empty(t, credentials.storeCalls)
+	assert.Empty(t, credentials.StoreCalls)
 }
 
 func TestReconcileMappingHTTPSAllowInsecureUsesEffectiveFalse(t *testing.T) {
 	store := openReconcileStore(t)
 	project := createMatchingBoundProject(t, store)
 	credentials := newFakeCredentialStore()
-	credentials.credentials[project.UID] = managedCredential()
+	credentials.Credentials[project.UID] = managedCredential()
 	hub := newFakeHub()
 	catalog := testCatalog()
 	catalog.AllowInsecure = true
@@ -2041,8 +1868,8 @@ func TestReconcileMappingHTTPSAllowInsecureUsesEffectiveFalse(t *testing.T) {
 	require.NoError(t, err)
 	assert.Empty(t, hub.enrollmentCalls)
 	assert.Empty(t, hub.rotationCalls)
-	assert.Empty(t, credentials.storeCalls)
-	stored, found := credentials.get(project.UID)
+	assert.Empty(t, credentials.StoreCalls)
+	stored, found := credentials.Get(project.UID)
 	require.True(t, found)
 	assert.False(t, stored.AllowInsecure)
 	binding, err := store.FederationBindingByProject(t.Context(), project.ID)
@@ -2061,7 +1888,7 @@ func TestReconcileMappingAcceptsLegacyHTTPSAllowInsecure(t *testing.T) {
 	credentials := newFakeCredentialStore()
 	legacy := managedCredential()
 	legacy.AllowInsecure = true
-	credentials.credentials[project.UID] = legacy
+	credentials.Credentials[project.UID] = legacy
 	hub := newFakeHub()
 
 	err = federation.ReconcileMapping(
@@ -2072,8 +1899,8 @@ func TestReconcileMappingAcceptsLegacyHTTPSAllowInsecure(t *testing.T) {
 	require.NoError(t, err)
 	assert.Empty(t, hub.enrollmentCalls)
 	assert.Empty(t, hub.rotationCalls)
-	assert.Empty(t, credentials.storeCalls)
-	stored, found := credentials.get(project.UID)
+	assert.Empty(t, credentials.StoreCalls)
+	stored, found := credentials.Get(project.UID)
 	require.True(t, found)
 	assert.True(t, stored.AllowInsecure)
 }
@@ -2093,7 +1920,7 @@ func TestReconcileMappingNewHTTPSCredentialStoresEffectiveAllowInsecure(t *testi
 	require.NoError(t, err)
 	project, err := store.ProjectByName(t.Context(), "spoke-project")
 	require.NoError(t, err)
-	stored, found := credentials.get(project.UID)
+	stored, found := credentials.Get(project.UID)
 	require.True(t, found)
 	assert.False(t, stored.AllowInsecure)
 	binding, err := store.FederationBindingByProject(t.Context(), project.ID)
@@ -2112,7 +1939,7 @@ func TestReconcileMappingPushRepairDoesNotRotateEnrollment(t *testing.T) {
 
 	credentials := newFakeCredentialStore()
 	original := managedCredential()
-	credentials.credentials[project.UID] = original
+	credentials.Credentials[project.UID] = original
 	hub := newFakeHub()
 	wakes := 0
 
@@ -2128,7 +1955,7 @@ func TestReconcileMappingPushRepairDoesNotRotateEnrollment(t *testing.T) {
 	require.NoError(t, err)
 	assert.True(t, repaired.PushEnabled)
 	assert.Equal(t, original.Actor, repaired.Actor)
-	final, found := credentials.get(project.UID)
+	final, found := credentials.Get(project.UID)
 	require.True(t, found)
 	assert.Equal(t, original.Token, final.Token)
 	assert.Equal(t, original.Actor, final.Actor)
@@ -2159,7 +1986,7 @@ func TestReconcileMappingIncompleteBindingWithValidCredentialRepairsLocally(t *t
 
 			credentials := newFakeCredentialStore()
 			original := managedCredential()
-			credentials.credentials[project.UID] = original
+			credentials.Credentials[project.UID] = original
 			hub := newFakeHub()
 			wakes := 0
 
@@ -2177,11 +2004,11 @@ func TestReconcileMappingIncompleteBindingWithValidCredentialRepairsLocally(t *t
 			assert.True(t, repaired.PushEnabled)
 			assert.Equal(t, "identity-user", repaired.Actor)
 
-			final, ok := credentials.get(project.UID)
+			final, ok := credentials.Get(project.UID)
 			require.True(t, ok)
 			assert.Equal(t, original.Token, final.Token)
 			assert.Equal(t, original.Actor, final.Actor)
-			require.Len(t, credentials.storeCalls, 1)
+			require.Len(t, credentials.StoreCalls, 1)
 			assert.Equal(t, 1, wakes)
 		})
 	}
@@ -2196,7 +2023,7 @@ func TestReconcileMappingMatchingManualCredentialBecomesManaged(t *testing.T) {
 	manual.HubCatalog = ""
 	manual.HubProjectName = ""
 	manual.RequestedActor = ""
-	credentials.credentials[project.UID] = manual
+	credentials.Credentials[project.UID] = manual
 	hub := newFakeHub()
 	wakes := 0
 
@@ -2207,8 +2034,8 @@ func TestReconcileMappingMatchingManualCredentialBecomesManaged(t *testing.T) {
 	require.NoError(t, err)
 	assert.Empty(t, hub.enrollmentCalls)
 	assert.Empty(t, hub.rotationCalls)
-	require.Len(t, credentials.storeCalls, 1)
-	adopted, ok := credentials.get(project.UID)
+	require.Len(t, credentials.StoreCalls, 1)
+	adopted, ok := credentials.Get(project.UID)
 	require.True(t, ok)
 	assert.Equal(t, manual.Token, adopted.Token)
 	assert.True(t, adopted.ManagedByConfig)
@@ -2245,7 +2072,7 @@ func TestReconcileMappingIncompleteBindingWithManualCredentialAdoptsAndRepairs(t
 			manual.HubCatalog = ""
 			manual.HubProjectName = ""
 			manual.RequestedActor = ""
-			credentials.credentials[project.UID] = manual
+			credentials.Credentials[project.UID] = manual
 			hub := newFakeHub()
 			hub.enrollmentErr = errors.New("manual credential must not be enrolled")
 			hub.rotationErr = errors.New("manual credential must not be rotated")
@@ -2265,7 +2092,7 @@ func TestReconcileMappingIncompleteBindingWithManualCredentialAdoptsAndRepairs(t
 			assert.True(t, repaired.PushEnabled)
 			assert.Equal(t, "identity-user", repaired.Actor)
 
-			final, ok := credentials.get(project.UID)
+			final, ok := credentials.Get(project.UID)
 			require.True(t, ok)
 			assert.Equal(t, manual.Token, final.Token)
 			assert.Equal(t, "identity-user", final.Actor)
@@ -2273,7 +2100,7 @@ func TestReconcileMappingIncompleteBindingWithManualCredentialAdoptsAndRepairs(t
 			assert.Equal(t, "primary", final.HubCatalog)
 			assert.Equal(t, "hub-project", final.HubProjectName)
 			assert.Equal(t, "user-a", final.RequestedActor)
-			require.Len(t, credentials.storeCalls, 1)
+			require.Len(t, credentials.StoreCalls, 1)
 			assert.Equal(t, 1, wakes)
 		})
 	}
@@ -2291,7 +2118,7 @@ func TestReconcileMappingManagedCredentialEmptyBindingActorRepairs(t *testing.T)
 
 	credentials := newFakeCredentialStore()
 	original := managedCredential()
-	credentials.credentials[project.UID] = original
+	credentials.Credentials[project.UID] = original
 	hub := newFakeHub()
 	wakes := 0
 
@@ -2308,7 +2135,7 @@ func TestReconcileMappingManagedCredentialEmptyBindingActorRepairs(t *testing.T)
 	assert.True(t, repaired.Enabled)
 	assert.True(t, repaired.PushEnabled)
 	assert.Equal(t, original.Actor, repaired.Actor)
-	final, ok := credentials.get(project.UID)
+	final, ok := credentials.Get(project.UID)
 	require.True(t, ok)
 	assert.Equal(t, original.Token, final.Token)
 	assert.Equal(t, original.Actor, final.Actor)
@@ -2316,7 +2143,7 @@ func TestReconcileMappingManagedCredentialEmptyBindingActorRepairs(t *testing.T)
 	assert.Equal(t, original.HubCatalog, final.HubCatalog)
 	assert.Equal(t, original.HubProjectName, final.HubProjectName)
 	assert.Equal(t, original.RequestedActor, final.RequestedActor)
-	require.Len(t, credentials.storeCalls, 1)
+	require.Len(t, credentials.StoreCalls, 1)
 	assert.Equal(t, 1, wakes)
 }
 
@@ -2367,7 +2194,7 @@ func TestReconcileMappingRejectsManagedMetadataMismatchRegardlessOfBindingComple
 			credentials := newFakeCredentialStore()
 			mismatched := managedCredential()
 			mismatched.HubCatalog = "secondary"
-			credentials.credentials[project.UID] = mismatched
+			credentials.Credentials[project.UID] = mismatched
 			hub := newFakeHub()
 			wakes := 0
 
@@ -2377,8 +2204,8 @@ func TestReconcileMappingRejectsManagedMetadataMismatchRegardlessOfBindingComple
 			)
 			require.Error(t, err)
 			assert.ErrorIs(t, err, federation.ErrConfigurationConflict)
-			assert.Empty(t, credentials.storeCalls)
-			assert.Empty(t, credentials.deleteCalls)
+			assert.Empty(t, credentials.StoreCalls)
+			assert.Empty(t, credentials.DeleteCalls)
 			assert.Empty(t, hub.enrollmentCalls)
 			assert.Empty(t, hub.rotationCalls)
 			assert.Zero(t, wakes)
@@ -2386,7 +2213,7 @@ func TestReconcileMappingRejectsManagedMetadataMismatchRegardlessOfBindingComple
 			after, readErr := store.FederationBindingByProject(t.Context(), project.ID)
 			require.NoError(t, readErr)
 			assert.Equal(t, before, after)
-			final, ok := credentials.get(project.UID)
+			final, ok := credentials.Get(project.UID)
 			require.True(t, ok)
 			assert.Equal(t, mismatched, final)
 		})
@@ -2402,7 +2229,7 @@ func TestReconcileMappingRejectsNonmatchingManualCredentialWithoutOverwrite(t *t
 	manual.ManagedByConfig = false
 	manual.HubURL = "https://other.example"
 	manual.Token = "manual-credential-secret"
-	credentials.credentials[project.UID] = manual
+	credentials.Credentials[project.UID] = manual
 	hub := newFakeHub()
 
 	err = federation.ReconcileMapping(
@@ -2413,9 +2240,9 @@ func TestReconcileMappingRejectsNonmatchingManualCredentialWithoutOverwrite(t *t
 	assert.ErrorIs(t, err, federation.ErrConfigurationConflict)
 	assert.NotContains(t, err.Error(), manual.Token)
 	assert.NotContains(t, err.Error(), testCatalogBearer)
-	assert.Equal(t, manual, credentials.credentials[project.UID])
-	assert.Empty(t, credentials.storeCalls)
-	assert.Empty(t, credentials.deleteCalls)
+	assert.Equal(t, manual, credentials.Credentials[project.UID])
+	assert.Empty(t, credentials.StoreCalls)
+	assert.Empty(t, credentials.DeleteCalls)
 	assert.Empty(t, hub.enrollmentCalls)
 	assert.Empty(t, hub.rotationCalls)
 	assert.Equal(t, 1, hub.resolveCalls)
@@ -2431,7 +2258,7 @@ func TestReconcileMappingRejectsHubKeyCredentialMismatchBeforeEnable(t *testing.
 	credentials := newFakeCredentialStore()
 	mismatched := managedCredential()
 	mismatched.HubProjectID = 99
-	credentials.credentials[hubProjectUID] = mismatched
+	credentials.Credentials[hubProjectUID] = mismatched
 	hub := newFakeHub()
 
 	err = federation.ReconcileMapping(
@@ -2444,7 +2271,7 @@ func TestReconcileMappingRejectsHubKeyCredentialMismatchBeforeEnable(t *testing.
 	assert.Zero(t, hub.ensureCalls)
 	assert.Empty(t, hub.enrollmentCalls)
 	assert.Empty(t, hub.rotationCalls)
-	assert.Empty(t, credentials.storeCalls)
+	assert.Empty(t, credentials.StoreCalls)
 }
 
 func TestReconcileMappingRejectsBindingConflictsWithoutMutation(t *testing.T) {
@@ -2508,8 +2335,8 @@ func TestReconcileMappingRejectsBindingConflictsWithoutMutation(t *testing.T) {
 			after, readErr := store.FederationBindingByProject(t.Context(), project.ID)
 			require.NoError(t, readErr)
 			assert.Equal(t, before, after)
-			assert.Empty(t, credentials.storeCalls)
-			assert.Empty(t, credentials.deleteCalls)
+			assert.Empty(t, credentials.StoreCalls)
+			assert.Empty(t, credentials.DeleteCalls)
 			assert.Empty(t, hub.enrollmentCalls)
 			assert.Empty(t, hub.rotationCalls)
 			assert.Equal(t, tt.wantResolveCalls, hub.resolveCalls)
@@ -2525,7 +2352,7 @@ func TestReconcileMappingRecreatedSameNameHubProjectUIDConflicts(t *testing.T) {
 	before, err := store.FederationBindingByProject(t.Context(), project.ID)
 	require.NoError(t, err)
 	credentials := newFakeCredentialStore()
-	credentials.credentials[project.UID] = managedCredential()
+	credentials.Credentials[project.UID] = managedCredential()
 	hub := newFakeHub()
 	hub.project.UID = recreatedProjectUID
 
@@ -2538,7 +2365,7 @@ func TestReconcileMappingRecreatedSameNameHubProjectUIDConflicts(t *testing.T) {
 	after, readErr := store.FederationBindingByProject(t.Context(), project.ID)
 	require.NoError(t, readErr)
 	assert.Equal(t, before, after)
-	assert.Empty(t, credentials.storeCalls)
+	assert.Empty(t, credentials.StoreCalls)
 	assert.Empty(t, hub.enrollmentCalls)
 	assert.Empty(t, hub.rotationCalls)
 	assert.Equal(t, 1, hub.resolveCalls)
@@ -2549,7 +2376,7 @@ func TestReconcileMappingBoundProjectMissingOnHubDoesNotCreate(t *testing.T) {
 	store := openReconcileStore(t)
 	project := createMatchingBoundProject(t, store)
 	credentials := newFakeCredentialStore()
-	credentials.credentials[project.UID] = managedCredential()
+	credentials.Credentials[project.UID] = managedCredential()
 	hub := newFakeHub()
 	hub.resolveProjectErr = &federation.HubError{
 		Kind:       federation.ErrHubValidation,
@@ -2602,7 +2429,7 @@ func TestReconcileMappingStaleHubUIDReservationConflicts(t *testing.T) {
 			pending := managedCredential()
 			pending.Actor = ""
 			pending.Token = "pending-token-a"
-			credentials.credentials[hubProjectUID] = pending
+			credentials.Credentials[hubProjectUID] = pending
 			hub := newFakeHub()
 			tt.configure(hub)
 
@@ -2616,7 +2443,7 @@ func TestReconcileMappingStaleHubUIDReservationConflicts(t *testing.T) {
 			assert.Zero(t, hub.ensureCalls)
 			assert.Empty(t, hub.enrollmentCalls)
 			assert.Empty(t, hub.rotationCalls)
-			assert.Empty(t, credentials.managedReserveCalls)
+			assert.Empty(t, credentials.ManagedReserveCalls)
 			unchanged, readErr := store.ProjectByName(t.Context(), project.Name)
 			require.NoError(t, readErr)
 			assert.Equal(t, project.UID, unchanged.UID)
@@ -2624,7 +2451,7 @@ func TestReconcileMappingStaleHubUIDReservationConflicts(t *testing.T) {
 				t.Context(), project.ID,
 			)
 			assert.ErrorIs(t, bindingErr, db.ErrNotFound)
-			final, found := credentials.get(hubProjectUID)
+			final, found := credentials.Get(hubProjectUID)
 			require.True(t, found)
 			assert.Equal(t, pending, final)
 			_, newFound, readErr := credentials.FederationCredential(
@@ -2655,7 +2482,7 @@ func TestReconcileMappingHubUIDOwnedByAnotherLocalProjectConflictsBeforeEnable(t
 	assert.Zero(t, hub.ensureCalls)
 	assert.Empty(t, hub.enrollmentCalls)
 	assert.Empty(t, hub.rotationCalls)
-	assert.Empty(t, credentials.managedReserveCalls)
+	assert.Empty(t, credentials.ManagedReserveCalls)
 	unchanged, readErr := store.ProjectByName(t.Context(), local.Name)
 	require.NoError(t, readErr)
 	assert.Equal(t, local.UID, unchanged.UID)

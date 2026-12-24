@@ -18,7 +18,7 @@ const (
 )
 
 // readGitRemote returns the URL of "origin" (or the first remote listed by
-// `git remote` when no origin exists). Returns ("", nil) if no remotes.
+// `git remote` when no origin exists). Missing and local remotes return ("", nil).
 //
 // Because gitRunner isolates git from system and global config, ordinary
 // repositories only depend on their local .git/config (or worktree common
@@ -29,10 +29,20 @@ func readGitRemote(ctx context.Context, gitRoot string) (string, error) {
 	if err := ctx.Err(); err != nil {
 		return "", err
 	}
-	if remote, ok := readGitRemoteFromConfig(gitRoot); ok {
-		return remote, nil
+	remote, ok := readGitRemoteFromConfig(gitRoot)
+	if !ok {
+		var err error
+		remote, err = readGitRemoteViaGit(ctx, gitRoot)
+		if err != nil {
+			return "", err
+		}
 	}
-	return readGitRemoteViaGit(ctx, gitRoot)
+	// Git treats a colon as an SSH separator only before the first slash.
+	first, _, _ := strings.Cut(remote, "/")
+	if !strings.Contains(first, ":") || strings.HasPrefix(remote, "file://") || filepath.VolumeName(remote) != "" {
+		return "", nil
+	}
+	return remote, nil
 }
 
 func readGitRemoteViaGit(ctx context.Context, gitRoot string) (string, error) {

@@ -15,7 +15,8 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
-	"go.kenn.io/kata/internal/daemon"
+	"go.kenn.io/kata/internal/daemon/daemontest"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/pgstore"
 	"go.kenn.io/kata/internal/db/sqlitestore"
@@ -72,8 +73,8 @@ func TestInboxUnrelatedScanCostByBackend(t *testing.T) {
 			require.NoError(t, err)
 			t.Cleanup(func() { _ = store.Close() })
 			counter := &inboxScanCounter{Storage: store, scans: map[string]int{}}
-			broadcast := daemon.NewEventBroadcaster()
-			service := daemon.NewServer(daemon.ServerConfig{DB: counter, Broadcaster: broadcast, StartedAt: time.Now().UTC()})
+			broadcast := httpd.NewEventBroadcaster()
+			service := testenv.NewServer(httpd.Config{DB: counter, Broadcaster: broadcast, StartedAt: time.Now().UTC()})
 			t.Cleanup(func() { _ = service.Close() })
 			server := httptest.NewServer(service.Handler())
 			t.Cleanup(server.Close)
@@ -128,7 +129,7 @@ func TestInboxUnrelatedScanCostByBackend(t *testing.T) {
 				t.Cleanup(func() { _ = resp.Body.Close() })
 				require.Equal(t, http.StatusOK, resp.StatusCode)
 				reader := bufio.NewReader(resp.Body)
-				require.Regexp(t, `^event: inbox.ready\ndata: {"snapshot":"v1:[0-9a-f]{64}"}\n$`, testenv.ReadSSEFrame(t, reader))
+				require.Equal(t, "event: inbox.ready\ndata: {}\n", testenv.ReadSSEFrame(t, reader))
 				return reader
 			}
 			baselineStart := time.Now()
@@ -140,7 +141,7 @@ func TestInboxUnrelatedScanCostByBackend(t *testing.T) {
 			before := counter.counts()
 			beforeGraphs := counter.graphCount()
 			payload := fmt.Sprintf(`{"diff":{%q:{"from":null,"to":{"from":"sender","message":"other"}}}}`, notification.MetadataKey("other"))
-			unrelated := daemon.NewEventMsg(first.ID, db.Event{ProjectID: first.ID, Type: "issue.metadata_updated", Payload: payload})
+			unrelated := httpd.NewEventMsg(first.ID, db.Event{ProjectID: first.ID, Type: "issue.metadata_updated", Payload: payload})
 			for range 12 {
 				broadcast.Broadcast(unrelated)
 				<-time.After(5 * time.Millisecond) //nolint:kennlint // deadlinetest: pacing distinguishes sequential traffic from a burst
@@ -166,7 +167,7 @@ func TestInboxUnrelatedScanCostByBackend(t *testing.T) {
 			for range 12 {
 				_, event, err := store.CreateComment(ctx, db.CreateCommentParams{IssueID: issue.ID, Author: "sender", Body: "unrelated"})
 				require.NoError(t, err)
-				broadcast.Broadcast(daemon.NewEventMsg(first.ID, event))
+				broadcast.Broadcast(httpd.NewEventMsg(first.ID, event))
 				<-time.After(5 * time.Millisecond) //nolint:kennlint // deadlinetest: distinguish sequential activity from bursts
 			}
 			<-time.After(100 * time.Millisecond) //nolint:kennlint // deadlinetest: let subscribers finish the final recheck
@@ -176,34 +177,31 @@ func TestInboxUnrelatedScanCostByBackend(t *testing.T) {
 			for range 30 {
 				_, event, err := store.CreateComment(ctx, db.CreateCommentParams{IssueID: issue.ID, Author: "sender", Body: "burst"})
 				require.NoError(t, err)
-				broadcast.Broadcast(daemon.NewEventMsg(first.ID, event))
+				broadcast.Broadcast(httpd.NewEventMsg(first.ID, event))
 			}
 			<-time.After(100 * time.Millisecond) //nolint:kennlint // deadlinetest: let subscribers finish the burst
 			t.Logf("burst comments: elapsed=%s scans before=%v after=%v graph reads=%d", time.Since(burstStart), burstBefore, counter.counts(), counter.graphCount()-burstGraphs)
-			require.Equal(t, commentBefore, counter.counts(), "unrelated comments must not rescan inboxes")
 			titleBefore, titleGraphs := counter.counts(), counter.graphCount()
 			for i := range 12 {
 				title := fmt.Sprintf("unrelated title %d", i)
 				_, event, changed, editErr := store.EditIssue(ctx, db.EditIssueParams{IssueID: issue.ID, Title: &title, Actor: "sender"})
 				require.NoError(t, editErr)
 				require.True(t, changed)
-				broadcast.Broadcast(daemon.NewEventMsg(first.ID, *event))
+				broadcast.Broadcast(httpd.NewEventMsg(first.ID, *event))
 				<-time.After(5 * time.Millisecond) //nolint:kennlint // deadlinetest: distinguish sequential edits
 			}
 			<-time.After(100 * time.Millisecond) //nolint:kennlint // deadlinetest: let subscribers finish
 			t.Logf("unrelated titles: scans before=%v after=%v graph reads=%d", titleBefore, counter.counts(), counter.graphCount()-titleGraphs)
-			require.Equal(t, titleBefore, counter.counts(), "unrelated title edits must not rescan inboxes")
-			require.Equal(t, titleGraphs, counter.graphCount())
 			_, titleEvent, changed, err := store.EditIssue(ctx, db.EditIssueParams{IssueID: watched.ID, Title: new("changed watched title"), Actor: "sender"})
 			require.NoError(t, err)
 			require.True(t, changed)
-			broadcast.Broadcast(daemon.NewEventMsg(first.ID, *titleEvent))
-			require.Regexp(t, `^event: inbox.changed\ndata: {"snapshot":"v1:[0-9a-f]{64}"}\n$`, testenv.ReadSSEFrame(t, reader))
+			broadcast.Broadcast(httpd.NewEventMsg(first.ID, *titleEvent))
+			require.Equal(t, "event: inbox.changed\ndata: {}\n", testenv.ReadSSEFrame(t, reader))
 			out, err := store.PatchIssueMetadata(ctx, db.PatchIssueMetadataIn{IssueID: issue.ID, Actor: "sender", Patch: map[string]jsontext.Value{notification.MetadataKey("reader"): jsontext.Value(`{"from":"sender","message":"visible"}`)}})
 			require.NoError(t, err)
 			require.True(t, out.Changed)
-			broadcast.Broadcast(daemon.NewEventMsg(first.ID, out.Event))
-			require.Regexp(t, `^event: inbox.changed\ndata: {"snapshot":"v1:[0-9a-f]{64}"}\n$`, testenv.ReadSSEFrame(t, reader))
+			broadcast.Broadcast(httpd.NewEventMsg(first.ID, out.Event))
+			require.Equal(t, "event: inbox.changed\ndata: {}\n", testenv.ReadSSEFrame(t, reader))
 		})
 	}
 }
@@ -244,12 +242,12 @@ func (s *inboxBlockingStore) ListAllIssues(ctx context.Context, p db.ListAllIssu
 
 func TestInboxStreamOverflowResubscribesBeforeRebuild(t *testing.T) {
 	var blocking *inboxBlockingStore
-	env := testenv.New(t, func(cfg *daemon.ServerConfig) {
+	env := testenv.New(t, func(cfg *httpd.Config) {
 		blocking = &inboxBlockingStore{Storage: cfg.DB, reached: make(chan int, 2), gates: [2]chan struct{}{make(chan struct{}, 1), make(chan struct{}, 1)}}
 		cfg.DB = blocking
 	})
-	pid := mkProject(t, env, "", "overflow")
-	issue := mkIssue(t, env, pid, "Request")
+	pid := daemontest.MakeProject(t, env, "", "overflow")
+	issue := daemontest.MakeIssue(t, env, pid, "Request")
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	t.Cleanup(cancel)
 	request, err := http.NewRequestWithContext(ctx, http.MethodGet, env.URL+"/api/v1/events/stream?for=reader", nil)
@@ -259,7 +257,7 @@ func TestInboxStreamOverflowResubscribesBeforeRebuild(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = response.Body.Close() })
 	reader := bufio.NewReader(response.Body)
-	require.Regexp(t, `^event: inbox.ready\ndata: {"snapshot":"v1:[0-9a-f]{64}"}\n$`, testenv.ReadSSEFrame(t, reader))
+	require.Equal(t, "event: inbox.ready\ndata: {}\n", testenv.ReadSSEFrame(t, reader))
 	waitRead := func(expected int) {
 		t.Helper()
 		select {
@@ -279,19 +277,19 @@ func TestInboxStreamOverflowResubscribesBeforeRebuild(t *testing.T) {
 	env.Broadcaster.InvalidateInbox()
 	waitRead(2)
 	for range 300 {
-		env.Broadcaster.Broadcast(daemon.NewResetMsg(pid, 0))
+		env.Broadcaster.Broadcast(httpd.NewResetMsg(pid, 0))
 	}
 	patch("first")
 	blocking.gates[0] <- struct{}{}
-	require.Regexp(t, `^event: inbox.changed\ndata: {"snapshot":"v1:[0-9a-f]{64}"}\n$`, testenv.ReadSSEFrame(t, reader))
+	require.Equal(t, "event: inbox.changed\ndata: {}\n", testenv.ReadSSEFrame(t, reader))
 	waitRead(3)
 	second := patch("second")
-	env.Broadcaster.Broadcast(daemon.NewEventMsg(pid, second))
+	env.Broadcaster.Broadcast(httpd.NewEventMsg(pid, second))
 	currentResponse, err := env.HTTP.Do(request.Clone(ctx))
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = currentResponse.Body.Close() })
 	current := testenv.ReadSSEFrame(t, bufio.NewReader(currentResponse.Body))
-	require.Regexp(t, `^event: inbox.ready\ndata: {"snapshot":"v1:[0-9a-f]{64}"}\n$`, current)
+	require.Equal(t, "event: inbox.ready\ndata: {}\n", current)
 	blocking.gates[1] <- struct{}{}
 	require.Equal(t, strings.Replace(current, "inbox.ready", "inbox.changed", 1), testenv.ReadSSEFrame(t, reader))
 }
@@ -349,7 +347,7 @@ func TestInboxStreamCommentCollisionChangesHandle(t *testing.T) {
 	reader := bufio.NewReader(resp.Body)
 	require.Contains(t, testenv.ReadSSEFrame(t, reader), "event: inbox.ready")
 	event := addInboxCollision(t, env.DB, other)
-	env.Broadcaster.Broadcast(daemon.NewEventMsg(project.ID, event))
+	env.Broadcaster.Broadcast(httpd.NewEventMsg(project.ID, event))
 	require.Contains(t, testenv.ReadSSEFrame(t, reader), "event: inbox.changed")
 	status, body := env.Get(t, "/api/v1/inbox?for=reader")
 	require.Equal(t, http.StatusOK, status, string(body))

@@ -19,7 +19,7 @@ func TestDetailCreationAttribution(t *testing.T) {
 			require.NoError(t, json.Unmarshal([]byte(`{"short_id":"abc1","title":"Example issue","status":"open","author":"source-agent","source_actor":"source-agent","teammate":"example-worker","verification":"`+state+`","accountable_actor":"member-one"}`), &issue))
 			model := detailModel{issue: &issue}
 			text := stripANSI(strings.Join(model.documentHeader(80, viewChrome{}), "\n"))
-			require.Contains(t, text, "creation: "+state)
+			requireCreationLine(t, text, state)
 			require.Contains(t, text, "source-agent / example-worker")
 			if state == "verified" {
 				require.Contains(t, text, "accountable: member-one")
@@ -31,7 +31,7 @@ func TestDetailCreationAttribution(t *testing.T) {
 			require.NoError(t, json.Unmarshal([]byte(`{"author":"comment-agent","source_actor":"comment-agent","teammate":"comment-worker","verification":"`+state+`","accountable_actor":"member-two","body":"Example comment"}`), &comment))
 			chunks := commentChunks([]CommentEntry{comment}, 80, 0, tabState{})
 			text = stripANSI(strings.Join(chunks[0].lines, "\n"))
-			require.Contains(t, text, "creation: "+state)
+			requireCreationLine(t, text, state)
 			require.Contains(t, text, "comment-agent / comment-worker")
 			if state == "verified" {
 				require.Contains(t, text, "accountable: member-two")
@@ -47,6 +47,33 @@ func TestDetailCreationAttribution(t *testing.T) {
 			}
 		})
 	}
+}
+
+// Legacy records have no creation proof to report; the line only appears for
+// verified and pending records.
+func requireCreationLine(t *testing.T, text, state string) {
+	t.Helper()
+	if state == "legacy" {
+		require.NotContains(t, text, "creation:")
+		return
+	}
+	require.Contains(t, text, "creation: "+state)
+}
+
+// A legacy record whose author and source match and that has no owner shows
+// only its source label.
+func TestDetailLegacyCreationAttributionOmitsCreationLine(t *testing.T) {
+	issue := Issue{ShortID: "abc1", Title: "Example issue", Status: "open", Author: "source-agent",
+		Verification: "legacy", SourceActor: "source-agent"}
+	model := detailModel{issue: &issue}
+	text := stripANSI(strings.Join(model.documentHeader(80, viewChrome{}), "\n"))
+	require.NotContains(t, text, "creation:")
+	require.Contains(t, text, "source: source-agent")
+
+	comment := CommentEntry{Author: "source-agent", Body: "Example comment", Verification: "legacy", SourceActor: "source-agent"}
+	text = stripANSI(strings.Join(commentChunks([]CommentEntry{comment}, 80, 0, tabState{})[0].lines, "\n"))
+	require.NotContains(t, text, "creation:")
+	require.Contains(t, text, "source: source-agent")
 }
 
 func TestDetailCreationAttributionPage(t *testing.T) {
@@ -77,7 +104,8 @@ func TestCreationAttributionDoesNotInventProofAndSanitizesLabels(t *testing.T) {
 		Verification: "unknown", AccountableActor: "unverified-account", SourceActor: "source\x1b[2J-agent\n",
 	}, "", "example\tworker", 80)
 	text := strings.Join(lines, "\n")
-	require.Contains(t, text, "creation: legacy")
+	require.NotContains(t, text, "creation:")
+	require.Contains(t, text, "source: source")
 	require.NotContains(t, text, "unverified-account")
 	require.NotContains(t, text, "\x1b")
 	require.NotContains(t, text, "\t")

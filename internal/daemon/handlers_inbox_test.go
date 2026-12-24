@@ -2,7 +2,6 @@ package daemon_test
 
 import (
 	"bufio"
-	"bytes"
 	"context"
 	"encoding/json"
 	"encoding/json/jsontext"
@@ -11,14 +10,13 @@ import (
 	"io"
 	"net/http"
 	"net/url"
-	"regexp"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/require"
-	"go.kenn.io/kata/internal/daemon"
+	"go.kenn.io/kata/internal/daemon/daemontest"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/notification"
 	"go.kenn.io/kata/internal/testenv"
@@ -28,8 +26,8 @@ import (
 
 func TestInboxFilteredStreamChange(t *testing.T) {
 	env := testenv.New(t)
-	pid := mkProject(t, env, "", "inbox-stream")
-	issue := mkIssue(t, env, pid, "Request")
+	pid := daemontest.MakeProject(t, env, "", "inbox-stream")
+	issue := daemontest.MakeIssue(t, env, pid, "Request")
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	t.Cleanup(cancel)
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, env.URL+"/api/v1/events/stream?for=reader", nil)
@@ -40,28 +38,18 @@ func TestInboxFilteredStreamChange(t *testing.T) {
 	t.Cleanup(func() { _ = resp.Body.Close() })
 	require.Equal(t, http.StatusOK, resp.StatusCode)
 	reader := bufio.NewReader(resp.Body)
-	frame := func() string {
-		t.Helper()
-		var lines strings.Builder
-		for {
-			line, err := reader.ReadString('\n')
-			require.NoError(t, err)
-			if line == "\n" {
-				return lines.String()
-			}
-			lines.WriteString(line)
-		}
-	}
-	require.Regexp(t, `^event: inbox.ready\ndata: {"snapshot":"v1:[0-9a-f]{64}"}\n$`, frame())
+	require.Equal(t, "event: inbox.ready\ndata: {}\n", testenv.ReadSSEFrame(t, reader))
 	path := fmt.Sprintf("/api/v1/projects/%d/issues/%s/notifications", pid, issue.ShortID)
-	written, body := envDoRaw(t, env, http.MethodPost, path, map[string]any{"to": "reader", "message": "look", "actor": "sender"}, nil)
+	written, body := daemontest.EnvDoRaw(t, env, http.MethodPost, path, map[string]any{"to": "reader", "message": "look", "actor": "sender"}, nil)
 	require.Equal(t, http.StatusOK, written.StatusCode, string(body))
-	require.Regexp(t, `^event: inbox.changed\ndata: {"snapshot":"v1:[0-9a-f]{64}"}\n$`, frame())
+	require.Equal(t, "event: inbox.changed\ndata: {}\n", testenv.ReadSSEFrame(t, reader))
 }
 
 func TestInboxFilteredStreamRejectsInvalidSelectors(t *testing.T) {
 	env := testenv.New(t)
-	for _, query := range []string{"?for=", "?for=reader&for=other", "?for=reader&after_id=0"} {
+	pid := daemontest.MakeProject(t, env, "", "selected")
+	duplicate := fmt.Sprintf("for=reader&project_id=%d&project_id=%d", pid, pid)
+	for _, query := range []string{"?for=reader%ZZ", "?for=reader&project_id=%ZZ", "?" + duplicate, "?for=reader&project_id=", "?for=", "?for=reader&for=other", "?for=reader&after_id=0"} {
 		req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, env.URL+"/api/v1/events/stream"+query, nil)
 		require.NoError(t, err)
 		req.Header.Set("Accept", "text/event-stream")
@@ -82,7 +70,7 @@ func TestInboxFilteredStreamRejectsInvalidSelectors(t *testing.T) {
 
 // An inbox addresses exactly one recipient and contains only valid requests.
 func TestInboxHTTPExactRecipient(t *testing.T) {
-	h, ts, _, id := bootstrapProjectWithIssue(t)
+	h, ts, _, id := daemontest.BootstrapProjectWithIssue(t)
 	_, err := h.DB().PatchIssueMetadata(t.Context(), db.PatchIssueMetadataIn{IssueID: id, Actor: "sender", Patch: map[string]jsontext.Value{
 		notification.MetadataKey("coordinator/reviewer"): jsontext.Value(`{"from":"sender","message":"review"}`),
 	}})
@@ -118,27 +106,27 @@ func TestInboxHTTPExactRecipient(t *testing.T) {
 }
 
 func TestInboxScopedHiddenReference(t *testing.T) {
-	env, _, issue, hidden, _ := scopedReplyFixture(t, true)
+	env, _, issue, hidden, _ := daemontest.ScopedReplyFixture(t, true)
 	raw, err := json.Marshal(map[string]string{"from": "sender", "message": "inspect", "re": hidden.UID})
 	require.NoError(t, err)
 	_, err = env.DB.PatchIssueMetadata(t.Context(), db.PatchIssueMetadataIn{IssueID: issue.ID, Actor: "sender", Patch: map[string]jsontext.Value{notification.MetadataKey("reader"): raw}})
 	require.NoError(t, err)
 	headers := map[string]string{"Authorization": "Bearer worker-token"}
-	resp, body := envDoRaw(t, env, http.MethodGet, "/api/v1/inbox?for=reader", nil, headers)
+	resp, body := daemontest.EnvDoRaw(t, env, http.MethodGet, "/api/v1/inbox?for=reader", nil, headers)
 	require.Equal(t, 200, resp.StatusCode, string(body))
 	require.NotContains(t, string(body), hidden.UID)
 	require.Contains(t, string(body), `"requests":[]`)
 }
 
 func TestInboxScopedHiddenOversizedReference(t *testing.T) {
-	env, _, issue, hidden, visible := scopedReplyFixture(t, true)
+	env, _, issue, hidden, visible := daemontest.ScopedReplyFixture(t, true)
 	raw, err := json.Marshal(map[string]string{"from": "sender", "message": "inspect", "re": hidden.UID})
 	require.NoError(t, err)
 	_, err = env.DB.PatchIssueMetadata(t.Context(), db.PatchIssueMetadataIn{IssueID: issue.ID, Actor: "sender", Patch: map[string]jsontext.Value{notification.MetadataKey("reader"): raw}})
 	require.NoError(t, err)
 	_, err = env.DB.ExecContext(t.Context(), `UPDATE issues SET title=? WHERE id=?`, strings.Repeat("x", 70<<10), issue.ID)
 	require.NoError(t, err)
-	resp, body := envDoRaw(t, env, http.MethodGet, "/api/v1/inbox?for=reader", nil, map[string]string{"Authorization": "Bearer worker-token"})
+	resp, body := daemontest.EnvDoRaw(t, env, http.MethodGet, "/api/v1/inbox?for=reader", nil, map[string]string{"Authorization": "Bearer worker-token"})
 	require.Equal(t, 200, resp.StatusCode, string(body))
 	require.Contains(t, string(body), `"requests":[]`)
 	require.NotContains(t, string(body), issue.UID)
@@ -148,7 +136,7 @@ func TestInboxScopedHiddenOversizedReference(t *testing.T) {
 	require.NoError(t, err)
 	_, err = env.DB.PatchIssueMetadata(t.Context(), db.PatchIssueMetadataIn{IssueID: issue.ID, Actor: "sender", Patch: map[string]jsontext.Value{notification.MetadataKey("reader"): raw}})
 	require.NoError(t, err)
-	resp, body = envDoRaw(t, env, http.MethodGet, "/api/v1/inbox?for=reader", nil, map[string]string{"Authorization": "Bearer worker-token"})
+	resp, body = daemontest.EnvDoRaw(t, env, http.MethodGet, "/api/v1/inbox?for=reader", nil, map[string]string{"Authorization": "Bearer worker-token"})
 	require.Equal(t, 200, resp.StatusCode, string(body))
 	require.Contains(t, string(body), `"oversized"`)
 	require.Contains(t, string(body), issue.ShortID)
@@ -156,9 +144,9 @@ func TestInboxScopedHiddenOversizedReference(t *testing.T) {
 
 func TestInboxEmptyFilteredPageHasCursor(t *testing.T) {
 	env := testenv.New(t)
-	pid := mkProject(t, env, "", "inbox-pages")
-	first := mkIssue(t, env, pid, "Malformed")
-	second := mkIssue(t, env, pid, "Valid")
+	pid := daemontest.MakeProject(t, env, "", "inbox-pages")
+	first := daemontest.MakeIssue(t, env, pid, "Malformed")
+	second := daemontest.MakeIssue(t, env, pid, "Valid")
 	key := notification.MetadataKey("reader")
 	for _, tc := range []struct {
 		id  int64
@@ -167,7 +155,7 @@ func TestInboxEmptyFilteredPageHasCursor(t *testing.T) {
 		_, err := env.DB.PatchIssueMetadata(t.Context(), db.PatchIssueMetadataIn{IssueID: tc.id, Actor: "sender", Patch: map[string]jsontext.Value{key: jsontext.Value(tc.raw)}})
 		require.NoError(t, err)
 	}
-	resp, body := envGetRaw(t, env, "/api/v1/inbox?for=reader&limit=1")
+	resp, body := daemontest.EnvGetRaw(t, env, "/api/v1/inbox?for=reader&limit=1")
 	require.Equal(t, 200, resp.StatusCode, string(body))
 	var page struct {
 		Requests   []json.RawMessage `json:"requests"`
@@ -176,7 +164,7 @@ func TestInboxEmptyFilteredPageHasCursor(t *testing.T) {
 	require.NoError(t, json.Unmarshal(body, &page))
 	require.Empty(t, page.Requests)
 	require.NotEmpty(t, page.NextCursor)
-	resp, body = envGetRaw(t, env, "/api/v1/inbox?for=reader&limit=1&cursor="+url.QueryEscape(page.NextCursor))
+	resp, body = daemontest.EnvGetRaw(t, env, "/api/v1/inbox?for=reader&limit=1&cursor="+url.QueryEscape(page.NextCursor))
 	require.Equal(t, 200, resp.StatusCode, string(body))
 	require.NoError(t, json.Unmarshal(body, &page))
 	require.Len(t, page.Requests, 1)
@@ -186,17 +174,17 @@ func TestInboxEmptyFilteredPageHasCursor(t *testing.T) {
 
 func TestInboxProjectAndLifecycle(t *testing.T) {
 	env := testenv.New(t)
-	firstProject := mkProject(t, env, "", "inbox-one")
-	secondProject := mkProject(t, env, "", "inbox-two")
-	first := mkIssue(t, env, firstProject, "First")
-	second := mkIssue(t, env, secondProject, "Second")
+	firstProject := daemontest.MakeProject(t, env, "", "inbox-one")
+	secondProject := daemontest.MakeProject(t, env, "", "inbox-two")
+	first := daemontest.MakeIssue(t, env, firstProject, "First")
+	second := daemontest.MakeIssue(t, env, secondProject, "Second")
 	for _, issue := range []db.Issue{first, second} {
 		_, err := env.DB.PatchIssueMetadata(t.Context(), db.PatchIssueMetadataIn{IssueID: issue.ID, Actor: "sender", Patch: map[string]jsontext.Value{notification.MetadataKey("reader"): jsontext.Value(`{"from":"sender","message":"look"}`)}})
 		require.NoError(t, err)
 	}
 	check := func(path string, present, absent string) {
 		t.Helper()
-		resp, body := envGetRaw(t, env, path)
+		resp, body := daemontest.EnvGetRaw(t, env, path)
 		require.Equal(t, http.StatusOK, resp.StatusCode, string(body))
 		require.Contains(t, string(body), present)
 		require.NotContains(t, string(body), absent)
@@ -210,19 +198,19 @@ func TestInboxProjectAndLifecycle(t *testing.T) {
 // The initial snapshot establishes readiness before a real HTTP notification.
 func TestInboxGoClientLivePush(t *testing.T) {
 	env := testenv.New(t)
-	pid := mkProject(t, env, "", "inbox-client")
-	issue := mkIssue(t, env, pid, "Request")
+	pid := daemontest.MakeProject(t, env, "", "inbox-client")
+	issue := daemontest.MakeIssue(t, env, pid, "Request")
 	client, err := kataclient.NewWithHTTPClient(env.URL, http.DefaultClient)
 	require.NoError(t, err)
 	next := watchInboxSnapshots(t, client)
 	require.Empty(t, next().Requests)
 	path := fmt.Sprintf("/api/v1/projects/%d/issues/%s/notifications", pid, issue.ShortID)
-	resp, body := envDoRaw(t, env, http.MethodPost, path, map[string]any{"to": "reader", "message": "look", "actor": "sender"}, nil)
+	resp, body := daemontest.EnvDoRaw(t, env, http.MethodPost, path, map[string]any{"to": "reader", "message": "look", "actor": "sender"}, nil)
 	require.Equal(t, 200, resp.StatusCode, string(body))
 	inbox := next()
 	require.Len(t, inbox.Requests, 1)
 	require.Equal(t, "look", inbox.Requests[0].Message)
-	resp, body = envDoRaw(t, env, http.MethodPatch, fmt.Sprintf("/api/v1/projects/%d/issues/%s", pid, issue.ShortID), map[string]any{"title": "Renamed", "actor": "sender"}, nil)
+	resp, body = daemontest.EnvDoRaw(t, env, http.MethodPatch, fmt.Sprintf("/api/v1/projects/%d/issues/%s", pid, issue.ShortID), map[string]any{"title": "Renamed", "actor": "sender"}, nil)
 	require.Equal(t, 200, resp.StatusCode, string(body))
 	renamed := next()
 	require.Len(t, renamed.Requests, 1)
@@ -230,13 +218,13 @@ func TestInboxGoClientLivePush(t *testing.T) {
 }
 
 func TestInboxWatchScopedReplacement(t *testing.T) {
-	env, project, issue, hidden, visible := scopedReplyFixture(t, true)
+	env, project, issue, hidden, visible := daemontest.ScopedReplyFixture(t, true)
 	_, _, err := env.DB.CreateAPIToken(t.Context(), db.CreateAPITokenParams{PlaintextToken: "writer-token", Actor: "writer", AdminActor: db.BootstrapActor})
 	require.NoError(t, err)
 	path := fmt.Sprintf("/api/v1/projects/%d/issues/%s/notifications", project.ID, issue.ShortID)
 	write := func(ref string) {
 		t.Helper()
-		resp, body := envDoRaw(t, env, http.MethodPost, path, map[string]any{"to": "reader", "re": ref, "message": "look"}, map[string]string{"Authorization": "Bearer writer-token"})
+		resp, body := daemontest.EnvDoRaw(t, env, http.MethodPost, path, map[string]any{"to": "reader", "re": ref, "message": "look"}, map[string]string{"Authorization": "Bearer writer-token"})
 		require.Equal(t, 200, resp.StatusCode, string(body))
 	}
 	write(visible.UID)
@@ -265,74 +253,58 @@ func watchInboxSnapshots(t *testing.T, client *kataclient.Client, projectIDs ...
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		for ctx.Err() == nil {
-			reconnect := false
-			for event, err := range client.Events(ctx, kataclient.EventsOptions{For: "reader", ProjectID: projectID}) {
+
+		for event, err := range client.Events(ctx, kataclient.EventsOptions{For: "reader", ProjectID: projectID}) {
+			if err != nil {
+				select {
+				case errs <- err:
+				case <-ctx.Done():
+				}
+				return
+			}
+			if event.Oversized || event.ID != 0 || (event.Type != "inbox.ready" && event.Type != "inbox.changed") {
+				errs <- fmt.Errorf("invalid inbox frame: %+v", event)
+				return
+			}
+			result := &generated.ListInboxResponse{}
+			limit := int64(100)
+			query := &generated.ListInboxQuery{For: "reader", Limit: &limit, ProjectID: projectID}
+			seen := map[string]bool{}
+			for {
+				page, err := client.ListInbox(ctx, &generated.ListInboxRequestOptions{Query: query})
 				if err != nil {
-					select {
-					case errs <- err:
-					case <-ctx.Done():
+					var large *kataclient.ResponseTooLargeError
+					if errors.As(err, &large) && large.StatusCode >= 200 && large.StatusCode < 300 && limit > 1 {
+						limit = max(1, limit/2)
+						continue
 					}
+					errs <- err
 					return
 				}
-				if event.Oversized || event.ID != 0 || (event.Type != "inbox.ready" && event.Type != "inbox.changed") {
-					errs <- fmt.Errorf("invalid inbox frame: %+v", event)
-					return
+
+				result.Requests = append(result.Requests, page.Requests...)
+				result.Oversized = append(result.Oversized, page.Oversized...)
+				next := ""
+				if page.NextCursor != nil {
+					next = *page.NextCursor
 				}
-				var payload struct {
-					Snapshot string `json:"snapshot"`
-				}
-				if err := json.Unmarshal(event.Data, &payload); err != nil || !regexp.MustCompile(`^v1:[0-9a-f]{64}$`).MatchString(payload.Snapshot) {
-					errs <- fmt.Errorf("invalid inbox snapshot frame: %s", event.Data)
-					return
-				}
-				var checksum kataclient.InboxSnapshotChecksum
-				result := &generated.ListInboxResponse{}
-				limit := int64(100)
-				query := &generated.ListInboxQuery{For: "reader", Limit: &limit, ProjectID: projectID}
-				seen := map[string]bool{}
-				for {
-					page, err := client.ListInbox(ctx, &generated.ListInboxRequestOptions{Query: query})
-					if err != nil {
-						var large *kataclient.ResponseTooLargeError
-						if errors.As(err, &large) && large.StatusCode >= 200 && large.StatusCode < 300 && limit > 1 {
-							limit = max(1, limit/2)
-							continue
-						}
-						errs <- err
-						return
-					}
-					checksum.AddPage(page)
-					result.Requests = append(result.Requests, page.Requests...)
-					result.Oversized = append(result.Oversized, page.Oversized...)
-					next := ""
-					if page.NextCursor != nil {
-						next = *page.NextCursor
-					}
-					if page.Complete && !page.Truncated && next == "" {
-						break
-					}
-					if page.Complete || !page.Truncated || next == "" || seen[next] {
-						errs <- fmt.Errorf("inconsistent inbox pagination")
-						return
-					}
-					seen[next] = true
-					query.Cursor = &next
-				}
-				if checksum.Sum() != payload.Snapshot {
-					reconnect = true
+				if page.Complete && !page.Truncated && next == "" {
 					break
 				}
-				select {
-				case pages <- result:
-				case <-ctx.Done():
+				if page.Complete || !page.Truncated || next == "" || seen[next] {
+					errs <- fmt.Errorf("inconsistent inbox pagination")
 					return
 				}
+				seen[next] = true
+				query.Cursor = &next
 			}
-			if !reconnect {
+			select {
+			case pages <- result:
+			case <-ctx.Done():
 				return
 			}
 		}
+
 	}()
 	t.Cleanup(func() { cancel(); <-done })
 	return func() *generated.ListInboxResponse {
@@ -351,7 +323,7 @@ func watchInboxSnapshots(t *testing.T, client *kataclient.Client, projectIDs ...
 
 // Hidden-only activity and repeated unchanged resets cannot signal a reader.
 func TestInboxStreamSilentForHiddenActivityAndRepeatedReset(t *testing.T) {
-	env, project, issue, hidden, visible := scopedReplyFixture(t, true)
+	env, project, issue, hidden, visible := daemontest.ScopedReplyFixture(t, true)
 	_, _, err := env.DB.CreateAPIToken(t.Context(), db.CreateAPITokenParams{PlaintextToken: "writer-token", Actor: "writer", AdminActor: db.BootstrapActor})
 	require.NoError(t, err)
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
@@ -367,40 +339,34 @@ func TestInboxStreamSilentForHiddenActivityAndRepeatedReset(t *testing.T) {
 	go func() {
 		defer close(done)
 		reader := bufio.NewReader(response.Body)
-		var frame strings.Builder
 		for {
-			line, readErr := reader.ReadString('\n')
-			if readErr != nil {
+			frame, err := testenv.NextSSEFrame(reader)
+			if err != nil {
 				return
 			}
-			if line == "\n" {
-				select {
-				case frames <- frame.String():
-				case <-ctx.Done():
-					return
-				}
-				frame.Reset()
-			} else {
-				frame.WriteString(line)
+			select {
+			case frames <- frame:
+			case <-ctx.Done():
+				return
 			}
 		}
 	}()
 	t.Cleanup(func() { cancel(); _ = response.Body.Close(); <-done })
 	select {
 	case ready := <-frames:
-		require.Regexp(t, `^event: inbox.ready\ndata: {"snapshot":"v1:[0-9a-f]{64}"}\n$`, ready)
+		require.Equal(t, "event: inbox.ready\ndata: {}\n", ready)
 	case <-ctx.Done():
 		t.Fatal(ctx.Err())
 	}
 	path := fmt.Sprintf("/api/v1/projects/%d/issues/%s/notifications", project.ID, issue.ShortID)
 	write := func(ref string) {
 		t.Helper()
-		resp, body := envDoRaw(t, env, http.MethodPost, path, map[string]any{"to": "reader", "re": ref, "message": "look"}, map[string]string{"Authorization": "Bearer writer-token"})
+		resp, body := daemontest.EnvDoRaw(t, env, http.MethodPost, path, map[string]any{"to": "reader", "re": ref, "message": "look"}, map[string]string{"Authorization": "Bearer writer-token"})
 		require.Equal(t, http.StatusOK, resp.StatusCode, string(body))
 	}
 	write(hidden.UID)
-	env.Broadcaster.Broadcast(daemon.NewResetMsg(project.ID, 1))
-	env.Broadcaster.Broadcast(daemon.NewResetMsg(project.ID, 1))
+	env.Broadcaster.Broadcast(httpd.NewResetMsg(project.ID, 1))
+	env.Broadcaster.Broadcast(httpd.NewResetMsg(project.ID, 1))
 	select {
 	case frame := <-frames:
 		t.Fatalf("hidden activity or unchanged reset leaked a frame: %q", frame)
@@ -409,7 +375,7 @@ func TestInboxStreamSilentForHiddenActivityAndRepeatedReset(t *testing.T) {
 	write(visible.UID)
 	select {
 	case frame := <-frames:
-		require.Regexp(t, `^event: inbox.changed\ndata: {"snapshot":"v1:[0-9a-f]{64}"}\n$`, frame)
+		require.Equal(t, "event: inbox.changed\ndata: {}\n", frame)
 	case <-ctx.Done():
 		t.Fatal(ctx.Err())
 	}
@@ -417,8 +383,8 @@ func TestInboxStreamSilentForHiddenActivityAndRepeatedReset(t *testing.T) {
 
 func TestInboxStreamSameIDOversizedReplacement(t *testing.T) {
 	env := testenv.New(t)
-	pid := mkProject(t, env, "", "oversized-stream")
-	issue := mkIssue(t, env, pid, "Request")
+	pid := daemontest.MakeProject(t, env, "", "oversized-stream")
+	issue := daemontest.MakeIssue(t, env, pid, "Request")
 	_, err := env.DB.ExecContext(t.Context(), `UPDATE issues SET title=? WHERE id=?`, strings.Repeat("x", 70<<10), issue.ID)
 	require.NoError(t, err)
 	patch := func(message string) db.PatchIssueMetadataOut {
@@ -445,14 +411,14 @@ func TestInboxStreamSameIDOversizedReplacement(t *testing.T) {
 	reader := bufio.NewReader(response.Body)
 	ready := testenv.ReadSSEFrame(t, reader)
 	changed := patch("replacement")
-	env.Broadcaster.Broadcast(daemon.NewEventMsg(pid, changed.Event))
+	env.Broadcaster.Broadcast(httpd.NewEventMsg(pid, changed.Event))
 	current := next()
 	require.Equal(t, initial.Oversized, current.Oversized)
 	changedFrame := testenv.ReadSSEFrame(t, reader)
-	require.Equal(t, strings.Replace(ready, "inbox.ready", "inbox.changed", 1), changedFrame, "oversized content changes retain the public checksum")
+	require.Equal(t, strings.Replace(ready, "inbox.ready", "inbox.changed", 1), changedFrame)
 	frames := make(chan string, 1)
 	done := make(chan struct{})
-	go func() { defer close(done); line, _ := reader.ReadString('\n'); frames <- line }()
+	go func() { defer close(done); frame, _ := testenv.NextSSEFrame(reader); frames <- frame }()
 	t.Cleanup(func() { cancel(); _ = response.Body.Close(); <-done })
 	env.Broadcaster.InvalidateInbox()
 	select {
@@ -464,8 +430,8 @@ func TestInboxStreamSameIDOversizedReplacement(t *testing.T) {
 
 func TestInboxStreamNotificationLifecycle(t *testing.T) {
 	env := testenv.New(t)
-	pid := mkProject(t, env, "", "inbox-lifecycle")
-	issue := mkIssue(t, env, pid, "Request")
+	pid := daemontest.MakeProject(t, env, "", "inbox-lifecycle")
+	issue := daemontest.MakeIssue(t, env, pid, "Request")
 	client, err := kataclient.NewWithHTTPClient(env.URL, http.DefaultClient)
 	require.NoError(t, err)
 	next := watchInboxSnapshots(t, client)
@@ -473,7 +439,7 @@ func TestInboxStreamNotificationLifecycle(t *testing.T) {
 	base := fmt.Sprintf("/api/v1/projects/%d/issues/%s", pid, issue.ShortID)
 	write := func(message string) {
 		t.Helper()
-		resp, body := envDoRaw(t, env, http.MethodPost, base+"/notifications", map[string]any{"to": "reader", "actor": "sender", "message": message}, nil)
+		resp, body := daemontest.EnvDoRaw(t, env, http.MethodPost, base+"/notifications", map[string]any{"to": "reader", "actor": "sender", "message": message}, nil)
 		require.Equal(t, http.StatusOK, resp.StatusCode, string(body))
 	}
 	write("first")
@@ -484,21 +450,21 @@ func TestInboxStreamNotificationLifecycle(t *testing.T) {
 	replacement := next()
 	require.Len(t, replacement.Requests, 1)
 	require.Equal(t, "replacement", replacement.Requests[0].Message)
-	resp, body := envDoRaw(t, env, http.MethodPost, base+"/actions/close", map[string]any{"actor": "sender", "reason": "done", "message": "Completed the requested work and checked the result.", "evidence": []map[string]string{{"type": "commit", "sha": "abc1234"}}}, nil)
+	resp, body := daemontest.EnvDoRaw(t, env, http.MethodPost, base+"/actions/close", map[string]any{"actor": "sender", "reason": "done", "message": "Completed the requested work and checked the result.", "evidence": []map[string]string{{"type": "commit", "sha": "abc1234"}}}, nil)
 	require.Equal(t, http.StatusOK, resp.StatusCode, string(body))
 	require.Empty(t, next().Requests)
-	resp, body = envDoRaw(t, env, http.MethodPost, base+"/actions/reopen", map[string]any{"actor": "sender"}, nil)
+	resp, body = daemontest.EnvDoRaw(t, env, http.MethodPost, base+"/actions/reopen", map[string]any{"actor": "sender"}, nil)
 	require.Equal(t, http.StatusOK, resp.StatusCode, string(body))
 	require.Len(t, next().Requests, 1)
 	cleared, err := env.DB.PatchIssueMetadata(t.Context(), db.PatchIssueMetadataIn{IssueID: issue.ID, Actor: "sender", Patch: map[string]jsontext.Value{notification.MetadataKey("reader"): jsontext.Value(`null`)}})
 	require.NoError(t, err)
 	require.True(t, cleared.Changed)
-	env.Broadcaster.Broadcast(daemon.NewEventMsg(pid, cleared.Event))
+	env.Broadcaster.Broadcast(httpd.NewEventMsg(pid, cleared.Event))
 	require.Empty(t, next().Requests)
 }
 
 func TestInboxStreamStopsWhenAccessRevoked(t *testing.T) {
-	env, _, _, _, _ := scopedReplyFixture(t, true)
+	env, _, _, _, _ := daemontest.ScopedReplyFixture(t, true)
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	t.Cleanup(cancel)
 	request, err := http.NewRequestWithContext(ctx, http.MethodGet, env.URL+"/api/v1/events/stream?for=reader", nil)
@@ -509,7 +475,7 @@ func TestInboxStreamStopsWhenAccessRevoked(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = response.Body.Close() })
 	reader := bufio.NewReader(response.Body)
-	require.Regexp(t, `^event: inbox.ready\ndata: {"snapshot":"v1:[0-9a-f]{64}"}\n$`, testenv.ReadSSEFrame(t, reader))
+	require.Equal(t, "event: inbox.ready\ndata: {}\n", testenv.ReadSSEFrame(t, reader))
 	tokens, err := env.DB.ListAPITokens(ctx)
 	require.NoError(t, err)
 	var workerID int64
@@ -529,8 +495,8 @@ func TestInboxStreamStopsWhenAccessRevoked(t *testing.T) {
 
 func TestInboxStreamOversizedMarkerTransition(t *testing.T) {
 	env := testenv.New(t)
-	pid := mkProject(t, env, "", "oversized-transition")
-	issue := mkIssue(t, env, pid, "Request")
+	pid := daemontest.MakeProject(t, env, "", "oversized-transition")
+	issue := daemontest.MakeIssue(t, env, pid, "Request")
 	_, err := env.DB.PatchIssueMetadata(t.Context(), db.PatchIssueMetadataIn{IssueID: issue.ID, Actor: "sender", Patch: map[string]jsontext.Value{notification.MetadataKey("reader"): jsontext.Value(`{"from":"sender","message":"look"}`)}})
 	require.NoError(t, err)
 	client, err := kataclient.NewWithHTTPClient(env.URL, http.DefaultClient)
@@ -541,7 +507,7 @@ func TestInboxStreamOversizedMarkerTransition(t *testing.T) {
 	require.Empty(t, initial.Oversized)
 	_, err = env.DB.ExecContext(t.Context(), `UPDATE issues SET owner=? WHERE id=?`, strings.Repeat("x", 70<<10), issue.ID)
 	require.NoError(t, err)
-	resp, body := envGetRaw(t, env, "/api/v1/inbox?for=reader")
+	resp, body := daemontest.EnvGetRaw(t, env, "/api/v1/inbox?for=reader")
 	require.Equal(t, http.StatusOK, resp.StatusCode, string(body))
 	require.NotContains(t, string(body), `"oversized"`, "unrelated owner data must not change the inbox representation")
 	metadata, err := json.Marshal(map[string]any{notification.MetadataKey("reader"): map[string]string{
@@ -550,10 +516,10 @@ func TestInboxStreamOversizedMarkerTransition(t *testing.T) {
 	require.NoError(t, err)
 	_, err = env.DB.ExecContext(t.Context(), `UPDATE issues SET metadata=? WHERE id=?`, string(metadata), issue.ID)
 	require.NoError(t, err)
-	resp, body = envGetRaw(t, env, "/api/v1/inbox?for=reader")
+	resp, body = daemontest.EnvGetRaw(t, env, "/api/v1/inbox?for=reader")
 	require.Equal(t, http.StatusOK, resp.StatusCode, string(body))
 	require.Contains(t, string(body), `"oversized"`)
-	env.Broadcaster.Broadcast(daemon.NewEventMsg(pid, db.Event{ProjectID: pid, Type: "issue.updated"}))
+	env.Broadcaster.Broadcast(httpd.NewEventMsg(pid, db.Event{ProjectID: pid, Type: "issue.updated"}))
 	current := next()
 	require.Empty(t, current.Requests)
 	require.NotEmpty(t, current.Oversized)
@@ -561,123 +527,43 @@ func TestInboxStreamOversizedMarkerTransition(t *testing.T) {
 	require.NoError(t, err)
 	_, err = env.DB.ExecContext(t.Context(), `UPDATE issues SET metadata=? WHERE id=?`, string(metadata), issue.ID)
 	require.NoError(t, err)
-	env.Broadcaster.Broadcast(daemon.NewEventMsg(pid, db.Event{ProjectID: pid, Type: "issue.updated"}))
+	env.Broadcaster.Broadcast(httpd.NewEventMsg(pid, db.Event{ProjectID: pid, Type: "issue.updated"}))
 	last := next()
 	require.Len(t, last.Requests, 1)
 	require.Empty(t, last.Oversized)
 }
 
-type inboxRaceTransport struct {
-	next    http.RoundTripper
-	mu      sync.Mutex
-	lists   int
-	trigger int
-	token   string
-	before  func() error
-	after   func() error
+func TestInboxRejectsInvalidSelectors(t *testing.T) {
+	env := testenv.New(t)
+	pid := daemontest.MakeProject(t, env, "", "selected")
+	duplicate := fmt.Sprintf("for=reader&project_id=%d&project_id=%d", pid, pid)
+	for _, q := range []string{"for=reader&for=other", "for=reader%ZZ", "for=reader&project_id=%ZZ", duplicate, "for=reader&project_id="} {
+		status, body := env.Get(t, "/api/v1/inbox?"+q)
+		require.Equal(t, 400, status, string(body))
+	}
 }
 
-func (tr *inboxRaceTransport) RoundTrip(req *http.Request) (*http.Response, error) {
-	if tr.token != "" {
-		req = req.Clone(req.Context())
-		req.Header.Set("Authorization", "Bearer "+tr.token)
-	}
-	if req.URL.Path != "/api/v1/inbox" {
-		return tr.next.RoundTrip(req)
-	}
-	tr.mu.Lock()
-	tr.lists++
-	trigger := tr.lists == tr.trigger
-	tr.mu.Unlock()
-	if trigger {
-		if err := tr.before(); err != nil {
-			return nil, err
-		}
-	}
-	resp, err := tr.next.RoundTrip(req)
-	if err != nil || !trigger {
-		return resp, err
-	}
-	body, err := io.ReadAll(resp.Body)
-	_ = resp.Body.Close()
-	if err != nil {
-		return nil, err
-	}
-	if err = tr.after(); err != nil {
-		return nil, err
-	}
-	resp.Body = io.NopCloser(bytes.NewReader(body))
-	return resp, nil
-}
-
-// The GET observes B while the stream's baseline is A. Reconnection must
-// discard B even when the stream coalesces A -> B -> A without a frame.
-func TestInboxSnapshotMismatchReconnects(t *testing.T) {
-	for _, scope := range []string{"all", "bound", "scoped"} {
-		for _, variant := range []string{"ready-reversed", "changed-reversed", "ready-persistent"} {
-			t.Run(scope+"/"+variant, func(t *testing.T) {
-				var env *testenv.Env
-				var pid int64
-				var issue db.Issue
-				token := ""
-				if scope == "scoped" {
-					var project db.Project
-					env, project, issue, _, _ = scopedReplyFixture(t, false)
-					pid = project.ID
-					token = "worker-token"
-				} else {
-					env = testenv.New(t)
-					pid = mkProject(t, env, "", "snapshot-race")
-					issue = mkIssue(t, env, pid, "Request")
-				}
-				patch := func(message string) (db.PatchIssueMetadataOut, error) {
-					raw, err := json.Marshal(map[string]string{"from": "sender", "message": message})
-					if err != nil {
-						return db.PatchIssueMetadataOut{}, err
-					}
-					return env.DB.PatchIssueMetadata(t.Context(), db.PatchIssueMetadataIn{IssueID: issue.ID, Actor: "sender", Patch: map[string]jsontext.Value{notification.MetadataKey("reader"): raw}})
-				}
-				_, err := patch("A")
-				require.NoError(t, err)
-				trigger := 1
-				if variant == "changed-reversed" {
-					trigger = 2
-				}
-				before := func() error { _, err := patch("B"); return err }
-				after := func() error {
-					if variant == "ready-persistent" {
-						return nil
-					}
-					_, err := patch("A")
-					return err
-				}
-				transport := &inboxRaceTransport{next: http.DefaultTransport, trigger: trigger, token: token, before: before, after: after}
-				client, err := kataclient.NewWithHTTPClient(env.URL, &http.Client{Transport: transport})
-				require.NoError(t, err)
-				var next func() *generated.ListInboxResponse
-				if scope == "all" {
-					next = watchInboxSnapshots(t, client)
-				} else {
-					next = watchInboxSnapshots(t, client, pid)
-				}
-				if variant == "changed-reversed" {
-					require.Equal(t, "A", next().Requests[0].Message)
-					changed, err := patch("C")
-					require.NoError(t, err)
-					env.Broadcaster.Broadcast(daemon.NewEventMsg(pid, changed.Event))
-				}
-				got := next()
-				require.Len(t, got.Requests, 1)
-				want := "A"
-				if variant == "ready-persistent" {
-					want = "B"
-				}
-				require.Equal(t, want, got.Requests[0].Message)
-				transport.mu.Lock()
-				reads := transport.lists
-				transport.mu.Unlock()
-				require.GreaterOrEqual(t, reads, trigger+1, "mismatched walk must reconnect")
-			})
-		}
-	}
+func TestInboxCrossProjectBlockerReopened(t *testing.T) {
+	env := testenv.New(t)
+	pid := daemontest.MakeProject(t, env, "", "work")
+	issue := daemontest.MakeIssue(t, env, pid, "Task")
+	other := daemontest.MakeProject(t, env, "", "dependencies")
+	blocker := daemontest.MakeIssue(t, env, other, "Prerequisite")
+	ctx := t.Context()
+	_, err := env.DB.CreateLink(ctx, db.CreateLinkParams{FromIssueID: blocker.ID, ToIssueID: issue.ID, Type: "blocks", Author: "sender"})
+	require.NoError(t, err)
+	_, _, _, err = env.DB.CloseIssue(ctx, blocker.ID, "done", "sender", "Completed and verified the prerequisite.", nil)
+	require.NoError(t, err)
+	raw, err := notification.MarshalSystem(notification.Unblocked, notification.OtherProjectBlocker)
+	require.NoError(t, err)
+	_, err = env.DB.PatchIssueMetadata(ctx, db.PatchIssueMetadataIn{IssueID: issue.ID, Actor: "sender", Patch: map[string]jsontext.Value{notification.MetadataKey("reader"): raw}})
+	require.NoError(t, err)
+	client, err := kataclient.NewWithHTTPClient(env.URL, http.DefaultClient)
+	require.NoError(t, err)
+	next := watchInboxSnapshots(t, client, pid)
+	require.Len(t, next().Requests, 1)
+	_, event, _, err := env.DB.ReopenIssue(ctx, blocker.ID, "sender")
+	require.NoError(t, err)
+	env.Broadcaster.Broadcast(httpd.NewEventMsg(other, *event))
+	require.Empty(t, next().Requests)
 }

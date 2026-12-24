@@ -353,6 +353,7 @@ func TestRoundtrip_ReplaysAPITokensFromTokenEvents(t *testing.T) {
 		Actor:          "wesm",
 		Name:           &name,
 		AdminActor:     db.BootstrapActor,
+		Access:         db.APITokenAccessRead,
 	})
 	require.NoError(t, err)
 	revoked, _, err := src.CreateAPIToken(ctx, db.CreateAPITokenParams{
@@ -380,6 +381,7 @@ func TestRoundtrip_ReplaysAPITokensFromTokenEvents(t *testing.T) {
 	assert.Empty(t, tokens[0].TokenHash)
 	assert.Nil(t, tokens[0].LastUsedAt, "last_used_at is projection-only and resets on import")
 	assert.NotNil(t, tokens[1].RevokedAt)
+	assert.Equal(t, db.APITokenAccessWrite, tokens[1].Access)
 
 	got, err := dst.ResolveAPIToken(ctx, "active-token")
 	require.NoError(t, err)
@@ -387,6 +389,7 @@ func TestRoundtrip_ReplaysAPITokensFromTokenEvents(t *testing.T) {
 	assert.Equal(t, "wesm", got.Actor)
 	require.NotNil(t, got.Name)
 	assert.Equal(t, "laptop", *got.Name)
+	assert.Equal(t, db.APITokenAccessRead, got.Access)
 
 	_, err = dst.ResolveAPIToken(ctx, "revoked-token")
 	assert.ErrorIs(t, err, db.ErrNotFound)

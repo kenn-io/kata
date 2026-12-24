@@ -495,7 +495,7 @@ func (s *Store) closeIssueWithEvents(
 		}
 		if p.Reason == "done" && current.RecurrenceID != nil && current.OccurrenceKey != nil {
 			if _, err := s.materializeNextTx(
-				db.WithoutEventTeammate(ctx), tx, *current.RecurrenceID, *current.OccurrenceKey, p.Actor,
+				db.WithoutEventTeammate(ctx), tx, *current.RecurrenceID, *current.OccurrenceKey, true, p.Actor,
 			); err != nil {
 				return fmt.Errorf("materialize next recurrence: %w", err)
 			}

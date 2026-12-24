@@ -16,6 +16,7 @@ import (
 
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/daemon"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/sqlitestore"
 	"go.kenn.io/kata/internal/notification"
@@ -62,7 +63,7 @@ func newCoordinationSession(t *testing.T) (*sdkmcp.ClientSession, *sqlitestore.S
 	require.NoError(t, err)
 	_, err = store.CreateProject(t.Context(), "other-project")
 	require.NoError(t, err)
-	daemonServer := daemon.NewServer(daemon.ServerConfig{DB: store, StartedAt: time.Now().UTC()})
+	daemonServer := daemon.NewServer(httpd.Config{DB: store, StartedAt: time.Now().UTC()})
 	t.Cleanup(func() { require.NoError(t, daemonServer.Close()) })
 	httpServer := httptest.NewServer(daemonServer.Handler())
 	t.Cleanup(httpServer.Close)
@@ -99,7 +100,7 @@ func TestStatusReportsHubTimedClaimActor(t *testing.T) {
 	_, err = store.UpsertFederationBinding(t.Context(), db.FederationBinding{ProjectID: project.ID, Role: db.FederationRoleSpoke, HubURL: hub.URL, HubProjectID: 42, HubProjectUID: "01HZNQ7VFPK1XGD8R5MABCD4AA", Actor: "charlie", Enabled: true, PushEnabled: true})
 	require.NoError(t, err)
 	credentials := statusTestCredentials{credential: config.FederationCredential{HubURL: hub.URL, HubProjectID: 42, Token: "test-token", Capabilities: "pull,push,claim"}}
-	server := daemon.NewServer(daemon.ServerConfig{DB: store, FederationCredentials: credentials})
+	server := daemon.NewServer(httpd.Config{DB: store, FederationCredentials: credentials})
 	t.Cleanup(func() { require.NoError(t, server.Close()) })
 	httpServer := httptest.NewServer(server.Handler())
 	t.Cleanup(httpServer.Close)
@@ -117,6 +118,59 @@ func callToolError(t *testing.T, session *sdkmcp.ClientSession, name string, arg
 	if err == nil {
 		require.True(t, result.IsError, "%s: %s", name, mustJSON(t, result))
 	}
+}
+
+func TestAssignWithRevisionRejectsStaleHandoff(t *testing.T) {
+	session, store := newCoordinationSession(t)
+	created := callAdministrationTool(t, session, "kata_create", map[string]any{"title": "Hand off review", "idempotency_key": "guarded-handoff"})
+	issue := created["issue"].(map[string]any)
+	ref := issue["ref"].(string)
+	status := callAdministrationTool(t, session, "kata_status", map[string]any{"ref": ref})
+	observedRevision := status["revision"]
+	require.Equal(t, "unassigned", status["hold"])
+
+	assigned := callAdministrationTool(t, session, "kata_assign", map[string]any{"ref": ref, "owner": "first-reviewer", "revision": observedRevision})
+	require.Equal(t, true, assigned["changed"])
+	assignedIssue := assigned["issue"].(map[string]any)
+	require.Equal(t, "first-reviewer", assignedIssue["owner"])
+	require.NotEqual(t, observedRevision, assignedIssue["revision"])
+
+	eventQuery := db.EventsAfterParams{IssueUID: issue["uid"].(string), Limit: 10}
+	events, err := store.EventsAfter(t.Context(), eventQuery)
+	require.NoError(t, err)
+	require.Len(t, events, 2)
+	require.Equal(t, "issue.assigned", events[1].Type)
+	require.Equal(t, "example-agent", events[1].Actor)
+
+	result, err := session.CallTool(t.Context(), &sdkmcp.CallToolParams{Name: "kata_assign", Arguments: map[string]any{
+		"ref": ref, "owner": "second-reviewer", "revision": observedRevision,
+	}})
+	require.NoError(t, err)
+	require.True(t, result.IsError)
+	require.Contains(t, result.Content[0].(*sdkmcp.TextContent).Text, "issue revision is")
+
+	status = callAdministrationTool(t, session, "kata_status", map[string]any{"ref": ref})
+	require.Equal(t, "first-reviewer", status["owner"])
+	require.Equal(t, assignedIssue["revision"], status["revision"])
+	afterConflict, err := store.EventsAfter(t.Context(), eventQuery)
+	require.NoError(t, err)
+	require.Equal(t, events, afterConflict)
+}
+
+func TestAssignRejectsNonpositiveRevision(t *testing.T) {
+	session, _ := newCoordinationSession(t)
+	created := callAdministrationTool(t, session, "kata_create", map[string]any{"title": "Hand off review", "idempotency_key": "invalid-handoff"})
+	ref := created["issue"].(map[string]any)["ref"].(string)
+	for _, revision := range []int{0, -1} {
+		result, err := session.CallTool(t.Context(), &sdkmcp.CallToolParams{Name: "kata_assign", Arguments: map[string]any{
+			"ref": ref, "owner": "reviewer-agent", "revision": revision,
+		}})
+		require.NoError(t, err)
+		require.True(t, result.IsError, "revision %d", revision)
+		require.Contains(t, result.Content[0].(*sdkmcp.TextContent).Text, "revision must be positive")
+	}
+	status := callAdministrationTool(t, session, "kata_status", map[string]any{"ref": ref})
+	require.Equal(t, "unassigned", status["hold"])
 }
 
 func TestAssignStatusAndUnassignRoundTripAgainstDaemon(t *testing.T) {
@@ -142,7 +196,11 @@ func TestAssignStatusAndUnassignRoundTripAgainstDaemon(t *testing.T) {
 	status = callAdministrationTool(t, session, "kata_status", map[string]any{"ref": ref})
 	require.Equal(t, "reviewer-agent", status["owner"], "a failed guard must keep the owner")
 
-	cleared := callAdministrationTool(t, session, "kata_unassign", map[string]any{"ref": ref, "expected_owner": "reviewer-agent"})
+	reassigned := callAdministrationTool(t, session, "kata_assign", map[string]any{"ref": ref, "owner": "next-reviewer"})
+	require.Equal(t, true, reassigned["changed"])
+	require.Equal(t, "next-reviewer", reassigned["issue"].(map[string]any)["owner"])
+
+	cleared := callAdministrationTool(t, session, "kata_unassign", map[string]any{"ref": ref, "expected_owner": "next-reviewer"})
 	require.Equal(t, true, cleared["changed"])
 	require.NotContains(t, cleared["issue"].(map[string]any), "owner")
 	status = callAdministrationTool(t, session, "kata_status", map[string]any{"ref": ref})
@@ -180,7 +238,12 @@ func TestInboxReadsAttentionRequestsAgainstDaemon(t *testing.T) {
 		}
 		callAdministrationTool(t, session, "kata_set_metadata", map[string]any{"ref": ref, "patch": map[string]any{key: value}})
 	}
-	callAdministrationTool(t, session, "kata_create", map[string]any{"title": "Quiet issue", "idempotency_key": "quiet"})
+	quiet := callAdministrationTool(t, session, "kata_create", map[string]any{"title": "Quiet issue", "idempotency_key": "quiet"})
+	blocker := quiet["issue"].(map[string]any)
+	blocked := callAdministrationTool(t, session, "kata_create", map[string]any{"title": "Blocked issue", "idempotency_key": "blocked", "blocked_by": []any{blocker["ref"]}})
+	notice, err := notification.MarshalSystem(notification.Unblocked, blocker["uid"].(string))
+	require.NoError(t, err)
+	callAdministrationTool(t, session, "kata_set_metadata", map[string]any{"ref": blocked["issue"].(map[string]any)["ref"], "patch": map[string]any{key: notice}})
 
 	inbox := callAdministrationTool(t, session, "kata_inbox", map[string]any{"for": " reviewer-agent "})
 	require.Equal(t, "reviewer-agent", inbox["recipient"])

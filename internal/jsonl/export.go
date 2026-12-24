@@ -287,7 +287,7 @@ func exportMeta(ctx context.Context, d exportQuerier, enc *Encoder, opts ExportO
 		if err := rows.Scan(&rec.Key, &rec.Value); err != nil {
 			return fmt.Errorf("scan meta: %w", err)
 		}
-		if opts.ProjectID != 0 && (db.IsFederationLocalMetaKey(rec.Key) || strings.HasPrefix(rec.Key, db.AttributionUIResetMetadataPrefix) || strings.HasPrefix(rec.Key, db.ProjectStreamResetMetadataPrefix) || strings.HasPrefix(rec.Key, db.RelayResetMetadataPrefix) || strings.HasPrefix(rec.Key, db.RelayResetSupersededMetadataPrefix) || strings.HasPrefix(rec.Key, db.PendingCreationMetadataPrefix)) {
+		if opts.ProjectID != 0 && (db.IsFederationLocalMetaKey(rec.Key) || strings.HasPrefix(rec.Key, db.AttributionUIResetMetadataPrefix) || strings.HasPrefix(rec.Key, db.ProjectStreamResetMetadataPrefix) || strings.HasPrefix(rec.Key, db.RelayResetMetadataPrefix) || strings.HasPrefix(rec.Key, db.RelayResetSupersededMetadataPrefix) || strings.HasPrefix(rec.Key, db.RelayResetBootstrapMetadataPrefix) || strings.HasPrefix(rec.Key, db.PendingCreationMetadataPrefix)) {
 			continue
 		}
 		if opts.ProjectID != 0 && rec.Key == "project_access_revision" {
@@ -1186,6 +1186,11 @@ func exportImportMappings(ctx context.Context, d exportQuerier, enc *Encoder, op
 	if sourceSchemaVersion >= 30 {
 		statusColumns = "observed_status,CAST(observed_status_at AS TEXT),pending_event_uid,remote_locator"
 	}
+	if sourceSchemaVersion >= 66 {
+		statusColumns += ",source_snapshot"
+	} else {
+		statusColumns += ",NULL"
+	}
 
 	query := `SELECT id, source, external_id, object_type, project_id, issue_id, comment_id, link_id, label,
 	                 CAST(source_updated_at AS TEXT), CAST(imported_at AS TEXT), ` + statusColumns + `
@@ -1219,7 +1224,7 @@ func exportImportMappings(ctx context.Context, d exportQuerier, enc *Encoder, op
 		var rec db.ImportMappingExport
 		err := rows.Scan(&rec.ID, &rec.Source, &rec.ExternalID, &rec.ObjectType, &rec.ProjectID,
 			&rec.IssueID, &rec.CommentID, &rec.LinkID, &rec.Label, &rec.SourceUpdatedAt, &rec.ImportedAt,
-			&rec.ObservedStatus, &rec.ObservedStatusAt, &rec.PendingEventUID, &rec.RemoteLocator)
+			&rec.ObservedStatus, &rec.ObservedStatusAt, &rec.PendingEventUID, &rec.RemoteLocator, &rec.SourceSnapshot)
 		if err != nil {
 			return rec, err
 		}

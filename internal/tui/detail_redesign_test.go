@@ -22,7 +22,7 @@ func TestDetailRedesign_StackedHasProjectBarOnFirstLine(t *testing.T) {
 	if !strings.Contains(first, "Project: kata") {
 		t.Fatalf("expected first line to be project bar, got %q\n%s", first, got)
 	}
-	if !strings.Contains(first, "[kata] カタ jobs runs workflows") {
+	if !strings.Contains(first, "[kata カタ] jobs runs workflows") {
 		t.Fatalf("expected brand on first line, got %q\n%s", first, got)
 	}
 }
@@ -192,7 +192,7 @@ func TestDetailRedesign_FooterHintsAreComprehensive(t *testing.T) {
 		detailFocus: focusActivity,
 		activeTab:   tabComments,
 	}
-	rows := dm.detailHelpRows(false)
+	rows := dm.detailHelpRows(false, false)
 	keys := map[string]bool{}
 	for _, row := range rows {
 		for _, item := range row {

@@ -15,6 +15,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/daemon"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/sqlitestore"
 	"go.kenn.io/kata/internal/notification"
@@ -35,7 +36,7 @@ func TestInboxTypedRepliesDoNotFetchThreads(t *testing.T) {
 		_, patchErr := store.PatchIssueMetadata(t.Context(), db.PatchIssueMetadataIn{IssueID: issue.ID, Actor: "sender", Patch: map[string]jsontext.Value{notification.MetadataKey("reader"): jsontext.Value(fmt.Sprintf(`{"from":"sender","message":"stored","kind":"reply","re":%q}`, comment.UID))}})
 		require.NoError(t, patchErr)
 	}
-	service := daemon.NewServer(daemon.ServerConfig{DB: store})
+	service := daemon.NewServer(httpd.Config{DB: store})
 	t.Cleanup(func() { require.NoError(t, service.Close()) })
 	var threadReads atomic.Int64
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

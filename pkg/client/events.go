@@ -106,6 +106,11 @@ func (c *Client) EventsWithConnect(ctx context.Context, opts EventsOptions, onCo
 		}
 		defer func() { _ = resp.Body.Close() }()
 
+		// Older daemons ignore unknown selectors and return ordinary events.
+		if opts.For != "" && resp.Header.Get("Kata-Inbox-Stream") != "1" {
+			yield(Event{}, errors.New("daemon does not support inbox streams (requires API 0.156.0 or later)"))
+			return
+		}
 		pendingConnect := onConnect
 		markConnected := func() {
 			if pendingConnect != nil {

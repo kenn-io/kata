@@ -1,7 +1,7 @@
 ---
 title: Web UI
 description: Browse and manage Kata projects and issues in the daemon-served browser application.
-last_edited: 2026-12-17
+last_edited: 2026-12-22
 ---
 
 # Web UI
@@ -98,17 +98,19 @@ The sidebar lists **Inbox**, **Needs attention**, **Scheduled**, **Delegated**, 
 - **Delegated** groups open teammate work by its `author/teammate` attribution.
 - **All open** and **Logbook** are bookmarkable views for
   active and completed work. Logbook starts with the 100 most recently closed
-  tasks. Choose **Show more** to load another 100 at a time. After 1,000,
+  tasks. It always lists the last one closed first, under a heading for each
+  day, and can't be re-sorted. Choose **Show more** to
+  load another 100 at a time. After 1,000,
   choose **Load all** to reach the rest of the matching history.
   Open an older child directly from its parent's **Child** links in the detail
-  panel. To expand it inline, use **Show more** or **Load all** until both rows
-  are loaded in the same group.
+  panel. A loaded subtask has its own row in Logbook.
 - **Projects.** Project entries scope the collection to one project, and
   projects without an `area` appear under **Projects**. Select **New project**
   to create a daemon project without changing any workspace files. In a direct
   local session, select **Add repository** to link a checkout to a project.
 - **Settings** shows category pills across the top for **General** (theme, and
-  default time zone on a local daemon), **Search by meaning**, **Backups** (on a
+  default time zone on a local daemon), **Search by meaning** (turn on or off;
+  see [Semantic search](semantic-search.md#enabling-it)), **Backups** (on a
   local daemon), **Attachments** (on a local daemon, to
   [connect Docbank](attachments.md#connect-from-the-web-ui)), and **Access**
   (for administrators). It opens on **Search by meaning**. Sections use
@@ -160,6 +162,12 @@ remove individually. Project lists already have a fixed project, so their
 Filter menu omits Project. The **Display** menu controls which columns appear
 and whether an issue opens beside or below the list. Collection, scope, filter,
 and selected-issue state stays in the URL, so you can bookmark the current view.
+
+Search lists tasks that have every word you type in the title, description,
+short ID, or comments, in any order and in capital or small letters. You may
+need to type a Greek word ending in sigma in the same case as the task's text.
+On PostgreSQL, ignoring case for non-English letters needs a database with a
+UTF-8 locale.
 
 With **Search by meaning** on, when the words you type in this computer's
 browser match no task, the search box lists tasks that match what you describe,
@@ -312,6 +320,11 @@ linked issue references open the referenced issue. The panel also supports:
 The project header lists its repeating tasks. Open the count to edit a rule or
 select **Stop repeating**. Tasks the rule already created stay in the project.
 
+Kata creates the next task only when you complete the latest one as **Done**.
+If you choose another reason, such as **Won't do**, no next task appears, and
+**Repeats** on that task says the series has stopped. To continue, reopen the
+task and complete it as **Done**.
+
 When a close saves a
 [closing-session reference](../reference/configuration.md#closing-session-transcripts),
 the issue's events show `Session: <agent> <id>`, linked when a URL was saved.
@@ -443,7 +456,7 @@ load the administrator credential inventory.
 
 ## Manage access
 
-An administrator can open **Settings** > **Access** to manage tokens, teams, and project visibility. Under **Tokens**, select **New token**, enter an account and an optional name, and select **Create**. Copy the token before selecting **Done** or reloading: Kata shows it only once. Select **Revoke** beside a live token to cut off its access.
+An administrator can open **Settings** > **Access** to manage tokens, teams, and project visibility. Under **Tokens**, select **New token**, enter an account and an optional name, check **Read-only** for an account that should read but not change issues, projects, tokens or settings, and select **Create**. Copy the token before selecting **Done** or reloading: Kata shows it only once. Select **Revoke** beside a live token to cut off its access.
 
 ### Switch to per-person tokens
 
@@ -462,7 +475,7 @@ If other servers share the same `config.toml`, only the one you're on restarts. 
 
 Kata refuses the switch when the server can't restart itself, or when the restarted server would start with a different shared token, which would lock out clients on the current one.
 
-The token list includes live, expired, and revoked tokens. Filter it by state, scope, and account or name. Each row shows its name, ID, account, scope, and dates. Last use is best-effort, not a request-by-request access log. The list does not include token values, hashes, or token-file paths.
+The token list includes live, expired, and revoked tokens. Filter it by state, scope, and account or name. Each row shows its name, ID, account, scope, and dates, and a **Read-only** chip on read-only tokens. Last use is best-effort, not a request-by-request access log. The list does not include token values, hashes, or token-file paths.
 
 A bootstrap or shared-token administrator can inspect the list even when its browser session cannot change issues. Ordinary local-web, identity-token, scoped-worker, and proxy sessions cannot inspect it. Switching through the local daemon gateway cannot borrow a target's configured credential to gain this view.
 

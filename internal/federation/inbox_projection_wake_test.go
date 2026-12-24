@@ -14,7 +14,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 	clientpkg "go.kenn.io/kata/internal/client"
-	"go.kenn.io/kata/internal/daemon"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/notification"
 	"go.kenn.io/kata/internal/testenv"
@@ -47,19 +47,7 @@ func TestInboxProjectionWakeAfterDurableWakeDrained(t *testing.T) {
 	t.Cleanup(func() { _ = resp.Body.Close() })
 	require.Equal(t, http.StatusOK, resp.StatusCode)
 	reader := bufio.NewReader(resp.Body)
-	frame := func() string {
-		t.Helper()
-		var out strings.Builder
-		for {
-			line, readErr := reader.ReadString('\n')
-			require.NoError(t, readErr)
-			if line == "\n" {
-				return out.String()
-			}
-			out.WriteString(line)
-		}
-	}
-	require.Regexp(t, `^event: inbox.ready\ndata: {"snapshot":"v1:[0-9a-f]{64}"}\n$`, frame())
+	require.Equal(t, "event: inbox.ready\ndata: {}\n", testenv.ReadSSEFrame(t, reader))
 	binding, err := spoke.env.DB.FederationBindingByProject(ctx, spoke.projects[0].ID)
 	require.NoError(t, err)
 	store := &beforePullApplyStore{Storage: spoke.env.DB, before: func() {
@@ -69,7 +57,7 @@ func TestInboxProjectionWakeAfterDurableWakeDrained(t *testing.T) {
 		require.NoError(t, eventErr)
 		require.NotEmpty(t, events)
 		for _, event := range events {
-			spoke.env.Broadcaster.Broadcast(daemon.NewEventMsg(event.ProjectID, event))
+			spoke.env.Broadcaster.Broadcast(httpd.NewEventMsg(event.ProjectID, event))
 		}
 		path := fmt.Sprintf("%s/api/v1/projects/%d/issues/%s/notifications", spoke.env.URL, binding.ProjectID, barrier.ShortID)
 		post, postErr := http.NewRequestWithContext(ctx, http.MethodPost, path, strings.NewReader(`{"to":"reader","message":"barrier","actor":"worker"}`))
@@ -79,11 +67,11 @@ func TestInboxProjectionWakeAfterDurableWakeDrained(t *testing.T) {
 		require.NoError(t, postErr)
 		require.Equal(t, http.StatusOK, answer.StatusCode)
 		require.NoError(t, answer.Body.Close())
-		require.Regexp(t, `^event: inbox.changed\ndata: {"snapshot":"v1:[0-9a-f]{64}"}\n$`, frame())
+		require.Equal(t, "event: inbox.changed\ndata: {}\n", testenv.ReadSSEFrame(t, reader))
 	}}
 	ctx = db.WithFederationProjectionWake(ctx, spoke.env.Broadcaster.InvalidateInbox)
 	require.NoError(t, SyncFederationOnceWithPulledEvents(ctx, store, binding, spoke.credentials[projects[0].UID], clientpkg.Opts{}, nil, spoke.credentials))
-	require.Regexp(t, `^event: inbox.changed\ndata: {"snapshot":"v1:[0-9a-f]{64}"}\n$`, frame())
+	require.Equal(t, "event: inbox.changed\ndata: {}\n", testenv.ReadSSEFrame(t, reader))
 }
 
 func TestInboxProjectionWakeSurvivesCursorFailureAndRecovery(t *testing.T) {
@@ -134,7 +122,7 @@ func TestInboxProjectionWakeAcrossFederatedMoves(t *testing.T) {
 		require.Equal(t, http.StatusOK, response.StatusCode)
 		t.Cleanup(func() { _ = response.Body.Close() })
 		reader := bufio.NewReader(response.Body)
-		require.Regexp(t, `^event: inbox.ready\ndata: {"snapshot":"v1:[0-9a-f]{64}"}\n$`, testenv.ReadSSEFrame(t, reader))
+		require.Equal(t, "event: inbox.ready\ndata: {}\n", testenv.ReadSSEFrame(t, reader))
 		return reader
 	}
 	source := open(spoke.projects[0].ID)
@@ -149,8 +137,8 @@ func TestInboxProjectionWakeAcrossFederatedMoves(t *testing.T) {
 		binding, bindingErr := spoke.env.DB.FederationBindingByProject(ctx, spoke.projects[to].ID)
 		require.NoError(t, bindingErr)
 		require.NoError(t, SyncFederationOnceWithPulledEvents(wakeCtx, spoke.env.DB, binding, spoke.credentials[projects[to].UID], clientpkg.Opts{}, nil, spoke.credentials))
-		require.Regexp(t, `^event: inbox.changed\ndata: {"snapshot":"v1:[0-9a-f]{64}"}\n$`, testenv.ReadSSEFrame(t, source))
-		require.Regexp(t, `^event: inbox.changed\ndata: {"snapshot":"v1:[0-9a-f]{64}"}\n$`, testenv.ReadSSEFrame(t, destination))
+		require.Equal(t, "event: inbox.changed\ndata: {}\n", testenv.ReadSSEFrame(t, source))
+		require.Equal(t, "event: inbox.changed\ndata: {}\n", testenv.ReadSSEFrame(t, destination))
 		for index, project := range spoke.projects {
 			request, requestErr := http.NewRequestWithContext(ctx, http.MethodGet, fmt.Sprintf("%s/api/v1/inbox?for=reader&project_id=%d", spoke.env.URL, project.ID), nil)
 			require.NoError(t, requestErr)

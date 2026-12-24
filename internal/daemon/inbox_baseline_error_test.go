@@ -12,9 +12,10 @@ import (
 
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/api"
-	"go.kenn.io/kata/internal/daemon"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/sqlitestore"
+	"go.kenn.io/kata/internal/testenv"
 )
 
 type failingInboxStore struct {
@@ -40,7 +41,7 @@ func TestInboxStreamBaselineError(t *testing.T) {
 		{"internal", errors.New("private failure"), 500, "internal"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			service := daemon.NewServer(daemon.ServerConfig{DB: failingInboxStore{store, tc.failure}, Broadcaster: daemon.NewEventBroadcaster()})
+			service := testenv.NewServer(httpd.Config{DB: failingInboxStore{store, tc.failure}, Broadcaster: httpd.NewEventBroadcaster()})
 			t.Cleanup(func() { _ = service.Close() })
 			server := httptest.NewServer(service.Handler())
 			t.Cleanup(server.Close)
@@ -74,11 +75,11 @@ type flipInboxHost struct {
 	failure error
 }
 
-func (h flipInboxHost) Authorize(_ context.Context, r daemon.HostAccessRequest) (daemon.HostAccessDecision, error) {
+func (h flipInboxHost) Authorize(_ context.Context, r httpd.HostAccessRequest) (httpd.HostAccessDecision, error) {
 	if r.Operation.ID == "listInbox" && h.flipped.Load() {
-		return daemon.HostAccessDecision{}, h.failure
+		return httpd.HostAccessDecision{}, h.failure
 	}
-	return daemon.HostAccessDecision{Revalidate: func(context.Context) error { return nil }, TransactionFence: func(context.Context, db.Transaction) error { return nil }}, nil
+	return httpd.HostAccessDecision{Revalidate: func(context.Context) error { return nil }, TransactionFence: func(context.Context, db.Transaction) error { return nil }}, nil
 }
 func TestInboxStreamBaselineFinalAuthorization(t *testing.T) {
 	for _, tc := range []struct {
@@ -87,7 +88,7 @@ func TestInboxStreamBaselineFinalAuthorization(t *testing.T) {
 		status  int
 		code    string
 	}{
-		{"denied", daemon.ErrHostAccessDenied, 404, "not_found"},
+		{"denied", httpd.ErrHostAccessDenied, 404, "not_found"},
 		{"unavailable", errors.New("private failure"), 503, "access_unavailable"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -95,10 +96,10 @@ func TestInboxStreamBaselineFinalAuthorization(t *testing.T) {
 			require.NoError(t, err)
 			t.Cleanup(func() { _ = store.Close() })
 			var flipped atomic.Bool
-			service := daemon.NewServer(daemon.ServerConfig{DB: flipInboxStore{store, &flipped}, Broadcaster: daemon.NewEventBroadcaster(), HostAccess: flipInboxHost{&flipped, tc.failure}})
+			service := testenv.NewServer(httpd.Config{DB: flipInboxStore{store, &flipped}, Broadcaster: httpd.NewEventBroadcaster(), HostAccess: flipInboxHost{&flipped, tc.failure}})
 			t.Cleanup(func() { _ = service.Close() })
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				ctx := daemon.WithPrincipal(r.Context(), daemon.Principal{Kind: daemon.PrincipalHost, Subject: "host-user", Actor: "agent"})
+				ctx := httpd.WithPrincipal(r.Context(), httpd.Principal{Kind: httpd.PrincipalHost, Subject: "host-user", Actor: "agent"})
 				service.Handler().ServeHTTP(w, r.WithContext(ctx))
 			}))
 			t.Cleanup(server.Close)

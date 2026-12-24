@@ -20,6 +20,9 @@ func eventsServer(t *testing.T, body string) (*Client, <-chan *http.Request) {
 	requests := make(chan *http.Request, 4)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		requests <- r.Clone(r.Context())
+		if strings.HasPrefix(body, "event: inbox.") {
+			w.Header().Set("Kata-Inbox-Stream", "1")
+		}
 		w.Header().Set("Content-Type", "text/event-stream")
 		_, _ = io.WriteString(w, body)
 	}))
@@ -247,4 +250,11 @@ func TestEventsReportsAnHTTPErrorStatus(t *testing.T) {
 
 	require.Error(t, err)
 	assert.Equal(t, http.StatusUnauthorized, StatusCode(err))
+}
+
+func TestEventsRejectsUnsupportedInbox(t *testing.T) {
+	api, _ := eventsServer(t, "event: issue.created\ndata: {}\n\n")
+	events, err := collectEvents(t, api, EventsOptions{For: "reader"})
+	require.Empty(t, events)
+	require.ErrorContains(t, err, "inbox")
 }

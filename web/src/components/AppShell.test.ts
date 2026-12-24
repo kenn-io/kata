@@ -313,7 +313,7 @@ describe('AppShell', () => {
       expect(onCreateBoardIssue).not.toHaveBeenCalled()
     })
 
-    test('says a card added under a label filter is hidden, and clears the filters', async () => {
+    async function addFilteredCard(overrides: Partial<ShareableFilters>, cardTitle: string) {
       const onNavigate = vi.fn()
       render(AppShell, {
         props: {
@@ -322,7 +322,7 @@ describe('AppShell', () => {
             projectUID,
             graph: false,
             board: true,
-            filters: { ...filters, label: ['bug'] },
+            filters: { ...filters, ...overrides },
           },
           snapshot: snapshot(),
           loading: false,
@@ -335,8 +335,19 @@ describe('AppShell', () => {
       const open = () => screen.getByRole('region', { name: /^Open,/ })
       await fireEvent.click(within(open()).getByRole('button', { name: 'Add card to Open' }))
       const title = within(open()).getByRole('textbox', { name: 'New card in Open' })
-      await fireEvent.input(title, { target: { value: 'Unlabelled card' } })
+      await fireEvent.input(title, { target: { value: cardTitle } })
       await fireEvent.keyDown(title, { key: 'Enter' })
+      return { open, onNavigate }
+    }
+
+    test('shows a new card matching every search word', async () => {
+      await addFilteredCard({ text: 'buy milk' }, 'Buy oat milk')
+
+      await screen.findByText('Added Buy oat milk to Open.')
+    })
+
+    test('says a card added under a label filter is hidden, and clears the filters', async () => {
+      const { open, onNavigate } = await addFilteredCard({ label: ['bug'] }, 'Unlabelled card')
 
       await within(open()).findByText('Added Unlabelled card, but the current filters hide it.')
       await fireEvent.click(within(open()).getByRole('button', { name: 'Clear filters' }))
@@ -348,29 +359,10 @@ describe('AppShell', () => {
     })
 
     test('says a card added while viewing Closed is hidden, and clearing shows open cards', async () => {
-      const onNavigate = vi.fn()
-      render(AppShell, {
-        props: {
-          route: {
-            kind: 'kata',
-            projectUID,
-            graph: false,
-            board: true,
-            filters: { ...filters, status: ['closed'] },
-          },
-          snapshot: snapshot(),
-          loading: false,
-          ...mutationProps(),
-          onCreateBoardIssue: vi.fn(async () => true),
-          onNavigate,
-          onCreateProject: vi.fn(async () => ({ changed: true })),
-        },
-      })
-      const open = () => screen.getByRole('region', { name: /^Open,/ })
-      await fireEvent.click(within(open()).getByRole('button', { name: 'Add card to Open' }))
-      const title = within(open()).getByRole('textbox', { name: 'New card in Open' })
-      await fireEvent.input(title, { target: { value: 'Card added while viewing Closed' } })
-      await fireEvent.keyDown(title, { key: 'Enter' })
+      const { open, onNavigate } = await addFilteredCard(
+        { status: ['closed'] },
+        'Card added while viewing Closed',
+      )
 
       await within(open()).findByText(
         'Added Card added while viewing Closed, but the current filters hide it.',
@@ -1982,6 +1974,7 @@ describe('AppShell', () => {
             name: 'Worker',
             actor: 'agent-a',
             state: 'live',
+            access: 'write',
             created_at: '2026-09-15T09:00:00Z',
             last_used_at: null,
             revoked_at: null,
@@ -2082,6 +2075,38 @@ describe('AppShell', () => {
       screen.getByRole('button', { name: 'Search by meaning' }).getAttribute('aria-current'),
     ).toBe('true')
     expect(screen.queryByRole('button', { name: /layout/ })).toBeNull()
+  })
+
+  function renderReadOnlySearchSettings(status: Record<string, unknown>) {
+    setGeneratedFetch(
+      vi.fn(async () => Response.json({ download_bytes: 0, ollama_available: false, ...status })),
+    )
+    const readOnly = snapshot()
+    readOnly.capabilities.writable = false
+    render(AppShell, {
+      props: {
+        route: settingsRoute(),
+        snapshot: readOnly,
+        loading: false,
+        canAdministerDaemon: true,
+        ...mutationProps({ canMutate: false }),
+        readOnly: true,
+        onNavigate: vi.fn(),
+        onCreateProject: vi.fn(async () => ({ changed: true })),
+      },
+    })
+  }
+
+  test('hides Turn off from a read-only credential on the local daemon', async () => {
+    renderReadOnlySearchSettings({ provider: 'built_in', can_change: false, can_turn_off: true })
+    expect(await screen.findByText('On', { exact: true })).not.toBeNull()
+    expect(screen.queryByRole('button', { name: 'Turn off' })).toBeNull()
+  })
+
+  test('keeps Turn on for a read-only session the daemon lets administer search', async () => {
+    renderReadOnlySearchSettings({ provider: 'none', can_change: true })
+    expect(await screen.findByText('Off', { exact: true })).not.toBeNull()
+    expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Turn on' }).disabled).toBe(false)
   })
 
   test.each([
@@ -2413,6 +2438,65 @@ describe('AppShell', () => {
       route: { ...props.route, filters: { ...props.route.filters, label: ['a', 'd'] } },
     })
     expect(container.querySelectorAll('button.row')).toHaveLength(75)
+  })
+
+  test('shows and opens a closed linked task that the Open filter omits', async () => {
+    setGeneratedFetch(projectSyncFetch())
+    const selected = snapshot()
+    const parent = selected.collection[0]!
+    selected.selected = {
+      state: 'available',
+      issue: parent,
+      comments: [],
+      labels: [],
+      links: [
+        {
+          id: 1,
+          type: 'parent',
+          from_issue_id: 2,
+          from_issue_uid: '01J00000000000000000000009',
+          from_qualified_id: 'example-project#c9',
+          from_status: 'closed',
+          from_title: 'Closed child task',
+          to_issue_id: parent.id,
+          to_issue_uid: parent.uid,
+          to_qualified_id: parent.qualified_id,
+          to_status: 'open',
+          to_title: parent.title,
+          author: 'user-a',
+          created_at: '2026-08-01T12:00:00.000Z',
+        },
+      ],
+      recurrences: [],
+      history: [],
+    }
+    const onNavigate = vi.fn<(route: AppRoute) => void>()
+    render(AppShell, {
+      props: {
+        route: {
+          kind: 'kata',
+          view: 'inbox',
+          issueUID: parent.uid,
+          graph: false,
+          filters: { status: ['open'], owner: [], label: [], relationship: [] },
+        },
+        snapshot: selected,
+        loading: false,
+        ...mutationProps(),
+        onNavigate,
+        onCreateProject: vi.fn(async () => ({ changed: true })),
+      },
+    })
+
+    const links = screen.getByRole('region', { name: 'Links' })
+    await fireEvent.click(within(links).getByText('1 closed'))
+    await fireEvent.click(within(links).getByText('Closed child task'))
+    expect(onNavigate).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        issueUID: '01J00000000000000000000009',
+        filters: { status: ['open'], owner: [], label: [], relationship: [] },
+      }),
+    )
   })
 
   test('shows a failing project sync in the graph header', async () => {
@@ -3501,6 +3585,23 @@ describe('AppShell', () => {
     await fireEvent.click(screen.getByRole('button', { name: 'Dismiss' }))
     expect(screen.queryByRole('alert')).toBeNull()
     expect(onImportGitHub).toHaveBeenCalledTimes(1)
+  })
+
+  test('does not accept the repository again while its import runs', async () => {
+    const { rejects, onImportGitHub } = renderFailedImport()
+    await bringIn()
+
+    const field = screen.getByRole<HTMLInputElement>('textbox', { name: 'GitHub repository' })
+    const button = screen.getByRole('button', { name: 'Bring in' })
+    expect(field.disabled).toBe(true)
+    expect(button.getAttribute('aria-busy')).toBe('true')
+    expect(button.getAttribute('aria-disabled')).toBe('true')
+    await fireEvent.click(button)
+    expect(onImportGitHub).toHaveBeenCalledTimes(1)
+
+    rejects[0]!(new Error('GitHub sync failed'))
+    await waitFor(() => expect(field.disabled).toBe(false))
+    expect(button.getAttribute('aria-busy')).toBeNull()
   })
 
   test('offers GitHub import in an unfiltered empty Inbox and keeps errors retryable', async () => {

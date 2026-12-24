@@ -1,0 +1,1113 @@
+package eventapi
+
+import (
+	"bytes"
+	"cmp"
+	"context"
+	"encoding/json/v2"
+	"errors"
+	"net/http"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/danielgtaylor/huma/v2"
+
+	"go.kenn.io/kata/internal/api"
+	"go.kenn.io/kata/internal/daemon/claimapi"
+	"go.kenn.io/kata/internal/daemon/httpd"
+	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/notification"
+)
+
+// Register adds the event history, the event stream, and MCP event subscriptions.
+func Register(humaAPI huma.API, mux *http.ServeMux, cfg httpd.Config) {
+	registerEventsHandlers(humaAPI, mux, cfg)
+	registerMCPEventsHandlers(humaAPI, cfg)
+}
+
+const (
+
+	// sseDrainCap is the max number of events the drain phase replays. Spec §4.8
+	// says "bounded ~10k rows"; we query LIMIT cap+1 so we can detect "too far
+	// behind" and emit sync.reset_required instead.
+	sseDrainCap = 10000
+	// sseLiveBatch caps each live-phase re-query at this many rows. A single
+	// wakeup typically returns 1; we still cap to avoid pathological cases.
+	sseLiveBatch    = 1000
+	sseWriteTimeout = 10 * time.Second
+
+	// heartbeatInterval is the SSE keepalive period. Comments are no-ops per the
+	// SSE spec; their purpose is to keep TCP connections alive through middleboxes.
+	heartbeatInterval = 25 * time.Second
+)
+
+func registerEventsHandlers(humaAPI huma.API, mux *http.ServeMux, cfg httpd.Config) {
+	huma.Register(humaAPI, huma.Operation{
+		OperationID: "pollEvents",
+		Method:      "GET",
+		Path:        "/api/v1/events",
+	}, func(ctx context.Context, in *api.PollEventsGlobalRequest) (*api.PollEventsResponse, error) {
+		return doPollEvents(ctx, cfg, in.AfterID, in.Limit, 0, in.TypeFilter())
+	})
+
+	huma.Register(humaAPI, huma.Operation{
+		OperationID: "pollProjectEvents",
+		Method:      "GET",
+		Path:        "/api/v1/projects/{project_id}/events",
+	}, func(ctx context.Context, in *api.PollEventsRequest) (*api.PollEventsResponse, error) {
+		if in.ProjectID <= 0 {
+			return nil, api.NewError(400, "validation", "project_id must be a positive integer", "", nil)
+		}
+		if _, err := httpd.ActiveProjectByID(ctx, cfg.DB, in.ProjectID); err != nil {
+			return nil, err
+		}
+		if in.Issue != "" {
+			// Under a host access controller deleted history stays hidden, so
+			// resolve exactly as before deleted history was readable: a deleted
+			// issue is simply not found, and no other error can reveal it.
+			include := db.IncludeDeletedYes
+			if httpd.HostAccessGoverns(ctx) {
+				include = db.IncludeDeletedNo
+			}
+			issue, err := httpd.ActiveIssueByRef(ctx, cfg.DB, in.ProjectID, in.Issue, include)
+			if err != nil {
+				return nil, err
+			}
+			if issue.DeletedAt != nil {
+				if err := requireDeletedHistoryAccess(ctx, cfg, in.ProjectID, issue, in.Actor); err != nil {
+					return nil, err
+				}
+			}
+			return pollIssueHistory(ctx, cfg.DB, in, issue)
+		}
+		return doPollEvents(ctx, cfg, in.AfterID, in.Limit, in.ProjectID, in.TypeFilter())
+	})
+
+	registerEventsStream(humaAPI, cfg)
+	registerEventsStreamMethodGuards(mux)
+}
+
+// doPollEvents is the shared implementation for both polling endpoints. When
+// projectID is 0 it is a cross-project poll; otherwise events are filtered to
+// that project.
+func doPollEvents(
+	ctx context.Context,
+	cfg httpd.Config,
+	afterID int64,
+	rawLimit api.OptionalInt,
+	projectID int64,
+	filter db.EventTypeFilter,
+) (*api.PollEventsResponse, error) {
+	if afterID < 0 {
+		return nil, api.NewError(400, "validation",
+			"after_id must be a non-negative integer", "", nil)
+	}
+	limit, err := httpd.ResolveLimit(rawLimit)
+	if err != nil {
+		return nil, err
+	}
+
+	// A filtered page can advance to this head. Capture it before checking
+	// resets so a later purge reserves a cursor beyond the page.
+	hwm, err := cfg.DB.MaxEventID(ctx)
+	if err != nil {
+		return nil, httpd.InternalAPIError(err)
+	}
+	resetProjectID := projectID
+	if httpd.IssueScopeFromContext(ctx) != nil {
+		resetProjectID = 0
+	}
+	resetTo, err := cfg.DB.PurgeResetCheck(ctx, afterID, resetProjectID)
+	if err != nil {
+		return nil, httpd.InternalAPIError(err)
+	}
+	if resetTo > 0 {
+		out := &api.PollEventsResponse{}
+		out.Body.ResetRequired = true
+		out.Body.ResetAfterID = resetTo
+		out.Body.Events = []api.EventEnvelope{}
+		out.Body.NextAfterID = resetTo
+		return out, nil
+	}
+	if afterID > hwm {
+		head, err := currentEventHead(ctx, cfg, hwm)
+		if err != nil {
+			return nil, httpd.InternalAPIError(err)
+		}
+		if afterID > head {
+			out := &api.PollEventsResponse{}
+			out.Body.ResetRequired = true
+			out.Body.ResetAfterID = head
+			out.Body.Events = []api.EventEnvelope{}
+			out.Body.NextAfterID = head
+			return out, nil
+		}
+	}
+
+	params := db.EventsAfterParams{AfterID: afterID, ProjectID: projectID, Limit: limit, TypeFilter: filter}
+	if filter.Active() {
+		// ThroughID zero means unbounded in both stores.
+		if hwm == 0 {
+			return &api.PollEventsResponse{Body: api.PollEventsBody{Events: []api.EventEnvelope{}, NextAfterID: afterID}}, nil
+		}
+		params.ThroughID = hwm
+	}
+	pollScanBudget := cfg.ScopedPollScanLimit
+	if pollScanBudget <= 0 {
+		pollScanBudget = httpd.PollLimitMax
+	}
+	rows, nextCursor, scopedResetTo, err := readVisibleEvents(ctx, cfg.DB, params, pollScanBudget)
+	if err != nil {
+		return nil, err
+	}
+	if scopedResetTo > 0 {
+		out := &api.PollEventsResponse{}
+		out.Body.ResetRequired = true
+		out.Body.ResetAfterID = scopedResetTo
+		out.Body.Events = []api.EventEnvelope{}
+		out.Body.NextAfterID = scopedResetTo
+		return out, nil
+	}
+
+	out := &api.PollEventsResponse{}
+	out.Body.ResetRequired = false
+	out.Body.Events = httpd.ToEnvelopes(rows)
+	out.Body.NextAfterID = nextCursor
+	return out, nil
+}
+
+// A restricted read must project hidden references before matching types.
+// Otherwise even an omitted row can reveal its type through the cursor.
+func splitEventTypeFilter(ctx context.Context, filter db.EventTypeFilter) (query, projected db.EventTypeFilter) {
+	if filter.Active() {
+		if _, restricted := db.AuthorizedProjects(ctx); restricted || httpd.IssueScopeFromContext(ctx) != nil {
+			return db.EventTypeFilter{}, filter
+		}
+	}
+	return filter, db.EventTypeFilter{}
+}
+
+// Project notifications and resolve hub-local labels only for rows we return.
+func readVisibleEvents(ctx context.Context, store db.Storage, params db.EventsAfterParams, pollScanBudget int) ([]db.Event, int64, int64, error) {
+	rows, next, reset, err := readVisibleEventsWithoutNames(ctx, store, params, pollScanBudget)
+	if err != nil || reset != 0 {
+		return rows, next, reset, err
+	}
+	// Project-restricted reads return the rows the filter omits, because those
+	// rows count toward the replay cap.
+	if len(rows) == sseDrainCap+1 {
+		return nil, params.ThroughID, params.ThroughID, nil
+	}
+	rows = slices.DeleteFunc(rows, func(e db.Event) bool { return !params.TypeFilter.Matches(e.Type) })
+	if len(rows) == 0 {
+		return rows, next, 0, nil
+	}
+	names, err := store.ListFederationSpokeNames(ctx)
+	if err != nil {
+		return nil, params.AfterID, 0, httpd.InternalAPIError(err)
+	}
+	for i := range rows {
+		raw, err := httpd.ProjectNotificationEventPayload(ctx, store, rows[i])
+		if err != nil {
+			return nil, params.AfterID, 0, httpd.InternalAPIError(err)
+		}
+		rows[i].Payload = string(raw)
+		rows[i].OriginSpokeName = names[rows[i].OriginInstanceUID]
+	}
+	return rows, next, reset, nil
+}
+
+func readVisibleEventsWithoutNames(
+	ctx context.Context, store db.Storage, params db.EventsAfterParams, pollScanBudget int,
+) ([]db.Event, int64, int64, error) {
+	afterID, throughID, limit := params.AfterID, params.ThroughID, params.Limit
+	scope := httpd.IssueScopeFromContext(ctx)
+	if scope == nil {
+		// Any event can become a reset during project-scope projection, so a
+		// restricted read filters rows here instead of in SQL. A poll scans its
+		// whole budget for matches, not just one page of rows.
+		var postFilter db.EventTypeFilter
+		params.TypeFilter, postFilter = splitEventTypeFilter(ctx, params.TypeFilter)
+		if postFilter.Active() {
+			params.Limit = cmp.Or(pollScanBudget, limit)
+		}
+		rows, err := store.EventsAfter(ctx, params)
+		if err != nil {
+			return nil, afterID, 0, httpd.InternalAPIError(err)
+		}
+		matched := 0
+		for index, event := range rows {
+			if event.Type == db.ProjectScopeResetEventType {
+				return nil, event.ID, event.ID, nil
+			}
+			if postFilter.Matches(event.Type) {
+				matched++
+			}
+			if matched == limit {
+				// The next poll reads the remaining rows, including any reset.
+				rows = rows[:index+1]
+				break
+			}
+		}
+		next := nextAfterID(rows, afterID)
+		// Only streams and polls filtered in SQL can settle an empty window.
+		// Restricted polls advance only across rows they actually scanned.
+		if len(rows) == 0 && throughID > next && (pollScanBudget == 0 || params.TypeFilter.Active()) {
+			next = throughID
+		}
+		return rows, next, 0, nil
+	}
+	if err := httpd.RevalidateIssueScopedPrincipal(ctx, store); err != nil {
+		return nil, afterID, 0, err
+	}
+	// Scoped project streams still scan the global durable cursor so a hidden
+	// blocker or project lifecycle change outside the granted project can
+	// invalidate derived readiness without disclosing the triggering identity.
+	scanProjectID := int64(0)
+	visible := make([]db.Event, 0, limit)
+	cursor := afterID
+	// Polls have a separate scan budget and return partial cursors. Only
+	// streams must drain the whole window or reset to its upper bound.
+	scanLimit := cmp.Or(pollScanBudget, limit)
+	scanned := 0
+	for len(visible) < limit && scanned < scanLimit {
+		batchLimit := min(scanLimit, max(limit-len(visible), 100), scanLimit-scanned)
+		rows, err := store.EventsAfter(ctx, db.EventsAfterParams{
+			AfterID: cursor, ProjectID: scanProjectID, ThroughID: throughID, Limit: batchLimit,
+		})
+		if err != nil {
+			return nil, cursor, 0, httpd.InternalAPIError(err)
+		}
+		if len(rows) == 0 {
+			break
+		}
+		// Read membership after the durable page: a child that leaves the
+		// subtree must not expose a later comment through cached authorization.
+		allowed, allowedUIDs, err := httpd.IssueScopedEventMembership(ctx, store, *scope)
+		if err != nil {
+			return nil, cursor, 0, err
+		}
+		projectedRows, visibleRows, err := httpd.ProjectIssueScopedEvents(ctx, store, rows, allowed, scope.ProjectUID)
+		if err != nil {
+			return nil, cursor, 0, httpd.InternalAPIError(err)
+		}
+		for index, event := range rows {
+			cursor = event.ID
+			scanned++
+			if event.Type == db.ProjectScopeResetEventType {
+				return nil, event.ID, event.ID, nil
+			}
+			projected, ok := projectedRows[index], visibleRows[index]
+			if ok && event.Type != "issue.links_changed" {
+				if !params.TypeFilter.Matches(event.Type) {
+					continue
+				}
+				visible = append(visible, projected)
+				if len(visible) == limit {
+					break
+				}
+				continue
+			}
+			if httpd.IssueScopedEventInScope(event, allowed, scope.ProjectUID) {
+				// The event describes a granted issue but cannot be safely
+				// projected (unknown type, malformed payload, or omitted compound
+				// link peers). Reset so the client reloads all affected views.
+				return nil, event.ID, event.ID, nil
+			}
+			reset, resetErr := hiddenEventRequiresScopedReset(
+				ctx, store, event, allowed, allowedUIDs, scope.ProjectUID,
+			)
+			if resetErr != nil {
+				return nil, cursor, 0, httpd.InternalAPIError(resetErr)
+			}
+			if reset {
+				return nil, event.ID, event.ID, nil
+			}
+		}
+		if len(rows) < batchLimit || (throughID > 0 && cursor >= throughID) {
+			break
+		}
+	}
+	if pollScanBudget == 0 && throughID > cursor {
+		if scanned == scanLimit {
+			return nil, throughID, throughID, nil
+		}
+		// A purge can empty the remaining window after the reset check.
+		// Advance even then so the live drain cannot loop on vanished rows.
+		cursor = throughID
+	}
+	return visible, cursor, 0, nil
+}
+
+func hiddenEventRequiresScopedReset(
+	ctx context.Context,
+	store db.Storage,
+	event db.Event,
+	allowed map[int64]struct{},
+	allowedUIDs map[string]struct{},
+	projectUID string,
+) (bool, error) {
+	directlyAllowed := eventIssueIDsTouchScope(event, allowed)
+
+	switch event.Type {
+	case "issue.created":
+		var created struct {
+			Links []struct {
+				ToIssueUID string `json:"to_issue_uid"`
+			} `json:"links"`
+		}
+		if json.Unmarshal([]byte(event.Payload), &created) != nil {
+			return true, nil
+		}
+		for _, link := range created.Links {
+			if _, ok := allowedUIDs[link.ToIssueUID]; ok {
+				return true, nil
+			}
+		}
+		return false, nil
+	case "issue.linked", "issue.unlinked":
+		return directlyAllowed, nil
+	case "issue.commented":
+		// Projectable source comments are delivered above. An unprojectable
+		// comment or a hidden source can still change an authorized reply target.
+		return directlyAllowed, nil
+	case "issue.links_changed":
+		return directlyAllowed || compoundLinkEventTouchesScope(event.Payload, allowedUIDs), nil
+	case "issue.closed", "issue.reopened", "issue.soft_deleted", "issue.restored":
+		return hiddenIssueTouchesScope(ctx, store, event.IssueID, allowed)
+	case "issue.moved":
+		if movedEventTouchesProject(event.Payload, projectUID) {
+			return true, nil
+		}
+		return hiddenIssueTouchesScope(ctx, store, event.IssueID, allowed)
+	case db.RepeatedImportEventType:
+		// A whole copy can close, reopen, or delete a hidden issue, which
+		// changes the readiness of a related issue in scope.
+		return hiddenIssueTouchesScope(ctx, store, event.IssueID, allowed)
+	case "issue.snapshot":
+		// Federation snapshots establish an issue baseline. Later relationship
+		// changes arrive as link events, so only a currently related hidden
+		// snapshot can affect the scoped projection.
+		return hiddenIssueTouchesScope(ctx, store, event.IssueID, allowed)
+	case "project.removed", "project.restored", "project.merged":
+		// Project lifecycle events are rare and may invalidate issue membership
+		// or cross-project relationships without naming every affected issue.
+		return true, nil
+	case "project.renamed":
+		return event.ProjectUID == projectUID, nil
+	default:
+		return false, nil
+	}
+}
+
+func eventIssueIDsTouchScope(event db.Event, allowed map[int64]struct{}) bool {
+	if event.IssueID != nil {
+		if _, ok := allowed[*event.IssueID]; ok {
+			return true
+		}
+	}
+	if event.RelatedIssueID != nil {
+		_, ok := allowed[*event.RelatedIssueID]
+		return ok
+	}
+	return false
+}
+
+func compoundLinkEventTouchesScope(payload string, allowedUIDs map[string]struct{}) bool {
+	var changed struct {
+		ParentSetUID         string   `json:"parent_set_uid"`
+		ParentRemovedUID     string   `json:"parent_removed_uid"`
+		BlocksAddedUIDs      []string `json:"blocks_added_uids"`
+		BlocksRemovedUIDs    []string `json:"blocks_removed_uids"`
+		BlockedByAddedUIDs   []string `json:"blocked_by_added_uids"`
+		BlockedByRemovedUIDs []string `json:"blocked_by_removed_uids"`
+		RelatedAddedUIDs     []string `json:"related_added_uids"`
+		RelatedRemovedUIDs   []string `json:"related_removed_uids"`
+	}
+	if json.Unmarshal([]byte(payload), &changed) != nil {
+		return true
+	}
+	peers := []string{changed.ParentSetUID, changed.ParentRemovedUID}
+	peers = append(peers, changed.BlocksAddedUIDs...)
+	peers = append(peers, changed.BlocksRemovedUIDs...)
+	peers = append(peers, changed.BlockedByAddedUIDs...)
+	peers = append(peers, changed.BlockedByRemovedUIDs...)
+	peers = append(peers, changed.RelatedAddedUIDs...)
+	peers = append(peers, changed.RelatedRemovedUIDs...)
+	for _, peerUID := range peers {
+		if _, ok := allowedUIDs[peerUID]; ok {
+			return true
+		}
+	}
+	return false
+}
+
+func hiddenIssueTouchesScope(
+	ctx context.Context, store db.Storage, issueID *int64, allowed map[int64]struct{},
+) (bool, error) {
+	if issueID == nil {
+		return false, nil
+	}
+	links, err := store.LinksByIssue(ctx, *issueID)
+	if err != nil {
+		return false, err
+	}
+	for _, link := range links {
+		if _, ok := allowed[link.FromIssueID]; ok {
+			return true, nil
+		}
+		if _, ok := allowed[link.ToIssueID]; ok {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+func movedEventTouchesProject(payload, projectUID string) bool {
+	var moved struct {
+		FromProjectUID string `json:"from_project_uid"`
+		ToProjectUID   string `json:"to_project_uid"`
+	}
+	if json.Unmarshal([]byte(payload), &moved) != nil {
+		// Malformed durable events are unexpected; fail closed so a scoped
+		// client refreshes rather than retaining a possibly stale projection.
+		return true
+	}
+	return moved.FromProjectUID == projectUID || moved.ToProjectUID == projectUID
+}
+
+func nextAfterID(rows []db.Event, afterID int64) int64 {
+	if len(rows) == 0 {
+		return afterID
+	}
+	return rows[len(rows)-1].ID
+}
+
+type eventsStreamInput struct {
+	api.EventTypeQuery
+	accept             string
+	lastEventID        string
+	lastEventIDPresent bool
+}
+
+func (in *eventsStreamInput) Resolve(ctx huma.Context) []error {
+	in.accept = ctx.Header("Accept")
+	ctx.EachHeader(func(name, value string) {
+		if !strings.EqualFold(name, "Last-Event-ID") || in.lastEventIDPresent {
+			return
+		}
+		in.lastEventID = value
+		in.lastEventIDPresent = true
+	})
+	return in.EventTypeQuery.Resolve(ctx)
+}
+
+func registerEventsStream(humaAPI huma.API, cfg httpd.Config) {
+	huma.Register(humaAPI, huma.Operation{
+		OperationID: "streamEvents",
+		Method:      http.MethodGet,
+		Path:        "/api/v1/events/stream",
+		Summary:     "Stream events",
+		Description: "Streams durable events as Server-Sent Events. Clients may resume with Last-Event-ID or after_id, but not both.",
+		Parameters: []*huma.Param{
+			{
+				Name: "for", In: "query", Description: "Optional exact inbox recipient; streams live inbox changes without event IDs.",
+				Schema: &huma.Schema{Type: huma.TypeString},
+			},
+			{
+				Name:        "after_id",
+				In:          "query",
+				Description: "Exclusive event cursor. Mutually exclusive with Last-Event-ID.",
+				Schema:      &huma.Schema{Type: huma.TypeInteger, Format: "int64"},
+			},
+			{
+				Name:        "project_id",
+				In:          "query",
+				Description: "Optional project ID filter. Omit to stream all visible project events.",
+				Schema:      &huma.Schema{Type: huma.TypeInteger, Format: "int64"},
+			},
+			{
+				Name:        "Last-Event-ID",
+				In:          "header",
+				Description: "Exclusive resume cursor from the last received SSE id. Mutually exclusive with after_id.",
+				Schema:      &huma.Schema{Type: huma.TypeInteger, Format: "int64"},
+			},
+		},
+		Responses: map[string]*huma.Response{
+			"200": {
+				Description: "Server-Sent Events stream.",
+				Content: map[string]*huma.MediaType{
+					"text/event-stream": {
+						Schema: &huma.Schema{
+							Type:        huma.TypeString,
+							Description: "UTF-8 Server-Sent Events frames containing event envelopes or sync.reset_required reset payloads.",
+						},
+					},
+				},
+			},
+		},
+	}, func(ctx context.Context, in *eventsStreamInput) (*huma.StreamResponse, error) {
+		if !acceptableForSSE(in.accept) {
+			return nil, api.NewError(406, "not_acceptable", "Accept must be text/event-stream", "", nil)
+		}
+
+		recipients, inboxStream := in.Values["for"]
+		var recipient string
+		if inboxStream {
+			if err := api.ValidateInboxSelectors(in.Values); err != nil {
+				return nil, err
+			}
+			if in.lastEventIDPresent || len(in.Values["after_id"]) > 0 {
+				return nil, api.NewError(400, "validation", "inbox streams require one recipient and do not accept a replay cursor", "", nil)
+			}
+			var err error
+			recipient, err = notification.NormalizeRecipient(recipients[0])
+			if err != nil {
+				return nil, api.NewError(400, "validation", err.Error(), "", nil)
+			}
+		}
+		cursor, err := parseSSECursor(in)
+		if err != nil {
+			return nil, err
+		}
+		projectID, err := parseSSEProjectID(in.Values)
+		if err != nil {
+			return nil, err
+		}
+		var projectIDs []int64
+		if projectID > 0 {
+			projectIDs = []int64{projectID}
+		}
+		ctx, err = httpd.AuthorizeHostProjectScope(ctx, projectIDs, nil, projectID == 0)
+		if err != nil {
+			return nil, err
+		}
+		var projectUID string
+		if projectID > 0 {
+			project, err := httpd.ActiveProjectByID(ctx, cfg.DB, projectID)
+			if err != nil {
+				return nil, err
+			}
+			projectUID = project.UID
+		}
+		if err := httpd.RequireHostAccessLease(ctx); err != nil {
+			return nil, err
+		}
+		if inboxStream && httpd.HostAccessGoverns(ctx) {
+			ctx, err = httpd.AuthorizeAdditionalHostOperation(ctx, "listInbox")
+			if err != nil {
+				return nil, err
+			}
+		}
+
+		streamCtx := ctx
+		return &huma.StreamResponse{
+			Body: func(ctx huma.Context) {
+				if inboxStream {
+					runInboxStream(huma.WithContext(ctx, streamCtx), cfg, recipient, projectID)
+				} else {
+					runSSEStream(ctx, cfg, cursor, projectID, projectUID, in.TypeFilter())
+				}
+			},
+		}, nil
+	})
+}
+
+func registerEventsStreamMethodGuards(mux *http.ServeMux) {
+	guard := func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Allow", http.MethodGet)
+		api.WriteEnvelope(w, http.StatusMethodNotAllowed, "method_not_allowed",
+			"events stream only accepts GET")
+	}
+	mux.HandleFunc(http.MethodHead+" /api/v1/events/stream", guard)
+	mux.HandleFunc("/api/v1/events/stream", guard)
+}
+
+// runSSEStream implements the streaming body for GET /api/v1/events/stream.
+//
+// Order of operations: (1) Accept negotiation — 406 on miss/wrong;
+// (2) cursor parse — 400 cursor_conflict if both header and ?after_id set;
+// (3) write SSE handshake bytes and flush; (4) subscribe to broadcaster;
+// (5) capture hwm = MaxEventID; (6) PurgeResetCheck — if hit, write reset
+// frame and return; (7) if cursor > hwm, check the durable cursor head
+// (including reserved reset cursors) and emit a reset frame at head if cursor
+// is still ahead; (8) drain events (cursor, hwm] up to sseDrainCap+1;
+// (9) if drain hit cap+1, emit reset frame at hwm and return (stale-cap);
+// (10) write drained frames in id order; (11) live phase.
+//
+// Steps 4–6 are Subscribe-first / check-second so a purge that fires between
+// cursor parse and Subscribe lands on sub.Ch via the live channel; one
+// committed before parse is captured by PurgeResetCheck. See spec §5.3.
+func runSSEStream(hctx huma.Context, cfg httpd.Config, cursor, projectID int64, projectUID string, typeFilter db.EventTypeFilter) {
+	w, ok := hctx.BodyWriter().(http.ResponseWriter)
+	if !ok {
+		return
+	}
+	flusher, ok := w.(http.Flusher)
+	if !ok {
+		return
+	}
+	ctx, err := revalidateEventStreamAuthority(hctx.Context(), cfg.DB)
+	if err != nil {
+		return
+	}
+	hctx.SetHeader("Content-Type", "text/event-stream")
+	hctx.SetHeader("Cache-Control", "private, no-cache")
+	hctx.SetHeader("Connection", "keep-alive")
+	if !writeSSEFrame(w, flusher, []byte(": connected\n\n")) {
+		return
+	}
+
+	filter := httpd.SubFilter{ProjectID: projectID, ProjectUID: projectUID}
+	if httpd.IssueScopeFromContext(ctx) != nil {
+		// Hidden blockers can affect issue-scoped streams across projects;
+		// their durable read still applies the issue authority filter.
+		filter = httpd.SubFilter{}
+	}
+	sub := cfg.Broadcaster.Subscribe(filter)
+	defer sub.Unsub()
+
+	if projectID > 0 {
+		project, projectErr := cfg.DB.ProjectByID(ctx, projectID)
+		if errors.Is(projectErr, db.ErrNotFound) || (projectErr == nil && project.DeletedAt != nil) {
+			resetID, resetErr := cfg.DB.MaxEventID(ctx)
+			if resetErr != nil {
+				return
+			}
+			if _, err := revalidateEventStreamAuthority(ctx, cfg.DB); err != nil {
+				return
+			}
+			_ = writeSSEFrame(w, flusher, resetFrameBytes(resetID))
+			return
+		}
+		if projectErr != nil {
+			return
+		}
+	}
+	hwm, err := cfg.DB.MaxEventID(ctx)
+	if err != nil {
+		return
+	}
+
+	resetProjectID := projectID
+	if httpd.IssueScopeFromContext(ctx) != nil {
+		resetProjectID = 0
+	}
+	resetTo, err := cfg.DB.PurgeResetCheck(ctx, cursor, resetProjectID)
+	if err != nil {
+		return
+	}
+	if resetTo > 0 {
+		if _, err := revalidateEventStreamAuthority(ctx, cfg.DB); err != nil {
+			return
+		}
+		_ = writeSSEFrame(w, flusher, resetFrameBytes(resetTo))
+		return
+	}
+	if cursor > hwm {
+		head, err := currentEventHead(ctx, cfg, hwm)
+		if err != nil {
+			return
+		}
+		if cursor > head {
+			if _, err := revalidateEventStreamAuthority(ctx, cfg.DB); err != nil {
+				return
+			}
+			_ = writeSSEFrame(w, flusher, resetFrameBytes(head))
+			return
+		}
+	}
+
+	// A project created between admission and the subscription has its
+	// lifecycle event inside this first window; re-read the project set so the
+	// drain carries it instead of skipping it for good.
+	ctx, err = revalidateEventStreamAuthority(ctx, cfg.DB)
+	if err != nil {
+		return
+	}
+	rows, scannedTo, scopedResetTo, err := readVisibleEvents(ctx, cfg.DB, db.EventsAfterParams{
+		AfterID: cursor, ProjectID: projectID, ThroughID: hwm, Limit: sseDrainCap + 1, TypeFilter: typeFilter,
+	}, 0)
+	if err != nil {
+		return
+	}
+	if scopedResetTo > 0 {
+		if _, err := revalidateEventStreamAuthority(ctx, cfg.DB); err != nil {
+			return
+		}
+		_ = writeSSEFrame(w, flusher, resetFrameBytes(scopedResetTo))
+		return
+	}
+
+	lastSent := scannedTo
+	for _, ev := range rows {
+		if !writeRevalidatedEventFrame(ctx, cfg.DB, w, flusher, ev) {
+			return
+		}
+	}
+	httpd.AdvanceProjectAccessStreamCursor(ctx, lastSent)
+
+	runLivePhase(ctx, livePhaseDeps{w: w, flusher: flusher, cfg: cfg, ch: sub.Ch, typeFilter: typeFilter}, projectID, lastSent)
+}
+
+// currentEventHead returns the highest durable cursor this store has issued,
+// covering both retained events and reserved reset cursors. It runs only when
+// a client's cursor sits above MaxEventID (either after a purge with no newer
+// events or when the cursor is ahead of this daemon's history).
+func currentEventHead(ctx context.Context, cfg httpd.Config, hwm int64) (int64, error) {
+	head := hwm
+	if cfg.UIStore != nil {
+		uiCursor, err := cfg.UIStore.UIEventCursor(ctx)
+		if err != nil {
+			return 0, err
+		}
+		head = max(head, uiCursor)
+	}
+	resetHead, err := cfg.DB.PurgeResetCheck(ctx, 0, 0)
+	if err != nil {
+		return 0, err
+	}
+	return max(head, resetHead), nil
+}
+
+func parseSSECursor(in *eventsStreamInput) (int64, error) {
+	// cursor_conflict is checked on header/query *key presence* before
+	// parsing values. A request with `Last-Event-ID: 5` plus `?after_id=`
+	// (empty) or `?after_id=&after_id=5` would otherwise bypass detection if
+	// we asked Get(), which only returns the first non-empty value.
+	_, hadQuery := in.Values["after_id"]
+	if in.lastEventIDPresent && hadQuery {
+		return 0, api.NewError(400, "cursor_conflict",
+			"pass either Last-Event-ID or ?after_id, not both", "", nil)
+	}
+
+	var cursor int64
+	if in.lastEventIDPresent {
+		n, err := parseNonNegativeInt64(in.lastEventID, "Last-Event-ID")
+		if err != nil {
+			return 0, err
+		}
+		cursor = n
+	}
+	if vs, ok := in.Values["after_id"]; ok {
+		v := ""
+		if len(vs) > 0 {
+			v = vs[0]
+		}
+		n, err := parseNonNegativeInt64(v, "after_id")
+		if err != nil {
+			return 0, err
+		}
+		cursor = n
+	}
+	return cursor, nil
+}
+
+func parseNonNegativeInt64(raw, name string) (int64, error) {
+	n, err := strconv.ParseInt(raw, 10, 64)
+	if err != nil || n < 0 {
+		return 0, api.NewError(400, "validation",
+			name+" must be a non-negative integer", "", nil)
+	}
+	return n, nil
+}
+
+func parseSSEProjectID(query map[string][]string) (int64, error) {
+	pidStr := ""
+	if vs, ok := query["project_id"]; ok && len(vs) > 0 {
+		pidStr = vs[0]
+	}
+	if pidStr == "" {
+		return 0, nil
+	}
+	n, err := strconv.ParseInt(pidStr, 10, 64)
+	if err != nil || n <= 0 {
+		return 0, api.NewError(400, "validation",
+			"project_id must be a positive integer", "", nil)
+	}
+	return n, nil
+}
+
+// livePhaseDeps bundles the long-lived SSE writer state so runLivePhase stays
+// within the project's positional-parameter limit.
+type livePhaseDeps struct {
+	w          http.ResponseWriter
+	flusher    http.Flusher
+	cfg        httpd.Config
+	ch         <-chan httpd.StreamMsg
+	typeFilter db.EventTypeFilter
+}
+
+// runLivePhase delivers events from deps.ch in canonical DB order. Each event
+// wakeup triggers EventsAfter(lastSent, projectID, ThroughID: msg.Event.ID),
+// which catches reordered broadcasts and coalesces bursts. Resets are
+// terminal: emit the frame and return.
+//
+// lastSent enters as the id of the last drained frame (or cursor when the
+// drain was empty). It tracks server-side state for de-duplication; the
+// client's Last-Event-ID only advances on frames the client actually
+// receives.
+//
+// Every wakeup derives its context from base so the refreshed project set
+// never stacks another layer on the previous one.
+func runLivePhase(base context.Context, deps livePhaseDeps, projectID, lastSent int64) {
+	ticker := time.NewTicker(heartbeatInterval)
+	defer ticker.Stop()
+
+	resetProjectID := projectID
+	if httpd.IssueScopeFromContext(base) != nil {
+		resetProjectID = 0
+	}
+	for {
+		select {
+		case <-base.Done():
+			return
+		case <-ticker.C:
+			ctx, err := revalidateEventStreamAuthority(base, deps.cfg.DB)
+			if err != nil {
+				return
+			}
+			// A late receipt can change creation proof without another event
+			// wakeup. The durable reset also covers reconnects and missed notices.
+			resetTo, err := deps.cfg.DB.PurgeResetCheck(ctx, lastSent, resetProjectID)
+			if err != nil {
+				return
+			}
+			if resetTo > 0 {
+				if _, err := revalidateEventStreamAuthority(base, deps.cfg.DB); err != nil {
+					return
+				}
+				_ = writeSSEFrame(deps.w, deps.flusher, resetFrameBytes(resetTo))
+				return
+			}
+			if !writeSSEFrame(deps.w, deps.flusher, []byte(": keepalive\n\n")) {
+				return
+			}
+		case msg, ok := <-deps.ch:
+			if !ok {
+				return // overflow disconnect
+			}
+			switch msg.Kind {
+			case httpd.StreamKindReset:
+				if resetProjectID != 0 && msg.ProjectID != 0 && msg.ProjectID != resetProjectID {
+					continue
+				}
+				if _, err := revalidateEventStreamAuthority(base, deps.cfg.DB); err != nil {
+					return
+				}
+				_ = writeSSEFrame(deps.w, deps.flusher, resetFrameBytes(cmp.Or(msg.ResetID, lastSent)))
+				return
+			case httpd.StreamKindEvent:
+				// StreamMsg is exported with exported fields, so "constructed only
+				// via NewEventMsg" is repo discipline, not a language guarantee.
+				// A hand-built envelope with a nil Event stays droppable here.
+				if msg.Event == nil {
+					continue
+				}
+				// A catalog or policy mutation can change the admitted project set
+				// even when its event is not visible through that existing set.
+				ctx, err := revalidateEventStreamAuthority(base, deps.cfg.DB)
+				if err != nil {
+					return
+				}
+				// Defensive ordering: a concurrent purge can commit before
+				// this event's broadcast is processed (broadcaster lock race
+				// between two mutation goroutines). PurgeResetCheck makes the
+				// reset terminal here so the client cannot receive a
+				// post-purge frame, disconnect, and reconnect with
+				// Last-Event-ID past the reset cursor — which would
+				// permanently silence sync.reset_required.
+				resetTo, err := deps.cfg.DB.PurgeResetCheck(ctx, lastSent, resetProjectID)
+				if err != nil {
+					return
+				}
+				if resetTo > 0 {
+					if _, err := revalidateEventStreamAuthority(base, deps.cfg.DB); err != nil {
+						return
+					}
+					_ = writeSSEFrame(deps.w, deps.flusher, resetFrameBytes(resetTo))
+					return
+				}
+				// Loop until we've drained every row at or below the wakeup's
+				// id. Without this, a single broadcast carrying >sseLiveBatch
+				// pending events would leave the tail in the DB until the next
+				// wakeup, leaving consumers indefinitely behind.
+				through := msg.Event.ID
+				for {
+					rows, scannedTo, scopedResetTo, err := readVisibleEvents(ctx, deps.cfg.DB, db.EventsAfterParams{
+						AfterID: lastSent, ProjectID: projectID, ThroughID: through, Limit: sseLiveBatch, TypeFilter: deps.typeFilter,
+					}, 0)
+					if err != nil {
+						return
+					}
+					lastSent = scannedTo
+					if scopedResetTo > 0 {
+						if _, err := revalidateEventStreamAuthority(base, deps.cfg.DB); err != nil {
+							return
+						}
+						_ = writeSSEFrame(deps.w, deps.flusher, resetFrameBytes(scopedResetTo))
+						return
+					}
+					for _, ev := range rows {
+						if !writeRevalidatedEventFrame(ctx, deps.cfg.DB, deps.w, deps.flusher, ev) {
+							return
+						}
+					}
+					httpd.AdvanceProjectAccessStreamCursor(base, scannedTo)
+					if scannedTo >= through {
+						break
+					}
+				}
+			}
+		}
+	}
+}
+
+func writeRevalidatedEventFrame(
+	ctx context.Context, store db.Storage, w http.ResponseWriter, flusher http.Flusher, event db.Event,
+) bool {
+	ctx, err := revalidateEventStreamFrameAuthority(ctx, store)
+	if err != nil {
+		return false
+	}
+	visible, err := httpd.ScopedEventStillVisible(ctx, store, event)
+	if err != nil {
+		return false
+	}
+	if visible {
+		visible, err = eventStillInAuthorizedProjects(ctx, store, event)
+		if err != nil {
+			return false
+		}
+	}
+	frame := eventFrameBytes(event)
+	if !visible {
+		frame = resetFrameBytes(event.ID)
+	}
+	return writeSSEFrame(w, flusher, frame) && visible
+}
+
+// eventStillInAuthorizedProjects re-reads one event under the caller's current
+// project set. When its issue, or an issue it references, moved into a project
+// the caller does not hold after the batch was read, the store omits the event
+// or replaces it with a reset marker, and the frame must not be sent.
+func eventStillInAuthorizedProjects(ctx context.Context, store db.Storage, event db.Event) (bool, error) {
+	if _, restricted := db.AuthorizedProjects(ctx); !restricted || event.Type == db.ProjectScopeResetEventType {
+		return true, nil
+	}
+	rows, err := store.EventsAfter(ctx, db.EventsAfterParams{AfterID: event.ID - 1, ThroughID: event.ID, Limit: 1})
+	if err != nil {
+		return false, httpd.InternalAPIError(err)
+	}
+	return len(rows) == 1 && rows[0].Type == event.Type, nil
+}
+
+// revalidateEventStreamAuthority rechecks a long-lived stream's authority and
+// returns the context carrying the caller's current project set. Projects
+// created or restored since the stream connected join it. Losing an admitted
+// project ends the stream, and so does gaining an existing project through a
+// policy change: the client has none of that project's history and must
+// reload.
+func revalidateEventStreamAuthority(ctx context.Context, store db.Storage) (context.Context, error) {
+	return httpd.RevalidateEventStream(ctx, store, true)
+}
+
+// revalidateEventStreamFrameAuthority rechecks authority between reading a
+// batch and writing its frames. A project gained in that window may have a
+// lifecycle event inside the batch that the narrower read already excluded,
+// so the stream closes and the client reloads instead of adopting it.
+func revalidateEventStreamFrameAuthority(ctx context.Context, store db.Storage) (context.Context, error) {
+	return httpd.RevalidateEventStream(ctx, store, false)
+}
+
+func acceptableForSSE(accept string) bool {
+	if accept == "" {
+		return false
+	}
+	for part := range strings.SplitSeq(accept, ",") {
+		mt := strings.TrimSpace(strings.SplitN(part, ";", 2)[0])
+		if mt == "text/event-stream" || mt == "*/*" {
+			return true
+		}
+	}
+	return false
+}
+
+func eventFrameBytes(e db.Event) []byte {
+	body, _ := json.Marshal(httpd.EventToEnvelope(e))
+	return sseFrameBytes(e.ID, e.Type, body)
+}
+
+func resetFrameBytes(resetID int64) []byte {
+	body, _ := json.Marshal(api.EventReset{EventID: resetID, ResetAfterID: resetID})
+	return sseFrameBytes(resetID, "sync.reset_required", body)
+}
+
+func writeSSEFrame(w http.ResponseWriter, flusher http.Flusher, frame []byte) bool {
+	controller := http.NewResponseController(w)
+	deadlineSet := false
+	if err := controller.SetWriteDeadline(time.Now().Add(sseWriteTimeout)); err == nil {
+		deadlineSet = true
+	} else if !errors.Is(err, http.ErrNotSupported) {
+		return false
+	}
+	if deadlineSet {
+		defer func() { _ = controller.SetWriteDeadline(time.Time{}) }()
+	}
+	if _, err := w.Write(frame); err != nil {
+		return false
+	}
+	flusher.Flush()
+	return true
+}
+
+// sseFrameBytes builds an SSE frame as raw bytes. Routed through []byte +
+// w.Write rather than fmt.Fprintf to keep gosec's HTML-XSS taint analyzer
+// (G705) from flagging the wire-format writers.
+func sseFrameBytes(id int64, eventType string, data []byte) []byte {
+	var buf bytes.Buffer
+	buf.WriteString("id: ")
+	buf.WriteString(strconv.FormatInt(id, 10))
+	buf.WriteString("\nevent: ")
+	buf.WriteString(eventType)
+	buf.WriteString("\ndata: ")
+	buf.Write(data)
+	buf.WriteString("\n\n")
+	return buf.Bytes()
+}
+
+// requireDeletedHistoryAccess lets a soft-deleted issue's history be read by
+// whoever the restore action would accept: the same attributed-actor and claim
+// checks restore runs, with requestActor standing in for restore's body actor.
+// An insecure-readonly caller is anonymous, and restore refuses it before any
+// handler runs, so it is refused here too. Under a host access controller the
+// caller never reaches this function: its restore decisions carry transaction
+// fences this read cannot honor, so the handler resolves with deleted issues
+// excluded and deleted history answers issue_not_found as it did before this
+// feature. Every refusal (an API error below 500 other than a hub
+// error) answers issue_not_found; hub rate limits and errors keep their status.
+func requireDeletedHistoryAccess(ctx context.Context, cfg httpd.Config, projectID int64, issue db.Issue, requestActor string) error {
+	notFound := api.NewError(404, "issue_not_found", "issue not found", "", nil)
+	if httpd.InsecureReadonlyRequest(ctx) {
+		return notFound
+	}
+	actor, err := httpd.AttributedActor(ctx, requestActor)
+	if err != nil {
+		return notFound
+	}
+	err = claimapi.RequireFederatedIssueClaim(ctx, cfg, projectID, issue, actor)
+	return refuseDeletedHistory(err, notFound)
+}
+
+// refuseDeletedHistory maps an API error below 500 (other than a hub error) to
+// notFound and passes every other error, including nil, through.
+func refuseDeletedHistory(err, notFound error) error {
+	var apiErr *api.APIError
+	if errors.As(err, &apiErr) && apiErr.Status < http.StatusInternalServerError && apiErr.Status != http.StatusTooManyRequests &&
+		apiErr.Code != "hub_claim_failed" {
+		return notFound
+	}
+	return err
+}

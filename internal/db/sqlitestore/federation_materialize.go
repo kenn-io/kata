@@ -323,14 +323,19 @@ func (m *federationMaterialization) foldLinks(ctx context.Context, tx *sql.Tx, f
 		return err
 	}
 	var events []db.FoldEvent
-	for _, id := range m.linkProjects {
-		history, err := federationFoldEventsOfTypes(ctx, tx, id, db.FederationLinkAffectingEventTypes())
+	if !m.fullHistory {
+		events, err = federationFoldEventsForProjects(ctx, tx, m.linkProjects)
 		if err != nil {
 			return err
 		}
-		events = append(events, history...)
-	}
-	if m.fullHistory {
+	} else {
+		for _, id := range m.linkProjects {
+			history, err := federationFoldEventsOfTypes(ctx, tx, id, db.FederationLinkAffectingEventTypes())
+			if err != nil {
+				return err
+			}
+			events = append(events, history...)
+		}
 		m.recordMoveIssueUIDs(events)
 		m.linkReadProjects = slices.Clone(m.linkProjects)
 		seen := map[string]bool{}
