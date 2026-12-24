@@ -82,6 +82,30 @@ instance_uid = %q
 	assert.ErrorIs(t, statErr, os.ErrNotExist)
 }
 
+func TestExportRejectsSourceDatabase(t *testing.T) {
+	home := clitest.SetupKataEnv(t)
+	t.Chdir(home)
+	path := filepath.Join(home, "kata.db")
+	d := realdaemon.OpenKataTestDB(t, path)
+	project, err := d.CreateProject(t.Context(), "example")
+	require.NoError(t, err)
+	require.NoError(t, d.Close())
+	before, err := os.ReadFile(path)
+	require.NoError(t, err)
+
+	_, err = realdaemon.RunCmdOutput(t, nil, "export", "--output", "kata.db")
+	ce := clitest.RequireCLIError(t, err, cli.ExitValidation)
+	assert.Contains(t, ce.Message, "source database")
+	after, err := os.ReadFile(path)
+	require.NoError(t, err)
+	require.Equal(t, before, after)
+	d = realdaemon.OpenKataTestDB(t, path)
+	defer d.Close()
+	got, err := d.ProjectByName(t.Context(), project.Name)
+	require.NoError(t, err)
+	assert.Equal(t, project.ID, got.ID)
+}
+
 func TestExportWritesJSONLToOutput(t *testing.T) {
 	home := clitest.SetupKataEnv(t)
 	dbPath := filepath.Join(home, "kata.db")

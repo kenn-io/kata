@@ -71,6 +71,19 @@ Export refuses --daemon, workspace profiles, and remote daemon targets.`,
 				return err
 			}
 			defer func() { _ = d.Close() }()
+			if backend, _ := storeopen.BackendForDSN(dbPath); backend == storeopen.BackendSQLite {
+				source, err := os.Stat(d.Path())
+				if err != nil {
+					return fmt.Errorf("inspect source database: %w", err)
+				}
+				target, err := os.Stat(output)
+				if err != nil && !errors.Is(err, os.ErrNotExist) {
+					return fmt.Errorf("inspect export output: %w", err)
+				}
+				if os.SameFile(source, target) {
+					return &cli.Error{Message: "--output must not point to the source database", Kind: cli.KindValidation, ExitCode: cli.ExitValidation}
+				}
+			}
 			projectID, err = resolveExportProject(ctx, d, projectID)
 			if err != nil {
 				return err
