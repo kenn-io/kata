@@ -720,7 +720,7 @@ func (c ClaimNextReadyIssueRequestBody) Validate() error {
 type ClaimNextReadyIssueResponseBody struct {
 	Changed bool `json:"changed"`
 
-	// Held Whether the caller held the original assignment in the transaction that produced this reply. A later reassignment can change this before the reply arrives.
+	// Held True if the caller still had the issue from this claim when the daemon answered. Start work only when it is true. The issue can still be reassigned before the reply arrives.
 	Held  bool      `json:"held"`
 	Issue *IssueOut `json:"issue"`
 }

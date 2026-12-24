@@ -190,6 +190,6 @@ func TestNextClaimLostAssignment(t *testing.T) {
 	d := newBoundFakeDaemon(t)
 	d.Respond("POST /api/v1/projects/7/ready/actions/claim", api.ClaimNextReadyIssueResponseBody{Issue: &nextFixture})
 	stdout, _, err := d.Run("next", "--claim", "--ttl", "2h", "--idempotency-key", "run", "--agent")
-	require.ErrorContains(t, err, "no longer held")
+	require.ErrorContains(t, err, "no longer hold")
 	require.Contains(t, stdout, "changed=false held=false")
 }

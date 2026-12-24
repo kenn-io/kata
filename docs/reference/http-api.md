@@ -554,7 +554,7 @@ This table highlights notable changes. Marker history starts at `0.44.0`.
 
 | Version | Change |
 | --- | --- |
-| `0.156.0` | Select and claim one ready issue atomically. |
+| `0.156.0` | Claim the next ready issue in one request. See [Claim the next ready issue](#claim-the-next-ready-issue). |
 | `0.155.0` | Filter issue references by status before applying the result limit. |
 | `0.154.0` | Filter event polls and streams by repeatable `type` and `exclude_type` prefixes. Older daemons ignore these parameters. See [Event type filters](#event-type-filters). |
 | `0.153.0` | `GET /api/v1/ui/snapshot` reports `from_title` and `to_title` on `selected.links`, so a client can name a linked issue that its filters omit. Links elsewhere in the snapshot omit both fields. |
@@ -1024,14 +1024,30 @@ the full queue and selecting on the client.
 
 `POST /api/v1/projects/{project_id}/ready/actions/claim` takes `ttl_seconds`
 (60 to 86400), optional `actor`, and optional `labels` and `exclude_labels`
-arrays. It returns `issue`, `changed`, and `held`. An empty queue returns
-`{"issue":null,"changed":false,"held":false}` without consuming the key.
+arrays. The daemon picks the highest-priority ready issue that has no owner and
+assigns it to the caller in one transaction, so two callers can't take the same
+issue.
 
-Send an optional `Idempotency-Key` header (up to 256 characters) to retry
-within the project. A retry returns the current issue. It reports `held=true`
-only while the issue is open and the caller still owns the assignment with
-its original expiry. Changed options, an inaccessible or deleted issue, and
-requests on a spoke return HTTP 409. Purging the issue forgets the key.
+The response has three fields:
+
+- `issue` is the claimed issue, or `null` if no issue is ready.
+- `changed` is `true` if this request assigned the issue.
+- `held` is `true` if the caller still has the issue from this claim. Start work
+  only when it is `true`.
+
+To retry safely, send an `Idempotency-Key` header (up to 256 characters). Within
+a project, repeating a request with the same key returns the same issue, with
+its current details. On a retry, `held` is `false` if the issue was closed or
+reassigned, or if the claim expired or its expiry changed. If no issue was
+ready, the key stays unused and you can send it again. Purging the issue also
+removes its key, so the same key can then claim another issue.
+
+The daemon returns HTTP 409 if:
+
+- the key was already used with a different actor or options
+- the issue claimed with the key was deleted or moved, or the caller can't
+  access it
+- the project is on a spoke; send the request to its hub
 
 ## Temporary assignments
 

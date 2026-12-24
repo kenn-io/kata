@@ -2090,8 +2090,7 @@ same way for `next` as for `ready`, and `--unowned` and `--owner` are mutually
 exclusive. `next --all` searches all non-archived projects and composes with the
 scoped filters like `ready --all`, though you cannot combine it with
 `--project`. `next` has no `--limit` flag because it always returns zero or one
-result. Without `--claim`, `--quiet` does not
-change either the selected record or the empty result.
+result. Unless you pass `--claim`, `--quiet` does not change the output.
 
 Compact output contains either exactly one selected issue or a successful empty
 result. Human mode prints one ready-style row or `No ready issues.`, agent mode
@@ -2108,20 +2107,31 @@ uses the same successful empty output as compact mode.
 kata next --claim --ttl 2h --label bug --idempotency-key run-17 --json
 ```
 
-Use this on a hub or an unfederated project with daemon API 0.156.0 or newer.
-Kata selects and assigns one unowned issue in the same transaction. Supply a
-TTL of 1 minute to 24 hours. You can filter with `--label` and `--no-label`.
-The command rejects `--owner`, `--all`, and `--full`.
+`--claim` picks the next ready issue that has no owner and assigns it to you in
+the same step, so two agents can't take the same issue. `--ttl` is required and
+sets how long you keep the issue, from 1 minute to 24 hours. You can filter with
+`--label` and `--no-label`, but you can't combine `--claim` with `--owner`,
+`--all`, or `--full`.
 
-If the reply is lost, repeat the same options and key. Without a key, retrying
-can claim another issue. An empty queue leaves the key unused. Purging the
-issue removes its key.
+`--claim` needs daemon API 0.156.0 or newer. It fails on a spoke, which holds a
+synced copy of a hub's project, so run it on the hub.
 
-In JSON and agent output, `changed` tells you whether this call assigned the
-issue. Start work only if `held=true`. If the original assignment has expired
-or changed, a retry returns the issue with `held=false` and exits with a
-conflict. An empty queue still succeeds. Use `--quiet` to print only the held
-issue's reference.
+If you don't get a reply, run the command again with the same options and the
+same `--idempotency-key` to get the same issue. Without a key, running it again
+can claim a second issue. If no issue was ready, the key stays unused and you can
+send it again. Purging the issue also removes its key, so the same key can then
+claim another issue.
+
+JSON and agent output add two fields:
+
+- `changed` is `true` if this command assigned the issue.
+- `held` is `true` if you still have the issue from this claim. Start work only
+  when it is `true`.
+
+If your claim expired, or the issue was closed or reassigned, a retry prints the
+issue with `held` set to `false` and exits with a conflict error. If no issue is
+ready, the command still succeeds. With `--quiet`, it prints only the issue's
+reference, and prints nothing if you don't hold an issue.
 
 ## External sync
 

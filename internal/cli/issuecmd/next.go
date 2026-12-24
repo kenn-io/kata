@@ -35,9 +35,12 @@ func NewNextCmd() *cobra.Command {
 filters. An empty queue succeeds (exit 0): --agent prints "OK next found=false",
 --json returns a null issue.
 
-On a hub or unfederated project, --claim assigns the next unowned issue
-in one transaction. Supply --ttl (1m to 24h). Retry a lost reply with the
-same key and options. Work only when held=true.`,
+--claim also assigns the issue to you in the same step, so two agents can't
+take the same one. It skips issues that already have an owner. Set how long
+you keep the issue with --ttl (1m to 24h). If you don't get a reply, run the
+same command again with the same --idempotency-key to get the same issue. Start
+work only if the output says held=true. On a spoke (a synced copy of a hub's
+project), --claim fails, so run it on the hub.`,
 		Example: `  kata next --unowned --agent
   kata next --label bug --full --json
   kata next --claim --ttl 2h --idempotency-key run-123 --agent`,
@@ -69,9 +72,9 @@ same key and options. Work only when held=true.`,
 	cmd.Flags().StringSliceVar(&labels, "label", nil, "only issues with this label (repeatable, AND logic)")
 	cmd.Flags().StringSliceVar(&noLabels, "no-label", nil, "exclude issues with this label (repeatable)")
 	cmd.Flags().BoolVar(&full, "full", false, "show full issue details")
-	cmd.Flags().BoolVar(&claim, "claim", false, "atomically claim the next unowned issue for yourself. Without --idempotency-key, retrying after a lost reply can claim a second issue.")
-	cmd.Flags().Var(cli.DurationFlag{D: &ttl}, "ttl", "expire the assignment after 1m through 24h (requires --claim)")
-	cmd.Flags().StringVar(&key, "idempotency-key", "", "reuse this key to retry the same claim (requires --claim)")
+	cmd.Flags().BoolVar(&claim, "claim", false, "assign the next unowned issue to yourself; without --idempotency-key, running it again can claim a second issue")
+	cmd.Flags().Var(cli.DurationFlag{D: &ttl}, "ttl", "how long you keep the claimed issue, from 1m to 24h (required with --claim)")
+	cmd.Flags().StringVar(&key, "idempotency-key", "", "name this claim, so running it again with the same key returns the same issue (requires --claim)")
 	cmd.MarkFlagsMutuallyExclusive("claim", "all")
 	cmd.MarkFlagsMutuallyExclusive("claim", "owner")
 	cmd.MarkFlagsMutuallyExclusive("claim", "full")
@@ -141,7 +144,7 @@ func runNextClaim(cmd *cobra.Command, options readyOptions, ttl time.Duration, k
 		return err
 	}
 	if found && !result.Held {
-		return &cli.Error{Message: fmt.Sprintf("claim on %s is no longer held (status %s)", issue.ShortID, issue.Status), Kind: cli.KindConflict, ExitCode: cli.ExitConflict}
+		return &cli.Error{Message: fmt.Sprintf("you no longer hold the claim on %s (status %s); do not start work on it", issue.ShortID, issue.Status), Kind: cli.KindConflict, ExitCode: cli.ExitConflict}
 	}
 	return nil
 }

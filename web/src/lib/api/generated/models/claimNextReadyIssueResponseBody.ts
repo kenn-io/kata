@@ -5,7 +5,7 @@ import type { ClaimNextReadyIssueResponseBodyIssue } from './claimNextReadyIssue
 
 export interface ClaimNextReadyIssueResponseBody {
   changed: boolean
-  /** Whether the caller held the original assignment in the transaction that produced this reply. A later reassignment can change this before the reply arrives. */
+  /** True if the caller still had the issue from this claim when the daemon answered. Start work only when it is true. The issue can still be reassigned before the reply arrives. */
   held: boolean
   /** @nullable */
   issue: ClaimNextReadyIssueResponseBodyIssue

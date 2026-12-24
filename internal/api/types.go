@@ -1417,7 +1417,7 @@ type ClaimNextReadyIssueResponse struct {
 
 // ClaimNextReadyIssueResponseBody reports the current assignment.
 type ClaimNextReadyIssueResponseBody struct {
-	Held    bool      `json:"held" doc:"Whether the caller held the original assignment in the transaction that produced this reply. A later reassignment can change this before the reply arrives."`
+	Held    bool      `json:"held" doc:"True if the caller still had the issue from this claim when the daemon answered. Start work only when it is true. The issue can still be reassigned before the reply arrives."`
 	Issue   *IssueOut `json:"issue"`
 	Changed bool      `json:"changed"`
 }

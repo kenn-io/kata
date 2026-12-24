@@ -89,8 +89,8 @@ func claimNextReadyIssueHandler(cfg httpd.Config) func(context.Context, *api.Cla
 }
 
 func claimNextResponseError(uid string) error {
-	return api.NewError(500, "internal", "claim recorded but issue details could not be loaded",
-		"Check the current assignment with kata show "+uid+" before requesting more work.",
+	return api.NewError(500, "internal", "the issue was claimed, but its details could not be loaded",
+		"Run kata show "+uid+" to see who owns it before you claim more work.",
 		map[string]any{"issue_uid": uid})
 }
 
@@ -105,7 +105,7 @@ func claimNextReady(ctx context.Context, cfg httpd.Config, project db.Project, p
 	}
 	result, err := cfg.DB.ClaimNextReady(ctx, project.ID, p)
 	if errors.Is(err, db.ErrFederatedSpokeUnsupported) {
-		return db.ClaimResult{}, api.NewError(409, "federated_claim_next_unsupported", "cannot select and claim a ready issue on a spoke", "", nil)
+		return db.ClaimResult{}, api.NewError(409, "federated_claim_next_unsupported", "this project is a synced copy (a spoke); claim the next ready issue on its hub", "", nil)
 	}
 	if err != nil {
 		if apiErr := httpd.FederationReadOnlyError(err); apiErr != nil {
@@ -125,7 +125,7 @@ func nextClaimHeld(issue db.Issue, actor string, now time.Time) bool {
 }
 
 func claimNextUnavailable() error {
-	return api.NewError(409, "idempotency_unavailable", "the previously claimed issue is unavailable", "", nil)
+	return api.NewError(409, "idempotency_unavailable", "the issue claimed with this idempotency key was deleted or moved, or you cannot access it", "", nil)
 }
 
 func authorizeNextClaimReplay(ctx context.Context, store db.Storage, projectID int64, result db.ClaimResult, fingerprint string) error {
@@ -151,7 +151,7 @@ func authorizeNextClaimReplay(ctx context.Context, store db.Storage, projectID i
 		return err
 	}
 	if result.ReplayFingerprint != fingerprint {
-		return api.NewError(409, "idempotency_mismatch", "idempotency key already used for a different claim", "", nil)
+		return api.NewError(409, "idempotency_mismatch", "this idempotency key was already used with a different actor or options; repeat the original request or use a new key", "", nil)
 	}
 	return nil
 }
