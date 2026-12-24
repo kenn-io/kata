@@ -23,6 +23,14 @@ import (
 	"go.kenn.io/kata/internal/httpurl"
 )
 
+func parseOwner(owner string) (string, error) {
+	owner = strings.TrimSpace(owner)
+	if owner == "" {
+		return "", api.NewError(400, "validation", "owner must be non-empty", "", nil)
+	}
+	return owner, nil
+}
+
 func registerOwnershipHandlers(humaAPI huma.API, cfg httpd.Config) {
 	huma.Register(humaAPI, huma.Operation{
 		OperationID: "assignIssue",
@@ -37,9 +45,9 @@ func registerOwnershipHandlers(humaAPI huma.API, cfg httpd.Config) {
 		if err != nil {
 			return nil, err
 		}
-		owner := strings.TrimSpace(in.Body.Owner)
-		if owner == "" {
-			return nil, api.NewError(400, "validation", "owner must be non-empty", "", nil)
+		owner, err := parseOwner(in.Body.Owner)
+		if err != nil {
+			return nil, err
 		}
 		issue, err := httpd.ActiveIssueByRef(ctx, cfg.DB, in.ProjectID, in.Ref, db.IncludeDeletedNo)
 		if err != nil {

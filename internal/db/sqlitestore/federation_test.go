@@ -5154,6 +5154,29 @@ func TestFederatedSpokeWriteGatePushDisabledRejectsAndPushEnabledPermits(t *test
 	})
 }
 
+func TestFederatedSpokeRestartStoppedRecurrence(t *testing.T) {
+	t.Parallel()
+	d, ctx, p := setupTestProject(t)
+	issue, _, err := d.CreateIssue(ctx, db.CreateIssueParams{ProjectID: p.ID, Title: "review", Author: "tester"})
+	require.NoError(t, err)
+	in := db.CreateRecurrenceForIssueIn{
+		IssueID: issue.ID,
+		Recurrence: db.CreateRecurrenceIn{
+			ProjectID: p.ID, Actor: "tester", Rule: "FREQ=WEEKLY", DTStart: "2027-02-01", Timezone: "UTC",
+			Template: db.RecurrenceTemplate{Title: issue.Title},
+		},
+	}
+	out, err := d.CreateRecurrenceForIssue(ctx, in)
+	require.NoError(t, err)
+	upsertTestSpokeFederationBindingWithPush(ctx, t, d, p, true, true)
+	_, err = d.SoftDeleteRecurrence(ctx, db.SoftDeleteRecurrenceIn{
+		RecurrenceID: out.Recurrence.ID, IfMatchRev: out.Recurrence.Revision, Actor: "tester",
+	})
+	require.NoError(t, err)
+	_, err = d.CreateRecurrenceForIssue(ctx, in)
+	require.ErrorIs(t, err, db.ErrFederatedSpokeUnsupported)
+}
+
 func TestFederatedSpokeRejectsRecurrence(t *testing.T) {
 	t.Parallel()
 	cases := map[string]func(context.Context, *sqlitestore.Store, db.Project, db.Recurrence) error{
@@ -5192,6 +5215,7 @@ func TestFederatedSpokeRejectsRecurrence(t *testing.T) {
 		},
 	}
 
+	cases["patch pull-only recurrence"] = cases["patch recurrence"]
 	for name, run := range cases {
 		t.Run(name, func(t *testing.T) {
 			d, ctx, p := setupTestProject(t)

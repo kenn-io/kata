@@ -144,6 +144,37 @@ func TestCreateIssue_IdentityModeBootstrapTokenCannotWrite(t *testing.T) {
 	daemontest.AssertAPIError(t, resp.StatusCode, bs, http.StatusForbidden, "bootstrap_token_write_forbidden")
 }
 
+func TestCreateIssue_BlankOwnerIs400(t *testing.T) {
+	h, pid := bootstrapProject(t)
+	resp, bs := daemontest.PostJSON(t, h.ts.(*httptest.Server), daemontest.IssuesURL(pid),
+		map[string]any{"actor": "tester", "title": "new", "owner": "   "})
+	daemontest.AssertAPIError(t, resp.StatusCode, bs, http.StatusBadRequest, "validation")
+	count, err := h.DB().CountOpenIssues(t.Context(), pid)
+	require.NoError(t, err)
+	assert.Zero(t, count)
+}
+
+func TestEditIssue_BlankOwnerAndClear(t *testing.T) {
+	h, pid := bootstrapProject(t)
+	ts := h.ts.(*httptest.Server)
+	created, _, err := h.DB().CreateIssue(t.Context(), db.CreateIssueParams{
+		ProjectID: pid, Title: "original", Author: "tester", Owner: new("alice"),
+	})
+	require.NoError(t, err)
+	url := daemontest.IssueURLRef(pid, created.ShortID, "")
+	resp, bs := patchJSON(t, ts, url, map[string]any{"actor": "tester", "owner": " \t\n "})
+	daemontest.AssertAPIError(t, resp.StatusCode, bs, http.StatusBadRequest, "validation")
+	stored, err := h.DB().IssueByID(t.Context(), created.ID)
+	require.NoError(t, err)
+	assert.Equal(t, new("alice"), stored.Owner)
+
+	resp, bs = patchJSON(t, ts, url, map[string]any{"actor": "tester", "owner": ""})
+	require.Equal(t, http.StatusOK, resp.StatusCode, string(bs))
+	stored, err = h.DB().IssueByID(t.Context(), created.ID)
+	require.NoError(t, err)
+	assert.Nil(t, stored.Owner)
+}
+
 func TestCreateIssue_InvalidTitleIs400(t *testing.T) {
 	for _, tc := range []struct {
 		name  string

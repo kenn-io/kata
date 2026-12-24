@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 
@@ -31,14 +32,26 @@ func TestMoveSnapshotHiddenLinkResetsScopedEventPoll(t *testing.T) {
 	require.NoError(t, err)
 	headers := daemontest.Bearer("owner-token")
 	headers[daemontest.RequestProjectScopeHeader] = daemontest.RequestScopeValue(t, source.UID, target.UID)
-	response, raw := daemontest.EnvDoRaw(t, env, http.MethodGet, fmt.Sprintf("/api/v1/events?after_id=%d", moved.EventID-1), nil, headers)
-	require.Equal(t, http.StatusOK, response.StatusCode, string(raw))
-	var result api.PollEventsBody
-	require.NoError(t, json.Unmarshal(raw, &result))
-	require.True(t, result.ResetRequired, "move snapshot links must respect the explicit project scope")
-	require.Equal(t, moved.EventID, result.ResetAfterID)
-	require.Empty(t, result.Events)
-	for _, identity := range []string{peer.UID, peer.ShortID, hidden.UID, issue.UID} {
-		require.NotContains(t, string(raw), identity)
+	for _, filter := range []string{"", "&exclude_type=issue.moved", "&type=cron."} {
+		query := fmt.Sprintf("after_id=%d%s", moved.EventID-1, filter)
+		response, raw := daemontest.EnvDoRaw(t, env, http.MethodGet, "/api/v1/events?"+query, nil, headers)
+		require.Equal(t, http.StatusOK, response.StatusCode, string(raw))
+		var result api.PollEventsBody
+		require.NoError(t, json.Unmarshal(raw, &result))
+		require.True(t, result.ResetRequired, "move snapshot links must respect the explicit project scope: %s", query)
+		require.Equal(t, moved.EventID, result.ResetAfterID)
+		require.Empty(t, result.Events)
+		for _, identity := range []string{peer.UID, peer.ShortID, hidden.UID, issue.UID} {
+			require.NotContains(t, string(raw), identity)
+		}
+
+		stream := openSSE(t, env, query, http.Header{
+			"Authorization": {headers["Authorization"]}, daemontest.RequestProjectScopeHeader: {headers[daemontest.RequestProjectScopeHeader]},
+		})
+		frame, ok := daemontest.NewSSEFramer(stream.Body).Next(t, 2*time.Second)
+		_ = stream.Body.Close()
+		require.True(t, ok)
+		require.Equal(t, "sync.reset_required", frame.Event)
+		require.Equal(t, fmt.Sprint(moved.EventID), frame.ID)
 	}
 }

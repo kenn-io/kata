@@ -235,7 +235,12 @@ func TestInboxReadsAttentionRequestsAgainstDaemon(t *testing.T) {
 		}
 		callAdministrationTool(t, session, "kata_set_metadata", map[string]any{"ref": ref, "patch": map[string]any{key: value}})
 	}
-	callAdministrationTool(t, session, "kata_create", map[string]any{"title": "Quiet issue", "idempotency_key": "quiet"})
+	quiet := callAdministrationTool(t, session, "kata_create", map[string]any{"title": "Quiet issue", "idempotency_key": "quiet"})
+	blocker := quiet["issue"].(map[string]any)
+	blocked := callAdministrationTool(t, session, "kata_create", map[string]any{"title": "Blocked issue", "idempotency_key": "blocked", "blocked_by": []any{blocker["ref"]}})
+	notice, err := notification.MarshalSystem(notification.Unblocked, blocker["uid"].(string))
+	require.NoError(t, err)
+	callAdministrationTool(t, session, "kata_set_metadata", map[string]any{"ref": blocked["issue"].(map[string]any)["ref"], "patch": map[string]any{key: notice}})
 
 	inbox := callAdministrationTool(t, session, "kata_inbox", map[string]any{"for": " reviewer-agent "})
 	require.Equal(t, "reviewer-agent", inbox["recipient"])

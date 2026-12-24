@@ -10,6 +10,8 @@ import (
 	"testing"
 	"time"
 
+	"go.kenn.io/kata/internal/api"
+
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -313,17 +315,12 @@ func TestMoveIssue_RecurrencePinned_409(t *testing.T) {
 	body := fmt.Sprintf(`{"actor":"tester","to_project_uid":%q}`, tgt.UID)
 	ifMatch := fmt.Sprintf(`"rev-%d"`, iss.Revision)
 	resp := doPostWithIfMatch(t, env, moveURL(env, src.ID, iss.ShortID), body, ifMatch)
-	defer func() { _ = resp.Body.Close() }()
-	raw, _ := io.ReadAll(resp.Body)
-	require.Equalf(t, http.StatusConflict, resp.StatusCode, "body: %s", raw)
-
-	var env409 struct {
-		Error struct {
-			Code string `json:"code"`
-		} `json:"error"`
-	}
-	require.NoError(t, json.Unmarshal(raw, &env409))
-	assert.Equal(t, "recurrence_pinned", env409.Error.Code)
+	raw := readClose(t, resp)
+	daemontest.AssertAPIError(t, resp.StatusCode, raw, http.StatusConflict, "recurrence_pinned")
+	var envelope api.ErrorEnvelope
+	require.NoError(t, json.Unmarshal(raw, &envelope))
+	assert.Equal(t, "can't move: repeat history stays here even if repeats stop. Create a new issue in the other project. To move a parent, unlink repeating subtasks", envelope.Error.Message)
+	assert.Empty(t, envelope.Error.Hint)
 }
 
 func TestMoveIssue_RecurringParentPinned_409(t *testing.T) {
@@ -806,6 +803,30 @@ func TestProjectStreamIgnoresUnrelatedEventWakeups(t *testing.T) {
 	require.Equal(t, "issue.created", frame.Event)
 	require.Contains(t, frame.Data, "source update")
 	require.Equal(t, int64(1), counter.reads.Load()-before, "unrelated wakeups must not trigger durable source-event reads")
+}
+
+func TestMoveIssue_DisabledSyncOnDescendant(t *testing.T) {
+	env := testenv.New(t, testenv.WithAuthToken("tok"))
+	source, target, root := seedMovePair(t, env)
+	ctx := t.Context()
+	child, _, err := env.DB.CreateIssue(ctx, db.CreateIssueParams{ProjectID: source.ID, Title: "child", Author: "tester", Links: []db.InitialLink{{Type: "parent", ToNumber: root.ID}}})
+	require.NoError(t, err)
+	binding, err := env.DB.UpsertIssueSyncBinding(ctx, db.UpsertIssueSyncBindingParams{ProjectID: source.ID, Provider: "notion", SourceKey: "notion:tasks", RemoteID: "tasks", DisplayName: "Example tasks", Config: []byte(`{}`), IntervalSeconds: 60})
+	require.NoError(t, err)
+	_, err = env.DB.UpsertImportMapping(ctx, db.ImportMappingParams{ProjectID: source.ID, Source: binding.SourceKey, ExternalID: "page-1", ObjectType: "issue", IssueID: &child.ID})
+	require.NoError(t, err)
+	_, err = env.DB.DisableIssueSyncBinding(ctx, source.ID)
+	require.NoError(t, err)
+	root, err = env.DB.IssueByID(ctx, root.ID)
+	require.NoError(t, err)
+	for _, dry := range []bool{true, false} {
+		body := fmt.Sprintf(`{"actor":"tester","to_project_uid":%q,"dry_run":%t}`, target.UID, dry)
+		resp := doPostWithIfMatch(t, env, moveURL(env, source.ID, root.ShortID), body, fmt.Sprintf(`"rev-%d"`, root.Revision))
+		raw := readClose(t, resp)
+		daemontest.AssertAPIError(t, resp.StatusCode, raw, http.StatusConflict, "issue_move_sync_conflict")
+		require.Contains(t, string(raw), source.Name+"#"+child.ShortID)
+		require.Contains(t, string(raw), binding.SourceKey)
+	}
 }
 
 // Contract: a descendant in an archived project refuses the subtree with a

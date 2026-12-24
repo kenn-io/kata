@@ -113,6 +113,14 @@ func parseMetaFilters(raw []string) ([]db.MetaFilter, error) {
 	return out, nil
 }
 
+func validateOptionalOwner(owner *string) error {
+	if owner == nil || *owner == "" {
+		return nil
+	}
+	_, err := parseOwner(*owner)
+	return err
+}
+
 func validateIssueTitle(title string) error {
 	if strings.TrimSpace(title) == "" {
 		return api.NewError(400, "validation",
@@ -184,6 +192,9 @@ func registerIssuesHandlers(humaAPI huma.API, cfg httpd.Config) {
 			return nil, err
 		}
 		if err := validateIssueTitle(in.Body.Title); err != nil {
+			return nil, err
+		}
+		if err := validateOptionalOwner(in.Body.Owner); err != nil {
 			return nil, err
 		}
 		reportLookalikes := in.Body.Lookalikes == "report"
@@ -284,7 +295,7 @@ func registerIssuesHandlers(humaAPI huma.API, cfg httpd.Config) {
 				"cannot link an issue to itself", "", nil)
 		case errors.Is(err, db.ErrLabelInvalid):
 			return nil, api.NewError(400, "validation",
-				"label must match charset [a-z0-9._:-] and length 1..64", "", nil)
+				db.InvalidLabelMessage, "", nil)
 		case errors.Is(err, db.ErrParentAlreadySet):
 			return nil, api.NewError(409, "parent_already_set",
 				"duplicate parent in initial links", "pass at most one parent link", nil)
@@ -609,6 +620,9 @@ func editIssueHandler(cfg httpd.Config) func(context.Context, *api.EditIssueRequ
 				"choose one", nil)
 		}
 		if err := httpd.ValidatePriorityRange(in.Body.SetPriority); err != nil {
+			return nil, err
+		}
+		if err := validateOptionalOwner(in.Body.Owner); err != nil {
 			return nil, err
 		}
 		if in.Body.Title != nil {

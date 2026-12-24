@@ -27,6 +27,7 @@ type lifecycleLinearFetcher struct {
 	states      []linearsync.State
 	items       []linearsync.Issue
 	failure     error
+	scopeErr    error
 	beforeScope func()
 	calls       atomic.Int32
 }
@@ -38,6 +39,9 @@ func (f *lifecycleLinearFetcher) ForRun(_ context.Context, _ linearsync.Config) 
 func (f *lifecycleLinearFetcher) Scope(ctx context.Context, _ linearsync.Config) (linearsync.Scope, error) {
 	if f.beforeScope != nil {
 		f.beforeScope()
+	}
+	if f.scopeErr != nil {
+		return linearsync.Scope{}, f.scopeErr
 	}
 	return f.scope, ctx.Err()
 }
@@ -153,16 +157,25 @@ func TestLinearEnableRejectsBeforeCredentials(t *testing.T) {
 	}
 }
 func TestLinearEnableRemoteFailureAndIdentity(t *testing.T) {
-	for _, kind := range []string{"credentials", "timeout", "project", "states"} {
+	for _, kind := range []string{"credentials", "malformed", "unauthorized", "forbidden", "timeout", "project", "states"} {
 		t.Run(kind, func(t *testing.T) {
 			d := openTestDB(t)
 			p, err := d.db.CreateProject(t.Context(), "example-project")
 			require.NoError(t, err)
 			f := newLifecycleLinearFetcher()
+			cfg := httpd.Config{DB: d.db, LinearSyncFetcher: f}
 			want := 400
 			switch kind {
-			case "credentials":
-				f.failure = errors.New("example-secret")
+			case "credentials", "malformed":
+				token := ""
+				if kind == "malformed" {
+					token = "example-secret\nsecond-line"
+				}
+				cfg.LinearSyncFetcher = linearsync.NewClient(linearsync.ClientConfig{LookupEnv: func(string) (string, bool) { return token, true }})
+			case "unauthorized":
+				f.scopeErr = &issuesync.StatusError{HTTPStatus: 401, Message: "example-secret"}
+			case "forbidden":
+				f.scopeErr = &issuesync.StatusError{HTTPStatus: 403, Message: "example-secret"}
 			case "timeout":
 				f.failure = context.DeadlineExceeded
 				want = 504
@@ -171,10 +184,22 @@ func TestLinearEnableRemoteFailureAndIdentity(t *testing.T) {
 			case "states":
 				f.states[0].Type = "unknown"
 			}
-			server := daemontest.StartTestServer(t, httpd.Config{DB: d.db, LinearSyncFetcher: f})
+			server := daemontest.StartTestServer(t, cfg)
 			resp, raw := daemontest.PostJSON(t, server, issueSyncEndpoint(p.ID, "linear", "enable"), linearEnableBody())
 			require.Equal(t, want, resp.StatusCode, string(raw))
 			require.NotContains(t, string(raw), "example-secret")
+			if kind == "credentials" {
+				require.Contains(t, string(raw), "Linear API key or token is missing; set KATA_LINEAR_TOKEN (or the variable named by [linear_sync].token_env), then stop and start the daemon from an environment that has it (`kata daemon restart` keeps the old one)")
+			}
+			if kind == "malformed" {
+				require.Contains(t, string(raw), "Linear API key or token is malformed; set it to a single-line value, then stop and start the daemon from an environment that has it (`kata daemon restart` keeps the old one)")
+			}
+			if kind == "forbidden" {
+				require.Contains(t, string(raw), "cannot access Linear scope (HTTP 403)")
+			}
+			if kind == "unauthorized" {
+				require.Contains(t, string(raw), "Linear rejected the API key or token (HTTP 401); get a valid one that matches [linear_sync].auth_type, then stop and start the daemon from an environment that has it (`kata daemon restart` keeps the old one)")
+			}
 			_, err = d.db.IssueSyncBindingByProject(t.Context(), p.ID)
 			require.ErrorIs(t, err, db.ErrNotFound)
 		})

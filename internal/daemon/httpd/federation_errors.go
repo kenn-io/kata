@@ -8,6 +8,8 @@ import (
 	"go.kenn.io/kata/internal/db"
 )
 
+const owningHubHint = "Run the same command against the project's owning hub, for example with --daemon <hub-name>."
+
 // FederationReadOnlyError maps a write that a federated replica refuses to its
 // API error, or returns nil for any other error.
 func FederationReadOnlyError(err error) error {
@@ -29,7 +31,7 @@ func FederationReadOnlyError(err error) error {
 		}
 		if errors.Is(err, db.ErrRecurringHubRequired) {
 			return api.NewError(409, "federated_read_only", db.ErrRecurringHubRequired.Error(),
-				"Run the same command against the project's owning hub, for example with --daemon <hub-name>.", nil)
+				owningHubHint, nil)
 		}
 		return api.NewError(409, "federated_read_only", err.Error(), "", nil)
 	}

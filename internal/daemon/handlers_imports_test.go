@@ -807,3 +807,107 @@ func TestImportEndpoint_AcceptsLargeBody(t *testing.T) {
 	require.Equalf(t, http.StatusOK, resp.StatusCode,
 		"large import body rejected (status=%d body=%s)", resp.StatusCode, string(raw))
 }
+
+func claimImportIssue(t *testing.T, env *testenv.Env, pid, id int64) {
+	t.Helper()
+	issue, err := env.DB.IssueByID(t.Context(), id)
+	require.NoError(t, err)
+	acquireClaimGateIssue(t, env, db.Project{ID: pid}, issue, "other")
+}
+
+func postFederatedImport(t *testing.T, env *testenv.Env, pid int64, items ...map[string]any) {
+	t.Helper()
+	envPostJSON(t, env, daemontest.ImportEndpointPath(pid), map[string]any{
+		"actor": "importer", "source": "beads", "items": items,
+	}, &struct{}{})
+}
+
+func TestImportEndpoint_FederatedDeletedIssueAndLinkTarget(t *testing.T) {
+	ctx := t.Context()
+	env := testenv.New(t)
+	pid := daemontest.CreateImportTestProject(t, env, "github.com/wesm/kata", "kata").ID
+	_, err := env.DB.EnableProjectFederation(ctx, pid, "tester")
+	require.NoError(t, err)
+	parent := daemontest.ImportEndpointItem(map[string]any{"external_id": "parent", "title": "Parent"})
+	postFederatedImport(t, env, pid, parent)
+	mapping, err := env.DB.ImportMappingBySource(ctx, pid, "beads", "issue", "parent")
+	require.NoError(t, err)
+	claimImportIssue(t, env, pid, *mapping.IssueID)
+	deleted, _, _, err := env.DB.SoftDeleteIssue(ctx, *mapping.IssueID, "other", "")
+	require.NoError(t, err)
+	parent["title"] = "Edited"
+	parent["updated_at"] = deleted.UpdatedAt.Add(time.Hour).Format(time.RFC3339)
+	stored := func() db.Issue {
+		t.Helper()
+		issue, err := env.DB.IssueByID(ctx, *mapping.IssueID)
+		require.NoError(t, err)
+		return issue
+	}
+	onlyHolderCanImport := func() {
+		t.Helper()
+		before := stored()
+		edit := map[string]any{"actor": "importer", "source": "beads", "items": []map[string]any{parent}}
+		resp, raw := daemontest.EnvDoRaw(t, env, http.MethodPost, daemontest.ImportEndpointPath(pid), edit, nil)
+		daemontest.AssertAPIError(t, resp.StatusCode, raw, http.StatusConflict, "claim_denied")
+		assert.Equal(t, before, stored())
+		edit["actor"] = "other"
+		envPostJSON(t, env, daemontest.ImportEndpointPath(pid), edit, &struct{}{})
+	}
+	onlyHolderCanImport()
+	assert.Equal(t, "Edited", stored().Title)
+	// Corrections that keep the source timestamp.
+	parent["title"] = "Corrected"
+	onlyHolderCanImport()
+	assert.Equal(t, "Corrected", stored().Title)
+	created := stored().CreatedAt.Add(-time.Hour)
+	parent["created_at"] = created.Format(time.RFC3339)
+	onlyHolderCanImport()
+	assert.Equal(t, created.Unix(), stored().CreatedAt.Unix())
+	postFederatedImport(t, env, pid, parent) // unchanged
+	postFederatedImport(t, env, pid, daemontest.ImportEndpointItem(map[string]any{
+		"external_id": "child", "title": "Child",
+		"links": []map[string]any{{"type": "parent", "target_external_id": "parent"}},
+	}))
+}
+
+func TestImportEndpoint_FederatedDeletedSourceRespectsPeerClaim(t *testing.T) {
+	for _, action := range []string{"add", "remove"} {
+		t.Run(action, func(t *testing.T) {
+			ctx := t.Context()
+			env := testenv.New(t)
+			pid := daemontest.CreateImportTestProject(t, env, "github.com/wesm/kata", "kata").ID
+			source := daemontest.ImportEndpointItem(map[string]any{"external_id": "source"})
+			peer := daemontest.ImportEndpointItem(map[string]any{"external_id": "peer"})
+			links := []map[string]any{{"type": "blocks", "target_external_id": "peer"}}
+			if action == "remove" {
+				source["links"] = links
+			}
+			postFederatedImport(t, env, pid, source, peer)
+			from, err := env.DB.ImportMappingBySource(ctx, pid, "beads", "issue", "source")
+			require.NoError(t, err)
+			to, err := env.DB.ImportMappingBySource(ctx, pid, "beads", "issue", "peer")
+			require.NoError(t, err)
+			deleted, _, _, err := env.DB.SoftDeleteIssue(ctx, *from.IssueID, "alice", "")
+			require.NoError(t, err)
+			_, err = env.DB.EnableProjectFederation(ctx, pid, "tester")
+			require.NoError(t, err)
+			claimImportIssue(t, env, pid, *to.IssueID)
+
+			req := map[string]any{"actor": "importer", "source": "beads", "items": []map[string]any{source}}
+			source["updated_at"] = deleted.UpdatedAt.Add(time.Hour).Format(time.RFC3339)
+			if action == "add" {
+				source["links"] = links
+			} else {
+				delete(source, "links")
+			}
+			resp, raw := daemontest.EnvDoRaw(t, env, http.MethodPost, daemontest.ImportEndpointPath(pid), req, nil)
+			daemontest.AssertAPIError(t, resp.StatusCode, raw, http.StatusConflict, "claim_denied")
+			_, err = env.DB.LinkByEndpoints(ctx, *from.IssueID, *to.IssueID, "blocks")
+			if action == "add" {
+				require.ErrorIs(t, err, db.ErrNotFound)
+			} else {
+				require.NoError(t, err)
+			}
+		})
+	}
+}

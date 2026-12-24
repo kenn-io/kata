@@ -9,6 +9,26 @@ All notable changes to kata, grouped by release. Versioned releases start with
 
 ## Unreleased
 
+- Keep creating, commenting on, and completing tasks in the browser while
+  Kata reloads the current list during a sync.
+- Trust "No open blockers remain." in your inbox. When a blocker is added or
+  reopened, `kata inbox`, `kata inbox --watch`, the TUI, the `kata_inbox` MCP
+  tool, and the browser's **Needs attention** list and task editor now hide the
+  notice at once instead of showing it for up to about 30 seconds more. See
+  [Metadata](reference/metadata.md#reserved-keys-vs-opaque-pass-through).
+- See what `kata edit` and `kata reopen` did to an issue. `kata edit --agent`
+  lists only the fields that changed, including a body read from a file or
+  stdin. Setting `--owner` on a timed claim makes it permanent even if the
+  owner is unchanged, and the result now says so. `kata reopen` shows the owner
+  it kept and that the assignment has no expiry. See
+  [Mutations](reference/agent-output.md#mutations).
+- See which issues are blocked in `kata list --agent`: their rows end with
+  `blocked=true`.
+- See why a task that repeats, or once did, can't move to another project, and
+  that creating a new task there is the way to get it into that project. If the
+  task is a subtask, removing its parent link lets the parent move. The
+  TUI and `kata move`, including `--dry-run`, used to suggest unpinning the
+  task, which Kata has no way to do, and the web Move dialog gave no next step.
 - On SQLite, requests with an API token wait less time for busy writers
   when recording the token's last use.
 - Run daemon hooks when an issue moves to another project. `hooks.toml` now
@@ -89,6 +109,16 @@ All notable changes to kata, grouped by release. Versioned releases start with
 
     A numeric name that is no project's ID now works alone.
     See [Projects](reference/cli.md#projects).
+- Handle a repeated issue title without leaving the tool you're in. When
+  `kata_create` is refused over MCP, the error names the existing issues. In the
+  TUI, `Ctrl+f` creates the issue anyway. Create also recognizes a repeated
+  Korean or Japanese title that you paste in decomposed Unicode form, as macOS
+  file names often are.
+
+- `kata digest --actor "Lee, Morgan"` now shows that person's work. Before, the
+  comma split the name in two. Scripts that pass two people as `--actor a,b`
+  must now use `--actor a --actor b`, and scripts that kept a name whole with
+  `--actor '"Lee, Morgan"'` must drop the inner quotes.
 
 ## 0.28.0
 <small>2026-12-23</small>

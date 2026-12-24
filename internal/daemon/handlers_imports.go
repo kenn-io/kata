@@ -142,8 +142,10 @@ func requireFederatedImportClaims(
 	}
 	for _, item := range items {
 		state := states[item.ExternalID]
-		if state.mapped && (state.sourceNewer || state.closesPublished) {
-			if err := requireFederatedIssueClaim(ctx, cfg, projectID, state.issue, actor); err != nil {
+		if state.needsClaim {
+			// A hub reports no lease status for a deleted issue, so rely on the cached claim.
+			refresh := state.issue.DeletedAt == nil
+			if err := requireFederatedIssueClaimWithRefresh(ctx, cfg, state.issue, actor, refresh); err != nil {
 				return err
 			}
 		}
@@ -162,12 +164,12 @@ func requireFederatedImportClaims(
 }
 
 type importClaimItemState struct {
-	item            db.ImportItem
-	issue           db.Issue
-	mapped          bool
-	sourceNewer     bool
-	sourceCurrent   bool
-	closesPublished bool
+	item          db.ImportItem
+	issue         db.Issue
+	mapped        bool
+	sourceNewer   bool
+	sourceCurrent bool
+	needsClaim    bool // the import would edit the issue itself
 }
 
 func importItemFederatedClaimState(
@@ -193,16 +195,16 @@ func importItemFederatedClaimState(
 	if err != nil {
 		return importClaimItemState{}, httpd.InternalAPIError(err)
 	}
-	if issue.DeletedAt != nil {
-		return importClaimItemState{}, api.NewError(404, "issue_not_found", "mapped import issue is deleted", "", nil)
-	}
+	incoming := db.SnapshotImport(params, item)
+	sourceNewer := db.ImportSourceNewer(mapping, issue, item, incoming)
 	return importClaimItemState{
-		item:            item,
-		issue:           issue,
-		mapped:          true,
-		sourceNewer:     db.ImportSourceNewer(mapping, issue, item, db.SnapshotImport(params, item)),
-		sourceCurrent:   db.ImportSourceCurrent(mapping.SourceUpdatedAt, item.UpdatedAt),
-		closesPublished: db.ImportClosesPublished(mapping, issue, item),
+		item:          item,
+		sourceCurrent: db.ImportSourceCurrent(mapping.SourceUpdatedAt, item.UpdatedAt),
+		issue:         issue,
+		mapped:        true,
+		sourceNewer:   sourceNewer,
+		needsClaim: sourceNewer || item.CreatedAt.Before(issue.CreatedAt) ||
+			db.ImportClosesPublished(mapping, issue, item) || db.ImportPresentationTitle(mapping, issue, item, incoming),
 	}, nil
 }
 
@@ -302,9 +304,6 @@ func importLinkClaimTarget(
 	}
 	if err != nil {
 		return db.Issue{}, false, httpd.InternalAPIError(err)
-	}
-	if issue.DeletedAt != nil {
-		return db.Issue{}, false, api.NewError(404, "issue_not_found", fmt.Sprintf("import link target %q is deleted", externalID), "", nil)
 	}
 	return issue, true, nil
 }
