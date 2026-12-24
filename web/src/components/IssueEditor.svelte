@@ -187,6 +187,7 @@
       titleStart: bodyTitleStart,
       revision: posted ? undefined : bodyRevision,
       conflict: bodyConflict,
+      fromWrite: savingBody,
     }
   }
 
@@ -212,10 +213,10 @@
       bodyRevision = issueNow.content_revision
     }
     editingBody = true
-    void tick().then(() => checkBodyConflict(uid))
+    if (draft.fromWrite) void tick().then(() => checkBodyConflict(uid))
   }
 
-  // A failed save may have been a conflict, and a returned draft may be old: compare the refreshed task with
+  // A failed save may have been a conflict: compare the refreshed task with
   // what the edit began from.
   function checkBodyConflict(uid: string): void {
     if (
@@ -287,6 +288,7 @@
     if (nextGeneration === lastDraftFenceGeneration) return
     lastDraftFenceGeneration = nextGeneration
     resetTitleDraft()
+    resetBodyDraft()
     recurrenceDialogs?.closeAll()
   })
 
@@ -326,6 +328,7 @@
       start: posted,
       titleStart: bodyTitleStart,
       conflict: false,
+      fromWrite: false,
     })
   }
 
@@ -1085,10 +1088,6 @@
     font: inherit;
     font-size: var(--font-size-md);
     padding: 6px 8px;
-  }
-  /* Without this the field's upward pull covers the warning above it. */
-  :global(.detail-conflict + .body-edit) {
-    margin-top: 8px;
   }
   .body-edit-actions {
     display: flex;

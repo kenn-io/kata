@@ -175,11 +175,10 @@ up to 20 from each project on this computer. Typing there widens the list to all
 projects (the All open view).
 
 Each task appears on one compact line with its title, project, due date,
-updated time, priority, owner, and labels. With a mouse, the short ID appears on
-hover with a copy button; on a touch screen, open the task to see its ID. Focus a
-row and press `C` to copy it. Select **Due** to sort by deadline, and drag a
-column edge to adjust and save its width. Parent and child issues can be expanded
-inline.
+updated time, priority, owner, and labels. The short ID appears on hover with a
+copy button; focus a row and press `C` to copy it. Select **Due** to sort by
+deadline, and drag a column edge to adjust and save its width. Parent and child
+issues can be expanded inline.
 In Today and Scheduled, select **Date** to sort each group by deadline.
 
 The optional **Blocked by** column is off by default. Turn it on in **Display**

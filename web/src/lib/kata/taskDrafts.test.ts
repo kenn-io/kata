@@ -12,13 +12,13 @@ describe('task draft storage', () => {
     const token = {}
     drafts.comments.park('task', { text: 'reply' }, token)
     new Drafts('kata-task-1', { storage: 'session' }).set(
-      draftKey('daemon', 'login', 'comment', 'task'),
+      draftKey('daemon', 'comment', 'task'),
       raw,
     )
     expect(() => drafts.comments.settle('task', token, true)).not.toThrow()
   })
 
-  it('keeps body drafts and marks comment drafts stale across a reload after renewal', () => {
+  it('clears body drafts and marks comment drafts stale across a reload after renewal', () => {
     const drafts = new TaskDrafts(scope, login)
     drafts.sync('body', 'task', {
       text: 'edit',
@@ -29,7 +29,7 @@ describe('task draft storage', () => {
     drafts.sync('comment', 'task', encodeComment({ text: 'reply', fence: 1 }, 1))
     drafts.renewed()
     const reloaded = new TaskDrafts(scope, login)
-    expect(reloaded.bodies.take('task', take)?.text).toBe('edit')
+    expect(reloaded.bodies.take('task', take)).toBeUndefined()
     expect(reloaded.comments.take('task', take)).toMatchObject({ text: 'reply', fence: -1 })
     drafts.sync('body', 'new-task', {
       text: 'new body',
@@ -82,20 +82,12 @@ describe('task draft storage', () => {
       titleStart: 'title',
       revision: 2,
       conflict: false,
+      fromWrite: false,
     })
     expect(localStorage.length).toBe(0)
     const restored = new TaskDrafts(scope, login).bodies.take('task', take)
-    expect(restored).toMatchObject({ text: 'edit', start: 'old', revision: 2 })
+    expect(restored).toMatchObject({ text: 'edit', start: 'old', revision: 2, fromWrite: true })
     expect(new TaskDrafts(scope, () => 'other').bodies.take('task', take)).toBeUndefined()
-  })
-
-  it('keeps a draft when another owner reads and discards the same task', () => {
-    const first = new TaskDrafts(scope, login)
-    first.sync('body', 'task', { text: 'edit', start: 'old', titleStart: 'title', conflict: false })
-    const other = new TaskDrafts(scope, () => 'other')
-    expect(other.bodies.take('task', take)).toBeUndefined()
-    other.sync('body', 'task', undefined)
-    expect(new TaskDrafts(scope, login).bodies.take('task', take)?.text).toBe('edit')
   })
 
   it('restores comment metadata and preserves the stale flag', () => {

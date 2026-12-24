@@ -2162,6 +2162,12 @@
     pointer-events: none;
   }
 
+  .row-frame:hover .id-hover,
+  .row-frame:focus-within .id-hover {
+    opacity: 1;
+    pointer-events: auto;
+  }
+
   /* The ID covers the row's tail, so it carries the row's own fill. */
   .row-frame:hover .id-hover {
     background: var(--bg-surface-hover);
@@ -2195,7 +2201,8 @@
     cursor: pointer;
   }
 
-  .id-hover:focus-within,
+  .row-frame:hover .graph-action,
+  .row-frame:focus-within .graph-action,
   .graph-action:focus-visible {
     opacity: 1;
     pointer-events: auto;
@@ -2206,20 +2213,6 @@
     background: var(--bg-inset);
     color: var(--accent-blue);
     outline: none;
-  }
-
-  /* On a touch screen, tapping a row triggers :hover and focuses it, so
-     revealing on either would put these controls under the finger, where they
-     take the tap meant to open the task. Without hover they appear only when
-     focused themselves; they stay in the tab order either way. */
-  @media (hover: hover) {
-    .row-frame:hover .id-hover,
-    .row-frame:focus-within .id-hover,
-    .row-frame:hover .graph-action,
-    .row-frame:focus-within .graph-action {
-      opacity: 1;
-      pointer-events: auto;
-    }
   }
 
   .cell-priority {

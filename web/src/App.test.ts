@@ -44,108 +44,6 @@ describe('App', () => {
     vi.restoreAllMocks()
   })
 
-  it('drops an open description draft when a refresh reports another account', async () => {
-    history.replaceState(null, '', '/kata?issue=01J00000000000000000000001')
-    const data = snapshot()
-    let account = 'ada'
-    stubShortLink(shortLinkResolved, daemonRoster(), data)
-    const respond = vi.mocked(fetch).getMockImplementation()!
-    vi.mocked(fetch).mockImplementation((input, init) => {
-      Object.assign(data.capabilities, { account })
-      return respond(input, init)
-    })
-    render(App)
-    await fireEvent.click(await screen.findByRole('button', { name: 'Edit description' }))
-    await fireEvent.input(screen.getByRole('textbox', { name: 'Edit description' }), {
-      target: { value: 'Half typed' },
-    })
-
-    account = 'grace'
-    window.dispatchEvent(new Event('pagehide'))
-    window.dispatchEvent(new Event('focus'))
-
-    await waitFor(() =>
-      expect(screen.queryByRole('textbox', { name: 'Edit description' })).toBeNull(),
-    )
-    expect(screen.getByRole('button', { name: 'Edit description' })).not.toBeNull()
-  })
-
-  it.each([
-    { method: 'login', account: 'grace', kept: undefined },
-    { method: 'login', account: 'ada', kept: 'Half typed' },
-    { method: 'proxy', account: 'grace', kept: undefined },
-    { method: 'proxy', account: 'ada', kept: 'Half typed' },
-  ])(
-    'shows nothing after a $method sign-in until the $account data arrives',
-    async ({ method, account, kept }) => {
-      history.replaceState(null, '', '/kata?issue=01J00000000000000000000001')
-      const data = snapshot()
-      Object.assign(data.capabilities, { account: 'ada' })
-      const roster = daemonRoster()
-      Object.assign(roster.daemons[0]!, { local: true })
-      stubShortLink(shortLinkResolved, roster, data)
-      const respond = vi.mocked(fetch).getMockImplementation()!
-      let expired = false
-      let signedInAgain = false
-      let release!: () => void
-      const held = new Promise<void>((resolve) => (release = resolve))
-      vi.mocked(fetch).mockImplementation(async (input, init) => {
-        const { pathname } = new URL(requestOf(input, init).url)
-        if (pathname === `/api/v1/ui/session/${method}`) {
-          Object.assign(data.capabilities, { account })
-          expired = false
-          signedInAgain = true
-          return Response.json({
-            session: 'new-session',
-            csrf: 'new-csrf',
-            return_path: '/kata?issue=01J00000000000000000000001',
-            writable: true,
-            updates: 'poll',
-            actor_policy: 'identity',
-          })
-        }
-        if (pathname.endsWith('/api/v1/ui/snapshot')) {
-          if (expired)
-            return new Response('', {
-              status: 401,
-              headers: { 'X-Kata-Web-Authentication': method },
-            })
-          if (signedInAgain) await held
-        }
-        return respond(input, init)
-      })
-      render(App)
-      await fireEvent.click(await screen.findByRole('button', { name: 'Edit description' }))
-      await fireEvent.input(screen.getByRole('textbox', { name: 'Edit description' }), {
-        target: { value: 'Half typed' },
-      })
-
-      expired = true
-      window.dispatchEvent(new Event('pagehide'))
-      window.dispatchEvent(new Event('focus'))
-      if (method === 'login') {
-        await fireEvent.input(await screen.findByLabelText('Token'), {
-          target: { value: 'example-token' },
-        })
-        await fireEvent.click(screen.getByRole('button', { name: 'Log in' }))
-        await waitFor(() => expect(screen.queryByRole('form', { name: 'Log in' })).toBeNull())
-      } else {
-        await waitFor(() => expect(signedInAgain).toBe(true))
-      }
-
-      await waitFor(() =>
-        expect(screen.queryByRole('region', { name: 'Kata workspace' })).toBeNull(),
-      )
-      expect(screen.queryByRole('textbox', { name: 'Edit description' })).toBeNull()
-
-      release()
-      expect(await screen.findByRole('region', { name: 'Kata workspace' })).not.toBeNull()
-      expect(
-        screen.queryByRole<HTMLTextAreaElement>('textbox', { name: 'Edit description' })?.value,
-      ).toBe(kept)
-    },
-  )
-
   it('opens a qualified short link with one selected snapshot', async () => {
     history.replaceState(null, '', '/kata?issue=example-project%23abc4')
     let resolution: URL | undefined
@@ -1834,7 +1732,7 @@ describe('App', () => {
       JSON.stringify({ session: 'expired', csrf: 'old' }),
     )
     const drafts = new TaskDrafts(
-      () => ['/kata', 'example-local'],
+      () => ['example-local'],
       () => 'login',
     )
     drafts.sync('comment', 'task', { text: 'old comment', stale: false })
@@ -1868,7 +1766,7 @@ describe('App', () => {
     render(App)
     await waitFor(() => expect(sessionStorage.getItem('kata.web.session.v1')).toContain('renewed'))
     const restored = new TaskDrafts(
-      () => ['/kata', 'example-local'],
+      () => ['example-local'],
       () => 'login',
     )
     expect(restored.comments.take('task', () => false)?.fence).toBe(-1)
