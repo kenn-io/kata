@@ -393,7 +393,7 @@ func (s *Store) importIssue(
 		return err
 	}
 	if statusPlan.Apply && !item.UpdatedAt.After(existing.UpdatedAt) && db.ImportedWorkflowStatusDiffers(existing, item) {
-		updated, event, err := s.updateImportedIssue(ctx, tx, params, statusPlan.WorkflowItem(existing, item), existing, project)
+		updated, event, err := s.updateImportedIssue(ctx, tx, params, db.ImportedStatusOnlyItem(existing, item), existing, project)
 		if err != nil {
 			return nil, nil, err
 		}

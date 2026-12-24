@@ -324,6 +324,8 @@ func checkImportOccurrenceClearsClose(t *testing.T, store db.Storage) error {
 		require.NoError(t, err)
 		return current.State.PendingEventUID
 	}
+	_, _, _, err = store.EditIssue(ctx, db.EditIssueParams{IssueID: *m.IssueID, Body: new("Newer local work"), Actor: "editor"})
+	require.NoError(t, err)
 	_, event, _, err := store.CloseIssue(ctx, *m.IssueID, "done", "worker", "Completed task", nil)
 	require.NoError(t, err)
 	require.Equal(t, event.UID, pending())
@@ -332,6 +334,6 @@ func checkImportOccurrenceClearsClose(t *testing.T, store db.Storage) error {
 	issue, err := store.IssueByID(ctx, *m.IssueID)
 	require.NoError(t, err)
 	require.Equal(t, "open", issue.Status)
-	require.Equal(t, "Due: 2026-03-21", issue.Body)
+	require.Equal(t, "Newer local work", issue.Body)
 	return nil
 }

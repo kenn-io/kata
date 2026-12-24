@@ -1419,7 +1419,7 @@ func TestRepeatCloseBeforeDateVisible(t *testing.T) {
 			}
 			issue := mappedIssue(t, s, b, "task-1")
 			require.Equal(t, "open", issue.Status)
-			require.Contains(t, issue.Body, "2026-03-21")
+			require.Contains(t, issue.Body, "2026-03-20")
 			var pending *string
 			require.NoError(t, s.QueryRowContext(ctx, "SELECT pending_event_uid FROM import_mappings WHERE issue_id=?", issue.ID).Scan(&pending))
 			require.Nil(t, pending)
