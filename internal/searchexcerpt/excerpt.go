@@ -13,63 +13,27 @@ import (
 const agentSearchExcerptLimit = 160
 
 type searchExcerptToken struct {
-	raw, value string
-	runeOffset int
-	runeLength int
+	raw, value       string
+	word, runeOffset int
+	runeLength       int
 }
 
-// Excerpt centers a short passage on the first matching token, falling back to the beginning.
+// Excerpt centers a short passage on the first matching query word, falling back to the beginning.
 func Excerpt(query, body string) string {
 	words := strings.Fields(body)
 	if len(words) == 0 {
 		return ""
 	}
-	queryTokens := tokenizeSearchExcerpt(query)
-	hit := 0
-	matchOffset := 0
-	matchLength := 0
-	found := false
-	for i, word := range words {
-		for _, candidate := range tokenizeSearchExcerpt(word) {
-			for _, queryToken := range queryTokens {
-				if lexical.ContainsUnspaced(queryToken.value) {
-					raw := strings.ToLower(candidate.raw)
-					if at := strings.Index(raw, strings.ToLower(queryToken.raw)); at >= 0 {
-						hit = i
-						matchOffset = candidate.runeOffset + utf8.RuneCountInString(raw[:at])
-						matchLength = queryToken.runeLength
-						found = true
-						break
-					}
-				}
-				if candidate.value == queryToken.value {
-					hit = i
-					matchOffset = candidate.runeOffset
-					matchLength = candidate.runeLength
-					found = true
-					break
-				}
-			}
-			if found {
-				break
-			}
-		}
-		if found {
-			break
-		}
-	}
+	hit, focusStart, matchLength := firstMatch(query, words)
+	found := focusStart >= 0
 	start := 0
 	if found {
 		start = max(0, hit-8)
 	}
 	end := min(len(words), start+24)
 	excerptRunes := []rune(strings.Join(words[start:end], " "))
-	focusStart := -1
-	if found {
-		focusStart = matchOffset
-		for i := start; i < hit; i++ {
-			focusStart += utf8.RuneCountInString(words[i]) + 1
-		}
+	for _, word := range words[:start] {
+		focusStart -= utf8.RuneCountInString(word) + 1
 	}
 	leftTrimmed := start > 0
 	rightTrimmed := end < len(words)
@@ -99,6 +63,61 @@ func Excerpt(query, body string) string {
 		leftTrimmed || windowStart > 0,
 		rightTrimmed || windowEnd < len(excerptRunes),
 	)
+}
+
+func firstMatch(query string, words []string) (int, int, int) {
+	var phrases [][]searchExcerptToken
+	for _, word := range strings.Fields(query) {
+		if tokens := tokenizeSearchExcerpt(word); len(tokens) > 0 {
+			phrases = append(phrases, tokens)
+		}
+	}
+	var tokens []searchExcerptToken
+	offset := 0
+	for i, word := range words {
+		for _, token := range tokenizeSearchExcerpt(word) {
+			token.word = i
+			token.runeOffset += offset
+			tokens = append(tokens, token)
+		}
+		offset += utf8.RuneCountInString(word) + 1
+	}
+	for i, token := range tokens {
+		for _, phrase := range phrases {
+			if start, end, ok := matchPhrase(tokens[i:], phrase); ok {
+				return token.word, start, end - start
+			}
+		}
+	}
+	return 0, -1, 0
+}
+
+func matchPhrase(tokens, phrase []searchExcerptToken) (int, int, bool) {
+	if len(tokens) < len(phrase) {
+		return 0, 0, false
+	}
+	start, end := tokens[0].runeOffset, 0
+	for i, term := range phrase {
+		token := tokens[i]
+		end = token.runeOffset + token.runeLength
+		if token.value == term.value {
+			continue
+		}
+		if !lexical.ContainsUnspaced(term.value) {
+			return 0, 0, false
+		}
+		raw := strings.ToLower(token.raw)
+		at := strings.Index(raw, strings.ToLower(term.raw))
+		if at < 0 {
+			return 0, 0, false
+		}
+		offset := token.runeOffset + utf8.RuneCountInString(raw[:at])
+		if i == 0 {
+			start = offset
+		}
+		end = offset + term.runeLength
+	}
+	return start, end, true
 }
 
 func tokenizeSearchExcerpt(value string) []searchExcerptToken {

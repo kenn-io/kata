@@ -40,3 +40,10 @@ func TestExcerptMixedCaseUnspaced(t *testing.T) {
 	body := strings.Repeat("前", 200) + "配送ABC方式確認"
 	assert.Contains(t, Excerpt("配送abc", body), "配送ABC")
 }
+
+func TestExcerptSkipsPartialPhrase(t *testing.T) {
+	for _, phrase := range []string{"config.timeout", "config timeout"} {
+		body := "config and timeout " + strings.Repeat("filler ", 30) + phrase
+		assert.Contains(t, Excerpt("config.timeout", body), phrase)
+	}
+}
