@@ -13,6 +13,11 @@ All notable changes to kata, grouped by release. Versioned releases start with
   list of strings. `kata brief` and the MCP `kata_brief` tool used to fail; they
   now leave out that list and show a warning naming the key. See
   [Reading lists](reference/metadata.md#reading-lists).
+- Find out when a file or piped text isn't UTF-8 before Kata saves it
+  unreadable. `--body-file` and `--body-stdin` on `kata create`, `kata edit`,
+  `kata comment`, and `kata comment edit` now stop with an error and save
+  nothing. Output redirected with `>` in Windows PowerShell 5.1 is UTF-16, so
+  convert it to UTF-8 first. See [Edit](reference/cli.md#edit).
 - Keep creating, commenting on, and completing tasks in the browser while
   Kata reloads the current list during a sync.
 - Trust "No open blockers remain." in your inbox. When a blocker is added or

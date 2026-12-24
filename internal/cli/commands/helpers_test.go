@@ -72,7 +72,7 @@ func TestResolveBody(t *testing.T) {
 				clitest.WriteStringFile(t, path, "\xff\xfeA\x00")
 				return cli.BodySources{File: path, FileSet: true}, nil
 			},
-			wantErr: "notes.md: not valid UTF-8",
+			wantErr: "notes.md is not valid UTF-8; convert it to UTF-8 and try again",
 			kind:    cli.KindValidation, code: cli.ExitValidation,
 		},
 		{
@@ -80,7 +80,7 @@ func TestResolveBody(t *testing.T) {
 			setup: func(*testing.T) (cli.BodySources, io.Reader) {
 				return cli.BodySources{Stdin: true}, bytes.NewBufferString("caf\xe9")
 			},
-			wantErr: "read stdin: not valid UTF-8",
+			wantErr: "stdin is not valid UTF-8; convert it to UTF-8 and try again",
 			kind:    cli.KindValidation, code: cli.ExitValidation,
 		},
 		{

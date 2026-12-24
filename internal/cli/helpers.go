@@ -119,7 +119,7 @@ func ResolveBody(b BodySources, stdin io.Reader) (string, error) {
 
 func decodeBody(source string, data []byte) (string, error) {
 	if !utf8.Valid(data) {
-		return "", &Error{Message: fmt.Sprintf("read %s: not valid UTF-8", source), Kind: KindValidation, ExitCode: ExitValidation}
+		return "", &Error{Message: fmt.Sprintf("%s is not valid UTF-8; convert it to UTF-8 and try again", source), Kind: KindValidation, ExitCode: ExitValidation}
 	}
 	return strings.TrimRight(string(data), "\n"), nil
 }
