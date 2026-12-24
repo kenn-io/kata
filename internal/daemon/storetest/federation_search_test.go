@@ -7,9 +7,10 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+
 	"go.kenn.io/kata/internal/config"
-	"go.kenn.io/kata/internal/daemon"
 	"go.kenn.io/kata/internal/daemon/daemontest"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/pgstore"
 	"go.kenn.io/kata/internal/testenv"
@@ -31,7 +32,7 @@ func TestDirectSpokeSearchPostgresWithoutPgvector(t *testing.T) {
 	require.NoError(t, err)
 	grant := daemontest.CreateClaimEnrollment(t, hub, project.ID, store.InstanceUID(), "pull")
 	require.NoError(t, config.WriteFederationCredential(replica.UID, config.FederationCredential{HubURL: hub.URL, HubProjectID: project.ID, Token: grant.Token}))
-	server := daemontest.StartTestServer(t, daemon.ServerConfig{DB: store, EmbeddingUnavailableReason: "pgvector unavailable"})
+	server := daemontest.StartTestServer(t, httpd.Config{DB: store, EmbeddingUnavailableReason: "pgvector unavailable"})
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, fmt.Sprintf("%s/api/v1/projects/%d/search?q=concept&mode=semantic", server.URL, replica.ID), nil)
 	require.NoError(t, err)
 	resp, err := server.Client().Do(req)

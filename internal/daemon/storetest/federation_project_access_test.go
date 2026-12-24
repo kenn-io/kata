@@ -12,8 +12,10 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
 	"go.kenn.io/kata/internal/daemon"
 	"go.kenn.io/kata/internal/daemon/daemontest"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/federationsigning"
 	"go.kenn.io/kata/internal/federationsigning/signingpolicy"
@@ -121,9 +123,9 @@ func runFederationPollRevocation(t *testing.T, afterRead bool) {
 			defer func() { require.NoError(t, verifier.Close()) }()
 			time.Sleep(federationsigning.Quarantine)
 
-			server := daemon.NewServer(daemon.ServerConfig{DB: raceStore, FederationSigning: verifier})
+			server := daemon.NewServer(httpd.Config{DB: raceStore, FederationSigning: verifier})
 			defer func() { require.NoError(t, server.Close()) }()
-			ingress, err := server.HandlerFor(daemon.ListenerPolicy{Kind: daemon.ListenerFederation})
+			ingress, err := server.HandlerFor(httpd.ListenerPolicy{Kind: httpd.ListenerFederation})
 			require.NoError(t, err)
 
 			request := httptest.NewRequestWithContext(t.Context(), http.MethodGet,

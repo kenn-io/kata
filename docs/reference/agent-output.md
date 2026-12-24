@@ -151,6 +151,24 @@ Deleted: true
 Undo: kata restore abc4 --agent
 ```
 
+An edit lists the fields it changed under `Changes:`, using `title`, `body`,
+`owner`, `expiry`, `priority`, and `links`. A field set to its current value is
+not listed. `expiry` means the edit kept the owner but made a timed claim
+permanent:
+
+```text
+OK edit abc4 changed=true
+Issue: abc4 "Fix login race"
+Status: open
+Changes: expiry
+Owner: agent-a
+Assignment-Expires-On: never
+```
+
+If the issue still has an owner, a `reopen`, or an edit that changes the owner or
+clears its expiry, prints `Owner:` and `Assignment-Expires-On:`. The second line
+is `never` for a permanent assignment. Removing the owner prints neither line.
+
 Kata emits an `Undo:` line only when the follow-up command is factual and
 mechanically correct. Generic `Next:` guidance is intentionally left out of the
 format.

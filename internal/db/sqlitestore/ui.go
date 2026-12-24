@@ -1530,6 +1530,10 @@ func readUIReferenceIssues(
 		statement += ` AND p.uid = ?`
 		args = append(args, query.ProjectUID)
 	}
+	if query.Status != "" {
+		statement += ` AND i.status = ?`
+		args = append(args, query.Status)
+	}
 	statement, args = appendUIReferenceIssueScopeSQLite(statement, args, query.AllowedIssueIDs)
 	if len(query.IssueUIDs) > 0 {
 		placeholders := strings.TrimSuffix(strings.Repeat("?,", len(query.IssueUIDs)), ",")

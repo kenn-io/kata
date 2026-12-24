@@ -12,9 +12,11 @@ import (
 	"uuid"
 
 	"github.com/stretchr/testify/require"
+
 	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/daemon"
 	"go.kenn.io/kata/internal/daemon/daemontest"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/pgstore"
 	"go.kenn.io/kata/internal/db/pgstore/pgstoretest"
@@ -40,7 +42,7 @@ func (s *attachmentCloseRaceStore) CloseIssueGuarded(ctx context.Context, p db.C
 
 func TestCloseAttachmentChecksCurrentTransactionMetadata(t *testing.T) {
 	var race *attachmentCloseRaceStore
-	env := testenv.New(t, func(cfg *daemon.ServerConfig) { race = &attachmentCloseRaceStore{Storage: cfg.DB}; cfg.DB = race })
+	env := testenv.New(t, func(cfg *httpd.Config) { race = &attachmentCloseRaceStore{Storage: cfg.DB}; cfg.DB = race })
 	checkCloseAttachmentCurrentMetadata(t, env, env.DB, race)
 }
 func TestCloseAttachmentChecksCurrentPostgresTransactionMetadata(t *testing.T) {
@@ -53,7 +55,7 @@ func TestCloseAttachmentChecksCurrentPostgresTransactionMetadata(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = store.Close() })
 	race := &attachmentCloseRaceStore{Storage: store}
-	d := daemon.NewServer(daemon.ServerConfig{DB: race, StartedAt: time.Now().UTC(), Broadcaster: daemon.NewEventBroadcaster()})
+	d := daemon.NewServer(httpd.Config{DB: race, StartedAt: time.Now().UTC(), Broadcaster: httpd.NewEventBroadcaster()})
 	t.Cleanup(func() { _ = d.Close() })
 	server := httptest.NewServer(d.Handler())
 	t.Cleanup(server.Close)

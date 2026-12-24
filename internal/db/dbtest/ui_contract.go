@@ -480,6 +480,15 @@ func RunUISnapshotCollectionContract(t *testing.T, open func(*testing.T) db.Stor
 	require.NoError(t, err)
 	require.True(t, changed)
 
+	for status, want := range map[string]string{"open": parent.UID, "closed": closedLinked.UID} {
+		references, err := uiStore.ReadUIReferences(ctx, db.UIReferencesQuery{
+			AllowedIssueIDs: []int64{parent.ID, closedLinked.ID}, Status: status, Limit: 1,
+		})
+		require.NoError(t, err)
+		require.Len(t, references.Issues, 1)
+		require.Equal(t, want, references.Issues[0].UID)
+	}
+
 	graph, err := uiStore.ReadUISnapshot(ctx, db.UISnapshotQuery{
 		View: "all-open", SelectedIssueUID: parent.UID, IncludeGraph: true,
 	})

@@ -782,7 +782,7 @@ missing one. For the reported endpoints and token-file paths, see
 
 ## Issue lifecycle
 
-Create:
+### Create
 
 ```sh
 kata create <title> \
@@ -922,7 +922,7 @@ retrying a request with a value that is now invalid, such as
 original issue before trying again. Changing or removing the value changes
 the request and can cause `idempotency_mismatch`.
 
-List and inspect:
+### List and inspect
 
 ```sh
 kata list [--status open|closed|all] [--sort oldest|created] [--limit N]
@@ -1156,14 +1156,16 @@ On PostgreSQL, a part of a path or dotted name may not be found after 256 occurr
 
 On PostgreSQL, only words in the first 100,000 characters of a close message are guaranteed to match.
 
-Lexical search finds Chinese, Japanese, and Korean words inside unspaced text:
-`kata search 登录` finds `修复登录页面崩溃问题`. These limits apply:
+Lexical search finds Chinese, Japanese, Korean, Thai, Lao, Khmer, and Burmese
+words, and words with full-width digits, inside unspaced text: `kata search 登录`
+finds `修复登录页面崩溃问题`. These limits apply:
 
 - An English word joined to such text isn't found on its own. `API超时` and
   `超时` find `修复API超时`, but `API` doesn't.
 - In a query word that contains such text, commas, semicolons, and Chinese or
   Japanese sentence punctuation separate words. `注册，api` searches for `注册`
-  and the whole word `api`. The comma in `1,000元` doesn't separate it.
+  and the whole word `api`. Khmer (`។`, `៕`) and Burmese (`၊`, `။`) punctuation
+  also separates words. The comma in `1,000元` doesn't separate it.
 - Quotes, brackets, and closing punctuation around a query word are ignored.
   Other punctuation must match as typed within unspaced text: `C#中` finds
   `学习C#中文`. Between separate words it is ignored, so
@@ -1250,7 +1252,7 @@ requires API 0.21.0 or newer. Against an older daemon, the command fails before
 running the query with `daemon_api_too_old` and an upgrade message. See
 [HTTP API compatibility](http-api.md#detecting-the-api-version).
 
-Edit:
+### Edit
 
 ```sh
 kata edit <issue-ref> \
@@ -1275,6 +1277,9 @@ most one. An empty file or stdin is rejected; pass `--body ""` to clear the body
 
 Use `--expected-content-revision N` with the `content_revision` from `kata show --json`, or the `Content-Revision:` line from `kata show --agent` (omitted when an older daemon sends none), to prevent overwriting a newer title or body. Zero is valid. A stale revision rejects the entire edit; omitting the flag leaves the edit unconditional. This guard requires daemon API 0.53.0 or newer. A stale revision returns `revision_conflict` (exit 6); re-read and compare before retrying, since a previous attempt may have succeeded even if its response was lost.
 
+`--owner` makes a timed claim permanent, even if the owner is unchanged. To
+restore the time limit, claim the issue again with `--ttl`.
+
 Link flags (`--parent`, `--blocks`, `--blocked-by`, `--related`, and their
 `--remove-*` counterparts) accept a same-project `short_id`, a
 `project#short_id`, or a full ULID. Cross-project peers appear as
@@ -1285,7 +1290,7 @@ ULID. Adding a link to an archived project fails with a hint to unarchive the
 project first. The `--remove-*` flags work against archived or soft-deleted
 peers.
 
-Move between projects:
+### Move between projects
 
 ```sh
 kata move <issue-ref> <project> [--single] [--dry-run] [--comment TEXT]
@@ -1673,8 +1678,10 @@ claiming again with `--ttl`, without `--if-unowned`. A new claim leaves the
 attention state and message unchanged.
 
 To make an existing temporary assignment permanent, run
-`kata assign <ref> <owner>`. Closing an issue also removes the expiry while
-keeping its owner, and reopening does not restart the timer.
+`kata assign <ref> <owner>`. `kata edit <ref> --owner <owner>` does the same.
+Closing an issue also removes the expiry while keeping its owner, and reopening
+does not restart the timer. The `reopen` result shows the owner and that the
+assignment has no expiry.
 
 On a push-enabled federated spoke, timed claims use the enrollment's bound actor
 as the owner. People sharing that enrollment share one claim identity, and their

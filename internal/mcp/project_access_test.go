@@ -7,14 +7,15 @@ import (
 	"path/filepath"
 	"testing"
 
-	"go.kenn.io/kata/internal/db/pgstore/pgstoretest"
-
 	sdkmcp "github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/stretchr/testify/require"
+
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/daemon"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/pgstore"
+	"go.kenn.io/kata/internal/db/pgstore/pgstoretest"
 	"go.kenn.io/kata/internal/db/sqlitestore"
 	kataclient "go.kenn.io/kata/pkg/client"
 )
@@ -51,7 +52,7 @@ func TestProjectAccessMCPScopeRefresh(t *testing.T) {
 			require.NoError(t, err)
 			_, _, err = store.CreateAPIToken(t.Context(), db.CreateAPITokenParams{PlaintextToken: "member-test-token", Actor: "member", AdminActor: "admin"})
 			require.NoError(t, err)
-			server := daemon.NewServer(daemon.ServerConfig{DB: store, Auth: config.AuthConfig{RequireTokenIdentity: true}})
+			server := daemon.NewServer(httpd.Config{DB: store, Auth: config.AuthConfig{RequireTokenIdentity: true}})
 			t.Cleanup(func() { require.NoError(t, server.Close()) })
 			httpServer := httptest.NewServer(server.Handler())
 			t.Cleanup(httpServer.Close)

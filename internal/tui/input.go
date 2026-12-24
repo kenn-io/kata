@@ -196,13 +196,24 @@ type inputField struct {
 	radio    radioField      // populated when kind == fieldRadio
 	required bool
 	locked   bool
+	// Bubbles expands tabs and breaks on CR and LF separately, so a body is
+	// edited with tabMark for tabs and bare LF, and value restores both.
+	tabMark string
+	crlf    bool
 }
 
 // value returns the current text from whichever bubbles model backs f.
 func (f *inputField) value() string {
 	switch f.kind {
 	case fieldMultiLine:
-		return f.area.Value()
+		s := f.area.Value()
+		if f.tabMark != "" {
+			s = strings.ReplaceAll(s, f.tabMark, "\t")
+		}
+		if f.crlf {
+			s = strings.ReplaceAll(s, "\n", "\r\n")
+		}
+		return s
 	case fieldRadio:
 		return f.radio.value()
 	}
@@ -268,12 +279,48 @@ func (s *inputState) activeFieldIs(id fieldID) bool {
 func (f *inputField) setValue(s string) {
 	switch f.kind {
 	case fieldMultiLine:
-		f.area.SetValue(s)
+		f.area.Reset()
+		f.crlf, f.tabMark = false, ""
+		if f.id == fieldBody {
+			// Show tabs with a symbol the body doesn't already use.
+			for _, mark := range []string{"⇥", "↹", "␉"} {
+				if !strings.Contains(s, mark) {
+					f.tabMark = mark
+					break
+				}
+			}
+		}
+		f.area.SetValue(f.encode(s))
 	case fieldRadio:
 		f.radio.set(s)
 	default:
 		f.input.SetValue(s)
 	}
+}
+
+// encode converts body text to the form the textarea holds. A body with no
+// line breaks yet takes the line endings of the text added to it.
+func (f *inputField) encode(s string) string {
+	if f.id != fieldBody {
+		return s
+	}
+	if strings.Contains(s, "\r\n") && !strings.Contains(f.area.Value(), "\n") {
+		f.crlf = true
+	}
+	s = strings.ReplaceAll(s, "\r\n", "\n")
+	if f.tabMark != "" {
+		s = strings.ReplaceAll(s, "\t", f.tabMark)
+	}
+	return s
+}
+
+// encodePaste applies encode to a paste before the textarea normalizes it.
+func (f *inputField) encodePaste(msg tea.Msg) tea.Msg {
+	if paste, ok := msg.(tea.PasteMsg); ok {
+		paste.Content = f.encode(paste.Content)
+		return paste
+	}
+	return msg
 }
 
 // focus / blur delegate to the bubbles model so cursor visibility +
@@ -767,7 +814,7 @@ func (s inputState) delegateToField(msg tea.Msg) (inputState, inputAction) {
 	switch f.kind {
 	case fieldMultiLine:
 		var cmd tea.Cmd
-		f.area, cmd = f.area.Update(msg)
+		f.area, cmd = f.area.Update(f.encodePaste(msg))
 		_ = cmd
 	case fieldRadio:
 		// no bubbles model to delegate to.
@@ -928,11 +975,12 @@ func newCloseForm(target formTarget, attachments []closeAttachment) inputState {
 // modal panel instead of horizontal-scrolling.
 func newFormTextarea(id fieldID, current string) inputField {
 	ta := textarea.New()
-	ta.SetValue(current)
 	ta.Focus()
 	ta.ShowLineNumbers = false
 	ta.Prompt = ""
-	return inputField{id: id, kind: fieldMultiLine, area: ta}
+	f := inputField{id: id, kind: fieldMultiLine, area: ta}
+	f.setValue(current)
+	return f
 }
 
 // filterFormStatusChoices is the canonical Status-axis choice list for
@@ -1054,10 +1102,9 @@ func newNewIssueFormWithParent(parentShortID string) inputState {
 func newNewIssueFormBase(title string) inputState {
 	ti := textinput.New()
 	ti.Prompt = ""
-	body := textarea.New()
-	body.ShowLineNumbers = false
-	body.Prompt = ""
-	body.Blur()
+	body := newFormTextarea(fieldBody, "")
+	body.label = "Body"
+	body.blur()
 	labels := textinput.New()
 	labels.Prompt = ""
 	labels.Blur()
@@ -1073,7 +1120,7 @@ func newNewIssueFormBase(title string) inputState {
 		title: title,
 		fields: []inputField{
 			{id: fieldTitle, kind: fieldSingleLine, input: ti, label: "Title", required: true},
-			{id: fieldBody, kind: fieldMultiLine, area: body, label: "Body"},
+			body,
 			{id: fieldLabels, kind: fieldSingleLine, input: labels, label: "Labels"},
 			{id: fieldOwner, kind: fieldSingleLine, input: owner, label: "Owner"},
 			{id: fieldParent, kind: fieldSingleLine, input: parent, label: "Parent"},
