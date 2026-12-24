@@ -7,6 +7,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/dbtest/syncfixture"
 	"go.kenn.io/kata/internal/db/sqlitestore"
 	"go.kenn.io/kata/internal/issuesync"
 )
@@ -112,7 +113,7 @@ func TestRunnerHistoryResumesFromLastCursor(t *testing.T) {
 	store, binding, f := newRunnerFixture(t, "one-way")
 	_, err := f.runner(store).RunOnce(ctx, binding.ID)
 	require.NoError(t, err)
-	binding, err = store.IssueSyncBindingByProject(ctx, binding.ProjectID)
+	binding, err = syncfixture.SingleIssueSyncBinding(ctx, store, binding.ProjectID)
 	require.NoError(t, err)
 	require.NotNil(t, binding.LastCursorAt)
 	f.completeInTodoist()
@@ -161,7 +162,7 @@ func TestRunnerEmptyHistoryReplyKeepsSyncPoint(t *testing.T) {
 	store, binding, f := newRunnerFixture(t, "one-way")
 	_, err := f.runner(store).RunOnce(ctx, binding.ID)
 	require.NoError(t, err)
-	binding, err = store.IssueSyncBindingByProject(ctx, binding.ProjectID)
+	binding, err = syncfixture.SingleIssueSyncBinding(ctx, store, binding.ProjectID)
 	require.NoError(t, err)
 	require.NotNil(t, binding.LastCursorAt)
 	saved := *binding.LastCursorAt
@@ -171,7 +172,7 @@ func TestRunnerEmptyHistoryReplyKeepsSyncPoint(t *testing.T) {
 	f.mu.Unlock()
 	_, err = f.runner(store).RunOnce(ctx, binding.ID)
 	require.Error(t, err)
-	binding, err = store.IssueSyncBindingByProject(ctx, binding.ProjectID)
+	binding, err = syncfixture.SingleIssueSyncBinding(ctx, store, binding.ProjectID)
 	require.NoError(t, err)
 	require.True(t, binding.LastCursorAt.Equal(saved))
 }
