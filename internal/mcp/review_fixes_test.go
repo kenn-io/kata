@@ -16,6 +16,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/kata/internal/daemon"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/sqlitestore"
 	"go.kenn.io/kata/internal/storageadmin"
@@ -1082,7 +1083,7 @@ func TestEditRelationshipTargetSurvivesScopedProjectNameReuse(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	daemonServer := daemon.NewServer(daemon.ServerConfig{DB: store, StartedAt: time.Now().UTC()})
+	daemonServer := daemon.NewServer(httpd.Config{DB: store, StartedAt: time.Now().UTC()})
 	t.Cleanup(func() { require.NoError(t, daemonServer.Close()) })
 	var namesReused atomic.Bool
 	daemonHandler := daemonServer.Handler()

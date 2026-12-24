@@ -18,9 +18,51 @@ func checkIssueStatusMove(t *testing.T, store db.Storage) error {
 		QueryRowContext(context.Context, string, ...any) *sql.Row
 		ExecContext(context.Context, string, ...any) (sql.Result, error)
 	})
+	t.Run("hub refuses pushed move", func(t *testing.T) {
+		source, target, issue, event := federatedRehomeFixture(t, store, "synced")
+		binding, err := store.UpsertIssueSyncBinding(ctx, db.UpsertIssueSyncBindingParams{ProjectID: source.ID, Provider: "notion", SourceKey: "notion:hub", RemoteID: "hub", DisplayName: "Hub tasks", Config: jsontext.Value(`{"status_sync":"two-way"}`), IntervalSeconds: 60})
+		require.NoError(t, err)
+		mapping, err := store.UpsertImportMapping(ctx, db.ImportMappingParams{ProjectID: source.ID, Source: binding.SourceKey, ExternalID: "page-1", ObjectType: "issue", IssueID: &issue.ID})
+		require.NoError(t, err)
+		closed, _, _, err := store.CloseIssueWithEvents(ctx, issue.ID, "done", "worker", "Completed task", nil)
+		require.NoError(t, err)
+		readPending := func() string {
+			var pending string
+			require.NoError(t, sqlStore.QueryRowContext(ctx, `SELECT pending_event_uid FROM import_mappings WHERE id=$1 AND project_id=$2 AND issue_id=$3`, mapping.ID, source.ID, issue.ID).Scan(&pending))
+			return pending
+		}
+		pending := readPending()
+		require.NotEmpty(t, pending)
+		_, err = store.IngestFederationEvents(ctx, db.FederationIngestParams{ProjectID: target.ID, SpokeInstanceUID: event.OriginInstanceUID, BoundActor: "worker", EventFeatures: db.SupportedEventFeatures, Events: []db.FederationIngestEvent{{SourceEventID: 1, Event: event}}})
+		require.ErrorIs(t, err, db.ErrFederationIngestValidation)
+		require.ErrorAs(t, err, new(*db.IssueMoveSyncError))
+		retained, err := store.IssueByID(ctx, issue.ID)
+		require.NoError(t, err)
+		require.Equal(t, closed, retained)
+		require.Equal(t, pending, readPending())
+	})
+	t.Run("spoke with disabled sync accepts hub move", func(t *testing.T) {
+		source, target, issue, event := federatedRehomeFixture(t, store, "disabled-sync")
+		binding, err := store.UpsertIssueSyncBinding(ctx, db.UpsertIssueSyncBindingParams{ProjectID: source.ID, Provider: "notion", SourceKey: "notion:old", RemoteID: "old", DisplayName: "Old tasks", Config: jsontext.Value(`{}`), IntervalSeconds: 60})
+		require.NoError(t, err)
+		_, err = store.UpsertImportMapping(ctx, db.ImportMappingParams{ProjectID: source.ID, Source: binding.SourceKey, ExternalID: "old-page", ObjectType: "issue", IssueID: &issue.ID})
+		require.NoError(t, err)
+		_, err = store.DisableIssueSyncBindingByID(ctx, binding.ID)
+		require.NoError(t, err)
+		prepareRehomePull(t, store, source, target, "pull")
+		replayFederatedRehome(t, store, target, event, "pull")
+		moved, err := store.IssueByID(ctx, issue.ID)
+		require.NoError(t, err)
+		require.Equal(t, target.ID, moved.ProjectID)
+	})
+
 	fixture, err := createIssueFixture(ctx, store, "example-source-project", "Mapped task", "worker", nil)
 	require.NoError(t, err)
 	target, err := store.CreateProject(ctx, "example-target-project")
+	require.NoError(t, err)
+	// A binding that does not track the issue neither hides the one that does
+	// nor blocks the move once that one is gone.
+	_, err = store.UpsertIssueSyncBinding(ctx, db.UpsertIssueSyncBindingParams{ProjectID: fixture.Project.ID, Provider: "github", SourceKey: "github:example-source", RemoteID: "example-source", DisplayName: "Example repository", Config: jsontext.Value(`{}`), IntervalSeconds: 60})
 	require.NoError(t, err)
 	binding, err := store.UpsertIssueSyncBinding(ctx, db.UpsertIssueSyncBindingParams{ProjectID: fixture.Project.ID, Provider: "notion", SourceKey: "notion:example-source", RemoteID: "example-source", DisplayName: "Example tasks", Config: jsontext.Value(`{"status_sync":"two-way"}`), IntervalSeconds: 60})
 	require.NoError(t, err)
@@ -32,7 +74,14 @@ func checkIssueStatusMove(t *testing.T, store db.Storage) error {
 	require.NoError(t, err)
 	require.True(t, changed)
 
-	_, err = store.MoveIssueProject(ctx, db.MoveIssueProjectIn{IssueID: fixture.Issue.ID, FromProjectID: fixture.Project.ID, ToProjectID: target.ID, IfMatchRev: closed.Revision, Actor: "mover"})
+	move := db.MoveIssueProjectIn{IssueID: fixture.Issue.ID, FromProjectID: fixture.Project.ID, ToProjectID: target.ID, IfMatchRev: closed.Revision, Actor: "mover"}
+	_, err = store.MoveIssueProject(ctx, move)
+	require.EqualError(t, err, "cannot move issue: it is synced with Example tasks (notion:example-source) through its current project; after a move, that sync would lose track of it and could import a second copy")
+
+	// Without a binding, the mapping can move but its sync state must stay behind.
+	_, err = sqlStore.ExecContext(ctx, `DELETE FROM issue_sync_bindings WHERE id=$1`, binding.ID)
+	require.NoError(t, err)
+	_, err = store.MoveIssueProject(ctx, move)
 	require.NoError(t, err)
 
 	var raw, observedAt, pending, locator *string

@@ -704,7 +704,7 @@ func importIssueSyncBinding(ctx context.Context, tx *sql.Tx, b *db.IssueSyncBind
 		b.ID, b.ProjectID, b.Provider, b.SourceKey, b.RemoteID, b.DisplayName,
 		string(config), enabled, b.IntervalSeconds, b.LastCursorAt, b.CreatedAt,
 		b.UpdatedAt)
-	return wrapImportErr(db.ImportKindIssueSyncBinding, err)
+	return wrapImportErr(db.ImportKindIssueSyncBinding, issueSyncBindingInsertError(err, b.SourceKey))
 }
 
 func importIssueSyncStatus(ctx context.Context, tx *sql.Tx, s *db.IssueSyncStatusExport, preserveClaim bool) error {
@@ -914,10 +914,10 @@ func importMapping(ctx context.Context, tx *sql.Tx, m *db.ImportMappingExport, s
 		raw, at, pending, locator = normalized.ObservedStatus, normalized.ObservedStatusAt, normalized.PendingEventUID, normalized.RemoteLocator
 	}
 	_, err = tx.ExecContext(ctx,
-		`INSERT INTO import_mappings(id, source, external_id, object_type, project_id, issue_id, comment_id, link_id, label, source_updated_at, imported_at, observed_status,observed_status_at,pending_event_uid,remote_locator)
-		 VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		`INSERT INTO import_mappings(id, source, external_id, object_type, project_id, issue_id, comment_id, link_id, label, source_updated_at, imported_at, observed_status,observed_status_at,pending_event_uid,remote_locator,source_snapshot)
+		 VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		m.ID, m.Source, m.ExternalID, m.ObjectType, m.ProjectID, m.IssueID, m.CommentID,
-		m.LinkID, m.Label, m.SourceUpdatedAt, m.ImportedAt, raw, at, pending, locator)
+		m.LinkID, m.Label, m.SourceUpdatedAt, m.ImportedAt, raw, at, pending, locator, m.SourceSnapshot)
 	return linkSkipNone, wrapImportErr(db.ImportKindImportMapping, err)
 }
 

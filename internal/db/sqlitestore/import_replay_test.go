@@ -13,6 +13,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/dbtest"
+	"go.kenn.io/kata/internal/db/dbtest/syncfixture"
 	"go.kenn.io/kata/internal/db/sqlitestore"
 )
 
@@ -59,7 +60,7 @@ func TestImportReplayInsertsGitHubSyncState(t *testing.T) {
 	}
 	require.NoError(t, target.ImportReplay(ctx, recs, db.ImportOptions{}))
 
-	binding, err := target.IssueSyncBindingByProject(ctx, 1)
+	binding, err := syncfixture.SingleIssueSyncBinding(ctx, target, 1)
 	require.NoError(t, err)
 	assert.Equal(t, int64(7), binding.ID)
 	assert.Equal(t, "github", binding.Provider)
@@ -71,7 +72,7 @@ func TestImportReplayInsertsGitHubSyncState(t *testing.T) {
 	require.NotNil(t, binding.LastCursorAt)
 	assert.Equal(t, "2026-06-01T10:00:00.000Z", binding.LastCursorAt.UTC().Format("2006-01-02T15:04:05.000Z"))
 
-	status, err := target.IssueSyncStatusByProject(ctx, 1)
+	status, err := syncfixture.SingleIssueSyncStatus(ctx, target, 1)
 	require.NoError(t, err)
 	assert.Equal(t, int64(7), status.BindingID)
 	assert.Equal(t, "rate limited", status.LastError)
@@ -112,7 +113,7 @@ func TestImportReplayCanPreserveIssueSyncBindingEnabledForTrustedCutover(t *test
 	}
 	require.NoError(t, target.ImportReplay(ctx, recs, db.ImportOptions{PreserveIssueSyncBindingEnabled: true}))
 
-	binding, err := target.IssueSyncBindingByProject(ctx, 1)
+	binding, err := syncfixture.SingleIssueSyncBinding(ctx, target, 1)
 	require.NoError(t, err)
 	assert.True(t, binding.Enabled)
 }

@@ -500,6 +500,29 @@ func (b BindExternalRootRequestBody) Validate() error {
 	return runtime.ConvertValidatorError(typesValidator.Struct(b))
 }
 
+type BlockingCycle struct {
+	// Path The first issue blocks the second via the added link. Each issue blocks the next, and the last blocks the first.
+	Path []IssueRef `json:"path" validate:"required"`
+}
+
+func (b BlockingCycle) Validate() error {
+	var errors runtime.ValidationErrors
+	if err := typesValidator.Var(b.Path, "required"); err != nil {
+		errors = errors.Append("Path", err)
+	}
+	for i, item := range b.Path {
+		if v, ok := any(item).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append(fmt.Sprintf("Path[%d]", i), err)
+			}
+		}
+	}
+	if len(errors) == 0 {
+		return nil
+	}
+	return errors
+}
+
 type CaptureTelemetryEventRequestBody struct {
 	Event      string         `json:"event" validate:"required,min=1"`
 	Properties map[string]any `json:"properties,omitempty"`
@@ -3370,15 +3393,24 @@ func (e EditIssueRequestBody) Validate() error {
 }
 
 type EditIssueResponseBody struct {
-	Changed bool         `json:"changed"`
-	Changes *LinkChanges `json:"changes,omitempty"`
-	Event   Event        `json:"event"`
-	Events  []Event      `json:"events,omitempty"`
-	Issue   Issue        `json:"issue"`
+	// BlockingCycles Distinct cycles of open issues visible after commit, with at most one path per added blocking link.
+	BlockingCycles []BlockingCycle `json:"blocking_cycles,omitempty"`
+	Changed        bool            `json:"changed"`
+	Changes        *LinkChanges    `json:"changes,omitempty"`
+	Event          Event           `json:"event"`
+	Events         []Event         `json:"events,omitempty"`
+	Issue          Issue           `json:"issue"`
 }
 
 func (e EditIssueResponseBody) Validate() error {
 	var errors runtime.ValidationErrors
+	for i, item := range e.BlockingCycles {
+		if v, ok := any(item).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append(fmt.Sprintf("BlockingCycles[%d]", i), err)
+			}
+		}
+	}
 	if e.Changes != nil {
 		if v, ok := any(e.Changes).(runtime.Validator); ok {
 			if err := v.Validate(); err != nil {
@@ -10387,15 +10419,21 @@ type UILink struct {
 	FromQualifiedID string    `json:"from_qualified_id" validate:"required"`
 
 	// FromStatus Current status of the from_issue_uid issue.
-	FromStatus    string `json:"from_status" validate:"required"`
-	ID            int64  `json:"id"`
-	ToIssueID     int64  `json:"to_issue_id"`
-	ToIssueUID    string `json:"to_issue_uid" validate:"required"`
-	ToQualifiedID string `json:"to_qualified_id" validate:"required"`
+	FromStatus string `json:"from_status" validate:"required"`
+
+	// FromTitle Current title of the from_issue_uid issue. Present only in selected.links.
+	FromTitle     *string `json:"from_title,omitempty"`
+	ID            int64   `json:"id"`
+	ToIssueID     int64   `json:"to_issue_id"`
+	ToIssueUID    string  `json:"to_issue_uid" validate:"required"`
+	ToQualifiedID string  `json:"to_qualified_id" validate:"required"`
 
 	// ToStatus Current status of the to_issue_uid issue.
 	ToStatus string `json:"to_status" validate:"required"`
-	Type     string `json:"type" validate:"required"`
+
+	// ToTitle Current title of the to_issue_uid issue. Present only in selected.links.
+	ToTitle *string `json:"to_title,omitempty"`
+	Type    string  `json:"type" validate:"required"`
 }
 
 func (u UILink) Validate() error {

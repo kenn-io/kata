@@ -1,14 +1,14 @@
 ---
 title: Semantic search
 description: Configure hybrid semantic search and understand embeddings, ranking, fallbacks, and operations.
-last_edited: 2026-12-16
+last_edited: 2026-12-22
 ---
 
 # Semantic search
 
 By default, `kata search` is lexical and matches the words you type against
-issue titles, bodies, and comments. Word matching misses issues that describe
-the same problem in different terms, which matters most when an agent searches
+issue titles, bodies, comments, and close messages. Word matching misses
+issues that describe the same problem in different terms, which matters most when an agent searches
 before creating a duplicate. Semantic search adds a vector (embedding) leg so
 a query like "auth redirect duplicates" can find an issue titled "Login
 callback double-submits on Safari" even though they share no keywords.
@@ -60,6 +60,13 @@ If **Settings** shows no **Restart Kata…** button, run `kata daemon restart` o
 host or restart it through its service manager. Reopen `kata ui` to watch
 indexing progress and any retry errors.
 
+To return to word matching, open **Settings › Search by meaning** and choose
+**Turn off**, then restart Kata when prompted. **Turn off** writes `off = true`
+under `[search.embeddings]` while keeping your saved provider settings so
+turning search by meaning back on skips re-downloading built-in files; on a
+direct federation spoke, it stops hub-forwarded search by meaning too. Older
+Kata releases reject the `off` key.
+
 If you use PostgreSQL, prepare pgvector and Kata's semantic-search tables first
 by following the [PostgreSQL setup guide](../operations/postgres.md), then
 choose **Turn on** again.
@@ -107,6 +114,11 @@ Run the command again to switch a configured Ollama home to the built-in
 server. It asks before starting the server, even when the shared files are
 already installed. If no Ollama is running and the shared files are installed,
 a fresh home enables the built-in server without a prompt.
+
+On a SQLite home where search by meaning is already enabled, pass `--server`,
+`--model`, and `--dimension` matching a recorded shared server to comment out
+Kata's own provider settings and follow that shared choice instead. See the
+[CLI reference](../reference/cli.md#daemon-and-diagnostics) for details.
 
 The built-in default uses Granite with 384 dimensions. A saved stock Nomic
 configuration moves to Granite in the background. Automatic search returns
@@ -359,8 +371,8 @@ skips those records and the reconciler rebuilds the vectors.
 ## Scope and limits
 
 - **Title and body only.** Kata embeds only issue titles and bodies today.
-  Comments remain searchable lexically, and a paraphrase that lives only in a
-  comment does not vector-match.
+  Comments and close messages contribute only to lexical matches, including
+  the lexical part of hybrid search.
 - **PostgreSQL requirements.** PostgreSQL semantic search requires pgvector 0.7
   or later, while core task and lexical-search storage do not. Its first
   implementation uses bounded exact cosine scans, and SQLite uses sqlite-vec

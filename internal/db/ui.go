@@ -149,6 +149,10 @@ type UILink struct {
 	FromStatus      string `json:"from_status" doc:"Current status of the from_issue_uid issue."`
 	ToQualifiedID   string `json:"to_qualified_id"`
 	ToStatus        string `json:"to_status" doc:"Current status of the to_issue_uid issue."`
+	// Only the selected issue's links carry titles, so a large collection's
+	// links stay small.
+	FromTitle string `json:"from_title,omitempty" doc:"Current title of the from_issue_uid issue. Present only in selected.links."`
+	ToTitle   string `json:"to_title,omitempty" doc:"Current title of the to_issue_uid issue. Present only in selected.links."`
 }
 
 // UIGraphEdge carries a canonical directed edge when one endpoint is not
@@ -198,6 +202,7 @@ type UISnapshotData struct {
 // UIReferencesQuery bounds and filters browser reference choices.
 type UIReferencesQuery struct {
 	Query      string
+	Status     string
 	ProjectUID string
 	IssueUIDs  []string
 	Limit      int
@@ -242,6 +247,23 @@ func RecordExposedUILinks(ctx context.Context, links []UILink) {
 	for _, link := range links {
 		RecordExposedIssue(ctx, link.FromIssueID)
 		RecordExposedIssue(ctx, link.ToIssueID)
+	}
+}
+
+// UILinkEndpointIDs returns the issue IDs at both ends of links.
+func UILinkEndpointIDs(links []UILink) []int64 {
+	ids := make([]int64, 0, 2*len(links))
+	for _, link := range links {
+		ids = append(ids, link.FromIssueID, link.ToIssueID)
+	}
+	return ids
+}
+
+// SetUILinkTitles names both ends of each link from titles keyed by issue ID.
+func SetUILinkTitles(links []UILink, titles map[int64]string) {
+	for i := range links {
+		links[i].FromTitle = titles[links[i].FromIssueID]
+		links[i].ToTitle = titles[links[i].ToIssueID]
 	}
 }
 

@@ -1144,7 +1144,7 @@ func checkEventQueries(t *testing.T, store db.Storage) error {
 		return fmt.Errorf("create project: %w", err)
 	}
 	since := time.Now().Add(-time.Minute)
-	_, event, err := store.CreateIssue(ctx, db.CreateIssueParams{
+	issue, event, err := store.CreateIssue(ctx, db.CreateIssueParams{
 		ProjectID: project.ID, Title: "event query", Author: "conformance-agent",
 	})
 	if err != nil {
@@ -1189,6 +1189,44 @@ func checkEventQueries(t *testing.T, store db.Storage) error {
 		return fmt.Errorf("max baseline event id: %w", err)
 	}
 	assert.Zero(t, baselineMax)
+	target, err := store.CreateProject(ctx, "move-target")
+	require.NoError(t, err)
+	_, err = store.MoveIssueProject(ctx, db.MoveIssueProjectIn{
+		IssueID: issue.ID, FromProjectID: project.ID, ToProjectID: target.ID, IfMatchRev: issue.Revision, Actor: "conformance-agent",
+	})
+	require.NoError(t, err)
+	for _, tc := range []struct {
+		include, exclude []string
+		want             string
+	}{
+		{[]string{"issue.cr"}, nil, "issue.created"},
+		{[]string{"issue.", "project."}, []string{"project", "issue.c"}, "issue.moved"},
+		{nil, []string{"project.", "issue."}, ""},
+		{[]string{"issue_c", "issue%c", "ISSUE."}, nil, ""},
+	} {
+		filter := db.EventTypeFilter{Prefixes: tc.include, ExcludePrefixes: tc.exclude}
+		rows, err := store.EventsAfter(ctx, db.EventsAfterParams{ProjectID: project.ID, TypeFilter: filter, Limit: 1})
+		require.NoError(t, err)
+		if tc.want == "" {
+			require.Empty(t, rows)
+		} else {
+			require.Len(t, rows, 1)
+			require.Equal(t, tc.want, rows[0].Type)
+		}
+	}
+
+	origin, err := uid.New()
+	require.NoError(t, err)
+	reset := newRemoteEvent(t, project, nil, db.ProjectScopeResetEventType, "conformance-agent", origin, 1, jsontext.Value(`{}`))
+	_, err = store.InsertRemoteEvent(ctx, project.ID, reset)
+	require.NoError(t, err)
+	rows, err := store.EventsAfter(ctx, db.EventsAfterParams{
+		ProjectID: project.ID, Limit: 1,
+		TypeFilter: db.EventTypeFilter{Prefixes: []string{"cron."}, ExcludePrefixes: []string{"sync."}},
+	})
+	require.NoError(t, err)
+	require.Len(t, rows, 1)
+	require.Equal(t, reset.EventUID, rows[0].UID)
 	return nil
 }
 
@@ -1287,6 +1325,27 @@ func checkIssueCreateEnvelope(t *testing.T, store db.Storage) error {
 	}
 	require.Len(t, metadataMatches, 1)
 	assert.Equal(t, stringMetadataIssue.ID, metadataMatches[0].ID)
+	closed := map[string]int64{}
+	for _, estimate := range []string{"3", "5"} {
+		issue, _, err := store.CreateIssue(ctx, db.CreateIssueParams{
+			ProjectID: project.ID, Title: "closed metadata " + estimate, Author: "conformance-agent",
+			Metadata: map[string]jsontext.Value{"estimate": jsontext.Value(`"` + estimate + `"`)},
+		})
+		require.NoError(t, err)
+		_, _, _, err = store.CloseIssue(ctx, issue.ID, "done", "conformance-agent", "", nil)
+		require.NoError(t, err)
+		closed[estimate] = issue.ID
+	}
+	// A closed issue keeps its metadata, and both filters apply together.
+	for status, want := range map[string]int64{"open": stringMetadataIssue.ID, "closed": closed["3"]} {
+		metadataMatches, err = store.ListIssues(ctx, db.ListIssuesParams{
+			ProjectID: project.ID, Status: status,
+			Meta: []db.MetaFilter{{Key: "estimate", Value: "3", HasValue: true}},
+		})
+		require.NoError(t, err)
+		require.Len(t, metadataMatches, 1, status)
+		assert.Equal(t, want, metadataMatches[0].ID, status)
+	}
 
 	before, err := store.MaxEventID(ctx)
 	if err != nil {

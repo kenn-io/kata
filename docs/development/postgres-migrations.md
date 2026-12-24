@@ -709,3 +709,87 @@ matching schema 64 binary after migration. Older binaries cannot open schema
 read-only token is stored under the v1 restricted-token digest that an older
 daemon still running during the rollout does not look up, so that daemon
 refuses it instead of granting write access.
+
+## Schema 65: claim issue indexes
+
+Deleting an issue checks `issue_claims` and `pending_claim_requests` for rows
+that reference it. The 64→65 migration adds `idx_issue_claims_issue` and
+`idx_pending_claim_requests_issue`, both on `issue_id`, so each check seeks
+instead of scanning the table. Fresh PostgreSQL and SQLite databases include the
+same indexes; SQLite upgrades in place. Claim data is unchanged.
+
+Stop serving daemons and imports, back up the database, and run
+`kata storage postgres migrate` with schema-owner credentials. Building the
+indexes reads both tables once and blocks writes to them. Existing runtime
+grants remain sufficient; runtime credentials cannot migrate. Start the
+matching schema 65 binary after migration. Older binaries cannot open schema
+65; rollback requires the pre-upgrade backup and matching older binary.
+
+## Schema 66: GitHub issue snapshots
+
+The 65→66 migration adds a nullable `source_snapshot` column to `import_mappings`.
+The migration checks owner events and records the first assignee when GitHub last set the current owner and the assignment has no expiry. SQLite upgrades in place.
+
+Stop daemons and imports, back up the database, and run
+`kata storage postgres migrate` as the schema owner. Adding the column locks
+the table while the migration reads events and updates matching rows. Existing runtime grants suffice.
+Restart with the schema 66 binary. To roll back, restore the backup and
+restart the matching older binary.
+
+## Schema 67: Import owner snapshots
+
+The 66→67 migration records the current owner for non-GitHub issues when the last assignment came from the importer and no snapshot exists. It reads issue events and updates import mappings. No new grants are required.
+
+Stop daemons and imports, back up the database, and run `kata storage postgres migrate` as the schema owner. Restart with the schema 67 binary. To roll back, restore the backup and the matching older binary.
+
+## Schema 68: file name search
+
+The 67→68 migration replaces ASCII punctuation with spaces when indexing
+titles, bodies, and comments. It stores comment search data in a new `tsv`
+column, which rewrites the comments table, rebuilds the comment index, and
+updates every issue search document. Allow time for both scans and the index
+build.
+
+Back up the database, stop daemons and imports, and run
+`kata storage postgres migrate` as the schema owner. No new grants are needed.
+Restart with a schema 68 binary. To roll back, restore the backup and use
+the matching older binary.
+
+## Schema 69: close message search
+
+`kata search` can find words that appear only in the message written when an
+issue was closed. The 68→69 migration raises the planner cost of
+`kata_search_vector`, builds the partial GIN index
+`idx_events_close_message_search` on `issue.closed` events, and runs
+`ANALYZE events`. Fresh installs get the same cost and index. The index covers
+the complete words in each message's first 100,000 characters, to stay under
+PostgreSQL's 1 MiB limit for one search document.
+
+Stop daemons and imports, back up the database, and run
+`kata storage postgres migrate` with schema-owner credentials. Building the
+index scans the event log and blocks event writes, so allow an offline window
+that fits the table's size. Existing runtime grants remain sufficient; runtime
+credentials cannot migrate. Start the matching schema 69 binary after
+migration. Older binaries cannot open schema 69; rollback requires the
+pre-upgrade backup and matching older binary. SQLite upgrades
+[in place](../operations/backup-restore.md#slow-or-interrupted-upgrade-startup).
+
+## Schema 70: SQLite link history
+
+Schema 70 advances the version without changing the PostgreSQL schema or data.
+
+## Schema 71: issue sync binding identity
+
+Schema 71 replaces the project-only uniqueness constraint on issue sync
+bindings with two unique indexes. The index on project and provider lets a
+project hold one binding for each provider. The index on project and source key
+stops two bindings from sharing a source key, because import mappings name a
+source by project and source key only. Existing data cannot break either index,
+because earlier schemas allowed one binding per project.
+
+Stop the daemon and back up the database. On PostgreSQL, run the forward
+migration as the schema owner before starting the matching binary. The
+migration locks the binding table while replacing the constraint and creating
+the indexes. Existing grants suffice. SQLite rebuilds the binding table in one
+transaction on first start. Older binaries cannot open schema 71. To roll back,
+restore the backup and use the matching older binary.

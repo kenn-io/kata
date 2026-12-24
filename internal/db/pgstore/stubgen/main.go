@@ -264,7 +264,9 @@ var alreadyImplemented = map[string]bool{
 	"AttachProjectAlias":                   true, // project_lifecycle.go
 	"DeleteLinkAndEvent":                   true, // links.go
 	"DeleteLinkByID":                       true, // links.go
-	"DisableIssueSyncBinding":              true, // issue_sync.go
+	"DisableIssueSyncBindingByID":          true, // issue_sync.go
+	"IssueSyncBindingByProjectProvider":    true, // issue_sync.go
+	"IssueSyncStatusByBinding":             true, // issue_sync.go
 	"EditComment":                          true, // comments.go
 	"EditIssue":                            true, // issue_lifecycle.go
 	"EditIssueAtomic":                      true, // atomic_edit.go
@@ -323,8 +325,6 @@ var alreadyImplemented = map[string]bool{
 	"ImportMappingBySource":                true, // import_mappings.go
 	"ImportMappingsByProjectSource":        true, // import_mappings.go
 	"IssueSyncBindingByID":                 true, // issue_sync.go
-	"IssueSyncBindingByProject":            true, // issue_sync.go
-	"IssueSyncStatusByProject":             true, // issue_sync.go
 	"IssueUIDPrefixMatch":                  true, // issues.go
 	"LatestAliasForProject":                true, // aliases.go
 	"LabelByEndpoints":                     true, // labels.go
@@ -336,6 +336,7 @@ var alreadyImplemented = map[string]bool{
 	"CountIssues":                          true,
 	"CountAllIssues":                       true,
 	"ListAllIssues":                        true, // issues.go
+	"NextIssueSyncDue":                     true, // issue_sync.go
 	"ListDueIssueSyncBindings":             true, // issue_sync.go
 	"ListDueExternalRootBindings":          true, // external_roots.go
 	"ListDueNotificationIssueIDs":          true, // due_notifications.go
@@ -369,6 +370,8 @@ var alreadyImplemented = map[string]bool{
 	"OpenChildrenOf":                       true, // relationship_queries.go
 	"ParentOf":                             true, // links.go
 	"ParentShortIDsByIssues":               true, // relationship_queries.go
+	"LinkedIssuesByIDs":                    true, // relationship_queries.go
+	"LinkedChildrenByIssues":               true, // relationship_queries.go
 	"PauseExternalRootBinding":             true, // external_roots.go
 	"PatchIssueMetadata":                   true, // metadata.go
 	"PatchProjectMetadata":                 true, // metadata.go

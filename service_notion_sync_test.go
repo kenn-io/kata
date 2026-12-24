@@ -14,9 +14,11 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+
 	"go.kenn.io/kata/internal/config"
-	"go.kenn.io/kata/internal/daemon"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/dbtest/syncfixture"
 	"go.kenn.io/kata/internal/githubsync"
 	"go.kenn.io/kata/internal/notionsync"
 )
@@ -36,10 +38,10 @@ func TestServiceNotionScheduledProgress(t *testing.T) {
 	enable := httptest.NewRecorder()
 	service.Handler().ServeHTTP(enable, newRuntimeNotionPost(t.Context(), fmt.Sprintf("/api/v1/projects/%d/issue-sync/notion/enable", project.ID), strings.NewReader(`{"config":{"data_source_id":"11111111-1111-1111-1111-111111111111","done_statuses":["Delivered"]}}`)))
 	require.Equal(t, http.StatusOK, enable.Code, enable.Body.String())
-	binding, err := service.store.IssueSyncBindingByProject(ctx, project.ID)
+	binding, err := syncfixture.SingleIssueSyncBinding(ctx, service.store, project.ID)
 	require.NoError(t, err)
 	require.Equal(t, 300, binding.IntervalSeconds)
-	sub := service.broadcaster.Subscribe(daemon.SubFilter{ProjectID: project.ID})
+	sub := service.broadcaster.Subscribe(httpd.SubFilter{ProjectID: project.ID})
 	defer sub.Unsub()
 	recording := &runtimeNotionRecordingStore{Storage: service.store, recorded: make(chan db.IssueSyncStatus, 1)}
 	service.store = recording
@@ -61,7 +63,7 @@ func TestServiceNotionScheduledProgress(t *testing.T) {
 	require.Equal(t, "content", status.Status.Progress.Phase)
 	require.Zero(t, status.Status.Progress.Completed)
 	require.Equal(t, 1, status.Status.Progress.Total)
-	durable, err := service.store.IssueSyncStatusByProject(ctx, project.ID)
+	durable, err := syncfixture.SingleIssueSyncStatus(ctx, service.store, project.ID)
 	require.NoError(t, err)
 	require.NotNil(t, durable.SyncStartedAt)
 	require.Equal(t, *durable.SyncStartedAt, status.Status.Progress.StartedAt)
@@ -109,7 +111,7 @@ func TestServiceNotionInitialSourceAndGitHubRepositoryProgress(t *testing.T) {
 	status := readRuntimeNotionStatus(t, service.Handler(), p.ID)
 	require.NotNil(t, status.Status.Progress)
 	require.Equal(t, "source", status.Status.Progress.Phase)
-	durable, err := service.store.IssueSyncStatusByProject(ctx, p.ID)
+	durable, err := syncfixture.SingleIssueSyncStatus(ctx, service.store, p.ID)
 	require.NoError(t, err)
 	require.Equal(t, "source", service.notionSyncProgress.Snapshot(binding.ID, *durable.SyncStartedAt).Phase)
 	response := httptest.NewRecorder()
@@ -230,7 +232,7 @@ func TestServiceNotionExplicitCredentialDoesNotFallBack(t *testing.T) {
 	enable := httptest.NewRecorder()
 	service.Handler().ServeHTTP(enable, newRuntimeNotionPost(t.Context(), fmt.Sprintf("/api/v1/projects/%d/issue-sync/notion/enable", project.ID), strings.NewReader(`{"config":{"data_source_id":"11111111-1111-1111-1111-111111111111","done_statuses":["Delivered"]}}`)))
 	require.Equal(t, http.StatusBadRequest, enable.Code, enable.Body.String())
-	require.Contains(t, enable.Body.String(), "credentials")
+	require.Contains(t, enable.Body.String(), "token is missing")
 	runtimeNotionBinding(t, service.store, project.ID)
 	recording := &runtimeNotionRecordingStore{Storage: service.store, recorded: make(chan db.IssueSyncStatus, 1)}
 	service.store = recording

@@ -1,7 +1,7 @@
 ---
 title: Notion sync
 description: Mirror a Notion task data source into Kata with workflow groups, optional two-way status, and bounded polling.
-last_edited: 2026-12-10
+last_edited: 2026-12-23
 ---
 
 # Notion sync
@@ -26,7 +26,7 @@ kata sync notion status
 The binding must be enabled for a new publication. Only the initial title and
 body are sent. Notion then owns the imported content: the next ordinary sync
 updates the same Kata issue UID, with the existing source formatting and
-source-newer rules. Upstream changes normally replace local edits; see the [recovery exception](../reference/cli.md#publish-a-native-issue). Publishing preserves
+source-newer rules. The first newer Notion version can replace local edits unless a sync has already read the issue unchanged; see the [recovery exception](../reference/cli.md#publish-a-native-issue). Publishing preserves
 the binding's one-way or two-way status setting and adds no second binding.
 
 The shared database must grant the daemon connection read-content and insert-content capabilities. Two-way status still requires update-content. Publishing uses the configured title property and synchronous Markdown content. The live workflow must supply a known open status. Re-enable a one-way binding with `--todo-group` to set its initial open target without changing status direction. Legacy bindings without a live workflow-group mapping cannot publish.
@@ -52,7 +52,8 @@ different environment variable, configure it in `<KATA_HOME>/config.toml`:
 token_env = "EXAMPLE_NOTION_TOKEN"
 ```
 
-After you change the configuration or service environment, restart the daemon.
+After you change the configuration or service environment, stop and start the
+daemon. `kata daemon restart` keeps the old environment.
 Kata resolves the token for each run, shares it across bindings, and never
 stores it in binding config, JSONL exports, or command output. All upstream
 requests go to fixed `https://api.notion.com:443` with `Notion-Version: 2026-03-11`,
@@ -127,8 +128,8 @@ UUIDs stays reliable if Notion changes its URL formats.
 
 ## Saved mappings and cutoffs
 
-Each Kata project holds at most one external issue-sync binding, so GitHub and
-Notion cannot own the same project at the same time. Once bound, the Notion
+A Kata project can have one binding per provider, so Notion and GitHub can sync
+the same project. Once bound, the Notion
 source, title, status, and people property IDs, selected workflow group IDs, and
 legacy completed option IDs stay fixed, even after you disable the binding.
 Omitting selectors on re-enable keeps those saved IDs. Renaming a property or
@@ -154,7 +155,7 @@ your saved value. Passing an empty `--since` clears the cutoff. Dates mean
 midnight UTC, whole-second RFC3339 offsets normalize to UTC, and Kata rejects
 fractional seconds. Changing the config resets the cursor, while changing only
 the interval preserves it. Clearing a cutoff can make older pages eligible
-again, though equal source timestamps never overwrite local scalar edits.
+again, though unchanged pages never overwrite local edits.
 Successful runs record their run-start cursor with a two-minute overlap for
 incremental queries. This is eventual polling rather than an atomic Notion
 snapshot. Kata reads title and people twice to detect changes between those
@@ -217,11 +218,11 @@ user is listed. The page creator becomes the author in the same stable ID
 format, or `notion-unknown` when absent. Kata does not automatically map these
 external identities to local users.
 
-Notion controls an imported issue's title, body, and owner whenever its source
-timestamp is strictly newer than the stored issue timestamp. Local edits with a
-newer timestamp stay in place until Notion is edited again later, and equal or
-older source observations preserve local scalar edits. Because Notion supplies
-nil priority, a strictly newer import can clear a local priority. Kata does not
+Kata compares the title, body, owner, and one-way status with the last values it saw in Notion. A field you changed only in Kata keeps your value. A local comment or label doesn't block a Notion edit or close. If both sides change the same field, Notion wins, except that a reopen in Kata made after Notion closed the issue keeps the issue open. In one-way mode, editing a completed page in Notion after you reopen its issue in Kata leaves the issue open.
+
+After upgrading to schema 67, one sync that finds an issue unchanged saves Notion's current values, so the next Notion update keeps your edits to fields it didn't change. If the first sync already finds a newer version, that version supplies the title, body, owner, and one-way status, and can replace local edits to them. Ordinary syncs read only recently edited pages, so an older page's next edit is usually the first version Kata sees.
+
+Notion sync sends no priority, so a priority you set in Kata stays. Kata does not
 import or send upstream native due dates, comments, upstream labels, or
 relations.
 
