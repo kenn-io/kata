@@ -36,7 +36,7 @@ func HasAdoptionMappings(ctx context.Context, tx *sql.Tx, projectID int64) (bool
 
 // AdoptionMappings checks the actual baseline again inside the adoption transaction.
 func AdoptionMappings(ctx context.Context, tx *sql.Tx, projectID int64, features string) (map[int64][]AdoptionMapping, error) {
-	rows, err := tx.QueryContext(ctx, `SELECT i.id,m.source,m.external_id,COALESCE(c.uid,''),m.label,m.pending_event_uid IS NOT NULL,m.source_updated_at,m.source_snapshot,
+	rows, err := tx.QueryContext(ctx, `SELECT i.id,m.source,m.external_id,COALESCE(c.uid,''),m.label,m.pending_event_uid IS NOT NULL AND i.deleted_at IS NULL AS pending,m.source_updated_at,m.source_snapshot,
  m.observed_status,CAST(m.observed_status_at AS TEXT)`+adoptionMappingRows+` ORDER BY m.id`, projectID)
 	if err != nil {
 		return nil, err

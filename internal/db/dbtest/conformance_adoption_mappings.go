@@ -150,7 +150,15 @@ func checkPendingAdoption(t *testing.T, source db.Storage) error {
 	require.NoError(t, err)
 	_, err = source.DisableIssueSyncBindingByID(ctx, b.ID)
 	require.NoError(t, err)
-	_, err = source.AdoptProjectIntoFederation(ctx, db.AdoptProjectIntoFederationParams{ProjectID: project.ID, HubURL: "https://daemon.example", HubProjectID: 42, HubProjectUID: "01HZNQ7VFPK1XGD8R5MABCD4EX", Actor: "operator", HubEventFeatures: db.SupportedEventFeatures})
+	return checkAdoptionAfterDelete(t, source, *m.IssueID, db.AdoptProjectIntoFederationParams{ProjectID: project.ID, HubURL: "https://daemon.example", HubProjectID: 42, HubProjectUID: "01HZNQ7VFPK1XGD8R5MABCD4EX", Actor: "operator", HubEventFeatures: db.SupportedEventFeatures})
+}
+
+func checkAdoptionAfterDelete(t *testing.T, source db.Storage, issueID int64, params db.AdoptProjectIntoFederationParams) error {
+	ctx := t.Context()
+	_, err := source.AdoptProjectIntoFederation(ctx, params)
 	require.ErrorContains(t, err, "enable sync")
-	return nil
+	_, _, _, err = source.SoftDeleteIssue(ctx, issueID, "operator", "withdrawn")
+	require.NoError(t, err)
+	_, err = source.AdoptProjectIntoFederation(ctx, params)
+	return err
 }
