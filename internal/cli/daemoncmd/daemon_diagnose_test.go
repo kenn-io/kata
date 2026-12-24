@@ -614,6 +614,27 @@ func TestDaemonDiagnoseOlderSQLiteProfileWithPostgresSettings(t *testing.T) {
 	assert.NotContains(t, out, "kata storage postgres migrate")
 }
 
+func TestDaemonDiagnoseOlderProfileSocketAdviceAfterTimeout(t *testing.T) {
+	home, uid := olderProfile(t)
+	var instanceRequested atomic.Bool
+	supervisedProfileDaemon(t, home, uid, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/v1/instance" {
+			instanceRequested.Store(true)
+			<-r.Context().Done()
+			return
+		}
+		_, _ = fmt.Fprintf(w, `{"ok":true,"service":"kata","version":"earlier-test-version","pid":%d}`, os.Getpid())
+	})
+	require.NoError(t, os.WriteFile(filepath.Join(home, "config.toml"), []byte("socket_activation = 'systemd'\n"), 0600))
+	t.Setenv("KATA_HTTP_TIMEOUT", "200ms")
+	out, _, err := clitest.ExecuteRootCapture(t, t.Context(), "daemon", "diagnose", "--json")
+	require.NoError(t, err)
+	require.True(t, instanceRequested.Load())
+	assertDiagnosticState(t, out, "version_mismatch")
+	assert.Contains(t, out, "systemd socket and service")
+	assert.NotContains(t, out, "kata daemon stop")
+}
+
 func TestDaemonDiagnoseOlderProfileSchema(t *testing.T) {
 	home, uid := olderProfile(t)
 	path := filepath.Join(home, "kata.db")

@@ -211,7 +211,7 @@ func DiagnoseDaemonSelection(
 				}
 			}
 		}
-		return WithDiagnosisAction(ctx, result)
+		return WithDiagnosisAction(caller, result)
 	}
 	sqliteBusy := func() (DaemonDiagnosis, client.DaemonSelection, error) {
 		result.State = "storage_busy"
@@ -346,7 +346,7 @@ func DiagnoseDaemonSelection(
 		result.RuntimeVersion != version.Version {
 		result.State = "version_mismatch"
 	}
-	return WithDiagnosisAction(ctx, result), selection, err
+	return WithDiagnosisAction(caller, result), selection, err
 }
 
 func inspectDiagnosisProject(ctx context.Context, store db.Storage, result *DaemonDiagnosis) bool {
