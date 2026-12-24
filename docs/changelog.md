@@ -19,6 +19,10 @@ All notable changes to kata, grouped by release. Versioned releases start with
   is stopped. `kata daemon status`, `locate`, `diagnose`, and `kata health` now
   say to start the systemd socket. They used to suggest `kata daemon start`,
   which Kata refuses in that setup.
+- Read an issue's brief even when its `context.paths` or `context.urls` isn't a
+  list of strings. `kata brief` and the MCP `kata_brief` tool used to fail; they
+  now leave out that list and show a warning naming the key. See
+  [Reading lists](reference/metadata.md#reading-lists).
 - Keep creating, commenting on, and completing tasks in the browser while
   Kata reloads the current list during a sync.
 - Trust "No open blockers remain." in your inbox. When a blocker is added or
