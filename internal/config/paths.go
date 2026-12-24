@@ -10,8 +10,23 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
+
+	"go.kenn.io/kit/pathresolve"
 )
+
+// expandHome preserves .. so the filesystem can follow preceding symlinks.
+func expandHome(path string) (string, error) {
+	if path != "~" && !strings.HasPrefix(path, "~/") {
+		return path, nil
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return "", err
+	}
+	return home + path[1:], nil
+}
 
 // KataHome returns the resolved data directory honoring $KATA_HOME, falling back
 // to $HOME/.kata. The directory is not created here; callers materialize it.
@@ -26,19 +41,11 @@ func KataHome() (string, error) {
 	return filepath.Join(home, ".kata"), nil
 }
 
-// KataDB returns the effective database DSN. It now delegates to KataDSN so
-// existing callers pick up the full precedence chain (KATA_DSN env >
-// [storage].dsn in config.toml > legacy KATA_DB env > default
-// <KataHome>/kata.db). The returned value is whatever the user supplied: a
-// bare filesystem path (default and KATA_DB cases) or a sqlite/postgres DSN
-// (KATA_DSN / [storage].dsn cases).
-//
-// Kept under the old name so call sites and external scripts that spell it
-// the older way continue to resolve through the same path; new code should
-// prefer KataDSN.
+// KataDB delegates to KataDSN, which expands ~/ in configured SQLite paths.
+// New callers should use KataDSN.
 func KataDB() (string, error) { return KataDSN(context.Background()) }
 
-// DBHash returns the first 12 lower-hex chars of sha256(absolute(dbPath)).
+// DBHash returns the first 12 lower-hex chars of sha256 of the resolved database path.
 // Used to namespace runtime files, sockets, and hook output per database.
 // A postgres:// DSN is hashed by its credential-free effective connection
 // targets so runtime files never derive from a password or collide across
@@ -50,7 +57,7 @@ func KataDB() (string, error) { return KataDSN(context.Background()) }
 // normalization the two forms produce different hashes and the second one
 // could start a duplicate daemon against the same database.
 func DBHash(dbPath string) string {
-	if strings.HasPrefix(dbPath, "postgres://") || strings.HasPrefix(dbPath, "postgresql://") {
+	if IsPostgresDSN(dbPath) {
 		identity, err := postgresTargetIdentity(dbPath)
 		if err != nil {
 			// Never hash a raw postgres DSN — it may carry credentials. Fall
@@ -64,9 +71,16 @@ func DBHash(dbPath string) string {
 		return hex.EncodeToString(sum[:])[:12]
 	}
 	path := strings.TrimPrefix(dbPath, "sqlite://")
-	abs, err := filepath.Abs(path)
+	if runtime.GOOS == "windows" {
+		// Windows removes parent components before following junctions.
+		path = filepath.Clean(path)
+	}
+	abs, err := pathresolve.EvalSymlinksAllowMissing(path)
 	if err != nil {
-		abs = path
+		abs, err = filepath.Abs(path)
+		if err != nil {
+			abs = path
+		}
 	}
 	sum := sha256.Sum256([]byte(abs))
 	return hex.EncodeToString(sum[:])[:12]
@@ -84,7 +98,7 @@ func StorageHash(dsn, postgresSchema string) string {
 // unparsable DSN, the hash then falls back to the redacted DSN, which does not
 // match the daemon's runtime namespace.
 func storageHash(dsn, postgresSchema string) (string, error) {
-	if !strings.HasPrefix(dsn, "postgres://") && !strings.HasPrefix(dsn, "postgresql://") {
+	if !IsPostgresDSN(dsn) {
 		return DBHash(dsn), nil
 	}
 	schema := strings.TrimSpace(postgresSchema)
