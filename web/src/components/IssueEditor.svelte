@@ -107,7 +107,6 @@
   let bodyRevision = $state<number | undefined>()
   let titleConflict = $state(false)
   let bodyConflict = $state(false)
-  let bodyRenewed = $state(false)
   let titleStart = $state('')
   let titleBodyStart = $state('')
   let bodyTitleStart = $state('')
@@ -188,7 +187,6 @@
       titleStart: bodyTitleStart,
       revision: posted ? undefined : bodyRevision,
       conflict: bodyConflict,
-      fromWrite: savingBody,
     }
   }
 
@@ -214,10 +212,10 @@
       bodyRevision = issueNow.content_revision
     }
     editingBody = true
-    if (draft.fromWrite) void tick().then(() => checkBodyConflict(uid))
+    void tick().then(() => checkBodyConflict(uid))
   }
 
-  // A failed save may have been a conflict: compare the refreshed task with
+  // A failed save may have been a conflict, and a returned draft may be old: compare the refreshed task with
   // what the edit began from.
   function checkBodyConflict(uid: string): void {
     if (
@@ -250,7 +248,6 @@
       titleConflict = false
       editingBody = false
       bodyConflict = false
-      bodyRenewed = false
       savingTitle = false
       savingBody = false
       cancelingTitle = false
@@ -290,15 +287,7 @@
     if (nextGeneration === lastDraftFenceGeneration) return
     lastDraftFenceGeneration = nextGeneration
     resetTitleDraft()
-    bodyRenewed = true
     recurrenceDialogs?.closeAll()
-  })
-
-  // A description kept through a sign-in renewal is checked against the task as
-  // it reloads, unless this editor's own save is what changed it.
-  $effect(() => {
-    if (!bodyRenewed || !editingBody || savingBody || pendingBodyResetValue !== undefined) return
-    checkBodyConflict(issue.issue.uid)
   })
 
   $effect(() => {
@@ -337,7 +326,6 @@
       start: posted,
       titleStart: bodyTitleStart,
       conflict: false,
-      fromWrite: false,
     })
   }
 
@@ -491,7 +479,6 @@
     bodyTitleStart = issue.issue.title
     bodyRevision = issue.issue.content_revision
     bodyConflict = false
-    bodyRenewed = false
     editingBody = true
     queueMicrotask(() => bodyTextarea?.focus())
   }

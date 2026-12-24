@@ -2040,90 +2040,96 @@
       />
     {/if}
     {#if authority?.snapshot && mode === 'ready'}
-      <AppShell
-        {syncRefreshGeneration}
-        {searchSettingsPostFetch}
-        route={acceptedRoute ?? route}
-        requestedRoute={route !== acceptedRoute ? route : undefined}
-        onSearchEmpty={() => reportOutcome('search_empty')}
-        snapshot={shellSnapshot!}
-        selfActor={shellSnapshot!.capabilities.actor_policy === 'identity'
-          ? shellSnapshot!.capabilities.account
-          : requestActor}
-        loading={authority.loading}
-        canMutate={authority.canMutate}
-        {mutationPending}
-        mutationMessage={mutationMessage(mutationState)}
-        draftResetGeneration={authority.cursor}
-        {draftFenceGeneration}
-        {preferences}
-        daemons={daemonInfos}
-        {repositoryLinkingAllowed}
-        {activeDaemonID}
-        {directDaemonTarget}
-        {daemonSwitching}
-        reconnecting={liveUpdatesReconnecting}
-        stale={authority.stale}
-        readOnly={!authority.snapshot.capabilities.writable}
-        {daemonError}
-        {credentialTokens}
-        {credentialLoading}
-        {credentialError}
-        issuedToken={!authority.loading &&
-        !authority.stale &&
-        !authority.authenticationRequired &&
-        issued?.daemonID === activeDaemonID &&
-        issued?.account === authority.snapshot.capabilities.account
-          ? issued?.plaintext
-          : undefined}
-        onIssued={(plaintext: string, daemonID: string | undefined, account: string | undefined) =>
-          (issued = { daemonID, account, plaintext })}
-        onDismissIssued={() => (issued = undefined)}
-        onAccessMutation={(
-          draft: unknown,
-          mutate: (context: MutationContext) => Promise<MutationResult>,
-        ) => runMutation({ draft }, mutate, accessMutations)}
-        onRefreshCredentials={refreshCredentials}
-        canAdministerDaemon={canAdministerDaemon()}
-        daemonSettingsSelected={daemonSettingsSelected()}
-        onDaemonSettingsSaved={daemonSettingsChanged}
-        onSelectDaemon={(id: string) => void switchDaemon(id)}
-        onOpenDaemon={() => void refreshDaemonRoster()}
-        onRetryConnection={retryConnection}
-        onPreferencesChange={updatePreferences}
-        {ownerOptions}
-        onNavigate={navigate}
-        onShowAround={createGettingStarted}
-        onImportGitHub={importGitHubIssues}
-        onCreateProject={createProject}
-        onListFolders={listFolders}
-        onLinkRepository={linkRepository}
-        onCreateIssue={createIssue}
-        {searchReferences}
-        onMoveIssue={moveIssue}
-        onPatchMetadata={patchMetadata}
-        onUploadAttachment={attachFile}
-        onAddComment={addComment}
-        onEditIssue={editIssue}
-        onAssignOwner={assignOwner}
-        onClaimAssignment={claimAssignment}
-        onUnassignOwner={unassignOwner}
-        onSetPriority={setPriority}
-        onAddLabel={addLabel}
-        onRemoveLabel={removeLabel}
-        onCloseIssue={closeIssue}
-        onReopenIssue={reopenIssue}
-        {recurrenceRevision}
-        onCreateRecurrence={createRecurrence}
-        onPatchRecurrence={patchRecurrence}
-        onDeleteRecurrence={deleteRecurrence}
-        onMoveBoardIssue={moveBoardIssue}
-        onCompleteBoardIssue={completeBoardIssue}
-        onAskBoardIssue={askBoardIssue}
-        onShowMoreBoardDone={showMoreBoardDone}
-        onShowMoreLogbook={() => void showMoreLogbook()}
-        onCreateBoardIssue={createBoardIssue}
-      />
+      <!-- A new account starts with nothing the last one typed. -->
+      {#key shellSnapshot!.capabilities.account}
+        <AppShell
+          {syncRefreshGeneration}
+          {searchSettingsPostFetch}
+          route={acceptedRoute ?? route}
+          requestedRoute={route !== acceptedRoute ? route : undefined}
+          onSearchEmpty={() => reportOutcome('search_empty')}
+          snapshot={shellSnapshot!}
+          selfActor={shellSnapshot!.capabilities.actor_policy === 'identity'
+            ? shellSnapshot!.capabilities.account
+            : requestActor}
+          loading={authority.loading}
+          canMutate={authority.canMutate}
+          {mutationPending}
+          mutationMessage={mutationMessage(mutationState)}
+          draftResetGeneration={authority.cursor}
+          {draftFenceGeneration}
+          {preferences}
+          daemons={daemonInfos}
+          {repositoryLinkingAllowed}
+          {activeDaemonID}
+          {directDaemonTarget}
+          {daemonSwitching}
+          reconnecting={liveUpdatesReconnecting}
+          stale={authority.stale}
+          readOnly={!authority.snapshot.capabilities.writable}
+          {daemonError}
+          {credentialTokens}
+          {credentialLoading}
+          {credentialError}
+          issuedToken={!authority.loading &&
+          !authority.stale &&
+          !authority.authenticationRequired &&
+          issued?.daemonID === activeDaemonID &&
+          issued?.account === authority.snapshot.capabilities.account
+            ? issued?.plaintext
+            : undefined}
+          onIssued={(
+            plaintext: string,
+            daemonID: string | undefined,
+            account: string | undefined,
+          ) => (issued = { daemonID, account, plaintext })}
+          onDismissIssued={() => (issued = undefined)}
+          onAccessMutation={(
+            draft: unknown,
+            mutate: (context: MutationContext) => Promise<MutationResult>,
+          ) => runMutation({ draft }, mutate, accessMutations)}
+          onRefreshCredentials={refreshCredentials}
+          canAdministerDaemon={canAdministerDaemon()}
+          daemonSettingsSelected={daemonSettingsSelected()}
+          onDaemonSettingsSaved={daemonSettingsChanged}
+          onSelectDaemon={(id: string) => void switchDaemon(id)}
+          onOpenDaemon={() => void refreshDaemonRoster()}
+          onRetryConnection={retryConnection}
+          onPreferencesChange={updatePreferences}
+          {ownerOptions}
+          onNavigate={navigate}
+          onShowAround={createGettingStarted}
+          onImportGitHub={importGitHubIssues}
+          onCreateProject={createProject}
+          onListFolders={listFolders}
+          onLinkRepository={linkRepository}
+          onCreateIssue={createIssue}
+          {searchReferences}
+          onMoveIssue={moveIssue}
+          onPatchMetadata={patchMetadata}
+          onUploadAttachment={attachFile}
+          onAddComment={addComment}
+          onEditIssue={editIssue}
+          onAssignOwner={assignOwner}
+          onClaimAssignment={claimAssignment}
+          onUnassignOwner={unassignOwner}
+          onSetPriority={setPriority}
+          onAddLabel={addLabel}
+          onRemoveLabel={removeLabel}
+          onCloseIssue={closeIssue}
+          onReopenIssue={reopenIssue}
+          {recurrenceRevision}
+          onCreateRecurrence={createRecurrence}
+          onPatchRecurrence={patchRecurrence}
+          onDeleteRecurrence={deleteRecurrence}
+          onMoveBoardIssue={moveBoardIssue}
+          onCompleteBoardIssue={completeBoardIssue}
+          onAskBoardIssue={askBoardIssue}
+          onShowMoreBoardDone={showMoreBoardDone}
+          onShowMoreLogbook={() => void showMoreLogbook()}
+          onCreateBoardIssue={createBoardIssue}
+        />
+      {/key}
     {/if}
   {/if}
 </main>

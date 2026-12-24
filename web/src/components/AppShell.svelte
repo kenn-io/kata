@@ -833,6 +833,7 @@
   const taskDrafts = new TaskDrafts(
     () => [activeDaemonID ?? 'direct'],
     () => snapshot.capabilities.account || loadLoginID(),
+    loadLoginID,
   )
   let firstDraft = $state('')
   let firstDraftKey: string | undefined

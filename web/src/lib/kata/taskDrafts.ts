@@ -12,8 +12,6 @@ export interface BodyDraft {
   titleStart: string
   revision?: number | undefined
   conflict: boolean
-  // True when a save was sending this text; the conflict check reruns on restore.
-  fromWrite: boolean
 }
 
 export interface CommentDraft {
@@ -81,10 +79,6 @@ class DraftMap<T> {
   discard(uid: string): void {
     this.entries.delete(uid)
   }
-
-  clear(): void {
-    this.entries.clear()
-  }
 }
 
 type Stored = Record<string, unknown>
@@ -137,6 +131,8 @@ export class TaskDrafts {
   constructor(
     private scope: () => string[] = () => [],
     private owner: () => string | undefined = () => undefined,
+    // An identity that earlier versions stamped drafts with, still accepted on read.
+    private priorOwner: () => string | undefined = () => undefined,
   ) {}
 
   sync(kind: 'body' | 'comment', uid: string, value: object | undefined): void {
@@ -174,11 +170,13 @@ export class TaskDrafts {
     try {
       const v = JSON.parse(raw) as Stored | null
       const renewed = !v || v.epoch !== this.epoch()
-      if (!checked(kind, v) || v.login !== (this.owner() ?? null)) {
+      const theirs =
+        v?.login !== (this.owner() ?? null) && (!v?.login || v.login !== this.priorOwner())
+      if (!checked(kind, v) || theirs) {
         this.storage.discard(key)
         return undefined
       }
-      if (kind === 'body') return { ...v, fromWrite: true } as BodyDraft
+      if (kind === 'body') return v as unknown as BodyDraft
       return { text: v.text, reply: v.reply, fence: renewed || v.stale ? -1 : undefined }
     } catch {
       return undefined

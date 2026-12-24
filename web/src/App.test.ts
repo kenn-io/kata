@@ -43,6 +43,32 @@ describe('App', () => {
     vi.restoreAllMocks()
   })
 
+  it('drops an open description draft when a refresh reports another account', async () => {
+    history.replaceState(null, '', '/kata?issue=01J00000000000000000000001')
+    const data = snapshot()
+    let account = 'ada'
+    stubShortLink(shortLinkResolved, daemonRoster(), data)
+    const respond = vi.mocked(fetch).getMockImplementation()!
+    vi.mocked(fetch).mockImplementation((input, init) => {
+      Object.assign(data.capabilities, { account })
+      return respond(input, init)
+    })
+    render(App)
+    await fireEvent.click(await screen.findByRole('button', { name: 'Edit description' }))
+    await fireEvent.input(screen.getByRole('textbox', { name: 'Edit description' }), {
+      target: { value: 'Half typed' },
+    })
+
+    account = 'grace'
+    window.dispatchEvent(new Event('pagehide'))
+    window.dispatchEvent(new Event('focus'))
+
+    await waitFor(() =>
+      expect(screen.queryByRole('textbox', { name: 'Edit description' })).toBeNull(),
+    )
+    expect(screen.getByRole('button', { name: 'Edit description' })).not.toBeNull()
+  })
+
   it('opens a qualified short link with one selected snapshot', async () => {
     history.replaceState(null, '', '/kata?issue=example-project%23abc4')
     let resolution: URL | undefined

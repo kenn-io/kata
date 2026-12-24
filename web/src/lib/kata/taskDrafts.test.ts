@@ -82,12 +82,23 @@ describe('task draft storage', () => {
       titleStart: 'title',
       revision: 2,
       conflict: false,
-      fromWrite: false,
     })
     expect(localStorage.length).toBe(0)
     const restored = new TaskDrafts(scope, login).bodies.take('task', take)
-    expect(restored).toMatchObject({ text: 'edit', start: 'old', revision: 2, fromWrite: true })
+    expect(restored).toMatchObject({ text: 'edit', start: 'old', revision: 2 })
     expect(new TaskDrafts(scope, () => 'other').bodies.take('task', take)).toBeUndefined()
+  })
+
+  it('accepts a draft stamped with the prior owner, and no one else', () => {
+    new TaskDrafts(scope, login).sync('comment', 'task', { text: 'reply' })
+    const as = (prior: string) =>
+      new TaskDrafts(
+        scope,
+        () => 'account',
+        () => prior,
+      )
+    expect(as('login').comments.take('task', take)?.text).toBe('reply')
+    expect(as('other').comments.take('task', take)).toBeUndefined()
   })
 
   it('restores comment metadata and preserves the stale flag', () => {
