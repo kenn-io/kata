@@ -1733,6 +1733,9 @@ confirmation string is the issue's qualified short ID, for example
 `DELETE kata#abc4`. Agents must not run `delete` or `purge` unless the user
 explicitly asks for that exact operation and ref.
 
+`purge` keeps an audit record with the issue's title and author, and full
+exports include it. To remove a secret from a title, edit the title first.
+
 `delete --reason` records why on the issue's `issue.soft_deleted` event, so
 whoever reads the deleted issue's history before restoring it sees the reason.
 It needs a daemon that reports API 0.73.0 or newer; an older daemon gets an
@@ -2880,7 +2883,9 @@ or ID to `projects show`, Kata reports that it is archived and names the
 `projects purge` permanently deletes an archived project and frees its name.
 Archive the project first; purging an active project fails with
 `project_not_archived`. You must pass both `--force` and an exact
-`--confirm "PURGE <project>"` string. To record a note in the audit tombstone,
+`--confirm "PURGE <project>"` string. The
+[audit record that stays](../guide/workspaces-projects.md#project-commands) has the project name
+and issue authors but no issue titles. To record a note in the audit tombstone,
 pass `--reason`. To receive the tombstone with row counts, pass `--json`.
 
 You cannot purge a project that has a federation binding. Spokes must run

@@ -1,5 +1,5 @@
 ---
-last_edited: 2026-12-23
+last_edited: 2026-12-24
 ---
 
 # Data model and durability
@@ -61,6 +61,10 @@ separated:
    `purge_log` row that is intentionally **outside** the cascade so the audit of
    the deletion survives the data it describes.
 
+The `purge_log` row keeps the purged issue's title. Purging a whole project
+writes one row per issue too, so references from other projects still resolve
+as removed, but leaves the titles empty.
+
 Both destructive verbs require an exact confirmation string (or an interactive
 prompt with a TTY), so neither can fire by accident or from a careless script.
 
@@ -95,7 +99,12 @@ Two details make this correct rather than merely plausible:
 - **Resets are scoped per project.** A per-project stream adds the project
   predicate when searching for reset boundaries, so a purge in one project cannot
   invalidate a client following another. The cross-project stream omits the
-  predicate and sees every boundary.
+  predicate and sees every boundary. The exception is a purge that takes a
+  parent, blocker, or related link away from an issue in another project:
+  clients of that project get the same reset cursor, because their cached
+  relationships are stale. This reset is kept apart from the ones federation
+  reads, so losing a link never makes a spoke re-bootstrap. A spoke still
+  resets when the purge deletes events from its project.
 
 Saving daemon settings with a timezone also sends `sync.reset_required` to active
 streams, including project-filtered streams, so clients refresh dates computed
