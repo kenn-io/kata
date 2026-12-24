@@ -154,6 +154,7 @@ func RunFederationResetIgnoresRejectedPendingClaims(t *testing.T, store db.Stora
 		"a rejected claim must not block relay disconnect")
 }
 
+// RunFederationResetKeepsRecurrence checks that a repeating task still repeats after a hub reset.
 func RunFederationResetKeepsRecurrence(t *testing.T, store db.Storage) {
 	ctx := t.Context()
 	project, err := store.CreateProject(ctx, "standups")
