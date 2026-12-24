@@ -82,6 +82,7 @@
   import type { MutationContext, MutationResult } from '../lib/mutations/controller'
   import CredentialAudit from './CredentialAudit.svelte'
   import ProjectSyncStatus from './ProjectSyncStatus.svelte'
+  import IssueSyncStatus from './IssueSyncStatus.svelte'
   import { maxDoneLimit } from '../lib/kata/doneLimits'
   import IssueCollection from './IssueCollection.svelte'
   import IssueDetail from './IssueDetail.svelte'
@@ -1559,6 +1560,11 @@
         projectUID={selectedProject.uid}
         refreshGeneration={syncRefreshGeneration}
       />
+      <IssueSyncStatus
+        projectID={selectedProject.id}
+        projectName={selectedProject.name}
+        refreshGeneration={syncRefreshGeneration}
+      />
     {/key}
   {/if}
 {/snippet}
@@ -1723,6 +1729,9 @@
     <!-- The same header as the list, so switching layouts keeps every control in place. -->
     <div class="board-header">
       <PageHeader level={2} title={scopeLabel()}>
+        {#snippet trailing()}
+          {@render projectSync()}
+        {/snippet}
         {#snippet actions()}
           {@render layoutControl()}
           <DisplayMenu>
