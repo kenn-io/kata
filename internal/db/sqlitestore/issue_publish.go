@@ -14,8 +14,8 @@ var _ db.IssuePublicationStore = (*Store)(nil)
 // writers can call it directly.
 var publications = db.IssuePublicationSQL{
 	Time: func(t time.Time) any { return t.UTC().Format(sqliteTimeFormat) },
-	Binding: func(ctx context.Context, tx db.Transaction, projectID int64) (db.IssueSyncBinding, error) {
-		return issueSyncBindingByProject(ctx, tx, projectID)
+	Binding: func(ctx context.Context, tx db.Transaction, bindingID int64) (db.IssueSyncBinding, error) {
+		return issueSyncBindingByID(ctx, tx, bindingID)
 	},
 	Issue: func(ctx context.Context, tx *sql.Tx, projectID, issueID int64) (db.Issue, error) {
 		return scanIssue(ctx, tx.QueryRowContext(ctx, issueSelect+` WHERE i.id=$1 AND i.project_id=$2 AND i.deleted_at IS NULL AND p.deleted_at IS NULL`, issueID, projectID))

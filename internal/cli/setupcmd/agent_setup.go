@@ -678,7 +678,7 @@ func validateAgentSetupMCPWorkspace(workspace string) error {
 
 func newAgentSetupCmd() *cobra.Command {
 	var check, mcp bool
-	cmd := &cobra.Command{Use: "setup [<harness>...]", Short: "Install and check agent hooks and optional MCP server", RunE: func(cmd *cobra.Command, args []string) error {
+	cmd := &cobra.Command{Use: "setup [<harness>...]", Short: "Install and check agent hooks and optional MCP server", Args: cobra.ArbitraryArgs, RunE: func(cmd *cobra.Command, args []string) error {
 		workspace, err := agentHookWorkspacePath()
 		if err != nil {
 			return err

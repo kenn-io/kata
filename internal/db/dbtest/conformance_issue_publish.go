@@ -9,8 +9,20 @@ import (
 
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/dbtest/syncfixture"
 	"go.kenn.io/kata/internal/uid"
 )
+
+func checkIssuePublishCrossProviderPending(t *testing.T, store db.Storage) error {
+	p, claim, pending := publicationFixture(t, store, `{}`)
+	ctx := t.Context()
+	now := time.Now().UTC()
+	_, err := p.ClaimIssuePublication(ctx, db.IssuePublicationClaimParams{ProjectID: claim.Issue.ProjectID, IssueID: claim.Issue.ID, Provider: "github", Now: now, StaleBefore: now.Add(-time.Hour)})
+	require.ErrorContains(t, err, pending.AttemptUID)
+	_, err = store.UpsertIssueSyncBinding(ctx, db.UpsertIssueSyncBindingParams{ProjectID: claim.Issue.ProjectID, Provider: "github", SourceKey: "github:other", RemoteID: "other", DisplayName: "Other", Config: []byte(`{}`), IntervalSeconds: 60})
+	require.ErrorIs(t, err, db.ErrIssueSyncProjectAlreadyBound)
+	return nil
+}
 
 // A recorded attempt is durable past claim expiry, and neither a second begin
 // nor a recovery claim can ever authorize another create.
@@ -43,6 +55,9 @@ func publicationClaimFixture(t *testing.T, store db.Storage, config string) (db.
 	t.Helper()
 	ctx := t.Context()
 	f, err := createIssueFixture(ctx, store, "example-project", "Native title", "native-author", nil)
+	require.NoError(t, err)
+	// Publishing must select Notion even when another provider was bound first.
+	_, err = store.UpsertIssueSyncBinding(ctx, db.UpsertIssueSyncBindingParams{ProjectID: f.Project.ID, Provider: "github", SourceKey: "github:example", RemoteID: "example", DisplayName: "Example", Config: []byte("{}"), IntervalSeconds: 60})
 	require.NoError(t, err)
 	_, err = store.UpsertIssueSyncBinding(ctx, db.UpsertIssueSyncBindingParams{ProjectID: f.Project.ID, Provider: "notion", SourceKey: "notion:example-source", RemoteID: "example-source", DisplayName: "Example", Config: []byte(config), IntervalSeconds: 60})
 	require.NoError(t, err)
@@ -110,7 +125,7 @@ func checkIssuePublishAttach(t *testing.T, store db.Storage, _ Backend) error {
 	require.Equal(t, claim.Issue.UID, *events[0].IssueUID)
 	require.NotContains(t, string(events[0].Payload), "Native title", "issue content stays out of the audit event")
 	require.Equal(t, remote.ExternalID, mapping.ExternalID)
-	updatedBinding, err := store.IssueSyncBindingByProject(ctx, claim.Issue.ProjectID)
+	updatedBinding, err := store.IssueSyncBindingByID(ctx, claim.Binding.ID)
 	require.NoError(t, err)
 	publicConfig, err := db.PublicIssueSyncConfig(updatedBinding.Config)
 	require.NoError(t, err)
@@ -195,7 +210,7 @@ func checkIssuePublishLegacyAliasCollision(t *testing.T, store db.Storage, _ Bac
 	require.NoError(t, err)
 	legacy, err := store.UpsertImportMapping(ctx, db.ImportMappingParams{ProjectID: fixture.Project.ID, Source: binding.SourceKey, ObjectType: "issue", ExternalID: "issue-number:7", IssueID: &fixture.Issue.ID})
 	require.NoError(t, err)
-	_, err = store.DisableIssueSyncBinding(ctx, fixture.Project.ID)
+	_, err = store.DisableIssueSyncBindingByID(ctx, binding.ID)
 	require.NoError(t, err)
 	publication, ok := store.(db.IssuePublicationStore)
 	require.True(t, ok)
@@ -304,7 +319,7 @@ func checkIssuePublishDisabledAdoption(t *testing.T, store db.Storage, _ Backend
 	ctx := t.Context()
 	_, _, err := p.AttachIssuePublication(ctx, db.IssuePublicationAttach{Guard: claim.Guard, Remote: publicationRemote(), Actor: "worker"})
 	require.Error(t, err, "adoption without pending requires disabled binding")
-	_, err = store.DisableIssueSyncBinding(ctx, claim.Issue.ProjectID)
+	_, err = store.DisableIssueSyncBindingByID(ctx, claim.Binding.ID)
 	require.NoError(t, err)
 	require.NoError(t, p.ReleaseIssuePublication(ctx, claim.Guard))
 	now := time.Now().UTC().Add(time.Second)
@@ -321,7 +336,7 @@ func checkIssuePublishDisabledAdoption(t *testing.T, store db.Storage, _ Backend
 	_, replayed, err := p.AttachIssuePublication(ctx, db.IssuePublicationAttach{Guard: recovery.Guard, Remote: publicationRemote(), Actor: "restorer"})
 	require.NoError(t, err)
 	require.Empty(t, replayed, "a repeated adoption records nothing")
-	b, err := store.IssueSyncBindingByProject(ctx, claim.Issue.ProjectID)
+	b, err := store.IssueSyncBindingByID(ctx, claim.Binding.ID)
 	require.NoError(t, err)
 	require.False(t, b.Enabled)
 	return nil
@@ -336,7 +351,7 @@ func checkIssuePublishConfigRecovery(t *testing.T, _ db.Storage, backend Backend
 			ctx := t.Context()
 			var err error
 			if change == "disable" {
-				_, err = store.DisableIssueSyncBinding(ctx, claim.Issue.ProjectID)
+				_, err = store.DisableIssueSyncBindingByID(ctx, claim.Binding.ID)
 			} else {
 				_, err = store.UpsertIssueSyncBinding(ctx, db.UpsertIssueSyncBindingParams{ProjectID: claim.Issue.ProjectID, Provider: "notion", SourceKey: claim.Binding.SourceKey, RemoteID: claim.Binding.RemoteID, DisplayName: "Example renamed", Config: []byte(`{"status_sync":"two-way"}`), IntervalSeconds: 60})
 			}
@@ -352,7 +367,7 @@ func checkIssuePublishConfigRecovery(t *testing.T, _ db.Storage, backend Backend
 			_, _, err = p.AttachIssuePublication(ctx, db.IssuePublicationAttach{Guard: recovery.Guard, AttemptUID: pending.AttemptUID, Remote: remote, Actor: "worker"})
 			require.NoError(t, err)
 			if change == "disable" {
-				binding, err := store.IssueSyncBindingByProject(ctx, claim.Issue.ProjectID)
+				binding, err := store.IssueSyncBindingByID(ctx, claim.Binding.ID)
 				require.NoError(t, err)
 				require.False(t, binding.Enabled)
 			}
@@ -378,7 +393,7 @@ func checkIssuePublishInputFences(t *testing.T, store db.Storage, _ Backend) err
 	require.ErrorIs(t, err, db.ErrImportValidation, "closed issues cannot be claimed for a new publication")
 	_, err = store.UpsertImportMapping(ctx, db.ImportMappingParams{ProjectID: claim.Issue.ProjectID, Source: claim.Binding.SourceKey, ObjectType: "issue", ExternalID: "page:existing", IssueID: &claim.Issue.ID})
 	require.NoError(t, err)
-	_, err = store.DisableIssueSyncBinding(ctx, claim.Issue.ProjectID)
+	_, err = store.DisableIssueSyncBindingByID(ctx, claim.Binding.ID)
 	require.NoError(t, err)
 	existing := claimPublication(t, p, claim.Issue.ProjectID, claim.Issue.ID, false)
 	require.NotNil(t, existing.Mapping)
@@ -451,7 +466,7 @@ func checkIssuePublishOwnership(t *testing.T, store db.Storage, _ Backend) error
 	require.NoError(t, err)
 	_, err = p.ClaimIssuePublication(ctx, db.IssuePublicationClaimParams{ProjectID: second.ID, IssueID: unowned.ID, Provider: "notion", Now: now, StaleBefore: now.Add(-time.Hour), Recovery: false})
 	require.Error(t, err, "project mismatch fails despite a valid binding and unowned issue")
-	status, err := store.IssueSyncStatusByProject(ctx, second.ID)
+	status, err := syncfixture.SingleIssueSyncStatus(ctx, store, second.ID)
 	require.NoError(t, err)
 	require.Nil(t, status.SyncStartedAt, "rejected cross-project publication never acquires the binding")
 	return nil

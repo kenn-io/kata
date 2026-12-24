@@ -17,6 +17,7 @@ import (
 	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/sqlitestore"
+	"go.kenn.io/kata/internal/testfix"
 	kataclient "go.kenn.io/kata/pkg/client"
 )
 
@@ -95,6 +96,80 @@ func mcpFixedScopeFixture(t *testing.T) (*sqlitestore.Store, *mcpMoveBeforeWrite
 	session := connectTestServerWithOptions(t, Options{Client: client, Scope: scope, Actor: "worker", Version: "test"})
 	return store, wrapped, session, source, target, excluded, issue
 }
+
+func TestFixedMCPScopeFiltersBlockingCycles(t *testing.T) {
+	store, wrapped, session, source, target, excluded, subject := mcpFixedScopeFixture(t)
+	visible := testfix.CreateIssue(t, store, target.ID, "Visible", nil)
+	peer := testfix.CreateIssue(t, store, source.ID, "Peer", nil)
+	hidden := testfix.CreateIssue(t, store, excluded.ID, "Hidden", nil)
+	for _, edge := range [][2]db.Issue{{visible, subject}, {peer, hidden}, {hidden, subject}} {
+		_, err := store.CreateLink(t.Context(), db.CreateLinkParams{
+			FromIssueID: edge[0].ID, ToIssueID: edge[1].ID, Type: "blocks", Author: "worker",
+		})
+		require.NoError(t, err)
+	}
+	out := callAdministrationTool(t, session, "kata_edit", map[string]any{
+		"ref":        source.Name + "#" + subject.ShortID,
+		"add_blocks": []string{target.Name + "#" + visible.ShortID, source.Name + "#" + peer.ShortID},
+	})
+	require.Equal(t, true, out["changed"])
+	require.NotContains(t, string(mustJSON(t, out)), hidden.UID)
+	require.Equal(t, []any{map[string]any{"path": []any{
+		map[string]any{"uid": subject.UID, "ref": source.Name + "#" + subject.ShortID, "qualified_ref": source.Name + "#" + subject.ShortID, "status": "open"},
+		map[string]any{"uid": visible.UID, "ref": target.Name + "#" + visible.ShortID, "qualified_ref": target.Name + "#" + visible.ShortID, "status": "open"},
+	}, "undo": map[string]any{"ref": source.Name + "#" + subject.ShortID, "remove_blocks": []any{target.Name + "#" + visible.ShortID}}}}, out["blocking_cycles"])
+
+	// Only the changed peers need UID lookups. Reusing that filter for
+	// the cycle would also fetch the subject and the hidden member.
+	wrapped.requestsMu.Lock()
+	requests := append([]string(nil), wrapped.requests...)
+	wrapped.requestsMu.Unlock()
+	for _, member := range []db.Issue{subject, hidden} {
+		require.NotContains(t, requests, "GET /api/v1/issues/"+member.UID, "cycle projection must not load issue details")
+	}
+	undo := callAdministrationTool(t, session, "kata_edit", map[string]any{
+		"ref": source.Name + "#" + subject.ShortID, "remove_blocks": []string{target.Name + "#" + visible.ShortID},
+	})
+	require.Equal(t, true, undo["changed"])
+}
+
+func TestBlockingCycleFindsPathWithinMCPStartupScope(t *testing.T) {
+	store, _, session, source, target, excluded, subject := mcpFixedScopeFixture(t)
+	peer := testfix.CreateIssue(t, store, source.ID, "Peer", nil)
+	hidden := testfix.CreateIssue(t, store, excluded.ID, "Hidden", nil)
+	visible := testfix.CreateIssue(t, store, target.ID, "Visible", nil)
+	longer := testfix.CreateIssue(t, store, target.ID, "Longer", nil)
+	for _, edge := range [][2]db.Issue{{peer, hidden}, {hidden, subject}, {peer, visible}, {visible, longer}, {longer, subject}} {
+		_, err := store.CreateLink(t.Context(), db.CreateLinkParams{FromIssueID: edge[0].ID, ToIssueID: edge[1].ID, Type: "blocks", Author: "worker"})
+		require.NoError(t, err)
+	}
+	out := callAdministrationTool(t, session, "kata_edit", map[string]any{"ref": source.Name + "#" + subject.ShortID, "add_blocks": []string{source.Name + "#" + peer.ShortID}})
+	require.Equal(t, true, out["changed"])
+	require.NotContains(t, string(mustJSON(t, out)), hidden.UID)
+	cycles, ok := out["blocking_cycles"].([]any)
+	require.True(t, ok, "visible alternate cycle should be reported")
+	require.Len(t, cycles, 1)
+	path := cycles[0].(map[string]any)["path"].([]any)
+	require.Len(t, path, 4)
+	require.Equal(t, visible.UID, path[2].(map[string]any)["uid"])
+	require.Equal(t, longer.UID, path[3].(map[string]any)["uid"])
+}
+
+func TestBlockingCycleUndoForAddedBlocker(t *testing.T) {
+	store, _, session, source, _, _, subject := mcpFixedScopeFixture(t)
+	peer, _, err := store.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: source.ID, Title: "Peer", Author: "worker"})
+	require.NoError(t, err)
+	_, err = store.CreateLink(t.Context(), db.CreateLinkParams{FromIssueID: subject.ID, ToIssueID: peer.ID, Type: "blocks", Author: "worker"})
+	require.NoError(t, err)
+	out := callAdministrationTool(t, session, "kata_edit", map[string]any{"ref": source.Name + "#" + subject.ShortID, "add_blocked_by": []string{source.Name + "#" + peer.ShortID}})
+	cycles := out["blocking_cycles"].([]any)
+	require.Len(t, cycles, 1)
+	undo := cycles[0].(map[string]any)["undo"].(map[string]any)
+	require.Equal(t, map[string]any{"ref": source.Name + "#" + subject.ShortID, "remove_blocked_by": []any{source.Name + "#" + peer.ShortID}}, undo)
+	undone := callAdministrationTool(t, session, "kata_edit", undo)
+	require.Equal(t, true, undone["changed"])
+}
+
 func mcpMoveOutside(t *testing.T, store db.Storage, source, excluded db.Project, issue db.Issue) {
 	t.Helper()
 	_, err := store.MoveIssueProject(t.Context(), db.MoveIssueProjectIn{IssueID: issue.ID, FromProjectID: source.ID, ToProjectID: excluded.ID, IfMatchRev: issue.Revision, Actor: "worker"})

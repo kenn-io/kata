@@ -68,9 +68,8 @@ func SearchOptions() clisearch.Options {
 
 // SkipCLISearchCommand reports whether `kata cli search` leaves cmd out.
 func SkipCLISearchCommand(cmd *cobra.Command) bool {
-	// The root is runnable only for --version and help. Exclude just this
-	// node; kit still visits its ordinary command children.
-	if cmd == cmd.Root() {
+	// Skip the root and help-only groups. Kit still visits their children.
+	if cmd == cmd.Root() || cmd.Annotations["kataHelpOnly"] == "true" {
 		return true
 	}
 	path := cmd.CommandPath()

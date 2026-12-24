@@ -398,13 +398,17 @@ type inputState struct {
 	preSplitDetail         *detailModel
 	preSplitDetailCaptured bool
 	target                 formTarget
-	formGen                int64
-	attachments            []closeAttachment // close form: the issue's attachments, in radio order after "none"
-	dates                  datesFormState
-	del                    deleteFormState
-	recurrence             recurrenceFormState
-	suggestHighlight       int
-	suggestScroll          int
+	// replaceParent and replaceRevision are the parent and issue revision
+	// the parent prompt's confirmation was shown for.
+	replaceParent    string
+	replaceRevision  int64
+	formGen          int64
+	attachments      []closeAttachment // close form: the issue's attachments, in radio order after "none"
+	dates            datesFormState
+	del              deleteFormState
+	recurrence       recurrenceFormState
+	suggestHighlight int
+	suggestScroll    int
 }
 
 type listSelectionSnapshot struct {

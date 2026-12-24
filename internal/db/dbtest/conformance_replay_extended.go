@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/dbtest/syncfixture"
 )
 
 const (
@@ -99,13 +100,13 @@ func checkSnapshotReplayExtendedState(t *testing.T, store db.Storage) error {
 	require.Len(t, labels, 1)
 	assert.Equal(t, "restored", labels[0].Label)
 
-	binding, err := store.IssueSyncBindingByProject(ctx, project.ID)
+	binding, err := syncfixture.SingleIssueSyncBinding(ctx, store, project.ID)
 	if err != nil {
 		return fmt.Errorf("read replay issue-sync binding: %w", err)
 	}
 	assert.Equal(t, int64(71), binding.ID)
 	assert.False(t, binding.Enabled, "ordinary restores disable external sync")
-	status, err := store.IssueSyncStatusByProject(ctx, project.ID)
+	status, err := syncfixture.SingleIssueSyncStatus(ctx, store, project.ID)
 	if err != nil {
 		return fmt.Errorf("read replay issue-sync status: %w", err)
 	}
@@ -934,7 +935,7 @@ func checkSnapshotReplayCompatibilityOptions(t *testing.T, store db.Storage) err
 	if err != nil {
 		return err
 	}
-	binding, err := store.IssueSyncBindingByProject(ctx, project.ID)
+	binding, err := syncfixture.SingleIssueSyncBinding(ctx, store, project.ID)
 	if err != nil {
 		return err
 	}
