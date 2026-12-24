@@ -27,7 +27,24 @@ func notionSyncEnableRemoteError(err error, validationMessage string) error {
 	if errors.Is(err, context.DeadlineExceeded) {
 		return api.NewError(http.StatusGatewayTimeout, "notion_timeout", context.DeadlineExceeded.Error(), "", nil)
 	}
-	return notionSyncValidation(validationMessage)
+	if status, ok := errors.AsType[*issuesync.StatusError](err); ok {
+		switch status.HTTPStatus {
+		case http.StatusUnauthorized:
+			return notionSyncValidation("Notion rejected the token (HTTP 401); get a valid token, then stop and start the daemon from an environment that has it (`kata daemon restart` keeps the old one)")
+		case http.StatusNotFound:
+			return notionSyncValidation(validationMessage + " (HTTP 404); share the database with the Notion integration that owns the token, or correct the ID")
+		}
+	}
+	return notionSyncValidation(validationMessage + providerHTTPStatus(err))
+}
+
+// providerHTTPStatus returns the HTTP status a sync provider refused a request
+// with, such as " (HTTP 403)", or nothing when it gave none.
+func providerHTTPStatus(err error) string {
+	if status, ok := errors.AsType[*issuesync.StatusError](err); ok && status.HTTPStatus >= 400 {
+		return fmt.Sprintf(" (HTTP %d)", status.HTTPStatus)
+	}
+	return ""
 }
 
 func notionSyncEnableParams(ctx context.Context, cfg httpd.Config, in *api.EnableIssueSyncRequest) (db.UpsertIssueSyncBindingParams, error) {
@@ -165,7 +182,7 @@ func notionSyncEnableParams(ctx context.Context, cfg httpd.Config, in *api.Enabl
 	}
 	session, err := notionSyncFetcher(cfg).ForRun(ctx)
 	if err != nil {
-		return empty, notionSyncEnableRemoteError(err, "Notion credentials are unavailable; configure the daemon token environment variable")
+		return empty, notionSyncEnableRemoteError(err, "Notion token is missing; set KATA_NOTION_TOKEN (or the variable named by [notion_sync].token_env), then stop and start the daemon from an environment that has it (`kata daemon restart` keeps the old one)")
 	}
 	if hasDatabase {
 		container, err := session.Database(ctx, database)
@@ -186,7 +203,7 @@ func notionSyncEnableParams(ctx context.Context, cfg httpd.Config, in *api.Enabl
 	}
 	schema, err := session.DataSource(ctx, source)
 	if err != nil {
-		return empty, notionSyncEnableRemoteError(err, "cannot access Notion data source schema")
+		return empty, notionSyncEnableRemoteError(err, "cannot access Notion data source")
 	}
 	selectors.StatusProperty = stringsIn["status_property"]
 	selectors.AssigneeProperty = stringsIn["assignee_property"]

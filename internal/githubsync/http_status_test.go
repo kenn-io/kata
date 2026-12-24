@@ -166,6 +166,49 @@ func TestGitHubStatusPreservesMatchingStateAndRejectsStaleAdmission(t *testing.T
 	}
 }
 
+func TestGitHubStatusRefusalsNameWhatWasRefused(t *testing.T) {
+	const repoPath = "/repos/example-owner/example-repo"
+	const issuePath = repoPath + "/issues/7"
+	for _, tc := range []struct {
+		name, method, path string
+		code               int
+		pending            bool
+		want               string
+	}{
+		{"pending issue read", http.MethodGet, issuePath, http.StatusGone, true, "GitHub issue #7 was not reopened because GitHub refused to read its status (HTTP 410)."},
+		{"pending repository read", http.MethodGet, repoPath, http.StatusForbidden, true, "GitHub issue #7 was not reopened because GitHub refused to read repository example-owner/example-repo (HTTP 403)."},
+		{"pending write", http.MethodPatch, issuePath, http.StatusForbidden, true, "GitHub issue #7 was not reopened because GitHub refused the change (HTTP 403). Check that the token has Issues: write permission."},
+		{"issue read", http.MethodGet, issuePath, http.StatusForbidden, false, "GitHub refused to read the status of issue #7 (HTTP 403)."},
+		{"repository read", http.MethodGet, repoPath, http.StatusForbidden, false, "GitHub refused to read repository example-owner/example-repo (HTTP 403)."},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.Method == tc.method && r.URL.Path == tc.path {
+					w.WriteHeader(tc.code)
+					return
+				}
+				if r.URL.Path == repoPath {
+					require.NoError(t, json.MarshalWrite(w, map[string]any{"id": 123, "full_name": "example-owner/example-repo"}))
+					return
+				}
+				require.NoError(t, json.MarshalWrite(w, statusIssueWire("closed")))
+			}))
+			defer server.Close()
+			f := NewHTTPFetcher(HTTPFetcherConfig{Client: server.Client(), CredentialResolver: newStaticHTTPFetcherTestResolver("test-token"), RESTBaseURLOverride: server.URL})
+			raw, err := f.ForBinding(t.Context(), statusConfig().Binding())
+			require.NoError(t, err)
+			session := raw.(StatusSession)
+			if tc.pending {
+				_, err = session.WriteStatus(t.Context(), statusConfig(), "issue-id:456", 7, "open", func() error { return nil })
+			} else {
+				_, err = session.ReadStatus(t.Context(), statusConfig(), "issue-id:456", 7)
+			}
+			require.True(t, issuesync.IsBlockedStatusWarning(err))
+			require.EqualError(t, err, tc.want)
+		})
+	}
+}
+
 func TestGitHubStatusRejectsRedirectsAndSanitizesFailures(t *testing.T) {
 	for _, code := range []int{302, 401, 403, 404, 409, 429, 503} {
 		t.Run(http.StatusText(code), func(t *testing.T) {
@@ -203,6 +246,9 @@ func TestGitHubStatusRejectsRedirectsAndSanitizesFailures(t *testing.T) {
 			require.Equal(t, 1, patches)
 			require.Equal(t, code >= 500, delivery.Ambiguous)
 			require.Equal(t, code == http.StatusForbidden, delivery.RateLimited)
+			if code == http.StatusNotFound {
+				require.Contains(t, err.Error(), "GitHub issue #7 was not closed because GitHub refused the change (HTTP 404).")
+			}
 			require.NotContains(t, err.Error(), "test-secret")
 			require.NotContains(t, err.Error(), foreign.URL)
 		})

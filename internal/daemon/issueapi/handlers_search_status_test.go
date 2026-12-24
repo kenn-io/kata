@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 
+	"go.kenn.io/kata/internal/daemon/search"
+
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -19,11 +21,12 @@ import (
 
 // Closed comment history must not consume the lexical candidate budget.
 func TestSearchStatusFiltersCommentsBeforeCandidateLimit(t *testing.T) {
+	search.SetCandidateLimitsForTest(t, 20, 60)
 	env := testenv.New(t)
 	ctx := t.Context()
 	project, err := env.DB.CreateProject(ctx, "spoke-project")
 	require.NoError(t, err)
-	for i := range 205 {
+	for i := range search.FetchCap + 5 {
 		issue, _, err := env.DB.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: fmt.Sprintf("historical task %d", i), Author: "tester"})
 		require.NoError(t, err)
 		_, _, err = env.DB.CreateComment(ctx, db.CreateCommentParams{IssueID: issue.ID, Author: "tester", Body: strings.Repeat("runnerrefused ", 10)})
@@ -70,4 +73,19 @@ func TestSearchStatusRejectsInvalidExplicitValues(t *testing.T) {
 			daemontest.AssertAPIError(t, resp.StatusCode, body, http.StatusBadRequest, "validation")
 		})
 	}
+}
+
+func TestSearchCloseMessage(t *testing.T) {
+	env := testenv.New(t)
+	ctx := t.Context()
+	project, issue := daemontest.SeedProjectAndIssue(t, env)
+	_, _, _, err := env.DB.CloseIssue(ctx, issue.ID, "wontfix", "tester", "Removed \"obsolete\"\nformatter", nil)
+	require.NoError(t, err)
+	resp, body := daemontest.EnvGetRaw(t, env, daemontest.ProjectPath(project.ID)+"/search?q=obsolete+formatter&status=closed")
+	require.Equal(t, http.StatusOK, resp.StatusCode, string(body))
+	var got api.SearchResponse
+	require.NoError(t, json.Unmarshal(body, &got.Body))
+	require.Len(t, got.Body.Results, 1)
+	require.Equal(t, issue.UID, got.Body.Results[0].Issue.UID)
+	require.Equal(t, []string{"close_message"}, got.Body.Results[0].MatchedIn)
 }

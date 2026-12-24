@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -498,18 +499,31 @@ func warnCodexHooksUpdate(err error) {
 }
 
 // warnBeadsConflict tells the user kata declined to edit a file in place
-// because it still carries a beads integration block, and points at the sidecar
-// proposal kata wrote instead. Suppressed in machine-output modes, matching
-// warnGitignoreUpdate.
-func warnBeadsConflict(originalPath, sidecarPath string) {
-	if cli.CurrentOutputMode() != cli.OutputHuman {
-		return
-	}
+// because it still carries a Beads block, and points at the sidecar proposal
+// kata wrote instead. If the proposal still mentions `bd`, it also gives the
+// first and last lines that do. The warning goes to stderr in every mode.
+func warnBeadsConflict(originalPath, sidecarPath, proposed string) {
 	cwd, err := os.Getwd()
 	if err != nil {
 		cwd = ""
 	}
 	fmt.Fprint(os.Stderr, beadsConflictMessage(cwd, originalPath, sidecarPath))
+	first, last := 0, 0
+	for i, line := range strings.Split(proposed, "\n") {
+		if bdWord.MatchString(line) {
+			if first == 0 {
+				first = i + 1
+			}
+			last = i + 1
+		}
+	}
+	if first != 0 {
+		location := fmt.Sprintf("line %d", first)
+		if last != first {
+			location = fmt.Sprintf("lines %d to %d", first, last)
+		}
+		fmt.Fprintf(os.Stderr, "      The copy still mentions `bd` on %s. Remove any outdated instructions before adopting it.\n", location)
+	}
 }
 
 // beadsConflictMessage builds the human hint for a declined in-place edit.
@@ -521,9 +535,9 @@ func beadsConflictMessage(cwd, originalPath, sidecarPath string) string {
 	sidecar := displayPath(cwd, sidecarPath)
 	original := displayPath(cwd, originalPath)
 	return fmt.Sprintf(
-		"kata: %s still contains a beads integration block; left it untouched.\n"+
-			"      Wrote a migrated copy to %s (beads block removed, kata guidance added).\n"+
-			"      Review it, then `mv %s %s` to adopt — or delete it to keep the original.\n",
+		"kata: %s still contains a Beads block; left it untouched.\n"+
+			"      Wrote a migrated copy to %s (Beads blocks removed, kata guidance added).\n"+
+			"      Review it, then `mv %s %s` to adopt it, or delete it to keep the original.\n",
 		label, sidecar, cli.ShellQuote(sidecar), cli.ShellQuote(original))
 }
 
@@ -625,16 +639,16 @@ const (
 )
 
 // agentsProposalSuffix names the sidecar kata writes when it refuses to edit a
-// file in place because it still carries a beads integration block. The user
-// reviews it and moves it over the original when ready.
+// file in place because it still carries a Beads block. The user reviews it and
+// moves it over the original when ready.
 const agentsProposalSuffix = ".kata-proposed"
 
 // applyAgentGuidance is the entry point for `--with-agents`. It writes kata's
 // block into existing real agent guidance files (AGENTS.md and CLAUDE.md), or
 // creates AGENTS.md when neither exists. When migrating off beads, it sidesteps
-// a destructive edit: if a file still carries a beads integration block, kata
-// leaves it untouched and writes a <file>.kata-proposed copy (beads block
-// removed, kata block added) for the user to adopt or discard.
+// a destructive edit: if a file still carries a Beads integration or Codex setup
+// block, kata leaves it untouched and writes a <file>.kata-proposed copy (Beads
+// blocks removed, kata block added) for the user to adopt or discard.
 func applyAgentGuidance(dir, mode string) (bool, error) {
 	block, err := agentguide.ManagedBlock(mode)
 	if err != nil {
@@ -700,12 +714,11 @@ func applyAgentGuidanceFile(path string, exists bool, block string) (bool, error
 		return false, err
 	}
 	exists = exists && readExists
-	if exists && hasBeadsBlock(content) {
-		sidecar, err := writeMigrationProposal(path, content, block)
+	if stripped := stripBeadsBlocks(content); exists && stripped != content {
+		err := writeMigrationProposal(path, stripped, block)
 		if err != nil {
 			return false, err
 		}
-		warnBeadsConflict(path, sidecar)
 		return true, nil
 	}
 	return ensureAgentsBlock(path, content, exists, block)
@@ -734,19 +747,20 @@ func ensureAgentsBlock(path, content string, exists bool, block string) (bool, e
 	return true, nil
 }
 
-// writeMigrationProposal writes a <path><suffix> copy of an existing file with
-// the beads block stripped and kata's block added, leaving the original
-// untouched. Returns the sidecar path.
-func writeMigrationProposal(path, content, block string) (string, error) {
-	proposed, err := agentguide.UpsertManagedBlock(stripBeadsBlock(content), block)
+// writeMigrationProposal adds kata's block to content, which the caller has
+// already stripped of Beads blocks, and writes the result to <path><suffix>. It
+// leaves the original untouched and tells the user where the copy is.
+func writeMigrationProposal(path, content, block string) error {
+	proposed, err := agentguide.UpsertManagedBlock(content, block)
 	if err != nil {
-		return "", err
+		return err
 	}
 	sidecar := path + agentsProposalSuffix
 	if err := writeNewGuidanceFile(sidecar, []byte(proposed)); err != nil {
-		return "", err
+		return err
 	}
-	return sidecar, nil
+	warnBeadsConflict(path, sidecar, proposed)
+	return nil
 }
 
 // writeNewGuidanceFile creates path with data, refusing to follow a symlink a
@@ -776,31 +790,31 @@ func rewriteGuidanceFile(path string, data []byte) error {
 	return err
 }
 
-// hasBeadsBlock reports whether content carries a complete beads integration
-// block (both markers, in order).
-func hasBeadsBlock(content string) bool {
-	begin := strings.Index(content, beadsBlockBeginPrefix)
-	if begin == -1 {
-		return false
-	}
-	return strings.Contains(content[begin:], beadsBlockEnd)
+var bdWord = regexp.MustCompile(`\bbd\b`)
+
+// Beads can install either or both blocks. Leave unmatched markers alone.
+func stripBeadsBlocks(content string) string {
+	content = stripBeadsBlock(content, beadsBlockBeginPrefix, beadsBlockEnd)
+	return stripBeadsBlock(content, "<!-- BEGIN BEADS CODEX SETUP", "<!-- END BEADS CODEX SETUP -->")
 }
 
-// stripBeadsBlock removes the beads integration block and collapses the blank
-// space it leaves at the seam. Content without a complete block is returned
-// unchanged. A non-empty result ends with a newline.
-func stripBeadsBlock(content string) string {
-	begin := strings.Index(content, beadsBlockBeginPrefix)
-	if begin == -1 {
+// stripBeadsBlock removes each block whose markers fill their own lines. Text
+// that only starts like a marker is the user's, so it never opens or closes one.
+func stripBeadsBlock(content, beginPrefix, endMarker string) string {
+	begin := regexp.MustCompile(`(?m)^` + regexp.QuoteMeta(beginPrefix) + `.*-->[ \t\r]*$`)
+	end := regexp.MustCompile(`(?m)^` + regexp.QuoteMeta(endMarker) + `[ \t\r]*$`)
+	first := begin.FindStringIndex(content)
+	if first == nil {
 		return content
 	}
-	rel := strings.Index(content[begin:], beadsBlockEnd)
-	if rel == -1 {
+	closer := end.FindStringIndex(content[first[1]:])
+	if closer == nil {
 		return content
 	}
-	end := begin + rel + len(beadsBlockEnd)
-	prefix := strings.TrimRight(content[:begin], "\n")
-	suffix := strings.TrimLeft(content[end:], "\n")
+	openers := begin.FindAllStringIndex(content[:first[1]+closer[0]], -1)
+	start := openers[len(openers)-1][0]
+	prefix := strings.TrimRight(content[:start], "\r\n")
+	suffix := strings.TrimLeft(stripBeadsBlock(content[first[1]+closer[1]:], beginPrefix, endMarker), "\r\n")
 	switch {
 	case prefix == "":
 		return suffix

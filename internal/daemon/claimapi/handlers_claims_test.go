@@ -375,6 +375,17 @@ func TestClaimAuthForceReleaseRejectsEnrollmentAndUsesAdminAuth(t *testing.T) {
 	})
 }
 
+func TestClaimStatusForSpokeRestoreAfterSoftDelete(t *testing.T) {
+	env := testenv.New(t, testenv.WithAuthToken("admin-token"))
+	project, issue := daemontest.CreateClaimHubIssue(t, env)
+	token := daemontest.CreateClaimEnrollment(t, env, project.ID, daemontest.FederationTestSpokeUID, "claim")
+	_, _, _, err := env.DB.SoftDeleteIssue(t.Context(), issue.ID, "tester", "")
+	require.NoError(t, err)
+
+	resp, raw := daemontest.EnvDoRaw(t, env, http.MethodGet, daemontest.ClaimStatusPath(project.ID, issue.UID), nil, daemontest.Bearer(token.Token))
+	require.Equal(t, http.StatusOK, resp.StatusCode, string(raw))
+}
+
 func TestClaimAuthStatusReadsStillRequireAuthPolicyOrClaimEnrollment(t *testing.T) {
 	env := testenv.New(t, testenv.WithAuthToken("admin-token"))
 	project, issue := daemontest.CreateClaimHubIssue(t, env)

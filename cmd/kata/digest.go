@@ -7,6 +7,7 @@ import (
 	"encoding/json/v2"
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
@@ -100,7 +101,7 @@ cross-project digest.`,
 				AllProjects:  allProjects,
 				Since:        since,
 				Until:        until,
-				Actors:       actors,
+				Actors:       slices.DeleteFunc(actors, func(actor string) bool { return actor == "" }),
 			})
 			if err != nil {
 				return err
@@ -125,7 +126,7 @@ cross-project digest.`,
 	cmd.Flags().StringVar(&untilStr, "until", "", "window end (default: now)")
 	cmd.Flags().Int64Var(&projectIDArg, "project-id", 0, "scope to a specific project id")
 	cmd.Flags().BoolVar(&allProjects, "all", false, "summarize all projects")
-	cmd.Flags().StringSliceVar(&actors, "actor", nil, "limit to one or more actors (repeatable)")
+	cmd.Flags().StringArrayVar(&actors, "actor", nil, "limit to one actor (repeat for multiple actors)")
 	return cmd
 }
 

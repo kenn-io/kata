@@ -23,7 +23,7 @@ import (
 	"go.kenn.io/kata/internal/metadata"
 )
 
-func executeCloseAttachmentCLI(t *testing.T, base string, args ...string) (string, error) {
+func executeSpokeCLI(t *testing.T, base string, args ...string) (string, error) {
 	t.Helper()
 	resetFlags(t)
 	cmd := clitest.NewRootCmd()
@@ -41,7 +41,7 @@ const attachmentCloseMessage = "Delivered the final report and checked its compl
 func TestCloseAttachmentCLI(t *testing.T) {
 	env, f, ref := attachmentCLIEnv(t)
 	seedCLILink(f)
-	out, err := executeCloseAttachmentCLI(t, env.URL, "close", ref, "--done", "-m", attachmentCloseMessage, "--docbank", "42", "--docbank", "/reports/report.pdf", "--test", "document check", "--json")
+	out, err := executeSpokeCLI(t, env.URL, "close", ref, "--done", "-m", attachmentCloseMessage, "--docbank", "42", "--docbank", "/reports/report.pdf", "--test", "document check", "--json")
 	require.NoError(t, err, out)
 	result := api.MutationResponse{}.Body
 	require.NoError(t, json.Unmarshal([]byte(out), &result))
@@ -61,15 +61,15 @@ func TestCloseAttachmentCLISuffixAndCanonicalReplay(t *testing.T) {
 	require.NoError(t, err)
 	var linked api.AddAttachmentResponseBody
 	require.NoError(t, json.Unmarshal([]byte(out), &linked))
-	out, err = executeCloseAttachmentCLI(t, env.URL, "close", ref, "--done", "-m", attachmentCloseMessage, "--evidence", "attachment:"+linked.ID[len(linked.ID)-8:], "--idempotency-key", "document-close", "--json")
+	out, err = executeSpokeCLI(t, env.URL, "close", ref, "--done", "-m", attachmentCloseMessage, "--evidence", "attachment:"+linked.ID[len(linked.ID)-8:], "--idempotency-key", "document-close", "--json")
 	require.NoError(t, err, out)
 	_, err = executeAttachmentCLI(t, env.URL, "rm", ref, linked.ID)
 	require.NoError(t, err)
-	out, err = executeCloseAttachmentCLI(t, env.URL, "close", ref, "--done", "-m", attachmentCloseMessage, "--evidence", "attachment:"+linked.ID, "--idempotency-key", "document-close", "--json")
+	out, err = executeSpokeCLI(t, env.URL, "close", ref, "--done", "-m", attachmentCloseMessage, "--evidence", "attachment:"+linked.ID, "--idempotency-key", "document-close", "--json")
 	require.NoError(t, err, out)
 	require.Contains(t, out, `"reused":true`)
 	for _, mode := range []string{"--agent", "--quiet"} {
-		out, err = executeCloseAttachmentCLI(t, env.URL, "show", ref, mode)
+		out, err = executeSpokeCLI(t, env.URL, "show", ref, mode)
 		require.NoError(t, err)
 		require.Contains(t, out, "report.pdf")
 		require.Contains(t, out, "12 bytes")
@@ -82,7 +82,7 @@ func TestCloseDocbankPreflight(t *testing.T) {
 			env, f, ref := attachmentCLIEnv(t)
 			seedCLILink(f)
 			base := []string{"close", ref, "-m", attachmentCloseMessage, "--docbank", "42"}
-			_, err := executeCloseAttachmentCLI(t, env.URL, append(base, args...)...)
+			_, err := executeSpokeCLI(t, env.URL, append(base, args...)...)
 			require.Error(t, err)
 			require.Empty(t, f.Requests())
 		})
@@ -91,7 +91,7 @@ func TestCloseDocbankPreflight(t *testing.T) {
 func TestCloseDocbankPartialFailureAndRetry(t *testing.T) {
 	env, f, ref := attachmentCLIEnv(t)
 	seedCLILink(f)
-	_, err := executeCloseAttachmentCLI(t, env.URL, "close", ref, "--done", "-m", attachmentCloseMessage, "--docbank", "42", "--docbank", "99")
+	_, err := executeSpokeCLI(t, env.URL, "close", ref, "--done", "-m", attachmentCloseMessage, "--docbank", "42", "--docbank", "99")
 	require.ErrorContains(t, err, "99")
 	require.ErrorContains(t, err, "already linked")
 	p, e := env.DB.ProjectByName(t.Context(), "spoke-project")
@@ -112,7 +112,7 @@ func TestCloseDocbankPartialFailureAndRetry(t *testing.T) {
 	require.ErrorContains(t, err, linkedID)
 	cursor, e := env.DB.MaxEventID(t.Context())
 	require.NoError(t, e)
-	out, err := executeCloseAttachmentCLI(t, env.URL, "close", ref, "--done", "-m", attachmentCloseMessage, "--docbank", "42", "--json")
+	out, err := executeSpokeCLI(t, env.URL, "close", ref, "--done", "-m", attachmentCloseMessage, "--docbank", "42", "--json")
 	require.NoError(t, err, out)
 	result := api.MutationResponse{}.Body
 	require.NoError(t, json.Unmarshal([]byte(out), &result))
@@ -150,7 +150,7 @@ func TestCloseAttachmentCLIOldDaemon(t *testing.T) {
 	}))
 	defer server.Close()
 	for _, args := range [][]string{{"--docbank", "42"}, {"--evidence", "attachment:01K7E222222222222222222222"}} {
-		_, err := executeCloseAttachmentCLI(t, server.URL, append([]string{"close", ref, "--done", "-m", attachmentCloseMessage}, args...)...)
+		_, err := executeSpokeCLI(t, server.URL, append([]string{"close", ref, "--done", "-m", attachmentCloseMessage}, args...)...)
 		require.ErrorContains(t, err, "requires daemon API 0.39.0")
 		require.Zero(t, writes)
 		require.Empty(t, f.Requests())
@@ -160,7 +160,7 @@ func TestCloseAttachmentCLIOldDaemon(t *testing.T) {
 func TestCloseAttachmentAgentOutputKeepsEvidenceID(t *testing.T) {
 	env, f, ref := attachmentCLIEnv(t)
 	seedCLILink(f)
-	out, err := executeCloseAttachmentCLI(t, env.URL, "close", ref, "--done", "-m", attachmentCloseMessage, "--docbank", "42", "--agent")
+	out, err := executeSpokeCLI(t, env.URL, "close", ref, "--done", "-m", attachmentCloseMessage, "--docbank", "42", "--agent")
 	require.NoError(t, err, out)
 	require.Contains(t, out, "Evidence: attachment:")
 }
@@ -181,11 +181,11 @@ func TestCloseAttachmentPreservesLowercaseFullIDForReplay(t *testing.T) {
 	_, err = env.DB.PatchIssueMetadata(t.Context(), db.PatchIssueMetadataIn{IssueID: issue.ID, Actor: "operator", Patch: map[string]jsontext.Value{metadata.AttachmentPrefix + id: entry}})
 	require.NoError(t, err)
 	args := []string{"close", ref, "--done", "-m", attachmentCloseMessage, "--evidence", "attachment:" + id, "--idempotency-key", "lowercase-close", "--json"}
-	out, err := executeCloseAttachmentCLI(t, env.URL, args...)
+	out, err := executeSpokeCLI(t, env.URL, args...)
 	require.NoError(t, err, out)
 	_, err = env.DB.PatchIssueMetadata(t.Context(), db.PatchIssueMetadataIn{IssueID: issue.ID, Actor: "operator", Patch: map[string]jsontext.Value{metadata.AttachmentPrefix + id: nil}})
 	require.NoError(t, err)
-	out, err = executeCloseAttachmentCLI(t, env.URL, args...)
+	out, err = executeSpokeCLI(t, env.URL, args...)
 	require.NoError(t, err, out)
 	require.Contains(t, out, `"reused":true`)
 }

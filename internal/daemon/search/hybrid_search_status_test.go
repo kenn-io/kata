@@ -74,6 +74,7 @@ func TestSearchStatusTracksCloseAndReopenWithoutReembedding(t *testing.T) {
 // A status-only filter must trigger deep retrieval and report an exhausted
 // candidate budget just as a label filter does.
 func TestSearchStatusCandidateLimits(t *testing.T) {
+	SetCandidateLimitsForTest(t, 20, 60)
 	ctx := t.Context()
 	store := newReconcilerTestStore(t)
 	project, err := store.CreateProject(ctx, "spoke-project")

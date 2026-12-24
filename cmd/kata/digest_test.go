@@ -14,6 +14,29 @@ import (
 	"go.kenn.io/kata/internal/testenv"
 )
 
+func TestDigest_LiteralActorFilters(t *testing.T) {
+	env, dir := setupCLIEnv(t)
+	for _, actor := range []string{"Lee, Morgan", "Lee", "Ana"} {
+		runCLIAs(t, env, dir, actor, "create", "Work by "+actor)
+	}
+
+	out := runCLI(t, env, dir, "digest", "--since", "1h", "--agent", "--actor", "Lee, Morgan")
+	assert.Contains(t, out, "OK digest count=1 ")
+	assert.Contains(t, out, `actor="Lee, Morgan" `)
+
+	out = runCLI(t, env, dir, "digest", "--since", "1h", "--agent", "--actor", "Lee, Morgan", "--actor", "Ana")
+	assert.Contains(t, out, "OK digest count=2 ")
+	assert.Contains(t, out, `actor="Lee, Morgan" `)
+	assert.Contains(t, out, "actor=Ana ")
+
+	out = runCLI(t, env, dir, "digest", "--since", "1h", "--agent", "--actor", "", "--actor", "Ana")
+	assert.Contains(t, out, "OK digest count=1 ")
+	assert.Contains(t, out, "actor=Ana ")
+
+	out = runCLI(t, env, dir, "digest", "--since", "1h", "--agent", "--actor", "")
+	assert.Contains(t, out, "OK digest count=3 ")
+}
+
 func TestDigest_AllIncludesMultipleProjects(t *testing.T) {
 	env := testenv.New(t)
 	spokeDir, _ := initLocalBoundWorkspace(t, env, "spoke-project")

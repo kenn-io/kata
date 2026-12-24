@@ -64,6 +64,9 @@ For what to work on next, use kata ready or kata next instead.`,
 			if all && (strings.TrimSpace(cli.Flags.Project) != "" || strings.TrimSpace(cli.Flags.Workspace) != "") {
 				return &cli.Error{Message: "--all is mutually exclusive with --project and --workspace", Kind: cli.KindUsage, ExitCode: cli.ExitUsage}
 			}
+			if err := normalizeLabelFilters(labels, noLabels); err != nil {
+				return err
+			}
 			ctx := cmd.Context()
 			ctx, baseURL, err := cli.EnsureDaemonContext(ctx)
 			if err != nil {
@@ -254,6 +257,10 @@ For what to work on next, use kata ready or kata next instead.`,
 						ref = i.QualifiedID
 					}
 					successor := listSuccessor(i.Successor, i.QualifiedID, i.ShortID, all)
+					var blocked cli.AgentField
+					if i.Blocked {
+						blocked = cli.AgentRowField("blocked", "true")
+					}
 					if err := cli.WriteAgentKVRow(out,
 						cli.AgentRowField("issue", ref),
 						cli.AgentRowField("status", i.Status),
@@ -262,6 +269,7 @@ For what to work on next, use kata ready or kata next instead.`,
 						cli.AgentRowListField("labels", i.Labels),
 						cli.AgentRowField("title", i.Title),
 						cli.AgentRowField("revision", fmt.Sprint(i.Revision)),
+						blocked,
 						cli.AgentOptionalRowField("reason", i.ClosedReason),
 						cli.AgentOptionalRowField("successor", &successor),
 					); err != nil {
