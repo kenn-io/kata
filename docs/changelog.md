@@ -9,8 +9,8 @@ All notable changes to kata, grouped by release. Versioned releases start with
 
 ## Unreleased
 
-- Read one recipient’s inbox over HTTP and watch for changes on the event stream (API `0.156.0`).
-
+- Read one recipient's inbox over HTTP and watch it for changes (API `0.156.0`).
+  See [Inbox reads and events](reference/http-api.md#inbox-reads-and-events).
 - Read an issue's brief even when its `context.paths` or `context.urls` isn't a
   list of strings. `kata brief` and the MCP `kata_brief` tool used to fail; they
   now leave out that list and show a warning naming the key. See

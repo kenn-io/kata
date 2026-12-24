@@ -358,7 +358,7 @@ activity in projects the owner cannot see send nothing.
 A ping carries no identifiers, titles, bodies, comments, or credentials. To read
 the inbox, load `kata_load_coordination`, follow `kata_inbox.next_cursor` until
 it is absent, deduplicate requests by project and issue UID, and use `kata_show`
-for details. HTTP clients can instead page `GET /api/v1/inbox?for=...`; see
+for details. HTTP clients can read every page of `GET /api/v1/inbox?for=...` instead; see
 [Inbox reads and events](../reference/http-api.md#inbox-reads-and-events). See
 the [native cron MCP example](../reference/cron.md) for recurring inbox delivery.
 

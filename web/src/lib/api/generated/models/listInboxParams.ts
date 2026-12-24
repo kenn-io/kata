@@ -4,22 +4,22 @@
 
 export type ListInboxParams = {
   /**
-   * Exact recipient actor or actor/teammate
+   * Exact recipient, as actor or actor/teammate
    */
   for: string
   /**
-   * Restrict to one project
+   * Read only this project
    * @minimum 1
    */
   project_id?: number
   /**
-   * Candidate page size, default 20 and maximum 100
+   * Issues to check per page. A page can return fewer requests.
    * @minimum 1
    * @maximum 100
    */
   limit?: number
   /**
-   * Follow next_cursor even on empty pages
+   * next_cursor from the previous page. Follow it even when a page has no requests.
    */
   cursor?: string
 }

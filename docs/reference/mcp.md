@@ -1075,7 +1075,7 @@ replication endpoints remain CLI or operator workflows.
 
 ## Native inbox events
 
-HTTP clients can also [read and watch an exact inbox](http-api.md#inbox-reads-and-events).
+HTTP clients can also [read and watch one recipient's inbox](http-api.md#inbox-reads-and-events).
 
 The daemon owns MCP Events. Enable it with `[mcp_events] enabled = true` in
 the daemon configuration (see [MCP Events](configuration.md#mcp-events)). Once

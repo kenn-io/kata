@@ -34,14 +34,15 @@ var (
 
 // EventsOptions selects what Events streams.
 type EventsOptions struct {
-	// For selects a live stream of changes to this exact recipient's inbox.
-	// Inbox streams have no event IDs and cannot be resumed with LastEventID.
+	// For streams changes to this exact recipient's inbox instead of events.
+	// The daemon rejects it together with LastEventID.
 	For string
 	// ProjectID limits the stream to one project. Nil streams every project the
 	// caller can see.
 	ProjectID *int64
 	// LastEventID resumes after that event id, sent as Last-Event-ID. Zero
-	// replays from the beginning, or sends a reset if history exceeds the cap.
+	// replays from the beginning, or yields a reset if events were purged or
+	// there are too many to replay.
 	LastEventID int64
 }
 

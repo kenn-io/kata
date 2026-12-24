@@ -10951,7 +10951,7 @@ paths:
       description: Streams durable events as Server-Sent Events. Clients may resume with Last-Event-ID or after_id, but not both.
       operationId: streamEvents
       parameters:
-        - description: Optional exact inbox recipient; streams live inbox changes without event IDs.
+        - description: Exact inbox recipient, as actor or actor/teammate. Streams inbox.ready, then inbox.changed on each change, instead of durable events. Cannot be combined with after_id or Last-Event-ID.
           in: query
           name: for
           schema:
@@ -11398,40 +11398,40 @@ paths:
     get:
       operationId: listInbox
       parameters:
-        - description: Exact recipient actor or actor/teammate
+        - description: Exact recipient, as actor or actor/teammate
           explode: false
           in: query
           name: for
           required: true
           schema:
-            description: Exact recipient actor or actor/teammate
+            description: Exact recipient, as actor or actor/teammate
             type: string
-        - description: Restrict to one project
+        - description: Read only this project
           explode: false
           in: query
           name: project_id
           schema:
-            description: Restrict to one project
+            description: Read only this project
             format: int64
             minimum: 1
             type: integer
-        - description: Candidate page size, default 20 and maximum 100
+        - description: Issues to check per page. A page can return fewer requests.
           explode: false
           in: query
           name: limit
           schema:
             default: 20
-            description: Candidate page size, default 20 and maximum 100
+            description: Issues to check per page. A page can return fewer requests.
             format: int64
             maximum: 100
             minimum: 1
             type: integer
-        - description: Follow next_cursor even on empty pages
+        - description: next_cursor from the previous page. Follow it even when a page has no requests.
           explode: false
           in: query
           name: cursor
           schema:
-            description: Follow next_cursor even on empty pages
+            description: next_cursor from the previous page. Follow it even when a page has no requests.
             type: string
       responses:
         "200":

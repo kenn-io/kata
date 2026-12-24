@@ -233,12 +233,12 @@ To set request timeouts, pass `client.WithTransportOptions`.
 
 ## Read and watch an inbox
 
-Use `Events` with `EventsOptions.For` and the same project and credentials for
-`ListInbox`. Process `inbox.ready` and every `inbox.changed` frame serially,
-reading every page before publishing the result. Writes during a multi-page
-read can mix old and new rows. Finish each read even if another frame arrives.
-The next frame triggers a fresh read. The client refuses inbox streams from
-daemons older than API `0.156.0`.
+Set `EventsOptions.For` to watch an inbox with `Events`, and read it with
+`ListInbox` using the same project and credentials. On `inbox.ready` and each
+`inbox.changed`, read every page before you publish the result. A write during
+the read can mix old and new requests, so finish the read even if another frame
+arrives, then read again for that frame. `Events` returns an error if the daemon
+is older than API `0.156.0`.
 
 ```go
 // Reconnect with backoff when this loop returns a transient error.
@@ -253,7 +253,9 @@ for event, err := range api.Events(ctx, client.EventsOptions{For: "coordinator/r
 }
 ```
 
-The page reader can retry a smaller page without changing its cursor. Import `generated` from `go.kenn.io/kata/pkg/client/generated` and `errors` from the standard library:
+If a page is too large for the client, `readInbox` retries it from the same
+cursor with a smaller limit. Import `generated` from
+`go.kenn.io/kata/pkg/client/generated` and `errors` from the standard library:
 
 ```go
 func readInbox(ctx context.Context, api *client.Client) ([]generated.InboxRequest, []string, error) {
@@ -272,7 +274,7 @@ func readInbox(ctx context.Context, api *client.Client) ([]generated.InboxReques
             }
             return nil, nil, err
         }
-            requests = append(requests, page.Requests...)
+        requests = append(requests, page.Requests...)
         oversized = append(oversized, page.Oversized...)
         if page.Complete && !page.Truncated && (page.NextCursor == nil || *page.NextCursor == "") {
             return requests, oversized, nil
@@ -287,9 +289,9 @@ func readInbox(ctx context.Context, api *client.Client) ([]generated.InboxReques
 }
 ```
 
-Keep the connection context cancellable and cancel it when finished. A change
-that appears and disappears between reads can be coalesced. On a stream or read
-error, reconnect and build a fresh snapshot; do not reuse a stream cursor.
+Cancel `ctx` to stop watching. You may not see a request that is added and
+cleared between reads. After a stream or read error, reconnect and read the whole
+inbox again; inbox streams have no cursor to resume from.
 
 ## Follow the event stream
 

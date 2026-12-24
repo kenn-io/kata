@@ -8,10 +8,10 @@ import (
 
 // ListInboxRequest selects one exact recipient's open requests.
 type ListInboxRequest struct {
-	For       string `query:"for" required:"true" doc:"Exact recipient actor or actor/teammate"`
-	ProjectID int64  `query:"project_id,omitempty" minimum:"1" doc:"Restrict to one project"`
-	Limit     int    `query:"limit,omitempty" default:"20" minimum:"1" maximum:"100" doc:"Candidate page size, default 20 and maximum 100"`
-	Cursor    string `query:"cursor,omitempty" doc:"Follow next_cursor even on empty pages"`
+	For       string `query:"for" required:"true" doc:"Exact recipient, as actor or actor/teammate"`
+	ProjectID int64  `query:"project_id,omitempty" minimum:"1" doc:"Read only this project"`
+	Limit     int    `query:"limit,omitempty" default:"20" minimum:"1" maximum:"100" doc:"Issues to check per page. A page can return fewer requests."`
+	Cursor    string `query:"cursor,omitempty" doc:"next_cursor from the previous page. Follow it even when a page has no requests."`
 }
 
 // InboxRequest is an open issue requesting attention.
@@ -56,7 +56,7 @@ func (in *ListInboxRequest) Resolve(ctx huma.Context) []error {
 // ValidateInboxSelectors applies the same recipient and project rules to reads and watches.
 func ValidateInboxSelectors(q url.Values) error {
 	if len(q["for"]) != 1 || (q.Has("project_id") && (len(q["project_id"]) != 1 || q.Get("project_id") == "")) {
-		return NewError(400, "validation", "specify one recipient and at most one positive project_id", "", nil)
+		return NewError(400, "validation", `pass "for" exactly once and "project_id" at most once, and leave neither blank`, "", nil)
 	}
 	return nil
 }

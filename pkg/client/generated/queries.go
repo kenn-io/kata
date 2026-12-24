@@ -119,7 +119,7 @@ type PollEventsQuery struct {
 }
 
 type StreamEventsQuery struct {
-	// For Optional exact inbox recipient; streams live inbox changes without event IDs.
+	// For Exact inbox recipient, as actor or actor/teammate. Streams inbox.ready, then inbox.changed on each change, instead of durable events. Cannot be combined with after_id or Last-Event-ID.
 	For *string `json:"for,omitempty"`
 
 	// AfterID Exclusive event cursor. Mutually exclusive with Last-Event-ID.
@@ -140,16 +140,16 @@ type GetFederationStatusQuery struct {
 }
 
 type ListInboxQuery struct {
-	// For Exact recipient actor or actor/teammate
+	// For Exact recipient, as actor or actor/teammate
 	For string `json:"for" validate:"required"`
 
-	// ProjectID Restrict to one project
+	// ProjectID Read only this project
 	ProjectID *int64 `json:"project_id,omitempty" validate:"omitempty,gte=1"`
 
-	// Limit Candidate page size, default 20 and maximum 100
+	// Limit Issues to check per page. A page can return fewer requests.
 	Limit *int64 `json:"limit,omitempty" validate:"omitempty,gte=1,lte=100"`
 
-	// Cursor Follow next_cursor even on empty pages
+	// Cursor next_cursor from the previous page. Follow it even when a page has no requests.
 	Cursor *string `json:"cursor,omitempty"`
 }
 

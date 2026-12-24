@@ -17,27 +17,35 @@ workflow resources, see [Cron](cron.md).
 
 ## Inbox reads and events
 
-`GET /api/v1/inbox?for=coordinator/reviewer` lists open requests for the
-exact recipient. Add `project_id` to limit the read to one project. The default
-page size is 20 and the maximum is 100. Follow `next_cursor` until absent,
-even when a page contains no requests: inaccessible or malformed requests may
-be filtered out. `oversized` identifies candidate issues too large for the
-compact response and contains identifiers only. Requests include sender address,
-displayed message, optional `re` and `kind`, and broadcast status. `re` is the
-stable comment UID. Reply messages use the current readable comment handle,
-falling back to the UID when it cannot be resolved. Reads obey project and
-issue scope, including reference checks before reporting oversized candidates.
+`GET /api/v1/inbox?for=coordinator/reviewer` lists the open issues that carry a
+request for that exact recipient. Add `project_id` to read one project. A page
+covers 20 issues by default and at most 100.
+
+- Follow `next_cursor` until it is absent, even when a page has no requests.
+  The daemon leaves out requests that are malformed, that the caller can't see,
+  or that announce an unblock on an issue that is blocked again.
+- `oversized` lists the qualified refs of issues whose request is too large to
+  return.
+- `from` is the sender's display name. `from_address` is the address to reply to.
+- `re` is the UID of the linked comment, and `kind` is its reply kind. The
+  message names that comment by its current handle, or by its UID if the handle
+  can't be found.
 
 To watch one inbox, connect to `/api/v1/events/stream?for=coordinator/reviewer`
-with `Accept: text/event-stream`. API `0.156.0` and later return `Kata-Inbox-Stream: 1`.
-Older daemons ignore `for`, so check the header before reading the stream.
-The first frame is `inbox.ready`. Each later `inbox.changed` means the visible inbox changed.
-Both carry `{}` and no event ID. The stream rejects `after_id` and `Last-Event-ID`.
+with `Accept: text/event-stream`. API `0.156.0` and later return the header
+`Kata-Inbox-Stream: 1`. Older daemons ignore `for` and stream ordinary events,
+so check the header before reading. The stream rejects `after_id` and
+`Last-Event-ID`.
 
-On each frame, read every page with the same credentials and optional `project_id`.
-Writes during a multi-page read can mix old and new rows. Finish the read, then
-read again on the next frame. Changes may coalesce. After a disconnect, reconnect
-with backoff and read again on `inbox.ready`. See the [Go client example](go-client.md#read-and-watch-an-inbox).
+The first frame is `inbox.ready`. An `inbox.changed` frame follows each time the
+daemon finds that the inbox the caller can see has changed. Both carry `{}` and
+no event ID.
+
+On each frame, read every page with the same credentials and `project_id`. A
+write during the read can mix old and new requests, so finish the read, then
+read again on the next frame. One frame can cover several changes. After a
+disconnect, reconnect with backoff and read again on `inbox.ready`. See the
+[Go client example](go-client.md#read-and-watch-an-inbox).
 
 ## Cron run usage
 
@@ -578,7 +586,7 @@ This table highlights notable changes. Marker history starts at `0.44.0`.
 
 | Version | Change |
 | --- | --- |
-| `0.156.0` | Read and watch one recipient’s inbox. |
+| `0.156.0` | Read one recipient's inbox with `GET /api/v1/inbox`, and watch it with `for` on the event stream. See [Inbox reads and events](#inbox-reads-and-events). |
 | `0.155.0` | Filter issue references by status before applying the result limit. |
 | `0.154.0` | Filter event polls and streams by repeatable `type` and `exclude_type` prefixes. Older daemons ignore these parameters. See [Event type filters](#event-type-filters). |
 | `0.153.0` | `GET /api/v1/ui/snapshot` reports `from_title` and `to_title` on `selected.links`, so a client can name a linked issue that its filters omit. Links elsewhere in the snapshot omit both fields. |

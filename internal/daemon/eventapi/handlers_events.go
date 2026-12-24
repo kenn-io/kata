@@ -513,7 +513,7 @@ func registerEventsStream(humaAPI huma.API, cfg httpd.Config) {
 		Description: "Streams durable events as Server-Sent Events. Clients may resume with Last-Event-ID or after_id, but not both.",
 		Parameters: []*huma.Param{
 			{
-				Name: "for", In: "query", Description: "Optional exact inbox recipient; streams live inbox changes without event IDs.",
+				Name: "for", In: "query", Description: "Exact inbox recipient, as actor or actor/teammate. Streams inbox.ready, then inbox.changed on each change, instead of durable events. Cannot be combined with after_id or Last-Event-ID.",
 				Schema: &huma.Schema{Type: huma.TypeString},
 			},
 			{
@@ -560,7 +560,7 @@ func registerEventsStream(humaAPI huma.API, cfg httpd.Config) {
 				return nil, err
 			}
 			if in.lastEventIDPresent || len(in.Values["after_id"]) > 0 {
-				return nil, api.NewError(400, "validation", "inbox streams require one recipient and do not accept a replay cursor", "", nil)
+				return nil, api.NewError(400, "validation", "inbox streams do not accept after_id or Last-Event-ID", "", nil)
 			}
 			var err error
 			recipient, err = notification.NormalizeRecipient(recipients[0])
