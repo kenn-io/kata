@@ -395,8 +395,15 @@ func runActionWithHeaders(
 			return err
 		}
 		bs = response.Body
-		if response.JSON200 != nil && response.JSON200.ParentReady != nil {
-			hints = append(hints, parentReadyHint(response.JSON200.ParentReady.QualifiedID))
+		if body := response.JSON200; body != nil {
+			if body.ParentReady != nil {
+				hints = append(hints, parentReadyHint(body.ParentReady.QualifiedID))
+			}
+			if body.Successor != nil {
+				for _, dep := range body.Unblocked {
+					hints = append(hints, cli.Hint{Code: "dependent_unblocked", Message: fmt.Sprintf("this close unblocks %s; %s doesn't block it", dep.QualifiedID, body.Successor.QualifiedID)})
+				}
+			}
 		}
 		if result := response.JSON200; result != nil && result.Changed {
 			closed := result.Issue
@@ -427,8 +434,18 @@ func runActionWithHeaders(
 	default:
 		return fmt.Errorf("unknown issue action %q", action)
 	}
+	finish := func(commentErr error) error {
+		if commentErr != nil && len(hints) == 0 {
+			return commentErr
+		}
+		body, err := cli.ReportHint(cmd, bs, hints...)
+		if err != nil {
+			return errors.Join(commentErr, err)
+		}
+		return errors.Join(commentErr, cli.PrintMutationWithApplied(cmd, body, nil, issue.ProjectName))
+	}
 	if extra["dry_run"] == true {
-		return cli.PrintMutationWithApplied(cmd, bs, nil, issue.ProjectName)
+		return finish(nil)
 	}
 	commentKey := ""
 	if key := headers["Idempotency-Key"]; key != "" {
@@ -460,19 +477,7 @@ func runActionWithHeaders(
 	commentErr := cli.PostFollowupCommentWithKey(
 		ctx, client, baseURL, commentProjectID, commentIssueRef, actor, comment, handle, commentKey,
 	)
-	if commentErr != nil && len(hints) == 0 {
-		return commentErr
-	}
-	if len(hints) > 0 {
-		bs, err = cli.ReportHint(cmd, bs, hints...)
-		if err != nil {
-			return errors.Join(commentErr, err)
-		}
-	}
-	if err := cli.PrintMutationWithApplied(cmd, bs, nil, issue.ProjectName); err != nil {
-		return errors.Join(commentErr, err)
-	}
-	return commentErr
+	return finish(commentErr)
 }
 
 func recurrenceStoppedHint(cmd *cobra.Command, raw string, rec *recurrenceView, closed generated.Issue) (cli.Hint, bool) {
