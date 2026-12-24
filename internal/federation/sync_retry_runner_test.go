@@ -266,19 +266,6 @@ func TestUnavailableFleetRetryAndRecovery(t *testing.T) {
 	}
 }
 
-// bindElsewhere moves one of the fleet's bindings to another hub.
-func (f *spokeFleet) bindElsewhere(t *testing.T, project db.Project, hubURL string) {
-	t.Helper()
-	binding, err := f.store.FederationBindingByProject(t.Context(), project.ID)
-	require.NoError(t, err)
-	binding.HubURL = hubURL
-	_, err = f.store.UpsertFederationBinding(t.Context(), binding)
-	require.NoError(t, err)
-	credential := f.credentials.credentials[project.UID]
-	credential.HubURL = hubURL
-	f.credentials.credentials[project.UID] = credential
-}
-
 func (f *spokeFleet) scheduled(retries *SyncRetries) (count int) {
 	for _, project := range f.projects {
 		if _, ok := retries.FederationSyncRetry(project.ID, ""); ok {
@@ -288,59 +275,44 @@ func (f *spokeFleet) scheduled(retries *SyncRetries) (count int) {
 	return count
 }
 
-func TestUnreachableHubGetsOneProjectPerPass(t *testing.T) {
-	ctx := t.Context()
-	fleet := newSpokeFleet(t, 4)
-	fleet.refuse.Clear()
-	var healthy atomic.Int64
-	other := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		healthy.Add(1)
-		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte(`{"events":[],"next_after_id":0}`))
-	}))
-	t.Cleanup(other.Close)
-	// An odd-numbered binding only pulls.
-	fleet.bindElsewhere(t, fleet.projects[3], other.URL)
-	fleet.failureMode.Store(2)
-	retries := newSyncRetries(noJitter)
-	fleet.pass(ctx, retries)
-	require.Equal(t, 3, fleet.scheduled(retries))
-
-	for range 3 {
-		fleet.now = fleet.now.Add(30 * time.Second)
-		before, healthyBefore := fleet.requests.Load(), healthy.Load()
-		fleet.pass(ctx, retries)
-		require.Equal(t, before+1, fleet.requests.Load())
-		require.Equal(t, healthyBefore+1, healthy.Load())
-		for _, project := range fleet.projects[:3] {
-			status, ok := retries.FederationSyncRetry(project.ID, "")
-			require.True(t, ok)
-			require.Equal(t, fleet.now.Add(30*time.Second), status.NextAttemptAt)
-		}
-	}
-
-	fleet.failureMode.Store(0)
-	fleet.now = fleet.now.Add(30 * time.Second)
-	fleet.pass(ctx, retries)
-	require.Zero(t, fleet.scheduled(retries))
-}
-
-func TestOneUnansweredProjectDoesNotHoldBackItsSiblings(t *testing.T) {
-	ctx := t.Context()
+func TestHealthyProjectRetriesOnFirstPassAfterOutage(t *testing.T) {
 	fleet := newSpokeFleet(t, 3)
 	fleet.refuse.Clear()
 	fleet.failureMode.Store(2)
 	retries := newSyncRetries(noJitter)
-	fleet.pass(ctx, retries)
+	fleet.pass(t.Context(), retries)
+	require.Equal(t, 3, fleet.scheduled(retries))
 
-	// The hub returns, but still never answers for the first project.
 	fleet.failureMode.Store(0)
-	fleet.silent.Store(fleet.projects[0].UID, true)
-	for range 2 {
-		fleet.now = fleet.now.Add(30 * time.Second)
-		fleet.pass(ctx, retries)
+	for _, project := range fleet.projects[:2] {
+		fleet.silent.Store(project.UID, true)
 	}
-	require.Equal(t, 1, fleet.scheduled(retries))
+	fleet.now = fleet.now.Add(30 * time.Second)
+	fleet.pass(t.Context(), retries)
+	_, waiting := retries.FederationSyncRetry(fleet.projects[2].ID, "")
+	require.False(t, waiting)
+}
+
+func TestHeldRetryAfterSurvivesUnansweredTurn(t *testing.T) {
+	fleet := newSpokeFleet(t, 1)
+	project := fleet.projects[0]
+	binding, err := fleet.store.FederationBindingByProject(t.Context(), project.ID)
+	require.NoError(t, err)
+	target, err := heldRetryIdentity(binding, fleet.credentials.credentials[project.UID])
+	require.NoError(t, err)
+	retries := newSyncRetries(noJitter)
+	started := retries.version(project.ID)
+	fleet.beforeAnswer = sync.OnceFunc(func() {
+		throttle := &HubStatusError{StatusCode: http.StatusTooManyRequests, RetryAfter: 2 * time.Minute}
+		retries.recordSchedule(project.ID, target, target, true, throttle, fleet.runner.Interval, fleet.now, &started, binding.UpdatedAt)
+	})
+	fleet.failureMode.Store(2)
+	fleet.pass(t.Context(), retries)
+	before := fleet.requests.Load()
+	require.Positive(t, before)
+	fleet.now = fleet.now.Add(fleet.runner.Interval)
+	fleet.pass(t.Context(), retries)
+	require.Equal(t, before, fleet.requests.Load())
 }
 
 // pass runs one automatic runner pass at the fleet's current time.

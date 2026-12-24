@@ -2368,8 +2368,7 @@ func (r *Runner) runOnce(
 	// project. A source that pushes cleanly later in this pass delivers that
 	// creation, so the refused turn runs again after the others.
 	var awaiting []*awaitingMoveSource
-	silent := silentHubs{}
-	for _, spoke := range retries.passOrder(spokes) {
+	for _, spoke := range spokes {
 		if len(only) > 0 && !only[spoke.binding.ProjectID] {
 			continue
 		}
@@ -2389,8 +2388,7 @@ func (r *Runner) runOnce(
 			errs = append(errs, err)
 		}
 		started := retries.version(spoke.binding.ProjectID)
-		if r.retryBlocked(ctx, retries, spoke, credentialStore, regular) ||
-			retries.deferSilent(silent, spoke.binding, r.refusalNow().Add(r.effectiveInterval())) {
+		if r.retryBlocked(ctx, retries, spoke, credentialStore, regular) {
 			continue
 		}
 		turn := r.runSpokeTurn(ctx, spoke, credentialStore, validateLease, retries, started)
@@ -2403,7 +2401,6 @@ func (r *Runner) runOnce(
 		if turn.pushed && !turn.remaining {
 			markSourcePushed(awaiting, spoke.binding.HubProjectUID)
 		}
-		silent.observe(spoke.binding.HubURL, turn.err)
 		if turn.err != nil {
 			if errors.Is(turn.err, ErrProviderAuthorizationPending) {
 				continue
