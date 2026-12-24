@@ -516,3 +516,41 @@ func TestFoldClockTieBreakers(t *testing.T) {
 	assert.Less(t, compareClock(base, FoldClock{HLCPhysicalMS: 10, HLCCounter: 2, OriginInstanceUID: "a", EventUID: "b"}), 0)
 	assert.Greater(t, compareClock(base, FoldClock{HLCPhysicalMS: 9, HLCCounter: 99, OriginInstanceUID: "z", EventUID: "z"}), 0)
 }
+
+func TestFold_ChecklistConcurrentEdits(t *testing.T) {
+	const a = `{"id":"01K1KATA000000000000000001","text":"Review","done":false}`
+	const tick = `{"id":"01K1KATA000000000000000001","text":"Review","done":true}`
+	const b = `{"id":"01K1KATA000000000000000002","text":"Ship","done":false}`
+	change := func(n int64, to string) FoldEvent {
+		return testEvent("issue.metadata_updated", n, `{"diff":{"checklist":{"from":[`+a+`],"to":`+to+`}}}`)
+	}
+	create := testEvent("issue.created", 1, `{"uid":"issue-1","metadata":{"checklist":[`+a+`]}}`)
+	const renamed = `{"id":"01K1KATA000000000000000001","text":"Read","done":false}`
+	const both = `{"id":"01K1KATA000000000000000001","text":"Read","done":true}`
+	for _, tc := range []struct{ name, first, second, want string }{
+		{"tick then add", "[" + tick + "]", "[" + a + "," + b + "]", "[" + tick + "," + b + "]"},
+		{"add then tick", "[" + a + "," + b + "]", "[" + tick + "]", "[" + tick + "," + b + "]"},
+		{"rename and tick", "[" + renamed + "]", "[" + tick + "]", "[" + both + "]"},
+		{"remove and add", "[]", "[" + a + "," + b + "]", "[" + b + "]"},
+		{"add and clear", "[" + a + "," + b + "]", "null", "[" + b + "]"},
+		{"remove then tick", "[]", "[" + tick + "]", "[]"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got := FoldEvents([]FoldEvent{create, change(2, tc.first), change(3, tc.second)})
+			require.JSONEq(t, `{"checklist":`+tc.want+`}`, string(got.IssueMetadata["issue-1"]))
+		})
+	}
+}
+
+func TestFold_OtherArraysStayAtomic(t *testing.T) {
+	const first = `{"from":null,"to":[{"id":"a"}]}`
+	const second = `{"from":null,"to":[{"id":"b"}]}`
+	got := FoldEvents([]FoldEvent{
+		testEvent("project.metadata_updated", 1, `{"diff":{"checklist":`+first+`}}`),
+		testEvent("project.metadata_updated", 2, `{"diff":{"checklist":`+second+`}}`),
+		testEvent("issue.metadata_updated", 3, `{"diff":{"custom":`+first+`}}`),
+		testEvent("issue.metadata_updated", 4, `{"diff":{"custom":`+second+`}}`),
+	})
+	require.JSONEq(t, `{"checklist":[{"id":"b"}]}`, string(got.ProjectMetadata["project-1"]))
+	require.JSONEq(t, `{"custom":[{"id":"b"}]}`, string(got.IssueMetadata["issue-1"]))
+}
