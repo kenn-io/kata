@@ -150,7 +150,7 @@ func printBrief(w io.Writer, packet *brief.Context, width int) error {
 		}
 	}
 	for _, warning := range packet.Warnings {
-		if err := writeAgentKVRow(w, agentRowField("warning", warning)); err != nil {
+		if err := cli.WriteAgentKVRow(w, cli.AgentRowField("warning", warning)); err != nil {
 			return err
 		}
 	}
