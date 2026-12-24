@@ -13,7 +13,7 @@ import (
 // checkImportSourceOwnsOwner pins owner imports for providers that own the
 // assignee. A source version newer than the mapping's last observation sets the
 // owner even when a later local write (a comment, a claim) made the row newer.
-// Other local scalars stay, and providers that do not opt in keep the local owner.
+// Other providers replace a local owner only when the source assignee changes.
 func checkImportSourceOwnsOwner(t *testing.T, store db.Storage) error {
 	t.Helper()
 	ctx := t.Context()
@@ -26,7 +26,7 @@ func checkImportSourceOwnsOwner(t *testing.T, store db.Storage) error {
 
 	importAt := func(externalID, title string, owner *string, updatedAt time.Time, ownsOwner bool) (db.ImportBatchResult, db.Issue) {
 		result, _, importErr := store.ImportBatch(ctx, db.ImportBatchParams{
-			ProjectID: project.ID, Source: "tracker", Actor: "tracker-sync", SourceOwnsOwner: ownsOwner,
+			ProjectID: project.ID, Source: "tracker", Actor: "tracker-sync", SourceOwnsContent: true, SourceOwnsOwner: ownsOwner,
 			Items: []db.ImportItem{{
 				ExternalID: externalID, Title: title, Body: "body", Author: "alice",
 				Owner: owner, Status: "open", CreatedAt: base, UpdatedAt: updatedAt,
@@ -53,7 +53,7 @@ func checkImportSourceOwnsOwner(t *testing.T, store db.Storage) error {
 	assert.Equal(t, 1, result.Updated, "an owner change from a newer source version is an update")
 	require.NotNil(t, issue.Owner)
 	assert.Equal(t, assignee, *issue.Owner)
-	assert.Equal(t, "Source title", issue.Title, "the owner-only update keeps the other local scalars")
+	assert.Equal(t, "Renamed upstream", issue.Title)
 	folded, err := foldProjectIssues(ctx, store, project.ID)
 	require.NoError(t, err)
 	require.NotNil(t, folded.Issues[issue.UID].Owner)
@@ -83,11 +83,16 @@ func checkImportSourceOwnsOwner(t *testing.T, store db.Storage) error {
 	require.NotNil(t, issue.Owner)
 	assert.Equal(t, assignee, *issue.Owner)
 
-	// Without the opt-in, the newer local row keeps its owner.
+	// Without the opt-in, only a changed upstream assignee replaces the owner.
 	_, kept := importAt("not-owned", "Source title", nil, base, false)
 	comment(kept)
 	result, kept = importAt("not-owned", "Source title", &assignee, base.Add(time.Hour), false)
-	assert.Equal(t, 1, result.Unchanged)
-	assert.Nil(t, kept.Owner)
+	assert.Equal(t, 1, result.Updated)
+	require.Equal(t, &assignee, kept.Owner)
+	_, err = store.ClaimOwner(ctx, db.ClaimOwnerParams{IssueID: kept.ID, Actor: "agent", Force: true, TTL: time.Hour, Now: time.Now().UTC()})
+	require.NoError(t, err)
+	_, kept = importAt("not-owned", "Renamed upstream", &assignee, base.Add(2*time.Hour), false)
+	assert.Equal(t, new("agent"), kept.Owner)
+	assert.NotNil(t, kept.AssignmentExpiresOn)
 	return nil
 }

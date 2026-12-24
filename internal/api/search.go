@@ -10,11 +10,11 @@ import (
 // which Huma otherwise treats as absent during query binding.
 func (*SearchRequest) Resolve(ctx huma.Context) []error {
 	u := ctx.URL()
-	return validateSearchStatus(u.Query())
+	return validateIssueStatusQuery(u.Query())
 }
 
-func validateSearchStatus(q url.Values) []error {
-	if q.Has("status") && q.Get("status") == "" {
+func validateIssueStatusQuery(query url.Values) []error {
+	if query.Has("status") && query.Get("status") == "" {
 		return []error{NewError(400, "validation", "status must be open or closed", "", nil)}
 	}
 	return nil
@@ -27,7 +27,7 @@ func (in *SearchAllRequest) Resolve(ctx huma.Context) []error {
 	if q.Has("project_id") {
 		return []error{NewError(400, "validation", "project_id is unsupported; use project_ids", "", nil)}
 	}
-	if errs := validateSearchStatus(q); len(errs) != 0 {
+	if errs := validateIssueStatusQuery(q); len(errs) != 0 {
 		return errs
 	}
 	ids, err := parseProjectIDs(q)

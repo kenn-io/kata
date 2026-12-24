@@ -79,6 +79,12 @@ func (s *Store) EventsAfter(ctx context.Context, params db.EventsAfterParams) ([
 		}
 		conditions = append(conditions, "e.type IN ("+strings.Join(positions, ",")+")")
 	}
+	if params.TypeFilter.Active() {
+		bind := numberedArg(&args)
+		conditions = append(conditions, params.TypeFilter.Predicate(func(prefixes []string) string {
+			return "EXISTS (SELECT 1 FROM unnest(" + bind(prefixes) + "::text[]) AS prefix WHERE starts_with(e.type, prefix))"
+		}))
+	}
 	args = append(args, params.Limit)
 	query := eventSelect + ` WHERE ` + strings.Join(conditions, " AND ") +
 		fmt.Sprintf(` ORDER BY e.id ASC LIMIT $%d`, len(args))
@@ -389,15 +395,31 @@ func (s *Store) RecentSameMessageClose(
 	return nil, nil
 }
 
-func (s *Store) insertEventTx(ctx context.Context, tx *sql.Tx, input eventInsert) (db.Event, error) {
-	// Explicit event identity belongs to replay/ingest; never rewrite its bytes.
-	if input.UID == "" && input.OriginInstanceUID == "" && input.ContentHash == "" {
-		payload, err := db.StampEventTeammate(ctx, input.Type, input.Payload)
-		if err != nil {
-			return db.Event{}, err
-		}
-		input.Payload = payload
+// EffectiveCloseMessages returns the close message each closed issue of
+// projectID still rests on. Status history is read by issue UID in every
+// project, because a move leaves an issue's earlier events where they were.
+func (s *Store) EffectiveCloseMessages(ctx context.Context, projectID int64, issueUIDs []string) (map[string]string, error) {
+	if len(issueUIDs) == 0 {
+		return map[string]string{}, nil
 	}
+	rows, err := s.QueryContext(ctx, `
+ SELECT e.uid, e.origin_instance_uid, p.uid, e.issue_uid, e.related_issue_uid,
+        e.type, e.actor, e.payload, e.hlc_physical_ms, e.hlc_counter, e.created_at
+ FROM events e JOIN projects p ON p.id = e.project_id
+ WHERE e.issue_uid IN (SELECT candidate.uid FROM issues candidate
+                        WHERE candidate.project_id = $1 AND candidate.uid = ANY($2::text[]))
+   AND e.type = ANY($3::text[])`, projectID, issueUIDs, db.FoldStatusEventTypes())
+	if err != nil {
+		return nil, mapSQLError(err, nil)
+	}
+	events, err := scanFederationFoldEvents(rows)
+	if err != nil {
+		return nil, err
+	}
+	return db.EffectiveCloseMessages(events), nil
+}
+
+func (s *Store) insertEventTx(ctx context.Context, tx *sql.Tx, input eventInsert) (db.Event, error) {
 	eventUID := input.UID
 	var err error
 	if eventUID == "" {
@@ -432,6 +454,17 @@ func (s *Store) insertEventTx(ctx context.Context, tx *sql.Tx, input eventInsert
 		hlc = *input.HLC
 	} else {
 		hlc, err = s.nextEventHLCTx(ctx, tx, time.Now().UTC())
+		if err != nil {
+			return db.Event{}, err
+		}
+	}
+	// Explicit event identity belongs to replay/ingest; never rewrite its bytes.
+	if input.UID == "" && input.OriginInstanceUID == "" && input.ContentHash == "" {
+		input.Payload, err = db.StampEventTeammate(ctx, input.Type, input.Payload)
+		if err != nil {
+			return db.Event{}, err
+		}
+		input.Payload, err = db.StampEventTranscript(ctx, input.Type, input.ProjectName, input.Payload)
 		if err != nil {
 			return db.Event{}, err
 		}

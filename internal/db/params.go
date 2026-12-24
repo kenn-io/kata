@@ -3,6 +3,7 @@ package db
 import (
 	"context"
 	"encoding/json/jsontext"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -318,14 +319,16 @@ type SearchFTSParams struct {
 	// empty allows none. Omit nil to preserve single-project cursor hashes.
 	AllowedProjectIDs []int64 `json:",omitzero"`
 
-	StableOrder bool // creation ascending, before candidate LIMIT
-	After       *pagination.Position
+	CurrentProjectClosesOnly bool `json:",omitempty"`
+	StableOrder              bool // creation ascending, before candidate LIMIT
+	After                    *pagination.Position
 
 	Status          string // "open" | "closed" | "" (any)
 	ProjectID       int64
 	Query           string
 	TitleQuery      string // title prefix; opts into SQLite look-alike scoring
 	TitleBody       string // original body for look-alike scoring
+	TitleOnly       bool   // look-alike scoring compares titles alone; with TitleQuery, SQLite's large-store title lookup filters and ranks by title overlap
 	Limit           int
 	IncludeDeleted  bool
 	Labels          []string // issues must have ALL these labels (AND logic)
@@ -513,18 +516,58 @@ type AliasRow struct {
 	Kind     string
 }
 
+// EventTypeFilter selects literal prefixes for event readers. An exclusion
+// overrides any inclusion, but a reset must always reach the reader.
+type EventTypeFilter struct {
+	Prefixes, ExcludePrefixes []string
+}
+
+// Active reports whether the reader requested a type filter.
+func (f EventTypeFilter) Active() bool {
+	return len(f.Prefixes) != 0 || len(f.ExcludePrefixes) != 0
+}
+
+// Valid requires nonblank text that both databases can represent.
+func (f EventTypeFilter) Valid() bool {
+	invalid := func(prefix string) bool {
+		return strings.TrimSpace(prefix) == "" || !utf8.ValidString(prefix) || strings.ContainsRune(prefix, 0)
+	}
+	return !slices.ContainsFunc(f.Prefixes, invalid) && !slices.ContainsFunc(f.ExcludePrefixes, invalid)
+}
+
+// Matches applies the filter to ordinary events after handling resets.
+func (f EventTypeFilter) Matches(eventType string) bool {
+	matches := func(prefix string) bool { return strings.HasPrefix(eventType, prefix) }
+	return (len(f.Prefixes) == 0 || slices.ContainsFunc(f.Prefixes, matches)) &&
+		!slices.ContainsFunc(f.ExcludePrefixes, matches)
+}
+
+// Predicate builds the equivalent SQL for an active filter. Each store binds
+// an entire prefix list so repeated parameters cannot exhaust SQL expression depth.
+func (f EventTypeFilter) Predicate(matchesAny func([]string) string) string {
+	var terms []string
+	if len(f.Prefixes) > 0 {
+		terms = append(terms, matchesAny(f.Prefixes))
+	}
+	if len(f.ExcludePrefixes) > 0 {
+		terms = append(terms, "NOT "+matchesAny(f.ExcludePrefixes))
+	}
+	return "(e.type = '" + ProjectScopeResetEventType + "' OR (" + strings.Join(terms, " AND ") + "))"
+}
+
 // EventsAfterParams selects events with id strictly greater than AfterID,
 // optionally bounded above by ThroughID and filtered by ProjectID, IssueUID,
-// or event Types. Limit is applied verbatim; callers are responsible for
+// or event type. Limit is applied verbatim; callers are responsible for
 // clamping (the polling endpoint clamps to [1, 1000]; the SSE drain passes
 // 10001).
 type EventsAfterParams struct {
-	AfterID   int64
-	ProjectID int64 // 0 = cross-project; nonzero adds AND project_id = ?
-	ThroughID int64 // 0 = no upper bound; nonzero adds AND id <= ?
-	IssueUID  string
-	Types     []string
-	Limit     int
+	AfterID    int64
+	ProjectID  int64 // 0 = cross-project; nonzero adds AND project_id = ?
+	ThroughID  int64 // 0 = no upper bound; nonzero adds AND id <= ?
+	IssueUID   string
+	Types      []string // Exact names for internal consumers.
+	TypeFilter EventTypeFilter
+	Limit      int
 }
 
 // EventsInWindowParams selects events whose created_at lies in the closed
@@ -613,9 +656,9 @@ type ProjectMergeResult struct {
 	PurgeLogsMoved    int64              `json:"purge_logs_moved"`
 	ShortIDExtensions []ShortIDExtension `json:"short_id_extensions,omitempty"`
 	Event             Event              `json:"-"`
-	// CronEvent records discard cutoffs carried to the target, when any. It
-	// commits before Event, so publish it first.
-	CronEvent *Event `json:"-"`
+	// MetadataEvent records the metadata and cron discard cutoffs carried to the
+	// target, when any. It commits before Event, so publish it first.
+	MetadataEvent *Event `json:"-"`
 }
 
 // MoveIssueProjectIn carries inputs for MoveIssueProject.
@@ -1040,6 +1083,7 @@ type APIToken struct {
 	CreatedAt  time.Time
 	LastUsedAt *time.Time
 	RevokedAt  *time.Time
+	Access     APITokenAccess
 }
 
 // CreateAPITokenParams carries the inputs for minting an API token.
@@ -1052,6 +1096,7 @@ type CreateAPITokenParams struct {
 	AdminActor     string
 	Scope          *APITokenScope
 	ExpiresAt      *time.Time
+	Access         APITokenAccess
 }
 
 // ClaimViolationSummary is the display-ready shape for unresolved

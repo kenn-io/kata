@@ -12136,7 +12136,6 @@ func (c *Client) SearchAllIssues(ctx context.Context, options *SearchAllIssuesRe
 		"include_deleted": {Style: "form", Explode: &[]bool{false}[0]},
 		"limit":           {Style: "form", Explode: &[]bool{false}[0]},
 		"mode":            {Style: "form", Explode: &[]bool{false}[0]},
-		"project_id":      {Style: "form", Explode: &[]bool{false}[0]},
 		"q":               {Style: "form", Explode: &[]bool{false}[0]},
 		"status":          {Style: "form", Explode: &[]bool{false}[0]},
 	}
@@ -13036,6 +13035,7 @@ func (c *Client) ReadUIReferences(ctx context.Context, options *ReadUIReferences
 		"limit":       {Style: "form", Explode: &[]bool{false}[0]},
 		"project_uid": {Style: "form", Explode: &[]bool{false}[0]},
 		"q":           {Style: "form", Explode: &[]bool{false}[0]},
+		"status":      {Style: "form", Explode: &[]bool{false}[0]},
 	}
 	reqParams := runtime.RequestOptionsParameters{
 		RequestURL:    c.apiClient.GetBaseURL() + "/api/v1/ui/references",

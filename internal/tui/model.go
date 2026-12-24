@@ -2,6 +2,7 @@ package tui
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"slices"
@@ -441,9 +442,11 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	previousReads := m.detail.reads
 	previousDetailNavDepth := len(m.detail.navStack)
 	previousConn, previousScope := m.connGen, m.scopeGen
+	m.detail.footer = m.detailFooter()
 	next, cmd := m.update(msg)
 	m = next.(Model).syncDaemonSearch()
 	m.cancelOrphanedTransfer()
+	m.detail.footer = m.detailFooter()
 	if m.detail.attachmentsEnabled != m.attachmentsEnabled {
 		// Detail models are created and restored in many places; this applies
 		// the capability only when one of them disagrees with it.
@@ -667,6 +670,7 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.activeAuth.ExpiresAt.Equal(expired.expiresAt) && !m.toastNow().Before(expired.expiresAt) {
 			m.authCapabilitiesReady = false
 			m.input = inputState{}
+			m = m.closeReplaceParentConfirm()
 		}
 		return m, nil
 	}
@@ -1190,6 +1194,9 @@ func (m Model) mutationForKey(msg tea.KeyPressMsg) (withinSubtree, mutation bool
 		return false, true
 	case m.keymap.Close.matches(msg), m.keymap.CloseWithEvidence.matches(msg), m.keymap.Reopen.matches(msg), m.keymap.SetDates.matches(msg):
 		return true, true
+	case m.keymap.NewChild.matches(msg), m.keymap.SetPriority.matches(msg):
+		// The list acts on its selected row as the detail view acts on its issue.
+		return true, true
 	case !m.detailIsActive():
 		return false, false
 	case m.keymap.SetRecurrence.matches(msg):
@@ -1201,12 +1208,12 @@ func (m Model) mutationForKey(msg tea.KeyPressMsg) (withinSubtree, mutation bool
 	case m.keymap.SetParent.matches(msg):
 		return false, true
 	default:
-		return true, m.keymap.NewChild.matches(msg) || m.keymap.EditBody.matches(msg) ||
+		return true, m.keymap.EditBody.matches(msg) ||
 			m.keymap.NewComment.matches(msg) || m.keymap.ReplyComment.matches(msg) || m.keymap.AddLabel.matches(msg) ||
 			m.keymap.RemoveLabel.matches(msg) || m.keymap.AssignOwner.matches(msg) ||
 			m.keymap.ClearOwner.matches(msg) || m.keymap.TimedAssignment.matches(msg) ||
 			m.keymap.AddBlocker.matches(msg) ||
-			m.keymap.AddLink.matches(msg) || m.keymap.SetPriority.matches(msg)
+			m.keymap.AddLink.matches(msg)
 	}
 }
 
@@ -1464,6 +1471,9 @@ func (m Model) routeInputKey(msg tea.KeyPressMsg) (Model, tea.Cmd) {
 			return m.commitFormInput(inputCommentForm)
 		}
 	}
+	if msg.String() == "ctrl+f" && !m.input.saving && m.input.isRefusedDuplicate() {
+		return m.commitNewIssueForm(true)
+	}
 
 	if m.input.kind.isPanelPrompt() {
 		if m.input.saving {
@@ -1484,6 +1494,9 @@ func (m Model) routeInputKey(msg tea.KeyPressMsg) (Model, tea.Cmd) {
 	m.input = next
 	if prevKind == inputCommentForm && m.input.fieldValue(fieldComment) != m.input.target.submittedBody {
 		m.input.target.forceReply = false
+	}
+	if prevKind == inputNewIssueForm && strings.Contains(m.input.err, "duplicate_candidates") && !m.input.isRefusedDuplicate() {
+		m.input.err = "" // the warning was about the draft before this edit
 	}
 	switch action {
 	case actionCommit:
@@ -2151,8 +2164,20 @@ func (m Model) commitInput() (Model, tea.Cmd) {
 		if isAttachmentPrompt(kind) {
 			return m.commitAttachmentPrompt(trimmed)
 		}
+		if kind == inputParentPrompt && m.modal != modalReplaceParent {
+			m.input.replaceParent, m.input.replaceRevision = "", 0
+			if issue := m.detail.issue; issue != nil {
+				project := m.projectsByID[issue.ProjectID]
+				if changesParent(project, m.detail.parent, trimmed) {
+					m.input.replaceParent = parentRefFrom(project, m.detail.parent)
+					m.input.replaceRevision = issue.Revision
+					m.modal = modalReplaceParent
+					return m, nil
+				}
+			}
+		}
 		var cmd tea.Cmd
-		m.detail, cmd = m.detail.dispatchPanelPromptCommit(m.api, kind, trimmed)
+		m.detail, cmd = m.detail.dispatchPanelPromptCommit(m.api, kind, trimmed, m.input.replaceRevision)
 		if cmd != nil {
 			m.input.saving = true
 			m.input.err = ""
@@ -2276,7 +2301,7 @@ func dateFilterCheckCommand(api dateFilterAPI, result dateFilterCheckedMsg) tea.
 // the user closed this form and opened a different one (jobs 242/244).
 func (m Model) commitFormInput(kind inputKind) (Model, tea.Cmd) {
 	if kind == inputNewIssueForm {
-		return m.commitNewIssueForm()
+		return m.commitNewIssueForm(false)
 	}
 	if kind == inputDatesForm {
 		return m.commitDatesForm()
@@ -2360,7 +2385,10 @@ func (m Model) commitFormInput(kind inputKind) (Model, tea.Cmd) {
 // to the right project. Otherwise we use m.scope.projectID (the list
 // view's "n" handler is gated against all-projects scope, so this is
 // non-zero in that path).
-func (m Model) commitNewIssueForm() (Model, tea.Cmd) {
+//
+// force creates the issue in spite of a duplicate warning. Callers pass it only
+// for the draft the daemon warned about; see isRefusedDuplicate.
+func (m Model) commitNewIssueForm(force bool) (Model, tea.Cmd) {
 	title := m.input.fieldValue(fieldTitle)
 	if strings.TrimSpace(title) == "" {
 		m.input.err = "title is required"
@@ -2371,6 +2399,8 @@ func (m Model) commitNewIssueForm() (Model, tea.Cmd) {
 		m.input.err = err.Error()
 		return m, m.reportShownError("create")
 	}
+	body.ForceNew = force
+	m.input.target.submittedTitle, m.input.target.submittedBody = body.Title, body.Body
 	m.input.saving = true
 	m.input.err = ""
 	// detailIsActive() covers both stacked (m.view == viewDetail) and
@@ -2382,6 +2412,13 @@ func (m Model) commitNewIssueForm() (Model, tea.Cmd) {
 		pid = m.detail.scopePID
 	}
 	return m, withConnGen(dispatchFormCreateIssue(m.api, pid, body, m.input.formGen), m.connGen)
+}
+
+// isRefusedDuplicate reports whether the new-issue form still holds the title
+// and body the daemon refused as a duplicate.
+func (s inputState) isRefusedDuplicate() bool {
+	return s.kind == inputNewIssueForm && strings.Contains(s.err, "duplicate_candidates") &&
+		s.fieldValue(fieldTitle) == s.target.submittedTitle && s.fieldValue(fieldBody) == s.target.submittedBody
 }
 
 func newIssueBodyFromForm(fields []inputField, actor string) (CreateIssueBody, error) {
@@ -2459,6 +2496,12 @@ func dispatchFormCreateIssue(
 		ctx, cancel := requestContext(api)
 		defer cancel()
 		resp, err := api.CreateIssue(ctx, pid, body)
+		if refusal, ok := errors.AsType[*APIError](err); ok && refusal.Code == "duplicate_candidates" {
+			// The daemon's hint names the CLI's --force-new flag.
+			warning := *refusal
+			warning.Hint = "Ctrl+f creates it anyway"
+			err = &warning
+		}
 		return mutationDoneMsg{
 			origin: "form", kind: "create", formGen: formGen,
 			resp: resp, err: err,
@@ -3485,6 +3528,16 @@ func (m Model) routeModalKey(msg tea.KeyPressMsg) (Model, tea.Cmd) {
 		case "n", "N", "esc":
 			return m.cancelReopenBacklog(), nil
 		}
+	case modalReplaceParent:
+		switch msg.String() {
+		case "y", "Y":
+			next, cmd := m.commitInput()
+			next.modal = modalNone
+			return next, cmd
+		case "n", "N", "esc":
+			m.modal = modalNone
+			return m, nil
+		}
 	case modalDiscardComment, modalDiscardNewIssue:
 		switch msg.String() {
 		case "y", "Y":
@@ -4157,6 +4210,7 @@ func (m Model) chrome() viewChrome {
 		undoAvailable: len(m.undoHistory.entries) > 0,
 		deleteHidden:  m.deleteHidden(),
 		moveHidden:    m.moveHidden(),
+		writesHidden:  m.writesHidden(),
 		daemonSearch:  m.daemonSearchHint(),
 		moveStep:      m.move.step(),
 	}

@@ -218,3 +218,34 @@ func indexOf(lines []string, prefix string) int {
 	}
 	return -1
 }
+
+func TestLabelPrompt_ShorterMenuHighlightsTabCompletion(t *testing.T) {
+	applyColorMode(colorDark, true)
+	defer applyDefaultColorMode()
+	labels := []LabelCount{{Label: "apple"}, {Label: "apricot"}, {Label: "berry"}, {Label: "pear"}}
+
+	for _, tc := range []struct {
+		name string
+		msg  func(int64) tea.Msg
+	}{
+		{"paste", func(int64) tea.Msg { return tea.PasteMsg{Content: "ap"} }},
+		{"refresh", func(pid int64) tea.Msg { return labelsFetchedMsg{pid: pid, gen: 1, labels: labels[:2]} }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m := labelPromptFixture()
+			pid := m.scope.projectID
+			m.projectLabels.byProject[pid] = labelCacheEntry{pid: pid, gen: 1, labels: labels}
+			m = sendKey(m, tea.KeyUp) // Select pear.
+			m, _ = updateModel(m, tc.msg(pid))
+			suggestions := filterSuggestions(m.suggestionsForPrompt(m.input), m.activeBuffer())
+			rows, _ := suggestMenuRows(m.input, suggestions, m.cacheEntryForPrompt(m.input))
+			if len(rows) != 2 || rows[1] != renderSuggestRow(labels[1], true) {
+				t.Errorf("rows = %q, want apricot highlighted", rows)
+			}
+			m = sendKey(m, tea.KeyTab)
+			if got := m.activeBuffer(); got != "apricot" {
+				t.Fatalf("buffer = %q after tab, want apricot", got)
+			}
+		})
+	}
+}

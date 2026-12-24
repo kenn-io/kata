@@ -64,6 +64,13 @@ func TestUISnapshotAuthorityReuseContract(t *testing.T) {
 	})
 }
 
+func TestUISnapshotSelectedLinkTitleContract(t *testing.T) {
+	t.Parallel()
+	dbtest.RunUISnapshotSelectedLinkTitleContract(t, func(t *testing.T) db.Storage {
+		return openUIStore(t)
+	})
+}
+
 func TestUISnapshotScopedAuthorityContract(t *testing.T) {
 	t.Parallel()
 	dbtest.RunUISnapshotScopedAuthorityContract(t, func(t *testing.T) db.Storage {
@@ -330,34 +337,27 @@ func TestReadUISnapshotConsistent(t *testing.T) {
 	assert.NotEmpty(t, snapshot.GraphLinks)
 }
 
+func TestUISnapshotGraphStatementsContract(t *testing.T) {
+	// Not parallel: the test swaps a package-wide driver hook.
+	t.Cleanup(CountStatementsForTest())
+	dbtest.RunUISnapshotGraphStatementsContract(t, openUIStore(t))
+}
+
+func BenchmarkUISnapshotGraph(b *testing.B) {
+	b.Cleanup(CountStatementsForTest())
+	// Kata never collects statistics on SQLite, so the benchmark does not either.
+	dbtest.BenchmarkUISnapshotGraph(b, openUIStore(b), func() {})
+}
+
 func TestReadUISnapshotPreservesUnresolvedGraphEndpoints(t *testing.T) {
 	t.Parallel()
-	ctx := t.Context()
 	store := openUIStore(t)
-	project := createUIProject(t, store, "example-project")
-	source, _, err := store.CreateIssue(ctx, db.CreateIssueParams{
-		ProjectID: project.ID, Title: "Source issue", Author: "user-a",
+	_, err := store.ExecContext(t.Context(), `PRAGMA foreign_keys = OFF`)
+	require.NoError(t, err)
+	dbtest.RunUISnapshotUnresolvedGraphContract(t, store, func(statement string) {
+		_, err := store.ExecContext(t.Context(), statement)
+		require.NoError(t, err)
 	})
-	require.NoError(t, err)
-	missingUID := "01J00000000000000000000009"
-	_, err = store.ExecContext(ctx, `PRAGMA foreign_keys = OFF`)
-	require.NoError(t, err)
-	_, err = store.ExecContext(ctx,
-		`INSERT INTO links(from_issue_id, to_issue_id, from_issue_uid, to_issue_uid, type, author)
-		 VALUES(?, ?, ?, ?, ?, ?)`,
-		source.ID, 9001, source.UID, missingUID, "blocks", "user-a")
-	require.NoError(t, err)
-
-	snapshot, err := store.ReadUISnapshot(ctx, db.UISnapshotQuery{
-		View: "all-open", SelectedIssueUID: source.UID, IncludeGraph: true,
-	})
-	require.NoError(t, err)
-	require.Equal(t, []db.UIGraphEdge{{
-		FromUID: source.UID, ToUID: missingUID, Kind: "blocks", Layout: true,
-	}}, snapshot.GraphEdges)
-	require.Equal(t, []db.UIGraphUnresolvedRef{{
-		UID: missingUID, Side: "to", Kind: "blocks", OtherUID: source.UID,
-	}}, snapshot.GraphUnresolvedRefs)
 }
 
 func TestReadUIReferences(t *testing.T) {

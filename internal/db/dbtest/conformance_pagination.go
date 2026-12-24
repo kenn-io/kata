@@ -145,8 +145,20 @@ func checkSearchPagination(t *testing.T, store db.Storage) error {
 		}})
 		require.NoError(t, err)
 	}
+	for _, id := range []int64{archived.ID, p.ID, other.ID} {
+		issue, _, err := store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: id, Title: "修复登录页面崩溃", Author: "tester"})
+		require.NoError(t, err)
+		_, _, _, err = store.CloseIssue(ctx, issue.ID, "done", "tester", "bluebird 修复网络故障", nil)
+		require.NoError(t, err)
+	}
 	_, _, err = store.RemoveProject(ctx, db.RemoveProjectParams{ProjectID: archived.ID, Actor: "tester", Force: true})
 	require.NoError(t, err)
+	for _, query := range []string{"bluebird", "登录页面", "网络故障"} {
+		hits, err := store.SearchFTS(ctx, db.SearchFTSParams{Query: query, StableOrder: true, Limit: 10, IncludeDeleted: true})
+		require.NoError(t, err)
+		require.Len(t, hits, 2, query)
+		require.ElementsMatch(t, []int64{p.ID, other.ID}, []int64{hits[0].Issue.ProjectID, hits[1].Issue.ProjectID})
+	}
 	params := db.SearchFTSParams{Query: "history", StableOrder: true, Limit: 2, IncludeDeleted: true}
 	params.AllowedProjectIDs = []int64{archived.ID}
 	archivedHits, err := store.SearchFTS(ctx, params)

@@ -25,6 +25,43 @@ type searchFTSRequest struct {
 	any    bool
 }
 
+// commentWordHits matches and ranks comments for each term.
+const commentWordHits = `
+ UNION ALL (SELECT i.id, terms.word, ts_rank_cd(c.tsv, terms.q), true, false
+ FROM terms JOIN comments c ON c.tsv @@ terms.q JOIN issues i ON i.id = c.issue_id
+ WHERE %[1]s)`
+
+// closeMessages selects the close messages of each issue. Its text must match
+// the expression of idx_events_close_message_search.
+const closeMessages = ` CROSS JOIN events e
+ JOIN projects p ON p.id = e.project_id
+ JOIN issues i ON i.id = coalesce(e.issue_id, (SELECT id FROM issues WHERE uid = e.issue_uid))
+ WHERE e.type = 'issue.closed' AND jsonb_typeof(e.payload::jsonb -> 'message') = 'string' AND %[1]s AND %[2]s`
+
+// closeWordHits matches close messages for each term, without a score.
+const closeWordHits = `
+ UNION ALL
+ SELECT i.id, terms.word, NULL, false, true
+ FROM terms` + closeMessages + `
+   AND kata_search_vector(regexp_replace(left((e.payload::jsonb ->> 'message') || ' ', 100001), '[^[:space:][:punct:]]*$', '')) @@ terms.q`
+
+// substringHits matches words inside unspaced text. Titles rank above bodies and comments.
+const substringHits = `
+ UNION ALL
+ SELECT i.id, terms.word, CASE WHEN strpos(lower(public.unaccent(i.title)), terms.needle) > 0 THEN 1e-9 ELSE 1e-12 END, false, false
+ FROM terms CROSS JOIN issues i
+ WHERE terms.needle IS NOT NULL AND (strpos(lower(public.unaccent(i.title)), terms.needle) > 0
+    OR strpos(lower(public.unaccent(i.body)), terms.needle) > 0) AND %[1]s
+ UNION ALL
+ SELECT i.id, terms.word, 1e-12, true, false
+ FROM terms CROSS JOIN comments c JOIN issues i ON i.id = c.issue_id
+ WHERE terms.needle IS NOT NULL AND strpos(lower(public.unaccent(c.body)), terms.needle) > 0 AND %[1]s
+ UNION ALL
+ SELECT i.id, terms.word, NULL, false, true
+ FROM terms` + closeMessages + `
+   AND terms.needle IS NOT NULL
+   AND strpos(lower(public.unaccent(e.payload::jsonb ->> 'message')), terms.needle) > 0`
+
 func (s *Store) searchFTS(ctx context.Context, request searchFTSRequest) ([]db.SearchCandidate, error) {
 	queryText := strings.TrimSpace(request.params.Query)
 	if queryText == "" {
@@ -36,7 +73,8 @@ func (s *Store) searchFTS(ctx context.Context, request searchFTSRequest) ([]db.S
 	} else if limit > 200 && !request.params.StableOrder {
 		limit = 200
 	}
-	words, err := json.Marshal(strings.Fields(queryText))
+	fields, runs := db.SearchWords(queryText, !request.any)
+	words, err := json.Marshal(fields)
 	if err != nil {
 		return nil, fmt.Errorf("search fts: %w", err)
 	}
@@ -66,68 +104,92 @@ func (s *Store) searchFTS(ctx context.Context, request searchFTSRequest) ([]db.S
 	for _, label := range request.params.ExcludeLabels {
 		rowFilter.WriteString("\n   AND NOT EXISTS (SELECT 1 FROM issue_labels il WHERE il.issue_id = i.id AND il.label = " + bind(strings.ToLower(label)) + ")")
 	}
+	var scopeFilter strings.Builder
 	if allowed, ok := allowedIssueIDsPredicate(request.params.AllowedIssueIDs, bind); ok {
-		rowFilter.WriteString("\n   AND " + allowed)
+		scopeFilter.WriteString("\n   AND " + allowed)
 	}
 	rowFilter.WriteString("\n   AND " + authorizedIssuePredicateWith(ctx, "i.project_id", bind))
 	if scope := request.params.IssueScope; scope != nil {
 		// Reuse the project parameter wherever the members CTE needs it.
-		rowFilter.WriteString("\n   AND i.id IN (" + strings.NewReplacer("$1", bind(scope.RootIssueUID), "$2", bind(scope.ProjectUID)).Replace(issueScopeMembersCTE) + " SELECT id FROM scope_members)")
+		scopeFilter.WriteString("\n   AND i.id IN (" + strings.NewReplacer("$1", bind(scope.RootIssueUID), "$2", bind(scope.ProjectUID)).Replace(issueScopeMembersCTE) + " SELECT id FROM scope_members)")
 	}
+	rowFilter.WriteString(scopeFilter.String())
 	if after := request.params.After; after != nil {
 		rowFilter.WriteString("\n   AND (i.created_at,i.id) > (" + bind(formatStoredTime(after.CreatedAt)) + "," + bind(after.ID) + ")")
 	}
+	// Match split words as a phrase. Original lexemes have no positions,
+	// so require all of them without checking their order.
+	termQuery := "phraseto_tsquery('kata_simple_unaccent', kata_search_text(value)) || plainto_tsquery('kata_simple_unaccent', value)"
 	minimum := "(SELECT count(*) FROM terms)"
 	if request.any {
+		// Similarity ignores word order, so any single word retrieves a candidate.
+		termQuery = "quote_literal(unnest(tsvector_to_array(kata_search_vector(value))))::tsquery"
 		minimum = "1"
 	}
-	commentHits := ""
+	historyHits := ""
+	phraseTerms := ""
 	if !request.any {
-		commentHits = fmt.Sprintf(`
+		eventFilter := authorizedEventPredicate(ctx, &predicateArgs)
+		if request.params.CurrentProjectClosesOnly {
+			eventFilter += " AND e.project_id = i.project_id"
+		}
+		// Federation can supply a related issue even on a close event.
+		if scopeFilter.Len() != 0 {
+			eventFilter += ` AND ((e.related_issue_id IS NULL AND coalesce(e.related_issue_uid,'') = '')
+ OR EXISTS (SELECT 1 FROM issues i WHERE i.id = e.related_issue_id` + scopeFilter.String() + "))"
+		}
+		historyHits = fmt.Sprintf(commentWordHits+closeWordHits, rowFilter.String(), eventFilter)
+		if len(runs) > 0 {
+			input, err := json.Marshal(runs)
+			if err != nil {
+				return nil, err
+			}
+			phraseTerms = `
  UNION ALL
- SELECT i.id, terms.word, ts_rank_cd(to_tsvector('kata_simple_unaccent', c.body), terms.q), true
- FROM terms CROSS JOIN comments c JOIN issues i ON i.id = c.issue_id
- WHERE to_tsvector('kata_simple_unaccent', c.body) @@ terms.q AND %s`, rowFilter.String())
+ SELECT DISTINCT lower(value), phraseto_tsquery('kata_simple_unaccent', kata_search_text(value)) || phraseto_tsquery('kata_simple_unaccent', value), lower(public.unaccent(value))
+ FROM jsonb_array_elements_text(` + bind(string(input)) + `::jsonb)`
+			historyHits += fmt.Sprintf(substringHits, rowFilter.String(), eventFilter)
+		}
 	}
 
-	order := "candidates.score DESC, i.id DESC"
-	pageOrder := "score DESC, doc_key DESC"
+	order := "candidates.score DESC NULLS LAST, i.id DESC"
+	pageOrder := "score DESC NULLS LAST, doc_key DESC"
 	if request.params.StableOrder {
 		order = "i.created_at ASC, i.id ASC"
 		pageOrder = "(SELECT i.created_at FROM issues i WHERE i.id = candidates.doc_key) ASC, doc_key ASC"
 	}
-	// Quote normalized lexemes directly so punctuation and URLs survive without
-	// a second parse through the text-search dictionary.
+	// Keep NULL until after sorting: a body match can rank zero past the position limit.
 	query := fmt.Sprintf(`WITH words AS (
- SELECT DISTINCT unnest(tsvector_to_array(to_tsvector('kata_simple_unaccent', value))) AS word
+ SELECT %s AS q
  FROM jsonb_array_elements_text($1::jsonb)
 ), terms AS (
- SELECT word, quote_literal(word)::tsquery AS q FROM words
+ SELECT DISTINCT q::text AS word, q, NULL::text AS needle FROM words WHERE numnode(q) > 0%s
 ), hits AS (
- SELECT i.id AS issue_id, terms.word, ts_rank_cd(h.tsv, terms.q) AS score, false AS in_comments
+ SELECT i.id AS issue_id, terms.word, ts_rank_cd(h.tsv, terms.q) AS score, false AS in_comments, false AS in_close
  FROM terms CROSS JOIN issues_search h JOIN issues i ON i.id = h.issue_id
- WHERE h.tsv @@ terms.q AND %s%s
+ WHERE h.tsv @@ terms.q AND %s
+   AND (strpos(terms.q::text, '<') = 0 OR kata_search_vector(i.title) @@ terms.q
+        OR kata_search_vector(i.body) @@ terms.q)%s
 ), word_hits AS (
- SELECT issue_id, word, max(score) AS score, bool_or(in_comments) AS in_comments
+ SELECT issue_id, word, max(score) AS score, bool_or(in_comments) AS in_comments, bool_or(in_close) AS in_close
  FROM hits GROUP BY issue_id, word
 ), candidates AS (
- SELECT issue_id AS doc_key, count(*) AS matched_words, sum(score) AS score, bool_or(in_comments) AS in_comments
+ SELECT issue_id AS doc_key, CASE WHEN count(score) = count(*) THEN sum(score) END AS score,
+        bool_or(in_comments) AS in_comments, bool_or(in_close) AS in_close
  FROM word_hits GROUP BY issue_id HAVING count(*) >= %s
 ), page AS MATERIALIZED (
  SELECT * FROM candidates ORDER BY %s LIMIT %s
 )
 SELECT `+issueColumns+`,
-       candidates.score,
-       EXISTS (SELECT 1 FROM terms WHERE to_tsvector('kata_simple_unaccent', i.title) @@ terms.q) AS in_title,
-       EXISTS (SELECT 1 FROM terms WHERE to_tsvector('kata_simple_unaccent', i.body) @@ terms.q) AS in_body,
-       candidates.in_comments
+       coalesce(candidates.score, 0),
+       EXISTS (SELECT 1 FROM terms WHERE kata_search_vector(i.title) @@ terms.q OR (terms.needle IS NOT NULL AND strpos(lower(public.unaccent(i.title)), terms.needle) > 0)) AS in_title,
+       EXISTS (SELECT 1 FROM terms WHERE kata_search_vector(i.body) @@ terms.q OR (terms.needle IS NOT NULL AND strpos(lower(public.unaccent(i.body)), terms.needle) > 0)) AS in_body,
+       candidates.in_comments, candidates.in_close
  FROM page AS candidates
  JOIN issues i ON i.id = candidates.doc_key
  JOIN projects p ON p.id = i.project_id
- ORDER BY %s`, rowFilter.String(), commentHits, minimum, pageOrder, bind(limit), order)
-	args := predicateArgs
-
-	rows, err := s.QueryContext(ctx, query, args...)
+ ORDER BY %s`, termQuery, phraseTerms, rowFilter.String(), historyHits, minimum, pageOrder, bind(limit), order)
+	rows, err := s.QueryContext(ctx, query, predicateArgs...)
 	if err != nil {
 		return nil, fmt.Errorf("search fts: %w", mapSQLError(err, nil))
 	}
@@ -138,9 +200,9 @@ SELECT `+issueColumns+`,
 		var issue db.Issue
 		var assignmentExpiresOn, closedAt, deletedAt storedNullTime
 		var score float64
-		var inTitle, inBody, inComments bool
+		var inTitle, inBody, inComments, inClose bool
 		destinations := append(issueDestinations(&issue, &assignmentExpiresOn, &closedAt, &deletedAt),
-			&score, &inTitle, &inBody, &inComments)
+			&score, &inTitle, &inBody, &inComments, &inClose)
 		if err := rows.Scan(destinations...); err != nil {
 			return nil, fmt.Errorf("scan search candidate: %w", mapSQLError(err, nil))
 		}
@@ -150,7 +212,7 @@ SELECT `+issueColumns+`,
 		handle, _ := db.IssueTeammate(issue.Metadata)
 		issue.SourceFallback(issue.Author, handle)
 		db.RecordExposedIssue(ctx, issue.ID)
-		matchedIn := make([]string, 0, 3)
+		matchedIn := make([]string, 0, 4)
 		if inTitle {
 			matchedIn = append(matchedIn, "title")
 		}
@@ -160,9 +222,10 @@ SELECT `+issueColumns+`,
 		if inComments {
 			matchedIn = append(matchedIn, "comments")
 		}
-		candidates = append(candidates, db.SearchCandidate{
-			Issue: issue, Score: score, MatchedIn: matchedIn,
-		})
+		if inClose {
+			matchedIn = append(matchedIn, "close_message")
+		}
+		candidates = append(candidates, db.SearchCandidate{Issue: issue, Score: score, MatchedIn: matchedIn})
 	}
 	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("iterate search candidates: %w", mapSQLError(err, nil))

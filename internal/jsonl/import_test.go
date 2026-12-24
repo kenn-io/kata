@@ -573,7 +573,7 @@ func TestImportRejectsTokenEventsOutsideSystemProject(t *testing.T) {
 	err := importJSONL(ctx, target,
 		`{"kind":"meta","data":{"key":"export_version","value":"11"}}`,
 		`{"kind":"project","data":{"id":1,"uid":"01HZNQ7VFPK1XGD8R5MABCD4EZ","name":"normal","created_at":"2026-05-03T00:00:00.000Z","metadata":{},"revision":1}}`,
-		`{"kind":"event","data":{"id":1,"uid":"01HZNQ7VFPK1XGD8R5MABCD4EX","origin_instance_uid":"01HZNQ7VFPK1XGD8R5MABCD4EY","project_id":1,"project_name":"normal","issue_id":null,"issue_uid":null,"related_issue_id":null,"related_issue_uid":null,"type":"token.created","actor":"bootstrap","payload":{"token_id":1,"token_hash":"`+sqlitestore.HashTokenForTest("evil-token")+`","target_actor":"mallory"},"created_at":"2026-05-03T00:00:01.000Z"}}`,
+		`{"kind":"event","data":{"id":1,"uid":"01HZNQ7VFPK1XGD8R5MABCD4EX","origin_instance_uid":"01HZNQ7VFPK1XGD8R5MABCD4EY","project_id":1,"project_name":"normal","issue_id":null,"issue_uid":null,"related_issue_id":null,"related_issue_uid":null,"type":"token.created","actor":"bootstrap","payload":{"token_id":1,"token_hash":"`+db.APITokenDigest("evil-token", db.APITokenAccessWrite)+`","target_actor":"mallory"},"created_at":"2026-05-03T00:00:01.000Z"}}`,
 	)
 
 	require.Error(t, err)
@@ -594,18 +594,18 @@ func TestImportRejectsMalformedTokenReplayFields(t *testing.T) {
 		},
 		{
 			name:        "reserved actor",
-			payload:     `{"token_id":1,"token_hash":"` + sqlitestore.HashTokenForTest("secret-token") + `","target_actor":"bootstrap"}`,
+			payload:     `{"token_id":1,"token_hash":"` + db.APITokenDigest("secret-token", db.APITokenAccessWrite) + `","target_actor":"bootstrap"}`,
 			wantMessage: "reserved",
 		},
 		{
 			name: "incomplete scope",
-			payload: `{"token_id":1,"token_hash":"` + sqlitestore.HashTokenForTest("secret-token") +
+			payload: `{"token_id":1,"token_hash":"` + db.APITokenDigest("secret-token", db.APITokenAccessWrite) +
 				`","target_actor":"worker-a","scope":{"kind":"issue_subtree","project_uid":"01HZNQ7VFPK1XGD8R5MABCD4EX"},"expires_at":"2026-09-16T12:34:56Z"}`,
 			wantMessage: "scope",
 		},
 		{
 			name: "unknown scope kind",
-			payload: `{"token_id":1,"token_hash":"` + sqlitestore.HashTokenForTest("secret-token") +
+			payload: `{"token_id":1,"token_hash":"` + db.APITokenDigest("secret-token", db.APITokenAccessWrite) +
 				`","target_actor":"worker-a","scope":{"kind":"project_admin","project_uid":"01HZNQ7VFPK1XGD8R5MABCD4EX","root_issue_uid":"01HZNQ7VFPK1XGD8R5MABCD5YZ"},"expires_at":"2026-09-16T12:34:56Z"}`,
 			wantMessage: "scope",
 		},
@@ -713,4 +713,30 @@ func TestNotionSyncTrustedCutoverPreservesEnabled(t *testing.T) {
 	status, err := target.IssueSyncStatusByProject(ctx, b.ProjectID)
 	require.NoError(t, err)
 	assertTimePtrEqual(t, fixture.claim, status.SyncStartedAt)
+}
+
+func TestImportRestoresHistoricalCloseMessages(t *testing.T) {
+	ctx := t.Context()
+	src := openExportTestDB(t)
+	project, err := src.CreateProject(ctx, "restore-project")
+	require.NoError(t, err)
+	issue, _, err := src.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: "Restore", Author: "tester"})
+	require.NoError(t, err)
+	_, _, _, err = src.CloseIssue(ctx, issue.ID, "done", "tester", "Repaired formatter", nil)
+	require.NoError(t, err)
+	_, _, _, err = src.ReopenIssue(ctx, issue.ID, "tester")
+	require.NoError(t, err)
+	var exported bytes.Buffer
+	require.NoError(t, jsonl.Export(ctx, src, &exported, jsonl.ExportOptions{IncludeDeleted: true}))
+	check := func(t *testing.T, dest db.Storage) {
+		t.Helper()
+		require.NoError(t, jsonl.Import(t.Context(), bytes.NewReader(exported.Bytes()), dest))
+		hits, err := dest.SearchFTS(t.Context(), db.SearchFTSParams{ProjectID: project.ID, Query: "formatter", Status: "open"})
+		require.NoError(t, err)
+		require.Len(t, hits, 1)
+		require.Equal(t, issue.UID, hits[0].Issue.UID)
+		require.Equal(t, []string{"close_message"}, hits[0].MatchedIn)
+	}
+	t.Run("sqlite", func(t *testing.T) { check(t, openImportTargetDB(t)) })
+	t.Run("postgres", func(t *testing.T) { check(t, openPostgresImportTarget(t)) })
 }

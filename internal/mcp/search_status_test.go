@@ -82,7 +82,7 @@ func TestMCPSearchAll(t *testing.T) {
 		w.Header().Set("Content-Type", "application/json")
 		switch r.URL.Path {
 		case "/api/v1/health":
-			writeJSON(w, map[string]any{"ok": true, "api_schema_version": "0.147.0"})
+			writeJSON(w, map[string]any{"ok": true, "api_schema_version": "0.157.0"})
 		case "/api/v1/projects":
 			catalog.Add(1)
 			writeJSON(w, map[string]any{"projects": []any{projectJSON(1, projects[0].UID, projects[0].Name), projectJSON(2, projects[1].UID, projects[1].Name)}})
@@ -164,6 +164,8 @@ func TestMCPSearchAll(t *testing.T) {
 		for _, result := range results {
 			if hit, ok := result.(map[string]any); assert.True(t, ok) {
 				assert.NotContains(t, hit, "deleted_at")
+				assert.Equal(t, "new-project", hit["project_name"])
+				assert.Equal(t, "01HAAAAAAAAAAAAAAAAAAAAAAA", hit["project_uid"])
 			}
 		}
 	}
@@ -184,6 +186,8 @@ func TestMCPSearchAll(t *testing.T) {
 						assert.Equal(t, "2026-08-12T00:00:00Z", hit["deleted_at"])
 					} else {
 						assert.NotContains(t, hit, "deleted_at")
+						assert.Equal(t, "new-project", hit["project_name"])
+						assert.Equal(t, "01HAAAAAAAAAAAAAAAAAAAAAAA", hit["project_uid"])
 					}
 				}
 			}
@@ -220,7 +224,7 @@ func TestMCPSearchAllValidation(t *testing.T) {
 	check(session, args, "all and project are mutually exclusive")
 	delete(args, "project")
 	check(connectTestServer(t), args, "all requires all or allowlist project scope")
-	check(session, args, "all-projects search requires daemon API 0.147.0 or newer")
+	check(session, args, "all-projects search requires daemon API 0.157.0 or newer")
 	assert.Empty(t, *requests)
 }
 
@@ -229,7 +233,7 @@ func TestMCPSearchAllRejectsOlderDaemon(t *testing.T) {
 	daemon := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		if r.URL.Path == "/api/v1/health" {
-			writeJSON(w, map[string]any{"ok": true, "api_schema_version": "0.146.0"})
+			writeJSON(w, map[string]any{"ok": true, "api_schema_version": "0.156.0"})
 			return
 		}
 		searches.Add(1)
@@ -242,6 +246,6 @@ func TestMCPSearchAllRejectsOlderDaemon(t *testing.T) {
 	result, err := session.CallTool(t.Context(), &sdkmcp.CallToolParams{Name: "kata_search", Arguments: map[string]any{"query": "work", "all": true, "mode": "lexical"}})
 	require.NoError(t, err)
 	require.True(t, result.IsError)
-	assert.Contains(t, result.Content[0].(*sdkmcp.TextContent).Text, "all-projects search requires daemon API 0.147.0 or newer")
+	assert.Contains(t, result.Content[0].(*sdkmcp.TextContent).Text, "all-projects search requires daemon API 0.157.0 or newer")
 	assert.Zero(t, searches.Load())
 }

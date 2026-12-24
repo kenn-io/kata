@@ -11,10 +11,6 @@ export type SearchAllIssuesParams = {
    * Restrict to these positive project IDs
    */
   project_ids?: number[]
-  /**
-   * Unsupported; use project_ids instead
-   */
-  project_id?: string
   cursor?: string
   /**
    * Maximum results per page, default 20

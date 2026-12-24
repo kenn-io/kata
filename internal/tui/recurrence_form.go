@@ -141,16 +141,17 @@ func dispatchFormSaveRecurrence(apiClient recurrenceAPI, target formTarget, in R
 	}
 }
 
-// renderRecurrenceRows shows the schedule for a recurring issue: its rule, the
-// next occurrence after the issue's own, and the zone.
-func renderRecurrenceRows(rec *recurrenceclient.View, width int) []string {
-	next := "none"
-	if rec.NextOccurrenceKey != nil {
-		next = *rec.NextOccurrenceKey
+// renderRecurrenceRows shows the schedule for a recurring issue: its rule,
+// when the series continues, and the zone.
+func renderRecurrenceRows(rec *recurrenceclient.View, issue Issue, width int) []string {
+	next := rec.NextText(issue.UID, issue.Status, issue.ClosedReason)
+	right := next + " · " + sanitizeForDisplay(rec.Timezone)
+	rows := joinMetadataRow(metadataLabel("repeats:")+" "+sanitizeForDisplay(rec.RRule), right, width)
+	// The stopped text ends with what to do, so wrap it instead of cutting it.
+	if len(rows) > 1 {
+		rows = append(rows[:1], termtext.Wrap(right, width)...)
 	}
-	return joinMetadataRow(
-		metadataLabel("repeats:")+" "+sanitizeForDisplay(rec.RRule),
-		fmt.Sprintf("next %s · %s", sanitizeForDisplay(next), sanitizeForDisplay(rec.Timezone)), width)
+	return rows
 }
 
 // renderRecurrenceForm keeps the fields and controls visible and clamps the

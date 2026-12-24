@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json/v2"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -42,6 +43,12 @@ func ParsePrefixedErrorEnvelope(raw string) (string, ErrorBody, bool) {
 }
 
 const (
+	// StatusClientClosedRequest is the non-standard 4xx status used when a
+	// client closes or cancels an HTTP request before the server responds.
+	StatusClientClosedRequest = 499
+
+	CodeClientClosed = "client_closed"
+	CodeShuttingDown = "shutting_down"
 	CodeServerBusy   = "server_busy"
 	CodeClaimPending = "claim_pending"
 
@@ -93,16 +100,88 @@ func InspectBusyResponse(resp *http.Response, host string) (string, string, bool
 //
 //nolint:revive // see comment above re: fixed Plan 1 §4.6 public name.
 type APIError struct {
-	Status  int
-	Code    string
-	Message string
-	Hint    string
-	Data    map[string]any
+	Status       int
+	Code         string
+	Message      string
+	Hint         string
+	Data         map[string]any
+	pureCanceled bool
 }
 
 // NewError constructs an APIError. Hint and data are optional.
 func NewError(status int, code, message, hint string, data map[string]any) *APIError {
 	return &APIError{Status: status, Code: code, Message: message, Hint: hint, Data: data}
+}
+
+// ErrShuttingDown is the cancel cause for requests ended by server shutdown.
+// It wraps context.Canceled because net/http returns the cause from outbound
+// calls, and callers must still recognize those errors as cancellation.
+var ErrShuttingDown = fmt.Errorf("server is shutting down: %w", context.Canceled)
+
+// NewRequestCanceledError constructs the response for a canceled request: 503
+// shutting_down when the server ended it, otherwise 499 client_closed. The
+// client of a request ended by shutdown is still connected and must not read
+// the response as a rejection, because a write may already have committed.
+func NewRequestCanceledError(ctx context.Context) *APIError {
+	if context.Cause(ctx) == ErrShuttingDown {
+		return NewError(http.StatusServiceUnavailable, CodeShuttingDown,
+			"stopping; check any change was saved", "", nil)
+	}
+	return NewError(StatusClientClosedRequest, CodeClientClosed, "client closed request", "", nil)
+}
+
+// NewInternalError constructs a 500 internal APIError, remembering whether
+// every branch of err is context.Canceled so Huma or middleware with request
+// context can classify pure cancellation with NewRequestCanceledError.
+func NewInternalError(err error) *APIError {
+	return &APIError{
+		Status:       http.StatusInternalServerError,
+		Code:         "internal",
+		Message:      err.Error(),
+		pureCanceled: isPureCanceledError(err),
+	}
+}
+
+// IsRequestCanceledContext reports whether ctx ended due to plain cancellation
+// or server shutdown rather than a deadline or another cancel cause.
+func IsRequestCanceledContext(ctx context.Context) bool {
+	if ctx == nil {
+		return false
+	}
+	cause := context.Cause(ctx)
+	return cause == context.Canceled || cause == ErrShuttingDown
+}
+
+// IsRequestCanceled reports whether ctx ended due to plain cancellation or
+// server shutdown and every branch of err is context.Canceled. Mixed joined
+// errors, deadlines, and other cancel causes return false so real failures are
+// never masked.
+func IsRequestCanceled(ctx context.Context, err error) bool {
+	return IsRequestCanceledContext(ctx) && isPureCanceledError(err)
+}
+
+func isPureCanceledError(err error) bool {
+	switch e := err.(type) {
+	case nil:
+		return false
+	case *APIError:
+		return e.pureCanceled
+	case interface{ Unwrap() []error }:
+		hasCanceled := false
+		for _, child := range e.Unwrap() {
+			if child != nil {
+				if !isPureCanceledError(child) {
+					return false
+				}
+				hasCanceled = true
+			}
+		}
+		return hasCanceled
+	}
+	if wrapped := errors.Unwrap(err); wrapped != nil {
+		return isPureCanceledError(wrapped)
+	}
+	return err == context.Canceled
 }
 
 // Error implements the standard error interface.
@@ -165,21 +244,33 @@ type embeddedContext = huma.Context
 
 type errorContext struct {
 	embeddedContext
+	statusWritten bool
 }
 
 // Unwrap preserves adapter access through Kata's status-normalizing context.
 func (c *errorContext) Unwrap() huma.Context { return c.embeddedContext }
 
 func (c *errorContext) SetStatus(status int) {
+	if c.statusWritten {
+		return
+	}
+	c.statusWritten = true
 	c.embeddedContext.SetStatus(normalizeHumaStatus(status))
 }
 
 // TransformHumaError converts framework-generated errors to Kata's stable
-// envelope. Explicit APIError values pass through unchanged. Setting the
+// envelope. Explicit APIError values pass through unchanged unless they wrap a
+// pure context.Canceled error on a canceled request. Setting the
 // content type here also prevents Huma's default ErrorModel from leaving an
 // application/problem+json header behind after transformation.
 func TransformHumaError(ctx huma.Context, _ string, value any) (any, error) {
-	if _, ok := value.(*APIError); ok {
+	if apiErr, ok := value.(*APIError); ok {
+		if IsRequestCanceled(ctx.Context(), apiErr) {
+			canceled := NewRequestCanceledError(ctx.Context())
+			ctx.SetHeader("Content-Type", "application/json")
+			ctx.SetStatus(canceled.Status)
+			return canceled, nil
+		}
 		return value, nil
 	}
 
@@ -293,13 +384,10 @@ func WriteEnvelope(w http.ResponseWriter, status int, code, message string) {
 	_, _ = w.Write(body)
 }
 
-// EnsureCancelled is a small helper so handlers can early-return when ctx is
-// cancelled without producing a 500 envelope.
-func EnsureCancelled(ctx context.Context) error {
-	if err := ctx.Err(); err != nil {
-		return NewError(499, "client_closed", err.Error(), "", nil)
-	}
-	return nil
+// WriteRequestCanceled writes the NewRequestCanceledError envelope.
+func WriteRequestCanceled(ctx context.Context, w http.ResponseWriter) {
+	canceled := NewRequestCanceledError(ctx)
+	WriteEnvelope(w, canceled.Status, canceled.Code, canceled.Message)
 }
 
 // NewRelayCrossProjectLinksError identifies the side whose links block relay setup or reset.
