@@ -116,9 +116,9 @@ files and reports both errors so you can recover the original source. A
 current-schema source with unexpected temp files also needs inspection;
 standalone cutover does not guess which side of an interrupted swap to use.
 
-Never delete or move the original database's own WAL or SHM files by hand,
-because they may contain committed data. Cutover checkpoints the source WAL before
-export and again before swapping files. If a checkpoint is busy or source WAL
+During an upgrade, never delete or move the original database's own WAL or SHM
+files by hand, because they may contain committed data. Cutover checkpoints the
+source WAL before export and again before swapping files. If a checkpoint is busy or source WAL
 or SHM sidecars remain after closing its connection, cutover refuses
 replacement; stop all other database users and retry. Both the upgraded
 database and its rollback backup therefore include committed source WAL state,
@@ -240,9 +240,11 @@ against volume loss.
 
 ## Restore
 
-To return a SQLite database to a full backup (for a single-project export,
-[merge it](#merge-a-single-project-snapshot) instead), replace its contents
-while the daemon is stopped. This discards everything that isn't in the backup.
+To return a SQLite database to a full backup, replace its contents while the
+daemon is stopped. This discards everything that isn't in the backup. For a
+single-project export, [merge it](#merge-a-single-project-snapshot) instead;
+merging can add a project that's missing from the database but can't roll back
+one that's already there.
 
 First, make sure the commands act on the database you want to replace:
 
@@ -260,6 +262,12 @@ First, make sure the commands act on the database you want to replace:
   `Remove-Item Env:KATA_DSN, Env:KATA_DB -ErrorAction SilentlyContinue` and
   `$env:KATA_HOME = "C:/absolute/profile-home"`. If the profile's `config.toml`
   sets `[storage].dsn`, change `--target` as above.
+
+On a new machine or home, copy `federation-root.key` and `mcp-events.key` from
+their [separate backup](#full-backup) into `<KATA_HOME>/runtime/<storage-id>/`
+if either is missing there, creating the folder if needed, and run `chmod 600`
+on them. To find the storage ID, run `kata daemon diagnose --json` and read
+`storage_id`.
 
 If systemd starts the daemon through
 [socket activation](socket-activation.md#restart-stop-and-upgrade),
@@ -286,7 +294,10 @@ if ($LASTEXITCODE -eq 0) { kata daemon start }
 If the import fails because the database is damaged (for example,
 `file is not a database`), move `kata.db`, `kata.db-wal`, and `kata.db-shm` (whichever
 exist) together into another folder, then run the commands again. If you
-changed `--target`, move that file and its `-wal` and `-shm` files instead.
+changed `--target`, move that file and its `-wal` and `-shm` files instead. If
+the database path is a symlink, leave the link, move the file it points to and
+that file's `-wal` and `-shm` files, and set `--target` to that file's original
+path, because import can't create a database through a link.
 
 To restore into a separate copy, omit `--force` and choose a new path.
 Import checks for a running daemon in the current `KATA_HOME` before it
@@ -300,8 +311,11 @@ KATA_HOME="$HOME/.kata-restore" kata import --input backups/kata-20260531.jsonl 
 Do not use another home to replace a database that is in use.
 The target must not exist unless you pass `--force`. To switch to the restored
 database, stop the daemon, set `[storage].dsn` in `<KATA_HOME>/config.toml` to
-the restored file's absolute path, remove any `KATA_DSN` or `KATA_DB` setting
-(they override it), and then restart.
+the restored file's absolute path, and remove any `KATA_DSN` or `KATA_DB`
+setting (they override it). The storage ID changes with the path, so copy any
+`federation-root.key` and `mcp-events.key` from the old `runtime/<storage-id>/`
+to the new one (create it if needed), whose ID `kata daemon diagnose --json` now
+reports as `storage_id`. Then start the daemon.
 
 Without `--merge`, `kata import` replaces the target contents with the input
 snapshot instead of adding records to an existing database.
