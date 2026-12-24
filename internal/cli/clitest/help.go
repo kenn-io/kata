@@ -96,7 +96,7 @@ func ValidateHelpCommand(line string) error {
 	}
 	args := cmd.Flags().Args()
 	// Find stops at the deepest known command, leaving a mistyped
-	// subcommand as a positional argument of a non-runnable parent.
+	// subcommand in args. Help-only groups reject it in ValidateArgs below.
 	if (!cmd.Runnable() || cmd == root) && len(args) > 0 {
 		return fmt.Errorf("unresolved command path: %v", args)
 	}
