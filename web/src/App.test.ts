@@ -1833,7 +1833,7 @@ describe('App', () => {
       JSON.stringify({ session: 'expired', csrf: 'old' }),
     )
     const drafts = new TaskDrafts(
-      () => ['example-local'],
+      () => ['/kata', 'example-local'],
       () => 'login',
     )
     drafts.sync('comment', 'task', { text: 'old comment', stale: false })
@@ -1867,7 +1867,7 @@ describe('App', () => {
     render(App)
     await waitFor(() => expect(sessionStorage.getItem('kata.web.session.v1')).toContain('renewed'))
     const restored = new TaskDrafts(
-      () => ['example-local'],
+      () => ['/kata', 'example-local'],
       () => 'login',
     )
     expect(restored.comments.take('task', () => false)?.fence).toBe(-1)

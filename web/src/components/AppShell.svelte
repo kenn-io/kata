@@ -27,6 +27,7 @@
   import PlusIcon from '@lucide/svelte/icons/plus'
 
   import type { TokenOut, UIFoldersResponseBody, UIIssueReference } from '../lib/api/generated'
+  import { applicationRoutePath } from '../lib/applicationBase'
   import { loadLoginID, loadSessionCredentials } from '../lib/auth/session'
   import type { WebDaemonInfo } from '../lib/daemons/client'
   import {
@@ -832,7 +833,8 @@
   // account, so there both must match. After a renewal, the composer blocks
   // posting a kept comment until it's edited.
   const taskDrafts = new TaskDrafts(
-    () => [activeDaemonID ?? 'direct'],
+    // Installations mounted under other paths on this address share tab storage.
+    () => [applicationRoutePath(), activeDaemonID ?? 'direct'],
     () => {
       const account = snapshot.capabilities.account
       return daemons.find((daemon) => daemon.id === activeDaemonID)?.local === false

@@ -6,6 +6,12 @@ vi.mock('../lib/kata/projection', async (importOriginal) => {
   return { ...original, normalizeKataUISnapshot: vi.fn(original.normalizeKataUISnapshot) }
 })
 
+const mount = vi.hoisted(() => ({ path: '/kata' }))
+vi.mock('../lib/applicationBase', async (importOriginal) => {
+  const original = await importOriginal<typeof import('../lib/applicationBase')>()
+  return { ...original, applicationRoutePath: () => mount.path }
+})
+
 import { setGeneratedFetch } from '../lib/api/client'
 import { clearSessionCredentials, sessionStorageKey } from '../lib/auth/session'
 import { normalizeKataUISnapshot } from '../lib/kata/projection'
@@ -4914,6 +4920,35 @@ describe('AppShell task selection', () => {
       ).toBe(kept)
     },
   )
+
+  test('keeps a description draft to the installation that stored it', async () => {
+    const props = {
+      route: { ...listRoute, issueUID: firstUID },
+      snapshot: twoTaskSnapshot(),
+      loading: false,
+      ...mutationProps(),
+      onNavigate: vi.fn(),
+      onCreateProject: vi.fn(async () => ({ changed: true })),
+    }
+    const description = () =>
+      screen.queryByRole<HTMLTextAreaElement>('textbox', { name: 'Edit description' })
+    const openAt = (path: string) => {
+      cleanup()
+      mount.path = path
+      render(AppShell, { props })
+    }
+
+    openAt('/one/')
+    await fireEvent.click(screen.getByRole('button', { name: 'Edit description' }))
+    await fireEvent.input(screen.getByLabelText('Edit description'), {
+      target: { value: 'Half typed' },
+    })
+    openAt('/two/')
+    expect(description()).toBeNull()
+    openAt('/one/')
+    expect(description()?.value).toBe('Half typed')
+    mount.path = '/kata'
+  })
 
   test('keeps a half-typed comment when the open task moves from the board to the list', async () => {
     const props = {
