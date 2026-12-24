@@ -8652,6 +8652,9 @@ components:
       type: object
     SearchHit:
       properties:
+        blocked:
+          description: Whether this issue is actively blocked per the ready predicate.
+          type: boolean
         issue:
           $ref: "#/components/schemas/Issue"
         matched_comment:

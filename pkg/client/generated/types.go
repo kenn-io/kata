@@ -9148,6 +9148,8 @@ func (s SearchComment) Validate() error {
 }
 
 type SearchHit struct {
+	// Blocked Whether this issue is actively blocked per the ready predicate.
+	Blocked        *bool          `json:"blocked,omitempty"`
 	Issue          Issue          `json:"issue"`
 	MatchedComment *SearchComment `json:"matched_comment,omitempty"`
 	MatchedIn      []string       `json:"matched_in" validate:"required"`
