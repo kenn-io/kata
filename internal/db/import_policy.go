@@ -89,22 +89,41 @@ func ValidateImportBatch(params ImportBatchParams) error {
 	return nil
 }
 
+type ImportStatusPlan struct {
+	Save       bool
+	Apply      bool
+	ClearClose bool
+}
+
 // PlanImportStatusObservation separates recording provider state from applying
 // a workflow change. TickTick status reads can share a millisecond with the
 // following content import, which alone owns the occurrence suffix.
-func (p ImportBatchParams) PlanImportStatusObservation(current, incoming *IssueStatusObservation) (save, apply bool, err error) {
+func (p ImportBatchParams) PlanImportStatusObservation(current, incoming *IssueStatusObservation) (plan ImportStatusPlan, err error) {
 	if incoming.Version.IsZero() {
-		return false, false, fmt.Errorf("%w: status observation timestamp is required", ErrImportValidation)
+		return plan, fmt.Errorf("%w: status observation timestamp is required", ErrImportValidation)
 	}
 	if current == nil {
-		return true, true, nil
+		if p.ManageStatusSeparately {
+			// Only the status pass can acknowledge the initial completion.
+			raw := ""
+			if incoming.Raw != nil {
+				if i := strings.IndexByte(*incoming.Raw, '#'); i >= 0 {
+					raw = (*incoming.Raw)[i:]
+				}
+			}
+			incoming.Raw = &raw
+			return ImportStatusPlan{Save: true}, nil
+		}
+		return ImportStatusPlan{Save: true, Apply: true}, nil
 	}
 	if equalImportOptionalString(current.Raw, incoming.Raw) || incoming.Version.Before(current.Version) {
-		return false, false, nil
+		return plan, nil
 	}
 	if strings.HasPrefix(p.Source, "ticktick:") && current.Raw != nil && incoming.Raw != nil {
-		before, _, hadDate := strings.Cut(*current.Raw, "#")
+		before, oldDate, _ := strings.Cut(*current.Raw, "#")
 		after, date, hasDate := strings.Cut(*incoming.Raw, "#")
+		status, _, _ := strings.Cut(after, "@")
+		rollover := oldDate != "" && date != "" && oldDate != date && status == "0"
 		if p.ManageStatusSeparately {
 			// A content fetch must not acknowledge a completion the status
 			// pass missed: a later switch to one-way still needs to apply it.
@@ -113,17 +132,17 @@ func (p ImportBatchParams) PlanImportStatusObservation(current, incoming *IssueS
 				raw += "#" + date
 			}
 			incoming.Raw = &raw
-			return raw != *current.Raw, false, nil
+			return ImportStatusPlan{Save: raw != *current.Raw, Apply: rollover, ClearClose: rollover}, nil
 		}
-		if before == after {
+		if before == after || rollover {
 			// Learning or forgetting a date doesn't identify a new occurrence.
-			return true, hadDate && hasDate, nil
+			return ImportStatusPlan{Save: true, Apply: rollover, ClearClose: rollover}, nil
 		}
 	}
 	if incoming.Version.Equal(current.Version) {
-		return false, false, fmt.Errorf("%w: status observation changed at the same timestamp", ErrImportValidation)
+		return plan, fmt.Errorf("%w: status observation changed at the same timestamp", ErrImportValidation)
 	}
-	return true, true, nil
+	return ImportStatusPlan{Save: true, Apply: true}, nil
 }
 
 // ImportKeepsNativeWorkflow reports whether an import with a status

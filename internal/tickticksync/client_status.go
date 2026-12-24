@@ -74,10 +74,6 @@ func (s *clientSession) WriteStatus(ctx context.Context, target StatusTarget, de
 		return zero, blocked("TickTick reopening is unsupported by the public status API; reopen the task in TickTick")
 	}
 	if task.RepeatFlag != "" {
-		if date := occurrenceDate(task); date != "" && target.ImportedDate != "" && date != target.ImportedDate {
-			obs.Superseded = true
-			return obs, nil
-		}
 		return zero, blocked("TickTick recurring task completion requires manual action in TickTick")
 	}
 	if err = s.client.admit(ctx); err != nil {

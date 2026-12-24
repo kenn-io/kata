@@ -319,14 +319,16 @@ func acknowledgeImportStatusObservationTx(
 	if err != nil {
 		return false, err
 	}
-	save, apply, err := batch.PlanImportStatusObservation(state.Observed, &incoming)
-	if err != nil || !save {
+	plan, err := batch.PlanImportStatusObservation(state.Observed, &incoming)
+	if err != nil || !plan.Save {
 		return false, err
 	}
-	if _, err := tx.ExecContext(ctx, `UPDATE import_mappings SET observed_status=?,observed_status_at=? WHERE id=?`, incoming.Raw, incoming.Version.UTC().Format(time.RFC3339Nano), mappingID); err != nil {
+	if _, err := tx.ExecContext(ctx, `UPDATE import_mappings SET observed_status=$1,observed_status_at=$2,
+ pending_event_uid=CASE WHEN $3 AND EXISTS (SELECT 1 FROM events WHERE uid=import_mappings.pending_event_uid AND type='issue.closed') THEN NULL ELSE pending_event_uid END
+ WHERE id=$4`, incoming.Raw, incoming.Version.UTC().Format(time.RFC3339Nano), plan.ClearClose, mappingID); err != nil {
 		return false, fmt.Errorf("save import status observation: %w", err)
 	}
-	return apply, nil
+	return plan.Apply, nil
 }
 
 // importTarget loads a mapped issue and its last reopen time when needed, zero if it was never reopened.
@@ -373,11 +375,11 @@ func (d *Store) importIssue(ctx context.Context, tx *sql.Tx, p db.ImportBatchPar
 	if err != nil {
 		return nil, nil, err
 	}
-	if p.ManageStatusSeparately {
-		item.Status, item.ClosedReason, item.ClosedAt = existing.Status, existing.ClosedReason, existing.ClosedAt
-	}
 	newStatusObservation := false
 	observation, hasStatusObservation := p.ImportStatusObservations[item.ExternalID]
+	if p.ManageStatusSeparately && !hasStatusObservation {
+		item.Status, item.ClosedReason, item.ClosedAt = existing.Status, existing.ClosedReason, existing.ClosedAt
+	}
 	if hasStatusObservation {
 		newStatusObservation, err = acknowledgeImportStatusObservationTx(ctx, tx, p, mapping.ID, observation)
 		if err != nil {

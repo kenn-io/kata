@@ -284,15 +284,17 @@ func acknowledgeImportStatusObservationTx(
 	if err != nil {
 		return false, err
 	}
-	save, apply, err := batch.PlanImportStatusObservation(state.Observed, &incoming)
-	if err != nil || !save {
+	plan, err := batch.PlanImportStatusObservation(state.Observed, &incoming)
+	if err != nil || !plan.Save {
 		return false, err
 	}
-	_, err = tx.ExecContext(ctx, `UPDATE import_mappings SET observed_status=$1,observed_status_at=$2 WHERE id=$3`, incoming.Raw, incoming.Version.UTC().Format(time.RFC3339Nano), mappingID)
+	_, err = tx.ExecContext(ctx, `UPDATE import_mappings SET observed_status=$1,observed_status_at=$2,
+ pending_event_uid=CASE WHEN $3 AND EXISTS (SELECT 1 FROM events WHERE uid=import_mappings.pending_event_uid AND type='issue.closed') THEN NULL ELSE pending_event_uid END
+ WHERE id=$4`, incoming.Raw, incoming.Version.UTC().Format(time.RFC3339Nano), plan.ClearClose, mappingID)
 	if err != nil {
 		return false, mapSQLError(err, nil)
 	}
-	return apply, nil
+	return plan.Apply, nil
 }
 
 // importTarget locks a mapped issue and loads its last reopen time when needed, zero if it was never reopened.
@@ -363,7 +365,7 @@ func (s *Store) importIssue(
 	if err != nil {
 		return nil, nil, err
 	}
-	if params.ManageStatusSeparately {
+	if params.ManageStatusSeparately && !hasStatusObservation {
 		item.Status, item.ClosedReason, item.ClosedAt = existing.Status, existing.ClosedReason, existing.ClosedAt
 	} else if hasStatusObservation && db.ImportKeepsNativeWorkflow(existing, item, newStatusObservation) {
 		item.Status, item.ClosedReason, item.ClosedAt = existing.Status, existing.ClosedReason, existing.ClosedAt

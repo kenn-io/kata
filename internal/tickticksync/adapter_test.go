@@ -1328,16 +1328,9 @@ func TestRepeatOccurrence(t *testing.T) {
 				}
 				closeLocal()
 				*now = time.Now().UTC()
-				if tc.name == "missed" {
-					fail = true
-					poll(true)
-					fail = false
-					poll(true)
-					require.True(t, pending())
-					require.Equal(t, "closed", mappedIssue(t, s, b, id).Status)
-					return
-				}
-				poll(false)
+				fail = tc.name == "missed"
+				poll(mode == "two-way")
+				fail = false
 				next := mappedIssue(t, s, b, id)
 				require.Equal(t, first.ID, next.ID)
 				require.Equal(t, "open", next.Status)
@@ -1418,18 +1411,17 @@ func TestRepeatCloseBeforeDateVisible(t *testing.T) {
 			if timing == "during-import" {
 				store.before = closeLocal
 				require.NoError(t, poll())
-				require.True(t, issuesync.IsBlockedStatusWarning(poll()))
-				require.Equal(t, "closed", mappedIssue(t, s, b, "task-1").Status)
-				return
 			} else {
 				store.failNext = true
 				require.ErrorContains(t, poll(), "injected final content import failure")
 				closeLocal()
+				require.True(t, issuesync.IsBlockedStatusWarning(poll()))
 			}
-			require.Equal(t, "closed", mappedIssue(t, s, b, "task-1").Status)
-			err := poll()
-			require.Equal(t, "open", mappedIssue(t, s, b, "task-1").Status)
-			require.NoError(t, err)
+			issue := mappedIssue(t, s, b, "task-1")
+			require.Equal(t, "open", issue.Status)
+			var pending *string
+			require.NoError(t, s.QueryRowContext(ctx, "SELECT pending_event_uid FROM import_mappings WHERE issue_id=?", issue.ID).Scan(&pending))
+			require.Nil(t, pending)
 		})
 	}
 }

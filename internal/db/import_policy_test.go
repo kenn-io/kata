@@ -56,3 +56,21 @@ func TestImportSnapshotCloseTime(t *testing.T) {
 		require.Equal(t, !synthetic, db.ImportNeedsReopenTime(mapping, item, incoming))
 	}
 }
+
+func TestTickTickFirstSeparateObservation(t *testing.T) {
+	for _, suffix := range []string{"", "#2026-03-20T09:00:00Z"} {
+		p := db.ImportBatchParams{Source: "ticktick:project", ManageStatusSeparately: true}
+		raw := "2" + suffix
+		current := db.IssueStatusObservation{Raw: &raw, Version: time.Now()}
+		plan, err := p.PlanImportStatusObservation(nil, &current)
+		require.NoError(t, err)
+		require.True(t, plan.Save)
+		require.False(t, plan.Apply)
+		require.Equal(t, suffix, *current.Raw)
+		p.ManageStatusSeparately = false
+		incoming := db.IssueStatusObservation{Raw: &raw, Version: current.Version.Add(time.Minute)}
+		plan, err = p.PlanImportStatusObservation(&current, &incoming)
+		require.NoError(t, err)
+		require.True(t, plan.Apply)
+	}
+}

@@ -5,7 +5,6 @@ import "time"
 // StatusObservation contains a verified provider read, separate from content.
 // RawStatus distinguishes provider substates and a null Notion status.
 type StatusObservation struct {
-	Superseded   bool // A new occurrence makes the serviced close obsolete.
 	RawStatus    *string
 	Status       string
 	ClosedReason string

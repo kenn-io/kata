@@ -140,36 +140,6 @@ func checkIssueStatusObservation(t *testing.T, store db.Storage, backend Backend
 	require.NoError(t, err)
 	require.Empty(t, current.State.PendingEventUID)
 	require.Equal(t, todo, *current.State.Observed.Raw)
-	// A rollover supersedes only the close that the provider read serviced.
-	_, prior, _, err := store.CloseIssue(ctx, issue.ID, "done", "worker", "Completed task", nil)
-	require.NoError(t, err)
-	_, _, _, err = store.ReopenIssue(ctx, issue.ID, "worker")
-	require.NoError(t, err)
-	_, latest, _, err := store.CloseIssue(ctx, issue.ID, "done", "worker", "Completed again", nil)
-	require.NoError(t, err)
-	params.Superseded = true
-	params.Observation.Version = base.Add(3*time.Minute + time.Second)
-	for _, event := range []*db.Event{prior, latest} {
-		params.ServicedEventUID = event.UID
-		changed, events, err = writer.ObserveIssueStatus(ctx, params)
-		require.NoError(t, err)
-		current, err = reader.IssueStatusMappingByID(ctx, guard, mapping.ID)
-		require.NoError(t, err)
-		got, err := store.IssueByID(ctx, issue.ID)
-		require.NoError(t, err)
-		if event == prior {
-			require.False(t, changed)
-			require.Empty(t, events)
-			require.Equal(t, latest.UID, current.State.PendingEventUID)
-			require.Equal(t, "closed", got.Status)
-		} else {
-			require.True(t, changed)
-			require.Len(t, events, 1)
-			require.Empty(t, current.State.PendingEventUID)
-			require.Equal(t, "open", got.Status)
-		}
-	}
-	params.Superseded = false
 	params.Guard.StartedAt = base.Add(time.Second)
 	_, _, err = writer.ObserveIssueStatus(ctx, params)
 	require.ErrorIs(t, err, db.ErrIssueSyncAlreadyRunning)
