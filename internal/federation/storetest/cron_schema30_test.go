@@ -17,9 +17,11 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+
 	"go.kenn.io/kata/internal/api"
 	clientpkg "go.kenn.io/kata/internal/client"
 	"go.kenn.io/kata/internal/daemon"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/federation"
 	"go.kenn.io/kata/internal/uid"
@@ -93,7 +95,7 @@ func TestCronSchema30ExecutableCompatibility(t *testing.T) {
 	// requests omit feature support. Once the first cron commits, its
 	// already-enrolled runner must stop without silently advancing its cursor.
 	hub := nativeStore(t, "sqlite")
-	handler := daemon.NewServer(daemon.ServerConfig{DB: hub, Broadcaster: daemon.NewEventBroadcaster()}).Handler()
+	handler := daemon.NewServer(httpd.Config{DB: hub, Broadcaster: httpd.NewEventBroadcaster()}).Handler()
 	var oldPolls atomic.Int64
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		handler.ServeHTTP(w, r)

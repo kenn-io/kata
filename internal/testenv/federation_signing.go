@@ -7,9 +7,10 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/kit/atomicfile"
+
 	"go.kenn.io/kata/internal/federationsigning"
 	"go.kenn.io/kata/internal/federationsigning/signingpolicy"
-	"go.kenn.io/kit/atomicfile"
 )
 
 // FederationSigning creates a verifier and its matching spoke key file.
