@@ -166,7 +166,7 @@ func configuredDSN(dsn string) (string, error) {
 		return "", fmt.Errorf("expand storage.dsn: %w", err)
 	}
 	if !filepath.IsAbs(path) {
-		return "", fmt.Errorf("storage.dsn must be an absolute path; use the full path to the existing database")
+		return "", fmt.Errorf("storage.dsn must be an absolute path or start with ~/; if you already have a database, use the full path of its file")
 	}
 	if sqlite {
 		return "sqlite://" + path, nil

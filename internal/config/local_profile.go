@@ -77,7 +77,7 @@ func ResolveLocalProfileForClient(entry CatalogDaemonConfig, clientToken string)
 	} else {
 		dsn, err = configuredDSN(dsn)
 		if err != nil {
-			return LocalProfileConfig{}, fmt.Errorf("daemon %q: %w", entry.Name, err)
+			return LocalProfileConfig{}, fmt.Errorf("daemon %q: %s: %w", entry.Name, filepath.Join(entry.Home, "config.toml"), err)
 		}
 	}
 	identity, err := localProfileStorageIdentity(dsn)

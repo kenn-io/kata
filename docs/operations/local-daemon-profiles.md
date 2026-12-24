@@ -1,7 +1,7 @@
 ---
 title: Local daemon profiles
 description: Keep personal and work spokes separate and recover a stopped spoke without changing its database identity.
-last_edited: 2026-12-07
+last_edited: 2026-12-23
 ---
 
 # Local daemon profiles
@@ -180,8 +180,12 @@ credential, the client resolves the profile's own token. For a profile that Kata
 launches, use a neutral, non-reserved environment name for any referenced
 credential.
 
-SQLite storage paths must be absolute, and PostgreSQL profiles require a
-complete single-host URL with an explicit port, database, and user. Service
+In the selected home's `config.toml`, a SQLite `[storage].dsn` must be an
+absolute path or start with `~/`. If you have a relative path there, replace it
+with the full path of the database file, which is in the folder the daemon was
+started from. See [Database selection](../reference/configuration.md#database-selection).
+
+PostgreSQL profiles require a complete single-host URL with an explicit port, database, and user. Service
 routing, multiple hosts, and query overrides for host, port, database, or user
 are unsupported. Unset `PGSERVICE`; put any ambient PostgreSQL connection option
 explicitly in the URL, or profile inspection rejects it before dialing. Keep

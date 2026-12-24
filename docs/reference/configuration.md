@@ -316,6 +316,21 @@ dedicated `kata` schema, prepares it under an advisory lock, and never uses
 shells and scripts keep using their explicit database path after the
 config-file key is introduced.
 
+In `config.toml`, write a SQLite `dsn` as an absolute path or start it with
+`~/`, which means your home folder. Both forms also work after `sqlite://`:
+
+```toml
+[storage]
+dsn = "~/kata-data/kata.db"
+```
+
+Kata refuses a relative path such as `kata.db`, because it would name a
+different file depending on the folder you start the daemon from. If an older
+version accepted your relative path, your database is in the folder that daemon
+was started from. Set `dsn` to the full path of that file, such as
+`/home/ana/work/kata.db`. This rule doesn't apply to `KATA_DSN` or `KATA_DB`,
+which still accept relative paths.
+
 ### SQLite writer waiting
 
 When several clients write through one daemon, local writers wait in a

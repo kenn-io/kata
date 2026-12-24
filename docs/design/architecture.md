@@ -64,8 +64,10 @@ The standalone daemon listens on a Unix socket by default on Unix platforms
 (parent directory `0700`, socket `0600`) and loopback TCP by default on Windows;
 TCP binds are validated as loopback unless an operator opts into a remote
 listener. Runtime state is namespaced per database: a `<dbhash>` derived from
-the absolute database path keeps two databases from colliding on sockets,
-runtime files, or logs. Clients discover a running daemon by computing the
+the absolute database path, with links resolved, keeps two databases from
+colliding on sockets, runtime files, or logs. A database reached through a
+linked folder therefore has the same `<dbhash>` as one reached by its real path.
+For PostgreSQL, the hash uses the connection target and schema. Clients discover a running daemon by computing the
 `<dbhash>`, scanning its runtime files, probing `/api/v1/ping`, and auto-starting
 a daemon only if none is live.
 

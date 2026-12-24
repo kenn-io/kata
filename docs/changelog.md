@@ -9,6 +9,46 @@ All notable changes to kata, grouped by release. Versioned releases start with
 
 ## Unreleased
 
+- Keep using the same daemon when you open a repository folder through a link.
+  If `~/api` links to `~/work/repo/sub`, commands run in `~/api` now follow the
+  `.kata.local.toml` in the real folder or its repository. Kata used to miss
+  that file and could save a new issue in the default daemon's database.
+- Open the same database whichever folder you start the daemon from.
+  `[storage].dsn` in `config.toml` now accepts `~/kata.db` for a file in your
+  home folder. Kata refuses a relative path such as `kata.db`, which used to
+  open a new, empty database when you started the daemon from another folder. If
+  yours is relative, set it to the full path of your existing database file
+  before you upgrade. See
+  [Database selection](reference/configuration.md#database-selection).
+- Reach a running daemon when `KATA_HOME` is a link to its real folder.
+  `kata daemon status` used to say the daemon was stopped, and
+  `kata daemon start` failed because the database was in use.
+
+    **Before you upgrade**, check whether this applies to you. The daemon's
+    storage ID, which names its folder under `<KATA_HOME>/runtime/`, changes if
+    the path to your SQLite database goes through a link, if `dsn` in
+    `config.toml` starts with `~/`, or if, on Windows, the path is spelled
+    differently from the name on disk, such as in different letter case. If so:
+
+    1. Run `kata daemon diagnose --json` and note `storage_id`.
+    2. Stop the daemon with `kata daemon stop`. The new version can't find a
+       daemon that the old version started.
+    3. If `dsn` starts with `~/`, look for a folder literally named `~` in the
+       folder the daemon was started from. Older versions put the database
+       there. If you find it, set `dsn` to that file's full path.
+    4. Upgrade, start the daemon, and run `kata daemon diagnose --json` again.
+       If `storage_id` is the same, you're done.
+    5. If it changed, stop the daemon. Copy `mcp-events.key` and
+       `federation-root.key`, if you have them, from
+       `<KATA_HOME>/runtime/<old storage_id>/` to
+       `<KATA_HOME>/runtime/<new storage_id>/`, then start the daemon. Without
+       the first, [MCP Events](operations/mcp-events.md#back-up-and-restore-the-key)
+       notifications stay off. Without the second, writes to
+       [federation hub projects](operations/federation.md#root-signing-key) that
+       use it fail. Kata never replaces either key once it's in use.
+
+    Hook logs and scheduled backups continue in a new folder named for the new
+    ID. Kata keeps your old backups but no longer deletes them as they age.
 - Read an issue's brief even when its `context.paths` or `context.urls` isn't a
   list of strings. `kata brief` and the MCP `kata_brief` tool used to fail; they
   now leave out that list and show a warning naming the key. See
