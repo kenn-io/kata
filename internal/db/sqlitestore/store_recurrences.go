@@ -728,7 +728,7 @@ func (d *Store) materializeNext(
 // nothing when issue has no recurrence or is not its latest occurrence.
 func (d *Store) advanceRecurrenceTx(ctx context.Context, tx *sql.Tx, issue db.Issue, actor string, afterEventID int64) ([]db.Event, error) {
 	if issue.RecurrenceID == nil || issue.OccurrenceKey == nil {
-		return nil, nil
+		return []db.Event{}, nil
 	}
 	if _, err := d.materializeNextTx(db.WithoutEventTeammate(ctx), tx, *issue.RecurrenceID, *issue.OccurrenceKey, true, actor); err != nil {
 		return nil, fmt.Errorf("materialize next recurrence: %w", err)
