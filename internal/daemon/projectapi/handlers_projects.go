@@ -554,9 +554,6 @@ func registerProjectsHandlers(humaAPI huma.API, cfg httpd.Config) {
 		Method:      "POST",
 		Path:        "/api/v1/projects/{project_id}/aliases",
 	}, func(ctx context.Context, in *api.AttachProjectAliasRequest) (*api.AttachProjectAliasResponse, error) {
-		if principal, ok := httpd.PrincipalFromContext(ctx); ok && principal.Kind == httpd.PrincipalWebLocal {
-			return nil, api.NewError(http.StatusForbidden, "web_local_operation_forbidden", "local web sessions cannot use aliases", "", nil)
-		}
 		actor, err := httpd.AttributedActor(ctx, in.Body.Actor)
 		if err != nil {
 			return nil, err

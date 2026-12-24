@@ -16,23 +16,6 @@ import (
 	"go.kenn.io/kata/internal/testenv"
 )
 
-func TestAttachProjectAliasRefusesLocalWebSession(t *testing.T) {
-	h := daemontest.NewServerWithGitWorkspace(t, "")
-	project, err := h.DB().CreateProject(t.Context(), "web-attach-project")
-	require.NoError(t, err)
-	server := testenv.NewServer(httpd.Config{DB: h.DB()})
-	t.Cleanup(func() { require.NoError(t, server.Close()) })
-	request := httptest.NewRequestWithContext(t.Context(), http.MethodPost, daemontest.ProjectPath(project.ID)+"/aliases",
-		strings.NewReader(`{"identity":"local:///example-workspace","kind":"local","actor":"operator"}`))
-	request.Header.Set("Content-Type", "application/json")
-	request = request.WithContext(httpd.WithPrincipal(request.Context(), httpd.Principal{Kind: httpd.PrincipalWebLocal, Actor: "operator"}))
-	recorder := httptest.NewRecorder()
-	server.Handler().ServeHTTP(recorder, request)
-	daemontest.AssertAPIError(t, recorder.Code, recorder.Body.Bytes(), http.StatusForbidden, "web_local_operation_forbidden")
-	_, err = h.DB().AliasByIdentity(t.Context(), "local:///example-workspace")
-	assert.ErrorIs(t, err, db.ErrNotFound)
-}
-
 // conflictGoneStore answers as if the alias was detached, or the project that
 // holds it was merged away, right after the store refused to attach the alias.
 type conflictGoneStore struct {
