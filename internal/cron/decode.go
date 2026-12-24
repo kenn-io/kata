@@ -64,6 +64,7 @@ func DecodeHistoricalWorkflow(input []byte) (WorkflowDefinition, error) {
 	err := decode(input, &workflow, DefinitionLimit)
 	return workflow, err
 }
+
 // CheckWorkflowNullShapes rejects null workflow, steps, kind, and argv shapes
 // before typed Go decoding can silently turn JSON nulls into zero values.
 func CheckWorkflowNullShapes(input []byte) error {

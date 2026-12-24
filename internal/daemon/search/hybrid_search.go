@@ -74,9 +74,10 @@ const queryEmbedTimeout = 3 * time.Second
 // fetchFloor and FetchCap bound the per-leg candidate depth. Each leg fetches
 // max(probeLimit*3, fetchFloor) rows (capped at FetchCap) so RRF has enough
 // overlap to fuse before the final truncation to the retrieval limit.
-// FetchCap is a var so that tests can reach it with a small corpus.
 const fetchFloor = 50
 
+// FetchCap is the largest first fetch of a leg. It is a var so that tests can
+// reach it with a small corpus.
 var FetchCap = 200
 
 // cosineFloor drops weak vector hits so they do not pad results. Vectors are
