@@ -582,6 +582,8 @@ type MutationResponse struct {
 		Changed       bool                 `json:"changed"`
 		Reused        bool                 `json:"reused,omitzero"`
 		ParentReady   *IssueRef            `json:"parent_ready,omitempty" doc:"Open parent with no open children after this close; set only by close."`
+		Successor     *IssueRef            `json:"successor,omitempty" doc:"Open issue that replaces the closed one; set only by a close or close preview that also returns unblocked."`
+		Unblocked     []IssueRef           `json:"unblocked,omitempty" doc:"Other open issues this close leaves with no open blocker; set only by a close or close preview."`
 		Lookalikes    []LookalikeCandidate `json:"lookalikes,omitempty" doc:"Look-alike issues found for a create sent with lookalikes=report; set only by create."`
 	}
 }

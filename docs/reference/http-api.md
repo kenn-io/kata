@@ -374,6 +374,14 @@ Starting in API `0.69.0`, a successful close can include
 The field is omitted for retries, dry runs, unchanged closes, inaccessible
 parents, and when the advisory lookup fails.
 
+Closing an issue as a duplicate or superseded, or
+previewing that close with `dry_run`, can include `successor` and `unblocked`.
+`successor` is an issue reference for the replacement, which is still open.
+`unblocked` lists references for the other open issues left with no open blocker.
+The two fields always appear together. They are omitted for retries, unchanged
+closes, and inaccessible issues, and when no issue is left without an open
+blocker or the advisory lookup fails.
+
 Starting in API `0.156.0`, a successful issue PATCH can include
 `blocking_cycles`, which lists cycles of open issues completed by newly added
 blocking links. Each `path` starts with the new link's blocker, then the issue
