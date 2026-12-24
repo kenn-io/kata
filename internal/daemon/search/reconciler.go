@@ -339,8 +339,12 @@ func (r *Reconciler) ReconcileOnce(ctx context.Context) error {
 			return r.projectGenerationAllowed(ctx, projectUID, *portableRecipe, false)
 		}
 	}
+	var pendingComments int64
 	if commentsEnabled {
 		_, commentErr = r.idx.RefreshCommentMirror(ctx, r.store, commentAllowed)
+		if commentErr == nil {
+			pendingComments, commentErr = r.idx.CommentBacklog(ctx, key)
+		}
 	}
 	if err := r.idx.EnsureBuilding(ctx, key, gen); err != nil {
 		r.markError(err)
@@ -371,7 +375,7 @@ func (r *Reconciler) ReconcileOnce(ctx context.Context) error {
 		r.markError(err)
 		return err
 	}
-	r.setCoverage(key, embedded, skipped, backlog)
+	r.setCoverage(key, embedded, skipped, backlog+pendingComments)
 	var fillErr error
 	var eligibilityDeferred int
 	if portableRecipe != nil {
@@ -395,7 +399,7 @@ func (r *Reconciler) ReconcileOnce(ctx context.Context) error {
 	}
 	if err := fillErr; err != nil {
 		if embedded, skipped, backlog, coverageErr := r.idx.Coverage(ctx, key); coverageErr == nil {
-			r.setCoverage(key, embedded, skipped, backlog)
+			r.setCoverage(key, embedded, skipped, backlog+pendingComments)
 		}
 		r.markError(err)
 		return err
@@ -412,16 +416,11 @@ func (r *Reconciler) ReconcileOnce(ctx context.Context) error {
 		}
 		activeKey = key
 	}
-	r.setCoverage(key, embedded, skipped, backlog)
+	r.setCoverage(key, embedded, skipped, backlog+pendingComments)
 	// SQLite cannot reopen a retired generation. Keep the previous comment
 	// key usable if a replacement issue fill stops short of cutover.
 	if commentsEnabled && commentErr == nil && activeKey == key {
-		progress := func(pending int64) {
-			r.mu.Lock()
-			r.health.Backlog = backlog + pending
-			r.mu.Unlock()
-		}
-		commentErr = r.idx.FillComments(ctx, key, gen, r.store, r.emb.EncodeFunc(), r.cfg.BatchSize, r.cfg.BatchOptions, commentAllowed, progress, r.wake)
+		commentErr = r.idx.FillComments(ctx, key, gen, r.store, r.emb.EncodeFunc(), r.cfg.BatchSize, r.cfg.BatchOptions, commentAllowed, r.commentProgress(backlog), r.wake)
 	}
 	if commentErr != nil {
 		r.markError(commentErr)
@@ -429,6 +428,14 @@ func (r *Reconciler) ReconcileOnce(ctx context.Context) error {
 	}
 	r.markSuccess()
 	return nil
+}
+
+func (r *Reconciler) commentProgress(issueBacklog int64) func(int64) {
+	return func(pending int64) {
+		r.mu.Lock()
+		r.health.Backlog = issueBacklog + pending
+		r.mu.Unlock()
+	}
 }
 
 func (r *Reconciler) markDocumentFilled(embedded bool) {

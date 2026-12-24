@@ -979,12 +979,7 @@ func TestCommentBackfillBeyondOnePageAndPurgeOnFailedModelChange(t *testing.T) {
 	require.NoError(t, r.ReconcileOnce(ctx))
 	require.Positive(t, r.Health().Backlog)
 	require.Len(t, r.wake, 1)
-	firstCall := emb.calls + 1
-	emb.onCall = func(call int) {
-		if call == firstCall+1 {
-			assert.EqualValues(t, 2, r.Health().Embedded, "index the new issue before resuming comments")
-		}
-	}
+	assertIssueBeforeRemainingComments(t, emb, r)
 	<-r.wake
 	require.NoError(t, r.ReconcileOnce(ctx))
 	require.EqualValues(t, 2, r.Health().Embedded)
@@ -1010,6 +1005,20 @@ func TestCommentBackfillBeyondOnePageAndPurgeOnFailedModelChange(t *testing.T) {
 	require.NoError(t, r.ReconcileOnce(ctx))
 	require.Zero(t, r.Health().Backlog)
 	require.Equal(t, comments, emb.n-before, "restoring consent should re-encode only the purged comments")
+}
+
+func assertIssueBeforeRemainingComments(t *testing.T, emb *fakeEmbedder, r *Reconciler) {
+	t.Helper()
+	firstCall := emb.calls + 1
+	pending := r.Health().Backlog
+	emb.onCall = func(call int) {
+		if call == firstCall {
+			assert.EqualValues(t, pending+1, r.Health().Backlog, "count the new issue and remaining comments")
+		}
+		if call == firstCall+1 {
+			assert.EqualValues(t, 2, r.Health().Embedded, "index the new issue before resuming comments")
+		}
+	}
 }
 
 func TestCommentOptOutPurgesBeforeIssueAdmission(t *testing.T) {
@@ -1100,7 +1109,7 @@ func TestCommentRollbackBeforeIssueCutover(t *testing.T) {
 		},
 	})
 	require.NoError(t, r.ReconcileOnce(ctx))
-	require.EqualValues(t, 1, r.Health().Backlog)
+	require.EqualValues(t, 2, r.Health().Backlog, "both the issue and comment await the replacement model")
 	require.Empty(t, replacement.inputs())
 	key, active, err := idx.ActiveGeneration(ctx)
 	require.NoError(t, err)

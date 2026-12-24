@@ -7,6 +7,24 @@ import (
 	kitvec "go.kenn.io/kit/vector"
 )
 
+// CommentBacklog counts comments still waiting for vectors in this generation.
+func (ix *Index) CommentBacklog(ctx context.Context, key string) (int64, error) {
+	if ix.pg != nil {
+		return ix.pg.backlog(ctx, key, ix.comments.prefix, "comment_uid")
+	}
+	state, err := ix.generationState(ctx, ix.comments, key)
+	if err != nil {
+		return 0, err
+	}
+	if state == "" {
+		var count int64
+		err := ix.db.QueryRowContext(ctx, "SELECT count(*) FROM comment_mirror").Scan(&count)
+		return count, err
+	}
+	coverage, err := ix.comments.store.Coverage(ctx, key, "")
+	return coverage.Backlog, err
+}
+
 // FillComments yields between pages when new issue work arrives.
 // Saved batches become searchable while the rest of the pass runs.
 func (ix *Index) FillComments(ctx context.Context, key string, gen kitvec.Generation, source db.Storage, enc kitvec.EncodeFunc, scanBatch int, batchOptions []kitvec.BatchOption, admit func(context.Context, string) (bool, error), progress func(int64), wake <-chan struct{}) error {
@@ -23,19 +41,9 @@ func (ix *Index) FillComments(ctx context.Context, key string, gen kitvec.Genera
 		return err
 	}
 	s := &commentFillStore{Store: ix.comments.flowStore, index: ix, source: source, admit: admit, wake: wake}
-	var pending int64
-	if ix.pg == nil {
-		coverage, err := ix.comments.store.Coverage(ctx, key, "")
-		if err != nil {
-			return err
-		}
-		pending = coverage.Backlog
-	} else {
-		var err error
-		pending, err = ix.pg.backlog(ctx, key, ix.comments.prefix, "comment_uid")
-		if err != nil {
-			return err
-		}
+	pending, err := ix.CommentBacklog(ctx, key)
+	if err != nil {
+		return err
 	}
 	if progress != nil {
 		progress(pending)
@@ -46,7 +54,7 @@ func (ix *Index) FillComments(ctx context.Context, key string, gen kitvec.Genera
 			progress(pending)
 		}
 	}
-	_, err := fill(ctx, s, key, beforeDispatch(enc, s.checkBatch), scanBatch, batchOptions, onDocument, s.prepare, s.deferEncodedDocument)
+	_, err = fill(ctx, s, key, beforeDispatch(enc, s.checkBatch), scanBatch, batchOptions, onDocument, s.prepare, s.deferEncodedDocument)
 	return err
 }
 
