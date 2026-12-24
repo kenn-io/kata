@@ -25,6 +25,7 @@ var adoptionPreflightCases = []struct {
 		daemontest.AdoptionRun(t, store, project, true)
 	}},
 	{db.AdoptionMappingsFeature, setupMappedAdoption},
+	{db.AdoptionClosesEventFeature, setupClosedAdoption},
 }
 
 func TestAdoptionPreflightBeforeRekeyRefusesUnsupportedHub(t *testing.T) {
@@ -34,6 +35,8 @@ func TestAdoptionPreflightBeforeRekeyRefusesUnsupportedHub(t *testing.T) {
 			project, err := store.CreateProjectWithUID(t.Context(), "spoke-project", daemontest.ReplicaLocalProjectUID)
 			require.NoError(t, err)
 			tc.setup(t, store, project)
+			history, err := store.EventsAfter(t.Context(), db.EventsAfterParams{ProjectID: project.ID, Limit: 100})
+			require.NoError(t, err)
 			gets := 0
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 				gets++
@@ -55,6 +58,9 @@ func TestAdoptionPreflightBeforeRekeyRefusesUnsupportedHub(t *testing.T) {
 			require.Contains(t, err.Error(), tc.feature)
 			require.Equal(t, 1, gets)
 			require.Zero(t, credentials.RekeyCalls)
+			after, err := store.EventsAfter(t.Context(), db.EventsAfterParams{ProjectID: project.ID, Limit: 100})
+			require.NoError(t, err)
+			require.Equal(t, history, after)
 			current, err := store.ProjectByID(t.Context(), project.ID)
 			require.NoError(t, err)
 			require.Equal(t, project.UID, current.UID)
@@ -204,31 +210,11 @@ func setupMappedAdoption(t *testing.T, store db.Storage, project db.Project) {
 	require.NoError(t, err)
 }
 
-func TestAdoptionClosePreflightBeforeRekey(t *testing.T) {
+func setupClosedAdoption(t *testing.T, store db.Storage, project db.Project) {
+	t.Helper()
 	ctx := t.Context()
-	store := daemontest.OpenReplicaServiceStore(t)
-	project, err := store.CreateProjectWithUID(ctx, "spoke-project", daemontest.ReplicaLocalProjectUID)
-	require.NoError(t, err)
 	issue, _, err := store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: "Completed", Author: "operator"})
 	require.NoError(t, err)
-	_, closed, _, err := store.CloseIssue(ctx, issue.ID, "done", "operator", "Fixed", []db.Evidence{{Type: "commit", SHA: "abc1234"}})
+	_, _, _, err = store.CloseIssue(ctx, issue.ID, "done", "operator", "Fixed", []db.Evidence{{Type: "commit", SHA: "abc1234"}})
 	require.NoError(t, err)
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		_, _ = fmt.Fprintf(w, `{"project_id":42,"project_uid":%q}`, daemontest.ReplicaHubProjectUID)
-	}))
-	t.Cleanup(server.Close)
-	params := daemontest.AdoptionParams(project, server.URL)
-	params.HubClientFactory = func(context.Context, config.FederationCredential) (*http.Client, error) {
-		return server.Client(), nil
-	}
-	credentials := daemontest.NewReplicaCredentialStore()
-	credentials.Put(project.UID, params.Credential)
-	_, err = replica.EnsureFederationReplica(ctx, store, credentials, nil, params)
-	require.ErrorIs(t, err, db.ErrUnsupportedEventFeatures)
-	require.ErrorContains(t, err, db.AdoptionClosesEventFeature)
-	rows, err := store.EventsByUIDs(ctx, project.ID, []string{closed.UID})
-	require.NoError(t, err)
-	require.Len(t, rows, 1)
-	require.Equal(t, closed.ContentHash, rows[0].ContentHash)
-	require.Zero(t, credentials.RekeyCalls)
 }

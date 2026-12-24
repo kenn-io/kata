@@ -420,11 +420,8 @@ var storageScenarios = []scenario{
 	{name: "native cron adoption author", methods: []string{}, runWithBackend: checkNativeCronAdoptionAuthor},
 	{name: "adoption conflicting mappings", methods: []string{"ImportBatch", "IngestFederationEvents"}, runWithBackend: withAdoptionHelpers(adoption.ConflictingMappings)},
 	{name: "adoption sync mappings", methods: []string{"AdoptProjectIntoFederation", "IngestFederationEvents", "ImportBatch"}, runWithBackend: withAdoptionHelpers(adoption.SyncMappings)},
-	{name: "federation adoption close order", methods: []string{"AdoptProjectIntoFederation", "IngestFederationEvents"}, runWithBackend: func(t *testing.T, source db.Storage, backend Backend) error {
-		return checkAdoptionCloseOrder(t, source, backend, false)
-	}},
 	{name: "federation adoption close rejoin", methods: []string{"AdoptProjectIntoFederation", "IngestFederationEvents", "LeaveFederationReplica"}, runWithBackend: func(t *testing.T, source db.Storage, backend Backend) error {
-		return checkAdoptionCloseOrder(t, source, backend, true)
+		return adoption.CloseRejoin(t, source, backend.pushAdoption)
 	}},
 	{name: "federation adoption closes", methods: []string{"IngestFederationEvents", "AdoptProjectIntoFederation", "InsertRemoteEvents", "SearchFTS"}, runWithBackend: checkAdoptionCloses},
 	{name: "federation repeated import", methods: []string{"IngestFederationEvents", "AdoptProjectIntoFederation", "CommentsByIssue", "LabelsByIssue"}, runWithBackend: checkFederationRepeatedImport},

@@ -43,7 +43,7 @@ func newRepeatedImportHub(t *testing.T, source db.Storage, backend Backend) repe
 	comment, _, err := source.CreateComment(ctx, db.CreateCommentParams{IssueID: issue.ID, Author: "alice", Body: "first"})
 	require.NoError(t, err)
 
-	hub, target, enrollment, events := adoptAndPush(t, source, backend, project)
+	hub, target, enrollment, events := backend.pushAdoption(t, source, project)
 	return repeatedImportHub{
 		hub: hub, target: target, first: events, firstUID: source.InstanceUID(),
 		firstID: enrollment, issueUID: issue.UID, otherUID: other.UID,
@@ -644,7 +644,7 @@ func checkFederationAcknowledgePush(t *testing.T, store db.Storage) error {
 	return nil
 }
 
-func adoptAndPush(t *testing.T, source db.Storage, backend Backend, project db.Project) (db.Storage, db.Project, int64, []db.Event) {
+func (backend Backend) pushAdoption(t *testing.T, source db.Storage, project db.Project) (db.Storage, db.Project, int64, []db.Event) {
 	t.Helper()
 	ctx := t.Context()
 	hub := backend.Open(t)

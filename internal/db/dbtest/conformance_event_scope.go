@@ -5,10 +5,12 @@ import (
 	"crypto/ed25519"
 	"encoding/json/jsontext"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/uid"
 )
 
 // RunArchivedFederationPinExport ensures the live-only export filter still
@@ -92,7 +94,14 @@ func RunEventReferenceProjectScope(t *testing.T, store db.Storage) {
 			`{"parent_uid":"` + peer.UID + `"}`,
 			`{"evidence":[{"type":"duplicate-of","issue_ref":"` + peer.UID + `"}]}`,
 		} {
-			snapshot := closeHistoryEvent(t, store, visibleProject, visiblePeer, closePayload)
+			closeUID, err := uid.New()
+			require.NoError(t, err)
+			fields := db.PayloadMap(jsontext.Value(closePayload))
+			fields["reason"] = jsontext.Value(`"done"`)
+			history := db.AdoptionClose{UID: closeUID, Author: "member", CreatedAt: time.UnixMilli(699).UTC(), PhysicalMS: 699, Payload: fields}
+			payload, err := history.HistoryPayload()
+			require.NoError(t, err)
+			snapshot := newRemoteEvent(t, visibleProject, &visiblePeer.UID, "issue.close_history", "member", store.InstanceUID(), 699, jsontext.Value(payload))
 			_, err = store.InsertRemoteEvent(ctx, visibleProject.ID, snapshot)
 			require.NoError(t, err)
 			if peer.UID == hiddenPeer.UID {

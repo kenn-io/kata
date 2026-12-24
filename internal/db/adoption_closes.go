@@ -20,7 +20,7 @@ type AdoptionClose struct {
 	CreatedAt  time.Time                 `json:"created_at"`
 	PhysicalMS int64                     `json:"hlc_physical_ms"`
 	Counter    int64                     `json:"hlc_counter"`
-	Payload    map[string]jsontext.Value `json:",inline"`
+	Payload    map[string]jsontext.Value `json:",embed"`
 }
 
 // A close follows its issue even when it was recorded in a former project.
@@ -34,6 +34,7 @@ const RetainAdoptionClosesSQL = `UPDATE events SET hlc_physical_ms =
 	CASE WHEN hlc_physical_ms >= $2 THEN hlc_physical_ms / 1000 ELSE hlc_physical_ms END
 	WHERE project_id=$1 AND type='issue.closed' RETURNING id`
 
+// AdoptionCloseFeatures reports the hub feature needed to preserve existing closes.
 func AdoptionCloseFeatures(ctx context.Context, tx Transaction, projectID int64) (string, error) {
 	var found bool
 	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM events WHERE `+adoptionCloseSQL+`)`, projectID).Scan(&found); err != nil {
@@ -51,7 +52,7 @@ func AdoptionCloses(ctx context.Context, tx projectStreamResetQuery, projectID i
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	var out []AdoptionClose
 	for rows.Next() {
 		var created, payload string
@@ -81,23 +82,27 @@ func AdoptionCloses(ctx context.Context, tx projectStreamResetQuery, projectID i
 	return out, nil
 }
 
-// Imported clocks sort before modern issue creation and snapshot clocks.
+// ImportedCloseClockLimit separates imported clocks in seconds from local clocks in milliseconds.
 // Keep the timestamp in seconds on subsequent adoptions too.
 const ImportedCloseClockLimit = 10_000_000_000
 
+// IsImportedClose identifies historical closes by their clock units.
 func IsImportedClose(kind string, physicalMS int64) bool {
 	return kind == "issue.closed" && physicalMS < ImportedCloseClockLimit
 }
 
+// HistoryPayload encodes the original close inside an adoption snapshot.
 func (c AdoptionClose) HistoryPayload() (string, error) {
 	raw, err := json.Marshal(c)
 	return string(raw), err
 }
 
+// FreshAdoptionRetryError reports a new event after the baseline was accepted.
 func FreshAdoptionRetryError(item RemoteEvent) error {
 	return fmt.Errorf("%w: adoption baseline retry contains fresh event %s", ErrFederationIngestValidation, item.EventUID)
 }
 
+// ValidateAdoptionCloseRetry checks that the original close is already stored.
 func ValidateAdoptionCloseRetry(ctx context.Context, tx Transaction, item RemoteEvent) error {
 	event, err := AdoptionCloseEvent(item)
 	if err != nil {
