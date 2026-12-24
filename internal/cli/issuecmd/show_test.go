@@ -246,13 +246,13 @@ func TestShowOutput(t *testing.T) {
 		{"full", nil, full, "example-project#abc4  full issue  [open]  by tester\nowner: worker until 2026-05-24T12:00:00Z\n" +
 			"\nTwo\nlines.\n" +
 			"\n--- labels ---\narea:ui, bug\n" +
-			"\n--- links ---\nparent: aaa1\nchild: bbb2\nblocks: ccc3\nblocked-by: ddd4\nrelated: target-project#eee5\n" +
+			"\n--- links ---\nparent: example-project#aaa1\nchild: example-project#bbb2\nblocks: example-project#ccc3\nblocked-by: example-project#ddd4\nrelated: target-project#eee5\n" +
 			"\n--- metadata ---\nwork.attention = \"stuck\"\nwork.branch = \"feature/x\"\n"},
 		{"full for agents", []string{"--agent"}, full, "OK show example-project#abc4\nIssue: example-project#abc4 \"full issue\"\nStatus: open\nOwner: worker\n" +
 			"Assignment-Expires-On: 2026-05-24T12:00:00Z\nLabels: area:ui,bug\nPriority: 2\nRevision: 5\nContent-Revision: 3\n" +
 			"Metadata:\n" + `- key=work.attention value="\"stuck\""` + "\n" + `- key=work.branch value="\"feature/x\""` + "\n" +
 			"Body:\n```text\nTwo\nlines.\n```\n" +
-			"Links:\n- type=parent issue=aaa1\n- type=child issue=bbb2\n- type=blocks issue=ccc3\n- type=blocked-by issue=ddd4\n- type=related issue=target-project#eee5\n"},
+			"Links:\n- type=parent issue=example-project#aaa1\n- type=child issue=example-project#bbb2\n- type=blocks issue=example-project#ccc3\n- type=blocked-by issue=example-project#ddd4\n- type=related issue=target-project#eee5\n"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			d := newBoundFakeDaemon(t)

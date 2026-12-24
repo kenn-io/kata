@@ -164,7 +164,7 @@ func TestClosedSuccessorForms(t *testing.T) {
 			assert.Contains(t, out, tc.foreign)
 		})
 	}
-	assert.Contains(t, d.Output("show", "aaa1"), "[closed · duplicate of ccc3]")
+	assert.Contains(t, d.Output("show", "aaa1"), "[closed · duplicate of example-project#ccc3]")
 	assert.Contains(t, d.Output("show", "bbb2"), "[closed · superseded by other-project#ddd4]")
 }
 
