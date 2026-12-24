@@ -153,7 +153,11 @@ func registerExternalRootHandlers(humaAPI huma.API, cfg httpd.Config) {
 	registerExternalRootActions(humaAPI, cfg)
 }
 
-func externalRootPaused(ctx context.Context, store db.Storage, binding db.ExternalRootBinding, issue db.Issue) error {
+func externalRootPaused(ctx context.Context, store db.Storage, binding db.ExternalRootBinding) error {
+	issue, err := store.IssueByID(ctx, binding.IssueID)
+	if err != nil {
+		return externalRootHandlerError(err)
+	}
 	project, err := store.ProjectByID(ctx, issue.ProjectID)
 	if err != nil {
 		return externalRootHandlerError(err)
@@ -166,19 +170,12 @@ func externalRootPaused(ctx context.Context, store db.Storage, binding db.Extern
 }
 
 func registerExternalRootManualReconcile(humaAPI huma.API, cfg httpd.Config) {
-	run := func(ctx context.Context, binding db.ExternalRootBinding, issue db.Issue) (*api.ExternalRootRunResponse, error) {
+	run := func(ctx context.Context, binding db.ExternalRootBinding) (*api.ExternalRootRunResponse, error) {
 		if cfg.ExternalRootReconciler == nil {
 			return nil, externalRootUnavailable()
 		}
 		if !binding.Enabled {
-			if issue.ID == 0 {
-				var err error
-				issue, err = cfg.DB.IssueByID(ctx, binding.IssueID)
-				if err != nil {
-					return nil, externalRootHandlerError(err)
-				}
-			}
-			return nil, externalRootPaused(ctx, cfg.DB, binding, issue)
+			return nil, externalRootPaused(ctx, cfg.DB, binding)
 		}
 		result, runErr := cfg.ExternalRootReconciler.Run(ctx, binding.ID, rootbridge.RunOptions{
 			Manual: true,
@@ -212,7 +209,7 @@ func registerExternalRootManualReconcile(humaAPI huma.API, cfg httpd.Config) {
 			if err != nil {
 				return nil, externalRootHandlerError(err)
 			}
-			return run(ctx, binding, issue)
+			return run(ctx, binding)
 		})
 	huma.Register(humaAPI, huma.Operation{OperationID: "reconcileExternalRootByKey", Method: http.MethodPost, Path: "/api/v1/connectors/{instance}/actions/reconcile-root"},
 		func(ctx context.Context, in *api.ReconcileExternalRootByKeyRequest) (*api.ExternalRootRunResponse, error) {
@@ -234,7 +231,7 @@ func registerExternalRootManualReconcile(humaAPI huma.API, cfg httpd.Config) {
 			if err != nil {
 				return nil, externalRootHandlerError(err)
 			}
-			return run(ctx, binding, db.Issue{})
+			return run(ctx, binding)
 		})
 }
 
@@ -310,7 +307,7 @@ func registerExternalRootActions(humaAPI huma.API, cfg httpd.Config) {
 				return nil, err
 			}
 			if !binding.Enabled {
-				return nil, externalRootPaused(ctx, cfg.DB, binding, issue)
+				return nil, externalRootPaused(ctx, cfg.DB, binding)
 			}
 			_, _, callErr := cfg.ExternalRootService.ResolveFieldConflict(ctx, issue.ID, in.Body.KataField, in.Body.Use, actor)
 			if callErr != nil {
