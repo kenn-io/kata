@@ -242,7 +242,7 @@ func (s *SyncRetries) waiting(projectID int64, regular bool) string {
 	defer s.mu.Unlock()
 	state := s.states[projectID]
 	// A tick can arrive just before the deadline measured from completion.
-	// Project wakes still observe that deadline.
+	// All wakes still observe that deadline.
 	if regular && state.retryOnTick {
 		return ""
 	}
@@ -373,7 +373,7 @@ func (s *SyncRetries) recordSchedule(projectID int64, identity, target [32]byte,
 		limit := unavailableRetryMaxDelay
 		if hubUnreachable(status) {
 			limit = interval
-			next.retryOnTick = retryAfter < interval
+			next.retryOnTick = retryAfter == 0
 		}
 		next.delay = nextRetryDelay(previous.delay, ok, interval, max(limit, interval))
 		wait = max(next.delay-s.jitter(next.delay/4), interval, min(retryAfter, maxHonoredRetryAfter))
@@ -381,7 +381,6 @@ func (s *SyncRetries) recordSchedule(projectID int64, identity, target [32]byte,
 	next.NextAttemptAt = completed.Add(wait).UTC()
 	if hadPrevious && previous.target == target && previous.NextAttemptAt.After(next.NextAttemptAt) {
 		next.NextAttemptAt = previous.NextAttemptAt
-		next.retryOnTick = next.retryOnTick && previous.retryOnTick
 	}
 	s.states[projectID] = next
 }

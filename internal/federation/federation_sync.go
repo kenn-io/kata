@@ -2293,7 +2293,7 @@ type activeSpokeBinding struct {
 // RunOnce executes one pull pass. With no spoke bindings it returns without
 // reading credentials or making network requests.
 func (r *Runner) RunOnce(ctx context.Context) error {
-	_, _, _, err := r.runOnce(ctx, nil, nil, nil)
+	_, _, _, err := r.runOnce(ctx, nil, nil, nil, true)
 	return err
 }
 
@@ -2305,6 +2305,7 @@ func (r *Runner) runOnce(
 	validateLease func(context.Context) error,
 	only map[int64]bool,
 	retries *SyncRetries,
+	regular bool,
 ) (retry <-chan struct{}, denied bool, remaining map[int64]bool, err error) {
 	var scan *activity.Lease
 	if r.DrainAdmission != nil {
@@ -2321,7 +2322,30 @@ func (r *Runner) runOnce(
 	if len(only) == 0 {
 		woken, _ = r.Wake.take()
 	}
-	spokes, err := r.activeSpokes(ctx, scan)
+	spokes, err := func() ([]activeSpokeBinding, error) {
+		if scan != nil {
+			defer scan.Release()
+		}
+		bindings, err := r.DB.ListFederationBindings(ctx)
+		if err != nil {
+			return nil, err
+		}
+		active := make([]activeSpokeBinding, 0, len(bindings))
+		for _, binding := range bindings {
+			if !binding.Enabled || binding.Role != db.FederationRoleSpoke {
+				continue
+			}
+			project, err := r.DB.ProjectByID(ctx, binding.ProjectID)
+			if err != nil {
+				return nil, err
+			}
+			if project.DeletedAt != nil {
+				continue
+			}
+			active = append(active, activeSpokeBinding{binding: binding, project: project})
+		}
+		return active, nil
+	}()
 	if err != nil {
 		return nil, false, nil, &spokeListingError{err: err, woken: woken}
 	}
@@ -2365,7 +2389,7 @@ func (r *Runner) runOnce(
 			errs = append(errs, err)
 		}
 		started := retries.version(spoke.binding.ProjectID)
-		if r.retryBlocked(ctx, retries, spoke, credentialStore, len(only) == 0) ||
+		if r.retryBlocked(ctx, retries, spoke, credentialStore, regular) ||
 			retries.deferSilent(silent, spoke.binding, r.refusalNow().Add(r.effectiveInterval())) {
 			continue
 		}
@@ -2440,33 +2464,6 @@ func (r *Runner) runOnce(
 		}
 	}
 	return nil, false, remaining, errors.Join(append(errs, unresolvedMoveErrors(awaiting)...)...)
-}
-
-// activeSpokes lists the enabled spoke bindings of live projects, holding the
-// pass's drain admission, if any, only while it reads them.
-func (r *Runner) activeSpokes(ctx context.Context, scan *activity.Lease) ([]activeSpokeBinding, error) {
-	if scan != nil {
-		defer scan.Release()
-	}
-	bindings, err := r.DB.ListFederationBindings(ctx)
-	if err != nil {
-		return nil, err
-	}
-	active := make([]activeSpokeBinding, 0, len(bindings))
-	for _, binding := range bindings {
-		if !binding.Enabled || binding.Role != db.FederationRoleSpoke {
-			continue
-		}
-		project, err := r.DB.ProjectByID(ctx, binding.ProjectID)
-		if err != nil {
-			return nil, err
-		}
-		if project.DeletedAt != nil {
-			continue
-		}
-		active = append(active, activeSpokeBinding{binding: binding, project: project})
-	}
-	return active, nil
 }
 
 func (r *Runner) pulledEventsCallback(drain *activity.Lease) func(int64, []db.Event) {
@@ -3378,7 +3375,7 @@ func (r *Runner) run(ctx context.Context, validateLease func(context.Context) er
 				return err
 			}
 		}
-		retry, denied, remaining, err := r.runOnce(ctx, validateLease, only, retries)
+		retry, denied, remaining, err := r.runOnce(ctx, validateLease, only, retries, !woken && len(only) == 0)
 		polls.passCompleted()
 		if err != nil {
 			if errors.Is(err, context.Canceled) || errors.Is(err, errFederationRunnerLeaseInvalid) {

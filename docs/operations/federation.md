@@ -801,7 +801,7 @@ for each one on every interval and every local write:
 | Hub response | First wait | Longest wait | Retries at once when |
 | --- | --- | --- | --- |
 | `401` or `403`, the credential was refused | 1 minute | 15 minutes | the credential, binding, or enabled state changes, or another sync of the project succeeds |
-| No answer, `502`, or `504` | the sync interval | every sync interval | the credential, binding, or enabled state changes, or another sync of the project succeeds |
+| No answer, `502`, or `504` | the sync interval | the sync interval, or longer with `Retry-After` | the credential, binding, or enabled state changes, or another sync of the project succeeds |
 | `429`, `500`, or `503`, the hub is throttling or unavailable | the sync interval | 5 minutes, or longer when the hub sends `Retry-After` | the credential, binding, or enabled state changes, or another sync of the project succeeds |
 
 Projects sync one at a time. When a hub gives one project no answer, `502`, or
@@ -811,7 +811,7 @@ unresponsive hub then delays syncs with other hubs by one attempt per pass once
 each of its projects has failed. Projects that have not failed are still tried,
 and when the hub answers, all its projects sync in the same pass.
 
-Waits after no answer, `502`, or `504` stay fixed, without jitter. A gateway can extend the wait with `Retry-After`.
+Waits after no answer, `502`, or `504` stay fixed, without jitter. Local writes respect the wait. Scheduled passes retry at the next tick unless the gateway sent a positive `Retry-After`, in which case they also wait at least one full interval after the failure.
 For other responses, the wait doubles after a failure of the same kind, and Kata
 subtracts up to a quarter at random so spokes spread out their retries. A
 `Retry-After` hint, in seconds or as an HTTP date, sets the shortest wait and is
