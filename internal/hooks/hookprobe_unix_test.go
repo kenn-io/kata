@@ -1,6 +1,6 @@
 //go:build !windows
 
-package main
+package hooks
 
 import (
 	"fmt"

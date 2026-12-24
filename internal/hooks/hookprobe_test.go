@@ -1,8 +1,4 @@
-// Command hookprobe is a deterministic test helper used by the hooks
-// package. It is intentionally placed under internal/hooks/hookprobe so
-// it does not appear in user-facing builds. Tests build it once via
-// TestMain in the parent package and exec the resulting binary.
-package main
+package hooks
 
 import (
 	"context"
@@ -16,7 +12,9 @@ import (
 	"time"
 )
 
-func main() {
+// runHookprobe is the program that hook tests run as a hook command. The test
+// binary runs it instead of its tests when TestMain sees hookprobeEnv.
+func runHookprobe() {
 	if len(os.Args) < 2 {
 		fmt.Fprintln(os.Stderr, "usage: hookprobe SUBCOMMAND [ARGS...]")
 		os.Exit(2)
