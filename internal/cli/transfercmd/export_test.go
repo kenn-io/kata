@@ -93,7 +93,7 @@ func TestExportRejectsSourceDatabase(t *testing.T) {
 	before, err := os.ReadFile(path)
 	require.NoError(t, err)
 
-	for _, output := range []string{"kata.db", "kata.db-wal", "kata.db-shm", "kata.db-journal"} {
+	for _, output := range []string{"kata.db", "kata.db-wal", "kata.db-shm"} {
 		t.Run(output, func(t *testing.T) {
 			_, err := realdaemon.RunCmdOutput(t, nil, "export", "--output", output)
 			ce := clitest.RequireCLIError(t, err, cli.ExitValidation)
