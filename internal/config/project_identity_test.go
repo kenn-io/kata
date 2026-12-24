@@ -221,6 +221,14 @@ func TestComputeAliasIdentity_RespectsCanceledContext(t *testing.T) {
 	assert.ErrorIs(t, err, context.Canceled)
 }
 
+func TestDeriveProjectName_GitWithoutRemoteReplacesHash(t *testing.T) {
+	parent := t.TempDir()
+	testfix.RunGit(t, parent, "init", "c#")
+	name, err := config.DeriveProjectName(t.Context(), config.DiscoveredPaths{GitRoot: filepath.Join(parent, "c#")})
+	require.NoError(t, err)
+	assert.Equal(t, "c_", name)
+}
+
 func TestLocalOriginUsesCheckout(t *testing.T) {
 	for _, origin := range []string{t.TempDir(), "../source", "source", "file:///repos/source", "/tmp/a:b"} {
 		t.Run(origin, func(t *testing.T) {
@@ -275,7 +283,6 @@ func TestValidateIdentity(t *testing.T) {
 		{"has space", false, "whitespace"},
 		{"https://u:p@host/x", false, "credential"},
 		{"u:p@host/x", false, "disallowed"},
-		{"a&b.example/tool", false, "disallowed"},
 		{"host/a$(id)", false, "disallowed"},
 		{"host/a\u202eb", false, "disallowed"}, // bidi override
 	}

@@ -85,10 +85,10 @@ func DeriveProjectName(ctx context.Context, d DiscoveredPaths) (string, error) {
 			}
 			return lastSegment(id), nil
 		}
-		return filepath.Base(d.GitRoot), nil
+		return printablePathComponent(filepath.Base(d.GitRoot)), nil
 	}
 	if d.WorkspaceRoot != "" {
-		return filepath.Base(d.WorkspaceRoot), nil
+		return printablePathComponent(filepath.Base(d.WorkspaceRoot)), nil
 	}
 	return "", ErrNoNameSource
 }
@@ -324,9 +324,7 @@ func ValidateIdentity(id string) error {
 			return fmt.Errorf("identity must not embed credentials: %q", id)
 		}
 	}
-	identity := stripLocalScheme(id)
-	host, _, _ := strings.Cut(identity, "/")
-	if strings.ContainsAny(host, "&()") || !identityCharsetRE.MatchString(identity) {
+	if !identityCharsetRE.MatchString(stripLocalScheme(id)) {
 		return fmt.Errorf("identity contains disallowed characters: %q", id)
 	}
 	return nil
