@@ -14,6 +14,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/cli"
 	"go.kenn.io/kata/internal/commentref"
 	"go.kenn.io/kata/internal/metadata"
@@ -378,10 +379,10 @@ func metaAPIError(status int, bs []byte) *cli.Error {
 }
 
 func scheduleSomedayHint(cmd *cobra.Command, body []byte, issue cli.MetaIssueWire) ([]byte, error) {
-	if issue.Metadata["someday"].Kind() != 't' {
+	if issue.Status == "closed" || issue.Metadata[api.MetadataKeySomeday].Kind() != 't' {
 		return body, nil
 	}
-	commands, err := cli.RetryCommandArgs(cmd, "meta", []string{"unset"}, nil, []string{cmd.Flags().Arg(0), "someday"})
+	commands, err := cli.RetryCommandArgs(cmd, "meta", []string{"unset"}, nil, []string{cmd.Flags().Arg(0), api.MetadataKeySomeday})
 	if err != nil {
 		return body, err
 	}
@@ -390,7 +391,7 @@ func scheduleSomedayHint(cmd *cobra.Command, body []byte, issue cli.MetaIssueWir
 		next = commands.PowerShell
 	}
 	return cli.ReportHint(cmd, body, cli.Hint{
-		Code:    "someday",
+		Code:    api.MetadataKeySomeday,
 		Next:    next,
 		Message: "Someday keeps this issue out of ready even after the scheduled date. To remove the hold, run " + next,
 	})

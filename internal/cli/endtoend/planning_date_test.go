@@ -43,6 +43,13 @@ func TestScheduleSetsTimedGateAndClearsIt(t *testing.T) {
 	require.JSONEq(t, `{}`, string(issue.Issue.Metadata))
 }
 
+func TestScheduleClosedSomedayIssue(t *testing.T) {
+	env, dir, _, ref := realdaemon.SetupWorkspaceWithIssue(t, "Cancelled task")
+	realdaemon.RunCLI(t, env, dir, "meta", "set", ref, "someday", "true", "--json-value")
+	realdaemon.RunCLI(t, env, dir, "close", ref, "--wontfix", "--message", "The project was cancelled, so we no longer need to schedule this task.")
+	assert.NotContains(t, realdaemon.RunCLI(t, env, dir, "schedule", ref, "2099-05-05"), "Someday")
+}
+
 func TestScheduleSomedayHint(t *testing.T) {
 	env, dir, _ := realdaemon.SetupCLIWorkspace(t)
 	_, pid := realdaemon.InitLocalBoundWorkspace(t, env, "other")
