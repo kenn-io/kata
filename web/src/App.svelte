@@ -922,7 +922,10 @@
     const daemonID = activeDaemonID
     const stale = () =>
       destroyed || generation !== referenceGeneration || daemonID !== activeDaemonID
-    return searchTaskReferences(query, stale, project, authority?.snapshot?.catalog)
+    if (project) return searchTaskReferences(query, stale, project, authority?.snapshot?.catalog)
+    const result = await readUIReferences({ q: query, limit: 20 })
+    if (stale()) return []
+    return result.status === 200 ? (result.data.issues ?? []) : []
   }
 
   async function editIssue(uid: string, patch: KataTaskEditPatch): Promise<boolean> {

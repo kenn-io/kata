@@ -7001,7 +7001,7 @@ describe('App', () => {
   it('looks up a pasted task ID or qualified ID exactly in the close target', async () => {
     history.replaceState(null, '', '/kata?issue=01J00000000000000000000001')
     const uid = '01JB3Z6V2K8M4Q9T1X5W7Y0RNA'
-    const match = (shortID: string, title: string) => ({
+    const match = (shortID: string, title: string, status = 'open') => ({
       issues: [
         {
           uid: `uid-${shortID}`,
@@ -7010,7 +7010,7 @@ describe('App', () => {
           project_uid: 'project-b',
           project_name: 'demo',
           title,
-          status: 'open',
+          status,
         },
       ],
       labels: [],
@@ -7038,7 +7038,7 @@ describe('App', () => {
       (target) => {
         limits.add(target.searchParams.get('limit'))
         if (target.searchParams.get('issue_uid') === uid)
-          return Response.json(match('bbbb', 'Login fails on retry'))
+          return Response.json(match('bbbb', 'Login fails on retry', 'closed'))
         const q = target.searchParams.get('q')
         queries.add(q)
         if (q === 'nothing') return Response.json({ issues: [] })
@@ -7087,25 +7087,31 @@ describe('App', () => {
     await waitFor(() => expect([...limits]).toEqual(['20']))
   })
 
-  it("lists the closing task's project first, past the other projects' matches", async () => {
+  it("lists the closing task's project first, and open tasks before closed ones", async () => {
     history.replaceState(null, '', '/kata?issue=01J00000000000000000000001')
-    const row = (project: string, shortID: string, title: string) => ({
+    const row = (project: string, shortID: string, title: string, status = 'open') => ({
       uid: `uid-${shortID}`,
       qualified_id: `${project}#${shortID}`,
       short_id: shortID,
       project_uid: `uid-${project}`,
       project_name: project,
       title,
-      status: 'open',
+      status,
     })
-    const own = row('example-project', 'cccc', 'Own project task')
-    const other = row('demo', 'bbbb', 'Earlier project task')
+    const own = row('example-project', 'cccc', 'Own open task')
+    const ownClosed = row('example-project', 'dddd', 'Own closed task', 'closed')
+    const other = row('demo', 'bbbb', 'Other open task')
+    const otherClosed = row('demo', 'eeee', 'Other closed task', 'closed')
     stubShortLink(
       () => Response.json({}, { status: 404 }),
       daemonRoster(),
       snapshot(),
       (target) =>
-        Response.json({ issues: target.searchParams.get('project_uid') ? [own] : [other, own] }),
+        Response.json({
+          issues: target.searchParams.get('project_uid')
+            ? [ownClosed, own]
+            : [otherClosed, ownClosed, other, own],
+        }),
     )
     render(App)
     await fireEvent.click(await screen.findByRole('button', { name: 'Complete…' }))
@@ -7119,8 +7125,10 @@ describe('App', () => {
           .getAllByRole('option')
           .map((option) => option.textContent?.replace(/\s+/g, ' ').trim()),
       ).toEqual([
-        expect.stringContaining('Own project task'),
-        expect.stringContaining('Earlier project task'),
+        expect.stringContaining('Own open task'),
+        expect.stringContaining('Own closed task'),
+        expect.stringContaining('Other open task'),
+        expect.stringContaining('Other closed task'),
       ]),
     )
   })

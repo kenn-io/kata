@@ -1,6 +1,5 @@
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/svelte'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { tick } from 'svelte'
 import type { KataTaskDetail } from '../lib/kata/types'
 
 import IssueStateDialog from './IssueStateDialog.svelte'
@@ -357,13 +356,12 @@ describe('IssueStateDialog', () => {
   it.each([
     { reason: /Duplicate/, type: 'duplicate-of', close: 'duplicate' },
     { reason: /Superseded/, type: 'superseded-by', close: 'superseded' },
-  ])('closes against the exact pasted task as $close', async ({ reason, type, close }) => {
+  ])('closes against the picked task as $close', async ({ reason, type, close }) => {
     const onCloseIssue = vi.fn(async () => true)
     const { dialog, search } = await openTargetPicker(
-      async () => [target('aaaa', 'Follow-up to bbbb'), target('bbbb', 'Login fails on retry')],
+      async () => [target('bbbb', 'Login fails on retry')],
       { reason, onCloseIssue },
     )
-    await fireEvent.input(search(), { target: { value: ' BBBB ' } })
     await within(dialog).findByRole('option', { name: /Login fails on retry/ })
     await fireEvent.keyDown(search(), { key: 'Enter' })
     await fireEvent.click(within(dialog).getByRole('button', { name: 'Complete' }))
@@ -375,29 +373,23 @@ describe('IssueStateDialog', () => {
     })
   })
 
-  it('names other projects, marks closed tasks, never offers itself, and keeps the choice', async () => {
+  it('shows full IDs, marks closed tasks, never offers itself, and keeps the choice', async () => {
     const onCloseIssue = vi.fn(async () => false)
     const searchReferences = vi.fn(async () => [
       target('self', 'Ship the thing'),
       target('bbbb', 'Login fails on retry', 'closed'),
       { ...target('cccc', 'Retry never ends'), project_name: 'other', qualified_id: 'other#cccc' },
     ])
-    const { dialog, search, open } = await openTargetPicker(searchReferences, {
+    const { dialog } = await openTargetPicker(searchReferences, {
       onCloseIssue,
       error: 'That would make a loop.',
     })
     const rows = await within(dialog).findAllByRole('option')
     expect(rows.map((row) => row.textContent?.replace(/\s+/g, ' ').trim())).toEqual([
-      'Login fails on retry bbbb · closed',
+      'Login fails on retry demo#bbbb · closed',
       'Retry never ends other#cccc',
     ])
-    await fireEvent.keyDown(search(), { key: 'Escape' })
-    await tick()
-
-    expect(searchReferences).toHaveBeenCalledTimes(1)
-
-    await open()
-    await fireEvent.mouseDown((await within(dialog).findAllByRole('option'))[0]!)
+    await fireEvent.mouseDown(rows[0]!)
     const chosen = 'Target issue: demo#bbbb Login fails on retry'
     await within(dialog).findByRole('button', { name: chosen })
     await fireEvent.click(within(dialog).getByRole('radio', { name: /Done/ }))

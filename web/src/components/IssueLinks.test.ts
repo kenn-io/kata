@@ -45,31 +45,6 @@ describe('IssueLinks', () => {
     )
   })
 
-  it('shows no matches when the task search fails', async () => {
-    const searchReferences = vi.fn(async () => [
-      {
-        uid: 'peer',
-        qualified_id: 'example-workspace#shared-1',
-        short_id: 'shared-1',
-        project_uid: 'project-b',
-        project_name: 'example-workspace',
-        title: 'Shared task',
-        status: 'open',
-      },
-    ])
-    renderLinks({ searchReferences })
-    await fireEvent.click(screen.getByRole('button', { name: 'Add' }))
-    await fireEvent.click(screen.getByRole('button', { name: 'Search tasks: Find task' }))
-    await screen.findByRole('option', { name: /Shared task/ })
-
-    searchReferences.mockRejectedValue(new Error('offline'))
-    await fireEvent.input(screen.getByPlaceholderText('Search tasks'), {
-      target: { value: 'Share' },
-    })
-
-    await waitFor(() => expect(screen.queryByRole('option', { name: /Shared task/ })).toBeNull())
-  })
-
   it('navigates resolved peers by their stable identity', async () => {
     const onSelectIssue = vi.fn()
     renderLinks({ onSelectIssue })

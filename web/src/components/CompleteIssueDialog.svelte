@@ -256,7 +256,7 @@
       class="complete-field"
       hidden={completeReason !== 'duplicate' && completeReason !== 'superseded'}
     >
-      <span>Target issue <small>(required)</small></span>
+      <span>Target issue</span>
       <TargetIssuePicker
         {qualifiedId}
         {searchReferences}
@@ -354,7 +354,6 @@
   }
 
   .complete-message small,
-  .complete-field small,
   .complete-evidence small {
     color: var(--text-muted);
     font-size: var(--font-size-xs);
