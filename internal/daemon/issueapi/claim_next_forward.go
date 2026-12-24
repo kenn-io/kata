@@ -55,12 +55,12 @@ func forwardNextClaim(ctx context.Context, cfg httpd.Config, project db.Project,
 	}
 	defer finish()
 	b, err := cfg.DB.FederationBindingByProject(ctx, project.ID)
-	if err != nil || !b.Enabled || !b.PushEnabled || b.Role != db.FederationRoleSpoke || b.HubProjectUID != project.UID {
+	if err != nil || !b.Enabled || !b.PushEnabled || b.Role != db.FederationRoleSpoke {
 		return nil, nextOffline()
 	}
 	push, pull := cfg.FederationPushPending, cfg.FederationPullOnce
 	if relay := b.RelayConfig; relay != nil {
-		if len(relay.HubPath) != 2 || relay.UpstreamRevoked || relay.Validate(cfg.DB.InstanceUID()) != nil {
+		if len(relay.HubPath) != 2 {
 			return nil, nextUnsupported()
 		}
 		push, pull = cfg.FederationSyncOnce, cfg.FederationSyncOnce
@@ -82,9 +82,6 @@ func forwardNextClaim(ctx context.Context, cfg httpd.Config, project db.Project,
 	}
 	if meta.JSON200.ClaimNextReady == nil || !*meta.JSON200.ClaimNextReady {
 		return nil, nextUnsupported()
-	}
-	if meta.JSON200.ProjectUID != project.UID {
-		return nil, nextOffline()
 	}
 	ctx = db.WithFederationPushThrough(ctx, through)
 	if err := push(ctx, b, cred); err != nil {

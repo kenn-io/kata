@@ -63,7 +63,6 @@ func ReadNextClaim(row *sql.Row, lookup func(string) (Issue, error)) (ClaimResul
 		}
 		return ClaimResult{}, err
 	}
-
 	issue, err := lookup(uid)
 	if errors.Is(err, ErrNotFound) || issue.DeletedAt != nil {
 		return result, nil
