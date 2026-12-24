@@ -55,7 +55,7 @@ func (in *ListInboxRequest) Resolve(ctx huma.Context) []error {
 
 // ValidateInboxSelectors applies the same recipient and project rules to reads and watches.
 func ValidateInboxSelectors(q url.Values) error {
-	if len(q["for"]) != 1 || (q.Has("project_id") && (len(q["project_id"]) != 1 || q.Get("project_id") == "")) {
+	if len(q["for"]) != 1 || q.Get("for") == "" || (q.Has("project_id") && (len(q["project_id"]) != 1 || q.Get("project_id") == "")) {
 		return NewError(400, "validation", `pass "for" exactly once and "project_id" at most once, and leave neither blank`, "", nil)
 	}
 	return nil

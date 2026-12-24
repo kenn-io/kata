@@ -559,6 +559,9 @@ func registerEventsStream(humaAPI huma.API, cfg httpd.Config) {
 			if err := api.ValidateInboxSelectors(in.Values); err != nil {
 				return nil, err
 			}
+			if in.Values.Has("type") || in.Values.Has("exclude_type") {
+				return nil, api.NewError(400, "validation", "type and exclude_type apply only to ordinary events", "", nil)
+			}
 			if in.lastEventIDPresent || len(in.Values["after_id"]) > 0 {
 				return nil, api.NewError(400, "validation", "inbox streams do not accept after_id or Last-Event-ID", "", nil)
 			}

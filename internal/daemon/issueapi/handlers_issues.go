@@ -105,11 +105,11 @@ func compactIssueOuts(outs []api.IssueOut, filters []db.MetaFilter) error {
 		outs[i].Metadata = db.JSONBlob(compacted)
 	}
 	for i, out := range outs {
-		encoded, err := json.Marshal(out)
+		oversized, err := compactIssueOversized(out)
 		if err != nil {
-			return fmt.Errorf("measure compact issue: %w", err)
+			return err
 		}
-		if len(encoded) <= compactRowMaxBytes {
+		if !oversized {
 			continue
 		}
 		stub := api.IssueOut{QualifiedID: out.QualifiedID, Oversized: true}
@@ -118,6 +118,14 @@ func compactIssueOuts(outs []api.IssueOut, filters []db.MetaFilter) error {
 		outs[i] = stub
 	}
 	return nil
+}
+
+func compactIssueOversized(out api.IssueOut) (bool, error) {
+	encoded, err := json.Marshal(out)
+	if err != nil {
+		return false, fmt.Errorf("measure compact issue: %w", err)
+	}
+	return len(encoded) > compactRowMaxBytes, nil
 }
 
 func parseMetaFilters(raw []string) ([]db.MetaFilter, error) {

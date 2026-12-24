@@ -121,13 +121,13 @@ func readInboxPage(ctx context.Context, cfg httpd.Config, in *api.ListInboxReque
 			ShortID: issue.ShortID, Title: issue.Title, Status: issue.Status,
 		}
 		row := api.IssueOut{Issue: compactIssue, QualifiedID: httpd.QualifiedID(name, issue.ShortID), WebURL: httpd.IssueWebURL(cfg, issue.UID)}
-		metadata, err := json.Marshal(map[string]jsontext.Value{key: raw})
+		metadata, err := json.Marshal(slots[i])
 		if err != nil {
 			return nil, httpd.InternalAPIError(err)
 		}
 		row.Metadata = db.JSONBlob(metadata)
-		rows := []api.IssueOut{row}
-		if err := compactIssueOuts(rows, filters); err != nil {
+		oversized, err := compactIssueOversized(row)
+		if err != nil {
 			return nil, httpd.InternalAPIError(err)
 		}
 		handle := ""
@@ -150,11 +150,11 @@ func readInboxPage(ctx context.Context, cfg httpd.Config, in *api.ListInboxReque
 			if err := json.MarshalWrite(private, struct {
 				api.InboxRequest
 				Oversized bool
-			}{request, rows[0].Oversized}); err != nil {
+			}{request, oversized}); err != nil {
 				return nil, httpd.InternalAPIError(err)
 			}
 		}
-		if rows[0].Oversized {
+		if oversized {
 			out.Body.Oversized = append(out.Body.Oversized, row.QualifiedID)
 			continue
 		}

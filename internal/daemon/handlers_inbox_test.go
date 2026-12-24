@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/daemon/daemontest"
 	"go.kenn.io/kata/internal/daemon/httpd"
@@ -47,13 +48,13 @@ func TestInboxFilteredStreamRejectsInvalidSelectors(t *testing.T) {
 	env := testenv.New(t)
 	pid := daemontest.MakeProject(t, env, "", "selected")
 	duplicate := fmt.Sprintf("for=reader&project_id=%d&project_id=%d", pid, pid)
-	for _, query := range []string{"?for=reader%ZZ", "?for=reader&project_id=%ZZ", "?" + duplicate, "?for=reader&project_id=", "?for=", "?for=reader&for=other", "?for=reader&after_id=0"} {
+	for _, query := range []string{"?for=reader%ZZ", "?for=reader&project_id=%ZZ", "?" + duplicate, "?for=reader&project_id=", "?for", "?for=", "?for=reader&for=other", "?for=reader&after_id=0", "?for=reader&type=issue.created", "?for=reader&exclude_type=issue.created"} {
 		req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, env.URL+"/api/v1/events/stream"+query, nil)
 		require.NoError(t, err)
 		req.Header.Set("Accept", "text/event-stream")
 		resp, err := env.HTTP.Do(req)
 		require.NoError(t, err)
-		require.Equal(t, http.StatusBadRequest, resp.StatusCode, query)
+		assert.Equal(t, http.StatusBadRequest, resp.StatusCode, query)
 		require.NoError(t, resp.Body.Close())
 	}
 	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, env.URL+"/api/v1/events/stream?for=reader", nil)
@@ -499,7 +500,7 @@ func TestInboxRejectsInvalidSelectors(t *testing.T) {
 	env := testenv.New(t)
 	pid := daemontest.MakeProject(t, env, "", "selected")
 	duplicate := fmt.Sprintf("for=reader&project_id=%d&project_id=%d", pid, pid)
-	for _, q := range []string{"for=reader&for=other", "for=reader%ZZ", "for=reader&project_id=%ZZ", duplicate, "for=reader&project_id="} {
+	for _, q := range []string{"for", "for=reader&for=other", "for=reader%ZZ", "for=reader&project_id=%ZZ", duplicate, "for=reader&project_id="} {
 		status, body := env.Get(t, "/api/v1/inbox?"+q)
 		require.Equal(t, 400, status, string(body))
 	}
