@@ -11,6 +11,7 @@ import (
 	"charm.land/bubbles/v2/textarea"
 	"charm.land/bubbles/v2/textinput"
 	tea "charm.land/bubbletea/v2"
+	"github.com/stretchr/testify/require"
 	"go.kenn.io/kit/tui/splitlayout"
 )
 
@@ -378,6 +379,52 @@ type bodyEditRecorder struct {
 func (r *bodyEditRecorder) EditBody(_ context.Context, _ int64, _, _, _ string, expected *int64) (*MutationResp, error) {
 	r.expected = append(r.expected, expected)
 	return &MutationResp{}, nil
+}
+
+func TestForm_BodyEdit_KeepsTabsAndLineEndings(t *testing.T) {
+	for _, tc := range []struct{ body, shown, saved string }{
+		{"a:\r\n\tgo build\r\n    note", "a:\n⇥go build\n    note", "\ta:\r\n\tgo build\r\n    note"},
+		{"one\r\ntwo\nend", "one\ntwo\nend", "\tone\r\ntwo\r\nend"},
+		{"key ⇥\tx", "key ⇥↹x", "⇥key ⇥\tx"},
+	} {
+		m := formFixture()
+		api := &undoTestAPI{}
+		m.api = api
+		m.detail.issue.Body = tc.body
+		m = m.openBodyEditForm()
+		area := &m.input.fields[0].area
+		require.Equal(t, tc.shown, area.Value())
+		area.MoveToBegin()
+		typed, _ := m.Update(tea.KeyPressMsg{Code: '⇥', Text: "⇥"})
+		_, cmd := typed.Update(tea.KeyPressMsg{Code: 'o', Mod: tea.ModCtrl})
+		cmd()
+		require.Equal(t, []string{"body " + tc.saved}, api.writes)
+	}
+}
+
+func TestForm_Body_PasteKeepsTabsAndLineEndings(t *testing.T) {
+	const paste = "target:\r\n\tgo build"
+	for _, tc := range []struct{ body, saved string }{
+		{"", paste},
+		{"end", paste + "end"},
+		{"a\nb", "target:\n\tgo builda\nb"},
+		{"a\r\nb", paste + "a\r\nb"},
+	} {
+		m := formFixture()
+		api := &undoTestAPI{}
+		m.api = api
+		m.detail.issue.Body = tc.body
+		m = m.openBodyEditForm()
+		m.input.fields[0].area.MoveToBegin()
+		pasted, _ := m.Update(tea.PasteMsg{Content: paste})
+		_, cmd := pasted.Update(tea.KeyPressMsg{Code: 'o', Mod: tea.ModCtrl})
+		cmd()
+		require.Equal(t, []string{"body " + tc.saved}, api.writes)
+	}
+
+	s := focusNewIssueField(newNewIssueForm(), fieldBody)
+	s, _ = s.delegateToField(tea.PasteMsg{Content: paste})
+	require.Equal(t, paste, s.fieldValue(fieldBody))
 }
 
 // TestForm_BodyEdit_SendsContentRevisionItOpenedAt: the body editor
@@ -778,7 +825,7 @@ func TestCommitNewIssueForm_SplitLayoutFocusDetail_UsesDetailScopePID(t *testing
 	}
 	m.input.fields[0].input.SetValue("hi")
 
-	_, cmd := m.commitNewIssueForm()
+	_, cmd := m.commitNewIssueForm(false)
 	mut := unwrapMutationCmd(t, cmd)
 	if mut.err != nil {
 		t.Fatalf("CreateIssue dispatch failed: %v (path=%q)", mut.err, *gotPath)
@@ -813,7 +860,7 @@ func TestCommitNewIssueForm_StackedViewDetail_UsesDetailScopePID(t *testing.T) {
 	m, _ = m.openInput(inputNewIssueForm)
 	m.input.fields[0].input.SetValue("hi")
 
-	_, cmd := m.commitNewIssueForm()
+	_, cmd := m.commitNewIssueForm(false)
 	mut := unwrapMutationCmd(t, cmd)
 	if mut.err != nil {
 		t.Fatalf("CreateIssue dispatch failed: %v (path=%q)", mut.err, *gotPath)

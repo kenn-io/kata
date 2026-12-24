@@ -113,12 +113,13 @@ func TestHybridSearchHubReconcilesLocalIdentity(t *testing.T) {
 }
 
 func TestHybridSearchHubDeletedHitsExhaustCap(t *testing.T) {
+	SetCandidateLimitsForTest(t, 20, 60)
 	ctx := t.Context()
 	store := newReconcilerTestStore(t)
 	project, err := store.CreateProject(ctx, "shared")
 	require.NoError(t, err)
-	hits := make([]api.FederationSearchHit, 0, 201)
-	for range 200 {
+	hits := make([]api.FederationSearchHit, 0, FetchCap+1)
+	for range FetchCap {
 		issue, _, err := store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: "deleted locally", Author: "tester"})
 		require.NoError(t, err)
 		_, _, _, err = store.SoftDeleteIssue(ctx, issue.ID, "tester", "")
@@ -568,6 +569,7 @@ func TestVectorLegSoftDeleteDropsFromIndexUntilRestore(t *testing.T) {
 // in-project hits than wanted, one deeper query (KnnDeepLimit) must recover
 // the requested project's match.
 func TestVectorLegDeepRetryBeatsCrossProjectStarvation(t *testing.T) {
+	SetCandidateLimitsForTest(t, 20, 60)
 	ctx := t.Context()
 	store := newReconcilerTestStore(t)
 	projA, err := store.CreateProject(ctx, "spoke-project-a")
@@ -908,6 +910,7 @@ func TestSemanticSearchHydratesLabelsOncePerCandidateBatch(t *testing.T) {
 // re-queries at KnnDeepLimit. The index holds fewer chunks than that ceiling,
 // so the short result is exact and must not be flagged degraded.
 func TestVectorLegLabelFilterUsesDeepRetry(t *testing.T) {
+	SetCandidateLimitsForTest(t, 20, 60)
 	ctx := t.Context()
 	store := newReconcilerTestStore(t)
 	proj, err := store.CreateProject(ctx, "spoke-project")
@@ -958,6 +961,7 @@ func TestVectorLegLabelFilterUsesDeepRetry(t *testing.T) {
 // KNN slot even though the freshness join removes it from returned hits, so
 // the retry decision cannot rely on len(hits) alone.
 func TestVectorLegLabelFilterRetriesPastStaleInitialSQLiteWindow(t *testing.T) {
+	SetCandidateLimitsForTest(t, 20, 60)
 	ctx := t.Context()
 	store := newReconcilerTestStore(t)
 	proj, err := store.CreateProject(ctx, "spoke-project")
@@ -1027,6 +1031,7 @@ func TestVectorLegLabelFilterRetriesPastStaleInitialSQLiteWindow(t *testing.T) {
 }
 
 func TestSearchLabelCeilingRequiresRelevantProbeCandidate(t *testing.T) {
+	SetCandidateLimitsForTest(t, 20, 60)
 	tests := []struct {
 		name                     string
 		strongChunks, weakChunks int
@@ -1105,6 +1110,7 @@ func TestSearchLabelCeilingRequiresRelevantProbeCandidate(t *testing.T) {
 // modes, which fail when the bounded semantic leg cannot prove completeness,
 // and auto mode, which may return the reachable hits with a degraded signal.
 func TestSearchLabelCeilingHonorsModeStrictness(t *testing.T) {
+	SetCandidateLimitsForTest(t, 20, 60)
 	ctx := t.Context()
 	store := newReconcilerTestStore(t)
 	proj, err := store.CreateProject(ctx, "spoke-project")
@@ -1179,6 +1185,7 @@ func TestSearchLabelCeilingHonorsModeStrictness(t *testing.T) {
 }
 
 func TestSearchLabelCeilingProbeSurvivesStaleSQLiteVector(t *testing.T) {
+	SetCandidateLimitsForTest(t, 20, 60)
 	ctx := t.Context()
 	store := newReconcilerTestStore(t)
 	proj, err := store.CreateProject(ctx, "spoke-project")
@@ -1242,6 +1249,7 @@ func TestSearchLabelCeilingProbeSurvivesStaleSQLiteVector(t *testing.T) {
 // vector because project authorization is applied before candidate limits.
 // The ceiling signal remains specific to label filters.
 func TestUnfilteredSearchNeverSetsCeilingDegraded(t *testing.T) {
+	SetCandidateLimitsForTest(t, 20, 60)
 	ctx := t.Context()
 	store := newReconcilerTestStore(t)
 	proj, err := store.CreateProject(ctx, "spoke-project-a")

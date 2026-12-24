@@ -25,8 +25,10 @@ import (
 	"go.kenn.io/kata/internal/metadata"
 	"go.kenn.io/kata/internal/searchhint"
 	"go.kenn.io/kata/internal/shortid"
+	"go.kenn.io/kata/internal/similarity"
 	"go.kenn.io/kata/internal/teammate"
 	"go.kenn.io/kata/internal/teammate/selection"
+	"go.kenn.io/kata/internal/textsafe"
 	kataclient "go.kenn.io/kata/pkg/client"
 	"go.kenn.io/kata/pkg/client/generated"
 )
@@ -635,9 +637,57 @@ func (h toolHandlers) create(ctx context.Context, _ *sdkmcp.CallToolRequest, inp
 		Header:     &generated.CreateIssueHeaders{IdempotencyKey: &key},
 	})
 	if err != nil {
-		return nil, MutationOutput{}, err
+		return nil, MutationOutput{}, duplicateCandidatesError(err)
 	}
 	return h.mutationResult(ctx, project, response.Issue, response.Changed, response.Reused, &response.Event)
+}
+
+const (
+	duplicateCandidatesShown     = 5
+	duplicateCandidateTitleRunes = 100
+)
+
+// duplicateCandidatesError names the existing issues in a look-alike refusal,
+// best match first. Other errors pass through. Every candidate is in the
+// create's own project, so the startup scope already covers it.
+func duplicateCandidatesError(err error) error {
+	envelope, ok := errors.AsType[generated.ErrorEnvelope](err)
+	if !ok || envelope.ErrorData.Code != "duplicate_candidates" {
+		return err
+	}
+	encoded, marshalErr := json.Marshal(envelope.ErrorData.Data["candidates"])
+	if marshalErr != nil {
+		return err
+	}
+	var candidates []struct {
+		QualifiedID  string `json:"qualified_id"`
+		Status       string `json:"status"`
+		ClosedReason string `json:"closed_reason"`
+		Title        string `json:"title"`
+	}
+	if json.Unmarshal(encoded, &candidates) != nil || len(candidates) == 0 {
+		return err
+	}
+	shown := candidates[:min(len(candidates), duplicateCandidatesShown)]
+	parts := make([]string, len(shown))
+	for i, c := range shown {
+		ref := c.QualifiedID
+		switch {
+		case c.ClosedReason != "":
+			ref += " (" + c.Status + ": " + c.ClosedReason + ")"
+		case c.Status != "": // daemons before API 0.152.0 send none
+			ref += " (" + c.Status + ")"
+		}
+		title := textsafe.Block(c.Title)
+		if short := similarity.RunePrefix(title, duplicateCandidateTitleRunes); short != title {
+			title = short + "…"
+		}
+		parts[i] = fmt.Sprintf("%s %q", textsafe.Line(ref), title)
+	}
+	if more := len(candidates) - len(shown); more > 0 {
+		parts = append(parts, fmt.Sprintf("and %d more", more))
+	}
+	return fmt.Errorf("%w: %s", err, strings.Join(parts, ", "))
 }
 
 func (h toolHandlers) edit(ctx context.Context, _ *sdkmcp.CallToolRequest, input EditInput) (*sdkmcp.CallToolResult, EditOutput, error) {

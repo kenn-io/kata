@@ -34,11 +34,14 @@ func newEventsCmd() *cobra.Command {
 		afterID      int64
 		lastEventID  int64
 		limit        int
+		filter       db.EventTypeFilter
 	)
 	cmd := &cobra.Command{
 		Use:   "events",
 		Short: "list or stream events",
+		Args:  cobra.NoArgs,
 		Long: `kata events lists recent events. With --tail, it streams them live over SSE.
+Repeat --type or --exclude-type for each prefix.
 
 Without --tail, prints up to --limit events ordered by id ASC and exits.
 When --after predates a purge or scope reset, or sits past the daemon's
@@ -48,8 +51,11 @@ With --tail, opens an SSE connection and emits one NDJSON envelope per
 line. The stream reconnects with exponential backoff on disconnect and
 runs until SIGINT/SIGTERM.`,
 		Example: `  kata events --after 0 --limit 100 --agent
-  kata events --tail --agent`,
+  kata events --tail --exclude-type cron.run. --agent`,
 		RunE: func(cmd *cobra.Command, _ []string) error {
+			if !filter.Valid() {
+				return &cli.Error{Message: "--type and --exclude-type require nonempty text prefixes", Kind: cli.KindUsage, ExitCode: cli.ExitUsage}
+			}
 			if allProjects && strings.TrimSpace(cli.Flags.Workspace) != "" {
 				return &cli.Error{Message: "--all and --workspace are mutually exclusive", Kind: cli.KindUsage, ExitCode: cli.ExitUsage}
 			}
@@ -77,6 +83,7 @@ runs until SIGINT/SIGTERM.`,
 					ProjectIDArg: projectIDArg,
 					AllProjects:  allProjects,
 					LastEventID:  lastEventID,
+					TypeFilter:   filter,
 				})
 			}
 			if cmd.Flags().Changed("last-event-id") {
@@ -93,9 +100,12 @@ runs until SIGINT/SIGTERM.`,
 				AllProjects:  allProjects,
 				AfterID:      afterID,
 				Limit:        limit,
+				TypeFilter:   filter,
 			})
 		},
 	}
+	cmd.Flags().StringArrayVar(&filter.Prefixes, "type", nil, "include event types with this case-sensitive prefix (repeatable)")
+	cmd.Flags().StringArrayVar(&filter.ExcludePrefixes, "exclude-type", nil, "exclude event types with this case-sensitive prefix (repeatable, overrides --type)")
 	cmd.Flags().BoolVar(&tail, "tail", false, "stream events live over SSE")
 	cmd.Flags().Int64Var(&projectIDArg, "project-id", 0, "scope to a specific project id")
 	cmd.Flags().BoolVar(&allProjects, "all", false, "use the cross-project endpoint")
@@ -106,6 +116,7 @@ runs until SIGINT/SIGTERM.`,
 }
 
 type eventsPollOptions struct {
+	TypeFilter   db.EventTypeFilter
 	ProjectIDArg int64
 	AllProjects  bool
 	AfterID      int64
@@ -122,6 +133,11 @@ func runEventsPoll(cmd *cobra.Command, opts eventsPollOptions) error {
 	if err != nil {
 		return err
 	}
+	if opts.TypeFilter.Active() {
+		if err := cli.RequireDaemonAPIVersion(ctx, client, baseURL, cli.APIVersionEventTypeFilter, "event type filtering"); err != nil {
+			return err
+		}
+	}
 	bs, err := pollEvents(ctx, client, baseURL, opts)
 	if err != nil {
 		return err
@@ -136,7 +152,7 @@ func runEventsPoll(cmd *cobra.Command, opts eventsPollOptions) error {
 			return err
 		}
 		if meta.ResetRequired {
-			next, err := eventsResetNextCommand(cmd, meta.ResetAfterID)
+			next, err := eventsResumeCommand(cmd, meta.ResetAfterID)
 			if err != nil {
 				return err
 			}
@@ -155,7 +171,7 @@ func runEventsPoll(cmd *cobra.Command, opts eventsPollOptions) error {
 	if mode == cli.OutputAgent {
 		return printEventsAgent(cmd, bs)
 	}
-	return printEventsHuman(cmd, bs)
+	return printEventsHuman(cmd, bs, opts)
 }
 
 func pollEvents(ctx context.Context, client *http.Client, baseURL string, opts eventsPollOptions) ([]byte, error) {
@@ -164,7 +180,12 @@ func pollEvents(ctx context.Context, client *http.Client, baseURL string, opts e
 		return nil, err
 	}
 	if opts.AllProjects {
-		response, callErr := apiClient.PollEventsWithResponse(ctx, &generated.PollEventsRequestOptions{Query: &generated.PollEventsQuery{AfterID: &opts.AfterID, Limit: new(int64(opts.Limit))}})
+		response, callErr := apiClient.PollEventsWithResponse(ctx, &generated.PollEventsRequestOptions{
+			Query: &generated.PollEventsQuery{
+				AfterID: &opts.AfterID, Limit: new(int64(opts.Limit)),
+				Type: opts.TypeFilter.Prefixes, ExcludeType: opts.TypeFilter.ExcludePrefixes,
+			},
+		})
 		if response == nil {
 			return nil, cli.ExternalCLITransportError(response, callErr)
 		}
@@ -184,7 +205,13 @@ func pollEvents(ctx context.Context, client *http.Client, baseURL string, opts e
 			return nil, err
 		}
 	}
-	response, callErr := apiClient.PollProjectEventsWithResponse(ctx, &generated.PollProjectEventsRequestOptions{PathParams: &generated.PollProjectEventsPath{ProjectID: pid}, Query: &generated.PollProjectEventsQuery{AfterID: &opts.AfterID, Limit: new(int64(opts.Limit))}})
+	response, callErr := apiClient.PollProjectEventsWithResponse(ctx, &generated.PollProjectEventsRequestOptions{
+		PathParams: &generated.PollProjectEventsPath{ProjectID: pid},
+		Query: &generated.PollProjectEventsQuery{
+			AfterID: &opts.AfterID, Limit: new(int64(opts.Limit)),
+			Type: opts.TypeFilter.Prefixes, ExcludeType: opts.TypeFilter.ExcludePrefixes,
+		},
+	})
 	if response == nil {
 		return nil, cli.ExternalCLITransportError(response, callErr)
 	}
@@ -194,8 +221,8 @@ func pollEvents(ctx context.Context, client *http.Client, baseURL string, opts e
 	return response.Body, nil
 }
 
-func eventsResetNextCommand(cmd *cobra.Command, resetAfterID int64) (string, error) {
-	commands, err := cli.RetryCommand(cmd, "events", []string{"--after", strconv.FormatInt(resetAfterID, 10)}, []string{"all", "project-id", "limit"})
+func eventsResumeCommand(cmd *cobra.Command, afterID int64) (string, error) {
+	commands, err := cli.RetryCommand(cmd, "events", []string{"--after", strconv.FormatInt(afterID, 10)}, []string{"all", "project-id", "limit", "type", "exclude-type"})
 	if err != nil {
 		return "", err
 	}
@@ -217,7 +244,7 @@ func eventsResetHint(next string) cli.Hint {
 	}
 }
 
-func printEventsHuman(cmd *cobra.Command, bs []byte) error {
+func printEventsHuman(cmd *cobra.Command, bs []byte, opts eventsPollOptions) error {
 	var b struct {
 		ResetRequired bool  `json:"reset_required"`
 		ResetAfterID  int64 `json:"reset_after_id"`
@@ -236,13 +263,14 @@ func printEventsHuman(cmd *cobra.Command, bs []byte) error {
 		return err
 	}
 	if b.ResetRequired {
-		next, err := eventsResetNextCommand(cmd, b.ResetAfterID)
+		next, err := eventsResumeCommand(cmd, b.ResetAfterID)
 		if err != nil {
 			return err
 		}
 		_, err = fmt.Fprintf(cmd.OutOrStdout(), "reset_required: %s\n", eventsResetMessage(next))
 		return err
 	}
+	lastDisplayed := opts.AfterID
 	for _, e := range b.Events {
 		issueStr := "-"
 		if e.IssueShortID != nil && *e.IssueShortID != "" {
@@ -253,6 +281,15 @@ func printEventsHuman(cmd *cobra.Command, bs []byte) error {
 			e.EventID, e.Type, e.ProjectID, issueStr, commentAttribution(e.Actor, db.LegacyDisplayContribution(e.AttributedTeammate)), e.CreatedAt); err != nil {
 			return err
 		}
+		lastDisplayed = e.EventID
+	}
+	if opts.TypeFilter.Active() && b.NextAfterID > lastDisplayed {
+		next, err := eventsResumeCommand(cmd, b.NextAfterID)
+		if err != nil {
+			return err
+		}
+		_, err = fmt.Fprintln(cmd.OutOrStdout(), "resume with", next)
+		return err
 	}
 	return nil
 }
@@ -276,7 +313,7 @@ func printEventsAgent(cmd *cobra.Command, bs []byte) error {
 	}
 	out := cmd.OutOrStdout()
 	if b.ResetRequired {
-		next, err := eventsResetNextCommand(cmd, b.ResetAfterID)
+		next, err := eventsResumeCommand(cmd, b.ResetAfterID)
 		if err != nil {
 			return err
 		}
@@ -304,6 +341,7 @@ func printEventsAgent(cmd *cobra.Command, bs []byte) error {
 }
 
 type eventsTailOptions struct {
+	TypeFilter   db.EventTypeFilter
 	ProjectIDArg int64
 	AllProjects  bool
 	LastEventID  int64
@@ -348,6 +386,15 @@ func runEventsTail(cmd *cobra.Command, opts eventsTailOptions) error {
 	client, err := cli.StreamingClientFor(ctx, baseURL)
 	if err != nil {
 		return err
+	}
+	if opts.TypeFilter.Active() {
+		versionClient, err := cli.HTTPClientFor(ctx, baseURL)
+		if err != nil {
+			return err
+		}
+		if err := cli.RequireDaemonAPIVersion(ctx, versionClient, baseURL, cli.APIVersionEventTypeFilter, "event type filtering"); err != nil {
+			return err
+		}
 	}
 	query, err := tailQuery(ctx, baseURL, opts)
 	if err != nil {
@@ -597,7 +644,7 @@ func parseSSEStream(rd *bufio.Reader, cursor int64, out io.Writer, mode cli.Outp
 }
 
 func tailQuery(ctx context.Context, baseURL string, opts eventsTailOptions) (*generated.StreamEventsQuery, error) {
-	query := &generated.StreamEventsQuery{}
+	query := &generated.StreamEventsQuery{Type: opts.TypeFilter.Prefixes, ExcludeType: opts.TypeFilter.ExcludePrefixes}
 	if opts.AllProjects {
 		return query, nil
 	}
