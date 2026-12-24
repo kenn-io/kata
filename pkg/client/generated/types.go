@@ -4293,7 +4293,7 @@ type FederationProjectStatus struct {
 	// HasSyncError True when a sync error was recorded and omit_errors removed its text.
 	HasSyncError *bool `json:"has_sync_error,omitempty"`
 
-	// HistoryStartsAt First federation baseline held on this direct spoke. Omitted on hubs, relay spokes, and before the first baseline arrives.
+	// HistoryStartsAt When this spoke's copy of the project's history starts. The hub may have older history. Omitted for hubs, relay spokes, and spokes that have not pulled the project yet.
 	HistoryStartsAt *time.Time `json:"history_starts_at,omitempty"`
 	HubProjectID    *int64     `json:"hub_project_id,omitempty"`
 	HubProjectUID   *string    `json:"hub_project_uid,omitempty"`

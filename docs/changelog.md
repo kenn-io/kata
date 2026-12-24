@@ -9,94 +9,11 @@ All notable changes to kata, grouped by release. Versioned releases start with
 
 ## Unreleased
 
-- Keep a task description you're typing in the browser when Kata restarts or your
-  sign-in renews. If you have to sign in again, it comes back only for the same
-  account, and not with a shared token or on a remote daemon. Unposted comments and
-  unsaved descriptions from earlier releases don't carry over.
-- When you close an issue as a duplicate or superseded, or preview that close,
-  `kata close` names each issue left with no open blocker while the replacement
-  is still open, so you can decide whether the issue should wait for the
-  replacement.
-- Keep using the same daemon when you open a Git repository's folder through a
-  link from outside that repository. If `~/api` links to `~/work/repo/sub`,
-  commands run in `~/api` now follow the `.kata.local.toml` in `sub` or a folder
-  above it in `repo`. Kata used to miss that file and could save a new issue in
-  the default daemon's database.
-
-    This holds even when the link sits inside another repository. If
-    `~/app/api` links to `~/work/repo/sub`, and `app` and `repo` are separate
-    repositories, Kata now follows the `.kata.local.toml` in `repo` and ignores
-    the one in `app`. If you relied on the file in `app`, copy its settings to
-    `~/work/repo/.kata.local.toml`.
-
-    For a link within one repository, or to a folder outside any Git repository,
-    Kata still searches from the path you typed.
-- Open the same database whichever folder you start the daemon from.
-  `[storage].dsn` in `config.toml` now accepts `~/kata.db` for a file in your
-  home folder. Kata refuses a relative path such as `kata.db`, which used to
-  open a new, empty database when you started the daemon from another folder. If
-  yours is relative, set it to the full path of your existing database file
-  before you upgrade. See
-  [Database selection](reference/configuration.md#database-selection).
-- Reach a running daemon when `KATA_HOME` is a link to its real folder.
-  `kata daemon status` used to say the daemon was stopped, and
-  `kata daemon start` failed because the database was in use.
-
-    **Before you upgrade**, check whether this applies to you. The daemon's
-    storage ID, which names its folder under `<KATA_HOME>/runtime/`, changes if
-    the path to your SQLite database goes through a link, if `dsn` in
-    `config.toml` starts with `~/` or `sqlite://~/`, or if, on Windows, the path is spelled
-    differently from the name on disk, such as in different letter case. If so:
-
-    1. Run `kata daemon diagnose --json` and note `storage_id`.
-    2. Stop the daemon with `kata daemon stop`. The new version can't find a
-       daemon that the old version started.
-    3. If `dsn` starts with `~/` or `sqlite://~/`, look for a folder literally
-       named `~` in the folder the daemon was started from. Older versions put
-       the database there, so both `~/kata.db` and `sqlite://~/kata.db` opened
-       `/home/ana/work/~/kata.db` if you started the daemon from
-       `/home/ana/work`. If you find the file, set `dsn` to its full path, with
-       or without `sqlite://` in front. Otherwise the new version looks for the
-       database in your home folder.
-    4. Upgrade, start the daemon, and run `kata daemon diagnose --json` again.
-       If `storage_id` is the same, you're done.
-    5. If it changed, stop the daemon. Copy `mcp-events.key` and
-       `federation-root.key`, if you have them, from
-       `<KATA_HOME>/runtime/<old storage_id>/` to
-       `<KATA_HOME>/runtime/<new storage_id>/`, then start the daemon. Without
-       the first, [MCP Events](operations/mcp-events.md#back-up-and-restore-the-key)
-       notifications stay off. Without the second, writes to
-       [federation hub projects](operations/federation.md#root-signing-key) that
-       use it fail. Kata never replaces either key once it's in use.
-
-    Hook logs and scheduled backups continue in a new folder named for the new
-    ID. Kata keeps your old backups but no longer deletes them as they age.
-- Finish upgrading a local profile whose database still has an older Kata's
-  schema. `kata daemon diagnose` now shows the version and process ID of the
-  profile's daemon if one is still running, and the commands that upgrade the
-  database. `kata daemon restart` no longer starts a daemon in the current home
-  when none is running there and the selected profile uses a different home. It
-  now reports an error that names the profile's home and says to run
-  `kata daemon diagnose`.
-- See how to start Kata when systemd manages its daemon through a socket and it
-  is stopped. `kata daemon status`, `locate`, `diagnose`, and `kata health` now
-  say to start its socket and service units. They used to suggest `kata daemon start`
-  or `kata daemon recover`, which can't start the daemon in that setup.
-- Sync one project with different providers, such as GitHub and Notion, at the
-  same time. A project can have one source for each provider, and that source
-  stays fixed. Schema 71 rebuilds SQLite's issue sync bindings in
-  place at startup. For PostgreSQL, run `kata storage postgres migrate` before
-  starting the new binary. See
-  [schema 71](development/postgres-migrations.md#schema-71-issue-sync-binding-identity)
-  and the [PostgreSQL upgrade procedure](operations/postgres.md#upgrade-ceremony).
-- Read an issue's brief even when its `context.paths` or `context.urls` isn't a
-  list of strings. `kata brief` and the MCP `kata_brief` tool used to fail; they
-  now leave out that list and show a warning naming the key. See
-  [Reading lists](reference/metadata.md#reading-lists).
-- Find out when a file or piped text isn't UTF-8 before Kata saves it
-  unreadable. `--body-file` and `--body-stdin` on `kata create`, `kata edit`,
-  `kata comment`, and `kata comment edit` now stop with an error and save
-  nothing. See [Edit](reference/cli.md#edit).
+- See why a second computer shows the same issues but is missing older changes.
+  For each project pulled directly from a hub, `kata federation status` now
+  prints the date its local history starts, so you know when to look on the hub
+  instead. `--json` and `--agent` include it as `history_starts_at`. See
+  [Federation](operations/federation.md#operator-commands).
 - Keep creating, commenting on, and completing tasks in the browser while
   Kata reloads the current list during a sync.
 - Trust "No open blockers remain." in your inbox. When a blocker is added or
