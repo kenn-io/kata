@@ -155,7 +155,7 @@ func rootSigningKeyErrorTx(ctx context.Context, tx *sql.Tx, projectID int64) err
 	if err := tx.QueryRowContext(ctx, `SELECT name FROM projects WHERE id=$1`, projectID).Scan(&name); err != nil {
 		return fmt.Errorf("read project for root signing key error: %w", err)
 	}
-	return &db.RootSigningKeyError{Project: name}
+	return &db.RootSigningKeyError{ProjectID: projectID, Project: name}
 }
 
 func issueRootReceiptTx(ctx context.Context, tx *sql.Tx, projectID int64, event db.RemoteEvent, signer db.RootAttributionSigner, actor, ingress string, notifyUI bool) (db.AttributionReceipt, error) {

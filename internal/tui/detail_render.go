@@ -126,7 +126,7 @@ func (dm detailModel) documentHeader(width int, chrome viewChrome) []string {
 		lines = append(lines, withGutter(row))
 	}
 	if dm.recurrence != nil {
-		for _, row := range renderRecurrenceRows(dm.recurrence, width) {
+		for _, row := range renderRecurrenceRows(dm.recurrence, iss, width) {
 			lines = append(lines, withGutter(row))
 		}
 	}

@@ -9,6 +9,7 @@ import (
 
 	_ "github.com/jackc/pgx/v5/stdlib" // register pgx driver as "pgx"
 	"github.com/stretchr/testify/require"
+
 	"go.kenn.io/kata/internal/testenv"
 )
 

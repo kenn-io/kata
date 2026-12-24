@@ -15,22 +15,26 @@ func BuildImportBatch(sourceKey string, cfg Config, issues []Issue, notes map[in
 	batch := db.ImportBatchParams{
 		Source:                      sourceKey,
 		Actor:                       actorGitLab,
+		SourceOwnsContent:           true,
 		ReconcileLabelsForUnchanged: map[string][]string{},
 		Items:                       make([]db.ImportItem, 0, len(issues)),
 	}
 	prefix := cfg.UseTitlePrefix()
 	for _, issue := range issues {
 		createdAt, updatedAt := normalizedTimes(issue, syncStartedAt)
+		body := issueDescription(issue)
 		item := db.ImportItem{
-			ExternalID: IssueExternalID(issue.ID),
-			Title:      issueTitle(issue, prefix),
-			Body:       issueBody(issue),
-			Author:     username(issue.Author),
-			Owner:      firstAssignee(issue.Assignees),
-			Status:     issueStatus(issue),
-			CreatedAt:  createdAt,
-			UpdatedAt:  updatedAt,
-			Comments:   importNotes(notes[issue.IID], updatedAt, syncStartedAt),
+			ExternalID:  IssueExternalID(issue.ID),
+			Title:       issueTitle(issue, prefix),
+			SourceTitle: new(strings.TrimSpace(issue.Title)),
+			SourceBody:  &body,
+			Body:        body + "\n---\nImported from GitLab: " + strings.TrimSpace(issue.WebURL),
+			Author:      username(issue.Author),
+			Owner:       firstAssignee(issue.Assignees),
+			Status:      issueStatus(issue),
+			CreatedAt:   createdAt,
+			UpdatedAt:   updatedAt,
+			Comments:    importNotes(notes[issue.IID], updatedAt, syncStartedAt),
 		}
 		seen := map[string]struct{}{}
 		item.Labels = importlabels.AppendNormalized(nil, seen, issue.Labels...)
@@ -43,6 +47,7 @@ func BuildImportBatch(sourceKey string, cfg Config, issues []Issue, notes map[in
 			closedAt := timeValue(issue.ClosedAt)
 			if closedAt.IsZero() || closedAt.Before(createdAt) {
 				closedAt = updatedAt
+				item.ClosedAtFromEdit = true
 			}
 			item.ClosedAt = &closedAt
 		}
@@ -84,12 +89,12 @@ func issueTitle(issue Issue, prefix bool) string {
 	return issue.Title
 }
 
-func issueBody(issue Issue) string {
+func issueDescription(issue Issue) string {
 	body := ""
 	if issue.Description != nil {
 		body = strings.TrimRight(*issue.Description, "\n")
 	}
-	return body + "\n---\nImported from GitLab: " + strings.TrimSpace(issue.WebURL)
+	return body
 }
 
 func username(u *User) string {

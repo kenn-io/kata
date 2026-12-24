@@ -591,10 +591,9 @@ scheduler or process launcher.
 
 ## Recurrences, Merge, And Other Boundaries
 
-Recurrences remain hub-owned for federated projects. Spoke recurrence mutation
-is blocked rather than partially synchronized. Project merge refuses projects
-with federation bindings because local integer identities, remote UIDs, and
-federation cursors would otherwise become ambiguous.
+[Recurrence rules stay local](../operations/federation.md). Project merge refuses
+projects with federation bindings because local integer identities, remote UIDs,
+and federation cursors would otherwise become ambiguous.
 
 Federation does not add a global user registry. Actor strings remain audit
 metadata. Origin instance UIDs disambiguate daemon identity.
@@ -715,9 +714,9 @@ exclusivity, never as proof that exclusivity still holds.
 
 Hard purge of federated history is hub-admin-only and establishes a reset
 boundary rather than being routine, because deleting replay history fights
-event-truth. Recurrence materialization stays hub-only: running the scheduler on
-multiple spokes would each materialize duplicate occurrences, since the
-occurrence-uniqueness constraint is per-database and UIDs differ across nodes.
+event-truth. Only the daemon holding a recurrence rule materializes its
+occurrences: running one rule on several daemons would create duplicates, since
+the occurrence-uniqueness constraint is per-database and UIDs differ across nodes.
 Cross-project issue moves are supported within one active hub federation group.
 Spokes join both projects and use their existing project credentials to prove
 push authority at both endpoints. Fresh events authored under a former project
@@ -732,7 +731,7 @@ known pending moves until the destination acknowledges them, retaining the
 source credential needed for delivery. Deferred work includes
 element-level array CRDTs for metadata,
 HLC skew-guard thresholds, a snapshot fast-path for very large projects, and
-federated authoring of recurrences from spokes.
+starting or changing recurrences from spokes.
 
 ## Consistency Limitations
 
@@ -825,7 +824,7 @@ When triaging security findings against this boundary:
   For example, a hub "forging" a project UID it already knows is not a defended
   attack—UIDs are unguessable ULIDs, so UID equality means the same project.
   Document the boundary inline where reviews re-flag it (see the rejoin note in
-  `internal/daemon/federation_replica_service.go`).
+  `internal/daemon/replica/federation_replica_service.go`).
 - **In scope (fix these): credential misrouting and partial/stranded state.**
   A bearer token must reach only the origin it was configured for: the local
   daemon's global token must never go to a hub, and a catalog entry's admin

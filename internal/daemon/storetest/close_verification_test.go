@@ -21,6 +21,8 @@ import (
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/daemon"
 	"go.kenn.io/kata/internal/daemon/daemontest"
+	"go.kenn.io/kata/internal/daemon/httpd"
+	"go.kenn.io/kata/internal/daemon/issueapi"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/pgstore"
 	"go.kenn.io/kata/internal/db/pgstore/pgstoretest"
@@ -195,7 +197,7 @@ func (s *closeVerificationRaceStore) CloseIssueGuarded(ctx context.Context, p db
 
 func TestCloseVerification_RejectsConcurrentClaimEditAndVerifyRequired(t *testing.T) {
 	var race *closeVerificationRaceStore
-	env := testenv.New(t, func(cfg *daemon.ServerConfig) {
+	env := testenv.New(t, func(cfg *httpd.Config) {
 		race = &closeVerificationRaceStore{Storage: cfg.DB}
 		cfg.DB = race
 	})
@@ -213,10 +215,10 @@ func TestCloseVerification_PostgresConcurrentInvalidation(t *testing.T) {
 	t.Cleanup(func() { _ = store.Close() })
 
 	race := &closeVerificationRaceStore{Storage: store}
-	d := daemon.NewServer(daemon.ServerConfig{
+	d := daemon.NewServer(httpd.Config{
 		DB:          race,
 		StartedAt:   time.Now().UTC(),
-		Broadcaster: daemon.NewEventBroadcaster(),
+		Broadcaster: httpd.NewEventBroadcaster(),
 	})
 	t.Cleanup(func() { _ = d.Close() })
 	ts := httptest.NewServer(d.Handler())
@@ -457,7 +459,7 @@ func exerciseCloseVerificationConcurrency(t *testing.T, env *testenv.Env, store 
 func TestCloseVerification_ScopedTokenRejectsConcurrentParentExpansion(t *testing.T) {
 	ctx := t.Context()
 	var race *closeVerificationRaceStore
-	env := testenv.New(t, testenv.WithAuthToken("bootstrap-token"), testenv.WithRequireTokenIdentity(), func(cfg *daemon.ServerConfig) {
+	env := testenv.New(t, testenv.WithAuthToken("bootstrap-token"), testenv.WithRequireTokenIdentity(), func(cfg *httpd.Config) {
 		race = &closeVerificationRaceStore{Storage: cfg.DB}
 		cfg.DB = race
 	})
@@ -574,7 +576,7 @@ func TestCloseVerification_RefutedOnWontfixAndRejectedOnDone(t *testing.T) {
 
 func TestFileEvidence_CaptureVerifyDetectChangeAndUnverified(t *testing.T) {
 	root := t.TempDir()
-	env := testenv.New(t, func(cfg *daemon.ServerConfig) {
+	env := testenv.New(t, func(cfg *httpd.Config) {
 		cfg.FileEvidence = config.FileEvidenceConfig{
 			Sources: map[string]config.FileEvidenceSource{
 				"docs":   {Root: root, SHA256: true},
@@ -604,10 +606,10 @@ func TestFileEvidence_PostgresCaptureAndVerify(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	d := daemon.NewServer(daemon.ServerConfig{
+	d := daemon.NewServer(httpd.Config{
 		DB:          store,
 		StartedAt:   time.Now().UTC(),
-		Broadcaster: daemon.NewEventBroadcaster(),
+		Broadcaster: httpd.NewEventBroadcaster(),
 		FileEvidence: config.FileEvidenceConfig{
 			Sources: map[string]config.FileEvidenceSource{
 				"docs":   {Root: root, SHA256: true},
@@ -649,7 +651,7 @@ func exerciseFileEvidenceRoundTrip(t *testing.T, env *testenv.Env, root string, 
 	evURL := fmt.Sprintf("/api/v1/projects/%d/issues/%s/file-evidence", projectID, issueRef)
 	resp, raw = daemontest.EnvDoRaw(t, env, http.MethodGet, evURL+"?index=0", nil, nil)
 	require.Equal(t, 200, resp.StatusCode, string(raw))
-	var body daemon.FileEvidenceBody
+	var body issueapi.FileEvidenceBody
 	require.NoError(t, json.Unmarshal(raw, &body))
 	assert.Equal(t, "unchanged", body.Status)
 	assert.Empty(t, body.Content)

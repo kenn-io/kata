@@ -1,5 +1,5 @@
 ---
-last_edited: 2026-12-18
+last_edited: 2026-12-23
 ---
 
 # Agent workflows
@@ -34,8 +34,6 @@ guide's [sync explanation](../guide/project-relays.md#what-sync-means-for-your-w
 
 For consumer Muse, you can generate standing instructions, a Kata skill, and a
 recurring poll specification. This support requires Kata 0.19.0 or later.
-
-The examples use `--dry-run` from unreleased main. On Kata 0.27.0, use `--dry`.
 
 ```sh
 kata agent-hook instructions install muse --home /path/to/muse-home --actor example-agent --dry-run --json
@@ -486,7 +484,7 @@ issue, claim it, and close it with evidence. It points agents to
 [agent orchestration](../operations/agent-orchestration.md)), and planning
 dates. Rerunning refreshes only Kata's block, so a repository initialized with
 an older version of Kata gets the current contract on the next run. If a target
-file still carries a Beads integration block, Kata leaves it untouched and
+file has a Beads integration or Codex setup block, Kata leaves it untouched and
 writes a `<file>.kata-proposed` sidecar for you to adopt or discard; see
 [`--with-agents`](../get-started/quickstart.md#initialize-a-workspace). If
 `AGENTS.md` is a symlink, Kata refuses to manage it before reading the target,

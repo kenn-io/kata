@@ -347,6 +347,149 @@ describe('RecurrenceEditor — mode toggle', () => {
   })
 })
 
+describe('RecurrenceEditor — create mode follows the start date', () => {
+  afterEach(() => vi.useRealTimers())
+
+  function renderCreate() {
+    // Wednesday
+    vi.useFakeTimers({ toFake: ['Date'], now: new Date(2026, 11, 23, 12) })
+    const onCreate = vi.fn<CreateRecurrence>().mockResolvedValue(undefined)
+    render(RecurrenceEditorDialog, {
+      props: {
+        open: true,
+        mode: createMode,
+        actor: 'user-a',
+        onClose: vi.fn(),
+        onCreate,
+        onPatch: vi.fn(),
+      },
+    })
+    return onCreate
+  }
+
+  async function save(onCreate: ReturnType<typeof renderCreate>): Promise<string> {
+    await fireEvent.input(screen.getByLabelText(/Title/i), { target: { value: 'x' } })
+    await fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+    return onCreate.mock.calls[0]![1].rrule
+  }
+
+  // Monday
+  const pickMonday = () => pickStartDate('January 18, 2027', 1)
+
+  test.each([
+    ['week', 'FREQ=WEEKLY;INTERVAL=1;BYDAY=MO'],
+    ['month', 'FREQ=MONTHLY;INTERVAL=1;BYMONTHDAY=18'],
+    ['year', 'FREQ=YEARLY;INTERVAL=1;BYMONTH=1'],
+  ])('%s rule takes its day from the picked date', async (frequency, rrule) => {
+    const onCreate = renderCreate()
+    await chooseDropdown('Frequency', frequency)
+    await pickMonday()
+    expect(await save(onCreate)).toBe(rrule)
+  })
+
+  test('nth-weekday takes its ordinal and weekday from the picked date', async () => {
+    const onCreate = renderCreate()
+    await chooseDropdown('Frequency', 'month')
+    await fireEvent.click(screen.getByLabelText(/On the/i))
+    await pickMonday()
+    expect(await save(onCreate)).toBe('FREQ=MONTHLY;INTERVAL=1;BYDAY=3MO')
+  })
+
+  test.each([29, 30, 31])('a start date on day %i takes the last weekday', async (day) => {
+    const onCreate = renderCreate()
+    await chooseDropdown('Frequency', 'month')
+    await fireEvent.click(screen.getByLabelText(/On the/i))
+    await pickStartDate(`January ${day}, 2027`, 1)
+    expectDropdown('Monthly ordinal', 'Last')
+    expect(await save(onCreate)).toMatch(/BYDAY=-1(FR|SA|SU)$/)
+  })
+
+  test('keeps weekdays the user chose', async () => {
+    const onCreate = renderCreate()
+    await fireEvent.click(screen.getByRole('button', { name: 'Fri' }))
+    await pickMonday()
+    expect(await save(onCreate)).toBe('FREQ=WEEKLY;INTERVAL=1;BYDAY=WE,FR')
+  })
+
+  test('keeps a day of month the user chose', async () => {
+    const onCreate = renderCreate()
+    await chooseDropdown('Frequency', 'month')
+    await fireEvent.input(screen.getByLabelText('Day of month'), { target: { value: '5' } })
+    await pickMonday()
+    expect(await save(onCreate)).toBe('FREQ=MONTHLY;INTERVAL=1;BYMONTHDAY=5')
+  })
+
+  test('keeps a month the user chose', async () => {
+    const onCreate = renderCreate()
+    await chooseDropdown('Frequency', 'year')
+    await chooseDropdown('Month', 'March')
+    await pickMonday()
+    expect(await save(onCreate)).toBe('FREQ=YEARLY;INTERVAL=1;BYMONTH=3')
+  })
+
+  test('keeps an ordinal the user chose', async () => {
+    const onCreate = renderCreate()
+    await chooseDropdown('Frequency', 'month')
+    await fireEvent.click(screen.getByLabelText(/On the/i))
+    await chooseDropdown('Monthly ordinal', '2nd')
+    await pickMonday()
+    expect(await save(onCreate)).toBe('FREQ=MONTHLY;INTERVAL=1;BYDAY=2MO')
+  })
+
+  test('rule text left untouched in Advanced follows the picked date', async () => {
+    const onCreate = renderCreate()
+    await fireEvent.click(screen.getByRole('button', { name: /Advanced/i }))
+    await pickMonday()
+    expect(screen.getByLabelText<HTMLTextAreaElement>(/RRULE/i).value).toBe(
+      'FREQ=WEEKLY;INTERVAL=1;BYDAY=MO',
+    )
+    expect(await save(onCreate)).toBe('FREQ=WEEKLY;INTERVAL=1;BYDAY=MO')
+  })
+
+  test('rule text the user typed stays when the date changes', async () => {
+    const onCreate = renderCreate()
+    await fireEvent.click(screen.getByRole('button', { name: /Advanced/i }))
+    await fireEvent.input(screen.getByLabelText(/RRULE/i), {
+      target: { value: 'FREQ=DAILY;INTERVAL=2' },
+    })
+    await pickMonday()
+    expect(await save(onCreate)).toBe('FREQ=DAILY;INTERVAL=2')
+  })
+
+  async function useTypedRule(rrule: string): Promise<void> {
+    await fireEvent.click(screen.getByRole('button', { name: /Advanced/i }))
+    await fireEvent.input(screen.getByLabelText(/RRULE/i), { target: { value: rrule } })
+    await fireEvent.click(screen.getByRole('button', { name: /Use Common mode/i }))
+  }
+
+  test.each([
+    ['FREQ=WEEKLY;INTERVAL=2', 'FREQ=WEEKLY;INTERVAL=2;BYDAY=MO'],
+    ['FREQ=MONTHLY;INTERVAL=2', 'FREQ=MONTHLY;INTERVAL=2;BYMONTHDAY=18'],
+    ['FREQ=YEARLY;INTERVAL=2', 'FREQ=YEARLY;INTERVAL=2;BYMONTH=1'],
+  ])('%s leaves the day it omits to the picked date', async (typed, rrule) => {
+    const onCreate = renderCreate()
+    await useTypedRule(typed)
+    await pickMonday()
+    expect(await save(onCreate)).toBe(rrule)
+  })
+
+  test('a typed monthly rule leaves the nth weekday to the picked date', async () => {
+    const onCreate = renderCreate()
+    await useTypedRule('FREQ=MONTHLY;INTERVAL=2')
+    await fireEvent.click(screen.getByLabelText(/On the/i))
+    await pickMonday()
+    expect(await save(onCreate)).toBe('FREQ=MONTHLY;INTERVAL=2;BYDAY=3MO')
+  })
+
+  test('still follows the date after an untouched visit to Advanced', async () => {
+    const onCreate = renderCreate()
+    await fireEvent.click(screen.getByRole('button', { name: /Advanced/i }))
+    await fireEvent.click(screen.getByRole('button', { name: /Use Common mode/i }))
+    await pickMonday()
+    expect(await save(onCreate)).toBe('FREQ=WEEKLY;INTERVAL=1;BYDAY=MO')
+  })
+})
+
 describe('RecurrenceEditor (via dialog) — submit create', () => {
   test('happy path: builds {actor, rrule, dtstart, timezone, template} and calls onCreate; onClose fires on success', async () => {
     const onCreate = vi.fn<CreateRecurrence>().mockResolvedValue(undefined)
@@ -539,6 +682,42 @@ describe('RecurrenceEditor — edit mode prefill', () => {
 })
 
 describe('RecurrenceEditor — edit diff', () => {
+  test('a saved series with no weekday gets the start date weekday back from Advanced', async () => {
+    render(RecurrenceEditorDialog, {
+      props: {
+        open: true,
+        mode: editMode,
+        actor: 'user-a',
+        onClose: vi.fn(),
+        onCreate: vi.fn(),
+        onPatch: vi.fn(),
+      },
+    })
+    await fireEvent.click(screen.getByRole('button', { name: 'Mon' }))
+    await fireEvent.click(screen.getByRole('button', { name: /Advanced/i }))
+    await fireEvent.click(screen.getByRole('button', { name: /Use Common mode/i }))
+    expect(screen.getByRole('button', { name: 'Wed', pressed: true })).toBeTruthy()
+    expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Save' }).disabled).toBe(false)
+  })
+
+  test('nth-weekday on a saved day-of-month series starts at 1st', async () => {
+    render(RecurrenceEditor, {
+      props: {
+        mode: {
+          kind: 'edit',
+          recurrence: { ...sample, rrule: 'FREQ=MONTHLY;INTERVAL=1;BYMONTHDAY=20' },
+          etag: '"rev-1"',
+        },
+        actor: 'user-a',
+        onCreate: vi.fn(),
+        onPatch: vi.fn(),
+        onSaved: vi.fn(),
+      },
+    })
+    await fireEvent.click(screen.getByLabelText(/On the/i))
+    expectDropdown('Monthly ordinal', '1st')
+  })
+
   test('unchanged form: Save is disabled, onPatch is never called', async () => {
     const onPatch = vi.fn<PatchRecurrence>()
     render(RecurrenceEditorDialog, {

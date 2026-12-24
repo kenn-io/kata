@@ -508,8 +508,11 @@ func TestDeleteSelectsTheNeighbouringRowAndNamesUndo(t *testing.T) {
 			require.Len(t, rows, 3)
 			target, neighbour := rows[tc.target].issue, rows[tc.neighbour].issue
 			h.selectIssue(target.UID)
-
+			h.key(runeKey('!'))
+			require.True(t, h.m.list.pendingPriority)
 			h.key(runeKey('X'))
+			assert.False(t, h.m.list.pendingPriority)
+			assert.Empty(t, h.m.list.status)
 			h.m = typeString(h.m, "DELETE "+h.project.Name+"#"+target.ShortID)
 			h.finish(h.enter())
 
