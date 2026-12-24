@@ -59,16 +59,10 @@ func buildBrief(ctx context.Context, client *kataclient.Client, raw []byte, proj
 }
 
 func briefReadingList(packet *brief.Context, metadata map[string]jsontext.Value, project string) {
-	urls, err := brief.Strings("context.urls", metadata["context.urls"])
-	if err != nil {
-		packet.Warnings = append(packet.Warnings, err.Error())
-	} else {
-		packet.URLs = urls
-	}
-	paths, err := brief.Strings("context.paths", metadata["context.paths"])
-	if err != nil {
-		packet.Warnings = append(packet.Warnings, err.Error())
-	} else if len(paths) > 0 {
+	paths := packet.LoadReadingList(func(key string) ([]string, error) {
+		return brief.Strings(key, metadata[key])
+	})
+	if len(paths) > 0 {
 		packet.Paths = briefPaths(paths, project)
 	}
 }

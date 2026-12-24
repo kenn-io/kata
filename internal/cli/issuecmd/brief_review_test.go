@@ -38,6 +38,19 @@ func TestBriefReadingListShapes(t *testing.T) {
 	require.Len(t, packet.Warnings, 1)
 	require.Contains(t, packet.Warnings[0], "context.paths")
 
+	packet, err = buildBrief(t.Context(), nil, []byte(`{"issue":{"metadata":{"context.paths":["README.md"],"context.urls":"bad"}}}`), "", "")
+	require.NoError(t, err)
+	require.Len(t, packet.Paths, 1)
+	require.Equal(t, "README.md", packet.Paths[0].Path)
+	require.Len(t, packet.Warnings, 1)
+	require.Contains(t, packet.Warnings[0], "context.urls")
+
+	packet, err = buildBrief(t.Context(), nil, []byte(`{"issue":{"metadata":{"context.paths":"bad","context.urls":"bad"}}}`), "", "")
+	require.NoError(t, err)
+	require.Len(t, packet.Warnings, 2)
+	require.Contains(t, packet.Warnings[0], "context.paths")
+	require.Contains(t, packet.Warnings[1], "context.urls")
+
 	packet, err = buildBrief(t.Context(), nil, []byte(`{"issue":{}}`), "example", "example")
 	require.NoError(t, err)
 	require.Empty(t, packet.Warnings)

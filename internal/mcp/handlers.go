@@ -388,19 +388,11 @@ func (h toolHandlers) brief(ctx context.Context, _ *sdkmcp.CallToolRequest, inpu
 }
 
 func briefReadingList(packet *brief.Context, metadata map[string]any) {
-	paths, err := briefStrings("context.paths", metadata["context.paths"])
-	if err != nil {
-		packet.Warnings = append(packet.Warnings, err.Error())
-	} else {
-		for _, path := range paths {
-			packet.Paths = append(packet.Paths, brief.Path{Path: path})
-		}
-	}
-	urls, err := briefStrings("context.urls", metadata["context.urls"])
-	if err != nil {
-		packet.Warnings = append(packet.Warnings, err.Error())
-	} else {
-		packet.URLs = urls
+	paths := packet.LoadReadingList(func(key string) ([]string, error) {
+		return briefStrings(key, metadata[key])
+	})
+	for _, path := range paths {
+		packet.Paths = append(packet.Paths, brief.Path{Path: path})
 	}
 }
 

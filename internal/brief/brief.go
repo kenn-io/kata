@@ -41,6 +41,21 @@ type Context struct {
 	Guidance string   `json:"guidance"`
 }
 
+// LoadReadingList records malformed entries independently and returns paths for local resolution.
+func (c *Context) LoadReadingList(read func(string) ([]string, error)) []string {
+	values := func(key string) []string {
+		items, err := read(key)
+		if err != nil {
+			c.Warnings = append(c.Warnings, err.Error())
+			return nil
+		}
+		return items
+	}
+	paths := values("context.paths")
+	c.URLs = values("context.urls")
+	return paths
+}
+
 // Issue is a one-hop relationship included in a brief.
 type Issue struct {
 	Kind   string  `json:"kind"`
