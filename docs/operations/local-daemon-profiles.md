@@ -1,7 +1,7 @@
 ---
 title: Local daemon profiles
 description: Keep personal and work spokes separate and recover a stopped spoke without changing its database identity.
-last_edited: 2026-12-07
+last_edited: 2026-12-23
 ---
 
 # Local daemon profiles
@@ -135,14 +135,20 @@ them.
 | `wrong_database` | Check the home and pinned instance UID. |
 | `missing_project` / `wrong_project` | Check the workspace binding and project UID in this database. |
 | `project_unverifiable` | Restore readable local storage or select its pinned profile to check the project UID assertion. |
-| `version_mismatch` | Use a compatible binary and schema before recovery. |
+| `version_mismatch` | For an older schema, set `KATA_HOME` to the profile home, unset `KATA_DSN`, `KATA_DB`, and `KATA_POSTGRES_*`, then run `kata daemon stop` and `kata daemon start` with the new binary. For a newer schema, use a compatible binary. |
 | `unknown_loopback_endpoint` | Restore the configured server or tunnel; retain the URL. |
 | `unavailable_remote` | Restore the configured remote connection. |
 
 Before replacing any process, recovery inspects the existing storage in
 read-only mode. It never bootstraps, migrates, or cuts over profile storage, and
-it requires the current binary's exact schema version. When the schema differs,
-follow the normal upgrade procedure in that home explicitly. If a running
+it requires the current binary's exact schema version. For an older schema,
+set `KATA_HOME` to the profile home and unset `KATA_DSN`, `KATA_DB`, and
+`KATA_POSTGRES_*` so they don't override its storage. Run `kata daemon stop`
+and `kata daemon start` with the new binary. In PostgreSQL validate mode,
+run `kata storage postgres migrate` between them. If a service manager runs
+the daemon, use it to stop and start the daemon instead.
+
+If a running
 process has a compatible schema and a different binary version, recovery can
 replace it after identity checks pass. Missing storage, a wrong database
 identity, or a failed explicit project UID assertion stops recovery before

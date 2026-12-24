@@ -965,6 +965,26 @@ func unsupportedDaemonRestartError(rec kitdaemon.RuntimeRecord) error {
 	return fmt.Errorf("daemon pid %d %s run 'kata daemon stop', then 'kata daemon start' in its original host shell or service with its original startup options%s", rec.PID, reason, note)
 }
 
+func checkRestartHome(ctx context.Context) error {
+	_, profile, err := client.InspectStorageSelection(ctx, cli.WorkspaceStartForRemote())
+	if err != nil || profile == "" {
+		return nil
+	}
+	home, err := config.KataHome()
+	if err != nil {
+		return err
+	}
+	current, err := os.Stat(home)
+	selected, profileErr := os.Stat(profile)
+	if err == nil && profileErr == nil && os.SameFile(current, selected) {
+		return nil
+	}
+	return &cli.Error{
+		Message: "no daemon is running in this KATA_HOME; selected profile's home is " + profile + "; set KATA_HOME to it and unset KATA_DSN, KATA_DB, and KATA_POSTGRES_* to restart that daemon",
+		Kind:    cli.KindValidation, ExitCode: cli.ExitValidation,
+	}
+}
+
 func daemonRestartCmd() *cobra.Command {
 	var (
 		listen           string
@@ -1007,6 +1027,9 @@ func daemonRestartCmd() *cobra.Command {
 			var out daemonStartOutput
 			allowDevMigration := allowDevMigrationFromEnv(false)
 			if len(running) == 0 {
+				if err := checkRestartHome(cmd.Context()); err != nil {
+					return err
+				}
 				if err := checkDaemonStartupAndMigration(cmd.Context(), listen, insecureReadonly, noAutoToken, allowDevMigration); err != nil {
 					return fmt.Errorf("restart: validate replacement: %w", err)
 				}

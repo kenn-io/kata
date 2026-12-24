@@ -561,8 +561,8 @@ func TestHealthRespondingUnhealthyRemote(t *testing.T) {
 	assert.Equal(t, server.URL, result.Selected.Endpoint)
 }
 
-func TestDaemonDiagnoseLiveVersionMismatchDoesNotStop(t *testing.T) {
-	home, _, uid, _ := realdaemon.StoppedProfileCLI(t)
+func serveEarlierDaemon(t *testing.T, home, uid string) string {
+	t.Helper()
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/api/v1/instance" {
 			_, _ = fmt.Fprintf(w, `{"instance_uid":%q}`, uid)
@@ -570,16 +570,50 @@ func TestDaemonDiagnoseLiveVersionMismatchDoesNotStop(t *testing.T) {
 		}
 		_, _ = fmt.Fprintf(w, `{"ok":true,"service":"kata","version":"earlier-test-version","pid":%d}`, os.Getpid())
 	}))
-	defer server.Close()
+	t.Cleanup(server.Close)
 	ns, err := daemonruntime.NewNamespaceForHome(home, config.DBHash(filepath.Join(home, "kata.db")))
 	require.NoError(t, err)
 	require.NoError(t, ns.EnsureDirs())
 	_, err = (kitdaemon.RuntimeStore{Dir: ns.DataDir}).Write(kitdaemon.RuntimeRecord{PID: os.Getpid(), Network: "tcp", Address: strings.TrimPrefix(server.URL, "http://")})
 	require.NoError(t, err)
+	return server.URL
+}
+
+func TestDaemonDiagnoseOlderProfileSchema(t *testing.T) {
+	home, _, uid, _ := realdaemon.StoppedProfileCLI(t)
+	path := filepath.Join(home, "kata.db")
+	store, err := sqlitestore.Open(t.Context(), path)
+	require.NoError(t, err)
+	older := db.CurrentSchemaVersion() - 1
+	_, err = store.ExecContext(t.Context(), "UPDATE meta SET value=? WHERE key='schema_version'", fmt.Sprint(older))
+	require.NoError(t, err)
+	require.NoError(t, store.Close())
+	serveEarlierDaemon(t, home, uid)
+	for _, mode := range []string{"--json", "--agent", "--format=human"} {
+		out, _, err := clitest.ExecuteRootCapture(t, t.Context(), "daemon", "diagnose", mode)
+		require.NoError(t, err)
+		assert.Contains(t, out, "version_mismatch")
+		assert.Contains(t, out, "earlier-test-version")
+		assert.Contains(t, out, fmt.Sprint(os.Getpid()))
+		for _, want := range []string{home, "kata daemon stop", "kata daemon start"} {
+			if mode == "--agent" {
+				want = strings.Trim(cli.AgentValue(want), "\"")
+			}
+			assert.Contains(t, out, want)
+		}
+	}
+	got, err := sqlitestore.PeekSchemaVersion(t.Context(), path)
+	require.NoError(t, err)
+	assert.Equal(t, older, got)
+}
+
+func TestDaemonDiagnoseLiveVersionMismatchDoesNotStop(t *testing.T) {
+	home, _, uid, _ := realdaemon.StoppedProfileCLI(t)
+	url := serveEarlierDaemon(t, home, uid)
 	out, _, err := clitest.ExecuteRootCapture(t, t.Context(), "daemon", "diagnose", "--json")
 	require.NoError(t, err)
 	assertDiagnosticState(t, out, "version_mismatch")
-	req, reqErr := http.NewRequestWithContext(t.Context(), http.MethodGet, server.URL+"/api/v1/ping", nil)
+	req, reqErr := http.NewRequestWithContext(t.Context(), http.MethodGet, url+"/api/v1/ping", nil)
 	require.NoError(t, reqErr)
 	response, err := http.DefaultClient.Do(req)
 	require.NoError(t, err)

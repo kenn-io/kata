@@ -27,6 +27,7 @@ import (
 // DaemonDiagnosis contains operational identity, never authentication secrets.
 type DaemonDiagnosis struct {
 	StatusReason        string `json:"-"`
+	PostgresValidate    bool   `json:"-"`
 	State               string `json:"state"`
 	Message             string `json:"message,omitempty"`
 	ProjectState        string `json:"project_state,omitempty"`
@@ -244,6 +245,10 @@ func DiagnoseDaemonSelection(
 		}
 		if result.SchemaVersion != db.CurrentSchemaVersion() {
 			result.State = "version_mismatch"
+			result.PostgresValidate = profile.Config.Storage.Postgres.IsValidateMode()
+			if live, _, err := ProbeDaemonSelection(ctx, result, selection); err == nil && live.State == "ready" {
+				result.PID, result.RuntimeVersion, result.Endpoint = live.PID, live.RuntimeVersion, live.Endpoint
+			}
 			return report(), selection, nil
 		}
 		store, err = storageinspect.OpenProfileReadOnly(ctx, profile)
@@ -588,6 +593,14 @@ func WithDiagnosisAction(ctx context.Context, result DaemonDiagnosis) DaemonDiag
 	case "project_unverifiable":
 		result.NextAction = "project UID assertion requires readable local storage; restore it or select its pinned local profile"
 	case "version_mismatch":
+		if result.Kind == "local_profile" && result.SchemaVersion > 0 && result.SchemaVersion < db.CurrentSchemaVersion() {
+			result.NextAction = "set KATA_HOME to " + result.Home + " and unset KATA_DSN, KATA_DB, and KATA_POSTGRES_* (they override that home's storage), then run kata daemon stop"
+			if result.PostgresValidate {
+				result.NextAction += ", kata storage postgres migrate,"
+			}
+			result.NextAction += " and kata daemon start with this binary; if a service manager runs this daemon, restart it there instead"
+			break
+		}
 		result.NextAction = "use a binary compatible with the storage schema"
 		if result.Kind == "local_profile" {
 			result.NextAction += "; recover may replace a compatible profile process"
