@@ -90,7 +90,7 @@ func TestExportRejectsSourceDatabase(t *testing.T) {
 	_, err := d.CreateProject(t.Context(), "example")
 	require.NoError(t, err)
 	require.NoError(t, d.Close())
-	before, err := os.ReadFile(path)
+	before, err := os.ReadFile(path) //nolint:gosec // G304: database fixture in the isolated test home.
 	require.NoError(t, err)
 
 	for _, output := range []string{"kata.db", "kata.db-wal", "kata.db-shm"} {
@@ -110,7 +110,7 @@ func TestExportRejectsSourceDatabase(t *testing.T) {
 		ce := clitest.RequireCLIError(t, err, cli.ExitValidation)
 		assert.Contains(t, ce.Message, "source database")
 	})
-	after, err := os.ReadFile(path)
+	after, err := os.ReadFile(path) //nolint:gosec // G304: database fixture in the isolated test home.
 	require.NoError(t, err)
 	require.Equal(t, before, after)
 }
