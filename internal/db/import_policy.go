@@ -48,7 +48,7 @@ func ValidateImportBatch(params ImportBatchParams) error {
 		if item.Status == "closed" && item.ClosedAt == nil {
 			return fmt.Errorf("%w: closed issues require closed_at", ErrImportValidation)
 		}
-		if item.ClosedReason != nil && !validImportClosedReason(*item.ClosedReason) {
+		if item.ClosedReason != nil && !ValidClosedReason(*item.ClosedReason) {
 			return fmt.Errorf("%w: closed_reason must be one of done, wontfix, duplicate, superseded, audit-no-change", ErrImportValidation)
 		}
 		if item.Priority != nil && (*item.Priority < 0 || *item.Priority > 4) {
@@ -557,7 +557,8 @@ func SameImportTimestamp(left, right time.Time) bool {
 	return left.UTC().Format(EventTimestampFormat) == right.UTC().Format(EventTimestampFormat)
 }
 
-func validImportClosedReason(reason string) bool {
+// ValidClosedReason reports whether reason identifies a supported issue closure.
+func ValidClosedReason(reason string) bool {
 	switch reason {
 	case "done", "wontfix", "duplicate", "superseded", "audit-no-change":
 		return true

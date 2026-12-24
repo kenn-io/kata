@@ -56,6 +56,10 @@ func doAuditCloses(
 			return nil, api.NewError(http.StatusNotFound, "issue_not_found", "issue not found", "", nil)
 		}
 	}
+	if in.Reason != "" && !db.ValidClosedReason(in.Reason) {
+		return nil, api.NewError(http.StatusBadRequest, "validation",
+			"reason must be one of done, wontfix, duplicate, superseded, or audit-no-change", "", nil)
+	}
 	since, until, err := parseAuditWindow(in.Since, in.Until)
 	if err != nil {
 		return nil, err
