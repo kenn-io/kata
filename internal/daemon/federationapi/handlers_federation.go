@@ -1906,10 +1906,14 @@ func buildProjectFederationBody(ctx context.Context, store db.Storage, projectID
 			return api.ProjectFederationBody{}, httpd.InternalAPIError(err)
 		}
 		if resetTo > 0 {
-			binding, _, err = store.RefreshProjectFederationBaseline(ctx, projectID, "federation")
+			// The reset may only tell local clients to reload. The federation
+			// read refreshes the baseline only when history was lost: a needless
+			// refresh restamps every issue and overrides spokes' offline edits.
+			result, err := store.ReadFederation(ctx, db.FederationReadParams{ProjectID: projectID, Features: db.SupportedEventFeatures, Metadata: true})
 			if err != nil {
-				return api.ProjectFederationBody{}, httpd.InternalAPIError(err)
+				return api.ProjectFederationBody{}, replica.FederationError(err)
 			}
+			binding = result.Binding
 		}
 	}
 	through := binding.ReplayHorizonEventID

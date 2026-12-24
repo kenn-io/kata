@@ -103,8 +103,8 @@ Two details make this correct rather than merely plausible:
   parent, blocker, or related link away from an issue in another project:
   clients of that project get the same reset cursor, because their cached
   relationships are stale. This reset is kept apart from the ones federation
-  reads, so losing a link never makes a spoke re-bootstrap. A spoke still
-  resets when the purge deletes events from its project.
+  reads, so losing a link never makes a spoke re-bootstrap or a hub write a new
+  baseline. A spoke still resets when the purge deletes events from its project.
 
 Saving daemon settings with a timezone also sends `sync.reset_required` to active
 streams, including project-filtered streams, so clients refresh dates computed
