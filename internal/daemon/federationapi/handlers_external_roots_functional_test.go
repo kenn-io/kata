@@ -304,10 +304,10 @@ func TestExternalRootHandlersFullLifecycleAndDelivery(t *testing.T) {
 	status, body = daemontest.RequestExternalRootJSON(t, ts.URL, http.MethodPost, "/api/v1/connectors/example-connector/actions/reconcile-root", map[string]any{"root_key": "root-1"})
 	require.Equal(t, http.StatusOK, status, string(body))
 	status, missingBody := daemontest.RequestExternalRootJSON(t, ts.URL, http.MethodPost, "/api/v1/connectors/other/actions/reconcile-root", map[string]any{"root_key": "root-1"})
-	require.Equal(t, http.StatusNotFound, status, string(missingBody))
+	unknown := daemontest.AssertAPIError(t, status, missingBody, 404, "connector_not_found")
+	assert.Contains(t, unknown.Error.Message, "other")
 	status, otherMissingBody := daemontest.RequestExternalRootJSON(t, ts.URL, http.MethodPost, "/api/v1/connectors/example-connector/actions/reconcile-root", map[string]any{"root_key": "missing-root"})
-	require.Equal(t, http.StatusNotFound, status, string(otherMissingBody))
-	assert.Equal(t, string(missingBody), string(otherMissingBody))
+	daemontest.AssertAPIError(t, status, otherMissingBody, 404, "bridge_not_found")
 
 	status, body = daemontest.RequestExternalRootJSON(t, ts.URL, http.MethodPut, "/api/v1/connectors/example-connector/fields/scheduled_on", map[string]any{"external_field": "start-date"})
 	require.Equal(t, http.StatusOK, status, string(body))
@@ -404,10 +404,12 @@ func TestExternalRootHandlersFullLifecycleAndDelivery(t *testing.T) {
 	require.Equal(t, http.StatusOK, status, string(body))
 	status, body = daemontest.RequestExternalRootJSON(t, ts.URL, http.MethodPost, bridgePath+"/actions/reconcile", map[string]any{"actor": "operator"})
 	paused := daemontest.AssertAPIError(t, status, body, 409, "external_root_paused")
-	assert.Equal(t, "run kata bridge resume <issue-ref>", paused.Error.Hint)
+	assert.Contains(t, paused.Error.Message, "operator_pause")
+	assert.Equal(t, "run kata bridge resume "+issue.ShortID, paused.Error.Hint)
 	status, body = daemontest.RequestExternalRootJSON(t, ts.URL, http.MethodPost, "/api/v1/connectors/example-connector/actions/reconcile-root", map[string]any{"root_key": "root-1"})
 	paused = daemontest.AssertAPIError(t, status, body, 409, "external_root_paused")
-	assert.Equal(t, "run kata bridge resume <issue-ref>", paused.Error.Hint)
+	assert.Contains(t, paused.Error.Message, "operator_pause")
+	assert.Equal(t, "run kata bridge resume "+issue.ShortID, paused.Error.Hint)
 	status, body = daemontest.RequestExternalRootJSON(t, ts.URL, http.MethodPost, bridgePath+"/actions/resume", map[string]any{"actor": "operator"})
 	require.Equal(t, http.StatusOK, status, string(body))
 	_, _, err = database.Db.RemoveProject(t.Context(), db.RemoveProjectParams{
@@ -551,6 +553,10 @@ func TestExternalRootHandlersClassifyFieldAndPublishingErrors(t *testing.T) {
 		connector.CapabilityFields,
 		connector.CapabilityConditionalFields,
 	}
+	status, body = daemontest.RequestExternalRootJSON(t, ts.URL, http.MethodPost, bridgePath+"/actions/resolve-field", map[string]any{
+		"kata_field": "scheduled_on", "use": "kata", "actor": "operator",
+	})
+	daemontest.AssertAPIError(t, status, body, 409, "external_root_paused")
 	status, body = daemontest.RequestExternalRootJSON(t, ts.URL, http.MethodPost, bridgePath+"/actions/resume", map[string]any{"actor": "operator"})
 	assert.Equal(t, http.StatusConflict, status, string(body))
 	assert.Contains(t, string(body), `"code":"external_root_conflict"`)

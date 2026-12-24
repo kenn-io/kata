@@ -42,16 +42,19 @@ func splitRepoName(name string) (owner, repo string, ok bool) {
 	}
 	return parts[0], parts[1], true
 }
+
+const invalidLocatorMessage = "Forgejo issue locator is invalid; use owner/repo#number or an issue URL on the configured origin"
+
 func (c *client) locator(s string) (issueRef, *connector.Error) {
 	var name, number string
 	if strings.Contains(s, "://") {
 		u, e := url.Parse(s)
 		if e != nil || u.User != nil || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" || u.RawFragment != "" || strings.Contains(s, "#") || u.RawPath != "" || normalizedOrigin(u) != c.origin {
-			return issueRef{}, failure("invalid_locator", "Forgejo issue locator is invalid; use owner/repo#number or an issue URL on the configured origin")
+			return issueRef{}, failure("invalid_locator", invalidLocatorMessage)
 		}
 		p := strings.Split(strings.TrimPrefix(u.Path, "/"), "/")
 		if len(p) != 4 || p[2] != "issues" {
-			return issueRef{}, failure("invalid_locator", "Forgejo issue locator is invalid; use owner/repo#number or an issue URL on the configured origin")
+			return issueRef{}, failure("invalid_locator", invalidLocatorMessage)
 		}
 		name = p[0] + "/" + p[1]
 		number = p[3]
@@ -59,13 +62,13 @@ func (c *client) locator(s string) (issueRef, *connector.Error) {
 		var ok bool
 		name, number, ok = strings.Cut(s, "#")
 		if !ok {
-			return issueRef{}, failure("invalid_locator", "Forgejo issue locator is invalid; use owner/repo#number or an issue URL on the configured origin")
+			return issueRef{}, failure("invalid_locator", invalidLocatorMessage)
 		}
 	}
 	owner, repo, ok := splitRepoName(name)
 	n, valid := numeric(number)
 	if !ok || !valid {
-		return issueRef{}, failure("invalid_locator", "Forgejo issue locator is invalid; use owner/repo#number or an issue URL on the configured origin")
+		return issueRef{}, failure("invalid_locator", invalidLocatorMessage)
 	}
 	return issueRef{owner: owner, repo: repo, number: n}, nil
 }
