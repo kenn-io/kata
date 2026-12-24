@@ -3,11 +3,13 @@ package dbtest
 import (
 	"context"
 	"crypto/ed25519"
+	"encoding/json/jsontext"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/uid"
 )
 
 // RunFederationClaimCleanupUpdatesSnapshot checks when claim cleanup advances the UI snapshot cursor.
@@ -150,4 +152,38 @@ func RunFederationResetIgnoresRejectedPendingClaims(t *testing.T, store db.Stora
 		"a rejected claim must not block federation archive/reset cleanup")
 	require.NoError(t, lifecycle.FenceRelayDisconnect(ctx, project.ID),
 		"a rejected claim must not block relay disconnect")
+}
+
+func RunFederationResetKeepsRecurrence(t *testing.T, store db.Storage) {
+	ctx := t.Context()
+	project, err := store.CreateProject(ctx, "standups")
+	require.NoError(t, err)
+	issue, created, err := store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: "Standup", Author: "member"})
+	require.NoError(t, err)
+	_, err = store.CreateRecurrenceForIssue(ctx, db.CreateRecurrenceForIssueIn{
+		IssueID:    issue.ID,
+		Recurrence: db.CreateRecurrenceIn{ProjectID: project.ID, Actor: "member", Rule: "FREQ=DAILY", DTStart: "2027-02-01", Timezone: "UTC", Template: db.RecurrenceTemplate{Title: issue.Title}},
+	})
+	require.NoError(t, err)
+	before, err := store.IssueByUID(ctx, issue.UID, db.IncludeDeletedYes)
+	require.NoError(t, err)
+	require.NotNil(t, before.RecurrenceID)
+	_, err = store.UpsertFederationBinding(ctx, db.FederationBinding{
+		ProjectID: project.ID, Role: db.FederationRoleSpoke, HubURL: "https://hub.example",
+		HubProjectID: 42, HubProjectUID: project.UID, ReplayHorizonEventID: 1, Actor: "member", Enabled: true, PushEnabled: true,
+	})
+	require.NoError(t, err)
+	require.NoError(t, store.ResetFederatedProject(ctx, project.ID, 1, 0))
+	_, err = store.IssueByUID(ctx, issue.UID, db.IncludeDeletedYes)
+	require.ErrorIs(t, err, db.ErrNotFound)
+	hub, err := uid.New()
+	require.NoError(t, err)
+	event := newRemoteEvent(t, project, &issue.UID, "issue.created", "member", hub, 300, jsontext.Value(created.Payload))
+	_, err = store.InsertRemoteEvent(ctx, project.ID, event)
+	require.NoError(t, err)
+	require.NoError(t, store.MaterializeFederatedProject(ctx, project.ID))
+	after, err := store.IssueByUID(ctx, issue.UID, db.IncludeDeletedYes)
+	require.NoError(t, err)
+	require.Equal(t, before.RecurrenceID, after.RecurrenceID)
+	require.Equal(t, before.OccurrenceKey, after.OccurrenceKey)
 }
