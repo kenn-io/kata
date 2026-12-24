@@ -605,11 +605,11 @@ func WithDiagnosisAction(ctx context.Context, result DaemonDiagnosis) DaemonDiag
 		if result.Kind == "local_profile" && result.SchemaVersion > 0 && result.SchemaVersion < db.CurrentSchemaVersion() {
 			result.NextAction = "this profile's database has an older schema; to upgrade it, set KATA_HOME to " + result.Home + " and unset KATA_DSN, KATA_DB, and KATA_POSTGRES_* (they override that home's database settings), then "
 			if mode, _ := config.ReadSocketActivationForHome(ctx, result.Home); mode == "systemd" {
-				result.NextAction += "use systemd to stop this home's socket and service units"
+				result.NextAction += "stop the systemd socket and service units that run this home's daemon"
 				if result.PostgresValidate {
 					result.NextAction += ", run kata storage postgres migrate"
 				}
-				result.NextAction += ", and start both units with the service configured to use this binary"
+				result.NextAction += ", set the service unit to run this kata binary, and start both units again"
 				break
 			}
 			result.NextAction += "run kata daemon stop"

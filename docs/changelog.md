@@ -1,7 +1,7 @@
 ---
 title: Changelog
 description: Release history for kata
-last_edited: 2026-12-23
+last_edited: 2026-12-24
 ---
 
 All notable changes to kata, grouped by release. Versioned releases start with
@@ -17,8 +17,8 @@ All notable changes to kata, grouped by release. Versioned releases start with
   now reports an error that names the profile's home.
 - See how to start Kata when systemd manages its daemon through a socket and it
   is stopped. `kata daemon status`, `locate`, `diagnose`, and `kata health` now
-  say to start the systemd socket. They used to suggest `kata daemon start`,
-  which Kata refuses in that setup.
+  say to start the systemd socket. They used to suggest `kata daemon start`
+  or `kata daemon recover`, which can't start the daemon in that setup.
 - Read an issue's brief even when its `context.paths` or `context.urls` isn't a
   list of strings. `kata brief` and the MCP `kata_brief` tool used to fail; they
   now leave out that list and show a warning naming the key. See

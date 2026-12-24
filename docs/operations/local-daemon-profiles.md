@@ -1,7 +1,7 @@
 ---
 title: Local daemon profiles
 description: Keep personal and work spokes separate and recover a stopped spoke without changing its database identity.
-last_edited: 2026-12-23
+last_edited: 2026-12-24
 ---
 
 # Local daemon profiles
@@ -124,8 +124,8 @@ them.
 | State | Action |
 | --- | --- |
 | `ready` | Continue using the selected daemon. |
-| `stopped_local_profile` | Run `daemon recover` to check and reach that existing profile. If autostart is disabled, start it through its service manager. |
-| `local_stopped` | Start the current home explicitly. It is not a pinned profile. |
+| `stopped_local_profile` | Run `daemon recover` to check and reach that existing profile. If autostart is disabled, start it through its service manager. If systemd starts it through a socket, start the socket unit instead. |
+| `local_stopped` | Start the current home explicitly, or its socket unit if systemd starts it through a socket. It is not a pinned profile. |
 | `local_unreachable` | Check the process evidence in `message` and follow any recovery guidance in `next_action`. If no process evidence is available, inspect transport and credentials. |
 | `selection_error` | Repair routing with `daemon diagnose`; status retains the current-home process list. |
 | `missing_profile_storage` | Restore access to the profile's existing storage. |
@@ -152,7 +152,9 @@ To upgrade a profile whose database has an older schema:
 4. Run `kata daemon start` with the new binary.
 
 If a service manager runs the daemon, use it to stop and start the daemon
-instead.
+instead. If systemd starts the daemon through a socket, stop both the socket and
+service units, run the migration in step 3 if it applies, set the service unit to
+run the new binary, and start both units again.
 
 If a running process has a compatible schema and a different binary version,
 recovery can replace it after identity checks pass. Missing storage, a wrong

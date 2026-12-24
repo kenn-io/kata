@@ -981,7 +981,7 @@ func checkRestartHome(ctx context.Context) error {
 	}
 	advice := "to restart the profile's daemon, set KATA_HOME to that path, unset KATA_DSN, KATA_DB, and KATA_POSTGRES_*, then rerun kata daemon restart"
 	if mode, _ := config.ReadSocketActivationForHome(ctx, profile); mode == "systemd" {
-		advice = "use systemd to restart that home's socket and service units"
+		advice = "systemd manages the profile's daemon; restart its socket and service units with systemctl"
 	}
 	return &cli.Error{
 		Message: "no daemon is running in the current home, and the selected profile uses a different one: " + profile + "; " + advice,
