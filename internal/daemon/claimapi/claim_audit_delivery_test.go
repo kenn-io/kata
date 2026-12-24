@@ -137,7 +137,7 @@ func TestIngestClaimCloseReleaseBroadcastsAndEnqueuesGeneratedClaimAudit(t *test
 	require.NoError(t, err)
 
 	ev := daemontest.ClaimAuditDeliveryRemoteEvent(t, project, daemontest.FederationTestSpokeUID, issue.UID,
-		"01HZNQ7VFPK1XGD8R5MABCD4EE", "issue.closed", "tester", 102)
+		"01HZNQ7VFPK1XGD8R5MABCD4EE", "issue.closed", "tester", time.Date(2026, 5, 23, 12, 0, 0, 0, time.UTC).UnixMilli())
 	sub := bcast.Subscribe(httpd.SubFilter{ProjectID: project.ID})
 	defer sub.Unsub()
 	resp, raw := daemontest.DoReq(t, ts, http.MethodPost, daemontest.ProjectPath(project.ID)+"/federation/events:ingest",
