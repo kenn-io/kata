@@ -2565,15 +2565,18 @@ other audit filters. For a soft-deleted issue, `--issue` requires restore
 access. Use `--as` for your identity and `--actor` to filter by who closed it.
 
 When the close [recorded a session](configuration.md#closing-session-transcripts),
-the JSON row includes `transcript` with `agent`, `session_id` and an optional
+the JSON row includes `transcript` with `agent`, `session_id`, and an optional
 `url`. The `--agent` row prints those fields directly. Kata reads only the
 stored details and never fetches the chat. If the recorded transcript fails
 validation, the close still appears without session details and cannot match
 `--session`.
 
-After a move, look for earlier closes in the project where they happened.
-Those rows show the full issue UID because the new short ID may belong to
-another issue in the original project.
+After an issue moves to another project, `--issue` returns its closes from
+every project it has been in that you can access. You can pass its new ref or
+its old one. `--session` returns only closes recorded in the selected project, so
+select the old project to find closes from before the move. When you audit the
+old project, rows for the moved issue show its full UID because its new short
+ID may belong to another issue there.
 
 In `--agent` output, pass an `actor_filter` from an audit row to `--actor`.
 Digest rows contain `actor_filters` as a JSON array encoded as an agent field;

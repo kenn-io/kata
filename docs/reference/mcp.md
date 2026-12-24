@@ -504,7 +504,7 @@ or with `session` to match an exact session ID across agents. In multi-project
 mode, pass `project` or a qualified `issue` within the server's scope.
 Both filters require daemon API `0.157.0` or newer and apply before pagination.
 Each close that recorded a session returns its stored `transcript` with
-`agent`, `session_id` and an optional `url` [as in the CLI](cli.md#events-and-audit).
+`agent`, `session_id`, and an optional `url` [as in the CLI](cli.md#events-and-audit).
 
 Call `kata_brief` with `ref` and an optional `comment_limit` (1–100, default
 20) and optional nonnegative `comment_offset` to get the `kata_show` result

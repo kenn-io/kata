@@ -33,11 +33,13 @@ func newAuditClosesCmd() *cobra.Command {
 		Short: "list close events, with filters",
 		Long: `kata audit closes prints one row per issue.closed event in the
 selected project. Use --issue to find the sessions that closed an issue,
-or --session to find issues closed by that session. Both filters require
-daemon API ` + api.AuditClosesFiltersAPIVersion + ` or newer and combine with actor, reason, time window,
-parent and no-evidence filters.
+including closes from before it moved to this project. Use --session to
+find the issues a session closed in the selected project. Both filters
+require daemon API ` + api.AuditClosesFiltersAPIVersion + ` or newer and combine with actor, reason,
+time window, parent, and no-evidence filters.
 
-Use --json for the stored transcript with agent, session_id and optional url.`,
+When a close recorded a session, its row includes the agent, session ID,
+and optional URL. Use --json to read them as a transcript object.`,
 		Example: `  kata audit closes --issue spoke-project#abc4 --json
   kata audit closes --session 00000000-0000-4000-8000-000000000001 --agent`,
 		Args: cobra.NoArgs,
