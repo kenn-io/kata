@@ -16,6 +16,18 @@ import (
 	"go.kenn.io/kit/pathresolve"
 )
 
+// expandHome preserves .. so the filesystem can follow preceding symlinks.
+func expandHome(path, separators string) (string, error) {
+	if path == "" || path[0] != '~' || (len(path) > 1 && strings.IndexByte(separators, path[1]) < 0) {
+		return path, nil
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return "", err
+	}
+	return home + path[1:], nil
+}
+
 // KataHome returns the resolved data directory honoring $KATA_HOME, falling back
 // to $HOME/.kata. The directory is not created here; callers materialize it.
 func KataHome() (string, error) {

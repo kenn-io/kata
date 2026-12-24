@@ -678,5 +678,5 @@ func TestResolveLocalProfileExpandsHome(t *testing.T) {
 	require.NoError(t, os.WriteFile(filepath.Join(work, "config.toml"), []byte("[storage]\ndsn = '~/work.db'\n"), 0o600))
 	profile, err := config.ResolveLocalProfile(config.CatalogDaemonConfig{Name: "work", Local: true, Home: work, InstanceUID: "01HZZZZZZZZZZZZZZZZZZZZZ01"})
 	require.NoError(t, err)
-	assert.Equal(t, filepath.Join(home, "work.db"), profile.DSN)
+	assert.Equal(t, home+"/work.db", profile.DSN)
 }

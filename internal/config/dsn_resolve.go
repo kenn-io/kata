@@ -160,13 +160,9 @@ func configuredDSN(dsn string) (string, error) {
 		return dsn, nil
 	}
 	path, sqlite := strings.CutPrefix(dsn, "sqlite://")
-	if path == "~" || (len(path) > 1 && path[0] == '~' && os.IsPathSeparator(path[1])) {
-		home, err := os.UserHomeDir()
-		if err != nil {
-			return "", fmt.Errorf("expand storage.dsn: %w", err)
-		}
-		// Joining would clean .. before the filesystem follows symlinks.
-		path = home + path[1:]
+	path, err := expandHome(path, "/"+string(filepath.Separator))
+	if err != nil {
+		return "", fmt.Errorf("expand storage.dsn: %w", err)
 	}
 	if !filepath.IsAbs(path) {
 		return "", fmt.Errorf("storage.dsn must be an absolute path or start with ~/; if you already have a database, use the full path of its file")
