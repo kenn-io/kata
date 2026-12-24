@@ -67,7 +67,7 @@ func (s *Store) CreateRecurrence(ctx context.Context, input db.CreateRecurrenceI
 		if err != nil {
 			return err
 		}
-		if err := ensureFederatedSpokeUnsupportedTx(ctx, tx, project.ID); err != nil {
+		if err := ensureRecurrenceCreateTx(ctx, tx, project.ID); err != nil {
 			return err
 		}
 		var recurrenceID int64
@@ -231,7 +231,7 @@ func (s *Store) CreateRecurrenceForIssue(
 		if err != nil {
 			return fmt.Errorf("compose initial recurrence issue metadata: %w", err)
 		}
-		updatedAt := storedTime(time.Now())
+		updatedAt := mutationTimestamp()
 		if _, err := tx.ExecContext(ctx, `UPDATE issues SET recurrence_id=$1, occurrence_key=$2,
 metadata=$3, revision=revision+1, updated_at=$4 WHERE id=$5`, recurrenceID,
 			*firstOccurrence, string(updatedMetadata), updatedAt, issue.ID); err != nil {
@@ -241,6 +241,18 @@ metadata=$3, revision=revision+1, updated_at=$4 WHERE id=$5`, recurrenceID,
 last_materialized_uid=$2, revision=revision+1, updated_at=$3 WHERE id=$4`,
 			next, issue.UID, updatedAt, recurrenceID); err != nil {
 			return mapSQLError(err, nil)
+		}
+		events := []db.Event{created}
+		schedule, err := db.RecurrenceSchedulePayload(jsontext.Value(issue.Metadata), updatedMetadata, issue.Revision+1, updatedAt)
+		if err != nil {
+			return err
+		}
+		if len(schedule) > 0 {
+			event, err := s.insertEventTx(ctx, tx, issueEventInput(issue, project, "issue.metadata_updated", create.Actor, string(schedule)))
+			if err != nil {
+				return err
+			}
+			events = append(events, event)
 		}
 		materializedPayload, err := json.Marshal(map[string]string{
 			"recurrence_uid": recurrenceUID, "occurrence_key": *firstOccurrence, "issue_uid": issue.UID,
@@ -262,7 +274,7 @@ last_materialized_uid=$2, revision=revision+1, updated_at=$3 WHERE id=$4`,
 			return err
 		}
 		output = db.CreateRecurrenceForIssueOut{
-			Recurrence: result, Events: []db.Event{created, materialized},
+			Recurrence: result, Events: append(events, materialized),
 		}
 		return nil
 	})
@@ -318,6 +330,9 @@ func (s *Store) PatchRecurrence(ctx context.Context, input db.PatchRecurrenceIn)
 		project, err := scanProject(tx.QueryRowContext(ctx,
 			projectSelect+` WHERE id = $1 AND deleted_at IS NULL FOR SHARE`, current.ProjectID))
 		if err != nil {
+			return err
+		}
+		if err := ensureProjectWritableTx(ctx, tx, current.ProjectID); err != nil {
 			return err
 		}
 		if err := ensureFederatedSpokeUnsupportedTx(ctx, tx, current.ProjectID); err != nil {
@@ -490,7 +505,7 @@ func (s *Store) SoftDeleteRecurrence(ctx context.Context, input db.SoftDeleteRec
 		if err != nil {
 			return err
 		}
-		if err := ensureFederatedSpokeUnsupportedTx(ctx, tx, recurrence.ProjectID); err != nil {
+		if err := ensureProjectWritableTx(ctx, tx, recurrence.ProjectID); err != nil {
 			return err
 		}
 		if input.IfMatchRev != recurrence.Revision {
@@ -570,7 +585,11 @@ WHERE r.id = $1 FOR UPDATE OF r`, recurrenceID).Scan(destinations...)
 			return db.MaterializeNextOut{}, mapSQLError(err, nil)
 		}
 	}
-	if err := ensureFederatedSpokeUnsupportedTx(ctx, tx, current.ProjectID); err != nil {
+	if err := ensureProjectWritableTx(ctx, tx, current.ProjectID); err != nil {
+		return db.MaterializeNextOut{}, err
+	}
+	actor, err = effectiveLocalMutationActorTx(ctx, tx, current.ProjectID, actor)
+	if err != nil {
 		return db.MaterializeNextOut{}, err
 	}
 	next, err := recurrence.Walk(current.RRule, current.DTStart, current.Timezone, afterKey)

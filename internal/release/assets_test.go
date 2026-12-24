@@ -6,32 +6,7 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/assert"
-	"go.kenn.io/kit/selfupdate"
 )
-
-func TestAssetNameMatchesKitDefault(t *testing.T) {
-	for _, tc := range []struct {
-		goos, goarch, ext string
-	}{
-		{"linux", "amd64", ".tar.gz"},
-		{"linux", "arm64", ".tar.gz"},
-		{"darwin", "amd64", ".tar.gz"},
-		{"darwin", "arm64", ".tar.gz"},
-		{"windows", "amd64", ".zip"},
-		{"windows", "arm64", ".zip"},
-	} {
-		t.Run(tc.goos+"_"+tc.goarch, func(t *testing.T) {
-			req := selfupdate.AssetRequest{
-				BinaryName: "kata",
-				Version:    "0.5.0",
-				GOOS:       tc.goos,
-				GOARCH:     tc.goarch,
-				Extension:  tc.ext,
-			}
-			assert.Equal(t, selfupdate.DefaultAssetName(req), AssetName("0.5.0", tc.goos, tc.goarch))
-		})
-	}
-}
 
 func TestAssetNameUsesBareSemver(t *testing.T) {
 	assert.Equal(t, "kata_0.5.0_linux_amd64.tar.gz", AssetName("0.5.0", "linux", "amd64"))

@@ -10,9 +10,7 @@ import (
 	"encoding/json/jsontext"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
-	"runtime"
 	"strconv"
 	"strings"
 	"testing"
@@ -30,8 +28,12 @@ import (
 	"go.kenn.io/kata/pkg/connector"
 )
 
+// fakeConnectorFlag starts this test binary as the fake connector.
+const fakeConnectorFlag = "--fake-connector-state"
+
 func TestExternalRootBridgeEndToEnd(t *testing.T) {
-	executable := buildFakeConnector(t)
+	executable, err := os.Executable()
+	require.NoError(t, err)
 	backends := []e2eBackend{{name: "sqlite", open: openSQLiteE2E}}
 	if dsn := strings.TrimSpace(os.Getenv("KATA_TEST_POSTGRES_DSN")); dsn != "" {
 		backends = append(backends, e2eBackend{
@@ -688,7 +690,7 @@ func wireE2E(
 ) (*Registry, *Reconciler, *Service) {
 	t.Helper()
 	registry, err := NewRegistry(t.Context(), []config.ConnectorConfig{{
-		ID: "example", Command: executable, Args: []string{"--state", statePath}, TimeoutSeconds: 10,
+		ID: "example", Command: executable, Args: []string{fakeConnectorFlag, statePath}, TimeoutSeconds: 10,
 	}}, nil)
 	require.NoError(t, err)
 	reconciler := NewReconciler(store, registry, ReconcilerConfig{Now: func() time.Time { return now }})
@@ -781,16 +783,13 @@ func writeE2EState(t *testing.T, path string, current fakeconnector.State) {
 	require.NoError(t, fakeconnector.Write(path, current))
 }
 
-func buildFakeConnector(t *testing.T) string {
-	t.Helper()
-	executable := filepath.Join(t.TempDir(), "fake-connector")
-	if runtime.GOOS == "windows" {
-		executable += ".exe"
+// TestMain lets this test binary act as the connector program that the
+// end-to-end tests configure, so the bridge talks to a real process.
+func TestMain(m *testing.M) {
+	if len(os.Args) == 3 && os.Args[1] == fakeConnectorFlag {
+		os.Exit(fakeconnector.Run(os.Args[2], os.Stdin, os.Stdout))
 	}
-	command := exec.CommandContext(t.Context(), "go", "build", "-o", executable, "../connector/fakeconnector/cmd") // #nosec G204 -- fixed test tool and package; only the test-owned output path varies.
-	output, err := command.CombinedOutput()
-	require.NoError(t, err, string(output))
-	return executable
+	os.Exit(m.Run())
 }
 
 func mutationCount(current fakeconnector.State, method string) int {

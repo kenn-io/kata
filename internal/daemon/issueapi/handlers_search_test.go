@@ -1,0 +1,233 @@
+package issueapi_test
+
+import (
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"sync/atomic"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"go.kenn.io/kata/internal/config"
+	"go.kenn.io/kata/internal/daemon/daemontest"
+	"go.kenn.io/kata/internal/daemon/httpd"
+	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/embedding"
+	"go.kenn.io/kata/internal/testenv"
+)
+
+func TestSearchEndpoint_ReturnsHitsWithScores(t *testing.T) {
+	env := testenv.New(t)
+	pid := daemontest.InitLocalWorkspace(t, env, "kata")
+	daemontest.CreateIssueViaHTTP(t, env, pid, "fix login crash on Safari")
+	daemontest.CreateIssueViaHTTP(t, env, pid, "unrelated")
+
+	resp, bs := daemontest.EnvGetRaw(t, env, daemontest.ProjectPath(pid)+"/search?q="+url.QueryEscape("login Safari"))
+	require.Equal(t, 200, resp.StatusCode)
+	body := string(bs)
+	assert.Contains(t, body, `"query":"login Safari"`)
+	assert.Contains(t, body, `"title":"fix login crash on Safari"`)
+	assert.Contains(t, body, `"matched_in"`)
+	assert.NotContains(t, body, `"degraded"`,
+		"baseline lexical responses omit optional degradation fields")
+	assert.NotContains(t, body, `"title":"unrelated"`,
+		"unrelated issue should not appear in results")
+}
+
+func TestSearchEndpoint_EmbeddingConfigurationHeaderAndReadonlyLexicalSearch(t *testing.T) {
+	var embeddingCalls atomic.Int32
+	embedderSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		embeddingCalls.Add(1)
+		_ = json.NewEncoder(w).Encode(map[string]any{"data": []map[string]any{{"embedding": []float32{1, 0}}}})
+	}))
+	defer embedderSrv.Close()
+	emb, err := embedding.New(embedding.Config{BaseURL: embedderSrv.URL, Model: "m", Dims: 2})
+	require.NoError(t, err)
+
+	for _, tc := range []struct {
+		name, header string
+		embedder     *embedding.Client
+	}{
+		{"off", "false", nil},
+		{"configured", "true", emb},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			env := testenv.New(t, testenv.WithInsecureReadonly(), func(cfg *httpd.Config) {
+				cfg.Embedder = tc.embedder
+			})
+			ctx := t.Context()
+			project, err := env.DB.CreateProject(ctx, "spoke-project")
+			require.NoError(t, err)
+			_, _, err = env.DB.CreateIssue(ctx, db.CreateIssueParams{
+				ProjectID: project.ID,
+				Title:     "index credential rotation",
+				Body:      "keep provider calls behind daemon credentials",
+				Author:    "agent",
+			})
+			require.NoError(t, err)
+
+			resp, bs := daemontest.EnvGetRaw(t, env, daemontest.ProjectPath(project.ID)+"/search?q="+url.QueryEscape("credential rotation"))
+			require.Equal(t, http.StatusOK, resp.StatusCode, string(bs))
+			require.Equal(t, tc.header, resp.Header.Get("X-Kata-Embeddings-Configured"))
+			if tc.embedder != nil {
+				assert.Contains(t, string(bs), `"mode":"lexical"`)
+				assert.Equal(t, int32(0), embeddingCalls.Load(), "unauthenticated read-only search must not call embedding provider")
+			}
+		})
+	}
+}
+
+func TestSearchEndpoint_InsecureReadonlyUnauthenticatedExplicitVectorModesRequireAuth(t *testing.T) {
+	var embeddingCalls atomic.Int32
+	embedderSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		embeddingCalls.Add(1)
+		_ = json.NewEncoder(w).Encode(map[string]any{"data": []map[string]any{{"embedding": []float32{1, 0}}}})
+	}))
+	defer embedderSrv.Close()
+	emb, err := embedding.New(embedding.Config{BaseURL: embedderSrv.URL, Model: "m", Dims: 2})
+	require.NoError(t, err)
+
+	env := testenv.New(t, testenv.WithInsecureReadonly(), func(cfg *httpd.Config) {
+		cfg.Embedder = emb
+	})
+	ctx := t.Context()
+	project, err := env.DB.CreateProject(ctx, "spoke-project")
+	require.NoError(t, err)
+
+	for _, mode := range []string{"semantic", "hybrid"} {
+		resp, bs := daemontest.EnvGetRaw(t, env, daemontest.ProjectPath(project.ID)+"/search?q=anything&mode="+mode)
+		daemontest.AssertAPIError(t, resp.StatusCode, bs, http.StatusUnauthorized, "auth_required")
+	}
+	assert.Equal(t, int32(0), embeddingCalls.Load(), "rejected semantic search must not call embedding provider")
+	t.Run("direct spoke without embedder", func(t *testing.T) {
+		spoke := testenv.New(t, testenv.WithInsecureReadonly())
+		shared, err := spoke.DB.CreateProject(t.Context(), "shared-project")
+		require.NoError(t, err)
+		_, _, err = spoke.DB.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: shared.ID, Title: "claim target", Author: "tester"})
+		require.NoError(t, err)
+		_, err = spoke.DB.UpsertFederationBinding(t.Context(), db.FederationBinding{ProjectID: shared.ID, Role: db.FederationRoleSpoke, HubURL: "https://hub.example", HubProjectID: 1, HubProjectUID: shared.UID, Enabled: true})
+		require.NoError(t, err)
+		path := daemontest.ProjectPath(shared.ID) + "/search?q=claim"
+		resp, body := daemontest.EnvGetRaw(t, spoke, path+"&mode=semantic")
+		require.Equal(t, http.StatusUnauthorized, resp.StatusCode, string(body))
+		resp, body = daemontest.EnvGetRaw(t, spoke, path)
+		require.Equal(t, http.StatusOK, resp.StatusCode, string(body))
+		require.Contains(t, string(body), `"mode":"lexical"`)
+		require.NotContains(t, string(body), `"degraded":true`)
+	})
+}
+
+func TestSearchEndpoint_EmptyQueryIsValidationError(t *testing.T) {
+	env := testenv.New(t)
+	pid := daemontest.InitLocalWorkspace(t, env, "kata")
+
+	resp, bs := daemontest.EnvGetRaw(t, env, daemontest.ProjectPath(pid)+"/search?q=")
+	daemontest.AssertAPIError(t, resp.StatusCode, bs, 400, "validation")
+}
+
+func TestSearchEndpoint_UnknownProjectIs404(t *testing.T) {
+	env := testenv.New(t)
+	resp, bs := daemontest.EnvGetRaw(t, env, "/api/v1/projects/9999/search?q=anything")
+	daemontest.AssertAPIError(t, resp.StatusCode, bs, 404, "not_found")
+}
+
+// TestSearchEndpointRepeatedLabelFiltersRequireEveryLabel pins that ?label=
+// is repeatable and ANDs (mirrors ListIssuesRequest/ReadyRequest semantics):
+// a request with two label params must return only the issue carrying both,
+// while a single label param returns every issue carrying it.
+func TestSearchEndpointRepeatedLabelFiltersRequireEveryLabel(t *testing.T) {
+	env := testenv.New(t)
+	pid := daemontest.InitLocalWorkspace(t, env, "kata")
+	both := daemontest.CreateIssueViaHTTP(t, env, pid, "zzzlabeltoken both bug and urgent")
+	bugOnly := daemontest.CreateIssueViaHTTP(t, env, pid, "zzzlabeltoken bug only")
+	neither := daemontest.CreateIssueViaHTTP(t, env, pid, "zzzlabeltoken plain issue")
+	daemontest.PostLabel(t, env, pid, both, "bug")
+	daemontest.PostLabel(t, env, pid, both, "urgent")
+	daemontest.PostLabel(t, env, pid, bugOnly, "bug")
+	_ = neither
+
+	resp, bs := daemontest.EnvGetRaw(t, env, daemontest.ProjectPath(pid)+"/search?q=zzzlabeltoken&label=bug&label=urgent")
+	require.Equal(t, 200, resp.StatusCode)
+	body := string(bs)
+	assert.Contains(t, body, `"title":"zzzlabeltoken both bug and urgent"`)
+	assert.NotContains(t, body, `"title":"zzzlabeltoken bug only"`,
+		"single label=bug entry lacks the urgent label required by the AND filter")
+	assert.NotContains(t, body, `"title":"zzzlabeltoken plain issue"`)
+
+	resp, bs = daemontest.EnvGetRaw(t, env, daemontest.ProjectPath(pid)+"/search?q=zzzlabeltoken&label=bug")
+	require.Equal(t, 200, resp.StatusCode)
+	body = string(bs)
+	assert.Contains(t, body, `"title":"zzzlabeltoken both bug and urgent"`)
+	assert.Contains(t, body, `"title":"zzzlabeltoken bug only"`,
+		"a single label=bug filter should return every bug-labeled issue")
+	assert.NotContains(t, body, `"title":"zzzlabeltoken plain issue"`)
+}
+
+// An issue that carries any excluded label is left out, not only one that
+// carries them all. Rows name an issue by its short ID, never by a number.
+func TestSearchEndpointExcludeLabel(t *testing.T) {
+	env := testenv.New(t)
+	pid := daemontest.MakeProject(t, env, "", "example-project")
+	plain := daemontest.MakeIssue(t, env, pid, "zzzexcludetoken plain issue")
+	for _, label := range []string{"urgent", "parked"} {
+		issue := daemontest.CreateIssueViaHTTP(t, env, pid, "zzzexcludetoken "+label+" issue")
+		daemontest.PostLabel(t, env, pid, issue, label)
+	}
+
+	for query, want := range map[string][]string{
+		"&exclude_label=urgent":                      {"zzzexcludetoken plain issue", "zzzexcludetoken parked issue"},
+		"&exclude_label=urgent&exclude_label=parked": {"zzzexcludetoken plain issue"},
+	} {
+		var out struct {
+			Results []struct {
+				Issue map[string]any `json:"issue"`
+			} `json:"results"`
+		}
+		daemontest.EnvGetJSON(t, env, daemontest.ProjectPath(pid)+"/search?q=zzzexcludetoken"+query, &out)
+		var titles []string
+		for _, hit := range out.Results {
+			titles = append(titles, hit.Issue["title"].(string))
+			assert.NotContains(t, hit.Issue, "number")
+			if hit.Issue["title"] == plain.Title {
+				assert.Equal(t, plain.ShortID, hit.Issue["short_id"])
+			}
+		}
+		assert.ElementsMatch(t, want, titles, query)
+	}
+}
+
+// TestSearchEndpoint_EmptyResultsIsArrayNotNull pins the wire shape: a
+// search with no matches must return "results":[] (a JSON array, possibly
+// empty), not "results":null. CLI consumers iterate over the slice and a
+// future regression that flipped to `var hits []SearchHit` would silently
+// emit null and break clients that assume an array.
+func TestSearchEndpoint_EmptyResultsIsArrayNotNull(t *testing.T) {
+	env := testenv.New(t)
+	pid := daemontest.InitLocalWorkspace(t, env, "kata")
+
+	resp, bs := daemontest.EnvGetRaw(t, env, daemontest.ProjectPath(pid)+"/search?q=zxqyq-no-such-token")
+	require.Equal(t, 200, resp.StatusCode)
+	body := string(bs)
+	assert.Contains(t, body, `"results":[]`,
+		"empty results must serialize as an array, not null")
+	assert.NotContains(t, body, `"results":null`)
+}
+
+func TestSearchEndpointMissingKeyIsValidation(t *testing.T) {
+	emb, err := embedding.New(embedding.Config{Credential: config.EmbeddingCredential{Source: "env:EXAMPLE_KEY", Reason: "no embedding API key (env EXAMPLE_KEY is unset)"}, BaseURL: "http://127.0.0.1:9", Model: "m", Dims: 2})
+	require.NoError(t, err)
+	env := testenv.New(t, func(cfg *httpd.Config) { cfg.Embedder = emb })
+	p, err := env.DB.CreateProject(t.Context(), "spoke-project")
+	require.NoError(t, err)
+	// A configured embedder must explain the credential even before the index
+	// becomes usable. The absent index otherwise looks like unconfigured search.
+	for _, mode := range []string{"semantic", "hybrid"} {
+		resp, bs := daemontest.EnvGetRaw(t, env, daemontest.ProjectPath(p.ID)+"/search?q=credential&mode="+mode)
+		daemontest.AssertAPIError(t, resp.StatusCode, bs, http.StatusBadRequest, "validation")
+		assert.Contains(t, string(bs), "no embedding API key")
+		assert.NotContains(t, string(bs), "internal")
+	}
+}

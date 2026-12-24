@@ -202,6 +202,40 @@ saved close receipt also contains `event.payload` encoded as a JSON string, and
 a keyed retry uses `original_event.payload`. Both contain the same `transcript`
 object as the parsed event stream.
 
+### Sessions on other issue events
+
+The same settings also record the session on the content events an agent
+writes: `issue.updated`, `issue.metadata_updated`, `issue.labeled`,
+`issue.unlabeled`, `issue.priority_set`, `issue.priority_cleared`,
+`issue.linked`, `issue.unlinked`, `issue.links_changed`, `issue.reopened`,
+`issue.soft_deleted`, `issue.restored`, and `issue.moved`. A command that writes
+several of these events records the session on each one.
+
+Kata records it when a `kata` command, a hook command, or a standalone MCP server
+runs in a named agent session found by the rules above. Over stdio, `kata mcp serve`
+[reads its session once at startup](mcp.md#project-scope). Over HTTP, only a
+`transcript` supplied by the caller records a session. Each project's
+`enabled` and `agentsview_url` apply, along with
+`KATA_CLOSE_TRANSCRIPT_ENABLED`. A move is judged by its destination project,
+and each row of a batch by its own project. When the file has project entries
+and Kata cannot tell the project, it records nothing. With project entries, the
+client picks the setting by the project name it knows when it sends the write.
+A workspace still bound to a project's former name after a rename or merge
+records no session on that write, and the write repairs the binding so later
+writes are recorded. The web UI, a person in
+the TUI or a shell with no session, the daemon's own writes, assignment and
+claim events, and imported or replicated history get no session.
+
+This is silent: no output, warning, or extra request, and a missing, invalid,
+or ambiguous session simply records nothing. Write responses, including
+`--json` output, omit `transcript` from the events they return; read it from
+`kata events --json` or the events API. `kata close --json` still returns its
+transcript.
+
+A recorded session stays in the issue's history and replicates with it,
+including after a move. Turning attachment off stops new records and removes
+none.
+
 ## Environment variables
 
 | Variable | Meaning |
@@ -264,7 +298,7 @@ object as the parsed event stream.
 | `KATA_GITHUB_SYNC_ALLOWED_HOSTS` | Comma-separated exact GitHub Enterprise hostnames trusted for GitHub sync and git-remote inference. `github.com` is always trusted. |
 | `KATA_FEDERATION_PULL_INTERVAL_MS` | Federation runner poll interval for tests or latency-sensitive private deployments. |
 | `PORT` | Hosted-mode listener port when no explicit listener is configured and the daemon is not an auto-start child. |
-| `XDG_RUNTIME_DIR` | Runtime socket parent on Unix when applicable. |
+| `XDG_RUNTIME_DIR` | Runtime socket parent on Unix when applicable; `TMPDIR` is used when unset. Set it to a short directory if the daemon reports that its socket path is too long. |
 
 ## Database selection
 
@@ -793,6 +827,10 @@ Kata trims whitespace and a trailing newline. An unusable selected file or
 named environment variable fails loudly without falling back. For example,
 mount a `0600` secret file owned by the daemon user and set
 `KATA_AUTH_TOKEN_FILE=/run/secrets/daemon-token`.
+
+An auto-started daemon checks its Kata home and local SQLite database every
+five seconds. It exits if either disappears or is replaced, even when idle
+shutdown is off. Explicitly started daemons skip this check.
 
 `autostart_idle_timeout` lets an implicitly started, owner-local daemon exit
 after a period without client activity. It is off by default. Kata ignores this

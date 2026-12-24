@@ -9,22 +9,66 @@ All notable changes to kata, grouped by release. Versioned releases start with
 
 ## Unreleased
 
+- Keep creating, commenting on, and completing tasks in the browser while
+  Kata reloads the current list during a sync.
+- Trust "No open blockers remain." in your inbox. When a blocker is added or
+  reopened, `kata inbox`, `kata inbox --watch`, the TUI, the `kata_inbox` MCP
+  tool, and the browser's **Needs attention** list and task editor now hide the
+  notice at once instead of showing it for up to about 30 seconds more. See
+  [Metadata](reference/metadata.md#reserved-keys-vs-opaque-pass-through).
+- See what `kata edit` and `kata reopen` did to an issue. `kata edit --agent`
+  lists only the fields that changed, including a body read from a file or
+  stdin. Setting `--owner` on a timed claim makes it permanent even if the
+  owner is unchanged, and the result now says so. `kata reopen` shows the owner
+  it kept and that the assignment has no expiry. See
+  [Mutations](reference/agent-output.md#mutations).
+- See which issues are blocked in `kata list --agent`: their rows end with
+  `blocked=true`.
+- See why a task that repeats, or once did, can't move to another project, and
+  that creating a new task there is the way to get it into that project. If the
+  task is a subtask, removing its parent link lets the parent move. The
+  TUI and `kata move`, including `--dry-run`, used to suggest unpinning the
+  task, which Kata has no way to do, and the web Move dialog gave no next step.
+- On SQLite, requests with an API token wait less time for busy writers
+  when recording the token's last use.
+- Run daemon hooks when an issue moves to another project. `hooks.toml` now
+  accepts `event = "issue.moved"`. Existing hooks on `issue.*` or `*` start
+  receiving this event too, once per moved issue, so check that their scripts
+  handle it. See [issue lifecycle](reference/cli.md#issue-lifecycle).
 - Find issues by file name, path component, or part of a dotted name on
   PostgreSQL as well as SQLite. The PostgreSQL upgrade rebuilds search data
   for existing issues and comments.
+- See why the daemon did not start when its socket path is too long for the
+  operating system, and that setting `XDG_RUNTIME_DIR` to a short directory
+  fixes it. Commands that start the daemon automatically now show the daemon's
+  own error when it exits during startup.
 - Find Chinese, Japanese, and Korean words inside unspaced text with
   `kata search`, so `登录` finds `修复登录页面崩溃问题`. Existing issues are
   searchable without a reindex. See
   [issue lifecycle](reference/cli.md#issue-lifecycle) for the limits.
+- Use Kata in repositories whose remote path contains `~`, as on SourceHut
+  (`git@git.sr.ht:~someone/tool`) or `git@host:~/repos/x.git`, or accented and
+  non-Latin letters, such as an Azure DevOps project named `Café`. Every command
+  used to stop with `identity contains disallowed characters`. Upgrade a shared
+  daemon as well. See
+  [Workspaces and projects](guide/workspaces-projects.md#initialize).
 - See when a repeating task has stopped and how to resume it. Only closing the
   latest task as done creates the next one, but closing it as `wontfix` or for
   another reason used to end the series silently while `kata show` still gave a
   next date. The CLI close now prints the reopen command, and `kata show`, the
-  TUI, and the web task page say the series has stopped. Closing an older
+  TUI, and the web task page say the series has stopped. Deleting the latest
+  task stops the series too, and `kata show` on the older tasks now says so and
+  names the `kata restore` command. Closing an older
   reopened task as done again no longer moves the series back or creates a task
   for an earlier date, even after a rule change. `kata show --json` reports a null
   next date for a stopped series. See
   [Resume a stopped series](reference/cli.md#resume-a-stopped-series).
+- Close a repeating issue as done on a federated spoke and get the next one.
+  The hub now creates the next occurrence of its own recurrence when the close
+  arrives. A spoke that joined with `--adopt-existing` can again close its
+  repeating issues, which creates the next occurrence there and pushes it to the
+  hub, and can stop the recurrence with `kata schedule <ref> --repeat -`.
+  See [federation](operations/federation.md).
 - Receive upstream edits and closes from Linear, Notion, Plane, Todoist, Twenty,
   GitLab, the import API, and `kata import --source-format beads` after someone
   comments on or labels the issue in Kata. A field changed only in Kata keeps
@@ -37,6 +81,17 @@ All notable changes to kata, grouped by release. Versioned releases start with
   newer version, that version can replace them. Todoist title and label changes
   arrive even when Todoist reports no update time. See
   [schema 67](development/postgres-migrations.md#schema-67-import-owner-snapshots).
+- Import Beads parent-child dependencies as `parent` links and non-blocking
+  ones, such as `discovered-from`, as `related` links. Every dependency used to
+  become a `blocks` link. Run `kata import --source-format beads` again to
+  correct a project you already imported. See
+  [Migrating from Beads](guide/migrating-from-beads.md#re-running-is-safe).
+- Keep the source project's metadata, including the Inbox role, when you run
+  `kata projects merge`. The target keeps its own value when both projects have
+  a key, and the command prints the value it dropped. `--rename-target` now
+  accepts the source's name. Renaming a project to a taken name says which
+  project has it instead of showing a database error. See
+  [Projects](reference/cli.md#projects).
 - **Numbers no longer pick the wrong project.** When a number is one project's
   ID and another's name, commands could change the wrong one.
   `kata projects rename 2 garden` used to rename the project
@@ -54,6 +109,16 @@ All notable changes to kata, grouped by release. Versioned releases start with
 
     A numeric name that is no project's ID now works alone.
     See [Projects](reference/cli.md#projects).
+- Handle a repeated issue title without leaving the tool you're in. When
+  `kata_create` is refused over MCP, the error names the existing issues. In the
+  TUI, `Ctrl+f` creates the issue anyway. Create also recognizes a repeated
+  Korean or Japanese title that you paste in decomposed Unicode form, as macOS
+  file names often are.
+
+- `kata digest --actor "Lee, Morgan"` now shows that person's work. Before, the
+  comma split the name in two. Scripts that pass two people as `--actor a,b`
+  must now use `--actor a --actor b`, and scripts that kept a name whole with
+  `--actor '"Lee, Morgan"'` must drop the inner quotes.
 
 ## 0.28.0
 <small>2026-12-23</small>

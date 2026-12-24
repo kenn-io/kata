@@ -147,12 +147,12 @@ The CLI keeps the hint in human, agent, and JSON errors. See
 On routes that take `{project_id}` in the path or as a `project_id` query
 parameter, a missing ID returns `404 not_found`. An archived project that the
 caller may read returns `404 project_not_found` with a hint naming
-`kata projects restore <name>`. A `project_not_found` response with a hint means
+`kata projects restore id:<ID>`. A `project_not_found` response with a hint means
 the project is archived; check whether a hint is present rather than parsing its
 text.
 
 ```json
-{"error":{"code":"project_not_found","message":"project not found","hint":"project docs is archived; run 'kata projects restore docs' to bring it back"}}
+{"error":{"code":"project_not_found","message":"project not found","hint":"project docs is archived; run 'kata projects restore id:42' to bring it back"}}
 ```
 
 You also get `project_not_found` without a hint in two cases:
@@ -314,6 +314,11 @@ before project fanout. Paginated `kata_list` and explicit single-project
 lexical `kata_search` require API `0.27.0`, and the CLI checks that same
 version before using new list options or explicit lexical pagination.
 
+The daemon rejects a `duplicate` or `superseded` close with a `400` `validation`
+error if it would leave issues pointing at each other in a loop. For example, if
+B is already closed as a duplicate of A, closing A as a duplicate of B fails. A
+`dry_run` request returns the same error.
+
 Close requests may include an explicit `transcript`. See the
 [configuration reference](configuration.md#closing-session-transcripts) for
 agent names, session IDs, and daemon API compatibility:
@@ -435,6 +440,30 @@ API contract versions advance independently of Kata release versions:
   optional fields), use exact request field names, and accept empty response
   collections as `[]` or `{}`.
 
+### Event type filters
+
+With API `0.154.0` or newer, pass `type` and `exclude_type` on
+`GET /api/v1/events`, `GET /api/v1/projects/{project_id}/events` (including
+`issue=` history), and `GET /api/v1/events/stream`. Older daemons ignore
+these parameters. Each value is a literal, case-sensitive prefix. Repeat
+`type` or `exclude_type` for multiple prefixes. Omit `type` to include all
+types; any matching `exclude_type` wins. Blank values return
+`400 validation`. Filters never suppress reset signals.
+
+For example, `?type=issue.&type=project.&exclude_type=issue.commented`
+returns issue and project events except new comments (`issue.comment_edited`
+still matches). To hide cron run events, use `?exclude_type=cron.run.`.
+
+Resume global and project feeds with `next_after_id`, even on an empty page.
+An unrestricted feed filters before applying `limit`. If no events match, the
+cursor advances to the daemon's head at the start of the poll. Project- and
+issue-restricted feeds check access before filtering and scan at most 1,000
+events per poll. A page can be short or empty while later events still match,
+so keep polling until `next_after_id` stops advancing.
+
+When reconnecting to a stream, repeat the same filters with the last received
+event ID.
+
 ### Issue event history
 
 HTTP API `0.32.0` adds an `issue` query parameter to
@@ -447,6 +476,12 @@ another issue removes only events that name it, and the daemon omits events that
 name an issue the caller cannot see. After a move, history includes events from
 earlier projects only when the caller can access those projects. Scoped
 credentials receive the same authorized history projection as issue detail.
+
+For `issue=` history, `next_after_id` tracks the last event scanned for that
+issue. Unrestricted readers scan only matching types. For project- or
+issue-restricted readers, the daemon checks access before filtering, so
+`next_after_id` advances over events omitted by scope or by the type filter.
+If the scan finds no events, `next_after_id` stays at `after_id`.
 
 Callers that the restore action would accept can read a soft-deleted issue's
 history, including its `issue.soft_deleted` event. Pass the actor you would
@@ -496,12 +531,31 @@ the committed event's attribution. Older daemons ignore the header with no
 version preflight required; see the [CLI](cli.md) and [MCP](mcp.md) references
 for client flags and tool inputs.
 
+### Request session provenance
+
+Issue mutations other than close accept an optional `X-Kata-Transcript`
+header holding a JSON transcript of at most 1 KiB, for example
+`{"agent":"claude","session_id":"00000000-0000-4000-8000-000000000001","project":"example-project"}`,
+with an optional `url`. The daemon adds it as `transcript` to the
+[listed content events](configuration.md#sessions-on-other-issue-events) before
+hashing, when the payload has none. When the value names a `project`, the
+daemon skips events in any other project; the project name is never stored. A
+missing, malformed, oversized, or repeated header records nothing and the
+request proceeds. The header is not part of idempotency, so a keyed retry keeps
+the first committed session. Older daemons ignore it.
+
+Responses to issue mutations other than close omit `transcript` from every
+returned event (`event`, `original_event`, `events`, `replay_events`) while preserving the stored `content_hash`. The hash corresponds to the stored
+event; read the full event from the events API.
+
 ### Version history
 
 This table highlights notable changes. Marker history starts at `0.44.0`.
 
 | Version | Change |
 | --- | --- |
+| `0.155.0` | Filter issue references by status before applying the result limit. |
+| `0.154.0` | Filter event polls and streams by repeatable `type` and `exclude_type` prefixes. Older daemons ignore these parameters. See [Event type filters](#event-type-filters). |
 | `0.153.0` | `GET /api/v1/ui/snapshot` reports `from_title` and `to_title` on `selected.links`, so a client can name a linked issue that its filters omit. Links elsewhere in the snapshot omit both fields. |
 | `0.152.0` | Issue create accepts `lookalike_body: "ignore"`, which compares titles only with order-preserving unstemmed word overlap, and `lookalike_exclude_labels`, which leaves issues with those labels out of the look-alike check. An existing issue with the same normalized title, as the linked reference defines it, now matches whatever the bodies say, though a closed one does not cause a conflict unless its text is similar too, and a single ASCII word no longer matches without body overlap unless `lookalike_body` is `ignore`. A `duplicate_candidates` conflict lists its `candidates` by score, then last update, and each one adds `exact_title`, `status`, `closed_reason`, `owner`, `metadata`, `labels`, `holder`, and `close_message`. With `lookalikes: "report"` the create succeeds and returns the same list as `lookalikes`; combining it with `force_new` is a `validation` error. See [issue lifecycle](cli.md#issue-lifecycle) for the rule, including what counts as a word, and the fields. |
 | `0.151.0` | Adds the token access level: `POST /api/v1/tokens` accepts `access: "read"`, token listings report `access`, and `GET /api/v1/instance` reports `auth.access`. Mutations made with a read-only token return `403 token_read_only`. See [Read-only tokens](#read-only-tokens). |
@@ -1028,9 +1082,12 @@ keep their existing meanings. Successful responses return the canonical project
 name in `X-Kata-Project-Name`.
 
 A `name:` request can also send `X-Kata-Project-Alias` (the workspace alias
-identity) and `X-Kata-Project-Alias-Kind` (`git` or `local`). The alias takes
-precedence over the name, preserving rename and merge resolution. If the alias
-is unknown, the daemon uses the existing named project and attaches the alias.
+identity) and `X-Kata-Project-Alias-Kind` (`git` or `local`). For issue-scoped
+credentials, the daemon ignores both headers and requires a project name.
+
+For other callers, the alias takes precedence over the name, preserving rename
+and merge resolution. If the alias is unknown, the daemon uses the existing
+named project and attaches the alias.
 Sending `name:` with no name requires a registered alias. Resolution does not
 create projects, and numeric selectors do not accept alias headers.
 
@@ -1201,7 +1258,9 @@ endpoint there:
   qualified issue references for pickers and typeahead. Passing `q` returns
   only issue references, with empty projects, owners, and labels. Repeating
   `issue_uid` hydrates summaries for up to 200 stable issue UIDs and combines
-  with the existing project and text filters.
+  with the project, text, and status filters. With API `0.155.0` or newer,
+  pass `status=open` or `status=closed` to filter issues before applying
+  `limit`. Omit `status` to include both. Older daemons ignore `status`.
 - `GET /api/v1/ui/issue-reference?ref=<ref>` resolves an issue reference to its
   issue and project UIDs. A bare reference needs `project_id` or `project`, an
   exact name or UID; `project` also returns `scope_project_uid`. When both are

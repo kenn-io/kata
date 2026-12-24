@@ -18,18 +18,18 @@ import (
 	"testing/synctest"
 	"time"
 
-	"go.kenn.io/kata/internal/db/pgstore/pgstoretest"
-
 	"github.com/danielgtaylor/huma/v2"
-
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
 	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/daemon"
 	"go.kenn.io/kata/internal/daemon/daemontest"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/pgstore"
+	"go.kenn.io/kata/internal/db/pgstore/pgstoretest"
 	"go.kenn.io/kata/internal/db/sqlitestore"
 	"go.kenn.io/kata/internal/testfix"
 )
@@ -196,7 +196,7 @@ func projectAccessFixtureWithStorage(
 	t *testing.T, fixture daemontest.ProjectAccessFixture, store db.Storage, clock ...func() time.Time,
 ) daemontest.ProjectAccessFixture {
 	t.Helper()
-	cfg := daemon.ServerConfig{
+	cfg := httpd.Config{
 		DB: store, Broadcaster: fixture.Broadcaster,
 		Auth: config.AuthConfig{Token: "bootstrap-test-token", RequireTokenIdentity: true},
 	}
@@ -380,7 +380,7 @@ func TestRemoveProjectReturnsSuccessAndNotifiesMemberStream(t *testing.T) {
 		t.Cleanup(func() { _ = streamResponse.Body.Close() })
 		stream := daemontest.NewSSEFramer(streamResponse.Body)
 
-		server := daemon.NewServer(daemon.ServerConfig{
+		server := daemon.NewServer(httpd.Config{
 			DB: store, Broadcaster: f.Broadcaster, Auth: config.AuthConfig{Token: "static-owner-test-token"}, // #nosec G101 -- synthetic test-server token used only by this test.
 		})
 		t.Cleanup(func() { require.NoError(t, server.Close()) })
@@ -812,12 +812,12 @@ func TestProjectAccessRestoredUnrestrictedProjectRefreshesExistingSSEAdmission(t
 		require.NoError(t, err)
 		require.True(t, changed)
 		require.NotNil(t, event)
-		f.Broadcaster.Broadcast(daemon.NewEventMsg(restoredProject.ID, *event))
+		f.Broadcaster.Broadcast(httpd.NewEventMsg(restoredProject.ID, *event))
 		_, issueEvent, err := store.CreateIssue(t.Context(), db.CreateIssueParams{
 			ProjectID: restoredProject.ID, Title: "Restored project task", Author: "member",
 		})
 		require.NoError(t, err)
-		f.Broadcaster.Broadcast(daemon.NewEventMsg(restoredProject.ID, issueEvent))
+		f.Broadcaster.Broadcast(httpd.NewEventMsg(restoredProject.ID, issueEvent))
 
 		restored, ok := stream.Next(t, 2*time.Second)
 		require.True(t, ok, "the open stream must receive the restore event")
@@ -1063,7 +1063,7 @@ func TestProjectAccessDiagnosticsRequireOwner(t *testing.T) {
 
 func TestProjectAccessDiagnosticsAllowRemoteStaticOwnerToken(t *testing.T) {
 	projectAccessBackends(t, func(t *testing.T, store db.Storage) {
-		server := daemon.NewServer(daemon.ServerConfig{
+		server := daemon.NewServer(httpd.Config{
 			DB:   store,
 			Auth: config.AuthConfig{Token: "remote-owner-test-token", TrustPrivateNetwork: true}, // #nosec G101 -- synthetic test credential, not a real secret.
 		})
@@ -1103,7 +1103,7 @@ func TestProjectAccessHealthDiagnosticsRequireOwner(t *testing.T) {
 func TestProjectAccessUnclassifiedOperationFailsClosed(t *testing.T) {
 	projectAccessBackends(t, func(t *testing.T, store db.Storage) {
 		f := daemontest.NewProjectAccessFixture(t, store)
-		server := daemon.NewServer(daemon.ServerConfig{DB: store, Auth: config.AuthConfig{Token: "bootstrap-test-token", RequireTokenIdentity: true}})
+		server := daemon.NewServer(httpd.Config{DB: store, Auth: config.AuthConfig{Token: "bootstrap-test-token", RequireTokenIdentity: true}})
 		t.Cleanup(func() { _ = server.Close() })
 		huma.Register(server.API(), huma.Operation{OperationID: "futureUnclassifiedResource", Method: http.MethodGet, Path: "/api/v1/unclassified-resource"}, func(context.Context, *struct{}) (*struct{ Body string }, error) {
 			return &struct{ Body string }{Body: daemontest.ProjectAccessCanary}, nil
@@ -1136,9 +1136,9 @@ type projectAccessHostOperations struct {
 	fenceCalls int
 }
 
-func (h *projectAccessHostOperations) Authorize(_ context.Context, request daemon.HostAccessRequest) (daemon.HostAccessDecision, error) {
+func (h *projectAccessHostOperations) Authorize(_ context.Context, request httpd.HostAccessRequest) (httpd.HostAccessDecision, error) {
 	h.operations = append(h.operations, request.Operation.ID)
-	return daemon.HostAccessDecision{
+	return httpd.HostAccessDecision{
 		Revalidate: func(context.Context) error { return nil },
 		TransactionFence: func(context.Context, db.Transaction) error {
 			h.fenceCalls++
@@ -1152,11 +1152,11 @@ type projectAccessFinalHostFence struct {
 	deny   bool
 }
 
-func (h projectAccessFinalHostFence) Authorize(context.Context, daemon.HostAccessRequest) (daemon.HostAccessDecision, error) {
-	return daemon.HostAccessDecision{TransactionFence: func(context.Context, db.Transaction) error {
+func (h projectAccessFinalHostFence) Authorize(context.Context, httpd.HostAccessRequest) (httpd.HostAccessDecision, error) {
+	return httpd.HostAccessDecision{TransactionFence: func(context.Context, db.Transaction) error {
 		*h.called = true
 		if h.deny {
-			return daemon.ErrHostAccessDenied
+			return httpd.ErrHostAccessDenied
 		}
 		return nil
 	}}, nil
@@ -1215,12 +1215,12 @@ func (s *projectAccessBeforeCommentsReadStore) ReadCommentGraph(ctx context.Cont
 
 type projectAccessDenyHost struct{}
 
-func (projectAccessDenyHost) Authorize(context.Context, daemon.HostAccessRequest) (daemon.HostAccessDecision, error) {
-	return daemon.HostAccessDecision{}, daemon.ErrHostAccessDenied
+func (projectAccessDenyHost) Authorize(context.Context, httpd.HostAccessRequest) (httpd.HostAccessDecision, error) {
+	return httpd.HostAccessDecision{}, httpd.ErrHostAccessDenied
 }
 
-func (h projectAccessHostController) Authorize(context.Context, daemon.HostAccessRequest) (daemon.HostAccessDecision, error) {
-	return daemon.HostAccessDecision{Revalidate: func(context.Context) error { return nil }, TransactionFence: func(context.Context, db.Transaction) error { *h.fence = true; return nil }}, nil
+func (h projectAccessHostController) Authorize(context.Context, httpd.HostAccessRequest) (httpd.HostAccessDecision, error) {
+	return httpd.HostAccessDecision{Revalidate: func(context.Context) error { return nil }, TransactionFence: func(context.Context, db.Transaction) error { *h.fence = true; return nil }}, nil
 }
 
 func TestMountedAdministratorsCanManageArchivedProjectsWithinProjectPolicy(t *testing.T) {
@@ -1242,7 +1242,7 @@ func TestMountedAdministratorsCanManageArchivedProjectsWithinProjectPolicy(t *te
 					require.NoError(t, err)
 
 					hostAccess := &projectAccessHostOperations{}
-					server := daemon.NewServer(daemon.ServerConfig{DB: store, HostAccess: hostAccess})
+					server := daemon.NewServer(httpd.Config{DB: store, HostAccess: hostAccess})
 					t.Cleanup(func() { require.NoError(t, server.Close()) })
 					path := fmt.Sprintf("/api/v1/projects/%d/restore?actor=%s", project.ID, actor)
 					body := ""
@@ -1255,8 +1255,8 @@ func TestMountedAdministratorsCanManageArchivedProjectsWithinProjectPolicy(t *te
 						request.Header.Set("Content-Type", "application/json")
 						request.Header.Set("X-Kata-Confirm", "PURGE archived-managed-project")
 					}
-					request = request.WithContext(daemon.WithPrincipal(request.Context(), daemon.Principal{
-						Kind: daemon.PrincipalHost, Actor: actor, Subject: "mounted-user",
+					request = request.WithContext(httpd.WithPrincipal(request.Context(), httpd.Principal{
+						Kind: httpd.PrincipalHost, Actor: actor, Subject: "mounted-user",
 					}))
 					response := httptest.NewRecorder()
 					server.Handler().ServeHTTP(response, request)
@@ -1296,11 +1296,11 @@ func TestProjectAccessRevocationFence(t *testing.T) {
 			_, err := store.SetTeamMembership(t.Context(), f.Team.UID, "member", false, "admin")
 			require.NoError(t, err)
 		}}
-		server := daemon.NewServer(daemon.ServerConfig{DB: wrapped, HostAccess: projectAccessHostController{&hostFence}})
+		server := daemon.NewServer(httpd.Config{DB: wrapped, HostAccess: projectAccessHostController{&hostFence}})
 		t.Cleanup(func() { _ = server.Close() })
 		request := httptest.NewRequestWithContext(t.Context(), http.MethodPost, fmt.Sprintf("/api/v1/projects/%d/issues", f.Private.ID), strings.NewReader(`{"title":"Revoked mutation","actor":"member","force_new":true}`))
 		request.Header.Set("Content-Type", "application/json")
-		request = request.WithContext(daemon.WithPrincipal(request.Context(), daemon.Principal{Kind: daemon.PrincipalHost, Actor: "member", Subject: "host-member"}))
+		request = request.WithContext(httpd.WithPrincipal(request.Context(), httpd.Principal{Kind: httpd.PrincipalHost, Actor: "member", Subject: "host-member"}))
 		recorder := httptest.NewRecorder()
 		server.Handler().ServeHTTP(recorder, request)
 		assert.Equal(t, http.StatusNotFound, recorder.Code, recorder.Body.String())
@@ -1331,7 +1331,7 @@ func TestProjectAccessHostSubtreeProjectFenceIntersection(t *testing.T) {
 					}
 				}}
 				called := false
-				server := daemon.NewServer(daemon.ServerConfig{DB: wrapped, HostAccess: projectAccessFinalHostFence{called: &called, deny: boundary == "host"}})
+				server := daemon.NewServer(httpd.Config{DB: wrapped, HostAccess: projectAccessFinalHostFence{called: &called, deny: boundary == "host"}})
 				t.Cleanup(func() { require.NoError(t, server.Close()) })
 				request := httptest.NewRequestWithContext(t.Context(), http.MethodPost, fmt.Sprintf("/api/v1/projects/%d/issues/%s/comments", f.Private.ID, f.Issue.ShortID), strings.NewReader(`{"body":"Intersected write","actor":"member"}`))
 				request.Header.Set("Content-Type", "application/json")
@@ -1347,7 +1347,7 @@ func TestProjectAccessHostSubtreeProjectFenceIntersection(t *testing.T) {
 					}
 					return err
 				})
-				request = request.WithContext(daemon.WithPrincipal(ctx, daemon.Principal{Kind: daemon.PrincipalHost, Actor: "member", Subject: "host-member"}))
+				request = request.WithContext(httpd.WithPrincipal(ctx, httpd.Principal{Kind: httpd.PrincipalHost, Actor: "member", Subject: "host-member"}))
 				recorder := httptest.NewRecorder()
 				server.Handler().ServeHTTP(recorder, request)
 				comments, err := store.CommentsByIssue(t.Context(), f.Issue.ID)
@@ -1404,7 +1404,7 @@ func TestProjectAccessStreamRevocation(t *testing.T) {
 					}
 					_, err := store.SetTeamMembership(t.Context(), f.Team.UID, "member", false, "admin")
 					require.NoError(t, err)
-					publisher := daemon.NewEventPublisher(f.Broadcaster, nil)
+					publisher := httpd.NewEventPublisher(f.Broadcaster, nil)
 					switch wakeup {
 					case "event":
 						_, event, err := store.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: f.Private.ID, Title: "post-revocation-canary", Author: "member"})
@@ -1468,7 +1468,7 @@ func TestProjectAccessGatewayPreservesSourceAuthority(t *testing.T) {
 			_, _ = w.Write([]byte(daemontest.ProjectAccessCanary))
 		}))
 		t.Cleanup(remote.Close)
-		server := daemon.NewServer(daemon.ServerConfig{DB: store, Auth: config.AuthConfig{Token: "bootstrap-test-token", RequireTokenIdentity: true}, WebDaemons: []config.CatalogDaemonConfig{{Name: "remote-example", URL: remote.URL, Token: "broader-test-token"}}})
+		server := daemon.NewServer(httpd.Config{DB: store, Auth: config.AuthConfig{Token: "bootstrap-test-token", RequireTokenIdentity: true}, WebDaemons: []config.CatalogDaemonConfig{{Name: "remote-example", URL: remote.URL, Token: "broader-test-token"}}})
 		t.Cleanup(func() { _ = server.Close() })
 		gateway := httptest.NewServer(server.Handler())
 		t.Cleanup(gateway.Close)
@@ -1564,7 +1564,7 @@ func TestProjectAccessArchivedProjectHintFollowsReadAccess(t *testing.T) {
 		status, _, body := f.Request(t, http.MethodGet, path, "member", nil, nil)
 		assert.Equal(t, http.StatusNotFound, status, string(body))
 		assert.Contains(t, string(body), `"code":"project_not_found"`)
-		assert.Contains(t, string(body), "kata projects restore "+f.Private.Name)
+		assert.Contains(t, string(body), fmt.Sprintf("kata projects restore id:%d", f.Private.ID))
 
 		status, _, body = f.Request(t, http.MethodGet, path, "nonmember", nil, nil)
 		assert.Equal(t, http.StatusNotFound, status, string(body))
@@ -1720,7 +1720,7 @@ func TestProjectAccessHostedDiagnosticsRequireIdentity(t *testing.T) {
 		hostFence := false
 		// Even a conflicting internal trusted-caller flag cannot override the
 		// configured host's requirement for an authenticated identity.
-		hosted := daemon.NewServer(daemon.ServerConfig{DB: store, HostAccess: projectAccessHostController{&hostFence}, TrustCallerAuthentication: true})
+		hosted := daemon.NewServer(httpd.Config{DB: store, HostAccess: projectAccessHostController{&hostFence}, TrustCallerAuthentication: true})
 		t.Cleanup(func() { require.NoError(t, hosted.Close()) })
 		for _, path := range []string{"/debug/pprof/", "/debug/pprof/cmdline"} {
 			request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, path, nil)
@@ -1731,7 +1731,7 @@ func TestProjectAccessHostedDiagnosticsRequireIdentity(t *testing.T) {
 			assert.NotEqual(t, http.StatusOK, recorder.Code, "hosted missing identity cannot borrow owner authority")
 		}
 		// A standalone listener on the owner-local host keeps its existing access.
-		local := daemon.NewServer(daemon.ServerConfig{DB: store})
+		local := daemon.NewServer(httpd.Config{DB: store})
 		t.Cleanup(func() { require.NoError(t, local.Close()) })
 		request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/debug/pprof/", nil)
 		request.RemoteAddr = "127.0.0.1:43210"
@@ -1749,7 +1749,7 @@ func TestProjectAccessHostedDiagnosticsRequireIdentity(t *testing.T) {
 func TestProjectAccessAnonymousPrivateNetworkWrites(t *testing.T) {
 	projectAccessBackends(t, func(t *testing.T, store db.Storage) {
 		f := daemontest.NewProjectAccessFixture(t, store)
-		server := daemon.NewServer(daemon.ServerConfig{DB: store, Auth: config.AuthConfig{AllowUnauthenticatedPrivateNetworkWrites: true}})
+		server := daemon.NewServer(httpd.Config{DB: store, Auth: config.AuthConfig{AllowUnauthenticatedPrivateNetworkWrites: true}})
 		t.Cleanup(func() { require.NoError(t, server.Close()) })
 		for _, project := range []db.Project{f.Public, f.Private} {
 			request := httptest.NewRequestWithContext(t.Context(), http.MethodPost, fmt.Sprintf("/api/v1/projects/%d/issues", project.ID), strings.NewReader(`{"title":"Network task","actor":"member","force_new":true}`))
@@ -1772,7 +1772,7 @@ func TestProjectAccessAnonymousPrivateNetworkLeaseActions(t *testing.T) {
 		f := daemontest.NewProjectAccessFixture(t, store)
 		_, err := store.EnableProjectFederation(t.Context(), f.Public.ID, "admin")
 		require.NoError(t, err)
-		server := daemon.NewServer(daemon.ServerConfig{DB: store, Auth: config.AuthConfig{AllowUnauthenticatedPrivateNetworkWrites: true}})
+		server := daemon.NewServer(httpd.Config{DB: store, Auth: config.AuthConfig{AllowUnauthenticatedPrivateNetworkWrites: true}})
 		t.Cleanup(func() { require.NoError(t, server.Close()) })
 		request := func(method, path string, body any) (int, []byte) {
 			t.Helper()
@@ -1878,7 +1878,7 @@ func TestProjectAccessBodyProjectSelectors(t *testing.T) {
 func TestProjectAccessProxyAndHostBoundaries(t *testing.T) {
 	projectAccessBackends(t, func(t *testing.T, store db.Storage) {
 		f := daemontest.NewProjectAccessFixture(t, store)
-		cfg := daemon.ServerConfig{DB: store}
+		cfg := httpd.Config{DB: store}
 		cfg.Auth.Proxy.TrustedActorHeader = "X-Authenticated-Actor"
 		cfg.Auth.Proxy.TrustedProxyListeners = []string{"127.0.0.1:7777"}
 		server := daemon.NewServer(cfg)
@@ -1896,10 +1896,10 @@ func TestProjectAccessProxyAndHostBoundaries(t *testing.T) {
 			}
 			assert.Equal(t, want, recorder.Code, recorder.Body.String())
 		}
-		host := daemon.NewServer(daemon.ServerConfig{DB: store, HostAccess: projectAccessDenyHost{}})
+		host := daemon.NewServer(httpd.Config{DB: store, HostAccess: projectAccessDenyHost{}})
 		t.Cleanup(func() { require.NoError(t, host.Close()) })
 		request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, fmt.Sprintf("/api/v1/projects/%d", f.Private.ID), nil)
-		request = request.WithContext(daemon.WithPrincipal(request.Context(), daemon.Principal{Kind: daemon.PrincipalHost, Actor: "member", Subject: "host-member"}))
+		request = request.WithContext(httpd.WithPrincipal(request.Context(), httpd.Principal{Kind: httpd.PrincipalHost, Actor: "member", Subject: "host-member"}))
 		recorder := httptest.NewRecorder()
 		host.Handler().ServeHTTP(recorder, request)
 		assert.Equal(t, http.StatusNotFound, recorder.Code, "project membership never replaces a host denial")

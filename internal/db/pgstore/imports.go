@@ -15,6 +15,7 @@ import (
 )
 
 type importIssueState struct {
+	prunedBlocks        map[int64]bool
 	item                db.ImportItem
 	issue               db.Issue
 	created             bool
@@ -145,7 +146,7 @@ func (s *Store) ImportBatch(
 				continue
 			}
 			filter, reconcile := db.ImportLinkReconcileFilter(
-				attemptParams, item, state.created, state.sourceNewer,
+				attemptParams, item, state.created, state.sourceNewer, state.sourceCurrent,
 			)
 			if !reconcile {
 				continue
@@ -296,7 +297,7 @@ func acknowledgeImportStatusObservationTx(
 // importTarget locks a mapped issue and loads its last reopen time when needed, zero if it was never reopened.
 func importTarget(ctx context.Context, tx *sql.Tx, issueID int64, needReopen bool) (db.Issue, time.Time, error) {
 	issue, err := scanIssue(ctx, tx.QueryRowContext(ctx,
-		issueSelect+` WHERE i.id=$1 AND i.deleted_at IS NULL FOR UPDATE OF i`, issueID))
+		issueSelect+` WHERE i.id=$1 FOR UPDATE OF i`, issueID))
 	if err != nil || !needReopen {
 		return issue, time.Time{}, err
 	}
@@ -366,8 +367,7 @@ func (s *Store) importIssue(
 	} else if hasStatusObservation && db.ImportKeepsNativeWorkflow(existing, item, newStatusObservation) {
 		item.Status, item.ClosedReason, item.ClosedAt = existing.Status, existing.ClosedReason, existing.ClosedAt
 	}
-	sourceCurrent := mapping.SourceUpdatedAt != nil &&
-		(db.SameImportTimestamp(*mapping.SourceUpdatedAt, item.UpdatedAt) || item.UpdatedAt.After(*mapping.SourceUpdatedAt))
+	sourceCurrent := db.ImportSourceCurrent(mapping.SourceUpdatedAt, item.UpdatedAt)
 	// Keep older observations from gaining current-version label authority on
 	// their next replay. The source timestamp is independent of local edits.
 	sourceBehind := mapping.SourceUpdatedAt != nil && mapping.SourceUpdatedAt.After(item.UpdatedAt)
