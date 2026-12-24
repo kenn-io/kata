@@ -72,7 +72,12 @@
     type WebDaemonInfo,
     type WebDaemonRoster,
   } from './lib/daemons/client'
-  import { loadDaemonRoute, saveDaemonRoute } from './lib/daemons/state'
+  import {
+    loadDaemonRoute,
+    loadDaemonSelection,
+    saveDaemonRoute,
+    saveDaemonSelection,
+  } from './lib/daemons/state'
   import {
     AuthenticationRequiredError,
     clearSessionCredentials,
@@ -137,7 +142,8 @@
     history.replaceState(null, '', `/kata${window.location.search}${window.location.hash}`)
   }
   const launch = consumeLaunchFragment(window.location, history.replaceState.bind(history))
-  const launchDaemonID = launch.daemonID
+  if (launch.daemonID) saveDaemonSelection(launch.daemonID)
+  const launchDaemonID = launch.daemonID ?? loadDaemonSelection()
   const directDaemonTarget = launch.directTarget === true || mountedApplication
   const selectedAuthentication = selectAuthenticationMode(launch)
   const initialRoute = parseRoute(new URL(window.location.href))
@@ -683,7 +689,7 @@
       }),
     )
     const request = activeDaemonID ? { ...intent, daemonID: activeDaemonID } : intent
-    return reuseOpenSnapshotIntent(request, usableAcceptedIntent())
+    return reuseOpenSnapshotIntent(request, snapshots.state.intent)
   }
 
   async function createProject(name: string, makeInbox = false): Promise<KataCreatedProject> {
@@ -743,15 +749,16 @@
   }
 
   async function importGitHubIssues(repository: string): Promise<void> {
-    const accepted = await runMutation({}, (context) =>
+    const result = await mutations.execute({}, (context) =>
       importGitHubProject(context.body({ repository }, requestActor)),
     )
-    if (!accepted)
+    if (result === false)
       throw new Error(
         actionFailure(
           (detail) => detail.includes('no GitHub credentials for '),
           'Install GitHub CLI and run gh auth login on the computer that runs Kata, then try again. If you just installed GitHub CLI and it still fails, restart Kata.',
           'Could not import GitHub issues.',
+          mutations.state,
         ),
       )
   }
@@ -1487,15 +1494,20 @@
     return accepted && authority?.stale === false && authority.canMutate
   }
 
+  function takeMutationState(): MutationState {
+    const state = mutationState
+    mutationState = { kind: 'idle' }
+    return state
+  }
+
   // The form or dialog that started the write shows its error, so the banner
   // stays quiet. A known validation detail becomes a next step for people.
   function actionFailure(
     recognises: (detail: string) => boolean,
     plain: string,
     fallback: string,
+    state = takeMutationState(),
   ): string {
-    const state = mutationState
-    mutationState = { kind: 'idle' }
     if (state.kind === 'domain-error' && state.code === 'validation' && recognises(state.detail))
       return plain
     return mutationMessage(state) ?? fallback
@@ -1763,6 +1775,7 @@
     referenceAbort?.abort()
     references = undefined
     activeDaemonID = id
+    saveDaemonSelection(id)
     explicitDaemonID = id
     linkUpgradeRequired = false
     route = restored
@@ -1797,6 +1810,7 @@
     daemonError = `Could not connect to ${id}`
     if (sourceDaemon && sourceRoute) {
       activeDaemonID = sourceDaemon
+      saveDaemonSelection(sourceExplicitDaemon ?? '')
       explicitDaemonID = sourceExplicitDaemon
       route = sourceRoute
       acceptedRoute = undefined

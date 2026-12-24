@@ -1,7 +1,7 @@
 # Notion task sync
 
 **Status: implemented v1.** The daemon-owned Notion adapter uses the shared
-issue-sync lifecycle, existing persisted storage, and native import timestamp
+issue-sync lifecycle, existing persisted storage, and native import
 rules. Commands and the shipped operating contract are documented in the
 [Notion sync guide](../operations/notion-sync.md). No database schema change was
 required. Completion write-back and the future assessment below remain deferred.
@@ -70,7 +70,7 @@ adapter interface, not a registration framework.
 
 `internal/notionsync` owns canonical config, Notion reads, property resolution,
 mapping, and safe error translation. Both the CLI-started daemon
-(`cmd/kata/daemon_cmd.go`) and embedded service (`service.go`) install scheduled
+(`internal/cli/daemoncmd/daemon_cmd.go`) and embedded service (`service.go`) install scheduled
 Notion runs. HTTP/manual and scheduled runners share their daemon's progress
 tracker and credential-aware HTTP client. Both entry points retain activity
 admission, event forking, shutdown cancellation, and shared scheduled/manual
@@ -275,9 +275,9 @@ request headers, or transport dumps in durable errors or logs.
 | `created_time`, `last_edited_time` | Source timestamps, normalized to UTC millisecond precision |
 
 Kata has `open` and `closed`, not a separate `in_progress` status. Notion's
-in-progress tasks remain open. A later upstream non-completed status reopens a
-locally closed issue only when its source timestamp is newer than the local
-issue. A source completion timestamp is not supplied: use `last_edited_time`
+in-progress tasks remain open. In one-way mode, an issue closed only in Kata
+stays closed until its Notion page is completed and then moved to a
+non-completed status. A source completion timestamp is not supplied: use `last_edited_time`
 for `closed_at`, explicitly an observation approximation rather than audit
 proof of the actual completion time. Require valid ordered source timestamps;
 do not invent the poll time as a source edit.
@@ -289,13 +289,16 @@ needed. Stable external owners do not automatically become local agent names.
 An explicit account-to-actor map and co-assignee fan-out are future work.
 
 Projection goes through `ImportBatch`, not ordinary close/edit commands, so it
-preserves the existing import/event behavior. A source version newer than
-`issue.updated_at` can replace title, body, status, owner, closed fields, and
-priority. As with the current GitHub mapper, Notion supplies nil priority; a
-newer import can therefore clear a local priority. Equal/older versions preserve
-local scalar edits, except the import path's existing title presentation/time
-repair rules. Repeated polls do not continually undo local closure until
-Notion produces a newer source version. Local comments, metadata, dates,
+preserves the existing import/event behavior. Each import compares title, body,
+one-way status, and owner with the last values imported from Notion. A field
+changed only in Kata keeps its local value. When both sides change a field,
+Notion wins, except that a reopen in Kata made after the Notion close time keeps
+the issue open. The status comparison ignores `closed_at`, which is only
+`last_edited_time`, so in one-way mode a later edit to a completed page leaves
+a reopened issue open. Local activity such as
+a comment does not block a Notion change. Notion supplies nil priority, so a
+local priority stays. Versions older than the last imported one change no
+content. Local comments, metadata, dates,
 labels, and relationships remain local. The adapter imports no arbitrary upstream
 labels or links, but manages the plain `notion` presentation label when title
 prefixing is disabled. GitHub uses the equivalent plain `github` label.
@@ -431,7 +434,7 @@ V1 is ready when these observable contracts hold:
 1. A custom-named Notion task source enables with explicit completion choices;
    ambiguous discovery and unknown inputs fail before durable enablement.
 2. Completion, reopen, title/body, and owner changes appear after a successful
-   sync according to source-newer rules; replay creates no duplicate issue or
+   sync according to the local-edit rules above; replay creates no duplicate issue or
    event, and local close causes no Notion request that mutates content.
 3. Renames retain stable mappings; semantic remapping and source retargeting
    are rejected. Since changes reset the cursor without deleting old imports.

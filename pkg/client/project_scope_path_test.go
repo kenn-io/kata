@@ -6,7 +6,9 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+
 	"go.kenn.io/kata/internal/daemon"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/sqlitestore"
 	kataclient "go.kenn.io/kata/pkg/client"
@@ -21,7 +23,7 @@ func TestProjectScopeClientsPreserveQualifiedIssueReferences(t *testing.T) {
 	require.NoError(t, err)
 	issue, _, err := store.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: project.ID, Title: "Qualified reference", Author: "worker"})
 	require.NoError(t, err)
-	server := daemon.NewServer(daemon.ServerConfig{DB: store})
+	server := daemon.NewServer(httpd.Config{DB: store})
 	t.Cleanup(func() { require.NoError(t, server.Close()) })
 	httpServer := httptest.NewServer(server.Handler())
 	t.Cleanup(httpServer.Close)

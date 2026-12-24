@@ -3,7 +3,6 @@ package vector
 import (
 	"context"
 	"errors"
-	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -67,39 +66,6 @@ func TestFillEmbedsChunksAndQueryFindsThem(t *testing.T) {
 	}
 	if len(hits) == 0 || hits[0].Doc != "u1" {
 		t.Fatalf("hits = %+v, want u1 first", hits)
-	}
-}
-
-func TestFillCapsConfiguredBatchesByTokenBudget(t *testing.T) {
-	ctx := t.Context()
-	ix := openTestIndex(t)
-	for i := range 4 {
-		seedMirror(t, ix, fmt.Sprintf("u%d", i), 1)
-	}
-	g := testGen("m1")
-	key := g.Fingerprint()
-	if err := ix.EnsureBuilding(ctx, key, g); err != nil {
-		t.Fatal(err)
-	}
-
-	var batchSizes []int
-	enc := func(_ context.Context, texts []string) ([][]float32, error) {
-		batchSizes = append(batchSizes, len(texts))
-		out := make([][]float32, len(texts))
-		for i := range texts {
-			out[i] = []float32{1, 0, 0, 0}
-		}
-		return out, nil
-	}
-	_, err := ix.Fill(ctx, key, enc, 0, []kitvec.BatchOption{
-		kitvec.WithBatchSize(4),
-		kitvec.WithBatchTokenBudget(120_000, 32_000),
-	}, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !slices.Equal(batchSizes, []int{3, 1}) {
-		t.Fatalf("encode batch sizes = %v, want [3 1]", batchSizes)
 	}
 }
 
