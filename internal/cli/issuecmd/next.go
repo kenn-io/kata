@@ -113,6 +113,10 @@ func runNextClaim(cmd *cobra.Command, options readyOptions, ttl time.Duration, k
 	if err != nil {
 		return err
 	}
+	project.API.Client, err = cli.HTTPClientWithTimeout(a.Ctx, a.BaseURL, cli.EnvHTTPTimeout(claimHTTPTimeout))
+	if err != nil {
+		return err
+	}
 	apiClient, err := project.GeneratedClient()
 	if err != nil {
 		return err

@@ -2205,7 +2205,7 @@ If the hub can't confirm the claim, the command exits with code 7:
   with the same options and key. If you didn't use a key, check which issues you
   own first, because running it again can claim a second issue.
 
-The command has 5 seconds by default. Raise `KATA_HTTP_TIMEOUT` if the hub needs
+The command waits up to 15 seconds by default. Raise `KATA_HTTP_TIMEOUT` if the hub needs
 more time.
 
 After the spoke leaves the hub, the same key still returns the same issue from
