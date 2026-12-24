@@ -70,7 +70,7 @@ func forwardNextClaim(ctx context.Context, cfg httpd.Config, project db.Project,
 	}
 	remote, cred, err := claimapi.ClaimForwardClientWithTimeout(ctx, cfg, b, 0)
 	if err != nil {
-		return nil, nextOffline()
+		return nil, err
 	}
 	client, err := remote.ForwardClient()
 	if err != nil {

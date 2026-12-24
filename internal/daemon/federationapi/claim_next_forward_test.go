@@ -198,6 +198,14 @@ func TestClaimNextReadyRelayPushBoundary(t *testing.T) {
 	require.Len(t, events, 1)
 }
 
+func TestClaimNextReadyMissingCredential(t *testing.T) {
+	target, _, sp, _ := directNextClaim(t, "")
+	require.NoError(t, config.DeleteFederationCredential(sp.UID))
+	resp, raw := daemontest.EnvDoRaw(t, target, http.MethodPost, daemontest.ProjectPath(sp.ID)+"/ready/actions/claim", map[string]any{"actor": "local", "ttl_seconds": 300}, nil)
+	daemontest.AssertAPIError(t, resp.StatusCode, raw, 503, "federation_offline")
+	require.Contains(t, string(raw), "federation claim credentials are unavailable")
+}
+
 func TestClaimNextReadyDenied(t *testing.T) {
 	target, _, sp, _ := directNextClaim(t, "denied")
 	resp, raw := daemontest.EnvDoRaw(t, target, http.MethodPost, daemontest.ProjectPath(sp.ID)+"/ready/actions/claim", map[string]any{"actor": "local", "ttl_seconds": 300}, nil)
