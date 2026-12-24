@@ -209,6 +209,10 @@ type inputField struct {
 // of any longer text without an error, and its limit is not exported.
 const areaMaxLines = 10_000
 
+// longPreviewLines is how much of a longer text the area shows. It fills the
+// tallest form.
+const longPreviewLines = 100
+
 // Both messages fit on one row of the narrowest centered form.
 const (
 	longTextMessage  = "Over 10,000 lines: ctrl+e to edit"
@@ -313,9 +317,15 @@ func (f *inputField) setValue(s string) {
 			}
 		}
 		text := f.encode(s)
-		f.area.SetValue(text)
 		if lineBreaks(text) >= areaMaxLines {
+			// The area redraws every line it holds, and only the first
+			// screen of a text that can't be edited here ever shows.
 			f.long = s
+			lines := strings.SplitN(strings.ReplaceAll(text, "\r", "\n"), "\n", longPreviewLines+1)
+			text = strings.Join(lines[:longPreviewLines], "\n")
+		}
+		f.area.SetValue(text)
+		if f.long != "" {
 			f.area.MoveToBegin()
 		}
 	case fieldRadio:
@@ -861,6 +871,9 @@ func (s inputState) delegateToField(msg tea.Msg) (inputState, inputAction) {
 		if !fits {
 			s.err = longPasteMessage
 			return s, actionNone
+		}
+		if s.err == longPasteMessage {
+			s.err = "" // this paste fits
 		}
 		var cmd tea.Cmd
 		f.area, cmd = f.area.Update(input)

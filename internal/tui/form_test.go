@@ -900,6 +900,10 @@ func TestForm_LongTextIsNeverSavedShortened(t *testing.T) {
 		m, _ = updateModel(m, tea.PasteMsg{Content: "x"})
 		require.Contains(t, renderFormStatus(m.input), longTextMessage)
 		require.Equal(t, []string{"body " + long}, save(t, m))
+
+		// A bare CR starts a new line in the textarea too.
+		carriageReturns := strings.ReplaceAll(long, "\n", "\r")
+		require.Equal(t, []string{"body " + carriageReturns}, save(t, open(carriageReturns)))
 	})
 	t.Run("returned from the external editor", func(t *testing.T) {
 		m := open("short")
@@ -918,6 +922,7 @@ func TestForm_LongTextIsNeverSavedShortened(t *testing.T) {
 		require.Equal(t, []string{"body draft"}, save(t, m))
 
 		m, _ = updateModel(m, tea.PasteMsg{Content: "\n" + strings.TrimPrefix(full, "a\n")})
+		require.Empty(t, renderFormStatus(m.input))
 		require.Equal(t, []string{"body draft\n" + strings.TrimPrefix(full, "a\n")}, save(t, m))
 	})
 }
