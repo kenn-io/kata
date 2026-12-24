@@ -323,8 +323,9 @@ database, stop the daemon, set `[storage].dsn` in `<KATA_HOME>/config.toml` to
 the restored file's absolute path, and remove any `KATA_DSN` or `KATA_DB`
 setting (they override it). The storage ID changes with the path, so copy any
 `federation-root.key` and `mcp-events.key` from the old `runtime/<storage-id>/`
-to the new one (create it if needed), whose ID `kata daemon diagnose --json` now
-reports as `storage_id`. Then start the daemon.
+to the new one (create it if needed). To get the new ID, run
+`kata daemon diagnose --json` and check `home` first, as in step 1 of the key
+instructions above. Then start the daemon.
 
 Without `--merge`, `kata import` replaces the target contents with the input
 snapshot instead of adding records to an existing database.
