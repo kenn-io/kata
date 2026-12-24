@@ -1,7 +1,7 @@
 ---
 title: Migrating from Beads
 description: Compare Kata with Beads and migrate Beads projects while preserving supported issue data.
-last_edited: 2026-12-22
+last_edited: 2026-12-23
 ---
 
 # Migrating from Beads
@@ -174,19 +174,24 @@ After upgrading to schema 67, re-importing an unchanged Beads issue protects you
 other local edits from its next Beads update. If the first import already has a
 newer version, it can replace them.
 
-Links you add or remove in Kata stay that way when the Beads issues haven't
-changed.
+Links you add in Kata stay. Links you remove there stay removed until one of
+the two issues changes in Beads.
 
-If the waiting issue is new or updated in Beads, Kata adds its blocking
-dependencies even when the blocker hasn't changed. If both issues are open
-in Beads and Kata and the link is missing after import, Kata prints a warning
-with the command to add it, unless you use `--quiet`.
+When a waiting issue is new or updated in Beads, the next import adds the
+blocking dependencies it has there. This also brings back any of them you
+removed in Kata.
 
-Beads doesn't update an issue's timestamp when you add, move, or remove a
-dependency, so a re-import can miss it and keep the old link. To apply the
-change, edit an issue's description in Beads before you import again: the old
-blocking issue to remove a blocker, or the dependent issue to add one or
-change other dependency types.
+Adding, moving, or removing only a dependency doesn't mark the issue as updated
+in Beads, so the import can miss it:
+
+- **Added a blocker:** if both issues are open, Kata warns you and prints the
+  command to add the link. Run it, or edit the waiting issue's description in
+  Beads and import again. With `--quiet`, Kata doesn't warn.
+- **Removed a blocker:** Kata keeps the old link without a warning. Edit the old
+  blocking issue's description in Beads and import again.
+- **Moved to another blocker:** do both.
+- **Changed another dependency type:** edit the description of the issue that
+  has the dependency in Beads and import again.
 
 Earlier versions of Kata imported every dependency as a `blocks` link, so an
 epic could block its own children. To correct a project imported that way,

@@ -254,7 +254,7 @@ func warnMissingBeadsLink(cmd *cobra.Command, from, to generated.ImportItemResul
 	}
 	waiting := fmt.Sprintf("%s (%s)", textsafe.Line(to.ExternalID), to.IssueShortID)
 	blocker := fmt.Sprintf("%s (%s)", textsafe.Line(from.ExternalID), from.IssueShortID)
-	_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "warning: Beads issue %s depends on %s, but that dependency is missing in Kata. The import did not add it because you may have removed it on purpose. To add it, run: %s\n", waiting, blocker, command)
+	_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "warning: Beads issue %s depends on %s, but that dependency is missing in Kata. Unless you removed it on purpose, run this command to add it: %s\n", waiting, blocker, command)
 }
 
 func collectBeadsImportRequest(ctx context.Context, workspace, actor string) (beadsImportRequest, error) {
