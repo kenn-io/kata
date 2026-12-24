@@ -10,6 +10,7 @@
     KataCreatedProject,
     KataTaskSummary,
   } from './lib/kata/types'
+  import { searchTaskReferences } from './lib/kata/referenceSearch'
   import { webActor } from './lib/kata/attention'
   import { defaultDoneLimit, maxDoneLimit, type BoardMovePlan } from './lib/kata/board'
   import { logbookPageSize } from './lib/kata/doneLimits'
@@ -923,11 +924,14 @@
     }
   }
 
-  async function searchReferences(query: string): Promise<UIIssueReference[]> {
+  async function searchReferences(query: string, projectUID?: string): Promise<UIIssueReference[]> {
     const generation = referenceGeneration
     const daemonID = activeDaemonID
+    const stale = () =>
+      destroyed || generation !== referenceGeneration || daemonID !== activeDaemonID
+    if (projectUID) return searchTaskReferences(query, stale, projectUID)
     const result = await readUIReferences({ q: query, limit: 20 })
-    if (destroyed || generation !== referenceGeneration || daemonID !== activeDaemonID) return []
+    if (stale()) return []
     return result.status === 200 ? (result.data.issues ?? []) : []
   }
 
