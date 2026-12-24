@@ -9,8 +9,16 @@ All notable changes to kata, grouped by release. Versioned releases start with
 
 ## Unreleased
 
-- See which daemon still runs on an older profile schema and how to upgrade it with `kata daemon diagnose`. When the current home has no daemon, `kata daemon restart` now refuses to start one there if the selected profile lives elsewhere.
-- When a socket-activated home is stopped, `kata daemon status`, `locate`, `diagnose`, and `kata health` now show how to start its systemd socket.
+- Finish upgrading a local profile whose database still has an older Kata's
+  schema. `kata daemon diagnose` now shows the version and process ID of the
+  profile's daemon if one is still running, and the commands that upgrade the
+  database. `kata daemon restart` no longer starts a daemon in the current home
+  when none is running there and the selected profile uses a different home. It
+  now reports an error that names the profile's home.
+- See how to start Kata when systemd manages its daemon through a socket and it
+  is stopped. `kata daemon status`, `locate`, `diagnose`, and `kata health` now
+  say to start the systemd socket. They used to suggest `kata daemon start`,
+  which Kata refuses in that setup.
 - Keep creating, commenting on, and completing tasks in the browser while
   Kata reloads the current list during a sync.
 - Trust "No open blockers remain." in your inbox. When a blocker is added or

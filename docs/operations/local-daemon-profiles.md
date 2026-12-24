@@ -135,23 +135,28 @@ them.
 | `wrong_database` | Check the home and pinned instance UID. |
 | `missing_project` / `wrong_project` | Check the workspace binding and project UID in this database. |
 | `project_unverifiable` | Restore readable local storage or select its pinned profile to check the project UID assertion. |
-| `version_mismatch` | For an older schema, set `KATA_HOME` to the profile home, unset `KATA_DSN`, `KATA_DB`, and `KATA_POSTGRES_*`, then run `kata daemon stop` and `kata daemon start` with the new binary. For a newer schema, use a compatible binary. |
+| `version_mismatch` | If the database has an older schema than your Kata binary, upgrade it with the steps below this table. If its schema is newer, use a compatible binary. |
 | `unknown_loopback_endpoint` | Restore the configured server or tunnel; retain the URL. |
 | `unavailable_remote` | Restore the configured remote connection. |
 
 Before replacing any process, recovery inspects the existing storage in
 read-only mode. It never bootstraps, migrates, or cuts over profile storage, and
-it requires the current binary's exact schema version. For an older schema,
-set `KATA_HOME` to the profile home and unset `KATA_DSN`, `KATA_DB`, and
-`KATA_POSTGRES_*` so they don't override its storage. Run `kata daemon stop`
-and `kata daemon start` with the new binary. In PostgreSQL validate mode,
-run `kata storage postgres migrate` between them. If a service manager runs
-the daemon, use it to stop and start the daemon instead.
+it requires the current binary's exact schema version.
 
-If a running
-process has a compatible schema and a different binary version, recovery can
-replace it after identity checks pass. Missing storage, a wrong database
-identity, or a failed explicit project UID assertion stops recovery before
+To upgrade a profile whose database has an older schema:
+
+1. Set `KATA_HOME` to the profile's home. Unset `KATA_DSN`, `KATA_DB`, and
+   `KATA_POSTGRES_*`, which would point Kata at a different database.
+2. Run `kata daemon stop` with the new binary.
+3. In PostgreSQL validate mode, run `kata storage postgres migrate`.
+4. Run `kata daemon start` with the new binary.
+
+If a service manager runs the daemon, use it to stop and start the daemon
+instead.
+
+If a running process has a compatible schema and a different binary version,
+recovery can replace it after identity checks pass. Missing storage, a wrong
+database identity, or a failed explicit project UID assertion stops recovery before
 startup, and no recovery path creates a replacement project.
 
 An explicit `server.url`, including a loopback tunnel, stays a URL target. Kata

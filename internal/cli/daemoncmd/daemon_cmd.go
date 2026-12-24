@@ -980,7 +980,7 @@ func checkRestartHome(ctx context.Context) error {
 		return nil
 	}
 	return &cli.Error{
-		Message: "no daemon is running in this KATA_HOME; selected profile's home is " + profile + "; set KATA_HOME to it and unset KATA_DSN, KATA_DB, and KATA_POSTGRES_* to restart that daemon",
+		Message: "no daemon is running in the current home, and the selected profile uses a different one: " + profile + "; to restart the profile's daemon, set KATA_HOME to that path, unset KATA_DSN, KATA_DB, and KATA_POSTGRES_*, then rerun kata daemon restart",
 		Kind:    cli.KindValidation, ExitCode: cli.ExitValidation,
 	}
 }

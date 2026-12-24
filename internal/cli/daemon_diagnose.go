@@ -557,7 +557,7 @@ func stoppedHomeAdvice(ctx context.Context, fallback string) string {
 	home, err := config.KataHome()
 	if err == nil {
 		if mode, _ := config.ReadSocketActivationForHome(ctx, home); mode == "systemd" {
-			return "start this home's systemd socket unit, for example systemctl --user start kata-managed.socket, then select its socket with KATA_SERVER=unix:///path/to/api.sock"
+			return "systemd starts this home's daemon; start its socket unit, for example systemctl --user start kata-managed.socket, then set KATA_SERVER=unix:///path/to/api.sock with that socket's path"
 		}
 	}
 	return fallback
@@ -594,11 +594,11 @@ func WithDiagnosisAction(ctx context.Context, result DaemonDiagnosis) DaemonDiag
 		result.NextAction = "project UID assertion requires readable local storage; restore it or select its pinned local profile"
 	case "version_mismatch":
 		if result.Kind == "local_profile" && result.SchemaVersion > 0 && result.SchemaVersion < db.CurrentSchemaVersion() {
-			result.NextAction = "set KATA_HOME to " + result.Home + " and unset KATA_DSN, KATA_DB, and KATA_POSTGRES_* (they override that home's storage), then run kata daemon stop"
+			result.NextAction = "this profile's database has an older schema; to upgrade it, set KATA_HOME to " + result.Home + " and unset KATA_DSN, KATA_DB, and KATA_POSTGRES_* (they override that home's database settings), then run kata daemon stop"
 			if result.PostgresValidate {
 				result.NextAction += ", kata storage postgres migrate,"
 			}
-			result.NextAction += " and kata daemon start with this binary; if a service manager runs this daemon, restart it there instead"
+			result.NextAction += " and kata daemon start with this binary; if a service manager runs this daemon, use it to stop and start the daemon instead"
 			break
 		}
 		result.NextAction = "use a binary compatible with the storage schema"
