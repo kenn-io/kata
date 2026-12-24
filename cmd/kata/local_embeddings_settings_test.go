@@ -23,9 +23,13 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	kitdaemon "go.kenn.io/kit/daemon"
+	"go.kenn.io/kit/embedclient"
+	"go.kenn.io/kit/embedlocal"
+
 	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/config"
-	"go.kenn.io/kata/internal/daemon"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/daemonruntime"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/embedding"
@@ -33,9 +37,6 @@ import (
 	"go.kenn.io/kata/internal/testenv"
 	kataapi "go.kenn.io/kata/pkg/client"
 	"go.kenn.io/kata/pkg/client/generated"
-	kitdaemon "go.kenn.io/kit/daemon"
-	"go.kenn.io/kit/embedclient"
-	"go.kenn.io/kit/embedlocal"
 )
 
 func TestLocalEmbeddingsSetupStatus(t *testing.T) {
@@ -112,7 +113,7 @@ func TestLocalEmbeddingsRestart(t *testing.T) {
 		canRestart        bool
 	}{
 		{name: "repeated request", callback: true, attempts: 2, calls: 1},
-		{name: "missing callback", attempts: 1, wantErr: daemon.ErrLocalEmbeddingsBusy},
+		{name: "missing callback", attempts: 1, wantErr: httpd.ErrLocalEmbeddingsBusy},
 		{name: "start failure", callback: true, startErr: startErr, attempts: 1, calls: 1, wantErr: startErr, canRestart: true},
 		{name: "helper exit", callback: true, attempts: 1, calls: 1, exitErr: exitErr, canRestart: true},
 	} {
@@ -329,7 +330,7 @@ func TestLocalEmbeddingsTurnOnPreservesProviderSavedAfterStartup(t *testing.T) {
 	var run func(context.Context)
 	setup := &localEmbeddingsSetup{start: func(work func(context.Context)) bool { run = work; return true }}
 	require.NoError(t, setup.TurnOn(t.Context()))
-	require.ErrorIs(t, setup.TurnOn(t.Context()), daemon.ErrLocalEmbeddingsBusy)
+	require.ErrorIs(t, setup.TurnOn(t.Context()), httpd.ErrLocalEmbeddingsBusy)
 	run(t.Context())
 	require.Equal(t, "restart", setup.job.State)
 	got, err := os.ReadFile(path) // #nosec G304 -- configuration in the isolated test home
@@ -638,7 +639,7 @@ func TestLocalEmbeddingsTurnOff(t *testing.T) {
 			require.False(t, status.CanTurnOff)
 			require.Equal(t, "restart", status.Job.State)
 			require.True(t, status.Job.TurningOff)
-			require.ErrorIs(t, setup.TurnOff(t.Context()), daemon.ErrLocalEmbeddingsBusy)
+			require.ErrorIs(t, setup.TurnOff(t.Context()), httpd.ErrLocalEmbeddingsBusy)
 			cfg, err := config.ReadSearchConfig()
 			require.NoError(t, err)
 			require.True(t, cfg.Embeddings.Off)
@@ -652,7 +653,7 @@ func TestLocalEmbeddingsTurnOff(t *testing.T) {
 				require.Equal(t, "example", saved.Embeddings.Model)
 			}
 			setup = &localEmbeddingsSetup{embeddings: cfg.Embeddings, bindings: bindings}
-			require.ErrorIs(t, setup.TurnOff(t.Context()), daemon.ErrLocalEmbeddingsOff)
+			require.ErrorIs(t, setup.TurnOff(t.Context()), httpd.ErrLocalEmbeddingsOff)
 		})
 	}
 }

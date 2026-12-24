@@ -8,6 +8,7 @@ import (
 	"github.com/danielgtaylor/huma/v2"
 
 	"go.kenn.io/kata/internal/api"
+	"go.kenn.io/kata/internal/daemon/claimapi"
 	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 )
@@ -145,7 +146,7 @@ func requireFederatedImportClaims(
 		if state.needsClaim {
 			// A hub reports no lease status for a deleted issue, so rely on the cached claim.
 			refresh := state.issue.DeletedAt == nil
-			if err := requireFederatedIssueClaimWithRefresh(ctx, cfg, state.issue, actor, refresh); err != nil {
+			if err := claimapi.RequireFederatedIssueClaimWithRefresh(ctx, cfg, state.issue, actor, refresh); err != nil {
 				return err
 			}
 		}

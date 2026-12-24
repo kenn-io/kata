@@ -90,7 +90,7 @@ func TestListRowsCarryResolvedPlanningDates(t *testing.T) {
 		{"cross-project list", "/api/v1/issues"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			status, raw := cronHTTP(t, f.env, http.MethodGet, tc.path, nil)
+			status, raw := daemontest.CronHTTP(t, f.env, http.MethodGet, tc.path, nil)
 			require.Equalf(t, http.StatusOK, status, "%s", raw)
 			var body struct {
 				Issues []rowDates `json:"issues"`
@@ -124,7 +124,7 @@ func TestShowIssueCarriesResolvedPlanningDates(t *testing.T) {
 		"date only": f.dateOnly, "issue zone": f.issueZone, "recurrence zone": f.recurrence, "no dates": f.nodate,
 	} {
 		t.Run(title, func(t *testing.T) {
-			status, raw := cronHTTP(t, f.env, http.MethodGet,
+			status, raw := daemontest.CronHTTP(t, f.env, http.MethodGet,
 				fmt.Sprintf("/api/v1/projects/%d/issues/%s", f.project.ID, issue.ShortID), nil)
 			require.Equalf(t, http.StatusOK, status, "%s", raw)
 			var body struct {
@@ -155,7 +155,7 @@ func TestRowsOmitUnreadablePlanningDateAndKeepTheRest(t *testing.T) {
 		`{"scheduled_on":"next tuesday","deadline_on":"2026-11-02"}`, f.nodate.ID)
 	require.NoError(t, err)
 
-	status, raw := cronHTTP(t, f.env, http.MethodGet,
+	status, raw := daemontest.CronHTTP(t, f.env, http.MethodGet,
 		fmt.Sprintf("/api/v1/projects/%d/issues", f.project.ID), nil)
 	require.Equalf(t, http.StatusOK, status, "%s", raw)
 	var list struct {
@@ -171,7 +171,7 @@ func TestRowsOmitUnreadablePlanningDateAndKeepTheRest(t *testing.T) {
 	require.Equal(t, "2026-11-02", got["no dates"]["deadline_on_date"])
 	require.Equal(t, "2026-10-29", got["date only"]["scheduled_on_date"])
 
-	status, raw = cronHTTP(t, f.env, http.MethodGet,
+	status, raw = daemontest.CronHTTP(t, f.env, http.MethodGet,
 		fmt.Sprintf("/api/v1/projects/%d/issues/%s", f.project.ID, f.nodate.ShortID), nil)
 	require.Equalf(t, http.StatusOK, status, "%s", raw)
 	var shown struct {

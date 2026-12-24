@@ -27,7 +27,6 @@ import (
 
 	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/config"
-	"go.kenn.io/kata/internal/daemon"
 	"go.kenn.io/kata/internal/daemon/daemontest"
 	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
@@ -98,7 +97,7 @@ func newSpokeBudgetFixture(
 	if customize != nil {
 		customize(&cfg, store)
 	}
-	spoke := daemon.NewServer(cfg)
+	spoke := testenv.NewServer(cfg)
 	t.Cleanup(func() { _ = spoke.Close() })
 
 	project, err := store.CreateProjectWithUID(ctx, "spoke-project", hubProject.UID)
@@ -682,7 +681,7 @@ func TestClaim_TimedAssignmentSingleBudgetExhaustedInPushNeverStartsHubClaim(t *
 		}
 	}, func(cfg *httpd.Config, store db.Storage) {
 		cfg.FederationPushPending = func(ctx context.Context, b db.FederationBinding, _ config.FederationCredential) error {
-			// Acknowledge the target event first so pendingPushMayMaterializeIssue
+			// Acknowledge the target event first so PendingPushMayMaterializeIssue
 			// would return false, then exhaust the shared budget and return nil at
 			// the deadline boundary. Only the shared claimCtx check can stop
 			// hub_claim from starting.
@@ -745,7 +744,7 @@ func TestClaim_TimedAssignmentConcurrentHubRetriesWaitForRegistration(t *testing
 	wrapped := &pauseAfterClaimCommitStore{
 		Storage: baseStore,
 	}
-	hub := daemon.NewServer(httpd.Config{DB: wrapped})
+	hub := testenv.NewServer(httpd.Config{DB: wrapped})
 	t.Cleanup(func() { _ = hub.Close() })
 
 	project, err := baseStore.CreateProject(ctx, "hub-project")
@@ -1141,7 +1140,7 @@ func TestClaim_TimedAssignmentRelayNamespacesAttemptsPerDownstreamSpoke(t *testi
 
 	// Configure f.spoke as a downstream-serving relay and enroll two downstream
 	// spokes that share actor "tester".
-	configureClaimRelayBinding(t, f.spokeDB, f.project, f.hub.DB.InstanceUID(), "tester", "tester")
+	daemontest.ConfigureClaimRelayBinding(t, f.spokeDB, f.project, f.hub.DB.InstanceUID(), "tester", "tester")
 	//nolint:gosec // G101: synthetic fixture credential for isolated relay test.
 	parent, _, err := f.spokeDB.CreateAPIToken(ctx, db.CreateAPITokenParams{
 		PlaintextToken: "relay-claim-parent-test-token",

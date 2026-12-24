@@ -23,14 +23,14 @@ import (
 // TestInstance_ReturnsLocalUID covers spec §8.8: GET /api/v1/instance returns
 // the value db.Open seeded into meta.instance_uid.
 func TestInstance_ReturnsLocalUID(t *testing.T) {
-	ts, d := startDefaultTestServer(t)
+	ts, d := daemontest.StartDefaultTestServer(t)
 
 	var body struct {
 		InstanceUID          string `json:"instance_uid"`
 		WebUIContractVersion string `json:"web_ui_contract_version"`
 	}
-	getAndUnmarshal(t, ts, "/api/v1/instance", http.StatusOK, &body)
-	assert.Equal(t, d.db.InstanceUID(), body.InstanceUID)
+	daemontest.GetAndUnmarshal(t, ts, "/api/v1/instance", http.StatusOK, &body)
+	assert.Equal(t, d.Db.InstanceUID(), body.InstanceUID)
 	assert.True(t, uid.Valid(body.InstanceUID), "instance_uid %q invalid", body.InstanceUID)
 	assert.Equal(t, api.UISnapshotContractVersion, body.WebUIContractVersion)
 }
@@ -57,7 +57,7 @@ func TestInstance_503WhenUIDUnset(t *testing.T) {
 
 	ts := daemontest.StartTestServer(t, httpd.Config{DB: ro, StartedAt: time.Now().UTC()})
 
-	resp, bs := getStatusBody(t, ts, "/api/v1/instance")
+	resp, bs := daemontest.GetStatusBody(t, ts, "/api/v1/instance")
 	daemontest.AssertAPIError(t, resp.StatusCode, bs, http.StatusServiceUnavailable, "instance_uid_unset")
 }
 

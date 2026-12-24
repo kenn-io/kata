@@ -12,6 +12,7 @@ import (
 	"go.kenn.io/kata/internal/daemon/daemontest"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/testenv"
+	"go.kenn.io/kata/internal/testfix"
 	"go.kenn.io/kata/internal/uid"
 )
 
@@ -24,9 +25,9 @@ func TestIssueScopedExactUIDLookupCannotProbeHiddenExistence(t *testing.T) {
 	env := testenv.New(t, testenv.WithAuthToken("bootstrap-token"), testenv.WithRequireTokenIdentity())
 	project, err := env.DB.CreateProject(t.Context(), "example-project")
 	require.NoError(t, err)
-	root := createScopedHTTPTestIssue(t, env, project.ID, "Root", nil)
-	child := createScopedHTTPTestIssue(t, env, project.ID, "Child", &root)
-	hidden := createScopedHTTPTestIssue(t, env, project.ID, "Hidden sibling", nil)
+	root := testfix.CreateIssue(t, env.DB, project.ID, "Root", nil)
+	child := testfix.CreateIssue(t, env.DB, project.ID, "Child", &root)
+	hidden := testfix.CreateIssue(t, env.DB, project.ID, "Hidden sibling", nil)
 
 	missingUID, err := uid.New()
 	require.NoError(t, err)
@@ -79,10 +80,10 @@ func TestIssueScopedExactUIDLookupHidesProjectIdentity(t *testing.T) {
 	env := testenv.New(t, testenv.WithAuthToken("bootstrap-token"), testenv.WithRequireTokenIdentity())
 	otherProject, err := env.DB.CreateProject(t.Context(), "other-project")
 	require.NoError(t, err)
-	foreign := createScopedHTTPTestIssue(t, env, otherProject.ID, "Foreign issue", nil)
+	foreign := testfix.CreateIssue(t, env.DB, otherProject.ID, "Foreign issue", nil)
 	project, err := env.DB.CreateProject(t.Context(), "example-project")
 	require.NoError(t, err)
-	root := createScopedHTTPTestIssue(t, env, project.ID, "Root", nil)
+	root := testfix.CreateIssue(t, env.DB, project.ID, "Root", nil)
 
 	expiresAt := time.Now().UTC().Add(time.Hour)
 	_, _, err = env.DB.CreateAPIToken(t.Context(), db.CreateAPITokenParams{

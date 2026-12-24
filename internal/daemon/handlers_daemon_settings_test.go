@@ -1,7 +1,6 @@
 package daemon
 
 import (
-	"context"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -13,38 +12,23 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/kata/internal/api"
+	"go.kenn.io/kata/internal/daemon/daemontest"
 	"go.kenn.io/kata/internal/daemon/httpd"
 )
-
-type daemonSettingsFixture struct {
-	saves   int
-	saveErr error
-}
-
-func (f *daemonSettingsFixture) Status(context.Context) (api.DaemonSettings, error) {
-	return api.DaemonSettings{Timezone: "UTC"}, nil
-}
-func (f *daemonSettingsFixture) Save(_ context.Context, in api.DaemonSettingsInput) (api.DaemonSettings, error) {
-	f.saves++
-	if f.saveErr != nil {
-		return api.DaemonSettings{}, f.saveErr
-	}
-	return api.DaemonSettings{Timezone: *in.Timezone}, nil
-}
 
 func TestDaemonSettingsAdministration(t *testing.T) {
 	for _, tc := range []struct {
 		name    string
-		fixture *daemonSettingsFixture
+		fixture *daemontest.DaemonSettingsFixture
 		kind    httpd.PrincipalKind
 		want    int
 		body    string
 	}{
 		{"unavailable", nil, httpd.PrincipalWebLocal, 404, ""},
-		{"owner", &daemonSettingsFixture{}, httpd.PrincipalWebLocal, 200, ""},
-		{"member", &daemonSettingsFixture{}, httpd.PrincipalDBToken, 403, ""},
-		{"folder", &daemonSettingsFixture{saveErr: api.NewError(422, "validation", "backup folder must be absolute", "", map[string]any{"field": "backup.dir"})}, httpd.PrincipalWebLocal, 422, `"field":"backup.dir"`},
-		{"apply failure", &daemonSettingsFixture{saveErr: errors.New("apply failed")}, httpd.PrincipalWebLocal, 500, `"code":"internal"`},
+		{"owner", &daemontest.DaemonSettingsFixture{}, httpd.PrincipalWebLocal, 200, ""},
+		{"member", &daemontest.DaemonSettingsFixture{}, httpd.PrincipalDBToken, 403, ""},
+		{"folder", &daemontest.DaemonSettingsFixture{SaveErr: api.NewError(422, "validation", "backup folder must be absolute", "", map[string]any{"field": "backup.dir"})}, httpd.PrincipalWebLocal, 422, `"field":"backup.dir"`},
+		{"apply failure", &daemontest.DaemonSettingsFixture{SaveErr: errors.New("apply failed")}, httpd.PrincipalWebLocal, 500, `"code":"internal"`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			mux := http.NewServeMux()
@@ -83,9 +67,9 @@ func TestDaemonSettingsAdministration(t *testing.T) {
 			require.Equal(t, getStatus, status.Code, status.Body.String())
 			if tc.fixture != nil {
 				if tc.want == http.StatusOK || tc.body != "" {
-					require.Equal(t, 1, tc.fixture.saves)
+					require.Equal(t, 1, tc.fixture.Saves)
 				} else {
-					require.Zero(t, tc.fixture.saves)
+					require.Zero(t, tc.fixture.Saves)
 				}
 			}
 		})

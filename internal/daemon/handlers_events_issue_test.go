@@ -18,11 +18,11 @@ import (
 	"go.kenn.io/kata/internal/agentsview"
 	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/config"
-	"go.kenn.io/kata/internal/daemon"
 	"go.kenn.io/kata/internal/daemon/daemontest"
 	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/testenv"
+	"go.kenn.io/kata/internal/testfix"
 )
 
 type countingEventStore struct {
@@ -44,8 +44,8 @@ func TestUISnapshotCachesEffectiveCloseEvent(t *testing.T) {
 	}))
 	project, err := env.DB.CreateProject(t.Context(), "example-project")
 	require.NoError(t, err)
-	issue := createScopedHTTPTestIssue(t, env, project.ID, "Closed task", nil)
-	newScopedTokens(t, env, project, issue)
+	issue := testfix.CreateIssue(t, env.DB, project.ID, "Closed task", nil)
+	daemontest.NewScopedTokens(t, env, project, issue)
 	_, closed, changed, err := env.DB.CloseIssueWithEvents(t.Context(), issue.ID, "done", "tester", "Finished", nil)
 	require.NoError(t, err)
 	require.True(t, changed)
@@ -89,8 +89,8 @@ func TestUISnapshotProjectsEffectiveCloseEventAndRequiresHistory(t *testing.T) {
 	env := testenv.New(t, testenv.WithAuthToken("bootstrap-token"), testenv.WithRequireTokenIdentity())
 	project, err := env.DB.CreateProject(t.Context(), "example-project")
 	require.NoError(t, err)
-	issue := createScopedHTTPTestIssue(t, env, project.ID, "Closed task", nil)
-	newScopedTokens(t, env, project, issue)
+	issue := testfix.CreateIssue(t, env.DB, project.ID, "Closed task", nil)
+	daemontest.NewScopedTokens(t, env, project, issue)
 	_, closed, changed, err := env.DB.CloseIssueWithEvents(t.Context(), issue.ID, "done", "tester", "Finished", nil)
 	require.NoError(t, err)
 	require.True(t, changed)
@@ -160,7 +160,7 @@ func TestUISnapshotDoesNotReuseOmittedCloseAfterConcurrentCursorAdvance(t *testi
 	}))
 	project, err := env.DB.CreateProject(t.Context(), "example-project")
 	require.NoError(t, err)
-	issue := createScopedHTTPTestIssue(t, env, project.ID, "Concurrent close", nil)
+	issue := testfix.CreateIssue(t, env.DB, project.ID, "Concurrent close", nil)
 	_, closed, changed, err := env.DB.CloseIssueWithEvents(t.Context(), issue.ID, "done", "tester", "Completed", nil)
 	require.NoError(t, err)
 	require.True(t, changed)
@@ -190,7 +190,7 @@ func TestUISnapshotDoesNotReuseOmittedCloseAfterConcurrentCursorAdvance(t *testi
 	case <-time.After(5 * time.Second):
 		t.Fatal("cursor read did not start")
 	}
-	resp, body := envGetRaw(t, env, path)
+	resp, body := daemontest.EnvGetRaw(t, env, path)
 	require.Equal(t, http.StatusOK, resp.StatusCode, string(body))
 	var snapshot struct {
 		Selected struct {
@@ -219,15 +219,15 @@ func TestPollProjectEventsIssuePagination(t *testing.T) {
 	env := testenv.New(t)
 	project, err := env.DB.CreateProject(t.Context(), "example-project")
 	require.NoError(t, err)
-	mkIssue(t, env, project.ID, "Unrelated before")
-	issue, created := mkIssueWithEvent(t, env, project.ID, "Subject")
-	mkIssue(t, env, project.ID, "Unrelated between")
+	daemontest.MakeIssue(t, env, project.ID, "Unrelated before")
+	issue, created := daemontest.MakeIssueWithEvent(t, env, project.ID, "Subject")
+	daemontest.MakeIssue(t, env, project.ID, "Unrelated between")
 	_, commented, err := env.DB.CreateComment(t.Context(), db.CreateCommentParams{IssueID: issue.ID, Author: "tester", Body: "Progress"})
 	require.NoError(t, err)
 	for _, ref := range []string{issue.ShortID, issue.UID, project.Name + "#" + issue.ShortID} {
 		after := int64(0)
 		for _, want := range []int64{created.ID, commented.ID, 0} {
-			resp, body := envGetRaw(t, env, fmt.Sprintf("%s?issue=%s&after_id=%d&limit=1", daemontest.ScopedProjectPath(project.ID, "events"), url.QueryEscape(ref), after))
+			resp, body := daemontest.EnvGetRaw(t, env, fmt.Sprintf("%s?issue=%s&after_id=%d&limit=1", daemontest.ScopedProjectPath(project.ID, "events"), url.QueryEscape(ref), after))
 			require.Equal(t, http.StatusOK, resp.StatusCode, string(body))
 			require.Equal(t, issue.UID, resp.Header.Get("X-Kata-Events-Issue-UID"))
 			var page api.PollEventsBody
@@ -247,24 +247,24 @@ func TestPollProjectEventsIssuePagination(t *testing.T) {
 	}
 	other, err := env.DB.CreateProject(t.Context(), "other-project")
 	require.NoError(t, err)
-	foreign := mkIssue(t, env, other.ID, "Foreign")
+	foreign := daemontest.MakeIssue(t, env, other.ID, "Foreign")
 	for _, ref := range []string{"invalid!", foreign.UID, other.Name + "#" + foreign.ShortID} {
-		resp, body := envGetRaw(t, env, daemontest.ScopedProjectPath(project.ID, "events")+"?issue="+url.QueryEscape(ref))
+		resp, body := daemontest.EnvGetRaw(t, env, daemontest.ScopedProjectPath(project.ID, "events")+"?issue="+url.QueryEscape(ref))
 		require.Equal(t, http.StatusNotFound, resp.StatusCode, string(body))
 	}
 	for _, suffix := range []string{"&limit=0", "&after_id=-1"} {
-		resp, _ := envGetRaw(t, env, daemontest.ScopedProjectPath(project.ID, "events")+"?issue="+issue.UID+suffix)
+		resp, _ := daemontest.EnvGetRaw(t, env, daemontest.ScopedProjectPath(project.ID, "events")+"?issue="+issue.UID+suffix)
 		require.Equal(t, http.StatusBadRequest, resp.StatusCode)
 	}
 	_, err = env.DB.PurgeIssue(t.Context(), foreign.ID, "tester", nil)
 	require.NoError(t, err)
 	// Purging another issue in this project leaves the subject's history
 	// readable, both fresh and from a cursor held across the purge.
-	doomed := mkIssue(t, env, project.ID, "Doomed")
+	doomed := daemontest.MakeIssue(t, env, project.ID, "Doomed")
 	_, err = env.DB.PurgeIssue(t.Context(), doomed.ID, "tester", nil)
 	require.NoError(t, err)
 	for after, want := range map[int64][]int64{0: {created.ID, commented.ID}, created.ID: {commented.ID}} {
-		resp, body := envGetRaw(t, env, fmt.Sprintf("%s?issue=%s&after_id=%d", daemontest.ScopedProjectPath(project.ID, "events"), issue.UID, after))
+		resp, body := daemontest.EnvGetRaw(t, env, fmt.Sprintf("%s?issue=%s&after_id=%d", daemontest.ScopedProjectPath(project.ID, "events"), issue.UID, after))
 		require.Equal(t, http.StatusOK, resp.StatusCode)
 		var page api.PollEventsBody
 		require.NoError(t, json.Unmarshal(body, &page))
@@ -281,10 +281,10 @@ func TestPollProjectEventsIssueScopedHistory(t *testing.T) {
 	env := testenv.New(t, testenv.WithAuthToken("bootstrap-token"), testenv.WithRequireTokenIdentity())
 	project, err := env.DB.CreateProject(t.Context(), "example-project")
 	require.NoError(t, err)
-	root := createScopedHTTPTestIssue(t, env, project.ID, "Root", nil)
-	hidden := createScopedHTTPTestIssue(t, env, project.ID, "Hidden", nil)
-	other := createScopedHTTPTestIssue(t, env, project.ID, "Other hidden peer", nil)
-	newScopedTokens(t, env, project, root)
+	root := testfix.CreateIssue(t, env.DB, project.ID, "Root", nil)
+	hidden := testfix.CreateIssue(t, env.DB, project.ID, "Hidden", nil)
+	other := testfix.CreateIssue(t, env.DB, project.ID, "Other hidden peer", nil)
+	daemontest.NewScopedTokens(t, env, project, root)
 	headers := map[string]string{"Authorization": "Bearer worker-token"}
 	resp, body := daemontest.EnvDoRaw(t, env, http.MethodGet, daemontest.ScopedProjectPath(project.ID, "events")+"?issue="+hidden.UID, nil, headers)
 	require.Equal(t, http.StatusNotFound, resp.StatusCode, string(body))
@@ -293,7 +293,7 @@ func TestPollProjectEventsIssueScopedHistory(t *testing.T) {
 	// Each hidden-peer link is omitted from history. A visible comment after
 	// multiple omitted pages must still fill this limit=1 response.
 	for range 2 {
-		peer := createScopedHTTPTestIssue(t, env, project.ID, "Hidden peer", nil)
+		peer := testfix.CreateIssue(t, env.DB, project.ID, "Hidden peer", nil)
 		resp, body = daemontest.EnvDoRaw(t, env, http.MethodPost, daemontest.ScopedProjectPath(project.ID, "issues/"+root.ShortID+"/links"),
 			map[string]any{"actor": "coordinator", "type": "blocks", "to_ref": peer.UID}, map[string]string{"Authorization": "Bearer coordinator-token"})
 		require.Equal(t, http.StatusOK, resp.StatusCode, string(body))
@@ -345,8 +345,8 @@ func TestPollProjectEventsIssueReturnsEffectiveCloseEvent(t *testing.T) {
 		env := testenv.New(t, testenv.WithAuthToken("bootstrap-token"), testenv.WithRequireTokenIdentity())
 		project, err := env.DB.CreateProject(t.Context(), "example-project")
 		require.NoError(t, err)
-		issue := createScopedHTTPTestIssue(t, env, project.ID, "Close evidence", nil)
-		newScopedTokens(t, env, project, issue)
+		issue := testfix.CreateIssue(t, env.DB, project.ID, "Close evidence", nil)
+		daemontest.NewScopedTokens(t, env, project, issue)
 		_, closedEvents, changed, err := env.DB.CloseIssueWithEvents(t.Context(), issue.ID, "done", "tester", "Completed with a source close event.", nil)
 		require.NoError(t, err)
 		require.True(t, changed)
@@ -384,8 +384,8 @@ func TestPollProjectEventsIssueReturnsEffectiveCloseEvent(t *testing.T) {
 		env := testenv.New(t, testenv.WithAuthToken("bootstrap-token"), testenv.WithRequireTokenIdentity())
 		project, err := env.DB.CreateProject(t.Context(), "example-project")
 		require.NoError(t, err)
-		issue := createScopedHTTPTestIssue(t, env, project.ID, "Provider status", nil)
-		newScopedTokens(t, env, project, issue)
+		issue := testfix.CreateIssue(t, env.DB, project.ID, "Provider status", nil)
+		daemontest.NewScopedTokens(t, env, project, issue)
 		_, closedEvents, changed, err := env.DB.CloseIssueWithEvents(t.Context(), issue.ID, "done", "tester", "Completed with evidence.", nil)
 		require.NoError(t, err)
 		require.True(t, changed)
@@ -420,8 +420,8 @@ func TestPollProjectEventsIssueReturnsEffectiveCloseEvent(t *testing.T) {
 			ProjectUID: hidden.UID, Visibility: "teams", TeamUIDs: []string{hiddenTeam.UID},
 		}, db.BootstrapActor)
 		require.NoError(t, err)
-		issue := createScopedHTTPTestIssue(t, env, visible.ID, "Moved close evidence", nil)
-		newScopedTokens(t, env, visible, issue)
+		issue := testfix.CreateIssue(t, env.DB, visible.ID, "Moved close evidence", nil)
+		daemontest.NewScopedTokens(t, env, visible, issue)
 		_, closedEvents, changed, err := env.DB.CloseIssueWithEvents(t.Context(), issue.ID, "done", "tester", "Closed before moving.", nil)
 		require.NoError(t, err)
 		require.True(t, changed)
@@ -495,12 +495,12 @@ func insertRemoteIssueHistoryEvent(
 func TestPollProjectEventsIssueReadsSoftDeletedHistoryForRestoreCaller(t *testing.T) {
 	deletedHistory := func(t *testing.T, env *testenv.Env, project db.Project, ref, query string) (int, []byte) {
 		t.Helper()
-		resp, body := envGetRaw(t, env, daemontest.ScopedProjectPath(project.ID, "events")+"?issue="+url.QueryEscape(ref)+query)
+		resp, body := daemontest.EnvGetRaw(t, env, daemontest.ScopedProjectPath(project.ID, "events")+"?issue="+url.QueryEscape(ref)+query)
 		return resp.StatusCode, body
 	}
 
 	t.Run("allowed caller reads history including the delete event", func(t *testing.T) {
-		env, project, issue := setupClaimGateIssue(t, false)
+		env, project, issue := daemontest.SetupClaimGateIssue(t, false)
 		_, deleted, _, err := env.DB.SoftDeleteIssue(t.Context(), issue.ID, "tester", "")
 		require.NoError(t, err)
 
@@ -520,8 +520,8 @@ func TestPollProjectEventsIssueReadsSoftDeletedHistoryForRestoreCaller(t *testin
 	})
 
 	t.Run("claim holder naming itself reads history; other actors get 404", func(t *testing.T) {
-		env, project, issue := setupClaimGateIssue(t, true)
-		acquireClaimGateIssue(t, env, project, issue, "other")
+		env, project, issue := daemontest.SetupClaimGateIssue(t, true)
+		daemontest.AcquireClaimGateIssue(t, env, project, issue, "other")
 		_, _, _, err := env.DB.SoftDeleteIssue(t.Context(), issue.ID, "other", "")
 		require.NoError(t, err)
 
@@ -540,7 +540,7 @@ func TestPollProjectEventsIssueReadsSoftDeletedHistoryForRestoreCaller(t *testin
 
 	t.Run("insecure-readonly anonymous caller gets 404", func(t *testing.T) {
 		env := testenv.New(t, testenv.WithInsecureReadonly())
-		project, issue, _ := setupClaimGateProject(t, env, false)
+		project, issue, _ := daemontest.SetupClaimGateProject(t, env, false)
 		_, _, _, err := env.DB.SoftDeleteIssue(t.Context(), issue.ID, "tester", "")
 		require.NoError(t, err)
 
@@ -574,30 +574,30 @@ func TestPollProjectEventsIssueDeletedHistoryIsNotFoundUnderHostAccess(t *testin
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			dbh := openTestDB(t)
-			project, err := dbh.db.CreateProject(t.Context(), "host-history")
+			dbh := daemontest.OpenTestDB(t)
+			project, err := dbh.Db.CreateProject(t.Context(), "host-history")
 			require.NoError(t, err)
-			target, err := dbh.db.CreateProject(t.Context(), "host-history-target")
+			target, err := dbh.Db.CreateProject(t.Context(), "host-history-target")
 			require.NoError(t, err)
-			active, _, err := dbh.db.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: project.ID, Title: "active", Author: "agent"})
+			active, _, err := dbh.Db.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: project.ID, Title: "active", Author: "agent"})
 			require.NoError(t, err)
-			deleted, _, err := dbh.db.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: project.ID, Title: "deleted", Author: "agent"})
+			deleted, _, err := dbh.Db.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: project.ID, Title: "deleted", Author: "agent"})
 			require.NoError(t, err)
 			if tc.movedArchived {
-				_, err = dbh.db.MoveIssueProject(t.Context(), db.MoveIssueProjectIn{
+				_, err = dbh.Db.MoveIssueProject(t.Context(), db.MoveIssueProjectIn{
 					IssueID: deleted.ID, FromProjectID: project.ID, ToProjectID: target.ID,
 					IfMatchRev: deleted.Revision, Actor: "agent",
 				})
 				require.NoError(t, err)
 			}
-			_, _, _, err = dbh.db.SoftDeleteIssue(t.Context(), deleted.ID, "agent", "")
+			_, _, _, err = dbh.Db.SoftDeleteIssue(t.Context(), deleted.ID, "agent", "")
 			require.NoError(t, err)
 			if tc.movedArchived {
-				_, _, err = dbh.db.RemoveProject(t.Context(), db.RemoveProjectParams{ProjectID: target.ID, Actor: "agent", Force: true})
+				_, _, err = dbh.Db.RemoveProject(t.Context(), db.RemoveProjectParams{ProjectID: target.ID, Actor: "agent", Force: true})
 				require.NoError(t, err)
 			}
 
-			server := daemon.NewServer(httpd.Config{DB: dbh.db, StartedAt: dbh.now, HostAccess: allowAllHostAccess{}})
+			server := testenv.NewServer(httpd.Config{DB: dbh.Db, StartedAt: dbh.Now, HostAccess: allowAllHostAccess{}})
 			t.Cleanup(func() { _ = server.Close() })
 			ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				ctx := httpd.WithPrincipal(r.Context(), httpd.Principal{
@@ -632,7 +632,7 @@ func TestUISnapshotFormerTranscriptURL(t *testing.T) {
 	env := testenv.New(t, testenv.Option(func(cfg *httpd.Config) { cfg.AgentsView = svc }))
 	project, err := env.DB.CreateProject(t.Context(), "example-project")
 	require.NoError(t, err)
-	issue := createScopedHTTPTestIssue(t, env, project.ID, "Closed task", nil)
+	issue := testfix.CreateIssue(t, env.DB, project.ID, "Closed task", nil)
 	_, closed, _, err := env.DB.CloseIssueWithEvents(t.Context(), issue.ID, "done", "tester", "Completed", nil)
 	require.NoError(t, err)
 	payload := `{"transcript":{"agent":"pi","session_id":"session-1","url":"https://old.example/base/sessions/pi/session-1"}}`
@@ -665,7 +665,7 @@ func TestUISnapshotFormerTranscriptURL(t *testing.T) {
 	// A restarted daemon with changed link targets must reject the old validator.
 	changed, err := agentsview.NewService(config.ResolvedAgentsView{BrowserURL: "https://next.example", FormerURLs: []string{"https://old.example/base"}}, false)
 	require.NoError(t, err)
-	server := daemon.NewServer(httpd.Config{DB: env.DB, AgentsView: changed})
+	server := testenv.NewServer(httpd.Config{DB: env.DB, AgentsView: changed})
 	t.Cleanup(func() { _ = server.Close() })
 	ts := httptest.NewServer(server.Handler())
 	t.Cleanup(ts.Close)

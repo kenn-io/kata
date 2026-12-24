@@ -12,9 +12,9 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"go.kenn.io/kata/internal/daemon"
 	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/testenv"
 )
 
 type notificationDetachCommentStore struct {
@@ -76,7 +76,7 @@ func checkNotificationCommentLateDetach(t *testing.T, detachSource bool, kind st
 	cfg := httpd.Config{DB: wrapped, StartedAt: time.Now()}
 	cfg.Auth.RequireTokenIdentity = true
 	cfg.Auth.Token = "bootstrap-token"
-	d := daemon.NewServer(cfg)
+	d := testenv.NewServer(cfg)
 	t.Cleanup(func() { _ = d.Close() })
 	// Materialize valid, bounded UTF-8 while keeping arbitrary text in the
 	// generator. The prefix meets every canonical kind's evidence minimum.

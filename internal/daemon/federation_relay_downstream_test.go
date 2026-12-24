@@ -8,10 +8,10 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/kata/internal/config"
-	"go.kenn.io/kata/internal/daemon"
 	"go.kenn.io/kata/internal/daemon/daemontest"
 	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/testenv"
 )
 
 // On a relay, only the account that connected the bridge can enroll a
@@ -25,7 +25,7 @@ func TestRelayDownstreamEnrollmentRequiresBridgeConnector(t *testing.T) {
 		_, _, err := store.CreateAPIToken(t.Context(), db.CreateAPITokenParams{Actor: actor, AdminActor: "admin", PlaintextToken: actor + "-test-token"})
 		require.NoError(t, err)
 	}
-	server := daemon.NewServer(httpd.Config{DB: store, Auth: config.AuthConfig{Token: "local-owner-test-token", RequireTokenIdentity: true}, FederationCredentials: config.DefaultFederationCredentialStore(), FederationCatalog: hub.catalog(hub.root.Server.URL)})
+	server := testenv.NewServer(httpd.Config{DB: store, Auth: config.AuthConfig{Token: "local-owner-test-token", RequireTokenIdentity: true}, FederationCredentials: config.DefaultFederationCredentialStore(), FederationCatalog: hub.catalog(hub.root.Server.URL)})
 	t.Cleanup(func() { require.NoError(t, server.Close()) })
 	endpoint := httptest.NewServer(server.Handler())
 	t.Cleanup(endpoint.Close)

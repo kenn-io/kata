@@ -16,7 +16,6 @@ import (
 	"go.kenn.io/kit/atomicfile"
 
 	"go.kenn.io/kata/internal/config"
-	"go.kenn.io/kata/internal/daemon"
 	"go.kenn.io/kata/internal/daemon/daemontest"
 	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
@@ -24,6 +23,7 @@ import (
 	"go.kenn.io/kata/internal/federationsigning"
 	"go.kenn.io/kata/internal/federationsigning/signingpolicy"
 	"go.kenn.io/kata/internal/httpurl"
+	"go.kenn.io/kata/internal/testenv"
 )
 
 const bridgeSigningHubBase = "https://hub.example"
@@ -64,7 +64,7 @@ func newSigningBridgeFixture(t *testing.T) signingBridgeFixture {
 	verifier, err := federationsigning.NewVerifier(bridgeSigningHubBase, []signingpolicy.Key{{Source: source, EnrollmentID: 1}}, state)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = verifier.Close() })
-	hubServer := daemon.NewServer(httpd.Config{DB: hubStore, RootSigning: httpd.NewRootSigning(rootSigner), FederationSigning: verifier, FederationSigningRequired: true, Auth: config.AuthConfig{Token: "bootstrap-test-token", RequireTokenIdentity: true}})
+	hubServer := testenv.NewServer(httpd.Config{DB: hubStore, RootSigning: httpd.NewRootSigning(rootSigner), FederationSigning: verifier, FederationSigningRequired: true, Auth: config.AuthConfig{Token: "bootstrap-test-token", RequireTokenIdentity: true}})
 	t.Cleanup(func() { require.NoError(t, hubServer.Close()) })
 	hubHTTP := httptest.NewTestServer(t, hubServer.Handler())
 	previous := httpurl.RemoteTransport
@@ -72,7 +72,7 @@ func newSigningBridgeFixture(t *testing.T) signingBridgeFixture {
 	t.Cleanup(func() { httpurl.RemoteTransport = previous })
 	catalog := []config.CatalogDaemonConfig{{Name: "selected-hub", URL: bridgeSigningHubBase, InstanceUID: hubStore.InstanceUID(), Token: "member-test-token"}}
 	localStore := daemontest.OpenReplicaServiceStore(t)
-	localServer := daemon.NewServer(httpd.Config{DB: localStore, Auth: config.AuthConfig{Token: "local-owner-test-token"}, FederationCredentials: config.DefaultFederationCredentialStore(), FederationCatalog: catalog})
+	localServer := testenv.NewServer(httpd.Config{DB: localStore, Auth: config.AuthConfig{Token: "local-owner-test-token"}, FederationCredentials: config.DefaultFederationCredentialStore(), FederationCatalog: catalog})
 	t.Cleanup(func() { require.NoError(t, localServer.Close()) })
 	localHTTP := httptest.NewTestServer(t, localServer.Handler())
 	// The in-memory test server has no address; its client reaches it by any name.

@@ -15,12 +15,12 @@ import (
 
 func TestAddLabel_PriorityLabelRejected(t *testing.T) {
 	env := testenv.New(t)
-	pid, n := setupOneIssue(t, env)
+	pid, n := daemontest.SetupOneIssue(t, env)
 	issue, err := env.DB.IssueByID(t.Context(), n)
 	require.NoError(t, err)
 	for _, label := range []string{"p0", "p1", "p2", "p3", "p4", "priority:high", "priority:"} {
 		t.Run(label, func(t *testing.T) {
-			resp, body := daemontest.EnvDoRaw(t, env, http.MethodPost, issuePath(pid, n, "labels"), map[string]string{"actor": "tester", "label": label}, nil)
+			resp, body := daemontest.EnvDoRaw(t, env, http.MethodPost, daemontest.IssuePath(pid, n, "labels"), map[string]string{"actor": "tester", "label": label}, nil)
 			assert.Equal(t, http.StatusBadRequest, resp.StatusCode)
 			assert.Contains(t, string(body), "kata edit kata#"+issue.ShortID+" --priority N")
 		})
@@ -30,20 +30,20 @@ func TestAddLabel_PriorityLabelRejected(t *testing.T) {
 	assert.Contains(t, string(body), "kata edit kata#"+issue.ShortID+" --priority N")
 	_, _, err = env.DB.AddLabelAndEvent(t.Context(), n, db.LabelEventParams{EventType: "issue.labeled", Label: "p2", Actor: "tester"})
 	require.NoError(t, err)
-	resp, body = daemontest.EnvDoRaw(t, env, http.MethodPost, issuePath(pid, n, "labels"), map[string]string{"actor": "tester", "label": "p2"}, nil)
+	resp, body = daemontest.EnvDoRaw(t, env, http.MethodPost, daemontest.IssuePath(pid, n, "labels"), map[string]string{"actor": "tester", "label": "p2"}, nil)
 	require.Equal(t, http.StatusBadRequest, resp.StatusCode, string(body))
 	assert.Contains(t, string(body), "kata edit kata#"+issue.ShortID+" --priority N")
 	for _, label := range []string{"p5", "priority"} {
-		postLabel(t, env, pid, n, label)
+		daemontest.PostLabel(t, env, pid, n, label)
 	}
 }
 
 func TestUpdateLabels_PriorityAddChangesNothing(t *testing.T) {
 	env := testenv.New(t)
-	pid, issueID := setupOneIssue(t, env)
-	postLabel(t, env, pid, issueID, "bug")
+	pid, issueID := daemontest.SetupOneIssue(t, env)
+	daemontest.PostLabel(t, env, pid, issueID, "bug")
 
-	resp, raw := daemontest.EnvDoRaw(t, env, http.MethodPatch, issuePath(pid, issueID, "labels"),
+	resp, raw := daemontest.EnvDoRaw(t, env, http.MethodPatch, daemontest.IssuePath(pid, issueID, "labels"),
 		map[string]any{"actor": "tester", "add": []string{"priority:high"}, "remove": []string{"bug"}}, nil)
 	daemontest.AssertAPIError(t, resp.StatusCode, raw, http.StatusBadRequest, "validation")
 	assert.Contains(t, string(raw), "--priority N")
@@ -52,8 +52,8 @@ func TestUpdateLabels_PriorityAddChangesNothing(t *testing.T) {
 
 func TestAddLabel_HappyPath(t *testing.T) {
 	env := testenv.New(t)
-	pid, n := setupOneIssue(t, env)
-	out := postLabel(t, env, pid, n, "needs-review")
+	pid, n := daemontest.SetupOneIssue(t, env)
+	out := daemontest.PostLabel(t, env, pid, n, "needs-review")
 	require.NotNil(t, out.Event)
 	assert.Equal(t, "issue.labeled", out.Event.Type)
 	assert.True(t, out.Changed)
@@ -62,9 +62,9 @@ func TestAddLabel_HappyPath(t *testing.T) {
 
 func TestAddLabel_DuplicateIsNoOp(t *testing.T) {
 	env := testenv.New(t)
-	pid, n := setupOneIssue(t, env)
-	postLabel(t, env, pid, n, "bug")
-	out := postLabel(t, env, pid, n, "bug")
+	pid, n := daemontest.SetupOneIssue(t, env)
+	daemontest.PostLabel(t, env, pid, n, "bug")
+	out := daemontest.PostLabel(t, env, pid, n, "bug")
 	assert.Nil(t, out.Event)
 	assert.False(t, out.Changed)
 	// No-op response must still carry the existing label row, not a zero value.
@@ -73,18 +73,18 @@ func TestAddLabel_DuplicateIsNoOp(t *testing.T) {
 
 func TestAddLabel_InvalidIs400(t *testing.T) {
 	env := testenv.New(t)
-	pid, n := setupOneIssue(t, env)
-	resp := envDoJSON(t, env, http.MethodPost, issuePath(pid, n, "labels"),
+	pid, n := daemontest.SetupOneIssue(t, env)
+	resp := daemontest.EnvDoJSON(t, env, http.MethodPost, daemontest.IssuePath(pid, n, "labels"),
 		map[string]string{"actor": "tester", "label": "Bad-Case"}, nil)
 	assert.Equal(t, 400, resp.StatusCode)
 }
 
 func TestRemoveLabel_HappyPath(t *testing.T) {
 	env := testenv.New(t)
-	pid, n := setupOneIssue(t, env)
-	postLabel(t, env, pid, n, "bug")
+	pid, n := daemontest.SetupOneIssue(t, env)
+	daemontest.PostLabel(t, env, pid, n, "bug")
 
-	resp, out := deleteLabel(t, env, pid, n, "bug")
+	resp, out := daemontest.DeleteLabel(t, env, pid, n, "bug")
 	require.Equal(t, 200, resp.StatusCode)
 	require.NotNil(t, out.Event)
 	assert.Equal(t, "issue.unlabeled", out.Event.Type)
@@ -93,8 +93,8 @@ func TestRemoveLabel_HappyPath(t *testing.T) {
 
 func TestRemoveLabel_AbsentIs200NoOp(t *testing.T) {
 	env := testenv.New(t)
-	pid, n := setupOneIssue(t, env)
-	resp, out := deleteLabel(t, env, pid, n, "never-attached")
+	pid, n := daemontest.SetupOneIssue(t, env)
+	resp, out := daemontest.DeleteLabel(t, env, pid, n, "never-attached")
 	require.Equal(t, 200, resp.StatusCode)
 	assert.Nil(t, out.Event)
 	assert.False(t, out.Changed)
@@ -102,26 +102,26 @@ func TestRemoveLabel_AbsentIs200NoOp(t *testing.T) {
 
 func TestAddLabel_BlankActorIs400(t *testing.T) {
 	env := testenv.New(t)
-	pid, n := setupOneIssue(t, env)
-	resp := envDoJSON(t, env, http.MethodPost, issuePath(pid, n, "labels"),
+	pid, n := daemontest.SetupOneIssue(t, env)
+	resp := daemontest.EnvDoJSON(t, env, http.MethodPost, daemontest.IssuePath(pid, n, "labels"),
 		map[string]string{"actor": "   ", "label": "bug"}, nil)
 	assert.Equal(t, 400, resp.StatusCode)
 }
 
 func TestRemoveLabel_BlankActorIs400(t *testing.T) {
 	env := testenv.New(t)
-	pid, n := setupOneIssue(t, env)
-	resp, _ := deleteLabelAs(t, env, pid, n, "  ", "bug")
+	pid, n := daemontest.SetupOneIssue(t, env)
+	resp, _ := daemontest.DeleteLabelAs(t, env, pid, n, "  ", "bug")
 	assert.Equal(t, 400, resp.StatusCode)
 }
 
 func TestLabelsList_ReturnsCounts(t *testing.T) {
 	env := testenv.New(t)
-	pid, a := setupOneIssue(t, env)
-	b := createIssueViaHTTP(t, env, pid, "b")
-	postLabel(t, env, pid, a, "bug")
-	postLabel(t, env, pid, a, "area:ui")
-	postLabel(t, env, pid, b, "bug")
+	pid, a := daemontest.SetupOneIssue(t, env)
+	b := daemontest.CreateIssueViaHTTP(t, env, pid, "b")
+	daemontest.PostLabel(t, env, pid, a, "bug")
+	daemontest.PostLabel(t, env, pid, a, "area:ui")
+	daemontest.PostLabel(t, env, pid, b, "bug")
 
 	var out struct {
 		Labels []struct {
@@ -129,7 +129,7 @@ func TestLabelsList_ReturnsCounts(t *testing.T) {
 			Count int64  `json:"count"`
 		} `json:"labels"`
 	}
-	envGetJSON(t, env, daemontest.ProjectPath(pid)+"/labels", &out)
+	daemontest.EnvGetJSON(t, env, daemontest.ProjectPath(pid)+"/labels", &out)
 	got := map[string]int64{}
 	for _, c := range out.Labels {
 		got[c.Label] = c.Count
@@ -153,11 +153,11 @@ func issueLabelNames(t *testing.T, env *testenv.Env, issueID int64) []string {
 
 func TestUpdateLabels_SwapsTriageLabels(t *testing.T) {
 	env := testenv.New(t)
-	pid, n := setupOneIssue(t, env)
-	postLabel(t, env, pid, n, "ready-for-agent")
-	postLabel(t, env, pid, n, "keep")
+	pid, n := daemontest.SetupOneIssue(t, env)
+	daemontest.PostLabel(t, env, pid, n, "ready-for-agent")
+	daemontest.PostLabel(t, env, pid, n, "keep")
 
-	resp, raw := daemontest.EnvDoRaw(t, env, http.MethodPatch, issuePath(pid, n, "labels"),
+	resp, raw := daemontest.EnvDoRaw(t, env, http.MethodPatch, daemontest.IssuePath(pid, n, "labels"),
 		map[string]any{"actor": "tester", "add": []string{"ready-for-human"}, "remove": []string{"ready-for-agent"}}, nil)
 	require.Equal(t, http.StatusOK, resp.StatusCode, string(raw))
 	var out struct {
@@ -178,10 +178,10 @@ func TestUpdateLabels_SwapsTriageLabels(t *testing.T) {
 
 func TestUpdateLabels_NoOpReportsLabelsWithoutEvents(t *testing.T) {
 	env := testenv.New(t)
-	pid, n := setupOneIssue(t, env)
-	postLabel(t, env, pid, n, "bug")
+	pid, n := daemontest.SetupOneIssue(t, env)
+	daemontest.PostLabel(t, env, pid, n, "bug")
 
-	resp, raw := daemontest.EnvDoRaw(t, env, http.MethodPatch, issuePath(pid, n, "labels"),
+	resp, raw := daemontest.EnvDoRaw(t, env, http.MethodPatch, daemontest.IssuePath(pid, n, "labels"),
 		map[string]any{"actor": "tester", "add": []string{"bug"}, "remove": []string{"absent"}}, nil)
 	require.Equal(t, http.StatusOK, resp.StatusCode, string(raw))
 	var out struct {
@@ -197,10 +197,10 @@ func TestUpdateLabels_NoOpReportsLabelsWithoutEvents(t *testing.T) {
 
 func TestUpdateLabels_SameLabelInAddAndRemoveIs400(t *testing.T) {
 	env := testenv.New(t)
-	pid, n := setupOneIssue(t, env)
-	postLabel(t, env, pid, n, "ready-for-agent")
+	pid, n := daemontest.SetupOneIssue(t, env)
+	daemontest.PostLabel(t, env, pid, n, "ready-for-agent")
 
-	resp, raw := daemontest.EnvDoRaw(t, env, http.MethodPatch, issuePath(pid, n, "labels"),
+	resp, raw := daemontest.EnvDoRaw(t, env, http.MethodPatch, daemontest.IssuePath(pid, n, "labels"),
 		map[string]any{"actor": "tester", "add": []string{"ready-for-agent"}, "remove": []string{"ready-for-agent"}}, nil)
 	daemontest.AssertAPIError(t, resp.StatusCode, raw, http.StatusBadRequest, "validation")
 	assert.Contains(t, string(raw), "ready-for-agent")
@@ -209,12 +209,12 @@ func TestUpdateLabels_SameLabelInAddAndRemoveIs400(t *testing.T) {
 
 func TestUpdateLabels_InvalidRemoveChangesNothing(t *testing.T) {
 	env := testenv.New(t)
-	pid, n := setupOneIssue(t, env)
-	postLabel(t, env, pid, n, "ready-for-agent")
+	pid, n := daemontest.SetupOneIssue(t, env)
+	daemontest.PostLabel(t, env, pid, n, "ready-for-agent")
 
 	// The mistyped remove names no attached label, so only validation stops
 	// the add from landing next to ready-for-agent.
-	resp, raw := daemontest.EnvDoRaw(t, env, http.MethodPatch, issuePath(pid, n, "labels"),
+	resp, raw := daemontest.EnvDoRaw(t, env, http.MethodPatch, daemontest.IssuePath(pid, n, "labels"),
 		map[string]any{"actor": "tester", "add": []string{"ready-for-human"}, "remove": []string{"Ready-For-Agent"}}, nil)
 	daemontest.AssertAPIError(t, resp.StatusCode, raw, http.StatusBadRequest, "validation")
 	assert.Equal(t, []string{"ready-for-agent"}, issueLabelNames(t, env, n))
@@ -222,9 +222,9 @@ func TestUpdateLabels_InvalidRemoveChangesNothing(t *testing.T) {
 
 func TestUpdateLabels_EmptyListsAre400(t *testing.T) {
 	env := testenv.New(t)
-	pid, n := setupOneIssue(t, env)
+	pid, n := daemontest.SetupOneIssue(t, env)
 
-	resp, raw := daemontest.EnvDoRaw(t, env, http.MethodPatch, issuePath(pid, n, "labels"),
+	resp, raw := daemontest.EnvDoRaw(t, env, http.MethodPatch, daemontest.IssuePath(pid, n, "labels"),
 		map[string]any{"actor": "tester", "add": []string{}, "remove": []string{}}, nil)
 	daemontest.AssertAPIError(t, resp.StatusCode, raw, http.StatusBadRequest, "validation")
 }

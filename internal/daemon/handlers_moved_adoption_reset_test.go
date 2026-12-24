@@ -62,7 +62,7 @@ func TestMovedIssueAdoptionResetsFormerProjectPollAndResume(t *testing.T) {
 				require.Greater(t, body.ResetAfterID, beforeMove)
 				return
 			}
-			response := openSSE(t, env, fmt.Sprintf("project_id=%d", source.ID), http.Header{"Last-Event-Id": {strconv.FormatInt(beforeMove, 10)}})
+			response := daemontest.OpenStream(t, env, "/api/v1/events/stream?"+fmt.Sprintf("project_id=%d", source.ID), http.Header{"Last-Event-Id": {strconv.FormatInt(beforeMove, 10)}})
 			defer func() { _ = response.Body.Close() }()
 			frame, ok := daemontest.NewSSEFramer(response.Body).Next(t, 2*time.Second)
 			require.True(t, ok, "source reconnect must reset after its departure disappears")
@@ -81,7 +81,7 @@ func TestMovedIssueAdoptionWakesLiveFormerProjectBeforeCredentialFailure(t *test
 			env, source, target, _ := movedAdoptionResetFixture(t, func(cfg *httpd.Config) { cfg.FederationCredentials = credentials })
 			_, sentinel, err := env.DB.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: source.ID, Title: "Stream ready", Author: "worker"})
 			require.NoError(t, err)
-			response := openSSE(t, env, fmt.Sprintf("project_id=%d&after_id=%d", source.ID, sentinel.ID-1), nil)
+			response := daemontest.OpenStream(t, env, "/api/v1/events/stream?"+fmt.Sprintf("project_id=%d&after_id=%d", source.ID, sentinel.ID-1), nil)
 			defer func() { _ = response.Body.Close() }()
 			framer := daemontest.NewSSEFramer(response.Body)
 			first, ok := framer.Next(t, 2*time.Second)

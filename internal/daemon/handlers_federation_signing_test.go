@@ -12,7 +12,6 @@ import (
 	"go.kenn.io/kit/atomicfile"
 
 	"go.kenn.io/kata/internal/config"
-	"go.kenn.io/kata/internal/daemon"
 	"go.kenn.io/kata/internal/daemon/daemontest"
 	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
@@ -204,13 +203,13 @@ func TestConfigureFederationSigningRejectsBrowserAuthority(t *testing.T) {
 	credentials := daemontest.NewReplicaCredentialStore()
 	current := config.FederationCredential{HubURL: "https://hub.example", Token: "keep-token"}
 	credentials.Put(daemontest.ReplicaHubProjectUID, current)
-	d := openTestDB(t)
+	d := daemontest.OpenTestDB(t)
 	manager, err := httpd.NewWebSessionManager(httpd.WebSessionManagerConfig{
 		Origin: "http://127.0.0.1:27123", InstanceID: "exampleinstance", Writable: true,
 	})
 	require.NoError(t, err)
-	server := daemon.NewServer(httpd.Config{
-		DB: d.db, StartedAt: d.now, WebSessions: manager, FederationCredentials: credentials,
+	server := testenv.NewServer(httpd.Config{
+		DB: d.Db, StartedAt: d.Now, WebSessions: manager, FederationCredentials: credentials,
 	})
 	t.Cleanup(func() { require.NoError(t, server.Close()) })
 	handler, err := server.HandlerFor(httpd.ListenerPolicy{

@@ -15,7 +15,7 @@ import (
 func TestFederationAdoptionPreservesRequiredFormerProjectIdentity(t *testing.T) {
 	env := testenv.New(t)
 	ctx := t.Context()
-	source, target, issue := seedMovePair(t, env)
+	source, target, issue := daemontest.SeedMovePair(t, env)
 	for _, project := range []db.Project{source, target} {
 		_, err := env.DB.EnableProjectFederation(ctx, project.ID, "worker")
 		require.NoError(t, err)

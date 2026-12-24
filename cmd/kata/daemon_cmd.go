@@ -37,6 +37,7 @@ import (
 	"go.kenn.io/kata/internal/client"
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/daemon"
+	"go.kenn.io/kata/internal/daemon/cronapi"
 	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/daemon/search"
 	"go.kenn.io/kata/internal/daemon/sweep"
@@ -1978,7 +1979,7 @@ func runDaemonProcess(
 			rec.Metadata["mcp"] = "unavailable"
 		}
 	}
-	cronWarnings, err := daemon.CronExecutionWarnings(ctx, store, dcfg.Cron)
+	cronWarnings, err := cronapi.CronExecutionWarnings(ctx, store, dcfg.Cron)
 	if err != nil {
 		slog.Warn("check cron execution overrides", "error", err)
 	}

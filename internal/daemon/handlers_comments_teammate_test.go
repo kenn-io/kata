@@ -11,9 +11,9 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"go.kenn.io/kata/internal/daemon"
 	"go.kenn.io/kata/internal/daemon/daemontest"
 	"go.kenn.io/kata/internal/daemon/httpd"
+	"go.kenn.io/kata/internal/testenv"
 )
 
 func TestCommentEndpoint_TeammateWire(t *testing.T) {
@@ -26,8 +26,8 @@ func TestCommentEndpoint_TeammateWire(t *testing.T) {
 		{"space", " reviewer-7", false}, {"slash", "actor/child", false}, {"unicode", "réviewer", false}, {"long", strings.Repeat("a", 65), false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			h, ts, pid, id := bootstrapProjectWithIssue(t)
-			resp, bs := daemontest.PostJSON(t, ts, issueURL(pid, id, "comments"), map[string]any{"actor": "coordinator", "body": "check retries", "teammate": tc.value})
+			h, ts, pid, id := daemontest.BootstrapProjectWithIssue(t)
+			resp, bs := daemontest.PostJSON(t, ts, daemontest.IssueURL(pid, id, "comments"), map[string]any{"actor": "coordinator", "body": "check retries", "teammate": tc.value})
 			if !tc.valid {
 				require.GreaterOrEqual(t, resp.StatusCode, 400, string(bs))
 				comments, err := h.DB().CommentsByIssue(t.Context(), id)
@@ -59,23 +59,23 @@ func TestCommentEndpoint_TeammateWire(t *testing.T) {
 }
 
 func TestCommentEndpoint_TeammateRetryMismatch(t *testing.T) {
-	_, ts, pid, id := bootstrapProjectWithIssue(t)
+	_, ts, pid, id := daemontest.BootstrapProjectWithIssue(t)
 	headers := map[string]string{"Idempotency-Key": "teammate-key"}
 	body := map[string]any{"actor": "coordinator", "body": "check retries", "teammate": "reviewer-7"}
-	requireOK(t, postWithHeader(t, ts, issueURL(pid, id, "comments"), headers, body))
-	requireOK(t, postWithHeader(t, ts, issueURL(pid, id, "comments"), headers, body))
+	daemontest.RequireOK(t, daemontest.PostWithHeader(t, ts, daemontest.IssueURL(pid, id, "comments"), headers, body))
+	daemontest.RequireOK(t, daemontest.PostWithHeader(t, ts, daemontest.IssueURL(pid, id, "comments"), headers, body))
 	for _, value := range []any{"implementer-3", "", nil} {
 		body["teammate"] = value
-		got := postWithHeader(t, ts, issueURL(pid, id, "comments"), headers, body)
-		require.Equal(t, 409, got.status, string(got.body))
+		got := daemontest.PostWithHeader(t, ts, daemontest.IssueURL(pid, id, "comments"), headers, body)
+		require.Equal(t, 409, got.Status, string(got.Body))
 	}
 }
 
 func TestCommentEndpoint_TeammateKeepsAuthenticatedActor(t *testing.T) {
 	for _, readonly := range []bool{false, true} {
 		t.Run(fmt.Sprint(readonly), func(t *testing.T) {
-			h, _, pid, id := bootstrapProjectWithIssue(t)
-			server := daemon.NewServer(httpd.Config{DB: h.DB(), StartedAt: time.Now()})
+			h, _, pid, id := daemontest.BootstrapProjectWithIssue(t)
+			server := testenv.NewServer(httpd.Config{DB: h.DB(), StartedAt: time.Now()})
 			ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				kind := httpd.PrincipalDBToken
 				if readonly {
@@ -85,7 +85,7 @@ func TestCommentEndpoint_TeammateKeepsAuthenticatedActor(t *testing.T) {
 				server.Handler().ServeHTTP(w, r.WithContext(ctx))
 			}))
 			t.Cleanup(ts.Close)
-			resp, bs := daemontest.PostJSON(t, ts, issueURL(pid, id, "comments"), map[string]any{"actor": "forged", "body": "check retries", "teammate": "reviewer-7"})
+			resp, bs := daemontest.PostJSON(t, ts, daemontest.IssueURL(pid, id, "comments"), map[string]any{"actor": "forged", "body": "check retries", "teammate": "reviewer-7"})
 			if readonly {
 				require.GreaterOrEqual(t, resp.StatusCode, 400)
 				return

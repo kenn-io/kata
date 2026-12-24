@@ -11,8 +11,8 @@ import (
 )
 
 func TestNotifyNoReplaceRefusesHeldRequest(t *testing.T) {
-	h, ts, pid, id := bootstrapProjectWithIssue(t)
-	path := issueURL(pid, id, "notifications")
+	h, ts, pid, id := daemontest.BootstrapProjectWithIssue(t)
+	path := daemontest.IssueURL(pid, id, "notifications")
 	key := "notify.cmVhZGVy"
 
 	resp, body := daemontest.PostJSON(t, ts, path, map[string]any{"actor": "worker", "to": "reader", "message": "first", "replace": false})
@@ -32,7 +32,7 @@ func TestNotifyNoReplaceRefusesHeldRequest(t *testing.T) {
 }
 
 func TestNotifyNoReplaceRejectsBroadcast(t *testing.T) {
-	_, ts, pid, id := bootstrapProjectWithIssue(t)
-	resp, body := daemontest.PostJSON(t, ts, issueURL(pid, id, "notifications"), map[string]any{"actor": "worker", "broadcast": true, "message": "all", "replace": false})
+	_, ts, pid, id := daemontest.BootstrapProjectWithIssue(t)
+	resp, body := daemontest.PostJSON(t, ts, daemontest.IssueURL(pid, id, "notifications"), map[string]any{"actor": "worker", "broadcast": true, "message": "all", "replace": false})
 	require.Equal(t, http.StatusBadRequest, resp.StatusCode, string(body))
 }

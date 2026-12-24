@@ -2,7 +2,6 @@ package daemon_test
 
 import (
 	"encoding/json"
-	"log/slog"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -13,11 +12,9 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/kata/internal/config"
-	"go.kenn.io/kata/internal/daemon"
 	"go.kenn.io/kata/internal/daemon/daemontest"
 	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
-	"go.kenn.io/kata/internal/db/sqlitestore"
 	"go.kenn.io/kata/internal/testenv"
 )
 
@@ -32,10 +29,10 @@ func startTrustedProxyTestServer(t *testing.T, headerName string) *httptest.Serv
 	l, err := new(net.ListenConfig).Listen(t.Context(), "tcp", "127.0.0.1:0")
 	require.NoError(t, err)
 
-	d := openTestDB(t)
+	d := daemontest.OpenTestDB(t)
 	cfg := httpd.Config{
-		DB:        d.db,
-		StartedAt: d.now,
+		DB:        d.Db,
+		StartedAt: d.Now,
 		Auth: config.AuthConfig{
 			Proxy: config.ProxyConfig{
 				TrustedActorHeader:    headerName,
@@ -43,7 +40,7 @@ func startTrustedProxyTestServer(t *testing.T, headerName string) *httptest.Serv
 			},
 		},
 	}
-	srv := daemon.NewServer(cfg)
+	srv := testenv.NewServer(cfg)
 	t.Cleanup(func() { _ = srv.Close() })
 	ts := httptest.NewUnstartedServer(srv.Handler())
 	require.NoError(t, ts.Listener.Close())
@@ -51,56 +48,6 @@ func startTrustedProxyTestServer(t *testing.T, headerName string) *httptest.Serv
 	ts.Start()
 	t.Cleanup(ts.Close)
 	return ts
-}
-
-// bearerProxyOpts carries the per-test bearer policy for
-// startBearerProxyTestServer. Token is the static or bootstrap value
-// requireBearer compares the Authorization header against; identity-mode is
-// opt-in (RequireTokenIdentity must be true AND Token must be non-empty since
-// checkAuthStartup enforces that pairing, but Serve uses raw NewServer so the
-// constraint is also relied on by the tests below).
-type bearerProxyOpts struct {
-	Token                string
-	RequireTokenIdentity bool
-}
-
-// startBearerProxyTestServer is the sibling of startTrustedProxyTestServer
-// that also wires bearer auth. The two layers stack in production: requireBearer
-// runs first and admits/refuses; withTrustedProxyActor runs second and
-// overwrites the principal on trusted listeners. None of the original
-// trusted-proxy e2e tests exercise that stacking, so this helper exists to add
-// targeted coverage. Returns the server, the DB (so identity-mode tests can
-// mint DB tokens against the same store the daemon resolves through), and a
-// log capture so tests can assert on the slog warning emitted when a
-// trusted-proxy header overwrites an upstream bearer-derived principal.
-func startBearerProxyTestServer(t *testing.T, headerName string, auth bearerProxyOpts) (*httptest.Server, *sqlitestore.Store, *testenv.SyncBuffer) {
-	t.Helper()
-	l, err := new(net.ListenConfig).Listen(t.Context(), "tcp", "127.0.0.1:0")
-	require.NoError(t, err)
-
-	d := openTestDB(t)
-	logs := &testenv.SyncBuffer{}
-	cfg := httpd.Config{
-		DB:        d.db,
-		StartedAt: d.now,
-		Logger:    slog.New(slog.NewTextHandler(logs, &slog.HandlerOptions{Level: slog.LevelWarn})),
-		Auth: config.AuthConfig{
-			Token:                auth.Token,
-			RequireTokenIdentity: auth.RequireTokenIdentity,
-			Proxy: config.ProxyConfig{
-				TrustedActorHeader:    headerName,
-				TrustedProxyListeners: []string{l.Addr().String()},
-			},
-		},
-	}
-	srv := daemon.NewServer(cfg)
-	t.Cleanup(func() { _ = srv.Close() })
-	ts := httptest.NewUnstartedServer(srv.Handler())
-	require.NoError(t, ts.Listener.Close())
-	ts.Listener = l
-	ts.Start()
-	t.Cleanup(ts.Close)
-	return ts, d.db, logs
 }
 
 // trustedProxyCreateProject posts to /api/v1/projects with a path-free init
@@ -152,7 +99,7 @@ func TestTrustedProxyHeader_CreditsHeaderActor(t *testing.T) {
 	ts := startTrustedProxyTestServer(t, "X-Kata-Actor")
 
 	// Seed via the HTTP surface so the trusted-proxy principal is the
-	// only writer in scope. initProject (POST /api/v1/projects) does
+	// only writer in scope. InitProject (POST /api/v1/projects) does
 	// not call AttributedActor, but the header is still applied by the
 	// middleware so passing it here is harmless and keeps the test
 	// uniform. createIssue does call AttributedActor, so the header is
@@ -354,8 +301,8 @@ func TestTrustedProxyHeader_TUIBypassRequiresCloseValidation(t *testing.T) {
 // value credited as the actor (not the body actor, and not anything derived
 // from the bearer — static tokens have no associated actor).
 func TestTrustedProxyHeader_StaticBearerHeaderWins(t *testing.T) {
-	ts, _, logs := startBearerProxyTestServer(t, "X-Kata-Actor",
-		bearerProxyOpts{Token: "static-bearer"})
+	ts, _, logs := daemontest.StartBearerProxyTestServer(t, "X-Kata-Actor",
+		daemontest.BearerProxyOpts{Token: "static-bearer"})
 	authed := map[string]string{
 		"Authorization": "Bearer static-bearer",
 		"X-Kata-Actor":  "proxy-user",
@@ -398,8 +345,8 @@ func TestTrustedProxyHeader_StaticBearerHeaderWins(t *testing.T) {
 // fail with 400 actor_header_required (not 401 — bearer was fine — and not a
 // silent body-actor fallback).
 func TestTrustedProxyHeader_StaticBearerMissingHeaderRejects(t *testing.T) {
-	ts, _, _ := startBearerProxyTestServer(t, "X-Kata-Actor",
-		bearerProxyOpts{Token: "static-bearer"})
+	ts, _, _ := daemontest.StartBearerProxyTestServer(t, "X-Kata-Actor",
+		daemontest.BearerProxyOpts{Token: "static-bearer"})
 	authed := map[string]string{
 		"Authorization": "Bearer static-bearer",
 		"X-Kata-Actor":  "setup",
@@ -428,8 +375,8 @@ func TestTrustedProxyHeader_StaticBearerMissingHeaderRejects(t *testing.T) {
 // middleware order in composition could quietly let the header through on
 // unauthenticated requests.
 func TestTrustedProxyHeader_BadBearerStops401BeforeProxy(t *testing.T) {
-	ts, _, _ := startBearerProxyTestServer(t, "X-Kata-Actor",
-		bearerProxyOpts{Token: "static-bearer"})
+	ts, _, _ := daemontest.StartBearerProxyTestServer(t, "X-Kata-Actor",
+		daemontest.BearerProxyOpts{Token: "static-bearer"})
 
 	// Setup uses the right bearer so we have something to close.
 	authed := map[string]string{
@@ -465,8 +412,8 @@ func TestTrustedProxyHeader_BadBearerStops401BeforeProxy(t *testing.T) {
 // "bob" (token), not "client-claim" (body). Pin this so a future change that
 // reverses the precedence (or silently merges the two principals) fails here.
 func TestTrustedProxyHeader_DBTokenIdentityHeaderOverwrites(t *testing.T) {
-	ts, store, logs := startBearerProxyTestServer(t, "X-Kata-Actor",
-		bearerProxyOpts{Token: "bootstrap-token", RequireTokenIdentity: true})
+	ts, store, logs := daemontest.StartBearerProxyTestServer(t, "X-Kata-Actor",
+		daemontest.BearerProxyOpts{Token: "bootstrap-token", RequireTokenIdentity: true})
 
 	// Mint a DB-registered token for "bob" so requireIdentityBearer sets
 	// PrincipalDBToken on his requests.
@@ -527,8 +474,8 @@ func TestTrustedProxyHeader_DBTokenIdentityHeaderOverwrites(t *testing.T) {
 // A trusted-proxy header names the actor but cannot lift a read-only token's
 // access: creates and closes still answer 403 token_read_only.
 func TestTrustedProxyHeader_ReadOnlyDBTokenStaysReadOnly(t *testing.T) {
-	ts, store, _ := startBearerProxyTestServer(t, "X-Kata-Actor",
-		bearerProxyOpts{Token: "bootstrap-token", RequireTokenIdentity: true})
+	ts, store, _ := daemontest.StartBearerProxyTestServer(t, "X-Kata-Actor",
+		daemontest.BearerProxyOpts{Token: "bootstrap-token", RequireTokenIdentity: true})
 	viewerPlain := "viewer-db-token"
 	_, _, err := store.CreateAPIToken(t.Context(), db.CreateAPITokenParams{
 		PlaintextToken: viewerPlain,

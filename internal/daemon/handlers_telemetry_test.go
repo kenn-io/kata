@@ -15,9 +15,11 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/kata/internal/config"
+	"go.kenn.io/kata/internal/daemon/daemontest"
 	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/telemetry"
+	"go.kenn.io/kata/internal/testenv"
 	"go.kenn.io/kata/internal/testfix"
 )
 
@@ -35,8 +37,8 @@ func newTelemetryTestServer(t *testing.T, reporter httpd.TelemetryReporter, prin
 	if len(stores) > 0 {
 		store = stores[0]
 	}
-	manager := newUISessionManager(t, telemetryTestOrigin, "instance_a")
-	server := NewServer(httpd.Config{
+	manager := daemontest.NewUISessionManager(t, telemetryTestOrigin, "instance_a")
+	server := testenv.NewServer(httpd.Config{
 		DB: store, StartedAt: time.Now().UTC(), WebSessions: manager, Telemetry: reporter,
 	})
 	t.Cleanup(func() { _ = server.Close() })
@@ -263,7 +265,7 @@ func TestCaptureTelemetryAcceptsBearerClientOnEitherListener(t *testing.T) {
 				})
 				require.NoError(t, err)
 				reporter := &fakeTelemetryReporter{}
-				server := NewServer(httpd.Config{
+				server := testenv.NewServer(httpd.Config{
 					DB: store, StartedAt: time.Now().UTC(), WebSessions: manager, Auth: test.auth, Telemetry: reporter,
 				})
 				t.Cleanup(func() { _ = server.Close() })

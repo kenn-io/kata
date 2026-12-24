@@ -14,6 +14,7 @@ import (
 	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/daemon/httpd"
+	"go.kenn.io/kata/internal/testenv"
 	"go.kenn.io/kata/internal/testfix"
 )
 
@@ -118,7 +119,7 @@ func TestCoreActionTelemetryScopedMutations(t *testing.T) {
 	root := testfix.CreateIssue(t, store, project.ID, "Example task", nil)
 	_ = httpd.WithPrincipal(t.Context(), httpd.PrincipalFromAPIToken(testfix.CreateScopedToken(t, store, project, root)))
 	reporter := &fakeTelemetryReporter{}
-	server := NewServer(httpd.Config{DB: store, Telemetry: reporter, Auth: config.AuthConfig{Token: "bootstrap-token", RequireTokenIdentity: true}})
+	server := testenv.NewServer(httpd.Config{DB: store, Telemetry: reporter, Auth: config.AuthConfig{Token: "bootstrap-token", RequireTokenIdentity: true}})
 	t.Cleanup(func() { _ = server.Close() })
 	post := func(path, body string) api.MutationResponse {
 		t.Helper()

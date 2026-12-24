@@ -5,7 +5,6 @@ import (
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"fmt"
-	"maps"
 	"net/http"
 	"strconv"
 	"strings"
@@ -42,35 +41,6 @@ func (s *projectLookupGateStorage) ProjectByID(ctx context.Context, projectID in
 	return s.Storage.ProjectByID(ctx, projectID)
 }
 
-func mkProject(t *testing.T, env *testenv.Env, _ string, name string) int64 {
-	t.Helper()
-	p, err := env.DB.CreateProject(t.Context(), name)
-	require.NoError(t, err)
-	// Register env for issuePath's int64→short_id resolution.
-	currentEnvForIssuePath = env
-	t.Cleanup(func() {
-		if currentEnvForIssuePath == env {
-			currentEnvForIssuePath = nil
-		}
-	})
-	return p.ID
-}
-
-func mkIssue(t *testing.T, env *testenv.Env, projectID int64, title string) db.Issue {
-	t.Helper()
-	is, _ := mkIssueWithEvent(t, env, projectID, title)
-	return is
-}
-
-func mkIssueWithEvent(t *testing.T, env *testenv.Env, projectID int64, title string) (db.Issue, db.Event) {
-	t.Helper()
-	is, evt, err := env.DB.CreateIssue(t.Context(), db.CreateIssueParams{
-		ProjectID: projectID, Title: title, Author: "tester",
-	})
-	require.NoError(t, err)
-	return is, evt
-}
-
 // setupLiveSSE creates a project, injects a sentinel issue, opens an SSE
 // stream just before that sentinel, and consumes the sentinel frame so the
 // returned framer is parked in the live wakeup loop. Use this when a test
@@ -79,12 +49,12 @@ func mkIssueWithEvent(t *testing.T, env *testenv.Env, projectID int64, title str
 // initial drain phase.
 func setupLiveSSE(t *testing.T, env *testenv.Env) (int64, db.Issue, *daemontest.SSEFramer) {
 	t.Helper()
-	pid := mkProject(t, env, "github.com/test/a", "a")
-	sentinelIssue, sentinelEvt := mkIssueWithEvent(t, env, pid, "sentinel")
+	pid := daemontest.MakeProject(t, env, "github.com/test/a", "a")
+	sentinelIssue, sentinelEvt := daemontest.MakeIssueWithEvent(t, env, pid, "sentinel")
 
 	hwm, err := env.DB.MaxEventID(t.Context())
 	require.NoError(t, err)
-	resp := openSSE(t, env, "after_id="+strconv.FormatInt(hwm-1, 10), nil)
+	resp := daemontest.OpenStream(t, env, "/api/v1/events/stream?after_id="+strconv.FormatInt(hwm-1, 10), nil)
 	t.Cleanup(func() { _ = resp.Body.Close() })
 	require.Equal(t, 200, resp.StatusCode)
 
@@ -98,11 +68,11 @@ func setupLiveSSE(t *testing.T, env *testenv.Env) (int64, db.Issue, *daemontest.
 func eventFilterFixture(t *testing.T) (*testenv.Env, int64, func()) {
 	t.Helper()
 	env := testenv.New(t)
-	pid := mkProject(t, env, "", "example-project")
+	pid := daemontest.MakeProject(t, env, "", "example-project")
 	job, _, err := env.DB.PutCronJob(t.Context(), db.PutCronJob{ProjectID: pid, Name: "Inspect", Actor: "operator", Definition: daemontest.CronHTTPDefinition(t)})
 	require.NoError(t, err)
 	return env, pid, func() {
-		observeCronFleetRun(t, env, pid, job, map[string]any{"status": "succeeded"})
+		daemontest.ObserveCronFleetRun(t, env, pid, job, map[string]any{"status": "succeeded"})
 	}
 }
 
@@ -112,7 +82,7 @@ func TestPollEvents_TypeFilters(t *testing.T) {
 	after, err := env.DB.MaxEventID(ctx)
 	require.NoError(t, err)
 	observe()
-	issue := mkIssue(t, env, pid, "Work")
+	issue := daemontest.MakeIssue(t, env, pid, "Work")
 	observe()
 	_, err = env.DB.PatchIssueMetadata(ctx, db.PatchIssueMetadataIn{
 		IssueID: issue.ID, Actor: "tester", Patch: map[string]jsontext.Value{"color": jsontext.Value(`"blue"`)},
@@ -128,34 +98,34 @@ func TestPollEvents_TypeFilters(t *testing.T) {
 	project := daemontest.ProjectPath(pid) + "/events"
 	for _, path := range []string{project, "/api/v1/events"} {
 		var page api.PollEventsBody
-		envGetJSON(t, env, fmt.Sprintf("%s?after_id=%d&exclude_type=cron.run.&limit=3", path, after), &page)
+		daemontest.EnvGetJSON(t, env, fmt.Sprintf("%s?after_id=%d&exclude_type=cron.run.&limit=3", path, after), &page)
 		require.Len(t, page.Events, 3)
 		require.Equal(t, "issue.created", page.Events[0].Type)
 		require.Equal(t, "issue.metadata_updated", page.Events[1].Type)
 		require.Equal(t, "issue.closed", page.Events[2].Type)
 		require.Equal(t, closed[0].ID, page.NextAfterID)
 
-		envGetJSON(t, env, fmt.Sprintf("%s?after_id=%d&exclude_type=cron.run.", path, page.NextAfterID), &page)
+		daemontest.EnvGetJSON(t, env, fmt.Sprintf("%s?after_id=%d&exclude_type=cron.run.", path, page.NextAfterID), &page)
 		require.Empty(t, page.Events)
 		require.Equal(t, head, page.NextAfterID)
 		require.False(t, page.ResetRequired)
 
-		envGetJSON(t, env, path+"?type=issue.", &page)
+		daemontest.EnvGetJSON(t, env, path+"?type=issue.", &page)
 		require.Len(t, page.Events, 3)
 	}
 	var history api.PollEventsBody
-	envGetJSON(t, env, project+"?issue="+issue.UID+"&type=issue.meta&limit=1&include_effective_close_event_uid=true", &history)
+	daemontest.EnvGetJSON(t, env, project+"?issue="+issue.UID+"&type=issue.meta&limit=1&include_effective_close_event_uid=true", &history)
 	require.Len(t, history.Events, 1)
 	require.Equal(t, "issue.metadata_updated", history.Events[0].Type)
 	require.Equal(t, closed[0].UID, history.EffectiveCloseEventUID)
-	envGetJSON(t, env, fmt.Sprintf("%s?issue=%s&type=cron.&after_id=%d", project, issue.UID, after), &history)
+	daemontest.EnvGetJSON(t, env, fmt.Sprintf("%s?issue=%s&type=cron.&after_id=%d", project, issue.UID, after), &history)
 	require.Empty(t, history.Events)
 	require.Equal(t, after, history.NextAfterID)
 }
 
 func TestPollEvents_EmptyResultIsNonNullArray(t *testing.T) {
 	env := testenv.New(t)
-	resp, bs := envGetRaw(t, env, "/api/v1/events?after_id=0&limit=10")
+	resp, bs := daemontest.EnvGetRaw(t, env, "/api/v1/events?after_id=0&limit=10")
 	require.Equal(t, 200, resp.StatusCode)
 	body := string(bs)
 	assert.Contains(t, body, `"events":[]`, "must be empty array, never null")
@@ -166,9 +136,9 @@ func TestPollEvents_EmptyResultIsNonNullArray(t *testing.T) {
 
 func TestPollEvents_ReturnsEventsAndAdvancesCursor(t *testing.T) {
 	env := testenv.New(t)
-	pid := mkProject(t, env, "github.com/test/a", "a")
-	first := mkIssue(t, env, pid, "first")
-	mkIssue(t, env, pid, "second")
+	pid := daemontest.MakeProject(t, env, "github.com/test/a", "a")
+	first := daemontest.MakeIssue(t, env, pid, "first")
+	daemontest.MakeIssue(t, env, pid, "second")
 	project, err := env.DB.ProjectByID(t.Context(), pid)
 	require.NoError(t, err)
 
@@ -183,7 +153,7 @@ func TestPollEvents_ReturnsEventsAndAdvancesCursor(t *testing.T) {
 		} `json:"events"`
 		NextAfterID int64 `json:"next_after_id"`
 	}
-	envGetJSON(t, env, "/api/v1/events?after_id=0&limit=10", &b)
+	daemontest.EnvGetJSON(t, env, "/api/v1/events?after_id=0&limit=10", &b)
 	require.Len(t, b.Events, 3)
 	assert.Equal(t, int64(1), b.Events[0].EventID)
 	assert.Equal(t, int64(2), b.Events[1].EventID)
@@ -200,8 +170,8 @@ func TestPollEvents_ReturnsEventsAndAdvancesCursor(t *testing.T) {
 
 func TestPollEvents_OmitsTokenEvents(t *testing.T) {
 	env := testenv.New(t)
-	pid := mkProject(t, env, "github.com/test/a", "a")
-	mkIssue(t, env, pid, "first")
+	pid := daemontest.MakeProject(t, env, "github.com/test/a", "a")
+	daemontest.MakeIssue(t, env, pid, "first")
 	_, _, err := env.DB.CreateAPIToken(t.Context(), db.CreateAPITokenParams{
 		PlaintextToken: "secret-token",
 		Actor:          "wesm",
@@ -215,7 +185,7 @@ func TestPollEvents_OmitsTokenEvents(t *testing.T) {
 			Type    string `json:"type"`
 		} `json:"events"`
 	}
-	envGetJSON(t, env, "/api/v1/events?after_id=0&limit=10", &b)
+	daemontest.EnvGetJSON(t, env, "/api/v1/events?after_id=0&limit=10", &b)
 	require.Len(t, b.Events, 2)
 	assert.Equal(t, "project.created", b.Events[0].Type)
 	assert.Equal(t, "issue.created", b.Events[1].Type)
@@ -228,13 +198,13 @@ func TestPollEvents_OmitsTokenEvents(t *testing.T) {
 // issue_number would surface.
 func TestEvents_PayloadIncludesShortIDNotNumber(t *testing.T) {
 	env := testenv.New(t)
-	pid := mkProject(t, env, "github.com/test/a", "a")
-	created := mkIssue(t, env, pid, "evtest")
+	pid := daemontest.MakeProject(t, env, "github.com/test/a", "a")
+	created := daemontest.MakeIssue(t, env, pid, "evtest")
 
 	var raw struct {
 		Events []map[string]any `json:"events"`
 	}
-	envGetJSON(t, env, "/api/v1/projects/"+strconv.FormatInt(pid, 10)+"/events?after_id=0&limit=10", &raw)
+	daemontest.EnvGetJSON(t, env, "/api/v1/projects/"+strconv.FormatInt(pid, 10)+"/events?after_id=0&limit=10", &raw)
 	require.Len(t, raw.Events, 2)
 	issueEvent := raw.Events[1]
 	assert.Equal(t, "issue.created", issueEvent["type"])
@@ -249,9 +219,9 @@ func TestEvents_PayloadIncludesShortIDNotNumber(t *testing.T) {
 
 func TestPollEvents_UIDsIncludeRelatedIssue(t *testing.T) {
 	env := testenv.New(t)
-	pid := mkProject(t, env, "github.com/test/a", "a")
-	from := mkIssue(t, env, pid, "from")
-	to := mkIssue(t, env, pid, "to")
+	pid := daemontest.MakeProject(t, env, "github.com/test/a", "a")
+	from := daemontest.MakeIssue(t, env, pid, "from")
+	to := daemontest.MakeIssue(t, env, pid, "to")
 	project, err := env.DB.ProjectByID(t.Context(), pid)
 	require.NoError(t, err)
 	_, _, err = env.DB.CreateLinkAndEvent(t.Context(), db.CreateLinkParams{
@@ -273,7 +243,7 @@ func TestPollEvents_UIDsIncludeRelatedIssue(t *testing.T) {
 			RelatedIssueShortID *string `json:"related_issue_short_id"`
 		} `json:"events"`
 	}
-	envGetJSON(t, env, "/api/v1/events?after_id=3&limit=10", &b)
+	daemontest.EnvGetJSON(t, env, "/api/v1/events?after_id=3&limit=10", &b)
 	require.Len(t, b.Events, 1)
 	assert.Equal(t, "issue.linked", b.Events[0].Type)
 	assert.Equal(t, project.UID, b.Events[0].ProjectUID)
@@ -292,10 +262,10 @@ func TestPollEvents_UIDsIncludeRelatedIssue(t *testing.T) {
 // related issue lives in the event's project).
 func TestPollEvents_RelatedShortIDForCrossProjectLink(t *testing.T) {
 	env := testenv.New(t)
-	pidA := mkProject(t, env, "github.com/test/a", "a")
-	pidB := mkProject(t, env, "github.com/test/b", "b")
-	from := mkIssue(t, env, pidA, "from")
-	to := mkIssue(t, env, pidB, "to")
+	pidA := daemontest.MakeProject(t, env, "github.com/test/a", "a")
+	pidB := daemontest.MakeProject(t, env, "github.com/test/b", "b")
+	from := daemontest.MakeIssue(t, env, pidA, "from")
+	to := daemontest.MakeIssue(t, env, pidB, "to")
 	_, _, err := env.DB.CreateLinkAndEvent(t.Context(), db.CreateLinkParams{
 		FromIssueID: from.ID, ToIssueID: to.ID, Type: "blocks", Author: "tester",
 	}, db.LinkEventParams{
@@ -313,7 +283,7 @@ func TestPollEvents_RelatedShortIDForCrossProjectLink(t *testing.T) {
 			RelatedIssueShortID *string `json:"related_issue_short_id"`
 		} `json:"events"`
 	}
-	envGetJSON(t, env, "/api/v1/events?after_id=0&limit=50", &b)
+	daemontest.EnvGetJSON(t, env, "/api/v1/events?after_id=0&limit=50", &b)
 	var found bool
 	for _, ev := range b.Events {
 		if ev.Type != "issue.linked" {
@@ -336,9 +306,9 @@ func TestPollEvents_RelatedShortIDForCrossProjectLink(t *testing.T) {
 // blank because the issue's project no longer matches the event's.
 func TestPollEvents_IssueShortIDSurvivesMove(t *testing.T) {
 	env := testenv.New(t)
-	pidA := mkProject(t, env, "github.com/test/a", "a")
-	pidB := mkProject(t, env, "github.com/test/b", "b")
-	issue := mkIssue(t, env, pidA, "movable")
+	pidA := daemontest.MakeProject(t, env, "github.com/test/a", "a")
+	pidB := daemontest.MakeProject(t, env, "github.com/test/b", "b")
+	issue := daemontest.MakeIssue(t, env, pidA, "movable")
 	moved, err := env.DB.MoveIssueProject(t.Context(), db.MoveIssueProjectIn{
 		IssueID:       issue.ID,
 		FromProjectID: pidA,
@@ -354,7 +324,7 @@ func TestPollEvents_IssueShortIDSurvivesMove(t *testing.T) {
 			IssueShortID *string `json:"issue_short_id"`
 		} `json:"events"`
 	}
-	envGetJSON(t, env,
+	daemontest.EnvGetJSON(t, env,
 		"/api/v1/projects/"+strconv.FormatInt(pidA, 10)+"/events?after_id=0&limit=50", &b)
 	var found bool
 	for _, ev := range b.Events {
@@ -371,13 +341,13 @@ func TestPollEvents_IssueShortIDSurvivesMove(t *testing.T) {
 
 func TestPollEvents_NextAfterIDEchoesAfterIDOnEmpty(t *testing.T) {
 	env := testenv.New(t)
-	pid := mkProject(t, env, "github.com/test/a", "a")
-	mkIssue(t, env, pid, "only")
+	pid := daemontest.MakeProject(t, env, "github.com/test/a", "a")
+	daemontest.MakeIssue(t, env, pid, "only")
 	head, err := env.DB.MaxEventID(t.Context())
 	require.NoError(t, err)
 	cursor := strconv.FormatInt(head, 10)
 
-	resp, bs := envGetRaw(t, env, "/api/v1/events?after_id="+cursor+"&limit=10")
+	resp, bs := daemontest.EnvGetRaw(t, env, "/api/v1/events?after_id="+cursor+"&limit=10")
 	require.Equal(t, 200, resp.StatusCode)
 	body := string(bs)
 	assert.Contains(t, body, `"next_after_id":`+cursor)
@@ -386,17 +356,17 @@ func TestPollEvents_NextAfterIDEchoesAfterIDOnEmpty(t *testing.T) {
 
 func TestPollEvents_PerProjectFiltersOtherProjects(t *testing.T) {
 	env := testenv.New(t)
-	pa := mkProject(t, env, "github.com/test/a", "a")
-	pb := mkProject(t, env, "github.com/test/b", "b")
-	mkIssue(t, env, pa, "a1")
-	mkIssue(t, env, pb, "b1")
+	pa := daemontest.MakeProject(t, env, "github.com/test/a", "a")
+	pb := daemontest.MakeProject(t, env, "github.com/test/b", "b")
+	daemontest.MakeIssue(t, env, pa, "a1")
+	daemontest.MakeIssue(t, env, pb, "b1")
 
 	var b struct {
 		Events []struct {
 			ProjectID int64 `json:"project_id"`
 		} `json:"events"`
 	}
-	envGetJSON(t, env, "/api/v1/projects/"+strconv.FormatInt(pa, 10)+"/events?after_id=0&limit=10", &b)
+	daemontest.EnvGetJSON(t, env, "/api/v1/projects/"+strconv.FormatInt(pa, 10)+"/events?after_id=0&limit=10", &b)
 	require.Len(t, b.Events, 2)
 	assert.Equal(t, pa, b.Events[0].ProjectID)
 	assert.Equal(t, pa, b.Events[1].ProjectID)
@@ -404,8 +374,8 @@ func TestPollEvents_PerProjectFiltersOtherProjects(t *testing.T) {
 
 func TestPollEvents_ResetRequiredAfterPurge(t *testing.T) {
 	env := testenv.New(t)
-	pid := mkProject(t, env, "github.com/test/a", "a")
-	is := mkIssue(t, env, pid, "doomed")
+	pid := daemontest.MakeProject(t, env, "github.com/test/a", "a")
+	is := daemontest.MakeIssue(t, env, pid, "doomed")
 	_, err := env.DB.PurgeIssue(t.Context(), is.ID, "tester", nil)
 	require.NoError(t, err)
 
@@ -418,7 +388,7 @@ func TestPollEvents_ResetRequiredAfterPurge(t *testing.T) {
 		} `json:"events"`
 		NextAfterID int64 `json:"next_after_id"`
 	}
-	envGetJSON(t, env, "/api/v1/events?after_id=0&limit=10", &b)
+	daemontest.EnvGetJSON(t, env, "/api/v1/events?after_id=0&limit=10", &b)
 	assert.True(t, b.ResetRequired)
 	assert.Greater(t, b.ResetAfterID, int64(0))
 	assert.Equal(t, b.ResetAfterID, b.NextAfterID, "next_after_id == reset_after_id when reset")
@@ -436,7 +406,7 @@ func TestPollEvents_ResetRequiredAfterPurge(t *testing.T) {
 			ResetRequired bool  `json:"reset_required"`
 			NextAfterID   int64 `json:"next_after_id"`
 		}
-		envGetJSON(t, env, path+resume, &r)
+		daemontest.EnvGetJSON(t, env, path+resume, &r)
 		assert.False(t, r.ResetRequired, path)
 		assert.Equal(t, b.ResetAfterID, r.NextAfterID, path)
 	}
@@ -468,16 +438,16 @@ func TestPollEvents_TypeFilterDoesNotSkipConcurrentPurge(t *testing.T) {
 			})
 			project, err := env.DB.CreateProject(t.Context(), "example-project")
 			require.NoError(t, err)
-			root := mkIssue(t, env, project.ID, "Root")
+			root := daemontest.MakeIssue(t, env, project.ID, "Root")
 			headers := daemontest.Bearer("owner-token")
 			switch scope {
 			case "project":
 				headers[daemontest.RequestProjectScopeHeader] = daemontest.RequestScopeValue(t, project.UID)
 			case "issue":
-				newScopedTokens(t, env, project, root)
+				daemontest.NewScopedTokens(t, env, project, root)
 				headers = daemontest.Bearer("worker-token")
 			}
-			issue, head := mkIssueWithEvent(t, env, project.ID, "Removed")
+			issue, head := daemontest.MakeIssueWithEvent(t, env, project.ID, "Removed")
 			store.afterCheck = func() {
 				_, err := env.DB.PurgeIssue(t.Context(), issue.ID, "tester", nil)
 				assert.NoError(t, err)
@@ -512,8 +482,8 @@ func TestPollEvents_TypeFilterDoesNotSkipConcurrentPurge(t *testing.T) {
 
 func TestPollEvents_CursorAheadOfHeadRequiresReset(t *testing.T) {
 	env := testenv.New(t)
-	pid := mkProject(t, env, "github.com/test/a", "a")
-	mkIssue(t, env, pid, "existing")
+	pid := daemontest.MakeProject(t, env, "github.com/test/a", "a")
+	daemontest.MakeIssue(t, env, pid, "existing")
 	head, err := env.DB.MaxEventID(t.Context())
 	require.NoError(t, err)
 	query := "?after_id=" + strconv.FormatInt(head+1000, 10)
@@ -526,11 +496,11 @@ func TestPollEvents_CursorAheadOfHeadRequiresReset(t *testing.T) {
 	}
 	for _, path := range []string{"/api/v1/events", daemontest.ProjectPath(pid) + "/events"} {
 		var ahead pollBody
-		envGetJSON(t, env, path+query, &ahead)
+		daemontest.EnvGetJSON(t, env, path+query, &ahead)
 		assert.Equal(t, pollBody{ResetRequired: true, ResetAfterID: head, Events: []any{}, NextAfterID: head}, ahead, path)
 
 		var atHead pollBody
-		envGetJSON(t, env, path+"?after_id="+strconv.FormatInt(head, 10), &atHead)
+		daemontest.EnvGetJSON(t, env, path+"?after_id="+strconv.FormatInt(head, 10), &atHead)
 		assert.False(t, atHead.ResetRequired, path)
 		assert.Equal(t, head, atHead.NextAfterID, path)
 	}
@@ -538,47 +508,47 @@ func TestPollEvents_CursorAheadOfHeadRequiresReset(t *testing.T) {
 
 func TestPollEvents_LimitClampsAt1000(t *testing.T) {
 	env := testenv.New(t)
-	pid := mkProject(t, env, "github.com/test/a", "a")
+	pid := daemontest.MakeProject(t, env, "github.com/test/a", "a")
 	for range 3 {
-		mkIssue(t, env, pid, "x")
+		daemontest.MakeIssue(t, env, pid, "x")
 	}
-	resp, _ := envGetRaw(t, env, "/api/v1/events?after_id=0&limit=99999")
+	resp, _ := daemontest.EnvGetRaw(t, env, "/api/v1/events?after_id=0&limit=99999")
 	assert.Equal(t, 200, resp.StatusCode, "values >1000 must clamp silently, not 400")
 }
 
 func TestPollEvents_LimitNonPositiveIs400(t *testing.T) {
 	env := testenv.New(t)
 	for _, q := range []string{"after_id=0&limit=0", "after_id=0&limit=-5"} {
-		resp, bs := envGetRaw(t, env, "/api/v1/events?"+q)
+		resp, bs := daemontest.EnvGetRaw(t, env, "/api/v1/events?"+q)
 		daemontest.AssertAPIError(t, resp.StatusCode, bs, 400, "validation")
 	}
 }
 
 func TestPollEvents_NegativeAfterIDIs400(t *testing.T) {
 	env := testenv.New(t)
-	pid := mkProject(t, env, "github.com/test/a", "a")
+	pid := daemontest.MakeProject(t, env, "github.com/test/a", "a")
 	pidStr := strconv.FormatInt(pid, 10)
 	paths := []string{
 		"/api/v1/events?after_id=-1",
 		"/api/v1/projects/" + pidStr + "/events?after_id=-1",
 	}
 	for _, p := range paths {
-		resp, bs := envGetRaw(t, env, p)
+		resp, bs := daemontest.EnvGetRaw(t, env, p)
 		daemontest.AssertAPIError(t, resp.StatusCode, bs, 400, "validation")
 	}
 }
 
 func TestPollEvents_LimitNonNumericIs400(t *testing.T) {
 	env := testenv.New(t)
-	resp, _ := envGetRaw(t, env, "/api/v1/events?after_id=0&limit=foo")
+	resp, _ := daemontest.EnvGetRaw(t, env, "/api/v1/events?after_id=0&limit=foo")
 	assert.Equal(t, 400, resp.StatusCode)
 }
 
 func TestPollEvents_LimitAbsentUsesDefault(t *testing.T) {
 	env := testenv.New(t)
-	pid := mkProject(t, env, "github.com/test/a", "a")
-	mkIssue(t, env, pid, "first")
-	mkIssue(t, env, pid, "second")
+	pid := daemontest.MakeProject(t, env, "github.com/test/a", "a")
+	daemontest.MakeIssue(t, env, pid, "first")
+	daemontest.MakeIssue(t, env, pid, "second")
 
 	// No limit query param at all — should default to 100 and return every row.
 	var b struct {
@@ -586,7 +556,7 @@ func TestPollEvents_LimitAbsentUsesDefault(t *testing.T) {
 			EventID int64 `json:"event_id"`
 		} `json:"events"`
 	}
-	envGetJSON(t, env, "/api/v1/events?after_id=0", &b)
+	daemontest.EnvGetJSON(t, env, "/api/v1/events?after_id=0", &b)
 	require.Len(t, b.Events, 3, "missing limit should default to pollLimitDefault, not reject the request")
 }
 
@@ -595,7 +565,7 @@ func TestPollEvents_LimitAbsentUsesDefault(t *testing.T) {
 // cross-project sentinel (projectID == 0) and leak every project's events.
 func TestPollEvents_PerProject_NonPositiveProjectIDIs400(t *testing.T) {
 	env := testenv.New(t)
-	resp, bs := envGetRaw(t, env, "/api/v1/projects/0/events?after_id=0&limit=10")
+	resp, bs := daemontest.EnvGetRaw(t, env, "/api/v1/projects/0/events?after_id=0&limit=10")
 	daemontest.AssertAPIError(t, resp.StatusCode, bs, 400, "validation")
 }
 
@@ -604,7 +574,7 @@ func TestPollEvents_PerProject_NonPositiveProjectIDIs400(t *testing.T) {
 // than returning an empty list for a project that does not exist.
 func TestPollEvents_PerProject_UnknownProjectIs404(t *testing.T) {
 	env := testenv.New(t)
-	resp, bs := envGetRaw(t, env, "/api/v1/projects/9999/events?after_id=0&limit=10")
+	resp, bs := daemontest.EnvGetRaw(t, env, "/api/v1/projects/9999/events?after_id=0&limit=10")
 	daemontest.AssertAPIError(t, resp.StatusCode, bs, 404, "not_found")
 }
 
@@ -612,7 +582,7 @@ func TestPollEvents_PerProject_SystemProjectIs404(t *testing.T) {
 	env := testenv.New(t)
 	sys, err := env.DB.SystemProject(t.Context())
 	require.NoError(t, err)
-	resp, bs := envGetRaw(t, env,
+	resp, bs := daemontest.EnvGetRaw(t, env,
 		"/api/v1/projects/"+strconv.FormatInt(sys.ID, 10)+"/events?after_id=0&limit=10")
 	daemontest.AssertAPIError(t, resp.StatusCode, bs, 404, "not_found")
 }
@@ -642,20 +612,6 @@ func readSSEFramesUntilN(t *testing.T, body interface {
 	return frames
 }
 
-func openSSE(t *testing.T, env *testenv.Env, query string, header http.Header) *http.Response {
-	t.Helper()
-	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet,
-		env.URL+"/api/v1/events/stream?"+query, nil)
-	require.NoError(t, err)
-	maps.Copy(req.Header, header)
-	if req.Header.Get("Accept") == "" {
-		req.Header.Set("Accept", "text/event-stream")
-	}
-	resp, err := env.HTTP.Do(req) //nolint:gosec // G704: test server URL, not user-controlled
-	require.NoError(t, err)
-	return resp
-}
-
 func TestSSE_AcceptNegotiation(t *testing.T) {
 	env := testenv.New(t)
 
@@ -670,13 +626,13 @@ func TestSSE_AcceptNegotiation(t *testing.T) {
 	assert.Equal(t, 406, resp.StatusCode)
 
 	// Right Accept → 200
-	sseResp := openSSE(t, env, "", http.Header{"Accept": []string{"text/event-stream"}})
+	sseResp := daemontest.OpenStream(t, env, "/api/v1/events/stream?", http.Header{"Accept": []string{"text/event-stream"}})
 	defer func() { _ = sseResp.Body.Close() }()
 	assert.Equal(t, 200, sseResp.StatusCode)
 	assert.Equal(t, "text/event-stream", sseResp.Header.Get("Content-Type"))
 
 	// */* → 200
-	sseResp2 := openSSE(t, env, "", http.Header{"Accept": []string{"*/*"}})
+	sseResp2 := daemontest.OpenStream(t, env, "/api/v1/events/stream?", http.Header{"Accept": []string{"*/*"}})
 	defer func() { _ = sseResp2.Body.Close() }()
 	assert.Equal(t, 200, sseResp2.StatusCode)
 }
@@ -719,7 +675,7 @@ func TestSSE_NonGETReturnsAllowHeader(t *testing.T) {
 
 func TestSSE_HandshakeWritesConnectedComment(t *testing.T) {
 	env := testenv.New(t)
-	resp := openSSE(t, env, "", nil)
+	resp := daemontest.OpenStream(t, env, "/api/v1/events/stream?", nil)
 	defer func() { _ = resp.Body.Close() }()
 	require.Equal(t, 200, resp.StatusCode)
 	assert.Equal(t, "text/event-stream", resp.Header.Get("Content-Type"))
@@ -734,12 +690,12 @@ func TestSSE_HandshakeWritesConnectedComment(t *testing.T) {
 
 func TestSSE_DrainEmitsExistingEventsInOrder(t *testing.T) {
 	env := testenv.New(t)
-	pid := mkProject(t, env, "github.com/test/a", "a")
-	mkIssue(t, env, pid, "first")
-	mkIssue(t, env, pid, "second")
-	mkIssue(t, env, pid, "third")
+	pid := daemontest.MakeProject(t, env, "github.com/test/a", "a")
+	daemontest.MakeIssue(t, env, pid, "first")
+	daemontest.MakeIssue(t, env, pid, "second")
+	daemontest.MakeIssue(t, env, pid, "third")
 
-	resp := openSSE(t, env, "after_id=0", nil)
+	resp := daemontest.OpenStream(t, env, "/api/v1/events/stream?after_id=0", nil)
 	defer func() { _ = resp.Body.Close() }()
 	require.Equal(t, 200, resp.StatusCode)
 
@@ -754,8 +710,8 @@ func TestSSE_DrainEmitsExistingEventsInOrder(t *testing.T) {
 
 func TestSSE_DrainOmitsTokenEvents(t *testing.T) {
 	env := testenv.New(t)
-	pid := mkProject(t, env, "github.com/test/a", "a")
-	mkIssue(t, env, pid, "first")
+	pid := daemontest.MakeProject(t, env, "github.com/test/a", "a")
+	daemontest.MakeIssue(t, env, pid, "first")
 	_, _, err := env.DB.CreateAPIToken(t.Context(), db.CreateAPITokenParams{
 		PlaintextToken: "secret-token",
 		Actor:          "wesm",
@@ -763,7 +719,7 @@ func TestSSE_DrainOmitsTokenEvents(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	resp := openSSE(t, env, "after_id=0", nil)
+	resp := daemontest.OpenStream(t, env, "/api/v1/events/stream?after_id=0", nil)
 	defer func() { _ = resp.Body.Close() }()
 	require.Equal(t, 200, resp.StatusCode)
 	framer := daemontest.NewSSEFramer(resp.Body)
@@ -780,12 +736,12 @@ func TestSSE_DrainOmitsTokenEvents(t *testing.T) {
 
 func TestSSE_PerProjectFilterExcludesOtherProjects(t *testing.T) {
 	env := testenv.New(t)
-	pa := mkProject(t, env, "github.com/test/a", "a")
-	pb := mkProject(t, env, "github.com/test/b", "b")
-	mkIssue(t, env, pa, "a1")
-	mkIssue(t, env, pb, "b1")
+	pa := daemontest.MakeProject(t, env, "github.com/test/a", "a")
+	pb := daemontest.MakeProject(t, env, "github.com/test/b", "b")
+	daemontest.MakeIssue(t, env, pa, "a1")
+	daemontest.MakeIssue(t, env, pb, "b1")
 
-	resp := openSSE(t, env, "project_id="+strconv.FormatInt(pa, 10)+"&after_id=0", nil)
+	resp := daemontest.OpenStream(t, env, "/api/v1/events/stream?project_id="+strconv.FormatInt(pa, 10)+"&after_id=0", nil)
 	defer func() { _ = resp.Body.Close() }()
 	frames := readSSEFramesUntilN(t, resp.Body, 2, 2*time.Second)
 	require.Len(t, frames, 2)
@@ -795,12 +751,12 @@ func TestSSE_PerProjectFilterExcludesOtherProjects(t *testing.T) {
 
 func TestSSE_ResetWhenCursorInsidePurgeGap(t *testing.T) {
 	env := testenv.New(t)
-	pid := mkProject(t, env, "github.com/test/a", "a")
-	is := mkIssue(t, env, pid, "doomed")
+	pid := daemontest.MakeProject(t, env, "github.com/test/a", "a")
+	is := daemontest.MakeIssue(t, env, pid, "doomed")
 	_, err := env.DB.PurgeIssue(t.Context(), is.ID, "tester", nil)
 	require.NoError(t, err)
 
-	resp := openSSE(t, env, "after_id=0", nil)
+	resp := daemontest.OpenStream(t, env, "/api/v1/events/stream?after_id=0", nil)
 	defer func() { _ = resp.Body.Close() }()
 
 	frames := readSSEFramesUntilN(t, resp.Body, 1, 2*time.Second)
@@ -812,10 +768,10 @@ func TestSSE_ResetWhenCursorInsidePurgeGap(t *testing.T) {
 
 func TestSSE_DrainFollowedByLiveBroadcast(t *testing.T) {
 	env := testenv.New(t)
-	pid := mkProject(t, env, "github.com/test/a", "a")
-	mkIssue(t, env, pid, "first")
+	pid := daemontest.MakeProject(t, env, "github.com/test/a", "a")
+	daemontest.MakeIssue(t, env, pid, "first")
 
-	resp := openSSE(t, env, "after_id=0", nil)
+	resp := daemontest.OpenStream(t, env, "/api/v1/events/stream?after_id=0", nil)
 	defer func() { _ = resp.Body.Close() }()
 	framer := daemontest.NewSSEFramer(resp.Body)
 
@@ -833,7 +789,7 @@ func TestSSE_DrainFollowedByLiveBroadcast(t *testing.T) {
 	assert.Equal(t, "issue.created", second.Event)
 
 	// Now create a second issue via HTTP so the handler fires a live broadcast.
-	envPostJSON(t, env, daemontest.ProjectPath(pid)+"/issues",
+	daemontest.EnvPostJSON(t, env, daemontest.ProjectPath(pid)+"/issues",
 		map[string]string{"title": "second", "actor": "tester"}, nil)
 
 	third, ok := framer.Next(t, 2*time.Second)
@@ -847,7 +803,7 @@ func TestProjectCreateBroadcastsLiveEvent(t *testing.T) {
 	sub := env.Broadcaster.Subscribe(httpd.SubFilter{})
 	defer sub.Unsub()
 
-	envPostJSON(t, env, "/api/v1/projects", map[string]string{
+	daemontest.EnvPostJSON(t, env, "/api/v1/projects", map[string]string{
 		"name": "example-project", "actor": "user-a",
 	}, nil)
 
@@ -859,7 +815,7 @@ func TestProjectCreateBroadcastsLiveEvent(t *testing.T) {
 
 func TestProjectRenameBroadcastsLiveEvent(t *testing.T) {
 	env := testenv.New(t)
-	projectID := mkProject(t, env, "", "example-project")
+	projectID := daemontest.MakeProject(t, env, "", "example-project")
 	sub := env.Broadcaster.Subscribe(httpd.SubFilter{ProjectID: projectID})
 	defer sub.Unsub()
 
@@ -875,14 +831,14 @@ func TestProjectRenameBroadcastsLiveEvent(t *testing.T) {
 
 func TestProjectMergeBroadcastsLiveEvent(t *testing.T) {
 	env := testenv.New(t)
-	targetID := mkProject(t, env, "", "example-project")
-	sourceID := mkProject(t, env, "", "example-workspace")
+	targetID := daemontest.MakeProject(t, env, "", "example-project")
+	sourceID := daemontest.MakeProject(t, env, "", "example-workspace")
 	targetSub := env.Broadcaster.Subscribe(httpd.SubFilter{ProjectID: targetID})
 	defer targetSub.Unsub()
 	sourceSub := env.Broadcaster.Subscribe(httpd.SubFilter{ProjectID: sourceID})
 	defer sourceSub.Unsub()
 
-	envPostJSON(t, env, daemontest.ProjectPath(targetID)+"/merge", map[string]any{
+	daemontest.EnvPostJSON(t, env, daemontest.ProjectPath(targetID)+"/merge", map[string]any{
 		"source_project_id": sourceID, "actor": "user-a",
 	}, nil)
 
@@ -907,14 +863,14 @@ func TestSSE_ProjectMergeBetweenValidationAndSubscriptionResetsAndCloses(t *test
 		}
 		cfg.DB = gated
 	})
-	targetID := mkProject(t, env, "", "example-project")
-	sourceID := mkProject(t, env, "", "example-workspace")
+	targetID := daemontest.MakeProject(t, env, "", "example-project")
+	sourceID := daemontest.MakeProject(t, env, "", "example-workspace")
 	gated.projectID = sourceID
 	maxID, err := env.DB.MaxEventID(t.Context())
 	require.NoError(t, err)
 
-	response := openSSE(t, env,
-		"project_id="+strconv.FormatInt(sourceID, 10)+"&after_id="+strconv.FormatInt(maxID, 10), nil)
+	response := daemontest.OpenStream(t, env,
+		"/api/v1/events/stream?project_id="+strconv.FormatInt(sourceID, 10)+"&after_id="+strconv.FormatInt(maxID, 10), nil)
 	defer func() { _ = response.Body.Close() }()
 	select {
 	case <-gated.entered:
@@ -922,7 +878,7 @@ func TestSSE_ProjectMergeBetweenValidationAndSubscriptionResetsAndCloses(t *test
 		t.Fatal("stream did not reach its post-subscription project existence check")
 	}
 
-	envPostJSON(t, env, daemontest.ProjectPath(targetID)+"/merge", map[string]any{
+	daemontest.EnvPostJSON(t, env, daemontest.ProjectPath(targetID)+"/merge", map[string]any{
 		"source_project_id": sourceID, "actor": "user-a",
 	}, nil)
 	close(gated.release)
@@ -940,9 +896,9 @@ func TestSSE_ProjectMergeBetweenValidationAndSubscriptionResetsAndCloses(t *test
 
 func TestSSE_LivePhaseOmitsTokenEvents(t *testing.T) {
 	env := testenv.New(t)
-	pid := mkProject(t, env, "github.com/test/a", "a")
+	pid := daemontest.MakeProject(t, env, "github.com/test/a", "a")
 
-	resp := openSSE(t, env, "after_id=1", nil)
+	resp := daemontest.OpenStream(t, env, "/api/v1/events/stream?after_id=1", nil)
 	defer func() { _ = resp.Body.Close() }()
 	framer := daemontest.NewSSEFramer(resp.Body)
 
@@ -958,7 +914,7 @@ func TestSSE_LivePhaseOmitsTokenEvents(t *testing.T) {
 	_, ok := framer.Next(t, 150*time.Millisecond) //nolint:kennlint // deadlinetest: bounded absence checks that token creation produces no live frame
 	assert.False(t, ok, "token.created must not be emitted as a live frame")
 
-	envPostJSON(t, env, daemontest.ProjectPath(pid)+"/issues",
+	daemontest.EnvPostJSON(t, env, daemontest.ProjectPath(pid)+"/issues",
 		map[string]string{"title": "visible", "actor": "tester"}, nil)
 	visible, ok := framer.Next(t, 2*time.Second)
 	require.True(t, ok, "normal live event should still arrive")
@@ -967,7 +923,7 @@ func TestSSE_LivePhaseOmitsTokenEvents(t *testing.T) {
 
 func TestSSE_UnscopedDBTokenExpiryClosesStream(t *testing.T) {
 	env := testenv.New(t, testenv.WithRequireTokenIdentity())
-	projectID := mkProject(t, env, "example-project", "example-project")
+	projectID := daemontest.MakeProject(t, env, "example-project", "example-project")
 	token := strings.Repeat("x", 64)
 	expiresAt := time.Now().UTC().Add(750 * time.Millisecond)
 	_, _, err := env.DB.CreateAPIToken(t.Context(), db.CreateAPITokenParams{
@@ -978,7 +934,7 @@ func TestSSE_UnscopedDBTokenExpiryClosesStream(t *testing.T) {
 	afterID, err := env.DB.MaxEventID(t.Context())
 	require.NoError(t, err)
 
-	resp := openSSE(t, env, "after_id="+strconv.FormatInt(afterID, 10),
+	resp := daemontest.OpenStream(t, env, "/api/v1/events/stream?after_id="+strconv.FormatInt(afterID, 10),
 		http.Header{"Authorization": {"Bearer " + token}})
 	defer func() { _ = resp.Body.Close() }()
 	require.Equal(t, http.StatusOK, resp.StatusCode)
@@ -1019,10 +975,10 @@ func TestSSE_SettingsResetKeepsStreamCursor(t *testing.T) {
 
 func TestSSE_LiveResetClosesStream(t *testing.T) {
 	env := testenv.New(t)
-	pid := mkProject(t, env, "github.com/test/a", "a")
-	is := mkIssue(t, env, pid, "doomed")
+	pid := daemontest.MakeProject(t, env, "github.com/test/a", "a")
+	is := daemontest.MakeIssue(t, env, pid, "doomed")
 
-	resp := openSSE(t, env, "after_id=0", nil)
+	resp := daemontest.OpenStream(t, env, "/api/v1/events/stream?after_id=0", nil)
 	defer func() { _ = resp.Body.Close() }()
 	framer := daemontest.NewSSEFramer(resp.Body)
 
@@ -1061,23 +1017,23 @@ func TestSSE_LiveResetClosesStream(t *testing.T) {
 
 func TestSSE_ParentReplaceEmitsTwoFrames(t *testing.T) {
 	env := testenv.New(t)
-	pid := mkProject(t, env, "github.com/test/a", "a")
-	first := mkIssue(t, env, pid, "first")   // initial parent
-	second := mkIssue(t, env, pid, "second") // replacement parent
-	child := mkIssue(t, env, pid, "child")
+	pid := daemontest.MakeProject(t, env, "github.com/test/a", "a")
+	first := daemontest.MakeIssue(t, env, pid, "first")   // initial parent
+	second := daemontest.MakeIssue(t, env, pid, "second") // replacement parent
+	child := daemontest.MakeIssue(t, env, pid, "child")
 
 	// Initial parent link child → first.
-	envPostJSON(t, env, daemontest.IssuePathRef(pid, child.ShortID, "links"),
+	daemontest.EnvPostJSON(t, env, daemontest.IssuePathRef(pid, child.ShortID, "links"),
 		map[string]any{"actor": "tester", "type": "parent", "to_ref": first.ShortID}, nil)
 
 	// Subscribe AFTER the initial link so we don't see its frame in the drain.
 	maxID, err := env.DB.MaxEventID(t.Context())
 	require.NoError(t, err)
-	sseResp := openSSE(t, env, "after_id="+strconv.FormatInt(maxID, 10), nil)
+	sseResp := daemontest.OpenStream(t, env, "/api/v1/events/stream?after_id="+strconv.FormatInt(maxID, 10), nil)
 	defer func() { _ = sseResp.Body.Close() }()
 
 	// Re-parent child → second with replace.
-	envPostJSON(t, env, daemontest.IssuePathRef(pid, child.ShortID, "links"),
+	daemontest.EnvPostJSON(t, env, daemontest.IssuePathRef(pid, child.ShortID, "links"),
 		map[string]any{"actor": "tester", "type": "parent", "to_ref": second.ShortID, "replace": true}, nil)
 
 	// Live phase delivers two frames in order: issue.unlinked then issue.linked.
@@ -1109,7 +1065,7 @@ func TestSSE_LiveHeartbeatKeepsConnectionAlive(t *testing.T) {
 	// We don't wait for a 25s heartbeat; we only verify the stream isn't
 	// immediately torn down.
 	env := testenv.New(t)
-	resp := openSSE(t, env, "after_id=0", nil)
+	resp := daemontest.OpenStream(t, env, "/api/v1/events/stream?after_id=0", nil)
 	defer func() { _ = resp.Body.Close() }()
 
 	// Read the : connected\n\n preamble.
@@ -1127,13 +1083,13 @@ type storageOnlyWrapper struct{ db.Storage }
 func TestSSE_CursorAheadOfHeadResetsAndCloses(t *testing.T) {
 	t.Run("non_empty_history", func(t *testing.T) {
 		env := testenv.New(t)
-		pid := mkProject(t, env, "https://github.com/example/a.git", "a")
-		mkIssue(t, env, pid, "existing")
+		pid := daemontest.MakeProject(t, env, "https://github.com/example/a.git", "a")
+		daemontest.MakeIssue(t, env, pid, "existing")
 		head, err := env.DB.MaxEventID(t.Context())
 		require.NoError(t, err)
 		require.Positive(t, head)
 
-		resp := openSSE(t, env, "project_id="+strconv.FormatInt(pid, 10), http.Header{
+		resp := daemontest.OpenStream(t, env, "/api/v1/events/stream?project_id="+strconv.FormatInt(pid, 10), http.Header{
 			"Last-Event-ID": {strconv.FormatInt(head+1000, 10)},
 		})
 		defer func() { _ = resp.Body.Close() }()
@@ -1152,12 +1108,12 @@ func TestSSE_CursorAheadOfHeadResetsAndCloses(t *testing.T) {
 		}
 
 		// Reconnecting at the returned reset cursor stays live and receives new events.
-		resp2 := openSSE(t, env, "project_id="+strconv.FormatInt(pid, 10), http.Header{
+		resp2 := daemontest.OpenStream(t, env, "/api/v1/events/stream?project_id="+strconv.FormatInt(pid, 10), http.Header{
 			"Last-Event-ID": {strconv.FormatInt(head, 10)},
 		})
 		defer func() { _ = resp2.Body.Close() }()
 		framer2 := daemontest.NewSSEFramer(resp2.Body)
-		envPostJSON(t, env, daemontest.ProjectPath(pid)+"/issues",
+		daemontest.EnvPostJSON(t, env, daemontest.ProjectPath(pid)+"/issues",
 			map[string]string{"title": "probe", "actor": "tester"}, nil)
 		live, ok := framer2.Next(t, 2*time.Second)
 		require.True(t, ok, "live event should arrive after reconnecting at reset cursor")
@@ -1167,7 +1123,7 @@ func TestSSE_CursorAheadOfHeadResetsAndCloses(t *testing.T) {
 
 	t.Run("empty_database", func(t *testing.T) {
 		env := testenv.New(t)
-		resp := openSSE(t, env, "after_id=1000", nil)
+		resp := daemontest.OpenStream(t, env, "/api/v1/events/stream?after_id=1000", nil)
 		defer func() { _ = resp.Body.Close() }()
 		require.Equal(t, http.StatusOK, resp.StatusCode)
 
@@ -1186,8 +1142,8 @@ func TestSSE_CursorAheadOfHeadResetsAndCloses(t *testing.T) {
 
 	t.Run("after_purge_resets_to_reserved_cursor_without_loop", func(t *testing.T) {
 		env := testenv.New(t)
-		pid := mkProject(t, env, "https://github.com/example/a.git", "a")
-		doomed := mkIssue(t, env, pid, "doomed")
+		pid := daemontest.MakeProject(t, env, "https://github.com/example/a.git", "a")
+		doomed := daemontest.MakeIssue(t, env, pid, "doomed")
 		purgeLog, err := env.DB.PurgeIssue(t.Context(), doomed.ID, "tester", nil)
 		require.NoError(t, err)
 		require.NotNil(t, purgeLog.PurgeResetAfterEventID)
@@ -1196,7 +1152,7 @@ func TestSSE_CursorAheadOfHeadResetsAndCloses(t *testing.T) {
 		require.NoError(t, err)
 		require.Greater(t, purgeCursor, maxEventID, "precondition: purge reset cursor sits above max event row")
 
-		resp := openSSE(t, env, "project_id="+strconv.FormatInt(pid, 10), http.Header{
+		resp := daemontest.OpenStream(t, env, "/api/v1/events/stream?project_id="+strconv.FormatInt(pid, 10), http.Header{
 			"Last-Event-ID": {strconv.FormatInt(purgeCursor+1000, 10)},
 		})
 		defer func() { _ = resp.Body.Close() }()
@@ -1213,12 +1169,12 @@ func TestSSE_CursorAheadOfHeadResetsAndCloses(t *testing.T) {
 		}
 
 		// Reconnecting at purgeCursor must not trigger another reset and must deliver new events.
-		resp2 := openSSE(t, env, "project_id="+strconv.FormatInt(pid, 10), http.Header{
+		resp2 := daemontest.OpenStream(t, env, "/api/v1/events/stream?project_id="+strconv.FormatInt(pid, 10), http.Header{
 			"Last-Event-ID": {strconv.FormatInt(purgeCursor, 10)},
 		})
 		defer func() { _ = resp2.Body.Close() }()
 		framer2 := daemontest.NewSSEFramer(resp2.Body)
-		envPostJSON(t, env, daemontest.ProjectPath(pid)+"/issues",
+		daemontest.EnvPostJSON(t, env, daemontest.ProjectPath(pid)+"/issues",
 			map[string]string{"title": "after-purge", "actor": "tester"}, nil)
 		live, ok := framer2.Next(t, 2*time.Second)
 		require.True(t, ok, "live event should arrive after reconnecting at purge reset cursor")
@@ -1231,14 +1187,14 @@ func TestSSE_CursorAheadOfHeadResetsAndCloses(t *testing.T) {
 			cfg.DB = storageOnlyWrapper{Storage: cfg.DB}
 			cfg.UIStore = nil
 		})
-		pid := mkProject(t, env, "https://github.com/example/a.git", "a")
-		doomed := mkIssue(t, env, pid, "doomed")
+		pid := daemontest.MakeProject(t, env, "https://github.com/example/a.git", "a")
+		doomed := daemontest.MakeIssue(t, env, pid, "doomed")
 		purgeLog, err := env.DB.PurgeIssue(t.Context(), doomed.ID, "tester", nil)
 		require.NoError(t, err)
 		require.NotNil(t, purgeLog.PurgeResetAfterEventID)
 		purgeCursor := *purgeLog.PurgeResetAfterEventID
 
-		resp := openSSE(t, env, "project_id="+strconv.FormatInt(pid, 10), http.Header{
+		resp := daemontest.OpenStream(t, env, "/api/v1/events/stream?project_id="+strconv.FormatInt(pid, 10), http.Header{
 			"Last-Event-ID": {strconv.FormatInt(purgeCursor+1000, 10)},
 		})
 		defer func() { _ = resp.Body.Close() }()
@@ -1248,12 +1204,12 @@ func TestSSE_CursorAheadOfHeadResetsAndCloses(t *testing.T) {
 		assert.Equal(t, "sync.reset_required", reset.Event)
 		assert.Equal(t, strconv.FormatInt(purgeCursor, 10), reset.ID)
 
-		resp2 := openSSE(t, env, "project_id="+strconv.FormatInt(pid, 10), http.Header{
+		resp2 := daemontest.OpenStream(t, env, "/api/v1/events/stream?project_id="+strconv.FormatInt(pid, 10), http.Header{
 			"Last-Event-ID": {strconv.FormatInt(purgeCursor, 10)},
 		})
 		defer func() { _ = resp2.Body.Close() }()
 		framer2 := daemontest.NewSSEFramer(resp2.Body)
-		envPostJSON(t, env, daemontest.ProjectPath(pid)+"/issues",
+		daemontest.EnvPostJSON(t, env, daemontest.ProjectPath(pid)+"/issues",
 			map[string]string{"title": "probe", "actor": "tester"}, nil)
 		live, ok := framer2.Next(t, 2*time.Second)
 		require.True(t, ok)
@@ -1263,7 +1219,7 @@ func TestSSE_CursorAheadOfHeadResetsAndCloses(t *testing.T) {
 
 func TestEventTypeFiltersRejectInvalidPrefixes(t *testing.T) {
 	env := testenv.New(t)
-	pid := mkProject(t, env, "", "example-project")
+	pid := daemontest.MakeProject(t, env, "", "example-project")
 	for _, path := range []string{"/api/v1/events", daemontest.ProjectPath(pid) + "/events", "/api/v1/events/stream"} {
 		queries := []string{"type=", "exclude_type="}
 		if path == "/api/v1/events" {
@@ -1281,8 +1237,8 @@ func TestEventTypeFiltersRejectInvalidPrefixes(t *testing.T) {
 func TestSSE_TypeFiltersReplayAndLive(t *testing.T) {
 	env, pid, observe := eventFilterFixture(t)
 	observe()
-	issue := mkIssue(t, env, pid, "Work")
-	resp := openSSE(t, env, "type=cron.&type=issue.&exclude_type=cron.job.&exclude_type=cron.run.", nil)
+	issue := daemontest.MakeIssue(t, env, pid, "Work")
+	resp := daemontest.OpenStream(t, env, "/api/v1/events/stream?type=cron.&type=issue.&exclude_type=cron.job.&exclude_type=cron.run.", nil)
 	defer func() { _ = resp.Body.Close() }()
 	framer := daemontest.NewSSEFramer(resp.Body)
 	first, ok := framer.Next(t, 2*time.Second)
@@ -1290,7 +1246,7 @@ func TestSSE_TypeFiltersReplayAndLive(t *testing.T) {
 	require.Equal(t, "issue.created", first.Event)
 
 	observe()
-	envPostJSON(t, env, daemontest.IssuePathRef(pid, issue.ShortID, "comments"), map[string]string{"actor": "tester", "body": "Progress"}, nil)
+	daemontest.EnvPostJSON(t, env, daemontest.IssuePathRef(pid, issue.ShortID, "comments"), map[string]string{"actor": "tester", "body": "Progress"}, nil)
 	next, ok := framer.Next(t, 2*time.Second)
 	require.True(t, ok)
 	require.Equal(t, "issue.commented", next.Event)

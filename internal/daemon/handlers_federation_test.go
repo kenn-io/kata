@@ -23,7 +23,6 @@ import (
 	"go.kenn.io/kata/internal/api"
 	clientpkg "go.kenn.io/kata/internal/client"
 	"go.kenn.io/kata/internal/config"
-	"go.kenn.io/kata/internal/daemon"
 	"go.kenn.io/kata/internal/daemon/daemontest"
 	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/daemon/replica"
@@ -58,7 +57,7 @@ func TestProviderStatusReadsOneSnapshotAndKeepsProjectIdentity(t *testing.T) {
 	_, err = env.DB.CreateProject(t.Context(), "pending")
 	require.NoError(t, err)
 	var body api.FederationStatusBody
-	envGetJSON(t, env, "/api/v1/federation/status", &body)
+	daemontest.EnvGetJSON(t, env, "/api/v1/federation/status", &body)
 	require.Len(t, body.Statuses, 2)
 	assert.ElementsMatch(t, []string{"renamed", "renamed-pending"}, []string{body.Statuses[0].ProjectName, body.Statuses[1].ProjectName})
 	assert.Nil(t, body.Statuses[0].CredentialExpiresAt)
@@ -71,7 +70,7 @@ func TestProviderStatusReadsOneSnapshotAndKeepsProjectIdentity(t *testing.T) {
 	})
 	require.NoError(t, err)
 	credentials.ListCalls = 0
-	envGetJSON(t, env, "/api/v1/federation/status", &body)
+	daemontest.EnvGetJSON(t, env, "/api/v1/federation/status", &body)
 	require.Len(t, body.Statuses, 2)
 	assert.Equal(t, 1, credentials.ListCalls)
 	assert.Zero(t, credentials.ReadCalls, "bound providers use the same snapshot as pending ones")
@@ -123,7 +122,7 @@ func TestProviderPendingCredentialBlocksClaimForwarding(t *testing.T) {
 			hubHits.Store(0)
 			credentials.Credentials[project.UID] = tc.cred
 			var statusBody api.FederationStatusBody
-			envGetJSON(t, env, "/api/v1/federation/status", &statusBody)
+			daemontest.EnvGetJSON(t, env, "/api/v1/federation/status", &statusBody)
 			require.Len(t, statusBody.Statuses, 1)
 			assert.Equal(t, tc.wantStatus, statusBody.Statuses[0].ProviderStatus)
 
@@ -174,7 +173,7 @@ func TestFederationStatusIncludesPerProjectReconciliation(t *testing.T) {
 	require.NoError(t, err)
 
 	var body api.FederationStatusBody
-	envGetJSON(t, env, "/api/v1/federation/status", &body)
+	daemontest.EnvGetJSON(t, env, "/api/v1/federation/status", &body)
 	require.Len(t, body.Statuses, 2)
 	for _, status := range body.Statuses {
 		assert.Contains(t, []string{"drafts", "requested"}, status.ProjectName)
@@ -186,7 +185,7 @@ func TestFederationStatusIncludesPerProjectReconciliation(t *testing.T) {
 	}
 
 	var single api.FederationStatusBody
-	envGetJSON(t, env, fmt.Sprintf("/api/v1/projects/%d/federation/status", requested.ID), &single)
+	daemontest.EnvGetJSON(t, env, fmt.Sprintf("/api/v1/projects/%d/federation/status", requested.ID), &single)
 	require.Len(t, single.Statuses, 1)
 	assert.Equal(t, requested.ID, single.Statuses[0].ProjectID)
 	assert.Equal(t, requested.UID, single.Statuses[0].ProjectUID)
@@ -225,7 +224,7 @@ func TestFederationEnableAndMetadata(t *testing.T) {
 	require.NoError(t, err)
 
 	var enabled api.ProjectFederationBody
-	resp := envDoJSON(t, env, http.MethodPost,
+	resp := daemontest.EnvDoJSON(t, env, http.MethodPost,
 		daemontest.ProjectPath(project.ID)+"/federation/enable",
 		map[string]any{"actor": "tester"}, &enabled)
 	require.Equal(t, http.StatusOK, resp.StatusCode)
@@ -238,7 +237,7 @@ func TestFederationEnableAndMetadata(t *testing.T) {
 	assertFederationEventCount(t, env.DB, "issue.snapshot", 1)
 
 	var enabledAgain api.ProjectFederationBody
-	resp = envDoJSON(t, env, http.MethodPost,
+	resp = daemontest.EnvDoJSON(t, env, http.MethodPost,
 		daemontest.ProjectPath(project.ID)+"/federation/enable",
 		map[string]any{"actor": "tester"}, &enabledAgain)
 	require.Equal(t, http.StatusOK, resp.StatusCode)
@@ -247,7 +246,7 @@ func TestFederationEnableAndMetadata(t *testing.T) {
 	assertFederationEventCount(t, env.DB, "issue.snapshot", 1)
 
 	var got api.ProjectFederationBody
-	envGetJSON(t, env, daemontest.ProjectPath(project.ID)+"/federation", &got)
+	daemontest.EnvGetJSON(t, env, daemontest.ProjectPath(project.ID)+"/federation", &got)
 	assert.Equal(t, enabled, got)
 }
 
@@ -262,13 +261,13 @@ func TestFederationEnableAllowsGitHubSyncedProject(t *testing.T) {
 		SourceKey:       "github:R_example_repo_1",
 		RemoteID:        "R_example_repo_1",
 		DisplayName:     "example-org/example-repo",
-		Config:          mustDaemonGitHubSyncConfig(t, "github.com", "example-org", "example-repo", 1001),
+		Config:          daemontest.MustDaemonGitHubSyncConfig(t, "github.com", "example-org", "example-repo", 1001),
 		IntervalSeconds: 300,
 	})
 	require.NoError(t, err)
 
 	var enabled api.ProjectFederationBody
-	resp := envDoJSON(t, env, http.MethodPost,
+	resp := daemontest.EnvDoJSON(t, env, http.MethodPost,
 		daemontest.ProjectPath(project.ID)+"/federation/enable",
 		map[string]any{"actor": "tester"}, &enabled)
 
@@ -427,7 +426,7 @@ func TestFederationMetadataRecoversBaselineAfterPurgeReset(t *testing.T) {
 	require.NotNil(t, purgeLog.PurgeResetAfterEventID)
 
 	var got api.ProjectFederationBody
-	envGetJSON(t, env, daemontest.ProjectPath(project.ID)+"/federation", &got)
+	daemontest.EnvGetJSON(t, env, daemontest.ProjectPath(project.ID)+"/federation", &got)
 
 	assert.Greater(t, got.ReplayHorizonEventID, *purgeLog.PurgeResetAfterEventID)
 	binding, err := env.DB.FederationBindingByProject(ctx, project.ID)
@@ -441,7 +440,7 @@ func TestFederationReplicaCreatesProjectAndBinding(t *testing.T) {
 	defer sub.Unsub()
 
 	var out api.CreateFederationReplicaResponseBody
-	resp := envDoJSON(t, env, http.MethodPost, "/api/v1/federation/replicas", map[string]any{
+	resp := daemontest.EnvDoJSON(t, env, http.MethodPost, "/api/v1/federation/replicas", map[string]any{
 		"hub_url":                 "http://127.0.0.1:7373",
 		"hub_project_id":          42,
 		"hub_project_uid":         "01HZNQ7VFPK1XGD8R5MABCD4EX",
@@ -486,7 +485,7 @@ func TestCreateFederationReplicaRoutePreservesHubURLPathPrefix(t *testing.T) {
 	env := testenv.New(t)
 
 	var out api.CreateFederationReplicaResponseBody
-	resp := envDoJSON(t, env, http.MethodPost, "/api/v1/federation/replicas", map[string]any{
+	resp := daemontest.EnvDoJSON(t, env, http.MethodPost, "/api/v1/federation/replicas", map[string]any{
 		"hub_url":                 "https://daemon.example/kata/hub/",
 		"hub_project_id":          42,
 		"hub_project_uid":         "01HZNQ7VFPK1XGD8R5MABCD4EX",
@@ -512,7 +511,7 @@ func TestCreateFederationReplicaAcceptsCanonicalEquivalentHubEndpoint(t *testing
 		"token":                   "first-token",
 		"capabilities":            "pull",
 	}
-	resp := envDoJSON(t, env, http.MethodPost, "/api/v1/federation/replicas", body, nil)
+	resp := daemontest.EnvDoJSON(t, env, http.MethodPost, "/api/v1/federation/replicas", body, nil)
 	require.Equal(t, http.StatusOK, resp.StatusCode)
 	body["hub_url"] = "http://localhost/api/v1/"
 	body["token"] = "replacement-token"
@@ -526,11 +525,11 @@ func TestCreateFederationReplicaAcceptsCanonicalEquivalentHubEndpoint(t *testing
 }
 
 func TestFederationRebindHandlerUsesNamedServerCatalog(t *testing.T) {
-	d := openTestDB(t)
+	d := daemontest.OpenTestDB(t)
 	ctx := t.Context()
-	project, err := d.db.CreateProjectWithUID(ctx, "spoke-project", daemontest.ReplicaHubProjectUID)
+	project, err := d.Db.CreateProjectWithUID(ctx, "spoke-project", daemontest.ReplicaHubProjectUID)
 	require.NoError(t, err)
-	_, err = d.db.UpsertFederationBinding(ctx, db.FederationBinding{
+	_, err = d.Db.UpsertFederationBinding(ctx, db.FederationBinding{
 		ProjectID: project.ID, Role: db.FederationRoleSpoke,
 		HubURL: "http://192.0.2.10:7777", HubProjectID: 42, HubProjectUID: project.UID,
 		ReplayHorizonEventID: 10, PullCursorEventID: 11,
@@ -546,7 +545,7 @@ func TestFederationRebindHandlerUsesNamedServerCatalog(t *testing.T) {
 	})
 	var fetchCalls int
 	ts := daemontest.StartTestServer(t, httpd.Config{
-		DB: d.db, StartedAt: d.now, FederationCredentials: credentials,
+		DB: d.Db, StartedAt: d.Now, FederationCredentials: credentials,
 		FederationCatalog: []config.CatalogDaemonConfig{{
 			Name: "primary-hub", URL: "https://hub.example/reverse-proxy",
 			Token: "catalog-admin-secret",
@@ -576,7 +575,7 @@ func TestFederationRebindHandlerUsesNamedServerCatalog(t *testing.T) {
 		Project map[string]jsontext.Value `json:"project"`
 	}
 	require.NoError(t, json.Unmarshal(body, &rawOutput))
-	assert.ElementsMatch(t, []string{"id", "uid", "name"}, mapKeys(rawOutput.Project))
+	assert.ElementsMatch(t, []string{"id", "uid", "name"}, daemontest.MapKeys(rawOutput.Project))
 	assert.NotContains(t, string(body), "reverse-proxy")
 	assert.NotContains(t, string(body), "enrollment-secret")
 	assert.NotContains(t, string(body), "catalog-admin-secret")
@@ -594,14 +593,14 @@ func TestFederationRebindHandlerRejectsUnknownOrDuplicateCatalog(t *testing.T) {
 		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			d := openTestDB(t)
-			project, err := d.db.CreateProject(t.Context(), "spoke-project")
+			d := daemontest.OpenTestDB(t)
+			project, err := d.Db.CreateProject(t.Context(), "spoke-project")
 			require.NoError(t, err)
-			_, err = d.db.UpsertFederationBinding(t.Context(), db.FederationBinding{ProjectID: project.ID, Role: db.FederationRoleSpoke, HubURL: "https://hub.example", HubProjectID: 42, HubProjectUID: project.UID, Enabled: true})
+			_, err = d.Db.UpsertFederationBinding(t.Context(), db.FederationBinding{ProjectID: project.ID, Role: db.FederationRoleSpoke, HubURL: "https://hub.example", HubProjectID: 42, HubProjectUID: project.UID, Enabled: true})
 			require.NoError(t, err)
 			fetchCalls := 0
 			ts := daemontest.StartTestServer(t, httpd.Config{
-				DB: d.db, StartedAt: d.now, FederationCatalog: tc.catalog,
+				DB: d.Db, StartedAt: d.Now, FederationCatalog: tc.catalog,
 				FederationRebindFetchMetadata: func(context.Context, string, string, int64) (api.ProjectFederationBody, error) {
 					fetchCalls++
 					return api.ProjectFederationBody{}, nil
@@ -619,17 +618,17 @@ func TestFederationRebindHandlerRejectsUnknownOrDuplicateCatalog(t *testing.T) {
 }
 
 func TestFederationRebindHandlerRejectsHubBinding(t *testing.T) {
-	d := openTestDB(t)
+	d := daemontest.OpenTestDB(t)
 	ctx := t.Context()
-	project, err := d.db.CreateProject(ctx, "hub-project")
+	project, err := d.Db.CreateProject(ctx, "hub-project")
 	require.NoError(t, err)
-	_, err = d.db.UpsertFederationBinding(ctx, db.FederationBinding{
+	_, err = d.Db.UpsertFederationBinding(ctx, db.FederationBinding{
 		ProjectID: project.ID, Role: db.FederationRoleHub,
 		HubProjectUID: project.UID, Enabled: true,
 	})
 	require.NoError(t, err)
 	ts := daemontest.StartTestServer(t, httpd.Config{
-		DB: d.db, StartedAt: d.now,
+		DB: d.Db, StartedAt: d.Now,
 		FederationCatalog: []config.CatalogDaemonConfig{{Name: "primary-hub", URL: "https://hub.example"}},
 	})
 
@@ -652,7 +651,7 @@ func TestCreateFederationReplicaRejectsCredentialConflictWithoutOverwrite(t *tes
 		"token":                   "first-token",
 		"capabilities":            "pull",
 	}
-	resp := envDoJSON(t, env, http.MethodPost, "/api/v1/federation/replicas", body, nil)
+	resp := daemontest.EnvDoJSON(t, env, http.MethodPost, "/api/v1/federation/replicas", body, nil)
 	require.Equal(t, http.StatusOK, resp.StatusCode)
 	conflicting := config.FederationCredential{
 		HubURL:       "https://different-hub.example",
@@ -683,7 +682,7 @@ func TestFederationReplicaRejectsIssueSyncedLocalProject(t *testing.T) {
 		SourceKey:       "github:R_example_repo_1",
 		RemoteID:        "R_example_repo_1",
 		DisplayName:     "example-org/example-repo",
-		Config:          mustDaemonGitHubSyncConfig(t, "github.com", "example-org", "example-repo", 1001),
+		Config:          daemontest.MustDaemonGitHubSyncConfig(t, "github.com", "example-org", "example-repo", 1001),
 		IntervalSeconds: 300,
 	})
 	require.NoError(t, err)
@@ -766,7 +765,7 @@ func TestFederationReplicaSetupIsIdempotentAndUsesJSONTags(t *testing.T) {
 		"actor":                   "tester",
 	}
 	var first api.CreateFederationReplicaResponseBody
-	resp := envDoJSON(t, env, http.MethodPost, "/api/v1/federation/replicas", body, &first)
+	resp := daemontest.EnvDoJSON(t, env, http.MethodPost, "/api/v1/federation/replicas", body, &first)
 	require.Equal(t, http.StatusOK, resp.StatusCode)
 
 	resp, raw := daemontest.EnvDoRaw(t, env, http.MethodPost, "/api/v1/federation/replicas", body, nil)
@@ -796,14 +795,14 @@ func TestFederationReplicaSetupRejoinWithNewReplayHorizonPreservesExistingBindin
 		"token":                   "first-token",
 	}
 	var first api.CreateFederationReplicaResponseBody
-	resp := envDoJSON(t, env, http.MethodPost, "/api/v1/federation/replicas", body, &first)
+	resp := daemontest.EnvDoJSON(t, env, http.MethodPost, "/api/v1/federation/replicas", body, &first)
 	require.Equal(t, http.StatusOK, resp.StatusCode)
 	require.NoError(t, env.DB.AdvanceFederationPullCursor(t.Context(), first.Project.ID, 11))
 
 	body["replay_horizon_event_id"] = int64(12)
 	body["token"] = "second-token"
 	var second api.CreateFederationReplicaResponseBody
-	resp = envDoJSON(t, env, http.MethodPost, "/api/v1/federation/replicas", body, &second)
+	resp = daemontest.EnvDoJSON(t, env, http.MethodPost, "/api/v1/federation/replicas", body, &second)
 
 	require.Equal(t, http.StatusOK, resp.StatusCode)
 	assert.Equal(t, int64(9), second.Binding.ReplayHorizonEventID)
@@ -824,7 +823,7 @@ func TestFederationReplicaSetupRejectsIncompatibleRetry(t *testing.T) {
 		"actor":                   "wesm",
 		"token":                   "original-token",
 	}
-	resp := envDoJSON(t, env, http.MethodPost, "/api/v1/federation/replicas", body, nil)
+	resp := daemontest.EnvDoJSON(t, env, http.MethodPost, "/api/v1/federation/replicas", body, nil)
 	require.Equal(t, http.StatusOK, resp.StatusCode)
 	body["hub_project_id"] = int64(43)
 	body["token"] = "wrong-token"
@@ -843,7 +842,7 @@ func TestFederationReplicaSetupPushEnabledWritesCredentialAndEnablesPush(t *test
 	env := testenv.New(t)
 
 	var out api.CreateFederationReplicaResponseBody
-	resp := envDoJSON(t, env, http.MethodPost, "/api/v1/federation/replicas", map[string]any{
+	resp := daemontest.EnvDoJSON(t, env, http.MethodPost, "/api/v1/federation/replicas", map[string]any{
 		"hub_url":                 "http://127.0.0.1:7373",
 		"hub_project_id":          42,
 		"hub_project_uid":         "01HZNQ7VFPK1XGD8R5MABCD4EX",
@@ -870,7 +869,7 @@ func TestFederationReplicaSetupPushEnabledWritesCredentialAndEnablesPush(t *test
 func TestFederationReplicaSetupRejectsPushEnabledWithoutPushCapability(t *testing.T) {
 	env := testenv.New(t)
 
-	resp := envDoJSON(t, env, http.MethodPost, "/api/v1/federation/replicas", map[string]any{
+	resp := daemontest.EnvDoJSON(t, env, http.MethodPost, "/api/v1/federation/replicas", map[string]any{
 		"hub_url":                 "http://127.0.0.1:7373",
 		"hub_project_id":          42,
 		"hub_project_uid":         "01HZNQ7VFPK1XGD8R5MABCD4EX",
@@ -910,7 +909,7 @@ func TestFederationReplicaSetupAdoptsExistingProject(t *testing.T) {
 		"adopt_existing":          true,
 	}
 	var out api.CreateFederationReplicaResponseBody
-	resp := envDoJSON(t, env, http.MethodPost, "/api/v1/federation/replicas", body, &out)
+	resp := daemontest.EnvDoJSON(t, env, http.MethodPost, "/api/v1/federation/replicas", body, &out)
 
 	require.Equal(t, http.StatusOK, resp.StatusCode)
 	assert.True(t, out.Adopted)
@@ -929,7 +928,7 @@ func TestFederationReplicaSetupAdoptsExistingProject(t *testing.T) {
 	assert.Equal(t, "01HZNQ7VFPK1XGD8R5MABCD4EX", binding.HubProjectUID)
 
 	var retry api.CreateFederationReplicaResponseBody
-	resp = envDoJSON(t, env, http.MethodPost, "/api/v1/federation/replicas", body, &retry)
+	resp = daemontest.EnvDoJSON(t, env, http.MethodPost, "/api/v1/federation/replicas", body, &retry)
 	require.Equal(t, http.StatusOK, resp.StatusCode)
 	assert.False(t, retry.Adopted)
 
@@ -1000,7 +999,7 @@ func TestFederationReplicaSetupAdoptExistingBindsUnboundProjectWithHubUID(t *tes
 	require.NoError(t, err)
 
 	var out api.CreateFederationReplicaResponseBody
-	resp := envDoJSON(t, env, http.MethodPost, "/api/v1/federation/replicas", map[string]any{
+	resp := daemontest.EnvDoJSON(t, env, http.MethodPost, "/api/v1/federation/replicas", map[string]any{
 		"hub_url":                 "http://127.0.0.1:7373",
 		"hub_project_id":          42,
 		"hub_project_uid":         "01HZNQ7VFPK1XGD8R5MABCD4EX",
@@ -1188,13 +1187,13 @@ func TestFederationReplicaSetupRejectsCredentialDowngradeOnPushBinding(t *testin
 		"push_enabled":            true,
 	}
 	var out api.CreateFederationReplicaResponseBody
-	resp := envDoJSON(t, env, http.MethodPost, "/api/v1/federation/replicas", body, &out)
+	resp := daemontest.EnvDoJSON(t, env, http.MethodPost, "/api/v1/federation/replicas", body, &out)
 	require.Equal(t, http.StatusOK, resp.StatusCode)
 
 	body["token"] = "pull-token"
 	body["capabilities"] = "pull"
 	body["push_enabled"] = false
-	resp = envDoJSON(t, env, http.MethodPost, "/api/v1/federation/replicas", body, nil)
+	resp = daemontest.EnvDoJSON(t, env, http.MethodPost, "/api/v1/federation/replicas", body, nil)
 
 	assert.Equal(t, http.StatusBadRequest, resp.StatusCode)
 	creds, err := config.ReadFederationCredentials()
@@ -1217,7 +1216,7 @@ func TestFederationReplicaSetupPushRetryPreservesHigherCursors(t *testing.T) {
 		"push_enabled":            true,
 	}
 	var first api.CreateFederationReplicaResponseBody
-	resp := envDoJSON(t, env, http.MethodPost, "/api/v1/federation/replicas", body, &first)
+	resp := daemontest.EnvDoJSON(t, env, http.MethodPost, "/api/v1/federation/replicas", body, &first)
 	require.Equal(t, http.StatusOK, resp.StatusCode)
 	require.NoError(t, env.DB.AdvanceFederationPullCursor(t.Context(), first.Project.ID, 99))
 	require.NoError(t, env.DB.AdvanceFederationPushCursor(t.Context(), first.Project.ID, 0))
@@ -1239,7 +1238,7 @@ func TestFederationReplicaSetupPushRetryPreservesHigherCursors(t *testing.T) {
 	require.Greater(t, pendingEventID, int64(0))
 
 	var second api.CreateFederationReplicaResponseBody
-	resp = envDoJSON(t, env, http.MethodPost, "/api/v1/federation/replicas", body, &second)
+	resp = daemontest.EnvDoJSON(t, env, http.MethodPost, "/api/v1/federation/replicas", body, &second)
 	require.Equal(t, http.StatusOK, resp.StatusCode)
 
 	assert.True(t, second.Binding.PushEnabled)
@@ -1251,7 +1250,7 @@ func TestFederationReplicaSetupPushDisabledRemainsReadOnly(t *testing.T) {
 	env := testenv.New(t)
 
 	var out api.CreateFederationReplicaResponseBody
-	resp := envDoJSON(t, env, http.MethodPost, "/api/v1/federation/replicas", map[string]any{
+	resp := daemontest.EnvDoJSON(t, env, http.MethodPost, "/api/v1/federation/replicas", map[string]any{
 		"hub_url":                 "http://127.0.0.1:7373",
 		"hub_project_id":          42,
 		"hub_project_uid":         "01HZNQ7VFPK1XGD8R5MABCD4EX",
@@ -1263,7 +1262,7 @@ func TestFederationReplicaSetupPushDisabledRemainsReadOnly(t *testing.T) {
 	require.Equal(t, http.StatusOK, resp.StatusCode)
 	assert.False(t, out.Binding.PushEnabled)
 
-	resp = envDoJSON(t, env, http.MethodPost, daemontest.ProjectPath(out.Project.ID)+"/issues", map[string]any{
+	resp = daemontest.EnvDoJSON(t, env, http.MethodPost, daemontest.ProjectPath(out.Project.ID)+"/issues", map[string]any{
 		"title": "local write",
 		"actor": "tester",
 	}, nil)
@@ -1290,7 +1289,7 @@ func TestFederationReplicaSetupCanRepairLegacyBlankActorBinding(t *testing.T) {
 	require.NoError(t, err)
 
 	var out api.CreateFederationReplicaResponseBody
-	resp := envDoJSON(t, env, http.MethodPost, "/api/v1/federation/replicas", map[string]any{
+	resp := daemontest.EnvDoJSON(t, env, http.MethodPost, "/api/v1/federation/replicas", map[string]any{
 		"hub_url":                 "http://127.0.0.1:7373",
 		"hub_project_id":          42,
 		"hub_project_uid":         "01HZNQ7VFPK1XGD8R5MABCD4EX",
@@ -1323,7 +1322,7 @@ func TestFederationReplicaSetupCanUpgradePhase1BindingToPush(t *testing.T) {
 		"token":                   "push-token",
 	}
 	var first api.CreateFederationReplicaResponseBody
-	resp := envDoJSON(t, env, http.MethodPost, "/api/v1/federation/replicas", body, &first)
+	resp := daemontest.EnvDoJSON(t, env, http.MethodPost, "/api/v1/federation/replicas", body, &first)
 	require.Equal(t, http.StatusOK, resp.StatusCode)
 	assert.False(t, first.Binding.PushEnabled)
 	res, err := env.DB.ExecContext(t.Context(), `
@@ -1345,7 +1344,7 @@ func TestFederationReplicaSetupCanUpgradePhase1BindingToPush(t *testing.T) {
 	body["capabilities"] = "pull,push"
 
 	var upgraded api.CreateFederationReplicaResponseBody
-	resp = envDoJSON(t, env, http.MethodPost, "/api/v1/federation/replicas", body, &upgraded)
+	resp = daemontest.EnvDoJSON(t, env, http.MethodPost, "/api/v1/federation/replicas", body, &upgraded)
 	require.Equal(t, http.StatusOK, resp.StatusCode)
 
 	assert.True(t, upgraded.Binding.PushEnabled)
@@ -1363,7 +1362,7 @@ func TestFederationReplicaSetupRebindsUnboundUIDHolder(t *testing.T) {
 	require.NoError(t, err)
 
 	var out api.CreateFederationReplicaResponseBody
-	resp := envDoJSON(t, env, http.MethodPost, "/api/v1/federation/replicas", map[string]any{
+	resp := daemontest.EnvDoJSON(t, env, http.MethodPost, "/api/v1/federation/replicas", map[string]any{
 		"hub_url":                 "http://127.0.0.1:7373",
 		"hub_project_id":          42,
 		"hub_project_uid":         "01HZNQ7VFPK1XGD8R5MABCD4EX",
@@ -1474,11 +1473,11 @@ func TestFederationStatusNoBindingsIsEmpty(t *testing.T) {
 	require.NoError(t, err)
 
 	var global federationStatusBodyForTest
-	envGetJSON(t, env, "/api/v1/federation/status", &global)
+	daemontest.EnvGetJSON(t, env, "/api/v1/federation/status", &global)
 	assert.Empty(t, global.Statuses)
 
 	var scoped federationStatusBodyForTest
-	envGetJSON(t, env, daemontest.ProjectPath(project.ID)+"/federation/status", &scoped)
+	daemontest.EnvGetJSON(t, env, daemontest.ProjectPath(project.ID)+"/federation/status", &scoped)
 	assert.Empty(t, scoped.Statuses)
 }
 
@@ -1540,7 +1539,7 @@ func TestFederationStatusSpokeIncludesCursorsQueuesAndLastSync(t *testing.T) {
 	require.NoError(t, err)
 
 	var got federationStatusBodyForTest
-	envGetJSON(t, env, "/api/v1/federation/status", &got)
+	daemontest.EnvGetJSON(t, env, "/api/v1/federation/status", &got)
 
 	require.Len(t, got.Statuses, 1)
 	status := got.Statuses[0]
@@ -1585,7 +1584,7 @@ func TestFederationStatusReadableHubErrors(t *testing.T) {
 	_, err = env.DB.RecordFederationQuarantine(t.Context(), db.RecordFederationQuarantineParams{ProjectID: project.ID, Direction: db.FederationQuarantineDirectionPull, FirstEventID: 1, LastEventID: 1, EventUIDs: []string{"evt-1"}, Error: quarantine.Error(), CreatedAt: time.Now()})
 	require.NoError(t, err)
 	var got federationStatusBodyForTest
-	envGetJSON(t, env, "/api/v1/federation/status", &got)
+	daemontest.EnvGetJSON(t, env, "/api/v1/federation/status", &got)
 	require.Len(t, got.Statuses, 1)
 	require.NotNil(t, got.Statuses[0].LastError)
 	assert.NotEqual(t, joined.Error(), *got.Statuses[0].LastError)
@@ -1611,7 +1610,7 @@ func TestFederationStatusLastHubErrors(t *testing.T) {
 				LastHubErrors json.RawMessage `json:"last_hub_errors"`
 			} `json:"statuses"`
 		}
-		envGetJSON(t, env, fmt.Sprintf("/api/v1/projects/%d/federation/status%s", project.ID, query), &body)
+		daemontest.EnvGetJSON(t, env, fmt.Sprintf("/api/v1/projects/%d/federation/status%s", project.ID, query), &body)
 		require.Len(t, body.Statuses, 1)
 		return body.Statuses[0].LastHubErrors
 	}
@@ -1683,7 +1682,7 @@ func TestFederationStatusCredentialMissingDoesNotLookSecure(t *testing.T) {
 	require.NoError(t, err)
 
 	var got federationStatusBodyForTest
-	envGetJSON(t, env, "/api/v1/federation/status", &got)
+	daemontest.EnvGetJSON(t, env, "/api/v1/federation/status", &got)
 
 	require.Len(t, got.Statuses, 1)
 	status := got.Statuses[0]
@@ -1755,7 +1754,7 @@ func TestFederationStatusIncludesActiveQuarantine(t *testing.T) {
 	require.NoError(t, err)
 
 	var got federationStatusBodyForTest
-	envGetJSON(t, env, "/api/v1/federation/status", &got)
+	daemontest.EnvGetJSON(t, env, "/api/v1/federation/status", &got)
 
 	require.Len(t, got.Statuses, 1)
 	status := got.Statuses[0]
@@ -2011,7 +2010,7 @@ func TestFederationStatusHubIncludesEnrollmentsClaimsAndViolations(t *testing.T)
 	require.NoError(t, err)
 
 	var got federationStatusBodyForTest
-	envGetJSON(t, env, daemontest.ProjectPath(project.ID)+"/federation/status", &got)
+	daemontest.EnvGetJSON(t, env, daemontest.ProjectPath(project.ID)+"/federation/status", &got)
 
 	require.Len(t, got.Statuses, 1)
 	status := got.Statuses[0]
@@ -2039,7 +2038,7 @@ func TestFederationStatusGlobalSkipsArchivedFederatedProjects(t *testing.T) {
 	require.NoError(t, err)
 
 	var got federationStatusBodyForTest
-	envGetJSON(t, env, "/api/v1/federation/status", &got)
+	daemontest.EnvGetJSON(t, env, "/api/v1/federation/status", &got)
 
 	require.Len(t, got.Statuses, 1)
 	assert.Equal(t, active.ID, got.Statuses[0].ProjectID)
@@ -2072,7 +2071,7 @@ func TestFederationStatusDoesNotCountExpiredTimedClaimAsLive(t *testing.T) {
 	require.NoError(t, err)
 
 	var got federationStatusBodyForTest
-	envGetJSON(t, env, daemontest.ProjectPath(project.ID)+"/federation/status", &got)
+	daemontest.EnvGetJSON(t, env, daemontest.ProjectPath(project.ID)+"/federation/status", &got)
 
 	require.Len(t, got.Statuses, 1)
 	assert.Equal(t, int64(0), got.Statuses[0].LiveClaimCount)
@@ -2390,10 +2389,10 @@ func TestRotateFederationEnrollment(t *testing.T) {
 	})
 
 	t.Run("missing trusted proxy actor cannot rotate with a body actor", func(t *testing.T) {
-		server, store, _ := startBearerProxyTestServer(
+		server, store, _ := daemontest.StartBearerProxyTestServer(
 			t,
 			"X-Kata-Actor",
-			bearerProxyOpts{Token: "rotation-proxy-guard-token"},
+			daemontest.BearerProxyOpts{Token: "rotation-proxy-guard-token"},
 		)
 		ctx := t.Context()
 		project, err := store.CreateProject(ctx, "rotation-proxy-guard-project")
@@ -2429,7 +2428,7 @@ func TestRotateFederationEnrollment(t *testing.T) {
 		require.NoError(t, err)
 
 		access := &recordingEnrollmentHostAccess{}
-		server := daemon.NewServer(httpd.Config{DB: store, HostAccess: access})
+		server := testenv.NewServer(httpd.Config{DB: store, HostAccess: access})
 		t.Cleanup(func() { require.NoError(t, server.Close()) })
 		mountedHandler := http.HandlerFunc(func(w http.ResponseWriter, request *http.Request) {
 			principalCtx := httpd.WithPrincipal(request.Context(), httpd.Principal{
@@ -2488,10 +2487,10 @@ func TestRotateFederationEnrollment(t *testing.T) {
 
 func TestTrustedProxyMembersCannotManageLegacyFederationEnrollments(t *testing.T) {
 	t.Run("create", func(t *testing.T) {
-		server, store, _ := startBearerProxyTestServer(
+		server, store, _ := daemontest.StartBearerProxyTestServer(
 			t,
 			"X-Kata-Actor",
-			bearerProxyOpts{Token: "federation-enrollment-proxy-token"}, //nolint:gosec // Test-only proxy credential.
+			daemontest.BearerProxyOpts{Token: "federation-enrollment-proxy-token"}, //nolint:gosec // Test-only proxy credential.
 		)
 		project, err := store.CreateProject(t.Context(), "proxy-enrollment-project")
 		require.NoError(t, err)
@@ -2514,10 +2513,10 @@ func TestTrustedProxyMembersCannotManageLegacyFederationEnrollments(t *testing.T
 	})
 
 	t.Run("rotate", func(t *testing.T) {
-		server, store, _ := startBearerProxyTestServer(
+		server, store, _ := daemontest.StartBearerProxyTestServer(
 			t,
 			"X-Kata-Actor",
-			bearerProxyOpts{Token: "federation-enrollment-rotate-proxy-token"}, //nolint:gosec // Test-only proxy credential.
+			daemontest.BearerProxyOpts{Token: "federation-enrollment-rotate-proxy-token"}, //nolint:gosec // Test-only proxy credential.
 		)
 		project, err := store.CreateProject(t.Context(), "proxy-rotate-project")
 		require.NoError(t, err)
@@ -2781,7 +2780,7 @@ func TestFederationAuthValidEnrollmentTokenReachesTransportHandlers(t *testing.T
 
 	resp, raw = daemontest.EnvDoRaw(t, env, http.MethodPost,
 		daemontest.ProjectPath(project.ID)+"/federation/events:ingest",
-		federationIngestBody(), daemontest.Bearer(created.Token))
+		daemontest.FederationIngestBody(), daemontest.Bearer(created.Token))
 	require.Equal(t, http.StatusOK, resp.StatusCode, "ingest response: %s", raw)
 	var out struct {
 		Accepted          int64 `json:"accepted"`
@@ -2796,10 +2795,10 @@ func TestFederationAuthValidEnrollmentTokenReachesTransportHandlers(t *testing.T
 }
 
 func TestFederationIngestRejectsInvalidCredentialBeforeReadingBody(t *testing.T) {
-	d := openTestDB(t)
-	project, err := d.db.CreateProject(t.Context(), "hub")
+	d := daemontest.OpenTestDB(t)
+	project, err := d.Db.CreateProject(t.Context(), "hub")
 	require.NoError(t, err)
-	server := daemon.NewServer(httpd.Config{DB: d.db, StartedAt: d.now})
+	server := testenv.NewServer(httpd.Config{DB: d.Db, StartedAt: d.Now})
 	t.Cleanup(func() { require.NoError(t, server.Close()) })
 	body := &failingReadBody{}
 	request := httptest.NewRequestWithContext(t.Context(),
@@ -2820,8 +2819,8 @@ func TestFederationIngestRejectsInvalidCredentialBeforeReadingBody(t *testing.T)
 }
 
 func TestFederationIngestRejectsInvalidProjectBeforeReadingBody(t *testing.T) {
-	d := openTestDB(t)
-	server := daemon.NewServer(httpd.Config{DB: d.db, StartedAt: d.now})
+	d := daemontest.OpenTestDB(t)
+	server := testenv.NewServer(httpd.Config{DB: d.Db, StartedAt: d.Now})
 	t.Cleanup(func() { require.NoError(t, server.Close()) })
 	body := &failingReadBody{}
 	request := httptest.NewRequestWithContext(t.Context(),
@@ -2866,7 +2865,7 @@ func TestFederationIngestRejectsSnapshotHistoricalAuthorWithoutAdoptionIntent(t 
 
 	resp, raw := daemontest.EnvDoRaw(t, env, http.MethodPost,
 		daemontest.ProjectPath(project.ID)+"/federation/events:ingest",
-		federationIngestBody(federationIngestEnvelope(t, int64(17), ev)),
+		daemontest.FederationIngestBody(daemontest.FederationIngestEnvelope(t, int64(17), ev)),
 		daemontest.Bearer(created.Token))
 
 	require.Equal(t, http.StatusBadRequest, resp.StatusCode, "ingest response: %s", raw)
@@ -3001,7 +3000,7 @@ func TestNegotiatedRelayCredentialCannotUseLegacyFederationEvents(t *testing.T) 
 	assert.Equal(t, http.StatusForbidden, relayResp.StatusCode, "negotiated relay tokens must use the relay event protocol")
 
 	ingestResp, ingestBody := daemontest.EnvDoRaw(t, env, http.MethodPost,
-		daemontest.ProjectPath(shared.ID)+"/federation/events:ingest", federationIngestBody(), daemontest.Bearer(relay.Token))
+		daemontest.ProjectPath(shared.ID)+"/federation/events:ingest", daemontest.FederationIngestBody(), daemontest.Bearer(relay.Token))
 	assert.Equal(t, http.StatusForbidden, ingestResp.StatusCode, "negotiated relay tokens must not enter legacy ingestion")
 	assert.NotContains(t, string(ingestBody), "accepted")
 }
@@ -3029,7 +3028,7 @@ func TestFederationTransportRejectsWrongCapability(t *testing.T) {
 
 	resp, raw := daemontest.EnvDoRaw(t, env, http.MethodPost,
 		daemontest.ProjectPath(project.ID)+"/federation/events:ingest",
-		federationIngestBody(), daemontest.Bearer(pullOnly.Token))
+		daemontest.FederationIngestBody(), daemontest.Bearer(pullOnly.Token))
 	assert.Equal(t, http.StatusForbidden, resp.StatusCode, "pull-only ingest response: %s", raw)
 
 	resp, raw = daemontest.EnvDoRaw(t, env, http.MethodGet,
@@ -3080,7 +3079,7 @@ func TestFederationIngestPersistsBroadcastsAndReturnsAck(t *testing.T) {
 	})
 	require.NoError(t, err)
 	ev := daemontest.FederationRemoteIssueCreatedEvent(t, project, daemontest.FederationTestSpokeUID)
-	body := federationIngestBody(federationIngestEnvelope(t, int64(17), ev))
+	body := daemontest.FederationIngestBody(daemontest.FederationIngestEnvelope(t, int64(17), ev))
 	sub := env.Broadcaster.Subscribe(httpd.SubFilter{ProjectID: project.ID})
 	defer sub.Unsub()
 	beforeEvents := countEvents(t, env.DB)
@@ -3135,7 +3134,7 @@ func TestFederationIngestRejectsFutureSchemaVersion(t *testing.T) {
 	ev := daemontest.FederationRemoteIssueCreatedEvent(t, project, daemontest.FederationTestSpokeUID)
 	body := map[string]any{
 		"schema_version": db.CurrentSchemaVersion() + 1,
-		"events":         []any{federationIngestEnvelope(t, int64(17), ev)},
+		"events":         []any{daemontest.FederationIngestEnvelope(t, int64(17), ev)},
 	}
 	beforeEvents := countEvents(t, env.DB)
 
@@ -3163,7 +3162,7 @@ func TestFederationIngestRejectsMissingSchemaVersion(t *testing.T) {
 	})
 	require.NoError(t, err)
 	ev := daemontest.FederationRemoteIssueCreatedEvent(t, project, daemontest.FederationTestSpokeUID)
-	body := map[string]any{"events": []any{federationIngestEnvelope(t, int64(17), ev)}}
+	body := map[string]any{"events": []any{daemontest.FederationIngestEnvelope(t, int64(17), ev)}}
 	beforeEvents := countEvents(t, env.DB)
 
 	resp, raw := daemontest.EnvDoRaw(t, env, http.MethodPost,
@@ -3192,7 +3191,7 @@ func TestFederationIngestRejectsZeroSchemaVersion(t *testing.T) {
 	ev := daemontest.FederationRemoteIssueCreatedEvent(t, project, daemontest.FederationTestSpokeUID)
 	body := map[string]any{
 		"schema_version": 0,
-		"events":         []any{federationIngestEnvelope(t, int64(17), ev)},
+		"events":         []any{daemontest.FederationIngestEnvelope(t, int64(17), ev)},
 	}
 	beforeEvents := countEvents(t, env.DB)
 
@@ -3220,7 +3219,7 @@ func TestFederationIngestInvalidBatchReturnsErrorAndDoesNotBroadcast(t *testing.
 	})
 	require.NoError(t, err)
 	ev := daemontest.FederationRemoteIssueCreatedEvent(t, project, daemontest.FederationTestSpokeUID)
-	body := federationIngestBody(federationIngestEnvelope(t, int64(18), ev))
+	body := daemontest.FederationIngestBody(daemontest.FederationIngestEnvelope(t, int64(18), ev))
 	body["events"].([]any)[0].(map[string]any)["content_hash"] = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 	sub := env.Broadcaster.Subscribe(httpd.SubFilter{ProjectID: project.ID})
 	defer sub.Unsub()
@@ -3248,7 +3247,7 @@ func TestFederationIngestMalformedWorkflowReturnsValidation(t *testing.T) {
 	event := daemontest.FederationRemoteIssueCreatedEvent(t, project, daemontest.FederationTestSpokeUID)
 	event.Type = "cron.workflow.created"
 	event.Payload = jsontext.Value(`{"definition":{"steps":[{"kind":null}]}}`)
-	body := federationIngestBody(federationIngestEnvelope(t, 18, event))
+	body := daemontest.FederationIngestBody(daemontest.FederationIngestEnvelope(t, 18, event))
 	before := countEvents(t, env.DB)
 	resp, raw := daemontest.EnvDoRaw(t, env, http.MethodPost,
 		daemontest.ProjectPath(project.ID)+"/federation/events:ingest", body, daemontest.Bearer(created.Token))
@@ -3272,7 +3271,7 @@ func TestFederationIngestRejectsInvalidSourceCursor(t *testing.T) {
 	})
 	require.NoError(t, err)
 	ev := daemontest.FederationRemoteIssueCreatedEvent(t, project, daemontest.FederationTestSpokeUID)
-	body := federationIngestBody(federationIngestEnvelope(t, int64(0), ev))
+	body := daemontest.FederationIngestBody(daemontest.FederationIngestEnvelope(t, int64(0), ev))
 	sub := env.Broadcaster.Subscribe(httpd.SubFilter{ProjectID: project.ID})
 	defer sub.Unsub()
 	beforeEvents := countEvents(t, env.DB)
@@ -3433,33 +3432,6 @@ func federationRemoteIssueSnapshotEvent(
 	return ev
 }
 
-func federationIngestEnvelope(t *testing.T, sourceEventID int64, ev db.RemoteEvent) map[string]any {
-	t.Helper()
-	var payload any
-	require.NoError(t, json.Unmarshal(ev.Payload, &payload))
-	out := map[string]any{
-		"event_id":            sourceEventID,
-		"event_uid":           ev.EventUID,
-		"origin_instance_uid": ev.OriginInstanceUID,
-		"project_uid":         ev.ProjectUID,
-		"project_name":        ev.ProjectName,
-		"type":                ev.Type,
-		"actor":               ev.Actor,
-		"hlc_physical_ms":     ev.HLCPhysicalMS,
-		"hlc_counter":         ev.HLCCounter,
-		"content_hash":        ev.ContentHash,
-		"payload":             payload,
-		"created_at":          ev.CreatedAt.UTC().Format("2006-01-02T15:04:05.000Z"),
-	}
-	if ev.IssueUID != nil {
-		out["issue_uid"] = *ev.IssueUID
-	}
-	if ev.RelatedIssueUID != nil {
-		out["related_issue_uid"] = *ev.RelatedIssueUID
-	}
-	return out
-}
-
 type federationStatusBodyForTest struct {
 	Statuses []struct {
 		ProjectID                   int64  `json:"project_id"`
@@ -3526,7 +3498,7 @@ func federationTransportCasesForProject(projectID int64) []federationTransportCa
 			name:   "push",
 			method: http.MethodPost,
 			path:   base + "/federation/events:ingest",
-			body:   federationIngestBody(),
+			body:   daemontest.FederationIngestBody(),
 		},
 	}
 }
@@ -3561,16 +3533,6 @@ func federationTransportCasesForProjectWithIngestBody(project db.Project) []fede
 		}},
 	}
 	return cases
-}
-
-func federationIngestBody(events ...any) map[string]any {
-	if events == nil {
-		events = []any{}
-	}
-	return map[string]any{
-		"schema_version": db.CurrentSchemaVersion(),
-		"events":         events,
-	}
 }
 
 func newSpokeProject(t *testing.T, env *testenv.Env) (db.Project, db.FederationBinding) {
@@ -3943,7 +3905,7 @@ func TestFederationReplicaPersistsAllowInsecureOnBinding(t *testing.T) {
 	env := testenv.New(t)
 
 	var out api.CreateFederationReplicaResponseBody
-	resp := envDoJSON(t, env, http.MethodPost, "/api/v1/federation/replicas", map[string]any{
+	resp := daemontest.EnvDoJSON(t, env, http.MethodPost, "/api/v1/federation/replicas", map[string]any{
 		"hub_url":                 "http://hub.internal:7373",
 		"hub_project_id":          42,
 		"hub_project_uid":         "01HZNQ7VFPK1XGD8R5MABCD4EX",
@@ -3985,7 +3947,7 @@ func TestFederationStatusAllowInsecureBindingOrCredential(t *testing.T) {
 		// No credential on disk: the partial-leave recovery state.
 
 		var body api.FederationStatusBody
-		resp := envDoJSON(t, env, http.MethodGet, "/api/v1/federation/status", nil, &body)
+		resp := daemontest.EnvDoJSON(t, env, http.MethodGet, "/api/v1/federation/status", nil, &body)
 		require.Equal(t, http.StatusOK, resp.StatusCode)
 		require.Len(t, body.Statuses, 1)
 		assert.Equal(t, "missing", body.Statuses[0].CredentialStatus)
@@ -4019,7 +3981,7 @@ func TestFederationStatusAllowInsecureBindingOrCredential(t *testing.T) {
 		}))
 
 		var body api.FederationStatusBody
-		resp := envDoJSON(t, env, http.MethodGet, "/api/v1/federation/status", nil, &body)
+		resp := daemontest.EnvDoJSON(t, env, http.MethodGet, "/api/v1/federation/status", nil, &body)
 		require.Equal(t, http.StatusOK, resp.StatusCode)
 		require.Len(t, body.Statuses, 1)
 		assert.True(t, body.Statuses[0].AllowInsecure,
@@ -4052,7 +4014,7 @@ func TestFederationStatusAllowInsecureBindingOrCredential(t *testing.T) {
 		}))
 
 		var body api.FederationStatusBody
-		resp := envDoJSON(t, env, http.MethodGet, "/api/v1/federation/status", nil, &body)
+		resp := daemontest.EnvDoJSON(t, env, http.MethodGet, "/api/v1/federation/status", nil, &body)
 		require.Equal(t, http.StatusOK, resp.StatusCode)
 		require.Len(t, body.Statuses, 1)
 		assert.False(t, body.Statuses[0].AllowInsecure,
@@ -4150,12 +4112,12 @@ func TestFederationStatusIncludeArchived(t *testing.T) {
 	require.NoError(t, err)
 
 	var hidden api.FederationStatusBody
-	resp := envDoJSON(t, env, http.MethodGet, "/api/v1/federation/status", nil, &hidden)
+	resp := daemontest.EnvDoJSON(t, env, http.MethodGet, "/api/v1/federation/status", nil, &hidden)
 	require.Equal(t, http.StatusOK, resp.StatusCode)
 	assert.Empty(t, hidden.Statuses, "archived projects stay hidden by default")
 
 	var shown api.FederationStatusBody
-	resp = envDoJSON(t, env, http.MethodGet, "/api/v1/federation/status?include=archived", nil, &shown)
+	resp = daemontest.EnvDoJSON(t, env, http.MethodGet, "/api/v1/federation/status?include=archived", nil, &shown)
 	require.Equal(t, http.StatusOK, resp.StatusCode)
 	require.Len(t, shown.Statuses, 1, "include=archived must surface the archived binding")
 	assert.Equal(t, project.ID, shown.Statuses[0].ProjectID)
@@ -4304,7 +4266,7 @@ func TestCreateFederationReplicaRejoinsAfterLeave(t *testing.T) {
 	require.Equal(t, http.StatusOK, resp.StatusCode, "leave: %s", raw)
 
 	var out api.CreateFederationReplicaResponseBody
-	jresp := envDoJSON(t, env, http.MethodPost, "/api/v1/federation/replicas", map[string]any{
+	jresp := daemontest.EnvDoJSON(t, env, http.MethodPost, "/api/v1/federation/replicas", map[string]any{
 		"hub_url":                 binding.HubURL,
 		"hub_project_id":          binding.HubProjectID,
 		"hub_project_uid":         binding.HubProjectUID,
@@ -4748,7 +4710,7 @@ func TestFederationIngestRetainsCommittedEvents(t *testing.T) {
 	event := daemontest.FederationRemoteIssueCreatedEvent(t, project, daemontest.FederationTestSpokeUID)
 	sub := env.Broadcaster.Subscribe(httpd.SubFilter{ProjectID: project.ID})
 	defer sub.Unsub()
-	response, raw := daemontest.EnvDoRaw(t, env, http.MethodPost, daemontest.ProjectPath(project.ID)+"/federation/events:ingest", federationIngestBody(federationIngestEnvelope(t, int64(17), event)), daemontest.Bearer(created.Token))
+	response, raw := daemontest.EnvDoRaw(t, env, http.MethodPost, daemontest.ProjectPath(project.ID)+"/federation/events:ingest", daemontest.FederationIngestBody(daemontest.FederationIngestEnvelope(t, int64(17), event)), daemontest.Bearer(created.Token))
 	require.Equal(t, http.StatusOK, response.StatusCode, "%s", raw)
 	message := daemontest.ReceiveMsg(t, sub.Ch, time.Second, "retained ingest event")
 	require.NotNil(t, message.Event)
@@ -4779,7 +4741,7 @@ func TestFederationIngestPublishesCommittedPeerEvents(t *testing.T) {
 	sub := env.Broadcaster.Subscribe(httpd.SubFilter{ProjectID: peer.ID})
 	defer sub.Unsub()
 	remote := daemontest.FederationRemoteIssueCreatedEvent(t, project, daemontest.FederationTestSpokeUID)
-	response, raw := daemontest.EnvDoRaw(t, env, http.MethodPost, daemontest.ProjectPath(project.ID)+"/federation/events:ingest", federationIngestBody(federationIngestEnvelope(t, int64(17), remote)), daemontest.Bearer(enrollment.Token))
+	response, raw := daemontest.EnvDoRaw(t, env, http.MethodPost, daemontest.ProjectPath(project.ID)+"/federation/events:ingest", daemontest.FederationIngestBody(daemontest.FederationIngestEnvelope(t, int64(17), remote)), daemontest.Bearer(enrollment.Token))
 	require.Equalf(t, 200, response.StatusCode, "%s", raw)
 	message := daemontest.ReceiveMsg(t, sub.Ch, time.Second, "committed peer event")
 	require.Equal(t, peer.ID, message.ProjectID)

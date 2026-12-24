@@ -21,11 +21,11 @@ import (
 
 func TestSearchEndpoint_ReturnsHitsWithScores(t *testing.T) {
 	env := testenv.New(t)
-	pid := initLocalWorkspace(t, env, "kata")
-	createIssueViaHTTP(t, env, pid, "fix login crash on Safari")
-	createIssueViaHTTP(t, env, pid, "unrelated")
+	pid := daemontest.InitLocalWorkspace(t, env, "kata")
+	daemontest.CreateIssueViaHTTP(t, env, pid, "fix login crash on Safari")
+	daemontest.CreateIssueViaHTTP(t, env, pid, "unrelated")
 
-	resp, bs := envGetRaw(t, env, daemontest.ProjectPath(pid)+"/search?q="+url.QueryEscape("login Safari"))
+	resp, bs := daemontest.EnvGetRaw(t, env, daemontest.ProjectPath(pid)+"/search?q="+url.QueryEscape("login Safari"))
 	require.Equal(t, 200, resp.StatusCode)
 	body := string(bs)
 	assert.Contains(t, body, `"query":"login Safari"`)
@@ -69,7 +69,7 @@ func TestSearchEndpoint_EmbeddingConfigurationHeaderAndReadonlyLexicalSearch(t *
 			})
 			require.NoError(t, err)
 
-			resp, bs := envGetRaw(t, env, daemontest.ProjectPath(project.ID)+"/search?q="+url.QueryEscape("credential rotation"))
+			resp, bs := daemontest.EnvGetRaw(t, env, daemontest.ProjectPath(project.ID)+"/search?q="+url.QueryEscape("credential rotation"))
 			require.Equal(t, http.StatusOK, resp.StatusCode, string(bs))
 			require.Equal(t, tc.header, resp.Header.Get("X-Kata-Embeddings-Configured"))
 			if tc.embedder != nil {
@@ -98,7 +98,7 @@ func TestSearchEndpoint_InsecureReadonlyUnauthenticatedExplicitVectorModesRequir
 	require.NoError(t, err)
 
 	for _, mode := range []string{"semantic", "hybrid"} {
-		resp, bs := envGetRaw(t, env, daemontest.ProjectPath(project.ID)+"/search?q=anything&mode="+mode)
+		resp, bs := daemontest.EnvGetRaw(t, env, daemontest.ProjectPath(project.ID)+"/search?q=anything&mode="+mode)
 		daemontest.AssertAPIError(t, resp.StatusCode, bs, http.StatusUnauthorized, "auth_required")
 	}
 	assert.Equal(t, int32(0), embeddingCalls.Load(), "rejected semantic search must not call embedding provider")
@@ -111,9 +111,9 @@ func TestSearchEndpoint_InsecureReadonlyUnauthenticatedExplicitVectorModesRequir
 		_, err = spoke.DB.UpsertFederationBinding(t.Context(), db.FederationBinding{ProjectID: shared.ID, Role: db.FederationRoleSpoke, HubURL: "https://hub.example", HubProjectID: 1, HubProjectUID: shared.UID, Enabled: true})
 		require.NoError(t, err)
 		path := daemontest.ProjectPath(shared.ID) + "/search?q=claim"
-		resp, body := envGetRaw(t, spoke, path+"&mode=semantic")
+		resp, body := daemontest.EnvGetRaw(t, spoke, path+"&mode=semantic")
 		require.Equal(t, http.StatusUnauthorized, resp.StatusCode, string(body))
-		resp, body = envGetRaw(t, spoke, path)
+		resp, body = daemontest.EnvGetRaw(t, spoke, path)
 		require.Equal(t, http.StatusOK, resp.StatusCode, string(body))
 		require.Contains(t, string(body), `"mode":"lexical"`)
 		require.NotContains(t, string(body), `"degraded":true`)
@@ -122,15 +122,15 @@ func TestSearchEndpoint_InsecureReadonlyUnauthenticatedExplicitVectorModesRequir
 
 func TestSearchEndpoint_EmptyQueryIsValidationError(t *testing.T) {
 	env := testenv.New(t)
-	pid := initLocalWorkspace(t, env, "kata")
+	pid := daemontest.InitLocalWorkspace(t, env, "kata")
 
-	resp, bs := envGetRaw(t, env, daemontest.ProjectPath(pid)+"/search?q=")
+	resp, bs := daemontest.EnvGetRaw(t, env, daemontest.ProjectPath(pid)+"/search?q=")
 	daemontest.AssertAPIError(t, resp.StatusCode, bs, 400, "validation")
 }
 
 func TestSearchEndpoint_UnknownProjectIs404(t *testing.T) {
 	env := testenv.New(t)
-	resp, bs := envGetRaw(t, env, "/api/v1/projects/9999/search?q=anything")
+	resp, bs := daemontest.EnvGetRaw(t, env, "/api/v1/projects/9999/search?q=anything")
 	daemontest.AssertAPIError(t, resp.StatusCode, bs, 404, "not_found")
 }
 
@@ -140,16 +140,16 @@ func TestSearchEndpoint_UnknownProjectIs404(t *testing.T) {
 // while a single label param returns every issue carrying it.
 func TestSearchEndpointRepeatedLabelFiltersRequireEveryLabel(t *testing.T) {
 	env := testenv.New(t)
-	pid := initLocalWorkspace(t, env, "kata")
-	both := createIssueViaHTTP(t, env, pid, "zzzlabeltoken both bug and urgent")
-	bugOnly := createIssueViaHTTP(t, env, pid, "zzzlabeltoken bug only")
-	neither := createIssueViaHTTP(t, env, pid, "zzzlabeltoken plain issue")
-	postLabel(t, env, pid, both, "bug")
-	postLabel(t, env, pid, both, "urgent")
-	postLabel(t, env, pid, bugOnly, "bug")
+	pid := daemontest.InitLocalWorkspace(t, env, "kata")
+	both := daemontest.CreateIssueViaHTTP(t, env, pid, "zzzlabeltoken both bug and urgent")
+	bugOnly := daemontest.CreateIssueViaHTTP(t, env, pid, "zzzlabeltoken bug only")
+	neither := daemontest.CreateIssueViaHTTP(t, env, pid, "zzzlabeltoken plain issue")
+	daemontest.PostLabel(t, env, pid, both, "bug")
+	daemontest.PostLabel(t, env, pid, both, "urgent")
+	daemontest.PostLabel(t, env, pid, bugOnly, "bug")
 	_ = neither
 
-	resp, bs := envGetRaw(t, env, daemontest.ProjectPath(pid)+"/search?q=zzzlabeltoken&label=bug&label=urgent")
+	resp, bs := daemontest.EnvGetRaw(t, env, daemontest.ProjectPath(pid)+"/search?q=zzzlabeltoken&label=bug&label=urgent")
 	require.Equal(t, 200, resp.StatusCode)
 	body := string(bs)
 	assert.Contains(t, body, `"title":"zzzlabeltoken both bug and urgent"`)
@@ -157,7 +157,7 @@ func TestSearchEndpointRepeatedLabelFiltersRequireEveryLabel(t *testing.T) {
 		"single label=bug entry lacks the urgent label required by the AND filter")
 	assert.NotContains(t, body, `"title":"zzzlabeltoken plain issue"`)
 
-	resp, bs = envGetRaw(t, env, daemontest.ProjectPath(pid)+"/search?q=zzzlabeltoken&label=bug")
+	resp, bs = daemontest.EnvGetRaw(t, env, daemontest.ProjectPath(pid)+"/search?q=zzzlabeltoken&label=bug")
 	require.Equal(t, 200, resp.StatusCode)
 	body = string(bs)
 	assert.Contains(t, body, `"title":"zzzlabeltoken both bug and urgent"`)
@@ -171,13 +171,13 @@ func TestSearchEndpointRepeatedLabelFiltersRequireEveryLabel(t *testing.T) {
 // the same query token still surfaces.
 func TestSearchEndpointExcludeLabel(t *testing.T) {
 	env := testenv.New(t)
-	pid := initLocalWorkspace(t, env, "kata")
-	urgent := createIssueViaHTTP(t, env, pid, "zzzexcludetoken urgent issue")
-	plain := createIssueViaHTTP(t, env, pid, "zzzexcludetoken plain issue")
-	postLabel(t, env, pid, urgent, "urgent")
+	pid := daemontest.InitLocalWorkspace(t, env, "kata")
+	urgent := daemontest.CreateIssueViaHTTP(t, env, pid, "zzzexcludetoken urgent issue")
+	plain := daemontest.CreateIssueViaHTTP(t, env, pid, "zzzexcludetoken plain issue")
+	daemontest.PostLabel(t, env, pid, urgent, "urgent")
 	_ = plain
 
-	resp, bs := envGetRaw(t, env, daemontest.ProjectPath(pid)+"/search?q=zzzexcludetoken&exclude_label=urgent")
+	resp, bs := daemontest.EnvGetRaw(t, env, daemontest.ProjectPath(pid)+"/search?q=zzzexcludetoken&exclude_label=urgent")
 	require.Equal(t, 200, resp.StatusCode)
 	body := string(bs)
 	assert.NotContains(t, body, `"title":"zzzexcludetoken urgent issue"`)
@@ -191,9 +191,9 @@ func TestSearchEndpointExcludeLabel(t *testing.T) {
 // emit null and break clients that assume an array.
 func TestSearchEndpoint_EmptyResultsIsArrayNotNull(t *testing.T) {
 	env := testenv.New(t)
-	pid := initLocalWorkspace(t, env, "kata")
+	pid := daemontest.InitLocalWorkspace(t, env, "kata")
 
-	resp, bs := envGetRaw(t, env, daemontest.ProjectPath(pid)+"/search?q=zxqyq-no-such-token")
+	resp, bs := daemontest.EnvGetRaw(t, env, daemontest.ProjectPath(pid)+"/search?q=zxqyq-no-such-token")
 	require.Equal(t, 200, resp.StatusCode)
 	body := string(bs)
 	assert.Contains(t, body, `"results":[]`,
@@ -210,7 +210,7 @@ func TestSearchEndpointMissingKeyIsValidation(t *testing.T) {
 	// A configured embedder must explain the credential even before the index
 	// becomes usable. The absent index otherwise looks like unconfigured search.
 	for _, mode := range []string{"semantic", "hybrid"} {
-		resp, bs := envGetRaw(t, env, daemontest.ProjectPath(p.ID)+"/search?q=credential&mode="+mode)
+		resp, bs := daemontest.EnvGetRaw(t, env, daemontest.ProjectPath(p.ID)+"/search?q=credential&mode="+mode)
 		daemontest.AssertAPIError(t, resp.StatusCode, bs, http.StatusBadRequest, "validation")
 		assert.Contains(t, string(bs), "no embedding API key")
 		assert.NotContains(t, string(bs), "internal")

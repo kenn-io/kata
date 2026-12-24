@@ -12,6 +12,7 @@ import (
 	"github.com/danielgtaylor/huma/v2"
 
 	"go.kenn.io/kata/internal/api"
+	"go.kenn.io/kata/internal/daemon/claimapi"
 	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/transcript"
@@ -145,7 +146,7 @@ func registerActionsHandlers(humaAPI huma.API, cfg httpd.Config) {
 			out.Body.Issue = issue
 			return out, nil
 		}
-		if err := requireFederatedIssueClaim(ctx, cfg, in.ProjectID, issue, actor); err != nil {
+		if err := claimapi.RequireFederatedIssueClaim(ctx, cfg, in.ProjectID, issue, actor); err != nil {
 			return nil, err
 		}
 		if !tuiBypass {
@@ -370,7 +371,7 @@ func registerActionsHandlers(humaAPI huma.API, cfg httpd.Config) {
 			out.Body.Issue = issue
 			return out, nil
 		}
-		if err := requireFederatedIssueClaim(ctx, cfg, in.ProjectID, issue, actor); err != nil {
+		if err := claimapi.RequireFederatedIssueClaim(ctx, cfg, in.ProjectID, issue, actor); err != nil {
 			return nil, err
 		}
 		var updated db.Issue

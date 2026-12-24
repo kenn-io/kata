@@ -11,7 +11,6 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"go.kenn.io/kata/internal/daemon"
 	"go.kenn.io/kata/internal/daemon/daemontest"
 	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
@@ -29,7 +28,7 @@ func TestFederatedMovedIssueLeaseRoutesUseCurrentIdentity(t *testing.T) {
 				require.NoError(t, err)
 				body := map[string]any{"holder": "worker", "client_kind": "cli", "claim_kind": "timed", "ttl_seconds": 300}
 				if action != "claim" {
-					response := claimPost(t, env, target.ID, issue.UID, "claim", body, nil, nil)
+					response := daemontest.ClaimPost(t, env, target.ID, issue.UID, "claim", body, nil, nil)
 					require.Equal(t, http.StatusOK, response.StatusCode)
 				}
 				ref := issue.ShortID
@@ -37,7 +36,7 @@ func TestFederatedMovedIssueLeaseRoutesUseCurrentIdentity(t *testing.T) {
 					ref = issue.UID
 				}
 				if action == "status" {
-					response, raw := daemontest.EnvDoRaw(t, env, http.MethodGet, claimStatusPath(source.ID, ref), nil, nil)
+					response, raw := daemontest.EnvDoRaw(t, env, http.MethodGet, daemontest.ClaimStatusPath(source.ID, ref), nil, nil)
 					require.Equal(t, http.StatusOK, response.StatusCode, string(raw))
 					var result struct {
 						Held bool `json:"held"`
@@ -46,7 +45,7 @@ func TestFederatedMovedIssueLeaseRoutesUseCurrentIdentity(t *testing.T) {
 					require.True(t, result.Held)
 				} else {
 					var result daemontest.ClaimResponseBody
-					response := claimPost(t, env, source.ID, ref, action, body, nil, &result)
+					response := daemontest.ClaimPost(t, env, source.ID, ref, action, body, nil, &result)
 					require.Equal(t, http.StatusOK, response.StatusCode)
 					require.True(t, result.Granted)
 				}
@@ -57,7 +56,7 @@ func TestFederatedMovedIssueLeaseRoutesUseCurrentIdentity(t *testing.T) {
 
 func TestUIIssueReferenceRejectsMovedArchivedProject(t *testing.T) {
 	env := testenv.New(t)
-	source, target, issue := seedMovePair(t, env)
+	source, target, issue := daemontest.SeedMovePair(t, env)
 	_, err := env.DB.MoveIssueProject(t.Context(), db.MoveIssueProjectIn{IssueID: issue.ID, FromProjectID: source.ID, ToProjectID: target.ID, IfMatchRev: issue.Revision, Actor: "worker"})
 	require.NoError(t, err)
 	_, _, err = env.DB.RemoveProject(t.Context(), db.RemoveProjectParams{ProjectID: target.ID, Actor: "worker", Force: true})
@@ -81,7 +80,7 @@ func TestMoveIssueChecksEveryClaimAndKeepsPreviewReadOnly(t *testing.T) {
 			if claimed == "descendant" {
 				claimProject, issue = childProject, child
 			}
-			acquireClaimGateIssue(t, env, claimProject, issue, "other")
+			daemontest.AcquireClaimGateIssue(t, env, claimProject, issue, "other")
 			before, err := env.DB.MaxEventID(t.Context())
 			require.NoError(t, err)
 			path := daemontest.IssuePathRef(source.ID, root.ShortID, "actions/move")
@@ -105,7 +104,7 @@ func TestMoveIssuePreviewDoesNotExpireClaims(t *testing.T) {
 	env := testenv.New(t)
 	source, issue := daemontest.CreateClaimHubIssueNamed(t, env, "source-project")
 	target, _ := daemontest.CreateClaimHubIssueNamed(t, env, "target-project")
-	_, err := env.DB.AcquireClaim(t.Context(), db.AcquireClaimParams{ProjectID: source.ID, IssueRef: issue.UID, Principal: claimGatePrincipal(env, "worker"), ClaimKind: "timed", TTL: time.Minute, Now: time.Now().Add(-2 * time.Minute)})
+	_, err := env.DB.AcquireClaim(t.Context(), db.AcquireClaimParams{ProjectID: source.ID, IssueRef: issue.UID, Principal: daemontest.ClaimGatePrincipal(env, "worker"), ClaimKind: "timed", TTL: time.Minute, Now: time.Now().Add(-2 * time.Minute)})
 	require.NoError(t, err)
 	before, err := env.DB.MaxEventID(t.Context())
 	require.NoError(t, err)
@@ -117,8 +116,8 @@ func TestMoveIssuePreviewDoesNotExpireClaims(t *testing.T) {
 }
 
 func TestUIIssueReferenceChecksMovedProjectAccess(t *testing.T) {
-	dbh := openTestDB(t)
-	store := dbh.db
+	dbh := daemontest.OpenTestDB(t)
+	store := dbh.Db
 	source, err := store.CreateProject(t.Context(), "source-project")
 	require.NoError(t, err)
 	target, err := store.CreateProject(t.Context(), "target-project")
@@ -127,8 +126,8 @@ func TestUIIssueReferenceChecksMovedProjectAccess(t *testing.T) {
 	require.NoError(t, err)
 	_, err = store.MoveIssueProject(t.Context(), db.MoveIssueProjectIn{IssueID: issue.ID, FromProjectID: source.ID, ToProjectID: target.ID, IfMatchRev: issue.Revision, Actor: "worker"})
 	require.NoError(t, err)
-	access := &scopedUIReferencesHostAccess{deniedProjectID: target.ID}
-	server := daemon.NewServer(httpd.Config{DB: store, StartedAt: dbh.now, HostAccess: access})
+	access := &daemontest.ScopedUIReferencesHostAccess{DeniedProjectID: target.ID}
+	server := testenv.NewServer(httpd.Config{DB: store, StartedAt: dbh.Now, HostAccess: access})
 	t.Cleanup(func() { require.NoError(t, server.Close()) })
 	local := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		ctx := httpd.WithPrincipal(r.Context(), httpd.Principal{Kind: httpd.PrincipalHost, Subject: "example-user", Actor: "worker"})
@@ -143,8 +142,8 @@ func TestUIIssueReferenceChecksMovedProjectAccess(t *testing.T) {
 	raw, err := io.ReadAll(response.Body)
 	require.NoError(t, err)
 	require.Equal(t, http.StatusNotFound, response.StatusCode, string(raw))
-	require.NotEmpty(t, access.requests)
-	require.ElementsMatch(t, []int64{source.ID, target.ID}, access.requests[len(access.requests)-1].Operation.ProjectIDs)
+	require.NotEmpty(t, access.Requests)
+	require.ElementsMatch(t, []int64{source.ID, target.ID}, access.Requests[len(access.Requests)-1].Operation.ProjectIDs)
 }
 
 func TestFederatedMovedIssueLeaseRejectsFormerProjectEnrollment(t *testing.T) {
@@ -156,10 +155,10 @@ func TestFederatedMovedIssueLeaseRejectsFormerProjectEnrollment(t *testing.T) {
 	require.NoError(t, err)
 	for _, action := range []string{"claim", "renew", "release", "status"} {
 		t.Run(action, func(t *testing.T) {
-			method, path := http.MethodPost, claimActionPath(source.ID, issue.ShortID, action)
+			method, path := http.MethodPost, daemontest.ClaimActionPath(source.ID, issue.ShortID, action)
 			var body any = map[string]any{"holder": "worker", "claim_kind": "hard"}
 			if action == "status" {
-				method, path, body = http.MethodGet, claimStatusPath(source.ID, issue.ShortID), nil
+				method, path, body = http.MethodGet, daemontest.ClaimStatusPath(source.ID, issue.ShortID), nil
 			}
 			response, raw := daemontest.EnvDoRaw(t, env, method, path, body, daemontest.Bearer(enrollment.Token))
 			require.Equal(t, http.StatusForbidden, response.StatusCode, string(raw))
@@ -179,11 +178,11 @@ func TestFederatedMovedIssueLeaseAllowsEnrollmentAuthorizedForBothProjects(t *te
 	_, err = env.DB.MoveIssueProject(t.Context(), db.MoveIssueProjectIn{IssueID: issue.ID, FromProjectID: source.ID, ToProjectID: target.ID, IfMatchRev: issue.Revision, Actor: "worker"})
 	require.NoError(t, err)
 	var result daemontest.ClaimResponseBody
-	response := claimPost(t, env, source.ID, issue.ShortID, "claim", map[string]any{"holder": "ignored", "claim_kind": "hard"}, daemontest.Bearer(enrollment.Token), &result)
+	response := daemontest.ClaimPost(t, env, source.ID, issue.ShortID, "claim", map[string]any{"holder": "ignored", "claim_kind": "hard"}, daemontest.Bearer(enrollment.Token), &result)
 	require.Equal(t, http.StatusOK, response.StatusCode)
 	require.True(t, result.Granted)
 	require.Equal(t, "tester", result.Holder.Holder)
 	require.Equal(t, daemontest.FederationTestSpokeUID, result.Holder.HolderInstanceUID)
-	status, raw := daemontest.EnvDoRaw(t, env, http.MethodGet, claimStatusPath(source.ID, issue.ShortID), nil, daemontest.Bearer(enrollment.Token))
+	status, raw := daemontest.EnvDoRaw(t, env, http.MethodGet, daemontest.ClaimStatusPath(source.ID, issue.ShortID), nil, daemontest.Bearer(enrollment.Token))
 	require.Equal(t, http.StatusOK, status.StatusCode, string(raw))
 }

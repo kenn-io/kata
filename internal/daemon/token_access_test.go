@@ -36,8 +36,8 @@ func newReadOnlyTokenEnv(t *testing.T) *testenv.Env {
 
 func TestReadOnlyToken_ReadsSucceed(t *testing.T) {
 	env := newReadOnlyTokenEnv(t)
-	pid := mkProject(t, env, "github.com/test/a", "a")
-	mkIssue(t, env, pid, "visible")
+	pid := daemontest.MakeProject(t, env, "github.com/test/a", "a")
+	daemontest.MakeIssue(t, env, pid, "visible")
 
 	resp, bs := daemontest.EnvDoRaw(t, env, http.MethodGet, daemontest.ProjectPath(pid)+"/issues", nil, daemontest.Bearer("viewer-token"))
 	require.Equalf(t, http.StatusOK, resp.StatusCode, "body: %s", bs)
@@ -52,8 +52,8 @@ func TestReadOnlyToken_ReadsSucceed(t *testing.T) {
 
 func TestReadOnlyToken_MutationsRefused(t *testing.T) {
 	env := newReadOnlyTokenEnv(t)
-	pid := mkProject(t, env, "github.com/test/a", "a")
-	mkIssue(t, env, pid, "existing")
+	pid := daemontest.MakeProject(t, env, "github.com/test/a", "a")
+	daemontest.MakeIssue(t, env, pid, "existing")
 
 	resp, bs := daemontest.EnvDoRaw(t, env, http.MethodPost, daemontest.ProjectPath(pid)+"/issues",
 		map[string]any{"actor": "viewer", "title": "new"}, daemontest.Bearer("viewer-token"))
@@ -83,8 +83,8 @@ func TestReadOnlyToken_MutationsRefused(t *testing.T) {
 
 func TestReadOnlyToken_SelfAuthenticatedMutationRefused(t *testing.T) {
 	env := newReadOnlyTokenEnv(t)
-	pid := mkProject(t, env, "github.com/test/a", "a")
-	issue := mkIssue(t, env, pid, "claimable")
+	pid := daemontest.MakeProject(t, env, "github.com/test/a", "a")
+	issue := daemontest.MakeIssue(t, env, pid, "claimable")
 
 	// claimIssue is a self-authenticated mutating route: the bearer middleware
 	// still resolves the identity token into context so the read-only middleware

@@ -14,6 +14,7 @@ import (
 	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/daemon/search"
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/testenv"
 	"go.kenn.io/kata/internal/testfix"
 )
 
@@ -26,8 +27,8 @@ func TestSearchEndpointReturnsAvailablePageAtCandidateCeiling(t *testing.T) {
 	daemontest.SeedLabelCeilingCorpus(ctx, t, store, project.ID, search.KnnDeepLimit)
 
 	idx := daemontest.OpenTestVectorIndex(t)
-	fillSearchGeneration(ctx, t, store, idx, daemontest.LabelAxisEmbedClient(t))
-	srv := NewServer(httpd.Config{DB: store, VectorIndex: idx, Embedder: daemontest.FixedVectorEmbedClient(t, []float32{1, 0, 0, 0})})
+	require.NoError(t, search.NewReconciler(store, idx, daemontest.LabelAxisEmbedClient(t), search.ReconcilerConfig{BatchSize: 64}).ReconcileOnce(ctx))
+	srv := testenv.NewServer(httpd.Config{DB: store, VectorIndex: idx, Embedder: daemontest.FixedVectorEmbedClient(t, []float32{1, 0, 0, 0})})
 	server := httptest.NewServer(srv.Handler())
 	t.Cleanup(func() {
 		server.Close()
@@ -91,9 +92,9 @@ func TestSearchEndpointHybridHonorsRequestedLimitAboveCandidateCap(t *testing.T)
 		}
 		return []float32{1, 0, 0, 0}
 	})
-	fillSearchGeneration(ctx, t, store, idx, emb)
+	require.NoError(t, search.NewReconciler(store, idx, emb, search.ReconcilerConfig{BatchSize: 64}).ReconcileOnce(ctx))
 
-	srv := NewServer(httpd.Config{DB: store, VectorIndex: idx, Embedder: emb})
+	srv := testenv.NewServer(httpd.Config{DB: store, VectorIndex: idx, Embedder: emb})
 	server := httptest.NewServer(srv.Handler())
 	t.Cleanup(func() {
 		server.Close()

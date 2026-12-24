@@ -17,10 +17,10 @@ import (
 
 	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/config"
-	"go.kenn.io/kata/internal/daemon"
 	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/sqlitestore"
+	"go.kenn.io/kata/internal/testenv"
 	"go.kenn.io/kata/internal/uid"
 )
 
@@ -87,7 +87,7 @@ func TestFederationStatusShowsSyncRetry(t *testing.T) {
 	retry := api.FederationSyncRetry{Reason: "refused", HTTPStatus: http.StatusForbidden, Failures: 5, NextAttemptAt: next}
 	var pauseHubs sync.Map
 
-	server := daemon.NewServer(httpd.Config{
+	server := testenv.NewServer(httpd.Config{
 		DB:   store,
 		Auth: config.AuthConfig{Token: "bootstrap-test-token", RequireTokenIdentity: true},
 		FederationSyncRetry: func(projectID int64, hubURL string) (api.FederationSyncRetry, bool) {
@@ -134,7 +134,7 @@ func TestFederationStatusShowsSavedSyncRetry(t *testing.T) {
 	t.Cleanup(func() { require.NoError(t, store.Close()) })
 	read := func(t *testing.T, store savedRetryStore, liveRetry func(int64, string) (api.FederationSyncRetry, bool)) map[int64]api.FederationProjectStatus {
 		t.Helper()
-		server := daemon.NewServer(httpd.Config{
+		server := testenv.NewServer(httpd.Config{
 			DB:                  store,
 			Auth:                config.AuthConfig{Token: "bootstrap-test-token", RequireTokenIdentity: true},
 			FederationSyncRetry: liveRetry,

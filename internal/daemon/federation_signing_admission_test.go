@@ -20,7 +20,6 @@ import (
 
 	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/config"
-	"go.kenn.io/kata/internal/daemon"
 	"go.kenn.io/kata/internal/daemon/daemontest"
 	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
@@ -49,7 +48,7 @@ func TestFederationSigningAdmission(t *testing.T) {
 		require.NoError(t, err)
 		defer func() { require.NoError(t, v.Close()) }()
 		path := "https://hub.example" + daemontest.ProjectPath(project.ID) + "/federation/metadata"
-		ingress, err := daemon.NewServer(httpd.Config{DB: env.DB, FederationSigning: v}).HandlerFor(httpd.ListenerPolicy{Kind: httpd.ListenerFederation})
+		ingress, err := testenv.NewServer(httpd.Config{DB: env.DB, FederationSigning: v}).HandlerFor(httpd.ListenerPolicy{Kind: httpd.ListenerFederation})
 		require.NoError(t, err)
 		signedRequest := func(digest string) *httptest.ResponseRecorder {
 			req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, path, nil)
@@ -73,7 +72,7 @@ func TestFederationSigningAdmission(t *testing.T) {
 		require.Empty(t, w.Header().Get("Retry-After"))
 		const digest = "sha-256=:47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU=:"
 		for _, required := range []bool{false, true} {
-			srv := daemon.NewServer(httpd.Config{DB: env.DB, Auth: config.AuthConfig{Token: "owner-bearer"}, FederationSigning: v, FederationSigningRequired: required})
+			srv := testenv.NewServer(httpd.Config{DB: env.DB, Auth: config.AuthConfig{Token: "owner-bearer"}, FederationSigning: v, FederationSigningRequired: required})
 			main, err := srv.HandlerFor(httpd.ListenerPolicy{Kind: httpd.ListenerSharedTCP, Origin: "https://hub.example"})
 			require.NoError(t, err)
 			ingress, err := srv.HandlerFor(httpd.ListenerPolicy{Kind: httpd.ListenerFederation})
@@ -137,7 +136,7 @@ func TestFederationSigningUploadAdmissionPreservesControlRequests(t *testing.T) 
 		ProjectID: &project.ID, Capabilities: "pull,push,claim", Actor: "example-actor",
 	})
 	require.NoError(t, err)
-	raw, err := json.Marshal(federationIngestBody())
+	raw, err := json.Marshal(daemontest.FederationIngestBody())
 	require.NoError(t, err)
 	synctest.Test(t, func(t *testing.T) {
 		state := filepath.Join(t.TempDir(), "replay.state")
@@ -148,7 +147,7 @@ func TestFederationSigningUploadAdmissionPreservesControlRequests(t *testing.T) 
 		require.NoError(t, err)
 		defer func() { require.NoError(t, v.Close()) }()
 		time.Sleep(federationsigning.Quarantine)
-		srv := daemon.NewServer(httpd.Config{DB: env.DB, FederationSigning: v, FederationSigningRequired: true})
+		srv := testenv.NewServer(httpd.Config{DB: env.DB, FederationSigning: v, FederationSigningRequired: true})
 		ingress, err := srv.HandlerFor(httpd.ListenerPolicy{Kind: httpd.ListenerFederation})
 		require.NoError(t, err)
 		request := func(method, path string, body []byte) *http.Request {
@@ -252,7 +251,7 @@ func TestSignedUploadHoldsIdleForegroundDuringVerification(t *testing.T) {
 		ProjectID: &project.ID, Capabilities: "pull,push", Actor: "example-actor",
 	})
 	require.NoError(t, err)
-	raw, err := json.Marshal(federationIngestBody())
+	raw, err := json.Marshal(daemontest.FederationIngestBody())
 	require.NoError(t, err)
 	synctest.Test(t, func(t *testing.T) {
 		state := filepath.Join(t.TempDir(), "replay.state")
@@ -266,7 +265,7 @@ func TestSignedUploadHoldsIdleForegroundDuringVerification(t *testing.T) {
 		idle := httpd.NewIdleController(time.Hour, func() {})
 		idle.Start()
 		defer idle.Stop()
-		srv := daemon.NewServer(httpd.Config{DB: env.DB, FederationSigning: v, IdleAdmission: idle})
+		srv := testenv.NewServer(httpd.Config{DB: env.DB, FederationSigning: v, IdleAdmission: idle})
 		req := httptest.NewRequestWithContext(t.Context(), http.MethodPost,
 			"https://hub.example"+daemontest.ProjectPath(project.ID)+"/federation/events:ingest", bytes.NewReader(raw))
 		req.Header.Set("Authorization", "Bearer "+enrollment.Token)
@@ -305,7 +304,7 @@ func TestFederationSigningTransfersDoNotBlockIngest(t *testing.T) {
 		require.NoError(t, err)
 		defer func() { require.NoError(t, verifier.Close()) }()
 		time.Sleep(federationsigning.Quarantine)
-		srv := daemon.NewServer(httpd.Config{DB: env.DB, FederationSigning: verifier, FederationSigningRequired: true})
+		srv := testenv.NewServer(httpd.Config{DB: env.DB, FederationSigning: verifier, FederationSigningRequired: true})
 		t.Cleanup(func() { require.NoError(t, srv.Close()) })
 		ingress, err := srv.HandlerFor(httpd.ListenerPolicy{Kind: httpd.ListenerFederation})
 		require.NoError(t, err)
@@ -332,7 +331,7 @@ func TestFederationSigningTransfersDoNotBlockIngest(t *testing.T) {
 		for range 2 {
 			<-entered
 		}
-		raw, err := json.Marshal(federationIngestBody())
+		raw, err := json.Marshal(daemontest.FederationIngestBody())
 		require.NoError(t, err)
 		w := httptest.NewRecorder()
 		ingress.ServeHTTP(w, request(daemontest.ProjectPath(project.ID)+"/federation/events:ingest", raw, "application/json"))
@@ -372,7 +371,7 @@ func TestFederationSigningAuthorizationFailureIsLogged(t *testing.T) {
 		defer func() { require.NoError(t, verifier.Close()) }()
 		time.Sleep(federationsigning.Quarantine)
 		var logs bytes.Buffer
-		srv := daemon.NewServer(httpd.Config{DB: &signingAuthorizationFaultStore{Storage: env.DB}, FederationSigning: verifier, Logger: slog.New(slog.NewTextHandler(&logs, nil))})
+		srv := testenv.NewServer(httpd.Config{DB: &signingAuthorizationFaultStore{Storage: env.DB}, FederationSigning: verifier, Logger: slog.New(slog.NewTextHandler(&logs, nil))})
 		t.Cleanup(func() { _ = srv.Close() })
 		ingress, err := srv.HandlerFor(httpd.ListenerPolicy{Kind: httpd.ListenerFederation})
 		require.NoError(t, err)

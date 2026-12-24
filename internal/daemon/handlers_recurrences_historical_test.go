@@ -18,7 +18,7 @@ func TestPostRecurrenceRejectsHistoricalInitialIssueFromAnotherProject(t *testin
 	for _, kind := range []string{"historical short ID", "ULID"} {
 		t.Run(kind, func(t *testing.T) {
 			env := testenv.New(t)
-			source, target, issue := seedMovePair(t, env)
+			source, target, issue := daemontest.SeedMovePair(t, env)
 			_, err := env.DB.MoveIssueProject(t.Context(), db.MoveIssueProjectIn{IssueID: issue.ID, FromProjectID: source.ID, ToProjectID: target.ID, IfMatchRev: issue.Revision, Actor: "worker"})
 			require.NoError(t, err)
 			ref := issue.ShortID
@@ -63,7 +63,7 @@ func TestPostRecurrenceInitialIssueMovingBeforeWriteReturnsNotFound(t *testing.T
 		wrapped = &recurrenceInitialIssueMoveStore{Storage: cfg.DB}
 		cfg.DB = wrapped
 	})
-	source, target, issue := seedMovePair(t, env)
+	source, target, issue := daemontest.SeedMovePair(t, env)
 	wrapped.beforeCreate = func() {
 		_, err := env.DB.MoveIssueProject(t.Context(), db.MoveIssueProjectIn{IssueID: issue.ID, FromProjectID: source.ID, ToProjectID: target.ID, IfMatchRev: issue.Revision, Actor: "worker"})
 		require.NoError(t, err)

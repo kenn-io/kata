@@ -160,7 +160,7 @@ func TestFederationWatchAnswersWhenAnyWatchedProjectCommits(t *testing.T) {
 	f := newWatchFixture(t)
 	cursor, otherCursor := f.cursor(t), f.otherCursor(t)
 	done := f.startWatch(t, cursor, []watchEntryForTest{{ProjectID: f.other.ID, AfterID: otherCursor, Token: watchOtherToken}}, "30", 2)
-	createIssueAs(t, f.env, f.other.ID, "tester", "Wakes the watch")
+	daemontest.CreateIssueAs(t, f.env, f.other.ID, "tester", "Wakes the watch")
 	result := awaitWatch(t, done)
 	require.Equal(t, http.StatusOK, result.status, "%s", result.raw)
 	assert.Equal(t, []int64{f.other.ID}, result.body.Ready)
@@ -171,7 +171,7 @@ func TestFederationWatchAnswersWhenAnyWatchedProjectCommits(t *testing.T) {
 func TestFederationWatchAnswersAtOnceWhenAProjectHasEvents(t *testing.T) {
 	f := newWatchFixture(t)
 	cursor := f.cursor(t)
-	createIssueAs(t, f.env, f.other.ID, "tester", "Already committed")
+	daemontest.CreateIssueAs(t, f.env, f.other.ID, "tester", "Already committed")
 	result := f.watch(t, cursor, []watchEntryForTest{{ProjectID: f.other.ID, AfterID: 0, Token: watchOtherToken}}, "30")
 	require.Equal(t, http.StatusOK, result.status, "%s", result.raw)
 	assert.Equal(t, []int64{f.other.ID}, result.body.Ready)
@@ -194,8 +194,8 @@ func TestFederationWatchChecksEachProjectAgainstItsOwnToken(t *testing.T) {
 	f := newWatchFixture(t)
 	third := daemontest.CreateFederatedHubProject(t, f.env, "third-hub-project")
 	cursor := f.cursor(t)
-	createIssueAs(t, f.env, f.other.ID, "tester", "Pending in other")
-	createIssueAs(t, f.env, third.ID, "tester", "Pending in third")
+	daemontest.CreateIssueAs(t, f.env, f.other.ID, "tester", "Pending in other")
+	daemontest.CreateIssueAs(t, f.env, third.ID, "tester", "Pending in third")
 	result := f.watch(t, cursor, []watchEntryForTest{
 		{ProjectID: f.other.ID, AfterID: 0, Token: "long-poll-token"},
 		{ProjectID: third.ID, AfterID: 0, Token: watchOtherToken},
@@ -210,7 +210,7 @@ func TestFederationWatchReportsARevokedProjectAsUnwatched(t *testing.T) {
 	cursor, otherCursor := f.cursor(t), f.otherCursor(t)
 	done := f.startWatch(t, cursor, []watchEntryForTest{{ProjectID: f.other.ID, AfterID: otherCursor, Token: watchOtherToken}}, "2", 2)
 	require.NoError(t, f.env.DB.RevokeFederationEnrollment(t.Context(), f.otherEnrollment.Enrollment.ID))
-	createIssueAs(t, f.env, f.other.ID, "tester", "Committed after revocation")
+	daemontest.CreateIssueAs(t, f.env, f.other.ID, "tester", "Committed after revocation")
 	result := awaitWatch(t, done)
 	require.Equal(t, http.StatusOK, result.status, "%s", result.raw)
 	assert.Empty(t, result.body.Ready)
@@ -281,7 +281,7 @@ func TestFederationWatchKeepsTheRequestProjectScope(t *testing.T) {
 		t.Run(scope, func(t *testing.T) {
 			f := newWatchFixture(t)
 			cursor := f.cursor(t)
-			createIssueAs(t, f.env, f.other.ID, "tester", "Pending in other")
+			daemontest.CreateIssueAs(t, f.env, f.other.ID, "tester", "Pending in other")
 			headers := daemontest.Bearer("long-poll-token")
 			headers[daemontest.RequestProjectScopeHeader] = daemontest.RequestScopeValue(t, f.project.UID)
 			if scope == "both-projects" {
@@ -311,7 +311,7 @@ func TestFederationWatchAnswersWhenNoWatchedProjectRemains(t *testing.T) {
 	w := watchFixture{longPollFixture: f}
 	done := w.startWatch(t, cursor, []watchEntryForTest{}, "20", 1)
 	require.NoError(t, f.env.DB.RevokeFederationEnrollment(t.Context(), f.enrollment.Enrollment.ID))
-	createIssueAs(t, f.env, f.project.ID, "tester", "Committed after revocation")
+	daemontest.CreateIssueAs(t, f.env, f.project.ID, "tester", "Committed after revocation")
 	result := awaitWatch(t, done)
 	require.Equal(t, http.StatusOK, result.status, "%s", result.raw)
 	assert.Equal(t, []int64{f.project.ID}, result.body.Unwatched)

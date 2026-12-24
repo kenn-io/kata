@@ -25,7 +25,7 @@ import (
 
 func TestCreateIssue_IdentityModeOverridesBodyActor(t *testing.T) {
 	env := testenv.New(t, testenv.WithAuthToken("bootstrap-token"), testenv.WithRequireTokenIdentity())
-	projectID := mkProject(t, env, "github.com/test/a", "a")
+	projectID := daemontest.MakeProject(t, env, "github.com/test/a", "a")
 	_, _, err := env.DB.CreateAPIToken(t.Context(), db.CreateAPITokenParams{
 		PlaintextToken: "alice-token",
 		Actor:          "alice",
@@ -54,7 +54,7 @@ func TestCreateIssue_IdentityModeOverridesBodyActor(t *testing.T) {
 
 func TestIssueMutation_IdentityModeUsesPrincipalWhenActorIsOmitted(t *testing.T) {
 	env := testenv.New(t, testenv.WithAuthToken("bootstrap-token"), testenv.WithRequireTokenIdentity())
-	projectID := mkProject(t, env, "https://daemon.example/example-project", "example-project")
+	projectID := daemontest.MakeProject(t, env, "https://daemon.example/example-project", "example-project")
 	_, _, err := env.DB.CreateAPIToken(t.Context(), db.CreateAPITokenParams{
 		PlaintextToken: "user-a-token",
 		Actor:          "user-a",
@@ -136,7 +136,7 @@ func TestIssueMutation_IdentityModeUsesPrincipalWhenActorIsOmitted(t *testing.T)
 
 func TestCreateIssue_IdentityModeBootstrapTokenCannotWrite(t *testing.T) {
 	env := testenv.New(t, testenv.WithAuthToken("bootstrap-token"), testenv.WithRequireTokenIdentity())
-	projectID := mkProject(t, env, "github.com/test/a", "a")
+	projectID := daemontest.MakeProject(t, env, "github.com/test/a", "a")
 
 	resp, bs := daemontest.EnvDoRaw(t, env, http.MethodPost, daemontest.ProjectPath(projectID)+"/issues",
 		map[string]string{"actor": "someone_else", "title": "bootstrap write"},
@@ -145,8 +145,8 @@ func TestCreateIssue_IdentityModeBootstrapTokenCannotWrite(t *testing.T) {
 }
 
 func TestCreateIssue_BlankOwnerIs400(t *testing.T) {
-	h, pid := bootstrapProject(t)
-	resp, bs := daemontest.PostJSON(t, h.ts.(*httptest.Server), daemontest.IssuesURL(pid),
+	h, pid := daemontest.BootstrapProject(t)
+	resp, bs := daemontest.PostJSON(t, h.Ts.(*httptest.Server), daemontest.IssuesURL(pid),
 		map[string]any{"actor": "tester", "title": "new", "owner": "   "})
 	daemontest.AssertAPIError(t, resp.StatusCode, bs, http.StatusBadRequest, "validation")
 	count, err := h.DB().CountOpenIssues(t.Context(), pid)
@@ -155,20 +155,20 @@ func TestCreateIssue_BlankOwnerIs400(t *testing.T) {
 }
 
 func TestEditIssue_BlankOwnerAndClear(t *testing.T) {
-	h, pid := bootstrapProject(t)
-	ts := h.ts.(*httptest.Server)
+	h, pid := daemontest.BootstrapProject(t)
+	ts := h.Ts.(*httptest.Server)
 	created, _, err := h.DB().CreateIssue(t.Context(), db.CreateIssueParams{
 		ProjectID: pid, Title: "original", Author: "tester", Owner: new("alice"),
 	})
 	require.NoError(t, err)
 	url := daemontest.IssueURLRef(pid, created.ShortID, "")
-	resp, bs := patchJSON(t, ts, url, map[string]any{"actor": "tester", "owner": " \t\n "})
+	resp, bs := daemontest.PatchJSON(t, ts, url, map[string]any{"actor": "tester", "owner": " \t\n "})
 	daemontest.AssertAPIError(t, resp.StatusCode, bs, http.StatusBadRequest, "validation")
 	stored, err := h.DB().IssueByID(t.Context(), created.ID)
 	require.NoError(t, err)
 	assert.Equal(t, new("alice"), stored.Owner)
 
-	resp, bs = patchJSON(t, ts, url, map[string]any{"actor": "tester", "owner": ""})
+	resp, bs = daemontest.PatchJSON(t, ts, url, map[string]any{"actor": "tester", "owner": ""})
 	require.Equal(t, http.StatusOK, resp.StatusCode, string(bs))
 	stored, err = h.DB().IssueByID(t.Context(), created.ID)
 	require.NoError(t, err)
@@ -185,7 +185,7 @@ func TestCreateIssue_InvalidTitleIs400(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			env := testenv.New(t)
-			projectID := mkProject(t, env, "github.com/test/invalid-title", "invalid-title")
+			projectID := daemontest.MakeProject(t, env, "github.com/test/invalid-title", "invalid-title")
 
 			resp, bs := daemontest.EnvDoRaw(t, env, http.MethodPost, daemontest.ProjectPath(projectID)+"/issues",
 				map[string]string{"actor": "tester", "title": tc.title}, nil)
@@ -207,7 +207,7 @@ func TestEditIssue_InvalidTitleIs400AndPreservesIssue(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			env := testenv.New(t)
-			projectID := mkProject(t, env, "github.com/test/invalid-edit-title", "invalid-edit-title")
+			projectID := daemontest.MakeProject(t, env, "github.com/test/invalid-edit-title", "invalid-edit-title")
 			created, _, err := env.DB.CreateIssue(t.Context(), db.CreateIssueParams{
 				ProjectID: projectID, Title: "original title", Author: "tester",
 			})
@@ -228,8 +228,8 @@ func TestEditIssue_InvalidTitleIs400AndPreservesIssue(t *testing.T) {
 // accepts a short_id as the {ref} path component and renders QualifiedID in
 // the response.
 func TestGetIssue_ResolvesByShortID(t *testing.T) {
-	h, projectID := bootstrapProject(t)
-	ts := h.ts.(*httptest.Server)
+	h, projectID := daemontest.BootstrapProject(t)
+	ts := h.Ts.(*httptest.Server)
 	created, _, err := h.DB().CreateIssue(t.Context(), db.CreateIssueParams{
 		ProjectID: projectID,
 		UID:       "01HZNQ7VFPK1XGD8R5MABCD4EX",
@@ -240,7 +240,7 @@ func TestGetIssue_ResolvesByShortID(t *testing.T) {
 	project, err := h.DB().ProjectByID(t.Context(), projectID)
 	require.NoError(t, err)
 
-	resp, bs := getStatusBody(t, ts, "/api/v1/projects/"+strconv.FormatInt(projectID, 10)+"/issues/"+created.ShortID)
+	resp, bs := daemontest.GetStatusBody(t, ts, "/api/v1/projects/"+strconv.FormatInt(projectID, 10)+"/issues/"+created.ShortID)
 	require.Equalf(t, 200, resp.StatusCode, "body: %s", string(bs))
 	var body map[string]any
 	require.NoError(t, json.Unmarshal(bs, &body))
@@ -255,8 +255,8 @@ func TestGetIssue_ResolvesByShortID(t *testing.T) {
 
 // TestGetIssue_ResolvesByULID pins the ULID branch of the path resolver.
 func TestGetIssue_ResolvesByULID(t *testing.T) {
-	h, projectID := bootstrapProject(t)
-	ts := h.ts.(*httptest.Server)
+	h, projectID := daemontest.BootstrapProject(t)
+	ts := h.Ts.(*httptest.Server)
 	created, _, err := h.DB().CreateIssue(t.Context(), db.CreateIssueParams{
 		ProjectID: projectID,
 		UID:       "01HZNQ7VFPK1XGD8R5MABCD4EX",
@@ -265,7 +265,7 @@ func TestGetIssue_ResolvesByULID(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	resp, bs := getStatusBody(t, ts, "/api/v1/projects/"+strconv.FormatInt(projectID, 10)+"/issues/"+created.UID)
+	resp, bs := daemontest.GetStatusBody(t, ts, "/api/v1/projects/"+strconv.FormatInt(projectID, 10)+"/issues/"+created.UID)
 	require.Equalf(t, 200, resp.StatusCode, "body: %s", string(bs))
 	var body map[string]any
 	require.NoError(t, json.Unmarshal(bs, &body))
@@ -278,8 +278,8 @@ func TestGetIssue_ResolvesByULID(t *testing.T) {
 // via /api/v1/projects/{B}/issues/{ULID}. Without this guard a caller could
 // probe other projects' issue existence via the wrong-project URL.
 func TestGetIssue_ULIDInWrongProjectReturns404(t *testing.T) {
-	h, projectA := bootstrapProject(t)
-	ts := h.ts.(*httptest.Server)
+	h, projectA := daemontest.BootstrapProject(t)
+	ts := h.Ts.(*httptest.Server)
 	ctx := t.Context()
 	projectB, err := h.DB().CreateProject(ctx, "other-project")
 	require.NoError(t, err)
@@ -291,7 +291,7 @@ func TestGetIssue_ULIDInWrongProjectReturns404(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	resp, bs := getStatusBody(t, ts, "/api/v1/projects/"+strconv.FormatInt(projectB.ID, 10)+"/issues/"+created.UID)
+	resp, bs := daemontest.GetStatusBody(t, ts, "/api/v1/projects/"+strconv.FormatInt(projectB.ID, 10)+"/issues/"+created.UID)
 	daemontest.AssertAPIError(t, resp.StatusCode, bs, 404, "issue_not_found")
 }
 
@@ -301,8 +301,8 @@ func TestGetIssue_ULIDInWrongProjectReturns404(t *testing.T) {
 // resolves; different-project qualifier 404s — never silently substitutes
 // a same-suffix issue in the URL project.
 func TestGetIssue_QualifiedRefCrossProjectGuard(t *testing.T) {
-	h, projectA := bootstrapProject(t)
-	ts := h.ts.(*httptest.Server)
+	h, projectA := daemontest.BootstrapProject(t)
+	ts := h.Ts.(*httptest.Server)
 	ctx := t.Context()
 	pa, err := h.DB().ProjectByID(ctx, projectA)
 	require.NoError(t, err)
@@ -327,7 +327,7 @@ func TestGetIssue_QualifiedRefCrossProjectGuard(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			url := "/api/v1/projects/" + strconv.FormatInt(projectA, 10) +
 				"/issues/" + tc.qualifier + "%23" + created.ShortID
-			resp, bs := getStatusBody(t, ts, url)
+			resp, bs := daemontest.GetStatusBody(t, ts, url)
 			if tc.wantOK {
 				require.Equalf(t, 200, resp.StatusCode, "body: %s", string(bs))
 			} else {
@@ -341,8 +341,8 @@ func TestGetIssue_QualifiedRefCrossProjectGuard(t *testing.T) {
 // (small integers below shortid.MinLength) 404. Spec §6: bare numeric refs
 // like "12" no longer resolve after the cutover.
 func TestGetIssue_LegacyNumberReturns404(t *testing.T) {
-	h, projectID := bootstrapProject(t)
-	ts := h.ts.(*httptest.Server)
+	h, projectID := daemontest.BootstrapProject(t)
+	ts := h.Ts.(*httptest.Server)
 	_, _, err := h.DB().CreateIssue(t.Context(), db.CreateIssueParams{
 		ProjectID: projectID,
 		UID:       "01HZNQ7VFPK1XGD8R5MABCD4EX",
@@ -350,13 +350,13 @@ func TestGetIssue_LegacyNumberReturns404(t *testing.T) {
 		Author:    "tester",
 	})
 	require.NoError(t, err)
-	resp, _ := getStatusBody(t, ts, "/api/v1/projects/"+strconv.FormatInt(projectID, 10)+"/issues/12")
+	resp, _ := daemontest.GetStatusBody(t, ts, "/api/v1/projects/"+strconv.FormatInt(projectID, 10)+"/issues/12")
 	assert.Equal(t, 404, resp.StatusCode)
 }
 
 func TestIssues_CreateRoundtrip(t *testing.T) {
-	h, projectID := bootstrapProject(t)
-	resp, bs := daemontest.PostJSON(t, h.ts.(*httptest.Server), daemontest.IssuesURL(projectID),
+	h, projectID := daemontest.BootstrapProject(t)
+	resp, bs := daemontest.PostJSON(t, h.Ts.(*httptest.Server), daemontest.IssuesURL(projectID),
 		map[string]any{"actor": "agent-1", "title": "first", "body": "details"})
 	require.Equal(t, 200, resp.StatusCode, string(bs))
 
@@ -376,8 +376,8 @@ func TestIssues_CreateRoundtrip(t *testing.T) {
 }
 
 func TestIssues_UIDWireShapeAndLookup(t *testing.T) {
-	h, projectID := bootstrapProject(t)
-	ts := h.ts.(*httptest.Server)
+	h, projectID := daemontest.BootstrapProject(t)
+	ts := h.Ts.(*httptest.Server)
 	resp, bs := daemontest.PostJSON(t, ts, daemontest.IssuesURL(projectID),
 		map[string]any{"actor": "agent-1", "title": "uid issue"})
 	require.Equal(t, 200, resp.StatusCode, string(bs))
@@ -405,12 +405,12 @@ func TestIssues_UIDWireShapeAndLookup(t *testing.T) {
 	assert.Contains(t, listBS, `"uid":"`+created.Issue.UID+`"`)
 	assert.Contains(t, listBS, `"project_uid":"`+created.Issue.ProjectUID+`"`)
 
-	byUIDResp, byUIDBS := getStatusBody(t, ts, "/api/v1/issues/"+created.Issue.UID)
+	byUIDResp, byUIDBS := daemontest.GetStatusBody(t, ts, "/api/v1/issues/"+created.Issue.UID)
 	require.Equal(t, 200, byUIDResp.StatusCode, string(byUIDBS))
 	assert.Contains(t, string(byUIDBS), `"short_id":"`+created.Issue.ShortID+`"`)
 	assert.Contains(t, string(byUIDBS), `"uid":"`+created.Issue.UID+`"`)
 
-	badResp, badBS := getStatusBody(t, ts, "/api/v1/issues/not-a-ulid")
+	badResp, badBS := daemontest.GetStatusBody(t, ts, "/api/v1/issues/not-a-ulid")
 	assert.Equal(t, 400, badResp.StatusCode, string(badBS))
 	assert.Contains(t, string(badBS), `"code":"validation"`)
 }
@@ -421,8 +421,8 @@ func TestIssues_UIDWireShapeAndLookup(t *testing.T) {
 // the short_id; without that join, mutation responses would silently omit
 // the field while polled/streamed events have it.
 func TestCreateIssue_EventCarriesIssueShortID(t *testing.T) {
-	h, projectID := bootstrapProject(t)
-	ts := h.ts.(*httptest.Server)
+	h, projectID := daemontest.BootstrapProject(t)
+	ts := h.Ts.(*httptest.Server)
 	resp, bs := daemontest.PostJSON(t, ts, daemontest.IssuesURL(projectID),
 		map[string]any{"actor": "agent-1", "title": "short id in event"})
 	require.Equal(t, 200, resp.StatusCode, string(bs))
@@ -445,8 +445,8 @@ func TestCreateIssue_EventCarriesIssueShortID(t *testing.T) {
 }
 
 func TestIssues_ListAndShow(t *testing.T) {
-	h, pid := bootstrapProject(t)
-	ts := h.ts.(*httptest.Server)
+	h, pid := daemontest.BootstrapProject(t)
+	ts := h.Ts.(*httptest.Server)
 	for _, title := range []string{"a", "b"} {
 		_, _ = daemontest.PostJSON(t, ts, daemontest.IssuesURL(pid),
 			map[string]any{"actor": "x", "title": title})
@@ -456,23 +456,23 @@ func TestIssues_ListAndShow(t *testing.T) {
 	assert.Contains(t, listBS, `"title":"a"`)
 	assert.Contains(t, listBS, `"title":"b"`)
 
-	showBS := daemontest.GetBody(t, ts, issueURL(pid, 1, ""))
+	showBS := daemontest.GetBody(t, ts, daemontest.IssueURL(pid, 1, ""))
 	assert.Contains(t, showBS, `"comments":`)
 }
 
 func TestIssues_ListMissingProjectIs404(t *testing.T) {
-	h, _ := bootstrapProject(t)
-	resp, bs := getStatusBody(t, h.ts.(*httptest.Server), "/api/v1/projects/9999/issues")
+	h, _ := daemontest.BootstrapProject(t)
+	resp, bs := daemontest.GetStatusBody(t, h.Ts.(*httptest.Server), "/api/v1/projects/9999/issues")
 	daemontest.AssertAPIError(t, resp.StatusCode, bs, 404, "not_found")
 }
 
 func TestIssues_PatchEditTitleAndBody(t *testing.T) {
-	h, pid := bootstrapProject(t)
-	ts := h.ts.(*httptest.Server)
+	h, pid := daemontest.BootstrapProject(t)
+	ts := h.Ts.(*httptest.Server)
 	_, _ = daemontest.PostJSON(t, ts, daemontest.IssuesURL(pid),
 		map[string]any{"actor": "x", "title": "old"})
 
-	resp, bs := patchJSON(t, ts, issueURL(pid, 1, ""),
+	resp, bs := daemontest.PatchJSON(t, ts, daemontest.IssueURL(pid, 1, ""),
 		map[string]any{"actor": "x", "title": "new"})
 	require.Equal(t, 200, resp.StatusCode, string(bs))
 	assert.Contains(t, string(bs), `"title":"new"`)
@@ -480,7 +480,7 @@ func TestIssues_PatchEditTitleAndBody(t *testing.T) {
 
 func TestEditIssue_ExpectedContentRevision(t *testing.T) {
 	env := testenv.New(t)
-	projectID := mkProject(t, env, "github.com/test/expected-content-revision", "expected-content-revision")
+	projectID := daemontest.MakeProject(t, env, "github.com/test/expected-content-revision", "expected-content-revision")
 	created, _, err := env.DB.CreateIssue(t.Context(), db.CreateIssueParams{
 		ProjectID: projectID, Title: "title", Body: "opened body", Author: "tester",
 	})
@@ -524,7 +524,7 @@ func TestEditIssue_ExpectedContentRevision(t *testing.T) {
 
 func TestEditIssueExternalRootContentOwnedReturnsNeutralConflict(t *testing.T) {
 	env := testenv.New(t)
-	projectID := mkProject(t, env, "https://daemon.example/example-project", "example-project")
+	projectID := daemontest.MakeProject(t, env, "https://daemon.example/example-project", "example-project")
 	issue, _, err := env.DB.CreateIssue(t.Context(), db.CreateIssueParams{
 		ProjectID: projectID, Title: "External root", Body: "External body", Author: "tester",
 	})
@@ -567,12 +567,12 @@ func TestEditIssueExternalRootContentOwnedReturnsNeutralConflict(t *testing.T) {
 // A title-only edit must not serialize a `changes` key at all (older
 // clients keyed off its presence to detect link mutations).
 func TestEditIssue_FieldOnlyResponseOmitsChanges(t *testing.T) {
-	h, pid := bootstrapProject(t)
-	ts := h.ts.(*httptest.Server)
+	h, pid := daemontest.BootstrapProject(t)
+	ts := h.Ts.(*httptest.Server)
 	_, _ = daemontest.PostJSON(t, ts, daemontest.IssuesURL(pid),
 		map[string]any{"actor": "x", "title": "old"})
 
-	resp, bs := patchJSON(t, ts, issueURL(pid, 1, ""),
+	resp, bs := daemontest.PatchJSON(t, ts, daemontest.IssueURL(pid, 1, ""),
 		map[string]any{"actor": "x", "title": "new"})
 	require.Equal(t, 200, resp.StatusCode, string(bs))
 	var raw map[string]any
@@ -590,12 +590,12 @@ func TestEditIssue_FieldOnlyResponseOmitsChanges(t *testing.T) {
 // off the presence of `changes` would falsely classify these PATCHes
 // as relationship mutations.
 func TestEditIssue_EmptyLinksDeltaResponseOmitsChanges(t *testing.T) {
-	h, pid := bootstrapProject(t)
-	ts := h.ts.(*httptest.Server)
+	h, pid := daemontest.BootstrapProject(t)
+	ts := h.Ts.(*httptest.Server)
 	_, _ = daemontest.PostJSON(t, ts, daemontest.IssuesURL(pid),
 		map[string]any{"actor": "x", "title": "old"})
 
-	resp, bs := patchJSON(t, ts, issueURL(pid, 1, ""), map[string]any{
+	resp, bs := daemontest.PatchJSON(t, ts, daemontest.IssueURL(pid, 1, ""), map[string]any{
 		"actor":       "x",
 		"title":       "new",
 		"links_delta": map[string]any{},
@@ -608,15 +608,15 @@ func TestEditIssue_EmptyLinksDeltaResponseOmitsChanges(t *testing.T) {
 }
 
 func TestCreateIssue_BlankActorIs400(t *testing.T) {
-	h, pid := bootstrapProject(t)
-	resp, bs := daemontest.PostJSON(t, h.ts.(*httptest.Server), daemontest.IssuesURL(pid),
+	h, pid := daemontest.BootstrapProject(t)
+	resp, bs := daemontest.PostJSON(t, h.Ts.(*httptest.Server), daemontest.IssuesURL(pid),
 		map[string]any{"actor": "   ", "title": "x"})
 	daemontest.AssertAPIError(t, resp.StatusCode, bs, 400, "validation")
 }
 
 func TestCreateIssue_RejectsNullLabels(t *testing.T) {
-	h, pid := bootstrapProject(t)
-	resp, bs := daemontest.PostJSON(t, h.ts.(*httptest.Server), daemontest.IssuesURL(pid),
+	h, pid := daemontest.BootstrapProject(t)
+	resp, bs := daemontest.PostJSON(t, h.Ts.(*httptest.Server), daemontest.IssuesURL(pid),
 		map[string]any{"actor": "tester", "title": "x", "labels": nil})
 	daemontest.AssertAPIError(t, resp.StatusCode, bs, http.StatusBadRequest, "validation")
 
@@ -630,7 +630,7 @@ func TestCreateIssue_RejectsNullLabels(t *testing.T) {
 // creates the corresponding link and reports it back in the response's
 // `changes` block. This is the foundation the larger atomic PATCH builds on.
 func TestEditIssue_LinksDelta_AddBlocks(t *testing.T) {
-	h, ts, pid, src := bootstrapProjectWithIssue(t)
+	h, ts, pid, src := daemontest.BootstrapProjectWithIssue(t)
 	// Create a second issue so we have a target to block.
 	resp, bs := daemontest.PostJSON(t, ts, daemontest.IssuesURL(pid),
 		map[string]any{"actor": "tester", "title": "blocked target"})
@@ -643,9 +643,9 @@ func TestEditIssue_LinksDelta_AddBlocks(t *testing.T) {
 	}
 	require.NoError(t, json.Unmarshal(bs, &created))
 	target := created.Issue.ShortID
-	srcShortID := issueRefByID(t, h, src)
+	srcShortID := daemontest.IssueRefByID(t, h, src)
 
-	resp, bs = patchJSON(t, ts, issueURL(pid, src, ""), map[string]any{
+	resp, bs = daemontest.PatchJSON(t, ts, daemontest.IssueURL(pid, src, ""), map[string]any{
 		"actor": "tester",
 		"links_delta": map[string]any{
 			"add_blocks": []string{target},
@@ -658,7 +658,7 @@ func TestEditIssue_LinksDelta_AddBlocks(t *testing.T) {
 			ShortID string `json:"short_id"`
 		} `json:"issue"`
 		Changes struct {
-			BlocksAdded []linkPeerTest `json:"blocks_added"`
+			BlocksAdded []daemontest.LinkPeerTest `json:"blocks_added"`
 		} `json:"changes"`
 		Changed bool `json:"changed"`
 	}
@@ -669,7 +669,7 @@ func TestEditIssue_LinksDelta_AddBlocks(t *testing.T) {
 	assert.Equal(t, target, out.Changes.BlocksAdded[0].ShortID)
 
 	// Verify the link persisted: GET issue and inspect its links list.
-	req, reqErr := http.NewRequestWithContext(t.Context(), http.MethodGet, ts.URL+issueURL(pid, src, ""), nil)
+	req, reqErr := http.NewRequestWithContext(t.Context(), http.MethodGet, ts.URL+daemontest.IssueURL(pid, src, ""), nil)
 	require.NoError(t, reqErr)
 	getResp, err := http.DefaultClient.Do(req) //nolint:gosec // test loopback
 	require.NoError(t, err)
@@ -677,9 +677,9 @@ func TestEditIssue_LinksDelta_AddBlocks(t *testing.T) {
 	require.Equal(t, 200, getResp.StatusCode)
 	var show struct {
 		Links []struct {
-			Type string       `json:"type"`
-			From linkPeerTest `json:"from"`
-			To   linkPeerTest `json:"to"`
+			Type string                  `json:"type"`
+			From daemontest.LinkPeerTest `json:"from"`
+			To   daemontest.LinkPeerTest `json:"to"`
 		} `json:"links"`
 	}
 	require.NoError(t, json.NewDecoder(getResp.Body).Decode(&show))
@@ -690,7 +690,7 @@ func TestEditIssue_LinksDelta_AddBlocks(t *testing.T) {
 }
 
 func TestEditIssue_LinksDeltaRejectsMovedTargetProjectIdentity(t *testing.T) {
-	h, ts, sourceProjectID, sourceID := bootstrapProjectWithIssue(t)
+	h, ts, sourceProjectID, sourceID := daemontest.BootstrapProjectWithIssue(t)
 	targetProject, err := h.DB().CreateProject(t.Context(), "target-project")
 	require.NoError(t, err)
 	otherProject, err := h.DB().CreateProject(t.Context(), "other-project")
@@ -705,7 +705,7 @@ func TestEditIssue_LinksDeltaRejectsMovedTargetProjectIdentity(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	resp, body := patchJSON(t, ts, issueURL(sourceProjectID, sourceID, ""), map[string]any{
+	resp, body := daemontest.PatchJSON(t, ts, daemontest.IssueURL(sourceProjectID, sourceID, ""), map[string]any{
 		"actor": "example-agent",
 		"links_delta": map[string]any{
 			"add_blocks": []string{target.UID},
@@ -725,7 +725,7 @@ func TestEditIssue_LinksDeltaRejectsMovedTargetProjectIdentity(t *testing.T) {
 // response's LinkPeer contract — the wire schema marks status required, so
 // edit responses must not serialize an empty string.
 func TestEditIssue_LinksDelta_PeerCarriesStatus(t *testing.T) {
-	_, ts, pid, src := bootstrapProjectWithIssue(t)
+	_, ts, pid, src := daemontest.BootstrapProjectWithIssue(t)
 	resp, bs := daemontest.PostJSON(t, ts, daemontest.IssuesURL(pid),
 		map[string]any{"actor": "tester", "title": "blocked target"})
 	require.Equal(t, 200, resp.StatusCode)
@@ -737,7 +737,7 @@ func TestEditIssue_LinksDelta_PeerCarriesStatus(t *testing.T) {
 	require.NoError(t, json.Unmarshal(bs, &created))
 	target := created.Issue.ShortID
 
-	resp, bs = patchJSON(t, ts, issueURL(pid, src, ""), map[string]any{
+	resp, bs = daemontest.PatchJSON(t, ts, daemontest.IssueURL(pid, src, ""), map[string]any{
 		"actor": "tester",
 		"links_delta": map[string]any{
 			"add_blocks": []string{target},
@@ -747,7 +747,7 @@ func TestEditIssue_LinksDelta_PeerCarriesStatus(t *testing.T) {
 
 	var out struct {
 		Changes struct {
-			BlocksAdded []linkPeerTest `json:"blocks_added"`
+			BlocksAdded []daemontest.LinkPeerTest `json:"blocks_added"`
 		} `json:"changes"`
 	}
 	require.NoError(t, json.Unmarshal(bs, &out))
@@ -759,7 +759,7 @@ func TestEditIssue_LinksDelta_PeerCarriesStatus(t *testing.T) {
 // `add_blocked_by: [N]` on URL issue X stores a `blocks` link from N to X
 // (i.e. N blocks X). The Changes block reports it under blocked_by_added.
 func TestEditIssue_LinksDelta_AddBlockedBy(t *testing.T) {
-	h, ts, pid, src := bootstrapProjectWithIssue(t)
+	h, ts, pid, src := daemontest.BootstrapProjectWithIssue(t)
 	resp, bs := daemontest.PostJSON(t, ts, daemontest.IssuesURL(pid),
 		map[string]any{"actor": "tester", "title": "blocker"})
 	require.Equal(t, 200, resp.StatusCode)
@@ -770,9 +770,9 @@ func TestEditIssue_LinksDelta_AddBlockedBy(t *testing.T) {
 	}
 	require.NoError(t, json.Unmarshal(bs, &created))
 	blocker := created.Issue.ShortID
-	srcShortID := issueRefByID(t, h, src)
+	srcShortID := daemontest.IssueRefByID(t, h, src)
 
-	resp, bs = patchJSON(t, ts, issueURL(pid, src, ""), map[string]any{
+	resp, bs = daemontest.PatchJSON(t, ts, daemontest.IssueURL(pid, src, ""), map[string]any{
 		"actor": "tester",
 		"links_delta": map[string]any{
 			"add_blocked_by": []string{blocker},
@@ -782,7 +782,7 @@ func TestEditIssue_LinksDelta_AddBlockedBy(t *testing.T) {
 
 	var out struct {
 		Changes struct {
-			BlockedByAdded []linkPeerTest `json:"blocked_by_added"`
+			BlockedByAdded []daemontest.LinkPeerTest `json:"blocked_by_added"`
 		} `json:"changes"`
 	}
 	require.NoError(t, json.Unmarshal(bs, &out))
@@ -790,16 +790,16 @@ func TestEditIssue_LinksDelta_AddBlockedBy(t *testing.T) {
 	assert.Equal(t, blocker, out.Changes.BlockedByAdded[0].ShortID)
 
 	// Persistence: GET URL issue, expect a blocks link FROM blocker TO src.
-	req, reqErr := http.NewRequestWithContext(t.Context(), http.MethodGet, ts.URL+issueURL(pid, src, ""), nil)
+	req, reqErr := http.NewRequestWithContext(t.Context(), http.MethodGet, ts.URL+daemontest.IssueURL(pid, src, ""), nil)
 	require.NoError(t, reqErr)
 	getResp, err := http.DefaultClient.Do(req) //nolint:gosec // test loopback
 	require.NoError(t, err)
 	defer func() { _ = getResp.Body.Close() }()
 	var show struct {
 		Links []struct {
-			Type string       `json:"type"`
-			From linkPeerTest `json:"from"`
-			To   linkPeerTest `json:"to"`
+			Type string                  `json:"type"`
+			From daemontest.LinkPeerTest `json:"from"`
+			To   daemontest.LinkPeerTest `json:"to"`
 		} `json:"links"`
 	}
 	require.NoError(t, json.NewDecoder(getResp.Body).Decode(&show))
@@ -814,7 +814,7 @@ func TestEditIssue_LinksDelta_AddBlockedBy(t *testing.T) {
 // the target as the agent passed it (issue ref from the operating issue's
 // POV), regardless of canonical storage order.
 func TestEditIssue_LinksDelta_AddRelated(t *testing.T) {
-	_, ts, pid, src := bootstrapProjectWithIssue(t)
+	_, ts, pid, src := daemontest.BootstrapProjectWithIssue(t)
 	resp, bs := daemontest.PostJSON(t, ts, daemontest.IssuesURL(pid),
 		map[string]any{"actor": "tester", "title": "other"})
 	require.Equal(t, 200, resp.StatusCode)
@@ -826,7 +826,7 @@ func TestEditIssue_LinksDelta_AddRelated(t *testing.T) {
 	require.NoError(t, json.Unmarshal(bs, &created))
 	other := created.Issue.ShortID
 
-	resp, bs = patchJSON(t, ts, issueURL(pid, src, ""), map[string]any{
+	resp, bs = daemontest.PatchJSON(t, ts, daemontest.IssueURL(pid, src, ""), map[string]any{
 		"actor": "tester",
 		"links_delta": map[string]any{
 			"add_related": []string{other},
@@ -836,7 +836,7 @@ func TestEditIssue_LinksDelta_AddRelated(t *testing.T) {
 
 	var out struct {
 		Changes struct {
-			RelatedAdded []linkPeerTest `json:"related_added"`
+			RelatedAdded []daemontest.LinkPeerTest `json:"related_added"`
 		} `json:"changes"`
 	}
 	require.NoError(t, json.Unmarshal(bs, &out))
@@ -847,7 +847,7 @@ func TestEditIssue_LinksDelta_AddRelated(t *testing.T) {
 // TestEditIssue_LinksDelta_SetParent sets the parent slot. With no existing
 // parent, set_parent inserts a parent link. Changes reports parent_set.
 func TestEditIssue_LinksDelta_SetParent(t *testing.T) {
-	_, ts, pid, src := bootstrapProjectWithIssue(t)
+	_, ts, pid, src := daemontest.BootstrapProjectWithIssue(t)
 	resp, bs := daemontest.PostJSON(t, ts, daemontest.IssuesURL(pid),
 		map[string]any{"actor": "tester", "title": "parent"})
 	require.Equal(t, 200, resp.StatusCode)
@@ -859,7 +859,7 @@ func TestEditIssue_LinksDelta_SetParent(t *testing.T) {
 	require.NoError(t, json.Unmarshal(bs, &created))
 	parentRef := created.Issue.ShortID
 
-	resp, bs = patchJSON(t, ts, issueURL(pid, src, ""), map[string]any{
+	resp, bs = daemontest.PatchJSON(t, ts, daemontest.IssueURL(pid, src, ""), map[string]any{
 		"actor": "tester",
 		"links_delta": map[string]any{
 			"set_parent": parentRef,
@@ -869,7 +869,7 @@ func TestEditIssue_LinksDelta_SetParent(t *testing.T) {
 
 	var out struct {
 		Changes struct {
-			ParentSet *linkPeerTest `json:"parent_set"`
+			ParentSet *daemontest.LinkPeerTest `json:"parent_set"`
 		} `json:"changes"`
 	}
 	require.NoError(t, json.Unmarshal(bs, &out))
@@ -883,39 +883,39 @@ func TestEditIssue_LinksDelta_SetParent(t *testing.T) {
 // real and the user can still ask to clean it up; the peer's open/
 // closed/deleted state is irrelevant for addressing the link.
 func TestEditIssue_LinksDelta_RemoveBlocksAfterPeerSoftDeleted(t *testing.T) {
-	h, ts, pid, src := bootstrapProjectWithIssue(t)
+	h, ts, pid, src := daemontest.BootstrapProjectWithIssue(t)
 	resp, bs := daemontest.PostJSON(t, ts, daemontest.IssuesURL(pid),
 		map[string]any{"actor": "tester", "title": "peer"})
 	require.Equal(t, 200, resp.StatusCode)
-	peer := issueShortIDFromCreate(t, bs)
-	srcShortID := issueRefByID(t, h, src)
+	peer := daemontest.IssueShortIDFromCreate(t, bs)
+	srcShortID := daemontest.IssueRefByID(t, h, src)
 	project, err := h.DB().ProjectByID(t.Context(), pid)
 	require.NoError(t, err)
 
 	// src blocks peer.
-	resp, _ = patchJSON(t, ts, issueURL(pid, src, ""), map[string]any{
+	resp, _ = daemontest.PatchJSON(t, ts, daemontest.IssueURL(pid, src, ""), map[string]any{
 		"actor":       "tester",
 		"links_delta": map[string]any{"add_blocks": []string{peer}},
 	})
 	require.Equal(t, 200, resp.StatusCode)
 
 	// Soft-delete peer.
-	delResp := postWithHeader(t, ts, daemontest.IssueURLRef(pid, peer, "actions/delete"),
+	delResp := daemontest.PostWithHeader(t, ts, daemontest.IssueURLRef(pid, peer, "actions/delete"),
 		map[string]string{"X-Kata-Confirm": "DELETE " + project.Name + "#" + peer},
 		map[string]any{"actor": "tester"})
-	require.Equalf(t, 200, delResp.status, "delete: %s", string(delResp.body))
+	require.Equalf(t, 200, delResp.Status, "delete: %s", string(delResp.Body))
 
 	// Now remove the link from src's side. Without soft-delete-tolerance,
 	// the per-target lookup returned ErrNotFound and the remove silently
 	// no-op'd, leaving the link orphaned.
-	rmResp, rmBs := patchJSON(t, ts, daemontest.IssueURLRef(pid, srcShortID, ""), map[string]any{
+	rmResp, rmBs := daemontest.PatchJSON(t, ts, daemontest.IssueURLRef(pid, srcShortID, ""), map[string]any{
 		"actor":       "tester",
 		"links_delta": map[string]any{"remove_blocks": []string{peer}},
 	})
 	require.Equalf(t, 200, rmResp.StatusCode, "remove: %s", string(rmBs))
 	var out struct {
 		Changes struct {
-			BlocksRemoved []linkPeerTest `json:"blocks_removed"`
+			BlocksRemoved []daemontest.LinkPeerTest `json:"blocks_removed"`
 		} `json:"changes"`
 	}
 	require.NoError(t, json.Unmarshal(rmBs, &out))
@@ -931,27 +931,27 @@ func TestEditIssue_LinksDelta_RemoveBlocksAfterPeerSoftDeleted(t *testing.T) {
 // promise explicit so a future regression can't silently reintroduce
 // a 500.
 func TestShowIssue_LinkPeerSoftDeletedReturns200(t *testing.T) {
-	h, ts, pid, src := bootstrapProjectWithIssue(t)
+	h, ts, pid, src := daemontest.BootstrapProjectWithIssue(t)
 	resp, bs := daemontest.PostJSON(t, ts, daemontest.IssuesURL(pid),
 		map[string]any{"actor": "tester", "title": "peer"})
 	require.Equal(t, 200, resp.StatusCode)
-	peer := issueShortIDFromCreate(t, bs)
-	srcShortID := issueRefByID(t, h, src)
+	peer := daemontest.IssueShortIDFromCreate(t, bs)
+	srcShortID := daemontest.IssueRefByID(t, h, src)
 	project, err := h.DB().ProjectByID(t.Context(), pid)
 	require.NoError(t, err)
 
 	// src blocks peer.
-	resp, _ = patchJSON(t, ts, daemontest.IssueURLRef(pid, srcShortID, ""), map[string]any{
+	resp, _ = daemontest.PatchJSON(t, ts, daemontest.IssueURLRef(pid, srcShortID, ""), map[string]any{
 		"actor":       "tester",
 		"links_delta": map[string]any{"add_blocks": []string{peer}},
 	})
 	require.Equal(t, 200, resp.StatusCode)
 
 	// Soft-delete peer.
-	delResp := postWithHeader(t, ts, daemontest.IssueURLRef(pid, peer, "actions/delete"),
+	delResp := daemontest.PostWithHeader(t, ts, daemontest.IssueURLRef(pid, peer, "actions/delete"),
 		map[string]string{"X-Kata-Confirm": "DELETE " + project.Name + "#" + peer},
 		map[string]any{"actor": "tester"})
-	require.Equalf(t, 200, delResp.status, "delete: %s", string(delResp.body))
+	require.Equalf(t, 200, delResp.Status, "delete: %s", string(delResp.Body))
 
 	// Show src — the surviving end. Must succeed (200) and surface the
 	// link to the soft-deleted peer; the peer's short_id rides on the
@@ -969,8 +969,8 @@ func TestShowIssue_LinkPeerSoftDeletedReturns200(t *testing.T) {
 			ShortID string `json:"short_id"`
 		} `json:"issue"`
 		Links []struct {
-			Type string       `json:"type"`
-			To   linkPeerTest `json:"to"`
+			Type string                  `json:"type"`
+			To   daemontest.LinkPeerTest `json:"to"`
 		} `json:"links"`
 	}
 	require.NoError(t, json.Unmarshal(showBody, &out))
@@ -984,26 +984,26 @@ func TestShowIssue_LinkPeerSoftDeletedReturns200(t *testing.T) {
 // for the parent slot: a child whose parent is soft-deleted must still
 // render through GET. Companion of the link-peer test above.
 func TestShowIssue_ParentPeerSoftDeletedReturns200(t *testing.T) {
-	h, ts, pid, par := bootstrapProjectWithIssue(t)
-	parRef := issueRefByID(t, h, par)
+	h, ts, pid, par := daemontest.BootstrapProjectWithIssue(t)
+	parRef := daemontest.IssueRefByID(t, h, par)
 	// Seeded issue acts as the future parent. Make a child issue, set its
 	// parent to the seeded one, then soft-delete the seeded one.
 	resp, bs := daemontest.PostJSON(t, ts, daemontest.IssuesURL(pid),
 		map[string]any{"actor": "tester", "title": "child"})
 	require.Equal(t, 200, resp.StatusCode)
-	childRef := issueShortIDFromCreate(t, bs)
+	childRef := daemontest.IssueShortIDFromCreate(t, bs)
 	project, err := h.DB().ProjectByID(t.Context(), pid)
 	require.NoError(t, err)
 
-	resp, _ = patchJSON(t, ts, daemontest.IssueURLRef(pid, childRef, ""), map[string]any{
+	resp, _ = daemontest.PatchJSON(t, ts, daemontest.IssueURLRef(pid, childRef, ""), map[string]any{
 		"actor":       "tester",
 		"links_delta": map[string]any{"set_parent": parRef},
 	})
 	require.Equal(t, 200, resp.StatusCode)
-	delResp := postWithHeader(t, ts, daemontest.IssueURLRef(pid, parRef, "actions/delete"),
+	delResp := daemontest.PostWithHeader(t, ts, daemontest.IssueURLRef(pid, parRef, "actions/delete"),
 		map[string]string{"X-Kata-Confirm": "DELETE " + project.Name + "#" + parRef},
 		map[string]any{"actor": "tester"})
-	require.Equalf(t, 200, delResp.status, "delete: %s", string(delResp.body))
+	require.Equalf(t, 200, delResp.Status, "delete: %s", string(delResp.Body))
 
 	req, reqErr := http.NewRequestWithContext(t.Context(), http.MethodGet, ts.URL+daemontest.IssueURLRef(pid, childRef, ""), nil)
 	require.NoError(t, reqErr)
@@ -1029,21 +1029,21 @@ func TestShowIssue_ParentPeerSoftDeletedReturns200(t *testing.T) {
 // set its parent to child; the edit must fail with 400 validation, leaving
 // the existing parent state untouched.
 func TestEditIssue_LinksDelta_SetParent_RejectsCycle(t *testing.T) {
-	h, ts, pid, src := bootstrapProjectWithIssue(t)
-	srcRef := issueRefByID(t, h, src)
+	h, ts, pid, src := daemontest.BootstrapProjectWithIssue(t)
+	srcRef := daemontest.IssueRefByID(t, h, src)
 	resp, bs := daemontest.PostJSON(t, ts, daemontest.IssuesURL(pid),
 		map[string]any{"actor": "tester", "title": "child"})
 	require.Equal(t, 200, resp.StatusCode)
-	childRef := issueShortIDFromCreate(t, bs)
+	childRef := daemontest.IssueShortIDFromCreate(t, bs)
 	// child's parent = src.
-	resp, _ = patchJSON(t, ts, daemontest.IssueURLRef(pid, childRef, ""), map[string]any{
+	resp, _ = daemontest.PatchJSON(t, ts, daemontest.IssueURLRef(pid, childRef, ""), map[string]any{
 		"actor":       "tester",
 		"links_delta": map[string]any{"set_parent": srcRef},
 	})
 	require.Equal(t, 200, resp.StatusCode)
 
 	// Now ask src to set its parent to child — that would create the cycle.
-	resp, bs = patchJSON(t, ts, daemontest.IssueURLRef(pid, srcRef, ""), map[string]any{
+	resp, bs = daemontest.PatchJSON(t, ts, daemontest.IssueURLRef(pid, srcRef, ""), map[string]any{
 		"actor":       "tester",
 		"links_delta": map[string]any{"set_parent": childRef},
 	})
@@ -1068,19 +1068,19 @@ func TestEditIssue_LinksDelta_SetParent_RejectsCycle(t *testing.T) {
 // of issue.links_changed and the digest accounting see a parent
 // replace as a pure add and lose track of the prior parent.
 func TestEditIssue_LinksDelta_SetParent_ReplaceRecordsBoth(t *testing.T) {
-	h, ts, pid, src := bootstrapProjectWithIssue(t)
-	srcRef := issueRefByID(t, h, src)
+	h, ts, pid, src := daemontest.BootstrapProjectWithIssue(t)
+	srcRef := daemontest.IssueRefByID(t, h, src)
 	resp, bs := daemontest.PostJSON(t, ts, daemontest.IssuesURL(pid),
 		map[string]any{"actor": "tester", "title": "old-parent"})
 	require.Equal(t, 200, resp.StatusCode)
-	oldParent := issueShortIDFromCreate(t, bs)
+	oldParent := daemontest.IssueShortIDFromCreate(t, bs)
 	resp, bs = daemontest.PostJSON(t, ts, daemontest.IssuesURL(pid),
 		map[string]any{"actor": "tester", "title": "new-parent"})
 	require.Equal(t, 200, resp.StatusCode)
-	newParent := issueShortIDFromCreate(t, bs)
+	newParent := daemontest.IssueShortIDFromCreate(t, bs)
 
 	// Set src's parent to oldParent.
-	resp, _ = patchJSON(t, ts, daemontest.IssueURLRef(pid, srcRef, ""), map[string]any{
+	resp, _ = daemontest.PatchJSON(t, ts, daemontest.IssueURLRef(pid, srcRef, ""), map[string]any{
 		"actor":       "tester",
 		"links_delta": map[string]any{"set_parent": oldParent},
 	})
@@ -1088,7 +1088,7 @@ func TestEditIssue_LinksDelta_SetParent_ReplaceRecordsBoth(t *testing.T) {
 
 	// Replace: set parent to newParent. The change payload must list both
 	// newParent (set) and oldParent (removed).
-	resp, bs = patchJSON(t, ts, daemontest.IssueURLRef(pid, srcRef, ""), map[string]any{
+	resp, bs = daemontest.PatchJSON(t, ts, daemontest.IssueURLRef(pid, srcRef, ""), map[string]any{
 		"actor":       "tester",
 		"links_delta": map[string]any{"set_parent": newParent},
 	})
@@ -1096,8 +1096,8 @@ func TestEditIssue_LinksDelta_SetParent_ReplaceRecordsBoth(t *testing.T) {
 
 	var out struct {
 		Changes struct {
-			ParentSet     *linkPeerTest `json:"parent_set"`
-			ParentRemoved *linkPeerTest `json:"parent_removed"`
+			ParentSet     *daemontest.LinkPeerTest `json:"parent_set"`
+			ParentRemoved *daemontest.LinkPeerTest `json:"parent_removed"`
 		} `json:"changes"`
 	}
 	require.NoError(t, json.Unmarshal(bs, &out))
@@ -1110,21 +1110,21 @@ func TestEditIssue_LinksDelta_SetParent_ReplaceRecordsBoth(t *testing.T) {
 // TestEditIssue_LinksDelta_RemoveParent_StrictSuccess removes the parent
 // link when the asserted current parent matches reality.
 func TestEditIssue_LinksDelta_RemoveParent_StrictSuccess(t *testing.T) {
-	h, ts, pid, src := bootstrapProjectWithIssue(t)
-	srcRef := issueRefByID(t, h, src)
+	h, ts, pid, src := daemontest.BootstrapProjectWithIssue(t)
+	srcRef := daemontest.IssueRefByID(t, h, src)
 	resp, bs := daemontest.PostJSON(t, ts, daemontest.IssuesURL(pid),
 		map[string]any{"actor": "tester", "title": "parent"})
 	require.Equal(t, 200, resp.StatusCode)
-	parentRef := issueShortIDFromCreate(t, bs)
+	parentRef := daemontest.IssueShortIDFromCreate(t, bs)
 	// Set src's parent to parentRef first.
-	resp, _ = patchJSON(t, ts, daemontest.IssueURLRef(pid, srcRef, ""), map[string]any{
+	resp, _ = daemontest.PatchJSON(t, ts, daemontest.IssueURLRef(pid, srcRef, ""), map[string]any{
 		"actor":       "tester",
 		"links_delta": map[string]any{"set_parent": parentRef},
 	})
 	require.Equal(t, 200, resp.StatusCode)
 
 	// Remove asserting parentRef. Must succeed.
-	resp, bs = patchJSON(t, ts, daemontest.IssueURLRef(pid, srcRef, ""), map[string]any{
+	resp, bs = daemontest.PatchJSON(t, ts, daemontest.IssueURLRef(pid, srcRef, ""), map[string]any{
 		"actor":       "tester",
 		"links_delta": map[string]any{"remove_parent": parentRef},
 	})
@@ -1132,7 +1132,7 @@ func TestEditIssue_LinksDelta_RemoveParent_StrictSuccess(t *testing.T) {
 
 	var out struct {
 		Changes struct {
-			ParentRemoved *linkPeerTest `json:"parent_removed"`
+			ParentRemoved *daemontest.LinkPeerTest `json:"parent_removed"`
 		} `json:"changes"`
 	}
 	require.NoError(t, json.Unmarshal(bs, &out))
@@ -1144,24 +1144,24 @@ func TestEditIssue_LinksDelta_RemoveParent_StrictSuccess(t *testing.T) {
 // asserted parent does not match the current parent. This is the optimistic-
 // concurrency safety check that protects agents acting on stale state.
 func TestEditIssue_LinksDelta_RemoveParent_MismatchIs409(t *testing.T) {
-	h, ts, pid, src := bootstrapProjectWithIssue(t)
-	srcRef := issueRefByID(t, h, src)
+	h, ts, pid, src := daemontest.BootstrapProjectWithIssue(t)
+	srcRef := daemontest.IssueRefByID(t, h, src)
 	resp, bs := daemontest.PostJSON(t, ts, daemontest.IssuesURL(pid),
 		map[string]any{"actor": "tester", "title": "parent"})
 	require.Equal(t, 200, resp.StatusCode)
-	parentRef := issueShortIDFromCreate(t, bs)
+	parentRef := daemontest.IssueShortIDFromCreate(t, bs)
 	resp, bs = daemontest.PostJSON(t, ts, daemontest.IssuesURL(pid),
 		map[string]any{"actor": "tester", "title": "wrong-parent"})
 	require.Equal(t, 200, resp.StatusCode)
-	wrongRef := issueShortIDFromCreate(t, bs)
-	resp, _ = patchJSON(t, ts, daemontest.IssueURLRef(pid, srcRef, ""), map[string]any{
+	wrongRef := daemontest.IssueShortIDFromCreate(t, bs)
+	resp, _ = daemontest.PatchJSON(t, ts, daemontest.IssueURLRef(pid, srcRef, ""), map[string]any{
 		"actor":       "tester",
 		"links_delta": map[string]any{"set_parent": parentRef},
 	})
 	require.Equal(t, 200, resp.StatusCode)
 
 	// Assert wrongRef even though current parent is parentRef → 409.
-	resp, bs = patchJSON(t, ts, daemontest.IssueURLRef(pid, srcRef, ""), map[string]any{
+	resp, bs = daemontest.PatchJSON(t, ts, daemontest.IssueURLRef(pid, srcRef, ""), map[string]any{
 		"actor":       "tester",
 		"links_delta": map[string]any{"remove_parent": wrongRef},
 	})
@@ -1172,19 +1172,19 @@ func TestEditIssue_LinksDelta_RemoveParent_MismatchIs409(t *testing.T) {
 // URL issue to the target. Idempotent: removing a missing link is a no-op
 // (handled by a separate test).
 func TestEditIssue_LinksDelta_RemoveBlocks(t *testing.T) {
-	h, ts, pid, src := bootstrapProjectWithIssue(t)
-	srcRef := issueRefByID(t, h, src)
+	h, ts, pid, src := daemontest.BootstrapProjectWithIssue(t)
+	srcRef := daemontest.IssueRefByID(t, h, src)
 	resp, bs := daemontest.PostJSON(t, ts, daemontest.IssuesURL(pid),
 		map[string]any{"actor": "tester", "title": "blocked"})
 	require.Equal(t, 200, resp.StatusCode)
-	target := issueShortIDFromCreate(t, bs)
-	resp, _ = patchJSON(t, ts, daemontest.IssueURLRef(pid, srcRef, ""), map[string]any{
+	target := daemontest.IssueShortIDFromCreate(t, bs)
+	resp, _ = daemontest.PatchJSON(t, ts, daemontest.IssueURLRef(pid, srcRef, ""), map[string]any{
 		"actor":       "tester",
 		"links_delta": map[string]any{"add_blocks": []string{target}},
 	})
 	require.Equal(t, 200, resp.StatusCode)
 
-	resp, bs = patchJSON(t, ts, daemontest.IssueURLRef(pid, srcRef, ""), map[string]any{
+	resp, bs = daemontest.PatchJSON(t, ts, daemontest.IssueURLRef(pid, srcRef, ""), map[string]any{
 		"actor":       "tester",
 		"links_delta": map[string]any{"remove_blocks": []string{target}},
 	})
@@ -1192,7 +1192,7 @@ func TestEditIssue_LinksDelta_RemoveBlocks(t *testing.T) {
 
 	var out struct {
 		Changes struct {
-			BlocksRemoved []linkPeerTest `json:"blocks_removed"`
+			BlocksRemoved []daemontest.LinkPeerTest `json:"blocks_removed"`
 		} `json:"changes"`
 	}
 	require.NoError(t, json.Unmarshal(bs, &out))
@@ -1210,10 +1210,10 @@ func TestEditIssue_LinksDelta_RemoveBlocks(t *testing.T) {
 // semantics; that path asserts a fact about the current parent and
 // is covered by the parent-mismatch test elsewhere.
 func TestEditIssue_LinksDelta_RemoveBlocks_NonexistentTargetIsNoop(t *testing.T) {
-	h, ts, pid, src := bootstrapProjectWithIssue(t)
-	srcRef := issueRefByID(t, h, src)
+	h, ts, pid, src := daemontest.BootstrapProjectWithIssue(t)
+	srcRef := daemontest.IssueRefByID(t, h, src)
 
-	resp, bs := patchJSON(t, ts, daemontest.IssueURLRef(pid, srcRef, ""), map[string]any{
+	resp, bs := daemontest.PatchJSON(t, ts, daemontest.IssueURLRef(pid, srcRef, ""), map[string]any{
 		"actor":       "tester",
 		"links_delta": map[string]any{"remove_blocks": []string{"zzzz"}},
 	})
@@ -1221,7 +1221,7 @@ func TestEditIssue_LinksDelta_RemoveBlocks_NonexistentTargetIsNoop(t *testing.T)
 
 	var out struct {
 		Changes struct {
-			BlocksRemoved []linkPeerTest `json:"blocks_removed"`
+			BlocksRemoved []daemontest.LinkPeerTest `json:"blocks_removed"`
 		} `json:"changes"`
 		Changed bool `json:"changed"`
 	}
@@ -1233,14 +1233,14 @@ func TestEditIssue_LinksDelta_RemoveBlocks_NonexistentTargetIsNoop(t *testing.T)
 // TestEditIssue_LinksDelta_RemoveBlocks_IdempotentNoop succeeds and reports
 // no changes when the link doesn't exist.
 func TestEditIssue_LinksDelta_RemoveBlocks_IdempotentNoop(t *testing.T) {
-	h, ts, pid, src := bootstrapProjectWithIssue(t)
-	srcRef := issueRefByID(t, h, src)
+	h, ts, pid, src := daemontest.BootstrapProjectWithIssue(t)
+	srcRef := daemontest.IssueRefByID(t, h, src)
 	resp, bs := daemontest.PostJSON(t, ts, daemontest.IssuesURL(pid),
 		map[string]any{"actor": "tester", "title": "other"})
 	require.Equal(t, 200, resp.StatusCode)
-	other := issueShortIDFromCreate(t, bs)
+	other := daemontest.IssueShortIDFromCreate(t, bs)
 
-	resp, bs = patchJSON(t, ts, daemontest.IssueURLRef(pid, srcRef, ""), map[string]any{
+	resp, bs = daemontest.PatchJSON(t, ts, daemontest.IssueURLRef(pid, srcRef, ""), map[string]any{
 		"actor":       "tester",
 		"links_delta": map[string]any{"remove_blocks": []string{other}},
 	})
@@ -1248,7 +1248,7 @@ func TestEditIssue_LinksDelta_RemoveBlocks_IdempotentNoop(t *testing.T) {
 
 	var out struct {
 		Changes struct {
-			BlocksRemoved []linkPeerTest `json:"blocks_removed"`
+			BlocksRemoved []daemontest.LinkPeerTest `json:"blocks_removed"`
 		} `json:"changes"`
 		Changed bool `json:"changed"`
 	}
@@ -1260,19 +1260,19 @@ func TestEditIssue_LinksDelta_RemoveBlocks_IdempotentNoop(t *testing.T) {
 // TestEditIssue_LinksDelta_RemoveBlockedBy removes the inverse-direction
 // link: a `blocks` link FROM the target TO the URL issue.
 func TestEditIssue_LinksDelta_RemoveBlockedBy(t *testing.T) {
-	h, ts, pid, src := bootstrapProjectWithIssue(t)
-	srcRef := issueRefByID(t, h, src)
+	h, ts, pid, src := daemontest.BootstrapProjectWithIssue(t)
+	srcRef := daemontest.IssueRefByID(t, h, src)
 	resp, bs := daemontest.PostJSON(t, ts, daemontest.IssuesURL(pid),
 		map[string]any{"actor": "tester", "title": "blocker"})
 	require.Equal(t, 200, resp.StatusCode)
-	blocker := issueShortIDFromCreate(t, bs)
-	resp, _ = patchJSON(t, ts, daemontest.IssueURLRef(pid, srcRef, ""), map[string]any{
+	blocker := daemontest.IssueShortIDFromCreate(t, bs)
+	resp, _ = daemontest.PatchJSON(t, ts, daemontest.IssueURLRef(pid, srcRef, ""), map[string]any{
 		"actor":       "tester",
 		"links_delta": map[string]any{"add_blocked_by": []string{blocker}},
 	})
 	require.Equal(t, 200, resp.StatusCode)
 
-	resp, bs = patchJSON(t, ts, daemontest.IssueURLRef(pid, srcRef, ""), map[string]any{
+	resp, bs = daemontest.PatchJSON(t, ts, daemontest.IssueURLRef(pid, srcRef, ""), map[string]any{
 		"actor":       "tester",
 		"links_delta": map[string]any{"remove_blocked_by": []string{blocker}},
 	})
@@ -1280,7 +1280,7 @@ func TestEditIssue_LinksDelta_RemoveBlockedBy(t *testing.T) {
 
 	var out struct {
 		Changes struct {
-			BlockedByRemoved []linkPeerTest `json:"blocked_by_removed"`
+			BlockedByRemoved []daemontest.LinkPeerTest `json:"blocked_by_removed"`
 		} `json:"changes"`
 	}
 	require.NoError(t, json.Unmarshal(bs, &out))
@@ -1291,19 +1291,19 @@ func TestEditIssue_LinksDelta_RemoveBlockedBy(t *testing.T) {
 // TestEditIssue_LinksDelta_RemoveRelated removes a related link.
 // Storage canonicalization is invisible to the caller.
 func TestEditIssue_LinksDelta_RemoveRelated(t *testing.T) {
-	h, ts, pid, src := bootstrapProjectWithIssue(t)
-	srcRef := issueRefByID(t, h, src)
+	h, ts, pid, src := daemontest.BootstrapProjectWithIssue(t)
+	srcRef := daemontest.IssueRefByID(t, h, src)
 	resp, bs := daemontest.PostJSON(t, ts, daemontest.IssuesURL(pid),
 		map[string]any{"actor": "tester", "title": "other"})
 	require.Equal(t, 200, resp.StatusCode)
-	other := issueShortIDFromCreate(t, bs)
-	resp, _ = patchJSON(t, ts, daemontest.IssueURLRef(pid, srcRef, ""), map[string]any{
+	other := daemontest.IssueShortIDFromCreate(t, bs)
+	resp, _ = daemontest.PatchJSON(t, ts, daemontest.IssueURLRef(pid, srcRef, ""), map[string]any{
 		"actor":       "tester",
 		"links_delta": map[string]any{"add_related": []string{other}},
 	})
 	require.Equal(t, 200, resp.StatusCode)
 
-	resp, bs = patchJSON(t, ts, daemontest.IssueURLRef(pid, srcRef, ""), map[string]any{
+	resp, bs = daemontest.PatchJSON(t, ts, daemontest.IssueURLRef(pid, srcRef, ""), map[string]any{
 		"actor":       "tester",
 		"links_delta": map[string]any{"remove_related": []string{other}},
 	})
@@ -1311,7 +1311,7 @@ func TestEditIssue_LinksDelta_RemoveRelated(t *testing.T) {
 
 	var out struct {
 		Changes struct {
-			RelatedRemoved []linkPeerTest `json:"related_removed"`
+			RelatedRemoved []daemontest.LinkPeerTest `json:"related_removed"`
 		} `json:"changes"`
 	}
 	require.NoError(t, json.Unmarshal(bs, &out))
@@ -1323,12 +1323,12 @@ func TestEditIssue_LinksDelta_RemoveRelated(t *testing.T) {
 // asks to both add and remove the same (type, target) pair in one call.
 // Caught client-side-of-DB before any link mutation runs.
 func TestEditIssue_LinksDelta_ConflictAddRemoveSameTarget(t *testing.T) {
-	_, ts, pid, _ := bootstrapProjectWithIssue(t)
+	_, ts, pid, _ := daemontest.BootstrapProjectWithIssue(t)
 	resp, _ := daemontest.PostJSON(t, ts, daemontest.IssuesURL(pid),
 		map[string]any{"actor": "tester", "title": "target"})
 	require.Equal(t, 200, resp.StatusCode)
 
-	resp, bs := patchJSON(t, ts, issueURL(pid, 1, ""), map[string]any{
+	resp, bs := daemontest.PatchJSON(t, ts, daemontest.IssueURL(pid, 1, ""), map[string]any{
 		"actor": "tester",
 		"links_delta": map[string]any{
 			"add_blocks":    []int64{2},
@@ -1341,12 +1341,12 @@ func TestEditIssue_LinksDelta_ConflictAddRemoveSameTarget(t *testing.T) {
 // TestEditIssue_LinksDelta_ConflictParentBoth rejects set_parent + remove_parent
 // in the same call.
 func TestEditIssue_LinksDelta_ConflictParentBoth(t *testing.T) {
-	_, ts, pid, _ := bootstrapProjectWithIssue(t)
+	_, ts, pid, _ := daemontest.BootstrapProjectWithIssue(t)
 	resp, _ := daemontest.PostJSON(t, ts, daemontest.IssuesURL(pid),
 		map[string]any{"actor": "tester", "title": "p"})
 	require.Equal(t, 200, resp.StatusCode)
 
-	resp, bs := patchJSON(t, ts, issueURL(pid, 1, ""), map[string]any{
+	resp, bs := daemontest.PatchJSON(t, ts, daemontest.IssueURL(pid, 1, ""), map[string]any{
 		"actor": "tester",
 		"links_delta": map[string]any{
 			"set_parent":    int64(2),
@@ -1359,8 +1359,8 @@ func TestEditIssue_LinksDelta_ConflictParentBoth(t *testing.T) {
 // TestEditIssue_LinksDelta_SelfLinkRejected rejects an add that targets the
 // URL issue itself.
 func TestEditIssue_LinksDelta_SelfLinkRejected(t *testing.T) {
-	_, ts, pid, _ := bootstrapProjectWithIssue(t)
-	resp, bs := patchJSON(t, ts, issueURL(pid, 1, ""), map[string]any{
+	_, ts, pid, _ := daemontest.BootstrapProjectWithIssue(t)
+	resp, bs := daemontest.PatchJSON(t, ts, daemontest.IssueURL(pid, 1, ""), map[string]any{
 		"actor":       "tester",
 		"links_delta": map[string]any{"add_blocks": []int64{1}},
 	})
@@ -1370,14 +1370,14 @@ func TestEditIssue_LinksDelta_SelfLinkRejected(t *testing.T) {
 // TestEditIssue_Priority_SetViaPATCH sets priority via PATCH with set_priority
 // instead of the legacy priority action endpoint.
 func TestEditIssue_Priority_SetViaPATCH(t *testing.T) {
-	_, ts, pid, _ := bootstrapProjectWithIssue(t)
-	resp, bs := patchJSON(t, ts, issueURL(pid, 1, ""), map[string]any{
+	_, ts, pid, _ := daemontest.BootstrapProjectWithIssue(t)
+	resp, bs := daemontest.PatchJSON(t, ts, daemontest.IssueURL(pid, 1, ""), map[string]any{
 		"actor":        "tester",
 		"set_priority": int64(1),
 	})
 	require.Equalf(t, 200, resp.StatusCode, "patch: %s", string(bs))
 
-	req, reqErr := http.NewRequestWithContext(t.Context(), http.MethodGet, ts.URL+issueURL(pid, 1, ""), nil)
+	req, reqErr := http.NewRequestWithContext(t.Context(), http.MethodGet, ts.URL+daemontest.IssueURL(pid, 1, ""), nil)
 	require.NoError(t, reqErr)
 	getResp, err := http.DefaultClient.Do(req) //nolint:gosec // test loopback
 	require.NoError(t, err)
@@ -1394,20 +1394,20 @@ func TestEditIssue_Priority_SetViaPATCH(t *testing.T) {
 
 // TestEditIssue_Priority_ClearViaPATCH clears priority via clear_priority=true.
 func TestEditIssue_Priority_ClearViaPATCH(t *testing.T) {
-	_, ts, pid, _ := bootstrapProjectWithIssue(t)
-	resp, _ := patchJSON(t, ts, issueURL(pid, 1, ""), map[string]any{
+	_, ts, pid, _ := daemontest.BootstrapProjectWithIssue(t)
+	resp, _ := daemontest.PatchJSON(t, ts, daemontest.IssueURL(pid, 1, ""), map[string]any{
 		"actor":        "tester",
 		"set_priority": int64(2),
 	})
 	require.Equal(t, 200, resp.StatusCode)
 
-	resp, bs := patchJSON(t, ts, issueURL(pid, 1, ""), map[string]any{
+	resp, bs := daemontest.PatchJSON(t, ts, daemontest.IssueURL(pid, 1, ""), map[string]any{
 		"actor":          "tester",
 		"clear_priority": true,
 	})
 	require.Equalf(t, 200, resp.StatusCode, "clear: %s", string(bs))
 
-	req, reqErr := http.NewRequestWithContext(t.Context(), http.MethodGet, ts.URL+issueURL(pid, 1, ""), nil)
+	req, reqErr := http.NewRequestWithContext(t.Context(), http.MethodGet, ts.URL+daemontest.IssueURL(pid, 1, ""), nil)
 	require.NoError(t, reqErr)
 	getResp, err := http.DefaultClient.Do(req) //nolint:gosec // test loopback
 	require.NoError(t, err)
@@ -1424,8 +1424,8 @@ func TestEditIssue_Priority_ClearViaPATCH(t *testing.T) {
 // TestEditIssue_Priority_BothFlagsRejected rejects passing both set_priority
 // and clear_priority in one call.
 func TestEditIssue_Priority_BothFlagsRejected(t *testing.T) {
-	_, ts, pid, _ := bootstrapProjectWithIssue(t)
-	resp, bs := patchJSON(t, ts, issueURL(pid, 1, ""), map[string]any{
+	_, ts, pid, _ := daemontest.BootstrapProjectWithIssue(t)
+	resp, bs := daemontest.PatchJSON(t, ts, daemontest.IssueURL(pid, 1, ""), map[string]any{
 		"actor":          "tester",
 		"set_priority":   int64(2),
 		"clear_priority": true,
@@ -1441,12 +1441,12 @@ func TestEditIssue_Priority_BothFlagsRejected(t *testing.T) {
 // hooks/digest activity for a non-mutation, breaking the
 // idempotency contract the patch establishes.
 func TestEditIssue_FieldsUnchanged_NoOp(t *testing.T) {
-	_, ts, pid, _ := bootstrapProjectWithIssue(t)
+	_, ts, pid, _ := daemontest.BootstrapProjectWithIssue(t)
 
 	cursor := highestEventID(t, ts, pid)
-	resp, bs := patchJSON(t, ts, issueURL(pid, 1, ""), map[string]any{
+	resp, bs := daemontest.PatchJSON(t, ts, daemontest.IssueURL(pid, 1, ""), map[string]any{
 		"actor": "tester",
-		"title": "x", // matches the seed title from bootstrapProjectWithIssue
+		"title": "x", // matches the seed title from BootstrapProjectWithIssue
 	})
 	require.Equalf(t, 200, resp.StatusCode, "patch: %s", string(bs))
 
@@ -1470,19 +1470,19 @@ func TestEditIssue_FieldsUnchanged_NoOp(t *testing.T) {
 // remain meaningful after a federation merge re-extends a peer's
 // short_id; UIDs cannot collide.
 func TestEditIssue_AggregatedEvent_PayloadCarriesUIDs(t *testing.T) {
-	h, ts, pid, src := bootstrapProjectWithIssue(t)
-	srcRef := issueRefByID(t, h, src)
+	h, ts, pid, src := daemontest.BootstrapProjectWithIssue(t)
+	srcRef := daemontest.IssueRefByID(t, h, src)
 	resp, bs := daemontest.PostJSON(t, ts, daemontest.IssuesURL(pid),
 		map[string]any{"actor": "tester", "title": "parent"})
 	require.Equal(t, 200, resp.StatusCode)
-	parentRef := issueShortIDFromCreate(t, bs)
+	parentRef := daemontest.IssueShortIDFromCreate(t, bs)
 	resp, bs = daemontest.PostJSON(t, ts, daemontest.IssuesURL(pid),
 		map[string]any{"actor": "tester", "title": "block-target"})
 	require.Equal(t, 200, resp.StatusCode)
-	blockTarget := issueShortIDFromCreate(t, bs)
+	blockTarget := daemontest.IssueShortIDFromCreate(t, bs)
 
 	cursor := highestEventID(t, ts, pid)
-	resp, _ = patchJSON(t, ts, daemontest.IssueURLRef(pid, srcRef, ""), map[string]any{
+	resp, _ = daemontest.PatchJSON(t, ts, daemontest.IssueURLRef(pid, srcRef, ""), map[string]any{
 		"actor": "tester",
 		"links_delta": map[string]any{
 			"set_parent": parentRef,
@@ -1516,14 +1516,14 @@ func TestEditIssue_AggregatedEvent_PayloadCarriesUIDs(t *testing.T) {
 // `events: []` with every emitted event in order; `event` is retained
 // pointing at the final entry as a back-compat alias.
 func TestEditIssue_Response_ExposesAllEvents(t *testing.T) {
-	h, ts, pid, src := bootstrapProjectWithIssue(t)
-	srcRef := issueRefByID(t, h, src)
+	h, ts, pid, src := daemontest.BootstrapProjectWithIssue(t)
+	srcRef := daemontest.IssueRefByID(t, h, src)
 	resp, bs := daemontest.PostJSON(t, ts, daemontest.IssuesURL(pid),
 		map[string]any{"actor": "tester", "title": "target"})
 	require.Equal(t, 200, resp.StatusCode)
-	target := issueShortIDFromCreate(t, bs)
+	target := daemontest.IssueShortIDFromCreate(t, bs)
 
-	resp, bs = patchJSON(t, ts, daemontest.IssueURLRef(pid, srcRef, ""), map[string]any{
+	resp, bs = daemontest.PatchJSON(t, ts, daemontest.IssueURLRef(pid, srcRef, ""), map[string]any{
 		"actor":        "tester",
 		"set_priority": int64(1),
 		"links_delta":  map[string]any{"add_blocks": []string{target}},
@@ -1556,21 +1556,21 @@ func TestEditIssue_Response_ExposesAllEvents(t *testing.T) {
 // multiple link mutations produces exactly one issue.links_changed event
 // (not one event per link). The payload lists every applied add and remove.
 func TestEditIssue_AggregatedEvent_OnePerEdit(t *testing.T) {
-	h, ts, pid, src := bootstrapProjectWithIssue(t)
-	srcRef := issueRefByID(t, h, src)
+	h, ts, pid, src := daemontest.BootstrapProjectWithIssue(t)
+	srcRef := daemontest.IssueRefByID(t, h, src)
 	refs := make([]string, 0, 4)
 	for i := range 4 {
 		resp, bs := daemontest.PostJSON(t, ts, daemontest.IssuesURL(pid),
 			map[string]any{"actor": "tester", "title": fmt.Sprintf("t%d", i)})
 		require.Equal(t, 200, resp.StatusCode)
-		refs = append(refs, issueShortIDFromCreate(t, bs))
+		refs = append(refs, daemontest.IssueShortIDFromCreate(t, bs))
 	}
 
 	// Snapshot the highest-known event ID before the PATCH so we can read
 	// only the events emitted by the edit under test.
 	cursorBefore := highestEventID(t, ts, pid)
 
-	resp, _ := patchJSON(t, ts, daemontest.IssueURLRef(pid, srcRef, ""), map[string]any{
+	resp, _ := daemontest.PatchJSON(t, ts, daemontest.IssueURLRef(pid, srcRef, ""), map[string]any{
 		"actor": "tester",
 		"links_delta": map[string]any{
 			"add_blocks":     []string{refs[0], refs[1]},
@@ -1650,13 +1650,13 @@ func eventsAfter(t *testing.T, ts *httptest.Server, pid int64, after int64) []ev
 // add_blocks targeting a missing issue → 404) leaves the issue completely
 // unchanged. The field change must NOT land.
 func TestEditIssue_Atomic_RollsBackOnLinkFailure(t *testing.T) {
-	_, ts, pid, _ := bootstrapProjectWithIssue(t)
+	_, ts, pid, _ := daemontest.BootstrapProjectWithIssue(t)
 	resp, _ := daemontest.PostJSON(t, ts, daemontest.IssuesURL(pid),
 		map[string]any{"actor": "tester", "title": "neighbor"})
 	require.Equal(t, 200, resp.StatusCode)
 
 	// Edit #1 with both a title change AND a link to a nonexistent #99.
-	resp, bs := patchJSON(t, ts, issueURL(pid, 1, ""), map[string]any{
+	resp, bs := daemontest.PatchJSON(t, ts, daemontest.IssueURL(pid, 1, ""), map[string]any{
 		"actor": "tester",
 		"title": "must-not-stick",
 		"links_delta": map[string]any{
@@ -1666,7 +1666,7 @@ func TestEditIssue_Atomic_RollsBackOnLinkFailure(t *testing.T) {
 	require.GreaterOrEqualf(t, resp.StatusCode, 400, "missing target must fail: %s", string(bs))
 
 	// Title must NOT have changed; no link to #2 either. The whole edit rolls back.
-	req, reqErr := http.NewRequestWithContext(t.Context(), http.MethodGet, ts.URL+issueURL(pid, 1, ""), nil)
+	req, reqErr := http.NewRequestWithContext(t.Context(), http.MethodGet, ts.URL+daemontest.IssueURL(pid, 1, ""), nil)
 	require.NoError(t, reqErr)
 	getResp, err := http.DefaultClient.Do(req) //nolint:gosec // test loopback
 	require.NoError(t, err)
@@ -1686,20 +1686,20 @@ func TestEditIssue_Atomic_RollsBackOnLinkFailure(t *testing.T) {
 }
 
 func TestEditIssue_BlankActorIs400(t *testing.T) {
-	h, pid := bootstrapProject(t)
-	ts := h.ts.(*httptest.Server)
+	h, pid := daemontest.BootstrapProject(t)
+	ts := h.Ts.(*httptest.Server)
 	_, _ = daemontest.PostJSON(t, ts, daemontest.IssuesURL(pid),
 		map[string]any{"actor": "x", "title": "old"})
 
-	resp, bs := patchJSON(t, ts, issueURL(pid, 1, ""),
+	resp, bs := daemontest.PatchJSON(t, ts, daemontest.IssueURL(pid, 1, ""),
 		map[string]any{"actor": "   ", "title": "new"})
 	daemontest.AssertAPIError(t, resp.StatusCode, bs, 400, "validation")
 }
 
 func TestCreateIssue_WithInitialState(t *testing.T) {
 	env := testenv.New(t)
-	pid, parent, _ := setupTwoIssues(t, env)
-	parentRef := refForIssue(t, env, parent)
+	pid, parent, _ := daemontest.SetupTwoIssues(t, env)
+	parentRef := daemontest.RefForIssue(t, env, parent)
 
 	var out struct {
 		Issue struct {
@@ -1711,7 +1711,7 @@ func TestCreateIssue_WithInitialState(t *testing.T) {
 			Payload string `json:"payload"`
 		} `json:"event"`
 	}
-	envPostJSON(t, env, daemontest.ProjectPath(pid)+"/issues", map[string]any{
+	daemontest.EnvPostJSON(t, env, daemontest.ProjectPath(pid)+"/issues", map[string]any{
 		"actor":  "tester",
 		"title":  "child",
 		"owner":  "alice",
@@ -1728,7 +1728,7 @@ func TestCreateIssue_WithInitialState(t *testing.T) {
 
 func TestCreateIssue_InitialLinkToMissingTargetIs404(t *testing.T) {
 	env := testenv.New(t)
-	pid := initLocalWorkspace(t, env, "kata")
+	pid := daemontest.InitLocalWorkspace(t, env, "kata")
 	resp, _ := daemontest.EnvDoRaw(t, env, http.MethodPost, daemontest.ProjectPath(pid)+"/issues", map[string]any{
 		"actor": "tester", "title": "child",
 		"links": []map[string]any{{"type": "parent", "to_ref": "zzzz"}},
@@ -1743,20 +1743,20 @@ func TestCreateIssue_InitialLinkToMissingTargetIs404(t *testing.T) {
 // ErrNotFound; the handler must surface that as project_not_found
 // after also rejecting in the preflight ProjectByID check.
 func TestCreateIssue_RejectsArchivedProject(t *testing.T) {
-	h, projectID := bootstrapProject(t)
+	h, projectID := daemontest.BootstrapProject(t)
 	_, _, err := h.DB().RemoveProject(t.Context(), db.RemoveProjectParams{
 		ProjectID: projectID, Actor: "tester",
 	})
 	require.NoError(t, err)
 
-	resp, bs := daemontest.PostJSON(t, h.ts.(*httptest.Server), daemontest.IssuesURL(projectID),
+	resp, bs := daemontest.PostJSON(t, h.Ts.(*httptest.Server), daemontest.IssuesURL(projectID),
 		map[string]any{"actor": "agent-1", "title": "should fail", "body": "details"})
 	daemontest.AssertAPIError(t, resp.StatusCode, bs, http.StatusNotFound, "project_not_found")
 }
 
 func TestCreateIssue_InvalidLabelIs400(t *testing.T) {
 	env := testenv.New(t)
-	pid := initLocalWorkspace(t, env, "kata")
+	pid := daemontest.InitLocalWorkspace(t, env, "kata")
 	resp, _ := daemontest.EnvDoRaw(t, env, http.MethodPost, daemontest.ProjectPath(pid)+"/issues", map[string]any{
 		"actor": "tester", "title": "x",
 		"labels": []string{"BadCase"},
@@ -1766,7 +1766,7 @@ func TestCreateIssue_InvalidLabelIs400(t *testing.T) {
 
 func TestCreateIssue_PriorityLabelRejected(t *testing.T) {
 	env := testenv.New(t)
-	pid := initLocalWorkspace(t, env, "kata")
+	pid := daemontest.InitLocalWorkspace(t, env, "kata")
 	resp, body := daemontest.EnvDoRaw(t, env, http.MethodPost, daemontest.ProjectPath(pid)+"/issues", map[string]any{
 		"actor": "tester", "title": "priority label", "labels": []string{"p2"},
 	}, nil)
@@ -1790,7 +1790,7 @@ func TestCreateIssue_PriorityLabelRejected(t *testing.T) {
 // catches this via ErrSelfLink and the handler must map it.
 func TestCreateIssue_InitialSelfLinkIs400(t *testing.T) {
 	env := testenv.New(t)
-	pid := initLocalWorkspace(t, env, "kata")
+	pid := daemontest.InitLocalWorkspace(t, env, "kata")
 	resp, _ := daemontest.EnvDoRaw(t, env, http.MethodPost, daemontest.ProjectPath(pid)+"/issues", map[string]any{
 		"actor": "tester", "title": "self",
 		"links": []map[string]any{{"type": "parent", "to_number": 1}},
@@ -1816,8 +1816,8 @@ func TestCreateIssue_InitialSelfLinkIs400(t *testing.T) {
 func TestCreateIssue_CrossProjectInitialLinks(t *testing.T) {
 	env := testenv.New(t)
 	// Two active projects: hub-project (A) and spoke-project (B).
-	hubPID := mkProject(t, env, "", "hub-project")
-	spokePID := mkProject(t, env, "", "spoke-project")
+	hubPID := daemontest.MakeProject(t, env, "", "hub-project")
+	spokePID := daemontest.MakeProject(t, env, "", "spoke-project")
 
 	// Create a target issue in spoke-project.
 	target, _, err := env.DB.CreateIssue(t.Context(), db.CreateIssueParams{
@@ -1841,7 +1841,7 @@ func TestCreateIssue_CrossProjectInitialLinks(t *testing.T) {
 				} `json:"to"`
 			} `json:"links"`
 		}
-		envGetJSON(t, env, daemontest.IssuePathRef(hubPID, subjectShortID, ""), &showOut)
+		daemontest.EnvGetJSON(t, env, daemontest.IssuePathRef(hubPID, subjectShortID, ""), &showOut)
 		require.Len(t, showOut.Links, 1, "initial link must appear in show")
 		assert.Equal(t, "related", showOut.Links[0].Type)
 		peers := []string{showOut.Links[0].From.QualifiedID, showOut.Links[0].To.QualifiedID}
@@ -1859,7 +1859,7 @@ func TestCreateIssue_CrossProjectInitialLinks(t *testing.T) {
 			ShortID string `json:"short_id"`
 		} `json:"issue"`
 	}
-	resp := envDoJSON(t, env, http.MethodPost, daemontest.ProjectPath(hubPID)+"/issues",
+	resp := daemontest.EnvDoJSON(t, env, http.MethodPost, daemontest.ProjectPath(hubPID)+"/issues",
 		map[string]any{
 			"actor": "tester",
 			"title": "child with qualified initial link",
@@ -1875,7 +1875,7 @@ func TestCreateIssue_CrossProjectInitialLinks(t *testing.T) {
 			ShortID string `json:"short_id"`
 		} `json:"issue"`
 	}
-	resp = envDoJSON(t, env, http.MethodPost, daemontest.ProjectPath(hubPID)+"/issues",
+	resp = daemontest.EnvDoJSON(t, env, http.MethodPost, daemontest.ProjectPath(hubPID)+"/issues",
 		map[string]any{
 			"actor": "tester",
 			"title": "child with ULID initial link",
@@ -1914,7 +1914,7 @@ func TestCreateIssue_CrossProjectInitialLinks(t *testing.T) {
 			Title string `json:"title"`
 		} `json:"issues"`
 	}
-	envGetJSON(t, env, daemontest.ProjectPath(hubPID)+"/issues", &listOut)
+	daemontest.EnvGetJSON(t, env, daemontest.ProjectPath(hubPID)+"/issues", &listOut)
 	for _, iss := range listOut.Issues {
 		assert.NotEqual(t, "child with archived initial link", iss.Title,
 			"rejected initial link must not leave a created issue behind")
@@ -1937,8 +1937,8 @@ func TestCreateIssue_InitialLinksFederatedClaimGate(t *testing.T) {
 	require.NoError(t, err)
 
 	// tgt: federated project whose issue is claimed by "other".
-	tgt, peer, _ := setupClaimGateProject(t, env, true)
-	acquireClaimGateIssue(t, env, tgt, peer, "other")
+	tgt, peer, _ := daemontest.SetupClaimGateProject(t, env, true)
+	daemontest.AcquireClaimGateIssue(t, env, tgt, peer, "other")
 
 	// POST /issues in src with an initial link to the claimed foreign peer.
 	resp, raw := daemontest.EnvDoRaw(t, env, http.MethodPost, daemontest.ProjectPath(src.ID)+"/issues",
@@ -1966,8 +1966,8 @@ func TestCreateIssue_InvalidInitialLinkTypeBeatsClaimGate(t *testing.T) {
 
 	src, err := env.DB.CreateProject(ctx, "src-bad-type")
 	require.NoError(t, err)
-	tgt, peer, _ := setupClaimGateProject(t, env, true)
-	acquireClaimGateIssue(t, env, tgt, peer, "other")
+	tgt, peer, _ := daemontest.SetupClaimGateProject(t, env, true)
+	daemontest.AcquireClaimGateIssue(t, env, tgt, peer, "other")
 
 	resp, raw := daemontest.EnvDoRaw(t, env, http.MethodPost, daemontest.ProjectPath(src.ID)+"/issues",
 		map[string]any{
@@ -1993,7 +1993,7 @@ func TestCreateIssue_InvalidInitialLinkTypeNoClaims(t *testing.T) {
 	env := testenv.New(t)
 	ctx := t.Context()
 
-	pid := mkProject(t, env, "", "plain-bad-type")
+	pid := daemontest.MakeProject(t, env, "", "plain-bad-type")
 	peer, _, err := env.DB.CreateIssue(ctx, db.CreateIssueParams{
 		ProjectID: pid, Title: "peer", Author: "tester",
 	})
@@ -2020,13 +2020,13 @@ func TestCreateIssue_InvalidInitialLinkTypeNoClaims(t *testing.T) {
 // with the same Idempotency-Key + same body returns the reuse envelope: no
 // fresh event, the original_event populated, changed=false, reused=true.
 func TestCreate_IdempotencyReuse_SameFingerprint(t *testing.T) {
-	h, pid := bootstrapProject(t)
-	ts := h.ts.(*httptest.Server)
+	h, pid := daemontest.BootstrapProject(t)
+	ts := h.Ts.(*httptest.Server)
 	path := daemontest.IssuesURL(pid)
 	body := map[string]any{"actor": "agent-1", "title": "fix login crash", "body": "stack trace here"}
 
-	first := postWithHeader(t, ts, path, map[string]string{"Idempotency-Key": "K1"}, body)
-	requireOK(t, first)
+	first := daemontest.PostWithHeader(t, ts, path, map[string]string{"Idempotency-Key": "K1"}, body)
+	daemontest.RequireOK(t, first)
 	var firstOut struct {
 		Issue struct {
 			Number     int64  `json:"number"`
@@ -2039,11 +2039,11 @@ func TestCreate_IdempotencyReuse_SameFingerprint(t *testing.T) {
 			IssueUID   *string `json:"issue_uid"`
 		} `json:"event"`
 	}
-	require.NoError(t, json.Unmarshal(first.body, &firstOut))
+	require.NoError(t, json.Unmarshal(first.Body, &firstOut))
 	require.NotZero(t, firstOut.Event.ID)
 
-	second := postWithHeader(t, ts, path, map[string]string{"Idempotency-Key": "K1"}, body)
-	requireOK(t, second)
+	second := daemontest.PostWithHeader(t, ts, path, map[string]string{"Idempotency-Key": "K1"}, body)
+	daemontest.RequireOK(t, second)
 	var secondOut struct {
 		Issue struct {
 			Number int64 `json:"number"`
@@ -2057,7 +2057,7 @@ func TestCreate_IdempotencyReuse_SameFingerprint(t *testing.T) {
 		Changed bool `json:"changed"`
 		Reused  bool `json:"reused"`
 	}
-	require.NoError(t, json.Unmarshal(second.body, &secondOut))
+	require.NoError(t, json.Unmarshal(second.Body, &secondOut))
 	assert.Equal(t, firstOut.Issue.Number, secondOut.Issue.Number)
 	assert.Nil(t, secondOut.Event, "reuse must omit fresh event")
 	require.NotNil(t, secondOut.OriginalEvent, "reuse must populate original_event")
@@ -2072,18 +2072,18 @@ func TestCreate_IdempotencyReuse_SameFingerprint(t *testing.T) {
 // TestCreate_IdempotencyMismatch verifies that reusing the same Idempotency-Key
 // with a different fingerprint (different title) is a 409 idempotency_mismatch.
 func TestCreate_IdempotencyMismatch(t *testing.T) {
-	h, pid := bootstrapProject(t)
-	ts := h.ts.(*httptest.Server)
+	h, pid := daemontest.BootstrapProject(t)
+	ts := h.Ts.(*httptest.Server)
 	path := daemontest.IssuesURL(pid)
 
-	first := postWithHeader(t, ts, path, map[string]string{"Idempotency-Key": "K1"},
+	first := daemontest.PostWithHeader(t, ts, path, map[string]string{"Idempotency-Key": "K1"},
 		map[string]any{"actor": "agent-1", "title": "first title", "body": "first body"})
-	requireOK(t, first)
+	daemontest.RequireOK(t, first)
 
-	second := postWithHeader(t, ts, path, map[string]string{"Idempotency-Key": "K1"},
+	second := daemontest.PostWithHeader(t, ts, path, map[string]string{"Idempotency-Key": "K1"},
 		map[string]any{"actor": "agent-1", "title": "different title", "body": "different body"})
-	require.Equal(t, 409, second.status, string(second.body))
-	assert.Contains(t, string(second.body), `"code":"idempotency_mismatch"`)
+	require.Equal(t, 409, second.Status, string(second.Body))
+	assert.Contains(t, string(second.Body), `"code":"idempotency_mismatch"`)
 	// Decode the response and pin the short_id echo so a future regression
 	// that drops the data field surfaces immediately. The wire envelope is
 	// {status, error: {code, message, data: {...}}}.
@@ -2096,7 +2096,7 @@ func TestCreate_IdempotencyMismatch(t *testing.T) {
 			} `json:"data"`
 		} `json:"error"`
 	}
-	require.NoError(t, json.Unmarshal(second.body, &errBody), string(second.body))
+	require.NoError(t, json.Unmarshal(second.Body, &errBody), string(second.Body))
 	assert.NotEmpty(t, errBody.Error.Data.ShortID,
 		"mismatch payload must echo the original issue's short_id")
 	assert.NotEmpty(t, errBody.Error.Data.UID, "mismatch payload must echo UID")
@@ -2108,27 +2108,27 @@ func TestCreate_IdempotencyMismatch(t *testing.T) {
 // is part of the request identity, so a creator who keys on a body+priority
 // pair gets the right surface when a later request shifts priority.
 func TestCreate_IdempotencyMismatchOnPriorityChange(t *testing.T) {
-	h, pid := bootstrapProject(t)
-	ts := h.ts.(*httptest.Server)
+	h, pid := daemontest.BootstrapProject(t)
+	ts := h.Ts.(*httptest.Server)
 	path := daemontest.IssuesURL(pid)
 
-	first := postWithHeader(t, ts, path, map[string]string{"Idempotency-Key": "Kprio"},
+	first := daemontest.PostWithHeader(t, ts, path, map[string]string{"Idempotency-Key": "Kprio"},
 		map[string]any{"actor": "agent-1", "title": "issue", "body": "body", "priority": 1})
-	requireOK(t, first)
+	daemontest.RequireOK(t, first)
 
-	second := postWithHeader(t, ts, path, map[string]string{"Idempotency-Key": "Kprio"},
+	second := daemontest.PostWithHeader(t, ts, path, map[string]string{"Idempotency-Key": "Kprio"},
 		map[string]any{"actor": "agent-1", "title": "issue", "body": "body", "priority": 2})
-	require.Equal(t, 409, second.status, string(second.body))
-	assert.Contains(t, string(second.body), `"code":"idempotency_mismatch"`)
+	require.Equal(t, 409, second.Status, string(second.Body))
+	assert.Contains(t, string(second.Body), `"code":"idempotency_mismatch"`)
 
 	// Re-sending with the same priority reuses the original issue.
-	third := postWithHeader(t, ts, path, map[string]string{"Idempotency-Key": "Kprio"},
+	third := daemontest.PostWithHeader(t, ts, path, map[string]string{"Idempotency-Key": "Kprio"},
 		map[string]any{"actor": "agent-1", "title": "issue", "body": "body", "priority": 1})
-	requireOK(t, third)
+	daemontest.RequireOK(t, third)
 	var thirdOut struct {
 		Reused bool `json:"reused"`
 	}
-	require.NoError(t, json.Unmarshal(third.body, &thirdOut))
+	require.NoError(t, json.Unmarshal(third.Body, &thirdOut))
 	assert.True(t, thirdOut.Reused, "same key + same priority should reuse")
 }
 
@@ -2137,35 +2137,35 @@ func TestCreate_IdempotencyMismatchOnPriorityChange(t *testing.T) {
 // issue. The validate-before-lookup ordering keeps the API contract honest:
 // invalid input is never silently absorbed by a reuse path.
 func TestCreate_PriorityValidatedBeforeIdempotency(t *testing.T) {
-	h, pid := bootstrapProject(t)
-	ts := h.ts.(*httptest.Server)
+	h, pid := daemontest.BootstrapProject(t)
+	ts := h.Ts.(*httptest.Server)
 	path := daemontest.IssuesURL(pid)
 
-	first := postWithHeader(t, ts, path, map[string]string{"Idempotency-Key": "Kbad"},
+	first := daemontest.PostWithHeader(t, ts, path, map[string]string{"Idempotency-Key": "Kbad"},
 		map[string]any{"actor": "agent-1", "title": "issue", "body": "body"})
-	requireOK(t, first)
+	daemontest.RequireOK(t, first)
 
-	bad := postWithHeader(t, ts, path, map[string]string{"Idempotency-Key": "Kbad"},
+	bad := daemontest.PostWithHeader(t, ts, path, map[string]string{"Idempotency-Key": "Kbad"},
 		map[string]any{"actor": "agent-1", "title": "issue", "body": "body", "priority": 9})
-	require.Equal(t, 400, bad.status, string(bad.body))
-	assert.Contains(t, string(bad.body), "priority must be between 0 and 4")
+	require.Equal(t, 400, bad.Status, string(bad.Body))
+	assert.Contains(t, string(bad.Body), "priority must be between 0 and 4")
 }
 
 // TestCreate_IdempotencyDeletedIs409 verifies the §3.6 deleted-issue branch:
 // when the idempotent-matched issue has been soft-deleted, retrying with the
 // same key yields 409 idempotency_deleted with a restore hint.
 func TestCreate_IdempotencyDeletedIs409(t *testing.T) {
-	h, pid := bootstrapProject(t)
-	ts := h.ts.(*httptest.Server)
+	h, pid := daemontest.BootstrapProject(t)
+	ts := h.Ts.(*httptest.Server)
 	path := daemontest.IssuesURL(pid)
 
-	first := postWithHeader(t, ts, path, map[string]string{"Idempotency-Key": "K-DEL"},
+	first := daemontest.PostWithHeader(t, ts, path, map[string]string{"Idempotency-Key": "K-DEL"},
 		map[string]any{"actor": "agent-1", "title": "soft delete me", "body": "details"})
-	requireOK(t, first)
+	daemontest.RequireOK(t, first)
 	var firstResp struct {
 		Issue struct{ ID int64 } `json:"issue"`
 	}
-	require.NoError(t, json.Unmarshal(first.body, &firstResp))
+	require.NoError(t, json.Unmarshal(first.Body, &firstResp))
 
 	// Soft-delete the issue at the DB layer (Task 5 ships SoftDeleteIssue;
 	// the daemon wraps it in Task 10. We can call DB directly because the
@@ -2173,14 +2173,14 @@ func TestCreate_IdempotencyDeletedIs409(t *testing.T) {
 	_, _, _, err := h.DB().SoftDeleteIssue(t.Context(), firstResp.Issue.ID, "agent-1", "")
 	require.NoError(t, err)
 
-	second := postWithHeader(t, ts, path, map[string]string{"Idempotency-Key": "K-DEL"},
+	second := daemontest.PostWithHeader(t, ts, path, map[string]string{"Idempotency-Key": "K-DEL"},
 		map[string]any{"actor": "agent-1", "title": "soft delete me", "body": "details"})
-	require.Equal(t, 409, second.status, string(second.body))
-	assert.Contains(t, string(second.body), `"code":"idempotency_deleted"`)
+	require.Equal(t, 409, second.Status, string(second.Body))
+	assert.Contains(t, string(second.Body), `"code":"idempotency_deleted"`)
 	// Look up the original issue's short_id to pin the hint format.
 	deletedIssue, err := h.DB().IssueByID(t.Context(), firstResp.Issue.ID)
 	require.NoError(t, err)
-	assert.Contains(t, string(second.body), "kata restore "+deletedIssue.ShortID,
+	assert.Contains(t, string(second.Body), "kata restore "+deletedIssue.ShortID,
 		"hint must point at the restore command")
 }
 
@@ -2188,18 +2188,18 @@ func TestCreate_IdempotencyDeletedIs409(t *testing.T) {
 // (same title+body) without Idempotency-Key and without force_new is rejected
 // as 409 duplicate_candidates.
 func TestCreate_LookalikeSoftBlock(t *testing.T) {
-	h, pid := bootstrapProject(t)
-	ts := h.ts.(*httptest.Server)
+	h, pid := daemontest.BootstrapProject(t)
+	ts := h.Ts.(*httptest.Server)
 	path := daemontest.IssuesURL(pid)
 	body := map[string]any{"actor": "agent-1", "title": "fix login crash", "body": "stack trace here"}
 
-	first := postWithHeader(t, ts, path, nil, body)
-	requireOK(t, first)
+	first := daemontest.PostWithHeader(t, ts, path, nil, body)
+	daemontest.RequireOK(t, first)
 
-	second := postWithHeader(t, ts, path, nil, body)
-	require.Equal(t, 409, second.status, string(second.body))
-	assert.Contains(t, string(second.body), `"code":"duplicate_candidates"`)
-	assert.Contains(t, string(second.body), `"candidates"`)
+	second := daemontest.PostWithHeader(t, ts, path, nil, body)
+	require.Equal(t, 409, second.Status, string(second.Body))
+	assert.Contains(t, string(second.Body), `"code":"duplicate_candidates"`)
+	assert.Contains(t, string(second.Body), `"candidates"`)
 }
 
 func TestCreate_LookalikeScoring(t *testing.T) {
@@ -2218,9 +2218,9 @@ func TestCreate_LookalikeScoring(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			env := testenv.New(t)
-			pid := mkProject(t, env, "", "example-project")
+			pid := daemontest.MakeProject(t, env, "", "example-project")
 			var first api.MutationResponse
-			envPostJSON(t, env, daemontest.IssuesURL(pid), map[string]any{"actor": "agent-1", "title": tc.original, "body": tc.firstBody}, &first.Body)
+			daemontest.EnvPostJSON(t, env, daemontest.IssuesURL(pid), map[string]any{"actor": "agent-1", "title": tc.original, "body": tc.firstBody}, &first.Body)
 			request := map[string]any{"actor": "agent-1", "title": tc.title, "body": tc.body}
 			if tc.mode != "" {
 				request["lookalike_body"] = tc.mode
@@ -2238,26 +2238,26 @@ func TestCreate_LookalikeScoring(t *testing.T) {
 // they fill the look-alike page; excluding their label leaves the backlog
 // issue with the same title as the candidate.
 func TestCreate_LookalikeExcludeLabels(t *testing.T) {
-	h, pid := bootstrapProject(t)
-	ts := h.ts.(*httptest.Server)
+	h, pid := daemontest.BootstrapProject(t)
+	ts := h.Ts.(*httptest.Server)
 	path := daemontest.IssuesURL(pid)
 	planBody := "Part of the login plan. Todo task in phase one."
 	for n := range 20 {
-		requireOK(t, postWithHeader(t, ts, path, nil, map[string]any{
+		daemontest.RequireOK(t, daemontest.PostWithHeader(t, ts, path, nil, map[string]any{
 			"actor": "agent-1", "title": fmt.Sprintf("fix login race step %02d", n+10), "body": planBody,
 			"labels": []string{"kata-plan"}, "force_new": true,
 		}))
 	}
-	backlog := postWithHeader(t, ts, path, nil, map[string]any{
+	backlog := daemontest.PostWithHeader(t, ts, path, nil, map[string]any{
 		"actor": "agent-1", "title": "fix login race", "body": "Safari double-submits the callback", "force_new": true,
 	})
-	requireOK(t, backlog)
-	backlogShortID := issueShortIDFromCreate(t, backlog.body)
+	daemontest.RequireOK(t, backlog)
+	backlogShortID := daemontest.IssueShortIDFromCreate(t, backlog.Body)
 	request := map[string]any{"actor": "agent-1", "title": "Fix login race", "body": planBody}
 	candidates := func() []map[string]any {
 		t.Helper()
-		resp := postWithHeader(t, ts, path, nil, request)
-		return conflictCandidates(t, resp.status, resp.body)
+		resp := daemontest.PostWithHeader(t, ts, path, nil, request)
+		return conflictCandidates(t, resp.Status, resp.Body)
 	}
 	crowded := candidates()
 	require.Len(t, crowded, 20)
@@ -2274,29 +2274,29 @@ func TestCreate_LookalikeExcludeLabels(t *testing.T) {
 // TestCreate_ForceNewBypassesLookalike verifies that force_new=true on a body
 // that would otherwise trip the look-alike check creates a new issue (200).
 func TestCreate_ForceNewBypassesLookalike(t *testing.T) {
-	h, pid := bootstrapProject(t)
-	ts := h.ts.(*httptest.Server)
+	h, pid := daemontest.BootstrapProject(t)
+	ts := h.Ts.(*httptest.Server)
 	path := daemontest.IssuesURL(pid)
 
-	first := postWithHeader(t, ts, path, nil,
+	first := daemontest.PostWithHeader(t, ts, path, nil,
 		map[string]any{"actor": "agent-1", "title": "fix login crash", "body": "stack trace here"})
-	requireOK(t, first)
+	daemontest.RequireOK(t, first)
 	var firstOut struct {
 		Issue struct {
 			ShortID string `json:"short_id"`
 		} `json:"issue"`
 	}
-	require.NoError(t, json.Unmarshal(first.body, &firstOut))
+	require.NoError(t, json.Unmarshal(first.Body, &firstOut))
 
-	second := postWithHeader(t, ts, path, nil,
+	second := daemontest.PostWithHeader(t, ts, path, nil,
 		map[string]any{"actor": "agent-1", "title": "fix login crash", "body": "stack trace here", "force_new": true})
-	requireOK(t, second)
+	daemontest.RequireOK(t, second)
 	var out struct {
 		Issue struct {
 			ShortID string `json:"short_id"`
 		} `json:"issue"`
 	}
-	require.NoError(t, json.Unmarshal(second.body, &out))
+	require.NoError(t, json.Unmarshal(second.Body, &out))
 	assert.NotEmpty(t, out.Issue.ShortID, "force_new response must carry a short_id")
 	assert.NotEqual(t, firstOut.Issue.ShortID, out.Issue.ShortID,
 		"force_new must yield a new issue, not reuse")
@@ -2305,28 +2305,28 @@ func TestCreate_ForceNewBypassesLookalike(t *testing.T) {
 // TestCreate_IdempotencyWinsOverForceNew verifies the spec §3.7 ordering: an
 // idempotent match returns reuse even when force_new=true is also set.
 func TestCreate_IdempotencyWinsOverForceNew(t *testing.T) {
-	h, pid := bootstrapProject(t)
-	ts := h.ts.(*httptest.Server)
+	h, pid := daemontest.BootstrapProject(t)
+	ts := h.Ts.(*httptest.Server)
 	path := daemontest.IssuesURL(pid)
 	body := map[string]any{"actor": "agent-1", "title": "fix login crash", "body": "stack trace here"}
 
-	first := postWithHeader(t, ts, path, map[string]string{"Idempotency-Key": "K1"}, body)
-	requireOK(t, first)
+	first := daemontest.PostWithHeader(t, ts, path, map[string]string{"Idempotency-Key": "K1"}, body)
+	daemontest.RequireOK(t, first)
 	var firstOut struct {
 		Issue struct{ Number int64 } `json:"issue"`
 	}
-	require.NoError(t, json.Unmarshal(first.body, &firstOut))
+	require.NoError(t, json.Unmarshal(first.Body, &firstOut))
 
 	bodyForceNew := map[string]any{
 		"actor": "agent-1", "title": "fix login crash", "body": "stack trace here", "force_new": true,
 	}
-	second := postWithHeader(t, ts, path, map[string]string{"Idempotency-Key": "K1"}, bodyForceNew)
-	requireOK(t, second)
+	second := daemontest.PostWithHeader(t, ts, path, map[string]string{"Idempotency-Key": "K1"}, bodyForceNew)
+	daemontest.RequireOK(t, second)
 	var secondOut struct {
 		Issue  struct{ Number int64 } `json:"issue"`
 		Reused bool                   `json:"reused"`
 	}
-	require.NoError(t, json.Unmarshal(second.body, &secondOut))
+	require.NoError(t, json.Unmarshal(second.Body, &secondOut))
 	assert.Equal(t, firstOut.Issue.Number, secondOut.Issue.Number, "idempotency wins: same number returned")
 	assert.True(t, secondOut.Reused)
 }
@@ -2337,22 +2337,22 @@ func TestCreate_IdempotencyWinsOverForceNew(t *testing.T) {
 // can render label chips without an extra fetch per row.
 func TestListIssues_HydratesLabels(t *testing.T) {
 	env := testenv.New(t)
-	pid := initLocalWorkspace(t, env, "kata")
-	first := createIssueViaHTTP(t, env, pid, "first")
-	second := createIssueViaHTTP(t, env, pid, "second")
-	postLabel(t, env, pid, first, "prio-1")
-	postLabel(t, env, pid, first, "bug")
-	postLabel(t, env, pid, second, "enhancement")
+	pid := daemontest.InitLocalWorkspace(t, env, "kata")
+	first := daemontest.CreateIssueViaHTTP(t, env, pid, "first")
+	second := daemontest.CreateIssueViaHTTP(t, env, pid, "second")
+	daemontest.PostLabel(t, env, pid, first, "prio-1")
+	daemontest.PostLabel(t, env, pid, first, "bug")
+	daemontest.PostLabel(t, env, pid, second, "enhancement")
 
-	firstShort := refForIssue(t, env, first)
-	secondShort := refForIssue(t, env, second)
+	firstShort := daemontest.RefForIssue(t, env, first)
+	secondShort := daemontest.RefForIssue(t, env, second)
 	var out struct {
 		Issues []struct {
 			ShortID string   `json:"short_id"`
 			Labels  []string `json:"labels"`
 		} `json:"issues"`
 	}
-	envGetJSON(t, env, daemontest.ProjectPath(pid)+"/issues", &out)
+	daemontest.EnvGetJSON(t, env, daemontest.ProjectPath(pid)+"/issues", &out)
 	require.Len(t, out.Issues, 2)
 	byShort := map[string][]string{}
 	for _, iss := range out.Issues {
@@ -2364,12 +2364,12 @@ func TestListIssues_HydratesLabels(t *testing.T) {
 
 func TestListIssues_IncludesHierarchyMetadata(t *testing.T) {
 	env := testenv.New(t)
-	pid := initLocalWorkspace(t, env, "kata")
-	parent := createIssueViaHTTP(t, env, pid, "parent")
-	child := createIssueViaHTTP(t, env, pid, "child")
-	postLink(t, env, pid, child, "parent", parent)
-	parentShort := refForIssue(t, env, parent)
-	childShort := refForIssue(t, env, child)
+	pid := daemontest.InitLocalWorkspace(t, env, "kata")
+	parent := daemontest.CreateIssueViaHTTP(t, env, pid, "parent")
+	child := daemontest.CreateIssueViaHTTP(t, env, pid, "child")
+	daemontest.PostLink(t, env, pid, child, "parent", parent)
+	parentShort := daemontest.RefForIssue(t, env, parent)
+	childShort := daemontest.RefForIssue(t, env, child)
 
 	type issueHierarchyRow struct {
 		ShortID string `json:"short_id"`
@@ -2384,7 +2384,7 @@ func TestListIssues_IncludesHierarchyMetadata(t *testing.T) {
 	var out struct {
 		Issues []issueHierarchyRow `json:"issues"`
 	}
-	envGetJSON(t, env, daemontest.ProjectPath(pid)+"/issues", &out)
+	daemontest.EnvGetJSON(t, env, daemontest.ProjectPath(pid)+"/issues", &out)
 	require.Len(t, out.Issues, 2)
 	byShort := map[string]issueHierarchyRow{}
 	for _, iss := range out.Issues {
@@ -2399,23 +2399,23 @@ func TestListIssues_IncludesHierarchyMetadata(t *testing.T) {
 
 func TestListIssues_IncludesBlockerMetadata(t *testing.T) {
 	env := testenv.New(t)
-	pid := initLocalWorkspace(t, env, "kata")
+	pid := daemontest.InitLocalWorkspace(t, env, "kata")
 	project, err := env.DB.ProjectByID(t.Context(), pid)
 	require.NoError(t, err)
-	blocker := createIssueViaHTTP(t, env, pid, "blocker")
-	blocked := createIssueViaHTTP(t, env, pid, "blocked")
-	postLink(t, env, pid, blocker, "blocks", blocked)
-	blockerShort := refForIssue(t, env, blocker)
-	blockedShort := refForIssue(t, env, blocked)
+	blocker := daemontest.CreateIssueViaHTTP(t, env, pid, "blocker")
+	blocked := daemontest.CreateIssueViaHTTP(t, env, pid, "blocked")
+	daemontest.PostLink(t, env, pid, blocker, "blocks", blocked)
+	blockerShort := daemontest.RefForIssue(t, env, blocker)
+	blockedShort := daemontest.RefForIssue(t, env, blocked)
 
 	var out struct {
 		Issues []struct {
-			ShortID string         `json:"short_id"`
-			Blocks  []linkPeerTest `json:"blocks,omitempty"`
+			ShortID string                    `json:"short_id"`
+			Blocks  []daemontest.LinkPeerTest `json:"blocks,omitempty"`
 		} `json:"issues"`
 	}
-	envGetJSON(t, env, daemontest.ProjectPath(pid)+"/issues", &out)
-	byShort := map[string][]linkPeerTest{}
+	daemontest.EnvGetJSON(t, env, daemontest.ProjectPath(pid)+"/issues", &out)
+	byShort := map[string][]daemontest.LinkPeerTest{}
 	for _, iss := range out.Issues {
 		byShort[iss.ShortID] = iss.Blocks
 	}
@@ -2433,22 +2433,22 @@ func TestListIssues_IncludesBlockerMetadata(t *testing.T) {
 // while unresolved, closed once the blocker is closed.
 func TestListIssues_BlockedByPeerCarriesStatus(t *testing.T) {
 	env := testenv.New(t)
-	pid := initLocalWorkspace(t, env, "kata")
-	blocker := createIssueViaHTTP(t, env, pid, "blocker")
-	blocked := createIssueViaHTTP(t, env, pid, "blocked")
-	postLink(t, env, pid, blocker, "blocks", blocked)
-	blockerShort := refForIssue(t, env, blocker)
-	blockedShort := refForIssue(t, env, blocked)
+	pid := daemontest.InitLocalWorkspace(t, env, "kata")
+	blocker := daemontest.CreateIssueViaHTTP(t, env, pid, "blocker")
+	blocked := daemontest.CreateIssueViaHTTP(t, env, pid, "blocked")
+	daemontest.PostLink(t, env, pid, blocker, "blocks", blocked)
+	blockerShort := daemontest.RefForIssue(t, env, blocker)
+	blockedShort := daemontest.RefForIssue(t, env, blocked)
 
-	fetchBlockedBy := func() map[string][]linkPeerTest {
+	fetchBlockedBy := func() map[string][]daemontest.LinkPeerTest {
 		var out struct {
 			Issues []struct {
-				ShortID   string         `json:"short_id"`
-				BlockedBy []linkPeerTest `json:"blocked_by,omitempty"`
+				ShortID   string                    `json:"short_id"`
+				BlockedBy []daemontest.LinkPeerTest `json:"blocked_by,omitempty"`
 			} `json:"issues"`
 		}
-		envGetJSON(t, env, daemontest.ProjectPath(pid)+"/issues", &out)
-		byShort := map[string][]linkPeerTest{}
+		daemontest.EnvGetJSON(t, env, daemontest.ProjectPath(pid)+"/issues", &out)
+		byShort := map[string][]daemontest.LinkPeerTest{}
 		for _, iss := range out.Issues {
 			byShort[iss.ShortID] = iss.BlockedBy
 		}
@@ -2460,7 +2460,7 @@ func TestListIssues_BlockedByPeerCarriesStatus(t *testing.T) {
 	assert.Equal(t, blockerShort, byShort[blockedShort][0].ShortID)
 	assert.Equal(t, "open", byShort[blockedShort][0].Status)
 
-	closeIssueAs(t, env, pid, blocker, "tester", "done")
+	daemontest.CloseIssueAs(t, env, pid, blocker, "tester", "done")
 
 	byShort = fetchBlockedBy()
 	require.Len(t, byShort[blockedShort], 1)
@@ -2476,18 +2476,18 @@ func TestListIssues_BlockedByPeerCarriesStatus(t *testing.T) {
 // consumers see the full edge set even though the row reads as unblocked.
 func TestListIssues_BlockedFieldFollowsReadyPredicate(t *testing.T) {
 	env := testenv.New(t)
-	hubPID := initLocalWorkspace(t, env, "hub-project")
-	spokePID := mkProject(t, env, "", "spoke-project")
+	hubPID := daemontest.InitLocalWorkspace(t, env, "hub-project")
+	spokePID := daemontest.MakeProject(t, env, "", "spoke-project")
 
 	// Active blocker in the same project → blocked:true.
-	blockedActive := createIssueViaHTTP(t, env, hubPID, "blocked-active")
-	blockerActive := createIssueViaHTTP(t, env, hubPID, "blocker-active")
-	postLink(t, env, hubPID, blockerActive, "blocks", blockedActive)
+	blockedActive := daemontest.CreateIssueViaHTTP(t, env, hubPID, "blocked-active")
+	blockerActive := daemontest.CreateIssueViaHTTP(t, env, hubPID, "blocker-active")
+	daemontest.PostLink(t, env, hubPID, blockerActive, "blocks", blockedActive)
 
 	// Blocker in a soon-to-be-archived project → blocked:false, but the edge
 	// must still hydrate into blocked_by.
-	blockedArchived := createIssueViaHTTP(t, env, hubPID, "blocked-archived")
-	blockerArchived := createIssueViaHTTP(t, env, spokePID, "blocker-archived")
+	blockedArchived := daemontest.CreateIssueViaHTTP(t, env, hubPID, "blocked-archived")
+	blockerArchived := daemontest.CreateIssueViaHTTP(t, env, spokePID, "blocker-archived")
 	_, err := env.DB.CreateLink(t.Context(), db.CreateLinkParams{
 		FromIssueID: blockerArchived, ToIssueID: blockedArchived,
 		Type: "blocks", Author: "tester",
@@ -2502,32 +2502,32 @@ func TestListIssues_BlockedFieldFollowsReadyPredicate(t *testing.T) {
 	// "actively blocked" requires the target itself to be open, so closed
 	// rows never serialize blocked:true on all-status list responses (the
 	// unfiltered request below returns every status).
-	blockedClosed := createIssueViaHTTP(t, env, hubPID, "blocked-closed")
-	blockerOfClosed := createIssueViaHTTP(t, env, hubPID, "blocker-of-closed")
-	postLink(t, env, hubPID, blockerOfClosed, "blocks", blockedClosed)
-	closeIssueAs(t, env, hubPID, blockedClosed, "tester", "done")
+	blockedClosed := daemontest.CreateIssueViaHTTP(t, env, hubPID, "blocked-closed")
+	blockerOfClosed := daemontest.CreateIssueViaHTTP(t, env, hubPID, "blocker-of-closed")
+	daemontest.PostLink(t, env, hubPID, blockerOfClosed, "blocks", blockedClosed)
+	daemontest.CloseIssueAs(t, env, hubPID, blockedClosed, "tester", "done")
 
-	blockedActiveShort := refForIssue(t, env, blockedActive)
-	blockedArchivedShort := refForIssue(t, env, blockedArchived)
-	blockerArchivedShort := refForIssue(t, env, blockerArchived)
-	blockedClosedShort := refForIssue(t, env, blockedClosed)
+	blockedActiveShort := daemontest.RefForIssue(t, env, blockedActive)
+	blockedArchivedShort := daemontest.RefForIssue(t, env, blockedArchived)
+	blockerArchivedShort := daemontest.RefForIssue(t, env, blockerArchived)
+	blockedClosedShort := daemontest.RefForIssue(t, env, blockedClosed)
 
 	var out struct {
 		Issues []struct {
-			ShortID   string         `json:"short_id"`
-			Blocked   bool           `json:"blocked"`
-			BlockedBy []linkPeerTest `json:"blocked_by,omitempty"`
+			ShortID   string                    `json:"short_id"`
+			Blocked   bool                      `json:"blocked"`
+			BlockedBy []daemontest.LinkPeerTest `json:"blocked_by,omitempty"`
 		} `json:"issues"`
 	}
-	envGetJSON(t, env, daemontest.ProjectPath(hubPID)+"/issues", &out)
+	daemontest.EnvGetJSON(t, env, daemontest.ProjectPath(hubPID)+"/issues", &out)
 	byShort := map[string]struct {
 		blocked   bool
-		blockedBy []linkPeerTest
+		blockedBy []daemontest.LinkPeerTest
 	}{}
 	for _, iss := range out.Issues {
 		byShort[iss.ShortID] = struct {
 			blocked   bool
-			blockedBy []linkPeerTest
+			blockedBy []daemontest.LinkPeerTest
 		}{iss.Blocked, iss.BlockedBy}
 	}
 
@@ -2554,11 +2554,11 @@ func TestListIssues_BlockedFieldFollowsReadyPredicate(t *testing.T) {
 // per-issue across project boundaries.
 func TestListAllIssues_AcrossProjects(t *testing.T) {
 	env := testenv.New(t)
-	pidA := initLocalWorkspace(t, env, "proj-a")
-	pidB := initLocalWorkspace(t, env, "proj-b")
-	createIssueViaHTTP(t, env, pidA, "alpha-1")
-	createIssueViaHTTP(t, env, pidB, "beta-1")
-	createIssueViaHTTP(t, env, pidA, "alpha-2")
+	pidA := daemontest.InitLocalWorkspace(t, env, "proj-a")
+	pidB := daemontest.InitLocalWorkspace(t, env, "proj-b")
+	daemontest.CreateIssueViaHTTP(t, env, pidA, "alpha-1")
+	daemontest.CreateIssueViaHTTP(t, env, pidB, "beta-1")
+	daemontest.CreateIssueViaHTTP(t, env, pidA, "alpha-2")
 
 	var out struct {
 		Issues []struct {
@@ -2566,7 +2566,7 @@ func TestListAllIssues_AcrossProjects(t *testing.T) {
 			Title     string `json:"title"`
 		} `json:"issues"`
 	}
-	envGetJSON(t, env, "/api/v1/issues", &out)
+	daemontest.EnvGetJSON(t, env, "/api/v1/issues", &out)
 	require.Len(t, out.Issues, 3)
 	projectIDs := map[int64]int{}
 	for _, iss := range out.Issues {
@@ -2580,10 +2580,10 @@ func TestListAllIssues_AcrossProjects(t *testing.T) {
 // cross-project endpoint can also serve as a single-project list when needed.
 func TestListAllIssues_ProjectFilter(t *testing.T) {
 	env := testenv.New(t)
-	pidA := initLocalWorkspace(t, env, "proj-a")
-	pidB := initLocalWorkspace(t, env, "proj-b")
-	createIssueViaHTTP(t, env, pidA, "alpha-1")
-	createIssueViaHTTP(t, env, pidB, "beta-1")
+	pidA := daemontest.InitLocalWorkspace(t, env, "proj-a")
+	pidB := daemontest.InitLocalWorkspace(t, env, "proj-b")
+	daemontest.CreateIssueViaHTTP(t, env, pidA, "alpha-1")
+	daemontest.CreateIssueViaHTTP(t, env, pidB, "beta-1")
 
 	var out struct {
 		Issues []struct {
@@ -2591,7 +2591,7 @@ func TestListAllIssues_ProjectFilter(t *testing.T) {
 			Title     string `json:"title"`
 		} `json:"issues"`
 	}
-	envGetJSON(t, env, "/api/v1/issues?project_id="+strconv.FormatInt(pidB, 10), &out)
+	daemontest.EnvGetJSON(t, env, "/api/v1/issues?project_id="+strconv.FormatInt(pidB, 10), &out)
 	require.Len(t, out.Issues, 1)
 	assert.Equal(t, pidB, out.Issues[0].ProjectID)
 	assert.Equal(t, "beta-1", out.Issues[0].Title)
@@ -2602,7 +2602,7 @@ func TestListAllIssues_ProjectFilter(t *testing.T) {
 // endpoint's contract for invalid IDs.
 func TestListAllIssues_ProjectNotFound(t *testing.T) {
 	env := testenv.New(t)
-	resp, bs := envGetRaw(t, env, "/api/v1/issues?project_id=9999")
+	resp, bs := daemontest.EnvGetRaw(t, env, "/api/v1/issues?project_id=9999")
 	daemontest.AssertAPIError(t, resp.StatusCode, bs, http.StatusNotFound, "not_found")
 }
 
@@ -2622,7 +2622,7 @@ func TestListAllIssues_RejectsRemovedViewParams(t *testing.T) {
 		"/api/v1/issues?offset=0",
 	} {
 		t.Run(q, func(t *testing.T) {
-			resp, bs := envGetRaw(t, env, q)
+			resp, bs := daemontest.EnvGetRaw(t, env, q)
 			daemontest.AssertAPIError(t, resp.StatusCode, bs, http.StatusBadRequest, "removed_param")
 		})
 	}
@@ -2648,14 +2648,14 @@ func TestListAllIssues_RejectsRemovedClientTZHeader(t *testing.T) {
 // project_id internally so labels stay scoped to the right issue.
 func TestListAllIssues_HydratesLabelsAcrossProjects(t *testing.T) {
 	env := testenv.New(t)
-	pidA := initLocalWorkspace(t, env, "proj-a")
-	pidB := initLocalWorkspace(t, env, "proj-b")
-	a1 := createIssueViaHTTP(t, env, pidA, "alpha-1")
-	b1 := createIssueViaHTTP(t, env, pidB, "beta-1")
-	postLabel(t, env, pidA, a1, "bug")
-	postLabel(t, env, pidB, b1, "enhancement")
-	a1Short := refForIssue(t, env, a1)
-	b1Short := refForIssue(t, env, b1)
+	pidA := daemontest.InitLocalWorkspace(t, env, "proj-a")
+	pidB := daemontest.InitLocalWorkspace(t, env, "proj-b")
+	a1 := daemontest.CreateIssueViaHTTP(t, env, pidA, "alpha-1")
+	b1 := daemontest.CreateIssueViaHTTP(t, env, pidB, "beta-1")
+	daemontest.PostLabel(t, env, pidA, a1, "bug")
+	daemontest.PostLabel(t, env, pidB, b1, "enhancement")
+	a1Short := daemontest.RefForIssue(t, env, a1)
+	b1Short := daemontest.RefForIssue(t, env, b1)
 
 	var out struct {
 		Issues []struct {
@@ -2664,7 +2664,7 @@ func TestListAllIssues_HydratesLabelsAcrossProjects(t *testing.T) {
 			Labels    []string `json:"labels"`
 		} `json:"issues"`
 	}
-	envGetJSON(t, env, "/api/v1/issues", &out)
+	daemontest.EnvGetJSON(t, env, "/api/v1/issues", &out)
 	labelsByKey := map[string][]string{}
 	for _, iss := range out.Issues {
 		key := strconv.FormatInt(iss.ProjectID, 10) + "/" + iss.ShortID
@@ -2678,8 +2678,8 @@ func TestListAllIssues_HydratesLabelsAcrossProjects(t *testing.T) {
 
 func TestListAllIssues_ComposesOwnerLabelAndMetadataFilters(t *testing.T) {
 	env := testenv.New(t)
-	pidA := initLocalWorkspace(t, env, "spoke-project")
-	pidB := initLocalWorkspace(t, env, "hub-project")
+	pidA := daemontest.InitLocalWorkspace(t, env, "spoke-project")
+	pidB := daemontest.InitLocalWorkspace(t, env, "hub-project")
 
 	var wanted struct {
 		Issue struct {
@@ -2687,22 +2687,22 @@ func TestListAllIssues_ComposesOwnerLabelAndMetadataFilters(t *testing.T) {
 			ShortID string `json:"short_id"`
 		} `json:"issue"`
 	}
-	envPostJSON(t, env, daemontest.ProjectPath(pidA)+"/issues", map[string]any{
+	daemontest.EnvPostJSON(t, env, daemontest.ProjectPath(pidA)+"/issues", map[string]any{
 		"actor": "tester", "title": "wanted", "owner": "agent-a",
 		"labels":   []string{"handoff", "urgent"},
 		"metadata": map[string]string{"lane": "deploy"},
 	}, &wanted)
-	envPostJSON(t, env, daemontest.ProjectPath(pidB)+"/issues", map[string]any{
+	daemontest.EnvPostJSON(t, env, daemontest.ProjectPath(pidB)+"/issues", map[string]any{
 		"actor": "tester", "title": "wrong owner", "owner": "agent-b",
 		"labels":   []string{"handoff", "urgent"},
 		"metadata": map[string]string{"lane": "deploy"},
 	}, nil)
-	envPostJSON(t, env, daemontest.ProjectPath(pidB)+"/issues", map[string]any{
+	daemontest.EnvPostJSON(t, env, daemontest.ProjectPath(pidB)+"/issues", map[string]any{
 		"actor": "tester", "title": "excluded label", "owner": "agent-a",
 		"labels":   []string{"handoff", "urgent", "parked"},
 		"metadata": map[string]string{"lane": "deploy"},
 	}, nil)
-	envPostJSON(t, env, daemontest.ProjectPath(pidB)+"/issues", map[string]any{
+	daemontest.EnvPostJSON(t, env, daemontest.ProjectPath(pidB)+"/issues", map[string]any{
 		"actor": "tester", "title": "wrong metadata", "owner": "agent-a",
 		"labels":   []string{"handoff", "urgent"},
 		"metadata": map[string]string{"lane": "review"},
@@ -2714,7 +2714,7 @@ func TestListAllIssues_ComposesOwnerLabelAndMetadataFilters(t *testing.T) {
 			ProjectName string `json:"project_name"`
 		} `json:"issues"`
 	}
-	envGetJSON(t, env,
+	daemontest.EnvGetJSON(t, env,
 		"/api/v1/issues?status=open&owner=agent-a&label=HANDOFF&label=urgent&exclude_label=parked&meta=lane%3Ddeploy&limit=1",
 		&out)
 	require.Len(t, out.Issues, 1)
@@ -2724,29 +2724,29 @@ func TestListAllIssues_ComposesOwnerLabelAndMetadataFilters(t *testing.T) {
 
 func TestListAllIssues_UnownedAndOwnerMutuallyExclusive(t *testing.T) {
 	env := testenv.New(t)
-	resp, bs := envGetRaw(t, env, "/api/v1/issues?unowned=true&owner=agent-a")
+	resp, bs := daemontest.EnvGetRaw(t, env, "/api/v1/issues?unowned=true&owner=agent-a")
 	daemontest.AssertAPIError(t, resp.StatusCode, bs, http.StatusBadRequest, "validation")
 }
 
 func TestShowIssue_IncludesLinksAndLabels(t *testing.T) {
 	env := testenv.New(t)
-	pid, parent, child := setupTwoIssues(t, env)
-	postLabel(t, env, pid, child, "bug")
-	postLink(t, env, pid, child, "parent", parent)
-	parentShort := refForIssue(t, env, parent)
-	childShort := refForIssue(t, env, child)
+	pid, parent, child := daemontest.SetupTwoIssues(t, env)
+	daemontest.PostLabel(t, env, pid, child, "bug")
+	daemontest.PostLink(t, env, pid, child, "parent", parent)
+	parentShort := daemontest.RefForIssue(t, env, parent)
+	childShort := daemontest.RefForIssue(t, env, child)
 
 	var out struct {
 		Links []struct {
-			Type string       `json:"type"`
-			From linkPeerTest `json:"from"`
-			To   linkPeerTest `json:"to"`
+			Type string                  `json:"type"`
+			From daemontest.LinkPeerTest `json:"from"`
+			To   daemontest.LinkPeerTest `json:"to"`
 		} `json:"links"`
 		Labels []struct {
 			Label string `json:"label"`
 		} `json:"labels"`
 	}
-	envGetJSON(t, env, issuePath(pid, child, ""), &out)
+	daemontest.EnvGetJSON(t, env, daemontest.IssuePath(pid, child, ""), &out)
 	require.Len(t, out.Links, 1)
 	assert.Equal(t, "parent", out.Links[0].Type)
 	assert.Equal(t, childShort, out.Links[0].From.ShortID)
@@ -2757,17 +2757,17 @@ func TestShowIssue_IncludesLinksAndLabels(t *testing.T) {
 
 func TestShowIssue_IncludesParentAndChildren(t *testing.T) {
 	env := testenv.New(t)
-	pid := initLocalWorkspace(t, env, "kata")
-	parent := createIssueViaHTTP(t, env, pid, "parent")
-	child := createIssueViaHTTP(t, env, pid, "child")
-	grandchild := createIssueViaHTTP(t, env, pid, "grandchild")
-	greatGrandchild := createIssueViaHTTP(t, env, pid, "great grandchild")
-	postLink(t, env, pid, child, "parent", parent)
-	postLink(t, env, pid, grandchild, "parent", child)
-	postLink(t, env, pid, greatGrandchild, "parent", grandchild)
-	postLabel(t, env, pid, grandchild, "bug")
-	parentShort := refForIssue(t, env, parent)
-	grandchildShort := refForIssue(t, env, grandchild)
+	pid := daemontest.InitLocalWorkspace(t, env, "kata")
+	parent := daemontest.CreateIssueViaHTTP(t, env, pid, "parent")
+	child := daemontest.CreateIssueViaHTTP(t, env, pid, "child")
+	grandchild := daemontest.CreateIssueViaHTTP(t, env, pid, "grandchild")
+	greatGrandchild := daemontest.CreateIssueViaHTTP(t, env, pid, "great grandchild")
+	daemontest.PostLink(t, env, pid, child, "parent", parent)
+	daemontest.PostLink(t, env, pid, grandchild, "parent", child)
+	daemontest.PostLink(t, env, pid, greatGrandchild, "parent", grandchild)
+	daemontest.PostLabel(t, env, pid, grandchild, "bug")
+	parentShort := daemontest.RefForIssue(t, env, parent)
+	grandchildShort := daemontest.RefForIssue(t, env, grandchild)
 
 	var out struct {
 		Parent *struct {
@@ -2784,7 +2784,7 @@ func TestShowIssue_IncludesParentAndChildren(t *testing.T) {
 			} `json:"child_counts"`
 		} `json:"children"`
 	}
-	envGetJSON(t, env, issuePath(pid, child, ""), &out)
+	daemontest.EnvGetJSON(t, env, daemontest.IssuePath(pid, child, ""), &out)
 	require.NotNil(t, out.Parent)
 	assert.Equal(t, parentShort, out.Parent.ShortID)
 	assert.Equal(t, "parent", out.Parent.Title)
@@ -2804,8 +2804,8 @@ func TestShowIssue_IncludesParentAndChildren(t *testing.T) {
 // link creation through PATCH/POST is gated until Task 3.
 func TestIssueResponses_QualifyCrossProjectPeers(t *testing.T) {
 	env := testenv.New(t)
-	alphaID := mkProject(t, env, "", "alpha")
-	betaID := mkProject(t, env, "", "beta")
+	alphaID := daemontest.MakeProject(t, env, "", "alpha")
+	betaID := daemontest.MakeProject(t, env, "", "beta")
 
 	child, _, err := env.DB.CreateIssue(t.Context(), db.CreateIssueParams{
 		ProjectID: alphaID, Title: "child in alpha", Author: "tester",
@@ -2832,7 +2832,7 @@ func TestIssueResponses_QualifyCrossProjectPeers(t *testing.T) {
 			} `json:"parent,omitempty"`
 		} `json:"issues"`
 	}
-	envGetJSON(t, env, daemontest.ProjectPath(alphaID)+"/issues", &listOut)
+	daemontest.EnvGetJSON(t, env, daemontest.ProjectPath(alphaID)+"/issues", &listOut)
 	require.Len(t, listOut.Issues, 1)
 	require.NotNil(t, listOut.Issues[0].Parent, "parent annotation must be a LinkPeer")
 	assert.Equal(t, parent.ShortID, listOut.Issues[0].Parent.ShortID)
@@ -2855,7 +2855,7 @@ func TestIssueResponses_QualifyCrossProjectPeers(t *testing.T) {
 			} `json:"to"`
 		} `json:"links"`
 	}
-	envGetJSON(t, env, daemontest.IssuePathRef(alphaID, child.ShortID, ""), &showOut)
+	daemontest.EnvGetJSON(t, env, daemontest.IssuePathRef(alphaID, child.ShortID, ""), &showOut)
 	require.Len(t, showOut.Links, 1)
 	assert.Equal(t, "beta", showOut.Links[0].To.Project)
 	assert.Equal(t, "beta#"+parent.ShortID, showOut.Links[0].To.QualifiedID)
@@ -2870,8 +2870,8 @@ func TestIssueResponses_QualifyCrossProjectPeers(t *testing.T) {
 // (beta) would mislabel it "beta#<child>".
 func TestShowIssue_CrossProjectChildHydratedWithChildProject(t *testing.T) {
 	env := testenv.New(t)
-	alphaID := mkProject(t, env, "", "alpha")
-	betaID := mkProject(t, env, "", "beta")
+	alphaID := daemontest.MakeProject(t, env, "", "alpha")
+	betaID := daemontest.MakeProject(t, env, "", "beta")
 
 	parent, _, err := env.DB.CreateIssue(t.Context(), db.CreateIssueParams{
 		ProjectID: betaID, Title: "parent in beta", Author: "tester",
@@ -2894,7 +2894,7 @@ func TestShowIssue_CrossProjectChildHydratedWithChildProject(t *testing.T) {
 			QualifiedID string `json:"qualified_id"`
 		} `json:"children"`
 	}
-	envGetJSON(t, env, daemontest.IssuePathRef(betaID, parent.ShortID, ""), &showOut)
+	daemontest.EnvGetJSON(t, env, daemontest.IssuePathRef(betaID, parent.ShortID, ""), &showOut)
 	require.Len(t, showOut.Children, 1)
 	assert.Equal(t, child.ShortID, showOut.Children[0].ShortID)
 	assert.Equal(t, "alpha#"+child.ShortID, showOut.Children[0].QualifiedID,
@@ -2906,15 +2906,15 @@ func TestShowIssue_CrossProjectChildHydratedWithChildProject(t *testing.T) {
 // on every LinkPeer, including same-project peers. This covers the
 // BuildLinkChanges path (which reads from PeerIdentity captured in-tx).
 func TestIssueResponses_PATCHChangesCarryProjectAndQualifiedID(t *testing.T) {
-	h, ts, pid, src := bootstrapProjectWithIssue(t)
+	h, ts, pid, src := daemontest.BootstrapProjectWithIssue(t)
 	project, err := h.DB().ProjectByID(t.Context(), pid)
 	require.NoError(t, err)
 	resp, bs := daemontest.PostJSON(t, ts, daemontest.IssuesURL(pid),
 		map[string]any{"actor": "tester", "title": "blocked target"})
 	require.Equalf(t, 200, resp.StatusCode, "create target: %s", string(bs))
-	target := issueShortIDFromCreate(t, bs)
+	target := daemontest.IssueShortIDFromCreate(t, bs)
 
-	resp, bs = patchJSON(t, ts, issueURL(pid, src, ""), map[string]any{
+	resp, bs = daemontest.PatchJSON(t, ts, daemontest.IssueURL(pid, src, ""), map[string]any{
 		"actor": "tester",
 		"links_delta": map[string]any{
 			"add_blocks": []string{target},
@@ -2946,14 +2946,14 @@ func TestIssueBrowserURLs(t *testing.T) {
 		cfg.ActiveWebDaemon = "example-remote"
 		cfg.WebDaemons = []config.CatalogDaemonConfig{{Name: "example-local", Local: true}, {Name: "example-remote", URL: "https://remote.example"}}
 	})
-	pid, parent, _ := setupTwoIssues(t, env)
+	pid, parent, _ := daemontest.SetupTwoIssues(t, env)
 	var show struct {
 		WebURL string `json:"web_url"`
 		Issue  struct {
 			UID string `json:"uid"`
 		} `json:"issue"`
 	}
-	envGetJSON(t, env, issuePath(pid, parent, ""), &show)
+	daemontest.EnvGetJSON(t, env, daemontest.IssuePath(pid, parent, ""), &show)
 	assert.Equal(t, "https://tasks.example/kata?issue="+show.Issue.UID+"#direct=1", show.WebURL)
 	for _, path := range []string{daemontest.ProjectPath(pid) + "/issues", "/api/v1/issues", daemontest.ProjectPath(pid) + "/ready", "/api/v1/ready"} {
 		var list struct {
@@ -2962,7 +2962,7 @@ func TestIssueBrowserURLs(t *testing.T) {
 				WebURL string `json:"web_url"`
 			} `json:"issues"`
 		}
-		envGetJSON(t, env, path, &list)
+		daemontest.EnvGetJSON(t, env, path, &list)
 		require.NotEmpty(t, list.Issues)
 		for _, issue := range list.Issues {
 			assert.Equal(t, "https://tasks.example/kata?issue="+issue.UID+"#direct=1", issue.WebURL)
@@ -2972,9 +2972,9 @@ func TestIssueBrowserURLs(t *testing.T) {
 
 func TestShowIssue_IssueCarriesLabelStrings(t *testing.T) {
 	env := testenv.New(t)
-	pid, _, child := setupTwoIssues(t, env)
-	postLabel(t, env, pid, child, "bug")
-	postLabel(t, env, pid, child, "api")
+	pid, _, child := daemontest.SetupTwoIssues(t, env)
+	daemontest.PostLabel(t, env, pid, child, "bug")
+	daemontest.PostLabel(t, env, pid, child, "api")
 
 	var out struct {
 		Issue struct {
@@ -2985,7 +2985,7 @@ func TestShowIssue_IssueCarriesLabelStrings(t *testing.T) {
 			Label string `json:"label"`
 		} `json:"labels"`
 	}
-	envGetJSON(t, env, issuePath(pid, child, ""), &out)
+	daemontest.EnvGetJSON(t, env, daemontest.IssuePath(pid, child, ""), &out)
 	assert.Equal(t, []string{"api", "bug"}, out.Issue.Labels)
 	top := make([]string, 0, len(out.Labels))
 	for _, label := range out.Labels {
@@ -2998,15 +2998,15 @@ func TestShowIssue_IssueCarriesLabelStrings(t *testing.T) {
 			Labels []string `json:"labels"`
 		} `json:"issue"`
 	}
-	envGetJSON(t, env, "/api/v1/issues/"+out.Issue.UID, &byUID)
+	daemontest.EnvGetJSON(t, env, "/api/v1/issues/"+out.Issue.UID, &byUID)
 	assert.Equal(t, []string{"api", "bug"}, byUID.Issue.Labels)
 }
 
 func TestShowIssue_UnlabeledIssueHasEmptyLabelArray(t *testing.T) {
 	env := testenv.New(t)
-	pid, parent, _ := setupTwoIssues(t, env)
+	pid, parent, _ := daemontest.SetupTwoIssues(t, env)
 
-	_, raw := envGetRaw(t, env, issuePath(pid, parent, ""))
+	_, raw := daemontest.EnvGetRaw(t, env, daemontest.IssuePath(pid, parent, ""))
 	var out struct {
 		Issue map[string]json.RawMessage `json:"issue"`
 	}

@@ -13,7 +13,7 @@ import (
 )
 
 func TestTrustedProxyPreservesIssueScopedBearer(t *testing.T) {
-	ts, store, _ := startBearerProxyTestServer(t, "X-Kata-Actor", bearerProxyOpts{
+	ts, store, _ := daemontest.StartBearerProxyTestServer(t, "X-Kata-Actor", daemontest.BearerProxyOpts{
 		Token: "bootstrap-token", RequireTokenIdentity: true,
 	})
 	project, err := store.CreateProject(t.Context(), "example-project")

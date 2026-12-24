@@ -17,8 +17,8 @@ import (
 
 // Rejections commit neither the notification nor scheduled_on.
 func TestNotifyFollowUpRejectionsPreserveBothFields(t *testing.T) {
-	h, ts, pid, id := bootstrapProjectWithIssue(t)
-	path := issueURL(pid, id, "notifications")
+	h, ts, pid, id := daemontest.BootstrapProjectWithIssue(t)
+	path := daemontest.IssueURL(pid, id, "notifications")
 	saved, err := h.DB().IssueByID(t.Context(), id)
 	require.NoError(t, err)
 	for _, tc := range []struct {

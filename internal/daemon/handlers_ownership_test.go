@@ -17,7 +17,6 @@ import (
 
 	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/config"
-	"go.kenn.io/kata/internal/daemon"
 	"go.kenn.io/kata/internal/daemon/daemontest"
 	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
@@ -26,8 +25,8 @@ import (
 
 func TestAssign_HappyPath(t *testing.T) {
 	env := testenv.New(t)
-	pid, n := setupOneIssue(t, env)
-	resp, out := postAssign(t, env, pid, n, "tester", "alice")
+	pid, n := daemontest.SetupOneIssue(t, env)
+	resp, out := daemontest.PostAssign(t, env, pid, n, "tester", "alice")
 	require.Equal(t, 200, resp.StatusCode)
 	require.NotNil(t, out.Issue.Owner)
 	assert.Equal(t, "alice", *out.Issue.Owner)
@@ -38,11 +37,11 @@ func TestAssign_HappyPath(t *testing.T) {
 
 func TestAssign_SameOwnerIsNoOp(t *testing.T) {
 	env := testenv.New(t)
-	pid, n := setupOneIssue(t, env)
-	resp, _ := postAssign(t, env, pid, n, "tester", "alice")
+	pid, n := daemontest.SetupOneIssue(t, env)
+	resp, _ := daemontest.PostAssign(t, env, pid, n, "tester", "alice")
 	require.Equal(t, 200, resp.StatusCode)
 
-	resp, out := postAssign(t, env, pid, n, "tester", "alice")
+	resp, out := daemontest.PostAssign(t, env, pid, n, "tester", "alice")
 	require.Equal(t, 200, resp.StatusCode)
 	assert.Nil(t, out.Event)
 	assert.False(t, out.Changed)
@@ -50,22 +49,22 @@ func TestAssign_SameOwnerIsNoOp(t *testing.T) {
 
 func TestAssign_BlankOwnerIs400(t *testing.T) {
 	env := testenv.New(t)
-	pid, n := setupOneIssue(t, env)
-	resp, _ := postAssign(t, env, pid, n, "tester", "   ")
+	pid, n := daemontest.SetupOneIssue(t, env)
+	resp, _ := daemontest.PostAssign(t, env, pid, n, "tester", "   ")
 	assert.Equal(t, 400, resp.StatusCode)
 }
 
 func TestAssign_BlankActorIs400(t *testing.T) {
 	env := testenv.New(t)
-	pid, n := setupOneIssue(t, env)
-	resp, _ := postAssign(t, env, pid, n, "   ", "alice")
+	pid, n := daemontest.SetupOneIssue(t, env)
+	resp, _ := daemontest.PostAssign(t, env, pid, n, "   ", "alice")
 	assert.Equal(t, 400, resp.StatusCode)
 }
 
 func TestAssign_TrimsActorAndOwner(t *testing.T) {
 	env := testenv.New(t)
-	pid, n := setupOneIssue(t, env)
-	resp, out := postAssign(t, env, pid, n, " tester ", " alice ")
+	pid, n := daemontest.SetupOneIssue(t, env)
+	resp, out := daemontest.PostAssign(t, env, pid, n, " tester ", " alice ")
 	require.Equal(t, 200, resp.StatusCode)
 	require.NotNil(t, out.Issue.Owner)
 	assert.Equal(t, "alice", *out.Issue.Owner)
@@ -75,8 +74,8 @@ func TestAssign_TrimsActorAndOwner(t *testing.T) {
 
 func TestAssign_IdentityModeOverridesBodyActor(t *testing.T) {
 	env := testenv.New(t, testenv.WithAuthToken("bootstrap-token"), testenv.WithRequireTokenIdentity())
-	pid := mkProject(t, env, "github.com/test/a", "a")
-	issue := mkIssue(t, env, pid, "assign me")
+	pid := daemontest.MakeProject(t, env, "github.com/test/a", "a")
+	issue := daemontest.MakeIssue(t, env, pid, "assign me")
 	_, _, err := env.DB.CreateAPIToken(t.Context(), db.CreateAPITokenParams{
 		PlaintextToken: "alice-token",
 		Actor:          "alice",
@@ -84,7 +83,7 @@ func TestAssign_IdentityModeOverridesBodyActor(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	resp, bs := daemontest.EnvDoRaw(t, env, http.MethodPost, issuePath(pid, issue.ID, "actions/assign"),
+	resp, bs := daemontest.EnvDoRaw(t, env, http.MethodPost, daemontest.IssuePath(pid, issue.ID, "actions/assign"),
 		map[string]string{"actor": "someone_else", "owner": "bob"},
 		map[string]string{"Authorization": "Bearer alice-token"})
 	require.Equalf(t, http.StatusOK, resp.StatusCode, "body: %s", string(bs))
@@ -100,18 +99,18 @@ func TestAssign_IdentityModeOverridesBodyActor(t *testing.T) {
 
 func TestUnassign_BlankActorIs400(t *testing.T) {
 	env := testenv.New(t)
-	pid, n := setupOneIssue(t, env)
-	resp, _ := postUnassign(t, env, pid, n, "   ")
+	pid, n := daemontest.SetupOneIssue(t, env)
+	resp, _ := daemontest.PostUnassign(t, env, pid, n, "   ")
 	assert.Equal(t, 400, resp.StatusCode)
 }
 
 func TestUnassign_HappyPath(t *testing.T) {
 	env := testenv.New(t)
-	pid, n := setupOneIssue(t, env)
-	resp, _ := postAssign(t, env, pid, n, "tester", "alice")
+	pid, n := daemontest.SetupOneIssue(t, env)
+	resp, _ := daemontest.PostAssign(t, env, pid, n, "tester", "alice")
 	require.Equal(t, 200, resp.StatusCode)
 
-	resp, out := postUnassign(t, env, pid, n, "tester")
+	resp, out := daemontest.PostUnassign(t, env, pid, n, "tester")
 	require.Equal(t, 200, resp.StatusCode)
 	assert.Nil(t, out.Issue.Owner)
 	require.NotNil(t, out.Event)
@@ -121,15 +120,15 @@ func TestUnassign_HappyPath(t *testing.T) {
 
 func TestUnassign_ExpectedOwnerMatches(t *testing.T) {
 	env := testenv.New(t)
-	pid, n := setupOneIssue(t, env)
-	resp, _ := postAssign(t, env, pid, n, "tester", "agent-a")
+	pid, n := daemontest.SetupOneIssue(t, env)
+	resp, _ := daemontest.PostAssign(t, env, pid, n, "tester", "agent-a")
 	require.Equal(t, http.StatusOK, resp.StatusCode)
 
-	resp, raw := daemontest.EnvDoRaw(t, env, http.MethodPost, issuePath(pid, n, "actions/unassign"),
+	resp, raw := daemontest.EnvDoRaw(t, env, http.MethodPost, daemontest.IssuePath(pid, n, "actions/unassign"),
 		map[string]any{"actor": "tester", "expected_owner": "agent-a"}, nil)
 
 	require.Equalf(t, http.StatusOK, resp.StatusCode, "body: %s", string(raw))
-	var out ownerResp
+	var out daemontest.OwnerResp
 	require.NoError(t, json.Unmarshal(raw, &out))
 	assert.True(t, out.Changed)
 	assert.Nil(t, out.Issue.Owner)
@@ -137,11 +136,11 @@ func TestUnassign_ExpectedOwnerMatches(t *testing.T) {
 
 func TestUnassign_ExpectedOwnerMismatch(t *testing.T) {
 	env := testenv.New(t)
-	pid, n := setupOneIssue(t, env)
-	resp, _ := postAssign(t, env, pid, n, "tester", "agent-b")
+	pid, n := daemontest.SetupOneIssue(t, env)
+	resp, _ := daemontest.PostAssign(t, env, pid, n, "tester", "agent-b")
 	require.Equal(t, http.StatusOK, resp.StatusCode)
 
-	resp, raw := daemontest.EnvDoRaw(t, env, http.MethodPost, issuePath(pid, n, "actions/unassign"),
+	resp, raw := daemontest.EnvDoRaw(t, env, http.MethodPost, daemontest.IssuePath(pid, n, "actions/unassign"),
 		map[string]any{"actor": "tester", "expected_owner": "agent-a"}, nil)
 
 	assert.Equal(t, http.StatusConflict, resp.StatusCode)
@@ -152,9 +151,9 @@ func TestUnassign_ExpectedOwnerMismatch(t *testing.T) {
 
 func TestUnassign_ExpectedOwnerMismatchWhenUnowned(t *testing.T) {
 	env := testenv.New(t)
-	pid, n := setupOneIssue(t, env)
+	pid, n := daemontest.SetupOneIssue(t, env)
 
-	resp, raw := daemontest.EnvDoRaw(t, env, http.MethodPost, issuePath(pid, n, "actions/unassign"),
+	resp, raw := daemontest.EnvDoRaw(t, env, http.MethodPost, daemontest.IssuePath(pid, n, "actions/unassign"),
 		map[string]any{"actor": "tester", "expected_owner": "agent-a"}, nil)
 
 	assert.Equal(t, http.StatusConflict, resp.StatusCode)
@@ -166,8 +165,8 @@ func TestUnassign_BlankExpectedOwnerIs400(t *testing.T) {
 	for _, expected := range []string{"", "   "} {
 		t.Run("value="+expected, func(t *testing.T) {
 			env := testenv.New(t)
-			pid, n := setupOneIssue(t, env)
-			resp, _ := daemontest.EnvDoRaw(t, env, http.MethodPost, issuePath(pid, n, "actions/unassign"),
+			pid, n := daemontest.SetupOneIssue(t, env)
+			resp, _ := daemontest.EnvDoRaw(t, env, http.MethodPost, daemontest.IssuePath(pid, n, "actions/unassign"),
 				map[string]any{"actor": "tester", "expected_owner": expected}, nil)
 			assert.Equal(t, http.StatusBadRequest, resp.StatusCode)
 		})
@@ -176,8 +175,8 @@ func TestUnassign_BlankExpectedOwnerIs400(t *testing.T) {
 
 func TestClaim_UnownedIssue(t *testing.T) {
 	env := testenv.New(t)
-	pid, n := setupOneIssue(t, env)
-	resp, out := postClaim(t, env, pid, n, "alice", false)
+	pid, n := daemontest.SetupOneIssue(t, env)
+	resp, out := daemontest.PostClaim(t, env, pid, n, "alice", false)
 	require.Equal(t, 200, resp.StatusCode)
 	assert.True(t, out.Changed)
 	assert.Nil(t, out.PreviousOwner)
@@ -186,8 +185,8 @@ func TestClaim_UnownedIssue(t *testing.T) {
 
 func TestClaim_IdentityModeDerivesActorWhenBodyOmitsIt(t *testing.T) {
 	env := testenv.New(t, testenv.WithAuthToken("bootstrap-token"), testenv.WithRequireTokenIdentity())
-	pid := mkProject(t, env, "github.com/test/a", "a")
-	issue := mkIssue(t, env, pid, "claim me")
+	pid := daemontest.MakeProject(t, env, "github.com/test/a", "a")
+	issue := daemontest.MakeIssue(t, env, pid, "claim me")
 	_, _, err := env.DB.CreateAPIToken(t.Context(), db.CreateAPITokenParams{
 		PlaintextToken: "alice-token",
 		Actor:          "alice",
@@ -195,7 +194,7 @@ func TestClaim_IdentityModeDerivesActorWhenBodyOmitsIt(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	resp, raw := daemontest.EnvDoRaw(t, env, http.MethodPost, issuePath(pid, issue.ID, "actions/claim"),
+	resp, raw := daemontest.EnvDoRaw(t, env, http.MethodPost, daemontest.IssuePath(pid, issue.ID, "actions/claim"),
 		map[string]any{"ttl_seconds": 300},
 		map[string]string{"Authorization": "Bearer alice-token"})
 
@@ -208,10 +207,10 @@ func TestClaim_IdentityModeDerivesActorWhenBodyOmitsIt(t *testing.T) {
 
 func TestClaim_TimedAssignmentUsesDaemonTimeAndReturnsOrderedEvents(t *testing.T) {
 	env := testenv.New(t)
-	pid, n := setupOneIssue(t, env)
+	pid, n := daemontest.SetupOneIssue(t, env)
 	before := time.Now().UTC()
 
-	resp, raw := daemontest.EnvDoRaw(t, env, http.MethodPost, issuePath(pid, n, "actions/claim"),
+	resp, raw := daemontest.EnvDoRaw(t, env, http.MethodPost, daemontest.IssuePath(pid, n, "actions/claim"),
 		map[string]any{"actor": "alice", "ttl_seconds": 120}, nil)
 	after := time.Now().UTC()
 
@@ -235,7 +234,7 @@ func TestClaim_TimedAssignmentUsesDaemonTimeAndReturnsOrderedEvents(t *testing.T
 
 func TestClaim_TimedAssignmentRenewsAndExpiredTakeoverReturnsBothEvents(t *testing.T) {
 	env := testenv.New(t)
-	pid, n := setupOneIssue(t, env)
+	pid, n := daemontest.SetupOneIssue(t, env)
 	issue, err := env.DB.IssueByID(t.Context(), n)
 	require.NoError(t, err)
 	oldNow := time.Now().UTC().Add(-5 * time.Minute)
@@ -249,7 +248,7 @@ func TestClaim_TimedAssignmentRenewsAndExpiredTakeoverReturnsBothEvents(t *testi
 	sub := env.Broadcaster.Subscribe(httpd.SubFilter{ProjectID: pid})
 	defer sub.Unsub()
 
-	resp, raw := daemontest.EnvDoRaw(t, env, http.MethodPost, issuePath(pid, n, "actions/claim"),
+	resp, raw := daemontest.EnvDoRaw(t, env, http.MethodPost, daemontest.IssuePath(pid, n, "actions/claim"),
 		map[string]any{"actor": "bob", "ttl_seconds": 300}, nil)
 
 	require.Equalf(t, http.StatusOK, resp.StatusCode, "body: %s", raw)
@@ -276,12 +275,12 @@ func TestClaim_TimedAssignmentRenewsAndExpiredTakeoverReturnsBothEvents(t *testi
 
 func TestClaim_TimedAssignmentConflictIncludesExpiry(t *testing.T) {
 	env := testenv.New(t)
-	pid, n := setupOneIssue(t, env)
-	resp, raw := daemontest.EnvDoRaw(t, env, http.MethodPost, issuePath(pid, n, "actions/claim"),
+	pid, n := daemontest.SetupOneIssue(t, env)
+	resp, raw := daemontest.EnvDoRaw(t, env, http.MethodPost, daemontest.IssuePath(pid, n, "actions/claim"),
 		map[string]any{"actor": "alice", "ttl_seconds": 300}, nil)
 	require.Equalf(t, http.StatusOK, resp.StatusCode, "body: %s", raw)
 
-	resp, raw = daemontest.EnvDoRaw(t, env, http.MethodPost, issuePath(pid, n, "actions/claim"),
+	resp, raw = daemontest.EnvDoRaw(t, env, http.MethodPost, daemontest.IssuePath(pid, n, "actions/claim"),
 		map[string]any{"actor": "bob", "ttl_seconds": 300}, nil)
 
 	assert.Equal(t, http.StatusConflict, resp.StatusCode)
@@ -294,8 +293,8 @@ func TestClaim_TimeoutBounds(t *testing.T) {
 	for _, seconds := range []int64{59, 86401} {
 		t.Run(fmt.Sprintf("seconds=%d", seconds), func(t *testing.T) {
 			env := testenv.New(t)
-			pid, n := setupOneIssue(t, env)
-			resp, raw := daemontest.EnvDoRaw(t, env, http.MethodPost, issuePath(pid, n, "actions/claim"),
+			pid, n := daemontest.SetupOneIssue(t, env)
+			resp, raw := daemontest.EnvDoRaw(t, env, http.MethodPost, daemontest.IssuePath(pid, n, "actions/claim"),
 				map[string]any{"actor": "alice", "ttl_seconds": seconds}, nil)
 			assert.Equal(t, http.StatusBadRequest, resp.StatusCode)
 			assert.Contains(t, string(raw), "ttl_seconds")
@@ -304,7 +303,7 @@ func TestClaim_TimeoutBounds(t *testing.T) {
 }
 
 func TestClaim_TimedAssignmentForwardsToFederationHubAndProjectsResult(t *testing.T) {
-	hub, spoke, hubProject, spokeProject, issue, token := createClaimForwardingPair(t, "pull,push,claim")
+	hub, spoke, hubProject, spokeProject, issue, token := daemontest.CreateClaimForwardingPair(t, "pull,push,claim")
 	require.NoError(t, config.WriteFederationCredential(spokeProject.UID, config.FederationCredential{
 		HubURL:       hub.URL,
 		HubProjectID: hubProject.ID,
@@ -313,7 +312,7 @@ func TestClaim_TimedAssignmentForwardsToFederationHubAndProjectsResult(t *testin
 	}))
 
 	require.NoError(t, spoke.DB.MarkClaimStatusRefreshError(t.Context(), spokeProject.ID, issue.UID, 503, "temporary failure", time.Now().UTC()))
-	before := getShowIssueClaimBody(t, spoke, spokeProject.ID, issue.ShortID)
+	before := daemontest.GetShowIssueClaimBody(t, spoke, spokeProject.ID, issue.ShortID)
 	assert.Empty(t, before.TimedClaimActor)
 
 	resp, raw := daemontest.EnvDoRaw(t, spoke, http.MethodPost,
@@ -338,17 +337,17 @@ func TestClaim_TimedAssignmentForwardsToFederationHubAndProjectsResult(t *testin
 	spokeIssue, err := spoke.DB.IssueByUID(t.Context(), issue.UID, db.IncludeDeletedNo)
 	require.NoError(t, err)
 	assert.Equal(t, out.Issue.AssignmentExpiresOn, spokeIssue.AssignmentExpiresOn)
-	after := getShowIssueClaimBody(t, spoke, spokeProject.ID, issue.ShortID)
+	after := daemontest.GetShowIssueClaimBody(t, spoke, spokeProject.ID, issue.ShortID)
 	assert.Equal(t, "tester", after.TimedClaimActor)
 }
 
 func TestClaim_TimedAssignmentForwardsWithExistingFederationLease(t *testing.T) {
-	hub, spoke, hubProject, spokeProject, issue, token := createClaimForwardingPair(t, "claim")
+	hub, spoke, hubProject, spokeProject, issue, token := daemontest.CreateClaimForwardingPair(t, "claim")
 	require.NoError(t, config.WriteFederationCredential(spokeProject.UID, config.FederationCredential{
 		HubURL: hub.URL, HubProjectID: hubProject.ID, Token: token, Capabilities: "claim",
 	}))
 	resp, raw := daemontest.EnvDoRaw(t, spoke, http.MethodPost,
-		claimActionPath(spokeProject.ID, issue.ShortID, "acquire"),
+		daemontest.ClaimActionPath(spokeProject.ID, issue.ShortID, "acquire"),
 		map[string]any{"holder": "tester", "claim_kind": "timed", "ttl_seconds": int64(time.Hour / time.Second)}, nil)
 	require.Equalf(t, http.StatusOK, resp.StatusCode, "lease response: %s", raw)
 
@@ -359,7 +358,7 @@ func TestClaim_TimedAssignmentForwardsWithExistingFederationLease(t *testing.T) 
 }
 
 func TestClaim_TimedAssignmentRenewalRepairsMissingPredecessor(t *testing.T) {
-	hub, spoke, hubProject, spokeProject, issue, token := createClaimForwardingPair(t, "claim")
+	hub, spoke, hubProject, spokeProject, issue, token := daemontest.CreateClaimForwardingPair(t, "claim")
 	require.NoError(t, config.WriteFederationCredential(spokeProject.UID, config.FederationCredential{
 		HubURL: hub.URL, HubProjectID: hubProject.ID, Token: token, Capabilities: "claim",
 	}))
@@ -385,7 +384,7 @@ func TestClaim_TimedAssignmentRenewalRepairsMissingPredecessor(t *testing.T) {
 }
 
 func TestClaim_TimedAssignmentRenewalRepairsMissingIntermediateRenewal(t *testing.T) {
-	hub, spoke, hubProject, spokeProject, issue, token := createClaimForwardingPair(t, "claim")
+	hub, spoke, hubProject, spokeProject, issue, token := daemontest.CreateClaimForwardingPair(t, "claim")
 	require.NoError(t, config.WriteFederationCredential(spokeProject.UID, config.FederationCredential{
 		HubURL: hub.URL, HubProjectID: hubProject.ID, Token: token, Capabilities: "claim",
 	}))
@@ -419,7 +418,7 @@ func TestClaim_TimedAssignmentRenewalRepairsMissingIntermediateRenewal(t *testin
 }
 
 func TestClaim_TimedAssignmentPullOnlySpokeReturnsFederatedReadOnly(t *testing.T) {
-	hub, spoke, hubProject, spokeProject, issue, token := createClaimForwardingPair(t, "claim")
+	hub, spoke, hubProject, spokeProject, issue, token := daemontest.CreateClaimForwardingPair(t, "claim")
 	require.NoError(t, config.WriteFederationCredential(spokeProject.UID, config.FederationCredential{
 		HubURL:       hub.URL,
 		HubProjectID: hubProject.ID,
@@ -449,15 +448,15 @@ func TestClaim_TimedAssignmentPullOnlySpokeReturnsFederatedReadOnly(t *testing.T
 }
 
 func TestClaim_TimedAssignmentFederationOfflineDoesNotMutateSpoke(t *testing.T) {
-	hub, spoke, hubProject, spokeProject, issue, token := createClaimForwardingPair(t, "claim")
-	offlineURL := fastFailClaimHubURL(t)
+	hub, spoke, hubProject, spokeProject, issue, token := daemontest.CreateClaimForwardingPair(t, "claim")
+	offlineURL := daemontest.FastFailClaimHubURL(t)
 	require.NoError(t, config.WriteFederationCredential(spokeProject.UID, config.FederationCredential{
 		HubURL:       hub.URL,
 		HubProjectID: hubProject.ID,
 		Token:        token,
 		Capabilities: "claim",
 	}))
-	setClaimBindingHubURL(t, spoke, spokeProject.ID, offlineURL)
+	daemontest.SetClaimBindingHubURL(t, spoke, spokeProject.ID, offlineURL)
 
 	resp, raw := daemontest.EnvDoRaw(t, spoke, http.MethodPost,
 		daemontest.IssuePathRef(spokeProject.ID, issue.ShortID, "actions/claim"),
@@ -471,7 +470,7 @@ func TestClaim_TimedAssignmentFederationOfflineDoesNotMutateSpoke(t *testing.T) 
 }
 
 func TestClaim_EnrollmentBearerRequiresTTLSeconds(t *testing.T) {
-	hub, _, hubProject, _, issue, token := createClaimForwardingPair(t, "claim")
+	hub, _, hubProject, _, issue, token := daemontest.CreateClaimForwardingPair(t, "claim")
 	_, err := hub.DB.ClaimOwner(t.Context(), db.ClaimOwnerParams{
 		IssueID: issue.ID, Actor: "hub-owner", TTL: time.Hour,
 	})
@@ -507,16 +506,16 @@ func TestClaim_EnrollmentBearerRequiresTTLSeconds(t *testing.T) {
 
 func TestClaim_AlreadyOwnedBySameActor(t *testing.T) {
 	env := testenv.New(t)
-	pid, n := setupOneIssue(t, env)
+	pid, n := daemontest.SetupOneIssue(t, env)
 	// First claim
-	resp, _ := postClaim(t, env, pid, n, "alice", false)
+	resp, _ := daemontest.PostClaim(t, env, pid, n, "alice", false)
 	require.Equal(t, 200, resp.StatusCode)
 
 	// Second claim by same actor
-	resp, raw := daemontest.EnvDoRaw(t, env, http.MethodPost, issuePath(pid, n, "actions/claim"),
+	resp, raw := daemontest.EnvDoRaw(t, env, http.MethodPost, daemontest.IssuePath(pid, n, "actions/claim"),
 		map[string]any{"actor": "alice"}, nil)
 	require.Equal(t, 200, resp.StatusCode)
-	var out claimResp
+	var out daemontest.ClaimResp
 	require.NoError(t, json.Unmarshal(raw, &out))
 	assert.False(t, out.Changed)
 	assert.Nil(t, out.Event)
@@ -526,12 +525,12 @@ func TestClaim_AlreadyOwnedBySameActor(t *testing.T) {
 
 func TestClaim_IfUnownedClaimsUnownedIssue(t *testing.T) {
 	env := testenv.New(t)
-	pid, n := setupOneIssue(t, env)
-	resp, raw := daemontest.EnvDoRaw(t, env, http.MethodPost, issuePath(pid, n, "actions/claim"),
+	pid, n := daemontest.SetupOneIssue(t, env)
+	resp, raw := daemontest.EnvDoRaw(t, env, http.MethodPost, daemontest.IssuePath(pid, n, "actions/claim"),
 		map[string]any{"actor": "alice", "if_unowned": true}, nil)
 
 	require.Equalf(t, http.StatusOK, resp.StatusCode, "body: %s", string(raw))
-	var out claimResp
+	var out daemontest.ClaimResp
 	require.NoError(t, json.Unmarshal(raw, &out))
 	assert.True(t, out.Changed)
 	require.NotNil(t, out.Event)
@@ -539,11 +538,11 @@ func TestClaim_IfUnownedClaimsUnownedIssue(t *testing.T) {
 
 func TestClaim_IfUnownedRejectsSameActorWithoutForceHint(t *testing.T) {
 	env := testenv.New(t)
-	pid, n := setupOneIssue(t, env)
-	resp, _ := postClaim(t, env, pid, n, "alice", false)
+	pid, n := daemontest.SetupOneIssue(t, env)
+	resp, _ := daemontest.PostClaim(t, env, pid, n, "alice", false)
 	require.Equal(t, http.StatusOK, resp.StatusCode)
 
-	resp, raw := daemontest.EnvDoRaw(t, env, http.MethodPost, issuePath(pid, n, "actions/claim"),
+	resp, raw := daemontest.EnvDoRaw(t, env, http.MethodPost, daemontest.IssuePath(pid, n, "actions/claim"),
 		map[string]any{"actor": "alice", "if_unowned": true}, nil)
 
 	assert.Equal(t, http.StatusConflict, resp.StatusCode)
@@ -554,11 +553,11 @@ func TestClaim_IfUnownedRejectsSameActorWithoutForceHint(t *testing.T) {
 
 func TestClaim_IfUnownedRejectsDifferentActor(t *testing.T) {
 	env := testenv.New(t)
-	pid, n := setupOneIssue(t, env)
-	resp, _ := postClaim(t, env, pid, n, "alice", false)
+	pid, n := daemontest.SetupOneIssue(t, env)
+	resp, _ := daemontest.PostClaim(t, env, pid, n, "alice", false)
 	require.Equal(t, http.StatusOK, resp.StatusCode)
 
-	resp, _ = daemontest.EnvDoRaw(t, env, http.MethodPost, issuePath(pid, n, "actions/claim"),
+	resp, _ = daemontest.EnvDoRaw(t, env, http.MethodPost, daemontest.IssuePath(pid, n, "actions/claim"),
 		map[string]any{"actor": "bob", "if_unowned": true}, nil)
 
 	assert.Equal(t, http.StatusConflict, resp.StatusCode)
@@ -566,8 +565,8 @@ func TestClaim_IfUnownedRejectsDifferentActor(t *testing.T) {
 
 func TestClaim_ForceAndIfUnownedIs400(t *testing.T) {
 	env := testenv.New(t)
-	pid, n := setupOneIssue(t, env)
-	resp, _ := daemontest.EnvDoRaw(t, env, http.MethodPost, issuePath(pid, n, "actions/claim"),
+	pid, n := daemontest.SetupOneIssue(t, env)
+	resp, _ := daemontest.EnvDoRaw(t, env, http.MethodPost, daemontest.IssuePath(pid, n, "actions/claim"),
 		map[string]any{"actor": "alice", "force": true, "if_unowned": true}, nil)
 
 	assert.Equal(t, http.StatusBadRequest, resp.StatusCode)
@@ -577,8 +576,8 @@ func TestClaim_RejectsBlankActor(t *testing.T) {
 	for _, actor := range []string{"", "  "} {
 		t.Run(strconv.Quote(actor), func(t *testing.T) {
 			env := testenv.New(t)
-			pid, n := setupOneIssue(t, env)
-			resp, raw := daemontest.EnvDoRaw(t, env, http.MethodPost, issuePath(pid, n, "actions/claim"),
+			pid, n := daemontest.SetupOneIssue(t, env)
+			resp, raw := daemontest.EnvDoRaw(t, env, http.MethodPost, daemontest.IssuePath(pid, n, "actions/claim"),
 				map[string]any{"actor": actor}, nil)
 
 			assert.Equal(t, http.StatusBadRequest, resp.StatusCode)
@@ -590,23 +589,23 @@ func TestClaim_RejectsBlankActor(t *testing.T) {
 
 func TestClaim_AlreadyOwnedByDifferentActor(t *testing.T) {
 	env := testenv.New(t)
-	pid, n := setupOneIssue(t, env)
+	pid, n := daemontest.SetupOneIssue(t, env)
 	// Claim by alice
-	resp, _ := postClaim(t, env, pid, n, "alice", false)
+	resp, _ := daemontest.PostClaim(t, env, pid, n, "alice", false)
 	require.Equal(t, 200, resp.StatusCode)
 
 	// Try to claim by bob without force
-	resp, _ = postClaim(t, env, pid, n, "bob", false)
+	resp, _ = daemontest.PostClaim(t, env, pid, n, "bob", false)
 	assert.Equal(t, 409, resp.StatusCode)
 }
 
 func TestClaim_TakesOwnerHandedOffInPage(t *testing.T) {
 	env := testenv.New(t)
-	pid, n := setupOneIssue(t, env)
-	resp, _ := postAssign(t, env, pid, n, "kata-web", "claude")
+	pid, n := daemontest.SetupOneIssue(t, env)
+	resp, _ := daemontest.PostAssign(t, env, pid, n, "kata-web", "claude")
 	require.Equal(t, http.StatusOK, resp.StatusCode)
 
-	resp, raw := daemontest.EnvDoRaw(t, env, http.MethodPost, issuePath(pid, n, "actions/claim"),
+	resp, raw := daemontest.EnvDoRaw(t, env, http.MethodPost, daemontest.IssuePath(pid, n, "actions/claim"),
 		map[string]any{"actor": "claude-code", "if_unowned": true}, nil)
 
 	require.Equalf(t, http.StatusOK, resp.StatusCode, "body: %s", raw)
@@ -620,13 +619,13 @@ func TestClaim_TakesOwnerHandedOffInPage(t *testing.T) {
 
 func TestClaim_ForceReassign(t *testing.T) {
 	env := testenv.New(t)
-	pid, n := setupOneIssue(t, env)
+	pid, n := daemontest.SetupOneIssue(t, env)
 	// Claim by alice
-	resp, _ := postClaim(t, env, pid, n, "alice", false)
+	resp, _ := daemontest.PostClaim(t, env, pid, n, "alice", false)
 	require.Equal(t, 200, resp.StatusCode)
 
 	// Claim by bob with force
-	resp, out := postClaim(t, env, pid, n, "bob", true)
+	resp, out := daemontest.PostClaim(t, env, pid, n, "bob", true)
 	require.Equal(t, 200, resp.StatusCode)
 	assert.True(t, out.Changed)
 	require.NotNil(t, out.PreviousOwner)
@@ -636,8 +635,8 @@ func TestClaim_ForceReassign(t *testing.T) {
 
 func TestClaim_TrimsActorBeforePersistingOwner(t *testing.T) {
 	env := testenv.New(t)
-	pid, n := setupOneIssue(t, env)
-	resp, out := postClaim(t, env, pid, n, " alice ", false)
+	pid, n := daemontest.SetupOneIssue(t, env)
+	resp, out := daemontest.PostClaim(t, env, pid, n, " alice ", false)
 	require.Equal(t, 200, resp.StatusCode)
 	assert.True(t, out.Changed)
 
@@ -652,23 +651,23 @@ func TestClaim_TrimsActorBeforePersistingOwner(t *testing.T) {
 }
 
 func TestClaim_HonorsBrowserSessionPrincipal(t *testing.T) {
-	d := openTestDB(t)
-	project, err := d.db.CreateProject(t.Context(), "example-workspace")
+	d := daemontest.OpenTestDB(t)
+	project, err := d.Db.CreateProject(t.Context(), "example-workspace")
 	require.NoError(t, err)
-	issue, _, err := d.db.CreateIssue(t.Context(), db.CreateIssueParams{
+	issue, _, err := d.Db.CreateIssue(t.Context(), db.CreateIssueParams{
 		ProjectID: project.ID, Title: "claim through browser", Author: "setup",
 	})
 	require.NoError(t, err)
 
 	manager, err := httpd.NewWebSessionManager(httpd.WebSessionManagerConfig{
 		Origin: "http://127.0.0.1:27123", InstanceID: "instance_a", Writable: true,
-		Updates: "sse", Auth: config.AuthConfig{Token: "static-token"}, DB: d.db,
+		Updates: "sse", Auth: config.AuthConfig{Token: "static-token"}, DB: d.Db,
 	})
 	require.NoError(t, err)
 	issued, err := manager.IssueSession(httpd.Principal{Kind: httpd.PrincipalStaticToken}, "/kata")
 	require.NoError(t, err)
-	server := daemon.NewServer(httpd.Config{
-		DB: d.db, StartedAt: d.now, WebSessions: manager, Auth: config.AuthConfig{Token: "static-token"},
+	server := testenv.NewServer(httpd.Config{
+		DB: d.Db, StartedAt: d.Now, WebSessions: manager, Auth: config.AuthConfig{Token: "static-token"},
 	})
 	t.Cleanup(func() { _ = server.Close() })
 	handler, err := server.HandlerFor(httpd.ListenerPolicy{
@@ -693,30 +692,30 @@ func TestClaim_HonorsBrowserSessionPrincipal(t *testing.T) {
 	handler.ServeHTTP(response, request)
 
 	require.Equalf(t, http.StatusOK, response.Code, "response: %s", response.Body.String())
-	stored, err := d.db.IssueByID(t.Context(), issue.ID)
+	stored, err := d.Db.IssueByID(t.Context(), issue.ID)
 	require.NoError(t, err)
 	require.NotNil(t, stored.Owner)
 	assert.Equal(t, "worker", *stored.Owner)
 }
 
 func TestClaim_HonorsLocalBrowserSessionPrincipal(t *testing.T) {
-	d := openTestDB(t)
-	project, err := d.db.CreateProject(t.Context(), "example-workspace")
+	d := daemontest.OpenTestDB(t)
+	project, err := d.Db.CreateProject(t.Context(), "example-workspace")
 	require.NoError(t, err)
-	issue, _, err := d.db.CreateIssue(t.Context(), db.CreateIssueParams{
+	issue, _, err := d.Db.CreateIssue(t.Context(), db.CreateIssueParams{
 		ProjectID: project.ID, Title: "claim through local browser", Author: "setup",
 	})
 	require.NoError(t, err)
 
 	manager, err := httpd.NewWebSessionManager(httpd.WebSessionManagerConfig{
 		Origin: "http://127.0.0.1:27123", InstanceID: "instance_a", Writable: true,
-		Updates: "sse", Auth: config.AuthConfig{}, DB: d.db,
+		Updates: "sse", Auth: config.AuthConfig{}, DB: d.Db,
 	})
 	require.NoError(t, err)
 	issued, err := manager.IssueSession(httpd.Principal{Kind: httpd.PrincipalWebLocal}, "/kata")
 	require.NoError(t, err)
-	server := daemon.NewServer(httpd.Config{
-		DB: d.db, StartedAt: d.now, WebSessions: manager, Auth: config.AuthConfig{},
+	server := testenv.NewServer(httpd.Config{
+		DB: d.Db, StartedAt: d.Now, WebSessions: manager, Auth: config.AuthConfig{},
 	})
 	t.Cleanup(func() { _ = server.Close() })
 	handler, err := server.HandlerFor(httpd.ListenerPolicy{
@@ -742,7 +741,7 @@ func TestClaim_HonorsLocalBrowserSessionPrincipal(t *testing.T) {
 	handler.ServeHTTP(response, request)
 
 	require.Equalf(t, http.StatusOK, response.Code, "response: %s", response.Body.String())
-	stored, err := d.db.IssueByID(t.Context(), issue.ID)
+	stored, err := d.Db.IssueByID(t.Context(), issue.ID)
 	require.NoError(t, err)
 	require.NotNil(t, stored.Owner)
 	assert.Equal(t, "worker", *stored.Owner)
@@ -759,15 +758,15 @@ func (assignmentHostAccess) Authorize(
 }
 
 func TestClaim_HostPrincipalUsesAttributedActorForAssignment(t *testing.T) {
-	d := openTestDB(t)
-	project, err := d.db.CreateProject(t.Context(), "example-project")
+	d := daemontest.OpenTestDB(t)
+	project, err := d.Db.CreateProject(t.Context(), "example-project")
 	require.NoError(t, err)
-	issue, _, err := d.db.CreateIssue(t.Context(), db.CreateIssueParams{
+	issue, _, err := d.Db.CreateIssue(t.Context(), db.CreateIssueParams{
 		ProjectID: project.ID, Title: "claim", Author: "setup",
 	})
 	require.NoError(t, err)
-	server := daemon.NewServer(httpd.Config{
-		DB: d.db, StartedAt: d.now, HostAccess: assignmentHostAccess{},
+	server := testenv.NewServer(httpd.Config{
+		DB: d.Db, StartedAt: d.Now, HostAccess: assignmentHostAccess{},
 	})
 	t.Cleanup(func() { _ = server.Close() })
 	request := httptest.NewRequestWithContext(t.Context(), http.MethodPost,
@@ -782,7 +781,7 @@ func TestClaim_HostPrincipalUsesAttributedActorForAssignment(t *testing.T) {
 	server.Handler().ServeHTTP(response, request)
 
 	require.Equalf(t, http.StatusOK, response.Code, "response: %s", response.Body.String())
-	stored, err := d.db.IssueByID(t.Context(), issue.ID)
+	stored, err := d.Db.IssueByID(t.Context(), issue.ID)
 	require.NoError(t, err)
 	require.NotNil(t, stored.Owner)
 	assert.Equal(t, "alice", *stored.Owner)
@@ -799,14 +798,14 @@ func TestClaim_HonorsTrustedProxyActor(t *testing.T) {
 		{name: "missing actor", wantStatus: http.StatusBadRequest},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			d := openTestDB(t)
-			project, err := d.db.CreateProject(t.Context(), "example-workspace")
+			d := daemontest.OpenTestDB(t)
+			project, err := d.Db.CreateProject(t.Context(), "example-workspace")
 			require.NoError(t, err)
-			issue, _, err := d.db.CreateIssue(t.Context(), db.CreateIssueParams{
+			issue, _, err := d.Db.CreateIssue(t.Context(), db.CreateIssueParams{
 				ProjectID: project.ID, Title: "claim through proxy", Author: "setup",
 			})
 			require.NoError(t, err)
-			server := daemon.NewServer(httpd.Config{DB: d.db, StartedAt: d.now,
+			server := testenv.NewServer(httpd.Config{DB: d.Db, StartedAt: d.Now,
 				Auth: config.AuthConfig{Proxy: config.ProxyConfig{
 					TrustedActorHeader: "X-Kata-Actor", TrustedProxyListeners: []string{"127.0.0.1:27123"},
 				}},
@@ -827,7 +826,7 @@ func TestClaim_HonorsTrustedProxyActor(t *testing.T) {
 			if tc.wantOwner == "" {
 				return
 			}
-			stored, err := d.db.IssueByID(t.Context(), issue.ID)
+			stored, err := d.Db.IssueByID(t.Context(), issue.ID)
 			require.NoError(t, err)
 			require.NotNil(t, stored.Owner)
 			assert.Equal(t, tc.wantOwner, *stored.Owner)

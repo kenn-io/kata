@@ -1,7 +1,6 @@
 package daemon_test
 
 import (
-	"context"
 	"encoding/json"
 	"net/http"
 	"strconv"
@@ -37,7 +36,7 @@ func TestListIssuesSort(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	client, err := generated.NewDefaultClient(env.URL, runtime.WithHTTPClient(contextHTTPClient{client: env.HTTP}))
+	client, err := generated.NewDefaultClient(env.URL, runtime.WithHTTPClient(daemontest.ContextHTTPClient{Client: env.HTTP}))
 	require.NoError(t, err)
 	scoped := func(query *generated.ListIssuesQuery) []string {
 		response, callErr := client.ListIssuesWithResponse(ctx, &generated.ListIssuesRequestOptions{
@@ -82,18 +81,10 @@ func TestListIssuesSort(t *testing.T) {
 		})
 	}
 
-	resp, body := envGetRaw(t, env,
+	resp, body := daemontest.EnvGetRaw(t, env,
 		"/api/v1/projects/"+strconv.FormatInt(project.ID, 10)+"/issues?sort=newest")
 	daemontest.AssertAPIError(t, resp.StatusCode, body, http.StatusBadRequest, "validation")
 	assert.Contains(t, string(body), "sort")
-}
-
-type contextHTTPClient struct {
-	client *http.Client
-}
-
-func (c contextHTTPClient) Do(ctx context.Context, req *http.Request) (*http.Response, error) {
-	return c.client.Do(req.WithContext(ctx)) //nolint:gosec // test client targets the local daemon
 }
 
 func listIssueTitles(t *testing.T, body []byte) []string {

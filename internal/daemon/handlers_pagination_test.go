@@ -10,10 +10,14 @@ import (
 	"testing"
 	"time"
 
-	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/daemon/search"
+
+	"github.com/stretchr/testify/require"
+
+	"go.kenn.io/kata/internal/daemon/daemontest"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/testenv"
+	"go.kenn.io/kata/internal/testfix"
 )
 
 type discoveryPage struct {
@@ -50,7 +54,7 @@ func paginationFixture(t *testing.T, n int) (*testenv.Env, int64, []db.Issue) {
 
 func getDiscoveryPage(t *testing.T, env *testenv.Env, path string) discoveryPage {
 	t.Helper()
-	resp, body := envGetRaw(t, env, path)
+	resp, body := daemontest.EnvGetRaw(t, env, path)
 	require.Equal(t, http.StatusOK, resp.StatusCode, string(body))
 	var p discoveryPage
 	require.NoError(t, json.Unmarshal(body, &p))
@@ -199,7 +203,7 @@ func TestHTTPListPriorityPartitionsAndCursorValidation(t *testing.T) {
 		}
 		require.Equal(t, *first.Total, sum)
 		for _, suffix := range []string{"&priority=none&max_priority=4", "&cursor=bad", "&status=closed&cursor=" + url.QueryEscape(first.NextCursor)} {
-			resp, body := envGetRaw(t, env, base+suffix)
+			resp, body := daemontest.EnvGetRaw(t, env, base+suffix)
 			require.Equal(t, http.StatusBadRequest, resp.StatusCode, string(body))
 		}
 		resumed := getDiscoveryPage(t, env, path+sep+"sort=oldest&limit=0&cursor="+url.QueryEscape(first.NextCursor))
@@ -208,7 +212,7 @@ func TestHTTPListPriorityPartitionsAndCursorValidation(t *testing.T) {
 		require.Nil(t, resumed.Total)
 	}
 	for _, q := range []string{"project_ids=", "project_ids=0", "project_ids=-1", fmt.Sprintf("project_id=%d&project_ids=%d", pid, pid)} {
-		resp, body := envGetRaw(t, env, "/api/v1/issues?"+q)
+		resp, body := daemontest.EnvGetRaw(t, env, "/api/v1/issues?"+q)
 		require.Equal(t, http.StatusBadRequest, resp.StatusCode, string(body))
 	}
 }
@@ -231,7 +235,7 @@ func TestHTTPLexicalPaginationBeyondCandidateCap(t *testing.T) {
 	}
 	require.Len(t, seen, 25)
 	for _, q := range []string{"q=needle&mode=hybrid&sort=oldest", "q=needle&mode=lexical&cursor=" + url.QueryEscape(first.NextCursor), "q=changed&mode=lexical&sort=oldest&cursor=" + url.QueryEscape(first.NextCursor)} {
-		resp, body := envGetRaw(t, env, fmt.Sprintf("/api/v1/projects/%d/search?%s", pid, q))
+		resp, body := daemontest.EnvGetRaw(t, env, fmt.Sprintf("/api/v1/projects/%d/search?%s", pid, q))
 		require.Equal(t, http.StatusBadRequest, resp.StatusCode, string(body))
 	}
 }
@@ -241,9 +245,9 @@ func TestHTTPPaginationAuthorizationScope(t *testing.T) {
 	env := testenv.New(t, testenv.WithAuthToken("bootstrap-token"), testenv.WithRequireTokenIdentity())
 	p, err := env.DB.CreateProject(t.Context(), "example-project")
 	require.NoError(t, err)
-	root := createScopedHTTPTestIssue(t, env, p.ID, "matching needle", nil)
-	createScopedHTTPTestIssue(t, env, p.ID, "matching needle child", &root)
-	hidden := createScopedHTTPTestIssue(t, env, p.ID, "matching needle hidden", nil)
+	root := testfix.CreateIssue(t, env.DB, p.ID, "matching needle", nil)
+	testfix.CreateIssue(t, env.DB, p.ID, "matching needle child", &root)
+	hidden := testfix.CreateIssue(t, env.DB, p.ID, "matching needle hidden", nil)
 	expires := time.Now().UTC().Add(time.Hour)
 	for _, tc := range []struct{ token, root string }{{"root-token", root.UID}, {"hidden-token", hidden.UID}} {
 		_, _, err := env.DB.CreateAPIToken(t.Context(), db.CreateAPITokenParams{PlaintextToken: tc.token, Actor: "example-agent", AdminActor: db.BootstrapActor, ExpiresAt: &expires, Scope: &db.APITokenScope{Kind: db.APITokenScopeIssueSubtree, ProjectUID: p.UID, RootIssueUID: tc.root}})

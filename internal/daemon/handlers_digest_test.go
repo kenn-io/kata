@@ -58,8 +58,8 @@ type digestBody struct {
 
 func TestDigestClassifiesAssignmentRenewalAndExpiry(t *testing.T) {
 	env := testenv.New(t)
-	pid := initLocalWorkspace(t, env, "kata")
-	issueID := createIssueAs(t, env, pid, "operator", "timed assignment")
+	pid := daemontest.InitLocalWorkspace(t, env, "kata")
+	issueID := daemontest.CreateIssueAs(t, env, pid, "operator", "timed assignment")
 	issue, err := env.DB.IssueByID(t.Context(), issueID)
 	require.NoError(t, err)
 	now := time.Now().UTC()
@@ -135,7 +135,7 @@ func projectDigestPath(projectID int64, since, until, actor string) string {
 func fetchDigest(t *testing.T, env *testenv.Env, projectID int64, since, until string) digestBody {
 	t.Helper()
 	var out digestBody
-	envGetJSON(t, env, projectDigestPath(projectID, since, until, ""), &out)
+	daemontest.EnvGetJSON(t, env, projectDigestPath(projectID, since, until, ""), &out)
 	return out
 }
 
@@ -144,24 +144,24 @@ func fetchDigest(t *testing.T, env *testenv.Env, projectID int64, since, until s
 // digest then surfaces per-actor totals and per-issue action sequences.
 func TestDigest_AggregatesByActor(t *testing.T) {
 	env := testenv.New(t)
-	pid := initLocalWorkspace(t, env, "kata")
+	pid := daemontest.InitLocalWorkspace(t, env, "kata")
 
 	// Alice creates two issues, comments on the first twice, closes it.
-	a := createIssueAs(t, env, pid, "alice", "first")
-	_ = createIssueAs(t, env, pid, "alice", "second")
-	postCommentAs(t, env, pid, a, "alice", "looking now")
-	postCommentAs(t, env, pid, a, "alice", "found a repro")
-	closeIssueAs(t, env, pid, a, "alice", "done")
+	a := daemontest.CreateIssueAs(t, env, pid, "alice", "first")
+	_ = daemontest.CreateIssueAs(t, env, pid, "alice", "second")
+	daemontest.PostCommentAs(t, env, pid, a, "alice", "looking now")
+	daemontest.PostCommentAs(t, env, pid, a, "alice", "found a repro")
+	daemontest.CloseIssueAs(t, env, pid, a, "alice", "done")
 
 	// Bob creates an issue, labels it, then bob blocks-his-own-issue with
 	// alice's first issue, then unblocks (the unlink credits bob with
 	// "unblocks").
-	b := createIssueAs(t, env, pid, "bob", "third")
-	postLabelAs(t, env, pid, b, "bob", "bug")
-	postLinkAs(t, env, pid, a, "bob", "blocks", b) // a blocks b
-	deleteLinkBlocksAs(t, env, pid, a, "bob", b)   // bob unblocks b
+	b := daemontest.CreateIssueAs(t, env, pid, "bob", "third")
+	daemontest.PostLabelAs(t, env, pid, b, "bob", "bug")
+	daemontest.PostLinkAs(t, env, pid, a, "bob", "blocks", b) // a blocks b
+	daemontest.DeleteLinkBlocksAs(t, env, pid, a, "bob", b)   // bob unblocks b
 
-	body := fetchDigest(t, env, pid, rfc3339Offset(-time.Hour), rfc3339Offset(time.Hour))
+	body := fetchDigest(t, env, pid, daemontest.Rfc3339Offset(-time.Hour), daemontest.Rfc3339Offset(time.Hour))
 
 	assert.Equal(t, pid, body.ProjectID)
 	assert.GreaterOrEqual(t, body.EventCount, 9)
@@ -198,29 +198,29 @@ func TestDigest_AggregatesByActor(t *testing.T) {
 // TestDigest_ActorFilter only returns events for the named actors.
 func TestDigest_ActorFilter(t *testing.T) {
 	env := testenv.New(t)
-	pid := initLocalWorkspace(t, env, "kata")
-	_ = createIssueAs(t, env, pid, "alice", "x")
-	_ = createIssueAs(t, env, pid, "bob", "y")
+	pid := daemontest.InitLocalWorkspace(t, env, "kata")
+	_ = daemontest.CreateIssueAs(t, env, pid, "alice", "x")
+	_ = daemontest.CreateIssueAs(t, env, pid, "bob", "y")
 
 	var body digestBody
-	envGetJSON(t, env, projectDigestPath(pid, rfc3339Offset(-time.Hour), "", "alice"), &body)
+	daemontest.EnvGetJSON(t, env, projectDigestPath(pid, daemontest.Rfc3339Offset(-time.Hour), "", "alice"), &body)
 	require.Len(t, body.Actors, 1)
 	assert.Equal(t, "alice", body.Actors[0].Actor)
 }
 
 func TestDigest_RepeatedActorFiltersIncludeEveryActor(t *testing.T) {
 	env := testenv.New(t)
-	pid := initLocalWorkspace(t, env, "kata")
-	createIssueAs(t, env, pid, "alice", "alice issue")
-	createIssueAs(t, env, pid, "bob", "bob issue")
-	createIssueAs(t, env, pid, "carol", "carol issue")
+	pid := daemontest.InitLocalWorkspace(t, env, "kata")
+	daemontest.CreateIssueAs(t, env, pid, "alice", "alice issue")
+	daemontest.CreateIssueAs(t, env, pid, "bob", "bob issue")
+	daemontest.CreateIssueAs(t, env, pid, "carol", "carol issue")
 
 	q := url.Values{}
-	q.Set("since", rfc3339Offset(-time.Hour))
+	q.Set("since", daemontest.Rfc3339Offset(-time.Hour))
 	q.Add("actor", "alice")
 	q.Add("actor", "bob")
 	var body digestBody
-	envGetJSON(t, env, daemontest.ProjectPath(pid)+"/digest?"+q.Encode(), &body)
+	daemontest.EnvGetJSON(t, env, daemontest.ProjectPath(pid)+"/digest?"+q.Encode(), &body)
 
 	require.Len(t, body.Actors, 2)
 	assert.Equal(t, "alice", body.Actors[0].Actor)
@@ -235,10 +235,10 @@ func TestDigest_RepeatedActorFiltersIncludeEveryActor(t *testing.T) {
 // bug --owner alice --blocks 7` activity.
 func TestDigest_CountsCreateTimeLabelsOwnerLinks(t *testing.T) {
 	env := testenv.New(t)
-	pid := initLocalWorkspace(t, env, "kata")
+	pid := daemontest.InitLocalWorkspace(t, env, "kata")
 
 	// Seed a target issue alice's later issue can block.
-	target := createIssueAs(t, env, pid, "alice", "target")
+	target := daemontest.CreateIssueAs(t, env, pid, "alice", "target")
 	targetShortID := shortIDOf(t, env, target)
 
 	// Alice creates a richer issue with a label, an owner, and a blocks link.
@@ -247,7 +247,7 @@ func TestDigest_CountsCreateTimeLabelsOwnerLinks(t *testing.T) {
 			ShortID string `json:"short_id"`
 		} `json:"issue"`
 	}
-	envPostJSON(t, env, daemontest.ProjectPath(pid)+"/issues", map[string]any{
+	daemontest.EnvPostJSON(t, env, daemontest.ProjectPath(pid)+"/issues", map[string]any{
 		"actor":  "alice",
 		"title":  "rich",
 		"labels": []string{"bug"},
@@ -258,7 +258,7 @@ func TestDigest_CountsCreateTimeLabelsOwnerLinks(t *testing.T) {
 	}, &created)
 	richShortID := created.Issue.ShortID
 
-	digest := fetchDigest(t, env, pid, rfc3339Offset(-time.Hour), rfc3339Offset(time.Hour))
+	digest := fetchDigest(t, env, pid, daemontest.Rfc3339Offset(-time.Hour), daemontest.Rfc3339Offset(time.Hour))
 
 	// Two issues created total. The richer one bumps labeled / assigned /
 	// linked even though no separate events were emitted for them.
@@ -289,9 +289,9 @@ func TestDigest_CountsCreateTimeLabelsOwnerLinks(t *testing.T) {
 // reversed.
 func TestDigest_CreateTimeBlockedByEmitsBlockedByAction(t *testing.T) {
 	env := testenv.New(t)
-	pid := initLocalWorkspace(t, env, "kata")
+	pid := daemontest.InitLocalWorkspace(t, env, "kata")
 
-	blocker := createIssueAs(t, env, pid, "alice", "blocker")
+	blocker := daemontest.CreateIssueAs(t, env, pid, "alice", "blocker")
 	blockerShortID := shortIDOf(t, env, blocker)
 
 	var created struct {
@@ -299,7 +299,7 @@ func TestDigest_CreateTimeBlockedByEmitsBlockedByAction(t *testing.T) {
 			ShortID string `json:"short_id"`
 		} `json:"issue"`
 	}
-	envPostJSON(t, env, daemontest.ProjectPath(pid)+"/issues", map[string]any{
+	daemontest.EnvPostJSON(t, env, daemontest.ProjectPath(pid)+"/issues", map[string]any{
 		"actor": "alice",
 		"title": "blocked-thing",
 		"links": []map[string]any{
@@ -308,7 +308,7 @@ func TestDigest_CreateTimeBlockedByEmitsBlockedByAction(t *testing.T) {
 	}, &created)
 	childShortID := created.Issue.ShortID
 
-	digest := fetchDigest(t, env, pid, rfc3339Offset(-time.Hour), rfc3339Offset(time.Hour))
+	digest := fetchDigest(t, env, pid, daemontest.Rfc3339Offset(-time.Hour), daemontest.Rfc3339Offset(time.Hour))
 	actions := digest.actionsFor("alice", childShortID)
 	require.NotNil(t, actions, "child not present in alice's per-issue digest")
 	assert.Contains(t, actions, "blocked_by:"+blockerShortID,
@@ -326,26 +326,26 @@ func TestDigest_CreateTimeBlockedByEmitsBlockedByAction(t *testing.T) {
 // Y with unblocking.
 func TestDigest_BlockedByRemovedIsPlainUnlink(t *testing.T) {
 	env := testenv.New(t)
-	pid := initLocalWorkspace(t, env, "kata")
+	pid := daemontest.InitLocalWorkspace(t, env, "kata")
 
-	blocker := createIssueAs(t, env, pid, "alice", "blocker")
-	child := createIssueAs(t, env, pid, "alice", "blocked")
+	blocker := daemontest.CreateIssueAs(t, env, pid, "alice", "blocker")
+	child := daemontest.CreateIssueAs(t, env, pid, "alice", "blocked")
 	blockerShortID := shortIDOf(t, env, blocker)
 
-	resp, bs := daemontest.EnvDoRaw(t, env, http.MethodPatch, issuePath(pid, child, ""),
+	resp, bs := daemontest.EnvDoRaw(t, env, http.MethodPatch, daemontest.IssuePath(pid, child, ""),
 		map[string]any{
 			"actor":       "alice",
 			"links_delta": map[string]any{"add_blocked_by": []string{blockerShortID}},
 		}, nil)
 	require.Equalf(t, 200, resp.StatusCode, "add: %s", string(bs))
-	resp, bs = daemontest.EnvDoRaw(t, env, http.MethodPatch, issuePath(pid, child, ""),
+	resp, bs = daemontest.EnvDoRaw(t, env, http.MethodPatch, daemontest.IssuePath(pid, child, ""),
 		map[string]any{
 			"actor":       "alice",
 			"links_delta": map[string]any{"remove_blocked_by": []string{blockerShortID}},
 		}, nil)
 	require.Equalf(t, 200, resp.StatusCode, "remove: %s", string(bs))
 
-	digest := fetchDigest(t, env, pid, rfc3339Offset(-time.Hour), rfc3339Offset(time.Hour))
+	digest := fetchDigest(t, env, pid, daemontest.Rfc3339Offset(-time.Hour), daemontest.Rfc3339Offset(time.Hour))
 	assert.Equal(t, 0, digest.Totals.Unblocked,
 		"blocked_by_removed must NOT credit X with unblocking — X was the one being unblocked")
 	assert.Equal(t, 1, digest.Totals.Unlinked,
@@ -358,8 +358,8 @@ func TestDigest_BlockedByRemovedIsPlainUnlink(t *testing.T) {
 // applyEvent rather than falling into the Other bucket.
 func TestDigest_PriorityEvents(t *testing.T) {
 	env := testenv.New(t)
-	pid := initLocalWorkspace(t, env, "kata")
-	n := createIssueAs(t, env, pid, "alice", "p3 issue")
+	pid := daemontest.InitLocalWorkspace(t, env, "kata")
+	n := daemontest.CreateIssueAs(t, env, pid, "alice", "p3 issue")
 
 	prio := int64(0)
 	resp, _ := postPriority(t, env, pid, n, "alice", &prio)
@@ -367,7 +367,7 @@ func TestDigest_PriorityEvents(t *testing.T) {
 	resp, _ = postPriority(t, env, pid, n, "alice", nil) // clear
 	require.Equal(t, 200, resp.StatusCode)
 
-	body := fetchDigest(t, env, pid, rfc3339Offset(-time.Hour), rfc3339Offset(time.Hour))
+	body := fetchDigest(t, env, pid, daemontest.Rfc3339Offset(-time.Hour), daemontest.Rfc3339Offset(time.Hour))
 	assert.Equal(t, 1, body.Totals.PrioritySet, "priority_set total")
 	assert.Equal(t, 1, body.Totals.PriorityCleared, "priority_cleared total")
 
@@ -380,16 +380,16 @@ func TestDigest_PriorityEvents(t *testing.T) {
 // TestDigest_RejectsBadSince validates the since parameter.
 func TestDigest_RejectsBadSince(t *testing.T) {
 	env := testenv.New(t)
-	pid := initLocalWorkspace(t, env, "kata")
-	resp := envDoJSON(t, env, "GET", daemontest.ProjectPath(pid)+"/digest?since=not-a-time", nil, nil)
+	pid := daemontest.InitLocalWorkspace(t, env, "kata")
+	resp := daemontest.EnvDoJSON(t, env, "GET", daemontest.ProjectPath(pid)+"/digest?since=not-a-time", nil, nil)
 	assert.Equal(t, 400, resp.StatusCode)
 }
 
 // TestDigest_GlobalEndpoint covers the cross-project route.
 func TestDigest_GlobalEndpoint(t *testing.T) {
 	env := testenv.New(t)
-	pid := initLocalWorkspace(t, env, "kata")
-	_ = createIssueAs(t, env, pid, "alice", "x")
+	pid := daemontest.InitLocalWorkspace(t, env, "kata")
+	_ = daemontest.CreateIssueAs(t, env, pid, "alice", "x")
 
 	var body struct {
 		ProjectID int64 `json:"project_id"`
@@ -397,7 +397,7 @@ func TestDigest_GlobalEndpoint(t *testing.T) {
 			Created int `json:"created"`
 		} `json:"totals"`
 	}
-	envGetJSON(t, env, "/api/v1/digest?since="+url.QueryEscape(rfc3339Offset(-time.Hour)), &body)
+	daemontest.EnvGetJSON(t, env, "/api/v1/digest?since="+url.QueryEscape(daemontest.Rfc3339Offset(-time.Hour)), &body)
 	assert.Equal(t, int64(0), body.ProjectID, "global digest reports project_id=0")
 	assert.GreaterOrEqual(t, body.Totals.Created, 1)
 }

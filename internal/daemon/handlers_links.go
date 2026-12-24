@@ -9,6 +9,7 @@ import (
 	"github.com/danielgtaylor/huma/v2"
 
 	"go.kenn.io/kata/internal/api"
+	"go.kenn.io/kata/internal/daemon/claimapi"
 	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 )
@@ -59,7 +60,7 @@ func requireFederatedLinkClaims(ctx context.Context, cfg httpd.Config, actor str
 			continue
 		}
 		seen[issue.ID] = struct{}{}
-		if err := requireFederatedIssueClaim(ctx, cfg, issue.ProjectID, issue, actor); err != nil {
+		if err := claimapi.RequireFederatedIssueClaim(ctx, cfg, issue.ProjectID, issue, actor); err != nil {
 			return err
 		}
 	}
@@ -104,7 +105,7 @@ func createLinkHandler(cfg httpd.Config) func(context.Context, *api.CreateLinkRe
 		if err := httpd.RequireLinkTargetAddable(ctx, cfg.DB, in.ProjectID, to); err != nil {
 			return nil, err
 		}
-		if err := requireFederatedIssueClaim(ctx, cfg, from.ProjectID, from, actor); err != nil {
+		if err := claimapi.RequireFederatedIssueClaim(ctx, cfg, from.ProjectID, from, actor); err != nil {
 			return nil, err
 		}
 		// Reject self-link before mutating state. The DB will catch this anyway,
@@ -154,7 +155,7 @@ func createLinkHandler(cfg httpd.Config) func(context.Context, *api.CreateLinkRe
 		if err := checkLinkBoundaryBeforeMutation(ctx, cfg.DB, from.ID, to.ID); err != nil {
 			return nil, err
 		}
-		if err := requireFederatedIssueClaim(ctx, cfg, to.ProjectID, to, actor); err != nil {
+		if err := claimapi.RequireFederatedIssueClaim(ctx, cfg, to.ProjectID, to, actor); err != nil {
 			return nil, err
 		}
 		linkEv := db.LinkEventParams{

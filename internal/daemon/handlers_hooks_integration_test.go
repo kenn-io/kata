@@ -9,7 +9,6 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
-	"sync"
 	"testing"
 	"time"
 
@@ -22,35 +21,14 @@ import (
 	"go.kenn.io/kata/internal/hooks"
 )
 
-// recordingSink captures every Enqueue for assertion. Lives only in tests;
-// production paths use the real *hooks.Dispatcher.
-type recordingSink struct {
-	mu     sync.Mutex
-	events []db.Event
-}
-
-func (r *recordingSink) Enqueue(evt db.Event) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	r.events = append(r.events, evt)
-}
-
-func (r *recordingSink) snapshot() []db.Event {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	out := make([]db.Event, len(r.events))
-	copy(out, r.events)
-	return out
-}
-
-var _ hooks.Sink = (*recordingSink)(nil)
+var _ hooks.Sink = (*daemontest.RecordingSink)(nil)
 
 // TestHooks_ProjectAndIssueCreateEnqueueCommittedEvents exercises both create
 // handlers and verifies hook delivery carries their persisted events.
 func TestHooks_ProjectAndIssueCreateEnqueueCommittedEvents(t *testing.T) {
-	sink := &recordingSink{}
-	h := newServerWithGitWorkspace(t, "", withHooksSink(sink))
-	ts := h.ts.(*httptest.Server)
+	sink := &daemontest.RecordingSink{}
+	h := daemontest.NewServerWithGitWorkspace(t, "", daemontest.WithHooksSink(sink))
+	ts := h.Ts.(*httptest.Server)
 
 	resp, body := daemontest.PostJSON(t, ts, "/api/v1/projects", map[string]any{
 		"name": "example-project", "actor": "user-a",
@@ -60,7 +38,7 @@ func TestHooks_ProjectAndIssueCreateEnqueueCommittedEvents(t *testing.T) {
 		Project db.Project `json:"project"`
 	}
 	require.NoError(t, json.Unmarshal(body, &initialized))
-	captured := sink.snapshot()
+	captured := sink.Snapshot()
 	require.Len(t, captured, 1, "project creation should enqueue its committed event")
 	assert.Equal(t, "project.created", captured[0].Type)
 	assert.Equal(t, "user-a", captured[0].Actor)
@@ -71,7 +49,7 @@ func TestHooks_ProjectAndIssueCreateEnqueueCommittedEvents(t *testing.T) {
 		map[string]any{"actor": "agent-1", "title": "first", "body": "details"})
 	require.Equal(t, 200, resp.StatusCode, string(body))
 
-	captured = sink.snapshot()
+	captured = sink.Snapshot()
 	require.Len(t, captured, 2, "project and issue events should both be enqueued")
 	assert.Equal(t, "issue.created", captured[1].Type)
 	assert.Equal(t, "agent-1", captured[1].Actor)
@@ -79,15 +57,15 @@ func TestHooks_ProjectAndIssueCreateEnqueueCommittedEvents(t *testing.T) {
 }
 
 func TestInitProjectDeliversCommittedEventWhenConfigWriteFails(t *testing.T) {
-	sink := &recordingSink{}
+	sink := &daemontest.RecordingSink{}
 	broadcaster := httpd.NewEventBroadcaster()
 	subscription := broadcaster.Subscribe(httpd.SubFilter{})
 	defer subscription.Unsub()
-	h := newServerWithGitWorkspace(t, "", withHooksSink(sink), withBroadcaster(broadcaster))
-	require.NoError(t, os.Mkdir(filepath.Join(h.dir, ".kata.toml"), 0o700))
+	h := daemontest.NewServerWithGitWorkspace(t, "", daemontest.WithHooksSink(sink), daemontest.WithBroadcaster(broadcaster))
+	require.NoError(t, os.Mkdir(filepath.Join(h.Dir, ".kata.toml"), 0o700))
 
-	response, body := daemontest.PostJSON(t, h.ts.(*httptest.Server), "/api/v1/projects", map[string]any{
-		"name": "example-project", "start_path": h.dir, "actor": "user-a",
+	response, body := daemontest.PostJSON(t, h.Ts.(*httptest.Server), "/api/v1/projects", map[string]any{
+		"name": "example-project", "start_path": h.Dir, "actor": "user-a",
 	})
 	require.Equal(t, http.StatusInternalServerError, response.StatusCode, string(body))
 
@@ -96,7 +74,7 @@ func TestInitProjectDeliversCommittedEventWhenConfigWriteFails(t *testing.T) {
 	require.NotNil(t, msg.Event)
 	assert.Equal(t, "project.created", msg.Event.Type)
 	assert.Equal(t, "user-a", msg.Event.Actor)
-	captured := sink.snapshot()
+	captured := sink.Snapshot()
 	require.Len(t, captured, 1)
 	assert.Equal(t, *msg.Event, captured[0])
 
@@ -111,14 +89,14 @@ func TestInitProjectDeliversCommittedEventWhenConfigWriteFails(t *testing.T) {
 }
 
 func TestInitProjectBroadcastsResetWhenAliasFailureCleansUpCreatedProject(t *testing.T) {
-	database := openTestDB(t)
-	store := &attachAliasFailureStore{Storage: database.db}
-	sink := &recordingSink{}
+	database := daemontest.OpenTestDB(t)
+	store := &attachAliasFailureStore{Storage: database.Db}
+	sink := &daemontest.RecordingSink{}
 	broadcaster := httpd.NewEventBroadcaster()
 	subscription := broadcaster.Subscribe(httpd.SubFilter{})
 	defer subscription.Unsub()
 	server := daemontest.StartTestServer(t, httpd.Config{
-		DB: store, StartedAt: database.now, Hooks: sink, Broadcaster: broadcaster,
+		DB: store, StartedAt: database.Now, Hooks: sink, Broadcaster: broadcaster,
 	})
 
 	response, body := daemontest.PostJSON(t, server, "/api/v1/projects", map[string]any{
@@ -130,28 +108,28 @@ func TestInitProjectBroadcastsResetWhenAliasFailureCleansUpCreatedProject(t *tes
 	msg := daemontest.ReceiveMsg(t, subscription.Ch, time.Second, "project cleanup reset")
 	assert.Equal(t, httpd.StreamKindReset, msg.Kind)
 	assert.Positive(t, msg.ResetID)
-	assert.Empty(t, sink.snapshot())
-	_, err := database.db.ProjectByName(t.Context(), "example-project")
+	assert.Empty(t, sink.Snapshot())
+	_, err := database.Db.ProjectByName(t.Context(), "example-project")
 	assert.ErrorIs(t, err, db.ErrNotFound)
-	resetID, err := database.db.PurgeResetCheck(t.Context(), 0, 0)
+	resetID, err := database.Db.PurgeResetCheck(t.Context(), 0, 0)
 	require.NoError(t, err)
 	assert.Equal(t, resetID, msg.ResetID)
 }
 
 func TestRenameProjectDeliversCommittedEventWhenAliasReadFails(t *testing.T) {
-	database := openTestDB(t)
-	project, err := database.db.CreateProject(t.Context(), "example-project")
+	database := daemontest.OpenTestDB(t)
+	project, err := database.Db.CreateProject(t.Context(), "example-project")
 	require.NoError(t, err)
-	store := &projectAliasesFailureStore{Storage: database.db}
-	sink := &recordingSink{}
+	store := &projectAliasesFailureStore{Storage: database.Db}
+	sink := &daemontest.RecordingSink{}
 	broadcaster := httpd.NewEventBroadcaster()
 	subscription := broadcaster.Subscribe(httpd.SubFilter{})
 	defer subscription.Unsub()
 	server := daemontest.StartTestServer(t, httpd.Config{
-		DB: store, StartedAt: database.now, Hooks: sink, Broadcaster: broadcaster,
+		DB: store, StartedAt: database.Now, Hooks: sink, Broadcaster: broadcaster,
 	})
 
-	response, body := patchJSON(t, server, fmt.Sprintf("/api/v1/projects/%d", project.ID), map[string]any{
+	response, body := daemontest.PatchJSON(t, server, fmt.Sprintf("/api/v1/projects/%d", project.ID), map[string]any{
 		"name": "renamed-project", "actor": "user-a",
 	})
 	require.Equal(t, http.StatusInternalServerError, response.StatusCode, string(body))
@@ -161,11 +139,11 @@ func TestRenameProjectDeliversCommittedEventWhenAliasReadFails(t *testing.T) {
 	require.NotNil(t, msg.Event)
 	assert.Equal(t, "project.renamed", msg.Event.Type)
 	assert.Equal(t, "user-a", msg.Event.Actor)
-	captured := sink.snapshot()
+	captured := sink.Snapshot()
 	require.Len(t, captured, 1)
 	assert.Equal(t, *msg.Event, captured[0])
 
-	persisted, err := database.db.EventsAfter(t.Context(), db.EventsAfterParams{
+	persisted, err := database.Db.EventsAfter(t.Context(), db.EventsAfterParams{
 		ProjectID: project.ID, Limit: 10,
 	})
 	require.NoError(t, err)
@@ -174,15 +152,15 @@ func TestRenameProjectDeliversCommittedEventWhenAliasReadFails(t *testing.T) {
 }
 
 func TestFederationReplicaDeliversCreatedEventWhenCredentialWriteFails(t *testing.T) {
-	database := openTestDB(t)
+	database := daemontest.OpenTestDB(t)
 	credentials := daemontest.NewReplicaCredentialStore()
 	credentials.StoreErr = errors.New("forced credential write failure")
-	sink := &recordingSink{}
+	sink := &daemontest.RecordingSink{}
 	broadcaster := httpd.NewEventBroadcaster()
 	subscription := broadcaster.Subscribe(httpd.SubFilter{})
 	defer subscription.Unsub()
 	server := daemontest.StartTestServer(t, httpd.Config{
-		DB: database.db, StartedAt: database.now, FederationCredentials: credentials,
+		DB: database.Db, StartedAt: database.Now, FederationCredentials: credentials,
 		Hooks: sink, Broadcaster: broadcaster,
 	})
 
@@ -199,13 +177,13 @@ func TestFederationReplicaDeliversCreatedEventWhenCredentialWriteFails(t *testin
 	require.NotNil(t, msg.Event)
 	assert.Equal(t, "project.created", msg.Event.Type)
 	assert.Equal(t, "user-a", msg.Event.Actor)
-	captured := sink.snapshot()
+	captured := sink.Snapshot()
 	require.Len(t, captured, 1)
 	assert.Equal(t, *msg.Event, captured[0])
 
-	project, err := database.db.ProjectByUID(t.Context(), daemontest.ReplicaHubProjectUID)
+	project, err := database.Db.ProjectByUID(t.Context(), daemontest.ReplicaHubProjectUID)
 	require.NoError(t, err)
-	persisted, err := database.db.EventsAfter(t.Context(), db.EventsAfterParams{
+	persisted, err := database.Db.EventsAfter(t.Context(), db.EventsAfterParams{
 		ProjectID: project.ID, Limit: 10,
 	})
 	require.NoError(t, err)
@@ -232,10 +210,10 @@ func (*projectAliasesFailureStore) ProjectAliases(context.Context, int64) ([]db.
 }
 
 func TestRecurrenceMutationsBroadcastAndEnqueueCommittedEvents(t *testing.T) {
-	sink := &recordingSink{}
+	sink := &daemontest.RecordingSink{}
 	broadcaster := httpd.NewEventBroadcaster()
-	h, projectID := bootstrapProject(t, withHooksSink(sink), withBroadcaster(broadcaster))
-	ts := h.ts.(*httptest.Server)
+	h, projectID := daemontest.BootstrapProject(t, daemontest.WithHooksSink(sink), daemontest.WithBroadcaster(broadcaster))
+	ts := h.Ts.(*httptest.Server)
 	subscription := broadcaster.Subscribe(httpd.SubFilter{ProjectID: projectID})
 	defer subscription.Unsub()
 	path := fmt.Sprintf("/api/v1/projects/%d/recurrences", projectID)
@@ -269,7 +247,7 @@ func TestRecurrenceMutationsBroadcastAndEnqueueCommittedEvents(t *testing.T) {
 	require.NotNil(t, deletedMsg.Event)
 	assert.Equal(t, "recurrence.deleted", deletedMsg.Event.Type)
 
-	events := sink.snapshot()
+	events := sink.Snapshot()
 	require.Len(t, events, 3)
 	assert.Equal(t, []string{"recurrence.created", "recurrence.updated", "recurrence.deleted"},
 		[]string{events[0].Type, events[1].Type, events[2].Type})

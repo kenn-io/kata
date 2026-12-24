@@ -12,6 +12,7 @@ import (
 	"go.kenn.io/kata/internal/daemon/daemontest"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/testenv"
+	"go.kenn.io/kata/internal/testfix"
 )
 
 type successorProbe struct {
@@ -28,9 +29,9 @@ func TestFullAccessTokenReadsCrossProjectSuccessor(t *testing.T) {
 	require.NoError(t, err)
 	other, err := env.DB.CreateProject(t.Context(), "other-project")
 	require.NoError(t, err)
-	old := createScopedHTTPTestIssue(t, env, project.ID, "Zebrafish ledger", nil)
-	replacement := createScopedHTTPTestIssue(t, env, other.ID, "Replacement plan", nil)
-	newScopedTokens(t, env, project, old)
+	old := testfix.CreateIssue(t, env.DB, project.ID, "Zebrafish ledger", nil)
+	replacement := testfix.CreateIssue(t, env.DB, other.ID, "Replacement plan", nil)
+	daemontest.NewScopedTokens(t, env, project, old)
 	_, _, changed, err := env.DB.CloseIssueWithEvents(t.Context(), old.ID, "superseded", "tester",
 		"Replaced by a plan in another project.", []db.Evidence{{Type: "superseded-by", IssueRef: replacement.UID}})
 	require.NoError(t, err)
@@ -74,10 +75,10 @@ func TestClosedIssueReadsCarrySuccessor(t *testing.T) {
 	env := testenv.New(t, testenv.WithAuthToken("bootstrap-token"), testenv.WithRequireTokenIdentity())
 	project, err := env.DB.CreateProject(t.Context(), "example-project")
 	require.NoError(t, err)
-	old := createScopedHTTPTestIssue(t, env, project.ID, "Zebrafish ledger", nil)
-	replacement := createScopedHTTPTestIssue(t, env, project.ID, "Replacement plan", nil)
-	finished := createScopedHTTPTestIssue(t, env, project.ID, "Zebrafish finished", nil)
-	newScopedTokens(t, env, project, old)
+	old := testfix.CreateIssue(t, env.DB, project.ID, "Zebrafish ledger", nil)
+	replacement := testfix.CreateIssue(t, env.DB, project.ID, "Replacement plan", nil)
+	finished := testfix.CreateIssue(t, env.DB, project.ID, "Zebrafish finished", nil)
+	daemontest.NewScopedTokens(t, env, project, old)
 	_, _, changed, err := env.DB.CloseIssueWithEvents(t.Context(), old.ID, "superseded", "tester",
 		"Replaced by a newer plan.", []db.Evidence{{Type: "superseded-by", IssueRef: replacement.UID}})
 	require.NoError(t, err)
@@ -149,9 +150,9 @@ func TestCloseSuccessorLoop(t *testing.T) {
 	env := testenv.New(t)
 	project, err := env.DB.CreateProject(t.Context(), "example")
 	require.NoError(t, err)
-	a := createScopedHTTPTestIssue(t, env, project.ID, "First plan", nil)
-	b := createScopedHTTPTestIssue(t, env, project.ID, "Second plan", nil)
-	c := createScopedHTTPTestIssue(t, env, project.ID, "Third plan", nil)
+	a := testfix.CreateIssue(t, env.DB, project.ID, "First plan", nil)
+	b := testfix.CreateIssue(t, env.DB, project.ID, "Second plan", nil)
+	c := testfix.CreateIssue(t, env.DB, project.ID, "Third plan", nil)
 	base := "/api/v1/projects/" + strconv.FormatInt(project.ID, 10) + "/issues/"
 	closeTo := func(from, to db.Issue, reason, kind string, dry bool, status int) string {
 		t.Helper()
@@ -180,7 +181,7 @@ func TestCloseSuccessorLoop(t *testing.T) {
 	resp, body := daemontest.EnvDoRaw(t, env, http.MethodPost, base+b.ShortID+"/actions/reopen", map[string]string{"actor": "tester", "message": "Resume this work independently."}, nil)
 	require.Equal(t, http.StatusOK, resp.StatusCode, string(body))
 	closeTo(c, a, "duplicate", "duplicate-of", false, http.StatusOK)
-	done := createScopedHTTPTestIssue(t, env, project.ID, "Completed plan", nil)
+	done := testfix.CreateIssue(t, env.DB, project.ID, "Completed plan", nil)
 	_, _, _, err = env.DB.CloseIssueWithEvents(t.Context(), done.ID, "done", "tester", "All work landed.", []db.Evidence{{Type: "reviewed-paths", Paths: []string{"a.go"}}})
 	require.NoError(t, err)
 	closeTo(b, done, "duplicate", "duplicate-of", false, http.StatusOK)

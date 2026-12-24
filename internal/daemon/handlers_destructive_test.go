@@ -25,13 +25,13 @@ func (s pendingRelayPurgeStore) PurgeIssue(context.Context, int64, string, *stri
 // The native purge guard retains pending artifact bytes. Its owner-facing
 // route must report a retryable conflict rather than an internal failure.
 func TestPurge_PendingRelayDeliveryIsConflict(t *testing.T) {
-	h, projectID := bootstrapProject(t, func(cfg *httpd.Config) {
+	h, projectID := daemontest.BootstrapProject(t, func(cfg *httpd.Config) {
 		cfg.DB = pendingRelayPurgeStore{cfg.DB}
 	})
 	issue, _, err := h.DB().CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: projectID, Title: "Pending delivery", Author: "member"})
 	require.NoError(t, err)
-	response := postWithHeader(t, h.ts.(*httptest.Server), daemontest.IssueURLRef(projectID, issue.ShortID, "actions/purge"), map[string]string{"X-Kata-Confirm": confirmHeader(t, h, projectID, issue.ID, "PURGE")}, map[string]any{"actor": "member"})
-	daemontest.AssertAPIError(t, response.status, response.body, http.StatusConflict, "federation_pending_delivery")
+	response := daemontest.PostWithHeader(t, h.Ts.(*httptest.Server), daemontest.IssueURLRef(projectID, issue.ShortID, "actions/purge"), map[string]string{"X-Kata-Confirm": confirmHeader(t, h, projectID, issue.ID, "PURGE")}, map[string]any{"actor": "member"})
+	daemontest.AssertAPIError(t, response.Status, response.Body, http.StatusConflict, "federation_pending_delivery")
 	_, err = h.DB().IssueByUID(t.Context(), issue.UID, db.IncludeDeletedYes)
 	require.NoError(t, err)
 }
@@ -39,7 +39,7 @@ func TestPurge_PendingRelayDeliveryIsConflict(t *testing.T) {
 // confirmHeader builds the X-Kata-Confirm value for an issue. After Task 11
 // the daemon expects "<verb> <project>#<short_id>" rather than the old
 // "<verb> #N" form.
-func confirmHeader(t *testing.T, h *httptestServerHandle, projectID, issueID int64, verb string) string {
+func confirmHeader(t *testing.T, h *daemontest.HttptestServerHandle, projectID, issueID int64, verb string) string {
 	t.Helper()
 	issue, err := h.DB().IssueByID(t.Context(), issueID)
 	require.NoError(t, err)
@@ -49,40 +49,40 @@ func confirmHeader(t *testing.T, h *httptestServerHandle, projectID, issueID int
 }
 
 func TestDelete_RequiresConfirmHeader(t *testing.T) {
-	_, ts, pid, num := bootstrapProjectWithIssue(t)
+	_, ts, pid, num := daemontest.BootstrapProjectWithIssue(t)
 
-	resp := postWithHeader(t, ts, issueURL(pid, num, "actions/delete"),
+	resp := daemontest.PostWithHeader(t, ts, daemontest.IssueURL(pid, num, "actions/delete"),
 		nil, // no header
 		map[string]any{"actor": "agent"})
-	daemontest.AssertAPIError(t, resp.status, resp.body, 412, "confirm_required")
+	daemontest.AssertAPIError(t, resp.Status, resp.Body, 412, "confirm_required")
 }
 
 func TestDelete_RejectsWrongConfirmValue(t *testing.T) {
-	_, ts, pid, num := bootstrapProjectWithIssue(t)
+	_, ts, pid, num := daemontest.BootstrapProjectWithIssue(t)
 
-	resp := postWithHeader(t, ts, issueURL(pid, num, "actions/delete"),
+	resp := daemontest.PostWithHeader(t, ts, daemontest.IssueURL(pid, num, "actions/delete"),
 		map[string]string{"X-Kata-Confirm": "DELETE kata#zzzz"}, // wrong short_id
 		map[string]any{"actor": "agent"})
-	daemontest.AssertAPIError(t, resp.status, resp.body, 412, "confirm_mismatch")
+	daemontest.AssertAPIError(t, resp.Status, resp.Body, 412, "confirm_mismatch")
 }
 
 func TestDelete_AcceptsCorrectConfirmAndSoftDeletes(t *testing.T) {
-	h, ts, pid, num := bootstrapProjectWithIssue(t)
+	h, ts, pid, num := daemontest.BootstrapProjectWithIssue(t)
 
-	resp := postWithHeader(t, ts, issueURL(pid, num, "actions/delete"),
+	resp := daemontest.PostWithHeader(t, ts, daemontest.IssueURL(pid, num, "actions/delete"),
 		map[string]string{"X-Kata-Confirm": confirmHeader(t, h, pid, num, "DELETE")},
 		map[string]any{"actor": "agent"})
-	require.Equal(t, 200, resp.status, string(resp.body))
-	assert.Contains(t, string(resp.body), `"changed":true`)
-	assert.Contains(t, string(resp.body), `"issue.soft_deleted"`)
+	require.Equal(t, 200, resp.Status, string(resp.Body))
+	assert.Contains(t, string(resp.Body), `"changed":true`)
+	assert.Contains(t, string(resp.Body), `"issue.soft_deleted"`)
 
 	// show without include_deleted now 404s.
-	respShow, bs := getStatusBody(t, ts, issueURL(pid, num, ""))
+	respShow, bs := daemontest.GetStatusBody(t, ts, daemontest.IssueURL(pid, num, ""))
 	require.Equal(t, 404, respShow.StatusCode, string(bs))
 }
 
 func TestDelete_RequiresAdministratorToUnbindExternalRootFirst(t *testing.T) {
-	h, ts, pid, num := bootstrapProjectWithIssue(t)
+	h, ts, pid, num := daemontest.BootstrapProjectWithIssue(t)
 	issue, err := h.DB().IssueByID(t.Context(), num)
 	require.NoError(t, err)
 	binding, _, err := h.DB().CreateExternalRootBinding(t.Context(), db.CreateExternalRootBindingParams{
@@ -93,11 +93,11 @@ func TestDelete_RequiresAdministratorToUnbindExternalRootFirst(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	resp := postWithHeader(t, ts, issueURL(pid, num, "actions/delete"),
+	resp := daemontest.PostWithHeader(t, ts, daemontest.IssueURL(pid, num, "actions/delete"),
 		map[string]string{"X-Kata-Confirm": confirmHeader(t, h, pid, num, "DELETE")},
 		map[string]any{"actor": "agent"})
 
-	daemontest.AssertAPIError(t, resp.status, resp.body, 409, "external_root_content_owned")
+	daemontest.AssertAPIError(t, resp.Status, resp.Body, 409, "external_root_content_owned")
 	retainedIssue, err := h.DB().IssueByID(t.Context(), issue.ID)
 	require.NoError(t, err)
 	assert.Nil(t, retainedIssue.DeletedAt)
@@ -107,72 +107,72 @@ func TestDelete_RequiresAdministratorToUnbindExternalRootFirst(t *testing.T) {
 }
 
 func TestDelete_AlreadyDeletedIsNoOp(t *testing.T) {
-	h, ts, pid, num := bootstrapProjectWithIssue(t)
+	h, ts, pid, num := daemontest.BootstrapProjectWithIssue(t)
 	hdr := confirmHeader(t, h, pid, num, "DELETE")
-	requireOK(t, postWithHeader(t, ts, issueURL(pid, num, "actions/delete"),
+	daemontest.RequireOK(t, daemontest.PostWithHeader(t, ts, daemontest.IssueURL(pid, num, "actions/delete"),
 		map[string]string{"X-Kata-Confirm": hdr},
 		map[string]any{"actor": "agent"}))
 
-	resp := postWithHeader(t, ts, issueURL(pid, num, "actions/delete"),
+	resp := daemontest.PostWithHeader(t, ts, daemontest.IssueURL(pid, num, "actions/delete"),
 		map[string]string{"X-Kata-Confirm": hdr},
 		map[string]any{"actor": "agent"})
-	require.Equal(t, 200, resp.status, string(resp.body))
-	assert.Contains(t, string(resp.body), `"changed":false`)
-	assert.Contains(t, string(resp.body), `"event":null`)
+	require.Equal(t, 200, resp.Status, string(resp.Body))
+	assert.Contains(t, string(resp.Body), `"changed":false`)
+	assert.Contains(t, string(resp.Body), `"event":null`)
 }
 
 func TestRestore_ClearsDeletedAt(t *testing.T) {
-	h, ts, pid, num := bootstrapProjectWithIssue(t)
-	requireOK(t, postWithHeader(t, ts, issueURL(pid, num, "actions/delete"),
+	h, ts, pid, num := daemontest.BootstrapProjectWithIssue(t)
+	daemontest.RequireOK(t, daemontest.PostWithHeader(t, ts, daemontest.IssueURL(pid, num, "actions/delete"),
 		map[string]string{"X-Kata-Confirm": confirmHeader(t, h, pid, num, "DELETE")},
 		map[string]any{"actor": "agent"}))
 
-	resp, bs := daemontest.PostJSON(t, ts, issueURL(pid, num, "actions/restore"),
+	resp, bs := daemontest.PostJSON(t, ts, daemontest.IssueURL(pid, num, "actions/restore"),
 		map[string]any{"actor": "agent"})
 	require.Equal(t, 200, resp.StatusCode, string(bs))
 	assert.Contains(t, string(bs), `"changed":true`)
 	assert.Contains(t, string(bs), `"issue.restored"`)
 
 	// show without include_deleted works again.
-	respShow, bsShow := getStatusBody(t, ts, issueURL(pid, num, ""))
+	respShow, bsShow := daemontest.GetStatusBody(t, ts, daemontest.IssueURL(pid, num, ""))
 	require.Equal(t, 200, respShow.StatusCode, string(bsShow))
 }
 
 func TestPurge_RequiresConfirmHeaderAndRemovesAllRows(t *testing.T) {
-	h, ts, pid, num := bootstrapProjectWithIssue(t)
+	h, ts, pid, num := daemontest.BootstrapProjectWithIssue(t)
 	issue, err := h.DB().IssueByID(t.Context(), num)
 	require.NoError(t, err)
 	project, err := h.DB().ProjectByID(t.Context(), pid)
 	require.NoError(t, err)
 
 	// Missing header → 412.
-	resp := postWithHeader(t, ts, issueURL(pid, num, "actions/purge"),
+	resp := daemontest.PostWithHeader(t, ts, daemontest.IssueURL(pid, num, "actions/purge"),
 		nil, map[string]any{"actor": "agent"})
-	daemontest.AssertAPIError(t, resp.status, resp.body, 412, "confirm_required")
+	daemontest.AssertAPIError(t, resp.Status, resp.Body, 412, "confirm_required")
 
 	// Wrong header → 412 confirm_mismatch.
-	resp = postWithHeader(t, ts, issueURL(pid, num, "actions/purge"),
+	resp = daemontest.PostWithHeader(t, ts, daemontest.IssueURL(pid, num, "actions/purge"),
 		map[string]string{"X-Kata-Confirm": "DELETE kata#zzzz"},
 		map[string]any{"actor": "agent"})
-	daemontest.AssertAPIError(t, resp.status, resp.body, 412, "confirm_mismatch")
+	daemontest.AssertAPIError(t, resp.Status, resp.Body, 412, "confirm_mismatch")
 
 	// Correct header → 200 with purge_log.
-	resp = postWithHeader(t, ts, issueURL(pid, num, "actions/purge"),
+	resp = daemontest.PostWithHeader(t, ts, daemontest.IssueURL(pid, num, "actions/purge"),
 		map[string]string{"X-Kata-Confirm": confirmHeader(t, h, pid, num, "PURGE")},
 		map[string]any{"actor": "agent"})
-	require.Equal(t, 200, resp.status, string(resp.body))
-	assert.Contains(t, string(resp.body), `"purge_log"`)
-	assert.Contains(t, string(resp.body), `"purged_issue_id"`)
-	assert.Contains(t, string(resp.body), `"issue_uid":"`+issue.UID+`"`)
-	assert.Contains(t, string(resp.body), `"project_uid":"`+project.UID+`"`)
+	require.Equal(t, 200, resp.Status, string(resp.Body))
+	assert.Contains(t, string(resp.Body), `"purge_log"`)
+	assert.Contains(t, string(resp.Body), `"purged_issue_id"`)
+	assert.Contains(t, string(resp.Body), `"issue_uid":"`+issue.UID+`"`)
+	assert.Contains(t, string(resp.Body), `"project_uid":"`+project.UID+`"`)
 
 	// Subsequent show 404s — issue is gone.
-	respShow, _ := getStatusBody(t, ts, issueURL(pid, num, "")+"?include_deleted=true")
+	respShow, _ := daemontest.GetStatusBody(t, ts, daemontest.IssueURL(pid, num, "")+"?include_deleted=true")
 	assert.Equal(t, 404, respShow.StatusCode)
 }
 
 func TestPurge_RequiresAdministratorToUnbindExternalRootFirst(t *testing.T) {
-	h, ts, pid, num := bootstrapProjectWithIssue(t)
+	h, ts, pid, num := daemontest.BootstrapProjectWithIssue(t)
 	issue, err := h.DB().IssueByID(t.Context(), num)
 	require.NoError(t, err)
 	binding, _, err := h.DB().CreateExternalRootBinding(t.Context(), db.CreateExternalRootBindingParams{
@@ -183,11 +183,11 @@ func TestPurge_RequiresAdministratorToUnbindExternalRootFirst(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	resp := postWithHeader(t, ts, issueURL(pid, num, "actions/purge"),
+	resp := daemontest.PostWithHeader(t, ts, daemontest.IssueURL(pid, num, "actions/purge"),
 		map[string]string{"X-Kata-Confirm": confirmHeader(t, h, pid, num, "PURGE")},
 		map[string]any{"actor": "agent"})
 
-	daemontest.AssertAPIError(t, resp.status, resp.body, 409, "external_root_content_owned")
+	daemontest.AssertAPIError(t, resp.Status, resp.Body, 409, "external_root_content_owned")
 	_, err = h.DB().IssueByID(t.Context(), issue.ID)
 	require.NoError(t, err)
 	retainedBinding, err := h.DB().ExternalRootBindingByID(t.Context(), binding.ID)
@@ -196,7 +196,7 @@ func TestPurge_RequiresAdministratorToUnbindExternalRootFirst(t *testing.T) {
 }
 
 func TestPurge_FederatedSpokeRequiresHubAdmin(t *testing.T) {
-	h, ts, pid, num := bootstrapProjectWithIssue(t)
+	h, ts, pid, num := daemontest.BootstrapProjectWithIssue(t)
 	project, err := h.DB().ProjectByID(t.Context(), pid)
 	require.NoError(t, err)
 	_, err = h.DB().UpsertFederationBinding(t.Context(), db.FederationBinding{
@@ -212,15 +212,15 @@ func TestPurge_FederatedSpokeRequiresHubAdmin(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	resp := postWithHeader(t, ts, issueURL(pid, num, "actions/purge"),
+	resp := daemontest.PostWithHeader(t, ts, daemontest.IssueURL(pid, num, "actions/purge"),
 		map[string]string{"X-Kata-Confirm": confirmHeader(t, h, pid, num, "PURGE")},
 		map[string]any{"actor": "agent"})
 
-	daemontest.AssertAPIError(t, resp.status, resp.body, 409, "federated_admin_required")
+	daemontest.AssertAPIError(t, resp.Status, resp.Body, 409, "federated_admin_required")
 }
 
 func TestPurge_FederatedHubRequiresIssueClaim(t *testing.T) {
-	h, ts, pid, num := bootstrapProjectWithIssue(t)
+	h, ts, pid, num := daemontest.BootstrapProjectWithIssue(t)
 	issue, err := h.DB().IssueByID(t.Context(), num)
 	require.NoError(t, err)
 	_, err = h.DB().EnableProjectFederation(t.Context(), pid, "tester")
@@ -237,16 +237,16 @@ func TestPurge_FederatedHubRequiresIssueClaim(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	resp := postWithHeader(t, ts, issueURL(pid, num, "actions/purge"),
+	resp := daemontest.PostWithHeader(t, ts, daemontest.IssueURL(pid, num, "actions/purge"),
 		map[string]string{"X-Kata-Confirm": confirmHeader(t, h, pid, num, "PURGE")},
 		map[string]any{"actor": "bob"})
-	daemontest.AssertAPIError(t, resp.status, resp.body, 409, "claim_denied")
+	daemontest.AssertAPIError(t, resp.Status, resp.Body, 409, "claim_denied")
 
-	resp = postWithHeader(t, ts, issueURL(pid, num, "actions/purge"),
+	resp = daemontest.PostWithHeader(t, ts, daemontest.IssueURL(pid, num, "actions/purge"),
 		map[string]string{"X-Kata-Confirm": confirmHeader(t, h, pid, num, "PURGE")},
 		map[string]any{"actor": "alice"})
-	require.Equal(t, 200, resp.status, string(resp.body))
-	assert.Contains(t, string(resp.body), `"purge_log"`)
+	require.Equal(t, 200, resp.Status, string(resp.Body))
+	assert.Contains(t, string(resp.Body), `"purge_log"`)
 }
 
 func TestPurge_FederatedHubUsesResolvedIdentityActorForClaimGate(t *testing.T) {
@@ -285,33 +285,33 @@ func TestPurge_FederatedHubUsesResolvedIdentityActorForClaimGate(t *testing.T) {
 // db.ErrNotFound into the 404 issue_not_found wire envelope. The DB layer
 // has its own no-op tests; this pins the handler edge.
 func TestDelete_UnknownIssueIs404(t *testing.T) {
-	h, pid := bootstrapProject(t)
-	ts := h.ts.(*httptest.Server)
+	h, pid := daemontest.BootstrapProject(t)
+	ts := h.Ts.(*httptest.Server)
 
-	resp := postWithHeader(t, ts, issueURL(pid, 9999, "actions/delete"),
+	resp := daemontest.PostWithHeader(t, ts, daemontest.IssueURL(pid, 9999, "actions/delete"),
 		map[string]string{"X-Kata-Confirm": "DELETE #9999"},
 		map[string]any{"actor": "agent"})
-	daemontest.AssertAPIError(t, resp.status, resp.body, 404, "issue_not_found")
+	daemontest.AssertAPIError(t, resp.Status, resp.Body, 404, "issue_not_found")
 }
 
 // TestRestore_UnknownIssueIs404 mirrors TestDelete_UnknownIssueIs404 for the
 // restore route (no confirm header gate, but the lookup still 404s).
 func TestRestore_UnknownIssueIs404(t *testing.T) {
-	h, pid := bootstrapProject(t)
-	ts := h.ts.(*httptest.Server)
+	h, pid := daemontest.BootstrapProject(t)
+	ts := h.Ts.(*httptest.Server)
 
-	resp, bs := daemontest.PostJSON(t, ts, issueURL(pid, 9999, "actions/restore"),
+	resp, bs := daemontest.PostJSON(t, ts, daemontest.IssueURL(pid, 9999, "actions/restore"),
 		map[string]any{"actor": "agent"})
 	daemontest.AssertAPIError(t, resp.StatusCode, bs, 404, "issue_not_found")
 }
 
 // TestPurge_UnknownIssueIs404 mirrors the delete/restore 404 pin for purge.
 func TestPurge_UnknownIssueIs404(t *testing.T) {
-	h, pid := bootstrapProject(t)
-	ts := h.ts.(*httptest.Server)
+	h, pid := daemontest.BootstrapProject(t)
+	ts := h.Ts.(*httptest.Server)
 
-	resp := postWithHeader(t, ts, issueURL(pid, 9999, "actions/purge"),
+	resp := daemontest.PostWithHeader(t, ts, daemontest.IssueURL(pid, 9999, "actions/purge"),
 		map[string]string{"X-Kata-Confirm": "PURGE #9999"},
 		map[string]any{"actor": "agent"})
-	daemontest.AssertAPIError(t, resp.status, resp.body, 404, "issue_not_found")
+	daemontest.AssertAPIError(t, resp.Status, resp.Body, 404, "issue_not_found")
 }

@@ -15,6 +15,7 @@ import (
 	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/testenv"
+	"go.kenn.io/kata/internal/testfix"
 )
 
 func TestIssuePlanningDatesNativeResolution(t *testing.T) {
@@ -25,7 +26,7 @@ func TestIssuePlanningDatesNativeResolution(t *testing.T) {
 	path := fmt.Sprintf("/api/v1/projects/%d/issues/%s/planning-dates", project.ID, issue.ShortID)
 	before, err := env.DB.MaxEventID(t.Context())
 	require.NoError(t, err)
-	status, raw := cronHTTP(t, env, http.MethodGet, path, nil)
+	status, raw := daemontest.CronHTTP(t, env, http.MethodGet, path, nil)
 	require.Equalf(t, 200, status, "%s", raw)
 	var response map[string]any
 	require.NoError(t, json.Unmarshal(raw, &response))
@@ -38,16 +39,16 @@ func TestIssuePlanningDatesNativeResolution(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, before, after)
 	other := daemontest.SeedProject(t, env, "other-project")
-	status, _ = cronHTTP(t, env, http.MethodGet, fmt.Sprintf("/api/v1/projects/%d/issues/%s/planning-dates", other.ID, issue.UID), nil)
+	status, _ = daemontest.CronHTTP(t, env, http.MethodGet, fmt.Sprintf("/api/v1/projects/%d/issues/%s/planning-dates", other.ID, issue.UID), nil)
 	require.Equal(t, 404, status)
 }
 
 func TestIssuePlanningDatesScopedReadBoundary(t *testing.T) {
 	env := testenv.New(t, testenv.WithAuthToken("bootstrap-token"), testenv.WithRequireTokenIdentity())
 	project := daemontest.SeedProject(t, env, "example-project")
-	root := createScopedHTTPTestIssue(t, env, project.ID, "Root", nil)
-	child := createScopedHTTPTestIssue(t, env, project.ID, "Child", &root)
-	outside := createScopedHTTPTestIssue(t, env, project.ID, "Outside", nil)
+	root := testfix.CreateIssue(t, env.DB, project.ID, "Root", nil)
+	child := testfix.CreateIssue(t, env.DB, project.ID, "Child", &root)
+	outside := testfix.CreateIssue(t, env.DB, project.ID, "Outside", nil)
 	expiry := time.Now().Add(time.Hour)
 	_, _, err := env.DB.CreateAPIToken(t.Context(), db.CreateAPITokenParams{PlaintextToken: "planning-reader", Actor: "worker", AdminActor: db.BootstrapActor, Scope: &db.APITokenScope{Kind: db.APITokenScopeIssueSubtree, ProjectUID: project.UID, RootIssueUID: root.UID}, ExpiresAt: &expiry})
 	require.NoError(t, err)
@@ -70,13 +71,13 @@ func TestIssuePlanningDatesScopedReadBoundary(t *testing.T) {
 
 func TestIssuePlanningDatesHistoricalReference(t *testing.T) {
 	env := testenv.New(t, testenv.WithAuthToken("tok"))
-	source, target, issue := seedMovePair(t, env)
+	source, target, issue := daemontest.SeedMovePair(t, env)
 	moved, err := env.DB.MoveIssueProject(t.Context(), db.MoveIssueProjectIn{
 		IssueID: issue.ID, FromProjectID: source.ID, ToProjectID: target.ID, IfMatchRev: issue.Revision, Actor: "tester",
 	})
 	require.NoError(t, err)
 	path := fmt.Sprintf("/api/v1/projects/%d/issues/%s/planning-dates", source.ID, issue.ShortID)
-	status, raw := cronHTTP(t, env, http.MethodGet, path, nil)
+	status, raw := daemontest.CronHTTP(t, env, http.MethodGet, path, nil)
 	require.Equalf(t, http.StatusOK, status, "%s", raw)
 	var response struct {
 		IssueUID string `json:"issue_uid"`

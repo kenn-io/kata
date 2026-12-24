@@ -11,11 +11,11 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/kata/internal/config"
-	"go.kenn.io/kata/internal/daemon"
 	"go.kenn.io/kata/internal/daemon/daemontest"
 	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/diagnostics"
+	"go.kenn.io/kata/internal/testenv"
 )
 
 func TestDoctorEndpointRequiresOperatorAuthorityBeforeCollection(t *testing.T) {
@@ -36,9 +36,9 @@ func TestDoctorEndpointRequiresOperatorAuthorityBeforeCollection(t *testing.T) {
 		{name: "bootstrap", principal: httpd.PrincipalBootstrap, want: 200},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			d := openTestDB(t)
+			d := daemontest.OpenTestDB(t)
 			sink := &daemontest.DoctorSink{}
-			ts := daemontest.StartTestServer(t, httpd.Config{DB: d.db, StartedAt: d.now, Hooks: sink, Auth: config.AuthConfig{Token: tc.token, AllowUnauthenticatedPrivateNetworkWrites: tc.private}, InsecureReadonly: tc.readonly})
+			ts := daemontest.StartTestServer(t, httpd.Config{DB: d.Db, StartedAt: d.Now, Hooks: sink, Auth: config.AuthConfig{Token: tc.token, AllowUnauthenticatedPrivateNetworkWrites: tc.private}, InsecureReadonly: tc.readonly})
 			req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/v1/doctor", nil)
 			if tc.bearer != "" {
 				req.Header.Set("Authorization", "Bearer "+tc.bearer)
@@ -73,15 +73,15 @@ func TestAnonymousReadonlyBrowserCannotReadDoctorDiagnostics(t *testing.T) {
 		{name: "browser-marked shared listener", kind: httpd.ListenerSharedTCP, backendAuthority: "127.0.0.1:27123"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			d := openTestDB(t)
+			d := daemontest.OpenTestDB(t)
 			sink := &daemontest.DoctorSink{}
 			origin := "http://127.0.0.1:27123"
 			manager, err := httpd.NewWebSessionManager(httpd.WebSessionManagerConfig{
 				Origin: origin, InstanceID: "exampleinstance", Writable: false,
 			})
 			require.NoError(t, err)
-			server := daemon.NewServer(httpd.Config{
-				DB: d.db, StartedAt: d.now, Hooks: sink, WebSessions: manager, InsecureReadonly: true,
+			server := testenv.NewServer(httpd.Config{
+				DB: d.Db, StartedAt: d.Now, Hooks: sink, WebSessions: manager, InsecureReadonly: true,
 			})
 			t.Cleanup(func() { _ = server.Close() })
 			handler, err := server.HandlerFor(httpd.ListenerPolicy{
@@ -107,15 +107,15 @@ func TestAnonymousReadonlyBrowserCannotReadDoctorDiagnostics(t *testing.T) {
 }
 
 func TestDoctorBrowserListenerAllowsConfiguredOperatorBearer(t *testing.T) {
-	d := openTestDB(t)
+	d := daemontest.OpenTestDB(t)
 	sink := &daemontest.DoctorSink{}
 	origin := "http://127.0.0.1:27123"
 	manager, err := httpd.NewWebSessionManager(httpd.WebSessionManagerConfig{
 		Origin: origin, InstanceID: "exampleinstance", Writable: false,
 	})
 	require.NoError(t, err)
-	server := daemon.NewServer(httpd.Config{
-		DB: d.db, StartedAt: d.now, Hooks: sink, WebSessions: manager,
+	server := testenv.NewServer(httpd.Config{
+		DB: d.Db, StartedAt: d.Now, Hooks: sink, WebSessions: manager,
 		Auth: config.AuthConfig{Token: "operator-token"}, InsecureReadonly: true,
 	})
 	t.Cleanup(func() { _ = server.Close() })
@@ -136,10 +136,10 @@ func TestDoctorBrowserListenerAllowsConfiguredOperatorBearer(t *testing.T) {
 }
 
 func TestDoctorAllowsOwnerLocalRequestWithTokenlessPrivateWritesEnabled(t *testing.T) {
-	d := openTestDB(t)
+	d := daemontest.OpenTestDB(t)
 	sink := &daemontest.DoctorSink{}
 	ts := daemontest.StartTestServer(t, httpd.Config{
-		DB: d.db, StartedAt: d.now, Hooks: sink,
+		DB: d.Db, StartedAt: d.Now, Hooks: sink,
 		Auth: config.AuthConfig{AllowUnauthenticatedPrivateNetworkWrites: true},
 	})
 	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, ts.URL+"/api/v1/doctor", nil)
@@ -160,10 +160,10 @@ func TestDoctorAllowsOwnerLocalRequestInInsecureReadonlyMode(t *testing.T) {
 		{name: "loopback TCP", localAddr: &net.TCPAddr{IP: net.ParseIP("127.0.0.1"), Port: 7777}, remote: "127.0.0.1:54321"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			d := openTestDB(t)
+			d := daemontest.OpenTestDB(t)
 			sink := &daemontest.DoctorSink{}
 			ts := daemontest.StartTestServer(t, httpd.Config{
-				DB: d.db, StartedAt: d.now, Hooks: sink, InsecureReadonly: true,
+				DB: d.Db, StartedAt: d.Now, Hooks: sink, InsecureReadonly: true,
 			})
 			req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/v1/doctor", nil)
 			if tc.remote != "" {
@@ -183,9 +183,9 @@ type doctorOpaqueSink struct{}
 func (doctorOpaqueSink) Enqueue(db.Event) {}
 
 func TestDoctorEndpointDoesNotInventCustomSinkHealth(t *testing.T) {
-	d := openTestDB(t)
-	ts := daemontest.StartTestServer(t, httpd.Config{DB: d.db, StartedAt: d.now, Hooks: doctorOpaqueSink{}})
-	resp, body := getStatusBody(t, ts, "/api/v1/doctor")
+	d := daemontest.OpenTestDB(t)
+	ts := daemontest.StartTestServer(t, httpd.Config{DB: d.Db, StartedAt: d.Now, Hooks: doctorOpaqueSink{}})
+	resp, body := daemontest.GetStatusBody(t, ts, "/api/v1/doctor")
 	require.Equal(t, 200, resp.StatusCode)
 	var result struct {
 		Hooks diagnostics.Hooks `json:"hooks"`

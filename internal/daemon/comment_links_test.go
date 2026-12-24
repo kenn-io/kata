@@ -8,43 +8,45 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+
 	"go.kenn.io/kata/internal/commentref"
+	"go.kenn.io/kata/internal/daemon/daemontest"
 	"go.kenn.io/kata/internal/db"
 )
 
 func TestTypedCommentWriteAndDuplicate(t *testing.T) {
-	h, ts, pid, id := bootstrapProjectWithIssue(t)
+	h, ts, pid, id := daemontest.BootstrapProjectWithIssue(t)
 	target, _, err := h.DB().CreateComment(t.Context(), db.CreateCommentParams{IssueID: id, Author: "finder", Body: "Finding"})
 	require.NoError(t, err)
-	path := issueURL(pid, id, "comments")
+	path := daemontest.IssueURL(pid, id, "comments")
 	body := map[string]any{"actor": "worker", "body": "Answer", "reply_to": "c:" + strings.ToLower(target.UID[20:]), "kind": "reply", "teammate": "reviewer"}
-	first := postWithHeader(t, ts, path, nil, body)
-	requireOK(t, first)
+	first := daemontest.PostWithHeader(t, ts, path, nil, body)
+	daemontest.RequireOK(t, first)
 	var result struct{ Comment db.Comment }
-	require.NoError(t, json.Unmarshal(first.body, &result))
+	require.NoError(t, json.Unmarshal(first.Body, &result))
 	require.Equal(t, target.UID, result.Comment.ReplyToUID)
 	require.Equal(t, "reply", result.Comment.ReplyKind)
-	duplicate := postWithHeader(t, ts, path, nil, body)
-	require.Equal(t, 409, duplicate.status, string(duplicate.body))
-	require.Contains(t, string(duplicate.body), "duplicate_reply")
-	require.Contains(t, string(duplicate.body), "c:")
+	duplicate := daemontest.PostWithHeader(t, ts, path, nil, body)
+	require.Equal(t, 409, duplicate.Status, string(duplicate.Body))
+	require.Contains(t, string(duplicate.Body), "duplicate_reply")
+	require.Contains(t, string(duplicate.Body), "c:")
 	var failure struct{ Error struct{ Message string } }
-	require.NoError(t, json.Unmarshal(duplicate.body, &failure))
+	require.NoError(t, json.Unmarshal(duplicate.Body, &failure))
 	require.Contains(t, failure.Error.Message, "c:", "clients must be able to show the visible existing reply handle in the error")
 	body["force"] = true
-	requireOK(t, postWithHeader(t, ts, path, nil, body))
+	daemontest.RequireOK(t, daemontest.PostWithHeader(t, ts, path, nil, body))
 	body["force"] = false
 	body["kind"] = "confirm"
 	body["body"] = strings.Repeat("é", 39)
-	require.Equal(t, 400, postWithHeader(t, ts, path, nil, body).status)
+	require.Equal(t, 400, daemontest.PostWithHeader(t, ts, path, nil, body).Status)
 	body["body"] = strings.Repeat("é", 40)
-	requireOK(t, postWithHeader(t, ts, path, nil, body))
+	daemontest.RequireOK(t, daemontest.PostWithHeader(t, ts, path, nil, body))
 }
 
 func TestTypedCommentTargetsAndReceipts(t *testing.T) {
 	for _, form := range []string{"full", "issue", "project"} {
 		t.Run(form, func(t *testing.T) {
-			h, ts, pid, id := bootstrapProjectWithIssue(t)
+			h, ts, pid, id := daemontest.BootstrapProjectWithIssue(t)
 			p, err := h.DB().ProjectByID(t.Context(), pid)
 			require.NoError(t, err)
 			targetIssue, _, err := h.DB().CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: pid, Author: "finder", Title: "Finding task"})
@@ -60,25 +62,25 @@ func TestTypedCommentTargetsAndReceipts(t *testing.T) {
 			}
 			body := map[string]any{"actor": "worker", "body": "Answer", "reply_to": ref, "kind": "reply"}
 			headers := map[string]string{"Idempotency-Key": "typed-reply"}
-			path := issueURL(pid, id, "comments")
-			first := postWithHeader(t, ts, path, headers, body)
-			requireOK(t, first)
-			require.Contains(t, string(first.body), target.UID)
+			path := daemontest.IssueURL(pid, id, "comments")
+			first := daemontest.PostWithHeader(t, ts, path, headers, body)
+			daemontest.RequireOK(t, first)
+			require.Contains(t, string(first.Body), target.UID)
 			_, err = h.DB().PurgeIssue(t.Context(), targetIssue.ID, "worker", nil)
 			require.NoError(t, err)
-			retry := postWithHeader(t, ts, path, headers, body)
-			requireOK(t, retry)
-			require.Contains(t, string(retry.body), `"changed":false`)
+			retry := daemontest.PostWithHeader(t, ts, path, headers, body)
+			daemontest.RequireOK(t, retry)
+			require.Contains(t, string(retry.Body), `"changed":false`)
 			body["reply_to"] = strings.ToLower(target.UID)
-			requireOK(t, postWithHeader(t, ts, path, headers, body))
+			daemontest.RequireOK(t, daemontest.PostWithHeader(t, ts, path, headers, body))
 			body["kind"] = "supersede"
-			require.Equal(t, 409, postWithHeader(t, ts, path, headers, body).status)
+			require.Equal(t, 409, daemontest.PostWithHeader(t, ts, path, headers, body).Status)
 		})
 	}
 }
 
 func TestCommentShowGraphSelectors(t *testing.T) {
-	h, ts, pid, id := bootstrapProjectWithIssue(t)
+	h, ts, pid, id := daemontest.BootstrapProjectWithIssue(t)
 	issue, err := h.DB().IssueByID(t.Context(), id)
 	require.NoError(t, err)
 	target, _, err := h.DB().CreateComment(t.Context(), db.CreateCommentParams{IssueID: id, Author: "finder", Body: "Finding"})
@@ -121,16 +123,16 @@ func TestCommentShowGraphSelectors(t *testing.T) {
 }
 
 func TestCommentHandleEdit(t *testing.T) {
-	h, ts, pid, id := bootstrapProjectWithIssue(t)
+	h, ts, pid, id := daemontest.BootstrapProjectWithIssue(t)
 	c, _, err := h.DB().CreateComment(t.Context(), db.CreateCommentParams{IssueID: id, Author: "worker", Body: "Before"})
 	require.NoError(t, err)
-	response, body := patchJSON(t, ts, issueURL(pid, id, "comments/c:"+strings.ToLower(c.UID[20:])), map[string]any{"actor": "worker", "body": "After"})
+	response, body := daemontest.PatchJSON(t, ts, daemontest.IssueURL(pid, id, "comments/c:"+strings.ToLower(c.UID[20:])), map[string]any{"actor": "worker", "body": "After"})
 	require.Equal(t, 200, response.StatusCode, string(body))
 	require.Contains(t, string(body), "edited_at")
 }
 
 func TestDeletedIssueCommentSelectors(t *testing.T) {
-	h, ts, pid, id := bootstrapProjectWithIssue(t)
+	h, ts, pid, id := daemontest.BootstrapProjectWithIssue(t)
 	issue, err := h.DB().IssueByID(t.Context(), id)
 	require.NoError(t, err)
 	root, _, err := h.DB().CreateComment(t.Context(), db.CreateCommentParams{IssueID: id, Author: "finder", Body: "Finding"})
@@ -162,7 +164,7 @@ func TestDeletedSourceCommentRetainsReplyEndpointState(t *testing.T) {
 		{name: "removed target", targetState: "removed", wantStatus: "removed"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			h, ts, projectID, sourceID := bootstrapProjectWithIssue(t)
+			h, ts, projectID, sourceID := daemontest.BootstrapProjectWithIssue(t)
 			sourceIssue, err := h.DB().IssueByID(t.Context(), sourceID)
 			require.NoError(t, err)
 			targetIssue, _, err := h.DB().CreateIssue(t.Context(), db.CreateIssueParams{
@@ -226,17 +228,17 @@ func TestDeletedSourceCommentRetainsReplyEndpointState(t *testing.T) {
 }
 
 func TestCanonicalReplyReceiptAfterProjectRename(t *testing.T) {
-	h, ts, pid, id := bootstrapProjectWithIssue(t)
+	h, ts, pid, id := daemontest.BootstrapProjectWithIssue(t)
 	issue, err := h.DB().IssueByID(t.Context(), id)
 	require.NoError(t, err)
 	target, _, err := h.DB().CreateComment(t.Context(), db.CreateCommentParams{IssueID: id, Author: "finder", Body: "Finding"})
 	require.NoError(t, err)
-	path := issueURL(pid, id, "comments")
+	path := daemontest.IssueURL(pid, id, "comments")
 	headers := map[string]string{"Idempotency-Key": "canonical-reply"}
 	body := map[string]any{"actor": "worker", "body": "Answer", "reply_to": target.UID, "kind": "reply"}
-	requireOK(t, postWithHeader(t, ts, path, headers, body))
+	daemontest.RequireOK(t, daemontest.PostWithHeader(t, ts, path, headers, body))
 	renamed, err := h.DB().RenameProject(t.Context(), pid, "renamed-project")
 	require.NoError(t, err)
 	body["reply_to"] = renamed.Name + "#" + issue.ShortID + ":" + strings.ToLower(target.UID[20:])
-	requireOK(t, postWithHeader(t, ts, path, headers, body))
+	daemontest.RequireOK(t, daemontest.PostWithHeader(t, ts, path, headers, body))
 }

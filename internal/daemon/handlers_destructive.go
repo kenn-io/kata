@@ -9,6 +9,7 @@ import (
 	"github.com/danielgtaylor/huma/v2"
 
 	"go.kenn.io/kata/internal/api"
+	"go.kenn.io/kata/internal/daemon/claimapi"
 	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 )
@@ -38,7 +39,7 @@ func registerDestructiveHandlers(humaAPI huma.API, cfg httpd.Config) {
 		if err := validateConfirm(in.Confirm, "DELETE", project.Name, issue.ShortID); err != nil {
 			return nil, err
 		}
-		if err := requireFederatedIssueClaim(ctx, cfg, in.ProjectID, issue, actor); err != nil {
+		if err := claimapi.RequireFederatedIssueClaim(ctx, cfg, in.ProjectID, issue, actor); err != nil {
 			return nil, err
 		}
 		updated, evt, changed, err := cfg.DB.SoftDeleteIssue(ctx, issue.ID, actor, in.Body.Reason)
@@ -78,7 +79,7 @@ func registerDestructiveHandlers(humaAPI huma.API, cfg httpd.Config) {
 		if err != nil {
 			return nil, err
 		}
-		if err := requireFederatedIssueClaim(ctx, cfg, in.ProjectID, issue, actor); err != nil {
+		if err := claimapi.RequireFederatedIssueClaim(ctx, cfg, in.ProjectID, issue, actor); err != nil {
 			return nil, err
 		}
 		updated, evt, changed, err := cfg.DB.RestoreIssue(ctx, issue.ID, actor)
@@ -123,7 +124,7 @@ func registerDestructiveHandlers(humaAPI huma.API, cfg httpd.Config) {
 		if err := validateConfirm(in.Confirm, "PURGE", project.Name, issue.ShortID); err != nil {
 			return nil, err
 		}
-		if err := requireFederatedHubIssueClaim(ctx, cfg, in.ProjectID, issue, actor); err != nil {
+		if err := claimapi.RequireFederatedHubIssueClaim(ctx, cfg, in.ProjectID, issue, actor); err != nil {
 			return nil, err
 		}
 		var reasonPtr *string

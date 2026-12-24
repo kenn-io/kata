@@ -18,6 +18,7 @@ import (
 
 	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/config"
+	"go.kenn.io/kata/internal/daemon/claimapi"
 	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/httpurl"
@@ -53,7 +54,7 @@ func registerOwnershipHandlers(humaAPI huma.API, cfg httpd.Config) {
 		if err != nil {
 			return nil, err
 		}
-		if err := requireFederatedIssueClaim(ctx, cfg, in.ProjectID, issue, actor); err != nil {
+		if err := claimapi.RequireFederatedIssueClaim(ctx, cfg, in.ProjectID, issue, actor); err != nil {
 			return nil, err
 		}
 		updated, evt, changed, err := cfg.DB.UpdateOwnerGuarded(ctx, db.UpdateOwnerParams{
@@ -108,7 +109,7 @@ func registerOwnershipHandlers(humaAPI huma.API, cfg httpd.Config) {
 		if err != nil {
 			return nil, err
 		}
-		if err := requireFederatedIssueClaim(ctx, cfg, in.ProjectID, issue, actor); err != nil {
+		if err := claimapi.RequireFederatedIssueClaim(ctx, cfg, in.ProjectID, issue, actor); err != nil {
 			return nil, err
 		}
 		updated, evt, changed, err := cfg.DB.UpdateOwnerGuarded(ctx, db.UpdateOwnerParams{
@@ -157,7 +158,7 @@ func registerOwnershipHandlers(humaAPI huma.API, cfg httpd.Config) {
 		if err != nil {
 			return nil, err
 		}
-		issue, err := locateClaimIssue(ctx, cfg.DB, in.ProjectID, in.Ref)
+		issue, err := claimapi.LocateClaimIssue(ctx, cfg.DB, in.ProjectID, in.Ref)
 		if err != nil {
 			return nil, err
 		}
@@ -201,7 +202,7 @@ func registerOwnershipHandlers(humaAPI huma.API, cfg httpd.Config) {
 				return forwarded, forwardErr
 			}
 		}
-		if err := requireFederatedIssueClaimForPrincipal(ctx, cfg, issue.ProjectID, issue, principal.ClaimPrincipal); err != nil {
+		if err := claimapi.RequireFederatedIssueClaimForPrincipal(ctx, cfg, issue.ProjectID, issue, principal.ClaimPrincipal); err != nil {
 			return nil, err
 		}
 
@@ -262,7 +263,7 @@ func registerOwnershipHandlers(humaAPI huma.API, cfg httpd.Config) {
 					out := &api.ClaimResponse{}
 					out.Body.Issue = result.Issue
 					out.Body.Event = claimEvent
-					out.Body.Events = nonNilEvents(claimEvents)
+					out.Body.Events = claimapi.NonNilEvents(claimEvents)
 					out.Body.Changed = false
 					if principal.Enrollment {
 						shapeEnrollmentClaimResponse(&out.Body)
@@ -324,7 +325,7 @@ func registerOwnershipHandlers(humaAPI huma.API, cfg httpd.Config) {
 		out := &api.ClaimResponse{}
 		out.Body.Issue = result.Issue
 		out.Body.Event = claimEvent
-		out.Body.Events = nonNilEvents(claimEvents)
+		out.Body.Events = claimapi.NonNilEvents(claimEvents)
 		out.Body.ReplayEvents = replayEvents
 		out.Body.Changed = result.Changed
 		out.Body.PreviousOwner = result.PreviousOwner
@@ -462,7 +463,7 @@ func forwardTimedAssignmentClaim(
 	claimCtx, cancelClaim := context.WithTimeout(ctx, budget)
 	defer cancelClaim()
 
-	finishTransport, err := beginClaimFederationTransport(claimCtx, cfg, issue.ProjectID)
+	finishTransport, err := claimapi.BeginClaimFederationTransport(claimCtx, cfg, issue.ProjectID)
 	if err != nil {
 		if ctx.Err() != nil {
 			return nil, true, ctx.Err()
@@ -506,7 +507,7 @@ func forwardTimedAssignmentClaim(
 	httpd.SetRequestProgress(ctx, "claimIssue", "hub_client",
 		fmt.Sprintf("preparing hub connection to %s for project %s", hubHost, projectName),
 		projectName, hubHost)
-	remote, cred, err := claimForwardClientWithTimeout(claimCtx, cfg, binding, 0)
+	remote, cred, err := claimapi.ClaimForwardClientWithTimeout(claimCtx, cfg, binding, 0)
 	if err != nil {
 		if ctx.Err() != nil {
 			return nil, true, ctx.Err()
@@ -561,13 +562,13 @@ func forwardTimedAssignmentClaim(
 				if claimCtx.Err() != nil {
 					return nil, true, claimTimeoutError(ctx, cfg, "push_pending", projectName, hubHost, startedAt, budget, false, routeErr)
 				}
-				if routeErr != nil || !sameDocbankForwardRoute(current, binding) {
+				if routeErr != nil || !claimapi.SameDocbankForwardRoute(current, binding) {
 					return nil, true, api.NewError(http.StatusServiceUnavailable, "federation_offline",
 						fmt.Sprintf("federation route changed for project %s while pushing pending events; claim was not sent", projectName),
 						"retry the claim after federation sync settles",
 						map[string]any{"leg": "push_pending", "project": projectName, "hub": hubHost, "sent": false})
 				}
-				pending, err := pendingPushMayMaterializeIssue(claimCtx, cfg.DB, current, issue.UID)
+				pending, err := claimapi.PendingPushMayMaterializeIssue(claimCtx, cfg.DB, current, issue.UID)
 				if err := ctx.Err(); err != nil {
 					return nil, true, err
 				}
@@ -630,9 +631,9 @@ func forwardTimedAssignmentClaim(
 	forwarded, sent, err := sendForwardedClaim(claimCtx, remote, cred.HubProjectID, issue.UID, body, attemptID)
 	if err != nil {
 		now := time.Now().UTC()
-		if managePending && attemptID != "" && sent && isAmbiguousClaimError(err) {
+		if managePending && attemptID != "" && sent && claimapi.IsAmbiguousClaimError(err) {
 			cfg.ForwardedClaims.RecordPending(attemptKey, attemptID, canonicalHub, ttl, now)
-		} else if managePending && isDefinitiveClaimRejection(err) {
+		} else if managePending && claimapi.IsDefinitiveClaimRejection(err) {
 			cfg.ForwardedClaims.CompleteAttempt(attemptKey, attemptID, ttl, now)
 		}
 		if ctx.Err() != nil {
@@ -666,7 +667,7 @@ func forwardTimedAssignmentClaim(
 	httpd.SetRequestProgress(ctx, "claimIssue", "apply_local",
 		fmt.Sprintf("applying confirmed hub claim locally for project %s", projectName),
 		projectName, hubHost)
-	response, err := applyForwardedAssignmentClaim(claimCtx, cfg, issue.ProjectID, issue.UID, forwarded)
+	response, err := claimapi.ApplyForwardedAssignmentClaim(claimCtx, cfg, issue.ProjectID, issue.UID, forwarded)
 	if err != nil {
 		if managePending && attemptID != "" {
 			cfg.ForwardedClaims.RecordPending(attemptKey, attemptID, canonicalHub, ttl, time.Now().UTC())
@@ -677,7 +678,7 @@ func forwardTimedAssignmentClaim(
 		if claimCtx.Err() != nil {
 			return nil, true, claimTimeoutError(ctx, cfg, "apply_local", projectName, hubHost, startedAt, budget, true, err)
 		}
-		return nil, true, markPostCommitClaimError(claimAPIError(err))
+		return nil, true, markPostCommitClaimError(claimapi.StoreAPIError(err))
 	}
 	if managePending {
 		cfg.ForwardedClaims.CompleteAttempt(attemptKey, attemptID, ttl, time.Now().UTC())
@@ -689,7 +690,7 @@ func forwardTimedAssignmentClaim(
 
 func sendForwardedClaim(
 	ctx context.Context,
-	remote *claimHubClient,
+	remote *claimapi.ClaimHubClient,
 	hubProjectID int64,
 	issueUID string,
 	body api.ClaimRequestBody,
@@ -902,14 +903,14 @@ func markPostCommitClaimError(err error) error {
 }
 
 func assignmentClaimForwardError(err error) error {
-	if statusErr, ok := errors.AsType[*claimHubStatusError](err); ok {
+	if statusErr, ok := errors.AsType[*claimapi.ClaimHubStatusError](err); ok {
 		var envelope api.ErrorEnvelope
 		if json.Unmarshal([]byte(statusErr.Body), &envelope) == nil && envelope.Error.Code != "" {
 			return api.NewError(statusErr.StatusCode, envelope.Error.Code, envelope.Error.Message,
 				envelope.Error.Hint, map[string]any(envelope.Error.Data))
 		}
 	}
-	return claimForwardError(err)
+	return claimapi.ClaimForwardError(err)
 }
 
 // claimHandoffActor names whose assignments a claim may take over: the task

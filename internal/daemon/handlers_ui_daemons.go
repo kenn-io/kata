@@ -24,6 +24,7 @@ import (
 	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/daemon/httpd"
+	"go.kenn.io/kata/internal/daemon/projectapi"
 	"go.kenn.io/kata/internal/daemonruntime"
 	"go.kenn.io/kata/internal/httpurl"
 	"go.kenn.io/kata/internal/textsafe"
@@ -173,7 +174,7 @@ func (g *webDaemonGateway) list(w http.ResponseWriter, r *http.Request) {
 	}
 	out := webDaemonRosterResponse{
 		Daemons:                  make([]webDaemonResponse, 0, len(catalog)),
-		RepositoryLinkingAllowed: checkWebLocalActiveDaemon() == nil,
+		RepositoryLinkingAllowed: projectapi.CheckWebLocalActiveDaemon() == nil,
 	}
 	for _, i := range visibleIndexes {
 		configured := catalog[i]
@@ -405,7 +406,7 @@ func classifyWebDaemonProjectRequest(w http.ResponseWriter, r *http.Request) (re
 	if json.Unmarshal(body, &input.Body, json.MatchCaseInsensitiveNames(true)) != nil {
 		return false, false
 	}
-	if webProjectInitFieldsAllowed(&input) {
+	if projectapi.WebProjectInitFieldsAllowed(&input) {
 		return false, false
 	}
 	writeWebDaemonError(w, http.StatusForbidden, "web_local_operation_forbidden")

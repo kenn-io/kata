@@ -11,6 +11,7 @@ import (
 	"github.com/danielgtaylor/huma/v2"
 
 	"go.kenn.io/kata/internal/api"
+	"go.kenn.io/kata/internal/daemon/claimapi"
 	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/daemon/search"
 	"go.kenn.io/kata/internal/db"
@@ -19,7 +20,7 @@ import (
 
 func wrapHubSearchError(err error) error {
 	_, transport := errors.AsType[*url.Error](err)
-	return &search.HubSearchError{Err: err, Unreachable: transport || errors.Is(err, errClaimHubTransportUnavailable)}
+	return &search.HubSearchError{Err: err, Unreachable: transport || errors.Is(err, claimapi.ErrClaimHubTransportUnavailable)}
 }
 
 // registerSearchHandlers installs GET /api/v1/projects/{id}/search. Returns the
@@ -109,7 +110,7 @@ func registerSearchHandlers(humaAPI huma.API, cfg httpd.Config) {
 					// Stay under the 5 s local caller budget so the lexical fallback reaches the caller.
 					ctx, cancel := context.WithTimeout(ctx, 4*time.Second)
 					defer cancel()
-					client, cred, err := claimForwardClient(ctx, cfg, binding)
+					client, cred, err := claimapi.ClaimForwardClient(ctx, cfg, binding)
 					if err != nil {
 						return nil, false, wrapHubSearchError(err)
 					}

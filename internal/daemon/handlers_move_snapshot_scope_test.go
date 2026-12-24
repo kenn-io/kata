@@ -17,7 +17,7 @@ import (
 
 func TestMoveSnapshotHiddenLinkResetsScopedEventPoll(t *testing.T) {
 	env := testenv.New(t, testenv.WithAuthToken("owner-token"))
-	source, target, issue := seedMovePair(t, env)
+	source, target, issue := daemontest.SeedMovePair(t, env)
 	hidden, err := env.DB.CreateProject(t.Context(), "hidden-link-project")
 	require.NoError(t, err)
 	for _, project := range []db.Project{source, target, hidden} {
@@ -45,7 +45,7 @@ func TestMoveSnapshotHiddenLinkResetsScopedEventPoll(t *testing.T) {
 			require.NotContains(t, string(raw), identity)
 		}
 
-		stream := openSSE(t, env, query, http.Header{
+		stream := daemontest.OpenStream(t, env, "/api/v1/events/stream?"+query, http.Header{
 			"Authorization": {headers["Authorization"]}, daemontest.RequestProjectScopeHeader: {headers[daemontest.RequestProjectScopeHeader]},
 		})
 		frame, ok := daemontest.NewSSEFramer(stream.Body).Next(t, 2*time.Second)

@@ -6,7 +6,6 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
-	"sync/atomic"
 	"testing"
 	"time"
 
@@ -16,49 +15,12 @@ import (
 
 	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/config"
+	"go.kenn.io/kata/internal/daemon/daemontest"
 	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/testenv"
 	"go.kenn.io/kata/internal/testfix"
 )
-
-type localEmbeddingsFixture struct {
-	calls       int
-	restarts    int
-	busy        bool
-	configured  bool
-	restartable atomic.Bool
-	restartErr  error
-}
-
-func (f *localEmbeddingsFixture) Status(context.Context) (api.LocalEmbeddingsStatus, error) {
-	if f.restartable.Load() {
-		return api.LocalEmbeddingsStatus{Provider: "built_in", Endpoint: "http://127.0.0.1:1234/v1", Model: "nomic-embed-text", Dimensions: 768, CanRestart: true, Job: &api.LocalEmbeddingsJob{State: "restart"}}, nil
-	}
-	if f.configured {
-		return api.LocalEmbeddingsStatus{Provider: "other", Endpoint: "https://embeddings.example/v1", Model: "example-model", Dimensions: 768, CanTurnOff: true}, nil
-	}
-	return api.LocalEmbeddingsStatus{Provider: "none", CanChange: !f.busy, DownloadBytes: 290_000_000, Job: &api.LocalEmbeddingsJob{State: "failed", Error: "setup provider detail"}}, nil
-}
-func (f *localEmbeddingsFixture) TurnOn(context.Context) error {
-	if f.busy {
-		return ErrLocalEmbeddingsBusy
-	}
-	f.calls++
-	return nil
-}
-
-func (f *localEmbeddingsFixture) TurnOff(context.Context) error {
-	if f.busy {
-		return ErrLocalEmbeddingsBusy
-	}
-	if !f.configured {
-		return ErrLocalEmbeddingsOff
-	}
-	f.calls++
-	return nil
-}
-
-func (f *localEmbeddingsFixture) Restart(context.Context) error { f.restarts++; return f.restartErr }
 
 func TestLocalEmbeddingsIssueTokenRedactsProvider(t *testing.T) {
 	store := testfix.OpenStore(t)
@@ -72,7 +34,7 @@ func TestLocalEmbeddingsIssueTokenRedactsProvider(t *testing.T) {
 		ExpiresAt: &expires,
 	})
 	require.NoError(t, err)
-	server := NewServer(httpd.Config{DB: store, Auth: config.AuthConfig{Token: "owner-token", RequireTokenIdentity: true}, LocalEmbeddings: &localEmbeddingsFixture{configured: true}})
+	server := testenv.NewServer(httpd.Config{DB: store, Auth: config.AuthConfig{Token: "owner-token", RequireTokenIdentity: true}, LocalEmbeddings: &daemontest.LocalEmbeddingsFixture{Configured: true}})
 	t.Cleanup(func() { require.NoError(t, server.Close()) })
 	for _, tc := range []struct {
 		token   string
@@ -100,7 +62,7 @@ func TestLocalEmbeddingsIssueTokenRedactsProvider(t *testing.T) {
 }
 
 func TestLocalEmbeddingsReadonlyProviderDetails(t *testing.T) {
-	server := NewServer(httpd.Config{DB: testfix.OpenStore(t), InsecureReadonly: true, LocalEmbeddings: &localEmbeddingsFixture{configured: true}})
+	server := testenv.NewServer(httpd.Config{DB: testfix.OpenStore(t), InsecureReadonly: true, LocalEmbeddings: &daemontest.LocalEmbeddingsFixture{Configured: true}})
 	t.Cleanup(func() { require.NoError(t, server.Close()) })
 	for _, tc := range []struct {
 		name, remote string
@@ -143,7 +105,7 @@ func TestLocalEmbeddingsAdministration(t *testing.T) {
 		{"owner local", httpd.PrincipalWebLocal, false, false, true}, {"bootstrap", httpd.PrincipalBootstrap, false, false, true}, {"static token", httpd.PrincipalStaticToken, false, false, true}, {"member", httpd.PrincipalDBToken, false, false, false}, {"readonly", httpd.PrincipalWebLocal, true, false, false}, {"read-only sessions", httpd.PrincipalWebLocal, false, true, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			fixture := &localEmbeddingsFixture{}
+			fixture := &daemontest.LocalEmbeddingsFixture{}
 			mux := http.NewServeMux()
 			cfg := httpd.Config{LocalEmbeddings: fixture, InsecureReadonly: tc.readonly, ReconcilerHealth: func() httpd.ReconcilerHealth {
 				return httpd.ReconcilerHealth{Configured: true, Backlog: 2, LastError: "private detail", FailureCause: "Preparation failed."}
@@ -162,7 +124,7 @@ func TestLocalEmbeddingsAdministration(t *testing.T) {
 				mux.ServeHTTP(response, req)
 				if method == http.MethodPost && !tc.allowed {
 					require.Equal(t, 403, response.Code)
-					require.Zero(t, fixture.calls)
+					require.Zero(t, fixture.Calls)
 					continue
 				}
 				want := 200
@@ -183,10 +145,10 @@ func TestLocalEmbeddingsAdministration(t *testing.T) {
 					require.NotContains(t, got.Job.Error, "setup provider detail")
 				}
 				if method == http.MethodPost {
-					require.Equal(t, 1, fixture.calls)
+					require.Equal(t, 1, fixture.Calls)
 				}
 			}
-			fixture.restartable.Store(true)
+			fixture.Restartable.Store(true)
 			rec := httptest.NewRecorder()
 			mux.ServeHTTP(rec, httptest.NewRequestWithContext(httpd.WithPrincipal(t.Context(), httpd.Principal{Kind: tc.kind}), http.MethodGet, "/api/v1/embeddings/local", nil))
 			require.Equal(t, http.StatusOK, rec.Code)
@@ -200,10 +162,10 @@ func TestLocalEmbeddingsAdministration(t *testing.T) {
 			mux.ServeHTTP(response, httptest.NewRequestWithContext(httpd.WithPrincipal(t.Context(), httpd.Principal{Kind: tc.kind}), http.MethodPost, "/api/v1/embeddings/local/restart", nil))
 			if tc.allowed {
 				require.Equal(t, http.StatusAccepted, response.Code)
-				require.Equal(t, 1, fixture.restarts)
+				require.Equal(t, 1, fixture.Restarts)
 			} else {
 				require.Equal(t, http.StatusForbidden, response.Code)
-				require.Zero(t, fixture.restarts)
+				require.Zero(t, fixture.Restarts)
 			}
 		})
 	}
@@ -221,7 +183,7 @@ func TestLocalEmbeddingsAdministration(t *testing.T) {
 	})
 	t.Run("busy", func(t *testing.T) {
 		mux := http.NewServeMux()
-		registerLocalEmbeddingsHandlers(humago.New(mux, huma.DefaultConfig("test", "1")), httpd.Config{LocalEmbeddings: &localEmbeddingsFixture{busy: true, restartErr: ErrLocalEmbeddingsBusy}})
+		registerLocalEmbeddingsHandlers(humago.New(mux, huma.DefaultConfig("test", "1")), httpd.Config{LocalEmbeddings: &daemontest.LocalEmbeddingsFixture{Busy: true, RestartErr: httpd.ErrLocalEmbeddingsBusy}})
 		rec := httptest.NewRecorder()
 		mux.ServeHTTP(rec, httptest.NewRequestWithContext(httpd.WithPrincipal(t.Context(), httpd.Principal{Kind: httpd.PrincipalWebLocal}), "POST", "/api/v1/embeddings/local", nil))
 		require.Equal(t, 409, rec.Code)
@@ -234,7 +196,7 @@ func TestLocalEmbeddingsAdministration(t *testing.T) {
 func TestLocalEmbeddingsInitialIndexingProgress(t *testing.T) {
 	health := httpd.ReconcilerHealth{Configured: true}
 	mux := http.NewServeMux()
-	registerLocalEmbeddingsHandlers(humago.New(mux, huma.DefaultConfig("test", "1")), httpd.Config{LocalEmbeddings: &localEmbeddingsFixture{}, ReconcilerHealth: func() httpd.ReconcilerHealth { return health }})
+	registerLocalEmbeddingsHandlers(humago.New(mux, huma.DefaultConfig("test", "1")), httpd.Config{LocalEmbeddings: &daemontest.LocalEmbeddingsFixture{}, ReconcilerHealth: func() httpd.ReconcilerHealth { return health }})
 	for _, tc := range []struct {
 		name             string
 		health           httpd.ReconcilerHealth
@@ -282,7 +244,7 @@ func TestLocalEmbeddingsTurnOffAdministration(t *testing.T) {
 		{"busy", httpd.PrincipalWebLocal, true, true, http.StatusConflict},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			fixture := &localEmbeddingsFixture{configured: tc.configured, busy: tc.busy}
+			fixture := &daemontest.LocalEmbeddingsFixture{Configured: tc.configured, Busy: tc.busy}
 			mux := http.NewServeMux()
 			registerLocalEmbeddingsHandlers(humago.New(mux, huma.DefaultConfig("test", "1")), httpd.Config{LocalEmbeddings: fixture})
 			response := httptest.NewRecorder()

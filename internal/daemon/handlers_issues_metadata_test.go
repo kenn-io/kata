@@ -19,12 +19,12 @@ import (
 // + reserved-valid keys) is validated and persisted.
 func TestCreateIssue_AcceptsMetadata(t *testing.T) {
 	env := testenv.New(t)
-	projectID := mkProject(t, env, "github.com/test/a", "a")
+	projectID := daemontest.MakeProject(t, env, "github.com/test/a", "a")
 
 	var out struct {
 		Issue db.Issue `json:"issue"`
 	}
-	resp := envDoJSON(t, env, http.MethodPost, daemontest.ProjectPath(projectID)+"/issues", map[string]any{
+	resp := daemontest.EnvDoJSON(t, env, http.MethodPost, daemontest.ProjectPath(projectID)+"/issues", map[string]any{
 		"actor": "tester",
 		"title": "with metadata",
 		"metadata": map[string]jsontext.Value{
@@ -46,7 +46,7 @@ func TestCreateIssue_AcceptsMetadata(t *testing.T) {
 // invalid_metadata_value error shape (same as the patch endpoint).
 func TestCreateIssue_RejectsInvalidReservedMetadata(t *testing.T) {
 	env := testenv.New(t)
-	projectID := mkProject(t, env, "github.com/test/a", "a")
+	projectID := daemontest.MakeProject(t, env, "github.com/test/a", "a")
 
 	resp, bs := daemontest.EnvDoRaw(t, env, http.MethodPost, daemontest.ProjectPath(projectID)+"/issues", map[string]any{
 		"actor": "tester",
@@ -62,7 +62,7 @@ func TestCreateIssue_RejectsInvalidReservedMetadata(t *testing.T) {
 // is a 400 invalid_metadata_value (nothing to clear).
 func TestCreateIssue_RejectsNullMetadata(t *testing.T) {
 	env := testenv.New(t)
-	projectID := mkProject(t, env, "github.com/test/a", "a")
+	projectID := daemontest.MakeProject(t, env, "github.com/test/a", "a")
 
 	resp, bs := daemontest.EnvDoRaw(t, env, http.MethodPost, daemontest.ProjectPath(projectID)+"/issues", map[string]any{
 		"actor": "tester",
@@ -88,7 +88,7 @@ func TestCreateIssue_IdempotencyFoldsMetadata(t *testing.T) {
 
 	t.Run("same_metadata_reuses", func(t *testing.T) {
 		env := testenv.New(t)
-		projectID := mkProject(t, env, "github.com/test/a", "a")
+		projectID := daemontest.MakeProject(t, env, "github.com/test/a", "a")
 		body := map[string]any{
 			"actor": "tester",
 			"title": "idem",
@@ -116,7 +116,7 @@ func TestCreateIssue_IdempotencyFoldsMetadata(t *testing.T) {
 
 	t.Run("different_metadata_conflicts", func(t *testing.T) {
 		env := testenv.New(t)
-		projectID := mkProject(t, env, "github.com/test/a", "a")
+		projectID := daemontest.MakeProject(t, env, "github.com/test/a", "a")
 		first := map[string]any{
 			"actor": "tester",
 			"title": "idem",
@@ -140,7 +140,7 @@ func TestCreateIssue_IdempotencyFoldsMetadata(t *testing.T) {
 
 	t.Run("no_metadata_reuses", func(t *testing.T) {
 		env := testenv.New(t)
-		projectID := mkProject(t, env, "github.com/test/a", "a")
+		projectID := daemontest.MakeProject(t, env, "github.com/test/a", "a")
 		body := map[string]any{
 			"actor": "tester",
 			"title": "idem",
@@ -168,13 +168,13 @@ func TestCreateIssue_IdempotencyFoldsMetadata(t *testing.T) {
 // list endpoint (presence and equality forms).
 func TestListIssues_MetaQueryFilters(t *testing.T) {
 	env := testenv.New(t)
-	projectID := mkProject(t, env, "github.com/test/a", "a")
+	projectID := daemontest.MakeProject(t, env, "github.com/test/a", "a")
 
 	mk := func(title, attention string) string {
 		var out struct {
 			Issue db.Issue `json:"issue"`
 		}
-		resp := envDoJSON(t, env, http.MethodPost, daemontest.ProjectPath(projectID)+"/issues", map[string]any{
+		resp := daemontest.EnvDoJSON(t, env, http.MethodPost, daemontest.ProjectPath(projectID)+"/issues", map[string]any{
 			"actor": "tester",
 			"title": title,
 			"metadata": map[string]jsontext.Value{
@@ -193,7 +193,7 @@ func TestListIssues_MetaQueryFilters(t *testing.T) {
 			ShortID string `json:"short_id"`
 		} `json:"issues"`
 	}
-	resp := envDoJSON(t, env, http.MethodGet,
+	resp := daemontest.EnvDoJSON(t, env, http.MethodGet,
 		daemontest.ProjectPath(projectID)+"/issues?meta=work.attention=stuck", nil, &eqOut)
 	require.Equal(t, http.StatusOK, resp.StatusCode)
 	require.Len(t, eqOut.Issues, 1)
@@ -205,7 +205,7 @@ func TestListIssues_MetaQueryFilters(t *testing.T) {
 			ShortID string `json:"short_id"`
 		} `json:"issues"`
 	}
-	resp = envDoJSON(t, env, http.MethodGet,
+	resp = daemontest.EnvDoJSON(t, env, http.MethodGet,
 		daemontest.ProjectPath(projectID)+"/issues?meta=work.attention", nil, &presOut)
 	require.Equal(t, http.StatusOK, resp.StatusCode)
 	assert.Len(t, presOut.Issues, 2)
@@ -215,8 +215,8 @@ func TestListIssues_MetaQueryFilters(t *testing.T) {
 // name, on both list routes. Without compact the rows are unchanged.
 func TestListIssues_CompactRowsCarryOnlyFilteredMetadata(t *testing.T) {
 	env := testenv.New(t)
-	projectID := mkProject(t, env, "github.com/test/a", "a")
-	resp := envDoJSON(t, env, http.MethodPost, daemontest.ProjectPath(projectID)+"/issues", map[string]any{
+	projectID := daemontest.MakeProject(t, env, "github.com/test/a", "a")
+	resp := daemontest.EnvDoJSON(t, env, http.MethodPost, daemontest.ProjectPath(projectID)+"/issues", map[string]any{
 		"actor": "tester", "title": "compact one", "body": "a long body",
 		"metadata": map[string]jsontext.Value{
 			"work.attention": jsontext.Value(`"stuck"`),
@@ -233,13 +233,13 @@ func TestListIssues_CompactRowsCarryOnlyFilteredMetadata(t *testing.T) {
 		var compact, full struct {
 			Issues []row `json:"issues"`
 		}
-		resp = envDoJSON(t, env, http.MethodGet, path+"meta=work.attention&compact=true", nil, &compact)
+		resp = daemontest.EnvDoJSON(t, env, http.MethodGet, path+"meta=work.attention&compact=true", nil, &compact)
 		require.Equal(t, http.StatusOK, resp.StatusCode)
 		require.Len(t, compact.Issues, 1, path)
 		assert.Empty(t, compact.Issues[0].Body, path)
 		assert.Equal(t, map[string]jsontext.Value{"work.attention": jsontext.Value(`"stuck"`)}, compact.Issues[0].Metadata, path)
 
-		resp = envDoJSON(t, env, http.MethodGet, path+"meta=work.attention", nil, &full)
+		resp = daemontest.EnvDoJSON(t, env, http.MethodGet, path+"meta=work.attention", nil, &full)
 		require.Equal(t, http.StatusOK, resp.StatusCode)
 		require.Len(t, full.Issues, 1, path)
 		assert.Equal(t, "a long body", full.Issues[0].Body, path)
@@ -251,11 +251,11 @@ func TestListIssues_CompactRowsCarryOnlyFilteredMetadata(t *testing.T) {
 // so a page of compact rows stays small and its cursor still moves on.
 func TestListIssues_CompactOversizedRowKeepsOnlyIdentity(t *testing.T) {
 	env := testenv.New(t)
-	projectID := mkProject(t, env, "github.com/test/a", "a")
+	projectID := daemontest.MakeProject(t, env, "github.com/test/a", "a")
 	var created struct {
 		Issue db.Issue `json:"issue"`
 	}
-	resp := envDoJSON(t, env, http.MethodPost, daemontest.ProjectPath(projectID)+"/issues", map[string]any{
+	resp := daemontest.EnvDoJSON(t, env, http.MethodPost, daemontest.ProjectPath(projectID)+"/issues", map[string]any{
 		"actor": "tester", "title": strings.Repeat("t", 80<<10),
 		"metadata": map[string]jsontext.Value{"work.attention": jsontext.Value(`"stuck"`)},
 	}, &created)
@@ -265,7 +265,7 @@ func TestListIssues_CompactOversizedRowKeepsOnlyIdentity(t *testing.T) {
 		var page struct {
 			Issues []map[string]jsontext.Value `json:"issues"`
 		}
-		resp = envDoJSON(t, env, http.MethodGet, path+"meta=work.attention&compact=true", nil, &page)
+		resp = daemontest.EnvDoJSON(t, env, http.MethodGet, path+"meta=work.attention&compact=true", nil, &page)
 		require.Equal(t, http.StatusOK, resp.StatusCode)
 		require.Len(t, page.Issues, 1, path)
 		row := page.Issues[0]
@@ -280,8 +280,8 @@ func TestListIssues_CompactOversizedRowKeepsOnlyIdentity(t *testing.T) {
 // is a validation error.
 func TestListIssues_MetaEmptyKeyRejected(t *testing.T) {
 	env := testenv.New(t)
-	projectID := mkProject(t, env, "github.com/test/a", "a")
+	projectID := daemontest.MakeProject(t, env, "github.com/test/a", "a")
 
-	resp, bs := envGetRaw(t, env, daemontest.ProjectPath(projectID)+"/issues?meta==value")
+	resp, bs := daemontest.EnvGetRaw(t, env, daemontest.ProjectPath(projectID)+"/issues?meta==value")
 	daemontest.AssertAPIError(t, resp.StatusCode, bs, http.StatusBadRequest, "validation")
 }

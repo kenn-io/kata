@@ -43,8 +43,8 @@ func conflictCandidates(t *testing.T, status int, raw []byte) []map[string]any {
 
 func TestCreate_LookalikeCandidatesSortedAndEnriched(t *testing.T) {
 	env := testenv.New(t)
-	pid := mkProject(t, env, "", "example-project")
-	sameTitle := mkIssue(t, env, pid, "Fix login race")
+	pid := daemontest.MakeProject(t, env, "", "example-project")
+	sameTitle := daemontest.MakeIssue(t, env, pid, "Fix login race")
 	closed, _, err := env.DB.CreateIssue(t.Context(), db.CreateIssueParams{
 		ProjectID: pid, Title: "fix login race", Body: "Safari double-submits the callback", Author: "agent-1",
 		Owner: new("agent-2"), Labels: []string{"bug"}, Metadata: map[string]jsontext.Value{"work.branch": jsontext.Value(`"login-race"`)},
@@ -80,7 +80,7 @@ func TestCreate_LookalikeCandidatesSortedAndEnriched(t *testing.T) {
 func TestCreate_LookalikeCandidateHolder(t *testing.T) {
 	hub := testenv.New(t)
 	project, leased := daemontest.CreateClaimHubIssue(t, hub)
-	resp := claimPost(t, hub, project.ID, leased.ShortID, "claim", map[string]any{
+	resp := daemontest.ClaimPost(t, hub, project.ID, leased.ShortID, "claim", map[string]any{
 		"holder": "hub-cli", "client_kind": "cli", "claim_kind": "hard",
 	}, nil, nil)
 	require.Equal(t, http.StatusOK, resp.StatusCode)
@@ -91,7 +91,7 @@ func TestCreate_LookalikeCandidateHolder(t *testing.T) {
 	assert.Equal(t, "hub-cli", candidates[0]["holder"])
 
 	// A timed lease past its expiry that no sweep has released yet is not held.
-	lapsed := mkIssue(t, hub, project.ID, "rotate signing keys")
+	lapsed := daemontest.MakeIssue(t, hub, project.ID, "rotate signing keys")
 	_, err := hub.DB.AcquireClaim(t.Context(), db.AcquireClaimParams{
 		ProjectID: project.ID, IssueRef: lapsed.UID, ClaimKind: "timed", TTL: time.Hour,
 		Principal: db.ClaimPrincipal{HolderInstanceUID: hub.DB.InstanceUID(), Holder: "hub-cli", ClientKind: "cli"},
@@ -118,7 +118,7 @@ func TestCreate_LookalikeScopedTokenFields(t *testing.T) {
 		"notify.d29ya2Vy": jsontext.Value(fmt.Sprintf(`{"from":"lead","message":"private","re":%q,"kind":"reply"}`, target.UID)),
 	}})
 	require.NoError(t, err)
-	outside := mkIssue(t, env, project.ID, source.Title)
+	outside := daemontest.MakeIssue(t, env, project.ID, source.Title)
 	for _, issue := range []db.Issue{source, outside} {
 		_, _, _, err = env.DB.CloseIssue(ctx, issue.ID, "done", "coordinator", "closed after the confidential review", nil)
 		require.NoError(t, err)
@@ -152,17 +152,17 @@ func TestCreate_LookalikeScopedTokenFields(t *testing.T) {
 
 func TestCreate_LookalikesReport(t *testing.T) {
 	env := testenv.New(t)
-	pid := mkProject(t, env, "", "example-project")
+	pid := daemontest.MakeProject(t, env, "", "example-project")
 	path := daemontest.IssuesURL(pid)
 	resp, raw := daemontest.EnvDoRaw(t, env, http.MethodPost, path, map[string]any{
 		"actor": "agent-1", "title": "Fix login race", "body": "Safari double-submits the callback", "lookalikes": "report",
 	}, nil)
 	require.Equal(t, http.StatusOK, resp.StatusCode, string(raw))
 	assert.NotContains(t, string(raw), `"lookalikes"`)
-	existing := issueShortIDFromCreate(t, raw)
+	existing := daemontest.IssueShortIDFromCreate(t, raw)
 
 	var reported api.MutationResponse
-	envPostJSON(t, env, path, map[string]any{
+	daemontest.EnvPostJSON(t, env, path, map[string]any{
 		"actor": "agent-1", "title": "fix login race", "body": "token refresh loses the cookie", "lookalikes": "report",
 	}, &reported.Body)
 	assert.NotEmpty(t, reported.Body.Issue.ShortID)
@@ -185,7 +185,7 @@ func TestCreate_LookalikesReport(t *testing.T) {
 // override a refusal, so a closed issue needs similar text to refuse a create.
 func TestCreate_ClosedSameTitleReportsWithoutRefusing(t *testing.T) {
 	env := testenv.New(t)
-	pid := mkProject(t, env, "", "example-project")
+	pid := daemontest.MakeProject(t, env, "", "example-project")
 	path := daemontest.IssuesURL(pid)
 	create := func(body, lookalikes string) (*http.Response, []byte) {
 		return daemontest.EnvDoRaw(t, env, http.MethodPost, path, map[string]any{
@@ -194,7 +194,7 @@ func TestCreate_ClosedSameTitleReportsWithoutRefusing(t *testing.T) {
 	}
 	resp, raw := create("numbers for the first week", "")
 	require.Equal(t, http.StatusOK, resp.StatusCode, string(raw))
-	closed := issueShortIDFromCreate(t, raw)
+	closed := daemontest.IssueShortIDFromCreate(t, raw)
 	issue, err := env.DB.IssueByShortID(t.Context(), pid, closed, db.IncludeDeletedNo)
 	require.NoError(t, err)
 	_, _, _, err = env.DB.CloseIssue(t.Context(), issue.ID, "done", "agent-1", "sent", nil)
@@ -222,8 +222,8 @@ func TestCreate_ClosedSameTitleReportsWithoutRefusing(t *testing.T) {
 
 func TestCreate_LookalikeDistinctTitles(t *testing.T) {
 	env := testenv.New(t)
-	defaultPath := daemontest.IssuesURL(mkProject(t, env, "", "example-project"))
-	ignorePath := daemontest.IssuesURL(mkProject(t, env, "", "ignore-project"))
+	defaultPath := daemontest.IssuesURL(daemontest.MakeProject(t, env, "", "example-project"))
+	ignorePath := daemontest.IssuesURL(daemontest.MakeProject(t, env, "", "ignore-project"))
 	bodies := [2]string{"alpha", "omega"}
 	distinctPairs := [][2]string{
 		{"Release widget 1.2.1", "Release widget 1.2.2"},
@@ -237,10 +237,10 @@ func TestCreate_LookalikeDistinctTitles(t *testing.T) {
 	for _, pair := range distinctPairs {
 		t.Run(pair[0], func(t *testing.T) {
 			for i, title := range pair {
-				envPostJSON(t, env, defaultPath, map[string]any{
+				daemontest.EnvPostJSON(t, env, defaultPath, map[string]any{
 					"actor": "agent-1", "title": title, "body": bodies[i],
 				}, nil)
-				envPostJSON(t, env, ignorePath, map[string]any{
+				daemontest.EnvPostJSON(t, env, ignorePath, map[string]any{
 					"actor": "agent-1", "title": title, "body": "boilerplate body", "lookalike_body": "ignore",
 				}, nil)
 			}

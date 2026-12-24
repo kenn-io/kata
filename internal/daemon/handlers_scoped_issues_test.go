@@ -14,11 +14,11 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"go.kenn.io/kata/internal/daemon"
 	"go.kenn.io/kata/internal/daemon/daemontest"
 	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/testenv"
+	"go.kenn.io/kata/internal/testfix"
 )
 
 func TestUIIssueReferenceHidesRestrictedProjectName(t *testing.T) {
@@ -27,15 +27,15 @@ func TestUIIssueReferenceHidesRestrictedProjectName(t *testing.T) {
 	require.NoError(t, err)
 	restricted, err := env.DB.CreateProject(t.Context(), "restricted")
 	require.NoError(t, err)
-	root := createScopedHTTPTestIssue(t, env, allowed.ID, "Root", nil)
-	hidden := createScopedHTTPTestIssue(t, env, restricted.ID, "Hidden", nil)
+	root := testfix.CreateIssue(t, env.DB, allowed.ID, "Root", nil)
+	hidden := testfix.CreateIssue(t, env.DB, restricted.ID, "Hidden", nil)
 	expires := time.Now().UTC().Add(time.Hour)
 	_, _, err = env.DB.CreateAPIToken(t.Context(), db.CreateAPITokenParams{
 		PlaintextToken: "worker-token", Actor: "worker-a", AdminActor: db.BootstrapActor,
 		Scope: &db.APITokenScope{Kind: db.APITokenScopeIssueSubtree, ProjectUID: allowed.UID, RootIssueUID: root.UID}, ExpiresAt: &expires,
 	})
 	require.NoError(t, err)
-	server := daemon.NewServer(httpd.Config{DB: env.DB, StartedAt: time.Now(), HostAccess: historicalUIReferenceHostAccess{deniedProjectID: restricted.ID}})
+	server := testenv.NewServer(httpd.Config{DB: env.DB, StartedAt: time.Now(), HostAccess: daemontest.HistoricalUIReferenceHostAccess{DeniedProjectID: restricted.ID}})
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		ctx := httpd.WithPrincipal(r.Context(), httpd.Principal{Kind: httpd.PrincipalHost, Subject: "host-user", Actor: "worker"})
 		server.Handler().ServeHTTP(w, r.WithContext(ctx))
@@ -74,7 +74,7 @@ func TestUIIssueReferenceHidesRestrictedProjectName(t *testing.T) {
 		})
 	}
 	t.Run("issue outside subtree", func(t *testing.T) {
-		outside := createScopedHTTPTestIssue(t, env, allowed.ID, "Outside", nil)
+		outside := testfix.CreateIssue(t, env.DB, allowed.ID, "Outside", nil)
 		headers := map[string]string{"Authorization": "Bearer worker-token"}
 		t.Run("project name", func(t *testing.T) {
 			resp, body := daemontest.EnvDoRaw(t, env, http.MethodGet, "/api/v1/ui/issue-reference?project="+url.QueryEscape(allowed.Name)+"&ref="+url.QueryEscape(outside.ShortID), nil, headers)
@@ -98,7 +98,7 @@ func TestIssueScopedIncompleteBodyDoesNotBlockAnotherMutation(t *testing.T) {
 			env := testenv.New(t, testenv.WithAuthToken("bootstrap-token"), testenv.WithRequireTokenIdentity())
 			project, err := env.DB.CreateProject(t.Context(), "example-project")
 			require.NoError(t, err)
-			root := createScopedHTTPTestIssue(t, env, project.ID, "Root", nil)
+			root := testfix.CreateIssue(t, env.DB, project.ID, "Root", nil)
 			expiresAt := time.Now().UTC().Add(time.Hour)
 			params := db.CreateAPITokenParams{
 				PlaintextToken: "worker-token", Actor: "worker-a", AdminActor: db.BootstrapActor,
@@ -163,9 +163,9 @@ func TestIssueScopedTokenNarrowsListBeforeLimitAndHidesDirectLookups(t *testing.
 	env := testenv.New(t, testenv.WithAuthToken("bootstrap-token"), testenv.WithRequireTokenIdentity())
 	project, err := env.DB.CreateProject(t.Context(), "example-project")
 	require.NoError(t, err)
-	root := createScopedHTTPTestIssue(t, env, project.ID, "Root", nil)
-	child := createScopedHTTPTestIssue(t, env, project.ID, "Child", &root)
-	outside := createScopedHTTPTestIssue(t, env, project.ID, "Outside", nil)
+	root := testfix.CreateIssue(t, env.DB, project.ID, "Root", nil)
+	child := testfix.CreateIssue(t, env.DB, project.ID, "Child", &root)
+	outside := testfix.CreateIssue(t, env.DB, project.ID, "Outside", nil)
 	_, _, err = env.DB.AddLabelAndEvent(t.Context(), child.ID, db.LabelEventParams{
 		EventType: "issue.labeled", Label: "inside", Actor: "coordinator",
 	})
@@ -249,12 +249,12 @@ func TestIssueScopedTokenReadsMetadataOnlyInsideSubtree(t *testing.T) {
 	env := testenv.New(t, testenv.WithAuthToken("bootstrap-token"), testenv.WithRequireTokenIdentity())
 	project, err := env.DB.CreateProject(t.Context(), "example-project")
 	require.NoError(t, err)
-	root := createScopedHTTPTestIssue(t, env, project.ID, "Root", nil)
-	child := createScopedHTTPTestIssue(t, env, project.ID, "Child", &root)
-	outside := createScopedHTTPTestIssue(t, env, project.ID, "Outside", nil)
+	root := testfix.CreateIssue(t, env.DB, project.ID, "Root", nil)
+	child := testfix.CreateIssue(t, env.DB, project.ID, "Child", &root)
+	outside := testfix.CreateIssue(t, env.DB, project.ID, "Outside", nil)
 	otherProject, err := env.DB.CreateProject(t.Context(), "other-project")
 	require.NoError(t, err)
-	foreign := createScopedHTTPTestIssue(t, env, otherProject.ID, "Foreign", nil)
+	foreign := testfix.CreateIssue(t, env.DB, otherProject.ID, "Foreign", nil)
 	expiresAt := time.Now().UTC().Add(time.Hour)
 	_, _, err = env.DB.CreateAPIToken(t.Context(), db.CreateAPITokenParams{
 		PlaintextToken: "worker-token", Actor: "worker-a", AdminActor: db.BootstrapActor,
@@ -291,8 +291,8 @@ func TestIssueScopedTokenCannotUseLeaseRoutesOutsideSubtree(t *testing.T) {
 	require.NoError(t, err)
 	_, err = env.DB.EnableProjectFederation(t.Context(), project.ID, "coordinator")
 	require.NoError(t, err)
-	root := createScopedHTTPTestIssue(t, env, project.ID, "Root", nil)
-	outside := createScopedHTTPTestIssue(t, env, project.ID, "Outside", nil)
+	root := testfix.CreateIssue(t, env.DB, project.ID, "Root", nil)
+	outside := testfix.CreateIssue(t, env.DB, project.ID, "Outside", nil)
 	expiresAt := time.Now().UTC().Add(time.Hour)
 	_, _, err = env.DB.CreateAPIToken(t.Context(), db.CreateAPITokenParams{
 		PlaintextToken: "worker-token", Actor: "worker-a", AdminActor: db.BootstrapActor,
@@ -320,8 +320,8 @@ func TestIssueScopedTokenCannotRemoveParentLink(t *testing.T) {
 	env := testenv.New(t, testenv.WithAuthToken("bootstrap-token"), testenv.WithRequireTokenIdentity())
 	project, err := env.DB.CreateProject(t.Context(), "example-project")
 	require.NoError(t, err)
-	root := createScopedHTTPTestIssue(t, env, project.ID, "Root", nil)
-	child := createScopedHTTPTestIssue(t, env, project.ID, "Child", &root)
+	root := testfix.CreateIssue(t, env.DB, project.ID, "Root", nil)
+	child := testfix.CreateIssue(t, env.DB, project.ID, "Child", &root)
 	parentLink, err := env.DB.ParentOf(t.Context(), child.ID)
 	require.NoError(t, err)
 	expiresAt := time.Now().UTC().Add(time.Hour)
@@ -347,7 +347,7 @@ func TestIssueScopedTokenStopsWorkingWhenProjectBecomesSpoke(t *testing.T) {
 	env := testenv.New(t, testenv.WithAuthToken("bootstrap-token"), testenv.WithRequireTokenIdentity())
 	project, err := env.DB.CreateProject(t.Context(), "example-project")
 	require.NoError(t, err)
-	root := createScopedHTTPTestIssue(t, env, project.ID, "Root", nil)
+	root := testfix.CreateIssue(t, env.DB, project.ID, "Root", nil)
 	expiresAt := time.Now().UTC().Add(time.Hour)
 	_, _, err = env.DB.CreateAPIToken(t.Context(), db.CreateAPITokenParams{
 		PlaintextToken: "worker-token", Actor: "worker-a", AdminActor: db.BootstrapActor,
@@ -373,7 +373,7 @@ func TestIssueScopedMutationRechecksExpiryAfterReadingBody(t *testing.T) {
 	env := testenv.New(t, testenv.WithAuthToken("bootstrap-token"), testenv.WithRequireTokenIdentity())
 	project, err := env.DB.CreateProject(t.Context(), "example-project")
 	require.NoError(t, err)
-	root := createScopedHTTPTestIssue(t, env, project.ID, "Root", nil)
+	root := testfix.CreateIssue(t, env.DB, project.ID, "Root", nil)
 	expiresAt := time.Now().UTC().Add(300 * time.Millisecond)
 	_, _, err = env.DB.CreateAPIToken(t.Context(), db.CreateAPITokenParams{
 		PlaintextToken: "worker-token", Actor: "worker-a", AdminActor: db.BootstrapActor,
@@ -426,9 +426,9 @@ func TestIssueScopedReceiptReplayRechecksCurrentMembership(t *testing.T) {
 	env := testenv.New(t, testenv.WithAuthToken("bootstrap-token"), testenv.WithRequireTokenIdentity())
 	project, err := env.DB.CreateProject(t.Context(), "example-project")
 	require.NoError(t, err)
-	root := createScopedHTTPTestIssue(t, env, project.ID, "Root", nil)
-	commentTarget := createScopedHTTPTestIssue(t, env, project.ID, "Comment target", &root)
-	closeTarget := createScopedHTTPTestIssue(t, env, project.ID, "Close target", &root)
+	root := testfix.CreateIssue(t, env.DB, project.ID, "Root", nil)
+	commentTarget := testfix.CreateIssue(t, env.DB, project.ID, "Comment target", &root)
+	closeTarget := testfix.CreateIssue(t, env.DB, project.ID, "Close target", &root)
 	expiresAt := time.Now().UTC().Add(time.Hour)
 	_, _, err = env.DB.CreateAPIToken(t.Context(), db.CreateAPITokenParams{
 		PlaintextToken: "worker-token", Actor: "worker-a", AdminActor: db.BootstrapActor,
@@ -515,10 +515,10 @@ func TestIssueScopedCloseResponseAndRefusalHideOutsideRelationships(t *testing.T
 	})
 	require.NoError(t, err)
 	require.Equal(t, "mman", outsideParent.ShortID)
-	root := createScopedHTTPTestIssue(t, env, project.ID, "Root", &outsideParent)
+	root := testfix.CreateIssue(t, env.DB, project.ID, "Root", &outsideParent)
 	otherProject, err := env.DB.CreateProject(t.Context(), "other-project")
 	require.NoError(t, err)
-	hiddenChild := createScopedHTTPTestIssue(t, env, otherProject.ID, "Hidden child title", nil)
+	hiddenChild := testfix.CreateIssue(t, env.DB, otherProject.ID, "Hidden child title", nil)
 	_, err = env.DB.CreateLink(t.Context(), db.CreateLinkParams{
 		FromIssueID: hiddenChild.ID, ToIssueID: root.ID, Type: "parent", Author: "coordinator",
 	})
@@ -564,7 +564,7 @@ func TestIssueScopedTokenReceivesOnlyItsMinimalProjectIdentity(t *testing.T) {
 	require.NoError(t, err)
 	other, err := env.DB.CreateProject(t.Context(), "other-project")
 	require.NoError(t, err)
-	root := createScopedHTTPTestIssue(t, env, project.ID, "Root", nil)
+	root := testfix.CreateIssue(t, env.DB, project.ID, "Root", nil)
 	expiresAt := time.Now().UTC().Add(time.Hour)
 	_, _, err = env.DB.CreateAPIToken(t.Context(), db.CreateAPITokenParams{
 		PlaintextToken: "worker-token", Actor: "worker-a", AdminActor: db.BootstrapActor,
@@ -602,8 +602,8 @@ func TestIssueScopedTokenCreatesOnlyExplicitChildrenOfAccessibleIssues(t *testin
 	env := testenv.New(t, testenv.WithAuthToken("bootstrap-token"), testenv.WithRequireTokenIdentity())
 	project, err := env.DB.CreateProject(t.Context(), "example-project")
 	require.NoError(t, err)
-	root := createScopedHTTPTestIssue(t, env, project.ID, "Root", nil)
-	outside := createScopedHTTPTestIssue(t, env, project.ID, "Outside", nil)
+	root := testfix.CreateIssue(t, env.DB, project.ID, "Root", nil)
+	outside := testfix.CreateIssue(t, env.DB, project.ID, "Outside", nil)
 	expiresAt := time.Now().UTC().Add(time.Hour)
 	_, _, err = env.DB.CreateAPIToken(t.Context(), db.CreateAPITokenParams{
 		PlaintextToken: "worker-token", Actor: "worker-a", AdminActor: db.BootstrapActor,
@@ -643,9 +643,9 @@ func TestIssueScopedTokenNarrowsBrowserSnapshotAndReferences(t *testing.T) {
 	env := testenv.New(t, testenv.WithAuthToken("bootstrap-token"), testenv.WithRequireTokenIdentity())
 	project, err := env.DB.CreateProject(t.Context(), "example-project")
 	require.NoError(t, err)
-	root := createScopedHTTPTestIssue(t, env, project.ID, "Root", nil)
-	child := createScopedHTTPTestIssue(t, env, project.ID, "Child", &root)
-	outside := createScopedHTTPTestIssue(t, env, project.ID, "Outside", nil)
+	root := testfix.CreateIssue(t, env.DB, project.ID, "Root", nil)
+	child := testfix.CreateIssue(t, env.DB, project.ID, "Child", &root)
+	outside := testfix.CreateIssue(t, env.DB, project.ID, "Outside", nil)
 	expiresAt := time.Now().UTC().Add(time.Hour)
 	_, _, err = env.DB.CreateAPIToken(t.Context(), db.CreateAPITokenParams{
 		PlaintextToken: "worker-token", Actor: "worker-a", AdminActor: db.BootstrapActor,
@@ -713,9 +713,9 @@ func TestIssueScopedTokenProjectsEventsWithoutOutsideIdentities(t *testing.T) {
 	env := testenv.New(t, testenv.WithAuthToken("bootstrap-token"), testenv.WithRequireTokenIdentity())
 	project, err := env.DB.CreateProject(t.Context(), "example-project")
 	require.NoError(t, err)
-	root := createScopedHTTPTestIssue(t, env, project.ID, "Root", nil)
-	child := createScopedHTTPTestIssue(t, env, project.ID, "Child", &root)
-	outside := createScopedHTTPTestIssue(t, env, project.ID, "Outside", nil)
+	root := testfix.CreateIssue(t, env.DB, project.ID, "Root", nil)
+	child := testfix.CreateIssue(t, env.DB, project.ID, "Child", &root)
+	outside := testfix.CreateIssue(t, env.DB, project.ID, "Outside", nil)
 	_, err = env.DB.CreateLink(t.Context(), db.CreateLinkParams{
 		FromIssueID: child.ID, ToIssueID: outside.ID,
 		Type: "related", Author: "coordinator",
@@ -767,10 +767,10 @@ func TestIssueScopedPollResetsWhenHiddenBlockerChangesReadiness(t *testing.T) {
 	require.NoError(t, err)
 	otherProject, err := env.DB.CreateProject(t.Context(), "other-project")
 	require.NoError(t, err)
-	root := createScopedHTTPTestIssue(t, env, project.ID, "Root", nil)
-	child := createScopedHTTPTestIssue(t, env, project.ID, "Child", &root)
-	outside := createScopedHTTPTestIssue(t, env, otherProject.ID, "Outside blocker", nil)
-	unrelated := createScopedHTTPTestIssue(t, env, otherProject.ID, "Unrelated work", nil)
+	root := testfix.CreateIssue(t, env.DB, project.ID, "Root", nil)
+	child := testfix.CreateIssue(t, env.DB, project.ID, "Child", &root)
+	outside := testfix.CreateIssue(t, env.DB, otherProject.ID, "Outside blocker", nil)
+	unrelated := testfix.CreateIssue(t, env.DB, otherProject.ID, "Unrelated work", nil)
 	_, err = env.DB.CreateLink(t.Context(), db.CreateLinkParams{
 		FromIssueID: outside.ID,
 		ToIssueID:   child.ID,
@@ -849,8 +849,8 @@ func TestIssueScopedPollResetsWhenHiddenCreatedIssueBlocksAccessibleIssue(t *tes
 	require.NoError(t, err)
 	otherProject, err := env.DB.CreateProject(t.Context(), "other-project")
 	require.NoError(t, err)
-	root := createScopedHTTPTestIssue(t, env, project.ID, "Root", nil)
-	child := createScopedHTTPTestIssue(t, env, project.ID, "Child", &root)
+	root := testfix.CreateIssue(t, env.DB, project.ID, "Root", nil)
+	child := testfix.CreateIssue(t, env.DB, project.ID, "Child", &root)
 	expiresAt := time.Now().UTC().Add(time.Hour)
 	_, _, err = env.DB.CreateAPIToken(t.Context(), db.CreateAPITokenParams{
 		PlaintextToken: "worker-token", Actor: "worker-a", AdminActor: db.BootstrapActor,
@@ -913,8 +913,8 @@ func TestIssueScopedPollResetsWhenScopedProjectRenamed(t *testing.T) {
 	require.NoError(t, err)
 	otherProject, err := env.DB.CreateProject(t.Context(), "other-project")
 	require.NoError(t, err)
-	root := createScopedHTTPTestIssue(t, env, project.ID, "Root", nil)
-	_ = createScopedHTTPTestIssue(t, env, project.ID, "Child", &root)
+	root := testfix.CreateIssue(t, env.DB, project.ID, "Root", nil)
+	_ = testfix.CreateIssue(t, env.DB, project.ID, "Child", &root)
 	expiresAt := time.Now().UTC().Add(time.Hour)
 	_, _, err = env.DB.CreateAPIToken(t.Context(), db.CreateAPITokenParams{
 		PlaintextToken: "worker-token", Actor: "worker-a", AdminActor: db.BootstrapActor,
@@ -984,9 +984,9 @@ func TestIssueScopedPollResetsWhenCompoundEditMovesChildOutsideSubtree(t *testin
 	env := testenv.New(t, testenv.WithAuthToken("bootstrap-token"), testenv.WithRequireTokenIdentity())
 	project, err := env.DB.CreateProject(t.Context(), "example-project")
 	require.NoError(t, err)
-	root := createScopedHTTPTestIssue(t, env, project.ID, "Root", nil)
-	child := createScopedHTTPTestIssue(t, env, project.ID, "Child", &root)
-	outside := createScopedHTTPTestIssue(t, env, project.ID, "Outside parent", nil)
+	root := testfix.CreateIssue(t, env.DB, project.ID, "Root", nil)
+	child := testfix.CreateIssue(t, env.DB, project.ID, "Child", &root)
+	outside := testfix.CreateIssue(t, env.DB, project.ID, "Outside parent", nil)
 	expiresAt := time.Now().UTC().Add(time.Hour)
 	_, _, err = env.DB.CreateAPIToken(t.Context(), db.CreateAPITokenParams{
 		PlaintextToken: "worker-token", Actor: "worker-a", AdminActor: db.BootstrapActor,
@@ -1032,9 +1032,9 @@ func TestIssueScopedSSELiveResetsWhenHiddenBlockerChangesReadiness(t *testing.T)
 	require.NoError(t, err)
 	otherProject, err := env.DB.CreateProject(t.Context(), "other-project")
 	require.NoError(t, err)
-	root := createScopedHTTPTestIssue(t, env, project.ID, "Root", nil)
-	child := createScopedHTTPTestIssue(t, env, project.ID, "Child", &root)
-	outside := createScopedHTTPTestIssue(t, env, otherProject.ID, "Outside blocker", nil)
+	root := testfix.CreateIssue(t, env.DB, project.ID, "Root", nil)
+	child := testfix.CreateIssue(t, env.DB, project.ID, "Child", &root)
+	outside := testfix.CreateIssue(t, env.DB, otherProject.ID, "Outside blocker", nil)
 	_, err = env.DB.CreateLink(t.Context(), db.CreateLinkParams{
 		FromIssueID: outside.ID,
 		ToIssueID:   child.ID,
@@ -1059,8 +1059,8 @@ func TestIssueScopedSSELiveResetsWhenHiddenBlockerChangesReadiness(t *testing.T)
 
 	headers := http.Header{}
 	headers.Set("Authorization", "Bearer worker-token")
-	stream := openSSE(t, env,
-		"project_id="+strconv.FormatInt(project.ID, 10)+"&after_id="+strconv.FormatInt(afterID, 10),
+	stream := daemontest.OpenStream(t, env,
+		"/api/v1/events/stream?project_id="+strconv.FormatInt(project.ID, 10)+"&after_id="+strconv.FormatInt(afterID, 10),
 		headers)
 	defer func() { _ = stream.Body.Close() }()
 	framer := daemontest.NewSSEFramer(stream.Body)
@@ -1109,15 +1109,4 @@ func assertMinimalScopedProject(t *testing.T, raw map[string]any, project db.Pro
 	for _, forbidden := range []string{"deleted_at", "stats"} {
 		require.NotContains(t, raw, forbidden)
 	}
-}
-
-func createScopedHTTPTestIssue(t *testing.T, env *testenv.Env, projectID int64, title string, parent *db.Issue) db.Issue {
-	t.Helper()
-	params := db.CreateIssueParams{ProjectID: projectID, Title: title, Author: "coordinator"}
-	if parent != nil {
-		params.Links = []db.InitialLink{{Type: "parent", ToNumber: parent.ID}}
-	}
-	issue, _, err := env.DB.CreateIssue(t.Context(), params)
-	require.NoError(t, err)
-	return issue
 }

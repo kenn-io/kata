@@ -29,23 +29,9 @@ func moveURL(env *testenv.Env, fromPID int64, ref string) string {
 	return fmt.Sprintf("%s/api/v1/projects/%d/issues/%s/actions/move", env.URL, fromPID, ref)
 }
 
-// seedMovePair sets up two projects (src, tgt) and one issue in src.
-func seedMovePair(t *testing.T, env *testenv.Env) (db.Project, db.Project, db.Issue) {
-	t.Helper()
-	src, err := env.DB.CreateProject(t.Context(), "src")
-	require.NoError(t, err)
-	tgt, err := env.DB.CreateProject(t.Context(), "tgt")
-	require.NoError(t, err)
-	iss, _, err := env.DB.CreateIssue(t.Context(), db.CreateIssueParams{
-		ProjectID: src.ID, Title: "Move me", Author: "tester",
-	})
-	require.NoError(t, err)
-	return src, tgt, iss
-}
-
 func TestMoveIssue_HappyPath(t *testing.T) {
 	env := testenv.New(t, testenv.WithAuthToken("tok"))
-	src, tgt, iss := seedMovePair(t, env)
+	src, tgt, iss := daemontest.SeedMovePair(t, env)
 	before, err := env.DB.MaxEventID(t.Context())
 	require.NoError(t, err)
 	sub := env.Broadcaster.Subscribe(httpd.SubFilter{})
@@ -53,7 +39,7 @@ func TestMoveIssue_HappyPath(t *testing.T) {
 
 	body := fmt.Sprintf(`{"actor":"tester","to_project_uid":%q}`, tgt.UID)
 	ifMatch := fmt.Sprintf(`"rev-%d"`, iss.Revision)
-	resp := doPostWithIfMatch(t, env, moveURL(env, src.ID, iss.ShortID), body, ifMatch)
+	resp := daemontest.DoPostWithIfMatch(t, env, moveURL(env, src.ID, iss.ShortID), body, ifMatch)
 	defer func() { _ = resp.Body.Close() }()
 	raw, _ := io.ReadAll(resp.Body)
 	require.Equalf(t, http.StatusOK, resp.StatusCode, "body: %s", raw)
@@ -101,7 +87,7 @@ func TestMoveIssue_HappyPath(t *testing.T) {
 // conflict that identifies the colliding source identity.
 func TestMoveIssue_ImportMappingCollisionReturns409(t *testing.T) {
 	env := testenv.New(t, testenv.WithAuthToken("tok"))
-	src, tgt, iss := seedMovePair(t, env)
+	src, tgt, iss := daemontest.SeedMovePair(t, env)
 	tgtIssue, _, err := env.DB.CreateIssue(t.Context(), db.CreateIssueParams{
 		ProjectID: tgt.ID, Title: "existing mapped issue", Author: "tester",
 	})
@@ -118,7 +104,7 @@ func TestMoveIssue_ImportMappingCollisionReturns409(t *testing.T) {
 
 	body := fmt.Sprintf(`{"actor":"tester","to_project_uid":%q}`, tgt.UID)
 	ifMatch := fmt.Sprintf(`"rev-%d"`, iss.Revision)
-	resp := doPostWithIfMatch(t, env, moveURL(env, src.ID, iss.ShortID), body, ifMatch)
+	resp := daemontest.DoPostWithIfMatch(t, env, moveURL(env, src.ID, iss.ShortID), body, ifMatch)
 	defer func() { _ = resp.Body.Close() }()
 	raw, err := io.ReadAll(resp.Body)
 	require.NoError(t, err)
@@ -147,10 +133,10 @@ func TestMoveIssue_ImportMappingCollisionReturns409(t *testing.T) {
 
 func TestMoveIssue_StaleIfMatch_412(t *testing.T) {
 	env := testenv.New(t, testenv.WithAuthToken("tok"))
-	src, tgt, iss := seedMovePair(t, env)
+	src, tgt, iss := daemontest.SeedMovePair(t, env)
 
 	body := fmt.Sprintf(`{"actor":"tester","to_project_uid":%q}`, tgt.UID)
-	resp := doPostWithIfMatch(t, env, moveURL(env, src.ID, iss.ShortID), body, `"rev-99"`)
+	resp := daemontest.DoPostWithIfMatch(t, env, moveURL(env, src.ID, iss.ShortID), body, `"rev-99"`)
 	defer func() { _ = resp.Body.Close() }()
 	assert.Equal(t, http.StatusPreconditionFailed, resp.StatusCode)
 }
@@ -161,7 +147,7 @@ func TestMoveIssue_StaleIfMatch_412(t *testing.T) {
 // the table; the expectation is uniformly 400.
 func TestMoveIssue_RequestShape_400(t *testing.T) {
 	env := testenv.New(t, testenv.WithAuthToken("tok"))
-	src, tgt, iss := seedMovePair(t, env)
+	src, tgt, iss := daemontest.SeedMovePair(t, env)
 	fullBody := fmt.Sprintf(`{"actor":"tester","to_project_uid":%q}`, tgt.UID)
 	validIfMatch := fmt.Sprintf(`"rev-%d"`, iss.Revision)
 
@@ -177,7 +163,7 @@ func TestMoveIssue_RequestShape_400(t *testing.T) {
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			resp := doPostWithIfMatch(t, env, moveURL(env, src.ID, iss.ShortID), c.body, c.ifMatch)
+			resp := daemontest.DoPostWithIfMatch(t, env, moveURL(env, src.ID, iss.ShortID), c.body, c.ifMatch)
 			defer func() { _ = resp.Body.Close() }()
 			assert.Equal(t, http.StatusBadRequest, resp.StatusCode)
 		})
@@ -189,11 +175,11 @@ func TestMoveIssue_RequestShape_400(t *testing.T) {
 // a 400 envelope rather than letting the DB layer respond with a generic 500.
 func TestMoveIssue_SameProject_400(t *testing.T) {
 	env := testenv.New(t, testenv.WithAuthToken("tok"))
-	src, _, iss := seedMovePair(t, env)
+	src, _, iss := daemontest.SeedMovePair(t, env)
 
 	body := fmt.Sprintf(`{"actor":"tester","to_project_uid":%q}`, src.UID)
 	ifMatch := fmt.Sprintf(`"rev-%d"`, iss.Revision)
-	resp := doPostWithIfMatch(t, env, moveURL(env, src.ID, iss.ShortID), body, ifMatch)
+	resp := daemontest.DoPostWithIfMatch(t, env, moveURL(env, src.ID, iss.ShortID), body, ifMatch)
 	defer func() { _ = resp.Body.Close() }()
 	bs, _ := io.ReadAll(resp.Body)
 	daemontest.AssertAPIError(t, resp.StatusCode, bs, http.StatusBadRequest, "same_project")
@@ -201,19 +187,19 @@ func TestMoveIssue_SameProject_400(t *testing.T) {
 
 func TestMoveIssue_ToProjectUIDNotFound_404(t *testing.T) {
 	env := testenv.New(t, testenv.WithAuthToken("tok"))
-	src, _, iss := seedMovePair(t, env)
+	src, _, iss := daemontest.SeedMovePair(t, env)
 
 	// A syntactically valid ULID that doesn't resolve to any project.
 	body := `{"actor":"tester","to_project_uid":"01ARZ3NDEKTSV4RRFFQ69G5FAV"}`
 	ifMatch := fmt.Sprintf(`"rev-%d"`, iss.Revision)
-	resp := doPostWithIfMatch(t, env, moveURL(env, src.ID, iss.ShortID), body, ifMatch)
+	resp := daemontest.DoPostWithIfMatch(t, env, moveURL(env, src.ID, iss.ShortID), body, ifMatch)
 	defer func() { _ = resp.Body.Close() }()
 	assert.Equal(t, http.StatusNotFound, resp.StatusCode)
 }
 
 func TestMoveIssue_SourceProjectArchived_404(t *testing.T) {
 	env := testenv.New(t, testenv.WithAuthToken("tok"))
-	src, tgt, iss := seedMovePair(t, env)
+	src, tgt, iss := daemontest.SeedMovePair(t, env)
 
 	// Soft-delete the source project directly via SQL so ActiveProjectByID rejects it.
 	_, err := env.DB.ExecContext(t.Context(),
@@ -223,14 +209,14 @@ func TestMoveIssue_SourceProjectArchived_404(t *testing.T) {
 
 	body := fmt.Sprintf(`{"actor":"tester","to_project_uid":%q}`, tgt.UID)
 	ifMatch := fmt.Sprintf(`"rev-%d"`, iss.Revision)
-	resp := doPostWithIfMatch(t, env, moveURL(env, src.ID, iss.ShortID), body, ifMatch)
+	resp := daemontest.DoPostWithIfMatch(t, env, moveURL(env, src.ID, iss.ShortID), body, ifMatch)
 	defer func() { _ = resp.Body.Close() }()
 	assert.Equal(t, http.StatusNotFound, resp.StatusCode)
 }
 
 func TestMoveIssue_TargetProjectArchived_404(t *testing.T) {
 	env := testenv.New(t, testenv.WithAuthToken("tok"))
-	src, tgt, iss := seedMovePair(t, env)
+	src, tgt, iss := daemontest.SeedMovePair(t, env)
 
 	// Archive the target project.
 	_, err := env.DB.ExecContext(t.Context(),
@@ -240,17 +226,17 @@ func TestMoveIssue_TargetProjectArchived_404(t *testing.T) {
 
 	body := fmt.Sprintf(`{"actor":"tester","to_project_uid":%q}`, tgt.UID)
 	ifMatch := fmt.Sprintf(`"rev-%d"`, iss.Revision)
-	resp := doPostWithIfMatch(t, env, moveURL(env, src.ID, iss.ShortID), body, ifMatch)
+	resp := daemontest.DoPostWithIfMatch(t, env, moveURL(env, src.ID, iss.ShortID), body, ifMatch)
 	defer func() { _ = resp.Body.Close() }()
 	assert.Equal(t, http.StatusNotFound, resp.StatusCode)
 }
 
 func TestMoveIssue_IssueNotFound_404(t *testing.T) {
 	env := testenv.New(t, testenv.WithAuthToken("tok"))
-	src, tgt, _ := seedMovePair(t, env)
+	src, tgt, _ := daemontest.SeedMovePair(t, env)
 
 	body := fmt.Sprintf(`{"actor":"tester","to_project_uid":%q}`, tgt.UID)
-	resp := doPostWithIfMatch(t, env, moveURL(env, src.ID, "zzzz9"), body, `"rev-1"`)
+	resp := daemontest.DoPostWithIfMatch(t, env, moveURL(env, src.ID, "zzzz9"), body, `"rev-1"`)
 	defer func() { _ = resp.Body.Close() }()
 	assert.Equal(t, http.StatusNotFound, resp.StatusCode)
 }
@@ -260,7 +246,7 @@ func TestMoveIssue_IssueNotFound_404(t *testing.T) {
 // stable across a move, so every edge survives verbatim.
 func TestMoveIssue_PreservesLinks(t *testing.T) {
 	env := testenv.New(t, testenv.WithAuthToken("tok"))
-	src, tgt, iss := seedMovePair(t, env)
+	src, tgt, iss := daemontest.SeedMovePair(t, env)
 
 	peer, _, err := env.DB.CreateIssue(t.Context(), db.CreateIssueParams{
 		ProjectID: src.ID, Title: "peer stays behind", Author: "tester",
@@ -275,7 +261,7 @@ func TestMoveIssue_PreservesLinks(t *testing.T) {
 
 	body := fmt.Sprintf(`{"actor":"tester","to_project_uid":%q}`, tgt.UID)
 	ifMatch := fmt.Sprintf(`"rev-%d"`, iss.Revision)
-	resp := doPostWithIfMatch(t, env, moveURL(env, src.ID, iss.ShortID), body, ifMatch)
+	resp := daemontest.DoPostWithIfMatch(t, env, moveURL(env, src.ID, iss.ShortID), body, ifMatch)
 	defer func() { _ = resp.Body.Close() }()
 	raw, _ := io.ReadAll(resp.Body)
 	require.Equalf(t, http.StatusOK, resp.StatusCode, "move must succeed with links anchored; body: %s", raw)
@@ -291,7 +277,7 @@ func TestMoveIssue_PreservesLinks(t *testing.T) {
 
 func TestMoveIssue_RecurrencePinned_409(t *testing.T) {
 	env := testenv.New(t, testenv.WithAuthToken("tok"))
-	src, tgt, iss := seedMovePair(t, env)
+	src, tgt, iss := daemontest.SeedMovePair(t, env)
 
 	// Pin the issue to a recurrence by inserting a recurrences row and
 	// pointing issues.recurrence_id at it. This mirrors the DB-layer test
@@ -314,8 +300,8 @@ func TestMoveIssue_RecurrencePinned_409(t *testing.T) {
 
 	body := fmt.Sprintf(`{"actor":"tester","to_project_uid":%q}`, tgt.UID)
 	ifMatch := fmt.Sprintf(`"rev-%d"`, iss.Revision)
-	resp := doPostWithIfMatch(t, env, moveURL(env, src.ID, iss.ShortID), body, ifMatch)
-	raw := readClose(t, resp)
+	resp := daemontest.DoPostWithIfMatch(t, env, moveURL(env, src.ID, iss.ShortID), body, ifMatch)
+	raw := daemontest.ReadClose(t, resp)
 	daemontest.AssertAPIError(t, resp.StatusCode, raw, http.StatusConflict, "recurrence_pinned")
 	var envelope api.ErrorEnvelope
 	require.NoError(t, json.Unmarshal(raw, &envelope))
@@ -325,7 +311,7 @@ func TestMoveIssue_RecurrencePinned_409(t *testing.T) {
 
 func TestMoveIssue_RecurringParentPinned_409(t *testing.T) {
 	env := testenv.New(t, testenv.WithAuthToken("tok"))
-	src, tgt, parent := seedMovePair(t, env)
+	src, tgt, parent := daemontest.SeedMovePair(t, env)
 	definition := cron.JobDefinition{
 		Version: 1, Kind: "job", Enabled: true,
 		Trigger: cron.Trigger{Kind: "interval", IntervalSeconds: 3600},
@@ -344,7 +330,7 @@ func TestMoveIssue_RecurringParentPinned_409(t *testing.T) {
 
 	body := fmt.Sprintf(`{"actor":"tester","to_project_uid":%q}`, tgt.UID)
 	ifMatch := fmt.Sprintf(`"rev-%d"`, parent.Revision)
-	resp := doPostWithIfMatch(t, env, moveURL(env, src.ID, parent.ShortID), body, ifMatch)
+	resp := daemontest.DoPostWithIfMatch(t, env, moveURL(env, src.ID, parent.ShortID), body, ifMatch)
 	defer func() { _ = resp.Body.Close() }()
 	raw, _ := io.ReadAll(resp.Body)
 	require.Equalf(t, http.StatusConflict, resp.StatusCode, "body: %s", raw)
@@ -426,13 +412,13 @@ func TestMoveIssue_StorageConflicts_409(t *testing.T) {
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			env := testenv.New(t, testenv.WithAuthToken("tok"))
-			src, tgt, issue := seedMovePair(t, env)
+			src, tgt, issue := daemontest.SeedMovePair(t, env)
 			test.seed(t, env, src, tgt, issue)
 
 			body := fmt.Sprintf(`{"actor":"tester","to_project_uid":%q}`, tgt.UID)
 			ifMatch := fmt.Sprintf(`"rev-%d"`, issue.Revision)
-			resp := doPostWithIfMatch(t, env, moveURL(env, src.ID, issue.ShortID), body, ifMatch)
-			raw := readClose(t, resp)
+			resp := daemontest.DoPostWithIfMatch(t, env, moveURL(env, src.ID, issue.ShortID), body, ifMatch)
+			raw := daemontest.ReadClose(t, resp)
 			daemontest.AssertAPIError(t, resp.StatusCode, raw, http.StatusConflict, test.code)
 
 			if test.code == "issue_move_import_mapping_collision" {
@@ -460,7 +446,7 @@ func TestMoveIssue_StorageConflicts_409(t *testing.T) {
 // leak).
 func TestEditIssue_CrossProjectLinkTargets(t *testing.T) {
 	env := testenv.New(t, testenv.WithAuthToken("tok"))
-	src, tgt, iss := seedMovePair(t, env)
+	src, tgt, iss := daemontest.SeedMovePair(t, env)
 	peer1, _, err := env.DB.CreateIssue(t.Context(), db.CreateIssueParams{
 		ProjectID: tgt.ID, Title: "peer one", Author: "tester",
 	})
@@ -477,35 +463,35 @@ func TestEditIssue_CrossProjectLinkTargets(t *testing.T) {
 
 	// 1. Foreign ULID resolves as an add target.
 	body := fmt.Sprintf(`{"actor":"tester","links_delta":{"add_related":[%q]}}`, peer1.UID)
-	resp := doPatch(t, env, subjectPath, body, "")
-	raw := readClose(t, resp)
+	resp := daemontest.DoPatch(t, env, subjectPath, body, "")
+	raw := daemontest.ReadClose(t, resp)
 	require.Equalf(t, http.StatusOK, resp.StatusCode, "body: %s", raw)
 
 	// 2. Foreign qualified short_id resolves as an add target.
 	body = fmt.Sprintf(`{"actor":"tester","links_delta":{"add_blocked_by":[%q]}}`,
 		tgt.Name+"#"+peer2.ShortID)
-	resp = doPatch(t, env, subjectPath, body, "")
-	raw = readClose(t, resp)
+	resp = daemontest.DoPatch(t, env, subjectPath, body, "")
+	raw = daemontest.ReadClose(t, resp)
 	require.Equalf(t, http.StatusOK, resp.StatusCode, "body: %s", raw)
 
 	// 3. Cross-project set_parent via the edit path must work (not only POST
 	// /links), and remove_parent must then clean it up.
 	qualifiedPeer3 := tgt.Name + "#" + peer3.ShortID
 	body = fmt.Sprintf(`{"actor":"tester","links_delta":{"set_parent":%q}}`, qualifiedPeer3)
-	resp = doPatch(t, env, subjectPath, body, "")
-	raw = readClose(t, resp)
+	resp = daemontest.DoPatch(t, env, subjectPath, body, "")
+	raw = daemontest.ReadClose(t, resp)
 	require.Equalf(t, http.StatusOK, resp.StatusCode, "set_parent body: %s", raw)
 
 	body = fmt.Sprintf(`{"actor":"tester","links_delta":{"remove_parent":%q}}`, qualifiedPeer3)
-	resp = doPatch(t, env, subjectPath, body, "")
-	raw = readClose(t, resp)
+	resp = daemontest.DoPatch(t, env, subjectPath, body, "")
+	raw = daemontest.ReadClose(t, resp)
 	require.Equalf(t, http.StatusOK, resp.StatusCode, "remove_parent body: %s", raw)
 
 	// 4. A nonexistent ULID is a plain issue_not_found with no same-project
 	// verbiage.
 	bogus := `{"actor":"tester","links_delta":{"add_related":["01ZZZZZZZZZZZZZZZZZZZZZZZZ"]}}`
-	resp = doPatch(t, env, subjectPath, bogus, "")
-	raw = readClose(t, resp)
+	resp = daemontest.DoPatch(t, env, subjectPath, bogus, "")
+	raw = daemontest.ReadClose(t, resp)
 	require.Equalf(t, http.StatusNotFound, resp.StatusCode, "body: %s", raw)
 	var env404 struct {
 		Error struct {
@@ -527,8 +513,8 @@ func TestEditIssue_CrossProjectLinkTargets(t *testing.T) {
 	_, _, _, err = env.DB.SoftDeleteIssue(t.Context(), softDeleted.ID, "tester", "")
 	require.NoError(t, err)
 	body = fmt.Sprintf(`{"actor":"tester","links_delta":{"add_related":[%q]}}`, softDeleted.UID)
-	resp = doPatch(t, env, subjectPath, body, "")
-	raw = readClose(t, resp)
+	resp = daemontest.DoPatch(t, env, subjectPath, body, "")
+	raw = daemontest.ReadClose(t, resp)
 	require.Equalf(t, http.StatusNotFound, resp.StatusCode, "soft-deleted add body: %s", raw)
 }
 
@@ -538,7 +524,7 @@ func TestEditIssue_CrossProjectLinkTargets(t *testing.T) {
 // always be cleaned up.
 func TestEditIssue_ArchivedPeerRules(t *testing.T) {
 	env := testenv.New(t, testenv.WithAuthToken("tok"))
-	src, tgt, iss := seedMovePair(t, env)
+	src, tgt, iss := daemontest.SeedMovePair(t, env)
 	peer, _, err := env.DB.CreateIssue(t.Context(), db.CreateIssueParams{
 		ProjectID: tgt.ID, Title: "peer to archive", Author: "tester",
 	})
@@ -547,8 +533,8 @@ func TestEditIssue_ArchivedPeerRules(t *testing.T) {
 
 	// 1. Link subject→peer while the peer's project is active.
 	body := fmt.Sprintf(`{"actor":"tester","links_delta":{"add_related":[%q]}}`, peer.UID)
-	resp := doPatch(t, env, subjectPath, body, "")
-	raw := readClose(t, resp)
+	resp := daemontest.DoPatch(t, env, subjectPath, body, "")
+	raw := daemontest.ReadClose(t, resp)
 	require.Equalf(t, http.StatusOK, resp.StatusCode, "body: %s", raw)
 
 	// 2. Archive the peer's project.
@@ -559,8 +545,8 @@ func TestEditIssue_ArchivedPeerRules(t *testing.T) {
 
 	// 3. A new add against the archived peer is rejected.
 	body = fmt.Sprintf(`{"actor":"tester","links_delta":{"add_blocks":[%q]}}`, peer.UID)
-	resp = doPatch(t, env, subjectPath, body, "")
-	raw = readClose(t, resp)
+	resp = daemontest.DoPatch(t, env, subjectPath, body, "")
+	raw = daemontest.ReadClose(t, resp)
 	require.Equalf(t, http.StatusConflict, resp.StatusCode, "body: %s", raw)
 	var env409 struct {
 		Error struct {
@@ -577,8 +563,8 @@ func TestEditIssue_ArchivedPeerRules(t *testing.T) {
 
 	// 4. Removing the existing link to the archived peer still resolves.
 	body = fmt.Sprintf(`{"actor":"tester","links_delta":{"remove_related":[%q]}}`, peer.UID)
-	resp = doPatch(t, env, subjectPath, body, "")
-	raw = readClose(t, resp)
+	resp = daemontest.DoPatch(t, env, subjectPath, body, "")
+	raw = daemontest.ReadClose(t, resp)
 	require.Equalf(t, http.StatusOK, resp.StatusCode, "body: %s", raw)
 }
 
@@ -591,7 +577,7 @@ func TestEditIssue_ArchivedPeerRules(t *testing.T) {
 // killing Mutation A.
 func TestEditIssue_ArchivedPeerRules_QualifiedRef(t *testing.T) {
 	env := testenv.New(t, testenv.WithAuthToken("tok"))
-	src, tgt, iss := seedMovePair(t, env)
+	src, tgt, iss := daemontest.SeedMovePair(t, env)
 	peer, _, err := env.DB.CreateIssue(t.Context(), db.CreateIssueParams{
 		ProjectID: tgt.ID, Title: "peer via qualified ref", Author: "tester",
 	})
@@ -601,8 +587,8 @@ func TestEditIssue_ArchivedPeerRules_QualifiedRef(t *testing.T) {
 
 	// 1. Link subject→peer via qualified ref while the peer's project is active.
 	body := fmt.Sprintf(`{"actor":"tester","links_delta":{"add_related":[%q]}}`, qualifiedRef)
-	resp := doPatch(t, env, subjectPath, body, "")
-	raw := readClose(t, resp)
+	resp := daemontest.DoPatch(t, env, subjectPath, body, "")
+	raw := daemontest.ReadClose(t, resp)
 	require.Equalf(t, http.StatusOK, resp.StatusCode, "initial add body: %s", raw)
 
 	// 2. Archive the peer's project.
@@ -616,8 +602,8 @@ func TestEditIssue_ArchivedPeerRules_QualifiedRef(t *testing.T) {
 	// the gate fires). A 404 here would mean the project lookup used the
 	// active-only path and lost the archived project entirely.
 	body = fmt.Sprintf(`{"actor":"tester","links_delta":{"add_blocks":[%q]}}`, qualifiedRef)
-	resp = doPatch(t, env, subjectPath, body, "")
-	raw = readClose(t, resp)
+	resp = daemontest.DoPatch(t, env, subjectPath, body, "")
+	raw = daemontest.ReadClose(t, resp)
 	require.Equalf(t, http.StatusConflict, resp.StatusCode, "add body: %s", raw)
 	var env409 struct {
 		Error struct {
@@ -633,8 +619,8 @@ func TestEditIssue_ArchivedPeerRules_QualifiedRef(t *testing.T) {
 	// still resolves — tolerant removes must work even when the target project
 	// is archived.
 	body = fmt.Sprintf(`{"actor":"tester","links_delta":{"remove_related":[%q]}}`, qualifiedRef)
-	resp = doPatch(t, env, subjectPath, body, "")
-	raw = readClose(t, resp)
+	resp = daemontest.DoPatch(t, env, subjectPath, body, "")
+	raw = daemontest.ReadClose(t, resp)
 	require.Equalf(t, http.StatusOK, resp.StatusCode, "remove body: %s", raw)
 }
 
@@ -642,14 +628,14 @@ func TestMoveIssue_FederationErrorNamesMoveRestriction(t *testing.T) {
 	for _, role := range []db.FederationRole{db.FederationRoleHub, db.FederationRoleSpoke} {
 		t.Run(string(role), func(t *testing.T) {
 			env := testenv.New(t, testenv.WithAuthToken("tok"))
-			src, tgt, iss := seedMovePair(t, env)
+			src, tgt, iss := daemontest.SeedMovePair(t, env)
 			_, err := env.DB.UpsertFederationBinding(t.Context(), db.FederationBinding{
 				ProjectID: src.ID, Role: role, HubURL: "https://hub.example",
 				HubProjectID: src.ID, HubProjectUID: src.UID, Enabled: true,
 			})
 			require.NoError(t, err)
 			body := fmt.Sprintf(`{"actor":"tester","to_project_uid":%q}`, tgt.UID)
-			resp := doPostWithIfMatch(t, env, moveURL(env, src.ID, iss.ShortID), body, `"rev-1"`)
+			resp := daemontest.DoPostWithIfMatch(t, env, moveURL(env, src.ID, iss.ShortID), body, `"rev-1"`)
 			defer func() { _ = resp.Body.Close() }()
 			raw, err := io.ReadAll(resp.Body)
 			require.NoError(t, err)
@@ -661,7 +647,7 @@ func TestMoveIssue_FederationErrorNamesMoveRestriction(t *testing.T) {
 	}
 	t.Run("retained history", func(t *testing.T) {
 		env := testenv.New(t, testenv.WithAuthToken("tok"))
-		src, tgt, issue := seedMovePair(t, env)
+		src, tgt, issue := daemontest.SeedMovePair(t, env)
 		ctx := t.Context()
 		for _, project := range []db.Project{src, tgt} {
 			_, err := env.DB.UpsertFederationBinding(ctx, db.FederationBinding{ProjectID: project.ID, Role: db.FederationRoleSpoke, HubURL: "https://hub.example", HubProjectID: project.ID, HubProjectUID: project.UID, Actor: "new-actor", Enabled: true, PushEnabled: true})
@@ -679,8 +665,8 @@ func TestMoveIssue_FederationErrorNamesMoveRestriction(t *testing.T) {
 		issue, err = env.DB.IssueByID(ctx, issue.ID)
 		require.NoError(t, err)
 		body := fmt.Sprintf(`{"actor":"tester","to_project_uid":%q}`, tgt.UID)
-		resp := doPostWithIfMatch(t, env, moveURL(env, src.ID, issue.ShortID), body, fmt.Sprintf(`"rev-%d"`, issue.Revision))
-		raw := readClose(t, resp)
+		resp := daemontest.DoPostWithIfMatch(t, env, moveURL(env, src.ID, issue.ShortID), body, fmt.Sprintf(`"rev-%d"`, issue.Revision))
+		raw := daemontest.ReadClose(t, resp)
 		require.Equal(t, http.StatusConflict, resp.StatusCode, string(raw))
 		assert.Contains(t, string(raw), `"code":"federated_move_unsupported"`)
 		assert.Contains(t, string(raw), "project has retained local events after rejoin")
@@ -688,9 +674,9 @@ func TestMoveIssue_FederationErrorNamesMoveRestriction(t *testing.T) {
 }
 
 func TestMoveIssuePublishesSubtreeEventsOnce(t *testing.T) {
-	sink := &recordingSink{}
+	sink := &daemontest.RecordingSink{}
 	env := testenv.New(t, func(cfg *httpd.Config) { cfg.Hooks = sink })
-	source, target, root := seedMovePair(t, env)
+	source, target, root := daemontest.SeedMovePair(t, env)
 	child, _, err := env.DB.CreateIssue(t.Context(), db.CreateIssueParams{
 		ProjectID: source.ID, Title: "child", Author: "tester",
 		Links: []db.InitialLink{{Type: "parent", ToNumber: root.ID}},
@@ -726,17 +712,17 @@ func TestMoveIssuePublishesSubtreeEventsOnce(t *testing.T) {
 		t.Fatalf("duplicate move broadcast: %+v", message)
 	default:
 	}
-	captured := sink.snapshot()
+	captured := sink.Snapshot()
 	require.Len(t, captured, 2, "each moved issue must enqueue its hook event once")
 	require.NotEqual(t, captured[0].UID, captured[1].UID)
 }
 
 func TestMoveIssueWakesLiveFormerProjectStream(t *testing.T) {
 	env := testenv.New(t)
-	source, target, issue := seedMovePair(t, env)
+	source, target, issue := daemontest.SeedMovePair(t, env)
 	cursor, err := env.DB.MaxEventID(t.Context())
 	require.NoError(t, err)
-	response := openSSE(t, env, fmt.Sprintf("project_id=%d&after_id=%d", source.ID, cursor-1), nil)
+	response := daemontest.OpenStream(t, env, "/api/v1/events/stream?"+fmt.Sprintf("project_id=%d&after_id=%d", source.ID, cursor-1), nil)
 	defer func() { _ = response.Body.Close() }()
 	framer := daemontest.NewSSEFramer(response.Body)
 	initial, ok := framer.Next(t, 2*time.Second)
@@ -779,11 +765,11 @@ func TestProjectStreamIgnoresUnrelatedEventWakeups(t *testing.T) {
 		counter = &projectEventReadCounter{Storage: cfg.DB}
 		cfg.DB = counter
 	})
-	source, target, _ := seedMovePair(t, env)
+	source, target, _ := daemontest.SeedMovePair(t, env)
 	counter.projectID = source.ID
 	cursor, err := env.DB.MaxEventID(t.Context())
 	require.NoError(t, err)
-	response := openSSE(t, env, fmt.Sprintf("project_id=%d&after_id=%d", source.ID, cursor-1), nil)
+	response := daemontest.OpenStream(t, env, "/api/v1/events/stream?"+fmt.Sprintf("project_id=%d&after_id=%d", source.ID, cursor-1), nil)
 	defer func() { _ = response.Body.Close() }()
 	framer := daemontest.NewSSEFramer(response.Body)
 	initial, ok := framer.Next(t, 2*time.Second)
@@ -807,7 +793,7 @@ func TestProjectStreamIgnoresUnrelatedEventWakeups(t *testing.T) {
 
 func TestMoveIssue_DisabledSyncOnDescendant(t *testing.T) {
 	env := testenv.New(t, testenv.WithAuthToken("tok"))
-	source, target, root := seedMovePair(t, env)
+	source, target, root := daemontest.SeedMovePair(t, env)
 	ctx := t.Context()
 	child, _, err := env.DB.CreateIssue(ctx, db.CreateIssueParams{ProjectID: source.ID, Title: "child", Author: "tester", Links: []db.InitialLink{{Type: "parent", ToNumber: root.ID}}})
 	require.NoError(t, err)
@@ -821,8 +807,8 @@ func TestMoveIssue_DisabledSyncOnDescendant(t *testing.T) {
 	require.NoError(t, err)
 	for _, dry := range []bool{true, false} {
 		body := fmt.Sprintf(`{"actor":"tester","to_project_uid":%q,"dry_run":%t}`, target.UID, dry)
-		resp := doPostWithIfMatch(t, env, moveURL(env, source.ID, root.ShortID), body, fmt.Sprintf(`"rev-%d"`, root.Revision))
-		raw := readClose(t, resp)
+		resp := daemontest.DoPostWithIfMatch(t, env, moveURL(env, source.ID, root.ShortID), body, fmt.Sprintf(`"rev-%d"`, root.Revision))
+		raw := daemontest.ReadClose(t, resp)
 		daemontest.AssertAPIError(t, resp.StatusCode, raw, http.StatusConflict, "issue_move_sync_conflict")
 		require.Contains(t, string(raw), source.Name+"#"+child.ShortID)
 		require.Contains(t, string(raw), binding.SourceKey)
@@ -833,7 +819,7 @@ func TestMoveIssue_DisabledSyncOnDescendant(t *testing.T) {
 // conflict that names the descendant, in previews and writes.
 func TestMoveIssue_ArchivedDescendantConflict(t *testing.T) {
 	env := testenv.New(t, testenv.WithAuthToken("tok"))
-	source, target, root := seedMovePair(t, env)
+	source, target, root := daemontest.SeedMovePair(t, env)
 	archived, err := env.DB.CreateProject(t.Context(), "archived")
 	require.NoError(t, err)
 	child, _, err := env.DB.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: archived.ID, Title: "child", Author: "tester", Links: []db.InitialLink{{Type: "parent", ToNumber: root.ID}}})
@@ -844,8 +830,8 @@ func TestMoveIssue_ArchivedDescendantConflict(t *testing.T) {
 	require.NoError(t, err)
 	for _, dry := range []bool{true, false} {
 		body := fmt.Sprintf(`{"actor":"tester","to_project_uid":%q,"dry_run":%t}`, target.UID, dry)
-		resp := doPostWithIfMatch(t, env, moveURL(env, source.ID, root.ShortID), body, fmt.Sprintf(`"rev-%d"`, root.Revision))
-		raw := readClose(t, resp)
+		resp := daemontest.DoPostWithIfMatch(t, env, moveURL(env, source.ID, root.ShortID), body, fmt.Sprintf(`"rev-%d"`, root.Revision))
+		raw := daemontest.ReadClose(t, resp)
 		require.Equal(t, http.StatusConflict, resp.StatusCode, string(raw))
 		var envelope struct {
 			Error struct {

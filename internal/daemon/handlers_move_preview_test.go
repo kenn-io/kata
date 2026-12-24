@@ -10,22 +10,23 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/kata/internal/daemon/daemontest"
 	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/testenv"
 )
 
 func TestMoveIssue_Preview(t *testing.T) {
-	sink := &recordingSink{}
+	sink := &daemontest.RecordingSink{}
 	env := testenv.New(t, testenv.WithAuthToken("tok"), func(cfg *httpd.Config) { cfg.Hooks = sink })
-	src, tgt, iss := seedMovePair(t, env)
+	src, tgt, iss := daemontest.SeedMovePair(t, env)
 	cursor, err := env.DB.MaxEventID(t.Context())
 	require.NoError(t, err)
 	sub := env.Broadcaster.Subscribe(httpd.SubFilter{})
 	defer sub.Unsub()
 	body := fmt.Sprintf(`{"actor":"tester","to_project_uid":%q,"dry_run":true}`, tgt.UID)
-	resp := doPostWithIfMatch(t, env, moveURL(env, src.ID, iss.ShortID), body, "")
-	raw := readClose(t, resp)
+	resp := daemontest.DoPostWithIfMatch(t, env, moveURL(env, src.ID, iss.ShortID), body, "")
+	raw := daemontest.ReadClose(t, resp)
 	require.Equal(t, http.StatusOK, resp.StatusCode, string(raw))
 	assert.Equal(t, `"rev-1"`, resp.Header.Get("ETag"))
 	assert.Contains(t, string(raw), `"changed":false`)
@@ -37,7 +38,7 @@ func TestMoveIssue_Preview(t *testing.T) {
 	after, err := env.DB.MaxEventID(t.Context())
 	require.NoError(t, err)
 	assert.Equal(t, cursor, after)
-	assert.Empty(t, sink.snapshot())
+	assert.Empty(t, sink.Snapshot())
 	select {
 	case event := <-sub.Ch:
 		t.Fatalf("preview broadcast %+v", event)
@@ -76,13 +77,13 @@ func TestMoveIssue_PreviewValidation(t *testing.T) {
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			env := testenv.New(t, testenv.WithAuthToken("tok"))
-			src, tgt, iss := seedMovePair(t, env)
+			src, tgt, iss := daemontest.SeedMovePair(t, env)
 			if c.prepare != nil {
 				c.prepare(t, env, src, tgt, iss)
 			}
 			body := fmt.Sprintf(`{"actor":"tester","to_project_uid":%q,"dry_run":true}`, tgt.UID)
-			resp := doPostWithIfMatch(t, env, moveURL(env, src.ID, iss.ShortID), body, c.ifMatch)
-			raw := readClose(t, resp)
+			resp := daemontest.DoPostWithIfMatch(t, env, moveURL(env, src.ID, iss.ShortID), body, c.ifMatch)
+			raw := daemontest.ReadClose(t, resp)
 			assert.Equal(t, c.status, resp.StatusCode, string(raw))
 		})
 	}
@@ -90,30 +91,30 @@ func TestMoveIssue_PreviewValidation(t *testing.T) {
 
 func TestMoveIssue_PreviewRequiresAuthentication(t *testing.T) {
 	env := testenv.New(t, testenv.WithAuthToken("tok"))
-	src, tgt, iss := seedMovePair(t, env)
+	src, tgt, iss := daemontest.SeedMovePair(t, env)
 	body := fmt.Sprintf(`{"actor":"tester","to_project_uid":%q,"dry_run":true}`, tgt.UID)
 	req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, moveURL(env, src.ID, iss.ShortID), strings.NewReader(body))
 	require.NoError(t, err)
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := http.DefaultClient.Do(req)
 	require.NoError(t, err)
-	raw := readClose(t, resp)
+	raw := daemontest.ReadClose(t, resp)
 	assert.Equal(t, http.StatusUnauthorized, resp.StatusCode, string(raw))
 }
 
 func TestMoveIssue_PreviewRejectsSameProject(t *testing.T) {
 	env := testenv.New(t, testenv.WithAuthToken("tok"))
-	src, _, iss := seedMovePair(t, env)
+	src, _, iss := daemontest.SeedMovePair(t, env)
 	body := fmt.Sprintf(`{"actor":"tester","to_project_uid":%q,"dry_run":true}`, src.UID)
-	resp := doPostWithIfMatch(t, env, moveURL(env, src.ID, iss.ShortID), body, "")
-	raw := readClose(t, resp)
+	resp := daemontest.DoPostWithIfMatch(t, env, moveURL(env, src.ID, iss.ShortID), body, "")
+	raw := daemontest.ReadClose(t, resp)
 	assert.Equal(t, http.StatusBadRequest, resp.StatusCode, string(raw))
 	assert.Contains(t, string(raw), `"code":"same_project"`)
 }
 
 func TestMoveIssue_PreviewDoesNotWidenScopedTokenAuthority(t *testing.T) {
 	env := testenv.New(t, testenv.WithAuthToken("bootstrap-token"), testenv.WithRequireTokenIdentity())
-	src, tgt, iss := seedMovePair(t, env)
+	src, tgt, iss := daemontest.SeedMovePair(t, env)
 	expiresAt := time.Now().UTC().Add(time.Hour)
 	_, _, err := env.DB.CreateAPIToken(t.Context(), db.CreateAPITokenParams{
 		PlaintextToken: "worker-token", Actor: "worker", AdminActor: db.BootstrapActor,
@@ -128,14 +129,14 @@ func TestMoveIssue_PreviewDoesNotWidenScopedTokenAuthority(t *testing.T) {
 	req.Header.Set("Authorization", "Bearer worker-token")
 	resp, err := http.DefaultClient.Do(req)
 	require.NoError(t, err)
-	raw := readClose(t, resp)
+	raw := daemontest.ReadClose(t, resp)
 	assert.Equal(t, http.StatusForbidden, resp.StatusCode, string(raw))
 }
 
 func TestMoveIssue_TreePublishesEachEvent(t *testing.T) {
-	sink := &recordingSink{}
+	sink := &daemontest.RecordingSink{}
 	env := testenv.New(t, testenv.WithAuthToken("tok"), func(cfg *httpd.Config) { cfg.Hooks = sink })
-	source, target, root := seedMovePair(t, env)
+	source, target, root := daemontest.SeedMovePair(t, env)
 	child, _, err := env.DB.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: source.ID, Title: "child", Author: "tester", Links: []db.InitialLink{{Type: "parent", ToNumber: root.ID}}})
 	require.NoError(t, err)
 	root, err = env.DB.IssueByID(t.Context(), root.ID)
@@ -143,9 +144,9 @@ func TestMoveIssue_TreePublishesEachEvent(t *testing.T) {
 	sub := env.Broadcaster.Subscribe(httpd.SubFilter{})
 	defer sub.Unsub()
 	body := fmt.Sprintf(`{"actor":"tester","to_project_uid":%q}`, target.UID)
-	resp := doPostWithIfMatch(t, env, moveURL(env, source.ID, root.ShortID), body, fmt.Sprintf(`"rev-%d"`, root.Revision))
-	require.Equal(t, http.StatusOK, resp.StatusCode, string(readClose(t, resp)))
-	events := sink.snapshot()
+	resp := daemontest.DoPostWithIfMatch(t, env, moveURL(env, source.ID, root.ShortID), body, fmt.Sprintf(`"rev-%d"`, root.Revision))
+	require.Equal(t, http.StatusOK, resp.StatusCode, string(daemontest.ReadClose(t, resp)))
+	events := sink.Snapshot()
 	require.Len(t, events, 2)
 	require.Equal(t, root.UID, *events[0].IssueUID)
 	require.Equal(t, child.UID, *events[1].IssueUID)
@@ -162,14 +163,14 @@ func TestMoveIssue_TreePublishesEachEvent(t *testing.T) {
 // Contract: writes using an old reference publish in the current project.
 func TestMoveIssue_OldReferencePublishesToCurrentProject(t *testing.T) {
 	env := testenv.New(t, testenv.WithAuthToken("tok"))
-	source, target, issue := seedMovePair(t, env)
+	source, target, issue := daemontest.SeedMovePair(t, env)
 	_, err := env.DB.MoveIssueProject(t.Context(), db.MoveIssueProjectIn{IssueID: issue.ID, FromProjectID: source.ID, ToProjectID: target.ID, IfMatchRev: issue.Revision, Actor: "tester"})
 	require.NoError(t, err)
 	sub := env.Broadcaster.Subscribe(httpd.SubFilter{ProjectID: target.ID})
 	defer sub.Unsub()
 	url := fmt.Sprintf("%s/api/v1/projects/%d/issues/%s/comments", env.URL, source.ID, issue.ShortID)
-	resp := doPostWithIfMatch(t, env, url, `{"actor":"tester","body":"continued work"}`, "")
-	require.Equal(t, http.StatusOK, resp.StatusCode, string(readClose(t, resp)))
+	resp := daemontest.DoPostWithIfMatch(t, env, url, `{"actor":"tester","body":"continued work"}`, "")
+	require.Equal(t, http.StatusOK, resp.StatusCode, string(daemontest.ReadClose(t, resp)))
 	select {
 	case msg := <-sub.Ch:
 		require.Equal(t, target.ID, msg.ProjectID)

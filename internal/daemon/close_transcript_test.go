@@ -22,35 +22,35 @@ func TestCloseTranscript_PersistenceAndRetries(t *testing.T) {
 	} {
 		t.Run(tc.agent, func(t *testing.T) {
 			transcript := map[string]any{"agent": tc.agent, "session_id": tc.id}
-			h, ts, projectID, issueID := bootstrapProjectWithIssue(t)
-			path := issueURL(projectID, issueID, "actions/close")
+			h, ts, projectID, issueID := daemontest.BootstrapProjectWithIssue(t)
+			path := daemontest.IssueURL(projectID, issueID, "actions/close")
 			body := map[string]any{"actor": "agent-one", "reason": "done", "message": "Implemented the example behavior and ran the focused tests.", "evidence": []map[string]any{{"type": "test", "command": "go test ./internal/example"}}, "transcript": transcript, "retry_protocol": "close-v1"}
 			headers := map[string]string{"Idempotency-Key": "transcript-close-one"}
-			first := postWithHeader(t, ts, path, headers, body)
-			requireOK(t, first)
+			first := daemontest.PostWithHeader(t, ts, path, headers, body)
+			daemontest.RequireOK(t, first)
 			var out api.MutationResponse
-			require.NoError(t, json.Unmarshal(first.body, &out.Body))
+			require.NoError(t, json.Unmarshal(first.Body, &out.Body))
 			require.NotNil(t, out.Body.Event)
 			var payload map[string]any
 			require.NoError(t, json.Unmarshal([]byte(out.Body.Event.Payload), &payload))
 			assert.Equal(t, transcript, payload["transcript"])
-			second := postWithHeader(t, ts, path, headers, body)
-			requireOK(t, second)
-			assert.Contains(t, string(second.body), `"reused":true`)
+			second := daemontest.PostWithHeader(t, ts, path, headers, body)
+			daemontest.RequireOK(t, second)
+			assert.Contains(t, string(second.Body), `"reused":true`)
 			// The link is a derived locator: a changed AgentsView base still replays.
 			transcript["url"] = "https://agentsview.example/archive/sessions/" + tc.agent + "/" + tc.id
-			relinked := postWithHeader(t, ts, path, headers, body)
-			requireOK(t, relinked)
-			assert.Contains(t, string(relinked.body), `"reused":true`)
+			relinked := daemontest.PostWithHeader(t, ts, path, headers, body)
+			daemontest.RequireOK(t, relinked)
+			assert.Contains(t, string(relinked.Body), `"reused":true`)
 			transcript["session_id"] = tc.otherID
 			delete(transcript, "url")
-			conflict := postWithHeader(t, ts, path, headers, body)
-			assert.Equal(t, http.StatusConflict, conflict.status, string(conflict.body))
+			conflict := daemontest.PostWithHeader(t, ts, path, headers, body)
+			assert.Equal(t, http.StatusConflict, conflict.Status, string(conflict.Body))
 			// An unkeyed retry never replaces provenance on an already closed issue.
-			requireOK(t, postWithHeader(t, ts, path, nil, body))
-			requireOK(t, postWithHeader(t, ts, issueURL(projectID, issueID, "actions/reopen"), nil, map[string]any{"actor": "agent-one"}))
+			daemontest.RequireOK(t, daemontest.PostWithHeader(t, ts, path, nil, body))
+			daemontest.RequireOK(t, daemontest.PostWithHeader(t, ts, daemontest.IssueURL(projectID, issueID, "actions/reopen"), nil, map[string]any{"actor": "agent-one"}))
 			headers["Idempotency-Key"] = "transcript-close-two"
-			requireOK(t, postWithHeader(t, ts, path, headers, body))
+			daemontest.RequireOK(t, daemontest.PostWithHeader(t, ts, path, headers, body))
 			events, err := h.DB().EventsAfter(t.Context(), db.EventsAfterParams{ProjectID: projectID, Limit: 100})
 			require.NoError(t, err)
 			var ids []string
@@ -72,29 +72,29 @@ func TestCloseTranscript_PersistenceAndRetries(t *testing.T) {
 }
 
 func TestCloseTranscript_PresenceConflict(t *testing.T) {
-	_, ts, projectID, issueID := bootstrapProjectWithIssue(t)
-	path := issueURL(projectID, issueID, "actions/close")
+	_, ts, projectID, issueID := daemontest.BootstrapProjectWithIssue(t)
+	path := daemontest.IssueURL(projectID, issueID, "actions/close")
 	body := map[string]any{"actor": "agent-one", "reason": "done", "message": "Implemented the example behavior and ran the focused tests.", "evidence": []map[string]any{{"type": "test", "command": "go test ./internal/example"}}, "retry_protocol": "close-v1"}
 	ref := map[string]any{"agent": "codex", "session_id": "00000000-0000-4000-8000-000000000001"}
 	headers := map[string]string{"Idempotency-Key": "transcript-presence"}
-	requireOK(t, postWithHeader(t, ts, path, headers, body))
+	daemontest.RequireOK(t, daemontest.PostWithHeader(t, ts, path, headers, body))
 	body["transcript"] = ref
-	response := postWithHeader(t, ts, path, headers, body)
-	assert.Equal(t, http.StatusConflict, response.status, string(response.body))
+	response := daemontest.PostWithHeader(t, ts, path, headers, body)
+	assert.Equal(t, http.StatusConflict, response.Status, string(response.Body))
 }
 
 func TestCloseTranscript_SelectionAndRetry(t *testing.T) {
 	for _, record := range []bool{false, true} {
 		t.Run(fmt.Sprintf("record=%t", record), func(t *testing.T) {
-			_, ts, projectID, issueID := bootstrapProjectWithIssue(t)
-			path := issueURL(projectID, issueID, "actions/close")
+			_, ts, projectID, issueID := daemontest.BootstrapProjectWithIssue(t)
+			path := daemontest.IssueURL(projectID, issueID, "actions/close")
 			candidate := map[string]any{"agent": "codex", "session_id": "00000000-0000-4000-8000-000000000001"}
 			body := map[string]any{"actor": "agent-one", "reason": "done", "message": "Implemented the example behavior and ran the focused tests.", "evidence": []map[string]any{{"type": "test", "command": "go test ./internal/example"}}, "retry_protocol": "close-v1", "transcript": candidate, "transcript_selection": map[string]any{"project_id": projectID, "record": record}}
 			headers := map[string]string{"Idempotency-Key": "selection-retry"}
-			first := postWithHeader(t, ts, path, headers, body)
-			requireOK(t, first)
+			first := daemontest.PostWithHeader(t, ts, path, headers, body)
+			daemontest.RequireOK(t, first)
 			var out api.MutationResponse
-			require.NoError(t, json.Unmarshal(first.body, &out.Body))
+			require.NoError(t, json.Unmarshal(first.Body, &out.Body))
 			require.NotNil(t, out.Body.Event)
 			var payload map[string]any
 			require.NoError(t, json.Unmarshal([]byte(out.Body.Event.Payload), &payload))
@@ -104,24 +104,24 @@ func TestCloseTranscript_SelectionAndRetry(t *testing.T) {
 				assert.NotContains(t, payload, "transcript")
 			}
 			body["transcript_selection"] = map[string]any{"project_id": 0, "record": !record}
-			replay := postWithHeader(t, ts, path, headers, body)
-			requireOK(t, replay)
-			assert.Contains(t, string(replay.body), `"reused":true`)
+			replay := daemontest.PostWithHeader(t, ts, path, headers, body)
+			daemontest.RequireOK(t, replay)
+			assert.Contains(t, string(replay.Body), `"reused":true`)
 			candidate["agent"] = "claude"
-			assert.Equal(t, http.StatusConflict, postWithHeader(t, ts, path, headers, body).status)
+			assert.Equal(t, http.StatusConflict, daemontest.PostWithHeader(t, ts, path, headers, body).Status)
 			delete(body, "transcript_selection")
 			delete(body, "transcript")
-			assert.Equal(t, http.StatusConflict, postWithHeader(t, ts, path, headers, body).status)
+			assert.Equal(t, http.StatusConflict, daemontest.PostWithHeader(t, ts, path, headers, body).Status)
 		})
 	}
 }
 
 func TestCloseTranscript_SelectionRejectsMovedProject(t *testing.T) {
-	h, ts, projectID, issueID := bootstrapProjectWithIssue(t)
+	h, ts, projectID, issueID := daemontest.BootstrapProjectWithIssue(t)
 	body := map[string]any{"actor": "agent-one", "reason": "done", "message": "Implemented the example behavior and ran the focused tests.", "evidence": []map[string]any{{"type": "test", "command": "go test ./internal/example"}}, "transcript": map[string]any{"agent": "codex", "session_id": "00000000-0000-4000-8000-000000000001"}, "transcript_selection": map[string]any{"project_id": projectID + 1, "record": false}}
-	response := postWithHeader(t, ts, issueURL(projectID, issueID, "actions/close"), nil, body)
-	assert.Equal(t, http.StatusConflict, response.status, string(response.body))
-	assert.Contains(t, string(response.body), "issue_moved")
+	response := daemontest.PostWithHeader(t, ts, daemontest.IssueURL(projectID, issueID, "actions/close"), nil, body)
+	assert.Equal(t, http.StatusConflict, response.Status, string(response.Body))
+	assert.Contains(t, string(response.Body), "issue_moved")
 	issue, err := h.DB().IssueByID(t.Context(), issueID)
 	require.NoError(t, err)
 	assert.Equal(t, "open", issue.Status)
@@ -140,13 +140,13 @@ func TestCloseTranscript_SelectionValidation(t *testing.T) {
 		{"opt-out without candidate", nil, map[string]any{"project_id": 0, "record": false}, http.StatusOK},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			h, ts, projectID, issueID := bootstrapProjectWithIssue(t)
+			h, ts, projectID, issueID := daemontest.BootstrapProjectWithIssue(t)
 			body := map[string]any{"actor": "agent-one", "reason": "done", "message": "Implemented the example behavior and ran the focused tests.", "evidence": []map[string]any{{"type": "test", "command": "go test ./internal/example"}}, "transcript_selection": tc.selection}
 			if tc.candidate != nil {
 				body["transcript"] = tc.candidate
 			}
-			response := postWithHeader(t, ts, issueURL(projectID, issueID, "actions/close"), nil, body)
-			assert.Equal(t, tc.status, response.status, string(response.body))
+			response := daemontest.PostWithHeader(t, ts, daemontest.IssueURL(projectID, issueID, "actions/close"), nil, body)
+			assert.Equal(t, tc.status, response.Status, string(response.Body))
 			if tc.status == http.StatusOK {
 				issue, err := h.DB().IssueByID(t.Context(), issueID)
 				require.NoError(t, err)
@@ -159,25 +159,25 @@ func TestCloseTranscript_SelectionValidation(t *testing.T) {
 func TestCloseTranscript_MoveBeforeGuardedWrite(t *testing.T) {
 	for _, record := range []bool{false, true} {
 		t.Run(fmt.Sprintf("record=%t", record), func(t *testing.T) {
-			database := openTestDB(t)
-			source, err := database.db.CreateProject(t.Context(), "source")
+			database := daemontest.OpenTestDB(t)
+			source, err := database.Db.CreateProject(t.Context(), "source")
 			require.NoError(t, err)
-			target, err := database.db.CreateProject(t.Context(), "target")
+			target, err := database.Db.CreateProject(t.Context(), "target")
 			require.NoError(t, err)
-			issue, _, err := database.db.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: source.ID, Title: "move race", Author: "agent-one"})
+			issue, _, err := database.Db.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: source.ID, Title: "move race", Author: "agent-one"})
 			require.NoError(t, err)
-			store := &closeMoveRaceStore{Storage: database.db, toProjectID: target.ID, moveNext: true}
-			ts := daemontest.StartTestServer(t, httpd.Config{DB: store, StartedAt: database.now})
+			store := &closeMoveRaceStore{Storage: database.Db, toProjectID: target.ID, moveNext: true}
+			ts := daemontest.StartTestServer(t, httpd.Config{DB: store, StartedAt: database.Now})
 			body := map[string]any{"actor": "agent-one", "reason": "done", "message": "Implemented the example behavior and ran the focused tests.", "evidence": []map[string]any{{"type": "test", "command": "go test ./internal/example"}}, "transcript": map[string]any{"agent": "codex", "session_id": "00000000-0000-4000-8000-000000000001"}, "transcript_selection": map[string]any{"project_id": source.ID, "record": record}}
 			if !record {
 				delete(body, "transcript")
 			}
-			response := postWithHeader(t, ts, daemontest.IssueURLRef(source.ID, issue.ShortID, "actions/close"), nil, body)
-			daemontest.AssertAPIError(t, response.status, response.body, http.StatusConflict, "issue_moved")
-			current, err := database.db.IssueByID(t.Context(), issue.ID)
+			response := daemontest.PostWithHeader(t, ts, daemontest.IssueURLRef(source.ID, issue.ShortID, "actions/close"), nil, body)
+			daemontest.AssertAPIError(t, response.Status, response.Body, http.StatusConflict, "issue_moved")
+			current, err := database.Db.IssueByID(t.Context(), issue.ID)
 			require.NoError(t, err)
 			assert.Equal(t, "open", current.Status)
-			events, err := database.db.EventsAfter(t.Context(), db.EventsAfterParams{ProjectID: target.ID, Limit: 100})
+			events, err := database.Db.EventsAfter(t.Context(), db.EventsAfterParams{ProjectID: target.ID, Limit: 100})
 			require.NoError(t, err)
 			for _, event := range events {
 				assert.NotEqual(t, "issue.closed", event.Type)
@@ -187,31 +187,31 @@ func TestCloseTranscript_MoveBeforeGuardedWrite(t *testing.T) {
 }
 
 func TestCloseTranscript_DoesNotReplaceEvidence(t *testing.T) {
-	_, ts, projectID, issueID := bootstrapProjectWithIssue(t)
-	resp := postWithHeader(t, ts, issueURL(projectID, issueID, "actions/close"), nil, map[string]any{
+	_, ts, projectID, issueID := daemontest.BootstrapProjectWithIssue(t)
+	resp := daemontest.PostWithHeader(t, ts, daemontest.IssueURL(projectID, issueID, "actions/close"), nil, map[string]any{
 		"actor": "agent-one", "reason": "done", "message": "Implemented the example behavior and ran the focused tests.",
 		"transcript": map[string]any{"agent": "codex", "session_id": "00000000-0000-4000-8000-000000000001"},
 	})
-	assert.Equal(t, http.StatusBadRequest, resp.status)
-	assert.Contains(t, string(resp.body), "evidence required")
+	assert.Equal(t, http.StatusBadRequest, resp.Status)
+	assert.Contains(t, string(resp.Body), "evidence required")
 }
 
 func TestCloseTranscript_DryRunAndInvalidInputDoNotPersist(t *testing.T) {
-	h, ts, projectID, issueID := bootstrapProjectWithIssue(t)
+	h, ts, projectID, issueID := daemontest.BootstrapProjectWithIssue(t)
 	body := map[string]any{"actor": "agent-one", "reason": "done", "message": "Implemented the example behavior and ran the focused tests.", "evidence": []map[string]any{{"type": "test", "command": "go test ./internal/example"}}, "dry_run": true,
 		"transcript": map[string]any{"agent": "codex", "session_id": "00000000-0000-4000-8000-000000000001"}}
-	path := issueURL(projectID, issueID, "actions/close")
-	requireOK(t, postWithHeader(t, ts, path, nil, body))
+	path := daemontest.IssueURL(projectID, issueID, "actions/close")
+	daemontest.RequireOK(t, daemontest.PostWithHeader(t, ts, path, nil, body))
 	body["dry_run"] = false
 	for _, ref := range []map[string]any{
 		{"agent": "codex", "session_id": "/private/chat.jsonl"},
 		{"agent": "codex", "session_id": "00000000-0000-4000-8000-000000000001", "url": "https://agentsview.example?token=secret"},
 	} {
 		body["transcript"] = ref
-		response := postWithHeader(t, ts, path, nil, body)
-		assert.Equal(t, http.StatusBadRequest, response.status, string(response.body))
-		assert.NotContains(t, string(response.body), "/private")
-		assert.NotContains(t, string(response.body), "token=secret")
+		response := daemontest.PostWithHeader(t, ts, path, nil, body)
+		assert.Equal(t, http.StatusBadRequest, response.Status, string(response.Body))
+		assert.NotContains(t, string(response.Body), "/private")
+		assert.NotContains(t, string(response.Body), "token=secret")
 	}
 	issue, err := h.DB().IssueByID(t.Context(), issueID)
 	require.NoError(t, err)

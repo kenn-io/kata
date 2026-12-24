@@ -6,13 +6,15 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/kata/internal/daemon/daemontest"
 	"go.kenn.io/kata/internal/daemon/httpd"
+	"go.kenn.io/kata/internal/testfix"
 )
 
 func TestRefreshFederationBaselineAfterPurgeIgnoresCanceledRequestContext(t *testing.T) {
-	store := openClaimGateHelperDB(t)
-	project, _ := createClaimGateHelperIssue(t, store)
-	enableClaimGateHelperHub(t, store, project.ID)
+	store := testfix.OpenStore(t)
+	project, _ := daemontest.CreateClaimGateHelperIssue(t, store)
+	daemontest.EnableClaimGateHelperHub(t, store, project.ID)
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 

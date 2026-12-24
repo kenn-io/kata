@@ -17,7 +17,6 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/kata/internal/config"
-	"go.kenn.io/kata/internal/daemon"
 	"go.kenn.io/kata/internal/daemon/daemontest"
 	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
@@ -35,11 +34,11 @@ type throttledEventRecord struct {
 
 func TestCloseIssue_RejectsWrongCaseDryRunField(t *testing.T) {
 	env := testenv.New(t)
-	pid := initLocalWorkspace(t, env, "example-workspace")
-	issueID := createIssueViaHTTP(t, env, pid, "close me")
+	pid := daemontest.InitLocalWorkspace(t, env, "example-workspace")
+	issueID := daemontest.CreateIssueViaHTTP(t, env, pid, "close me")
 
 	resp, body := daemontest.EnvDoRaw(t, env, http.MethodPost,
-		issuePath(pid, issueID, "actions/close"),
+		daemontest.IssuePath(pid, issueID, "actions/close"),
 		map[string]any{
 			"actor":   "agent-a",
 			"reason":  "done",
@@ -57,19 +56,19 @@ func TestCloseIssue_RejectsWrongCaseDryRunField(t *testing.T) {
 }
 
 func TestCloseIssue_NonLoopbackStaticTokenCannotForgeTUIBypass(t *testing.T) {
-	d := openTestDB(t)
-	project, err := d.db.CreateProject(t.Context(), "example-workspace")
+	d := daemontest.OpenTestDB(t)
+	project, err := d.Db.CreateProject(t.Context(), "example-workspace")
 	require.NoError(t, err)
-	issue, _, err := d.db.CreateIssue(t.Context(), db.CreateIssueParams{
+	issue, _, err := d.Db.CreateIssue(t.Context(), db.CreateIssueParams{
 		ProjectID: project.ID,
 		Title:     "close me",
 		Author:    "setup",
 	})
 	require.NoError(t, err)
 
-	server := daemon.NewServer(httpd.Config{
-		DB:        d.db,
-		StartedAt: d.now,
+	server := testenv.NewServer(httpd.Config{
+		DB:        d.Db,
+		StartedAt: d.Now,
 		Auth:      config.AuthConfig{Token: "static-token"},
 	})
 	t.Cleanup(func() { _ = server.Close() })
@@ -88,25 +87,25 @@ func TestCloseIssue_NonLoopbackStaticTokenCannotForgeTUIBypass(t *testing.T) {
 	server.Handler().ServeHTTP(response, request)
 
 	daemontest.AssertAPIError(t, response.Code, response.Body.Bytes(), http.StatusBadRequest, "validation")
-	got, err := d.db.IssueByID(t.Context(), issue.ID)
+	got, err := d.Db.IssueByID(t.Context(), issue.ID)
 	require.NoError(t, err)
 	assert.Equal(t, "open", got.Status)
 }
 
 func TestCloseIssue_NonLoopbackUnauthenticatedWritesCannotForgeTUIBypass(t *testing.T) {
-	d := openTestDB(t)
-	project, err := d.db.CreateProject(t.Context(), "example-workspace")
+	d := daemontest.OpenTestDB(t)
+	project, err := d.Db.CreateProject(t.Context(), "example-workspace")
 	require.NoError(t, err)
-	issue, _, err := d.db.CreateIssue(t.Context(), db.CreateIssueParams{
+	issue, _, err := d.Db.CreateIssue(t.Context(), db.CreateIssueParams{
 		ProjectID: project.ID,
 		Title:     "close me",
 		Author:    "setup",
 	})
 	require.NoError(t, err)
 
-	server := daemon.NewServer(httpd.Config{
-		DB:        d.db,
-		StartedAt: d.now,
+	server := testenv.NewServer(httpd.Config{
+		DB:        d.Db,
+		StartedAt: d.Now,
 		Auth: config.AuthConfig{
 			AllowUnauthenticatedPrivateNetworkWrites: true,
 		},
@@ -125,25 +124,25 @@ func TestCloseIssue_NonLoopbackUnauthenticatedWritesCannotForgeTUIBypass(t *test
 	server.Handler().ServeHTTP(response, request)
 
 	daemontest.AssertAPIError(t, response.Code, response.Body.Bytes(), http.StatusBadRequest, "validation")
-	got, err := d.db.IssueByID(t.Context(), issue.ID)
+	got, err := d.Db.IssueByID(t.Context(), issue.ID)
 	require.NoError(t, err)
 	assert.Equal(t, "open", got.Status)
 }
 
 func TestCloseIssue_LoopbackStaticTokenPreservesTUIBypass(t *testing.T) {
-	d := openTestDB(t)
-	project, err := d.db.CreateProject(t.Context(), "example-workspace")
+	d := daemontest.OpenTestDB(t)
+	project, err := d.Db.CreateProject(t.Context(), "example-workspace")
 	require.NoError(t, err)
-	issue, _, err := d.db.CreateIssue(t.Context(), db.CreateIssueParams{
+	issue, _, err := d.Db.CreateIssue(t.Context(), db.CreateIssueParams{
 		ProjectID: project.ID,
 		Title:     "close me",
 		Author:    "setup",
 	})
 	require.NoError(t, err)
 
-	server := daemon.NewServer(httpd.Config{
-		DB:        d.db,
-		StartedAt: d.now,
+	server := testenv.NewServer(httpd.Config{
+		DB:        d.Db,
+		StartedAt: d.Now,
 		Auth:      config.AuthConfig{Token: "static-token"},
 	})
 	t.Cleanup(func() { _ = server.Close() })
@@ -162,16 +161,16 @@ func TestCloseIssue_LoopbackStaticTokenPreservesTUIBypass(t *testing.T) {
 	server.Handler().ServeHTTP(response, request)
 
 	assert.Equal(t, http.StatusOK, response.Code, response.Body.String())
-	got, err := d.db.IssueByID(t.Context(), issue.ID)
+	got, err := d.Db.IssueByID(t.Context(), issue.ID)
 	require.NoError(t, err)
 	assert.Equal(t, "closed", got.Status)
 }
 
 func TestCloseIssue_StaticTokenBrowserSessionCannotForgeTUIBypass(t *testing.T) {
-	d := openTestDB(t)
-	project, err := d.db.CreateProject(t.Context(), "example-workspace")
+	d := daemontest.OpenTestDB(t)
+	project, err := d.Db.CreateProject(t.Context(), "example-workspace")
 	require.NoError(t, err)
-	issue, _, err := d.db.CreateIssue(t.Context(), db.CreateIssueParams{
+	issue, _, err := d.Db.CreateIssue(t.Context(), db.CreateIssueParams{
 		ProjectID: project.ID,
 		Title:     "close me",
 		Author:    "setup",
@@ -180,13 +179,13 @@ func TestCloseIssue_StaticTokenBrowserSessionCannotForgeTUIBypass(t *testing.T) 
 
 	manager, err := httpd.NewWebSessionManager(httpd.WebSessionManagerConfig{
 		Origin: "http://127.0.0.1:27123", InstanceID: "instance_a",
-		Writable: true, Updates: "sse", Auth: config.AuthConfig{Token: "static-token"}, DB: d.db,
+		Writable: true, Updates: "sse", Auth: config.AuthConfig{Token: "static-token"}, DB: d.Db,
 	})
 	require.NoError(t, err)
 	issued, err := manager.IssueSession(httpd.Principal{Kind: httpd.PrincipalStaticToken}, "/kata")
 	require.NoError(t, err)
-	server := daemon.NewServer(httpd.Config{
-		DB: d.db, StartedAt: d.now, WebSessions: manager,
+	server := testenv.NewServer(httpd.Config{
+		DB: d.Db, StartedAt: d.Now, WebSessions: manager,
 		Auth: config.AuthConfig{Token: "static-token"},
 	})
 	t.Cleanup(func() { _ = server.Close() })
@@ -213,25 +212,25 @@ func TestCloseIssue_StaticTokenBrowserSessionCannotForgeTUIBypass(t *testing.T) 
 	handler.ServeHTTP(response, request)
 
 	daemontest.AssertAPIError(t, response.Code, response.Body.Bytes(), http.StatusBadRequest, "validation")
-	got, err := d.db.IssueByID(t.Context(), issue.ID)
+	got, err := d.Db.IssueByID(t.Context(), issue.ID)
 	require.NoError(t, err)
 	assert.Equal(t, "open", got.Status)
 }
 
 func TestCloseIssue_HostPrincipalCannotForgeTUIBypass(t *testing.T) {
-	d := openTestDB(t)
-	project, err := d.db.CreateProject(t.Context(), "example-workspace")
+	d := daemontest.OpenTestDB(t)
+	project, err := d.Db.CreateProject(t.Context(), "example-workspace")
 	require.NoError(t, err)
-	issue, _, err := d.db.CreateIssue(t.Context(), db.CreateIssueParams{
+	issue, _, err := d.Db.CreateIssue(t.Context(), db.CreateIssueParams{
 		ProjectID: project.ID,
 		Title:     "close me",
 		Author:    "setup",
 	})
 	require.NoError(t, err)
 
-	server := daemon.NewServer(httpd.Config{
-		DB:        d.db,
-		StartedAt: d.now,
+	server := testenv.NewServer(httpd.Config{
+		DB:        d.Db,
+		StartedAt: d.Now,
 	})
 	t.Cleanup(func() { _ = server.Close() })
 
@@ -251,16 +250,16 @@ func TestCloseIssue_HostPrincipalCannotForgeTUIBypass(t *testing.T) {
 	server.Handler().ServeHTTP(response, request)
 
 	daemontest.AssertAPIError(t, response.Code, response.Body.Bytes(), http.StatusBadRequest, "validation")
-	got, err := d.db.IssueByID(t.Context(), issue.ID)
+	got, err := d.Db.IssueByID(t.Context(), issue.ID)
 	require.NoError(t, err)
 	assert.Equal(t, "open", got.Status)
 }
 
 func TestCloseIssue_HostSubjectBoundToIdempotencyReceipt(t *testing.T) {
-	d := openTestDB(t)
-	project, err := d.db.CreateProject(t.Context(), "example-workspace")
+	d := daemontest.OpenTestDB(t)
+	project, err := d.Db.CreateProject(t.Context(), "example-workspace")
 	require.NoError(t, err)
-	server := daemon.NewServer(httpd.Config{DB: d.db, StartedAt: d.now})
+	server := testenv.NewServer(httpd.Config{DB: d.Db, StartedAt: d.Now})
 	t.Cleanup(func() { _ = server.Close() })
 	closeIssue := func(ref, key string, principal httpd.Principal) *httptest.ResponseRecorder {
 		t.Helper()
@@ -274,7 +273,7 @@ func TestCloseIssue_HostSubjectBoundToIdempotencyReceipt(t *testing.T) {
 		server.Handler().ServeHTTP(response, request)
 		return response
 	}
-	issue, _, err := d.db.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: project.ID, Title: "host close", Author: "setup"})
+	issue, _, err := d.Db.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: project.ID, Title: "host close", Author: "setup"})
 	require.NoError(t, err)
 	host := httpd.Principal{Kind: httpd.PrincipalHost, Actor: "Alex", Subject: "member-1"}
 	first := closeIssue(issue.ShortID, "host-close", host)
@@ -283,7 +282,7 @@ func TestCloseIssue_HostSubjectBoundToIdempotencyReceipt(t *testing.T) {
 	other := closeIssue(issue.ShortID, "host-close", host)
 	daemontest.AssertAPIError(t, other.Code, other.Body.Bytes(), http.StatusConflict, "idempotency_mismatch")
 
-	legacy, _, err := d.db.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: project.ID, Title: "existing receipt", Author: "setup"})
+	legacy, _, err := d.Db.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: project.ID, Title: "existing receipt", Author: "setup"})
 	require.NoError(t, err)
 	response := closeIssue(legacy.ShortID, "existing", httpd.Principal{Kind: httpd.PrincipalStaticToken, Subject: "token-subject"})
 	require.Equal(t, http.StatusOK, response.Code, response.Body.String())
@@ -302,19 +301,19 @@ func TestCloseIssue_HostSubjectBoundToIdempotencyReceipt(t *testing.T) {
 }
 
 func TestCloseIssue_MultiValueForwardedLoopbackCannotForgeTUIBypass(t *testing.T) {
-	d := openTestDB(t)
-	project, err := d.db.CreateProject(t.Context(), "example-workspace")
+	d := daemontest.OpenTestDB(t)
+	project, err := d.Db.CreateProject(t.Context(), "example-workspace")
 	require.NoError(t, err)
-	issue, _, err := d.db.CreateIssue(t.Context(), db.CreateIssueParams{
+	issue, _, err := d.Db.CreateIssue(t.Context(), db.CreateIssueParams{
 		ProjectID: project.ID,
 		Title:     "close me",
 		Author:    "setup",
 	})
 	require.NoError(t, err)
 
-	server := daemon.NewServer(httpd.Config{
-		DB:        d.db,
-		StartedAt: d.now,
+	server := testenv.NewServer(httpd.Config{
+		DB:        d.Db,
+		StartedAt: d.Now,
 		Auth:      config.AuthConfig{Token: "static-token"},
 	})
 	t.Cleanup(func() { _ = server.Close() })
@@ -334,15 +333,15 @@ func TestCloseIssue_MultiValueForwardedLoopbackCannotForgeTUIBypass(t *testing.T
 	server.Handler().ServeHTTP(response, request)
 
 	daemontest.AssertAPIError(t, response.Code, response.Body.Bytes(), http.StatusBadRequest, "validation")
-	got, err := d.db.IssueByID(t.Context(), issue.ID)
+	got, err := d.Db.IssueByID(t.Context(), issue.ID)
 	require.NoError(t, err)
 	assert.Equal(t, "open", got.Status)
 }
 
 func TestCloseIssue_IdentityModeDoesNotTrustBodySourceTUI(t *testing.T) {
 	env := testenv.New(t, testenv.WithAuthToken("bootstrap-token"), testenv.WithRequireTokenIdentity())
-	pid := mkProject(t, env, "github.com/test/a", "a")
-	issue := mkIssue(t, env, pid, "close me")
+	pid := daemontest.MakeProject(t, env, "github.com/test/a", "a")
+	issue := daemontest.MakeIssue(t, env, pid, "close me")
 	_, _, err := env.DB.CreateAPIToken(t.Context(), db.CreateAPITokenParams{
 		PlaintextToken: "alice-token",
 		Actor:          "alice",
@@ -363,8 +362,8 @@ func TestCloseIssue_IdentityModeDoesNotTrustBodySourceTUI(t *testing.T) {
 
 func TestCloseIssue_IdentityModeDBTokenCannotUseTUIBypassForMatchingTokenActor(t *testing.T) {
 	env := testenv.New(t, testenv.WithAuthToken("bootstrap-token"), testenv.WithRequireTokenIdentity())
-	pid := mkProject(t, env, "github.com/test/a", "a")
-	issue := mkIssue(t, env, pid, "close me")
+	pid := daemontest.MakeProject(t, env, "github.com/test/a", "a")
+	issue := daemontest.MakeIssue(t, env, pid, "close me")
 	_, _, err := env.DB.CreateAPIToken(t.Context(), db.CreateAPITokenParams{
 		PlaintextToken: "alice-token",
 		Actor:          "alice",
@@ -390,14 +389,14 @@ func fetchEvents(t *testing.T, env *testenv.Env, projectID int64) []throttledEve
 	var body struct {
 		Events []throttledEventRecord `json:"events"`
 	}
-	envGetJSON(t, env,
+	daemontest.EnvGetJSON(t, env,
 		"/api/v1/projects/"+strconv.FormatInt(projectID, 10)+"/events?after_id=0&limit=1000",
 		&body)
 	return body.Events
 }
 
 // closeIssueWithEvidence posts a close request and returns the response paired
-// with the body. Unlike closeIssueAs it does not assert 200, so callers can
+// with the body. Unlike CloseIssueAs it does not assert 200, so callers can
 // inspect refusals (e.g. 409 parent-has-open-children).
 func closeIssueWithEvidence(
 	t *testing.T, env *testenv.Env, projectID, issueNumber int64,
@@ -413,15 +412,15 @@ func closeIssueWithEvidence(
 		body["evidence"] = evidence
 	}
 	return daemontest.EnvDoRaw(t, env, http.MethodPost,
-		issuePath(projectID, issueNumber, "actions/close"), body, nil)
+		daemontest.IssuePath(projectID, issueNumber, "actions/close"), body, nil)
 }
 
 func TestParentCloseCompleteness_RefusesWhenOpenChildrenExist(t *testing.T) {
 	env := testenv.New(t)
-	pid := initLocalWorkspace(t, env, "kata")
-	parent := createIssueViaHTTP(t, env, pid, "parent issue")
-	child := createIssueViaHTTP(t, env, pid, "first child")
-	postLink(t, env, pid, child, "parent", parent)
+	pid := daemontest.InitLocalWorkspace(t, env, "kata")
+	parent := daemontest.CreateIssueViaHTTP(t, env, pid, "parent issue")
+	child := daemontest.CreateIssueViaHTTP(t, env, pid, "first child")
+	daemontest.PostLink(t, env, pid, child, "parent", parent)
 
 	resp, bs := closeIssueWithEvidence(t, env, pid, parent, "tester",
 		"done",
@@ -435,10 +434,10 @@ func TestParentCloseCompleteness_RefusesWhenOpenChildrenExist(t *testing.T) {
 
 func TestParentCloseCompleteness_AllowsWhenChildrenClosed(t *testing.T) {
 	env := testenv.New(t)
-	pid := initLocalWorkspace(t, env, "kata")
-	parent := createIssueViaHTTP(t, env, pid, "parent")
-	child := createIssueViaHTTP(t, env, pid, "child")
-	postLink(t, env, pid, child, "parent", parent)
+	pid := daemontest.InitLocalWorkspace(t, env, "kata")
+	parent := daemontest.CreateIssueViaHTTP(t, env, pid, "parent")
+	child := daemontest.CreateIssueViaHTTP(t, env, pid, "child")
+	daemontest.PostLink(t, env, pid, child, "parent", parent)
 
 	// Close the child first with done + evidence.
 	childResp, childBody := closeIssueWithEvidence(t, env, pid, child, "tester",
@@ -457,13 +456,13 @@ func TestParentCloseCompleteness_AllowsWhenChildrenClosed(t *testing.T) {
 
 func TestParentCloseCompleteness_TruncatesLongChildList(t *testing.T) {
 	env := testenv.New(t)
-	pid := initLocalWorkspace(t, env, "-example project")
-	parent := createIssueViaHTTP(t, env, pid, "parent with many children")
+	pid := daemontest.InitLocalWorkspace(t, env, "-example project")
+	parent := daemontest.CreateIssueViaHTTP(t, env, pid, "parent with many children")
 	// Create more children than the sample limit (10) so the suffix renders.
 	const totalChildren = 12
 	for i := range totalChildren {
-		child := createIssueViaHTTP(t, env, pid, fmt.Sprintf("child %d", i))
-		postLink(t, env, pid, child, "parent", parent)
+		child := daemontest.CreateIssueViaHTTP(t, env, pid, fmt.Sprintf("child %d", i))
+		daemontest.PostLink(t, env, pid, child, "parent", parent)
 	}
 
 	resp, bs := closeIssueWithEvidence(t, env, pid, parent, "tester",
@@ -472,7 +471,7 @@ func TestParentCloseCompleteness_TruncatesLongChildList(t *testing.T) {
 		[]map[string]any{{"type": "commit", "sha": "abc1234"}})
 	require.Equal(t, http.StatusConflict, resp.StatusCode, string(bs))
 	envErr := daemontest.AssertAPIError(t, resp.StatusCode, bs, http.StatusConflict, "parent_has_open_children")
-	parentRef := refForIssue(t, env, parent)
+	parentRef := daemontest.RefForIssue(t, env, parent)
 	assert.Contains(t, envErr.Error.Message, "open children")
 	show := "kata show --json -- '-example project#" + parentRef + "'"
 	assert.Contains(t, envErr.Error.Message, show)
@@ -485,8 +484,8 @@ func TestParentCloseCompleteness_TruncatesLongChildList(t *testing.T) {
 
 func TestCloseDuplicateOf_RejectsMissingTarget(t *testing.T) {
 	env := testenv.New(t)
-	pid := initLocalWorkspace(t, env, "kata")
-	issue := createIssueViaHTTP(t, env, pid, "issue")
+	pid := daemontest.InitLocalWorkspace(t, env, "kata")
+	issue := daemontest.CreateIssueViaHTTP(t, env, pid, "issue")
 
 	// Target #999 does not exist in this project.
 	resp, bs := closeIssueWithEvidence(t, env, pid, issue, "tester",
@@ -500,13 +499,13 @@ func TestCloseDuplicateOf_RejectsMissingTarget(t *testing.T) {
 
 func TestCloseDuplicateOf_RejectsSelfTarget(t *testing.T) {
 	env := testenv.New(t)
-	pid := initLocalWorkspace(t, env, "kata")
-	issue := createIssueViaHTTP(t, env, pid, "issue")
+	pid := daemontest.InitLocalWorkspace(t, env, "kata")
+	issue := daemontest.CreateIssueViaHTTP(t, env, pid, "issue")
 
 	resp, bs := closeIssueWithEvidence(t, env, pid, issue, "tester",
 		"duplicate",
 		"Same Safari race; merge there.",
-		[]map[string]any{{"type": "duplicate-of", "issue_ref": refForIssue(t, env, issue)}})
+		[]map[string]any{{"type": "duplicate-of", "issue_ref": daemontest.RefForIssue(t, env, issue)}})
 	require.Equal(t, http.StatusBadRequest, resp.StatusCode, string(bs))
 	daemontest.AssertAPIError(t, resp.StatusCode, bs, http.StatusBadRequest, "validation")
 	assert.Contains(t, string(bs), "issue being closed")
@@ -514,8 +513,8 @@ func TestCloseDuplicateOf_RejectsSelfTarget(t *testing.T) {
 
 func TestCloseSupersededBy_RejectsMissingTarget(t *testing.T) {
 	env := testenv.New(t)
-	pid := initLocalWorkspace(t, env, "kata")
-	issue := createIssueViaHTTP(t, env, pid, "issue")
+	pid := daemontest.InitLocalWorkspace(t, env, "kata")
+	issue := daemontest.CreateIssueViaHTTP(t, env, pid, "issue")
 
 	resp, bs := closeIssueWithEvidence(t, env, pid, issue, "tester",
 		"superseded",
@@ -528,13 +527,13 @@ func TestCloseSupersededBy_RejectsMissingTarget(t *testing.T) {
 
 func TestCloseSupersededBy_RejectsSelfTarget(t *testing.T) {
 	env := testenv.New(t)
-	pid := initLocalWorkspace(t, env, "kata")
-	issue := createIssueViaHTTP(t, env, pid, "issue")
+	pid := daemontest.InitLocalWorkspace(t, env, "kata")
+	issue := daemontest.CreateIssueViaHTTP(t, env, pid, "issue")
 
 	resp, bs := closeIssueWithEvidence(t, env, pid, issue, "tester",
 		"superseded",
 		"Replaced by the rewrite tracked elsewhere.",
-		[]map[string]any{{"type": "superseded-by", "issue_ref": refForIssue(t, env, issue)}})
+		[]map[string]any{{"type": "superseded-by", "issue_ref": daemontest.RefForIssue(t, env, issue)}})
 	require.Equal(t, http.StatusBadRequest, resp.StatusCode, string(bs))
 	daemontest.AssertAPIError(t, resp.StatusCode, bs, http.StatusBadRequest, "validation")
 	assert.Contains(t, string(bs), "issue being closed")
@@ -542,25 +541,25 @@ func TestCloseSupersededBy_RejectsSelfTarget(t *testing.T) {
 
 func TestCloseDuplicateOf_AcceptsExistingTarget(t *testing.T) {
 	env := testenv.New(t)
-	pid := initLocalWorkspace(t, env, "kata")
-	other := createIssueViaHTTP(t, env, pid, "real target")
-	issue := createIssueViaHTTP(t, env, pid, "duplicate of the other")
+	pid := daemontest.InitLocalWorkspace(t, env, "kata")
+	other := daemontest.CreateIssueViaHTTP(t, env, pid, "real target")
+	issue := daemontest.CreateIssueViaHTTP(t, env, pid, "duplicate of the other")
 
 	resp, bs := closeIssueWithEvidence(t, env, pid, issue, "tester",
 		"duplicate",
 		"Same Safari race; merge there.",
-		[]map[string]any{{"type": "duplicate-of", "issue_ref": refForIssue(t, env, other)}})
+		[]map[string]any{{"type": "duplicate-of", "issue_ref": daemontest.RefForIssue(t, env, other)}})
 	require.Equalf(t, http.StatusOK, resp.StatusCode, "duplicate close: %s", string(bs))
 }
 
 func TestSiblingThrottle_DefaultAllowsBurstWithDistinctEvidence(t *testing.T) {
 	env := testenv.New(t)
-	pid := initLocalWorkspace(t, env, "kata")
-	parent := createIssueViaHTTP(t, env, pid, "parent issue")
+	pid := daemontest.InitLocalWorkspace(t, env, "kata")
+	parent := daemontest.CreateIssueViaHTTP(t, env, pid, "parent issue")
 	children := make([]int64, 0, 5)
 	for i := range 5 {
-		c := createIssueViaHTTP(t, env, pid, fmt.Sprintf("child %d", i+1))
-		postLink(t, env, pid, c, "parent", parent)
+		c := daemontest.CreateIssueViaHTTP(t, env, pid, fmt.Sprintf("child %d", i+1))
+		daemontest.PostLink(t, env, pid, c, "parent", parent)
 		children = append(children, c)
 	}
 
@@ -577,12 +576,12 @@ func TestSiblingThrottle_DefaultAllowsBurstWithDistinctEvidence(t *testing.T) {
 
 func TestSiblingThrottle_FourthCloseUnderSameParentRefusedWhenEnabled(t *testing.T) {
 	env := testenv.New(t, testenv.WithCloseThrottleEnabled())
-	pid := initLocalWorkspace(t, env, "kata")
-	parent := createIssueViaHTTP(t, env, pid, "parent issue")
+	pid := daemontest.InitLocalWorkspace(t, env, "kata")
+	parent := daemontest.CreateIssueViaHTTP(t, env, pid, "parent issue")
 	children := make([]int64, 0, 4)
 	for i := range 4 {
-		c := createIssueViaHTTP(t, env, pid, fmt.Sprintf("child %d", i+1))
-		postLink(t, env, pid, c, "parent", parent)
+		c := daemontest.CreateIssueViaHTTP(t, env, pid, fmt.Sprintf("child %d", i+1))
+		daemontest.PostLink(t, env, pid, c, "parent", parent)
 		children = append(children, c)
 	}
 
@@ -606,7 +605,7 @@ func TestSiblingThrottle_FourthCloseUnderSameParentRefusedWhenEnabled(t *testing
 	body := string(bs)
 	assert.Contains(t, body, "sibling-close throttle")
 	// The error should reference the parent issue short_id.
-	assert.Contains(t, body, refForIssue(t, env, parent))
+	assert.Contains(t, body, daemontest.RefForIssue(t, env, parent))
 	assert.Contains(t, body, "last 60 sec")
 }
 
@@ -616,17 +615,17 @@ func TestSiblingThrottle_FourthCloseUnderSameParentRefusedWhenEnabled(t *testing
 // projects must not reset the counter.
 func TestSiblingThrottle_CountsCrossProjectSiblings(t *testing.T) {
 	env := testenv.New(t, testenv.WithCloseThrottleEnabled())
-	pidA := initLocalWorkspace(t, env, "hub-project")
-	pidB := mkProject(t, env, "github.com/example/spoke-project", "spoke-project")
-	parent := createIssueViaHTTP(t, env, pidA, "parent issue")
+	pidA := daemontest.InitLocalWorkspace(t, env, "hub-project")
+	pidB := daemontest.MakeProject(t, env, "github.com/example/spoke-project", "spoke-project")
+	parent := daemontest.CreateIssueViaHTTP(t, env, pidA, "parent issue")
 	parentIssue, err := env.DB.IssueByID(t.Context(), parent)
 	require.NoError(t, err)
 
 	spokeRefs := make([]string, 0, 3)
 	for i := range 3 {
-		c := createIssueViaHTTP(t, env, pidB, fmt.Sprintf("spoke child %d", i+1))
-		spokeRefs = append(spokeRefs, "spoke-project#"+refForIssue(t, env, c))
-		resp, _ := postLinkRaw(t, env, pidB, c, map[string]any{
+		c := daemontest.CreateIssueViaHTTP(t, env, pidB, fmt.Sprintf("spoke child %d", i+1))
+		spokeRefs = append(spokeRefs, "spoke-project#"+daemontest.RefForIssue(t, env, c))
+		resp, _ := daemontest.PostLinkRaw(t, env, pidB, c, map[string]any{
 			"actor": "agent-a", "type": "parent", "to_ref": parentIssue.UID})
 		require.Equal(t, http.StatusOK, resp.StatusCode)
 		closeResp, bs := closeIssueWithEvidence(t, env, pidB, c, "agent-a",
@@ -637,8 +636,8 @@ func TestSiblingThrottle_CountsCrossProjectSiblings(t *testing.T) {
 			"close spoke child %d: %s", i+1, string(bs))
 	}
 
-	hubChild := createIssueViaHTTP(t, env, pidA, "hub child")
-	postLinkAs(t, env, pidA, hubChild, "agent-a", "parent", parent)
+	hubChild := daemontest.CreateIssueViaHTTP(t, env, pidA, "hub child")
+	daemontest.PostLinkAs(t, env, pidA, hubChild, "agent-a", "parent", parent)
 	resp, bs := closeIssueWithEvidence(t, env, pidA, hubChild, "agent-a",
 		"done",
 		"Implementation of hub child complete and tested.",
@@ -654,7 +653,7 @@ func TestSiblingThrottle_CountsCrossProjectSiblings(t *testing.T) {
 		assert.Contains(t, body, ref,
 			"refusal must reference foreign siblings qualified")
 	}
-	assert.Contains(t, body, refForIssue(t, env, parent))
+	assert.Contains(t, body, daemontest.RefForIssue(t, env, parent))
 
 	events := fetchEvents(t, env, pidA)
 	var throttled *throttledEventRecord
@@ -671,7 +670,7 @@ func TestSiblingThrottle_CountsCrossProjectSiblings(t *testing.T) {
 	}
 	require.NoError(t, json.Unmarshal(throttled.Payload, &payload),
 		"payload: %s", string(throttled.Payload))
-	assert.Equal(t, refForIssue(t, env, parent), payload.Parent,
+	assert.Equal(t, daemontest.RefForIssue(t, env, parent), payload.Parent,
 		"same-project parent stays bare")
 	assert.ElementsMatch(t, spokeRefs, payload.Cohort,
 		"foreign cohort members must be qualified in the audit payload")
@@ -682,16 +681,16 @@ func TestSiblingThrottle_CountsCrossProjectSiblings(t *testing.T) {
 // duplicate.
 func TestRepeatedMessageGuard_CountsCrossProjectSiblings(t *testing.T) {
 	env := testenv.New(t, testenv.WithCloseThrottleEnabled())
-	pidA := initLocalWorkspace(t, env, "hub-project")
-	pidB := mkProject(t, env, "github.com/example/spoke-project", "spoke-project")
-	parent := createIssueViaHTTP(t, env, pidA, "parent issue")
+	pidA := daemontest.InitLocalWorkspace(t, env, "hub-project")
+	pidB := daemontest.MakeProject(t, env, "github.com/example/spoke-project", "spoke-project")
+	parent := daemontest.CreateIssueViaHTTP(t, env, pidA, "parent issue")
 	parentIssue, err := env.DB.IssueByID(t.Context(), parent)
 	require.NoError(t, err)
 
 	const message = "Verified fix across the shared component and tests pass."
 
-	spokeChild := createIssueViaHTTP(t, env, pidB, "spoke child")
-	resp, _ := postLinkRaw(t, env, pidB, spokeChild, map[string]any{
+	spokeChild := daemontest.CreateIssueViaHTTP(t, env, pidB, "spoke child")
+	resp, _ := daemontest.PostLinkRaw(t, env, pidB, spokeChild, map[string]any{
 		"actor": "agent-a", "type": "parent", "to_ref": parentIssue.UID})
 	require.Equal(t, http.StatusOK, resp.StatusCode)
 	closeResp, bs := closeIssueWithEvidence(t, env, pidB, spokeChild, "agent-a",
@@ -699,8 +698,8 @@ func TestRepeatedMessageGuard_CountsCrossProjectSiblings(t *testing.T) {
 		[]map[string]any{{"type": "commit", "sha": "abc1234"}})
 	require.Equalf(t, http.StatusOK, closeResp.StatusCode, "close spoke child: %s", string(bs))
 
-	hubChild := createIssueViaHTTP(t, env, pidA, "hub child")
-	postLinkAs(t, env, pidA, hubChild, "agent-a", "parent", parent)
+	hubChild := daemontest.CreateIssueViaHTTP(t, env, pidA, "hub child")
+	daemontest.PostLinkAs(t, env, pidA, hubChild, "agent-a", "parent", parent)
 	closeResp, bs = closeIssueWithEvidence(t, env, pidA, hubChild, "agent-a",
 		"done", message,
 		[]map[string]any{{"type": "commit", "sha": "def5678"}})
@@ -709,7 +708,7 @@ func TestRepeatedMessageGuard_CountsCrossProjectSiblings(t *testing.T) {
 	// The prior close lives in another project: the refusal text and the
 	// close.throttled payload must reference it qualified, not by a bare
 	// short_id that is only unique within the hub project.
-	spokeRef := "spoke-project#" + refForIssue(t, env, spokeChild)
+	spokeRef := "spoke-project#" + daemontest.RefForIssue(t, env, spokeChild)
 	assert.Contains(t, string(bs), spokeRef,
 		"refusal must reference the prior foreign close qualified")
 
@@ -728,7 +727,7 @@ func TestRepeatedMessageGuard_CountsCrossProjectSiblings(t *testing.T) {
 	}
 	require.NoError(t, json.Unmarshal(throttled.Payload, &payload),
 		"payload: %s", string(throttled.Payload))
-	assert.Equal(t, refForIssue(t, env, parent), payload.Parent,
+	assert.Equal(t, daemontest.RefForIssue(t, env, parent), payload.Parent,
 		"same-project parent stays bare")
 	require.NotNil(t, payload.Prior, "duplicate-message path must set prior")
 	assert.Equal(t, spokeRef, *payload.Prior,
@@ -737,12 +736,12 @@ func TestRepeatedMessageGuard_CountsCrossProjectSiblings(t *testing.T) {
 
 func TestSiblingThrottle_AllowsFourthCloseWhenOldestSiblingIsOutsideDefaultWindow(t *testing.T) {
 	env := testenv.New(t, testenv.WithCloseThrottleEnabled())
-	pid := initLocalWorkspace(t, env, "kata")
-	parent := createIssueViaHTTP(t, env, pid, "parent issue")
+	pid := daemontest.InitLocalWorkspace(t, env, "kata")
+	parent := daemontest.CreateIssueViaHTTP(t, env, pid, "parent issue")
 	children := make([]int64, 0, 4)
 	for i := range 4 {
-		c := createIssueViaHTTP(t, env, pid, fmt.Sprintf("child %d", i+1))
-		postLink(t, env, pid, c, "parent", parent)
+		c := daemontest.CreateIssueViaHTTP(t, env, pid, fmt.Sprintf("child %d", i+1))
+		daemontest.PostLink(t, env, pid, c, "parent", parent)
 		children = append(children, c)
 	}
 
@@ -785,12 +784,12 @@ func TestSiblingThrottle_UsesConfiguredWindowInRefusal(t *testing.T) {
 	env := testenv.New(t,
 		testenv.WithCloseThrottleEnabled(),
 		testenv.WithCloseThrottleWindow(2*time.Minute))
-	pid := initLocalWorkspace(t, env, "kata")
-	parent := createIssueViaHTTP(t, env, pid, "parent issue")
+	pid := daemontest.InitLocalWorkspace(t, env, "kata")
+	parent := daemontest.CreateIssueViaHTTP(t, env, pid, "parent issue")
 	children := make([]int64, 0, 4)
 	for i := range 4 {
-		c := createIssueViaHTTP(t, env, pid, fmt.Sprintf("child %d", i+1))
-		postLink(t, env, pid, c, "parent", parent)
+		c := daemontest.CreateIssueViaHTTP(t, env, pid, fmt.Sprintf("child %d", i+1))
+		daemontest.PostLink(t, env, pid, c, "parent", parent)
 		children = append(children, c)
 	}
 	for i, c := range children[:3] {
@@ -812,12 +811,12 @@ func TestSiblingThrottle_UsesConfiguredWindowInRefusal(t *testing.T) {
 
 func TestSiblingThrottle_DifferentActorNotThrottled(t *testing.T) {
 	env := testenv.New(t, testenv.WithCloseThrottleEnabled())
-	pid := initLocalWorkspace(t, env, "kata")
-	parent := createIssueViaHTTP(t, env, pid, "parent issue")
+	pid := daemontest.InitLocalWorkspace(t, env, "kata")
+	parent := daemontest.CreateIssueViaHTTP(t, env, pid, "parent issue")
 	children := make([]int64, 0, 4)
 	for i := range 4 {
-		c := createIssueViaHTTP(t, env, pid, fmt.Sprintf("child %d", i+1))
-		postLink(t, env, pid, c, "parent", parent)
+		c := daemontest.CreateIssueViaHTTP(t, env, pid, fmt.Sprintf("child %d", i+1))
+		daemontest.PostLink(t, env, pid, c, "parent", parent)
 		children = append(children, c)
 	}
 
@@ -842,12 +841,12 @@ func TestSiblingThrottle_DifferentActorNotThrottled(t *testing.T) {
 
 func TestSiblingThrottle_UnparentedIssuesNotThrottled(t *testing.T) {
 	env := testenv.New(t, testenv.WithCloseThrottleEnabled())
-	pid := initLocalWorkspace(t, env, "kata")
+	pid := daemontest.InitLocalWorkspace(t, env, "kata")
 	// Four issues with no parent link — the throttle only applies to siblings
 	// under a shared parent, so all four closes should succeed.
 	issues := make([]int64, 0, 4)
 	for i := range 4 {
-		issues = append(issues, createIssueViaHTTP(t, env, pid,
+		issues = append(issues, daemontest.CreateIssueViaHTTP(t, env, pid,
 			fmt.Sprintf("standalone %d", i+1)))
 	}
 	for i, n := range issues {
@@ -862,12 +861,12 @@ func TestSiblingThrottle_UnparentedIssuesNotThrottled(t *testing.T) {
 
 func TestRepeatedMessageGuard_RefusesIdenticalSiblingMessage(t *testing.T) {
 	env := testenv.New(t, testenv.WithCloseThrottleEnabled())
-	pid := initLocalWorkspace(t, env, "kata")
-	parent := createIssueViaHTTP(t, env, pid, "parent issue")
-	a := createIssueViaHTTP(t, env, pid, "child a")
-	b := createIssueViaHTTP(t, env, pid, "child b")
-	postLink(t, env, pid, a, "parent", parent)
-	postLink(t, env, pid, b, "parent", parent)
+	pid := daemontest.InitLocalWorkspace(t, env, "kata")
+	parent := daemontest.CreateIssueViaHTTP(t, env, pid, "parent issue")
+	a := daemontest.CreateIssueViaHTTP(t, env, pid, "child a")
+	b := daemontest.CreateIssueViaHTTP(t, env, pid, "child b")
+	daemontest.PostLink(t, env, pid, a, "parent", parent)
+	daemontest.PostLink(t, env, pid, b, "parent", parent)
 
 	msg := "Schema review complete; table remains metadata-only and unchanged."
 	// First close succeeds.
@@ -887,17 +886,17 @@ func TestRepeatedMessageGuard_RefusesIdenticalSiblingMessage(t *testing.T) {
 	body := string(bs)
 	assert.Contains(t, body, "identical close message")
 	// The refusal should reference the prior close's issue short_id.
-	assert.Contains(t, body, refForIssue(t, env, a))
+	assert.Contains(t, body, daemontest.RefForIssue(t, env, a))
 }
 
 func TestClose_DefaultAllowsSiblingClosesWithSameCommitEvidence(t *testing.T) {
 	env := testenv.New(t)
-	pid := initLocalWorkspace(t, env, "kata")
-	parent := createIssueViaHTTP(t, env, pid, "parent issue")
-	a := createIssueViaHTTP(t, env, pid, "child a")
-	b := createIssueViaHTTP(t, env, pid, "child b")
-	postLink(t, env, pid, a, "parent", parent)
-	postLink(t, env, pid, b, "parent", parent)
+	pid := daemontest.InitLocalWorkspace(t, env, "kata")
+	parent := daemontest.CreateIssueViaHTTP(t, env, pid, "parent issue")
+	a := daemontest.CreateIssueViaHTTP(t, env, pid, "child a")
+	b := daemontest.CreateIssueViaHTTP(t, env, pid, "child b")
+	daemontest.PostLink(t, env, pid, a, "parent", parent)
+	daemontest.PostLink(t, env, pid, b, "parent", parent)
 
 	firstResp, firstBody := closeIssueWithEvidence(t, env, pid, a, "agent-a",
 		"done",
@@ -915,12 +914,12 @@ func TestClose_DefaultAllowsSiblingClosesWithSameCommitEvidence(t *testing.T) {
 
 func TestRepeatedMessageGuard_SkipsForWontfix(t *testing.T) {
 	env := testenv.New(t)
-	pid := initLocalWorkspace(t, env, "kata")
-	parent := createIssueViaHTTP(t, env, pid, "parent issue")
-	a := createIssueViaHTTP(t, env, pid, "child a")
-	b := createIssueViaHTTP(t, env, pid, "child b")
-	postLink(t, env, pid, a, "parent", parent)
-	postLink(t, env, pid, b, "parent", parent)
+	pid := daemontest.InitLocalWorkspace(t, env, "kata")
+	parent := daemontest.CreateIssueViaHTTP(t, env, pid, "parent issue")
+	a := daemontest.CreateIssueViaHTTP(t, env, pid, "child a")
+	b := daemontest.CreateIssueViaHTTP(t, env, pid, "child b")
+	daemontest.PostLink(t, env, pid, a, "parent", parent)
+	daemontest.PostLink(t, env, pid, b, "parent", parent)
 
 	msg := "Decided not to fix this issue; it falls outside of the current milestone scope."
 	// Both wontfix closes with identical messages succeed — the guard only
@@ -937,11 +936,11 @@ func TestRepeatedMessageGuard_SkipsForWontfix(t *testing.T) {
 
 func TestRepeatedMessageGuard_SkipsForUnparentedIssues(t *testing.T) {
 	env := testenv.New(t)
-	pid := initLocalWorkspace(t, env, "kata")
+	pid := daemontest.InitLocalWorkspace(t, env, "kata")
 	// Two issues with no parent link — the rule applies only to siblings
 	// under a shared parent, so identical messages should be allowed.
-	a := createIssueViaHTTP(t, env, pid, "standalone a")
-	b := createIssueViaHTTP(t, env, pid, "standalone b")
+	a := daemontest.CreateIssueViaHTTP(t, env, pid, "standalone a")
+	b := daemontest.CreateIssueViaHTTP(t, env, pid, "standalone b")
 
 	msg := "Fixed the issue and verified the auth tests pass cleanly across the suite."
 	firstResp, firstBody := closeIssueWithEvidence(t, env, pid, a, "agent-a",
@@ -964,10 +963,10 @@ func TestRepeatedMessageGuard_SkipsForUnparentedIssues(t *testing.T) {
 // issues, not to block a legitimate re-close of one issue.
 func TestRepeatedMessageGuard_SkipsSelfAfterReopen(t *testing.T) {
 	env := testenv.New(t)
-	pid := initLocalWorkspace(t, env, "kata")
-	parent := createIssueViaHTTP(t, env, pid, "parent issue")
-	a := createIssueViaHTTP(t, env, pid, "child a")
-	postLink(t, env, pid, a, "parent", parent)
+	pid := daemontest.InitLocalWorkspace(t, env, "kata")
+	parent := daemontest.CreateIssueViaHTTP(t, env, pid, "parent issue")
+	a := daemontest.CreateIssueViaHTTP(t, env, pid, "child a")
+	daemontest.PostLink(t, env, pid, a, "parent", parent)
 
 	msg := "Schema review complete; table remains metadata-only and unchanged."
 	first, firstBody := closeIssueWithEvidence(t, env, pid, a, "agent-a",
@@ -977,7 +976,7 @@ func TestRepeatedMessageGuard_SkipsSelfAfterReopen(t *testing.T) {
 		"first close: %s", string(firstBody))
 
 	reopen, reopenBody := daemontest.EnvDoRaw(t, env, http.MethodPost,
-		issuePath(pid, a, "actions/reopen"),
+		daemontest.IssuePath(pid, a, "actions/reopen"),
 		map[string]any{"actor": "agent-a"}, nil)
 	require.Equalf(t, http.StatusOK, reopen.StatusCode,
 		"reopen: %s", string(reopenBody))
@@ -998,12 +997,12 @@ func TestRepeatedMessageGuard_SkipsSelfAfterReopen(t *testing.T) {
 // reopening one issue.
 func TestSiblingThrottle_SkipsSelfAfterReopen(t *testing.T) {
 	env := testenv.New(t, testenv.WithCloseThrottleEnabled())
-	pid := initLocalWorkspace(t, env, "kata")
-	parent := createIssueViaHTTP(t, env, pid, "parent issue")
+	pid := daemontest.InitLocalWorkspace(t, env, "kata")
+	parent := daemontest.CreateIssueViaHTTP(t, env, pid, "parent issue")
 	children := make([]int64, 0, 4)
 	for i := range 4 {
-		c := createIssueViaHTTP(t, env, pid, fmt.Sprintf("child %d", i+1))
-		postLink(t, env, pid, c, "parent", parent)
+		c := daemontest.CreateIssueViaHTTP(t, env, pid, fmt.Sprintf("child %d", i+1))
+		daemontest.PostLink(t, env, pid, c, "parent", parent)
 		children = append(children, c)
 	}
 
@@ -1024,7 +1023,7 @@ func TestSiblingThrottle_SkipsSelfAfterReopen(t *testing.T) {
 	// 429. With the filter it counts at 2 prior siblings (children[1],
 	// [2]) and succeeds.
 	reopen, reopenBody := daemontest.EnvDoRaw(t, env, http.MethodPost,
-		issuePath(pid, children[0], "actions/reopen"),
+		daemontest.IssuePath(pid, children[0], "actions/reopen"),
 		map[string]any{"actor": "agent-a"}, nil)
 	require.Equalf(t, http.StatusOK, reopen.StatusCode,
 		"reopen: %s", string(reopenBody))
@@ -1047,16 +1046,16 @@ func TestSiblingThrottle_SkipsSelfAfterReopen(t *testing.T) {
 // as duplicate_message, breaking the interactive close keystroke.
 func TestRepeatedMessageGuard_SkipsTUIBypassEmptyMessage(t *testing.T) {
 	env := testenv.New(t)
-	pid := initLocalWorkspace(t, env, "kata")
-	parent := createIssueViaHTTP(t, env, pid, "parent issue")
-	a := createIssueViaHTTP(t, env, pid, "child a")
-	b := createIssueViaHTTP(t, env, pid, "child b")
-	postLink(t, env, pid, a, "parent", parent)
-	postLink(t, env, pid, b, "parent", parent)
+	pid := daemontest.InitLocalWorkspace(t, env, "kata")
+	parent := daemontest.CreateIssueViaHTTP(t, env, pid, "parent issue")
+	a := daemontest.CreateIssueViaHTTP(t, env, pid, "child a")
+	b := daemontest.CreateIssueViaHTTP(t, env, pid, "child b")
+	daemontest.PostLink(t, env, pid, a, "parent", parent)
+	daemontest.PostLink(t, env, pid, b, "parent", parent)
 
 	tuiClose := func(issueID int64) (*http.Response, []byte) {
 		return daemontest.EnvDoRaw(t, env, http.MethodPost,
-			issuePath(pid, issueID, "actions/close"),
+			daemontest.IssuePath(pid, issueID, "actions/close"),
 			map[string]any{"actor": "agent-a", "source": "tui"}, nil)
 	}
 	firstResp, firstBody := tuiClose(a)
@@ -1070,12 +1069,12 @@ func TestRepeatedMessageGuard_SkipsTUIBypassEmptyMessage(t *testing.T) {
 
 func TestThrottle_EmitsCloseThrottledEvent_SiblingBurst(t *testing.T) {
 	env := testenv.New(t, testenv.WithCloseThrottleEnabled())
-	pid := initLocalWorkspace(t, env, "kata")
-	parent := createIssueViaHTTP(t, env, pid, "parent issue")
+	pid := daemontest.InitLocalWorkspace(t, env, "kata")
+	parent := daemontest.CreateIssueViaHTTP(t, env, pid, "parent issue")
 	children := make([]int64, 0, 4)
 	for i := range 4 {
-		c := createIssueViaHTTP(t, env, pid, fmt.Sprintf("child %d", i+1))
-		postLink(t, env, pid, c, "parent", parent)
+		c := daemontest.CreateIssueViaHTTP(t, env, pid, fmt.Sprintf("child %d", i+1))
+		daemontest.PostLink(t, env, pid, c, "parent", parent)
 		children = append(children, c)
 	}
 
@@ -1110,7 +1109,7 @@ func TestThrottle_EmitsCloseThrottledEvent_SiblingBurst(t *testing.T) {
 	require.NotNil(t, throttled, "expected one close.throttled event")
 	assert.Equal(t, "agent-a", throttled.Actor)
 	require.NotNil(t, throttled.IssueShortID)
-	assert.Equal(t, refForIssue(t, env, children[3]), *throttled.IssueShortID,
+	assert.Equal(t, daemontest.RefForIssue(t, env, children[3]), *throttled.IssueShortID,
 		"event should be attached to the refused issue")
 
 	var payload struct {
@@ -1122,12 +1121,12 @@ func TestThrottle_EmitsCloseThrottledEvent_SiblingBurst(t *testing.T) {
 	require.NoError(t, json.Unmarshal(throttled.Payload, &payload),
 		"payload: %s", string(throttled.Payload))
 	assert.Equal(t, "sibling-burst", payload.Reason)
-	assert.Equal(t, refForIssue(t, env, parent), payload.Parent)
+	assert.Equal(t, daemontest.RefForIssue(t, env, parent), payload.Parent)
 	assert.Nil(t, payload.Prior, "sibling-burst path should not set prior")
 	// cohort = the three closes that triggered the throttle, in some order.
 	wantCohort := make([]string, 0, 3)
 	for _, c := range children[:3] {
-		wantCohort = append(wantCohort, refForIssue(t, env, c))
+		wantCohort = append(wantCohort, daemontest.RefForIssue(t, env, c))
 	}
 	assert.ElementsMatch(t, wantCohort, payload.Cohort,
 		"cohort should list the recent sibling closes")
@@ -1135,12 +1134,12 @@ func TestThrottle_EmitsCloseThrottledEvent_SiblingBurst(t *testing.T) {
 
 func TestThrottle_EmitsCloseThrottledEvent_DuplicateMessage(t *testing.T) {
 	env := testenv.New(t, testenv.WithCloseThrottleEnabled())
-	pid := initLocalWorkspace(t, env, "kata")
-	parent := createIssueViaHTTP(t, env, pid, "parent issue")
-	a := createIssueViaHTTP(t, env, pid, "child a")
-	b := createIssueViaHTTP(t, env, pid, "child b")
-	postLink(t, env, pid, a, "parent", parent)
-	postLink(t, env, pid, b, "parent", parent)
+	pid := daemontest.InitLocalWorkspace(t, env, "kata")
+	parent := daemontest.CreateIssueViaHTTP(t, env, pid, "parent issue")
+	a := daemontest.CreateIssueViaHTTP(t, env, pid, "child a")
+	b := daemontest.CreateIssueViaHTTP(t, env, pid, "child b")
+	daemontest.PostLink(t, env, pid, a, "parent", parent)
+	daemontest.PostLink(t, env, pid, b, "parent", parent)
 
 	msg := "Schema review complete; table remains metadata-only and unchanged."
 	firstResp, firstBody := closeIssueWithEvidence(t, env, pid, a, "agent-a",
@@ -1164,7 +1163,7 @@ func TestThrottle_EmitsCloseThrottledEvent_DuplicateMessage(t *testing.T) {
 	}
 	require.NotNil(t, throttled, "expected one close.throttled event")
 	require.NotNil(t, throttled.IssueShortID)
-	assert.Equal(t, refForIssue(t, env, b), *throttled.IssueShortID)
+	assert.Equal(t, daemontest.RefForIssue(t, env, b), *throttled.IssueShortID)
 
 	var payload struct {
 		Reason string   `json:"reason"`
@@ -1175,22 +1174,22 @@ func TestThrottle_EmitsCloseThrottledEvent_DuplicateMessage(t *testing.T) {
 	require.NoError(t, json.Unmarshal(throttled.Payload, &payload),
 		"payload: %s", string(throttled.Payload))
 	assert.Equal(t, "duplicate-message", payload.Reason)
-	assert.Equal(t, refForIssue(t, env, parent), payload.Parent)
+	assert.Equal(t, daemontest.RefForIssue(t, env, parent), payload.Parent)
 	assert.Empty(t, payload.Cohort,
 		"duplicate-message path should not set cohort")
 	require.NotNil(t, payload.Prior,
 		"duplicate-message path should set prior to the matching close")
-	assert.Equal(t, refForIssue(t, env, a), *payload.Prior)
+	assert.Equal(t, daemontest.RefForIssue(t, env, a), *payload.Prior)
 }
 
 func TestThrottle_DryRunDoesNotEmitEvent(t *testing.T) {
 	env := testenv.New(t, testenv.WithCloseThrottleEnabled())
-	pid := initLocalWorkspace(t, env, "kata")
-	parent := createIssueViaHTTP(t, env, pid, "parent issue")
+	pid := daemontest.InitLocalWorkspace(t, env, "kata")
+	parent := daemontest.CreateIssueViaHTTP(t, env, pid, "parent issue")
 	children := make([]int64, 0, 4)
 	for i := range 4 {
-		c := createIssueViaHTTP(t, env, pid, fmt.Sprintf("child %d", i+1))
-		postLink(t, env, pid, c, "parent", parent)
+		c := daemontest.CreateIssueViaHTTP(t, env, pid, fmt.Sprintf("child %d", i+1))
+		daemontest.PostLink(t, env, pid, c, "parent", parent)
 		children = append(children, c)
 	}
 	for i, c := range children[:3] {
@@ -1203,7 +1202,7 @@ func TestThrottle_DryRunDoesNotEmitEvent(t *testing.T) {
 	}
 
 	resp, bs := daemontest.EnvDoRaw(t, env, http.MethodPost,
-		issuePath(pid, children[3], "actions/close"),
+		daemontest.IssuePath(pid, children[3], "actions/close"),
 		map[string]any{
 			"actor":   "agent-a",
 			"reason":  "done",
@@ -1241,11 +1240,11 @@ func TestCloseParentHint_ParentAtClose(t *testing.T) {
 		wrapped = &afterCloseStore{Storage: cfg.DB}
 		cfg.DB = wrapped
 	})
-	pid := initLocalWorkspace(t, env, "kata")
-	original := createIssueViaHTTP(t, env, pid, "original parent")
-	other := createIssueViaHTTP(t, env, pid, "other parent")
-	child := createIssueViaHTTP(t, env, pid, "child")
-	postLink(t, env, pid, child, "parent", original)
+	pid := daemontest.InitLocalWorkspace(t, env, "kata")
+	original := daemontest.CreateIssueViaHTTP(t, env, pid, "original parent")
+	other := daemontest.CreateIssueViaHTTP(t, env, pid, "other parent")
+	child := daemontest.CreateIssueViaHTTP(t, env, pid, "child")
+	daemontest.PostLink(t, env, pid, child, "parent", original)
 	wrapped.after = func(ctx context.Context, issueID int64) error {
 		link, err := env.DB.ParentOf(ctx, issueID)
 		if err != nil {
@@ -1259,8 +1258,8 @@ func TestCloseParentHint_ParentAtClose(t *testing.T) {
 	}
 	resp, result := closeIssueWithEvidence(t, env, pid, child, "tester", "done", "Completed the requested work and verified the result.", []map[string]any{{"type": "commit", "sha": "abc1234"}})
 	require.Equal(t, http.StatusOK, resp.StatusCode, string(result))
-	assert.Contains(t, string(result), `"qualified_id":"kata#`+refForIssue(t, env, original)+`"`)
-	assert.NotContains(t, string(result), `"qualified_id":"kata#`+refForIssue(t, env, other)+`"`)
+	assert.Contains(t, string(result), `"qualified_id":"kata#`+daemontest.RefForIssue(t, env, original)+`"`)
+	assert.NotContains(t, string(result), `"qualified_id":"kata#`+daemontest.RefForIssue(t, env, other)+`"`)
 }
 
 func TestCloseIssue_ProofOptionalForLocalBrowserDone(t *testing.T) {
@@ -1281,15 +1280,15 @@ func TestCloseIssue_ProofOptionalForLocalBrowserDone(t *testing.T) {
 			status: http.StatusConflict, code: "confirmation_required"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			d := openTestDB(t)
-			project, err := d.db.CreateProject(t.Context(), "example-workspace")
+			d := daemontest.OpenTestDB(t)
+			project, err := d.Db.CreateProject(t.Context(), "example-workspace")
 			require.NoError(t, err)
-			issue, _, err := d.db.CreateIssue(t.Context(), db.CreateIssueParams{
+			issue, _, err := d.Db.CreateIssue(t.Context(), db.CreateIssueParams{
 				ProjectID: project.ID, Title: "Buy a domain", Author: "setup",
 			})
 			require.NoError(t, err)
 			if tc.verify {
-				_, err = d.db.PatchIssueMetadata(t.Context(), db.PatchIssueMetadataIn{
+				_, err = d.Db.PatchIssueMetadata(t.Context(), db.PatchIssueMetadataIn{
 					IssueID: issue.ID, Actor: "setup",
 					Patch: map[string]jsontext.Value{"verify.required": jsontext.Value("true")},
 				})
@@ -1297,12 +1296,12 @@ func TestCloseIssue_ProofOptionalForLocalBrowserDone(t *testing.T) {
 			}
 			manager, err := httpd.NewWebSessionManager(httpd.WebSessionManagerConfig{
 				Origin: "http://127.0.0.1:27123", InstanceID: "instance_a",
-				Writable: true, Updates: "sse", DB: d.db,
+				Writable: true, Updates: "sse", DB: d.Db,
 			})
 			require.NoError(t, err)
 			issued, err := manager.IssueSession(httpd.Principal{Kind: httpd.PrincipalWebLocal}, "/kata")
 			require.NoError(t, err)
-			server := daemon.NewServer(httpd.Config{DB: d.db, StartedAt: d.now, WebSessions: manager})
+			server := testenv.NewServer(httpd.Config{DB: d.Db, StartedAt: d.Now, WebSessions: manager})
 			t.Cleanup(func() { _ = server.Close() })
 			handler, err := server.HandlerFor(httpd.ListenerPolicy{
 				Kind: httpd.ListenerBrowser, Origin: "http://127.0.0.1:27123", RequireBrowserSession: true,
@@ -1323,7 +1322,7 @@ func TestCloseIssue_ProofOptionalForLocalBrowserDone(t *testing.T) {
 
 			handler.ServeHTTP(response, request)
 
-			got, err := d.db.IssueByID(t.Context(), issue.ID)
+			got, err := d.Db.IssueByID(t.Context(), issue.ID)
 			require.NoError(t, err)
 			if tc.status == http.StatusOK {
 				require.Equal(t, http.StatusOK, response.Code, response.Body.String())

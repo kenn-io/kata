@@ -14,6 +14,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/kata/internal/daemon/httpd"
+	"go.kenn.io/kata/internal/testenv"
 )
 
 // artifactPath is the committed OpenAPI schema, relative to this package dir.
@@ -451,7 +452,7 @@ func TestOpenAPICronStatisticsNulls(t *testing.T) {
 }
 
 func TestServerServesOpenAPIYAML(t *testing.T) {
-	srv := NewServer(httpd.Config{})
+	srv := testenv.NewServer(httpd.Config{})
 	t.Cleanup(func() { _ = srv.Close() })
 
 	rr := httptest.NewRecorder()

@@ -25,13 +25,13 @@ import (
 // store.ProjectByID directly to operate on archived rows; those paths are
 // not exercised here.
 func TestArchivedProject_SurfaceHandlersReturn404(t *testing.T) {
-	h, projectID := bootstrapProject(t)
-	ts := h.ts.(*httptest.Server)
+	h, projectID := daemontest.BootstrapProject(t)
+	ts := h.Ts.(*httptest.Server)
 
 	// Archive the project directly via the DB layer. The HTTP DELETE path is
 	// covered by handlers_projects_test; here we only need the projects row
 	// in archived state so we can probe each surface endpoint.
-	archiveProject(t, h, projectID, false)
+	daemontest.ArchiveProject(t, h, projectID, false)
 
 	pid := strconv.FormatInt(projectID, 10)
 
@@ -90,8 +90,8 @@ func TestArchivedProject_SurfaceHandlersReturn404(t *testing.T) {
 // restore the project first; per-issue mutations leak archived state
 // otherwise.
 func TestArchivedProject_IssueScopedHandlersReturn404(t *testing.T) {
-	h, projectID := bootstrapProject(t)
-	ts := h.ts.(*httptest.Server)
+	h, projectID := daemontest.BootstrapProject(t)
+	ts := h.Ts.(*httptest.Server)
 	pid := strconv.FormatInt(projectID, 10)
 
 	// Seed one issue we can target. The issue's number is guaranteed to be
@@ -103,7 +103,7 @@ func TestArchivedProject_IssueScopedHandlersReturn404(t *testing.T) {
 
 	// Force-archive: open issue exists, so plain RemoveProject would be
 	// refused by the open-issues guard.
-	archiveProject(t, h, projectID, true)
+	daemontest.ArchiveProject(t, h, projectID, true)
 
 	num := strconv.Itoa(issueNumber)
 	cases := []struct {
@@ -178,8 +178,8 @@ func TestArchivedProject_IssueScopedHandlersReturn404(t *testing.T) {
 // path that does not carry project_id in the URL. The handler resolves the
 // issue first, then must reject when the parent project is archived.
 func TestArchivedProject_ShowIssueByUIDReturns404(t *testing.T) {
-	h, projectID := bootstrapProject(t)
-	ts := h.ts.(*httptest.Server)
+	h, projectID := daemontest.BootstrapProject(t)
+	ts := h.Ts.(*httptest.Server)
 
 	pid := strconv.FormatInt(projectID, 10)
 	resp, bs := daemontest.PostJSON(t, ts, "/api/v1/projects/"+pid+"/issues",
@@ -193,7 +193,7 @@ func TestArchivedProject_ShowIssueByUIDReturns404(t *testing.T) {
 	require.NoError(t, json.Unmarshal(bs, &created))
 	require.NotEmpty(t, created.Issue.UID)
 
-	archiveProject(t, h, projectID, true)
+	daemontest.ArchiveProject(t, h, projectID, true)
 
 	req, reqErr := http.NewRequestWithContext(t.Context(), http.MethodGet, ts.URL+"/api/v1/issues/"+created.Issue.UID, nil)
 	require.NoError(t, reqErr)
@@ -209,8 +209,8 @@ func TestArchivedProject_ShowIssueByUIDReturns404(t *testing.T) {
 // silently falling through the > 0 guard and returning all projects'
 // issues.
 func TestListAllIssues_NegativeProjectIDReturns400(t *testing.T) {
-	h, _ := bootstrapProject(t)
-	ts := h.ts.(*httptest.Server)
+	h, _ := daemontest.BootstrapProject(t)
+	ts := h.Ts.(*httptest.Server)
 
 	req, reqErr := http.NewRequestWithContext(t.Context(), http.MethodGet, ts.URL+"/api/v1/issues?project_id=-1", nil)
 	require.NoError(t, reqErr)
@@ -227,10 +227,10 @@ func TestListAllIssues_NegativeProjectIDReturns400(t *testing.T) {
 // is wired through the raw mux instead of huma. An archived project_id
 // must short-circuit to project_not_found before opening a stream.
 func TestArchivedProject_SSEStreamRejects(t *testing.T) {
-	h, projectID := bootstrapProject(t)
-	ts := h.ts.(*httptest.Server)
+	h, projectID := daemontest.BootstrapProject(t)
+	ts := h.Ts.(*httptest.Server)
 
-	archiveProject(t, h, projectID, false)
+	daemontest.ArchiveProject(t, h, projectID, false)
 
 	pid := strconv.FormatInt(projectID, 10)
 	resp, bs := daemontest.DoReq(t, ts, http.MethodGet,

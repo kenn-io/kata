@@ -73,7 +73,7 @@ func TestClaim_TimedAssignmentHistoricalEnrollmentScope(t *testing.T) {
 			}
 			t.Run(name, func(t *testing.T) {
 				env := testenv.New(t, testenv.WithAuthToken("owner-token"))
-				source, target, issue := moveLocalIssueForLeaseTests(t, env)
+				source, target, issue := daemontest.MoveLocalIssueForLeaseTests(t, env)
 				var projectID *int64
 				if !bothProjects {
 					projectID = &source.ID

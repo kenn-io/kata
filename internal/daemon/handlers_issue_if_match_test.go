@@ -649,8 +649,8 @@ func TestCreateLinkDuplicateWithMatchingIfMatchSkipsTargetClaimAndReadOnly(t *te
 		srcAfter := daemontest.ReadIssueRevision(t, env.DB, src.ID)
 
 		// Another actor claims both targets after the first link already exists.
-		acquireClaimGateIssue(t, env, targetProject, dst, "other-holder")
-		acquireClaimGateIssue(t, env, targetProject, otherTarget, "other-holder")
+		daemontest.AcquireClaimGateIssue(t, env, targetProject, dst, "other-holder")
+		daemontest.AcquireClaimGateIssue(t, env, targetProject, otherTarget, "other-holder")
 
 		// Duplicate link with matching If-Match must return 200 changed=false.
 		resp, raw := daemontest.DoRawWithExplicitHeader(t, env.URL, http.MethodPost,

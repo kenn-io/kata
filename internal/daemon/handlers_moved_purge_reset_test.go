@@ -74,7 +74,7 @@ func TestMovedIssuePurgeResetsFormerProjectPollAndResume(t *testing.T) {
 				require.NotContains(t, string(raw), projects[2].UID)
 				return
 			}
-			response := openSSE(t, env, fmt.Sprintf("project_id=%d", projects[0].ID), http.Header{"Authorization": {"Bearer source-viewer-token"}, "Last-Event-Id": {strconv.FormatInt(beforeMove, 10)}})
+			response := daemontest.OpenStream(t, env, "/api/v1/events/stream?"+fmt.Sprintf("project_id=%d", projects[0].ID), http.Header{"Authorization": {"Bearer source-viewer-token"}, "Last-Event-Id": {strconv.FormatInt(beforeMove, 10)}})
 			defer func() { _ = response.Body.Close() }()
 			require.Equal(t, http.StatusOK, response.StatusCode)
 			frame, ok := daemontest.NewSSEFramer(response.Body).Next(t, 2*time.Second)
@@ -139,7 +139,7 @@ func TestMovedIssuePurgeWakesLiveFormerProjectStream(t *testing.T) {
 	// Consume a retained source event so the stream has completed its drain.
 	_, sentinel, err := env.DB.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: projects[0].ID, Title: "Live source sentinel", Author: "worker"})
 	require.NoError(t, err)
-	response := openSSE(t, env, fmt.Sprintf("project_id=%d&after_id=%d", projects[0].ID, sentinel.ID-1), nil)
+	response := daemontest.OpenStream(t, env, "/api/v1/events/stream?"+fmt.Sprintf("project_id=%d&after_id=%d", projects[0].ID, sentinel.ID-1), nil)
 	defer func() { _ = response.Body.Close() }()
 	require.Equal(t, http.StatusOK, response.StatusCode)
 	framer := daemontest.NewSSEFramer(response.Body)

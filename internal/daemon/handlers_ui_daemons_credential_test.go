@@ -27,8 +27,8 @@ func TestWebDaemonProxyMissingCatalogFileStopsBeforeRequest(t *testing.T) {
 	}))
 	t.Cleanup(upstream.Close)
 	missing := filepath.Join(t.TempDir(), "missing-token")
-	d := openTestDB(t)
-	server := daemontest.StartTestServer(t, httpd.Config{DB: d.db, StartedAt: d.now, WebDaemons: []config.CatalogDaemonConfig{{
+	d := daemontest.OpenTestDB(t)
+	server := daemontest.StartTestServer(t, httpd.Config{DB: d.Db, StartedAt: d.Now, WebDaemons: []config.CatalogDaemonConfig{{
 		Name: "example-remote", URL: upstream.URL, TokenFile: missing, AllowInsecure: true,
 	}}})
 	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, server.URL+"/api/v1/ui/proxy/api/v1/ui/snapshot?view=all-open", nil)

@@ -26,6 +26,7 @@ import (
 	"go.kenn.io/kata/internal/mcpevents"
 	"go.kenn.io/kata/internal/notification"
 	"go.kenn.io/kata/internal/testenv"
+	"go.kenn.io/kata/internal/testfix"
 	kataclient "go.kenn.io/kata/pkg/client"
 	"go.kenn.io/kata/pkg/client/generated"
 )
@@ -166,9 +167,9 @@ func newMCPEventsFixture(t *testing.T, opts ...testenv.Option) mcpEventsFixture 
 	require.NoError(t, err)
 	other, err := env.DB.CreateProject(t.Context(), "other-project")
 	require.NoError(t, err)
-	root := createScopedHTTPTestIssue(t, env, project.ID, "Root", nil)
-	sibling := createScopedHTTPTestIssue(t, env, project.ID, "Sibling", nil)
-	newScopedTokens(t, env, project, root)
+	root := testfix.CreateIssue(t, env.DB, project.ID, "Root", nil)
+	sibling := testfix.CreateIssue(t, env.DB, project.ID, "Sibling", nil)
+	daemontest.NewScopedTokens(t, env, project, root)
 	return mcpEventsFixture{env: env, project: project, other: other, root: root, sibling: sibling}
 }
 
@@ -405,7 +406,7 @@ func TestMCPEventsRoutesServeHostPrincipals(t *testing.T) {
 	host := &mcpEventsHost{}
 	cfg := httpd.Config{DB: env.DB, HostAccess: host}
 	cfg.MCPEvents = mcpEventsService(t, cfg)
-	server := daemon.NewServer(cfg)
+	server := testenv.NewServer(cfg)
 	t.Cleanup(func() { require.NoError(t, server.Close()) })
 
 	call := func(subject, method, path string, body any) (int, []byte) {

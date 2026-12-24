@@ -14,7 +14,6 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/kata/internal/config"
-	"go.kenn.io/kata/internal/daemon"
 	"go.kenn.io/kata/internal/daemon/daemontest"
 	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
@@ -23,7 +22,7 @@ import (
 
 func historicalMutationIssue(t *testing.T, env *testenv.Env) (db.Project, db.Project, db.Issue, string) {
 	t.Helper()
-	source, target, issue := seedMovePair(t, env)
+	source, target, issue := daemontest.SeedMovePair(t, env)
 	oldRef := issue.ShortID
 	moved, err := env.DB.MoveIssueProject(t.Context(), db.MoveIssueProjectIn{IssueID: issue.ID, FromProjectID: source.ID, ToProjectID: target.ID, IfMatchRev: issue.Revision, Actor: "coordinator"})
 	require.NoError(t, err)
@@ -282,15 +281,15 @@ func TestHistoricalMutationKeyedCloseRetryAcrossMultipleMoves(t *testing.T) {
 				PlaintextToken: "restricted-agent-token", Actor: "agent", AdminActor: "admin",
 			})
 			require.NoError(t, err)
-			server := daemon.NewServer(httpd.Config{
+			server := testenv.NewServer(httpd.Config{
 				DB: env.DB, StartedAt: time.Now(), Auth: config.AuthConfig{Token: "bootstrap-token", RequireTokenIdentity: true},
 			})
 			defer func() { _ = server.Close() }()
 			hostServer := httptest.NewServer(server.Handler())
 			defer hostServer.Close()
 			headers["Authorization"] = "Bearer restricted-agent-token"
-			retry := postWithHeader(t, hostServer, path, headers, body)
-			daemontest.AssertAPIError(t, retry.status, retry.body, http.StatusNotFound, "issue_not_found")
+			retry := daemontest.PostWithHeader(t, hostServer, path, headers, body)
+			daemontest.AssertAPIError(t, retry.Status, retry.Body, http.StatusNotFound, "issue_not_found")
 		})
 	}
 }
@@ -373,7 +372,7 @@ func TestHistoricalCloseReplayOmitsEventFromExcludedProject(t *testing.T) {
 		}
 		resp, err := env.HTTP.Do(req) //nolint:gosec // G704: test server URL, not user-controlled
 		require.NoError(t, err)
-		return resp.StatusCode, readClose(t, resp)
+		return resp.StatusCode, daemontest.ReadClose(t, resp)
 	}
 	status, raw := send(source.ID, "")
 	require.Equal(t, http.StatusOK, status, string(raw))

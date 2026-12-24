@@ -21,6 +21,7 @@ import (
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/sqlitestore"
 	"go.kenn.io/kata/internal/embedding"
+	"go.kenn.io/kata/internal/testenv"
 	"go.kenn.io/kata/internal/testfix"
 	"go.kenn.io/kata/internal/vector"
 )
@@ -75,7 +76,7 @@ func uiSemanticServer(t *testing.T, cfg httpd.Config) func(httpd.Principal) uiSe
 		cfg.WebSessions = uiSemanticSessions(t, true)
 	}
 	cfg.StartedAt = time.Now().UTC()
-	server := NewServer(cfg)
+	server := testenv.NewServer(cfg)
 	t.Cleanup(func() { _ = server.Close() })
 	handler, err := server.HandlerFor(httpd.ListenerPolicy{
 		Kind: httpd.ListenerBrowser, Origin: "http://127.0.0.1:27123",
@@ -152,7 +153,7 @@ func (f uiSemanticFixture) create(t *testing.T, projectID int64, title string) d
 
 func (f uiSemanticFixture) fill(t *testing.T) {
 	t.Helper()
-	fillSearchGeneration(t.Context(), t, f.store, f.idx, f.emb)
+	require.NoError(t, search.NewReconciler(f.store, f.idx, f.emb, search.ReconcilerConfig{BatchSize: 64}).ReconcileOnce(t.Context()))
 }
 
 func (f uiSemanticFixture) config() httpd.Config {
@@ -316,10 +317,4 @@ func TestUISnapshotSearchByMeaningIsForThisComputersBrowser(t *testing.T) {
 		require.Equal(t, http.StatusOK, got.status)
 		assert.Empty(t, got.titles)
 	})
-}
-
-// fillSearchGeneration runs one reconciler cycle, so emb's vectors are searchable.
-func fillSearchGeneration(ctx context.Context, t *testing.T, store db.Storage, idx *vector.Index, emb *embedding.Client) {
-	t.Helper()
-	require.NoError(t, search.NewReconciler(store, idx, emb, search.ReconcilerConfig{BatchSize: 64}).ReconcileOnce(ctx))
 }

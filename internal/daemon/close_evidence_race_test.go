@@ -57,7 +57,7 @@ func TestCloseRejectsEvidenceTargetMovedOutOfScope(t *testing.T) {
 	req.Header.Set(daemontest.RequestProjectScopeHeader, daemontest.RequestScopeValue(t, source.UID))
 	resp, err := env.HTTP.Do(req) //nolint:gosec // G704: test server URL, not user-controlled
 	require.NoError(t, err)
-	raw := readClose(t, resp)
+	raw := daemontest.ReadClose(t, resp)
 	require.Nil(t, race.beforeClose, "move must occur between validation and the close transaction")
 	require.Equal(t, http.StatusNotFound, resp.StatusCode, string(raw))
 	got, err := env.DB.IssueByID(t.Context(), closing.ID)

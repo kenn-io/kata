@@ -9,6 +9,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/kata/internal/daemon/daemontest"
 	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/testenv"
@@ -25,8 +26,8 @@ func TestSSE_OutOfOrderBroadcastsEmitInIDOrder(t *testing.T) {
 	// Now in live phase. Insert two events directly via DB so the handler-side
 	// broadcast does NOT fire; broadcast manually in inverted order to pin the
 	// wakeup-and-requery ordering claim.
-	_, evt1 := mkIssueWithEvent(t, env, pid, "first")
-	_, evt2 := mkIssueWithEvent(t, env, pid, "second")
+	_, evt1 := daemontest.MakeIssueWithEvent(t, env, pid, "first")
+	_, evt2 := daemontest.MakeIssueWithEvent(t, env, pid, "second")
 
 	// Inverted: evt2 first, then evt1.
 	env.Broadcaster.Broadcast(httpd.NewEventMsg(pid, evt2))
@@ -55,7 +56,7 @@ func TestSSE_LivePhaseChecksPurgeResetBeforeReplay(t *testing.T) {
 	// "event" message (simulating the broadcaster reordering: reset lost
 	// the race). The handler must still emit a reset because
 	// PurgeResetCheck sees the purge committed.
-	_, evt2 := mkIssueWithEvent(t, env, pid, "post-purge")
+	_, evt2 := daemontest.MakeIssueWithEvent(t, env, pid, "post-purge")
 	_, err := env.DB.PurgeIssue(t.Context(), sentinelIssue.ID, "tester", nil)
 	require.NoError(t, err)
 

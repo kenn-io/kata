@@ -8,10 +8,11 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"go.kenn.io/kata/internal/daemon"
+	"go.kenn.io/kata/internal/daemon/daemontest"
 	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/testenv"
+	"go.kenn.io/kata/internal/testfix"
 )
 
 func TestIssueScopedTokenCannotAttachAliasThroughProjectResolution(t *testing.T) {
@@ -20,7 +21,7 @@ func TestIssueScopedTokenCannotAttachAliasThroughProjectResolution(t *testing.T)
 	require.NoError(t, err)
 	otherProject, err := env.DB.CreateProject(t.Context(), "other-project")
 	require.NoError(t, err)
-	root := createScopedHTTPTestIssue(t, env, project.ID, "Root", nil)
+	root := testfix.CreateIssue(t, env.DB, project.ID, "Root", nil)
 
 	expiresAt := time.Now().UTC().Add(time.Hour)
 	token, _, err := env.DB.CreateAPIToken(t.Context(), db.CreateAPITokenParams{
@@ -33,7 +34,7 @@ func TestIssueScopedTokenCannotAttachAliasThroughProjectResolution(t *testing.T)
 	require.NoError(t, err)
 
 	cfg := httpd.Config{DB: env.DB}
-	server := daemon.NewServer(cfg)
+	server := testenv.NewServer(cfg)
 	t.Cleanup(func() { require.NoError(t, server.Close()) })
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		ctx := httpd.WithPrincipal(r.Context(), httpd.Principal{
@@ -51,16 +52,16 @@ func TestIssueScopedTokenCannotAttachAliasThroughProjectResolution(t *testing.T)
 	}
 	comments := "/api/v1/projects/name:example-project/issues/" + root.ShortID + "/comments"
 	body := map[string]string{"actor": "worker-a", "body": "progress"}
-	resp := postWithHeader(t, ts, comments, headers, body)
-	require.Equal(t, http.StatusOK, resp.status, string(resp.body))
+	resp := daemontest.PostWithHeader(t, ts, comments, headers, body)
+	require.Equal(t, http.StatusOK, resp.Status, string(resp.Body))
 	_, err = env.DB.AliasByIdentity(t.Context(), aliasIdentity)
 	require.ErrorIs(t, err, db.ErrNotFound)
 
 	for _, name := range []string{"missing-project", "other-project"} {
-		resp = postWithHeader(t, ts, "/api/v1/projects/"+nameSelector(name)+"/issues", headers,
+		resp = daemontest.PostWithHeader(t, ts, "/api/v1/projects/"+nameSelector(name)+"/issues", headers,
 			map[string]string{"actor": "worker-a", "title": "never created"})
-		require.Equal(t, http.StatusNotFound, resp.status, string(resp.body))
-		require.JSONEq(t, `{"status":404,"error":{"code":"not_found","message":"resource not found"}}`, string(resp.body), name)
+		require.Equal(t, http.StatusNotFound, resp.Status, string(resp.Body))
+		require.JSONEq(t, `{"status":404,"error":{"code":"not_found","message":"resource not found"}}`, string(resp.Body), name)
 	}
 
 	_, err = env.DB.AliasByIdentity(t.Context(), aliasIdentity)
@@ -73,8 +74,8 @@ func TestIssueScopedTokenCannotAttachAliasThroughProjectResolution(t *testing.T)
 	// A shared remote must not override the granted project name.
 	_, err = env.DB.AttachAlias(t.Context(), otherProject.ID, aliasIdentity, "git")
 	require.NoError(t, err)
-	resp = postWithHeader(t, ts, comments, headers, body)
-	require.Equal(t, http.StatusOK, resp.status, string(resp.body))
+	resp = daemontest.PostWithHeader(t, ts, comments, headers, body)
+	require.Equal(t, http.StatusOK, resp.Status, string(resp.Body))
 	alias, err := env.DB.AliasByIdentity(t.Context(), aliasIdentity)
 	require.NoError(t, err)
 	require.Equal(t, otherProject.ID, alias.ProjectID)
@@ -82,11 +83,11 @@ func TestIssueScopedTokenCannotAttachAliasThroughProjectResolution(t *testing.T)
 	// The grant itself still resolves its own project through the same
 	// wrapper without an alias.
 	numeric := "/api/v1/projects/" + nameSelector("example-project") + "/issues"
-	resp = postWithHeader(t, ts, numeric, nil, map[string]any{
+	resp = daemontest.PostWithHeader(t, ts, numeric, nil, map[string]any{
 		"actor": "worker-a", "title": "in-scope child",
 		"links": []map[string]any{{"type": "parent", "to_ref": root.ShortID}},
 	})
-	require.Equal(t, http.StatusOK, resp.status, string(resp.body))
+	require.Equal(t, http.StatusOK, resp.Status, string(resp.Body))
 }
 
 func nameSelector(name string) string { return "name:" + name }

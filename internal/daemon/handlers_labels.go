@@ -10,7 +10,9 @@ import (
 	"github.com/danielgtaylor/huma/v2"
 
 	"go.kenn.io/kata/internal/api"
+	"go.kenn.io/kata/internal/daemon/claimapi"
 	"go.kenn.io/kata/internal/daemon/httpd"
+	"go.kenn.io/kata/internal/daemon/projectapi"
 	"go.kenn.io/kata/internal/db"
 )
 
@@ -26,13 +28,13 @@ func registerLabelsHandlers(humaAPI huma.API, cfg httpd.Config) {
 		OperationID: "addLabel",
 		Method:      "POST",
 		Path:        "/api/v1/projects/{project_id}/issues/{ref}/labels",
-	}, withResolvedProject(cfg, addLabelHandler(cfg)))
+	}, projectapi.WithResolvedProject(cfg, addLabelHandler(cfg)))
 
 	huma.Register(humaAPI, huma.Operation{
 		OperationID: "updateLabels",
 		Method:      "PATCH",
 		Path:        "/api/v1/projects/{project_id}/issues/{ref}/labels",
-	}, withResolvedProject(cfg, updateLabelsHandler(cfg)))
+	}, projectapi.WithResolvedProject(cfg, updateLabelsHandler(cfg)))
 
 	huma.Register(humaAPI, huma.Operation{
 		OperationID: "removeLabel",
@@ -61,7 +63,7 @@ func addLabelHandler(cfg httpd.Config) func(context.Context, *api.AddLabelReques
 		if err != nil {
 			return nil, err
 		}
-		if err := requireFederatedIssueClaim(ctx, cfg, in.ProjectID, issue, actor); err != nil {
+		if err := claimapi.RequireFederatedIssueClaim(ctx, cfg, in.ProjectID, issue, actor); err != nil {
 			return nil, err
 		}
 		if db.IsPriorityLabel(in.Body.Label) {
@@ -158,7 +160,7 @@ func updateLabelsHandler(cfg httpd.Config) func(context.Context, *api.UpdateLabe
 		if err != nil {
 			return nil, err
 		}
-		if err := requireFederatedIssueClaim(ctx, cfg, in.ProjectID, issue, actor); err != nil {
+		if err := claimapi.RequireFederatedIssueClaim(ctx, cfg, in.ProjectID, issue, actor); err != nil {
 			return nil, err
 		}
 		if slices.ContainsFunc(add, db.IsPriorityLabel) {
@@ -225,7 +227,7 @@ func removeLabelHandler(cfg httpd.Config) func(context.Context, *api.RemoveLabel
 		if err != nil {
 			return nil, err
 		}
-		if err := requireFederatedIssueClaim(ctx, cfg, in.ProjectID, issue, actor); err != nil {
+		if err := claimapi.RequireFederatedIssueClaim(ctx, cfg, in.ProjectID, issue, actor); err != nil {
 			return nil, err
 		}
 

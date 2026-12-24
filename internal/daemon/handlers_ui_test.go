@@ -15,11 +15,11 @@ import (
 
 	clientpkg "go.kenn.io/kata/internal/client"
 	"go.kenn.io/kata/internal/config"
-	"go.kenn.io/kata/internal/daemon"
 	"go.kenn.io/kata/internal/daemon/daemontest"
 	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/federation"
+	"go.kenn.io/kata/internal/testenv"
 	"go.kenn.io/kata/internal/uid"
 )
 
@@ -96,7 +96,7 @@ func newUISnapshotServerWithClock(
 	clock func() time.Time,
 ) *httptest.Server {
 	t.Helper()
-	dbh := openTestDB(t)
+	dbh := daemontest.OpenTestDB(t)
 	manager, err := httpd.NewWebSessionManager(httpd.WebSessionManagerConfig{
 		Origin:       "https://daemon.example",
 		OriginStable: true,
@@ -104,14 +104,14 @@ func newUISnapshotServerWithClock(
 		Writable:     writable,
 		Updates:      "sse",
 		Auth:         config.AuthConfig{},
-		DB:           dbh.db,
+		DB:           dbh.Db,
 	})
 	require.NoError(t, err)
-	server := daemon.NewServer(httpd.Config{
-		DB:          dbh.db,
+	server := testenv.NewServer(httpd.Config{
+		DB:          dbh.Db,
 		UIStore:     uiStore,
 		UIClock:     clock,
-		StartedAt:   dbh.now,
+		StartedAt:   dbh.Now,
 		WebSessions: manager,
 	})
 	ts := httptest.NewServer(server.Handler())
@@ -177,7 +177,7 @@ func TestUISnapshotETagFastPath(t *testing.T) {
 
 func TestUISnapshotRefreshesAfterPendingClaimExpiry(t *testing.T) {
 	ctx := t.Context()
-	store := openTestDB(t).db
+	store := daemontest.OpenTestDB(t).Db
 	project, err := store.CreateProject(ctx, "claim-expiry")
 	require.NoError(t, err)
 	issue, _, err := store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: "Pending issue", Author: "member"})
@@ -664,22 +664,6 @@ func TestUIReferencesPreservesExplicitLimitWithStableIssueUIDFilters(t *testing.
 	require.Equal(t, 50, store.lastReferences.Limit)
 }
 
-type scopedUIReferencesHostAccess struct {
-	deniedProjectID int64
-	requests        []httpd.HostAccessRequest
-}
-
-func (a *scopedUIReferencesHostAccess) Authorize(
-	_ context.Context,
-	request httpd.HostAccessRequest,
-) (httpd.HostAccessDecision, error) {
-	a.requests = append(a.requests, request)
-	if slices.Contains(request.Operation.ProjectIDs, a.deniedProjectID) {
-		return httpd.HostAccessDecision{}, httpd.ErrHostAccessDenied
-	}
-	return httpd.HostAccessDecision{}, nil
-}
-
 func TestUIReferencesHostHydrationAuthorizesCapturedScope(t *testing.T) {
 	firstIssueUID, err := uid.New()
 	require.NoError(t, err)
@@ -687,10 +671,10 @@ func TestUIReferencesHostHydrationAuthorizesCapturedScope(t *testing.T) {
 	require.NoError(t, err)
 	resolvedUIDs := []string{firstIssueUID, secondIssueUID}
 	slices.Sort(resolvedUIDs)
-	dbh := openTestDB(t)
-	firstProject, err := dbh.db.CreateProject(t.Context(), "restricted-project")
+	dbh := daemontest.OpenTestDB(t)
+	firstProject, err := dbh.Db.CreateProject(t.Context(), "restricted-project")
 	require.NoError(t, err)
-	secondProject, err := dbh.db.CreateProject(t.Context(), "other-project")
+	secondProject, err := dbh.Db.CreateProject(t.Context(), "other-project")
 	require.NoError(t, err)
 	projectUID := firstProject.UID
 	reference := db.UIIssueReference{
@@ -706,14 +690,14 @@ func TestUIReferencesHostHydrationAuthorizesCapturedScope(t *testing.T) {
 			ProjectIDs:   []int64{firstProject.ID, secondProject.ID},
 		},
 	}
-	access := &scopedUIReferencesHostAccess{}
+	access := &daemontest.ScopedUIReferencesHostAccess{}
 	manager, err := httpd.NewWebSessionManager(httpd.WebSessionManagerConfig{
 		Origin: "https://daemon.example", OriginStable: true, InstanceID: "example",
-		Auth: config.AuthConfig{}, DB: dbh.db,
+		Auth: config.AuthConfig{}, DB: dbh.Db,
 	})
 	require.NoError(t, err)
-	server := daemon.NewServer(httpd.Config{
-		DB: dbh.db, UIStore: store, StartedAt: dbh.now, WebSessions: manager, HostAccess: access,
+	server := testenv.NewServer(httpd.Config{
+		DB: dbh.Db, UIStore: store, StartedAt: dbh.Now, WebSessions: manager, HostAccess: access,
 	})
 	ts := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
 		ctx := httpd.WithPrincipal(request.Context(), httpd.Principal{
@@ -729,7 +713,7 @@ func TestUIReferencesHostHydrationAuthorizesCapturedScope(t *testing.T) {
 	etag := first.Header.Get("ETag")
 	require.NotEmpty(t, etag)
 
-	access.deniedProjectID = secondProject.ID
+	access.DeniedProjectID = secondProject.ID
 	second, body := getUIReferences(t, ts, query, etag)
 	require.Equal(t, http.StatusNotFound, second.StatusCode, string(body))
 	require.JSONEq(t,
@@ -738,9 +722,9 @@ func TestUIReferencesHostHydrationAuthorizesCapturedScope(t *testing.T) {
 	)
 	require.Equal(t, 2, store.hydrationReads)
 	require.Zero(t, store.referenceReads)
-	require.Len(t, access.requests, 2)
-	require.Equal(t, []int64{firstProject.ID, secondProject.ID}, access.requests[1].Operation.ProjectIDs)
-	require.False(t, access.requests[1].Operation.AllProjects)
+	require.Len(t, access.Requests, 2)
+	require.Equal(t, []int64{firstProject.ID, secondProject.ID}, access.Requests[1].Operation.ProjectIDs)
+	require.False(t, access.Requests[1].Operation.AllProjects)
 }
 
 func TestUIReferencesHostHydrationConcealsUnavailableUID(t *testing.T) {
@@ -755,15 +739,15 @@ func TestUIReferencesHostHydrationConcealsUnavailableUID(t *testing.T) {
 			ProjectIDs:   []int64{42},
 		},
 	}
-	access := &scopedUIReferencesHostAccess{}
-	dbh := openTestDB(t)
+	access := &daemontest.ScopedUIReferencesHostAccess{}
+	dbh := daemontest.OpenTestDB(t)
 	manager, err := httpd.NewWebSessionManager(httpd.WebSessionManagerConfig{
 		Origin: "https://daemon.example", OriginStable: true, InstanceID: "example",
-		Auth: config.AuthConfig{}, DB: dbh.db,
+		Auth: config.AuthConfig{}, DB: dbh.Db,
 	})
 	require.NoError(t, err)
-	server := daemon.NewServer(httpd.Config{
-		DB: dbh.db, UIStore: store, StartedAt: dbh.now, WebSessions: manager, HostAccess: access,
+	server := testenv.NewServer(httpd.Config{
+		DB: dbh.Db, UIStore: store, StartedAt: dbh.Now, WebSessions: manager, HostAccess: access,
 	})
 	ts := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
 		ctx := httpd.WithPrincipal(request.Context(), httpd.Principal{
@@ -782,7 +766,7 @@ func TestUIReferencesHostHydrationConcealsUnavailableUID(t *testing.T) {
 		`{"status":404,"error":{"code":"not_found","message":"resource not found"}}`,
 		string(body),
 	)
-	require.Empty(t, access.requests)
+	require.Empty(t, access.Requests)
 }
 
 func TestUIReferencesStatus(t *testing.T) {

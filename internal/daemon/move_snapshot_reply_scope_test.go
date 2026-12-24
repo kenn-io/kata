@@ -21,7 +21,7 @@ func TestMovedSnapshotReplyProjectScope(t *testing.T) {
 		for _, visible := range []bool{false, true} {
 			t.Run(fmt.Sprintf("%s/visible=%t", surface, visible), func(t *testing.T) {
 				env := testenv.New(t, testenv.WithAuthToken("owner-token"))
-				source, target, issue := seedMovePair(t, env)
+				source, target, issue := daemontest.SeedMovePair(t, env)
 				other, err := env.DB.CreateProject(t.Context(), "other-project")
 				require.NoError(t, err)
 				for _, project := range []db.Project{source, target, other} {
@@ -60,7 +60,7 @@ func TestMovedSnapshotReplyProjectScope(t *testing.T) {
 					require.NotContains(t, string(body), `reply_kind`)
 					return
 				}
-				response := openSSE(t, env, fmt.Sprintf("project_id=%d&after_id=%d", target.ID, moved.EventID-1), http.Header{"Authorization": {"Bearer owner-token"}, daemontest.RequestProjectScopeHeader: {scope}})
+				response := daemontest.OpenStream(t, env, "/api/v1/events/stream?"+fmt.Sprintf("project_id=%d&after_id=%d", target.ID, moved.EventID-1), http.Header{"Authorization": {"Bearer owner-token"}, daemontest.RequestProjectScopeHeader: {scope}})
 				defer func() { _ = response.Body.Close() }()
 				require.Equal(t, http.StatusOK, response.StatusCode)
 				frame, ok := daemontest.NewSSEFramer(response.Body).Next(t, 2*time.Second)

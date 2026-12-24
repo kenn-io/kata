@@ -8,12 +8,13 @@ import (
 	"strings"
 	"testing"
 
+	"go.kenn.io/kata/internal/daemon/search"
+
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/daemon/daemontest"
-	"go.kenn.io/kata/internal/daemon/search"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/testenv"
 )
@@ -41,7 +42,7 @@ func TestSearchStatusFiltersCommentsBeforeCandidateLimit(t *testing.T) {
 	var unfiltered struct {
 		Results []api.SearchHit `json:"results"`
 	}
-	resp, body := envGetRaw(t, env, base)
+	resp, body := daemontest.EnvGetRaw(t, env, base)
 	require.Equal(t, http.StatusOK, resp.StatusCode, string(body))
 	require.NoError(t, json.Unmarshal(body, &unfiltered))
 	require.Len(t, unfiltered.Results, 1)
@@ -50,7 +51,7 @@ func TestSearchStatusFiltersCommentsBeforeCandidateLimit(t *testing.T) {
 		var got struct {
 			Results []api.SearchHit `json:"results"`
 		}
-		resp, body := envGetRaw(t, env, base+"&status="+status)
+		resp, body := daemontest.EnvGetRaw(t, env, base+"&status="+status)
 		require.Equal(t, http.StatusOK, resp.StatusCode, string(body))
 		require.NoError(t, json.Unmarshal(body, &got))
 		require.Len(t, got.Results, 1)
@@ -68,7 +69,7 @@ func TestSearchStatusRejectsInvalidExplicitValues(t *testing.T) {
 	require.NoError(t, err)
 	for _, status := range []string{"", " ", "OPEN", "all", "pending"} {
 		t.Run(fmt.Sprintf("status=%q", status), func(t *testing.T) {
-			resp, body := envGetRaw(t, env, daemontest.ProjectPath(project.ID)+"/search?q=work&status="+url.QueryEscape(status))
+			resp, body := daemontest.EnvGetRaw(t, env, daemontest.ProjectPath(project.ID)+"/search?q=work&status="+url.QueryEscape(status))
 			daemontest.AssertAPIError(t, resp.StatusCode, body, http.StatusBadRequest, "validation")
 		})
 	}
@@ -80,7 +81,7 @@ func TestSearchCloseMessage(t *testing.T) {
 	project, issue := daemontest.SeedProjectAndIssue(t, env)
 	_, _, _, err := env.DB.CloseIssue(ctx, issue.ID, "wontfix", "tester", "Removed \"obsolete\"\nformatter", nil)
 	require.NoError(t, err)
-	resp, body := envGetRaw(t, env, daemontest.ProjectPath(project.ID)+"/search?q=obsolete+formatter&status=closed")
+	resp, body := daemontest.EnvGetRaw(t, env, daemontest.ProjectPath(project.ID)+"/search?q=obsolete+formatter&status=closed")
 	require.Equal(t, http.StatusOK, resp.StatusCode, string(body))
 	var got api.SearchResponse
 	require.NoError(t, json.Unmarshal(body, &got.Body))

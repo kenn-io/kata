@@ -2,6 +2,7 @@ package httpd
 
 import (
 	"context"
+	"errors"
 
 	"go.kenn.io/kata/internal/api"
 )
@@ -27,3 +28,9 @@ type LocalEmbeddings interface {
 	TurnOff(context.Context) error
 	Restart(context.Context) error
 }
+
+// ErrLocalEmbeddingsBusy reports an already active setup job.
+var ErrLocalEmbeddingsBusy = errors.New("local embeddings setup is already running")
+
+// ErrLocalEmbeddingsOff reports a daemon with no active provider.
+var ErrLocalEmbeddingsOff = errors.New("search by meaning is already off")

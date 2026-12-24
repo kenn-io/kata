@@ -38,7 +38,7 @@ func TestMoveIssueRejectsClaimedDescendantAttachedAfterValidation(t *testing.T) 
 	target, _ := daemontest.CreateClaimHubIssueNamed(t, env, "target-project")
 	child, _, err := env.DB.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: source.ID, Title: "independently claimed child", Author: "worker"})
 	require.NoError(t, err)
-	acquireClaimGateIssue(t, env, source, child, "other")
+	daemontest.AcquireClaimGateIssue(t, env, source, child, "other")
 	before, err := env.DB.MaxEventID(t.Context())
 	require.NoError(t, err)
 	attached := false

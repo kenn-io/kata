@@ -47,7 +47,7 @@ func TestPostRecurrence_HappyPath(t *testing.T) {
 		"timezone":"America/New_York",
 		"template":{"title":"Weekly review"}
 	}`
-	resp := doPost(t, env, fmt.Sprintf("%s/api/v1/projects/%d/recurrences", env.URL, p.ID), body)
+	resp := daemontest.DoPost(t, env, fmt.Sprintf("%s/api/v1/projects/%d/recurrences", env.URL, p.ID), body)
 	defer func() { _ = resp.Body.Close() }()
 	raw, _ := io.ReadAll(resp.Body)
 	require.Equalf(t, http.StatusCreated, resp.StatusCode, "body: %s", raw)
@@ -71,24 +71,24 @@ func TestRecurrencePriorityLabels(t *testing.T) {
 	require.NoError(t, err)
 	baseURL := fmt.Sprintf("%s/api/v1/projects/%d/recurrences", env.URL, p.ID)
 	for _, label := range []string{"p0", " P2 ", " Priority:High "} {
-		resp := doPost(t, env, baseURL, fmt.Sprintf(`{"actor":"tester","rrule":"FREQ=WEEKLY","dtstart":"2026-05-15","timezone":"UTC","template":{"title":"review","labels":[%q]}}`, label))
-		raw := readClose(t, resp)
+		resp := daemontest.DoPost(t, env, baseURL, fmt.Sprintf(`{"actor":"tester","rrule":"FREQ=WEEKLY","dtstart":"2026-05-15","timezone":"UTC","template":{"title":"review","labels":[%q]}}`, label))
+		raw := daemontest.ReadClose(t, resp)
 		require.Equal(t, http.StatusBadRequest, resp.StatusCode, string(raw))
 		assert.Contains(t, string(raw), "priority field")
 	}
-	resp := doPatch(t, env, baseURL+"/"+rec.UID, `{"actor":"tester","template":{"title":"new"}}`, `"rev-1"`)
-	raw := readClose(t, resp)
+	resp := daemontest.DoPatch(t, env, baseURL+"/"+rec.UID, `{"actor":"tester","template":{"title":"new"}}`, `"rev-1"`)
+	raw := daemontest.ReadClose(t, resp)
 	require.Equal(t, http.StatusBadRequest, resp.StatusCode, string(raw))
 	assert.Contains(t, string(raw), "priority field")
-	resp = doPatch(t, env, baseURL+"/"+rec.UID, `{"actor":"tester","template":{"title":"new"}}`, `"rev-2"`)
-	raw = readClose(t, resp)
+	resp = daemontest.DoPatch(t, env, baseURL+"/"+rec.UID, `{"actor":"tester","template":{"title":"new"}}`, `"rev-2"`)
+	raw = daemontest.ReadClose(t, resp)
 	require.Equal(t, http.StatusPreconditionFailed, resp.StatusCode, string(raw))
-	resp = doPatch(t, env, baseURL+"/"+rec.UID, `{"actor":"tester","template":{"labels":["area:ui","p2"]}}`, `"rev-1"`)
-	raw = readClose(t, resp)
+	resp = daemontest.DoPatch(t, env, baseURL+"/"+rec.UID, `{"actor":"tester","template":{"labels":["area:ui","p2"]}}`, `"rev-1"`)
+	raw = daemontest.ReadClose(t, resp)
 	require.Equal(t, http.StatusBadRequest, resp.StatusCode, string(raw))
 	assert.Contains(t, string(raw), "remove the priority label from the issue or template and set the template priority")
-	resp = doPatch(t, env, baseURL+"/"+rec.UID, `{"actor":"tester","template":{"title":"new","labels":["area:ui"]}}`, `"rev-1"`)
-	raw = readClose(t, resp)
+	resp = daemontest.DoPatch(t, env, baseURL+"/"+rec.UID, `{"actor":"tester","template":{"title":"new","labels":["area:ui"]}}`, `"rev-1"`)
+	raw = daemontest.ReadClose(t, resp)
 	require.Equal(t, http.StatusOK, resp.StatusCode, string(raw))
 }
 
@@ -108,9 +108,9 @@ func TestPostRecurrence_AttachesInitialIssueAndAdvancesOnClose(t *testing.T) {
 		"timezone":"UTC",
 		"template":{"title":"Weekly review"}
 	}`, issue.ShortID)
-	resp := doPost(t, env,
+	resp := daemontest.DoPost(t, env,
 		fmt.Sprintf("%s/api/v1/projects/%d/recurrences", env.URL, project.ID), body)
-	raw := readClose(t, resp)
+	raw := daemontest.ReadClose(t, resp)
 	require.Equalf(t, http.StatusCreated, resp.StatusCode, "body: %s", raw)
 
 	attached, err := env.DB.IssueByID(t.Context(), issue.ID)
@@ -169,9 +169,9 @@ func TestPostRecurrence_InitialIssueRequiresFederatedClaim(t *testing.T) {
 				"timezone":"UTC",
 				"template":{"title":"Weekly review"}
 			}`, issue.ShortID)
-			resp := doPost(t, env,
+			resp := daemontest.DoPost(t, env,
 				fmt.Sprintf("%s/api/v1/projects/%d/recurrences", env.URL, project.ID), body)
-			raw := readClose(t, resp)
+			raw := daemontest.ReadClose(t, resp)
 			if tc.wantStatus == http.StatusConflict {
 				daemontest.AssertAPIError(t, resp.StatusCode, raw, tc.wantStatus, "claim_denied")
 			} else {
@@ -187,7 +187,7 @@ func TestPatchRecurrence_RequiresIfMatch(t *testing.T) {
 	rec := seedRecurrence(t, env, p.ID, "FREQ=WEEKLY", "2026-05-15", "UTC", "old")
 
 	// No If-Match header — handler must reject with 400.
-	resp := doPatch(t, env,
+	resp := daemontest.DoPatch(t, env,
 		fmt.Sprintf("%s/api/v1/projects/%d/recurrences/%s", env.URL, p.ID, rec.UID),
 		`{"actor":"tester","template":{"title":"new"}}`, "")
 	defer func() { _ = resp.Body.Close() }()
@@ -199,7 +199,7 @@ func TestPatchRecurrence_HappyPathReturnsNewETag(t *testing.T) {
 	p := daemontest.SeedProject(t, env, "src")
 	rec := seedRecurrence(t, env, p.ID, "FREQ=WEEKLY", "2026-05-15", "UTC", "old")
 
-	resp := doPatch(t, env,
+	resp := daemontest.DoPatch(t, env,
 		fmt.Sprintf("%s/api/v1/projects/%d/recurrences/%s", env.URL, p.ID, rec.UID),
 		`{"actor":"tester","template":{"title":"new"}}`, `"rev-1"`)
 	defer func() { _ = resp.Body.Close() }()
@@ -221,7 +221,7 @@ func TestPatchRecurrence_ClearsTemplateOwnerAndPriority(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	response := doPatch(t, env,
+	response := daemontest.DoPatch(t, env,
 		fmt.Sprintf("%s/api/v1/projects/%d/recurrences/%s", env.URL, project.ID, recurrence.UID),
 		`{"actor":"tester","template":{"clear_owner":true,"clear_priority":true}}`, `"rev-1"`)
 	defer func() { _ = response.Body.Close() }()
@@ -261,12 +261,12 @@ func TestDeleteRecurrence_StaleIfMatchReturns412(t *testing.T) {
 	recurrence := seedRecurrence(t, env, project.ID, "FREQ=WEEKLY", "2026-05-15", "UTC", "old")
 	recurrenceURL := fmt.Sprintf("%s/api/v1/projects/%d/recurrences/%s", env.URL, project.ID, recurrence.UID)
 
-	patched := doPatch(t, env, recurrenceURL,
+	patched := daemontest.DoPatch(t, env, recurrenceURL,
 		`{"actor":"user-a","template":{"title":"new"}}`, `"rev-1"`)
 	require.Equal(t, http.StatusOK, patched.StatusCode)
 	require.NoError(t, patched.Body.Close())
 
-	response := doReqEnv(t, env, http.MethodDelete, recurrenceURL+"?actor=user-a", "", `"rev-1"`)
+	response := daemontest.DoReqEnv(t, env, http.MethodDelete, recurrenceURL+"?actor=user-a", "", `"rev-1"`)
 	defer func() { _ = response.Body.Close() }()
 	assert.Equal(t, http.StatusPreconditionFailed, response.StatusCode)
 
@@ -283,12 +283,12 @@ func TestShowRecurrence_AfterDeleteReturns404(t *testing.T) {
 	recURL := fmt.Sprintf("%s/api/v1/projects/%d/recurrences/%s", env.URL, p.ID, rec.UID)
 
 	// Delete the recurrence.
-	resp := doDeleteWithIfMatch(t, env, recURL+"?actor=tester", `"rev-1"`)
+	resp := daemontest.DoDeleteWithIfMatch(t, env, recURL+"?actor=tester", `"rev-1"`)
 	defer func() { _ = resp.Body.Close() }()
 	require.Equal(t, http.StatusNoContent, resp.StatusCode)
 
 	// GET after soft-delete must return 404.
-	resp2 := doGet(t, env, recURL)
+	resp2 := daemontest.DoGet(t, env, recURL)
 	defer func() { _ = resp2.Body.Close() }()
 	assert.Equal(t, http.StatusNotFound, resp2.StatusCode)
 }
@@ -300,12 +300,12 @@ func TestPatchRecurrence_AfterDeleteReturns404(t *testing.T) {
 	recURL := fmt.Sprintf("%s/api/v1/projects/%d/recurrences/%s", env.URL, p.ID, rec.UID)
 
 	// Delete the recurrence.
-	resp := doDeleteWithIfMatch(t, env, recURL+"?actor=tester", `"rev-1"`)
+	resp := daemontest.DoDeleteWithIfMatch(t, env, recURL+"?actor=tester", `"rev-1"`)
 	defer func() { _ = resp.Body.Close() }()
 	require.Equal(t, http.StatusNoContent, resp.StatusCode)
 
 	// PATCH after soft-delete must return 404, not 500.
-	resp2 := doPatch(t, env, recURL, `{"actor":"tester","template":{"title":"new"}}`, `"rev-2"`)
+	resp2 := daemontest.DoPatch(t, env, recURL, `{"actor":"tester","template":{"title":"new"}}`, `"rev-2"`)
 	defer func() { _ = resp2.Body.Close() }()
 	assert.Equal(t, http.StatusNotFound, resp2.StatusCode)
 }
@@ -317,12 +317,12 @@ func TestDeleteRecurrence_AfterDeleteReturns404(t *testing.T) {
 	recURL := fmt.Sprintf("%s/api/v1/projects/%d/recurrences/%s", env.URL, p.ID, rec.UID)
 
 	// First delete.
-	resp := doDeleteWithIfMatch(t, env, recURL+"?actor=tester", `"rev-1"`)
+	resp := daemontest.DoDeleteWithIfMatch(t, env, recURL+"?actor=tester", `"rev-1"`)
 	defer func() { _ = resp.Body.Close() }()
 	require.Equal(t, http.StatusNoContent, resp.StatusCode)
 
 	// Second delete must return 404, not 500.
-	resp2 := doDeleteWithIfMatch(t, env, recURL+"?actor=tester", `"rev-1"`)
+	resp2 := daemontest.DoDeleteWithIfMatch(t, env, recURL+"?actor=tester", `"rev-1"`)
 	defer func() { _ = resp2.Body.Close() }()
 	assert.Equal(t, http.StatusNotFound, resp2.StatusCode)
 }
@@ -361,7 +361,7 @@ func TestCreateRecurrence_InvalidLabelReturns400(t *testing.T) {
 		"timezone":"UTC",
 		"template":{"title":"t","labels":["hello world"]}
 	}`
-	resp := doPost(t, env, fmt.Sprintf("%s/api/v1/projects/%d/recurrences", env.URL, p.ID), body)
+	resp := daemontest.DoPost(t, env, fmt.Sprintf("%s/api/v1/projects/%d/recurrences", env.URL, p.ID), body)
 	defer func() { _ = resp.Body.Close() }()
 	assert.Equal(t, http.StatusBadRequest, resp.StatusCode)
 }
@@ -372,7 +372,7 @@ func TestPatchRecurrence_InvalidLabelReturns400(t *testing.T) {
 	rec := seedRecurrence(t, env, p.ID, "FREQ=WEEKLY", "2026-05-15", "UTC", "t")
 
 	body := `{"actor":"tester","template":{"labels":["hello world"]}}`
-	resp := doPatch(t, env, fmt.Sprintf("%s/api/v1/projects/%d/recurrences/%s", env.URL, p.ID, rec.UID),
+	resp := daemontest.DoPatch(t, env, fmt.Sprintf("%s/api/v1/projects/%d/recurrences/%s", env.URL, p.ID, rec.UID),
 		body, `"rev-1"`)
 	defer func() { _ = resp.Body.Close() }()
 	assert.Equal(t, http.StatusBadRequest, resp.StatusCode)
@@ -398,7 +398,7 @@ func TestCreateRecurrence_InvalidInputsReturn400(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			env := testenv.New(t, testenv.WithAuthToken("tok"))
 			p := daemontest.SeedProject(t, env, "src")
-			resp := doPost(t, env,
+			resp := daemontest.DoPost(t, env,
 				fmt.Sprintf("%s/api/v1/projects/%d/recurrences", env.URL, p.ID), tc.body)
 			defer func() { _ = resp.Body.Close() }()
 			assert.Equal(t, http.StatusBadRequest, resp.StatusCode)
@@ -435,7 +435,7 @@ func TestPatchRecurrence_InvalidInputsReturn400(t *testing.T) {
 			env := testenv.New(t, testenv.WithAuthToken("tok"))
 			p := daemontest.SeedProject(t, env, "src")
 			rec := seedRecurrence(t, env, p.ID, "FREQ=WEEKLY", "2026-05-15", "UTC", "t")
-			resp := doPatch(t, env,
+			resp := daemontest.DoPatch(t, env,
 				fmt.Sprintf("%s/api/v1/projects/%d/recurrences/%s", env.URL, p.ID, rec.UID),
 				tc.body, `"rev-1"`)
 			defer func() { _ = resp.Body.Close() }()
@@ -455,7 +455,7 @@ func TestPatchRecurrence_NullMetadata_NoOp(t *testing.T) {
 	p := daemontest.SeedProject(t, env, "src")
 	seeded := seedRecurrence(t, env, p.ID, "FREQ=WEEKLY", "2026-05-15", "UTC", "t")
 
-	resp := doPatch(t, env,
+	resp := daemontest.DoPatch(t, env,
 		fmt.Sprintf("%s/api/v1/projects/%d/recurrences/%s", env.URL, p.ID, seeded.UID),
 		`{"actor":"tester","template":{"metadata":null}}`, `"rev-1"`)
 	defer func() { _ = resp.Body.Close() }()
@@ -486,8 +486,8 @@ func TestPostRecurrenceRejectsLocal(t *testing.T) {
 			}
 			before := recurrenceWriteCursor(t, env)
 			body := fmt.Sprintf(`{"actor":"tester","initial_issue_ref":%q,"rrule":"FREQ=WEEKLY","dtstart":"2026-08-03","timezone":"Local","template":{"title":"Weekly review"}}`, ref)
-			resp := doPost(t, env, fmt.Sprintf("%s/api/v1/projects/%d/recurrences", env.URL, p.ID), body)
-			assertLocalTimezoneError(t, resp.StatusCode, readClose(t, resp))
+			resp := daemontest.DoPost(t, env, fmt.Sprintf("%s/api/v1/projects/%d/recurrences", env.URL, p.ID), body)
+			assertLocalTimezoneError(t, resp.StatusCode, daemontest.ReadClose(t, resp))
 			recs, err := env.DB.ListRecurrencesByProject(t.Context(), p.ID)
 			require.NoError(t, err)
 			assert.Empty(t, recs)
@@ -504,9 +504,9 @@ func TestPatchRecurrenceRejectsLocalTimezoneChange(t *testing.T) {
 	p := daemontest.SeedProject(t, env, "example-project")
 	rec := seedRecurrence(t, env, p.ID, "FREQ=WEEKLY", "2026-08-03", "UTC", "Weekly review")
 	before := recurrenceWriteCursor(t, env)
-	resp := doPatch(t, env, fmt.Sprintf("%s/api/v1/projects/%d/recurrences/%s", env.URL, p.ID, rec.UID),
+	resp := daemontest.DoPatch(t, env, fmt.Sprintf("%s/api/v1/projects/%d/recurrences/%s", env.URL, p.ID, rec.UID),
 		`{"actor":"tester","timezone":"Local","rrule":"FREQ=DAILY","template":{"title":"Changed"}}`, `"rev-1"`)
-	assertLocalTimezoneError(t, resp.StatusCode, readClose(t, resp))
+	assertLocalTimezoneError(t, resp.StatusCode, daemontest.ReadClose(t, resp))
 	after, err := env.DB.GetRecurrenceByUID(t.Context(), rec.UID)
 	require.NoError(t, err)
 	assert.Equal(t, rec, after)
@@ -521,14 +521,14 @@ func TestPatchRecurrenceLocalStaleRevision(t *testing.T) {
 			rec := seedRecurrence(t, env, p.ID, "FREQ=WEEKLY", "2026-08-03", originalZone, "Weekly review")
 			url := fmt.Sprintf("%s/api/v1/projects/%d/recurrences/%s", env.URL, p.ID, rec.UID)
 			// Another writer switches away from legacy Local (or updates UTC).
-			resp := doPatch(t, env, url, `{"actor":"tester","timezone":"UTC","template":{"title":"Updated"}}`, `"rev-1"`)
-			require.Equal(t, http.StatusOK, resp.StatusCode, string(readClose(t, resp)))
+			resp := daemontest.DoPatch(t, env, url, `{"actor":"tester","timezone":"UTC","template":{"title":"Updated"}}`, `"rev-1"`)
+			require.Equal(t, http.StatusOK, resp.StatusCode, string(daemontest.ReadClose(t, resp)))
 			current, err := env.DB.GetRecurrenceByUID(t.Context(), rec.UID)
 			require.NoError(t, err)
 			before := recurrenceWriteCursor(t, env)
 			for _, revision := range []int64{math.MinInt64, -1, 0, 1, 3, math.MaxInt64} {
-				resp = doPatch(t, env, url, `{"actor":"tester","timezone":"Local"}`, fmt.Sprintf(`"rev-%d"`, revision))
-				daemontest.AssertAPIError(t, resp.StatusCode, readClose(t, resp), http.StatusPreconditionFailed, "revision_conflict")
+				resp = daemontest.DoPatch(t, env, url, `{"actor":"tester","timezone":"Local"}`, fmt.Sprintf(`"rev-%d"`, revision))
+				daemontest.AssertAPIError(t, resp.StatusCode, daemontest.ReadClose(t, resp), http.StatusPreconditionFailed, "revision_conflict")
 			}
 			after, err := env.DB.GetRecurrenceByUID(t.Context(), rec.UID)
 			require.NoError(t, err)
@@ -595,16 +595,16 @@ func TestPatchRecurrenceLocalCompatibilityProperty(t *testing.T) {
 			raw, err := json.Marshal(body)
 			require.NoError(rt, err)
 			url := fmt.Sprintf("%s/api/v1/projects/%d/recurrences/%s", env.URL, p.ID, rec.UID)
-			resp := doPatch(t, env, url, string(raw), `"rev-1"`)
-			require.Equal(rt, http.StatusOK, resp.StatusCode, string(readClose(t, resp)))
+			resp := daemontest.DoPatch(t, env, url, string(raw), `"rev-1"`)
+			require.Equal(rt, http.StatusOK, resp.StatusCode, string(daemontest.ReadClose(t, resp)))
 			require.Equal(rt, `"rev-2"`, resp.Header.Get("ETag"))
 			// Read via HTTP too: historical values remain visible unchanged.
-			resp = doGet(t, env, url)
+			resp = daemontest.DoGet(t, env, url)
 			var out struct {
 				Recurrence db.Recurrence `json:"recurrence"`
 			}
 			require.Equal(rt, http.StatusOK, resp.StatusCode)
-			require.NoError(rt, json.Unmarshal(readClose(t, resp), &out))
+			require.NoError(rt, json.Unmarshal(daemontest.ReadClose(t, resp), &out))
 			require.Equal(rt, "Local", out.Recurrence.Timezone)
 			require.Equal(rt, rule, out.Recurrence.RRule)
 			require.Equal(rt, date, out.Recurrence.DTStart)
@@ -627,11 +627,11 @@ func TestPostRecurrenceAcceptedTimezoneProperty(t *testing.T) {
 		for _, zone := range []string{"UTC", "America/New_York", "Europe/London", "Asia/Kathmandu", "US/Eastern", "Etc/GMT+5", ""} {
 			body, err := json.Marshal(map[string]any{"actor": "tester", "rrule": rule, "dtstart": date, "timezone": zone, "template": map[string]any{"title": title}})
 			require.NoError(rt, err)
-			resp := doPost(t, env, fmt.Sprintf("%s/api/v1/projects/%d/recurrences", env.URL, p.ID), string(body))
+			resp := daemontest.DoPost(t, env, fmt.Sprintf("%s/api/v1/projects/%d/recurrences", env.URL, p.ID), string(body))
 			var out struct {
 				Recurrence db.Recurrence `json:"recurrence"`
 			}
-			raw := readClose(t, resp)
+			raw := daemontest.ReadClose(t, resp)
 			require.Equal(rt, http.StatusCreated, resp.StatusCode, string(raw))
 			require.NoError(rt, json.Unmarshal(raw, &out))
 			require.Equal(rt, zone, out.Recurrence.Timezone)
@@ -654,16 +654,16 @@ func TestPatchRecurrenceLocalAdvancement(t *testing.T) {
 	})
 	require.NoError(t, err)
 	// A schedule edit must still recompute from the last materialized issue.
-	resp := doPatch(t, env, fmt.Sprintf("%s/api/v1/projects/%d/recurrences/%s", env.URL, p.ID, legacy.Recurrence.UID),
+	resp := daemontest.DoPatch(t, env, fmt.Sprintf("%s/api/v1/projects/%d/recurrences/%s", env.URL, p.ID, legacy.Recurrence.UID),
 		`{"actor":"tester","rrule":"FREQ=DAILY;INTERVAL=2","timezone":"Local"}`, fmt.Sprintf(`"rev-%d"`, legacy.Recurrence.Revision))
-	require.Equal(t, http.StatusOK, resp.StatusCode, string(readClose(t, resp)))
+	require.Equal(t, http.StatusOK, resp.StatusCode, string(daemontest.ReadClose(t, resp)))
 	current, err := env.DB.GetRecurrenceByUID(t.Context(), legacy.Recurrence.UID)
 	require.NoError(t, err)
 	require.NotNil(t, current.NextOccurrenceKey)
 	assert.Equal(t, "2026-08-05", *current.NextOccurrenceKey)
-	resp = doPost(t, env, fmt.Sprintf("%s/api/v1/projects/%d/issues/%s/actions/close", env.URL, p.ID, issue.ShortID),
+	resp = daemontest.DoPost(t, env, fmt.Sprintf("%s/api/v1/projects/%d/issues/%s/actions/close", env.URL, p.ID, issue.ShortID),
 		`{"actor":"tester","reason":"done","message":"Completed the scheduled review and recorded its outcome.","evidence":[{"type":"reviewed-paths","paths":["review.md"]}]}`)
-	require.Equal(t, http.StatusOK, resp.StatusCode, string(readClose(t, resp)))
+	require.Equal(t, http.StatusOK, resp.StatusCode, string(daemontest.ReadClose(t, resp)))
 	current, err = env.DB.GetRecurrenceByUID(t.Context(), legacy.Recurrence.UID)
 	require.NoError(t, err)
 	require.NotNil(t, current.LastMaterializedUID)
@@ -691,11 +691,11 @@ func TestPatchRecurrenceLocalSwitchAwayAndBackProperty(t *testing.T) {
 			rec := seedRecurrence(t, env, p.ID, "FREQ=WEEKLY", "1999-01-01", "Local", "Old title")
 			body, err := json.Marshal(map[string]any{"actor": "tester", "rrule": rule, "dtstart": date, "timezone": zone, "template": map[string]any{"title": title}})
 			require.NoError(rt, err)
-			resp := doPatch(t, env, fmt.Sprintf("%s/api/v1/projects/%d/recurrences/%s", env.URL, p.ID, rec.UID), string(body), `"rev-1"`)
+			resp := daemontest.DoPatch(t, env, fmt.Sprintf("%s/api/v1/projects/%d/recurrences/%s", env.URL, p.ID, rec.UID), string(body), `"rev-1"`)
 			var out struct {
 				Recurrence db.Recurrence `json:"recurrence"`
 			}
-			raw := readClose(t, resp)
+			raw := daemontest.ReadClose(t, resp)
 			require.Equal(rt, http.StatusOK, resp.StatusCode, string(raw))
 			require.NoError(rt, json.Unmarshal(raw, &out))
 			require.Equal(rt, zone, out.Recurrence.Timezone)
@@ -704,9 +704,9 @@ func TestPatchRecurrenceLocalSwitchAwayAndBackProperty(t *testing.T) {
 			require.Equal(rt, title, out.Recurrence.TemplateTitle)
 			require.Equal(rt, &date, out.Recurrence.NextOccurrenceKey)
 			before := recurrenceWriteCursor(rt, env)
-			resp = doPatch(t, env, fmt.Sprintf("%s/api/v1/projects/%d/recurrences/%s", env.URL, p.ID, rec.UID),
+			resp = daemontest.DoPatch(t, env, fmt.Sprintf("%s/api/v1/projects/%d/recurrences/%s", env.URL, p.ID, rec.UID),
 				`{"actor":"tester","timezone":"Local"}`, fmt.Sprintf(`"rev-%d"`, out.Recurrence.Revision))
-			assertLocalTimezoneError(rt, resp.StatusCode, readClose(t, resp))
+			assertLocalTimezoneError(rt, resp.StatusCode, daemontest.ReadClose(t, resp))
 			after, err := env.DB.GetRecurrenceByUID(t.Context(), rec.UID)
 			require.NoError(rt, err)
 			require.Equal(rt, out.Recurrence, after)
@@ -717,7 +717,7 @@ func TestPatchRecurrenceLocalSwitchAwayAndBackProperty(t *testing.T) {
 
 func TestPostRecurrenceRejectsLocalBeforeClaimRefresh(t *testing.T) {
 	env := testenv.New(t, testenv.WithAuthToken("tok"))
-	project, issue := createShowClaimSpokeProject(t, env)
+	project, issue := daemontest.CreateShowClaimSpokeProject(t, env)
 	now := time.Now().UTC()
 	cachedAt := now.Add(-time.Minute)
 	err := env.DB.ApplyClaimStatus(t.Context(), project.ID, issue.UID, db.ClaimStatus{
@@ -727,7 +727,7 @@ func TestPostRecurrenceRejectsLocalBeforeClaimRefresh(t *testing.T) {
 			Holder:            "cached-holder",
 			ClientKind:        "cli",
 		},
-		Claim:  showIssueCachedClaim(issue, "cached-holder", cachedAt),
+		Claim:  daemontest.ShowIssueCachedClaim(issue, "cached-holder", cachedAt),
 		HubNow: cachedAt,
 	})
 	require.NoError(t, err)
@@ -745,12 +745,12 @@ func TestPostRecurrenceRejectsLocalBeforeClaimRefresh(t *testing.T) {
 				Holder:            "hub-holder",
 				ClientKind:        "cli",
 			},
-			Claim:  showIssueClaimOut(issue, "hub-holder", hubNow),
+			Claim:  daemontest.ShowIssueClaimOut(issue, "hub-holder", hubNow),
 			HubNow: hubNow,
 		}))
 	}))
 	t.Cleanup(hub.Close)
-	writeShowClaimSpokeBinding(t, env, project, hub.URL, "claim-token", "claim")
+	daemontest.WriteShowClaimSpokeBinding(t, env, project, hub.URL, "claim-token", "claim")
 	binding, err := env.DB.FederationBindingByProject(t.Context(), project.ID)
 	require.NoError(t, err)
 	binding.PushEnabled = true
@@ -761,8 +761,8 @@ func TestPostRecurrenceRejectsLocalBeforeClaimRefresh(t *testing.T) {
 	require.NoError(t, err)
 	before := recurrenceWriteCursor(t, env)
 	body := fmt.Sprintf(`{"actor":"tester","initial_issue_ref":%q,"rrule":"FREQ=WEEKLY","dtstart":"2026-08-03","timezone":"Local","template":{"title":"Weekly review"}}`, issue.ShortID)
-	resp := doPost(t, env, fmt.Sprintf("%s/api/v1/projects/%d/recurrences", env.URL, project.ID), body)
-	raw := readClose(t, resp)
+	resp := daemontest.DoPost(t, env, fmt.Sprintf("%s/api/v1/projects/%d/recurrences", env.URL, project.ID), body)
+	raw := daemontest.ReadClose(t, resp)
 	assert.Equal(t, http.StatusBadRequest, resp.StatusCode, string(raw))
 	if resp.StatusCode == http.StatusBadRequest {
 		assertLocalTimezoneError(t, resp.StatusCode, raw)
@@ -831,9 +831,9 @@ func TestPatchRecurrenceLocalFutureRevisionInterleaving(t *testing.T) {
 				committed <- committedState{result.Recurrence, [2]int64{event, cursor}}
 				return nil
 			}
-			resp := doPatch(t, env, fmt.Sprintf("%s/api/v1/projects/%d/recurrences/%s", env.URL, p.ID, rec.UID),
+			resp := daemontest.DoPatch(t, env, fmt.Sprintf("%s/api/v1/projects/%d/recurrences/%s", env.URL, p.ID, rec.UID),
 				`{"actor":"tester","timezone":"Local"}`, `"rev-2"`)
-			daemontest.AssertAPIError(t, resp.StatusCode, readClose(t, resp), http.StatusPreconditionFailed, "revision_conflict")
+			daemontest.AssertAPIError(t, resp.StatusCode, daemontest.ReadClose(t, resp), http.StatusPreconditionFailed, "revision_conflict")
 			want := <-committed
 			after, err := env.DB.GetRecurrenceByUID(t.Context(), rec.UID)
 			require.NoError(t, err)
