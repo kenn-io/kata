@@ -416,18 +416,12 @@ func (r *Reconciler) ReconcileOnce(ctx context.Context) error {
 	// SQLite cannot reopen a retired generation. Keep the previous comment
 	// key usable if a replacement issue fill stops short of cutover.
 	if commentsEnabled && commentErr == nil && activeKey == key {
-		var initial, remaining int64
 		progress := func(pending int64) {
-			initial = max(initial, pending)
-			remaining = pending
 			r.mu.Lock()
 			r.health.Backlog = backlog + pending
 			r.mu.Unlock()
 		}
-		commentErr = r.idx.FillComments(ctx, key, gen, r.store, r.emb.EncodeFunc(), r.cfg.BatchSize, r.cfg.BatchOptions, commentAllowed, progress)
-		if commentErr == nil && remaining > 0 && remaining < initial {
-			r.Wake()
-		}
+		commentErr = r.idx.FillComments(ctx, key, gen, r.store, r.emb.EncodeFunc(), r.cfg.BatchSize, r.cfg.BatchOptions, commentAllowed, progress, r.wake)
 	}
 	if commentErr != nil {
 		r.markError(commentErr)

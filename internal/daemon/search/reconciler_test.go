@@ -973,27 +973,23 @@ func TestCommentBackfillBeyondOnePageAndPurgeOnFailedModelChange(t *testing.T) {
 			assert.EqualValues(t, comments, r.Health().Backlog)
 			_, _, createErr := store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: "second", Author: "tester"})
 			assert.NoError(t, createErr)
+			r.Wake()
 		}
 	}
 	require.NoError(t, r.ReconcileOnce(ctx))
 	require.Positive(t, r.Health().Backlog)
 	require.Len(t, r.wake, 1)
+	firstCall := emb.calls + 1
+	emb.onCall = func(call int) {
+		if call == firstCall+1 {
+			assert.EqualValues(t, 2, r.Health().Embedded, "index the new issue before resuming comments")
+		}
+	}
 	<-r.wake
 	require.NoError(t, r.ReconcileOnce(ctx))
 	require.EqualValues(t, 2, r.Health().Embedded)
-	require.Positive(t, r.Health().Backlog, "new issues must be searchable before comment backfill ends")
-	drain := func() {
-		for range comments {
-			if len(r.wake) == 0 {
-				break
-			}
-			<-r.wake
-			require.NoError(t, r.ReconcileOnce(ctx))
-		}
-		require.Zero(t, r.Health().Backlog)
-		require.Empty(t, r.wake)
-	}
-	drain()
+	require.Zero(t, r.Health().Backlog, "finish the remaining batches without another mirror refresh")
+	require.Empty(t, r.wake)
 	require.Equal(t, 2+comments, emb.n)
 
 	// With consent withdrawn, even a failing replacement model must purge
@@ -1012,7 +1008,7 @@ func TestCommentBackfillBeyondOnePageAndPurgeOnFailedModelChange(t *testing.T) {
 	require.Empty(t, window.Hits, "the failed issue fill must not delay the purge")
 	before := emb.n
 	require.NoError(t, r.ReconcileOnce(ctx))
-	drain()
+	require.Zero(t, r.Health().Backlog)
 	require.Equal(t, comments, emb.n-before, "restoring consent should re-encode only the purged comments")
 }
 

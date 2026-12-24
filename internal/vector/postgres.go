@@ -137,13 +137,13 @@ func (p *postgresIndex) activeGeneration(ctx context.Context) (string, bool, err
 	return key, true, nil
 }
 
-func (p *postgresIndex) backlog(ctx context.Context, key string) (int64, error) {
+func (p *postgresIndex) backlog(ctx context.Context, key, prefix, id string) (int64, error) {
 	var count int64
 	err := p.db.QueryRowContext(ctx, `
-		SELECT count(*) FROM issue_vector_mirror m
+		SELECT count(*) FROM `+prefix+`_mirror m
 		WHERE NOT EXISTS (
-		  SELECT 1 FROM issue_vector_stamps s
-		  WHERE s.generation_id = (SELECT id FROM issue_vector_generations WHERE gen_key = $1) AND s.doc_key = m.issue_uid AND s.revision = m.content_revision
+		  SELECT 1 FROM `+prefix+`_stamps s
+		  WHERE s.generation_id = (SELECT id FROM `+prefix+`_generations WHERE gen_key = $1) AND s.doc_key = m.`+id+` AND s.revision = m.content_revision
 		)`, key).Scan(&count)
 	if err != nil {
 		return 0, fmt.Errorf("vector: postgres backlog: %w", err)
@@ -152,7 +152,7 @@ func (p *postgresIndex) backlog(ctx context.Context, key string) (int64, error) 
 }
 
 func (p *postgresIndex) coverage(ctx context.Context, key string) (embedded, skipped, backlog int64, err error) {
-	backlog, err = p.backlog(ctx, key)
+	backlog, err = p.backlog(ctx, key, "issue_vector", "issue_uid")
 	if err != nil {
 		return 0, 0, 0, err
 	}

@@ -39,7 +39,7 @@ func TestCommentVectorLifecycle(t *testing.T) {
 			}
 			fill := func(admit func(context.Context, string) (bool, error)) {
 				t.Helper()
-				err := idx.FillComments(ctx, key, gen, store, encode, 64, nil, admit, nil)
+				err := idx.FillComments(ctx, key, gen, store, encode, 64, nil, admit, nil, nil)
 				require.NoError(t, err)
 			}
 			counts := func(docs, chunks int) {
@@ -157,7 +157,7 @@ func TestCommentProjectionAndGenerationChange(t *testing.T) {
 			var sent []string
 			fill := func() {
 				t.Helper()
-				err := idx.FillComments(ctx, gen.Fingerprint(), gen, source, recordingCommentEncoder(&sent), 16, nil, nil, nil)
+				err := idx.FillComments(ctx, gen.Fingerprint(), gen, source, recordingCommentEncoder(&sent), 16, nil, nil, nil, nil)
 				require.NoError(t, err)
 			}
 			key := gen.Fingerprint()
@@ -238,12 +238,12 @@ func TestCommentDispatchRevalidatesBatch(t *testing.T) {
 			}
 			var sent []string
 			encode := recordingCommentEncoder(&sent)
-			err = idx.FillComments(ctx, key, gen, store, encode, 64, []kitvec.BatchOption{kitvec.WithBatchSize(8)}, admit, nil)
+			err = idx.FillComments(ctx, key, gen, store, encode, 64, []kitvec.BatchOption{kitvec.WithBatchSize(8)}, admit, nil, nil)
 			require.NoError(t, err)
 			require.Equal(t, []string{"allowed comment"}, sent)
 			_, err = idx.RefreshCommentMirror(ctx, store, nil)
 			require.NoError(t, err)
-			err = idx.FillComments(ctx, key, gen, store, encode, 64, nil, nil, nil)
+			err = idx.FillComments(ctx, key, gen, store, encode, 64, nil, nil, nil, nil)
 			require.NoError(t, err)
 			require.ElementsMatch(t, []string{"allowed comment", "revoked comment", "replacement"}, sent)
 		})
@@ -275,7 +275,7 @@ func TestCommentDispatchDefersAmbiguousTextUntilRefresh(t *testing.T) {
 			admit := func(_ context.Context, uid string) (bool, error) { return uid != revoked, nil }
 			var sent []string
 			fill := func() {
-				err := idx.FillComments(ctx, key, gen, store, recordingCommentEncoder(&sent), 64, []kitvec.BatchOption{kitvec.WithBatchSize(1)}, admit, nil)
+				err := idx.FillComments(ctx, key, gen, store, recordingCommentEncoder(&sent), 64, []kitvec.BatchOption{kitvec.WithBatchSize(1)}, admit, nil, nil)
 				require.NoError(t, err)
 			}
 			fill()

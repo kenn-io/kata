@@ -344,6 +344,8 @@ restart the daemon. **This sends existing and new comment bodies to the
 configured provider.** The default is false. The setting alone does not
 enable a provider.
 
+Enabling comment embeddings slows searches on large installations: with 40,000 issues and 40,000 comments, search time rose from about 0.3 seconds to 0.9 seconds.
+
 Every daemon sharing a PostgreSQL schema must use the same `comments`
 value. The daemon holding the reconciler lease decides whether to build
 or remove comment vectors for all of them.

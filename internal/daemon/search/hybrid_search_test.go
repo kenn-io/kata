@@ -1359,7 +1359,9 @@ func TestCommentEmbeddingSearch(t *testing.T) {
 	otherIssue := create(other.ID, "elsewhere", "use exponential backoff")
 	emb := daemontest.MappedVectorEmbedClient(t, "m", 4, func(text string) []float32 {
 		switch text {
-		case "reconnect storm":
+		case embedding.EmbedText("weak issue", ""):
+			return []float32{.6, .8, 0, 0}
+		case "reconnect storm", "first reply", "second reply":
 			return []float32{1, 0, 0, 0}
 		case "use exponential backoff":
 			return []float32{.8, .6, 0, 0}
@@ -1390,4 +1392,17 @@ func TestCommentEmbeddingSearch(t *testing.T) {
 	hits, _, err := QueryIndex(ctx, store, idx, emb.Generation().Fingerprint(), []float32{1, 0, 0, 0}, p, 10)
 	require.NoError(t, err)
 	require.Empty(t, hits)
+
+	// Two comments on one issue fill the first window. Its next comment
+	// match beats the weaker issue that would otherwise fill the result.
+	create(project.ID, "weak issue")
+	strong := create(project.ID, "strong discussion", "first reply", "second reply")
+	require.NoError(t, r.ReconcileOnce(ctx))
+	SetCandidateLimitsForTest(t, 2, 10)
+	p.AllowedIssueIDs = nil
+	hits, _, err = QueryIndex(ctx, store, idx, emb.Generation().Fingerprint(), []float32{1, 0, 0, 0}, p, 2)
+	require.NoError(t, err)
+	require.Len(t, hits, 2)
+	require.Equal(t, strong.UID, hits[0].Issue.UID)
+	require.Equal(t, issue.UID, hits[1].Issue.UID)
 }

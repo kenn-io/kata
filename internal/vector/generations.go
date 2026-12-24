@@ -85,7 +85,7 @@ func (ix *Index) reclaimOthers(ctx context.Context, docs documentStore, key stri
 
 func (ix *Index) Backlog(ctx context.Context, key string) (int64, error) {
 	if ix.pg != nil {
-		return ix.pg.backlog(ctx, key)
+		return ix.pg.backlog(ctx, key, "issue_vector", "issue_uid")
 	}
 	coverage, err := ix.store.Coverage(ctx, key, "")
 	return coverage.Backlog, err

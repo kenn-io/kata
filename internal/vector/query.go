@@ -149,19 +149,18 @@ func (ix *Index) queryPostgresComments(ctx context.Context, key string, query ki
 
 type commentOwner struct{ issueUID, projectUID string }
 
-func (ix *Index) commentRows(ctx context.Context, q sqlquery.Queryer, columns string, ids []string) (*sql.Rows, error) {
-	if ix.pg != nil {
-		return q.QueryContext(ctx, `SELECT `+columns+` FROM comment_vector_mirror WHERE comment_uid=ANY($1::text[])`, ids)
-	}
-	encoded, err := json.Marshal(ids)
-	if err != nil {
-		return nil, err
-	}
-	return q.QueryContext(ctx, `SELECT `+columns+` FROM comment_mirror WHERE comment_uid IN (SELECT value FROM json_each(?))`, string(encoded))
-}
-
 func (ix *Index) commentOwners(ctx context.Context, q sqlquery.Queryer, ids []string) (map[string]commentOwner, error) {
-	rows, err := ix.commentRows(ctx, q, "comment_uid,issue_uid,project_uid", ids)
+	var rows *sql.Rows
+	var err error
+	if ix.pg != nil {
+		rows, err = q.QueryContext(ctx, `SELECT comment_uid,issue_uid,project_uid FROM comment_vector_mirror WHERE comment_uid=ANY($1::text[])`, ids)
+	} else {
+		encoded, marshalErr := json.Marshal(ids)
+		if marshalErr != nil {
+			return nil, marshalErr
+		}
+		rows, err = q.QueryContext(ctx, `SELECT comment_uid,issue_uid,project_uid FROM comment_mirror WHERE comment_uid IN (SELECT value FROM json_each(?))`, string(encoded))
+	}
 	if err != nil {
 		return nil, err
 	}

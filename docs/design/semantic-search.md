@@ -476,8 +476,9 @@ Kata maps comment hits to issue UIDs and keeps the highest similarity for
 each issue across both windows. It loads live issues in score order in
 batches, skipping hits below the similarity floor. A full comment window
 with no extra chunk to probe needs no deeper search on its own.
-Kata retries a short result at 1,000 chunks per source only when the
-next chunk in either window clears the similarity floor. Only status or
+Kata retries at 1,000 chunks per source if the next chunk in either window
+meets the similarity floor and either the result is short or the chunk outranks
+the last retained issue. Only status or
 label filters can trigger the candidate ceiling warning.
 
 Both legs start concurrently; the FTS leg never waits on the embedder.
@@ -488,8 +489,7 @@ is unavailable (degraded / 503) rather than scoring a query against vectors
 from the previous embedding configuration. The leg then embeds the raw query
 text (3s timeout, unchunked, with any configured query affixes), queries the active generation for
 `fetchCap = 200` raw KNN hits (over-fetched ahead of the project/liveness
-hydration in "Storage", with one bounded deep retry at `knnDeepLimit` when a
-full batch filters down short), and drops hits below cosine 0.3 so weak
+hydration in "Storage", with the single retry described above), and drops hits below cosine 0.3 so weak
 vectors do not pad results. Serving only the fingerprint-matching active
 generation makes cross-model comparison structurally impossible: rows still
 in a building generation are invisible to the vector leg until that

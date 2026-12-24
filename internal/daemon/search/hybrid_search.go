@@ -92,8 +92,8 @@ const FilterCeilingReason = "search filters exhausted the semantic candidate cei
 
 const scopedSemanticUnavailableReason = "semantic search is unavailable for issue-scoped credentials because the vector index cannot enforce the subtree candidate set"
 
-// KnnDeepLimit caps the single retry when too few issues qualify and
-// the next chunk scores at least cosineFloor. The extra probe beyond
+// KnnDeepLimit caps the single retry when the next chunk can fill
+// a gap or outrank the last result. The extra probe beyond
 // this limit tells us whether filters may have hidden more matches.
 var KnnDeepLimit = 1000 // var for tests, like FetchCap
 
@@ -240,7 +240,7 @@ func (p HybridParams) retrievalLimit() int {
 // chunk hits up to issues, and hydrates them against live canonical rows. The
 // index is daemon-global while search is project-scoped, so the leg fetches a
 // FetchCap raw window, filters by project and liveness afterwards, and retries
-// once at KnnDeepLimit when that window has more candidates but filters short;
+// once at KnnDeepLimit when another chunk could improve the result;
 // hydrating against kata.db (not the sidecar) preserves the guarantee that
 // soft-deleted or purged issues never leak, whatever the sidecar holds.
 //
@@ -360,8 +360,11 @@ func EmbedQuery(ctx context.Context, idx *vector.Index, emb *embedding.Client, t
 // QueryIndex ranks the generation's chunks against query within the
 // projects ctx admits, then hydrates and filters them by p.
 func QueryIndex(ctx context.Context, store db.Storage, idx *vector.Index, key string, query kitvec.Vector, p HybridParams, fetch int) ([]db.SearchCandidate, bool, error) {
+	if fetch <= 0 {
+		return nil, false, nil
+	}
 	labels := newLabelFilter(p.Labels, p.ExcludeLabels)
-	read := func(depth int, probe bool) ([]kitvec.Hit[string], bool, error) {
+	read := func(depth int, probe bool) ([]kitvec.Hit[string], float32, error) {
 		var issues vector.QueryWindow
 		var err error
 		if probe {
@@ -370,19 +373,15 @@ func QueryIndex(ctx context.Context, store db.Storage, idx *vector.Index, key st
 			issues.Hits, err = idx.Query(ctx, key, query, depth)
 		}
 		if err != nil {
-			return nil, false, err
-		}
-		relevant := issues.HasProbe && issues.ProbeScore >= cosineFloor
-		if !idx.CommentEmbeddingsEnabled() {
-			return issues.Hits, relevant, nil
+			return nil, 0, err
 		}
 		comments, err := idx.QueryCommentsWithProbe(ctx, key, query, depth)
 		if err != nil {
-			return nil, false, err
+			return nil, 0, err
 		}
-		return append(issues.Hits, comments.Hits...), relevant || comments.HasProbe && comments.ProbeScore >= cosineFloor, nil
+		return append(issues.Hits, comments.Hits...), max(issues.ProbeScore, comments.ProbeScore), nil
 	}
-	hits, relevant, err := read(FetchCap, true)
+	hits, next, err := read(FetchCap, true)
 	if err != nil {
 		return nil, false, err
 	}
@@ -390,9 +389,9 @@ func QueryIndex(ctx context.Context, store db.Storage, idx *vector.Index, key st
 	if err != nil {
 		return nil, false, err
 	}
-	if len(out) < fetch && relevant {
+	if next >= cosineFloor && (len(out) < fetch || float64(next) > out[len(out)-1].Score) {
 		filtered := p.Status != "" || !labels.empty()
-		hits, boundedRelevant, err := read(KnnDeepLimit, filtered)
+		hits, deepNext, err := read(KnnDeepLimit, filtered)
 		if err != nil {
 			return nil, false, err
 		}
@@ -404,7 +403,7 @@ func QueryIndex(ctx context.Context, store db.Storage, idx *vector.Index, key st
 		// completely and its extra probe remained relevant: matching
 		// issues may sit past KnnDeepLimit. A missing or below-floor probe makes
 		// the short result exact instead.
-		if filtered && boundedRelevant && len(out) < p.retrievalLimit() {
+		if filtered && deepNext >= cosineFloor && len(out) < p.retrievalLimit() {
 			return out, true, nil
 		}
 	}

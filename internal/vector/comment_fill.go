@@ -7,9 +7,9 @@ import (
 	kitvec "go.kenn.io/kit/vector"
 )
 
-// FillComments limits each cycle so new issues get a turn during backfill.
+// FillComments yields between pages when new issue work arrives.
 // Saved batches become searchable while the rest of the pass runs.
-func (ix *Index) FillComments(ctx context.Context, key string, gen kitvec.Generation, source db.Storage, enc kitvec.EncodeFunc, scanBatch int, batchOptions []kitvec.BatchOption, admit func(context.Context, string) (bool, error), progress func(int64)) error {
+func (ix *Index) FillComments(ctx context.Context, key string, gen kitvec.Generation, source db.Storage, enc kitvec.EncodeFunc, scanBatch int, batchOptions []kitvec.BatchOption, admit func(context.Context, string) (bool, error), progress func(int64), wake <-chan struct{}) error {
 	if !ix.commentsEnabled.Load() {
 		return nil
 	}
@@ -22,7 +22,7 @@ func (ix *Index) FillComments(ctx context.Context, key string, gen kitvec.Genera
 	if err := ix.reclaimOthers(ctx, ix.comments, key, true); err != nil {
 		return err
 	}
-	s := &commentFillStore{Store: ix.comments.flowStore, index: ix, source: source, admit: admit}
+	s := &commentFillStore{Store: ix.comments.flowStore, index: ix, source: source, admit: admit, wake: wake}
 	var pending int64
 	if ix.pg == nil {
 		coverage, err := ix.comments.store.Coverage(ctx, key, "")
@@ -31,10 +31,8 @@ func (ix *Index) FillComments(ctx context.Context, key string, gen kitvec.Genera
 		}
 		pending = coverage.Backlog
 	} else {
-		err := ix.db.QueryRowContext(ctx, `SELECT count(*) FROM comment_vector_mirror m
-			WHERE NOT EXISTS (SELECT 1 FROM comment_vector_stamps s
-			WHERE s.generation_id = (SELECT id FROM comment_vector_generations WHERE gen_key = $1)
-			AND s.doc_key=m.comment_uid AND s.revision=m.content_revision)`, key).Scan(&pending)
+		var err error
+		pending, err = ix.pg.backlog(ctx, key, ix.comments.prefix, "comment_uid")
 		if err != nil {
 			return err
 		}
@@ -48,7 +46,7 @@ func (ix *Index) FillComments(ctx context.Context, key string, gen kitvec.Genera
 			progress(pending)
 		}
 	}
-	_, err := fill(ctx, s, key, beforeDispatch(enc, s.checkBatch), scanBatch, batchOptions, onDocument, s.prepare, s.deferEncodedDocument, kitvec.WithFillDocumentLimit[string](128))
+	_, err := fill(ctx, s, key, beforeDispatch(enc, s.checkBatch), scanBatch, batchOptions, onDocument, s.prepare, s.deferEncodedDocument)
 	return err
 }
 
@@ -59,11 +57,15 @@ type commentFillStore struct {
 	index  *Index
 	source db.Storage
 	admit  func(context.Context, string) (bool, error)
+	wake   <-chan struct{}
 	dispatchPage
 }
 
 func (s *commentFillStore) PendingForGeneration(ctx context.Context, key string, after *string, limit int) ([]kitvec.Pending[string], error) {
-	pending, err := s.Store.PendingForGeneration(ctx, key, after, limit)
+	if len(s.wake) > 0 {
+		return nil, nil
+	}
+	pending, err := s.Store.PendingForGeneration(ctx, key, after, min(limit, 128))
 	if err != nil {
 		return nil, err
 	}

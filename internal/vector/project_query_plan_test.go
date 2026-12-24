@@ -61,7 +61,7 @@ func TestAuthorizedQueryUsesVec0KNNWithProjectPrefilter(t *testing.T) {
 	require.Equal(t, target.UID, hits[0].Doc, "three closer chunks in another project do not starve the searched project")
 
 	ix.SetCommentEmbeddings(true)
-	require.NoError(t, ix.FillComments(ctx, key, gen, source, nil, 0, nil, nil, nil))
+	require.NoError(t, ix.FillComments(ctx, key, gen, source, nil, 0, nil, nil, nil, nil))
 	queryPlan := func(prefix string) []string {
 		t.Helper()
 		statement, args := authorizedCandidateSQL(scoped, prefix, 1, "[1,0]", 1)
