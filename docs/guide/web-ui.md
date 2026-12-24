@@ -95,6 +95,8 @@ The sidebar lists **Inbox**, **Needs attention**, **Scheduled**, **Delegated**, 
 - **Scheduled** is the agenda of every open task with a start date or deadline:
   missed deadlines under **Overdue**, actionable tasks under **Today**, then
   one group per future date.
+  Picking another **Scheduled** or **Due** day on a task keeps its saved time
+  and named timezone. Clear the field to drop them.
 - **Delegated** groups open teammate work by its `author/teammate` attribution.
 - **All open** and **Logbook** are bookmarkable views for
   active and completed work. Logbook starts with the 100 most recently closed
