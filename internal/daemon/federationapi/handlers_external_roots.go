@@ -190,7 +190,7 @@ func externalRootBindError(ctx context.Context, store db.Storage, issue db.Issue
 	if holder, ok := errors.AsType[*db.ExternalRootHolderError](err); ok {
 		name := externalRootHolderName(ctx, store, holder.IssueID)
 		return api.NewError(http.StatusConflict, "external_root_conflict",
-			"external root belongs to "+name+" and can only be bound to that issue", "", nil)
+			"external root belongs to "+name, "", nil)
 	}
 	if !errors.Is(err, db.ErrExternalRootAlreadyBound) && !errors.Is(err, db.ErrExternalRootIssueAlreadyBound) {
 		return externalRootHandlerError(err)

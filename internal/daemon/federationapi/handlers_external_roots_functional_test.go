@@ -948,7 +948,7 @@ func TestExternalRootCommandErrors(t *testing.T) {
 		t.Helper()
 		status, body := daemontest.RequestExternalRootJSON(t, url, http.MethodPost, path, input)
 		conflict := daemontest.AssertAPIError(t, status, body, 409, "external_root_conflict")
-		assert.Equal(t, "external root belongs to "+holder+" and can only be bound to that issue", conflict.Error.Message)
+		assert.Equal(t, "external root belongs to "+holder, conflict.Error.Message)
 		assert.Empty(t, conflict.Error.Hint)
 	}
 	checkHolder(f.server.URL, ref)
