@@ -154,11 +154,14 @@ To upgrade a profile whose database has an older schema:
    variable except `KATA_HOME` and the credential variables the profile's
    `config.toml` and `credentials.toml` use. The others can point Kata at a
    different database or give the daemon the wrong token.
-2. Run `kata daemon stop` with the new binary unless the SQLite storage ID
-   changes. In that case, stop with the old binary and follow the
-   [storage ID upgrade steps](../changelog.md#unreleased). If the profile uses PostgreSQL,
-   also stop every other daemon and import using that database, because the
-   upgrade changes it for all of them.
+2. Run `kata daemon stop` with the new binary. If the path to your SQLite
+   database goes through a link, if `dsn` in `config.toml` starts with `~/` or
+   `sqlite://~/`, or if, on Windows, the path is spelled differently from the
+   name on disk, the new binary can't find the old daemon. Instead of steps 2
+   to 4, follow the [storage ID upgrade steps](../changelog.md#unreleased),
+   using the old binary until they tell you to upgrade. If the profile uses
+   PostgreSQL, also stop every other daemon and import using that database,
+   because the upgrade changes it for all of them.
 3. In PostgreSQL validate mode, run `kata storage postgres migrate`. If the
    daemon uses a separate runtime role, set `KATA_DSN` to the schema-owner URL
    for this command only. See [PostgreSQL operations](postgres.md).
