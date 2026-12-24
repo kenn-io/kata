@@ -154,7 +154,7 @@ initialize a project, or configure embeddings.
 
 In Kata 0.24.0 and later, you can load Kata's contract in Claude Code and Codex
 sessions that start inside a Kata workspace on this machine. In releases after
-0.27.0, setup also connects oh-my-pi and OpenCode. Setup selects whichever are
+0.28.0, setup also connects oh-my-pi and OpenCode. Setup selects whichever are
 installed:
 
 ```sh
