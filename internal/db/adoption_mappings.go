@@ -44,7 +44,7 @@ func AdoptionMappings(ctx context.Context, tx *sql.Tx, projectID int64, features
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	groups := make(map[int64][]AdoptionMapping)
 	for rows.Next() {
 		if len(groups) == 0 {
@@ -146,9 +146,6 @@ func (m AdoptionMapping) issueOwner(ctx context.Context, tx *sql.Tx, projectID i
 }
 
 func (m AdoptionMapping) apply(ctx context.Context, tx *sql.Tx, projectID, issueID int64) error {
-	if m.Source == "" || m.ExternalID == "" || (m.Observed != nil && m.Observed.Version.IsZero()) {
-		return fmt.Errorf("%w: invalid adoption mapping for %q %q", ErrFederationIngestValidation, m.Source, m.ExternalID)
-	}
 	kind := "issue"
 	var comment sql.NullInt64
 	if m.Label != nil {
