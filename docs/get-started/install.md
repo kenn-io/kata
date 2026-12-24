@@ -60,7 +60,10 @@ up to three times. If every attempt fails, it suggests running the installer
 again, installing with Homebrew, or downloading the release manually. The shell
 installer places `kata` in `/usr/local/bin` or `~/.local/bin`, while the
 PowerShell installer places `kata.exe` in `%USERPROFILE%\.kata\bin` by default
-and adds that directory to your user `Path`.
+and adds that directory to your user `Path`. The shell installer updates your
+Bash, Zsh, or Fish startup files so new terminals can find `kata`. Set
+`KATA_INSTALL_DIR` to choose another directory or `KATA_NO_MODIFY_PATH=1`
+to manage your own `PATH`.
 
 ### Python (PyPI)
 

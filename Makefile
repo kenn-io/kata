@@ -192,7 +192,7 @@ $(CUSTOM_GCL): .custom-gcl.yml go.mod
 LINT_RUN := $(if $(LINT_GOOS),platforms --goos $(LINT_GOOS) --,run)
 
 # Leave room for the OS and Go tools on 8 GiB queue runners when linting ./... cold.
-lint: $(CUSTOM_GCL) lint-workflow-retries
+lint: $(CUSTOM_GCL) lint-workflow-retries lint-install-scripts
 	@if [ "$${GITHUB_ACTIONS:-}" = true ] && [ "$$(git rev-parse --is-shallow-repository)" = true ]; then \
 		git fetch --no-tags --unshallow origin main:refs/remotes/origin/main; \
 	fi
@@ -270,6 +270,15 @@ actions-lock-check-local: gh-actions-lock-install
 actions-lock-check: gh-actions-lock-install
 	gh actions-lock --verify
 
+KENNLINT = GOOS= GOARCH= go run go.kenn.io/kit/cmd/kennlint@v0.72.1-0.20261224050345-b7a50103579a
+
+.PHONY: install-scripts lint-install-scripts
+install-scripts:
+	$(KENNLINT) install-scripts
+
+lint-install-scripts:
+	$(KENNLINT) install-scripts -check
+
 .PHONY: lint-workflow-retries
 lint-workflow-retries:
-	GOOS= GOARCH= go run go.kenn.io/kit/cmd/kennlint@v0.47.3 workflow-retries
+	$(KENNLINT) workflow-retries
