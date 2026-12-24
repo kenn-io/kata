@@ -100,6 +100,16 @@ func TestExportRejectsSourceDatabase(t *testing.T) {
 			assert.Contains(t, ce.Message, "source database")
 		})
 	}
+	t.Run("symlinked database", func(t *testing.T) {
+		alias := filepath.Join(home, "alias.db")
+		if err := os.Symlink(path, alias); err != nil {
+			t.Skipf("cannot create symlink: %v", err)
+		}
+		t.Setenv("KATA_DSN", alias)
+		_, err := realdaemon.RunCmdOutput(t, nil, "export", "--output", path+"-wal")
+		ce := clitest.RequireCLIError(t, err, cli.ExitValidation)
+		assert.Contains(t, ce.Message, "source database")
+	})
 	after, err := os.ReadFile(path)
 	require.NoError(t, err)
 	require.Equal(t, before, after)

@@ -81,6 +81,13 @@ Export refuses --daemon, workspace profiles, and remote daemon targets.`,
 				if err != nil {
 					return fmt.Errorf("resolve export output: %w", err)
 				}
+				// SQLite names sidecars after the resolved database path.
+				if resolved, err := filepath.EvalSymlinks(sourcePath); err == nil {
+					sourcePath = resolved
+				}
+				if dir, err := filepath.EvalSymlinks(filepath.Dir(outputPath)); err == nil {
+					outputPath = filepath.Join(dir, filepath.Base(outputPath))
+				}
 				target, err := os.Stat(output)
 				if err != nil && !errors.Is(err, os.ErrNotExist) {
 					return fmt.Errorf("inspect export output: %w", err)
