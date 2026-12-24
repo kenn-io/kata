@@ -215,8 +215,9 @@ All notable changes to kata, grouped by release. Versioned releases start with
   as well. See
   [Workspaces and projects](guide/workspaces-projects.md#initialize).
 - See why Kata refuses a project name such as `c#`. `kata init --project`,
-  `kata projects create`, and `kata projects rename` now say that names cannot
-  contain `#` instead of showing a database error.
+  `kata projects create`, `kata projects rename`, and
+  `kata projects merge --rename-target` now say that names cannot contain `#`
+  instead of showing a database error.
 
 ## 0.28.0
 <small>2026-12-23</small>
