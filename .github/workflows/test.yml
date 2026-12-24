@@ -520,10 +520,8 @@ jobs:
           daemon_commands=$(go list ./internal/cli/daemoncmd)
           # shellcheck disable=SC2086 # POSTGRES_PACKAGES holds several arguments.
           postgres_packages=$(go list $POSTGRES_PACKAGES)
-          packages=$(go list ./... | grep -vxF -e "$cli_package" -e "$postgres_packages")
-          shard='^Test[G-S]'
-          run_tests go-cli-1 ./internal/cli/commands -run "$shard" -skip "Postgres|$POSTGRES_TESTS" > "$RUNNER_TEMP/go-cli-1.log" 2>&1 & cli_1=$!
-          run_tests go-cli-2 ./internal/cli/commands -skip "$shard|Postgres|$POSTGRES_TESTS" > "$RUNNER_TEMP/go-cli-2.log" 2>&1 & cli_2=$!
+          packages=$(go list ./... | grep -vxF -e "$daemon_commands" -e "$postgres_packages")
+          run_tests go-cli "$daemon_commands" -skip "Postgres|$POSTGRES_TESTS" > "$RUNNER_TEMP/go-cli.log" 2>&1 & cli=$!
           failed=0
           run_tests go "$packages" -skip "$POSTGRES_TESTS" || failed=1
           # Most pull requests do not start the PostgreSQL job. Run what it would have run
@@ -535,13 +533,12 @@ jobs:
             run_tests go-no-postgres-single "./internal/cli/daemoncmd ./internal/client ./internal/daemon/issueapi ./internal/federation
               ./internal/mcp ./internal/rootbridge" -run "Postgres|$POSTGRES_TESTS" || failed=1
           fi
-          wait "$cli_1" || failed=1
-          wait "$cli_2" || failed=1
-          cat "$RUNNER_TEMP/go-cli-1.log" "$RUNNER_TEMP/go-cli-2.log"
+          wait "$cli" || failed=1
+          cat "$RUNNER_TEMP/go-cli.log"
           exit "$failed"
 
       - name: Upload Go test results
-        if: failure() || github.run_attempt > 1 || hashFiles('gotestsum/go-reruns.txt', 'gotestsum/go-no-postgres*-reruns.txt', 'gotestsum/go-cli-*-reruns.txt') != ''
+        if: failure() || github.run_attempt > 1 || hashFiles('gotestsum/go-reruns.txt', 'gotestsum/go-no-postgres*-reruns.txt', 'gotestsum/go-cli-reruns.txt') != ''
         uses: actions/upload-artifact@v7.0.2
         with:
           name: gotestsum-go-attempt-${{ github.run_attempt }}
@@ -549,8 +546,7 @@ jobs:
             gotestsum/go.json
             gotestsum/go-no-postgres.json
             gotestsum/go-no-postgres-single.json
-            gotestsum/go-cli-1.json
-            gotestsum/go-cli-2.json
+            gotestsum/go-cli.json
           retention-days: 14
           if-no-files-found: ignore
 
