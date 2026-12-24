@@ -251,7 +251,7 @@ func MovedClose(t *testing.T, source db.Storage, push Push) error {
 }
 
 // SyncedClose checks that leaving and rejoining after a synced close keeps syncing.
-func SyncedClose(t *testing.T, source db.Storage, push Push, portable func(db.Event) db.RemoteEvent) error {
+func SyncedClose(t *testing.T, source db.Storage, open func(*testing.T) db.Storage, push Push, portable func(db.Event) db.RemoteEvent) error {
 	ctx := t.Context()
 	project, err := source.CreateProject(ctx, "spoke-project")
 	require.NoError(t, err)
@@ -286,5 +286,55 @@ func SyncedClose(t *testing.T, source db.Storage, push Push, portable func(db.Ev
 	got, err := source.IssueByUID(ctx, later.UID, db.IncludeDeletedNo)
 	require.NoError(t, err)
 	require.Equal(t, later.Title, got.Title)
+	return rejoinWithNewClose(t, open, hub, target, batch, issue.UID)
+}
+
+// A second laptop can adopt its copy because it hasn't pushed to this hub before.
+func rejoinWithNewClose(t *testing.T, open func(*testing.T) db.Storage, hub db.Storage, target db.Project, batch []db.RemoteEvent, issueUID string) error {
+	t.Helper()
+	ctx := t.Context()
+	source := open(t)
+	t.Cleanup(func() { require.NoError(t, source.Close()) })
+	project, err := source.CreateProjectWithUID(ctx, target.Name, target.UID)
+	require.NoError(t, err)
+	_, err = source.UpsertFederationBinding(ctx, db.FederationBinding{ProjectID: project.ID, Role: db.FederationRoleSpoke, HubURL: "https://daemon.example", HubProjectID: target.ID, HubProjectUID: target.UID, ReplayHorizonEventID: 1, Enabled: true})
+	require.NoError(t, err)
+	_, err = source.InsertRemoteEvents(ctx, project.ID, batch)
+	require.NoError(t, err)
+	require.NoError(t, source.MaterializeFederatedProject(ctx, project.ID))
+	_, err = source.LeaveFederationReplica(ctx, project.ID)
+	require.NoError(t, err)
+	issue, err := source.IssueByUID(ctx, issueUID, db.IncludeDeletedNo)
+	require.NoError(t, err)
+	_, _, _, err = source.ReopenIssue(ctx, issue.ID, "operator")
+	require.NoError(t, err)
+	_, _, _, err = source.CloseIssue(ctx, issue.ID, "done", "operator", "Newer evidence", []db.Evidence{{Type: "test", Command: "make test"}})
+	require.NoError(t, err)
+	next, err := hub.CreateFederationEnrollment(ctx, db.CreateFederationEnrollmentParams{
+		SpokeInstanceUID: source.InstanceUID(), ProjectID: &target.ID, Actor: "operator",
+		Capabilities: "pull,push", AllowAdoptionSnapshotAuthors: true,
+	})
+	require.NoError(t, err)
+	adopted, err := source.AdoptProjectIntoFederation(ctx, db.AdoptProjectIntoFederationParams{
+		ProjectID: project.ID, HubURL: "https://daemon.example", HubProjectID: target.ID,
+		HubProjectUID: target.UID, HubEventFeatures: db.SupportedEventFeatures, Actor: "operator",
+	})
+	require.NoError(t, err)
+	events, err := source.PendingFederationPushEvents(ctx, project.ID, source.InstanceUID(), adopted.Binding.PushCursorEventID, 100)
+	require.NoError(t, err)
+	require.NotEmpty(t, events)
+	var upload []db.FederationIngestEvent
+	for _, event := range events {
+		upload = append(upload, db.FederationIngestEvent{SourceEventID: event.ID, Event: db.RemoteEventFromStored(event)})
+	}
+	_, err = hub.IngestFederationEvents(ctx, db.FederationIngestParams{
+		EventFeatures: db.SupportedEventFeatures, ProjectID: target.ID, FederationEnrollmentID: next.Enrollment.ID,
+		SpokeInstanceUID: source.InstanceUID(), BoundActor: "operator", AllowSnapshotAuthorPreservation: true,
+		AdoptionBaseline: db.FederationAdoptionBaselineComplete, AdoptionBaselineEndSourceEventID: events[len(events)-1].ID, Events: upload,
+	})
+	require.NoError(t, err)
+	messages, err := hub.EffectiveCloseMessages(ctx, target.ID, []string{issue.UID})
+	require.NoError(t, err)
+	require.Equal(t, "Newer evidence", messages[issue.UID])
 	return nil
 }

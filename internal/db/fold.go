@@ -1118,12 +1118,12 @@ func canonicalJSON(raw jsontext.Value) jsontext.Value {
 }
 
 func clockOf(e FoldEvent) FoldClock {
-	return FoldClock{
-		HLCPhysicalMS:     e.HLCPhysicalMS,
-		HLCCounter:        e.HLCCounter,
-		OriginInstanceUID: e.OriginInstanceUID,
-		EventUID:          e.UID,
+	ms, counter := e.HLCPhysicalMS, e.HLCCounter
+	if IsImportedClose(e.Type, ms) && ms >= ImportedCloseClockLimit/1000 {
+		// Undo AdoptionCloseEvent's packing only for comparison.
+		ms, counter = ms*1000+(counter>>32), counter&0xffffffff
 	}
+	return FoldClock{HLCPhysicalMS: ms, HLCCounter: counter, OriginInstanceUID: e.OriginInstanceUID, EventUID: e.UID}
 }
 
 func compareClock(a, b FoldClock) int {
