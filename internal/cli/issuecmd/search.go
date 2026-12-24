@@ -99,7 +99,7 @@ per match.`,
 			if modeFlags > 1 {
 				return &cli.Error{Message: "--lexical, --hybrid, and --semantic are mutually exclusive", Kind: cli.KindValidation, ExitCode: cli.ExitValidation}
 			}
-			if all && (strings.TrimSpace(cli.Flags.Project) != "" || strings.TrimSpace(cli.Flags.Workspace) != "") {
+			if all && (cmd.Flags().Changed("project") || cmd.Flags().Changed("workspace")) {
 				return &cli.Error{Message: "--all is mutually exclusive with --project and --workspace", Kind: cli.KindUsage, ExitCode: cli.ExitUsage}
 			}
 			if all && !lexical {

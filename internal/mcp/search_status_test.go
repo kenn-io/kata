@@ -70,6 +70,25 @@ func TestMCPSearchStatusRejectsInvalidExplicitValues(t *testing.T) {
 	assert.Zero(t, searches.Load())
 }
 
+func TestMCPSearchProjectIncludeDeleted(t *testing.T) {
+	var searches atomic.Int32
+	daemon := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if strings.HasSuffix(r.URL.Path, "/search") {
+			searches.Add(1)
+			assert.Contains(t, r.URL.Path, "/projects/")
+			assert.Equal(t, "true", r.URL.Query().Get("include_deleted"))
+		}
+		_, _ = w.Write(daemonResponse(r))
+	}))
+	t.Cleanup(daemon.Close)
+	client, err := kataclient.NewWithHTTPClient(daemon.URL, daemon.Client())
+	require.NoError(t, err)
+	session := connectTestServerWithClient(t, client)
+	callWorkflowTool(t, session, "kata_search", map[string]any{"query": "work", "include_deleted": true})
+	assert.EqualValues(t, 1, searches.Load())
+}
+
 func TestMCPSearchAll(t *testing.T) {
 	projects := []ProjectIdentity{
 		{ID: 1, UID: "01HAAAAAAAAAAAAAAAAAAAAAAA", Name: "spoke-project"},

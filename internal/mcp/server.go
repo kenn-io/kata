@@ -866,7 +866,7 @@ func nonIdempotent(hints *sdkmcp.ToolAnnotations) *sdkmcp.ToolAnnotations {
 
 // SearchInput selects matching issues without returning large issue bodies.
 type SearchInput struct {
-	IncludeDeleted bool   `json:"include_deleted,omitempty" jsonschema:"Include deleted issues; requires all=true"`
+	IncludeDeleted bool   `json:"include_deleted,omitempty" jsonschema:"Include deleted issues"`
 	All            bool   `json:"all,omitempty" jsonschema:"Search all projects in scope in one oldest-first order with a cursor. Requires mode=lexical and no project in all or allowlist scope."`
 	Cursor         string `json:"cursor,omitempty" jsonschema:"Opaque next_cursor from the preceding page; keep filters and scope unchanged"`
 

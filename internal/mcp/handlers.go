@@ -68,9 +68,6 @@ func (h toolHandlers) search(ctx context.Context, _ *sdkmcp.CallToolRequest, inp
 	if err != nil {
 		return nil, SearchOutput{}, err
 	}
-	if input.IncludeDeleted && !input.All {
-		return nil, SearchOutput{}, errors.New("include_deleted requires all=true")
-	}
 	if input.All {
 		switch {
 		case input.Mode != "lexical":
@@ -185,11 +182,12 @@ func (h toolHandlers) search(ctx context.Context, _ *sdkmcp.CallToolRequest, inp
 				Query: &generated.SearchIssuesQuery{
 					Q:      query,
 					Cursor: optionalString(input.Cursor), Sort: sortOrder,
-					Status:       status,
-					Limit:        &limit64,
-					Mode:         mode,
-					Label:        compactStrings(input.Labels),
-					ExcludeLabel: compactStrings(input.ExcludeLabels),
+					Status:         status,
+					IncludeDeleted: new(input.IncludeDeleted),
+					Limit:          &limit64,
+					Mode:           mode,
+					Label:          compactStrings(input.Labels),
+					ExcludeLabel:   compactStrings(input.ExcludeLabels),
 				},
 			})
 			searches[index] = projectSearch{response: response, err: searchErr}
