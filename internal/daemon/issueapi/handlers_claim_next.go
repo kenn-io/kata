@@ -48,14 +48,8 @@ func claimNextReadyIssueHandler(cfg httpd.Config) func(context.Context, *api.Cla
 		if slices.ContainsFunc(slices.Concat(in.Body.Labels, in.Body.ExcludeLabels), func(label string) bool { return !db.ValidLabel(label) }) {
 			return nil, api.NewError(400, "validation", db.InvalidLabelMessage, "", nil)
 		}
-		labels, err := db.NormalizeRecurrenceLabels(in.Body.Labels)
-		if err != nil {
-			return nil, api.NewError(400, "validation", db.InvalidLabelMessage, "", nil)
-		}
-		excluded, err := db.NormalizeRecurrenceLabels(in.Body.ExcludeLabels)
-		if err != nil {
-			return nil, api.NewError(400, "validation", db.InvalidLabelMessage, "", nil)
-		}
+		labels := slices.Compact(slices.Sorted(slices.Values(in.Body.Labels)))
+		excluded := slices.Compact(slices.Sorted(slices.Values(in.Body.ExcludeLabels)))
 		params := db.ClaimNextReadyParams{
 			Actor: actor, Principal: principal.ClaimPrincipal,
 			TTL: time.Duration(in.Body.TTLSeconds) * time.Second,
