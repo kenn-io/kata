@@ -305,7 +305,7 @@ func NormalizeRemoteURL(raw string) (string, error) {
 	return result, nil
 }
 
-var identityCharsetRE = lazyre.New(`^[\p{L}\p{M}\p{Nd}._:/~\-]+$`)
+var identityCharsetRE = lazyre.New(`^[\p{L}\p{M}\p{Nd}._:/~&()\-]+$`)
 
 // ValidateIdentity enforces the spec §2.4 charset and forbids whitespace and
 // embedded URL credentials.
@@ -324,7 +324,9 @@ func ValidateIdentity(id string) error {
 			return fmt.Errorf("identity must not embed credentials: %q", id)
 		}
 	}
-	if !identityCharsetRE.MatchString(stripLocalScheme(id)) {
+	identity := stripLocalScheme(id)
+	host, _, _ := strings.Cut(identity, "/")
+	if strings.ContainsAny(host, "&()") || !identityCharsetRE.MatchString(identity) {
 		return fmt.Errorf("identity contains disallowed characters: %q", id)
 	}
 	return nil

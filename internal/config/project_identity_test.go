@@ -183,6 +183,10 @@ func TestNormalizeRemoteURL(t *testing.T) {
 		// Percent-encoded paths (Azure DevOps, spaces in org/project names)
 		{"rtstnz@vs-ssh.visualstudio.com:v3/rtstnz/AI%20Experiments/AI%20Experiments", "vs-ssh.visualstudio.com/v3/rtstnz/AI-Experiments/AI-Experiments"},
 		{"https://dev.azure.com/org/My%20Project/_git/My%20Repo.git", "dev.azure.com/org/My-Project/_git/My-Repo"},
+		{"https://dev.azure.com/org/R%26D/_git/tool", "dev.azure.com/org/R&D/_git/tool"},
+		{"git@ssh.dev.azure.com:v3/org/R&D/tool", "ssh.dev.azure.com/v3/org/R&D/tool"},
+		{"https://dev.azure.com/org/Web%20%28Legacy%29/_git/tool", "dev.azure.com/org/Web-(Legacy)/_git/tool"},
+		{"git@ssh.dev.azure.com:v3/org/Web%20(Legacy)/tool", "ssh.dev.azure.com/v3/org/Web-(Legacy)/tool"},
 		{"git@git.sr.ht:~someone/tool", "git.sr.ht/~someone/tool"},
 		{"https://dev.azure.com/org/Caf%C3%A9/_git/tool", "dev.azure.com/org/Caf\u00e9/_git/tool"},
 		// Same look, different bytes: a different path on the server.
@@ -271,6 +275,7 @@ func TestValidateIdentity(t *testing.T) {
 		{"has space", false, "whitespace"},
 		{"https://u:p@host/x", false, "credential"},
 		{"u:p@host/x", false, "disallowed"},
+		{"a&b.example/tool", false, "disallowed"},
 		{"host/a$(id)", false, "disallowed"},
 		{"host/a\u202eb", false, "disallowed"}, // bidi override
 	}
