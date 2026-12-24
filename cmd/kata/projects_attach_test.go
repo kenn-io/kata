@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -45,8 +46,8 @@ func TestProjectsAttachAttachesWorkspaceAliasWithoutWritingFiles(t *testing.T) {
 	assert.Equal(t, []string{".git"}, dirEntries(t, dir))
 }
 
-// The aliases of the two repositories end in the same name, so only the exact
-// project name tells the projects apart.
+// The alias of the other project ends in the name asked for, so only the exact
+// project name tells the two apart.
 func TestProjectsAttachMovesAliasToTheExactlyNamedProject(t *testing.T) {
 	env := testenv.New(t)
 	named, err := env.DB.CreateProject(t.Context(), "api")
@@ -83,6 +84,19 @@ func TestProjectsAttachRefusesNameThatOnlyMatchesAnAlias(t *testing.T) {
 	assert.Contains(t, requireCLIError(t, err, ExitNotFound).Message, `"api"`)
 }
 
+func TestProjectsAttachReportsNameThatIsAnotherProjectsID(t *testing.T) {
+	env := testenv.New(t)
+	first, err := env.DB.CreateProject(t.Context(), "alpha")
+	require.NoError(t, err)
+	name := strconv.FormatInt(first.ID, 10)
+	_, err = env.DB.CreateProject(t.Context(), name)
+	require.NoError(t, err)
+
+	_, err = runCLICapture(t, env, t.TempDir(), "projects", "attach", name)
+
+	assert.Contains(t, requireCLIError(t, err, ExitValidation).Message, "ambiguous")
+}
+
 // A project alias wins over .kata.toml during resolve, so attaching over a
 // different binding would get the file rewritten by the next command.
 func TestProjectsAttachRefusesOtherBindingAndPrintsAWorkingSwitch(t *testing.T) {
@@ -93,6 +107,11 @@ func TestProjectsAttachRefusesOtherBindingAndPrintsAWorkingSwitch(t *testing.T) 
 	runGit(t, dir, "init", "--quiet")
 	runGit(t, dir, "remote", "add", "origin", "https://example.com/org/example-workspace.git")
 	runCLI(t, env, dir, "init", "--project", "beta")
+	holder, err := env.DB.CreateProject(t.Context(), "gamma")
+	require.NoError(t, err)
+	alias, err := env.DB.AliasByIdentity(t.Context(), "example.com/org/example-workspace")
+	require.NoError(t, err)
+	require.NoError(t, env.DB.ReassignAlias(t.Context(), alias.ID, holder.ID))
 	sub := filepath.Join(dir, "sub")
 	require.NoError(t, os.Mkdir(sub, 0o750))
 
@@ -100,6 +119,10 @@ func TestProjectsAttachRefusesOtherBindingAndPrintsAWorkingSwitch(t *testing.T) 
 
 	refusal := requireCLIError(t, err, ExitConflict)
 	assert.Equal(t, "project_binding_conflict", refusal.Code)
+	assert.Contains(t, refusal.Message, `"gamma"`)
+	alias, err = env.DB.AliasByIdentity(t.Context(), "example.com/org/example-workspace")
+	require.NoError(t, err)
+	assert.Equal(t, holder.ID, alias.ProjectID)
 	bound, err := config.ReadProjectConfig(dir)
 	require.NoError(t, err)
 	assert.Equal(t, "beta", bound.Project.Name)
@@ -111,7 +134,7 @@ func TestProjectsAttachRefusesOtherBindingAndPrintsAWorkingSwitch(t *testing.T) 
 	bound, err = config.ReadProjectConfig(dir)
 	require.NoError(t, err)
 	assert.Equal(t, "alpha", bound.Project.Name)
-	alias, err := env.DB.AliasByIdentity(t.Context(), "example.com/org/example-workspace")
+	alias, err = env.DB.AliasByIdentity(t.Context(), "example.com/org/example-workspace")
 	require.NoError(t, err)
 	assert.Equal(t, target.ID, alias.ProjectID)
 }

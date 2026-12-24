@@ -1579,7 +1579,7 @@ func attachExistingProjectAlias(ctx context.Context, store db.Storage, params db
 	}
 	source, err := store.ProjectByID(ctx, existing.ProjectID)
 	if errors.Is(err, db.ErrNotFound) {
-		// Merged or purged since: the alias moved with it.
+		// Merged away since: the alias moved with it.
 		return fail(db.ErrAliasExists)
 	}
 	if err != nil {

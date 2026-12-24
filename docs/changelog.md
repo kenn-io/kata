@@ -13,7 +13,7 @@ All notable changes to kata, grouped by release. Versioned releases start with
   you pass `--reassign`. It also refuses a workspace whose `.kata.toml` names
   another project. In a folder with no Git repository and no `.kata.toml`,
   later commands still need `--project` or `kata init`. It needs daemon API
-  `0.153.0` or newer. Attaching records `project.alias_attached`; direct
+  `0.153.0` or newer. The command records `project.alias_attached`; direct
   federation spokes no longer receive alias events, which can hold a local path.
   See [Projects](reference/cli.md#projects).
 

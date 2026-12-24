@@ -892,12 +892,23 @@ func projectsAttachCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			project, err := resolveProjectNameOrID(strings.TrimSpace(args[0]), projects)
+			project, ok, err := uniqueProjectMatch(strings.TrimSpace(args[0]), projects, projectNameOrIDExact)
 			if err != nil {
 				return err
 			}
-			if holder, _, held := findAliasBySelector(projects, alias.Identity); !held || holder != project.ID {
-				if err := refuseOtherWorkspaceBinding(cmd, disc, project.Name, held); err != nil {
+			if !ok {
+				return &cliError{
+					Message:  fmt.Sprintf("project %q not found", args[0]),
+					Kind:     kindNotFound,
+					ExitCode: ExitNotFound,
+				}
+			}
+			holder, held, err := uniqueProjectMatch(alias.Identity, projects, projectAliasExact)
+			if err != nil {
+				return err
+			}
+			if !held || holder.ID != project.ID {
+				if err := refuseOtherWorkspaceBinding(cmd, disc, project.Name, holder.Name); err != nil {
 					return err
 				}
 			}
@@ -945,29 +956,18 @@ func projectsAttachCmd() *cobra.Command {
 	return cmd
 }
 
-// resolveProjectNameOrID finds a project by exact name or numeric ID. Unlike
-// resolveProjectSelectorFromRefs it matches no alias or name suffix, which
-// could attach the workspace to a project the caller did not name.
-func resolveProjectNameOrID(selector string, projects []projectRef) (projectRef, error) {
-	if _, err := strconv.ParseInt(selector, 10, 64); err == nil {
-		return resolveProjectSelectorFromRefs(selector, projects)
-	}
-	project, ok, err := uniqueProjectMatch(selector, projects, projectNameExact)
-	if err != nil || ok {
-		return project, err
-	}
-	return projectRef{}, &cliError{
-		Message:  fmt.Sprintf("project %q not found", selector),
-		Kind:     kindNotFound,
-		ExitCode: ExitNotFound,
-	}
+// projectNameOrIDExact matches no alias or name suffix, unlike
+// projectMatchesSelector: attaching to a project the caller did not name would
+// bind the workspace to it.
+func projectNameOrIDExact(project projectRef, selector string) bool {
+	return projectNameExact(project, selector) || strconv.FormatInt(project.ID, 10) == selector
 }
 
 // refuseOtherWorkspaceBinding stops an attach when .kata.toml names another
 // project: the alias would win during resolve, and the next command would
-// rewrite the file. aliasHeld says that another project holds the alias, which
-// the printed command then has to move too.
-func refuseOtherWorkspaceBinding(cmd *cobra.Command, disc config.DiscoveredPaths, name string, aliasHeld bool) error {
+// rewrite the file. holder is the other project that holds the alias, if any:
+// the printed command then has to move it too.
+func refuseOtherWorkspaceBinding(cmd *cobra.Command, disc config.DiscoveredPaths, name, holder string) error {
 	if disc.WorkspaceRoot == "" {
 		return nil
 	}
@@ -982,8 +982,12 @@ func refuseOtherWorkspaceBinding(cmd *cobra.Command, disc config.DiscoveredPaths
 		return nil
 	}
 	set := []string{"--replace"}
-	if aliasHeld {
+	message := fmt.Sprintf(".kata.toml binds this workspace to project %q, not %q", bound.Project.Name, name)
+	if holder != "" {
 		set = append(set, "--reassign")
+		if holder != bound.Project.Name {
+			message += fmt.Sprintf(", and its alias belongs to project %q", holder)
+		}
 	}
 	// Both flags are global: setting them here names the target once and the
 	// folder that holds the binding, whatever the caller passed.
@@ -998,9 +1002,7 @@ func refuseOtherWorkspaceBinding(cmd *cobra.Command, disc config.DiscoveredPaths
 	if runtime.GOOS == "windows" {
 		next = commands.PowerShell
 	}
-	return initBindingConflict(
-		fmt.Sprintf(".kata.toml binds this workspace to project %q, not %q", bound.Project.Name, name),
-		"run: "+next)
+	return initBindingConflict(message, "run: "+next)
 }
 
 // projectsDetachCmd drops a single alias from a project: DELETE
