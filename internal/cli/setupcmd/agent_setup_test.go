@@ -487,7 +487,7 @@ func TestAgentSetupCodexTrustAndDeadlines(t *testing.T) {
 	require.Contains(t, status.NextStep, "/hooks")
 	t.Setenv("TEST_HOOK_TRUST", "trusted")
 	t.Setenv("KATA_TEST_CODEX_AGENT", "hang")
-	ctx, cancel := context.WithTimeout(t.Context(), 200*time.Millisecond)
+	ctx, cancel := context.WithTimeout(t.Context(), 200*time.Millisecond) //nolint:kennlint // deadlinetest: this Codex never answers, so only the deadline can end the check
 	defer cancel()
 	status, err = checkAgentSetup(ctx, "codex")
 	require.NoError(t, err)
