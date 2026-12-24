@@ -127,13 +127,15 @@ func reminderPublicationObservation(item Reminder) db.IssuePublicationRemote {
 		version = &observed
 	}
 	remote := db.IssuePublicationRemote{
-		ExternalID:      "reminder:" + item.ID,
-		Locator:         item.ID,
-		URL:             item.URL,
-		Status:          status,
-		RawStatus:       &rawStatus,
-		Version:         version.UTC().Truncate(time.Millisecond),
-		ObservationOnly: item.UpdatedAt == nil,
+		ExternalID: "reminder:" + item.ID,
+		Locator:    item.ID,
+		URL:        item.URL,
+		Status:     status,
+		RawStatus:  &rawStatus,
+		Version:    version.UTC().Truncate(time.Millisecond),
+		// A recovered completion must reach the first import as a new
+		// observation, even when EventKit supplies a modification date.
+		ObservationOnly: item.UpdatedAt == nil || item.Completed,
 	}
 	if item.UpdatedAt != nil {
 		updated := item.UpdatedAt.UTC().Truncate(time.Millisecond)

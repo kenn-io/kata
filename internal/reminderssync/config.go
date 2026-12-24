@@ -104,7 +104,8 @@ type ReminderVersion struct {
 
 // Checkpoint is private provider state stored in the existing binding JSON.
 type Checkpoint struct {
-	Versions map[string]ReminderVersion `json:"versions"`
+	Versions  map[string]ReminderVersion `json:"versions"`
+	Published map[string]int64           `json:"published_content_revisions,omitempty"`
 }
 
 // DecodeCheckpoint validates the bounded private checkpoint container.
@@ -124,6 +125,14 @@ func DecodeCheckpoint(raw jsontext.Value) (Checkpoint, error) {
 	}
 	if len(cp.Versions) > maxReminders {
 		return cp, fmt.Errorf("reminders checkpoint exceeds %d reminders", maxReminders)
+	}
+	if len(cp.Published) > maxReminders {
+		return cp, fmt.Errorf("too many published Reminders revisions")
+	}
+	for externalID, revision := range cp.Published {
+		if _, err := mappingReminderID(externalID); err != nil || revision < 0 {
+			return cp, fmt.Errorf("invalid published Reminders revision")
+		}
 	}
 	for id, version := range cp.Versions {
 		if ValidateID(id) != nil || len(version.Hash) != sha256.Size*2 || !validTime(version.FirstSeen) || !validTime(version.Version) || version.Version.Before(version.FirstSeen) {

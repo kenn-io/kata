@@ -263,6 +263,7 @@ func TestRemindersSyncEnableRejectsAmbiguousOrMissingSelector(t *testing.T) {
 			} else {
 				require.Equal(t, int32(1), f.authCalls.Load())
 				require.Zero(t, f.calls.Load(), "ambiguous discovery must not open a selected list")
+				require.Contains(t, string(raw), "rename")
 			}
 		})
 	}

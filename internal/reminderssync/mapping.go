@@ -41,7 +41,7 @@ func BuildImportBatch(c Config, snapshot Snapshot, old Checkpoint, at time.Time)
 		return db.ImportBatchParams{}, old, err
 	}
 	at = at.UTC().Truncate(time.Millisecond)
-	cp := Checkpoint{Versions: map[string]ReminderVersion{}}
+	cp := Checkpoint{Versions: map[string]ReminderVersion{}, Published: maps.Clone(old.Published)}
 	maps.Copy(cp.Versions, old.Versions)
 	batch := db.ImportBatchParams{
 		Source:                      c.SourceKey(),
@@ -169,6 +169,7 @@ func BuildImportBatch(c Config, snapshot Snapshot, old Checkpoint, at time.Time)
 		if serializedBytes > maxImportItemBytes {
 			return db.ImportBatchParams{}, old, fmt.Errorf("reminders import exceeds 64 MiB")
 		}
+		delete(cp.Published, item.ExternalID)
 		batch.Items = append(batch.Items, item)
 		batch.ReconcileLabelsForUnchanged[item.ExternalID] = []string{"apple-reminders"}
 	}

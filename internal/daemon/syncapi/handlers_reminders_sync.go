@@ -238,7 +238,7 @@ func remindersSyncSelectList(lists []reminderssync.List, id, name string, allowe
 			continue
 		}
 		if found.ID != "" {
-			return reminderssync.List{}, remindersSyncValidation("Reminders list_name matches more than one list; use list_id")
+			return reminderssync.List{}, remindersSyncValidation("Multiple lists match. In Reminders, rename the list so its name is unique and retry, or use list_id.")
 		}
 		found = list
 	}

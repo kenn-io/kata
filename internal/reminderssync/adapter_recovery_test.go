@@ -26,20 +26,20 @@ func TestAdapterRetriesPartialImportWithoutPromotingUnchangedSource(t *testing.T
 			{ID: "r2", ListID: "list-1", Title: "Second"},
 		},
 	}}
-	wrapper := &remindersRecoveryImportStore{Storage: store, failOnSecond: true}
+	wrapper := &remindersRecoveryImportStore{Storage: store, failAt: 2}
 	runner := issuesync.NewRunner(issuesync.RunnerConfig{
 		Store: wrapper, Adapter: NewAdapter(wrapper, remindersRecoveryFetcher{source: source}),
 		Clock: func() time.Time { return at }, InitialBatchSize: 1,
 	})
 
 	_, err := runner.RunOnce(ctx, binding.ID)
-	require.ErrorContains(t, err, "second chunk")
+	require.ErrorContains(t, err, "injected chunk failure")
 	first := remindersRecoveryIssue(t, store, binding, "r1")
 	localTitle := "Local edit between chunks"
 	_, _, _, err = store.EditIssue(ctx, db.EditIssueParams{IssueID: first.ID, Title: &localTitle, Actor: "worker"})
 	require.NoError(t, err)
 
-	wrapper.failOnSecond = false
+	wrapper.failAt = 0
 	at = time.Now().UTC().Truncate(time.Millisecond).Add(time.Minute)
 	_, err = runner.RunOnce(ctx, binding.ID)
 	require.NoError(t, err)
@@ -77,14 +77,14 @@ func (s *remindersRecoverySource) Reminder(_ context.Context, _, id string) (Rem
 
 type remindersRecoveryImportStore struct {
 	db.Storage
-	failOnSecond bool
-	calls        int
+	failAt int
+	calls  int
 }
 
 func (s *remindersRecoveryImportStore) ImportBatch(ctx context.Context, p db.ImportBatchParams) (db.ImportBatchResult, []db.Event, error) {
 	s.calls++
-	if s.failOnSecond && s.calls == 2 {
-		return db.ImportBatchResult{}, nil, errors.New("injected second chunk failure")
+	if s.calls == s.failAt {
+		return db.ImportBatchResult{}, nil, errors.New("injected chunk failure")
 	}
 	return s.Storage.ImportBatch(ctx, p)
 }
@@ -115,4 +115,65 @@ func remindersRecoveryIssue(t *testing.T, store db.Storage, binding db.IssueSync
 	issue, err := store.IssueByID(t.Context(), *mapping.IssueID)
 	require.NoError(t, err)
 	return issue
+}
+
+func TestPublicationFirstImport(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		completed bool
+	}{{"no modification time", false}, {"completed before recovery", true}} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := t.Context()
+			store, b := remindersRecoveryDB(t)
+			issue, _, err := store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: b.ProjectID, Title: "Published", Author: "worker"})
+			require.NoError(t, err)
+			now := time.Now().UTC().Truncate(time.Millisecond)
+			claim, err := store.ClaimIssuePublication(ctx, db.IssuePublicationClaimParams{ProjectID: b.ProjectID, IssueID: issue.ID, Provider: b.Provider, Now: now, StaleBefore: now.Add(-time.Hour)})
+			require.NoError(t, err)
+			attempt, err := store.BeginIssuePublication(ctx, claim.Guard, "01ARZ3NDEKTSV4RRFFQ69G5FAV")
+			require.NoError(t, err)
+			r := Reminder{ID: "r1", ListID: b.RemoteID, Title: issue.Title, Completed: tc.completed}
+			if tc.completed {
+				r.UpdatedAt = &now
+			}
+			_, _, err = store.AttachIssuePublication(ctx, db.IssuePublicationAttach{Guard: claim.Guard, AttemptUID: attempt.AttemptUID, Remote: reminderPublicationObservation(r), Actor: "worker"})
+			require.NoError(t, err)
+			require.NoError(t, store.ReleaseIssuePublication(ctx, claim.Guard))
+			_, _, _, err = store.EditIssue(ctx, db.EditIssueParams{IssueID: issue.ID, Title: new("Local edit"), Actor: "worker"})
+			require.NoError(t, err)
+			source := &remindersRecoverySource{snapshot: Snapshot{List: List{ID: b.RemoteID, Name: "Work"}, Complete: true, Reminders: []Reminder{r}}}
+			at := now.Add(time.Minute)
+			wrapped := &remindersRecoveryImportStore{Storage: store, failAt: 1}
+			runner := NewRunner(RunnerConfig{Store: wrapped, Fetcher: remindersRecoveryFetcher{source}, Clock: func() time.Time { return at }})
+			_, err = runner.RunOnce(ctx, b.ID)
+			require.ErrorContains(t, err, "injected chunk failure")
+			staged, err := store.IssueSyncBindingByID(ctx, b.ID)
+			require.NoError(t, err)
+			retained, err := db.HasIssueSyncPublishedRevision(staged.Config, "reminder:r1")
+			require.NoError(t, err)
+			require.True(t, retained)
+
+			at = at.Add(time.Minute)
+			_, err = runner.RunOnce(ctx, b.ID)
+			require.NoError(t, err)
+			got := remindersRecoveryIssue(t, store, b, r.ID)
+			require.Equal(t, "Local edit", got.Title)
+			if tc.completed {
+				require.Equal(t, "closed", got.Status)
+				_, _, _, err = store.ReopenIssue(ctx, issue.ID, "worker")
+				require.NoError(t, err)
+			}
+			saved, err := store.IssueSyncBindingByID(ctx, b.ID)
+			require.NoError(t, err)
+			pending, err := db.HasIssueSyncPublishedRevision(saved.Config, "reminder:r1")
+			require.NoError(t, err)
+			require.False(t, pending)
+			at = at.Add(time.Minute)
+			_, err = runner.RunOnce(ctx, b.ID)
+			require.NoError(t, err)
+			got = remindersRecoveryIssue(t, store, b, r.ID)
+			require.Equal(t, "open", got.Status)
+			require.Equal(t, "Local edit", got.Title)
+		})
+	}
 }

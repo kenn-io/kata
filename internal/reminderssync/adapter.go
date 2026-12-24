@@ -80,6 +80,9 @@ func (a *Adapter) Prepare(ctx context.Context, binding db.IssueSyncBinding, star
 	for i := range snapshot.Reminders {
 		snapshot.Reminders[i].observedAt = now
 	}
+	if err := a.seedPublished(ctx, binding, snapshot, old); err != nil {
+		return prepared, err
+	}
 	batch, next, err := BuildImportBatch(c, snapshot, old, now)
 	if err != nil {
 		return prepared, err
@@ -88,7 +91,9 @@ func (a *Adapter) Prepare(ctx context.Context, binding db.IssueSyncBinding, star
 	// window. Keep its source versions unchanged in the checkpoint so a retry
 	// recognizes unchanged observations and preserves local edits made after
 	// an earlier import chunk committed.
-	finalRaw, err := WithCheckpoint(binding.Config, next)
+	staged := next
+	staged.Published = old.Published
+	stagedRaw, err := WithCheckpoint(binding.Config, staged)
 	if err != nil {
 		return prepared, err
 	}
@@ -96,9 +101,9 @@ func (a *Adapter) Prepare(ctx context.Context, binding db.IssueSyncBinding, star
 	if name == "" {
 		name = "Reminders list " + c.ListID
 	}
-	if string(binding.Config) != string(finalRaw) || binding.DisplayName != name {
+	if string(binding.Config) != string(stagedRaw) || binding.DisplayName != name {
 		binding, err = a.store.RefreshIssueSyncBinding(ctx, db.IssueSyncBindingUpdateParams{
-			BindingID: binding.ID, DisplayName: name, Config: finalRaw, StartedAt: &startedAt,
+			BindingID: binding.ID, DisplayName: name, Config: stagedRaw, StartedAt: &startedAt,
 			BindingUpdatedAt: new(binding.UpdatedAt), ReplaceProviderCheckpoint: true,
 		})
 		if err != nil {
@@ -106,9 +111,56 @@ func (a *Adapter) Prepare(ctx context.Context, binding db.IssueSyncBinding, star
 		}
 		prepared.Binding = binding
 	}
+	// Only a committed import consumes the revisions of visible, included items.
+	if len(next.Published) != len(old.Published) {
+		finalRaw, err := WithCheckpoint(binding.Config, next)
+		if err != nil {
+			return prepared, err
+		}
+		prepared.Finalize = func(ctx context.Context) (db.IssueSyncBinding, error) {
+			return a.store.RefreshIssueSyncBinding(ctx, db.IssueSyncBindingUpdateParams{
+				BindingID: binding.ID, DisplayName: name, Config: finalRaw, StartedAt: &startedAt,
+				BindingUpdatedAt: new(binding.UpdatedAt), ReplaceProviderCheckpoint: true,
+			})
+		}
+	}
 	prepared.Batch = batch
 	issuesync.ReportProgress(ctx, "apple-reminders", len(batch.Items), len(batch.Items))
 	return prepared, nil
+}
+
+// seedPublished protects native edits made after publication. Give the first
+// unchanged snapshot a version older than the edit, as TickTick does. A
+// committed chunk already has a source version and must keep it on retry.
+func (a *Adapter) seedPublished(ctx context.Context, b db.IssueSyncBinding, snapshot Snapshot, cp Checkpoint) error {
+	for _, r := range snapshot.Reminders {
+		externalID := "reminder:" + r.ID
+		revision, ok := cp.Published[externalID]
+		if !ok {
+			continue
+		}
+		m, err := a.store.ImportMappingBySource(ctx, b.ProjectID, b.SourceKey, "issue", externalID)
+		if err != nil {
+			return err
+		}
+		if m.SourceUpdatedAt != nil || m.IssueID == nil {
+			continue
+		}
+		issue, err := a.store.IssueByID(ctx, *m.IssueID)
+		if err != nil {
+			return err
+		}
+		if issue.ContentRevision == revision {
+			continue
+		}
+		hash, err := reminderContentHash(r)
+		if err != nil {
+			return err
+		}
+		saved := issue.UpdatedAt.UTC().Truncate(time.Millisecond).Add(-time.Millisecond)
+		cp.Versions[r.ID] = ReminderVersion{Hash: hash, FirstSeen: saved, Version: saved}
+	}
+	return nil
 }
 
 // OpenStatus captures one native session for the independent status pass.
