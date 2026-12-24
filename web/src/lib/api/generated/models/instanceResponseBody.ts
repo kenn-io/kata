@@ -11,6 +11,7 @@ export interface InstanceResponseBody {
   federation_signing_required?: boolean
   instance_uid: string
   issue_publish: boolean
+  issue_status_link: boolean
   issue_status_sync: boolean
   issue_subtree_tokens: boolean
   provenance_protocol_version?: number
