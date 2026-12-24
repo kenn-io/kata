@@ -5,7 +5,6 @@ import (
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"fmt"
-	"slices"
 	"sort"
 	"time"
 
@@ -895,12 +894,13 @@ func applyMetadataDiff(current, diffRaw jsontext.Value, registry map[string]meta
 		currentMap = map[string]jsontext.Value{}
 	}
 	var diff map[string]struct {
-		From jsontext.Value `json:"from"`
-		To   jsontext.Value `json:"to"`
+		From  jsontext.Value `json:"from"`
+		To    jsontext.Value `json:"to"`
+		Merge string         `json:"merge"`
 	}
 	_ = json.Unmarshal(diffRaw, &diff)
 	for key, d := range diff {
-		if registry[key].Type == metadata.TypeChecklist {
+		if d.Merge == checklistMergeByItemID && registry[key].Type == metadata.TypeChecklist {
 			d.To = mergeChecklist(currentMap[key], d.From, d.To)
 		}
 		if len(d.To) == 0 || string(d.To) == "null" {
@@ -945,7 +945,7 @@ func mergeChecklist(current, from, to jsontext.Value) jsontext.Value {
 	if !ok {
 		return to
 	}
-	original, before, ok := checklistItems(from)
+	_, before, ok := checklistItems(from)
 	if !ok {
 		return to
 	}
@@ -980,17 +980,7 @@ func mergeChecklist(current, from, to jsontext.Value) jsontext.Value {
 	if len(live) == 0 && (len(current) == 0 || len(to) == 0 || string(to) == "null") {
 		return nil
 	}
-	// Only a change in relative order of shared IDs overrides the current order.
-	sharedBefore := slices.DeleteFunc(original, func(id string) bool { return live[id] == nil })
-	sharedAfter := slices.DeleteFunc(slices.Clone(incoming), func(id string) bool { return before[id] == nil || live[id] == nil })
-	if !slices.Equal(sharedBefore, sharedAfter) {
-		for _, id := range order {
-			if after[id] == nil {
-				incoming = append(incoming, id)
-			}
-		}
-		order = incoming
-	} else if len(insertions) > 0 {
+	if len(insertions) > 0 {
 		merged := make([]string, 0, len(live))
 		for _, id := range order {
 			merged = append(merged, insertions[id]...)

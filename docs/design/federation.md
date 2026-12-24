@@ -682,12 +682,15 @@ absent in `to` is a tombstone (covering the whole subtree if it was an object),
 while a leaf whose value is `null` in `to` is a real null value and is preserved.
 Arrays are atomic leaves, except an issue's `checklist`, which merges by item ID:
 concurrent additions are kept, edits to one item merge by field, and a stale edit
-cannot restore a removed item. Reorders are kept; of two, the later wins. A
-checklist with missing or duplicate item IDs is replaced wholesale. Older builds
-replace every checklist wholesale, so copies on mixed versions can disagree until
-the older one is upgraded and then receives a later change to that task. The
-only place `null` acts as a marker is the top-level "clear this key" convention,
-which surfaces as structural absence anyway.
+cannot restore a removed item. A reorder is kept only when nothing else changed
+the list first. A checklist with missing or duplicate item IDs is replaced
+wholesale. A change merges this way only when its diff entry says
+`"merge":"item_id"`. Changes recorded before upgrading carry no mark and still
+replace the whole list. Older builds ignore the mark and replace every checklist
+wholesale, so copies on mixed versions can disagree until the older one is
+upgraded and then receives a later change to that task. The only place `null`
+acts as a marker is the top-level "clear this key" convention, which surfaces as
+structural absence anyway.
 
 ### Why Leases Are Optional Coordination, Not An Edit Gate
 
