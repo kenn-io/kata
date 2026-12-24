@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -11,6 +12,7 @@ import (
 	"github.com/danielgtaylor/huma/v2"
 
 	"go.kenn.io/kata/internal/api"
+	"go.kenn.io/kata/internal/commentref"
 	"go.kenn.io/kata/internal/daemon/claimapi"
 	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/daemon/search"
@@ -162,6 +164,11 @@ func registerSearchHandlers(humaAPI huma.API, cfg httpd.Config) {
 				page.NextCursor = pagination.Encode(pagination.Position{CreatedAt: last.CreatedAt, ID: last.ID}, hash)
 			}
 		}
+		// A missing or edited comment must not discard the search page.
+		commentsErr := cfg.DB.SearchComments(ctx, db.SearchFTSParams{ProjectID: in.ProjectID, Query: in.Query, IssueScope: httpd.IssueScopeFromContext(ctx), IncludeDeleted: in.IncludeDeleted}, res.Hits)
+		if commentsErr != nil {
+			cfg.EffectiveLogger().WarnContext(ctx, "search results omitted matching comments", "err", commentsErr)
+		}
 		out := &api.SearchResponse{EmbeddingsConfigured: strconv.FormatBool(cfg.Embedder != nil || direct)}
 		out.Body.PageMetadata = page
 		out.Body.Query = in.Query
@@ -185,13 +192,19 @@ func registerSearchHandlers(humaAPI huma.API, cfg httpd.Config) {
 					}
 				}
 			}
-			out.Body.Results = append(out.Body.Results, api.SearchHit{
+			hit := api.SearchHit{
 				Issue:     c.Issue,
 				Successor: successor,
 				WebURL:    webURL,
 				Score:     c.Score,
 				MatchedIn: c.MatchedIn,
-			})
+			}
+			if m := c.MatchedComment; m != nil && commentsErr == nil && m.Excerpt != "" && !slices.Contains(c.MatchedIn, "title") && !slices.Contains(c.MatchedIn, "body") && !slices.Contains(c.MatchedIn, "close_message") {
+				if suffix := commentref.Handles(m.SuffixPeerUIDs)[m.UID]; suffix != "" {
+					hit.MatchedComment = &api.SearchComment{Handle: "c:" + suffix, Excerpt: m.Excerpt}
+				}
+			}
+			out.Body.Results = append(out.Body.Results, hit)
 		}
 		return out, nil
 	})

@@ -252,6 +252,8 @@ type Storage interface {
 	// RetireHubBinding it also accepts a hub project and removes its binding.
 	PurgeProject(ctx context.Context, p PurgeProjectParams) (ProjectPurgeLog, error)
 	ClaimOwner(ctx context.Context, p ClaimOwnerParams) (ClaimResult, error)
+	// ClaimNextReady selects one issue, returns empty, or replays a prior assignment.
+	ClaimNextReady(ctx context.Context, projectID int64, p ClaimNextReadyParams) (ClaimResult, error)
 	ExpireAssignments(ctx context.Context, p ExpireAssignmentsParams) ([]Event, error)
 	UpdateOwner(ctx context.Context, issueID int64, newOwner *string, actor string) (Issue, *Event, bool, error)
 	UnassignOwner(ctx context.Context, issueID int64, actor string, expectedOwner *string) (Issue, *Event, bool, error)
@@ -362,6 +364,7 @@ type Storage interface {
 	RecentSameMessageClose(ctx context.Context, parentIssueID, excludeIssueID int64, actor, normalizedMessage string, since time.Time) (*Event, error)
 
 	// search
+	SearchComments(ctx context.Context, p SearchFTSParams, hits []SearchCandidate) error
 	SearchFTS(ctx context.Context, p SearchFTSParams) ([]SearchCandidate, error)
 	// SearchFTSAny finds at least one query term in title and body documents only
 	// for look-alike checks. Comments don't contribute candidates, scores, or MatchedIn flags.
@@ -381,6 +384,10 @@ type Storage interface {
 	// afterID, ordered by id ascending, at most limit rows. It feeds the
 	// vector mirror.
 	ListIssueContent(ctx context.Context, afterID int64, limit int) ([]IssueContent, error)
+	// Only live comments outside spoke projects can reach the provider.
+	// The batch lookup rechecks the same projection at dispatch.
+	ListCommentContent(ctx context.Context, afterID int64, limit int) ([]CommentContent, error)
+	CommentContentByUIDs(ctx context.Context, uids []string) ([]CommentContent, error)
 
 	// import support
 	ImportBatch(ctx context.Context, p ImportBatchParams) (ImportBatchResult, []Event, error)

@@ -167,6 +167,7 @@
           initialStartDate: scheduledDate(selectedIssue.issue),
           prefill: {
             title: selectedIssue.issue.title,
+            checklist: selectedIssue.issue.metadata.checklist,
             body: selectedIssue.issue.body,
             owner: selectedIssue.issue.owner,
             priority: selectedIssue.issue.priority,

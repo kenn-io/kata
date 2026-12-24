@@ -154,3 +154,13 @@ func TestMergeRRFKeepsSurvivingRowSource(t *testing.T) {
 	}
 	require.Equal(t, map[int64]bool{1: false, 2: true}, got, "the lexical leg's local row wins a shared UID")
 }
+
+func TestMergeLexicalKeepsLowerRankedLocalComment(t *testing.T) {
+	local := cand(2, 1, "comments")
+	local.MatchedComment = &db.SearchCommentMatch{ID: 7}
+	hub := cand(2, 2, "comments")
+	hub.Remote = true
+	hits := mergeLexical([]db.SearchCandidate{cand(1, 1, "title"), local}, []db.SearchCandidate{hub}, 2)
+	require.True(t, hits[1].Remote)
+	require.Same(t, local.MatchedComment, hits[1].MatchedComment)
+}

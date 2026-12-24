@@ -154,9 +154,14 @@ To upgrade a profile whose database has an older schema:
    variable except `KATA_HOME` and the credential variables the profile's
    `config.toml` and `credentials.toml` use. The others can point Kata at a
    different database or give the daemon the wrong token.
-2. Run `kata daemon stop` with the new binary. If the profile uses PostgreSQL,
-   also stop every other daemon and import using that database, because the
-   upgrade changes it for all of them.
+2. Run `kata daemon stop` with the new binary. If the path to your SQLite
+   database goes through a link, if `dsn` in `config.toml` starts with `~/` or
+   `sqlite://~/`, or if, on Windows, the path is spelled differently from the
+   name on disk, the new binary can't find the old daemon. Instead of steps 2
+   to 4, follow the [storage ID upgrade steps](../changelog.md#unreleased),
+   using the old binary until they tell you to upgrade. If the profile uses
+   PostgreSQL, also stop every other daemon and import using that database,
+   because the upgrade changes it for all of them.
 3. In PostgreSQL validate mode, run `kata storage postgres migrate`. If the
    daemon uses a separate runtime role, set `KATA_DSN` to the schema-owner URL
    for this command only. See [PostgreSQL operations](postgres.md).
@@ -207,8 +212,12 @@ credential, the client resolves the profile's own token. For a profile that Kata
 launches, use a neutral, non-reserved environment name for any referenced
 credential.
 
-SQLite storage paths must be absolute, and PostgreSQL profiles require a
-complete single-host URL with an explicit port, database, and user. Service
+In the selected home's `config.toml`, a SQLite `[storage].dsn` must be an
+absolute path or start with `~/`. If you have a relative path there, replace it
+with the full path of the database file, which is in the folder the daemon was
+started from. See [Database selection](../reference/configuration.md#database-selection).
+
+PostgreSQL profiles require a complete single-host URL with an explicit port, database, and user. Service
 routing, multiple hosts, and query overrides for host, port, database, or user
 are unsupported. Unset `PGSERVICE`; put any ambient PostgreSQL connection option
 explicitly in the URL, or profile inspection rejects it before dialing. Keep

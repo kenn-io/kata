@@ -275,6 +275,7 @@ none.
 | `KATA_SEARCH_EMBEDDINGS_DIMS` | Overrides `[search.embeddings].dims`. Must be a non-negative integer; `0` keeps the default dimensionality. |
 | `KATA_SEARCH_EMBEDDINGS_API_KEY_FILE` | Overrides `[search.embeddings].api_key_file`; the existing credential precedence and file restrictions apply. |
 | `KATA_SEARCH_EMBEDDINGS_DOCUMENT_PREFIX`, `KATA_SEARCH_EMBEDDINGS_DOCUMENT_SUFFIX`, `KATA_SEARCH_EMBEDDINGS_QUERY_PREFIX`, `KATA_SEARCH_EMBEDDINGS_QUERY_SUFFIX` | Override the matching `[search.embeddings]` affix. Kata keeps the value's leading and trailing spaces; a blank value leaves the file setting in place. |
+| `KATA_SEARCH_EMBEDDINGS_COMMENTS` | Overrides `[search.embeddings].comments`. Set to `true` to send comment bodies to the provider or `false` to disable. Restart the daemon after changes. |
 | `KATA_SEARCH_EMBEDDINGS_REQUEST_DIMENSIONS` | Overrides `[search.embeddings].request_dimensions`. Accepts `true` or `false` (also `1`/`0`); any other value stops startup. |
 | `KATA_BACKUP_DIR` | Destination for [scheduled full JSONL backups](../operations/backup-restore.md#scheduled-backups); overrides `[backup].dir`. |
 | `KATA_BACKUP_INTERVAL` | Overrides `[backup].interval`. Positive duration; defaults to `24h` when a backup directory is configured. |
@@ -315,6 +316,41 @@ dedicated `kata` schema, prepares it under an advisory lock, and never uses
 `public` for Kata tables. `KATA_DB` stays ahead of `[storage].dsn` so existing
 shells and scripts keep using their explicit database path after the
 config-file key is introduced.
+
+In `config.toml`, write a SQLite `dsn` as an absolute path or start it with
+`~/`, which means your home folder. Both forms also work after `sqlite://`:
+
+```toml
+[storage]
+dsn = "~/kata-data/kata.db"
+```
+
+Kata refuses a relative path such as `kata.db`, because it would name a
+different file depending on the folder you start the daemon from. If an older
+version accepted your relative path, your database is in the folder that daemon
+was started from. Set `dsn` to the full path of that file, such as
+`/home/ana/work/kata.db`. This rule doesn't apply to `KATA_DSN` or `KATA_DB`,
+which still accept relative paths.
+
+### Moving a database behind a link
+
+The path to your SQLite database can go through a link. Kata names the daemon's
+folder, `<KATA_HOME>/runtime/<storage-id>/`, after the database's real location,
+so pointing the link somewhere else changes the storage ID. That folder holds
+the database's key files, which Kata doesn't move for you.
+
+To move a database and keep its keys:
+
+1. Run `kata daemon diagnose --json` and note `storage_id`.
+2. Stop the daemon with `kata daemon stop`.
+3. Move the database file, along with its `-wal` and `-shm` files if they exist,
+   and point the link at the new location.
+4. Run `kata daemon diagnose --json` again and note the new `storage_id`.
+5. Copy `mcp-events.key` and `federation-root.key`, if you have them, from
+   `<KATA_HOME>/runtime/<old storage_id>/` to
+   `<KATA_HOME>/runtime/<new storage_id>/`. Create the new folder if it doesn't
+   exist, and keep the folder and keys readable only by you.
+6. Start the daemon with `kata daemon start`.
 
 ### SQLite writer waiting
 
@@ -1489,6 +1525,9 @@ matching. This overrides saved, environment, and shared providers while keeping
 their settings. Turn on search by meaning to remove `off` and restore the
 provider. Older Kata releases reject the `off` key.
 
+Set `comments = true` to [find decisions in comments](../guide/semantic-search.md#find-decisions-in-comments).
+The default is `false`. Restart the daemon after changing this setting.
+
 With embeddings disabled, search matches words only. To use an external
 OpenAI-compatible provider, set `local = false` and configure its endpoint and
 model:
@@ -1506,6 +1545,7 @@ model    = "nomic-embed-text"
 # document_suffix = ""
 # query_prefix = ""             # literal affix applied to each search query
 # query_suffix = ""
+# comments = false              # true sends comment bodies to the provider
 # request_dimensions = false    # send dims only if the provider supports it
 # dims                          # expected vector dimensionality (default 768)
 # batch_size                    # inputs per request (default 64; built-in server 8)

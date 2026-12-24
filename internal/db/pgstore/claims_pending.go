@@ -333,21 +333,25 @@ func (s *Store) CheckClaimGate(ctx context.Context, input db.ClaimGateParams) er
 		if err != nil {
 			return err
 		}
-		live, err := claimForIssueTx(ctx, tx, issue.UID, true)
-		if errors.Is(err, db.ErrNotFound) {
-			return nil
-		}
-		if err != nil {
-			return err
-		}
-		if claimTimedExpired(live, now) {
-			return nil
-		}
-		if !db.SameClaimGateHolder(live, input.Principal) {
-			return db.ErrClaimDenied
-		}
-		return nil
+		return checkClaimGateTx(ctx, tx, issue.UID, input.Principal, now)
 	})
+}
+
+func checkClaimGateTx(ctx context.Context, tx *sql.Tx, issueUID string, principal db.ClaimPrincipal, now time.Time) error {
+	live, err := claimForIssueTx(ctx, tx, issueUID, true)
+	if errors.Is(err, db.ErrNotFound) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if claimTimedExpired(live, now) {
+		return nil
+	}
+	if !db.SameClaimGateHolder(live, principal) {
+		return db.ErrClaimDenied
+	}
+	return nil
 }
 
 func (s *Store) applyClaimStatusTx(
