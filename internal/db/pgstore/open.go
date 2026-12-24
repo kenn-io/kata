@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -499,11 +500,15 @@ func acquireSchemaMigrationLock(ctx context.Context, tx *sql.Tx) error {
 }
 
 func (s *Store) validateSchema(ctx context.Context) error {
-	if err := s.validateSchemaOwnership(ctx); err != nil {
+	foundTables, err := s.validateSchemaOwnership(ctx)
+	if err != nil {
 		return err
 	}
 	if err := s.validateRuntimePrivileges(ctx); err != nil {
 		return err
+	}
+	if _, ok := foundTables["meta"]; !ok {
+		return fmt.Errorf("postgres schema %q is missing canonical relation %q", s.schema, "meta")
 	}
 	current, err := s.currentVersion(ctx)
 	if err != nil {
@@ -516,8 +521,25 @@ func (s *Store) validateSchema(ctx context.Context) error {
 	if current != currentBinary {
 		return fmt.Errorf("postgres schema_version %d does not match binary schema %d", current, currentBinary)
 	}
+	if err := validateCanonicalRelations(s.schema, foundTables); err != nil {
+		return err
+	}
 	if err := s.validateSchemaManifest(ctx); err != nil {
 		return err
+	}
+	return nil
+}
+
+func validateCanonicalRelations(schema string, foundTables map[string]struct{}) error {
+	names := make([]string, 0, len(canonicalTableNames))
+	for name := range canonicalTableNames {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	for _, name := range names {
+		if _, ok := foundTables[name]; !ok {
+			return fmt.Errorf("postgres schema %q is missing canonical relation %q", schema, name)
+		}
 	}
 	return nil
 }
@@ -548,30 +570,30 @@ func knownTableName(name string) bool {
 	return core || vector
 }
 
-func (s *Store) validateSchemaOwnership(ctx context.Context) error {
+func (s *Store) validateSchemaOwnership(ctx context.Context) (map[string]struct{}, error) {
 	var actualOwner string
 	err := s.QueryRowContext(ctx, `
 		SELECT pg_catalog.pg_get_userbyid(n.nspowner)
 		  FROM pg_catalog.pg_namespace n
 		 WHERE n.nspname = $1`, s.schema).Scan(&actualOwner)
 	if errors.Is(err, sql.ErrNoRows) {
-		return fmt.Errorf("postgres schema %q is not installed", s.schema)
+		return nil, fmt.Errorf("postgres schema %q is not installed", s.schema)
 	}
 	if err != nil {
-		return fmt.Errorf("inspect postgres schema %q owner: %w", s.schema, err)
+		return nil, fmt.Errorf("inspect postgres schema %q owner: %w", s.schema, err)
 	}
 	if actualOwner != s.schemaOwner {
-		return fmt.Errorf(
+		return nil, fmt.Errorf(
 			"postgres schema %q owner %q does not match trusted owner %q",
 			s.schema, actualOwner, s.schemaOwner,
 		)
 	}
 	createGrantee, err := untrustedSchemaCreateGrantee(ctx, s, s.schema)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if createGrantee != "" {
-		return fmt.Errorf(
+		return nil, fmt.Errorf(
 			"postgres schema %q grants CREATE privilege to non-owner %q",
 			s.schema, createGrantee,
 		)
@@ -584,7 +606,7 @@ func (s *Store) validateSchemaOwnership(ctx context.Context) error {
 		  JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
 		 WHERE n.nspname = $1`, s.schema)
 	if err != nil {
-		return fmt.Errorf("inspect postgres schema %q relations: %w", s.schema, err)
+		return nil, fmt.Errorf("inspect postgres schema %q relations: %w", s.schema, err)
 	}
 	defer func() { _ = rows.Close() }()
 	foundTables := make(map[string]struct{}, len(canonicalTableNames))
@@ -592,31 +614,26 @@ func (s *Store) validateSchemaOwnership(ctx context.Context) error {
 		var name, kind, owner string
 		var rowSecurity, forceRowSecurity bool
 		if err := rows.Scan(&name, &kind, &owner, &rowSecurity, &forceRowSecurity); err != nil {
-			return fmt.Errorf("scan postgres schema %q relation ownership: %w", s.schema, err)
+			return nil, fmt.Errorf("scan postgres schema %q relation ownership: %w", s.schema, err)
 		}
 		if owner != s.schemaOwner {
-			return fmt.Errorf(
+			return nil, fmt.Errorf(
 				"postgres schema %q relation %q owner %q does not match trusted owner %q",
 				s.schema, name, owner, s.schemaOwner,
 			)
 		}
 		if _, expected := canonicalTableNames[name]; expected {
 			if kind != "r" && kind != "p" {
-				return fmt.Errorf("postgres schema %q relation %q has unexpected kind %q", s.schema, name, kind)
+				return nil, fmt.Errorf("postgres schema %q relation %q has unexpected kind %q", s.schema, name, kind)
 			}
 			if rowSecurity || forceRowSecurity {
-				return fmt.Errorf("postgres schema %q relation %q has row security enabled", s.schema, name)
+				return nil, fmt.Errorf("postgres schema %q relation %q has row security enabled", s.schema, name)
 			}
 			foundTables[name] = struct{}{}
 		}
 	}
 	if err := rows.Err(); err != nil {
-		return fmt.Errorf("iterate postgres schema %q relations: %w", s.schema, err)
-	}
-	for name := range canonicalTableNames {
-		if _, ok := foundTables[name]; !ok {
-			return fmt.Errorf("postgres schema %q is missing canonical relation %q", s.schema, name)
-		}
+		return nil, fmt.Errorf("iterate postgres schema %q relations: %w", s.schema, err)
 	}
 
 	var untrustedKind, untrustedName, untrustedOwner string
@@ -648,15 +665,15 @@ func (s *Store) validateSchemaOwnership(ctx context.Context) error {
 		 WHERE object_owner <> $2
 		 LIMIT 1`, s.schema, s.schemaOwner).Scan(&untrustedKind, &untrustedName, &untrustedOwner)
 	if err == nil {
-		return fmt.Errorf(
+		return nil, fmt.Errorf(
 			"postgres schema %q %s %q owner %q does not match trusted owner %q",
 			s.schema, untrustedKind, untrustedName, untrustedOwner, s.schemaOwner,
 		)
 	}
 	if !errors.Is(err, sql.ErrNoRows) {
-		return fmt.Errorf("inspect postgres schema %q object ownership: %w", s.schema, err)
+		return nil, fmt.Errorf("inspect postgres schema %q object ownership: %w", s.schema, err)
 	}
-	return nil
+	return foundTables, nil
 }
 
 type schemaRowQueryer interface {
