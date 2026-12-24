@@ -2558,8 +2558,8 @@ kata audit closes --session 00000000-0000-4000-8000-000000000001 --agent
 
 Use `--issue` to find the sessions that closed an issue. A qualified ref
 selects its project. Use `--session` with the exact recorded session ID to
-find the issues it closed in the selected project. If two agents used the
-same ID, both appear in the results. Check `agent` to tell them apart.
+find the issues it closed in every project you can access. If two agents used
+the same ID, both appear in the results. Check `agent` to tell them apart.
 Both filters require daemon API `0.157.0` or newer and combine with the
 other audit filters. For a soft-deleted issue, `--issue` requires restore
 access. Use `--as` for your identity and `--actor` to filter by who closed it.
@@ -2573,10 +2573,9 @@ validation, the close still appears without session details and cannot match
 
 After an issue moves to another project, `--issue` returns its closes from
 every project it has been in that you can access. You can pass its new ref or
-its old one. `--session` returns only closes recorded in the selected project, so
-select the old project to find closes from before the move. When you audit the
-old project, rows for the moved issue show its full UID because its new short
-ID may belong to another issue there.
+its old one. `--session` also finds closes from before a move. When an issue
+now belongs to a project other than the selected one, its row shows the full
+UID because its short ID may belong to another issue in the selected project.
 
 In `--agent` output, pass an `actor_filter` from an audit row to `--actor`.
 Digest rows contain `actor_filters` as a JSON array encoded as an agent field;

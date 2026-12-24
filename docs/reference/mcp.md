@@ -502,6 +502,7 @@ original close event in the mutation output.
 Use `kata_audit_closes` with `issue` to find the sessions that closed an issue
 or with `session` to match an exact session ID across agents. In multi-project
 mode, pass `project` or a qualified `issue` within the server's scope.
+Either filter searches every project in that scope that the caller can access.
 Both filters require daemon API `0.157.0` or newer and apply before pagination.
 Each close that recorded a session returns its stored `transcript` with
 `agent`, `session_id`, and an optional `url` [as in the CLI](cli.md#events-and-audit).

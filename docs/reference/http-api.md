@@ -356,9 +356,10 @@ A malformed transcript is omitted and cannot match `session`.
 
 A close stays in the project that recorded it. With `issue`, the response
 includes the issue's closes from every project it has been in that the caller
-can access. Without `issue`, including when you filter by `session`, it
-includes only closes recorded in `project_id`. If the issue now belongs to a
-project other than `project_id`, the row's `issue` field contains its full UID.
+can access. With `session`, it includes the session's closes from every project
+the caller can access. Without either filter, it includes only closes recorded
+in `project_id`. If the issue now belongs to a project other than `project_id`,
+the row's `issue` field contains its full UID.
 
 For a soft-deleted `issue`, the caller must have restore access. Supply
 `caller` for this check when authentication does not identify an actor.
