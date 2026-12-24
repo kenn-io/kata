@@ -82,11 +82,18 @@ func ValidateImportBatch(params ImportBatchParams) error {
 		if _, ok := seenItems[externalID]; !ok || observation.Version.IsZero() {
 			return fmt.Errorf("%w: status observation acknowledgement requires a matching import item", ErrImportValidation)
 		}
-		if params.ManageStatusSeparately && params.IssueSyncGuard.Provider != "ticktick" {
+		if params.ManageStatusSeparately && !params.isTickTickImport() {
 			return fmt.Errorf("%w: separately managed status cannot be acknowledged by an import", ErrImportValidation)
 		}
 	}
 	return nil
+}
+
+func (p ImportBatchParams) isTickTickImport() bool {
+	if p.IssueSyncGuard != nil {
+		return p.IssueSyncGuard.Provider == "ticktick"
+	}
+	return strings.HasPrefix(p.Source, "ticktick:")
 }
 
 // ImportStatusPlan specifies whether to save a provider observation, apply its status, or clear the issue's close details.
@@ -100,9 +107,6 @@ type ImportStatusPlan struct {
 // a workflow change. TickTick status reads can share a millisecond with the
 // following content import, which alone owns the occurrence suffix.
 func (p ImportBatchParams) PlanImportStatusObservation(current, incoming *IssueStatusObservation) (plan ImportStatusPlan, err error) {
-	if incoming.Version.IsZero() {
-		return plan, fmt.Errorf("%w: status observation timestamp is required", ErrImportValidation)
-	}
 	if current == nil {
 		if p.ManageStatusSeparately {
 			// Only the status pass can acknowledge the initial completion.
@@ -120,7 +124,7 @@ func (p ImportBatchParams) PlanImportStatusObservation(current, incoming *IssueS
 	if equalImportOptionalString(current.Raw, incoming.Raw) || incoming.Version.Before(current.Version) {
 		return plan, nil
 	}
-	if strings.HasPrefix(p.Source, "ticktick:") && current.Raw != nil && incoming.Raw != nil {
+	if p.isTickTickImport() && current.Raw != nil && incoming.Raw != nil {
 		before, oldDate, _ := strings.Cut(*current.Raw, "#")
 		after, date, hasDate := strings.Cut(*incoming.Raw, "#")
 		status, _, _ := strings.Cut(after, "@")
