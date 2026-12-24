@@ -12,6 +12,11 @@ mkdir -p "$output"
 output="$(cd "$output" && pwd -P)"
 docker build -t "$image" "$script_dir"
 # Run as the caller so every generated file stays removable without root.
-docker run --rm --init --user "$(id -u):$(id -g)" -e HOME=/tmp \
+# In a rootless Docker container, the caller is root.
+container_user="$(id -u):$(id -g)"
+case "$(docker info --format '{{.SecurityOptions}}')" in
+*name=rootless*) container_user=0:0 ;;
+esac
+docker run --rm --init --user "$container_user" -e HOME=/tmp \
     -v "$repo_root:/src" -v "$output:/out" -w /src "$image" \
     bash -c 'cd web && bun install --frozen-lockfile && cd .. && bash docs/screenshots/generate.sh --out /out/assets'
