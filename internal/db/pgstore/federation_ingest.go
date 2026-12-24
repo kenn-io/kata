@@ -285,9 +285,6 @@ func (s *Store) IngestFederationEvents(
 				continue
 			}
 			if event.Type == "issue.close_history" {
-				if !adoptionState.allowAuthorPreservation && !adoptionState.overrideSnapshotAuthors {
-					return db.ErrFederationIngestValidation
-				}
 				history = append(history, event)
 				freshSnapshotSeen = true
 				seenBatch[event.EventUID] = event.ContentHash

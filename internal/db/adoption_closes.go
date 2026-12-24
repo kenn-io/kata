@@ -125,17 +125,14 @@ func ImportAdoptionCloses(ctx context.Context, tx Transaction, history []RemoteE
 		if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM events WHERE uid=$1)`, event.EventUID).Scan(&exists); err != nil {
 			return err
 		}
-		if !exists {
-			inserted, err := insert(event)
-			if err != nil {
-				return err
-			}
-			if inserted {
-				result.Accepted++
-				continue
-			}
+		if exists {
+			result.Duplicates++
+			continue
 		}
-		result.Duplicates++
+		if _, err := insert(event); err != nil {
+			return err
+		}
+		result.Accepted++
 	}
 	return nil
 }
@@ -143,14 +140,11 @@ func ImportAdoptionCloses(ctx context.Context, tx Transaction, history []RemoteE
 // AdoptionCloseEvent unwraps an authorized baseline item into ordinary history.
 func AdoptionCloseEvent(item RemoteEvent) (RemoteEvent, error) {
 	var c AdoptionClose
-	if err := json.Unmarshal(item.Payload, &c); err != nil || !uid.Valid(c.UID) || strings.TrimSpace(c.Author) == "" || c.CreatedAt.IsZero() || c.PhysicalMS <= 0 || c.Counter < 0 || item.IssueUID == nil || item.RelatedIssueUID != nil {
+	if err := json.Unmarshal(item.Payload, &c); err != nil || !uid.Valid(c.UID) || strings.TrimSpace(c.Author) == "" || c.CreatedAt.IsZero() || c.PhysicalMS <= 0 || c.Counter < 0 {
 		return RemoteEvent{}, fmt.Errorf("%w: invalid adoption close %s", ErrFederationIngestValidation, item.EventUID)
 	}
 	if c.PhysicalMS >= ImportedCloseClockLimit {
 		c.PhysicalMS /= 1000
-	}
-	if c.PhysicalMS >= ImportedCloseClockLimit {
-		return RemoteEvent{}, ErrFederationIngestValidation
 	}
 	item.Type, item.EventUID, item.Actor, item.CreatedAt = "issue.closed", c.UID, c.Author, c.CreatedAt
 	item.HLCPhysicalMS, item.HLCCounter = c.PhysicalMS, c.Counter
