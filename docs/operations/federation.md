@@ -794,28 +794,25 @@ reset checkpoint; a later turn does.
 
 ### Refused and unavailable hubs
 
-In Kata 0.24.0 and later, the runner backs off a project whose hub keeps
-turning it away, so a spoke with many projects stops sending the hub a request
-for each one on every interval and every local write:
+In Kata 0.24.0 and later, a project whose hub turns it away or doesn't answer
+waits before it tries again:
 
 | Hub response | First wait | Longest wait | Retries at once when |
 | --- | --- | --- | --- |
 | `401` or `403`, the credential was refused | 1 minute | 15 minutes | the credential, binding, or enabled state changes, or another sync of the project succeeds |
-| `502`, `504`, or no answer | the sync interval | the sync interval, or longer when the hub sends `Retry-After` | the credential, binding, or enabled state changes, or another sync of the project succeeds |
-| `429`, `500`, or `503`, the hub is throttling or unavailable | the sync interval | 5 minutes, or longer when the hub sends `Retry-After` | the credential, binding, or enabled state changes, or another sync of the project succeeds |
+| `502`, `504`, or a refused or reset connection | the sync interval | the sync interval, or longer when the hub sends `Retry-After` | the credential, binding, or enabled state changes, or another sync of the project succeeds |
+| `429`, `500`, `503`, a timeout, or any other missing answer | the sync interval | 5 minutes, or longer when the hub sends `Retry-After` | the credential, binding, or enabled state changes, or another sync of the project succeeds |
 
-Projects sync one at a time, and each is tried even if the same hub just failed
-another. A hub that hangs can therefore delay other syncs by one request timeout
-(60 seconds by default) for each of its projects in every pass.
+After a refused or reset connection, or a `502` or `504` without `Retry-After`,
+every scheduled pass tries again, so sync resumes within about one interval of
+the hub's return. With 50 projects and the default 30-second interval, that's
+up to about 6,000 tries an hour while the hub is down.
 
-After no answer, or a `502` or `504` without `Retry-After`, the next scheduled
-pass tries again, even if less than a full interval has gone by since the
-failure. These waits don't grow, so sync resumes within about one interval of
-the hub's return. The cost is more requests to a hub that is down: with 50
-projects and the default 30-second interval, up to about 6,000 tries an hour.
-
-For other responses, the wait doubles after each failure of the same kind, and
-Kata subtracts up to a quarter at random so spokes spread out their retries.
+Other waits double after each failure of the same kind, minus up to a quarter
+at random so spokes spread out their retries. This includes tries that time
+out, as with a frozen hub: projects sync one at a time, so each of those tries
+holds up the rest for a full request timeout (60 seconds by default). After a
+long freeze, a project can take up to 5 minutes to try again.
 
 A `Retry-After` hint, in seconds or as an HTTP date, sets the shortest wait and
 is capped at one hour. When a turn gets several hints, the longest one counts,

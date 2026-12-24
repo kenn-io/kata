@@ -588,7 +588,7 @@ func (f FederationRootKeyRepinResultStatus) Validate() error {
 	}
 }
 
-// FederationSyncRetryReason refused: the hub rejected the credential (401 or 403); it waits up to 15 minutes between attempts, or longer when the hub also sent Retry-After, and retries at once when the credential or binding changes. unavailable: the hub gave no answer or returned 429, 500, 502, 503, or 504; it waits one sync interval after no answer, a 502, or a 504, and up to 5 minutes after the others, or longer when the sync interval or the hub's Retry-After is longer. relay_cross_project_links: a relay hub refused the project's cross-project issue links.
+// FederationSyncRetryReason refused: the hub rejected the credential (401 or 403); it waits up to 15 minutes between attempts, or longer when the hub also sent Retry-After, and retries at once when the credential or binding changes. unavailable: the hub gave no answer or returned 429, 500, 502, 503, or 504; it waits one sync interval after a refused or reset connection, a 502, or a 504. After anything else, including a timeout, the wait grows up to 5 minutes. Either wait is longer when the sync interval or the hub's Retry-After is longer. relay_cross_project_links: a relay hub refused the project's cross-project issue links.
 type FederationSyncRetryReason string
 
 const (
