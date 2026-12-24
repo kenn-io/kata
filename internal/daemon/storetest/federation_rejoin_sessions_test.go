@@ -9,10 +9,11 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/cron"
-	"go.kenn.io/kata/internal/daemon"
 	"go.kenn.io/kata/internal/daemon/daemontest"
+	"go.kenn.io/kata/internal/daemon/replica"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/uid"
 )
@@ -56,7 +57,7 @@ func TestRejoinRetainedSessionFeatures(t *testing.T) {
 		credentials := daemontest.NewReplicaCredentialStore()
 		credentials.Put(project.UID, params.Credential)
 		counted := &countingPushStore{StorageWithTx: store.(daemontest.StorageWithTx)}
-		_, err = daemon.EnsureFederationReplica(t.Context(), counted, credentials, nil, params)
+		_, err = replica.EnsureFederationReplica(t.Context(), counted, credentials, nil, params)
 		require.ErrorIs(t, err, db.ErrUnsupportedEventFeatures)
 		require.Zero(t, counted.calls, "rejoin preflight must query cron.run.* in SQL instead of paging all pending events")
 		require.Contains(t, err.Error(), db.CronRunSessionsEventFeature)
@@ -76,7 +77,7 @@ func TestRejoinRetainedSessionFeatures(t *testing.T) {
 		require.NoError(t, err)
 		require.Equal(t, before, after)
 		features.Store(db.SupportedEventFeatures)
-		result, err := daemon.EnsureFederationReplica(t.Context(), store, credentials, nil, params)
+		result, err := replica.EnsureFederationReplica(t.Context(), store, credentials, nil, params)
 		require.NoError(t, err)
 		require.Equal(t, project.UID, result.Project.UID)
 		binding, err := store.FederationBindingByProject(t.Context(), project.ID)

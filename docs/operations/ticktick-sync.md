@@ -33,8 +33,10 @@ you edit either one in Kata after publishing and before that first sync, your
 text stays until TickTick next changes the task. Publishing preserves the
 binding's one-way or two-way status setting and adds no second binding.
 
-Let one ordinary sync complete before moving the issue to another project.
-Kata blocks that move until the first import has run.
+You can't move a published or imported issue to another Kata project, even after
+its first import or after you disable sync. TickTick sync tracks the issue in
+the project where you enabled it. The refusal still applies after the task is
+deleted, abandoned, turned into a note, or moved to another project in TickTick.
 
 The daemon token needs write access to the bound TASK project. NOTE projects, closed projects, and read-only or comment-only projects cannot receive publications.
 
@@ -174,9 +176,6 @@ imports it as a separate issue.
 - **Earlier closes do not carry over.** A close made before the issue shows the
   new date counts for the previous occurrence. In two-way mode, Kata drops it
   without sending it to TickTick. A close made afterward is kept.
-- **Two-way mode can keep an earlier close.** This happens if the task's status
-  check fails but its new date is still imported, or if you close the issue
-  during the import. Run `kata reopen <ref>` to reopen it.
 - **Rescheduling also reopens the issue.** Kata cannot tell a postponed task
   from a new occurrence.
 - **Some changes leave the issue closed.** Kata does not reopen it if the next

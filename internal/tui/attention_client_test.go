@@ -31,6 +31,9 @@ func TestAttentionClientList(t *testing.T) {
 					rows = append(rows, map[string]any{"uid": fmt.Sprint(i), "short_id": fmt.Sprintf("%04d", i), "qualified_id": fmt.Sprintf("example-project#%04d", i), "status": "open", "project_id": 7, "metadata": map[string]any{key: map[string]any{"from": "sam", "message": "Review this"}}})
 				}
 				rows = append(rows, map[string]any{"status": "closed", "metadata": map[string]any{key: map[string]any{"from": "sam", "message": "Closed"}}}, map[string]any{"status": "open", "metadata": map[string]any{notification.MetadataKey("alex"): map[string]any{"from": "sam", "message": "Other recipient"}}})
+				notice, err := notification.MarshalSystem(notification.Unblocked, notification.OtherProjectBlocker)
+				require.NoError(t, err)
+				rows = append(rows, map[string]any{"status": "open", "blocked": true, "metadata": map[string]any{key: notice}})
 				respondJSON(t, w, map[string]any{"issues": rows})
 			})
 			pid := new(int64(7))

@@ -225,7 +225,7 @@ func (inProcessStart) profile(ctx context.Context, selection DaemonSelection) (R
 
 func (inProcessStart) local(ctx context.Context, selection DaemonSelection) (ResolvedDaemon, bool, error) {
 	if selectsCurrentHomeDefault(selection) {
-		resolved, err := ensureLocalResolved(ctx)
+		resolved, err := EnsureResolvedDefaultLocal(ctx)
 		return resolved, err == nil, err
 	}
 	running, err := EnsureLocalRunningTarget(ctx)
