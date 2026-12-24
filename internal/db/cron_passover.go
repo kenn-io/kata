@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"go.kenn.io/kata/internal/cron"
+	"go.kenn.io/kata/internal/metadata"
 )
 
 // CronPassoverMetadataKey stores the root-owned project cutoff.
@@ -117,7 +118,7 @@ func FoldCronPassover(current, next jsontext.Value) (jsontext.Value, error) {
 
 func applyCronProjectMetadataDiff(current, diff jsontext.Value) jsontext.Value {
 	// Ordinary keys keep their established recursive merge behavior.
-	next := applyMetadataDiff(current, diff)
+	next := applyMetadataDiff(current, diff, metadata.ProjectRegistry)
 	var before, after map[string]jsontext.Value
 	_ = json.Unmarshal(current, &before)
 	_ = json.Unmarshal(next, &after)

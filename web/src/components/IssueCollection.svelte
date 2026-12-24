@@ -1667,7 +1667,6 @@
   /* Controls sit 16px down at the detail pane's button height, so both
      panes' header buttons share one line. */
   .pane-header {
-    position: relative;
     box-sizing: border-box;
     display: flex;
     align-items: center;

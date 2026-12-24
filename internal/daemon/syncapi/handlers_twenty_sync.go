@@ -30,7 +30,7 @@ func twentySyncEnableRemoteError(err error, message string) error {
 	return twentySyncValidation(message)
 }
 
-func twentySyncEnableParams(ctx context.Context, cfg httpd.Config, in *api.EnableIssueSyncRequest) (db.UpsertIssueSyncBindingParams, error) {
+func twentySyncEnableParams(ctx context.Context, cfg httpd.Config, in *api.EnableIssueSyncRequest, existing db.IssueSyncBinding, existingErr error) (db.UpsertIssueSyncBindingParams, error) {
 	var empty db.UpsertIssueSyncBindingParams
 	daemonConfig, err := config.NormalizeTwentySyncConfig(cfg.TwentySyncConfig)
 	if err != nil {
@@ -39,14 +39,7 @@ func twentySyncEnableParams(ctx context.Context, cfg httpd.Config, in *api.Enabl
 	resolved := twentysync.Config{APIOrigin: daemonConfig.APIOrigin, WebOrigin: daemonConfig.WebOrigin}
 	interval := 300
 	expected := &db.IssueSyncBindingPrecondition{}
-	existing, err := cfg.DB.IssueSyncBindingByProject(ctx, in.ProjectID)
-	if err != nil && !errors.Is(err, db.ErrNotFound) {
-		return empty, issueSyncStorageError(err, issueSyncProviderTwenty)
-	}
-	if err == nil {
-		if existing.Provider != issueSyncProviderTwenty {
-			return empty, issueSyncStorageError(db.ErrIssueSyncProjectAlreadyBound, issueSyncProviderTwenty)
-		}
+	if existingErr == nil {
 		previous, err := twentysync.DecodeConfig(existing.Config)
 		if err != nil {
 			return empty, twentySyncValidation("stored Twenty config is invalid")

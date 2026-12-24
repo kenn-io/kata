@@ -382,23 +382,18 @@ func (h toolHandlers) brief(ctx context.Context, _ *sdkmcp.CallToolRequest, inpu
 	if shown.CommentsTruncated {
 		output.Context.Guidance += "\nComments are truncated; findings may be incomplete."
 	}
-	if err := briefReadingList(&output.Context, shown.Issue.Metadata); err != nil {
-		return nil, BriefOutput{}, err
-	}
+	briefReadingList(&output.Context, shown.Issue.Metadata)
 	output.ShowOutput = shown
 	return result, output, nil
 }
 
-func briefReadingList(packet *brief.Context, metadata map[string]any) error {
-	paths, err := briefStrings("context.paths", metadata["context.paths"])
-	if err != nil {
-		return err
-	}
+func briefReadingList(packet *brief.Context, metadata map[string]any) {
+	paths := packet.LoadReadingList(func(key string) ([]string, error) {
+		return briefStrings(key, metadata[key])
+	})
 	for _, path := range paths {
 		packet.Paths = append(packet.Paths, brief.Path{Path: path})
 	}
-	packet.URLs, err = briefStrings("context.urls", metadata["context.urls"])
-	return err
 }
 
 func briefStrings(key string, value any) ([]string, error) {
@@ -752,6 +747,7 @@ func (h toolHandlers) edit(ctx context.Context, _ *sdkmcp.CallToolRequest, input
 	var changed bool
 	var mainEvent *EventSummary
 	var changes *LinkChangesSummary
+	var cycles []BlockingCycleSummary
 	events := make([]EventSummary, 0)
 	if !hasIssueEdit && linksRequested {
 		response, showErr := h.options.Client.ShowIssue(ctx, &generated.ShowIssueRequestOptions{
@@ -773,6 +769,7 @@ func (h toolHandlers) edit(ctx context.Context, _ *sdkmcp.CallToolRequest, input
 		issue = response.Issue
 		changed = response.Changed
 		mainEvent = eventSummary(&response.Event)
+		cycles = blockingCycleSummaries(h.options.Scope.Mode(), response)
 		scopedChanges, changesErr := h.scopedLinkChanges(ctx, response.Changes)
 		if changesErr == nil {
 			changes = linkChangesSummary(h.options.Scope.Mode(), scopedChanges)
@@ -803,13 +800,14 @@ func (h toolHandlers) edit(ctx context.Context, _ *sdkmcp.CallToolRequest, input
 		return nil, EditOutput{}, err
 	}
 	return successResult(), EditOutput{
-		Project: project,
-		Issue:   h.summaryFromIssue(project, issue),
-		Changed: changed,
-		Reused:  nil,
-		Event:   mainEvent,
-		Events:  events,
-		Changes: changes,
+		Project:        project,
+		Issue:          h.summaryFromIssue(project, issue),
+		Changed:        changed,
+		Reused:         nil,
+		Event:          mainEvent,
+		Events:         events,
+		Changes:        changes,
+		BlockingCycles: cycles,
 	}, nil
 }
 
@@ -1714,6 +1712,28 @@ func (h toolHandlers) linkPeerScopeResolver(ctx context.Context, includeBrief bo
 		resolved[peer.UID] = resolution{allowed: allowed, response: response}
 		return allowed, response, nil
 	}, nil
+}
+
+func blockingCycleSummaries(mode ScopeMode, response *generated.EditIssueResponse) []BlockingCycleSummary {
+	var result []BlockingCycleSummary
+	for _, cycle := range response.BlockingCycles {
+		path := make([]LinkPeerSummary, 0, len(cycle.Path))
+		for _, member := range cycle.Path {
+			path = append(path, linkPeerSummaryValue(mode, generated.LinkPeer{
+				UID: member.UID, ShortID: member.ShortID, QualifiedID: member.QualifiedID, Status: member.Status,
+			}))
+		}
+		var undo BlockingCycleUndo
+		if response.Issue.UID == path[0].UID {
+			undo.Ref = path[0].QualifiedRef
+			undo.RemoveBlocks = []string{path[1].QualifiedRef}
+		} else {
+			undo.Ref = path[1].QualifiedRef
+			undo.RemoveBlockedBy = []string{path[0].QualifiedRef}
+		}
+		result = append(result, BlockingCycleSummary{Path: path, Undo: undo})
+	}
+	return result
 }
 
 // scopedLinkChanges removes relationship-change peers outside the active

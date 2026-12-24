@@ -1904,7 +1904,7 @@ func (d *Store) ApplyExternalFieldProjection(
 		if err := ensureProjectWritableTx(ctx, tx, issue.ProjectID); err != nil {
 			return db.Issue{}, nil, false, err
 		}
-		updated, diff, err := patchedMetadata(issue.Metadata, params.Patch)
+		updated, diff, err := patchAndDiffMetadata(issue.Metadata, params.Patch)
 		if err != nil {
 			return db.Issue{}, nil, false, err
 		}
@@ -1920,11 +1920,7 @@ func (d *Store) ApplyExternalFieldProjection(
  SET metadata=$1, revision=$2, updated_at=$3 WHERE id=$4`, string(updated), newRevision, updatedAt, issue.ID); err != nil {
 			return db.Issue{}, nil, false, mapSQLError(err, nil)
 		}
-		payload, err := json.Marshal(struct {
-			Diff        map[string]metadataKeyDiffPayload `json:"diff"`
-			RevisionNew int64                             `json:"revision_new"`
-			UpdatedAt   string                            `json:"updated_at"`
-		}{Diff: diff, RevisionNew: newRevision, UpdatedAt: updatedAt})
+		payload, err := db.MarshalIssueMetadataUpdatePayload(diff, newRevision, updatedAt)
 		if err != nil {
 			return db.Issue{}, nil, false, fmt.Errorf("marshal external field projection event: %w", err)
 		}

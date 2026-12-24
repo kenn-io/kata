@@ -176,13 +176,9 @@ func TestAgentHooksInstallKitManagedProfiles(t *testing.T) {
 			handlers = nativeContractHandlers(t, profile.Agent, path)
 			require.Len(t, handlers, 3)
 			require.Contains(t, nativeHandlerCommandLine(handlers[0]), "example-before")
-			contractIndex, afterIndex := 2, 1
-			if profile.Agent == agenthook.AgentClaude || profile.Agent == agenthook.AgentCodex || profile.Agent == agenthook.AgentGemini || profile.Agent == agenthook.AgentQwen {
-				contractIndex, afterIndex = 1, 2
-			}
-			require.Contains(t, nativeHandlerCommandLine(handlers[contractIndex]), "agent-hook contract")
-			require.Contains(t, nativeHandlerCommandLine(handlers[contractIndex]), replacement)
-			require.Contains(t, nativeHandlerCommandLine(handlers[afterIndex]), "example-after")
+			require.Contains(t, nativeHandlerCommandLine(handlers[1]), "agent-hook contract")
+			require.Contains(t, nativeHandlerCommandLine(handlers[1]), replacement)
+			require.Contains(t, nativeHandlerCommandLine(handlers[2]), "example-after")
 		})
 	}
 }

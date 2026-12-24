@@ -366,8 +366,8 @@ func TestAgentHooksHermesMaterializesReferencesToRemovedOwnedAnchor(t *testing.T
 	var decoded map[string]any
 	require.NoError(t, document.Decode(&decoded))
 	hooks := decoded["hooks"].(map[string]any)
-	require.Equal(t, original, hooks["pre_llm_call"].([]any)[0].(map[string]any)["command"])
-	require.Equal(t, []any{"custom"}, hooks["pre_llm_call"].([]any)[0].(map[string]any)["args"])
+	require.Equal(t, original, hooks["pre_llm_call"].([]any)[1].(map[string]any)["command"])
+	require.Equal(t, []any{"custom"}, hooks["pre_llm_call"].([]any)[1].(map[string]any)["args"])
 	require.Equal(t, original, hooks["on_session_end"].([]any)[0].(map[string]any)["command"])
 	require.Contains(t, string(after), "184467440737095516160")
 	require.Contains(t, string(after), "# original command")
@@ -457,7 +457,7 @@ func TestAgentHooksHermesMergedEventsPreserveForeignCommands(t *testing.T) {
 	doc := nativeHookDocument(t, agenthook.AgentHermes, path)
 	handlers := doc["hooks"].(map[string]any)["pre_llm_call"].([]any)
 	require.Len(t, handlers, 2)
-	require.Equal(t, "echo foreign", handlers[0].(map[string]any)["command"])
+	require.Equal(t, "echo foreign", handlers[1].(map[string]any)["command"])
 	templates := doc["templates"].(map[string]any)["pre_llm_call"].([]any)
 	require.Equal(t, "kata agent-hook contract hermes", templates[0].(map[string]any)["command"])
 }

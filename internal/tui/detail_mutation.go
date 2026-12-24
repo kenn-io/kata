@@ -93,7 +93,7 @@ func (dm detailModel) handleModalOpenKey(
 // even though no dm field is mutated (the dispatch is purely a
 // command).
 func (dm detailModel) dispatchPanelPromptCommit(
-	api detailAPI, kind inputKind, buf string,
+	api detailAPI, kind inputKind, buf string, replaceRevision int64,
 ) (detailModel, tea.Cmd) {
 	switch kind {
 	case inputLabelPrompt:
@@ -105,11 +105,11 @@ func (dm detailModel) dispatchPanelPromptCommit(
 	case inputAssignmentTTLPrompt:
 		return dm, dm.dispatchTimedAssignment(api, buf)
 	case inputParentPrompt:
-		return dm, dm.dispatchLink(api, "parent", buf)
+		return dm, dm.dispatchLink(api, "parent", buf, replaceRevision)
 	case inputBlockerPrompt:
-		return dm, dm.dispatchLink(api, "blocks", buf)
+		return dm, dm.dispatchLink(api, "blocks", buf, 0)
 	case inputLinkPrompt:
-		return dm, dm.dispatchLink(api, "related", buf)
+		return dm, dm.dispatchLink(api, "related", buf, 0)
 	case inputPriorityPrompt:
 		return dm, dm.dispatchSetPriority(api, buf)
 	}
@@ -323,7 +323,7 @@ func (dm detailModel) dispatchTimedAssignment(api detailAPI, value string) tea.C
 // and the ref shape, so we don't pre-validate the short_id format
 // here.
 func (dm detailModel) dispatchLink(
-	api detailAPI, linkType, target string,
+	api detailAPI, linkType, target string, replaceRevision int64,
 ) tea.Cmd {
 	if dm.issue == nil {
 		return nil
@@ -337,7 +337,8 @@ func (dm detailModel) dispatchLink(
 	if linkType == "related" {
 		kind = "link.relates"
 	}
-	body := LinkBody{Type: linkType, ToRef: toRef}
+	// A non-zero replaceRevision is a parent swap the user confirmed.
+	body := LinkBody{Type: linkType, ToRef: toRef, Replace: replaceRevision != 0, IfMatchRevision: replaceRevision}
 	return func() tea.Msg {
 		ctx, cancel := requestContext(api)
 		defer cancel()
@@ -346,6 +347,26 @@ func (dm detailModel) dispatchLink(
 			origin: "detail", gen: gen, kind: kind, resp: resp, err: err,
 		}
 	}
+}
+
+// changesParent reports whether typed names something other than the current
+// parent. A bare "#" names nothing.
+func changesParent(childProject string, parent *IssueRef, typed string) bool {
+	if parent == nil {
+		return false
+	}
+	ref, _ := normalizeParentRef(typed)
+	return ref != "" && ref != parentRefFrom(childProject, parent) && ref != parent.QualifiedID && ref != parent.UID
+}
+
+// parentRefFrom names parent as a ref typed on child resolves it: a bare
+// short ID means child's project, so a parent elsewhere stays qualified.
+func parentRefFrom(childProject string, parent *IssueRef) string {
+	parentProject, _, _ := strings.Cut(parent.QualifiedID, "#")
+	if parentProject == childProject {
+		return parent.ShortID
+	}
+	return parent.QualifiedID
 }
 
 // dispatchSetPriority parses the priority prompt buffer. "-" clears,

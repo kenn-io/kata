@@ -10,10 +10,9 @@ import (
 )
 
 // APISchemaVersion is the version stamped into the daemon's OpenAPI document
-// (info.version). It tracks the HTTP API contract, not the build version, so
-// the committed schema artifact stays stable across builds and is bumped
-// deliberately when the wire contract changes.
-const APISchemaVersion = "0.155.0"
+// (info.version). Bump it for breaking changes or when clients must check
+// whether the daemon supports a feature.
+const APISchemaVersion = "0.156.0"
 
 // DocumentOperations returns every operation defined across the document's paths.
 func DocumentOperations(doc *huma.OpenAPI) []*huma.Operation {

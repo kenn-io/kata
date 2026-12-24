@@ -46,7 +46,7 @@ func ReportHint(cmd *cobra.Command, body []byte, hints ...Hint) ([]byte, error) 
 // RetryCommand returns a shell command that runs kata command with set, then
 // each daemon, scope, output, and keep flag the caller changed, then cmd's
 // positional arguments.
-// Actor flags such as --as and --teammate stay out of it.
+// Actor flags are included only when listed in keep.
 func RetryCommand(cmd *cobra.Command, command string, set, keep []string) (agenthook.Commands, error) {
 	return RetryCommandArgs(cmd, command, set, keep, cmd.Flags().Args())
 }
@@ -54,8 +54,17 @@ func RetryCommand(cmd *cobra.Command, command string, set, keep []string) (agent
 // RetryCommandArgs is RetryCommand with the positional arguments given, for a
 // command that names its target differently from the one that printed it.
 func RetryCommandArgs(cmd *cobra.Command, command string, set, keep, args []string) (agenthook.Commands, error) {
+	return RetryCommandWithScope(cmd, command, set, keep, nil, args)
+}
+
+// RetryCommandWithScope pins resolved flags for commands run from another workspace.
+func RetryCommandWithScope(cmd *cobra.Command, command string, set, keep []string, overrides map[string]string, args []string) (agenthook.Commands, error) {
 	parts := append([]string{command}, set...)
 	for _, name := range slices.Concat([]string{"daemon", "project", "workspace", "format", "json", "agent", "quiet"}, keep) {
+		if value := overrides[name]; value != "" {
+			parts = append(parts, "--"+name, value)
+			continue
+		}
 		f := cmd.Flags().Lookup(name)
 		if f == nil || !f.Changed {
 			continue
