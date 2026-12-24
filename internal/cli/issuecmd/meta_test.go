@@ -42,7 +42,7 @@ func TestMetaGetUsesMetadataEndpoint(t *testing.T) {
 		"--json", "--project", "example-project", "meta", "get", "abc4")
 	require.NoError(t, err, stderr)
 	assert.JSONEq(t,
-		`{"kata_api_version":1,"ref":"abc4","revision":4,"metadata":{"custom":{"nested":[1,true,"x"]}}}`,
+		`{"kata_api_version":1,"ref":"example-project#abc4","revision":4,"metadata":{"custom":{"nested":[1,true,"x"]}}}`,
 		stdout)
 	assert.Equal(t, int64(1), metadataCalls.Load())
 	assert.Equal(t, int64(0), showCalls.Load())

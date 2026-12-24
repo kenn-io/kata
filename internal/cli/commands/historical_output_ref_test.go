@@ -11,6 +11,9 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+
+	"go.kenn.io/kata/internal/cli"
+	"go.kenn.io/kata/internal/cli/realdaemon"
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/db"
 )
@@ -91,7 +94,7 @@ func TestHistoricalOutputUsesResolvedProjectContext(t *testing.T) {
 	for _, mode := range []string{"human", "agent"} {
 		for _, historical := range []bool{false, true} {
 			t.Run(mode+map[bool]string{false: "/current", true: "/historical"}[historical], func(t *testing.T) {
-				env, dir, target, moved, oldRef := historicalOutputFixture(t)
+				env, dir, target, moved, oldRef := realdaemon.HistoricalOutputFixture(t)
 				t.Chdir(dir)
 				ref, expected := moved.ShortID, target.Name+"#"+moved.ShortID
 				if historical {
@@ -166,10 +169,10 @@ func TestHistoricalOutputLookupFailureUsesStableUID(t *testing.T) {
 }
 
 func TestQualifiedOutputRoundTrip(t *testing.T) {
-	env, dir, target, issue, _ := historicalOutputFixture(t)
+	env, dir, target, issue, _ := realdaemon.HistoricalOutputFixture(t)
 	t.Chdir(dir)
 	ref := target.Name + "#" + issue.ShortID
-	own := runCLI(t, env, dir, "show", "source-project#"+issue.ShortID, "--agent")
+	own := realdaemon.RunCLI(t, env, dir, "show", "source-project#"+issue.ShortID, "--agent")
 	require.Equal(t, "source-project#"+issue.ShortID, strings.Fields(own)[2])
 	workspace := t.TempDir()
 	require.NoError(t, config.WriteProjectConfig(workspace, target.Name))
@@ -182,18 +185,18 @@ func TestQualifiedOutputRoundTrip(t *testing.T) {
 		{"label", "add", ref, "example-label"},
 	} {
 		t.Run(strings.Join(args[:2], "_"), func(t *testing.T) {
-			output := runCLI(t, env, dir, append(args, "--agent")...)
+			output := realdaemon.RunCLI(t, env, dir, append(args, "--agent")...)
 			got := strings.Fields(output)[2]
 			if args[0] == "meta" {
 				got = strings.Fields(output)[3]
 			}
 			var shown struct {
-				Issue issueIdentityForOutput `json:"issue"`
+				Issue cli.IssueIdentityForOutput `json:"issue"`
 			}
-			require.NoError(t, json.Unmarshal([]byte(runCLI(t, env, dir, "show", got, "--json")), &shown))
+			require.NoError(t, json.Unmarshal([]byte(realdaemon.RunCLI(t, env, dir, "show", got, "--json")), &shown))
 			require.Equal(t, issue.UID, shown.Issue.UID, output)
 		})
 	}
-	deleted := runCLI(t, env, dir, "delete", ref, "--force", "--confirm", "DELETE "+ref, "--agent")
+	deleted := realdaemon.RunCLI(t, env, dir, "delete", ref, "--force", "--confirm", "DELETE "+ref, "--agent")
 	require.Equal(t, ref, strings.Fields(deleted)[2])
 }

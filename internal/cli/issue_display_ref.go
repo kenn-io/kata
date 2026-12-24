@@ -3,6 +3,7 @@ package cli
 import (
 	"encoding/json/v2"
 	"fmt"
+	"strings"
 
 	"github.com/spf13/cobra"
 
@@ -25,12 +26,23 @@ func issueOutputFallback(issue IssueIdentityForOutput, err error) (string, error
 	return "", err
 }
 
-// A workspace can still select a renamed project after another project takes its old name.
-func currentIssueOutputRef(project, shortID string) string {
-	return textsafe.Line(qualifiedIssueRef(shortID, project))
+// QualifiedIssueRef names an issue with its project, so a printed command
+// finds it from any workspace. A ref already qualified, or one whose project
+// is unknown, is returned as it is.
+func QualifiedIssueRef(shortID, project string) string {
+	if strings.Contains(shortID, "#") || project == "" {
+		return shortID
+	}
+	return project + "#" + shortID
 }
 
-// issueRefForOutput keeps references usable from the current directory.
+// CurrentIssueOutputRef qualifies a short ID, because a workspace can still
+// select a renamed project after another project takes its old name.
+func CurrentIssueOutputRef(project, shortID string) string {
+	return textsafe.Line(QualifiedIssueRef(shortID, project))
+}
+
+// IssueRefForOutput keeps references usable from the current directory.
 // Display lookup failures after a committed write fall back to stable identity.
 func IssueRefForOutput(a DaemonAPI, requestedID int64, requestedName string, issue IssueIdentityForOutput) (string, error) {
 	ref, _, err := IssueRefAndProjectForOutput(a, requestedID, requestedName, issue)
@@ -42,7 +54,7 @@ func IssueRefForOutput(a DaemonAPI, requestedID int64, requestedName string, iss
 // leaves the project unknown rather than reporting the former project.
 func IssueRefAndProjectForOutput(a DaemonAPI, requestedID int64, requestedName string, issue IssueIdentityForOutput) (string, string, error) {
 	if issue.ProjectID == 0 || issue.ProjectID == requestedID {
-		return currentIssueOutputRef(requestedName, issue.ShortID), requestedName, nil
+		return CurrentIssueOutputRef(requestedName, issue.ShortID), requestedName, nil
 	}
 	fallback := func(err error) (string, string, error) {
 		ref, err := issueOutputFallback(issue, err)
@@ -70,7 +82,7 @@ func IssueRefAndProjectForOutput(a DaemonAPI, requestedID int64, requestedName s
 	if body.Project.Name == "" {
 		return fallback(fmt.Errorf("project display lookup returned no name"))
 	}
-	return currentIssueOutputRef(body.Project.Name, issue.ShortID), body.Project.Name, nil
+	return CurrentIssueOutputRef(body.Project.Name, issue.ShortID), body.Project.Name, nil
 }
 
 // MutationIssueRefForOutput returns the shortest reference to a changed issue
@@ -89,12 +101,12 @@ func MutationIssueRefForOutput(cmd *cobra.Command, data []byte, requestedProject
 		return "", err
 	}
 	if requestedProject == "" || body.Issue.ProjectID == 0 {
-		return currentIssueOutputRef(requestedProject, body.Issue.ShortID), nil
+		return CurrentIssueOutputRef(requestedProject, body.Issue.ShortID), nil
 	}
 	// Fresh issue events already carry the current canonical project name.
 	// Replayed receipts can retain an earlier project name or ownership.
 	if body.Changed && !body.Reused && body.Event != nil && body.Event.ProjectID == body.Issue.ProjectID && body.Event.ProjectName != "" {
-		return currentIssueOutputRef(body.Event.ProjectName, body.Issue.ShortID), nil
+		return CurrentIssueOutputRef(body.Event.ProjectName, body.Issue.ShortID), nil
 	}
 	a, err := DialDaemon(cmd.Context())
 	if err != nil {

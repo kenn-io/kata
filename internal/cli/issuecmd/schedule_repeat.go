@@ -54,7 +54,7 @@ func setRestoreCommand(cmd *cobra.Command, a cli.DaemonAPI, api *kataclient.Clie
 	if err != nil || project == "" {
 		return
 	}
-	commands, err := cli.RetryCommandArgs(cmd, "restore", nil, nil, []string{qualifiedIssueRef(ref, project)})
+	commands, err := cli.RetryCommandArgs(cmd, "restore", nil, nil, []string{cli.QualifiedIssueRef(ref, project)})
 	if err != nil {
 		return
 	}

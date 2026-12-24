@@ -278,13 +278,13 @@ func runShow(cmd *cobra.Command, issueRef, agentOperation string, opts showRunOp
 		// issue is named with a project so the command finds it from any
 		// directory (kata next has no issue argument of its own).
 		set := []string{"--comment", "last"}
-		target := qualifiedIssueRef(b.Issue.ShortID, displayProject)
+		target := cli.QualifiedIssueRef(b.Issue.ShortID, displayProject)
 		if displayProject == "" {
 			// No current project to name: repeat the ref this read resolved, in
 			// the project it resolved through. A move can change the short ID,
 			// so the current one may name another issue there; the parser
 			// rejects project#<UID>, so a UID takes --project instead.
-			target = qualifiedIssueRef(ref.RefForAPI, ref.ProjectName)
+			target = cli.QualifiedIssueRef(ref.RefForAPI, ref.ProjectName)
 			if parsed, err := shortid.Parse(ref.RefForAPI); err == nil && parsed.ULID != "" {
 				target = ref.RefForAPI
 				if !cmd.Flags().Changed("project") {
@@ -330,16 +330,6 @@ func runShow(cmd *cobra.Command, issueRef, agentOperation string, opts showRunOp
 	return renderAndPrintShowHuman(
 		cmd.Context(), rows.Downsample(out), b, subjectProject, renderer, width, view,
 	)
-}
-
-// qualifiedIssueRef names an issue with its project, so a printed command
-// finds it from any workspace. A ref already qualified, or one whose project
-// is unknown, is returned as it is.
-func qualifiedIssueRef(shortID, project string) string {
-	if strings.Contains(shortID, "#") || project == "" {
-		return shortID
-	}
-	return project + "#" + shortID
 }
 
 // pickShowComment returns --comment's comment: the newest for "last", else the

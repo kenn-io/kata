@@ -53,7 +53,7 @@ func TestShowCommentFlagReadsOneComment(t *testing.T) {
 
 	// The issue body and the other comments, replies included, are left out.
 	agent := func(c api.CommentOut) string {
-		return "OK show abc4\nIssue: abc4 \"Long discussion\"\nStatus: open\nRevision: 1\nContent-Revision: 0\nComments:\n" +
+		return "OK show example-project#abc4\nIssue: example-project#abc4 \"Long discussion\"\nStatus: open\nRevision: 1\nContent-Revision: 0\nComments:\n" +
 			"- uid=" + c.UID + " author=tester handle=" + c.Handle + " issue_uid=" + issue.UID + " issue_short_id=abc4 created_at=" +
 			c.CreatedAt.Format("2006-01-02T15:04:05Z") + " author_filter=tester\n```text\n" + c.Body + "\n```\n"
 	}

@@ -41,7 +41,7 @@ for this exact ref.`,
 			}
 			// Resolve to the qualified display form so X-Kata-Confirm
 			// works whether the user passed a ULID or a short_id.
-			issue, err = hydrateRefWithQualified(ctx, baseURL, pid, issue, true)
+			issue, err = cli.HydrateRefWithQualified(ctx, baseURL, pid, issue, true)
 			if err != nil {
 				return err
 			}

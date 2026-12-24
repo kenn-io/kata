@@ -47,7 +47,7 @@ the user asked for this exact issue.`,
 			// Resolve the issue's display short_id so the X-Kata-Confirm
 			// header carries the daemon-expected "<project>#<short_id>"
 			// form even when the user passed a ULID.
-			issue, err = hydrateRefWithQualified(ctx, baseURL, pid, issue, false)
+			issue, err = cli.HydrateRefWithQualified(ctx, baseURL, pid, issue, false)
 			if err != nil {
 				return err
 			}
@@ -138,8 +138,8 @@ func runDestructive(ctx context.Context, cmd *cobra.Command, baseURL string, pid
 // printDestructive renders the destructive-action response in the active
 // output mode (JSON envelope, quiet, or one-line human).
 func printDestructive(cmd *cobra.Command, ref, verb string, bs []byte) error {
-	mode := currentOutputMode()
-	if mode == outputJSON {
+	mode := cli.CurrentOutputMode()
+	if mode == cli.OutputJSON {
 		var buf bytes.Buffer
 		if err := cli.EmitJSON(&buf, jsontext.Value(bs)); err != nil {
 			return err
@@ -147,7 +147,7 @@ func printDestructive(cmd *cobra.Command, ref, verb string, bs []byte) error {
 		_, err := fmt.Fprint(cmd.OutOrStdout(), buf.String())
 		return err
 	}
-	if mode == outputAgent {
+	if mode == cli.OutputAgent {
 		if verb == "delete" {
 			var m cli.AgentIssueMutation
 			if err := json.Unmarshal(bs, &m); err != nil {
@@ -190,13 +190,13 @@ func printDestructive(cmd *cobra.Command, ref, verb string, bs []byte) error {
 			if err := json.Unmarshal(bs, &b); err != nil {
 				return err
 			}
-			if !flags.Quiet {
-				if _, err := fmt.Fprintf(cmd.OutOrStdout(), "OK purge %s\n", agentValue(ref)); err != nil {
+			if !cli.Flags.Quiet {
+				if _, err := fmt.Fprintf(cmd.OutOrStdout(), "OK purge %s\n", cli.AgentValue(ref)); err != nil {
 					return err
 				}
 			}
 			if b.PurgeLog.IssueTitle != "" {
-				if _, err := fmt.Fprintf(cmd.OutOrStdout(), "Issue: %s %s\n", agentValue(ref), agentValue(b.PurgeLog.IssueTitle)); err != nil {
+				if _, err := fmt.Fprintf(cmd.OutOrStdout(), "Issue: %s %s\n", cli.AgentValue(ref), cli.AgentValue(b.PurgeLog.IssueTitle)); err != nil {
 					return err
 				}
 			}

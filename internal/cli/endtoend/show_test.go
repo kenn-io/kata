@@ -30,8 +30,8 @@ func TestShow_AgentOutputRendersIssueBodyLabelsAndComments(t *testing.T) {
 
 	out := realdaemon.RunCLI(t, env, dir, "--agent", "show", created.Issue.ShortID)
 
-	assert.Contains(t, out, "OK show "+created.Issue.ShortID+"\n")
-	assert.Contains(t, out, "Issue: "+created.Issue.ShortID+" \"Safari callback\"\n")
+	assert.Contains(t, out, "OK show kata#"+created.Issue.ShortID+"\n")
+	assert.Contains(t, out, "Issue: kata#"+created.Issue.ShortID+" \"Safari callback\"\n")
 	assert.Contains(t, out, "Status: open\n")
 	assert.Contains(t, out, "Labels: bug,safari\n")
 	assert.Contains(t, out, "Priority: 2\n")

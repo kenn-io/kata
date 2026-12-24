@@ -135,9 +135,9 @@ func newMetaGetCmd() *cobra.Command {
 				key = args[1]
 			}
 			issue.ShortID = textsafe.Line(strings.TrimSpace(args[0]))
-			if flags.Project != "" || flags.Workspace != "" {
+			if cli.Flags.Project != "" || cli.Flags.Workspace != "" {
 				if parsed, err := shortid.Parse(issue.ShortID); err == nil && parsed.Project == "" && parsed.ShortID != "" {
-					issue.ShortID = currentIssueOutputRef(ref.ProjectName, parsed.ShortID)
+					issue.ShortID = cli.CurrentIssueOutputRef(ref.ProjectName, parsed.ShortID)
 				}
 			}
 			return printMetaGet(cmd, issue, key)
