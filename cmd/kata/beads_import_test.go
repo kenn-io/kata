@@ -473,7 +473,7 @@ func TestParseBeadsExportAndBuildImportRequest(t *testing.T) {
 	blocker := req.Items[0]
 	assert.Equal(t, "b1", blocker.ExternalID)
 	assert.Equal(t, "Blocker", blocker.Title)
-	assert.Equal(t, "blocker body", strings.Split(blocker.Body, "\n\n---\n")[0])
+	assert.Equal(t, "blocker body", strings.Split(blocker.Body, "\n---\n")[0])
 	assert.NotContains(t, blocker.Body, "beads_external_ref:")
 	assert.NotContains(t, blocker.Body, "beads_due_at:")
 	assert.NotContains(t, blocker.Body, "beads_defer_until:")
