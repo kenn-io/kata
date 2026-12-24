@@ -1,6 +1,7 @@
 package federation
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/json/v2"
@@ -12,6 +13,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -172,6 +174,62 @@ func (s *SyncRetries) snapshot(bindings []db.FederationBinding) map[int64]api.Fe
 		}
 	}
 	return out
+}
+
+// silentHubs holds the hubs that gave a turn no answer during one pass.
+type silentHubs map[string]bool
+
+func (h silentHubs) observe(hubURL string, err error) {
+	if reason, status, _ := classifySyncRetry(err); reason == syncRetryUnavailable && hubUnreachable(status) {
+		h[retryHubKey(hubURL)] = true
+	}
+}
+
+// deferSilent reports whether the binding waits for a later pass: its hub gave
+// this pass no answer, and so did the binding's own last turn. A binding
+// without that schedule still runs, so one slow project cannot hold back its
+// siblings.
+func (s *SyncRetries) deferSilent(silent silentHubs, binding db.FederationBinding, next time.Time) bool {
+	if s == nil || !silent[retryHubKey(binding.HubURL)] {
+		return false
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.unansweredLocked(binding.ProjectID) == 0 {
+		return false
+	}
+	state := s.states[binding.ProjectID]
+	// The version stays, so passOrder still sees when the binding last ran.
+	if state.NextAttemptAt.Before(next) {
+		state.NextAttemptAt = next.UTC()
+		s.states[binding.ProjectID] = state
+	}
+	return true
+}
+
+// passOrder moves bindings whose last turn got no answer behind the others,
+// longest without a turn first. A hub's unanswered bindings therefore take turns
+// trying it, and one that never gets an answer cannot keep deferring the rest.
+func (s *SyncRetries) passOrder(spokes []activeSpokeBinding) []activeSpokeBinding {
+	if s == nil {
+		return spokes
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	slices.SortStableFunc(spokes, func(a, b activeSpokeBinding) int {
+		return cmp.Compare(s.unansweredLocked(a.binding.ProjectID), s.unansweredLocked(b.binding.ProjectID))
+	})
+	return spokes
+}
+
+// unansweredLocked returns the version of the binding's schedule when its last
+// turn got no answer, or 0.
+func (s *SyncRetries) unansweredLocked(projectID int64) uint64 {
+	state := s.states[projectID]
+	if state.Reason != syncRetryUnavailable || !hubUnreachable(state.HTTPStatus) {
+		return 0
+	}
+	return state.version
 }
 
 // waiting returns the reason of the binding's schedule, or "" when it has

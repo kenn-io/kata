@@ -804,7 +804,12 @@ for each one on every interval and every local write:
 | No answer, `502`, or `504` | the sync interval | every sync interval | the credential, binding, or enabled state changes, or another sync of the project succeeds |
 | `429`, `500`, or `503`, the hub is throttling or unavailable | the sync interval | 5 minutes, or longer when the hub sends `Retry-After` | the credential, binding, or enabled state changes, or another sync of the project succeeds |
 
-Projects sync one at a time, so the runner retries an unresponsive hub on every pass and can delay syncs with other hubs until it answers.
+Projects sync one at a time. When a hub gives one project no answer, `502`, or
+`504`, the rest of that pass skips the hub's other projects whose last attempt
+ended the same way, and the next pass tries the one that has waited longest. An
+unresponsive hub then delays syncs with other hubs by one attempt per pass once
+each of its projects has failed. Projects that have not failed are still tried,
+and when the hub answers, all its projects sync in the same pass.
 
 Waits after no answer, `502`, or `504` stay fixed, without jitter. A gateway can extend the wait with `Retry-After`.
 For other responses, the wait doubles after a failure of the same kind, and Kata
