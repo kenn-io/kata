@@ -9,6 +9,17 @@ All notable changes to kata, grouped by release. Versioned releases start with
 
 ## Unreleased
 
+- Finish upgrading a local profile whose database still has an older Kata's
+  schema. `kata daemon diagnose` now shows the version and process ID of the
+  profile's daemon if one is still running, and the commands that upgrade the
+  database. `kata daemon restart` no longer starts a daemon in the current home
+  when none is running there and the selected profile uses a different home. It
+  now reports an error that names the profile's home and says to run
+  `kata daemon diagnose`.
+- See how to start Kata when systemd manages its daemon through a socket and it
+  is stopped. `kata daemon status`, `locate`, `diagnose`, and `kata health` now
+  say to start its socket and service units. They used to suggest `kata daemon start`
+  or `kata daemon recover`, which can't start the daemon in that setup.
 - Sync one project with different providers, such as GitHub and Notion, at the
   same time. A project can have one source for each provider, and that source
   stays fixed. Schema 71 rebuilds SQLite's issue sync bindings in
@@ -20,6 +31,10 @@ All notable changes to kata, grouped by release. Versioned releases start with
   list of strings. `kata brief` and the MCP `kata_brief` tool used to fail; they
   now leave out that list and show a warning naming the key. See
   [Reading lists](reference/metadata.md#reading-lists).
+- Find out when a file or piped text isn't UTF-8 before Kata saves it
+  unreadable. `--body-file` and `--body-stdin` on `kata create`, `kata edit`,
+  `kata comment`, and `kata comment edit` now stop with an error and save
+  nothing. See [Edit](reference/cli.md#edit).
 - Keep creating, commenting on, and completing tasks in the browser while
   Kata reloads the current list during a sync.
 - Trust "No open blockers remain." in your inbox. When a blocker is added or

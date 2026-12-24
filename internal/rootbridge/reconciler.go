@@ -775,7 +775,7 @@ func (r *Reconciler) readCurrent(
 	snapshot.publishReady = descriptionSupportsPublishing(description)
 	snapshot.root, err = instance.Client.ReadRoot(ctx, connector.ReadRootParams{RootKey: binding.ExternalRootKey})
 	if err != nil {
-		if isMissingExternalRoot(err) {
+		if errors.Is(err, ErrExternalRootMissing) {
 			return snapshot, pauseRoot("external_root_missing", err)
 		}
 		return snapshot, err
