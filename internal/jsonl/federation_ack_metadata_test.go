@@ -73,3 +73,33 @@ func TestFederationAcknowledgmentMetadataProjectExport(t *testing.T) {
 		})
 	}
 }
+
+func TestFederationRecurrenceMetadataProjectExport(t *testing.T) {
+	ctx := t.Context()
+	store, err := sqlitestore.Open(ctx, filepath.Join(t.TempDir(), "source.db"))
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = store.Close() })
+	selected, err := store.CreateProject(ctx, "selected-project")
+	require.NoError(t, err)
+	other, err := store.CreateProject(ctx, "standups")
+	require.NoError(t, err)
+	issue, _, err := store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: other.ID, Title: "Standup", Author: "member"})
+	require.NoError(t, err)
+	_, err = store.CreateRecurrenceForIssue(ctx, db.CreateRecurrenceForIssueIn{
+		IssueID:    issue.ID,
+		Recurrence: db.CreateRecurrenceIn{ProjectID: other.ID, Actor: "member", Rule: "FREQ=DAILY", DTStart: "2027-02-01", Timezone: "UTC", Template: db.RecurrenceTemplate{Title: issue.Title}},
+	})
+	require.NoError(t, err)
+	_, err = store.UpsertFederationBinding(ctx, db.FederationBinding{
+		ProjectID: other.ID, Role: db.FederationRoleSpoke, HubURL: "https://hub.example",
+		HubProjectID: 42, HubProjectUID: other.UID, ReplayHorizonEventID: 1, Actor: "member", Enabled: true, PushEnabled: true,
+	})
+	require.NoError(t, err)
+	require.NoError(t, store.ResetFederatedProject(ctx, other.ID, 1, 0))
+
+	var scoped, full bytes.Buffer
+	require.NoError(t, Export(ctx, store, &full, ExportOptions{}))
+	require.Contains(t, full.String(), db.FederationRecurrenceMetadataPrefix+other.UID+"."+issue.UID)
+	require.NoError(t, Export(ctx, store, &scoped, ExportOptions{ProjectID: selected.ID}))
+	require.NotContains(t, scoped.String(), db.FederationRecurrenceMetadataPrefix)
+}
