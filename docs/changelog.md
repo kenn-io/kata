@@ -227,6 +227,13 @@ All notable changes to kata, grouped by release. Versioned releases start with
   `done`, so they don't continue a series.
   To resume one that already stopped, see
   [Resume a stopped series](reference/cli.md#resume-a-stopped-series).
+- Keep work that exists only on your computer when the team hub purges a task.
+  The purge used to delete tasks and comments you had passed over with
+  `kata federation quarantine skip`, and tasks you created offline before
+  joining again without `--push`. An offline edit to the purged task could also
+  stop a read-only project from syncing. After a skip, move that project's tasks
+  on the hub, because the spoke refuses moves. See
+  [Purge and reset](operations/federation.md#purge-and-reset).
 - Read an issue's brief even when its `context.paths` or `context.urls` isn't a
   list of strings. `kata brief` and the MCP `kata_brief` tool used to fail; they
   now leave out that list and show a warning naming the key. See

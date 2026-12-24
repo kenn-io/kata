@@ -359,9 +359,10 @@ func (d *Store) CountActiveFederationEnrollments(ctx context.Context, projectID 
 }
 
 // SkipFederationQuarantine marks a quarantine skipped and resolves exactly the
-// events it lists. Push quarantine skip never deletes local events; it only
-// records that the operator gave up sending them. The cursor then passes the
-// resolved prefix, so an earlier event that still waits is not passed over.
+// events it lists. Push quarantine skip never deletes local events; it records
+// that the operator gave up sending them and marks them local-only so a later
+// hub reset keeps them. The cursor then passes the resolved prefix, so an
+// earlier event that still waits is not passed over.
 func (d *Store) SkipFederationQuarantine(ctx context.Context, p db.SkipFederationQuarantineParams) (db.FederationQuarantine, error) {
 	return retryWrite1(ctx, d, func() (db.FederationQuarantine, error) {
 		return d.skipFederationQuarantine(ctx, p)
@@ -397,6 +398,9 @@ func (d *Store) skipFederationQuarantine(ctx context.Context, p db.SkipFederatio
 	}
 	switch q.Direction {
 	case db.FederationQuarantineDirectionPush:
+		if err := db.KeepSkippedFederationEvents(ctx, tx, q.ProjectID, q.LastEventID, d.instanceUID); err != nil {
+			return db.FederationQuarantine{}, fmt.Errorf("keep skipped events local: %w", err)
+		}
 		if err := db.RecordFederationAcknowledgedEvents(ctx, tx, q.ProjectID, q.EventUIDs); err != nil {
 			return db.FederationQuarantine{}, fmt.Errorf("resolve skipped quarantine events: %w", err)
 		}
@@ -1804,8 +1808,8 @@ func (d *Store) resetFederatedProject(ctx context.Context, projectID, replayHori
 }
 
 func (d *Store) restoreRetainedFederationProjection(ctx context.Context, tx *sql.Tx, projectID int64) error {
-	kept, err := db.HasKeptFederationEvents(ctx, tx, projectID)
-	if err != nil || !kept {
+	restore, err := db.HasFederationEventsToRestore(ctx, tx, projectID, d.instanceUID)
+	if err != nil || !restore {
 		return err
 	}
 	return d.materializeFederatedProjectTx(ctx, tx, projectID, true, nil, nil)

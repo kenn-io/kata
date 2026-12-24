@@ -2571,7 +2571,8 @@ acknowledged the comment when it pushes. While a project has retained local
 events, tasks cannot move into or out of it, though moves received from the hub
 still apply.
 
-A read-only rejoin keeps held offline edits local until push is enabled.
+A read-only rejoin keeps held offline tasks and edits local until push is
+enabled, including through hub resets.
 
 If you run `join` naming a *different* project while a local project still
 holds the hub project's UID, Kata refuses the join with
@@ -3239,7 +3240,14 @@ earlier change that still waits stays pending. Check the whole list first. The
 quarantine for cron changes, for example, can include comments on the recurring
 tasks, and a skip gives those up too. Skipping does not delete local events, and
 it does not make skipped work appear on the hub. The last successful sync time
-does not change.
+does not change. Skipped tasks, comments, and edits stay on this computer,
+including through later hub resets. A task that the hub purged still disappears
+at the next reset, together with your skipped edits to it.
+
+A skipped task never reaches the hub, and neither do later changes to it. To
+share it, create it again as a new task. After a skip, the spoke also refuses to
+move tasks into or out of the project with `federated_move_unsupported`; move
+them on the hub instead.
 
 If you moved the task to another shared project, fix the cause and retry instead
 of skipping. When you skip a comment edit, the hub never gets it, so that task
@@ -3332,6 +3340,10 @@ kept, and a comment on the hub does not count as such a change.
 A direct, push-enabled spoke refuses reset while it has unaccepted local-origin
 events or an active quarantine. Negotiated relays use the full
 [reset blocker checks](#reset-recovery).
+
+A reset keeps work that a direct spoke has not delivered: batches passed over
+with [`quarantine skip`](#other-validation-quarantines), and offline work held
+by a [read-only rejoin](#rejoining-after-a-leave).
 
 ## Consistency limitations
 
