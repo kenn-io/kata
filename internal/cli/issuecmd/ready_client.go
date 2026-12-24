@@ -41,7 +41,17 @@ type readyResultForCLI struct {
 	Issues []readyIssueForCLI
 }
 
-func (o readyOptions) validate() error {
+func validateIssueFilters(cmd *cobra.Command, owner string, labels, noLabels []string) error {
+	if cmd.Flags().Changed("owner") && strings.TrimSpace(owner) == "" {
+		return &cli.Error{Message: "--owner must not be empty", Kind: cli.KindValidation, ExitCode: cli.ExitValidation}
+	}
+	if cmd.Flags().Changed("label") && len(labels) == 0 {
+		return &cli.Error{Message: "--label must not be empty", Kind: cli.KindValidation, ExitCode: cli.ExitValidation}
+	}
+	return normalizeLabelFilters(labels, noLabels)
+}
+
+func (o readyOptions) validate(cmd *cobra.Command) error {
 	if o.Limit < 0 {
 		return &cli.Error{Message: "--limit must be non-negative", Kind: cli.KindValidation, ExitCode: cli.ExitValidation}
 	}
@@ -55,11 +65,11 @@ func (o readyOptions) validate() error {
 			ExitCode: cli.ExitUsage,
 		}
 	}
-	return normalizeLabelFilters(o.Labels, o.NoLabels)
+	return validateIssueFilters(cmd, o.Owner, o.Labels, o.NoLabels)
 }
 
 func (o readyOptions) fetch(cmd *cobra.Command) (readyResultForCLI, error) {
-	if err := o.validate(); err != nil {
+	if err := o.validate(cmd); err != nil {
 		return readyResultForCLI{}, err
 	}
 
