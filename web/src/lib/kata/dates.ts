@@ -102,8 +102,13 @@ export function planningLabel(saved: unknown, day: string, taskZone?: unknown): 
   return `${formatDay(day)} (${formatDay(savedDay)}, ${time})`
 }
 
+// A saved day with an optional time and named zone. The server also reads a
+// one-digit hour.
+const PLANNING_VALUE =
+  /^\d{4}-\d{2}-\d{2}(T\d\d?:\d\d(:\d\d([.,]\d+)?)?Z?)?(\[[^\]]+\])?$/
+
 // redate puts the picked day on a saved value, keeping its time and named zone.
 export function redate(saved: unknown, picked: string): string {
-  if (typeof saved !== 'string' || !/^\d{4}-\d{2}-\d{2}[T[]/.test(saved)) return picked
+  if (typeof saved !== 'string' || !PLANNING_VALUE.test(saved)) return picked
   return picked + saved.slice(10)
 }

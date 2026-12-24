@@ -189,8 +189,10 @@ describe('IssueProperties', () => {
       '2027-01-14',
       '2027-01-22T00:30:00.5Z',
     ],
-    // A value with no time or zone after its day is replaced whole.
+    ['deadline_on', 'Edit due date', '2027-01-15T9:00', '2027-01-15', '2027-01-22T9:00'],
+    // A value whose time or zone can't be read is replaced whole.
     ['deadline_on', 'Edit due date', '2027-01-15 17:00', '2027-01-15', '2027-01-22'],
+    ['deadline_on', 'Edit due date', '2027-01-15Tbad', '2027-01-15', '2027-01-22'],
   ])('keeps the time of %s, %s %s, on a new day', async (key, edit, raw, shown, saved) => {
     const onPatchMetadata = vi.fn(async () => true)
     renderProperties({
