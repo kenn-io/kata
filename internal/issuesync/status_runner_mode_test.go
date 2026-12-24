@@ -49,7 +49,7 @@ func (*failingScanStore) UpdateIssueStatusScan(context.Context, db.IssueSyncImpo
 
 func TestStatusRunnerFailedScanUpdateReleasesClaim(t *testing.T) {
 	s, b, _, at := statusProviderFixture(t, 1, "github")
-	var pages []int
+	var pages []LocatorCursor
 	run := &locatorTestRun{pages: &pages, statusTestRun: &statusTestRun{read: func(context.Context, db.IssueStatusMapping) (StatusObservation, error) {
 		return observed("open", at), nil
 	}, write: func(context.Context, db.IssueStatusMapping, string, func() error) (StatusObservation, error) {

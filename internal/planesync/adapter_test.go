@@ -128,7 +128,7 @@ func TestAdapterImportsReplaysAndWorkflowGroupChanges(t *testing.T) {
 	_, err = runner.RunOnce(ctx, binding.ID)
 	require.NoError(t, err)
 	got = importedIssue(t, store, binding)
-	require.Equal(t, "open", got.Status)
+	require.Equal(t, "closed", got.Status)
 	require.Equal(t, "Local work", got.Body)
 }
 

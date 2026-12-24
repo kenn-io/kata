@@ -501,3 +501,94 @@ func TestRunnerOutcomeObserver(t *testing.T) {
 	require.ErrorIs(t, outcomes[4], context.Canceled)
 	require.ErrorIs(t, outcomes[5], warning)
 }
+
+func TestRunnerSchedulesFromLastAttempt(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		s := testStore(t)
+		b := testBinding(t, s, "example", "synthetic")
+		wake := make(chan struct{}, 1)
+		var attempts []time.Time
+		a := &testAdapter{prepare: func(_ context.Context, binding db.IssueSyncBinding, at time.Time) (Prepared, error) {
+			attempts = append(attempts, at)
+			time.Sleep(2 * time.Second)
+			return testPrepared(binding, at), nil
+		}}
+		r := NewRunner(RunnerConfig{Store: s, Adapter: a, Interval: 5 * time.Minute, Wake: wake})
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		start := time.Now().UTC()
+		go func() { _ = r.Run(ctx) }()
+		time.Sleep(15 * time.Second)
+		_, err := s.UpsertIssueSyncBinding(ctx, db.UpsertIssueSyncBindingParams{ProjectID: b.ProjectID, Provider: b.Provider, SourceKey: b.SourceKey, RemoteID: b.RemoteID, DisplayName: b.DisplayName, Config: b.Config, IntervalSeconds: 60})
+		require.NoError(t, err)
+		wake <- struct{}{}
+		time.Sleep(108 * time.Second)
+		synctest.Wait()
+		require.Len(t, attempts, 3)
+		for i, at := range attempts {
+			require.WithinDuration(t, start.Add(time.Duration(i)*time.Minute), at, 10*time.Millisecond)
+		}
+	})
+}
+
+type failingClaimStore struct {
+	db.Storage
+	claims []time.Time
+}
+
+func (s *failingClaimStore) ClaimIssueSyncBinding(context.Context, int64, string, time.Time, time.Time) (db.IssueSyncBinding, bool, error) {
+	s.claims = append(s.claims, time.Now())
+	return db.IssueSyncBinding{}, false, errors.New("claim write failed")
+}
+
+func TestRunnerBacksOffPersistentClaimFailure(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		s := testStore(t)
+		testBinding(t, s, "example-project", "synthetic")
+		store := &failingClaimStore{Storage: s}
+		r := NewRunner(RunnerConfig{Store: store, Adapter: &testAdapter{}, Interval: 5 * time.Minute, Logger: slog.New(slog.NewTextHandler(io.Discard, nil))})
+		ctx, cancel := context.WithCancel(t.Context())
+		done := make(chan error, 1)
+		go func() { done <- r.Run(ctx) }()
+		time.Sleep(2 * time.Minute)
+		cancel()
+		require.ErrorIs(t, <-done, context.Canceled)
+		require.Greater(t, len(store.claims), 1)
+		for i := 1; i < len(store.claims); i++ {
+			require.GreaterOrEqual(t, store.claims[i].Sub(store.claims[i-1]), 30*time.Second)
+		}
+	})
+}
+
+func TestRunnerFailedSyncDoesNotDelayOtherProjects(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		s := testStore(t)
+		var healthy db.IssueSyncBinding
+		for i, name := range []string{"example-healthy", "example-failing"} {
+			b := testBinding(t, s, name, "synthetic")
+			b, err := s.UpsertIssueSyncBinding(t.Context(), db.UpsertIssueSyncBindingParams{ProjectID: b.ProjectID, Provider: b.Provider, SourceKey: b.SourceKey, RemoteID: b.RemoteID, DisplayName: b.DisplayName, Config: b.Config, IntervalSeconds: 1})
+			require.NoError(t, err)
+			if i == 0 {
+				healthy = b
+			}
+		}
+		var attempts int
+		a := &testAdapter{prepare: func(_ context.Context, binding db.IssueSyncBinding, at time.Time) (Prepared, error) {
+			if binding.ID != healthy.ID {
+				time.Sleep(2 * time.Second)
+				return Prepared{}, errors.New("fetch failed")
+			}
+			attempts++
+			return testPrepared(binding, at), nil
+		}}
+		r := NewRunner(RunnerConfig{Store: s, Adapter: a, Interval: 5 * time.Minute, Logger: slog.New(slog.NewTextHandler(io.Discard, nil))})
+		ctx, cancel := context.WithCancel(t.Context())
+		done := make(chan error, 1)
+		go func() { done <- r.Run(ctx) }()
+		time.Sleep(9 * time.Second)
+		synctest.Wait()
+		require.Equal(t, 5, attempts)
+		cancel()
+		require.ErrorIs(t, <-done, context.Canceled)
+	})
+}

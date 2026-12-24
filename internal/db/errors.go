@@ -116,6 +116,10 @@ var (
 	// Force on the only remaining alias for a project.
 	ErrAliasIsLast = errors.New("alias is the last alias for its project")
 
+	// ErrProjectNameExists is returned when a rename asks for a name that
+	// another active or archived project holds.
+	ErrProjectNameExists = errors.New("project name already exists")
+
 	// ErrProjectMergeSameProject is returned when source and target are the
 	// same project row.
 	ErrProjectMergeSameProject = errors.New("cannot merge a project into itself")

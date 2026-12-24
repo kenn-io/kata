@@ -1934,6 +1934,10 @@ func TestRunnerParentOnlyRefreshDoesNotObserveLocalEditAsSourceVersion(t *testin
 	h.now = h.now.Add(time.Minute)
 	_, err = h.runner.RunOnce(h.ctx, h.binding.ID)
 	require.NoError(t, err)
+	after, err := h.db.ImportMappingBySource(h.ctx, h.project.ID, h.binding.SourceKey, "issue", "issue-id:101")
+	require.NoError(t, err)
+	require.Equal(t, mapping.SourceSnapshot, after.SourceSnapshot)
+	require.Equal(t, mapping.SourceUpdatedAt, after.SourceUpdatedAt)
 	// After a parent-only pass, a presentation refresh of the real unchanged
 	// source row must still recognize that source version despite a local edit.
 	h.fetcher.issues = sourceIssues
