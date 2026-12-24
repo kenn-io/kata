@@ -17,7 +17,7 @@ import (
 )
 
 func nextUnsupported() error {
-	return api.NewError(409, "federated_claim_next_unsupported", "this spoke cannot claim the next issue through its hub", "Upgrade the hub to API 0.158.0 or newer, connect this spoke directly to the project's root hub, and use a credential with access to the whole project.", nil)
+	return api.NewError(409, "federated_claim_next_unsupported", "this spoke cannot claim the next issue through its hub", "Upgrade the hub to a version that supports claiming the next ready issue from a spoke, connect this spoke directly to the project's root hub, and use a credential with access to the whole project.", nil)
 }
 
 func nextOffline() error {

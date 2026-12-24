@@ -2684,7 +2684,7 @@ acquires a lease and be recorded as a violation.
 `kata next --claim` on a writable spoke asks the hub to pick and claim the next
 ready issue, so agents on different computers can't take the same one. It needs:
 
-- a spoke and a hub that both run daemon API 0.158.0 or newer; the hub then
+- a hub that
   reports `claim_next_ready: true` in project federation metadata
 - a spoke connected directly to the project's root hub, not through a relay
 - push enabled on the spoke, and an enrollment with the `pull`, `push`, and

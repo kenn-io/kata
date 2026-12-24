@@ -2189,7 +2189,7 @@ the hub, the hub picks and claims the issue, and the spoke syncs the result
 before printing it. An issue you just closed on the spoke is therefore not
 handed out again.
 
-The spoke and its hub must both run daemon API 0.158.0 or newer, and the spoke
+The hub must advertise `claim_next_ready: true`, and the spoke
 must [meet the enrollment requirements](../operations/federation.md#claiming-the-next-issue-from-a-spoke).
 Otherwise the command fails and claims nothing.
 
