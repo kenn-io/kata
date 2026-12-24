@@ -3945,11 +3945,14 @@ fields use `claim`.
 
 `--adopt-existing` performs a current-state cutover. It removes the spoke
 project's pre-adoption event history from the live event stream and queues fresh
-snapshots for federation. Each issue's closing records (message, evidence, who
-closed it, and when) are kept and reappear after the project syncs. If the hub
-cannot restore them, the join is refused before anything changes. If you need to
-keep the full local event timeline, run
+snapshots for federation. Closing records (message, evidence, who closed the
+issue, and when) stay on the spoke, including after it leaves and rejoins, and
+reach the hub on sync. If the hub is too old to store them, the join is refused
+before anything changes. If you need to keep the full local event timeline, run
 `kata --project <project> export --output <path>.jsonl` first.
+
+Upgrade teammates already on the hub project before you join. Otherwise, their
+`issue.closed` hooks fire once for each of your old closes.
 
 Before you enroll a project, `kata projects rewrite-author <project>
 --from <old-author> --to <new-author>` rewrites exact matches in the current
