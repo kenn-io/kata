@@ -681,7 +681,7 @@ func waitFetchState(ctx context.Context, client *http.Client, baseURL string, t 
 	}
 	st := issueState{
 		status:    out.Issue.Status,
-		attention: decodeJSONString(out.Issue.Metadata[attentionKey]),
+		attention: cli.DecodeJSONString(out.Issue.Metadata[cli.AttentionKey]),
 		answer:    out.Issue.Metadata[notification.AnswerKey(t.replyKey)],
 		reply:     out.Issue.Metadata[t.replyKey],
 	}
@@ -859,13 +859,13 @@ func (r *waitReporter) reportHuman(t *waitTarget) error {
 
 func (r *waitReporter) reportAgent(t *waitTarget) error {
 	var b strings.Builder
-	fmt.Fprintf(&b, "OK wait %s reason=%s", agentValue(t.arg), t.result.Reason)
+	fmt.Fprintf(&b, "OK wait %s reason=%s", cli.AgentValue(t.arg), t.result.Reason)
 	if t.result.Cleared {
 		b.WriteString(" cleared=true")
 	}
 	for _, field := range []struct{ name, value string }{{"from", t.result.From}, {"automatic", t.result.Automatic}, {"teammate", t.result.Teammate}, {"kind", t.result.Kind}, {"re", t.result.Re}} {
 		if field.value != "" {
-			fmt.Fprintf(&b, " %s=%s", field.name, agentValue(textsafe.Line(field.value)))
+			fmt.Fprintf(&b, " %s=%s", field.name, cli.AgentValue(textsafe.Line(field.value)))
 		}
 	}
 	if t.result.Attention != "" {

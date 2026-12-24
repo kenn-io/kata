@@ -16,7 +16,9 @@ import (
 
 	"go.kenn.io/kata/internal/cli"
 	"go.kenn.io/kata/internal/cli/clitest"
+	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/notification"
+	"go.kenn.io/kata/internal/testenv"
 )
 
 func TestWaitReplyDiscoveryTimeoutUsesWaitDeadline(t *testing.T) {
@@ -203,13 +205,23 @@ func TestWaitReplyInfersNormalizedTeammateInbox(t *testing.T) {
 }
 
 func TestWaitReplyOccupied(t *testing.T) {
-	env, dir, pid := setupCLIWorkspace(t)
+	env := testenv.New(t)
+	project, err := env.DB.CreateProject(t.Context(), "example-project")
+	require.NoError(t, err)
+	pid := project.ID
 	issue, _, err := env.DB.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: pid, Title: "Request", Author: "coordinator"})
 	require.NoError(t, err)
 	root, _, err := env.DB.CreateComment(t.Context(), db.CreateCommentParams{IssueID: issue.ID, Author: "reviewer", Body: "Finding"})
 	require.NoError(t, err)
-	runCLIAs(t, env, dir, "third", "notify", issue.ShortID, "--to", "coordinator", "--message", "Keep this question")
-	runCLIAs(t, env, dir, "coordinator", "notify", issue.ShortID, "--to", "worker", "--re", root.UID, "--message", "Please investigate")
+	ref := project.Name + "#" + issue.ShortID
+	runAs := func(actor string, args ...string) {
+		clitest.ResetFlags(t)
+		_, _, err := clitest.ExecuteRootCapture(t, clitest.ContextWithBaseURL(t.Context(), env.URL),
+			append([]string{"--as", actor}, args...)...)
+		require.NoError(t, err)
+	}
+	runAs("third", "notify", ref, "--to", "coordinator", "--message", "Keep this question")
+	runAs("coordinator", "notify", ref, "--to", "worker", "--re", root.UID, "--message", "Please investigate")
 	client := http.DefaultClient
 	target := &waitTarget{pid: pid, refForAPI: issue.ShortID, replyKey: notification.MetadataKey("coordinator")}
 	poll := func() bool {
@@ -218,7 +230,7 @@ func TestWaitReplyOccupied(t *testing.T) {
 		return evalTarget(waitRun{mode: waitReply, start: time.Now()}, target, st, msg)
 	}
 	require.False(t, poll())
-	runCLIAs(t, env, dir, "worker", "comment", issue.ShortID, "--reply", root.UID, "--body", "I reproduced this finding with the steps above.")
+	runAs("worker", "comment", ref, "--reply", root.UID, "--body", "I reproduced this finding with the steps above.")
 	require.True(t, poll())
 	comments, err := env.DB.CommentsByIssue(t.Context(), issue.ID)
 	require.NoError(t, err)
