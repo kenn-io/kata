@@ -16,6 +16,7 @@ import (
 	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/rootbridge"
+	"go.kenn.io/kata/internal/shellquote"
 	"go.kenn.io/kata/pkg/connector"
 )
 
@@ -88,6 +89,10 @@ func registerExternalRootHandlers(humaAPI huma.API, cfg httpd.Config) {
 				return nil, externalRootUnavailable()
 			}
 			mapping, err := cfg.ExternalRootService.UnmapField(ctx, in.Instance, in.KataField)
+			if errors.Is(err, db.ErrNotFound) {
+				message := fmt.Sprintf("%s is not mapped on connector %s", in.KataField, in.Instance)
+				return nil, api.NewError(http.StatusNotFound, "external_field_mapping_not_found", message, "", nil)
+			}
 			if err != nil {
 				return nil, externalRootHandlerError(err)
 			}
@@ -148,10 +153,29 @@ func registerExternalRootHandlers(humaAPI huma.API, cfg httpd.Config) {
 	registerExternalRootActions(humaAPI, cfg)
 }
 
+func externalRootPaused(ctx context.Context, store db.Storage, binding db.ExternalRootBinding) error {
+	issue, err := store.IssueByID(ctx, binding.IssueID)
+	if err != nil {
+		return externalRootHandlerError(err)
+	}
+	project, err := store.ProjectByID(ctx, issue.ProjectID)
+	if err != nil {
+		return externalRootHandlerError(err)
+	}
+	message := "external root bridge is paused"
+	if binding.PausedReason != "" {
+		message += ": " + binding.PausedReason
+	}
+	return api.NewError(http.StatusConflict, "external_root_paused", message, fmt.Sprintf("resolve the cause of the pause, then run kata bridge resume %[1]s, or run kata bridge unbind %[1]s", shellquote.Quote(project.Name+"#"+issue.ShortID)), nil)
+}
+
 func registerExternalRootManualReconcile(humaAPI huma.API, cfg httpd.Config) {
 	run := func(ctx context.Context, binding db.ExternalRootBinding) (*api.ExternalRootRunResponse, error) {
 		if cfg.ExternalRootReconciler == nil {
 			return nil, externalRootUnavailable()
+		}
+		if !binding.Enabled {
+			return nil, externalRootPaused(ctx, cfg.DB, binding)
 		}
 		result, runErr := cfg.ExternalRootReconciler.Run(ctx, binding.ID, rootbridge.RunOptions{
 			Manual: true,
@@ -196,6 +220,14 @@ func registerExternalRootManualReconcile(humaAPI huma.API, cfg httpd.Config) {
 				return nil, api.NewError(http.StatusBadRequest, "validation", "root key is required", "", nil)
 			}
 			binding, err := cfg.DB.ExternalRootBindingByExternalKey(ctx, in.Instance, in.Body.RootKey)
+			if errors.Is(err, db.ErrNotFound) {
+				if cfg.ExternalRootRegistry == nil {
+					return nil, externalRootHandlerError(rootbridge.ErrConnectorInstanceNotFound)
+				}
+				if _, ok := cfg.ExternalRootRegistry.Snapshot(in.Instance); !ok {
+					return nil, externalRootHandlerError(fmt.Errorf("%w: %s", rootbridge.ErrConnectorInstanceNotFound, in.Instance))
+				}
+			}
 			if err != nil {
 				return nil, externalRootHandlerError(err)
 			}
@@ -482,7 +514,9 @@ func externalRootUnavailable() error {
 
 func externalRootHandlerError(err error) error {
 	switch {
-	case errors.Is(err, db.ErrNotFound), errors.Is(err, rootbridge.ErrConnectorInstanceNotFound):
+	case errors.Is(err, rootbridge.ErrConnectorInstanceNotFound):
+		return api.NewError(http.StatusNotFound, "connector_not_found", err.Error(), "", nil)
+	case errors.Is(err, db.ErrNotFound):
 		return api.NewError(http.StatusNotFound, "bridge_not_found", "external root bridge not found", "", nil)
 	case errors.Is(err, db.ErrExternalRootValidation), errors.Is(err, db.ErrExternalFieldMappingValidation):
 		return api.NewError(http.StatusBadRequest, "validation", "external root request is invalid", "", nil)
@@ -516,7 +550,15 @@ func externalRootHandlerError(err error) error {
 	case errors.Is(err, rootbridge.ErrConnectorCall):
 		return api.NewError(http.StatusBadGateway, "connector_error", "external connector request failed", "", nil)
 	default:
-		if _, ok := errors.AsType[*connector.Error](err); ok {
+		if failure, ok := errors.AsType[*connector.Error](err); ok {
+			switch {
+			case errors.Is(err, rootbridge.ErrExternalRootMissing):
+				return api.NewError(http.StatusNotFound, "external_root_not_found", db.SafeExternalRootError(failure.Message), "", nil)
+			case failure.Code == "invalid_locator":
+				return api.NewError(http.StatusBadRequest, "invalid_locator", db.SafeExternalRootError(failure.Message), "", nil)
+			case failure.Code == "authentication":
+				return api.NewError(http.StatusBadRequest, "connector_authentication", db.SafeExternalRootError(failure.Message), "", nil)
+			}
 			return api.NewError(http.StatusBadGateway, "connector_error", "external connector request failed", "", nil)
 		}
 		return api.NewError(http.StatusInternalServerError, "internal", "internal server error", "", nil)
