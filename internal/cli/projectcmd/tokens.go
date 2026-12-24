@@ -375,27 +375,23 @@ func printScopedTokenCreated(cmd *cobra.Command, token TokenCLIOut, issue, path 
 		}{Token: token, Issue: issue, TokenFile: path})
 	}
 	if cli.CurrentOutputMode() == cli.OutputAgent {
-		fields := []cli.AgentField{
+		return cli.WriteAgentKVRow(cmd.OutOrStdout(),
 			cli.AgentRowField("id", strconv.FormatInt(token.ID, 10)),
 			cli.AgentRowField("actor", token.Actor),
-		}
-		if token.Access != "" {
-			fields = append(fields, cli.AgentRowField("access", token.Access))
-		}
-		fields = append(fields,
+			cli.AgentOptionalRowField("access", &token.Access),
 			cli.AgentRowField("issue", issue),
 			cli.AgentRowField("expires_at", token.ExpiresAt.UTC().Format(time.RFC3339)),
 			cli.AgentRowField("token_file", path),
 		)
-		return cli.WriteAgentKVRow(cmd.OutOrStdout(), fields...)
 	}
-	line := fmt.Sprintf("created scoped token id=%d actor=%s", token.ID, textsafe.Line(token.Actor))
+	access := ""
 	if token.Access != "" {
-		line += " access=" + textsafe.Line(token.Access)
+		access = " access=" + textsafe.Line(token.Access)
 	}
-	line += fmt.Sprintf(" issue=%s expires_at=%s token_file=%s",
-		textsafe.Line(issue), token.ExpiresAt.UTC().Format(time.RFC3339), textsafe.Line(path))
-	_, err := fmt.Fprintln(cmd.OutOrStdout(), line)
+	_, err := fmt.Fprintf(cmd.OutOrStdout(),
+		"created scoped token id=%d actor=%s%s issue=%s expires_at=%s token_file=%s\n",
+		token.ID, textsafe.Line(token.Actor), access, textsafe.Line(issue),
+		token.ExpiresAt.UTC().Format(time.RFC3339), textsafe.Line(path))
 	return err
 }
 
