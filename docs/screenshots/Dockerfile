@@ -25,3 +25,5 @@ RUN case "$(dpkg --print-architecture)" in \
     mv /tmp/freeze_*/freeze /usr/local/bin/freeze && \
     rm -rf /tmp/bun* /tmp/freeze_* && \
     bun --version && freeze --version
+# The base image's pwuser.
+USER 1001:1001
