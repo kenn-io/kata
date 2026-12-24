@@ -1131,7 +1131,7 @@ actor can omit. The response carries `project`, `alias`, `changed`, and
 `events`; an alias already on the project returns `changed: false` with no
 events. An alias on another project returns
 `409 project_alias_conflict`, whose message and `data.existing_project_name`
-name that project; a caller without access to it gets `404 not_found` instead.
+name that project; a caller without access to it gets a `404` instead.
 A `project_alias_conflict` without a project name means the alias changed during
 the request: retry it. `reassign: true` moves the alias, recording
 `project.alias_removed` on the old project before `project.alias_attached` on
