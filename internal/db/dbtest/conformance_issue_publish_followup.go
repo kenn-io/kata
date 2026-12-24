@@ -212,7 +212,7 @@ func checkIssuePublishMovePendingBaseline(t *testing.T, store db.Storage, _ Back
 			IssueID: claim.Issue.ID, FromProjectID: claim.Issue.ProjectID, ToProjectID: target.ID,
 			IfMatchRev: claim.Issue.Revision, Actor: "worker", DryRun: dryRun,
 		})
-		require.ErrorIs(t, err, db.ErrImportValidation)
+		require.ErrorAs(t, err, new(*db.IssueMoveSyncError))
 	}
 	current, err := store.IssueByID(ctx, claim.Issue.ID)
 	require.NoError(t, err)

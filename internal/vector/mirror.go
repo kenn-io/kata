@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"slices"
 
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/embedding"
@@ -51,17 +52,38 @@ func (ix *Index) RefreshMirror(ctx context.Context, store db.Storage, allowed fu
 	if err != nil {
 		return changed, err
 	}
-	for _, uid := range stale {
-		if err := ix.store.DeleteVectors(ctx, uid); err != nil {
-			return changed, fmt.Errorf("vector: delete vectors for %s: %w", uid, err)
+	for batch := range slices.Chunk(stale, mirrorPageSize) {
+		if err := ix.pruneMirror(ctx, batch); err != nil {
+			return changed, err
 		}
-		if _, err := ix.db.ExecContext(ctx,
-			`DELETE FROM issue_mirror WHERE issue_uid = ?`, uid); err != nil {
-			return changed, fmt.Errorf("vector: delete mirror row %s: %w", uid, err)
-		}
-		changed++
+		changed += len(batch)
 	}
 	return changed, nil
+}
+
+// pruneMirror removes the mirror rows for uids and their vectors in every
+// generation as one transaction.
+func (ix *Index) pruneMirror(ctx context.Context, uids []string) error {
+	tx, err := ix.db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("vector: begin mirror delete: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	for _, uid := range uids {
+		// DeleteVectorsTx reads before it writes. Deleting the row first takes
+		// the write lock, so another writer cannot commit in between and fail
+		// the transaction with SQLITE_BUSY.
+		if _, err := tx.ExecContext(ctx, `DELETE FROM issue_mirror WHERE issue_uid = ?`, uid); err != nil {
+			return fmt.Errorf("vector: delete mirror row %s: %w", uid, err)
+		}
+		if err := ix.store.DeleteVectorsTx(ctx, tx, uid); err != nil {
+			return fmt.Errorf("vector: delete vectors for %s: %w", uid, err)
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("vector: commit mirror delete: %w", err)
+	}
+	return nil
 }
 
 type mirrorKey struct {

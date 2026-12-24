@@ -184,7 +184,7 @@ func (d *Store) reconcileDueNotification(ctx context.Context, in db.ReconcileDue
 		 WHERE id = ?`, string(newBlob), newRevision, timestamp, issue.ID); err != nil {
 		return out, fmt.Errorf("update due notification metadata: %w", err)
 	}
-	payload, err := marshalIssueMetadataUpdatePayload(diff, newRevision, timestamp)
+	payload, err := db.MarshalIssueMetadataUpdatePayload(diff, newRevision, timestamp)
 	if err != nil {
 		return out, fmt.Errorf("marshal due notification event: %w", err)
 	}

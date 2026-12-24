@@ -8,9 +8,11 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/daemon"
 	"go.kenn.io/kata/internal/daemon/daemontest"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 )
 
@@ -34,7 +36,7 @@ func TestRelayEnrollmentInitialRootSigningPin(t *testing.T) {
 					require.NoError(t, store.PinRootAuthority(t.Context(), previous))
 				}
 				signer := db.RootAttributionSigner{AuthorityUID: store.InstanceUID(), PrivateKey: private}
-				server := daemon.NewServer(daemon.ServerConfig{DB: store, Auth: config.AuthConfig{Token: "bootstrap-test-token", RequireTokenIdentity: true}, RootSigning: daemon.NewRootSigning(signer)})
+				server := daemon.NewServer(httpd.Config{DB: store, Auth: config.AuthConfig{Token: "bootstrap-test-token", RequireTokenIdentity: true}, RootSigning: httpd.NewRootSigning(signer)})
 				t.Cleanup(func() { require.NoError(t, server.Close()) })
 				endpoint := httptest.NewServer(server.Handler())
 				t.Cleanup(endpoint.Close)
@@ -75,8 +77,8 @@ func TestRelayMetadataReportsRestoredRootKeyConflictForRemotePeer(t *testing.T) 
 		require.NoError(t, err)
 		_, currentKey, err := ed25519.GenerateKey(nil)
 		require.NoError(t, err)
-		start := func(key ed25519.PrivateKey) *daemon.Server {
-			server := daemon.NewServer(daemon.ServerConfig{DB: store, Auth: config.AuthConfig{Token: "bootstrap-test-token", RequireTokenIdentity: true}, RootSigning: daemon.NewRootSigning(db.RootAttributionSigner{AuthorityUID: store.InstanceUID(), PrivateKey: key})})
+		start := func(key ed25519.PrivateKey) *httpd.Server {
+			server := daemon.NewServer(httpd.Config{DB: store, Auth: config.AuthConfig{Token: "bootstrap-test-token", RequireTokenIdentity: true}, RootSigning: httpd.NewRootSigning(db.RootAttributionSigner{AuthorityUID: store.InstanceUID(), PrivateKey: key})})
 			t.Cleanup(func() { require.NoError(t, server.Close()) })
 			return server
 		}
@@ -88,7 +90,7 @@ func TestRelayMetadataReportsRestoredRootKeyConflictForRemotePeer(t *testing.T) 
 		code, _, raw := request.Request(t, http.MethodPost, "/api/v1/federation/enrollments", "member", body, nil)
 		require.Equal(t, http.StatusOK, code, string(raw))
 
-		metadata := func(server *daemon.Server) (int, []byte) {
+		metadata := func(server *httpd.Server) (int, []byte) {
 			// Exercise the normal TCP listener with a remote peer address, rather
 			// than letting httptest's loopback address grant owner authority.
 			endpoint := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

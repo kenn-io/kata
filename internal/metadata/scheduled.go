@@ -299,16 +299,18 @@ func scheduleDateBoundary(value string, location *time.Location) time.Time {
 	return start
 }
 
-// resolveLocalSchedule maps a civil date-time to one instant. During a
-// fall-back overlap it chooses the first occurrence. During a spring-forward
-// gap it chooses the first valid instant after the gap. Both choices keep the
-// readiness gate monotonic once it opens.
 func resolveLocalSchedule(value, layout string, location *time.Location) (time.Time, error) {
 	wall, err := time.Parse(layout, value)
 	if err != nil {
 		return time.Time{}, fmt.Errorf("parse local scheduled_on %q: %w", value, err)
 	}
+	return ResolveLocalWallTime(wall, location)
+}
 
+// ResolveLocalWallTime interprets UTC wall-clock fields in location.
+// It chooses the first occurrence during an overlap and the first valid
+// instant after a gap, keeping schedule readiness monotonic.
+func ResolveLocalWallTime(wall time.Time, location *time.Location) (time.Time, error) {
 	// time.Date returns one side of a skipped or repeated local time, but does
 	// not specify which side. Use it only to find the adjacent zone boundaries,
 	// then evaluate both offsets and choose a deterministic result below.
@@ -339,7 +341,7 @@ func resolveLocalSchedule(value, layout string, location *time.Location) (time.T
 	var earliest time.Time
 	for offset := range offsets {
 		candidate := wall.Add(-time.Duration(offset) * time.Second)
-		if candidate.In(location).Format(layout) != value {
+		if !wallClock(candidate, location).Equal(wall) {
 			continue
 		}
 		if earliest.IsZero() || candidate.Before(earliest) {
@@ -358,7 +360,7 @@ func resolveLocalSchedule(value, layout string, location *time.Location) (time.T
 		}
 	}
 
-	return time.Time{}, fmt.Errorf("resolve local scheduled_on %q in %q", value, location)
+	return time.Time{}, fmt.Errorf("resolve local wall time %q in %q", wall, location)
 }
 
 func wallClock(instant time.Time, location *time.Location) time.Time {

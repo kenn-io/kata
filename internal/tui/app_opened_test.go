@@ -22,7 +22,7 @@ import (
 	"go.kenn.io/kit/tui/splitlayout"
 
 	clientpkg "go.kenn.io/kata/internal/client"
-	"go.kenn.io/kata/internal/daemon"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/telemetry"
 	"go.kenn.io/kata/internal/testenv"
 	"go.kenn.io/kata/internal/version"
@@ -83,7 +83,7 @@ func TestTaggedGoInstallDoesNotSendTUIUsage(t *testing.T) {
 func TestReportAppOpenedReachesDaemonCapture(t *testing.T) {
 	t.Setenv("KATA_HOME", t.TempDir())
 	recorder := &recordingTelemetry{finished: make(chan struct{})}
-	env := testenv.New(t, func(cfg *daemon.ServerConfig) { cfg.Telemetry = recorder })
+	env := testenv.New(t, func(cfg *httpd.Config) { cfg.Telemetry = recorder })
 
 	c := NewClient(env.URL, env.HTTP)
 	require.NoError(t, c.ReportAppOpened(t.Context()))
@@ -213,7 +213,7 @@ func TestScreenViewsThroughModelAndDaemon(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("KATA_HOME", home)
 	recorder := &recordingTelemetry{}
-	env := testenv.New(t, func(cfg *daemon.ServerConfig) { cfg.Telemetry = recorder })
+	env := testenv.New(t, func(cfg *httpd.Config) { cfg.Telemetry = recorder })
 	m := buildRunModel(Options{}, NewClient(env.URL, env.HTTP), bootInit{view: viewList})
 	m.width = 100
 	m.scope.inbox = true
@@ -234,7 +234,7 @@ func TestAttentionScreenViewsThroughModelAndDaemon(t *testing.T) {
 	for _, layout := range []splitlayout.Mode{splitlayout.Stacked, splitlayout.Split} {
 		t.Run(fmt.Sprint(layout), func(t *testing.T) {
 			recorder := &recordingTelemetry{}
-			env := testenv.New(t, func(cfg *daemon.ServerConfig) { cfg.Telemetry = recorder })
+			env := testenv.New(t, func(cfg *httpd.Config) { cfg.Telemetry = recorder })
 			m := initialModel(Options{})
 			m.api = newUndoClient(NewClient(env.URL, env.HTTP))
 			m.width, m.view, m.layout = 160, viewAttention, layout
@@ -462,7 +462,7 @@ func TestTelemetryRejectsInvalidReceipts(t *testing.T) {
 
 func TestOutcomesSubmittedEmptySearch(t *testing.T) {
 	recorder := &recordingTelemetry{}
-	env := testenv.New(t, func(cfg *daemon.ServerConfig) { cfg.Telemetry = recorder })
+	env := testenv.New(t, func(cfg *httpd.Config) { cfg.Telemetry = recorder })
 	for _, tc := range []struct {
 		name                                                    string
 		repeat, statusChange, cycle, edit, match, down, loading bool
@@ -558,7 +558,7 @@ func TestOutcomesShownFormErrors(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			recorder := &recordingTelemetry{}
-			env := testenv.New(t, func(cfg *daemon.ServerConfig) { cfg.Telemetry = recorder })
+			env := testenv.New(t, func(cfg *httpd.Config) { cfg.Telemetry = recorder })
 			m := mFixtureForBar()
 			m.api = newUndoClient(NewClient(env.URL, env.HTTP))
 			m.detail.issue = &Issue{UID: "01TEST-aaa1", ShortID: "aaa1", Title: "Example task", Status: "open"}
@@ -610,7 +610,7 @@ func TestOutcomesShownFormErrors(t *testing.T) {
 	for _, kind := range []inputKind{inputNewIssueForm, inputCloseForm} {
 		t.Run(fmt.Sprint(kind), func(t *testing.T) {
 			recorder := &recordingTelemetry{}
-			env := testenv.New(t, func(cfg *daemon.ServerConfig) { cfg.Telemetry = recorder })
+			env := testenv.New(t, func(cfg *httpd.Config) { cfg.Telemetry = recorder })
 			m := mFixtureForBar()
 			m.api = newUndoClient(NewClient(env.URL, env.HTTP))
 			m.input = newNewIssueForm()

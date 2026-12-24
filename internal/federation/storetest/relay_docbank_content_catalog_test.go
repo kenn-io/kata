@@ -14,8 +14,10 @@ import (
 	"uuid"
 
 	"github.com/stretchr/testify/require"
+
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/daemon"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/docbank"
 	"go.kenn.io/kata/internal/federation/federationtest"
@@ -48,7 +50,7 @@ func TestRelayDocbankContentRejectsCatalogSizeMismatch(t *testing.T) {
 		}
 	}))
 	t.Cleanup(upstream.Close)
-	server := daemon.NewServer(daemon.ServerConfig{DB: root.Store, FederationCredentials: root.Credentials, RootSigning: daemon.NewRootSigning(root.Signer), Auth: config.AuthConfig{Token: "bootstrap-test-token", RequireTokenIdentity: true}, Docbank: docbank.NewClient(upstream.URL, func() (string, error) { return "test-key", nil }), DocbankFolder: "/kata"})
+	server := daemon.NewServer(httpd.Config{DB: root.Store, FederationCredentials: root.Credentials, RootSigning: httpd.NewRootSigning(root.Signer), Auth: config.AuthConfig{Token: "bootstrap-test-token", RequireTokenIdentity: true}, Docbank: docbank.NewClient(upstream.URL, func() (string, error) { return "test-key", nil }), DocbankFolder: "/kata"})
 	t.Cleanup(func() { require.NoError(t, server.Close()) })
 	handler := server.Handler()
 	root.Handler.Store(&handler)
@@ -104,10 +106,10 @@ func TestRelayDocbankContentRejectsSameSizedSubstitutionWithMatchingHeader(t *te
 				}
 			}))
 			t.Cleanup(upstream.Close)
-			server := daemon.NewServer(daemon.ServerConfig{
+			server := daemon.NewServer(httpd.Config{
 				DB:                    root.Store,
 				FederationCredentials: root.Credentials,
-				RootSigning:           daemon.NewRootSigning(root.Signer),
+				RootSigning:           httpd.NewRootSigning(root.Signer),
 				Auth:                  config.AuthConfig{Token: "bootstrap-test-token", RequireTokenIdentity: true},
 				Docbank:               docbank.NewClient(upstream.URL, func() (string, error) { return "test-key", nil }),
 				DocbankFolder:         "/kata",

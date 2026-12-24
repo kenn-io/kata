@@ -2,6 +2,7 @@ package sqlitestore
 
 import (
 	"context"
+	"encoding/json/v2"
 	"fmt"
 
 	"go.kenn.io/kata/internal/db"
@@ -219,4 +220,80 @@ func (d *Store) appendActivelyBlockedToRelationships(
 		out[blockedID] = rel
 	}
 	return rows.Err()
+}
+
+// LinkedIssuesByIDs applies IssueByID's filters to a batch, keyed by ID.
+func (d *Store) LinkedIssuesByIDs(ctx context.Context, issueIDs []int64) (map[int64]db.LinkedIssue, error) {
+	issues := make(map[int64]db.LinkedIssue, len(issueIDs))
+	if len(issueIDs) == 0 {
+		return issues, nil
+	}
+	encoded, err := json.Marshal(issueIDs)
+	if err != nil {
+		return nil, fmt.Errorf("encode linked issue ids: %w", err)
+	}
+	args := []any{string(encoded)}
+	query := `SELECT i.id, i.uid, i.project_id, i.short_id, i.status
+		FROM issues i
+		WHERE i.id IN (SELECT value FROM json_each(?))
+		  AND ` + authorizedIssuePredicate(ctx, "i.project_id", &args)
+	rows, err := d.QueryContext(ctx, query, args...)
+	if err != nil {
+		return nil, fmt.Errorf("linked issues by ids: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	for rows.Next() {
+		var issue db.LinkedIssue
+		if err := rows.Scan(&issue.ID, &issue.UID, &issue.ProjectID, &issue.ShortID, &issue.Status); err != nil {
+			return nil, fmt.Errorf("scan linked issue: %w", err)
+		}
+		db.RecordExposedIssue(ctx, issue.ID)
+		issues[issue.ID] = issue
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate linked issues by ids: %w", err)
+	}
+	return issues, nil
+}
+
+// LinkedChildrenByIssues applies ChildrenOfIssue's filters to a batch of
+// parents, keyed by parent ID.
+func (d *Store) LinkedChildrenByIssues(ctx context.Context, parentIssueIDs []int64) (map[int64][]db.LinkedIssue, error) {
+	children := map[int64][]db.LinkedIssue{}
+	if len(parentIssueIDs) == 0 {
+		return children, nil
+	}
+	encoded, err := json.Marshal(parentIssueIDs)
+	if err != nil {
+		return nil, fmt.Errorf("encode parent issue ids: %w", err)
+	}
+	args := []any{string(encoded)}
+	query := `SELECT l.to_issue_id, child.id, child.uid, child.project_id, child.short_id, child.status
+		FROM links l
+		JOIN issues child ON child.id = l.from_issue_id
+		JOIN projects child_project ON child_project.id = child.project_id
+		WHERE l.type = 'parent'
+		  AND l.to_issue_id IN (SELECT value FROM json_each(?))
+		  AND child.deleted_at IS NULL
+		  AND child_project.deleted_at IS NULL
+		  AND ` + authorizedLinkPredicate(ctx, "l.", &args) + `
+		ORDER BY l.to_issue_id, child.id`
+	rows, err := d.QueryContext(ctx, query, args...)
+	if err != nil {
+		return nil, fmt.Errorf("linked children by issues: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	for rows.Next() {
+		var parentID int64
+		var child db.LinkedIssue
+		if err := rows.Scan(&parentID, &child.ID, &child.UID, &child.ProjectID, &child.ShortID, &child.Status); err != nil {
+			return nil, fmt.Errorf("scan linked child: %w", err)
+		}
+		db.RecordExposedIssue(ctx, child.ID)
+		children[parentID] = append(children[parentID], child)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate linked children by issues: %w", err)
+	}
+	return children, nil
 }
