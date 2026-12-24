@@ -1239,3 +1239,14 @@ func TestDaemonDiagnoseOlderSocketProfile(t *testing.T) {
 	require.ErrorContains(t, err, "systemd")
 	assert.NotContains(t, err.Error(), "kata daemon restart")
 }
+
+func TestDaemonRestartMissingProfileHome(t *testing.T) {
+	home, _, _, _ := realdaemon.StoppedProfileCLI(t)
+	require.NoError(t, os.RemoveAll(home))
+	_, _, err := clitest.ExecuteRootCapture(t, t.Context(), "daemon", "restart")
+	require.ErrorContains(t, err, home)
+	assert.Contains(t, err.Error(), "restore")
+	assert.Contains(t, err.Error(), "kata daemon diagnose")
+	assert.NotContains(t, err.Error(), "set KATA_HOME")
+	assert.NotContains(t, err.Error(), "kata daemon restart")
+}

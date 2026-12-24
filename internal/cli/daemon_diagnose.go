@@ -572,6 +572,8 @@ func StoppedHomeAdvice(ctx context.Context, home, fallback string) string {
 	return fallback
 }
 
+const postgresMigrateAdvice = "kata storage postgres migrate (if the daemon uses a separate runtime role, set KATA_DSN to the schema-owner URL for this command only)"
+
 // WithDiagnosisAction adds the next step for the diagnosed state.
 func WithDiagnosisAction(ctx context.Context, result DaemonDiagnosis) DaemonDiagnosis {
 	switch result.State {
@@ -607,14 +609,14 @@ func WithDiagnosisAction(ctx context.Context, result DaemonDiagnosis) DaemonDiag
 			if mode, _ := config.ReadSocketActivationForHome(ctx, result.Home); mode == "systemd" {
 				result.NextAction += "stop the systemd socket and service units that run this home's daemon"
 				if result.PostgresValidate {
-					result.NextAction += ", run kata storage postgres migrate"
+					result.NextAction += ", run " + postgresMigrateAdvice
 				}
 				result.NextAction += ", set the service unit to run this kata binary, and start both units again"
 				break
 			}
 			result.NextAction += "run kata daemon stop"
 			if result.PostgresValidate {
-				result.NextAction += ", kata storage postgres migrate,"
+				result.NextAction += ", " + postgresMigrateAdvice + ","
 			}
 			result.NextAction += " and kata daemon start with this binary; if a service manager runs this daemon, use it to stop and start the daemon instead"
 			break
