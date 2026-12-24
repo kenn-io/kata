@@ -105,3 +105,39 @@ func checkBeadsReimport(t *testing.T, d db.Storage) error {
 	}
 	return nil
 }
+
+func checkBeadsReimportExpandedBody(t *testing.T, d db.Storage) error {
+	t.Helper()
+	ctx := t.Context()
+	p, err := d.CreateProject(ctx, "beads")
+	require.NoError(t, err)
+	ts := time.Date(2026, 5, 1, 10, 0, 0, 0, time.UTC)
+	batch := db.ImportBatchParams{ProjectID: p.ID, Source: "beads", Actor: "importer", SourceOwnsContent: true, Items: []db.ImportItem{
+		{ExternalID: "edited", Title: "Edited", Body: "Description", Author: "alice", Status: "open", CreatedAt: ts, UpdatedAt: ts},
+		{ExternalID: "untouched", Title: "Untouched", Body: "Description", Author: "alice", Status: "open", CreatedAt: ts, UpdatedAt: ts},
+	}}
+	_, _, err = d.ImportBatch(ctx, batch)
+	require.NoError(t, err)
+	edited, err := d.ImportMappingBySource(ctx, p.ID, "beads", "issue", "edited")
+	require.NoError(t, err)
+	untouched, err := d.ImportMappingBySource(ctx, p.ID, "beads", "issue", "untouched")
+	require.NoError(t, err)
+	local := "Edited in Kata"
+	_, _, _, err = d.EditIssue(ctx, db.EditIssueParams{IssueID: *edited.IssueID, Body: &local, Actor: "editor"})
+	require.NoError(t, err)
+
+	// A newer CLI renders the design from the same Beads export.
+	expanded := "Description\n\n## Design\n\nUse a queue"
+	for i := range batch.Items {
+		batch.Items[i].Body = expanded
+	}
+	_, _, err = d.ImportBatch(ctx, batch)
+	require.NoError(t, err)
+	got, err := d.IssueByID(ctx, *untouched.IssueID)
+	require.NoError(t, err)
+	assert.Equal(t, expanded, got.Body)
+	got, err = d.IssueByID(ctx, *edited.IssueID)
+	require.NoError(t, err)
+	assert.Equal(t, local, got.Body)
+	return nil
+}
