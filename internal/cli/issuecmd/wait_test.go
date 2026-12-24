@@ -201,6 +201,7 @@ func TestWaitParseModeRejectsUnknown(t *testing.T) {
 type waitStep struct {
 	status, attention, message string
 	missing                    bool // the daemon answers 404
+	named                      bool // the miss names the project, as a real daemon does
 }
 
 var (
@@ -223,6 +224,10 @@ func newWaitDaemon(t *testing.T, issues map[string][]waitStep) (d *clitest.FakeD
 			step = steps[min(reads(ref), len(steps))-1]
 		}
 		if step.missing {
+			if !step.named {
+				writeError(w, http.StatusNotFound, "issue_not_found", "issue not found")
+				return
+			}
 			clitest.WriteJSON(w, http.StatusNotFound, api.ErrorEnvelope{Status: http.StatusNotFound, Error: api.ErrorBody{
 				Code: "issue_not_found", Message: "issue " + ref + " not found in project " + fakeProjectName,
 				Hint: "Use project#id to target another project.",
@@ -617,7 +622,10 @@ func TestWaitAnyInitialPassStopsAfterJoinMet(t *testing.T) {
 }
 
 func TestWaitBatchIdentifiesBadRefs(t *testing.T) {
-	d, _ := newWaitDaemon(t, map[string][]waitStep{"aaa1": {stepOpen}, "bbb2": {stepOpen}})
+	unknown := []waitStep{{missing: true, named: true}}
+	d, _ := newWaitDaemon(t, map[string][]waitStep{
+		"aaa1": {stepOpen}, "bbb2": {stepOpen}, "zzzz": unknown, "zzzy": unknown, "y2ta": unknown,
+	})
 	run := func(missing string, extra ...string) string {
 		t.Helper()
 		_, stderr, err := clitest.ExecuteRootCapture(t, d.Context(), append([]string{"wait", "aaa1", missing, "bbb2", "--all"}, extra...)...)
