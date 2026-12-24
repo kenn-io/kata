@@ -206,6 +206,42 @@ test.describe('on a phone', () => {
     await expect(buttons.last()).toHaveAttribute('aria-current', 'true')
   })
 
+  test('a tap over a hidden row control opens the task', async ({ page, kata }) => {
+    const credentials = await kata.launch(page)
+    const title = 'A task title long enough to reach the end of its column'
+    const issue = await kata.seedIssue(page, credentials, { title })
+    // Two controls show only on hover: the copy-ID badge over the end of the
+    // title, and on a tablet-width list the graph button over the end of the row.
+    // Each inset lands the tap on that control.
+    for (const { width, target, inset } of [
+      { width: 390, target: 'title', inset: 19 },
+      { width: 810, target: 'row', inset: 7 },
+    ]) {
+      await page.setViewportSize({ width, height: 800 })
+      await page.goto(`${kata.origin}/kata?view=all-open`)
+      const row = page.getByRole('button', { name: new RegExp(title) })
+      const box = (await (target === 'title' ? row.getByText(title) : row).boundingBox())!
+      // A focused row, as after an earlier tap, must not reveal them either.
+      await row.focus()
+      await page.touchscreen.tap(box.x + box.width - inset, box.y + box.height / 2)
+      await expect.poll(() => new URL(page.url()).searchParams.get('issue')).toBe(issue.uid)
+      await expect(page.getByRole('heading', { name: title, exact: true })).toBeVisible()
+      expect(new URL(page.url()).searchParams.has('graph')).toBe(false)
+    }
+  })
+
+  test('hidden row controls remain reachable by keyboard', async ({ page, kata }) => {
+    const credentials = await kata.launch(page)
+    const issue = await kata.seedIssue(page, credentials, { title: 'Keyboard reachable task' })
+    await page.setViewportSize({ width: 810, height: 800 })
+    await page.goto(`${kata.origin}/kata?view=all-open`)
+    await page.getByRole('button', { name: /Keyboard reachable task/ }).focus()
+    await page.keyboard.press('Tab')
+    await expect(page.getByRole('button', { name: `Copy task ID ${issue.short_id}` })).toBeFocused()
+    await page.keyboard.press('Tab')
+    await expect(page.getByRole('button', { name: 'Open reachable graph' })).toBeFocused()
+  })
+
   test('task titles and priorities fit the list', async ({ page, kata }) => {
     const credentials = await kata.launch(page)
     await kata.seedIssue(page, credentials, {
