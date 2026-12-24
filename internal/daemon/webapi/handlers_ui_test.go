@@ -13,6 +13,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/kata/internal/api"
 	clientpkg "go.kenn.io/kata/internal/client"
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/daemon/daemontest"
@@ -125,8 +126,11 @@ func TestUISnapshotReadyTimeAdvanceInvalidatesETagAndAuthorityCache(t *testing.T
 	ts := newUISnapshotServerWithClock(t, store, true, func() time.Time { return now })
 	query := url.Values{"view": {"all-open"}, "status": {"ready"}}
 
-	first, _ := getUISnapshot(t, ts, query, "")
+	first, firstBody := getUISnapshot(t, ts, query, "")
 	require.Equal(t, http.StatusOK, first.StatusCode)
+	var snapshot api.UISnapshotResponseBody
+	require.NoError(t, json.Unmarshal(firstBody, &snapshot))
+	require.Empty(t, snapshot.ListVersion)
 	require.Equal(t, "2026-08-08T23:59:00Z", store.lastSnapshot.ReadyAt)
 	require.Equal(t, 1, store.snapshotReads)
 
@@ -477,6 +481,51 @@ func TestUISnapshotCollectionOnlyOmitsCachedSelection(t *testing.T) {
 	require.Equal(t, "Selected issue", envelope.Collection[0].Title)
 	require.Equal(t, 1, store.snapshotReads, "the collection request must reuse cached authority")
 	require.Equal(t, 1, store.cursorReads, "the cache must be checked against the current cursor")
+}
+
+func TestUISnapshotReusesOnlyCurrentList(t *testing.T) {
+	store := &countingUIStore{cursor: 8, snapshotCursor: 8}
+	store.snapshot.Issues = []db.UIIssue{{Title: "First"}}
+	ts := newUISnapshotServer(t, store, true)
+	query := url.Values{"view": {"all-open"}}
+	read := func() api.UISnapshotResponseBody {
+		t.Helper()
+		resp, body := getUISnapshot(t, ts, query, "")
+		require.Equal(t, http.StatusOK, resp.StatusCode, string(body))
+		var snapshot api.UISnapshotResponseBody
+		require.NoError(t, json.Unmarshal(body, &snapshot))
+		return snapshot
+	}
+	list := read()
+	require.NotEmpty(t, list.ListVersion)
+	query.Set("list_version", list.ListVersion)
+	query.Set("selected_issue_uid", "01J00000000000000000000000")
+	query.Set("include_history", "true")
+	for range 2 { // First read and cached selection.
+		detail := read()
+		require.True(t, detail.ListReused)
+		require.Empty(t, detail.Collection)
+		require.NotNil(t, detail.Selected)
+	}
+	// A fresh server has the same empty caches as one whose entries expired.
+	ts = newUISnapshotServer(t, store, true)
+	require.True(t, read().ListReused)
+	require.Equal(t, &store.cursor, store.lastSnapshot.ReuseAuthorityCursor)
+	query.Del("selected_issue_uid")
+	query.Del("include_history")
+	require.True(t, read().ListReused)
+	require.Equal(t, &store.cursor, store.lastSnapshot.ReuseAuthorityCursor)
+	query.Del("list_version")
+	require.Len(t, read().Collection, 1, "reused lists must not populate the cache with empty rows")
+	query.Set("list_version", list.ListVersion)
+	query.Set("label", "urgent")
+	require.Len(t, read().Collection, 1)
+	query.Del("label")
+	store.cursor, store.snapshotCursor = 9, 9
+	store.snapshot.Issues[0].Title = "Edited"
+	updated := read()
+	require.False(t, updated.ListReused)
+	require.Equal(t, "Edited", updated.Collection[0].Title)
 }
 
 func TestUISnapshotReusesRecentSelectedEnrichment(t *testing.T) {
@@ -906,6 +955,7 @@ func TestUISnapshotDescendantsSurviveAuthorityReuse(t *testing.T) {
 	}
 	ts := newUISnapshotServer(t, store, true)
 	type envelope struct {
+		ListVersion string `json:"list_version"`
 		Descendants *struct {
 			Issues []struct {
 				UID string `json:"uid"`
@@ -941,13 +991,20 @@ func TestUISnapshotDescendantsSurviveAuthorityReuse(t *testing.T) {
 		require.Equal(t, childUID, got.Descendants.Links[0].FromIssueUID)
 		require.Equal(t, epicUID, got.Descendants.Links[0].ToIssueUID)
 	}
-	requireDescendants(read(query))
+	list := read(query)
+	requireDescendants(list)
 	require.True(t, store.lastSnapshot.IncludeDescendants)
 	require.Nil(t, store.lastSnapshot.ReuseAuthorityCursor)
 
 	query.Set("selected_issue_uid", epicUID)
 	requireDescendants(read(query))
 	require.NotNil(t, store.lastSnapshot.ReuseAuthorityCursor)
+
+	// After cache expiry the client retains the list, but not its descendants.
+	ts = newUISnapshotServer(t, store, true)
+	query.Set("list_version", list.ListVersion)
+	requireDescendants(read(query))
+	require.Empty(t, list.ListVersion)
 }
 
 func TestUISnapshotDescendantsProjectDoesNotReuseGlobalBuild(t *testing.T) {

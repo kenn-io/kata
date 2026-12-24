@@ -27,6 +27,7 @@ import (
 // DaemonDiagnosis contains operational identity, never authentication secrets.
 type DaemonDiagnosis struct {
 	StatusReason        string `json:"-"`
+	Postgres            bool   `json:"-"`
 	State               string `json:"state"`
 	Message             string `json:"message,omitempty"`
 	ProjectState        string `json:"project_state,omitempty"`
@@ -59,19 +60,19 @@ type DaemonDiagnosis struct {
 func DiagnoseDaemon(ctx context.Context, expectedProject string) (DaemonDiagnosis, client.DaemonSelection, error) {
 	selection, err := client.InspectSelection(ctx, WorkspaceStartForRemote(), Flags.Daemon)
 	if err != nil {
-		return selectionErrorDiagnosis(err), selection, err
+		return selectionErrorDiagnosis(ctx, err), selection, err
 	}
 	result, selection, err := DiagnoseDaemonSelection(ctx, expectedProject, selection)
 	if err != nil {
 		result.State = "selection_error"
 		result.Message = err.Error()
-		result = WithDiagnosisAction(result)
+		result = WithDiagnosisAction(ctx, result)
 	}
 	return result, selection, err
 }
 
-func selectionErrorDiagnosis(err error) DaemonDiagnosis {
-	return WithDiagnosisAction(DaemonDiagnosis{
+func selectionErrorDiagnosis(ctx context.Context, err error) DaemonDiagnosis {
+	return WithDiagnosisAction(ctx, DaemonDiagnosis{
 		State: "selection_error", Source: "unknown", Kind: "unresolved",
 		BinaryVersion: version.Version, Message: err.Error(),
 	})
@@ -210,12 +211,12 @@ func DiagnoseDaemonSelection(
 				}
 			}
 		}
-		return WithDiagnosisAction(result)
+		return WithDiagnosisAction(caller, result)
 	}
 	sqliteBusy := func() (DaemonDiagnosis, client.DaemonSelection, error) {
 		result.State = "storage_busy"
 		result.Message = sqliteStorageLockMessage
-		return WithDiagnosisAction(result), selection, nil
+		return WithDiagnosisAction(ctx, result), selection, nil
 	}
 	result.Project = strings.TrimSpace(Flags.Project)
 	if result.Project == "" {
@@ -244,6 +245,16 @@ func DiagnoseDaemonSelection(
 		}
 		if result.SchemaVersion != db.CurrentSchemaVersion() {
 			result.State = "version_mismatch"
+			backend, _ := storeopen.BackendForDSN(dsn)
+			result.Postgres = backend == storeopen.BackendPostgres
+			if live, _, err := ProbeDaemonSelection(ctx, result, selection); err == nil {
+				switch live.State {
+				case "wrong_database":
+					result = live
+				case "ready":
+					result.PID, result.RuntimeVersion, result.Endpoint = live.PID, live.RuntimeVersion, live.Endpoint
+				}
+			}
 			return report(), selection, nil
 		}
 		store, err = storageinspect.OpenProfileReadOnly(ctx, profile)
@@ -335,7 +346,7 @@ func DiagnoseDaemonSelection(
 		result.RuntimeVersion != version.Version {
 		result.State = "version_mismatch"
 	}
-	return WithDiagnosisAction(result), selection, err
+	return WithDiagnosisAction(caller, result), selection, err
 }
 
 func inspectDiagnosisProject(ctx context.Context, store db.Storage, result *DaemonDiagnosis) bool {
@@ -394,14 +405,14 @@ func ProbeDaemonSelection(
 			return result, selection, namespaceErr
 		}
 		if _, err = os.Stat(ns.DataDir); errors.Is(err, os.ErrNotExist) {
-			return WithDiagnosisAction(result), selection, nil
+			return WithDiagnosisAction(ctx, result), selection, nil
 		} else if err != nil {
 			return result, selection, err
 		}
 		if err := safefileio.ValidatePrivateDir(ns.DataDir); err != nil {
 			result.State = "local_unreachable"
 			result.Message = err.Error()
-			return WithDiagnosisAction(result), selection, nil
+			return WithDiagnosisAction(ctx, result), selection, nil
 		}
 		resolved, found, err = client.DiscoverResolved(ctx, ns.DataDir)
 		if found && selection.Resolved.Name != "" {
@@ -422,10 +433,10 @@ func ProbeDaemonSelection(
 		if result.Kind == "remote" {
 			result.State = unavailableRemoteState(result.Endpoint)
 		}
-		return WithDiagnosisAction(result), selection, nil
+		return WithDiagnosisAction(ctx, result), selection, nil
 	}
 	if !found {
-		return WithDiagnosisAction(result), selection, nil
+		return WithDiagnosisAction(ctx, result), selection, nil
 	}
 	result.Endpoint = resolved.Address
 	if resolved.ConfiguredRemote() {
@@ -450,7 +461,7 @@ func ProbeDaemonSelection(
 		if result.Kind == "remote" {
 			result.State = unavailableRemoteState(result.Endpoint)
 		}
-		return WithDiagnosisAction(result), selection, nil
+		return WithDiagnosisAction(ctx, result), selection, nil
 	}
 	selection.Resolved = resolved
 	result.RuntimeVersion = ping.Version
@@ -458,7 +469,7 @@ func ProbeDaemonSelection(
 		result.PID = int(*ping.Pid)
 	}
 	result.State = "ready"
-	return WithDiagnosisAction(result), selection, nil
+	return WithDiagnosisAction(ctx, result), selection, nil
 }
 
 // Capabilities describe the selected live principal, not the presence of a
@@ -548,17 +559,35 @@ func diagnosisUnreachable(result DaemonDiagnosis, err error) DaemonDiagnosis {
 	return result
 }
 
+// StoppedHomeAdvice returns socket activation instructions for home, defaulting to KATA_HOME.
+func StoppedHomeAdvice(ctx context.Context, home, fallback string) string {
+	if home == "" {
+		home, _ = config.KataHome()
+	}
+	if home != "" {
+		if mode, _ := config.ReadSocketActivationForHome(ctx, home); mode == "systemd" {
+			return client.StoppedSocketAdvice
+		}
+	}
+	return fallback
+}
+
+// ProfileEnvAdvice names the inherited variables to clear before administering a profile's home.
+const ProfileEnvAdvice = "unset every KATA_* variable except KATA_HOME and the credential variables the profile's config.toml and credentials.toml use"
+
+const postgresUpgradeAdvice = "stop every other daemon and import using this database; in PostgreSQL validate mode, run kata storage postgres migrate (if the daemon uses a separate runtime role, set KATA_DSN to the schema-owner URL for this command only)"
+
 // WithDiagnosisAction adds the next step for the diagnosed state.
-func WithDiagnosisAction(result DaemonDiagnosis) DaemonDiagnosis {
+func WithDiagnosisAction(ctx context.Context, result DaemonDiagnosis) DaemonDiagnosis {
 	switch result.State {
 	case "ready":
 		result.NextAction = "selected daemon is ready"
 	case "unhealthy":
 		result.NextAction = "inspect the selected daemon's health report and logs"
 	case "stopped_local_profile":
-		result.NextAction = "run kata daemon recover to check and reach this existing profile; if autostart is disabled, start it through its service manager"
+		result.NextAction = StoppedHomeAdvice(ctx, result.Home, "run kata daemon recover to check and reach this existing profile; if autostart is disabled, start it through its service manager")
 	case "local_stopped":
-		result.NextAction = "start the current home with kata daemon start"
+		result.NextAction = StoppedHomeAdvice(ctx, "", "start the current home with kata daemon start")
 	case "unknown_loopback_endpoint":
 		result.NextAction = "start the configured server or tunnel; retain the workspace URL"
 	case "unavailable_remote":
@@ -578,6 +607,26 @@ func WithDiagnosisAction(result DaemonDiagnosis) DaemonDiagnosis {
 	case "project_unverifiable":
 		result.NextAction = "project UID assertion requires readable local storage; restore it or select its pinned local profile"
 	case "version_mismatch":
+		if result.Kind == "local_profile" && result.SchemaVersion > 0 && result.SchemaVersion < db.CurrentSchemaVersion() {
+			result.NextAction = "this profile's database has an older schema; to upgrade it, set KATA_HOME to " + result.Home + " and " + ProfileEnvAdvice + ", then "
+			if mode, _ := config.ReadSocketActivationForHome(ctx, result.Home); mode == "systemd" {
+				result.NextAction += "stop the systemd socket and service units that run this home's daemon"
+				if result.Postgres {
+					result.NextAction += ", " + postgresUpgradeAdvice + "; then set the service unit to run this kata binary, reload systemd (systemctl daemon-reload, with --user for user units), start both units again, and restart the other daemons with this binary"
+					break
+				}
+				result.NextAction += ", set the service unit to run this kata binary, reload systemd (systemctl daemon-reload, with --user for user units), and start both units again"
+				break
+			}
+			result.NextAction += "run kata daemon stop"
+			if result.Postgres {
+				result.NextAction += ", " + postgresUpgradeAdvice + "; then run kata daemon start with this binary, and restart the other daemons with it too"
+			} else {
+				result.NextAction += " and kata daemon start with this binary"
+			}
+			result.NextAction += "; if a service manager runs this daemon, use it to stop and start the daemon instead"
+			break
+		}
 		result.NextAction = "use a binary compatible with the storage schema"
 		if result.Kind == "local_profile" {
 			result.NextAction += "; recover may replace a compatible profile process"

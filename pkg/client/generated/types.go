@@ -450,6 +450,29 @@ func (b BindExternalRootRequestBody) Validate() error {
 	return runtime.ConvertValidatorError(typesValidator.Struct(b))
 }
 
+type BlockingCycle struct {
+	// Path The first issue blocks the second via the added link. Each issue blocks the next, and the last blocks the first.
+	Path []IssueRef `json:"path" validate:"required"`
+}
+
+func (b BlockingCycle) Validate() error {
+	var errors runtime.ValidationErrors
+	if err := typesValidator.Var(b.Path, "required"); err != nil {
+		errors = errors.Append("Path", err)
+	}
+	for i, item := range b.Path {
+		if v, ok := any(item).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append(fmt.Sprintf("Path[%d]", i), err)
+			}
+		}
+	}
+	if len(errors) == 0 {
+		return nil
+	}
+	return errors
+}
+
 type CaptureTelemetryEventRequestBody struct {
 	Event      string         `json:"event" validate:"required,min=1"`
 	Properties map[string]any `json:"properties,omitempty"`
@@ -3321,15 +3344,24 @@ func (e EditIssueRequestBody) Validate() error {
 }
 
 type EditIssueResponseBody struct {
-	Changed bool         `json:"changed"`
-	Changes *LinkChanges `json:"changes,omitempty"`
-	Event   Event        `json:"event"`
-	Events  []Event      `json:"events,omitempty"`
-	Issue   Issue        `json:"issue"`
+	// BlockingCycles Distinct cycles of open issues visible after commit, with at most one path per added blocking link.
+	BlockingCycles []BlockingCycle `json:"blocking_cycles,omitempty"`
+	Changed        bool            `json:"changed"`
+	Changes        *LinkChanges    `json:"changes,omitempty"`
+	Event          Event           `json:"event"`
+	Events         []Event         `json:"events,omitempty"`
+	Issue          Issue           `json:"issue"`
 }
 
 func (e EditIssueResponseBody) Validate() error {
 	var errors runtime.ValidationErrors
+	for i, item := range e.BlockingCycles {
+		if v, ok := any(item).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append(fmt.Sprintf("BlockingCycles[%d]", i), err)
+			}
+		}
+	}
 	if e.Changes != nil {
 		if v, ok := any(e.Changes).(runtime.Validator); ok {
 			if err := v.Validate(); err != nil {
@@ -10536,14 +10568,20 @@ type UISnapshotResponseBody struct {
 	Collection  []UIIssue `json:"collection" validate:"required"`
 
 	// CollectionLinks Every link between two issues the principal can read (non-deleted issues in non-archived projects) that has at least one endpoint in collection, regardless of the collection's view, project_uid, status, owner, label, relationship, text, local_date, time_zone, or limit parameters. Count parent links whose to_issue_uid is a collection issue to get its children: from_status gives each child's status, and the open and total counts equal child_counts from GET /api/v1/issues for the same principal at the same cursor (an absent child_counts means zero).
-	CollectionLinks []UILink             `json:"collection_links" validate:"required"`
-	ContractVersion string               `json:"contract_version" validate:"required"`
-	Cursor          int64                `json:"cursor"`
-	Descendants     *UIDescendants       `json:"descendants,omitempty"`
-	Graph           *UIGraph             `json:"graph,omitempty"`
-	Origin          string               `json:"origin" validate:"required"`
-	OriginStable    bool                 `json:"origin_stable"`
-	Selected        *UISelectedAuthority `json:"selected,omitempty"`
+	CollectionLinks []UILink       `json:"collection_links" validate:"required"`
+	ContractVersion string         `json:"contract_version" validate:"required"`
+	Cursor          int64          `json:"cursor"`
+	Descendants     *UIDescendants `json:"descendants,omitempty"`
+	Graph           *UIGraph       `json:"graph,omitempty"`
+
+	// ListReused When true, catalog, collection, and collection_links are empty arrays. Keep those fields from the matching list.
+	ListReused *bool `json:"list_reused,omitempty"`
+
+	// ListVersion Opaque validator for this list across issue selections.
+	ListVersion  *string              `json:"list_version,omitempty"`
+	Origin       string               `json:"origin" validate:"required"`
+	OriginStable bool                 `json:"origin_stable"`
+	Selected     *UISelectedAuthority `json:"selected,omitempty"`
 }
 
 func (u UISnapshotResponseBody) Validate() error {

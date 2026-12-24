@@ -52,7 +52,7 @@ func executePromptCommit(
 	kind inputKind, val string,
 ) detailModel {
 	t.Helper()
-	_, cmd := dm.dispatchPanelPromptCommit(api, kind, val)
+	_, cmd := dm.dispatchPanelPromptCommit(api, kind, val, 0)
 	if cmd == nil {
 		t.Fatal("expected dispatch cmd")
 	}
@@ -425,7 +425,7 @@ func TestDetail_QuitGate_RoutesToBuffer(t *testing.T) {
 func TestDetail_EmptyBufferCommit_NoDispatch(t *testing.T) {
 	api := &fakeDetailAPI{}
 	dm := dmFixture()
-	_, dispatchCmd := dm.dispatchPanelPromptCommit(api, inputLabelPrompt, "")
+	_, dispatchCmd := dm.dispatchPanelPromptCommit(api, inputLabelPrompt, "", 0)
 	// The dispatcher itself doesn't gate on empty buffer (Model
 	// trims and gates first); when called directly with "", the
 	// inner dispatchLabel will emit a no-op call. Verify the empty

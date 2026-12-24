@@ -6,6 +6,7 @@ import (
 	"encoding/json/v2"
 	"fmt"
 	"io"
+	"strings"
 	"time"
 
 	"github.com/spf13/cobra"
@@ -44,10 +45,21 @@ kata assign sets a different owner; kata unassign --expect-owner releases.`,
 	}
 	cmd.Flags().BoolVar(&force, "force", false, "force claim even if already owned by another actor")
 	cmd.Flags().BoolVar(&ifUnowned, "if-unowned", false, "claim only if the issue has no owner")
-	cmd.Flags().Var(cli.DurationFlag{D: &ttl}, "ttl", "expire the assignment after a duration from 1m through 24h")
+	cmd.Flags().Var(claimTTLFlag{cli.DurationFlag{D: &ttl}}, "ttl", "expire the assignment after a duration from 1m through 24h")
 	cmd.MarkFlagsMutuallyExclusive("force", "if-unowned")
 	cli.AddCommentFlag(cmd)
 	return cmd
+}
+
+const claimTTLRange = "between 1m and 24h, such as 5m"
+
+type claimTTLFlag struct{ cli.DurationFlag }
+
+func (f claimTTLFlag) Set(s string) error {
+	if err := f.DurationFlag.Set(s); err != nil {
+		return fmt.Errorf("invalid duration %q: use a duration "+claimTTLRange, strings.TrimSpace(s))
+	}
+	return nil
 }
 
 func assignmentTTLSeconds(cmd *cobra.Command, ttl time.Duration) (*int64, error) {
@@ -55,10 +67,10 @@ func assignmentTTLSeconds(cmd *cobra.Command, ttl time.Duration) (*int64, error)
 		return nil, nil
 	}
 	if ttl%time.Second != 0 {
-		return nil, fmt.Errorf("ttl must be a whole number of seconds")
+		return nil, cli.ExternalCLIValidation("ttl must be a whole number of seconds")
 	}
 	if ttl < time.Minute || ttl > 24*time.Hour {
-		return nil, fmt.Errorf("ttl must be between 1m and 24h")
+		return nil, cli.ExternalCLIValidation("ttl must be " + claimTTLRange)
 	}
 	seconds := int64(ttl / time.Second)
 	return &seconds, nil

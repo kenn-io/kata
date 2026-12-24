@@ -476,7 +476,10 @@ Hint: kata show --comment last --agent -- example-project#abc4 prints the issue'
 ```
 
 `bytes` is the comment's stored size and `excerpt` its first 80 bytes. Replies
-add `reply_kind` and `reply_to`. A harness that keeps only the start and end of
+add `reply_kind` and `reply_to`. Edited comments include `edited_at`. Replies
+include `target_edited=true` only when the target changed after the reply.
+
+A harness that keeps only the start and end of
 a long output keeps the index at the start, unless the description alone fills
 that part, and the newest comments at the end (in `kata brief --agent` the
 brief context follows them, so the index is what lists them). Read a comment it dropped with

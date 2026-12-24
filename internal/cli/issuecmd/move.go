@@ -39,6 +39,7 @@ assigned in the target project.`,
 		Example: `  kata move abc4 example-project --dry-run --agent
   kata move source#abc4 source#def5 example-project
   kata move --refs-from routing.tsv --comment "routed"`,
+		Args: cobra.ArbitraryArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if cmd.Flags().Changed("refs-from") && refsFrom == "" {
 				return moveBatchUsage("--refs-from requires a file path")
