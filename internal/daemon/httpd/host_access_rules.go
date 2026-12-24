@@ -76,7 +76,7 @@ func buildHostAccessRules() map[string]hostAccessRule {
 		"readUILaunchTarget", "patchProjectMetadata", "createFederationEnrollment",
 		"rotateFederationEnrollment", "getLocalEmbeddings", "turnOnLocalEmbeddings", "turnOffLocalEmbeddings", "getDaemonSettings", "saveDaemonSettings")
 	registerHostAccessRules(rules, hostAccessRule{RequiresAllProjects: true},
-		"purgeIssue", "purgeProject", "closeIssue", "readyIssues", "showIssueByUID",
+		"purgeIssue", "purgeProject", "closeIssue", "readyIssues", "claimNextReadyIssue", "showIssueByUID",
 		"importIssues", "pollProjectEvents", "streamEvents", "auditCloses",
 		"digestProject", "deleteLink", "rewriteAuthorIdentity", "mcpEventsSubscribe")
 	registerHostAccessRules(rules, hostAccessRule{NoProjectData: true},

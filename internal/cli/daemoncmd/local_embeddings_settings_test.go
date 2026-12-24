@@ -36,6 +36,7 @@ import (
 	"go.kenn.io/kata/internal/embedding"
 	"go.kenn.io/kata/internal/telemetry"
 	"go.kenn.io/kata/internal/testenv"
+	"go.kenn.io/kata/internal/testenv/pgenv"
 	kataapi "go.kenn.io/kata/pkg/client"
 	"go.kenn.io/kata/pkg/client/generated"
 )
@@ -179,8 +180,8 @@ func TestLocalEmbeddingsSetupSavesUntilManualRestart(t *testing.T) {
 		ready    bool
 	}{
 		{"SQLite", nil, true},
-		{"Postgres without pgvector", testenv.NewPlainPostgresContainer, false},
-		{"Postgres with pgvector", testenv.NewPostgresWithPgvectorContainer, true},
+		{"Postgres without pgvector", pgenv.NewPlainPostgresContainer, false},
+		{"Postgres with pgvector", pgenv.NewPostgresWithPgvectorContainer, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			clitest.ClearLocalEmbeddingsEnv(t)

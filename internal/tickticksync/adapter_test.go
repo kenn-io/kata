@@ -41,13 +41,18 @@ func sourceData() *sourceFixture {
 }
 func adapterDB(t *testing.T) (*sqlitestore.Store, db.IssueSyncBinding) {
 	t.Helper()
+	return adapterDBWithMode(t, "")
+}
+
+func adapterDBWithMode(t *testing.T, mode string) (*sqlitestore.Store, db.IssueSyncBinding) {
+	t.Helper()
 	t.Setenv("KATA_HOME", t.TempDir())
 	s, err := sqlitestore.Open(t.Context(), filepath.Join(t.TempDir(), "test.db"))
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, s.Close()) })
 	p, err := s.CreateProject(t.Context(), "example-project")
 	require.NoError(t, err)
-	raw, err := EncodeConfig(Config{ProjectID: "project-1", TitlePrefix: new(false)})
+	raw, err := EncodeConfig(Config{ProjectID: "project-1", StatusSync: mode, TitlePrefix: new(false)})
 	require.NoError(t, err)
 	b, err := s.UpsertIssueSyncBinding(t.Context(), db.UpsertIssueSyncBindingParams{ProjectID: p.ID, Provider: "ticktick", SourceKey: "ticktick:project-1", RemoteID: "project-1", DisplayName: "Example tasks", Config: raw, IntervalSeconds: 300})
 	require.NoError(t, err)
@@ -806,16 +811,23 @@ func TestAdapterMissingLookupIsBoundedAndResumes(t *testing.T) {
 	require.Len(t, seen, 205)
 }
 
+func taskReply(req *http.Request, task string) (*http.Response, error) {
+	const project = `{"id":"project-1","kind":"TASK","permission":"write"}`
+	switch {
+	case strings.HasSuffix(req.URL.Path, "/data"):
+		return reply(200, `{"project":`+project+`,"tasks":[`+task+`]}`), nil
+	case strings.Contains(req.URL.Path, "/task/"):
+		return reply(200, task), nil
+	default:
+		return reply(200, project), nil
+	}
+}
+
 func TestAdapterTwoWayCompletionRetainsReopenIntent(t *testing.T) {
 	ctx := t.Context()
-	store, b := adapterDB(t)
-	raw, err := EncodeConfig(Config{ProjectID: "project-1", StatusSync: "two-way", TitlePrefix: new(false)})
-	require.NoError(t, err)
-	b, err = store.UpsertIssueSyncBinding(ctx, db.UpsertIssueSyncBindingParams{ProjectID: b.ProjectID, Provider: b.Provider, SourceKey: b.SourceKey, RemoteID: b.RemoteID, DisplayName: b.DisplayName, Config: raw, IntervalSeconds: 300})
-	require.NoError(t, err)
+	store, b := adapterDBWithMode(t, "two-way")
 	remote := 0
 	posts := 0
-	projectBody := `{"id":"project-1","kind":"TASK","permission":"write"}`
 	client, now := testClient(t, func(req *http.Request) (*http.Response, error) {
 		if req.Method == "POST" {
 			posts++
@@ -823,18 +835,12 @@ func TestAdapterTwoWayCompletionRetainsReopenIntent(t *testing.T) {
 			return reply(200, ""), nil
 		}
 		task := fmt.Sprintf(`{"id":"task-1","projectId":"project-1","title":"Task","status":%d}`, remote)
-		if strings.HasSuffix(req.URL.Path, "/data") {
-			return reply(200, `{"project":`+projectBody+`,"tasks":[`+task+`]}`), nil
-		}
-		if strings.HasSuffix(req.URL.Path, "/task/task-1") {
-			return reply(200, task), nil
-		}
-		return reply(200, projectBody), nil
+		return taskReply(req, task)
 	})
 	at := time.Now().UTC().Add(-time.Minute)
 	*now = at
 	runner := NewRunner(RunnerConfig{Store: store, Fetcher: client, Clock: func() time.Time { return *now }})
-	_, err = runner.RunOnce(ctx, b.ID)
+	_, err := runner.RunOnce(ctx, b.ID)
 	require.NoError(t, err)
 	issue := mappedIssue(t, store, b, "task-1")
 	_, _, _, err = store.CloseIssueWithEvents(ctx, issue.ID, "done", "worker", "Completed task", nil)
@@ -989,7 +995,7 @@ func TestObservedStatusEncodingMatchesAcrossModes(t *testing.T) {
 	})
 	session, err := c.ForRun(ctx, clientConfig())
 	require.NoError(t, err)
-	obs, err := session.(StatusSession).ReadStatus(ctx, "task-1")
+	obs, err := session.(StatusSession).ReadStatus(ctx, StatusTarget{ID: "task-1"})
 	require.NoError(t, err)
 	require.Equal(t, *imported, *obs.RawStatus)
 }
@@ -1219,4 +1225,225 @@ func TestFailedFirstImportStillImportsTaskCompletedBeforeRetry(t *testing.T) {
 	got := mappedIssue(t, s, b, "task-2")
 	require.Equal(t, "Second", got.Title)
 	require.Equal(t, "closed", got.Status)
+}
+
+func TestRepeatOccurrence(t *testing.T) {
+	for _, mode := range []string{"one-way", "two-way"} {
+		for _, tc := range []struct{ name, rule, day string }{
+			{"earlier", "RRULE:FREQ=DAILY;INTERVAL=3;X-TICKTICK-REPEAT-TYPE=COMPLETION", "13"},
+			{"ordinary", "RRULE:FREQ=DAILY;COUNT=2", "21"},
+			{"missed", "RRULE:FREQ=DAILY", "21"},
+			{"close-after-import", "RRULE:FREQ=DAILY", "21"},
+			{"failed-import", "RRULE:FREQ=DAILY", "21"},
+		} {
+			if mode == "one-way" && tc.name != "earlier" && tc.name != "ordinary" {
+				continue
+			}
+			t.Run(mode+"/"+tc.name, func(t *testing.T) {
+				ctx := t.Context()
+				s, b := adapterDBWithMode(t, mode)
+				const id = "task-1"
+				day, rule, title := "20", tc.rule, "Task"
+				timePart := "T09:00:00+0000"
+				fail, failImport := false, false
+				client, now := testClient(t, func(req *http.Request) (*http.Response, error) {
+					require.Equal(t, "GET", req.Method)
+					due := ""
+					if day != "" {
+						due = "2026-03-" + day + timePart
+					}
+					task := fmt.Sprintf(`{"id":%q,"projectId":"project-1","title":%q,"status":0,"repeatFlag":%q,"dueDate":%q}`, id, title, rule, due)
+					if failImport && strings.HasSuffix(req.URL.Path, "/data") {
+						return reply(403, ""), nil
+					}
+					if fail && strings.Contains(req.URL.Path, "/task/") {
+						return reply(404, ""), nil
+					}
+					return taskReply(req, task)
+				})
+				runner := NewRunner(RunnerConfig{Store: s, Fetcher: client, Clock: func() time.Time { return *now }})
+				poll := func(blocked bool) {
+					t.Helper()
+					*now = now.Add(time.Minute)
+					_, err := runner.RunOnce(ctx, b.ID)
+					if blocked {
+						require.True(t, issuesync.IsBlockedStatusWarning(err), "%v", err)
+					} else {
+						require.NoError(t, err)
+					}
+				}
+				*now = time.Now().UTC()
+				// Local close events use the store's wall clock.
+				*now = now.Add(-time.Hour)
+				poll(false)
+				first := mappedIssue(t, s, b, id)
+				closeLocal := func() {
+					_, _, _, err := s.CloseIssueWithEvents(ctx, first.ID, "done", "worker", "Completed task", nil)
+					require.NoError(t, err)
+				}
+				pending := func() bool {
+					var uid *string
+					require.NoError(t, s.QueryRowContext(ctx, "SELECT pending_event_uid FROM import_mappings WHERE issue_id=?", first.ID).Scan(&uid))
+					return uid != nil
+				}
+				if tc.name == "ordinary" {
+					rule = ""
+					poll(false)
+					closeLocal()
+					day = tc.day
+					if mode == "one-way" {
+						poll(false)
+					} else {
+						fail = true
+						poll(true)
+					}
+					require.Equal(t, "closed", mappedIssue(t, s, b, id).Status)
+					var raw string
+					require.NoError(t, s.QueryRowContext(ctx, "SELECT observed_status FROM import_mappings WHERE issue_id=?", first.ID).Scan(&raw))
+					require.Equal(t, "0", raw)
+					return
+				}
+				day = tc.day
+				if tc.name == "close-after-import" {
+					fail = true
+					poll(true)
+					fail = false
+					require.Contains(t, mappedIssue(t, s, b, id).Body, "2026-03-21")
+					closeLocal()
+					title = "Renamed"
+					poll(true)
+					require.Equal(t, "closed", mappedIssue(t, s, b, id).Status)
+					require.True(t, pending())
+					return
+				}
+				if tc.name == "failed-import" {
+					failImport = true
+					*now = now.Add(time.Minute)
+					_, err := runner.RunOnce(ctx, b.ID)
+					require.Error(t, err)
+					next := mappedIssue(t, s, b, id)
+					require.Equal(t, "open", next.Status)
+					require.Contains(t, next.Body, "2026-03-20")
+					failImport = false
+				}
+				closeLocal()
+				*now = time.Now().UTC()
+				fail = tc.name == "missed"
+				poll(mode == "two-way")
+				fail = false
+				next := mappedIssue(t, s, b, id)
+				require.Equal(t, first.ID, next.ID)
+				require.Equal(t, "open", next.Status)
+				require.Contains(t, next.Body, "2026-03-"+day)
+				require.False(t, pending())
+				poll(false)
+				require.Equal(t, next.Revision, mappedIssue(t, s, b, id).Revision)
+				issues, err := s.ListIssues(ctx, db.ListIssuesParams{ProjectID: b.ProjectID})
+				require.NoError(t, err)
+				require.Len(t, issues, 1)
+
+				closeLocal()
+				timePart = "T01:00:00-0800" // Same instant in another offset.
+				poll(mode == "two-way")
+				day = "" // Clearing the date cannot supersede a close.
+				checkClearedDate(t, mode, poll, func() string { return mappedIssue(t, s, b, id).Status }, &day)
+				require.Equal(t, mode == "two-way", pending())
+			})
+		}
+	}
+}
+
+func checkClearedDate(t *testing.T, mode string, poll func(bool), status func() string, day *string) {
+	t.Helper()
+	for range 2 {
+		poll(mode == "two-way")
+		require.Equal(t, "closed", status())
+	}
+	if mode == "one-way" {
+		*day = "22"
+		poll(false)
+		require.Equal(t, "closed", status())
+	}
+}
+
+type beforeImportStore struct {
+	*failOnceImportStore
+	before func()
+}
+
+func (s *beforeImportStore) ImportBatch(ctx context.Context, p db.ImportBatchParams) (db.ImportBatchResult, []db.Event, error) {
+	if s.before != nil {
+		s.before()
+		s.before = nil
+	}
+	return s.failOnceImportStore.ImportBatch(ctx, p)
+}
+
+func TestRepeatCloseBeforeDateVisible(t *testing.T) {
+	for _, timing := range []string{"during-import", "after-failed-import"} {
+		t.Run(timing, func(t *testing.T) {
+			ctx := t.Context()
+			s, b := adapterDBWithMode(t, "two-way")
+			store := &beforeImportStore{failOnceImportStore: &failOnceImportStore{Store: s}}
+			day, nextDay := "20", "20"
+			client, now := testClient(t, func(req *http.Request) (*http.Response, error) {
+				require.Equal(t, "GET", req.Method)
+				if strings.HasSuffix(req.URL.Path, "/data") {
+					day = nextDay // Advance after the status read.
+				}
+				return taskReply(req, fmt.Sprintf(`{"id":"task-1","projectId":"project-1","title":"Task","status":0,"repeatFlag":"RRULE:FREQ=DAILY","dueDate":"2026-03-%sT09:00:00+0000"}`, day))
+			})
+			runner := NewRunner(RunnerConfig{Store: store, Fetcher: client, Clock: func() time.Time { return *now }})
+			*now = time.Now().UTC().Add(-time.Hour)
+			poll := func() error {
+				*now = now.Add(time.Minute)
+				_, err := runner.RunOnce(ctx, b.ID)
+				return err
+			}
+			require.NoError(t, poll())
+			closeLocal := func() {
+				issue := mappedIssue(t, s, b, "task-1")
+				require.Contains(t, issue.Body, "2026-03-20")
+				_, _, _, err := s.CloseIssueWithEvents(ctx, issue.ID, "done", "worker", "Completed task", nil)
+				require.NoError(t, err)
+			}
+			nextDay = "21"
+			if timing == "during-import" {
+				store.before = closeLocal
+				require.NoError(t, poll())
+			} else {
+				store.failNext = true
+				require.ErrorContains(t, poll(), "injected final content import failure")
+				closeLocal()
+				require.True(t, issuesync.IsBlockedStatusWarning(poll()))
+			}
+			issue := mappedIssue(t, s, b, "task-1")
+			require.Equal(t, "open", issue.Status)
+			require.Contains(t, issue.Body, "2026-03-20")
+			var pending *string
+			require.NoError(t, s.QueryRowContext(ctx, "SELECT pending_event_uid FROM import_mappings WHERE issue_id=?", issue.ID).Scan(&pending))
+			require.Nil(t, pending)
+		})
+	}
+}
+
+func TestRepeatFinalOccurrence(t *testing.T) {
+	for _, mode := range []string{"one-way", "two-way"} {
+		t.Run(mode, func(t *testing.T) {
+			s, b := adapterDBWithMode(t, mode)
+			status := 0
+			client, now := testClient(t, func(req *http.Request) (*http.Response, error) {
+				require.Equal(t, "GET", req.Method)
+				return taskReply(req, fmt.Sprintf(`{"id":"task-1","projectId":"project-1","title":"Task","status":%d,"repeatFlag":"RRULE:FREQ=DAILY;COUNT=2","dueDate":"2026-03-21T09:00:00+0000"}`, status))
+			})
+			runner := NewRunner(RunnerConfig{Store: s, Fetcher: client, Clock: func() time.Time { return *now }})
+			for _, want := range []string{"open", "closed", "closed"} {
+				*now = now.Add(time.Minute)
+				_, err := runner.RunOnce(t.Context(), b.ID)
+				require.NoError(t, err)
+				require.Equal(t, want, mappedIssue(t, s, b, "task-1").Status)
+				status = 2
+			}
+		})
+	}
 }

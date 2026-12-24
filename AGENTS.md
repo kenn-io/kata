@@ -28,7 +28,7 @@ Rely on linters and hooks (`prek`, `make lint`, `make nilaway`, `make docs-check
 | Federation topology, token boundaries, security-review triage | [Tokens & trust](docs/design/federation.md#tokens-and-trust-boundaries), [Peer auth](docs/design/federation.md#project-authorization-and-trusted-peers) |
 | Remote private-network daemon & hosted `$PORT` mode | [Remote daemon](docs/operations/remote-daemon.md), [Hosted mode](docs/operations/hosted-mode.md) |
 | Docs style, frontmatter, release notes, Vercel deploy | [Docs standards](docs/development/contributing.md#documentation-standards), [Frontmatter](docs/development/contributing.md#page-frontmatter), [Deploying docs](docs/development/deploying-docs.md) |
-| Packaging, containers, GoReleaser, external releases | [Packaging](docs/development/packaging.md) |
+| Packaging, containers, external releases | [Packaging](docs/development/packaging.md) |
 
 ## Build and Test
 
