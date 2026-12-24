@@ -234,7 +234,7 @@ test.describe('on a phone', () => {
         expect((await row.locator('.title-text').boundingBox())!.width).toBeGreaterThanOrEqual(130)
     }
 
-    // Desktop column choices and the Owner sort don't take the title's room.
+    // Saved widths and the Owner sort don't take the title's room; an ID the user turned on stays.
     await page.evaluate(() => {
       const columns = ['id', 'project', 'priority', 'due', 'owner']
       localStorage.setItem('kata:issue-columns/v2', JSON.stringify(columns))
@@ -243,7 +243,8 @@ test.describe('on a phone', () => {
     })
     await page.goto(`${kata.origin}/kata?view=all-open`)
     await expectPriorityOnScreen()
-    expect((await row.locator('.title-text').boundingBox())!.width).toBeGreaterThanOrEqual(130)
+    await expect(row.locator('.cell-id')).toBeVisible()
+    expect((await row.locator('.title-text').boundingBox())!.width).toBeGreaterThanOrEqual(60)
     await page.evaluate(() => localStorage.clear())
 
     await page.setViewportSize({ width: 320, height: 800 })

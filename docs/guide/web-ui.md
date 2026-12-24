@@ -192,7 +192,7 @@ At narrow window widths the task list stays primary: at 760px and below the menu
 in a drawer, and filter controls wrap to fit the list pane, including
 side-by-side detail layouts. When a task list is 440px wide or less, on a phone
 or in a narrow side pane, it shows each task's project as its color without the
-name, hides the ID, owner, updated time, labels, and **Blocked by** columns, and
+name, hides the owner, updated time, labels, and **Blocked by** columns, and
 keeps the other columns at fixed widths, so the title takes the remaining space.
 On wider windows, drag the sidebar edge to resize it between 180px and 600px, or
 use the collapse button beside **New task** to fold it into a thin strip. Kata
