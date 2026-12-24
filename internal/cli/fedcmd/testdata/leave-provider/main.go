@@ -1,10 +1,11 @@
 package main
 
 import (
-	"go.kenn.io/kata/internal/config"
-	"go.kenn.io/kata/pkg/federationprovider"
 	"os"
 	"time"
+
+	"go.kenn.io/kata/internal/config"
+	"go.kenn.io/kata/pkg/federationprovider"
 )
 
 // The external fixture accepts only the saved request after the daemon has
