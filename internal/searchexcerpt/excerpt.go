@@ -67,7 +67,8 @@ func Excerpt(query, body string) string {
 
 func firstMatch(query string, words []string) (int, int, int) {
 	var phrases [][]searchExcerptToken
-	for _, word := range strings.Fields(query) {
+	queryWords, _ := SearchWords(query, false)
+	for _, word := range queryWords {
 		if tokens := tokenizeSearchExcerpt(word); len(tokens) > 0 {
 			phrases = append(phrases, tokens)
 		}

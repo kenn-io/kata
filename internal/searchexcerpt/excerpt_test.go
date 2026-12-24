@@ -47,3 +47,10 @@ func TestExcerptSkipsPartialPhrase(t *testing.T) {
 		assert.Contains(t, Excerpt("config.timeout", body), phrase)
 	}
 }
+
+func TestExcerptSplitsQueryListsLikeSearch(t *testing.T) {
+	body := strings.Repeat("prefix ", 30) + "amber useful context zephyr"
+	for _, query := range []string{"amber,zephyr", "amber，zephyr", "amber;zephyr"} {
+		assert.Contains(t, Excerpt(query, body), "amber useful context")
+	}
+}
