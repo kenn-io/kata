@@ -8,7 +8,7 @@ import (
 	"fmt"
 	"maps"
 	"net/http"
-	"runtime"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -724,7 +724,7 @@ func projectsAttachCmd() *cobra.Command {
 				return err
 			}
 			if !held || holder.ID != project.ID {
-				if err := refuseOtherWorkspaceBinding(cmd, start, disc, project.Name, holder.Name); err != nil {
+				if err := refuseOtherWorkspaceBinding(disc, project.Name, holder.Name); err != nil {
 					return err
 				}
 			}
@@ -785,8 +785,8 @@ func projectsAttachCmd() *cobra.Command {
 // refuseOtherWorkspaceBinding stops an attach when .kata.toml names another
 // project: the alias would win during resolve, and the next command would
 // rewrite the file. holder is the other project that holds the alias, if any:
-// the printed command then has to move it too.
-func refuseOtherWorkspaceBinding(cmd *cobra.Command, start string, disc config.DiscoveredPaths, name, holder string) error {
+// init then has to move it too.
+func refuseOtherWorkspaceBinding(disc config.DiscoveredPaths, name, holder string) error {
 	if disc.WorkspaceRoot == "" {
 		return nil
 	}
@@ -795,36 +795,21 @@ func refuseOtherWorkspaceBinding(cmd *cobra.Command, start string, disc config.D
 		return nil
 	}
 	if err != nil {
-		return &cli.Error{Message: err.Error(), Kind: cli.KindValidation, ExitCode: cli.ExitValidation}
+		return cli.ExternalCLIValidation(err.Error())
 	}
 	if bound.Project.Name == name {
 		return nil
 	}
-	set := []string{"--replace"}
-	message := fmt.Sprintf(".kata.toml binds this workspace to project %q, not %q", bound.Project.Name, name)
+	message := fmt.Sprintf("%q binds this workspace to project %q, not %q",
+		filepath.Join(disc.WorkspaceRoot, config.ProjectConfigFilename), bound.Project.Name, name)
+	hint := fmt.Sprintf(`to switch, run "kata init" in this workspace with --replace and --project set to %q`, name)
 	if holder != "" {
-		set = append(set, "--reassign")
+		hint = fmt.Sprintf(`to switch, run "kata init" in this workspace with --replace, --reassign and --project set to %q`, name)
 		if holder != bound.Project.Name {
 			message += fmt.Sprintf(", and its alias belongs to project %q", holder)
 		}
 	}
-	// The command runs in the folder this one looked at, without --workspace:
-	// init finds the enclosing binding from there, and a .kata.local.toml below
-	// the binding still selects the same daemon.
-	where := "run: "
-	if workspace := cmd.Flags().Lookup("workspace"); workspace != nil && workspace.Changed {
-		where = fmt.Sprintf("in %q, run: ", start)
-		workspace.Changed = false
-	}
-	commands, err := cli.RetryCommandWithScope(cmd, "init", set, nil, map[string]string{"project": name}, nil)
-	if err != nil {
-		return err
-	}
-	next := commands.POSIX
-	if runtime.GOOS == "windows" {
-		next = commands.PowerShell
-	}
-	return &cli.Error{Message: message, Hint: where + next, Kind: cli.KindConflict, Code: "project_binding_conflict", ExitCode: cli.ExitConflict}
+	return &cli.Error{Message: message, Hint: hint, Kind: cli.KindConflict, Code: "project_binding_conflict", ExitCode: cli.ExitConflict}
 }
 
 // projectsDetachCmd drops a single alias from a project: DELETE

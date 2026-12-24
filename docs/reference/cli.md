@@ -2615,9 +2615,9 @@ ID. It writes no file. Attaching the same project again changes nothing and
 succeeds. An alias that belongs to another project is refused, and the refusal
 names that project if you have access to it; pass `--reassign` to move it. If
 the workspace's `.kata.toml` names a different project, the command refuses,
-unless the alias is already on the project you asked for, and prints the
-`kata init --replace` command that switches the binding. It checks only the
-binding of this workspace: clones, worktrees and subdirectories that share the Git remote
+unless the alias is already on the project you asked for; switch the binding
+with `kata init --replace` instead. It checks only the binding of this
+workspace: clones, worktrees and subdirectories that share the Git remote
 share the alias, and a different `.kata.toml` there is rewritten to match on its
 next use. Outside a Git repository and without `.kata.toml`, the alias is the
 `local://` path `kata init` derives, but commands run in that folder do not look
