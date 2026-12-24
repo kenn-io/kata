@@ -16,9 +16,9 @@ import (
 const (
 	oldRelease = "v0.1.0"
 	newRelease = "v0.2.0"
-	// newReleaseConfig is config that only the new release accepts, because only
-	// that program sets the variable.
-	newReleaseConfig   = "[agentsview]\nurl = 'https://agentsview.example'\ntoken_env = '" + newReleaseVariable + "'\n"
+	// newReleaseConfig is config that the old release cannot read. Reading it takes
+	// the token from a variable that only the new release sets.
+	newReleaseConfig   = "[auth]\ntoken_env = '" + newReleaseVariable + "'\n"
 	newReleaseVariable = "KATA_TEST_NEW_RELEASE"
 )
 
