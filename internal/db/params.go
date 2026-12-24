@@ -109,6 +109,10 @@ type CloseIssueParams struct {
 	// VerificationFenceEventID, when set, rejects closure if project comment or
 	// lifecycle events landed after close verification read the comment graph.
 	VerificationFenceEventID *int64
+	// EvidenceChain holds the issues that the evidence leads to, as the caller read
+	// them when it ruled out a loop. The close fails with ErrEvidenceTargetChanged
+	// if one of them changed.
+	EvidenceChain []IssueRevision
 	// DisallowRecurrenceEffects rejects a done-close whose transaction would
 	// advance a recurrence or materialize another issue.
 	DisallowRecurrenceEffects bool
