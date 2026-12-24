@@ -12,6 +12,8 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+
+	"go.kenn.io/kata/internal/cli/clitest"
 	"go.kenn.io/kata/internal/cron"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/testenv"
@@ -153,7 +155,7 @@ func TestCronReceiptFallbackQuietAndFailedMutation(t *testing.T) {
 		}))
 		defer server.Close()
 		resetFlags(t)
-		cmd := newRootCmd()
+		cmd := clitest.NewRootCmd()
 		var out bytes.Buffer
 		cmd.SetOut(&out)
 		cmd.SetContext(contextWithBaseURL(t.Context(), server.URL))

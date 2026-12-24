@@ -9,6 +9,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"go.kenn.io/kata/internal/cli"
 	"go.kenn.io/kata/internal/tui"
 )
 
@@ -64,8 +66,8 @@ func TestTUI_RejectsAgentOutputBeforeLaunch(t *testing.T) {
 	} {
 		stdout, stderr, err := executeRootCapture(t, t.Context(), args...)
 		require.Error(t, err, "args %v", args)
-		ce := requireCLIError(t, err, ExitUsage)
-		assert.Equal(t, kindUsage, ce.Kind)
+		ce := requireCLIError(t, err, cli.ExitUsage)
+		assert.Equal(t, cli.KindUsage, ce.Kind)
 		assert.Contains(t, ce.Message, "kata tui does not support --agent")
 		assert.Empty(t, stdout)
 		assert.Contains(t, stderr, "kata tui does not support --agent")
@@ -267,8 +269,8 @@ func TestTUI_RejectsInvalidLimitBeforeLaunch(t *testing.T) {
 
 	_, err := runCmdOutput(t, nil, "tui", "--limit", "-1")
 	require.Error(t, err)
-	ce := requireCLIError(t, err, ExitValidation)
-	assert.Equal(t, kindValidation, ce.Kind)
+	ce := requireCLIError(t, err, cli.ExitValidation)
+	assert.Equal(t, cli.KindValidation, ce.Kind)
 	assert.Contains(t, ce.Message, "--limit")
 
 	require.NoError(t, os.WriteFile(filepath.Join(home, "config.toml"), []byte("[tui]\nlimit = -1\n"), 0o600))

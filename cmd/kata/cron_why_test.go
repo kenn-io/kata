@@ -11,7 +11,9 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+
 	"go.kenn.io/kata/internal/api"
+	"go.kenn.io/kata/internal/cli"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/testenv"
 )
@@ -70,8 +72,8 @@ func TestCronJobShowWhyRejectsUnsupportedResponses(t *testing.T) {
 				_, _, whyErr := executeCronCLI(t, env.URL, nil, "job", "show", job.UID, "--why")
 				require.ErrorContains(t, plainErr, "future_field")
 				require.EqualError(t, whyErr, plainErr.Error())
-				require.Equal(t, ExitValidation, exitCodeForErr(plainErr, true))
-				require.Equal(t, exitCodeForErr(plainErr, true), exitCodeForErr(whyErr, true))
+				require.Equal(t, cli.ExitValidation, cli.ExitCodeForErr(plainErr, true))
+				require.Equal(t, cli.ExitCodeForErr(plainErr, true), cli.ExitCodeForErr(whyErr, true))
 
 				return
 			}

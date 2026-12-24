@@ -10,6 +10,9 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"go.kenn.io/kata/internal/cli"
+	"go.kenn.io/kata/internal/cli/clitest"
 	"go.kenn.io/kata/internal/testenv"
 )
 
@@ -24,7 +27,7 @@ func TestAgentHooksAttentionUsage(t *testing.T) {
 				t.Run(strings.Join(args, "_"), func(t *testing.T) {
 					stdout, stderr, err := executeAgentHook(t, unreadableHookInput{}, append([]string{"agent-hook", "attention", mode}, args...)...)
 					require.Error(t, err)
-					assert.Equal(t, ExitUsage, exitCodeForErr(err, runEEntered))
+					assert.Equal(t, cli.ExitUsage, cli.ExitCodeForErr(err, cli.RunEEntered))
 					assert.Empty(t, stdout)
 					assert.NotEmpty(t, stderr)
 				})
@@ -39,7 +42,7 @@ func TestAgentHooksAttentionUsage(t *testing.T) {
 	}
 	_, _, err := executeAgentHook(t, unreadableHookInput{}, "agent-hook", "attention", "unknown", "claude")
 	require.Error(t, err)
-	assert.Equal(t, ExitUsage, exitCodeForErr(err, runEEntered))
+	assert.Equal(t, cli.ExitUsage, cli.ExitCodeForErr(err, cli.RunEEntered))
 }
 
 type agentHookAttentionSnapshot struct {
@@ -57,7 +60,7 @@ func attentionSnapshot(t *testing.T, env *testenv.Env, pid int64, ref string) ag
 func executeAttentionAtDaemon(t *testing.T, env *testenv.Env, input io.Reader, args ...string) (string, string, error) {
 	t.Helper()
 	resetFlags(t)
-	cmd := newRootCmd()
+	cmd := clitest.NewRootCmd()
 	cmd.SetContext(contextWithBaseURL(t.Context(), env.URL))
 	var stdout, stderr bytes.Buffer
 	cmd.SetOut(&stdout)
@@ -93,13 +96,13 @@ func TestE2E_AgentHooksAttentionParity(t *testing.T) {
 			var deltas []int64
 			for _, visible := range []bool{false, true} {
 				ref := createIssue(t, env, pid, fmt.Sprintf("example tracked work %s visible=%t", scenario.name, visible))
-				runCLI(t, env, dir, "meta", "set", ref, attentionMsgKey, "existing context")
+				runCLI(t, env, dir, "meta", "set", ref, cli.AttentionMsgKey, "existing context")
 				if scenario.name == "end number" {
 					// Seed a legacy value that metadata validation now rejects.
 					_, err := env.DB.ExecContext(t.Context(), `UPDATE issues SET metadata=json_set(metadata, '$."work.attention"', 7) WHERE short_id=?`, ref)
 					require.NoError(t, err)
 				} else if scenario.initial != "" {
-					runCLI(t, env, dir, "meta", "set", ref, attentionKey, scenario.initial, "--json-value")
+					runCLI(t, env, dir, "meta", "set", ref, cli.AttentionKey, scenario.initial, "--json-value")
 				}
 				if scenario.closed {
 					runCLIAs(t, env, dir, "example-actor", "close", ref, "--done", "--message",
@@ -120,8 +123,8 @@ func TestE2E_AgentHooksAttentionParity(t *testing.T) {
 				assert.Empty(t, stdout)
 				assert.Empty(t, stderr)
 				after := attentionSnapshot(t, env, pid, ref)
-				assert.Equal(t, scenario.want, string(after.Issue.Metadata[attentionKey]))
-				assert.Equal(t, scenario.wantMessage, string(after.Issue.Metadata[attentionMsgKey]))
+				assert.Equal(t, scenario.want, string(after.Issue.Metadata[cli.AttentionKey]))
+				assert.Equal(t, scenario.wantMessage, string(after.Issue.Metadata[cli.AttentionMsgKey]))
 				snapshots = append(snapshots, after)
 				deltas = append(deltas, after.Issue.Revision-before.Issue.Revision)
 			}

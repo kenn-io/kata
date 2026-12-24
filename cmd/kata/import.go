@@ -11,12 +11,14 @@ import (
 	"time"
 
 	"github.com/spf13/cobra"
+	"go.kenn.io/kit/atomicfile"
+
+	"go.kenn.io/kata/internal/cli"
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/pgstore"
 	"go.kenn.io/kata/internal/db/storeopen"
 	"go.kenn.io/kata/internal/jsonl"
-	"go.kenn.io/kit/atomicfile"
 )
 
 func newImportCmd() *cobra.Command {
@@ -44,10 +46,10 @@ func newImportCmd() *cobra.Command {
 				}
 				return runBeadsImport(cmd)
 			default:
-				return &cliError{
+				return &cli.Error{
 					Message:  fmt.Sprintf("unsupported import format %q", format),
-					Kind:     kindValidation,
-					ExitCode: ExitValidation,
+					Kind:     cli.KindValidation,
+					ExitCode: cli.ExitValidation,
 				}
 			}
 		},
@@ -71,12 +73,12 @@ func resolveImportSourceFormat(cmd *cobra.Command, sourceFormat string) (string,
 	// values. The sets are intentionally disjoint so this fallback can be
 	// removed after the deprecation window without ambiguity.
 	legacy := legacyImportSourceFormat()
-	if isImportLegacySourceFormat(legacy) {
+	if cli.IsImportLegacySourceFormat(legacy) {
 		if cmd.Flags().Changed("source-format") {
-			return "", &cliError{
+			return "", &cli.Error{
 				Message:  fmt.Sprintf("--format %s cannot be combined with --source-format; use --source-format only", legacy),
-				Kind:     kindUsage,
-				ExitCode: ExitUsage,
+				Kind:     cli.KindUsage,
+				ExitCode: cli.ExitUsage,
 			}
 		}
 		return legacy, nil
@@ -85,17 +87,17 @@ func resolveImportSourceFormat(cmd *cobra.Command, sourceFormat string) (string,
 }
 
 func legacyImportSourceFormat() string {
-	for _, format := range flags.Sel.formats {
+	for _, format := range cli.Flags.Sel.Formats {
 		format = strings.TrimSpace(format)
-		if isImportLegacySourceFormat(format) {
+		if cli.IsImportLegacySourceFormat(format) {
 			return format
 		}
 	}
 	// No legacy value: fall back to the last --format occurrence, which is what
 	// the removed singular format field held. The caller only acts on a legacy
 	// value, so a non-legacy string here is inert.
-	if n := len(flags.Sel.formats); n > 0 {
-		return strings.TrimSpace(flags.Sel.formats[n-1])
+	if n := len(cli.Flags.Sel.Formats); n > 0 {
+		return strings.TrimSpace(cli.Flags.Sel.Formats[n-1])
 	}
 	return ""
 }
@@ -103,10 +105,10 @@ func legacyImportSourceFormat() string {
 func validateBeadsImportFlags(cmd *cobra.Command) error {
 	for _, name := range []string{"input", "target", "force", "new-instance", "merge", "as-standalone"} {
 		if cmd.Flags().Changed(name) {
-			return &cliError{
+			return &cli.Error{
 				Message:  fmt.Sprintf("--%s is not supported with --source-format beads", name),
-				Kind:     kindValidation,
-				ExitCode: ExitValidation,
+				Kind:     cli.KindValidation,
+				ExitCode: cli.ExitValidation,
 			}
 		}
 	}
@@ -115,22 +117,22 @@ func validateBeadsImportFlags(cmd *cobra.Command) error {
 
 func runKataJSONLImport(cmd *cobra.Command, input, target string, force, newInstance, merge, asStandalone bool) error {
 	if asStandalone && force {
-		return &cliError{Message: "--as-standalone cannot be combined with --force", Kind: kindValidation, ExitCode: ExitValidation}
+		return &cli.Error{Message: "--as-standalone cannot be combined with --force", Kind: cli.KindValidation, ExitCode: cli.ExitValidation}
 	}
 	if asStandalone && merge {
-		return &cliError{Message: "--as-standalone cannot be combined with --merge", Kind: kindValidation, ExitCode: ExitValidation}
+		return &cli.Error{Message: "--as-standalone cannot be combined with --merge", Kind: cli.KindValidation, ExitCode: cli.ExitValidation}
 	}
 	if merge && force {
-		return &cliError{Message: "--force cannot be combined with --merge", Kind: kindValidation, ExitCode: ExitValidation}
+		return &cli.Error{Message: "--force cannot be combined with --merge", Kind: cli.KindValidation, ExitCode: cli.ExitValidation}
 	}
 	if merge && newInstance {
-		return &cliError{Message: "--new-instance cannot be combined with --merge", Kind: kindValidation, ExitCode: ExitValidation}
+		return &cli.Error{Message: "--new-instance cannot be combined with --merge", Kind: cli.KindValidation, ExitCode: cli.ExitValidation}
 	}
 	if input == "" {
-		return &cliError{Message: "import requires --input", Kind: kindValidation, ExitCode: ExitValidation}
+		return &cli.Error{Message: "import requires --input", Kind: cli.KindValidation, ExitCode: cli.ExitValidation}
 	}
 	if target == "" {
-		return &cliError{Message: "import requires --target", Kind: kindValidation, ExitCode: ExitValidation}
+		return &cli.Error{Message: "import requires --target", Kind: cli.KindValidation, ExitCode: cli.ExitValidation}
 	}
 	if err := refuseRunningDaemonWithMessage(cmd.Context(),
 		"daemon is running in the current KATA_HOME; stop it before importing, or restore to a fresh SQLite path from a separate idle KATA_HOME"); err != nil {
@@ -162,12 +164,12 @@ func runKataJSONLImport(cmd *cobra.Command, input, target string, force, newInst
 	}
 	if targetExists && !force {
 		if asStandalone {
-			return &cliError{Message: "standalone copy requires a fresh target; choose another --target", Kind: kindValidation, ExitCode: ExitValidation}
+			return &cli.Error{Message: "standalone copy requires a fresh target; choose another --target", Kind: cli.KindValidation, ExitCode: cli.ExitValidation}
 		}
-		return &cliError{
+		return &cli.Error{
 			Message:  "target already exists; pass --force to replace it",
-			Kind:     kindValidation,
-			ExitCode: ExitValidation,
+			Kind:     cli.KindValidation,
+			ExitCode: cli.ExitValidation,
 		}
 	}
 	if force && targetExists && !mainExists {
@@ -214,19 +216,19 @@ func projectMergeError(err error) error {
 	if _, ok := errors.AsType[*db.ProjectMergeUIDCollisionError](err); !ok {
 		return err
 	}
-	return &cliError{
+	return &cli.Error{
 		Message:  err.Error(),
-		Kind:     kindConflict,
+		Kind:     cli.KindConflict,
 		Code:     "project_merge_uid_conflict",
-		ExitCode: ExitConflict,
-		cause:    err,
+		ExitCode: cli.ExitConflict,
+		Cause:    err,
 	}
 }
 
 func runSQLiteJSONLMerge(cmd *cobra.Command, input, target string) error {
 	if _, err := os.Stat(target); err != nil {
 		if errors.Is(err, os.ErrNotExist) {
-			return &cliError{Message: "merge target does not exist", Kind: kindValidation, ExitCode: ExitValidation}
+			return &cli.Error{Message: "merge target does not exist", Kind: cli.KindValidation, ExitCode: cli.ExitValidation}
 		}
 		return fmt.Errorf("stat merge target: %w", err)
 	}
@@ -235,7 +237,7 @@ func runSQLiteJSONLMerge(cmd *cobra.Command, input, target string) error {
 		return fmt.Errorf("inspect merge target: %w", err)
 	}
 	if version == 0 {
-		return &cliError{Message: "merge target is not initialized", Kind: kindValidation, ExitCode: ExitValidation}
+		return &cli.Error{Message: "merge target is not initialized", Kind: cli.KindValidation, ExitCode: cli.ExitValidation}
 	}
 	in, err := os.Open(input) //nolint:gosec // import path is user-provided CLI input
 	if err != nil {
@@ -270,7 +272,7 @@ func runPostgresJSONLMerge(cmd *cobra.Command, input, target string) error {
 		return err
 	}
 	if version == 0 {
-		return &cliError{Message: "merge target does not exist", Kind: kindValidation, ExitCode: ExitValidation}
+		return &cli.Error{Message: "merge target does not exist", Kind: cli.KindValidation, ExitCode: cli.ExitValidation}
 	}
 	in, err := os.Open(input) //nolint:gosec // import path is user-provided CLI input
 	if err != nil {
@@ -306,12 +308,12 @@ func runPostgresJSONLImport(cmd *cobra.Command, input, target string, force, new
 	}
 	if version != 0 && !force {
 		if asStandalone {
-			return &cliError{Message: "standalone copy requires a fresh target; choose another --target", Kind: kindValidation, ExitCode: ExitValidation}
+			return &cli.Error{Message: "standalone copy requires a fresh target; choose another --target", Kind: cli.KindValidation, ExitCode: cli.ExitValidation}
 		}
-		return &cliError{
+		return &cli.Error{
 			Message:  "target already exists; pass --force to replace it",
-			Kind:     kindValidation,
-			ExitCode: ExitValidation,
+			Kind:     cli.KindValidation,
+			ExitCode: cli.ExitValidation,
 		}
 	}
 	in, err := os.Open(input) //nolint:gosec // import path is user-provided CLI input
@@ -370,13 +372,13 @@ func removeFreshPostgresTargetAfterFailure(
 }
 
 func writeImportSuccess(cmd *cobra.Command, target string) error {
-	if flags.Quiet || currentOutputMode() == outputJSON {
+	if cli.Flags.Quiet || cli.CurrentOutputMode() == cli.OutputJSON {
 		return nil
 	}
 	var err error
-	switch currentOutputMode() {
-	case outputAgent:
-		_, err = fmt.Fprintf(cmd.OutOrStdout(), "OK import source_format=kata target=%s\n", agentValue(target))
+	switch cli.CurrentOutputMode() {
+	case cli.OutputAgent:
+		_, err = fmt.Fprintf(cmd.OutOrStdout(), "OK import source_format=kata target=%s\n", cli.AgentValue(target))
 	default:
 		_, err = fmt.Fprintf(cmd.OutOrStdout(), "imported %s\n", target)
 	}

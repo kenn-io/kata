@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/kata/internal/cli"
 	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/hooks"
 	"go.kenn.io/kata/internal/version"
@@ -53,7 +54,7 @@ func TestCLIActionHeadersAndTelemetryAdmission(t *testing.T) {
 			env.URL = server.URL
 			stubIsTTY(t, true)
 			t.Setenv(hooks.HookVersionEnv, "")
-			t.Cleanup(func() { cliUseTarget.Store(nil) })
+			t.Cleanup(func() { cli.UseTarget.Store(nil) })
 			settledCLIUse(t, func(t *testing.T) {
 				_, err = runCmdOutput(t, env, "create", "Example task", "--workspace", dir)
 				require.NoError(t, err)

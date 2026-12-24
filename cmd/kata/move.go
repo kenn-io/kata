@@ -11,6 +11,8 @@ import (
 	"strconv"
 
 	"github.com/spf13/cobra"
+
+	"go.kenn.io/kata/internal/cli"
 	"go.kenn.io/kata/internal/teammate/selection"
 	"go.kenn.io/kata/internal/textsafe"
 	kataclient "go.kenn.io/kata/pkg/client"
@@ -49,10 +51,10 @@ assigned in the target project.`,
 			return runMoveBatch(cmd, args, refsFrom)
 		},
 	}
-	registerDryRunFlags(cmd, &dryRun, "validate and preview without mutating")
+	cli.RegisterDryRunFlags(cmd, &dryRun, "validate and preview without mutating")
 	cmd.Flags().BoolVar(&single, "single", false, "move only the selected issue")
 	cmd.Flags().StringVar(&refsFrom, "refs-from", "", "read ref or ref<TAB>project per line from a file")
-	addCommentFlag(cmd)
+	cli.AddCommentFlag(cmd)
 	return cmd
 }
 
@@ -75,20 +77,20 @@ type moveResponseWire struct {
 }
 
 func runMove(cmd *cobra.Command, rawRef, targetProject string, dryRun, single bool) error {
-	comment, handle, err := prepareFollowupComment(cmd)
+	comment, handle, err := cli.PrepareFollowupComment(cmd)
 	if err != nil {
 		return err
 	}
-	ctx, baseURL, pid, ref, err := resolveIssueRefForWrite(cmd, rawRef, dryRun)
+	ctx, baseURL, pid, ref, err := cli.ResolveIssueRefForWrite(cmd, rawRef, dryRun)
 	if err != nil {
 		return err
 	}
-	client, err := httpClientFor(ctx, baseURL)
+	client, err := cli.HTTPClientFor(ctx, baseURL)
 	if err != nil {
 		return err
 	}
 	if dryRun {
-		if err := requireDaemonAPIVersion(ctx, client, baseURL, apiVersionMoveDryRun, "move --dry-run"); err != nil {
+		if err := cli.RequireDaemonAPIVersion(ctx, client, baseURL, cli.APIVersionMoveDryRun, "move --dry-run"); err != nil {
 			return err
 		}
 	}
@@ -96,24 +98,24 @@ func runMove(cmd *cobra.Command, rawRef, targetProject string, dryRun, single bo
 	// Older daemons move only the selected issue and reject the single field.
 	// Never silently turn the default subtree move into a single-issue move.
 	subtreeSupported := true
-	if err := requireDaemonAPIVersion(ctx, client, baseURL, apiVersionMoveSubtree, "subtree move"); err != nil {
-		compatibility, oldDaemon := errors.AsType[*cliError](err)
+	if err := cli.RequireDaemonAPIVersion(ctx, client, baseURL, cli.APIVersionMoveSubtree, "subtree move"); err != nil {
+		compatibility, oldDaemon := errors.AsType[*cli.Error](err)
 		if !single || !oldDaemon || compatibility.Code != "daemon_api_too_old" {
 			return err
 		}
 		subtreeSupported = false
 	}
 
-	target, err := resolveProjectSelector(
-		daemonAPI{ctx: ctx, client: client, baseURL: baseURL}, targetProject)
+	target, err := cli.ResolveProjectSelector(
+		cli.DaemonAPI{Ctx: ctx, Client: client, BaseURL: baseURL}, targetProject)
 	if err != nil {
 		return err
 	}
 	if target.UID == "" {
-		return &cliError{
+		return &cli.Error{
 			Message:  fmt.Sprintf("project %q has no UID", target.Name),
-			Kind:     kindValidation,
-			ExitCode: ExitValidation,
+			Kind:     cli.KindValidation,
+			ExitCode: cli.ExitValidation,
 		}
 	}
 	// Showing an issue may refresh federation claims. Previews obtain the
@@ -132,7 +134,7 @@ func runMove(cmd *cobra.Command, rawRef, targetProject string, dryRun, single bo
 			return err
 		}
 	}
-	actor, _ := resolveActor(ctx, flags.As, nil)
+	actor, _ := cli.ResolveActor(ctx, cli.Flags.As, nil)
 	apiClient, err := kataclient.NewWithHTTPClient(baseURL, client)
 	if err != nil {
 		return err
@@ -140,9 +142,9 @@ func runMove(cmd *cobra.Command, rawRef, targetProject string, dryRun, single bo
 	request := moveRequest(pid, ref.RefForAPI, actor, target.UID, sourceIssue.Revision, dryRun, single && subtreeSupported)
 	response, callErr := apiClient.MoveIssueWithResponse(selection.WithTranscriptProject(ctx, target.Name), request)
 	if response == nil {
-		return externalCLITransportError(response, callErr)
+		return cli.ExternalCLITransportError(response, callErr)
 	}
-	if err := externalCLIResponseError(response.StatusCode, response.Body, callErr); err != nil {
+	if err := cli.ExternalCLIResponseError(response.StatusCode, response.Body, callErr); err != nil {
 		return err
 	}
 	bs := response.Body
@@ -165,7 +167,7 @@ func runMove(cmd *cobra.Command, rawRef, targetProject string, dryRun, single bo
 		}
 		return printMovePreview(cmd, sourceProject, moved.Issue.ShortID, target.Name, moved.Issues, refs)
 	}
-	if err := postFollowupComment(ctx, client, baseURL, moved.Issue.ProjectID, moved.Issue.ShortID, actor, comment, handle); err != nil {
+	if err := cli.PostFollowupComment(ctx, client, baseURL, moved.Issue.ProjectID, moved.Issue.ShortID, actor, comment, handle); err != nil {
 		return err
 	}
 	return printMove(cmd, bs, sourceProject, sourceIssue.ShortID, target.Name)
@@ -192,7 +194,7 @@ func moveSourceProjectName(ctx context.Context, client *http.Client, baseURL str
 	if currentProjectID == 0 || currentProjectID == requestedProjectID {
 		return requestedName, nil
 	}
-	project, err := resolveProjectByID(daemonAPI{ctx: ctx, client: client, baseURL: baseURL}, currentProjectID, false)
+	project, err := cli.ResolveProjectByID(cli.DaemonAPI{Ctx: ctx, Client: client, BaseURL: baseURL}, currentProjectID, false)
 	if err != nil {
 		return "", err
 	}
@@ -206,7 +208,7 @@ func moveIssueRefs(ctx context.Context, client *http.Client, baseURL string, nam
 	for _, issue := range issues {
 		name, known := names[issue.ProjectID]
 		if !known {
-			project, err := resolveProjectByID(daemonAPI{ctx: ctx, client: client, baseURL: baseURL}, issue.ProjectID, false)
+			project, err := cli.ResolveProjectByID(cli.DaemonAPI{Ctx: ctx, Client: client, BaseURL: baseURL}, issue.ProjectID, false)
 			if err != nil {
 				return nil, err
 			}
@@ -236,9 +238,9 @@ func fetchMoveIssue(ctx context.Context, client *http.Client, baseURL string, pr
 func fetchIssueByUID(ctx context.Context, client *kataclient.Client, uid string) (moveIssueWire, error) {
 	response, callErr := client.ShowIssueByUIDWithResponse(ctx, &generated.ShowIssueByUIDRequestOptions{PathParams: &generated.ShowIssueByUIDPath{UID: uid}})
 	if response == nil {
-		return moveIssueWire{}, externalCLITransportError(response, callErr)
+		return moveIssueWire{}, cli.ExternalCLITransportError(response, callErr)
 	}
-	if err := externalCLIResponseError(response.StatusCode, response.Body, callErr); err != nil {
+	if err := cli.ExternalCLIResponseError(response.StatusCode, response.Body, callErr); err != nil {
 		return moveIssueWire{}, err
 	}
 	var out struct {
@@ -249,10 +251,10 @@ func fetchIssueByUID(ctx context.Context, client *kataclient.Client, uid string)
 }
 
 func printMove(cmd *cobra.Command, bs []byte, sourceProject, oldShortID, targetProject string) error {
-	mode := currentOutputMode()
-	if mode == outputJSON {
+	mode := cli.CurrentOutputMode()
+	if mode == cli.OutputJSON {
 		var buf bytes.Buffer
-		if err := emitJSON(&buf, jsontext.Value(bs)); err != nil {
+		if err := cli.EmitJSON(&buf, jsontext.Value(bs)); err != nil {
 			return err
 		}
 		_, err := fmt.Fprint(cmd.OutOrStdout(), buf.String())
@@ -270,27 +272,27 @@ func printMove(cmd *cobra.Command, bs []byte, sourceProject, oldShortID, targetP
 			descendants = append(descendants, issue)
 		}
 	}
-	if mode == outputAgent {
+	if mode == cli.OutputAgent {
 		if _, err := fmt.Fprintf(cmd.OutOrStdout(), "OK move %s changed=%t dry_run=%t\n",
-			agentValue(oldRef), b.Changed, false); err != nil {
+			cli.AgentValue(oldRef), b.Changed, false); err != nil {
 			return err
 		}
-		if err := writeAgentKVRow(cmd.OutOrStdout(),
-			agentRowField("from", oldRef),
-			agentRowField("to", newRef),
-			agentRowField("event_id", strconv.FormatInt(b.EventID, 10)),
+		if err := cli.WriteAgentKVRow(cmd.OutOrStdout(),
+			cli.AgentRowField("from", oldRef),
+			cli.AgentRowField("to", newRef),
+			cli.AgentRowField("event_id", strconv.FormatInt(b.EventID, 10)),
 		); err != nil {
 			return err
 		}
 		for _, issue := range descendants {
-			if err := writeAgentKVRow(cmd.OutOrStdout(), agentRowField("descendant_uid", issue.UID),
-				agentRowField("to", moveQualifiedID(targetProject, issue.ShortID)), agentRowField("title", issue.Title)); err != nil {
+			if err := cli.WriteAgentKVRow(cmd.OutOrStdout(), cli.AgentRowField("descendant_uid", issue.UID),
+				cli.AgentRowField("to", moveQualifiedID(targetProject, issue.ShortID)), cli.AgentRowField("title", issue.Title)); err != nil {
 				return err
 			}
 		}
 		return nil
 	}
-	if flags.Quiet {
+	if cli.Flags.Quiet {
 		return nil
 	}
 	if _, err := fmt.Fprintf(cmd.OutOrStdout(), "%s %s to %s\n",
@@ -307,12 +309,12 @@ func printMove(cmd *cobra.Command, bs []byte, sourceProject, oldShortID, targetP
 }
 
 func printMovePreview(cmd *cobra.Command, sourceProject, oldShortID, targetProject string, issues []moveIssueWire, refs []string) error {
-	if flags.Quiet {
+	if cli.Flags.Quiet {
 		return nil
 	}
 	oldRef := moveQualifiedID(sourceProject, oldShortID)
-	mode := currentOutputMode()
-	if mode == outputJSON {
+	mode := cli.CurrentOutputMode()
+	if mode == cli.OutputJSON {
 		var buf bytes.Buffer
 		payload := map[string]any{
 			"dry_run":         true,
@@ -322,22 +324,22 @@ func printMovePreview(cmd *cobra.Command, sourceProject, oldShortID, targetProje
 			"target_ref_note": "target short_id is assigned by the daemon during move",
 			"issues":          issues,
 		}
-		if err := emitJSON(&buf, payload); err != nil {
+		if err := cli.EmitJSON(&buf, payload); err != nil {
 			return err
 		}
 		_, err := fmt.Fprint(cmd.OutOrStdout(), buf.String())
 		return err
 	}
-	if mode == outputAgent {
-		if _, err := fmt.Fprintf(cmd.OutOrStdout(), "OK move %s changed=false dry_run=true\n", agentValue(oldRef)); err != nil {
+	if mode == cli.OutputAgent {
+		if _, err := fmt.Fprintf(cmd.OutOrStdout(), "OK move %s changed=false dry_run=true\n", cli.AgentValue(oldRef)); err != nil {
 			return err
 		}
 		for index, issue := range issues {
-			if err := writeAgentKVRow(cmd.OutOrStdout(), agentRowField("uid", issue.UID), agentRowField("ref", refs[index]), agentRowField("short_id", issue.ShortID), agentRowField("project_uid", issue.ProjectUID), agentRowField("title", issue.Title)); err != nil {
+			if err := cli.WriteAgentKVRow(cmd.OutOrStdout(), cli.AgentRowField("uid", issue.UID), cli.AgentRowField("ref", refs[index]), cli.AgentRowField("short_id", issue.ShortID), cli.AgentRowField("project_uid", issue.ProjectUID), cli.AgentRowField("title", issue.Title)); err != nil {
 				return err
 			}
 		}
-		return writeAgentKVRow(cmd.OutOrStdout(), agentRowField("from", oldRef), agentRowField("to_project", targetProject))
+		return cli.WriteAgentKVRow(cmd.OutOrStdout(), cli.AgentRowField("from", oldRef), cli.AgentRowField("to_project", targetProject))
 	}
 	_, err := fmt.Fprintf(cmd.OutOrStdout(),
 		"dry-run: would move %s to project %s; target short_id will be assigned by the daemon\n",

@@ -15,12 +15,15 @@ import (
 	"strings"
 
 	"github.com/spf13/cobra"
+	"go.kenn.io/kit/atomicfile"
+
+	"go.kenn.io/kata/internal/cli"
 	"go.kenn.io/kata/internal/metadata"
 	"go.kenn.io/kata/internal/textsafe"
-	"go.kenn.io/kit/atomicfile"
 )
 
-func newAttachmentCmd() *cobra.Command {
+// newAttachmentCmd adds setup, which prepares the daemon that stores the files.
+func newAttachmentCmd(setup *cobra.Command) *cobra.Command {
 	root := &cobra.Command{Use: "attachments", Short: "attach and download issue files"}
 	for _, action := range []string{"add", "ls", "get", "rm"} {
 		var output string
@@ -41,17 +44,17 @@ func newAttachmentCmd() *cobra.Command {
 			cmd.Flags().BoolVar(&force, "force", false, "replace the destination")
 		}
 		cmd.RunE = func(cmd *cobra.Command, args []string) error {
-			ctx, base, pid, ref, err := resolveIssueRefForCommandWithOptions(cmd, args[0], false, action == "add" || action == "rm")
+			ctx, base, pid, ref, err := cli.ResolveIssueRefForCommandWithOptions(cmd, args[0], false, action == "add" || action == "rm")
 			if err != nil {
 				return err
 			}
-			hc, err := longRunningClientFor(ctx, base)
+			hc, err := cli.LongRunningClientFor(ctx, base)
 			if err != nil {
 				return err
 			}
 			if action == "add" {
 				if reuseExisting {
-					if err := requireDaemonAPIVersion(ctx, hc, base, apiVersionDocbankAttachmentReuse, "Docbank attachment reuse"); err != nil {
+					if err := cli.RequireDaemonAPIVersion(ctx, hc, base, cli.APIVersionDocbankAttachmentReuse, "Docbank attachment reuse"); err != nil {
 						return err
 					}
 				}
@@ -83,7 +86,7 @@ func newAttachmentCmd() *cobra.Command {
 			}
 			e, valid := entries[id]
 			if !valid {
-				return externalCLIValidation("attachment_invalid")
+				return cli.ExternalCLIValidation("attachment_invalid")
 			}
 			if output == "" {
 				output = e.Name
@@ -92,11 +95,11 @@ func newAttachmentCmd() *cobra.Command {
 			if err := downloadAttachmentCLI(ctx, hc, endpoint, e, output, force); err != nil {
 				return err
 			}
-			switch currentOutputMode() {
-			case outputJSON:
-				return emitJSON(cmd.OutOrStdout(), map[string]any{"attachment_id": id, "path": output, "size": e.Size, "downloaded": true})
-			case outputAgent:
-				_, err = fmt.Fprintf(cmd.OutOrStdout(), "OK docbank-attachments-get attachment_id=%s path=%s size=%d\n", agentValue(id), agentValue(output), e.Size)
+			switch cli.CurrentOutputMode() {
+			case cli.OutputJSON:
+				return cli.EmitJSON(cmd.OutOrStdout(), map[string]any{"attachment_id": id, "path": output, "size": e.Size, "downloaded": true})
+			case cli.OutputAgent:
+				_, err = fmt.Fprintf(cmd.OutOrStdout(), "OK docbank-attachments-get attachment_id=%s path=%s size=%d\n", cli.AgentValue(id), cli.AgentValue(output), e.Size)
 			}
 			return err
 		}
@@ -104,13 +107,13 @@ func newAttachmentCmd() *cobra.Command {
 	}
 	root.AddCommand(newAttachmentLinkCmd())
 	parent := &cobra.Command{Use: "docbank", Short: "work with Docbank files"}
-	parent.AddCommand(root, newDocbankSetupCmd())
+	parent.AddCommand(root, setup)
 	return parent
 }
 func resolveAttachmentSuffix(ids []string, suffix string) (string, error) {
 	suffix = strings.ToUpper(strings.TrimSpace(suffix))
 	if suffix == "" {
-		return "", externalCLIValidation("attachment id is empty")
+		return "", cli.ExternalCLIValidation("attachment id is empty")
 	}
 	for _, id := range ids {
 		if strings.ToUpper(id) == suffix {
@@ -121,26 +124,26 @@ func resolveAttachmentSuffix(ids []string, suffix string) (string, error) {
 	for _, id := range ids {
 		if strings.HasSuffix(strings.ToUpper(id), suffix) {
 			if match != "" {
-				return "", &cliError{Message: "ambiguous attachment suffix", Kind: kindConflict, ExitCode: ExitConflict}
+				return "", &cli.Error{Message: "ambiguous attachment suffix", Kind: cli.KindConflict, ExitCode: cli.ExitConflict}
 			}
 			match = id
 		}
 	}
 	if match == "" {
-		return "", &cliError{Message: "attachment not found", Kind: kindNotFound, ExitCode: ExitNotFound}
+		return "", &cli.Error{Message: "attachment not found", Kind: cli.KindNotFound, ExitCode: cli.ExitNotFound}
 	}
 	return match, nil
 }
 func printAttachmentsCLI(cmd *cobra.Command, entries map[string]metadata.Attachment) error {
-	if currentOutputMode() == outputJSON {
-		return emitJSON(cmd.OutOrStdout(), map[string]any{"attachments": entries})
+	if cli.CurrentOutputMode() == cli.OutputJSON {
+		return cli.EmitJSON(cmd.OutOrStdout(), map[string]any{"attachments": entries})
 	}
 	ids := make([]string, 0, len(entries))
 	for id := range entries {
 		ids = append(ids, id)
 	}
 	slices.Sort(ids)
-	if currentOutputMode() == outputAgent {
+	if cli.CurrentOutputMode() == cli.OutputAgent {
 		if _, err := fmt.Fprintf(cmd.OutOrStdout(), "OK docbank-attachments-ls count=%d\n", len(ids)); err != nil {
 			return err
 		}
@@ -148,8 +151,8 @@ func printAttachmentsCLI(cmd *cobra.Command, entries map[string]metadata.Attachm
 	for _, id := range ids {
 		e := entries[id]
 		var err error
-		if currentOutputMode() == outputAgent {
-			_, err = fmt.Fprintf(cmd.OutOrStdout(), "- id=%s name=%s media_type=%s size=%d\n", agentValue(id), agentValue(e.Name), agentValue(e.MediaType), e.Size)
+		if cli.CurrentOutputMode() == cli.OutputAgent {
+			_, err = fmt.Fprintf(cmd.OutOrStdout(), "- id=%s name=%s media_type=%s size=%d\n", cli.AgentValue(id), cli.AgentValue(e.Name), cli.AgentValue(e.MediaType), e.Size)
 		} else {
 			_, err = fmt.Fprintf(cmd.OutOrStdout(), "%s  %s  %d bytes  %s\n", textsafe.Line(e.Name), textsafe.Line(e.MediaType), e.Size, id)
 		}
@@ -160,7 +163,7 @@ func printAttachmentsCLI(cmd *cobra.Command, entries map[string]metadata.Attachm
 	return nil
 }
 func addAttachmentsCLI(ctx context.Context, cmd *cobra.Command, c *http.Client, base string, pid int64, ref string, files []string, reuseExisting bool) error {
-	actor, _ := resolveActor(ctx, flags.As, nil)
+	actor, _ := cli.ResolveActor(ctx, cli.Flags.As, nil)
 	type outcome struct {
 		File  string `json:"file"`
 		ID    string `json:"attachment_id"`
@@ -176,7 +179,7 @@ func addAttachmentsCLI(ctx context.Context, cmd *cobra.Command, c *http.Client, 
 			failures = append(failures, err)
 		}
 		out = append(out, result)
-		if currentOutputMode() == outputHuman && !flags.Quiet {
+		if cli.CurrentOutputMode() == cli.OutputHuman && !cli.Flags.Quiet {
 			state := id
 			if err != nil {
 				state = err.Error()
@@ -186,19 +189,19 @@ func addAttachmentsCLI(ctx context.Context, cmd *cobra.Command, c *http.Client, 
 			}
 		}
 	}
-	switch currentOutputMode() {
-	case outputJSON:
-		if err := emitJSON(cmd.OutOrStdout(), map[string]any{"results": out}); err != nil {
+	switch cli.CurrentOutputMode() {
+	case cli.OutputJSON:
+		if err := cli.EmitJSON(cmd.OutOrStdout(), map[string]any{"results": out}); err != nil {
 			return err
 		}
-	case outputAgent:
+	case cli.OutputAgent:
 		if len(failures) == 0 {
 			if _, err := fmt.Fprintf(cmd.OutOrStdout(), "OK docbank-attachments-add count=%d\n", len(out)); err != nil {
 				return err
 			}
 		}
 		for _, result := range out {
-			if _, err := fmt.Fprintf(cmd.OutOrStdout(), "- file=%s attachment_id=%s error=%s\n", agentValue(result.File), agentValue(result.ID), agentValue(result.Error)); err != nil {
+			if _, err := fmt.Fprintf(cmd.OutOrStdout(), "- file=%s attachment_id=%s error=%s\n", cli.AgentValue(result.File), cli.AgentValue(result.ID), cli.AgentValue(result.Error)); err != nil {
 				return err
 			}
 		}
@@ -208,7 +211,7 @@ func addAttachmentsCLI(ctx context.Context, cmd *cobra.Command, c *http.Client, 
 func uploadAttachmentCLI(ctx context.Context, c *http.Client, base string, pid int64, ref, actor, filename string, reuseExisting bool) (string, error) {
 	file, err := os.Open(filename) //nolint:gosec // The operator selects the source file.
 	if err != nil {
-		return "", externalCLIValidation(err.Error())
+		return "", cli.ExternalCLIValidation(err.Error())
 	}
 	defer func() { _ = file.Close() }()
 	info, err := file.Stat()
@@ -235,7 +238,7 @@ func uploadAttachmentCLI(ctx context.Context, c *http.Client, base string, pid i
 	if err != nil {
 		return "", err
 	}
-	if err := externalCLIResponseError(resp.StatusCode, raw, nil); err != nil {
+	if err := cli.ExternalCLIResponseError(resp.StatusCode, raw, nil); err != nil {
 		return "", err
 	}
 	var out struct {
@@ -249,7 +252,7 @@ func uploadAttachmentCLI(ctx context.Context, c *http.Client, base string, pid i
 func downloadAttachmentCLI(ctx context.Context, c *http.Client, endpoint string, e metadata.Attachment, dest string, force bool) error {
 	if !force {
 		if _, err := os.Lstat(dest); err == nil {
-			return &cliError{Message: "destination already exists (use --force)", Kind: kindConflict, ExitCode: ExitConflict}
+			return &cli.Error{Message: "destination already exists (use --force)", Kind: cli.KindConflict, ExitCode: cli.ExitConflict}
 		} else if !os.IsNotExist(err) {
 			return err
 		}
@@ -266,7 +269,7 @@ func downloadAttachmentCLI(ctx context.Context, c *http.Client, endpoint string,
 	if resp.StatusCode != http.StatusOK {
 		b, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 		unexpected := fmt.Errorf("unexpected HTTP status %d downloading attachment", resp.StatusCode)
-		return externalCLIResponseError(resp.StatusCode, b, unexpected)
+		return cli.ExternalCLIResponseError(resp.StatusCode, b, unexpected)
 	}
 	temp, err := os.CreateTemp(filepath.Dir(dest), ".kata-attachment-*")
 	if err != nil {

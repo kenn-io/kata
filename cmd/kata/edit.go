@@ -9,6 +9,8 @@ import (
 	"strings"
 
 	"github.com/spf13/cobra"
+
+	"go.kenn.io/kata/internal/cli"
 	kataclient "go.kenn.io/kata/pkg/client"
 	"go.kenn.io/kata/pkg/client/generated"
 )
@@ -16,7 +18,7 @@ import (
 func newEditCmd() *cobra.Command {
 	var (
 		title                   string
-		src                     BodySources
+		src                     cli.BodySources
 		owner                   string
 		priority                string
 		expectedContentRevision int64
@@ -63,37 +65,37 @@ idempotent. Labels use kata label; metadata uses kata meta.`,
 	// --parent and --remove-parent are at-most-one. We accept them as
 	// StringSliceVar so duplicate flags are visible to collapseSingletonRef
 	// rather than silently last-winning under cobra's StringVar.
-	cmd.Flags().Var(newRefSliceValue(&parentRefSlice), "parent",
-		"set parent to <ref> (replaces existing; containment only; does not gate readiness; ≤1; "+issueRefHelp+")")
-	cmd.Flags().Var(newRefSliceValue(&blocks), "blocks",
-		"this issue blocks <ref> (this must finish before <ref> can; repeatable; "+issueRefHelp+")")
-	cmd.Flags().Var(newRefSliceValue(&blockedBy), "blocked-by",
-		"this issue is blocked by <ref> (<ref> must finish before this; repeatable; "+issueRefHelp+")")
-	cmd.Flags().Var(newRefSliceValue(&related), "related",
-		"this issue is related to <ref> (symmetric, no ordering; repeatable; "+issueRefHelp+")")
-	cmd.Flags().Var(newRefSliceValue(&removeParentRefSlice), "remove-parent",
-		"remove parent (strict: ref must equal the current parent or 409; "+issueRefHelp+")")
-	cmd.Flags().Var(newRefSliceValue(&removeBlocks), "remove-blocks",
-		"remove blocks→<ref> (idempotent: no error if no such link or <ref> is missing; repeatable; "+issueRefHelp+")")
-	cmd.Flags().Var(newRefSliceValue(&removeBlockedBy), "remove-blocked-by",
-		"remove blocked-by←<ref> (idempotent; repeatable; "+issueRefHelp+")")
-	cmd.Flags().Var(newRefSliceValue(&removeRelated), "remove-related",
-		"remove related↔<ref> (idempotent; repeatable; "+issueRefHelp+")")
-	addCommentFlag(cmd)
+	cmd.Flags().Var(cli.NewRefSliceValue(&parentRefSlice), "parent",
+		"set parent to <ref> (replaces existing; containment only; does not gate readiness; ≤1; "+cli.IssueRefHelp+")")
+	cmd.Flags().Var(cli.NewRefSliceValue(&blocks), "blocks",
+		"this issue blocks <ref> (this must finish before <ref> can; repeatable; "+cli.IssueRefHelp+")")
+	cmd.Flags().Var(cli.NewRefSliceValue(&blockedBy), "blocked-by",
+		"this issue is blocked by <ref> (<ref> must finish before this; repeatable; "+cli.IssueRefHelp+")")
+	cmd.Flags().Var(cli.NewRefSliceValue(&related), "related",
+		"this issue is related to <ref> (symmetric, no ordering; repeatable; "+cli.IssueRefHelp+")")
+	cmd.Flags().Var(cli.NewRefSliceValue(&removeParentRefSlice), "remove-parent",
+		"remove parent (strict: ref must equal the current parent or 409; "+cli.IssueRefHelp+")")
+	cmd.Flags().Var(cli.NewRefSliceValue(&removeBlocks), "remove-blocks",
+		"remove blocks→<ref> (idempotent: no error if no such link or <ref> is missing; repeatable; "+cli.IssueRefHelp+")")
+	cmd.Flags().Var(cli.NewRefSliceValue(&removeBlockedBy), "remove-blocked-by",
+		"remove blocked-by←<ref> (idempotent; repeatable; "+cli.IssueRefHelp+")")
+	cmd.Flags().Var(cli.NewRefSliceValue(&removeRelated), "remove-related",
+		"remove related↔<ref> (idempotent; repeatable; "+cli.IssueRefHelp+")")
+	cli.AddCommentFlag(cmd)
 
 	// RunE is set after flag registration so we can reference cmd.Flags().Changed.
 	cmd.RunE = func(cmd *cobra.Command, args []string) error {
-		comment, handle, err := prepareFollowupComment(cmd)
+		comment, handle, err := cli.PrepareFollowupComment(cmd)
 		if err != nil {
 			return err
 		}
 		payload := map[string]any{}
 		if cmd.Flags().Changed("title") {
 			if strings.TrimSpace(title) == "" {
-				return &cliError{
+				return &cli.Error{
 					Message:  "--title must not be empty (omit the flag to keep the existing title)",
-					Kind:     kindValidation,
-					ExitCode: ExitValidation,
+					Kind:     cli.KindValidation,
+					ExitCode: cli.ExitValidation,
 				}
 			}
 			payload["title"] = title
@@ -101,15 +103,15 @@ idempotent. Labels use kata label; metadata uses kata meta.`,
 		src.BodySet = cmd.Flags().Changed("body")
 		src.FileSet = cmd.Flags().Changed("body-file")
 		if src.BodySet || src.FileSet || src.Stdin {
-			body, err := resolveBody(src, cmd.InOrStdin())
+			body, err := cli.ResolveBody(src, cmd.InOrStdin())
 			if err != nil {
 				return err
 			}
 			if body == "" && !src.BodySet {
-				return &cliError{
+				return &cli.Error{
 					Message:  `body from --body-file or --body-stdin is empty; to clear the body pass --body ""`,
-					Kind:     kindValidation,
-					ExitCode: ExitValidation,
+					Kind:     cli.KindValidation,
+					ExitCode: cli.ExitValidation,
 				}
 			}
 			payload["body"] = body
@@ -133,22 +135,22 @@ idempotent. Labels use kata label; metadata uses kata meta.`,
 		// Relationship checks need canonical identity before submission.
 		// Ordinary edits resolve the project inside the mutation instead.
 		withLinks := len(parentRefSlice)+len(removeParentRefSlice)+len(blocks)+len(blockedBy)+len(related)+len(removeBlocks)+len(removeBlockedBy)+len(removeRelated) > 0
-		project, issue, err := prepareIssueMutation(cmd, args[0], withLinks)
+		project, issue, err := cli.PrepareIssueMutation(cmd, args[0], withLinks)
 		if err != nil {
 			return err
 		}
-		ctx, baseURL, pid := project.api.ctx, project.api.baseURL, project.id
+		ctx, baseURL, pid := project.API.Ctx, project.API.BaseURL, project.ID
 		if cmd.Flags().Changed("expected-content-revision") {
 			if expectedContentRevision < 0 {
-				return &cliError{Message: "--expected-content-revision must be non-negative", Kind: kindValidation, ExitCode: ExitValidation}
+				return &cli.Error{Message: "--expected-content-revision must be non-negative", Kind: cli.KindValidation, ExitCode: cli.ExitValidation}
 			}
-			if err := requireDaemonAPIVersion(ctx, project.api.client, baseURL, "0.53.0", "--expected-content-revision"); err != nil {
+			if err := cli.RequireDaemonAPIVersion(ctx, project.API.Client, baseURL, "0.53.0", "--expected-content-revision"); err != nil {
 				return err
 			}
 		}
 
 		// --parent and --remove-parent are at-most-one but accept any of
-		// short_id, qualified ("other#abc4"), or ULID. singletonRefToWire
+		// short_id, qualified ("other#abc4"), or ULID. SingletonRefToWire
 		// rejects only when distinct refs resolve to *different* issues, so
 		// equivalent forms (e.g. `--parent abc4 --parent kata#abc4`) succeed.
 		// issue.ProjectName is the URL issue's canonical project. Bare refs resolve
@@ -156,13 +158,13 @@ idempotent. Labels use kata label; metadata uses kata meta.`,
 		// resolve globally. The daemon enforces archived/existence rules.
 		var parentRef, removeParentRef string
 		if cmd.Flags().Changed("parent") {
-			parentRef, err = singletonRefToWire(parentRefSlice, "--parent", issue.ProjectName)
+			parentRef, err = cli.SingletonRefToWire(parentRefSlice, "--parent", issue.ProjectName)
 			if err != nil {
 				return err
 			}
 		}
 		if cmd.Flags().Changed("remove-parent") {
-			removeParentRef, err = singletonRefToWire(removeParentRefSlice, "--remove-parent", issue.ProjectName)
+			removeParentRef, err = cli.SingletonRefToWire(removeParentRefSlice, "--remove-parent", issue.ProjectName)
 			if err != nil {
 				return err
 			}
@@ -182,18 +184,18 @@ idempotent. Labels use kata label; metadata uses kata meta.`,
 		// `actor` is added below and doesn't count toward "real" mutations.
 		hasMutation := len(payload) > 0
 		if !hasMutation {
-			return &cliError{
+			return &cli.Error{
 				Message: "pass at least one of --title, --body, --body-file, --body-stdin, --owner, --priority, " +
 					"--parent, --blocks, --blocked-by, --related, " +
 					"--remove-parent, --remove-blocks, --remove-blocked-by, --remove-related",
-				Kind:     kindValidation,
-				ExitCode: ExitValidation,
+				Kind:     cli.KindValidation,
+				ExitCode: cli.ExitValidation,
 			}
 		}
 		if cmd.Flags().Changed("expected-content-revision") {
 			payload["expected_content_revision"] = expectedContentRevision
 		}
-		actor, _ := resolveActor(ctx, flags.As, nil)
+		actor, _ := cli.ResolveActor(ctx, cli.Flags.As, nil)
 		payload["actor"] = actor
 		encoded, err := json.Marshal(payload)
 		if err != nil {
@@ -203,13 +205,13 @@ idempotent. Labels use kata label; metadata uses kata meta.`,
 		if err := json.Unmarshal(encoded, &request); err != nil {
 			return err
 		}
-		apiClient, err := project.generatedClient()
+		apiClient, err := project.GeneratedClient()
 		if err != nil {
 			return err
 		}
-		bs, err := project.send(func() (*http.Response, []byte, error) {
+		bs, err := project.Send(func() (*http.Response, []byte, error) {
 			response, callErr := apiClient.EditIssueWithResponse(ctx, &generated.EditIssueRequestOptions{
-				PathParams: &generated.EditIssuePath{ProjectID: project.selector, Ref: issue.RefForAPI}, Body: &request,
+				PathParams: &generated.EditIssuePath{ProjectID: project.Selector, Ref: issue.RefForAPI}, Body: &request,
 			})
 			if response == nil {
 				return nil, nil, callErr
@@ -219,10 +221,10 @@ idempotent. Labels use kata label; metadata uses kata meta.`,
 		if err != nil {
 			return err
 		}
-		if err := project.comment(bs, actor, comment, handle); err != nil {
+		if err := project.Comment(bs, actor, comment, handle); err != nil {
 			return err
 		}
-		return printMutationWithApplied(cmd, bs, nil, project.name)
+		return cli.PrintMutationWithApplied(cmd, bs, nil, project.Name)
 	}
 	return cmd
 }
@@ -256,10 +258,10 @@ func buildLinksDelta(
 		return nil, nil
 	}
 	if parentSet && parentRm {
-		return nil, &cliError{
+		return nil, &cli.Error{
 			Message:  "--parent and --remove-parent cannot be used in the same call",
-			Kind:     kindValidation,
-			ExitCode: ExitValidation,
+			Kind:     cli.KindValidation,
+			ExitCode: cli.ExitValidation,
 		}
 	}
 
@@ -272,24 +274,24 @@ func buildLinksDelta(
 		removeBlocksRefs, removeBlockedByRefs, removeRelatedRefs []string
 		err                                                      error
 	)
-	if blocksRefs, err = refsToWire(blocks, "--blocks", currentProject); err != nil {
+	if blocksRefs, err = cli.RefsToWire(blocks, "--blocks", currentProject); err != nil {
 		return nil, err
 	}
-	if blockedByRefs, err = refsToWire(blockedBy, "--blocked-by", currentProject); err != nil {
+	if blockedByRefs, err = cli.RefsToWire(blockedBy, "--blocked-by", currentProject); err != nil {
 		return nil, err
 	}
-	if relatedRefs, err = refsToWire(related, "--related", currentProject); err != nil {
+	if relatedRefs, err = cli.RefsToWire(related, "--related", currentProject); err != nil {
 		return nil, err
 	}
 	// Add and remove flags share pure ref parsing. The daemon owns existence,
 	// soft-delete tolerance, and the idempotent-remove contract.
-	if removeBlocksRefs, err = refsToWire(removeBlocks, "--remove-blocks", currentProject); err != nil {
+	if removeBlocksRefs, err = cli.RefsToWire(removeBlocks, "--remove-blocks", currentProject); err != nil {
 		return nil, err
 	}
-	if removeBlockedByRefs, err = refsToWire(removeBlockedBy, "--remove-blocked-by", currentProject); err != nil {
+	if removeBlockedByRefs, err = cli.RefsToWire(removeBlockedBy, "--remove-blocked-by", currentProject); err != nil {
 		return nil, err
 	}
-	if removeRelatedRefs, err = refsToWire(removeRelated, "--remove-related", currentProject); err != nil {
+	if removeRelatedRefs, err = cli.RefsToWire(removeRelated, "--remove-related", currentProject); err != nil {
 		return nil, err
 	}
 
@@ -302,30 +304,30 @@ func buildLinksDelta(
 		blocksRefs, removeBlocksRefs); err != nil {
 		return nil, err
 	} else if conflict != "" {
-		return nil, &cliError{
+		return nil, &cli.Error{
 			Message:  fmt.Sprintf("--blocks and --remove-blocks both target %s", conflict),
-			Kind:     kindValidation,
-			ExitCode: ExitValidation,
+			Kind:     cli.KindValidation,
+			ExitCode: cli.ExitValidation,
 		}
 	}
 	if conflict, err := firstResolvedOverlap(ctx, baseURL, projectID,
 		blockedByRefs, removeBlockedByRefs); err != nil {
 		return nil, err
 	} else if conflict != "" {
-		return nil, &cliError{
+		return nil, &cli.Error{
 			Message:  fmt.Sprintf("--blocked-by and --remove-blocked-by both target %s", conflict),
-			Kind:     kindValidation,
-			ExitCode: ExitValidation,
+			Kind:     cli.KindValidation,
+			ExitCode: cli.ExitValidation,
 		}
 	}
 	if conflict, err := firstResolvedOverlap(ctx, baseURL, projectID,
 		relatedRefs, removeRelatedRefs); err != nil {
 		return nil, err
 	} else if conflict != "" {
-		return nil, &cliError{
+		return nil, &cli.Error{
 			Message:  fmt.Sprintf("--related and --remove-related both target %s", conflict),
-			Kind:     kindValidation,
-			ExitCode: ExitValidation,
+			Kind:     cli.KindValidation,
+			ExitCode: cli.ExitValidation,
 		}
 	}
 
@@ -419,7 +421,7 @@ func refsToUIDs(ctx context.Context, baseURL string, projectID int64, refs []str
 	if len(refs) == 0 {
 		return out, nil
 	}
-	client, err := httpClientFor(ctx, baseURL)
+	client, err := cli.HTTPClientFor(ctx, baseURL)
 	if err != nil {
 		return nil, err
 	}
@@ -435,14 +437,14 @@ func refsToUIDs(ctx context.Context, baseURL string, projectID int64, refs []str
 			PathParams: &generated.ShowIssuePath{ProjectID: projectID, Ref: ref},
 		})
 		if response == nil {
-			return nil, externalCLITransportError(response, callErr)
+			return nil, cli.ExternalCLITransportError(response, callErr)
 		}
 		status, bs := response.StatusCode, response.Body
 		if status == http.StatusNotFound {
 			out[ref] = ""
 			continue
 		}
-		if err := externalCLIResponseError(status, bs, callErr); err != nil {
+		if err := cli.ExternalCLIResponseError(status, bs, callErr); err != nil {
 			return nil, err
 		}
 		var body struct {
@@ -467,17 +469,17 @@ func parseEditPriority(raw string) (*int64, bool, error) {
 	}
 	n, err := strconv.ParseInt(trimmed, 10, 64)
 	if err != nil {
-		return nil, false, &cliError{
+		return nil, false, &cli.Error{
 			Message:  "--priority must be an integer 0..4 or '-' to clear",
-			Kind:     kindValidation,
-			ExitCode: ExitValidation,
+			Kind:     cli.KindValidation,
+			ExitCode: cli.ExitValidation,
 		}
 	}
 	if n < 0 || n > 4 {
-		return nil, false, &cliError{
+		return nil, false, &cli.Error{
 			Message:  "--priority must be between 0 and 4",
-			Kind:     kindValidation,
-			ExitCode: ExitValidation,
+			Kind:     cli.KindValidation,
+			ExitCode: cli.ExitValidation,
 		}
 	}
 	return &n, false, nil

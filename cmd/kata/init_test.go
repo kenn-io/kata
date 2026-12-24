@@ -20,6 +20,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/kata/internal/cli"
+	"go.kenn.io/kata/internal/cli/clitest"
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/testenv"
@@ -32,7 +34,7 @@ func TestInit_HelpExplainsAgentSetupScopes(t *testing.T) {
 		{"--json", "init", "--help"},
 	} {
 		t.Run(strings.Join(args, " "), func(t *testing.T) {
-			out := string(executeRoot(t, newRootCmd(), args...))
+			out := string(executeRoot(t, clitest.NewRootCmd(), args...))
 			for _, text := range []string{
 				"--with-agents: committed guidance for everyone on the repo",
 				"--with-hooks / --with-codex-hooks: this workspace's Claude Code / Codex hooks",
@@ -53,10 +55,10 @@ func TestInit_FreshGitRepoBindsViaRemote(t *testing.T) {
 	runGit(t, dir, "remote", "add", "origin", "https://github.com/wesm/kata.git")
 
 	resetFlags(t)
-	flags.Mode = outputJSON
+	cli.Flags.Mode = cli.OutputJSON
 
 	ctx := t.Context()
-	out, err := callInit(ctx, env.URL, dir, callInitOpts{})
+	out, err := callInit(ctx, env.URL, dir, cli.CallInitOpts{})
 	require.NoError(t, err)
 	assert.Contains(t, out, `"name":"kata"`)
 	assert.NotContains(t, out, `"identity":`)
@@ -69,10 +71,10 @@ func TestInit_AddsLocalToGitignoreWhenAbsent(t *testing.T) {
 	runGit(t, dir, "init", "--quiet")
 	runGit(t, dir, "remote", "add", "origin", "https://github.com/wesm/kata.git")
 
-	flags.Mode = outputJSON
-	t.Cleanup(func() { flags.Mode = "" })
+	cli.Flags.Mode = cli.OutputJSON
+	t.Cleanup(func() { cli.Flags.Mode = "" })
 
-	_, err := callInit(t.Context(), env.URL, dir, callInitOpts{})
+	_, err := callInit(t.Context(), env.URL, dir, cli.CallInitOpts{})
 	require.NoError(t, err)
 
 	content, err := os.ReadFile(filepath.Join(dir, ".gitignore")) //nolint:gosec // test fixture under TempDir
@@ -89,10 +91,10 @@ func TestInit_GitignoreIsIdempotent(t *testing.T) {
 	require.NoError(t, os.WriteFile(filepath.Join(dir, ".gitignore"), //nolint:gosec // test fixture mirrors production .gitignore mode
 		[]byte("node_modules/\n.kata.local.toml\n"), 0o644))
 
-	flags.Mode = outputJSON
-	t.Cleanup(func() { flags.Mode = "" })
+	cli.Flags.Mode = cli.OutputJSON
+	t.Cleanup(func() { cli.Flags.Mode = "" })
 
-	_, err := callInit(t.Context(), env.URL, dir, callInitOpts{})
+	_, err := callInit(t.Context(), env.URL, dir, cli.CallInitOpts{})
 	require.NoError(t, err)
 
 	content, err := os.ReadFile(filepath.Join(dir, ".gitignore")) //nolint:gosec // test fixture under TempDir
@@ -116,10 +118,10 @@ func TestInit_GitignoreLandsAtWorkspaceRoot(t *testing.T) {
 	sub := filepath.Join(root, "internal", "tui")
 	require.NoError(t, os.MkdirAll(sub, 0o755)) //nolint:gosec // test fixture under TempDir
 
-	flags.Mode = outputJSON
-	t.Cleanup(func() { flags.Mode = "" })
+	cli.Flags.Mode = cli.OutputJSON
+	t.Cleanup(func() { cli.Flags.Mode = "" })
 
-	_, err := callInit(t.Context(), env.URL, sub, callInitOpts{})
+	_, err := callInit(t.Context(), env.URL, sub, cli.CallInitOpts{})
 	require.NoError(t, err)
 
 	// .kata.toml is written by the daemon at the git root, not the subdir.
@@ -224,10 +226,10 @@ func TestInit_ExplicitWorkspaceBinding(t *testing.T) {
 	daemon := newFakeDaemon(t)
 
 	err := executeInitSetup(t, daemon.srv.URL, "--project", "demo", "--workspace", sub)
-	var ce *cliError
+	var ce *cli.Error
 	require.ErrorAs(t, err, &ce)
 	assert.Equal(t, "project_binding_conflict", ce.Code)
-	assert.Equal(t, ExitConflict, ce.ExitCode)
+	assert.Equal(t, cli.ExitConflict, ce.ExitCode)
 	assert.Contains(t, ce.Message, fmt.Sprintf("%q", binding))
 	assert.Contains(t, ce.Hint, "set --workspace to its folder")
 	assert.Nil(t, daemon.request())
@@ -279,7 +281,7 @@ func TestInit_ExplicitWorkspaceReplaceEnclosingBinding(t *testing.T) {
 	daemon := newFakeDaemon(t)
 
 	err = executeInitSetup(t, daemon.srv.URL, "--workspace", sub, "--replace", "--project", "demo")
-	var ce *cliError
+	var ce *cli.Error
 	require.ErrorAs(t, err, &ce)
 	assert.Equal(t, "project_binding_conflict", ce.Code)
 	assert.Contains(t, ce.Message, fmt.Sprintf("%q", binding))
@@ -318,7 +320,7 @@ func TestInit_ExplicitWorkspaceEnclosingWrites(t *testing.T) {
 			}
 			daemon := newFakeDaemon(t)
 			err := executeInitSetup(t, daemon.srv.URL, append([]string{"--workspace", sub, "--project", "notes"}, tc.args...)...)
-			var ce *cliError
+			var ce *cli.Error
 			require.ErrorAs(t, err, &ce)
 			assert.Equal(t, "project_binding_conflict", ce.Code)
 			assert.Nil(t, daemon.request())
@@ -374,7 +376,7 @@ func TestInit_ExplicitWorkspaceSymlinkBinding(t *testing.T) {
 			daemon := newFakeDaemon(t)
 
 			err := executeInitSetup(t, daemon.srv.URL, "--replace", "--workspace", workspace, "--project", "demo")
-			var ce *cliError
+			var ce *cli.Error
 			require.ErrorAs(t, err, &ce)
 			assert.Equal(t, "project_binding_conflict", ce.Code)
 			resolvedDir, err := filepath.EvalSymlinks(filepath.Dir(target))
@@ -414,7 +416,7 @@ func TestInit_BindingChangedDuringDaemonRequest(t *testing.T) {
 		}
 	}
 	err := executeInitSetup(t, daemon.srv.URL, "--workspace", workspace)
-	var ce *cliError
+	var ce *cli.Error
 	require.ErrorAs(t, err, &ce)
 	assert.Equal(t, "project_binding_conflict", ce.Code)
 	got, err := os.ReadFile(target) //nolint:gosec // test fixture under TempDir
@@ -451,10 +453,10 @@ func TestInit_RemoteClient_WritesGitignore(t *testing.T) {
 
 	daemonStub := newFakeDaemon(t)
 
-	flags.Mode = outputJSON
-	t.Cleanup(func() { flags.Mode = "" })
+	cli.Flags.Mode = cli.OutputJSON
+	t.Cleanup(func() { cli.Flags.Mode = "" })
 
-	_, err := callInit(t.Context(), daemonStub.srv.URL, dir, callInitOpts{})
+	_, err := callInit(t.Context(), daemonStub.srv.URL, dir, cli.CallInitOpts{})
 	require.NoError(t, err)
 
 	content, err := os.ReadFile(filepath.Join(dir, ".gitignore")) //nolint:gosec // test fixture under TempDir
@@ -475,10 +477,10 @@ func TestInit_RemoteClient_FromSubdir(t *testing.T) {
 
 	daemonStub := newFakeDaemon(t)
 
-	flags.Mode = outputJSON
-	t.Cleanup(func() { flags.Mode = "" })
+	cli.Flags.Mode = cli.OutputJSON
+	t.Cleanup(func() { cli.Flags.Mode = "" })
 
-	_, err := callInit(t.Context(), daemonStub.srv.URL, sub, callInitOpts{})
+	_, err := callInit(t.Context(), daemonStub.srv.URL, sub, cli.CallInitOpts{})
 	require.NoError(t, err)
 
 	assert.FileExists(t, filepath.Join(root, ".kata.toml"))
@@ -507,15 +509,15 @@ name     = "kata"
 
 	daemonStub := newFakeDaemon(t)
 
-	flags.Mode = outputJSON
-	t.Cleanup(func() { flags.Mode = "" })
+	cli.Flags.Mode = cli.OutputJSON
+	t.Cleanup(func() { cli.Flags.Mode = "" })
 
 	_, err := callInit(t.Context(), daemonStub.srv.URL, dir,
-		callInitOpts{Project: "other"})
+		cli.CallInitOpts{Project: "other"})
 	require.Error(t, err)
-	var ce *cliError
+	var ce *cli.Error
 	require.ErrorAs(t, err, &ce)
-	assert.Equal(t, ExitConflict, ce.ExitCode)
+	assert.Equal(t, cli.ExitConflict, ce.ExitCode)
 	assert.Equal(t, "project_binding_conflict", ce.Code,
 		"--json consumers branch on error.code; client-side conflict must match daemon shape")
 
@@ -529,7 +531,7 @@ name     = "kata"
 // client workspace. A daemon too old to pick a name gets the derived one.
 func TestInit_RemoteClient_SendsAliasInfo(t *testing.T) {
 	resetFlags(t)
-	flags.Mode = outputJSON
+	cli.Flags.Mode = cli.OutputJSON
 	initClone := func(apiVersion string) (string, map[string]any) {
 		dir := t.TempDir()
 		runGit(t, dir, "init", "--quiet")
@@ -537,7 +539,7 @@ func TestInit_RemoteClient_SendsAliasInfo(t *testing.T) {
 		daemonStub := newFakeDaemon(t)
 		daemonStub.apiVersion = apiVersion
 
-		_, err := callInit(t.Context(), daemonStub.srv.URL, dir, callInitOpts{})
+		_, err := callInit(t.Context(), daemonStub.srv.URL, dir, cli.CallInitOpts{})
 
 		require.NoError(t, err)
 		return dir, daemonStub.request()
@@ -571,7 +573,7 @@ func TestInit_RemoteClient_SendsAliasInfo(t *testing.T) {
 		return dir, stub
 	}
 	dir, stub := initLocal("")
-	_, err := callInit(t.Context(), stub.srv.URL, dir, callInitOpts{})
+	_, err := callInit(t.Context(), stub.srv.URL, dir, cli.CallInitOpts{})
 	require.NoError(t, err)
 	req = stub.request()
 	alias, ok = req["alias"].(map[string]any)
@@ -591,15 +593,15 @@ func TestInit_RemoteClient_SendsAliasInfo(t *testing.T) {
 	assert.Equal(t, "chosen-local", cfg.Project.Name)
 
 	dir, stub = initLocal(apiVersionBeforeLocalName)
-	_, err = callInit(t.Context(), stub.srv.URL, dir, callInitOpts{})
-	var cliErr *cliError
+	_, err = callInit(t.Context(), stub.srv.URL, dir, cli.CallInitOpts{})
+	var cliErr *cli.Error
 	require.ErrorAs(t, err, &cliErr)
 	assert.Equal(t, "daemon_api_too_old", cliErr.Code)
-	assert.Contains(t, cliErr.Error(), apiVersionInitNameFromLocalPath)
+	assert.Contains(t, cliErr.Error(), cli.APIVersionInitNameFromLocalPath)
 	assert.Nil(t, stub.request())
 	assert.NoFileExists(t, filepath.Join(dir, ".kata.toml"))
 
-	_, err = callInit(t.Context(), stub.srv.URL, dir, callInitOpts{Project: "chosen"})
+	_, err = callInit(t.Context(), stub.srv.URL, dir, cli.CallInitOpts{Project: "chosen"})
 	require.NoError(t, err)
 	assert.Equal(t, "chosen", stub.request()["name"])
 	assert.NotContains(t, stub.request(), "name_candidates")
@@ -615,10 +617,10 @@ func TestInit_GitignoreAppendsToExisting(t *testing.T) {
 	require.NoError(t, os.WriteFile(filepath.Join(dir, ".gitignore"), //nolint:gosec // test fixture mirrors production .gitignore mode
 		[]byte("dist/\n"), 0o644))
 
-	flags.Mode = outputJSON
-	t.Cleanup(func() { flags.Mode = "" })
+	cli.Flags.Mode = cli.OutputJSON
+	t.Cleanup(func() { cli.Flags.Mode = "" })
 
-	_, err := callInit(t.Context(), env.URL, dir, callInitOpts{})
+	_, err := callInit(t.Context(), env.URL, dir, cli.CallInitOpts{})
 	require.NoError(t, err)
 
 	content, err := os.ReadFile(filepath.Join(dir, ".gitignore")) //nolint:gosec // test fixture under TempDir
@@ -629,21 +631,21 @@ func TestInit_GitignoreAppendsToExisting(t *testing.T) {
 
 func TestInit_AgentOutputReportsProjectWorkspaceAndChanged(t *testing.T) {
 	resetFlags(t)
-	flags.Mode = outputAgent
+	cli.Flags.Mode = cli.OutputAgent
 	dir := t.TempDir()
 	runGit(t, dir, "init", "--quiet")
 	runGit(t, dir, "remote", "add", "origin", "https://github.com/wesm/kata.git")
 	daemonStub := newFakeDaemon(t)
 
-	out, err := callInit(t.Context(), daemonStub.srv.URL, dir, callInitOpts{})
+	out, err := callInit(t.Context(), daemonStub.srv.URL, dir, cli.CallInitOpts{})
 
 	require.NoError(t, err)
-	assert.Equal(t, "OK init project=kata workspace="+agentValue(dir)+" changed=true\n", out)
+	assert.Equal(t, "OK init project=kata workspace="+cli.AgentValue(dir)+" changed=true\n", out)
 }
 
 func TestInit_AgentOutputChangedWhenExistingProjectBindsFreshWorkspace(t *testing.T) {
 	resetFlags(t)
-	flags.Mode = outputAgent
+	cli.Flags.Mode = cli.OutputAgent
 	env := testenv.New(t)
 	_, err := env.DB.CreateProject(t.Context(), "kata")
 	require.NoError(t, err)
@@ -651,10 +653,10 @@ func TestInit_AgentOutputChangedWhenExistingProjectBindsFreshWorkspace(t *testin
 	runGit(t, dir, "init", "--quiet")
 	runGit(t, dir, "remote", "add", "origin", "https://github.com/wesm/kata.git")
 
-	out, err := callInit(t.Context(), env.URL, dir, callInitOpts{})
+	out, err := callInit(t.Context(), env.URL, dir, cli.CallInitOpts{})
 
 	require.NoError(t, err)
-	assert.Equal(t, "OK init project=kata workspace="+agentValue(dir)+" changed=true\n", out)
+	assert.Equal(t, "OK init project=kata workspace="+cli.AgentValue(dir)+" changed=true\n", out)
 }
 
 func TestInit_HumanOutputKeepsProjectCreatedSemanticsForFreshWorkspace(t *testing.T) {
@@ -666,7 +668,7 @@ func TestInit_HumanOutputKeepsProjectCreatedSemanticsForFreshWorkspace(t *testin
 	runGit(t, dir, "init", "--quiet")
 	runGit(t, dir, "remote", "add", "origin", "https://github.com/wesm/kata.git")
 
-	out, err := callInit(t.Context(), env.URL, dir, callInitOpts{})
+	out, err := callInit(t.Context(), env.URL, dir, cli.CallInitOpts{})
 
 	require.NoError(t, err)
 	assert.Equal(t, "bound project kata\nRun kata agent setup to connect Claude Code or Codex.\n", out)
@@ -674,7 +676,7 @@ func TestInit_HumanOutputKeepsProjectCreatedSemanticsForFreshWorkspace(t *testin
 
 func TestInit_AgentOutputChangedWhenOnlyGitignoreUpdated(t *testing.T) {
 	resetFlags(t)
-	flags.Mode = outputAgent
+	cli.Flags.Mode = cli.OutputAgent
 	env := testenv.New(t)
 	_, err := env.DB.CreateProject(t.Context(), "kata")
 	require.NoError(t, err)
@@ -689,15 +691,15 @@ identity = "github.com/wesm/kata"
 name     = "kata"
 `), 0o644))
 
-	out, err := callInit(t.Context(), env.URL, dir, callInitOpts{})
+	out, err := callInit(t.Context(), env.URL, dir, cli.CallInitOpts{})
 
 	require.NoError(t, err)
-	assert.Equal(t, "OK init project=kata workspace="+agentValue(dir)+" changed=true\n", out)
+	assert.Equal(t, "OK init project=kata workspace="+cli.AgentValue(dir)+" changed=true\n", out)
 }
 
 func TestInit_AddsHeaderToHeaderlessKataToml(t *testing.T) {
 	resetFlags(t)
-	flags.Mode = outputAgent
+	cli.Flags.Mode = cli.OutputAgent
 	env := testenv.New(t)
 	_, err := env.DB.CreateProject(t.Context(), "spoke-project")
 	require.NoError(t, err)
@@ -708,27 +710,27 @@ func TestInit_AddsHeaderToHeaderlessKataToml(t *testing.T) {
 	require.NoError(t, os.WriteFile(path, []byte(original), 0o644))                                         //nolint:gosec // test fixture matches production .kata.toml mode
 	require.NoError(t, os.WriteFile(filepath.Join(dir, ".gitignore"), []byte(".kata.local.toml\n"), 0o644)) //nolint:gosec // test fixture under TempDir
 
-	out, err := callInit(t.Context(), env.URL, dir, callInitOpts{})
+	out, err := callInit(t.Context(), env.URL, dir, cli.CallInitOpts{})
 	require.NoError(t, err)
 	content, err := os.ReadFile(path) //nolint:gosec // test fixture under TempDir
 	require.NoError(t, err)
 	assert.Contains(t, string(content), "kata quickstart --format contract")
 	assert.Contains(t, string(content), original)
-	assert.Equal(t, "OK init project=spoke-project workspace="+agentValue(dir)+" changed=true\n", out)
+	assert.Equal(t, "OK init project=spoke-project workspace="+cli.AgentValue(dir)+" changed=true\n", out)
 
-	out, err = callInit(t.Context(), env.URL, dir, callInitOpts{})
+	out, err = callInit(t.Context(), env.URL, dir, cli.CallInitOpts{})
 	require.NoError(t, err)
-	assert.Equal(t, "OK init project=spoke-project workspace="+agentValue(dir)+" changed=false\n", out)
+	assert.Equal(t, "OK init project=spoke-project workspace="+cli.AgentValue(dir)+" changed=false\n", out)
 }
 
 func TestInit_HeaderWriteFailureWarns(t *testing.T) {
 	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
 		t.Skip("directory permissions don't block writes")
 	}
-	for _, mode := range []outputMode{outputHuman, outputAgent, outputJSON} {
+	for _, mode := range []cli.OutputMode{cli.OutputHuman, cli.OutputAgent, cli.OutputJSON} {
 		t.Run(string(mode), func(t *testing.T) {
 			resetFlags(t)
-			flags.Mode = mode
+			cli.Flags.Mode = mode
 			env := testenv.New(t)
 			_, err := env.DB.CreateProject(t.Context(), "spoke-project")
 			require.NoError(t, err)
@@ -740,18 +742,18 @@ func TestInit_HeaderWriteFailureWarns(t *testing.T) {
 			t.Cleanup(func() { _ = os.Chmod(dir, 0o755) })                  //nolint:gosec // restore test fixture permissions for cleanup
 			var out string
 			stderr := captureProcessStderr(t, func() {
-				out, err = callInit(t.Context(), env.URL, dir, callInitOpts{WithAgents: true})
+				out, err = callInit(t.Context(), env.URL, dir, cli.CallInitOpts{WithAgents: true})
 			})
 			require.NoError(t, err)
 			warning := stderr
 			switch mode {
-			case outputJSON:
+			case cli.OutputJSON:
 				var body struct {
 					Warning string `json:"agent_guidance_warning"`
 				}
 				require.NoError(t, json.Unmarshal([]byte(out), &body))
 				warning = body.Warning
-			case outputAgent:
+			case cli.OutputAgent:
 				assert.Contains(t, out, "agent_guidance_warning=")
 				warning = out
 			}
@@ -763,16 +765,16 @@ func TestInit_HeaderWriteFailureWarns(t *testing.T) {
 
 func TestInit_AgentOutputQuotesProjectName(t *testing.T) {
 	resetFlags(t)
-	flags.Mode = outputAgent
+	cli.Flags.Mode = cli.OutputAgent
 	dir := t.TempDir()
 	runGit(t, dir, "init", "--quiet")
 	runGit(t, dir, "remote", "add", "origin", "https://github.com/wesm/kata.git")
 	daemonStub := newFakeDaemon(t)
 
-	out, err := callInit(t.Context(), daemonStub.srv.URL, dir, callInitOpts{Project: "two words"})
+	out, err := callInit(t.Context(), daemonStub.srv.URL, dir, cli.CallInitOpts{Project: "two words"})
 
 	require.NoError(t, err)
-	assert.Equal(t, "OK init project=\"two words\" workspace="+agentValue(dir)+" changed=true\n", out)
+	assert.Equal(t, "OK init project=\"two words\" workspace="+cli.AgentValue(dir)+" changed=true\n", out)
 }
 
 func TestInit_MachineOutputSuppressesGitignoreWarning(t *testing.T) {
@@ -784,14 +786,14 @@ func TestInit_MachineOutputSuppressesGitignoreWarning(t *testing.T) {
 		{
 			name: "agent",
 			configure: func() {
-				flags.Mode = outputAgent
+				cli.Flags.Mode = cli.OutputAgent
 			},
 			wantOut: "OK init project=kata workspace=",
 		},
 		{
 			name: "json",
 			configure: func() {
-				flags.Mode = outputJSON
+				cli.Flags.Mode = cli.OutputJSON
 			},
 			wantOut: `"kata_api_version":1`,
 		},
@@ -809,7 +811,7 @@ func TestInit_MachineOutputSuppressesGitignoreWarning(t *testing.T) {
 			var out string
 			var err error
 			stderr := captureProcessStderr(t, func() {
-				out, err = callInit(t.Context(), daemonStub.srv.URL, dir, callInitOpts{})
+				out, err = callInit(t.Context(), daemonStub.srv.URL, dir, cli.CallInitOpts{})
 			})
 
 			require.NoError(t, err)
@@ -825,10 +827,10 @@ func TestInit_WithAgents_WritesAgentsFileWhenAbsent(t *testing.T) {
 	runGit(t, dir, "init", "--quiet")
 	runGit(t, dir, "remote", "add", "origin", "https://github.com/wesm/kata.git")
 
-	flags.Mode = outputJSON
-	t.Cleanup(func() { flags.Mode = "" })
+	cli.Flags.Mode = cli.OutputJSON
+	t.Cleanup(func() { cli.Flags.Mode = "" })
 
-	_, err := callInit(t.Context(), env.URL, dir, callInitOpts{WithAgents: true})
+	_, err := callInit(t.Context(), env.URL, dir, cli.CallInitOpts{WithAgents: true})
 	require.NoError(t, err)
 
 	content, err := os.ReadFile(filepath.Join(dir, "AGENTS.md")) //nolint:gosec // test fixture under TempDir
@@ -843,10 +845,10 @@ func TestInit_WithoutFlag_DoesNotWriteAgents(t *testing.T) {
 	runGit(t, dir, "init", "--quiet")
 	runGit(t, dir, "remote", "add", "origin", "https://github.com/wesm/kata.git")
 
-	flags.Mode = outputJSON
-	t.Cleanup(func() { flags.Mode = "" })
+	cli.Flags.Mode = cli.OutputJSON
+	t.Cleanup(func() { cli.Flags.Mode = "" })
 
-	_, err := callInit(t.Context(), env.URL, dir, callInitOpts{})
+	_, err := callInit(t.Context(), env.URL, dir, cli.CallInitOpts{})
 	require.NoError(t, err)
 
 	assert.NoFileExists(t, filepath.Join(dir, "AGENTS.md"))
@@ -858,12 +860,12 @@ func TestInit_WithAgents_Idempotent(t *testing.T) {
 	runGit(t, dir, "init", "--quiet")
 	runGit(t, dir, "remote", "add", "origin", "https://github.com/wesm/kata.git")
 
-	flags.Mode = outputJSON
-	t.Cleanup(func() { flags.Mode = "" })
+	cli.Flags.Mode = cli.OutputJSON
+	t.Cleanup(func() { cli.Flags.Mode = "" })
 
-	_, err := callInit(t.Context(), env.URL, dir, callInitOpts{WithAgents: true})
+	_, err := callInit(t.Context(), env.URL, dir, cli.CallInitOpts{WithAgents: true})
 	require.NoError(t, err)
-	_, err = callInit(t.Context(), env.URL, dir, callInitOpts{WithAgents: true})
+	_, err = callInit(t.Context(), env.URL, dir, cli.CallInitOpts{WithAgents: true})
 	require.NoError(t, err)
 
 	content, err := os.ReadFile(filepath.Join(dir, "AGENTS.md")) //nolint:gosec // test fixture under TempDir
@@ -881,10 +883,10 @@ func TestInit_WithAgents_AppendsToExistingFile(t *testing.T) {
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "AGENTS.md"), //nolint:gosec // test fixture under TempDir
 		[]byte("# House rules\n\nRun the linter before committing.\n"), 0o644))
 
-	flags.Mode = outputJSON
-	t.Cleanup(func() { flags.Mode = "" })
+	cli.Flags.Mode = cli.OutputJSON
+	t.Cleanup(func() { cli.Flags.Mode = "" })
 
-	_, err := callInit(t.Context(), env.URL, dir, callInitOpts{WithAgents: true})
+	_, err := callInit(t.Context(), env.URL, dir, cli.CallInitOpts{WithAgents: true})
 	require.NoError(t, err)
 
 	content, err := os.ReadFile(filepath.Join(dir, "AGENTS.md")) //nolint:gosec // test fixture under TempDir
@@ -902,10 +904,10 @@ func TestInit_WithAgents_AppendsToExistingClaudeFile(t *testing.T) {
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "CLAUDE.md"), //nolint:gosec // test fixture under TempDir
 		[]byte("# Claude rules\n\nUse the project test helper.\n"), 0o644))
 
-	flags.Mode = outputJSON
-	t.Cleanup(func() { flags.Mode = "" })
+	cli.Flags.Mode = cli.OutputJSON
+	t.Cleanup(func() { cli.Flags.Mode = "" })
 
-	_, err := callInit(t.Context(), env.URL, dir, callInitOpts{WithAgents: true})
+	_, err := callInit(t.Context(), env.URL, dir, cli.CallInitOpts{WithAgents: true})
 	require.NoError(t, err)
 
 	content, err := os.ReadFile(filepath.Join(dir, "CLAUDE.md")) //nolint:gosec // test fixture under TempDir
@@ -925,10 +927,10 @@ func TestInit_WithAgents_AppendsToBothAgentFilesWhenBothExist(t *testing.T) {
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "CLAUDE.md"), //nolint:gosec // test fixture under TempDir
 		[]byte("# Claude rules\n\nUse the project test helper.\n"), 0o644))
 
-	flags.Mode = outputJSON
-	t.Cleanup(func() { flags.Mode = "" })
+	cli.Flags.Mode = cli.OutputJSON
+	t.Cleanup(func() { cli.Flags.Mode = "" })
 
-	_, err := callInit(t.Context(), env.URL, dir, callInitOpts{WithAgents: true})
+	_, err := callInit(t.Context(), env.URL, dir, cli.CallInitOpts{WithAgents: true})
 	require.NoError(t, err)
 
 	agents, err := os.ReadFile(filepath.Join(dir, "AGENTS.md")) //nolint:gosec // test fixture under TempDir
@@ -950,10 +952,10 @@ func TestInit_WithAgents_RefreshesStaleBlock(t *testing.T) {
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "AGENTS.md"), //nolint:gosec // test fixture under TempDir
 		[]byte("# House rules\n\n"+stale), 0o644))
 
-	flags.Mode = outputJSON
-	t.Cleanup(func() { flags.Mode = "" })
+	cli.Flags.Mode = cli.OutputJSON
+	t.Cleanup(func() { cli.Flags.Mode = "" })
 
-	_, err := callInit(t.Context(), env.URL, dir, callInitOpts{WithAgents: true})
+	_, err := callInit(t.Context(), env.URL, dir, cli.CallInitOpts{WithAgents: true})
 	require.NoError(t, err)
 
 	content, err := os.ReadFile(filepath.Join(dir, "AGENTS.md")) //nolint:gosec // test fixture under TempDir
@@ -995,10 +997,10 @@ func TestInit_WithAgents_RefreshesPreWorkConventionsBlock(t *testing.T) {
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "AGENTS.md"), //nolint:gosec // test fixture under TempDir
 		[]byte(fixture), 0o644))
 
-	flags.Mode = outputJSON
-	t.Cleanup(func() { flags.Mode = "" })
+	cli.Flags.Mode = cli.OutputJSON
+	t.Cleanup(func() { cli.Flags.Mode = "" })
 
-	_, err := callInit(t.Context(), env.URL, dir, callInitOpts{WithAgents: true})
+	_, err := callInit(t.Context(), env.URL, dir, cli.CallInitOpts{WithAgents: true})
 	require.NoError(t, err)
 
 	content, err := os.ReadFile(filepath.Join(dir, "AGENTS.md")) //nolint:gosec // test fixture under TempDir
@@ -1072,10 +1074,10 @@ func TestInit_WithAgents_BeadsCodexOnly(t *testing.T) {
 // It leaves the original byte-for-byte and writes a .kata-proposed sidecar with
 // the beads block removed and kata's block added, and warns where to find it.
 func TestInit_WithAgents_BeadsBlockInAgents_WritesSidecar(t *testing.T) {
-	for _, mode := range []outputMode{outputHuman, outputAgent, outputJSON} {
+	for _, mode := range []cli.OutputMode{cli.OutputHuman, cli.OutputAgent, cli.OutputJSON} {
 		t.Run(string(mode), func(t *testing.T) {
 			resetFlags(t)
-			flags.Mode = mode
+			cli.Flags.Mode = mode
 			env := testenv.New(t)
 			dir := t.TempDir()
 			runGit(t, dir, "init", "--quiet")
@@ -1088,7 +1090,7 @@ func TestInit_WithAgents_BeadsBlockInAgents_WritesSidecar(t *testing.T) {
 
 			var callErr error
 			stderr := captureProcessStderr(t, func() {
-				_, callErr = callInit(t.Context(), env.URL, dir, callInitOpts{WithAgents: true})
+				_, callErr = callInit(t.Context(), env.URL, dir, cli.CallInitOpts{WithAgents: true})
 			})
 			require.NoError(t, callErr)
 
@@ -1159,7 +1161,7 @@ func TestInit_WithAgents_BeadsBlockInClaude_WritesSidecar(t *testing.T) {
 	claudePath := filepath.Join(dir, "CLAUDE.md")
 	require.NoError(t, os.WriteFile(claudePath, []byte(claude), 0o644)) //nolint:gosec // test fixture under TempDir
 
-	_, err := callInit(t.Context(), env.URL, dir, callInitOpts{WithAgents: true})
+	_, err := callInit(t.Context(), env.URL, dir, cli.CallInitOpts{WithAgents: true})
 	require.NoError(t, err)
 
 	// CLAUDE.md itself is untouched.
@@ -1192,7 +1194,7 @@ func TestInit_WithAgents_ClaudeSymlink_Skipped(t *testing.T) {
 		[]byte("# Agent guidance\n\n"+beadsFixtureBlock), 0o644))
 	require.NoError(t, os.Symlink("AGENTS.md", filepath.Join(dir, "CLAUDE.md")))
 
-	_, err := callInit(t.Context(), env.URL, dir, callInitOpts{WithAgents: true})
+	_, err := callInit(t.Context(), env.URL, dir, cli.CallInitOpts{WithAgents: true})
 	require.NoError(t, err)
 
 	// No sidecar for the symlink, and the symlink itself is preserved.
@@ -1219,7 +1221,7 @@ func TestInit_WithAgents_SidecarSymlinkNotFollowed(t *testing.T) {
 	// Attacker pre-plants the sidecar path as a symlink at the victim file.
 	require.NoError(t, os.Symlink(victim, agentsPath+agentsProposalSuffix))
 
-	_, _ = callInit(t.Context(), env.URL, dir, callInitOpts{WithAgents: true})
+	_, _ = callInit(t.Context(), env.URL, dir, cli.CallInitOpts{WithAgents: true})
 
 	got, err := os.ReadFile(victim) //nolint:gosec // test fixture under TempDir
 	require.NoError(t, err)
@@ -1239,7 +1241,7 @@ func TestInit_WithAgents_AgentsSymlinkNotFollowed(t *testing.T) {
 	require.NoError(t, os.WriteFile(victim, []byte("precious\n"), 0o644)) //nolint:gosec // test fixture under TempDir
 	require.NoError(t, os.Symlink(victim, filepath.Join(dir, "AGENTS.md")))
 
-	_, _ = callInit(t.Context(), env.URL, dir, callInitOpts{WithAgents: true})
+	_, _ = callInit(t.Context(), env.URL, dir, cli.CallInitOpts{WithAgents: true})
 
 	got, err := os.ReadFile(victim) //nolint:gosec // test fixture under TempDir
 	require.NoError(t, err)
@@ -1263,7 +1265,7 @@ func TestInit_WithAgents_AgentsBeadsSymlinkNotMigrated(t *testing.T) {
 	require.NoError(t, os.WriteFile(secret, []byte(body), 0o644)) //nolint:gosec // test fixture under TempDir
 	require.NoError(t, os.Symlink(secret, filepath.Join(dir, "AGENTS.md")))
 
-	_, _ = callInit(t.Context(), env.URL, dir, callInitOpts{WithAgents: true})
+	_, _ = callInit(t.Context(), env.URL, dir, cli.CallInitOpts{WithAgents: true})
 
 	// kata must not copy the outside file into a sidecar in the repo.
 	assert.NoFileExists(t, filepath.Join(dir, "AGENTS.md"+agentsProposalSuffix))
@@ -1316,13 +1318,13 @@ func TestRewriteGuidanceFileKeepsFileMode(t *testing.T) {
 func TestInit_SameRepoNameOnAnotherRemoteWritesLongerName(t *testing.T) {
 	env := testenv.New(t)
 	resetFlags(t)
-	flags.Mode = outputJSON
+	cli.Flags.Mode = cli.OutputJSON
 
 	initClone := func(originURL string) string {
 		dir := t.TempDir()
 		runGit(t, dir, "init", "--quiet")
 		runGit(t, dir, "remote", "add", "origin", originURL)
-		_, err := callInit(t.Context(), env.URL, dir, callInitOpts{})
+		_, err := callInit(t.Context(), env.URL, dir, cli.CallInitOpts{})
 		require.NoError(t, err)
 		cfg, err := config.ReadProjectConfig(dir)
 		require.NoError(t, err)

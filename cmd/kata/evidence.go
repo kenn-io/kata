@@ -5,6 +5,8 @@ import (
 	"fmt"
 
 	"github.com/spf13/cobra"
+
+	"go.kenn.io/kata/internal/cli"
 	"go.kenn.io/kata/internal/textsafe"
 	kataclient "go.kenn.io/kata/pkg/client"
 	"go.kenn.io/kata/pkg/client/generated"
@@ -19,15 +21,15 @@ func newEvidenceCmd() *cobra.Command {
 		Short: "retrieve or verify a retained file evidence reference",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			ctx, base, pid, issue, err := resolveIssueRefForCommand(cmd, args[0])
+			ctx, base, pid, issue, err := cli.ResolveIssueRefForCommand(cmd, args[0])
 			if err != nil {
 				return err
 			}
-			httpClient, err := httpClientFor(ctx, base)
+			httpClient, err := cli.HTTPClientFor(ctx, base)
 			if err != nil {
 				return err
 			}
-			if err := requireDaemonAPIVersion(ctx, httpClient, base, apiVersionFileEvidence, "file evidence"); err != nil {
+			if err := cli.RequireDaemonAPIVersion(ctx, httpClient, base, cli.APIVersionFileEvidence, "file evidence"); err != nil {
 				return err
 			}
 			client, err := kataclient.NewWithHTTPClient(base, httpClient)
@@ -45,14 +47,14 @@ func newEvidenceCmd() *cobra.Command {
 				PathParams: &generated.ReadFileEvidencePath{ProjectID: pid, Ref: issue.RefForAPI},
 				Query:      query,
 			})
-			if err := externalCLITransportError(response, callErr); err != nil {
+			if err := cli.ExternalCLITransportError(response, callErr); err != nil {
 				return err
 			}
-			if err := externalCLIResponseError(response.StatusCode, response.Body, callErr); err != nil {
+			if err := cli.ExternalCLIResponseError(response.StatusCode, response.Body, callErr); err != nil {
 				return err
 			}
-			if currentOutputMode() != outputHuman {
-				return emitJSON(cmd.OutOrStdout(), jsontext.Value(response.Body))
+			if cli.CurrentOutputMode() != cli.OutputHuman {
+				return cli.EmitJSON(cmd.OutOrStdout(), jsontext.Value(response.Body))
 			}
 			r := response.JSON200
 			if r == nil {

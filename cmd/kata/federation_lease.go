@@ -13,6 +13,8 @@ import (
 	"time"
 
 	"github.com/spf13/cobra"
+
+	"go.kenn.io/kata/internal/cli"
 	kataclient "go.kenn.io/kata/pkg/client"
 	"go.kenn.io/kata/pkg/client/generated"
 )
@@ -62,7 +64,7 @@ func newFederationLeaseRenewCmd() *cobra.Command {
 				return err
 			}
 			if !timed {
-				return &cliError{Message: "--ttl is required", Kind: kindUsage, ExitCode: ExitUsage}
+				return &cli.Error{Message: "--ttl is required", Kind: cli.KindUsage, ExitCode: cli.ExitUsage}
 			}
 			return runClaimAction(cmd, args[0], "renew", ttl, true)
 		},
@@ -145,10 +147,10 @@ func parseClaimTTL(raw string) (time.Duration, bool, error) {
 	}
 	unit := raw[len(raw)-1]
 	if unit >= '0' && unit <= '9' {
-		return 0, false, &cliError{
+		return 0, false, &cli.Error{
 			Message:  "ttl requires a duration unit (for example 30m, 60s, or 2h)",
-			Kind:     kindUsage,
-			ExitCode: ExitUsage,
+			Kind:     cli.KindUsage,
+			ExitCode: cli.ExitUsage,
 		}
 	}
 	multiplier := time.Duration(0)
@@ -162,10 +164,10 @@ func parseClaimTTL(raw string) (time.Duration, bool, error) {
 	}
 	n, err := parseWholeClaimTTL(raw[:len(raw)-1])
 	if multiplier == 0 || err != nil {
-		return 0, false, &cliError{
+		return 0, false, &cli.Error{
 			Message:  "ttl must be a whole number followed by s, m, or h",
-			Kind:     kindValidation,
-			ExitCode: ExitValidation,
+			Kind:     cli.KindValidation,
+			ExitCode: cli.ExitValidation,
 		}
 	}
 	minUnits := int64(minClaimTTL / multiplier)
@@ -174,10 +176,10 @@ func parseClaimTTL(raw string) (time.Duration, bool, error) {
 	}
 	maxUnits := int64(maxClaimTTL / multiplier)
 	if n < minUnits || n > maxUnits {
-		return 0, false, &cliError{
+		return 0, false, &cli.Error{
 			Message:  "timed lease TTL must be between 60s and 24h",
-			Kind:     kindValidation,
-			ExitCode: ExitValidation,
+			Kind:     cli.KindValidation,
+			ExitCode: cli.ExitValidation,
 		}
 	}
 	ttl := time.Duration(n) * multiplier
@@ -198,7 +200,7 @@ func parseWholeClaimTTL(s string) (int64, error) {
 
 func runClaimAction(cmd *cobra.Command, rawRef, action string, ttl time.Duration, timed bool) error {
 	ctx := cmd.Context()
-	actor, _ := resolveActor(ctx, flags.As, nil)
+	actor, _ := cli.ResolveActor(ctx, cli.Flags.As, nil)
 	body := map[string]any{
 		"holder":      actor,
 		"client_kind": "cli",
@@ -235,11 +237,11 @@ func runClaimForceRelease(cmd *cobra.Command, rawRef, actor, reason string) erro
 }
 
 func runClaimSteal(cmd *cobra.Command, rawRef, actor, reason string) error {
-	ctx, baseURL, pid, issue, err := resolveIssueRefForWrite(cmd, rawRef, false)
+	ctx, baseURL, pid, issue, err := cli.ResolveIssueRefForWrite(cmd, rawRef, false)
 	if err != nil {
 		return err
 	}
-	client, err := httpClientFor(ctx, baseURL)
+	client, err := cli.HTTPClientFor(ctx, baseURL)
 	if err != nil {
 		return err
 	}
@@ -276,11 +278,11 @@ func runClaimSteal(cmd *cobra.Command, rawRef, actor, reason string) error {
 }
 
 func postClaimAction(cmd *cobra.Command, rawRef, action string, body map[string]any) ([]byte, string, error) {
-	ctx, baseURL, pid, issue, err := resolveIssueRefForWrite(cmd, rawRef, false)
+	ctx, baseURL, pid, issue, err := cli.ResolveIssueRefForWrite(cmd, rawRef, false)
 	if err != nil {
 		return nil, "", err
 	}
-	client, err := httpClientFor(ctx, baseURL)
+	client, err := cli.HTTPClientFor(ctx, baseURL)
 	if err != nil {
 		return nil, "", err
 	}
@@ -308,36 +310,36 @@ func postClaimActionResolved(ctx context.Context, client *http.Client, baseURL s
 	case "acquire":
 		response, callErr := apiClient.AcquireIssueLeaseWithResponse(ctx, &generated.AcquireIssueLeaseRequestOptions{PathParams: &generated.AcquireIssueLeasePath{ProjectID: pid, Ref: ref}, Body: &payload})
 		if response == nil {
-			return nil, externalCLITransportError(response, callErr)
+			return nil, cli.ExternalCLITransportError(response, callErr)
 		}
-		if err := externalCLIResponseError(response.StatusCode, response.Body, callErr); err != nil {
+		if err := cli.ExternalCLIResponseError(response.StatusCode, response.Body, callErr); err != nil {
 			return nil, err
 		}
 		return response.Body, nil
 	case "release":
 		response, callErr := apiClient.ReleaseIssueLeaseWithResponse(ctx, &generated.ReleaseIssueLeaseRequestOptions{PathParams: &generated.ReleaseIssueLeasePath{ProjectID: pid, Ref: ref}, Body: &payload})
 		if response == nil {
-			return nil, externalCLITransportError(response, callErr)
+			return nil, cli.ExternalCLITransportError(response, callErr)
 		}
-		if err := externalCLIResponseError(response.StatusCode, response.Body, callErr); err != nil {
+		if err := cli.ExternalCLIResponseError(response.StatusCode, response.Body, callErr); err != nil {
 			return nil, err
 		}
 		return response.Body, nil
 	case "renew":
 		response, callErr := apiClient.RenewIssueLeaseWithResponse(ctx, &generated.RenewIssueLeaseRequestOptions{PathParams: &generated.RenewIssueLeasePath{ProjectID: pid, Ref: ref}, Body: &payload})
 		if response == nil {
-			return nil, externalCLITransportError(response, callErr)
+			return nil, cli.ExternalCLITransportError(response, callErr)
 		}
-		if err := externalCLIResponseError(response.StatusCode, response.Body, callErr); err != nil {
+		if err := cli.ExternalCLIResponseError(response.StatusCode, response.Body, callErr); err != nil {
 			return nil, err
 		}
 		return response.Body, nil
 	case "force_release":
 		response, callErr := apiClient.ForceReleaseIssueLeaseWithResponse(ctx, &generated.ForceReleaseIssueLeaseRequestOptions{PathParams: &generated.ForceReleaseIssueLeasePath{ProjectID: pid, Ref: ref}, Body: &payload})
 		if response == nil {
-			return nil, externalCLITransportError(response, callErr)
+			return nil, cli.ExternalCLITransportError(response, callErr)
 		}
-		if err := externalCLIResponseError(response.StatusCode, response.Body, callErr); err != nil {
+		if err := cli.ExternalCLIResponseError(response.StatusCode, response.Body, callErr); err != nil {
 			return nil, err
 		}
 		return response.Body, nil
@@ -349,22 +351,22 @@ func postClaimActionResolved(ctx context.Context, client *http.Client, baseURL s
 
 func explicitClaimAdminActor(cmd *cobra.Command) (string, error) {
 	flag := cmd.Flag("as")
-	if flag == nil || !flag.Changed || strings.TrimSpace(flags.As) == "" {
-		return "", &cliError{
+	if flag == nil || !flag.Changed || strings.TrimSpace(cli.Flags.As) == "" {
+		return "", &cli.Error{
 			Message:  "--as is required for administrative claim actions",
-			Kind:     kindUsage,
-			ExitCode: ExitUsage,
+			Kind:     cli.KindUsage,
+			ExitCode: cli.ExitUsage,
 		}
 	}
-	return strings.TrimSpace(flags.As), nil
+	return strings.TrimSpace(cli.Flags.As), nil
 }
 
 func explicitClaimAdminReason(cmd *cobra.Command, reason string) (string, error) {
 	if !cmd.Flags().Changed("reason") || strings.TrimSpace(reason) == "" {
-		return "", &cliError{
+		return "", &cli.Error{
 			Message:  "--reason is required for administrative claim actions",
-			Kind:     kindUsage,
-			ExitCode: ExitUsage,
+			Kind:     cli.KindUsage,
+			ExitCode: cli.ExitUsage,
 		}
 	}
 	return strings.TrimSpace(reason), nil
@@ -411,10 +413,10 @@ func printLeaseMutation(cmd *cobra.Command, bs []byte, action, ref, actor string
 		return err
 	}
 	deniedErr := claimDeniedErr(action, ref, b.Granted, b.Pending, b.canonicalLease())
-	mode := currentOutputMode()
-	if mode == outputJSON {
+	mode := cli.CurrentOutputMode()
+	if mode == cli.OutputJSON {
 		var buf bytes.Buffer
-		if err := emitJSON(&buf, jsontext.Value(bs)); err != nil {
+		if err := cli.EmitJSON(&buf, jsontext.Value(bs)); err != nil {
 			return err
 		}
 		if _, err := fmt.Fprint(cmd.OutOrStdout(), buf.String()); err != nil {
@@ -425,10 +427,10 @@ func printLeaseMutation(cmd *cobra.Command, bs []byte, action, ref, actor string
 	if deniedErr != nil {
 		return deniedErr
 	}
-	if flags.Quiet {
+	if cli.Flags.Quiet {
 		return nil
 	}
-	if mode == outputAgent {
+	if mode == cli.OutputAgent {
 		return printLeaseMutationAgent(cmd, action, ref, actor, b)
 	}
 	if action == "release" {
@@ -473,13 +475,13 @@ func printLeaseMutationAgent(cmd *cobra.Command, action, ref, actor string, b cl
 		if holder == "" {
 			return nil
 		}
-		return writeAgentField(cmd.OutOrStdout(), "ReleasedHolder", agentValue(holder))
+		return cli.WriteAgentField(cmd.OutOrStdout(), "ReleasedHolder", cli.AgentValue(holder))
 	}
 	holder := b.Holder.Holder
 	if holder == "" {
 		holder = actor
 	}
-	if err := writeAgentField(cmd.OutOrStdout(), "Holder", agentValue(holder)); err != nil {
+	if err := cli.WriteAgentField(cmd.OutOrStdout(), "Holder", cli.AgentValue(holder)); err != nil {
 		return err
 	}
 	state := "acquired"
@@ -489,7 +491,7 @@ func printLeaseMutationAgent(cmd *cobra.Command, action, ref, actor string, b cl
 	if b.Pending {
 		state = "pending"
 	}
-	return writeAgentField(cmd.OutOrStdout(), "State", state)
+	return cli.WriteAgentField(cmd.OutOrStdout(), "State", state)
 }
 
 func leaseAgentVerb(action string) string {
@@ -508,10 +510,10 @@ func printClaimSteal(cmd *cobra.Command, ref string, releasedBS, claimedBS []byt
 	releasedHolder := holderFromClaimMutation(released)
 	newHolder := holderFromClaimMutation(claimed)
 	if newHolder == "" {
-		newHolder = strings.TrimSpace(flags.As)
+		newHolder = strings.TrimSpace(cli.Flags.As)
 	}
-	mode := currentOutputMode()
-	if mode == outputJSON {
+	mode := cli.CurrentOutputMode()
+	if mode == cli.OutputJSON {
 		var buf bytes.Buffer
 		payload := claimStealJSON{
 			ReleasedHolder: releasedHolder,
@@ -519,25 +521,25 @@ func printClaimSteal(cmd *cobra.Command, ref string, releasedBS, claimedBS []byt
 			Released:       jsontext.Value(releasedBS),
 			Claimed:        jsontext.Value(claimedBS),
 		}
-		if err := emitJSON(&buf, payload); err != nil {
+		if err := cli.EmitJSON(&buf, payload); err != nil {
 			return err
 		}
 		_, err := fmt.Fprint(cmd.OutOrStdout(), buf.String())
 		return err
 	}
-	if flags.Quiet {
+	if cli.Flags.Quiet {
 		return nil
 	}
-	if mode == outputAgent {
+	if mode == cli.OutputAgent {
 		if _, err := fmt.Fprintf(cmd.OutOrStdout(), "OK federation-lease-steal %s\n", ref); err != nil {
 			return err
 		}
 		if releasedHolder != "" {
-			if err := writeAgentField(cmd.OutOrStdout(), "ReleasedHolder", agentValue(releasedHolder)); err != nil {
+			if err := cli.WriteAgentField(cmd.OutOrStdout(), "ReleasedHolder", cli.AgentValue(releasedHolder)); err != nil {
 				return err
 			}
 		}
-		return writeAgentField(cmd.OutOrStdout(), "Holder", agentValue(newHolder))
+		return cli.WriteAgentField(cmd.OutOrStdout(), "Holder", cli.AgentValue(newHolder))
 	}
 	if releasedHolder != "" {
 		_, err := fmt.Fprintf(cmd.OutOrStdout(), "stole lease on %s from %s as %s\n", ref, releasedHolder, newHolder)
@@ -549,13 +551,13 @@ func printClaimSteal(cmd *cobra.Command, ref string, releasedBS, claimedBS []byt
 
 func printClaimStealPartial(cmd *cobra.Command, releasedBS, claimedBS []byte, released claimMutationBody, cause error) error {
 	releasedHolder := holderFromClaimMutation(released)
-	if currentOutputMode() == outputJSON {
+	if cli.CurrentOutputMode() == cli.OutputJSON {
 		errorPayload := struct {
 			Code    string `json:"code,omitempty"`
 			Message string `json:"message"`
 			Hint    string `json:"hint,omitempty"`
 		}{Message: cause.Error()}
-		if cli, ok := errors.AsType[*cliError](cause); ok {
+		if cli, ok := errors.AsType[*cli.Error](cause); ok {
 			errorPayload.Code = cli.Code
 			errorPayload.Message = cli.Message
 			errorPayload.Hint = cli.Hint
@@ -564,14 +566,14 @@ func printClaimStealPartial(cmd *cobra.Command, releasedBS, claimedBS []byte, re
 		payload := claimStealJSON{
 			PartialSuccess: true,
 			ReleasedHolder: releasedHolder,
-			NewHolder:      strings.TrimSpace(flags.As),
+			NewHolder:      strings.TrimSpace(cli.Flags.As),
 			Released:       jsontext.Value(releasedBS),
 			ClaimError:     errorPayload,
 		}
 		if len(claimedBS) > 0 {
 			payload.Claimed = jsontext.Value(claimedBS)
 		}
-		if err := emitJSON(&buf, payload); err != nil {
+		if err := cli.EmitJSON(&buf, payload); err != nil {
 			return err
 		}
 		if _, err := fmt.Fprint(cmd.OutOrStdout(), buf.String()); err != nil {
@@ -591,14 +593,14 @@ type claimStealJSON struct {
 }
 
 func claimStealPartialErr(cause error) error {
-	exit := ExitConflict
-	kind := kindConflict
+	exit := cli.ExitConflict
+	kind := cli.KindConflict
 	code := "claim_steal_partial"
-	if cli, ok := errors.AsType[*cliError](cause); ok {
+	if cli, ok := errors.AsType[*cli.Error](cause); ok {
 		exit = cli.ExitCode
 		kind = cli.Kind
 	}
-	return &cliError{
+	return &cli.Error{
 		Message:  fmt.Sprintf("force-release succeeded but lease failed: %s", cause.Error()),
 		Code:     code,
 		Kind:     kind,
@@ -613,11 +615,11 @@ func claimStealSecondClaimErr(ref string, claimed claimMutationBody) error {
 		if holder != "" {
 			msg = fmt.Sprintf("lease pending after force-release: %s pending for %s", holder, ref)
 		}
-		return &cliError{
+		return &cli.Error{
 			Message:  msg,
 			Code:     "claim_pending",
-			Kind:     kindConflict,
-			ExitCode: ExitConflict,
+			Kind:     cli.KindConflict,
+			ExitCode: cli.ExitConflict,
 		}
 	}
 	return claimDeniedErr("claim", ref, claimed.Granted, claimed.Pending, claimed.canonicalLease())
@@ -642,10 +644,10 @@ func claimDeniedErr(action, ref string, granted, pending bool, lease *claimHolde
 	if deniedBy != "" {
 		msg = fmt.Sprintf("lease denied: %s already holds %s", deniedBy, ref)
 	}
-	return &cliError{
+	return &cli.Error{
 		Message:  msg,
 		Code:     "claim_denied",
-		Kind:     kindConflict,
-		ExitCode: ExitConflict,
+		Kind:     cli.KindConflict,
+		ExitCode: cli.ExitConflict,
 	}
 }

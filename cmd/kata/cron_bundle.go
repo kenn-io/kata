@@ -6,10 +6,12 @@ import (
 	"encoding/json/v2"
 
 	"github.com/spf13/cobra"
+	"go.kenn.io/kit/atomicfile"
+
+	"go.kenn.io/kata/internal/cli"
 	"go.kenn.io/kata/internal/cron"
 	kataclient "go.kenn.io/kata/pkg/client"
 	"go.kenn.io/kata/pkg/client/generated"
-	"go.kenn.io/kit/atomicfile"
 )
 
 type cronBundleSelection struct {
@@ -54,15 +56,15 @@ definitions remain exportable.
 		if err := selection.validate("select --job and/or --workflow, or --all alone"); err != nil {
 			return err
 		}
-		a, err := dialDaemon(cmd.Context())
+		a, err := cli.DialDaemon(cmd.Context())
 		if err != nil {
 			return err
 		}
-		project, err := cronBundleProject(a.ctx, cmd, a, false)
+		project, err := cronBundleProject(a.Ctx, cmd, a, false)
 		if err != nil {
 			return err
 		}
-		bundle, err := cronExportBundle(a.ctx, a, project, selection)
+		bundle, err := cronExportBundle(a.Ctx, a, project, selection)
 		if err != nil {
 			return err
 		}
@@ -85,26 +87,26 @@ definitions remain exportable.
 
 // Workspace resolution normally needs only the numeric ID. Bundles also carry
 // the immutable project UID, loaded through the ordinary project read.
-func cronBundleProject(ctx context.Context, cmd *cobra.Command, a daemonAPI, write bool) (projectRef, error) {
-	a.ctx = ctx
-	project, err := resolveProjectArgFlagOrWorkspace(cmd, a, nil, write)
+func cronBundleProject(ctx context.Context, cmd *cobra.Command, a cli.DaemonAPI, write bool) (cli.ProjectRef, error) {
+	a.Ctx = ctx
+	project, err := cli.ResolveProjectArgFlagOrWorkspace(cmd, a, nil, write)
 	if err != nil {
 		return project, err
 	}
 	if project.UID == "" {
-		client, err := kataclient.NewWithHTTPClient(a.baseURL, a.client)
+		client, err := kataclient.NewWithHTTPClient(a.BaseURL, a.Client)
 		if err != nil {
 			return project, err
 		}
 		response, callErr := client.ShowProjectWithResponse(ctx, &generated.ShowProjectRequestOptions{PathParams: &generated.ShowProjectPath{ProjectID: project.ID}})
 		if response == nil {
-			return project, externalCLITransportError(response, callErr)
+			return project, cli.ExternalCLITransportError(response, callErr)
 		}
-		if err := externalCLIResponseError(response.StatusCode, response.Body, callErr); err != nil {
+		if err := cli.ExternalCLIResponseError(response.StatusCode, response.Body, callErr); err != nil {
 			return project, err
 		}
 		var show struct {
-			Project projectRef `json:"project"`
+			Project cli.ProjectRef `json:"project"`
 		}
 		if err := json.Unmarshal(response.Body, &show); err != nil {
 			return project, err
@@ -114,10 +116,10 @@ func cronBundleProject(ctx context.Context, cmd *cobra.Command, a daemonAPI, wri
 	return project, nil
 }
 
-func cronExportBundle(ctx context.Context, a daemonAPI, project projectRef, selection cronBundleSelection) (cron.Bundle, error) {
+func cronExportBundle(ctx context.Context, a cli.DaemonAPI, project cli.ProjectRef, selection cronBundleSelection) (cron.Bundle, error) {
 	if selection.all {
 		// Older daemons cannot say which workflows their list omits.
-		if err := requireDaemonAPIVersion(ctx, a.client, a.baseURL, apiVersionHeldWorkflowUIDs, "cron export --all"); err != nil {
+		if err := cli.RequireDaemonAPIVersion(ctx, a.Client, a.BaseURL, cli.APIVersionHeldWorkflowUIDs, "cron export --all"); err != nil {
 			return cron.Bundle{}, err
 		}
 	}

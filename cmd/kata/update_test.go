@@ -12,6 +12,9 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kit/selfupdate"
+
+	"go.kenn.io/kata/internal/cli"
+	"go.kenn.io/kata/internal/cli/clitest"
 )
 
 type fakeUpdateClient struct {
@@ -56,7 +59,7 @@ func stubUpdateClient(t *testing.T, client updateClient) {
 
 func TestUpdate_IsWiredOnRoot(t *testing.T) {
 	resetFlags(t)
-	root := newRootCmd()
+	root := clitest.NewRootCmd()
 	_, _, err := root.Find([]string{"update"})
 	require.NoError(t, err)
 }
@@ -86,8 +89,8 @@ func TestUpdateInstall_PackageManagedBuildFailsBeforeClientConstruction(t *testi
 
 			_, _, err := executeRootCapture(t, t.Context(), "update", "--yes")
 
-			ce := requireCLIError(t, err, ExitUsage)
-			assert.Equal(t, kindUsage, ce.Kind)
+			ce := requireCLIError(t, err, cli.ExitUsage)
+			assert.Equal(t, cli.KindUsage, ce.Kind)
 			assert.Contains(t, ce.Message, tt.want)
 			assert.False(t, constructed)
 		})
@@ -114,8 +117,8 @@ func TestUpdateInstall_PackageManagedFormsFailBeforeClientConstruction(t *testin
 
 			_, _, err := executeRootCapture(t, t.Context(), args...)
 
-			ce := requireCLIError(t, err, ExitUsage)
-			assert.Equal(t, kindUsage, ce.Kind)
+			ce := requireCLIError(t, err, cli.ExitUsage)
+			assert.Equal(t, cli.KindUsage, ce.Kind)
 			assert.False(t, constructed)
 		})
 	}
@@ -323,8 +326,8 @@ func TestUpdateInstall_HumanShowsDownloadDetailsBeforeConfirmation(t *testing.T)
 
 	stdout, stderr, err := executeRootCaptureWithInput(t.Context(), t, "n\n", "update")
 
-	ce := requireCLIError(t, err, ExitConfirm)
-	assert.Equal(t, kindConfirm, ce.Kind)
+	ce := requireCLIError(t, err, cli.ExitConfirm)
+	assert.Equal(t, cli.KindConfirm, ce.Kind)
 	assert.Equal(t, "\nCurrent version: v0.4.0\nLatest version:  v0.5.0\n\nUpdate available.\n\nDownload:\n  URL:    https://example.test/kata_0.5.0_linux_amd64.tar.gz\n  Size:   2.0 KB\n  SHA256: abc123checksum\n\n", stdout)
 	assert.Contains(t, stderr, "Install kata update v0.4.0 -> v0.5.0?")
 	assert.Empty(t, fake.installed)
@@ -406,8 +409,8 @@ func TestUpdateInstall_JSONRequiresConfirmation(t *testing.T) {
 
 	stdout, stderr, err := executeRootCaptureWithInput(t.Context(), t, "n\n", "--json", "update")
 
-	ce := requireCLIError(t, err, ExitConfirm)
-	assert.Equal(t, kindConfirm, ce.Kind)
+	ce := requireCLIError(t, err, cli.ExitConfirm)
+	assert.Equal(t, cli.KindConfirm, ce.Kind)
 	assert.Empty(t, stdout)
 	assert.Contains(t, stderr, "Install kata update v0.4.0 -> v0.5.0?")
 	assert.Empty(t, fake.installed)
@@ -519,8 +522,8 @@ func TestUpdateInstall_WrapsInstallError(t *testing.T) {
 
 	_, _, err := executeRootCapture(t, t.Context(), "update", "--yes")
 
-	ce := requireCLIError(t, err, ExitInternal)
-	assert.Equal(t, kindInternal, ce.Kind)
+	ce := requireCLIError(t, err, cli.ExitInternal)
+	assert.Equal(t, cli.KindInternal, ce.Kind)
 	assert.True(t, strings.HasPrefix(ce.Message, "install update: "))
 	assert.Contains(t, ce.Message, "permission denied")
 }
@@ -598,7 +601,7 @@ func requireDefaultSelfUpdateClient(t *testing.T, current string) selfupdate.Cli
 func executeRootCaptureWithInput(ctx context.Context, t *testing.T, stdin string, args ...string) (stdout, stderr string, err error) {
 	t.Helper()
 	resetFlags(t)
-	cmd := newRootCmd()
+	cmd := clitest.NewRootCmd()
 	var so, se bytes.Buffer
 	cmd.SetOut(&so)
 	cmd.SetErr(&se)
@@ -607,7 +610,7 @@ func executeRootCaptureWithInput(ctx context.Context, t *testing.T, stdin string
 	cmd.SetContext(ctx)
 	err = cmd.Execute()
 	if err != nil {
-		emitRootError(&se, cmd, args, err, runEEntered)
+		cli.EmitRootError(&se, cmd, args, err, cli.RunEEntered)
 	}
 	return so.String(), se.String(), err
 }

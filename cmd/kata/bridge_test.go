@@ -10,6 +10,9 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"go.kenn.io/kata/internal/cli"
+	"go.kenn.io/kata/internal/cli/clitest"
 	"go.kenn.io/kata/pkg/client/generated"
 )
 
@@ -49,7 +52,7 @@ func bridgeFixtureForRequest(r *http.Request, requestBody map[string]any) map[st
 }
 
 func TestBridgeRootHelpRegistersEveryCommand(t *testing.T) {
-	root := newRootCmd()
+	root := clitest.NewRootCmd()
 	bridge, _, err := root.Find([]string{"bridge"})
 	require.NoError(t, err)
 	assert.Equal(t, "bridge", bridge.Name())
@@ -58,7 +61,7 @@ func TestBridgeRootHelpRegistersEveryCommand(t *testing.T) {
 		require.NoErrorf(t, findErr, "bridge %s", name)
 		assert.Equal(t, name, child.Name())
 	}
-	help := string(executeRoot(t, newRootCmd(), "bridge", "--help"))
+	help := string(executeRoot(t, clitest.NewRootCmd(), "bridge", "--help"))
 	for _, name := range []string{"bind", "show", "reconcile", "pause", "resume", "resolve-field", "resolve-comment", "unbind"} {
 		assert.Contains(t, help, name)
 	}
@@ -164,7 +167,7 @@ func TestBridgeOutputSortsConflictsAndRendersMissingValuesNeutrally(t *testing.T
 	assert.Contains(t, human, "External: kind=- value=- timezone=-")
 	assert.Less(t, strings.Index(human, "Field conflict: deadline_on"), strings.Index(human, "Field conflict: scheduled_on"))
 
-	flags.Mode = outputAgent
+	cli.Flags.Mode = cli.OutputAgent
 	out.Reset()
 	require.NoError(t, printBridgeResponse(cmd, nil, &bridge, "show", nil))
 	agent := out.String()
@@ -182,10 +185,10 @@ func TestBridgeResolveCommentRequiresExactlyOneModeBeforeHTTP(t *testing.T) {
 	} {
 		_, _, err := executeRootCapture(t, t.Context(), args...)
 		require.Error(t, err)
-		var cli *cliError
-		require.ErrorAs(t, err, &cli)
-		assert.Equal(t, kindValidation, cli.Kind)
-		assert.Contains(t, cli.Message, "exactly one")
+		var cliErr *cli.Error
+		require.ErrorAs(t, err, &cliErr)
+		assert.Equal(t, cli.KindValidation, cliErr.Kind)
+		assert.Contains(t, cliErr.Message, "exactly one")
 	}
 }
 
@@ -202,10 +205,10 @@ func TestBridgeResolveCommentPreservesOpaqueAdoptID(t *testing.T) {
 func TestBridgeResolveFieldRejectsInvalidChoiceBeforeHTTP(t *testing.T) {
 	_, _, err := executeRootCapture(t, t.Context(), "bridge", "resolve-field", "example-project#abc4", "scheduled_on", "--use", "newest")
 	require.Error(t, err)
-	var cli *cliError
-	require.ErrorAs(t, err, &cli)
-	assert.Equal(t, kindValidation, cli.Kind)
-	assert.Contains(t, cli.Message, "kata or external")
+	var cliErr *cli.Error
+	require.ErrorAs(t, err, &cliErr)
+	assert.Equal(t, cli.KindValidation, cliErr.Kind)
+	assert.Contains(t, cliErr.Message, "kata or external")
 }
 
 func TestBridgeQualifiedRefUsesConfiguredRemoteDaemon(t *testing.T) {
@@ -361,16 +364,16 @@ func TestBridgeErrorsKeepStableSafeEnvelopes(t *testing.T) {
 		status  int
 		code    string
 		message string
-		kind    errKind
+		kind    cli.ErrKind
 		exit    int
 	}{
-		{name: "missing binding", args: []string{"bridge", "show", "example-project#abc4"}, method: http.MethodGet, path: "/api/v1/projects/42/issues/abc4/bridge", status: http.StatusNotFound, code: "bridge_not_found", message: "external root bridge not found", kind: kindNotFound, exit: ExitNotFound},
-		{name: "validation", args: []string{"bridge", "resolve-field", "example-project#abc4", "scheduled_on", "--use", "kata"}, method: http.MethodPost, path: "/api/v1/projects/42/issues/abc4/bridge/actions/resolve-field", status: http.StatusBadRequest, code: "validation", message: "external root request is invalid", kind: kindValidation, exit: ExitValidation},
-		{name: "field changed", args: []string{"bridge", "resolve-field", "example-project#abc4", "scheduled_on", "--use", "kata"}, method: http.MethodPost, path: "/api/v1/projects/42/issues/abc4/bridge/actions/resolve-field", status: http.StatusConflict, code: "external_field_conflict", message: "external field conflict changed", kind: kindConflict, exit: ExitConflict},
-		{name: "pending comment", args: []string{"bridge", "resolve-comment", "example-project#abc4", "--skip"}, method: http.MethodPost, path: "/api/v1/projects/42/issues/abc4/bridge/actions/resolve-comment", status: http.StatusConflict, code: "external_comment_pending", message: "external comment requires explicit resolution", kind: kindConflict, exit: ExitConflict},
-		{name: "capability conflict", args: []string{"bridge", "reconcile", "example-project#abc4"}, method: http.MethodPost, path: "/api/v1/projects/42/issues/abc4/bridge/actions/reconcile", status: http.StatusConflict, code: "external_root_conflict", message: "external root operation conflicts with connector capabilities", kind: kindConflict, exit: ExitConflict},
-		{name: "claim loss", args: []string{"bridge", "resume", "example-project#abc4"}, method: http.MethodPost, path: "/api/v1/projects/42/issues/abc4/bridge/actions/resume", status: http.StatusConflict, code: "external_root_claim_lost", message: "external root bridge is busy or unavailable", kind: kindConflict, exit: ExitConflict},
-		{name: "connector failure", args: []string{"bridge", "reconcile", "example-project#abc4"}, method: http.MethodPost, path: "/api/v1/projects/42/issues/abc4/bridge/actions/reconcile", status: http.StatusBadGateway, code: "connector_error", message: "external connector request failed", kind: kindInternal, exit: ExitInternal},
+		{name: "missing binding", args: []string{"bridge", "show", "example-project#abc4"}, method: http.MethodGet, path: "/api/v1/projects/42/issues/abc4/bridge", status: http.StatusNotFound, code: "bridge_not_found", message: "external root bridge not found", kind: cli.KindNotFound, exit: cli.ExitNotFound},
+		{name: "validation", args: []string{"bridge", "resolve-field", "example-project#abc4", "scheduled_on", "--use", "kata"}, method: http.MethodPost, path: "/api/v1/projects/42/issues/abc4/bridge/actions/resolve-field", status: http.StatusBadRequest, code: "validation", message: "external root request is invalid", kind: cli.KindValidation, exit: cli.ExitValidation},
+		{name: "field changed", args: []string{"bridge", "resolve-field", "example-project#abc4", "scheduled_on", "--use", "kata"}, method: http.MethodPost, path: "/api/v1/projects/42/issues/abc4/bridge/actions/resolve-field", status: http.StatusConflict, code: "external_field_conflict", message: "external field conflict changed", kind: cli.KindConflict, exit: cli.ExitConflict},
+		{name: "pending comment", args: []string{"bridge", "resolve-comment", "example-project#abc4", "--skip"}, method: http.MethodPost, path: "/api/v1/projects/42/issues/abc4/bridge/actions/resolve-comment", status: http.StatusConflict, code: "external_comment_pending", message: "external comment requires explicit resolution", kind: cli.KindConflict, exit: cli.ExitConflict},
+		{name: "capability conflict", args: []string{"bridge", "reconcile", "example-project#abc4"}, method: http.MethodPost, path: "/api/v1/projects/42/issues/abc4/bridge/actions/reconcile", status: http.StatusConflict, code: "external_root_conflict", message: "external root operation conflicts with connector capabilities", kind: cli.KindConflict, exit: cli.ExitConflict},
+		{name: "claim loss", args: []string{"bridge", "resume", "example-project#abc4"}, method: http.MethodPost, path: "/api/v1/projects/42/issues/abc4/bridge/actions/resume", status: http.StatusConflict, code: "external_root_claim_lost", message: "external root bridge is busy or unavailable", kind: cli.KindConflict, exit: cli.ExitConflict},
+		{name: "connector failure", args: []string{"bridge", "reconcile", "example-project#abc4"}, method: http.MethodPost, path: "/api/v1/projects/42/issues/abc4/bridge/actions/reconcile", status: http.StatusBadGateway, code: "connector_error", message: "external connector request failed", kind: cli.KindInternal, exit: cli.ExitInternal},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -380,13 +383,13 @@ func TestBridgeErrorsKeepStableSafeEnvelopes(t *testing.T) {
 			})
 			_, err := runExternalCLI(t.Context(), t, f, append([]string{"--as", "operator"}, test.args...)...)
 			require.Error(t, err)
-			var cli *cliError
-			require.ErrorAs(t, err, &cli)
-			assert.Equal(t, test.code, cli.Code)
-			assert.Equal(t, test.message, cli.Message)
-			assert.Equal(t, test.kind, cli.Kind)
-			assert.Equal(t, test.exit, cli.ExitCode)
-			assert.NotContains(t, cli.Error(), "diagnostic-sentinel")
+			var cliErr *cli.Error
+			require.ErrorAs(t, err, &cliErr)
+			assert.Equal(t, test.code, cliErr.Code)
+			assert.Equal(t, test.message, cliErr.Message)
+			assert.Equal(t, test.kind, cliErr.Kind)
+			assert.Equal(t, test.exit, cliErr.ExitCode)
+			assert.NotContains(t, cliErr.Error(), "diagnostic-sentinel")
 		})
 	}
 }

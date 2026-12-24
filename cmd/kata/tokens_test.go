@@ -16,9 +16,11 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/kit/safefileio"
+
+	"go.kenn.io/kata/internal/cli"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/testenv"
-	"go.kenn.io/kit/safefileio"
 )
 
 func TestTokensCreateCommand_PrintsPlaintextOnce(t *testing.T) {
@@ -57,7 +59,7 @@ func TestTokensCreateCommand_ExplainsIdentityModeBeforeMinting(t *testing.T) {
 	env := testenv.New(t, testenv.WithAuthToken("bootstrap-token"))
 
 	_, err := runCmdOutput(t, env, "tokens", "create", "--actor", "wesm")
-	cliErr := requireCLIError(t, err, ExitConflict)
+	cliErr := requireCLIError(t, err, cli.ExitConflict)
 	assert.Equal(t, "token_identity_mode_required", cliErr.Code)
 	assert.Contains(t, cliErr.Message, "require_token_identity")
 
@@ -228,7 +230,7 @@ func TestTokensCreateCommand_RejectsConflictingExplicitProject(t *testing.T) {
 		"--actor", "worker-a",
 		"--expires-in", "1h",
 		"--token-file", privateTokenFilePath(t))
-	cliErr := requireCLIError(t, err, ExitValidation)
+	cliErr := requireCLIError(t, err, cli.ExitValidation)
 	assert.Equal(t, "conflicting_project_selector", cliErr.Code)
 
 	var count int
@@ -319,7 +321,7 @@ func TestTokensCreateCommand_RejectsUnsupportedServerBeforeMinting(t *testing.T)
 		"--actor", "worker-a",
 		"--expires-in", "1h",
 		"--token-file", tokenFile)
-	cliErr := requireCLIError(t, err, ExitConflict)
+	cliErr := requireCLIError(t, err, cli.ExitConflict)
 	assert.Equal(t, "issue_subtree_tokens_unsupported", cliErr.Code)
 	assert.Equal(t, 1, requests)
 	_, statErr := os.Lstat(tokenFile)
@@ -392,8 +394,8 @@ func TestCleanupScopedTokenCreationSurvivesCanceledCommandContext(t *testing.T) 
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 
-	err := cleanupScopedTokenCreation(daemonAPI{
-		ctx: ctx, baseURL: server.URL, client: server.Client(),
+	err := cleanupScopedTokenCreation(cli.DaemonAPI{
+		Ctx: ctx, BaseURL: server.URL, Client: server.Client(),
 	}, 7, errors.New("delivery failed"))
 
 	require.Error(t, err)
@@ -562,7 +564,7 @@ func TestTokensCreateCommand_ReadOnlyAsksOlderDaemonToUpgrade(t *testing.T) {
 		t.Cleanup(server.Close)
 
 		_, err := runCmdOutput(t, &testenv.Env{URL: server.URL}, args...)
-		var cliErr *cliError
+		var cliErr *cli.Error
 		require.ErrorAs(t, err, &cliErr, args)
 		assert.Equal(t, "daemon_api_too_old", cliErr.Code, args)
 		assert.Contains(t, cliErr.Message, "read-only tokens requires daemon API 0.151.0")

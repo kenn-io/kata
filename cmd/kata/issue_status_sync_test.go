@@ -10,6 +10,8 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+
+	"go.kenn.io/kata/internal/cli"
 	"go.kenn.io/kata/internal/testenv"
 )
 
@@ -67,7 +69,7 @@ func TestIssueStatusSyncCLIRequestsAndCapability(t *testing.T) {
 func TestNotionTwoWayRejectsExplicitDoneStatus(t *testing.T) {
 	env, dir := statusSyncCLIHTTP(t, true, func(http.ResponseWriter, *http.Request) { t.Error("invalid options reached daemon") })
 	_, _, err := runCLIWithErr(t, env, dir, "sync", "notion", "enable", "--status-sync=two-way", "--done-status", "Delivered")
-	_ = requireCLIError(t, err, ExitValidation)
+	_ = requireCLIError(t, err, cli.ExitValidation)
 }
 
 func TestIssueStatusSyncCLIStatusOutput(t *testing.T) {
@@ -137,7 +139,7 @@ func TestIssueStatusSyncCLIInvalidMode(t *testing.T) {
 		for _, mode := range []string{"", "invalid"} {
 			env, dir := statusSyncCLIHTTP(t, true, func(http.ResponseWriter, *http.Request) { t.Error("invalid mode reached daemon") })
 			_, _, err := runCLIWithErr(t, env, dir, "sync", provider, "enable", "--status-sync="+mode)
-			_ = requireCLIError(t, err, ExitValidation)
+			_ = requireCLIError(t, err, cli.ExitValidation)
 		}
 	}
 }

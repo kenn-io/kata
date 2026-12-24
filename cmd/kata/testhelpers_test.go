@@ -14,9 +14,17 @@ import (
 	"testing"
 	"time"
 
+	kataclient "go.kenn.io/kata/pkg/client"
+	"go.kenn.io/kata/pkg/client/generated"
+
 	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	kitdaemon "go.kenn.io/kit/daemon"
+	gitcmd "go.kenn.io/kit/git/cmd"
+
+	"go.kenn.io/kata/internal/cli"
+	"go.kenn.io/kata/internal/cli/clitest"
 	"go.kenn.io/kata/internal/client"
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/daemonruntime"
@@ -25,8 +33,6 @@ import (
 	"go.kenn.io/kata/internal/testenv"
 	"go.kenn.io/kata/internal/testfix"
 	"go.kenn.io/kata/internal/version"
-	kitdaemon "go.kenn.io/kit/daemon"
-	gitcmd "go.kenn.io/kit/git/cmd"
 )
 
 // setupKataEnv points KATA_HOME and KATA_DB at a fresh temp dir so the test
@@ -72,7 +78,7 @@ func executeRoot(t *testing.T, cmd *cobra.Command, args ...string) []byte {
 func executeRootCapture(t *testing.T, ctx context.Context, args ...string) (stdout, stderr string, err error) {
 	t.Helper()
 	resetFlags(t)
-	cmd := newRootCmd()
+	cmd := clitest.NewRootCmd()
 	var so, se bytes.Buffer
 	cmd.SetOut(&so)
 	cmd.SetErr(&se)
@@ -80,7 +86,7 @@ func executeRootCapture(t *testing.T, ctx context.Context, args ...string) (stdo
 	cmd.SetContext(ctx)
 	err = cmd.Execute()
 	if err != nil {
-		emitRootError(&se, cmd, args, err, runEEntered)
+		cli.EmitRootError(&se, cmd, args, err, cli.RunEEntered)
 	}
 	return so.String(), se.String(), err
 }
@@ -194,13 +200,23 @@ func getJSON[Resp any](t *testing.T, url string) Resp {
 // workspace directory path.
 func initBoundWorkspace(t *testing.T, baseURL, origin string) string {
 	t.Helper()
-	dir := t.TempDir()
+	dir, actor := t.TempDir(), "user-a"
 	runGit(t, dir, "init", "--quiet")
 	runGit(t, dir, "remote", "add", "origin", origin)
-	postJSONOK(t, baseURL+"/api/v1/projects", map[string]string{
-		"start_path": dir, "actor": "user-a",
+	resp, err := apiClient(t, baseURL).InitProjectWithResponse(t.Context(), &generated.InitProjectRequestOptions{
+		Body: &generated.InitProjectBody{StartPath: &dir, Actor: &actor},
 	})
+	require.NoError(t, err)
+	require.Equal(t, http.StatusOK, resp.StatusCode, string(resp.Body))
 	return dir
+}
+
+// apiClient returns an API client for a test daemon that needs no token.
+func apiClient(t *testing.T, baseURL string) *kataclient.Client {
+	t.Helper()
+	client, err := kataclient.NewWithHTTPClient(baseURL, http.DefaultClient)
+	require.NoError(t, err)
+	return client
 }
 
 // initLocalBoundWorkspace creates a workspace binding without shelling out to
@@ -222,11 +238,12 @@ func initLocalBoundWorkspace(t testing.TB, env *testenv.Env, projectName string)
 // returns the resolved project ID.
 func resolvePIDViaHTTP(t *testing.T, baseURL, startPath string) int64 {
 	t.Helper()
-	type response struct {
-		Project struct{ ID int64 } `json:"project"`
-	}
-	b := postJSON[response](t, baseURL+"/api/v1/projects/resolve", map[string]string{"start_path": startPath})
-	return b.Project.ID
+	resp, err := apiClient(t, baseURL).ResolveProjectWithResponse(t.Context(), &generated.ResolveProjectRequestOptions{
+		Body: &generated.ResolveProjectBody{StartPath: &startPath},
+	})
+	require.NoError(t, err)
+	require.Equal(t, http.StatusOK, resp.StatusCode, string(resp.Body))
+	return resp.JSON200.Project.ID
 }
 
 func itoa(n int64) string { return strconv.FormatInt(n, 10) }
@@ -254,40 +271,40 @@ func createIssueViaHTTP(t *testing.T, env *testenv.Env, dir, title string) strin
 // identifier the test might need (row id, UID, short_id).
 func createIssueViaHTTPFull(t *testing.T, env *testenv.Env, dir, title string) createdIssue {
 	t.Helper()
-	pid := resolvePIDViaHTTP(t, env.URL, dir)
-	type response struct {
-		Issue struct {
-			ID         int64  `json:"id"`
-			UID        string `json:"uid"`
-			ProjectUID string `json:"project_uid"`
-			ShortID    string `json:"short_id"`
-		} `json:"issue"`
-	}
-	b := postJSON[response](t, env.URL+"/api/v1/projects/"+itoa(pid)+"/issues",
-		map[string]any{"actor": "tester", "title": title})
-	return createdIssue{
-		ID: b.Issue.ID, UID: b.Issue.UID, ProjectUID: b.Issue.ProjectUID, ShortID: b.Issue.ShortID,
-	}
+	return postIssue(t, env, resolvePIDViaHTTP(t, env.URL, dir), title)
+}
+
+func postIssue(t *testing.T, env *testenv.Env, projectID int64, title string) createdIssue {
+	t.Helper()
+	resp, err := apiClient(t, env.URL).CreateIssueWithResponse(t.Context(), &generated.CreateIssueRequestOptions{
+		PathParams: &generated.CreateIssuePath{ProjectID: itoa(projectID)},
+		Body:       &generated.CreateIssueBody{Actor: new("tester"), Title: title},
+	})
+	require.NoError(t, err)
+	require.Equal(t, http.StatusOK, resp.StatusCode, string(resp.Body))
+	issue := resp.JSON200.Issue
+	require.NotNil(t, issue.ProjectUID)
+	return createdIssue{ID: issue.ID, UID: issue.UID, ProjectUID: *issue.ProjectUID, ShortID: issue.ShortID}
 }
 
 // resetFlags restores global flag state for cobra tests. Use t.Cleanup so
 // LIFO ordering plays nicely with other cleanups.
 func resetFlags(t testing.TB) {
 	t.Helper()
-	saved := flags
-	flags = globalFlags{}
-	t.Cleanup(func() { flags = saved })
+	saved := cli.Flags
+	cli.Flags = cli.GlobalFlags{}
+	t.Cleanup(func() { cli.Flags = saved })
 }
 
-// stubIsTTY swaps the package-level isTTY hook for a constant-valued stub
+// stubIsTTY swaps the package-level IsTTY hook for a constant-valued stub
 // during the test. Required for the noninteractive-stdin branch of
-// resolveConfirm: `go test` from a developer's terminal otherwise sees the
+// ResolveConfirm: `go test` from a developer's terminal otherwise sees the
 // real stdin as a TTY, which would make the assertion flaky.
 func stubIsTTY(t *testing.T, want bool) {
 	t.Helper()
-	saved := isTTY
-	isTTY = func(*os.File) bool { return want }
-	t.Cleanup(func() { isTTY = saved })
+	saved := cli.IsTTY
+	cli.IsTTY = func(*os.File) bool { return want }
+	t.Cleanup(func() { cli.IsTTY = saved })
 }
 
 // runCmdOutput executes a fresh root command with args and returns captured
@@ -297,7 +314,7 @@ func stubIsTTY(t *testing.T, want bool) {
 func runCmdOutput(t testing.TB, env *testenv.Env, args ...string) (string, error) {
 	t.Helper()
 	resetFlags(t)
-	cmd := newRootCmd()
+	cmd := clitest.NewRootCmd()
 	var buf bytes.Buffer
 	cmd.SetOut(&buf)
 	cmd.SetArgs(args)
@@ -314,7 +331,7 @@ func runCmdOutput(t testing.TB, env *testenv.Env, args ...string) (string, error
 func runCmdCapture(t *testing.T, env *testenv.Env, args ...string) (stdout, stderr string, err error) {
 	t.Helper()
 	resetFlags(t)
-	cmd := newRootCmd()
+	cmd := clitest.NewRootCmd()
 	var so, se bytes.Buffer
 	cmd.SetOut(&so)
 	cmd.SetErr(&se)
@@ -357,7 +374,7 @@ func setupMergeProjects(t *testing.T, env *testenv.Env) (alpha, beta db.Project)
 func runCLI(t testing.TB, env *testenv.Env, dir string, args ...string) string {
 	t.Helper()
 	resetFlags(t)
-	cmd := newRootCmd()
+	cmd := clitest.NewRootCmd()
 	var buf bytes.Buffer
 	cmd.SetOut(&buf)
 	cmd.SetErr(&buf)
@@ -380,11 +397,11 @@ func runCLIAs(t *testing.T, env *testenv.Env, dir, actor string, args ...string)
 // runCLICapture is the error-tolerant sibling of runCLI: it runs a fresh root
 // command bound to dir under env's daemon URL and returns combined
 // stdout+stderr plus the Execute error. Use when a test needs to assert on a
-// specific failure (cliError code, exit status) instead of just succeeding.
+// specific failure (Error code, exit status) instead of just succeeding.
 func runCLICapture(t *testing.T, env *testenv.Env, dir string, args ...string) (string, error) {
 	t.Helper()
 	resetFlags(t)
-	cmd := newRootCmd()
+	cmd := clitest.NewRootCmd()
 	var buf bytes.Buffer
 	cmd.SetOut(&buf)
 	cmd.SetErr(&buf)
@@ -401,7 +418,7 @@ func runCLICapture(t *testing.T, env *testenv.Env, dir string, args ...string) (
 func runCLIWithErr(t *testing.T, env *testenv.Env, dir string, args ...string) (stdout, stderr string, err error) {
 	t.Helper()
 	resetFlags(t)
-	cmd := newRootCmd()
+	cmd := clitest.NewRootCmd()
 	var so, se bytes.Buffer
 	cmd.SetOut(&so)
 	cmd.SetErr(&se)
@@ -409,7 +426,7 @@ func runCLIWithErr(t *testing.T, env *testenv.Env, dir string, args ...string) (
 	cmd.SetContext(contextWithBaseURL(t.Context(), env.URL))
 	err = cmd.Execute()
 	if err != nil {
-		emitErrorForMode(&se, err, outputHuman, true)
+		cli.EmitErrorForMode(&se, err, cli.OutputHuman, true)
 	}
 	return so.String(), se.String(), err
 }
@@ -450,14 +467,7 @@ func setupCLIWorkspaceOptions(t testing.TB, opts ...testenv.Option) (*testenv.En
 // use the short_id directly as the positional ref on subsequent CLI calls.
 func createIssue(t *testing.T, env *testenv.Env, projectID int64, title string) string {
 	t.Helper()
-	type response struct {
-		Issue struct {
-			ShortID string `json:"short_id"`
-		} `json:"issue"`
-	}
-	b := postJSON[response](t, env.URL+"/api/v1/projects/"+itoa(projectID)+"/issues",
-		map[string]any{"actor": "tester", "title": title})
-	return b.Issue.ShortID
+	return postIssue(t, env, projectID, title).ShortID
 }
 
 // createLinkViaHTTP creates a link between two issues via HTTP. Used by tests
@@ -465,9 +475,12 @@ func createIssue(t *testing.T, env *testenv.Env, projectID int64, title string) 
 // short_ids or ULIDs (anything the daemon's {ref} path accepts).
 func createLinkViaHTTP(t *testing.T, env *testenv.Env, projectID int64, fromRef, linkType, toRef string) {
 	t.Helper()
-	postJSONOK(t,
-		env.URL+"/api/v1/projects/"+itoa(projectID)+"/issues/"+fromRef+"/links",
-		map[string]any{"actor": "tester", "type": linkType, "to_ref": toRef})
+	resp, err := apiClient(t, env.URL).CreateLinkWithResponse(t.Context(), &generated.CreateLinkRequestOptions{
+		PathParams: &generated.CreateLinkPath{ProjectID: projectID, Ref: fromRef},
+		Body:       &generated.CreateLinkBody{Actor: new("tester"), Type: generated.CreateLinkRequestBodyType(linkType), ToRef: toRef},
+	})
+	require.NoError(t, err)
+	require.Equal(t, http.StatusOK, resp.StatusCode, string(resp.Body))
 }
 
 // setupCLIEnv combines the standard workspace initialization and server startup.
@@ -496,7 +509,7 @@ type cliFixture struct {
 func newCLIFixture(t *testing.T) *cliFixture {
 	t.Helper()
 	env, dir := setupCLIEnv(t)
-	cmd := newRootCmd()
+	cmd := clitest.NewRootCmd()
 	var buf bytes.Buffer
 	cmd.SetOut(&buf)
 	cmd.SetErr(&buf)
@@ -514,7 +527,7 @@ func (f *cliFixture) execute(args ...string) error {
 // keyed by name. Use to assert subcommand registration without iterating
 // cmd.Commands() in every advertise test.
 func rootSubcommands() map[string]*cobra.Command {
-	cmd := newRootCmd()
+	cmd := clitest.NewRootCmd()
 	out := make(map[string]*cobra.Command, len(cmd.Commands()))
 	for _, sub := range cmd.Commands() {
 		out[sub.Name()] = sub
@@ -546,12 +559,12 @@ func parseErrorEnvelope(t *testing.T, data []byte) errorEnvelopeForTest {
 	return got
 }
 
-// requireCLIError asserts that err is a *cliError with the given exit code and
+// requireCLIError asserts that err is a *Error with the given exit code and
 // returns it for further code/message inspection by the caller.
-func requireCLIError(t *testing.T, err error, expectedCode int) *cliError {
+func requireCLIError(t *testing.T, err error, expectedCode int) *cli.Error {
 	t.Helper()
 	require.Error(t, err)
-	var ce *cliError
+	var ce *cli.Error
 	require.ErrorAs(t, err, &ce)
 	assert.Equal(t, expectedCode, ce.ExitCode)
 	return ce
@@ -616,7 +629,7 @@ func startAsyncCLI(t *testing.T, ctx context.Context, args ...string) *asyncCLI 
 	t.Helper()
 	resetFlags(t)
 	derived, cancel := context.WithCancel(ctx)
-	cmd := newRootCmd()
+	cmd := clitest.NewRootCmd()
 	buf := &testenv.SyncBuffer{}
 	cmd.SetOut(buf)
 	cmd.SetErr(buf)
@@ -638,6 +651,7 @@ func (a *asyncCLI) awaitOutput(predicate func(string) bool, timeout time.Duratio
 		if predicate(a.buf.String()) {
 			break
 		}
+		//nolint:kennlint // sleeptest: The command writes to a buffer and sends no signal.
 		time.Sleep(50 * time.Millisecond)
 	}
 	return a.buf.String()
@@ -651,7 +665,14 @@ func (a *asyncCLI) stop() {
 
 func fetchIssueViaHTTP(t *testing.T, env *testenv.Env, pid int64, ref string) IssueResponse {
 	t.Helper()
-	return getJSON[IssueResponse](t, env.URL+"/api/v1/projects/"+itoa(pid)+"/issues/"+ref)
+	resp, err := apiClient(t, env.URL).ShowIssueWithResponse(t.Context(), &generated.ShowIssueRequestOptions{
+		PathParams: &generated.ShowIssuePath{ProjectID: pid, Ref: ref},
+	})
+	require.NoError(t, err)
+	require.Equal(t, http.StatusOK, resp.StatusCode, string(resp.Body))
+	var out IssueResponse
+	require.NoError(t, json.Unmarshal(resp.Body, &out))
+	return out
 }
 
 func TestSetupCLIWorkspaceUsesFastLocalBinding(t *testing.T) {

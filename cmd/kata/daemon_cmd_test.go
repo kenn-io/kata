@@ -36,6 +36,8 @@ import (
 
 	"go.kenn.io/kata/internal/activity"
 	"go.kenn.io/kata/internal/api"
+	"go.kenn.io/kata/internal/cli"
+	"go.kenn.io/kata/internal/cli/clitest"
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/daemon"
 	"go.kenn.io/kata/internal/daemon/httpd"
@@ -109,7 +111,7 @@ func TestDaemonStatus_HumanUnreachableDoesNotRepeatError(t *testing.T) {
 			if tc.canceled {
 				assert.Equal(t, int32(2), probes.Load())
 			}
-			assert.Equal(t, ExitDaemonUnavail, exitCodeForErr(err, true))
+			assert.Equal(t, cli.ExitDaemonUnavail, cli.ExitCodeForErr(err, true))
 			assert.Contains(t, stdout, "Selected daemon: local_unreachable")
 			assert.NotContains(t, stderr, "kata: ")
 			assert.NotContains(t, stderr, "local_unreachable")
@@ -143,7 +145,7 @@ func TestDaemonStatusReadinessExit(t *testing.T) {
 					require.NoError(t, err, "a ready selected remote does not require current-home processes")
 					assert.Empty(t, stderr)
 				} else {
-					assert.Equal(t, kindDaemonUnavail, requireCLIError(t, err, ExitDaemonUnavail).Kind)
+					assert.Equal(t, cli.KindDaemonUnavail, requireCLIError(t, err, cli.ExitDaemonUnavail).Kind)
 					assert.NotEmpty(t, stderr)
 				}
 				switch mode {
@@ -176,7 +178,7 @@ func TestDaemonStatusMalformedServerURLExitsInternal(t *testing.T) {
 	stdout, stderr, err := executeRootCapture(t, t.Context(), "--agent", "daemon", "status")
 
 	require.Error(t, err)
-	assert.Equal(t, ExitInternal, exitCodeForErr(err, true))
+	assert.Equal(t, cli.ExitInternal, cli.ExitCodeForErr(err, true))
 	assert.Contains(t, stdout, "selected_state=selection_error ")
 	assert.Contains(t, stderr, "ERR status internal: KATA_SERVER")
 }
@@ -189,7 +191,7 @@ func TestDaemonLocate_JSONReportsConfiguredRemoteWithoutSecrets(t *testing.T) {
 	t.Setenv("KATA_SERVER", "http://"+addr)
 	t.Setenv("KATA_AUTH_TOKEN", "secret-that-must-not-be-emitted")
 
-	out := executeRoot(t, newRootCmd(), "daemon", "locate", "--json")
+	out := executeRoot(t, clitest.NewRootCmd(), "daemon", "locate", "--json")
 
 	var got struct {
 		KataAPIVersion int    `json:"kata_api_version"`
@@ -225,7 +227,7 @@ allow_insecure = true
 token_env = "KATA_EXAMPLE_REMOTE_TOKEN"
 `, addr)), 0o600))
 
-	out := executeRoot(t, newRootCmd(),
+	out := executeRoot(t, clitest.NewRootCmd(),
 		"--daemon", "example-remote", "daemon", "locate", "--json")
 
 	var got daemonLocateOutput
@@ -251,7 +253,7 @@ name = "example-local"
 local = true
 `), 0o600))
 
-	out := executeRoot(t, newRootCmd(),
+	out := executeRoot(t, clitest.NewRootCmd(),
 		"--daemon", "example-local", "daemon", "locate", "--json")
 
 	var got daemonLocateOutput
@@ -269,7 +271,7 @@ func TestDaemonLocate_JSONReportsBlankDaemonFlagAsDaemonFlag(t *testing.T) {
 	t.Cleanup(cleanup)
 	require.NoError(t, writeRuntimeFor(home, addr))
 
-	out := executeRoot(t, newRootCmd(),
+	out := executeRoot(t, clitest.NewRootCmd(),
 		"--daemon", "  ", "daemon", "locate", "--json")
 
 	var got daemonLocateOutput
@@ -294,7 +296,7 @@ allow_insecure = true
 token_env = "KATA_MISSING_REMOTE_TOKEN"
 `, addr)), 0o600))
 
-	out := executeRoot(t, newRootCmd(), "daemon", "locate", "--json")
+	out := executeRoot(t, clitest.NewRootCmd(), "daemon", "locate", "--json")
 
 	var got daemonLocateOutput
 	require.NoError(t, json.Unmarshal(out, &got))
@@ -353,7 +355,7 @@ func TestDaemonLocate_JSONReportsLocalTCPConfigAddress(t *testing.T) {
 	t.Cleanup(cleanup)
 	require.NoError(t, writeRuntimeFor(home, addr))
 
-	out := executeRoot(t, newRootCmd(), "daemon", "locate", "--json")
+	out := executeRoot(t, clitest.NewRootCmd(), "daemon", "locate", "--json")
 
 	var got daemonLocateOutput
 	require.NoError(t, json.Unmarshal(out, &got))
@@ -395,7 +397,7 @@ func TestDaemonLocate_JSONReportsLocalUnixConfigAddress(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	out := executeRoot(t, newRootCmd(), "daemon", "locate", "--json")
+	out := executeRoot(t, clitest.NewRootCmd(), "daemon", "locate", "--json")
 
 	var got daemonLocateOutput
 	require.NoError(t, json.Unmarshal(out, &got))
@@ -406,10 +408,10 @@ func TestDaemonLocate_JSONReportsLocalUnixConfigAddress(t *testing.T) {
 	assert.Equal(t, "unix://"+socketPath, got.Address)
 	assert.Empty(t, got.RequestBaseURL)
 
-	agent := executeRoot(t, newRootCmd(), "--agent", "daemon", "locate")
+	agent := executeRoot(t, clitest.NewRootCmd(), "--agent", "daemon", "locate")
 	assert.Equal(t,
 		"OK daemon source=local_default kind=local network=unix scheme=http address="+
-			agentValue("unix://"+socketPath)+"\n",
+			cli.AgentValue("unix://"+socketPath)+"\n",
 		string(agent))
 }
 
@@ -420,10 +422,10 @@ func TestDaemonLocate_HumanAndAgentOutput(t *testing.T) {
 	t.Cleanup(cleanup)
 	t.Setenv("KATA_SERVER", "http://"+addr)
 
-	human := executeRoot(t, newRootCmd(), "daemon", "locate")
+	human := executeRoot(t, clitest.NewRootCmd(), "daemon", "locate")
 	assert.Equal(t, "http://"+addr+"\n", string(human))
 
-	agent := executeRoot(t, newRootCmd(), "--agent", "daemon", "locate")
+	agent := executeRoot(t, clitest.NewRootCmd(), "--agent", "daemon", "locate")
 	assert.Equal(t,
 		"OK daemon source=configured kind=remote network=tcp scheme=http address=http://"+addr+
 			" request_base_url=http://"+addr+"\n",
@@ -431,7 +433,7 @@ func TestDaemonLocate_HumanAndAgentOutput(t *testing.T) {
 }
 
 func TestDaemonLocate_HelpDocumentsResolutionOrder(t *testing.T) {
-	root := newRootCmd()
+	root := clitest.NewRootCmd()
 	cmd, _, err := root.Find([]string{"daemon", "locate"})
 	require.NoError(t, err)
 
@@ -491,7 +493,7 @@ func TestDaemonStatus_HumanReportsUnreachableReason(t *testing.T) {
 	require.NoError(t, writeRuntimeFor(home, address))
 
 	out, _, err := executeRootCapture(t, t.Context(), "daemon", "status")
-	assert.Equal(t, kindDaemonUnavail, requireCLIError(t, err, ExitDaemonUnavail).Kind)
+	assert.Equal(t, cli.KindDaemonUnavail, requireCLIError(t, err, cli.ExitDaemonUnavail).Kind)
 
 	_, reason, ok := strings.Cut(out, "  reason: ")
 	require.True(t, ok)
@@ -697,7 +699,7 @@ func TestDaemonStatus_JSONDegradesOnNonPrivateRuntimeDirectory(t *testing.T) {
 	require.NoError(t, os.Chmod(ns.DataDir, 0o755)) //nolint:gosec // Deliberately non-private regression fixture.
 
 	stdout, _, err := executeRootCapture(t, t.Context(), "daemon", "status", "--json")
-	assert.Equal(t, kindDaemonUnavail, requireCLIError(t, err, ExitDaemonUnavail).Kind)
+	assert.Equal(t, cli.KindDaemonUnavail, requireCLIError(t, err, cli.ExitDaemonUnavail).Kind)
 	var got struct {
 		Daemons  []json.RawMessage `json:"daemons"`
 		Selected struct {
@@ -767,7 +769,7 @@ func TestDaemonStatus_AgentReportsWebURL(t *testing.T) {
 	stdout, _, err := executeRootCapture(t, t.Context(), "--agent", "daemon", "status")
 	out := []byte(stdout)
 	assert.True(t, strings.HasPrefix(string(out), "OK daemon status=running web_url=http://127.0.0.1:28888 selected_state=local_unreachable selected_profile=\"\" message="))
-	cliErr := requireCLIError(t, err, ExitDaemonUnavail)
+	cliErr := requireCLIError(t, err, cli.ExitDaemonUnavail)
 	assert.Contains(t, cliErr.Message, "unreachable")
 	if runtime.GOOS != "windows" {
 		assert.Contains(t, cliErr.Hint, fmt.Sprint(os.Getpid()))
@@ -1126,8 +1128,8 @@ func TestDaemonStart_RejectsAgentOutputBeforeStartup(t *testing.T) {
 		stdout, stderr, err := executeRootCapture(t, t.Context(), args...)
 
 		require.Error(t, err, "args %v", args)
-		ce := requireCLIError(t, err, ExitUsage)
-		assert.Equal(t, kindUsage, ce.Kind)
+		ce := requireCLIError(t, err, cli.ExitUsage)
+		assert.Equal(t, cli.KindUsage, ce.Kind)
 		assert.Contains(t, ce.Message, "kata daemon start does not support --agent")
 		assert.Empty(t, stdout)
 		assert.Contains(t, stderr, "kata daemon start does not support --agent")
@@ -1425,7 +1427,7 @@ func TestDaemonStop_AgentReportsStoppedPID(t *testing.T) {
 	child := startSleepProcess(t)
 	writeRuntimePID(t, tmp, child.Process.Pid)
 
-	out := executeRoot(t, newRootCmd(), "--agent", "daemon", "stop")
+	out := executeRoot(t, clitest.NewRootCmd(), "--agent", "daemon", "stop")
 
 	assert.Equal(t, "OK daemon action=stop pid="+strconv.Itoa(child.Process.Pid)+"\n", string(out))
 }
@@ -1434,7 +1436,7 @@ func TestDaemonStop_AgentNoDaemonReportsNoop(t *testing.T) {
 	resetFlags(t)
 	setupKataEnv(t)
 
-	out := executeRoot(t, newRootCmd(), "--agent", "daemon", "stop")
+	out := executeRoot(t, clitest.NewRootCmd(), "--agent", "daemon", "stop")
 
 	assert.Equal(t, "OK daemon action=stop stopped=0\n", string(out))
 }
@@ -1445,7 +1447,7 @@ func TestDaemonStop_DoesNotSignalRuntimeRecordWhosePIDWasReused(t *testing.T) {
 	child := startSleepProcess(t)
 	writeReusedRuntimePID(t, tmp, child.Process.Pid)
 
-	out := executeRoot(t, newRootCmd(), "--agent", "daemon", "stop")
+	out := executeRoot(t, clitest.NewRootCmd(), "--agent", "daemon", "stop")
 
 	assert.Equal(t, "OK daemon action=stop stopped=0\n", string(out))
 	assert.True(t, kitdaemon.ProcessAlive(child.Process.Pid))
@@ -1457,7 +1459,7 @@ func TestDaemonStop_JSONReportsStoppedPIDs(t *testing.T) {
 	child := startSleepProcess(t)
 	writeRuntimePID(t, tmp, child.Process.Pid)
 
-	out := executeRoot(t, newRootCmd(), "--json", "daemon", "stop")
+	out := executeRoot(t, clitest.NewRootCmd(), "--json", "daemon", "stop")
 
 	var got struct {
 		KataAPIVersion int    `json:"kata_api_version"`
@@ -1476,7 +1478,7 @@ func TestDaemonStop_JSONReportsNoop(t *testing.T) {
 	resetFlags(t)
 	setupKataEnv(t)
 
-	out := executeRoot(t, newRootCmd(), "--json", "daemon", "stop")
+	out := executeRoot(t, clitest.NewRootCmd(), "--json", "daemon", "stop")
 
 	var got struct {
 		KataAPIVersion int    `json:"kata_api_version"`
@@ -1499,7 +1501,7 @@ func TestDaemonStop_AgentReportsMultiplePIDs(t *testing.T) {
 	writeRuntimePID(t, tmp, first.Process.Pid)
 	writeRuntimePID(t, tmp, second.Process.Pid)
 
-	out := string(executeRoot(t, newRootCmd(), "--agent", "daemon", "stop"))
+	out := string(executeRoot(t, clitest.NewRootCmd(), "--agent", "daemon", "stop"))
 
 	assert.Contains(t, out, "OK daemon action=stop stopped=2 pids=")
 	assert.Contains(t, out, strconv.Itoa(first.Process.Pid))
@@ -1514,7 +1516,7 @@ func TestDaemonStop_JSONReportsMultiplePIDs(t *testing.T) {
 	writeRuntimePID(t, tmp, first.Process.Pid)
 	writeRuntimePID(t, tmp, second.Process.Pid)
 
-	out := executeRoot(t, newRootCmd(), "--json", "daemon", "stop")
+	out := executeRoot(t, clitest.NewRootCmd(), "--json", "daemon", "stop")
 
 	var got struct {
 		KataAPIVersion int    `json:"kata_api_version"`
@@ -1547,7 +1549,7 @@ func TestDaemonRestart_StartsWhenNoDaemonIsRunning(t *testing.T) {
 		}, nil
 	}
 
-	out := executeRoot(t, newRootCmd(), "daemon", "restart", "--listen", "100.64.0.5:7777", "--insecure-readonly", "--no-auto-token")
+	out := executeRoot(t, clitest.NewRootCmd(), "daemon", "restart", "--listen", "100.64.0.5:7777", "--insecure-readonly", "--no-auto-token")
 
 	assert.Equal(t, "started pid=4242 address=127.0.0.1:7777 (was not running)\n"+
 		"  web UI:  http://127.0.0.1:28888\n", string(out))
@@ -1566,7 +1568,7 @@ func TestDaemonRestart_JSONReportsStartedDaemon(t *testing.T) {
 		}, nil
 	}
 
-	out := executeRoot(t, newRootCmd(), "--json", "daemon", "restart")
+	out := executeRoot(t, clitest.NewRootCmd(), "--json", "daemon", "restart")
 
 	var got struct {
 		KataAPIVersion int    `json:"kata_api_version"`
@@ -1600,7 +1602,7 @@ func TestDaemonRestart_AgentReportsStartedDaemon(t *testing.T) {
 		}, nil
 	}
 
-	out := executeRoot(t, newRootCmd(), "--agent", "daemon", "restart")
+	out := executeRoot(t, clitest.NewRootCmd(), "--agent", "daemon", "restart")
 
 	assert.Equal(t, "OK daemon action=restart pid=4242 stopped=0 "+
 		"web_url=http://127.0.0.1:28888\n", string(out))
@@ -2108,7 +2110,7 @@ func TestDaemonReload_AgentReportsReloadedPID(t *testing.T) {
 	child := startSleepProcess(t)
 	writeRuntimePID(t, tmp, child.Process.Pid)
 
-	out := executeRoot(t, newRootCmd(), "--agent", "daemon", "reload")
+	out := executeRoot(t, clitest.NewRootCmd(), "--agent", "daemon", "reload")
 
 	assert.Equal(t, "OK daemon action=reload pid="+strconv.Itoa(child.Process.Pid)+"\n", string(out))
 }
@@ -2119,7 +2121,7 @@ func TestDaemonReload_JSONReportsReloadedPID(t *testing.T) {
 	child := startSleepProcess(t)
 	writeRuntimePID(t, tmp, child.Process.Pid)
 
-	out := executeRoot(t, newRootCmd(), "--json", "daemon", "reload")
+	out := executeRoot(t, clitest.NewRootCmd(), "--json", "daemon", "reload")
 
 	var got struct {
 		KataAPIVersion int    `json:"kata_api_version"`
@@ -2135,7 +2137,7 @@ func TestDaemonReload_JSONReportsReloadedPID(t *testing.T) {
 func TestHealth_AgentReportsOK(t *testing.T) {
 	resetFlags(t)
 	env := testenv.New(t)
-	cmd := newRootCmd()
+	cmd := clitest.NewRootCmd()
 	cmd.SetContext(contextWithBaseURL(t.Context(), env.URL))
 
 	out := executeRoot(t, cmd, "--agent", "health")
@@ -2147,7 +2149,7 @@ func TestDaemonStart_ListenFlagRejectsPublicAddress(t *testing.T) {
 	t.Setenv("KATA_HOME", tmp)
 	t.Setenv("KATA_DB", filepath.Join(tmp, "kata.db"))
 
-	cmd := newRootCmd()
+	cmd := clitest.NewRootCmd()
 	var buf bytes.Buffer
 	cmd.SetOut(&buf)
 	cmd.SetErr(&buf)
@@ -2163,7 +2165,7 @@ func TestDaemonStart_ListenFlagRejectsMalformed(t *testing.T) {
 	t.Setenv("KATA_HOME", tmp)
 	t.Setenv("KATA_DB", filepath.Join(tmp, "kata.db"))
 
-	cmd := newRootCmd()
+	cmd := clitest.NewRootCmd()
 	var buf bytes.Buffer
 	cmd.SetOut(&buf)
 	cmd.SetErr(&buf)
@@ -2271,7 +2273,7 @@ func TestDaemonStart_PortEnvBindsWildcard(t *testing.T) {
 	t.Setenv("KATA_AUTH_TOKEN", "")
 	t.Setenv("KATA_TRUST_PRIVATE_NETWORK", "")
 
-	cmd := newRootCmd()
+	cmd := clitest.NewRootCmd()
 	var buf bytes.Buffer
 	cmd.SetOut(&buf)
 	cmd.SetErr(&buf)
@@ -2295,7 +2297,7 @@ func TestDaemonStart_ConfigFileListenIsHonored(t *testing.T) {
 	require.NoError(t, os.WriteFile(filepath.Join(tmp, "config.toml"),
 		[]byte(`listen = "8.8.8.8:7777"`+"\n"), 0o600))
 
-	cmd := newRootCmd()
+	cmd := clitest.NewRootCmd()
 	var buf bytes.Buffer
 	cmd.SetOut(&buf)
 	cmd.SetErr(&buf)
@@ -2319,7 +2321,7 @@ func TestDaemonStart_FlagWinsOverConfigFile(t *testing.T) {
 	require.NoError(t, os.WriteFile(filepath.Join(tmp, "config.toml"),
 		[]byte(`listen = "1.1.1.1:7777"`+"\n"), 0o600))
 
-	cmd := newRootCmd()
+	cmd := clitest.NewRootCmd()
 	var buf bytes.Buffer
 	cmd.SetOut(&buf)
 	cmd.SetErr(&buf)
@@ -3120,7 +3122,7 @@ func TestEnsureDaemon_ReturnsExistingURL(t *testing.T) {
 	t.Cleanup(cleanup)
 	require.NoError(t, writeRuntimeFor(tmp, addr))
 
-	url, err := ensureDaemon(t.Context())
+	url, err := cli.EnsureDaemon(t.Context())
 	require.NoError(t, err)
 	assert.True(t, strings.HasPrefix(url, "http://"))
 }
@@ -4368,7 +4370,7 @@ func TestDaemonLaunchContributionDoesNotReachBackgroundSync(t *testing.T) {
 	}
 	t.Cleanup(func() { newGitHubSyncDaemonRunner, newTelemetryReporter = originalRunner, originalTelemetry })
 	type contextMarker struct{}
-	root := newRootCmd()
+	root := clitest.NewRootCmd()
 	root.SetContext(context.WithValue(t.Context(), contextMarker{}, "preserved"))
 	require.NoError(t, root.PersistentPreRunE(root, nil))
 	ctx, cancel := context.WithCancel(root.Context())

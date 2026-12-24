@@ -22,6 +22,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/kata/internal/cli"
+	"go.kenn.io/kata/internal/cli/clitest"
 	internalclient "go.kenn.io/kata/internal/client"
 	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/version"
@@ -40,7 +42,7 @@ func TestMCPServeProjectModesRejectFlagConflicts(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			command := newRootCmd()
+			command := clitest.NewRootCmd()
 			command.SetArgs(tt.args)
 			err := command.Execute()
 			require.ErrorContains(t, err, "cannot be combined")
@@ -53,7 +55,7 @@ func TestMCPServeTokenAdminRequiresAllProjects(t *testing.T) {
 		{"mcp", "serve", "--enable-token-admin"},
 		{"--project", "spoke-project", "mcp", "serve", "--enable-token-admin"},
 	} {
-		command := newRootCmd()
+		command := clitest.NewRootCmd()
 		command.SetArgs(args)
 		require.ErrorContains(t, command.Execute(), "--enable-token-admin requires --all")
 	}
@@ -80,7 +82,7 @@ func startMCPHTTPTestServer(t *testing.T, daemonURL string, extraArgs ...string)
 func startMCPHTTPTestServerWithScope(t *testing.T, daemonURL string, scopeArgs []string, extraArgs ...string) string {
 	t.Helper()
 	t.Setenv("KATA_MCP_TEST_TOKEN", "test-mcp-token")
-	command := newRootCmd()
+	command := clitest.NewRootCmd()
 	stderrReader, stderrWriter := io.Pipe()
 	command.SetOut(io.Discard)
 	command.SetErr(stderrWriter)
@@ -387,7 +389,7 @@ func TestResolveMCPHTTPTokenLoopbackRequiresBearer(t *testing.T) {
 }
 
 func TestMCPServeHTTPLoopbackRequiresBearer(t *testing.T) {
-	command := newRootCmd()
+	command := clitest.NewRootCmd()
 	command.SetOut(io.Discard)
 	command.SetErr(io.Discard)
 	command.SetArgs([]string{"mcp", "serve", "--all", "--http", "127.0.0.1:0"})
@@ -449,7 +451,7 @@ func TestRunMCPHTTPServerWaitsForInflightHandlersDuringShutdown(t *testing.T) {
 }
 
 func TestMCPServeHTTPNonLoopbackRequiresToken(t *testing.T) {
-	command := newRootCmd()
+	command := clitest.NewRootCmd()
 	command.SetOut(io.Discard)
 	command.SetErr(io.Discard)
 	command.SetArgs([]string{"mcp", "serve", "--all", "--http", "0.0.0.0:0"})
@@ -458,7 +460,7 @@ func TestMCPServeHTTPNonLoopbackRequiresToken(t *testing.T) {
 
 func TestMCPServeHTTPNonLoopbackRequiresExplicitPrivateNetworkTrust(t *testing.T) {
 	t.Setenv("KATA_MCP_TEST_TOKEN", "test-mcp-token")
-	command := newRootCmd()
+	command := clitest.NewRootCmd()
 	command.SetOut(io.Discard)
 	command.SetErr(io.Discard)
 	command.SetArgs([]string{
@@ -491,7 +493,7 @@ func TestMCPServeHTTPTrustedPrivateNetworkAllowsPrivateAndWildcardBinds(t *testi
 
 func TestMCPServeHTTPTokenEnvMustBeSet(t *testing.T) {
 	t.Setenv("KATA_MCP_MISSING_TOKEN", "")
-	command := newRootCmd()
+	command := clitest.NewRootCmd()
 	command.SetOut(io.Discard)
 	command.SetErr(io.Discard)
 	command.SetArgs([]string{
@@ -514,7 +516,7 @@ func TestMCPServeAllProjectsServesDaemonWideScope(t *testing.T) {
 	}))
 	t.Cleanup(daemon.Close)
 
-	command := newRootCmd()
+	command := clitest.NewRootCmd()
 	command.SetIn(bytes.NewReader(nil))
 	command.SetOut(io.Discard)
 	command.SetErr(io.Discard)
@@ -547,7 +549,7 @@ func TestMCPServeRenewsAdvertisedAutostartDaemon(t *testing.T) {
 	}))
 	t.Cleanup(daemonServer.Close)
 
-	command := newRootCmd()
+	command := clitest.NewRootCmd()
 	command.SetIn(bytes.NewReader(nil))
 	command.SetOut(io.Discard)
 	command.SetErr(io.Discard)
@@ -611,7 +613,7 @@ func TestMCPServeRejectsDaemonBeforeRelationshipPinning(t *testing.T) {
 	}))
 	t.Cleanup(daemon.Close)
 
-	command := newRootCmd()
+	command := clitest.NewRootCmd()
 	command.SetIn(bytes.NewReader(nil))
 	command.SetOut(io.Discard)
 	command.SetErr(io.Discard)
@@ -636,7 +638,7 @@ func TestMCPServeDefaultRequiresWorkspaceBinding(t *testing.T) {
 	}))
 	t.Cleanup(daemon.Close)
 
-	command := newRootCmd()
+	command := clitest.NewRootCmd()
 	command.SetIn(bytes.NewReader(nil))
 	command.SetOut(io.Discard)
 	command.SetErr(io.Discard)
@@ -668,7 +670,7 @@ instance_uid = %q
 	_, err := runCmdOutput(t, nil,
 		"--daemon", "work", "mcp", "serve", "--all",
 		"--storage-root", storageRoot, "--runtime-dir", t.TempDir())
-	ce := requireCLIError(t, err, ExitValidation)
+	ce := requireCLIError(t, err, cli.ExitValidation)
 	assert.Contains(t, ce.Message, "host-local")
 	assert.Contains(t, ce.Message, "--daemon")
 	entries, readErr := os.ReadDir(storageRoot)
@@ -695,9 +697,9 @@ func TestMCPServeSyncOutlivesHandshakeTimeout(t *testing.T) {
 	setupKataEnv(t)
 	t.Setenv("KATA_AUTHOR", "example-agent")
 	t.Setenv("KATA_HTTP_TIMEOUT", "500ms")
-	savedHandshake := sseHandshakeTimeout
-	sseHandshakeTimeout = 500 * time.Millisecond
-	t.Cleanup(func() { sseHandshakeTimeout = savedHandshake })
+	savedHandshake := cli.SSEHandshakeTimeout
+	cli.SSEHandshakeTimeout = 500 * time.Millisecond
+	t.Cleanup(func() { cli.SSEHandshakeTimeout = savedHandshake })
 	workspace := t.TempDir()
 	daemon := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
 		if serveMCPTestHealth(writer, request) {
@@ -730,7 +732,7 @@ func TestMCPServeSyncOutlivesHandshakeTimeout(t *testing.T) {
 	}))
 	t.Cleanup(daemon.Close)
 
-	command := newRootCmd()
+	command := clitest.NewRootCmd()
 	inputReader, inputWriter := io.Pipe()
 	outputReader, outputWriter := io.Pipe()
 	command.SetIn(inputReader)
@@ -803,7 +805,7 @@ func TestMCPServeEventWaitOutlivesDefaultClientTimeout(t *testing.T) {
 	}))
 	t.Cleanup(daemon.Close)
 
-	command := newRootCmd()
+	command := clitest.NewRootCmd()
 	inputReader, inputWriter := io.Pipe()
 	outputReader, outputWriter := io.Pipe()
 	command.SetIn(inputReader)
@@ -889,7 +891,7 @@ func TestMCPServeOrdinaryRequestsUseDefaultClientTimeout(t *testing.T) {
 	}))
 	t.Cleanup(daemon.Close)
 
-	command := newRootCmd()
+	command := clitest.NewRootCmd()
 	inputReader, inputWriter := io.Pipe()
 	outputReader, outputWriter := io.Pipe()
 	command.SetIn(inputReader)
@@ -959,7 +961,7 @@ func TestMCPServeBindsProjectAndUsesStdoutOnlyForProtocol(t *testing.T) {
 	requestBytes, err := json.Marshal(request)
 	require.NoError(t, err)
 
-	command := newRootCmd()
+	command := clitest.NewRootCmd()
 	inputReader, inputWriter := io.Pipe()
 	outputReader, outputWriter := io.Pipe()
 	var stderr bytes.Buffer

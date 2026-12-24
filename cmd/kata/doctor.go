@@ -7,6 +7,8 @@ import (
 	"time"
 
 	"github.com/spf13/cobra"
+
+	"go.kenn.io/kata/internal/cli"
 	"go.kenn.io/kata/internal/diagnostics"
 	"go.kenn.io/kata/internal/textsafe"
 )
@@ -27,11 +29,11 @@ func newDoctorCmd() *cobra.Command {
 		Args:    cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			report := collectDoctor(cmd.Context())
-			if err := writeDoctorReport(cmd.OutOrStdout(), report, currentOutputMode(), flags.Quiet); err != nil {
+			if err := writeDoctorReport(cmd.OutOrStdout(), report, cli.CurrentOutputMode(), cli.Flags.Quiet); err != nil {
 				return err
 			}
 			if report.Failed() {
-				return &cliError{Kind: kindChecksFailed, ExitCode: 1, Message: "doctor found failed checks; see the report for suggested fixes"}
+				return &cli.Error{Kind: cli.KindChecksFailed, ExitCode: 1, Message: "doctor found failed checks; see the report for suggested fixes"}
 			}
 			return nil
 		},
@@ -46,15 +48,15 @@ func collectDoctor(ctx context.Context) diagnostics.Report {
 	return diagnostics.NewReport(s.checks)
 }
 
-func writeDoctorReport(w io.Writer, report diagnostics.Report, mode outputMode, quiet bool) error {
-	if mode == outputJSON {
-		return emitJSON(w, report)
+func writeDoctorReport(w io.Writer, report diagnostics.Report, mode cli.OutputMode, quiet bool) error {
+	if mode == cli.OutputJSON {
+		return cli.EmitJSON(w, report)
 	}
 	for _, check := range report.Checks {
 		if quiet && (check.Status == diagnostics.StatusOK || check.Status == diagnostics.StatusInfo) {
 			continue
 		}
-		if mode == outputAgent {
+		if mode == cli.OutputAgent {
 			if _, err := fmt.Fprintf(w, "- id=%s category=%s status=%s summary=%q fix=%q", check.ID, check.Category, check.Status, check.Summary, check.Fix); err != nil {
 				return err
 			}
@@ -76,7 +78,7 @@ func writeDoctorReport(w io.Writer, report diagnostics.Report, mode outputMode, 
 				}
 			}
 		}
-		if mode != outputAgent {
+		if mode != cli.OutputAgent {
 			for _, detail := range check.Details {
 				if _, err := fmt.Fprintf(w, "  %s\n", textsafe.Line(detail)); err != nil {
 					return err

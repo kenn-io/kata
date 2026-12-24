@@ -30,6 +30,8 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/kata/internal/api"
+	"go.kenn.io/kata/internal/cli"
+	"go.kenn.io/kata/internal/cli/clitest"
 	clientpkg "go.kenn.io/kata/internal/client"
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/daemon"
@@ -75,13 +77,13 @@ func TestFederationJoinMetadataBusy(t *testing.T) {
 			if tc.recover {
 				require.NoError(t, err)
 			} else {
-				var cliErr *cliError
+				var cliErr *cli.Error
 				require.ErrorAs(t, err, &cliErr)
 				require.Equal(t, tc.code, cliErr.Code)
 				require.Contains(t, cliErr.Message, tc.message)
 				if tc.code == api.CodeServerBusy {
-					require.Equal(t, kindServerBusy, cliErr.Kind)
-					require.Equal(t, ExitDaemonUnavail, cliErr.ExitCode)
+					require.Equal(t, cli.KindServerBusy, cliErr.Kind)
+					require.Equal(t, cli.ExitDaemonUnavail, cliErr.ExitCode)
 				}
 			}
 			require.Equal(t, tc.attempts, attempts.Load())
@@ -170,14 +172,14 @@ func TestFederationStatusProjectFilter(t *testing.T) {
 	}
 	for _, mode := range []string{"json", "human", "agent"} {
 		out, err := runCmdOutput(t, env, "federation", "status", "--project", "missing-project", "--format", mode)
-		_ = requireCLIError(t, err, ExitNotFound)
+		_ = requireCLIError(t, err, cli.ExitNotFound)
 		assert.Empty(t, out)
 		assert.Contains(t, err.Error(), "missing-project")
 	}
 	local, err := env.DB.CreateProject(t.Context(), "local-project")
 	require.NoError(t, err)
 	_, err = runCmdOutput(t, env, "federation", "status", "--project", local.Name)
-	_ = requireCLIError(t, err, ExitNotFound)
+	_ = requireCLIError(t, err, cli.ExitNotFound)
 	assert.Contains(t, err.Error(), "no federation status for project")
 }
 
@@ -302,7 +304,7 @@ func TestFederationStatusProjectVersionRouting(t *testing.T) {
 			t.Cleanup(server.Close)
 			_, _, err := executeRootCapture(t, contextWithBaseURL(t.Context(), server.URL), "federation", "status", "--project", "spoke-project")
 			require.Error(t, err)
-			var ce *cliError
+			var ce *cli.Error
 			require.ErrorAs(t, err, &ce)
 			if tc.global {
 				assert.Equal(t, "daemon_api_too_old", ce.Code)
@@ -442,7 +444,7 @@ func TestFederationQuarantineListEmptyAndShowMissing(t *testing.T) {
 	assert.Equal(t, "OK federation-quarantine-list count=0\n", agent)
 
 	_, err := runCmdOutput(t, env, "federation", "quarantine", "show", "99")
-	ce := requireCLIError(t, err, ExitNotFound)
+	ce := requireCLIError(t, err, cli.ExitNotFound)
 	assert.Equal(t, "federation_quarantine_not_found", ce.Code)
 }
 
@@ -575,7 +577,7 @@ func TestFederationQuarantineRetryCLIAgentMode(t *testing.T) {
 }
 
 func TestFederationHelpIsVisible(t *testing.T) {
-	rootHelp := string(executeRoot(t, newRootCmd(), "--help"))
+	rootHelp := string(executeRoot(t, clitest.NewRootCmd(), "--help"))
 	assert.Contains(t, strings.ToLower(rootHelp), "federation")
 
 	out, err := runCmdOutput(t, nil, "federation", "--help")
@@ -641,7 +643,7 @@ func TestFederationEnableCLIRequiresExactProjectFlagName(t *testing.T) {
 
 	_, _, err = runCmdCapture(t, env, "federation", "enable", "--project", "hub-project")
 
-	ce := requireCLIError(t, err, ExitNotFound)
+	ce := requireCLIError(t, err, cli.ExitNotFound)
 	assert.Contains(t, ce.Message, "project hub-project is not registered")
 	_, err = env.DB.FederationBindingByProject(ctx, project.ID)
 	assert.ErrorIs(t, err, db.ErrNotFound)
@@ -652,7 +654,7 @@ func TestFederationEnableCLIDoesNotCreateProjectFromProjectFlag(t *testing.T) {
 
 	_, _, err := runCmdCapture(t, env, "federation", "enable", "--project", "missing-project")
 
-	ce := requireCLIError(t, err, ExitNotFound)
+	ce := requireCLIError(t, err, cli.ExitNotFound)
 	assert.Contains(t, ce.Message, "project missing-project is not registered")
 	_, err = env.DB.ProjectByName(t.Context(), "missing-project")
 	assert.ErrorIs(t, err, db.ErrNotFound)
@@ -725,7 +727,7 @@ func TestFederationEnrollCLIUsesHubURLForEnrollmentAndDefaultDaemonForAdoption(t
 	require.NoError(t, err)
 	spokeUID := spoke.DB.InstanceUID()
 
-	cmd := newRootCmd()
+	cmd := clitest.NewRootCmd()
 	var buf strings.Builder
 	cmd.SetOut(&buf)
 	cmd.SetErr(&buf)
@@ -768,7 +770,7 @@ func TestFederationEnrollCLIExplicitHubTokenIgnoresBrokenLocalAuthFile(t *testin
 	t.Setenv("KATA_AUTH_TOKEN", "")
 	t.Setenv("KATA_AUTH_TOKEN_FILE", filepath.Join(t.TempDir(), "missing-local-token"))
 
-	cmd := newRootCmd()
+	cmd := clitest.NewRootCmd()
 	var buf strings.Builder
 	cmd.SetOut(&buf)
 	cmd.SetErr(&buf)
@@ -809,7 +811,7 @@ token = "hub-token"
 `, localTokenFile, hub.URL)
 	require.NoError(t, os.WriteFile(filepath.Join(spoke.Home, "config.toml"), []byte(configBody), 0o600))
 
-	cmd := newRootCmd()
+	cmd := clitest.NewRootCmd()
 	var buf strings.Builder
 	cmd.SetOut(&buf)
 	cmd.SetErr(&buf)
@@ -839,7 +841,7 @@ func TestFederationEnrollCLIUsesKATAServerAsSpokeForAdoption(t *testing.T) {
 	_, err := spoke.DB.CreateProject(ctx, "fedlab")
 	require.NoError(t, err)
 
-	cmd := newRootCmd()
+	cmd := clitest.NewRootCmd()
 	var buf strings.Builder
 	cmd.SetOut(&buf)
 	cmd.SetErr(&buf)
@@ -886,7 +888,7 @@ url = %q
 token = "hub-token"
 `, spoke.URL, hub.URL)), 0o600))
 
-	cmd := newRootCmd()
+	cmd := clitest.NewRootCmd()
 	var buf strings.Builder
 	cmd.SetOut(&buf)
 	cmd.SetErr(&buf)
@@ -918,7 +920,7 @@ func TestFederationEnrollCLIExplicitDaemonResolutionFailureErrors(t *testing.T) 
 	ctx := t.Context()
 	t.Setenv("KATA_AUTH_TOKEN", "hub-token")
 
-	cmd := newRootCmd()
+	cmd := clitest.NewRootCmd()
 	var buf strings.Builder
 	cmd.SetOut(&buf)
 	cmd.SetErr(&buf)
@@ -983,7 +985,7 @@ token = "hub-token"
 				t.Chdir(workspace)
 			}
 
-			cmd := newRootCmd()
+			cmd := clitest.NewRootCmd()
 			cmd.SetArgs([]string{
 				"--project", "spoke-project",
 				"federation", "enroll",
@@ -1013,7 +1015,7 @@ func TestFederationEnrollCLIActiveLegacyLocalUsesSelectedSpokeToken(t *testing.T
 			}
 			t.Setenv("EXAMPLE_HUB_TOKEN", "hub-token")
 			resetFlags(t)
-			flags.Workspace = t.TempDir()
+			cli.Flags.Workspace = t.TempDir()
 			hub := testenv.New(t, testenv.WithAuthToken("hub-token"))
 			const spokeUID = "01HZZZZZZZZZZZZZZZZZZZZZ01"
 			var apiAuthorizations []string
@@ -1065,7 +1067,7 @@ token = "hub-token"
 			}
 			require.NoError(t, writeRuntimeFor(clientHome, address))
 
-			cmd := newRootCmd()
+			cmd := clitest.NewRootCmd()
 			var output strings.Builder
 			cmd.SetOut(&output)
 			cmd.SetErr(&output)
@@ -1107,7 +1109,7 @@ func TestFederationEnrollCLIKATAServerSpokeAuthFailureErrors(t *testing.T) {
 	_, err := spoke.DB.CreateProject(ctx, "fedlab")
 	require.NoError(t, err)
 
-	cmd := newRootCmd()
+	cmd := clitest.NewRootCmd()
 	var buf strings.Builder
 	cmd.SetOut(&buf)
 	cmd.SetErr(&buf)
@@ -1145,7 +1147,7 @@ func TestFederationEnrollCLISameNameAutoAdoptionRequiresMatchingSpokeInstance(t 
 	require.NoError(t, err)
 	require.NotEqual(t, spoke.DB.InstanceUID(), otherSpokeUID)
 
-	cmd := newRootCmd()
+	cmd := clitest.NewRootCmd()
 	var buf strings.Builder
 	cmd.SetOut(&buf)
 	cmd.SetErr(&buf)
@@ -1179,7 +1181,7 @@ func TestFederationEnrollCLIAutoAdoptionRequiresExactSpokeProjectName(t *testing
 	_, err := spoke.DB.CreateProject(ctx, "workspace:fedlab")
 	require.NoError(t, err)
 
-	cmd := newRootCmd()
+	cmd := clitest.NewRootCmd()
 	var buf strings.Builder
 	cmd.SetOut(&buf)
 	cmd.SetErr(&buf)
@@ -1213,7 +1215,7 @@ func TestFederationEnrollCLIExplicitAdoptExistingMarksEnrollmentWithoutSameNameS
 	_, err := spoke.DB.CreateProject(ctx, "local-project")
 	require.NoError(t, err)
 
-	cmd := newRootCmd()
+	cmd := clitest.NewRootCmd()
 	var buf strings.Builder
 	cmd.SetOut(&buf)
 	cmd.SetErr(&buf)
@@ -1248,7 +1250,7 @@ func TestFederationEnrollCLIAdoptExistingRequiresPushCapability(t *testing.T) {
 	hub := testenv.New(t, testenv.WithAuthToken("hub-token"))
 	spoke := testenv.New(t)
 	t.Setenv("KATA_SERVER", spoke.URL)
-	cmd := newRootCmd()
+	cmd := clitest.NewRootCmd()
 	cmd.SetArgs([]string{
 		"--project", "hub-project",
 		"federation", "enroll",
@@ -1531,7 +1533,7 @@ func TestFederationJoinEnrollmentBodyNeverCrossesRedirectOrigin(t *testing.T) {
 func TestResolveFederationProjectUsesProvidedClientForWorkspaceResolution(t *testing.T) {
 	resetFlags(t)
 	t.Setenv("KATA_AUTH_TOKEN", "hub-token")
-	flags.Workspace = t.TempDir()
+	cli.Flags.Workspace = t.TempDir()
 	baseURL := "http://hub.internal:7777"
 	called := false
 	client := &http.Client{Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
@@ -1548,11 +1550,11 @@ func TestResolveFederationProjectUsesProvidedClientForWorkspaceResolution(t *tes
 	})}
 
 	project, err := resolveFederationProject(nil,
-		daemonAPI{ctx: t.Context(), baseURL: baseURL, client: client}, nil, false, "")
+		cli.DaemonAPI{Ctx: t.Context(), BaseURL: baseURL, Client: client}, nil, false, "")
 
 	require.NoError(t, err)
 	assert.True(t, called)
-	assert.Equal(t, projectRef{ID: 42, Name: "spoke-project"}, project)
+	assert.Equal(t, cli.ProjectRef{ID: 42, Name: "spoke-project"}, project)
 }
 
 type roundTripFunc func(*http.Request) (*http.Response, error)
@@ -1621,7 +1623,7 @@ func TestFederationSpokePreflightBusy(t *testing.T) {
 	t.Setenv("KATA_SERVER", "")
 	t.Setenv("KATA_AUTH_TOKEN", "hub-token")
 	t.Setenv("KATA_HTTP_TIMEOUT", "")
-	flags.Daemon = "spoke"
+	cli.Flags.Daemon = "spoke"
 	var calls atomic.Int32
 	previousTransport := http.DefaultTransport
 	http.DefaultTransport = roundTripFunc(func(r *http.Request) (*http.Response, error) {
@@ -1645,7 +1647,7 @@ func TestFederationSpokeHTTPClientDoesNotUseNamedDaemonGlobalAuthFallback(t *tes
 	home := t.TempDir()
 	t.Setenv("KATA_HOME", home)
 	t.Setenv("KATA_AUTH_TOKEN", "env-token")
-	flags.Daemon = "spoke"
+	cli.Flags.Daemon = "spoke"
 	var gotAuth string
 	spoke := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		gotAuth = r.Header.Get("Authorization")
@@ -1675,7 +1677,7 @@ func TestFederationSpokeHTTPClientNamedTokenlessHonorsTrustPrivateNetwork(t *tes
 	home := t.TempDir()
 	t.Setenv("KATA_HOME", home)
 	t.Setenv("KATA_AUTH_TOKEN", "")
-	flags.Daemon = "spoke"
+	cli.Flags.Daemon = "spoke"
 	baseURL := "http://100.64.0.5:7373"
 	require.NoError(t, os.WriteFile(filepath.Join(home, "config.toml"), []byte(`
 [auth]
@@ -1732,7 +1734,7 @@ func TestFederationImplicitSpokeTargetAuthMatchingLocalConfigPreservesPolicy(t *
 trust_private_network = true
 `), 0o600))
 	workspace := t.TempDir()
-	flags.Workspace = workspace
+	cli.Flags.Workspace = workspace
 	require.NoError(t, os.WriteFile(filepath.Join(workspace, ".kata.toml"), []byte(
 		"version = 1\n\n[project]\nidentity = \"example.test/spoke-project\"\nname = \"spoke-project\"\n",
 	), 0o600))
@@ -1796,7 +1798,7 @@ func TestFederationSpokeHTTPClientNamedDaemonTokenEnvHonorsTrustPrivateNetwork(t
 	home := t.TempDir()
 	t.Setenv("KATA_HOME", home)
 	t.Setenv("KATA_SPOKE_TOKEN", "spoke-token")
-	flags.Daemon = "spoke"
+	cli.Flags.Daemon = "spoke"
 	baseURL := "http://100.64.0.5:7373"
 	require.NoError(t, os.WriteFile(filepath.Join(home, "config.toml"), []byte(`
 [auth]
@@ -2361,7 +2363,7 @@ func TestFederationLeaveUsesHubTokenEnv(t *testing.T) {
 }
 
 func TestFederationLeaveHubErrorWrapped(t *testing.T) {
-	cli := &cliError{Message: "hub error", Hint: "existing guidance"}
+	cli := &cli.Error{Message: "hub error", Hint: "existing guidance"}
 	wrapped := fmt.Errorf("outer: %w", cli)
 	got := federationLeaveHubError(wrapped)
 	require.ErrorIs(t, got, wrapped)
@@ -2399,16 +2401,16 @@ func TestFederationLeaveEnrollmentListNotFound(t *testing.T) {
 		_, err := runCmdOutput(t, env, args...)
 		require.Error(t, err)
 		var buf bytes.Buffer
-		emitErrorForMode(&buf, err, outputJSON, true)
+		cli.EmitErrorForMode(&buf, err, cli.OutputJSON, true)
 		got := parseErrorEnvelope(t, buf.Bytes())
 		assert.Equal(t, "not_found", got.Error.Kind)
 		assert.Equal(t, "hub refused the enrollment list (404): resource not found", got.Error.Message)
 		assert.Contains(t, got.Error.Hint, "hub diagnostic\nmore detail")
-		for _, mode := range []outputMode{outputHuman, outputAgent} {
+		for _, mode := range []cli.OutputMode{cli.OutputHuman, cli.OutputAgent} {
 			var output bytes.Buffer
-			emitErrorForMode(&output, err, mode, true)
+			cli.EmitErrorForMode(&output, err, mode, true)
 			prefix := "hint:"
-			if mode == outputAgent {
+			if mode == cli.OutputAgent {
 				prefix = "Hint:"
 			}
 			var hintLine string
@@ -2423,7 +2425,7 @@ func TestFederationLeaveEnrollmentListNotFound(t *testing.T) {
 			if !tc.explicit {
 				assert.Contains(t, hintLine, "--hub-token-env")
 			}
-			if mode == outputHuman {
+			if mode == cli.OutputHuman {
 				assert.Contains(t, output.String(), "hub diagnostic\nmore detail")
 			}
 		}
@@ -2454,7 +2456,7 @@ func TestFederationLeaveRecoveryTargetsSelectedProject(t *testing.T) {
 	require.NoError(t, os.WriteFile(filepath.Join(workspace, ".kata.toml"), []byte("version = 1\n[project]\nname = \"beta\"\n"), 0o600))
 	_, err := runCmdOutput(t, env, "--workspace", workspace, "federation", "leave", "alpha", "--delete", "--yes")
 	require.Error(t, err)
-	cli, ok := errors.AsType[*cliError](err)
+	cli, ok := errors.AsType[*cli.Error](err)
 	require.True(t, ok)
 	assert.Contains(t, cli.Hint, "rerun the same command with `--local-only`")
 	assert.NotContains(t, cli.Hint, "kata federation leave alpha")
@@ -2487,7 +2489,7 @@ func TestFederationLeaveEnrollmentListAuthErrors(t *testing.T) {
 				_, err := runCmdOutput(t, env, args...)
 				require.Error(t, err)
 				var buf bytes.Buffer
-				emitErrorForMode(&buf, err, outputJSON, true)
+				cli.EmitErrorForMode(&buf, err, cli.OutputJSON, true)
 				got := parseErrorEnvelope(t, buf.Bytes())
 				assert.Contains(t, got.Error.Hint, "rerun the same command with `--local-only`")
 				assert.Contains(t, got.Error.Hint, "diagnostic\n--local-only")
@@ -2500,15 +2502,15 @@ func TestFederationLeaveEnrollmentListAuthErrors(t *testing.T) {
 					assert.Contains(t, got.Error.Hint, "administrator token")
 					assert.Equal(t, !explicit, strings.Contains(got.Error.Hint, "pass --hub-token-env"))
 				}
-				for _, mode := range []outputMode{outputHuman, outputAgent} {
+				for _, mode := range []cli.OutputMode{cli.OutputHuman, cli.OutputAgent} {
 					var output bytes.Buffer
-					emitErrorForMode(&output, err, mode, true)
+					cli.EmitErrorForMode(&output, err, mode, true)
 					prefix := "hint:"
-					if mode == outputAgent {
+					if mode == cli.OutputAgent {
 						prefix = "Hint:"
 					}
 					assert.Contains(t, output.String(), prefix+" rerun the same command with `--local-only`")
-					if mode == outputHuman {
+					if mode == cli.OutputHuman {
 						assert.Contains(t, output.String(), "diagnostic\n--local-only")
 					}
 				}
@@ -2627,7 +2629,7 @@ func TestFederationLeaveDeleteArchivesReplica(t *testing.T) {
 			"--project", "spoke-project", "--delete", "--yes")
 
 		require.Error(t, err)
-		ce := requireCLIError(t, err, ExitConflict)
+		ce := requireCLIError(t, err, cli.ExitConflict)
 		assert.Contains(t, ce.Message, "open issues")
 		// The archive is refused BEFORE the local detach (preflight), so the
 		// binding is still present and the project is still active — no
@@ -2679,7 +2681,7 @@ func TestFederationLeaveNotASpoke(t *testing.T) {
 	_, err = runCmdOutput(t, env, "federation", "leave", "--project", "hub-project", "--yes")
 
 	require.Error(t, err)
-	ce := requireCLIError(t, err, ExitValidation)
+	ce := requireCLIError(t, err, cli.ExitValidation)
 	assert.Equal(t, "not_a_spoke", ce.Code)
 	// No hub calls made.
 	require.Empty(t, hub.revokedIDs)
@@ -3170,7 +3172,7 @@ func TestFederationLeaveResumeWhenAlreadyStandalone(t *testing.T) {
 		_, err = runCmdOutput(t, env, "federation", "leave",
 			"--project", "standalone-project", "--delete")
 		require.Error(t, err)
-		_ = requireCLIError(t, err, ExitConfirm)
+		_ = requireCLIError(t, err, cli.ExitConfirm)
 
 		// The project must still be active (the archive was gated, not run).
 		alive, dbErr := env.DB.ProjectByName(ctx, project.Name)
@@ -3359,7 +3361,7 @@ func TestFederationEnrollCLISameNameUIDHolderPrintsRejoinJoin(t *testing.T) {
 	_, err = spoke.DB.CreateProjectWithUID(ctx, "fedlab", hubProject.UID)
 	require.NoError(t, err)
 
-	cmd := newRootCmd()
+	cmd := clitest.NewRootCmd()
 	var buf strings.Builder
 	cmd.SetOut(&buf)
 	cmd.SetErr(&buf)
@@ -3431,11 +3433,11 @@ func TestEnsureFederationProjectByNameRejects3xx(t *testing.T) {
 	}))
 	t.Cleanup(srv.Close)
 
-	api := daemonAPI{ctx: t.Context(), baseURL: srv.URL, client: noRedirectClient(srv)}
+	api := cli.DaemonAPI{Ctx: t.Context(), BaseURL: srv.URL, Client: noRedirectClient(srv)}
 	_, err := ensureFederationProjectByName(api, "spoke-project", actor)
 
 	require.Error(t, err)
-	var cerr *cliError
+	var cerr *cli.Error
 	require.ErrorAs(t, err, &cerr)
 }
 
@@ -3480,14 +3482,14 @@ func TestFederationEnrollCLILoginModeHub(t *testing.T) {
 
 func TestFederationJoinHelpExplainsLocalProject(t *testing.T) {
 	resetFlags(t)
-	out := string(executeRoot(t, newRootCmd(), "federation", "join", "--help"))
+	out := string(executeRoot(t, clitest.NewRootCmd(), "federation", "join", "--help"))
 	assert.Contains(t, out, "--project")
 	assert.Contains(t, out, "local project name to bind")
 }
 
 func TestFederationJoinMissingProjectExplainsBinding(t *testing.T) {
 	resetFlags(t)
-	cmd := newRootCmd()
+	cmd := clitest.NewRootCmd()
 	cmd.SetArgs([]string{"federation", "join"})
 	err := cmd.Execute()
 	require.Error(t, err)
@@ -3533,16 +3535,16 @@ func TestFederationEnrollHTTPClientPinsCatalogCredentials(t *testing.T) {
 			switch scenario {
 			case "selected alias":
 				settings += fmt.Sprintf("[[daemon]]\nname=\"other-admin\"\nurl=%q\ntoken=\"other-token\"\n[[daemon]]\nname=\"hub-admin\"\nurl=%q\ntoken=\"hub-token\"\n", hub.URL, hub.URL)
-				flags.Daemon = "hub-admin"
+				cli.Flags.Daemon = "hub-admin"
 				want = "Bearer hub-token"
 			case "selected spoke shares hub origin":
 				hubBaseURL += "/hub"
 				settings += fmt.Sprintf("[[daemon]]\nname=\"spoke\"\nurl=%q\ntoken=\"spoke-token\"\n[[daemon]]\nname=\"hub\"\nurl=%q\ntoken=\"hub-token\"\n", hub.URL+"/spoke", hubBaseURL)
-				flags.Daemon = "spoke"
+				cli.Flags.Daemon = "spoke"
 				want = "Bearer hub-token"
 			case "foreign catalog":
 				settings += "[[daemon]]\nname=\"foreign-admin\"\nurl=\"https://other.example\"\ntoken=\"foreign-token\"\n"
-				flags.Daemon = "foreign-admin"
+				cli.Flags.Daemon = "foreign-admin"
 			}
 			require.NoError(t, os.WriteFile(filepath.Join(home, "config.toml"), []byte(settings), 0600))
 			client, err := federationEnrollHTTPClient(t.Context(), hubBaseURL, false)
@@ -3691,7 +3693,7 @@ func TestFederationEnrollCLIUnauthorizedExplainsHubCredentials(t *testing.T) {
 				t.Cleanup(hub.Close)
 				_, err = runCmdOutput(t, env, "--project", "hub-project", "federation", "enroll", "--hub-url", hub.URL, "--spoke-instance", env.DB.InstanceUID(), "--capabilities", "pull")
 				require.Error(t, err)
-				cli := cliErrorForErr(err, true)
+				cli := cli.ErrorFor(err, true)
 				assert.Contains(t, cli.Message, "--hub-token-env")
 				assert.Contains(t, cli.Message, "catalog")
 				assert.Contains(t, cli.Message, "KATA_AUTH_TOKEN")
@@ -3702,7 +3704,7 @@ func TestFederationEnrollCLIUnauthorizedExplainsHubCredentials(t *testing.T) {
 
 func TestPrintFederationEnrollmentExplainsMissingJoinCommand(t *testing.T) {
 	resetFlags(t)
-	cmd := newRootCmd()
+	cmd := clitest.NewRootCmd()
 	var out bytes.Buffer
 	cmd.SetOut(&out)
 	err := printFederationEnrollment(cmd, "hub-project", "spoke", api.FederationEnrollmentOut{ID: 7, Token: "issued-token"}, federationJoinBundle{Token: "issued-token"})
@@ -3713,8 +3715,8 @@ func TestPrintFederationEnrollmentExplainsMissingJoinCommand(t *testing.T) {
 
 func TestPrintFederationEnrollmentAgentKeepsRowsWhenJoinCommandMissing(t *testing.T) {
 	resetFlags(t)
-	cmd := newRootCmd()
-	flags.Mode = outputAgent
+	cmd := clitest.NewRootCmd()
+	cli.Flags.Mode = cli.OutputAgent
 	var out bytes.Buffer
 	cmd.SetOut(&out)
 	err := printFederationEnrollment(cmd, "hub-project", "spoke", api.FederationEnrollmentOut{ID: 7, Token: "issued-token"}, federationJoinBundle{Token: "issued-token"})
@@ -3763,8 +3765,8 @@ func TestFederationEnrollCLISignedJoinBindsSpoke(t *testing.T) {
 	require.NoError(t, json.Unmarshal([]byte(out), &body))
 	assert.Equal(t, base, body.Join.HubURL)
 	assert.False(t, body.Join.AllowInsecure)
-	command := strings.ReplaceAll(body.Join.JoinCommand, "'<signing-key-id>'", shellQuote(keyID))
-	command = strings.ReplaceAll(command, "'<absolute-path-to-spoke-key>'", shellQuote(key))
+	command := strings.ReplaceAll(body.Join.JoinCommand, "'<signing-key-id>'", cli.ShellQuote(keyID))
+	command = strings.ReplaceAll(command, "'<absolute-path-to-spoke-key>'", cli.ShellQuote(key))
 	certFile := filepath.Join(t.TempDir(), "hub-cert.pem")
 	require.NoError(t, os.WriteFile(certFile, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: external.Certificate().Raw}), 0600))
 	t.Setenv("KATA_SERVER", spoke.URL)

@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"go.kenn.io/kata/internal/cli"
 	"go.kenn.io/kata/internal/textsafe"
 	"go.kenn.io/kata/pkg/client/generated"
 )
@@ -17,8 +18,8 @@ func issueSyncPrintBinding(w io.Writer, raw []byte, provider, action string) err
 	if provider == "github" {
 		return githubSyncPrintBindingBody(w, raw, action)
 	}
-	if currentOutputMode() == outputJSON {
-		return emitJSON(w, jsontext.Value(raw))
+	if cli.CurrentOutputMode() == cli.OutputJSON {
+		return cli.EmitJSON(w, jsontext.Value(raw))
 	}
 	var body generated.IssueSyncBody
 	if err := json.Unmarshal(raw, &body); err != nil {
@@ -31,14 +32,14 @@ func issueSyncPrintOnce(w io.Writer, raw []byte, provider string) error {
 	if provider == "github" {
 		return githubSyncPrintOnceBody(w, raw)
 	}
-	if currentOutputMode() == outputJSON {
-		return emitJSON(w, jsontext.Value(raw))
+	if cli.CurrentOutputMode() == cli.OutputJSON {
+		return cli.EmitJSON(w, jsontext.Value(raw))
 	}
 	var body generated.RunIssueSyncOnceResponseBody
 	if err := json.Unmarshal(raw, &body); err != nil {
 		return err
 	}
-	if currentOutputMode() == outputAgent {
+	if cli.CurrentOutputMode() == cli.OutputAgent {
 		return issueSyncPrintStatus(w, provider, "once", body.Status, &body.Binding, body.StatusUpdated)
 	}
 	_, err := fmt.Fprintf(w, "%s sync ran: created=%d updated=%d unchanged=%d status_updated=%d\n", issueSyncLabel(provider), body.Import.Created, body.Import.Updated, body.Import.Unchanged, body.StatusUpdated)
@@ -51,10 +52,10 @@ func issueSyncPrintOnce(w io.Writer, raw []byte, provider string) error {
 func issueSyncPrintStatus(w io.Writer, provider, action string, status generated.IssueSyncStatusOut, binding *generated.IssueSyncBindingOut, statusUpdated ...int64) error {
 	// Buffer once so write failures cannot be lost among optional detail fields.
 	var out strings.Builder
-	agent := currentOutputMode() == outputAgent
+	agent := cli.CurrentOutputMode() == cli.OutputAgent
 	if agent {
-		fmt.Fprintf(&out, "OK %s-sync action=%s state=%s enabled=%t", provider, agentValue(action), agentValue(status.State), status.Enabled)
-		fmt.Fprintf(&out, " status_sync=%s pending_count=%d", agentValue(issueStatusSyncDisplayMode(status.StatusSync)), status.PendingCount)
+		fmt.Fprintf(&out, "OK %s-sync action=%s state=%s enabled=%t", provider, cli.AgentValue(action), cli.AgentValue(status.State), status.Enabled)
+		fmt.Fprintf(&out, " status_sync=%s pending_count=%d", cli.AgentValue(issueStatusSyncDisplayMode(status.StatusSync)), status.PendingCount)
 	} else {
 		label := status.State
 		if action != "status" {
@@ -64,14 +65,14 @@ func issueSyncPrintStatus(w io.Writer, provider, action string, status generated
 	}
 	if pending := status.PendingPublication; pending != nil {
 		if agent {
-			fmt.Fprintf(&out, " publication_attempt=%s publication_issue=%s publication_phase=%s", agentValue(pending.AttemptUID), agentValue(pending.IssueUID), agentValue(pending.Phase))
+			fmt.Fprintf(&out, " publication_attempt=%s publication_issue=%s publication_phase=%s", cli.AgentValue(pending.AttemptUID), cli.AgentValue(pending.IssueUID), cli.AgentValue(pending.Phase))
 		} else {
 			fmt.Fprintf(&out, "Pending publication: %s (%s), issue %s\n", textsafe.Line(pending.AttemptUID), textsafe.Line(pending.Phase), textsafe.Line(pending.IssueUID))
 		}
 	}
 	if binding != nil {
 		if agent {
-			fmt.Fprintf(&out, " source=%s interval_seconds=%d", agentValue(binding.DisplayName), binding.IntervalSeconds)
+			fmt.Fprintf(&out, " source=%s interval_seconds=%d", cli.AgentValue(binding.DisplayName), binding.IntervalSeconds)
 		} else {
 			fmt.Fprintf(&out, "Source: %s\nInterval: %ds\n", textsafe.Line(binding.DisplayName), binding.IntervalSeconds)
 		}
@@ -110,7 +111,7 @@ func issueSyncPrintStatus(w io.Writer, provider, action string, status generated
 				continue
 			}
 			if agent {
-				fmt.Fprintf(&out, " %s=%s", field.key, agentValue(value))
+				fmt.Fprintf(&out, " %s=%s", field.key, cli.AgentValue(value))
 			} else {
 				fmt.Fprintf(&out, "%s: %s\n", field.label, textsafe.Line(value))
 			}
@@ -132,7 +133,7 @@ func issueSyncPrintStatus(w io.Writer, provider, action string, status generated
 	}
 	if p := status.Progress; p != nil {
 		if agent {
-			fmt.Fprintf(&out, " phase=%s completed=%d total=%d progress_updated_at=%s", agentValue(p.Phase), p.Completed, p.Total, p.UpdatedAt.UTC().Format(time.RFC3339Nano))
+			fmt.Fprintf(&out, " phase=%s completed=%d total=%d progress_updated_at=%s", cli.AgentValue(p.Phase), p.Completed, p.Total, p.UpdatedAt.UTC().Format(time.RFC3339Nano))
 		} else {
 			counts := fmt.Sprintf("%d completed (total unknown)", p.Completed)
 			if p.Total > 0 {
@@ -150,7 +151,7 @@ func issueSyncPrintStatus(w io.Writer, provider, action string, status generated
 	}
 	if status.LastError != nil && *status.LastError != "" {
 		if agent {
-			fmt.Fprintf(&out, " last_error=%s", agentValue(*status.LastError))
+			fmt.Fprintf(&out, " last_error=%s", cli.AgentValue(*status.LastError))
 		} else {
 			fmt.Fprintf(&out, "Last error: %s\n", textsafe.Line(*status.LastError))
 		}

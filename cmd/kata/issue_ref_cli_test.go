@@ -7,6 +7,9 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"go.kenn.io/kata/internal/cli"
+	"go.kenn.io/kata/internal/cli/clitest"
 	"go.kenn.io/kata/internal/db"
 )
 
@@ -29,7 +32,7 @@ func TestDestructiveCLI_MovedIssueConfirmation(t *testing.T) {
 
 				resetFlags(t)
 				stubIsTTY(t, true)
-				cmd := newRootCmd()
+				cmd := clitest.NewRootCmd()
 				var output bytes.Buffer
 				cmd.SetOut(&output)
 				cmd.SetErr(&output)
@@ -64,7 +67,7 @@ func TestRefToWireForwardsQualifiedRefsOnlyForOtherProjects(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got, err := refToWire(tt.ref, "--related", "kata")
+			got, err := cli.RefToWire(tt.ref, "--related", "kata")
 			require.NoError(t, err)
 			assert.Equal(t, tt.want, got)
 		})
@@ -74,7 +77,7 @@ func TestRefToWireForwardsQualifiedRefsOnlyForOtherProjects(t *testing.T) {
 func TestRefToWireWithoutCurrentProjectKeepsRefsBare(t *testing.T) {
 	for _, ref := range []string{"abc4", "other#abc4"} {
 		t.Run(ref, func(t *testing.T) {
-			got, err := refToWire(ref, "--related", "")
+			got, err := cli.RefToWire(ref, "--related", "")
 			require.NoError(t, err)
 			assert.Equal(t, "abc4", got)
 		})
@@ -84,44 +87,44 @@ func TestRefToWireWithoutCurrentProjectKeepsRefsBare(t *testing.T) {
 func TestRefToWireRejectsEmptyAndLegacyNumericRefsWithTheFlagName(t *testing.T) {
 	for _, ref := range []string{"", "  ", "12"} {
 		t.Run(ref, func(t *testing.T) {
-			_, err := refToWire(ref, "--blocked-by", "kata")
-			var cliErr *cliError
+			_, err := cli.RefToWire(ref, "--blocked-by", "kata")
+			var cliErr *cli.Error
 			require.ErrorAs(t, err, &cliErr)
-			assert.Equal(t, kindValidation, cliErr.Kind)
-			assert.Equal(t, ExitValidation, cliErr.ExitCode)
+			assert.Equal(t, cli.KindValidation, cliErr.Kind)
+			assert.Equal(t, cli.ExitValidation, cliErr.ExitCode)
 			assert.Contains(t, cliErr.Message, "--blocked-by")
 		})
 	}
 }
 
 func TestRefsToWireKeepsOrderAndFailsTheWholeList(t *testing.T) {
-	got, err := refsToWire([]string{"other#abc4", "def5", "kata#jkm6"}, "--blocks", "kata")
+	got, err := cli.RefsToWire([]string{"other#abc4", "def5", "kata#jkm6"}, "--blocks", "kata")
 	require.NoError(t, err)
 	assert.Equal(t, []string{"other#abc4", "def5", "jkm6"}, got)
 
-	got, err = refsToWire(nil, "--blocks", "kata")
+	got, err = cli.RefsToWire(nil, "--blocks", "kata")
 	require.NoError(t, err)
 	assert.Nil(t, got)
 
-	got, err = refsToWire([]string{"abc4", "12", "def5"}, "--blocks", "kata")
+	got, err = cli.RefsToWire([]string{"abc4", "12", "def5"}, "--blocks", "kata")
 	require.Error(t, err)
 	assert.Nil(t, got)
 }
 
 func TestSingletonRefToWireAcceptsEquivalentFormsAndRejectsDistinctOnes(t *testing.T) {
-	got, err := singletonRefToWire([]string{"abc4", "kata#abc4", "abc4"}, "--parent", "kata")
+	got, err := cli.SingletonRefToWire([]string{"abc4", "kata#abc4", "abc4"}, "--parent", "kata")
 	require.NoError(t, err)
 	assert.Equal(t, "abc4", got)
 
-	got, err = singletonRefToWire(nil, "--parent", "kata")
+	got, err = cli.SingletonRefToWire(nil, "--parent", "kata")
 	require.NoError(t, err)
 	assert.Empty(t, got)
 
-	_, err = singletonRefToWire([]string{"abc4", "other#abc4"}, "--parent", "kata")
-	var cliErr *cliError
+	_, err = cli.SingletonRefToWire([]string{"abc4", "other#abc4"}, "--parent", "kata")
+	var cliErr *cli.Error
 	require.ErrorAs(t, err, &cliErr)
-	assert.Equal(t, kindValidation, cliErr.Kind)
-	assert.Equal(t, ExitValidation, cliErr.ExitCode)
+	assert.Equal(t, cli.KindValidation, cliErr.Kind)
+	assert.Equal(t, cli.ExitValidation, cliErr.ExitCode)
 	assert.Contains(t, cliErr.Message, "--parent")
 	assert.Contains(t, cliErr.Message, `"abc4"`)
 	assert.Contains(t, cliErr.Message, `"other#abc4"`)
@@ -130,9 +133,9 @@ func TestSingletonRefToWireAcceptsEquivalentFormsAndRejectsDistinctOnes(t *testi
 func TestAddAndRemoveRefsResolveIdentically(t *testing.T) {
 	refs := []string{"abc4", "kata#def5", "other#jkm6"}
 
-	add, err := refsToWire(refs, "--related", "kata")
+	add, err := cli.RefsToWire(refs, "--related", "kata")
 	require.NoError(t, err)
-	remove, err := refsToWire(refs, "--remove-related", "kata")
+	remove, err := cli.RefsToWire(refs, "--remove-related", "kata")
 	require.NoError(t, err)
 
 	assert.Equal(t, add, remove)

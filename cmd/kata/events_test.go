@@ -19,6 +19,9 @@ import (
 	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"go.kenn.io/kata/internal/cli"
+	"go.kenn.io/kata/internal/cli/clitest"
 	"go.kenn.io/kata/internal/testenv"
 )
 
@@ -116,7 +119,7 @@ func TestEvents_OneShotAgentResetRequired(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		wantNext = "& 'kata' 'events' '--after' '" + strconv.FormatInt(resetID, 10) + "' '--workspace' '" + strings.ReplaceAll(dir, "'", "''") + "' '--agent'"
 	}
-	assert.Equal(t, "OK events reset_required=true reset_after_id="+strconv.FormatInt(resetID, 10)+" next="+agentValue(wantNext), out)
+	assert.Equal(t, "OK events reset_required=true reset_after_id="+strconv.FormatInt(resetID, 10)+" next="+cli.AgentValue(wantNext), out)
 }
 
 func TestEvents_OneShotHumanResetRequired(t *testing.T) {
@@ -155,12 +158,12 @@ func TestEvents_OneShotJSONResetRequiredHintAndFollowup(t *testing.T) {
 	assert.Empty(t, stderr)
 
 	var got struct {
-		KataAPIVersion int       `json:"kata_api_version"`
-		ResetRequired  bool      `json:"reset_required"`
-		ResetAfterID   int64     `json:"reset_after_id"`
-		NextAfterID    int64     `json:"next_after_id"`
-		Events         []any     `json:"events"`
-		Hints          []cliHint `json:"hints"`
+		KataAPIVersion int        `json:"kata_api_version"`
+		ResetRequired  bool       `json:"reset_required"`
+		ResetAfterID   int64      `json:"reset_after_id"`
+		NextAfterID    int64      `json:"next_after_id"`
+		Events         []any      `json:"events"`
+		Hints          []cli.Hint `json:"hints"`
 	}
 	require.NoError(t, json.Unmarshal([]byte(out), &got))
 	assert.Equal(t, 1, got.KataAPIVersion)
@@ -174,7 +177,7 @@ func TestEvents_OneShotJSONResetRequiredHintAndFollowup(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		wantNext = "& 'kata' 'events' '--after' '" + strconv.FormatInt(resetID, 10) + "' '--project' 'spoke-project' '--workspace' '" + strings.ReplaceAll(workspace, "'", "''") + "' '--json' '--quiet' '--limit' '50'"
 	}
-	assert.Equal(t, cliHint{
+	assert.Equal(t, cli.Hint{
 		Code:    "reset_required",
 		Message: "reload current state, then resume with " + wantNext,
 		Next:    wantNext,
@@ -186,8 +189,8 @@ func TestEvents_OneShotJSONResetRequiredHintAndFollowup(t *testing.T) {
 	require.NoError(t, err, followStderr)
 	assert.Empty(t, followStderr)
 	var follow struct {
-		ResetRequired bool      `json:"reset_required"`
-		Hints         []cliHint `json:"hints"`
+		ResetRequired bool       `json:"reset_required"`
+		Hints         []cli.Hint `json:"hints"`
 		Events        []struct {
 			Type         string  `json:"type"`
 			IssueShortID *string `json:"issue_short_id"`
@@ -219,7 +222,7 @@ func TestEvents_OneShotResetPreservesScopeFlags(t *testing.T) {
 		if runtime.GOOS == "windows" {
 			wantNext = "& 'kata' 'events' '--after' '" + resetStr + "' '--agent' '--all' '--limit' '25'"
 		}
-		assert.Equal(t, "OK events reset_required=true reset_after_id="+resetStr+" next="+agentValue(wantNext)+"\n", out)
+		assert.Equal(t, "OK events reset_required=true reset_after_id="+resetStr+" next="+cli.AgentValue(wantNext)+"\n", out)
 	})
 
 	t.Run("project_id_json", func(t *testing.T) {
@@ -229,7 +232,7 @@ func TestEvents_OneShotResetPreservesScopeFlags(t *testing.T) {
 		require.NoError(t, err, stderr)
 		assert.Empty(t, stderr)
 		var got struct {
-			Hints []cliHint `json:"hints"`
+			Hints []cli.Hint `json:"hints"`
 		}
 		require.NoError(t, json.Unmarshal([]byte(out), &got))
 		require.Len(t, got.Hints, 1)
@@ -243,7 +246,7 @@ func TestEvents_OneShotResetPreservesScopeFlags(t *testing.T) {
 
 func TestEvents_HelpDocumentsResetRequired(t *testing.T) {
 	resetFlags(t)
-	out := string(executeRoot(t, newRootCmd(), "events", "--help"))
+	out := string(executeRoot(t, clitest.NewRootCmd(), "events", "--help"))
 	assert.Contains(t, out, "reset_required")
 	assert.Contains(t, out, "no events")
 	assert.Contains(t, out, "--after <reset_after_id>")
@@ -332,7 +335,7 @@ func TestEvents_TailAgentProgressUsesSSEID(t *testing.T) {
 	}, "\n")
 	var out bytes.Buffer
 
-	res, err := parseSSEStream(bufio.NewReader(strings.NewReader(input)), 0, &out, outputAgent)
+	res, err := parseSSEStream(bufio.NewReader(strings.NewReader(input)), 0, &out, cli.OutputAgent)
 
 	require.NoError(t, err)
 	assert.Equal(t, "OK event id=7 type=issue.created issue=abc4 actor=wesm\n", out.String())
@@ -349,7 +352,7 @@ func TestEvents_TailAgentResetRequired(t *testing.T) {
 	}, "\n")
 	var out bytes.Buffer
 
-	res, err := parseSSEStream(bufio.NewReader(strings.NewReader(input)), 0, &out, outputAgent)
+	res, err := parseSSEStream(bufio.NewReader(strings.NewReader(input)), 0, &out, cli.OutputAgent)
 
 	require.NoError(t, err)
 	require.NotNil(t, res.Reset)
@@ -392,13 +395,13 @@ func TestEvents_TailEmitsNDJSON(t *testing.T) {
 
 func TestEvents_NegativeAfterRejected(t *testing.T) {
 	_, err := runCmdOutput(t, nil, "events", "--all", "--after=-1")
-	ce := requireCLIError(t, err, ExitUsage)
+	ce := requireCLIError(t, err, cli.ExitUsage)
 	assert.Contains(t, ce.Message, "non-negative")
 }
 
 func TestEvents_NegativeLastEventIDRejected(t *testing.T) {
 	_, err := runCmdOutput(t, nil, "events", "--all", "--tail", "--last-event-id=-1")
-	ce := requireCLIError(t, err, ExitUsage)
+	ce := requireCLIError(t, err, cli.ExitUsage)
 	assert.Contains(t, ce.Message, "non-negative")
 }
 
@@ -451,15 +454,15 @@ func TestEvents_TailFollowsResetRequired(t *testing.T) {
 // TestEvents_TailRejectsOneShotFlags covers hammer-test finding #6:
 // --tail with --limit or --after used to be silently accepted, even
 // though those flags are documented as one-shot mode. --limit 1
-// still streamed indefinitely. Now both reject as kindUsage.
+// still streamed indefinitely. Now both reject as KindUsage.
 func TestEvents_TailRejectsOneShotFlags(t *testing.T) {
 	for _, args := range [][]string{
 		{"events", "--tail", "--limit", "1"},
 		{"events", "--tail", "--after", "5"},
 	} {
 		_, err := runCmdOutput(t, nil, args...)
-		ce := requireCLIError(t, err, ExitUsage)
-		assert.Equalf(t, kindUsage, ce.Kind, "args %v: wrong kind", args)
+		ce := requireCLIError(t, err, cli.ExitUsage)
+		assert.Equalf(t, cli.KindUsage, ce.Kind, "args %v: wrong kind", args)
 	}
 }
 
@@ -468,16 +471,16 @@ func TestEvents_TailRejectsOneShotFlags(t *testing.T) {
 // --tail should reject loudly instead of being silently ignored.
 func TestEvents_OneShotRejectsTailFlag(t *testing.T) {
 	_, err := runCmdOutput(t, nil, "events", "--last-event-id", "5")
-	_ = requireCLIError(t, err, ExitUsage)
+	_ = requireCLIError(t, err, cli.ExitUsage)
 }
 
 // TestEvents_OneShotRejectsNonPositiveLimit: parallel to list/ready,
-// --limit 0/-1 in one-shot mode rejects with kindValidation. Search
+// --limit 0/-1 in one-shot mode rejects with KindValidation. Search
 // has the same check after hammer-test #5.
 func TestEvents_OneShotRejectsNonPositiveLimit(t *testing.T) {
 	for _, lim := range []string{"0", "-1"} {
 		_, err := runCmdOutput(t, nil, "events", "--limit", lim)
-		_ = requireCLIError(t, err, ExitValidation)
+		_ = requireCLIError(t, err, cli.ExitValidation)
 	}
 }
 
@@ -535,7 +538,7 @@ func TestEventsFederatedActorDisplay(t *testing.T) {
 		input := "id: 7\nevent: issue.created\n" +
 			`data: {"event_id":7,"type":"issue.created","issue_short_id":"abc4","actor":"` + actor + `"}` + "\n\n"
 		var out bytes.Buffer
-		_, err := parseSSEStream(bufio.NewReader(strings.NewReader(input)), 0, &out, outputAgent)
+		_, err := parseSSEStream(bufio.NewReader(strings.NewReader(input)), 0, &out, cli.OutputAgent)
 		require.NoError(t, err)
 		assert.Equal(t, "OK event id=7 type=issue.created issue=abc4 actor=Ana\n", out.String())
 	})
@@ -543,7 +546,7 @@ func TestEventsFederatedActorDisplay(t *testing.T) {
 		input := "id: 7\nevent: issue.created\n" +
 			`data: {"event_id":7,"type":"issue.created","actor":"` + actor + `"}` + "\n\n"
 		var out bytes.Buffer
-		_, err := parseSSEStream(bufio.NewReader(strings.NewReader(input)), 0, &out, outputJSON)
+		_, err := parseSSEStream(bufio.NewReader(strings.NewReader(input)), 0, &out, cli.OutputJSON)
 		require.NoError(t, err)
 		assert.Contains(t, out.String(), actor)
 	})

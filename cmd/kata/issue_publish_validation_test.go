@@ -12,6 +12,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/kata/internal/cli"
 	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/linearsync"
@@ -75,20 +76,20 @@ func TestIssuePublishActionableValidation(t *testing.T) {
 	_, err = env.DB.UpsertIssueSyncBinding(t.Context(), binding)
 	require.NoError(t, err)
 	_, _, err = runCLIWithErr(t, env, dir, "sync", "linear", "publish", issue.ShortID)
-	cli, ok := errors.AsType[*cliError](err)
+	cliErr, ok := errors.AsType[*cli.Error](err)
 	require.True(t, ok, "%v", err)
-	require.Equal(t, "publication_preflight_failed", cli.Code)
-	require.Equal(t, "publication preflight failed", cli.Message)
-	require.Contains(t, cli.Hint, "Check the binding")
-	require.NotContains(t, fmt.Sprintf("%+v", cli), secret)
+	require.Equal(t, "publication_preflight_failed", cliErr.Code)
+	require.Equal(t, "publication preflight failed", cliErr.Message)
+	require.Contains(t, cliErr.Hint, "Check the binding")
+	require.NotContains(t, fmt.Sprintf("%+v", cliErr), secret)
 	known = true
 	_, _, err = runCLIWithErr(t, env, dir, "sync", "linear", "publish", issue.ShortID)
-	cli, ok = errors.AsType[*cliError](err)
+	cliErr, ok = errors.AsType[*cli.Error](err)
 	require.True(t, ok, "%v", err)
-	require.Equal(t, "publication_open_target_required", cli.Code)
-	require.Equal(t, "No valid open status is configured.", cli.Message)
-	require.Equal(t, "Add an open status to the destination workflow or update the binding's open status selection, then publish again.", cli.Hint)
-	require.NotContains(t, fmt.Sprintf("%+v", cli), secret)
+	require.Equal(t, "publication_open_target_required", cliErr.Code)
+	require.Equal(t, "No valid open status is configured.", cliErr.Message)
+	require.Equal(t, "Add an open status to the destination workflow or update the binding's open status selection, then publish again.", cliErr.Hint)
+	require.NotContains(t, fmt.Sprintf("%+v", cliErr), secret)
 	pending, pendingErr := env.DB.PendingIssuePublication(t.Context(), project.ID)
 	require.NoError(t, pendingErr)
 	require.Nil(t, pending)

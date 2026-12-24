@@ -12,6 +12,8 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+
+	"go.kenn.io/kata/internal/cli/clitest"
 	"go.kenn.io/kata/pkg/client/generated"
 )
 
@@ -138,7 +140,7 @@ func TestCronUsageCommandOutput(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			usageBody.Store(tc.body)
 			resetFlags(t)
-			command := newRootCmd()
+			command := clitest.NewRootCmd()
 			var out bytes.Buffer
 			command.SetOut(&out)
 			command.SetErr(io.Discard)
@@ -161,7 +163,7 @@ func TestCronUsageCommandOutput(t *testing.T) {
 	require.Equal(t, slices.Repeat([]string{wantRequest}, len(cases)), requests)
 	t.Run("refresh flag rejected", func(t *testing.T) {
 		resetFlags(t)
-		command := newRootCmd()
+		command := clitest.NewRootCmd()
 		command.SetArgs([]string{"cron", "run", "usage", runUID, "--refresh"})
 		command.SetErr(io.Discard)
 		require.ErrorContains(t, command.Execute(), "unknown flag: --refresh")

@@ -13,6 +13,8 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+
+	"go.kenn.io/kata/internal/cli"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/notification"
 )
@@ -40,7 +42,7 @@ func TestWaitReplyDiscoveryTimeoutUsesWaitDeadline(t *testing.T) {
 func TestWaitReplyDiscoveryParentDeadlineIsNotWaitTimeout(t *testing.T) {
 	_, err := runWaitReplyDiscoveryUntilContextDone(t, 4*time.Second, 2*time.Second)
 	require.Error(t, err)
-	if cliErr, ok := errors.AsType[*cliError](err); ok {
+	if cliErr, ok := errors.AsType[*cli.Error](err); ok {
 		require.NotEqual(t, ExitWaitTimeout, cliErr.ExitCode)
 	}
 }

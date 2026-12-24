@@ -15,7 +15,10 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
 	"go.kenn.io/kata/internal/api"
+	"go.kenn.io/kata/internal/cli"
+	"go.kenn.io/kata/internal/cli/clitest"
 	"go.kenn.io/kata/internal/db"
 )
 
@@ -237,7 +240,7 @@ func TestCloseCmd_SugarEmptyPRRejected(t *testing.T) {
 		"--message", "Fixed Safari callback double-submit and ran tests.",
 		"--commit", "abc1234",
 		"--pr", "")
-	_ = requireCLIError(t, err, ExitValidation)
+	_ = requireCLIError(t, err, cli.ExitValidation)
 }
 
 func TestCloseCmd_SugarDuplicateOf(t *testing.T) {
@@ -456,7 +459,7 @@ func TestCloseCmd_AlreadyClosed_RetryWithInvalidPayloadStillIdempotent(t *testin
 }
 
 func TestCloseCmd_HelpBannerNamesObligation(t *testing.T) {
-	out := string(executeRoot(t, newRootCmd(), "close", "--help"))
+	out := string(executeRoot(t, clitest.NewRootCmd(), "close", "--help"))
 	assert.Contains(t, out, "asserts that the work it describes is complete")
 	assert.Contains(t, out, "do not close it")
 	assert.Contains(t, out, "needs-review")
@@ -653,7 +656,7 @@ func TestClose_EmptyComment_Rejected(t *testing.T) {
 		"--message", "Fixed Safari callback double-submit and ran tests.",
 		"--commit", "abc1234",
 		"--comment", "   ")
-	_ = requireCLIError(t, err, ExitValidation)
+	_ = requireCLIError(t, err, cli.ExitValidation)
 }
 
 func TestCloseCmd_MessageShorthand(t *testing.T) {
@@ -709,7 +712,7 @@ func TestClose_CommentAndHintFailures(t *testing.T) {
 				baseURL = server.URL
 			}
 			resetFlags(t)
-			cmd := newRootCmd()
+			cmd := clitest.NewRootCmd()
 			cmd.SetOut(io.Discard)
 			var stderr bytes.Buffer
 			if failure == "stderr" {
@@ -756,7 +759,7 @@ func TestParentReadyHint_QuotesRefAndCarriesDaemonSelection(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			resetFlags(t)
-			flags.Daemon, flags.Workspace = tc.daemon, tc.workspace
+			cli.Flags.Daemon, cli.Flags.Workspace = tc.daemon, tc.workspace
 			hint := parentReadyHint(tc.ref)
 			assert.Equal(t, "parent_ready", hint.Code)
 			assert.Equal(t, tc.want, hint.Message)

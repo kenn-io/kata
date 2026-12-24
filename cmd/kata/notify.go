@@ -11,6 +11,8 @@ import (
 	"strings"
 
 	"github.com/spf13/cobra"
+
+	"go.kenn.io/kata/internal/cli"
 	"go.kenn.io/kata/internal/notification"
 	"go.kenn.io/kata/internal/teammate/selection"
 	"go.kenn.io/kata/internal/textsafe"
@@ -62,10 +64,10 @@ Recipients may be outside handles; requests go to Kata inboxes, not email.`,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			hasFollowUp := cmd.Flags().Changed("follow-up")
 			if hasFollowUp && (clearRequest || broadcast) {
-				return notificationValidationError("--follow-up cannot be combined with --clear or --broadcast")
+				return cli.NotificationValidationError("--follow-up cannot be combined with --clear or --broadcast")
 			}
 			if hasFollowUp && (followUp == "" || followUp == "-") {
-				return notificationValidationError("--follow-up requires a date or time; use kata schedule <ref> - to clear the date")
+				return cli.NotificationValidationError("--follow-up requires a date or time; use kata schedule <ref> - to clear the date")
 			}
 			var scheduledOn *string
 			if hasFollowUp {
@@ -74,64 +76,64 @@ Recipients may be outside handles; requests go to Kata inboxes, not email.`,
 			to := ""
 			if broadcast {
 				if recipient != "" {
-					return notificationValidationError("--broadcast and --to are mutually exclusive")
+					return cli.NotificationValidationError("--broadcast and --to are mutually exclusive")
 				}
 			} else {
 				var recipientErr error
-				to, recipientErr = normalizeNotificationRecipient(recipient)
+				to, recipientErr = cli.NormalizeNotificationRecipient(recipient)
 				if recipientErr != nil {
 					return recipientErr
 				}
 			}
 			if teammates && !broadcast {
-				return notificationValidationError("--teammates requires --broadcast")
+				return cli.NotificationValidationError("--teammates requires --broadcast")
 			}
 			if clearRequest && (re != "" || broadcast || teammates) {
-				return notificationValidationError("--clear cannot be combined with --re or --broadcast")
+				return cli.NotificationValidationError("--clear cannot be combined with --re or --broadcast")
 			}
 
 			if ifFrom != "" && !clearRequest {
-				return notificationValidationError("--if-from requires --clear")
+				return cli.NotificationValidationError("--if-from requires --clear")
 			}
 			if cmd.Flags().Changed("if-from") && strings.TrimSpace(ifFrom) == "" {
-				return notificationValidationError("--if-from must be a nonblank actor")
+				return cli.NotificationValidationError("--if-from must be a nonblank actor")
 			}
 			if noReplace && (clearRequest || broadcast) {
-				return notificationValidationError("--no-replace cannot be combined with --clear or --broadcast")
+				return cli.NotificationValidationError("--no-replace cannot be combined with --clear or --broadcast")
 			}
 			if clearRequest && cmd.Flags().Changed("message") {
-				return notificationValidationError("--message and --clear are mutually exclusive")
+				return cli.NotificationValidationError("--message and --clear are mutually exclusive")
 			}
 			if !clearRequest && strings.TrimSpace(message) == "" {
-				return notificationValidationError("--message must not be blank")
+				return cli.NotificationValidationError("--message must not be blank")
 			}
 			if len(message) > notificationMessageMaxBytes {
-				return notificationValidationError("--message must be at most 1024 bytes")
+				return cli.NotificationValidationError("--message must be at most 1024 bytes")
 			}
-			senderTeammate, teammateErr := resolveTeammate(cmd)
+			senderTeammate, teammateErr := cli.ResolveTeammate(cmd)
 			if teammateErr != nil && !clearRequest {
 				return teammateErr
 			}
 
-			ctx, baseURL, pid, ref, err := resolveIssueRefForWrite(cmd, args[0], false)
+			ctx, baseURL, pid, ref, err := cli.ResolveIssueRefForWrite(cmd, args[0], false)
 			if err != nil {
 				return err
 			}
 			if teammateErr != nil {
 				ctx = selection.WithRequest(ctx, "")
 			}
-			client, err := httpClientFor(ctx, baseURL)
+			client, err := cli.HTTPClientFor(ctx, baseURL)
 			if err != nil {
 				return err
 			}
-			actor, _ := resolveActor(ctx, flags.As, nil)
+			actor, _ := cli.ResolveActor(ctx, cli.Flags.As, nil)
 			if noReplace {
-				if err := requireDaemonAPIVersion(ctx, client, baseURL, apiVersionNotifyGuards, "notify --no-replace"); err != nil {
+				if err := cli.RequireDaemonAPIVersion(ctx, client, baseURL, cli.APIVersionNotifyGuards, "notify --no-replace"); err != nil {
 					return err
 				}
 			}
 			if hasFollowUp {
-				if err := requireDaemonAPIVersion(ctx, client, baseURL, apiVersionNotifyFollowUp, "notify --follow-up"); err != nil {
+				if err := cli.RequireDaemonAPIVersion(ctx, client, baseURL, cli.APIVersionNotifyFollowUp, "notify --follow-up"); err != nil {
 					return err
 				}
 			}
@@ -184,10 +186,10 @@ Recipients may be outside handles; requests go to Kata inboxes, not email.`,
 					return err
 				}
 				if issue.Status != "open" {
-					return notificationValidationError("cannot notify on a closed issue")
+					return cli.NotificationValidationError("cannot notify on a closed issue")
 				}
-				var instance instanceStatusForCLI
-				if err := getInstanceStatus(ctx, client, baseURL, &instance); err != nil {
+				var instance cli.InstanceStatusForCLI
+				if err := cli.GetInstanceStatus(ctx, client, baseURL, &instance); err != nil {
 					return err
 				}
 				if instance.Auth.Actor != "" {
@@ -238,7 +240,7 @@ Recipients may be outside handles; requests go to Kata inboxes, not email.`,
 // the slot with a write guarded on the value it just read. A slot the caller
 // cannot see, a missing or malformed slot, a different sender, and a slot that
 // changed since the read all leave the request in place.
-func clearNotificationIfFromCLI(ctx context.Context, cmd *cobra.Command, client *http.Client, baseURL string, pid int64, ref resolvedIssueRef, actor, to, ifFrom string) error {
+func clearNotificationIfFromCLI(ctx context.Context, cmd *cobra.Command, client *http.Client, baseURL string, pid int64, ref cli.ResolvedIssueRef, actor, to, ifFrom string) error {
 	apiClient, err := kataclient.NewWithHTTPClient(baseURL, client)
 	if err != nil {
 		return err
@@ -278,8 +280,8 @@ func printNotificationUnchanged(cmd *cobra.Command, shown []byte, recipient, req
 
 // notificationAPIError names the held request when --no-replace was refused
 // and words the hint for the flag rather than the HTTP option.
-func notificationAPIError(status int, body []byte) *cliError {
-	err := apiErrFromBody(status, body)
+func notificationAPIError(status int, body []byte) *cli.Error {
+	err := cli.APIErrFromBody(status, body)
 	if err.Code != "notification_held" {
 		return err
 	}
@@ -294,29 +296,14 @@ func notificationAPIError(status int, body []byte) *cliError {
 	return err
 }
 
-func normalizeNotificationRecipient(raw string) (string, error) {
-	recipient, err := notification.NormalizeRecipient(raw)
-	if err != nil && strings.TrimSpace(raw) == "" {
-		return "", notificationValidationError("--to must not be blank")
-	}
-	if err != nil {
-		return "", notificationValidationError(err.Error())
-	}
-	return recipient, nil
-}
-
 func notificationMetadataKey(recipient string) string {
 	return notification.MetadataKey(recipient)
 }
 
-func notificationValidationError(message string) *cliError {
-	return &cliError{Message: message, Kind: kindValidation, ExitCode: ExitValidation}
-}
-
 func printNotificationMutation(cmd *cobra.Command, response []byte, verb, recipient, requestedProject string) error {
-	if currentOutputMode() == outputJSON {
+	if cli.CurrentOutputMode() == cli.OutputJSON {
 		var output bytes.Buffer
-		if err := emitJSON(&output, jsontext.Value(response)); err != nil {
+		if err := cli.EmitJSON(&output, jsontext.Value(response)); err != nil {
 			return err
 		}
 		_, err := fmt.Fprint(cmd.OutOrStdout(), output.String())
@@ -336,24 +323,24 @@ func printNotificationMutation(cmd *cobra.Command, response []byte, verb, recipi
 			scheduledOn = &date
 		}
 	}
-	displayRef, err := mutationIssueRefForOutput(cmd, response, requestedProject)
+	displayRef, err := cli.MutationIssueRefForOutput(cmd, response, requestedProject)
 	if err != nil {
 		return err
 	}
 	decoded.Issue.ShortID = displayRef
-	if currentOutputMode() == outputAgent {
-		if flags.Quiet {
+	if cli.CurrentOutputMode() == cli.OutputAgent {
+		if cli.Flags.Quiet {
 			return nil
 		}
 		scheduled := ""
 		if scheduledOn != nil {
-			scheduled = " scheduled_on=" + agentValue(*scheduledOn)
+			scheduled = " scheduled_on=" + cli.AgentValue(*scheduledOn)
 		}
 		_, err := fmt.Fprintf(cmd.OutOrStdout(), "OK notify %s to=%s changed=%t%s\n",
-			agentValue(decoded.Issue.ShortID), agentValue(recipient), decoded.Changed, scheduled)
+			cli.AgentValue(decoded.Issue.ShortID), cli.AgentValue(recipient), decoded.Changed, scheduled)
 		return err
 	}
-	if flags.Quiet {
+	if cli.Flags.Quiet {
 		return nil
 	}
 	scheduled := ""

@@ -2,6 +2,8 @@ package main
 
 import (
 	"github.com/spf13/cobra"
+
+	"go.kenn.io/kata/internal/cli"
 	kataclient "go.kenn.io/kata/pkg/client"
 )
 
@@ -19,7 +21,7 @@ func newCronNewUIDCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			return emitJSON(cmd.OutOrStdout(), struct {
+			return cli.EmitJSON(cmd.OutOrStdout(), struct {
 				UID string `json:"uid"`
 			}{id})
 		},

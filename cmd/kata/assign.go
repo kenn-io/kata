@@ -9,6 +9,8 @@ import (
 	"strings"
 
 	"github.com/spf13/cobra"
+
+	"go.kenn.io/kata/internal/cli"
 	kataclient "go.kenn.io/kata/pkg/client"
 	"go.kenn.io/kata/pkg/client/generated"
 )
@@ -24,7 +26,7 @@ func newAssignCmd() *cobra.Command {
 			return runAssign(cmd, args[0], args[1], false, nil)
 		},
 	}
-	addCommentFlag(cmd)
+	cli.AddCommentFlag(cmd)
 	return cmd
 }
 
@@ -42,8 +44,8 @@ func newUnassignCmd() *cobra.Command {
 			if cmd.Flags().Changed("expect-owner") {
 				trimmed := strings.TrimSpace(expectedOwner)
 				if trimmed == "" {
-					return &cliError{
-						Message: "--expect-owner must not be empty", Kind: kindValidation, ExitCode: ExitValidation,
+					return &cli.Error{
+						Message: "--expect-owner must not be empty", Kind: cli.KindValidation, ExitCode: cli.ExitValidation,
 					}
 				}
 				expected = &trimmed
@@ -52,21 +54,21 @@ func newUnassignCmd() *cobra.Command {
 		},
 	}
 	cmd.Flags().StringVar(&expectedOwner, "expect-owner", "", "clear ownership only if it matches this owner")
-	addCommentFlag(cmd)
+	cli.AddCommentFlag(cmd)
 	return cmd
 }
 
 func runAssign(cmd *cobra.Command, raw, owner string, unassign bool, expectedOwner *string) error {
-	comment, handle, err := prepareFollowupComment(cmd)
+	comment, handle, err := cli.PrepareFollowupComment(cmd)
 	if err != nil {
 		return err
 	}
-	ctx, baseURL, pid, issue, err := resolveIssueRefForWrite(cmd, raw, false)
+	ctx, baseURL, pid, issue, err := cli.ResolveIssueRefForWrite(cmd, raw, false)
 	if err != nil {
 		return err
 	}
-	actor, _ := resolveActor(ctx, flags.As, nil)
-	client, err := httpClientFor(ctx, baseURL)
+	actor, _ := cli.ResolveActor(ctx, cli.Flags.As, nil)
+	client, err := cli.HTTPClientFor(ctx, baseURL)
 	if err != nil {
 		return err
 	}
@@ -81,9 +83,9 @@ func runAssign(cmd *cobra.Command, raw, owner string, unassign bool, expectedOwn
 			Body:       &generated.UnassignIssueBody{Actor: &actor, ExpectedOwner: expectedOwner},
 		})
 		if response == nil {
-			return externalCLITransportError(response, callErr)
+			return cli.ExternalCLITransportError(response, callErr)
 		}
-		if err := externalCLIResponseError(response.StatusCode, response.Body, callErr); err != nil {
+		if err := cli.ExternalCLIResponseError(response.StatusCode, response.Body, callErr); err != nil {
 			return err
 		}
 		bs = response.Body
@@ -93,14 +95,14 @@ func runAssign(cmd *cobra.Command, raw, owner string, unassign bool, expectedOwn
 			Body:       &generated.AssignIssueBody{Actor: &actor, Owner: owner},
 		})
 		if response == nil {
-			return externalCLITransportError(response, callErr)
+			return cli.ExternalCLITransportError(response, callErr)
 		}
-		if err := externalCLIResponseError(response.StatusCode, response.Body, callErr); err != nil {
+		if err := cli.ExternalCLIResponseError(response.StatusCode, response.Body, callErr); err != nil {
 			return err
 		}
 		bs = response.Body
 	}
-	if err := postFollowupComment(ctx, client, baseURL, pid, issue.RefForAPI, actor, comment, handle); err != nil {
+	if err := cli.PostFollowupComment(ctx, client, baseURL, pid, issue.RefForAPI, actor, comment, handle); err != nil {
 		return err
 	}
 	return printAssignMutation(cmd, bs, unassign, issue.ProjectName)
@@ -110,35 +112,35 @@ func runAssign(cmd *cobra.Command, raw, owner string, unassign bool, expectedOwn
 // nothing; JSON mode emits the daemon body under the kata_api_version
 // envelope; otherwise prints a single human-readable line.
 func printAssignMutation(cmd *cobra.Command, bs []byte, unassign bool, requestedProject string) error {
-	mode := currentOutputMode()
-	if mode == outputJSON {
+	mode := cli.CurrentOutputMode()
+	if mode == cli.OutputJSON {
 		var buf bytes.Buffer
-		if err := emitJSON(&buf, jsontext.Value(bs)); err != nil {
+		if err := cli.EmitJSON(&buf, jsontext.Value(bs)); err != nil {
 			return err
 		}
 		_, err := fmt.Fprint(cmd.OutOrStdout(), buf.String())
 		return err
 	}
-	displayRef, err := mutationIssueRefForOutput(cmd, bs, requestedProject)
+	displayRef, err := cli.MutationIssueRefForOutput(cmd, bs, requestedProject)
 	if err != nil {
 		return err
 	}
-	if mode == outputAgent {
+	if mode == cli.OutputAgent {
 		verb := "assign"
 		if unassign {
 			verb = "unassign"
 		}
-		var m agentIssueMutation
+		var m cli.AgentIssueMutation
 		if err := json.Unmarshal(bs, &m); err != nil {
 			return err
 		}
 		m.Issue.ShortID = displayRef
-		return printAgentMutationDecoded(cmd.OutOrStdout(), verb, m, true, func(w io.Writer, m agentIssueMutation) error {
+		return cli.PrintAgentMutationDecoded(cmd.OutOrStdout(), verb, m, true, func(w io.Writer, m cli.AgentIssueMutation) error {
 			if unassign {
-				return writeAgentField(w, "Owner-Cleared", "true")
+				return cli.WriteAgentField(w, "Owner-Cleared", "true")
 			}
 			if m.Issue.Owner != nil {
-				return writeAgentField(w, "Owner", agentValue(*m.Issue.Owner))
+				return cli.WriteAgentField(w, "Owner", cli.AgentValue(*m.Issue.Owner))
 			}
 			return nil
 		})
@@ -154,7 +156,7 @@ func printAssignMutation(cmd *cobra.Command, bs []byte, unassign bool, requested
 		return err
 	}
 	b.Issue.ShortID = displayRef
-	if flags.Quiet {
+	if cli.Flags.Quiet {
 		return nil
 	}
 	if !b.Changed {

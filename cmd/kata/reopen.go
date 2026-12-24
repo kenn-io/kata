@@ -2,6 +2,8 @@ package main
 
 import (
 	"github.com/spf13/cobra"
+
+	"go.kenn.io/kata/internal/cli"
 )
 
 func newReopenCmd() *cobra.Command {
@@ -15,6 +17,6 @@ func newReopenCmd() *cobra.Command {
 			return runAction(cmd, args[0], "reopen", nil)
 		},
 	}
-	addCommentFlag(cmd)
+	cli.AddCommentFlag(cmd)
 	return cmd
 }

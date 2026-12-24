@@ -10,15 +10,18 @@ import (
 	"strings"
 	"unicode"
 
-	"github.com/spf13/cobra"
 	"go.kenn.io/kata/internal/db"
+
+	"github.com/spf13/cobra"
+
+	"go.kenn.io/kata/internal/cli"
 	"go.kenn.io/kata/internal/textsafe"
 	kataclient "go.kenn.io/kata/pkg/client"
 	"go.kenn.io/kata/pkg/client/generated"
 )
 
 func normalizeLabelFilters(filters ...[]string) error {
-	invalid := &cliError{Message: db.InvalidLabelMessage, Code: "validation", Kind: kindValidation, ExitCode: ExitValidation}
+	invalid := &cli.Error{Message: db.InvalidLabelMessage, Code: "validation", Kind: cli.KindValidation, ExitCode: cli.ExitValidation}
 	for _, labels := range filters {
 		for i, value := range labels {
 			label := strings.TrimSpace(value)
@@ -56,24 +59,24 @@ func labelAddCmd() *cobra.Command {
 		RunE: func(cmd *cobra.Command, args []string) error {
 			label := args[1]
 			if strings.TrimSpace(label) == "" {
-				return &cliError{Message: "label must not be empty", Kind: kindValidation, ExitCode: ExitValidation}
+				return &cli.Error{Message: "label must not be empty", Kind: cli.KindValidation, ExitCode: cli.ExitValidation}
 			}
-			comment, handle, err := prepareFollowupComment(cmd)
+			comment, handle, err := cli.PrepareFollowupComment(cmd)
 			if err != nil {
 				return err
 			}
-			project, issue, err := prepareIssueMutation(cmd, args[0], false)
+			project, issue, err := cli.PrepareIssueMutation(cmd, args[0], false)
 			if err != nil {
 				return err
 			}
-			actor, _ := resolveActor(project.api.ctx, flags.As, nil)
-			apiClient, err := project.generatedClient()
+			actor, _ := cli.ResolveActor(project.API.Ctx, cli.Flags.As, nil)
+			apiClient, err := project.GeneratedClient()
 			if err != nil {
 				return err
 			}
-			bs, err := project.send(func() (*http.Response, []byte, error) {
-				response, callErr := apiClient.AddLabelWithResponse(project.api.ctx, &generated.AddLabelRequestOptions{
-					PathParams: &generated.AddLabelPath{ProjectID: project.selector, Ref: issue.RefForAPI},
+			bs, err := project.Send(func() (*http.Response, []byte, error) {
+				response, callErr := apiClient.AddLabelWithResponse(project.API.Ctx, &generated.AddLabelRequestOptions{
+					PathParams: &generated.AddLabelPath{ProjectID: project.Selector, Ref: issue.RefForAPI},
 					Body:       &generated.AddLabelBody{Actor: &actor, Label: label},
 				})
 				if response == nil {
@@ -84,13 +87,13 @@ func labelAddCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if err := project.comment(bs, actor, comment, handle); err != nil {
+			if err := project.Comment(bs, actor, comment, handle); err != nil {
 				return err
 			}
-			return printLabelMutation(cmd, bs, project.name)
+			return printLabelMutation(cmd, bs, project.Name)
 		},
 	}
-	addCommentFlag(cmd)
+	cli.AddCommentFlag(cmd)
 	return cmd
 }
 
@@ -109,18 +112,18 @@ func labelRmCmd() *cobra.Command {
 			// raw 404 page. Reject client-side so the user gets a
 			// meaningful message — hammer-test finding #8.
 			if strings.TrimSpace(label) == "" {
-				return &cliError{Message: "label must not be empty", Kind: kindValidation, ExitCode: ExitValidation}
+				return &cli.Error{Message: "label must not be empty", Kind: cli.KindValidation, ExitCode: cli.ExitValidation}
 			}
-			comment, handle, err := prepareFollowupComment(cmd)
+			comment, handle, err := cli.PrepareFollowupComment(cmd)
 			if err != nil {
 				return err
 			}
-			ctx, baseURL, pid, issue, err := resolveIssueRefForWrite(cmd, args[0], false)
+			ctx, baseURL, pid, issue, err := cli.ResolveIssueRefForWrite(cmd, args[0], false)
 			if err != nil {
 				return err
 			}
-			actor, _ := resolveActor(ctx, flags.As, nil)
-			client, err := httpClientFor(ctx, baseURL)
+			actor, _ := cli.ResolveActor(ctx, cli.Flags.As, nil)
+			client, err := cli.HTTPClientFor(ctx, baseURL)
 			if err != nil {
 				return err
 			}
@@ -132,20 +135,20 @@ func labelRmCmd() *cobra.Command {
 				PathParams: &generated.RemoveLabelPath{ProjectID: pid, Ref: issue.RefForAPI, Label: label},
 				Query:      &generated.RemoveLabelQuery{Actor: &actor},
 			})
-			if err := externalCLITransportError(response, callErr); err != nil {
+			if err := cli.ExternalCLITransportError(response, callErr); err != nil {
 				return err
 			}
-			if err := externalCLIResponseError(response.StatusCode, response.Body, callErr); err != nil {
+			if err := cli.ExternalCLIResponseError(response.StatusCode, response.Body, callErr); err != nil {
 				return err
 			}
 			bs := response.Body
-			if err := postFollowupComment(ctx, client, baseURL, pid, issue.RefForAPI, actor, comment, handle); err != nil {
+			if err := cli.PostFollowupComment(ctx, client, baseURL, pid, issue.RefForAPI, actor, comment, handle); err != nil {
 				return err
 			}
 			return printLabelRemoved(cmd, bs, issue.ProjectName, label)
 		},
 	}
-	addCommentFlag(cmd)
+	cli.AddCommentFlag(cmd)
 	return cmd
 }
 
@@ -158,19 +161,19 @@ func newLabelsCmd() *cobra.Command {
 		Args:    cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			ctx := cmd.Context()
-			start, err := resolveStartPath(flags.Workspace)
+			start, err := cli.ResolveStartPath(cli.Flags.Workspace)
 			if err != nil {
 				return err
 			}
-			ctx, baseURL, err := ensureDaemonContext(ctx)
+			ctx, baseURL, err := cli.EnsureDaemonContext(ctx)
 			if err != nil {
 				return err
 			}
-			pid, err := resolveProjectID(ctx, baseURL, start)
+			pid, err := cli.ResolveProjectID(ctx, baseURL, start)
 			if err != nil {
 				return err
 			}
-			client, err := httpClientFor(ctx, baseURL)
+			client, err := cli.HTTPClientFor(ctx, baseURL)
 			if err != nil {
 				return err
 			}
@@ -181,17 +184,17 @@ func newLabelsCmd() *cobra.Command {
 			response, callErr := apiClient.ListLabelsWithResponse(ctx, &generated.ListLabelsRequestOptions{
 				PathParams: &generated.ListLabelsPath{ProjectID: pid},
 			})
-			if err := externalCLITransportError(response, callErr); err != nil {
+			if err := cli.ExternalCLITransportError(response, callErr); err != nil {
 				return err
 			}
-			if err := externalCLIResponseError(response.StatusCode, response.Body, callErr); err != nil {
+			if err := cli.ExternalCLIResponseError(response.StatusCode, response.Body, callErr); err != nil {
 				return err
 			}
 			bs := response.Body
-			mode := currentOutputMode()
-			if mode == outputJSON {
+			mode := cli.CurrentOutputMode()
+			if mode == cli.OutputJSON {
 				var buf bytes.Buffer
-				if err := emitJSON(&buf, jsontext.Value(bs)); err != nil {
+				if err := cli.EmitJSON(&buf, jsontext.Value(bs)); err != nil {
 					return err
 				}
 				_, err := fmt.Fprint(cmd.OutOrStdout(), buf.String())
@@ -206,16 +209,16 @@ func newLabelsCmd() *cobra.Command {
 			if err := json.Unmarshal(bs, &b); err != nil {
 				return err
 			}
-			if mode == outputAgent {
+			if mode == cli.OutputAgent {
 				out := cmd.OutOrStdout()
 				if _, err := fmt.Fprintf(out, "OK labels count=%d\n", len(b.Labels)); err != nil {
 					return err
 				}
 				for _, c := range b.Labels {
 					count := fmt.Sprint(c.Count)
-					if err := writeAgentKVRow(out,
-						agentRowField("label", c.Label),
-						agentRowField("count", count),
+					if err := cli.WriteAgentKVRow(out,
+						cli.AgentRowField("label", c.Label),
+						cli.AgentRowField("count", count),
 					); err != nil {
 						return err
 					}
@@ -234,30 +237,30 @@ func newLabelsCmd() *cobra.Command {
 
 // printLabelMutation formats AddLabelResponse for the three output modes.
 func printLabelMutation(cmd *cobra.Command, bs []byte, requestedProject string) error {
-	mode := currentOutputMode()
-	if mode == outputJSON {
+	mode := cli.CurrentOutputMode()
+	if mode == cli.OutputJSON {
 		var buf bytes.Buffer
-		if err := emitJSON(&buf, jsontext.Value(bs)); err != nil {
+		if err := cli.EmitJSON(&buf, jsontext.Value(bs)); err != nil {
 			return err
 		}
 		_, err := fmt.Fprint(cmd.OutOrStdout(), buf.String())
 		return err
 	}
-	displayRef, err := mutationIssueRefForOutput(cmd, bs, requestedProject)
+	displayRef, err := cli.MutationIssueRefForOutput(cmd, bs, requestedProject)
 	if err != nil {
 		return err
 	}
-	if mode == outputAgent {
-		var m agentIssueMutation
+	if mode == cli.OutputAgent {
+		var m cli.AgentIssueMutation
 		if err := json.Unmarshal(bs, &m); err != nil {
 			return err
 		}
 		m.Issue.ShortID = displayRef
-		return printAgentMutationDecoded(cmd.OutOrStdout(), "label", m, true, func(w io.Writer, m agentIssueMutation) error {
-			if err := writeAgentField(w, "Label", agentValue(m.Label.Label)); err != nil {
+		return cli.PrintAgentMutationDecoded(cmd.OutOrStdout(), "label", m, true, func(w io.Writer, m cli.AgentIssueMutation) error {
+			if err := cli.WriteAgentField(w, "Label", cli.AgentValue(m.Label.Label)); err != nil {
 				return err
 			}
-			return writeAgentField(w, "Action", "added")
+			return cli.WriteAgentField(w, "Action", "added")
 		})
 	}
 	var b struct {
@@ -269,7 +272,7 @@ func printLabelMutation(cmd *cobra.Command, bs []byte, requestedProject string) 
 	if err := json.Unmarshal(bs, &b); err != nil {
 		return err
 	}
-	if flags.Quiet {
+	if cli.Flags.Quiet {
 		return nil
 	}
 	if !b.Changed {
@@ -285,30 +288,30 @@ func printLabelMutation(cmd *cobra.Command, bs []byte, requestedProject string) 
 // printLabelRemoved formats the DELETE-label response. The MutationResponse
 // body carries {issue, event, changed}; the label comes from the CLI argument.
 func printLabelRemoved(cmd *cobra.Command, bs []byte, requestedProject, label string) error {
-	mode := currentOutputMode()
-	if mode == outputJSON {
+	mode := cli.CurrentOutputMode()
+	if mode == cli.OutputJSON {
 		var buf bytes.Buffer
-		if err := emitJSON(&buf, jsontext.Value(bs)); err != nil {
+		if err := cli.EmitJSON(&buf, jsontext.Value(bs)); err != nil {
 			return err
 		}
 		_, err := fmt.Fprint(cmd.OutOrStdout(), buf.String())
 		return err
 	}
-	ref, err := mutationIssueRefForOutput(cmd, bs, requestedProject)
+	ref, err := cli.MutationIssueRefForOutput(cmd, bs, requestedProject)
 	if err != nil {
 		return err
 	}
-	if mode == outputAgent {
-		var m agentIssueMutation
+	if mode == cli.OutputAgent {
+		var m cli.AgentIssueMutation
 		if err := json.Unmarshal(bs, &m); err != nil {
 			return err
 		}
 		m.Issue.ShortID = ref
-		return printAgentMutationDecoded(cmd.OutOrStdout(), "label", m, true, func(w io.Writer, _ agentIssueMutation) error {
-			if err := writeAgentField(w, "Label", agentValue(label)); err != nil {
+		return cli.PrintAgentMutationDecoded(cmd.OutOrStdout(), "label", m, true, func(w io.Writer, _ cli.AgentIssueMutation) error {
+			if err := cli.WriteAgentField(w, "Label", cli.AgentValue(label)); err != nil {
 				return err
 			}
-			return writeAgentField(w, "Action", "removed")
+			return cli.WriteAgentField(w, "Action", "removed")
 		})
 	}
 	var b struct {
@@ -317,7 +320,7 @@ func printLabelRemoved(cmd *cobra.Command, bs []byte, requestedProject, label st
 	if err := json.Unmarshal(bs, &b); err != nil {
 		return err
 	}
-	if flags.Quiet {
+	if cli.Flags.Quiet {
 		return nil
 	}
 	if !b.Changed {

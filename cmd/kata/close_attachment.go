@@ -7,6 +7,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"go.kenn.io/kata/internal/api"
+	"go.kenn.io/kata/internal/cli"
 	"go.kenn.io/kata/internal/daemon/issueapi"
 	"go.kenn.io/kata/internal/metadata"
 	"go.kenn.io/kata/internal/uid"
@@ -30,18 +31,18 @@ func prepareCloseAttachments(cmd *cobra.Command, raw, reason, message string, ev
 		return evidence, nil
 	}
 	if !hasAttachment && !hasFile && len(files) == 0 {
-		ctx, base, _, _, err := resolveIssueRefForCommand(cmd, raw)
+		ctx, base, _, _, err := cli.ResolveIssueRefForCommand(cmd, raw)
 		if err != nil {
 			return nil, err
 		}
-		hc, err := httpClientFor(ctx, base)
+		hc, err := cli.HTTPClientFor(ctx, base)
 		if err != nil {
 			return nil, err
 		}
-		return evidence, requireDaemonAPIVersion(ctx, hc, base, apiVersionFileEvidence, "close verification")
+		return evidence, cli.RequireDaemonAPIVersion(ctx, hc, base, cli.APIVersionFileEvidence, "close verification")
 	}
 	if len(files) > 0 && (reason != "done" || dry || cmd.Flags().Changed("if-match") || cmd.Flags().Changed("idempotency-key")) {
-		return nil, externalCLIValidation("--docbank requires done and cannot combine with --dry-run, --if-match or --idempotency-key; link first, then close with attachment:<full-id>")
+		return nil, cli.ExternalCLIValidation("--docbank requires done and cannot combine with --dry-run, --if-match or --idempotency-key; link first, then close with attachment:<full-id>")
 	}
 	inputs := make([]generated.LinkAttachmentBody, len(files))
 	reuseExisting := true
@@ -58,27 +59,27 @@ func prepareCloseAttachments(cmd *cobra.Command, raw, reason, message string, ev
 		validation = append(validation, api.Evidence{Type: api.EvidenceAttachment, AttachmentID: "pending-link"})
 	}
 	if err := issueapi.ValidateCloseInput(reason, message, validation); err != nil {
-		return nil, externalCLIValidation(err.Error())
+		return nil, cli.ExternalCLIValidation(err.Error())
 	}
-	if _, _, err := prepareFollowupComment(cmd); err != nil {
+	if _, _, err := cli.PrepareFollowupComment(cmd); err != nil {
 		return nil, err
 	}
-	ctx, base, pid, ref, err := resolveIssueRefForWrite(cmd, raw, dry)
+	ctx, base, pid, ref, err := cli.ResolveIssueRefForWrite(cmd, raw, dry)
 	if err != nil {
 		return nil, err
 	}
-	hc, err := longRunningClientFor(ctx, base)
+	hc, err := cli.LongRunningClientFor(ctx, base)
 	if err != nil {
 		return nil, err
 	}
 	minimum, feature := apiVersionDocbankLinkReuse, "attachment close evidence"
 	if hasVerdict {
-		minimum, feature = apiVersionFileEvidence, "close verification"
+		minimum, feature = cli.APIVersionFileEvidence, "close verification"
 	}
 	if hasFile {
-		minimum, feature = apiVersionFileEvidence, "file evidence"
+		minimum, feature = cli.APIVersionFileEvidence, "file evidence"
 	}
-	if err := requireDaemonAPIVersion(ctx, hc, base, minimum, feature); err != nil {
+	if err := cli.RequireDaemonAPIVersion(ctx, hc, base, minimum, feature); err != nil {
 		return nil, err
 	}
 	out := append([]api.Evidence(nil), evidence...)
@@ -114,7 +115,7 @@ func prepareCloseAttachments(cmd *cobra.Command, raw, reason, message string, ev
 		out[i].AttachmentID = id
 	}
 	if duplicate := findDuplicateEvidence(out); duplicate != "" {
-		return nil, externalCLIValidation("duplicate evidence item " + duplicate)
+		return nil, cli.ExternalCLIValidation("duplicate evidence item " + duplicate)
 	}
 	seen := map[string]bool{}
 	for _, e := range out {
@@ -122,7 +123,7 @@ func prepareCloseAttachments(cmd *cobra.Command, raw, reason, message string, ev
 			seen[e.AttachmentID] = true
 		}
 	}
-	actor, _ := resolveActor(ctx, flags.As, nil)
+	actor, _ := cli.ResolveActor(ctx, cli.Flags.As, nil)
 	var linked []string
 	for i, input := range inputs {
 		input.Actor = &actor

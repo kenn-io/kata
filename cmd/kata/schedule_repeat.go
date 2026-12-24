@@ -12,6 +12,8 @@ import (
 	"strings"
 
 	"github.com/spf13/cobra"
+
+	"go.kenn.io/kata/internal/cli"
 	"go.kenn.io/kata/internal/recurrence/recurrenceclient"
 	"go.kenn.io/kata/internal/textsafe"
 	kataclient "go.kenn.io/kata/pkg/client"
@@ -39,20 +41,20 @@ func recurrenceLine(r *recurrenceView, uid, status string, reason *string) strin
 // setRestoreCommand sets rec's RestoreCommand when the series stopped because
 // its latest task, not the shown one, was deleted. It is best effort: if that
 // task cannot be read or named, rec stays as it is.
-func setRestoreCommand(cmd *cobra.Command, a daemonAPI, api *kataclient.Client, rec *recurrenceView, shown metaIssueWire, requestedPID int64, requestedProject string) {
+func setRestoreCommand(cmd *cobra.Command, a cli.DaemonAPI, api *kataclient.Client, rec *recurrenceView, shown cli.MetaIssueWire, requestedPID int64, requestedProject string) {
 	if rec == nil || rec.NextOccurrenceKey == nil || rec.LastMaterializedUID == nil || *rec.LastMaterializedUID == shown.UID {
 		return
 	}
-	latest, err := recurrenceclient.ReadIssueState(a.ctx, api.Client, shown.ProjectID, *rec.LastMaterializedUID)
+	latest, err := recurrenceclient.ReadIssueState(a.Ctx, api.Client, shown.ProjectID, *rec.LastMaterializedUID)
 	if err != nil || latest.DeletedAt == nil {
 		return
 	}
-	ref, project, err := issueRefAndProjectForOutput(a, requestedPID, requestedProject,
-		issueIdentityForOutput{ProjectID: latest.ProjectID, UID: latest.UID, ShortID: latest.ShortID})
+	ref, project, err := cli.IssueRefAndProjectForOutput(a, requestedPID, requestedProject,
+		cli.IssueIdentityForOutput{ProjectID: latest.ProjectID, UID: latest.UID, ShortID: latest.ShortID})
 	if err != nil || project == "" {
 		return
 	}
-	commands, err := retryCommandArgs(cmd, "restore", nil, nil, []string{qualifiedIssueRef(ref, project)})
+	commands, err := cli.RetryCommandArgs(cmd, "restore", nil, nil, []string{qualifiedIssueRef(ref, project)})
 	if err != nil {
 		return
 	}
@@ -82,15 +84,15 @@ type scheduleRepeatOptions struct {
 }
 
 func scheduleRepeatUsage(message string) error {
-	return &cliError{Message: message, Kind: kindUsage, ExitCode: ExitUsage}
+	return &cli.Error{Message: message, Kind: cli.KindUsage, ExitCode: cli.ExitUsage}
 }
 
 func errNoActiveRecurrence() error {
-	return &cliError{Message: "issue has no active recurrence; nothing was written", Kind: kindNotFound, ExitCode: ExitNotFound}
+	return &cli.Error{Message: "issue has no active recurrence; nothing was written", Kind: cli.KindNotFound, ExitCode: cli.ExitNotFound}
 }
 
 func errRevisionConflict(message string) error {
-	return &cliError{HTTPStatus: http.StatusPreconditionFailed, Message: message, Kind: kindConfirm, ExitCode: ExitConfirm}
+	return &cli.Error{HTTPStatus: http.StatusPreconditionFailed, Message: message, Kind: cli.KindConfirm, ExitCode: cli.ExitConfirm}
 }
 
 func runScheduleRepeat(cmd *cobra.Command, args []string, opts scheduleRepeatOptions) error {
@@ -106,11 +108,11 @@ func runScheduleRepeat(cmd *cobra.Command, args []string, opts scheduleRepeatOpt
 		return scheduleRepeatUsage("--repeat must not be blank; use --repeat - to stop a recurrence")
 	}
 
-	ctx, baseURL, pid, ref, err := resolveIssueRefForWrite(cmd, args[0], false)
+	ctx, baseURL, pid, ref, err := cli.ResolveIssueRefForWrite(cmd, args[0], false)
 	if err != nil {
 		return err
 	}
-	httpClient, err := httpClientFor(ctx, baseURL)
+	httpClient, err := cli.HTTPClientFor(ctx, baseURL)
 	if err != nil {
 		return err
 	}
@@ -123,10 +125,10 @@ func runScheduleRepeat(cmd *cobra.Command, args []string, opts scheduleRepeatOpt
 		return err
 	}
 	if recurrenceclient.ParentsCronJob(issue.Metadata) {
-		return &cliError{
+		return &cli.Error{
 			Message: recurrenceclient.CronParentRefusal,
 			Hint:    recurrenceclient.CronParentHint,
-			Kind:    kindValidation, ExitCode: ExitValidation,
+			Kind:    cli.KindValidation, ExitCode: cli.ExitValidation,
 		}
 	}
 	// A historical ref resolves an issue that has since moved; every
@@ -138,11 +140,11 @@ func runScheduleRepeat(cmd *cobra.Command, args []string, opts scheduleRepeatOpt
 		return err
 	}
 	guardStart := !stop && strings.TrimSpace(opts.IfMatch) != ""
-	actor, _ := resolveActor(ctx, flags.As, nil)
+	actor, _ := cli.ResolveActor(ctx, cli.Flags.As, nil)
 
 	current, err := recurrenceclient.Active(ctx, api.Client, pid, issue.RecurrenceID)
 	if err != nil {
-		return recurrenceCLIError(err)
+		return cli.RecurrenceCLIError(err)
 	}
 	var terms recurrenceclient.Terms
 	if !stop {
@@ -181,7 +183,7 @@ func runScheduleRepeat(cmd *cobra.Command, args []string, opts scheduleRepeatOpt
 		// competing write. A change uses the recurrence's own guarded PATCH.
 		var ifMatch *string
 		if guardStart {
-			if err := requireDaemonAPIVersion(ctx, httpClient, baseURL, recurrenceclient.APIVersionIfMatch, "--if-match when starting a recurrence"); err != nil {
+			if err := cli.RequireDaemonAPIVersion(ctx, httpClient, baseURL, recurrenceclient.APIVersionIfMatch, "--if-match when starting a recurrence"); err != nil {
 				return err
 			}
 			tag := recurrenceclient.ETag(issue.Revision)
@@ -200,9 +202,9 @@ func runScheduleRepeat(cmd *cobra.Command, args []string, opts scheduleRepeatOpt
 	if err != nil {
 		return err
 	}
-	a := daemonAPI{ctx: ctx, baseURL: baseURL, client: httpClient}
-	displayRef, err := issueRefForOutput(a, requestedPID, ref.ProjectName,
-		issueIdentityForOutput{ProjectID: issue.ProjectID, UID: after.UID, ShortID: after.ShortID})
+	a := cli.DaemonAPI{Ctx: ctx, BaseURL: baseURL, Client: httpClient}
+	displayRef, err := cli.IssueRefForOutput(a, requestedPID, ref.ProjectName,
+		cli.IssueIdentityForOutput{ProjectID: issue.ProjectID, UID: after.UID, ShortID: after.ShortID})
 	if err != nil {
 		return err
 	}
@@ -233,7 +235,7 @@ func checkIssueIfMatch(raw string, revision int64) error {
 	if strings.TrimSpace(raw) == "" {
 		return nil
 	}
-	etag, err := normalizeMetaIfMatch(raw)
+	etag, err := cli.NormalizeMetaIfMatch(raw)
 	if err != nil {
 		return err
 	}
@@ -247,21 +249,12 @@ func checkIssueIfMatch(raw string, revision int64) error {
 // recurrence already has, then the issue's timezone metadata, then the
 // daemon default, the caller's own zone, then UTC.
 func repeatZone(flagZone, recurrenceZone string, metadata map[string]jsontext.Value, daemonZone string) (string, error) {
-	zone, err := recurrenceclient.ResolveZone(flagZone, recurrenceZone, metadataString(metadata, "timezone"), daemonZone, localTimeZoneName)
+	zone, err := recurrenceclient.ResolveZone(flagZone, recurrenceZone, metadataString(metadata, "timezone"), daemonZone, cli.LocalTimeZoneName)
 	switch {
 	case errors.Is(err, recurrenceclient.ErrLocalZone):
-		return "", &cliError{Message: `"Local" is not an IANA zone; pass --timezone with a name like Europe/Paris`, Kind: kindValidation, ExitCode: ExitValidation}
+		return "", &cli.Error{Message: `"Local" is not an IANA zone; pass --timezone with a name like Europe/Paris`, Kind: cli.KindValidation, ExitCode: cli.ExitValidation}
 	}
 	return zone, err
-}
-
-// recurrenceCLIError maps what the shared recurrence calls return to the
-// errors the CLI prints for a daemon answer.
-func recurrenceCLIError(err error) error {
-	if status, ok := errors.AsType[*recurrenceclient.StatusError](err); ok {
-		return externalCLIResponseError(status.Status, status.Body, nil)
-	}
-	return err
 }
 
 // recurrenceStatus is the daemon status of err when it is a refusal, else 0.
@@ -277,7 +270,7 @@ func startRecurrence(ctx context.Context, api *kataclient.Client, pid int64, ref
 	if recurrenceStatus(err) == http.StatusPreconditionFailed {
 		return errRevisionConflict("revision conflict: the issue changed since it was read; nothing was written")
 	}
-	return recurrenceCLIError(err)
+	return cli.RecurrenceCLIError(err)
 }
 
 func changeRecurrence(ctx context.Context, api *kataclient.Client, pid int64, current recurrenceView, terms recurrenceclient.Terms) error {
@@ -285,7 +278,7 @@ func changeRecurrence(ctx context.Context, api *kataclient.Client, pid int64, cu
 	if recurrenceStatus(err) == http.StatusPreconditionFailed {
 		return recurrenceConflict(ctx, api, pid, current.UID)
 	}
-	return recurrenceCLIError(err)
+	return cli.RecurrenceCLIError(err)
 }
 
 func stopRecurrence(ctx context.Context, api *kataclient.Client, pid int64, current recurrenceView, actor string) error {
@@ -296,7 +289,7 @@ func stopRecurrence(ctx context.Context, api *kataclient.Client, pid int64, curr
 	case http.StatusNotFound:
 		return errNoActiveRecurrence()
 	}
-	return recurrenceCLIError(err)
+	return cli.RecurrenceCLIError(err)
 }
 
 // recurrenceConflict reports a write that lost to a concurrent one, with the
@@ -316,38 +309,38 @@ func recurrenceConflict(ctx context.Context, api *kataclient.Client, pid int64, 
 	return errRevisionConflict(message + " (the recurrence was stopped meanwhile)")
 }
 
-func printScheduleRepeat(cmd *cobra.Command, r scheduleRepeatResult, issue metaIssueWire) error {
+func printScheduleRepeat(cmd *cobra.Command, r scheduleRepeatResult, issue cli.MetaIssueWire) error {
 	out := cmd.OutOrStdout()
-	switch currentOutputMode() {
-	case outputJSON:
+	switch cli.CurrentOutputMode() {
+	case cli.OutputJSON:
 		r.Recurrence = recurrenceForJSON(r.Recurrence, issue)
 		var buf bytes.Buffer
-		if err := emitJSON(&buf, r); err != nil {
+		if err := cli.EmitJSON(&buf, r); err != nil {
 			return err
 		}
 		_, err := fmt.Fprint(out, buf.String())
 		return err
-	case outputAgent:
-		if flags.Quiet {
+	case cli.OutputAgent:
+		if cli.Flags.Quiet {
 			return nil
 		}
-		fields := []agentField{
-			agentRowField("ref", r.Ref),
-			agentRowField("repeat", string(r.Action)),
-			agentRowField("scheduled_on", r.ScheduledOn),
+		fields := []cli.AgentField{
+			cli.AgentRowField("ref", r.Ref),
+			cli.AgentRowField("repeat", string(r.Action)),
+			cli.AgentRowField("scheduled_on", r.ScheduledOn),
 		}
 		if r.Timezone != "" {
-			fields = append(fields, agentRowField("timezone", r.Timezone))
+			fields = append(fields, cli.AgentRowField("timezone", r.Timezone))
 		}
 		if r.Recurrence != nil {
 			fields = append(fields,
-				agentRowField("rrule", r.Recurrence.RRule),
-				agentRowField("start", r.Recurrence.DTStart),
-				agentRowField("recurrence_timezone", r.Recurrence.Timezone))
+				cli.AgentRowField("rrule", r.Recurrence.RRule),
+				cli.AgentRowField("start", r.Recurrence.DTStart),
+				cli.AgentRowField("recurrence_timezone", r.Recurrence.Timezone))
 		}
-		return writeAgentOKLine(out, "schedule", fields...)
+		return cli.WriteAgentOKLine(out, "schedule", fields...)
 	}
-	if flags.Quiet {
+	if cli.Flags.Quiet {
 		return nil
 	}
 	if _, err := fmt.Fprintf(out, "%s repeat %s\n", textsafe.Line(r.Ref), r.Action); err != nil {
@@ -379,7 +372,7 @@ func printScheduleRepeat(cmd *cobra.Command, r scheduleRepeatResult, issue metaI
 
 // recurrenceForJSON drops the next date when the series stopped, because of the
 // issue's close or because the latest task was deleted.
-func recurrenceForJSON(rec *recurrenceView, issue metaIssueWire) *recurrenceView {
+func recurrenceForJSON(rec *recurrenceView, issue cli.MetaIssueWire) *recurrenceView {
 	if rec == nil || rec.RestoreCommand == "" && !rec.Stopped(issue.UID, issue.Status, issue.ClosedReason) {
 		return rec
 	}

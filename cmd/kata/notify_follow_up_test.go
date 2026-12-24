@@ -15,6 +15,8 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/kata/internal/cli"
+	"go.kenn.io/kata/internal/cli/clitest"
 	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/daemon/sweep"
 	"go.kenn.io/kata/internal/db"
@@ -61,14 +63,14 @@ func TestNotifyFollowUpRejectsInvalidDatesWithoutReplacingAsk(t *testing.T) {
 	before := fetchMetaIssueViaHTTP(t, env, pid, ref)
 	for _, value := range []string{"", "-", "monday"} {
 		_, err := runCLICapture(t, env, dir, "notify", ref, "--to", "alex", "--message", "Replace", "--follow-up", value)
-		_ = requireCLIError(t, err, ExitValidation)
+		_ = requireCLIError(t, err, cli.ExitValidation)
 		after := fetchMetaIssueViaHTTP(t, env, pid, ref)
 		require.Equal(t, before.Issue, after.Issue)
 	}
 	_, err := runCLICapture(t, env, dir, "notify", ref, "--to", "alex", "--clear", "--follow-up", "2099-11-11")
-	_ = requireCLIError(t, err, ExitValidation)
+	_ = requireCLIError(t, err, cli.ExitValidation)
 	_, err = runCLICapture(t, env, dir, "notify", ref, "--broadcast", "--message", "All", "--follow-up", "2099-11-11")
-	_ = requireCLIError(t, err, ExitValidation)
+	_ = requireCLIError(t, err, cli.ExitValidation)
 	require.Contains(t, runCLI(t, env, dir, "inbox", "--for", "alex"), "Original")
 }
 
@@ -144,7 +146,7 @@ func TestNotifyFollowUpOldDaemonRejectsWithoutFallback(t *testing.T) {
 			mutations.Add(1)
 		}
 		if r.URL.Path == "/api/v1/health" {
-			// 0.116.0 is the release immediately before apiVersionNotifyFollowUp.
+			// 0.116.0 is the release immediately before APIVersionNotifyFollowUp.
 			_, _ = w.Write([]byte(`{"ok":true,"api_schema_version":"0.116.0"}`))
 			return
 		}
@@ -152,13 +154,13 @@ func TestNotifyFollowUpOldDaemonRejectsWithoutFallback(t *testing.T) {
 	}))
 	t.Cleanup(server.Close)
 	resetFlags(t)
-	cmd := newRootCmd()
+	cmd := clitest.NewRootCmd()
 	cmd.SetContext(contextWithBaseURL(t.Context(), server.URL))
 	cmd.SetOut(io.Discard)
 	cmd.SetErr(io.Discard)
 	cmd.SetArgs([]string{"--workspace", dir, "notify", ref, "--to", "alex", "--message", "Ask", "--follow-up", "2099-11-10"})
 	err = cmd.Execute()
-	cli := requireCLIError(t, err, ExitValidation)
+	cli := requireCLIError(t, err, cli.ExitValidation)
 	require.Equal(t, "daemon_api_too_old", cli.Code)
 	require.Contains(t, err.Error(), "notify --follow-up requires daemon API 0.120.0")
 	require.Zero(t, mutations.Load())

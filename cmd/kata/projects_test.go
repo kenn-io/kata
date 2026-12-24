@@ -9,6 +9,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"go.kenn.io/kata/internal/cli"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/testenv"
 )
@@ -19,7 +21,7 @@ import (
 // different credential or endpoint than the command that consumes it.
 func TestProjectResolutionHelpersUseDaemonAPI(t *testing.T) {
 	resetFlags(t)
-	flags.Project = "spoke-project"
+	cli.Flags.Project = "spoke-project"
 
 	deletedAt := "2026-08-25T00:00:00Z"
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -35,21 +37,21 @@ func TestProjectResolutionHelpersUseDaemonAPI(t *testing.T) {
 		}
 	}))
 	t.Cleanup(srv.Close)
-	a := daemonAPI{ctx: t.Context(), baseURL: srv.URL, client: srv.Client()}
+	a := cli.DaemonAPI{Ctx: t.Context(), BaseURL: srv.URL, Client: srv.Client()}
 
-	active, err := resolveProjectSelector(a, "spoke-project")
+	active, err := cli.ResolveProjectSelector(a, "spoke-project")
 	require.NoError(t, err)
 	assert.Equal(t, int64(7), active.ID)
 
-	byAlias, err := resolveProjectSelector(a, "github.com/example/spoke-project")
+	byAlias, err := cli.ResolveProjectSelector(a, "github.com/example/spoke-project")
 	require.NoError(t, err)
 	assert.Equal(t, int64(7), byAlias.ID)
 
-	archived, err := resolveProjectSelectorIncludingArchived(a, "archived-project")
+	archived, err := cli.ResolveProjectSelectorIncludingArchived(a, "archived-project")
 	require.NoError(t, err)
 	assert.Equal(t, int64(17), archived.ID)
 
-	id, name, err := resolveProjectIDAndNameWithClient(a, t.TempDir())
+	id, name, err := cli.ResolveProjectIDAndNameWithClient(a, t.TempDir())
 	require.NoError(t, err)
 	assert.Equal(t, int64(7), id)
 	assert.Equal(t, "spoke-project", name)
@@ -71,9 +73,9 @@ func TestProjectResolutionFallsBackToShowProjectWhenDaemonOmitsAliases(t *testin
 		}
 	}))
 	t.Cleanup(srv.Close)
-	a := daemonAPI{ctx: t.Context(), baseURL: srv.URL, client: srv.Client()}
+	a := cli.DaemonAPI{Ctx: t.Context(), BaseURL: srv.URL, Client: srv.Client()}
 
-	matched, err := resolveProjectSelector(a, "github.com/example/legacy-project")
+	matched, err := cli.ResolveProjectSelector(a, "github.com/example/legacy-project")
 	require.NoError(t, err)
 	assert.Equal(t, int64(7), matched.ID)
 	assert.Equal(t, 1, showCalls)
@@ -170,7 +172,7 @@ func TestProjectsCreateRejectsWhitespaceNameBeforeRequest(t *testing.T) {
 	_, _, err := executeRootCapture(t, contextWithBaseURL(t.Context(), srv.URL),
 		"projects", "create", "   ")
 
-	ce := requireCLIError(t, err, ExitValidation)
+	ce := requireCLIError(t, err, cli.ExitValidation)
 	assert.Contains(t, ce.Message, "project name must be non-empty")
 	assert.Equal(t, 0, requests)
 }
@@ -187,7 +189,7 @@ func TestProjectsCreatePreservesArchivedNameConflict(t *testing.T) {
 
 	_, err = runCmdOutput(t, env, "projects", "create", "review notes")
 
-	ce := requireCLIError(t, err, ExitConflict)
+	ce := requireCLIError(t, err, cli.ExitConflict)
 	assert.Equal(t, "project_archived", ce.Code)
 	assert.Contains(t, ce.Message, "archived")
 	assert.Contains(t, ce.Hint, "kata projects restore id:"+itoa(p.ID))
@@ -203,7 +205,7 @@ func TestProjectsShowArchivedProjectCarriesRestoreHint(t *testing.T) {
 	for _, selector := range []string{itoa(p.ID), "retired project", "id:" + itoa(p.ID)} {
 		_, err = runCmdOutput(t, env, "projects", "show", selector)
 
-		ce := requireCLIError(t, err, ExitNotFound)
+		ce := requireCLIError(t, err, cli.ExitNotFound)
 		assert.Equal(t, "project_not_found", ce.Code, selector)
 		assert.Contains(t, ce.Hint, "kata projects restore id:"+itoa(p.ID), selector)
 	}
@@ -281,7 +283,7 @@ func TestProjectsNumericCollision(t *testing.T) {
 			check := func(args ...string) {
 				t.Helper()
 				_, err := runCmdOutput(t, env, args...)
-				e := requireCLIError(t, err, ExitValidation)
+				e := requireCLIError(t, err, cli.ExitValidation)
 				assert.Contains(t, e.Message, "#"+n+" orchard")
 				assert.Contains(t, e.Message, "#"+itoa(numeric.ID)+" "+n)
 				assert.Contains(t, e.Message, "pass id:<ID> or name:<name>")
@@ -313,16 +315,16 @@ func TestProjectsNumericCollision(t *testing.T) {
 }
 
 func TestProjectsLiteralPrefixes(t *testing.T) {
-	projects := []projectRef{
+	projects := []cli.ProjectRef{
 		{ID: 1, Name: "x"},
 		{ID: 2, Name: "id:1"},
 		{ID: 3, Name: "name:x"},
-		{ID: 4, Name: "999999", Aliases: []projectAliasRef{{AliasIdentity: "github.com/example/123"}}},
+		{ID: 4, Name: "999999", Aliases: []cli.ProjectAliasRef{{AliasIdentity: "github.com/example/123"}}},
 		{ID: 5, Name: "id:999999"},
 	}
 	for _, tc := range []struct {
 		selector string
-		want     *projectRef
+		want     *cli.ProjectRef
 	}{
 		{"id:1", &projects[0]},
 		{"name:x", &projects[0]},
@@ -333,9 +335,9 @@ func TestProjectsLiteralPrefixes(t *testing.T) {
 		{"999999", &projects[3]},
 		{"123", nil},
 	} {
-		got, err := resolveProjectSelectorFromRefs(tc.selector, projects)
+		got, err := cli.ResolveProjectSelectorFromRefs(tc.selector, projects)
 		if tc.want == nil {
-			_ = requireCLIError(t, err, ExitNotFound)
+			_ = requireCLIError(t, err, cli.ExitNotFound)
 			continue
 		}
 		require.NoError(t, err, tc.selector)
@@ -531,13 +533,13 @@ func TestProjects_PurgeRequiresForce(t *testing.T) {
 	// No project created: the --force gate must fire before any daemon lookup,
 	// so the error is the validation error, not a not-found.
 	_, err := runCmdOutput(t, env, "projects", "purge", "spoke-project")
-	ce := requireCLIError(t, err, ExitValidation)
+	ce := requireCLIError(t, err, cli.ExitValidation)
 	assert.Contains(t, ce.Message, "--force")
 }
 
 func TestProjects_PurgeNoConfirmNonTTYFails(t *testing.T) {
 	env := testenv.New(t)
-	// Force non-TTY so resolveConfirm rejects with confirm_required instead of
+	// Force non-TTY so ResolveConfirm rejects with confirm_required instead of
 	// prompting; otherwise a TTY stdin would yield confirm_mismatch.
 	stubIsTTY(t, false)
 	ctx := t.Context()
@@ -546,7 +548,7 @@ func TestProjects_PurgeNoConfirmNonTTYFails(t *testing.T) {
 	_, _, err = env.DB.RemoveProject(ctx, db.RemoveProjectParams{ProjectID: p.ID, Actor: "tester"})
 	require.NoError(t, err)
 	_, err = runCmdOutput(t, env, "projects", "purge", "spoke-project", "--force")
-	ce := requireCLIError(t, err, ExitConfirm)
+	ce := requireCLIError(t, err, cli.ExitConfirm)
 	assert.Equal(t, "confirm_required", ce.Code)
 }
 

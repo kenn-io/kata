@@ -18,7 +18,9 @@ import (
 
 	"github.com/cenkalti/backoff/v7"
 	"github.com/spf13/cobra"
+
 	"go.kenn.io/kata/internal/authorname"
+	"go.kenn.io/kata/internal/cli"
 	"go.kenn.io/kata/internal/db"
 	kataclient "go.kenn.io/kata/pkg/client"
 	"go.kenn.io/kata/pkg/client/generated"
@@ -52,16 +54,16 @@ runs until SIGINT/SIGTERM.`,
   kata events --tail --exclude-type cron.run. --agent`,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if !filter.Valid() {
-				return &cliError{Message: "--type and --exclude-type require nonempty text prefixes", Kind: kindUsage, ExitCode: ExitUsage}
+				return &cli.Error{Message: "--type and --exclude-type require nonempty text prefixes", Kind: cli.KindUsage, ExitCode: cli.ExitUsage}
 			}
-			if allProjects && strings.TrimSpace(flags.Workspace) != "" {
-				return &cliError{Message: "--all and --workspace are mutually exclusive", Kind: kindUsage, ExitCode: ExitUsage}
+			if allProjects && strings.TrimSpace(cli.Flags.Workspace) != "" {
+				return &cli.Error{Message: "--all and --workspace are mutually exclusive", Kind: cli.KindUsage, ExitCode: cli.ExitUsage}
 			}
 			if allProjects && projectIDArg != 0 {
-				return &cliError{Message: "--all and --project-id are mutually exclusive", Kind: kindUsage, ExitCode: ExitUsage}
+				return &cli.Error{Message: "--all and --project-id are mutually exclusive", Kind: cli.KindUsage, ExitCode: cli.ExitUsage}
 			}
-			if strings.TrimSpace(flags.Project) != "" && (allProjects || projectIDArg != 0) {
-				return &cliError{Message: "--project cannot be combined with --all or --project-id", Kind: kindUsage, ExitCode: ExitUsage}
+			if strings.TrimSpace(cli.Flags.Project) != "" && (allProjects || projectIDArg != 0) {
+				return &cli.Error{Message: "--project cannot be combined with --all or --project-id", Kind: cli.KindUsage, ExitCode: cli.ExitUsage}
 			}
 			if tail {
 				// One-shot-only flags must reject under --tail so users
@@ -69,13 +71,13 @@ runs until SIGINT/SIGTERM.`,
 				// event (it streams indefinitely; --limit is poll-only).
 				// hammer-test finding #6.
 				if cmd.Flags().Changed("limit") {
-					return &cliError{Message: "--limit applies only to one-shot mode (drop --tail to use it)", Kind: kindUsage, ExitCode: ExitUsage}
+					return &cli.Error{Message: "--limit applies only to one-shot mode (drop --tail to use it)", Kind: cli.KindUsage, ExitCode: cli.ExitUsage}
 				}
 				if cmd.Flags().Changed("after") {
-					return &cliError{Message: "--after applies only to one-shot mode (use --last-event-id with --tail)", Kind: kindUsage, ExitCode: ExitUsage}
+					return &cli.Error{Message: "--after applies only to one-shot mode (use --last-event-id with --tail)", Kind: cli.KindUsage, ExitCode: cli.ExitUsage}
 				}
 				if lastEventID < 0 {
-					return &cliError{Message: "--last-event-id must be a non-negative integer", Kind: kindUsage, ExitCode: ExitUsage}
+					return &cli.Error{Message: "--last-event-id must be a non-negative integer", Kind: cli.KindUsage, ExitCode: cli.ExitUsage}
 				}
 				return runEventsTail(cmd, eventsTailOptions{
 					ProjectIDArg: projectIDArg,
@@ -85,13 +87,13 @@ runs until SIGINT/SIGTERM.`,
 				})
 			}
 			if cmd.Flags().Changed("last-event-id") {
-				return &cliError{Message: "--last-event-id applies only to --tail mode (use --after for one-shot)", Kind: kindUsage, ExitCode: ExitUsage}
+				return &cli.Error{Message: "--last-event-id applies only to --tail mode (use --after for one-shot)", Kind: cli.KindUsage, ExitCode: cli.ExitUsage}
 			}
 			if afterID < 0 {
-				return &cliError{Message: "--after must be a non-negative integer", Kind: kindUsage, ExitCode: ExitUsage}
+				return &cli.Error{Message: "--after must be a non-negative integer", Kind: cli.KindUsage, ExitCode: cli.ExitUsage}
 			}
 			if limit <= 0 {
-				return &cliError{Message: "--limit must be a positive integer", Kind: kindValidation, ExitCode: ExitValidation}
+				return &cli.Error{Message: "--limit must be a positive integer", Kind: cli.KindValidation, ExitCode: cli.ExitValidation}
 			}
 			return runEventsPoll(cmd, eventsPollOptions{
 				ProjectIDArg: projectIDArg,
@@ -123,16 +125,16 @@ type eventsPollOptions struct {
 
 func runEventsPoll(cmd *cobra.Command, opts eventsPollOptions) error {
 	ctx := cmd.Context()
-	ctx, baseURL, err := ensureDaemonContext(ctx)
+	ctx, baseURL, err := cli.EnsureDaemonContext(ctx)
 	if err != nil {
 		return err
 	}
-	client, err := httpClientFor(ctx, baseURL)
+	client, err := cli.HTTPClientFor(ctx, baseURL)
 	if err != nil {
 		return err
 	}
 	if opts.TypeFilter.Active() {
-		if err := requireDaemonAPIVersion(ctx, client, baseURL, apiVersionEventTypeFilter, "event type filtering"); err != nil {
+		if err := cli.RequireDaemonAPIVersion(ctx, client, baseURL, cli.APIVersionEventTypeFilter, "event type filtering"); err != nil {
 			return err
 		}
 	}
@@ -140,8 +142,8 @@ func runEventsPoll(cmd *cobra.Command, opts eventsPollOptions) error {
 	if err != nil {
 		return err
 	}
-	mode := currentOutputMode()
-	if mode == outputJSON {
+	mode := cli.CurrentOutputMode()
+	if mode == cli.OutputJSON {
 		var meta struct {
 			ResetRequired bool  `json:"reset_required"`
 			ResetAfterID  int64 `json:"reset_after_id"`
@@ -154,19 +156,19 @@ func runEventsPoll(cmd *cobra.Command, opts eventsPollOptions) error {
 			if err != nil {
 				return err
 			}
-			bs, err = reportHint(cmd, bs, eventsResetHint(next))
+			bs, err = cli.ReportHint(cmd, bs, eventsResetHint(next))
 			if err != nil {
 				return err
 			}
 		}
 		var buf bytes.Buffer
-		if err := emitJSON(&buf, jsontext.Value(bs)); err != nil {
+		if err := cli.EmitJSON(&buf, jsontext.Value(bs)); err != nil {
 			return err
 		}
 		_, err := fmt.Fprint(cmd.OutOrStdout(), buf.String())
 		return err
 	}
-	if mode == outputAgent {
+	if mode == cli.OutputAgent {
 		return printEventsAgent(cmd, bs)
 	}
 	return printEventsHuman(cmd, bs, opts)
@@ -185,20 +187,20 @@ func pollEvents(ctx context.Context, client *http.Client, baseURL string, opts e
 			},
 		})
 		if response == nil {
-			return nil, externalCLITransportError(response, callErr)
+			return nil, cli.ExternalCLITransportError(response, callErr)
 		}
-		if err := externalCLIResponseError(response.StatusCode, response.Body, callErr); err != nil {
+		if err := cli.ExternalCLIResponseError(response.StatusCode, response.Body, callErr); err != nil {
 			return nil, err
 		}
 		return response.Body, nil
 	}
 	pid := opts.ProjectIDArg
 	if pid == 0 {
-		start, err := resolveStartPath(flags.Workspace)
+		start, err := cli.ResolveStartPath(cli.Flags.Workspace)
 		if err != nil {
 			return nil, err
 		}
-		pid, err = resolveProjectID(ctx, baseURL, start)
+		pid, err = cli.ResolveProjectID(ctx, baseURL, start)
 		if err != nil {
 			return nil, err
 		}
@@ -211,16 +213,16 @@ func pollEvents(ctx context.Context, client *http.Client, baseURL string, opts e
 		},
 	})
 	if response == nil {
-		return nil, externalCLITransportError(response, callErr)
+		return nil, cli.ExternalCLITransportError(response, callErr)
 	}
-	if err := externalCLIResponseError(response.StatusCode, response.Body, callErr); err != nil {
+	if err := cli.ExternalCLIResponseError(response.StatusCode, response.Body, callErr); err != nil {
 		return nil, err
 	}
 	return response.Body, nil
 }
 
 func eventsResumeCommand(cmd *cobra.Command, afterID int64) (string, error) {
-	commands, err := retryCommand(cmd, "events", []string{"--after", strconv.FormatInt(afterID, 10)}, []string{"all", "project-id", "limit", "type", "exclude-type"})
+	commands, err := cli.RetryCommand(cmd, "events", []string{"--after", strconv.FormatInt(afterID, 10)}, []string{"all", "project-id", "limit", "type", "exclude-type"})
 	if err != nil {
 		return "", err
 	}
@@ -234,8 +236,8 @@ func eventsResetMessage(next string) string {
 	return "reload current state, then resume with " + next
 }
 
-func eventsResetHint(next string) cliHint {
-	return cliHint{
+func eventsResetHint(next string) cli.Hint {
+	return cli.Hint{
 		Code:    "reset_required",
 		Message: eventsResetMessage(next),
 		Next:    next,
@@ -315,7 +317,7 @@ func printEventsAgent(cmd *cobra.Command, bs []byte) error {
 		if err != nil {
 			return err
 		}
-		_, err = fmt.Fprintf(out, "OK events reset_required=true reset_after_id=%d next=%s\n", b.ResetAfterID, agentValue(next))
+		_, err = fmt.Fprintf(out, "OK events reset_required=true reset_after_id=%d next=%s\n", b.ResetAfterID, cli.AgentValue(next))
 		return err
 	}
 	if _, err := fmt.Fprintf(out, "OK events count=%d next_after_id=%d\n", len(b.Events), b.NextAfterID); err != nil {
@@ -324,13 +326,13 @@ func printEventsAgent(cmd *cobra.Command, bs []byte) error {
 	for _, e := range b.Events {
 		id := fmt.Sprint(e.EventID)
 		project := e.ProjectName
-		if err := writeAgentKVRow(out,
-			agentRowField("id", id),
-			agentRowField("type", e.Type),
-			agentOptionalRowField("project", &project),
-			agentOptionalRowField("issue", e.IssueShortID),
-			agentRowField("actor", authorname.Display(e.Actor)),
-			agentOptionalRowField("attributed_teammate", new(db.LegacyDisplayContribution(e.AttributedTeammate))),
+		if err := cli.WriteAgentKVRow(out,
+			cli.AgentRowField("id", id),
+			cli.AgentRowField("type", e.Type),
+			cli.AgentOptionalRowField("project", &project),
+			cli.AgentOptionalRowField("issue", e.IssueShortID),
+			cli.AgentRowField("actor", authorname.Display(e.Actor)),
+			cli.AgentOptionalRowField("attributed_teammate", new(db.LegacyDisplayContribution(e.AttributedTeammate))),
 		); err != nil {
 			return err
 		}
@@ -374,23 +376,23 @@ var errTerminalHTTP = errors.New("terminal HTTP status")
 
 func runEventsTail(cmd *cobra.Command, opts eventsTailOptions) error {
 	ctx := cmd.Context()
-	ctx, baseURL, err := ensureDaemonContext(ctx)
+	ctx, baseURL, err := cli.EnsureDaemonContext(ctx)
 	if err != nil {
 		return err
 	}
-	// SSE bodies are long-lived; httpClientFor's 5s overall timeout would
+	// SSE bodies are long-lived; HTTPClientFor's 5s overall timeout would
 	// terminate a healthy stream on every quiet period. Use a streaming
 	// client and rely on ctx cancellation.
-	client, err := streamingClientFor(ctx, baseURL)
+	client, err := cli.StreamingClientFor(ctx, baseURL)
 	if err != nil {
 		return err
 	}
 	if opts.TypeFilter.Active() {
-		versionClient, err := httpClientFor(ctx, baseURL)
+		versionClient, err := cli.HTTPClientFor(ctx, baseURL)
 		if err != nil {
 			return err
 		}
-		if err := requireDaemonAPIVersion(ctx, versionClient, baseURL, apiVersionEventTypeFilter, "event type filtering"); err != nil {
+		if err := cli.RequireDaemonAPIVersion(ctx, versionClient, baseURL, cli.APIVersionEventTypeFilter, "event type filtering"); err != nil {
 			return err
 		}
 	}
@@ -403,7 +405,7 @@ func runEventsTail(cmd *cobra.Command, opts eventsTailOptions) error {
 		return err
 	}
 	out := cmd.OutOrStdout()
-	mode := currentOutputMode()
+	mode := cli.CurrentOutputMode()
 	cursor := opts.LastEventID
 	bo := backoff.NewExponentialBackOff()
 	bo.InitialInterval = tailBackoffStart
@@ -416,7 +418,7 @@ func runEventsTail(cmd *cobra.Command, opts eventsTailOptions) error {
 		}
 		res, sErr := streamOnce(ctx, apiClient, query, cursor, out, mode)
 		streamErr = sErr
-		if busy, ok := errors.AsType[*BusyStreamError](sErr); ok {
+		if busy, ok := errors.AsType[*cli.BusyStreamError](sErr); ok {
 			return struct{}{}, backoff.RetryAfter(busy.RetryAfter, sErr)
 		}
 		if errors.Is(sErr, errTerminalHTTP) {
@@ -438,7 +440,7 @@ func runEventsTail(cmd *cobra.Command, opts eventsTailOptions) error {
 		return struct{}{}, sErr
 	}, backoff.WithBackOff(bo), backoff.WithMaxTries(0), backoff.WithMaxElapsedTime(0),
 		backoff.WithNotify(func(_ error, delay time.Duration) {
-			if streamErr != nil && !flags.Quiet {
+			if streamErr != nil && !cli.Flags.Quiet {
 				fmt.Fprintln(os.Stderr, "kata: stream error:", streamErr, "(reconnecting in", delay.Round(time.Second), ")")
 			}
 		}))
@@ -468,7 +470,7 @@ func (f *frameState) empty() bool {
 // must call reset() afterward (deferred by the caller, not here, so the
 // return path is single-purpose). JSON/human tail output stays NDJSON;
 // agent tail output uses compact one-line records.
-func (f *frameState) flush(out io.Writer, mode outputMode) (streamResult, error) {
+func (f *frameState) flush(out io.Writer, mode cli.OutputMode) (streamResult, error) {
 	if f.event == "sync.reset_required" {
 		var r struct {
 			ResetAfterID int64 `json:"reset_after_id"`
@@ -476,7 +478,7 @@ func (f *frameState) flush(out io.Writer, mode outputMode) (streamResult, error)
 		if err := json.Unmarshal([]byte(f.data), &r); err != nil {
 			return streamResult{}, fmt.Errorf("parse reset frame: %w", err)
 		}
-		if mode == outputAgent {
+		if mode == cli.OutputAgent {
 			if _, err := fmt.Fprintf(out, "OK events reset_required=true reset_after_id=%d\n", r.ResetAfterID); err != nil {
 				return streamResult{}, err
 			}
@@ -492,7 +494,7 @@ func (f *frameState) flush(out io.Writer, mode outputMode) (streamResult, error)
 		}
 		return streamResult{Reset: &streamResetSignal{newCursor: r.ResetAfterID}}, nil
 	}
-	if mode == outputAgent {
+	if mode == cli.OutputAgent {
 		return f.flushAgentEvent(out)
 	}
 	if _, err := fmt.Fprintln(out, f.data); err != nil {
@@ -519,26 +521,26 @@ func (f *frameState) flushAgentEvent(out io.Writer) (streamResult, error) {
 		id, _ = strconv.ParseInt(f.id, 10, 64)
 	}
 	progressID, _ := strconv.ParseInt(f.id, 10, 64)
-	if _, err := fmt.Fprintf(out, "OK event id=%d type=%s", id, agentValue(e.Type)); err != nil {
+	if _, err := fmt.Fprintf(out, "OK event id=%d type=%s", id, cli.AgentValue(e.Type)); err != nil {
 		return streamResult{}, err
 	}
 	if e.IssueShortID != nil && *e.IssueShortID != "" {
-		if _, err := fmt.Fprintf(out, " issue=%s", agentValue(*e.IssueShortID)); err != nil {
+		if _, err := fmt.Fprintf(out, " issue=%s", cli.AgentValue(*e.IssueShortID)); err != nil {
 			return streamResult{}, err
 		}
 	}
 	if e.ProjectName != "" {
-		if _, err := fmt.Fprintf(out, " project=%s", agentValue(e.ProjectName)); err != nil {
+		if _, err := fmt.Fprintf(out, " project=%s", cli.AgentValue(e.ProjectName)); err != nil {
 			return streamResult{}, err
 		}
 	}
 	if e.Actor != "" {
-		if _, err := fmt.Fprintf(out, " actor=%s", agentValue(authorname.Display(e.Actor))); err != nil {
+		if _, err := fmt.Fprintf(out, " actor=%s", cli.AgentValue(authorname.Display(e.Actor))); err != nil {
 			return streamResult{}, err
 		}
 	}
 	if contribution := db.LegacyDisplayContribution(e.AttributedTeammate); contribution != "" {
-		if _, err := fmt.Fprintf(out, " attributed_teammate=%s", agentValue(contribution)); err != nil {
+		if _, err := fmt.Fprintf(out, " attributed_teammate=%s", cli.AgentValue(contribution)); err != nil {
 			return streamResult{}, err
 		}
 	}
@@ -570,7 +572,7 @@ func (r idleReader) Read(p []byte) (int, error) {
 	return n, err
 }
 
-func streamOnce(ctx context.Context, client *kataclient.Client, query *generated.StreamEventsQuery, cursor int64, out io.Writer, mode outputMode) (streamResult, error) {
+func streamOnce(ctx context.Context, client *kataclient.Client, query *generated.StreamEventsQuery, cursor int64, out io.Writer, mode cli.OutputMode) (streamResult, error) {
 	ctx, cancel := context.WithCancelCause(ctx)
 	defer cancel(nil)
 	idle := time.AfterFunc(sseIdleTimeout, func() { cancel(errStreamIdle) })
@@ -599,7 +601,7 @@ func streamOnce(ctx context.Context, client *kataclient.Client, query *generated
 
 // parseSSEStream pulls SSE frames off rd until EOF or a reset frame and
 // emits each event in the caller-selected output mode.
-func parseSSEStream(rd *bufio.Reader, cursor int64, out io.Writer, mode outputMode) (streamResult, error) {
+func parseSSEStream(rd *bufio.Reader, cursor int64, out io.Writer, mode cli.OutputMode) (streamResult, error) {
 	var f frameState
 	progress := streamProgress{lastID: cursor}
 	for {
@@ -648,11 +650,11 @@ func tailQuery(ctx context.Context, baseURL string, opts eventsTailOptions) (*ge
 	}
 	pid := opts.ProjectIDArg
 	if pid == 0 {
-		start, err := resolveStartPath(flags.Workspace)
+		start, err := cli.ResolveStartPath(cli.Flags.Workspace)
 		if err != nil {
 			return nil, err
 		}
-		pid, err = resolveProjectID(ctx, baseURL, start)
+		pid, err = cli.ResolveProjectID(ctx, baseURL, start)
 		if err != nil {
 			return nil, err
 		}
@@ -660,11 +662,3 @@ func tailQuery(ctx context.Context, baseURL string, opts eventsTailOptions) (*ge
 	query.ProjectID = &pid
 	return query, nil
 }
-
-// BusyStreamError lets a tail reconnect after a busy response.
-type BusyStreamError struct {
-	Message    string
-	RetryAfter time.Duration
-}
-
-func (e *BusyStreamError) Error() string { return e.Message }

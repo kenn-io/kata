@@ -6,6 +6,8 @@ import (
 	"strings"
 
 	"github.com/spf13/cobra"
+
+	"go.kenn.io/kata/internal/cli"
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/tui"
 )
@@ -34,18 +36,18 @@ The issue list loads up to 2000 issues by default. Set [tui] limit in
 <KATA_HOME>/config.toml or pass --limit for one run (0 disables the limit).`,
 		Args: cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			if currentOutputMode() == outputAgent {
-				return &cliError{Message: "kata tui does not support --agent; run without output formatting", Kind: kindUsage, ExitCode: ExitUsage}
+			if cli.CurrentOutputMode() == cli.OutputAgent {
+				return &cli.Error{Message: "kata tui does not support --agent; run without output formatting", Kind: cli.KindUsage, ExitCode: cli.ExitUsage}
 			}
 			ctx := cmd.Context()
 			if ctx == nil {
 				ctx = context.Background()
 			}
 			if !validTUIUIDFormat(uidFormat) {
-				return &cliError{
+				return &cli.Error{
 					Message:  "uid format must be one of none, short, full",
-					Kind:     kindValidation,
-					ExitCode: ExitValidation,
+					Kind:     cli.KindValidation,
+					ExitCode: cli.ExitValidation,
 				}
 			}
 			tuiConfig, err := resolveTUIConfig(cmd, mouse, limit)
@@ -56,9 +58,9 @@ The issue list loads up to 2000 issues by default. Set [tui] limit in
 			if len(args) == 1 {
 				initialIssueRef = args[0]
 			}
-			workspace := strings.TrimSpace(flags.Workspace)
+			workspace := strings.TrimSpace(cli.Flags.Workspace)
 			if workspace != "" {
-				workspace, err = resolveStartPath(workspace)
+				workspace, err = cli.ResolveStartPath(workspace)
 				if err != nil {
 					return err
 				}
@@ -67,12 +69,12 @@ The issue list loads up to 2000 issues by default. Set [tui] limit in
 				Stdout:           cmd.OutOrStdout(),
 				Stderr:           cmd.ErrOrStderr(),
 				DisplayUIDFormat: uidFormat,
-				DaemonName:       flags.Daemon,
+				DaemonName:       cli.Flags.Daemon,
 				Mouse:            tuiConfig.Mouse,
 				SkipQuitConfirm:  tuiConfig.ConfirmQuit != nil && !*tuiConfig.ConfirmQuit,
 				Limit:            tuiConfig.Limit,
 				InitialIssueRef:  initialIssueRef,
-				ProjectName:      strings.TrimSpace(flags.Project),
+				ProjectName:      strings.TrimSpace(cli.Flags.Project),
 				Workspace:        workspace,
 				OpenURL:          platformOpenTarget,
 			})
@@ -87,10 +89,10 @@ The issue list loads up to 2000 issues by default. Set [tui] limit in
 func resolveTUIConfig(cmd *cobra.Command, mouseFlag bool, limitFlag int) (config.TUIConfig, error) {
 	if cmd.Flags().Changed("limit") {
 		if err := config.ValidateTUILimit(limitFlag); err != nil {
-			return config.TUIConfig{}, &cliError{
+			return config.TUIConfig{}, &cli.Error{
 				Message:  fmt.Sprintf("--limit %s", err.Error()),
-				Kind:     kindValidation,
-				ExitCode: ExitValidation,
+				Kind:     cli.KindValidation,
+				ExitCode: cli.ExitValidation,
 			}
 		}
 	}

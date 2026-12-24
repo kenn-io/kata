@@ -6,35 +6,20 @@ import (
 	"encoding/json/v2"
 	"errors"
 	"fmt"
-	"io"
 	"maps"
 	"slices"
 	"strconv"
 	"strings"
-	"time"
 
 	"github.com/spf13/cobra"
+
+	"go.kenn.io/kata/internal/cli"
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/textsafe"
 	kataclient "go.kenn.io/kata/pkg/client"
 	"go.kenn.io/kata/pkg/client/generated"
 )
-
-type projectAliasRef struct {
-	ID            int64  `json:"id"`
-	ProjectID     int64  `json:"project_id"`
-	AliasIdentity string `json:"alias_identity"`
-	AliasKind     string `json:"alias_kind"`
-}
-
-type projectRef struct {
-	ID        int64             `json:"id"`
-	UID       string            `json:"uid"`
-	Name      string            `json:"name"`
-	DeletedAt *time.Time        `json:"deleted_at,omitempty"`
-	Aliases   []projectAliasRef `json:"aliases,omitempty"`
-}
 
 // shortIDExtensionItem mirrors api.MergeShortIDExtension for decoding the
 // merge response. One entry per source-side issue whose short_id was
@@ -62,39 +47,39 @@ func projectsCreateCmd() *cobra.Command {
 		RunE: func(cmd *cobra.Command, args []string) error {
 			name := strings.TrimSpace(strings.Join(args, " "))
 			if name == "" {
-				return &cliError{Message: "project name must be non-empty", Kind: kindValidation, ExitCode: ExitValidation}
+				return &cli.Error{Message: "project name must be non-empty", Kind: cli.KindValidation, ExitCode: cli.ExitValidation}
 			}
 
 			ctx := cmd.Context()
-			actor, _ := resolveActor(ctx, flags.As, nil)
-			ctx, baseURL, err := ensureDaemonContext(ctx)
+			actor, _ := cli.ResolveActor(ctx, cli.Flags.As, nil)
+			ctx, baseURL, err := cli.EnsureDaemonContext(ctx)
 			if err != nil {
 				return err
 			}
-			bs, err := postProjects(ctx, baseURL, map[string]string{"name": name, "actor": actor})
+			bs, err := cli.PostProjects(ctx, baseURL, map[string]string{"name": name, "actor": actor})
 			if err != nil {
 				return err
 			}
-			if currentOutputMode() == outputJSON {
+			if cli.CurrentOutputMode() == cli.OutputJSON {
 				var buf bytes.Buffer
-				if err := emitJSON(&buf, jsontext.Value(bs)); err != nil {
+				if err := cli.EmitJSON(&buf, jsontext.Value(bs)); err != nil {
 					return err
 				}
 				_, err := fmt.Fprint(cmd.OutOrStdout(), buf.String())
 				return err
 			}
 			var b struct {
-				Project projectRef `json:"project"`
-				Created bool       `json:"created"`
+				Project cli.ProjectRef `json:"project"`
+				Created bool           `json:"created"`
 			}
 			if err := json.Unmarshal(bs, &b); err != nil {
 				return err
 			}
-			if currentOutputMode() == outputAgent {
-				return writeAgentProjectAction(cmd.OutOrStdout(), "create",
-					agentRowField("id", fmt.Sprint(b.Project.ID)),
-					agentRowField("project", b.Project.Name),
-					agentRowField("created", strconv.FormatBool(b.Created)),
+			if cli.CurrentOutputMode() == cli.OutputAgent {
+				return cli.WriteAgentProjectAction(cmd.OutOrStdout(), "create",
+					cli.AgentRowField("id", fmt.Sprint(b.Project.ID)),
+					cli.AgentRowField("project", b.Project.Name),
+					cli.AgentRowField("created", strconv.FormatBool(b.Created)),
 				)
 			}
 			if b.Created {
@@ -115,27 +100,27 @@ func projectsListCmd() *cobra.Command {
 		Short: "list known projects",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			a, err := dialDaemon(cmd.Context())
+			a, err := cli.DialDaemon(cmd.Context())
 			if err != nil {
 				return err
 			}
-			mode := currentOutputMode()
+			mode := cli.CurrentOutputMode()
 			query := &generated.ListProjectsQuery{}
-			if mode == outputAgent {
+			if mode == cli.OutputAgent {
 				query.Include = new("stats")
 			}
-			apiClient, err := kataclient.NewWithHTTPClient(a.baseURL, a.client)
+			apiClient, err := kataclient.NewWithHTTPClient(a.BaseURL, a.Client)
 			if err != nil {
 				return err
 			}
-			response, callErr := apiClient.ListProjectsWithResponse(a.ctx, &generated.ListProjectsRequestOptions{Query: query})
-			if err := externalCLITransportError(response, callErr); err != nil {
+			response, callErr := apiClient.ListProjectsWithResponse(a.Ctx, &generated.ListProjectsRequestOptions{Query: query})
+			if err := cli.ExternalCLITransportError(response, callErr); err != nil {
 				return err
 			}
-			if err := externalCLIResponseError(response.StatusCode, response.Body, callErr); err != nil {
+			if err := cli.ExternalCLIResponseError(response.StatusCode, response.Body, callErr); err != nil {
 				return err
 			}
-			bs, emitted, err := emitPassthrough(cmd, response.Body)
+			bs, emitted, err := cli.EmitPassthrough(cmd, response.Body)
 			if err != nil || emitted {
 				return err
 			}
@@ -152,7 +137,7 @@ func projectsListCmd() *cobra.Command {
 			if err := json.Unmarshal(bs, &b); err != nil {
 				return err
 			}
-			if mode == outputAgent {
+			if mode == cli.OutputAgent {
 				out := cmd.OutOrStdout()
 				if _, err := fmt.Fprintf(out, "OK projects count=%d\n", len(b.Projects)); err != nil {
 					return err
@@ -163,11 +148,11 @@ func projectsListCmd() *cobra.Command {
 						open = p.Stats.Open
 						closed = p.Stats.Closed
 					}
-					if err := writeAgentKVRow(out,
-						agentRowField("project", p.Name),
-						agentRowField("id", fmt.Sprint(p.ID)),
-						agentRowField("open", fmt.Sprint(open)),
-						agentRowField("closed", fmt.Sprint(closed)),
+					if err := cli.WriteAgentKVRow(out,
+						cli.AgentRowField("project", p.Name),
+						cli.AgentRowField("id", fmt.Sprint(p.ID)),
+						cli.AgentRowField("open", fmt.Sprint(open)),
+						cli.AgentRowField("closed", fmt.Sprint(closed)),
 					); err != nil {
 						return err
 					}
@@ -193,31 +178,31 @@ func projectsRenameCmd() *cobra.Command {
 		RunE: func(cmd *cobra.Command, args []string) error {
 			name := strings.TrimSpace(strings.Join(args[1:], " "))
 			if name == "" {
-				return &cliError{Message: "project name must be non-empty", Kind: kindValidation, ExitCode: ExitValidation}
+				return &cli.Error{Message: "project name must be non-empty", Kind: cli.KindValidation, ExitCode: cli.ExitValidation}
 			}
 
 			ctx := cmd.Context()
-			actor, _ := resolveActor(ctx, flags.As, nil)
-			a, err := dialDaemon(ctx)
+			actor, _ := cli.ResolveActor(ctx, cli.Flags.As, nil)
+			a, err := cli.DialDaemon(ctx)
 			if err != nil {
 				return err
 			}
-			project, err := resolveProjectSelector(a, args[0])
+			project, err := cli.ResolveProjectSelector(a, args[0])
 			if err != nil {
 				return err
 			}
-			apiClient, err := kataclient.NewWithHTTPClient(a.baseURL, a.client)
+			apiClient, err := kataclient.NewWithHTTPClient(a.BaseURL, a.Client)
 			if err != nil {
 				return err
 			}
-			response, callErr := apiClient.RenameProjectWithResponse(a.ctx, &generated.RenameProjectRequestOptions{PathParams: &generated.RenameProjectPath{ProjectID: project.ID}, Body: &generated.RenameProjectBody{Name: name, Actor: &actor}})
-			if err := externalCLITransportError(response, callErr); err != nil {
+			response, callErr := apiClient.RenameProjectWithResponse(a.Ctx, &generated.RenameProjectRequestOptions{PathParams: &generated.RenameProjectPath{ProjectID: project.ID}, Body: &generated.RenameProjectBody{Name: name, Actor: &actor}})
+			if err := cli.ExternalCLITransportError(response, callErr); err != nil {
 				return err
 			}
-			if err := externalCLIResponseError(response.StatusCode, response.Body, callErr); err != nil {
+			if err := cli.ExternalCLIResponseError(response.StatusCode, response.Body, callErr); err != nil {
 				return err
 			}
-			bs, emitted, err := emitPassthrough(cmd, response.Body)
+			bs, emitted, err := cli.EmitPassthrough(cmd, response.Body)
 			if err != nil || emitted {
 				return err
 			}
@@ -230,10 +215,10 @@ func projectsRenameCmd() *cobra.Command {
 			if err := json.Unmarshal(bs, &b); err != nil {
 				return err
 			}
-			if currentOutputMode() == outputAgent {
-				return writeAgentProjectAction(cmd.OutOrStdout(), "rename",
-					agentRowField("id", fmt.Sprint(b.Project.ID)),
-					agentRowField("project", b.Project.Name),
+			if cli.CurrentOutputMode() == cli.OutputAgent {
+				return cli.WriteAgentProjectAction(cmd.OutOrStdout(), "rename",
+					cli.AgentRowField("id", fmt.Sprint(b.Project.ID)),
+					cli.AgentRowField("project", b.Project.Name),
 				)
 			}
 			_, err = fmt.Fprintf(cmd.OutOrStdout(), "renamed project #%d to %s\n",
@@ -252,30 +237,30 @@ func projectsRewriteAuthorCmd() *cobra.Command {
 		Args:  cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if strings.TrimSpace(from) == "" {
-				return &cliError{Message: "--from is required", Kind: kindValidation, ExitCode: ExitValidation}
+				return &cli.Error{Message: "--from is required", Kind: cli.KindValidation, ExitCode: cli.ExitValidation}
 			}
 			if strings.TrimSpace(to) == "" {
-				return &cliError{Message: "--to is required", Kind: kindValidation, ExitCode: ExitValidation}
+				return &cli.Error{Message: "--to is required", Kind: cli.KindValidation, ExitCode: cli.ExitValidation}
 			}
 			ctx := cmd.Context()
-			a, err := dialDaemon(ctx)
+			a, err := cli.DialDaemon(ctx)
 			if err != nil {
 				return err
 			}
-			project, err := resolveProjectArgFlagOrWorkspace(cmd, a, args, true)
+			project, err := cli.ResolveProjectArgFlagOrWorkspace(cmd, a, args, true)
 			if err != nil {
 				return err
 			}
-			actor, _ := resolveActor(ctx, flags.As, nil)
-			apiClient, err := kataclient.NewWithHTTPClient(a.baseURL, a.client)
+			actor, _ := cli.ResolveActor(ctx, cli.Flags.As, nil)
+			apiClient, err := kataclient.NewWithHTTPClient(a.BaseURL, a.Client)
 			if err != nil {
 				return err
 			}
-			response, callErr := apiClient.RewriteAuthorIdentityWithResponse(a.ctx, &generated.RewriteAuthorIdentityRequestOptions{PathParams: &generated.RewriteAuthorIdentityPath{ProjectID: project.ID}, Body: &generated.RewriteAuthorIdentityBody{Actor: &actor, From: from, To: to}})
-			if err := externalCLITransportError(response, callErr); err != nil {
+			response, callErr := apiClient.RewriteAuthorIdentityWithResponse(a.Ctx, &generated.RewriteAuthorIdentityRequestOptions{PathParams: &generated.RewriteAuthorIdentityPath{ProjectID: project.ID}, Body: &generated.RewriteAuthorIdentityBody{Actor: &actor, From: from, To: to}})
+			if err := cli.ExternalCLITransportError(response, callErr); err != nil {
 				return err
 			}
-			if err := externalCLIResponseError(response.StatusCode, response.Body, callErr); err != nil {
+			if err := cli.ExternalCLIResponseError(response.StatusCode, response.Body, callErr); err != nil {
 				return err
 			}
 			bs := response.Body
@@ -283,25 +268,25 @@ func projectsRewriteAuthorCmd() *cobra.Command {
 			if err := json.Unmarshal(bs, &result); err != nil {
 				return err
 			}
-			switch currentOutputMode() {
-			case outputJSON:
+			switch cli.CurrentOutputMode() {
+			case cli.OutputJSON:
 				var buf bytes.Buffer
-				if err := emitJSON(&buf, result); err != nil {
+				if err := cli.EmitJSON(&buf, result); err != nil {
 					return err
 				}
 				_, err := fmt.Fprint(cmd.OutOrStdout(), buf.String())
 				return err
-			case outputAgent:
-				return writeAgentKVRow(cmd.OutOrStdout(),
-					agentRowField("changed", strconv.FormatBool(result.Changed)),
-					agentRowField("issue_authors", strconv.FormatInt(result.IssueAuthors, 10)),
-					agentRowField("issue_owners", strconv.FormatInt(result.IssueOwners, 10)),
-					agentRowField("comment_authors", strconv.FormatInt(result.CommentAuthors, 10)),
-					agentRowField("link_authors", strconv.FormatInt(result.LinkAuthors, 10)),
-					agentRowField("total", strconv.FormatInt(result.Total(), 10)),
+			case cli.OutputAgent:
+				return cli.WriteAgentKVRow(cmd.OutOrStdout(),
+					cli.AgentRowField("changed", strconv.FormatBool(result.Changed)),
+					cli.AgentRowField("issue_authors", strconv.FormatInt(result.IssueAuthors, 10)),
+					cli.AgentRowField("issue_owners", strconv.FormatInt(result.IssueOwners, 10)),
+					cli.AgentRowField("comment_authors", strconv.FormatInt(result.CommentAuthors, 10)),
+					cli.AgentRowField("link_authors", strconv.FormatInt(result.LinkAuthors, 10)),
+					cli.AgentRowField("total", strconv.FormatInt(result.Total(), 10)),
 				)
 			}
-			if flags.Quiet {
+			if cli.Flags.Quiet {
 				return nil
 			}
 			_, err = fmt.Fprintf(cmd.OutOrStdout(),
@@ -323,45 +308,45 @@ func projectsMergeCmd() *cobra.Command {
 		Args:  cobra.ExactArgs(2),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			ctx := cmd.Context()
-			actor, _ := resolveActor(ctx, flags.As, nil)
-			a, err := dialDaemon(ctx)
+			actor, _ := cli.ResolveActor(ctx, cli.Flags.As, nil)
+			a, err := cli.DialDaemon(ctx)
 			if err != nil {
 				return err
 			}
-			source, err := resolveProjectSelector(a, args[0])
+			source, err := cli.ResolveProjectSelector(a, args[0])
 			if err != nil {
 				return err
 			}
-			target, err := resolveProjectSelector(a, args[1])
+			target, err := cli.ResolveProjectSelector(a, args[1])
 			if err != nil {
 				return err
 			}
 			if source.ID == target.ID {
-				return &cliError{
+				return &cli.Error{
 					Message:  "source and target project must be different",
-					Kind:     kindValidation,
-					ExitCode: ExitValidation,
+					Kind:     cli.KindValidation,
+					ExitCode: cli.ExitValidation,
 				}
 			}
 			body := &generated.MergeProjectBody{SourceProjectID: source.ID, Actor: &actor}
 			if strings.TrimSpace(targetName) != "" {
 				body.TargetName = new(strings.TrimSpace(targetName))
 			}
-			apiClient, err := kataclient.NewWithHTTPClient(a.baseURL, a.client)
+			apiClient, err := kataclient.NewWithHTTPClient(a.BaseURL, a.Client)
 			if err != nil {
 				return err
 			}
-			response, callErr := apiClient.MergeProjectWithResponse(a.ctx, &generated.MergeProjectRequestOptions{PathParams: &generated.MergeProjectPath{ProjectID: target.ID}, Body: body})
-			if err := externalCLITransportError(response, callErr); err != nil {
+			response, callErr := apiClient.MergeProjectWithResponse(a.Ctx, &generated.MergeProjectRequestOptions{PathParams: &generated.MergeProjectPath{ProjectID: target.ID}, Body: body})
+			if err := cli.ExternalCLITransportError(response, callErr); err != nil {
 				return err
 			}
-			if err := externalCLIResponseError(response.StatusCode, response.Body, callErr); err != nil {
+			if err := cli.ExternalCLIResponseError(response.StatusCode, response.Body, callErr); err != nil {
 				return err
 			}
 			bs := response.Body
 			type mergedProject struct {
-				projectRef `json:",inline"`
-				Metadata   db.JSONBlob `json:"metadata"`
+				cli.ProjectRef `json:",inline"`
+				Metadata       db.JSONBlob `json:"metadata"`
 			}
 			var b struct {
 				Source            mergedProject          `json:"source"`
@@ -374,12 +359,12 @@ func projectsMergeCmd() *cobra.Command {
 			if err := json.Unmarshal(bs, &b); err != nil {
 				return err
 			}
-			if err := repairMergedWorkspaceBinding(source, b.Target.projectRef); err != nil {
+			if err := repairMergedWorkspaceBinding(source, b.Target.ProjectRef); err != nil {
 				return err
 			}
-			if currentOutputMode() == outputJSON {
+			if cli.CurrentOutputMode() == cli.OutputJSON {
 				var buf bytes.Buffer
-				if err := emitJSON(&buf, jsontext.Value(bs)); err != nil {
+				if err := cli.EmitJSON(&buf, jsontext.Value(bs)); err != nil {
 					return err
 				}
 				_, err := fmt.Fprint(cmd.OutOrStdout(), buf.String())
@@ -391,30 +376,30 @@ func projectsMergeCmd() *cobra.Command {
 			}
 			maps.Copy(dropped, missing) // a daemon that does not copy metadata yet lost these too
 			droppedKeys := slices.Sorted(maps.Keys(dropped))
-			if currentOutputMode() == outputAgent {
-				if err := writeAgentProjectAction(cmd.OutOrStdout(), "merge",
-					agentRowField("source", fmt.Sprint(b.Source.ID)),
-					agentRowField("target", fmt.Sprint(b.Target.ID)),
-					agentRowField("project", b.Target.Name),
-					agentRowField("issues_moved", fmt.Sprint(b.IssuesMoved)),
-					agentRowField("aliases_moved", fmt.Sprint(b.AliasesMoved)),
-					agentRowField("events_moved", fmt.Sprint(b.EventsMoved)),
+			if cli.CurrentOutputMode() == cli.OutputAgent {
+				if err := cli.WriteAgentProjectAction(cmd.OutOrStdout(), "merge",
+					cli.AgentRowField("source", fmt.Sprint(b.Source.ID)),
+					cli.AgentRowField("target", fmt.Sprint(b.Target.ID)),
+					cli.AgentRowField("project", b.Target.Name),
+					cli.AgentRowField("issues_moved", fmt.Sprint(b.IssuesMoved)),
+					cli.AgentRowField("aliases_moved", fmt.Sprint(b.AliasesMoved)),
+					cli.AgentRowField("events_moved", fmt.Sprint(b.EventsMoved)),
 				); err != nil {
 					return err
 				}
 				for _, ext := range b.ShortIDExtensions {
-					if err := writeAgentKVRow(cmd.OutOrStdout(),
-						agentRowField("uid", ext.UID),
-						agentRowField("pre_merge_short_id", ext.PreMergeShortID),
-						agentRowField("post_merge_short_id", ext.PostMergeShortID),
+					if err := cli.WriteAgentKVRow(cmd.OutOrStdout(),
+						cli.AgentRowField("uid", ext.UID),
+						cli.AgentRowField("pre_merge_short_id", ext.PreMergeShortID),
+						cli.AgentRowField("post_merge_short_id", ext.PostMergeShortID),
 					); err != nil {
 						return err
 					}
 				}
 				for _, key := range droppedKeys {
-					if err := writeAgentKVRow(cmd.OutOrStdout(),
-						agentRowField("dropped_metadata_key", key),
-						agentRowField("source_value", string(dropped[key])),
+					if err := cli.WriteAgentKVRow(cmd.OutOrStdout(),
+						cli.AgentRowField("dropped_metadata_key", key),
+						cli.AgentRowField("source_value", string(dropped[key])),
 					); err != nil {
 						return err
 					}
@@ -453,8 +438,8 @@ func projectsMergeCmd() *cobra.Command {
 	return cmd
 }
 
-func repairMergedWorkspaceBinding(source, target projectRef) error {
-	start, err := resolveStartPath(flags.Workspace)
+func repairMergedWorkspaceBinding(source, target cli.ProjectRef) error {
+	start, err := cli.ResolveStartPath(cli.Flags.Workspace)
 	if err != nil {
 		return err
 	}
@@ -481,7 +466,7 @@ func repairMergedWorkspaceBinding(source, target projectRef) error {
 	return nil
 }
 
-func projectConfigReferencesSource(name string, source projectRef) bool {
+func projectConfigReferencesSource(name string, source cli.ProjectRef) bool {
 	if name == source.Name {
 		return true
 	}
@@ -499,26 +484,26 @@ func projectsShowCmd() *cobra.Command {
 		Short: "show project details",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			a, err := dialDaemon(cmd.Context())
+			a, err := cli.DialDaemon(cmd.Context())
 			if err != nil {
 				return err
 			}
-			project, err := resolveProjectSelectorOrID(a, args[0])
+			project, err := cli.ResolveProjectSelectorOrID(a, args[0])
 			if err != nil {
 				return err
 			}
-			apiClient, err := kataclient.NewWithHTTPClient(a.baseURL, a.client)
+			apiClient, err := kataclient.NewWithHTTPClient(a.BaseURL, a.Client)
 			if err != nil {
 				return err
 			}
-			response, callErr := apiClient.ShowProjectWithResponse(a.ctx, &generated.ShowProjectRequestOptions{PathParams: &generated.ShowProjectPath{ProjectID: project.ID}})
-			if err := externalCLITransportError(response, callErr); err != nil {
+			response, callErr := apiClient.ShowProjectWithResponse(a.Ctx, &generated.ShowProjectRequestOptions{PathParams: &generated.ShowProjectPath{ProjectID: project.ID}})
+			if err := cli.ExternalCLITransportError(response, callErr); err != nil {
 				return err
 			}
-			if err := externalCLIResponseError(response.StatusCode, response.Body, callErr); err != nil {
+			if err := cli.ExternalCLIResponseError(response.StatusCode, response.Body, callErr); err != nil {
 				return err
 			}
-			bs, emitted, err := emitPassthrough(cmd, response.Body)
+			bs, emitted, err := cli.EmitPassthrough(cmd, response.Body)
 			if err != nil || emitted {
 				return err
 			}
@@ -531,14 +516,14 @@ func projectsShowCmd() *cobra.Command {
 			if err := json.Unmarshal(bs, &b); err != nil {
 				return err
 			}
-			if currentOutputMode() == outputAgent {
+			if cli.CurrentOutputMode() == cli.OutputAgent {
 				out := cmd.OutOrStdout()
 				if _, err := fmt.Fprintln(out, "OK projects count=1"); err != nil {
 					return err
 				}
-				return writeAgentKVRow(out,
-					agentRowField("project", b.Project.Name),
-					agentRowField("id", fmt.Sprint(b.Project.ID)),
+				return cli.WriteAgentKVRow(out,
+					cli.AgentRowField("project", b.Project.Name),
+					cli.AgentRowField("id", fmt.Sprint(b.Project.ID)),
 				)
 			}
 			_, err = fmt.Fprintf(cmd.OutOrStdout(), "#%d %s\n",
@@ -548,268 +533,8 @@ func projectsShowCmd() *cobra.Command {
 	}
 }
 
-func resolveProjectSelectorOrID(a daemonAPI, selector string) (projectRef, error) {
-	project, err := resolveProjectSelector(a, selector)
-	var cliErr *cliError
-	if errors.As(err, &cliErr) && cliErr.Kind == kindNotFound {
-		// Let the daemon return the restore hint for archived projects.
-		return resolveProjectSelectorIncludingArchived(a, selector)
-	}
-	return project, err
-}
-
-func resolveProjectSelector(a daemonAPI, selector string) (projectRef, error) {
-	selector = strings.TrimSpace(selector)
-	if selector == "" {
-		return projectRef{}, &cliError{Message: "project selector must be non-empty", Kind: kindValidation, ExitCode: ExitValidation}
-	}
-	_, parseErr := strconv.ParseInt(selector, 10, 64)
-	projects, err := loadProjectRefsWithArchived(a, parseErr == nil)
-	if err != nil {
-		return projectRef{}, err
-	}
-	return resolveActiveProjectFromRefs(selector, projects)
-}
-
-// resolveProjectArgFlagOrWorkspace offers kata init when write is set and
-// the workspace has no project; cmd may be nil otherwise.
-func resolveProjectArgFlagOrWorkspace(
-	cmd *cobra.Command,
-	a daemonAPI,
-	args []string,
-	write bool,
-) (projectRef, error) {
-	if len(args) > 0 {
-		return resolveProjectSelector(a, args[0])
-	}
-	if projectName := strings.TrimSpace(flags.Project); projectName != "" {
-		return resolveProjectSelector(a, projectName)
-	}
-	start, err := resolveStartPath(flags.Workspace)
-	if err != nil {
-		return projectRef{}, err
-	}
-	return offerInit(cmd, a, start, write, func() (projectRef, error) {
-		id, name, err := resolveProjectIDAndNameWithClient(a, start)
-		return projectRef{ID: id, Name: name}, err
-	})
-}
-
-func resolveProjectSelectorIncludingArchived(a daemonAPI, selector string) (projectRef, error) {
-	selector = strings.TrimSpace(selector)
-	if selector == "" {
-		return projectRef{}, &cliError{Message: "project selector must be non-empty", Kind: kindValidation, ExitCode: ExitValidation}
-	}
-	projects, err := loadProjectRefsIncludingArchived(a)
-	if err != nil {
-		return projectRef{}, err
-	}
-	return resolveProjectSelectorFromRefs(selector, projects)
-}
-
-func resolveArchivedRefProject(a daemonAPI, name string) (projectRef, error) {
-	projects, err := loadProjectRefsIncludingArchived(a)
-	if err != nil {
-		return projectRef{}, err
-	}
-	matcher := projectMatchesSelector
-	if _, err := strconv.ParseInt(name, 10, 64); err == nil {
-		matcher = projectNameExact
-	}
-	return matchProjectName(name, projects, true, matcher)
-}
-
-func resolveActiveProjectFromRefs(selector string, projects []projectRef) (projectRef, error) {
-	return matchProjectSelector(selector, projects, false)
-}
-
-func resolveProjectSelectorFromRefs(selector string, projects []projectRef) (projectRef, error) {
-	return matchProjectSelector(selector, projects, true)
-}
-
-func resolveProjectByID(a daemonAPI, id int64, includeArchived bool) (projectRef, error) {
-	projects, err := loadProjectRefsWithArchived(a, includeArchived)
-	if err != nil {
-		return projectRef{}, err
-	}
-	for _, project := range projects {
-		if project.ID == id && (includeArchived || project.DeletedAt == nil) {
-			return project, nil
-		}
-	}
-	return projectRef{}, projectIDNotFound(id)
-}
-
-func projectIDNotFound(id int64) error {
-	return &cliError{Message: fmt.Sprintf("project #%d not found", id), Kind: kindNotFound, ExitCode: ExitNotFound}
-}
-
-func matchProjectSelector(selector string, projects []projectRef, includeArchived bool) (projectRef, error) {
-	matcher := projectMatchesSelector
-	number, explicitID := strings.CutPrefix(selector, "id:")
-	if id, err := strconv.ParseInt(number, 10, 64); err == nil {
-		match, ok, err := uniqueProjectMatch(selector, projects, func(project projectRef, value string) bool {
-			// Count archived collisions for bare numbers before checking availability.
-			return project.ID == id || (!explicitID && projectNameExact(project, value))
-		})
-		if err != nil {
-			return match, err
-		}
-		if !ok || (!includeArchived && match.DeletedAt != nil) {
-			return projectRef{}, projectIDNotFound(id)
-		}
-		return match, nil
-	}
-	if name, ok := strings.CutPrefix(selector, "name:"); ok {
-		matcher = func(project projectRef, _ string) bool { return projectNameExact(project, name) }
-	}
-	return matchProjectName(selector, projects, includeArchived, matcher)
-}
-
-func matchProjectName(selector string, projects []projectRef, includeArchived bool, matcher projectSelectorMatcher) (projectRef, error) {
-	if match, ok, err := uniqueProjectMatch(selector, projects, func(project projectRef, value string) bool {
-		return (includeArchived || project.DeletedAt == nil) && matcher(project, value)
-	}); err != nil {
-		return match, err
-	} else if ok {
-		return match, nil
-	}
-	return projectRef{}, &cliError{
-		Message:  fmt.Sprintf("project selector %q did not match any project", selector),
-		Kind:     kindNotFound,
-		ExitCode: ExitNotFound,
-	}
-}
-
-func loadProjectRefs(a daemonAPI) ([]projectRef, error) {
-	return loadProjectRefsWithArchived(a, false)
-}
-
-func loadProjectRefsIncludingArchived(a daemonAPI) ([]projectRef, error) {
-	return loadProjectRefsWithArchived(a, true)
-}
-
-func loadProjectRefsWithArchived(a daemonAPI, includeArchived bool) ([]projectRef, error) {
-	include := "aliases"
-	if includeArchived {
-		include = "archived,aliases"
-	}
-	query := &generated.ListProjectsQuery{Include: &include}
-	apiClient, err := kataclient.NewWithHTTPClient(a.baseURL, a.client)
-	if err != nil {
-		return nil, err
-	}
-	response, callErr := apiClient.ListProjectsWithResponse(a.ctx, &generated.ListProjectsRequestOptions{Query: query})
-	if response == nil {
-		return nil, externalCLITransportError(response, callErr)
-	}
-	if err := externalCLIResponseError(response.StatusCode, response.Body, callErr); err != nil {
-		return nil, err
-	}
-	var list struct {
-		Projects []projectRef `json:"projects"`
-	}
-	if err := json.Unmarshal(response.Body, &list); err != nil {
-		return nil, err
-	}
-	// Daemons on API 0.77.0+ honor include=aliases and always return a JSON
-	// array (including [] when a project has none), leaving Aliases non-nil.
-	// Older daemons ignore unknown include tokens and omit the field; fetch
-	// those aliases per project so alias selectors and detach keep working.
-	for i := range list.Projects {
-		if list.Projects[i].DeletedAt != nil || list.Projects[i].Aliases != nil {
-			continue
-		}
-		showResp, showErr := apiClient.ShowProjectWithResponse(a.ctx, &generated.ShowProjectRequestOptions{
-			PathParams: &generated.ShowProjectPath{ProjectID: list.Projects[i].ID},
-		})
-		if showResp == nil {
-			return nil, externalCLITransportError(showResp, showErr)
-		}
-		if err := externalCLIResponseError(showResp.StatusCode, showResp.Body, showErr); err != nil {
-			return nil, err
-		}
-		var show struct {
-			Aliases []projectAliasRef `json:"aliases"`
-		}
-		if err := json.Unmarshal(showResp.Body, &show); err != nil {
-			return nil, err
-		}
-		list.Projects[i].Aliases = show.Aliases
-	}
-	return list.Projects, nil
-}
-
-type projectSelectorMatcher func(projectRef, string) bool
-
-func uniqueProjectMatch(selector string, projects []projectRef, matchesSelector projectSelectorMatcher) (projectRef, bool, error) {
-	matches := make([]projectRef, 0, 1)
-	seen := make(map[int64]bool)
-	for _, project := range projects {
-		if matchesSelector(project, selector) && !seen[project.ID] {
-			seen[project.ID] = true
-			matches = append(matches, project)
-		}
-	}
-	switch len(matches) {
-	case 0:
-		return projectRef{}, false, nil
-	case 1:
-		return matches[0], true, nil
-	default:
-		return projectRef{}, false, &cliError{
-			Message:  ambiguousProjectSelectorMessage(selector, matches),
-			Kind:     kindValidation,
-			ExitCode: ExitValidation,
-		}
-	}
-}
-
-func projectMatchesSelector(project projectRef, selector string) bool {
-	return projectNameExact(project, selector) ||
-		projectAliasExact(project, selector) ||
-		projectNameSuffix(project, selector) ||
-		projectAliasSuffix(project, selector)
-}
-
-func projectAliasExact(project projectRef, selector string) bool {
-	for _, alias := range project.Aliases {
-		if alias.AliasIdentity == selector {
-			return true
-		}
-	}
-	return false
-}
-
-func projectAliasSuffix(project projectRef, selector string) bool {
-	for _, alias := range project.Aliases {
-		if suffixMatches(alias.AliasIdentity, selector) {
-			return true
-		}
-	}
-	return false
-}
-
-func projectNameExact(project projectRef, selector string) bool {
-	return project.Name == selector
-}
-
-func projectNameSuffix(project projectRef, selector string) bool {
-	return suffixMatches(project.Name, selector)
-}
-
-func suffixMatches(value, selector string) bool {
-	return value == selector ||
-		strings.HasSuffix(value, "/"+selector) ||
-		strings.HasSuffix(value, ":"+selector)
-}
-
-func ambiguousProjectSelectorMessage(selector string, matches []projectRef) string {
-	parts := make([]string, 0, len(matches))
-	for _, match := range matches {
-		parts = append(parts, fmt.Sprintf("#%d %s", match.ID, textsafe.Line(match.Name)))
-	}
-	return fmt.Sprintf("project selector %q is ambiguous: %s; pass id:<ID> or name:<name>", selector, strings.Join(parts, ", "))
+func loadProjectRefs(a cli.DaemonAPI) ([]cli.ProjectRef, error) {
+	return cli.LoadProjectRefsWithArchived(a, false)
 }
 
 func pluralCount(n int64, noun string) string {
@@ -834,34 +559,34 @@ func projectsRemoveCmd() *cobra.Command {
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			ctx := cmd.Context()
-			a, err := dialDaemon(ctx)
+			a, err := cli.DialDaemon(ctx)
 			if err != nil {
 				return err
 			}
-			project, err := resolveProjectSelector(a, args[0])
+			project, err := cli.ResolveProjectSelector(a, args[0])
 			if err != nil {
 				return err
 			}
-			actor, _ := resolveActor(ctx, flags.As, nil)
-			apiClient, err := kataclient.NewWithHTTPClient(a.baseURL, a.client)
+			actor, _ := cli.ResolveActor(ctx, cli.Flags.As, nil)
+			apiClient, err := kataclient.NewWithHTTPClient(a.BaseURL, a.Client)
 			if err != nil {
 				return err
 			}
-			response, callErr := apiClient.RemoveProjectWithResponse(a.ctx, &generated.RemoveProjectRequestOptions{PathParams: &generated.RemoveProjectPath{ProjectID: project.ID}, Query: &generated.RemoveProjectQuery{Actor: actor, Force: &force}})
-			if err := externalCLITransportError(response, callErr); err != nil {
+			response, callErr := apiClient.RemoveProjectWithResponse(a.Ctx, &generated.RemoveProjectRequestOptions{PathParams: &generated.RemoveProjectPath{ProjectID: project.ID}, Query: &generated.RemoveProjectQuery{Actor: actor, Force: &force}})
+			if err := cli.ExternalCLITransportError(response, callErr); err != nil {
 				return err
 			}
-			if err := externalCLIResponseError(response.StatusCode, response.Body, callErr); err != nil {
+			if err := cli.ExternalCLIResponseError(response.StatusCode, response.Body, callErr); err != nil {
 				return err
 			}
-			_, emitted, err := emitPassthrough(cmd, response.Body)
+			_, emitted, err := cli.EmitPassthrough(cmd, response.Body)
 			if err != nil || emitted {
 				return err
 			}
-			if currentOutputMode() == outputAgent {
-				return writeAgentProjectAction(cmd.OutOrStdout(), "remove",
-					agentRowField("id", fmt.Sprint(project.ID)),
-					agentRowField("project", project.Name),
+			if cli.CurrentOutputMode() == cli.OutputAgent {
+				return cli.WriteAgentProjectAction(cmd.OutOrStdout(), "remove",
+					cli.AgentRowField("id", fmt.Sprint(project.ID)),
+					cli.AgentRowField("project", project.Name),
 				)
 			}
 			_, err = fmt.Fprintf(cmd.OutOrStdout(),
@@ -881,27 +606,27 @@ func projectsRestoreCmd() *cobra.Command {
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			ctx := cmd.Context()
-			a, err := dialDaemon(ctx)
+			a, err := cli.DialDaemon(ctx)
 			if err != nil {
 				return err
 			}
-			project, err := resolveProjectSelectorIncludingArchived(a, args[0])
+			project, err := cli.ResolveProjectSelectorIncludingArchived(a, args[0])
 			if err != nil {
 				return err
 			}
-			actor, _ := resolveActor(ctx, flags.As, nil)
-			apiClient, err := kataclient.NewWithHTTPClient(a.baseURL, a.client)
+			actor, _ := cli.ResolveActor(ctx, cli.Flags.As, nil)
+			apiClient, err := kataclient.NewWithHTTPClient(a.BaseURL, a.Client)
 			if err != nil {
 				return err
 			}
-			response, callErr := apiClient.RestoreProjectWithResponse(a.ctx, &generated.RestoreProjectRequestOptions{PathParams: &generated.RestoreProjectPath{ProjectID: project.ID}, Query: &generated.RestoreProjectQuery{Actor: actor}})
-			if err := externalCLITransportError(response, callErr); err != nil {
+			response, callErr := apiClient.RestoreProjectWithResponse(a.Ctx, &generated.RestoreProjectRequestOptions{PathParams: &generated.RestoreProjectPath{ProjectID: project.ID}, Query: &generated.RestoreProjectQuery{Actor: actor}})
+			if err := cli.ExternalCLITransportError(response, callErr); err != nil {
 				return err
 			}
-			if err := externalCLIResponseError(response.StatusCode, response.Body, callErr); err != nil {
+			if err := cli.ExternalCLIResponseError(response.StatusCode, response.Body, callErr); err != nil {
 				return err
 			}
-			bs, emitted, err := emitPassthrough(cmd, response.Body)
+			bs, emitted, err := cli.EmitPassthrough(cmd, response.Body)
 			if err != nil || emitted {
 				return err
 			}
@@ -915,11 +640,11 @@ func projectsRestoreCmd() *cobra.Command {
 			if err := json.Unmarshal(bs, &b); err != nil {
 				return err
 			}
-			if currentOutputMode() == outputAgent {
-				return writeAgentProjectAction(cmd.OutOrStdout(), "restore",
-					agentRowField("id", fmt.Sprint(b.Project.ID)),
-					agentRowField("project", b.Project.Name),
-					agentRowField("changed", strconv.FormatBool(b.Changed)),
+			if cli.CurrentOutputMode() == cli.OutputAgent {
+				return cli.WriteAgentProjectAction(cmd.OutOrStdout(), "restore",
+					cli.AgentRowField("id", fmt.Sprint(b.Project.ID)),
+					cli.AgentRowField("project", b.Project.Name),
+					cli.AgentRowField("changed", strconv.FormatBool(b.Changed)),
 				)
 			}
 			if !b.Changed {
@@ -948,7 +673,7 @@ func projectsDetachCmd() *cobra.Command {
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			ctx := cmd.Context()
-			a, err := dialDaemon(ctx)
+			a, err := cli.DialDaemon(ctx)
 			if err != nil {
 				return err
 			}
@@ -959,33 +684,33 @@ func projectsDetachCmd() *cobra.Command {
 			}
 			projectID, aliasID, ok := findAliasBySelector(projects, selector)
 			if !ok {
-				return &cliError{
+				return &cli.Error{
 					Message:  fmt.Sprintf("alias %q did not match any project_aliases row", selector),
-					Kind:     kindNotFound,
-					ExitCode: ExitNotFound,
+					Kind:     cli.KindNotFound,
+					ExitCode: cli.ExitNotFound,
 				}
 			}
-			actor, _ := resolveActor(ctx, flags.As, nil)
-			apiClient, err := kataclient.NewWithHTTPClient(a.baseURL, a.client)
+			actor, _ := cli.ResolveActor(ctx, cli.Flags.As, nil)
+			apiClient, err := kataclient.NewWithHTTPClient(a.BaseURL, a.Client)
 			if err != nil {
 				return err
 			}
-			response, callErr := apiClient.DetachProjectAliasWithResponse(a.ctx, &generated.DetachProjectAliasRequestOptions{PathParams: &generated.DetachProjectAliasPath{ProjectID: projectID, AliasID: aliasID}, Query: &generated.DetachProjectAliasQuery{Actor: actor, Force: &force}})
-			if err := externalCLITransportError(response, callErr); err != nil {
+			response, callErr := apiClient.DetachProjectAliasWithResponse(a.Ctx, &generated.DetachProjectAliasRequestOptions{PathParams: &generated.DetachProjectAliasPath{ProjectID: projectID, AliasID: aliasID}, Query: &generated.DetachProjectAliasQuery{Actor: actor, Force: &force}})
+			if err := cli.ExternalCLITransportError(response, callErr); err != nil {
 				return err
 			}
-			if err := externalCLIResponseError(response.StatusCode, response.Body, callErr); err != nil {
+			if err := cli.ExternalCLIResponseError(response.StatusCode, response.Body, callErr); err != nil {
 				return err
 			}
-			_, emitted, err := emitPassthrough(cmd, response.Body)
+			_, emitted, err := cli.EmitPassthrough(cmd, response.Body)
 			if err != nil || emitted {
 				return err
 			}
-			if currentOutputMode() == outputAgent {
-				return writeAgentProjectAction(cmd.OutOrStdout(), "detach",
-					agentRowField("project_id", fmt.Sprint(projectID)),
-					agentRowField("alias_id", fmt.Sprint(aliasID)),
-					agentRowField("alias", selector),
+			if cli.CurrentOutputMode() == cli.OutputAgent {
+				return cli.WriteAgentProjectAction(cmd.OutOrStdout(), "detach",
+					cli.AgentRowField("project_id", fmt.Sprint(projectID)),
+					cli.AgentRowField("alias_id", fmt.Sprint(aliasID)),
+					cli.AgentRowField("alias", selector),
 				)
 			}
 			_, err = fmt.Fprintf(cmd.OutOrStdout(),
@@ -997,26 +722,10 @@ func projectsDetachCmd() *cobra.Command {
 	return cmd
 }
 
-func writeAgentProjectAction(w io.Writer, action string, fields ...agentField) error {
-	if _, err := fmt.Fprintf(w, "OK project action=%s", agentValue(action)); err != nil {
-		return err
-	}
-	for _, f := range fields {
-		if f.value == nil {
-			continue
-		}
-		if _, err := fmt.Fprintf(w, " %s=%s", f.name, agentValue(*f.value)); err != nil {
-			return err
-		}
-	}
-	_, err := fmt.Fprintln(w)
-	return err
-}
-
 // findAliasBySelector matches an alias_identity exactly across every
 // project's pre-loaded aliases. Returns the project_id and alias_id when one
 // match exists.
-func findAliasBySelector(projects []projectRef, selector string) (int64, int64, bool) {
+func findAliasBySelector(projects []cli.ProjectRef, selector string) (int64, int64, bool) {
 	for _, project := range projects {
 		for _, alias := range project.Aliases {
 			if alias.AliasIdentity == selector {

@@ -10,7 +10,9 @@ import (
 	"path/filepath"
 
 	"github.com/spf13/cobra"
+
 	"go.kenn.io/kata/internal/brief"
+	"go.kenn.io/kata/internal/cli"
 	"go.kenn.io/kata/internal/config"
 	kataclient "go.kenn.io/kata/pkg/client"
 )
@@ -77,7 +79,7 @@ func briefPaths(paths []string, project string) []brief.Path {
 	var workspace *os.Root
 	var start string
 	if project != "" {
-		if candidate, err := resolveStartPath(flags.Workspace); err == nil {
+		if candidate, err := cli.ResolveStartPath(cli.Flags.Workspace); err == nil {
 			if cfg, root, findErr := config.FindProjectConfig(candidate); findErr == nil && root != "" && cfg.Project.Name == project {
 				start = root
 				workspace, _ = os.OpenRoot(root)
@@ -114,10 +116,10 @@ func printBrief(w io.Writer, packet *brief.Context, width int) error {
 	}
 	var parentBody string
 	for _, issue := range packet.Issues {
-		if err := writeAgentKVRow(w,
-			agentRowField("kind", issue.Kind), agentRowField("ref", issue.Ref),
-			agentRowField("title", issue.Title), agentRowField("status", issue.Status),
-			agentOptionalRowField("owner", issue.Owner),
+		if err := cli.WriteAgentKVRow(w,
+			cli.AgentRowField("kind", issue.Kind), cli.AgentRowField("ref", issue.Ref),
+			cli.AgentRowField("title", issue.Title), cli.AgentRowField("status", issue.Status),
+			cli.AgentOptionalRowField("owner", issue.Owner),
 		); err != nil {
 			return err
 		}
@@ -126,7 +128,7 @@ func printBrief(w io.Writer, packet *brief.Context, width int) error {
 		}
 	}
 	if parentBody != "" {
-		if _, err := fmt.Fprint(w, "\nParent body:\n", agentFencedText(parentBody, width)); err != nil {
+		if _, err := fmt.Fprint(w, "\nParent body:\n", cli.AgentFencedText(parentBody, width)); err != nil {
 			return err
 		}
 	}
@@ -135,17 +137,17 @@ func printBrief(w io.Writer, packet *brief.Context, width int) error {
 		if path.Exists != nil {
 			exists = fmt.Sprint(*path.Exists)
 		}
-		if err := writeAgentKVRow(w, agentRowField("reading_path", path.Path), agentRowField("exists", exists)); err != nil {
+		if err := cli.WriteAgentKVRow(w, cli.AgentRowField("reading_path", path.Path), cli.AgentRowField("exists", exists)); err != nil {
 			return err
 		}
 	}
 	for _, url := range packet.URLs {
-		if err := writeAgentKVRow(w, agentRowField("reading_url", url)); err != nil {
+		if err := cli.WriteAgentKVRow(w, cli.AgentRowField("reading_url", url)); err != nil {
 			return err
 		}
 	}
 	for _, uid := range packet.Findings {
-		if err := writeAgentKVRow(w, agentRowField("open_finding", uid)); err != nil {
+		if err := cli.WriteAgentKVRow(w, cli.AgentRowField("open_finding", uid)); err != nil {
 			return err
 		}
 	}

@@ -19,6 +19,7 @@ import (
 	kitdaemon "go.kenn.io/kit/daemon"
 	"go.kenn.io/kit/safefileio"
 
+	"go.kenn.io/kata/internal/cli"
 	"go.kenn.io/kata/internal/client"
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/daemon/httpd"
@@ -126,7 +127,7 @@ func TestDoctorDaemonAndProjectChecks(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			_, workspace := doctorTestEnv(t)
-			flags = globalFlags{Workspace: workspace, Project: "example-project"}
+			cli.Flags = cli.GlobalFlags{Workspace: workspace, Project: "example-project"}
 			ctx := doctorServerContext(t, map[string]string{tc.path: tc.body}, map[string]int{tc.path: tc.code})
 			r := collectDoctor(ctx)
 			require.EqualValues(t, tc.status, doctorFinding(t, r, tc.id).Status)
@@ -144,7 +145,7 @@ func TestDoctorWarnsWhenScopedCatalogCannotConfirmProject(t *testing.T) {
 		"/api/v1/projects": `{"projects":[{"id":2,"name":"visible-project"}]}`,
 	}, nil)
 	t.Setenv("KATA_SERVER", server.URL)
-	flags = globalFlags{Workspace: workspace, Project: "example-project"}
+	cli.Flags = cli.GlobalFlags{Workspace: workspace, Project: "example-project"}
 
 	report := collectDoctor(t.Context())
 	require.EqualValues(t, "ok", doctorFinding(t, report, "daemon.connection").Status)
@@ -157,7 +158,7 @@ func TestDoctorDoesNotInferEmbeddingsAreDisabledFromScopedHealth(t *testing.T) {
 	ctx := doctorServerContext(t, map[string]string{
 		"/api/v1/instance": fmt.Sprintf(`{"instance_uid":"01HZZZZZZZZZZZZZZZZZZZZZ01","version":%q,"auth":{"kind":"db_token","scope":{"kind":"issue_subtree","project_uid":"01HZZZZZZZZZZZZZZZZZZZZZ02","root_issue_uid":"01HZZZZZZZZZZZZZZZZZZZZZ03"}}}`, version.Version),
 	}, nil)
-	flags = globalFlags{Workspace: workspace, Project: "example-project"}
+	cli.Flags = cli.GlobalFlags{Workspace: workspace, Project: "example-project"}
 
 	report := collectDoctor(ctx)
 	finding := doctorFinding(t, report, "daemon.embeddings")
@@ -169,7 +170,7 @@ func TestDoctorReportsLexicalSearchWhenEmbeddingsAreDisabled(t *testing.T) {
 	_, workspace := doctorTestEnv(t)
 	env := testenv.New(t)
 	ctx := context.WithValue(t.Context(), client.BaseURLKey{}, env.URL)
-	flags = globalFlags{Workspace: workspace}
+	cli.Flags = cli.GlobalFlags{Workspace: workspace}
 
 	report := collectDoctor(ctx)
 	finding := doctorFinding(t, report, "daemon.embeddings")
@@ -184,7 +185,7 @@ func TestDoctorReportsUnresolvableDocbankKey(t *testing.T) {
 		cfg.Docbank = docbank.NewClient("http://127.0.0.1:9", config.DocbankConfig{APIKeyFile: keyFile}.ResolveKey)
 	})
 	ctx := context.WithValue(t.Context(), client.BaseURLKey{}, env.URL)
-	flags = globalFlags{Workspace: workspace}
+	cli.Flags = cli.GlobalFlags{Workspace: workspace}
 
 	finding := doctorFinding(t, collectDoctor(ctx), "daemon.docbank")
 
@@ -209,7 +210,7 @@ func TestDoctorDocbankCheckFollowsHealth(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			_, workspace := doctorTestEnv(t)
-			flags = globalFlags{Workspace: workspace, Project: "example-project"}
+			cli.Flags = cli.GlobalFlags{Workspace: workspace, Project: "example-project"}
 			ctx := doctorServerContext(t, map[string]string{"/api/v1/health": tc.health}, nil)
 			finding := doctorFinding(t, collectDoctor(ctx), "daemon.docbank")
 			require.EqualValues(t, tc.status, finding.Status)
@@ -227,7 +228,7 @@ func TestDoctorDocbankUnknownModePreservesCredentialHealth(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			_, workspace := doctorTestEnv(t)
-			flags = globalFlags{Workspace: workspace, Project: "example-project"}
+			cli.Flags = cli.GlobalFlags{Workspace: workspace, Project: "example-project"}
 			health := `{"ok":true,"schema_version":28,"api_schema_version":"0.146.0","db_path":"/data/kata.db","docbank_config":{"configured":true,"state":"untrusted-future-mode"},"docbank":` + tc.credential + `}`
 			ctx := doctorServerContext(t, map[string]string{
 				"/api/v1/health":        health,
@@ -267,7 +268,7 @@ func TestDoctorDocbankProbeFollowsDaemonReport(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			_, workspace := doctorTestEnv(t)
-			flags = globalFlags{Workspace: workspace, Project: "example-project"}
+			cli.Flags = cli.GlobalFlags{Workspace: workspace, Project: "example-project"}
 			replies := map[string]string{
 				"/api/v1/health":        prefix + `"api_schema_version":"` + tc.apiVersion + `"}`,
 				"/api/v1/docbank/probe": tc.probe,
@@ -293,7 +294,7 @@ func TestDoctorDocbankProbeFollowsDaemonReport(t *testing.T) {
 // its own five-second timeout; doctor must still be waiting for that answer.
 func TestDoctorProbeOutlastsDaemonDocbankTimeout(t *testing.T) {
 	_, workspace := doctorTestEnv(t)
-	flags = globalFlags{Workspace: workspace, Project: "example-project"}
+	cli.Flags = cli.GlobalFlags{Workspace: workspace, Project: "example-project"}
 	health := `{"ok":true,"schema_version":28,"db_path":"/data/kata.db","docbank":{"credential":"ok"},"api_schema_version":"0.54.0"}`
 	ts := doctorTestServer(t, map[string]string{"/api/v1/health": health}, nil)
 	slow := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -327,7 +328,7 @@ func TestDoctorProbesDocbankByDefault(t *testing.T) {
 		cfg.Docbank = docbank.NewClient(fake.Server.URL, func() (string, error) { return "other-key", nil })
 	})
 	ctx := context.WithValue(t.Context(), client.BaseURLKey{}, env.URL)
-	flags = globalFlags{Workspace: workspace}
+	cli.Flags = cli.GlobalFlags{Workspace: workspace}
 
 	finding := doctorFinding(t, collectDoctor(ctx), "daemon.docbank")
 
@@ -337,7 +338,7 @@ func TestDoctorProbesDocbankByDefault(t *testing.T) {
 
 func TestDoctorStripsTerminalControlsFromReportedAPIVersion(t *testing.T) {
 	_, workspace := doctorTestEnv(t)
-	flags = globalFlags{Workspace: workspace, Project: "example-project"}
+	cli.Flags = cli.GlobalFlags{Workspace: workspace, Project: "example-project"}
 	health := `{"ok":true,"schema_version":28,"api_schema_version":"0.43.0\u001b[2J\n[ok] daemon.docbank: forged","db_path":"/data/kata.db"}`
 	ctx := doctorServerContext(t, map[string]string{"/api/v1/health": health}, nil)
 
@@ -416,7 +417,7 @@ func setupDoctorLocalProfileTarget(t *testing.T, instanceHandler func(string, ht
 		PID: os.Getpid(), Network: "tcp", Address: strings.TrimPrefix(server.URL, "http://"),
 	})
 	require.NoError(t, err)
-	flags = globalFlags{Workspace: workspace, Daemon: "example-local", Project: "example-project"}
+	cli.Flags = cli.GlobalFlags{Workspace: workspace, Daemon: "example-local", Project: "example-project"}
 	return server
 }
 
@@ -425,7 +426,7 @@ func TestDoctorStoppedLocalProfileDoesNotCreateFiles(t *testing.T) {
 	profileHome := filepath.Join(t.TempDir(), "missing-profile-home")
 	config := fmt.Sprintf("[[daemon]]\nname='example-local'\nlocal=true\nhome=%q\ninstance_uid='01HZZZZZZZZZZZZZZZZZZZZZ01'\n", profileHome)
 	require.NoError(t, os.WriteFile(filepath.Join(home, "config.toml"), []byte(config), 0600))
-	flags = globalFlags{Workspace: workspace, Daemon: "example-local"}
+	cli.Flags = cli.GlobalFlags{Workspace: workspace, Daemon: "example-local"}
 	report := collectDoctor(t.Context())
 	require.EqualValues(t, "info", doctorFinding(t, report, "daemon.connection").Status)
 	require.False(t, report.Failed(), "a stopped local profile starts on its next command")
@@ -455,7 +456,7 @@ func TestDoctorChecksExplicitDaemonWhenWorkspaceCannotResolve(t *testing.T) {
 	t.Cleanup(server.Close)
 	config := fmt.Sprintf("[[daemon]]\nname = \"example-remote\"\nurl = %q\n", server.URL)
 	require.NoError(t, os.WriteFile(filepath.Join(home, "config.toml"), []byte(config), 0600))
-	flags = globalFlags{Workspace: filepath.Join(workspace, "missing"), Daemon: "example-remote"}
+	cli.Flags = cli.GlobalFlags{Workspace: filepath.Join(workspace, "missing"), Daemon: "example-remote"}
 
 	report := collectDoctor(t.Context())
 	require.EqualValues(t, "ok", doctorFinding(t, report, "daemon.connection").Status)
@@ -467,7 +468,7 @@ func TestDoctorUsesKataServerWhenWorkspaceCannotResolve(t *testing.T) {
 	_, workspace := doctorTestEnv(t)
 	server := doctorTestServer(t, nil, nil)
 	t.Setenv("KATA_SERVER", server.URL)
-	flags = globalFlags{Workspace: filepath.Join(workspace, "missing")}
+	cli.Flags = cli.GlobalFlags{Workspace: filepath.Join(workspace, "missing")}
 
 	report := collectDoctor(t.Context())
 	require.EqualValues(t, "ok", doctorFinding(t, report, "daemon.connection").Status)
@@ -478,7 +479,7 @@ func TestDoctorUsesExplicitProjectWhenWorkspaceCannotResolve(t *testing.T) {
 	_, workspace := doctorTestEnv(t)
 	server := doctorTestServer(t, nil, nil)
 	t.Setenv("KATA_SERVER", server.URL)
-	flags = globalFlags{
+	cli.Flags = cli.GlobalFlags{
 		Workspace: filepath.Join(workspace, "missing"),
 		Project:   "example-project",
 	}
@@ -495,7 +496,7 @@ func TestDoctorUsesActiveDaemonWhenWorkspaceCannotResolve(t *testing.T) {
 	server := doctorTestServer(t, nil, nil)
 	config := fmt.Sprintf("active_daemon = \"example-remote\"\n[[daemon]]\nname = \"example-remote\"\nurl = %q\n", server.URL) + untrustedWebConfig
 	require.NoError(t, os.WriteFile(filepath.Join(home, "config.toml"), []byte(config), 0600))
-	flags = globalFlags{Workspace: filepath.Join(workspace, "missing")}
+	cli.Flags = cli.GlobalFlags{Workspace: filepath.Join(workspace, "missing")}
 
 	report := collectDoctor(t.Context())
 	require.EqualValues(t, "ok", doctorFinding(t, report, "daemon.connection").Status)
@@ -524,7 +525,7 @@ func TestDoctorBoundsNamedDaemonResolutionPingResponse(t *testing.T) {
 	t.Cleanup(server.Close)
 	config := fmt.Sprintf("[[daemon]]\nname = \"example-remote\"\nurl = %q\n", server.URL)
 	require.NoError(t, os.WriteFile(filepath.Join(home, "config.toml"), []byte(config), 0600))
-	flags = globalFlags{Workspace: workspace, Daemon: "example-remote"}
+	cli.Flags = cli.GlobalFlags{Workspace: workspace, Daemon: "example-remote"}
 
 	report := collectDoctor(t.Context())
 	require.EqualValues(t, 1, pingRequests.Load(), "named discovery must not issue an unbounded ping before doctor's capped request")
@@ -537,7 +538,7 @@ func TestDoctorNamedLocalDiscoveryDoesNotRepairRuntimePermissions(t *testing.T) 
 	require.NoError(t, err)
 	assertUnchanged := makeDoctorRuntimeDirectoryInsecureForTest(t, ns.DataDir)
 	require.NoError(t, os.WriteFile(filepath.Join(home, "config.toml"), []byte("[[daemon]]\nname='example-local'\nlocal=true\n"), 0600))
-	flags = globalFlags{Workspace: workspace, Daemon: "example-local"}
+	cli.Flags = cli.GlobalFlags{Workspace: workspace, Daemon: "example-local"}
 
 	require.EqualValues(t, "warn", doctorFinding(t, collectDoctor(t.Context()), "daemon.connection").Status)
 	assertUnchanged()
@@ -554,7 +555,7 @@ func TestDoctorFailsForLocalProfileDirectoryWithLoosePermissions(t *testing.T) {
 	ns, err := daemonruntime.NewNamespaceForHome(profile.Home, profile.StorageID)
 	require.NoError(t, err)
 	assertUnchanged := makeDoctorRuntimeDirectoryInsecureForTest(t, ns.DataDir)
-	flags = globalFlags{Workspace: workspace, Daemon: "example-local"}
+	cli.Flags = cli.GlobalFlags{Workspace: workspace, Daemon: "example-local"}
 
 	report := collectDoctor(t.Context())
 	check := doctorFinding(t, report, "daemon.connection")
@@ -574,7 +575,7 @@ func TestDoctorFailsWhenLiveLocalRuntimeIsUnreachable(t *testing.T) {
 		PID: os.Getpid(), Network: "tcp", Address: "127.0.0.1:1",
 	})
 	require.NoError(t, err)
-	flags = globalFlags{Workspace: workspace}
+	cli.Flags = cli.GlobalFlags{Workspace: workspace}
 
 	require.EqualValues(t, "fail", doctorFinding(t, collectDoctor(t.Context()), "daemon.connection").Status,
 		"a live runtime record whose endpoint does not answer is a real failure, not a stopped daemon")
@@ -582,7 +583,7 @@ func TestDoctorFailsWhenLiveLocalRuntimeIsUnreachable(t *testing.T) {
 
 func TestDoctorDiscoveryRejectsRedirects(t *testing.T) {
 	_, workspace := doctorTestEnv(t)
-	flags = globalFlags{Workspace: workspace}
+	cli.Flags = cli.GlobalFlags{Workspace: workspace}
 	contacted := false
 	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		contacted = true
@@ -603,7 +604,7 @@ func TestDoctorDiscoveryRejectsRedirects(t *testing.T) {
 
 func TestDoctorIgnoresRawHTTPTimeoutValue(t *testing.T) {
 	_, workspace := doctorTestEnv(t)
-	flags = globalFlags{Workspace: workspace}
+	cli.Flags = cli.GlobalFlags{Workspace: workspace}
 	t.Setenv("KATA_HTTP_TIMEOUT", "secret-token")
 	previous := os.Stderr
 	f, err := os.CreateTemp(t.TempDir(), "stderr")
@@ -630,7 +631,7 @@ func TestDoctorProjectLookupDoesNotRepairRenamedBinding(t *testing.T) {
 	path := filepath.Join(workspace, ".kata.toml")
 	body := []byte("version=1\n[project]\nname='renamed-project'\n")
 	require.NoError(t, os.WriteFile(path, body, 0600))
-	flags = globalFlags{Workspace: workspace}
+	cli.Flags = cli.GlobalFlags{Workspace: workspace}
 	ctx := doctorServerContext(t, nil, nil)
 	require.EqualValues(t, "fail", doctorFinding(t, collectDoctor(ctx), "workspace.project").Status)
 	f, err := safefileio.OpenCurrentUserFile(path)
@@ -645,7 +646,7 @@ func TestDoctorProjectLookupDoesNotRepairRenamedBinding(t *testing.T) {
 func TestDoctorUnavailableRemoteDoesNotCreateLocalRuntime(t *testing.T) {
 	home, workspace := doctorTestEnv(t)
 	t.Setenv("KATA_SERVER", "http://127.0.0.1:1")
-	flags = globalFlags{Workspace: workspace}
+	cli.Flags = cli.GlobalFlags{Workspace: workspace}
 	require.EqualValues(t, "fail", doctorFinding(t, collectDoctor(t.Context()), "daemon.connection").Status)
 	entries, err := os.ReadDir(home)
 	require.NoError(t, err)
@@ -671,7 +672,7 @@ func TestDoctorHookFindings(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			_, workspace := doctorTestEnv(t)
-			flags = globalFlags{Workspace: workspace, Project: "example-project"}
+			cli.Flags = cli.GlobalFlags{Workspace: workspace, Project: "example-project"}
 			ctx := doctorServerContext(t, map[string]string{"/api/v1/doctor": tc.body}, map[string]int{"/api/v1/doctor": tc.code})
 			require.EqualValues(t, tc.status, doctorFinding(t, collectDoctor(ctx), tc.id).Status)
 		})
@@ -680,7 +681,7 @@ func TestDoctorHookFindings(t *testing.T) {
 
 func TestDoctorHookNamesPATHMismatch(t *testing.T) {
 	_, workspace := doctorTestEnv(t)
-	flags = globalFlags{Workspace: workspace, Project: "example-project"}
+	cli.Flags = cli.GlobalFlags{Workspace: workspace, Project: "example-project"}
 	exe, err := os.Executable()
 	require.NoError(t, err)
 	body := fmt.Sprintf(`{"hooks":{"available":true,"hooks":[{"index":0,"command":%q,"executable_available":false,"working_directory_available":true}]}}`, exe)
@@ -729,7 +730,7 @@ func TestDoctorAgentsViewSelectedDaemonResponse(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			_, workspace := doctorTestEnv(t)
-			flags = globalFlags{Workspace: workspace, Project: "example-project"}
+			cli.Flags = cli.GlobalFlags{Workspace: workspace, Project: "example-project"}
 			ctx := doctorServerContext(t, map[string]string{"/api/v1/doctor": tc.body}, map[string]int{"/api/v1/doctor": tc.status})
 			checks := collectDoctor(ctx)
 			check := doctorFinding(t, checks, "daemon.agentsview")

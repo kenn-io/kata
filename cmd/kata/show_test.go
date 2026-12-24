@@ -19,7 +19,10 @@ import (
 	"github.com/charmbracelet/x/ansi"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
 	"go.kenn.io/kata/internal/api"
+	"go.kenn.io/kata/internal/cli"
+	"go.kenn.io/kata/internal/cli/clitest"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/sqlitestore"
 	"go.kenn.io/kata/internal/testenv"
@@ -27,7 +30,7 @@ import (
 )
 
 type recordedMarkdownField struct {
-	kind  markdownFieldKind
+	kind  cli.MarkdownFieldKind
 	body  string
 	width int
 }
@@ -39,7 +42,7 @@ type recordingShowMarkdownRenderer struct {
 
 func (r *recordingShowMarkdownRenderer) Render(
 	_ context.Context,
-	kind markdownFieldKind,
+	kind cli.MarkdownFieldKind,
 	body string,
 	width int,
 ) (string, error) {
@@ -76,8 +79,8 @@ func TestShowRenderRejectsStructuredModes(t *testing.T) {
 	for _, mode := range []string{"--json", "--agent"} {
 		t.Run(mode, func(t *testing.T) {
 			_, err := runCLICapture(t, env, dir, mode, "show", ref, "--render")
-			cliErr := requireCLIError(t, err, ExitUsage)
-			assert.Equal(t, kindUsage, cliErr.Kind)
+			cliErr := requireCLIError(t, err, cli.ExitUsage)
+			assert.Equal(t, cli.KindUsage, cliErr.Kind)
 			assert.Contains(t, cliErr.Message, "--render requires human output")
 		})
 	}
@@ -116,11 +119,11 @@ func TestRenderShowFieldsScopesRendererToBodyAndComments(t *testing.T) {
 	_, err := renderShowFields(t.Context(), response, renderer, 80, showView{})
 	require.NoError(t, err)
 	require.Len(t, renderer.calls, 3)
-	assert.Equal(t, markdownDescription, renderer.calls[0].kind)
+	assert.Equal(t, cli.MarkdownDescription, renderer.calls[0].kind)
 	assert.Equal(t, "## Body", renderer.calls[0].body)
-	assert.Equal(t, markdownComment, renderer.calls[1].kind)
+	assert.Equal(t, cli.MarkdownComment, renderer.calls[1].kind)
 	assert.Equal(t, "- comment", renderer.calls[1].body)
-	assert.Equal(t, markdownComment, renderer.calls[2].kind)
+	assert.Equal(t, cli.MarkdownComment, renderer.calls[2].kind)
 	assert.Equal(t, "## Second", renderer.calls[2].body)
 	assert.Less(t, renderer.calls[1].width, 80)
 	assert.Less(t, renderer.calls[2].width, 80)
@@ -129,16 +132,16 @@ func TestRenderShowFieldsScopesRendererToBodyAndComments(t *testing.T) {
 	// renderer on them cannot hold up or fail the read.
 	for _, tc := range []struct {
 		view  showView
-		kinds []markdownFieldKind
+		kinds []cli.MarkdownFieldKind
 	}{
-		{showView{comments: "index"}, []markdownFieldKind{markdownDescription}},
-		{showView{comments: "none"}, []markdownFieldKind{markdownDescription}},
-		{showView{oneComment: true}, []markdownFieldKind{markdownComment, markdownComment}},
+		{showView{comments: "index"}, []cli.MarkdownFieldKind{cli.MarkdownDescription}},
+		{showView{comments: "none"}, []cli.MarkdownFieldKind{cli.MarkdownDescription}},
+		{showView{oneComment: true}, []cli.MarkdownFieldKind{cli.MarkdownComment, cli.MarkdownComment}},
 	} {
 		renderer := &recordingShowMarkdownRenderer{}
 		_, err := renderShowFields(t.Context(), response, renderer, 80, tc.view)
 		require.NoError(t, err)
-		var kinds []markdownFieldKind
+		var kinds []cli.MarkdownFieldKind
 		for _, call := range renderer.calls {
 			kinds = append(kinds, call.kind)
 		}
@@ -211,7 +214,7 @@ func TestShowRenderBuiltinFormatsMarkdownFields(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, output.Close()) })
 
-	cmd := newRootCmd()
+	cmd := clitest.NewRootCmd()
 	cmd.SetOut(output)
 	cmd.SetErr(output)
 	cmd.SetArgs([]string{"--workspace", dir, "show", ref, "--render"})
@@ -571,14 +574,14 @@ func TestShow_LegacyNumberFails(t *testing.T) {
 // TestShow_BareRefHonorsProjectFlagOutsideWorkspace pins that --project
 // is consulted by ResolveRef as the fallback project name for bare
 // refs when the workspace has no .kata.toml binding. Earlier the code
-// passed only workspaceProjectName(start) so --project was ignored and
+// passed only WorkspaceProjectName(start) so --project was ignored and
 // the user got "no project bound to this workspace" even though they
 // had explicitly named one.
 func TestShow_BareRefHonorsProjectFlagOutsideWorkspace(t *testing.T) {
 	env, dir, _ := setupCLIWorkspace(t)
 	created := createIssueViaHTTPFull(t, env, dir, "ref outside workspace")
 
-	// Use a fresh temp dir with no .kata.toml so workspaceProjectName
+	// Use a fresh temp dir with no .kata.toml so WorkspaceProjectName
 	// returns "". The --project flag must supply the project binding
 	// ResolveRef needs to resolve the bare short_id.
 	outside := t.TempDir()
@@ -639,13 +642,13 @@ func enqueueCLIPendingClaim(
 // the same way titles and authors already do. JSON output does not go
 // through this helper and keeps the daemon's raw bytes.
 func TestPeerRefForDisplay_SanitizesHostileQualifiedRef(t *testing.T) {
-	hostile := linkPeerForCLI{
+	hostile := cli.LinkPeerForCLI{
 		UID:         "01TESTPEERAAAAAAAAAAAAAAAA",
 		ShortID:     "abc4",
 		Project:     "evil\x1b]0;pwned\x07proj",
 		QualifiedID: "evil\x1b]0;pwned\x07proj#abc4",
 	}
-	got := peerRefForDisplay(hostile, "hub-project")
+	got := cli.PeerRefForDisplay(hostile, "hub-project")
 	assert.NotContains(t, got, "\x1b", "ANSI escapes must not reach the terminal")
 	assert.NotContains(t, got, "\x07", "BEL must not reach the terminal")
 	assert.Contains(t, got, "#abc4", "the ref itself must survive sanitization")
@@ -752,7 +755,7 @@ func TestBriefReadingListAndFindings(t *testing.T) {
 
 func TestBriefPathsRequireMatchingProject(t *testing.T) {
 	_, dir, _ := setupCLIWorkspace(t)
-	flags.Workspace = dir
+	cli.Flags.Workspace = dir
 	paths := briefPaths([]string{".kata.toml", "missing"}, "other-project")
 	require.Equal(t, ".kata.toml", paths[0].Path)
 	require.Nil(t, paths[0].Exists)

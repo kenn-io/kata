@@ -9,6 +9,8 @@ import (
 
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kit/agenthook"
+
+	"go.kenn.io/kata/internal/cli"
 )
 
 func TestAgentHooksLocalExecutableIsPortable(t *testing.T) {
@@ -81,7 +83,7 @@ func TestAgentHooksStatusReturnsParseFailureWithFileAndPartialReport(t *testing.
 	require.NoError(t, os.WriteFile(path, []byte("{invalid"), 0600))
 	out, diagnostic, err := executeAgentHook(t, unreadableHookInput{}, "agent-hook", "status", "claude", "--json")
 	require.Error(t, err)
-	require.Equal(t, ExitInternal, exitCodeForErr(err, true))
+	require.Equal(t, cli.ExitInternal, cli.ExitCodeForErr(err, true))
 	require.Empty(t, out)
 	var response struct {
 		Error struct {

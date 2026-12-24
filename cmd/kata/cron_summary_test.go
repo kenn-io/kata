@@ -12,7 +12,9 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
 	"go.kenn.io/kata/internal/api"
+	"go.kenn.io/kata/internal/cli"
 	"go.kenn.io/kata/internal/cron"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/testenv"
@@ -78,10 +80,10 @@ func TestCronCLIReasonFilter(t *testing.T) {
 	}))
 	t.Cleanup(server.Close)
 	_, _, err = executeCronCLI(t, server.URL, strings.NewReader(""), "run", "list", "--reason", "INVALID")
-	var cliErr *cliError
+	var cliErr *cli.Error
 	require.ErrorAs(t, err, &cliErr)
-	require.Equal(t, kindValidation, cliErr.Kind)
-	require.Equal(t, ExitValidation, cliErr.ExitCode)
+	require.Equal(t, cli.KindValidation, cliErr.Kind)
+	require.Equal(t, cli.ExitValidation, cliErr.ExitCode)
 	require.Contains(t, cliErr.Message, "invalid reason code")
 	require.Zero(t, requests.Load(), "invalid reasons must fail before dialing the daemon")
 }
@@ -147,7 +149,7 @@ func TestCronRunListReasonRefusesOldDaemon(t *testing.T) {
 				require.EqualValues(t, 1, reads.Load())
 			} else {
 				require.Error(t, err)
-				var cliErr *cliError
+				var cliErr *cli.Error
 				require.ErrorAs(t, err, &cliErr)
 				require.Equal(t, "daemon_api_too_old", cliErr.Code)
 				require.Zero(t, reads.Load())

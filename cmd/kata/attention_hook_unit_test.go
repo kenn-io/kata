@@ -12,6 +12,9 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"go.kenn.io/kata/internal/cli"
+	"go.kenn.io/kata/internal/cli/clitest"
 	"go.kenn.io/kata/internal/db"
 )
 
@@ -60,7 +63,7 @@ func TestAttnStart_ConditionallySetsAttentionOKForOpenIssue(t *testing.T) {
 
 	assert.Equal(t, []string{"abc4"}, d.lookupRefs)
 	assert.Equal(t, []conditionalMetaWrite{{
-		ref: "abc4", patch: map[string]any{attentionKey: attnValueOK, attentionSessionKey: nil}, revision: 13,
+		ref: "abc4", patch: map[string]any{cli.AttentionKey: attnValueOK, attentionSessionKey: nil}, revision: 13,
 	}}, d.conditionalWrites)
 }
 
@@ -96,8 +99,8 @@ func TestAttnStart_RetriesOnceAfterRevisionConflict(t *testing.T) {
 
 	assert.Equal(t, []string{"abc4", "abc4"}, d.lookupRefs)
 	assert.Equal(t, []conditionalMetaWrite{
-		{ref: "abc4", patch: map[string]any{attentionKey: attnValueOK, attentionSessionKey: nil}, revision: 13},
-		{ref: "abc4", patch: map[string]any{attentionKey: attnValueOK, attentionSessionKey: nil}, revision: 14},
+		{ref: "abc4", patch: map[string]any{cli.AttentionKey: attnValueOK, attentionSessionKey: nil}, revision: 13},
+		{ref: "abc4", patch: map[string]any{cli.AttentionKey: attnValueOK, attentionSessionKey: nil}, revision: 14},
 	}, d.conditionalWrites)
 }
 
@@ -117,9 +120,9 @@ func TestAttentionStartPreservesChangedMessageOnRetry(t *testing.T) {
 				attnStart(d, "abc4")
 			}
 			require.Len(t, d.conditionalWrites, 2)
-			assert.Contains(t, d.conditionalWrites[0].patch, attentionMsgKey)
-			assert.Nil(t, d.conditionalWrites[0].patch[attentionMsgKey])
-			assert.NotContains(t, d.conditionalWrites[1].patch, attentionMsgKey)
+			assert.Contains(t, d.conditionalWrites[0].patch, cli.AttentionMsgKey)
+			assert.Nil(t, d.conditionalWrites[0].patch[cli.AttentionMsgKey])
+			assert.NotContains(t, d.conditionalWrites[1].patch, cli.AttentionMsgKey)
 		})
 	}
 }
@@ -130,7 +133,7 @@ func TestNativeAttentionStartClearsExpiryForSameSession(t *testing.T) {
 	}}
 	require.NoError(t, attnStartSession(d, "abc4", "same"))
 	require.Len(t, d.conditionalWrites, 1)
-	assert.Equal(t, map[string]any{attentionKey: attnValueOK, attentionMsgKey: nil, attentionSessionKey: "same"}, d.conditionalWrites[0].patch)
+	assert.Equal(t, map[string]any{cli.AttentionKey: attnValueOK, cli.AttentionMsgKey: nil, attentionSessionKey: "same"}, d.conditionalWrites[0].patch)
 }
 
 func TestAttnEnd_AtomicallySetsHandoffForOpenOKIssue(t *testing.T) {
@@ -144,8 +147,8 @@ func TestAttnEnd_AtomicallySetsHandoffForOpenOKIssue(t *testing.T) {
 	require.Equal(t, []conditionalMetaWrite{{
 		ref: "abc4",
 		patch: map[string]any{
-			attentionKey:    attnValueNeedsHuman,
-			attentionMsgKey: attnHandoffMsg,
+			cli.AttentionKey:    attnValueNeedsHuman,
+			cli.AttentionMsgKey: attnHandoffMsg,
 		},
 		revision: 17,
 	}}, d.conditionalWrites)
@@ -222,7 +225,7 @@ func TestAttentionHookCommand_InvalidInvocationsSilentlySkipDaemonActivity(t *te
 	} {
 		t.Run(strings.Join(args, "_"), func(t *testing.T) {
 			resetFlags(t)
-			cmd := newRootCmd()
+			cmd := clitest.NewRootCmd()
 			var output bytes.Buffer
 			cmd.SetOut(&output)
 			cmd.SetErr(&output)
@@ -276,7 +279,7 @@ func TestLiveAttnDaemon_LookupTreatsNonStringAttentionAsAbsent(t *testing.T) {
 						"issue": map[string]any{
 							"short_id": "abc4",
 							"status":   "open",
-							"metadata": map[string]jsontext.Value{attentionKey: tc.raw},
+							"metadata": map[string]jsontext.Value{cli.AttentionKey: tc.raw},
 							"revision": int64(17),
 						},
 					}))
@@ -286,9 +289,9 @@ func TestLiveAttnDaemon_LookupTreatsNonStringAttentionAsAbsent(t *testing.T) {
 			}))
 			t.Cleanup(server.Close)
 
-			cmd := newRootCmd()
+			cmd := clitest.NewRootCmd()
 			cmd.SetContext(contextWithBaseURL(t.Context(), server.URL))
-			flags.Project = "example-project"
+			cli.Flags.Project = "example-project"
 
 			lookup := (&liveAttnDaemon{cmd: cmd}).lookup("abc4")
 
@@ -321,9 +324,9 @@ func TestLiveAttnDaemon_ConditionalSetSendsOnlyActorPatchAndIfMatch(t *testing.T
 			assert.JSONEq(t, `"agent-a"`, string(body["actor"]))
 			var patch map[string]jsontext.Value
 			require.NoError(t, json.Unmarshal(body["patch"], &patch))
-			assert.ElementsMatch(t, []string{attentionKey, attentionMsgKey}, mapKeys(patch))
-			assert.JSONEq(t, `"needs-human"`, string(patch[attentionKey]))
-			assert.JSONEq(t, `"session ended without hand-off"`, string(patch[attentionMsgKey]))
+			assert.ElementsMatch(t, []string{cli.AttentionKey, cli.AttentionMsgKey}, mapKeys(patch))
+			assert.JSONEq(t, `"needs-human"`, string(patch[cli.AttentionKey]))
+			assert.JSONEq(t, `"session ended without hand-off"`, string(patch[cli.AttentionMsgKey]))
 			_, _ = w.Write([]byte(`{"issue":{}}`))
 		default:
 			t.Fatalf("unexpected request: %s %s", r.Method, r.URL.Path)
@@ -331,14 +334,14 @@ func TestLiveAttnDaemon_ConditionalSetSendsOnlyActorPatchAndIfMatch(t *testing.T
 	}))
 	t.Cleanup(server.Close)
 
-	cmd := newRootCmd()
+	cmd := clitest.NewRootCmd()
 	cmd.SetContext(contextWithBaseURL(t.Context(), server.URL))
-	flags.Project = "example-project"
-	flags.As = "agent-a"
+	cli.Flags.Project = "example-project"
+	cli.Flags.As = "agent-a"
 	d := &liveAttnDaemon{cmd: cmd}
 	result := d.setMetaIfRevision("abc4", map[string]any{
-		attentionKey:    attnValueNeedsHuman,
-		attentionMsgKey: attnHandoffMsg,
+		cli.AttentionKey:    attnValueNeedsHuman,
+		cli.AttentionMsgKey: attnHandoffMsg,
 	}, 17)
 
 	assert.Equal(t, attnWriteApplied, result)

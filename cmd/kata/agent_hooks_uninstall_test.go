@@ -8,6 +8,8 @@ import (
 
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kit/agenthook"
+
+	"go.kenn.io/kata/internal/cli"
 )
 
 func TestAgentHooksUninstallKitManagedProfiles(t *testing.T) {
@@ -109,6 +111,6 @@ func TestAgentHooksUninstallPreflightAndModes(t *testing.T) {
 		out, stderr, err = executeAgentHook(t, unreadableHookInput{}, append([]string{"agent-hook", "uninstall"}, args...)...)
 		require.Error(t, err)
 		require.Empty(t, out)
-		require.Equal(t, ExitUsage, exitCodeForErr(err, runEEntered), stderr)
+		require.Equal(t, cli.ExitUsage, cli.ExitCodeForErr(err, cli.RunEEntered), stderr)
 	}
 }

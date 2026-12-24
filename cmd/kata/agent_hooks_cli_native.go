@@ -13,6 +13,8 @@ import (
 
 	"github.com/spf13/cobra"
 	"go.kenn.io/kit/agenthook"
+
+	"go.kenn.io/kata/internal/cli"
 )
 
 type nativeAgentHookTarget struct {
@@ -308,7 +310,7 @@ func newNativeAgentHooksMutationCmdWithTerminalCheck(remove bool, isTerminal fun
 			}
 			plan, err := planNativeAgentHooks(opts, remove)
 			if !remove && errors.Is(err, errMuseAttentionPermission) {
-				canPrompt := !dryRun && !automatic && len(targets) == 1 && scope == "user" && currentOutputMode() == outputHuman && !flags.Quiet && !cmd.Flags().Changed("managed-attention") && isTerminal(cmd.InOrStdin())
+				canPrompt := !dryRun && !automatic && len(targets) == 1 && scope == "user" && cli.CurrentOutputMode() == cli.OutputHuman && !cli.Flags.Quiet && !cmd.Flags().Changed("managed-attention") && isTerminal(cmd.InOrStdin())
 				if canPrompt {
 					if _, promptErr := fmt.Fprint(cmd.ErrOrStderr(), "Muse clears hook environments. Its user-wide managed_hooks_env_vars allowlist is forwarded to every managed hook, including hooks from other tools. Allow all managed hooks to receive Kata issue, routing, identity and authentication variables, including KATA_AUTH_TOKEN when set, from your launching environment? Only variable names are stored; this policy is retained on uninstall. [y/N] "); promptErr != nil {
 						return promptErr
@@ -463,7 +465,7 @@ func newNativeAgentHooksMutationCmdWithTerminalCheck(remove bool, isTerminal fun
 		return printAgentHookMutations(cmd, verb, dryRun, results)
 	}
 	cmd.Flags().BoolVar(&replace, "replace", false, "take over selected foreign hooks for Kit-backed agents")
-	registerDryRunFlags(cmd, &dryRun, "preview without writing; install may probe opencode --version")
+	cli.RegisterDryRunFlags(cmd, &dryRun, "preview without writing; install may probe opencode --version")
 	cmd.Flags().BoolVar(&all, "all", false, "discover configured harnesses")
 	cmd.Flags().BoolVar(&local, "local", false, "use project scope in the selected workspace")
 	cmd.Flags().BoolVar(&contractOnly, "contract-only", false, "select only contract hooks; preserve existing attention on install")
@@ -583,7 +585,7 @@ func newAgentHooksStatusCmd() *cobra.Command {
 			}
 		}
 		if err := errors.Join(inspectionErrors...); err != nil {
-			if currentOutputMode() != outputJSON {
+			if cli.CurrentOutputMode() != cli.OutputJSON {
 				if printErr := printAgentHookStatus(cmd, report); printErr != nil {
 					return errors.Join(err, printErr)
 				}
@@ -592,7 +594,7 @@ func newAgentHooksStatusCmd() *cobra.Command {
 			if marshalErr != nil {
 				return errors.Join(err, marshalErr)
 			}
-			return &cliError{Message: err.Error(), Kind: kindInternal, Code: "agent_hooks_inspection_failed", ExitCode: ExitInternal, Data: data}
+			return &cli.Error{Message: err.Error(), Kind: cli.KindInternal, Code: "agent_hooks_inspection_failed", ExitCode: cli.ExitInternal, Data: data}
 		}
 		return printAgentHookStatus(cmd, report)
 	}

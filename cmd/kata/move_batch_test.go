@@ -19,6 +19,9 @@ import (
 	"testing/synctest"
 
 	"github.com/stretchr/testify/require"
+
+	"go.kenn.io/kata/internal/cli"
+	"go.kenn.io/kata/internal/cli/clitest"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/testenv"
 	kataclient "go.kenn.io/kata/pkg/client"
@@ -55,8 +58,8 @@ func TestMoveBatchUnknownStopsNewRowsAndFinishesInflight(t *testing.T) {
 	}))
 	t.Cleanup(server.Close)
 	baseURL := server.URL
-	a := daemonAPI{ctx: t.Context(), baseURL: baseURL, client: http.DefaultClient}
-	client, err := kataclient.NewWithHTTPClient(baseURL, a.client)
+	a := cli.DaemonAPI{Ctx: t.Context(), BaseURL: baseURL, Client: http.DefaultClient}
+	client, err := kataclient.NewWithHTTPClient(baseURL, a.Client)
 	require.NoError(t, err)
 	projects, err := loadProjectRefs(a)
 	require.NoError(t, err)
@@ -67,9 +70,9 @@ func TestMoveBatchUnknownStopsNewRowsAndFinishesInflight(t *testing.T) {
 	inflight := moveBatchResult{Result: "unattempted"}
 	unknown := moveBatchResult{Result: "unattempted"}
 	next := moveBatchResult{Result: "unattempted"}
-	preparedSecond := resolveMoveBatchOne(a, client, projects, flags.Project, nil, row(second.ShortID), &inflight, &halt)
-	preparedFirst := resolveMoveBatchOne(a, client, projects, flags.Project, nil, row(first.ShortID), &unknown, &halt)
-	preparedThird := resolveMoveBatchOne(a, client, projects, flags.Project, nil, row(third.ShortID), &next, &halt)
+	preparedSecond := resolveMoveBatchOne(a, client, projects, cli.Flags.Project, nil, row(second.ShortID), &inflight, &halt)
+	preparedFirst := resolveMoveBatchOne(a, client, projects, cli.Flags.Project, nil, row(first.ShortID), &unknown, &halt)
+	preparedThird := resolveMoveBatchOne(a, client, projects, cli.Flags.Project, nil, row(third.ShortID), &next, &halt)
 	require.NotNil(t, preparedSecond)
 	require.NotNil(t, preparedFirst)
 	require.NotNil(t, preparedThird)
@@ -269,8 +272,8 @@ func TestMoveBatchGatewayAndResponseOutcomes(t *testing.T) {
 			require.Equal(t, issue.UID, reply.Results[0].UID)
 			require.Equal(t, target.Name, reply.Results[0].Target)
 			require.Contains(t, reply.Results[0].Hint, "outcome unconfirmed")
-			require.Contains(t, reply.Results[0].Hint, "kata show "+issue.UID+" --project "+strconv.FormatInt(target.ID, 10)+" --json --workspace "+shellQuote(dir))
-			require.Contains(t, reply.Results[0].Hint, "kata show "+issue.UID+" --project "+strconv.FormatInt(source.ID, 10)+" --json --workspace "+shellQuote(dir))
+			require.Contains(t, reply.Results[0].Hint, "kata show "+issue.UID+" --project "+strconv.FormatInt(target.ID, 10)+" --json --workspace "+cli.ShellQuote(dir))
+			require.Contains(t, reply.Results[0].Hint, "kata show "+issue.UID+" --project "+strconv.FormatInt(source.ID, 10)+" --json --workspace "+cli.ShellQuote(dir))
 			require.Contains(t, reply.Results[0].Hint, "Check move history before retrying")
 			require.Zero(t, comments.Load())
 		})
@@ -373,7 +376,7 @@ func TestMoveBatchCommentFailureVisibleInRowAndQuiet(t *testing.T) {
 			out, stderr, err := executeRootCapture(t, contextWithBaseURL(t.Context(), baseURL), args...)
 			require.Error(t, err)
 			require.NotEmpty(t, commentKey)
-			retry := "kata comment " + issue.UID + " --project " + strconv.FormatInt(target.ID, 10) + " --body ... --idempotency-key " + shellQuote(commentKey) + " --workspace " + shellQuote(dir) + " --as test-actor --teammate test-teammate"
+			retry := "kata comment " + issue.UID + " --project " + strconv.FormatInt(target.ID, 10) + " --body ... --idempotency-key " + cli.ShellQuote(commentKey) + " --workspace " + cli.ShellQuote(dir) + " --as test-actor --teammate test-teammate"
 			if quiet {
 				require.Contains(t, stderr, retry)
 			} else {
@@ -410,7 +413,7 @@ func TestMoveBatchCommentsRunWithBoundedConcurrency(t *testing.T) {
 		}
 		done := make(chan error, 1)
 		go func() {
-			done <- postMoveBatchComments(newMoveCmd(), daemonAPI{ctx: t.Context(), baseURL: "http://daemon.example", client: client}, results, "tester", "moved", "")
+			done <- postMoveBatchComments(newMoveCmd(), cli.DaemonAPI{Ctx: t.Context(), BaseURL: "http://daemon.example", Client: client}, results, "tester", "moved", "")
 		}()
 		synctest.Wait()
 		if got := len(requests); got != 6 {
@@ -506,15 +509,15 @@ func TestMoveBatchRefusalOutputModes(t *testing.T) {
 			}
 			if mode == "write-error" || mode == "unsent-write-error" {
 				resetFlags(t)
-				cmd := newRootCmd()
+				cmd := clitest.NewRootCmd()
 				cmd.SetOut(cliSearchErrorWriter{})
 				cmd.SetArgs(args)
 				err := cmd.ExecuteContext(contextWithBaseURL(t.Context(), baseURL))
 				require.ErrorIs(t, err, errCLISearchWrite)
 				var stderr bytes.Buffer
-				emitRootError(&stderr, cmd, args, err, runEEntered)
+				cli.EmitRootError(&stderr, cmd, args, err, cli.RunEEntered)
 				if mode == "unsent-write-error" {
-					require.Equal(t, ExitDaemonUnavail, exitCodeForErr(err, true))
+					require.Equal(t, cli.ExitDaemonUnavail, cli.ExitCodeForErr(err, true))
 					require.Contains(t, stderr.String(), "1 rows not attempted")
 				} else {
 					require.Contains(t, stderr.String(), errCLISearchWrite.Error())
@@ -524,7 +527,7 @@ func TestMoveBatchRefusalOutputModes(t *testing.T) {
 			if mode == "unsent" || mode == "unsent-cancelled" {
 				out, stderr, err := executeRootCapture(t, contextWithBaseURL(ctx, baseURL), args...)
 				require.Error(t, err)
-				require.Equal(t, ExitDaemonUnavail, exitCodeForErr(err, true))
+				require.Equal(t, cli.ExitDaemonUnavail, cli.ExitCodeForErr(err, true))
 				require.Contains(t, out, "0 unknown, 1 unattempted")
 				if mode == "unsent-cancelled" {
 					require.Contains(t, stderr, "batch move cancelled")
@@ -549,7 +552,7 @@ func TestMoveBatchRefusalOutputModes(t *testing.T) {
 				return
 			}
 			require.Error(t, err)
-			require.Equal(t, ExitConflict, exitCodeForErr(err, true))
+			require.Equal(t, cli.ExitConflict, cli.ExitCodeForErr(err, true))
 			switch mode {
 			case "quiet":
 				require.Empty(t, stderr)

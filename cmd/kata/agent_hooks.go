@@ -11,6 +11,8 @@ import (
 	"github.com/spf13/cobra"
 	"go.kenn.io/kit/agenthook"
 	"golang.org/x/term"
+
+	"go.kenn.io/kata/internal/cli"
 )
 
 func newAgentHooksCmd() *cobra.Command {
@@ -68,10 +70,10 @@ func newAgentHooksCmdWithTerminalCheck(isTerminal func(io.Reader) bool) *cobra.C
 			const peekLimit = 1024 * 1024
 			peeked, err := io.ReadAll(io.LimitReader(input, peekLimit+1))
 			if err != nil {
-				return &cliError{Message: firstLine(err.Error()), Kind: kindInternal, ExitCode: ExitInternal}
+				return &cli.Error{Message: cli.FirstLine(err.Error()), Kind: cli.KindInternal, ExitCode: cli.ExitInternal}
 			}
 			input = io.MultiReader(bytes.NewReader(peeked), input)
-			dir := flags.Workspace
+			dir := cli.Flags.Workspace
 			if dir == "" {
 				dir = contractPayloadDir(peeked)
 			}
@@ -83,7 +85,7 @@ func newAgentHooksCmdWithTerminalCheck(isTerminal func(io.Reader) bool) *cobra.C
 				renderErr = writeExtraAgentContract(capability.Name, input, cmd.OutOrStdout(), text)
 			}
 			if err := renderErr; err != nil {
-				return &cliError{Message: firstLine(err.Error()), Kind: kindInternal, ExitCode: ExitInternal}
+				return &cli.Error{Message: cli.FirstLine(err.Error()), Kind: cli.KindInternal, ExitCode: cli.ExitInternal}
 			}
 			return nil
 		},
@@ -133,7 +135,7 @@ func newAgentHookAttentionCmd(mode string) *cobra.Command {
 }
 
 func agentHookUsage(message string) error {
-	return &cliError{Message: message, Kind: kindUsage, ExitCode: ExitUsage}
+	return &cli.Error{Message: message, Kind: cli.KindUsage, ExitCode: cli.ExitUsage}
 }
 
 func agentHookHarnessCompletion(_ *cobra.Command, args []string, prefix string) ([]string, cobra.ShellCompDirective) {

@@ -5,9 +5,10 @@ import (
 	"time"
 
 	"github.com/spf13/cobra"
-	"go.kenn.io/kata/internal/textsafe"
-
 	"go.kenn.io/kit/agenthook"
+
+	"go.kenn.io/kata/internal/cli"
+	"go.kenn.io/kata/internal/textsafe"
 )
 
 func contractRegistrationHook(agent agenthook.Agent) agenthook.Hook {
@@ -67,19 +68,19 @@ func agentHookUserCompletion(single bool) func(*cobra.Command, []string, string)
 func newAgentHooksUninstallCmd() *cobra.Command { return newNativeAgentHooksMutationCmd(true) }
 
 func printAgentHookMutations(cmd *cobra.Command, verb string, dryRun bool, results []agentHookMutation) error {
-	if currentOutputMode() == outputJSON {
-		return emitJSON(cmd.OutOrStdout(), struct {
+	if cli.CurrentOutputMode() == cli.OutputJSON {
+		return cli.EmitJSON(cmd.OutOrStdout(), struct {
 			Action  string              `json:"action"`
 			DryRun  bool                `json:"dry_run"`
 			Results []agentHookMutation `json:"results"`
 		}{verb, dryRun, results})
 	}
-	if flags.Quiet {
+	if cli.Flags.Quiet {
 		return nil
 	}
 	for _, result := range results {
-		if currentOutputMode() == outputAgent {
-			if _, err := fmt.Fprintf(cmd.OutOrStdout(), "harness=%s config_path=%s state=%s changed=%t reason=%s dry_run=%t\n", agentValue(result.Harness), agentValue(result.ConfigPath), result.State, result.Changed, agentValue(result.Reason), dryRun); err != nil {
+		if cli.CurrentOutputMode() == cli.OutputAgent {
+			if _, err := fmt.Fprintf(cmd.OutOrStdout(), "harness=%s config_path=%s state=%s changed=%t reason=%s dry_run=%t\n", cli.AgentValue(result.Harness), cli.AgentValue(result.ConfigPath), result.State, result.Changed, cli.AgentValue(result.Reason), dryRun); err != nil {
 				return err
 			}
 		} else {
@@ -103,14 +104,14 @@ func printAgentHookMutations(cmd *cobra.Command, verb string, dryRun bool, resul
 		}
 		if dryRun && result.Selected != nil {
 			prefix := "  "
-			if currentOutputMode() == outputAgent {
+			if cli.CurrentOutputMode() == cli.OutputAgent {
 				prefix = ""
 			}
-			if _, err := fmt.Fprintf(cmd.OutOrStdout(), "%sscope=%s selected_contract=%t selected_attention=%t", prefix, agentValue(result.Scope), result.Selected.Contract, result.Selected.Attention); err != nil {
+			if _, err := fmt.Fprintf(cmd.OutOrStdout(), "%sscope=%s selected_contract=%t selected_attention=%t", prefix, cli.AgentValue(result.Scope), result.Selected.Contract, result.Selected.Attention); err != nil {
 				return err
 			}
 			if result.API != "" {
-				if _, err := fmt.Fprintf(cmd.OutOrStdout(), " api=%s", agentValue(result.API)); err != nil {
+				if _, err := fmt.Fprintf(cmd.OutOrStdout(), " api=%s", cli.AgentValue(result.API)); err != nil {
 					return err
 				}
 			}
@@ -123,23 +124,23 @@ func printAgentHookMutations(cmd *cobra.Command, verb string, dryRun bool, resul
 				}
 			}
 		}
-		if dryRun && currentOutputMode() != outputAgent && result.Changes != nil {
+		if dryRun && cli.CurrentOutputMode() != cli.OutputAgent && result.Changes != nil {
 			for _, change := range *result.Changes {
 				if _, err := fmt.Fprintf(cmd.OutOrStdout(), "  %s %s\n", textsafe.Line(change.Action), textsafe.Line(change.Path)); err != nil {
 					return err
 				}
 			}
 		}
-		if dryRun && currentOutputMode() == outputAgent && result.Changes != nil {
+		if dryRun && cli.CurrentOutputMode() == cli.OutputAgent && result.Changes != nil {
 			for _, change := range *result.Changes {
-				if _, err := fmt.Fprintf(cmd.OutOrStdout(), "change=%s path=%s\n", change.Action, agentValue(change.Path)); err != nil {
+				if _, err := fmt.Fprintf(cmd.OutOrStdout(), "change=%s path=%s\n", change.Action, cli.AgentValue(change.Path)); err != nil {
 					return err
 				}
 			}
 		}
 		for _, warning := range result.Warnings {
-			if currentOutputMode() == outputAgent {
-				if _, err := fmt.Fprintf(cmd.OutOrStdout(), "warning=%s\n", agentValue(warning)); err != nil {
+			if cli.CurrentOutputMode() == cli.OutputAgent {
+				if _, err := fmt.Fprintf(cmd.OutOrStdout(), "warning=%s\n", cli.AgentValue(warning)); err != nil {
 					return err
 				}
 			} else if _, err := fmt.Fprintln(cmd.OutOrStdout(), textsafe.Line(warning)); err != nil {

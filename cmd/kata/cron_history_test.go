@@ -14,6 +14,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"go.kenn.io/kata/internal/cli"
 	"go.kenn.io/kata/internal/cron"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/testenv"
@@ -80,7 +82,7 @@ func historyStub(t *testing.T, handler http.HandlerFunc) *httptest.Server {
 		w.Header().Set("Content-Type", "application/json")
 		switch r.URL.Path {
 		case "/api/v1/health":
-			_, _ = fmt.Fprintf(w, `{"api_schema_version":%q}`, apiVersionCronHistory)
+			_, _ = fmt.Fprintf(w, `{"api_schema_version":%q}`, cli.APIVersionCronHistory)
 		case "/api/v1/projects":
 			_, _ = io.WriteString(w, `{"projects":[{"id":7,"name":"spoke-project"}]}`)
 		case "/api/v1/projects/resolve":
@@ -155,10 +157,10 @@ func TestCronCLIHistoryLookaheadFailure(t *testing.T) {
 			require.Equal(t, int32(2), calls.Load())
 			if empty {
 				require.Contains(t, err.Error(), "history changed")
-				var cliErr *cliError
+				var cliErr *cli.Error
 				require.ErrorAs(t, err, &cliErr)
-				require.Equal(t, kindInternal, cliErr.Kind)
-				require.Equal(t, ExitInternal, cliErr.ExitCode)
+				require.Equal(t, cli.KindInternal, cliErr.Kind)
+				require.Equal(t, cli.ExitInternal, cliErr.ExitCode)
 			} else {
 				require.Contains(t, err.Error(), "version not found")
 			}

@@ -9,10 +9,13 @@ import (
 	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"go.kenn.io/kata/internal/cli"
+	"go.kenn.io/kata/internal/cli/clitest"
 )
 
 func TestClaim_HelpOmitsWorkAttention(t *testing.T) {
-	help := string(executeRoot(t, newRootCmd(), "claim", "--help"))
+	help := string(executeRoot(t, clitest.NewRootCmd(), "claim", "--help"))
 	assert.NotContains(t, help, "work.attention")
 }
 
@@ -104,7 +107,7 @@ func TestClaim_IfUnownedRejectsSameActor(t *testing.T) {
 
 	_, err := runCLICapture(t, env, dir, "--as", "agent1", "claim", issue.ShortID, "--if-unowned")
 
-	cliErr := requireCLIError(t, err, ExitConflict)
+	cliErr := requireCLIError(t, err, cli.ExitConflict)
 	assert.Contains(t, strings.ToLower(cliErr.Message), "already assigned")
 	assert.NotContains(t, cliErr.Message, "--force")
 }
@@ -132,7 +135,7 @@ func TestClaim_Conflict(t *testing.T) {
 
 	// Should return conflict error
 	require.Error(t, err)
-	ce := requireCLIError(t, err, ExitConflict)
+	ce := requireCLIError(t, err, cli.ExitConflict)
 	assert.Contains(t, strings.ToLower(ce.Message), "already assigned")
 }
 
@@ -212,7 +215,7 @@ func TestPrintClaimMutationIncludesAssignmentExpiry(t *testing.T) {
 
 	t.Run("agent", func(t *testing.T) {
 		resetFlags(t)
-		flags.Mode = outputAgent
+		cli.Flags.Mode = cli.OutputAgent
 		var out bytes.Buffer
 		cmd := &cobra.Command{}
 		cmd.SetOut(&out)

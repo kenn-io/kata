@@ -19,6 +19,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"go.kenn.io/kata/internal/cli"
 	"go.kenn.io/kata/internal/testenv"
 )
 
@@ -30,17 +32,17 @@ func TestWaitClassifyFetchErr(t *testing.T) {
 	}{
 		{
 			name:          "not-found-4xx-is-permanent",
-			err:           apiErrFromBody(http.StatusNotFound, []byte(`{"error":{"code":"issue_not_found","message":"issue not found"}}`)),
+			err:           cli.APIErrFromBody(http.StatusNotFound, []byte(`{"error":{"code":"issue_not_found","message":"issue not found"}}`)),
 			wantPermanent: true,
 		},
 		{
 			name:          "bad-request-4xx-is-permanent",
-			err:           apiErrFromBody(http.StatusBadRequest, []byte(`{"error":{"code":"validation","message":"bad ref"}}`)),
+			err:           cli.APIErrFromBody(http.StatusBadRequest, []byte(`{"error":{"code":"validation","message":"bad ref"}}`)),
 			wantPermanent: true,
 		},
 		{
 			name:          "server-5xx-is-transient",
-			err:           apiErrFromBody(http.StatusInternalServerError, []byte(`{"error":{"code":"internal","message":"boom"}}`)),
+			err:           cli.APIErrFromBody(http.StatusInternalServerError, []byte(`{"error":{"code":"internal","message":"boom"}}`)),
 			wantPermanent: false,
 		},
 		{
@@ -188,7 +190,7 @@ func TestWaitJoinZeroValueIsAll(t *testing.T) {
 func TestWaitParseModeRejectsUnknown(t *testing.T) {
 	_, err := parseWaitMode("banana")
 	require.Error(t, err)
-	_ = requireCLIError(t, err, ExitValidation)
+	_ = requireCLIError(t, err, cli.ExitValidation)
 
 	for _, ok := range []string{"closed", "attention", "needs-human", "stuck"} {
 		m, err := parseWaitMode(ok)
@@ -356,13 +358,13 @@ func TestWaitCanceledDuringPollSleep(t *testing.T) {
 		run := waitRun{poll: 5 * time.Second, deadline: time.Now().Add(10 * time.Second)}
 		err := waitPollLoop(ctx, http.DefaultClient, "http://daemon.example", run, waitStateTargets(targetPending), &waitReporter{})
 		require.ErrorIs(t, err, context.Canceled)
-		require.Equal(t, 130, exitCodeForErr(err, true))
+		require.Equal(t, 130, cli.ExitCodeForErr(err, true))
 
 		var stderr bytes.Buffer
-		emitAgentError(&stderr, "wait", err)
+		cli.EmitAgentError(&stderr, "wait", err)
 		assert.Equal(t, "ERR wait canceled: interrupted by caller\n", stderr.String())
 		stderr.Reset()
-		emitJSONError(&stderr, err, true)
+		cli.EmitJSONError(&stderr, err, true)
 		assert.JSONEq(t, `{"error":{"kind":"canceled","code":"canceled","message":"interrupted by caller","exit_code":130}}`, stderr.String())
 	})
 }
@@ -409,7 +411,7 @@ func TestWaitUsageAnyAllConflict(t *testing.T) {
 	ref := createIssue(t, env, pid, "conflict")
 
 	_, err := runCLICapture(t, env, dir, "wait", ref, "--any", "--all")
-	_ = requireCLIError(t, err, ExitUsage)
+	_ = requireCLIError(t, err, cli.ExitUsage)
 }
 
 func TestWaitUsageZeroPollInterval(t *testing.T) {
@@ -417,7 +419,7 @@ func TestWaitUsageZeroPollInterval(t *testing.T) {
 	ref := createIssue(t, env, pid, "bad poll")
 
 	_, err := runCLICapture(t, env, dir, "wait", ref, "--poll-interval", "0s")
-	_ = requireCLIError(t, err, ExitValidation)
+	_ = requireCLIError(t, err, cli.ExitValidation)
 }
 
 // TestWaitUsageNegativeTimeout: a negative --timeout must be rejected, not
@@ -428,7 +430,7 @@ func TestWaitUsageNegativeTimeout(t *testing.T) {
 	ref := createIssue(t, env, pid, "bad timeout")
 
 	_, err := runCLICapture(t, env, dir, "wait", ref, "--timeout", "-1s")
-	_ = requireCLIError(t, err, ExitValidation)
+	_ = requireCLIError(t, err, cli.ExitValidation)
 }
 
 // TestWaitUsageBareTimeoutSuggestsUnit: "--timeout 1800" (no unit) is the
@@ -608,7 +610,7 @@ func TestWaitParentDeadlineDuringResolutionIsNotWaitTimeout(t *testing.T) {
 		"wait", "kata#abcd", "--timeout", "5s", "--poll-interval", "50ms")
 
 	require.Error(t, err)
-	if ce, ok := errors.AsType[*cliError](err); ok {
+	if ce, ok := errors.AsType[*cli.Error](err); ok {
 		assert.NotEqual(t, ExitWaitTimeout, ce.ExitCode,
 			"a parent-context deadline during resolution must not be reported as the wait's own --timeout")
 	}
@@ -651,7 +653,7 @@ func TestWaitBadRefFailsFast(t *testing.T) {
 	_, err := runCLICapture(t, env, dir,
 		"wait", "zzzz", "--poll-interval", "10m", "--timeout", "1s")
 	require.Error(t, err)
-	_ = requireCLIError(t, err, ExitNotFound)
+	_ = requireCLIError(t, err, cli.ExitNotFound)
 }
 
 func TestWaitBatchIdentifiesBadRefs(t *testing.T) {
@@ -662,7 +664,7 @@ func TestWaitBatchIdentifiesBadRefs(t *testing.T) {
 		t.Helper()
 		args := []string{"--workspace", dir, "wait", first, missing, last, "--all", "--timeout", "1s"}
 		_, stderr, err := executeRootCapture(t, contextWithBaseURL(t.Context(), env.URL), append(args, extra...)...)
-		_ = requireCLIError(t, err, ExitNotFound)
+		_ = requireCLIError(t, err, cli.ExitNotFound)
 		return stderr
 	}
 
@@ -708,7 +710,7 @@ func TestWaitAnyStillFailsFastOnBadRefWhenJoinUnsatisfied(t *testing.T) {
 	_, err := runCLICapture(t, env, dir,
 		"wait", ref, "zzzz", "--any", "--poll-interval", "10m", "--timeout", "1s")
 	require.Error(t, err)
-	_ = requireCLIError(t, err, ExitNotFound)
+	_ = requireCLIError(t, err, cli.ExitNotFound)
 }
 
 func TestWaitAllStillFailsOnBadRefEvenWhenOtherRefAlreadySatisfied(t *testing.T) {
@@ -719,7 +721,7 @@ func TestWaitAllStillFailsOnBadRefEvenWhenOtherRefAlreadySatisfied(t *testing.T)
 	_, err := runCLICapture(t, env, dir,
 		"wait", ref, "zzzz", "--all", "--poll-interval", waitFastPoll, "--timeout", waitSafetyNet)
 	require.Error(t, err)
-	_ = requireCLIError(t, err, ExitNotFound)
+	_ = requireCLIError(t, err, cli.ExitNotFound)
 }
 
 // deleteAfterWaitRead forwards to the real daemon, deleting ref only after
@@ -769,7 +771,7 @@ func TestWaitAllAbortsOnDeletedRefMidWait(t *testing.T) {
 	defer cancel()
 	_, _, err := executeRootCapture(t, ctx, "--workspace", dir,
 		"wait", ref, "--poll-interval", waitFastPoll, "--timeout", waitSafetyNet)
-	_ = requireCLIError(t, err, ExitNotFound)
+	_ = requireCLIError(t, err, cli.ExitNotFound)
 	require.NoError(t, ctx.Err(),
 		"a permanent 404 should abort promptly, not burn the whole timeout")
 }
@@ -889,7 +891,7 @@ func TestWaitAnyAllRefsDeletedReturnsFirstError(t *testing.T) {
 		"wait", ref1, ref2, "--any", "--poll-interval", waitFastPoll, "--timeout", waitSafetyNet)
 	require.NoError(t, <-errc)
 	require.NoError(t, <-errc)
-	_ = requireCLIError(t, err, ExitNotFound)
+	_ = requireCLIError(t, err, cli.ExitNotFound)
 }
 
 func TestWaitAgentOutput(t *testing.T) {

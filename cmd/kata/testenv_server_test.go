@@ -1,8 +1,12 @@
 package main
 
 import (
+	"go.kenn.io/kata/internal/cli/clitest"
 	"go.kenn.io/kata/internal/daemon"
 	"go.kenn.io/kata/internal/testenv"
 )
 
-func init() { testenv.NewServer = daemon.NewServer }
+func init() {
+	clitest.NewRootCmd = newRootCmd
+	testenv.NewServer = daemon.NewServer
+}

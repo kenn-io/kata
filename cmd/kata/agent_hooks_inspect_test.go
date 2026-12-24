@@ -13,6 +13,8 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kit/agenthook"
 	"gopkg.in/yaml.v3"
+
+	"go.kenn.io/kata/internal/cli"
 )
 
 func nativeHookDocument(t *testing.T, agent agenthook.Agent, path string) map[string]any {
@@ -244,7 +246,7 @@ func TestAgentHooksInstallUsageAndCompletion(t *testing.T) {
 		out, stderr, err := executeAgentHook(t, unreadableHookInput{}, append([]string{"agent-hook", "install"}, args...)...)
 		require.Error(t, err, strings.Join(args, " "))
 		require.Empty(t, out)
-		require.Equal(t, ExitUsage, exitCodeForErr(err, runEEntered), stderr)
+		require.Equal(t, cli.ExitUsage, cli.ExitCodeForErr(err, cli.RunEEntered), stderr)
 	}
 	out, _, err := executeAgentHook(t, unreadableHookInput{}, "__complete", "agent-hook", "install", "claude", "")
 	require.NoError(t, err)

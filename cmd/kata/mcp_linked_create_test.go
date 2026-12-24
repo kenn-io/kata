@@ -7,6 +7,9 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+
+	"go.kenn.io/kata/internal/cli"
+	"go.kenn.io/kata/internal/cli/clitest"
 	internalclient "go.kenn.io/kata/internal/client"
 	"go.kenn.io/kata/internal/db"
 	mcpserver "go.kenn.io/kata/internal/mcp"
@@ -38,18 +41,18 @@ func TestMCPAllowlistRenamedProjectDoesNotLinkReplacement(t *testing.T) {
 	require.NoError(t, err)
 	_, err = env.DB.CreateProject(t.Context(), "example-project")
 	require.NoError(t, err)
-	hook := mcpCreateProjectHook(scope, "", daemonAPI{client: env.HTTP, baseURL: env.URL})
+	hook := mcpCreateProjectHook(scope, "", cli.DaemonAPI{Client: env.HTTP, BaseURL: env.URL})
 	require.NotNil(t, hook)
 	_, resolveErr := hook(t.Context())
 	_, err = env.DB.AliasByIdentity(t.Context(), "github.com/example/repo")
 	require.ErrorIs(t, err, db.ErrNotFound)
-	_ = requireCLIError(t, resolveErr, ExitNotFound)
+	_ = requireCLIError(t, resolveErr, cli.ExitNotFound)
 }
 
 func linkedCreateSession(t *testing.T, daemonURL string, args ...string) func(int, string, map[string]any) map[string]any {
 	t.Helper()
 	resetFlags(t)
-	command := newRootCmd()
+	command := clitest.NewRootCmd()
 	in, input := io.Pipe()
 	output, out := io.Pipe()
 	command.SetIn(in)

@@ -6,6 +6,8 @@ import (
 	"io"
 
 	"github.com/spf13/cobra"
+
+	"go.kenn.io/kata/internal/cli"
 )
 
 func newNextCmd() *cobra.Command {
@@ -38,14 +40,14 @@ filters. An empty queue succeeds (exit 0): --agent prints "OK next found=false",
 			}
 
 			selected, found := selectNextReadyIssue(result.Issues)
-			mode := currentOutputMode()
+			mode := cli.CurrentOutputMode()
 			if !found {
 				switch mode {
-				case outputJSON:
-					return emitJSON(cmd.OutOrStdout(), struct {
+				case cli.OutputJSON:
+					return cli.EmitJSON(cmd.OutOrStdout(), struct {
 						Issue jsontext.Value `json:"issue"`
 					}{Issue: jsontext.Value("null")})
-				case outputAgent:
+				case cli.OutputAgent:
 					_, err := fmt.Fprintln(cmd.OutOrStdout(), "OK next found=false")
 					return err
 				default:
@@ -62,18 +64,18 @@ filters. An empty queue succeeds (exit 0): --agent prints "OK next found=false",
 				return runShow(cmd, issueRef, "next", showRunOptions{})
 			}
 			switch mode {
-			case outputJSON:
-				return emitJSON(cmd.OutOrStdout(), struct {
+			case cli.OutputJSON:
+				return cli.EmitJSON(cmd.OutOrStdout(), struct {
 					Issue jsontext.Value `json:"issue"`
 				}{Issue: selected.Raw})
-			case outputAgent:
+			case cli.OutputAgent:
 				return writeNextAgent(cmd.OutOrStdout(), issueRef, selected)
 			default:
 				owner := "-"
 				if selected.Owner != nil {
 					owner = *selected.Owner
 				}
-				return newRowRenderer(cmd.OutOrStdout()).renderRows(cmd.OutOrStdout(), []issueRow{{
+				return cli.NewRowRenderer(cmd.OutOrStdout()).RenderRows(cmd.OutOrStdout(), []cli.IssueRow{{
 					ID: issueRef, Title: selected.Title, Owner: owner,
 					Priority: selected.Priority, Status: "open",
 				}})
@@ -90,7 +92,7 @@ filters. An empty queue succeeds (exit 0): --agent prints "OK next found=false",
 }
 
 func writeNextAgent(w io.Writer, issueRef string, issue readyIssueForCLI) error {
-	if _, err := fmt.Fprintf(w, "OK next issue=%s", agentValue(issueRef)); err != nil {
+	if _, err := fmt.Fprintf(w, "OK next issue=%s", cli.AgentValue(issueRef)); err != nil {
 		return err
 	}
 	if issue.Priority != nil {
@@ -99,10 +101,10 @@ func writeNextAgent(w io.Writer, issueRef string, issue readyIssueForCLI) error 
 		}
 	}
 	if issue.Owner != nil && *issue.Owner != "" {
-		if _, err := fmt.Fprintf(w, " owner=%s", agentValue(*issue.Owner)); err != nil {
+		if _, err := fmt.Fprintf(w, " owner=%s", cli.AgentValue(*issue.Owner)); err != nil {
 			return err
 		}
 	}
-	_, err := fmt.Fprintf(w, " title=%s\n", agentValue(issue.Title))
+	_, err := fmt.Fprintf(w, " title=%s\n", cli.AgentValue(issue.Title))
 	return err
 }

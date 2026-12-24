@@ -19,6 +19,9 @@ import (
 	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"go.kenn.io/kata/internal/cli"
+	"go.kenn.io/kata/internal/cli/clitest"
 	"go.kenn.io/kata/internal/db"
 )
 
@@ -53,21 +56,21 @@ func TestSearch_ContinuationCommandKeepsQueryAndFilters(t *testing.T) {
 func TestSearch_ContinuationRendering(t *testing.T) {
 	for _, tc := range []struct {
 		name    string
-		mode    outputMode
+		mode    cli.OutputMode
 		quiet   bool
 		body    string
 		wantErr string
 		wantOut string
 	}{
-		{"complete", outputHuman, false, `{"complete":true,"results":[]}`, "", ""},
-		{"no cursor", outputHuman, false, `{"complete":false,"results":[]}`, "search results are incomplete\n", ""},
-		{"quiet", outputHuman, true, `{"complete":false,"next_cursor":"next","results":[]}`, "", ""},
-		{"json", outputJSON, false, `{"complete":false,"next_cursor":"next","results":[]}`, "", ""},
-		{"agent", outputAgent, false, `{"complete":false,"next_cursor":"next","results":[]}`, "", "next_cursor=next"},
+		{"complete", cli.OutputHuman, false, `{"complete":true,"results":[]}`, "", ""},
+		{"no cursor", cli.OutputHuman, false, `{"complete":false,"results":[]}`, "search results are incomplete\n", ""},
+		{"quiet", cli.OutputHuman, true, `{"complete":false,"next_cursor":"next","results":[]}`, "", ""},
+		{"json", cli.OutputJSON, false, `{"complete":false,"next_cursor":"next","results":[]}`, "", ""},
+		{"agent", cli.OutputAgent, false, `{"complete":false,"next_cursor":"next","results":[]}`, "", "next_cursor=next"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			resetFlags(t)
-			flags.Mode, flags.Quiet = tc.mode, tc.quiet
+			cli.Flags.Mode, cli.Flags.Quiet = tc.mode, tc.quiet
 			cmd := newSearchCmd()
 			var out, stderr bytes.Buffer
 			cmd.SetOut(&out)
@@ -88,17 +91,17 @@ func TestSearch_ContinuationRendering(t *testing.T) {
 // the rendering contract (header rule, score precision, agent field order) from
 // daemon round-trips, mirroring the cobra output-capture pattern used by the
 // other cmd/kata tests.
-func renderSearch(t *testing.T, mode outputMode, body string) string {
+func renderSearch(t *testing.T, mode cli.OutputMode, body string) string {
 	t.Helper()
 	return renderSearchIn(t, mode, body, "")
 }
 
 // renderSearchIn is renderSearch for a search run inside the named project,
 // which decides whether a closed row's successor prints bare or qualified.
-func renderSearchIn(t *testing.T, mode outputMode, body, project string) string {
+func renderSearchIn(t *testing.T, mode cli.OutputMode, body, project string) string {
 	t.Helper()
 	resetFlags(t)
-	flags.Mode = mode
+	cli.Flags.Mode = mode
 	cmd := &cobra.Command{}
 	var buf bytes.Buffer
 	cmd.SetOut(&buf)
@@ -108,7 +111,7 @@ func renderSearchIn(t *testing.T, mode outputMode, body, project string) string 
 
 func TestSearchShowsWebURLs(t *testing.T) {
 	body := `{"query":"test","mode":"semantic","results":[{"issue":{"id":0,"short_id":"abc1","title":"remote","status":"open"},"web_url":"https://hub.example/kata?issue=abc1","score":0.9,"matched_in":["semantic"]},{"issue":{"id":2,"short_id":"abc2","title":"local","status":"open"},"web_url":"https://spoke.example/kata?issue=abc2","score":0.8,"matched_in":["semantic"]}]}`
-	for _, mode := range []outputMode{outputHuman, outputAgent} {
+	for _, mode := range []cli.OutputMode{cli.OutputHuman, cli.OutputAgent} {
 		out := renderSearch(t, mode, body)
 		require.Contains(t, out, "https://hub.example/kata?issue=abc1")
 		require.Contains(t, out, "https://spoke.example/kata?issue=abc2")
@@ -187,7 +190,7 @@ func TestSearch_EmptyMultiWordSearchHintsEveryWordMustMatch(t *testing.T) {
 
 func TestSearch_EmptyQueryIsValidationError(t *testing.T) {
 	f := newCLIFixture(t)
-	_ = requireCLIError(t, f.execute("search", "  "), ExitValidation)
+	_ = requireCLIError(t, f.execute("search", "  "), cli.ExitValidation)
 }
 
 func TestSearch_JSONEmptyMultiWordHint(t *testing.T) {
@@ -245,7 +248,7 @@ func TestSearch_UnquotedMultiTerm(t *testing.T) {
 func TestSearchHumanBaselineLexicalUnchanged(t *testing.T) {
 	body := `{"query":"login","mode":"lexical","results":[
 	  {"issue":{"short_id":"abc4","title":"Fix login","status":"open"},"score":1.23,"matched_in":["title"]}]}`
-	out := renderSearch(t, outputHuman, body)
+	out := renderSearch(t, cli.OutputHuman, body)
 	if strings.Contains(out, "# mode=") {
 		t.Fatalf("baseline lexical must not print a mode header:\n%s", out)
 	}
@@ -259,7 +262,7 @@ func TestSearchHumanBaselineLexicalUnchanged(t *testing.T) {
 // the human knows semantic results are missing.
 func TestSearchHumanDegradedAutoPrintsNote(t *testing.T) {
 	body := `{"query":"login","mode":"lexical","degraded":true,"degraded_reason":"embedder unreachable","results":[]}`
-	out := renderSearch(t, outputHuman, body)
+	out := renderSearch(t, cli.OutputHuman, body)
 	if !strings.Contains(out, "# mode=lexical") || !strings.Contains(out, "degraded") {
 		t.Fatalf("degraded auto must print a note:\n%s", out)
 	}
@@ -271,7 +274,7 @@ func TestSearchHumanDegradedAutoPrintsNote(t *testing.T) {
 func TestSearchHumanHybridUsesHigherPrecision(t *testing.T) {
 	body := `{"query":"login","mode":"hybrid","results":[
 	  {"issue":{"short_id":"abc4","title":"Fix login","status":"open"},"score":0.0163,"matched_in":["title","semantic"]}]}`
-	out := renderSearch(t, outputHuman, body)
+	out := renderSearch(t, cli.OutputHuman, body)
 	if !strings.Contains(out, "# mode=hybrid") {
 		t.Fatalf("hybrid must print mode header:\n%s", out)
 	}
@@ -285,7 +288,7 @@ func TestSearchHumanHybridUsesHigherPrecision(t *testing.T) {
 func TestSearchAgentAppendsMode(t *testing.T) {
 	body := `{"query":"login","mode":"lexical","results":[
 	  {"issue":{"short_id":"abc4","title":"Fix login","status":"open"},"score":1.2,"matched_in":["title"]}]}`
-	out := renderSearch(t, outputAgent, body)
+	out := renderSearch(t, cli.OutputAgent, body)
 	if !strings.Contains(out, "OK search count=1 query=login mode=lexical") {
 		t.Fatalf("agent header order wrong:\n%s", out)
 	}
@@ -294,7 +297,7 @@ func TestSearchAgentAppendsMode(t *testing.T) {
 func TestSearchAgentIncludesBoundedTaskContext(t *testing.T) {
 	body := `{"query":"needle","mode":"lexical","results":[
 	  {"issue":{"short_id":"abc4","title":"Investigate the worker","body":"zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen needle nearby context sixteen seventeen eighteen nineteen twenty twenty-one twenty-two twenty-three twenty-four twenty-five twenty-six twenty-seven twenty-eight twenty-nine thirty thirty-one thirty-two thirty-three distant-tail","status":"open","owner":"alice","priority":2,"revision":7},"score":1.2,"matched_in":["body"]}]}`
-	out := renderSearch(t, outputAgent, body)
+	out := renderSearch(t, cli.OutputAgent, body)
 
 	assert.Contains(t, out, "issue=abc4")
 	assert.Contains(t, out, `title="Investigate the worker"`)
@@ -347,7 +350,7 @@ func TestSearch_ModeFlagsMutuallyExclusive(t *testing.T) {
 	for _, p := range pairs {
 		args := append([]string{"search", "x"}, p...)
 		_, err := runCmdOutput(t, nil, args...)
-		_ = requireCLIError(t, err, ExitValidation)
+		_ = requireCLIError(t, err, cli.ExitValidation)
 	}
 }
 
@@ -356,7 +359,7 @@ func TestSearch_ModeFlagsMutuallyExclusive(t *testing.T) {
 func TestSearchHumanDegradedLexicalKeepsTwoDecimals(t *testing.T) {
 	body := `{"query":"login","mode":"lexical","degraded":true,"degraded_reason":"embedder unreachable","results":[
 	  {"issue":{"short_id":"abc4","title":"Fix login","status":"open"},"score":2.5,"matched_in":["title"]}]}`
-	out := renderSearch(t, outputHuman, body)
+	out := renderSearch(t, cli.OutputHuman, body)
 	if !strings.Contains(out, "2.50") || strings.Contains(out, "2.5000") {
 		t.Fatalf("degraded-lexical must use %%.2f, not %%.4f:\n%s", out)
 	}
@@ -368,7 +371,7 @@ func TestSearchHumanDegradedLexicalKeepsTwoDecimals(t *testing.T) {
 func TestSearchHumanOldDaemonEmptyModeRendersAsLexical(t *testing.T) {
 	body := `{"query":"login","results":[
 	  {"issue":{"short_id":"abc4","title":"Fix login","status":"open"},"score":1.23,"matched_in":["title"]}]}`
-	out := renderSearch(t, outputHuman, body)
+	out := renderSearch(t, cli.OutputHuman, body)
 	if strings.Contains(out, "# mode=") {
 		t.Fatalf("empty mode must not print a header:\n%s", out)
 	}
@@ -418,15 +421,15 @@ func TestSearch_RepeatedNoLabelFiltersExcludeEveryLabel(t *testing.T) {
 func TestSearch_RejectsNonPositiveLimit(t *testing.T) {
 	for _, lim := range []string{"0", "-1"} {
 		_, err := runCmdOutput(t, nil, "search", "x", "--limit", lim)
-		_ = requireCLIError(t, err, ExitValidation)
+		_ = requireCLIError(t, err, cli.ExitValidation)
 	}
 }
 
 func TestSearchCredentialFallbackIsSilentButLabeled(t *testing.T) {
-	for _, mode := range []outputMode{outputHuman, outputAgent, outputJSON} {
+	for _, mode := range []cli.OutputMode{cli.OutputHuman, cli.OutputAgent, cli.OutputJSON} {
 		t.Run(string(mode), func(t *testing.T) {
 			resetFlags(t)
-			flags.Mode = mode
+			cli.Flags.Mode = mode
 			cmd := &cobra.Command{}
 			var out, stderr bytes.Buffer
 			cmd.SetOut(&out)
@@ -435,7 +438,7 @@ func TestSearchCredentialFallbackIsSilentButLabeled(t *testing.T) {
 			require.NoError(t, printSearchResults(cmd, []byte(body), ""))
 			assert.Empty(t, stderr.String())
 			assert.Contains(t, out.String(), "EXAMPLE_KEY")
-			if mode == outputHuman {
+			if mode == cli.OutputHuman {
 				assert.Contains(t, out.String(), "# mode=lexical degraded:")
 			} else {
 				assert.Contains(t, out.String(), "degraded")
@@ -446,7 +449,7 @@ func TestSearchCredentialFallbackIsSilentButLabeled(t *testing.T) {
 
 func TestSearchPlainLexicalHasNoFallbackWarning(t *testing.T) {
 	resetFlags(t)
-	flags.Mode = outputHuman
+	cli.Flags.Mode = cli.OutputHuman
 	cmd := &cobra.Command{}
 	var out, stderr bytes.Buffer
 	cmd.SetOut(&out)
@@ -522,7 +525,7 @@ func TestSearchSuggestsSettings(t *testing.T) {
 				t.Setenv("KATA_SERVER", "")
 				require.NoError(t, os.WriteFile(filepath.Join(dir, ".kata.local.toml"), []byte(fmt.Sprintf("version = 1\n[server]\nurl = %q\n", env.URL)), 0600))
 				resetFlags(t)
-				cmd := newRootCmd()
+				cmd := clitest.NewRootCmd()
 				var out, stderr bytes.Buffer
 				cmd.SetOut(&out)
 				cmd.SetErr(&stderr)
@@ -626,13 +629,13 @@ func TestSearch_DefaultStatusHint(t *testing.T) {
 	out, stderr, err := runCLIWithErr(t, env, dir, "search", "needle", "--json")
 	require.NoError(t, err, stderr)
 	var got struct {
-		Results []any     `json:"results"`
-		Hints   []cliHint `json:"hints"`
+		Results []any      `json:"results"`
+		Hints   []cli.Hint `json:"hints"`
 	}
 	require.NoError(t, json.Unmarshal([]byte(out), &got))
 	require.Empty(t, got.Results)
 	require.Len(t, got.Hints, 1)
-	assert.Equal(t, cliHint{Code: "excluded_closed", Message: "no open issues match; [search].default_status hides closed matches; see " + got.Hints[0].Next, Next: got.Hints[0].Next}, got.Hints[0])
+	assert.Equal(t, cli.Hint{Code: "excluded_closed", Message: "no open issues match; [search].default_status hides closed matches; see " + got.Hints[0].Next, Next: got.Hints[0].Next}, got.Hints[0])
 	out, stderr, err = runCLIWithErr(t, env, dir, retryShellArgs(t, got.Hints[0].Next)...)
 	require.NoError(t, err, stderr)
 	assert.Contains(t, out, "needle hidden match")

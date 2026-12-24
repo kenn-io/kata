@@ -14,6 +14,9 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"go.kenn.io/kata/internal/cli"
+	"go.kenn.io/kata/internal/cli/clitest"
 	"go.kenn.io/kata/pkg/client/generated"
 )
 
@@ -143,7 +146,7 @@ func (f *externalCLIFixture) failRaw(method, path string, status int, body strin
 func runExternalCLI(ctx context.Context, t *testing.T, f *externalCLIFixture, args ...string) (string, error) {
 	t.Helper()
 	resetFlags(t)
-	cmd := newRootCmd()
+	cmd := clitest.NewRootCmd()
 	var out strings.Builder
 	cmd.SetOut(&out)
 	cmd.SetArgs(args)
@@ -155,7 +158,7 @@ func runExternalCLI(ctx context.Context, t *testing.T, f *externalCLIFixture, ar
 func runExternalCLIWithErrorOutput(ctx context.Context, t *testing.T, f *externalCLIFixture, args ...string) (string, string, error) {
 	t.Helper()
 	resetFlags(t)
-	cmd := newRootCmd()
+	cmd := clitest.NewRootCmd()
 	var stdout, stderr strings.Builder
 	cmd.SetOut(&stdout)
 	cmd.SetErr(&stderr)
@@ -163,7 +166,7 @@ func runExternalCLIWithErrorOutput(ctx context.Context, t *testing.T, f *externa
 	cmd.SetContext(contextWithBaseURL(ctx, f.server.URL))
 	err := cmd.Execute()
 	if err != nil {
-		emitRootError(&stderr, cmd, args, err, runEEntered)
+		cli.EmitRootError(&stderr, cmd, args, err, cli.RunEEntered)
 	}
 	return stdout.String(), stderr.String(), err
 }
@@ -201,8 +204,8 @@ func connectorMappingFixture(active bool) map[string]any {
 }
 
 func TestConnectorRootHelpRegistersEveryCommand(t *testing.T) {
-	root := newRootCmd()
-	rootHelp := string(executeRoot(t, newRootCmd(), "--help"))
+	root := clitest.NewRootCmd()
+	rootHelp := string(executeRoot(t, clitest.NewRootCmd(), "--help"))
 	assert.Contains(t, rootHelp, "connector")
 	assert.Contains(t, rootHelp, "bridge")
 
@@ -215,11 +218,11 @@ func TestConnectorRootHelpRegistersEveryCommand(t *testing.T) {
 		require.NoErrorf(t, findErr, "connector %s", name)
 		assert.Equal(t, name, child.Name())
 	}
-	help := string(executeRoot(t, newRootCmd(), "connector", "--help"))
+	help := string(executeRoot(t, clitest.NewRootCmd(), "connector", "--help"))
 	for _, name := range []string{"list", "status", "field"} {
 		assert.Contains(t, help, name)
 	}
-	fieldHelp := string(executeRoot(t, newRootCmd(), "connector", "field", "--help"))
+	fieldHelp := string(executeRoot(t, clitest.NewRootCmd(), "connector", "field", "--help"))
 	for _, name := range []string{"list", "map", "unmap"} {
 		assert.Contains(t, fieldHelp, name)
 	}
@@ -232,7 +235,7 @@ func TestConnectorRootHelpRegistersEveryCommand(t *testing.T) {
 }
 
 func TestConnectorMapFieldUsesExactBidirectionalPayload(t *testing.T) {
-	root := newRootCmd()
+	root := clitest.NewRootCmd()
 	cmd, _, err := root.Find([]string{"connector", "field", "map"})
 	require.NoError(t, err)
 	assert.Nil(t, cmd.Flags().Lookup("direction"))
@@ -339,13 +342,13 @@ func TestConnectorMissingInstanceKeepsSafeDaemonError(t *testing.T) {
 	})
 	_, err := runExternalCLI(t.Context(), t, f, "connector", "status", "example-connector")
 	require.Error(t, err)
-	var cli *cliError
-	require.ErrorAs(t, err, &cli)
-	assert.Equal(t, kindNotFound, cli.Kind)
-	assert.Equal(t, ExitNotFound, cli.ExitCode)
-	assert.Equal(t, "connector_not_found", cli.Code)
-	assert.Equal(t, "connector instance was not found", cli.Message)
-	assert.NotContains(t, cli.Error(), "diagnostic-sentinel")
+	var cliErr *cli.Error
+	require.ErrorAs(t, err, &cliErr)
+	assert.Equal(t, cli.KindNotFound, cliErr.Kind)
+	assert.Equal(t, cli.ExitNotFound, cliErr.ExitCode)
+	assert.Equal(t, "connector_not_found", cliErr.Code)
+	assert.Equal(t, "connector instance was not found", cliErr.Message)
+	assert.NotContains(t, cliErr.Error(), "diagnostic-sentinel")
 }
 
 func TestExternalCommandsRedactMalformedErrorBodiesInEveryOutputMode(t *testing.T) {
@@ -358,20 +361,20 @@ func TestExternalCommandsRedactMalformedErrorBodiesInEveryOutputMode(t *testing.
 		body    string
 		args    []string
 		message string
-		kind    errKind
+		kind    cli.ErrKind
 		exit    int
 	}{
 		{
 			name: "connector", method: http.MethodGet, path: "/api/v1/connectors/example-connector", status: http.StatusBadGateway,
 			body: `{"error":{"message":"` + rawDiagnostic,
 			args: []string{"connector", "status", "example-connector"}, message: "daemon request failed (HTTP 502 Bad Gateway)",
-			kind: kindInternal, exit: ExitInternal,
+			kind: cli.KindInternal, exit: cli.ExitInternal,
 		},
 		{
 			name: "bridge", method: http.MethodGet, path: "/api/v1/projects/42/issues/abc4/bridge", status: http.StatusNotFound,
 			body: rawDiagnostic,
 			args: []string{"bridge", "show", "example-project#abc4"}, message: "daemon request failed (HTTP 404 Not Found)",
-			kind: kindNotFound, exit: ExitNotFound,
+			kind: cli.KindNotFound, exit: cli.ExitNotFound,
 		},
 	}
 	for _, test := range tests {
@@ -385,14 +388,14 @@ func TestExternalCommandsRedactMalformedErrorBodiesInEveryOutputMode(t *testing.
 				}
 				stdout, stderr, err := runExternalCLIWithErrorOutput(t.Context(), t, f, args...)
 				assert.Empty(t, stdout)
-				cli := requireCLIError(t, err, test.exit)
-				assert.Equal(t, test.kind, cli.Kind)
-				assert.Empty(t, cli.Code)
-				assert.Equal(t, test.message, cli.Message)
+				cliErr := requireCLIError(t, err, test.exit)
+				assert.Equal(t, test.kind, cliErr.Kind)
+				assert.Empty(t, cliErr.Code)
+				assert.Equal(t, test.message, cliErr.Message)
 				assert.Contains(t, stderr, test.message)
 				for _, forbidden := range []string{rawDiagnostic, "credential=", "root_binding=", "diagnostic-sentinel", "opaque-private-value"} {
 					assert.NotContains(t, stderr, forbidden)
-					assert.NotContains(t, cli.Error(), forbidden)
+					assert.NotContains(t, cliErr.Error(), forbidden)
 				}
 				if mode == "--json" {
 					envelope := parseErrorEnvelope(t, []byte(stderr))
@@ -407,27 +410,27 @@ func TestExternalCommandsRedactMalformedErrorBodiesInEveryOutputMode(t *testing.
 
 func TestExternalCLIResponseErrorPreservesTransportError(t *testing.T) {
 	transportErr := errors.New("transport-sentinel")
-	assert.Same(t, transportErr, externalCLIResponseError(0, nil, transportErr))
+	assert.Same(t, transportErr, cli.ExternalCLIResponseError(0, nil, transportErr))
 }
 
 func TestExternalCLITransportGuardAndConcreteEnvelopeHandling(t *testing.T) {
 	transportErr := errors.New("transport-sentinel")
-	assert.Same(t, transportErr, externalCLITransportError((*generated.GetConnectorStatusResp)(nil), transportErr))
+	assert.Same(t, transportErr, cli.ExternalCLITransportError((*generated.GetConnectorStatusResp)(nil), transportErr))
 
-	err := externalCLITransportError((*generated.GetExternalRootBridgeResp)(nil), nil)
-	cli := requireCLIError(t, err, ExitInternal)
-	assert.Equal(t, kindInternal, cli.Kind)
-	assert.Equal(t, "external root request returned no response", cli.Message)
+	err := cli.ExternalCLITransportError((*generated.GetExternalRootBridgeResp)(nil), nil)
+	cliErr := requireCLIError(t, err, cli.ExitInternal)
+	assert.Equal(t, cli.KindInternal, cliErr.Kind)
+	assert.Equal(t, "external root request returned no response", cliErr.Message)
 
 	generatedStatusErr := errors.New("generated status error")
 	connectorResp := &generated.GetConnectorStatusResp{
 		StatusCode: http.StatusNotFound,
 		Body:       []byte(`{"error":{"code":"connector_not_found","message":"connector instance was not found"}}`),
 	}
-	require.NoError(t, externalCLITransportError(connectorResp, generatedStatusErr))
-	connectorErr := externalCLIResponseError(connectorResp.StatusCode, connectorResp.Body, generatedStatusErr)
-	connectorCLI := requireCLIError(t, connectorErr, ExitNotFound)
-	assert.Equal(t, kindNotFound, connectorCLI.Kind)
+	require.NoError(t, cli.ExternalCLITransportError(connectorResp, generatedStatusErr))
+	connectorErr := cli.ExternalCLIResponseError(connectorResp.StatusCode, connectorResp.Body, generatedStatusErr)
+	connectorCLI := requireCLIError(t, connectorErr, cli.ExitNotFound)
+	assert.Equal(t, cli.KindNotFound, connectorCLI.Kind)
 	assert.Equal(t, "connector_not_found", connectorCLI.Code)
 	assert.Equal(t, "connector instance was not found", connectorCLI.Message)
 
@@ -435,10 +438,10 @@ func TestExternalCLITransportGuardAndConcreteEnvelopeHandling(t *testing.T) {
 		StatusCode: http.StatusConflict,
 		Body:       []byte(`{"error":{"code":"external_root_claim_lost","message":"external root bridge is busy or unavailable"}}`),
 	}
-	require.NoError(t, externalCLITransportError(bridgeResp, generatedStatusErr))
-	bridgeErr := externalCLIResponseError(bridgeResp.StatusCode, bridgeResp.Body, generatedStatusErr)
-	bridgeCLI := requireCLIError(t, bridgeErr, ExitConflict)
-	assert.Equal(t, kindConflict, bridgeCLI.Kind)
+	require.NoError(t, cli.ExternalCLITransportError(bridgeResp, generatedStatusErr))
+	bridgeErr := cli.ExternalCLIResponseError(bridgeResp.StatusCode, bridgeResp.Body, generatedStatusErr)
+	bridgeCLI := requireCLIError(t, bridgeErr, cli.ExitConflict)
+	assert.Equal(t, cli.KindConflict, bridgeCLI.Kind)
 	assert.Equal(t, "external_root_claim_lost", bridgeCLI.Code)
 	assert.Equal(t, "external root bridge is busy or unavailable", bridgeCLI.Message)
 }

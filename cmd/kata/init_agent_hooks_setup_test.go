@@ -14,13 +14,15 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kit/agenthook"
 
+	"go.kenn.io/kata/internal/cli"
+	"go.kenn.io/kata/internal/cli/clitest"
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/testenv"
 )
 
 func TestInitAgentHooksPublicationFailureReportsProjectAndBinding(t *testing.T) {
-	for _, mode := range []outputMode{outputJSON, outputAgent, outputHuman} {
+	for _, mode := range []cli.OutputMode{cli.OutputJSON, cli.OutputAgent, cli.OutputHuman} {
 		t.Run(string(mode), func(t *testing.T) {
 			isolateAgentHookHomes(t)
 			env := testenv.New(t)
@@ -34,7 +36,7 @@ func TestInitAgentHooksPublicationFailureReportsProjectAndBinding(t *testing.T) 
 			t.Cleanup(func() { require.NoError(t, lock.Unlock()) })
 			for _, created := range []bool{true, false} {
 				args := []string{"init", "--agent-hooks=codex", "--project", "example-project", "--as", "example-actor"}
-				if mode != outputHuman {
+				if mode != cli.OutputHuman {
 					args = append(args, "--"+string(mode))
 				}
 				out, err := runCLICapture(t, env, dir, args...)
@@ -46,10 +48,10 @@ func TestInitAgentHooksPublicationFailureReportsProjectAndBinding(t *testing.T) 
 				require.NoError(t, bindingErr)
 				require.Equal(t, project.Name, binding.Project.Name)
 				requireCodexComponents(t, path, false, false, false)
-				require.Equal(t, ExitInternal, exitCodeForErr(err, true))
-				var cli *cliError
-				require.ErrorAs(t, err, &cli)
-				require.Equal(t, "init_agent_hooks_failed", cli.Code)
+				require.Equal(t, cli.ExitInternal, cli.ExitCodeForErr(err, true))
+				var cliErr *cli.Error
+				require.ErrorAs(t, err, &cliErr)
+				require.Equal(t, "init_agent_hooks_failed", cliErr.Code)
 				var data struct {
 					Project struct {
 						Name string `json:"name"`
@@ -60,7 +62,7 @@ func TestInitAgentHooksPublicationFailureReportsProjectAndBinding(t *testing.T) 
 					HookError     string `json:"agent_hooks_error"`
 					HooksChanged  bool   `json:"agent_hooks_changed"`
 				}
-				require.NoError(t, json.Unmarshal(cli.Data, &data))
+				require.NoError(t, json.Unmarshal(cliErr.Data, &data))
 				require.Equal(t, project.Name, data.Project.Name)
 				require.Equal(t, created, data.Created)
 				require.True(t, data.Bound)
@@ -68,19 +70,19 @@ func TestInitAgentHooksPublicationFailureReportsProjectAndBinding(t *testing.T) 
 				require.Contains(t, data.HookError, "is being updated")
 				require.False(t, data.HooksChanged)
 				var rendered bytes.Buffer
-				emitErrorForMode(&rendered, err, mode, true)
+				cli.EmitErrorForMode(&rendered, err, mode, true)
 				require.Contains(t, rendered.String(), "bound project example-project")
 				if created {
 					require.Contains(t, rendered.String(), "created and bound")
 				}
-				if mode == outputJSON {
+				if mode == cli.OutputJSON {
 					var envelope struct {
 						Error struct {
 							Data json.RawMessage `json:"data"`
 						} `json:"error"`
 					}
 					require.NoError(t, json.Unmarshal(rendered.Bytes(), &envelope))
-					require.JSONEq(t, string(cli.Data), string(envelope.Error.Data))
+					require.JSONEq(t, string(cliErr.Data), string(envelope.Error.Data))
 				}
 			}
 		})
@@ -125,7 +127,7 @@ func TestInitAgentHooksCodexRespectsUserContractAndTrackedWorkspace(t *testing.T
 
 func TestFormatInitOutputJSONHasStableHookFieldOrder(t *testing.T) {
 	resetFlags(t)
-	flags.Mode = outputJSON
+	cli.Flags.Mode = cli.OutputJSON
 	hooks := []agentHookMutation{{Harness: "codex", State: "installed", Warnings: []string{}}}
 	response := []byte(`{"project":{"name":"example-project"},"created":true,"extra":42}`)
 	for range 30 {
@@ -142,7 +144,7 @@ func TestFormatInitOutputJSONRejectsNonObjects(t *testing.T) {
 		for _, withHooks := range []bool{false, true} {
 			t.Run(response+"/"+map[bool]string{false: "legacy", true: "hooks"}[withHooks], func(t *testing.T) {
 				resetFlags(t)
-				flags.Mode = outputJSON
+				cli.Flags.Mode = cli.OutputJSON
 				var hooks []agentHookMutation
 				if withHooks {
 					hooks = []agentHookMutation{{Harness: "codex", State: "installed"}}
@@ -163,7 +165,7 @@ func TestFormatInitOutputJSONPreservesDaemonObject(t *testing.T) {
 	for _, withHooks := range []bool{false, true} {
 		t.Run(map[bool]string{false: "legacy", true: "hooks"}[withHooks], func(t *testing.T) {
 			resetFlags(t)
-			flags.Mode = outputJSON
+			cli.Flags.Mode = cli.OutputJSON
 			var hooks []agentHookMutation
 			if withHooks {
 				hooks = []agentHookMutation{{Harness: "codex", State: "installed", Changed: true, Warnings: []string{}}}
@@ -193,7 +195,7 @@ func TestFormatInitOutputJSONPreservesDaemonObject(t *testing.T) {
 func executeInitSetup(t *testing.T, baseURL string, args ...string) error {
 	t.Helper()
 	resetFlags(t)
-	root := newRootCmd()
+	root := clitest.NewRootCmd()
 	root.SetOut(&bytes.Buffer{})
 	root.SetErr(&bytes.Buffer{})
 	root.SetIn(unreadableHookInput{})
@@ -320,7 +322,7 @@ func TestInitAgentHooksMuseNeverExpandsUserPolicy(t *testing.T) {
 
 func TestFormatInitOutputJSONHookShape(t *testing.T) {
 	resetFlags(t)
-	flags.Mode = outputJSON
+	cli.Flags.Mode = cli.OutputJSON
 	hooks := []agentHookMutation{{Harness: "codex", ConfigPath: "/example/hooks.json", State: "installed", Changed: true, Warnings: []string{}}}
 	output, err := formatInitOutput([]byte(`{"project":{"name":"example-project"},"created":true}`), "example-project", "", true, true, hooks, "")
 	require.NoError(t, err)

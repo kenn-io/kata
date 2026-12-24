@@ -17,10 +17,12 @@ import (
 
 	"github.com/pelletier/go-toml/v2"
 	"github.com/pelletier/go-toml/v2/unstable"
+	"go.kenn.io/kit/safefileio"
+
 	"go.kenn.io/kata/internal/api"
+	"go.kenn.io/kata/internal/cli"
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/docbank"
-	"go.kenn.io/kit/safefileio"
 )
 
 // daemonSettings saves the default time zone and backup schedule to
@@ -218,7 +220,7 @@ func (s *daemonSettings) save(ctx context.Context, input api.DaemonSettingsInput
 	if err != nil {
 		return api.DaemonSettings{}, err
 	}
-	original, existed, err := readDaemonConfig(path)
+	original, existed, err := cli.ReadDaemonConfig(path)
 	if err != nil {
 		return api.DaemonSettings{}, err
 	}
@@ -311,7 +313,7 @@ func (s *daemonSettings) revertTokenIdentity() {
 	if err == nil {
 		var data []byte
 		var existed bool
-		data, existed, err = readDaemonConfig(path)
+		data, existed, err = cli.ReadDaemonConfig(path)
 		if err == nil && existed {
 			var reverted []byte
 			if reverted, err = s.revertTokenIdentityTOML(data); err == nil {
@@ -409,7 +411,7 @@ func setAuthKeyTOML(data []byte, key string, value any) ([]byte, error) {
 		setting = encoded
 	}
 	inline := false
-	rewritten, inserted, err := rewriteTOMLKeys(data, []string{"auth"}, setting, func(path []string, node *unstable.Node) bool {
+	rewritten, inserted, err := cli.RewriteTOMLKeys(data, []string{"auth"}, setting, func(path []string, node *unstable.Node) bool {
 		if slices.Equal(path, []string{"auth"}) && node.Value().Kind == unstable.InlineTable {
 			inline = true
 			return true
@@ -511,7 +513,7 @@ func rewriteSettingsTOML(data []byte, input api.DaemonSettingsInput) ([]byte, er
 		}
 	}
 	unknownInline := false
-	rewritten, inserted, err := rewriteTOMLKeys(data, target, lines.Bytes(), func(path []string, node *unstable.Node) bool {
+	rewritten, inserted, err := cli.RewriteTOMLKeys(data, target, lines.Bytes(), func(path []string, node *unstable.Node) bool {
 		if input.Timezone != nil && slices.Equal(path, []string{"timezone"}) {
 			return true
 		}
@@ -519,7 +521,7 @@ func rewriteSettingsTOML(data []byte, input api.DaemonSettingsInput) ([]byte, er
 		if b != nil && slices.Equal(path, []string{"backup"}) && node.Value().Kind == unstable.InlineTable {
 			children := node.Value().Children()
 			for children.Next() {
-				key := localTOMLKey(children.Node())
+				key := cli.LocalTOMLKey(children.Node())
 				if len(key) != 1 || !slices.Contains(backupKeys, key[0]) {
 					unknownInline = true
 				}

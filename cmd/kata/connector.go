@@ -3,13 +3,13 @@ package main
 import (
 	"context"
 	"encoding/json/jsontext"
-	"encoding/json/v2"
 	"fmt"
-	"net/http"
 	"sort"
 	"strings"
 
 	"github.com/spf13/cobra"
+
+	"go.kenn.io/kata/internal/cli"
 	"go.kenn.io/kata/internal/textsafe"
 	kataclient "go.kenn.io/kata/pkg/client"
 	"go.kenn.io/kata/pkg/client/generated"
@@ -54,10 +54,10 @@ func newConnectorListCmd() *cobra.Command {
 				return err
 			}
 			resp, callErr := apiClient.ListConnectorsWithResponse(ctx)
-			if err := externalCLITransportError(resp, callErr); err != nil {
+			if err := cli.ExternalCLITransportError(resp, callErr); err != nil {
 				return err
 			}
-			if err := externalCLIResponseError(resp.StatusCode, resp.Body, callErr); err != nil {
+			if err := cli.ExternalCLIResponseError(resp.StatusCode, resp.Body, callErr); err != nil {
 				return err
 			}
 			if resp.JSON200 == nil {
@@ -82,10 +82,10 @@ func newConnectorStatusCmd() *cobra.Command {
 			resp, callErr := apiClient.GetConnectorStatusWithResponse(ctx, &generated.GetConnectorStatusRequestOptions{
 				PathParams: &generated.GetConnectorStatusPath{Instance: args[0]},
 			})
-			if err := externalCLITransportError(resp, callErr); err != nil {
+			if err := cli.ExternalCLITransportError(resp, callErr); err != nil {
 				return err
 			}
-			if err := externalCLIResponseError(resp.StatusCode, resp.Body, callErr); err != nil {
+			if err := cli.ExternalCLIResponseError(resp.StatusCode, resp.Body, callErr); err != nil {
 				return err
 			}
 			if resp.JSON200 == nil {
@@ -110,10 +110,10 @@ func newConnectorFieldListCmd() *cobra.Command {
 			resp, callErr := apiClient.ListConnectorFieldsWithResponse(ctx, &generated.ListConnectorFieldsRequestOptions{
 				PathParams: &generated.ListConnectorFieldsPath{Instance: args[0]},
 			})
-			if err := externalCLITransportError(resp, callErr); err != nil {
+			if err := cli.ExternalCLITransportError(resp, callErr); err != nil {
 				return err
 			}
-			if err := externalCLIResponseError(resp.StatusCode, resp.Body, callErr); err != nil {
+			if err := cli.ExternalCLIResponseError(resp.StatusCode, resp.Body, callErr); err != nil {
 				return err
 			}
 			if resp.JSON200 == nil {
@@ -132,7 +132,7 @@ func newConnectorFieldMapCmd() *cobra.Command {
 		Args:  cobra.ExactArgs(2),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if !cmd.Flags().Changed("external") || strings.TrimSpace(external) == "" {
-				return externalCLIValidation("--external is required")
+				return cli.ExternalCLIValidation("--external is required")
 			}
 			ctx := cmd.Context()
 			apiClient, err := connectorAPIClient(ctx, true)
@@ -143,10 +143,10 @@ func newConnectorFieldMapCmd() *cobra.Command {
 				PathParams: &generated.MapConnectorFieldPath{Instance: args[0], KataField: args[1]},
 				Body:       &generated.MapConnectorFieldBody{ExternalField: external},
 			})
-			if err := externalCLITransportError(resp, callErr); err != nil {
+			if err := cli.ExternalCLITransportError(resp, callErr); err != nil {
 				return err
 			}
-			if err := externalCLIResponseError(resp.StatusCode, resp.Body, callErr); err != nil {
+			if err := cli.ExternalCLIResponseError(resp.StatusCode, resp.Body, callErr); err != nil {
 				return err
 			}
 			if resp.JSON200 == nil {
@@ -173,10 +173,10 @@ func newConnectorFieldUnmapCmd() *cobra.Command {
 			resp, callErr := apiClient.UnmapConnectorFieldWithResponse(ctx, &generated.UnmapConnectorFieldRequestOptions{
 				PathParams: &generated.UnmapConnectorFieldPath{Instance: args[0], KataField: args[1]},
 			})
-			if err := externalCLITransportError(resp, callErr); err != nil {
+			if err := cli.ExternalCLITransportError(resp, callErr); err != nil {
 				return err
 			}
-			if err := externalCLIResponseError(resp.StatusCode, resp.Body, callErr); err != nil {
+			if err := cli.ExternalCLIResponseError(resp.StatusCode, resp.Body, callErr); err != nil {
 				return err
 			}
 			if resp.JSON200 == nil {
@@ -188,13 +188,13 @@ func newConnectorFieldUnmapCmd() *cobra.Command {
 }
 
 func connectorAPIClient(ctx context.Context, longRunning bool) (*kataclient.Client, error) {
-	ctx, baseURL, err := ensureDaemonContext(ctx)
+	ctx, baseURL, err := cli.EnsureDaemonContext(ctx)
 	if err != nil {
 		return nil, err
 	}
-	httpClientForRequest := httpClientFor
+	httpClientForRequest := cli.HTTPClientFor
 	if longRunning {
-		httpClientForRequest = longRunningClientFor
+		httpClientForRequest = cli.LongRunningClientFor
 	}
 	httpClient, err := httpClientForRequest(ctx, baseURL)
 	if err != nil {
@@ -203,50 +203,11 @@ func connectorAPIClient(ctx context.Context, longRunning bool) (*kataclient.Clie
 	return kataclient.NewWithHTTPClient(baseURL, httpClient)
 }
 
-func externalCLITransportError[T any](resp *T, callErr error) error {
-	if resp != nil {
-		return nil
-	}
-	if callErr != nil {
-		return callErr
-	}
-	return &cliError{
-		Message: "external root request returned no response", Kind: kindInternal, ExitCode: ExitInternal,
-	}
-}
-
-func externalCLIResponseError(status int, body []byte, callErr error) error {
-	if status >= http.StatusBadRequest {
-		var envelope struct {
-			Error struct {
-				Code    string `json:"code"`
-				Message string `json:"message"`
-			} `json:"error"`
-		}
-		if err := json.Unmarshal(body, &envelope); err == nil && envelope.Error.Code != "" && envelope.Error.Message != "" {
-			return apiErrFromBody(status, body)
-		}
-		message := fmt.Sprintf("daemon request failed (HTTP %d)", status)
-		if statusText := http.StatusText(status); statusText != "" {
-			message = fmt.Sprintf("daemon request failed (HTTP %d %s)", status, statusText)
-		}
-		return &cliError{
-			HTTPStatus: status,
-			Message:    message, Kind: kindForStatus(status), ExitCode: mapStatusToExit(status, ""),
-		}
-	}
-	return callErr
-}
-
-func externalCLIValidation(message string) error {
-	return &cliError{Message: message, Kind: kindValidation, ExitCode: ExitValidation}
-}
-
 func printConnectorList(cmd *cobra.Command, raw []byte, connectors []generated.ConnectorOut) error {
-	if currentOutputMode() == outputJSON {
-		return emitJSON(cmd.OutOrStdout(), jsontext.Value(raw))
+	if cli.CurrentOutputMode() == cli.OutputJSON {
+		return cli.EmitJSON(cmd.OutOrStdout(), jsontext.Value(raw))
 	}
-	if flags.Quiet {
+	if cli.Flags.Quiet {
 		return nil
 	}
 	items := append([]generated.ConnectorOut(nil), connectors...)
@@ -260,10 +221,10 @@ func printConnectorList(cmd *cobra.Command, raw []byte, connectors []generated.C
 }
 
 func printConnector(cmd *cobra.Command, raw []byte, connector generated.ConnectorOut, compact bool) error {
-	if currentOutputMode() == outputJSON {
-		return emitJSON(cmd.OutOrStdout(), jsontext.Value(raw))
+	if cli.CurrentOutputMode() == cli.OutputJSON {
+		return cli.EmitJSON(cmd.OutOrStdout(), jsontext.Value(raw))
 	}
-	if flags.Quiet {
+	if cli.Flags.Quiet {
 		return nil
 	}
 	capabilities := append([]string(nil), connector.Capabilities...)
@@ -273,31 +234,31 @@ func printConnector(cmd *cobra.Command, raw []byte, connector generated.Connecto
 		state = "healthy"
 	}
 	w := cmd.OutOrStdout()
-	if currentOutputMode() == outputAgent {
+	if cli.CurrentOutputMode() == cli.OutputAgent {
 		_, err := fmt.Fprintf(w, "instance=%s state=%s connector_id=%s display_name=%s protocol=%s capabilities=%s health_error=%s\n",
-			agentValue(connector.InstanceID), state, agentValue(optionalExternalString(connector.ConnectorID)),
-			agentValue(optionalExternalString(connector.DisplayName)), agentValue(optionalExternalString(connector.Protocol)),
-			agentValue(optionalExternalList(capabilities)), agentValue(optionalExternalString(connector.HealthError)))
+			cli.AgentValue(connector.InstanceID), state, cli.AgentValue(cli.OptionalExternalString(connector.ConnectorID)),
+			cli.AgentValue(cli.OptionalExternalString(connector.DisplayName)), cli.AgentValue(cli.OptionalExternalString(connector.Protocol)),
+			cli.AgentValue(optionalExternalList(capabilities)), cli.AgentValue(cli.OptionalExternalString(connector.HealthError)))
 		return err
 	}
 	if compact {
 		_, err := fmt.Fprintf(w, "%s  %s  connector=%s  capabilities=%s\n",
-			textsafe.Line(connector.InstanceID), state, textsafe.Line(optionalExternalString(connector.ConnectorID)),
+			textsafe.Line(connector.InstanceID), state, textsafe.Line(cli.OptionalExternalString(connector.ConnectorID)),
 			textsafe.Line(optionalExternalList(capabilities)))
 		return err
 	}
 	_, err := fmt.Fprintf(w, "Connector: %s\nInstance: %s\nState: %s\nConnector ID: %s\nProtocol: %s\nCapabilities: %s\nHealth error: %s\n",
-		textsafe.Line(optionalExternalString(connector.DisplayName)), textsafe.Line(connector.InstanceID), state,
-		textsafe.Line(optionalExternalString(connector.ConnectorID)), textsafe.Line(optionalExternalString(connector.Protocol)),
-		textsafe.Line(optionalExternalList(capabilities)), textsafe.Line(optionalExternalString(connector.HealthError)))
+		textsafe.Line(cli.OptionalExternalString(connector.DisplayName)), textsafe.Line(connector.InstanceID), state,
+		textsafe.Line(cli.OptionalExternalString(connector.ConnectorID)), textsafe.Line(cli.OptionalExternalString(connector.Protocol)),
+		textsafe.Line(optionalExternalList(capabilities)), textsafe.Line(cli.OptionalExternalString(connector.HealthError)))
 	return err
 }
 
 func printConnectorFields(cmd *cobra.Command, raw []byte, instance string, fields []generated.FieldDescriptor) error {
-	if currentOutputMode() == outputJSON {
-		return emitJSON(cmd.OutOrStdout(), jsontext.Value(raw))
+	if cli.CurrentOutputMode() == cli.OutputJSON {
+		return cli.EmitJSON(cmd.OutOrStdout(), jsontext.Value(raw))
 	}
-	if flags.Quiet {
+	if cli.Flags.Quiet {
 		return nil
 	}
 	items := append([]generated.FieldDescriptor(nil), fields...)
@@ -306,10 +267,10 @@ func printConnectorFields(cmd *cobra.Command, raw []byte, instance string, field
 		kinds := append([]string(nil), field.AcceptedKinds...)
 		sort.Strings(kinds)
 		kindList := optionalExternalList(kinds)
-		if currentOutputMode() == outputAgent {
+		if cli.CurrentOutputMode() == cli.OutputAgent {
 			if _, err := fmt.Fprintf(cmd.OutOrStdout(), "instance=%s field=%s name=%s kinds=%s nullable=%t writable=%t schema=%s\n",
-				agentValue(instance), agentValue(field.ID), agentValue(field.DisplayName), agentValue(kindList),
-				field.Nullable, field.Writable, agentValue(field.SchemaRevision)); err != nil {
+				cli.AgentValue(instance), cli.AgentValue(field.ID), cli.AgentValue(field.DisplayName), cli.AgentValue(kindList),
+				field.Nullable, field.Writable, cli.AgentValue(field.SchemaRevision)); err != nil {
 				return err
 			}
 			continue
@@ -324,33 +285,26 @@ func printConnectorFields(cmd *cobra.Command, raw []byte, instance string, field
 }
 
 func printConnectorMapping(cmd *cobra.Command, raw []byte, instance string, mapping generated.ExternalFieldMappingOut) error {
-	if currentOutputMode() == outputJSON {
-		return emitJSON(cmd.OutOrStdout(), jsontext.Value(raw))
+	if cli.CurrentOutputMode() == cli.OutputJSON {
+		return cli.EmitJSON(cmd.OutOrStdout(), jsontext.Value(raw))
 	}
-	if flags.Quiet {
+	if cli.Flags.Quiet {
 		return nil
 	}
 	state := "inactive"
 	if mapping.Active {
 		state = "active"
 	}
-	if currentOutputMode() == outputAgent {
+	if cli.CurrentOutputMode() == cli.OutputAgent {
 		_, err := fmt.Fprintf(cmd.OutOrStdout(), "instance=%s field=%s external_field=%s external_name=%s active=%t\n",
-			agentValue(instance), agentValue(mapping.KataField), agentValue(mapping.ExternalFieldID),
-			agentValue(mapping.ExternalFieldName), mapping.Active)
+			cli.AgentValue(instance), cli.AgentValue(mapping.KataField), cli.AgentValue(mapping.ExternalFieldID),
+			cli.AgentValue(mapping.ExternalFieldName), mapping.Active)
 		return err
 	}
 	_, err := fmt.Fprintf(cmd.OutOrStdout(), "%s mapped to %s (%s): %s\n",
 		textsafe.Line(mapping.KataField), textsafe.Line(mapping.ExternalFieldName),
 		textsafe.Line(mapping.ExternalFieldID), state)
 	return err
-}
-
-func optionalExternalString(value *string) string {
-	if value == nil || strings.TrimSpace(*value) == "" {
-		return "-"
-	}
-	return *value
 }
 
 func optionalExternalList(values []string) string {

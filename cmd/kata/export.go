@@ -10,13 +10,15 @@ import (
 	"time"
 
 	"github.com/spf13/cobra"
+	"go.kenn.io/kit/atomicfile"
+
+	"go.kenn.io/kata/internal/cli"
 	"go.kenn.io/kata/internal/client"
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/daemonruntime"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/storeopen"
 	"go.kenn.io/kata/internal/jsonl"
-	"go.kenn.io/kit/atomicfile"
 )
 
 const explicitExportExample = "KATA_DSN=/path/to/kata.db kata export --allow-running-daemon --output backup.jsonl"
@@ -78,12 +80,12 @@ Export refuses --daemon, workspace profiles, and remote daemon targets.`,
 			}); err != nil {
 				return err
 			}
-			if flags.Quiet || currentOutputMode() == outputJSON {
+			if cli.Flags.Quiet || cli.CurrentOutputMode() == cli.OutputJSON {
 				return nil
 			}
-			switch currentOutputMode() {
-			case outputAgent:
-				_, err = fmt.Fprintf(cmd.OutOrStdout(), "OK export output=%s\n", agentValue(output))
+			switch cli.CurrentOutputMode() {
+			case cli.OutputAgent:
+				_, err = fmt.Fprintf(cmd.OutOrStdout(), "OK export output=%s\n", cli.AgentValue(output))
 			default:
 				_, err = fmt.Fprintf(cmd.OutOrStdout(), "exported %s\n", output)
 			}
@@ -98,18 +100,18 @@ Export refuses --daemon, workspace profiles, and remote daemon targets.`,
 }
 
 func inspectHostLocalStorage(ctx context.Context, cliExport bool) (string, error) {
-	if flags.Daemon != "" {
+	if cli.Flags.Daemon != "" {
 		message := "export is a host-local storage operation and does not accept --daemon"
 		if cliExport {
 			message += "; on the daemon host, omit --daemon and run " + explicitExportExample
 		}
-		return "", &cliError{
+		return "", &cli.Error{
 			Message:  message,
-			Kind:     kindValidation,
-			ExitCode: ExitValidation,
+			Kind:     cli.KindValidation,
+			ExitCode: cli.ExitValidation,
 		}
 	}
-	source, profileHome, err := client.InspectStorageSelection(ctx, workspaceStartForRemote())
+	source, profileHome, err := client.InspectStorageSelection(ctx, cli.WorkspaceStartForRemote())
 	if err != nil {
 		return "", err
 	}
@@ -117,31 +119,31 @@ func inspectHostLocalStorage(ctx context.Context, cliExport bool) (string, error
 		return "", nil
 	}
 	if profileHome == "" {
-		return "", &cliError{
+		return "", &cli.Error{
 			Message:  "export is a host-local storage operation and does not read from a remote daemon; run it on the daemon host after removing the remote server selection",
-			Kind:     kindValidation,
-			ExitCode: ExitValidation,
+			Kind:     cli.KindValidation,
+			ExitCode: cli.ExitValidation,
 		}
 	}
 	if !cliExport || source != client.DaemonSourceActiveDaemon {
-		return "", &cliError{Message: "export is a host-local storage operation; select the intended KATA_HOME and clear workspace/active profile selection", Kind: kindValidation, ExitCode: ExitValidation}
+		return "", &cli.Error{Message: "export is a host-local storage operation; select the intended KATA_HOME and clear workspace/active profile selection", Kind: cli.KindValidation, ExitCode: cli.ExitValidation}
 	}
 	dsn, err := config.ExplicitKataDSN()
 	if err != nil {
 		return "", err
 	}
 	if dsn == "" {
-		return "", &cliError{Message: "export is a host-local storage operation; with an active local profile, select the intended KATA_HOME and run " + explicitExportExample, Kind: kindValidation, ExitCode: ExitValidation}
+		return "", &cli.Error{Message: "export is a host-local storage operation; with an active local profile, select the intended KATA_HOME and run " + explicitExportExample, Kind: cli.KindValidation, ExitCode: cli.ExitValidation}
 	}
 	backend, err := storeopen.BackendForDSN(dsn)
 	if err != nil {
 		return "", err
 	}
 	if backend == storeopen.BackendPostgres && strings.TrimSpace(os.Getenv("KATA_POSTGRES_SCHEMA")) == "" {
-		return "", &cliError{
+		return "", &cli.Error{
 			Message:  "with an active local profile, set KATA_POSTGRES_SCHEMA explicitly for PostgreSQL export, including KATA_POSTGRES_SCHEMA=kata for the default schema",
-			Kind:     kindValidation,
-			ExitCode: ExitValidation,
+			Kind:     cli.KindValidation,
+			ExitCode: cli.ExitValidation,
 		}
 	}
 	return profileHome, nil
@@ -173,11 +175,11 @@ func writeExportOutput(ctx context.Context, d db.Storage, output string, opts js
 	return nil
 }
 
-func exportProjectIDNotFound(id int64) *cliError {
-	return &cliError{
+func exportProjectIDNotFound(id int64) *cli.Error {
+	return &cli.Error{
 		Message:  fmt.Sprintf("project ID %d not found", id),
-		Kind:     kindNotFound,
-		ExitCode: ExitNotFound,
+		Kind:     cli.KindNotFound,
+		ExitCode: cli.ExitNotFound,
 	}
 }
 
@@ -187,26 +189,26 @@ func exportProjectIDNotFound(id int64) *cliError {
 // validation errors so scripts get a clean failure rather than a silent
 // full-DB export.
 func resolveExportProject(ctx context.Context, d db.Storage, projectID int64) (int64, error) {
-	name := strings.TrimSpace(flags.Project)
+	name := strings.TrimSpace(cli.Flags.Project)
 	if name == "" {
 		return projectID, nil
 	}
 	p, err := d.ProjectByName(ctx, name)
 	if err != nil {
 		if errors.Is(err, db.ErrNotFound) {
-			return 0, &cliError{
+			return 0, &cli.Error{
 				Message:  fmt.Sprintf("project %q not found", name),
-				Kind:     kindNotFound,
-				ExitCode: ExitNotFound,
+				Kind:     cli.KindNotFound,
+				ExitCode: cli.ExitNotFound,
 			}
 		}
 		return 0, fmt.Errorf("resolve --project: %w", err)
 	}
 	if projectID != 0 && projectID != p.ID {
-		return 0, &cliError{
+		return 0, &cli.Error{
 			Message:  fmt.Sprintf("--project %q resolves to id %d, conflicts with --project-id %d", name, p.ID, projectID),
-			Kind:     kindValidation,
-			ExitCode: ExitValidation,
+			Kind:     cli.KindValidation,
+			ExitCode: cli.ExitValidation,
 		}
 	}
 	return p.ID, nil
@@ -250,13 +252,13 @@ func refuseRunningDaemonIn(ctx context.Context, dataDir, message string) error {
 
 func runningDaemonError(running bool, err error, message string) error {
 	if err != nil {
-		return cliDaemonTargetError(err)
+		return cli.DaemonTargetError(err)
 	}
 	if running {
-		return &cliError{
+		return &cli.Error{
 			Message:  message,
-			Kind:     kindValidation,
-			ExitCode: ExitValidation,
+			Kind:     cli.KindValidation,
+			ExitCode: cli.ExitValidation,
 		}
 	}
 	return nil

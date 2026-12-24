@@ -5,14 +5,16 @@ import (
 	"testing"
 
 	"github.com/spf13/cobra"
+
+	"go.kenn.io/kata/internal/cli"
 )
 
 func linkDeltaTestCommand(t *testing.T, changedFlag string) *cobra.Command {
 	t.Helper()
 	cmd := &cobra.Command{}
 	var parentRefs, removeParentRefs []string
-	cmd.Flags().Var(newRefSliceValue(&parentRefs), "parent", "")
-	cmd.Flags().Var(newRefSliceValue(&removeParentRefs), "remove-parent", "")
+	cmd.Flags().Var(cli.NewRefSliceValue(&parentRefs), "parent", "")
+	cmd.Flags().Var(cli.NewRefSliceValue(&removeParentRefs), "remove-parent", "")
 	if changedFlag == "parent" || changedFlag == "remove-parent" {
 		if err := cmd.Flags().Set(changedFlag, "abc4"); err != nil {
 			t.Fatalf("set --%s: %v", changedFlag, err)
@@ -76,7 +78,7 @@ func TestSplitRefListNeverYieldsAnEmptySlice(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got := splitRefList(tt.in)
+			got := cli.SplitRefList(tt.in)
 			if len(got) == 0 {
 				t.Fatal("splitRefList returned an empty slice")
 			}

@@ -8,6 +8,8 @@ import (
 	"strings"
 
 	"github.com/spf13/cobra"
+
+	"go.kenn.io/kata/internal/cli"
 	"go.kenn.io/kata/internal/cron"
 	"go.kenn.io/kata/internal/uid"
 	kataclient "go.kenn.io/kata/pkg/client"
@@ -75,15 +77,15 @@ func newCronImportCmd() *cobra.Command {
 		if err != nil {
 			return cronCLIValidation(err.Error())
 		}
-		a, err := dialDaemon(cmd.Context())
+		a, err := cli.DialDaemon(cmd.Context())
 		if err != nil {
 			return err
 		}
-		project, err := cronBundleProject(a.ctx, cmd, a, !options.dryRun)
+		project, err := cronBundleProject(a.Ctx, cmd, a, !options.dryRun)
 		if err != nil {
 			return err
 		}
-		return options.importBundle(a.ctx, cmd, a, project, bundle)
+		return options.importBundle(a.Ctx, cmd, a, project, bundle)
 	}
 	return cmd
 }
@@ -107,28 +109,28 @@ func newCronCopyCmd() *cobra.Command {
 		if err := selection.validate("select --job and/or --workflow"); err != nil {
 			return err
 		}
-		a, err := dialDaemon(cmd.Context())
+		a, err := cli.DialDaemon(cmd.Context())
 		if err != nil {
 			return err
 		}
-		source, err := cronBundleProject(a.ctx, cmd, a, !options.dryRun)
+		source, err := cronBundleProject(a.Ctx, cmd, a, !options.dryRun)
 		if err != nil {
 			return err
 		}
-		destination, err := resolveProjectSelector(a, target)
+		destination, err := cli.ResolveProjectSelector(a, target)
 		if err != nil {
 			return err
 		}
-		bundle, err := cronExportBundle(a.ctx, a, source, selection)
+		bundle, err := cronExportBundle(a.Ctx, a, source, selection)
 		if err != nil {
 			return err
 		}
-		return options.importBundle(a.ctx, cmd, a, destination, bundle)
+		return options.importBundle(a.Ctx, cmd, a, destination, bundle)
 	}
 	return cmd
 }
 
-func (o cronImportOptions) importBundle(ctx context.Context, cmd *cobra.Command, a daemonAPI, project projectRef, bundle cron.Bundle) error {
+func (o cronImportOptions) importBundle(ctx context.Context, cmd *cobra.Command, a cli.DaemonAPI, project cli.ProjectRef, bundle cron.Bundle) error {
 	mappings, err := cronResolveMappings(ctx, a, project, o.mappings)
 	if err != nil {
 		return err
@@ -138,12 +140,12 @@ func (o cronImportOptions) importBundle(ctx context.Context, cmd *cobra.Command,
 		return cronCLIValidation(err.Error())
 	}
 	if !o.dryRun {
-		a.client, err = longRunningClientForResolved(ctx, a.resolved)
+		a.Client, err = cli.LongRunningClientForResolved(ctx, a.Resolved)
 		if err != nil {
 			return err
 		}
 	}
-	actor, _ := resolveActor(ctx, flags.As, nil)
+	actor, _ := cli.ResolveActor(ctx, cli.Flags.As, nil)
 	daemon, err := newCronBundleDaemon(a)
 	if err != nil {
 		return err
@@ -155,14 +157,14 @@ func (o cronImportOptions) importBundle(ctx context.Context, cmd *cobra.Command,
 		plan,
 		cron.BundleImportOptions{Replace: o.replace, DryRun: o.dryRun, Actor: actor},
 	)
-	if err := emitJSON(cmd.OutOrStdout(), report); err != nil {
+	if err := cli.EmitJSON(cmd.OutOrStdout(), report); err != nil {
 		return err
 	}
 	return cronBundleCLIError(importErr)
 }
 
-func cronResolveMappings(ctx context.Context, a daemonAPI, project projectRef, values []string) (map[string]string, error) {
-	a.ctx = ctx
+func cronResolveMappings(ctx context.Context, a cli.DaemonAPI, project cli.ProjectRef, values []string) (map[string]string, error) {
+	a.Ctx = ctx
 	pairs := make([][2]string, 0, len(values))
 	for _, value := range values {
 		source, ref, ok := strings.Cut(value, "=")
@@ -176,13 +178,13 @@ func cronResolveMappings(ctx context.Context, a daemonAPI, project projectRef, v
 		return nil, cronBundleCLIError(err)
 	}
 	result := make(map[string]string, len(refs))
-	c, err := kataclient.NewWithHTTPClient(a.baseURL, a.client)
+	c, err := kataclient.NewWithHTTPClient(a.BaseURL, a.Client)
 	if err != nil {
 		return nil, err
 	}
 	for source, ref := range refs {
 		if prefix, bare, qualified := strings.Cut(ref, "#"); qualified {
-			selected, err := resolveProjectSelector(a, prefix)
+			selected, err := cli.ResolveProjectSelector(a, prefix)
 			if err != nil {
 				return nil, err
 			}
@@ -193,9 +195,9 @@ func cronResolveMappings(ctx context.Context, a daemonAPI, project projectRef, v
 		}
 		response, callErr := c.ShowIssueWithResponse(ctx, &generated.ShowIssueRequestOptions{PathParams: &generated.ShowIssuePath{ProjectID: project.ID, Ref: ref}})
 		if response == nil {
-			return nil, externalCLITransportError(response, callErr)
+			return nil, cli.ExternalCLITransportError(response, callErr)
 		}
-		if err := externalCLIResponseError(response.StatusCode, response.Body, callErr); err != nil {
+		if err := cli.ExternalCLIResponseError(response.StatusCode, response.Body, callErr); err != nil {
 			return nil, err
 		}
 		var shown struct {

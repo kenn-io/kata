@@ -9,6 +9,8 @@ import (
 	"uuid"
 
 	"github.com/spf13/cobra"
+
+	"go.kenn.io/kata/internal/cli"
 	"go.kenn.io/kata/internal/metadata"
 	kataclient "go.kenn.io/kata/pkg/client"
 	"go.kenn.io/kata/pkg/client/generated"
@@ -25,37 +27,37 @@ func newAttachmentLinkCmd() *cobra.Command {
 		if cmd.Flags().Changed("version") {
 			id, err := uuid.Parse(version)
 			if err != nil {
-				return externalCLIValidation("version must be a UUID")
+				return cli.ExternalCLIValidation("version must be a UUID")
 			}
 			input.VersionID = &id
 		}
-		ctx, base, pid, ref, err := resolveIssueRefForWrite(cmd, args[0], false)
+		ctx, base, pid, ref, err := cli.ResolveIssueRefForWrite(cmd, args[0], false)
 		if err != nil {
 			return err
 		}
-		hc, err := longRunningClientFor(ctx, base)
+		hc, err := cli.LongRunningClientFor(ctx, base)
 		if err != nil {
 			return err
 		}
-		versionFloor, feature := apiVersionDocbankAttachmentLink, "Docbank attachment linking"
+		versionFloor, feature := cli.APIVersionDocbankAttachmentLink, "Docbank attachment linking"
 		if reuseExisting {
 			versionFloor, feature = apiVersionDocbankLinkReuse, "Docbank attachment reuse"
 			input.ReuseExisting = &reuseExisting
 		}
-		if err := requireDaemonAPIVersion(ctx, hc, base, versionFloor, feature); err != nil {
+		if err := cli.RequireDaemonAPIVersion(ctx, hc, base, versionFloor, feature); err != nil {
 			return err
 		}
-		actor, _ := resolveActor(ctx, flags.As, nil)
+		actor, _ := cli.ResolveActor(ctx, cli.Flags.As, nil)
 		input.Actor = &actor
 		out, err := linkAttachmentCLI(ctx, hc, base, pid, ref.RefForAPI, input)
 		if err != nil {
 			return err
 		}
-		if currentOutputMode() == outputJSON {
-			return emitJSON(cmd.OutOrStdout(), out)
+		if cli.CurrentOutputMode() == cli.OutputJSON {
+			return cli.EmitJSON(cmd.OutOrStdout(), out)
 		}
-		if currentOutputMode() == outputAgent {
-			_, err = fmt.Fprintf(cmd.OutOrStdout(), "OK docbank-attachments-link attachment_id=%s name=%s media_type=%s size=%d\n", agentValue(out.AttachmentID), agentValue(out.Attachment.Name), agentValue(out.Attachment.MediaType), out.Attachment.Size)
+		if cli.CurrentOutputMode() == cli.OutputAgent {
+			_, err = fmt.Fprintf(cmd.OutOrStdout(), "OK docbank-attachments-link attachment_id=%s name=%s media_type=%s size=%d\n", cli.AgentValue(out.AttachmentID), cli.AgentValue(out.Attachment.Name), cli.AgentValue(out.Attachment.MediaType), out.Attachment.Size)
 			return err
 		}
 		return printAttachmentsCLI(cmd, map[string]metadata.Attachment{out.AttachmentID: {Name: out.Attachment.Name, MediaType: out.Attachment.MediaType, Size: out.Attachment.Size}})
@@ -75,9 +77,9 @@ func linkAttachmentCLI(ctx context.Context, hc *http.Client, base string, pid in
 		Body:       &input,
 	})
 	if response == nil {
-		return nil, externalCLITransportError(response, callErr)
+		return nil, cli.ExternalCLITransportError(response, callErr)
 	}
-	if err := externalCLIResponseError(response.StatusCode, response.Body, callErr); err != nil {
+	if err := cli.ExternalCLIResponseError(response.StatusCode, response.Body, callErr); err != nil {
 		return nil, err
 	}
 	if response.JSON200 == nil {
@@ -93,7 +95,7 @@ func parseDocbankSelector(file string) (generated.LinkAttachmentBody, error) {
 	} else {
 		id, err := strconv.ParseInt(file, 10, 64)
 		if err != nil || id <= 0 {
-			return input, externalCLIValidation("Docbank file must be a positive node ID or an absolute path")
+			return input, cli.ExternalCLIValidation("Docbank file must be a positive node ID or an absolute path")
 		}
 		input.NodeID = new(id)
 	}

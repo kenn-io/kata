@@ -10,6 +10,8 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+
+	"go.kenn.io/kata/internal/cli"
 	"go.kenn.io/kata/internal/daemonruntime"
 	"go.kenn.io/kata/internal/diagnostics"
 )
@@ -31,10 +33,10 @@ func TestDoctorOutputModesAndQuiet(t *testing.T) {
 		{ID: "daemon.connection", Category: "daemon", Status: "ok", Summary: "reachable"},
 		{ID: "daemon.hooks", Category: "hooks", Status: "warn", Summary: "check hooks", Details: []string{"command\nwith newline"}, Fix: "inspect logs"},
 	})
-	for _, mode := range []outputMode{outputHuman, outputAgent, outputJSON} {
+	for _, mode := range []cli.OutputMode{cli.OutputHuman, cli.OutputAgent, cli.OutputJSON} {
 		var out bytes.Buffer
 		require.NoError(t, writeDoctorReport(&out, report, mode, true))
-		if mode == outputJSON {
+		if mode == cli.OutputJSON {
 			var got diagnostics.Report
 			require.NoError(t, json.Unmarshal(out.Bytes(), &got))
 			require.Len(t, got.Checks, 2, "JSON remains complete in quiet mode")
@@ -54,7 +56,7 @@ func TestDoctorAgentOutputIncludesDetailsWithFinding(t *testing.T) {
 		Details: []string{"retained failures: 3", "history incomplete"},
 	}})
 	var out bytes.Buffer
-	require.NoError(t, writeDoctorReport(&out, report, outputAgent, false))
+	require.NoError(t, writeDoctorReport(&out, report, cli.OutputAgent, false))
 
 	line, _, ok := strings.Cut(out.String(), "\n")
 	require.True(t, ok, "agent output contains a finding and summary")
@@ -68,7 +70,7 @@ func TestDoctorHumanDetailsRemainReadable(t *testing.T) {
 		Details: []string{"hook 0 command \"missing-hook\" is unavailable\ncheck PATH"},
 	}})
 	var out bytes.Buffer
-	require.NoError(t, writeDoctorReport(&out, report, outputHuman, false))
+	require.NoError(t, writeDoctorReport(&out, report, cli.OutputHuman, false))
 	require.Contains(t, out.String(), "  hook 0 command \"missing-hook\" is unavailable\\ncheck PATH\n")
 }
 
@@ -79,7 +81,7 @@ func TestDoctorFailedChecksHaveTheirOwnErrorKind(t *testing.T) {
 			t.Setenv("KATA_SERVER", "http://127.0.0.1:1")
 			_, stderr, err := executeRootCapture(t, t.Context(), "doctor", "--workspace", workspace, mode)
 			require.Error(t, err)
-			require.Equal(t, 1, exitCodeForErr(err, true))
+			require.Equal(t, 1, cli.ExitCodeForErr(err, true))
 			if mode == "--agent" {
 				require.Contains(t, stderr, "ERR doctor checks_failed:")
 			} else {
@@ -101,7 +103,7 @@ func (doctorFailingWriter) Write([]byte) (int, error) { return 0, errors.New("ou
 
 func TestDoctorPropagatesOutputErrors(t *testing.T) {
 	report := diagnostics.NewReport([]diagnostics.Check{{ID: "example", Status: "ok"}})
-	for _, mode := range []outputMode{outputHuman, outputAgent, outputJSON} {
+	for _, mode := range []cli.OutputMode{cli.OutputHuman, cli.OutputAgent, cli.OutputJSON} {
 		require.ErrorContains(t, writeDoctorReport(doctorFailingWriter{}, report, mode, false), "output closed")
 	}
 }
@@ -113,7 +115,7 @@ func TestDoctorWarningsExitSuccessfullyAndInvalidModesKeepCLIError(t *testing.T)
 	require.NoError(t, err, "unbound workspace and unavailable hook endpoint only warn")
 	_, _, err = executeRootCapture(t, ctx, "doctor", "--json", "--agent")
 	require.Error(t, err)
-	require.Equal(t, ExitUsage, exitCodeForErr(err, false))
+	require.Equal(t, cli.ExitUsage, cli.ExitCodeForErr(err, false))
 }
 
 func TestDoctorStoppedDaemonReportsWithoutCreatingFiles(t *testing.T) {

@@ -13,6 +13,8 @@ import (
 	"unicode/utf8"
 
 	"github.com/spf13/cobra"
+
+	"go.kenn.io/kata/internal/cli"
 	"go.kenn.io/kata/internal/notification"
 	"go.kenn.io/kata/internal/textsafe"
 	kataclient "go.kenn.io/kata/pkg/client"
@@ -74,25 +76,25 @@ broadcast=true marks a notify --broadcast.`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if allProjects && (cmd.Root().PersistentFlags().Changed("project") || cmd.Root().PersistentFlags().Changed("workspace")) {
-				return &cliError{Message: "--all conflicts with --project and --workspace", Kind: kindUsage, ExitCode: ExitUsage}
+				return &cli.Error{Message: "--all conflicts with --project and --workspace", Kind: cli.KindUsage, ExitCode: cli.ExitUsage}
 			}
 			if (!watch && cmd.Flags().Changed("interval")) || (watch && interval < time.Second) {
-				return &cliError{Message: "--interval requires --watch and must be at least 1s", Kind: kindUsage, ExitCode: ExitUsage}
+				return &cli.Error{Message: "--interval requires --watch and must be at least 1s", Kind: cli.KindUsage, ExitCode: cli.ExitUsage}
 			}
 			if watch && contextOutput {
-				return &cliError{Message: "--watch conflicts with --context", Kind: kindUsage, ExitCode: ExitUsage}
+				return &cli.Error{Message: "--watch conflicts with --context", Kind: cli.KindUsage, ExitCode: cli.ExitUsage}
 			}
-			if contextOutput && (flags.Sel.json || flags.Sel.agent || len(flags.Sel.formats) > 0) {
-				return &cliError{Message: "--context conflicts with explicit output format selectors", Kind: kindUsage, ExitCode: ExitUsage}
+			if contextOutput && (cli.Flags.Sel.JSON || cli.Flags.Sel.Agent || len(cli.Flags.Sel.Formats) > 0) {
+				return &cli.Error{Message: "--context conflicts with explicit output format selectors", Kind: cli.KindUsage, ExitCode: cli.ExitUsage}
 			}
 			rawRecipient := recipient
 			if !cmd.Flags().Changed("for") {
 				rawRecipient = os.Getenv("KATA_INBOX_USER")
 			}
-			forUser, recipientErr := normalizeNotificationRecipient(rawRecipient)
+			forUser, recipientErr := cli.NormalizeNotificationRecipient(rawRecipient)
 			if recipientErr != nil {
 				if strings.TrimSpace(rawRecipient) == "" {
-					return notificationValidationError("inbox recipient is required: pass --for or set KATA_INBOX_USER")
+					return cli.NotificationValidationError("inbox recipient is required: pass --for or set KATA_INBOX_USER")
 				}
 				return recipientErr
 			}
@@ -120,11 +122,11 @@ broadcast=true marks a notify --broadcast.`,
 
 func loadInbox(cmd *cobra.Command, recipient string, allProjects bool) ([]inboxRequest, error) {
 	ctx := cmd.Context()
-	ctx, baseURL, err := ensureDaemonContext(ctx)
+	ctx, baseURL, err := cli.EnsureDaemonContext(ctx)
 	if err != nil {
 		return nil, err
 	}
-	client, err := httpClientFor(ctx, baseURL)
+	client, err := cli.HTTPClientFor(ctx, baseURL)
 	if err != nil {
 		return nil, err
 	}
@@ -135,26 +137,26 @@ func loadInbox(cmd *cobra.Command, recipient string, allProjects bool) ([]inboxR
 	}
 	var body []byte
 	if allProjects {
-		if err := requireDaemonAPIVersion(ctx, client, baseURL,
-			apiVersionGlobalListFilters, "inbox --all"); err != nil {
+		if err := cli.RequireDaemonAPIVersion(ctx, client, baseURL,
+			cli.APIVersionGlobalListFilters, "inbox --all"); err != nil {
 			return nil, err
 		}
 		response, callErr := apiClient.ListAllIssuesWithResponse(ctx, &generated.ListAllIssuesRequestOptions{
 			Query: &generated.ListAllIssuesQuery{Status: new(generated.ListAllIssuesQueryStatus("open")), Limit: new(int64(0)), Meta: []string{key}},
 		})
 		if response == nil {
-			return nil, externalCLITransportError(response, callErr)
+			return nil, cli.ExternalCLITransportError(response, callErr)
 		}
-		if err := externalCLIResponseError(response.StatusCode, response.Body, callErr); err != nil {
+		if err := cli.ExternalCLIResponseError(response.StatusCode, response.Body, callErr); err != nil {
 			return nil, err
 		}
 		body = response.Body
 	} else {
-		start, err := resolveStartPath(flags.Workspace)
+		start, err := cli.ResolveStartPath(cli.Flags.Workspace)
 		if err != nil {
 			return nil, err
 		}
-		pid, err := resolveProjectID(ctx, baseURL, start)
+		pid, err := cli.ResolveProjectID(ctx, baseURL, start)
 		if err != nil {
 			return nil, err
 		}
@@ -163,9 +165,9 @@ func loadInbox(cmd *cobra.Command, recipient string, allProjects bool) ([]inboxR
 			Query:      &generated.ListIssuesQuery{Status: new(generated.ListIssuesQueryStatus("open")), Limit: new(int64(0)), Meta: []string{key}},
 		})
 		if response == nil {
-			return nil, externalCLITransportError(response, callErr)
+			return nil, cli.ExternalCLITransportError(response, callErr)
 		}
-		if err := externalCLIResponseError(response.StatusCode, response.Body, callErr); err != nil {
+		if err := cli.ExternalCLIResponseError(response.StatusCode, response.Body, callErr); err != nil {
 			return nil, err
 		}
 		body = response.Body
@@ -197,13 +199,13 @@ func loadInbox(cmd *cobra.Command, recipient string, allProjects bool) ([]inboxR
 		}
 		value, invalidTeammate, err := notification.DecodeValue(issue.Metadata[key])
 		if err != nil {
-			if !flags.Quiet {
+			if !cli.Flags.Quiet {
 				_, _ = fmt.Fprintf(cmd.ErrOrStderr(),
 					"warning: skipped malformed notification on %s\n", textsafe.Line(ref))
 			}
 			continue
 		}
-		if invalidTeammate && !flags.Quiet {
+		if invalidTeammate && !cli.Flags.Quiet {
 			_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "warning: ignored invalid notification teammate on %s\n", textsafe.Line(ref))
 		}
 		if value.Kind != "" && value.Re != "" && issue.ProjectID > 0 {
@@ -214,9 +216,9 @@ func loadInbox(cmd *cobra.Command, recipient string, allProjects bool) ([]inboxR
 			currentHandle := value.Re
 			var refreshErr error
 			if response == nil {
-				refreshErr = externalCLITransportError(response, callErr)
+				refreshErr = cli.ExternalCLITransportError(response, callErr)
 			} else if response.StatusCode != 404 {
-				refreshErr = externalCLIResponseError(response.StatusCode, response.Body, callErr)
+				refreshErr = cli.ExternalCLIResponseError(response.StatusCode, response.Body, callErr)
 				if refreshErr == nil {
 					var detail struct {
 						Comments []struct {
@@ -235,7 +237,7 @@ func loadInbox(cmd *cobra.Command, recipient string, allProjects bool) ([]inboxR
 					}
 				}
 			}
-			if refreshErr != nil && !flags.Quiet {
+			if refreshErr != nil && !cli.Flags.Quiet {
 				_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "warning: could not refresh notification on %s; using comment UID\n", textsafe.Line(ref))
 			}
 			from := value.From
@@ -267,47 +269,47 @@ func writeInboxAgentHeader(w io.Writer, recipient string, count int, allProjects
 	if allProjects {
 		scope = " scope=all-projects"
 	}
-	_, err := fmt.Fprintf(w, "OK inbox count=%d for=%s%s\n", count, agentValue(recipient), scope)
+	_, err := fmt.Fprintf(w, "OK inbox count=%d for=%s%s\n", count, cli.AgentValue(recipient), scope)
 	return err
 }
 
 func writeInboxAgentRow(w io.Writer, request inboxRequest, allProjects, oversized bool) error {
 	address := notification.Address(request.From, request.Teammate)
 	request = displayInboxRequest(request)
-	fields := []agentField{
-		agentRowField("issue", request.Ref),
+	fields := []cli.AgentField{
+		cli.AgentRowField("issue", request.Ref),
 	}
 	if allProjects {
-		fields = append(fields, agentRowField("project", request.Project))
+		fields = append(fields, cli.AgentRowField("project", request.Project))
 	}
-	fields = append(fields, agentRowField("title", request.Title))
+	fields = append(fields, cli.AgentRowField("title", request.Title))
 	if request.From != "" {
-		fields = append(fields, agentRowField("from", request.From), agentRowField("from_address", address))
+		fields = append(fields, cli.AgentRowField("from", request.From), cli.AgentRowField("from_address", address))
 	}
 	if request.Teammate != "" {
-		fields = append(fields, agentRowField("teammate", request.Teammate))
+		fields = append(fields, cli.AgentRowField("teammate", request.Teammate))
 	}
-	fields = append(fields, agentRowField("message", request.Message))
+	fields = append(fields, cli.AgentRowField("message", request.Message))
 	if request.Re != "" {
-		fields = append(fields, agentRowField("re", request.Re))
+		fields = append(fields, cli.AgentRowField("re", request.Re))
 	}
 	if request.Kind != "" {
-		fields = append(fields, agentRowField("kind", request.Kind))
+		fields = append(fields, cli.AgentRowField("kind", request.Kind))
 	}
 	if request.Broadcast {
-		fields = append(fields, agentRowField("broadcast", "true"))
+		fields = append(fields, cli.AgentRowField("broadcast", "true"))
 	}
 	if oversized {
-		fields = append(fields, agentRowField("oversized", "true"))
+		fields = append(fields, cli.AgentRowField("oversized", "true"))
 	}
-	return writeAgentKVRow(w, fields...)
+	return cli.WriteAgentKVRow(w, fields...)
 }
 
 func printInbox(cmd *cobra.Command, recipient string, requests []inboxRequest, allProjects bool) error {
-	if currentOutputMode() == outputJSON {
-		return emitJSON(cmd.OutOrStdout(), inboxOutput{Recipient: recipient, AllProjects: allProjects, Requests: requests})
+	if cli.CurrentOutputMode() == cli.OutputJSON {
+		return cli.EmitJSON(cmd.OutOrStdout(), inboxOutput{Recipient: recipient, AllProjects: allProjects, Requests: requests})
 	}
-	if currentOutputMode() == outputAgent {
+	if cli.CurrentOutputMode() == cli.OutputAgent {
 		if err := writeInboxAgentHeader(cmd.OutOrStdout(), recipient, len(requests), allProjects); err != nil {
 			return err
 		}
@@ -318,7 +320,7 @@ func printInbox(cmd *cobra.Command, recipient string, requests []inboxRequest, a
 		}
 		return nil
 	}
-	if len(requests) == 0 && !flags.Quiet {
+	if len(requests) == 0 && !cli.Flags.Quiet {
 		scope := ""
 		if allProjects {
 			scope = " across all projects"

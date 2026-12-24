@@ -9,7 +9,9 @@ import (
 	"strings"
 
 	"github.com/spf13/cobra"
+
 	"go.kenn.io/kata/internal/api"
+	"go.kenn.io/kata/internal/cli"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/textsafe"
 	kataclient "go.kenn.io/kata/pkg/client"
@@ -37,14 +39,14 @@ func federationRebindCmd() *cobra.Command {
 		Short: "move spoke bindings to a configured HTTPS hub endpoint",
 		Args:  cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			if len(args) > 0 && strings.TrimSpace(flags.Project) != "" {
+			if len(args) > 0 && strings.TrimSpace(cli.Flags.Project) != "" {
 				return federationRebindSelectorError("positional project and --project are mutually exclusive")
 			}
-			if all && (len(args) > 0 || strings.TrimSpace(flags.Project) != "") {
+			if all && (len(args) > 0 || strings.TrimSpace(cli.Flags.Project) != "") {
 				return federationRebindSelectorError("--all and a single project selector are mutually exclusive")
 			}
 			ctx := cmd.Context()
-			a, err := dialDaemonForHub(ctx)
+			a, err := cli.DialDaemonForHub(ctx)
 			if err != nil {
 				return err
 			}
@@ -72,9 +74,9 @@ func federationRebindCmd() *cobra.Command {
 				return err
 			}
 			if failed > 0 {
-				return &cliError{
+				return &cli.Error{
 					Message: fmt.Sprintf("%d of %d federation rebind operations failed", failed, len(results)),
-					Code:    "federation_rebind_partial_failure", Kind: kindConflict, ExitCode: ExitConflict,
+					Code:    "federation_rebind_partial_failure", Kind: cli.KindConflict, ExitCode: cli.ExitConflict,
 				}
 			}
 			return nil
@@ -89,27 +91,27 @@ func federationRebindCmd() *cobra.Command {
 }
 
 func federationRebindSelectorError(message string) error {
-	return &cliError{Message: message, Kind: kindUsage, ExitCode: ExitUsage}
+	return &cli.Error{Message: message, Kind: cli.KindUsage, ExitCode: cli.ExitUsage}
 }
 
 func federationRebindTargets(
 	cmd *cobra.Command,
-	a daemonAPI,
+	a cli.DaemonAPI,
 	args []string,
 	all bool,
 ) ([]api.FederationProjectStatus, error) {
 	// Archived projects can retain live spoke bindings, so endpoint migrations
 	// must discover them for both explicit selectors and --all.
 	var federationStatus api.FederationStatusBody
-	apiClient, err := kataclient.NewWithHTTPClient(a.baseURL, a.client)
+	apiClient, err := kataclient.NewWithHTTPClient(a.BaseURL, a.Client)
 	if err != nil {
 		return nil, err
 	}
-	callResp, callErr := apiClient.GetFederationStatusWithResponse(a.ctx, &generated.GetFederationStatusRequestOptions{Query: &generated.GetFederationStatusQuery{Include: new("archived")}})
+	callResp, callErr := apiClient.GetFederationStatusWithResponse(a.Ctx, &generated.GetFederationStatusRequestOptions{Query: &generated.GetFederationStatusQuery{Include: new("archived")}})
 	if callResp == nil {
-		return nil, externalCLITransportError(callResp, callErr)
+		return nil, cli.ExternalCLITransportError(callResp, callErr)
 	}
-	if err := externalCLIResponseError(callResp.StatusCode, callResp.Body, callErr); err != nil {
+	if err := cli.ExternalCLIResponseError(callResp.StatusCode, callResp.Body, callErr); err != nil {
 		return nil, err
 	}
 	if err := json.Unmarshal(callResp.Body, &federationStatus); err != nil {
@@ -126,7 +128,7 @@ func federationRebindTargets(
 		return targets, nil
 	}
 
-	name := strings.TrimSpace(flags.Project)
+	name := strings.TrimSpace(cli.Flags.Project)
 	if len(args) > 0 {
 		name = strings.TrimSpace(args[0])
 	}
@@ -160,28 +162,28 @@ func federationRebindTargets(
 }
 
 func federationRebindNotSpoke(project string) error {
-	return &cliError{
+	return &cli.Error{
 		Message: fmt.Sprintf("project %s is not a federation spoke", textsafe.Line(project)),
-		Code:    "not_a_spoke", Kind: kindConflict, ExitCode: ExitConflict,
+		Code:    "not_a_spoke", Kind: cli.KindConflict, ExitCode: cli.ExitConflict,
 	}
 }
 
 func executeFederationRebind(
-	a daemonAPI,
+	a cli.DaemonAPI,
 	target api.FederationProjectStatus,
 	hubCatalog string,
 ) (federationRebindCLIResult, error) {
 	var response api.RebindFederationReplicaResponseBody
-	apiClient, err := kataclient.NewWithHTTPClient(a.baseURL, a.client)
+	apiClient, err := kataclient.NewWithHTTPClient(a.BaseURL, a.Client)
 	if err != nil {
 		return federationRebindCLIResult{}, err
 	}
 	body := &generated.RebindFederationReplicaBody{HubCatalog: strings.TrimSpace(hubCatalog)}
-	callResp, callErr := apiClient.RebindFederationReplicaWithResponse(a.ctx, &generated.RebindFederationReplicaRequestOptions{PathParams: &generated.RebindFederationReplicaPath{ProjectID: target.ProjectID}, Body: body})
+	callResp, callErr := apiClient.RebindFederationReplicaWithResponse(a.Ctx, &generated.RebindFederationReplicaRequestOptions{PathParams: &generated.RebindFederationReplicaPath{ProjectID: target.ProjectID}, Body: body})
 	if callResp == nil {
-		return federationRebindCLIResult{}, externalCLITransportError(callResp, callErr)
+		return federationRebindCLIResult{}, cli.ExternalCLITransportError(callResp, callErr)
 	}
-	if err := externalCLIResponseError(callResp.StatusCode, callResp.Body, callErr); err != nil {
+	if err := cli.ExternalCLIResponseError(callResp.StatusCode, callResp.Body, callErr); err != nil {
 		return federationRebindCLIResult{}, err
 	}
 	if err := json.Unmarshal(callResp.Body, &response); err != nil {
@@ -194,42 +196,42 @@ func executeFederationRebind(
 }
 
 func printFederationRebind(cmd *cobra.Command, results []federationRebindCLIResult, failed int) error {
-	switch currentOutputMode() {
-	case outputJSON:
+	switch cli.CurrentOutputMode() {
+	case cli.OutputJSON:
 		var output bytes.Buffer
-		if err := emitJSON(&output, federationRebindCLIOutput{Results: results}); err != nil {
+		if err := cli.EmitJSON(&output, federationRebindCLIOutput{Results: results}); err != nil {
 			return err
 		}
 		_, err := fmt.Fprint(cmd.OutOrStdout(), output.String())
 		return err
-	case outputAgent:
+	case cli.OutputAgent:
 		if failed == 0 {
 			if _, err := fmt.Fprintf(cmd.OutOrStdout(), "OK federation-rebind count=%d failed=0\n", len(results)); err != nil {
 				return err
 			}
 		}
 		for _, result := range results {
-			fields := []agentField{
-				agentRowField("project", result.Project),
-				agentRowField("project_id", strconv.FormatInt(result.ProjectID, 10)),
-				agentRowField("state", result.State),
+			fields := []cli.AgentField{
+				cli.AgentRowField("project", result.Project),
+				cli.AgentRowField("project_id", strconv.FormatInt(result.ProjectID, 10)),
+				cli.AgentRowField("state", result.State),
 			}
 			if result.OldOrigin != "" {
-				fields = append(fields, agentRowField("old_origin", result.OldOrigin))
+				fields = append(fields, cli.AgentRowField("old_origin", result.OldOrigin))
 			}
 			if result.NewOrigin != "" {
-				fields = append(fields, agentRowField("new_origin", result.NewOrigin))
+				fields = append(fields, cli.AgentRowField("new_origin", result.NewOrigin))
 			}
 			if result.Error != "" {
-				fields = append(fields, agentRowField("error", result.Error))
+				fields = append(fields, cli.AgentRowField("error", result.Error))
 			}
-			if err := writeAgentKVRow(cmd.OutOrStdout(), fields...); err != nil {
+			if err := cli.WriteAgentKVRow(cmd.OutOrStdout(), fields...); err != nil {
 				return err
 			}
 		}
 		return nil
 	default:
-		if flags.Quiet {
+		if cli.Flags.Quiet {
 			return nil
 		}
 		for _, result := range results {

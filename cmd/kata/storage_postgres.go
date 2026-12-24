@@ -5,6 +5,8 @@ import (
 	"strings"
 
 	"github.com/spf13/cobra"
+
+	"go.kenn.io/kata/internal/cli"
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/pgstore"
@@ -120,9 +122,9 @@ func resolvePostgresCommandConfig(cmd *cobra.Command, dsn, schema string) (strin
 		return "", pgstore.Config{}, err
 	}
 	if backend != storeopen.BackendPostgres {
-		return "", pgstore.Config{}, &cliError{
+		return "", pgstore.Config{}, &cli.Error{
 			Message: "storage postgres requires a postgres DSN",
-			Kind:    kindUsage, ExitCode: ExitUsage,
+			Kind:    cli.KindUsage, ExitCode: cli.ExitUsage,
 		}
 	}
 	storageConfig, err := config.KataPostgresStorageConfig(cmd.Context())
@@ -143,14 +145,14 @@ func resolvePostgresCommandConfig(cmd *cobra.Command, dsn, schema string) (strin
 }
 
 func emitPostgresSchemaOutput(cmd *cobra.Command, out postgresSchemaOutput) error {
-	switch currentOutputMode() {
-	case outputJSON:
-		return emitJSON(cmd.OutOrStdout(), out)
-	case outputAgent:
+	switch cli.CurrentOutputMode() {
+	case cli.OutputJSON:
+		return cli.EmitJSON(cmd.OutOrStdout(), out)
+	case cli.OutputAgent:
 		_, err := fmt.Fprintf(cmd.OutOrStdout(),
 			"OK postgres_schema action=%s backend=%s schema=%s schema_version=%d status=%s\n",
-			agentValue(out.Action), agentValue(out.Backend), agentValue(out.Schema),
-			out.SchemaVersion, agentValue(out.Status))
+			cli.AgentValue(out.Action), cli.AgentValue(out.Backend), cli.AgentValue(out.Schema),
+			out.SchemaVersion, cli.AgentValue(out.Status))
 		return err
 	default:
 		_, err := fmt.Fprintf(cmd.OutOrStdout(), "Postgres schema %q is ready at version %d.\n",

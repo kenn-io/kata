@@ -6,13 +6,16 @@ import (
 	"testing"
 
 	"github.com/spf13/cobra"
+
+	"go.kenn.io/kata/internal/cli"
+	"go.kenn.io/kata/internal/cli/clitest"
 )
 
 // Help examples are copied verbatim by agents, so every advertised kata
 // command must still parse: the subcommand exists, the flags exist, and the
 // positional argument count is accepted. Nothing is executed.
 func TestHelpExamplesParse(t *testing.T) {
-	root := newRootCmd()
+	root := clitest.NewRootCmd()
 	walkVisibleHelp(root, func(cmd *cobra.Command) {
 		for i, source := range []string{cmd.Long, cmd.Example} {
 			lines, err := helpCommandLines(source, i == 0)
@@ -70,7 +73,7 @@ func TestValidateHelpCommandRejectsStaleExamples(t *testing.T) {
 // kataCommandGroups is keyed by command name, so a new or renamed command
 // would otherwise fall into an "Additional Commands" section.
 func TestHelpTopLevelCommandsHaveGroups(t *testing.T) {
-	for _, cmd := range newRootCmd().Commands() {
+	for _, cmd := range clitest.NewRootCmd().Commands() {
 		if cmd.IsAvailableCommand() && cmd.GroupID == "" {
 			t.Errorf("%s has no help group in kataCommandGroups", cmd.Name())
 		}
@@ -88,7 +91,7 @@ func TestKataGlobalFlags(t *testing.T) {
 	}
 	child := &cobra.Command{Use: "create"}
 	root.AddCommand(child)
-	if got, want := kataGlobalFlags(child), "--agent, --project <string>, -q/--quiet"; got != want {
+	if got, want := cli.KataGlobalFlags(child), "--agent, --project <string>, -q/--quiet"; got != want {
 		t.Fatalf("kataGlobalFlags = %q, want %q", got, want)
 	}
 }
@@ -136,7 +139,7 @@ func validateHelpCommand(line string) error {
 	if len(argv) == 0 || argv[0] != "kata" {
 		return fmt.Errorf("expected kata command")
 	}
-	root := newRootCmd()
+	root := clitest.NewRootCmd()
 	root.InitDefaultHelpCmd()
 	root.InitDefaultCompletionCmd()
 	cmd, rest, err := root.Find(argv[1:])

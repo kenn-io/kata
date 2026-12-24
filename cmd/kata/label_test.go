@@ -4,9 +4,12 @@ import (
 	"strings"
 	"testing"
 
+	"go.kenn.io/kata/internal/db"
+
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"go.kenn.io/kata/internal/db"
+
+	"go.kenn.io/kata/internal/cli"
 )
 
 func TestLabelAdd_HappyPath(t *testing.T) {
@@ -80,7 +83,7 @@ func TestLabel_RejectsEmptyLabel(t *testing.T) {
 		resetFlags(t)
 		_, err := runCLICapture(t, env, dir, args...)
 		require.Errorf(t, err, "args %v should reject", args)
-		ce := requireCLIError(t, err, ExitValidation)
+		ce := requireCLIError(t, err, cli.ExitValidation)
 		assert.Contains(t, ce.Message, "label must not be empty")
 	}
 }
@@ -113,7 +116,7 @@ func TestLabelRm_WithComment_AppendsComment(t *testing.T) {
 func TestCreate_RejectsWhitespaceLabel(t *testing.T) {
 	resetFlags(t)
 	_, _, err := executeRootCapture(t, t.Context(), "create", "title", "--label", "   ")
-	ce := requireCLIError(t, err, ExitValidation)
+	ce := requireCLIError(t, err, cli.ExitValidation)
 	assert.Contains(t, ce.Message, "label must not be empty")
 }
 
@@ -140,7 +143,7 @@ func TestLabelFilters(t *testing.T) {
 				t.Run(value, func(t *testing.T) {
 					for _, flag := range []string{"--label", "--no-label"} {
 						_, err := runCLICapture(t, env, dir, append(args, flag, value, "--json")...)
-						got := requireCLIError(t, err, ExitValidation)
+						got := requireCLIError(t, err, cli.ExitValidation)
 						assert.Equal(t, db.InvalidLabelMessage, got.Message)
 						assert.Equal(t, "validation", got.Code)
 					}

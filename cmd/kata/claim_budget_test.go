@@ -18,6 +18,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/kata/internal/api"
+	"go.kenn.io/kata/internal/cli"
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
@@ -34,7 +35,7 @@ func TestDaemonTransportPropagatesRequestTimeoutHeader(t *testing.T) {
 	t.Cleanup(srv.Close)
 
 	t.Setenv("KATA_HTTP_TIMEOUT", "12s")
-	hc, err := markDaemonHTTPClient(srv.URL, &http.Client{Timeout: envHTTPTimeout(defaultHTTPTimeout)})
+	hc, err := cli.MarkDaemonHTTPClient(srv.URL, &http.Client{Timeout: cli.EnvHTTPTimeout(cli.DefaultHTTPTimeout)})
 	require.NoError(t, err)
 
 	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, srv.URL+"/api/v1/ping", nil)
@@ -111,10 +112,10 @@ func TestClaim_StalledHubPushReturnsFederationOfflineNotDaemonUnavailable(t *tes
 
 	_, err = runCLICapture(t, spoke, dir, "--as", "tester", "claim", issue.ShortID, "--if-unowned", "--ttl", "2h")
 	require.Error(t, err)
-	cliErr := cliErrorForErr(err, true)
+	cliErr := cli.ErrorFor(err, true)
 	assert.Equal(t, "federation_offline", cliErr.Code, "expected federation_offline, got %+v", cliErr)
-	assert.Equal(t, kindFederationOffline, cliErr.Kind)
-	assert.Equal(t, ExitDaemonUnavail, cliErr.ExitCode)
+	assert.Equal(t, cli.KindFederationOffline, cliErr.Kind)
+	assert.Equal(t, cli.ExitDaemonUnavail, cliErr.ExitCode)
 	assert.Contains(t, cliErr.Message, "spoke-project")
 	assert.Contains(t, cliErr.Message, "claim was not sent")
 	assert.Zero(t, claimCalls.Load())
@@ -190,10 +191,10 @@ func TestClaim_StalledHubClaimReturnsPendingAndRetryRecovers(t *testing.T) {
 	_, err = runCLICapture(t, spoke, dir, "--as", "tester", "claim", issue.ShortID, "--if-unowned", "--ttl", "2h")
 	<-firstEntered
 	require.Error(t, err)
-	cliErr := cliErrorForErr(err, true)
+	cliErr := cli.ErrorFor(err, true)
 	assert.Equal(t, api.CodeClaimPending, cliErr.Code, "expected claim_pending, got %+v", cliErr)
-	assert.Equal(t, kindClaimPending, cliErr.Kind)
-	assert.Equal(t, ExitDaemonUnavail, cliErr.ExitCode)
+	assert.Equal(t, cli.KindClaimPending, cliErr.Kind)
+	assert.Equal(t, cli.ExitDaemonUnavail, cliErr.ExitCode)
 	assert.Contains(t, cliErr.Message, "spoke-project")
 
 	// Let Attempt 1 finish committing on the hub, then retry with the same command.

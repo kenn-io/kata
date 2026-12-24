@@ -11,6 +11,8 @@ import (
 
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kit/agenthook"
+
+	"go.kenn.io/kata/internal/cli"
 )
 
 func agentHooksStatusJSON(t *testing.T, args ...string) map[string]any {
@@ -222,7 +224,7 @@ func TestAgentHooksStatusUsage(t *testing.T) {
 		out, stderr, err := executeAgentHook(t, unreadableHookInput{}, append([]string{"agent-hook", "status"}, args...)...)
 		require.Error(t, err, strings.Join(args, " "))
 		require.Empty(t, out)
-		require.Equal(t, ExitUsage, exitCodeForErr(err, runEEntered), stderr)
+		require.Equal(t, cli.ExitUsage, cli.ExitCodeForErr(err, cli.RunEEntered), stderr)
 	}
 }
 

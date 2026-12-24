@@ -6,6 +6,8 @@ import (
 	"io"
 
 	"github.com/spf13/cobra"
+
+	"go.kenn.io/kata/internal/cli"
 	kataclient "go.kenn.io/kata/pkg/client"
 	"go.kenn.io/kata/pkg/client/generated"
 )
@@ -24,12 +26,12 @@ func newRestoreCmd() *cobra.Command {
 		Example: `  kata restore abc4 --agent`,
 		Args:    cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			ctx, baseURL, pid, issue, err := resolveIssueRefForWrite(cmd, args[0], false)
+			ctx, baseURL, pid, issue, err := cli.ResolveIssueRefForWrite(cmd, args[0], false)
 			if err != nil {
 				return err
 			}
-			actor, _ := resolveActor(ctx, flags.As, nil)
-			client, err := httpClientFor(ctx, baseURL)
+			actor, _ := cli.ResolveActor(ctx, cli.Flags.As, nil)
+			client, err := cli.HTTPClientFor(ctx, baseURL)
 			if err != nil {
 				return err
 			}
@@ -41,31 +43,31 @@ func newRestoreCmd() *cobra.Command {
 				PathParams: &generated.RestoreIssuePath{ProjectID: pid, Ref: issue.RefForAPI},
 				Body:       &generated.RestoreIssueBody{Actor: actor},
 			})
-			if err := externalCLITransportError(response, callErr); err != nil {
+			if err := cli.ExternalCLITransportError(response, callErr); err != nil {
 				return err
 			}
-			if err := externalCLIResponseError(response.StatusCode, response.Body, callErr); err != nil {
+			if err := cli.ExternalCLIResponseError(response.StatusCode, response.Body, callErr); err != nil {
 				return err
 			}
 			bs := response.Body
-			if currentOutputMode() == outputJSON {
-				return printMutationWithApplied(cmd, bs, nil, issue.ProjectName)
+			if cli.CurrentOutputMode() == cli.OutputJSON {
+				return cli.PrintMutationWithApplied(cmd, bs, nil, issue.ProjectName)
 			}
-			displayRef, err := mutationIssueRefForOutput(cmd, bs, issue.ProjectName)
+			displayRef, err := cli.MutationIssueRefForOutput(cmd, bs, issue.ProjectName)
 			if err != nil {
 				return err
 			}
-			if currentOutputMode() == outputAgent {
-				var m agentIssueMutation
+			if cli.CurrentOutputMode() == cli.OutputAgent {
+				var m cli.AgentIssueMutation
 				if err := json.Unmarshal(bs, &m); err != nil {
 					return err
 				}
 				m.Issue.ShortID = displayRef
-				return printAgentMutationDecoded(cmd.OutOrStdout(), "restore", m, true, func(w io.Writer, _ agentIssueMutation) error {
-					return writeAgentField(w, "Deleted", "false")
+				return cli.PrintAgentMutationDecoded(cmd.OutOrStdout(), "restore", m, true, func(w io.Writer, _ cli.AgentIssueMutation) error {
+					return cli.WriteAgentField(w, "Deleted", "false")
 				})
 			}
-			if !flags.Quiet && currentOutputMode() == outputHuman {
+			if !cli.Flags.Quiet && cli.CurrentOutputMode() == cli.OutputHuman {
 				_, err = fmt.Fprintf(cmd.OutOrStdout(), "%s restored\n", displayRef)
 				return err
 			}

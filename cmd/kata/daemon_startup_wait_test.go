@@ -17,13 +17,15 @@ import (
 
 	"github.com/gofrs/flock"
 	"github.com/stretchr/testify/require"
+	kitdaemon "go.kenn.io/kit/daemon"
+
+	"go.kenn.io/kata/internal/cli"
 	"go.kenn.io/kata/internal/client"
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/daemonruntime"
 	"go.kenn.io/kata/internal/db/sqlitestore"
 	"go.kenn.io/kata/internal/jsonl"
 	"go.kenn.io/kata/internal/telemetry"
-	kitdaemon "go.kenn.io/kit/daemon"
 )
 
 // A parent-controlled gate keeps the detached child alive until launch
@@ -321,10 +323,10 @@ func TestDetachedStartFixture(t *testing.T) {
 		return
 	}
 	if mode == "readiness-timeout" {
-		var targetErr *cliError
+		var targetErr *cli.Error
 		require.ErrorAs(t, err, &targetErr)
-		require.Equal(t, kindDaemonUnavail, targetErr.Kind)
-		require.Equal(t, ExitDaemonUnavail, targetErr.ExitCode)
+		require.Equal(t, cli.KindDaemonUnavail, targetErr.Kind)
+		require.Equal(t, cli.ExitDaemonUnavail, targetErr.ExitCode)
 		require.ErrorContains(t, err, client.ErrLocalDaemonUnreachable.Error())
 		require.ErrorContains(t, err, "daemon startup is still in progress after 1s")
 		require.Empty(t, result.Action)

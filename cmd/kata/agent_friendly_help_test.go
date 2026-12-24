@@ -6,11 +6,13 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
 	"go.kenn.io/kata/internal/agentguide"
+	"go.kenn.io/kata/internal/cli/clitest"
 )
 
 func TestAgentWorkflowHelpFollowsContract(t *testing.T) {
-	help := string(executeRoot(t, newRootCmd(), "--help"))
+	help := string(executeRoot(t, clitest.NewRootCmd(), "--help"))
 	_, workflow, found := strings.Cut(help, "Agent workflow (add --agent to each command):\n")
 	require.True(t, found, "root help must include the agent workflow")
 	require.True(t, strings.HasPrefix(workflow, "  kata agent setup "))
@@ -30,7 +32,7 @@ func TestAgentWorkflowHelpFollowsContract(t *testing.T) {
 	for _, command := range commands {
 		argv, err := splitHelpWords(command)
 		require.NoError(t, err)
-		cmd, _, err := newRootCmd().Find(argv[1:])
+		cmd, _, err := clitest.NewRootCmd().Find(argv[1:])
 		require.NoError(t, err)
 		if cmd.CommandPath() != "kata agent setup" {
 			assert.Contains(t, agentguide.Contract, cmd.CommandPath(), "workflow command must appear in the short contract")
@@ -45,7 +47,7 @@ func TestAgentWorkflowHelpFollowsContract(t *testing.T) {
 // which the root help renders for agents that rarely need it. Their help text
 // and examples are validated with every other command by TestHelpExamplesParse.
 func TestAgentFriendlyHelpGroupsAdministrationCommands(t *testing.T) {
-	root := newRootCmd()
+	root := clitest.NewRootCmd()
 	for _, path := range [][]string{{"teams"}, {"federation"}} {
 		cmd, _, err := root.Find(path)
 		if err != nil {
@@ -58,7 +60,7 @@ func TestAgentFriendlyHelpGroupsAdministrationCommands(t *testing.T) {
 	if !root.ContainsGroup("admin") {
 		t.Error("root command does not define the admin command group")
 	}
-	rootHelp := string(executeRoot(t, newRootCmd(), "--help"))
+	rootHelp := string(executeRoot(t, clitest.NewRootCmd(), "--help"))
 	if !strings.Contains(rootHelp, "Administer (rarely needed by agents):") {
 		t.Error("root help does not render the admin command group")
 	}

@@ -20,6 +20,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"go.kenn.io/kata/internal/cli"
 	"go.kenn.io/kata/internal/client"
 	kataclient "go.kenn.io/kata/pkg/client"
 )
@@ -41,7 +43,7 @@ func TestEnvHTTPTimeout(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			assertEnvDurationOverride(t, "KATA_HTTP_TIMEOUT", tc.env, def, tc.want, envHTTPTimeout)
+			assertEnvDurationOverride(t, "KATA_HTTP_TIMEOUT", tc.env, def, tc.want, cli.EnvHTTPTimeout)
 		})
 	}
 }
@@ -50,7 +52,7 @@ func TestLongRunningClientForLeavesResponseHeadersUnbounded(t *testing.T) {
 	resetFlags(t)
 	t.Setenv("KATA_HOME", t.TempDir())
 
-	c, err := longRunningClientFor(t.Context(), "http://127.0.0.1:7373")
+	c, err := cli.LongRunningClientFor(t.Context(), "http://127.0.0.1:7373")
 	if err != nil {
 		t.Fatalf("longRunningClientFor: %v", err)
 	}
@@ -72,14 +74,14 @@ func TestRemoteCommand_UnavailableMapsToCLIError(t *testing.T) {
 	if err == nil {
 		t.Fatal("expected error, got nil")
 	}
-	ce := cliErrorForErr(err, true)
-	if ce.Kind != kindDaemonUnavail {
-		t.Errorf("expected Kind=%v, got %v", kindDaemonUnavail, ce.Kind)
+	ce := cli.ErrorFor(err, true)
+	if ce.Kind != cli.KindDaemonUnavail {
+		t.Errorf("expected Kind=%v, got %v", cli.KindDaemonUnavail, ce.Kind)
 	}
-	if ce.ExitCode != ExitDaemonUnavail {
-		t.Errorf("expected ExitCode=%d, got %d", ExitDaemonUnavail, ce.ExitCode)
+	if ce.ExitCode != cli.ExitDaemonUnavail {
+		t.Errorf("expected ExitCode=%d, got %d", cli.ExitDaemonUnavail, ce.ExitCode)
 	}
-	assert.Equal(t, ExitDaemonUnavail, exitCodeForErr(err, true))
+	assert.Equal(t, cli.ExitDaemonUnavail, cli.ExitCodeForErr(err, true))
 	assert.Contains(t, stderr, `"kind":"daemon_unavailable"`)
 }
 
@@ -93,7 +95,7 @@ func TestFederationEnroll_UnavailableHubKeepsOperationalError(t *testing.T) {
 		"--hub-url", "http://127.0.0.1:1", "--spoke-instance", "example-spoke",
 		"--capabilities", "pull", "--actor", "user-a", "--json")
 	require.Error(t, err)
-	assert.Equal(t, ExitInternal, exitCodeForErr(err, true))
+	assert.Equal(t, cli.ExitInternal, cli.ExitCodeForErr(err, true))
 	assert.Contains(t, stderr, `"kind":"internal"`)
 	assert.NotContains(t, stderr, `"kind":"daemon_unavailable"`)
 }
@@ -127,18 +129,18 @@ func TestDaemonClients_ClassifyOnlyTheirOwnDialFailures(t *testing.T) {
 		url      func(context.Context, string) (*http.Client, error)
 		resolved func(context.Context, client.ResolvedDaemon) (*http.Client, error)
 	}{
-		{name: "default", url: httpClientFor, resolved: httpClientForResolved},
-		{name: "long-running", url: longRunningClientFor, resolved: longRunningClientForResolved},
-		{name: "streaming", url: streamingClientFor, resolved: streamingClientForResolved},
+		{name: "default", url: cli.HTTPClientFor, resolved: cli.HTTPClientForResolved},
+		{name: "long-running", url: cli.LongRunningClientFor, resolved: cli.LongRunningClientForResolved},
+		{name: "streaming", url: cli.StreamingClientFor, resolved: cli.StreamingClientForResolved},
 	} {
 		for _, resolved := range []bool{false, true} {
 			for _, target := range []struct {
 				name, url string
 				exit      int
 			}{
-				{name: "daemon", url: "http://127.0.0.1:1", exit: ExitDaemonUnavail},
-				{name: "same-origin redirect", url: sameOrigin.URL, exit: ExitDaemonUnavail},
-				{name: "redirect", url: redirect.URL, exit: ExitInternal},
+				{name: "daemon", url: "http://127.0.0.1:1", exit: cli.ExitDaemonUnavail},
+				{name: "same-origin redirect", url: sameOrigin.URL, exit: cli.ExitDaemonUnavail},
+				{name: "redirect", url: redirect.URL, exit: cli.ExitInternal},
 			} {
 				t.Run(fmt.Sprintf("%s/resolved=%t/%s", constructor.name, resolved, target.name), func(t *testing.T) {
 					var hc *http.Client
@@ -156,14 +158,14 @@ func TestDaemonClients_ClassifyOnlyTheirOwnDialFailures(t *testing.T) {
 						require.NoError(t, resp.Body.Close())
 					}
 					require.Error(t, err)
-					assert.Equal(t, target.exit, exitCodeForErr(fmt.Errorf("request failed: %w", err), true))
+					assert.Equal(t, target.exit, cli.ExitCodeForErr(fmt.Errorf("request failed: %w", err), true))
 				})
 			}
 		}
 	}
 
 	t.Run("redirect policy rejection is not a daemon transport failure", func(t *testing.T) {
-		hc, err := markDaemonHTTPClient(sameOrigin.URL, &http.Client{
+		hc, err := cli.MarkDaemonHTTPClient(sameOrigin.URL, &http.Client{
 			Timeout: 10 * time.Second,
 			CheckRedirect: func(*http.Request, []*http.Request) error {
 				return fmt.Errorf("redirect refused by policy")
@@ -177,16 +179,10 @@ func TestDaemonClients_ClassifyOnlyTheirOwnDialFailures(t *testing.T) {
 			require.NoError(t, resp.Body.Close())
 		}
 		require.Error(t, err)
-		var provenance daemonTransportProvenance
+		var provenance *cli.DaemonTransportError
 		assert.NotErrorAs(t, err, &provenance)
-		assert.Equal(t, ExitInternal, exitCodeForErr(err, true))
+		assert.Equal(t, cli.ExitInternal, cli.ExitCodeForErr(err, true))
 	})
-}
-
-type daemonTransportProvenance interface {
-	error
-	daemonPhase() string
-	selectedUnixSocket() bool
 }
 
 func TestDaemonClientClassifiesUnixFailuresAcrossGeneratedCall(t *testing.T) {
@@ -245,15 +241,15 @@ func TestDaemonClientClassifiesUnixFailuresAcrossGeneratedCall(t *testing.T) {
 			_, err := api.PingWithResponse(t.Context())
 
 			require.Error(t, err)
-			var provenance daemonTransportProvenance
+			var provenance *cli.DaemonTransportError
 			require.ErrorAs(t, err, &provenance)
-			assert.Equal(t, tt.wantPhase, provenance.daemonPhase())
-			assert.True(t, provenance.selectedUnixSocket())
+			assert.Equal(t, tt.wantPhase, provenance.Phase)
+			assert.True(t, provenance.UnixSocket)
 			var netErr net.Error
 			if assert.ErrorAs(t, err, &netErr) {
 				assert.Equal(t, tt.wantTime, netErr.Timeout())
 			}
-			assert.Equal(t, ExitDaemonUnavail, exitCodeForErr(err, true))
+			assert.Equal(t, cli.ExitDaemonUnavail, cli.ExitCodeForErr(err, true))
 		})
 	}
 
@@ -267,9 +263,9 @@ func TestDaemonClientClassifiesUnixFailuresAcrossGeneratedCall(t *testing.T) {
 
 		require.Error(t, err)
 		require.NotNil(t, resp)
-		var provenance daemonTransportProvenance
+		var provenance *cli.DaemonTransportError
 		assert.NotErrorAs(t, err, &provenance)
-		assert.Equal(t, ExitInternal, exitCodeForErr(err, true))
+		assert.Equal(t, cli.ExitInternal, cli.ExitCodeForErr(err, true))
 	})
 
 	t.Run("complete structured error keeps API classification", func(t *testing.T) {
@@ -283,9 +279,9 @@ func TestDaemonClientClassifiesUnixFailuresAcrossGeneratedCall(t *testing.T) {
 
 		require.Error(t, err)
 		require.NotNil(t, resp)
-		var provenance daemonTransportProvenance
+		var provenance *cli.DaemonTransportError
 		assert.NotErrorAs(t, err, &provenance)
-		classified := cliErrorForErr(externalCLIResponseError(resp.StatusCode, resp.Body, err), true)
+		classified := cli.ErrorFor(cli.ExternalCLIResponseError(resp.StatusCode, resp.Body, err), true)
 		assert.Equal(t, "temporary_failure", classified.Code)
 		assert.Equal(t, "try later", classified.Message)
 	})
@@ -298,24 +294,24 @@ func TestDaemonTransportErrorOutputModes(t *testing.T) {
 	_, err := api.PingWithResponse(t.Context())
 	require.Error(t, err)
 
-	classified := cliErrorForErr(err, true)
-	assert.Equal(t, kindDaemonUnavail, classified.Kind)
-	assert.Equal(t, ExitDaemonUnavail, classified.ExitCode)
+	classified := cli.ErrorFor(err, true)
+	assert.Equal(t, cli.KindDaemonUnavail, classified.Kind)
+	assert.Equal(t, cli.ExitDaemonUnavail, classified.ExitCode)
 	assert.Equal(t, "local Unix-socket daemon timed out while reading response headers", classified.Message)
 
-	for _, mode := range []outputMode{outputHuman, outputJSON, outputAgent} {
+	for _, mode := range []cli.OutputMode{cli.OutputHuman, cli.OutputJSON, cli.OutputAgent} {
 		var out bytes.Buffer
-		emitErrorForMode(&out, err, mode, true)
+		cli.EmitErrorForMode(&out, err, mode, true)
 		assert.NotContains(t, out.String(), "kata.invalid")
 		assert.NotContains(t, out.String(), "http://")
 		assert.Contains(t, out.String(), classified.Message)
 	}
 
 	var jsonOut bytes.Buffer
-	emitErrorForMode(&jsonOut, err, outputJSON, true)
+	cli.EmitErrorForMode(&jsonOut, err, cli.OutputJSON, true)
 	envelope := parseErrorEnvelope(t, jsonOut.Bytes())
-	assert.Equal(t, string(kindDaemonUnavail), envelope.Error.Kind)
-	assert.Equal(t, ExitDaemonUnavail, envelope.Error.ExitCode)
+	assert.Equal(t, string(cli.KindDaemonUnavail), envelope.Error.Kind)
+	assert.Equal(t, cli.ExitDaemonUnavail, envelope.Error.ExitCode)
 }
 
 func TestDaemonClientPreTransmissionFailure(t *testing.T) {
@@ -332,7 +328,7 @@ func TestDaemonClientPreTransmissionFailure(t *testing.T) {
 			name = "canceled request"
 		}
 		t.Run(name, func(t *testing.T) {
-			hc, err := markDaemonHTTPClient(server.URL, &http.Client{})
+			hc, err := cli.MarkDaemonHTTPClient(server.URL, &http.Client{})
 			require.NoError(t, err)
 			ctx, cancel := context.WithCancel(t.Context())
 			t.Cleanup(cancel)
@@ -352,7 +348,7 @@ func TestDaemonClientPreTransmissionFailure(t *testing.T) {
 			assert.Zero(t, requests.Load())
 
 			for _, commandErr := range []error{err, createRequestError(err, false)} {
-				classified := cliErrorForErr(commandErr, true)
+				classified := cli.ErrorFor(commandErr, true)
 				assert.Equal(t, "daemon_unavailable", classified.Code)
 				assert.NotContains(t, classified.Message, "mutation result may be unknown")
 				assert.NotContains(t, classified.Message, "create outcome unknown")
@@ -396,21 +392,21 @@ func TestDaemonTransportErrorMutationUncertainty(t *testing.T) {
 	for _, failure := range failures {
 		for _, method := range methods {
 			t.Run(failure.name+"/"+method.method, func(t *testing.T) {
-				err := &daemonTransportError{
-					selectedOrigin:      "http://kata.invalid",
-					unixSocket:          true,
-					method:              method.method,
-					phase:               failure.phase,
-					possiblyTransmitted: failure.possiblyTransmitted,
-					cause:               failure.cause,
+				err := &cli.DaemonTransportError{
+					SelectedOrigin:      "http://kata.invalid",
+					UnixSocket:          true,
+					Method:              method.method,
+					Phase:               failure.phase,
+					PossiblyTransmitted: failure.possiblyTransmitted,
+					Cause:               failure.cause,
 				}
 
-				classified := cliErrorForErr(err, true)
+				classified := cli.ErrorFor(err, true)
 
 				wantUnknown := failure.possiblyTransmitted && !method.safe
 				assert.Equal(t, wantUnknown, strings.Contains(classified.Message, "mutation result may be unknown"))
-				assert.Equal(t, kindDaemonUnavail, classified.Kind)
-				assert.Equal(t, ExitDaemonUnavail, classified.ExitCode)
+				assert.Equal(t, cli.KindDaemonUnavail, classified.Kind)
+				assert.Equal(t, cli.ExitDaemonUnavail, classified.ExitCode)
 			})
 		}
 	}
@@ -441,7 +437,7 @@ func TestSameOriginRedirectPreservesMutationUncertainty(t *testing.T) {
 				<-r.Context().Done()
 			}))
 			t.Cleanup(server.Close)
-			hc, err := markDaemonHTTPClient(server.URL, &http.Client{Timeout: 100 * time.Millisecond}) //nolint:kennlint // deadlinetest: the redirected handler waits for cancellation; the test asserts timeout provenance
+			hc, err := cli.MarkDaemonHTTPClient(server.URL, &http.Client{Timeout: 100 * time.Millisecond}) //nolint:kennlint // deadlinetest: the redirected handler waits for cancellation; the test asserts timeout provenance
 			require.NoError(t, err)
 			req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, server.URL+"/start", nil)
 			require.NoError(t, err)
@@ -450,15 +446,15 @@ func TestSameOriginRedirectPreservesMutationUncertainty(t *testing.T) {
 
 			require.Error(t, err)
 			if tt.crossOrigin {
-				var provenance daemonTransportProvenance
+				var provenance *cli.DaemonTransportError
 				assert.NotErrorAs(t, err, &provenance)
-				assert.NotContains(t, cliErrorForErr(err, true).Message, "mutation result may be unknown")
+				assert.NotContains(t, cli.ErrorFor(err, true).Message, "mutation result may be unknown")
 				return
 			}
-			transportErr, ok := errors.AsType[*daemonTransportError](err)
+			transportErr, ok := errors.AsType[*cli.DaemonTransportError](err)
 			require.True(t, ok)
-			assert.Equal(t, http.MethodPost, transportErr.method)
-			assert.Contains(t, cliErrorForErr(err, true).Message, "mutation result may be unknown")
+			assert.Equal(t, http.MethodPost, transportErr.Method)
+			assert.Contains(t, cli.ErrorFor(err, true).Message, "mutation result may be unknown")
 		})
 	}
 }
@@ -473,7 +469,7 @@ func TestSameOriginRedirectFinalBodyFailurePreservesMutationUncertainty(t *testi
 		_, _ = w.Write([]byte("short"))
 	}))
 	t.Cleanup(server.Close)
-	hc, err := markDaemonHTTPClient(server.URL, &http.Client{Timeout: time.Second})
+	hc, err := cli.MarkDaemonHTTPClient(server.URL, &http.Client{Timeout: time.Second})
 	require.NoError(t, err)
 	req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, server.URL+"/start", nil)
 	require.NoError(t, err)
@@ -484,11 +480,11 @@ func TestSameOriginRedirectFinalBodyFailurePreservesMutationUncertainty(t *testi
 	_, err = io.ReadAll(resp.Body)
 
 	require.Error(t, err)
-	transportErr, ok := errors.AsType[*daemonTransportError](err)
+	transportErr, ok := errors.AsType[*cli.DaemonTransportError](err)
 	require.True(t, ok)
-	assert.Equal(t, "body", transportErr.phase)
-	assert.Equal(t, http.MethodPost, transportErr.method)
-	assert.Contains(t, cliErrorForErr(err, true).Message, "mutation result may be unknown")
+	assert.Equal(t, "body", transportErr.Phase)
+	assert.Equal(t, http.MethodPost, transportErr.Method)
+	assert.Contains(t, cli.ErrorFor(err, true).Message, "mutation result may be unknown")
 }
 
 func TestSameOriginRedirectFinalBodyCloseStopsRequestBudget(t *testing.T) {
@@ -500,25 +496,25 @@ func TestSameOriginRedirectFinalBodyCloseStopsRequestBudget(t *testing.T) {
 		_, _ = w.Write([]byte("complete"))
 	}))
 	t.Cleanup(server.Close)
-	hc, err := markDaemonHTTPClient(server.URL, &http.Client{Timeout: time.Second})
+	hc, err := cli.MarkDaemonHTTPClient(server.URL, &http.Client{Timeout: time.Second})
 	require.NoError(t, err)
 	req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, server.URL+"/start", nil)
 	require.NoError(t, err)
 
 	resp, err := hc.Do(req) //nolint:gosec // loopback fixture only
 	require.NoError(t, err)
-	state := daemonBudgetFromContext(resp.Request.Context())
+	state := cli.DaemonBudgetFromContext(resp.Request.Context())
 	require.NotNil(t, state)
 	select {
-	case <-state.ctx.Done():
+	case <-state.Ctx.Done():
 		t.Fatal("request budget stopped before final response body closed")
 	default:
 	}
 
 	require.NoError(t, resp.Body.Close())
 	select {
-	case <-state.ctx.Done():
-		require.ErrorIs(t, state.ctx.Err(), context.Canceled, "the 1s client timeout ended the budget, not the body close")
+	case <-state.Ctx.Done():
+		require.ErrorIs(t, state.Ctx.Err(), context.Canceled, "the 1s client timeout ended the budget, not the body close")
 	case <-time.After(5 * time.Second):
 		t.Fatal("request budget did not stop when final response body closed")
 	}
@@ -548,7 +544,7 @@ func newUnixGeneratedTestClient(t *testing.T, handler http.Handler, timeout time
 		_ = listener.Close()
 	})
 
-	httpClient, err := httpClientForResolved(t.Context(), client.ResolvedDaemon{
+	httpClient, err := cli.HTTPClientForResolved(t.Context(), client.ResolvedDaemon{
 		BaseURL:    client.UnixBase,
 		UnixSocket: socketPath,
 	})
@@ -559,7 +555,7 @@ func newUnixGeneratedTestClient(t *testing.T, handler http.Handler, timeout time
 }
 
 func TestDaemonDialTimeoutDoesNotClaimCreateOutcomeUnknown(t *testing.T) {
-	hc, err := markDaemonHTTPClient("https://daemon.example", &http.Client{
+	hc, err := cli.MarkDaemonHTTPClient("https://daemon.example", &http.Client{
 		Transport: roundTripFunc(func(*http.Request) (*http.Response, error) {
 			return nil, &net.OpError{Op: "dial", Net: "tcp", Err: &net.DNSError{IsTimeout: true}}
 		}),
@@ -569,9 +565,9 @@ func TestDaemonDialTimeoutDoesNotClaimCreateOutcomeUnknown(t *testing.T) {
 	require.NoError(t, err)
 	_, err = hc.Do(req) //nolint:gosec // fixture transport does not make network requests
 	require.Error(t, err)
-	classified := cliErrorForErr(createRequestError(err, false), true)
+	classified := cli.ErrorFor(createRequestError(err, false), true)
 	assert.Equal(t, "daemon_unavailable", classified.Code)
-	assert.Equal(t, ExitDaemonUnavail, classified.ExitCode)
+	assert.Equal(t, cli.ExitDaemonUnavail, classified.ExitCode)
 	assert.NotContains(t, classified.Message, "outcome unknown")
 	assert.NotContains(t, classified.Message, "mutation result may be unknown")
 }
@@ -582,7 +578,7 @@ func TestEnsureDaemonResolvedPreservesInjectedResolution(t *testing.T) {
 	t.Setenv("KATA_AUTH_TOKEN", "injected-token")
 	ctx := context.WithValue(t.Context(), client.BaseURLKey{}, "https://daemon.example")
 
-	resolved, err := ensureDaemonResolved(ctx)
+	resolved, err := cli.EnsureDaemonResolved(ctx)
 	require.NoError(t, err)
 	assert.Equal(t, client.DaemonSourceInjected, resolved.Source)
 	assert.Equal(t, "https://daemon.example", resolved.BaseURL)
@@ -596,7 +592,7 @@ func TestDiscoverDaemonResolvedPreservesInjectedResolution(t *testing.T) {
 	t.Setenv("KATA_TRUST_PRIVATE_NETWORK", "1")
 	ctx := context.WithValue(t.Context(), client.BaseURLKey{}, "https://daemon.example")
 
-	resolved, err := discoverDaemonResolved(ctx)
+	resolved, err := cli.DiscoverDaemonResolved(ctx)
 	require.NoError(t, err)
 	assert.Equal(t, client.DaemonSourceInjected, resolved.Source)
 	assert.Equal(t, "https://daemon.example", resolved.BaseURL)
@@ -621,9 +617,9 @@ func TestHTTPClientForResolvedUsesResolvedPolicy(t *testing.T) {
 		name string
 		new  func(context.Context, client.ResolvedDaemon) (*http.Client, error)
 	}{
-		{name: "default", new: httpClientForResolved},
-		{name: "long running", new: longRunningClientForResolved},
-		{name: "streaming", new: streamingClientForResolved},
+		{name: "default", new: cli.HTTPClientForResolved},
+		{name: "long running", new: cli.LongRunningClientForResolved},
+		{name: "streaming", new: cli.StreamingClientForResolved},
 	}
 	for _, tt := range constructors {
 		t.Run(tt.name, func(t *testing.T) {
@@ -640,7 +636,7 @@ func TestHTTPClientForResolvedRefusesUnsafeTargetWithoutPolicy(t *testing.T) {
 	t.Setenv("KATA_AUTH_TOKEN", "")
 	t.Setenv("KATA_ALLOW_INSECURE", "")
 
-	_, err := httpClientForResolved(t.Context(), client.ResolvedDaemon{
+	_, err := cli.HTTPClientForResolved(t.Context(), client.ResolvedDaemon{
 		Source:  client.DaemonSourceNamedCatalog,
 		BaseURL: "http://daemon.example:7777",
 		Token:   "catalog-token",
@@ -666,7 +662,7 @@ func TestHTTPClientForCompatibilityCarriesMatchedAllowInsecure(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			resetFlags(t)
 			workspace := t.TempDir()
-			flags.Workspace = workspace
+			cli.Flags.Workspace = workspace
 			t.Setenv("KATA_HOME", t.TempDir())
 			require.NoError(t, os.WriteFile(filepath.Join(workspace, ".kata.toml"), []byte(
 				"version = 1\n\n[project]\nidentity = \"example.test/spoke-project\"\nname = \"spoke-project\"\n",
@@ -678,7 +674,7 @@ func TestHTTPClientForCompatibilityCarriesMatchedAllowInsecure(t *testing.T) {
 			require.NoError(t, os.WriteFile(filepath.Join(workspace, ".kata.local.toml"),
 				[]byte(localConfig), 0o600))
 
-			got, err := httpClientFor(t.Context(), baseURL)
+			got, err := cli.HTTPClientFor(t.Context(), baseURL)
 			if tt.wantErr {
 				require.Error(t, err)
 				assert.Nil(t, got)
@@ -710,7 +706,7 @@ func TestEnsureDaemonHTTPClientForUsesNamedCatalogCredential(t *testing.T) {
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			resetFlags(t)
-			flags.Daemon = "shared"
+			cli.Flags.Daemon = "shared"
 			t.Setenv("KATA_AUTH_TOKEN", tt.authOverride)
 			t.Setenv("KATA_SHARED_TOKEN", tt.tokenEnv)
 
@@ -737,9 +733,9 @@ url = "`+srv.URL+`"
 `+tt.catalogAuth+`
 `), 0o600))
 
-			baseURL, err := ensureDaemon(t.Context())
+			baseURL, err := cli.EnsureDaemon(t.Context())
 			require.NoError(t, err)
-			hc, err := httpClientFor(t.Context(), baseURL)
+			hc, err := cli.HTTPClientFor(t.Context(), baseURL)
 			require.NoError(t, err)
 			req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, baseURL+"/protected", nil)
 			require.NoError(t, err)
@@ -782,9 +778,9 @@ url = "`+srv.URL+`"
 token = "catalog-token"
 `), 0o600))
 
-	baseURL, err := ensureDaemon(t.Context())
+	baseURL, err := cli.EnsureDaemon(t.Context())
 	require.NoError(t, err)
-	hc, err := httpClientFor(t.Context(), baseURL)
+	hc, err := cli.HTTPClientFor(t.Context(), baseURL)
 	require.NoError(t, err)
 	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, baseURL+"/protected", nil)
 	require.NoError(t, err)
@@ -815,8 +811,8 @@ func TestLocalProfileCompatibilityClientsKeepResolvedCredential(t *testing.T) {
 	}))
 	defer server.Close()
 	resolved := client.ResolvedDaemon{BaseURL: server.URL, Token: "work-token", LocalProfile: &client.LocalProfileIdentity{Home: t.TempDir()}}
-	ctx := context.WithValue(t.Context(), resolvedDaemonContextKey{}, resolved)
-	for _, build := range []func(context.Context, string) (*http.Client, error){httpClientFor, longRunningClientFor, streamingClientFor, federationSpokeHTTPClient} {
+	ctx := context.WithValue(t.Context(), cli.ResolvedDaemonContextKey{}, resolved)
+	for _, build := range []func(context.Context, string) (*http.Client, error){cli.HTTPClientFor, cli.LongRunningClientFor, cli.StreamingClientFor, federationSpokeHTTPClient} {
 		hc, err := build(ctx, server.URL)
 		require.NoError(t, err)
 		req, err := http.NewRequestWithContext(ctx, http.MethodGet, server.URL+"/api/v1/projects", nil)
@@ -846,7 +842,7 @@ func TestTeammateCLIClientComposition(t *testing.T) {
 		r.Header.Set("X-Kata-Teammate", "inherited")
 		return nil
 	}}
-	hc, err := markDaemonHTTPClient(selected.URL, caller)
+	hc, err := cli.MarkDaemonHTTPClient(selected.URL, caller)
 	require.NoError(t, err)
 	ctx := kataclient.WithTeammate(t.Context(), "worker-1")
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, selected.URL+"/api/v1/projects/1/issues/abc1/actions/reopen", strings.NewReader(`{}`))

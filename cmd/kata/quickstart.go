@@ -7,6 +7,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"go.kenn.io/kata/internal/agentguide"
+	"go.kenn.io/kata/internal/cli"
 )
 
 const hooklessQuickstartText = `
@@ -85,22 +86,22 @@ The managed contract format stays static.
   kata quickstart --agent`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			if currentOutputMode() == outputContract {
+			if cli.CurrentOutputMode() == cli.OutputContract {
 				_, err := fmt.Fprint(cmd.OutOrStdout(), agentContractText)
 				return err
 			}
 			full := agentguide.Quickstart() + optionalSetupText
-			switch currentOutputMode() {
-			case outputJSON:
+			switch cli.CurrentOutputMode() {
+			case cli.OutputJSON:
 				var buf bytes.Buffer
-				if err := emitJSON(&buf, map[string]string{
+				if err := cli.EmitJSON(&buf, map[string]string{
 					"quickstart": full,
 				}); err != nil {
 					return err
 				}
 				_, err := fmt.Fprint(cmd.OutOrStdout(), buf.String())
 				return err
-			case outputAgent:
+			case cli.OutputAgent:
 				_, err := fmt.Fprint(cmd.OutOrStdout(), "OK quickstart\n"+agentQuickstartCompactText+optionalSetupText)
 				return err
 			}

@@ -6,6 +6,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"go.kenn.io/kata/internal/cli"
 )
 
 func TestAssign_RoundTrip(t *testing.T) {
@@ -76,7 +78,7 @@ func TestUnassign_ExpectOwnerMismatchDoesNotAppendComment(t *testing.T) {
 	_, err := runCLICapture(t, env, dir, "unassign", ref,
 		"--expect-owner", "agent-a", "--comment", "release if unchanged")
 
-	cliErr := requireCLIError(t, err, ExitConflict)
+	cliErr := requireCLIError(t, err, cli.ExitConflict)
 	assert.Equal(t, "owner_mismatch", cliErr.Code)
 	got := fetchIssueViaHTTPWithComments(t, env, pid, ref)
 	assert.Empty(t, got.Comments)
@@ -89,7 +91,7 @@ func TestUnassign_BlankExpectOwnerIsValidationError(t *testing.T) {
 
 			_, err := runCLICapture(t, env, dir, "unassign", ref, "--expect-owner", expected)
 
-			cliErr := requireCLIError(t, err, ExitValidation)
+			cliErr := requireCLIError(t, err, cli.ExitValidation)
 			assert.Contains(t, cliErr.Message, "--expect-owner")
 		})
 	}

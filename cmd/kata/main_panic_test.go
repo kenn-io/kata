@@ -12,6 +12,8 @@ import (
 	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"go.kenn.io/kata/internal/cli"
 )
 
 // The explicit CLI contract is that a panic is an internal error (exit 1),
@@ -21,7 +23,7 @@ func TestCLIPanicExit(t *testing.T) {
 		for _, mode := range []string{"human", "json", "agent"} {
 			t.Run(phase+"/"+mode, func(t *testing.T) {
 				stdout, stderr, code := runCLIPanicProcess(t, phase, "version", "--format", mode)
-				assert.Equal(t, ExitInternal, code, stderr)
+				assert.Equal(t, cli.ExitInternal, code, stderr)
 				if phase == "initialize" {
 					assert.Empty(t, stdout)
 				}
@@ -39,7 +41,7 @@ func TestCLIPanicExit(t *testing.T) {
 					}
 					require.NoError(t, json.Unmarshal([]byte(stderr), &envelope))
 					assert.Equal(t, "internal", envelope.Error.Kind)
-					assert.Equal(t, ExitInternal, envelope.Error.ExitCode)
+					assert.Equal(t, cli.ExitInternal, envelope.Error.ExitCode)
 					assert.Contains(t, envelope.Error.Hint, "report")
 				case "agent":
 					assert.Contains(t, stderr, "ERR ")

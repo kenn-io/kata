@@ -7,13 +7,13 @@ import (
 	"fmt"
 	"strings"
 
-	kataclient "go.kenn.io/kata/pkg/client"
-	"go.kenn.io/kata/pkg/client/generated"
-
 	"github.com/spf13/cobra"
 
 	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/authorname"
+	"go.kenn.io/kata/internal/cli"
+	kataclient "go.kenn.io/kata/pkg/client"
+	"go.kenn.io/kata/pkg/client/generated"
 )
 
 func newAuditClosesCmd() *cobra.Command {
@@ -38,19 +38,19 @@ analysis. The text output is a wide table; pass --json for tooling.`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			ctx := cmd.Context()
-			start, err := resolveStartPath(flags.Workspace)
+			start, err := cli.ResolveStartPath(cli.Flags.Workspace)
 			if err != nil {
 				return err
 			}
-			ctx, baseURL, err := ensureDaemonContext(ctx)
+			ctx, baseURL, err := cli.EnsureDaemonContext(ctx)
 			if err != nil {
 				return err
 			}
-			pid, err := resolveProjectID(ctx, baseURL, start)
+			pid, err := cli.ResolveProjectID(ctx, baseURL, start)
 			if err != nil {
 				return err
 			}
-			client, err := httpClientFor(ctx, baseURL)
+			client, err := cli.HTTPClientFor(ctx, baseURL)
 			if err != nil {
 				return err
 			}
@@ -59,23 +59,23 @@ analysis. The text output is a wide table; pass --json for tooling.`,
 				return err
 			}
 			response, callErr := apiClient.AuditClosesWithResponse(ctx, &generated.AuditClosesRequestOptions{Query: &generated.AuditClosesQuery{ProjectID: pid, Since: &since, Until: &until, Actor: &actor, Parent: &parent, Reason: &reason, NoEvidence: &noEvidence}})
-			if err := externalCLITransportError(response, callErr); err != nil {
+			if err := cli.ExternalCLITransportError(response, callErr); err != nil {
 				return err
 			}
-			if err := externalCLIResponseError(response.StatusCode, response.Body, callErr); err != nil {
+			if err := cli.ExternalCLIResponseError(response.StatusCode, response.Body, callErr); err != nil {
 				return err
 			}
 			bs := response.Body
-			mode := currentOutputMode()
-			if mode == outputJSON {
+			mode := cli.CurrentOutputMode()
+			if mode == cli.OutputJSON {
 				var buf bytes.Buffer
-				if err := emitJSON(&buf, jsontext.Value(bs)); err != nil {
+				if err := cli.EmitJSON(&buf, jsontext.Value(bs)); err != nil {
 					return err
 				}
 				_, err := fmt.Fprint(cmd.OutOrStdout(), buf.String())
 				return err
 			}
-			if mode == outputAgent {
+			if mode == cli.OutputAgent {
 				return printAuditClosesAgent(cmd, bs)
 			}
 			return printAuditClosesTable(cmd, bs)
@@ -145,21 +145,21 @@ func printAuditClosesAgent(cmd *cobra.Command, bs []byte) error {
 		return err
 	}
 	for _, r := range resp.Rows {
-		fields := []agentField{
-			agentRowField("time", r.Time),
-			agentRowField("actor", authorname.Display(r.Actor)),
-			agentRowField("issue", r.Issue),
+		fields := []cli.AgentField{
+			cli.AgentRowField("time", r.Time),
+			cli.AgentRowField("actor", authorname.Display(r.Actor)),
+			cli.AgentRowField("issue", r.Issue),
 		}
 		if r.Parent != "" {
-			fields = append(fields, agentRowField("parent", r.Parent))
+			fields = append(fields, cli.AgentRowField("parent", r.Parent))
 		}
 		fields = append(fields,
-			agentRowField("reason", r.Reason),
-			agentRowListField("evidence", r.EvidenceTypes),
-			agentRowListField("flags", r.Flags),
-			agentRowField("actor_filter", r.Actor),
+			cli.AgentRowField("reason", r.Reason),
+			cli.AgentRowListField("evidence", r.EvidenceTypes),
+			cli.AgentRowListField("flags", r.Flags),
+			cli.AgentRowField("actor_filter", r.Actor),
 		)
-		if err := writeAgentKVRow(out, fields...); err != nil {
+		if err := cli.WriteAgentKVRow(out, fields...); err != nil {
 			return err
 		}
 	}

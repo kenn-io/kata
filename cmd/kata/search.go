@@ -14,13 +14,15 @@ import (
 	"unicode/utf8"
 
 	"github.com/spf13/cobra"
+	"golang.org/x/text/unicode/norm"
+
+	"go.kenn.io/kata/internal/cli"
 	"go.kenn.io/kata/internal/client"
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/searchhint"
 	"go.kenn.io/kata/internal/textsafe"
 	kataclient "go.kenn.io/kata/pkg/client"
 	"go.kenn.io/kata/pkg/client/generated"
-	"golang.org/x/text/unicode/norm"
 )
 
 // newSearchCmd returns the cobra.Command for `kata search`. It calls the
@@ -54,14 +56,14 @@ per match.`,
 			// multi-term query is needless friction.
 			query := strings.Join(args, " ")
 			if strings.TrimSpace(query) == "" {
-				return &cliError{Message: "query must be non-empty", Kind: kindValidation, ExitCode: ExitValidation}
+				return &cli.Error{Message: "query must be non-empty", Kind: cli.KindValidation, ExitCode: cli.ExitValidation}
 			}
 			// defaulted is the status [search].default_status applied, when
 			// --status was omitted.
 			defaulted := ""
 			if cmd.Flags().Changed("status") {
 				if issueStatus != "open" && issueStatus != "closed" && issueStatus != "all" {
-					return &cliError{Message: "--status must be open, closed or all", Kind: kindValidation, ExitCode: ExitValidation}
+					return &cli.Error{Message: "--status must be open, closed or all", Kind: cli.KindValidation, ExitCode: cli.ExitValidation}
 				}
 			} else {
 				configured, err := config.ReadSearchDefaultStatus()
@@ -69,7 +71,7 @@ per match.`,
 					if _, ok := errors.AsType[*os.PathError](err); ok {
 						return err
 					}
-					return &cliError{Message: err.Error(), Kind: kindValidation, ExitCode: ExitValidation}
+					return &cli.Error{Message: err.Error(), Kind: cli.KindValidation, ExitCode: cli.ExitValidation}
 				}
 				if configured != "" {
 					defaulted = configured
@@ -91,7 +93,7 @@ per match.`,
 				}
 			}
 			if modeFlags > 1 {
-				return &cliError{Message: "--lexical, --hybrid, and --semantic are mutually exclusive", Kind: kindValidation, ExitCode: ExitValidation}
+				return &cli.Error{Message: "--lexical, --hybrid, and --semantic are mutually exclusive", Kind: cli.KindValidation, ExitCode: cli.ExitValidation}
 			}
 			mode := ""
 			switch {
@@ -103,45 +105,45 @@ per match.`,
 				mode = "semantic"
 			}
 			if cursor != "" && !lexical {
-				return &cliError{Message: "--cursor requires --lexical", Kind: kindValidation, ExitCode: ExitValidation}
+				return &cli.Error{Message: "--cursor requires --lexical", Kind: cli.KindValidation, ExitCode: cli.ExitValidation}
 			}
 			// Mirror list / ready / events validation (hammer-test
 			// finding #5): --limit 0/-1 used to be silently treated
 			// as "no limit" because the request only set the param
-			// when limit > 0. Reject with kindValidation so the user
+			// when limit > 0. Reject with KindValidation so the user
 			// sees what actually happened.
 			if limit <= 0 {
-				return &cliError{Message: "--limit must be a positive integer", Kind: kindValidation, ExitCode: ExitValidation}
+				return &cli.Error{Message: "--limit must be a positive integer", Kind: cli.KindValidation, ExitCode: cli.ExitValidation}
 			}
 			if err := normalizeLabelFilters(labels, noLabels); err != nil {
 				return err
 			}
 			ctx := cmd.Context()
-			start, err := resolveStartPath(flags.Workspace)
+			start, err := cli.ResolveStartPath(cli.Flags.Workspace)
 			if err != nil {
 				return err
 			}
-			daemon, err := dialDaemon(ctx)
+			daemon, err := cli.DialDaemon(ctx)
 			if err != nil {
 				return err
 			}
-			ctx, baseURL := daemon.ctx, daemon.baseURL
-			pid, projectName, err := resolveProjectIDAndName(ctx, baseURL, start)
+			ctx, baseURL := daemon.Ctx, daemon.BaseURL
+			pid, projectName, err := cli.ResolveProjectIDAndName(ctx, baseURL, start)
 			if err != nil {
 				return err
 			}
-			client := daemon.client
+			client := daemon.Client
 			if lexical {
-				if err := requireDaemonAPIVersion(ctx, client, baseURL, apiVersionDiscoveryPagination, "lexical search pagination"); err != nil {
+				if err := cli.RequireDaemonAPIVersion(ctx, client, baseURL, cli.APIVersionDiscoveryPagination, "lexical search pagination"); err != nil {
 					return err
 				}
 			} else if statusFilter != "" {
-				if err := requireDaemonAPIVersion(ctx, client, baseURL, apiVersionSearchStatus, "status-filtered search"); err != nil {
+				if err := cli.RequireDaemonAPIVersion(ctx, client, baseURL, cli.APIVersionSearchStatus, "status-filtered search"); err != nil {
 					return err
 				}
 			} else if len(labels) > 0 || len(noLabels) > 0 {
-				if err := requireDaemonAPIVersion(ctx, client, baseURL,
-					apiVersionReadyAndSearchFilters, "filtered search"); err != nil {
+				if err := cli.RequireDaemonAPIVersion(ctx, client, baseURL,
+					cli.APIVersionReadyAndSearchFilters, "filtered search"); err != nil {
 					return err
 				}
 			}
@@ -168,10 +170,10 @@ per match.`,
 			response, callErr := apiClient.SearchIssuesWithResponse(ctx, &generated.SearchIssuesRequestOptions{
 				PathParams: &generated.SearchIssuesPath{ProjectID: pid}, Query: params,
 			})
-			if err := externalCLITransportError(response, callErr); err != nil {
+			if err := cli.ExternalCLITransportError(response, callErr); err != nil {
 				return err
 			}
-			if err := externalCLIResponseError(response.StatusCode, response.Body, callErr); err != nil {
+			if err := cli.ExternalCLIResponseError(response.StatusCode, response.Body, callErr); err != nil {
 				return err
 			}
 			bs := response.Body
@@ -186,25 +188,25 @@ per match.`,
 				// semantically.
 				if hints == nil {
 					for _, hint := range searchhint.EmptyLexical(r.Query, r.Mode, len(r.Results), cursor == "") {
-						hints = append(hints, cliHint{Code: hint.Code, Message: hint.Message})
+						hints = append(hints, cli.Hint{Code: hint.Code, Message: hint.Message})
 					}
 				}
-				if bs, err = reportHint(cmd, bs, hints...); err != nil {
+				if bs, err = cli.ReportHint(cmd, bs, hints...); err != nil {
 					return err
 				}
 			}
 			if err := printSearchResults(cmd, bs, projectName); err != nil {
 				return err
 			}
-			if r := response.JSON200; !daemon.resolved.ConfiguredRemote() && cursor == "" && r != nil && r.Mode == "lexical" && !flags.Quiet && currentOutputMode() != outputAgent {
+			if r := response.JSON200; !daemon.Resolved.ConfiguredRemote() && cursor == "" && r != nil && r.Mode == "lexical" && !cli.Flags.Quiet && cli.CurrentOutputMode() != cli.OutputAgent {
 				if response.Headers200 != nil && response.Headers200.XKataEmbeddingsConfigured == "false" {
-					if _, err := fmt.Fprintln(cmd.ErrOrStderr(), searchByMeaningOffHint(daemon.resolved.LocalProfile)); err != nil {
+					if _, err := fmt.Fprintln(cmd.ErrOrStderr(), searchByMeaningOffHint(daemon.Resolved.LocalProfile)); err != nil {
 						return err
 					}
 				}
 			}
 			if cursor == "" && response.JSON200 != nil && len(response.JSON200.Results) == 0 {
-				reportCLIEmptySearch(cmd, query)
+				cli.ReportCLIEmptySearch(cmd, query)
 			}
 			return nil
 		},
@@ -228,9 +230,9 @@ per match.`,
 // a closed match through its lexical leg. An explicit --semantic search probes
 // semantically, since its retry shows only semantic hits. A failed probe
 // returns no hint.
-func defaultStatusHint(ctx context.Context, cmd *cobra.Command, apiClient *kataclient.Client, pid int64, params generated.SearchIssuesQuery, defaulted string, emptyFirstPage bool) ([]cliHint, error) {
+func defaultStatusHint(ctx context.Context, cmd *cobra.Command, apiClient *kataclient.Client, pid int64, params generated.SearchIssuesQuery, defaulted string, emptyFirstPage bool) ([]cli.Hint, error) {
 	hidden := map[string]string{"open": "closed", "closed": "open"}[defaulted]
-	if hidden == "" || !emptyFirstPage || (flags.Quiet && currentOutputMode() != outputJSON) {
+	if hidden == "" || !emptyFirstPage || (cli.Flags.Quiet && cli.CurrentOutputMode() != cli.OutputJSON) {
 		return nil, nil
 	}
 	if params.Mode == nil || *params.Mode != generated.Semantic {
@@ -243,7 +245,7 @@ func defaultStatusHint(ctx context.Context, cmd *cobra.Command, apiClient *katac
 	if err != nil || probe.JSON200 == nil || len(probe.JSON200.Results) == 0 {
 		return nil, nil
 	}
-	commands, err := retryCommand(cmd, "search", []string{"--status", "all"}, []string{"limit", "include-deleted", "lexical", "hybrid", "semantic", "label", "no-label"})
+	commands, err := cli.RetryCommand(cmd, "search", []string{"--status", "all"}, []string{"limit", "include-deleted", "lexical", "hybrid", "semantic", "label", "no-label"})
 	if err != nil {
 		return nil, err
 	}
@@ -252,7 +254,7 @@ func defaultStatusHint(ctx context.Context, cmd *cobra.Command, apiClient *katac
 		next = commands.PowerShell
 	}
 	message := fmt.Sprintf("no %s issues match; [search].default_status hides %s matches; see %s", defaulted, hidden, next)
-	return []cliHint{{Code: "excluded_" + hidden, Message: message, Next: next}}, nil
+	return []cli.Hint{{Code: "excluded_" + hidden, Message: message, Next: next}}, nil
 }
 
 // searchByMeaningOffHint names the searched profile's home, since Settings and
@@ -269,10 +271,10 @@ func searchByMeaningOffHint(profile *client.LocalProfileIdentity) string {
 // JSON envelope, human-readable list, or "no matches" when empty. A successor
 // in subjectProject, the searched project, prints bare; others are qualified.
 func printSearchResults(cmd *cobra.Command, bs []byte, subjectProject string) error {
-	mode := currentOutputMode()
-	if mode == outputJSON {
+	mode := cli.CurrentOutputMode()
+	if mode == cli.OutputJSON {
 		var buf bytes.Buffer
-		if err := emitJSON(&buf, jsontext.Value(bs)); err != nil {
+		if err := cli.EmitJSON(&buf, jsontext.Value(bs)); err != nil {
 			return err
 		}
 		_, err := fmt.Fprint(cmd.OutOrStdout(), buf.String())
@@ -296,10 +298,10 @@ func printSearchResults(cmd *cobra.Command, bs []byte, subjectProject string) er
 				Revision     int64   `json:"revision"`
 				ClosedReason *string `json:"closed_reason"`
 			} `json:"issue"`
-			Successor *successorForCLI `json:"successor"`
-			Score     float64          `json:"score"`
-			MatchedIn []string         `json:"matched_in"`
-			WebURL    string           `json:"web_url"`
+			Successor *cli.SuccessorForCLI `json:"successor"`
+			Score     float64              `json:"score"`
+			MatchedIn []string             `json:"matched_in"`
+			WebURL    string               `json:"web_url"`
 		} `json:"results"`
 	}
 	if err := json.Unmarshal(bs, &b); err != nil {
@@ -311,48 +313,48 @@ func printSearchResults(cmd *cobra.Command, bs []byte, subjectProject string) er
 	if b.Mode == "" {
 		b.Mode = "lexical"
 	}
-	if mode == outputAgent {
+	if mode == cli.OutputAgent {
 		out := cmd.OutOrStdout()
-		header := fmt.Sprintf("OK search count=%d query=%s mode=%s", len(b.Results), agentValue(b.Query), b.Mode)
+		header := fmt.Sprintf("OK search count=%d query=%s mode=%s", len(b.Results), cli.AgentValue(b.Query), b.Mode)
 		if b.Complete != nil {
 			header += fmt.Sprintf(" complete=%t", *b.Complete)
 		}
 		if b.NextCursor != "" {
-			header += " next_cursor=" + agentValue(b.NextCursor)
+			header += " next_cursor=" + cli.AgentValue(b.NextCursor)
 		}
 		if b.Degraded {
-			header += " degraded=" + agentValue(b.DegradedReason)
+			header += " degraded=" + cli.AgentValue(b.DegradedReason)
 		}
 		if _, err := fmt.Fprintln(out, header); err != nil {
 			return err
 		}
 		for _, r := range b.Results {
 			excerpt := searchAgentExcerpt(b.Query, r.Issue.Body)
-			successor := successorDisplay(r.Successor, subjectProject)
-			fields := []agentField{
-				agentRowField("issue", r.Issue.ShortID),
-				agentRowFloatField("score", r.Score),
-				agentRowField("status", r.Issue.Status),
-				agentOptionalRowField("reason", r.Issue.ClosedReason),
-				agentOptionalRowField("successor", &successor),
-				agentRowListField("matched", r.MatchedIn),
-				agentRowField("title", r.Issue.Title),
-				agentOptionalRowField("owner", r.Issue.Owner),
-				agentRowIntField("priority", r.Issue.Priority),
-				agentRowField("revision", fmt.Sprint(r.Issue.Revision)),
-				agentOptionalRowField("excerpt", &excerpt),
-				agentOptionalRowField("web_url", &r.WebURL),
+			successor := cli.SuccessorDisplay(r.Successor, subjectProject)
+			fields := []cli.AgentField{
+				cli.AgentRowField("issue", r.Issue.ShortID),
+				cli.AgentRowFloatField("score", r.Score),
+				cli.AgentRowField("status", r.Issue.Status),
+				cli.AgentOptionalRowField("reason", r.Issue.ClosedReason),
+				cli.AgentOptionalRowField("successor", &successor),
+				cli.AgentRowListField("matched", r.MatchedIn),
+				cli.AgentRowField("title", r.Issue.Title),
+				cli.AgentOptionalRowField("owner", r.Issue.Owner),
+				cli.AgentRowIntField("priority", r.Issue.Priority),
+				cli.AgentRowField("revision", fmt.Sprint(r.Issue.Revision)),
+				cli.AgentOptionalRowField("excerpt", &excerpt),
+				cli.AgentOptionalRowField("web_url", &r.WebURL),
 			}
-			if err := writeAgentKVRow(out, fields...); err != nil {
+			if err := cli.WriteAgentKVRow(out, fields...); err != nil {
 				return err
 			}
 		}
 		return nil
 	}
-	if !flags.Quiet && b.Complete != nil && !*b.Complete {
+	if !cli.Flags.Quiet && b.Complete != nil && !*b.Complete {
 		hint := "search results are incomplete"
 		if b.NextCursor != "" {
-			commands, err := retryCommand(cmd, "search", []string{"--lexical", "--cursor", b.NextCursor}, []string{"status", "limit", "include-deleted", "label", "no-label"})
+			commands, err := cli.RetryCommand(cmd, "search", []string{"--lexical", "--cursor", b.NextCursor}, []string{"status", "limit", "include-deleted", "label", "no-label"})
 			if err != nil {
 				return err
 			}
@@ -382,7 +384,7 @@ func printSearchResults(cmd *cobra.Command, bs []byte, subjectProject string) er
 		}
 	}
 	if len(b.Results) == 0 {
-		if flags.Quiet {
+		if cli.Flags.Quiet {
 			return nil
 		}
 		_, err := fmt.Fprintln(cmd.OutOrStdout(), "no matches")
@@ -400,7 +402,7 @@ func printSearchResults(cmd *cobra.Command, bs []byte, subjectProject string) er
 	for i, r := range b.Results {
 		statuses[i] = r.Issue.Status
 		if r.Issue.Status == "closed" {
-			statuses[i] = closedStatusLabel(r.Issue.ClosedReason, successorDisplay(r.Successor, subjectProject))
+			statuses[i] = cli.ClosedStatusLabel(r.Issue.ClosedReason, cli.SuccessorDisplay(r.Successor, subjectProject))
 		}
 		statusWidth = max(statusWidth, utf8.RuneCountInString(statuses[i]))
 	}

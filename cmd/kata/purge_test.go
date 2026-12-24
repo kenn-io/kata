@@ -5,6 +5,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"go.kenn.io/kata/internal/cli"
 )
 
 func TestPurge_NoForceIsValidationError(t *testing.T) {
@@ -12,7 +14,7 @@ func TestPurge_NoForceIsValidationError(t *testing.T) {
 	short := createIssueViaHTTP(t, f.env, f.dir, "vaporize")
 
 	err := f.execute("purge", short)
-	_ = requireCLIError(t, err, ExitValidation)
+	_ = requireCLIError(t, err, cli.ExitValidation)
 }
 
 func TestPurge_ForceWithConfirmRemovesEverything(t *testing.T) {
@@ -43,7 +45,7 @@ func TestPurge_NoTTYNoConfirmIsConfirmRequired(t *testing.T) {
 	short := createIssueViaHTTP(t, f.env, f.dir, "vaporize")
 
 	err := f.execute("purge", short, "--force")
-	ce := requireCLIError(t, err, ExitConfirm)
+	ce := requireCLIError(t, err, cli.ExitConfirm)
 	assert.Equal(t, "confirm_required", ce.Code)
 }
 

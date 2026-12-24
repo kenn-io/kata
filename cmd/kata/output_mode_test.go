@@ -7,6 +7,9 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"go.kenn.io/kata/internal/cli"
+	"go.kenn.io/kata/internal/cli/clitest"
 )
 
 func TestDryRunParseErrorPreservesOutputMode(t *testing.T) {
@@ -42,16 +45,16 @@ func TestOutputModePrecedenceTable(t *testing.T) {
 		agent           bool
 		importLegacy    bool
 		contractAllowed bool
-		want            outputMode
+		want            cli.OutputMode
 		wantErr         string
 	}{
-		{name: "no selection is human", want: outputHuman},
-		{name: "--json", json: true, want: outputJSON},
-		{name: "--agent", agent: true, want: outputAgent},
-		{name: "--format human", formats: []string{"human"}, want: outputHuman},
-		{name: "--format json", formats: []string{"json"}, want: outputJSON},
-		{name: "--format agent", formats: []string{"agent"}, want: outputAgent},
-		{name: "repeated --format agreeing", formats: []string{"json", "json"}, want: outputJSON},
+		{name: "no selection is human", want: cli.OutputHuman},
+		{name: "--json", json: true, want: cli.OutputJSON},
+		{name: "--agent", agent: true, want: cli.OutputAgent},
+		{name: "--format human", formats: []string{"human"}, want: cli.OutputHuman},
+		{name: "--format json", formats: []string{"json"}, want: cli.OutputJSON},
+		{name: "--format agent", formats: []string{"agent"}, want: cli.OutputAgent},
+		{name: "repeated --format agreeing", formats: []string{"json", "json"}, want: cli.OutputJSON},
 		{name: "repeated --format disagreeing", formats: []string{"human", "json"},
 			wantErr: "conflicting output modes"},
 		{name: "--format json with --agent", formats: []string{"json"}, agent: true,
@@ -59,15 +62,15 @@ func TestOutputModePrecedenceTable(t *testing.T) {
 		{name: "--format human with --json", formats: []string{"human"}, json: true,
 			wantErr: "conflicting output modes"},
 		{name: "--format agent with --agent agrees", formats: []string{"agent"}, agent: true,
-			want: outputAgent},
+			want: cli.OutputAgent},
 		{name: "--json with --agent", json: true, agent: true,
 			wantErr: "conflicting output modes"},
-		{name: "empty format value is skipped", formats: []string{""}, want: outputHuman},
-		{name: "empty format value does not conflict", formats: []string{"", "json"}, want: outputJSON},
+		{name: "empty format value is skipped", formats: []string{""}, want: cli.OutputHuman},
+		{name: "empty format value does not conflict", formats: []string{"", "json"}, want: cli.OutputJSON},
 		{name: "unsupported format", formats: []string{"xml"},
 			wantErr: `unsupported output format "xml"`},
 		{name: "contract allowed", formats: []string{"contract"}, contractAllowed: true,
-			want: outputContract},
+			want: cli.OutputContract},
 		{name: "contract disallowed", formats: []string{"contract"},
 			wantErr: `unsupported output format "contract"`},
 		{name: "contract allowed with --json", formats: []string{"contract"}, contractAllowed: true,
@@ -75,24 +78,24 @@ func TestOutputModePrecedenceTable(t *testing.T) {
 		{name: "contract allowed with --agent", formats: []string{"contract"}, contractAllowed: true,
 			agent: true, wantErr: "conflicting output modes"},
 		{name: "import legacy beads is skipped", formats: []string{"beads"}, importLegacy: true,
-			want: outputHuman},
+			want: cli.OutputHuman},
 		{name: "import legacy kata is skipped", formats: []string{"kata"}, importLegacy: true,
-			want: outputHuman},
+			want: cli.OutputHuman},
 		{name: "import legacy beads with --json still json", formats: []string{"beads"},
-			importLegacy: true, json: true, want: outputJSON},
+			importLegacy: true, json: true, want: cli.OutputJSON},
 		{name: "beads outside import is unsupported", formats: []string{"beads"},
 			wantErr: `unsupported output format "beads"`},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			sel := outputSelection{formats: tc.formats, json: tc.json, agent: tc.agent}
-			got, err := sel.resolve(tc.importLegacy, tc.contractAllowed)
+			sel := cli.OutputSelection{Formats: tc.formats, JSON: tc.json, Agent: tc.agent}
+			got, err := sel.Resolve(tc.importLegacy, tc.contractAllowed)
 			if tc.wantErr != "" {
 				require.Error(t, err)
 				assert.Contains(t, err.Error(), tc.wantErr)
-				var cli *cliError
-				require.ErrorAs(t, err, &cli)
-				assert.Equal(t, ExitUsage, cli.ExitCode, "a bad output selection is a usage error")
+				var cliErr *cli.Error
+				require.ErrorAs(t, err, &cliErr)
+				assert.Equal(t, cli.ExitUsage, cliErr.ExitCode, "a bad output selection is a usage error")
 				return
 			}
 			require.NoError(t, err)
@@ -102,52 +105,52 @@ func TestOutputModePrecedenceTable(t *testing.T) {
 }
 
 // TestOutputSelectionResolveFallbackMode pins the mode resolve returns
-// alongside an error. That mode is what emitRootError renders the failure in,
+// alongside an error. That mode is what EmitRootError renders the failure in,
 // so an --agent caller whose other flag was bad still gets a parseable ERR
 // line rather than human prose.
 func TestOutputSelectionResolveFallbackMode(t *testing.T) {
 	cases := []struct {
 		name            string
-		sel             outputSelection
+		sel             cli.OutputSelection
 		contractAllowed bool
-		want            outputMode
+		want            cli.OutputMode
 	}{
 		{
 			name: "unsupported format alongside --agent falls back to agent",
-			sel:  outputSelection{formats: []string{"xml"}, agent: true},
-			want: outputAgent,
+			sel:  cli.OutputSelection{Formats: []string{"xml"}, Agent: true},
+			want: cli.OutputAgent,
 		},
 		{
 			name: "unsupported format alongside --json falls back to json",
-			sel:  outputSelection{formats: []string{"xml"}, json: true},
-			want: outputJSON,
+			sel:  cli.OutputSelection{Formats: []string{"xml"}, JSON: true},
+			want: cli.OutputJSON,
 		},
 		{
 			name: "unsupported format alone falls back to human",
-			sel:  outputSelection{formats: []string{"xml"}},
-			want: outputHuman,
+			sel:  cli.OutputSelection{Formats: []string{"xml"}},
+			want: cli.OutputHuman,
 		},
 		{
 			name: "conflicting selection falls back to human",
-			sel:  outputSelection{formats: []string{"json"}, agent: true},
-			want: outputHuman,
+			sel:  cli.OutputSelection{Formats: []string{"json"}, Agent: true},
+			want: cli.OutputHuman,
 		},
 		{
 			name:            "contract conflict with --agent falls back to agent",
-			sel:             outputSelection{formats: []string{"contract"}, agent: true},
+			sel:             cli.OutputSelection{Formats: []string{"contract"}, Agent: true},
 			contractAllowed: true,
-			want:            outputAgent,
+			want:            cli.OutputAgent,
 		},
 		{
 			name:            "contract conflict with json format falls back to json",
-			sel:             outputSelection{formats: []string{"contract", "json"}},
+			sel:             cli.OutputSelection{Formats: []string{"contract", "json"}},
 			contractAllowed: true,
-			want:            outputJSON,
+			want:            cli.OutputJSON,
 		},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			got, err := tc.sel.resolve(false, tc.contractAllowed)
+			got, err := tc.sel.Resolve(false, tc.contractAllowed)
 			require.Error(t, err)
 			assert.Equal(t, tc.want, got, "resolve must return a usable mode with its error")
 		})
@@ -162,45 +165,45 @@ var errorPathArgvCases = []struct {
 	name        string
 	args        []string
 	wantCommand string
-	wantSel     outputSelection
-	wantMode    outputMode
+	wantSel     cli.OutputSelection
+	wantMode    cli.OutputMode
 }{
 	{
 		name: "shorthand before import with legacy format",
 		args: []string{"-q", "import", "--format", "beads"},
 		// beads is the legacy import-source value, skipped for mode selection.
 		wantCommand: "import",
-		wantSel:     outputSelection{formats: []string{"beads"}},
-		wantMode:    outputHuman,
+		wantSel:     cli.OutputSelection{Formats: []string{"beads"}},
+		wantMode:    cli.OutputHuman,
 	},
 	{
 		name:        "root string flag with value then subcommand flag",
 		args:        []string{"--workspace", "/tmp/example-workspace", "list", "--json"},
 		wantCommand: "list",
-		wantSel:     outputSelection{json: true},
-		wantMode:    outputJSON,
+		wantSel:     cli.OutputSelection{JSON: true},
+		wantMode:    cli.OutputJSON,
 	},
 	{
 		name: "flags after the -- separator are positional",
 		args: []string{"list", "--", "--json"},
 		// --json after -- is a positional, so it must not select JSON.
 		wantCommand: "list",
-		wantSel:     outputSelection{},
-		wantMode:    outputHuman,
+		wantSel:     cli.OutputSelection{},
+		wantMode:    cli.OutputHuman,
 	},
 	{
 		name:        "attached long-flag value before the command",
 		args:        []string{"--format=agent", "show", "abc4"},
 		wantCommand: "show",
-		wantSel:     outputSelection{formats: []string{"agent"}},
-		wantMode:    outputAgent,
+		wantSel:     cli.OutputSelection{Formats: []string{"agent"}},
+		wantMode:    cli.OutputAgent,
 	},
 	{
 		name:        "quickstart contract format",
 		args:        []string{"quickstart", "--format", "contract"},
 		wantCommand: "quickstart",
-		wantSel:     outputSelection{formats: []string{"contract"}},
-		wantMode:    outputContract,
+		wantSel:     cli.OutputSelection{Formats: []string{"contract"}},
+		wantMode:    cli.OutputContract,
 	},
 }
 
@@ -210,20 +213,20 @@ var errorPathArgvCases = []struct {
 func TestErrorPathArgvSelectsCommand(t *testing.T) {
 	for _, tc := range errorPathArgvCases {
 		t.Run(tc.name, func(t *testing.T) {
-			root := newRootCmd()
-			cmd, sel := preParse(root, tc.args)
+			root := clitest.NewRootCmd()
+			cmd, sel := cli.PreParse(root, tc.args)
 			require.NotNil(t, cmd)
-			assert.Equal(t, tc.wantCommand, commandLeaf(cmd))
+			assert.Equal(t, tc.wantCommand, cli.CommandLeaf(cmd))
 			assert.Equal(t, tc.wantSel, sel)
 		})
 	}
 }
 
 // TestPreParseIsTotal covers the degenerate inputs the error path can hand
-// preParse: it must answer without panicking, since it runs after cobra has
+// PreParse: it must answer without panicking, since it runs after cobra has
 // already failed.
 func TestPreParseIsTotal(t *testing.T) {
-	root := newRootCmd()
+	root := clitest.NewRootCmd()
 	for _, args := range [][]string{
 		nil,
 		{},
@@ -235,33 +238,33 @@ func TestPreParseIsTotal(t *testing.T) {
 		{"show", "abc4", "def5", "--json"}, // extra positionals do not stop flags
 	} {
 		t.Run(strings.Join(args, "_"), func(t *testing.T) {
-			cmd, sel := preParse(root, args)
+			cmd, sel := cli.PreParse(root, args)
 			assert.NotNil(t, cmd)
-			mode, _ := sel.resolve(isImportCommand(cmd), supportsContractOutput(cmd))
-			assert.Contains(t, []outputMode{outputHuman, outputJSON, outputAgent, outputContract}, mode)
+			mode, _ := sel.Resolve(cli.IsImportCommand(cmd), cli.SupportsContractOutput(cmd))
+			assert.Contains(t, []cli.OutputMode{cli.OutputHuman, cli.OutputJSON, cli.OutputAgent, cli.OutputContract}, mode)
 		})
 	}
-	cmd, sel := preParse(root, []string{"nonexistent", "--agent"})
+	cmd, sel := cli.PreParse(root, []string{"nonexistent", "--agent"})
 	assert.Same(t, root, cmd, "an unknown command leaves the root selected")
-	assert.True(t, sel.agent, "flags after an unknown positional still count")
+	assert.True(t, sel.Agent, "flags after an unknown positional still count")
 
-	cmd, sel = preParse(root, []string{"show", "abc4", "def5", "--json"})
-	assert.Equal(t, "show", commandLeaf(cmd))
-	assert.True(t, sel.json, "extra positionals stop command resolution, not flag scanning")
+	cmd, sel = cli.PreParse(root, []string{"show", "abc4", "def5", "--json"})
+	assert.Equal(t, "show", cli.CommandLeaf(cmd))
+	assert.True(t, sel.JSON, "extra positionals stop command resolution, not flag scanning")
 
-	_, sel = preParse(root, []string{"--json=notabool"})
-	assert.False(t, sel.json, "an unparseable --json value leaves the selection untouched")
+	_, sel = cli.PreParse(root, []string{"--json=notabool"})
+	assert.False(t, sel.JSON, "an unparseable --json value leaves the selection untouched")
 }
 
 // TestErrorPathArgvResolvesMode pins the end-to-end error-path answer: the mode
-// emitRootError renders in when cobra failed before PersistentPreRunE could
+// EmitRootError renders in when cobra failed before PersistentPreRunE could
 // resolve one.
 func TestErrorPathArgvResolvesMode(t *testing.T) {
 	for _, tc := range errorPathArgvCases {
 		t.Run(tc.name, func(t *testing.T) {
 			resetFlags(t)
-			root := newRootCmd()
-			got, err := resolvedOutputModeForError(root, tc.args)
+			root := clitest.NewRootCmd()
+			got, err := cli.ResolvedOutputModeForError(root, tc.args)
 			require.NoError(t, err)
 			assert.Equal(t, tc.wantMode, got)
 		})
@@ -269,20 +272,20 @@ func TestErrorPathArgvResolvesMode(t *testing.T) {
 }
 
 func TestAgentValue_Quoting(t *testing.T) {
-	assert.Equal(t, "abc4", agentValue("abc4"))
-	assert.Equal(t, strconv.Quote("Fix login race"), agentValue("Fix login race"))
-	assert.Equal(t, strconv.Quote(`quoted "title"`), agentValue(`quoted "title"`))
-	assert.Equal(t, strconv.Quote("bad\nline"), agentValue("bad\nline"))
+	assert.Equal(t, "abc4", cli.AgentValue("abc4"))
+	assert.Equal(t, strconv.Quote("Fix login race"), cli.AgentValue("Fix login race"))
+	assert.Equal(t, strconv.Quote(`quoted "title"`), cli.AgentValue(`quoted "title"`))
+	assert.Equal(t, strconv.Quote("bad\nline"), cli.AgentValue("bad\nline"))
 }
 
 func TestAgentFencedText_ExtendsFenceForBackticks(t *testing.T) {
-	got := agentFencedText("``` inside", 0)
+	got := cli.AgentFencedText("``` inside", 0)
 	assert.Contains(t, got, "````text\n")
 	assert.True(t, strings.HasSuffix(got, "\n````\n"))
 }
 
 func TestAgentFencedText_ChoosesFenceAfterSanitizing(t *testing.T) {
-	got := agentFencedText("``\x00` inside", 0)
+	got := cli.AgentFencedText("``\x00` inside", 0)
 	assert.Contains(t, got, "````text\n")
 	assert.Contains(t, got, "``` inside")
 	assert.True(t, strings.HasSuffix(got, "\n````\n"))

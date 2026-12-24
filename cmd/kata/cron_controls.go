@@ -7,6 +7,8 @@ import (
 	"strings"
 
 	"github.com/spf13/cobra"
+
+	"go.kenn.io/kata/internal/cli"
 	"go.kenn.io/kata/internal/cron"
 	"go.kenn.io/kata/internal/recurrence/recurrenceclient"
 	kataclient "go.kenn.io/kata/pkg/client"
@@ -16,7 +18,7 @@ import (
 // runCronProjectCommand resolves the selected project, sends one request, and
 // prints the daemon's raw response. honorQuiet lets --quiet suppress it.
 func runCronProjectCommand(cmd *cobra.Command, honorQuiet, write bool, call func(context.Context, *kataclient.Client, int64, string) ([]byte, error)) error {
-	daemon, err := dialDaemon(cmd.Context())
+	daemon, err := cli.DialDaemon(cmd.Context())
 	if err != nil {
 		return err
 	}
@@ -24,11 +26,11 @@ func runCronProjectCommand(cmd *cobra.Command, honorQuiet, write bool, call func
 	if err != nil {
 		return err
 	}
-	if err := requireDaemonAPIVersion(cmd.Context(), daemon.client, daemon.baseURL, cron.APIVersionControls, "cron pause, discard, and runtime requests"); err != nil {
+	if err := cli.RequireDaemonAPIVersion(cmd.Context(), daemon.Client, daemon.BaseURL, cron.APIVersionControls, "cron pause, discard, and runtime requests"); err != nil {
 		return err
 	}
-	actor, _ := resolveActor(cmd.Context(), flags.As, nil)
-	client, err := kataclient.NewWithHTTPClient(daemon.baseURL, daemon.client)
+	actor, _ := cli.ResolveActor(cmd.Context(), cli.Flags.As, nil)
+	client, err := kataclient.NewWithHTTPClient(daemon.BaseURL, daemon.Client)
 	if err != nil {
 		return err
 	}
@@ -36,17 +38,17 @@ func runCronProjectCommand(cmd *cobra.Command, honorQuiet, write bool, call func
 	if err != nil {
 		return err
 	}
-	if honorQuiet && flags.Quiet && currentOutputMode() != outputJSON {
+	if honorQuiet && cli.Flags.Quiet && cli.CurrentOutputMode() != cli.OutputJSON {
 		return nil
 	}
-	return emitJSON(cmd.OutOrStdout(), jsontext.Value(raw))
+	return cli.EmitJSON(cmd.OutOrStdout(), jsontext.Value(raw))
 }
 
-func resolveCronProject(cmd *cobra.Command, daemon daemonAPI, write bool) (projectRef, error) {
-	if strings.TrimSpace(flags.Project) != "" {
-		return resolveProjectSelectorIncludingArchived(daemon, flags.Project)
+func resolveCronProject(cmd *cobra.Command, daemon cli.DaemonAPI, write bool) (cli.ProjectRef, error) {
+	if strings.TrimSpace(cli.Flags.Project) != "" {
+		return cli.ResolveProjectSelectorIncludingArchived(daemon, cli.Flags.Project)
 	}
-	return resolveProjectArgFlagOrWorkspace(cmd, daemon, nil, write)
+	return cli.ResolveProjectArgFlagOrWorkspace(cmd, daemon, nil, write)
 }
 
 func newCronProjectPauseCmd(paused bool) *cobra.Command {
@@ -69,9 +71,9 @@ func newCronProjectPauseCmd(paused bool) *cobra.Command {
 			if paused {
 				wire, err := c.PauseCronProjectWithResponse(ctx, &generated.PauseCronProjectRequestOptions{PathParams: &generated.PauseCronProjectPath{ProjectID: projectID}, Body: &generated.PauseCronProjectBody{Actor: &actor, Reason: &reason}})
 				if wire == nil {
-					return nil, externalCLITransportError(wire, err)
+					return nil, cli.ExternalCLITransportError(wire, err)
 				}
-				return cronCLIResponse(wire.StatusCode, wire.Body, err)
+				return cli.CronCLIResponse(wire.StatusCode, wire.Body, err)
 			}
 			options := &generated.ResumeCronProjectRequestOptions{PathParams: &generated.ResumeCronProjectPath{ProjectID: projectID}, Body: &generated.ResumeCronProjectBody{Actor: &actor}}
 			if discard {
@@ -84,9 +86,9 @@ func newCronProjectPauseCmd(paused bool) *cobra.Command {
 			}
 			wire, err := c.ResumeCronProjectWithResponse(ctx, options)
 			if wire == nil {
-				return nil, externalCLITransportError(wire, err)
+				return nil, cli.ExternalCLITransportError(wire, err)
 			}
-			return cronCLIResponse(wire.StatusCode, wire.Body, err)
+			return cli.CronCLIResponse(wire.StatusCode, wire.Body, err)
 		})
 	}
 	return cmd

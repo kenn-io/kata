@@ -9,9 +9,11 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/kit/atomicfile"
+
+	"go.kenn.io/kata/internal/cli"
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/diagnostics"
-	"go.kenn.io/kit/atomicfile"
 )
 
 func doctorFinding(t *testing.T, r diagnostics.Report, id string) diagnostics.Check {
@@ -56,7 +58,7 @@ func TestDoctorLocalConfiguration(t *testing.T) {
 			if tc.file != "" {
 				require.NoError(t, os.WriteFile(filepath.Join(home, tc.file), []byte(tc.content), 0600))
 			}
-			flags = globalFlags{Workspace: workspace}
+			cli.Flags = cli.GlobalFlags{Workspace: workspace}
 			r := collectDoctor(t.Context())
 			finding := doctorFinding(t, r, tc.id)
 			require.EqualValues(t, tc.status, finding.Status)
@@ -95,7 +97,7 @@ func TestDoctorWorkspaceConfiguration(t *testing.T) {
 					require.NoError(t, os.WriteFile(filepath.Join(workspace, file), []byte(data), 0600))
 				}
 			}
-			flags = globalFlags{Workspace: workspace, Project: tc.project}
+			cli.Flags = cli.GlobalFlags{Workspace: workspace, Project: tc.project}
 			r := collectDoctor(t.Context())
 			require.EqualValues(t, tc.status, doctorFinding(t, r, "config.workspace").Status)
 		})
@@ -116,13 +118,13 @@ func TestDoctorSelectsTheSameProjectAsOrdinaryCommands(t *testing.T) {
 		{name: "explicit selection", explicitProject: "explicit-project", wantProject: "explicit-project"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			flags = globalFlags{Workspace: workspace, Project: tc.explicitProject}
+			cli.Flags = cli.GlobalFlags{Workspace: workspace, Project: tc.explicitProject}
 			var state doctorState
 			finding := state.workspaceConfig(t.Context())
 			require.EqualValues(t, "ok", finding.Status)
 			require.Equal(t, tc.wantProject, state.project)
 
-			ordinary, _, err := buildResolveRequest(t.Context(), workspace)
+			ordinary, _, err := cli.BuildResolveRequest(t.Context(), workspace)
 			require.NoError(t, err)
 			require.Equal(t, tc.wantProject, ordinary["name"], "ordinary commands must resolve the same project")
 		})
@@ -131,7 +133,7 @@ func TestDoctorSelectsTheSameProjectAsOrdinaryCommands(t *testing.T) {
 
 func TestDoctorInvalidWorkspaceDoesNotProbeAnotherTarget(t *testing.T) {
 	_, workspace := doctorTestEnv(t)
-	flags = globalFlags{Workspace: filepath.Join(workspace, "missing")}
+	cli.Flags = cli.GlobalFlags{Workspace: filepath.Join(workspace, "missing")}
 	r := collectDoctor(t.Context())
 	require.EqualValues(t, "fail", doctorFinding(t, r, "config.workspace").Status)
 	require.EqualValues(t, "info", doctorFinding(t, r, "daemon.connection").Status)
@@ -150,7 +152,7 @@ func TestDoctorValidatesClosestLocalOverride(t *testing.T) {
 			require.NoError(t, os.WriteFile(filepath.Join(workspace, ".kata.toml"), []byte("version=1\n[project]\nname='example-project'"), 0600))
 			require.NoError(t, os.WriteFile(filepath.Join(workspace, ".kata.local.toml"), []byte(tc.root), 0600))
 			require.NoError(t, os.WriteFile(filepath.Join(nested, ".kata.local.toml"), []byte(tc.nested), 0600))
-			flags = globalFlags{Workspace: nested}
+			cli.Flags = cli.GlobalFlags{Workspace: nested}
 			var state doctorState
 			finding := state.workspaceConfig(t.Context())
 			require.EqualValues(t, tc.status, finding.Status)
@@ -177,7 +179,7 @@ enrollment_id = 2
 key_file = %q
 `, keyFile, keyFile)
 	require.NoError(t, os.WriteFile(filepath.Join(home, "config.toml"), []byte(body), 0600))
-	flags = globalFlags{Workspace: workspace}
+	cli.Flags = cli.GlobalFlags{Workspace: workspace}
 	r := collectDoctor(t.Context())
 	finding := doctorFinding(t, r, "config.federation_signing")
 	require.EqualValues(t, "fail", finding.Status)

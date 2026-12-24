@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"os"
 
+	"go.kenn.io/kata/internal/cli"
 	"go.kenn.io/kata/internal/client"
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/diagnostics"
@@ -23,7 +24,7 @@ func (s *doctorState) resolveDoctorDaemon(ctx context.Context) (client.ResolvedD
 	if injectedURL != "" {
 		return client.EnsureResolvedInWorkspace(ctx, "")
 	}
-	namedDaemon := flags.Daemon
+	namedDaemon := cli.Flags.Daemon
 	if !s.workspaceValid && namedDaemon == "" && os.Getenv("KATA_SERVER") == "" {
 		cfg, err := config.ReadDaemonCatalogAndAuthPolicy()
 		if err != nil {

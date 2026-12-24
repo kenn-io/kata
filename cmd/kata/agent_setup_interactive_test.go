@@ -13,6 +13,8 @@ import (
 
 	"github.com/creack/pty"
 	"github.com/stretchr/testify/require"
+
+	"go.kenn.io/kata/internal/cli/clitest"
 )
 
 func TestAgentSetupCodexInteractiveSlowSnapshot(t *testing.T) {
@@ -50,7 +52,7 @@ func TestAgentSetupCodexInteractiveSlowSnapshot(t *testing.T) {
 	os.Stdin, os.Stderr = tty, tty
 	defer func() { os.Stdin, os.Stderr = oldIn, oldErr }()
 	resetFlags(t)
-	cmd := newRootCmd()
+	cmd := clitest.NewRootCmd()
 	var out bytes.Buffer
 	cmd.SetOut(&out)
 	cmd.SetArgs([]string{"agent", "setup", "codex"})

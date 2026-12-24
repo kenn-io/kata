@@ -10,6 +10,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"go.kenn.io/kata/internal/cli"
 	"go.kenn.io/kata/internal/db"
 )
 
@@ -36,7 +38,7 @@ func TestExportRejectsConfiguredRemoteBeforeReadingLocalStorage(t *testing.T) {
 	output := filepath.Join(home, "remote-export.jsonl")
 
 	_, err = runCmdOutput(t, nil, "export", "--output", output)
-	ce := requireCLIError(t, err, ExitValidation)
+	ce := requireCLIError(t, err, cli.ExitValidation)
 	assert.Contains(t, ce.Message, "host-local")
 	assert.Contains(t, ce.Message, "remote daemon")
 	_, statErr := os.Stat(output)
@@ -71,7 +73,7 @@ instance_uid = %q
 	output := filepath.Join(home, "selected-export.jsonl")
 
 	_, err = runCmdOutput(t, nil, "--daemon", "work", "export", "--output", output)
-	ce := requireCLIError(t, err, ExitValidation)
+	ce := requireCLIError(t, err, cli.ExitValidation)
 	assert.Contains(t, ce.Message, "host-local")
 	assert.Contains(t, ce.Message, "--daemon")
 	_, statErr := os.Stat(output)
@@ -157,7 +159,7 @@ func TestExportDoesNotReplaceExistingOutputOnFailure(t *testing.T) {
 	require.NoError(t, os.WriteFile(outPath, []byte("previous backup\n"), 0o600))
 	_, err = runCmdOutput(t, nil, "export", "--project-id", fmt.Sprint(p.ID), "--output", outPath)
 	require.Error(t, err)
-	assert.Equal(t, kindInternal, cliErrorForErr(err, true).Kind)
+	assert.Equal(t, cli.KindInternal, cli.ErrorFor(err, true).Kind)
 
 	bs, readErr := os.ReadFile(outPath) //nolint:gosec // test fixture under TempDir
 	require.NoError(t, readErr)
@@ -229,9 +231,9 @@ func TestExportAgentOutput(t *testing.T) {
 	out, err := runCmdOutput(t, nil, "export", "--agent", "--output", outPath)
 	require.NoError(t, err)
 
-	// agentValue is identity for separator-free Unix paths but quotes Windows
+	// AgentValue is identity for separator-free Unix paths but quotes Windows
 	// paths (backslashes), so assert against the formatted value, not raw.
-	assert.Equal(t, "OK export output="+agentValue(outPath)+"\n", out)
+	assert.Equal(t, "OK export output="+cli.AgentValue(outPath)+"\n", out)
 }
 
 func TestExportScopesByProjectName(t *testing.T) {
@@ -280,15 +282,15 @@ func TestExportProjectNotFound(t *testing.T) {
 
 			output := filepath.Join(home, "x.jsonl")
 			_, err = runCmdOutput(t, nil, "export", tc.flag, tc.value, "--output", output, "--json")
-			ce := requireCLIError(t, err, ExitNotFound)
-			assert.Equal(t, kindNotFound, ce.Kind)
+			ce := requireCLIError(t, err, cli.ExitNotFound)
+			assert.Equal(t, cli.KindNotFound, ce.Kind)
 			assert.Contains(t, ce.Message, tc.value)
 			assert.NoFileExists(t, output)
 
 			require.NoError(t, os.WriteFile(output, []byte("previous backup"), 0o600))
 			_, err = runCmdOutput(t, nil, "export", tc.flag, tc.value, "--output", output)
-			ce = requireCLIError(t, err, ExitNotFound)
-			assert.Equal(t, kindNotFound, ce.Kind)
+			ce = requireCLIError(t, err, cli.ExitNotFound)
+			assert.Equal(t, cli.KindNotFound, ce.Kind)
 			data, err := os.ReadFile(output) //nolint:gosec // test fixture under TempDir
 			require.NoError(t, err)
 			assert.Equal(t, "previous backup", string(data))
@@ -310,7 +312,7 @@ func TestExportProjectFlagConflict(t *testing.T) {
 		"--project", "alpha", "export",
 		"--project-id", fmt.Sprintf("%d", beta.ID),
 		"--output", filepath.Join(home, "x.jsonl"))
-	ce := requireCLIError(t, err, ExitValidation)
+	ce := requireCLIError(t, err, cli.ExitValidation)
 	assert.Contains(t, ce.Message, "conflicts with --project-id")
 	_ = alpha
 }
@@ -325,7 +327,7 @@ func TestExportRefusesRunningDaemonUnlessAllowed(t *testing.T) {
 	require.NoError(t, writeRuntimeFor(home, addr))
 
 	_, err := runCmdOutput(t, nil, "export", "--output", filepath.Join(home, "export.jsonl"))
-	ce := requireCLIError(t, err, ExitValidation)
+	ce := requireCLIError(t, err, cli.ExitValidation)
 	assert.Contains(t, ce.Message, "daemon is running")
 }
 
@@ -375,7 +377,7 @@ func TestExportActiveLocalProfile(t *testing.T) {
 	t.Setenv("KATA_DSN", "  ")
 	output := filepath.Join(home, "implicit.jsonl")
 	_, err = runCmdOutput(t, nil, "export", "--output", output)
-	ce := requireCLIError(t, err, ExitValidation)
+	ce := requireCLIError(t, err, cli.ExitValidation)
 	assert.Contains(t, ce.Message, "KATA_DSN=/path/to/kata.db kata export")
 	help, err := runCmdOutput(t, nil, "export", "--help")
 	require.NoError(t, err)
@@ -391,7 +393,7 @@ func TestExportActiveLocalProfile(t *testing.T) {
 
 	t.Setenv("KATA_DSN", path)
 	_, err = runCmdOutput(t, nil, "mcp", "serve", "--all", "--storage-root", t.TempDir(), "--storage-target", "invalid")
-	ce = requireCLIError(t, err, ExitValidation)
+	ce = requireCLIError(t, err, cli.ExitValidation)
 	assert.Contains(t, ce.Message, "host-local")
 }
 
@@ -400,7 +402,7 @@ func TestExportRejectsWorkspaceProfileWithExplicitDSN(t *testing.T) {
 	t.Setenv("KATA_DSN", filepath.Join(home, "kata.db"))
 	output := filepath.Join(home, "workspace.jsonl")
 	_, err := runCmdOutput(t, nil, "export", "--output", output)
-	ce := requireCLIError(t, err, ExitValidation)
+	ce := requireCLIError(t, err, cli.ExitValidation)
 	assert.Contains(t, ce.Message, "workspace")
 	assert.NoFileExists(t, output)
 }
@@ -419,7 +421,7 @@ url = %q
 `, remote.URL)), 0600))
 	output := filepath.Join(home, "remote.jsonl")
 	_, err := runCmdOutput(t, nil, "export", "--allow-running-daemon", "--output", output)
-	ce := requireCLIError(t, err, ExitValidation)
+	ce := requireCLIError(t, err, cli.ExitValidation)
 	assert.Contains(t, ce.Message, "remote daemon")
 	assert.NoFileExists(t, output)
 }
@@ -439,7 +441,7 @@ func TestExportActiveProfileInAnotherHome(t *testing.T) {
 
 	output := filepath.Join(home, "export.jsonl")
 	_, err := runCmdOutput(t, nil, "export", "--output", output)
-	ce := requireCLIError(t, err, ExitValidation)
+	ce := requireCLIError(t, err, cli.ExitValidation)
 	assert.Contains(t, ce.Message, "KATA_HOME")
 	assert.NoFileExists(t, filepath.Join(home, "kata.db"))
 	assert.NoFileExists(t, output)
@@ -460,7 +462,7 @@ func TestExportActiveProfileInAnotherHome(t *testing.T) {
 	require.NoError(t, os.WriteFile(filepath.Join(profileHome, "config.toml"),
 		[]byte(fmt.Sprintf("[storage]\ndsn = %q\n", filepath.Join(profileHome, "next.db"))), 0o600))
 	_, err = runCmdOutput(t, nil, "export", "--output", output)
-	ce = requireCLIError(t, err, ExitValidation)
+	ce = requireCLIError(t, err, cli.ExitValidation)
 	assert.Contains(t, ce.Message, "--allow-running-daemon")
 	assert.NoFileExists(t, output)
 
@@ -500,7 +502,7 @@ func TestExportActiveProfileRequiresExplicitPostgresSchema(t *testing.T) {
 	t.Setenv("KATA_POSTGRES_SCHEMA", "  ")
 	writeActiveExportProfile(t, home, t.TempDir(), "01HZZZZZZZZZZZZZZZZZZZZZ01")
 	_, err := inspectHostLocalStorage(t.Context(), true)
-	ce := requireCLIError(t, err, ExitValidation)
+	ce := requireCLIError(t, err, cli.ExitValidation)
 	assert.Contains(t, ce.Message, "KATA_POSTGRES_SCHEMA")
 	t.Setenv("KATA_POSTGRES_SCHEMA", "kata")
 	_, err = inspectHostLocalStorage(t.Context(), true)

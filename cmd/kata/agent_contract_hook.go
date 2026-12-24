@@ -10,6 +10,8 @@ import (
 	"unicode/utf8"
 
 	"github.com/spf13/cobra"
+
+	"go.kenn.io/kata/internal/cli"
 	"go.kenn.io/kata/internal/config"
 )
 
@@ -43,7 +45,7 @@ func newAgentContractHookCmd() *cobra.Command {
 				} `json:"hookSpecificOutput"`
 			}{}
 			response.HookSpecificOutput.HookEventName = "SessionStart"
-			response.HookSpecificOutput.AdditionalContext = contractForDir(flags.Workspace, text)
+			response.HookSpecificOutput.AdditionalContext = contractForDir(cli.Flags.Workspace, text)
 			return json.MarshalWrite(cmd.OutOrStdout(), response)
 		},
 	}

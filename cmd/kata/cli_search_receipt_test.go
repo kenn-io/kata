@@ -12,6 +12,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"go.kenn.io/kata/internal/cli"
 	"go.kenn.io/kata/internal/client"
 )
 
@@ -20,8 +22,8 @@ func TestCLIEmptySearchConcurrentReceipt(t *testing.T) {
 	stubIsTTY(t, true)
 	cmd := findCommand(t, "search")
 	target := client.ResolvedDaemon{BaseURL: "http://127.0.0.1:7777"}
-	recordCLIUseTarget(target)
-	t.Cleanup(func() { cliUseTarget.Store(nil) })
+	cli.RecordCLIUseTarget(target)
+	t.Cleanup(func() { cli.UseTarget.Store(nil) })
 	previous := http.DefaultTransport
 	t.Cleanup(func() { http.DefaultTransport = previous })
 	synctest.Test(t, func(t *testing.T) {
@@ -36,9 +38,9 @@ func TestCLIEmptySearchConcurrentReceipt(t *testing.T) {
 			return &http.Response{StatusCode: 202, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(`{"status":"queued"}`)), Request: r}, nil
 		})
 		var wg sync.WaitGroup
-		wg.Go(func() { reportCLIEmptySearch(cmd, "missing") })
+		wg.Go(func() { cli.ReportCLIEmptySearch(cmd, "missing") })
 		<-started
-		wg.Go(func() { reportCLIEmptySearch(cmd, "missing") })
+		wg.Go(func() { cli.ReportCLIEmptySearch(cmd, "missing") })
 		synctest.Wait()
 		path := client.TelemetryDayMarkerPathForKey(client.TelemetryTargetKey(target), "cli-search-empty-")
 		assert.Empty(t, client.ReadTelemetryDayMarker(path), "an in-flight send has no accepted receipt")
@@ -54,8 +56,8 @@ func TestCLIEmptySearchRetriesFailedReceipt(t *testing.T) {
 	t.Setenv("KATA_HOME", t.TempDir())
 	stubIsTTY(t, true)
 	cmd := findCommand(t, "search")
-	recordCLIUseTarget(client.ResolvedDaemon{BaseURL: "http://127.0.0.1:7777"})
-	t.Cleanup(func() { cliUseTarget.Store(nil) })
+	cli.RecordCLIUseTarget(client.ResolvedDaemon{BaseURL: "http://127.0.0.1:7777"})
+	t.Cleanup(func() { cli.UseTarget.Store(nil) })
 	previous := http.DefaultTransport
 	t.Cleanup(func() { http.DefaultTransport = previous })
 	requests := 0
@@ -67,7 +69,7 @@ func TestCLIEmptySearchRetriesFailedReceipt(t *testing.T) {
 		return &http.Response{StatusCode: 202, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(`{"status":"queued"}`)), Request: r}, nil
 	})
 	cmd.SetContext(t.Context())
-	reportCLIEmptySearch(cmd, "missing")
-	reportCLIEmptySearch(cmd, "missing")
+	cli.ReportCLIEmptySearch(cmd, "missing")
+	cli.ReportCLIEmptySearch(cmd, "missing")
 	require.Equal(t, 2, requests, "a failed send leaves the query eligible")
 }

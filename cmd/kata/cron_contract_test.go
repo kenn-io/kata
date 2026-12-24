@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/kata/internal/api"
+	"go.kenn.io/kata/internal/cli/clitest"
 	"go.kenn.io/kata/internal/cron"
 	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/daemon/sweep"
@@ -34,7 +35,7 @@ func TestCronNamespaceExecutesAgainstDaemon(t *testing.T) {
 	} {
 		t.Run(command[0]+fmt.Sprint(command[1:]), func(t *testing.T) {
 			resetFlags(t)
-			root := newRootCmd()
+			root := clitest.NewRootCmd()
 			var out bytes.Buffer
 			root.SetOut(&out)
 			root.SetErr(&out)
@@ -70,7 +71,7 @@ func TestCronRecurringChildrenContract(t *testing.T) {
 	execute := func(args []string, input string) []byte {
 		t.Helper()
 		resetFlags(t)
-		root := newRootCmd()
+		root := clitest.NewRootCmd()
 		var out, diagnostics bytes.Buffer
 		root.SetOut(&out)
 		root.SetErr(&diagnostics)

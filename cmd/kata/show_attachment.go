@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 
+	"go.kenn.io/kata/internal/cli"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/metadata"
 	"go.kenn.io/kata/internal/textsafe"
@@ -18,11 +19,11 @@ import (
 // optionalCloseEvidenceForShow leaves ordinary issue display available when
 // scoped history is unsupported or the host does not grant history access.
 func optionalCloseEvidenceForShow(ctx context.Context, hc *http.Client, base string, pid int64, ref string) ([]db.Evidence, error) {
-	if err := requireDaemonAPIVersion(ctx, hc, base, apiVersionEffectiveCloseEventUID, "attachment close evidence in issue history"); err != nil {
+	if err := cli.RequireDaemonAPIVersion(ctx, hc, base, cli.APIVersionEffectiveCloseEventUID, "attachment close evidence in issue history"); err != nil {
 		return nil, nil
 	}
 	evidence, err := closeEvidenceForShow(ctx, hc, base, pid, ref)
-	var cliErr *cliError
+	var cliErr *cli.Error
 	if errors.As(err, &cliErr) && (cliErr.HTTPStatus == http.StatusForbidden || cliErr.HTTPStatus == http.StatusNotFound) {
 		return nil, nil
 	}
@@ -47,9 +48,9 @@ func closeEvidenceForShow(ctx context.Context, hc *http.Client, base string, pid
 		}
 		response, err := client.PollProjectEventsWithResponse(ctx, &generated.PollProjectEventsRequestOptions{PathParams: &generated.PollProjectEventsPath{ProjectID: pid}, Query: query})
 		if response == nil {
-			return nil, externalCLITransportError(response, err)
+			return nil, cli.ExternalCLITransportError(response, err)
 		}
-		if err := externalCLIResponseError(response.StatusCode, response.Body, err); err != nil {
+		if err := cli.ExternalCLIResponseError(response.StatusCode, response.Body, err); err != nil {
 			return nil, err
 		}
 

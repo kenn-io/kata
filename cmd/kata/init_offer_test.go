@@ -16,6 +16,9 @@ import (
 	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"go.kenn.io/kata/internal/cli"
+	"go.kenn.io/kata/internal/cli/clitest"
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/testenv"
@@ -85,7 +88,7 @@ func runAtTerminal(t *testing.T, env *testenv.Env, dir, input string, args ...st
 	return runTyped(t, env, dir, input, args...)
 }
 
-// runTyped runs kata in dir with input on a file stdin; callers set isTTY.
+// runTyped runs kata in dir with input on a file stdin; callers set IsTTY.
 func runTyped(t *testing.T, env *testenv.Env, dir, input string, args ...string) (stdout, stderr string, err error) {
 	t.Helper()
 	stdinPath := filepath.Join(t.TempDir(), "stdin")
@@ -107,7 +110,7 @@ func runWithStdin(t *testing.T, env *testenv.Env, dir string, stdin *os.File, ar
 	errFile, err := os.Create(stderrPath) //nolint:gosec // test-controlled path
 	require.NoError(t, err)
 	defer func() { _ = errFile.Close() }()
-	cmd := newRootCmd()
+	cmd := clitest.NewRootCmd()
 	cmd.SetIn(stdin)
 	cmd.SetOut(out)
 	cmd.SetErr(errFile)
@@ -172,8 +175,8 @@ func offeredCreate(t *testing.T, origin string) {
 	stdout, stderr, err := runAtTerminal(t, env, dir, "y\n", "--as", "reviewer", "create", "fix login", "--idempotency-key", "offer-key")
 
 	require.NoError(t, err, stderr)
-	assert.Contains(t, stderr, initOfferPrompt)
-	assert.NotContains(t, stdout, initOfferPrompt)
+	assert.Contains(t, stderr, cli.InitOfferPrompt)
+	assert.NotContains(t, stdout, cli.InitOfferPrompt)
 	assert.Equal(t, name, boundName(t, dir))
 	issueByTitle(t, env, name, "fix login")
 	var events struct {
@@ -213,13 +216,13 @@ func TestInitOfferDeclineKeepsTodaysError(t *testing.T) {
 	env, dir := offerEnv(t)
 	stubIsTTY(t, false)
 	_, _, want := runCLIWithErr(t, env, dir, "create", "fix login")
-	wantErr := requireCLIError(t, want, ExitNotFound)
+	wantErr := requireCLIError(t, want, cli.ExitNotFound)
 
 	_, stderr, err := runAtTerminal(t, env, dir, "n\n", "create", "fix login")
 
 	got := requireCLIError(t, err, wantErr.ExitCode)
 	assert.Equal(t, wantErr.Message, got.Message)
-	assert.Contains(t, stderr, initOfferPrompt)
+	assert.Contains(t, stderr, cli.InitOfferPrompt)
 	assert.NoFileExists(t, filepath.Join(dir, config.ProjectConfigFilename))
 	_, err = env.DB.ProjectByName(t.Context(), "spoke-project")
 	require.ErrorIs(t, err, db.ErrNotFound)
@@ -246,7 +249,7 @@ func TestInitOfferTypedBodyIsKeptExactly(t *testing.T) {
 		_, stderr, err := runAtPTY(t, env, dir, typed, "create", "fix login", "--body-stdin", "--related", "other-project#"+target.ShortID)
 
 		require.NoError(t, err, stderr)
-		assert.Contains(t, stderr, initOfferPrompt)
+		assert.Contains(t, stderr, cli.InitOfferPrompt)
 		assert.Equal(t, body, issueByTitle(t, env, "spoke-project", "fix login").Body)
 	})
 	t.Run("comment", func(t *testing.T) {
@@ -256,7 +259,7 @@ func TestInitOfferTypedBodyIsKeptExactly(t *testing.T) {
 		_, stderr, err := runAtPTY(t, env, dir, typed, "comment", issue.ShortID, "--body-stdin")
 
 		require.NoError(t, err, stderr)
-		assert.Contains(t, stderr, initOfferPrompt)
+		assert.Contains(t, stderr, cli.InitOfferPrompt)
 		comments, err := env.DB.CommentsByIssue(t.Context(), issue.ID)
 		require.NoError(t, err)
 		require.Len(t, comments, 1)
@@ -271,7 +274,7 @@ func TestInitOfferTypedBodyIsKeptExactly(t *testing.T) {
 		_, stderr, err := runAtPTY(t, env, dir, typed, "comment", "edit", issue.ShortID, comment.UID, "--body-stdin")
 
 		require.NoError(t, err, stderr)
-		assert.Contains(t, stderr, initOfferPrompt)
+		assert.Contains(t, stderr, cli.InitOfferPrompt)
 		comments, err := env.DB.CommentsByIssue(t.Context(), issue.ID)
 		require.NoError(t, err)
 		require.Len(t, comments, 1)
@@ -284,7 +287,7 @@ func TestInitOfferTypedBodyIsKeptExactly(t *testing.T) {
 		_, stderr, err := runAtPTY(t, env, dir, typed, "edit", issue.ShortID, "--body-stdin")
 
 		require.NoError(t, err, stderr)
-		assert.Contains(t, stderr, initOfferPrompt)
+		assert.Contains(t, stderr, cli.InitOfferPrompt)
 		edited, err := env.DB.IssueByID(t.Context(), issue.ID)
 		require.NoError(t, err)
 		assert.Equal(t, body, edited.Body)
@@ -307,7 +310,7 @@ func TestInitOfferBatchMoveAsksOnce(t *testing.T) {
 
 			_, stderr, _ := runAtTerminal(t, env, dir, answer+"\n", "move", bare.ShortID, "spoke-project#"+qualified.ShortID, target.Name)
 
-			assert.Equal(t, 1, strings.Count(stderr, initOfferPrompt))
+			assert.Equal(t, 1, strings.Count(stderr, cli.InitOfferPrompt))
 			movedBare, err := env.DB.IssueByID(t.Context(), bare.ID)
 			require.NoError(t, err)
 			movedQualified, err := env.DB.IssueByID(t.Context(), qualified.ID)
@@ -338,11 +341,11 @@ func TestInitOfferSendDoesNotAskAfterTransportFailure(t *testing.T) {
 	cmd.SetErr(stderr)
 	cmd.SetContext(t.Context())
 	calls := 0
-	p := &projectMutation{cmd: cmd, start: dir}
+	p := &cli.ProjectMutation{Cmd: cmd, Start: dir}
 
-	_, err = p.send(func() (*http.Response, []byte, error) {
+	_, err = p.Send(func() (*http.Response, []byte, error) {
 		calls++
-		return nil, nil, &cliError{Message: "connection refused", Kind: kindDaemonUnavail, ExitCode: ExitDaemonUnavail}
+		return nil, nil, &cli.Error{Message: "connection refused", Kind: cli.KindDaemonUnavail, ExitCode: cli.ExitDaemonUnavail}
 	})
 
 	require.Error(t, err)
@@ -361,7 +364,7 @@ func TestInitOfferOtherLookups(t *testing.T) {
 			"-m", "superseded by the rewritten login flow tracked in another task now")
 
 		require.NoError(t, err, stderr)
-		assert.Contains(t, stderr, initOfferPrompt)
+		assert.Contains(t, stderr, cli.InitOfferPrompt)
 		closed, err := env.DB.IssueByID(t.Context(), issue.ID)
 		require.NoError(t, err)
 		assert.Equal(t, "closed", closed.Status)
@@ -375,7 +378,7 @@ func TestInitOfferOtherLookups(t *testing.T) {
 		_, stderr, err := runAtTerminal(t, f.env, dir, "y\n", "sync", "github", "enable", "--repo", "example-owner/example-repo")
 
 		require.NoError(t, err, stderr)
-		assert.Contains(t, stderr, initOfferPrompt)
+		assert.Contains(t, stderr, cli.InitOfferPrompt)
 		// The fixture's spoke-project belongs to another remote.
 		project, err := f.env.DB.ProjectByName(t.Context(), "example-org-spoke-project")
 		require.NoError(t, err)
@@ -391,7 +394,7 @@ func TestInitOfferOtherLookups(t *testing.T) {
 		stdout, stderr, err := runAtTerminal(t, env, dir, "y\n", "cron", "job", "create", "--file", file)
 
 		require.NoError(t, err, stderr)
-		assert.Contains(t, stderr, initOfferPrompt)
+		assert.Contains(t, stderr, cli.InitOfferPrompt)
 		var response map[string]any
 		require.NoError(t, json.Unmarshal([]byte(stdout), &response), stdout)
 	})
@@ -401,7 +404,7 @@ func TestInitOfferOtherLookups(t *testing.T) {
 		_, stderr, err := runAtTerminal(t, env, dir, "y\n", "federation", "enable")
 
 		require.NoError(t, err, stderr)
-		assert.Contains(t, stderr, initOfferPrompt)
+		assert.Contains(t, stderr, cli.InitOfferPrompt)
 		project, err := env.DB.ProjectByName(t.Context(), "spoke-project")
 		require.NoError(t, err)
 		binding, err := env.DB.FederationBindingByProject(t.Context(), project.ID)
@@ -423,7 +426,7 @@ func TestInitOfferOtherLookups(t *testing.T) {
 		// An identity daemon's user token can run init but not mint scoped
 		// tokens, so the command still fails after the lookup.
 		require.Error(t, err)
-		assert.Contains(t, stderr, initOfferPrompt)
+		assert.Contains(t, stderr, cli.InitOfferPrompt)
 		assert.Equal(t, "spoke-project", boundName(t, dir))
 	})
 }
@@ -438,8 +441,8 @@ func TestInitOfferKeepsWorkspaceLimits(t *testing.T) {
 
 	_, stderr, err := runAtTerminal(t, env, child, "y\n", "create", "fix login")
 
-	assert.Equal(t, "project_binding_conflict", requireCLIError(t, err, ExitConflict).Code)
-	assert.Contains(t, stderr, initOfferPrompt)
+	assert.Equal(t, "project_binding_conflict", requireCLIError(t, err, cli.ExitConflict).Code)
+	assert.Contains(t, stderr, cli.InitOfferPrompt)
 	got, readErr := os.ReadFile(filepath.Join(parent, config.ProjectConfigFilename)) //nolint:gosec // test-controlled path
 	require.NoError(t, readErr)
 	assert.Equal(t, parentBinding, got)
@@ -493,7 +496,7 @@ func TestInitOfferDoesNotAsk(t *testing.T) {
 				dir = t.TempDir()
 			}
 			args := tc.setup(t, env, dir)
-			var want *cliError
+			var want *cli.Error
 			if tc.fails {
 				stubIsTTY(t, false)
 				_, _, wantErr := runTyped(t, env, dir, "y\n", args...)
@@ -504,7 +507,7 @@ func TestInitOfferDoesNotAsk(t *testing.T) {
 
 			_, stderr, err := runTyped(t, env, dir, "y\n", args...)
 
-			assert.NotContains(t, stderr, initOfferPrompt)
+			assert.NotContains(t, stderr, cli.InitOfferPrompt)
 			assert.NoFileExists(t, filepath.Join(dir, config.ProjectConfigFilename))
 			if tc.fails {
 				assert.Equal(t, want.Message, requireCLIError(t, err, want.ExitCode).Message)
@@ -524,14 +527,14 @@ func TestInitOfferSkipsWhenStderrRedirected(t *testing.T) {
 	env, dir := offerEnv(t)
 	stubIsTTY(t, false)
 	_, _, want := runTyped(t, env, dir, "y\n", "create", "fix login")
-	wantErr := requireCLIError(t, want, ExitNotFound)
+	wantErr := requireCLIError(t, want, cli.ExitNotFound)
 
 	errFile, err := os.Create(filepath.Join(t.TempDir(), "stderr")) //nolint:gosec // test-controlled path
 	require.NoError(t, err)
 	defer func() { _ = errFile.Close() }()
-	saved := isTTY
-	isTTY = func(f *os.File) bool { return f.Fd() != errFile.Fd() }
-	t.Cleanup(func() { isTTY = saved })
+	saved := cli.IsTTY
+	cli.IsTTY = func(f *os.File) bool { return f.Fd() != errFile.Fd() }
+	t.Cleanup(func() { cli.IsTTY = saved })
 	// An unwritten pipe blocks a read, so a prompt that waits fails the test.
 	pr, pw, err := os.Pipe()
 	require.NoError(t, err)
@@ -540,7 +543,7 @@ func TestInitOfferSkipsWhenStderrRedirected(t *testing.T) {
 	out, err := os.Create(filepath.Join(t.TempDir(), "stdout")) //nolint:gosec // test-controlled path
 	require.NoError(t, err)
 	defer func() { _ = out.Close() }()
-	cmd := newRootCmd()
+	cmd := clitest.NewRootCmd()
 	cmd.SetIn(pr)
 	cmd.SetOut(out)
 	cmd.SetErr(errFile)
@@ -559,7 +562,7 @@ func TestInitOfferSkipsWhenStderrRedirected(t *testing.T) {
 
 	got, readErr := os.ReadFile(errFile.Name())
 	require.NoError(t, readErr)
-	assert.NotContains(t, string(got), initOfferPrompt)
+	assert.NotContains(t, string(got), cli.InitOfferPrompt)
 	assert.Equal(t, wantErr.Message, requireCLIError(t, runErr, wantErr.ExitCode).Message)
 	assert.NoFileExists(t, filepath.Join(dir, config.ProjectConfigFilename))
 }
@@ -578,11 +581,11 @@ func TestInitOfferBindingNamesUnknownProject(t *testing.T) {
 		before := bind(t, dir, "named-project")
 		stubIsTTY(t, false)
 		_, _, want := runCLIWithErr(t, env, dir, "close", "abc4", "--wontfix", "-m", reason)
-		wantErr := requireCLIError(t, want, ExitNotFound)
+		wantErr := requireCLIError(t, want, cli.ExitNotFound)
 
 		_, stderr, err := runAtTerminal(t, env, dir, "n\n", "close", "abc4", "--wontfix", "-m", reason)
 
-		assert.Contains(t, stderr, initOfferPrompt)
+		assert.Contains(t, stderr, cli.InitOfferPrompt)
 		assert.Equal(t, wantErr.Message, requireCLIError(t, err, wantErr.ExitCode).Message)
 		after, readErr := os.ReadFile(filepath.Join(dir, config.ProjectConfigFilename)) //nolint:gosec // test-controlled path
 		require.NoError(t, readErr)
@@ -598,10 +601,10 @@ func TestInitOfferBindingNamesUnknownProject(t *testing.T) {
 
 		_, stderr, err := runAtTerminal(t, env, dir, "y\n", "close", "abc4", "--wontfix", "-m", reason)
 
-		assert.Contains(t, stderr, initOfferPrompt)
+		assert.Contains(t, stderr, cli.InitOfferPrompt)
 		_, lookupErr := env.DB.ProjectByName(t.Context(), "named-project")
 		require.NoError(t, lookupErr)
-		assert.Equal(t, "issue_not_found", requireCLIError(t, err, ExitNotFound).Code)
+		assert.Equal(t, "issue_not_found", requireCLIError(t, err, cli.ExitNotFound).Code)
 	})
 	for _, answer := range []string{"y", "n"} {
 		t.Run("alias on active project, "+answer, func(t *testing.T) {
@@ -610,12 +613,12 @@ func TestInitOfferBindingNamesUnknownProject(t *testing.T) {
 			before := bind(t, dir, "named-project")
 			stubIsTTY(t, false)
 			_, _, want := runCLIWithErr(t, env, dir, "close", issue.ShortID, "--wontfix", "-m", reason)
-			wantErr := requireCLIError(t, want, ExitNotFound)
+			wantErr := requireCLIError(t, want, cli.ExitNotFound)
 
 			_, stderr, err := runAtTerminal(t, env, dir, answer+"\n", "close", issue.ShortID, "--wontfix", "-m", reason)
 
-			assert.Contains(t, stderr, initOfferPrompt)
-			got, ok := errors.AsType[*cliError](err)
+			assert.Contains(t, stderr, cli.InitOfferPrompt)
+			got, ok := errors.AsType[*cli.Error](err)
 			require.True(t, ok, "%v", err)
 			if answer == "y" {
 				assert.Equal(t, "project_alias_conflict", got.Code)
@@ -640,7 +643,7 @@ func TestInitOfferEmptyEditKeepsMissingWorkspaceError(t *testing.T) {
 
 	_, _, wantErr := runTyped(t, env, dir, "", "edit", "abc4", "--title", "x", "--json")
 	require.Error(t, wantErr)
-	var want *cliError
+	var want *cli.Error
 	require.ErrorAs(t, wantErr, &want)
 	require.NotContains(t, want.Message, "pass at least one of")
 

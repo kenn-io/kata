@@ -10,13 +10,14 @@ import (
 
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
-	kataclient "go.kenn.io/kata/pkg/client"
-	"go.kenn.io/kata/pkg/client/generated"
 
 	"go.kenn.io/kata/internal/api"
+	"go.kenn.io/kata/internal/cli"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/recurrence/recurrenceclient"
 	"go.kenn.io/kata/internal/textsafe"
+	kataclient "go.kenn.io/kata/pkg/client"
+	"go.kenn.io/kata/pkg/client/generated"
 )
 
 func newCloseCmd() *cobra.Command {
@@ -80,13 +81,13 @@ The close message has a minimum length that depends on the reason:
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if cmd.Flags().Changed("idempotency-key") && strings.TrimSpace(idempotencyKey) == "" {
-				return &cliError{
+				return &cli.Error{
 					Message:  "--idempotency-key must not be blank",
-					Kind:     kindValidation,
-					ExitCode: ExitValidation,
+					Kind:     cli.KindValidation,
+					ExitCode: cli.ExitValidation,
 				}
 			}
-			if err := validateMetaIfMatchFlag(cmd, ifMatch); err != nil {
+			if err := cli.ValidateMetaIfMatchFlag(cmd, ifMatch); err != nil {
 				return err
 			}
 			// Resolve sugar -> reason (with conflict checks). Multiple sugar
@@ -110,7 +111,7 @@ The close message has a minimum length that depends on the reason:
 				sugarSet = append(sugarSet, "superseded")
 			}
 			if len(sugarSet) > 1 {
-				return &cliError{Kind: kindUsage, ExitCode: ExitUsage,
+				return &cli.Error{Kind: cli.KindUsage, ExitCode: cli.ExitUsage,
 					Message: fmt.Sprintf("flag conflict: multiple reason sugar flags set: %s", strings.Join(sugarSet, ", "))}
 			}
 			sugarReason := ""
@@ -118,14 +119,14 @@ The close message has a minimum length that depends on the reason:
 				sugarReason = sugarSet[0]
 			}
 			if sugarReason != "" && reason != "" {
-				return &cliError{Kind: kindUsage, ExitCode: ExitUsage,
+				return &cli.Error{Kind: cli.KindUsage, ExitCode: cli.ExitUsage,
 					Message: fmt.Sprintf("flag conflict: --reason=%s and corresponding sugar flag both set", reason)}
 			}
 			if sugarReason != "" {
 				reason = sugarReason
 			}
 			if reason == "" {
-				return &cliError{Kind: kindUsage, ExitCode: ExitUsage,
+				return &cli.Error{Kind: cli.KindUsage, ExitCode: cli.ExitUsage,
 					Message: "close needs a reason: --done (with --commit, --pr, --test, --reviewed, --file, or --docbank), --wontfix, --duplicate-of <ref>, --superseded-by <ref>, or --audit-no-change"}
 			}
 
@@ -163,7 +164,7 @@ The close message has a minimum length that depends on the reason:
 				return err
 			}
 			if dup := findDuplicateEvidence(parsed); dup != "" {
-				return &cliError{Kind: kindUsage, ExitCode: ExitUsage,
+				return &cli.Error{Kind: cli.KindUsage, ExitCode: cli.ExitUsage,
 					Message: fmt.Sprintf("flag conflict: duplicate evidence item %s (provided more than once via canonical and/or sugar)", dup)}
 			}
 
@@ -180,7 +181,7 @@ The close message has a minimum length that depends on the reason:
 			}
 			// Route the dry-run banner to stderr only in human mode so
 			// machine-parseable output modes stay unprefixed.
-			if dryRun && currentOutputMode() == outputHuman && !flags.Quiet {
+			if dryRun && cli.CurrentOutputMode() == cli.OutputHuman && !cli.Flags.Quiet {
 				_, _ = fmt.Fprintln(cmd.ErrOrStderr(), "close: dry-run (no mutations will occur)")
 			}
 			headers := map[string]string{}
@@ -188,7 +189,7 @@ The close message has a minimum length that depends on the reason:
 				headers["Idempotency-Key"] = idempotencyKey
 			}
 			if strings.TrimSpace(ifMatch) != "" {
-				etag, err := normalizeMetaIfMatch(ifMatch)
+				etag, err := cli.NormalizeMetaIfMatch(ifMatch)
 				if err != nil {
 					return err
 				}
@@ -210,7 +211,7 @@ The close message has a minimum length that depends on the reason:
 			"reviewed-paths:<path>, external:<account>, no-change-audit:<text>, "+
 			"duplicate-of:<N>, superseded-by:<N>, confirmed:c:<claim>, refuted:c:<claim>, "+
 			"attachment:<id-or-suffix>, file:<source>:<path>")
-	registerDryRunFlags(cmd, &dryRun,
+	cli.RegisterDryRunFlags(cmd, &dryRun,
 		"validate without mutating; reports the would-be close event")
 	cmd.Flags().StringVar(&idempotencyKey, "idempotency-key", "",
 		"send Idempotency-Key header for safe retry")
@@ -230,7 +231,7 @@ The close message has a minimum length that depends on the reason:
 	cmd.Flags().StringArrayVar(&sugarReviewed, "reviewed", nil, "sugar for --evidence reviewed-paths:<path>, repeatable")
 	cmd.Flags().StringArrayVar(&sugarFile, "file", nil, "cite a file under a configured daemon root as <source>:<relative-path>, repeatable")
 	cmd.Flags().StringArrayVar(&sugarDocbank, "docbank", nil, "link a Docbank node id or absolute path as done evidence, repeatable")
-	addCommentFlag(cmd)
+	cli.AddCommentFlag(cmd)
 	cmd.Flags().SetNormalizeFunc(normalizeCloseBodyFlag)
 	return cmd
 }
@@ -274,7 +275,7 @@ func parseEvidenceFlags(raw []string) ([]api.Evidence, error) {
 			out = append(out, api.Evidence{Type: kind, Command: value})
 		case api.EvidenceReviewedPaths:
 			if _, dup := seenReviewedPath[value]; dup {
-				return nil, &cliError{Kind: kindUsage, ExitCode: ExitUsage,
+				return nil, &cli.Error{Kind: cli.KindUsage, ExitCode: cli.ExitUsage,
 					Message: fmt.Sprintf("evidence reviewed-paths:%s: duplicate path (provided more than once via canonical and/or sugar)", value)}
 			}
 			seenReviewedPath[value] = struct{}{}
@@ -303,11 +304,11 @@ func parseEvidenceFlags(raw []string) ([]api.Evidence, error) {
 	return out, nil
 }
 
-func evidenceValueError(format string, args ...any) *cliError {
-	return &cliError{
+func evidenceValueError(format string, args ...any) *cli.Error {
+	return &cli.Error{
 		Message:  fmt.Sprintf(format, args...),
-		Kind:     kindValidation,
-		ExitCode: ExitValidation,
+		Kind:     cli.KindValidation,
+		ExitCode: cli.ExitValidation,
 	}
 }
 
@@ -322,21 +323,21 @@ func runAction(cmd *cobra.Command, raw, action string, extra map[string]any) err
 func runActionWithHeaders(
 	cmd *cobra.Command, raw, action string, extra map[string]any, headers map[string]string,
 ) error {
-	comment, handle, err := prepareFollowupComment(cmd)
+	comment, handle, err := cli.PrepareFollowupComment(cmd)
 	if err != nil {
 		return err
 	}
-	ctx, baseURL, pid, issue, err := resolveIssueRefForWrite(cmd, raw, extra["dry_run"] == true)
+	ctx, baseURL, pid, issue, err := cli.ResolveIssueRefForWrite(cmd, raw, extra["dry_run"] == true)
 	if err != nil {
 		return err
 	}
-	actor, _ := resolveActor(ctx, flags.As, nil)
+	actor, _ := cli.ResolveActor(ctx, cli.Flags.As, nil)
 	body := map[string]any{"actor": actor}
 	maps.Copy(body, extra)
 	if action == "close" && len(headers) > 0 {
 		body["retry_protocol"] = api.CloseRetryProtocol
 	}
-	client, err := httpClientFor(ctx, baseURL)
+	client, err := cli.HTTPClientFor(ctx, baseURL)
 	if err != nil {
 		return err
 	}
@@ -365,7 +366,7 @@ func runActionWithHeaders(
 		return err
 	}
 	var bs []byte
-	var hints []cliHint
+	var hints []cli.Hint
 	switch action {
 	case "close":
 		var payload generated.CloseIssueBody
@@ -382,14 +383,14 @@ func runActionWithHeaders(
 		if value, ok := headers["If-Match"]; ok {
 			options.Header.IfMatch = &value
 		}
-		if reportsCLIUse(cmd) {
+		if cli.ReportsCLIUse(cmd) {
 			options.Header.XKataSurface = new("cli")
 		}
 		response, callErr := apiClient.CloseIssueWithResponse(ctx, options)
 		if response == nil {
-			return externalCLITransportError(response, callErr)
+			return cli.ExternalCLITransportError(response, callErr)
 		}
-		if err := externalCLIResponseError(response.StatusCode, response.Body, callErr); err != nil {
+		if err := cli.ExternalCLIResponseError(response.StatusCode, response.Body, callErr); err != nil {
 			return err
 		}
 		bs = response.Body
@@ -416,9 +417,9 @@ func runActionWithHeaders(
 			PathParams: &generated.ReopenIssuePath{ProjectID: pid, Ref: issue.RefForAPI}, Body: &payload,
 		})
 		if response == nil {
-			return externalCLITransportError(response, callErr)
+			return cli.ExternalCLITransportError(response, callErr)
 		}
-		if err := externalCLIResponseError(response.StatusCode, response.Body, callErr); err != nil {
+		if err := cli.ExternalCLIResponseError(response.StatusCode, response.Body, callErr); err != nil {
 			return err
 		}
 		bs = response.Body
@@ -426,7 +427,7 @@ func runActionWithHeaders(
 		return fmt.Errorf("unknown issue action %q", action)
 	}
 	if extra["dry_run"] == true {
-		return printMutationWithApplied(cmd, bs, nil, issue.ProjectName)
+		return cli.PrintMutationWithApplied(cmd, bs, nil, issue.ProjectName)
 	}
 	commentKey := ""
 	if key := headers["Idempotency-Key"]; key != "" {
@@ -455,46 +456,46 @@ func runActionWithHeaders(
 			ctx = kataclient.WithTeammate(ctx, contribution.Teammate)
 		}
 	}
-	commentErr := postFollowupCommentWithKey(
+	commentErr := cli.PostFollowupCommentWithKey(
 		ctx, client, baseURL, commentProjectID, commentIssueRef, actor, comment, handle, commentKey,
 	)
 	if commentErr != nil && len(hints) == 0 {
 		return commentErr
 	}
 	if len(hints) > 0 {
-		bs, err = reportHint(cmd, bs, hints...)
+		bs, err = cli.ReportHint(cmd, bs, hints...)
 		if err != nil {
 			return errors.Join(commentErr, err)
 		}
 	}
-	if err := printMutationWithApplied(cmd, bs, nil, issue.ProjectName); err != nil {
+	if err := cli.PrintMutationWithApplied(cmd, bs, nil, issue.ProjectName); err != nil {
 		return errors.Join(commentErr, err)
 	}
 	return commentErr
 }
 
-func recurrenceStoppedHint(cmd *cobra.Command, raw string, rec *recurrenceView, closed generated.Issue) (cliHint, bool) {
+func recurrenceStoppedHint(cmd *cobra.Command, raw string, rec *recurrenceView, closed generated.Issue) (cli.Hint, bool) {
 	if rec == nil || !rec.Stopped(closed.UID, closed.Status, closed.ClosedReason) {
-		return cliHint{}, false
+		return cli.Hint{}, false
 	}
-	commands, err := retryCommandArgs(cmd, "reopen", nil, nil, []string{raw})
+	commands, err := cli.RetryCommandArgs(cmd, "reopen", nil, nil, []string{raw})
 	if err != nil {
-		return cliHint{}, false
+		return cli.Hint{}, false
 	}
 	command := commands.POSIX
 	if runtime.GOOS == "windows" {
 		command = commands.PowerShell
 	}
-	return cliHint{Code: "recurrence_stopped", Message: fmt.Sprintf("no next task was created for %s, because only closing as done continues the series. To resume it, run `%s`, then close the task with --done and evidence (such as --commit, --pr, or --reviewed) when the work is finished", textsafe.Line(*rec.NextOccurrenceKey), command)}, true
+	return cli.Hint{Code: "recurrence_stopped", Message: fmt.Sprintf("no next task was created for %s, because only closing as done continues the series. To resume it, run `%s`, then close the task with --done and evidence (such as --commit, --pr, or --reviewed) when the work is finished", textsafe.Line(*rec.NextOccurrenceKey), command)}, true
 }
 
-func parentReadyHint(ref string) cliHint {
-	quoted := shellQuote(ref)
-	if project, short, ok := strings.Cut(ref, "#"); ok && shellQuote(project) == project && shellQuote(short) == short {
+func parentReadyHint(ref string) cli.Hint {
+	quoted := cli.ShellQuote(ref)
+	if project, short, ok := strings.Cut(ref, "#"); ok && cli.ShellQuote(project) == project && cli.ShellQuote(short) == short {
 		quoted = ref
 	}
 	command := "kata close " + quoted + moveBatchRecoveryFlags() + " --done …"
-	return cliHint{Code: "parent_ready", Message: fmt.Sprintf("parent %s has no open children: close it with %s", ref, command)}
+	return cli.Hint{Code: "parent_ready", Message: fmt.Sprintf("parent %s has no open children: close it with %s", ref, command)}
 }
 
 // findDuplicateEvidence returns the first duplicate "type:value" pair, or

@@ -7,23 +7,20 @@ import (
 	"encoding/json/v2"
 	"errors"
 	"fmt"
-	"net/http"
 	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
 
 	"github.com/spf13/cobra"
-	kataclient "go.kenn.io/kata/pkg/client"
-	"go.kenn.io/kata/pkg/client/generated"
-
-	"go.kenn.io/kata/internal/agentguide"
-	"go.kenn.io/kata/internal/api"
-	"go.kenn.io/kata/internal/config"
-	"go.kenn.io/kata/internal/textsafe"
 	"go.kenn.io/kit/atomicfile"
 	"go.kenn.io/kit/fslink"
 	"go.kenn.io/kit/pathresolve"
+
+	"go.kenn.io/kata/internal/agentguide"
+	"go.kenn.io/kata/internal/cli"
+	"go.kenn.io/kata/internal/config"
+	"go.kenn.io/kata/internal/textsafe"
 )
 
 // initOptions holds the flags specific to `kata init`.
@@ -43,107 +40,22 @@ type initOptions struct {
 	SkipLocalWrites bool
 }
 
-// callInitOpts is the parameter bag passed to callInit.
-type callInitOpts struct {
-	Project         string
-	Replace         bool
-	Reassign        bool
-	WithAgents      bool
-	AgentMode       string
-	WithHooks       bool
-	WithCodexHooks  bool
-	WithAgentHooks  []string
-	AgentHooks      []string
-	ContractOnly    bool
-	OpenCodeAPI     string
-	Actor           string
-	SkipLocalWrites bool
-}
+func init() { cli.LinkFolder = initForOffer }
 
-// cliError is a structured error that carries an exit code for main().
-//
-// Kind is the coarse classification used by the --json error envelope so
-// scripts can branch on a stable taxonomy instead of grepping the
-// human-readable message. Code is the stable per-error tag, usually supplied
-// by the daemon (e.g. "issue_not_found") but occasionally added by a client
-// path with command-specific recovery semantics.
-// Message is the human-readable text. ExitCode is what main() exits with.
-type cliError struct {
-	HTTPStatus int
-	Hint       string
-	Message    string
-	Kind       errKind
-	Code       string
-	ExitCode   int
-	Data       jsontext.Value
-	cause      error
-}
-
-func (e *cliError) Error() string { return e.Message }
-
-func (e *cliError) Unwrap() error { return e.cause }
-
-// errKind is the coarse classification surfaced in the --json error
-// envelope. Maps roughly onto the spec §4.7 exit codes but is named
-// for the kind of failure rather than the numeric exit, so JSON
-// consumers can branch on a stable identifier.
-type errKind string
-
-const (
-	kindUsage             errKind = "usage"
-	kindValidation        errKind = "validation"
-	kindNotFound          errKind = "not_found"
-	kindConflict          errKind = "conflict"
-	kindConfirm           errKind = "confirm"
-	kindDaemonUnavail     errKind = "daemon_unavailable"
-	kindServerBusy        errKind = "server_busy"
-	kindFederationOffline errKind = "federation_offline"
-	kindClaimPending      errKind = "claim_pending"
-	kindInternal          errKind = "internal"
-	kindChecksFailed      errKind = "checks_failed"
-)
-
-// kindForExit maps an exit code to the conventional errKind. Used when
-// a non-cliError reaches main and we still want to emit a JSON
-// envelope under --json.
-func kindForExit(exit int) errKind {
-	switch exit {
-	case ExitUsage:
-		return kindUsage
-	case ExitValidation:
-		return kindValidation
-	case ExitNotFound:
-		return kindNotFound
-	case ExitConflict:
-		return kindConflict
-	case ExitConfirm:
-		return kindConfirm
-	case ExitDaemonUnavail:
-		return kindDaemonUnavail
+// initForOffer runs kata init with the --workspace limits and --as actor.
+func initForOffer(ctx context.Context, baseURL, start string) (string, error) {
+	var opts initOptions
+	if err := checkExplicitWorkspaceBinding(start, &opts); err != nil {
+		return "", err
 	}
-	return kindInternal
-}
-
-// kindForStatus maps an HTTP status to the conventional errKind. The
-// daemon-supplied error code is reserved for future per-code overrides.
-func kindForStatus(status int) errKind {
-	switch status {
-	case http.StatusBadRequest:
-		return kindValidation
-	case http.StatusNotFound:
-		return kindNotFound
-	case http.StatusConflict:
-		return kindConflict
-	case http.StatusPreconditionFailed:
-		return kindConfirm
-	}
-	return kindInternal
+	actor, _ := cli.ResolveActor(ctx, cli.Flags.As, nil)
+	return callInit(ctx, baseURL, start, cli.CallInitOpts{Actor: actor, SkipLocalWrites: opts.SkipLocalWrites})
 }
 
 // checkExplicitWorkspaceBinding refuses an explicit --workspace whose binding
 // lives outside it and would be changed, or whose symlink resolves elsewhere.
 func checkExplicitWorkspaceBinding(workspace string, opts *initOptions) error {
-	if flags.Workspace == "" {
+	if cli.Flags.Workspace == "" {
 		return nil
 	}
 	paths, err := config.DiscoverPaths(workspace)
@@ -214,7 +126,7 @@ func bindingTarget(workspace, bindingPath string) (string, error) {
 }
 
 func initBindingConflict(message, hint string) error {
-	return &cliError{Message: message, Hint: hint, Kind: kindConflict, Code: "project_binding_conflict", ExitCode: ExitConflict}
+	return &cli.Error{Message: message, Hint: hint, Kind: cli.KindConflict, Code: "project_binding_conflict", ExitCode: cli.ExitConflict}
 }
 
 // newInitCmd returns the cobra.Command for `kata init`.
@@ -264,26 +176,26 @@ Name agents for explicit setup; use --local for project scope. If a user-level h
 			if cmd.Flags().Changed("contract-only") && len(opts.AgentHooks) == 0 {
 				return agentHookUsage("init --contract-only requires --agent-hooks")
 			}
-			startPath, err := resolveStartPath(flags.Workspace)
+			startPath, err := cli.ResolveStartPath(cli.Flags.Workspace)
 			if err != nil {
 				return err
 			}
-			opts.Project = flags.Project
+			opts.Project = cli.Flags.Project
 			if err := checkExplicitWorkspaceBinding(startPath, &opts); err != nil {
 				return err
 			}
-			callOpts, err := prepareInitHookOptions(cmd.Context(), callInitOpts(opts))
+			callOpts, err := prepareInitHookOptions(cmd.Context(), cli.CallInitOpts(opts))
 			if err != nil {
 				return err
 			}
 			if _, _, err := planInitHookOptions(cmd.Context(), callOpts, startPath); err != nil {
 				return err
 			}
-			ctx, baseURL, err := ensureDaemonContext(cmd.Context())
+			ctx, baseURL, err := cli.EnsureDaemonContext(cmd.Context())
 			if err != nil {
 				return fmt.Errorf("daemon: %w", err)
 			}
-			callOpts.Actor, _ = resolveActor(ctx, flags.As, nil)
+			callOpts.Actor, _ = cli.ResolveActor(ctx, cli.Flags.As, nil)
 			out, err := callInit(ctx, baseURL, startPath, callOpts)
 			if err != nil {
 				return err
@@ -316,7 +228,7 @@ Name agents for explicit setup; use --local for project scope. If a user-level h
 // filesystem access to the client workspace. The client falls back to
 // the path-based request only when local derivation can't produce an
 // name, so the daemon (or its absence) emits the validation error.
-func callInit(ctx context.Context, baseURL, startPath string, opts callInitOpts) (string, error) {
+func callInit(ctx context.Context, baseURL, startPath string, opts cli.CallInitOpts) (string, error) {
 	var err error
 	opts, err = prepareInitHookOptions(ctx, opts)
 	if err != nil {
@@ -326,110 +238,36 @@ func callInit(ctx context.Context, baseURL, startPath string, opts callInitOpts)
 		return "", err
 	}
 	if strings.TrimSpace(opts.Actor) == "" {
-		opts.Actor, _ = resolveActor(ctx, "", nil)
+		opts.Actor, _ = cli.ResolveActor(ctx, "", nil)
 	}
 	if opts.Project == "" {
-		opts.Project = flags.Project
+		opts.Project = cli.Flags.Project
 	}
-	derived, err := localDerive(ctx, startPath, opts)
+	derived, err := cli.LocalDerive(ctx, startPath, opts)
 	switch {
 	case err == nil:
 		return runNameInit(ctx, baseURL, derived, opts)
 	case errors.Is(err, config.ErrNameConflict):
-		return "", &cliError{
+		return "", &cli.Error{
 			Message:  err.Error(),
-			Kind:     kindConflict,
+			Kind:     cli.KindConflict,
 			Code:     "project_binding_conflict",
-			ExitCode: ExitConflict,
+			ExitCode: cli.ExitConflict,
 		}
 	case errors.Is(err, config.ErrNoNameSource):
 		return runStartPathInit(ctx, baseURL, startPath, opts)
 	default:
-		return "", &cliError{
+		return "", &cli.Error{
 			Message:  err.Error(),
-			Kind:     kindValidation,
-			ExitCode: ExitValidation,
+			Kind:     cli.KindValidation,
+			ExitCode: cli.ExitValidation,
 		}
 	}
-}
-
-// localInit captures everything callInit needs to run the path-free
-// flow: the chosen name, the discovered roots (so .kata.toml lands
-// at the workspace/git root rather than the cwd), the existing
-// .kata.toml binding (so we can skip a redundant write), the absolute
-// start path used as a final fallback for the write location, and
-// optional alias metadata so the daemon can attach an alias without
-// stat'ing the client's filesystem.
-type localInit struct {
-	Choice       config.NameChoice
-	Disc         config.DiscoveredPaths
-	ExistingToml *config.ProjectConfig
-	StartPath    string
-	Alias        *config.AliasInfo
-}
-
-// localDerive runs the same name-selection logic the daemon uses
-// in path-based init, but on the client's filesystem. Errors from
-// PickInitName (conflict, no-source) are returned unwrapped so
-// callInit can dispatch on them. Alias metadata is computed
-// best-effort: when the workspace can't yield an alias, the daemon
-// still gets name but no alias attach happens.
-func localDerive(ctx context.Context, startPath string, opts callInitOpts) (localInit, error) {
-	disc, err := config.DiscoverPaths(startPath)
-	if err != nil {
-		return localInit{}, err
-	}
-	var tomlCfg *config.ProjectConfig
-	if disc.WorkspaceRoot != "" {
-		cfg, err := config.ReadProjectConfig(disc.WorkspaceRoot)
-		switch {
-		case err == nil:
-			tomlCfg = cfg
-		case errors.Is(err, config.ErrProjectConfigMissing):
-			// Discovered workspace root, but file vanished between the
-			// walk and the read; treat as no-toml so we fall through
-			// to the next identity source.
-		default:
-			return localInit{}, err
-		}
-	}
-	choice, err := config.PickInitName(ctx, disc, tomlCfg, opts.Project, opts.Replace)
-	if err != nil {
-		return localInit{}, err
-	}
-	alias, err := computeAliasInfo(ctx, disc, startPath)
-	if err != nil {
-		return localInit{}, err
-	}
-	return localInit{
-		Choice:       choice,
-		Disc:         disc,
-		ExistingToml: tomlCfg,
-		StartPath:    startPath,
-		Alias:        alias,
-	}, nil
-}
-
-// computeAliasInfo derives the alias metadata the daemon needs to
-// attach an alias on the client's behalf. Mirrors the daemon-side
-// path-based init: when the workspace has neither a git ancestor
-// nor a .kata.toml ancestor, we synthesize a workspace root at the
-// start path so ComputeAliasIdentity has something to anchor on
-// (matching the path-based local:// fallback).
-func computeAliasInfo(ctx context.Context, disc config.DiscoveredPaths, startPath string) (*config.AliasInfo, error) {
-	if disc.GitRoot == "" && disc.WorkspaceRoot == "" {
-		disc.WorkspaceRoot = startPath
-	}
-	info, err := config.ComputeAliasIdentity(ctx, disc)
-	if err != nil {
-		return nil, err
-	}
-	return &info, nil
 }
 
 // nameInitFields returns the request fields that name the project. Older daemons
 // receive an explicit name for git remotes and reject automatic local naming.
-func nameInitFields(ctx context.Context, baseURL string, in localInit, opts callInitOpts) (map[string]any, error) {
+func nameInitFields(ctx context.Context, baseURL string, in cli.LocalInit, opts cli.CallInitOpts) (map[string]any, error) {
 	fields := map[string]any{}
 	auto := opts.Project == "" && (in.ExistingToml == nil || strings.TrimSpace(in.ExistingToml.Project.Name) == "") &&
 		in.Alias != nil
@@ -437,16 +275,16 @@ func nameInitFields(ctx context.Context, baseURL string, in localInit, opts call
 		fields["name"] = in.Choice.Name
 		return fields, nil
 	}
-	client, err := httpClientFor(ctx, baseURL)
+	client, err := cli.HTTPClientFor(ctx, baseURL)
 	if err != nil {
 		return nil, fmt.Errorf("client: %w", err)
 	}
-	version, feature := apiVersionInitNameFromRemote, "naming a project from its git remote"
+	version, feature := cli.APIVersionInitNameFromRemote, "naming a project from its git remote"
 	if in.Alias.Kind == "local" {
-		version, feature = apiVersionInitNameFromLocalPath, "naming a project from its local path"
+		version, feature = cli.APIVersionInitNameFromLocalPath, "naming a project from its local path"
 	}
-	err = requireDaemonAPIVersion(ctx, client, baseURL, version, feature)
-	tooOld, isTooOld := errors.AsType[*cliError](err)
+	err = cli.RequireDaemonAPIVersion(ctx, client, baseURL, version, feature)
+	tooOld, isTooOld := errors.AsType[*cli.Error](err)
 	isTooOld = isTooOld && tooOld.Code == "daemon_api_too_old"
 	switch {
 	case isTooOld && in.Alias.Kind == "git":
@@ -463,7 +301,7 @@ func nameInitFields(ctx context.Context, baseURL string, in localInit, opts call
 // runNameInit POSTs the init request to the daemon, then
 // writes .kata.toml and .gitignore on the client's filesystem. The
 // daemon never sees the client's workspace path.
-func runNameInit(ctx context.Context, baseURL string, in localInit, opts callInitOpts) (string, error) {
+func runNameInit(ctx context.Context, baseURL string, in cli.LocalInit, opts cli.CallInitOpts) (string, error) {
 	reqBody, err := nameInitFields(ctx, baseURL, in, opts)
 	if err != nil {
 		return "", err
@@ -483,7 +321,7 @@ func runNameInit(ctx context.Context, baseURL string, in localInit, opts callIni
 			"kind":     in.Alias.Kind,
 		}
 	}
-	bs, err := postProjects(ctx, baseURL, reqBody)
+	bs, err := cli.PostProjects(ctx, baseURL, reqBody)
 	if err != nil {
 		return "", err
 	}
@@ -503,7 +341,7 @@ func runNameInit(ctx context.Context, baseURL string, in localInit, opts callIni
 		return formatInitOutput(bs, resp.Project.Name, dest, resp.Created, resp.Created, nil, "")
 	}
 	bindingPath := filepath.Join(dest, config.ProjectConfigFilename)
-	if flags.Workspace != "" {
+	if cli.Flags.Workspace != "" {
 		bindingPath, err = bindingTarget(in.StartPath, bindingPath)
 	} else {
 		bindingPath, err = pathresolve.EvalSymlinksAllowMissing(bindingPath)
@@ -551,7 +389,7 @@ func runNameInit(ctx context.Context, baseURL string, in localInit, opts callIni
 		if err != nil {
 			warnCodexHooksUpdate(err)
 		}
-		emitHookWarnings(warnings)
+		cli.EmitHookWarnings(warnings)
 	}
 
 	nativeHooksChanged, hookResults, err := applyInitHookOptions(ctx, opts, dest)
@@ -566,7 +404,7 @@ func runNameInit(ctx context.Context, baseURL string, in localInit, opts callIni
 // preserves today's behavior: the daemon walks its own filesystem,
 // writes .kata.toml, and reports back the workspace root so the client
 // places .gitignore beside it.
-func runStartPathInit(ctx context.Context, baseURL, startPath string, opts callInitOpts) (string, error) {
+func runStartPathInit(ctx context.Context, baseURL, startPath string, opts cli.CallInitOpts) (string, error) {
 	reqBody := map[string]any{"start_path": startPath}
 	if opts.Actor != "" {
 		reqBody["actor"] = opts.Actor
@@ -580,7 +418,7 @@ func runStartPathInit(ctx context.Context, baseURL, startPath string, opts callI
 	if opts.Reassign {
 		reqBody["reassign"] = true
 	}
-	bs, err := postProjects(ctx, baseURL, reqBody)
+	bs, err := cli.PostProjects(ctx, baseURL, reqBody)
 	if err != nil {
 		return "", err
 	}
@@ -626,7 +464,7 @@ func runStartPathInit(ctx context.Context, baseURL, startPath string, opts callI
 		if err != nil {
 			warnCodexHooksUpdate(err)
 		}
-		emitHookWarnings(warnings)
+		cli.EmitHookWarnings(warnings)
 	}
 
 	nativeHooksChanged, hookResults, err := applyInitHookOptions(ctx, opts, gitignoreDir)
@@ -639,14 +477,14 @@ func runStartPathInit(ctx context.Context, baseURL, startPath string, opts callI
 }
 
 func warnGitignoreUpdate(err error) {
-	if currentOutputMode() != outputHuman {
+	if cli.CurrentOutputMode() != cli.OutputHuman {
 		return
 	}
 	fmt.Fprintf(os.Stderr, "kata: warning: could not update .gitignore: %v\n", err)
 }
 
 func warnAgentsUpdate(err error) {
-	if currentOutputMode() != outputHuman {
+	if cli.CurrentOutputMode() != cli.OutputHuman {
 		return
 	}
 	fmt.Fprintf(os.Stderr, "kata: warning: could not update agent guidance: %v\n", err)
@@ -658,18 +496,6 @@ func warnHooksUpdate(err error) {
 
 func warnCodexHooksUpdate(err error) {
 	fmt.Fprintf(os.Stderr, "kata: warning: could not install Codex attention hooks: %v\n", err)
-}
-
-// emitHookWarnings surfaces non-fatal advisories from a hook installer (e.g. a
-// pre-existing [hooks] table in .codex/config.toml) on stderr. Suppressed in
-// machine-output modes, matching the other init warnings.
-func emitHookWarnings(warnings []string) {
-	if currentOutputMode() != outputHuman {
-		return
-	}
-	for _, w := range warnings {
-		fmt.Fprintf(os.Stderr, "kata: warning: %s\n", w)
-	}
 }
 
 // warnBeadsConflict tells the user kata declined to edit a file in place
@@ -712,7 +538,7 @@ func beadsConflictMessage(cwd, originalPath, sidecarPath string) string {
 		"kata: %s still contains a Beads block; left it untouched.\n"+
 			"      Wrote a migrated copy to %s (Beads blocks removed, kata guidance added).\n"+
 			"      Review it, then `mv %s %s` to adopt it, or delete it to keep the original.\n",
-		label, sidecar, shellQuote(sidecar), shellQuote(original))
+		label, sidecar, cli.ShellQuote(sidecar), cli.ShellQuote(original))
 }
 
 // displayPath renders abs for a shell hint: relative to cwd when abs sits under
@@ -726,36 +552,6 @@ func displayPath(cwd, abs string) string {
 		return abs
 	}
 	return rel
-}
-
-// postProjects POSTs the request and returns the raw response body on
-// success. Non-2xx responses are decoded into a *cliError so callers
-// can return them directly.
-func postProjects(ctx context.Context, baseURL string, reqBody any) ([]byte, error) {
-	client, err := httpClientFor(ctx, baseURL)
-	if err != nil {
-		return nil, fmt.Errorf("client: %w", err)
-	}
-	apiClient, err := kataclient.NewWithHTTPClient(baseURL, client)
-	if err != nil {
-		return nil, err
-	}
-	data, err := json.Marshal(reqBody)
-	if err != nil {
-		return nil, err
-	}
-	var body generated.InitProjectBody
-	if err := json.Unmarshal(data, &body); err != nil {
-		return nil, err
-	}
-	response, callErr := apiClient.InitProjectWithResponse(ctx, &generated.InitProjectRequestOptions{Body: &body})
-	if response == nil {
-		return nil, fmt.Errorf("POST /api/v1/projects: %w", externalCLITransportError(response, callErr))
-	}
-	if response.StatusCode >= 300 {
-		return nil, apiErrFromBody(response.StatusCode, response.Body)
-	}
-	return response.Body, nil
 }
 
 // needsTomlWrite reports whether .kata.toml needs to be written: true
@@ -772,8 +568,8 @@ func needsTomlWrite(existing *config.ProjectConfig, name string) bool {
 // formatInitOutput renders the selected output mode for init, shared between
 // the path-free and path-based flows.
 func formatInitOutput(bs []byte, name, workspace string, projectCreated, changed bool, hookResults []agentHookMutation, guidanceWarning string) (string, error) {
-	switch currentOutputMode() {
-	case outputJSON:
+	switch cli.CurrentOutputMode() {
+	case cli.OutputJSON:
 		if hookResults != nil || guidanceWarning != "" {
 			var response map[string]jsontext.Value
 			if err := json.Unmarshal(bs, &response); err != nil {
@@ -803,18 +599,18 @@ func formatInitOutput(bs []byte, name, workspace string, projectCreated, changed
 			}
 		}
 		var buf bytes.Buffer
-		if err := emitJSON(&buf, jsontext.Value(bs)); err != nil {
+		if err := cli.EmitJSON(&buf, jsontext.Value(bs)); err != nil {
 			return "", fmt.Errorf("emit json: %w", err)
 		}
 		return buf.String(), nil
-	case outputAgent:
+	case cli.OutputAgent:
 		var out strings.Builder
-		fmt.Fprintf(&out, "OK init project=%s workspace=%s changed=%t\n", agentValue(name), agentValue(workspace), changed)
+		fmt.Fprintf(&out, "OK init project=%s workspace=%s changed=%t\n", cli.AgentValue(name), cli.AgentValue(workspace), changed)
 		if guidanceWarning != "" {
-			fmt.Fprintf(&out, "agent_guidance_warning=%s\n", agentValue(guidanceWarning))
+			fmt.Fprintf(&out, "agent_guidance_warning=%s\n", cli.AgentValue(guidanceWarning))
 		}
 		for _, result := range hookResults {
-			fmt.Fprintf(&out, "agent_hooks_harness=%s agent_hooks_state=%s changed=%t reason=%s\n", agentValue(result.Harness), result.State, result.Changed, agentValue(result.Reason))
+			fmt.Fprintf(&out, "agent_hooks_harness=%s agent_hooks_state=%s changed=%t reason=%s\n", cli.AgentValue(result.Harness), result.State, result.Changed, cli.AgentValue(result.Reason))
 		}
 		return out.String(), nil
 	}
@@ -832,78 +628,6 @@ func formatInitOutput(bs []byte, name, workspace string, projectCreated, changed
 	}
 	out.WriteString("Run kata agent setup to connect Claude Code or Codex.\n")
 	return out.String(), nil
-}
-
-// resolveStartPath returns the absolute path to use as the daemon's
-// start_path. Relative paths are resolved against the CLI's current working
-// directory so the daemon (which may have a different cwd) doesn't end up
-// binding or writing .kata.toml in the wrong place.
-func resolveStartPath(workspace string) (string, error) {
-	if workspace == "" {
-		return os.Getwd()
-	}
-	return filepath.Abs(workspace)
-}
-
-// apiErrFromBody decodes a daemon ErrorEnvelope and returns a *cliError with
-// the appropriate exit code. Falls back to a raw-body error when the envelope
-// can't be decoded so the caller still has debugging context.
-func apiErrFromBody(status int, bs []byte) *cliError {
-	var env struct {
-		Error struct {
-			Hint    string         `json:"hint,omitempty"`
-			Code    string         `json:"code"`
-			Message string         `json:"message"`
-			Data    jsontext.Value `json:"data,omitempty"`
-		} `json:"error"`
-	}
-	if err := json.Unmarshal(bs, &env); err != nil {
-		return &cliError{
-			HTTPStatus: status,
-			Message:    errors.New(string(bs)).Error(),
-			Code:       "",
-			Kind:       kindForStatus(status),
-			ExitCode:   mapStatusToExit(status, ""),
-		}
-	}
-	kind := kindForStatus(status)
-	switch env.Error.Code {
-	case api.CodeServerBusy:
-		kind = kindServerBusy
-	case "federation_offline":
-		kind = kindFederationOffline
-	case api.CodeClaimPending:
-		kind = kindClaimPending
-	}
-	return &cliError{
-		HTTPStatus: status,
-		Hint:       env.Error.Hint,
-		Message:    env.Error.Message,
-		Code:       env.Error.Code,
-		Kind:       kind,
-		ExitCode:   mapStatusToExit(status, env.Error.Code),
-		Data:       env.Error.Data,
-	}
-}
-
-// mapStatusToExit maps an HTTP status and error code to a CLI exit code.
-func mapStatusToExit(status int, code string) int {
-	switch code {
-	case api.CodeServerBusy, "federation_offline", api.CodeClaimPending:
-		return ExitDaemonUnavail
-	}
-	switch status {
-	case http.StatusBadRequest:
-		return ExitValidation
-	case http.StatusNotFound:
-		return ExitNotFound
-	case http.StatusConflict:
-		return ExitConflict
-	case http.StatusPreconditionFailed:
-		return ExitConfirm
-	default:
-		return ExitInternal
-	}
 }
 
 // beadsBlockBeginPrefix and beadsBlockEnd match the integration block Beads
@@ -985,7 +709,7 @@ func regularGuidanceFileExists(path string) (bool, error) {
 }
 
 func applyAgentGuidanceFile(path string, exists bool, block string) (bool, error) {
-	content, readExists, err := readIfExists(path)
+	content, readExists, err := cli.ReadIfExists(path)
 	if err != nil {
 		return false, err
 	}
@@ -1098,19 +822,5 @@ func stripBeadsBlock(content, beginPrefix, endMarker string) string {
 		return prefix + "\n"
 	default:
 		return prefix + "\n\n" + suffix
-	}
-}
-
-// readIfExists returns a file's content and whether it exists. A missing file
-// is reported as (",", false, nil); other read errors propagate.
-func readIfExists(path string) (string, bool, error) {
-	bs, err := os.ReadFile(path) //nolint:gosec
-	switch {
-	case err == nil:
-		return string(bs), true, nil
-	case errors.Is(err, os.ErrNotExist):
-		return "", false, nil
-	default:
-		return "", false, err
 	}
 }

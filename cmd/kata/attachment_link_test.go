@@ -16,7 +16,9 @@ import (
 	"uuid"
 
 	"github.com/stretchr/testify/require"
+
 	"go.kenn.io/kata/internal/api"
+	"go.kenn.io/kata/internal/cli"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/docbank"
 )
@@ -139,7 +141,7 @@ func TestAttachmentReuseCLIIdentifiesUnreadableReference(t *testing.T) {
 	require.NoError(t, os.WriteFile(file, []byte("sample bytes"), 0600))
 	args := []string{"add", ref, file, "--reuse-existing"}
 	_, err = executeAttachmentCLI(t, env.URL, args...)
-	var cliErr *cliError
+	var cliErr *cli.Error
 	require.ErrorAs(t, err, &cliErr)
 	require.Equal(t, http.StatusBadRequest, cliErr.HTTPStatus)
 	_, err = executeAttachmentCLI(t, env.URL, "rm", ref, "BAD1")

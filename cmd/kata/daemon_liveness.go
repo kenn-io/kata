@@ -12,8 +12,10 @@ import (
 	"runtime"
 	"time"
 
-	"go.kenn.io/kata/internal/client"
 	kitdaemon "go.kenn.io/kit/daemon"
+
+	"go.kenn.io/kata/internal/cli"
+	"go.kenn.io/kata/internal/client"
 )
 
 const (
@@ -132,7 +134,7 @@ func runDaemonLivenessWatchdog(ctx context.Context, cfg daemonLivenessConfig) {
 				cfg.BeforeExit()
 			}
 			if cfg.Exit != nil {
-				cfg.Exit(ExitInternal)
+				cfg.Exit(cli.ExitInternal)
 			}
 			return
 		}
@@ -243,7 +245,7 @@ func formatDaemonLivenessTrip(
 	_, _ = fmt.Fprintf(
 		&buf,
 		"kata daemon: writing goroutine stacks below and exiting with status %d; a service supervisor will restart it, or the next kata command will start a new daemon\n",
-		ExitInternal,
+		cli.ExitInternal,
 	)
 	_, _ = buf.Write(stacks)
 	if len(stacks) == 0 || stacks[len(stacks)-1] != '\n' {

@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 
 	"github.com/spf13/cobra"
+
+	"go.kenn.io/kata/internal/cli"
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/federationsigning"
 	"go.kenn.io/kata/internal/federationsigning/signingpolicy"
@@ -22,10 +24,10 @@ func signingSource(base, id, file, env string) (*signingpolicy.Source, error) {
 		return nil, err
 	}
 	if _, err := signingpolicy.ExternalBase(canonical); err != nil {
-		return nil, &cliError{
+		return nil, &cli.Error{
 			Message:  "with signing flags, --hub-url " + signingpolicy.ExternalBaseRequirement,
-			Kind:     kindValidation,
-			ExitCode: ExitValidation,
+			Kind:     cli.KindValidation,
+			ExitCode: cli.ExitValidation,
 		}
 	}
 	// Resolve here: the daemon may have another home and working directory.
@@ -46,15 +48,15 @@ func federationSigningCmd() *cobra.Command {
 	cmd := &cobra.Command{Use: "signing", Short: "configure federation signing references"}
 	var uid, id, file, env, hub string
 	configure := &cobra.Command{Use: "configure", Args: cobra.NoArgs, Short: "select a signing source for an existing enrollment", RunE: func(cmd *cobra.Command, _ []string) error {
-		a, err := dialDaemon(cmd.Context())
+		a, err := cli.DialDaemon(cmd.Context())
 		if err != nil {
 			return err
 		}
-		apiClient, err := kataclient.NewWithHTTPClient(a.baseURL, a.client)
+		apiClient, err := kataclient.NewWithHTTPClient(a.BaseURL, a.Client)
 		if err != nil {
 			return err
 		}
-		response, callErr := apiClient.ConfigureFederationSigningWithResponse(a.ctx,
+		response, callErr := apiClient.ConfigureFederationSigningWithResponse(a.Ctx,
 			&generated.ConfigureFederationSigningRequestOptions{
 				PathParams: &generated.ConfigureFederationSigningPath{ProjectUID: uid},
 				Body: &generated.ConfigureFederationSigningBody{
@@ -62,9 +64,9 @@ func federationSigningCmd() *cobra.Command {
 				},
 			})
 		if response == nil {
-			return externalCLITransportError(response, callErr)
+			return cli.ExternalCLITransportError(response, callErr)
 		}
-		return externalCLIResponseError(response.StatusCode, response.Body, callErr)
+		return cli.ExternalCLIResponseError(response.StatusCode, response.Body, callErr)
 	}}
 	configure.Flags().StringVar(&uid, "project-uid", "", "project UID on the selected daemon")
 	configure.Flags().StringVar(&id, "key-id", "", "public signing key ID")

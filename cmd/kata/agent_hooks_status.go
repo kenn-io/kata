@@ -13,8 +13,10 @@ import (
 	"strings"
 
 	"github.com/spf13/cobra"
-	"go.kenn.io/kata/internal/textsafe"
 	"go.kenn.io/kit/agenthook"
+
+	"go.kenn.io/kata/internal/cli"
+	"go.kenn.io/kata/internal/textsafe"
 )
 
 type agentHookStatusEntry struct {
@@ -197,15 +199,15 @@ func readCommittedGuidance(ctx context.Context, workspace string) ([]string, err
 }
 
 func printAgentHookStatus(cmd *cobra.Command, report agentHookStatusReport) error {
-	if currentOutputMode() == outputJSON {
-		return emitJSON(cmd.OutOrStdout(), report)
+	if cli.CurrentOutputMode() == cli.OutputJSON {
+		return cli.EmitJSON(cmd.OutOrStdout(), report)
 	}
-	if flags.Quiet {
+	if cli.Flags.Quiet {
 		return nil
 	}
 	for _, warning := range report.Warnings {
-		if currentOutputMode() == outputAgent {
-			if _, err := fmt.Fprintf(cmd.OutOrStdout(), "warning=%s\n", agentValue(warning)); err != nil {
+		if cli.CurrentOutputMode() == cli.OutputAgent {
+			if _, err := fmt.Fprintf(cmd.OutOrStdout(), "warning=%s\n", cli.AgentValue(warning)); err != nil {
 				return err
 			}
 		} else if _, err := fmt.Fprintf(cmd.OutOrStdout(), "Warning: %s\n", textsafe.Line(warning)); err != nil {
@@ -214,8 +216,8 @@ func printAgentHookStatus(cmd *cobra.Command, report agentHookStatusReport) erro
 	}
 	for _, harness := range slices.Concat(report.Harnesses, report.Workspace.Harnesses) {
 		if harness.InspectionError != "" {
-			if currentOutputMode() == outputAgent {
-				_, err := fmt.Fprintf(cmd.OutOrStdout(), "harness=%s scope=%s inspection_error=%s observation=offline\n", harness.Harness, harness.Scope, agentValue(harness.InspectionError))
+			if cli.CurrentOutputMode() == cli.OutputAgent {
+				_, err := fmt.Fprintf(cmd.OutOrStdout(), "harness=%s scope=%s inspection_error=%s observation=offline\n", harness.Harness, harness.Scope, cli.AgentValue(harness.InspectionError))
 				if err != nil {
 					return err
 				}
@@ -227,7 +229,7 @@ func printAgentHookStatus(cmd *cobra.Command, report agentHookStatusReport) erro
 			}
 			continue
 		}
-		if currentOutputMode() == outputAgent {
+		if cli.CurrentOutputMode() == cli.OutputAgent {
 			if _, err := fmt.Fprintf(cmd.OutOrStdout(), "harness=%s duplicate=%t overlap=%t\n", harness.Harness, harness.Duplicate, harness.Overlap); err != nil {
 				return err
 			}
@@ -239,7 +241,7 @@ func printAgentHookStatus(cmd *cobra.Command, report agentHookStatusReport) erro
 			scope = "user"
 		}
 		format := "  Configured: contract=%t attention_start=%t attention_end=%t (offline)\n"
-		if currentOutputMode() == outputAgent {
+		if cli.CurrentOutputMode() == cli.OutputAgent {
 			format = "configured_contract=%t configured_attention_start=%t configured_attention_end=%t observation=offline\n"
 		}
 		if _, err := fmt.Fprintf(cmd.OutOrStdout(), format, harness.Configured.Contract, harness.Configured.AttentionStart, harness.Configured.AttentionEnd); err != nil {
@@ -253,8 +255,8 @@ func printAgentHookStatus(cmd *cobra.Command, report agentHookStatusReport) erro
 			return err
 		}
 	}
-	if currentOutputMode() == outputAgent {
-		if _, err := fmt.Fprintf(cmd.OutOrStdout(), "workspace=%s committed_guidance=%s\n", agentValue(report.Workspace.Path), agentValue(strings.Join(report.Workspace.CommittedGuidance, ","))); err != nil {
+	if cli.CurrentOutputMode() == cli.OutputAgent {
+		if _, err := fmt.Fprintf(cmd.OutOrStdout(), "workspace=%s committed_guidance=%s\n", cli.AgentValue(report.Workspace.Path), cli.AgentValue(strings.Join(report.Workspace.CommittedGuidance, ","))); err != nil {
 			return err
 		}
 	} else if _, err := fmt.Fprintf(cmd.OutOrStdout(), "Workspace: %s\n  Committed guidance: %s\n", textsafe.Line(report.Workspace.Path), textsafe.Line(strings.Join(report.Workspace.CommittedGuidance, ", "))); err != nil {
@@ -267,20 +269,20 @@ func printAgentHookStatus(cmd *cobra.Command, report agentHookStatusReport) erro
 }
 
 func printAgentHookScope(cmd *cobra.Command, scope, harness string, status agentHookUserStatus) error {
-	if currentOutputMode() == outputAgent {
-		if _, err := fmt.Fprintf(cmd.OutOrStdout(), "scope=%s harness=%s config_path=%s present=%t\n", scope, harness, agentValue(status.ConfigPath), status.Present); err != nil {
+	if cli.CurrentOutputMode() == cli.OutputAgent {
+		if _, err := fmt.Fprintf(cmd.OutOrStdout(), "scope=%s harness=%s config_path=%s present=%t\n", scope, harness, cli.AgentValue(status.ConfigPath), status.Present); err != nil {
 			return err
 		}
 	} else if _, err := fmt.Fprintf(cmd.OutOrStdout(), "  %s %s: %s (contract: %t)\n", scope, harness, textsafe.Line(status.ConfigPath), status.Present); err != nil {
 		return err
 	}
 	for _, entry := range status.Entries {
-		if currentOutputMode() == outputAgent {
-			if _, err := fmt.Fprintf(cmd.OutOrStdout(), "  kind=%s event=%s group_index=%d handler_index=%d matcher=%s command=%s executable=%s executable_exists=%t", entry.Kind, agentValue(entry.Event), entry.GroupIndex, entry.HandlerIndex, agentValue(entry.Matcher), agentValue(entry.Command), agentValue(entry.Executable), entry.ExecutableExists); err != nil {
+		if cli.CurrentOutputMode() == cli.OutputAgent {
+			if _, err := fmt.Fprintf(cmd.OutOrStdout(), "  kind=%s event=%s group_index=%d handler_index=%d matcher=%s command=%s executable=%s executable_exists=%t", entry.Kind, cli.AgentValue(entry.Event), entry.GroupIndex, entry.HandlerIndex, cli.AgentValue(entry.Matcher), cli.AgentValue(entry.Command), cli.AgentValue(entry.Executable), entry.ExecutableExists); err != nil {
 				return err
 			}
 			if entry.ManagedBy != "" {
-				if _, err := fmt.Fprintf(cmd.OutOrStdout(), " managed_by=%s", agentValue(entry.ManagedBy)); err != nil {
+				if _, err := fmt.Fprintf(cmd.OutOrStdout(), " managed_by=%s", cli.AgentValue(entry.ManagedBy)); err != nil {
 					return err
 				}
 			}

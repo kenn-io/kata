@@ -9,6 +9,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"go.kenn.io/kata/internal/cli"
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/testenv"
@@ -19,7 +21,7 @@ import (
 func TestFinishMutationRepairsBindingBeforeReportingDecodeError(t *testing.T) {
 	decodeErr := errors.New("decode response")
 	repaired := ""
-	p := &projectMutation{name: "old-project", repair: func(name string) error {
+	p := &cli.ProjectMutation{Name: "old-project", Repair: func(name string) error {
 		repaired = name
 		return nil
 	}}
@@ -28,7 +30,7 @@ func TestFinishMutationRepairsBindingBeforeReportingDecodeError(t *testing.T) {
 		Header:     http.Header{"X-Kata-Project-Name": []string{"renamed-project"}},
 	}
 
-	_, err := p.finishMutation(resp, nil, decodeErr)
+	_, err := p.FinishMutation(resp, nil, decodeErr)
 	require.ErrorIs(t, err, decodeErr)
 	assert.Equal(t, "renamed-project", repaired)
 }
@@ -101,7 +103,7 @@ func TestMergeRepairsSymlinkedWorkspaceBinding(t *testing.T) {
 		t.Skipf("symlink unavailable: %v", err)
 	}
 	t.Chdir(dir)
-	require.NoError(t, repairMergedWorkspaceBinding(projectRef{Name: "old"}, projectRef{Name: "new"}))
+	require.NoError(t, repairMergedWorkspaceBinding(cli.ProjectRef{Name: "old"}, cli.ProjectRef{Name: "new"}))
 	cfg, err := config.ReadProjectConfig(dir)
 	require.NoError(t, err)
 	assert.Equal(t, "new", cfg.Project.Name)
@@ -218,22 +220,22 @@ func TestInlineMutationRepairFailureReportsCommittedWrite(t *testing.T) {
 	t.Setenv("KATA_SERVER", env.URL)
 	t.Chdir(dir)
 	resetFlags(t)
-	a, err := dialDaemon(t.Context())
+	a, err := cli.DialDaemon(t.Context())
 	require.NoError(t, err)
-	p := &projectMutation{
-		api: a, selector: itoa(pid), name: "example-project",
-		repair: func(string) error { return os.ErrPermission },
+	p := &cli.ProjectMutation{
+		API: a, Selector: itoa(pid), Name: "example-project",
+		Repair: func(string) error { return os.ErrPermission },
 	}
-	apiClient, err := p.generatedClient()
+	apiClient, err := p.GeneratedClient()
 	require.NoError(t, err)
 	response, err := apiClient.CreateIssueWithResponse(t.Context(), &generated.CreateIssueRequestOptions{
-		PathParams: &generated.CreateIssuePath{ProjectID: p.selector},
+		PathParams: &generated.CreateIssuePath{ProjectID: p.Selector},
 		Body:       &generated.CreateIssueBody{Title: "Example task", Actor: new("tester")},
 	})
 	require.NoError(t, err)
-	_, err = p.finishMutation(response.HTTPResponse, response.Body, nil)
+	_, err = p.FinishMutation(response.HTTPResponse, response.Body, nil)
 	require.Error(t, err)
-	var cli *cliError
+	var cli *cli.Error
 	require.True(t, errors.As(err, &cli), "expected explicit post-commit error, got %v", err)
 	assert.Equal(t, "workspace_repair_failed", cli.Code)
 	assert.Contains(t, cli.Message, "mutation succeeded")

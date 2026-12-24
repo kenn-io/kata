@@ -12,6 +12,9 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+
+	"go.kenn.io/kata/internal/cli"
+	"go.kenn.io/kata/internal/cli/clitest"
 	"go.kenn.io/kata/internal/cron"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/testenv"
@@ -105,7 +108,7 @@ func TestCronFleetCLIGlobalAndFilters(t *testing.T) {
 	require.Equal(t, "2000-01-01T00:00:00Z", page.Filters["since"])
 	for _, handle := range []string{"runner-a", ""} {
 		resetFlags(t)
-		command := newRootCmd()
+		command := clitest.NewRootCmd()
 		var out, diagnostic bytes.Buffer
 		command.SetOut(&out)
 		command.SetErr(&diagnostic)
@@ -159,9 +162,9 @@ func TestCronFleetCLIRejectsInvalidFiltersBeforeDialing(t *testing.T) {
 	)
 	for _, args := range cases {
 		_, _, err := executeCronCLI(t, "http://127.0.0.1:1", nil, args...)
-		var cliErr *cliError
+		var cliErr *cli.Error
 		require.ErrorAs(t, err, &cliErr, "%v", args)
-		require.Equal(t, ExitValidation, cliErr.ExitCode, "%v: %v", args, err)
+		require.Equal(t, cli.ExitValidation, cliErr.ExitCode, "%v: %v", args, err)
 	}
 }
 

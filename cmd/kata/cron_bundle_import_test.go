@@ -16,7 +16,9 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+
 	"go.kenn.io/kata/internal/api"
+	"go.kenn.io/kata/internal/cli/clitest"
 	"go.kenn.io/kata/internal/cron"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/testenv"
@@ -444,7 +446,7 @@ func TestCronBundleImportCopyUnboundRemoteDoesNotSendPath(t *testing.T) {
 			raw, err := json.Marshal(b)
 			require.NoError(t, err)
 			resetFlags(t)
-			cmd := newRootCmd()
+			cmd := clitest.NewRootCmd()
 			var out, diagnostics bytes.Buffer
 			cmd.SetOut(&out)
 			cmd.SetErr(&diagnostics)
@@ -490,7 +492,7 @@ func TestCronBundleNamedDaemonPipeline(t *testing.T) {
 	exported, err := runCmdOutput(t, nil, "--daemon", "source-hub", "--project", "source-project", "cron", "export", "--all")
 	require.NoError(t, err)
 	resetFlags(t)
-	cmd := newRootCmd()
+	cmd := clitest.NewRootCmd()
 	cmd.SetContext(t.Context())
 	cmd.SetIn(strings.NewReader(exported))
 	var out bytes.Buffer

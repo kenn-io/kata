@@ -16,6 +16,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"go.kenn.io/kata/internal/cli"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/testenv"
 )
@@ -123,7 +125,7 @@ func TestList_LimitZeroMeansUnlimited(t *testing.T) {
 
 func TestList_RejectsNegativeLimit(t *testing.T) {
 	_, err := runCmdOutput(t, nil, "list", "--limit", "-1")
-	_ = requireCLIError(t, err, ExitValidation)
+	_ = requireCLIError(t, err, cli.ExitValidation)
 }
 
 func TestList_RepeatedLabelFiltersRequireEveryLabel(t *testing.T) {
@@ -592,7 +594,7 @@ func TestList_EmptyStatusHintRetryKeepsFilters(t *testing.T) {
 	require.NoError(t, err, stderr)
 	assert.Empty(t, stderr)
 	var got struct {
-		Hints []cliHint `json:"hints"`
+		Hints []cli.Hint `json:"hints"`
 	}
 	require.NoError(t, json.Unmarshal([]byte(out), &got))
 	require.Len(t, got.Hints, 1)
@@ -600,7 +602,7 @@ func TestList_EmptyStatusHintRetryKeepsFilters(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		next = "& 'kata' 'list' '--status' 'all' '--project' 'kata' '--workspace' '" + strings.ReplaceAll(workspace, "'", "''") + "' '--json' '--quiet' '--limit' '1' '--label' 'bug' '--label' 'ui' '--no-label' 'wont-fix' '--meta' 'work.branch=needs review'"
 	}
-	assert.Equal(t, cliHint{Code: "excluded_open", Message: "no closed issues match the filters; 1 open match; see " + next, Next: next}, got.Hints[0])
+	assert.Equal(t, cli.Hint{Code: "excluded_open", Message: "no closed issues match the filters; 1 open match; see " + next, Next: next}, got.Hints[0])
 
 	out, stderr, err = executeRootCapture(t, ctx, retryShellArgs(t, got.Hints[0].Next)...)
 	require.NoError(t, err, stderr)

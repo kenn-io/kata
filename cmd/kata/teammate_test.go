@@ -8,6 +8,8 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+
+	"go.kenn.io/kata/internal/cli"
 	"go.kenn.io/kata/internal/db"
 )
 
@@ -187,8 +189,8 @@ func TestTeammateInvalidDefaultAllowsReadsAndRejectsMutations(t *testing.T) {
 	_, err := runCLICapture(t, env, dir, "edit", ref, "--title", "Updated")
 	require.ErrorContains(t, err, "teammate")
 	_, err = runCLICapture(t, env, dir, "edit", ref, "--title", "Updated", "--teammate=bad/handle")
-	ce := requireCLIError(t, err, ExitValidation)
-	require.Equal(t, kindValidation, ce.Kind)
+	ce := requireCLIError(t, err, cli.ExitValidation)
+	require.Equal(t, cli.KindValidation, ce.Kind)
 	require.Contains(t, ce.Message, "teammate")
 	before := fetchIssueViaHTTPWithComments(t, env, pid, ref)
 	require.Equal(t, "Existing issue", before.Issue.Title)

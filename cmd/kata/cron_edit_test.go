@@ -18,10 +18,13 @@ import (
 
 	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/require"
+	"pgregory.net/rapid"
+
+	"go.kenn.io/kata/internal/cli"
+	"go.kenn.io/kata/internal/cli/clitest"
 	"go.kenn.io/kata/internal/cron"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/testenv"
-	"pgregory.net/rapid"
 )
 
 // The explicit contract is that edit owns the revision and actor, keeps
@@ -33,9 +36,9 @@ type cronEditTestSession struct {
 
 func cronEditTestEditor(t *testing.T, edit func(int, []byte) ([]byte, error)) *cronEditTestSession {
 	t.Helper()
-	previousEditor, previousTerminal := cronEditEditor, cronEditTerminal
+	previousEditor, previousTerminal := cronEditEditor, cli.CronEditTerminal
 	session := &cronEditTestSession{}
-	cronEditTerminal = func(*cobra.Command) bool { return true }
+	cli.CronEditTerminal = func(*cobra.Command) bool { return true }
 	cronEditEditor = func(ctx context.Context, _ *cobra.Command, path string) error {
 		require.NoError(t, ctx.Err())
 		session.calls++
@@ -55,7 +58,7 @@ func cronEditTestEditor(t *testing.T, edit func(int, []byte) ([]byte, error)) *c
 		return err
 	}
 	t.Cleanup(func() {
-		cronEditEditor, cronEditTerminal = previousEditor, previousTerminal
+		cronEditEditor, cli.CronEditTerminal = previousEditor, previousTerminal
 		if session.path != "" {
 			_ = os.Remove(session.path)
 		}
@@ -102,7 +105,7 @@ func cronEditTestRename(raw []byte, name string) []byte {
 
 func requireCronEditExit(t *testing.T, err error, code int) {
 	t.Helper()
-	ce, ok := errors.AsType[*cliError](err)
+	ce, ok := errors.AsType[*cli.Error](err)
 	require.True(t, ok, "expected CLI error, got %v", err)
 	require.Equal(t, code, ce.ExitCode)
 }
@@ -136,7 +139,7 @@ func TestCronEditStaleJobRepair(t *testing.T) {
 				require.Contains(t, out, "9007199254740993")
 				require.Contains(t, out, "1.2300e+02")
 			} else {
-				requireCronEditExit(t, err, ExitValidation)
+				requireCronEditExit(t, err, cli.ExitValidation)
 				require.Equal(t, 2, session.calls)
 				require.ErrorContains(t, err, "never fires")
 			}
@@ -244,11 +247,11 @@ func TestCronEditAbortsWithoutEvents(t *testing.T) {
 }
 
 func TestCronEditNeedsTerminalBeforeNetwork(t *testing.T) {
-	previous := cronEditTerminal
-	cronEditTerminal = func(*cobra.Command) bool { return false }
-	t.Cleanup(func() { cronEditTerminal = previous })
+	previous := cli.CronEditTerminal
+	cli.CronEditTerminal = func(*cobra.Command) bool { return false }
+	t.Cleanup(func() { cli.CronEditTerminal = previous })
 	_, _, err := executeCronCLI(t, "http://127.0.0.1:1", nil, "job", "edit", cronCLIUID(t))
-	requireCronEditExit(t, err, ExitValidation)
+	requireCronEditExit(t, err, cli.ExitValidation)
 	require.ErrorContains(t, err, "terminal")
 	require.ErrorContains(t, err, "update --file")
 }
@@ -261,7 +264,7 @@ func TestCronEditErrorEscapesDirectionControl(t *testing.T) {
 	_, err = cronEditParse("job", request)
 	require.Error(t, err)
 	var diagnostic bytes.Buffer
-	emitHumanError(&diagnostic, err, true)
+	cli.EmitHumanError(&diagnostic, err, true)
 	require.NotContains(t, diagnostic.String(), "\u202e")
 	require.Contains(t, diagnostic.String(), `\u202e`)
 }
@@ -287,7 +290,7 @@ func TestCronEditValidationReopensAndStopsOrRepairs(t *testing.T) {
 				require.NoError(t, err)
 				require.NoFileExists(t, session.path)
 			} else {
-				requireCronEditExit(t, err, ExitValidation)
+				requireCronEditExit(t, err, cli.ExitValidation)
 				require.FileExists(t, session.path)
 				require.Contains(t, diagnostic, "draft kept: "+session.path)
 				job, readErr := env.DB.CronJob(t.Context(), project, id)
@@ -312,7 +315,7 @@ func TestCronEditDaemonValidationStopsUnchangedRetry(t *testing.T) {
 		return nil, nil
 	})
 	_, _, err := executeCronCLI(t, env.URL, nil, "job", "edit", id)
-	requireCronEditExit(t, err, ExitValidation)
+	requireCronEditExit(t, err, cli.ExitValidation)
 	require.Equal(t, 2, session.calls)
 	require.FileExists(t, session.path)
 	job, err := env.DB.CronJob(t.Context(), project, id)
@@ -358,7 +361,7 @@ func TestCronEditConflictsRequireAcknowledgment(t *testing.T) {
 				require.NotEqual(t, currentEvent, job.DefinitionEventUID)
 				require.NoFileExists(t, session.path)
 			} else {
-				requireCronEditExit(t, err, ExitConflict)
+				requireCronEditExit(t, err, cli.ExitConflict)
 				require.Equal(t, "Other writer", job.Name)
 				require.Equal(t, currentEvent, job.DefinitionEventUID)
 				require.Contains(t, diagnostic, "draft kept: "+session.path)
@@ -381,7 +384,7 @@ func TestCronEditRecognizesEqualLiveCurrent(t *testing.T) {
 			})
 			out, _, err := executeCronCLI(t, env.URL, nil, "workflow", "edit", id)
 			if deleted {
-				requireCronEditExit(t, err, ExitConflict)
+				requireCronEditExit(t, err, cli.ExitConflict)
 				require.FileExists(t, session.path)
 			} else {
 				require.NoError(t, err)
@@ -399,7 +402,7 @@ func TestCronEditRetainsDraftOnEditorFailure(t *testing.T) {
 		return cronEditTestRename(raw, "Unsaved draft"), errors.New("editor failed")
 	})
 	_, diagnostic, err := executeCronCLI(t, env.URL, nil, "job", "edit", id)
-	requireCronEditExit(t, err, ExitValidation)
+	requireCronEditExit(t, err, cli.ExitValidation)
 	require.Contains(t, diagnostic, "draft kept: "+session.path)
 	raw, err := os.ReadFile(session.path)
 	require.NoError(t, err)
@@ -681,7 +684,7 @@ func TestCronEditEachConflictNeedsAcknowledgment(t *testing.T) {
 				return cronEditTestRename(raw, "My draft"), nil // Removes the first conflict header on call 2.
 			})
 			_, _, err := executeCronCLI(t, env.URL, nil, resource, "edit", id)
-			requireCronEditExit(t, err, ExitConflict)
+			requireCronEditExit(t, err, cli.ExitConflict)
 			require.Equal(t, 3, session.calls)
 			require.FileExists(t, session.path)
 		})
@@ -692,7 +695,7 @@ func TestCronEditAcceptedSaveOutputFailureKeepsDraft(t *testing.T) {
 	env, project, id, original := cronEditTestDefinition(t, "job")
 	session := cronEditTestEditor(t, func(_ int, raw []byte) ([]byte, error) { return cronEditTestRename(raw, "Saved inspection"), nil })
 	resetFlags(t)
-	command := newRootCmd()
+	command := clitest.NewRootCmd()
 	var diagnostic bytes.Buffer
 	command.SetOut(cronEditFailWriter{})
 	command.SetErr(&diagnostic)
@@ -970,7 +973,7 @@ func TestCronEditInitiallyDeletedDefinitionIsRefused(t *testing.T) {
 			}
 			session := cronEditTestEditor(t, func(_ int, _ []byte) ([]byte, error) { t.Fatal("deleted definition opened editor"); return nil, nil })
 			_, _, err := executeCronCLI(t, env.URL, nil, resource, "edit", id)
-			requireCronEditExit(t, err, ExitValidation)
+			requireCronEditExit(t, err, cli.ExitValidation)
 			require.ErrorContains(t, err, "restore it first")
 			require.Zero(t, session.calls)
 		})
@@ -986,7 +989,7 @@ func TestCronEditCancellationRetainsDraft(t *testing.T) {
 		return cronEditTestRename(raw, "Canceled draft"), nil
 	})
 	resetFlags(t)
-	command := newRootCmd()
+	command := clitest.NewRootCmd()
 	var out, diagnostic bytes.Buffer
 	command.SetOut(&out)
 	command.SetErr(&diagnostic)

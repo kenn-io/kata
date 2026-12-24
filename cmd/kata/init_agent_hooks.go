@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 
+	"go.kenn.io/kata/internal/cli"
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/jsonutil"
 	"go.kenn.io/kata/internal/textsafe"
@@ -33,7 +34,7 @@ func initAgentHooksFailure(response []byte, name, workspace string, created, hoo
 	if err != nil {
 		return fmt.Errorf("%s; encode init result: %w", message, err)
 	}
-	return &cliError{Message: message, Kind: kindInternal, Code: "init_agent_hooks_failed", ExitCode: ExitInternal, Data: encoded}
+	return &cli.Error{Message: message, Kind: cli.KindInternal, Code: "init_agent_hooks_failed", ExitCode: cli.ExitInternal, Data: encoded}
 }
 
 func planInitAgentHookSelection(ctx context.Context, names []string, start string, attention bool, api string) (nativeAgentHookPlan, []agentHookMutation, error) {
@@ -105,7 +106,7 @@ func planInitAgentHookSelection(ctx context.Context, names []string, start strin
 
 // Retain runtime selection in the options before daemon contact. Artifact
 // planners stay offline, including all planning repeated before publication.
-func prepareInitHookOptions(ctx context.Context, opts callInitOpts) (callInitOpts, error) {
+func prepareInitHookOptions(ctx context.Context, opts cli.CallInitOpts) (cli.CallInitOpts, error) {
 	modern := len(opts.AgentHooks) > 0
 	if !modern && opts.ContractOnly {
 		return opts, agentHookUsage("init --contract-only requires --agent-hooks")
@@ -141,7 +142,7 @@ func prepareInitHookOptions(ctx context.Context, opts callInitOpts) (callInitOpt
 	return opts, nil
 }
 
-func planInitHookOptions(ctx context.Context, opts callInitOpts, start string) (nativeAgentHookPlan, []agentHookMutation, error) {
+func planInitHookOptions(ctx context.Context, opts cli.CallInitOpts, start string) (nativeAgentHookPlan, []agentHookMutation, error) {
 	if len(opts.AgentHooks) == 0 {
 		return planInitAgentHookSelection(ctx, opts.WithAgentHooks, start, true, opts.OpenCodeAPI)
 	}
@@ -150,14 +151,14 @@ func planInitHookOptions(ctx context.Context, opts callInitOpts, start string) (
 
 // Machine output still names another manager's hook; other advisories stay human-only.
 func emitInitAgentHookWarnings(result agentHookMutation) {
-	if result.foreign && currentOutputMode() != outputHuman {
+	if result.foreign && cli.CurrentOutputMode() != cli.OutputHuman {
 		fmt.Fprintf(os.Stderr, "kata: warning: %s\n", result.Reason)
 		return
 	}
-	emitHookWarnings(result.Warnings)
+	cli.EmitHookWarnings(result.Warnings)
 }
 
-func applyInitHookOptions(ctx context.Context, opts callInitOpts, dir string) (bool, []agentHookMutation, error) {
+func applyInitHookOptions(ctx context.Context, opts cli.CallInitOpts, dir string) (bool, []agentHookMutation, error) {
 	plan, results, err := planInitHookOptions(ctx, opts, dir)
 	if err != nil {
 		return false, nil, err

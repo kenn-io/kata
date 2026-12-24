@@ -6,6 +6,8 @@ import (
 	"fmt"
 
 	"github.com/spf13/cobra"
+
+	"go.kenn.io/kata/internal/cli"
 	"go.kenn.io/kata/internal/textsafe"
 	kataclient "go.kenn.io/kata/pkg/client"
 	"go.kenn.io/kata/pkg/client/generated"
@@ -24,30 +26,30 @@ func projectsPurgeCmd() *cobra.Command {
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if !force {
-				return &cliError{
+				return &cli.Error{
 					Message:  "purge requires --force; this is irreversible",
 					Code:     "validation",
-					Kind:     kindValidation,
-					ExitCode: ExitValidation,
+					Kind:     cli.KindValidation,
+					ExitCode: cli.ExitValidation,
 				}
 			}
 			ctx := cmd.Context()
-			a, err := dialDaemon(ctx)
+			a, err := cli.DialDaemon(ctx)
 			if err != nil {
 				return err
 			}
-			project, err := resolveProjectSelectorIncludingArchived(a, args[0])
+			project, err := cli.ResolveProjectSelectorIncludingArchived(a, args[0])
 			if err != nil {
 				return err
 			}
 			expected := fmt.Sprintf("PURGE %s", project.Name)
-			confirm, err = resolveConfirm(cmd, confirm, expected,
+			confirm, err = cli.ResolveConfirm(cmd, confirm, expected,
 				fmt.Sprintf("Type %q to confirm: ", expected))
 			if err != nil {
 				return err
 			}
-			actor, _ := resolveActor(ctx, flags.As, nil)
-			apiClient, err := kataclient.NewWithHTTPClient(a.baseURL, a.client)
+			actor, _ := cli.ResolveActor(ctx, cli.Flags.As, nil)
+			apiClient, err := kataclient.NewWithHTTPClient(a.BaseURL, a.Client)
 			if err != nil {
 				return err
 			}
@@ -59,10 +61,10 @@ func projectsPurgeCmd() *cobra.Command {
 				PathParams: &generated.PurgeProjectPath{ProjectID: project.ID}, Body: body,
 				Header: &generated.PurgeProjectHeaders{XKataConfirm: &confirm},
 			})
-			if err := externalCLITransportError(response, callErr); err != nil {
+			if err := cli.ExternalCLITransportError(response, callErr); err != nil {
 				return err
 			}
-			if err := externalCLIResponseError(response.StatusCode, response.Body, callErr); err != nil {
+			if err := cli.ExternalCLIResponseError(response.StatusCode, response.Body, callErr); err != nil {
 				return err
 			}
 			bs := response.Body
@@ -76,21 +78,21 @@ func projectsPurgeCmd() *cobra.Command {
 }
 
 func printProjectPurge(cmd *cobra.Command, name string, bs []byte) error {
-	mode := currentOutputMode()
-	if mode == outputJSON {
+	mode := cli.CurrentOutputMode()
+	if mode == cli.OutputJSON {
 		var buf bytes.Buffer
-		if err := emitJSON(&buf, jsontext.Value(bs)); err != nil {
+		if err := cli.EmitJSON(&buf, jsontext.Value(bs)); err != nil {
 			return err
 		}
 		_, err := fmt.Fprint(cmd.OutOrStdout(), buf.String())
 		return err
 	}
-	if mode == outputAgent {
-		return writeAgentProjectAction(cmd.OutOrStdout(), "purge",
-			agentRowField("project", name),
+	if mode == cli.OutputAgent {
+		return cli.WriteAgentProjectAction(cmd.OutOrStdout(), "purge",
+			cli.AgentRowField("project", name),
 		)
 	}
-	if flags.Quiet {
+	if cli.Flags.Quiet {
 		return nil
 	}
 	_, err := fmt.Fprintf(cmd.OutOrStdout(),

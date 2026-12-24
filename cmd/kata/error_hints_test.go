@@ -11,6 +11,8 @@ import (
 	"github.com/google/shlex"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"go.kenn.io/kata/internal/cli"
 	"go.kenn.io/kata/internal/testenv"
 )
 
@@ -72,7 +74,7 @@ func TestErrorHintsUnboundWorkspace(t *testing.T) {
 			stdout, stderr, err := executeRootCapture(t, contextWithBaseURL(t.Context(), env.URL),
 				"--workspace", workspace, "list", "--format", mode)
 			require.Error(t, err)
-			assert.Equal(t, ExitNotFound, exitCodeForErr(err, runEEntered))
+			assert.Equal(t, cli.ExitNotFound, cli.ExitCodeForErr(err, cli.RunEEntered))
 			assert.Empty(t, stdout)
 			switch mode {
 			case "human":
@@ -91,7 +93,7 @@ func TestErrorHintsUnboundWorkspace(t *testing.T) {
 				require.NoError(t, json.Unmarshal([]byte(stderr), &got))
 				assert.Equal(t, projectInitHint, got.Error.Hint)
 				assert.Equal(t, "project_not_initialized", got.Error.Code)
-				assert.Equal(t, ExitNotFound, got.Error.ExitCode)
+				assert.Equal(t, cli.ExitNotFound, got.Error.ExitCode)
 			}
 		})
 	}
@@ -104,11 +106,11 @@ func TestErrorHintsOutputAndOmission(t *testing.T) {
 		{"empty", `,"hint":""`, ""},
 		{"null", `,"hint":null`, ""},
 	} {
-		for _, mode := range []outputMode{outputHuman, outputAgent, outputJSON} {
+		for _, mode := range []cli.OutputMode{cli.OutputHuman, cli.OutputAgent, cli.OutputJSON} {
 			t.Run(fmt.Sprintf("%s/%s", tc.name, mode), func(t *testing.T) {
 				body := `{"error":{"code":"idempotency_mismatch","message":"conflict"` + tc.field + `}}`
 				var out bytes.Buffer
-				emitErrorForMode(&out, apiErrFromBody(http.StatusConflict, []byte(body)), mode, true)
+				cli.EmitErrorForMode(&out, cli.APIErrFromBody(http.StatusConflict, []byte(body)), mode, true)
 				text := out.String()
 				assert.Contains(t, text, "conflict")
 				if tc.want == "" {
@@ -116,11 +118,11 @@ func TestErrorHintsOutputAndOmission(t *testing.T) {
 					return
 				}
 				switch mode {
-				case outputHuman:
+				case cli.OutputHuman:
 					assert.Contains(t, text, "\nhint: try again\n")
-				case outputAgent:
+				case cli.OutputAgent:
 					assert.Contains(t, text, "\nHint: try again\n")
-				case outputJSON:
+				case cli.OutputJSON:
 					assert.Contains(t, text, `"hint":"try again"`)
 				}
 			})
@@ -129,9 +131,9 @@ func TestErrorHintsOutputAndOmission(t *testing.T) {
 }
 
 func TestErrorHintsAgentKeepsFollowupOnOneLine(t *testing.T) {
-	cli := apiErrFromBody(http.StatusNotFound, []byte(`{"error":{"code":"project_not_initialized","message":"missing\nextra message","hint":"try again\nextra hint"}}`))
+	cliErr := cli.APIErrFromBody(http.StatusNotFound, []byte(`{"error":{"code":"project_not_initialized","message":"missing\nextra message","hint":"try again\nextra hint"}}`))
 	var out bytes.Buffer
-	emitAgentError(&out, "list", cli)
+	cli.EmitAgentError(&out, "list", cliErr)
 	assert.Equal(t, "ERR list not_found: missing\nHint: try again\n", out.String())
 }
 

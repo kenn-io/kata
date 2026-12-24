@@ -5,6 +5,8 @@ import (
 	"strings"
 
 	"github.com/spf13/cobra"
+
+	"go.kenn.io/kata/internal/cli"
 	"go.kenn.io/kata/internal/textsafe"
 	kataclient "go.kenn.io/kata/pkg/client"
 	"go.kenn.io/kata/pkg/client/generated"
@@ -35,28 +37,28 @@ func projectsAccessActionCmd(write bool) *cobra.Command {
 	}
 	cmd := &cobra.Command{Use: action + " <project>", Short: action + " project visibility", Long: long, Example: example, Args: cobra.ExactArgs(1), RunE: func(cmd *cobra.Command, args []string) error {
 		if write && (visibility != "all" && visibility != "teams") {
-			return &cliError{Message: "--visibility must be all or teams", Kind: kindValidation, ExitCode: ExitValidation}
+			return &cli.Error{Message: "--visibility must be all or teams", Kind: cli.KindValidation, ExitCode: cli.ExitValidation}
 		}
 		if write && visibility == "all" && len(teamNames) > 0 {
-			return &cliError{Message: "all visibility cannot contain teams", Kind: kindValidation, ExitCode: ExitValidation}
+			return &cli.Error{Message: "all visibility cannot contain teams", Kind: cli.KindValidation, ExitCode: cli.ExitValidation}
 		}
-		a, err := dialDaemon(cmd.Context())
+		a, err := cli.DialDaemon(cmd.Context())
 		if err != nil {
 			return err
 		}
-		project, err := resolveProjectSelector(a, args[0])
+		project, err := cli.ResolveProjectSelector(a, args[0])
 		if err != nil {
 			return err
 		}
-		client, err := kataclient.NewWithHTTPClient(a.baseURL, a.client)
+		client, err := kataclient.NewWithHTTPClient(a.BaseURL, a.Client)
 		if err != nil {
 			return err
 		}
-		current, callErr := client.GetProjectAccessWithResponse(a.ctx, &generated.GetProjectAccessRequestOptions{PathParams: &generated.GetProjectAccessPath{ProjectID: project.ID}})
-		if err := externalCLITransportError(current, callErr); err != nil {
+		current, callErr := client.GetProjectAccessWithResponse(a.Ctx, &generated.GetProjectAccessRequestOptions{PathParams: &generated.GetProjectAccessPath{ProjectID: project.ID}})
+		if err := cli.ExternalCLITransportError(current, callErr); err != nil {
 			return err
 		}
-		if err := externalCLIResponseError(current.StatusCode, current.Body, callErr); err != nil {
+		if err := cli.ExternalCLIResponseError(current.StatusCode, current.Body, callErr); err != nil {
 			return err
 		}
 		if current.JSON200 == nil {
@@ -65,15 +67,15 @@ func projectsAccessActionCmd(write bool) *cobra.Command {
 		body := current.Body
 		policy := current.JSON200.Policy
 		if write {
-			teams, err := resolveInitialTeamUIDs(a.ctx, client, teamNames)
+			teams, err := cli.ResolveInitialTeamUIDs(a.Ctx, client, teamNames)
 			if err != nil {
 				return err
 			}
-			wire, callErr := client.SetProjectAccessWithResponse(a.ctx, &generated.SetProjectAccessRequestOptions{PathParams: &generated.SetProjectAccessPath{ProjectID: project.ID}, Body: &generated.SetProjectAccessBody{Visibility: generated.SetProjectAccessRequestBodyVisibility(visibility), TeamUids: teams, Revision: &policy.Revision}})
-			if err := externalCLITransportError(wire, callErr); err != nil {
+			wire, callErr := client.SetProjectAccessWithResponse(a.Ctx, &generated.SetProjectAccessRequestOptions{PathParams: &generated.SetProjectAccessPath{ProjectID: project.ID}, Body: &generated.SetProjectAccessBody{Visibility: generated.SetProjectAccessRequestBodyVisibility(visibility), TeamUids: teams, Revision: &policy.Revision}})
+			if err := cli.ExternalCLITransportError(wire, callErr); err != nil {
 				return err
 			}
-			if err := externalCLIResponseError(wire.StatusCode, wire.Body, callErr); err != nil {
+			if err := cli.ExternalCLIResponseError(wire.StatusCode, wire.Body, callErr); err != nil {
 				return err
 			}
 			if wire.JSON200 == nil {
@@ -82,12 +84,12 @@ func projectsAccessActionCmd(write bool) *cobra.Command {
 			body = wire.Body
 			policy = wire.JSON200.Policy
 		}
-		_, emitted, err := emitPassthrough(cmd, body)
+		_, emitted, err := cli.EmitPassthrough(cmd, body)
 		if err != nil || emitted {
 			return err
 		}
-		if currentOutputMode() == outputAgent {
-			return writeAgentOKLine(cmd.OutOrStdout(), "projects-access", agentRowField("project", project.Name), agentRowField("visibility", policy.Visibility), agentRowField("revision", fmt.Sprint(policy.Revision)), agentRowListField("teams", policy.TeamUids))
+		if cli.CurrentOutputMode() == cli.OutputAgent {
+			return cli.WriteAgentOKLine(cmd.OutOrStdout(), "projects-access", cli.AgentRowField("project", project.Name), cli.AgentRowField("visibility", policy.Visibility), cli.AgentRowField("revision", fmt.Sprint(policy.Revision)), cli.AgentRowListField("teams", policy.TeamUids))
 		}
 		_, err = fmt.Fprintf(cmd.OutOrStdout(), "project=%s visibility=%s revision=%d teams=%s\n", textsafe.Line(project.Name), policy.Visibility, policy.Revision, strings.Join(policy.TeamUids, ","))
 		return err

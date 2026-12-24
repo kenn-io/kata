@@ -11,11 +11,13 @@ import (
 	"testing"
 	"time"
 
-	"github.com/stretchr/testify/assert"
-
 	"github.com/spf13/cobra"
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
 	"go.kenn.io/kata/internal/api"
+	"go.kenn.io/kata/internal/cli"
+	"go.kenn.io/kata/internal/cli/clitest"
 	"go.kenn.io/kata/internal/cron"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/testenv"
@@ -76,9 +78,9 @@ func TestCronCLIValidate(t *testing.T) {
 					args = append(args, "--parent", parent.ShortID)
 				}
 				out, _, err = executeCronCLIWithoutJSON(t, env.URL, strings.NewReader(raw), args...)
-				var cliErr *cliError
+				var cliErr *cli.Error
 				require.ErrorAs(t, err, &cliErr)
-				require.Equal(t, ExitValidation, cliErr.ExitCode)
+				require.Equal(t, cli.ExitValidation, cliErr.ExitCode)
 				require.NoError(t, json.Unmarshal([]byte(out), &result), "document failures print their staged result")
 				require.False(t, result.Valid)
 				require.Equal(t, "document", result.Errors[0].Stage)
@@ -113,17 +115,17 @@ func TestCronCLIValidate(t *testing.T) {
 				require.NoError(t, err)
 				_, _, err = executeCronCLI(t, env.URL, nil, "job", "create", "--uid", cronCLIUID(t), "--file", file, "--parent", parent.ShortID)
 				require.ErrorContains(t, err, "--parent requires definition.issue of kind per-run")
-				var createErr *cliError
+				var createErr *cli.Error
 				require.ErrorAs(t, err, &createErr)
-				require.Equal(t, ExitValidation, createErr.ExitCode)
+				require.Equal(t, cli.ExitValidation, createErr.ExitCode)
 				out, _, validateErr := executeCronCLI(t, env.URL, nil, "job", "validate", "--file", file, "--parent", parent.ShortID)
 				after, err := env.DB.MaxEventID(t.Context())
 				require.NoError(t, err)
 				require.Equal(t, before, after)
 
-				var cliErr *cliError
+				var cliErr *cli.Error
 				require.ErrorAs(t, validateErr, &cliErr, "validate must reject an option that create rejects: %s", out)
-				require.Equal(t, ExitValidation, cliErr.ExitCode)
+				require.Equal(t, cli.ExitValidation, cliErr.ExitCode)
 				result = db.CronValidation{}
 				require.NoError(t, json.Unmarshal([]byte(out), &result))
 				require.False(t, result.Valid)
@@ -135,7 +137,7 @@ func TestCronCLIValidate(t *testing.T) {
 		}
 	})
 	// Rendered recurring example is valid once its parent is resolved.
-	examples := cronHelpRequests(t, string(executeRoot(t, newRootCmd(), "cron", "job", "create", "--help")))
+	examples := cronHelpRequests(t, string(executeRoot(t, clitest.NewRootCmd(), "cron", "job", "create", "--help")))
 	out, _, err := executeCronCLI(t, env.URL, bytes.NewReader(examples[0].body), "job", "validate", "--file", "-", "--parent", parent.ShortID, "--count", "2", "--from", "2026-11-03T00:00:00Z")
 	require.NoError(t, err)
 	var result db.CronValidation
@@ -197,9 +199,9 @@ func TestCronCLIValidateConflictAndIdentity(t *testing.T) {
 	require.NoError(t, err)
 	file := cronCLIFile(t, input)
 	out, _, err := executeCronCLIWithoutJSON(t, env.URL, nil, "job", "validate", "--file", file, "--uid", stored.UID, "--quiet")
-	var cliErr *cliError
+	var cliErr *cli.Error
 	require.ErrorAs(t, err, &cliErr)
-	require.Equal(t, ExitValidation, cliErr.ExitCode)
+	require.Equal(t, cli.ExitValidation, cliErr.ExitCode)
 	var result db.CronValidation
 	require.NoError(t, json.Unmarshal([]byte(out), &result))
 	require.False(t, result.Valid)

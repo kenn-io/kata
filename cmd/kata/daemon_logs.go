@@ -18,6 +18,8 @@ import (
 	"time"
 
 	"github.com/spf13/cobra"
+
+	"go.kenn.io/kata/internal/cli"
 	"go.kenn.io/kata/internal/config"
 )
 
@@ -41,7 +43,7 @@ func daemonLogsCmd() *cobra.Command {
 				return err
 			}
 			if !hooks {
-				return &cliError{Kind: kindUsage, ExitCode: ExitUsage, Message: "currently only --hooks is supported"}
+				return &cli.Error{Kind: cli.KindUsage, ExitCode: cli.ExitUsage, Message: "currently only --hooks is supported"}
 			}
 			// hammer-test finding #7: --limit was silently treated as
 			// "no limit" for 0 / -1, contradicting the help text. Reject
@@ -49,10 +51,10 @@ func daemonLogsCmd() *cobra.Command {
 			// for --hook-index: -1 means "all" (per help), so anything
 			// below -1 is meaningless and should fail loudly.
 			if limit <= 0 {
-				return &cliError{Message: "--limit must be a positive integer", Kind: kindValidation, ExitCode: ExitValidation}
+				return &cli.Error{Message: "--limit must be a positive integer", Kind: cli.KindValidation, ExitCode: cli.ExitValidation}
 			}
 			if hookIndex < -1 {
-				return &cliError{Message: "--hook-index must be -1 (all) or a non-negative integer", Kind: kindValidation, ExitCode: ExitValidation}
+				return &cli.Error{Message: "--hook-index must be -1 (all) or a non-negative integer", Kind: cli.KindValidation, ExitCode: cli.ExitValidation}
 			}
 			f := &hookLogFilter{failedOnly: failedOnly, eventType: eventType, hookIndex: hookIndex}
 			if tail {
@@ -176,7 +178,7 @@ func writeLine(w io.Writer, s string) {
 }
 
 func writeHookLogRecord(w io.Writer, raw []byte) {
-	if currentOutputMode() != outputAgent {
+	if cli.CurrentOutputMode() != cli.OutputAgent {
 		writeLine(w, string(raw))
 		return
 	}
@@ -207,13 +209,13 @@ func formatAgentHookLogRecord(rec map[string]jsontext.Value) string {
 func agentLogValue(raw jsontext.Value) string {
 	var s string
 	if err := json.Unmarshal(raw, &s); err == nil {
-		return agentValue(s)
+		return cli.AgentValue(s)
 	}
 	buf := raw.Clone()
 	if err := buf.Compact(); err != nil {
-		return agentValue(string(raw))
+		return cli.AgentValue(string(raw))
 	}
-	return agentValue(buf.String())
+	return cli.AgentValue(buf.String())
 }
 
 // readMatchesFromFile reads one file and returns its matching records.
