@@ -78,6 +78,7 @@
   import type { MutationContext, MutationResult } from '../lib/mutations/controller'
   import CredentialAudit from './CredentialAudit.svelte'
   import ProjectSyncStatus from './ProjectSyncStatus.svelte'
+  import IssueSyncStatus from './IssueSyncStatus.svelte'
   import { maxDoneLimit } from '../lib/kata/doneLimits'
   import IssueCollection from './IssueCollection.svelte'
   import IssueDetail from './IssueDetail.svelte'
@@ -1538,6 +1539,11 @@
       <ProjectSyncStatus
         projectID={selectedProject.id}
         projectUID={selectedProject.uid}
+        refreshGeneration={syncRefreshGeneration}
+      />
+      <IssueSyncStatus
+        projectID={selectedProject.id}
+        projectName={selectedProject.name}
         refreshGeneration={syncRefreshGeneration}
       />
     {/key}

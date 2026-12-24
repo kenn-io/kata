@@ -117,7 +117,8 @@ function proxyablePath(raw: string): boolean {
   if (/^\/api\/v1\/projects\/[^/]+\/access$/.test(path)) return false
   // Sync status belongs to the source project, including a selected local
   // catalog entry. The status view is withheld for remote workspaces.
-  if (/^\/api\/v1\/projects\/[^/]+\/federation\/status$/.test(path)) return false
+  if (/^\/api\/v1\/projects\/[^/]+\/(federation|issue-sync\/[^/]+)\/status$/.test(path))
+    return false
   return !path.startsWith(daemonProxyPrefix)
 }
 
