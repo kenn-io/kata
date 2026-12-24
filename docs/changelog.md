@@ -9,6 +9,13 @@ All notable changes to kata, grouped by release. Versioned releases start with
 
 ## Unreleased
 
+- Sync one project with different providers, such as GitHub and Notion, at the
+  same time. A project can have one source for each provider, and that source
+  stays fixed. Schema 71 rebuilds SQLite's issue sync bindings in
+  place at startup. For PostgreSQL, run `kata storage postgres migrate` before
+  starting the new binary. See
+  [schema 71](development/postgres-migrations.md#schema-71-issue-sync-binding-identity)
+  and the [PostgreSQL upgrade procedure](operations/postgres.md#upgrade-ceremony).
 - Read an issue's brief even when its `context.paths` or `context.urls` isn't a
   list of strings. `kata brief` and the MCP `kata_brief` tool used to fail; they
   now leave out that list and show a warning naming the key. See

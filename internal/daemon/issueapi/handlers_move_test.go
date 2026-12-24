@@ -801,7 +801,7 @@ func TestMoveIssue_DisabledSyncOnDescendant(t *testing.T) {
 	require.NoError(t, err)
 	_, err = env.DB.UpsertImportMapping(ctx, db.ImportMappingParams{ProjectID: source.ID, Source: binding.SourceKey, ExternalID: "page-1", ObjectType: "issue", IssueID: &child.ID})
 	require.NoError(t, err)
-	_, err = env.DB.DisableIssueSyncBinding(ctx, source.ID)
+	_, err = env.DB.DisableIssueSyncBindingByID(ctx, binding.ID)
 	require.NoError(t, err)
 	root, err = env.DB.IssueByID(ctx, root.ID)
 	require.NoError(t, err)
