@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -60,9 +61,9 @@ func TestParentReadyHint_QuotesRefAndCarriesDaemonSelection(t *testing.T) {
 			name:      "explicit daemon and workspace",
 			ref:       "My Project#abc1",
 			daemon:    "work laptop",
-			workspace: "/tmp/my repo",
+			workspace: "my repo",
 			want: "parent My Project#abc1 has no open children: close it with kata close 'My Project#abc1'" +
-				" --daemon 'work laptop' --workspace '/tmp/my repo' --done …",
+				" --daemon 'work laptop' --workspace " + cli.ShellQuote(filepath.Join(cwd, "my repo")) + " --done …",
 		},
 		{
 			name: "default local daemon", ref: "kata#abc1",
