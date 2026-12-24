@@ -182,7 +182,7 @@ other local edits from its next Beads update. If the first import already has a
 newer version, it can replace them.
 
 Links you add or remove in Kata stay that way when the Beads issues haven't
-changed.
+changed, apart from the one-time case at the end of this section.
 
 Beads doesn't update an issue's timestamp when you add, move, or remove a
 dependency, so a re-import can miss it and keep the old link. To apply the
@@ -196,12 +196,15 @@ workspace. It replaces the wrong `blocks` links with `parent` or `related` links
 
 Kata 0.28.0 and earlier did not import the design, acceptance criteria, notes,
 external reference, due date, or defer date. Re-importing with a later version
-adds them to the body of each issue whose Beads copy has changed since your last
-import.
+adds them to the body of each issue whose Beads update time has moved since your
+last import.
 
 Unchanged issues get them only if an older `kata` command last imported them
 into a newer daemon and their Kata body is unedited. For others, edit the Beads
 issue, such as its notes, so its `updated_at` changes, then re-import.
+If an older command last imported an unchanged issue into a newer daemon, the
+first re-import that brings in these fields can also restore Beads links you
+removed in Kata, even if it keeps your edited body. Remove them again afterwards.
 
 ## Not the same as a kata backup
 
