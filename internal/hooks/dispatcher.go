@@ -211,13 +211,12 @@ func (d *Dispatcher) BeginProducerDrain() {
 // supports it, falling back to the ordinary Sink contract for lightweight
 // test and disabled implementations.
 func EnqueueFrom(sink Sink, evt db.Event, acquire AcquireActivity) {
-	if acquire == nil {
-		sink.Enqueue(evt)
+	if db.IsImportedClose(evt.Type, evt.HLCPhysicalMS) {
 		return
 	}
 	if aware, ok := sink.(interface {
 		EnqueueFrom(db.Event, AcquireActivity)
-	}); ok {
+	}); ok && acquire != nil {
 		aware.EnqueueFrom(evt, acquire)
 		return
 	}
