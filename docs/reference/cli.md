@@ -1814,6 +1814,11 @@ kata meta set abc4 notify_on_unblock true --json-value
 kata meta unset abc4 someday
 ```
 
+A scheduled date leaves the Someday hold in place. Even after the date
+arrives, the issue stays out of `ready` and `next`. When you set a date
+with `kata schedule` or `kata notify --follow-up`, human, agent, and JSON
+output show how to remove an active hold with `kata meta unset <ref> someday`.
+
 For all reserved and standard keys, see the
 [metadata conventions](metadata.md).
 
