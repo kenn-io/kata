@@ -115,7 +115,7 @@ func TestSearchFanoutUsesStableGlobalOrdering(t *testing.T) {
 				}
 				writeJSON(writer, map[string]any{
 					"query": "shared", "mode": "lexical",
-					"results": []any{map[string]any{"issue": issueJSON(1, projectName, shortID), "score": 2.0, "matched_in": []string{"title"}}},
+					"results": []any{map[string]any{"issue": issueJSON(1, projectName, shortID), "score": 2.0, "matched_in": []string{"comments"}, "matched_comment": map[string]any{"handle": "c:abcdef", "excerpt": "shared crates"}}},
 				})
 				return true
 			})
@@ -128,6 +128,7 @@ func TestSearchFanoutUsesStableGlobalOrdering(t *testing.T) {
 			require.NoError(t, err)
 			require.False(t, result.IsError)
 			hits := result.StructuredContent.(map[string]any)["results"].([]any)
+			require.Equal(t, "shared crates", hits[0].(map[string]any)["matched_comment"].(map[string]any)["excerpt"])
 			require.Equal(t, "hub-project#hbb1", hits[0].(map[string]any)["issue"].(map[string]any)["qualified_ref"])
 			require.Equal(t, "spoke-project#spk1", hits[1].(map[string]any)["issue"].(map[string]any)["qualified_ref"])
 		})

@@ -259,6 +259,9 @@ func checkAgentSetupInWorkspace(ctx context.Context, name, workspace string) (ag
 	return items[0].Check(ctx)
 }
 
+// checkAgentHook is a variable so that tests can replace the agent.
+var checkAgentHook = agenthook.Check
+
 func checkAgentSetupWithOptions(ctx context.Context, name, workspace string, opts nativeAgentHookOptions, kinds []agentHookKind) (agentsetup.Status, error) {
 	status := agentsetup.Status{State: agentsetup.StateOK}
 	var missingKinds, outdatedKinds, foreignKinds []agentHookKind
@@ -267,7 +270,7 @@ func checkAgentSetupWithOptions(ctx context.Context, name, workspace string, opt
 	for _, kind := range kinds {
 		probe := ctx
 		cancel := func() {}
-		// Kit v0.64.1 bounds each Codex check at 28 seconds.
+		// Kit bounds each Codex check itself, because its first start is slow.
 		if agenthook.Agent(name) != agenthook.AgentCodex {
 			probe, cancel = context.WithTimeout(ctx, 5*time.Second)
 		}
@@ -275,7 +278,7 @@ func checkAgentSetupWithOptions(ctx context.Context, name, workspace string, opt
 		if executable, ok := portable[kind]; ok {
 			checkOpts.Executable = executable
 		}
-		result, err := agenthook.Check(probe, agenthook.Agent(name), setupHookRegistration(checkOpts, kind, workspace))
+		result, err := checkAgentHook(probe, agenthook.Agent(name), setupHookRegistration(checkOpts, kind, workspace))
 		cancel()
 		if err != nil {
 			return agentsetup.Status{}, err

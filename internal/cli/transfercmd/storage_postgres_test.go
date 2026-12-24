@@ -15,7 +15,7 @@ import (
 	"go.kenn.io/kata/internal/cli/clitest"
 	"go.kenn.io/kata/internal/cli/realdaemon"
 	"go.kenn.io/kata/internal/db"
-	"go.kenn.io/kata/internal/testenv"
+	"go.kenn.io/kata/internal/testenv/pgenv"
 )
 
 func TestStoragePostgresMigrateAndStatusWithSeparatedRoles(t *testing.T) {
@@ -23,7 +23,7 @@ func TestStoragePostgresMigrateAndStatusWithSeparatedRoles(t *testing.T) {
 		t.Skip("requires postgres testcontainer")
 	}
 	ctx := t.Context()
-	dsn, cleanup := testenv.NewPostgresContainer(t, ctx)
+	dsn, cleanup := pgenv.NewPostgresContainer(t, ctx)
 	t.Cleanup(cleanup)
 	t.Setenv("KATA_HOME", t.TempDir())
 	t.Setenv("KATA_DSN", dsn)
@@ -96,7 +96,7 @@ func TestStoragePostgresStatusRejectsIncompleteRuntimePrivileges(t *testing.T) {
 		t.Skip("requires postgres testcontainer")
 	}
 	ctx := t.Context()
-	dsn, cleanup := testenv.NewPostgresContainer(t, ctx)
+	dsn, cleanup := pgenv.NewPostgresContainer(t, ctx)
 	t.Cleanup(cleanup)
 	t.Setenv("KATA_HOME", t.TempDir())
 	t.Setenv("KATA_DSN", dsn)

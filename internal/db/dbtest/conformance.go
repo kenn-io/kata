@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/dbtest/claimnext"
 )
 
 // Backend configures one conformance run. Open must return a fresh store for
@@ -103,7 +104,7 @@ var storageScenarios = []scenario{
 	{name: "close verification fence", methods: []string{"CloseIssueGuarded", "PatchIssueMetadata", "CreateComment", "SoftDeleteIssue", "PurgeIssue", "PurgeResetCheck", "MoveIssueProject", "RewriteAuthorIdentity", "CreateLinkAndEvent", "AddLabel", "EnableProjectFederation", "IngestFederationEvents"}, run: checkCloseVerificationFence},
 	{name: "search paths", methods: []string{"CreateProject", "CreateIssue", "CreateComment", "SearchFTS", "SearchFTSAny"}, run: checkSearchPaths},
 	{name: "search CJK", methods: []string{"CreateProject", "CreateIssue", "CreateComment", "CloseIssue", "SearchFTS"}, runWithBackend: checkSearchCJK},
-	{name: "search tokenizer words", methods: []string{"CreateProject", "CreateIssue", "SearchFTS", "SearchFTSAny"}, runWithBackend: checkSearchTokenizerWords},
+	{name: "search tokenizer words", methods: []string{"CreateProject", "CreateIssue", "SearchFTS", "SearchFTSAny", "SearchComments"}, runWithBackend: checkSearchTokenizerWords},
 	{name: "cron definition versions", methods: []string{"ListCronJobVersions", "ListCronWorkflowVersions"}, run: checkCronDefinitionVersions},
 	{name: "cron definition versions snapshots", run: checkCronDefinitionVersionsSnapshots},
 	{name: "cron definition versions corruption merge", run: checkCronDefinitionVersionsCorruptionMerge},
@@ -498,6 +499,7 @@ var storageScenarios = []scenario{
 	{name: "external import derived status", methods: []string{"CreateProject", "ImportBatch", "ImportMappingBySource", "IssueByID", "EditIssue"}, run: checkImportDerivedStatus},
 	{name: "external import status expiry after mode switch", methods: []string{"ClaimOwner", "CreateProject", "EventsAfter", "ExpireAssignments", "ImportBatch", "ImportMappingBySource", "IssueByID"}, run: checkImportStatusCloseClearsAssignmentExpiry},
 	{name: "external import status observation acknowledgement", methods: []string{"CreateProject", "ImportBatch", "ImportMappingBySource", "IssueByID", "ReopenIssue"}, run: checkImportStatusObservationAcknowledgement},
+	{name: "external import occurrence clears close", methods: []string{"CloseIssue", "EditIssue", "ImportBatch"}, run: checkImportOccurrenceClearsClose},
 	{name: "external import status keeps local closure", methods: []string{"CloseIssueWithEvents", "CreateProject", "ImportBatch", "ImportMappingBySource", "IssueByID"}, run: checkImportStatusKeepsLocalClosure},
 	{name: "external import keeps source actors in a relayed project", methods: []string{"CommentsByIssue", "CreateProject", "ImportBatch", "ImportMappingBySource", "IssueByID", "PinRootAuthority", "SetRelayBindingConfig", "UpsertFederationBinding"}, run: checkImportRelayActor},
 	{name: "issue status federation intent", methods: []string{"IngestFederationEvents", "MaterializeFederatedProject", "CreateIssue", "UpsertIssueSyncBinding"}, run: checkIssueStatusFederationIntent},
@@ -875,6 +877,10 @@ var storageScenarios = []scenario{
 		methods: []string{"CreateIssue", "CreateProject"},
 		run:     checkConcurrentIssueIdentity,
 	},
+	{name: "claim next ready after merge", methods: []string{"ClaimNextReady", "MergeProjects"}, run: claimnext.AfterMerge},
+	{name: "claim next ready concurrent", methods: []string{"ClaimNextReady"}, run: claimnext.Concurrent},
+	{name: "claim next ready selection", methods: []string{"ClaimNextReady"}, run: claimnext.Selection},
+	{name: "claim next ready leases", methods: []string{"ClaimNextReady", "AcquireClaim"}, run: claimnext.Leases},
 	{
 		name:    "concurrent owner claim",
 		methods: []string{"ClaimOwner", "CreateIssue", "CreateProject"},
@@ -974,6 +980,11 @@ var storageScenarios = []scenario{
 		name:    "ready assignment expiry",
 		methods: []string{"CreateProject", "CreateIssue", "ClaimOwner", "ReadyIssues", "ReadyIssuesGlobal", "IssueByID", "MaxEventID", "PatchIssueMetadata", "AddLabel", "CreateLink"},
 		run:     checkReadyAssignmentExpiry,
+	},
+	{
+		name:    "comment embedding content",
+		methods: []string{"ListCommentContent", "CommentContentByUIDs"},
+		run:     checkCommentEmbeddingContent,
 	},
 	{
 		name: "ready queues and discovery",

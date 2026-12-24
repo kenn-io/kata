@@ -9,6 +9,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/kata/internal/api"
+	"go.kenn.io/kata/internal/cli"
 	"go.kenn.io/kata/internal/cli/clitest"
 )
 
@@ -48,6 +49,13 @@ func TestAuditClosesOutput(t *testing.T) {
 	}
 	require.NoError(t, json.Unmarshal([]byte(d.Output("--json", "audit", "closes")), &got))
 	assert.Equal(t, rows, got.Rows)
+}
+
+func TestAuditClosesEmptyReason(t *testing.T) {
+	_, _, err := newBoundFakeDaemon(t).Run("audit", "closes", "--reason", "")
+	got := clitest.RequireCLIError(t, err, cli.ExitValidation)
+	assert.Equal(t, "validation", got.Code)
+	assert.Equal(t, "reason must be one of done, wontfix, duplicate, superseded, or audit-no-change", got.Message)
 }
 
 func TestAuditClosesSendsEveryFilter(t *testing.T) {

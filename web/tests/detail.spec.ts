@@ -92,6 +92,37 @@ test('detail editing and close reasons round-trip through live Kata authority', 
   await expect(dialog.getByRole('alert')).toContainText('commit')
 })
 
+test('a duplicate close finds its target by title from the keyboard', async ({ page, kata }) => {
+  const credentials = await kata.launch(page)
+  const target = await kata.seedIssue(page, credentials, { title: 'Canonical example task' })
+  const source = await kata.seedIssue(page, credentials, { title: 'Repeated example task' })
+  await page.goto(`${kata.origin}/kata?issue=${source.uid}`)
+  await page.getByRole('button', { name: 'Complete…' }).click()
+  const dialog = page.getByRole('dialog', { name: 'Complete task' })
+  await dialog.getByRole('radio', { name: /Duplicate/ }).click()
+
+  const picker = dialog.getByRole('button', { name: /^Target issue/ })
+  const search = dialog.getByRole('combobox', { name: 'Target issue' })
+  const option = dialog.getByRole('option', { name: /Canonical example task/ })
+  await picker.press('ArrowDown')
+  await search.fill('Canonical')
+  await expect(option).toBeVisible()
+  await search.press('Enter')
+  await expect(picker).toHaveAccessibleName(
+    `Target issue: example-project#${target.short_id} Canonical example task`,
+  )
+  await dialog
+    .getByLabel('Completion note')
+    .fill('The canonical example task already tracks this work.')
+  await dialog.getByRole('button', { name: 'Complete' }).click()
+  await expect(page.getByRole('button', { name: 'Reopen' })).toBeVisible()
+
+  await page.reload()
+  await expect(page.getByRole('region', { name: 'Task detail' })).toContainText(
+    `Duplicate of ${target.uid}`,
+  )
+})
+
 test('comments, links, checklist, and history update without API fan-out', async ({
   page,
   kata,

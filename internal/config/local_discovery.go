@@ -37,20 +37,24 @@ import (
 // could redirect [server].url to route a victim's bearer token to an
 // attacker-controlled host.
 //
-// A non-nil error means a .kata.local.toml was found but its tracked
-// status could not be verified inside a git worktree. That case must
-// abort resolution rather than fall through: the file may be a
-// developer's legitimate override, and silently ignoring it on a
-// transient git failure would reroute a state-changing command to an
-// active or auto-started local daemon. (A determined-tracked file, by
-// contrast, is definitively illegitimate, so treating it as absent
-// restores exactly the pre-attack behavior.)
+// Return discovery and Git verification errors so a transient failure
+// cannot silently route a command to a different daemon.
 func FindLocalConfig(ctx context.Context, start string) (root, path string, ok bool, err error) {
 	dir := start
 	if dir == "" {
 		dir, err = os.Getwd()
 		if err != nil {
 			return "", "", false, nil
+		}
+	}
+
+	if abs, err := filepath.Abs(dir); err == nil {
+		if resolved, err := pathresolve.EvalSymlinks(abs); err == nil && resolved != abs {
+			if root, _, err := discoveryRoot(dir); err == nil {
+				dir = root
+			} else if !errors.Is(err, os.ErrNotExist) {
+				return "", "", false, err
+			}
 		}
 	}
 
