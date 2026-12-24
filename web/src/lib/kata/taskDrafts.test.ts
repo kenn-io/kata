@@ -89,18 +89,6 @@ describe('task draft storage', () => {
     expect(new TaskDrafts(scope, () => 'other').bodies.take('task', take)).toBeUndefined()
   })
 
-  it('accepts a draft stamped with the prior owner, and no one else', () => {
-    new TaskDrafts(scope, login).sync('comment', 'task', { text: 'reply' })
-    const as = (prior: string) =>
-      new TaskDrafts(
-        scope,
-        () => 'account',
-        () => prior,
-      )
-    expect(as('login').comments.take('task', take)?.text).toBe('reply')
-    expect(as('other').comments.take('task', take)).toBeUndefined()
-  })
-
   it('restores comment metadata and preserves the stale flag', () => {
     const first = new TaskDrafts(scope, login)
     const reply = { replyTo: 'c:1', kind: 'confirm' as const, force: true }

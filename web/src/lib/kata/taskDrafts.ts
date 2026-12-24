@@ -131,8 +131,6 @@ export class TaskDrafts {
   constructor(
     private scope: () => string[] = () => [],
     private owner: () => string | undefined = () => undefined,
-    // An identity that earlier versions stamped drafts with, still accepted on read.
-    private priorOwner: () => string | undefined = () => undefined,
   ) {}
 
   sync(kind: 'body' | 'comment', uid: string, value: object | undefined): void {
@@ -170,8 +168,7 @@ export class TaskDrafts {
     try {
       const v = JSON.parse(raw) as Stored | null
       const renewed = !v || v.epoch !== this.epoch()
-      const theirs =
-        v?.login !== (this.owner() ?? null) && (!v?.login || v.login !== this.priorOwner())
+      const theirs = v?.login !== (this.owner() ?? null)
       if (!checked(kind, v) || theirs) {
         this.storage.discard(key)
         return undefined
