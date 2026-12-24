@@ -23,12 +23,9 @@ export async function searchTaskReferences(
     // A pasted ID names one task, which a text search can rank out of reach.
     if (ref) {
       const resolved = await resolveUIIssueReference({ ref, project })
-      if (stale()) return []
       if (resolved.status === 200) searches.unshift({ issue_uid: [resolved.data.issue.uid] })
-      // Not found means the text isn't an ID. An older daemon answers 422.
-      else if (resolved.status !== 404 && resolved.status !== 422) {
-        throw new Error('task lookup failed')
-      }
+      // Not found means the text isn't an ID.
+      else if (resolved.status !== 404) throw new Error('task lookup failed')
     }
   }
   const limit = project ? 200 : 20

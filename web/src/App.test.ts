@@ -7031,8 +7031,7 @@ describe('App', () => {
         projects.add(target.searchParams.get('project'))
         if (found[ref])
           return Response.json({ issue: { uid: found[ref], project_uid: 'project-b' } })
-        const status = ref === 'broken' ? 500 : ref === 'older' ? 422 : 404
-        return Response.json({}, { status })
+        return Response.json({}, { status: ref === 'broken' ? 500 : 404 })
       },
       daemonRoster(),
       snapshot(),
@@ -7070,8 +7069,6 @@ describe('App', () => {
     await text('demo#bb')
     expect(queries).toContain('demo#bb')
     expect(queries).not.toContain(' demo#bb ')
-    await paste('older')
-    await text('older')
     await paste('broken')
     await within(dialog).findByRole('alert')
     expect([...projects]).toEqual(['example-project'])
