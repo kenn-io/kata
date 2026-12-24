@@ -109,7 +109,7 @@ type ImportBatchParams struct {
 	Actor          string
 	IssueSyncGuard *IssueSyncImportGuard
 	// ManageStatusSeparately preserves existing native status and close fields
-	// during content imports. Only a claimed internal provider run may set it.
+	// except when a recurring TickTick task rolls over. Only a claimed internal provider run may set it.
 	ManageStatusSeparately bool
 	// ReconcileLinkTypesForUnchanged asks ImportBatch to reconcile source-managed
 	// links of selected types even when the issue row itself is unchanged. Normal

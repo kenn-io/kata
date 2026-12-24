@@ -177,7 +177,7 @@ endif
 # a faster engine. Each fastgcl release supports exactly one golangci-lint
 # version, so update both together. The directory also holds the per-package
 # results that lint and nilaway reuse.
-FASTGCL_VERSION := v0.0.3
+FASTGCL_VERSION := v0.0.4
 GOLANGCI_LINT_DIR := $(CURDIR)/.cache/golangci-lint
 CUSTOM_GCL := $(GOLANGCI_LINT_DIR)/custom-gcl-$(FASTGCL_VERSION)
 
@@ -192,7 +192,7 @@ $(CUSTOM_GCL): .custom-gcl.yml go.mod
 LINT_RUN := $(if $(LINT_GOOS),platforms --goos $(LINT_GOOS) --,run)
 
 # Leave room for the OS and Go tools on 8 GiB queue runners when linting ./... cold.
-lint: $(CUSTOM_GCL) lint-workflow-retries
+lint: $(CUSTOM_GCL) lint-workflow-retries lint-install-scripts
 	@if [ "$${GITHUB_ACTIONS:-}" = true ] && [ "$$(git rev-parse --is-shallow-repository)" = true ]; then \
 		git fetch --no-tags --unshallow origin main:refs/remotes/origin/main; \
 	fi
@@ -200,7 +200,9 @@ lint: $(CUSTOM_GCL) lint-workflow-retries
 	if [ -z "$$packages" ]; then base=$$(git merge-base origin/main HEAD); packages=$$(LINT_GOOS="$(LINT_GOOS)" scripts/lint-packages.sh "$$base"); fi; \
 	if [ -z "$$packages" ]; then echo 'No changed Go packages to lint.'; exit 0; fi; \
 	echo "Linting:" $$packages; \
-	GOMEMLIMIT="$${GOMEMLIMIT:-5GiB}" GOLANGCI_LINT_CACHE="$(GOLANGCI_LINT_DIR)" "$(CUSTOM_GCL)" $(LINT_RUN) --config .golangci.yml $(LINT_NEW_FLAGS) $$packages
+	export GOMEMLIMIT="$${GOMEMLIMIT:-5GiB}" GOLANGCI_LINT_CACHE="$(GOLANGCI_LINT_DIR)"; \
+	"$(CUSTOM_GCL)" run --config .golangci.size.yml $$packages; \
+	"$(CUSTOM_GCL)" $(LINT_RUN) --config .golangci.yml $(LINT_NEW_FLAGS) $$packages
 
 vet:
 	go vet ./...
@@ -270,6 +272,15 @@ actions-lock-check-local: gh-actions-lock-install
 actions-lock-check: gh-actions-lock-install
 	gh actions-lock --verify
 
+KENNLINT = GOOS= GOARCH= go run go.kenn.io/kit/cmd/kennlint@v0.72.1-0.20261224145722-a53955807f61
+
+.PHONY: install-scripts lint-install-scripts
+install-scripts:
+	$(KENNLINT) install-scripts
+
+lint-install-scripts:
+	$(KENNLINT) install-scripts -check
+
 .PHONY: lint-workflow-retries
 lint-workflow-retries:
-	GOOS= GOARCH= go run go.kenn.io/kit/cmd/kennlint@v0.47.3 workflow-retries
+	$(KENNLINT) workflow-retries

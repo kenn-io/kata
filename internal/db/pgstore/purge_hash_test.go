@@ -8,7 +8,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/pgstore"
-	"go.kenn.io/kata/internal/testenv"
+	"go.kenn.io/kata/internal/testenv/pgenv"
 )
 
 func TestPurgePreservesRetainedEventReferencesAndHash(t *testing.T) {
@@ -17,7 +17,7 @@ func TestPurgePreservesRetainedEventReferencesAndHash(t *testing.T) {
 	}
 	pgstore.ParallelTestSlot(t)
 	ctx := t.Context()
-	dsn, cleanup := testenv.NewPostgresContainer(t, ctx)
+	dsn, cleanup := pgenv.NewPostgresContainer(t, ctx)
 	t.Cleanup(cleanup)
 
 	t.Run("issue peer reference", func(t *testing.T) {

@@ -374,6 +374,14 @@ Starting in API `0.69.0`, a successful close can include
 The field is omitted for retries, dry runs, unchanged closes, inaccessible
 parents, and when the advisory lookup fails.
 
+Closing an issue as a duplicate or superseded, or
+previewing that close with `dry_run`, can include `successor` and `unblocked`.
+`successor` is an issue reference for the replacement, which is still open.
+`unblocked` lists references for the other open issues left with no open blocker.
+The two fields always appear together. They are omitted for retries, unchanged
+closes, and inaccessible issues, and when no issue is left without an open
+blocker or the advisory lookup fails.
+
 Starting in API `0.156.0`, a successful issue PATCH can include
 `blocking_cycles`, which lists cycles of open issues completed by newly added
 blocking links. Each `path` starts with the new link's blocker, then the issue
@@ -576,6 +584,7 @@ This table highlights notable changes. Marker history starts at `0.44.0`.
 
 | Version | Change |
 | --- | --- |
+| `0.157.0` | Claim the next ready issue in one request. See [Claim the next ready issue](#claim-the-next-ready-issue). |
 | `0.156.0` | Issue edits can report open blocking cycles through newly added links in `blocking_cycles`. |
 | `0.155.0` | Filter issue references by status before applying the result limit. |
 | `0.154.0` | Filter event polls and streams by repeatable `type` and `exclude_type` prefixes. Older daemons ignore these parameters. See [Event type filters](#event-type-filters). |
@@ -1042,6 +1051,39 @@ To fetch the highest-priority due issue, combine `sort=priority` with
 check the API version first; against older daemons, they fall back to fetching
 the full queue and selecting on the client.
 
+## Claim the next ready issue
+
+`POST /api/v1/projects/{project_id}/ready/actions/claim` takes `ttl_seconds`
+(60 to 86400), optional `actor`, and optional `labels` and `exclude_labels`
+arrays. The daemon picks the highest-priority ready issue that has no owner and
+assigns it to the caller in one transaction, so two callers can't take the same
+issue.
+
+The response has three fields:
+
+- `issue` is the claimed issue, or `null` if no issue is ready.
+- `changed` is `true` if this request assigned the issue.
+- `held` is `true` if the issue is open, the caller's actor name owns it, and that
+  ownership hasn't expired. Start work only when it is `true`.
+
+To retry safely, send an `Idempotency-Key` header (up to 256 characters). Within
+a project, repeating a request with the same key returns the same issue, with
+its current details. If no issue was ready, the key stays unused and you can send
+it again. Purging the issue also removes its key, so the same key can then claim
+another issue.
+
+`held` compares actor names, not claims. A retry also reports `true` if the issue
+was released or expired and then claimed again under the same actor name. If
+concurrent runs need to tell their claims apart, use a different actor name for
+each run.
+
+The daemon returns HTTP 409 if:
+
+- the key was already used with a different actor or options
+- the issue claimed with the key was deleted or moved, or the caller can't
+  access it
+- the project is on a spoke; send the request to its hub
+
 ## Temporary assignments
 
 `POST /api/v1/projects/{project_id}/issues/{ref}/actions/claim` accepts an
@@ -1337,6 +1379,21 @@ If a snapshot request sends a matching `If-None-Match`, the daemon returns
 daemon captures the response cursor in the same consistent storage read.
 Browser events act as invalidations: the SPA refreshes the snapshot instead of
 building a second state store from event payloads.
+
+To load another issue without downloading the same list again, pass the
+`list_version` from an earlier snapshot, unchanged, as the `list_version` query
+parameter. If the list is still current, the response has `list_reused: true`
+and empty `catalog`, `collection`, and `collection_links` arrays; keep those
+three from the snapshot that supplied the version. Keep its `closed_total` too,
+because a reused response can omit it even when you pass `closed_limit`.
+`selected` and the other fields are returned as usual.
+
+Changing `selected_issue_uid` or `include_history` keeps the version valid. A
+new event cursor, or a change to the view, filters, limits, or the caller's
+access, returns the full list with a new `list_version` and no `list_reused`.
+Requests with the Ready filter, requests with `include_descendants=true`, and text searches that report the
+`search_by_meaning` capability never reuse the list and omit both fields.
+Older daemons ignore the parameter and also omit both.
 
 An `issue.closed` event includes `actor_subject` when an embedding host supplies
 a nonempty closing principal subject that is valid UTF-8 without NUL bytes.

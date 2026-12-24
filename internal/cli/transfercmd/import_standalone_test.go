@@ -15,7 +15,7 @@ import (
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/storeopen"
 	"go.kenn.io/kata/internal/jsonl"
-	"go.kenn.io/kata/internal/testenv"
+	"go.kenn.io/kata/internal/testenv/pgenv"
 )
 
 func TestImportAsStandaloneDetachesCopyOnSQLiteAndPostgres(t *testing.T) {
@@ -52,7 +52,7 @@ func TestImportAsStandaloneDetachesCopyOnSQLiteAndPostgres(t *testing.T) {
 						if testing.Short() {
 							t.Skip("requires postgres testcontainer")
 						}
-						dsn, cleanup := testenv.NewPostgresContainer(t, ctx)
+						dsn, cleanup := pgenv.NewPostgresContainer(t, ctx)
 						t.Cleanup(cleanup)
 						target = dsn
 					}

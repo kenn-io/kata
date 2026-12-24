@@ -13,10 +13,10 @@ import (
 const (
 	canonicalColumnFingerprint     = "9bc90ef24af6117a04ea5de95634d345bcc7489243b6b0259a3da09e7e693874"
 	canonicalConstraintFingerprint = "213ea92fe4e18e8bdf05dcbe43fa780c4a8ca7b9a3eca319a077ff6aa37b0ed5"
-	canonicalIndexFingerprint      = "0f4c545c2e8a975971096250ae993341f69435e04149231312f80be9b8e97db0"
-	vectorColumnFingerprint        = "fee1ce70eef6dbbf6bb0bb4bc609d03ddbdedde3b7450b34968a146ff1a58502"
-	vectorConstraintFingerprint    = "f6b16cccad4298a1b9c6ee173c3795c08b2c1f9d92a6ede2f51da4ea53318bd7"
-	vectorIndexFingerprint         = "5c1dfd69d86bac3e4936fdf3ac3197ba3107684a2dff560649110c9b6df47f67"
+	canonicalIndexFingerprint      = "23c162ec6af6e8263b92e8e84d792e48767a76b2878952c1518a09810de5c4c5"
+	vectorColumnFingerprint        = "79c45b237bd5c3ebde5b5e3ebeac7434c9716c22cbe93be8930bcf8cafcd4dbf"
+	vectorConstraintFingerprint    = "21720245303bd7899f306e54e014699f5581ef805b6dbe91feef0aa2ab2e2248"
+	vectorIndexFingerprint         = "c568673c94b3f004651c07a692e705a10a8c011b855caefdbf94672ec864577a"
 	canonicalTriggerFingerprint    = "d027a602b31936d09dee01e5182c092c9245faf34edb2c0445ac36795a4a3b46"
 	canonicalFunctionFingerprint   = "db938e2b9ac50a4b272f5c6b3c934c60dd015f9bcac8ee04517aa593644fc586"
 	canonicalTextSearchFingerprint = "1206eb613d5e4cf9c00c447998c337ece326819f8b3261668f7a8c685571db06"
@@ -69,10 +69,14 @@ var canonicalTableColumns = map[string]string{
 }
 
 var optionalVectorTableColumns = map[string]string{
-	"issue_vector_chunks":      "generation_id,doc_key,chunk_index,embedding",
-	"issue_vector_generations": "id,gen_key,fingerprint,dimension,state",
-	"issue_vector_mirror":      "issue_uid,project_uid,content,content_revision",
-	"issue_vector_stamps":      "generation_id,doc_key,revision",
+	"comment_vector_chunks":      "generation_id,doc_key,chunk_index,embedding",
+	"comment_vector_generations": "id,gen_key,fingerprint,dimension,state",
+	"comment_vector_mirror":      "comment_uid,issue_uid,project_uid,content,content_revision",
+	"comment_vector_stamps":      "generation_id,doc_key,revision",
+	"issue_vector_chunks":        "generation_id,doc_key,chunk_index,embedding",
+	"issue_vector_generations":   "id,gen_key,fingerprint,dimension,state",
+	"issue_vector_mirror":        "issue_uid,project_uid,content,content_revision",
+	"issue_vector_stamps":        "generation_id,doc_key,revision",
 }
 
 var canonicalIndexes = strings.Fields(`
@@ -89,7 +93,7 @@ uniq_issues_project_short_id issues_recurrence_occurrence_uniq idx_comments_issu
 uniq_one_parent_per_child idx_links_from idx_links_to idx_links_from_uid idx_links_to_uid
 idx_issue_labels_label idx_events_project idx_events_issue idx_events_related
 idx_events_issue_uid idx_events_issue_uid_id idx_events_moved_from idx_events_moved_from_id idx_events_project_moves idx_events_reset_from idx_events_reply_to idx_events_related_issue_uid idx_events_origin_instance
-idx_events_claim_violated idx_events_origin_project_id idx_events_hlc idx_events_content_hash idx_events_idempotency idx_events_close_idempotency idx_events_close_message_search
+idx_events_claim_violated idx_events_origin_project_id idx_events_hlc idx_events_content_hash idx_events_idempotency idx_events_close_idempotency idx_events_close_message_search idx_events_next_claim
 idx_purge_log_reset idx_purge_log_project_reset idx_purge_log_issue idx_purge_log_issue_uid
 idx_purge_log_project_uid idx_purge_log_origin_instance idx_purge_log_short_id
 idx_project_purge_log_reset idx_project_purge_log_project_reset idx_federation_bindings_role_enabled
@@ -101,7 +105,10 @@ uniq_issue_claims_live_issue idx_issue_claims_issue idx_issue_claims_project_iss
 uniq_pending_claim_active idx_pending_claim_requests_issue idx_issues_search_tsv idx_comments_search idx_import_mappings_issue
 idx_import_mappings_comment idx_import_mappings_link`)
 
-var optionalVectorIndexes = []string{"idx_issue_vector_chunks_generation"}
+var optionalVectorIndexes = []string{
+	"idx_issue_vector_chunks_generation", "idx_comment_vector_chunks_generation",
+	"idx_comment_vector_chunks_doc_key", "idx_comment_vector_stamps_doc_key",
+}
 
 var canonicalTriggers = strings.Fields(`
 trg_links_uid_consistency_insert trg_links_uid_consistency_update

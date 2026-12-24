@@ -351,12 +351,17 @@ func restartLocalDaemon(ctx context.Context, ns *daemonruntime.Namespace, previo
 	return runningDaemonForLive(liveDaemon{Record: record, BaseURL: baseURL}), nil
 }
 
+// StoppedSocketAdvice explains how to start a stopped systemd-managed home. It
+// names the service as well as the socket so the daemon is discovered without
+// KATA_SERVER, which would override a selected profile.
+const StoppedSocketAdvice = "systemd starts this home's daemon; start its socket and service units, for example `systemctl --user start kata-managed.socket kata-managed.service`"
+
 func stoppedActivatedHomeError(ctx context.Context, home string) error {
 	mode, err := config.ReadSocketActivationForHome(ctx, home)
 	if err != nil || mode == "" {
 		return err
 	}
-	return fmt.Errorf("%w; socket_activation=%q and no daemon is running: only its activation socket can start it; select that socket with KATA_SERVER=unix:///path/to/api.sock", ErrDaemonManagedExternally, mode)
+	return fmt.Errorf("%w; socket_activation=%q and no daemon is running: %s", ErrDaemonManagedExternally, mode, StoppedSocketAdvice)
 }
 
 func requireUnmanagedEnsureHome(ctx context.Context, record kitdaemon.RuntimeRecord) error {
@@ -421,7 +426,7 @@ func checkDaemonReplaceable(ctx context.Context, live PingInfo) error {
 		return fmt.Errorf("%w: kata daemon %s uses PostgreSQL schema_version %d, but validate mode starts only on binary schema %d of this kata binary %s; stop the daemon and run this binary's kata storage postgres migrate first",
 			ErrDaemonNotReplaceable, daemonVersionLabel(live), storage.Version, binarySchema, currentVersionForEnsure())
 	case storage.Version > 0 && storage.Version < binarySchema && version.IsDevelopmentVersion(currentVersionForEnsure()) && os.Getenv("KATA_ALLOW_DEV_MIGRATION") != "1":
-		if dsn, err := config.KataDSN(ctx); err == nil && !isPostgresDSN(dsn) {
+		if dsn, err := config.KataDSN(ctx); err == nil && !config.IsPostgresDSN(dsn) {
 			home, _ := config.KataHome()
 			return fmt.Errorf("%w: development build %s refuses to migrate SQLite database %s (schema %d -> %d) in KATA_HOME %s; use a temporary KATA_HOME and KATA_DB, or explicitly opt in with --allow-dev-migration or KATA_ALLOW_DEV_MIGRATION=1",
 				ErrDaemonNotReplaceable, currentVersionForEnsure(), strings.TrimPrefix(dsn, "sqlite://"), storage.Version, binarySchema, home)

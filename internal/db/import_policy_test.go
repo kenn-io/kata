@@ -68,3 +68,38 @@ func TestImportSnapshotCorrectionWithoutSchedule(t *testing.T) {
 	require.True(t, apply)
 	require.Equal(t, item.Title, content.Title)
 }
+
+func TestTickTickFirstSeparateObservation(t *testing.T) {
+	for _, suffix := range []string{"", "#2026-03-20T09:00:00Z"} {
+		p := db.ImportBatchParams{Source: "ticktick:project", ManageStatusSeparately: true}
+		raw := "2" + suffix
+		current := db.IssueStatusObservation{Raw: &raw, Version: time.Now()}
+		plan, err := p.PlanImportStatusObservation(nil, &current)
+		require.NoError(t, err)
+		require.True(t, plan.Save)
+		require.False(t, plan.Apply)
+		require.Equal(t, suffix, *current.Raw)
+		p.ManageStatusSeparately = false
+		incoming := db.IssueStatusObservation{Raw: &raw, Version: current.Version.Add(time.Minute)}
+		plan, err = p.PlanImportStatusObservation(&current, &incoming)
+		require.NoError(t, err)
+		require.True(t, plan.Apply)
+	}
+}
+
+func TestTickTickSeparateRolloverReplay(t *testing.T) {
+	p := db.ImportBatchParams{Source: "ticktick:project", ManageStatusSeparately: true}
+	current := db.IssueStatusObservation{Raw: new("2#2026-03-20T09:00:00Z"), Version: time.Now()}
+	next := db.IssueStatusObservation{Raw: new("0#2026-03-21T09:00:00Z"), Version: current.Version.Add(time.Minute)}
+	replay := next
+	plan, err := p.PlanImportStatusObservation(&current, &next)
+	require.NoError(t, err)
+	require.Equal(t, db.ImportStatusPlan{Save: true, Apply: true, ClearClose: true}, plan)
+
+	// A local close must survive the next import-only poll.
+	p.ManageStatusSeparately = false
+	replay.Version = next.Version.Add(time.Minute)
+	plan, err = p.PlanImportStatusObservation(&next, &replay)
+	require.NoError(t, err)
+	require.False(t, plan.Apply)
+}

@@ -240,6 +240,28 @@ func registerUIHandlers(humaAPI huma.API, cfg httpd.Config) {
 			if err != nil {
 				return nil, httpd.InternalAPIError(err)
 			}
+			canReuseList := intent.ReadyAt == "" && !intent.SearchByMeaning && !intent.IncludeDescendants
+			listPolicy := policy
+			listPolicy.HistoryTargets = nil
+			finish := func(out *api.UISnapshotResponse, err error) (*api.UISnapshotResponse, error) {
+				if err != nil || !canReuseList {
+					return out, err
+				}
+				// Bind the list to the cursor actually read, including when a
+				// write raced the cache lookup. History targets only affect detail.
+				version, err := makeUIETag(authorityKey, out.Body.Cursor, listPolicy)
+				if err != nil {
+					return nil, httpd.InternalAPIError(err)
+				}
+				out.Body.ListVersion = version
+				if in.ListVersion == version {
+					out.Body.ListReused = true
+					out.Body.Catalog = []api.UIProject{}
+					out.Body.Collection = []db.UIIssue{}
+					out.Body.CollectionLinks = []db.UILink{}
+				}
+				return out, nil
+			}
 			cachedAuthority := db.UISnapshotData{}
 			var authorityDependencies, enrichmentDependencies []int64
 			authorityCached := false
@@ -295,7 +317,8 @@ func registerUIHandlers(humaAPI huma.API, cfg httpd.Config) {
 				cachedDependencies = slices.Concat(authorityDependencies, enrichmentDependencies)
 				responseCached = true
 			}
-			if responseCached {
+			checkListVersion := !authorityCached && canReuseList && in.ListVersion != ""
+			if responseCached || checkListVersion {
 				if observedCursor == nil {
 					cursor, err := cfg.UIStore.UIEventCursor(ctx)
 					if err != nil {
@@ -303,7 +326,7 @@ func registerUIHandlers(humaAPI huma.API, cfg httpd.Config) {
 					}
 					observedCursor = &cursor
 				}
-				if *observedCursor == cachedAuthority.Cursor {
+				if responseCached && *observedCursor == cachedAuthority.Cursor {
 					validator, err := makeUIETag(intent, cachedResponse.Cursor, policy)
 					if err != nil {
 						return nil, httpd.InternalAPIError(err)
@@ -313,7 +336,7 @@ func registerUIHandlers(humaAPI huma.API, cfg httpd.Config) {
 					if err == nil && out.Body.Selected != nil {
 						out.Body.Selected.EffectiveCloseEvent = cachedCloseEvent
 					}
-					return out, err
+					return finish(out, err)
 				}
 			}
 			query := intent.storeQuery()
@@ -322,6 +345,14 @@ func registerUIHandlers(humaAPI huma.API, cfg httpd.Config) {
 			if authorityCached {
 				cursor := cachedAuthority.Cursor
 				query.ReuseAuthorityCursor = &cursor
+			} else if checkListVersion {
+				version, err := makeUIETag(authorityKey, *observedCursor, listPolicy)
+				if err != nil {
+					return nil, httpd.InternalAPIError(err)
+				}
+				if in.ListVersion == version {
+					query.ReuseAuthorityCursor = observedCursor
+				}
 			}
 			if intent.SearchByMeaning {
 				// A failed meaning search leaves this response with word
@@ -340,7 +371,7 @@ func registerUIHandlers(humaAPI huma.API, cfg httpd.Config) {
 			if err != nil {
 				return nil, httpd.InternalAPIError(err)
 			}
-			authorityReused := data.AuthorityReused
+			authorityReused := data.AuthorityReused && authorityCached
 			if authorityReused {
 				mergeUISnapshotAuthority(&data, cachedAuthority)
 			}
@@ -373,7 +404,7 @@ func registerUIHandlers(humaAPI huma.API, cfg httpd.Config) {
 				enrichmentCache.put(enrichmentKey, data, closeEvent, dependencies)
 			}
 			recordUISnapshotDependencies(ctx, dependencies)
-			return out, nil
+			return finish(out, nil)
 		})
 
 	referencesOperation := huma.Operation{

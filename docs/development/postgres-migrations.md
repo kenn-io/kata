@@ -793,3 +793,16 @@ migration locks the binding table while replacing the constraint and creating
 the indexes. Existing grants suffice. SQLite rebuilds the binding table in one
 transaction on first start. Older binaries cannot open schema 71. To roll back,
 restore the backup and use the matching older binary.
+
+## Schema 72: comment vectors
+
+Stop daemons and imports, back up the database, and run
+`kata storage postgres migrate` as the schema owner. Allow a stopped window
+for creating four empty `comment_vector_*` tables, their indexes and the
+generation sequence when the issue vector catalog exists. Existing issue
+vectors stay intact. Without pgvector the migration advances the version
+alone. Preparing the schema after installing pgvector creates both catalogs.
+
+Apply the [runtime role grants](../operations/postgres.md) to the new tables
+and sequence before restarting. Older binaries cannot open schema 72.
+Rollback requires the pre-upgrade backup and matching older binary.

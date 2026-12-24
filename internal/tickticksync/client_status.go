@@ -9,17 +9,23 @@ import (
 	"go.kenn.io/kata/internal/issuesync"
 )
 
-// StatusSession delivers only completion, with admission after shared pacing.
-type StatusSession interface {
-	ReadStatus(context.Context, string) (issuesync.StatusObservation, error)
-	WriteStatus(context.Context, string, string, func() error) (issuesync.StatusObservation, error)
+// StatusTarget identifies the task and the occurrence last imported into its issue.
+type StatusTarget struct {
+	ID           string
+	ImportedDate string
 }
 
-func statusObservation(t Task, at time.Time) (issuesync.StatusObservation, error) {
+// StatusSession delivers only completion, with admission after shared pacing.
+type StatusSession interface {
+	ReadStatus(context.Context, StatusTarget) (issuesync.StatusObservation, error)
+	WriteStatus(context.Context, StatusTarget, string, func() error) (issuesync.StatusObservation, error)
+}
+
+func statusObservation(t Task, importedDate string, at time.Time) (issuesync.StatusObservation, error) {
 	if t.Status == nil || (*t.Status != 0 && *t.Status != 2) || t.Kind == "NOTE" {
 		return issuesync.StatusObservation{}, blocked("TickTick task is abandoned or unavailable")
 	}
-	raw := taskStatusRaw(t)
+	raw := taskStatusRaw(t, importedDate)
 	obs := issuesync.StatusObservation{RawStatus: &raw, Status: "open", Version: at.UTC().Truncate(time.Millisecond)}
 	if *t.Status == 2 {
 		obs.Status = "closed"
@@ -31,12 +37,12 @@ func statusObservation(t Task, at time.Time) (issuesync.StatusObservation, error
 
 // ReadStatus reads one task. The adapter checks project policy once when the
 // status pass opens; WriteStatus rechecks it before every completion.
-func (s *clientSession) ReadStatus(ctx context.Context, id string) (issuesync.StatusObservation, error) {
-	t, err := s.readTask(ctx, id)
+func (s *clientSession) ReadStatus(ctx context.Context, target StatusTarget) (issuesync.StatusObservation, error) {
+	t, err := s.readTask(ctx, target.ID)
 	if err != nil {
 		return issuesync.StatusObservation{}, statusReadError(err)
 	}
-	return statusObservation(t, s.client.cfg.Now())
+	return statusObservation(t, target.ImportedDate, s.client.cfg.Now())
 }
 func statusReadError(err error) error {
 	if _, ok := err.(*issuesync.StatusError); ok {
@@ -47,7 +53,8 @@ func statusReadError(err error) error {
 	}
 	return blocked("TickTick status source is unavailable or outside the selected project")
 }
-func (s *clientSession) WriteStatus(ctx context.Context, id, desired string, admission func() error) (issuesync.StatusObservation, error) {
+
+func (s *clientSession) WriteStatus(ctx context.Context, target StatusTarget, desired string, admission func() error) (issuesync.StatusObservation, error) {
 	var zero issuesync.StatusObservation
 	if s.config.StatusSync != "two-way" || admission == nil || (desired != "open" && desired != "closed") {
 		return zero, blocked("TickTick writes require two-way mode, valid status and admission")
@@ -55,11 +62,11 @@ func (s *clientSession) WriteStatus(ctx context.Context, id, desired string, adm
 	if _, err := s.Project(ctx); err != nil {
 		return zero, statusReadError(err)
 	}
-	task, err := s.readTask(ctx, id)
+	task, err := s.readTask(ctx, target.ID)
 	if err != nil {
 		return zero, statusReadError(err)
 	}
-	obs, err := statusObservation(task, s.client.cfg.Now())
+	obs, err := statusObservation(task, target.ImportedDate, s.client.cfg.Now())
 	if err != nil || obs.Status == desired {
 		return obs, err
 	}
@@ -67,7 +74,7 @@ func (s *clientSession) WriteStatus(ctx context.Context, id, desired string, adm
 		return zero, blocked("TickTick reopening is unsupported by the public status API; reopen the task in TickTick")
 	}
 	if task.RepeatFlag != "" {
-		return zero, blocked("TickTick recurring task completion requires manual action in TickTick")
+		return zero, blocked("Kata can't complete recurring TickTick tasks; if you haven't completed this occurrence in TickTick, complete it there")
 	}
 	if err = s.client.admit(ctx); err != nil {
 		return zero, err
@@ -79,7 +86,7 @@ func (s *clientSession) WriteStatus(ctx context.Context, id, desired string, adm
 		return zero, ctx.Err()
 	}
 	traced, sent := issuesync.TrackRequestWrite(ctx)
-	req, err := http.NewRequestWithContext(traced, http.MethodPost, apiOrigin+s.path()+"/task/"+id+"/complete", nil)
+	req, err := http.NewRequestWithContext(traced, http.MethodPost, apiOrigin+s.path()+"/task/"+target.ID+"/complete", nil)
 	if err != nil {
 		return zero, blocked("invalid TickTick completion request")
 	}
@@ -100,7 +107,7 @@ func (s *clientSession) WriteStatus(ctx context.Context, id, desired string, adm
 	if res.StatusCode < 200 || res.StatusCode >= 300 {
 		return zero, &issuesync.StatusError{Message: fmt.Sprintf("TickTick completion failed (HTTP %d)", res.StatusCode), HTTPStatus: res.StatusCode, RetryAfter: delay, Ambiguous: res.StatusCode >= 500, Blocked: res.StatusCode >= 300 && res.StatusCode < 500 && res.StatusCode != 429 && res.StatusCode != 409}
 	}
-	obs, err = s.ReadStatus(ctx, id)
+	obs, err = s.ReadStatus(ctx, target)
 	if err != nil || obs.Status != desired {
 		return zero, &issuesync.StatusError{Message: "TickTick completion could not be verified", Ambiguous: true}
 	}
