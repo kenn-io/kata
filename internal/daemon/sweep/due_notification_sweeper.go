@@ -17,7 +17,7 @@ const defaultDueNotificationSweepInterval = 30 * time.Second
 // backlog cannot starve other jobs; the next sweep continues from progress.
 const (
 	maxRecurringBatchesPerSweep = 20
-	recurringSweepPageSize      = 100
+	defaultRecurringPageSize    = 100
 )
 
 // DueNotificationSweeper surfaces reached planning dates and native recurring
@@ -33,7 +33,9 @@ type DueNotificationSweeper struct {
 	Interval            time.Duration
 	OnError             func(error)
 	IdleAdmission       activity.WaitableAdmission
-	recurringAfterUID   string
+	// RecurringPageSize is how many jobs one sweep dispatches. Zero means 100.
+	RecurringPageSize int
+	recurringAfterUID string
 	// reachedFloor caches the database's stored reached-schedule floor.
 	reachedFloor *time.Time
 }
@@ -119,7 +121,11 @@ func (s *DueNotificationSweeper) runOnce(ctx context.Context, now time.Time) (<-
 			errs = append(errs, fmt.Errorf("plan inbox request for issue %d: %w", issueID, result.NotificationErr))
 		}
 	}
-	candidates, err := s.DB.ListRecurringCronJobs(ctx, s.recurringAfterUID, recurringSweepPageSize)
+	pageSize := s.RecurringPageSize
+	if pageSize <= 0 {
+		pageSize = defaultRecurringPageSize
+	}
+	candidates, err := s.DB.ListRecurringCronJobs(ctx, s.recurringAfterUID, pageSize)
 	if err != nil {
 		errs = append(errs, err)
 		s.recurringAfterUID = ""
@@ -130,7 +136,7 @@ func (s *DueNotificationSweeper) runOnce(ctx context.Context, now time.Time) (<-
 				errs = append(errs, err)
 			}
 		}
-		if len(candidates) < recurringSweepPageSize {
+		if len(candidates) < pageSize {
 			s.recurringAfterUID = ""
 		}
 	}

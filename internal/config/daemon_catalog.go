@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"net/url"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"go.kenn.io/kata/internal/httpurl"
@@ -139,4 +140,14 @@ func (c *DaemonConfig) ActiveCatalogDaemon() (CatalogDaemonConfig, bool) {
 		return CatalogDaemonConfig{}, false
 	}
 	return c.CatalogDaemon(c.ActiveDaemon)
+}
+
+// LocalFallbackDaemon is the entry a daemon switcher adds for the default local
+// daemon when the catalog has none. Its name collides with no catalog entry.
+func LocalFallbackDaemon(catalog []CatalogDaemonConfig) CatalogDaemonConfig {
+	name := "local"
+	for slices.ContainsFunc(catalog, func(d CatalogDaemonConfig) bool { return d.Name == name }) {
+		name += "-local"
+	}
+	return CatalogDaemonConfig{Name: name, Local: true}
 }

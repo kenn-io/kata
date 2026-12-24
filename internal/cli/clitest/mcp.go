@@ -3,6 +3,7 @@ package clitest
 import (
 	"bytes"
 	"encoding/base64"
+	"fmt"
 	"image/png"
 	"io"
 	"net/http"
@@ -12,6 +13,7 @@ import (
 
 	sdkmcp "github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/kata/internal/daemon/httpd"
 )
 
 // AssertMCPHTTPPublicIcon checks that the server describes its website and
@@ -99,3 +101,14 @@ func NewAuthenticatedMCPHTTPTestTransport(endpoint string) *sdkmcp.StreamableCli
 // CurrentMCPProtocolVersion is the newest MCP protocol version that the tests
 // request.
 const CurrentMCPProtocolVersion = "2026-07-28"
+
+// ServeMCPTestHealth answers a health check like a current daemon and reports
+// whether the request was one.
+func ServeMCPTestHealth(writer http.ResponseWriter, request *http.Request) bool {
+	if request.URL.Path != "/api/v1/health" {
+		return false
+	}
+	writer.Header().Set("Content-Type", "application/json")
+	_, _ = fmt.Fprintf(writer, `{"ok":true,"api_schema_version":%q}`, httpd.APISchemaVersion)
+	return true
+}

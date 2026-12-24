@@ -159,7 +159,7 @@ func printClaimMutation(cmd *cobra.Command, bs []byte, requestedProject string) 
 			owner = *b.Issue.Owner
 		}
 		_, err := fmt.Fprintf(cmd.OutOrStdout(), "%s already assigned to %s%s (no-op)\n",
-			b.Issue.ShortID, owner, assignmentExpirySuffix(b.Issue.AssignmentExpiresOn))
+			b.Issue.ShortID, owner, cli.AssignmentExpirySuffix(b.Issue.AssignmentExpiresOn))
 		return err
 	}
 	owner := ""
@@ -168,17 +168,10 @@ func printClaimMutation(cmd *cobra.Command, bs []byte, requestedProject string) 
 	}
 	if b.PreviousOwner != nil && *b.PreviousOwner != "" {
 		_, err := fmt.Fprintf(cmd.OutOrStdout(), "%s assigned to %s%s (was: %s)\n",
-			b.Issue.ShortID, owner, assignmentExpirySuffix(b.Issue.AssignmentExpiresOn), *b.PreviousOwner)
+			b.Issue.ShortID, owner, cli.AssignmentExpirySuffix(b.Issue.AssignmentExpiresOn), *b.PreviousOwner)
 		return err
 	}
 	_, err = fmt.Fprintf(cmd.OutOrStdout(), "%s assigned to %s%s\n",
-		b.Issue.ShortID, owner, assignmentExpirySuffix(b.Issue.AssignmentExpiresOn))
+		b.Issue.ShortID, owner, cli.AssignmentExpirySuffix(b.Issue.AssignmentExpiresOn))
 	return err
-}
-
-func assignmentExpirySuffix(expiresOn *string) string {
-	if expiresOn == nil {
-		return ""
-	}
-	return " until " + *expiresOn
 }

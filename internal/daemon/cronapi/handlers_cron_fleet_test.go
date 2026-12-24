@@ -3,7 +3,6 @@ package cronapi_test
 import (
 	"encoding/json/v2"
 	"fmt"
-	"maps"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -25,17 +24,6 @@ type cronFleetRunPage struct {
 		UID  string `json:"uid"`
 		Name string `json:"name"`
 	} `json:"projects"`
-}
-
-// observeCronFleetRun records one run through the public write route.
-func observeCronFleetRun(t *testing.T, env *testenv.Env, projectID int64, job db.CronJob, fields map[string]any) string {
-	t.Helper()
-	id := daemontest.CronHTTPUID(t)
-	body := map[string]any{"actor": "operator", "job_uid": job.UID, "definition_event_uid": job.DefinitionEventUID, "summary": map[string]any{"version": 1}, "expected_revision": 0}
-	maps.Copy(body, fields)
-	code, raw := daemontest.CronHTTP(t, env, http.MethodPut, fmt.Sprintf("/api/v1/projects/%d/cron/runs/%s", projectID, id), body)
-	require.Equalf(t, 200, code, "%s", raw)
-	return id
 }
 
 func readCronFleetRuns(t *testing.T, env *testenv.Env, path string) cronFleetRunPage {
@@ -80,11 +68,11 @@ func TestCronFleetRunReads(t *testing.T) {
 		if n == 0 {
 			fields["summary"] = map[string]any{"version": 1, "reason": "agent_quota"}
 		}
-		runs[n] = observeCronFleetRun(t, env, project.ID, job, fields)
+		runs[n] = daemontest.ObserveCronFleetRun(t, env, project.ID, job, fields)
 	}
-	labelled := observeCronFleetRun(t, env, project.ID, job, map[string]any{"status": "failed", "executor_label": "runtime\u0000suffix"})
-	nearMiss := observeCronFleetRun(t, env, project.ID, job, map[string]any{"status": "failed", "executor_label": "runtime", "summary": map[string]any{"version": 1, "message": "reason: agent_quota\ndetails"}})
-	foreign := observeCronFleetRun(t, env, other.ID, otherJob, map[string]any{"status": "failed"})
+	labelled := daemontest.ObserveCronFleetRun(t, env, project.ID, job, map[string]any{"status": "failed", "executor_label": "runtime\u0000suffix"})
+	nearMiss := daemontest.ObserveCronFleetRun(t, env, project.ID, job, map[string]any{"status": "failed", "executor_label": "runtime", "summary": map[string]any{"version": 1, "message": "reason: agent_quota\ndetails"}})
+	foreign := daemontest.ObserveCronFleetRun(t, env, other.ID, otherJob, map[string]any{"status": "failed"})
 	projectPath := fmt.Sprintf("/api/v1/projects/%d/cron/runs", project.ID)
 
 	// Existing CLI clients send empty job_uid and before_uid on unfiltered reads.

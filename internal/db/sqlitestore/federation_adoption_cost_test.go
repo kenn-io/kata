@@ -8,6 +8,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/dbtest"
 )
 
 func seedFederationAdoptionSiblings(t testing.TB, siblingCount, eventsPerSibling int) (*Store, db.Project, []int64) {
@@ -104,7 +105,7 @@ func TestFederationGroupFoldProjectionPageBudget(t *testing.T) {
 			require.NoError(t, err)
 		}
 		t.Run(fmt.Sprintf("analyzed=%t", analyzed), func(t *testing.T) {
-			query, args := federationFoldEventsForProjectsQuery(groupIDs, db.FederationLinkAffectingEventTypes())
+			query, args := federationFoldEventsForProjectsQuery(groupIDs, nil, true)
 			planRows, err := conn.QueryContext(t.Context(), "EXPLAIN QUERY PLAN "+query, args...)
 			require.NoError(t, err)
 			var details []string
@@ -135,4 +136,11 @@ func TestFederationGroupFoldProjectionPageBudget(t *testing.T) {
 			require.LessOrEqual(t, pages, 350, "group link fold must read each group project once without full-scanning events")
 		})
 	}
+}
+
+func TestLinkHistoryPayload(t *testing.T) {
+	d, _, _ := seedFederationAdoptionSiblings(t, 0, 0)
+	dbtest.CheckLinkHistoryPayload(t, d, func(id int64) (string, []any) {
+		return federationFoldEventsForProjectsQuery([]int64{id}, nil, true)
+	})
 }

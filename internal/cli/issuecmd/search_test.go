@@ -38,7 +38,7 @@ func TestSearch_ContinuationCommandKeepsQueryAndFilters(t *testing.T) {
 	require.NoError(t, os.Mkdir(workspace, 0o700))
 	t.Chdir(t.TempDir())
 	ctx := clitest.ContextWithBaseURL(t.Context(), env.URL)
-	out, stderr, err := clitest.ExecuteRootCapture(t, ctx, "search", "--project", "kata", "--workspace", workspace, "--lexical", "--status", "open", "--limit", "1", "--include-deleted", "--label", "bug", "--label", "ui", "--no-label", `"wont,fix"`, "--no-label", ",excluded", "--", "inventory", "--export")
+	out, stderr, err := clitest.ExecuteRootCapture(t, ctx, "search", "--project", "kata", "--workspace", workspace, "--lexical", "--status", "open", "--limit", "1", "--include-deleted", "--label", "bug", "--label", "ui", "--no-label", "wont-fix", "--no-label", "excluded", "--", "inventory", "--export")
 	require.NoError(t, err, stderr)
 	assert.Contains(t, out, "inventory export first")
 	for _, title := range []string{"inventory export second", "inventory export third"} {

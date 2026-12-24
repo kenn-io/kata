@@ -384,7 +384,11 @@ func renderTinyFormFallback(s inputState, width int) string {
 	if f == nil {
 		return ""
 	}
-	return strings.Join(termtext.Wrap(sanitizeForLine(s.title), max(width, 1)), "\n") + "\n" + strings.Join(termtext.Wrap(f.value(), max(width, 1)), "\n")
+	shown := f.value()
+	if f.kind == fieldMultiLine {
+		shown = f.area.Value() // value restores raw tabs and CRs.
+	}
+	return strings.Join(termtext.Wrap(sanitizeForLine(s.title), max(width, 1)), "\n") + "\n" + strings.Join(termtext.Wrap(shown, max(width, 1)), "\n")
 }
 
 // formInnerWidth picks the centered form's interior width. ~70% of
