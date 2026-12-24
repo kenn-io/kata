@@ -94,12 +94,7 @@ func newGitHubSyncCmd() *cobra.Command {
 		Use:   "github",
 		Short: "sync project issues with GitHub",
 	}
-	cmd.AddCommand(
-		newGitHubSyncEnableCmd(),
-		newIssueSyncDisableCmd("github"),
-		newIssueSyncStatusCmd("github"),
-		newIssueSyncOnceCmd("github"), newIssuePublishCmd("github"),
-	)
+	addIssueSyncCommands(cmd, newGitHubSyncEnableCmd(), "github")
 	return cmd
 }
 
@@ -160,6 +155,9 @@ omitted --status-sync and --title-prefix, but an omitted --interval resets to
 			}
 			apiClient, err := kataclient.NewWithHTTPClient(a.BaseURL, a.Client)
 			if err != nil {
+				return err
+			}
+			if err := applyLinkOnly(cmd, a, body); err != nil {
 				return err
 			}
 			response, callErr := apiClient.EnableIssueSyncWithResponse(a.Ctx, &generated.EnableIssueSyncRequestOptions{PathParams: &generated.EnableIssueSyncPath{ProjectID: projectID, Provider: "github"}, Body: body})

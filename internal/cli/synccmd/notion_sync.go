@@ -14,7 +14,7 @@ import (
 
 func newNotionSyncCmd() *cobra.Command {
 	cmd := &cobra.Command{Use: "notion", Short: "mirror Notion tasks into this project"}
-	cmd.AddCommand(newNotionSyncEnableCmd(), newIssueSyncDisableCmd("notion"), newIssueSyncStatusCmd("notion"), newIssueSyncOnceCmd("notion"), newIssuePublishCmd("notion"))
+	addIssueSyncCommands(cmd, newNotionSyncEnableCmd(), "notion")
 	return cmd
 }
 
@@ -134,6 +134,9 @@ saved done statuses.`,
 		}
 		client, err := kataclient.NewWithHTTPClient(a.BaseURL, a.Client)
 		if err != nil {
+			return err
+		}
+		if err := applyLinkOnly(cmd, a, body); err != nil {
 			return err
 		}
 		response, callErr := client.EnableIssueSyncWithResponse(a.Ctx, &generated.EnableIssueSyncRequestOptions{PathParams: &generated.EnableIssueSyncPath{ProjectID: projectID, Provider: "notion"}, Body: body})

@@ -1,7 +1,7 @@
 ---
 title: HTTP API schema
 description: Generate clients and inspect Kata's versioned OpenAPI schema, compatibility rules, and authentication.
-last_edited: 2026-12-23
+last_edited: 2026-12-24
 ---
 
 # HTTP API schema
@@ -1953,3 +1953,42 @@ accepts `interval` or `interval_seconds`. Tokens and the API origin are
 daemon-owned and rejected in request config. Enable reads the project to
 validate its kind, archive state, and permission before a guarded upsert. See
 [TickTick sync](../operations/ticktick-sync.md).
+
+### Link endpoints
+
+Check for `issue_status_link: true` in `GET /api/v1/instance` before using
+links. Set `"link_only": true` at the top level of the first enable request to
+create a binding that imports nothing and syncs only the open or closed status
+of linked issues. GitLab doesn't support it.
+
+`link_only` implies `"status_sync": "two-way"`, and `one-way` is refused. The
+mode stays when you omit the field on re-enable, and sending the opposite value
+returns HTTP `400`.
+
+```http
+POST /api/v1/projects/{project_id}/issue-sync/todoist/link
+Content-Type: application/json
+
+{"issue_ref": "abc4", "remote_id": "123", "actor": "agent"}
+```
+
+```http
+POST /api/v1/projects/{project_id}/issue-sync/todoist/unlink
+Content-Type: application/json
+
+{"issue_ref": "abc4", "actor": "agent"}
+```
+
+`link` requires `remote_id`, and `unlink` refuses it, even when empty. Both
+return `provider`, `issue_uid`, `issue_ref`, `source_key`, `external_id`, and a
+`result` of `linked`, `already_linked`, or `unlinked`. A refused link, such as
+one where the two statuses differ, returns HTTP `400` with code `validation` and
+changes nothing. A sync in progress returns HTTP `409` with code
+`issue_sync_already_running`.
+
+GitLab has no links, so both endpoints return HTTP `400` with code `validation`.
+A malformed ID returns HTTP `400` with `publication_github_adoption_invalid` for
+GitHub, or `publication_adoption_id_invalid` for Notion, Linear, Plane, and
+Twenty. A task Kata can't read returns HTTP `409` with `remote_read_failed`. For
+the rules on what can be linked, see
+[Link an existing task](cli.md#link-an-existing-task).

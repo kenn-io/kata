@@ -8,5 +8,6 @@ export interface EnableIssueSyncRequestBody {
   config?: EnableIssueSyncRequestBodyConfig
   interval?: string
   interval_seconds?: number
+  link_only?: boolean
   status_sync?: EnableIssueSyncRequestBodyStatusSync
 }

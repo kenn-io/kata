@@ -4,6 +4,7 @@ import (
 	"context"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"testing"
 	"time"
 
@@ -14,7 +15,9 @@ import (
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/dbtest/syncfixture"
 	"go.kenn.io/kata/internal/githubsync"
+	"go.kenn.io/kata/internal/linearsync"
 	"go.kenn.io/kata/internal/notionsync"
+	"go.kenn.io/kata/internal/tickticksync"
 )
 
 func TestGitHubStatusSyncEnablePreservesMode(t *testing.T) {
@@ -186,4 +189,128 @@ func TestNotionStatusSyncEmptyGroupRejected(t *testing.T) {
 		h.fetcher.source.Properties[1].Groups = []notionsync.Group{{ID: "complete", Name: "Complete", OptionIDs: []string{"done"}}, {ID: "todo-group", Name: "To-do", OptionIDs: []string{"closed"}}}
 		h.enable(t, map[string]any{"config": map[string]any{"data_source_id": notionSourceID, key: ""}}, 400)
 	}
+}
+
+func TestLinkOnlyEnable(t *testing.T) {
+	d := daemontest.OpenTestDB(t)
+	linear := newLifecycleLinearFetcher()
+	linear.states = []linearsync.State{{ID: linearStateID, Type: "unstarted"}, {ID: linearItemID, Type: "completed"}}
+	notion := newLifecycleNotionFetcher()
+	notion.source.Properties[1].Options = append(notion.source.Properties[1].Options, notionsync.Option{ID: "todo", Name: "Ready"})
+	notion.source.Properties[1].Groups = []notionsync.Group{{ID: "complete", Name: "Complete", OptionIDs: []string{"done", "closed"}}, {ID: "todo-group", Name: "To-do", OptionIDs: []string{"todo"}}}
+	server := daemontest.StartTestServer(t, httpd.Config{DB: d.Db, NotionSyncFetcher: notion, GitHubSyncFetcher: &fakeGitHubSyncFetcher{repo: githubsync.Repository{NodeID: "R_exampleNode", ID: 12345, FullName: "example-owner/example-repo"}}, TodoistSyncFetcher: &lifecycleTodoist{}, LinearSyncFetcher: linear, PlaneSyncFetcher: newStatusLifecyclePlaneFetcher(), TwentySyncFetcher: newLifecycleTwentyFetcher(), TickTickSyncFetcher: &linkTickTick{lifecycleTickTick: &lifecycleTickTick{data: tickticksync.ProjectData{Project: tickticksync.Project{ID: "project-1", Name: "Example tasks", Kind: "TASK"}}}}})
+	for provider, body := range map[string]map[string]any{
+		"github":   {"config": map[string]any{"owner": "example-owner", "repo": "example-repo"}},
+		"todoist":  {"config": map[string]any{"project_id": "project123", "history_since": "2026-09-01"}},
+		"ticktick": {"config": map[string]any{"project_id": "project-1"}},
+		"notion":   {"config": map[string]any{"data_source_id": notionSourceID, "closed_status": "Closed"}},
+		"linear":   linearEnableBody(), "plane": planeEnableBody(), "twenty": {}, "gitlab": {},
+	} {
+		t.Run(provider, func(t *testing.T) {
+			project, err := d.Db.CreateProject(t.Context(), "tasks-"+provider)
+			require.NoError(t, err)
+			enable := func(want int) {
+				t.Helper()
+				resp, raw := daemontest.PostJSON(t, server, issueSyncEndpoint(project.ID, provider, "enable"), body)
+				require.Equal(t, want, resp.StatusCode, string(raw))
+				if want == 200 {
+					var out issueSyncResponseBody
+					decodeJSON(t, raw, &out)
+					require.Equal(t, true, out.Binding.Config["link_only"])
+					require.Equal(t, "two-way", out.Binding.Config["status_sync"])
+				}
+			}
+			body["link_only"] = true
+			if provider == "gitlab" {
+				enable(400)
+				return
+			}
+			enable(200)
+			delete(body, "link_only")
+			enable(200)
+			if provider != "github" {
+				return
+			}
+			body["status_sync"] = "one-way"
+			enable(400)
+			delete(body, "status_sync")
+			body["link_only"] = false
+			enable(400)
+		})
+	}
+}
+
+func TestIssueStatusLinkRequestRejections(t *testing.T) {
+	d := daemontest.OpenTestDB(t)
+	server := daemontest.StartTestServer(t, httpd.Config{DB: d.Db})
+	p, err := d.Db.CreateProject(t.Context(), "example-project")
+	require.NoError(t, err)
+	resp, raw := daemontest.PostJSON(t, server, issueSyncEndpoint(p.ID, "github", "unlink"), map[string]any{"actor": "worker", "issue_ref": "abc4", "remote_id": ""})
+	daemontest.AssertAPIError(t, resp.StatusCode, raw, http.StatusBadRequest, "validation")
+	require.Contains(t, string(raw), "unlink does not accept it")
+	for op, body := range map[string]map[string]any{
+		"link":   {"actor": "worker", "issue_ref": "abc4", "remote_id": "7"},
+		"unlink": {"actor": "worker", "issue_ref": "abc4"},
+	} {
+		resp, raw := daemontest.PostJSON(t, server, issueSyncEndpoint(p.ID, "gitlab", op), body)
+		daemontest.AssertAPIError(t, resp.StatusCode, raw, http.StatusBadRequest, "validation")
+		require.Contains(t, string(raw), "GitLab has no links")
+	}
+}
+
+type linkTransport struct{}
+
+func (linkTransport) Transport(_ context.Context, _ githubsync.Binding, base http.RoundTripper) (http.RoundTripper, error) {
+	return base, nil
+}
+
+func TestIssueStatusLinkHTTP(t *testing.T) {
+	remote := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/repos/example-owner/example-repo":
+			_, _ = io.WriteString(w, `{"id":123,"node_id":"R_example","full_name":"example-owner/example-repo","has_issues":true}`)
+		case "/repos/example-owner/example-repo/issues/7":
+			_, _ = io.WriteString(w, `{"id":456,"node_id":"I_example","number":7,"url":"https://api.github.com/repos/example-owner/example-repo/issues/7","html_url":"https://github.com/example-owner/example-repo/issues/7","title":"Remote","state":"open","created_at":"2026-09-01T00:00:00Z","updated_at":"2026-09-02T00:00:00Z","user":{"login":"example-user"}}`)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer remote.Close()
+	d := daemontest.OpenTestDB(t)
+	ctx := t.Context()
+	p, err := d.Db.CreateProject(ctx, "example-project")
+	require.NoError(t, err)
+	issue, _, err := d.Db.CreateIssue(ctx, db.CreateIssueParams{ProjectID: p.ID, Title: "Local", Author: "worker"})
+	require.NoError(t, err)
+	f := githubsync.NewHTTPFetcher(githubsync.HTTPFetcherConfig{Client: remote.Client(), CredentialResolver: linkTransport{}, RESTBaseURLOverride: remote.URL, GraphQLURLOverride: remote.URL + "/graphql"})
+	server := daemontest.StartTestServer(t, httpd.Config{DB: d.Db, GitHubSyncFetcher: f})
+	_, err = d.Db.UpsertIssueSyncBinding(ctx, db.UpsertIssueSyncBindingParams{ProjectID: p.ID, Provider: "github", SourceKey: "github:R_example", RemoteID: "R_example", DisplayName: "Example", Config: []byte(`{"link_only":true,"status_sync":"two-way","host":"github.com","owner":"example-owner","repo":"example-repo","repo_id":123,"title_prefix":true}`), IntervalSeconds: 300})
+	require.NoError(t, err)
+	body := map[string]any{"actor": "worker", "issue_ref": issue.ShortID, "remote_id": "7"}
+	post := func(op string, payload map[string]any) string {
+		t.Helper()
+		resp, raw := daemontest.PostJSON(t, server, issueSyncEndpoint(p.ID, "github", op), payload)
+		require.Equal(t, http.StatusOK, resp.StatusCode, string(raw))
+		return string(raw)
+	}
+	resp, raw := daemontest.PostJSON(t, server, issueSyncEndpoint(p.ID, "github", "link"), map[string]any{"actor": "worker", "issue_ref": issue.ShortID, "remote_id": "999"})
+	daemontest.AssertAPIError(t, resp.StatusCode, raw, http.StatusConflict, "remote_read_failed")
+	require.Contains(t, string(raw), "any task ID you gave")
+	linked := post("link", body)
+	require.Contains(t, linked, "linked")
+	require.Contains(t, linked, "issue-id:456")
+	_, _, _, err = d.Db.SoftDeleteIssue(ctx, issue.ID, "worker", "Duplicate")
+	require.NoError(t, err)
+	unlinked := post("unlink", map[string]any{"actor": "worker", "issue_ref": issue.ShortID})
+	require.Contains(t, unlinked, "unlinked")
+	require.Contains(t, unlinked, "issue-id:456")
+}
+
+type linkTickTick struct {
+	*lifecycleTickTick
+	tickticksync.StatusSession
+}
+
+func (f *linkTickTick) ForRun(context.Context, tickticksync.Config) (tickticksync.Session, error) {
+	return f, nil
 }

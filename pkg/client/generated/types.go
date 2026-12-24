@@ -3601,6 +3601,7 @@ type EnableIssueSyncRequestBody struct {
 	Config          map[string]any                        `json:"config,omitempty"`
 	Interval        *string                               `json:"interval,omitempty"`
 	IntervalSeconds *int64                                `json:"interval_seconds,omitempty"`
+	LinkOnly        *bool                                 `json:"link_only,omitempty"`
 	StatusSync      *EnableIssueSyncRequestBodyStatusSync `json:"status_sync,omitempty"`
 }
 
@@ -5130,6 +5131,7 @@ type InstanceResponseBody struct {
 	FederationSigningRequired *bool          `json:"federation_signing_required,omitempty"`
 	InstanceUID               string         `json:"instance_uid" validate:"required"`
 	IssuePublish              bool           `json:"issue_publish"`
+	IssueStatusLink           bool           `json:"issue_status_link"`
 	IssueStatusSync           bool           `json:"issue_status_sync"`
 	IssueSubtreeTokens        bool           `json:"issue_subtree_tokens"`
 	ProvenanceProtocolVersion *int64         `json:"provenance_protocol_version,omitempty"`
@@ -5502,6 +5504,16 @@ type IssueRef struct {
 }
 
 func (i IssueRef) Validate() error {
+	return runtime.ConvertValidatorError(typesValidator.Struct(i))
+}
+
+type IssueStatusLinkBody struct {
+	Actor    *string `json:"actor,omitempty"`
+	IssueRef string  `json:"issue_ref" validate:"required,min=1"`
+	RemoteID *string `json:"remote_id,omitempty"`
+}
+
+func (i IssueStatusLinkBody) Validate() error {
 	return runtime.ConvertValidatorError(typesValidator.Struct(i))
 }
 

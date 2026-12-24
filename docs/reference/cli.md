@@ -2207,6 +2207,7 @@ The command attaches the remote identity to the original Kata UID and records
 an `issue.published` event naming the actor, provider, and remote identity.
 Repeating a completed adoption records nothing. Ordinary imports then manage
 its content using that provider's existing formatting and source-newer rules.
+On a [link-only binding](#link-an-existing-task), only status syncs afterward.
 Publishing does not change the status-sync mode, add a binding, or enable later
 outbound title/body edits. Priority, assignees, labels, comments,
 parents, dates, and custom fields are not copied. Except on TickTick, later
@@ -2228,7 +2229,7 @@ During setup and preflight, locally validated publication failures return a
 specific error code and remedy for content limits, invalid bindings, unavailable destinations,
 missing write permission, and incompatible fields or workflow targets. These
 checks cover all seven providers. Correct the reported setting or content and
-publish again. Provider response diagnostics remain private; an unclassified
+retry. Provider response diagnostics remain private; an unclassified
 setup or preflight failure reports a generic binding/access hint.
 
 #### Recover an uncertain result
@@ -2250,7 +2251,9 @@ identity. Neither exposes issue content.
    with the confirmed remote identity. GitHub takes an issue number; Notion,
    Linear, Plane, and Twenty take UUIDs; TickTick and Todoist take task IDs.
    Kata verifies the object belongs to the same bound source and never creates
-   an object during adoption.
+   an object during adoption. It refuses an ID in the wrong form and says which
+   ID the provider takes; a failed read of a well-formed ID returns
+   `publication_recovery_read_failed`.
 3. Only after confirming no remote object exists, use `--resolve-not-created`
    with the exact pending `--attempt` and a nonempty inspection `--message`.
    This records an audit event and clears the attempt. It does not publish;
@@ -2260,6 +2263,66 @@ identity. Neither exposes issue content.
 while the binding is disabled. Adoption without a pending attempt is allowed
 only on a disabled matching binding, for [restore reconciliation](../operations/backup-restore.md#restore-with-published-issues).
 There is no force-create or dry-run flag.
+
+### Link an existing task
+
+Link a Kata issue to a task you already have in a tracker, and closing or
+reopening either one changes the other. Kata imports nothing else from the
+tracker, and each side keeps its own title, body, and other fields.
+
+```sh
+kata sync todoist enable --todoist-project <id> --link-only
+kata sync todoist link abc4 <task-id>
+kata sync todoist unlink abc4
+```
+
+Links work with `github`, `notion`, `linear`, `plane`, `ticktick`, `todoist`,
+and `twenty`, but not `gitlab`. They need a daemon advertising
+`issue_status_link: true`. If the CLI reports `issue_status_link_unsupported`,
+upgrade the selected daemon.
+
+**Enable.** `--link-only` makes the binding two-way and skips the import.
+
+- Choose it the first time you enable the provider. A binding that imports tasks
+  can't switch to link-only, and a link-only binding can't start importing.
+- Omitting the flag on re-enable keeps the mode. `--status-sync=one-way` is
+  refused.
+- A project has one binding per provider, so it can import GitHub issues and
+  link to Todoist tasks, but it can't both import from and link to GitHub.
+- After renaming or transferring a GitHub repository with link-only sync, run
+  `kata sync github enable --repo <new-owner>/<new-repo> --link-only`. Until you
+  do, closes and reopens won't be sent. Pass `--host` and `--interval` again if
+  you set them.
+
+**Link.** Pass the task's ID in the tracker: an issue number for GitHub, a UUID
+for Notion, Linear, Plane, and Twenty, or a task ID for TickTick and Todoist.
+The task must belong to the source you enabled.
+
+- The issue and the task must both be open or both be closed. Otherwise Kata
+  changes neither and names both statuses:
+  `abc4 is open in Kata but closed in Todoist. Make them match, then link again.`
+- An issue can have one link per provider, and a task can link to one issue in
+  the project. Linking the same pair again reports `already linked` and exits 0.
+- Kata refuses to link while the binding is disabled, a sync is running, or the
+  project has an unresolved publication, and refuses issues in an external root
+  and projects that are federation spokes.
+
+**Sync.** Changes travel on the binding's normal interval or when you run
+`kata sync <provider> once`. When an issue is in several trackers, a close or
+reopen from one also goes to each of the others that is two-way. Each provider's
+two-way limits still apply: for example, Kata can't reopen a TickTick task or
+complete a recurring Todoist task.
+
+**Unlink.** `unlink` leaves the issue and the task as they are and drops any
+close or reopen Kata hasn't sent. It works while the binding is disabled, but
+not while a sync is running. Unlink an issue before moving it to another
+project.
+
+Human output is one line, such as `abc4: linked (task:123)`. `--agent` and
+`--json` return the same fields as publish, without `url`, and `result` is
+`linked`, `already_linked`, or `unlinked`. Kata records `issue.status_linked` and
+`issue.status_unlinked` events, which [daemon hooks](../design/architecture.md#hooks-local-automation-with-a-hard-boundary)
+can match.
 
 ### Notion
 

@@ -23,8 +23,8 @@ type IssuePublicationSQL struct {
 	Time func(time.Time) any
 	// Binding returns one issue sync binding or ErrNotFound.
 	Binding func(ctx context.Context, tx Transaction, bindingID int64) (IssueSyncBinding, error)
-	// Issue returns a live issue in a live project.
-	Issue           func(ctx context.Context, tx *sql.Tx, projectID, issueID int64) (Issue, error)
+	// Issue returns an issue in a live project, including deleted issues only for unlink.
+	Issue           func(ctx context.Context, tx *sql.Tx, projectID, issueID int64, include IncludeDeleted) (Issue, error)
 	RejectSpoke     func(ctx context.Context, tx *sql.Tx, projectID int64) error
 	MappingByID     func(ctx context.Context, tx *sql.Tx, id int64) (ImportMapping, error)
 	MappingBySource func(ctx context.Context, tx *sql.Tx, projectID int64, source, externalID string) (ImportMapping, error)
@@ -113,8 +113,8 @@ func (a IssuePublicationSQL) PendingIssuePublication(ctx context.Context, query 
 }
 
 // owner returns the issue's mapping in source, and rejects an issue owned by
-// an external root or another source.
-func (a IssuePublicationSQL) owner(ctx context.Context, tx *sql.Tx, projectID, issueID int64, source string) (*ImportMapping, error) {
+// an external root. Only links can join an issue owned by another source.
+func (a IssuePublicationSQL) owner(ctx context.Context, tx *sql.Tx, projectID, issueID int64, source string, link bool) (*ImportMapping, error) {
 	var roots int
 	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM external_root_bindings WHERE issue_id=$1 AND active=1`, issueID).Scan(&roots); err != nil {
 		return nil, err
@@ -124,18 +124,18 @@ func (a IssuePublicationSQL) owner(ctx context.Context, tx *sql.Tx, projectID, i
 	}
 	var id sql.NullInt64
 	var count int
-	if err := tx.QueryRowContext(ctx, `SELECT MIN(id), COUNT(*) FROM import_mappings WHERE project_id=$1 AND issue_id=$2 AND object_type='issue'`, projectID, issueID).Scan(&id, &count); err != nil {
+	if err := tx.QueryRowContext(ctx, `SELECT MIN(CASE WHEN source=$3 THEN id END), COUNT(*) FROM import_mappings WHERE project_id=$1 AND issue_id=$2 AND object_type='issue'`, projectID, issueID, source).Scan(&id, &count); err != nil {
 		return nil, err
 	}
-	if count == 0 {
+	if !id.Valid {
+		if count > 0 && !link {
+			return nil, fmt.Errorf("%w: issue already has another source owner", ErrImportValidation)
+		}
 		return nil, nil
 	}
 	m, err := a.MappingByID(ctx, tx, id.Int64)
 	if err != nil {
 		return nil, err
-	}
-	if count > 1 || m.Source != source {
-		return nil, fmt.Errorf("%w: issue already has another source owner", ErrImportValidation)
 	}
 	return &m, nil
 }
@@ -165,7 +165,7 @@ func (a IssuePublicationSQL) claimedBinding(ctx context.Context, tx *sql.Tx, g I
 }
 
 func (a IssuePublicationSQL) guardedIssue(ctx context.Context, tx *sql.Tx, g IssuePublicationGuard) (Issue, error) {
-	issue, err := a.Issue(ctx, tx, g.ProjectID, g.IssueID)
+	issue, err := a.Issue(ctx, tx, g.ProjectID, g.IssueID, IncludeDeletedNo)
 	if err != nil {
 		return issue, err
 	}
@@ -193,7 +193,7 @@ func (a IssuePublicationSQL) ClaimIssuePublication(ctx context.Context, in Issue
 		if err != nil {
 			return err
 		}
-		issue, err := a.Issue(ctx, tx, in.ProjectID, in.IssueID)
+		issue, err := a.Issue(ctx, tx, in.ProjectID, in.IssueID, IncludeDeletedNo)
 		if err != nil {
 			return err
 		}
@@ -204,7 +204,18 @@ func (a IssuePublicationSQL) ClaimIssuePublication(ctx context.Context, in Issue
 		if err != nil {
 			return err
 		}
-		owned, err := a.owner(ctx, tx, in.ProjectID, in.IssueID, b.SourceKey)
+		if in.Link {
+			if !b.Enabled {
+				return ErrIssueSyncNotEnabled
+			}
+			if !IssueSyncLinkOnly(b.Config) {
+				return fmt.Errorf("%w: %s sync on this project imports tasks. Links need a binding enabled with --link-only.", ErrImportValidation, IssueSyncLabel(b.Provider)) //nolint:revive,staticcheck // The daemon shows this sentence to the user as written.
+			}
+			if pending != nil {
+				return a.pendingError(ctx, tx, pending)
+			}
+		}
+		owned, err := a.owner(ctx, tx, in.ProjectID, in.IssueID, b.SourceKey, in.Link)
 		if err != nil {
 			return err
 		}
@@ -215,7 +226,7 @@ func (a IssuePublicationSQL) ClaimIssuePublication(ctx context.Context, in Issue
 		if pending != nil && (pending.IssueUID != issue.UID || pending.BindingID != b.ID) {
 			return a.pendingError(ctx, tx, pending)
 		}
-		recovery := in.Recovery || pending != nil
+		recovery := in.Link || in.Recovery || pending != nil
 		if !recovery && !b.Enabled {
 			return ErrIssueSyncNotEnabled
 		}
@@ -271,7 +282,7 @@ func (a IssuePublicationSQL) BeginIssuePublication(ctx context.Context, g IssueP
 		if issue.ContentRevision != g.ContentRevision || issue.Status != "open" {
 			return fmt.Errorf("%w: publication issue changed", ErrImportValidation)
 		}
-		owned, err := a.owner(ctx, tx, g.ProjectID, g.IssueID, b.SourceKey)
+		owned, err := a.owner(ctx, tx, g.ProjectID, g.IssueID, b.SourceKey, false)
 		if err != nil {
 			return err
 		}
@@ -328,7 +339,10 @@ func (a IssuePublicationSQL) AttachIssuePublication(ctx context.Context, in Issu
 			return err
 		}
 		mismatch := strings.TrimSpace(in.Actor) == "" || remote.ExternalID == "" || (remote.Status != "open" && remote.Status != "closed")
-		if p == nil {
+		if in.Link {
+			mismatch = mismatch || !b.Enabled || !IssueSyncLinkOnly(b.Config) || p != nil || in.AttemptUID != ""
+			remote.SourceUpdatedAt, remote.SourceSnapshot, remote.ObservationOnly = nil, nil, false
+		} else if p == nil {
 			// Restore adoption has no attempt and must not race ordinary sync.
 			mismatch = mismatch || in.AttemptUID != "" || b.Enabled
 		} else {
@@ -345,7 +359,10 @@ func (a IssuePublicationSQL) AttachIssuePublication(ctx context.Context, in Issu
 		if err := a.RejectSpoke(ctx, tx, g.ProjectID); err != nil {
 			return err
 		}
-		owned, err := a.owner(ctx, tx, g.ProjectID, g.IssueID, b.SourceKey)
+		if in.Link && issue.Status != remote.Status {
+			return fmt.Errorf("%w: %s is %s in Kata but %s in %s. Make them match, then link again.", ErrImportValidation, issue.ShortID, issue.Status, remote.Status, IssueSyncLabel(b.Provider)) //nolint:revive,staticcheck // The daemon shows this sentence to the user as written.
+		}
+		owned, err := a.owner(ctx, tx, g.ProjectID, g.IssueID, b.SourceKey, in.Link)
 		if err != nil {
 			return err
 		}
@@ -449,7 +466,11 @@ func (a IssuePublicationSQL) AttachIssuePublication(ctx context.Context, in Issu
 		if err != nil {
 			return err
 		}
-		event, err := a.InsertEvent(ctx, tx, g, IssuePublishedEventType, in.Actor, payload)
+		eventType := IssuePublishedEventType
+		if in.Link {
+			eventType = "issue.status_linked"
+		}
+		event, err := a.InsertEvent(ctx, tx, g, eventType, in.Actor, payload)
 		if err != nil {
 			return err
 		}
@@ -715,4 +736,70 @@ func (a IssuePublicationSQL) ensureMoveAllowed(ctx context.Context, tx *sql.Tx, 
 		}
 	}
 	return nil
+}
+
+// UnlinkIssueStatus removes a single mapping while holding the binding against concurrent sync.
+func (a IssuePublicationSQL) UnlinkIssueStatus(ctx context.Context, in IssuePublicationClaimParams, actor string) (ImportMapping, []Event, error) {
+	var mapping ImportMapping
+	var events []Event
+	err := a.Transact(ctx, in.ProjectID, func(tx *sql.Tx) error {
+		if strings.TrimSpace(actor) == "" {
+			return fmt.Errorf("%w: actor required", ErrImportValidation)
+		}
+		if err := a.RejectSpoke(ctx, tx, in.ProjectID); err != nil {
+			return err
+		}
+		issue, err := a.Issue(ctx, tx, in.ProjectID, in.IssueID, IncludeDeletedYes)
+		if err != nil {
+			return err
+		}
+		var id int64
+		err = tx.QueryRowContext(ctx, `SELECT id FROM issue_sync_bindings WHERE project_id=$1 AND provider=$2`, in.ProjectID, in.Provider).Scan(&id)
+		if errors.Is(err, sql.ErrNoRows) {
+			return ErrNotFound
+		}
+		if err != nil {
+			return err
+		}
+		b, err := a.Binding(ctx, tx, id)
+		if err != nil {
+			return err
+		}
+		if !IssueSyncLinkOnly(b.Config) {
+			return fmt.Errorf("%w: %s sync on this project imports tasks; unlink works only on a binding enabled with --link-only", ErrImportValidation, IssueSyncLabel(b.Provider))
+		}
+		m, err := a.owner(ctx, tx, in.ProjectID, in.IssueID, b.SourceKey, true)
+		if err != nil {
+			return err
+		}
+		if m == nil {
+			return fmt.Errorf("%w: %s has no status link to %s", ErrImportValidation, issue.ShortID, IssueSyncLabel(b.Provider))
+		}
+		res, err := tx.ExecContext(ctx, `UPDATE issue_sync_status SET sync_started_at=NULL WHERE binding_id=$1 AND (sync_started_at IS NULL OR sync_started_at<$2)`, id, a.Time(in.StaleBefore))
+		if err != nil {
+			return err
+		}
+		n, err := res.RowsAffected()
+		if err != nil {
+			return err
+		}
+		if n != 1 {
+			return ErrIssueSyncAlreadyRunning
+		}
+		if _, err = tx.ExecContext(ctx, `DELETE FROM import_mappings WHERE id=$1`, m.ID); err != nil {
+			return err
+		}
+		payload, err := IssuePublishedPayload("", b.Provider, m.ExternalID, "", true)
+		if err != nil {
+			return err
+		}
+		g := IssuePublicationGuard{ProjectID: in.ProjectID, ProjectUID: issue.ProjectUID, IssueID: in.IssueID, IssueUID: issue.UID, BindingID: id}
+		event, err := a.InsertEvent(ctx, tx, g, "issue.status_unlinked", actor, payload)
+		if err != nil {
+			return err
+		}
+		mapping, events = *m, []Event{event}
+		return nil
+	})
+	return mapping, events, err
 }

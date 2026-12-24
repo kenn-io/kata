@@ -106,7 +106,7 @@ func (s *planePublishSession) ReadCreated(ctx context.Context, identity db.Issue
 	var zero db.IssuePublicationRemote
 	id, err := CanonicalID(strings.TrimPrefix(identity.ExternalID, "work-item:"))
 	if err != nil {
-		return zero, fmt.Errorf("plane adoption requires a work item UUID")
+		return zero, issuesync.NewPublicationValidationError(issuesync.PublicationAdoptionIDInvalid)
 	}
 	obs, err := s.session.ReadStatus(ctx, s.config, id)
 	if err != nil {

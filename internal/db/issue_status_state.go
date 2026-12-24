@@ -2,6 +2,7 @@ package db
 
 import (
 	"context"
+	"encoding/json/v2"
 	"fmt"
 	"time"
 
@@ -139,7 +140,7 @@ func PlanIssueStatusObservation(current IssueStatusMapping, p IssueStatusObserva
 		return false, false, nil
 	}
 	if p.ServicedEventUID != "" && p.ServicedEventUID == current.State.PendingEventUID {
-		if current.PendingEvent == nil || (current.PendingEvent.Type == "issue.closed" && p.Status != "closed") || (current.PendingEvent.Type == "issue.reopened" && p.Status != "open") {
+		if current.PendingEvent == nil || IssueStatusEventDesired(*current.PendingEvent) != p.Status {
 			return false, false, invalidIssueStatusState()
 		}
 	}
@@ -163,4 +164,24 @@ type IssueStatusLocator struct {
 // IssueStatusLocatorStore saves provider-verified remote object locators.
 type IssueStatusLocatorStore interface {
 	SaveIssueStatusLocator(context.Context, IssueSyncImportGuard, IssueStatusLocator) (bool, error)
+}
+
+// IssueStatusEventDesired returns the status requested by a local action or tracker update.
+func IssueStatusEventDesired(event Event) string {
+	switch event.Type {
+	case "issue.closed":
+		return "closed"
+	case "issue.reopened":
+		return "open"
+	case "issue.updated":
+		var update struct {
+			Source     string `json:"source"`
+			ExternalID string `json:"external_id"`
+			Status     string `json:"status"`
+		}
+		if json.Unmarshal([]byte(event.Payload), &update) == nil && update.Source != "" && update.ExternalID != "" && (update.Status == "open" || update.Status == "closed") {
+			return update.Status
+		}
+	}
+	return ""
 }

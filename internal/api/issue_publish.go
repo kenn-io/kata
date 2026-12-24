@@ -38,3 +38,18 @@ type PendingIssuePublicationOut struct {
 	IssueUID   string `json:"issue_uid"`
 	Phase      string `json:"phase"`
 }
+
+// IssueStatusLinkRequest links an issue to an existing tracker task, or unlinks it.
+type IssueStatusLinkRequest struct {
+	ProjectID int64  `path:"project_id"`
+	Provider  string `path:"provider"`
+	Body      IssueStatusLinkBody
+}
+
+// IssueStatusLinkBody names the issue and, when linking, the task's ID in the tracker.
+type IssueStatusLinkBody struct {
+	IssueRef string `json:"issue_ref" minLength:"1"`
+	Actor    string `json:"actor,omitempty"`
+	// RemoteID is a pointer so unlink can refuse an explicitly empty value.
+	RemoteID *string `json:"remote_id,omitempty"`
+}

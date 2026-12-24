@@ -130,8 +130,9 @@ speculative provider metadata.
 
 The pending event reference is simpler than deriving an outbox from historical
 events on every poll. Desired state comes from the referenced close/reopen
-event. Store no duplicate desired status, HLC tuple, numeric generation,
-acknowledgement history, per-object retry timing, or schema fingerprint.
+event, or from the status in another tracker's `issue.updated` event. Store no
+duplicate desired status, HLC tuple, numeric generation, acknowledgement
+history, per-object retry timing, or schema fingerprint.
 
 ## Commands and compatibility
 
@@ -201,6 +202,40 @@ Initial opt-in sends no bulk writes for pre-existing local differences.
 Establish upstream observations and reconcile them inward; only explicit
 status mutations accepted while configured for two-way create outbound intent.
 Concurrent enable and issue mutation are ordered by their storage transactions.
+
+## Links to existing tasks
+
+A user may already have the same task in Kata and in a tracker. Importing the
+tracker's project would create a second Kata issue and leave the original
+unconnected. A link maps the existing issue to the existing task and syncs only
+open and closed. Commands and rules are in the
+[CLI reference](../reference/cli.md#link-an-existing-task).
+
+- **Storage.** A link is an ordinary import mapping on a binding whose config has
+  `link_only: true` beside `status_sync: two-way`. It needs no schema change.
+  The mapping stores the observed status and locator but no content baseline.
+- **Sync run.** A link-only binding runs the status pass and skips content
+  preparation and import. Everything under
+  [Delivery and authority](#delivery-and-authority) applies unchanged.
+- **Providers.** Linking verifies the task through the publisher's read, so it
+  covers the seven providers that can publish. GitLab can't.
+- **Matching statuses.** Linking refuses a pair whose statuses differ, because
+  neither side is known to be right.
+- **Unlink.** Unlinking deletes that one mapping, including its pending event,
+  and never contacts the tracker.
+
+A binding either imports or takes links. After an import, the tracker's task
+already has its own Kata issue, so a link to it would be refused anyway.
+Allowing both would need a schema migration in both databases and import rules
+that skip linked issues.
+
+### Issues in several trackers
+
+Only links can give an issue more than one mapping. When a status change arrives
+from one tracker, by observation or import, the same transaction queues it for
+the issue's other two-way mappings and skips the tracker it came from. The
+pending event is then the sync's `issue.updated` event, whose payload names the
+status. An issue with one mapping queues nothing.
 
 ## Status behavior
 
@@ -288,15 +323,17 @@ flowchart LR
     Read --> Write[Admit status-only write if different]
     Write --> Verify[Fresh status readback]
     Verify --> Ack[Clear only the exact pending event ID]
-    Sweep[Rotating status sweep] --> Inbound[Apply status without outbound intent]
+    Sweep[Rotating status sweep] --> Inbound[Apply status and queue it for other linked trackers]
 ```
 
 A native explicit close/reopen records the existing attributed event and its
 pending UID in the same transaction, only for an issue mapping configured for
 two-way sync. This includes paused bindings. The issue changes immediately;
 an outage does not roll it back. A newer explicit mutation replaces the
-pending UID. No-op mutations, imports, JSONL replay, observations, and
-acknowledgements create no outbound intent. Do not infer provenance from actor
+pending UID. No-op mutations, JSONL replay, and acknowledgements create no
+outbound intent. Imports and observations create none for the tracker they came
+from, but a status change they make is queued for the issue's
+[other trackers](#issues-in-several-trackers). Do not infer provenance from actor
 names. Missed wakes recover through polling and restart scans.
 
 Federation ingestion records only newly accepted user intent that survives
@@ -372,7 +409,7 @@ Schema 30 has exactly four nullable status-sync columns on `import_mappings`:
 | --- | --- | --- | --- |
 | `observed_status` | `TEXT` | `TEXT` | Last accepted raw provider status: a Notion option ID, Plane state UUID, or GitHub `open`/`closed`; null also represents an observed null Notion status |
 | `observed_status_at` | `DATETIME` | `TEXT` | Provider timestamp for that observation; its presence distinguishes an observed null status from no observation |
-| `pending_event_uid` | `TEXT` | `TEXT` | Existing explicit close/reopen event awaiting acknowledgement |
+| `pending_event_uid` | `TEXT` | `TEXT` | Close, reopen, or incoming status event awaiting acknowledgement |
 | `remote_locator` | `TEXT` | `TEXT` | Additional verified API identifier when needed, such as a GitHub repository issue number in decimal text |
 
 All four columns default to null. An absent observation has both observation
@@ -381,8 +418,10 @@ columns null. An observed null Notion status has `observed_status` null and
 `source_updated_at`, which content imports already update. Validate timestamp,
 event, locator, and observation consistency at the storage boundary.
 
-`pending_event_uid` refers to an existing explicit close/reopen event; its type
-provides desired open/closed state and its existing HLC fields provide order.
+`pending_event_uid` refers to an existing explicit close/reopen event, or to the
+`issue.updated` event of a status change from another tracker. The event's type,
+or the status in its payload, provides desired open/closed state, and its
+existing HLC fields provide order.
 Existing mapping fields supply source/project/issue identity and deletion
 lifecycle. Generic mapping updates preserve all four private columns when
 identity is unchanged, and clear or reject them when retargeting. Public imports

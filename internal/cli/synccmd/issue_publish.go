@@ -9,6 +9,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"go.kenn.io/kata/internal/cli"
+	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/textsafe"
 	kataclient "go.kenn.io/kata/pkg/client"
 	"go.kenn.io/kata/pkg/client/generated"
@@ -17,7 +18,7 @@ import (
 func newIssuePublishCmd(provider string) *cobra.Command {
 	var adopt, attempt, message string
 	var resolve bool
-	cmd := &cobra.Command{Use: "publish <issue-ref>", Short: "publish one native issue to " + issueSyncLabel(provider), Args: cobra.ExactArgs(1), RunE: func(cmd *cobra.Command, args []string) error {
+	cmd := &cobra.Command{Use: "publish <issue-ref>", Short: "publish one native issue to " + db.IssueSyncLabel(provider), Args: cobra.ExactArgs(1), RunE: func(cmd *cobra.Command, args []string) error {
 		if (cmd.Flags().Changed("adopt") && strings.TrimSpace(adopt) == "") || (resolve && (strings.TrimSpace(attempt) == "" || strings.TrimSpace(message) == "")) || (!resolve && (cmd.Flags().Changed("attempt") || cmd.Flags().Changed("message"))) {
 			return &cli.Error{Message: "use --adopt or --resolve-not-created; resolution requires --attempt and --message", Kind: cli.KindValidation, ExitCode: cli.ExitValidation}
 		}
@@ -49,32 +50,7 @@ func newIssuePublishCmd(provider string) *cobra.Command {
 		if err := cli.ExternalCLIResponseError(response.StatusCode, response.Body, callErr); err != nil {
 			return err
 		}
-		if cli.CurrentOutputMode() == cli.OutputJSON {
-			return cli.EmitJSON(cmd.OutOrStdout(), jsontext.Value(response.Body))
-		}
-		var result struct {
-			Provider   string `json:"provider"`
-			IssueRef   string `json:"issue_ref"`
-			ExternalID string `json:"external_id"`
-			Result     string `json:"result"`
-			URL        string `json:"url"`
-		}
-		if err := json.Unmarshal(response.Body, &result); err != nil {
-			return err
-		}
-		if cli.CurrentOutputMode() == cli.OutputAgent {
-			_, err = fmt.Fprintf(cmd.OutOrStdout(), "provider=%s issue_ref=%s external_id=%s result=%s url=%s\n", cli.AgentValue(result.Provider), cli.AgentValue(result.IssueRef), cli.AgentValue(result.ExternalID), cli.AgentValue(result.Result), cli.AgentValue(result.URL))
-			return err
-		}
-		line := fmt.Sprintf("%s: %s", textsafe.Line(result.IssueRef), textsafe.Line(issuePublishHumanOutcome(result.Result)))
-		if result.ExternalID != "" {
-			line += " (" + textsafe.Line(result.ExternalID) + ")"
-		}
-		if result.URL != "" {
-			line += " " + textsafe.Line(result.URL)
-		}
-		_, err = fmt.Fprintln(cmd.OutOrStdout(), line)
-		return err
+		return printIssuePublication(cmd, response.Body)
 	}}
 	cmd.Flags().StringVar(&adopt, "adopt", "", "adopt a verified remote identity without creating")
 	cmd.Flags().BoolVar(&resolve, "resolve-not-created", false, "record that inspection found no remote object; a wrong attestation can create a duplicate on the next publish")
@@ -86,6 +62,8 @@ func newIssuePublishCmd(provider string) *cobra.Command {
 
 func issuePublishHumanOutcome(result string) string {
 	switch result {
+	case "already_linked":
+		return "already linked"
 	case "already_published":
 		return "already published"
 	case "resolved_not_created":
@@ -93,4 +71,34 @@ func issuePublishHumanOutcome(result string) string {
 	default:
 		return result
 	}
+}
+
+func printIssuePublication(cmd *cobra.Command, body []byte) error {
+	var err error
+	if cli.CurrentOutputMode() == cli.OutputJSON {
+		return cli.EmitJSON(cmd.OutOrStdout(), jsontext.Value(body))
+	}
+	var result struct {
+		Provider   string `json:"provider"`
+		IssueRef   string `json:"issue_ref"`
+		ExternalID string `json:"external_id"`
+		Result     string `json:"result"`
+		URL        string `json:"url"`
+	}
+	if err := json.Unmarshal(body, &result); err != nil {
+		return err
+	}
+	if cli.CurrentOutputMode() == cli.OutputAgent {
+		_, err = fmt.Fprintf(cmd.OutOrStdout(), "provider=%s issue_ref=%s external_id=%s result=%s url=%s\n", cli.AgentValue(result.Provider), cli.AgentValue(result.IssueRef), cli.AgentValue(result.ExternalID), cli.AgentValue(result.Result), cli.AgentValue(result.URL))
+		return err
+	}
+	line := fmt.Sprintf("%s: %s", textsafe.Line(result.IssueRef), textsafe.Line(issuePublishHumanOutcome(result.Result)))
+	if result.ExternalID != "" {
+		line += " (" + textsafe.Line(result.ExternalID) + ")"
+	}
+	if result.URL != "" {
+		line += " " + textsafe.Line(result.URL)
+	}
+	_, err = fmt.Fprintln(cmd.OutOrStdout(), line)
+	return err
 }

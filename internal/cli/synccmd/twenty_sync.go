@@ -13,7 +13,7 @@ import (
 
 func newTwentySyncCmd() *cobra.Command {
 	cmd := &cobra.Command{Use: "twenty", Short: "mirror Twenty tasks into this project"}
-	cmd.AddCommand(newTwentySyncEnableCmd(), newIssueSyncDisableCmd("twenty"), newIssueSyncStatusCmd("twenty"), newIssueSyncOnceCmd("twenty"), newIssuePublishCmd("twenty"))
+	addIssueSyncCommands(cmd, newTwentySyncEnableCmd(), "twenty")
 	return cmd
 }
 
@@ -111,6 +111,9 @@ Status flags take API option values, not display labels. Defaults:
 		}
 		client, err := kataclient.NewWithHTTPClient(a.BaseURL, a.Client)
 		if err != nil {
+			return err
+		}
+		if err := applyLinkOnly(cmd, a, body); err != nil {
 			return err
 		}
 		response, callErr := client.EnableIssueSyncWithResponse(a.Ctx, &generated.EnableIssueSyncRequestOptions{PathParams: &generated.EnableIssueSyncPath{ProjectID: projectID, Provider: "twenty"}, Body: body})

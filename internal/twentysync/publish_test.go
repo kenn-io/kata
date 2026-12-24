@@ -123,6 +123,8 @@ func TestPublishTwenty(t *testing.T) {
 				restored, err := session.ReadCreated(t.Context(), remote)
 				require.NoError(t, err)
 				require.Equal(t, remote.ExternalID, restored.ExternalID)
+				_, err = session.ReadCreated(t.Context(), db.IssuePublicationRemote{ExternalID: "not-a-uuid"})
+				require.Equal(t, issuesync.NewPublicationValidationError(issuesync.PublicationAdoptionIDInvalid), err)
 				adopted, err := session.ReadCreated(t.Context(), db.IssuePublicationRemote{ExternalID: taskID})
 				require.NoError(t, err)
 				require.Equal(t, remote.ExternalID, adopted.ExternalID)

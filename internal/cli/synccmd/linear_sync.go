@@ -15,7 +15,7 @@ import (
 
 func newLinearSyncCmd() *cobra.Command {
 	cmd := &cobra.Command{Use: "linear", Short: "mirror Linear tasks into this project"}
-	cmd.AddCommand(newLinearSyncEnableCmd(), newIssueSyncDisableCmd("linear"), newIssueSyncStatusCmd("linear"), newIssueSyncOnceCmd("linear"), newIssuePublishCmd("linear"))
+	addIssueSyncCommands(cmd, newLinearSyncEnableCmd(), "linear")
 	return cmd
 }
 
@@ -118,6 +118,9 @@ states.`,
 		}
 		client, err := kataclient.NewWithHTTPClient(a.BaseURL, a.Client)
 		if err != nil {
+			return err
+		}
+		if err := applyLinkOnly(cmd, a, body); err != nil {
 			return err
 		}
 		response, callErr := client.EnableIssueSyncWithResponse(a.Ctx, &generated.EnableIssueSyncRequestOptions{PathParams: &generated.EnableIssueSyncPath{ProjectID: projectID, Provider: "linear"}, Body: body})

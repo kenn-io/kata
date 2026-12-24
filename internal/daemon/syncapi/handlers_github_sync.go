@@ -56,8 +56,8 @@ func registerIssueSyncHandlers(humaAPI huma.API, cfg httpd.Config) {
 		params.ProjectID = out.Project.ID
 		existing, err := cfg.DB.IssueSyncBindingByProjectProvider(ctx, params.ProjectID, issueSyncProviderGitHub)
 		if err == nil {
-			if existing.SourceKey != params.SourceKey {
-				return nil, api.NewError(http.StatusConflict, "issue_sync_project_bound", "project already syncs with a different GitHub repository", "", nil)
+			if err := githubImportBindingError(existing, params.SourceKey); err != nil {
+				return nil, err
 			}
 			if !existing.Enabled {
 				storedConfig, decodeErr := githubsync.DecodeConfig(existing.Config)
@@ -301,6 +301,20 @@ func registerIssueSyncHandlers(humaAPI huma.API, cfg httpd.Config) {
 	})
 }
 
+// githubImportBindingError refuses an existing binding that cannot take an import.
+func githubImportBindingError(existing db.IssueSyncBinding, sourceKey string) error {
+	message := ""
+	switch {
+	case existing.SourceKey != sourceKey:
+		message = "project already syncs with a different GitHub repository"
+	case db.IssueSyncLinkOnly(existing.Config):
+		message = "GitHub sync on this project is link-only, so it cannot import this repository's issues"
+	default:
+		return nil
+	}
+	return api.NewError(http.StatusConflict, "issue_sync_project_bound", message, "", nil)
+}
+
 // retryGitHubImport wakes the scheduler, which may have skipped the binding while the retry held it.
 func retryGitHubImport(ctx context.Context, cfg httpd.Config, bindingID int64) error {
 	_, err := githubSyncRunner(cfg).RunOnce(ctx, bindingID)
@@ -364,6 +378,34 @@ func issueSyncEnableParams(ctx context.Context, cfg httpd.Config, provider strin
 	if existingErr != nil && !errors.Is(existingErr, db.ErrNotFound) {
 		return db.UpsertIssueSyncBindingParams{}, issueSyncStorageError(existingErr, provider)
 	}
+	linkOnly := db.IssueSyncLinkOnly(existing.Config)
+	if requested := in.Body.LinkOnly; requested != nil {
+		if existingErr == nil && *requested != linkOnly {
+			message := db.IssueSyncLabel(provider) + " sync on this project imports tasks and cannot switch to link-only."
+			if linkOnly {
+				message = db.IssueSyncLabel(provider) + " sync on this project is link-only and cannot start importing tasks."
+			}
+			return db.UpsertIssueSyncBindingParams{}, api.NewError(http.StatusBadRequest, "validation", message, "", nil)
+		}
+		linkOnly = *requested
+	}
+	if linkOnly {
+		if provider == "gitlab" {
+			return db.UpsertIssueSyncBindingParams{}, api.NewError(http.StatusBadRequest, "validation", "GitLab sync does not support link-only.", "", nil)
+		}
+		if in.Body.StatusSync != nil && *in.Body.StatusSync != "two-way" {
+			return db.UpsertIssueSyncBindingParams{}, api.NewError(http.StatusBadRequest, "validation", "Link-only sync is always two-way and cannot be set to one-way.", "", nil)
+		}
+		in.Body.StatusSync = new("two-way")
+	}
+	params, err := providerEnableParams(ctx, cfg, provider, in, existing, existingErr)
+	if err == nil && linkOnly {
+		params.Config, err = db.WithIssueSyncLinkOnly(params.Config)
+	}
+	return params, err
+}
+
+func providerEnableParams(ctx context.Context, cfg httpd.Config, provider string, in *api.EnableIssueSyncRequest, existing db.IssueSyncBinding, existingErr error) (db.UpsertIssueSyncBindingParams, error) {
 	switch provider {
 	case issueSyncProviderGitHub:
 		return githubSyncEnableParams(ctx, cfg, in, existing, existingErr)

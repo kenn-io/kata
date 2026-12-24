@@ -15,7 +15,7 @@ import (
 
 func newTodoistSyncCmd() *cobra.Command {
 	cmd := &cobra.Command{Use: "todoist", Short: "mirror Todoist tasks into this project"}
-	cmd.AddCommand(newTodoistSyncEnableCmd(), newIssueSyncDisableCmd("todoist"), newIssueSyncStatusCmd("todoist"), newIssueSyncOnceCmd("todoist"), newIssuePublishCmd("todoist"))
+	addIssueSyncCommands(cmd, newTodoistSyncEnableCmd(), "todoist")
 	return cmd
 }
 
@@ -99,6 +99,9 @@ non-recurring Todoist tasks.`,
 		}
 		client, err := kataclient.NewWithHTTPClient(a.BaseURL, a.Client)
 		if err != nil {
+			return err
+		}
+		if err := applyLinkOnly(cmd, a, body); err != nil {
 			return err
 		}
 		response, callErr := client.EnableIssueSyncWithResponse(a.Ctx, &generated.EnableIssueSyncRequestOptions{PathParams: &generated.EnableIssueSyncPath{ProjectID: projectID, Provider: "todoist"}, Body: body})

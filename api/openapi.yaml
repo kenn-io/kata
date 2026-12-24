@@ -3212,6 +3212,8 @@ components:
         interval_seconds:
           format: int64
           type: integer
+        link_only:
+          type: boolean
         status_sync:
           enum:
             - one-way
@@ -4930,6 +4932,8 @@ components:
           type: string
         issue_publish:
           type: boolean
+        issue_status_link:
+          type: boolean
         issue_status_sync:
           type: boolean
         issue_subtree_tokens:
@@ -4954,6 +4958,7 @@ components:
         - version
         - schema_version
         - web_ui_capabilities
+        - issue_status_link
         - issue_publish
         - issue_status_sync
         - issue_subtree_tokens
@@ -5383,6 +5388,19 @@ components:
         - qualified_id
         - title
         - status
+      type: object
+    IssueStatusLinkBody:
+      additionalProperties: false
+      properties:
+        actor:
+          type: string
+        issue_ref:
+          minLength: 1
+          type: string
+        remote_id:
+          type: string
+      required:
+        - issue_ref
       type: object
     IssueStruct:
       additionalProperties: true
@@ -14665,6 +14683,40 @@ paths:
               schema:
                 $ref: "#/components/schemas/ErrorEnvelope"
           description: Error
+  /api/v1/projects/{project_id}/issue-sync/{provider}/link:
+    post:
+      operationId: linkIssueStatus
+      parameters:
+        - in: path
+          name: project_id
+          required: true
+          schema:
+            format: int64
+            type: integer
+        - in: path
+          name: provider
+          required: true
+          schema:
+            type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/IssueStatusLinkBody"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PublishIssueResponseBody"
+          description: OK
+        default:
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+          description: Error
   /api/v1/projects/{project_id}/issue-sync/{provider}/once:
     post:
       operationId: runIssueSyncOnce
@@ -14754,6 +14806,40 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/IssueSyncBody"
+          description: OK
+        default:
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+          description: Error
+  /api/v1/projects/{project_id}/issue-sync/{provider}/unlink:
+    post:
+      operationId: unlinkIssueStatus
+      parameters:
+        - in: path
+          name: project_id
+          required: true
+          schema:
+            format: int64
+            type: integer
+        - in: path
+          name: provider
+          required: true
+          schema:
+            type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/IssueStatusLinkBody"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PublishIssueResponseBody"
           description: OK
         default:
           content:

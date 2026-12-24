@@ -95,7 +95,7 @@ func (s *linearPublishSession) ReadCreated(ctx context.Context, identity db.Issu
 	var zero db.IssuePublicationRemote
 	id, err := CanonicalID(strings.TrimPrefix(identity.ExternalID, "issue:"))
 	if err != nil {
-		return zero, fmt.Errorf("linear adoption requires an issue UUID")
+		return zero, issuesync.NewPublicationValidationError(issuesync.PublicationAdoptionIDInvalid)
 	}
 	schema, err := s.session.statusSchema(ctx, s.config)
 	if err != nil {

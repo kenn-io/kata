@@ -130,7 +130,7 @@ func (s *notionPublishSession) ReadCreated(ctx context.Context, identity db.Issu
 	var zero db.IssuePublicationRemote
 	id, err := canonicalID(strings.TrimPrefix(identity.ExternalID, "page:"))
 	if err != nil {
-		return zero, fmt.Errorf("notion adoption requires a page ID")
+		return zero, issuesync.NewPublicationValidationError(issuesync.PublicationAdoptionIDInvalid)
 	}
 	cfg, schema, err := s.session.statusSchema(ctx, s.config)
 	if err != nil {

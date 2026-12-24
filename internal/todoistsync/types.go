@@ -9,6 +9,7 @@ type Config struct {
 	AccountID    string `json:"account_id"`
 	ProjectID    string `json:"project_id"`
 	HistorySince string `json:"history_since"`
+	LinkOnly     bool   `json:"link_only,omitzero"`
 	StatusSync   string `json:"status_sync,omitempty"`
 	TitlePrefix  *bool  `json:"title_prefix"`
 }

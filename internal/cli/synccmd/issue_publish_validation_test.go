@@ -90,7 +90,7 @@ func TestIssuePublishActionableValidation(t *testing.T) {
 	require.True(t, ok, "%v", err)
 	require.Equal(t, "publication_open_target_required", cliErr.Code)
 	require.Equal(t, "No valid open status is configured.", cliErr.Message)
-	require.Equal(t, "Add an open status to the destination workflow or update the binding's open status selection, then publish again.", cliErr.Hint)
+	require.Equal(t, "Add an open status to the destination workflow or update the binding's open status selection, then retry.", cliErr.Hint)
 	require.NotContains(t, fmt.Sprintf("%+v", cliErr), secret)
 	pending, pendingErr := env.DB.PendingIssuePublication(t.Context(), project.ID)
 	require.NoError(t, pendingErr)

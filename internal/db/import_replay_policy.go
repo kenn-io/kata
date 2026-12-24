@@ -158,7 +158,7 @@ func validateReplayStatusIntent(records []ImportRecord) error {
 		if issue == nil || event == nil || issue.ProjectID != mapping.ProjectID || event.ProjectID != mapping.ProjectID ||
 			(event.IssueID != nil && *event.IssueID != issue.ID) ||
 			EventIssueUID(event.IssueUID) != issue.UID ||
-			(event.Type != "issue.closed" && event.Type != "issue.reopened") {
+			IssueStatusEventDesired(Event{Type: event.Type, Payload: string(event.Payload)}) == "" {
 			return invalidIssueStatusState()
 		}
 	}

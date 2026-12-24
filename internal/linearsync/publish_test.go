@@ -82,6 +82,8 @@ func TestPublishLinearCreateAndRead(t *testing.T) {
 				restored, err := s.ReadCreated(t.Context(), remote)
 				require.NoError(t, err)
 				require.Equal(t, remote.ExternalID, restored.ExternalID)
+				_, err = s.ReadCreated(t.Context(), db.IssuePublicationRemote{ExternalID: "not-a-uuid"})
+				require.Equal(t, issuesync.NewPublicationValidationError(issuesync.PublicationAdoptionIDInvalid), err)
 				adopted, err := s.ReadCreated(t.Context(), db.IssuePublicationRemote{ExternalID: issueID})
 				require.NoError(t, err)
 				require.Equal(t, remote.ExternalID, adopted.ExternalID)

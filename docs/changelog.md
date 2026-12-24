@@ -9,6 +9,13 @@ All notable changes to kata, grouped by release. Versioned releases start with
 
 ## Unreleased
 
+- Link a Kata issue to a task you already have in GitHub, Notion, Linear, Plane,
+  TickTick, Todoist, or Twenty, so closing or reopening either one changes the
+  other. Run `kata sync todoist enable --todoist-project <id> --link-only`, then
+  `kata sync todoist link abc4 <task-id>`. Nothing else is imported, and both
+  sides keep their own title and body. An issue linked to several trackers passes
+  a close or reopen from one to the others. Upgrade a shared daemon as well. See
+  [Link an existing task](reference/cli.md#link-an-existing-task).
 - Keep a task description you're typing in the browser when Kata restarts or your
   sign-in renews. If you have to sign in again, it comes back only for the same
   account, and not with a shared token or on a remote daemon. Unposted comments and

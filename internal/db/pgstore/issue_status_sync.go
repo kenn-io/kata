@@ -48,7 +48,7 @@ func loadIssueStatusMappingTx(ctx context.Context, tx *sql.Tx, binding db.IssueS
 		if err := tx.QueryRowContext(ctx, `SELECT uid FROM issues WHERE id=$1`, *mapping.IssueID).Scan(&issueUID); err != nil {
 			return db.IssueStatusMapping{}, err
 		}
-		if event.ProjectID != binding.ProjectID || db.EventIssueUID(event.IssueUID) != issueUID || (event.Type != "issue.closed" && event.Type != "issue.reopened") {
+		if event.ProjectID != binding.ProjectID || db.EventIssueUID(event.IssueUID) != issueUID || db.IssueStatusEventDesired(event) == "" {
 			return db.IssueStatusMapping{}, fmt.Errorf("%w: pending status event belongs to a different identity or mutation", db.ErrImportValidation)
 		}
 		result.PendingEvent = &event
@@ -132,16 +132,19 @@ func (s *Store) ListIssueStatusMappings(ctx context.Context, query db.IssueStatu
 	return result, err
 }
 
-// enqueueIssueStatusIntentTx records the exact committed explicit mutation.
+// enqueueIssueStatusIntentTx queues the change for every other two-way tracker.
 // Paused two-way bindings retain intent; default/one-way bindings do not.
-func enqueueIssueStatusIntentTx(ctx context.Context, tx *sql.Tx, event db.Event) error {
+func enqueueIssueStatusIntentTx(ctx context.Context, tx *sql.Tx, event db.Event, origin string) error {
 	_, err := tx.ExecContext(ctx, `UPDATE import_mappings SET pending_event_uid=$1
-WHERE issue_id=$2 AND project_id=$3 AND object_type='issue'
+WHERE issue_id=$2 AND project_id=$3 AND source<>$4 AND object_type='issue'
  AND EXISTS (SELECT 1 FROM issue_sync_bindings b WHERE b.project_id=import_mappings.project_id AND b.source_key=import_mappings.source
   AND `+db.IssueStatusProviderPredicate+` AND b.config_json::jsonb->>'status_sync'='two-way')
- AND NOT EXISTS (SELECT 1 FROM federation_bindings f WHERE f.project_id=import_mappings.project_id AND f.role='spoke' AND f.enabled=1)`, event.UID, event.IssueID, event.ProjectID)
+ AND NOT EXISTS (SELECT 1 FROM federation_bindings f WHERE f.project_id=import_mappings.project_id AND f.role='spoke' AND f.enabled=1)`, event.UID, event.IssueID, event.ProjectID, origin)
 	if err != nil {
 		return err
+	}
+	if origin != "" {
+		return nil
 	}
 	return publications.RecordStatusIntent(ctx, tx, event)
 }

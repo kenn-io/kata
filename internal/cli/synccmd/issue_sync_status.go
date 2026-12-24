@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"go.kenn.io/kata/internal/cli"
+	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/textsafe"
 	"go.kenn.io/kata/pkg/client/generated"
 )
@@ -42,7 +43,7 @@ func issueSyncPrintOnce(w io.Writer, raw []byte, provider string) error {
 	if cli.CurrentOutputMode() == cli.OutputAgent {
 		return issueSyncPrintStatus(w, provider, "once", body.Status, &body.Binding, body.StatusUpdated)
 	}
-	_, err := fmt.Fprintf(w, "%s sync ran: created=%d updated=%d unchanged=%d status_updated=%d\n", issueSyncLabel(provider), body.Import.Created, body.Import.Updated, body.Import.Unchanged, body.StatusUpdated)
+	_, err := fmt.Fprintf(w, "%s sync ran: created=%d updated=%d unchanged=%d status_updated=%d\n", db.IssueSyncLabel(provider), body.Import.Created, body.Import.Updated, body.Import.Unchanged, body.StatusUpdated)
 	if err == nil && body.Status.LastError != nil && *body.Status.LastError != "" {
 		_, err = fmt.Fprintf(w, "Warning: %s\n", textsafe.Block(*body.Status.LastError))
 	}
@@ -61,7 +62,7 @@ func issueSyncPrintStatus(w io.Writer, provider, action string, status generated
 		if action != "status" {
 			label = action
 		}
-		fmt.Fprintf(&out, "%s sync %s\nStatus sync: %s\nPending status changes: %d\n", issueSyncLabel(provider), textsafe.Line(label), textsafe.Line(issueStatusSyncDisplayMode(status.StatusSync)), status.PendingCount)
+		fmt.Fprintf(&out, "%s sync %s\nStatus sync: %s\nPending status changes: %d\n", db.IssueSyncLabel(provider), textsafe.Line(label), textsafe.Line(issueStatusSyncDisplayMode(status.StatusSync)), status.PendingCount)
 	}
 	if pending := status.PendingPublication; pending != nil {
 		if agent {

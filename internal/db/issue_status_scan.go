@@ -295,3 +295,21 @@ func RefreshIssueSyncConfig(previous IssueSyncBinding, p IssueSyncBindingUpdateP
 	fields[IssueSyncProviderCheckpointKey] = raw
 	return json.Marshal(fields, json.Deterministic(true))
 }
+
+// IssueSyncLinkOnly reports whether the runner should skip content imports.
+func IssueSyncLinkOnly(config jsontext.Value) bool {
+	var mode struct {
+		LinkOnly bool `json:"link_only"`
+	}
+	return json.Unmarshal(config, &mode) == nil && mode.LinkOnly
+}
+
+// WithIssueSyncLinkOnly marks a validated two-way config for status links.
+func WithIssueSyncLinkOnly(config jsontext.Value) (jsontext.Value, error) {
+	var fields map[string]jsontext.Value
+	if err := json.Unmarshal(config, &fields); err != nil || fields == nil {
+		return nil, invalidIssueStatusState()
+	}
+	fields["link_only"] = jsontext.Value("true")
+	return json.Marshal(fields, json.Deterministic(true))
+}

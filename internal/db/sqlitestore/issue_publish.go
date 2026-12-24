@@ -17,8 +17,8 @@ var publications = db.IssuePublicationSQL{
 	Binding: func(ctx context.Context, tx db.Transaction, bindingID int64) (db.IssueSyncBinding, error) {
 		return issueSyncBindingByID(ctx, tx, bindingID)
 	},
-	Issue: func(ctx context.Context, tx *sql.Tx, projectID, issueID int64) (db.Issue, error) {
-		return scanIssue(ctx, tx.QueryRowContext(ctx, issueSelect+` WHERE i.id=$1 AND i.project_id=$2 AND i.deleted_at IS NULL AND p.deleted_at IS NULL`, issueID, projectID))
+	Issue: func(ctx context.Context, tx *sql.Tx, projectID, issueID int64, include db.IncludeDeleted) (db.Issue, error) {
+		return scanIssue(ctx, tx.QueryRowContext(ctx, issueSelect+` WHERE i.id=$1 AND i.project_id=$2 AND ($3 OR i.deleted_at IS NULL) AND p.deleted_at IS NULL`, issueID, projectID, include == db.IncludeDeletedYes))
 	},
 	RejectSpoke: func(ctx context.Context, tx *sql.Tx, projectID int64) error {
 		return rejectFederationSpokeIssueSyncProject(ctx, tx, projectID)
@@ -92,4 +92,9 @@ func (d *Store) ResolveIssuePublication(ctx context.Context, in db.IssuePublicat
 // ReleaseIssuePublication returns the guard's sync claim.
 func (d *Store) ReleaseIssuePublication(ctx context.Context, g db.IssuePublicationGuard) error {
 	return d.publicationSQL().ReleaseIssuePublication(ctx, g)
+}
+
+// UnlinkIssueStatus removes one status link and leaves the issue and task as they are.
+func (d *Store) UnlinkIssueStatus(ctx context.Context, in db.IssuePublicationClaimParams, actor string) (db.ImportMapping, []db.Event, error) {
+	return d.publicationSQL().UnlinkIssueStatus(ctx, in, actor)
 }
