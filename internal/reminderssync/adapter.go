@@ -140,13 +140,24 @@ func (a *Adapter) seedPublished(ctx context.Context, b db.IssueSyncBinding, snap
 			continue
 		}
 		m, err := a.store.ImportMappingBySource(ctx, b.ProjectID, b.SourceKey, "issue", externalID)
+		// A purge can remove the link before the first import. Only the
+		// publication revision belongs to that link.
+		if errors.Is(err, db.ErrNotFound) || (err == nil && m.IssueID == nil) {
+			delete(cp.Published, externalID)
+			continue
+		}
 		if err != nil {
 			return err
 		}
-		if m.SourceUpdatedAt != nil || m.IssueID == nil {
+		if m.SourceUpdatedAt != nil {
 			continue
 		}
 		issue, err := a.store.IssueByID(ctx, *m.IssueID)
+		if errors.Is(err, db.ErrNotFound) {
+			// The issue was purged between the two lookups.
+			delete(cp.Published, externalID)
+			continue
+		}
 		if err != nil {
 			return err
 		}

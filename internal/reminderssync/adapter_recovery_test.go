@@ -209,3 +209,60 @@ func TestPublishedReminderKeepsNativeAssignmentAndPriority(t *testing.T) {
 		}
 	}
 }
+
+func TestPurgedPublicationDoesNotBlockImport(t *testing.T) {
+	ctx := t.Context()
+	store, b := remindersRecoveryDB(t)
+	issue, _, err := store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: b.ProjectID, Title: "Published", Author: "worker"})
+	require.NoError(t, err)
+	_, err = store.DisableIssueSyncBindingByID(ctx, b.ID)
+	require.NoError(t, err)
+	now := time.Now().UTC().Truncate(time.Millisecond)
+	claim, err := store.ClaimIssuePublication(ctx, db.IssuePublicationClaimParams{ProjectID: b.ProjectID, IssueID: issue.ID, Provider: b.Provider, Recovery: true, Now: now, StaleBefore: now.Add(-time.Hour)})
+	require.NoError(t, err)
+	r := Reminder{ID: "r1", ListID: b.RemoteID, Title: issue.Title, Completed: true, UpdatedAt: &now}
+	_, _, err = store.AttachIssuePublication(ctx, db.IssuePublicationAttach{Guard: claim.Guard, Remote: reminderPublicationObservation(r), Actor: "worker"})
+	require.NoError(t, err)
+	require.NoError(t, store.ReleaseIssuePublication(ctx, claim.Guard))
+
+	_, _, _, err = store.SoftDeleteIssue(ctx, issue.ID, "worker", "removed")
+	require.NoError(t, err)
+	_, err = store.PurgeIssue(ctx, issue.ID, "worker", nil)
+	require.NoError(t, err)
+	b, err = store.UpsertIssueSyncBinding(ctx, db.UpsertIssueSyncBindingParams{
+		ProjectID: b.ProjectID, Provider: b.Provider, SourceKey: b.SourceKey, RemoteID: b.RemoteID,
+		Config: b.Config, DisplayName: b.DisplayName, IntervalSeconds: 300,
+	})
+	require.NoError(t, err)
+	pending, err := db.HasIssueSyncPublishedRevision(b.Config, "reminder:r1")
+	require.NoError(t, err)
+	require.True(t, pending)
+	source := &remindersRecoverySource{snapshot: Snapshot{List: List{ID: b.RemoteID, Name: "Work"}, Complete: true, Reminders: []Reminder{r, {ID: "r2", ListID: b.RemoteID, Title: "Other"}}}}
+	runner := NewRunner(RunnerConfig{Store: store, Fetcher: remindersRecoveryFetcher{source}, Clock: func() time.Time { return now.Add(time.Minute) }})
+	_, err = runner.RunOnce(ctx, b.ID)
+	require.NoError(t, err)
+	require.Equal(t, "Other", remindersRecoveryIssue(t, store, b, "r2").Title)
+	saved, err := store.IssueSyncBindingByID(ctx, b.ID)
+	require.NoError(t, err)
+	pending, err = db.HasIssueSyncPublishedRevision(saved.Config, "reminder:r1")
+	require.NoError(t, err)
+	require.False(t, pending)
+}
+
+type failingPublicationLookup struct {
+	db.Storage
+	err error
+}
+
+func (s failingPublicationLookup) ImportMappingBySource(context.Context, int64, string, string, string) (db.ImportMapping, error) {
+	return db.ImportMapping{}, s.err
+}
+
+func TestPublicationLookupFailureKeepsRevision(t *testing.T) {
+	failure := errors.New("lookup interrupted")
+	adapter := NewAdapter(failingPublicationLookup{err: failure}, nil)
+	cp := Checkpoint{Published: map[string]int64{"reminder:r1": 2}}
+	err := adapter.seedPublished(t.Context(), db.IssueSyncBinding{}, Snapshot{Reminders: []Reminder{{ID: "r1"}}}, cp)
+	require.ErrorIs(t, err, failure)
+	require.Equal(t, int64(2), cp.Published["reminder:r1"])
+}
