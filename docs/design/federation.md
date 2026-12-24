@@ -463,7 +463,7 @@ quarantines and negotiated relay quarantines. A legacy pull retry returns
 
 Only legacy push quarantine supports an intentional skip. It advances past the
 batch without delivering that work, and marks the skipped events local-only so a
-later reset keeps them. Negotiated relays reject skip because a
+later reset does not delete their history. Negotiated relays reject skip because a
 legacy cursor change cannot satisfy their acknowledgement and root-acceptance
 rules. See [Quarantine](../operations/federation.md#quarantine) for commands,
 confirmation phrases and recovery choices.
@@ -486,8 +486,17 @@ push-enabled spoke refuses to reset while it has unaccepted local-origin events
 or an active quarantine. `kata federation status` reports these reset blockers.
 A read-only spoke has no push that could clear a blocker, so its reset runs and
 keeps the events held since it last left. After clearing the project, a reset
-rebuilds it from the held and local-only events. Edits to an issue the hub does
-not send again stay in the event log without an issue.
+rebuilds it from the held and local-only events.
+
+Where an issue came from decides what survives. An issue the hub never had keeps
+its whole history in every project it moved through. For any other issue, a reset
+deletes the hub's history and this spoke's moves, because a move carries the whole
+issue and would bring back one the hub purged. Held and local-only edits stay in
+the event log, but the baseline written by the purge has a later clock, so it wins
+over every older field change. Only comments, comment edits, and added labels and
+links still show. Edits to an issue the hub does not send again stay in the event
+log without an issue. See
+[What a reset keeps](../operations/federation.md#what-a-reset-keeps).
 
 ## Cron Replay And Compatibility
 

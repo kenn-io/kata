@@ -2508,7 +2508,8 @@ a project while it has retained local events. Moves received from the hub still
 apply.
 
 A read-only rejoin keeps held offline tasks and edits local until push is
-enabled, including through hub resets.
+enabled. If the hub purges a task in the project before that, the project resets
+and [only some of those edits stay](#what-a-reset-keeps).
 
 If you run `join` naming a *different* project while a local project still
 holds the hub project's UID, Kata refuses the join with
@@ -3099,14 +3100,14 @@ kata federation quarantine skip <id> \
 
 For a legacy spoke, skipping advances its push cursor past the quarantined
 event range. It does not delete local events, and it does not make skipped work
-appear on the hub. Skipped tasks, comments, and edits stay on this computer,
-including through later hub resets. A task that the hub purged still disappears
-at the next reset, together with your skipped edits to it.
+appear on the hub. The skipped work stays on this computer until the project
+resets, and [part of it stays after that](#what-a-reset-keeps).
 
 A skipped task never reaches the hub, and neither do later changes to it. To
-share it, create it again as a new task. After a skip, the spoke also refuses to
-move tasks into or out of the project with `federated_move_unsupported`; move
-them on the hub instead.
+share it, create it again as a new task. While the project still contains a task
+with skipped work, the spoke refuses to move any task into or out of it with
+`federated_move_unsupported`, because a move sends the task's comments to the
+hub. Move the task on the hub instead.
 
 ### Withheld creations after a root checkpoint
 
@@ -3188,9 +3189,29 @@ A direct, push-enabled spoke refuses reset while it has unaccepted local-origin
 events or an active quarantine. Negotiated relays use the full
 [reset blocker checks](#reset-recovery).
 
-A reset keeps work that a direct spoke has not delivered: batches passed over
-with [`quarantine skip`](#other-validation-quarantines), and offline work held
-by a [read-only rejoin](#rejoining-after-a-leave).
+### What a reset keeps
+
+A reset replaces a direct spoke's copy of the project with the hub's current
+version. It then adds back undelivered work: batches passed over with
+[`quarantine skip`](#other-validation-quarantines), and offline work held by a
+[read-only rejoin](#rejoining-after-a-leave).
+
+| Work on this computer that the hub never accepted | After the reset |
+| --- | --- |
+| Tasks created here that the hub never had | Kept in full, in the project you moved them to |
+| New comments and edits to comments on shared tasks | Kept |
+| Labels and links added to shared tasks | Kept |
+| Title, body, owner, priority, metadata, close, reopen, or delete on shared tasks | Replaced by the hub's version |
+| Labels and links removed from shared tasks | Back again |
+| Moves of shared tasks to another project | Dropped, together with comments added after the move |
+| Any work on a task that the hub purged | Gone from the project |
+
+Turning push on later does not bring replaced edits back. The hub's version is
+newer, so it wins there too. Run `kata export` before the reset if you need them.
+
+After a dropped move, the task is missing on this computer until its original
+project resets as well. The hub still has it. If the hub purged a task that you
+moved here, your copy stays until the project you moved it to resets.
 
 ## Consistency limitations
 
