@@ -76,7 +76,7 @@ func ScheduleFieldDue(
 	if value == nil {
 		return "", false, false, nil
 	}
-	due, err := scheduleValueDue(*value, values.Timezone, now, defaultTimezone)
+	due, err := scheduleValueDue(field, *value, values.Timezone, now, defaultTimezone)
 	if err != nil {
 		return "", false, false, err
 	}
@@ -107,7 +107,7 @@ func ScheduleFieldInstant(raw, field, defaultTimezone string) (value, timezone s
 		return
 	}
 	value, present = *input, true
-	kind, layout, instant, err := classifyScheduledOn(value)
+	kind, layout, instant, err := classifyScheduledOn(field, value)
 	if err != nil {
 		return
 	}
@@ -132,8 +132,8 @@ func ScheduleFieldInstant(raw, field, defaultTimezone string) (value, timezone s
 	return
 }
 
-func scheduleValueDue(value, issueTimezone string, now time.Time, defaultTimezone string) (bool, error) {
-	kind, layout, instant, err := classifyScheduledOn(value)
+func scheduleValueDue(field, value, issueTimezone string, now time.Time, defaultTimezone string) (bool, error) {
+	kind, layout, instant, err := classifyScheduledOn(field, value)
 	if err != nil {
 		return false, err
 	}
@@ -208,7 +208,7 @@ func CalendarDate(
 	}
 
 	scheduleValue := *value
-	kind, layout, instant, err := classifyScheduledOn(scheduleValue)
+	kind, layout, instant, err := classifyScheduledOn(field, scheduleValue)
 	if err != nil {
 		return "", false, err
 	}
@@ -370,7 +370,7 @@ func wallClock(instant time.Time, location *time.Location) time.Time {
 	)
 }
 
-func classifyScheduledOn(value string) (scheduledOnKind, string, time.Time, error) {
+func classifyScheduledOn(field, value string) (scheduledOnKind, string, time.Time, error) {
 	wall, zone := SplitScheduleZone(value)
 	if zone != "" {
 		if zone == "Local" {
@@ -398,8 +398,8 @@ func classifyScheduledOn(value string) (scheduledOnKind, string, time.Time, erro
 		}
 	}
 	return 0, "", time.Time{}, fmt.Errorf(
-		"scheduled_on %q must match YYYY-MM-DD, local YYYY-MM-DDTHH:MM[:SS], or RFC 3339 UTC with Z",
-		value,
+		"%s %q must match YYYY-MM-DD, local YYYY-MM-DDTHH:MM[:SS], or RFC 3339 UTC with Z",
+		field, value,
 	)
 }
 
