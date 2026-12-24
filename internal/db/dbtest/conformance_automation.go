@@ -446,7 +446,7 @@ func checkRecurrences(t *testing.T, store db.Storage) error {
 	if err != nil {
 		return fmt.Errorf("attach initial recurrence issue: %w", err)
 	}
-	assert.Equal(t, []string{"recurrence.created", "recurrence.materialized"}, eventTypeNames(attached.Events))
+	assert.Equal(t, []string{"recurrence.created", "issue.metadata_updated", "recurrence.materialized"}, eventTypeNames(attached.Events))
 	linkedIssue, err := store.IssueByID(ctx, initialIssue.ID)
 	if err != nil {
 		return fmt.Errorf("load attached recurrence issue: %w", err)
