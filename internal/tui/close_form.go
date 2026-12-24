@@ -165,12 +165,8 @@ func (m Model) routeCloseKey(msg tea.KeyPressMsg) (Model, tea.Cmd, bool) {
 	if !ok {
 		return m, nil, true
 	}
+	m.list = m.list.cancelPriorityPrompt()
 	if withEvidence || m.closeRequiresEvidence {
-		if target.origin == "list" {
-			// Opening a form cancels the priority prompt, as reopen does.
-			m.list.pendingPriority = false
-			m.list.status = ""
-		}
 		return m.openCloseForm(target, issue.attachments()), nil, true
 	}
 	return m, dispatchLegacyClose(m.api, target, m.list.actor), true

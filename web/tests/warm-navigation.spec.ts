@@ -66,7 +66,25 @@ test.describe('calendar and teammate rows', () => {
       { actor: 'user-a', reason: 'done' },
     )
     expect(closed.ok()).toBe(true)
-    await page.clock.setFixedTime(new Date('2026-08-01T06:59:00Z'))
+    // Keep live updates connecting so they cannot refresh the list during navigation.
+    await page.addInitScript(() => {
+      const fetchNormally = window.fetch
+      window.fetch = (input, init) => {
+        const url = input instanceof Request ? input.url : String(input)
+        if (!new URL(url, location.href).pathname.endsWith('/api/v1/events/stream'))
+          return fetchNormally(input, init)
+        sessionStorage.setItem('stream-held', 'yes')
+        return new Promise<Response>((_resolve, reject) => {
+          const abort = () => reject(new DOMException('Aborted', 'AbortError'))
+          if (init?.signal?.aborted) abort()
+          else init?.signal?.addEventListener('abort', abort, { once: true })
+        })
+      }
+    })
+    const beforeMidnight = new Date('2026-08-01T06:59:00Z')
+    await page.clock.install({ time: beforeMidnight })
+    // Pause scheduled refreshes while checking navigation.
+    await page.clock.pauseAt(beforeMidnight)
     const views: (string | null)[] = []
     page.on('request', (request) => {
       const url = new URL(request.url())
@@ -75,14 +93,22 @@ test.describe('calendar and teammate rows', () => {
     const rows = page.locator('button.row')
     await page.goto(kata.origin + '/kata?view=today')
     await expect(rows).toHaveText([/Previous browser day/])
+    await expect.poll(() => page.evaluate(() => sessionStorage.getItem('stream-held'))).toBe('yes')
+    const inboxLoaded = page.waitForResponse((response) => {
+      const url = new URL(response.url())
+      return url.pathname.endsWith('/ui/snapshot') && url.searchParams.get('view') === 'all-open'
+    })
     await page.getByRole('button', { name: /^Inbox\b/ }).click()
     await expect(page.getByRole('heading', { name: 'Inbox', exact: true })).toBeVisible()
+    await inboxLoaded
     expect(views[0]).toBe('today')
     expect(views.at(-1)).toBe('all-open')
     views.length = 0
     await page.goBack()
+    await page.clock.runFor(1)
     await expect(page.getByRole('heading', { name: 'Today', exact: true })).toBeVisible()
     expect(views).toEqual([])
+    await page.clock.resume()
     await expect(rows).toHaveText([/Previous browser day/])
     await page.clock.setFixedTime(new Date('2026-08-01T07:01:00Z'))
     const refresh = page.waitForRequest((request) => {

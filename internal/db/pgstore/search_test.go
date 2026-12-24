@@ -33,6 +33,17 @@ func TestSearchFTSPastPositionLimit(t *testing.T) {
 			require.Equal(t, []string{"body"}, hits[0].MatchedIn)
 		})
 	}
+	t.Run("zero rank beats a newer close message", func(t *testing.T) {
+		newer, _, err := store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: "other", Author: "tester"})
+		require.NoError(t, err)
+		_, _, _, err = store.CloseIssue(ctx, newer.ID, "wontfix", "tester", "alpha-beta", nil)
+		require.NoError(t, err)
+		hits, err := store.SearchFTS(ctx, db.SearchFTSParams{ProjectID: project.ID, Query: "alpha-beta", Limit: 1})
+		require.NoError(t, err)
+		require.Len(t, hits, 1)
+		require.Equal(t, issue.ID, hits[0].Issue.ID)
+		require.Zero(t, hits[0].Score)
+	})
 }
 
 func TestSearchFTSScopeFiltersAndTieBreak(t *testing.T) {

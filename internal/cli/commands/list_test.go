@@ -393,6 +393,21 @@ func findLineContaining(t *testing.T, out, substr string) string {
 	return matches[0]
 }
 
+func TestList_AgentMarksOnlyBlockedRows(t *testing.T) {
+	env, dir, pid := clitest.SetupCLIWorkspace(t)
+	blocker := clitest.CreateIssue(t, env, pid, "Check artifact")
+	blocked := clitest.CreateIssue(t, env, pid, "Publish artifact")
+	clitest.CreateLinkViaHTTP(t, env, pid, blocker, "blocks", blocked)
+
+	for _, out := range []string{
+		clitest.RunCLI(t, env, dir, "list", "--agent"),
+		clitest.RequireCmdOutput(t, env, "list", "--agent", "--all"),
+	} {
+		assert.Contains(t, findLineContaining(t, out, "Publish artifact"), " blocked=true")
+		assert.NotContains(t, findLineContaining(t, out, "Check artifact"), " blocked=")
+	}
+}
+
 func TestList_AgentOutputRowsOmitAbsentOwner(t *testing.T) {
 	env, dir, pid := clitest.SetupCLIWorkspace(t)
 	clitest.CreateIssue(t, env, pid, "unowned task")
@@ -576,7 +591,7 @@ func TestList_EmptyStatusHintRetryKeepsFilters(t *testing.T) {
 	ctx := clitest.ContextWithBaseURL(t.Context(), env.URL)
 
 	out, stderr, err := clitest.ExecuteRootCapture(t, ctx, "list", "--project", "kata", "--workspace", workspace, "--json", "--quiet", "--as", "example-agent",
-		"--status", "closed", "--label", "bug", "--label", "ui", "--no-label", `"wont,fix"`, "--meta", "work.branch=needs review", "--limit", "1")
+		"--status", "closed", "--label", "bug", "--label", "ui", "--no-label", "wont-fix", "--meta", "work.branch=needs review", "--limit", "1")
 	require.NoError(t, err, stderr)
 	assert.Empty(t, stderr)
 	var got struct {
@@ -584,9 +599,9 @@ func TestList_EmptyStatusHintRetryKeepsFilters(t *testing.T) {
 	}
 	require.NoError(t, json.Unmarshal([]byte(out), &got))
 	require.Len(t, got.Hints, 1)
-	next := "kata list --status all --project kata --workspace '" + strings.ReplaceAll(workspace, "'", `'\''`) + "' --json --quiet --limit 1 --label bug --label ui --no-label '\"wont,fix\"' --meta 'work.branch=needs review'"
+	next := "kata list --status all --project kata --workspace '" + strings.ReplaceAll(workspace, "'", `'\''`) + "' --json --quiet --limit 1 --label bug --label ui --no-label wont-fix --meta 'work.branch=needs review'"
 	if runtime.GOOS == "windows" {
-		next = "& 'kata' 'list' '--status' 'all' '--project' 'kata' '--workspace' '" + strings.ReplaceAll(workspace, "'", "''") + "' '--json' '--quiet' '--limit' '1' '--label' 'bug' '--label' 'ui' '--no-label' '\"wont,fix\"' '--meta' 'work.branch=needs review'"
+		next = "& 'kata' 'list' '--status' 'all' '--project' 'kata' '--workspace' '" + strings.ReplaceAll(workspace, "'", "''") + "' '--json' '--quiet' '--limit' '1' '--label' 'bug' '--label' 'ui' '--no-label' 'wont-fix' '--meta' 'work.branch=needs review'"
 	}
 	assert.Equal(t, cli.Hint{Code: "excluded_open", Message: "no closed issues match the filters; 1 open match; see " + next, Next: next}, got.Hints[0])
 

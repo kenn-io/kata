@@ -55,7 +55,7 @@ func (o readyOptions) validate() error {
 			ExitCode: cli.ExitUsage,
 		}
 	}
-	return nil
+	return normalizeLabelFilters(o.Labels, o.NoLabels)
 }
 
 func (o readyOptions) fetch(cmd *cobra.Command) (readyResultForCLI, error) {
