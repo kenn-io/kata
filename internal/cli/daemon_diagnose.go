@@ -566,7 +566,7 @@ func StoppedHomeAdvice(ctx context.Context, home, fallback string) string {
 	}
 	if home != "" {
 		if mode, _ := config.ReadSocketActivationForHome(ctx, home); mode == "systemd" {
-			return "systemd starts this home's daemon; start its socket unit, for example systemctl --user start kata-managed.socket, then set KATA_SERVER=unix:///path/to/api.sock with that socket's path"
+			return client.StoppedSocketAdvice
 		}
 	}
 	return fallback
@@ -580,7 +580,7 @@ func WithDiagnosisAction(ctx context.Context, result DaemonDiagnosis) DaemonDiag
 	case "unhealthy":
 		result.NextAction = "inspect the selected daemon's health report and logs"
 	case "stopped_local_profile":
-		result.NextAction = "run kata daemon recover to check and reach this existing profile; if autostart is disabled, start it through its service manager"
+		result.NextAction = StoppedHomeAdvice(ctx, result.Home, "run kata daemon recover to check and reach this existing profile; if autostart is disabled, start it through its service manager")
 	case "local_stopped":
 		result.NextAction = StoppedHomeAdvice(ctx, "", "start the current home with kata daemon start")
 	case "unknown_loopback_endpoint":
@@ -603,7 +603,16 @@ func WithDiagnosisAction(ctx context.Context, result DaemonDiagnosis) DaemonDiag
 		result.NextAction = "project UID assertion requires readable local storage; restore it or select its pinned local profile"
 	case "version_mismatch":
 		if result.Kind == "local_profile" && result.SchemaVersion > 0 && result.SchemaVersion < db.CurrentSchemaVersion() {
-			result.NextAction = "this profile's database has an older schema; to upgrade it, set KATA_HOME to " + result.Home + " and unset KATA_DSN, KATA_DB, and KATA_POSTGRES_* (they override that home's database settings), then run kata daemon stop"
+			result.NextAction = "this profile's database has an older schema; to upgrade it, set KATA_HOME to " + result.Home + " and unset KATA_DSN, KATA_DB, and KATA_POSTGRES_* (they override that home's database settings), then "
+			if mode, _ := config.ReadSocketActivationForHome(ctx, result.Home); mode == "systemd" {
+				result.NextAction += "use systemd to stop this home's socket and service units"
+				if result.PostgresValidate {
+					result.NextAction += ", run kata storage postgres migrate"
+				}
+				result.NextAction += ", and start both units with the service configured to use this binary"
+				break
+			}
+			result.NextAction += "run kata daemon stop"
 			if result.PostgresValidate {
 				result.NextAction += ", kata storage postgres migrate,"
 			}

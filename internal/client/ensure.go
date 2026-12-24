@@ -341,12 +341,15 @@ func restartLocalDaemon(ctx context.Context, ns *daemonruntime.Namespace, previo
 	return runningDaemonForLive(liveDaemon{Record: record, BaseURL: baseURL}), nil
 }
 
+// StoppedSocketAdvice explains how to reach a stopped systemd-managed home.
+const StoppedSocketAdvice = "systemd starts this home's daemon; start its socket unit, for example systemctl --user start kata-managed.socket, then set KATA_SERVER=unix:///path/to/api.sock with that socket's path"
+
 func stoppedActivatedHomeError(ctx context.Context, home string) error {
 	mode, err := config.ReadSocketActivationForHome(ctx, home)
 	if err != nil || mode == "" {
 		return err
 	}
-	return fmt.Errorf("%w; socket_activation=%q and no daemon is running: only its activation socket can start it; select that socket with KATA_SERVER=unix:///path/to/api.sock", ErrDaemonManagedExternally, mode)
+	return fmt.Errorf("%w; socket_activation=%q and no daemon is running: %s", ErrDaemonManagedExternally, mode, StoppedSocketAdvice)
 }
 
 func requireUnmanagedEnsureHome(ctx context.Context, record kitdaemon.RuntimeRecord) error {

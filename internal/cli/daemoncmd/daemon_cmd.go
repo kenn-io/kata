@@ -979,8 +979,12 @@ func checkRestartHome(ctx context.Context) error {
 	if err == nil && profileErr == nil && os.SameFile(current, selected) {
 		return nil
 	}
+	advice := "to restart the profile's daemon, set KATA_HOME to that path, unset KATA_DSN, KATA_DB, and KATA_POSTGRES_*, then rerun kata daemon restart"
+	if mode, _ := config.ReadSocketActivationForHome(ctx, profile); mode == "systemd" {
+		advice = "use systemd to restart that home's socket and service units"
+	}
 	return &cli.Error{
-		Message: "no daemon is running in the current home, and the selected profile uses a different one: " + profile + "; to restart the profile's daemon, set KATA_HOME to that path, unset KATA_DSN, KATA_DB, and KATA_POSTGRES_*, then rerun kata daemon restart",
+		Message: "no daemon is running in the current home, and the selected profile uses a different one: " + profile + "; " + advice,
 		Kind:    cli.KindValidation, ExitCode: cli.ExitValidation,
 	}
 }

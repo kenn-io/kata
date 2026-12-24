@@ -180,3 +180,31 @@ schema_owner = "runtime_schema_owner"
 	assert.Equal(t, "validate", string(startup.StoreConfig.Postgres.SchemaMode))
 	assert.Equal(t, "runtime_schema_owner", startup.StoreConfig.Postgres.SchemaOwner)
 }
+
+func TestDaemonDiagnoseOlderPostgresValidateProfile(t *testing.T) {
+	if testing.Short() {
+		t.Skip("requires postgres testcontainer")
+	}
+	clitest.ResetFlags(t)
+	clientHome := clitest.SetupKataEnv(t)
+	t.Chdir(t.TempDir())
+	ctx := t.Context()
+	dsn, cleanup := testenv.NewPostgresContainer(t, ctx)
+	t.Cleanup(cleanup)
+	store, err := pgstore.Open(ctx, dsn)
+	require.NoError(t, err)
+	uid := store.InstanceUID()
+	_, err = store.DB.ExecContext(ctx, "UPDATE kata.meta SET value = $1 WHERE key = 'schema_version'", fmt.Sprint(db.CurrentSchemaVersion()-1))
+	require.NoError(t, err)
+	require.NoError(t, store.Close())
+
+	home := t.TempDir()
+	cfg := fmt.Sprintf("active_daemon = 'work'\n[[daemon]]\nname = 'work'\nlocal = true\nhome = %q\ninstance_uid = %q\n", home, uid)
+	require.NoError(t, os.WriteFile(filepath.Join(clientHome, "config.toml"), []byte(cfg), 0600))
+	cfg = fmt.Sprintf("[storage]\ndsn = %q\n[storage.postgres]\nschema = 'kata'\nmode = 'validate'\nallow_insecure = true\n", dsn)
+	require.NoError(t, os.WriteFile(filepath.Join(home, "config.toml"), []byte(cfg), 0600))
+	out, _, err := clitest.ExecuteRootCapture(t, ctx, "daemon", "diagnose", "--json")
+	require.NoError(t, err)
+	assertDiagnosticState(t, out, "version_mismatch")
+	assert.Contains(t, out, "kata storage postgres migrate")
+}

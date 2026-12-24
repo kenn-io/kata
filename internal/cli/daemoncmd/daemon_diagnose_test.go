@@ -585,6 +585,8 @@ func olderProfile(t *testing.T) (string, string) {
 	path := filepath.Join(home, "kata.db")
 	store, err := sqlitestore.Open(t.Context(), path)
 	require.NoError(t, err)
+	_, err = store.ExecContext(t.Context(), "PRAGMA journal_mode=WAL")
+	require.NoError(t, err)
 	older := db.CurrentSchemaVersion() - 1
 	_, err = store.ExecContext(t.Context(), "UPDATE meta SET value=? WHERE key='schema_version'", fmt.Sprint(older))
 	require.NoError(t, err)
@@ -610,13 +612,6 @@ func TestDaemonDiagnoseOlderSQLiteProfileWithPostgresSettings(t *testing.T) {
 	require.NoError(t, err)
 	assertDiagnosticState(t, out, "version_mismatch")
 	assert.NotContains(t, out, "kata storage postgres migrate")
-}
-
-func TestDaemonDiagnoseOlderPostgresValidateProfile(t *testing.T) {
-	result := cli.WithDiagnosisAction(t.Context(), cli.DaemonDiagnosis{
-		Kind: "local_profile", State: "version_mismatch", SchemaVersion: db.CurrentSchemaVersion() - 1, PostgresValidate: true,
-	})
-	assert.Contains(t, result.NextAction, "kata storage postgres migrate")
 }
 
 func TestDaemonDiagnoseOlderProfileSchema(t *testing.T) {
@@ -995,15 +990,8 @@ func TestDaemonDiagnoseSecondPing(t *testing.T) {
 }
 
 func TestDaemonDiagnoseStorageBusy(t *testing.T) {
-	home, _, _, _ := realdaemon.StoppedProfileCLI(t)
+	home, _ := olderProfile(t)
 	path := filepath.Join(home, "kata.db")
-	store, err := sqlitestore.Open(t.Context(), path)
-	require.NoError(t, err)
-	_, err = store.ExecContext(t.Context(), "PRAGMA journal_mode=WAL")
-	require.NoError(t, err)
-	_, err = store.ExecContext(t.Context(), "UPDATE meta SET value=? WHERE key='schema_version'", fmt.Sprint(db.CurrentSchemaVersion()-1))
-	require.NoError(t, err)
-	require.NoError(t, store.Close())
 	lock := flock.New(path + ".import.lock")
 	locked, err := lock.TryLock()
 	require.NoError(t, err)
@@ -1201,4 +1189,32 @@ func TestDaemonDiagnoseAndStatusDuringInitialStartup(t *testing.T) {
 	out, _, err = clitest.ExecuteRootCapture(t, t.Context(), "daemon", "diagnose", "--json")
 	require.NoError(t, err)
 	assertDiagnosticState(t, out, "unreadable_storage")
+}
+
+func TestDaemonDiagnoseSocketProfile(t *testing.T) {
+	home, _, _, _ := realdaemon.StoppedProfileCLI(t)
+	require.NoError(t, os.WriteFile(filepath.Join(home, "config.toml"), []byte("socket_activation = 'systemd'\n"), 0600))
+	out, _, err := clitest.ExecuteRootCapture(t, t.Context(), "daemon", "diagnose", "--json")
+	require.NoError(t, err)
+	assertDiagnosticState(t, out, "stopped_local_profile")
+	assert.Contains(t, out, "systemctl --user start kata-managed.socket")
+	assert.NotContains(t, out, "kata daemon recover")
+	_, _, err = clitest.ExecuteRootCapture(t, t.Context(), "health")
+	require.ErrorContains(t, err, "systemctl --user start kata-managed.socket")
+	assert.NotContains(t, err.Error(), "kata daemon recover")
+}
+
+func TestDaemonDiagnoseOlderSocketProfile(t *testing.T) {
+	home, _ := olderProfile(t)
+	require.NoError(t, os.WriteFile(filepath.Join(home, "config.toml"), []byte("socket_activation = 'systemd'\n"), 0600))
+	out, _, err := clitest.ExecuteRootCapture(t, t.Context(), "daemon", "diagnose", "--json")
+	require.NoError(t, err)
+	assertDiagnosticState(t, out, "version_mismatch")
+	assert.Contains(t, out, "systemd")
+	assert.NotContains(t, out, "kata daemon stop")
+	assert.NotContains(t, out, "kata daemon start")
+	_, _, err = clitest.ExecuteRootCapture(t, t.Context(), "daemon", "restart")
+	require.ErrorContains(t, err, home)
+	require.ErrorContains(t, err, "systemd")
+	assert.NotContains(t, err.Error(), "kata daemon restart")
 }
