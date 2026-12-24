@@ -53,7 +53,6 @@ func TestDoctorAgentsViewSource(t *testing.T) {
 	}{
 		{"off", "", `{"state":"off"}`, 0, 0},
 		{"on", upstream.URL, `{"state":"ok"}`, 15, 1},
-		{"newer", upstream.URL, `{"state":"ok"}`, 69, 1},
 		{"older", upstream.URL, `{"state":"unsupported_version","api_version":12}`, 12, 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

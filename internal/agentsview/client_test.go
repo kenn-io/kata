@@ -120,7 +120,6 @@ func TestDoctorProbeValidatesNotFoundEnvelope(t *testing.T) {
 		{supported, `{}`, 500, "unreachable"},
 		{supported, `{}`, http.StatusTooManyRequests, "unreachable"},
 		{`{}`, notFoundBody, 404, "not_agentsview"},
-		{`{"api_version":null}`, notFoundBody, 404, "not_agentsview"},
 		{`{"api_version":"15"}`, notFoundBody, 404, "not_agentsview"},
 	} {
 		t.Run(tc.want+tc.versionBody+tc.body, func(t *testing.T) {

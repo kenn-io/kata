@@ -692,18 +692,19 @@ func TestDoctorHookNamesPATHMismatch(t *testing.T) {
 func TestDoctorAgentsViewState(t *testing.T) {
 	for _, tc := range []struct {
 		state       string
+		version     *int64
 		status      diagnostics.Status
 		fixContains []string
 	}{
-		{"off", diagnostics.StatusInfo, nil},
-		{"ok", diagnostics.StatusOK, nil},
-		{"unauthorized", diagnostics.StatusWarn, []string{"token"}},
-		{"unreachable", diagnostics.StatusWarn, []string{"url", "connect"}},
-		{"not_agentsview", diagnostics.StatusWarn, []string{"agentsview", "base", "0.47.0", "or newer"}},
-		{"unsupported_version", diagnostics.StatusWarn, []string{"update agentsview", "0.47.0 or newer"}},
+		{"off", nil, diagnostics.StatusInfo, nil},
+		{"ok", nil, diagnostics.StatusOK, nil},
+		{"unauthorized", nil, diagnostics.StatusWarn, []string{"token"}},
+		{"unreachable", nil, diagnostics.StatusWarn, []string{"url", "connect"}},
+		{"not_agentsview", nil, diagnostics.StatusWarn, []string{"agentsview", "base", "0.47.0", "or newer"}},
+		{"unsupported_version", new(int64(12)), diagnostics.StatusWarn, []string{"update agentsview", "0.47.0 or newer"}},
 	} {
 		t.Run(tc.state, func(t *testing.T) {
-			got := doctorAgentsView(tc.state, new(int64(12)))
+			got := doctorAgentsView(tc.state, tc.version)
 			require.Equal(t, tc.status, got.Status)
 			require.Contains(t, got.Details, "Raw session IDs require AgentsView v0.47.0 or newer.")
 			if tc.fixContains == nil {
