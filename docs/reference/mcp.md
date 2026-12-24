@@ -1,7 +1,7 @@
 ---
 title: Model Context Protocol server
 description: Configure Kata's MCP server and use its typed issue, administration, and event tools.
-last_edited: 2026-12-23
+last_edited: 2026-12-24
 ---
 
 # Model Context Protocol server
@@ -282,6 +282,18 @@ one MCP process so one participant's handle cannot leak into another call. Comme
 `metadata.teammate`; comments store it in their dedicated field. Request
 contribution appears as `attributed_teammate` in existing native issue and
 live claim event payloads. Lease renewal does not create a history event.
+
+To find the tools that honor a per-call `teammate`, read each entry in
+`tools/list`. A tool honors it, including the empty value, exactly when its
+`inputSchema` has a `teammate` property that is not in `required` and whose
+`type` is or includes `string`, and its annotations report
+`readOnlyHint: false`. The property name alone is not enough: `kata_cron_runs`
+takes a `teammate` array as a filter, and the read-only `kata_bridge_show`
+accepts a `teammate` string but ignores it. The rule covers the startup list
+and every loaded section, in every project scope. List the tools again after
+loading a section. Lease renewal and `kata_bridge_reconcile` accept the value
+but record no teammate: a renewal has no history event, and reconciled changes
+belong to the external provider.
 
 `kata_edit`, `kata_move`, `kata_set_label`, `kata_set_metadata`,
 `kata_set_deadline`, `kata_set_schedule`, `kata_delete`, `kata_reopen`,
