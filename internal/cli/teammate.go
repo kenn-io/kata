@@ -6,7 +6,6 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"go.kenn.io/kata/internal/hooks"
 	"go.kenn.io/kata/internal/teammate"
 	"go.kenn.io/kata/internal/teammate/selection"
 	"go.kenn.io/kata/internal/transcript"
@@ -19,13 +18,7 @@ type teammateResolution struct {
 }
 
 func inferenceAllowed(cmd *cobra.Command) bool {
-	if os.Getenv(hooks.HookVersionEnv) != "" || isAgentFacingCommand(cmd) {
-		return false
-	}
-	for cmd.HasParent() && cmd.Parent().HasParent() {
-		cmd = cmd.Parent()
-	}
-	return cmd.Name() != "tui"
+	return !isAgentFacingCommand(cmd) && cmd.Name() != "tui"
 }
 
 // ResolveTeammate returns only the explicit handle for addressing and body fields.

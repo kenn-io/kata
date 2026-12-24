@@ -9,7 +9,6 @@ import (
 	"go.kenn.io/kata/internal/cli"
 	"go.kenn.io/kata/internal/cli/clitest"
 	"go.kenn.io/kata/internal/cli/realdaemon"
-	"go.kenn.io/kata/internal/hooks"
 	"go.kenn.io/kata/internal/teammate/selection"
 )
 
@@ -58,24 +57,6 @@ func TestTeammateInferenceScope(t *testing.T) {
 			cmd, rest, err := NewRootCmd().Find(strings.Fields(tc.command))
 			require.NoError(t, err)
 			require.Empty(t, rest)
-			cmd.SetContext(t.Context())
-			_, err = cli.ResolveTeammate(cmd)
-			require.NoError(t, err)
-			request, ok := selection.FromRequest(cmd.Context())
-			require.True(t, ok)
-			require.Equal(t, tc.want, request)
-		})
-	}
-	for _, tc := range []struct {
-		name, version, want string
-	}{
-		{"empty hook marker", "", "codex"},
-		{"hook child", "1", ""},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Setenv(hooks.HookVersionEnv, tc.version)
-			cmd, _, err := NewRootCmd().Find([]string{"edit"})
-			require.NoError(t, err)
 			cmd.SetContext(t.Context())
 			_, err = cli.ResolveTeammate(cmd)
 			require.NoError(t, err)
