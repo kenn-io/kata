@@ -3,6 +3,7 @@ package embedding
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"math"
 	"net/http"
 	"net/http/httptest"
@@ -13,6 +14,7 @@ import (
 	"time"
 
 	"go.kenn.io/kata/internal/config"
+	"go.kenn.io/kit/embedclient"
 )
 
 func newFakeServer(t *testing.T, status int, body string, retryAfter string) *httptest.Server {
@@ -27,6 +29,23 @@ func newFakeServer(t *testing.T, status int, body string, retryAfter string) *ht
 		w.WriteHeader(status)
 		_, _ = w.Write([]byte(body))
 	}))
+}
+
+func TestEmbed429CarriesRetryAfter(t *testing.T) {
+	srv := newFakeServer(t, 429, `{}`, "7")
+	defer srv.Close()
+	c, _ := New(Config{BaseURL: srv.URL, Model: "m", Dims: 2})
+	_, err := c.Embed(t.Context(), []string{"x"})
+	var apiErr *embedclient.APIError
+	if !errors.As(err, &apiErr) {
+		t.Fatalf("want APIError, got %v", err)
+	}
+	if apiErr.InputRejected() || apiErr.CredentialsRejected() || apiErr.StatusCode == http.StatusNotFound {
+		t.Fatal("429 must not be definitive")
+	}
+	if apiErr.RetryAfter != 7*time.Second {
+		t.Fatalf("RetryAfter = %v, want 7s", apiErr.RetryAfter)
+	}
 }
 
 func TestEmbedBatchesPreserveOrder(t *testing.T) {
@@ -96,6 +115,13 @@ func TestEmbedKeyOnlyToConfiguredOrigin(t *testing.T) {
 	}
 	if gotAuth != "Bearer secret" {
 		t.Fatalf("auth header = %q", gotAuth)
+	}
+}
+
+func TestNewRejectsUnsafeBaseURLWithoutAPIKey(t *testing.T) {
+	_, err := New(Config{BaseURL: "http://example.com/v1", Model: "m", Dims: 2})
+	if err == nil {
+		t.Fatal("expected unsafe plaintext public URL to be rejected without an API key")
 	}
 }
 
