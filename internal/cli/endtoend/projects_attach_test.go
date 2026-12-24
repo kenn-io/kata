@@ -1,6 +1,9 @@
 package endtoend
 
 import (
+	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -61,8 +64,19 @@ func TestProjectsAttachRefusesOtherBindingAndPrintsAWorkingSwitch(t *testing.T) 
 	require.NoError(t, env.DB.ReassignAlias(t.Context(), alias.ID, holder.ID))
 	sub := filepath.Join(dir, "sub")
 	require.NoError(t, os.Mkdir(sub, 0o750))
+	// The subdirectory selects another daemon than the folder with the binding.
+	parentDaemon := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		t.Errorf("the parent folder's daemon got %s %s", r.Method, r.URL.Path)
+		http.NotFound(w, r)
+	}))
+	t.Cleanup(parentDaemon.Close)
+	t.Setenv("KATA_SERVER", "")
+	for folder, url := range map[string]string{dir: parentDaemon.URL, sub: env.URL} {
+		require.NoError(t, os.WriteFile(filepath.Join(folder, ".kata.local.toml"),
+			fmt.Appendf(nil, "version = 1\n[server]\nurl = %q\n", url), 0o600))
+	}
 
-	_, err = realdaemon.RunCLICapture(t, env, sub, "projects", "attach", "alpha", "--reassign")
+	_, _, err = clitest.ExecuteRootCapture(t, t.Context(), "--workspace", sub, "projects", "attach", "alpha", "--reassign")
 
 	refusal := clitest.RequireCLIError(t, err, cli.ExitConflict)
 	assert.Equal(t, "project_binding_conflict", refusal.Code)
@@ -74,9 +88,10 @@ func TestProjectsAttachRefusesOtherBindingAndPrintsAWorkingSwitch(t *testing.T) 
 	require.NoError(t, err)
 	assert.Equal(t, "beta", bound.Project.Name)
 
-	command, ok := strings.CutPrefix(refusal.Hint, "run: ")
+	command, ok := strings.CutPrefix(refusal.Hint, fmt.Sprintf("in %q, run: ", sub))
 	require.True(t, ok, refusal.Hint)
-	_, _, err = clitest.ExecuteRootCapture(t, clitest.ContextWithBaseURL(t.Context(), env.URL), clitest.RetryShellArgs(t, command)...)
+	t.Chdir(sub)
+	_, _, err = clitest.ExecuteRootCapture(t, t.Context(), clitest.RetryShellArgs(t, command)...)
 	require.NoError(t, err)
 	bound, err = config.ReadProjectConfig(dir)
 	require.NoError(t, err)

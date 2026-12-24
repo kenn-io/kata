@@ -724,7 +724,7 @@ func projectsAttachCmd() *cobra.Command {
 				return err
 			}
 			if !held || holder.ID != project.ID {
-				if err := refuseOtherWorkspaceBinding(cmd, disc, project.Name, holder.Name); err != nil {
+				if err := refuseOtherWorkspaceBinding(cmd, start, disc, project.Name, holder.Name); err != nil {
 					return err
 				}
 			}
@@ -786,7 +786,7 @@ func projectsAttachCmd() *cobra.Command {
 // project: the alias would win during resolve, and the next command would
 // rewrite the file. holder is the other project that holds the alias, if any:
 // the printed command then has to move it too.
-func refuseOtherWorkspaceBinding(cmd *cobra.Command, disc config.DiscoveredPaths, name, holder string) error {
+func refuseOtherWorkspaceBinding(cmd *cobra.Command, start string, disc config.DiscoveredPaths, name, holder string) error {
 	if disc.WorkspaceRoot == "" {
 		return nil
 	}
@@ -808,12 +808,15 @@ func refuseOtherWorkspaceBinding(cmd *cobra.Command, disc config.DiscoveredPaths
 			message += fmt.Sprintf(", and its alias belongs to project %q", holder)
 		}
 	}
-	// Both flags are global: setting them here names the target once and the
-	// folder that holds the binding, whatever the caller passed.
-	if err := errors.Join(cmd.Flags().Set("project", name), cmd.Flags().Set("workspace", disc.WorkspaceRoot)); err != nil {
-		return err
+	// The command runs in the folder this one looked at, without --workspace:
+	// init finds the enclosing binding from there, and a .kata.local.toml below
+	// the binding still selects the same daemon.
+	where := "run: "
+	if workspace := cmd.Flags().Lookup("workspace"); workspace != nil && workspace.Changed {
+		where = fmt.Sprintf("in %q, run: ", start)
+		workspace.Changed = false
 	}
-	commands, err := cli.RetryCommandArgs(cmd, "init", set, nil, nil)
+	commands, err := cli.RetryCommandWithScope(cmd, "init", set, nil, map[string]string{"project": name}, nil)
 	if err != nil {
 		return err
 	}
@@ -821,7 +824,7 @@ func refuseOtherWorkspaceBinding(cmd *cobra.Command, disc config.DiscoveredPaths
 	if runtime.GOOS == "windows" {
 		next = commands.PowerShell
 	}
-	return &cli.Error{Message: message, Hint: "run: " + next, Kind: cli.KindConflict, Code: "project_binding_conflict", ExitCode: cli.ExitConflict}
+	return &cli.Error{Message: message, Hint: where + next, Kind: cli.KindConflict, Code: "project_binding_conflict", ExitCode: cli.ExitConflict}
 }
 
 // projectsDetachCmd drops a single alias from a project: DELETE
