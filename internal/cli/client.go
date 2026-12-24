@@ -146,7 +146,7 @@ func DiscoverDaemonResolved(ctx context.Context) (client.ResolvedDaemon, error) 
 		if err != nil {
 			return resolved, DaemonTargetError(err)
 		}
-		return resolved, noDaemonRunningError()
+		return resolved, noDaemonRunningError(ctx)
 	}
 	return resolved, nil
 }
@@ -158,9 +158,9 @@ func DiscoverDaemon(ctx context.Context) (string, error) {
 	return resolved.BaseURL, err
 }
 
-func noDaemonRunningError() error {
+func noDaemonRunningError(ctx context.Context) error {
 	return &Error{
-		Message:  "no daemon running (start one with `kata daemon start`)",
+		Message:  "no daemon running (" + stoppedHomeAdvice(ctx, "start one with `kata daemon start`") + ")",
 		Kind:     KindDaemonUnavail,
 		ExitCode: ExitDaemonUnavail,
 	}

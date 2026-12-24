@@ -59,19 +59,19 @@ type DaemonDiagnosis struct {
 func DiagnoseDaemon(ctx context.Context, expectedProject string) (DaemonDiagnosis, client.DaemonSelection, error) {
 	selection, err := client.InspectSelection(ctx, WorkspaceStartForRemote(), Flags.Daemon)
 	if err != nil {
-		return selectionErrorDiagnosis(err), selection, err
+		return selectionErrorDiagnosis(ctx, err), selection, err
 	}
 	result, selection, err := DiagnoseDaemonSelection(ctx, expectedProject, selection)
 	if err != nil {
 		result.State = "selection_error"
 		result.Message = err.Error()
-		result = WithDiagnosisAction(result)
+		result = WithDiagnosisAction(ctx, result)
 	}
 	return result, selection, err
 }
 
-func selectionErrorDiagnosis(err error) DaemonDiagnosis {
-	return WithDiagnosisAction(DaemonDiagnosis{
+func selectionErrorDiagnosis(ctx context.Context, err error) DaemonDiagnosis {
+	return WithDiagnosisAction(ctx, DaemonDiagnosis{
 		State: "selection_error", Source: "unknown", Kind: "unresolved",
 		BinaryVersion: version.Version, Message: err.Error(),
 	})
@@ -210,12 +210,12 @@ func DiagnoseDaemonSelection(
 				}
 			}
 		}
-		return WithDiagnosisAction(result)
+		return WithDiagnosisAction(ctx, result)
 	}
 	sqliteBusy := func() (DaemonDiagnosis, client.DaemonSelection, error) {
 		result.State = "storage_busy"
 		result.Message = sqliteStorageLockMessage
-		return WithDiagnosisAction(result), selection, nil
+		return WithDiagnosisAction(ctx, result), selection, nil
 	}
 	result.Project = strings.TrimSpace(Flags.Project)
 	if result.Project == "" {
@@ -335,7 +335,7 @@ func DiagnoseDaemonSelection(
 		result.RuntimeVersion != version.Version {
 		result.State = "version_mismatch"
 	}
-	return WithDiagnosisAction(result), selection, err
+	return WithDiagnosisAction(ctx, result), selection, err
 }
 
 func inspectDiagnosisProject(ctx context.Context, store db.Storage, result *DaemonDiagnosis) bool {
@@ -394,14 +394,14 @@ func ProbeDaemonSelection(
 			return result, selection, namespaceErr
 		}
 		if _, err = os.Stat(ns.DataDir); errors.Is(err, os.ErrNotExist) {
-			return WithDiagnosisAction(result), selection, nil
+			return WithDiagnosisAction(ctx, result), selection, nil
 		} else if err != nil {
 			return result, selection, err
 		}
 		if err := safefileio.ValidatePrivateDir(ns.DataDir); err != nil {
 			result.State = "local_unreachable"
 			result.Message = err.Error()
-			return WithDiagnosisAction(result), selection, nil
+			return WithDiagnosisAction(ctx, result), selection, nil
 		}
 		resolved, found, err = client.DiscoverResolved(ctx, ns.DataDir)
 		if found && selection.Resolved.Name != "" {
@@ -422,10 +422,10 @@ func ProbeDaemonSelection(
 		if result.Kind == "remote" {
 			result.State = unavailableRemoteState(result.Endpoint)
 		}
-		return WithDiagnosisAction(result), selection, nil
+		return WithDiagnosisAction(ctx, result), selection, nil
 	}
 	if !found {
-		return WithDiagnosisAction(result), selection, nil
+		return WithDiagnosisAction(ctx, result), selection, nil
 	}
 	result.Endpoint = resolved.Address
 	if resolved.ConfiguredRemote() {
@@ -450,7 +450,7 @@ func ProbeDaemonSelection(
 		if result.Kind == "remote" {
 			result.State = unavailableRemoteState(result.Endpoint)
 		}
-		return WithDiagnosisAction(result), selection, nil
+		return WithDiagnosisAction(ctx, result), selection, nil
 	}
 	selection.Resolved = resolved
 	result.RuntimeVersion = ping.Version
@@ -458,7 +458,7 @@ func ProbeDaemonSelection(
 		result.PID = int(*ping.Pid)
 	}
 	result.State = "ready"
-	return WithDiagnosisAction(result), selection, nil
+	return WithDiagnosisAction(ctx, result), selection, nil
 }
 
 // Capabilities describe the selected live principal, not the presence of a
@@ -548,8 +548,18 @@ func diagnosisUnreachable(result DaemonDiagnosis, err error) DaemonDiagnosis {
 	return result
 }
 
+func stoppedHomeAdvice(ctx context.Context, fallback string) string {
+	home, err := config.KataHome()
+	if err == nil {
+		if mode, _ := config.ReadSocketActivationForHome(ctx, home); mode == "systemd" {
+			return "start this home's systemd socket unit, for example systemctl --user start kata-managed.socket, then select its socket with KATA_SERVER=unix:///path/to/api.sock"
+		}
+	}
+	return fallback
+}
+
 // WithDiagnosisAction adds the next step for the diagnosed state.
-func WithDiagnosisAction(result DaemonDiagnosis) DaemonDiagnosis {
+func WithDiagnosisAction(ctx context.Context, result DaemonDiagnosis) DaemonDiagnosis {
 	switch result.State {
 	case "ready":
 		result.NextAction = "selected daemon is ready"
@@ -558,7 +568,7 @@ func WithDiagnosisAction(result DaemonDiagnosis) DaemonDiagnosis {
 	case "stopped_local_profile":
 		result.NextAction = "run kata daemon recover to check and reach this existing profile; if autostart is disabled, start it through its service manager"
 	case "local_stopped":
-		result.NextAction = "start the current home with kata daemon start"
+		result.NextAction = stoppedHomeAdvice(ctx, "start the current home with kata daemon start")
 	case "unknown_loopback_endpoint":
 		result.NextAction = "start the configured server or tunnel; retain the workspace URL"
 	case "unavailable_remote":

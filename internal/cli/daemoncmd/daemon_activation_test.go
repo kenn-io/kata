@@ -115,3 +115,20 @@ func TestSocketActivationAutoStartIgnoresPORTAndRequiresManager(t *testing.T) {
 	_, err := preflightDaemonStartup(t.Context(), "", false, false)
 	requireActivationManagerRefusal(t, err, "systemd")
 }
+
+func TestSocketActivationStoppedAdvice(t *testing.T) {
+	for _, args := range [][]string{{"daemon", "status"}, {"daemon", "locate"}, {"daemon", "diagnose"}, {"health"}} {
+		t.Run(strings.Join(args, "-"), func(t *testing.T) {
+			clitest.ResetFlags(t)
+			home := clitest.SetupKataEnv(t)
+			require.NoError(t, os.WriteFile(filepath.Join(home, "config.toml"), []byte("socket_activation = 'systemd'\n"), 0600))
+			out, stderr, err := clitest.ExecuteRootCapture(t, t.Context(), args...)
+			message := string(out) + string(stderr)
+			if err != nil {
+				message += err.Error()
+			}
+			require.Contains(t, message, "systemctl --user start kata-managed.socket")
+			require.NotContains(t, message, "kata daemon start")
+		})
+	}
+}
