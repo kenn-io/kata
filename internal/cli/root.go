@@ -137,13 +137,17 @@ func NewRootCmd(build func() []*cobra.Command) *cobra.Command {
 	cmd.AddCommand(newCLICmd(cmd))
 	applyRootHelp(cmd)
 	cmd.InitDefaultCompletionCmd()
-	validateCommandGroups(cmd)
+	setDefaultArgs(cmd)
 	return cmd
 }
 
+// setDefaultArgs refuses extra arguments on every subcommand that sets no
+// Args. A command that checks its own arguments sets cobra.ArbitraryArgs. The
+// root keeps nil Args so that cobra reports unknown commands itself.
+//
 // Cobra skips argument validation on non-runnable groups. Give them a
 // help action so unknown subcommands fail before PersistentPreRunE.
-func validateCommandGroups(cmd *cobra.Command) {
+func setDefaultArgs(cmd *cobra.Command) {
 	if cmd.HasSubCommands() && !cmd.Runnable() {
 		if cmd.Annotations == nil {
 			cmd.Annotations = make(map[string]string)
@@ -154,8 +158,11 @@ func validateCommandGroups(cmd *cobra.Command) {
 			return cmd.Help()
 		}
 	}
+	if cmd.HasParent() && cmd.Args == nil {
+		cmd.Args = cobra.NoArgs
+	}
 	for _, child := range cmd.Commands() {
-		validateCommandGroups(child)
+		setDefaultArgs(child)
 	}
 }
 

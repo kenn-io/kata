@@ -6,6 +6,7 @@ import (
 
 func renderMarkdownLines(markdown string, width int) []string {
 	lines, err := markdownrender.RenderLines(markdown, markdownrender.Options{
+		ShowRawHTML:         true,
 		Width:               width,
 		CodeBlockBackground: markdownCodeBlockBackground(),
 	})

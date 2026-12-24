@@ -2496,6 +2496,9 @@ func projectUIDTx(ctx context.Context, tx *sql.Tx, projectID int64) (string, err
 // Reset removes replica evidence with its event provenance after ordinary
 // pending-publication and integration guards succeed.
 func clearFederatedProjection(ctx context.Context, tx *sql.Tx, projectID int64) error {
+	if err := db.SaveFederationRecurrences(ctx, tx, projectID); err != nil {
+		return err
+	}
 	if err := publications.EnsureNoPending(ctx, tx, projectID, 0); err != nil {
 		return err
 	}
@@ -2641,6 +2644,9 @@ func reconcileFederatedIssuesFromRows(ctx context.Context, tx *sql.Tx, projectID
 		}
 		id, err := res.LastInsertId()
 		if err != nil {
+			return nil, err
+		}
+		if err := db.RestoreFederationRecurrence(ctx, tx, projectID, id, issue.UID); err != nil {
 			return nil, err
 		}
 		if bumped != nil {

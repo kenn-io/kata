@@ -27,6 +27,7 @@ export type SnapshotResponse<TSnapshot> =
 export type SnapshotRequest<TIntent, TSnapshot> = (
   intent: TIntent,
   options: SnapshotRequestOptions,
+  currentList?: TSnapshot,
 ) => Promise<SnapshotResponse<TSnapshot>>
 
 export interface SnapshotState<TIntent, TSnapshot extends SnapshotAuthority> {
@@ -128,7 +129,8 @@ export class SnapshotController<TIntent, TSnapshot extends SnapshotAuthority> {
       if (sameAuthority && this.state.etag && !requestOptions.full) {
         requestOptions.etag = this.state.etag
       }
-      const response = await this.#request(intent, requestOptions)
+      const currentList = usable && !requestOptions.full ? this.state.snapshot : undefined
+      const response = await this.#request(intent, requestOptions, currentList)
       if (abort.signal.aborted || generation !== this.state.generation) return false
 
       if (response.status === 304) {
@@ -331,12 +333,11 @@ export function reuseOpenSnapshotIntent(
   request: UISnapshotIntent,
   loaded?: UISnapshotIntent,
 ): UISnapshotIntent {
-  // Only the default open rows have the same membership in the browser and
-  // on the server. Keep the smaller server view on cold entry.
+  // Reuse default open rows for clicks, but refresh a selected task in its smaller view.
   if (
     loaded?.view === 'all-open' &&
+    (!request.selectedIssueUID || request.selectedIssueUID !== loaded.selectedIssueUID) &&
     isOpenSubview(request.view) &&
-    !request.selectedIssueUID &&
     !request.text &&
     request.closedLimit === undefined &&
     !request.statuses.length &&
@@ -346,7 +347,7 @@ export function reuseOpenSnapshotIntent(
   ) {
     const open = { ...request, view: 'all-open' }
     delete open.localDate
-    if (uiSnapshotIntentKey(open) === uiSnapshotIntentKey(loaded)) return loaded
+    if (selectsInSameList(loaded, open)) return open
   }
   return request
 }
@@ -354,7 +355,10 @@ export function reuseOpenSnapshotIntent(
 // Filters a snapshot of every project to one project the way the daemon's
 // project view does: that project's issues, and the links with an endpoint
 // among them.
-export function projectUISnapshot(snapshot: UISnapshot, projectUID: string): UISnapshot {
+export function projectUISnapshot<T extends Pick<UISnapshot, 'collection' | 'collection_links'>>(
+  snapshot: T,
+  projectUID: string,
+): T {
   const collection = snapshot.collection.filter((issue) => issue.project_uid === projectUID)
   const uids = new Set(collection.map((issue) => issue.uid))
   return {
@@ -382,17 +386,39 @@ export function collectionIntentKey(intent: UISnapshotIntent): string {
   })
 }
 
-// Reports whether the accepted task stays writable while the requested intent
-// loads: both must show the same list, and only its selected task or its graph
-// may change, not both. Opening a graph from the board changes the list and
-// replaces the detail pane, which would discard a draft, so it doesn't count.
+// Reports whether the requested intent shows the accepted list with only its
+// selected task changed. A graph loads more than the list, so it never counts.
 export function selectsInSameList(
   accepted: UISnapshotIntent,
   requested: UISnapshotIntent,
 ): boolean {
-  if (collectionIntentKey(accepted) !== collectionIntentKey(requested)) return false
-  if (accepted.includeGraph === requested.includeGraph) return !accepted.includeGraph
-  return accepted.selectedIssueUID === requested.selectedIssueUID
+  return (
+    !accepted.includeGraph &&
+    !requested.includeGraph &&
+    collectionIntentKey(accepted) === collectionIntentKey(requested)
+  )
+}
+
+// Opening or closing the graph of the selected task keeps it writable. Opening a
+// graph from the board changes the list and replaces the detail pane, which would
+// discard a draft, so it doesn't count.
+export function keepsEditingEnabled(
+  accepted: UISnapshotIntent,
+  requested: UISnapshotIntent,
+): boolean {
+  return (
+    selectsInSameList(accepted, requested) ||
+    (accepted.includeGraph !== requested.includeGraph &&
+      accepted.selectedIssueUID === requested.selectedIssueUID &&
+      collectionIntentKey(accepted) === collectionIntentKey(requested)) ||
+    (accepted.view === 'all-open' &&
+      isOpenSubview(requested.view) &&
+      !accepted.includeGraph &&
+      !requested.includeGraph &&
+      accepted.daemonID === requested.daemonID &&
+      accepted.selectedIssueUID !== undefined &&
+      accepted.selectedIssueUID === requested.selectedIssueUID)
+  )
 }
 
 type ReadUISnapshot = typeof readUISnapshot
@@ -400,7 +426,7 @@ type ReadUISnapshot = typeof readUISnapshot
 export function createUISnapshotRequest(
   request: ReadUISnapshot = readUISnapshot,
 ): SnapshotRequest<UISnapshotIntent, UISnapshot> {
-  return async (intent, options) => {
+  return async (intent, options, currentList) => {
     const params: ReadUISnapshotParams = {
       view: intent.view,
       status: intent.statuses,
@@ -413,6 +439,9 @@ export function createUISnapshotRequest(
     if (intent.projectUID) params.project_uid = intent.projectUID
     if (intent.text) params.text = intent.text
     if (intent.selectedIssueUID) params.selected_issue_uid = intent.selectedIssueUID
+    if (currentList?.list_version) {
+      params.list_version = currentList.list_version
+    }
     if (intent.localDate) params.local_date = intent.localDate
     if (intent.timeZone) params.time_zone = intent.timeZone
     if (intent.closedLimit) params.closed_limit = intent.closedLimit
@@ -428,14 +457,18 @@ export function createUISnapshotRequest(
     }
     if (status === 401) throw new AuthenticationRequiredError('Snapshot unavailable')
     if (status !== 200) throw new Error('Snapshot unavailable')
-    assertValidIssueScopedCapabilities(
-      (response.data as UISnapshot).capabilities,
-      'Invalid issue-scoped authority',
-    )
+    const snapshot = response.data as UISnapshot
+    assertValidIssueScopedCapabilities(snapshot.capabilities, 'Invalid issue-scoped authority')
+    if (snapshot.list_reused && currentList) {
+      if (currentList.closed_total !== undefined) snapshot.closed_total = currentList.closed_total
+      snapshot.catalog = currentList.catalog
+      snapshot.collection = currentList.collection
+      snapshot.collection_links = currentList.collection_links
+    }
     return {
       status: 200,
       etag: response.headers.get('ETag') ?? '',
-      snapshot: response.data as UISnapshot,
+      snapshot,
     }
   }
 }

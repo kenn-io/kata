@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/dbtest/syncfixture"
 	"go.kenn.io/kata/internal/db/pgstore"
 	"go.kenn.io/kata/internal/db/pgstore/pgstoretest"
 	"go.kenn.io/kata/internal/db/sqlitestore"
@@ -201,7 +202,7 @@ func TestGitHubSyncDirectImportPreservesBindingAndStatus(t *testing.T) {
 		`{"kind":"issue_sync_status","data":{"binding_id":7,"project_id":1,"sync_started_at":"2026-06-01T09:58:00.000Z","last_attempt_at":"2026-06-01T09:58:00.000Z","last_success_at":"2026-06-01T10:00:00.000Z","last_error_at":"2026-06-01T10:02:00.000Z","last_error":"rate limited","last_created":2,"last_updated":3,"last_unchanged":4,"last_comments":5}}`,
 	))
 
-	binding, err := target.IssueSyncBindingByProject(ctx, 1)
+	binding, err := syncfixture.SingleIssueSyncBinding(ctx, target, 1)
 	require.NoError(t, err)
 	assert.Equal(t, int64(7), binding.ID)
 	assert.Equal(t, "github", binding.Provider)
@@ -213,7 +214,7 @@ func TestGitHubSyncDirectImportPreservesBindingAndStatus(t *testing.T) {
 	assert.Equal(t, 900, binding.IntervalSeconds)
 	assertTimePtrEqual(t, mustParseTime(t, "2026-06-01T10:00:00.000Z"), binding.LastCursorAt)
 
-	status, err := target.IssueSyncStatusByProject(ctx, 1)
+	status, err := syncfixture.SingleIssueSyncStatus(ctx, target, 1)
 	require.NoError(t, err)
 	assert.Equal(t, int64(7), status.BindingID)
 	assert.Nil(t, status.SyncStartedAt, "ordinary restore discards host-local claims")
@@ -668,13 +669,13 @@ func TestNotionSyncRestoreRequiresLocalReenable(t *testing.T) {
 	fixture := exportNotionFixture(t)
 	target := openImportTargetDB(t)
 	require.NoError(t, jsonl.Import(ctx, bytes.NewReader(fixture.exported), target))
-	b, err := target.IssueSyncBindingByProject(ctx, fixture.binding.ProjectID)
+	b, err := syncfixture.SingleIssueSyncBinding(ctx, target, fixture.binding.ProjectID)
 	require.NoError(t, err)
 	require.False(t, b.Enabled)
 	require.Equal(t, fixture.binding.SourceKey, b.SourceKey)
 	require.JSONEq(t, notionFixtureConfig, string(b.Config))
 	assertTimePtrEqual(t, *fixture.binding.LastCursorAt, b.LastCursorAt)
-	status, err := target.IssueSyncStatusByProject(ctx, b.ProjectID)
+	status, err := syncfixture.SingleIssueSyncStatus(ctx, target, b.ProjectID)
 	require.NoError(t, err)
 	require.Nil(t, status.SyncStartedAt, "ordinary restore discards host-local claims")
 	mapping, err := target.ImportMappingBySource(ctx, b.ProjectID, b.SourceKey, "issue", "page:22222222-2222-4222-8222-222222222222")
@@ -686,7 +687,7 @@ func TestNotionSyncRestoreRequiresLocalReenable(t *testing.T) {
 	b, err = target.UpsertIssueSyncBinding(ctx, db.UpsertIssueSyncBindingParams{ProjectID: b.ProjectID, Provider: b.Provider, SourceKey: b.SourceKey, RemoteID: b.RemoteID, DisplayName: b.DisplayName, Config: b.Config, IntervalSeconds: b.IntervalSeconds})
 	require.NoError(t, err)
 	require.True(t, b.Enabled)
-	status, err = target.IssueSyncStatusByProject(ctx, b.ProjectID)
+	status, err = syncfixture.SingleIssueSyncStatus(ctx, target, b.ProjectID)
 	require.NoError(t, err)
 	require.Nil(t, status.SyncStartedAt)
 	_, _, err = target.ImportBatch(ctx, batch)
@@ -706,11 +707,11 @@ func TestNotionSyncTrustedCutoverPreservesEnabled(t *testing.T) {
 	fixture := exportNotionFixture(t)
 	target := openImportTargetDB(t)
 	require.NoError(t, jsonl.ImportWithOptions(ctx, bytes.NewReader(fixture.exported), target, jsonl.ImportOptions{PreserveIssueSyncBindingEnabled: true}))
-	b, err := target.IssueSyncBindingByProject(ctx, fixture.binding.ProjectID)
+	b, err := syncfixture.SingleIssueSyncBinding(ctx, target, fixture.binding.ProjectID)
 	require.NoError(t, err)
 	require.True(t, b.Enabled)
 	require.JSONEq(t, notionFixtureConfig, string(b.Config))
-	status, err := target.IssueSyncStatusByProject(ctx, b.ProjectID)
+	status, err := syncfixture.SingleIssueSyncStatus(ctx, target, b.ProjectID)
 	require.NoError(t, err)
 	assertTimePtrEqual(t, fixture.claim, status.SyncStartedAt)
 }

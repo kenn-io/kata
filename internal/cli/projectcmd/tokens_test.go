@@ -94,6 +94,7 @@ func TestTokensCreateCommand_WritesScopedTokenToOwnerOnlyFile(t *testing.T) {
 	assert.NotContains(t, out, plaintext)
 	assert.NotContains(t, out, "plaintext")
 	assert.Contains(t, out, "actor=worker-a")
+	assert.Contains(t, out, "access=write")
 	assert.Contains(t, out, "issue="+project.Name+"#"+root.ShortID)
 	assert.Contains(t, out, "token_file="+testenv.PhysicalPath(t, tokenFile))
 	if runtime.GOOS != "windows" {
@@ -157,6 +158,7 @@ func TestTokensCreateCommand_ScopedOutputNeverContainsPlaintext(t *testing.T) {
 			} else {
 				plain := "token_file=" + physicalPath
 				quoted := "token_file=" + strconv.Quote(physicalPath)
+				assert.Contains(t, out, "access=write")
 				assert.Truef(t, strings.Contains(out, plain) || strings.Contains(out, quoted),
 					"agent output %q contains neither %q nor %q", out, plain, quoted)
 			}
@@ -202,6 +204,11 @@ func TestTokensCreateCommand_RequiresCompleteScopedArguments(t *testing.T) {
 		{"tokens", "create", "--actor", "worker-a", "--issue", "example-project#abc4", "--expires-in", "0s", "--token-file", tokenFile},
 		{"tokens", "create", "--actor", "worker-a", "--issue", "example-project#abc4", "--expires-in", "1ns", "--token-file", tokenFile},
 		{"tokens", "create", "--actor", "worker-a", "--issue", "example-project#abc4", "--expires-in", "2562048h", "--token-file", tokenFile},
+		// An unset shell variable must not widen the token.
+		{"tokens", "create", "--actor", "worker-a", "--expires-in", ""},
+		{"tokens", "create", "--actor", "worker-a", "--expires-in", " "},
+		{"tokens", "create", "--actor", "worker-a", "--issue", ""},
+		{"tokens", "create", "--actor", "worker-a", "--issue", "", "--expires-in", "1h", "--token-file", ""},
 	} {
 		_, err := realdaemon.RunCmdOutput(t, env, args...)
 		require.Error(t, err)
@@ -505,15 +512,21 @@ func TestTokensCreateCommand_ReadOnly(t *testing.T) {
 	assert.Equal(t, db.APITokenAccessWrite, writer.Access)
 
 	tokenFile := clitest.PrivateTokenFilePath(t)
-	realdaemon.RequireCmdOutput(t, env, "tokens", "create", "--read-only",
+	out = realdaemon.RequireCmdOutput(t, env, "tokens", "create", "--read-only",
 		"--issue", project.Name+"#"+root.ShortID, "--actor", "scoped-viewer",
 		"--expires-in", "1h", "--token-file", tokenFile)
+	assert.Contains(t, out, "access=read")
 	secret, err := os.ReadFile(tokenFile) //nolint:gosec // tokenFile is a test-owned temporary path.
 	require.NoError(t, err)
 	scoped, err := env.DB.ResolveAPIToken(t.Context(), strings.TrimSpace(string(secret)))
 	require.NoError(t, err)
 	assert.Equal(t, db.APITokenAccessRead, scoped.Access)
 	require.NotNil(t, scoped.Scope)
+
+	agentOut = realdaemon.RequireCmdOutput(t, env, "--agent", "tokens", "create", "--read-only",
+		"--issue", project.Name+"#"+root.ShortID, "--actor", "agent-scoped-viewer",
+		"--expires-in", "1h", "--token-file", clitest.PrivateTokenFilePath(t))
+	assert.Contains(t, agentOut, "access=read")
 
 	listed := realdaemon.RequireCmdOutput(t, env, "tokens", "list")
 	assert.Contains(t, listed, "id  actor  name  access  scope")
