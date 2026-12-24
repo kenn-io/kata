@@ -1813,7 +1813,11 @@ Starting a recurrence rewrites the issue's `scheduled_on` to the first
 occurrence, so a future date takes the issue out of `ready` until then. The
 command prints the issue's `scheduled_on` and `timezone` along with the rule as
 it now stands. The recurrence template copies the issue's title, body, priority,
-and labels, and never its owner or metadata. The issue keeps its `work.attention`
+labels, and checklist, with every checklist item unticked, and never its owner or
+other metadata. Later edits to an issue's checklist don't change the template. To
+change the template's checklist, open the repeating-tasks count in the web UI's
+project header, then **Edit > More options > Metadata**.
+The issue keeps its `work.attention`
 and `work.pr_state` even when Kata no longer accepts those values. New occurrences
 omit unsupported values for these keys, but the template keeps them.
 If the issue already belongs to a
@@ -2071,7 +2075,7 @@ harness integration contract, see
 
 ```sh
 kata wait <ref> [<ref>...] [--until closed|attention|needs-human|stuck|reply] \
-  [--timeout <dur>] [--any|--all] [--poll-interval <dur>]
+  [--timeout <dur>] [--any|--all] [--poll-interval <dur>] [--recheck]
 ```
 
 `kata wait` is a read-only blocking wait that defaults to `--until closed` and
@@ -2083,6 +2087,15 @@ Kata validates refs and resolves projects before checking issue state, even
 with `--any`. When you wait on several issues, the first state check names
 any missing refs in the error. With `--any`, that check succeeds if another
 issue already meets the condition.
+
+By default, Kata remembers each ref's first match and doesn't read that ref
+again. If an issue closes and then reopens while you wait on others, it still
+counts as closed. Pass `--recheck` to reread matched refs on every poll. With
+`--all`, the wait then succeeds only when every ref matches in the same pass.
+
+Kata reads refs one at a time, so `--recheck` misses a change made after a
+ref's read, even in the pass that succeeds. Matched refs print when the wait
+succeeds or times out, instead of as they match.
 
 `--until reply` waits for your notification slot to change after the first
 successful poll, using any existing request as the baseline. `KATA_INBOX_USER`
@@ -2134,8 +2147,7 @@ same way for `next` as for `ready`, and `--unowned` and `--owner` are mutually
 exclusive. `next --all` searches all non-archived projects and composes with the
 scoped filters like `ready --all`, though you cannot combine it with
 `--project`. `next` has no `--limit` flag because it always returns zero or one
-result. Because there is no summary or footer to suppress, `--quiet` does not
-change either the selected record or the empty result.
+result. Unless you pass `--claim`, `--quiet` does not change the output.
 
 Compact output contains either exactly one selected issue or a successful empty
 result. Human mode prints one ready-style row or `No ready issues.`, agent mode
@@ -2145,6 +2157,42 @@ prints one `OK next ...` record or `OK next found=false`, and JSON returns
 `example-project#abc4` reference. To display the selected issue with the same
 detail and sections as `kata show`, pass `--full`. An empty `next --full` result
 uses the same successful empty output as compact mode.
+
+### Claim the next ready issue
+
+```sh
+kata next --claim --ttl 2h --label bug --idempotency-key run-17 --json
+```
+
+`--claim` picks the next ready issue that has no owner and assigns it to you in
+the same step, so two agents can't take the same issue. `--ttl` is required and
+sets how long you keep the issue, from 1 minute to 24 hours. You can filter with
+`--label` and `--no-label`, but you can't combine `--claim` with `--owner`,
+`--all`, or `--full`.
+
+`--claim` needs daemon API 0.157.0 or newer. It fails on a spoke, which holds a
+synced copy of a hub's project, so run it on the hub.
+
+If you don't get a reply, run the command again with the same options and the
+same `--idempotency-key` to get the same issue. Without a key, running it again
+can claim a second issue. If no issue was ready, the key stays unused and you can
+send it again. Purging the issue also removes its key, so the same key can then
+claim another issue.
+
+JSON and agent output add two fields:
+
+- `changed` is `true` if this command assigned the issue.
+- `held` is `true` if the issue is open, your actor name owns it, and that
+  ownership hasn't expired. Start work only when it is `true`.
+
+Otherwise, a retry prints the issue with `held` set to `false` and exits with a
+conflict error. `held` compares actor names, not claims: a retry also reports
+`true` if the issue was released or expired and then claimed again under your
+actor name. If concurrent runs need to tell their claims apart, give each run a
+different actor name with `--as`.
+
+If no issue is ready, the command still succeeds. With `--quiet`, it prints only
+the issue's reference, and prints nothing if you don't hold an issue.
 
 ## External sync
 

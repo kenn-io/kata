@@ -573,6 +573,7 @@ This table highlights notable changes. Marker history starts at `0.44.0`.
 
 | Version | Change |
 | --- | --- |
+| `0.157.0` | Claim the next ready issue in one request. See [Claim the next ready issue](#claim-the-next-ready-issue). |
 | `0.156.0` | Issue edits can report open blocking cycles through newly added links in `blocking_cycles`. |
 | `0.155.0` | Filter issue references by status before applying the result limit. |
 | `0.154.0` | Filter event polls and streams by repeatable `type` and `exclude_type` prefixes. Older daemons ignore these parameters. See [Event type filters](#event-type-filters). |
@@ -1038,6 +1039,39 @@ To fetch the highest-priority due issue, combine `sort=priority` with
 `limit=1`. Parked issues do not count toward the limit. The CLI and MCP `next`
 check the API version first; against older daemons, they fall back to fetching
 the full queue and selecting on the client.
+
+## Claim the next ready issue
+
+`POST /api/v1/projects/{project_id}/ready/actions/claim` takes `ttl_seconds`
+(60 to 86400), optional `actor`, and optional `labels` and `exclude_labels`
+arrays. The daemon picks the highest-priority ready issue that has no owner and
+assigns it to the caller in one transaction, so two callers can't take the same
+issue.
+
+The response has three fields:
+
+- `issue` is the claimed issue, or `null` if no issue is ready.
+- `changed` is `true` if this request assigned the issue.
+- `held` is `true` if the issue is open, the caller's actor name owns it, and that
+  ownership hasn't expired. Start work only when it is `true`.
+
+To retry safely, send an `Idempotency-Key` header (up to 256 characters). Within
+a project, repeating a request with the same key returns the same issue, with
+its current details. If no issue was ready, the key stays unused and you can send
+it again. Purging the issue also removes its key, so the same key can then claim
+another issue.
+
+`held` compares actor names, not claims. A retry also reports `true` if the issue
+was released or expired and then claimed again under the same actor name. If
+concurrent runs need to tell their claims apart, use a different actor name for
+each run.
+
+The daemon returns HTTP 409 if:
+
+- the key was already used with a different actor or options
+- the issue claimed with the key was deleted or moved, or the caller can't
+  access it
+- the project is on a spoke; send the request to its hub
 
 ## Temporary assignments
 

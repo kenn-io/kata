@@ -9,7 +9,10 @@ All notable changes to kata, grouped by release. Versioned releases start with
 
 ## Unreleased
 
-- Reject host-dependent timezone names on new issue and recurrence writes while retaining existing values. Repeating an issue with a legacy timezone requires an explicit portable timezone.
+- Keep a task description you're typing in the browser when Kata restarts or your
+  sign-in renews. If you have to sign in again, it comes back only for the same
+  account, and not with a shared token or on a remote daemon. Unposted comments and
+  unsaved descriptions from earlier releases don't carry over.
 - When you close an issue as a duplicate or superseded, or preview that close,
   `kata close` names each issue left with no open blocker while the replacement
   is still open, so you can decide whether the issue should wait for the
@@ -114,6 +117,11 @@ All notable changes to kata, grouped by release. Versioned releases start with
   task is a subtask, removing its parent link lets the parent move. The
   TUI and `kata move`, including `--dry-run`, used to suggest unpinning the
   task, which Kata has no way to do, and the web Move dialog gave no next step.
+- Reject host-dependent timezone names on new issue and recurrence writes while retaining existing values. Repeating an issue with a legacy timezone requires an explicit portable timezone.
+- Catch issues that reopen during a wait with `kata wait --recheck`. It rereads
+  matched issues on every poll, and `--all` succeeds only when every issue
+  matches in the same pass. See
+  [Coordination and wait](reference/cli.md#coordination-and-wait).
 - On SQLite, requests with an API token wait less time for busy writers
   when recording the token's last use.
 - Run daemon hooks when an issue moves to another project. `hooks.toml` now

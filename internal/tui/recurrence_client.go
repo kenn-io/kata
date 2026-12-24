@@ -89,8 +89,8 @@ func errCronParent() error {
 	return fmt.Errorf("%s (%s)", recurrenceclient.CronParentRefusal, recurrenceclient.CronParentHint)
 }
 
-// startRecurrence builds the template from the issue as read, minus owner and
-// metadata, and creates the recurrence guarded on the revision the form read.
+// startRecurrence copies the issue and its reset checklist without the owner
+// or other metadata, guarded on the revision the form read.
 func startRecurrence(ctx context.Context, apiClient *generated.Client, projectID int64, ref string, shown *generated.ShowIssueResp, in RecurrenceInput, terms recurrenceclient.Terms) error {
 	if err := requireAPIVersion(ctx, apiClient, recurrenceclient.APIVersionIfMatch, "starting a recurrence requires daemon API "+recurrenceclient.APIVersionIfMatch+" or newer"); err != nil {
 		return &mutationPreflightError{err}

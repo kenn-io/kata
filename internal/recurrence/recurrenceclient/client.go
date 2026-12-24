@@ -102,16 +102,17 @@ type Terms struct {
 }
 
 // Template is the issue a recurrence is built from: its title, body,
-// priority and labels. Owner and metadata are left out on purpose.
+// priority, labels, and checklist. It omits the owner and all other metadata.
 type Template struct {
-	Title    string
-	Body     string
-	Priority *int64
-	Labels   []string
+	Title     string
+	Body      string
+	Priority  *int64
+	Labels    []string
+	Checklist []map[string]any
 }
 
 // TemplateFromShow builds the template from a `show` response body: the
-// issue's title, body and priority and the top-level labels array. Every
+// issue's title, body, priority, reset checklist, and top-level labels. Every
 // daemon version returns that array; issue.labels only exists from API 0.24.0.
 func TemplateFromShow(showBody []byte) (Template, error) {
 	var shown struct {
@@ -119,6 +120,9 @@ func TemplateFromShow(showBody []byte) (Template, error) {
 			Title    string `json:"title"`
 			Body     string `json:"body"`
 			Priority *int64 `json:"priority"`
+			Metadata struct {
+				Checklist []map[string]any `json:"checklist"`
+			} `json:"metadata"`
 		} `json:"issue"`
 		Labels []struct {
 			Label string `json:"label"`
@@ -133,7 +137,11 @@ func TemplateFromShow(showBody []byte) (Template, error) {
 			labels = append(labels, l.Label)
 		}
 	}
-	return Template{Title: shown.Issue.Title, Body: shown.Issue.Body, Priority: shown.Issue.Priority, Labels: labels}, nil
+	checklist := shown.Issue.Metadata.Checklist
+	for _, item := range checklist {
+		item["done"] = false
+	}
+	return Template{Checklist: checklist, Title: shown.Issue.Title, Body: shown.Issue.Body, Priority: shown.Issue.Priority, Labels: labels}, nil
 }
 
 // ETag is the If-Match value for a revision.
@@ -319,13 +327,17 @@ func Active(ctx context.Context, api *generated.Client, projectID int64, id *int
 // revision inside the transaction that moves its date.
 func Start(ctx context.Context, api *generated.Client, projectID int64, ref string, tpl Template, terms Terms, ifMatch *string) error {
 	body := tpl.Body
+	var metadata map[string]any
+	if len(tpl.Checklist) > 0 {
+		metadata = map[string]any{"checklist": tpl.Checklist}
+	}
 	response, callErr := api.CreateRecurrenceWithResponse(ctx, &generated.CreateRecurrenceRequestOptions{
 		PathParams: &generated.CreateRecurrencePath{ProjectID: projectID},
 		Header:     &generated.CreateRecurrenceHeaders{IfMatch: ifMatch},
 		Body: &generated.CreateRecurrenceBody{
 			Actor: &terms.Actor, Rrule: terms.Rule, Dtstart: terms.Start, Timezone: terms.Zone, InitialIssueRef: &ref,
 			Template: generated.RecurrenceTemplateInput{
-				Title: tpl.Title, Body: &body, Priority: tpl.Priority, Labels: tpl.Labels,
+				Title: tpl.Title, Body: &body, Priority: tpl.Priority, Labels: tpl.Labels, Metadata: metadata,
 			},
 		},
 	})
