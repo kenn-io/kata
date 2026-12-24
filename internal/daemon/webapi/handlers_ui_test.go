@@ -13,6 +13,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/kata/internal/api"
 	clientpkg "go.kenn.io/kata/internal/client"
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/daemon/daemontest"
@@ -477,6 +478,40 @@ func TestUISnapshotCollectionOnlyOmitsCachedSelection(t *testing.T) {
 	require.Equal(t, "Selected issue", envelope.Collection[0].Title)
 	require.Equal(t, 1, store.snapshotReads, "the collection request must reuse cached authority")
 	require.Equal(t, 1, store.cursorReads, "the cache must be checked against the current cursor")
+}
+
+func TestUISnapshotReusesOnlyCurrentList(t *testing.T) {
+	store := &countingUIStore{cursor: 8, snapshotCursor: 8}
+	store.snapshot.Issues = []db.UIIssue{{Title: "First"}}
+	ts := newUISnapshotServer(t, store, true)
+	query := url.Values{"view": {"all-open"}}
+	read := func() api.UISnapshotResponseBody {
+		t.Helper()
+		resp, body := getUISnapshot(t, ts, query, "")
+		require.Equal(t, http.StatusOK, resp.StatusCode, string(body))
+		var snapshot api.UISnapshotResponseBody
+		require.NoError(t, json.Unmarshal(body, &snapshot))
+		return snapshot
+	}
+	list := read()
+	require.NotEmpty(t, list.ListVersion)
+	query.Set("list_version", list.ListVersion)
+	query.Set("selected_issue_uid", "01J00000000000000000000000")
+	query.Set("include_history", "true")
+	for range 2 { // First read and cached selection.
+		detail := read()
+		require.True(t, detail.ListReused)
+		require.Empty(t, detail.Collection)
+		require.NotNil(t, detail.Selected)
+	}
+	query.Set("label", "urgent")
+	require.Len(t, read().Collection, 1)
+	query.Del("label")
+	store.cursor, store.snapshotCursor = 9, 9
+	store.snapshot.Issues[0].Title = "Edited"
+	updated := read()
+	require.False(t, updated.ListReused)
+	require.Equal(t, "Edited", updated.Collection[0].Title)
 }
 
 func TestUISnapshotReusesRecentSelectedEnrichment(t *testing.T) {

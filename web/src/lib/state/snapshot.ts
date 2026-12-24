@@ -27,6 +27,7 @@ export type SnapshotResponse<TSnapshot> =
 export type SnapshotRequest<TIntent, TSnapshot> = (
   intent: TIntent,
   options: SnapshotRequestOptions,
+  currentList?: TSnapshot,
 ) => Promise<SnapshotResponse<TSnapshot>>
 
 export interface SnapshotState<TIntent, TSnapshot extends SnapshotAuthority> {
@@ -128,7 +129,9 @@ export class SnapshotController<TIntent, TSnapshot extends SnapshotAuthority> {
       if (sameAuthority && this.state.etag && !requestOptions.full) {
         requestOptions.etag = this.state.etag
       }
-      const response = await this.#request(intent, requestOptions)
+      const currentList =
+        selection && usable && !requestOptions.full ? this.state.snapshot : undefined
+      const response = await this.#request(intent, requestOptions, currentList)
       if (abort.signal.aborted || generation !== this.state.generation) return false
 
       if (response.status === 304) {
@@ -400,7 +403,7 @@ type ReadUISnapshot = typeof readUISnapshot
 export function createUISnapshotRequest(
   request: ReadUISnapshot = readUISnapshot,
 ): SnapshotRequest<UISnapshotIntent, UISnapshot> {
-  return async (intent, options) => {
+  return async (intent, options, currentList) => {
     const params: ReadUISnapshotParams = {
       view: intent.view,
       status: intent.statuses,
@@ -413,6 +416,9 @@ export function createUISnapshotRequest(
     if (intent.projectUID) params.project_uid = intent.projectUID
     if (intent.text) params.text = intent.text
     if (intent.selectedIssueUID) params.selected_issue_uid = intent.selectedIssueUID
+    if (intent.selectedIssueUID && currentList?.list_version) {
+      params.list_version = currentList.list_version
+    }
     if (intent.localDate) params.local_date = intent.localDate
     if (intent.timeZone) params.time_zone = intent.timeZone
     if (intent.closedLimit) params.closed_limit = intent.closedLimit
@@ -428,14 +434,20 @@ export function createUISnapshotRequest(
     }
     if (status === 401) throw new AuthenticationRequiredError('Snapshot unavailable')
     if (status !== 200) throw new Error('Snapshot unavailable')
-    assertValidIssueScopedCapabilities(
-      (response.data as UISnapshot).capabilities,
-      'Invalid issue-scoped authority',
-    )
+    const snapshot = response.data as UISnapshot
+    assertValidIssueScopedCapabilities(snapshot.capabilities, 'Invalid issue-scoped authority')
+    if (snapshot.list_reused) {
+      if (!currentList?.list_version || snapshot.list_version !== currentList.list_version) {
+        throw new Error('Snapshot list version mismatch')
+      }
+      snapshot.catalog = currentList.catalog
+      snapshot.collection = currentList.collection
+      snapshot.collection_links = currentList.collection_links
+    }
     return {
       status: 200,
       etag: response.headers.get('ETag') ?? '',
-      snapshot: response.data as UISnapshot,
+      snapshot,
     }
   }
 }

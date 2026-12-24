@@ -240,6 +240,27 @@ func registerUIHandlers(humaAPI huma.API, cfg httpd.Config) {
 			if err != nil {
 				return nil, httpd.InternalAPIError(err)
 			}
+			finish := func(out *api.UISnapshotResponse, err error) (*api.UISnapshotResponse, error) {
+				if err != nil || intent.SearchByMeaning || intent.IncludeGraph || intent.IncludeDescendants {
+					return out, err
+				}
+				// Bind the list to the cursor actually read, including when a
+				// write raced the cache lookup. History targets only affect detail.
+				listPolicy := policy
+				listPolicy.HistoryTargets = nil
+				version, err := makeUIETag(authorityKey, out.Body.Cursor, listPolicy)
+				if err != nil {
+					return nil, httpd.InternalAPIError(err)
+				}
+				out.Body.ListVersion = version
+				if intent.SelectedIssueUID != "" && in.ListVersion == version {
+					out.Body.ListReused = true
+					out.Body.Catalog = []api.UIProject{}
+					out.Body.Collection = []db.UIIssue{}
+					out.Body.CollectionLinks = []db.UILink{}
+				}
+				return out, nil
+			}
 			cachedAuthority := db.UISnapshotData{}
 			var authorityDependencies, enrichmentDependencies []int64
 			authorityCached := false
@@ -313,7 +334,7 @@ func registerUIHandlers(humaAPI huma.API, cfg httpd.Config) {
 					if err == nil && out.Body.Selected != nil {
 						out.Body.Selected.EffectiveCloseEvent = cachedCloseEvent
 					}
-					return out, err
+					return finish(out, err)
 				}
 			}
 			query := intent.storeQuery()
@@ -373,7 +394,7 @@ func registerUIHandlers(humaAPI huma.API, cfg httpd.Config) {
 				enrichmentCache.put(enrichmentKey, data, closeEvent, dependencies)
 			}
 			recordUISnapshotDependencies(ctx, dependencies)
-			return out, nil
+			return finish(out, nil)
 		})
 
 	referencesOperation := huma.Operation{
