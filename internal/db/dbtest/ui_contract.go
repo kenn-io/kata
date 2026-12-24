@@ -1216,6 +1216,48 @@ func RunUISnapshotViewScopeContract(t *testing.T, open func(*testing.T) db.Stora
 		require.Equal(t, "2026-11-13", snapshot.Issues[0].ScheduledOnDate)
 	})
 
+	t.Run("selected issue reads a bare schedule in the recurrence timezone", func(t *testing.T) {
+		store := open(t)
+		ctx := t.Context()
+		project := createCursorProject(ctx, t, store)
+		issue, _, err := store.CreateIssue(ctx, db.CreateIssueParams{
+			ProjectID: project.ID, Title: "Recurrence schedule", Author: "user-a",
+			Metadata: map[string]jsontext.Value{
+				"scheduled_on": jsontext.Value(`"2026-08-01T23:30"`),
+				"deadline_on":  jsontext.Value(`"2026-08-01T23:30"`),
+			},
+		})
+		require.NoError(t, err)
+		_, err = store.CreateRecurrenceForIssue(ctx, db.CreateRecurrenceForIssueIn{
+			IssueID: issue.ID,
+			Recurrence: db.CreateRecurrenceIn{
+				ProjectID: project.ID, Actor: "user-a", Rule: "FREQ=DAILY;COUNT=2",
+				DTStart: "2026-08-01", Timezone: "America/Los_Angeles",
+				Template: db.RecurrenceTemplate{Title: issue.Title},
+			},
+		})
+		require.NoError(t, err)
+		_, err = store.PatchIssueMetadata(ctx, db.PatchIssueMetadataIn{
+			IssueID: issue.ID, Actor: "user-a",
+			Patch: map[string]jsontext.Value{
+				"scheduled_on": jsontext.Value(`"2026-08-01T23:30"`),
+				"timezone":     jsontext.Value(`null`),
+			},
+		})
+		require.NoError(t, err)
+
+		snapshot, err := store.(db.UIStore).ReadUISnapshot(ctx, db.UISnapshotQuery{
+			ProjectUID: project.UID, View: "all-open", SelectedIssueUID: issue.UID,
+			TimeZone: "UTC", DefaultTimezone: "UTC",
+		})
+		require.NoError(t, err)
+		require.NotNil(t, snapshot.SelectedIssue)
+		require.Len(t, snapshot.Issues, 1)
+		require.Equal(t, "2026-08-02", snapshot.Issues[0].ScheduledOnDate)
+		require.Equal(t, "2026-08-02", snapshot.SelectedIssue.ScheduledOnDate)
+		require.Equal(t, "2026-08-01", snapshot.SelectedIssue.DeadlineOnDate)
+	})
+
 	t.Run("selected issues project timed planning dates", func(t *testing.T) {
 		for _, test := range []struct {
 			name      string
