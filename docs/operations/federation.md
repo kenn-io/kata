@@ -2820,9 +2820,10 @@ starts on 2026-11-14` gives the UTC date when this computer's copy of the
 project's history begins. The date can be earlier than the day you joined.
 Look on the hub for older changes, though a purge there may have deleted them.
 The date marks only the start, so a spoke that left and later rejoined can be
-missing changes after it. Hubs, relay spokes, and spokes that have not pulled the
-project yet show no date. `--agent` and `--json` output give the full time as
-`history_starts_at`.
+missing changes after it. A spoke joined with a `--replay-horizon` lower than the
+hub's may hold changes older than the date shown. Hubs, relay spokes, and spokes
+that have not pulled the project yet show no date. `--agent` and `--json` output
+give the full time as `history_starts_at`.
 
 Pass `--project <name>` to show only that project's status. If the project has
 no federation status entry, the command exits with a not-found error. This
