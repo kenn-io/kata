@@ -1,9 +1,9 @@
 <script lang="ts">
   import { untrack } from 'svelte'
   import CircleAlertIcon from '@lucide/svelte/icons/circle-alert'
-  import { formatRelativeTime } from '@kenn-io/kit-ui/utils/time'
   import { getIssueSyncStatus, type IssueSyncStatusOut } from '../lib/api/generated'
   import { markColor } from '../lib/marks'
+  import LastSync from './LastSync.svelte'
   import SyncChip from './SyncChip.svelte'
 
   interface Props {
@@ -49,17 +49,7 @@
     <span class="sync-error">{status.last_error}</span>
     <dl class="sync-facts">
       <dt>Last sync</dt>
-      <dd>
-        {#if status.last_success_at}
-          <time
-            datetime={status.last_success_at}
-            title={new Date(status.last_success_at).toLocaleString()}
-            >{formatRelativeTime(status.last_success_at)}</time
-          >
-        {:else}
-          Never
-        {/if}
-      </dd>
+      <dd><LastSync at={status.last_success_at} /></dd>
     </dl>
   </SyncChip>
 {/if}

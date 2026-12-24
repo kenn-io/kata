@@ -3,7 +3,7 @@
   import CircleAlertIcon from '@lucide/svelte/icons/circle-alert'
   import TriangleAlertIcon from '@lucide/svelte/icons/triangle-alert'
   import { CopyCommand, SegmentedControl } from '@kenn-io/kit-ui'
-  import { formatRelativeTime, formatTimestamp } from '@kenn-io/kit-ui/utils/time'
+  import { formatTimestamp } from '@kenn-io/kit-ui/utils/time'
   import {
     getProjectFederationStatus,
     type FederationProjectStatus,
@@ -11,6 +11,7 @@
     type FederationSyncRetryReason,
   } from '../lib/api/generated'
   import { markColor } from '../lib/marks'
+  import LastSync from './LastSync.svelte'
   import SyncChip from './SyncChip.svelte'
 
   interface Props {
@@ -306,13 +307,7 @@
         <dl class="sync-facts">
           {#if status.last_successful_sync_at}
             <dt>Last sync</dt>
-            <dd>
-              <time
-                datetime={status.last_successful_sync_at}
-                title={new Date(status.last_successful_sync_at).toLocaleString()}
-                >{formatRelativeTime(status.last_successful_sync_at)}</time
-              >
-            </dd>
+            <dd><LastSync at={status.last_successful_sync_at} /></dd>
           {/if}
           {#if status.credential_status}
             <dt>Credential</dt>
