@@ -739,6 +739,19 @@ describe('IssueDetail drafts kept while away', () => {
     })
   })
 
+  it('does not warn about a returned description the task already holds', async () => {
+    const first = renderDetail({ issue: taskA(), drafts: new TaskDrafts() })
+    await typeBody('My edit')
+    first.unmount()
+    renderDetail({
+      issue: taskA({ body: 'My edit', content_revision: 2 }),
+      drafts: new TaskDrafts(),
+    })
+    await settle()
+    expect(editor()?.value).toBe('My edit')
+    expect(screen.queryByText(/Someone changed this task/)).toBeNull()
+  })
+
   it('warns on returning to a draft when the task changed while it was away', async () => {
     const view = renderDetail({ issue: taskA(), drafts: new TaskDrafts() })
     await typeBody('My edit')

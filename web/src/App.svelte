@@ -554,6 +554,8 @@
 
   async function login(token: string, requestedPath: string): Promise<void> {
     const session = await exchangeLoginToken(token, requestedPath)
+    // A comment kept across a sign-in needs an edit before it can be posted.
+    new TaskDrafts().renewed()
     invalidateDaemonRoster()
     await navigateAfterAuthentication(session.returnPath)
   }

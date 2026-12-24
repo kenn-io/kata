@@ -2492,6 +2492,12 @@ describe('App', () => {
     })
     vi.stubGlobal('fetch', fetcher)
     history.replaceState(null, '', '/kata#login=1&return_path=%2Fkata%3Fview%3Dtoday')
+    const drafts = () =>
+      new TaskDrafts(
+        () => ['example-local'],
+        () => 'ada',
+      )
+    drafts().sync('comment', 'task', { text: 'kept comment', stale: false })
     render(App)
 
     expect(screen.getByRole('form', { name: 'Log in' })).not.toBeNull()
@@ -2501,6 +2507,7 @@ describe('App', () => {
     await fireEvent.click(screen.getByRole('button', { name: 'Log in' }))
     expect(await screen.findByRole('region', { name: 'Kata workspace' })).not.toBeNull()
     expect(window.location.search).toBe('?view=today')
+    expect(drafts().comments.take('task', () => false)?.fence).toBe(-1)
   })
 
   it('recovers a short issue route through complete issue authority', async () => {

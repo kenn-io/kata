@@ -12,7 +12,7 @@ describe('task draft storage', () => {
     const token = {}
     drafts.comments.park('task', { text: 'reply' }, token)
     new Drafts('kata-task-1', { storage: 'session' }).set(
-      draftKey('daemon', 'comment', 'task'),
+      draftKey('daemon', 'login', 'comment', 'task'),
       raw,
     )
     expect(() => drafts.comments.settle('task', token, true)).not.toThrow()
@@ -87,6 +87,15 @@ describe('task draft storage', () => {
     const restored = new TaskDrafts(scope, login).bodies.take('task', take)
     expect(restored).toMatchObject({ text: 'edit', start: 'old', revision: 2 })
     expect(new TaskDrafts(scope, () => 'other').bodies.take('task', take)).toBeUndefined()
+  })
+
+  it('keeps a draft when another owner reads and discards the same task', () => {
+    const first = new TaskDrafts(scope, login)
+    first.sync('body', 'task', { text: 'edit', start: 'old', titleStart: 'title', conflict: false })
+    const other = new TaskDrafts(scope, () => 'other')
+    expect(other.bodies.take('task', take)).toBeUndefined()
+    other.sync('body', 'task', undefined)
+    expect(new TaskDrafts(scope, login).bodies.take('task', take)?.text).toBe('edit')
   })
 
   it('restores comment metadata and preserves the stale flag', () => {

@@ -133,21 +133,26 @@ export class TaskDrafts {
     private owner: () => string | undefined = () => undefined,
   ) {}
 
+  // Keyed by owner, so another account never reads, overwrites, or discards a draft.
+  private key(kind: 'body' | 'comment', uid: string): string {
+    return draftKey(...this.scope(), this.owner() ?? '', kind, uid)
+  }
+
   sync(kind: 'body' | 'comment', uid: string, value: object | undefined): void {
-    const key = draftKey(...this.scope(), kind, uid)
+    const key = this.key(kind, uid)
     if (value) this.storage.set(key, this.stamp(value))
     else if (!(kind === 'body' ? this.bodies : this.comments).pending(uid))
       this.storage.discard(key)
   }
 
   private saved(kind: 'body' | 'comment', uid: string, text: string): void {
-    const key = draftKey(...this.scope(), kind, uid)
+    const key = this.key(kind, uid)
     const raw = this.storage.get(key)
     if (raw !== undefined && parse(raw)?.text === text) this.storage.discard(key)
   }
 
   private stamp(value: object): string {
-    return JSON.stringify({ ...value, login: this.owner() ?? null, epoch: this.epoch() })
+    return JSON.stringify({ ...value, epoch: this.epoch() })
   }
 
   // Counts session renewals in storage, so a reload still tells which drafts predate one.
@@ -162,14 +167,13 @@ export class TaskDrafts {
   private read(kind: 'body', uid: string): BodyDraft | undefined
   private read(kind: 'comment', uid: string): CommentDraft | undefined
   private read(kind: 'body' | 'comment', uid: string): BodyDraft | CommentDraft | undefined {
-    const key = draftKey(...this.scope(), kind, uid)
+    const key = this.key(kind, uid)
     const raw = this.storage.get(key)
     if (raw === undefined) return undefined
     try {
       const v = JSON.parse(raw) as Stored | null
       const renewed = !v || v.epoch !== this.epoch()
-      const theirs = v?.login !== (this.owner() ?? null)
-      if (!checked(kind, v) || theirs) {
+      if (!checked(kind, v)) {
         this.storage.discard(key)
         return undefined
       }
