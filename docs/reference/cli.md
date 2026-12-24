@@ -1,7 +1,7 @@
 ---
 title: CLI reference
 description: Reference Kata's command-line flags, issue relationships, output modes, and administration workflows.
-last_edited: 2026-12-23
+last_edited: 2026-12-24
 ---
 
 # CLI reference
@@ -87,7 +87,7 @@ Kata writes errors to stderr in your selected output mode.
 | --- | --- |
 | 0 | Success, including an empty `next` result. |
 | 1 | Internal error. |
-| 2 | Usage error. |
+| 2 | Usage error, including extra words after a command that takes none. |
 | 3 | Validation error. |
 | 4 | Not found. |
 | 5 | Conflict. |
@@ -3379,7 +3379,9 @@ kata import --source-format beads
 ```
 
 Run `kata export` on the daemon host. It reads storage directly and refuses
-`--daemon`, workspace profile selections, and remote daemon targets.
+`--daemon`, workspace profile selections, and remote daemon targets. To export
+every project, omit `--project`; an empty value, as from an unset shell
+variable, is refused.
 
 If `active_daemon` selects a local profile, specify the database with
 `KATA_DSN` or the legacy `KATA_DB`. Export uses the caller's environment and
@@ -3482,7 +3484,8 @@ does not broaden their issue grant.
 
 For an expiring ordinary account credential, you can set `--expires-in 4h`
 without `--issue`. It keeps its normal account authority until it expires. To
-create a non-expiring ordinary credential, omit the flag.
+create a non-expiring ordinary credential, omit the flag. Kata refuses an empty
+`--expires-in`, `--issue`, or `--token-file`, as from an unset shell variable.
 
 When you create an issue-scoped credential, you must pass `--issue`,
 `--expires-in`, and `--token-file` together. `--expires-in` accepts a positive

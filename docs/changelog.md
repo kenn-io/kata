@@ -1,7 +1,7 @@
 ---
 title: Changelog
 description: Release history for kata
-last_edited: 2026-12-23
+last_edited: 2026-12-24
 ---
 
 All notable changes to kata, grouped by release. Versioned releases start with
@@ -123,6 +123,12 @@ All notable changes to kata, grouped by release. Versioned releases start with
   comma split the name in two. Scripts that pass two people as `--actor a,b`
   must now use `--actor a --actor b`, and scripts that kept a name whole with
   `--actor '"Lee, Morgan"'` must drop the inner quotes.
+- Commands no longer do more than you asked when a word is misplaced or a shell
+  variable is unset. `kata list closed`, `kata daemon stop other-profile`, and
+  every other command that takes no arguments now exit 2 instead of ignoring the
+  extra words. `kata export --project ""` no longer exports every project, and
+  `kata tokens create` refuses an empty `--expires-in`, `--issue`, or
+  `--token-file` instead of creating a token with no expiry or issue limit.
 
 ## 0.28.0
 <small>2026-12-23</small>
