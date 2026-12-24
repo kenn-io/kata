@@ -117,8 +117,8 @@ func (c *Client) lookup(ctx context.Context, id string, expectedAgent *string) (
 	return result, resp.StatusCode
 }
 
-// MinAPIVersion is the first API with raw session ID pricing. AgentsView also
-// increments the version for additive changes.
+// MinAPIVersion is the first released API with raw session ID pricing.
+// AgentsView also increments the version for additive changes.
 const MinAPIVersion = 15
 
 // versionState checks the wire contract using the same pinned client as usage.
