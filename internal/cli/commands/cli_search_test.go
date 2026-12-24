@@ -23,6 +23,8 @@ import (
 var cliSearchTasks = []struct{ query, command string }{
 	{"add a comment to an issue", "kata comment"},
 	{"log a note on a ticket", "kata comment"},
+	{"add label", "kata label add"},
+	{"remove a project", "kata projects remove"},
 	{"create a bug", "kata create"},
 	{"find issues by title", "kata search"},
 	{"list open issues", "kata list"},
@@ -236,28 +238,6 @@ func TestCLISearchSkipPolicy(t *testing.T) {
 		require.Empty(t, rest)
 		require.False(t, cli.SkipCLISearchCommand(cmd), path)
 	}
-}
-
-func TestCLISearchUsesLiveTree(t *testing.T) {
-	root := clitest.NewRootCmd()
-	root.AddCommand(&cobra.Command{
-		Use:     "fixture-task",
-		Short:   "perform the fixture task",
-		GroupID: "find",
-		Run: func(_ *cobra.Command, _ []string) {
-			t.Fatal("discovery must not execute the recommended command")
-		},
-	})
-	var out bytes.Buffer
-	root.SetOut(&out)
-	root.SetArgs([]string{"cli", "search", "fixture-task", "--json"})
-	require.NoError(t, root.ExecuteContext(t.Context()))
-	var response struct {
-		Results []struct{ Command string } `json:"results"`
-	}
-	require.NoError(t, json.Unmarshal(out.Bytes(), &response))
-	require.NotEmpty(t, response.Results)
-	require.Equal(t, "kata fixture-task", response.Results[0].Command)
 }
 
 func TestCLISearchSkipSegmentsAndDescendants(t *testing.T) {

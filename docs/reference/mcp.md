@@ -1,7 +1,7 @@
 ---
 title: Model Context Protocol server
 description: Configure Kata's MCP server and use its typed issue, administration, and event tools.
-last_edited: 2026-12-22
+last_edited: 2026-12-23
 ---
 
 # Model Context Protocol server
@@ -511,6 +511,8 @@ supersede reply among the returned comments,
 [reading lists](metadata.md#reading-lists), and completion guidance. The
 server leaves paths as supplied and never checks its own filesystem. These
 comment UIDs are reading hints, distinct from the verification verdict.
+If `context.paths` or `context.urls` isn't an array of strings, the result
+leaves that list out and names the key in `context.warnings`.
 Check `comments_truncated` for an incomplete window, including on older pages.
 The daemon redacts the reply link when its target is invisible to the caller,
 so the visible reply can appear as an open finding. `kata_brief` requires

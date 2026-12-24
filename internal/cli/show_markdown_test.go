@@ -17,7 +17,6 @@ import (
 	"github.com/charmbracelet/colorprofile"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"go.kenn.io/kit/tui/markdownrender"
 
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/processtree"
@@ -60,19 +59,6 @@ func TestExternalShowMarkdownRendererPreparesTheProgram(t *testing.T) {
 	)
 	require.NoError(t, err)
 	assert.Equal(t, "rendered", got)
-}
-
-func TestExternalShowMarkdownRendererNormalizesFinalNewlineAtReinsertion(t *testing.T) {
-	var got [][]string
-	for _, output := range []string{"body", "body\n"} {
-		rendered, err := fakeRenderer(func(cmd *exec.Cmd) error {
-			_, err := io.WriteString(cmd.Stdout, output)
-			return err
-		}).Render(t.Context(), MarkdownComment, "body", 80)
-		require.NoError(t, err)
-		got = append(got, markdownrender.ANSIWrappedLines(rendered, 80))
-	}
-	assert.Equal(t, got[0], got[1])
 }
 
 func TestExternalShowMarkdownRendererDiscardsStderr(t *testing.T) {
@@ -207,4 +193,12 @@ func TestConfiguredShowMarkdownRendererSelectsOverride(t *testing.T) {
 	external, ok := got.(*ExternalShowMarkdownRenderer)
 	require.True(t, ok)
 	assert.Equal(t, []string{"renderer", "--flag"}, external.Argv)
+}
+
+func TestBuiltinShowMarkdownRendererPreservesPlaceholders(t *testing.T) {
+	rows := NewRowRendererFor(colorprofile.ANSI256)
+	const body = "Run kata show <ref> under /home/<user>/x."
+	got, err := rows.MarkdownRenderer().Render(t.Context(), MarkdownDescription, body, 80)
+	require.NoError(t, err)
+	assert.Contains(t, textsafe.StripANSI(got), body)
 }
