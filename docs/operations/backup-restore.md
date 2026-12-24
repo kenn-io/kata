@@ -1,7 +1,7 @@
 ---
 title: Backup and restore
 description: Back up, restore, and move Kata data safely with JSONL export and import workflows.
-last_edited: 2026-12-23
+last_edited: 2026-12-24
 ---
 
 # Backup and restore
@@ -253,12 +253,18 @@ First, make sure the commands act on the database you want to replace:
   [database it selects](../reference/configuration.md#database-selection).
 - **Local daemon profile:** the commands ignore the
   [profile](local-daemon-profiles.md) that a workspace selects. To restore a
-  profile's database, first clear the overrides and select its home. In
-  Bash/Zsh, run `unset KATA_DSN KATA_DB` and
+  profile's database, open a new terminal, clear the overrides, and select its
+  home. Close that terminal after the restore. In Bash/Zsh, run
+  `unset KATA_DSN KATA_DB` and
   `export KATA_HOME=/absolute/profile-home`. In PowerShell, run
   `Remove-Item Env:KATA_DSN, Env:KATA_DB -ErrorAction SilentlyContinue` and
   `$env:KATA_HOME = "C:/absolute/profile-home"`. If the profile's `config.toml`
   sets `[storage].dsn`, change `--target` as above.
+
+If systemd starts the daemon through
+[socket activation](socket-activation.md#restart-stop-and-upgrade),
+`kata daemon stop` refuses. Stop its socket and service with `systemctl`, run
+only the `kata import` command below, and then start the socket again.
 
 In Bash/Zsh, run:
 
@@ -277,6 +283,11 @@ if ($LASTEXITCODE -eq 0) { kata import --force --input backups/kata-20260531.jso
 if ($LASTEXITCODE -eq 0) { kata daemon start }
 ```
 
+If the import fails because the database is damaged (for example,
+`file is not a database`), move `kata.db`, `kata.db-wal`, and `kata.db-shm` (whichever
+exist) together into another folder, then run the commands again. If you
+changed `--target`, move that file and its `-wal` and `-shm` files instead.
+
 To restore into a separate copy, omit `--force` and choose a new path.
 Import checks for a running daemon in the current `KATA_HOME` before it
 checks `--target`. If the source daemon needs to stay up, use a separate
@@ -288,8 +299,9 @@ KATA_HOME="$HOME/.kata-restore" kata import --input backups/kata-20260531.jsonl 
 
 Do not use another home to replace a database that is in use.
 The target must not exist unless you pass `--force`. To switch to the restored
-database, stop the daemon, point `KATA_DSN` or `KATA_DB` at the restored file,
-and then restart.
+database, stop the daemon, set `[storage].dsn` in `<KATA_HOME>/config.toml` to
+the restored file's absolute path, remove any `KATA_DSN` or `KATA_DB` setting
+(they override it), and then restart.
 
 Without `--merge`, `kata import` replaces the target contents with the input
 snapshot instead of adding records to an existing database.
