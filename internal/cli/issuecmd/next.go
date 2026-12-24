@@ -39,8 +39,11 @@ filters. An empty queue succeeds (exit 0): --agent prints "OK next found=false",
 take the same one. It skips issues that already have an owner. Set how long
 you keep the issue with --ttl (1m to 24h). If you don't get a reply, run the
 same command again with the same --idempotency-key to get the same issue. Start
-work only if the output says held=true. On a writable spoke, the hub picks
-and claims the issue.`,
+work only if the output says held=true.
+
+On a spoke (a synced copy of a hub's project), the hub picks the issue and
+assigns it to the name the spoke is enrolled under, not --as. A read-only spoke
+can't claim.`,
 		Example: `  kata next --unowned --agent
   kata next --label bug --full --json
   kata next --claim --ttl 2h --idempotency-key run-123 --agent`,

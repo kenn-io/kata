@@ -1,5 +1,5 @@
 ---
-last_edited: 2026-12-23
+last_edited: 2026-12-24
 ---
 
 # Agent workflows
@@ -1042,6 +1042,18 @@ which lets workers sharing an identity compete for unassigned work. On a
 conflict, run `next` again. A timed assignment becomes eligible for `next` again
 when it expires; repeat the claim with `--ttl` and without `--if-unowned` before expiry to renew
 it.
+
+To choose and claim in one step, so no other agent can take the issue in
+between, run:
+
+```sh
+kata next --claim --ttl 30m --idempotency-key run-17 --agent
+```
+
+Use a new key for each issue you want. If the reply is lost, run the same
+command again to get the same issue. Start work only if the output says
+`held=true`. This also works on a writable spoke, where the hub picks the issue.
+See [Claim the next ready issue](../reference/cli.md#claim-the-next-ready-issue).
 
 On a local Kata without a token, a task you hand over by setting Owner on its
 page can be claimed by any agent under any name, `--if-unowned` included, unless

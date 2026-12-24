@@ -17,19 +17,19 @@ import (
 )
 
 func nextUnsupported() error {
-	return api.NewError(409, "federated_claim_next_unsupported", "claiming the next issue requires a direct connection to a supported hub and full project access", "", nil)
+	return api.NewError(409, "federated_claim_next_unsupported", "this spoke cannot claim the next issue through its hub", "Upgrade the hub to API 0.158.0 or newer, connect this spoke directly to the project's root hub, and use a credential with access to the whole project.", nil)
 }
 
 func nextOffline() error {
-	return api.NewError(503, "federation_offline", "could not sync with the hub; no claim was sent", "", map[string]any{"sent": false})
+	return api.NewError(503, "federation_offline", "could not sync with the hub; no claim was sent", "Check kata federation status, then try again.", map[string]any{"sent": false})
 }
 
 func nextPending(key string) error {
-	hint := "Retry with the same --idempotency-key."
+	hint := "Run the command again with the same options and the same --idempotency-key to get the same issue."
 	if key == "" {
-		hint = "Check current assignments before claiming again."
+		hint = "Check which issues you own before claiming again, because running it again can claim a second issue."
 	}
-	return api.NewError(504, api.CodeClaimPending, "the hub may have assigned an issue", hint, map[string]any{"sent": true, "pending": true})
+	return api.NewError(504, api.CodeClaimPending, "the hub may have assigned you an issue, but this spoke could not confirm it", hint, map[string]any{"sent": true, "pending": true})
 }
 
 func forwardNextClaim(ctx context.Context, cfg httpd.Config, project db.Project, in *api.ClaimNextReadyIssueRequest) (*api.ClaimNextReadyIssueResponse, error) {

@@ -1,7 +1,7 @@
 ---
 title: HTTP API schema
 description: Generate clients and inspect Kata's versioned OpenAPI schema, compatibility rules, and authentication.
-last_edited: 2026-12-23
+last_edited: 2026-12-24
 ---
 
 # HTTP API schema
@@ -584,6 +584,7 @@ This table highlights notable changes. Marker history starts at `0.44.0`.
 
 | Version | Change |
 | --- | --- |
+| `0.158.0` | Claim the next ready issue from a writable spoke. A hub that supports it reports `claim_next_ready: true` in project federation metadata. See [Claim the next ready issue](#claim-the-next-ready-issue). |
 | `0.157.0` | Claim the next ready issue in one request. See [Claim the next ready issue](#claim-the-next-ready-issue). |
 | `0.156.0` | Issue edits can report open blocking cycles through newly added links in `blocking_cycles`. |
 | `0.155.0` | Filter issue references by status before applying the result limit. |
@@ -1082,7 +1083,25 @@ The daemon returns HTTP 409 if:
 - the key was already used with a different actor or options
 - the issue claimed with the key was deleted or moved, or the caller can't
   access it
-- the project is on a spoke; send the request to its hub
+- the project is on a read-only spoke (`federated_read_only`)
+- the project is on a spoke that can't send the claim to its hub
+  (`federated_claim_next_unsupported`)
+
+A writable spoke sends its unsent changes and then the claim to its hub. It
+returns the issue after syncing the assignment, or `issue: null` if the hub has
+no ready issue. The owner is the enrollment's actor, whatever `actor` the
+request names. The spoke never picks an issue itself.
+
+If the spoke gets no confirmed result, it returns one of these errors:
+
+| Status and code | `error.data` | What to do |
+| --- | --- | --- |
+| `503 federation_offline` | `sent: false` | No claim was sent. Send the request again. |
+| `504 claim_pending` | `sent: true`, `pending: true` | The hub may have assigned an issue. Repeat the request with the same `Idempotency-Key`. If you sent no key, check current assignments first. |
+
+See [Claiming the next issue from a spoke](../operations/federation.md#claiming-the-next-issue-from-a-spoke)
+for the requirements, and [Claim from a spoke](cli.md#claim-from-a-spoke) for
+retries after the spoke leaves its hub.
 
 ## Temporary assignments
 

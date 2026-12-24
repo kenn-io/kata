@@ -25,7 +25,7 @@ func claimNextReadyIssueHandler(cfg httpd.Config) func(context.Context, *api.Cla
 		if principal.Enrollment {
 			caps := strings.Split(principal.Federation.Capabilities, ",")
 			if !slices.Contains(caps, "pull") || !slices.Contains(caps, "push") {
-				return nil, api.NewError(403, "auth_invalid", "claiming the next issue requires claim, pull, and push access", "", nil)
+				return nil, api.NewError(403, "auth_invalid", "this enrollment needs the pull, push, and lease (claim) capabilities to claim the next issue", "", nil)
 			}
 		}
 		ctx, err = httpd.AuthorizeHostProjectScope(ctx, []int64{in.ProjectID}, nil, false)
