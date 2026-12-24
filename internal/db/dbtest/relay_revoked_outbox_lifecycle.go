@@ -32,18 +32,18 @@ func RunRelayRevokedOutboxLifecycle(t *testing.T, store db.Storage) {
 			revoker, ok := store.(db.RelaySelfRevoker)
 			require.True(t, ok)
 			require.NoError(t, revoker.RevokeOwnRelayEnrollment(ctx, child.Token, project.ID, child.Enrollment.SpokeInstanceUID))
-			require.Empty(t, relayStateForBinding(t, store, child.Enrollment.RelayBindingUID), "self-revocation removes the grant's delivery rows")
-			require.NotEmpty(t, relayStateForBinding(t, store, config.BindingUID), "the upstream bridge binding keeps its rows")
+			require.Empty(t, RelayStateForBinding(t, store, child.Enrollment.RelayBindingUID), "self-revocation removes the grant's delivery rows")
+			require.NotEmpty(t, RelayStateForBinding(t, store, config.BindingUID), "the upstream bridge binding keeps its rows")
 
 			switch action {
 			case "detach":
 				_, err := store.LeaveFederationReplica(ctx, project.ID)
 				require.NoError(t, err)
-				require.Empty(t, relayStateForBinding(t, store, config.BindingUID), "leaving removes the bridge binding's delivery rows")
+				require.Empty(t, RelayStateForBinding(t, store, config.BindingUID), "leaving removes the bridge binding's delivery rows")
 			case "archive":
 				_, _, err := store.RemoveProject(ctx, db.RemoveProjectParams{ProjectID: project.ID, Actor: "local-member", Force: true})
 				require.NoError(t, err)
-				require.NotEmpty(t, relayStateForBinding(t, store, config.BindingUID), "archiving keeps the bridge binding's rows for restore")
+				require.NotEmpty(t, RelayStateForBinding(t, store, config.BindingUID), "archiving keeps the bridge binding's rows for restore")
 			case "reset":
 				require.NoError(t, validator.ValidateRelayLifecycle(ctx, project.ID))
 				installer, ok := store.(db.RelayResetStore)
@@ -89,7 +89,7 @@ func RunRelayRevokedOutboxLifecycle(t *testing.T, store db.Storage) {
 				require.ErrorIs(t, installer.InstallRelayReset(ctx, config.BindingUID, nextManifest, snapshot, nextTranslation), db.ErrFederationResetBlockedByPendingPush)
 			}
 
-			require.Empty(t, relayStateForBinding(t, store, child.Enrollment.RelayBindingUID), "lifecycle changes do not resurrect a revoked grant's rows")
+			require.Empty(t, RelayStateForBinding(t, store, child.Enrollment.RelayBindingUID), "lifecycle changes do not resurrect a revoked grant's rows")
 		})
 	}
 }

@@ -290,11 +290,6 @@ var storageScenarios = []Scenario{
 		return nil
 	}},
 
-	{name: "root attribution", methods: []string{"PinRootAuthority", "RootAuthority", "RecordRootAttribution", "ApplyUpstreamAttribution", "EntityAttribution", "AttributionReceiptsAfter", "ExportAttribution"}, run: func(t *testing.T, store db.Storage) error {
-		RunRelayAttribution(t, store)
-		RunUpstreamAttribution(t, store)
-		return nil
-	}},
 	{name: "project access", methods: []string{"CreateTeam", "TeamByUID", "ListTeams", "DeleteTeam", "TeamMembers", "SetTeamMembership", "MigrateTeamActor", "ProjectAccessPolicy", "SetProjectAccessPolicy", "AccessibleProjectUIDs", "ProjectAccessibleToActor", "AnonymousAccessibleProjectUIDs", "AnonymousProjectAccess", "ProjectAccessRevision", "ProjectAccessTransactionFence", "ExportProjectAccess"}, run: func(t *testing.T, store db.Storage) error {
 		RunProjectAccessMergeIsolation(t, store)
 		RunProjectAccessConformance(t, store)
@@ -313,21 +308,10 @@ var storageScenarios = []Scenario{
 	{name: "concurrent local comment replies", methods: []string{"CreateProject", "CreateIssue", "CreateComment", "CommentsByIssue"}, run: checkConcurrentLocalCommentReplies},
 	{name: "comment read graph", methods: []string{"CreateProject", "CreateIssue", "CreateComment", "ReadCommentGraph", "IssueByID", "MoveIssueProject", "PurgeIssue"}, run: checkCommentReadGraph},
 	{name: "screen view claims", methods: []string{"ClaimScreenView", "ReleaseScreenView"}, run: checkScreenViewClaims},
-	{name: "federated parked move recovery", methods: []string{"IsFederationRetainedProject", "MaxEventID", "LeaveFederationReplica", "FederationBindingByProject", "CreateComment", "PendingFederationPushEvents", "PendingFederationPushStats", "ResetFederatedProjectIfNoPendingPush", "AdvanceFederationPushCursor", "ResetFederatedProject", "EventsByUIDs", "CommentsByIssue", "ProjectByUID", "ProjectAccessPolicy", "RestoreProject", "CreateIssue", "CreateProject", "CreateProjectWithUID", "EnableProjectFederation", "InsertRemoteEvents", "CreateLinkAndEvent", "MaterializeFederatedProject", "MoveIssueProject", "UpsertFederationBinding", "IssueByUID"}, runWithBackend: checkFederatedParkedMoveRecovery},
-	{name: "remote event batch insert", methods: []string{"InsertRemoteEvents", "AdoptProjectIntoFederation", "MaterializeFederatedProject"}, runWithBackend: checkRemoteEventBatchInsert},
 	{name: "pushed definition authorship", methods: []string{"PutCronWorkflow", "IngestFederationEvents", "CronWorkflow"}, run: checkPushedDefinitionAuthorship},
-	{name: "federation push disable waits for local work", methods: []string{"CreateProject", "CreateIssue", "UpsertFederationBinding", "DisableFederationPushWhenSettled", "MaxLocalOriginEventID", "AdvanceFederationPushCursor", "UpsertClaimCache", "ApplyClaimStatus", "EnqueuePendingClaim", "RejectPendingClaim", "FederationBindingByProject", "IssueByID"}, run: checkFederationPushDisableWaitsForLocalWork},
-	{name: "federation push disable refuses an external root", methods: []string{"CreateProject", "CreateIssue", "CreateExternalRootBinding", "UpsertFederationBinding", "DisableFederationPushWhenSettled", "MaxLocalOriginEventID", "AdvanceFederationPushCursor", "FederationBindingByProject", "ExternalRootBindingByID"}, run: checkFederationPushDisableRefusesExternalRoot},
-	{name: "federation bound actor replacement waits for work", methods: []string{"CreateProject", "CreateIssue", "ObserveCronRun", "AdoptProjectIntoFederation", "EnableFederationPush", "ReplaceFederationBoundActorWhenSettled", "MaxLocalOriginEventID", "AdvanceFederationPushCursor", "FederationBindingByProject", "UpsertFederationBinding"}, run: checkFederationBoundActorReplacementWaitsForWork},
-	{name: "adoption session features", methods: []string{"CreateProject", "CreateIssue", "MoveIssueProject", "PutCronJob", "PutCronWorkflow", "ObserveCronRun", "AdoptProjectIntoFederation", "ProjectByID", "CronRun", "FederationBindingByProject", "EventsAfter", "MaxEventID"}, run: checkAdoptionSessionFeatures},
 	{name: "run actor survives push enablement", methods: []string{"ObserveCronRun", "AdoptProjectIntoFederation", "EnableFederationPush"}, run: checkRunActorSurvivesPushEnablement},
 	{name: "old spoke run session race", run: checkOldSpokeRunSessionRace},
 	{name: "hub accepts known run actor", methods: []string{"ObserveCronRun", "IngestFederationEvents"}, run: checkHubAcceptsKnownRunActor},
-	{name: "federation metadata requires enabled hub", methods: []string{"CreateProject", "AdoptProjectIntoFederation", "ReadFederation"}, run: checkFederationMetadataRequiresEnabledHub},
-	{name: "federation metadata run sessions", run: checkFederationMetadataRunSessions},
-	{name: "federation metadata zoned date after purge", methods: []string{"CreateProject", "CreateIssue", "EnableProjectFederation", "PurgeIssue", "ReadFederation", "FederationBindingByProject"}, run: checkFederationMetadataZonedDateAfterPurge},
-	{name: "federation metadata moved zoned date history", methods: []string{"CreateProject", "CreateIssue", "EnableProjectFederation", "PatchIssueMetadata", "MoveIssueProject", "ReadFederation"}, run: checkFederationMetadataMovedZonedDateHistory},
-	{name: "peer ingest committed events", methods: []string{"IngestFederationEvents"}, run: checkPeerIngestCommittedEvents},
 	{name: "issue events require header identity", methods: []string{"CreateProject", "EnableProjectFederation", "EventsByUIDs", "IngestFederationEvents", "InsertRemoteEvents"}, run: checkIssueEventsRequireHeaderIdentity},
 	{name: "relay rejects header-less issue events", methods: []string{"AcceptRelayDeliveries", "CreateAPIToken", "CreateProject", "CreateRelayEnrollment", "EventsByUIDs", "PinRootAuthority", "UpsertFederationBinding"}, run: func(t *testing.T, store db.Storage) error {
 		RunRelayRejectsHeaderlessIssueEvents(t, store)
@@ -356,18 +340,9 @@ var storageScenarios = []Scenario{
 	{name: "run reference federation", methods: []string{"InsertRemoteEvent", "IngestFederationEvents"}, run: checkRunReferenceFederation},
 	{name: "run compacted provenance", methods: []string{"ResetFederatedProject", "MaterializeFederatedProject"}, runWithBackend: checkRunCompactedProvenance},
 	{name: "issue planning dates", methods: []string{"IssuePlanningDates"}, run: checkIssuePlanningDates},
-	{name: "native cron remote validation", methods: []string{}, runWithBackend: checkNativeCronValidation},
-	{name: "native cron adoption author", methods: []string{}, runWithBackend: checkNativeCronAdoptionAuthor},
-	{name: "federation repeated import", methods: []string{"IngestFederationEvents", "AdoptProjectIntoFederation", "CommentsByIssue", "LabelsByIssue"}, runWithBackend: checkFederationRepeatedImport},
-	{name: "federation repeated import placement", methods: []string{"IngestFederationEvents", "AdoptProjectIntoFederation", "ReadFederation", "LinksByIssue"}, runWithBackend: checkFederationRepeatedImportPlacement},
-	{name: "federation acknowledge push", methods: []string{"AcknowledgeFederationPush", "AdoptProjectIntoFederation", "InsertRemoteEvents", "EventsAfter", "FederationBindingByProject", "MaxEventID"}, run: checkFederationAcknowledgePush},
-	{name: "federation import issue held elsewhere", methods: []string{"IngestFederationEvents", "RemoveProject"}, runWithBackend: checkFederationImportIssueHeldElsewhere},
 	{name: "soft delete reason federates", methods: []string{"IngestFederationEvents", "SoftDeleteIssue", "EventsAfter"}, runWithBackend: checkSoftDeleteReasonFederates},
 	{name: "project purge retires hub binding", methods: []string{"PurgeProject", "RemoveProject", "EnableProjectFederation", "ListFederationEnrollments"}, run: checkProjectPurgeRetiresHubBinding},
 	{name: "project purge keeps spoke refusal", methods: []string{"PurgeProject", "AdoptProjectIntoFederation"}, run: checkProjectPurgeKeepsSpokeRefusal},
-	{name: "native cron federation", methods: []string{"ReadFederation"}, runWithBackend: checkNativeCronFederation},
-	{name: "native cron push", methods: []string{}, runWithBackend: checkNativeCronPush},
-	{name: "native cron definitions", methods: []string{"PutCronJob", "PutCronWorkflow", "CronJob", "CronWorkflow", "ListCronJobs", "ListCronWorkflows"}, run: checkNativeCronDefinitions},
 	{name: "mcp events activate", methods: []string{"ActivateMCPEventSubscription", "GetMCPEventSubscription", "ListMCPEventSubscriptions", "ImportMCPEventSubscription"}, run: checkMCPEventsActivate},
 	{name: "mcp events consent", methods: []string{"ImportMCPEventSubscription", "MCPEventConsentExists", "CountActiveMCPEventSubscriptions"}, run: checkMCPEventsConsent},
 	{name: "mcp events nullable round trip", methods: []string{"ImportMCPEventSubscription", "GetMCPEventSubscription", "ListDueMCPEventSubscriptions"}, run: checkMCPEventsNullableRoundTrip},
@@ -429,7 +404,6 @@ var storageScenarios = []Scenario{
 	{name: "external import status observation acknowledgement", methods: []string{"CreateProject", "ImportBatch", "ImportMappingBySource", "IssueByID", "ReopenIssue"}, run: checkImportStatusObservationAcknowledgement},
 	{name: "external import status keeps local closure", methods: []string{"CloseIssueWithEvents", "CreateProject", "ImportBatch", "ImportMappingBySource", "IssueByID"}, run: checkImportStatusKeepsLocalClosure},
 	{name: "external import keeps source actors in a relayed project", methods: []string{"CommentsByIssue", "CreateProject", "ImportBatch", "ImportMappingBySource", "IssueByID", "PinRootAuthority", "SetRelayBindingConfig", "UpsertFederationBinding"}, run: checkImportRelayActor},
-	{name: "issue status federation intent", methods: []string{"IngestFederationEvents", "MaterializeFederatedProject", "CreateIssue", "UpsertIssueSyncBinding"}, run: checkIssueStatusFederationIntent},
 	{name: "issue status native intent", methods: []string{"CloseIssueWithEvents", "ReopenIssue", "CreateIssue", "UpsertIssueSyncBinding"}, runWithBackend: checkIssueStatusNativeIntent},
 	{name: "issue status mapping reads", methods: []string{"CreateProject", "CreateIssue", "ClaimIssueSyncBinding", "UpsertIssueSyncBinding"}, run: checkIssueStatusMappingReads},
 	{name: "issue status mapping storage", methods: []string{"CreateProject", "CreateIssue", "UpsertImportMapping"}, run: checkIssueStatusMappingStorage},
@@ -439,49 +413,8 @@ var storageScenarios = []Scenario{
 	{name: "issue status archive fence", methods: []string{"CreateProject", "ClaimIssueSyncBinding", "UpsertIssueSyncBinding", "RemoveProject", "RestoreProject", "IssueSyncStatusByBinding"}, run: checkIssueStatusArchiveFence},
 	{name: "issue status locator", methods: []string{"CreateIssue", "CreateProject", "CloseIssue", "ClaimIssueSyncBinding", "SoftDeleteIssue", "UpsertIssueSyncBinding", "UpsertImportMapping"}, runWithBackend: checkIssueStatusLocator},
 	{name: "issue status locator providers", methods: []string{"CreateIssue", "CreateProject", "ClaimIssueSyncBinding", "UpsertIssueSyncBinding", "UpsertImportMapping"}, run: checkIssueStatusLocatorProviders},
-	{name: "federated move cron metadata", methods: []string{"DispatchRecurringCron", "IngestFederationEvents"}, run: checkFederatedMoveCronMetadata},
-	{name: "federated move guards", methods: []string{"AdvanceFederationPushCursor", "ClaimExternalRootBinding", "CreateComment", "CreateExternalRootBinding", "CreateFederationEnrollment", "CreateIssue", "CreateProject", "CreateRecurrence", "DisableFederationPushWhenSettled", "EditIssue", "EnableProjectFederation", "FederationBindingByProject", "FederationEnrollmentTransactionFence", "IngestFederationEvents", "IssueByID", "LeaveFederationReplica", "MaterializeNext", "MaxEventID", "MoveIssueProject", "ProjectByID", "RecordFederationQuarantine", "RemoveProject", "ReplaceFederationBoundActorWhenSettled", "SkipFederationQuarantine", "UpsertFederationBinding", "UpsertImportMapping", "UpsertIssueSyncBinding"}, runWithBackend: checkFederatedMoveGuards},
-	{name: "federated former project identity cleanup", methods: []string{"PurgeProject", "MergeProjects", "LeaveFederationReplica", "RemoveProject", "ResetFederatedProject"}, run: checkFederatedFormerProjectIdentityCleanup},
-	{name: "federated former project identity adoption", methods: []string{"AdoptProjectIntoFederation", "LeaveFederationReplica", "ResetFederatedProject"}, run: checkFederatedFormerProjectIdentityAdoption},
-	{name: "federated receiver departing references", methods: []string{"InsertRemoteEvents", "MaterializeFederatedProject", "IssueByShortID", "CreateIssue", "PurgeIssue", "MergeProjects"}, runWithBackend: checkFederatedReceiverDepartingReferences},
-	{name: "federated snapshot relocation boundaries", methods: []string{"InsertRemoteEvents", "MaterializeFederatedProject", "UpsertImportMapping", "CreateExternalRootBinding", "ClaimExternalRootBinding"}, run: checkFederatedSnapshotRelocationBoundaries},
-	{name: "federated snapshot relocates held issue", methods: []string{"InsertRemoteEvents", "MaterializeFederatedProject", "RefreshProjectFederationBaseline"}, runWithBackend: checkFederatedSnapshotRelocatesHeldIssue},
 	{name: "federated pulled move apply reset", methods: []string{"InsertRemoteEvents", "MaterializeFederatedProject", "PurgeResetCheck", "IssueByShortID"}, runWithBackend: checkFederatedPulledMoveApplyReset},
-	{name: "federated scoped move apply", methods: []string{"CreateProject", "CreateProjectWithUID", "CreateIssue", "CreateComment", "EnableProjectFederation", "UpsertFederationBinding", "IngestFederationEvents", "InsertRemoteEvents", "ReadFederation", "MaterializeFederatedProject", "PurgeResetCheck", "IssueByUID", "IssueByShortID", "CommentsByIssue"}, runWithBackend: checkFederatedScopedMoveApply},
-	{name: "federated moved issue current project reset", methods: []string{"IngestFederationEvents", "ReadFederation", "PurgeResetCheck"}, runWithBackend: checkFederatedMovedIssueCurrentProjectReset},
-	{name: "federated move author baseline", methods: []string{"RewriteAuthorIdentity", "MoveIssueProject", "ReadFederation", "MaterializeFederatedProject"}, runWithBackend: checkFederatedMoveAuthorBaseline},
-	{name: "federated move delivery", methods: []string{"IngestFederationEvents"}, run: checkFederatedMoveDelivery},
-	{name: "federated move reenrollment baseline", methods: []string{"AdvanceFederationPushCursor", "CreateProject", "CreateIssue", "EnableProjectFederation", "MoveIssueProject", "UpsertFederationBinding", "LeaveFederationReplica", "RemoveProject", "PurgeProject", "ReadFederation"}, run: checkFederatedMoveReenrollmentBaseline},
-	{name: "federated move acknowledgement retry", methods: []string{"IngestFederationEvents", "MoveIssueProject", "RevokeFederationEnrollment", "RemoveProject"}, run: checkFederatedMoveAcknowledgementRetry},
-	{name: "federated move snapshot authority", methods: []string{"CreateProject", "CreateIssue", "CreateComment", "EnableProjectFederation", "CreateFederationEnrollment", "IngestFederationEvents", "MaterializeFederatedProject"}, run: checkFederatedMoveSnapshotAuthority},
-	{name: "moved ordinary issue adoption", methods: []string{"CreateProject", "CreateIssue", "MoveIssueProject", "AdoptProjectIntoFederation", "IssueByUID", "PendingFederationPushEvents"}, run: checkMovedOrdinaryIssueAdoption},
-	{name: "federated cron run issue authority", methods: []string{"IngestFederationEvents", "MoveIssueProject", "ObserveCronRun"}, run: checkFederatedCronRunIssueAuthority},
-	{name: "federated reference batch authority", methods: []string{"IngestFederationEvents"}, run: checkFederatedReferenceBatchAuthority},
-	{name: "federated parent without reference controller", methods: []string{"IngestFederationEvents"}, run: checkFederatedParentWithoutReferenceController},
-	{name: "federated fresh current project authority", methods: []string{"IngestFederationEvents", "MoveIssueProject"}, run: checkFederatedFreshCurrentProjectAuthority},
-	{name: "federated partial not-enrolled ingest", methods: []string{"IngestFederationEvents", "AcknowledgeFederationPushEvents", "IsFederationEventAcknowledged", "MoveIssueProject"}, run: checkFederatedPartialNotEnrolledIngest},
 	{name: "federated move reset after acknowledged source leave", methods: []string{"CreateIssue", "CreateComment", "MoveIssueProject", "AdvanceFederationPushCursor", "LeaveFederationReplica", "ResetFederatedProject", "ResetFederatedProjectIfNoPendingPush", "EventsByUIDs"}, run: checkFederatedMoveResetAfterAcknowledgedSourceLeave},
-	{name: "federated overtaken move source leave", methods: []string{"CreateIssue", "CreateComment", "MoveIssueProject", "InsertRemoteEvents", "MaterializeFederatedProject", "LeaveFederationReplica", "RemoveProject", "DisableFederationPushWhenSettled", "AdvanceFederationPushCursor", "ResetFederatedProjectIfNoPendingPush", "PendingFederationPushEvents", "PendingFederationPushStats", "EventsByUIDs", "FederationBindingByProject", "ReplaceFederationBoundActorWhenSettled"}, runWithBackend: checkFederatedOvertakenMoveSourceLeave},
-	{name: "federated move reset retained link", methods: []string{"CreateLinkAndEvent", "ResetFederatedProject", "ResetFederatedProjectIfNoPendingPush"}, run: checkFederatedMoveResetRetainedLink},
-	{name: "federated move source reset", methods: []string{"ResetFederatedProject", "ResetFederatedProjectIfNoPendingPush"}, run: checkFederatedMoveSourceReset},
-	{name: "federated move detached destination", methods: []string{"LeaveFederationReplica", "MaterializeFederatedProject"}, run: checkFederatedMoveDetachedDestination},
-	{name: "federated move purge former streams", methods: []string{"PurgeIssue", "ReadFederation"}, run: checkFederatedMovePurgeFormerStreams},
-	{name: "federated move replay access revision", methods: []string{"IngestFederationEvents", "InsertRemoteEvents", "MaterializeFederatedProject"}, run: checkFederatedMoveReplayAccessRevision},
-	{name: "federated move replay embedding artifacts", methods: []string{"IngestFederationEvents", "InsertRemoteEvents", "MaterializeFederatedProject"}, run: checkFederatedMoveReplayEmbeddingArtifacts},
-	{name: "federated read pages", methods: []string{"ReadFederation"}, runWithBackend: func(t *testing.T, store db.Storage, backend Backend) error {
-		checkFederatedReadPages(t, store, backend)
-		return nil
-	}},
-	{name: "federated quiet poll feed", methods: []string{"ReadFederation", "MoveIssueProject", "PurgeIssue"}, runWithBackend: func(t *testing.T, store db.Storage, backend Backend) error {
-		checkFederatedQuietPollFeed(t, store, backend)
-		return nil
-	}},
-	{name: "federated move remote edit history", methods: []string{"AdvanceFederationPushCursor", "CreateProject", "CreateIssue", "EditIssue", "EventsByUIDs", "MoveIssueProject", "InsertRemoteEvents", "MaterializeFederatedProject", "ResetFederatedProject", "UpsertFederationBinding", "IssueByUID", "ReadFederation"}, runWithBackend: checkFederatedMoveRemoteEditHistory},
-	{name: "federated move snapshot retained comment edit", methods: []string{"CreateComment", "CreateFederationEnrollment", "CreateIssue", "CreateProject", "EnableProjectFederation", "IngestFederationEvents", "IssueByUID", "CommentsByIssue"}, run: checkFederatedMoveSnapshotRetainedCommentEdit},
-	{name: "federated move snapshot comment from repeated import", methods: []string{"CreateComment", "EditComment", "CreateFederationEnrollment", "CreateIssue", "CreateProject", "EnableProjectFederation", "IngestFederationEvents", "IssueByUID", "CommentsByIssue"}, run: checkFederatedMoveSnapshotCommentFromRepeatedImport},
-	{name: "federated move authoring gates", methods: []string{"MoveIssueProject", "SetRelayBindingConfig", "CreateRelayEnrollment", "InsertRemoteEvents"}, runWithBackend: checkFederatedMoveAuthoringGates},
-	{name: "federated issue move", methods: []string{"MoveIssueProject", "IngestFederationEvents", "InsertRemoteEvents", "ReadFederation", "MaterializeFederatedProject"}, runWithBackend: checkFederatedIssueMove},
-	{name: "same hub move gates", methods: []string{"MoveIssueProject"}, run: checkSameHubMoveGates},
 	{name: "issue move old refs", methods: []string{"MoveIssueProject"}, run: checkMoveOldRefs},
 	{name: "issue move reused old refs", methods: []string{"CreateProject", "CreateIssue", "MoveIssueProject", "IssueByShortID", "IssueByUID", "SoftDeleteIssue", "RestoreIssue", "PurgeIssue"}, run: checkMoveReusedOldRefs},
 	{name: "issue move tree external claim", methods: []string{"MoveIssueProject"}, run: checkMoveTreeExternalClaim},
@@ -782,17 +715,6 @@ var storageScenarios = []Scenario{
 		},
 	},
 	{
-		name: "archive and leave avoids relay debt",
-		methods: []string{
-			"CreateProject", "FederationBindingByProject", "LeaveFederationReplica", "PinRootAuthority", "RemoveProject",
-			"SetRelayBindingConfig", "UpsertFederationBinding",
-		},
-		run: func(t *testing.T, store db.Storage) error {
-			RunArchiveAndLeaveDoesNotCreateRelayDebt(t, store)
-			return nil
-		},
-	},
-	{
 		name: "issue create envelope",
 		methods: []string{
 			"CreateIssue", "CreateProject", "ListIssues", "MaxEventID",
@@ -829,7 +751,6 @@ var storageScenarios = []Scenario{
 		methods: []string{"ClaimOwner", "CreateIssue", "CreateProject", "ExpireAssignments", "IssueByID", "PatchIssueMetadata"},
 		run:     checkExpiredAssignmentAttentionHandoff,
 	},
-	{name: "expired assignment federation replay", runWithBackend: checkExpiredAssignmentFederationReplay},
 	{
 		name:    "expected owner unassign",
 		methods: []string{"CreateIssue", "CreateProject", "UnassignOwner"},
@@ -1160,11 +1081,6 @@ var storageScenarios = []Scenario{
 		runWithBackend: checkClaimViolationQueries,
 	},
 	{
-		name:    "federation spoke names",
-		methods: []string{"CreateProject", "RemoveProject", "PurgeProject", "CreateFederationEnrollment", "ListFederationSpokeNames", "SetFederationSpokeName", "ListFederationEnrollments", "ExportMeta", "ExportProjects", "ExportFederationEnrollments", "ImportReplay"},
-		run:     func(t *testing.T, store db.Storage) error { RunFederationSpokeNames(t, store); return nil },
-	},
-	{
 		name: "federation control lifecycle",
 		methods: []string{
 			"ActiveFederationQuarantine", "ActiveFederationQuarantinesByProject",
@@ -1206,21 +1122,6 @@ var storageScenarios = []Scenario{
 			"ListProjectFederationEnrollments", "RevokeFederationEnrollment",
 		},
 		run: checkProjectFederationEnrollmentScope,
-	},
-	{name: "federation rejoin cron dependents", run: checkFederationRejoinCronDependents},
-	{name: "federation rejoin reset retention", run: checkFederationRejoinResetRetention},
-	{name: "federation rejoin local events", run: checkFederationRejoinLocalEvents, methods: []string{"FederationKeptIssue", "HasKeptFederationEvents", "KeepFederationEventLocal", "KeepFederationDependentLocal"}},
-	{name: "federation rejoin move gate", run: checkFederationRejoinMoveGate},
-	{name: "federation rejoin comment reply", methods: []string{"KeepFederationCommentDependentLocal"}, run: checkFederationRejoinCommentReply},
-	{
-		name:    "federation materializing event",
-		methods: []string{"CreateProject", "CreateIssue", "UpsertFederationBinding", "MoveIssueProject", "PendingFederationPushEvents", "EventsAfter", "IsFederationEventAcknowledged", "AcknowledgeFederationPushEvents"},
-		run:     checkFederationMaterializingEvent,
-	},
-	{
-		name:    "federation push snapshot runs",
-		methods: []string{"CreateProject", "CreateIssue", "InsertRemoteEvent", "PendingFederationPushEvents"},
-		run:     checkFederationPushSnapshotRuns,
 	},
 	{
 		name: "federation event transport",
@@ -1272,14 +1173,6 @@ var storageScenarios = []Scenario{
 		run: checkFederationIngestLifecycle,
 	},
 	{
-		name: "federation ingest actor rebind retry",
-		methods: []string{
-			"CommentsByIssue", "CreateFederationEnrollment", "CreateProject", "EnableProjectFederation", "EventsByUIDs",
-			"IngestFederationEvents", "InsertRemoteEvent", "IssueByUID", "MaxEventID",
-		},
-		run: checkFederationIngestActorRebindRetry,
-	},
-	{
 		name: "federation adoption ingest lifecycle",
 		methods: []string{
 			"CreateFederationEnrollment", "CreateProject", "EnableProjectFederation",
@@ -1309,41 +1202,6 @@ var storageScenarios = []Scenario{
 			"PendingFederationPushStats", "ProjectByID", "RemoveProject",
 		},
 		run: checkFederationProjectAdoption,
-	},
-	{
-		name: "federation adoption after disconnect",
-		methods: []string{
-			"AckRelayDeliveries", "AdoptProjectIntoFederation", "ApplyUpstreamAttribution",
-			"CreateIssue", "CreateProject", "ExportAttribution", "ExportRelayState",
-			"LeaveFederationReplica", "PendingRelayDeliveries", "PinRootAuthority",
-			"RotateRootAuthority", "SetRelayBindingConfig", "UpsertFederationBinding",
-		},
-		run: checkFederationAdoptionAfterDisconnect,
-	},
-	{
-		name: "federation adoption project access",
-		methods: []string{
-			"AdoptProjectIntoFederation", "CreateProject", "CreateTeam", "ProjectAccessPolicy",
-			"ProjectAccessRevision", "SetProjectAccessPolicy",
-		},
-		run: func(t *testing.T, store db.Storage) error {
-			return checkAdoptionPreservesProjectAccessPolicy(t, store)
-		},
-	},
-	{
-		name: "federation enrollment project export",
-		methods: []string{
-			"CreateAPIToken", "CreateProject", "CreateRelayEnrollment", "ExportFederationEnrollments",
-			"ImportReplay", "PinRootAuthority", "UpsertFederationBinding",
-		},
-		runWithBackend: func(t *testing.T, store db.Storage, backend Backend) error {
-			return checkProjectScopedRelayEnrollmentExportRoundTrip(t, store, backend)
-		},
-	},
-	{
-		name:    "empty federation attachment",
-		methods: []string{"AdoptProjectIntoFederation", "CreateProjectAndEvent", "CreateIssue", "CreateRecurrence", "PatchProjectMetadata", "PendingFederationPushEvents", "EventsAfter", "ImportReplay"},
-		run:     checkEmptyFederationAttachment,
 	},
 	{
 		name: "external import lifecycle",
@@ -1535,7 +1393,8 @@ var storageScenarios = []Scenario{
 	},
 }
 
-type issueFixture struct {
+// IssueFixture is a project with one issue.
+type IssueFixture struct {
 	Project db.Project
 	Issue   db.Issue
 }

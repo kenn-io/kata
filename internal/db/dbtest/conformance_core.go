@@ -922,7 +922,7 @@ func checkIssueLifecycle(t *testing.T, store db.Storage) error {
 		event := NewRemoteEvent(t, project, &issue.UID, "issue.updated", "conformance-agent",
 			originUID, createdAt.UnixMilli(), jsontext.Value(`{"title":"relayed title"}`))
 		event.CreatedAt = createdAt
-		event.ContentHash = remoteEventHash(t, event)
+		event.ContentHash = RemoteEventHash(t, event)
 		inserted, err := store.InsertRemoteEvent(ctx, project.ID, event)
 		require.NoError(t, err)
 		require.True(t, inserted)

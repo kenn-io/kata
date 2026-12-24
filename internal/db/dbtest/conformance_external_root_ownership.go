@@ -441,7 +441,7 @@ func checkExternalRootContentOwnership(t *testing.T, store db.Storage, backend B
 
 		_, err = store.IngestFederationEvents(ctx, db.FederationIngestParams{
 			ProjectID: hubProject.ID, SpokeInstanceUID: spoke.InstanceUID(), BoundActor: "tester",
-			Events: []db.FederationIngestEvent{{SourceEventID: remoteEvent.ID, Event: remoteEventFromStored(*remoteEvent)}},
+			Events: []db.FederationIngestEvent{{SourceEventID: remoteEvent.ID, Event: RemoteEventFromStored(*remoteEvent)}},
 		})
 		assert.ErrorIs(t, err, db.ErrExternalRootContentOwned)
 		assert.ErrorIs(t, err, db.ErrFederationIngestValidation)
@@ -520,7 +520,7 @@ func checkExternalRootContentOwnership(t *testing.T, store db.Storage, backend B
 
 		_, err = store.IngestFederationEvents(ctx, db.FederationIngestParams{
 			ProjectID: hubProject.ID, SpokeInstanceUID: spoke.InstanceUID(), BoundActor: "tester",
-			Events: []db.FederationIngestEvent{{SourceEventID: remoteEvent.ID, Event: remoteEventFromStored(*remoteEvent)}},
+			Events: []db.FederationIngestEvent{{SourceEventID: remoteEvent.ID, Event: RemoteEventFromStored(*remoteEvent)}},
 		})
 		assert.ErrorIs(t, err, db.ErrExternalRootContentOwned)
 		assert.ErrorIs(t, err, db.ErrFederationIngestValidation)

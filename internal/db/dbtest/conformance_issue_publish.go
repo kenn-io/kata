@@ -54,7 +54,7 @@ func checkIssuePublishTransitions(t *testing.T, store db.Storage, backend Backen
 func publicationClaimFixture(t *testing.T, store db.Storage, config string) (db.IssuePublicationStore, db.IssuePublicationClaim) {
 	t.Helper()
 	ctx := t.Context()
-	f, err := createIssueFixture(ctx, store, "example-project", "Native title", "native-author", nil)
+	f, err := CreateIssueFixture(ctx, store, "example-project", "Native title", "native-author", nil)
 	require.NoError(t, err)
 	// Publishing must select Notion even when another provider was bound first.
 	_, err = store.UpsertIssueSyncBinding(ctx, db.UpsertIssueSyncBindingParams{ProjectID: f.Project.ID, Provider: "github", SourceKey: "github:example", RemoteID: "example", DisplayName: "Example", Config: []byte("{}"), IntervalSeconds: 60})
@@ -202,7 +202,7 @@ func checkIssuePublishRemoteClose(t *testing.T, _ db.Storage, backend Backend) e
 
 func checkIssuePublishLegacyAliasCollision(t *testing.T, store db.Storage, _ Backend) error {
 	ctx := t.Context()
-	fixture, err := createIssueFixture(ctx, store, "example-project", "Existing mapped issue", "worker", nil)
+	fixture, err := CreateIssueFixture(ctx, store, "example-project", "Existing mapped issue", "worker", nil)
 	require.NoError(t, err)
 	target, _, err := store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: fixture.Project.ID, Title: "Adoption target", Author: "worker"})
 	require.NoError(t, err)
@@ -567,7 +567,7 @@ func checkIssuePublishModeChangeDiscardsIntent(t *testing.T, store db.Storage, _
 // local move: the pending issue keeps its project and its recovery record.
 func checkIssuePublishFederatedMove(t *testing.T, store db.Storage, _ Backend) error {
 	ctx := t.Context()
-	source, target, issue, move := federatedRehomeFixture(t, store, "publication")
+	source, target, issue, move := FederatedRehomeFixture(t, store, "publication")
 	_, err := store.UpsertIssueSyncBinding(ctx, db.UpsertIssueSyncBindingParams{ProjectID: source.ID, Provider: "notion", SourceKey: "notion:example-source", RemoteID: "example-source", DisplayName: "Example", Config: []byte(`{}`), IntervalSeconds: 60})
 	require.NoError(t, err)
 	p := store.(db.IssuePublicationStore)
@@ -596,7 +596,7 @@ func checkIssuePublishFederatedMove(t *testing.T, store db.Storage, _ Backend) e
 // to an unrelated issue in the same project still applies.
 func checkIssuePublishUnrelatedFederatedEdit(t *testing.T, store db.Storage, _ Backend) error {
 	ctx := t.Context()
-	f, err := createIssueFixture(ctx, store, "publication-hub", "Pending publication", "worker", nil)
+	f, err := CreateIssueFixture(ctx, store, "publication-hub", "Pending publication", "worker", nil)
 	require.NoError(t, err)
 	other, _, err := store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: f.Project.ID, Title: "Unrelated", Author: "worker"})
 	require.NoError(t, err)

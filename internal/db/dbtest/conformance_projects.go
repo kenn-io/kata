@@ -669,7 +669,7 @@ func checkProjectMerge(t *testing.T, store db.Storage) error {
 	require.Len(t, events, 8)
 	assert.Equal(t, "project.merged", events[len(events)-1].Type)
 	for _, event := range events {
-		if _, _, err := db.ValidateRemoteEventContentHash(remoteEventFromStored(event)); err != nil {
+		if _, _, err := db.ValidateRemoteEventContentHash(RemoteEventFromStored(event)); err != nil {
 			return fmt.Errorf("validate merged event %s for federation: %w", event.UID, err)
 		}
 	}

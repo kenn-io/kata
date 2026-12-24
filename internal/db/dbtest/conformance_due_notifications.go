@@ -482,7 +482,7 @@ func checkScheduledReachedFloor(t *testing.T, store db.Storage) error {
 		"00000000000000000000000077", olderEdit.Event.HLCPhysicalMS, jsontext.Value(olderEdit.Event.Payload))
 	delayed.HLCCounter = olderEdit.Event.HLCCounter
 	delayed.CreatedAt = olderEdit.Event.CreatedAt
-	delayed.ContentHash = remoteEventHash(t, delayed)
+	delayed.ContentHash = RemoteEventHash(t, delayed)
 	require.True(t,
 		olderEdit.Event.HLCPhysicalMS < newerEdit.Event.HLCPhysicalMS ||
 			(olderEdit.Event.HLCPhysicalMS == newerEdit.Event.HLCPhysicalMS && olderEdit.Event.HLCCounter < newerEdit.Event.HLCCounter),

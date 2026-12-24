@@ -57,7 +57,7 @@ func RunRelayLegacyCachedResetPrivacy(t *testing.T, store db.Storage, writeMeta 
 	_, err = store.PendingRelayDeliveries(db.WithRelayRequestedEpoch(ctx, checkpoint.Translation.Authority.Epoch), binding, db.RelayStreamEvent, 1024)
 	require.NoError(t, err, "the spoke activates the prepared checkpoint")
 
-	legacy := legacyCheckpointWithEvent(t, checkpoint, pin, signingKey, remoteEventFromStored(unlinkEvent))
+	legacy := legacyCheckpointWithEvent(t, checkpoint, pin, signingKey, RemoteEventFromStored(unlinkEvent))
 	raw, err := json.Marshal(legacy)
 	require.NoError(t, err)
 	require.NoError(t, writeMeta(ctx, db.RelayResetMetadataPrefix+selected.UID+"."+binding, string(raw)))

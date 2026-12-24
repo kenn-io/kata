@@ -34,11 +34,11 @@ func RunRelayEventReleasePeerAccess(t *testing.T, store db.Storage, backend Back
 	_, _, err := store.CreateLinkAndEvent(db.WithRootAttribution(ctx, fixture.Signer, "member"), db.CreateLinkParams{FromIssueID: fixture.Issues[0].ID, ToIssueID: fixture.Issues[1].ID, Type: "parent", Author: "member"}, db.LinkEventParams{EventType: "issue.linked", EventIssueID: fixture.Issues[0].ID, Actor: "member", FromUID: fixture.Issues[0].UID, ToUID: fixture.Issues[1].UID})
 	require.NoError(t, err)
 	binding := fixture.Grant.Enrollment.RelayBindingUID
-	before := relayStateForBinding(t, store, binding)
+	before := RelayStateForBinding(t, store, binding)
 	out, err := store.PendingRelayDeliveries(rejectPeer, binding, db.RelayStreamEvent, 100)
 	require.ErrorIs(t, err, denied)
 	require.Empty(t, out)
-	require.Equal(t, before, relayStateForBinding(t, store, binding))
+	require.Equal(t, before, RelayStateForBinding(t, store, binding))
 	checks := 0
 	countPeer := db.WithProjectAccessTransactionCheck(features, func(_ context.Context, _ db.Transaction, uid string) error {
 		if uid == fixture.Projects[1].UID {

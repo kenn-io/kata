@@ -46,7 +46,7 @@ func checkPushedDefinitionAuthorship(t *testing.T, hub db.Storage) error {
 		event.Actor = "worker"
 		event.HLCPhysicalMS = physicalMS
 		event.Payload = jsontext.Value(raw)
-		resignNativeEvent(t, &event)
+		ResignNativeEvent(t, &event)
 		sourceEventID++
 		_, err = hub.IngestFederationEvents(ctx, db.FederationIngestParams{EventFeatures: db.CronEventFeature, ProjectID: project.ID, SpokeInstanceUID: spokeUID, BoundActor: "worker", Events: []db.FederationIngestEvent{{SourceEventID: sourceEventID, Event: event}}})
 		return err

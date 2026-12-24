@@ -13,7 +13,7 @@ func checkReadyAssignmentExpiry(t *testing.T, store db.Storage) error {
 	ctx := t.Context()
 	// Deliberately differs from wall time: all ownership decisions use At.
 	at := time.Date(2035, 1, 2, 12, 0, 0, 0, time.UTC)
-	fixture, err := createIssueFixture(ctx, store, "ready-assignment-project", "unassigned", "author", nil)
+	fixture, err := CreateIssueFixture(ctx, store, "ready-assignment-project", "unassigned", "author", nil)
 	require.NoError(t, err)
 	owner := "worker"
 	permanent, err := createFixtureIssue(ctx, store, fixture.Project.ID, "permanent", "author", &owner)
@@ -36,7 +36,7 @@ func checkReadyAssignmentExpiry(t *testing.T, store db.Storage) error {
 	blocked := timed("blocked", at.Add(-time.Second))
 	_, err = store.CreateLink(ctx, db.CreateLinkParams{FromIssueID: permanent.ID, ToIssueID: blocked.ID, Type: "blocks", Author: "author"})
 	require.NoError(t, err)
-	other, err := createIssueFixture(ctx, store, "other-ready-assignment-project", "other expired", "author", nil)
+	other, err := CreateIssueFixture(ctx, store, "other-ready-assignment-project", "other expired", "author", nil)
 	require.NoError(t, err)
 	_, err = store.ClaimOwner(ctx, db.ClaimOwnerParams{IssueID: other.Issue.ID, Actor: owner, TTL: time.Hour, Now: at.Add(-2 * time.Hour)})
 	require.NoError(t, err)

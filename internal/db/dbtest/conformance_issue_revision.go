@@ -872,10 +872,10 @@ func checkIssueRevisionFederationParity(t *testing.T, store db.Storage) error {
 	require.NoError(t, err)
 
 	seed := func(issueUID, title string, clock int64) {
-		fields := issueDocumentFields(issueUID, "remote")
+		fields := IssueDocumentFields(issueUID, "remote")
 		fields["title"] = title
 		fields["updated_at"] = "2026-05-23T12:10:00.000Z"
-		ev := NewRemoteEvent(t, project, &issueUID, "issue.snapshot", "remote", origin, clock, marshalIssueDocument(t, fields))
+		ev := NewRemoteEvent(t, project, &issueUID, "issue.snapshot", "remote", origin, clock, MarshalIssueDocument(t, fields))
 		inserted, insErr := store.InsertRemoteEvent(ctx, project.ID, ev)
 		require.NoError(t, insErr)
 		require.True(t, inserted)
@@ -975,7 +975,7 @@ func checkIssueRevisionFederationParity(t *testing.T, store db.Storage) error {
 	// explicit UTC offset) must not rewrite the link or bump endpoint revisions
 	// on either full materialization or incremental ingest.
 	snapWithLink := func(clock int64, linkCreatedAt string) db.RemoteEvent {
-		fields := issueDocumentFields(uidA, "remote")
+		fields := IssueDocumentFields(uidA, "remote")
 		fields["title"] = "issue-a"
 		fields["updated_at"] = "2026-05-23T12:17:00.000Z"
 		fields["labels"] = []string{"review-ready"}
@@ -983,7 +983,7 @@ func checkIssueRevisionFederationParity(t *testing.T, store db.Storage) error {
 			"type": "blocks", "to_issue_uid": uidB,
 			"author": "remote-2", "created_at": linkCreatedAt,
 		}}
-		return NewRemoteEvent(t, project, &uidA, "issue.snapshot", "remote", origin, clock, marshalIssueDocument(t, fields))
+		return NewRemoteEvent(t, project, &uidA, "issue.snapshot", "remote", origin, clock, MarshalIssueDocument(t, fields))
 	}
 	inserted, err = store.InsertRemoteEvent(ctx, project.ID, snapWithLink(106, "2026-05-23T12:15:00.120Z"))
 	require.NoError(t, err)
@@ -1060,10 +1060,10 @@ func checkIssueRevisionFederationParity(t *testing.T, store db.Storage) error {
 	require.NoError(t, err)
 	uidC, err := uid.New()
 	require.NoError(t, err)
-	peerFields := issueDocumentFields(uidC, "remote")
+	peerFields := IssueDocumentFields(uidC, "remote")
 	peerFields["title"] = "peer-issue-c"
 	peerFields["updated_at"] = "2026-05-23T12:10:00.000Z"
-	peerSnap := NewRemoteEvent(t, peerProject, &uidC, "issue.snapshot", "remote", origin, 112, marshalIssueDocument(t, peerFields))
+	peerSnap := NewRemoteEvent(t, peerProject, &uidC, "issue.snapshot", "remote", origin, 112, MarshalIssueDocument(t, peerFields))
 	inserted, err = store.InsertRemoteEvent(ctx, peerProject.ID, peerSnap)
 	require.NoError(t, err)
 	require.True(t, inserted)

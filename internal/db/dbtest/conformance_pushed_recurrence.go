@@ -127,7 +127,7 @@ func checkPushedCloseBeforeSnapshot(t *testing.T, store db.Storage) error {
 	require.NoError(t, err)
 	late := NewRemoteEvent(t, p, &task.UID, "issue.closed", "worker", peer, closed[0].HLCPhysicalMS, jsontext.Value(`{"reason":"wontfix","closed_at":"2026-10-19T12:00:00Z"}`))
 	late.HLCCounter = closed[0].HLCCounter + 1
-	late.ContentHash = remoteEventHash(t, late)
+	late.ContentHash = RemoteEventHash(t, late)
 	result, err := store.IngestFederationEvents(ctx, db.FederationIngestParams{ProjectID: p.ID, SpokeInstanceUID: peer, Events: []db.FederationIngestEvent{{Event: late, SourceEventID: 1}}})
 	require.NoError(t, err)
 	require.EqualValues(t, 1, result.Accepted)

@@ -204,7 +204,7 @@ func runRelayDirectSpokePeerLinkInterop(t *testing.T, backend Backend) {
 	initialLink := NewRemoteEvent(t, projA, &issueA.UID, "issue.linked", "member", rootUID, time.Now().UTC().UnixMilli(),
 		jsontext.Value(`{"issue_uid":"`+issueA.UID+`","from_uid":"`+issueA.UID+`","to_uid":"`+issueB.UID+`","type":"related"}`))
 	initialLink.RelatedIssueUID = &issueB.UID
-	initialLink.ContentHash = remoteEventHash(t, initialLink)
+	initialLink.ContentHash = RemoteEventHash(t, initialLink)
 	_, err = spoke.InsertRemoteEvents(ctx, projA.ID, []db.RemoteEvent{initialLink})
 	require.NoError(t, err)
 	require.NoError(t, spoke.MaterializeFederatedProject(ctx, projA.ID))
@@ -246,7 +246,7 @@ func runRelayDirectSpokePeerLinkInterop(t *testing.T, backend Backend) {
 	blocksLink := NewRemoteEvent(t, projA, &issueA.UID, "issue.linked", "member", rootUID, time.Now().UTC().Add(time.Second).UnixMilli(),
 		jsontext.Value(`{"issue_uid":"`+issueA.UID+`","from_uid":"`+issueA.UID+`","to_uid":"`+issueB.UID+`","type":"blocks"}`))
 	blocksLink.RelatedIssueUID = &issueB.UID
-	blocksLink.ContentHash = remoteEventHash(t, blocksLink)
+	blocksLink.ContentHash = RemoteEventHash(t, blocksLink)
 	body, err := db.EncodeRelaySourceEvent(blocksLink)
 	require.NoError(t, err)
 	env, err := db.SealRelayEnvelope(db.RelayEnvelope{
@@ -268,7 +268,7 @@ func runRelayDirectSpokePeerLinkInterop(t *testing.T, backend Backend) {
 	forged := NewRemoteEvent(t, projA, &issueA.UID, "issue.linked", "member", otherPeerUID, time.Now().UTC().Add(2*time.Second).UnixMilli(),
 		jsontext.Value(`{"issue_uid":"`+issueA.UID+`","from_uid":"`+issueA.UID+`","to_uid":"`+issueB.UID+`","type":"parent"}`))
 	forged.RelatedIssueUID = &issueB.UID
-	forged.ContentHash = remoteEventHash(t, forged)
+	forged.ContentHash = RemoteEventHash(t, forged)
 	forgedBody, err := db.EncodeRelaySourceEvent(forged)
 	require.NoError(t, err)
 	forgedEnv, err := db.SealRelayEnvelope(db.RelayEnvelope{
@@ -291,7 +291,7 @@ func runRelayDirectSpokePeerLinkInterop(t *testing.T, backend Backend) {
 			bad := NewRemoteEvent(t, projA, &issueA.UID, "issue.linked", "member", rootUID, time.Now().UTC().Add(3*time.Second).UnixMilli(),
 				jsontext.Value(`{"issue_uid":"`+issueA.UID+`","from_uid":"`+issueA.UID+`","to_uid":"`+target.UID+`","type":"related"}`))
 			bad.RelatedIssueUID = &target.UID
-			bad.ContentHash = remoteEventHash(t, bad)
+			bad.ContentHash = RemoteEventHash(t, bad)
 			badBody, err := db.EncodeRelaySourceEvent(bad)
 			require.NoError(t, err)
 			badEnv, err := db.SealRelayEnvelope(db.RelayEnvelope{
