@@ -11,9 +11,11 @@ import (
 
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/stretchr/testify/require"
+
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/daemon"
 	"go.kenn.io/kata/internal/daemon/daemontest"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/dbtest"
 	"go.kenn.io/kata/internal/db/pgstore"
@@ -23,18 +25,18 @@ type relayPeerHost struct {
 	peer     string
 	store    db.Storage
 	mode     string
-	requests []daemon.HostFederationAccessRequest
+	requests []httpd.HostFederationAccessRequest
 	cleaned  int
 	attempts int
 }
 
-func (h *relayPeerHost) AuthorizeFederation(_ context.Context, request daemon.HostFederationAccessRequest) (daemon.HostFederationAccessDecision, error) {
+func (h *relayPeerHost) AuthorizeFederation(_ context.Context, request httpd.HostFederationAccessRequest) (httpd.HostFederationAccessDecision, error) {
 	h.requests = append(h.requests, request)
 	if request.Project.UID == h.peer {
 		if h.mode == "retry-cleanup-failed" {
 			h.attempts++
 			if h.attempts == 1 {
-				return daemon.HostFederationAccessDecision{TransactionFence: func(context.Context, db.Transaction) error {
+				return httpd.HostFederationAccessDecision{TransactionFence: func(context.Context, db.Transaction) error {
 					return db.AfterTransactionRollback(&pgconn.PgError{Code: "40001"}, func(context.Context) error {
 						h.cleaned++
 						return errors.New("cleanup failed")
@@ -44,15 +46,15 @@ func (h *relayPeerHost) AuthorizeFederation(_ context.Context, request daemon.Ho
 		}
 		switch h.mode {
 		case "denied":
-			return daemon.HostFederationAccessDecision{}, daemon.ErrHostAccessDenied
+			return httpd.HostFederationAccessDecision{}, httpd.ErrHostAccessDenied
 		case "unavailable":
-			return daemon.HostFederationAccessDecision{}, errors.New("host unavailable")
+			return httpd.HostFederationAccessDecision{}, errors.New("host unavailable")
 		case "fence-denied", "cleanup-failed":
-			return daemon.HostFederationAccessDecision{TransactionFence: func(ctx context.Context, tx db.Transaction) error {
+			return httpd.HostFederationAccessDecision{TransactionFence: func(ctx context.Context, tx db.Transaction) error {
 				if _, err := tx.ExecContext(ctx, fmt.Sprintf("UPDATE projects SET name = 'relay-peer-probe' WHERE id = %d", request.Project.ID)); err != nil {
 					return err
 				}
-				return db.AfterTransactionRollback(daemon.ErrHostAccessDenied, func(ctx context.Context) error {
+				return db.AfterTransactionRollback(httpd.ErrHostAccessDenied, func(ctx context.Context) error {
 					h.cleaned++
 					project, err := h.store.ProjectByUID(ctx, h.peer)
 					if err != nil {
@@ -69,14 +71,14 @@ func (h *relayPeerHost) AuthorizeFederation(_ context.Context, request daemon.Ho
 			}}, nil
 		}
 	}
-	return daemon.HostFederationAccessDecision{TransactionFence: func(context.Context, db.Transaction) error { return nil }}, nil
+	return httpd.HostFederationAccessDecision{TransactionFence: func(context.Context, db.Transaction) error { return nil }}, nil
 }
 
 func TestRelayPeerAccessHTTP(t *testing.T) {
 	projectAccessBackends(t, func(t *testing.T, store db.Storage) {
 		fixture := dbtest.NewRelaySharedAccessFixture(t, store)
 		host := &relayPeerHost{peer: fixture.Projects[1].UID, store: store}
-		server := daemon.NewServer(daemon.ServerConfig{DB: store, HostFederationAccess: host, RootSigning: daemon.NewRootSigning(fixture.Signer), Auth: config.AuthConfig{Token: "bootstrap-test-token", RequireTokenIdentity: true}})
+		server := daemon.NewServer(httpd.Config{DB: store, HostFederationAccess: host, RootSigning: httpd.NewRootSigning(fixture.Signer), Auth: config.AuthConfig{Token: "bootstrap-test-token", RequireTokenIdentity: true}})
 		t.Cleanup(func() { require.NoError(t, server.Close()) })
 		endpoint := httptest.NewServer(server.Handler())
 		t.Cleanup(endpoint.Close)

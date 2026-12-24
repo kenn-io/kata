@@ -3,6 +3,8 @@ package daemon
 import (
 	"bytes"
 	"maps"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"slices"
 	"strings"
@@ -10,6 +12,9 @@ import (
 
 	"github.com/danielgtaylor/huma/v2"
 	"github.com/stretchr/testify/require"
+
+	"go.kenn.io/kata/internal/daemon/httpd"
+	"go.kenn.io/kata/internal/testenv"
 )
 
 // artifactPath is the committed OpenAPI schema, relative to this package dir.
@@ -444,4 +449,26 @@ func TestOpenAPICronStatisticsNulls(t *testing.T) {
 	bucket := doc.Components.Schemas.Map()["RunStatBucket"]
 	require.NotNil(t, bucket)
 	require.True(t, bucket.Properties["median_duration_seconds"].Nullable)
+}
+
+func TestServerServesOpenAPIYAML(t *testing.T) {
+	srv := testenv.NewServer(httpd.Config{})
+	t.Cleanup(func() { _ = srv.Close() })
+
+	rr := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(rr, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/openapi.yaml", nil))
+
+	if rr.Code != http.StatusOK {
+		t.Fatalf("GET /openapi.yaml status = %d, want %d; body: %s", rr.Code, http.StatusOK, rr.Body.String())
+	}
+	if got := rr.Header().Get("Content-Type"); got != "application/openapi+yaml" {
+		t.Fatalf("Content-Type = %q, want application/openapi+yaml", got)
+	}
+	want, err := OpenAPIYAML()
+	if err != nil {
+		t.Fatalf("OpenAPIYAML: %v", err)
+	}
+	if !bytes.Equal(rr.Body.Bytes(), want) {
+		t.Fatal("GET /openapi.yaml did not return the daemon OpenAPI YAML")
+	}
 }

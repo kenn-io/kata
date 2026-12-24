@@ -454,8 +454,8 @@ jobs:
       - name: Test ANSI screenshot normalizer
         run: python3 -m unittest discover -s docs/screenshots -p test_normalize_ansi.py
 
-      # Tests in a package run one at a time, so cmd/kata alone would set the length
-      # of this step. Run it in two processes beside the other packages.
+      # These two CLI packages run beside the others because they skip every test with
+      # Postgres in its name. Elsewhere such a test can run without a database.
       - name: Run tests
         env:
           KATA_TEST_FAST_SQLITE: "1"
@@ -517,13 +517,11 @@ jobs:
               --rerun-fails-report "gotestsum/$name-reruns.txt" \
               --packages "$packages" -- -count=1 "$@"
           }
-          cli_package=$(go list ./cmd/kata)
+          postgres_commands=$(go list ./internal/cli/daemoncmd ./internal/cli/transfercmd)
           # shellcheck disable=SC2086 # POSTGRES_PACKAGES holds several arguments.
           postgres_packages=$(go list $POSTGRES_PACKAGES)
-          packages=$(go list ./... | grep -vxF -e "$cli_package" -e "$postgres_packages")
-          shard='^Test[G-S]'
-          run_tests go-cli-1 ./cmd/kata -run "$shard" -skip "Postgres|$POSTGRES_TESTS" > "$RUNNER_TEMP/go-cli-1.log" 2>&1 & cli_1=$!
-          run_tests go-cli-2 ./cmd/kata -skip "$shard|Postgres|$POSTGRES_TESTS" > "$RUNNER_TEMP/go-cli-2.log" 2>&1 & cli_2=$!
+          packages=$(go list ./... | grep -vxF -e "$postgres_commands" -e "$postgres_packages")
+          run_tests go-cli "$postgres_commands" -skip "Postgres|$POSTGRES_TESTS" > "$RUNNER_TEMP/go-cli.log" 2>&1 & cli=$!
           failed=0
           run_tests go "$packages" -skip "$POSTGRES_TESTS" || failed=1
           # Most pull requests do not start the PostgreSQL job. Run what it would have run
@@ -532,16 +530,15 @@ jobs:
             export KATA_TEST_POSTGRES_AUTO_CONTAINER=0
             run_tests go-no-postgres "$POSTGRES_PACKAGES" || failed=1
             # Keep these packages aligned with the PostgreSQL job's single tests.
-            run_tests go-no-postgres-single "./cmd/kata ./internal/client ./internal/daemon ./internal/federation
+            run_tests go-no-postgres-single "./internal/cli/daemoncmd ./internal/cli/transfercmd ./internal/client ./internal/daemon/issueapi ./internal/federation
               ./internal/mcp ./internal/rootbridge" -run "Postgres|$POSTGRES_TESTS" || failed=1
           fi
-          wait "$cli_1" || failed=1
-          wait "$cli_2" || failed=1
-          cat "$RUNNER_TEMP/go-cli-1.log" "$RUNNER_TEMP/go-cli-2.log"
+          wait "$cli" || failed=1
+          cat "$RUNNER_TEMP/go-cli.log"
           exit "$failed"
 
       - name: Upload Go test results
-        if: failure() || github.run_attempt > 1 || hashFiles('gotestsum/go-reruns.txt', 'gotestsum/go-no-postgres*-reruns.txt', 'gotestsum/go-cli-*-reruns.txt') != ''
+        if: failure() || github.run_attempt > 1 || hashFiles('gotestsum/go-reruns.txt', 'gotestsum/go-no-postgres*-reruns.txt', 'gotestsum/go-cli-reruns.txt') != ''
         uses: actions/upload-artifact@v7.0.2
         with:
           name: gotestsum-go-attempt-${{ github.run_attempt }}
@@ -549,8 +546,7 @@ jobs:
             gotestsum/go.json
             gotestsum/go-no-postgres.json
             gotestsum/go-no-postgres-single.json
-            gotestsum/go-cli-1.json
-            gotestsum/go-cli-2.json
+            gotestsum/go-cli.json
           retention-days: 14
           if-no-files-found: ignore
 
@@ -671,7 +667,7 @@ jobs:
       - name: Compile shared test packages
         run: |
           mkdir -p "$RUNNER_TEMP/shared-tests"
-          for package in ./internal/daemon ./internal/db/pgstore ./cmd/kata; do
+          for package in ./internal/daemon ./internal/db/pgstore ./internal/cli/setupcmd; do
             go test -c -o "$RUNNER_TEMP/shared-tests/" "$package"
           done
 
@@ -698,7 +694,7 @@ jobs:
           check native-agent-plugins go tool gotestsum --format pkgname-and-test-fails --format-icons text \
             --jsonfile gotestsum/native-agent-plugins.json --rerun-fails=2 \
             --rerun-fails-report gotestsum/native-agent-plugins-reruns.txt \
-            --packages ./cmd/kata -- -count=1 -v -run "$native_tests"
+            --packages ./internal/cli/setupcmd -- -count=1 -v -run "$native_tests"
           # The merge queue leaves the stress tests to pull requests and main.
           # Cold CLI compilation inside the harness shares Go's package timeout.
           if [ "$GITHUB_EVENT_NAME" != merge_group ]; then
@@ -798,7 +794,7 @@ jobs:
           retention-days: 14
           if-no-files-found: ignore
 
-      # PostgreSQL tests in cmd/kata carry Postgres in their name or are in POSTGRES_TESTS.
+      # PostgreSQL tests in internal/cli carry Postgres in their name or are in POSTGRES_TESTS.
       - name: Run PostgreSQL CLI tests and single tests
         env: *postgres-test-env
         run: >-
@@ -806,7 +802,7 @@ jobs:
           go tool gotestsum --format pkgname-and-test-fails --format-icons text
           --jsonfile "gotestsum/postgres-pg17-cli.json" --rerun-fails=2
           --rerun-fails-report "gotestsum/postgres-pg17-cli-reruns.txt"
-          --packages "./cmd/kata ./internal/client ./internal/daemon ./internal/federation
+          --packages "./internal/cli/daemoncmd ./internal/cli/transfercmd ./internal/client ./internal/daemon/issueapi ./internal/federation
           ./internal/mcp ./internal/rootbridge ./e2e" -- -count=1 -p 4 -run "Postgres|$POSTGRES_TESTS"
 
       - name: Upload PostgreSQL CLI test results
@@ -890,8 +886,8 @@ jobs:
           KATA_TEST_FAST_SQLITE: "1"
           GOGC: ${{ github.event_name == 'merge_group' && '100' || '400' }}
         run: |
-          cli_package=$(go list ./cmd/kata)
-          packages=$(go list ./... | grep -vx "$cli_package")
+          cli_packages=$(go list ./internal/cli/...)
+          packages=$(go list ./... | grep -vxF "$cli_packages")
           env -u KATA_AUTH_TOKEN go tool gotestsum --format pkgname-and-test-fails --format-icons text \
             --jsonfile "gotestsum/windows.json" --rerun-fails=2 \
             --rerun-fails-report "gotestsum/windows-reruns.txt" \
@@ -906,9 +902,8 @@ jobs:
           retention-days: 14
           if-no-files-found: ignore
 
-      # These tests change process-wide environment variables, so they cannot run in
-      # parallel inside one process. The name ranges split measured Windows test time
-      # evenly. The last process also runs fuzz tests and examples.
+      # These tests change process-wide environment variables, so tests in one package
+      # cannot run in parallel. The packages can.
       - name: Run CLI tests
         if: matrix.cli
         shell: bash
@@ -916,30 +911,17 @@ jobs:
           KATA_TEST_FAST_SQLITE: "1"
           GOGC: ${{ github.event_name == 'merge_group' && '100' || '400' }}
         run: |
-          mkdir -p gotestsum
-          run_tests() {
-            local name=$1
-            shift
-            env -u KATA_AUTH_TOKEN go tool gotestsum --format pkgname-and-test-fails --format-icons text \
-              --jsonfile "gotestsum/$name.json" --rerun-fails=2 \
-              --rerun-fails-report "gotestsum/$name-reruns.txt" \
-              --packages ./cmd/kata -- -timeout 15m -vet=off "$@"
-          }
-          run_tests windows-cli-1 -run '^Test[A-C]' > "$RUNNER_TEMP/windows-cli-1.log" 2>&1 & cli_1=$!
-          run_tests windows-cli-2 -run '^Test[D-H]' > "$RUNNER_TEMP/windows-cli-2.log" 2>&1 & cli_2=$!
-          failed=0
-          run_tests windows-cli-3 -skip '^Test[A-H]' || failed=1
-          wait "$cli_1" || failed=1
-          wait "$cli_2" || failed=1
-          cat "$RUNNER_TEMP/windows-cli-1.log" "$RUNNER_TEMP/windows-cli-2.log"
-          exit "$failed"
+          env -u KATA_AUTH_TOKEN go tool gotestsum --format pkgname-and-test-fails --format-icons text \
+            --jsonfile "gotestsum/windows-cli.json" --rerun-fails=2 \
+            --rerun-fails-report "gotestsum/windows-cli-reruns.txt" \
+            --packages "./internal/cli/..." -- -timeout 15m -p 3 -vet=off
 
       - name: Upload Windows CLI test results
-        if: ${{ matrix.cli && (failure() || github.run_attempt > 1 || hashFiles('gotestsum/windows-cli-*-reruns.txt') != '') }}
+        if: ${{ matrix.cli && (failure() || github.run_attempt > 1 || hashFiles('gotestsum/windows-cli-reruns.txt') != '') }}
         uses: actions/upload-artifact@v7.0.2
         with:
           name: gotestsum-windows-cli-attempt-${{ github.run_attempt }}
-          path: gotestsum/windows-cli-*.json
+          path: gotestsum/windows-cli.json
           retention-days: 14
           if-no-files-found: ignore
 
