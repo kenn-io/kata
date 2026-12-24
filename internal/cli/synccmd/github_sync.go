@@ -43,6 +43,8 @@ type githubSyncOnceBody struct {
 		Unchanged int `json:"unchanged"`
 		Comments  int `json:"comments"`
 		Links     int `json:"links"`
+
+		Items []generated.ImportItemResult `json:"items"`
 	} `json:"import"`
 }
 
@@ -340,7 +342,7 @@ func githubSyncPrintOnceBody(w io.Writer, bs []byte) error {
 		if err := githubSyncPrintAgent(w, "once", body.Status, body.Binding, body.StatusUpdated); err != nil {
 			return err
 		}
-		return nil
+		return cli.PrintSkippedImportParents(w, body.Import.Items)
 	}
 	_, err := fmt.Fprintf(w,
 		"GitHub sync ran: created=%d updated=%d unchanged=%d comments=%d links=%d status_updated=%d\n",
@@ -348,7 +350,10 @@ func githubSyncPrintOnceBody(w io.Writer, bs []byte) error {
 	if err == nil && body.Status.LastError != "" {
 		_, err = fmt.Fprintf(w, "Warning: %s\n", textsafe.Block(body.Status.LastError))
 	}
-	return err
+	if err != nil {
+		return err
+	}
+	return cli.PrintSkippedImportParents(w, body.Import.Items)
 }
 
 func githubSyncPrintAgent(w io.Writer, action string, status githubSyncStatusOut, binding *githubSyncBindingOut, statusUpdated ...int) error {

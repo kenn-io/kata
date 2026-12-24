@@ -1994,6 +1994,59 @@ func TestRunnerIncrementalParentScopeUsesCursorAndEligibleIssueNumbers(t *testin
 	assert.Equal(t, cutoff, *h.fetcher.issueCalls[0].since)
 }
 
+// Removing the conflicting local parent changes nothing on GitHub, so the run
+// itself has to remember which child to check again.
+func TestRunnerRetriesParentSkippedForLocalCycle(t *testing.T) {
+	h := newRunnerHarness(t)
+	setParentRunnerConfig(t, h, true, nil)
+	old := h.now.Add(-time.Hour)
+	batch := BuildImportBatch(h.binding.SourceKey, []Issue{testIssue(101, 1, "alpha", old), testIssue(102, 2, "beta", old)}, nil, h.now)
+	batch.ProjectID = h.project.ID
+	_, _, err := h.db.ImportBatch(h.ctx, batch)
+	require.NoError(t, err)
+	recordSuccessfulCursor(h.ctx, t, h.db, h.binding.ID, h.now.Add(-10*time.Minute))
+	issueID := func(externalID string) int64 {
+		mapping, err := h.db.ImportMappingBySource(h.ctx, h.project.ID, h.binding.SourceKey, "issue", externalID)
+		require.NoError(t, err)
+		require.NotNil(t, mapping.IssueID)
+		return *mapping.IssueID
+	}
+	local, err := h.db.CreateLink(h.ctx, db.CreateLinkParams{
+		FromIssueID: issueID("issue-id:101"), ToIssueID: issueID("issue-id:102"), Type: "parent", Author: "user-a",
+	})
+	require.NoError(t, err)
+
+	run := func(issues ...Issue) (RunResult, []int) {
+		h.advance(10 * time.Minute)
+		h.fetcher.issues = issues
+		h.fetcher.parentRequests = nil
+		result, err := h.runner.RunOnce(h.ctx, h.binding.ID)
+		require.NoError(t, err)
+		require.Len(t, h.fetcher.parentRequests, 1)
+		return result, h.fetcher.parentRequests[0].IssueNumbers
+	}
+	h.fetcher.parentDataSet = true
+	h.fetcher.parentData = ParentData{
+		Scan: ParentScanIncremental, ScannedChildIDs: map[int]int64{2: 102}, ParentByChild: map[int]int64{2: 101},
+	}
+	result, _ := run(testIssue(103, 3, "gamma", h.now))
+	assert.Equal(t, 1, result.Import.Created, "the rest of the batch must import")
+	assertNoParent(t, h, "issue-id:102")
+
+	_, requested := run()
+	assert.Equal(t, []int{2}, requested)
+	assertNoParent(t, h, "issue-id:102")
+
+	require.NoError(t, h.db.DeleteLinkByID(h.ctx, local.ID))
+	_, requested = run()
+	assert.Equal(t, []int{2}, requested)
+	assertSourceParent(t, h, "issue-id:102", "issue-id:101")
+
+	h.fetcher.parentData = ParentData{Scan: ParentScanIncremental}
+	_, requested = run()
+	assert.Empty(t, requested, "an applied link needs no further check")
+}
+
 func TestRunnerIncrementalParentReconcilesEventOnlyChildOutsideCutoff(t *testing.T) {
 	for _, parent := range []int64{0, 103} {
 		t.Run(fmt.Sprint(parent), func(t *testing.T) {

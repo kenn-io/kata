@@ -135,9 +135,10 @@ type ImportBatchParams struct {
 	// with their issue import so retries cannot replay them over a later local
 	// status change.
 	ImportStatusObservations map[string]IssueStatusObservation
-	// PreserveLocalParentConflicts leaves an existing local parent in place when
-	// a source-managed parent insert would create a second parent. Generic
-	// imports report ErrParentAlreadySet by default.
+	// PreserveLocalParentConflicts skips a source-managed parent link that would
+	// give an issue a second parent or close a parent cycle, and names a
+	// cycle-closing link in ImportItemResult.Reason. Generic imports report
+	// ErrParentAlreadySet or ErrParentCycle by default.
 	PreserveLocalParentConflicts bool
 	Items                        []ImportItem
 }
@@ -224,8 +225,8 @@ type ImportBatchResult struct {
 }
 
 // ImportItemResult is the per-item entry in ImportBatchResult.Items. Status is
-// "created", "updated", or "unchanged"; Reason carries an optional rationale
-// (e.g. "local newer").
+// "created", "updated", or "unchanged"; Reason is set only when the item's
+// parent link was skipped because it would close a parent cycle.
 type ImportItemResult struct {
 	ExternalID   string `json:"external_id"`
 	IssueShortID string `json:"issue_short_id"`

@@ -11,10 +11,10 @@ import (
 )
 
 // checkImportParentCycle pins that a source import refuses a parent link that
-// would close a cycle with a local parent link, and rolls back the whole
-// batch. The existing-parent check still runs first: when the importing child
-// already has a local parent, that conflict wins (and PreserveLocalParentConflicts
-// skips it) before the cycle walk is reached.
+// would close a cycle with local parent links, and rolls back the whole batch.
+// Under PreserveLocalParentConflicts only that link is skipped and reported,
+// and a later import adds it once the local parent is gone. The existing-parent
+// check still runs first.
 func checkImportParentCycle(t *testing.T, store db.Storage) error {
 	t.Helper()
 	ctx := t.Context()
@@ -26,6 +26,7 @@ func checkImportParentCycle(t *testing.T, store db.Storage) error {
 	items := []db.ImportItem{
 		{ExternalID: "issue-a", Title: "Issue A", Author: "user-a", Status: "open", CreatedAt: at, UpdatedAt: at},
 		{ExternalID: "issue-c", Title: "Issue C", Author: "user-a", Status: "open", CreatedAt: at, UpdatedAt: at},
+		{ExternalID: "issue-mid", Title: "Issue Mid", Author: "user-a", Status: "open", CreatedAt: at, UpdatedAt: at},
 	}
 	if _, _, err := store.ImportBatch(ctx, db.ImportBatchParams{
 		ProjectID: project.ID, Source: "tracker", Actor: "agent-a", Items: items,
@@ -38,11 +39,17 @@ func checkImportParentCycle(t *testing.T, store db.Storage) error {
 		require.NotNil(t, mapping.IssueID)
 		return *mapping.IssueID
 	}
-	issueA, issueC := issueID("issue-a"), issueID("issue-c")
+	issueA, issueC, issueMid := issueID("issue-a"), issueID("issue-c"), issueID("issue-mid")
+	// Locally C is under Mid, and Mid is under A.
 	localParent, err := store.CreateLink(ctx, db.CreateLinkParams{
-		FromIssueID: issueC, ToIssueID: issueA, Type: "parent", Author: "user-a",
+		FromIssueID: issueC, ToIssueID: issueMid, Type: "parent", Author: "user-a",
 	})
 	if err != nil {
+		return err
+	}
+	if _, err := store.CreateLink(ctx, db.CreateLinkParams{
+		FromIssueID: issueMid, ToIssueID: issueA, Type: "parent", Author: "user-a",
+	}); err != nil {
 		return err
 	}
 
@@ -56,34 +63,90 @@ func checkImportParentCycle(t *testing.T, store db.Storage) error {
 		items[1],
 		{ExternalID: "issue-b", Title: "Issue B", Author: "user-a", Status: "open", CreatedAt: later, UpdatedAt: later},
 	}
-	assertCycleRefused := func(preserve bool) {
-		before, err := store.MaxEventID(ctx)
-		require.NoError(t, err)
-		_, _, err = store.ImportBatch(ctx, db.ImportBatchParams{
-			ProjectID: project.ID, Source: "tracker", Actor: "agent-a", Items: cycleItems,
-			PreserveLocalParentConflicts: preserve,
-		})
-		require.ErrorIs(t, err, db.ErrParentCycle, "preserve=%v", preserve)
+	before, err := store.MaxEventID(ctx)
+	require.NoError(t, err)
+	_, _, err = store.ImportBatch(ctx, db.ImportBatchParams{
+		ProjectID: project.ID, Source: "tracker", Actor: "agent-a", Items: cycleItems,
+	})
+	require.ErrorIs(t, err, db.ErrParentCycle)
+	assert.ErrorContains(t, err, `issue "issue-a" under parent "issue-c"`)
+	after, err := store.MaxEventID(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, before, after, "a refused import must append no events")
+	a, err := store.IssueByID(ctx, issueA)
+	require.NoError(t, err)
+	assert.Equal(t, "Issue A", a.Title, "a refused import must roll back issue updates")
+	_, err = store.ImportMappingBySource(ctx, project.ID, "tracker", "issue", "issue-b")
+	assert.ErrorIs(t, err, db.ErrNotFound, "a refused import must not create batch issues")
 
-		after, err := store.MaxEventID(ctx)
-		require.NoError(t, err)
-		assert.Equal(t, before, after, "a refused import must append no events (preserve=%v)", preserve)
-		a, err := store.IssueByID(ctx, issueA)
-		require.NoError(t, err)
-		assert.Equal(t, "Issue A", a.Title, "a refused import must roll back issue updates (preserve=%v)", preserve)
-		_, err = store.ImportMappingBySource(ctx, project.ID, "tracker", "issue", "issue-b")
-		assert.ErrorIs(t, err, db.ErrNotFound, "a refused import must not create batch issues (preserve=%v)", preserve)
-		_, err = store.LinkByEndpoints(ctx, issueA, issueC, "parent")
-		assert.ErrorIs(t, err, db.ErrNotFound, "the cycle-closing parent must not be stored (preserve=%v)", preserve)
-		kept, err := store.LinkByID(ctx, localParent.ID)
-		require.NoError(t, err)
-		assert.Equal(t, issueC, kept.FromIssueID)
-		assert.Equal(t, issueA, kept.ToIssueID)
+	// Skipping only the link lets the rest of the batch in. The new issues also
+	// form a cycle inside the batch: its first link is kept.
+	skipItems := append([]db.ImportItem{}, cycleItems...)
+	skipItems = append(skipItems,
+		db.ImportItem{
+			ExternalID: "loop-1", Title: "Loop 1", Author: "user-a", Status: "open", CreatedAt: later, UpdatedAt: later,
+			Links: []db.ImportLink{{Type: "parent", TargetExternalID: "loop-2"}},
+		},
+		db.ImportItem{
+			ExternalID: "loop-2", Title: "Loop 2", Author: "user-a", Status: "open", CreatedAt: later, UpdatedAt: later,
+			Links: []db.ImportLink{{Type: "parent", TargetExternalID: "loop-1"}},
+		},
+	)
+	reasons := func(result db.ImportBatchResult) map[string]string {
+		out := map[string]string{}
+		for _, item := range result.Items {
+			if item.Reason != "" {
+				out[item.ExternalID] = item.Reason
+			}
+		}
+		return out
 	}
-	assertCycleRefused(false)
-	// A has no local parent, so preserving local parent conflicts has
-	// nothing to skip and must not mask the cycle.
-	assertCycleRefused(true)
+	preserving := db.ImportBatchParams{
+		ProjectID: project.ID, Source: "tracker", Actor: "agent-a", Items: skipItems,
+		PreserveLocalParentConflicts:   true,
+		ReconcileLinkTypesForUnchanged: map[string]bool{"parent": true},
+	}
+	result, _, err := store.ImportBatch(ctx, preserving)
+	require.NoError(t, err)
+	assert.Equal(t, 3, result.Created)
+	assert.Equal(t, 1, result.Updated)
+	assert.Equal(t, 1, result.Links)
+	c, err := store.IssueByID(ctx, issueC)
+	require.NoError(t, err)
+	loop1, err := store.IssueByID(ctx, issueID("loop-1"))
+	require.NoError(t, err)
+	wantReasons := map[string]string{
+		"issue-a": db.ImportParentCycleSkipReason(c.ShortID),
+		"loop-2":  db.ImportParentCycleSkipReason(loop1.ShortID),
+	}
+	assert.Equal(t, wantReasons, reasons(result))
+	_, err = store.LinkByID(ctx, localParent.ID)
+	require.NoError(t, err)
+	_, err = store.LinkByEndpoints(ctx, issueA, issueC, "parent")
+	require.ErrorIs(t, err, db.ErrNotFound)
+	_, err = store.LinkByEndpoints(ctx, loop1.ID, issueID("loop-2"), "parent")
+	require.NoError(t, err)
+
+	// The conflict stays reported, and the link is added once it is gone.
+	result, events, err := store.ImportBatch(ctx, preserving)
+	require.NoError(t, err)
+	assert.Empty(t, events)
+	assert.Equal(t, wantReasons, reasons(result))
+	require.NoError(t, store.DeleteLinkByID(ctx, localParent.ID))
+	result, _, err = store.ImportBatch(ctx, preserving)
+	require.NoError(t, err)
+	assert.Equal(t, map[string]string{"loop-2": wantReasons["loop-2"]}, reasons(result))
+	added, err := store.LinkByEndpoints(ctx, issueA, issueC, "parent")
+	require.NoError(t, err)
+
+	// Restore the cycle for the ordering check below.
+	require.NoError(t, store.DeleteLinkByID(ctx, added.ID))
+	localParent, err = store.CreateLink(ctx, db.CreateLinkParams{
+		FromIssueID: issueC, ToIssueID: issueMid, Type: "parent", Author: "user-a",
+	})
+	require.NoError(t, err)
+	latest := later.Add(time.Hour)
+	cycleItems[0].Title, cycleItems[0].UpdatedAt = "Issue A again", latest
 
 	// Give A its own local parent: the existing-parent conflict now wins
 	// over the cycle, matching the ordering of the live link path.
@@ -108,15 +171,15 @@ func checkImportParentCycle(t *testing.T, store db.Storage) error {
 		ProjectID: project.ID, Source: "tracker", Actor: "agent-a", Items: cycleItems,
 	})
 	assert.ErrorIs(t, err, db.ErrParentAlreadySet)
-	result, _, err := store.ImportBatch(ctx, db.ImportBatchParams{
+	result, _, err = store.ImportBatch(ctx, db.ImportBatchParams{
 		ProjectID: project.ID, Source: "tracker", Actor: "agent-a", Items: cycleItems,
 		PreserveLocalParentConflicts: true,
 	})
 	if err != nil {
 		return err
 	}
-	assert.Equal(t, 1, result.Created)
 	assert.Equal(t, 1, result.Updated)
+	assert.Empty(t, reasons(result))
 	_, err = store.LinkByID(ctx, aParent.ID)
 	assert.NoError(t, err)
 	_, err = store.LinkByID(ctx, localParent.ID)

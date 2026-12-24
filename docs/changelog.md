@@ -131,6 +131,11 @@ All notable changes to kata, grouped by release. Versioned releases start with
   starting the new binary. See
   [schema 71](development/postgres-migrations.md#schema-71-issue-sync-binding-identity)
   and the [PostgreSQL upgrade procedure](operations/postgres.md#upgrade-ceremony).
+- Keep syncing when a GitHub or GitLab parent would form a cycle with a parent
+  you set in Kata. Sync used to fail on every run and import nothing. It now
+  skips that one link, warns you which one, and adds it after you remove the
+  conflicting parent. Beads imports skip such links too. See
+  [GitHub sync](operations/github-sync.md#ownership-rules).
 - Read an issue's brief even when its `context.paths` or `context.urls` isn't a
   list of strings. `kata brief` and the MCP `kata_brief` tool used to fail; they
   now leave out that list and show a warning naming the key. See
