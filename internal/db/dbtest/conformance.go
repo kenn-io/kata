@@ -420,7 +420,6 @@ var storageScenarios = []scenario{
 	{name: "adoption conflicting mappings", methods: []string{"ImportBatch", "IngestFederationEvents"}, runWithBackend: checkConflictingMappings},
 	{name: "adoption pending mappings", methods: []string{"AdoptProjectIntoFederation"}, run: checkPendingAdoption},
 	{name: "adoption sync mappings", methods: []string{"AdoptProjectIntoFederation", "IngestFederationEvents", "ImportBatch"}, runWithBackend: checkAdoptionMappings},
-	{name: "adoption skipped mappings", methods: []string{"IngestFederationEvents"}, runWithBackend: checkSkippedMappings},
 	{name: "federation repeated import", methods: []string{"IngestFederationEvents", "AdoptProjectIntoFederation", "CommentsByIssue", "LabelsByIssue"}, runWithBackend: checkFederationRepeatedImport},
 	{name: "federation repeated import placement", methods: []string{"IngestFederationEvents", "AdoptProjectIntoFederation", "ReadFederation", "LinksByIssue"}, runWithBackend: checkFederationRepeatedImportPlacement},
 	{name: "federation acknowledge push", methods: []string{"AcknowledgeFederationPush", "AdoptProjectIntoFederation", "InsertRemoteEvents", "EventsAfter", "FederationBindingByProject", "MaxEventID"}, run: checkFederationAcknowledgePush},

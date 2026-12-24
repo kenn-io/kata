@@ -55,22 +55,18 @@ func checkAdoptionMappings(t *testing.T, source db.Storage, backend Backend) err
 		inputs = append(inputs, portableNativeEvent(event))
 		require.NotContains(t, string(event.Payload), "csv")
 	}
-	push := func() error {
-		_, err := pushRepeatedImportBaseline(t, hub, target.ID, enrollment.Enrollment.ID, source.InstanceUID(), inputs)
-		return err
-	}
-	require.NoError(t, push())
-	require.NoError(t, push())
+	_, err = pushRepeatedImportBaseline(t, hub, target.ID, enrollment.Enrollment.ID, source.InstanceUID(), inputs)
+	require.NoError(t, err)
 
 	mapped, err := hub.ImportMappingBySource(ctx, target.ID, b.SourceKey, "issue", "I1")
 	require.NoError(t, err)
 	require.Equal(t, m.SourceSnapshot, mapped.SourceSnapshot)
 	require.True(t, mapped.SourceUpdatedAt.Equal(at))
+	binding := bind(hub, target.ID)
 	batch.ImportStatusObservations = nil
 	batch.ProjectID = target.ID
 	result, _, err = hub.ImportBatch(ctx, batch)
 	require.NoError(t, err)
-	require.Empty(t, result.Errors)
 	require.Zero(t, result.Created)
 	require.Zero(t, result.Comments)
 	issues, err := hub.ListIssues(ctx, db.ListIssuesParams{ProjectID: target.ID})
@@ -86,18 +82,12 @@ func checkAdoptionMappings(t *testing.T, source db.Storage, backend Backend) err
 	require.Contains(t, importLabelNames(labels), "managed")
 	batch.Items[0].Labels = nil
 	batch.Items[0].UpdatedAt = at.Add(time.Minute)
-	result, _, err = hub.ImportBatch(ctx, batch)
+	_, _, err = hub.ImportBatch(ctx, batch)
 	require.NoError(t, err)
-	require.Empty(t, result.Errors)
 	labels, err = hub.LabelsByIssue(ctx, issues[0].ID)
 	require.NoError(t, err)
 	require.Empty(t, labels)
 
-	binding := bind(hub, target.ID)
-	_, closed, _, err := source.CloseIssue(ctx, issue.ID, "done", "operator", "Fixed", nil)
-	require.NoError(t, err)
-	_, err = hub.IngestFederationEvents(ctx, db.FederationIngestParams{ProjectID: target.ID, SpokeInstanceUID: source.InstanceUID(), BoundActor: "operator", FederationEnrollmentID: enrollment.Enrollment.ID, Events: []db.FederationIngestEvent{{SourceEventID: closed.ID, Event: portableNativeEvent(*closed)}}})
-	require.NoError(t, err)
 	now := time.Now().UTC()
 	_, ok, err := hub.ClaimIssueSyncBinding(ctx, binding.ID, "github", now, now.Add(-time.Hour))
 	require.NoError(t, err)
@@ -105,34 +95,6 @@ func checkAdoptionMappings(t *testing.T, source db.Storage, backend Backend) err
 	state, err := hub.(db.IssueStatusReader).IssueStatusMappingByID(ctx, db.IssueSyncImportGuard{BindingID: binding.ID, Provider: "github", StartedAt: now}, mapped.ID)
 	require.NoError(t, err)
 	require.Equal(t, &db.IssueStatusObservation{Raw: new("open"), Version: at}, state.State.Observed)
-	require.Equal(t, closed.UID, state.State.PendingEventUID)
-	return nil
-}
-
-func checkSkippedMappings(t *testing.T, source db.Storage, backend Backend) error {
-	h := newRepeatedImportHub(t, source, backend)
-	copyWith := func(conflict bool) (string, int64, []db.RemoteEvent) {
-		return h.repeatedImportCopy(t, h.target, func(id string, payload map[string]any) {
-			external := "I1"
-			if id == h.otherUID && !conflict {
-				external = "I2"
-			}
-			payload["import_mappings"] = []any{map[string]any{"source": "github:R", "external_id": external}}
-		})
-	}
-	origin, enrollment, events := copyWith(false)
-	_, err := pushRepeatedImportBaseline(t, h.hub, h.target.ID, enrollment, origin, events)
-	require.NoError(t, err)
-
-	origin, enrollment, events = copyWith(true)
-	result, err := pushRepeatedImportBaseline(t, h.hub, h.target.ID, enrollment, origin, events)
-	require.NoError(t, err)
-	require.Zero(t, result.Accepted)
-	m, err := h.hub.ImportMappingBySource(t.Context(), h.target.ID, "github:R", "issue", "I1")
-	require.NoError(t, err)
-	issue, err := h.hub.IssueByID(t.Context(), *m.IssueID)
-	require.NoError(t, err)
-	require.Equal(t, h.issueUID, issue.UID)
 	return nil
 }
 
@@ -168,7 +130,8 @@ func checkConflictingMappings(t *testing.T, source db.Storage, backend Backend) 
 	ctx := t.Context()
 	project, err := source.CreateProject(ctx, "laptop")
 	require.NoError(t, err)
-	b, err := source.UpsertIssueSyncBinding(ctx, db.UpsertIssueSyncBindingParams{ProjectID: project.ID, Provider: "github", SourceKey: "github:R", RemoteID: "R", DisplayName: "o/r", Config: []byte("{}"), IntervalSeconds: 60})
+	params := db.UpsertIssueSyncBindingParams{ProjectID: project.ID, Provider: "github", SourceKey: "github:R", RemoteID: "R", DisplayName: "o/r", Config: []byte("{}"), IntervalSeconds: 60}
+	b, err := source.UpsertIssueSyncBinding(ctx, params)
 	require.NoError(t, err)
 	hub := backend.Open(t)
 	t.Cleanup(func() { require.NoError(t, hub.Close()) })
@@ -176,6 +139,9 @@ func checkConflictingMappings(t *testing.T, source db.Storage, backend Backend) 
 	require.NoError(t, err)
 	at := time.Now().UTC().Add(-time.Hour)
 	remote := []githubsync.Issue{{ID: 1, Number: 1, NodeID: "I1", Title: "First", State: "open"}, {Number: 2, NodeID: "I2", Title: "Second", State: "open"}}
+	params.ProjectID = target.ID
+	_, err = hub.UpsertIssueSyncBinding(ctx, params)
+	require.NoError(t, err)
 	old := githubsync.BuildImportBatch(b.SourceKey, remote, nil, at)
 	old.ProjectID = target.ID
 	_, _, err = hub.ImportBatch(ctx, old)

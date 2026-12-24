@@ -298,7 +298,10 @@ func checkFederationRepeatedImport(t *testing.T, source db.Storage, backend Back
 	require.Equal(t, issue.Revision, again.Revision)
 
 	// An older copy must not overwrite the newer hub state.
-	olderOrigin, olderEnrollment, older := h.repeatedImportCopy(t, h.target, func(_ string, payload map[string]any) {
+	olderOrigin, olderEnrollment, older := h.repeatedImportCopy(t, h.target, func(issueUID string, payload map[string]any) {
+		if issueUID == h.issueUID {
+			payload["import_mappings"] = []any{map[string]any{"source": "github:R", "external_id": "I1"}}
+		}
 		repeatedImportShiftUpdatedAt(t, payload, -time.Hour)
 		payload["title"] = "Stale copy"
 		payload["labels"] = []string{"ancient"}
@@ -312,6 +315,9 @@ func checkFederationRepeatedImport(t *testing.T, source db.Storage, backend Back
 	result, err = pushRepeatedImportBaseline(t, hub, h.target.ID, olderEnrollment, olderOrigin, older)
 	require.NoError(t, err, "an older copy is accepted and skipped")
 	require.Len(t, result.SupersededEventUIDs, len(older))
+	mapped, err := hub.ImportMappingBySource(ctx, h.target.ID, "github:R", "issue", "I1")
+	require.NoError(t, err)
+	require.Equal(t, &issue.ID, mapped.IssueID)
 	afterStale, err := hub.MaxEventID(ctx)
 	require.NoError(t, err)
 	require.Equal(t, lastEvent, afterStale, "an older copy writes no event")
