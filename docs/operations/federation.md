@@ -2172,8 +2172,10 @@ Adoption preserves the current state of your local issues, including closed and
 soft-deleted issues, comments, labels, metadata, priority, owner, and links. It
 also keeps each issue's closing records: the message, evidence, who closed it,
 and when. They stay on the spoke, including after it leaves and rejoins, and the
-hub receives them when the project syncs. Servers connected to that hub as relays
-do not receive the restored old closing records live.
+hub receives them when the project syncs. If someone later purges an issue on the
+hub, the resulting [reset](#purge-and-reset) deletes the project's closing
+records from the spoke, including those of other issues. Servers connected to
+that hub as relays do not receive the restored old closing records live.
 
 Kata removes the rest of the old local event history, queues fresh snapshots for
 the hub with each issue's links embedded in the snapshot payloads, and reports
