@@ -122,22 +122,17 @@ describe('IssueProperties', () => {
   })
 
   it.each([
-    ['deadline_on', 'Edit due date', '2025-01-15T17:00', 'Jan 15, 2025, 17:00 (saved time)'],
-    ['deadline_on', 'Edit due date', '2025-01-15T17:00:30', 'Jan 15, 2025, 17:00:30 (saved time)'],
+    ['deadline_on', 'Edit due date', '2025-01-15T17:00', 'Jan 15, 2025, 17:00'],
+    ['deadline_on', 'Edit due date', '2025-01-15T17:00:30', 'Jan 15, 2025, 17:00:30'],
     [
       'scheduled_on',
       'Edit scheduled',
       '2025-01-15T17:00[Europe/Paris]',
       'Jan 15, 2025, 17:00 Europe/Paris',
     ],
-    ['scheduled_on', 'Edit scheduled', '2025-01-15T17:00', 'Jan 15, 2025, 17:00 (saved time)'],
+    ['scheduled_on', 'Edit scheduled', '2025-01-15T17:00', 'Jan 15, 2025, 17:00'],
     ['deadline_on', 'Edit due date', '2025-01-15T17:00:00Z', 'Jan 15, 2025, 17:00 UTC'],
-    [
-      'deadline_on',
-      'Edit due date',
-      '2025-01-15T17:00:00,5',
-      'Jan 15, 2025, 17:00:00,5 (saved time)',
-    ],
+    ['deadline_on', 'Edit due date', '2025-01-15T17:00:00,5', 'Jan 15, 2025, 17:00:00,5'],
   ])('shows the saved time of %s, %s %s', (key, edit, raw, label) => {
     renderProperties({
       issue: makeIssue({ [`${key}_date`]: '2025-01-15', metadata: { [key]: raw } }),
