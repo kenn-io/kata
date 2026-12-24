@@ -12,7 +12,6 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
-	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/require"
@@ -196,20 +195,11 @@ func TestSpokeRetriesWithinThirtySecondsAfterTenMinuteOutage(t *testing.T) {
 	require.NoError(t, err)
 
 	// The regular tick falls just before the retry deadline.
-	now = back.Add(30*time.Second - time.Millisecond)
-	var due map[int64]bool
-	synctest.Test(t, func(t *testing.T) {
-		start := time.Now()
-		runner.refusalClock = func() time.Time { return now.Add(time.Since(start)) }
-		defer func() { runner.refusalClock = func() time.Time { return now } }()
-		var err error
-		due, _, err = runner.awaitPass(t.Context(), time.After(30*time.Second), &hubLongPolls{retries: retries}, 0)
-		require.NoError(t, err)
-		require.Equal(t, time.Millisecond, time.Since(start))
-		now = runner.refusalNow()
-	})
-	require.True(t, due[spoke.project.ID])
-	_, _, _, err = runner.runOnce(ctx, nil, due, retries)
+	status, ok := retries.FederationSyncRetry(spoke.project.ID, "")
+	require.True(t, ok)
+	require.Equal(t, back.Add(30*time.Second), status.NextAttemptAt)
+	now = status.NextAttemptAt.Add(-time.Millisecond)
+	_, _, _, err = runner.runOnce(ctx, nil, nil, retries)
 	require.NoError(t, err)
 	_, err = hub.DB.IssueByUID(ctx, local.UID, db.IncludeDeletedNo)
 	require.NoError(t, err)
@@ -217,24 +207,16 @@ func TestSpokeRetriesWithinThirtySecondsAfterTenMinuteOutage(t *testing.T) {
 	require.NoError(t, err)
 }
 
-func TestGatewayRetryYieldsToPendingTick(t *testing.T) {
+func TestGatewayRetryAfterOnRegularPass(t *testing.T) {
 	for _, code := range []int{http.StatusBadGateway, http.StatusGatewayTimeout} {
 		t.Run(http.StatusText(code), func(t *testing.T) {
-			now := time.Now()
-			runner := &Runner{refusalClock: func() time.Time { return now }}
 			retries := newSyncRetries(noJitter)
-			for range 2 {
-				retries.record(1, [32]byte{}, &HubStatusError{StatusCode: code}, 30*time.Second, now)
-				now = now.Add(30 * time.Second)
-			}
-			tick := make(chan time.Time, 1)
-			tick <- now
-			only, _, err := runner.awaitPass(t.Context(), tick, &hubLongPolls{retries: retries}, 0)
-			require.NoError(t, err)
-			require.Empty(t, only)
-			due, next := retries.reconnectRetries(now)
-			require.Empty(t, due)
-			require.Zero(t, next)
+			now := time.Now()
+			retries.record(1, [32]byte{}, &HubStatusError{StatusCode: code, RetryAfter: time.Minute}, 30*time.Second, now)
+			require.Equal(t, syncRetryUnavailable, retries.waiting(1, true))
+			retries.record(1, [32]byte{}, &HubStatusError{StatusCode: code}, 30*time.Second, now.Add(time.Minute))
+			require.Empty(t, retries.waiting(1, true))
+			require.Equal(t, syncRetryUnavailable, retries.waiting(1, false))
 		})
 	}
 }
@@ -260,10 +242,14 @@ func TestUnavailableFleetRetryAndRecovery(t *testing.T) {
 			require.Equal(t, api.FederationSyncRetry{Reason: syncRetryUnavailable, HTTPStatus: tc.status, Failures: 1, NextAttemptAt: fleet.now.Add(30 * time.Second)}, status)
 			before := fleet.requests.Load()
 			fleet.now = status.NextAttemptAt.Add(-time.Second)
-			fleet.pass(t.Context(), retries)
+			_, _, _, _ = fleet.runner.runOnce(t.Context(), nil, map[int64]bool{project.ID: true}, retries)
 			require.Equal(t, before, fleet.requests.Load())
-			fleet.now = status.NextAttemptAt
 			fleet.failureMode.Store(0)
+			if tc.status == http.StatusInternalServerError {
+				fleet.pass(t.Context(), retries)
+				require.Equal(t, before, fleet.requests.Load())
+				fleet.now = status.NextAttemptAt
+			}
 			fleet.pass(t.Context(), retries)
 			_, ok = retries.FederationSyncRetry(project.ID, "")
 			require.False(t, ok)
@@ -539,7 +525,7 @@ func TestRelayRetryHoldsWhenCredentialReadFails(t *testing.T) {
 	retries := newSyncRetries(noJitter)
 	retries.record(1, [32]byte{}, &HubStatusError{StatusCode: http.StatusConflict, relayCrossProjectLinks: true}, 30*time.Second, now)
 	spoke := activeSpokeBinding{binding: db.FederationBinding{ProjectID: 1}}
-	require.True(t, runner.retryBlocked(t.Context(), retries, spoke, failingCredentialStore{&mapCredentialStore{}}))
+	require.True(t, runner.retryBlocked(t.Context(), retries, spoke, failingCredentialStore{&mapCredentialStore{}}, false))
 }
 
 // A runner that stops, such as a PostgreSQL leader that loses its lease, stops

@@ -2387,7 +2387,7 @@ func (r *Runner) runOnce(
 			errs = append(errs, err)
 		}
 		started := retries.version(spoke.binding.ProjectID)
-		if r.retryBlocked(ctx, retries, spoke, credentialStore) {
+		if r.retryBlocked(ctx, retries, spoke, credentialStore, len(only) == 0) {
 			continue
 		}
 		turn := r.runSpokeTurn(ctx, spoke, credentialStore, validateLease, retries, started)
@@ -2526,8 +2526,9 @@ func (r *Runner) retryBlocked(
 	retries *SyncRetries,
 	spoke activeSpokeBinding,
 	credentialStore config.FederationCredentialStore,
+	regular bool,
 ) bool {
-	switch retries.waiting(spoke.binding.ProjectID) {
+	switch retries.waiting(spoke.binding.ProjectID, regular) {
 	case "":
 		return false
 	case syncRetryRelayCrossProjectLinks:
@@ -3447,26 +3448,9 @@ func (e *spokeListingError) Unwrap() error { return e.err }
 // woken reports that a wake caused the pass.
 func (r *Runner) awaitPass(ctx context.Context, tick <-chan time.Time, polls *hubLongPolls, debounce time.Duration) (only map[int64]bool, woken bool, err error) {
 	for {
-		now := r.refusalNow()
-		due, next := polls.retries.reconnectRetries(now)
-		if len(due) > 0 {
-			// Slow retries must not starve the regular pass for other projects.
-			select {
-			case <-tick:
-				return nil, false, nil
-			default:
-				return due, false, nil
-			}
-		}
-		var retry <-chan time.Time
-		if !next.IsZero() {
-			retry = time.After(next.Sub(now))
-		}
 		select {
 		case <-ctx.Done():
 			return nil, false, ctx.Err()
-		case <-retry:
-			continue
 		case <-tick:
 			return nil, false, nil
 		case <-polls.changed:

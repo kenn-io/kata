@@ -10,7 +10,7 @@ export interface FederationSyncRetry {
   http_status: number
   /** Earliest time of the next attempt. The attempt happens on the runner's first pass at or after this time. When failures is 0, a hub-wide pause holds only downloads, and uploads may continue before it. */
   next_attempt_at: string
-  /** refused: the hub rejected the credential (401 or 403); it waits up to 15 minutes between attempts, or longer when the hub also sent Retry-After, and retries at once when the credential or binding changes. unavailable: the runner waits up to 30 seconds after no answer, a 502, or a 504, and up to 5 minutes after a 429, 500, or 503 response. A longer sync interval or Retry-After takes precedence. relay_cross_project_links: a relay hub refused the project's cross-project issue links. */
+  /** refused: the hub rejected the credential (401 or 403); it waits up to 15 minutes between attempts, or longer when the hub also sent Retry-After, and retries at once when the credential or binding changes. unavailable: after no answer, a 502, or a 504, regular passes retry every sync interval and local writes wait up to 30 seconds or the interval, whichever is longer. Retry-After can extend gateway waits. After a 429, 500, or 503, the runner waits up to 5 minutes unless the sync interval or Retry-After is longer. relay_cross_project_links: a relay hub refused the project's cross-project issue links. */
   reason: FederationSyncRetryReason
   [key: string]: unknown
 }

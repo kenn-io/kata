@@ -106,9 +106,9 @@ type syncRetry struct {
 	// held marks a schedule a held poll recorded. Its identity leaves out the
 	// sync-progress timestamps, so a push that lands while the refusal is being
 	// recorded cannot erase it. blockedFor compares it that way.
-	held      bool
-	woken     bool
-	updatedAt time.Time
+	held        bool
+	retryOnTick bool
+	updatedAt   time.Time
 }
 
 // NewSyncRetries returns an empty schedule set with random jitter.
@@ -177,13 +177,19 @@ func (s *SyncRetries) snapshot(bindings []db.FederationBinding) map[int64]api.Fe
 
 // waiting returns the reason of the binding's schedule, or "" when it has
 // none, so the caller knows whether blocked needs the credential's identity.
-func (s *SyncRetries) waiting(projectID int64) string {
+func (s *SyncRetries) waiting(projectID int64, regular bool) string {
 	if s == nil {
 		return ""
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.states[projectID].Reason
+	state := s.states[projectID]
+	// A tick can arrive just before the deadline measured from completion.
+	// Project wakes still observe that deadline.
+	if regular && state.retryOnTick {
+		return ""
+	}
+	return state.Reason
 }
 
 // blocked reports whether the runner must skip the binding now. A schedule
@@ -310,6 +316,7 @@ func (s *SyncRetries) recordSchedule(projectID int64, identity, target [32]byte,
 		limit := unavailableRetryMaxDelay
 		if hubUnreachable(status) {
 			limit = reconnectRetryMaxDelay
+			next.retryOnTick = retryAfter <= interval
 		}
 		next.delay = nextRetryDelay(previous.delay, ok, interval, max(limit, interval))
 		wait = max(next.delay-s.jitter(next.delay/4), interval, min(retryAfter, maxHonoredRetryAfter))
@@ -317,38 +324,13 @@ func (s *SyncRetries) recordSchedule(projectID int64, identity, target [32]byte,
 	next.NextAttemptAt = completed.Add(wait).UTC()
 	if hadPrevious && previous.target == target && previous.NextAttemptAt.After(next.NextAttemptAt) {
 		next.NextAttemptAt = previous.NextAttemptAt
+		next.retryOnTick = next.retryOnTick && previous.retryOnTick
 	}
 	s.states[projectID] = next
 }
 
 func hubUnreachable(status int) bool {
 	return status == 0 || status == http.StatusBadGateway || status == http.StatusGatewayTimeout
-}
-
-// A failure completes just after a tick, so the next tick can fall just
-// short of the deadline. Wake each project once at its deadline; if listing
-// projects fails, leave the next attempt to the regular tick.
-func (s *SyncRetries) reconnectRetries(now time.Time) (due map[int64]bool, next time.Time) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	for id, state := range s.states {
-		if state.woken || state.Reason != syncRetryUnavailable || !hubUnreachable(state.HTTPStatus) {
-			continue
-		}
-		if state.NextAttemptAt.After(now) {
-			if next.IsZero() || state.NextAttemptAt.Before(next) {
-				next = state.NextAttemptAt
-			}
-			continue
-		}
-		if due == nil {
-			due = make(map[int64]bool)
-		}
-		due[id] = true
-		state.woken = true
-		s.states[id] = state
-	}
-	return due, next
 }
 
 func nextRetryDelay(previous time.Duration, continuing bool, initial, limit time.Duration) time.Duration {
