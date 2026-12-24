@@ -56,13 +56,7 @@ func (s *Store) EventsAfter(ctx context.Context, params db.EventsAfterParams) ([
 	conditions := []string{"e.id > $1", "p.name <> $2"}
 	args := []any{params.AfterID, db.SystemProjectName}
 	conditions = append(conditions, authorizedEventStreamPredicate(ctx, &args))
-	orderBy := "e.id"
-	if params.ProjectID != 0 && len(params.Types) == 1 && params.Types[0] == "project.federation_enabled" {
-		// Match the project index order so a missing baseline needn't scan other projects.
-		orderBy = "e.project_id, e.id"
-		args = append(args, params.ProjectID)
-		conditions = append(conditions, fmt.Sprintf("e.project_id = $%d", len(args)))
-	} else if params.ProjectID != 0 {
+	if params.ProjectID != 0 {
 		args = append(args, params.ProjectID)
 		projectPosition := len(args)
 		args = append(args, params.ProjectID)
@@ -93,7 +87,7 @@ func (s *Store) EventsAfter(ctx context.Context, params db.EventsAfterParams) ([
 	}
 	args = append(args, params.Limit)
 	query := eventSelect + ` WHERE ` + strings.Join(conditions, " AND ") +
-		fmt.Sprintf(` ORDER BY %s ASC LIMIT $%d`, orderBy, len(args))
+		fmt.Sprintf(` ORDER BY e.id ASC LIMIT $%d`, len(args))
 	rows, err := s.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, mapSQLError(err, nil)

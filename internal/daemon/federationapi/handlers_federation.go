@@ -1710,18 +1710,17 @@ func federationProjectStatus(
 		}
 	}
 	return api.FederationProjectStatus{
-		HistoryStartsAt: historyStartsAt,
-		ProjectID:       project.ID,
-		ProjectUID:      project.UID,
-		ProjectName:     project.Name,
-		Role:            string(binding.Role),
-		Enabled:         binding.Enabled,
-		PushEnabled:     binding.PushEnabled,
-		BoundActor:      binding.Actor,
-		HubURL:          binding.HubURL,
-		HubProjectID:    binding.HubProjectID,
-		HubProjectUID:   binding.HubProjectUID,
-		Capabilities:    credentialMetadata.Capabilities,
+		ProjectID:     project.ID,
+		ProjectUID:    project.UID,
+		ProjectName:   project.Name,
+		Role:          string(binding.Role),
+		Enabled:       binding.Enabled,
+		PushEnabled:   binding.PushEnabled,
+		BoundActor:    binding.Actor,
+		HubURL:        binding.HubURL,
+		HubProjectID:  binding.HubProjectID,
+		HubProjectUID: binding.HubProjectUID,
+		Capabilities:  credentialMetadata.Capabilities,
 		// Opt-ins union: the binding is the durable record (it survives a
 		// credential loss during leave recovery); the same-hub credential copy
 		// keeps bindings recorded before allow_insecure was persisted working.
@@ -1742,6 +1741,7 @@ func federationProjectStatus(
 		UnresolvedViolationCount:    unresolvedViolationCount,
 		RecentViolationCount:        int64(len(recentViolations)),
 		RecentViolations:            federationViolationSummaries(recentViolations),
+		HistoryStartsAt:             historyStartsAt,
 		LastSyncAt:                  binding.LastSyncAt,
 		LastSuccessfulSyncAt: latestTime(binding.LastSyncAt,
 			syncStatus.LastPullSuccessAt, syncStatus.LastPushSuccessAt),

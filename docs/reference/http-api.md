@@ -778,8 +778,8 @@ the size fields, and the rest of the response is unaffected.
 
 Starting with API 0.156.0, a project pulled directly from a hub includes
 `history_starts_at`, the time the spoke's copy of the project's history starts.
-Look on the hub for anything older. The field is absent for hubs, relay spokes,
-and spokes that have not pulled the project yet.
+The field is absent for hubs, relay spokes, and spokes that have not pulled the
+project yet.
 
 A spoke's `last_error` is display text: each hub error response in it reads
 `code: message`. Starting with API 0.87.0, `last_hub_errors` lists those hub
