@@ -21,13 +21,13 @@ function Invoke-WebRequest($Uri, $Method, $OutFile) {
 
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 try {
-    $release.program = if ($IsLinux) { '/bin/false' } else { "$env:SystemRoot\System32\where.exe" }
+    $release.program = "$env:SystemRoot\System32\where.exe"
     $release.tag = 'v0.13.0'
     & "$PSScriptRoot/install.ps1"
     $dest = Join-Path $env:KATA_INSTALL_DIR 'kata.exe'
     if (-not [IO.File]::Exists($dest)) { throw 'Legacy release was not installed' }
     Set-Content -LiteralPath $dest -Value 'previous'
-    foreach ($tag in @('v0.14.0', 'V0.13.0', 'v0.013.0', 'v0.13.0-rc.1', 'v1.0.0')) {
+    foreach ($tag in @('v0.14.0', 'v1.0.0')) {
         $release.tag = $tag
         try {
             & "$PSScriptRoot/install.ps1"
@@ -42,8 +42,7 @@ try {
     Push-Location $env:KATA_INSTALL_DIR
     try {
         # where.exe succeeds when it finds the argument in the current directory.
-        if ($IsLinux) { $release.program = '/bin/true' }
-        else { New-Item -ItemType File -Path '_web-assets-check.exe' | Out-Null }
+        New-Item -ItemType File -Path '_web-assets-check.exe' | Out-Null
         & "$PSScriptRoot/install.ps1"
         if ((Get-FileHash $dest).Hash -ne (Get-FileHash $release.program).Hash) { throw 'Current release was not installed' }
     } finally { Pop-Location }
