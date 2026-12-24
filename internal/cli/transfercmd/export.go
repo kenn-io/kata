@@ -81,7 +81,7 @@ Export refuses --daemon, workspace profiles, and remote daemon targets.`,
 					return fmt.Errorf("inspect export output: %w", err)
 				}
 				if os.SameFile(source, target) {
-					return &cli.Error{Message: "--output must not point to the source database", Kind: cli.KindValidation, ExitCode: cli.ExitValidation}
+					return &cli.Error{Message: fmt.Sprintf("--output %s is the source database; choose another path", output), Kind: cli.KindValidation, ExitCode: cli.ExitValidation}
 				}
 			}
 			projectID, err = resolveExportProject(ctx, d, projectID)
