@@ -122,9 +122,11 @@ func checkBeadsReimportExpandedBody(t *testing.T, d db.Storage) error {
 	for _, tc := range []struct {
 		name               string
 		edited, newerFirst bool
+		sourceUpdated      bool
 	}{
 		{name: "upgrade"},
 		{name: "upgrade-edited", edited: true},
+		{name: "upgrade-edited-new-version", edited: true, sourceUpdated: true},
 		{name: "downgrade", newerFirst: true},
 		{name: "downgrade-edited", newerFirst: true, edited: true},
 	} {
@@ -172,6 +174,10 @@ func checkBeadsReimportExpandedBody(t *testing.T, d db.Storage) error {
 				return
 			}
 
+			if tc.sourceUpdated {
+				newer.UpdatedAt = ts.Add(time.Hour)
+				want = expanded
+			}
 			apply(newer)
 			assert.Equal(t, want, read().Body, "first import with sections")
 			newer.Body = changed

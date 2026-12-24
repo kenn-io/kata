@@ -231,16 +231,17 @@ type SourceSnapshot struct {
 	Priority           *int64   `json:"priority,omitzero"`
 	Assignee           *string  `json:"assignee,omitzero"`
 	Labels             []string `json:"labels,omitzero"`
-	// firstDates marks the first import by a command that sends dates. Not stored.
-	firstDates bool
+	// firstDatesSameVersion marks the first import with dates at the same Beads timestamp. Not stored.
+	firstDatesSameVersion bool
 }
 
-// MarkFirstDates compares an incoming snapshot with the mapping. Call it before
+// MarkFirstDates flags a command upgrade at the same source version. Call it before
 // ImportedDates saves the dates that tell older and newer commands apart.
-func (s *SourceSnapshot) MarkFirstDates(mapping ImportMapping) *SourceSnapshot {
+func (s *SourceSnapshot) MarkFirstDates(mapping ImportMapping, updatedAt time.Time) *SourceSnapshot {
 	if s != nil {
 		previous := mapping.SourceSnapshot
-		s.firstDates = previous != nil && previous.ScheduledOn == nil && s.ScheduledOn != nil
+		s.firstDatesSameVersion = previous != nil && previous.ScheduledOn == nil && s.ScheduledOn != nil &&
+			mapping.SourceUpdatedAt != nil && SameImportTimestamp(*mapping.SourceUpdatedAt, updatedAt)
 	}
 	return s
 }
@@ -470,7 +471,7 @@ func ImportedContent(params ImportBatchParams, mapping ImportMapping, existing I
 	if equalImportOptionalString(previous.Title, incoming.Title) && !previous.matchesTitle(item, existing.Title) {
 		item.Title = existing.Title
 	}
-	if equalImportOptionalString(previous.Body, incoming.Body) || incoming.firstDates && previous.Body != nil && beadsDependencyLines.ReplaceAllString(existing.Body, "") != *previous.Body {
+	if equalImportOptionalString(previous.Body, incoming.Body) || incoming.firstDatesSameVersion && previous.Body != nil && beadsDependencyLines.ReplaceAllString(existing.Body, "") != *previous.Body {
 		item.Body = existing.Body
 	}
 	if equalImportOptionalString(previous.State, incoming.State) || (item.Status == "closed" && reopenedAt.After(*item.ClosedAt)) {
