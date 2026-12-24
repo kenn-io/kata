@@ -69,7 +69,9 @@
     /** Whose attention the board reads; see AttentionViewer. */
     viewer?: AttentionViewer | undefined
     onCompleteIssue: (issue: KataTaskSummary, request: KataTaskCloseRequest) => Promise<boolean>
-    searchReferences?: ((query: string) => Promise<UIIssueReference[]>) | undefined
+    searchReferences?:
+      | ((query: string, projectUID?: string) => Promise<UIIssueReference[]>)
+      | undefined
     /** Closed issues the server counted; set when Closed is paged on the server. */
     doneTotal?: number | undefined
     /** Asks the server for the next page of closed issues. */
@@ -1257,6 +1259,7 @@
   open={completing !== null}
   title={completing?.title ?? ''}
   qualifiedId={completing?.qualified_id ?? ''}
+  projectUid={completing?.project_uid ?? ''}
   {searchReferences}
   blockedPreview={completing ? (openDependents?.(completing.uid) ?? 0) : 0}
   error={completeError ?? undefined}

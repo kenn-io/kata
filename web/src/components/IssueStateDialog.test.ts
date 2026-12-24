@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { KataTaskDetail } from '../lib/kata/types'
 
 import IssueStateDialog from './IssueStateDialog.svelte'
+import { reference } from '../test/reference'
 
 function makeIssue(status: 'open' | 'closed' = 'open'): KataTaskDetail {
   return {
@@ -31,20 +32,8 @@ function makeIssue(status: 'open' | 'closed' = 'open'): KataTaskDetail {
 
 const targetNote = 'The same work is already tracked by the referenced example issue.'
 
-function target(shortID: string, title: string, status = 'open') {
-  return {
-    uid: `uid-${shortID}`,
-    qualified_id: `demo#${shortID}`,
-    short_id: shortID,
-    project_uid: 'project-1',
-    project_name: 'demo',
-    title,
-    status,
-  }
-}
-
 async function openTargetPicker(
-  searchReferences: (query: string) => Promise<ReturnType<typeof target>[]>,
+  searchReferences: (query: string) => Promise<ReturnType<typeof reference>[]>,
   options: {
     reason?: RegExp
     onCloseIssue?: () => Promise<boolean>
@@ -359,7 +348,7 @@ describe('IssueStateDialog', () => {
   ])('closes against the picked task as $close', async ({ reason, type, close }) => {
     const onCloseIssue = vi.fn(async () => true)
     const { dialog, search } = await openTargetPicker(
-      async () => [target('bbbb', 'Login fails on retry')],
+      async () => [reference('demo', 'bbbb', 'Login fails on retry')],
       { reason, onCloseIssue },
     )
     await within(dialog).findByRole('option', { name: /Login fails on retry/ })
@@ -376,9 +365,9 @@ describe('IssueStateDialog', () => {
   it('shows full IDs, marks closed tasks, never offers itself, and keeps the choice', async () => {
     const onCloseIssue = vi.fn(async () => false)
     const searchReferences = vi.fn(async () => [
-      target('self', 'Ship the thing'),
-      target('bbbb', 'Login fails on retry', 'closed'),
-      { ...target('cccc', 'Retry never ends'), project_name: 'other', qualified_id: 'other#cccc' },
+      reference('demo', 'self', 'Ship the thing'),
+      reference('demo', 'bbbb', 'Login fails on retry', 'closed'),
+      reference('other', 'cccc', 'Retry never ends'),
     ])
     const { dialog } = await openTargetPicker(searchReferences, {
       onCloseIssue,
@@ -402,7 +391,7 @@ describe('IssueStateDialog', () => {
   })
 
   it('retries a failed search from the list without leaving the form', async () => {
-    const searchReferences = vi.fn(async () => [target('bbbb', 'Login fails on retry')])
+    const searchReferences = vi.fn(async () => [reference('demo', 'bbbb', 'Login fails on retry')])
     searchReferences.mockRejectedValueOnce(new Error('offline'))
     const { dialog, search } = await openTargetPicker(searchReferences)
     expect((await within(dialog).findByRole('alert')).textContent?.trim()).toBe(
@@ -412,8 +401,8 @@ describe('IssueStateDialog', () => {
 
     await within(dialog).findByRole('option', { name: /Login fails on retry/ })
     expect(searchReferences.mock.calls).toEqual([
-      ['', 'demo'],
-      ['', 'demo'],
+      ['', 'project-1'],
+      ['', 'project-1'],
     ])
     expect(within(dialog).queryByRole('alert')).toBeNull()
   })
@@ -421,7 +410,7 @@ describe('IssueStateDialog', () => {
   it('submits with Cmd/Ctrl+Enter from the note but never from the open list', async () => {
     const onCloseIssue = vi.fn(async () => true)
     const { dialog, search, open } = await openTargetPicker(
-      async () => [target('bbbb', 'Login fails on retry')],
+      async () => [reference('demo', 'bbbb', 'Login fails on retry')],
       { onCloseIssue },
     )
     await fireEvent.mouseDown(await within(dialog).findByRole('option'))

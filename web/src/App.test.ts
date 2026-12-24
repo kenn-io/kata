@@ -14,6 +14,7 @@ import { TaskDrafts } from './lib/kata/taskDrafts'
 import { normalizeKataUISnapshot } from './lib/kata/projection'
 import { preferencesStorageKey } from './lib/state/preferences'
 import { isRecord, jsonRecord, requestJSON, requestURL } from './test/fetch'
+import { reference } from './test/reference'
 
 // The app sidebar's footer is also a navigation named Settings; the categories are the one `SettingsLayout` renders.
 function settingsCategories() {
@@ -7002,17 +7003,7 @@ describe('App', () => {
     history.replaceState(null, '', '/kata?issue=01J00000000000000000000001')
     const uid = '01JB3Z6V2K8M4Q9T1X5W7Y0RNA'
     const match = (shortID: string, title: string, status = 'open') => ({
-      issues: [
-        {
-          uid: `uid-${shortID}`,
-          qualified_id: `demo#${shortID}`,
-          short_id: shortID,
-          project_uid: 'project-b',
-          project_name: 'demo',
-          title,
-          status,
-        },
-      ],
+      issues: [reference('demo', shortID, title, status)],
       labels: [],
       owners: [],
       projects: [],
@@ -7076,7 +7067,7 @@ describe('App', () => {
     expect(queries).not.toContain(' demo#bb ')
     await paste('broken')
     await within(dialog).findByRole('alert')
-    expect([...projects]).toEqual(['example-project'])
+    expect([...projects]).toEqual(['01J00000000000000000000002'])
     expect([...limits]).toEqual(['200'])
 
     // Link search keeps the short list.
@@ -7089,29 +7080,22 @@ describe('App', () => {
 
   it("lists the closing task's project first, and open tasks before closed ones", async () => {
     history.replaceState(null, '', '/kata?issue=01J00000000000000000000001')
-    const row = (project: string, shortID: string, title: string, status = 'open') => ({
-      uid: `uid-${shortID}`,
-      qualified_id: `${project}#${shortID}`,
-      short_id: shortID,
-      project_uid: `uid-${project}`,
-      project_name: project,
-      title,
-      status,
-    })
-    const own = row('example-project', 'cccc', 'Own open task')
-    const ownClosed = row('example-project', 'dddd', 'Own closed task', 'closed')
-    const other = row('demo', 'bbbb', 'Other open task')
-    const otherClosed = row('demo', 'eeee', 'Other closed task', 'closed')
+    const own = reference('example-project', 'cccc', 'Own open task')
+    const ownClosed = reference('example-project', 'dddd', 'Own closed task', 'closed')
+    const other = reference('demo', 'bbbb', 'Other open task')
+    const otherClosed = reference('demo', 'eeee', 'Other closed task', 'closed')
     stubShortLink(
       () => Response.json({}, { status: 404 }),
       daemonRoster(),
       snapshot(),
-      (target) =>
-        Response.json({
-          issues: target.searchParams.get('project_uid')
-            ? [ownClosed, own]
-            : [otherClosed, ownClosed, other, own],
-        }),
+      (target) => {
+        const issues = target.searchParams.get('project_uid')
+          ? [ownClosed, own]
+          : [otherClosed, ownClosed, other, own]
+        // The daemon cuts by ID, so closed tasks can fill a search for any status.
+        const status = target.searchParams.get('status') ?? 'closed'
+        return Response.json({ issues: issues.filter((task) => task.status === status) })
+      },
     )
     render(App)
     await fireEvent.click(await screen.findByRole('button', { name: 'Complete…' }))

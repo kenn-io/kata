@@ -12,7 +12,10 @@
     open: boolean
     title: string
     qualifiedId: string
-    searchReferences?: ((query: string) => Promise<UIIssueReference[]>) | undefined
+    projectUid: string
+    searchReferences?:
+      | ((query: string, projectUID?: string) => Promise<UIIssueReference[]>)
+      | undefined
     /** Open tasks this one blocks, which lose the blocker when it closes. */
     blockedPreview?: number | undefined
     /** Why the daemon refused the last attempt, shown in the form over the page. */
@@ -29,6 +32,7 @@
     open,
     title,
     qualifiedId,
+    projectUid,
     searchReferences = async () => [],
     blockedPreview = 0,
     error = undefined,
@@ -259,6 +263,7 @@
       <span>Target issue</span>
       <TargetIssuePicker
         {qualifiedId}
+        {projectUid}
         {searchReferences}
         bind:value={targetIssue}
         disabled={pending}

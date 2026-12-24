@@ -5,12 +5,20 @@
   interface Props {
     /** The task being closed, which cannot be its own target. */
     qualifiedId: string
+    /** That task's project, searched first. */
+    projectUid: string
     value: string
-    searchReferences: (query: string, project?: string) => Promise<UIIssueReference[]>
+    searchReferences: (query: string, projectUID?: string) => Promise<UIIssueReference[]>
     disabled?: boolean | undefined
   }
 
-  let { qualifiedId, value = $bindable(), searchReferences, disabled = false }: Props = $props()
+  let {
+    qualifiedId,
+    projectUid,
+    value = $bindable(),
+    searchReferences,
+    disabled = false,
+  }: Props = $props()
 
   let options = $state<TypeaheadOption[]>([])
   let loading = $state(false)
@@ -24,8 +32,7 @@
     loading = true
     error = ''
     try {
-      const project = qualifiedId.slice(0, qualifiedId.lastIndexOf('#'))
-      const results = await searchReferences(next, project)
+      const results = await searchReferences(next, projectUid)
       if (generation !== searchGeneration) return
       options = results
         .filter((task) => task.qualified_id !== qualifiedId)

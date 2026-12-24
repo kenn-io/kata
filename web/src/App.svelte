@@ -917,12 +917,12 @@
     }
   }
 
-  async function searchReferences(query: string, project?: string): Promise<UIIssueReference[]> {
+  async function searchReferences(query: string, projectUID?: string): Promise<UIIssueReference[]> {
     const generation = referenceGeneration
     const daemonID = activeDaemonID
     const stale = () =>
       destroyed || generation !== referenceGeneration || daemonID !== activeDaemonID
-    if (project) return searchTaskReferences(query, stale, project, authority?.snapshot?.catalog)
+    if (projectUID) return searchTaskReferences(query, stale, projectUID)
     const result = await readUIReferences({ q: query, limit: 20 })
     if (stale()) return []
     return result.status === 200 ? (result.data.issues ?? []) : []

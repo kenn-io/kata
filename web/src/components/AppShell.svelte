@@ -162,7 +162,7 @@
       target?: string | { id: number; uid: string },
       forceNew?: boolean,
     ) => void | Promise<void>
-    searchReferences: (query: string) => Promise<UIIssueReference[]>
+    searchReferences: (query: string, projectUID?: string) => Promise<UIIssueReference[]>
     onMoveIssue: (toProjectUID: string) => boolean | Promise<boolean>
     onPatchMetadata: (uid: string, patch: Record<string, unknown>) => boolean | Promise<boolean>
     onUploadAttachment?: ((uid: string, file: File) => Promise<void>) | undefined

@@ -8,7 +8,9 @@
 
   interface Props {
     issue: KataTaskDetail
-    searchReferences?: ((query: string) => Promise<UIIssueReference[]>) | undefined
+    searchReferences?:
+      | ((query: string, projectUID?: string) => Promise<UIIssueReference[]>)
+      | undefined
     disabled?: boolean | undefined
     evidenceOptional?: boolean | undefined
     /** The latest failed mutation's message; the form shows it for its own close. */
@@ -109,6 +111,7 @@
   open={completeOpen}
   title={issue.issue.title}
   qualifiedId={issue.issue.qualified_id}
+  projectUid={issue.issue.project_uid}
   {searchReferences}
   {blockedPreview}
   {evidenceOptional}
